@@ -6853,6 +6853,11 @@ void FirepointState::clear()
 	m_cursor = 0;
 }
 
+int FirepointState::num_points() const
+{
+	return sz2i(m_indices.size());
+}
+
 // Shuffles a range of the firing point order.  All of the patterns go through here so that there is
 // one place to control how the order is randomized.
 void FirepointState::shuffle(SCP_vector<int>::iterator first, SCP_vector<int>::iterator last)
@@ -7004,7 +7009,6 @@ void ship_weapon::clear()
         primary_bank_ammo[i] = 0;
         primary_bank_start_ammo[i] = 0;
         primary_bank_capacity[i] = 0;
-        primary_next_slot[i] = 0;
         primary_bank_fof_cooldown[i] = 0;
 
         primary_animation_position[i] = EModelAnimationPosition::MA_POS_NOT_SET;
@@ -7034,7 +7038,7 @@ void ship_weapon::clear()
         secondary_bank_ammo[i] = 0;
         secondary_bank_start_ammo[i] = 0;
         secondary_bank_capacity[i] = 0;
-        secondary_next_slot[i] = 0;
+        secondary_firepoint_state[i].clear();
 
 		secondary_animation_position[i] = EModelAnimationPosition::MA_POS_NOT_SET;
 
@@ -7834,15 +7838,12 @@ static int subsys_set(int objnum, int ignore_subsys_info)
 			if (Weapon_info[ship_system->weapons.secondary_bank_weapons[k]].wi_flags[Weapon::Info_Flags::SecondaryNoAmmo])
 			{
 				ship_system->weapons.secondary_bank_ammo[k] = 0;
-				ship_system->weapons.secondary_next_slot[k] = 0;
 				continue;
 			}
 
 			float weapon_size = Weapon_info[ship_system->weapons.secondary_bank_weapons[k]].cargo_size;
 			Assertion( weapon_size > 0.0f, "Cargo size for secondary weapon %s is invalid, must be greater than 0.\n", Weapon_info[ship_system->weapons.secondary_bank_weapons[k]].name );
 			ship_system->weapons.secondary_bank_ammo[k] = (Fred_running ? 100 : (int)std::lround(ship_system->weapons.secondary_bank_capacity[k] / weapon_size));
-
-			ship_system->weapons.secondary_next_slot[k] = 0;
 		}
 
 		// Goober5000
@@ -10598,32 +10599,20 @@ void update_reload_percent(ship *shipp, float frametime)
 				continue;
 
 			int points = pm->missile_banks[i].num_slots;
-			int missles_left = shipp->weapons.secondary_bank_ammo[i];
-			int next_point = shipp->weapons.secondary_next_slot[i];
-			float fire_wait = Weapon_info[shipp->weapons.secondary_bank_weapons[i]].fire_wait;
+			auto wip = &Weapon_info[shipp->weapons.secondary_bank_weapons[i]];
+			float fire_wait = wip->fire_wait;
 			float reload_time = (fire_wait == 0.0f) ? 1.0f : 1.0f / fire_wait;
 
 			//ok so...we want to move up missles but only if there is a missle there to be moved up
-			//there is a missle behind next_point, and how ever many missles there are left after that
+			for (int k = 0; k < points; k++) {
+				if (!ship_secondary_point_loaded(shipp, i, k, points))
+					continue;
 
-			if (points > missles_left) {
-				//there are more slots than missles left, so not all of the slots will have missles drawn on them
-				for (int k = next_point; k < next_point+missles_left; k ++) {
-					float &s_pct = shipp->secondary_point_reload_pct.get(i, k % points);
-					if (s_pct < 1.0)
-						s_pct += reload_time * frametime;
-					if (s_pct > 1.0)
-						s_pct = 1.0f;
-				}
-			} else {
-				//we don't have to worry about such things
-				for (int k = 0; k < points; k++) {
-					float &s_pct = shipp->secondary_point_reload_pct.get(i, k);
-					if (s_pct < 1.0)
-						s_pct += reload_time * frametime;
-					if (s_pct > 1.0)
-						s_pct = 1.0f;
-				}
+				float &s_pct = shipp->secondary_point_reload_pct.get(i, k);
+				if (s_pct < 1.0)
+					s_pct += reload_time * frametime;
+				if (s_pct > 1.0)
+					s_pct = 1.0f;
 			}
 		}
 	}
@@ -10970,6 +10959,8 @@ static void ship_set_default_weapons(ship *shipp, ship_info *sip)
 		}
 
 		swp->secondary_bank_capacity[i] = sip->secondary_bank_ammo_capacity[i];
+
+		swp->secondary_firepoint_state[i].reset(pm->missile_banks[i].num_slots);
 	}
 
 	for ( i = 0; i < MAX_SHIP_PRIMARY_BANKS; i++ ){
@@ -11523,6 +11514,9 @@ static void ship_model_change(int n, int ship_type)
 
 	for (int bank_i = 0; bank_i < pm->n_guns; bank_i++) {
 		sp->weapons.primary_firepoint_state[bank_i].reset(pm->gun_banks[bank_i].num_slots);
+	}
+	for (int bank_i = 0; bank_i < pm->n_missiles; bank_i++) {
+		sp->weapons.secondary_firepoint_state[bank_i].reset(pm->missile_banks[bank_i].num_slots);
 	}
 
 	model_delete_instance(sp->model_instance_num);
@@ -12748,6 +12742,142 @@ FirepointCounts ship_get_firepoint_counts(const ship_info *sip, const ship_weapo
 	return counts;
 }
 
+FirepointCounts ship_get_secondary_firepoint_counts(const ship *shipp, int bank, int num_points)
+{
+	auto sip = &Ship_info[shipp->ship_info_index];
+	auto swp = &shipp->weapons;
+	auto wip = &Weapon_info[swp->secondary_bank_weapons[bank]];
+
+	auto counts = ship_get_firepoint_counts(sip, swp, wip, ship_get_firing_pattern(sip, swp, wip, false, bank), false, bank, num_points);
+
+	// dual fire launches twice as many missiles per volley.  Since the flag is ignored rather than
+	// cleared for banks that can't use it, the capability check is essential here.
+	if (shipp->flags[Ship::Ship_Flags::Secondary_dual_fire] && ship_secondary_bank_can_dual_fire(shipp, bank))
+		counts.shot_count = MIN(num_points, counts.shot_count * 2);
+
+	return counts;
+}
+
+FirepointCounts ship_clamp_secondary_volley(const ship *shipp, int bank, FirepointCounts counts)
+{
+	// a shot or multishot count of zero fires nothing, so there is nothing to clamp in that case
+	if (counts.shot_count <= 0 || counts.multishot_count <= 0)
+		return counts;
+
+	auto swp = &shipp->weapons;
+	auto wip = &Weapon_info[swp->secondary_bank_weapons[bank]];
+
+	int affordable = INT_MAX;
+	if (!wip->wi_flags[Weapon::Info_Flags::SecondaryNoAmmo])
+		affordable = MIN(affordable, swp->secondary_bank_ammo[bank]);
+	if (wip->energy_consumed > 0.0f)
+		affordable = MIN(affordable, fl2i(shipp->weapon_energy / wip->energy_consumed));
+	affordable = MAX(affordable, 1);
+
+	// shot_count * multishot_count must not exceed what we can afford, so if a single
+	// shot's worth of projectiles is already too many, fire one shot with fewer projectiles
+	if (counts.multishot_count > affordable)
+	{
+		counts.multishot_count = affordable;
+		counts.shot_count = 1;
+	}
+	else
+		counts.shot_count = MIN(counts.shot_count, affordable / counts.multishot_count);
+
+	return counts;
+}
+
+bool ship_secondary_point_loaded(const ship *shipp, int bank, int point, int num_points)
+{
+	auto swp = &shipp->weapons;
+
+	// each point fires multishot_count missiles, so a partial volley's worth still occupies a point
+	int multishot_count = MAX(ship_get_secondary_firepoint_counts(shipp, bank, num_points).multishot_count, 1);
+	int loaded_points = (swp->secondary_bank_ammo[bank] + multishot_count - 1) / multishot_count;
+	if (loaded_points >= num_points)
+		return true;
+
+	auto firing_pattern = ship_get_firing_pattern(&Ship_info[shipp->ship_info_index], swp, &Weapon_info[swp->secondary_bank_weapons[bank]], false, bank);
+	for (int k = 0; k < loaded_points; k++)
+	{
+		if (swp->secondary_firepoint_state[bank].peek(firing_pattern, k, num_points) == point)
+			return true;
+	}
+	return false;
+}
+
+void ship_copy_primary_banks(ship_weapon *dst, const ship_weapon *src, int max_banks)
+{
+	int num_banks = MIN(src->num_primary_banks, max_banks);
+	dst->num_primary_banks = num_banks;
+	// a turret's current bank is -1, which a ship can't use, so keep dst's own bank unless src has a valid
+	// one, and fall back to the first bank if neither does
+	if (src->current_primary_bank >= 0 && src->current_primary_bank < num_banks)
+		dst->current_primary_bank = src->current_primary_bank;
+	else
+		dst->current_primary_bank = MIN(dst->current_primary_bank, num_banks - 1);
+	if (dst->current_primary_bank < 0 && num_banks > 0)
+		dst->current_primary_bank = 0;
+
+	for (int bank_i = 0; bank_i < num_banks; bank_i++)
+	{
+		dst->next_primary_fire_stamp[bank_i] = src->next_primary_fire_stamp[bank_i];
+		dst->primary_animation_done_time[bank_i] = src->primary_animation_done_time[bank_i];
+		dst->primary_animation_position[bank_i] = src->primary_animation_position[bank_i];
+		dst->primary_bank_ammo[bank_i] = src->primary_bank_ammo[bank_i];
+		dst->primary_bank_capacity[bank_i] = src->primary_bank_capacity[bank_i];
+		dst->primary_bank_rearm_time[bank_i] = src->primary_bank_rearm_time[bank_i];
+		dst->primary_bank_start_ammo[bank_i] = src->primary_bank_start_ammo[bank_i];
+		dst->primary_bank_weapons[bank_i] = src->primary_bank_weapons[bank_i];
+	}
+
+	// code that walks the model's banks, such as the reticle, skips only banks without a weapon
+	for (int bank_i = num_banks; bank_i < MAX_SHIP_PRIMARY_BANKS; bank_i++)
+	{
+		dst->primary_bank_ammo[bank_i] = 0;
+		dst->primary_bank_capacity[bank_i] = 0;
+		dst->primary_bank_start_ammo[bank_i] = 0;
+		dst->primary_bank_weapons[bank_i] = -1;
+	}
+}
+
+void ship_copy_secondary_banks(ship_weapon *dst, const ship_weapon *src, int max_banks)
+{
+	int num_banks = MIN(src->num_secondary_banks, max_banks);
+	dst->num_secondary_banks = num_banks;
+	// as above
+	if (src->current_secondary_bank >= 0 && src->current_secondary_bank < num_banks)
+		dst->current_secondary_bank = src->current_secondary_bank;
+	else
+		dst->current_secondary_bank = MIN(dst->current_secondary_bank, num_banks - 1);
+	if (dst->current_secondary_bank < 0 && num_banks > 0)
+		dst->current_secondary_bank = 0;
+
+	for (int bank_i = 0; bank_i < num_banks; bank_i++)
+	{
+		dst->next_secondary_fire_stamp[bank_i] = src->next_secondary_fire_stamp[bank_i];
+		dst->secondary_animation_done_time[bank_i] = src->secondary_animation_done_time[bank_i];
+		dst->secondary_animation_position[bank_i] = src->secondary_animation_position[bank_i];
+		dst->secondary_bank_ammo[bank_i] = src->secondary_bank_ammo[bank_i];
+		dst->secondary_bank_capacity[bank_i] = src->secondary_bank_capacity[bank_i];
+		dst->secondary_bank_rearm_time[bank_i] = src->secondary_bank_rearm_time[bank_i];
+		dst->secondary_bank_start_ammo[bank_i] = src->secondary_bank_start_ammo[bank_i];
+		dst->secondary_bank_weapons[bank_i] = src->secondary_bank_weapons[bank_i];
+
+		// a firing point order is only meaningful for a bank with the same number of points
+		if (src->secondary_firepoint_state[bank_i].num_points() == dst->secondary_firepoint_state[bank_i].num_points())
+			dst->secondary_firepoint_state[bank_i] = src->secondary_firepoint_state[bank_i];
+	}
+
+	for (int bank_i = num_banks; bank_i < MAX_SHIP_SECONDARY_BANKS; bank_i++)
+	{
+		dst->secondary_bank_ammo[bank_i] = 0;
+		dst->secondary_bank_capacity[bank_i] = 0;
+		dst->secondary_bank_start_ammo[bank_i] = 0;
+		dst->secondary_bank_weapons[bank_i] = -1;
+	}
+}
+
 // fires a primary weapon for the given object.  It also handles multiplayer cases.
 // in multiplayer, the starting network signature, and number of banks fired are sent
 // to all the clients in the game. All the info is passed to send_primary at the end of
@@ -13163,12 +13293,15 @@ int ship_fire_primary(object * obj, int force, bool rollback_shot)
 					}
 					ship_stop_fire_primary_bank(obj, bank_to_fire);
 					continue;
-				}			
+				}
 
 				for (int shot_index = 0; shot_index < shot_count; shot_index++) {
 					int pt = swp->primary_firepoint_state[bank_to_fire].next(firing_pattern, shot_index, num_slots);
 
 					for (int w = 0; w < multishot_count; w++) {
+						// primaries step the substitution pattern once per beam
+						int beam_weapon_idx = weapon_resolve_substitution(weapon_idx, swp, bank_to_fire, -1);
+
 						beam_fire_info fbfire_info;
 						shipp->beam_sys_info.turret_norm.xyz.x = 0.0f;
 				    	shipp->beam_sys_info.turret_norm.xyz.y = 0.0f;
@@ -13184,7 +13317,7 @@ int ship_fire_primary(object * obj, int force, bool rollback_shot)
 				    	shipp->fighter_beam_turret_data.system_info = &shipp->beam_sys_info;
 
     					fbfire_info.target_subsys = Ai_info[shipp->ai_index].targeted_subsys;
-    					fbfire_info.beam_info_index = shipp->weapons.primary_bank_weapons[bank_to_fire];
+    					fbfire_info.beam_info_index = beam_weapon_idx;
     					fbfire_info.beam_info_override = nullptr;
     					fbfire_info.shooter = &Objects[shipp->objnum];
 
@@ -13205,7 +13338,8 @@ int ship_fire_primary(object * obj, int force, bool rollback_shot)
 						shipp->beam_sys_info.turret_firing_point[0] = pm->gun_banks[bank_to_fire].pnt[pt];
 						fbfire_info.point = pt;
 						fbfire_info.fire_method = BFM_FIGHTER_FIRED;
-						beam_fire(&fbfire_info);
+						if (beam_weapon_idx >= 0)
+							beam_fire(&fbfire_info);
 						has_fired = true;
 						num_fired++;
 					}
@@ -13312,6 +13446,8 @@ int ship_fire_primary(object * obj, int force, bool rollback_shot)
 				if (sip->draw_primary_models[bank_to_fire] && (winfo_p->external_model_num >= 0))
 					weapon_model = model_get(winfo_p->external_model_num);
 
+				weapon_info *fired_winfo_p = winfo_p;
+
 				for (int shot_index = 0; shot_index < shot_count; shot_index++) {
 					int pt = swp->primary_firepoint_state[bank_to_fire].next(firing_pattern, shot_index, num_slots);
 
@@ -13401,10 +13537,13 @@ int ship_fire_primary(object * obj, int force, bool rollback_shot)
 								vm_vec_add2(&total_impulse, &local_impulse);
 							}
 
+							// primaries step the substitution pattern once per projectile
+							int shot_weapon_idx = weapon_resolve_substitution(weapon_idx, swp, bank_to_fire, -1);
+
 							// create the weapon -- the network signature for multiplayer is created inside
 							// of weapon_create							
-							weapon_objnum = weapon_create( &firing_pos, &firing_orient, weapon_idx, OBJ_INDEX(obj), new_group_id,
-								false, false, swp, bank_to_fire, -1, launch_curve_data );
+							weapon_objnum = (shot_weapon_idx < 0) ? -1 : weapon_create( &firing_pos, &firing_orient, shot_weapon_idx, OBJ_INDEX(obj), new_group_id,
+								false, false, swp, bank_to_fire, -1, launch_curve_data, false );
 
 							if (weapon_objnum == -1) {
 								// Weapon most likely failed to fire
@@ -13414,16 +13553,16 @@ int ship_fire_primary(object * obj, int force, bool rollback_shot)
 								continue;
 							}
 
-							winfo_p = &Weapon_info[Weapons[Objects[weapon_objnum].instance].weapon_info_index];
+							fired_winfo_p = &Weapon_info[Weapons[Objects[weapon_objnum].instance].weapon_info_index];
 							has_fired = true;
 
 							weapon_set_tracking_info(weapon_objnum, OBJ_INDEX(obj), aip->target_objnum, aip->current_target_is_locked, aip->targeted_subsys);				
 
-							if (winfo_p->wi_flags[Weapon::Info_Flags::Flak])
+							if (fired_winfo_p->wi_flags[Weapon::Info_Flags::Flak])
 							{
 								object *target;
 								vec3d predicted_pos;
-								float flak_range=(winfo_p->lifetime)*(winfo_p->max_speed);
+								float flak_range=(fired_winfo_p->lifetime)*(fired_winfo_p->max_speed);
 								float range_to_target = flak_range;
 								float wepstr=ship_get_subsystem_strength(shipp, SUBSYSTEM_WEAPONS);
 
@@ -13446,17 +13585,17 @@ int ship_fire_primary(object * obj, int force, bool rollback_shot)
 								}
 								else
 								{
-									flak_set_range(&Objects[weapon_objnum], flak_range - winfo_p->untargeted_flak_range_penalty);
+									flak_set_range(&Objects[weapon_objnum], flak_range - fired_winfo_p->untargeted_flak_range_penalty);
 								}
 							}
 							// create the muzzle flash effect
 							shipfx_flash_create( obj, sip->model_num, &pnt, &dir, 1, weapon_idx, weapon_objnum );
 
 							// maybe shudder the ship - if its me
-							if((winfo_p->wi_flags[Weapon::Info_Flags::Shudder]) && (obj == Player_obj) && !(Game_mode & GM_STANDALONE_SERVER)){
+							if((fired_winfo_p->wi_flags[Weapon::Info_Flags::Shudder]) && (obj == Player_obj) && !(Game_mode & GM_STANDALONE_SERVER)){
 								// calculate some arbitrary value between 100
 								// (mass * velocity) / 10
-								game_shudder_apply(500, (winfo_p->mass * winfo_p->max_speed) * 0.1f * sip->ship_shudder_modifier * winfo_p->shudder_modifier);
+								game_shudder_apply(500, (fired_winfo_p->mass * fired_winfo_p->max_speed) * 0.1f * sip->ship_shudder_modifier * fired_winfo_p->shudder_modifier);
 							}
 
 							num_fired++;
@@ -13479,6 +13618,9 @@ int ship_fire_primary(object * obj, int force, bool rollback_shot)
 					ship_apply_whack(&total_impulse, &avg_firepoint, obj);
 					delete[] firepoint_list;
 				}
+
+				// the launch sound below is the fired weapon's
+				winfo_p = fired_winfo_p;
 			}
 
 			CLAMP(shipp->weapon_energy, 0.0f, sip->max_weapon_reserve);
@@ -13785,7 +13927,7 @@ bool ship_secondary_bank_can_dual_fire(const ship *shipp, int bank)
 //                need to avoid firing when normally called
 int ship_fire_secondary( object *obj, int allow_swarm, bool rollback_shot )
 {
-	int			n, weapon_idx, j, bank, bank_adjusted, num_fired;
+	int			n, weapon_idx, fired_weapon_idx, bank, bank_adjusted, num_fired;
 	ushort		starting_sig = 0;
 	ship			*shipp;
 	ship_weapon *swp;
@@ -13870,6 +14012,10 @@ int ship_fire_secondary( object *obj, int allow_swarm, bool rollback_shot )
 	}
 
 	weapon_idx = swp->secondary_bank_weapons[bank];
+
+	// this tracks the class of the weapon that was most recently created, which can differ from the bank's
+	// class if the weapon substitutes; it is used for the effects and sounds that follow the actual shot
+	fired_weapon_idx = weapon_idx;
 
 	// It's possible for banks to be empty without issue
 	// but indices outside the weapon_info range are a problem
@@ -14140,154 +14286,146 @@ int ship_fire_secondary( object *obj, int allow_swarm, bool rollback_shot )
 			goto done_secondary;
 		}
 
-		int start_slot, end_slot;
-		no_energy = shipp->weapon_energy < 2 * wip->energy_consumed; // whether there's enough energy for at least 1 shot was checked above
-
 		// Dual fire can be unavailable for this bank because it has only one firepoint, because
 		// the weapon disallows it, or because of an ai_profiles restriction.  In any of these
 		// cases the flag is ignored rather than cleared so the dual fire preference isn't lost
-		// when cycling through banks or weapons.
-		if ( shipp->flags[Ship_Flags::Secondary_dual_fire] && ship_secondary_bank_can_dual_fire(shipp, bank) ) {
-			start_slot = swp->secondary_next_slot[bank];
-			// AL 11-19-97: Ensure enough ammo remains when firing linked secondary weapons
-			if ( check_ammo && ((swp->secondary_bank_ammo[bank] < 2 && !no_ammo_needed) || no_energy) ) {
-				end_slot = start_slot;
-			} else {
-				end_slot = start_slot+1;
-			}
-		} else {
-			start_slot = swp->secondary_next_slot[bank];
-			end_slot = start_slot;
-		}
+		// when cycling through banks or weapons.  The counts helper takes all of this into account.
+		FiringPattern firing_pattern = ship_get_firing_pattern(sip, swp, wip, false, bank);
+		auto counts = ship_get_secondary_firepoint_counts(shipp, bank, num_slots);
 
-		int pnt_index=start_slot;
-		//If this is a tertiary weapon, only subtract one piece of ammo
-		for ( j = start_slot; j <= end_slot; j++ ) {
-			int	weapon_num;
+		// Note: unlike primaries, secondaries do not scale their fire wait by the number of firing points
+		// when using a cycling pattern, because cycling is the retail behavior for secondaries.
 
-			swp->secondary_next_slot[bank]++;
-			if ( swp->secondary_next_slot[bank] > (num_slots-1) ){
-				swp->secondary_next_slot[bank] = 0;
-			}
+		// AL 11-19-97: Ensure enough ammo (and energy) remains when firing linked secondary weapons.
+		// Fire as many projectiles as we can afford, but at least one, since that much was checked above.
+		if ( check_ammo )
+			counts = ship_clamp_secondary_volley(shipp, bank, counts);
+		auto [shot_count, multishot_count] = counts;
 
-			if ( pnt_index >= num_slots ){
-				pnt_index = 0;
-			}
-			shipp->secondary_point_reload_pct.set(bank, pnt_index, 0.0f);
-			pnt = pm->missile_banks[bank].pnt[pnt_index];
-			vec3d dir;
-			dir = pm->missile_banks[bank].norm[pnt_index];
+		// secondaries step the substitution pattern once per volley, so dual fire launches a matched pair
+		int volley_weapon_idx = weapon_resolve_substitution(weapon_idx, swp, -1, bank);
 
-			// external model firing points only apply when the external models are actually drawn
-			// (matching the primary bank behavior in ship_fire_primary)
-			polymodel *weapon_model = nullptr;
-			if(sip->draw_secondary_models[bank] && wip->external_model_num >= 0){
-				weapon_model = model_get(wip->external_model_num);
-			}
+		for ( int shot_index = 0; shot_index < shot_count; shot_index++ ) {
+			int pt = swp->secondary_firepoint_state[bank].next(firing_pattern, shot_index, num_slots);
 
-			// chained weapons cycle through the external model's firing points; other weapons use the 0 index slot
-			vec3d external_fp_offset = ship_get_external_model_fp_offset(&swp->secondary_bank_external_weapon[bank], wip, weapon_model, &pm->missile_banks[bank], pnt_index, true);
-			vm_vec_add2(&pnt, &external_fp_offset);
-			pnt_index++;
-			vm_vec_unrotate(&missile_point, &pnt, &obj->orient);
-			vm_vec_add(&firing_pos, &missile_point, &obj->pos);
+			shipp->secondary_point_reload_pct.set(bank, pt, 0.0f);
+			vec3d dir = pm->missile_banks[bank].norm[pt];
 
-			if ( Game_mode & GM_MULTIPLAYER ) {
-				Assert( Weapon_info[weapon_idx].subtype == WP_MISSILE );
-			}
+			for ( int multishot_index = 0; multishot_index < multishot_count; multishot_index++ ) {
+				int	weapon_num;
 
-			matrix firing_orient;
-			if (obj == Player_obj && sip->aims_at_flight_cursor_secondary)
-			{
-				vm_angles_2_matrix(&firing_orient, &Player_flight_cursor);
-				firing_orient = firing_orient * obj->orient;
-			} 
-			else if(!(sip->flags[Ship::Info_Flags::Gun_convergence]))
-			{
-				firing_orient = obj->orient;
-			}
-			else
-			{
-				vec3d firing_vec;
-				vm_vec_unrotate(&firing_vec, &pm->missile_banks[bank].norm[pnt_index-1], &obj->orient);
-				vm_vector_2_matrix_norm(&firing_orient, &firing_vec, &obj->orient.vec.uvec, &obj->orient.vec.rvec);
-			}
+				pnt = pm->missile_banks[bank].pnt[pt];
 
-			// create the weapon -- for multiplayer, the net_signature is assigned inside
-			// of weapon_create
-			weapon_num = weapon_create( &firing_pos, &firing_orient, weapon_idx, OBJ_INDEX(obj), -1, tinfo.locked, false, swp, -1, bank, launch_curve_data);
-
-			if (weapon_num == -1) {
-				// Weapon most likely failed to fire
-				if (obj == Player_obj) {
-					ship_maybe_do_secondary_fail_sound_hud(wip, false);
-				}
-				continue;
-			}
-
-			if (weapon_num >= 0) {
-				weapon_idx = Weapons[Objects[weapon_num].instance].weapon_info_index;
-				weapon_set_tracking_info(weapon_num, OBJ_INDEX(obj), tinfo);
-				has_fired = true;
-
-				// create the muzzle flash effect
-				shipfx_flash_create(obj, sip->model_num, &pnt, &dir, 0, weapon_idx, weapon_num);
-
-				if((wip->wi_flags[Weapon::Info_Flags::Shudder]) && (obj == Player_obj) && !(Game_mode & GM_STANDALONE_SERVER)){
-					// calculate some arbitrary value between 100
-					// (mass * velocity) / 10
-					game_shudder_apply(500, (wip->mass * wip->max_speed) * 0.1f * sip->ship_shudder_modifier * wip->shudder_modifier);
+				// external model firing points only apply when the external models are actually drawn
+				// (matching the primary bank behavior in ship_fire_primary)
+				polymodel *weapon_model = nullptr;
+				if(sip->draw_secondary_models[bank] && wip->external_model_num >= 0){
+					weapon_model = model_get(wip->external_model_num);
 				}
 
-				num_fired++;
-				swp->detonate_weapon_time = timestamp((int)(DEFAULT_REMOTE_DETONATE_TRIGGER_WAIT * 1000));;		//	Can detonate 1/2 second later.
-				if (Weapon_info[weapon_idx].wi_flags[Weapon::Info_Flags::Remote])
-					swp->remote_detonaters_active++;
+				// chained weapons cycle through the external model's firing points; other weapons use the 0 index slot
+				vec3d external_fp_offset = ship_get_external_model_fp_offset(&swp->secondary_bank_external_weapon[bank], wip, weapon_model, &pm->missile_banks[bank], pt, true);
+				vm_vec_add2(&pnt, &external_fp_offset);
+				vm_vec_unrotate(&missile_point, &pnt, &obj->orient);
+				vm_vec_add(&firing_pos, &missile_point, &obj->pos);
 
-				// possibly add this to the rollback vector
-				if ((Game_mode & (GM_MULTIPLAYER | GM_STANDALONE_SERVER)) && rollback_shot){
-					multi_ship_record_add_rollback_wep(weapon_num);
+				if ( Game_mode & GM_MULTIPLAYER ) {
+					Assert( Weapon_info[weapon_idx].subtype == WP_MISSILE );
 				}
 
-				// subtract the number of missiles fired
-				if ( !Weapon_energy_cheat ){
-					if(!Weapon_info[swp->secondary_bank_weapons[bank]].wi_flags[Weapon::Info_Flags::SecondaryNoAmmo])
-						swp->secondary_bank_ammo[bank]--;
-
-					shipp->weapon_energy -= wip->energy_consumed;
+				matrix firing_orient;
+				if (obj == Player_obj && sip->aims_at_flight_cursor_secondary)
+				{
+					vm_angles_2_matrix(&firing_orient, &Player_flight_cursor);
+					firing_orient = firing_orient * obj->orient;
+				} 
+				else if(!(sip->flags[Ship::Info_Flags::Gun_convergence]))
+				{
+					firing_orient = obj->orient;
+				}
+				else
+				{
+					vec3d firing_vec;
+					vm_vec_unrotate(&firing_vec, &dir, &obj->orient);
+					vm_vector_2_matrix_norm(&firing_orient, &firing_vec, &obj->orient.vec.uvec, &obj->orient.vec.rvec);
 				}
 
-				if (wip->wi_flags[Weapon::Info_Flags::Apply_Recoil]) {
-					float recoil_force = (wip->mass * wip->max_speed * wip->recoil_modifier * sip->ship_recoil_modifier);
+				// create the weapon -- for multiplayer, the net_signature is assigned inside
+				// of weapon_create
+				weapon_num = (volley_weapon_idx < 0) ? -1 : weapon_create( &firing_pos, &firing_orient, volley_weapon_idx, OBJ_INDEX(obj), -1, tinfo.locked, false, swp, -1, bank, launch_curve_data, false);
 
-					vec3d impulse = firing_orient.vec.fvec * -recoil_force;
+				if (weapon_num == -1) {
+					// Weapon most likely failed to fire
+					if (obj == Player_obj) {
+						ship_maybe_do_secondary_fail_sound_hud(wip, false);
+					}
+					continue;
+				}
 
-					ship_apply_whack(&impulse, &firing_pos, obj);
+				if (weapon_num >= 0) {
+					// this can differ from the bank's class via $Substitute: or a failure substitution
+					fired_weapon_idx = Weapons[Objects[weapon_num].instance].weapon_info_index;
+					weapon_set_tracking_info(weapon_num, OBJ_INDEX(obj), tinfo);
+					has_fired = true;
+
+					// create the muzzle flash effect
+					shipfx_flash_create(obj, sip->model_num, &pnt, &dir, 0, fired_weapon_idx, weapon_num);
+
+					if((wip->wi_flags[Weapon::Info_Flags::Shudder]) && (obj == Player_obj) && !(Game_mode & GM_STANDALONE_SERVER)){
+						// calculate some arbitrary value between 100
+						// (mass * velocity) / 10
+						game_shudder_apply(500, (wip->mass * wip->max_speed) * 0.1f * sip->ship_shudder_modifier * wip->shudder_modifier);
+					}
+
+					num_fired++;
+					swp->detonate_weapon_time = timestamp((int)(DEFAULT_REMOTE_DETONATE_TRIGGER_WAIT * 1000));;		//	Can detonate 1/2 second later.
+					if (Weapon_info[fired_weapon_idx].wi_flags[Weapon::Info_Flags::Remote])
+						swp->remote_detonaters_active++;
+
+					// possibly add this to the rollback vector
+					if ((Game_mode & (GM_MULTIPLAYER | GM_STANDALONE_SERVER)) && rollback_shot){
+						multi_ship_record_add_rollback_wep(weapon_num);
+					}
+
+					// subtract the number of missiles fired
+					if ( !Weapon_energy_cheat ){
+						if(!Weapon_info[swp->secondary_bank_weapons[bank]].wi_flags[Weapon::Info_Flags::SecondaryNoAmmo])
+							swp->secondary_bank_ammo[bank]--;
+
+						shipp->weapon_energy -= wip->energy_consumed;
+					}
+
+					if (wip->wi_flags[Weapon::Info_Flags::Apply_Recoil]) {
+						float recoil_force = (wip->mass * wip->max_speed * wip->recoil_modifier * sip->ship_recoil_modifier);
+
+						vec3d impulse = firing_orient.vec.fvec * -recoil_force;
+
+						ship_apply_whack(&impulse, &firing_pos, obj);
+					}
 				}
 			}
 		}
+
+		swp->secondary_firepoint_state[bank].post_fire(firing_pattern, shot_count, num_slots);
 	}
 
 	if ( obj == Player_obj ) {
-		if ( Weapon_info[weapon_idx].cockpit_launch_snd.isValid() ) {
-			snd_play( gamesnd_get_game_sound(Weapon_info[weapon_idx].cockpit_launch_snd), 0.0f, 1.0f, SND_PRIORITY_MUST_PLAY );
-		} else if (Weapon_info[weapon_idx].launch_snd.isValid()) {
-			snd_play(gamesnd_get_game_sound(Weapon_info[weapon_idx].launch_snd), 0.0f, 1.0f, SND_PRIORITY_MUST_PLAY);
+		if ( Weapon_info[fired_weapon_idx].cockpit_launch_snd.isValid() ) {
+			snd_play( gamesnd_get_game_sound(Weapon_info[fired_weapon_idx].cockpit_launch_snd), 0.0f, 1.0f, SND_PRIORITY_MUST_PLAY );
+		} else if (Weapon_info[fired_weapon_idx].launch_snd.isValid()) {
+			snd_play(gamesnd_get_game_sound(Weapon_info[fired_weapon_idx].launch_snd), 0.0f, 1.0f, SND_PRIORITY_MUST_PLAY);
 		}
 
 		swp = &Player_ship->weapons;
 		if (bank >= 0) {
 			wip = &Weapon_info[swp->secondary_bank_weapons[bank]];
-			if (Player_ship->flags[Ship_Flags::Secondary_dual_fire] && ship_secondary_bank_can_dual_fire(Player_ship, bank)){
-				joy_ff_play_secondary_shoot((int) (wip->cargo_size * 2.0f));
-			} else {
-				joy_ff_play_secondary_shoot((int) wip->cargo_size);
-			}
+			// scale the force feedback by the number of missiles actually launched
+			joy_ff_play_secondary_shoot((int) (wip->cargo_size * MAX(num_fired, 1)));
 		}
 
 	} else {
-		if ( Weapon_info[weapon_idx].launch_snd.isValid() ) {
-			snd_play_3d( gamesnd_get_game_sound(Weapon_info[weapon_idx].launch_snd), &obj->pos, &View_position );
+		if ( Weapon_info[fired_weapon_idx].launch_snd.isValid() ) {
+			snd_play_3d( gamesnd_get_game_sound(Weapon_info[fired_weapon_idx].launch_snd), &obj->pos, &View_position );
 		}
 	}
 
@@ -14325,7 +14463,7 @@ done_secondary:
 		}
 	
 		// maybe announce a shockwave weapon
-		ai_maybe_announce_shockwave_weapon(obj, weapon_idx);
+		ai_maybe_announce_shockwave_weapon(obj, fired_weapon_idx);
 	}
 
 	// if we are out of ammo in this bank then don't carry over firing swarm/corkscrew
@@ -14363,7 +14501,7 @@ done_secondary:
 				scripting::hook_param("User", 'o', objp),
 				scripting::hook_param("Target", 'o', target)
 			);
-			auto conditions = scripting::hooks::WeaponUsedConditions{ shipp, target, SCP_vector<int>{ weapon_idx }, false };
+			auto conditions = scripting::hooks::WeaponUsedConditions{ shipp, target, SCP_vector<int>{ fired_weapon_idx }, false };
 			scripting::hooks::OnWeaponFired->run(conditions, param_list);
 			scripting::hooks::OnSecondaryFired->run(std::move(conditions), std::move(param_list));
 		}
@@ -21630,19 +21768,16 @@ void ship_render_weapon_models(model_render_params *ship_render_info, model_draw
 			}
 		} else {
 			auto weapon_pm = model_get(display_model_num);
-			int num_secondaries_rendered = 0;
 
 			for ( k = 0; k < bank->num_slots; k++ ) {
-				if ( num_secondaries_rendered >= shipp->weapons.secondary_bank_ammo[i] ) {
-					break;
+				if ( !ship_secondary_point_loaded(shipp, i, k, bank->num_slots) ) {
+					continue;
 				}
 
 				float reload_pct = shipp->secondary_point_reload_pct.get(i, k);
 				if ( reload_pct <= 0.0f ) {
 					continue;
 				}
-
-				num_secondaries_rendered++;
 
 				vec3d slot_pnt;
 				matrix slot_orient;
