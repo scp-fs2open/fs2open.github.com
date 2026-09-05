@@ -108,16 +108,34 @@ struct external_weapon_state
 // Per-bank firing point state for the FiringPattern feature: which point fires next, and in what
 // order.  next() consumes points at fire time; peek() lets the HUD preview upcoming points without
 // disturbing the state.  shot_index is the position within the current volley (0 to shot_count-1).
+//
+// The shuffling is deterministic: it is driven by static_rand(), which is seeded identically on every
+// machine in a multiplayer game, so given the same seed and the same sequence of calls every machine
+// and platform produces the same firing point order.  The banks start in sync, but they do not
+// necessarily stay that way.  Any of these desyncs a bank until its next reset:
+// - a dropped fire packet
+// - a secondary volley that the server clamped for ammo (clients don't clamp it; see ship_fire_secondary)
+// - a secondary volley in which every projectile failed to launch, since the server advances the state
+//   but sends no packet
+// - a dynamic linking slot count or pattern change, which reaches only the server and the player who
+//   made it
+// - a player joining mid-mission, whose state for every existing ship starts from scratch
 class FirepointState
 {
-	SCP_vector<int> m_indices;	// firing point order, shuffled; used by the RANDOM_* patterns
-	int m_cursor = 0;			// next-to-fire position; used by the CYCLE_* and RANDOM_EXHAUSTIVE patterns
+	SCP_vector<int> m_indices;			// firing point order, shuffled; used by the RANDOM_* patterns
+	int m_cursor = 0;					// next-to-fire position; used by the CYCLE_* and RANDOM_EXHAUSTIVE patterns
+	unsigned int m_seed = 0;			// see seed()
+	unsigned int m_shuffle_count = 0;	// combined with the seed so that each successive shuffle is different
 
 	void ensure(int num_points);
 	void shuffle(SCP_vector<int>::iterator first, SCP_vector<int>::iterator last);
 
 public:
 	void clear();
+
+	// sets the seed for all subsequent shuffles; call before reset()
+	void seed(unsigned int seed);
+
 	void reset(int num_points);
 
 	// the number of firing points this state was last reset for
