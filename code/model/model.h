@@ -813,7 +813,7 @@ class texture_info
 {
 private:
 	int original_texture;	// what gets read in from file
-	int texture;			// what texture you draw with; reset to original_textures by model_set_instance
+	int texture;			// what texture you draw with; reset to original_texture at the end of each mission
 	int held_texture;		// texture (if any) on which this object holds its own load-count reference; see SetTexture
 
 	//WMC - Removed unneeded struct and is_anim to clean this up.
@@ -856,8 +856,9 @@ public:
 	bool is_ambient;
 	bool is_transparent;
 
-	int FindTexture(int bm_handle);
-	int FindTexture(const char* name);
+	int FindTexture(int bm_handle) const;
+	int FindTexture(const char* name) const;
+	int FindOriginalTexture(const char* name) const;
 
 	void PageIn();
 	void PageOut(bool release);
@@ -1300,8 +1301,11 @@ void model_get_moving_submodel_list(SCP_vector<int> &submodel_vector, const obje
 // Given a polygon model index, get a list of a model tree starting from that index
 void model_get_submodel_tree_list(SCP_vector<int> &submodel_vector, const polymodel *pm, int mn);
 
-// Clears all the submodel instances stored in a model to their defaults.
+// Currently does nothing
 extern void model_clear_instance(int model_num);
+
+// Restores every loaded model's textures to the ones loaded from its model file, undoing script assignments
+extern void model_reset_all_textures();
 
 // Sets rotating submodel turn info to that stored in model
 extern void model_set_submodel_instance_motion_info(bsp_info *sm, submodel_instance *smi);
