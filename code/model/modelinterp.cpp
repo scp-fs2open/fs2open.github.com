@@ -1986,7 +1986,7 @@ int texture_info::SetTexture(int n_tex, bool take_reference)
 }
 
 //********************-----CLASS: texture_map-----********************//
-int texture_map::FindTexture(int bm_handle)
+int texture_map::FindTexture(int bm_handle) const
 {
 	if(!bm_is_valid(bm_handle))
 		return -1;
@@ -1998,7 +1998,7 @@ int texture_map::FindTexture(int bm_handle)
 	}
 	return -1;
 }
-int texture_map::FindTexture(const char* fname)
+int texture_map::FindTexture(const char* fname) const
 {
 	if(fname == NULL || !strlen(fname))
 		return -1;
@@ -2010,6 +2010,21 @@ int texture_map::FindTexture(const char* fname)
 		if (!strextcmp(buf, fname)) {
 			return i;
 		}
+	}
+	return -1;
+}
+// matches the textures loaded from the model file, ignoring any later changes
+int texture_map::FindOriginalTexture(const char* fname) const
+{
+	if (fname == nullptr || !strlen(fname))
+		return -1;
+
+	char buf[NAME_LENGTH];
+	for (int i = 0; i < TM_NUM_TYPES; i++)
+	{
+		bm_get_filename(this->textures[i].GetOriginalTexture(), buf);
+		if (!strextcmp(buf, fname))
+			return i;
 	}
 	return -1;
 }

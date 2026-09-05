@@ -3112,7 +3112,7 @@ void modelinstance_replace_active_texture(polymodel_instance* pmi, const char* o
 
 	for (int i = 0; i < pm->n_textures; i++)
 	{
-		int tm_num = pm->maps[i].FindTexture(old_name);
+		int tm_num = pm->maps[i].FindOriginalTexture(old_name);
 		if (tm_num > -1)
 		{
 			final_index = i * TM_NUM_TYPES + tm_num;

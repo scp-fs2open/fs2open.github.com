@@ -1235,6 +1235,7 @@ void calc_debris_physics_properties( physics_info *pi, vec3d *mins, vec3d *maxs,
 void debris_render(object * obj, model_draw_list *scene)
 {
 	int			num, swapped;
+	bool		did_swap = false;
 	debris		*db;
 
 	swapped = -1;
@@ -1258,6 +1259,7 @@ void debris_render(object * obj, model_draw_list *scene)
 			tbase = &pm->maps[0].textures[TM_BASE_TYPE];
 			swapped = tbase->GetTexture();
 			tbase->SetTexture(Species_info[db->species].debris_texture.bitmap_id);
+			did_swap = true;
 		}
 	}
 
@@ -1292,7 +1294,7 @@ void debris_render(object * obj, model_draw_list *scene)
 
 	submodel_render_queue( &render_info, scene, pm, pmi, db->submodel_num, &obj->orient, &obj->pos );
 
-	if (tbase != NULL && (swapped!=-1) && pm)	{
+	if (did_swap)	{
 		tbase->SetTexture(swapped);
 	}
 }
