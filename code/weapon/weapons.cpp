@@ -416,7 +416,8 @@ void parse_wi_flags(weapon_info *weaponp)
 			Weapon::Info_Flags::Apply_Recoil,
 			Weapon::Info_Flags::Has_display_name,
 			Weapon::Info_Flags::Vampiric,
-			Weapon::Info_Flags::Detonate_on_expiration
+			Weapon::Info_Flags::Detonate_on_expiration,
+			Weapon::Info_Flags::Firing_pattern_specified
 		};
 
 		// clear all flags except for the ones that are preset by other fields in the weapon
@@ -3262,7 +3263,8 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 			wip->beam_curves.add_curve("Beam Lifetime", weapon_info::BeamCurveOutputs::BEAM_ALPHA_MULT, modular_curves_entry{curve_parse(" Beam Lifetime will not be modified.")});
 		}
 
-		// # of shots (only used for type D beams)
+		// # of shots: the number of aim vectors for antifighter (type D) turret beams, and for fighter beams
+		// without a $Firing Pattern:, the number of firing points per trigger pull (see uses_legacy_fighter_beam_firing)
 		if(optional_string("+Shots:")) {
 			stuff_int(&wip->b_info.beam_shots);
 		}
@@ -4065,6 +4067,7 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 		auto pattern = firing_pattern_from_string(fname);
 		if (pattern.has_value()) {
 			wip->firing_pattern = *pattern;
+			wip->wi_flags.set(Weapon::Info_Flags::Firing_pattern_specified);
 		} else {
 			error_display(0, "\"%s\" is not a valid $Firing Pattern: for weapon %s", fname, wip->name);
 		}
@@ -4682,6 +4685,17 @@ void weapon_post_process_entries()
 
 			if (wi.b_info.beam_num_sections == 0) {
 				Warning(LOCATION, "The beam '%s' has 0 usable sections!", wi.name);
+			}
+
+			// a tabled pattern takes the place of the legacy fighter beam mapping, in which +Shots: was the number of
+			// firing points (for antifighter beams, +Shots: is the turret's aim vector count, which is unaffected)
+			// (ALL_AT_ONCE fires every point, so $Shots: is beams per point and the advice doesn't apply)
+			if (wi.wi_flags[Weapon::Info_Flags::Firing_pattern_specified] && wi.b_info.beam_type != BeamType::ANTIFIGHTER
+				&& wi.firing_pattern != FiringPattern::ALL_AT_ONCE
+				&& wi.b_info.beam_shots > 1 && wi.b_info.beam_shots != wi.shots) {
+				Warning(LOCATION, "Beam '%s' has both a $Firing Pattern: and a +Shots: of %d.  When fired as a fighter beam, the firing pattern takes precedence, "
+					"so $Shots: (currently %d) is the number of firing points per shot and +Shots: is ignored.  "
+					"Set $Shots: to %d to keep the previous number of firing points.", wi.name, wi.b_info.beam_shots, wi.shots, wi.b_info.beam_shots);
 			}
 		}
 
