@@ -17,50 +17,33 @@
 #include "ship/ship.h"
 #include "freespace.h"
 
-namespace scripting {
-namespace api {
+namespace scripting::api
+{
+
+static std::shared_ptr<player> non_owning_player(player* plr)
+{
+	return {plr, [](player*) {}};
+}
 
 player_h::player_h() = default;
 player_h::player_h(player* plr)
-{
-	_plr = plr;
-	_owned = false;
-}
+	: _plr(plr != nullptr ? non_owning_player(plr) : nullptr)
+{}
 player_h::player_h(const player& plr)
+	: _plr(std::make_shared<player>())
 {
-	_plr = new player();
 	_plr->assign(&plr);
-	_owned = true;
 }
 bool player_h::isValid() const { return _plr != nullptr; }
-player* player_h::get() { return _plr; }
-player_h::~player_h()
-{
-	if (_owned)
-		delete _plr;
-}
-player_h::player_h(player_h&& other) noexcept
-	: _owned(std::exchange(other._owned, false)), _plr(std::exchange(other._plr, nullptr))
-{}
-player_h& player_h::operator=(player_h&& other) noexcept
-{
-	if (this != &other)
-	{
-		if (_owned)
-			delete _plr;
-
-		_owned = std::exchange(other._owned, false);
-		_plr = std::exchange(other._plr, nullptr);
-	}
-
-	return *this;
-}
+player* player_h::get() { return _plr.get(); }
+const std::shared_ptr<player>& player_h::getShared() const { return _plr; }
 
 //**********HANDLE: Player
 ADE_OBJ(l_Player, player_h, "player", "Player handle");
 
 
-ADE_VIRTVAR(Stats, l_Player, "scoring_stats stats", "The scoring stats of this player (read-only)", "scoring_stats", "The player stats or invalid handle") {
+ADE_VIRTVAR(Stats, l_Player, "scoring_stats stats", "The scoring stats of this player.  The handle refers to the player's live stats, not a copy.", "scoring_stats", "The player stats or invalid handle")
+{
 	player_h* plr = nullptr;
 	if (!ade_get_args(L, "o", l_Player.GetPtr(&plr)))
 		return ade_set_error(L, "o", l_ScoringStats.Set(scoring_stats_h()));
@@ -68,7 +51,7 @@ ADE_VIRTVAR(Stats, l_Player, "scoring_stats stats", "The scoring stats of this p
 	if (!plr->isValid())
 		return ade_set_error(L, "o", l_ScoringStats.Set(scoring_stats_h()));
 
-	return ade_set_args(L, "o", l_ScoringStats.Set(scoring_stats_h(plr->get()->stats, plr->get())));
+	return ade_set_args(L, "o", l_ScoringStats.Set(scoring_stats_h(plr->getShared())));
 }
 
 ADE_VIRTVAR(ImageFilename, l_Player, "string name", "The image filename of this pilot", "string",
@@ -125,7 +108,8 @@ ADE_VIRTVAR(MultiSquadFilename, l_Player, "string name", "The multiplayer squad 
 	return ade_set_args(L, "s", plr->get()->m_squad_filename);
 }
 
-ADE_VIRTVAR(IsMultiplayer, l_Player, "boolean value", "Determines if this player is currently configured for multiplayer.", "boolean", "true if this is a multiplayer pilot, false otherwise or if the handle is invalid") {
+ADE_VIRTVAR(IsMultiplayer, l_Player, "boolean value", "Determines if this player is currently configured for multiplayer.", "boolean", "true if this is a multiplayer pilot, false otherwise or if the handle is invalid")
+{
 	player_h* plr = nullptr;
 	bool value = false;
 	if (!ade_get_args(L, "o|b", l_Player.GetPtr(&plr), &value))
@@ -145,7 +129,8 @@ ADE_VIRTVAR(IsMultiplayer, l_Player, "boolean value", "Determines if this player
 	return ade_set_args(L, "b", (plr->get()->flags & PLAYER_FLAGS_IS_MULTI) != 0);
 }
 
-ADE_VIRTVAR(WasMultiplayer, l_Player, "boolean value", "Determines if this player is currently configured for multiplayer.", "boolean", "true if this is a multiplayer pilot, false otherwise or if the handle is invalid") {
+ADE_VIRTVAR(WasMultiplayer, l_Player, "boolean value", "Determines if this player is currently configured for multiplayer.", "boolean", "true if this is a multiplayer pilot, false otherwise or if the handle is invalid")
+{
 	player_h* plr = nullptr;
 	bool value = false;
 	if (!ade_get_args(L, "o|b", l_Player.GetPtr(&plr), &value))
@@ -373,15 +358,16 @@ ADE_FUNC(loadCampaign, l_Player, "string campaign", "Loads the specified campaig
 }
 
 scoring_stats_h::scoring_stats_h() = default;
-scoring_stats_h::scoring_stats_h(const scoring_struct& stats, player *player)
+scoring_stats_h::scoring_stats_h(std::shared_ptr<player> plr)
+	: _plr(std::move(plr))
+{}
+scoring_stats_h scoring_stats_h::nonOwning(player* plr)
 {
-	_score = stats;
-	_valid = true;
-	_plr = player;
+	return scoring_stats_h(plr != nullptr ? non_owning_player(plr) : nullptr);
 }
-bool scoring_stats_h::isValid() const { return _valid; }
-scoring_struct* scoring_stats_h::get() { return &_score; }
-player* scoring_stats_h::getPlayer() { return _plr; }
+bool scoring_stats_h::isValid() const { return _plr != nullptr; }
+scoring_struct* scoring_stats_h::get() { return &_plr->stats; }
+player* scoring_stats_h::getPlayer() { return _plr.get(); }
 
 ADE_OBJ(l_ScoringStats, scoring_stats_h, "scoring_stats", "Player related scoring stats.");
 
@@ -562,17 +548,14 @@ ADE_VIRTVAR(MissionPrimaryShotsFired,
 		return ade_set_error(L, "i", -1);
 	}
 
-	int r_val = ssh->get()->mp_shots_fired;
-
 	if (ADE_SETTING_VAR) {
 		if (setv < 0) {
 			setv = 0;
 		}
-		ssh->getPlayer()->stats.mp_shots_fired = setv;
-		r_val = ssh->getPlayer()->stats.mp_shots_fired;
+		ssh->get()->mp_shots_fired = setv;
 	}
 
-	return ade_set_args(L, "i", r_val);
+	return ade_set_args(L, "i", ssh->get()->mp_shots_fired);
 }
 
 ADE_VIRTVAR(MissionPrimaryShotsHit,
@@ -592,17 +575,14 @@ ADE_VIRTVAR(MissionPrimaryShotsHit,
 		return ade_set_error(L, "i", -1);
 	}
 
-	int r_val = ssh->get()->mp_shots_hit;
-
 	if (ADE_SETTING_VAR) {
 		if (setv < 0) {
 			setv = 0;
 		}
-		ssh->getPlayer()->stats.mp_shots_hit = setv;
-		r_val = ssh->getPlayer()->stats.mp_shots_hit;
+		ssh->get()->mp_shots_hit = setv;
 	}
 
-	return ade_set_args(L, "i", r_val);
+	return ade_set_args(L, "i", ssh->get()->mp_shots_hit);
 }
 
 ADE_VIRTVAR(MissionPrimaryFriendlyHit,
@@ -622,17 +602,14 @@ ADE_VIRTVAR(MissionPrimaryFriendlyHit,
 		return ade_set_error(L, "i", -1);
 	}
 
-	int r_val = ssh->get()->mp_bonehead_hits;
-
 	if (ADE_SETTING_VAR) {
 		if (setv < 0) {
 			setv = 0;
 		}
-		ssh->getPlayer()->stats.mp_bonehead_hits = setv;
-		r_val = ssh->getPlayer()->stats.mp_bonehead_hits;
+		ssh->get()->mp_bonehead_hits = setv;
 	}
 
-	return ade_set_args(L, "i", r_val);
+	return ade_set_args(L, "i", ssh->get()->mp_bonehead_hits);
 }
 
 ADE_VIRTVAR(MissionSecondaryShotsFired,
@@ -652,17 +629,14 @@ ADE_VIRTVAR(MissionSecondaryShotsFired,
 		return ade_set_error(L, "i", -1);
 	}
 
-	int r_val = ssh->get()->ms_shots_fired;
-
 	if (ADE_SETTING_VAR) {
 		if (setv < 0) {
 			setv = 0;
 		}
-		ssh->getPlayer()->stats.ms_shots_fired = setv;
-		r_val = ssh->getPlayer()->stats.ms_shots_fired;
+		ssh->get()->ms_shots_fired = setv;
 	}
 
-	return ade_set_args(L, "i", r_val);
+	return ade_set_args(L, "i", ssh->get()->ms_shots_fired);
 }
 
 ADE_VIRTVAR(MissionSecondaryShotsHit,
@@ -682,17 +656,14 @@ ADE_VIRTVAR(MissionSecondaryShotsHit,
 		return ade_set_error(L, "i", -1);
 	}
 
-	int r_val = ssh->get()->ms_shots_hit;
-
 	if (ADE_SETTING_VAR) {
 		if (setv < 0) {
 			setv = 0;
 		}
-		ssh->getPlayer()->stats.ms_shots_hit = setv;
-		r_val = ssh->getPlayer()->stats.ms_shots_hit;
+		ssh->get()->ms_shots_hit = setv;
 	}
 
-	return ade_set_args(L, "i", r_val);
+	return ade_set_args(L, "i", ssh->get()->ms_shots_hit);
 }
 
 ADE_VIRTVAR(MissionSecondaryFriendlyHit,
@@ -712,17 +683,14 @@ ADE_VIRTVAR(MissionSecondaryFriendlyHit,
 		return ade_set_error(L, "i", -1);
 	}
 
-	int r_val = ssh->get()->ms_bonehead_hits;
-
 	if (ADE_SETTING_VAR) {
 		if (setv < 0) {
 			setv = 0;
 		}
-		ssh->getPlayer()->stats.ms_bonehead_hits = setv;
-		r_val = ssh->getPlayer()->stats.ms_bonehead_hits;
+		ssh->get()->ms_bonehead_hits = setv;
 	}
 
-	return ade_set_args(L, "i", r_val);
+	return ade_set_args(L, "i", ssh->get()->ms_bonehead_hits);
 }
 
 ADE_VIRTVAR(MissionTotalKills, l_ScoringStats, "number", "The total number of kills in the current mission.", "number", "The score value")
@@ -737,17 +705,14 @@ ADE_VIRTVAR(MissionTotalKills, l_ScoringStats, "number", "The total number of ki
 		return ade_set_error(L, "i", -1);
 	}
 
-	int r_val = ssh->get()->m_kill_count_ok;
-
 	if (ADE_SETTING_VAR) {
 		if (setv < 0) {
 			setv = 0;
 		}
-		ssh->getPlayer()->stats.m_kill_count_ok = setv;
-		r_val = ssh->getPlayer()->stats.m_kill_count_ok;
+		ssh->get()->m_kill_count_ok = setv;
 	}
 
-	return ade_set_args(L, "i", r_val);
+	return ade_set_args(L, "i", ssh->get()->m_kill_count_ok);
 }
 
 ADE_VIRTVAR(MissionAssists, l_ScoringStats, "number", "The total number of assists in the current mission.", "number", "The score value")
@@ -762,17 +727,14 @@ ADE_VIRTVAR(MissionAssists, l_ScoringStats, "number", "The total number of assis
 		return ade_set_error(L, "i", -1);
 	}
 
-	int r_val = ssh->get()->m_assists;
-
 	if (ADE_SETTING_VAR) {
 		if (setv < 0) {
 			setv = 0;
 		}
-		ssh->getPlayer()->stats.m_assists = setv;
-		r_val = ssh->getPlayer()->stats.m_assists;
+		ssh->get()->m_assists = setv;
 	}
 
-	return ade_set_args(L, "i", r_val);
+	return ade_set_args(L, "i", ssh->get()->m_assists);
 }
 
 ADE_FUNC(getMissionShipclassKills,
@@ -829,7 +791,7 @@ ADE_FUNC(setMissionShipclassKills,
 	if (setv < 0) {
 		setv = 0;
 	}
-	ssh->getPlayer()->stats.m_okKills[ship_idx] = setv;
+	ssh->get()->m_okKills[ship_idx] = setv;
 
 	return ADE_RETURN_TRUE;
 }
@@ -887,5 +849,3 @@ ADE_VIRTVAR(Rank,
 }
 
 }
-}
-

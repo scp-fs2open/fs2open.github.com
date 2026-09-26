@@ -3162,7 +3162,7 @@ ADE_FUNC(getPlayerStats, l_UserInterface_MultiPXO, "string", "Gets a handle of t
 	
 	if (multi_pxo_maybe_get_player(plr_name))
 	{
-		return ade_set_args(L, "o", l_ScoringStats.Set(scoring_stats_h(Multi_pxo_pinfo_player.stats, &Multi_pxo_pinfo_player)));
+		return ade_set_args(L, "o", l_ScoringStats.Set(scoring_stats_h::nonOwning(&Multi_pxo_pinfo_player)));
 	}
 	
 	return ade_set_args(L, "o", l_ScoringStats.Set(scoring_stats_h()));

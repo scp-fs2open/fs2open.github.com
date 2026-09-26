@@ -458,7 +458,7 @@ ADE_FUNC(getStats,
 		return ADE_RETURN_FALSE;
 	}
 
-	return ade_set_args(L, "o", l_ScoringStats.Set(scoring_stats_h(current.getPlayer()->m_player->stats, current.getPlayer()->m_player)));
+	return ade_set_args(L, "o", l_ScoringStats.Set(scoring_stats_h::nonOwning(current.getPlayer()->m_player)));
 }
 
 ADE_FUNC(kickPlayer, l_NetPlayer, nullptr, "Kicks the player from the game", nullptr, nullptr)
