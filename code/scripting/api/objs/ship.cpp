@@ -11,6 +11,7 @@
 #include "object.h"
 #include "order.h"
 #include "parse_object.h"
+#include "player.h"
 #include "ship.h"
 #include "ship_bank.h"
 #include "shipclass.h"
@@ -50,8 +51,8 @@ extern bool sexp_check_flag_arrays(const char *flag_name, Object::Object_Flags &
 extern void sexp_alter_ship_flag_helper(object_ship_wing_point_team &oswpt, bool future_ships, Object::Object_Flags object_flag, Ship::Ship_Flags ship_flag, Mission::Parse_Object_Flags parse_obj_flag, AI::AI_Flags ai_flag, bool set_flag);
 extern void interp_generate_arc_segment(SCP_vector<vec3d> &arc_segment_points, const vec3d *v1, const vec3d *v2, ubyte depth_limit, ubyte depth);
 
-namespace scripting {
-namespace api {
+namespace scripting::api
+{
 
 //**********HANDLE: Ship
 ADE_OBJ_DERIV(l_Ship, object_h, "ship", "Ship handle", l_Object);
@@ -1069,6 +1070,145 @@ ADE_VIRTVAR(Disabled, l_Ship, "boolean", "The disabled state of this ship", "boo
 		return ADE_RETURN_TRUE;
 	else
 		return ADE_RETURN_FALSE;
+}
+
+ADE_VIRTVAR(TotalDamageReceived,
+	l_Ship,
+	"number",
+	"The total damage this ship has received, which scoring uses with the damage records to award kills and assists.  Cannot be set in multiplayer.",
+	"number",
+	"The total damage, or 0 if the handle is invalid")
+{
+	object_h* objh = nullptr;
+	float damage = 0.0f;
+	if (!ade_get_args(L, "o|f", l_Ship.GetPtr(&objh), &damage))
+		return ade_set_error(L, "f", 0.0f);
+
+	if (!objh->isValid())
+		return ade_set_error(L, "f", 0.0f);
+
+	ship* shipp = &Ships[objh->objp()->instance];
+
+	if (ADE_SETTING_VAR && !scoring_setter_blocked())
+		shipp->total_damage_received = std::max(damage, 0.0f);
+
+	return ade_set_args(L, "f", shipp->total_damage_received);
+}
+
+ADE_FUNC(getDamageRecords,
+	l_Ship,
+	nullptr,
+	"Gets the damage this ship has received from each ship still in the mission, which scoring uses to award kills and assists.  Each record is a table with the fields Ship (the damaging ship's name) "
+	"and Damage (a number).",
+	"table[]",
+	"An array of damage records, or an empty table if the handle is invalid")
+{
+	object_h* objh = nullptr;
+	if (!ade_get_args(L, "o", l_Ship.GetPtr(&objh)))
+		return ADE_RETURN_NIL;
+
+	auto records = luacpp::LuaTable::create(L);
+	if (!objh->isValid())
+		return ade_set_args(L, "t", &records);
+
+	ship* shipp = &Ships[objh->objp()->instance];
+
+	int num_records = 0;
+	for (int i = 0; i < MAX_DAMAGE_SLOTS; i++)
+	{
+		if (shipp->damage_ship_id[i] < 0)
+			continue;
+
+		// scoring discards records for damagers that have left the mission, so they are not reported
+		int damager = ship_get_by_signature(shipp->damage_ship_id[i]);
+		if (damager < 0)
+			continue;
+
+		auto record = luacpp::LuaTable::create(L);
+		record.addValue("Ship", Ships[damager].ship_name);
+		record.addValue("Damage", shipp->damage_ship[i]);
+		records.addValue(++num_records, record);
+	}
+
+	return ade_set_args(L, "t", &records);
+}
+
+ADE_FUNC(setDamageRecords,
+	l_Ship,
+	"table[] records",
+	"Replaces the damage this ship has received from other ships, which scoring uses to award kills and assists.  Each record is a table with the fields Ship (the damaging ship's name) "
+	"and Damage (a number), as returned by getDamageRecords.  A record is skipped if its ship is not present in the mission, is this ship, or does not fit in the ship's damage slots.  "
+	"Records naming the same ship are combined, and an empty table clears all records.  TotalDamageReceived is not changed.  Cannot be used in multiplayer.",
+	"number",
+	"The number of records stored, or false if the handle or table is invalid or the game is multiplayer")
+{
+	object_h* objh = nullptr;
+	luacpp::LuaTable records;
+	if (!ade_get_args(L, "ot", l_Ship.GetPtr(&objh), &records))
+		return ADE_RETURN_FALSE;
+
+	if (!objh->isValid() || !records.isValid())
+		return ADE_RETURN_FALSE;
+
+	if (scoring_setter_blocked())
+		return ADE_RETURN_FALSE;
+
+	ship* shipp = &Ships[objh->objp()->instance];
+
+	for (int i = 0; i < MAX_DAMAGE_SLOTS; i++)
+	{
+		shipp->damage_ship_id[i] = -1;
+		shipp->damage_ship[i] = 0.0f;
+	}
+
+	int num_slots = 0;
+	for (size_t i = 1; i <= records.getLength(); i++)
+	{
+		luacpp::LuaTable record;
+		SCP_string name;
+		float damage = 0.0f;
+		if (!records.getValue(i, record) || !record.getValue("Ship", name) || !record.getValue("Damage", damage))
+		{
+			mprintf(("setDamageRecords: record " SIZE_T_ARG " for %s is malformed; skipping it\n", i, shipp->ship_name));
+			continue;
+		}
+
+		auto entry = ship_registry_get(name);
+		if (entry == nullptr || !entry->has_objp()
+			|| (entry->status != ShipStatus::PRESENT && entry->status != ShipStatus::DEATH_ROLL))
+		{
+			mprintf(("setDamageRecords: ship '%s' is not present; skipping its record for %s\n", name.c_str(), shipp->ship_name));
+			continue;
+		}
+
+		// scoring never records a ship's damage to itself
+		if (entry->objp() == objh->objp())
+		{
+			mprintf(("setDamageRecords: skipping %s's record of damage to itself\n", shipp->ship_name));
+			continue;
+		}
+
+		int signature = entry->objp()->signature;
+
+		int slot = 0;
+		while (slot < num_slots && shipp->damage_ship_id[slot] != signature)
+			slot++;
+
+		if (slot == num_slots)
+		{
+			if (num_slots == MAX_DAMAGE_SLOTS)
+			{
+				mprintf(("setDamageRecords: no damage slot left for '%s' on %s; skipping its record\n", name.c_str(), shipp->ship_name));
+				continue;
+			}
+			shipp->damage_ship_id[slot] = signature;
+			num_slots++;
+		}
+
+		shipp->damage_ship[slot] += std::max(damage, 0.0f);
+	}
+
+	return ade_set_args(L, "i", num_slots);
 }
 
 ADE_VIRTVAR(Stealthed, l_Ship, "boolean", "Stealth status of this ship", "boolean", "true if stealthed, false otherwise or on error")
@@ -3306,5 +3446,4 @@ ADE_FUNC(ModifyElectricArcPoints, l_Ship, "number index, table points, [number w
 	return ADE_RETURN_NIL;
 }
 
-}
 }

@@ -43,4 +43,7 @@ class scoring_stats_h
 
 DECLARE_ADE_OBJ(l_ScoringStats, scoring_stats_h);
 
+// True in multiplayer, where Lua may not change scoring data (stats or ship damage records) because only the server's copy is authoritative
+bool scoring_setter_blocked();
+
 }
