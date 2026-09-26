@@ -443,7 +443,6 @@ void scoring_struct::init()
 	m_badge_earned.clear();
 
 	m_score = 0;
-	m_kills.assign(ship_info_size(), 0);
 	m_okKills.assign(ship_info_size(), 0);
 	m_kill_count = 0;
 	m_kill_count_ok = 0;
@@ -486,7 +485,6 @@ bool scoring_struct::operator==(const scoring_struct& rhs) const {
 		&& flight_time == rhs.flight_time && last_flown == rhs.last_flown && last_backup == rhs.last_backup
 		&& m_medal_earned == rhs.m_medal_earned && m_badge_earned == rhs.m_badge_earned
 		&& m_promotion_earned == rhs.m_promotion_earned && m_score == rhs.m_score
-		&& m_kills == rhs.m_kills
 		&& m_okKills == rhs.m_okKills && m_kill_count == rhs.m_kill_count
 		&& m_kill_count_ok == rhs.m_kill_count_ok && m_assists == rhs.m_assists && mp_shots_fired == rhs.mp_shots_fired
 		&& ms_shots_fired == rhs.ms_shots_fired && mp_shots_hit == rhs.mp_shots_hit && ms_shots_hit == rhs.ms_shots_hit
@@ -515,7 +513,6 @@ void scoring_level_init( scoring_struct *scp )
 	scp->ms_bonehead_hits=0;
 	scp->m_bonehead_kills=0;
 
-	scp->m_kills.assign(ship_info_size(), 0);
 	scp->m_okKills.assign(ship_info_size(), 0);
 
 	scp->m_kill_count = 0;
@@ -1081,7 +1078,6 @@ int scoring_eval_kill(const object *ship_objp)
 			}
 				
 			// increment his all-encompassing kills
-			plr->stats.m_kills[si_index]++;
 			plr->stats.m_kill_count++;			
 			
 			// update everyone on this guy's kills if this is multiplayer

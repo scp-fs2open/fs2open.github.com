@@ -778,7 +778,7 @@ ADE_VIRTVAR(MissionAssists, l_ScoringStats, "number", "The total number of assis
 ADE_FUNC(getMissionShipclassKills,
 	l_ScoringStats,
 	"shipclass class",
-	"Returns the number of kills of a specific ship class recorded in this statistics structure for the current mission.",
+	"Returns the number of valid (non-friendly) kills of a specific ship class recorded in this statistics structure for the current mission.",
 	"number",
 	"The kills for that specific ship class")
 {
@@ -798,13 +798,13 @@ ADE_FUNC(getMissionShipclassKills,
 		return ade_set_error(L, "i", -1);
 	}
 
-	return ade_set_args(L, "i", ssh->get()->m_kills[ship_idx]);
+	return ade_set_args(L, "i", ssh->get()->m_okKills[ship_idx]);
 }
 
 ADE_FUNC(setMissionShipclassKills,
 	l_ScoringStats,
 	"shipclass class, number kills",
-	"Sets the number of kills of a specific ship class recorded in this statistics structure for the current "
+	"Sets the number of valid (non-friendly) kills of a specific ship class recorded in this statistics structure for the current "
 	"mission. Returns true if successful.",
 	"boolean",
 	"True if successful")
@@ -829,7 +829,7 @@ ADE_FUNC(setMissionShipclassKills,
 	if (setv < 0) {
 		setv = 0;
 	}
-	ssh->getPlayer()->stats.m_kills[ship_idx] = setv;
+	ssh->getPlayer()->stats.m_okKills[ship_idx] = setv;
 
 	return ADE_RETURN_TRUE;
 }
