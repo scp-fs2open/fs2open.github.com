@@ -348,11 +348,12 @@ enum {
 /*!
  * @brief Current value of an absolute axis action, combined from all of its inputs
  *
- * @details Joystick axes report positions and mouse axes report deltas, so they can't simply be summed.  Instead, the
- * input that moved last wins: a joystick sets the value outright, and the mouse nudges it from wherever it is.  A
- * joystick that has lost control must move past TAKEOVER_THRESHOLD to regain it, so that an idle lever's jitter
- * doesn't fight the other inputs.  A joystick's first reading only takes control if no input has set the value since
- * the last reset.
+ * @details Joystick axes report positions and mouse axes report deltas, so they can't simply be summed.  Keys and buttons
+ * also report positions, one end while released and the other while held.  Instead of summing, the input that moved
+ * last wins: a position sets the value outright, and the mouse nudges it from wherever it is.  A position input that
+ * has lost control must move past TAKEOVER_THRESHOLD to regain it, so that an idle lever's jitter doesn't fight the
+ * other inputs.  A position input's first reading only takes control if no input has set the value since the last
+ * reset.
  */
 struct abs_axis_state
 {
@@ -370,7 +371,7 @@ struct abs_axis_state
 	void reset();
 
 	/*!
-	 * @brief Makes every joystick report again, keeping the value and the input in control.  For when the bindings change.
+	 * @brief Makes every position input report again, keeping the value and the input in control.  For when the bindings change.
 	 */
 	void clear_anchors();
 
@@ -1028,13 +1029,20 @@ int check_control(int id, int key = -1);
  *
  * @param[in]   frametime   Frametime used to scale the mouse axes
  * @param[out]  axis_v      Output array of all control axes, must have size of JOY_NUM_AXIS_ACTIONS
+ * @param[in]   update_abs_axes     Whether the inputs should change the absolute controls, or only report them
  *
  * @details
  * * Clamps output to stay within +/-JOY_AXIS_RANGE.
- * * Should multiple axes be bound to a control, their values are blended with a simple sum.  This is to save a bit of
- *   processing for speed.
+ * * Should multiple axes be bound to a relative control, their values are blended with a simple sum.  This is to save a
+ *   bit of processing for speed.
+ * * Absolute controls are combined by ::abs_axis_state instead.
  */
-void control_get_axes_readings(int *axis_v, float frame_time);
+void control_get_axes_readings(int *axis_v, float frame_time, bool update_abs_axes = true);
+
+/**
+ * @brief Resets the state of the absolute axis actions.  Called at mission start.
+ */
+void control_reset_axes();
 
 /**
  * @brief Marks the given control (by IoActionId) as used
