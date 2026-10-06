@@ -25,7 +25,8 @@ add_file_folder("CFile"
     cfile/cfile.cpp
 )
 
-add_file_folder("Controlconfig"
+add_file_folder("ControlConfig"
+    controlconfig/test_abs_axis.cpp
     controlconfig/test_bindings.cpp
 )
 
