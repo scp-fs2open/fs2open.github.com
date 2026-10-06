@@ -2,6 +2,10 @@
 #include <gtest/gtest.h>
 
 #include <controlconfig/controlsconfig.h>
+#include <io/key.h>
+#include <io/mouse.h>
+
+#include "util/FSTestFixture.h"
 
 namespace
 {
@@ -183,4 +187,95 @@ TEST(AbsAxisStateTests, clear_anchors_keeps_value_from_delta)
 
 	ASSERT_EQ(20000 + THRESHOLD + 1, state.value);
 	ASSERT_EQ(0, state.active);
+}
+
+class AbsAxisReadings : public test::FSTestFixture
+{
+  public:
+	AbsAxisReadings() : test::FSTestFixture(INIT_CFILE) {}
+
+  protected:
+	void SetUp() override
+	{
+		test::FSTestFixture::SetUp();
+		control_config_common_init();
+		key_init();
+		saved_mouse_to_fly = Use_mouse_to_fly;
+		mouse_reset_deltas();
+		control_reset_axes();
+	}
+
+	void TearDown() override
+	{
+		key_flush();
+		key_close();
+		mouse_reset_deltas();
+		Use_mouse_to_fly = saved_mouse_to_fly;
+		control_reset_axes();
+		control_config_common_close();
+		test::FSTestFixture::TearDown();
+	}
+
+	static void bind_throttle(const CC_bind &bind)
+	{
+		Control_config[JOY_ABS_THROTTLE_AXIS].first = bind;
+		Control_config[JOY_ABS_THROTTLE_AXIS].second = CC_bind();
+	}
+
+	static int read_throttle()
+	{
+		int axes[Action::NUM_VALUES] = {0};
+		control_get_axes_readings(axes, 1.0f / 60.0f);
+		mouse_reset_deltas();
+		return axes[Action::ABS_THROTTLE];
+	}
+
+	bool saved_mouse_to_fly = false;
+};
+
+// With mouse flight on, a Joy-0 bind also reads the mouse, whose deltas must not be inverted as positions
+TEST_F(AbsAxisReadings, inverted_mouse_flight_bind_follows_the_mouse)
+{
+	Use_mouse_to_fly = true;
+	bind_throttle(CC_bind(CID_JOY0, JOY_Y_AXIS, CCF_AXIS | CCF_INVERTED));
+
+	ASSERT_EQ(F1_0 / 2, read_throttle());
+
+	mouse_event(0.0f, 0.0f, 0.0f, 10.0f);
+	ASSERT_LT(read_throttle(), F1_0 / 2);
+}
+
+// A key code is outside the axis range, so keys must be handled before the axis bounds check
+TEST_F(AbsAxisReadings, key_is_a_two_position_lever)
+{
+	Use_mouse_to_fly = false;
+	bind_throttle(CC_bind(CID_KEYBOARD, KEY_A));
+
+	ASSERT_EQ(0, read_throttle());
+
+	key_mark(KEY_A, 1, 0);
+	ASSERT_EQ(F1_0, read_throttle());
+
+	key_mark(KEY_A, 0, 0);
+	ASSERT_EQ(0, read_throttle());
+}
+
+// Once another input has set the value, a key only overrides it while held
+TEST_F(AbsAxisReadings, released_key_gives_way_to_the_mouse)
+{
+	Use_mouse_to_fly = false;
+	Control_config[JOY_ABS_THROTTLE_AXIS].first = CC_bind(CID_KEYBOARD, KEY_A);
+	Control_config[JOY_ABS_THROTTLE_AXIS].second = CC_bind(CID_MOUSE, MOUSE_Y_AXIS, CCF_AXIS);
+
+	// the mouse nudges from the released key's end, not from the centered default
+	mouse_event(0.0f, 0.0f, 0.0f, 10.0f);
+	const int mouse_value = read_throttle();
+	ASSERT_GT(mouse_value, 0);
+	ASSERT_LT(mouse_value, F1_0 / 4);
+
+	key_mark(KEY_A, 1, 0);
+	ASSERT_EQ(F1_0, read_throttle());
+
+	key_mark(KEY_A, 0, 0);
+	ASSERT_EQ(mouse_value, read_throttle());
 }
