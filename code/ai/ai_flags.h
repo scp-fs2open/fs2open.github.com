@@ -211,6 +211,7 @@ namespace AI {
 									// d) a ship ordered to guard itself, or to guard a wing it leads (including one that becomes leader mid-mission), treats that goal as unachievable instead of holding it forever
 		Fix_autoaim,				// a) autoaim and auto convergence compute their lead from the firing ship rather than from the player's ship;
 									// b) the player autoaim FOV applies only to player ships, never to AI ones
+		Battle_music_ignores_sensor_visibility,	// e.g. stealth fighters; FS1 never checked visibility
 
 		NUM_VALUES
 	};
