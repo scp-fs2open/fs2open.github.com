@@ -8,6 +8,7 @@
 */
 
 #include "model/modelrender.h"
+#include "model/modelmaterial.h"
 
 #include "asteroid/asteroid.h"
 #include "cmdline/cmdline.h"
@@ -1210,14 +1211,24 @@ void model_render_buffers(model_draw_list* scene, model_material *rendering_mate
 			alpha = forced_alpha;
 		}
 
-		// a .mat file can scale the contribution of each map over time; replaced and forced textures are not scaled
+		// a replacement material removes the maps that it does not define
+		if (replacement_textures != nullptr) {
+			for (int type = TM_BASE_TYPE + 1; type < TM_NUM_TYPES; type++) {
+				if ((*replacement_textures)[rt_begin_index + type] == REPLACE_WITH_NO_MAP)
+					texture_maps[type] = -1;
+			}
+		}
+
+		// a .mat file can scale the contribution of each map over time; a forced texture is not scaled
 		for (int type = 0; type < TM_NUM_TYPES; type++) {
 			bool replaced = replacement_textures != nullptr && (*replacement_textures)[rt_begin_index + type] >= 0;
 
-			if (texture_maps[type] >= 0 && !replaced && forced_texture == -2)
-				map_scalars[type] = tmap->textures[type].GetScalar().Evaluate(elapsed_time);
-			else
+			if (texture_maps[type] < 0 || forced_texture != -2)
 				map_scalars[type] = 1.0f;
+			else if (replaced)
+				map_scalars[type] = replacement_textures->scalars[rt_begin_index + type].Evaluate(elapsed_time);
+			else
+				map_scalars[type] = tmap->textures[type].GetScalar().Evaluate(elapsed_time);
 		}
 
 		if ( (texture_maps[TM_BASE_TYPE] == -1) && !no_texturing && !(debug_flags & MR_DEBUG_NO_DIFFUSE) ) {
@@ -3168,7 +3179,11 @@ void modelinstance_replace_active_texture(polymodel_instance* pmi, const char* o
 			pmi->texture_replace = std::make_shared<model_texture_replace>();
 		}
 
-		pmi->texture_replace->adopt(final_index, texture);
+		texture_material_apply_replacement(*pmi->texture_replace, final_index / TM_NUM_TYPES, final_index % TM_NUM_TYPES, new_name, texture);
+
+		// the replacement holds its own reference, so the reference from loading is no longer needed
+		if (texture >= 0)
+			bm_release_ref(texture);
 	} else
 		Warning(LOCATION, "Invalid texture '%s' used for replacement texture", old_name);
 }
@@ -3223,17 +3238,20 @@ void modelinstance_apply_replacement_textures(polymodel_instance* pmi,
 			}
 
 			int texture = -1;
+			bool loaded = false;
 			for (int i = 0; i < pm->n_textures; i++) {
 				const int tnum = pm->maps[i].FindOriginalTexture(tr.old_texture);
 				if (tnum < 0) {
 					continue;
 				}
 
-				if (texture == -1) {
+				if (!loaded) {
+					loaded = true;
 					texture = model_load_replacement_texture(tr.new_texture);
 
 					// leave out a texture that did not load, so whatever it would have replaced stays visible
-					if (texture == -1) {
+					// (a material that a .mat file defines loads its maps when it is applied)
+					if (texture == -1 && texture_material_find_real(tr.new_texture) == nullptr) {
 						model_log_missing_replacement_texture(tr, class_name, object_name);
 						break;
 					}
@@ -3242,7 +3260,7 @@ void modelinstance_apply_replacement_textures(polymodel_instance* pmi,
 				if (pmi->texture_replace == nullptr) {
 					pmi->texture_replace = std::make_shared<model_texture_replace>();
 				}
-				pmi->texture_replace->reference(i * TM_NUM_TYPES + tnum, texture);
+				texture_material_apply_replacement(*pmi->texture_replace, i, tnum, tr.new_texture, texture);
 			}
 
 			// each slot took its own reference, so the one from loading is no longer needed

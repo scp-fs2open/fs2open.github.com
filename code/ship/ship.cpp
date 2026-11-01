@@ -53,6 +53,7 @@
 #include "missionui/redalert.h"
 #include "mod_table/mod_table.h"
 #include "model/model.h"
+#include "model/modelmaterial.h"
 #include "model/modelrender.h"
 #include "model/modelreplace.h"
 #include "model/animation/modelanimation_driver.h"

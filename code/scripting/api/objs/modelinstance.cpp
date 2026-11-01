@@ -60,10 +60,10 @@ ADE_INDEXER(l_ModelInstanceTextures, "number/string IndexOrTextureFilename", "Ge
 		}
 
 		// nil or an invalid texture handle clears the replacement
-		if (tdx != nullptr)
-			pmi->texture_replace->reference(final_index, tdx->handle);
-		else if (lua_isnil(L, 3))
-			pmi->texture_replace->clear(final_index);
+		if (tdx != nullptr || lua_isnil(L, 3)) {
+			pmi->texture_replace->reference(final_index, tdx != nullptr ? tdx->handle : -1);
+			pmi->texture_replace->scalars[final_index] = texture_scalar();
+		}
 	}
 
 	if (pmi->texture_replace != nullptr && ((*pmi->texture_replace)[final_index] >= 0 || (*pmi->texture_replace)[final_index] == REPLACE_WITH_INVISIBLE))
