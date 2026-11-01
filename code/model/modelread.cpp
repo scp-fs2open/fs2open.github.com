@@ -3357,10 +3357,16 @@ void model_load_texture(polymodel *pm, int i, const char *file)
 	texture_map *tmap = &pm->maps[i];
 	tmap->Clear();
 
-	// a .mat file for this name replaces the suffix search; empty slots in it stay empty
+	// every texture loads through a material: a .mat file, a pseudomaterial built from the image files, or,
+	// for a name that was not on disk at startup, a default material; empty slots in it stay empty
 	const texture_material_def *mat = texture_material_find(tmp_name);
-	if (mat != nullptr)
+	texture_material_def default_mat;
+	if (mat != nullptr) {
 		tmap->mat_name = mat->name;
+	} else {
+		default_mat = texture_material_make_default(tmp_name);
+		mat = &default_mat;
+	}
 
 	// load a slot of a .mat file: a single color becomes an in-memory texture, a file name loads an image
 	auto load_slot = [&](const texture_material_slot &slot, texture_info *ti) {
@@ -3372,20 +3378,10 @@ void model_load_texture(polymodel *pm, int i, const char *file)
 		ti->SetScalar(slot.scalar);
 	};
 
-	// load one optional map, either from the .mat file or by appending the suffix to the model's texture name
+	// load one optional map from the material
 	auto load_map = [&](int type, texture_info *ti) {
-		if (mat != nullptr) {
-			ti->clear();
-			load_slot(mat->maps[type], ti);
-			return;
-		}
-
-		char map_name[MAX_FILENAME_LEN];
-		strcpy_s(map_name, file);
-		strcat_s(map_name, MODEL_TEXTURE_SUFFIXES.at(type).c_str());
-		strlwr(map_name);
-
-		ti->LoadTexture(map_name, pm->filename);
+		ti->clear();
+		load_slot(mat->maps[type], ti);
 	};
 
 	//WMC - IMPORTANT!!
@@ -3412,11 +3408,7 @@ void model_load_texture(polymodel *pm, int i, const char *file)
 			tmap->is_ambient = true;
 		}
 
-		if (mat != nullptr) {
-			load_slot(mat->maps[TM_BASE_TYPE], tbase);
-		} else {
-			tbase->LoadTexture(tmp_name, pm->filename);
-		}
+		load_slot(mat->maps[TM_BASE_TYPE], tbase);
 		
 		if ( tbase->GetTexture() < 0 ) {
 			Warning(LOCATION, "Couldn't open texture '%s'\nreferenced by model '%s'\n", tmp_name, pm->filename);
@@ -5313,6 +5305,7 @@ void model_instance_load_replacement_textures(polymodel_instance *pmi, const SCP
 	for (const auto &tr : replacements)
 	{
 		int new_tex = -1;
+		bool loaded = false;
 
 		// look for textures
 		for (int j = 0; j < pm->n_textures; j++)
@@ -5322,21 +5315,24 @@ void model_instance_load_replacement_textures(polymodel_instance *pmi, const SCP
 				continue;
 
 			// load the replacement the first time it is actually needed, and only once; each slot takes its own reference
-			if (new_tex == -1)
+			if (!loaded)
 			{
+				loaded = true;
+
 				if (!stricmp(tr.new_texture, "invisible"))
 					new_tex = REPLACE_WITH_INVISIBLE;
 				else
 					new_tex = bm_load_either(tr.new_texture);
 
-				if (new_tex == -1)
+				// a material that a .mat file defines loads its maps when it is applied
+				if (new_tex == -1 && texture_material_find_real(tr.new_texture) == nullptr)
 				{
 					mprintf(("Could not load replacement texture %s for model %s\n", tr.new_texture, pm->filename));
 					break;
 				}
 			}
 
-			pmi->texture_replace->reference(j * TM_NUM_TYPES + tnum, new_tex);
+			texture_material_apply_replacement(*pmi->texture_replace, j, tnum, tr.new_texture, new_tex);
 		}
 
 		// and the reference from loading is no longer needed (the check skips REPLACE_WITH_INVISIBLE)

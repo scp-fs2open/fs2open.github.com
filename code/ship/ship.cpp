@@ -53,6 +53,7 @@
 #include "missionui/redalert.h"
 #include "mod_table/mod_table.h"
 #include "model/model.h"
+#include "model/modelmaterial.h"
 #include "model/modelrender.h"
 #include "model/modelreplace.h"
 #include "model/animation/modelanimation_driver.h"
@@ -6829,7 +6830,7 @@ void ship::apply_replacement_textures(const SCP_vector<texture_replace> &replace
 
 			int tnum = tmap->FindOriginalTexture(tr.old_texture);
 			if (tnum > -1)
-				pmi->texture_replace->reference(j * TM_NUM_TYPES + tnum, tr.new_texture_id);
+				texture_material_apply_replacement(*pmi->texture_replace, j, tnum, tr.new_texture, tr.new_texture_id);
 		}
 	}
 }
