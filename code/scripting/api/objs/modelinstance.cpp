@@ -63,6 +63,7 @@ ADE_INDEXER(l_ModelInstanceTextures, "number/string IndexOrTextureFilename", "Ge
 		if (tdx != nullptr || lua_isnil(L, 3)) {
 			pmi->texture_replace->reference(final_index, tdx != nullptr ? tdx->handle : -1);
 			pmi->texture_replace->scalars[final_index] = texture_scalar();
+			pmi->texture_replace->glow_params[final_index] = texture_glow_params();
 		}
 	}
 

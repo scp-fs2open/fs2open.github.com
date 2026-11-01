@@ -99,6 +99,24 @@ void parse_texture_material(const char* filename)
 				}
 			}
 
+			// the glow slot has two more settings; they stay at the defaults if the file does not set them
+			if (kw.type == TM_GLOW_TYPE) {
+				if (optional_string("+Intensity:")) {
+					stuff_float(&slot.glow.intensity);
+					if (slot.glow.intensity < 0.0f) {
+						Warning(LOCATION, "+Intensity of %s in '%s' must not be negative. The value is set to zero.", kw.keyword, filename);
+						slot.glow.intensity = 0.0f;
+					}
+				}
+				if (optional_string("+SrgbMultiplier:")) {
+					stuff_float(&slot.glow.srgb_multiplier);
+					if (slot.glow.srgb_multiplier < 0.0f) {
+						Warning(LOCATION, "+SrgbMultiplier of %s in '%s' must not be negative. The value is set to zero.", kw.keyword, filename);
+						slot.glow.srgb_multiplier = 0.0f;
+					}
+				}
+			}
+
 			if (has_color_value && !slot.file.empty()) {
 				error_display(1, "%s in '%s' has both a file name and a +Color value. Use only one. The slot is ignored.", kw.keyword, filename);
 				continue;
@@ -245,6 +263,7 @@ void texture_material_apply_replacement(model_texture_replace& dest, int tmap_in
 		// the caller keeps its own reference on new_id
 		dest.reference(base_index + slot, new_id);
 		dest.scalars[base_index + slot] = texture_scalar();
+		dest.glow_params[base_index + slot] = texture_glow_params();
 		return;
 	}
 
@@ -258,6 +277,8 @@ void texture_material_apply_def(model_texture_replace& dest, int tmap_index, con
 	for (int type = 0; type < TM_NUM_TYPES; type++) {
 		const auto& map = def.maps[type];
 		int handle;
+		// someone else owns a color bitmap, so the replacement takes its own reference on it
+		bool borrowed = false;
 
 		if (map.has_color) {
 			if (owned_color_bitmaps != nullptr) {
@@ -268,13 +289,7 @@ void texture_material_apply_def(model_texture_replace& dest, int tmap_index, con
 			} else {
 				handle = model_get_shared_color_bitmap(map.color);
 			}
-
-			// someone else owns the color bitmap, so the replacement takes its own reference
-			if (handle >= 0) {
-				dest.reference(base_index + type, handle);
-				dest.scalars[base_index + type] = map.scalar;
-				continue;
-			}
+			borrowed = true;
 		} else if (!map.file.empty()) {
 			handle = bm_load_either(map.file.c_str());
 		} else {
@@ -287,9 +302,14 @@ void texture_material_apply_def(model_texture_replace& dest, int tmap_index, con
 			handle = (type == TM_BASE_TYPE) ? -1 : REPLACE_WITH_NO_MAP;
 		}
 
-		// the replacement takes the reference from loading; adopt() also keeps the sentinels as they are
-		dest.adopt(base_index + type, handle);
+		if (borrowed && handle >= 0) {
+			dest.reference(base_index + type, handle);
+		} else {
+			// the replacement takes the reference from loading; adopt() also keeps the sentinels as they are
+			dest.adopt(base_index + type, handle);
+		}
 		dest.scalars[base_index + type] = map.scalar;
+		dest.glow_params[base_index + type] = map.glow;
 	}
 }
 
