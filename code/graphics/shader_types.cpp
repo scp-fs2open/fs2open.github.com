@@ -121,6 +121,9 @@ static ShaderTypeInfo SHADER_TYPES[] = {
 	{ SDR_TYPE_MOTION_VECTORS, "post-v.sdr", "motion-vector-f.sdr", nullptr,
 		{ VATTRIB_POSITION, VATTRIB_TEXCOORD }, "Motion vectors", false },
 
+	{ SDR_TYPE_LENS_FLARE, "lensflare-v.sdr", "lensflare-f.sdr", nullptr,
+		{ VATTRIB_POSITION }, "Physically-based lens flare", false },
+
 	// The CORTAO screen-space ambient occlusion passes (Vulkan and OpenGL)
 	{ SDR_TYPE_CORTAO_PREPASS, "post-v.sdr", "cortao-prepass-f.sdr", nullptr,
 		{ VATTRIB_POSITION, VATTRIB_TEXCOORD }, "CORTAO prepass", false },
