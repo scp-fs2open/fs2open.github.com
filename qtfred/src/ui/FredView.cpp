@@ -927,14 +927,10 @@ void FredView::on_mission_loaded(const std::string& filepath) {
 
 	// a recovered autosave saves to its mission's file, as in FRED; an empty path means it failed to load
 	const bool recovered = !_recoveredFromPath.isEmpty() && !filepath.empty();
-	if (recovered) {
+	if (recovered)
 		fred->setCurrentMissionPath(_recoveredFromPath);
-	} else if (fred->currentMissionPath().endsWith(".fsm", Qt::CaseInsensitive)) {
-		// FS1 sources are loaded to edit, not saved back to their own path, so they start untitled
-		fred->setCurrentMissionPath({});
-	}
 
-	// The current path is empty for a new mission and a template.
+	// The current path is empty for a new mission, a template, and an FS1 import.
 	showCurrentMissionFile();
 	if (!fred->currentMissionPath().isEmpty())
 		addToRecentFiles(fred->currentMissionPath());
