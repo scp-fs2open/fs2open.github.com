@@ -50,7 +50,11 @@ class FredView: public QMainWindow, public IDialogProvider {
 	~FredView() override;
 	void setEditor(Editor* editor, EditorViewport* viewport);
 
-	void loadMissionFile(const QString& pathName, int flags = 0);
+	/**
+	 * @brief Loads a mission file after the prompt to save the current mission.
+	 * @param offerAutosaveRecovery false if the load must not offer a newer autosave (for example Revert).
+	 */
+	void loadMissionFile(const QString& pathName, int flags = 0, bool offerAutosaveRecovery = true);
 	void registerMissionToolDialog(QWidget* dialog, std::function<QWidget*()> reopen);
 
 	QSurface* getRenderSurface();
@@ -230,7 +234,7 @@ class FredView: public QMainWindow, public IDialogProvider {
 	bool closeMissionToolDialogs(SCP_vector<ClosedToolDialog>& closed);
 	static void reopenMissionToolDialogs(const SCP_vector<ClosedToolDialog>& closed);
 
-	void on_mission_loaded(const std::string& filepath);
+	void on_mission_loaded(const std::string& filepath, bool hasUnsavedContent);
 
 	void connectActionToViewSetting(QAction* option, bool* destination);
 	void connectActionToViewSetting(QAction* option, std::vector<bool>* vector, size_t idx);
@@ -297,7 +301,6 @@ class FredView: public QMainWindow, public IDialogProvider {
 	QAction* _controlModeCamera = nullptr;
 	QAction* _controlModeCurrentShip = nullptr;
 
-	QString _recoveredFromPath;
 	MissionFormat _missionSaveFormat = MissionFormat::STANDARD;
 
 	std::unique_ptr<Ui::FredView> ui;

@@ -67,7 +67,12 @@ class Editor : public QObject {
 
 	void createNewMission();
 
-	bool maybeUseAutosave(std::string& filepath);
+	/**
+	 * @brief Returns the autosave file for a mission path, or the untitled autosave file for an empty path.
+	 * @details The name contains a hash of the full path. Thus two missions with the same file name in
+	 * different folders do not share an autosave.
+	 */
+	QString autosavePathFor(const QString& missionPath) const;
 
 	void startAutosaveTimer(int intervalSeconds);
 	void stopAutosaveTimer();
@@ -84,10 +89,15 @@ class Editor : public QObject {
 	 * @brief Loads a mission.
 	 * @param filepath The file to load.
 	 * @param flags The MPF_* parse flags. A file with the .fst extension always loads as a template.
+	 * @param offerAutosaveRecovery If true and a newer autosave exists, ask the user to load the autosave.
+	 * @param keepCurrent If true and the file is missing or damaged, the open mission stays. The caller must then
+	 * start the autosave timer again.
 	 * @details On success, currentMissionPath() is the file that Save writes to, and missionLoaded() sends it.
-	 * @return true if the mission loaded. On failure, the editor shows an error and creates a new mission.
+	 * A recovered autosave belongs to filepath, and its content is not saved yet.
+	 * @return true if the mission loaded. On failure, the editor shows an error, and creates a new mission if the
+	 * open mission does not stay.
 	 */
-	bool loadMission(const std::string& filepath, int flags = 0);
+	bool loadMission(const std::string& filepath, int flags = 0, bool offerAutosaveRecovery = false, bool keepCurrent = false);
 
 	void markObject(int objId);
 	void unmarkObject(int objId);
@@ -154,8 +164,9 @@ class Editor : public QObject {
 	 */
 	/**
 	 * @param filepath The value of currentMissionPath().
+	 * @param hasUnsavedContent true if the mission content is not in that file (a recovered autosave).
 	 */
-	void missionLoaded(const std::string& filepath);
+	void missionLoaded(const std::string& filepath, bool hasUnsavedContent);
 
 	/**
 	 * @brief A signal emitted when the mission has changed somehow
@@ -283,6 +294,12 @@ class Editor : public QObject {
 
   private slots:
 	void performTimedAutosave();
+
+	/**
+	 * @brief Asks the user to load the autosave of a mission if the autosave is newer than the mission file.
+	 * @return The autosave path with native separators, or an empty string if the mission file stays.
+	 */
+	QString askToUseNewerAutosave(const QString& missionPath);
 
   private: // NOLINT(readability-redundant-access-specifiers)
 	QTimer*  _autosaveTimer        = nullptr;
