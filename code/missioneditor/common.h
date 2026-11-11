@@ -5,6 +5,7 @@
 
 #include <functional>
 
+enum class ArrivalLocation;
 class object;
 
 // Default AWACS range applied when the nebula intensity is unset or invalid
@@ -81,6 +82,11 @@ anchor_t target_to_anchor(int target);
 
 // Points an anchor at a new target and clears the hangar paths picked on the old one.  Returns whether the anchor changed.
 bool set_anchor_target(anchor_t& anchor, int& path_mask, int target);
+
+// The smallest arrival distance that the editors accept for an arrival location and anchor.
+// It is 0 for a location that uses no distance. Near a ship it is min(500, 2 * radius of the target ship).
+// For a special anchor (for example "<any friendly>") it is 1, because the distance must be greater than 0.
+int arrival_min_distance(ArrivalLocation location, anchor_t anchor);
 
 // ship::group holds the editor selection groups, one bit for each group. The value -1 means "in no group":
 // a mission without +Group gives -1, and the mission save writes +Group only for a value of 0 or more.
