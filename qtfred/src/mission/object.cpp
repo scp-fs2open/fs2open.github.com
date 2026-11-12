@@ -27,6 +27,25 @@ void object_moved(object *objp)
 	}
 }
 
+int marked_objects_moved(int first_objnum)
+{
+	object* first = nullptr;
+	if (first_objnum >= 0 && first_objnum < MAX_OBJECTS && Objects[first_objnum].type != OBJ_NONE &&
+		Objects[first_objnum].flags[Object::Object_Flags::Marked]) {
+		first = &Objects[first_objnum];
+		object_moved(first);
+	}
+
+	int count = (first != nullptr) ? 1 : 0;
+	for (auto objp = GET_FIRST(&obj_used_list); objp != END_OF_LIST(&obj_used_list); objp = GET_NEXT(objp)) {
+		if (objp != first && objp->flags[Object::Object_Flags::Marked]) {
+			object_moved(objp);
+			count++;
+		}
+	}
+	return count;
+}
+
 bool query_valid_object(int index)
 {
 	bool obj_found = false;
