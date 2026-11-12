@@ -32,6 +32,7 @@
 #include <graphics/light.h>
 #include <mod_table/mod_table.h>
 #include <cfile/cfile.h>
+#include <missioneditor/common.h>
 
 #include <functional>
 #include <optional>
@@ -44,14 +45,13 @@
 namespace {
 const float CONVERT_DEGREES = 57.29578f; // conversion factor from radians to degrees
 
-const float FRED_DEFAULT_HTL_FOV = 0.485f;
 const float FRED_DEAFULT_HTL_DRAW_DIST = 300000.0f;
 
 const int FRED_COLOUR_WHITE = 0xffffff;
 const int FRED_COLOUR_YELLOW_GREEN = 0xc8ff00;
 
 // The field of view of the HTL projection. The shadow cascades must fit this projection.
-const float FRED_HTL_PROJ_FOV = (4.0f / 9.0f) * PI * FRED_DEFAULT_HTL_FOV;
+const float FRED_HTL_PROJ_FOV = (4.0f / 9.0f) * PI * EDITOR_DEFAULT_FOV;
 
 void enable_htl() {
 	gr_set_proj_matrix(FRED_HTL_PROJ_FOV,
@@ -1057,7 +1057,7 @@ void FredRenderer::render_frame(int cur_object_index,
 	font::set_font(font::FONT1);
 	light_reset();
 
-	g3_set_view_matrix(&_viewport->camera.eye_pos, &_viewport->camera.eye_orient, 0.5f);
+	g3_set_view_matrix(&_viewport->camera.eye_pos, &_viewport->camera.eye_orient, EDITOR_DEFAULT_FOV);
 
 	// Optionally run the 3D world through the game's HDR post-processing pipeline (bloom,
 	// tonemapping) instead of drawing straight to the default framebuffer.
@@ -1227,7 +1227,7 @@ void FredRenderer::render_frame(int cur_object_index,
 	gr_reset_clip();
 
 	g3_start_frame(0); // ** Accounted for
-	g3_set_view_matrix(&_viewport->camera.eye_pos, &_viewport->camera.eye_orient, 0.5f);
+	g3_set_view_matrix(&_viewport->camera.eye_pos, &_viewport->camera.eye_orient, EDITOR_DEFAULT_FOV);
 }
 void FredRenderer::resize(int width, int height) {
 	// Make sure the following call targets the right view port
