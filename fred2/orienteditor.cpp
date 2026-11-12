@@ -368,8 +368,8 @@ void orient_editor::OnOK()
 		}
 	}
 
-	// do post-move cleanup
-	if (change_pos) {
+	// do post-move cleanup. A rotation also moves the docked partners.
+	if (change_pos || change_orient || m_point_to || origin_objp) {
 		for (auto ptr = GET_FIRST(&obj_used_list); ptr != END_OF_LIST(&obj_used_list); ptr = GET_NEXT(ptr)) {
 			if (ptr->flags[Object::Object_Flags::Marked]) {
 				object_moved(ptr);
