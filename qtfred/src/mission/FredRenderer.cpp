@@ -50,11 +50,9 @@ const float FRED_DEAFULT_HTL_DRAW_DIST = 300000.0f;
 const int FRED_COLOUR_WHITE = 0xffffff;
 const int FRED_COLOUR_YELLOW_GREEN = 0xc8ff00;
 
-// The field of view of the HTL projection. The shadow cascades must fit this projection.
-const float FRED_HTL_PROJ_FOV = (4.0f / 9.0f) * PI * EDITOR_DEFAULT_FOV;
-
 void enable_htl() {
-	gr_set_proj_matrix(FRED_HTL_PROJ_FOV,
+	// g3_set_view_matrix() sets Proj_fov from its zoom, so the projection always uses the field of view of the g3 view
+	gr_set_proj_matrix(Proj_fov,
 					   gr_screen.aspect * static_cast<float>(gr_screen.clip_width)
 						   / static_cast<float>(gr_screen.clip_height),
 					   1.0f,
@@ -95,10 +93,10 @@ struct ScenePostProcessing {
  */
 void render_shadows(const std::function<bool(object*)>& filter) {
 	// Use the projection of the model pass, so that the cascades fit the frustum that the user looks
-	// through. Proj_fov and the draw distances of the game are different from it.
+	// through. enable_htl() also uses Proj_fov, but not the draw distances of the game.
 	enable_htl();
 
-	shadows_render_all(FRED_HTL_PROJ_FOV, &Eye_matrix, &Eye_position, nullptr, nullptr, nullptr, filter);
+	shadows_render_all(Proj_fov, &Eye_matrix, &Eye_position, nullptr, nullptr, nullptr, filter);
 
 	disable_htl();
 }
