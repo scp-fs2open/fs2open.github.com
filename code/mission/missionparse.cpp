@@ -9129,7 +9129,13 @@ int insert_subsys_status(p_object *pobjp)
 	// we also have to adjust all the indexes in existing parse objects
 	// (each p_object's subsys_index points to subsystem 0 in its list)
 	for (auto &pobj : Parse_objects)
+	{
+		// skip this p_object: if it had no subsystems, its base index equals new_index but must stay put
+		if (&pobj == pobjp)
+			continue;
+
 		array_adjust_index_for_insertion(pobj.subsys_index, new_index);
+	}
 	if (Arriving_support_ship != nullptr)
 		array_adjust_index_for_insertion(Arriving_support_ship->subsys_index, new_index);
 
