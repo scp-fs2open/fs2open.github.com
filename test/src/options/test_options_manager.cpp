@@ -32,6 +32,7 @@ class OptionsManagerOverride : public ::testing::Test {
 	{
 		OptionsManager::instance()->clearOverrides();
 		OptionsManager::instance()->discardChanges();
+		OptionsManager::instance()->clearRequirements();
 	}
 };
 
@@ -1253,4 +1254,38 @@ TEST_F(EnforcedOptions, EnforcedCockpitFovSurvivesTheToggle)
 	EXPECT_FLOAT_EQ(std::get<float>(COCKPIT_ZOOM_DEFAULT), std::get<float>(VIEWER_ZOOM_DEFAULT));
 	EXPECT_TRUE(toggle->valueChanged(json_true()));
 	EXPECT_FLOAT_EQ(std::get<float>(COCKPIT_ZOOM_DEFAULT), 0.625f);
+}
+
+// The in-game options dialog reads this record to grey out an option whose requirement the running renderer
+// does not meet. This test checks only the record; the dialog is ImGui code with no test.
+TEST_F(OptionsManagerOverride, RequirementIsQueryable)
+{
+	auto* mgr = OptionsManager::instance();
+
+	ASSERT_FALSE(mgr->getRequirement("Test.Requirement.NeverSet").has_value());
+
+	mgr->setRequirement("Test.Requirement.Set", "opengl", "Needs the OpenGL renderer");
+	auto requirement = mgr->getRequirement("Test.Requirement.Set");
+	ASSERT_TRUE(requirement.has_value());
+	ASSERT_EQ(requirement->first, "opengl");
+	ASSERT_EQ(requirement->second, "Needs the OpenGL renderer");
+
+	mgr->clearRequirements();
+	ASSERT_FALSE(mgr->getRequirement("Test.Requirement.Set").has_value());
+}
+
+TEST(OptionRequirement, MetByTheMatchingRendererOnly)
+{
+	ASSERT_TRUE(gr_option_requirement_met("opengl", GraphicsAPI::OpenGL));
+	ASSERT_FALSE(gr_option_requirement_met("opengl", GraphicsAPI::Vulkan));
+	ASSERT_TRUE(gr_option_requirement_met("vulkan", GraphicsAPI::Vulkan));
+	ASSERT_FALSE(gr_option_requirement_met("vulkan", GraphicsAPI::OpenGL));
+	ASSERT_FALSE(gr_option_requirement_met("vulkan", GraphicsAPI::Stub));
+}
+
+// A requirement the UI cannot judge (e.g. "raytracing") must never grey out a control.
+TEST(OptionRequirement, UnknownRequirementCountsAsMet)
+{
+	ASSERT_TRUE(gr_option_requirement_met("raytracing", GraphicsAPI::OpenGL));
+	ASSERT_TRUE(gr_option_requirement_met("", GraphicsAPI::Vulkan));
 }
