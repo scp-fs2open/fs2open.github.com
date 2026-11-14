@@ -192,6 +192,12 @@ class OptionsManager {
 	// Records whether this machine meets a requirement, for describeOptions(); requirements never recorded are Unknown
 	void setRequirementSupport(const SCP_string& requirement, RequirementSupport support);
 
+	// The requirement and explanation given to setRequirement() for this key, if any
+	std::optional<std::pair<SCP_string, SCP_string>> getRequirement(const SCP_string& key) const;
+
+	// Removes all requirements. For tests.
+	void clearRequirements();
+
 	// Puts back what loadInitialValues() removed and forgets its record. For tests, which share this singleton.
 	void forgetLoadedOptions();
 
