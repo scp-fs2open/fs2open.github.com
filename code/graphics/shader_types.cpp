@@ -130,6 +130,10 @@ static ShaderTypeInfo SHADER_TYPES[] = {
 
 	{ SDR_TYPE_CORTAO_FILTER, "post-v.sdr", "cortao-filter-f.sdr", nullptr,
 		{ VATTRIB_POSITION, VATTRIB_TEXCOORD }, "CORTAO filter pass", false },
+
+	// OpenGL-only
+	{ SDR_TYPE_DOF, "post-v.sdr", "dof-f.sdr", nullptr,
+		{ VATTRIB_POSITION, VATTRIB_TEXCOORD }, "Depth of field", false },
 };
 // clang-format on
 
