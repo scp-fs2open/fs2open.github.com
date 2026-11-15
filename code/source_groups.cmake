@@ -250,7 +250,10 @@ add_file_folder("Default files\\\\data\\\\effects"
 	def_files/data/effects/cortao-main-f.sdr
 	def_files/data/effects/cortao-prepass-f.sdr
 	def_files/data/effects/envmap-sphere-warp-f.sdr
+	def_files/data/effects/dof-common.sdr
 	def_files/data/effects/dof-f.sdr
+	def_files/data/effects/dof-neighbor-f.sdr
+	def_files/data/effects/dof-tile-f.sdr
 	def_files/data/effects/fog-f.sdr
 	def_files/data/effects/fxaa-f.sdr
 	def_files/data/effects/fxaa-v.sdr
