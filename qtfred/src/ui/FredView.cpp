@@ -994,7 +994,7 @@ void FredView::updateRecentFileList() {
 	ui->menuRe_cent_Files->setEnabled(!recentFiles.empty());
 
 	// Now add the individual files as actions
-	for (auto& path : recentFiles) {
+	for (const auto& path : recentFiles) {
 		auto action = new QAction(path, ui->menuRe_cent_Files);
 		connect(action, &QAction::triggered, this, &FredView::recentFileOpened);
 
