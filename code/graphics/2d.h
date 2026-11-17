@@ -108,6 +108,9 @@ int gr_texture_filter_setting();
 // write to the config that the game reads. With the in-game options on, use an option override.
 extern int Gr_texture_filter_override;
 
+// true when OpenGL scales the final frame to the window with nearest filtering (Graphics.UpscaleFilter)
+bool gr_upscale_nearest();
+
 extern bool Gr_post_processing_enabled;
 
 extern bool Gr_enable_vsync;
