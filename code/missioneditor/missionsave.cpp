@@ -2574,8 +2574,36 @@ int Fred_mission_save::save_mission_file(const char* pathname)
 	save_mission_internal(savepath);
 
 	if (!err) {
-		if (!replace_mission_file(savepath, pathname, save_config.create_bak_file)) {
-			err = -1;
+		if (save_config.create_bak_file) {
+			char backup_name[MAX_PATH_LEN];
+
+			strcpy_s(backup_name, pathname);
+
+			// drop extension
+			auto ext_ch = strrchr(backup_name, '.');
+			if (ext_ch != nullptr)
+				*ext_ch = 0;
+
+			strcat_s(backup_name, ".bak");
+#ifdef _WIN32
+			cf_attrib(pathname, 0, FILE_ATTRIBUTE_READONLY, CF_TYPE_MISSIONS);
+#endif
+			cf_delete(backup_name, CF_TYPE_MISSIONS);
+			// This rename fails if the mission file does not exist yet. That is correct for a new file.
+			cf_rename(pathname, backup_name, CF_TYPE_MISSIONS);
+		}
+#ifdef _WIN32
+		else {
+			// A replace fails on a read-only file.
+			cf_attrib(pathname, 0, FILE_ATTRIBUTE_READONLY, CF_TYPE_MISSIONS);
+		}
+#endif
+
+		// Replace the old mission file in one step. If the rename fails, the old file stays and the new content is
+		// only in the temporary file. Report an error.
+		if (cf_rename(savepath, pathname, CF_TYPE_MISSIONS, CF_LOCATION_ALL, true) != CF_RENAME_SUCCESS) {
+			mprintf(("Could not rename '%s' to '%s'. The mission is not saved.\n", savepath, pathname));
+			err = -19;
 		}
 	}
 
