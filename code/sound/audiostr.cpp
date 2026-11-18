@@ -1024,7 +1024,7 @@ int audiostream_open( const char *filename, int type )
 	char fname[MAX_FILENAME_LEN];
 	// copy filename, since we might modify it
 	if (type == ASF_VOICE)
-		strcpy_s(fname, cf_localize_filename(filename, CF_TYPE_ANY, NUM_AUDIO_EXT, audio_ext_list).c_str());
+		strcpy_s(fname, cf_localize_voice_filename(filename, CF_TYPE_ANY, NUM_AUDIO_EXT, audio_ext_list).c_str());
 	else
 		strcpy_s(fname, filename);
 
@@ -1065,7 +1065,7 @@ bool audiostream_get_voice_info(const char* filename, sound::AudioFileProperties
 	props = {};
 	size = 0;
 
-	SCP_string name = cf_localize_filename(filename, CF_TYPE_ANY, NUM_AUDIO_EXT, audio_ext_list);
+	SCP_string name = cf_localize_voice_filename(filename, CF_TYPE_ANY, NUM_AUDIO_EXT, audio_ext_list);
 	const auto dot = name.rfind('.');
 	// a short suffix can be part of the name, as in audiostream_open()
 	if (dot != SCP_string::npos && name.length() - dot > 2) {
