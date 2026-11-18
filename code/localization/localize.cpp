@@ -24,6 +24,7 @@
 #include "utils/unicode.h"
 
 #include <optional>
+#include <stdexcept>
 
 // ------------------------------------------------------------------------------------------------------------
 // LOCALIZE DEFINES/VARS
@@ -66,7 +67,7 @@ bool *Lcl_unexpected_tstring_check = nullptr;
 // NOTE: with map storage of XSTR strings, the indexes no longer need to be contiguous,
 // but internal strings should still increment XSTR_SIZE to avoid collisions.
 // retail XSTR_SIZE = 1570
-// #define XSTR_SIZE	1964 // This is the next available ID
+// #define XSTR_SIZE	1968 // This is the next available ID
 
 // struct to allow for strings.tbl-determined x offset
 // offset is 0 for english, by default
@@ -160,6 +161,103 @@ auto LanguageOption = options::OptionBuilder<int>("Game.Language",
 							   .default_val(0)
 							   .finish();
 
+// Besides a language, the voice language can be the files of the text language (LCL_VOICE_TEXT_LANGUAGE, the default)
+// or the files as named (LCL_VOICE_ORIGINAL).  A language is stored like Game.Language, as {name, ext}; the two other
+// values as the strings "original" and "same-as-text", the words of -voice_language and $Voice language:.
+static json_t* voice_language_serializer(int lang)
+{
+	if (lang == LCL_VOICE_TEXT_LANGUAGE) {
+		return json_string("same-as-text");
+	}
+	if (lang < 0) {
+		return json_string("original");
+	}
+	return language_serializer(lang);
+}
+
+static int voice_language_deserializer(const json_t* value)
+{
+	if (json_is_string(value)) {
+		const char* name = json_string_value(value);
+		if (!stricmp(name, "same-as-text")) {
+			return LCL_VOICE_TEXT_LANGUAGE;
+		}
+		if (!stricmp(name, "original")) {
+			return LCL_VOICE_ORIGINAL;
+		}
+		// a hand-edited value: as if the player had not chosen
+		throw std::runtime_error("unknown voice language value");
+	}
+
+	const int lang = language_deserializer(value);
+	if (lang < 0) {
+		// a language this mod does not have: as if the player had not chosen, so that the default applies
+		throw std::runtime_error("unknown voice language");
+	}
+	return lang;
+}
+
+static SCP_vector<int> voice_language_enumerator()
+{
+	auto vals = language_enumerator();
+	vals.insert(vals.begin(), {LCL_VOICE_TEXT_LANGUAGE, LCL_VOICE_ORIGINAL});
+	return vals;
+}
+
+static SCP_string voice_language_display(int value)
+{
+	if (value == LCL_VOICE_TEXT_LANGUAGE) {
+		return XSTR("Same as text language", 1966);
+	}
+	if (value < 0) {
+		return XSTR("Original voice", 1967);
+	}
+	return language_display(value);
+}
+
+// -voice_language and $Voice language: take a language name, "same-as-text" or "original"; the two words win over
+// a language with the same name, so neither can select such a language
+static std::optional<int> voice_language_from_name(const SCP_string& name)
+{
+	if (!stricmp(name.c_str(), "original")) {
+		return LCL_VOICE_ORIGINAL;
+	}
+	if (!stricmp(name.c_str(), "same-as-text")) {
+		return LCL_VOICE_TEXT_LANGUAGE;
+	}
+
+	const int lang = lcl_find_lang_index_by_name(name);
+	if (lang < 0) {
+		return std::nullopt;
+	}
+	return lang;
+}
+
+// the mod default from $Voice language:, which the option also shows and uses while the player has not chosen
+static int voice_language_mod_default()
+{
+	if (Default_voice_language.empty()) {
+		return LCL_VOICE_TEXT_LANGUAGE;
+	}
+	return voice_language_from_name(Default_voice_language).value_or(LCL_VOICE_TEXT_LANGUAGE);
+}
+
+auto VoiceLanguageOption = options::OptionBuilder<int>("Audio.VoiceLanguage",
+							   std::pair<const char*, int>{"Voice Language", 1964},
+							   std::pair<const char*, int>{"The language of the voice files, when the mod has them in more than one language. Voice files that are already loaded keep their language, so a change during a mission can need a restart of the mission.", 1965})
+							   .deserializer(voice_language_deserializer)
+							   .serializer(voice_language_serializer)
+							   .enumerator(voice_language_enumerator)
+							   .display(voice_language_display)
+							   .change_listener([](int, bool){
+							       return true; // no restart of the game; a voice file that is already loaded keeps its language
+							   })
+							   .flags({options::OptionFlags::ForceMultiValueSelection})
+							   .category(std::make_pair("Audio", 1826))
+							   .importance(-1) // below the speech (TTS) options, which share importance 0 and would otherwise mix with it
+							   .default_func(voice_language_mod_default)
+							   .finish();
+
 
 // ------------------------------------------------------------------------------------------------------------
 // LOCALIZE FUNCTIONS
@@ -186,6 +284,37 @@ int lcl_get_current_lang_index()
 		return Lcl_current_lang;
 
 	return LCL_DEFAULT;
+}
+
+// the language whose voice files are used, or LCL_VOICE_ORIGINAL.  Precedence: -voice_language, the player's
+// choice, $Voice language:, the text language
+int lcl_get_voice_lang_index()
+{
+	std::optional<int> lang;
+
+	if (!Cmdline_voice_lang.empty()) {
+		// an unknown name was reported once by lcl_init() and does not count
+		lang = voice_language_from_name(Cmdline_voice_lang);
+	}
+
+	if (!lang.has_value() && Using_in_game_options) {
+		// the player's choice; while the player has not chosen, the option reports the mod default
+		lang = VoiceLanguageOption->getValue();
+	}
+
+	if (!lang.has_value()) {
+		lang = voice_language_mod_default();
+	}
+
+	if (*lang == LCL_VOICE_TEXT_LANGUAGE) {
+		lang = lcl_get_current_lang_index();
+	}
+
+	if (!Lcl_languages.in_bounds(*lang)) {
+		return LCL_VOICE_ORIGINAL;
+	}
+
+	return *lang;
 }
 
 // initialize localization, if no language is passed - use the language specified in the registry
@@ -281,6 +410,23 @@ void lcl_init(int lang_init)
 
 	// set the language (this function takes care of setting up file pointers)
 	lcl_set_language(lang);
+
+	// show -voice_language in the options menu and disable the control; the lookup reads the flag itself
+	if (!Cmdline_voice_lang.empty()) {
+		const auto voice_lang = voice_language_from_name(Cmdline_voice_lang);
+		if (voice_lang.has_value()) {
+			options::OptionsManager::instance()->setOverride("Audio.VoiceLanguage",
+				std::unique_ptr<json_t>(voice_language_serializer(*voice_lang)), "-voice_language");
+		} else {
+			Warning(LOCATION, "Unrecognized -voice_language value \"%s\"; ignoring.", Cmdline_voice_lang.c_str());
+		}
+	}
+
+	// a typo in $Voice language: can only be seen now that the languages are known; only a log line, because the
+	// mod default then becomes the text language, which the mod author hears when testing without a player choice
+	if (!Default_voice_language.empty() && !voice_language_from_name(Default_voice_language).has_value()) {
+		mprintf(("Game Settings Table: $Voice language: \"%s\" is not a language of this mod, so it is ignored.\n", Default_voice_language.c_str()));
+	}
 }
 
 void lcl_close() {
@@ -804,8 +950,11 @@ int lcl_add_dir_to_path_with_filename(char *current_path, size_t path_max)
 
 int lcl_add_dir_to_path_with_filename(SCP_string &current_path)
 {
-	int lang = lcl_get_current_lang_index();
+	return lcl_add_dir_to_path_with_filename(current_path, lcl_get_current_lang_index());
+}
 
+int lcl_add_dir_to_path_with_filename(SCP_string &current_path, int lang)
+{
 	// if the disk extension is 0 length, don't add anything
 	if (strlen(Lcl_languages[lang].lang_ext) <= 0) {
 		return 1;
