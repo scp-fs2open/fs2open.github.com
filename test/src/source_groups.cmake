@@ -108,6 +108,10 @@ add_file_folder("model"
     model/test_modelread.cpp
 )
 
+add_file_folder("Localization"
+    localization/test_voice_language.cpp
+)
+
 add_file_folder("network"
     network/test_multi_lua.cpp
     network/test_multi_obj.cpp
