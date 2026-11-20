@@ -87,6 +87,7 @@ class player;
 //                          to joiners
 //              12/16/2026 - Added the first debris signature after each ship in destroy-instantly-with-debris sexp
 //                          packets
+//              12/20/2026 - Chat messages can be 250 characters; older builds stop on more than 124
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64
