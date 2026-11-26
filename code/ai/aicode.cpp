@@ -5844,7 +5844,7 @@ int ai_select_primary_weapon(object *objp, object *other_objp, Weapon::Info_Flag
 	ship	*other_shipp = nullptr;
 	ship_weapon *swp = &shipp->weapons;
 
-	if (other_objp->type == OBJ_SHIP) {
+	if (other_objp && other_objp->type == OBJ_SHIP) {
 		other_shipp = &Ships[other_objp->instance];
 	}
 
@@ -6055,7 +6055,7 @@ int ai_select_primary_weapon_configurable(object *objp, object *other_objp, Weap
 	ship_weapon *swp = &shipp->weapons;
 	ship_info *sinfop = &Ship_info[shipp->ship_info_index];
 
-	if (other_objp->type == OBJ_SHIP) {
+	if (other_objp && other_objp->type == OBJ_SHIP) {
 		target_shipp = &Ships[other_objp->instance];
 	}
 
@@ -6083,16 +6083,6 @@ int ai_select_primary_weapon_configurable(object *objp, object *other_objp, Weap
 	int relevant_ship_type_idx = -1;
 	int relevant_ship_class_idx = -1;
 	int relevant_weapon_class_idx = -1;
-
-	if (relevant_shields_left < 0.0f) {
-		vec3d ship_local_pos = objp->pos;
-		vm_vec_sub2(&ship_local_pos, &other_objp->pos);
-		vm_vec_rotate(&ship_local_pos, &ship_local_pos, &other_objp->orient);
-		int relevant_quadrant = get_quadrant(&ship_local_pos, other_objp);
-		if (relevant_quadrant >= 0 && relevant_quadrant < sz2i(other_objp->shield_quadrant.size())) {
-			relevant_shields_left = shield_get_quad(other_objp, relevant_quadrant) - ship_shield_hitpoint_threshold(other_objp, false);
-		}
-	}
 	
 	SCP_unordered_map<int, float> weapon_values = {};
 
@@ -6113,6 +6103,15 @@ int ai_select_primary_weapon_configurable(object *objp, object *other_objp, Weap
 		}
 
 		if (target_shipp != nullptr) {
+			if (relevant_shields_left < 0.0f) {
+				vec3d ship_local_pos = objp->pos;
+				vm_vec_sub2(&ship_local_pos, &other_objp->pos);
+				vm_vec_rotate(&ship_local_pos, &ship_local_pos, &other_objp->orient);
+				int relevant_quadrant = get_quadrant(&ship_local_pos, other_objp);
+				if (relevant_quadrant >= 0 && relevant_quadrant < sz2i(other_objp->shield_quadrant.size())) {
+					relevant_shields_left = shield_get_quad(other_objp, relevant_quadrant) - ship_shield_hitpoint_threshold(other_objp, false);
+				}
+			}
 			relevant_ship_type_idx = Ship_info[target_shipp->ship_info_index].class_type;
 			relevant_ship_class_idx = target_shipp->ship_info_index;
 			if (relevant_shields_left > 0.0f) {
@@ -6169,7 +6168,9 @@ int ai_select_primary_weapon_configurable(object *objp, object *other_objp, Weap
 			weapon *target_weapon = &Weapons[other_objp->instance];
 			relevant_armor_type_idx = Weapon_info[target_weapon->weapon_info_index].armor_type_idx;
 			relevant_weapon_class_idx = target_weapon->weapon_info_index;
-			dph = Armor_types[relevant_armor_type_idx].GetDamage(dph, wip->damage_type_idx, 1.0, is_beam);
+			if (relevant_armor_type_idx >= 0) {
+				dph = Armor_types[relevant_armor_type_idx].GetDamage(dph, wip->damage_type_idx, 1.0, is_beam);
+			}
 			if (has_shockwave) {
 				shockwave_damage = Armor_types[relevant_armor_type_idx].GetDamage(dph, sci->damage_type_idx, 1.0, is_beam);
 				if (sci->speed <= 0.0f) {

@@ -2135,7 +2135,7 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 		SCP_string type_name;
 		float value;
 		for (int i = 0; i < PrimarySelectionTargetType::MAX; i++) {
-			primary_selection_target_flags_temp[i] = {};
+			primary_selection_target_flags_temp[wi_index][i] = {};
 		}
 		while (optional_string("+Condition Type:")) {
 			stuff_string(type, F_NAME);
@@ -4402,15 +4402,27 @@ void populate_primary_selection_flags()
 				switch (flavor) {
 					case PrimarySelectionTargetType::ARMOR:
 						index = armor_type_get_idx(index_name.c_str());
+						if (index < 0) {
+							error_display(1, "Invalid armor class '%s' in primary selection flags for weapon '%s'!", index_name.c_str(), wip->name);
+						}
 						break;
 					case PrimarySelectionTargetType::SHIP_TYPE:
 						index = ship_type_name_lookup(index_name.c_str());
+						if (index < 0) {
+							error_display(1, "Invalid ship type '%s' in primary selection flags for weapon '%s'!", index_name.c_str(), wip->name);
+						}
 						break;
 					case PrimarySelectionTargetType::SHIP_CLASS:
 						index = ship_info_lookup(index_name.c_str());
+						if (index < 0) {
+							error_display(1, "Invalid ship class '%s' in primary selection flags for weapon '%s'!", index_name.c_str(), wip->name);
+						}
 						break;
 					case PrimarySelectionTargetType::WEAPON_CLASS:
 						index = weapon_info_lookup(index_name.c_str());
+						if (index < 0) {
+							error_display(1, "Invalid weapon class '%s' in primary selection flags for weapon '%s'!", index_name.c_str(), wip->name);
+						}
 						break;
 				}
 				wip->primary_selection_target_flags[flavor].emplace(index, mult);
