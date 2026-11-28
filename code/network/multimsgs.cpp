@@ -5244,7 +5244,9 @@ void send_ai_info_update_packet(object* objp, char what, object* other_objp, net
 	aip = &Ai_info[Ships[objp->instance].ai_index];
 
 	// do an out here
-	if ( Ships[objp->instance].is_dying_or_departing())
+	// a packet for one joining player still goes: it docked this ship from the mission file, departing or not
+	if (Ships[objp->instance].flags[Ship::Ship_Flags::Dying] ||
+		((p == nullptr) && Ships[objp->instance].is_departing()))
 		return;
 
 	switch( what ) {

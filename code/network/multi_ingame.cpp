@@ -136,7 +136,7 @@ static p_object* ingame_parse_object(const object* objp)
 	return entry != nullptr ? entry->p_objp_or_null() : nullptr;
 }
 
-// NONE: the joiner never docked this pair, so it must not be sent an undock
+// NONE: no mission-file dock to compare (no such pair, or this model lacks its dockpoint), so no undock is sent
 enum class ParsedDock {
 	NONE,
 	SAME,
@@ -164,15 +164,8 @@ static ParsedDock ingame_parsed_dock(object* objp, p_object* p_objp, object* oth
 	return same ? ParsedDock::SAME : ParsedDock::DIFFERENT;
 }
 
-// send_ai_info_update_packet sends nothing for a departing first ship, so the pair goes out from the side staying
 static void ingame_send_dock_update(net_player* player, object* objp, object* other_objp, char what)
 {
-	if (Ships[objp->instance].is_dying_or_departing()) {
-		std::swap(objp, other_objp);
-	}
-	if (Ships[objp->instance].is_dying_or_departing()) {
-		return;
-	}
 	mprintf(("Join resend %s: %s and %s\n",
 		(what == AI_UPDATE_DOCK) ? "dock" : "undock",
 		Ships[objp->instance].ship_name,
@@ -180,7 +173,7 @@ static void ingame_send_dock_update(net_player* player, object* objp, object* ot
 	send_ai_info_update_packet(objp, what, other_objp, player);
 }
 
-// the joiner docks every listed group as the mission file has it, so each pair that differs now is sent; undocks go
+// the joiner docks each listed group from the mission file, so each pair that differs now is sent; undocks go
 // first because docking to a dockpoint still in use is an error
 static void ingame_send_dock_changes(net_player* player)
 {
