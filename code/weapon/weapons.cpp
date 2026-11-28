@@ -937,6 +937,7 @@ int parse_weapon(int subtype, bool replace, const char *filename, bool is_templa
 			if (w_id >= 0) {
 				mprintf(("Removing previously parsed weapon '%s'\n", fname));
 				Weapon_info.erase(Weapon_info.begin() + w_id);
+				weapon_remove_delayed_parse_data(weapon_parse_key(fname, false));
 			}
 
 			if (!skip_to_start_of_string_either("$Name:", "#End")) {
@@ -5429,6 +5430,7 @@ void weapon_close()
 	// unit tests call ship_init() without weapon_init(), and a warning thrown mid-resolve skips the clears there
 	Pending_proximity_type_names.clear();
 	Pending_proximity_class_names.clear();
+	pspew_legacy_parse_data_buffer.clear();
 
 	Weapons_inited = false;
 }

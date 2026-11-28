@@ -204,6 +204,15 @@ TEST_F(WeaponsParseTest, template_ssm_copied) {
 	Delayed_SSM_names.clear();
 }
 
+TEST_F(WeaponsParseTest, removed_weapon_drops_ssm) {
+	weapon_init();
+
+	EXPECT_LT(weapon_info_lookup("Doomed Artillery"), 0);
+	ASSERT_EQ(std::find(Delayed_SSM_names.begin(), Delayed_SSM_names.end(), "Doomed Artillery"),
+		Delayed_SSM_names.end());
+	EXPECT_NO_THROW(validate_SSM_entries());
+}
+
 TEST_F(WeaponsParseTest, template_proximity_lists_follow_name) {
 	DEBUG_TEST();
 
