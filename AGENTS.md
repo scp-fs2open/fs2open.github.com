@@ -108,8 +108,9 @@ CI reference: `ci/linux/run_tests.sh` (Debug builds on non-macOS run under valgr
 ## Code style
 
 New code should match `.clang-format` (LLVM-based, customized) and `.editorconfig`.
-When you edit existing code, match the format that the surrounding function or
-struct uses most often. Key conventions:
+Where a file uses a different style, match the file. When you edit existing code,
+match the format that the surrounding function or struct uses most often. Key
+conventions:
 
 - **Indentation:** tabs (width 4) for `.h`/`.cpp`/`.sdr`; spaces (2) for YAML.
 - **Column limit:** 120.
