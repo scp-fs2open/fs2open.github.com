@@ -1142,7 +1142,8 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 				ingame_ships_packet_abort(hinfo);
 				return;
 			}
-			if (offset + 5 * static_cast<int>(sizeof(int)) + static_cast<int>(sizeof(gone)) > hinfo->bytes_available) {
+			if (offset + 5 * static_cast<int>(sizeof(int)) + static_cast<int>(sizeof(gone) + sizeof(p_type)) >
+				hinfo->bytes_available) {
 				mprintf(("ABORTING in-game join on a short record for wing %d!\n", wingnum));
 				ingame_ships_packet_abort(hinfo);
 				return;
@@ -1173,11 +1174,6 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 			Wings[wingnum].total_vanished = vanished;
 			Wings[wingnum].current_wave = wave;
 			Wings[wingnum].flags.set(Ship::Wing_Flags::Gone, gone == 1);
-			// the joiner never sees the exits of members that were dying when the list was built, so a wing with no
-			// members left ends here; an already gone wing returns at once and logs nothing
-			if (Wings[wingnum].current_count == 0) {
-				wing_maybe_cleanup(&Wings[wingnum]);
-			}
 			ingame_set_wing_gauge_slots(&Wings[wingnum]);
 			GET_DATA(p_type);
 			continue;
@@ -1412,7 +1408,7 @@ void send_ingame_ships_packet(net_player *player)
 		}
 	}
 
-	// each wing's members, leader, totals, wave and gone mark, after every ship record, for the joiner to rebuild
+	// each wing's record, after every ship record, so the joiner can rebuild the wing
 	for (int i = 0; i < Num_wings; i++) {
 		if (Wings[i].current_wave == 0) {
 			continue;
@@ -1430,17 +1426,29 @@ void send_ingame_ships_packet(net_player *player)
 		add_wing_membership(data, packet_size, &Wings[i]);
 		// the list leaves out dying members, and the server only counts them as destroyed once their death roll ends
 		int destroyed = Wings[i].total_destroyed;
+		int listed = Wings[i].current_count;
 		for (int j = 0; j < Wings[i].current_count; j++) {
 			if (ship_is_leaving(&Ships[Wings[i].ship_index[j]])) {
 				destroyed++;
+				listed--;
 			}
+		}
+		// with every member dying the joiner has none to end the wing with, so send what wing_maybe_cleanup will leave
+		int wave = Wings[i].current_wave;
+		bool is_gone = Wings[i].flags[Ship::Wing_Flags::Gone];
+		if (!is_gone && (Wings[i].total_arrived_count != 0) && (Wings[i].current_count > 0) && (listed == 0)) {
+			if (Wings[i].flags.any_of(Ship::Wing_Flags::Departing, Ship::Wing_Flags::Departure_ordered)) {
+				wave = Wings[i].num_waves;
+			}
+			is_gone = (wave >= Wings[i].num_waves) &&
+					  (destroyed + Wings[i].total_departed + Wings[i].total_vanished == Wings[i].total_arrived_count);
 		}
 		ADD_INT(Wings[i].total_arrived_count);
 		ADD_INT(destroyed);
 		ADD_INT(Wings[i].total_departed);
 		ADD_INT(Wings[i].total_vanished);
-		ADD_INT(Wings[i].current_wave);
-		ubyte gone = Wings[i].flags[Ship::Wing_Flags::Gone] ? 1 : 0;
+		ADD_INT(wave);
+		ubyte gone = is_gone ? 1 : 0;
 		ADD_DATA(gone);
 	}
 
