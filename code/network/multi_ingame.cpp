@@ -136,7 +136,7 @@ static p_object* ingame_parse_object(const object* objp)
 	return entry != nullptr ? entry->p_objp_or_null() : nullptr;
 }
 
-// NONE: the joiner never docked this pair (no such pair in the mission file, or the model lacks its dockpoint)
+// NONE: the joiner never docked this pair, so it must not be sent an undock
 enum class ParsedDock {
 	NONE,
 	SAME,
