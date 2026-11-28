@@ -1413,8 +1413,15 @@ void send_ingame_ships_packet(net_player *player)
 		auto wingnum = static_cast<short>(i);
 		ADD_SHORT(wingnum);
 		add_wing_membership(data, packet_size, &Wings[i]);
+		// the list leaves out dying members, and the server only counts them as destroyed once their death roll ends
+		int destroyed = Wings[i].total_destroyed;
+		for (int j = 0; j < Wings[i].current_count; j++) {
+			if (ship_is_leaving(&Ships[Wings[i].ship_index[j]])) {
+				destroyed++;
+			}
+		}
 		ADD_INT(Wings[i].total_arrived_count);
-		ADD_INT(Wings[i].total_destroyed);
+		ADD_INT(destroyed);
 		ADD_INT(Wings[i].total_departed);
 		ADD_INT(Wings[i].total_vanished);
 	}
