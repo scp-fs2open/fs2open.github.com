@@ -834,6 +834,7 @@ int parse_weapon(int subtype, bool replace, const char *filename, bool is_templa
 	weapon_info *wip = nullptr;
 	int iff, idx;
 	int primary_rearm_rate_specified=0;
+	int template_line = 0;
 	bool first_time = false;
 	bool create_if_not_found = true;
 	bool remove_weapon = false;
@@ -889,6 +890,7 @@ int parse_weapon(int subtype, bool replace, const char *filename, bool is_templa
 
 	if (optional_string("+Use Template:")) {
 		stuff_string(template_name, F_NAME, NAME_LENGTH);
+		template_line = get_line_num();
 		use_template = true;
 	}
 
@@ -1036,11 +1038,14 @@ int parse_weapon(int subtype, bool replace, const char *filename, bool is_templa
 			weapon_copy_delayed_parse_data(weapon_parse_key(source->name, use_template), weapon_parse_key(wip->name, is_template));
 			from_template = true;
 
+			// not error_display(): parsing has moved past the +Use Template: line, so it would report the wrong line
 			if (use_template && !new_entry) {
-				error_display(2,
-					"A template was specified for weapon '%s', which already exists.  Template '%s' replaces the "
-					"whole existing entry, not only the values it sets.  To change only some values, list them "
-					"without '+Use Template:'.",
+				ReleaseWarning(LOCATION,
+					"%s(line %i):\nWarning: A template was specified for weapon '%s', which already exists.  Template "
+					"'%s' replaces the whole existing entry, not only the values it sets.  To change only some values, "
+					"list them without '+Use Template:'.",
+					filename,
+					template_line,
 					fname,
 					template_name);
 			}
