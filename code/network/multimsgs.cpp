@@ -5169,8 +5169,8 @@ void process_repair_info_packet(ubyte *data, header *hinfo)
 		return;
 	}
 
+	// a client can lack this ship, such as an in-game joiner whose ship list left it out as dying
 	if ( repaired_objp == NULL ) {
-		Int3();				// Sandeep says this is bad bad bad.  No ship to repair.
 		return;
 	}
 
