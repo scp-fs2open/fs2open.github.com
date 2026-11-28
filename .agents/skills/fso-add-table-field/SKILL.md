@@ -25,7 +25,8 @@ Tables map to modules (see `documentation/modules/<module>.md`). Common ones:
 | `game_settings.tbl` | `parse_mod_table` | `code/mod_table/mod_table.cpp` |
 | `hud_gauges.tbl` | `parse_hud_gauges_tbl` | `code/hud/hudparse.cpp` |
 
-Find the exact spot by searching the parse function for a nearby `optional_string`.
+Find the exact spot by searching the parse function for a nearby `optional_string`
+or `required_string`.
 
 ## Steps
 

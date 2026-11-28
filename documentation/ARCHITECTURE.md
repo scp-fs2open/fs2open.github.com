@@ -22,7 +22,7 @@ world is an **`object`** (ship, weapon, debris, etc.). Each frame the engine:
 physics, AI, collisions, mission logic/SEXPs) → 4. renders → 5. flips the buffer.
 
 Static game content (ships, weapons, etc.) is defined in **table files** (`*.tbl`/`*.tbm`)
-that are parsed at load time into global arrays (`Ship_info`, `Weapon_info`, …).
+that are parsed at load time into global variables (`Ship_info`, `Weapon_info`, …).
 Per-mission content comes from **`.fs2` mission files**. Behaviour is extended at
 runtime via **SEXPs** (mission scripting) and **Lua** (engine scripting).
 
@@ -265,8 +265,8 @@ Everything dynamic in the world is an `object`. The `object` struct holds the
   `OBJ_FIREBALL`, `OBJ_ASTEROID`, `OBJ_BEAM`, …).
 - `instance` indexes into the **type-specific array**: for `OBJ_SHIP` it indexes
   `Ships[]`, for `OBJ_WEAPON` it indexes `Weapons[]`, etc. This indirection is the
-  central pattern — `object` is the generic node, the subsystem array holds the
-  specialized data.
+  central pattern — `object` is the generic node, the type-specific array holds
+  the specialized data.
 - Global storage: `object Objects[]`, iterated via the intrusive linked lists
   `obj_used_list` / `obj_free_list` / `obj_create_list` (see `globalincs/linklist.h`
   and the `list_range()` helper).
@@ -381,8 +381,9 @@ The runtime extension API exposed to mod authors.
   hooks (e.g. on-frame, on-death) that Lua scripts subscribe to.
 - `scripting.h` ties it together (`script_state`, `Script_system`).
 
-When you need to expose a new engine feature to Lua, you add an ADE binding here
-and usually a hook firing site in the relevant subsystem.
+When you need to expose a new engine feature to Lua, you usually add or extend an
+ADE binding in `api/objs/` or `api/libs/`. Add a hook firing site in the relevant
+subsystem only when scripts must react to a new event.
 
 ---
 

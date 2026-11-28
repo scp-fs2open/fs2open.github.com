@@ -1,10 +1,10 @@
 ---
 name: fso-add-sexp
 description: >-
-  Add a new SEXP operator (mission-scripting function) to FSO. Use when creating
-  a new SEXP, adding a mission event/goal operator, registering an OP_ identifier,
-  or wiring a sexp into eval_sexp. Covers sexp.h enum, the Operators table,
-  argument typing, evaluation, and help text in code/parse/sexp.cpp.
+  Add a new SEXP operator (mission-scripting function) to FSO. Use when mission
+  designers need a new condition, action, or value for mission events and goals.
+  Covers the sexp.h enum, the Operators table, argument typing, evaluation, and
+  help text in code/parse/sexp.cpp.
 ---
 
 # FSO: Add a SEXP Operator
