@@ -5126,7 +5126,7 @@ const char *repair_text[] = {
 // the following two routines deal with updating and sending information regarding players
 // rearming and repairing during the game.  The process function calls the routines to deal with
 // setting flags and other interesting things.
-void send_repair_info_packet(object *repaired_objp, object *repair_objp, int code )
+void send_repair_info_packet(object* repaired_objp, object* repair_objp, int code, net_player* p)
 {
 	int packet_size = 0;
 	ushort repaired_signature, repair_signature;
@@ -5148,8 +5148,12 @@ void send_repair_info_packet(object *repaired_objp, object *repair_objp, int cod
 	ADD_DATA(cd);
 	ADD_USHORT( repaired_signature );
 	ADD_USHORT( repair_signature );
-	
-	multi_io_send_to_all_reliable(data, packet_size);
+
+	if (p == nullptr) {
+		multi_io_send_to_all_reliable(data, packet_size);
+	} else {
+		multi_io_send_reliable(p, data, packet_size);
+	}
 
 	nprintf(("Network", "Repair: %s sent to all players (%s/%s)\n", repair_text[cd], Ships[repaired_objp->instance].ship_name, (repair_objp==NULL)?"<none>":Ships[repair_objp->instance].ship_name));
 }
@@ -5224,7 +5228,7 @@ void process_repair_info_packet(ubyte *data, header *hinfo)
 // sends information updating clients on certain AI information that clients will
 // need to know about to keep HUD information up to date.  objp is the object that we
 // are updating, and what is the type of stuff that we are updating.
-void send_ai_info_update_packet( object *objp, char what, object * other_objp )
+void send_ai_info_update_packet(object* objp, char what, object* other_objp, net_player* p)
 {
 	int packet_size;
 	ushort other_signature;
@@ -5331,7 +5335,11 @@ void send_ai_info_update_packet( object *objp, char what, object * other_objp )
 	}
 	
 	multi_rate_add(1, "aiu", packet_size);
-	multi_io_send_to_all_reliable(data, packet_size);
+	if (p == nullptr) {
+		multi_io_send_to_all_reliable(data, packet_size);
+	} else {
+		multi_io_send_reliable(p, data, packet_size);
+	}
 }
 
 // process an ai_info update packet.  Docking/undocking, ai orders, etc. are taken care of here.  This

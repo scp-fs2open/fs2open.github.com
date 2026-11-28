@@ -116,6 +116,115 @@ void multi_ingame_join_button_pressed(int n);
 // INGAME JOIN SERVER FUNCTIONS
 //
 
+// a ship being deleted or dying is left out: the joiner can't recreate a death roll in progress
+static bool ingame_join_lists_ship(const object* objp)
+{
+	return objp->type == OBJ_SHIP && !ship_is_leaving(&Ships[objp->instance]) &&
+		   objp->net_signature != STANDALONE_SHIP_SIG;
+}
+
+static object* ingame_listed_ship(const char* name)
+{
+	auto entry = ship_registry_get(name);
+	object* objp = (entry != nullptr && entry->status == ShipStatus::PRESENT) ? entry->objp_or_null() : nullptr;
+	return (objp != nullptr && ingame_join_lists_ship(objp)) ? objp : nullptr;
+}
+
+// the dockpoints the joiner gives this pair when it creates their docked group from the mission file
+static bool ingame_parsed_dockpoints(object* objp, object* other_objp, int& dockpoint, int& other_dockpoint)
+{
+	auto entry = ship_registry_get(Ships[objp->instance].ship_name);
+	auto other_entry = ship_registry_get(Ships[other_objp->instance].ship_name);
+	p_object* p_objp = entry != nullptr ? entry->p_objp_or_null() : nullptr;
+	p_object* other_p_objp = other_entry != nullptr ? other_entry->p_objp_or_null() : nullptr;
+	if (p_objp == nullptr || other_p_objp == nullptr) {
+		return false;
+	}
+	char* name = dock_find_dockpoint_used_by_object(p_objp, other_p_objp);
+	char* other_name = dock_find_dockpoint_used_by_object(other_p_objp, p_objp);
+	if (name == nullptr || other_name == nullptr) {
+		return false;
+	}
+	dockpoint = model_find_dock_name_index(Ship_info[Ships[objp->instance].ship_info_index].model_num, name);
+	other_dockpoint =
+		model_find_dock_name_index(Ship_info[Ships[other_objp->instance].ship_info_index].model_num, other_name);
+	return dockpoint >= 0 && other_dockpoint >= 0;
+}
+
+// send_ai_info_update_packet sends nothing for a departing first ship, so the pair goes out from the side staying
+static void ingame_send_dock_update(net_player* player, object* objp, object* other_objp, char what)
+{
+	if (Ships[objp->instance].is_dying_or_departing()) {
+		std::swap(objp, other_objp);
+	}
+	if (Ships[objp->instance].is_dying_or_departing()) {
+		return;
+	}
+	mprintf(("Join resend %s: %s and %s\n",
+		(what == AI_UPDATE_DOCK) ? "dock" : "undock",
+		Ships[objp->instance].ship_name,
+		Ships[other_objp->instance].ship_name));
+	send_ai_info_update_packet(objp, what, other_objp, player);
+}
+
+// the joiner docks every listed group as the mission file has it, so each pair that differs now is sent; undocks go
+// first because docking to a dockpoint still in use is an error
+static void ingame_send_dock_changes(net_player* player)
+{
+	int dockpoint, other_dockpoint;
+	for (auto so : list_range(&Ship_obj_list)) {
+		object* objp = &Objects[so->objnum];
+		auto entry = ship_registry_get(Ships[objp->instance].ship_name);
+		p_object* p_objp = entry != nullptr ? entry->p_objp_or_null() : nullptr;
+		if (!ingame_join_lists_ship(objp) || p_objp == nullptr) {
+			continue;
+		}
+		for (p_dock_instance* ptr = p_objp->dock_list; ptr != nullptr; ptr = ptr->next) {
+			object* other_objp = ingame_listed_ship(ptr->docked_objp->name);
+			if (other_objp == nullptr || OBJ_INDEX(other_objp) <= OBJ_INDEX(objp) ||
+				!ingame_parsed_dockpoints(objp, other_objp, dockpoint, other_dockpoint)) {
+				continue;
+			}
+			if (dock_find_dockpoint_used_by_object(objp, other_objp) != dockpoint ||
+				dock_find_dockpoint_used_by_object(other_objp, objp) != other_dockpoint) {
+				ingame_send_dock_update(player, objp, other_objp, AI_UPDATE_UNDOCK);
+			}
+		}
+	}
+	for (auto so : list_range(&Ship_obj_list)) {
+		object* objp = &Objects[so->objnum];
+		if (!ingame_join_lists_ship(objp)) {
+			continue;
+		}
+		for (dock_instance* ptr = objp->dock_list; ptr != nullptr; ptr = ptr->next) {
+			object* other_objp = ptr->docked_objp;
+			if (OBJ_INDEX(other_objp) <= OBJ_INDEX(objp) || !ingame_join_lists_ship(other_objp)) {
+				continue;
+			}
+			if (!ingame_parsed_dockpoints(objp, other_objp, dockpoint, other_dockpoint) ||
+				ptr->dockpoint_used != dockpoint ||
+				dock_find_dockpoint_used_by_object(other_objp, objp) != other_dockpoint) {
+				ingame_send_dock_update(player, objp, other_objp, AI_UPDATE_DOCK);
+			}
+		}
+	}
+}
+
+// clients learn of a support ship on its way only from the packet sent when it was called; a requester that has died
+// is skipped, since the joiner takes the support ship's position and team from it
+static void ingame_send_support_call(net_player* player)
+{
+	if (Arriving_support_ship == nullptr) {
+		return;
+	}
+	for (int i = 0; i < Num_arriving_repair_targets; i++) {
+		object* objp = ingame_listed_ship(Arriving_repair_targets[i]);
+		if (objp != nullptr) {
+			send_repair_info_packet(objp, nullptr, REPAIR_INFO_WARP_ADD, player);
+		}
+	}
+}
+
 // called on the server to process ingame joiners and move them through the motions of ingame joining
 void multi_handle_ingame_joiners()
 {
@@ -190,6 +299,8 @@ void multi_handle_ingame_joiners()
 
 			// send the packet and mark it down
 			send_ingame_ships_packet(&Net_players[idx]);
+			ingame_send_dock_changes(&Net_players[idx]);
+			ingame_send_support_call(&Net_players[idx]);
 			Net_players[idx].s_info.ingame_join_flags |= INGAME_JOIN_FLAG_SENDING_SHIPS;
 		}
 
@@ -1358,18 +1469,13 @@ void send_ingame_ships_packet(net_player *player)
 	for ( so = GET_FIRST(&Ship_obj_list); so != END_OF_LIST(&Ship_obj_list); so = GET_NEXT(so) ) {
 		ship *shipp = &Ships[Objects[so->objnum].instance];
 
-		// a ship being deleted or dying is left out: the joiner can't recreate a death roll in progress
-		if (ship_is_leaving(shipp))
+		if (!ingame_join_lists_ship(&Objects[so->objnum]))
 			continue;
 
 		// skip all wings.
 		// if ( shipp->wingnum != -1 ){
 			// continue;
 		// }
-
-		if ( Objects[so->objnum].net_signature == STANDALONE_SHIP_SIG ){
-			continue;
-		}
 
 		SCP_vector<ubyte> ship_flags_out, obj_flags_out;
 
