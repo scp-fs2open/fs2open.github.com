@@ -5431,6 +5431,10 @@ void weapon_close()
 	Pending_proximity_type_names.clear();
 	Pending_proximity_class_names.clear();
 	pspew_legacy_parse_data_buffer.clear();
+	Delayed_SSM_data.clear();
+	Delayed_SSM_names.clear();
+	Delayed_SSM_indices_data.clear();
+	Delayed_SSM_indices.clear();
 
 	Weapons_inited = false;
 }
