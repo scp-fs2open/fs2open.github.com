@@ -71,8 +71,8 @@ CI test runner: `ci/linux/run_tests.sh` (Debug non-macOS runs under valgrind).
 - [ ] Configure (Ninja, FSO_BUILD_TESTS=ON, FSO_FATAL_WARNINGS=ON)
 - [ ] ninja all builds with zero warnings
 - [ ] unittests pass (--gtest_shuffle)
-- [ ] New code matches .clang-format; edited code matches the surrounding function
-      (checked by hand, not auto-run)
+- [ ] New code matches .clang-format (or the file's own style, if it differs);
+      edited code matches the surrounding function (checked by hand, not auto-run)
 ```
 
 ## Notes
