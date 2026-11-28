@@ -47,5 +47,7 @@ None.
 ## See also
 - `code/osapi/` (logging, the other diagnostic channel — `modules/osapi.md`),
   `code/graphics/` (the largest set of categories),
-  `code/cmdline/` (the `-json_profiling` and `-profile_frame_time` flags turn
-  tracing and the frame profiler on).
+  `code/cmdline/` (the `-json_profiling`, `-profile_write_file`, and
+  `-profile_frame_time` flags turn tracing and the frame profiler on). The
+  `Game.ProfilerOverlay` option, defined in `tracing.cpp`, also switches the
+  frame profiler overlay on and off.

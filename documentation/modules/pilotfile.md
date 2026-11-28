@@ -2,7 +2,8 @@
 
 ## Purpose
 **Persists the player.** Two files per pilot: a `.plr` holding everything not
-tied to a campaign (callsign, settings, control bindings, multiplayer stats) and
+tied to a campaign (callsign, settings, the control preset name, multiplayer
+stats) and
 a `.csg` campaign save-game per campaign (progress, per-campaign stats,
 persistent variables, ship/weapon availability). This module reads and writes
 both, and converts pilots written by older builds.
@@ -36,9 +37,12 @@ both, and converts pilots written by older builds.
 - `PLR_VERSION` (4), `CSG_VERSION` (8), `PLR_VERSION_INVALID` (0xFF).
 
 ## Format and compatibility
-- Both files may be **binary or JSON**; `load_player()` picks the handler by
-  what it finds, and takes a `force_binary` override. New saves are written as
-  `.json`.
+- `load_player()` does not detect the format. With `force_binary` it uses the
+  old binary `.plr` handler; otherwise it reads the `.json` file. New saves are
+  written as `.json`.
+- The `.csg` is binary only, read and written with `cfread`/`cfwrite`.
+- Since `PLR_VERSION` 4, the control bindings live in the preset file. The `.plr`
+  stores the preset's name, plus a copy of the default bindings for older builds.
 - A pilot written by a newer build still loads, with the unknown sections
   skipped, and the mismatch is recorded in the player's
   `PLAYER_FLAGS_PLR_VER_IS_HIGHER` and `PLAYER_FLAGS_PLR_VER_IS_LOWER` flags.
@@ -53,6 +57,6 @@ None. `.plr` and `.csg` are per-user save files, not content tables.
 
 ## See also
 - `code/playerman/` (the `player` struct being saved),
-  `code/stats/` (scoring), `code/controlconfig/` (bindings stored per pilot),
+  `code/stats/` (scoring), `code/controlconfig/` (the control presets),
   `code/mission/missioncampaign.*` (campaign progress in the `.csg`),
   `code/menuui/barracks.cpp` / `playermenu.cpp` (the screens that call this).

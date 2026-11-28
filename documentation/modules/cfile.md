@@ -4,8 +4,10 @@
 The engine's **virtual file system**. Provides `cfopen`/`cfread`/`cfwrite`/… that
 transparently read from loose files *or* from inside **VP archives**. Files are
 categorized by `CF_TYPE_*` (which map to directories like `maps`, `models`,
-`tables`, `sounds`, `missions`). Implements the **mod layering** search order: the user directory first (with its
-mod folders), then the game directory (primary mod → secondary mods → game root).
+`tables`, `sounds`, `missions`). Implements the **mod layering** search order: the
+user directory first (with its mod folders), then the `_override` folder in the
+game directory when `-override_data` is set, then the game directory (primary mod
+→ secondary mods → game root). Portable mode has no user-directory roots.
 See the root setup in `cfilesystem.cpp`.
 
 ## Key files

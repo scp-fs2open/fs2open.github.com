@@ -52,7 +52,9 @@ Gameplay code does not read keys directly. It asks this module:
   `ignore-key` SEXP)?
 - `check_control_used(id, key)` — the raw form `check_control()` wraps,
   without the `ignore-key` override (`controlsconfig.cpp`).
-- `check_control_timef(id)` — a float for axis-style/analog actions.
+- `check_control_timef(id)` — how long a held `CC_TYPE_CONTINUOUS` control was
+  held, as a float. It asserts on other control types.
+- `control_get_axes_readings()` — the axis values (`controlsconfig.h`).
 - `control_used(id)` — mark an action as consumed this frame.
 
 ## Adding an action
@@ -79,17 +81,17 @@ Table option reference: https://wiki.hard-light.net/index.php/Tables
 flowchart TD
     sdl["SDL events (code/osapi os_poll)"] --> io["key.cpp / mouse.cpp / joy-sdl.cpp<br/>(code/io) — raw device state"]
     io --> lookup["Control_config[IoActionId]<br/>CCI: CID + button/axis + CCF_* flags"]
-    lookup --> q["check_control(id) / check_control_timef(id)"]
+    lookup --> q["check_control(id) / check_control_timef(id)<br/>axes: control_get_axes_readings()"]
     q --> game["gameplay code<br/>(playerman, hud, ship, ...)"]
 
     defaults["controlconfigdefaults.tbl"] -.load.-> lookup
     presets["preset *.json<br/>(CF_TYPE_PLAYER_BINDS)"] -.control_config_use_preset.-> lookup
-    plr["pilot file bindings<br/>(code/pilotfile)"] -.load/save.-> lookup
+    plr["pilot file: preset name<br/>(code/pilotfile)"] -.load/save.-> lookup
     ui["Control Config screen<br/>(controlsconfig.cpp)"] -->|edit + conflict check| lookup
 ```
 
 ## See also
 - `code/io/` (raw devices), `code/playerman/` (`player_controls_init`, the
-  consumer), `code/pilotfile/` (bindings are saved per pilot),
+  consumer), `code/pilotfile/` (the pilot file keeps the name of the preset),
   `code/scripting/` (the Lua control-config bindings use the `API_Access` flag
   on many of the functions here).

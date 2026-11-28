@@ -22,7 +22,8 @@ The **legacy 3D pipeline and the 2D batcher**. Two things live here:
 - `3dmath.cpp` — point rotation, projection, and facing tests.
 - `3dclipper.cpp` — polygon clipping against the view frustum.
 - `3ddraw.cpp` — the immediate-mode draw calls.
-- `3dlaser.cpp` — laser/bolt drawing.
+- `3dlaser.cpp` — only the `lasers` debug toggle, which nothing reads. Laser bolts
+  are drawn with `batching_add_laser()` from `code/weapon/weapons.cpp`.
 - `3dinternal.h` — internals shared between the `3d*` files only.
 - `batching.cpp` / `batching.h` — the batcher.
 
@@ -54,7 +55,8 @@ The **legacy 3D pipeline and the 2D batcher**. Two things live here:
   `g3_start_instance_matrix(pos, orient)` (or the `matrix4` /
   `g3_start_instance_angles` variants) and `g3_done_instance()`.
 - Add to the batcher with the `batching_add_*` calls: `batching_add_bitmap()`,
-  `batching_add_beam()`, `batching_add_line()`, `batching_add_polygon()`, and
+  `batching_add_laser()`, `batching_add_beam()`, `batching_add_line()`,
+  `batching_add_polygon()`, and
   the volume and distortion variants.
 
 ## Configuration tables
@@ -63,5 +65,7 @@ None.
 ## See also
 - `code/graphics/` (the `gr_*` backend this feeds; `modules/graphics.md`),
   `code/model/modelrender.*` (`model_draw_list`, the modern path),
-  `code/particle/` and `code/weapon/beam.*` (the batcher's biggest users),
+  `code/weapon/weapons.cpp`, `code/particle/`, the trails, and
+  `code/model/modelrender.*` (the batcher's biggest users; `code/weapon/beam.*`
+  uses `g3_render_primitives_*` instead),
   `code/camera/` (what `g3_set_view` consumes).

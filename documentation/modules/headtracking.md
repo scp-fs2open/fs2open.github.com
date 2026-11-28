@@ -42,4 +42,6 @@ None.
 ## See also
 - `code/playerman/playercontrol.cpp` (where the reading is applied to the view), `code/io/` (the other input
   devices; `code/io/spacemouse.*` is a comparable optional device),
-  `code/osapi/` (platform detail), `code/options/` (the player toggle).
+  `code/osapi/` (platform detail). There is no player toggle:
+  `headtracking::init()` runs at each start that is not a standalone server
+  (`freespace.cpp`).
