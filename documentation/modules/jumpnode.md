@@ -2,9 +2,9 @@
 
 ## Purpose
 **Jump nodes**: the subspace portals a mission places in the world. A jump node
-is an `OBJ_JUMP_NODE` object with a model, a name, and a HUD colour. It is a
-navigation and mission-scripting marker rather than a simulated entity — ships
-do not physically pass through it; SEXPs and the AI reference it by name.
+is an `OBJ_JUMP_NODE` object with a model, a name, and a HUD colour. Like a
+waypoint, it is virtual and has no collision: ships fly through it, and SEXPs
+and the AI refer to it by name.
 
 ## Key files
 - `jumpnode.cpp` / `jumpnode.h` — the whole module: the `CJumpNode` class and
@@ -14,8 +14,7 @@ do not physically pass through it; SEXPs and the AI reference it by name.
 - `class CJumpNode` — one node: `m_modelnum`, `m_objnum`,
   `m_polymodel_instance_num` (jump nodes rotate, so they carry a model
   instance), `m_flags`, a name and optional display name, a display colour, and
-  a FRED layer. It is **move-only** — the copy constructor and copy assignment
-  are deleted — so store an index or look one up rather than copying.
+  a FRED layer.
 - `SCP_vector<CJumpNode> Jump_nodes` — all nodes in the mission.
 
 ## Major constants

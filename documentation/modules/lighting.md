@@ -19,8 +19,8 @@ control how the HDR scene is mapped to the display.
   their view-space `local_vec` counterparts, `intensity`, the `rada`/`radb`
   falloff radii, `r`/`g`/`b`, cone angles, `source_radius`, `flags`, and
   `sun_index` when it corresponds to a background sun.
-- `SCP_vector<light> Static_light` — lights that do not change per frame
-  (the mission's suns).
+- `SCP_vector<light> Static_light` — this frame's sun lights. `light_reset()`
+  clears it each frame, and `light_add_directional()` fills it again.
 - `class scene_lights` — collects the frame's lights and, per object, picks the
   relevant subset: `addLight()`, `setLightFilter(pos, rad)`,
   `setLights(light_indexing_info*)`, `resetLightState()`. `light_indexing_info`

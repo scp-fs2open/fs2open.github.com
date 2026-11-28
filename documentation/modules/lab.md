@@ -26,7 +26,8 @@ firing, docking/bay tests, and backgrounds. It is a game state
   `CurrentObject`/`CurrentClass`/`CurrentSubtype`, docker/bay objects, fire-state
   arrays (`FirePrimaries`/`FireSecondaries`/`FireTurrets`), `flagset<ManagerFlags>`.
 - `LabRenderer` (owned by the manager as `Renderer`) — `flagset<LabRenderFlag>`,
-  `gfx_options`, current camera, team color, background.
+  current camera, team color, background. It gets the `gfx_options` as a
+  parameter; the member is `LabManager::graphicsSettings`.
 - `LabUi` (owned by the manager) — builds the ImGui panels each frame.
 - Displayed assets are real engine `object`s (`OBJ_SHIP`/`OBJ_WEAPON`/`OBJ_BEAM`/
   `OBJ_ASTEROID`/`OBJ_PROP`); the `isSafeFor*()` guards validate type before use.
@@ -43,10 +44,16 @@ firing, docking/bay tests, and backgrounds. It is a game state
 
 ## Game-state integration (`freespace.cpp`)
 - `GS_EVENT_LAB` → `gameseq_push_state(GS_STATE_LAB)`.
-- Enter `GS_STATE_LAB` → `lab_init()` (sets `GM_LAB`, pauses AI, etc.).
+- Enter `GS_STATE_LAB` → `lab_init()`, which only sets the clear colour and saves
+  the render settings. `GM_LAB`, the AI pause, and the collision override are set
+  when `getLabManager()` first creates the `LabManager`.
 - Per frame → `lab_do_frame(flFrametime)` → `LabManager::onFrame()`.
-- Leave → `lab_close()` → `LabManager::close()` (restores cmdline collision flag,
-  frees models/asteroids/props, clears `GM_LAB`, posts `GS_EVENT_PREVIOUS_STATE`).
+- Close from the Lab → `notify_close()`. The next `onFrame()` calls
+  `LabManager::close()`, which restores the cmdline collision flag, frees
+  models/asteroids/props, clears `GM_LAB`, and posts `GS_EVENT_PREVIOUS_STATE`.
+- Leave the state → `lab_close(reset)`, which restores the saved render settings
+  and frees the manager unless the next state is the options menu. It does not
+  call `LabManager::close()`.
 
 ## Configuration tables
 None of its own. The Lab *reads* existing content tables to populate its lists:
@@ -60,8 +67,8 @@ Table option reference: https://wiki.hard-light.net/index.php/Tables
 ```mermaid
 flowchart TD
     mh["Main hall → GS_EVENT_LAB"] --> push["gameseq_push_state(GS_STATE_LAB)"]
-    push --> init["lab_init() (sets GM_LAB, pauses AI)"]
-    init --> mgr["LabManager (getLabManager())"]
+    push --> init["lab_init() (clear colour, save render settings)"]
+    init --> mgr["LabManager (getLabManager())<br/>first creation sets GM_LAB, pauses AI"]
 
     loop["lab_do_frame(frametime)"] --> onframe["LabManager::onFrame()"]
     onframe --> ui["LabUi::create_ui()<br/>ImGui panels: object lists, options, tests"]
@@ -74,8 +81,9 @@ flowchart TD
 
     tests["docking / undocking / bay tests<br/>(spawnDockerObject, beginBayTest, ...)"] -.-> onframe
 
-    close["leave state → lab_close()"] --> cleanup["LabManager::close(): cleanup objects,<br/>free models/asteroids/props, clear GM_LAB"]
+    close["notify_close() → next onFrame()"] --> cleanup["LabManager::close(): cleanup objects,<br/>free models/asteroids/props, clear GM_LAB"]
     cleanup --> prev["gameseq_post_event(GS_EVENT_PREVIOUS_STATE)"]
+    prev --> leave["leave state → lab_close(reset)<br/>restore render settings; free manager<br/>unless next state is the options menu"]
 ```
 
 ## See also

@@ -29,7 +29,7 @@ glide settings) are defined in `ships.tbl` and applied by the ship module.
 ```mermaid
 flowchart TD
     inputs["inputs: pi->desired_vel, desired_rotvel<br/>(from AI control_info / player), gravity, damping"] --> call
-    call["obj_move_call_physics(objp, frametime)<br/>(code/object)"] --> sim["physics_sim(pos, orient, pi, frametime)"]
+    call["obj_move_call_physics(objp, frametime)<br/>(code/object)"] --> sim["physics_sim(pos, orient, pi, gravity, frametime)"]
     sim --> vel["physics_sim_vel()<br/>translational (physics.cpp ~274)"]
     sim --> rot["physics_sim_rot()<br/>rotational (physics.cpp ~151)"]
     vel --> apply["apply_physics()<br/>damped, frame-rate-independent (physics.cpp ~108)"]

@@ -11,7 +11,7 @@ the game comes through here.
 - `bmpman.cpp` / `bmpman.h` — the whole public API and the `BM_TYPE`/flag sets.
 - `bm_internal.h` — `bitmap_entry`, `bitmap_slot`, `gr_bitmap_info`, and the
   `bm_blocks` storage the graphics backends need but ordinary code does not.
-- `bm_examples.cpp` — worked examples of the load/lock/unload sequence.
+- `bm_examples.cpp` — one Doxygen example of `bm_create()`; it is not compiled.
 
 ## Core data structures / globals
 - **The handle is the currency.** `bm_load()` and friends return an `int`
@@ -58,8 +58,9 @@ mission-load paging pass that decides what actually reaches the GPU.
 `bm_create()` makes a `BM_TYPE_USER` bitmap from memory you already have.
 
 ## Supported formats
-Each file format lives in its own module and exposes the same two-call
-contract, `<fmt>_read_header()` and `<fmt>_read_bitmap()`, which `bmpman` calls:
+Each file format lives in its own module. Most expose a header reader and a
+bitmap reader, which `bmpman` calls. The prefixes vary (`targa_`, `jpeg_`,
+`ktx1_`), and ANI has only `anim_read_header()`:
 
 | Format | Module | Guide |
 | --- | --- | --- |

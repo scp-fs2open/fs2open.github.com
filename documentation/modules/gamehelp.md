@@ -6,7 +6,8 @@
 1. **Context help overlays** — the labelled diagrams that appear over a screen
    when the player presses the help key, pointing at its buttons and regions.
 2. **The gameplay help screen** — the scrollable list of keyboard commands and
-   explanations reachable from the main hall.
+   explanations. The help key opens it during a mission or while the game is
+   paused; in the main hall, the same key shows the main hall overlay.
 
 ## Key files
 - `contexthelp.cpp` / `contexthelp.h` — the per-screen overlays.

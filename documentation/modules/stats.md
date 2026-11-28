@@ -27,7 +27,8 @@ player is declared a traitor.
 - `rank_stuff` + `SCP_vector<rank_stuff> Ranks` — each rank and the `points`
   needed to reach it.
 - `medal_stuff` + `SCP_vector<medal_stuff> Medals` — medals, with
-  `num_versions` (how many times it can be awarded), `kills_needed` for badges,
+  `num_versions` (how many visual versions it has; a medal can be awarded any
+  number of times), `kills_needed` for badges,
   and `mask_index` for the display screen. `Rank_medal_index` is the medal slot
   that shows the current rank.
 - `traitor_stuff Traitor` + `SCP_vector<traitor_override_t> Traitor_overrides`

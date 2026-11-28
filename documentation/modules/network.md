@@ -16,7 +16,8 @@ Files are prefixed `multi_*`; `multi.h` is the central include.
 - `stand_gui*.cpp` — standalone dedicated-server UI.
 
 ## Core data structures / globals
-- `net_player Net_player` / `Net_players[]` — connected players.
+- `net_player *Net_player` (this machine's entry) / `Net_players[]` — connected
+  players.
 - `netgame_info Netgame` — current session state (`NETGAME_STATE_*`).
 - Object net identity: `object::net_signature`.
 

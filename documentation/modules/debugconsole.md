@@ -48,6 +48,7 @@ categories (`code/osapi/outwnd.cpp`), is a different mechanism.
 
 ## See also
 - `code/osapi/` (logging and the debug log window — `modules/osapi.md`),
-  `code/tracing/` (the profiler these commands often switch on),
+  `code/tracing/` (the profiler; launch flags and the `Game.ProfilerOverlay`
+  option switch it on, not console commands),
   `code/parse/parselo.*` (the parser this one mirrors),
   `code/cmdline/` (launch-time flags, the non-interactive equivalent).

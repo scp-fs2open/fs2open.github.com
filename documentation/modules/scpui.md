@@ -15,7 +15,8 @@ side is deliberately thin: it supplies libRocket with the interfaces it needs
 - `RocketRenderingInterface.*` — draws libRocket geometry through `gr_*`.
 - `RocketFileInterface.*` — routes libRocket's file access through `cfile`, so
   documents load from VP archives and mod directories like any other asset.
-- `RocketSystemInterface.*` — clock, logging, clipboard, cursor.
+- `RocketSystemInterface.*` — clock, string translation, path joining, logging,
+  and the on-screen keyboard.
 - `RocketLuaSystemInterface.*` — binds libRocket's scripting layer onto the
   engine's Lua state instead of a separate one.
 - `RocketDecorators.*` / `RocketDecoratorsInstancer.*` — custom RCSS decorators.
@@ -45,8 +46,8 @@ side is deliberately thin: it supplies libRocket with the interfaces it needs
   decorator, or a new `ui.*` binding.
 
 ## Configuration tables
-None of its own. Screens are registered through `scripting.tbl` like any other
-Lua code (see `code/scripting/`).
+None of its own. Screens are registered through a `*-sct.tbm` (or `scripting.tbl`)
+like any other Lua code (see `code/scripting/`).
 
 ## See also
 - `code/scripting/api/libs/ui.cpp` — the Lua bindings; start here.

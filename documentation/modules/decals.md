@@ -26,7 +26,9 @@ the renderer and by a player option.
   the host object died and its slot was reused.
 - `decals::creation_info` — the parsed "which decal, how big, random rotation?"
   block that other tables embed; read with `parseDecalReference()`.
-- `Decal_system_active` — forced false under the stub (headless) backend.
+- `Decal_system_active` — forced false under the stub (headless) backend, and
+  when the renderer lacks deferred lighting, normal maps, or separate blend
+  functions.
   `Decal_option_active` — the player's setting. Always query through
   `decalSystemActive()`, which additionally requires
   `gr_capability::CAPABILITY_INSTANCED_RENDERING`, so decals degrade to "off"

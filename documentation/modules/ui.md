@@ -4,7 +4,8 @@
 The **low-level UI widget toolkit** used by the classic (retail-style) interface
 screens: buttons, checkboxes, sliders, input boxes, list boxes, windows, and
 gadget focus/keyboard handling. Higher-level screens are built on top of this in
-`code/menuui/`, `code/missionui/`, and the newer `code/scpui/`.
+`code/menuui/` and `code/missionui/`. `code/scpui/` does not use it; it is the
+libRocket UI.
 
 ## Key files
 - `ui.h` — the widget classes (`UI_WINDOW`, `UI_BUTTON`, `UI_GADGET`, …).

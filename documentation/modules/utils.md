@@ -8,8 +8,9 @@ header-only and lives in `namespace util`.
 
 > This is *not* the same as `code/globalincs/`. `globalincs` holds the
 > engine-wide foundations that are included everywhere (`pstypes.h`, the `SCP_*`
-> container aliases, `MAX_*` limits, `flagset`). `utils` holds self-contained
-> helpers you include only where you need them.
+> container aliases, `MAX_*` limits, `flagset`). `utils` usually holds
+> self-contained helpers that you include only where you need them, but some files
+> are exceptions.
 
 ## Key files
 - `id.h` — `util::ID<Tag, Impl, default_value>`: a **type-safe integer handle**.
@@ -31,8 +32,8 @@ header-only and lives in `namespace util`.
 - `string_utils.*`, `strings.h`, `join_string.h`, `encoding.*` — string
   helpers and encoding conversion.
 - `base64.*` — base64 encode/decode (see `code/pngutils/` for the main user).
-- `finally.h` — `util::FinalAction`, a scope guard: run a lambda when the scope
-  exits, whatever path it takes.
+- `finally.h` — `util::finally(f)`, which returns a `util::detail::FinalAction`
+  scope guard: it runs the lambda when the scope exits, whatever path it takes.
 - `event.h` — `util::event<Ret, Args...>`, a small multicast callback list.
 - `reset_on_move.h` — `util::reset_on_move<T, NullVal>`: a member that resets
   itself to `NullVal` when the owning object is moved from, which makes
@@ -44,11 +45,12 @@ header-only and lives in `namespace util`.
 - `modular_curves.h` — the template machinery that lets a table field be driven
   by a `curves.tbl` curve (see `code/math/curve.*`); `code/particle/` is the
   main user.
-- `HeapAllocator.*` — a pooled allocator.
+- `HeapAllocator.*` — tracks the used and free ranges of a heap; it does not
+  allocate memory itself.
 - `table_viewer.*` — `table_viewer::get_table_entry_text()` and
   `get_complete_table_text()`: pull the original text of a table entry back out
   for display, used by the Lab and debug UI.
-- `tuples.h`, `bitarray`-style helpers, and `boost/` — a small vendored subset
+- `tuples.h`, and `boost/` — a small vendored subset
   (`hash_combine.h`, `syncboundedqueue.h`).
 
 ## Conventions

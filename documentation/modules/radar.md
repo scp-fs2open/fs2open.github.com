@@ -23,11 +23,14 @@ The **gauge type in `hud_gauges.tbl` picks the style**. The one runtime switch i
 `Cmdline_orb_radar` (the `-orbradar` flag, or the `HUD.OrbRadar` option): with it, a
 `+Radar:` entry and the default radar load as the orb radar (`hudparse.cpp`).
 
-| Table gauge name | Gauge type | Class |
+| Gauge type name | Gauge type | Class |
 | --- | --- | --- |
 | `Radar` | `HUD_OBJECT_RADAR_STD` (25) | `HudGaugeRadarStd`, or `HudGaugeRadarNgon` when the entry supplies `Ngon Sides:` |
 | `Radar orb` | `HUD_OBJECT_RADAR_ORB` (26) | `HudGaugeRadarOrb` |
 | `Radar BSG` | `HUD_OBJECT_RADAR_BSG` (27) | `HudGaugeRadarDradis` |
+
+A `+Radar:` or `+Radar BSG:` entry always loads. A `+Radar Orb:` entry is skipped
+unless `Cmdline_orb_radar` is set (`hudparse.cpp`).
 
 Only `Radar` is in the legacy default gauge set. When no `hud_gauges.tbl`
 entry applies, `hudparse.cpp` loads `HUD_OBJECT_RADAR_ORB` if the
@@ -59,14 +62,18 @@ entry applies, `hudparse.cpp` loads `HUD_OBJECT_RADAR_ORB` if the
   `RCOL_WARPING_SHIP`, `RCOL_JUMP_NODE`, `RCOL_TAGGED`.
 - `NUM_FLICKER_TIMERS` (2).
 - `RadarVisibility` — `NOT_VISIBLE`, `VISIBLE`, `DISTORTED` (returned by
-  `radar_is_visible()`; sensor-resistant and stealth ships come back
-  `DISTORTED`).
+  `radar_is_visible()`). Stealth ships come back `NOT_VISIBLE`. Ships hidden from
+  sensors, and ships with an AWACS level below 1, come back `DISTORTED`.
 
 ## Per-frame flow
 `radar_frame_init()` clears the lists, then `radar_plot_object()` is called for
-each candidate object; it consults `radar_is_visible()` and, if the object
-passes, takes a blip from the pool and links it into the right bright or dim
-list. The active radar gauge's `render()` then walks those lists.
+each candidate object. It does its own visibility checks inline and, if the
+object passes, takes a blip from the pool and links it into the right bright or
+dim list. The active radar gauge's `render()` then walks those lists.
+
+`radar_plot_object()` does not call `radar_is_visible()`. The only caller of
+`radar_is_visible()` is `ship_radar_process()` (`ship.cpp`). A change to one set
+of checks does not change the other.
 
 ## Configuration tables
 None of its own — radar gauges are configured through `hud_gauges.tbl`

@@ -3,7 +3,7 @@
 ## Purpose
 **Species**: the faction a ship class *belongs to* — Terran, Vasudan, Shivan, or
 whatever a mod defines. Species is what supplies the per-faction look and feel:
-thruster animations, debris models, briefing icons, flyby sounds, the default
+thruster animations, the debris texture, briefing icons, flyby sounds, the default
 countermeasure and support ship. It is a property of a ship **class**, and is
 distinct from IFF/team, which is a property of a ship **instance** in a mission.
 
@@ -31,8 +31,9 @@ distinct from IFF/team, which is a property of a ship **instance** in a mission.
 | --- | --- | --- |
 | `species_defs.tbl` (+ `*-sdf.tbm`) | `species_init()` (`species_defs.cpp`) | Species definitions |
 
-This module also references `asteroid.tbl` entries, because the debris types a
-species produces are asteroid/debris classes.
+This module does not read `asteroid.tbl`; it supplies only the debris texture
+(`+Debris_Texture:`). Species debris chunks are matched by species name in
+`code/asteroid/`.
 
 Table option reference: https://wiki.hard-light.net/index.php/Tables
 

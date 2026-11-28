@@ -38,9 +38,11 @@ and given a field of view. Also owns the warp-effect camera, on-screen
 
 ## Frame integration
 - `cam_init()` / `cam_close()` at level boundaries.
-- `cam_do_frame(flFrametime)` is the **first** thing `game_simulation_frame()`
-  does, so everything simulated afterwards sees the new viewpoint. Photo mode
-  runs right after it, on `flRealframetime`, so it keeps working while time is
+- `game_simulation_frame()` updates the cameras **first**, so everything
+  simulated afterwards sees the new viewpoint. The warp-out camera runs first,
+  when the player is not in normal control mode. Then `cam_do_frame()` runs, with
+  `flFrametime`, or with `flRealframetime` while time compression is locked.
+  Photo mode runs next, on `flRealframetime`, so it keeps working while time is
   compressed or stopped.
 
 ## Configuration tables
