@@ -5427,7 +5427,7 @@ void weapon_close()
 	}
 
 	Spawn_names.clear();
-	// unit tests parse again after throwing before these are cleared, and run ship_init() without weapon_init()
+	// unit tests parse again after a warning skips the normal clears, and run ship_init() without weapon_init()
 	Pending_proximity_type_names.clear();
 	Pending_proximity_class_names.clear();
 	pspew_legacy_parse_data_buffer.clear();
