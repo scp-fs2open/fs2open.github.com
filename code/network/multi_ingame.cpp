@@ -1061,8 +1061,8 @@ static void ingame_delete_unlisted_ships()
 	}
 }
 
-// the joiner never created wings that arrived after the mission started, so their ships get gauge slots here; a ship
-// that already has a slot keeps it, which is right only while no later wave has reused a first-wave slot
+// a ship gets its gauge slot from its parse object, which has none if the joiner never created that wing (it arrived
+// after the mission started), so those ships get a slot here
 static void ingame_set_wing_gauge_slots(wing* wingp)
 {
 	for (int i = 0; i < wingp->current_count; i++) {
