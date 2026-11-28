@@ -139,7 +139,6 @@ TEST_F(WeaponsParseTest, template_on_existing_weapon_warns) {
 		EXPECT_EQ(Weapon_info[alpha].damage, 7.0f);
 		EXPECT_EQ(Weapon_info[alpha].max_speed, 500.0f);
 		EXPECT_EQ(std::find(Delayed_SSM_names.begin(), Delayed_SSM_names.end(), "Alpha"), Delayed_SSM_names.end());
-		Delayed_SSM_names.clear();
 		weapon_close();
 	}
 }
@@ -201,7 +200,6 @@ TEST_F(WeaponsParseTest, template_ssm_copied) {
 	EXPECT_TRUE(listed("Artillery Derived"));
 	EXPECT_FALSE(listed("Artillery Base"));
 	EXPECT_FALSE(listed("$Template:Artillery Base"));
-	Delayed_SSM_names.clear();
 }
 
 TEST_F(WeaponsParseTest, removed_weapon_drops_ssm) {
@@ -240,7 +238,6 @@ TEST_F(WeaponsParseTest, template_same_name_as_weapon_keeps_ssm) {
 		EXPECT_NE(SCP_string(e.what()).find("SSM entry 'Trebuchet Strike' in specification for Trebuchet"), SCP_string::npos) << e.what();
 	}
 #endif
-	Delayed_SSM_names.clear();
 }
 
 TEST_F(WeaponsParseTest, template_with_remove_warns) {
@@ -324,8 +321,6 @@ TEST_F(WeaponsParseTest, template_ssm_numeric_override) {
 	auto listed = [](const SCP_vector<SCP_string>& v, const char* n) { return std::find(v.begin(), v.end(), n) != v.end(); };
 	EXPECT_FALSE(listed(Delayed_SSM_names, "Artillery Numeric"));
 	EXPECT_TRUE(listed(Delayed_SSM_indices, "Artillery Numeric"));
-	Delayed_SSM_names.clear();
-	Delayed_SSM_indices.clear();
 }
 
 TEST_F(WeaponsParseTest, both_template_directives_warn) {
