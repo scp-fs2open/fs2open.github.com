@@ -62,7 +62,9 @@ new entity at all.
 
 ## Conventions
 
-- Use `object_h`/signatures for cross-frame references, not raw objnums.
+- An objnum is the normal way to refer to an object. If you keep an objnum for more
+  than one frame, also keep the object's `signature` (or use `object_h`) and check it
+  before use, because the game gives the slot of a deleted object to the next new one.
 - Change flags via `obj_set_flags()` so collision-pair state stays consistent.
 - Respect `MAX_OBJECTS` (must stay < 2^16-1 for collision-pair caching).
 - Keep warning-clean (`FSO_FATAL_WARNINGS=ON`).
