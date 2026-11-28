@@ -131,6 +131,9 @@ public:
 
 	void reset(int num_points);
 
+	// the number of firing points this state was last reset for
+	int num_points() const;
+
 	// return to the start of the cycle without changing the firing point order
 	void restart() { m_cursor = 0; }
 
@@ -1909,6 +1912,10 @@ FirepointCounts ship_get_firepoint_counts(const ship_info *sip, const ship_weapo
 
 // the same for a secondary bank, including the dual fire doubling if it applies to this bank
 FirepointCounts ship_get_secondary_firepoint_counts(const ship *shipp, int bank, int num_points);
+
+// copy the weapons and bank state of src's banks onto dst; dst keeps its own bank count, since that comes from its model
+void ship_copy_primary_banks(ship_weapon *dst, const ship_weapon *src);
+void ship_copy_secondary_banks(ship_weapon *dst, const ship_weapon *src);
 
 extern vec3d ship_get_external_model_fp_offset(external_weapon_state *ext, const weapon_info *wip, const polymodel *weapon_model, const w_bank *ship_bank, int slot, bool advance_counter, int sub_shot = 0);
 extern void ship_get_weapon_model_slot_transform(const w_bank *bank, int slot, float reload_slide_back, vec3d *outpnt, matrix *outorient);

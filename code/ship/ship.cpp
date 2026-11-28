@@ -6842,6 +6842,11 @@ void FirepointState::seed(unsigned int seed)
 	m_shuffle_count = 0;
 }
 
+int FirepointState::num_points() const
+{
+	return sz2i(m_indices.size());
+}
+
 // Shuffles a range of the firing point order.  Each shuffle draws from a fresh static_rand() sequence
 // derived from the seed and the shuffle count, so successive shuffles differ but every machine in a
 // multiplayer game reproduces them exactly.
@@ -12811,6 +12816,48 @@ FirepointCounts ship_get_secondary_firepoint_counts(const ship *shipp, int bank,
 		counts.shot_count = MIN(num_points, counts.shot_count * 2);
 
 	return counts;
+}
+
+void ship_copy_primary_banks(ship_weapon *dst, const ship_weapon *src)
+{
+	if (src->current_primary_bank < dst->num_primary_banks)
+		dst->current_primary_bank = src->current_primary_bank;
+
+	int num_banks = MIN(dst->num_primary_banks, src->num_primary_banks);
+	for (int bank_i = 0; bank_i < num_banks; bank_i++)
+	{
+		dst->next_primary_fire_stamp[bank_i] = src->next_primary_fire_stamp[bank_i];
+		dst->primary_animation_done_time[bank_i] = src->primary_animation_done_time[bank_i];
+		dst->primary_animation_position[bank_i] = src->primary_animation_position[bank_i];
+		dst->primary_bank_ammo[bank_i] = src->primary_bank_ammo[bank_i];
+		dst->primary_bank_capacity[bank_i] = src->primary_bank_capacity[bank_i];
+		dst->primary_bank_rearm_time[bank_i] = src->primary_bank_rearm_time[bank_i];
+		dst->primary_bank_start_ammo[bank_i] = src->primary_bank_start_ammo[bank_i];
+		dst->primary_bank_weapons[bank_i] = src->primary_bank_weapons[bank_i];
+	}
+}
+
+void ship_copy_secondary_banks(ship_weapon *dst, const ship_weapon *src)
+{
+	if (src->current_secondary_bank < dst->num_secondary_banks)
+		dst->current_secondary_bank = src->current_secondary_bank;
+
+	int num_banks = MIN(dst->num_secondary_banks, src->num_secondary_banks);
+	for (int bank_i = 0; bank_i < num_banks; bank_i++)
+	{
+		dst->next_secondary_fire_stamp[bank_i] = src->next_secondary_fire_stamp[bank_i];
+		dst->secondary_animation_done_time[bank_i] = src->secondary_animation_done_time[bank_i];
+		dst->secondary_animation_position[bank_i] = src->secondary_animation_position[bank_i];
+		dst->secondary_bank_ammo[bank_i] = src->secondary_bank_ammo[bank_i];
+		dst->secondary_bank_capacity[bank_i] = src->secondary_bank_capacity[bank_i];
+		dst->secondary_bank_rearm_time[bank_i] = src->secondary_bank_rearm_time[bank_i];
+		dst->secondary_bank_start_ammo[bank_i] = src->secondary_bank_start_ammo[bank_i];
+		dst->secondary_bank_weapons[bank_i] = src->secondary_bank_weapons[bank_i];
+
+		// a firing point order is only meaningful for a bank with the same number of points
+		if (src->secondary_firepoint_state[bank_i].num_points() == dst->secondary_firepoint_state[bank_i].num_points())
+			dst->secondary_firepoint_state[bank_i] = src->secondary_firepoint_state[bank_i];
+	}
 }
 
 // fires a primary weapon for the given object.  It also handles multiplayer cases.
