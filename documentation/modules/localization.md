@@ -8,7 +8,8 @@ auto-detection and the special-character font offsets per language.
 
 ## Key files
 - `localize.cpp` / `localize.h` — language state, table parsing, `XSTR` resolution.
-- `fhash.cpp` / `fhash.h` — string hashing used for fast lookup.
+- `fhash.cpp` / `fhash.h` — the editors' `XSTR` string hash, used when FRED and
+  qtFRED save a mission (`missionsave.cpp`). The game does not use it.
 
 ## Core data structures / globals
 - `lang_info` + `Lcl_languages` (`SCP_vector`) and `Lcl_builtin_languages[]` —
@@ -26,12 +27,16 @@ auto-detection and the special-character font offsets per language.
 - Engine code wraps translatable literals in `XSTR("English text", id)`; at runtime
   the id is looked up in the active language's string table, falling back to the
   literal when untranslated.
+- When you add a new `XSTR()` id, use the `XSTR_SIZE` value in the comment in
+  `localize.cpp`, then increase that value by one. Do not scan the code for the
+  largest id, because that is not reliable. Use `-1` when the string has no
+  translation.
 
 ## Configuration tables
 | File | Parsed in | Purpose |
 | --- | --- | --- |
 | `strings.tbl` | `parse_stringstbl()` | Built-in (engine) `XSTR` translations |
-| `tstrings.tbl` | `parse_tstringstbl()` | Mod/mission (`+Tstrings`) translations |
+| `tstrings.tbl` | `parse_tstringstbl()` | Mod and mission translations |
 
 Table option reference: https://wiki.hard-light.net/index.php/Tables
 

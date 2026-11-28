@@ -17,7 +17,7 @@ states live in `freespace2/freespace.cpp` and the individual UI modules.
 - `enum GS_STATE` — every screen/mode (e.g. `GS_STATE_MAIN_MENU`,
   `GS_STATE_BRIEFING`, `GS_STATE_GAME_PLAY`, `GS_STATE_LAB`).
 - `GS_event_text[]` / `GS_state_text[]` — name strings for both enums, with
-  `Num_gs_event_text` / `Num_gs_state_text`; scripting and the debug console use
+  `Num_gs_event_text` / `Num_gs_state_text`; scripting and the logs use
   them, so **a new state or event must get a matching string entry**.
 - An internal state stack; `gameseq_get_depth()` reports how deep it is and
   `gameseq_get_state(depth)` reads any level.

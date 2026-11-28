@@ -11,8 +11,9 @@ far away a homing missile can notice it, and telling the player when one worked.
 - `cmeasure.cpp` / `cmeasure.h` — the whole module.
 
 ## Core data structures / globals
-- `Cmeasures_homing_check` — how many missiles are currently considering a
-  countermeasure; the homing code uses it to avoid redundant work.
+- `Cmeasures_homing_check` — a frame countdown. A countermeasure launch sets it
+  to 2, and `obj_move_all()` (`object.cpp`) decreases it each frame. While it is
+  above zero, countermeasures that do not use a timer pulse each frame.
 - `Countermeasures_enabled` — the global on/off switch.
 
 ## Major constants

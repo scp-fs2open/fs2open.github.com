@@ -22,8 +22,8 @@ By the include rules (`.clang-format`), `globalincs/*.h` always sort first.
 - `version.*`, `safe_strings.*`, `scp_defines.h`, `utility.h`, `type_traits.h`.
 
 ## Major constants (the canonical limits)
-- `MAX_OBJECTS` (5000), `MAX_SHIPS` (500), `MAX_SHIP_CLASSES` (500),
-  `MAX_WEAPONS` (3000), `MAX_WEAPON_TYPES` (500).
+- `MAX_OBJECTS` (5000), `MAX_SHIPS` (500), `MAX_WEAPONS` (3000). Ship and weapon
+  classes have no fixed limit (ceiling 32767, see `globals.h`).
 - `MAX_WINGS` (75), `MAX_SHIPS_PER_WING` (6).
 - `MAX_SHIP_PRIMARY_BANKS` (3), `MAX_SHIP_SECONDARY_BANKS` (4), `MAX_SHIP_WEAPONS` (7).
 - `MAX_POLYGON_MODELS` (300), `MAX_MODEL_TEXTURES` (64).

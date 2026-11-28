@@ -21,11 +21,12 @@ This module follows the shared decoder contract that `bmpman` calls:
   the mipmap count, and the total data size.
 - `dds_read_bitmap(filename, data, bpp, cf_type)` — read the pixel data.
 - `dds_decompress_top_mip_bgra(...)` — decompress only the top mip to BGRA,
-  for the paths that need real pixels (screenshots, CPU-side inspection).
+  for the paths that need real pixels (qtFRED's image preview and
+  `starfield/sun_disc.cpp`).
 - `dds_save_image(...)` — write a DDS, including cubemaps.
 
-Note that `dds_read_header` reports a **mipmap count**: DDS is the one input
-format that arrives with mipmaps already in the file.
+Note that `dds_read_header` reports a **mipmap count**: DDS and KTX1 are the
+input formats that arrive with mipmaps already in the file.
 
 ## Configuration tables
 None.
