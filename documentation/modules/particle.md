@@ -82,7 +82,8 @@ called from `code/ship/ship.cpp`, `code/weapon/weapons.cpp`,
 can carry its own effect without naming one in a `.tbm`.
 
 Legacy `-part.tbm` effect types (`Single`, `Composite`, `Cone`, `Sphere`,
-`Volume`) are still parsed, through `parseLegacy()`, and converted.
+`Volume`) are still parsed, through `parseLegacyEffectType()` and
+`constructLegacyEffect()`, and converted.
 
 Table option reference: https://wiki.hard-light.net/index.php/Tables
 

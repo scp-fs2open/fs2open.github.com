@@ -38,8 +38,9 @@ crackling electrical arcs seen on wrecked hulls.
 - `debris_create_fire_hook()` — the Lua hook firing site.
 
 ## Configuration tables
-None of its own. Which debris models a ship produces comes from `ships.tbl`
-(`code/ship/`) and per-species defaults in `code/species_defs/`.
+None of its own. The generic debris model is the ship's
+`generic_debris_model_num` (from `ships.tbl`), or `debris01.pof` and
+`debris02.pof`. Species supply only the debris texture (`code/species_defs/`).
 
 ## See also
 - `code/object/` (`OBJ_DEBRIS`, collision), `code/ship/shipfx.*` and

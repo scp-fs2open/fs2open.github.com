@@ -19,9 +19,13 @@ ship-type categories. This is one of the largest and most central modules.
 - `wing Wings[MAX_WINGS]` — wing groupings.
 - `SCP_vector<exited_ship> Ships_exited` — record of ships that left/died.
 - `ship_subsys`, `ship_weapon` — per-instance subsystem and weapon-bank state.
+- To compare subsystem names, use `subsystem_stricmp()` (`code/parse/parselo.h`),
+  not `stricmp()`. It treats small differences as equal, for example a trailing
+  's' ("communication" and "communications").
 
 ## Major constants (mostly in `globals.h`)
-- `MAX_SHIPS` (500), `SHIPS_LIMIT`, `MAX_SHIP_CLASSES` (500).
+- `MAX_SHIPS` (500), `SHIPS_LIMIT`. Ship classes have no fixed limit (ceiling
+  32767, see `globals.h`).
 - `MAX_WINGS` (75), `MAX_SHIPS_PER_WING` (6), `MAX_STARTING_WINGS`,
   `MAX_SQUADRON_WINGS`, `MAX_TVT_TEAMS`, `MAX_TVT_WINGS`.
 - `MAX_SHIP_PRIMARY_BANKS` (3), `MAX_SHIP_SECONDARY_BANKS` (4),

@@ -16,7 +16,7 @@ needing engine changes.
 - `class SpawnShipCheat : public CustomCheat` — the one built-in subclass,
   which spawns a named ship of a given class. It is the model to copy for a new
   cheat type.
-- `customCheats` — the name-to-cheat map.
+- `customCheats` — the map from cheat code string to cheat.
 
 ## Major constants
 - `CHEAT_BUFFER_LEN` (17) — the rolling key buffer, and so the **maximum cheat

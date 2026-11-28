@@ -1,11 +1,11 @@
 # Module: libs — `code/libs/`
 
 ## Purpose
-**Engine-side glue for optional third-party libraries.** The libraries
-themselves are vendored under the top-level `lib/` directory or come from the
-system; what lives here is the thin FSO-facing wrapper that initializes each
-one, adapts it to engine conventions, and lets the feature compile out when the
-library is not available.
+**Engine-side glue for third-party libraries.** The libraries themselves are
+vendored under the top-level `lib/` directory or come from the system; what
+lives here is the thin FSO-facing wrapper that initializes each one and adapts
+it to engine conventions. Some of them are optional and compile out when the
+library is not available; see Conventions for which ones are always built.
 
 > Not to be confused with the top-level `lib/`, which holds the vendored library
 > sources and must not be edited.

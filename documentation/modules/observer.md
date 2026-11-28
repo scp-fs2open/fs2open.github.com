@@ -15,8 +15,8 @@ reading `observer.h` directly.
 - `observer Observers[MAX_OBSERVER_OBS]`.
 
 ## Major constants
-- `MAX_OBSERVER_OBS` (17) — one more than `MAX_PLAYERS` (12) allows for, so
-  observer slots are not the limiting factor.
+- `MAX_OBSERVER_OBS` (17) — more than `MAX_PLAYERS` (12), so observer slots are
+  not the limiting factor.
 - `OBS_MAX_VEL_X`, `OBS_MAX_VEL_Y`, `OBS_MAX_VEL_Z` (all 85.0f) — the movement
   limits.
 - `OBS_FLAG_USED`.

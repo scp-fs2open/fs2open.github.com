@@ -22,9 +22,10 @@ highlights — and are kept for retail content compatibility.
   times it was loaded) and `instance_count` (how many are playing).
 - `struct anim_instance` — one playing copy; several instances can share one
   `anim`.
-- `anim_play_struct` — the playback request you fill in and pass to
-  `anim_play_init()`: position, `start_at`/`stop_at`, `screen_id`,
-  `framerate_independent`, `skip_frames`, `looped`, `ping_pong`, colour.
+- `anim_play_struct` — the playback request: position, `start_at`/`stop_at`,
+  `screen_id`, `framerate_independent`, `skip_frames`, `looped`, `ping_pong`,
+  colour. `anim_play_init()` fills it with default values; you change the fields
+  you need and pass it to `anim_play()`.
 - `struct key_frame` — `frame_num` plus the `offset` into the data block.
 - `Anim_paused`.
 
@@ -39,18 +40,24 @@ highlights — and are kept for retail content compatibility.
 
 ## Playback flow
 `anim_init()` / `anim_level_init()` / `anim_level_close()` bracket the system.
-Fill an `anim_play_struct` via `anim_play_init()`, then start the instance with
-`anim_play()`, which returns the `anim_instance`. `anim_render_all(screen_id,
-frametime)` draws every instance registered for that screen; `anim_render_one()`
-draws a single instance. Animations are grouped by `screen_id` so a screen can
-draw exactly its own.
+`anim_play_init()` fills an `anim_play_struct` with default values. Change the
+fields you need, then start the instance with `anim_play()`, which returns the
+`anim_instance`. `anim_render_all(screen_id, frametime)` draws every instance
+registered for that screen; `anim_render_one()` draws a single instance.
+Animations are grouped by `screen_id` so a screen can draw exactly its own.
+
+This playback flow is legacy: no code outside `code/anim/` calls `anim_play()` or
+`anim_play_init()`. The `.ani` playback that the game uses today goes through
+`generic_anim_*` in `code/graphics/generic.cpp`, which loads the file with this
+module's `anim_load()`.
 
 ## Relationship to bmpman
 `.ani` is also a `bmpman` type (`BM_TYPE_ANI`), so an animation can be loaded as
 a numbered frame sequence through `bm_load_animation()` instead of played
 through this module. New code should prefer the `bmpman` route — `EFF` and PNG
 sequences are the modern equivalents; this module exists for the retail playback
-paths that still use it.
+paths that still use it. A PNG file can hold a static image or an animation: an
+animated PNG (APNG) also uses the `.png` extension.
 
 ## Configuration tables
 None.

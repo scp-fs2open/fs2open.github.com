@@ -4,7 +4,7 @@
 A **standalone command-line tool that builds VP archives**. A VP is the package
 format FSO content ships in (see `code/cfile/`); this tool packs a directory
 tree into one. It is not part of the game: it is a separate executable that
-links only `cfile` and SDL.
+links only SDL and calls no `cfile` functions.
 
 ## Key files
 - `cfilearchiver.cpp` — the whole tool, `main()` included.

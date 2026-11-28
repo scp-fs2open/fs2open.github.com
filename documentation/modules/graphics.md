@@ -43,7 +43,7 @@ flowchart TD
         engine["engine code calls gr_*<br/>(gr_screen.gf_* function pointers)"]
     end
     subgraph INIT["Backend selection at init"]
-        sel{"FSO_BUILD_WITH_OPENGL / _VULKAN"}
+        sel{"-vulkan / -opengl, else the saved setting (gr_init)"}
         sel -->|OpenGL| oglinit["gr_opengl_init_function_pointers()<br/>(gropengl.cpp ~1055): gf_* = gr_opengl_*"]
         sel -->|Vulkan| vkinit["vulkan backend (graphics/vulkan)"]
         sel -->|headless| stub["grstub.cpp"]

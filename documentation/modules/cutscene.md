@@ -66,7 +66,7 @@ flowchart TD
         upd["Player::update(diff_time)"] --> vq
         upd --> pres["VideoPresenter<br/>upload frame to texture"]
         pres --> draw["Player::draw() → gr_* (code/graphics)"]
-        upd --> snd["audio stream (code/sound audiostr)"]
+        upd --> snd["OpenAL source<br/>(fed directly by the player)"]
     end
 
     aq -.-> snd

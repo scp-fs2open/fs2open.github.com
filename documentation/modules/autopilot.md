@@ -18,7 +18,9 @@ autopilot may engage, and the messages explaining why it may not.
 - `CurrentNav` — the selected nav point; `AutoPilotEngaged`.
 - `NavMessage NavMsgs[NP_NUM_MESSAGES]` — the table-defined messages shown when
   autopilot engages or refuses.
-- `LockAPConv` — the timestamp that locks out re-engaging.
+- `LockAPConv` — when the wing's formation convergence locks after autopilot
+  starts: at once with cinematics, else 3 seconds later. Its only reader is
+  `ai/aicode.cpp`.
 
 ## Major constants
 - `MAX_NAVPOINTS` (8), `NPS_TICKRATE` (125).

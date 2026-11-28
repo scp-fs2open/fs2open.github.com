@@ -51,8 +51,8 @@ checks matter more than the asteroid count.
 | `asteroid.tbl` (+ `*-ast.tbm`) | `asteroid.cpp` | Asteroid and debris-field class definitions |
 
 The field itself (bounds, density, which subtypes) is per-mission `.fs2` data.
-`code/species_defs/` also references `asteroid.tbl` entries, since debris types
-are per-species.
+`asteroid.cpp` matches species debris chunks by species name. `code/species_defs/`
+does not read `asteroid.tbl`; it supplies only the debris texture.
 
 Table option reference: https://wiki.hard-light.net/index.php/Tables
 

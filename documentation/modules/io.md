@@ -16,8 +16,8 @@ translated into game *actions* by the separate `code/controlconfig/` module.
 
 ## Core data structures / globals
 - Key/mouse global state queried via `key_*` / `mouse_*` functions.
-- `timestamp` and `Missiontime`/`flFrametime` timing (timing helpers here;
-  game-time globals in `code/globalincs/systemvars.*`).
+- `timestamp` timing helpers here. `Missiontime` is in
+  `code/globalincs/systemvars.*`; `flFrametime` is in `freespace2/freespace.*`.
 
 ## Major constants
 - Key scancodes `KEY_*` and modifier masks (`KEY_SHIFTED`, etc.) in `key.h`.

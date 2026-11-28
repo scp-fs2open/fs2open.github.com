@@ -20,7 +20,8 @@ child weapons, muzzle flashes). Like ships, it uses the info-vs-instance split:
 ## Major constants
 - Subtypes: `WP_UNUSED` (-1), `WP_LASER` (0, incl. ballistic primaries),
   `WP_MISSILE` (1), `WP_BEAM` (2).
-- `MAX_WEAPONS` (3000), `MAX_WEAPON_TYPES` (500) — both in `globals.h`.
+- `MAX_WEAPONS` (3000), in `globals.h`. Weapon classes have no fixed limit
+  (ceiling 32767, see `globals.h`).
 - `MAX_SPAWN_TYPES_PER_WEAPON` (5), `MAX_SUBSTITUTION_PATTERNS` (10),
   `MAX_BEAM_SECTIONS` (5).
 

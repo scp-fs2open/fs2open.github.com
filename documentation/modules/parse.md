@@ -55,5 +55,6 @@ flowchart TD
 ## See also
 - `code/mission/` (consumes both parsing and SEXPs), `code/cfile/` (file access),
   `code/scripting/` (Lua, the *other* scripting system).
-- Adding a SEXP: add an `OP_*` enum, an `Operators[]` entry, and a handler in `sexp.cpp`.
+- Adding a SEXP: follow the `fso-add-sexp` skill (`.agents/skills/fso-add-sexp/`).
+  It also covers the return type in `query_operator_return_type()`.
 - Table option reference: https://wiki.hard-light.net/index.php/Tables

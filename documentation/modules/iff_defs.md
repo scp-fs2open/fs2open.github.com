@@ -53,5 +53,4 @@ Table option reference: https://wiki.hard-light.net/index.php/Tables
 ## See also
 - `code/ship/` (`ship.team`), `code/ai/` (target selection asks
   `iff_x_attacks_y`), `code/radar/` (blip colours), `code/hud/`,
-  `code/stats/` (the traitor rules use `Iff_traitor`),
   `code/species_defs/` (species is a separate axis from team).
