@@ -58,13 +58,14 @@ if (scripting::hooks::OnMyEvent->isActive()) {
 ## Conventions
 
 - Keep binding docs accurate — they are the generated Lua API reference (`doc_*`).
-- Register script files/tables via `scripting.tbl` (`script_parse_table`).
+- Scripts normally come from a `*-sct.tbm` modular table, not from `scripting.tbl`
+  (`script_parse_table` reads both).
 - Keep warning-clean (`FSO_FATAL_WARNINGS=ON`).
 
 ## Verify
 
 - Build (see `fso-build-and-test`).
-- Test from a Lua script (a `scripting.tbl` `$GameInit:` block — the "On Game
+- Test from a Lua script (a `*-sct.tbm` `$GameInit:` block — the "On Game
   Init" hook's table tag — or another hook) that calls the new API / responds
   to the new hook.
 

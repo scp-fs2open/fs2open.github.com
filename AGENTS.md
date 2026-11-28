@@ -108,7 +108,8 @@ CI reference: `ci/linux/run_tests.sh` (Debug builds on non-macOS run under valgr
 ## Code style
 
 New code should match `.clang-format` (LLVM-based, customized) and `.editorconfig`.
-Where a file uses a different style, match the file. Key conventions:
+When you edit existing code, match the format that the surrounding function or
+struct uses most often. Key conventions:
 
 - **Indentation:** tabs (width 4) for `.h`/`.cpp`/`.sdr`; spaces (2) for YAML.
 - **Column limit:** 120.
@@ -124,6 +125,17 @@ code. If the user asks you to run a reformat pass, use `git-clang-format`
 scoped to your changed lines rather than `clang-format -i` on the whole file.
 
 `.clang-tidy` is also configured and run in CI on clang builds for changed code.
+
+## Language and portability
+
+- Use `nullptr`, not `NULL`, on each line that you add or change. Do not change
+  legacy `NULL` lines that you do not touch.
+- For numeric casts, use the macros in `code/math/floating.h` (for example `i2fl()`,
+  `fl2i()`, `sz2i()`) when one applies. Otherwise, use a C++ cast, not a C-style cast.
+- In format strings, use `SIZE_T_ARG` for `size_t` and `PTRDIFF_T_ARG` for
+  `ptrdiff_t`, concatenated into the literal (`"count: " SIZE_T_ARG "\n"`). Do not
+  write `%zu`, `%zd`, `%lu`, or `%d` for these types. This applies to `mprintf`,
+  `Warning`, `Assertion`, `error_display`, `dc_printf`, and similar functions.
 
 ## Runtime logging
 
@@ -162,11 +174,19 @@ every call.
 ### Error/warning reporting vs. logging
 
 Separate from `mprintf`/`nprintf`, FSO has a family of user/developer-facing
-diagnostics (declared in `code/osapi/dialogs.h`):
+diagnostics. `Error`, `Warning`, `WarningEx`, and `ReleaseWarning` are declared in
+`code/osapi/dialogs.h`; `Assert` is a macro in `code/globalincs/pstypes.h`;
+`Assertion` and `UNREACHABLE` are macros in `code/globalincs/toolchain/`.
 
 - **`Assert(expr)`** — a programmer invariant that must never fail; a tripped
   Assert means a bug in engine code, not bad user data. Compiled to a no-op
   check in `NDEBUG` (release) builds, so never rely on its side effects.
+- **`UNREACHABLE(msg, ...)`** — for an internal invariant that correct code cannot
+  break: for example a switch over an enum translation, a value that was already
+  validated, or a fixed combo box index. This is the default for internal state
+  machines. Debug builds show an `Error`; release builds only get a compiler hint
+  (`__builtin_unreachable()`, or `__assume(false)` on MSVC), so never use it for
+  user data.
 - **`Error(...)`** — the program is in an unrecoverable state because of
   invalid *user* data (bad mission/table/model file), not a programming
   error — use `Assert`/`Assertion` for those instead. Usually fatal and does
@@ -240,6 +260,8 @@ following:
 - For agent-driven changes that affect what the game shows or does, add a regression
   check where it applies: run the same mission on master and on the branch, compare
   the visible result side by side, and diff the logs. Describe the check in the PR.
+- When you fix a bug in FRED or qtFRED, check whether the other editor has the same
+  bug. If it does, fix both editors in the same change.
 - When available, prefer mcp usage over manual exploration of the codebase or
   performing build tasks.
 - Update a module guide or skill only when your change makes something in it false.

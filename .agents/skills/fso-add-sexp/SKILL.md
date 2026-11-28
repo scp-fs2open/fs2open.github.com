@@ -1,10 +1,10 @@
 ---
 name: fso-add-sexp
 description: >-
-  Add a new SEXP operator (mission-scripting function) to FSO. Use when creating
-  a new SEXP, adding a mission event/goal operator, registering an OP_ identifier,
-  or wiring a sexp into eval_sexp. Covers sexp.h enum, the Operators table,
-  argument typing, evaluation, and help text in code/parse/sexp.cpp.
+  Add a new SEXP operator (mission-scripting function) to FSO. Use when mission
+  designers need a new condition, action, or value for mission events and goals.
+  Covers the sexp.h enum, the Operators table, argument typing, evaluation, and
+  help text in code/parse/sexp.cpp.
 ---
 
 # FSO: Add a SEXP Operator
@@ -49,7 +49,9 @@ existing similar operator name across both files to find every spot to edit.
 4. **Return type** — add a `case OP_MY_OPERATOR:` to `query_operator_return_type()`
    (`sexp.cpp`), next to operators of the same kind (for example `OPR_NULL` for an
    action, `OPR_BOOL` for a condition, `OPR_NUMBER` for arithmetic). The `default`
-   branch is `UNREACHABLE` for built-in operators, so a missing case stops the game.
+   branch is `UNREACHABLE` for built-in operators. A missing case stops the game in
+   debug builds. In release builds `UNREACHABLE` is only a compiler hint
+   (`__builtin_unreachable()`, `__assume(false)` on MSVC), so the result is undefined.
 
 5. **Implement + dispatch** — write a handler function, then add a `case OP_MY_OPERATOR:`
    in `eval_sexp()` (`sexp.cpp`) that calls it and returns a SEXP
