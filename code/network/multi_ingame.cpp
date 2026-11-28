@@ -1128,16 +1128,27 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 				// Be sure to mark this ship as as a could_be_player
 				obj_set_flags( objp, objp->flags + Object::Object_Flags::Could_be_player );
 				objp->flags.remove(Object::Object_Flags::Player_ship);
+			}
+		}
 
-                // if this is a player ship, make sure we find out who's it is and set their objnum accordingly
-				for( j = 0; j < MAX_PLAYERS; j++){
-					if(MULTI_CONNECTED(Net_players[j]) && (Net_players[j].m_player->objnum == Objects[Ships[idx].objnum].net_signature)) {
-						multi_assign_player_ship( j, objp, Ships[idx].ship_info_index );
-                        objp->flags.set(Object::Object_Flags::Player_ship);
-						objp->flags.remove(Object::Object_Flags::Could_be_player);
-						break;
-					}
-				}
+		// the server sent each other player's ship as a net signature in objnum
+		for (j = 0; j < MAX_PLAYERS; j++) {
+			// the server leaves us out of that data, so our own objnum is not a signature
+			if (!MULTI_CONNECTED(Net_players[j]) || (&Net_players[j] == Net_player)) {
+				continue;
+			}
+
+			objp = multi_get_network_object(static_cast<ushort>(Net_players[j].m_player->objnum));
+			if ((objp != nullptr) && objp->flags[Object::Object_Flags::Could_be_player]) {
+				multi_assign_player_ship(j, objp, Ships[objp->instance].ship_info_index);
+				objp->flags.set(Object::Object_Flags::Player_ship);
+				objp->flags.remove(Object::Object_Flags::Could_be_player);
+			} else {
+				nprintf(("Network",
+					"No ship in the join list for player %s (signature %d)\n",
+					Net_players[j].m_player->callsign,
+					Net_players[j].m_player->objnum));
+				Net_players[j].m_player->objnum = -1;
 			}
 		}
 
