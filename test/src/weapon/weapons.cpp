@@ -131,12 +131,32 @@ TEST_F(WeaponsParseTest, template_with_nocreate_warns) {
 }
 
 TEST_F(WeaponsParseTest, template_on_existing_weapon_warns) {
-	DEBUG_TEST();
-
 	for (int attempt = 0; attempt < 2; ++attempt) {
-		expect_init_warning("A template was specified for weapon 'Alpha', which already exists");
+		expect_init_warning("Template 'Base Laser' replaces the whole existing entry");
+
+		int alpha = weapon_info_lookup("Alpha");
+		ASSERT_GE(alpha, 0);
+		EXPECT_EQ(Weapon_info[alpha].damage, 7.0f);
+		EXPECT_EQ(Weapon_info[alpha].max_speed, 500.0f);
+		EXPECT_EQ(std::find(Delayed_SSM_names.begin(), Delayed_SSM_names.end(), "Alpha"), Delayed_SSM_names.end());
+		Delayed_SSM_names.clear();
 		weapon_close();
 	}
+}
+
+TEST_F(WeaponsParseTest, weapon_as_template_on_existing_weapon) {
+	int warnings = Global_warning_count;
+	EXPECT_NO_THROW(weapon_init());
+	EXPECT_EQ(Global_warning_count, warnings);
+
+	int alpha = weapon_info_lookup("Alpha");
+	int gamma = weapon_info_lookup("Gamma");
+	ASSERT_GE(alpha, 0);
+	ASSERT_GE(gamma, 0);
+	EXPECT_EQ(Weapon_info[gamma].damage, 4.0f);
+	EXPECT_EQ(Weapon_info[gamma].max_speed, 640.0f);
+	EXPECT_STREQ(Weapon_info[gamma].name, "Gamma");
+	EXPECT_EQ(Weapon_info[alpha].damage, 4.0f);
 }
 
 TEST_F(WeaponsParseTest, template_free_flight_time_kept) {

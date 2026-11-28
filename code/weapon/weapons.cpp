@@ -956,8 +956,10 @@ int parse_weapon(int subtype, bool replace, const char *filename, bool is_templa
 				return -1;
 			}
 
-			if (use_template || use_weapon) {
-				Warning(LOCATION, "A template was specified for weapon '%s', which already exists.  Templates can only be used when a weapon is first defined; ignoring template request...", fname);
+			if (!create_if_not_found && (use_template || use_weapon)) {
+				Warning(LOCATION,
+					"Both '+nocreate' and a template were specified for weapon '%s', ignoring template request...",
+					fname);
 				use_template = false;
 				use_weapon = false;
 			}
@@ -1016,6 +1018,12 @@ int parse_weapon(int subtype, bool replace, const char *filename, bool is_templa
 		if (source != nullptr) {
 			// a template with no $Subtype: carries no section defaults; the derived weapon's section adds the missile flag and warns about the rest
 			subtype_defaults = !is_template && (source->subtype == WP_UNUSED);
+			if (!new_entry) {
+				// clone() appends to a non-empty animation set, and the side tables keyed by this name would outlive
+				// the entry being replaced
+				wip->animations = animation::ModelAnimationSet();
+				weapon_remove_delayed_parse_data(weapon_parse_key(wip->name, is_template));
+			}
 			wip->clone(*source);
 			first_time = false;
 			strcpy_s(wip->name, fname);
@@ -1027,12 +1035,21 @@ int parse_weapon(int subtype, bool replace, const char *filename, bool is_templa
 			wip->animations.changeShipName(wip->name);
 			weapon_copy_delayed_parse_data(weapon_parse_key(source->name, use_template), weapon_parse_key(wip->name, is_template));
 			from_template = true;
+
+			if (use_template && !new_entry) {
+				error_display(2,
+					"A template was specified for weapon '%s', which already exists.  Template '%s' replaces the "
+					"whole existing entry, not only the values it sets.  To change only some values, list them "
+					"without '+Use Template:'.",
+					fname,
+					template_name);
+			}
 		}
 	}
 
 	parse_key = weapon_parse_key(wip->name, is_template);
 
-	if (new_entry && !is_template)
+	if ((new_entry || from_template) && !is_template)
 	{
 		// if this name has a hash, create a default display name
 		if (!wip->has_display_name() && get_pointer_to_first_hash_symbol(wip->name)) {
