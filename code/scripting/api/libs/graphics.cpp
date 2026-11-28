@@ -314,9 +314,7 @@ ADE_FUNC(clearScreen, l_Graphics, "[number|color /* red value or color object */
 	nullptr,
 	nullptr)
 {
-	int r = 0, g = 0, b = 0, a = 0;
-	r = g = b = 0;
-	a = 255;
+	int r = 0, g = 0, b = 0, a = 255;
 
 	if (lua_isnumber(L, 1)) {
 		ade_get_args(L, "|iiii", &r, &g, &b, &a);

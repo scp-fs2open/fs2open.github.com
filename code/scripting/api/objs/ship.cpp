@@ -1534,7 +1534,7 @@ ADE_FUNC(addShipEffect, l_Ship, "string name, number durationMillis", "Activates
 	if (!ade_get_args(L, "o|si", l_Ship.GetPtr(&shiph), &effect, &duration))
 		return ade_set_error(L, "b", false);
 
-	if (!shiph->isValid())
+	if (!shiph->isValid() || effect == nullptr)
 		return ade_set_error(L, "b", false);
 
 	effect_num = get_effect_from_name(effect);

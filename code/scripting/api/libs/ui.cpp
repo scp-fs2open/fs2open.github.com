@@ -2519,7 +2519,9 @@ ADE_FUNC(createPreset,
 {
 	const char* preset = nullptr;
 	bool overwrite = false;
-	ade_get_args(L, "s|b", &preset, &overwrite);
+	if (!ade_get_args(L, "s|b", &preset, &overwrite)) {
+		return ADE_RETURN_FALSE;
+	}
 
 	SCP_string name = preset;
 
@@ -2796,7 +2798,9 @@ ADE_FUNC(saveToPreset,
 	nullptr)
 {
 	const char* filename = nullptr;
-	ade_get_args(L, "s", &filename);
+	if (!ade_get_args(L, "s", &filename)) {
+		return ADE_RETURN_NIL;
+	}
 
 	SCP_string name = filename;
 
@@ -2824,7 +2828,9 @@ ADE_FUNC(usePresetFile,
 	nullptr)
 {
 	const char* filename = nullptr;
-	ade_get_args(L, "s", &filename);
+	if (!ade_get_args(L, "s", &filename)) {
+		return ADE_RETURN_NIL;
+	}
 
 	hud_config_color_load(filename);
 	HUD_init_hud_color_array();
