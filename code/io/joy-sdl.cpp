@@ -699,10 +699,8 @@ bool device_event_handler(const SDL_Event &evt)
 
 			// must use GUID here as joystick IDs are never reused; unplugged only, same-model sticks share a GUID.
 			// prefer the one with the same serial, then the same counts: it was this stick, so its label stays.
-			// Among twins an entry with other counts is left alone: taking it could move this stick ahead of them
 			auto reuse = joysticks.end();
 			int reuse_rank = 0;
-			int same_guid = 0;
 			auto changed_counts = joysticks.end();
 			const auto added_serial = added->getSerial();
 			for (auto iter = joysticks.begin(); iter != joysticks.end(); ++iter)
@@ -712,7 +710,6 @@ bool device_event_handler(const SDL_Event &evt)
 				{
 					continue;
 				}
-				++same_guid;
 				if (old->isAttached())
 				{
 					continue;
@@ -739,8 +736,13 @@ bool device_event_handler(const SDL_Event &evt)
 					reuse_rank = rank;
 				}
 			}
-			// a lone stick has no twins to renumber, so it may retake an entry whose counts changed (reconfigured vJoy)
-			if (reuse == joysticks.end() && same_guid == 1)
+			// an entry whose counts changed (reconfigured vJoy) is retaken only if no stick with its old or new counts
+			// would be renumbered by it
+			if (reuse == joysticks.end() && changed_counts != joysticks.end() &&
+				std::none_of(joysticks.begin(), joysticks.end(), [&](const JoystickPtr& other) {
+					return other != *changed_counts &&
+						   (sameModel(other.get(), changed_counts->get()) || sameModel(other.get(), added.get()));
+				}))
 			{
 				reuse = changed_counts;
 			}
@@ -1090,7 +1092,12 @@ namespace joystick
 	SCP_string Joystick::getSerial() const
 	{
 		auto serial = SDL_GetJoystickSerial(_joystick);
-		return (serial != nullptr) ? serial : "";
+		SCP_string out = (serial != nullptr) ? serial : "";
+		// SDL's HIDAPI shows all zeros until the real serial arrives, and treats that as no serial too
+		if (out.find_first_not_of('0') == SCP_string::npos) {
+			out.clear();
+		}
+		return out;
 	}
 
 	SDL_JoystickID Joystick::getID() const
