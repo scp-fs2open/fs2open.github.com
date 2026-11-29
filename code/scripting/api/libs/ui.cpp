@@ -3412,8 +3412,7 @@ ADE_FUNC(sendChat,
 		return ADE_RETURN_NIL;
 
 	char temp[CHATBOX_MAX_LEN];
-	strncpy(temp, msg, CHATBOX_MAX_LEN);
-	temp[CHATBOX_MAX_LEN - 1] = '\0';
+	SCP_truncate_copy(temp, msg);
 
 	chatbox_send_msg(temp);
 

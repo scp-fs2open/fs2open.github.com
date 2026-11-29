@@ -948,7 +948,7 @@ void mission_campaign_store_goals_and_events()
 		if (goal.name.empty())
 			sprintf(stored_goal.name, NOX("Goal #" SIZE_T_ARG), &goal - &Mission_goals[0] + 1);
 		else
-			strncpy_s(stored_goal.name, goal.name.c_str(), NAME_LENGTH - 1);
+			SCP_truncate_copy(stored_goal.name, goal.name);
 
 		Assert ( goal.satisfied != GOAL_INCOMPLETE );		// should be true or false at this point!!!
 		stored_goal.status = (char)goal.satisfied;
@@ -967,7 +967,7 @@ void mission_campaign_store_goals_and_events()
 			sprintf(stored_event.name, NOX("Event #" SIZE_T_ARG), &event - &Mission_events[0] + 1);
 			nprintf(("Warning", "Mission event in mission %s must have a +Name field! using %s for campaign save file\n", mission_obj->name, stored_event.name));
 		} else
-			strncpy_s(stored_event.name, event.name.c_str(), NAME_LENGTH - 1);
+			SCP_truncate_copy(stored_event.name, event.name);
 
 		// Old method:
 		// getting status for the events is a little different.  If the formula value for the event entry

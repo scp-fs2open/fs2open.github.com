@@ -1120,7 +1120,7 @@ camid cam_create(const char *n_name, vec3d *n_pos, matrix *n_ori, object *n_obje
 	if(n_name == NULL)
 		sprintf(buf, "Camera %d", cid.getSignature());
 	else
-		strncpy(buf, n_name, NAME_LENGTH-1);
+		SCP_truncate_copy(buf, n_name);
 
 	//Find a free slot
 	cam = new camera(buf, sig);
