@@ -605,7 +605,7 @@ ADE_FUNC(__len, l_ModelTextures, nullptr, "Number of texture slots on the model,
 	return ade_set_args(L, "i", TM_NUM_TYPES * pm->n_textures);
 }
 
-ADE_INDEXER(l_ModelTextures, "number/string IndexOrTextureFilename", "Gets or sets a texture slot.  A number is a 1-based index into the flat array (see the \"textures\" handle description for the layout); a string is matched against the filename of every slot on every material.  Setting a slot changes the shared model, and so affects every object using it.  The model takes its own reference to the texture, so the script does not need to keep the handle alive.", "texture", "Texture, or invalid texture handle if the model handle is invalid or the index/name does not match")
+ADE_INDEXER(l_ModelTextures, "number/string IndexOrTextureFilename", "Gets or sets a texture slot.  A number is a 1-based index into the flat array (see the \"textures\" handle description for the layout); a string is matched against the filename of every slot on every material.  Setting a slot changes the shared model, and so affects every object using it, but only until the model's textures are next reset to their originals, which happens whenever the model is rendered for an object; use an object's Textures for a lasting change.  The model takes its own reference to the texture, so the script does not need to keep the handle alive.", "texture", "Texture, or invalid texture handle if the model handle is invalid or the index/name does not match")
 {
 	model_h *mth = NULL;
 	texture_h* new_tex   = nullptr;

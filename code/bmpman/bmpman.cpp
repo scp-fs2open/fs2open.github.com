@@ -727,7 +727,8 @@ static void bm_free_pixel_data(bitmap_slot* bs)
 
 	// reset the load_count to at least 1, don't do this in SkipFree though
 	// since the real count ends up wrong
-	be->load_count = 1;
+	if (be->load_count < 1)
+		be->load_count = 1;
 
 SkipFree:
 
@@ -2079,7 +2080,7 @@ bitmap * bm_lock(int handle, int bpp, uint flags, bool nodebug) {
 	if (bm_load_image_data(handle, bpp, flags, nodebug) == -1) {
 		// oops, this isn't good - reset and return NULL
 		bm_unlock( handle );
-		bm_unload( handle );
+		bm_unload( handle, 0, false, true );
 
 		return NULL;
 	}
@@ -2087,7 +2088,7 @@ bitmap * bm_lock(int handle, int bpp, uint flags, bool nodebug) {
 	if (!gr_bm_data(handle, bmp)) {
 		// graphics subsystem failed, reset and return NULL
 		bm_unlock( handle );
-		bm_unload( handle );
+		bm_unload( handle, 0, false, true );
 
 		return NULL;
 	}
@@ -3358,18 +3359,24 @@ int bm_unload(int handle, int clear_render_targets, bool nodebug, bool keep_refe
 	// kind of like ref_count except it gets around the lock/unlock usage problem
 	// this gets set for each bm_load() call so we can make sure and not unload it
 	// from memory, even if we *can*, until it's really not needed anymore
-	if (!Bm_ignore_load_count && !keep_reference) {
-		if (be->load_count > 0)
-			be->load_count--;
+	if (!Bm_ignore_load_count) {
+		if (keep_reference) {
+			// someone else holds a reference and may be using the data
+			if (be->load_count > 1) {
+				if (!nodebug)
+					nprintf(("BmpMan", "Not paging out %s because it has a load count of %d\n", be->filename, be->load_count));
+				return 0;
+			}
+		} else {
+			if (be->load_count > 0)
+				be->load_count--;
 
-		if (be->load_count != 0 && !nodebug) {
-			nprintf(("BmpMan", "Tried to unload %s that has a load count of %d.. not unloading\n", be->filename, be->load_count + 1));
-			return 0;
+			if (be->load_count != 0 && !nodebug) {
+				nprintf(("BmpMan", "Tried to unload %s that has a load count of %d.. not unloading\n", be->filename, be->load_count + 1));
+				return 0;
+			}
 		}
 	}
-
-	// freeing the data resets the load count, but paging out gives up no references, so remember it
-	int saved_load_count = be->load_count;
 
 	// be sure that all frames of an ani are unloaded - taylor
 	if (bm_is_anim(be) == true) {
@@ -3392,9 +3399,6 @@ int bm_unload(int handle, int clear_render_targets, bool nodebug, bool keep_refe
 			nprintf(("BmpMan", "Unloading %s.  %dx%dx%d\n", be->filename, bmp->w, bmp->h, bmp->bpp));
 		bm_free_data(bm_get_slot(handle));		// clears flags, bbp, data, etc
 	}
-
-	if (keep_reference)
-		be->load_count = saved_load_count;
 
 	return 1;
 }

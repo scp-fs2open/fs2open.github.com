@@ -5204,7 +5204,10 @@ void model_instance_load_replacement_textures(polymodel_instance *pmi, const SCP
 					new_tex = bm_load_either(tr.new_texture);
 
 				if (new_tex == -1)
+				{
+					mprintf(("Could not load replacement texture %s for model %s\n", tr.new_texture, pm->filename));
 					break;
+				}
 			}
 
 			pmi->texture_replace->reference(j * TM_NUM_TYPES + tnum, new_tex);

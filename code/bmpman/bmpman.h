@@ -258,10 +258,9 @@ int bm_create_3d(int bpp, int w, int h, int d, void* data = nullptr);
  * @param handle                The index number of the bitmap to free
  * @param clear_render_targets  If true, release a render target
  * @param nodebug               If true, exclude certain debug messages
- * @param keep_reference        If true, no load-count reference is given up: the data is freed, but every reference to
- *                              the bitmap is preserved, so it is simply reloaded the next time it is locked.  For
- *                              animations, pass the first frame, since that is where the references are counted.
- *                              See bm_page_out()
+ * @param keep_reference        If true, the caller's load-count reference is kept rather than given up, and the data is
+ *                              only freed if the caller is the sole holder.  For animations, pass the first frame,
+ *                              since that is where the references are counted.  See bm_page_out()
  *
  * @returns 1 if the data was freed,
  * @returns 0 if it was not (e.g. the bitmap is locked, or another holder still needs it), or
@@ -286,9 +285,10 @@ int bm_unload_fast(int handle, int clear_render_targets = 0);
 /**
  * @brief Frees a bitmap's data without giving up the caller's load-count reference
  *
- * @details Use this to page out a bitmap that will be needed again later: the slot and every reference to the bitmap are
- *   kept, and the data is reloaded the next time it is locked.  Unlike bm_unload(), this never consumes a reference, so
- *   it works no matter how many holders the bitmap has.  A bitmap that is currently locked is left alone.
+ * @details Use this to page out a bitmap that will be needed again later: the slot and the caller's reference are kept,
+ *   and the data is reloaded the next time the bitmap is locked.  Unlike bm_unload(), this never consumes a reference.
+ *   The data is only freed if the caller is the sole holder, since anyone else holding a reference may be using it, and
+ *   a bitmap that is currently locked is left alone.
  *
  * @param handle  The bitmap handle.  For animations, any frame may be passed; the whole animation is paged out.
  *
