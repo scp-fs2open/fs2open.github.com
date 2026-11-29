@@ -1596,6 +1596,25 @@ static int pof_read_count(CFILE *fp, const char *filename, const char *what, int
 	return count;
 }
 
+static bool replace_invalid_glow_point_values(glow_point* p)
+{
+	bool replaced = false;
+	if (!is_valid_vec(&p->pnt)) {
+		vm_vec_zero(&p->pnt);
+		replaced = true;
+	}
+	if (!is_valid_vec(&p->norm)) {
+		vm_vec_zero(&p->norm);
+		replaced = true;
+	}
+	// 1.0f is the radius thruster points get when the file has none; 0 would trip the light radius assert
+	if (!std::isfinite(p->radius)) {
+		p->radius = 1.0f;
+		replaced = true;
+	}
+	return replaced;
+}
+
 modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename, ErrorType error_type, model_read_deferred_tasks& subsystemParseList)
 {
 	CFILE *fp;
@@ -2523,11 +2542,9 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 						Warning( LOCATION, "No glow point texture for bank '%d' referenced by model '%s'\n", gpb, pm->filename);
 					}
 
-					// bad points are dropped, not zeroed: a zeroed point would still draw and light at the model origin
-					int kept = 0;
 					for (j = 0; j < bank->num_points; j++)
 					{
-						glow_point* p = &bank->points[kept];
+						glow_point *p = &bank->points[j];
 
 						cfread_vector(&(p->pnt), fp);
 						cfread_vector( &temp_vec, fp );
@@ -2537,19 +2554,16 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 							vm_vec_zero(&temp_vec);
 						p->norm = temp_vec;
 						p->radius = cfread_float( fp);
-						if (is_valid_vec(&p->pnt) && is_valid_vec(&p->norm) && std::isfinite(p->radius)) {
-							kept++;
-						} else {
+						if (replace_invalid_glow_point_values(p)) {
 							invalid_glow_points++;
 							if (first_bad_bank < 0)
 								first_bad_bank = gpb;
 						}
 					}
-					bank->num_points = kept;
 				}
 				if (invalid_glow_points > 0)
 					Warning(LOCATION,
-						"Model '%s': removed %d glow point(s) with a NaN or infinite value (first in bank %d).",
+						"Model '%s': replaced NaN or infinite values in %d glow point(s) (first in bank %d).",
 						filename,
 						invalid_glow_points,
 						first_bad_bank);
@@ -2598,10 +2612,8 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 							}
 						}
 
-						// as with glow points, bad points are dropped so no glow, particle or wash comes from them
-						int kept = 0;
 						for (j = 0; j < bank->num_points; j++) {
-							glow_point* p = &bank->points[kept];
+							glow_point *p = &bank->points[j];
 
 							cfread_vector( &(p->pnt), fp );
 							cfread_vector( &temp_vec, fp );
@@ -2614,21 +2626,17 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 							} else {
 								p->radius = 1.0f;
 							}
-
-							if (is_valid_vec(&p->pnt) && is_valid_vec(&p->norm) && std::isfinite(p->radius)) {
-								kept++;
-							} else {
+							if (replace_invalid_glow_point_values(p)) {
 								invalid_thruster_points++;
 								if (first_bad_bank < 0)
 									first_bad_bank = i;
 							}
 						}
-						bank->num_points = kept;
 						//mprintf(( "Num slots = %d\n", bank->num_slots ));
 					}
 					if (invalid_thruster_points > 0)
 						Warning(LOCATION,
-							"Model '%s': removed %d thruster point(s) with a NaN or infinite value (first in bank %d).",
+							"Model '%s': replaced NaN or infinite values in %d thruster point(s) (first in bank %d).",
 							filename,
 							invalid_thruster_points,
 							first_bad_bank);
@@ -2846,50 +2854,33 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 								for ( k = 0; k < nturrets; k++ )
 									pm->paths[i].verts[j].turret_ids[k] = cfread_int( fp );
 							}
-						} 
-						
+						}
+
 					}
 				}
 
 				{
 					int invalid_verts = 0;
 					int first_bad_path = -1;
-					int unlinked_paths = 0;
 					for (i = 0; i < pm->n_paths; i++) {
-						int bad_positions = 0;
 						for (j = 0; j < pm->paths[i].nverts; j++) {
-							bool bad_pos = !is_valid_vec(&pm->paths[i].verts[j].pos);
-							bool bad_radius = !std::isfinite(pm->paths[i].verts[j].radius);
+							mp_vert* v = &pm->paths[i].verts[j];
+							bool bad_pos = !is_valid_vec(&v->pos);
+							bool bad_radius = !std::isfinite(v->radius);
+							if (bad_pos)
+								vm_vec_zero(&v->pos);
+							if (bad_radius)
+								v->radius = 0.0f;
 							if (bad_pos || bad_radius) {
 								invalid_verts++;
 								if (first_bad_path < 0)
 									first_bad_path = i;
 							}
-							if (bad_pos) {
-								vm_vec_zero(&pm->paths[i].verts[j].pos);
-								bad_positions++;
-							}
-							if (bad_radius)
-								pm->paths[i].verts[j].radius = 0.0f;
-						}
-						// a path with no valid position leads nowhere, so it is unlinked from its parent
-						if (bad_positions > 0 && bad_positions == pm->paths[i].nverts) {
-							pm->paths[i].parent_name[0] = '\0';
-							pm->paths[i].parent_submodel = -1;
-							unlinked_paths++;
 						}
 					}
-					if (unlinked_paths > 0)
+					if (invalid_verts > 0)
 						Warning(LOCATION,
-							"Model '%s': zeroed NaN or infinite values in %d path point(s) (first in path '%s'); "
-							"unlinked %d path(s) with no valid position from their parent.",
-							filename,
-							invalid_verts,
-							pm->paths[first_bad_path].name,
-							unlinked_paths);
-					else if (invalid_verts > 0)
-						Warning(LOCATION,
-							"Model '%s': zeroed NaN or infinite values in %d path point(s) (first in path '%s').",
+							"Model '%s': replaced NaN or infinite values in %d path point(s) (first in path '%s').",
 							filename,
 							invalid_verts,
 							pm->paths[first_bad_path].name);
