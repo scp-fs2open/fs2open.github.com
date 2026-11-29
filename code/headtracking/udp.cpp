@@ -110,8 +110,9 @@ namespace headtracking::udp
 		sockaddr_in addr;
 		std::memset(&addr, 0, sizeof(addr));
 		addr.sin_family = AF_INET;
-		// Loopback only: opentrack and Beam run on the same machine, and this keeps the port off the network
-		addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+		// Loopback unless the player chose Network, so the port isn't exposed by default
+		const bool network = internal::acceptNetworkSources();
+		addr.sin_addr.s_addr = htonl(network ? INADDR_ANY : INADDR_LOOPBACK);
 		addr.sin_port = htons(port);
 
 		if (bind(mSocket, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0)
@@ -122,7 +123,9 @@ namespace headtracking::udp
 			throw internal::HeadTrackingException("Failed to bind UDP port " + std::to_string(port) + ": " + err);
 		}
 
-		mprintf(("    Listening for opentrack UDP head tracking data on 127.0.0.1:%u\n", static_cast<unsigned>(port)));
+		mprintf(("    Listening for opentrack UDP head tracking data on %s:%u\n",
+			network ? "all interfaces" : "127.0.0.1",
+			static_cast<unsigned>(port)));
 	}
 
 	UDPProvider::~UDPProvider()

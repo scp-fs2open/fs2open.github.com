@@ -17,8 +17,8 @@ namespace headtracking::udp
 	 * Each datagram is 48 bytes: six little-endian IEEE 754 doubles
 	 * { X, Y, Z (centimeters), Yaw, Pitch, Roll (degrees) }.
 	 *
-	 * Listens on 127.0.0.1, port 4242 by default. The port is set by the
-	 * Input.HeadTrackingUDPPort option.
+	 * Listens on port 4242 by default, set by the Input.HeadTrackingUDPPort option. Only
+	 * this computer can send to it unless Input.HeadTracking is set to Network.
 	 *
 	 * The provider only reports itself active while packets are arriving, so having the
 	 * listener open with no tracker running does not disable the regular view controls.

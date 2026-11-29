@@ -45,6 +45,11 @@ namespace headtracking
 		 * Does nothing if head tracking is not running.
 		 */
 		void restartProvider();
+
+		/**
+		 * @brief Whether network providers should accept data from other devices, not just this computer.
+		 */
+		bool acceptNetworkSources();
 	}
 }
 

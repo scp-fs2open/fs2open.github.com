@@ -39,8 +39,20 @@ namespace headtracking
 
 	namespace
 	{
+		// Values of the Input.HeadTracking option
+		const int ModeOff = 0;
+		const int ModeLocal = 1;   // On; network providers only accept data from this computer
+		const int ModeNetwork = 2; // On; network providers also accept data from other devices
+
+#ifdef WIN32
+		// The Windows providers have no network setting
+		const int MaxMode = ModeLocal;
+#else
+		const int MaxMode = ModeNetwork;
+#endif
+
 		// The player's option, and whether the game asked for head tracking at all (not on a standalone server)
-		bool optionEnabled = true;
+		int mode = ModeLocal;
 		bool initRequested = false;
 
 		bool startProvider()
@@ -75,22 +87,40 @@ namespace headtracking
 		}
 
 		// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
-		auto HeadTrackingOption __UNUSED = options::OptionBuilder<bool>("Input.HeadTracking",
+		auto HeadTrackingOption __UNUSED = options::OptionBuilder<int>("Input.HeadTracking",
 			std::pair<const char*, int>{"Head Tracking", 1955},
-			std::pair<const char*, int>{"Use a head tracker (TrackIR, FreeTrack, or opentrack UDP) to move the cockpit view", 1956})
+#ifdef WIN32
+			std::pair<const char*, int>{"Use a head tracker (TrackIR or FreeTrack) to move the cockpit view", 1956})
+			.values({
+				{ModeOff, {"Off", 1286}},
+				{ModeLocal, {"On", 1285}},
+			})
+			// An int option, so it must not become a checkbox that saves true/false
+			.flags({options::OptionFlags::ForceMultiValueSelection})
+#else
+			std::pair<const char*, int>{"Use opentrack UDP head tracking to move the cockpit view. Network also accepts trackers on other devices, such as a phone.", 1956})
+			.values({
+				{ModeOff, {"Off", 1286}},
+				{ModeLocal, {"This Computer Only", 1959}},
+				{ModeNetwork, {"Network", 1960}},
+			})
+#endif
 			.category(std::make_pair("Input", 1827))
 			.level(options::ExpertLevel::Beginner)
-			.default_val(true)
-			.change_listener([](bool val, bool) {
-				optionEnabled = val;
-				if (!initRequested) {
-					// init() has not run yet; it will check the option itself
+			.default_val(ModeLocal)
+			.change_listener([](int val, bool) {
+				const int oldMode = mode;
+				mode = (val >= ModeOff && val <= MaxMode) ? val : ModeLocal;
+				if (!initRequested || mode == oldMode) {
+					// Before init(), which checks the option itself
 					return true;
 				}
-				if (!val) {
+				if (mode == ModeOff) {
 					mprintf(("Head tracking disabled by option\n"));
 					currentProvider.reset();
-				} else if (currentProvider == nullptr) {
+				} else {
+					// Start, or restart so a network provider picks up the new address
+					currentProvider.reset();
 					startProvider();
 				}
 				return true;
@@ -100,7 +130,7 @@ namespace headtracking
 
 	void internal::restartProvider()
 	{
-		if (!initRequested || !optionEnabled)
+		if (!initRequested || mode == ModeOff)
 		{
 			return;
 		}
@@ -110,11 +140,16 @@ namespace headtracking
 		startProvider();
 	}
 
+	bool internal::acceptNetworkSources()
+	{
+		return mode == ModeNetwork;
+	}
+
 	bool init()
 	{
 		initRequested = true;
 
-		if (!optionEnabled)
+		if (mode == ModeOff)
 		{
 			mprintf(("Head tracking is turned off in the options\n"));
 			return false;
