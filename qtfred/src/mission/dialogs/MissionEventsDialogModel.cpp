@@ -376,7 +376,7 @@ SCP_string MissionEventsDialogModel::makeUniqueMessageName(const SCP_string& bas
 		const size_t avail = (maxLen > static_cast<int>(suffix.size()))
 								 ? static_cast<size_t>(maxLen - static_cast<int>(suffix.size()))
 								 : 0u;
-		SCP_string head = base.substr(0, avail);
+		SCP_string head = SCP_truncate_copy(base, avail);
 		SCP_string cand = head + suffix;
 		if (!exists(cand))
 			return cand;
