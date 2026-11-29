@@ -136,8 +136,12 @@ ADE_FUNC(rand32f,
 
 	float result = frand();
 
-	if (numargs > 0)
+	if (numargs > 0) {
 		result *= _max;
+		// a max below FLT_MIN rounds the product back up to max; negative max keeps its old (max, 0] range
+		if (_max > 0.0f && result >= _max)
+			result = std::nextafter(_max, 0.0f);
+	}
 
 	return ade_set_args(L, "f", result);
 }
