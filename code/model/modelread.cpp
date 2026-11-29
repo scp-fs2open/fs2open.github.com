@@ -2854,8 +2854,8 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 								for ( k = 0; k < nturrets; k++ )
 									pm->paths[i].verts[j].turret_ids[k] = cfread_int( fp );
 							}
-						}
-
+						} 
+						
 					}
 				}
 
