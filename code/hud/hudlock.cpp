@@ -1075,7 +1075,7 @@ void hud_lock_determine_lock_target(lock_info *lock_slot, weapon_info *wip)
 
 					bool target_subsys_in_sight = ship_subsystem_in_sight(lock_slot->obj, Player_ai->targeted_subsys, &Player_obj->pos, &subobj_pos);
 
-					if ( target_subsys_in_sight && Player_ai->targeted_subsys->system_info->type == SUBSYSTEM_ENGINE ) {
+					if ( target_subsys_in_sight && Player_ai->targeted_subsys->system_info->type == SUBSYSTEM_ENGINE && Player_ai->targeted_subsys->current_hits > 0 ) {
 						lock_slot->subsys = Player_ai->targeted_subsys;
 						return;
 					}
@@ -1083,7 +1083,7 @@ void hud_lock_determine_lock_target(lock_info *lock_slot, weapon_info *wip)
 
 				lock_slot->subsys = ship_get_closest_subsys_in_sight(&Ships[lock_slot->obj->instance], SUBSYSTEM_ENGINE, &Player_obj->pos);
 				if (lock_slot->subsys == nullptr) {
-					lock_slot->obj = nullptr;
+					ship_clear_lock(lock_slot);
 					return;
 				}
 			} else {
@@ -1126,7 +1126,7 @@ void hud_lock_determine_lock_target(lock_info *lock_slot, weapon_info *wip)
 
 				bool target_subsys_in_sight = ship_subsystem_in_sight(lock_slot->obj, Player_ai->targeted_subsys, &Player_obj->pos, &subobj_pos);
 
-				if ( target_subsys_in_sight && Player_ai->targeted_subsys->system_info->type == SUBSYSTEM_ENGINE ) {
+				if ( target_subsys_in_sight && Player_ai->targeted_subsys->system_info->type == SUBSYSTEM_ENGINE && Player_ai->targeted_subsys->current_hits > 0 ) {
 					lock_slot->subsys = Player_ai->targeted_subsys;
 					return;
 				}
@@ -1134,7 +1134,7 @@ void hud_lock_determine_lock_target(lock_info *lock_slot, weapon_info *wip)
 
 			lock_slot->subsys = ship_get_closest_subsys_in_sight(&Ships[lock_slot->obj->instance], SUBSYSTEM_ENGINE, &Player_obj->pos);
 			if (lock_slot->subsys == nullptr) {
-				lock_slot->obj = nullptr;
+				ship_clear_lock(lock_slot);
 				return;
 			}
 		} else {
