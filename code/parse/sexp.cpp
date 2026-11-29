@@ -36031,8 +36031,7 @@ void sexp_modify_variable(const char *text, int index, bool sexp_callback)
 			Warning(LOCATION, "String too long.  Only " SIZE_T_ARG " characters will be assigned to %s.\n\nOriginal string:\n%s", maxCopyLen, Sexp_variables[index].variable_name, temp_text.c_str());
 
 		// copy to original buffer
-		auto len = temp_text.copy(Sexp_variables[index].text, maxCopyLen);
-		Sexp_variables[index].text[len] = 0;
+		SCP_truncate_copy(Sexp_variables[index].text, temp_text, maxCopyLen);
 	}
 	else
 	{
@@ -36040,8 +36039,7 @@ void sexp_modify_variable(const char *text, int index, bool sexp_callback)
 			Warning(LOCATION, "String too long.  Only " SIZE_T_ARG " characters will be assigned to %s.\n\nOriginal string:\n%s", maxCopyLen, Sexp_variables[index].variable_name, text);
 
 		// no variables, so no substitution
-		strncpy(Sexp_variables[index].text, text, maxCopyLen);
-		Sexp_variables[index].text[maxCopyLen] = 0;
+		SCP_truncate_copy(Sexp_variables[index].text, text, maxCopyLen);
 	}
 	Sexp_variables[index].type |= SEXP_VARIABLE_MODIFIED;
 

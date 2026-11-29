@@ -931,6 +931,8 @@ void copy_to_eoln(char *outstr, const char *more_terminators, const char *instr,
 	int	count = 0;
 	char	ch;
 	char	terminators[128];
+	const char *instr_start = instr;
+	char *outstr_start = outstr;
 
 	Assertion(max > 0, "copy_to_eoln requires room for at least the terminator");
 	Assert((more_terminators == NULL) || (strlen(more_terminators) < 125));
@@ -945,11 +947,14 @@ void copy_to_eoln(char *outstr, const char *more_terminators, const char *instr,
 		count++;
 	}
 
+	*outstr = 0;
+
 	// the loop stopped at the limit only if ch is a character that wasn't copied
 	if (count >= max - 1 && ch != 0 && strchr(terminators, ch) == nullptr)
+	{
 		error_display(0, "Token too long: [%s].  Length = " SIZE_T_ARG ".  Max is %i.\n", next_tokens(), strlen(next_tokens()), max - 1);
-
-	*outstr = 0;
+		outstr_start[unicode::truncation_length(instr_start, count)] = 0;
+	}
 }
 
 //	Ditto for SCP_string.
@@ -1424,7 +1429,7 @@ void stuff_string(char *outstr, int type, int len, const char *terminators)
 		if ( strlen(read_str) > (uint)final_len )
 			error_display(0, "Token too long: [%s].  Length = " SIZE_T_ARG ".  Max is %i.\n", read_str, strlen(read_str), final_len);
 
-		strncpy(outstr, read_str, final_len);
+		SCP_truncate_copy(outstr, read_str, final_len);
 	}
 
 	diag_printf("Stuffed string = [%.30s]\n", outstr);

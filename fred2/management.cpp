@@ -205,11 +205,9 @@ void convert_multiline_string(CString &dest, const char *src)
 // Converts a windows format multiline CString back into a normal multiline string.
 void deconvert_multiline_string(char *dest, const CString &str, size_t max_len)
 {
-	// leave room for the null terminator
-	memset(dest, 0, max_len + 1);
-	strncpy(dest, (LPCTSTR) str, max_len);
-
-	replace_all(dest, "\r\n", "\n", max_len);
+	SCP_string temp = (LPCTSTR) str;
+	replace_all(temp, "\r\n", "\n");
+	SCP_truncate_copy(dest, temp, max_len);
 }
 
 // ditto for SCP_string

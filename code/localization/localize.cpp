@@ -848,8 +848,7 @@ void lcl_replace_stuff(char *text, size_t max_len, bool force)
 	lcl_replace_stuff(temp_text);
 
 	// fill up the original string
-	size_t len = temp_text.copy(text, max_len);
-	text[len] = 0;
+	SCP_truncate_copy(text, temp_text, max_len);
 }
 
 // Goober5000 - replace stuff in the string, e.g. $callsign with player's callsign
@@ -887,8 +886,7 @@ void lcl_fred_replace_stuff(char *text, size_t max_len)
 	lcl_fred_replace_stuff(temp_text);
 
 	// fill up the original string
-	size_t len = temp_text.copy(text, max_len);
-	text[len] = 0;
+	SCP_truncate_copy(text, temp_text, max_len);
 }
 
 void lcl_fred_replace_stuff(SCP_string &text)
