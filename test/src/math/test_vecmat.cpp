@@ -42,7 +42,11 @@ protected:
 		test::FSTestFixture::SetUp(); 
 		Random::seed(1);
 	}
-	void TearDown() override { test::FSTestFixture::TearDown(); }
+	void TearDown() override
+	{
+		Random::seed(1);
+		test::FSTestFixture::TearDown();
+	}
 };
 
 TEST_F(VecmatTest, frandStaysBelowOne) {
@@ -53,7 +57,6 @@ TEST_F(VecmatTest, frandStaysBelowOne) {
 	Random::seed(10694);
 	Random::advance(745);
 	EXPECT_LT(frand(), 1.0f);
-	Random::seed(1);
 }
 
 TEST_F(VecmatTest, matrixInvert) {
