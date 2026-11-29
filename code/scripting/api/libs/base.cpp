@@ -138,7 +138,7 @@ ADE_FUNC(rand32f,
 
 	if (numargs > 0) {
 		result *= _max;
-		// a max below FLT_MIN rounds the product back up to max; negative max keeps its old (max, 0] range
+		// a max at or below FLT_MIN rounds the product back up to max; a negative max is left unclamped
 		if (_max > 0.0f && result >= _max)
 			result = std::nextafter(_max, 0.0f);
 	}
