@@ -166,10 +166,14 @@ bool MissionSpecDialogModel::apply() {
 
 	The_mission.name = _m_mission_title;
 	The_mission.author = _m_designer_name;
-	strncpy(The_mission.loading_screen[GR_640], _m_loading_640.c_str(), NAME_LENGTH-1);
-	strncpy(The_mission.loading_screen[GR_1024], _m_loading_1024.c_str(), NAME_LENGTH-1);
-	strncpy(The_mission.notes, _m_mission_notes.c_str(), NOTES_LENGTH);
-	strncpy(The_mission.mission_desc, _m_mission_desc.c_str(), MISSION_DESC_LENGTH);
+	SCP_truncate(_m_loading_640, MAX_FILENAME_LEN - 1);
+	SCP_truncate(_m_loading_1024, MAX_FILENAME_LEN - 1);
+	strcpy_s(The_mission.loading_screen[GR_640], _m_loading_640.c_str());
+	strcpy_s(The_mission.loading_screen[GR_1024], _m_loading_1024.c_str());
+	SCP_truncate(_m_mission_notes, NOTES_LENGTH - 1);
+	SCP_truncate(_m_mission_desc, MISSION_DESC_LENGTH - 1);
+	strcpy_s(The_mission.notes, _m_mission_notes.c_str());
+	strcpy_s(The_mission.mission_desc, _m_mission_desc.c_str());
 
 	// copy squad stuff
 	if (_m_squad_name == NO_SQUAD) {
@@ -514,7 +518,7 @@ int MissionSpecDialogModel::getAIProfileIndex() const {
 }
 
 void MissionSpecDialogModel::setMissionDescText(const SCP_string& m_mission_desc) {
-	modify(_m_mission_desc, SCP_truncate_copy(m_mission_desc, MISSION_DESC_LENGTH));
+	modify(_m_mission_desc, SCP_truncate_copy(m_mission_desc, MISSION_DESC_LENGTH - 1));
 }
 
 SCP_string MissionSpecDialogModel::getMissionDescText() {
@@ -522,7 +526,7 @@ SCP_string MissionSpecDialogModel::getMissionDescText() {
 }
 
 void MissionSpecDialogModel::setDesignerNoteText(const SCP_string& m_mission_notes) {
-	modify(_m_mission_notes, SCP_truncate_copy(m_mission_notes, NOTES_LENGTH));
+	modify(_m_mission_notes, SCP_truncate_copy(m_mission_notes, NOTES_LENGTH - 1));
 }
 
 SCP_string MissionSpecDialogModel::getDesignerNoteText() {
