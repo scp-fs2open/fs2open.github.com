@@ -21,6 +21,7 @@
 #include "playerman/player.h"
 #include "mod_table/mod_table.h"
 #include "options/Option.h"
+#include "utils/unicode.h"
 
 #include <optional>
 
@@ -1076,7 +1077,7 @@ bool lcl_ext_localize_sub(const char *in, char *text_str, char *out, size_t max_
 	auto str_len = strlen(xstr_str);
 	strncpy(out, xstr_str, max_len);
 	if (str_len > max_len)
-		out[max_len] = '\0';
+		out[unicode::truncation_length(xstr_str, max_len)] = '\0';
 	else
 		out[str_len] = '\0';
 

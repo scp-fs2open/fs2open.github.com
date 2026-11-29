@@ -1,6 +1,7 @@
 // Stuff that can't be included in vmallocator.h
 
 #include "globalincs/vmallocator.h"
+#include "utils/unicode.h"
 
 // std::locale("") pulls in the process's environment locale categories (LC_CTYPE,
 // LC_MONETARY, LC_PAPER, etc.), any one of which can name a locale that isn't actually
@@ -90,7 +91,7 @@ bool SCP_truncate(SCP_string &str, size_t len)
 {
 	if (str.length() > len)
 	{
-		str.resize(len);
+		str.resize(unicode::truncation_length(str.c_str(), len));
 		return true;
 	}
 	else
