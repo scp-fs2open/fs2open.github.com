@@ -251,9 +251,7 @@ void hud_init_comm_orders()
 			SCP_string text;
 			lcl_ext_localize(parsed.second, text);
 			// the table parse cuts only plain text, so a translation or an XSTR's own text is cut here
-			if (text.size() >= MAX_MENU_ITEM_TEXT_SIZE) {
-				text.resize(MAX_MENU_ITEM_TEXT_SIZE - 1);
-			}
+			SCP_truncate(text, MAX_MENU_ITEM_TEXT_SIZE - 1);
 			Comm_order_types.emplace_back(parsed.first, text);
 		}
 	} else {

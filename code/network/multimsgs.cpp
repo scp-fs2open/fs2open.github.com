@@ -4575,7 +4575,7 @@ void process_player_order_packet(ubyte *data, header *hinfo)
 			&& (index <= static_cast<int>(SmallCraftFlavor::ALL_BOMBERS)) ) {
 			flavor = static_cast<SmallCraftFlavor>(index);
 		} else {
-			mprintf(("Received player order packet with invalid small craft flavor %d; assuming all fighters and bombers\n", index));
+			nprintf(("Network", "Received player order packet with invalid small craft flavor %d; assuming all fighters and bombers\n", index));
 		}
 
 		hud_squadmsg_send_to_all_fighters( command, player_num, flavor );
