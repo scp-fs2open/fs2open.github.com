@@ -106,6 +106,35 @@ SCP_string SCP_truncate_copy(const SCP_string &str, size_t len)
 		return str;
 }
 
+bool SCP_truncate(char *str, size_t len)
+{
+	if (strlen(str) > len)
+	{
+		str[unicode::truncation_length(str, len)] = '\0';
+		return true;
+	}
+	else
+		return false;
+}
+
+bool SCP_truncate_copy(char *dest, const char *src, size_t max_len)
+{
+	auto len = strlen(src);
+	bool truncated = (len > max_len);
+	if (truncated)
+		len = unicode::truncation_length(src, max_len);
+
+	// memmove, since callers may pass a dest that overlaps src
+	memmove(dest, src, len);
+	dest[len] = '\0';
+	return truncated;
+}
+
+bool SCP_truncate_copy(char *dest, const SCP_string &src, size_t max_len)
+{
+	return SCP_truncate_copy(dest, src.c_str(), max_len);
+}
+
 bool SCP_trim(SCP_string& str)
 {
 	auto start = str.find_first_not_of(" \t\r\n");

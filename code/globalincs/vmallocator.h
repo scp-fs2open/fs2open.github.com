@@ -108,6 +108,24 @@ extern bool SCP_truncate(SCP_string &str, size_t len);
 extern SCP_string SCP_truncate_copy(const SCP_string &str, size_t len);
 extern bool SCP_trim(SCP_string& str);
 
+extern bool SCP_truncate(char *str, size_t len);
+
+// dest must hold max_len + 1 bytes
+extern bool SCP_truncate_copy(char *dest, const char *src, size_t max_len);
+extern bool SCP_truncate_copy(char *dest, const SCP_string &src, size_t max_len);
+
+template <size_t N>
+bool SCP_truncate_copy(char (&dest)[N], const char *src)
+{
+	return SCP_truncate_copy(static_cast<char *>(dest), src, N - 1);
+}
+
+template <size_t N>
+bool SCP_truncate_copy(char (&dest)[N], const SCP_string &src)
+{
+	return SCP_truncate_copy(static_cast<char *>(dest), src, N - 1);
+}
+
 extern bool lcase_equal(const SCP_string& _Left, const SCP_string& _Right);
 extern bool lcase_lessthan(const SCP_string& _Left, const SCP_string& _Right);
 
