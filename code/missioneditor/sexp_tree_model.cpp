@@ -2038,11 +2038,7 @@ SexpTreeModel::HelpTextResult SexpTreeModel::compute_help_text(int node_index, c
 
 					loc2 = strpbrk(loc, "\r\n");
 					if (loc2 != nullptr) {
-						size_t size = loc2 - loc;
-						strncpy(buffer, loc, size);
-						if (size < sizeof(buffer)) {
-							buffer[size] = '\0';
-						}
+						SCP_truncate_copy(buffer, SCP_string(loc, loc2 - loc));
 						display_number = false;
 					} else {
 						strcpy_s(buffer, loc);

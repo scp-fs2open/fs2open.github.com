@@ -932,6 +932,7 @@ void copy_to_eoln(char *outstr, const char *more_terminators, const char *instr,
 	char	ch;
 	char	terminators[128];
 
+	Assertion(max > 0, "copy_to_eoln requires room for at least the terminator");
 	Assert((more_terminators == NULL) || (strlen(more_terminators) < 125));
 
 	terminators[0] = EOLN;
@@ -939,13 +940,14 @@ void copy_to_eoln(char *outstr, const char *more_terminators, const char *instr,
 	if (more_terminators != NULL)
 		strcat_s(terminators, more_terminators);
 
-	while (((ch = *instr++) != 0) && (strchr(terminators, ch) == NULL)  && (count < max)) {
+	while (((ch = *instr++) != 0) && (strchr(terminators, ch) == nullptr)  && (count < max - 1)) {
 		*outstr++ = ch;
 		count++;
 	}
 
-	if (count >= max)
-		error_display(0, "Token too long: [%s].  Length = " SIZE_T_ARG ".  Max is %i.\n", next_tokens(), strlen(next_tokens()), max);
+	// the loop stopped at the limit only if ch is a character that wasn't copied
+	if (count >= max - 1 && ch != 0 && strchr(terminators, ch) == nullptr)
+		error_display(0, "Token too long: [%s].  Length = " SIZE_T_ARG ".  Max is %i.\n", next_tokens(), strlen(next_tokens()), max - 1);
 
 	*outstr = 0;
 }
@@ -1303,10 +1305,20 @@ int get_string(char *str, int max)
 	auto len = strcspn(Mp + 1, "\"");
 
 	if (max >= 0 && len >= (size_t)max)
+	{
 		error_display(0, "String too long.  Length = " SIZE_T_ARG ".  Max is %i.\n", len, max);
 
-	strncpy(str, Mp + 1, len);
-	str[len] = 0;
+		if (max > 0)
+		{
+			SCP_string quoted(Mp + 1, len);
+			SCP_truncate_copy(str, quoted, static_cast<size_t>(max - 1));
+		}
+	}
+	else
+	{
+		strncpy(str, Mp + 1, len);
+		str[len] = 0;
+	}
 
 	Mp += len + 2;
 	return (int)len;

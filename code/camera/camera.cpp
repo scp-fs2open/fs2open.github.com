@@ -204,7 +204,7 @@ void camera::reset()
 void camera::set_name(const char *in_name)
 {
 	if(in_name != NULL)
-		strncpy(name, in_name, NAME_LENGTH-1);
+		SCP_truncate_copy(name, in_name);
 }
 
 void camera::set_fov(fov_t in_fov, float in_fov_time, float in_fov_acceleration_time, float in_fov_deceleration_time)

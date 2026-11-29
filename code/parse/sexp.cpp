@@ -8721,19 +8721,19 @@ int sexp_directive_value(int n)
 
 int sexp_determine_team(const char *subj)
 {
-	char team_name[NAME_LENGTH];
-
 	// quick check
 	if (strnicmp(subj, "<any ", 5) != 0)
 		return -1;
 
+	auto len = strlen(subj + 5);
+	if (len == 0)
+		return -1;
+
 	// grab IFF (rest of string except for closing angle bracket)
-	auto len = strlen(subj + 5) - 1;
-	strncpy(team_name, subj + 5, len);
-	team_name[len] = '\0';
+	SCP_string team_name(subj + 5, len - 1);
 
 	// find it
-	return iff_lookup(team_name);
+	return iff_lookup(team_name.c_str());
 }
 
 /**
