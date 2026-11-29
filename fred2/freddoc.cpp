@@ -726,10 +726,13 @@ BOOL CFREDDoc::DoSave(LPCTSTR pathname, BOOL replace)
 {
 	CString selected;
 	if (_saveBootstrapMissionAs && (!pathname || GetPathName().CompareNoCase(pathname) == 0)) {
-		const auto filename = std::filesystem::path(static_cast<LPCTSTR>(GetPathName())).filename().string();
+		const auto source = std::filesystem::path(static_cast<LPCTSTR>(GetPathName()));
+		const auto filename = source.filename().string();
+		const auto directory = source.parent_path().string();
 		CFileDialog dialog(FALSE, "fs2", filename.c_str(),
 			OFN_HIDEREADONLY | OFN_PATHMUSTEXIST | OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR,
 			"FS2 missions (*.fs2)|*.fs2||", AfxGetMainWnd());
+		dialog.m_ofn.lpstrInitialDir = directory.c_str();
 		if (dialog.DoModal() != IDOK) {
 			return FALSE;
 		}

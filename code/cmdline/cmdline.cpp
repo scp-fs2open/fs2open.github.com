@@ -36,6 +36,7 @@
 #include <io.h>
 #include <direct.h>
 #include <windows.h>
+#include <shellapi.h>
 #elif defined(APPLE_APP)
 #include <CoreFoundation/CoreFoundation.h>
 #endif
@@ -50,6 +51,7 @@
 #include <cstring>
 #include <cstdlib>
 #include <cstdio>
+#include <filesystem>
 #include <sstream>
 
 #include <jansson.h>
@@ -428,9 +430,28 @@ int Cmdline_no_enhanced_sound = 0;
 cmdline_parm mod_arg("-mod", "List of folders to overwrite/add-to the default data", AT_STRING, true);	// Cmdline_mod  -- DTP modsupport
 cmdline_parm bootstrap_arg("-bootstrap", "Load the ordered mod roots from an absolute bootstrap.json path", AT_STRING);
 
-const char* cmdline_bootstrap_path()
+std::optional<SCP_string> cmdline_bootstrap_path()
 {
-	return bootstrap_arg.found() ? bootstrap_arg.str() : nullptr;
+	if (!bootstrap_arg.found()) {
+		return std::nullopt;
+	}
+#ifdef _WIN32
+	// The editors parse narrow Windows arguments. Read the explicit manifest argument
+	// from the original command line so SDL gets its full UTF-8 filename.
+	if (Fred_running) {
+		int argc = 0;
+		const std::unique_ptr<wchar_t*, decltype(&LocalFree)> argv(
+			CommandLineToArgvW(GetCommandLineW(), &argc), LocalFree);
+		if (argv) {
+			for (int i = argc - 2; i > 0; --i) {
+				if (_wcsicmp(argv.get()[i], L"-bootstrap") == 0 && argv.get()[i + 1][0] != L'-') {
+					return std::filesystem::path(argv.get()[i + 1]).u8string();
+				}
+			}
+		}
+	}
+#endif
+	return SCP_string(bootstrap_arg.str());
 }
 cmdline_parm campaign_arg("-campaign", "Set current campaign", AT_STRING);	// Cmdline_campaign
 
@@ -669,19 +690,20 @@ void cmdline_debug_print_cmdline()
 #endif
 
 // builds simple cmdline
-SCP_string cmdline_build_string()
+SCP_string cmdline_build_string(bool include_bootstrap)
 {
 	cmdline_parm *parmp;
 	int found = 0;
 	std::ostringstream cmdline;
 
 	for (parmp = GET_FIRST(&Parm_list); parmp !=END_OF_LIST(&Parm_list); parmp = GET_NEXT(parmp) ) {
-		if ( parmp->name_found ) {
+		if (parmp->name_found && (include_bootstrap || parmp != &bootstrap_arg)) {
 			cmdline << " " << parmp->name;
 
 			if (parmp->args) {
 				if (parmp == &bootstrap_arg) {
-					cmdline << " \"" << parmp->args << '"';
+					const auto bootstrap = mod_bootstrap_get();
+					cmdline << " \"" << (bootstrap ? bootstrap->filename.c_str() : parmp->args) << '"';
 				} else {
 					cmdline << " " << parmp->args;
 				}
@@ -705,7 +727,8 @@ SCP_vector<SCP_string> cmdline_build_args()
 		if (parm->name_found) {
 			args.emplace_back(parm->name);
 			if (parm->args) {
-				args.emplace_back(parm->args);
+				const auto bootstrap = mod_bootstrap_get();
+				args.emplace_back(parm == &bootstrap_arg && bootstrap ? bootstrap->filename.c_str() : parm->args);
 			}
 		}
 	}
@@ -715,7 +738,7 @@ SCP_vector<SCP_string> cmdline_build_args()
 // prints simple cmdline to multi.log
 void cmdline_print_cmdline_multi()
 {
-	auto str = cmdline_build_string();
+	auto str = cmdline_build_string(true);
 
 	ml_printf("Command line:%s", str.empty() ? " <none>" : str.c_str());
 }

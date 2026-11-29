@@ -524,10 +524,16 @@ bool FredView::saveMissionAs() {
 	if (!performPreSaveCheck(&fixCount))
 		return false;
 
-	const QString lastDir = mod_bootstrap_get()
-		? fso::fred::util::getLastDir("missions/bootstrapSaveMission", QDir::homePath())
-		: fso::fred::util::getLastDir("missions/saveMission", CF_TYPE_MISSIONS);
-	const auto selectedPath = QFileDialog::getSaveFileName(this, tr("Save mission"), lastDir, tr("FS2 missions (*.fs2)"));
+	const auto bootstrap = mod_bootstrap_get();
+	QString startPath;
+	if (bootstrap && saveName.isEmpty() && mod_bootstrap_contains_path(windowFilePath().toStdString())) {
+		startPath = windowFilePath();
+	} else if (bootstrap) {
+		startPath = fso::fred::util::getLastDir("missions/bootstrapSaveMission", QDir::homePath());
+	} else {
+		startPath = fso::fred::util::getLastDir("missions/saveMission", CF_TYPE_MISSIONS);
+	}
+	const auto selectedPath = QFileDialog::getSaveFileName(this, tr("Save mission"), startPath, tr("FS2 missions (*.fs2)"));
 	if (selectedPath.isEmpty())
 		return false;
 

@@ -185,7 +185,7 @@ int cfile_init(const char *exe_dir, const char *cdrom_dir)
 	}
 
 	if (const auto bootstrap = mod_bootstrap_get()) {
-		// Keep relative settings paths anchored to the launch directory.
+		// Use the workfolder for base assets and keep the current directory for portable settings and logs.
 		strcpy_s(Cfile_root_dir, bootstrap->workfolder.c_str());
 	} else {
 		char buf[CFILE_ROOT_DIRECTORY_LEN];

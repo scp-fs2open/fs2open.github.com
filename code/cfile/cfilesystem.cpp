@@ -15,6 +15,7 @@
 #include <cerrno>
 #include <sstream>
 #include <algorithm>
+#include <filesystem>
 
 #ifdef _WIN32
 #include <io.h>
@@ -585,6 +586,42 @@ static void cf_add_mod_root(SCP_string path, uint32_t location, bool read_only =
 	cf_build_pack_list(root);
 }
 
+static void cf_add_bootstrap_user_roots(const ModBootstrap& bootstrap, const char* profile, bool portable)
+{
+	namespace fs = std::filesystem;
+	const auto profile_path = fs::absolute(fs::path(profile));
+	const auto private_path = profile_path / "data" / "bootstrap-user";
+	SCP_vector<SCP_string> mounted;
+	bool first_primary = true;
+	for (const bool primary : {true, false}) {
+		for (const auto& root : bootstrap.roots) {
+			if (root.primary != primary) {
+				continue;
+			}
+			const auto user_path = root.user_path.value_or(first_primary ? bootstrap.mod_id : SCP_string{});
+			first_primary = false;
+			if (user_path.empty()) {
+				continue;
+			}
+
+			auto path = (profile_path / user_path).lexically_normal().make_preferred().string();
+			// A portable profile or a profile inside a library needs its own writable subtree.
+			if (portable || mod_bootstrap_contains_path(path)) {
+				path = (private_path / user_path).lexically_normal().make_preferred().string();
+			}
+			if (path.size() + 1 >= CF_MAX_PATHNAME_LENGTH) {
+				Error(LOCATION, "Bootstrap profile root '%s' exceeds CFILE's path limit.", path.c_str());
+			}
+			if (std::find(mounted.begin(), mounted.end(), path) != mounted.end()) {
+				continue;
+			}
+			mounted.push_back(path);
+			const auto type = primary ? CF_LOCATION_TYPE_PRIMARY_MOD : CF_LOCATION_TYPE_SECONDARY_MODS;
+			cf_add_mod_root(std::move(path), CF_LOCATION_ROOT_USER | type);
+		}
+	}
+}
+
 static void cf_add_mod_roots(const char* rootDirectory, uint32_t basic_location)
 {
 	if (Cmdline_mod)
@@ -627,7 +664,16 @@ void cf_build_root_list(const char *cdrom_dir)
 	const auto bootstrap = mod_bootstrap_get();
 	const bool has_mods = bootstrap ? !bootstrap->roots.empty() : Cmdline_mod && *Cmdline_mod;
 
-	if (os_is_legacy_mode())
+	const auto legacy = os_is_legacy_mode();
+	if (bootstrap && has_mods) {
+		bool portable = Cmdline_portable_mode;
+#ifdef WIN32
+		portable = portable || legacy;
+#endif
+		cf_add_bootstrap_user_roots(*bootstrap, Cfile_user_dir, portable);
+	}
+
+	if (legacy)
 	{
 		// =========================================================================
 #ifdef WIN32
@@ -723,8 +769,7 @@ void cf_build_root_list(const char *cdrom_dir)
 	//now that the _override root is finished(or not), handle all mods
 	if (bootstrap) {
 		for (const auto& mod_root : bootstrap->roots) {
-			const auto primary = mod_root.metadata && mod_root.metadata->id == bootstrap->mod_id;
-			const auto mod_type = primary ? CF_LOCATION_TYPE_PRIMARY_MOD : CF_LOCATION_TYPE_SECONDARY_MODS;
+			const auto mod_type = mod_root.primary ? CF_LOCATION_TYPE_PRIMARY_MOD : CF_LOCATION_TYPE_SECONDARY_MODS;
 			cf_add_mod_root(mod_root.path, CF_LOCATION_ROOT_GAME | mod_type, true);
 		}
 	} else {

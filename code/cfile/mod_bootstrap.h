@@ -15,7 +15,9 @@ struct ModBootstrapRootMetadata {
 
 struct ModBootstrapRoot {
 	SCP_string path;
+	std::optional<SCP_string> user_path;
 	std::optional<ModBootstrapRootMetadata> metadata;
+	bool primary = false;
 };
 
 struct ModBootstrap {
@@ -27,7 +29,7 @@ struct ModBootstrap {
 	SCP_vector<ModBootstrapRoot> roots;
 };
 
-const char* cmdline_bootstrap_path();
+std::optional<SCP_string> cmdline_bootstrap_path();
 void mod_bootstrap_init(const char* filename, const char* launch_directory = nullptr);
 bool mod_bootstrap_init_from_cmdline(const char* launch_directory = nullptr);
 void mod_bootstrap_log();

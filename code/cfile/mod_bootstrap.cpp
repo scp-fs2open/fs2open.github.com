@@ -15,6 +15,15 @@ namespace {
 namespace fs = std::filesystem;
 std::optional<ModBootstrap> Active_bootstrap;
 
+#ifndef _WIN32
+void check_ascii_path(const SCP_string& path, const SCP_string& field)
+{
+	if (std::any_of(path.begin(), path.end(), [](unsigned char ch) { return ch > 127; })) {
+		throw std::runtime_error(field + " must use ASCII characters for CFILE: " + path);
+	}
+}
+#endif
+
 SCP_string resolve_directory(fs::path path, const fs::path& base, const SCP_string& field)
 {
 	if (!path.is_absolute()) {
@@ -24,6 +33,9 @@ SCP_string resolve_directory(fs::path path, const fs::path& base, const SCP_stri
 		path = base / path;
 	}
 	path = path.lexically_normal().make_preferred();
+#ifndef _WIN32
+	check_ascii_path(path.u8string(), field);
+#endif
 
 	std::error_code error;
 	fs::directory_iterator entries(path, error);
@@ -40,41 +52,62 @@ SCP_string resolve_directory(fs::path path, const fs::path& base, const SCP_stri
 	return result;
 }
 
-std::optional<SCP_string> read_metadata_string(const json_t* metadata, const char* key, const SCP_string& field)
+std::optional<SCP_string> read_optional_string(const json_t* object, const char* key, const SCP_string& field)
 {
-	const auto value = json_object_get(metadata, key);
-	if (!value || json_is_null(value)) {
+	const auto value = json_object_get(object, key);
+	if (!value || json_typeof(value) == JSON_NULL) {
 		return std::nullopt;
 	}
-	if (!json_is_string(value)) {
+	if (json_typeof(value) != JSON_STRING) {
 		throw std::runtime_error(field + "." + key + " must be a string");
 	}
 	return SCP_string(json_string_value(value));
 }
 
+std::optional<SCP_string> read_user_path(const json_t* root, const SCP_string& field)
+{
+	auto value = read_optional_string(root, "user_path", field);
+	if (!value) {
+		return std::nullopt;
+	}
+
+	std::replace(value->begin(), value->end(), '\\', '/');
+	const auto path = fs::u8path(*value);
+	if (value->empty() || value->find(':') != SCP_string::npos || path.has_root_path() ||
+		std::any_of(path.begin(), path.end(), [](const fs::path& part) { return part == "." || part == ".."; })) {
+		throw std::runtime_error(field + ".user_path must be a relative folder below the user profile");
+	}
+#ifndef _WIN32
+	check_ascii_path(*value, field + ".user_path");
+#endif
+	return path.lexically_normal().make_preferred().string();
+}
+
 ModBootstrapRoot read_root(const json_t* root, const fs::path& base, size_t index)
 {
 	const auto field = "roots[" + std::to_string(index) + "]";
-	if (!json_is_object(root)) {
+	if (!root || json_typeof(root) != JSON_OBJECT) {
 		throw std::runtime_error(field + " must be an object");
 	}
 	const auto path = json_object_get(root, "path");
-	if (!json_is_string(path) || json_string_length(path) == 0) {
+	if (!path || json_typeof(path) != JSON_STRING || json_string_length(path) == 0) {
 		throw std::runtime_error(field + ".path must be a nonempty directory path");
 	}
 
-	ModBootstrapRoot result{resolve_directory(fs::u8path(json_string_value(path)), base, field + ".path"), std::nullopt};
+	ModBootstrapRoot result;
+	result.path = resolve_directory(fs::u8path(json_string_value(path)), base, field + ".path");
+	result.user_path = read_user_path(root, field);
 	const auto metadata = json_object_get(root, "metadata");
-	if (metadata && !json_is_null(metadata)) {
+	if (metadata && json_typeof(metadata) != JSON_NULL) {
 		const auto metadata_field = field + ".metadata";
-		if (!json_is_object(metadata)) {
+		if (json_typeof(metadata) != JSON_OBJECT) {
 			throw std::runtime_error(metadata_field + " must be an object");
 		}
 		result.metadata = ModBootstrapRootMetadata{
-			read_metadata_string(metadata, "id", metadata_field),
-			read_metadata_string(metadata, "type", metadata_field),
-			read_metadata_string(metadata, "version", metadata_field),
-			read_metadata_string(metadata, "title", metadata_field)};
+			read_optional_string(metadata, "id", metadata_field),
+			read_optional_string(metadata, "type", metadata_field),
+			read_optional_string(metadata, "version", metadata_field),
+			read_optional_string(metadata, "title", metadata_field)};
 	}
 	return result;
 }
@@ -154,7 +187,13 @@ ModBootstrap read_bootstrap(const char* filename, const char* launch_directory)
 	size_t index;
 	json_t* root;
 	json_array_foreach(roots, index, root) {
-		result.roots.push_back(read_root(root, base, index));
+		auto entry = read_root(root, base, index);
+		entry.primary = entry.metadata && entry.metadata->id == result.mod_id;
+		result.roots.push_back(std::move(entry));
+	}
+	if (!result.roots.empty() && std::none_of(result.roots.begin(), result.roots.end(),
+			[](const ModBootstrapRoot& entry) { return entry.primary; })) {
+		result.roots.front().primary = true;
 	}
 	return result;
 }
@@ -171,14 +210,14 @@ void mod_bootstrap_init(const char* filename, const char* launch_directory)
 
 bool mod_bootstrap_init_from_cmdline(const char* launch_directory)
 {
-	const char* filename = nullptr;
+	std::optional<SCP_string> filename;
 	try {
 		filename = cmdline_bootstrap_path();
-		mod_bootstrap_init(filename, launch_directory);
+		mod_bootstrap_init(filename ? filename->c_str() : nullptr, launch_directory);
 		return true;
 	} catch (const std::exception& error) {
 		const auto message = SCP_string("Could not load -bootstrap") +
-			(filename ? SCP_string(" '") + filename + "'" : "") + ": " + error.what();
+			(filename ? SCP_string(" '") + *filename + "'" : "") + ": " + error.what();
 		fprintf(stderr, "%s\n", message.c_str());
 		os::dialogs::Message(os::dialogs::MESSAGEBOX_ERROR, message.c_str());
 		return false;
@@ -191,7 +230,8 @@ void mod_bootstrap_log()
 		mprintf(("Bootstrap: '%s' (version %d, mod '%s', workfolder '%s')\n", bootstrap->filename.c_str(),
 			bootstrap->version, bootstrap->mod_id.c_str(), bootstrap->workfolder.c_str()));
 		for (size_t i = 0; i < bootstrap->roots.size(); ++i) {
-			mprintf(("  roots[%zu]: '%s'\n", i, bootstrap->roots[i].path.c_str()));
+			const auto& root = bootstrap->roots[i];
+			mprintf(("  roots[%zu]: '%s'%s\n", i, root.path.c_str(), root.primary ? " (primary)" : ""));
 		}
 	}
 }
@@ -243,7 +283,6 @@ bool mod_bootstrap_contains_path(const SCP_string& filename)
 		return matches.first == root.end();
 	};
 
-	return in_directory(bootstrap->workfolder) ||
-		std::any_of(bootstrap->roots.begin(), bootstrap->roots.end(),
-			[&](const ModBootstrapRoot& root) { return in_directory(root.path); });
+	return std::any_of(bootstrap->roots.begin(), bootstrap->roots.end(),
+		[&](const ModBootstrapRoot& root) { return in_directory(root.path); });
 }
