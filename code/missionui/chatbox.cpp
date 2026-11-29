@@ -463,7 +463,7 @@ void chatbox_autosplit_line()
 		if (target != MULTI_MSG_ALL) {
 			// we need to add the target the message is going to before we add the rest of the string
 			char temp[CHATBOX_MAX_LEN];
-			size_t target_length = chatbox_get_msg_target_length(msg);
+			size_t target_length = std::min(chatbox_get_msg_target_length(msg), sizeof(temp) - 2);
 			strncpy(temp, msg, target_length);
  			temp[target_length] = ' '; 
  			temp[target_length+1] = '\0'; 

@@ -1178,8 +1178,10 @@ void MissionEventsDialogModel::setMessageName(const SCP_string& name)
 
 	auto& msg = m_messages[m_cur_msg];
 
-	if (!checkMessageNameConflict(name)) {
-		strncpy(msg.name, name.c_str(), NAME_LENGTH - 1);
+	auto cut_name = SCP_truncate_copy(name, sizeof(msg.name) - 1);
+
+	if (!checkMessageNameConflict(cut_name)) {
+		strcpy_s(msg.name, cut_name.c_str());
 		set_modified();
 	}
 }
@@ -1200,7 +1202,7 @@ void MissionEventsDialogModel::setMessageText(const SCP_string& text)
 
 	auto& msg = m_messages[m_cur_msg];
 
-	strncpy(msg.message, text.c_str(), MESSAGE_LENGTH - 1);
+	SCP_truncate_copy(msg.message, text);
 	lcl_fred_replace_stuff(msg.message, MESSAGE_LENGTH - 1);
 
 	set_modified();

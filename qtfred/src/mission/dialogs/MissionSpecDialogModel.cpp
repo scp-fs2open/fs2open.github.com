@@ -180,8 +180,8 @@ bool MissionSpecDialogModel::apply() {
 		strcpy_s(The_mission.squad_name, "");
 		strcpy_s(The_mission.squad_filename, "");
 	} else {
-		strncpy(The_mission.squad_name, _m_squad_name.c_str(), NAME_LENGTH);
-		strncpy(The_mission.squad_filename, _m_squad_filename.c_str(), MAX_FILENAME_LEN);
+		SCP_truncate_copy(The_mission.squad_name, _m_squad_name);
+		SCP_truncate_copy(The_mission.squad_filename, _m_squad_filename);
 	}
 
 	The_mission.ai_profile_index = _m_ai_profile;

@@ -4,6 +4,7 @@
 #include <parse/parselo.h>
 
 #include "mod_table/mod_table.h"
+#include "osapi/dialogs.h"
 
 #include "util/FSTestFixture.h"
 
@@ -154,6 +155,74 @@ TEST_F(ParseloTest, utf8_with_bom) {
 	stuff_string(content, F_NAME);
 
 	ASSERT_STREQ(content.c_str(), "Hello World");
+}
+
+// Debug test builds turn Warning() into an exception, Release builds only count it
+template <typename Func>
+static bool warned(Func func)
+{
+	int warnings = Global_warning_count;
+	try {
+		func();
+	} catch (const os::dialogs::WarningException&) {
+		return true;
+	}
+	return Global_warning_count != warnings;
+}
+
+TEST_F(ParseloTest, copy_to_eoln_limit) {
+	bool saved_unicode_mode = Unicode_text_mode;
+	Unicode_text_mode = true;
+
+	char out[8];
+	constexpr int buf_size = static_cast<int>(sizeof(out));
+
+	// a line of exactly max - 1 characters fits
+	{
+		char fits[] = "abcdefg\nrest";
+		PauseParseGuard guard(fits, "fits");
+		EXPECT_FALSE(warned([&] { copy_to_eoln(out, nullptr, Mp, buf_size); }));
+		EXPECT_STREQ(out, "abcdefg");
+	}
+
+	// \xC3\xA9 is a two-byte character that straddles the limit
+	{
+		char too_long[] = "abcdef\xC3\xA9\n";
+		PauseParseGuard guard(too_long, "too_long");
+		EXPECT_TRUE(warned([&] { copy_to_eoln(out, nullptr, Mp, buf_size); }));
+#ifdef NDEBUG
+		EXPECT_STREQ(out, "abcdef");
+#endif
+	}
+
+	Unicode_text_mode = saved_unicode_mode;
+}
+
+TEST_F(ParseloTest, get_string_limit) {
+	bool saved_unicode_mode = Unicode_text_mode;
+	Unicode_text_mode = true;
+
+	char out[8];
+	constexpr int buf_size = static_cast<int>(sizeof(out));
+
+	{
+		char fits[] = "\"abcdefg\"";
+		PauseParseGuard guard(fits, "fits");
+		EXPECT_FALSE(warned([&] { EXPECT_EQ(get_string(out, buf_size), 7); }));
+		EXPECT_STREQ(out, "abcdefg");
+	}
+
+	// \xC3\xA9 is a two-byte character that straddles the limit
+	{
+		char too_long[] = "\"abcdef\xC3\xA9\"";
+		PauseParseGuard guard(too_long, "too_long");
+		EXPECT_TRUE(warned([&] { get_string(out, buf_size); }));
+#ifdef NDEBUG
+		EXPECT_STREQ(out, "abcdef");
+#endif
+	}
+
+	Unicode_text_mode = saved_unicode_mode;
 }
 
 TEST(ParseloUtilTest, drop_trailing_whitespace_cstr) {

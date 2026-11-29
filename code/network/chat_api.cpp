@@ -127,6 +127,11 @@ int ConnectToChatServer(char *serveraddr, char *nickname, char *trackerid)
 			return -1;
 		}
 
+		if (static_cast<size_t>(p - serveraddr) >= sizeof(chat_server))
+		{
+			return -1;
+		}
+
 		memset(chat_server, 0, sizeof(chat_server));
 		strncpy(chat_server,serveraddr,(p-serveraddr));
 		chat_server[p-serveraddr] = '\0';

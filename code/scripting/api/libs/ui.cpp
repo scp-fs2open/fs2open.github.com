@@ -3034,21 +3034,16 @@ ADE_FUNC(getChat,
 	int i = 1;
 	for (auto& line : Multi_pxo_chat) {
 		
-		char callsign[CALLSIGN_LEN];
-		char text[MAX_CHAT_LINE_LEN];
+		SCP_string callsign;
+		SCP_string text;
 
 		char* spacePos = std::strchr(line.text, ' ');
 
 		if (spacePos != nullptr) {
-			// Calculate the length of the callsign
-			int len = static_cast<int>(spacePos - line.text);
-
-			// Copy the callsign
-			std::strncpy(callsign, line.text, len);
-			callsign[len] = '\0';
-
-			// Copy the text
-			std::strcpy(text, spacePos + 1); // Copy from the character after spacePos
+			callsign.assign(line.text, spacePos - line.text);
+			text = spacePos + 1;
+		} else {
+			text = line.text;
 		}
 
 		int mode;
@@ -3072,8 +3067,8 @@ ADE_FUNC(getChat,
 
 		auto item = luacpp::LuaTable::create(L);
 
-		item.addValue("Callsign", luacpp::LuaValue::createValue(Script_system.GetLuaSession(), callsign));
-		item.addValue("Message", luacpp::LuaValue::createValue(Script_system.GetLuaSession(), text));
+		item.addValue("Callsign", luacpp::LuaValue::createValue(Script_system.GetLuaSession(), callsign.c_str()));
+		item.addValue("Message", luacpp::LuaValue::createValue(Script_system.GetLuaSession(), text.c_str()));
 		item.addValue("Mode", luacpp::LuaValue::createValue(Script_system.GetLuaSession(), mode));
 
 		chats.addValue(i++, item);
