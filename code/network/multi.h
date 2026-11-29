@@ -79,8 +79,9 @@ class player;
 // Version 63 - 8/4/2026 - Added target forward speed to turret and flak fired packets
 // Version 64 - 11/24/2026 - Wing create packet carries the wing's count of skipped ships and which positions were
 // skipped, its ship count is the count before skips, and it carries the wing's members and leader, so clients create,
-// number and list the same ships as the server; the in-game join ship list carries each wing's members and leader and
-// leaves out dying ships, and post-sync data leaves them out too
+// number and list the same ships as the server; the in-game join ship list carries each wing's members, leader,
+// arrived, destroyed, departed and vanished totals, current wave and gone mark and leaves out dying ships, and
+// post-sync data leaves them out too
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64

@@ -780,6 +780,7 @@ void hud_wingman_status_set_index(int squad_wing_index, wing *wingp, ship *shipp
 		// fill in all the positions currently used by this wing
 		for (int shipnum : wingp->ship_index)
 		{
+			// shipp is already in the list, and the slot it holds now is the one being replaced, so it is not taken
 			if (shipnum < 0 || &Ships[shipnum] == shipp)
 				continue;
 

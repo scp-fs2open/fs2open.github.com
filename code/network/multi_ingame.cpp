@@ -1074,8 +1074,8 @@ static void ingame_delete_unlisted_ships()
 	}
 }
 
-// the joiner never created wings that arrived after the mission started, so their ships get gauge slots here; a ship
-// that already has a slot keeps it, which is right only while no later wave has reused a first-wave slot
+// a ship gets its gauge slot from its parse object, which has none if the joiner never created that wing (it arrived
+// after the mission started), so those ships get a slot here
 static void ingame_set_wing_gauge_slots(wing* wingp)
 {
 	for (int i = 0; i < wingp->current_count; i++) {
@@ -1145,6 +1145,8 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 		if (p_type == INGAME_SHIP_WING) {
 			short wingnum;
 			wing_membership members;
+			int arrived, destroyed, departed, vanished, wave;
+			ubyte gone;
 			GET_SHORT(wingnum);
 			bool members_ok = wingnum >= 0 && wingnum < Num_wings &&
 				get_wing_membership(data, offset, hinfo->bytes_available, members);
@@ -1153,9 +1155,38 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 				ingame_ships_packet_abort(hinfo);
 				return;
 			}
+			if (offset + 5 * static_cast<int>(sizeof(int)) + static_cast<int>(sizeof(gone) + sizeof(p_type)) >
+				hinfo->bytes_available) {
+				mprintf(("ABORTING in-game join on a short record for wing %d!\n", wingnum));
+				ingame_ships_packet_abort(hinfo);
+				return;
+			}
+			GET_INT(arrived);
+			GET_INT(destroyed);
+			GET_INT(departed);
+			GET_INT(vanished);
+			GET_INT(wave);
+			GET_DATA(gone);
+			// no upper bound: a respawn puts a player ship back in its wing without counting a new arrival
+			if (arrived < 0 || destroyed < 0 || departed < 0 || vanished < 0) {
+				mprintf(("ABORTING in-game join on a negative total for wing %d!\n", wingnum));
+				ingame_ships_packet_abort(hinfo);
+				return;
+			}
+			if (wave < 0 || wave > Wings[wingnum].num_waves || gone > 1) {
+				mprintf(("ABORTING in-game join on bad wave %d or gone mark %d for wing %d!\n", wave, gone, wingnum));
+				ingame_ships_packet_abort(hinfo);
+				return;
+			}
 			obj_merge_created_list();
 			ingame_delete_unlisted_ships();
 			set_wing_membership(&Wings[wingnum], members);
+			Wings[wingnum].total_arrived_count = arrived;
+			Wings[wingnum].total_destroyed = destroyed;
+			Wings[wingnum].total_departed = departed;
+			Wings[wingnum].total_vanished = vanished;
+			Wings[wingnum].current_wave = wave;
+			Wings[wingnum].flags.set(Ship::Wing_Flags::Gone, gone == 1);
 			ingame_set_wing_gauge_slots(&Wings[wingnum]);
 			GET_DATA(p_type);
 			continue;
@@ -1390,7 +1421,7 @@ void send_ingame_ships_packet(net_player *player)
 		}
 	}
 
-	// each wing's members and leader, after every ship record, so the joiner can rebuild the wing from them
+	// each wing's record, after every ship record, so the joiner can rebuild the wing
 	for (int i = 0; i < Num_wings; i++) {
 		if (Wings[i].current_wave == 0) {
 			continue;
@@ -1406,6 +1437,32 @@ void send_ingame_ships_packet(net_player *player)
 		auto wingnum = static_cast<short>(i);
 		ADD_SHORT(wingnum);
 		add_wing_membership(data, packet_size, &Wings[i]);
+		// the list leaves out dying members, and the server only counts them as destroyed once their death roll ends
+		int destroyed = Wings[i].total_destroyed;
+		int listed = Wings[i].current_count;
+		for (int j = 0; j < Wings[i].current_count; j++) {
+			if (ship_is_leaving(&Ships[Wings[i].ship_index[j]])) {
+				destroyed++;
+				listed--;
+			}
+		}
+		// with every member dying the joiner has none to end the wing with, so send what wing_maybe_cleanup will leave
+		int wave = Wings[i].current_wave;
+		bool is_gone = Wings[i].flags[Ship::Wing_Flags::Gone];
+		if (!is_gone && (Wings[i].total_arrived_count != 0) && (Wings[i].current_count > 0) && (listed == 0)) {
+			if (Wings[i].flags.any_of(Ship::Wing_Flags::Departing, Ship::Wing_Flags::Departure_ordered)) {
+				wave = Wings[i].num_waves;
+			}
+			is_gone = (wave >= Wings[i].num_waves) &&
+					  (destroyed + Wings[i].total_departed + Wings[i].total_vanished == Wings[i].total_arrived_count);
+		}
+		ADD_INT(Wings[i].total_arrived_count);
+		ADD_INT(destroyed);
+		ADD_INT(Wings[i].total_departed);
+		ADD_INT(Wings[i].total_vanished);
+		ADD_INT(wave);
+		ubyte gone = is_gone ? 1 : 0;
+		ADD_DATA(gone);
 	}
 
 	// end of the ship list!!!
