@@ -3,6 +3,8 @@
 
 #include <parse/parselo.h>
 
+#include "mod_table/mod_table.h"
+
 #include "util/FSTestFixture.h"
 
 class ParseloTest : public test::FSTestFixture {
@@ -172,5 +174,29 @@ TEST(ParseloUtilTest, drop_whitespace) {
 	test_str = "       ";
 	drop_white_space(test_str);
 	ASSERT_EQ(test_str, "");
+}
+
+TEST(ParseloUtilTest, truncate_utf8_boundary) {
+	bool saved_unicode_mode = Unicode_text_mode;
+
+	// \xC3\xA9 is a two-byte character, so cutting at 3 would split it
+	SCP_string test_str;
+	char buf[9];
+
+	Unicode_text_mode = true;
+
+	test_str = "ab\xC3\xA9" "cd";
+	EXPECT_TRUE(SCP_truncate(test_str, 3));
+	EXPECT_EQ(test_str, "ab");
+
+	EXPECT_STREQ(three_dot_truncate(buf, "ab\xC3\xA9" "cdefgh", sizeof(buf)), "ab[...]");
+
+	Unicode_text_mode = false;
+
+	test_str = "ab\xC3\xA9" "cd";
+	EXPECT_TRUE(SCP_truncate(test_str, 3));
+	EXPECT_EQ(test_str, "ab\xC3");
+
+	Unicode_text_mode = saved_unicode_mode;
 }
 

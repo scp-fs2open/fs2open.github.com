@@ -4665,7 +4665,7 @@ char *three_dot_truncate(char *buffer, const char *source, size_t buffer_size)
 
 	strncpy(buffer, source, buffer_size);
 	if (buffer[buffer_size - 1] != '\0')
-		strcpy(&buffer[buffer_size - 6], "[...]");
+		strcpy(&buffer[unicode::truncation_length(source, buffer_size - 6)], "[...]");
 
 	return buffer;
 }
