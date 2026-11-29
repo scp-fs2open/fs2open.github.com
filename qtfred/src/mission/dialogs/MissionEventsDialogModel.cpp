@@ -68,11 +68,8 @@ bool MissionEventsDialogModel::apply()
 	// invalidate all sexp references to deleted events.
 	for (const auto& event : Mission_events) {
 		if (!event.result) {
-			SCP_string buf = "<" + event.name + ">";
-
 			// force it to not be too long
-			if (SCP_truncate(buf, NAME_LENGTH - 1))
-				buf.back() = '>';
+			SCP_string buf = "<" + SCP_truncate_copy(event.name, NAME_LENGTH - 3) + ">";
 
 			names.emplace_back(event.name, buf);
 		}
@@ -376,7 +373,7 @@ SCP_string MissionEventsDialogModel::makeUniqueMessageName(const SCP_string& bas
 		const size_t avail = (maxLen > static_cast<int>(suffix.size()))
 								 ? static_cast<size_t>(maxLen - static_cast<int>(suffix.size()))
 								 : 0u;
-		SCP_string head = base.substr(0, avail);
+		SCP_string head = SCP_truncate_copy(base, avail);
 		SCP_string cand = head + suffix;
 		if (!exists(cand))
 			return cand;

@@ -98,6 +98,14 @@ bool SCP_truncate(SCP_string &str, size_t len)
 		return false;
 }
 
+SCP_string SCP_truncate_copy(const SCP_string &str, size_t len)
+{
+	if (str.length() > len)
+		return str.substr(0, unicode::truncation_length(str.c_str(), len));
+	else
+		return str;
+}
+
 bool SCP_trim(SCP_string& str)
 {
 	auto start = str.find_first_not_of(" \t\r\n");
