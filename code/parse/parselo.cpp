@@ -3324,11 +3324,8 @@ size_t stuff_string_list(char slp[][NAME_LENGTH], size_t max_strings)
 
 	for (size_t i = 0; i < list.size(); ++i)
 	{
-		if (list[i].size() >= NAME_LENGTH)
-		{
-			Warning(LOCATION, "'%s' is too long and will be truncated.  Max length is %d.", list[i].c_str(), NAME_LENGTH - 1);
-			list[i].resize(NAME_LENGTH - 1);
-		}
+		if (SCP_truncate(list[i], NAME_LENGTH - 1))
+			Warning(LOCATION, "String exceeds the maximum length of %d.  It has been truncated to '%s'.", NAME_LENGTH - 1, list[i].c_str());
 
 		strcpy_s(slp[i], list[i].c_str());
 	}

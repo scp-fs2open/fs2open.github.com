@@ -2805,9 +2805,7 @@ ADE_FUNC(saveToPreset,
 	SCP_string name = filename;
 
 	// trim filename length to leave room for adding the extension
-	if (name.size() > MAX_FILENAME_LEN - 4) {
-		name.resize(MAX_FILENAME_LEN - 4);
-	}
+	SCP_truncate(name, MAX_FILENAME_LEN - 4);
 
 	// add extension
 	name += ".hcf";

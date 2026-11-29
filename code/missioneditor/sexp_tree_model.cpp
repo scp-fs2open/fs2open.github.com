@@ -2209,9 +2209,7 @@ SexpTreeModel::LabelEditResult SexpTreeModel::validate_label_edit(int node_index
 	}
 
 	// Truncate to TOKEN_LENGTH
-	if (result.resolved_text.size() >= TOKEN_LENGTH) {
-		result.resolved_text.resize(TOKEN_LENGTH - 1);
-	}
+	SCP_truncate(result.resolved_text, TOKEN_LENGTH - 1);
 
 	return result;
 }

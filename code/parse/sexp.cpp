@@ -25366,11 +25366,8 @@ void sexp_string_concatenate_block(int n)
 	}
 
 	// check length
-	if (new_text.length() >= TOKEN_LENGTH)
-	{
-		Warning(LOCATION, "string-concatenate-block: Concatenated string '%s' has " SIZE_T_ARG " characters, but the maximum is %d.  The string will be truncated.", new_text.c_str(), new_text.length(), TOKEN_LENGTH - 1);
-		new_text.resize(TOKEN_LENGTH - 1);
-	}
+	if (SCP_truncate(new_text, TOKEN_LENGTH - 1))
+		Warning(LOCATION, "string-concatenate-block: Concatenated string exceeds the maximum length of %d.  It has been truncated to '%s'.", TOKEN_LENGTH - 1, new_text.c_str());
 
 	// assign to variable
 	sexp_modify_variable(new_text.c_str(), sexp_variable_index);
@@ -25520,21 +25517,9 @@ void sexp_string_set_substring(int node)
 
 	new_text.replace(substring_begin_byte, substring_end_byte - substring_begin_byte, new_substring);
 
-	if (new_text.size() >= TOKEN_LENGTH) {
-		Warning(LOCATION, "string-set-substring: Concatenated string is too long and will be truncated.");
-
-		new_text.resize(TOKEN_LENGTH - 1);
-
-		// This might have broken the UTF-8 sequence so that needs to be fixed in Unicode mode
-		if (Unicode_text_mode) {
-			auto invalid = utf8::find_invalid(new_text.begin(), new_text.end());
-
-			if (invalid != new_text.end()) {
-				// Found an invalid sequence. End the string right before that to make sure the string is still valid
-				new_text.erase(invalid, new_text.end());
-			}
-		}
-	}
+	// check length
+	if (SCP_truncate(new_text, TOKEN_LENGTH - 1))
+		Warning(LOCATION, "string-set-substring: New string exceeds the maximum length of %d.  It has been truncated to '%s'.", TOKEN_LENGTH - 1, new_text.c_str());
 
 	// assign to variable
 	sexp_modify_variable(new_text.c_str(), sexp_variable_index);
