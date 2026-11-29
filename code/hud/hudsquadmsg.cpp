@@ -273,6 +273,14 @@ void hud_init_comm_orders()
 	});
 }
 
+// whether the comm menu's main page has an entry of this type
+bool hud_squadmsg_comm_order_listed(CommOrderType type)
+{
+	return std::any_of(Comm_order_types.cbegin(), Comm_order_types.cend(), [type](const std::pair<CommOrderType, SCP_string>& order) {
+		return order.first == type;
+	});
+}
+
 // Text to display on the messaging menu when using the shortcut keys
 const char *comm_order_get_text(int item)
 {

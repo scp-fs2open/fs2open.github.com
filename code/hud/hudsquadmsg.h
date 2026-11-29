@@ -217,6 +217,7 @@ void hud_enemymsg_toggle();						// debug function to allow messaging of enemies
 
 // Added for voicer implementation
 void hud_squadmsg_do_mode( int mode );
+bool hud_squadmsg_comm_order_listed(CommOrderType type);
 
 // functions for menu item selection with simple up/down/select buttons
 void hud_squadmsg_selection_move( bool up );

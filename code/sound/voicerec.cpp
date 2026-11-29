@@ -496,32 +496,47 @@ void VOICEREC_execute_command(ISpPhrase *pPhrase)
 				switch(action)
 				{
 					case VID_Ships:
-						hud_squadmsg_do_mode( SM_MODE_SHIP_SELECT );
+						if (hud_squadmsg_comm_order_listed(CommOrderType::MSG_SHIPS))
+							hud_squadmsg_do_mode( SM_MODE_SHIP_SELECT );
 						break;
 
 					case VID_Wings:
-						hud_squadmsg_do_mode( SM_MODE_WING_SELECT );
+						if (hud_squadmsg_comm_order_listed(CommOrderType::MSG_WINGS))
+							hud_squadmsg_do_mode( SM_MODE_WING_SELECT );
 						break;
 
 					case VID_AllFighters:
 					case VID_AllWings:
-						hud_squadmsg_msg_all_fighters(SmallCraftFlavor::ALL_FIGHTERS_AND_BOMBERS);
+					{
+						SmallCraftFlavor flavor;
+						if (hud_squadmsg_comm_order_listed(CommOrderType::MSG_ALL_FIGHTERS_AND_BOMBERS))
+							flavor = SmallCraftFlavor::ALL_FIGHTERS_AND_BOMBERS;
+						else if (hud_squadmsg_comm_order_listed(CommOrderType::MSG_ALL_FIGHTERS))
+							flavor = SmallCraftFlavor::ALL_FIGHTERS;
+						else
+							break;
+
+						hud_squadmsg_msg_all_fighters(flavor);
 						// can have the action to perform spoken directly afterwards
 						if (pElements->pProperties->pFirstChild) {
 							doVid_Action(pElements->pProperties->pFirstChild->vValue.ulVal);
 						}
 						break;
+					}
 
 					case VID_Reinforcements:
-						hud_squadmsg_do_mode( SM_MODE_REINFORCEMENTS );
+						if (hud_squadmsg_comm_order_listed(CommOrderType::REINFORCEMENTS))
+							hud_squadmsg_do_mode( SM_MODE_REINFORCEMENTS );
 						break;
 
 					case VID_SupportShip:
-						hud_squadmsg_do_mode( SM_MODE_REPAIR_REARM );
+						if (hud_squadmsg_comm_order_listed(CommOrderType::REARM_REPAIR))
+							hud_squadmsg_do_mode( SM_MODE_REPAIR_REARM );
 						break;
 
 					case VID_AbortSupport:
-						hud_squadmsg_do_mode( SM_MODE_REPAIR_REARM_ABORT );
+						if (hud_squadmsg_comm_order_listed(CommOrderType::ABORT_REARM))
+							hud_squadmsg_do_mode( SM_MODE_REPAIR_REARM_ABORT );
 						break;
 
 					case VID_More:
