@@ -154,16 +154,16 @@ TEST_F(CFileInitTest, bootstrap_preserves_root_order_and_marks_the_primary_by_id
 	EXPECT_FALSE(cf_find_file_location("test.tbl", CF_TYPE_TABLES, CF_LOCATION_TYPE_PRIMARY_MOD).found);
 	const auto primary_profile = cf_find_file_location("profile.tbl", CF_TYPE_TABLES);
 	ASSERT_TRUE(primary_profile.found);
-	EXPECT_EQ(primary_tables / "profile.tbl", fs::path(primary_profile.full_name));
+	EXPECT_TRUE(fs::equivalent(primary_tables / "profile.tbl", fs::path(primary_profile.full_name)));
 	const auto dependency_profile = cf_find_file_location("profile.tbl", CF_TYPE_TABLES,
 		CF_LOCATION_ROOT_USER | CF_LOCATION_TYPE_SECONDARY_MODS);
 	ASSERT_TRUE(dependency_profile.found);
-	EXPECT_EQ(dependency_tables / "profile.tbl", fs::path(dependency_profile.full_name));
+	EXPECT_TRUE(fs::equivalent(dependency_tables / "profile.tbl", fs::path(dependency_profile.full_name)));
 
 	const auto output_name = "bootstrap-output-" + std::to_string(SDL_GetTicksNS()) + ".tbl";
 	SCP_string output;
 	ASSERT_TRUE(cf_create_default_path_string(output, CF_TYPE_TABLES, output_name.c_str(), static_cast<uint32_t>(CF_LOCATION_ALL), true));
-	EXPECT_EQ(primary_tables / output_name, fs::path(output));
+	EXPECT_EQ(fs::weakly_canonical(primary_tables / output_name), fs::weakly_canonical(fs::path(output)));
 	auto file = cfopen(output_name.c_str(), "wb", CF_TYPE_TABLES);
 	ASSERT_NE(nullptr, file);
 	cfclose(file);
