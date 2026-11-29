@@ -1201,7 +1201,7 @@ void cfread_string_len(char* buf, int buffer_size, CFILE* file)
 	bool read_ok = read_string_len_body(h, buf, count, file);
 	int kept = read_ok ? count : 0;
 	bool cut = (kept == buffer_size) && (memchr(buf, 0, buffer_size) == nullptr);
-	buf[std::min(kept, buffer_size - 1)] = 0;
+	buf[cut ? unicode::truncation_length(buf, static_cast<size_t>(buffer_size - 1)) : static_cast<size_t>(std::min(kept, buffer_size - 1))] = 0;
 	warn_string_len(h, read_ok, cut, buffer_size, file);
 }
 
