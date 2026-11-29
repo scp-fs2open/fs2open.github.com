@@ -2460,8 +2460,7 @@ void debrief_do_frame(float frametime)
 
 	// draw the title of the mission
 	gr_set_color_fast(&Color_bright_white);
-	strncpy(buf, The_mission.name.c_str(), max_buf_len);
-	buf[max_buf_len] = '\0';
+	SCP_truncate_copy(buf, The_mission.name, max_buf_len);
 	font::force_fit_string(buf, max_buf_len, Debrief_title_coords[gr_screen.res][2]);
 	gr_string(Debrief_title_coords[gr_screen.res][0], Debrief_title_coords[gr_screen.res][1], buf, GR_RESIZE_MENU);	
 

@@ -4819,11 +4819,12 @@ int get_sexp()
 					SCP_string long_token(startp + 1, len);
 					error_display(0, "Token is too long. Needs to be %d characters or shorter:\n%s", TOKEN_LENGTH - 1, long_token.c_str());
 					// here we can just truncate; we don't need to return
-					len = TOKEN_LENGTH - 1;
+					SCP_truncate_copy(token, long_token);
+				} else {
+					strncpy(token, startp + 1, len);
+					token[len] = 0;
 				}
 
-				strncpy(token, startp + 1, len);
-				token[len] = 0;
 				node = alloc_sexp(token, SEXP_ATOM, SEXP_ATOM_STRING, -1, -1);
 			}
 		}
@@ -25611,7 +25612,7 @@ void sexp_string_concatenate(int n)
 	if (strlen(new_text) >= TOKEN_LENGTH)
 	{
 		Warning(LOCATION, "string-concatenate: Concatenated string '%s' has " SIZE_T_ARG " characters, but the maximum is %d.  The string will be truncated.", new_text, strlen(new_text), TOKEN_LENGTH - 1);
-		new_text[TOKEN_LENGTH] = 0;
+		SCP_truncate(new_text, TOKEN_LENGTH - 1);
 	}
 
 	// assign to variable
