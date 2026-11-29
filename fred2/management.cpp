@@ -77,6 +77,7 @@
 #include "scripting/scripting.h"
 #include "scripting/global_hooks.h"
 #include "utils/Random.h"
+#include "utils/unicode.h"
 #include "prop/prop.h"
 
 #include <direct.h>
@@ -170,7 +171,7 @@ void string_copy(char *dest, const CString &src, size_t max_len, bool modify)
 
 	auto len = strlen(src);
 	if (len > max_len)
-		len = max_len;
+		len = unicode::truncation_length(src, max_len);
 
 	strncpy(dest, src, len);
 	dest[len] = 0;
