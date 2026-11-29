@@ -477,7 +477,26 @@ void obj_shutdown()
 
 static int num_objects_hwm = 0;
 
-/** 
+// Moves a free object slot onto the create list and updates the counts
+static void obj_claim_slot(object *objp)
+{
+	list_remove( &obj_free_list, objp );
+	list_append( &obj_create_list, objp );
+
+	Num_objects++;
+	if (Num_objects > num_objects_hwm) {
+		num_objects_hwm = Num_objects;
+	}
+
+	int objnum = OBJ_INDEX(objp);
+	if (objnum > Highest_object_index) {
+		Highest_object_index = objnum;
+		if (Highest_object_index > Highest_ever_object_index)
+			Highest_ever_object_index = Highest_object_index;
+	}
+}
+
+/**
  * Allocates an object
  *
  * Generally, obj_create() should be called to get an object, since it
@@ -488,7 +507,6 @@ static int num_objects_hwm = 0;
  */
 int obj_allocate(bool essential)
 {
-	int objnum;
 	object *objp;
 
 	if (!Object_inited) {
@@ -512,29 +530,8 @@ int obj_allocate(bool essential)
 	objp = GET_FIRST(&obj_free_list);
 	Assert ( objp != &obj_free_list );		// shouldn't have the dummy element
 
-	// remove objp from the free list
-	list_remove( &obj_free_list, objp );
-	
-	// insert objp onto the end of create list
-	list_append( &obj_create_list, objp );
-
-	// increment counter
-	Num_objects++;
-
-	if (Num_objects > num_objects_hwm) {
-		num_objects_hwm = Num_objects;
-	}
-
-	// get objnum
-	objnum = OBJ_INDEX(objp);
-
-	if (objnum > Highest_object_index) {
-		Highest_object_index = objnum;
-		if (Highest_object_index > Highest_ever_object_index)
-			Highest_ever_object_index = Highest_object_index;
-	}
-
-	return objnum;
+	obj_claim_slot(objp);
+	return OBJ_INDEX(objp);
 }
 
 /**
@@ -551,20 +548,7 @@ bool obj_allocate_at(int objnum)
 	if (objp->type != OBJ_NONE)
 		return false;
 
-	list_remove( &obj_free_list, objp );
-	list_append( &obj_create_list, objp );
-
-	Num_objects++;
-	if (Num_objects > num_objects_hwm) {
-		num_objects_hwm = Num_objects;
-	}
-
-	if (objnum > Highest_object_index) {
-		Highest_object_index = objnum;
-		if (Highest_object_index > Highest_ever_object_index)
-			Highest_ever_object_index = Highest_object_index;
-	}
-
+	obj_claim_slot(objp);
 	return true;
 }
 

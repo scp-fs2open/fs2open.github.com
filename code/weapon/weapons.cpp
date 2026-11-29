@@ -7117,16 +7117,6 @@ std::tuple<bool, int> get_weapon_substitution_tuple(int weapon_info_index, ship_
 	return { false, -1 };
 }
 
-/**
- * Create a weapon object
- *
- * @return Index of weapon in the Objects[] array, -1 if the weapon object was not created
- */
-int Weapons_created = 0;
-/**
- * Acquires the runtime resources of a weapon whose fields are set: its model instance, missile list entry, trail,
- * ambient sound and particle spewers.  Used when a weapon is created and when a checkpoint restores one.
- */
 // Loads the model of a weapon class that is drawn as a model, if it isn't loaded yet
 static bool weapon_load_class_model(weapon_info* wip)
 {
@@ -7146,6 +7136,10 @@ static bool weapon_load_class_model(weapon_info* wip)
 	return true;
 }
 
+/**
+ * Acquires the runtime resources of a weapon whose fields are set: its model instance, missile list entry, trail,
+ * ambient sound and particle spewers.  Used when a weapon is created and when a checkpoint restores one.
+ */
 static void weapon_acquire_resources(int weapon_num)
 {
 	weapon *wp = &Weapons[weapon_num];
@@ -7231,6 +7225,12 @@ static void weapon_checkpoint_restore(checkpoint::Reader& r, object& objp)
 
 CHECKPOINT_OBJECT_TYPE(OBJ_WEAPON, weapon_checkpoint_save, weapon_checkpoint_restore, nullptr, nullptr, MAX_WEAPONS);
 
+/**
+ * Create a weapon object
+ *
+ * @return Index of weapon in the Objects[] array, -1 if the weapon object was not created
+ */
+int Weapons_created = 0;
 int weapon_create( const vec3d *pos, const matrix *porient, int weapon_type, int parent_objnum, int group_id, bool is_locked, bool is_spawned, ship_weapon *src_swp, int src_pbank, int src_sbank, const WeaponLaunchCurveData& launch_curve_data )
 {
 	int			n, objnum;
@@ -7589,8 +7589,6 @@ int weapon_create( const vec3d *pos, const matrix *porient, int weapon_type, int
 		obj_set_flags(&Objects[wp->objnum], Objects[wp->objnum].flags - Object::Object_Flags::Renders);
 	}
 
-	weapon_acquire_resources(n);
-
 	// Ensure weapon flyby sound doesn't get played for player lasers
 	if ( parent_objp != NULL && parent_objp == Player_obj ) {
         wp->weapon_flags.set(Weapon::Weapon_Flags::Played_flyby_sound);
@@ -7658,6 +7656,9 @@ int weapon_create( const vec3d *pos, const matrix *porient, int weapon_type, int
 	}
 
 	weapon_update_state(wp);
+
+	// particle spewers end when the weapon state they were created in does, so it has to be set first
+	weapon_acquire_resources(n);
 
 	if (wip->render_type == WRT_LASER) {
 		// No model so we also have no submodel

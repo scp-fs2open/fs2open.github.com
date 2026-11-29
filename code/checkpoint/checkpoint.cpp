@@ -105,7 +105,18 @@ int Pending_index = 0;							// the checkpoint a load in progress restores
 int Pending_replay_event = -1;					// the event a load in progress runs again once it is restored
 bool Replaying_event = false;
 bool First_frame_after_restore = false;			// loads requested in that frame are ignored, see request_load()
-SCP_unordered_map<SCP_string, bool, SCP_string_lcase_hash, SCP_string_lcase_equal_to> Loaded_status;	// ships and wings: still in the mission or yet to arrive
+using StatusMap = SCP_unordered_map<SCP_string, bool, SCP_string_lcase_hash, SCP_string_lcase_equal_to>;
+StatusMap Loaded_status;	// ships and wings: still in the mission or yet to arrive
+
+// The checkpoints of this mission, read when the mission starts and kept up to date by saves and clears, so sexps that
+// check them every frame don't read the file
+struct SlotInfo {
+	bool loadable = false;
+	SCP_string name;
+	std::optional<StatusMap> status;	// read when first asked for
+};
+SCP_map<int, SlotInfo> Slot_index;
+SCP_map<SCP_string, SCP_vector<int>> Named_mission_slots;	// indices by the mission name they were asked for with
 
 struct AssistSettings {
 	float min_hull = 0.0f;	// percent
@@ -717,17 +728,34 @@ bool read_saved_global(const Buffer& buffer, const char* name, T& value)
 	return false;
 }
 
-// Which ships and wings are still in the mission or yet to arrive, by name
-template <typename Registry, typename WingArray>
-void collect_status(const Registry& registry, const WingArray& wings, int num_wings,
-	SCP_unordered_map<SCP_string, bool, SCP_string_lcase_hash, SCP_string_lcase_equal_to>& status)
+void index_slot(int index, const Buffer& buffer)
 {
-	status.clear();
-	for (const auto& entry : registry)
-		status[entry.name] = (entry.status != ShipStatus::EXITED);
-	for (int i = 0; i < num_wings; ++i)
-		status[wings[i].name] = !wings[i].flags[Ship::Wing_Flags::Gone];
+	auto& slot = Slot_index[index];
+	slot.loadable = check_header(buffer).empty();
+	slot.name = read_name(buffer);
+	slot.status.reset();
 }
+
+// Which ships and wings are still in the mission or yet to arrive, by name
+StatusMap current_status()
+{
+	StatusMap status;
+	for (const auto& entry : Ship_registry)
+		status[entry.name] = (entry.status != ShipStatus::EXITED);
+	for (int i = 0; i < Num_wings; ++i)
+		status[Wings[i].name] = !Wings[i].flags[Ship::Wing_Flags::Gone];
+	return status;
+}
+
+// Saved for ship_status() on checkpoints that aren't loaded; a loaded checkpoint takes it from the restored mission.
+void saved_ship_status(Writer& w)
+{
+	save(w, current_status());
+}
+
+void ignore_saved_ship_status(Reader&) {}
+
+CHECKPOINT_GLOBAL_FUNCTIONS(saved_ship_status, ignore_saved_ship_status);
 
 void apply_assist()
 {
@@ -790,10 +818,13 @@ void handle_request(const Request& request)
 		auto name = request.name.empty() ? Pending_name : request.name;
 		Pending_name.clear();
 		auto buffer = save_checkpoint(request.excluded, name);
-		if (store_save(request.slot, buffer))
+		Named_mission_slots.clear();
+		if (store_save(request.slot, buffer)) {
+			index_slot(request.slot, buffer);
 			mprintf(("Checkpoint: saved checkpoint %d (%d bytes)\n", request.slot, static_cast<int>(buffer.size())));
-		else
+		} else {
 			Warning(LOCATION, "Checkpoint %d could not be written to disk.", request.slot);
+		}
 		break;
 	}
 
@@ -880,30 +911,23 @@ void set_pending_name(const SCP_string& name)
 
 SCP_string slot_name(int index)
 {
-	Buffer buffer;
-	if (!store_load(index, buffer))
-		return {};
-	return read_name(buffer);
+	auto it = Slot_index.find(index);
+	return (it == Slot_index.end()) ? SCP_string() : it->second.name;
 }
 
 SCP_vector<std::pair<int, SCP_string>> list_checkpoints(int max)
 {
 	SCP_vector<std::pair<int, SCP_string>> list;
-	SCP_map<int, Buffer> slots;
-	store_load_all(slots);
-	for (const auto& slot : slots) {
+	for (const auto& [index, slot] : Slot_index) {
 		if (static_cast<int>(list.size()) >= max)
 			break;
 		// a checkpoint that can't be loaded any more, e.g. after the mission was changed, isn't offered
-		if (slot.first < 1 || !check_header(slot.second).empty())
+		if (index < 1 || !slot.loadable)
 			continue;
-		auto name = read_name(slot.second);
-		if (name.empty()) {
-			char buf[NAME_LENGTH + 32];
-			sprintf(buf, XSTR("Checkpoint %d", -1), slot.first);
-			name = buf;
-		}
-		list.emplace_back(slot.first, std::move(name));
+		auto name = slot.name;
+		if (name.empty())
+			sprintf(name, XSTR("Checkpoint %d", -1), index);
+		list.emplace_back(index, std::move(name));
 	}
 	return list;
 }
@@ -918,8 +942,9 @@ bool request_load(int index, int replay_event)
 			Loaded_index);
 		return false;
 	}
-	if (!store_has(index, nullptr)) {
-		mprintf(("Checkpoint: there is no checkpoint %d in this mission\n", index));
+	// refused here rather than at the end of the frame, so the requesting event goes on
+	if ((Game_mode & GM_MULTIPLAYER) || !has_slot(index)) {
+		mprintf(("Checkpoint: there is no checkpoint %d of this mission that can be loaded\n", index));
 		return false;
 	}
 	Pending_request = {RequestType::Load, index, {}, replay_event, {}};
@@ -933,17 +958,36 @@ bool is_replaying_event()
 
 bool has_slot(int index, const char* mission)
 {
-	return store_has(index, mission);
+	if (mission != nullptr) {
+		auto it = Named_mission_slots.find(mission);
+		if (it == Named_mission_slots.end())
+			it = Named_mission_slots.emplace(mission, store_indices(mission)).first;
+		const auto& indices = it->second;
+		return (index < 0) ? !indices.empty() : std::find(indices.begin(), indices.end(), index) != indices.end();
+	}
+
+	if (index < 0)
+		return std::any_of(Slot_index.begin(), Slot_index.end(), [](const std::pair<const int, SlotInfo>& slot) { return slot.second.loadable; });
+	auto it = Slot_index.find(index);
+	return it != Slot_index.end() && it->second.loadable;
 }
 
 void clear_slot(int index)
 {
 	store_clear(index);
+	Named_mission_slots.clear();
+	if (index < 0)
+		Slot_index.clear();
+	else
+		Slot_index.erase(index);
 }
 
 int next_free_slot()
 {
-	return store_next_free_index();
+	int index = 1;
+	while (Slot_index.count(index) > 0)
+		++index;
+	return index;
 }
 
 int loaded_index()
@@ -961,19 +1005,18 @@ bool ship_status(const char* name, int index)
 		return (it == Loaded_status.end()) ? true : it->second;
 	}
 
-	Buffer buffer;
-	if (!store_load(index, buffer))
+	auto slot = Slot_index.find(index);
+	if (slot == Slot_index.end())
 		return true;
-	SCP_vector<ship_registry_entry> registry;
-	static wing wings[MAX_WINGS];
-	int num_wings = 0;
-	read_saved_global(buffer, "Ship_registry", registry);
-	read_saved_global(buffer, "Wings", wings);
-	read_saved_global(buffer, "Num_wings", num_wings);
-	SCP_unordered_map<SCP_string, bool, SCP_string_lcase_hash, SCP_string_lcase_equal_to> status;
-	collect_status(registry, wings, MIN(num_wings, MAX_WINGS), status);
-	auto it = status.find(name);
-	return (it == status.end()) ? true : it->second;
+	auto& status = slot->second.status;
+	if (!status) {
+		status.emplace();
+		Buffer buffer;
+		if (store_load(index, buffer))
+			read_saved_global(buffer, "saved_ship_status", *status);
+	}
+	auto it = status->find(name);
+	return (it == status->end()) ? true : it->second;
 }
 
 void assist(float min_hull, float min_ammo, const SCP_vector<SCP_string>& ships)
@@ -1045,7 +1088,7 @@ void apply_pending_restore()
 	Loaded_index = Pending_index;
 	First_frame_after_restore = true;
 	Pending_name.clear();
-	collect_status(Ship_registry, Wings, Num_wings, Loaded_status);
+	Loaded_status = current_status();
 	apply_assist();
 	if (scripting::hooks::OnCheckpointLoad->isActive())
 		scripting::hooks::OnCheckpointLoad->run(scripting::hook_param_list(scripting::hook_param("Index", 'i', Loaded_index)));
@@ -1067,8 +1110,16 @@ void record_mission_structure()
 {
 	Mission_structure = mission_structure();
 
+	Slot_index.clear();
+	Named_mission_slots.clear();
+	SCP_map<int, Buffer> slots;
+	store_load_all(slots);
+	for (const auto& slot : slots)
+		index_slot(slot.first, slot.second);
+
 	// a mission started without a checkpoint has nothing loaded, nothing to assist and no script data
 	if (!Loading) {
+		Pending_request = Request();
 		Loaded_index = 0;
 		First_frame_after_restore = false;
 		Loaded_status.clear();

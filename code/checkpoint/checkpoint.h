@@ -19,7 +19,7 @@
 // - Visual effects are dropped: fireballs, particles, trails, decals, small debris, lightning bolts, shield impacts.
 // - Warps under way finish at once when loading, without their effect; a player warping out goes to the debriefing.
 //   Local SSMs finish their warp stage.
-// - Queued and playing messages are lost, including training messages.
+// - Playing messages are lost, including training messages; queued ones are kept.
 // - Camera and view settings aren't restored: cameras, subtitles, cutscene bars, fades, perspective and slew locks,
 //   the motion debris override.
 // - Moveable submodel poses go back to their initial state; overlapping animations resume approximately.
@@ -57,7 +57,8 @@ SCP_string slot_name(int index);
 SCP_vector<std::pair<int, SCP_string>> list_checkpoints(int max);
 
 // Reloads the mission and restores checkpoint index, at the end of the frame.  Returns false, and does nothing, if
-// there is no such checkpoint or if it is requested in the first frame after a checkpoint was loaded (it comes from an
+// there is no such checkpoint that can be loaded, in multiplayer, or if it is requested in the first frame after a
+// checkpoint was loaded (it comes from an
 // event that would otherwise load again and again).  replay_event is a "not checkpointed" event that is run again on
 // the loaded mission and then counts as having fired (see savestate-load), or -1.
 bool request_load(int index, int replay_event = -1);

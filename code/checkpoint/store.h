@@ -1,7 +1,7 @@
 #pragma once
 
 // Checkpoint files.  Each pilot has one file per mission, holding all checkpoints saved in that mission under their
-// index: data/players/<callsign>.<mission>.chk.
+// index: data/players/<callsign>.<mission>.chk, or <callsign>.<mission>.sim.chk outside a campaign.
 
 #include "checkpoint/codec.h"
 
@@ -16,12 +16,8 @@ bool store_load(int index, Buffer& buffer);
 // Reads all checkpoints of the current mission, by index.
 void store_load_all(SCP_map<int, Buffer>& slots);
 
-// Whether a checkpoint is stored under an index, or under any index if index is negative.  The mission defaults to the
-// current one; it may be given with or without its extension.
-bool store_has(int index, const char* mission = nullptr);
-
-// The lowest index from 1 up that has no checkpoint in the current mission's file.
-int store_next_free_index();
+// The indices stored in a mission's file.  The mission may be given with or without its extension.
+SCP_vector<int> store_indices(const char* mission);
 
 // Removes the checkpoint stored under an index, or the whole file if index is negative.
 void store_clear(int index);

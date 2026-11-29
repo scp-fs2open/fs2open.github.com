@@ -2748,6 +2748,44 @@ static void messages_checkpoint_load(checkpoint::Reader& r)
 
 CHECKPOINT_GLOBAL_FUNCTIONS(messages_checkpoint_save, messages_checkpoint_load);
 
+// time added, window, priority, message, special message, who from, source, builtin type, flags, min delay, group,
+// event to cancel
+using message_queue_checkpoint_entry = std::tuple<fix, TIMESTAMP, int, int, SCP_string, SCP_string, int, int, int, TIMESTAMP, int, int>;
+
+static void message_queue_checkpoint_save(checkpoint::Writer& w)
+{
+	SCP_vector<message_queue_checkpoint_entry> entries;
+	for (int i = 0; i < MessageQ_num; ++i) {
+		const auto& q = MessageQ[i];
+		entries.emplace_back(q.time_added, q.window_timestamp, q.priority, q.message_num, q.special_message ? q.special_message.get() : "",
+			q.who_from, q.source, q.builtin_type, q.flags, q.min_delay_stamp, q.group, q.event_num_to_cancel);
+	}
+	checkpoint::save(w, entries);
+}
+
+static void message_queue_checkpoint_load(checkpoint::Reader& r)
+{
+	SCP_vector<message_queue_checkpoint_entry> entries;
+	checkpoint::load(r, entries);
+	if (r.failed())
+		return;
+
+	MessageQ.clear();
+	MessageQ.resize(entries.size());
+	for (size_t i = 0; i < entries.size(); ++i) {
+		auto& q = MessageQ[i];
+		SCP_string special, who_from;
+		std::tie(q.time_added, q.window_timestamp, q.priority, q.message_num, special, who_from, q.source, q.builtin_type, q.flags,
+			q.min_delay_stamp, q.group, q.event_num_to_cancel) = entries[i];
+		if (!special.empty())
+			q.special_message.reset(vm_strdup(special.c_str()));
+		strcpy_s(q.who_from, who_from.c_str());
+	}
+	MessageQ_num = static_cast<int>(MessageQ.size());
+}
+
+CHECKPOINT_GLOBAL_FUNCTIONS(message_queue_checkpoint_save, message_queue_checkpoint_load);
+
 bool add_message(const char* name, const char* message, int persona_index, int multi_team)
 {
 	MissionMessage msg; 

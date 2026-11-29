@@ -230,11 +230,6 @@ void debris_remove_from_hull_list(debris *db)
 	}
 }
 
-/**
- * Delete the debris object.  
- * This is only ever called via obj_delete().  Do not call directly.
- * Use debris_start_death_roll() if you want to force a debris piece to die.
- */
 // only hull debris matters for gameplay; small debris is a visual effect and is not saved
 static bool debris_checkpoint_is_saved(const object& objp)
 {
@@ -279,6 +274,11 @@ static void debris_checkpoint_restore(checkpoint::Reader& r, object& objp)
 
 CHECKPOINT_OBJECT_TYPE(OBJ_DEBRIS, debris_checkpoint_save, debris_checkpoint_restore, nullptr, debris_checkpoint_is_saved, MAX_OBJECTS);
 
+/**
+ * Delete the debris object.
+ * This is only ever called via obj_delete().  Do not call directly.
+ * Use debris_start_death_roll() if you want to force a debris piece to die.
+ */
 void debris_delete( object * obj )
 {
 	int		num;

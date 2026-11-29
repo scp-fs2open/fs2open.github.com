@@ -306,9 +306,6 @@ int get_asteroid_subtype_index_by_name(const SCP_string &name, int asteroid_idx)
 }
 
 /**
- * Create a single asteroid 
- */
-/**
  * Acquires the runtime resources of an asteroid whose fields are set: its model instance and its entry in the asteroid
  * list.  Used when an asteroid is created and when a checkpoint restores one.
  */
@@ -348,6 +345,9 @@ static void asteroid_checkpoint_restore(checkpoint::Reader& r, object& objp)
 
 CHECKPOINT_OBJECT_TYPE(OBJ_ASTEROID, asteroid_checkpoint_save, asteroid_checkpoint_restore, nullptr, nullptr, MAX_ASTEROIDS);
 
+/**
+ * Create a single asteroid
+ */
 object *asteroid_create(asteroid_field *asfieldp, int asteroid_type, int asteroid_subtype, bool check_visibility)
 {
 	int				n, objnum;

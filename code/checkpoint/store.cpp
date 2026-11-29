@@ -21,6 +21,9 @@ SCP_string file_name(const char* mission)
 	if (dot != SCP_string::npos)
 		name.resize(dot);
 	SCP_tolower(name);
+	// a mission played in the simulator mustn't overwrite the campaign's checkpoints, which it can't load anyway
+	if (!(Game_mode & GM_CAMPAIGN_MODE))
+		name += ".sim";
 	return SCP_string(Player != nullptr ? Player->callsign : "") + "." + name + ".chk";
 }
 
@@ -59,7 +62,8 @@ Slots read_file(const char* mission = nullptr)
 	return slots;
 }
 
-// Writes the slots to a new file first and replaces the old one afterwards, so a failed write keeps the old file.
+// Writes the slots to a new file first and replaces the old one afterwards, so a failed write keeps the old file.  If
+// only the final rename fails, the data is left in the .tmp file and the slots are lost.
 bool write_file(const Slots& slots)
 {
 	auto name = file_name(nullptr);
@@ -123,19 +127,12 @@ void store_load_all(SCP_map<int, Buffer>& slots)
 	slots = read_file();
 }
 
-bool store_has(int index, const char* mission)
+SCP_vector<int> store_indices(const char* mission)
 {
-	auto slots = read_file(mission);
-	return (index < 0) ? !slots.empty() : slots.count(index) > 0;
-}
-
-int store_next_free_index()
-{
-	auto slots = read_file();
-	int index = 1;
-	while (slots.count(index) > 0)
-		++index;
-	return index;
+	SCP_vector<int> indices;
+	for (const auto& slot : read_file(mission))
+		indices.push_back(slot.first);
+	return indices;
 }
 
 void store_clear(int index)
