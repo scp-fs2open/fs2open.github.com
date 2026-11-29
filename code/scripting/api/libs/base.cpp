@@ -134,15 +134,14 @@ ADE_FUNC(rand32f,
 	float _max;
 	int numargs = ade_get_args(L, "|f", &_max);
 
-	// see also frand()
-	int num;
-	do {
-		num = Random::next();
-	} while (num == Random::MAX_VALUE);
-	float result = i2fl(num) * Random::INV_F_MAX_VALUE;
+	float result = frand();
 
-	if (numargs > 0)
+	if (numargs > 0) {
 		result *= _max;
+		// a max at or below FLT_MIN rounds the product back up to max; a negative max is left unclamped
+		if (_max > 0.0f && result >= _max)
+			result = std::nextafter(_max, 0.0f);
+	}
 
 	return ade_set_args(L, "f", result);
 }
