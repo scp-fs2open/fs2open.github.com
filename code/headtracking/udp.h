@@ -17,8 +17,8 @@ namespace headtracking::udp
 	 * Each datagram is 48 bytes: six little-endian IEEE 754 doubles
 	 * { X, Y, Z (centimeters), Yaw, Pitch, Roll (degrees) }.
 	 *
-	 * The default port is 4242. It can be overridden with the
-	 * FS2_HEADTRACKING_UDP_PORT environment variable.
+	 * Listens on 127.0.0.1, port 4242 by default. The port is set by the
+	 * Input.HeadTrackingUDPPort option.
 	 *
 	 * The provider only reports itself active while packets are arriving, so having the
 	 * listener open with no tracker running does not disable the regular view controls.

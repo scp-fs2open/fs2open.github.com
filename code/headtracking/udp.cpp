@@ -2,11 +2,13 @@
 
 #include "headtracking/udp.h"
 
+#include "options/Option.h"
+
 #include <arpa/inet.h>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
-#include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -15,14 +17,16 @@
 
 namespace
 {
-	const unsigned short DEFAULT_PORT = 4242;
-	const char* const PORT_ENV_VAR = "FS2_HEADTRACKING_UDP_PORT";
+	const int DEFAULT_PORT = 4242;
 
 	// opentrack sends exactly six doubles per frame
 	const size_t PACKET_SIZE = 6 * sizeof(double);
 
 	// Without a packet for this long the tracker is considered stopped
 	const std::chrono::milliseconds ACTIVE_TIMEOUT(1000);
+
+	// Bounds the work per frame if something floods the port; the rest is read next frame
+	const int MAX_PACKETS_PER_DRAIN = 1000;
 
 	enum PoseIndex : std::uint8_t
 	{
@@ -34,24 +38,40 @@ namespace
 		Roll,   // degrees
 	};
 
-	unsigned short getPort()
-	{
-		const char* env = std::getenv(PORT_ENV_VAR);
-		if (env != nullptr && *env != '\0')
-		{
-			char* end = nullptr;
-			long value = std::strtol(env, &end, 10);
-			if (end != env && *end == '\0' && value > 0 && value <= 65535)
-			{
-				return static_cast<unsigned short>(value);
-			}
-			mprintf(("    Ignoring invalid %s value '%s'\n", PORT_ENV_VAR, env));
-		}
-		return DEFAULT_PORT;
-	}
+	int Port = DEFAULT_PORT;
 
-	// The wire format is little-endian. All platforms FSO currently targets are little-endian,
-	// but swap if we ever end up on a big-endian host.
+	// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
+	auto PortOption __UNUSED = options::OptionBuilder<int>("Input.HeadTrackingUDPPort",
+		std::pair<const char*, int>{"Head Tracking UDP Port", 1957},
+		std::pair<const char*, int>{"Local port that opentrack's \"UDP over network\" output sends head tracking data to", 1958})
+		.category(std::make_pair("Input", 1827))
+		.level(options::ExpertLevel::Advanced)
+		// A short list around opentrack's default, since the options menus can't take typed numbers
+		.values({
+			{4237, {"4237", -1}},
+			{4238, {"4238", -1}},
+			{4239, {"4239", -1}},
+			{4240, {"4240", -1}},
+			{4241, {"4241", -1}},
+			{4242, {"4242", -1}},
+			{4243, {"4243", -1}},
+			{4244, {"4244", -1}},
+			{4245, {"4245", -1}},
+			{4246, {"4246", -1}},
+			{4247, {"4247", -1}},
+		})
+		.default_val(DEFAULT_PORT)
+		.change_listener([](int val, bool initial) {
+			// Ignore hand-edited values outside the list
+			Port = (val >= DEFAULT_PORT - 5 && val <= DEFAULT_PORT + 5) ? val : DEFAULT_PORT;
+			if (!initial) {
+				headtracking::internal::restartProvider();
+			}
+			return true;
+		})
+		.finish();
+
+	// The wire format is little-endian; decoding byte by byte works on any host.
 	double decodeLittleEndianDouble(const unsigned char* bytes)
 	{
 		uint64_t bits = 0;
@@ -70,7 +90,7 @@ namespace headtracking::udp
 {
 	UDPProvider::UDPProvider()
 	{
-		const unsigned short port = getPort();
+		const auto port = static_cast<unsigned short>(Port);
 
 		mSocket = socket(AF_INET, SOCK_DGRAM, 0);
 		if (mSocket < 0)
@@ -90,7 +110,8 @@ namespace headtracking::udp
 		sockaddr_in addr;
 		std::memset(&addr, 0, sizeof(addr));
 		addr.sin_family = AF_INET;
-		addr.sin_addr.s_addr = htonl(INADDR_ANY);
+		// Loopback only: opentrack and Beam run on the same machine, and this keeps the port off the network
+		addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 		addr.sin_port = htons(port);
 
 		if (bind(mSocket, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0)
@@ -101,7 +122,7 @@ namespace headtracking::udp
 			throw internal::HeadTrackingException("Failed to bind UDP port " + std::to_string(port) + ": " + err);
 		}
 
-		mprintf(("    Listening for opentrack UDP head tracking data on port %u\n", static_cast<unsigned>(port)));
+		mprintf(("    Listening for opentrack UDP head tracking data on 127.0.0.1:%u\n", static_cast<unsigned>(port)));
 	}
 
 	UDPProvider::~UDPProvider()
@@ -118,7 +139,7 @@ namespace headtracking::udp
 		// Drain every queued datagram so only the newest pose is used; otherwise packets that
 		// arrive faster than the frame rate would pile up in the socket buffer and add latency.
 		unsigned char buffer[64];
-		for (;;)
+		for (int count = 0; count < MAX_PACKETS_PER_DRAIN; ++count)
 		{
 			const ssize_t received = recv(mSocket, buffer, sizeof(buffer), 0);
 			if (received < 0)
@@ -132,10 +153,20 @@ namespace headtracking::udp
 				continue;
 			}
 
+			// The values go straight into the camera, so drop packets with NaN or infinity
+			double pose[6];
+			bool valid = true;
 			for (int i = 0; i < 6; ++i)
 			{
-				mPose[i] = decodeLittleEndianDouble(buffer + (i * sizeof(double)));
+				pose[i] = decodeLittleEndianDouble(buffer + (i * sizeof(double)));
+				valid = valid && std::isfinite(pose[i]);
 			}
+			if (!valid)
+			{
+				continue;
+			}
+
+			std::memcpy(mPose, pose, sizeof(mPose));
 			mHaveData = true;
 			mLastPacket = std::chrono::steady_clock::now();
 		}
@@ -159,17 +190,8 @@ namespace headtracking::udp
 			return true;
 		}
 
-		// Conversion matches what opentrack's FreeTrack protocol writes (proto-ft: yaw and pitch
-		// negated, roll unchanged, cm -> mm) combined with FSO's FreeTrack provider
-		// (radians / PI, mm / 1000). The result is that a given opentrack output moves the
-		// FSO camera identically whether it arrives via FreeTrack on Windows or UDP here.
-		//
-		//  Rotations: HeadTrackingStatus wants -1..1 for -180..180 degrees.
-		//    yaw   = -opentrack_yaw   / 180
-		//    pitch = -opentrack_pitch / 180
-		//    roll  =  opentrack_roll  / 180
-		//  Translation: centimeters -> meters (/ 100), no sign changes.
-		//    The camera code in playercontrol.cpp applies its own scale/sign (-0.4x, 0.4y, -z, z >= 0).
+		// Same signs and scale as opentrack's FreeTrack output read by the Windows FreeTrack provider,
+		// so a given opentrack profile moves the camera the same way on every platform.
 		statusOut->yaw   = static_cast<float>(-mPose[Yaw] / 180.0);
 		statusOut->pitch = static_cast<float>(-mPose[Pitch] / 180.0);
 		statusOut->roll  = static_cast<float>(mPose[Roll] / 180.0);

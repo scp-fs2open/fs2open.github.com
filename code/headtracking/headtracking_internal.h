@@ -38,6 +38,13 @@ namespace headtracking
 				return true;
 			}
 		};
+
+		/**
+		 * @brief Recreates the current provider so it picks up changed settings (e.g. a new port).
+		 *
+		 * Does nothing if head tracking is not running.
+		 */
+		void restartProvider();
 	}
 }
 
