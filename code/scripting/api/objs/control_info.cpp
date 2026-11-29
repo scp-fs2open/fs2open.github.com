@@ -329,9 +329,6 @@ ADE_FUNC(accessButtonInfo,
 	int i;
 	int bi_status[4] = {};
 
-	for(i=0;i<4;i++)
-		bi_status[i] = 0;
-
 	if(!ade_get_args(L, "|iiii", &bi_status[0], &bi_status[1], &bi_status[2], &bi_status[3]) || Player == nullptr)
 		return ADE_RETURN_NIL;
 
