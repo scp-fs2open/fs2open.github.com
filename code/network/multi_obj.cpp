@@ -975,7 +975,7 @@ static void multi_oo_reset_sent_record(oo_info_sent_to_players& sent)
 void multi_oo_reset_player_records(int player_index)
 {
 	// the list is empty outside a mission, and joins in the lobby get here too
-	if ((player_index < 0) || (player_index >= static_cast<int>(Oo_info.player_frame_info.size()))) {
+	if (!Oo_info.player_frame_info.in_bounds(player_index)) {
 		return;
 	}
 
@@ -2340,10 +2340,18 @@ int multi_oo_maybe_update(net_player *pl, object *obj, ubyte *data)
 	}
 
 	int net_sig_idx = obj->net_signature;
+	auto& player_last_sent = Oo_info.player_frame_info[player_index].last_sent;
+
+	// a ship with no signature yet, or whose records were never made, has no record of its own here
+	if ((net_sig_idx < SHIP_SIG_MIN) || !player_last_sent.in_bounds(net_sig_idx)) {
+		return 0;
+	}
+
+	auto& last_sent = player_last_sent[net_sig_idx];
 
 	// determine what the timestamp is for this object
 	if(obj->type == OBJ_SHIP){
-		stamp = Oo_info.player_frame_info[NET_PLAYER_INDEX(pl)].last_sent[net_sig_idx].timestamp;
+		stamp = last_sent.timestamp;
 	} else {
 		return 0;
 	}
@@ -2389,10 +2397,10 @@ int multi_oo_maybe_update(net_player *pl, object *obj, ubyte *data)
 	multi_oo_reset_timestamp(pl, obj, range, in_cone);
 	
 	// position should be almost constant, except for ships that aren't moving.
-	if ( (Oo_info.player_frame_info[NET_PLAYER_INDEX(pl)].last_sent[net_sig_idx].position != obj->pos) && (vm_vec_mag_quick(&obj->phys_info.vel) > 0.0f ) ) {
+	if ((last_sent.position != obj->pos) && (vm_vec_mag_quick(&obj->phys_info.vel) > 0.0f)) {
 		oo_flags |= OO_POS_AND_ORIENT_NEW;
 		// update the last position sent, will be done in each of the cases below.
-		Oo_info.player_frame_info[NET_PLAYER_INDEX(pl)].last_sent[net_sig_idx].position = obj->pos;
+		last_sent.position = obj->pos;
 	}   // same with orientation
 	else if (obj->phys_info.rotvel != vmd_zero_vector) {
 		oo_flags |= OO_POS_AND_ORIENT_NEW;
@@ -2426,9 +2434,9 @@ int multi_oo_maybe_update(net_player *pl, object *obj, ubyte *data)
 	}	
 		
 	// maybe update hull
-	if(Oo_info.player_frame_info[NET_PLAYER_INDEX(pl)].last_sent[net_sig_idx].hull != obj->hull_strength){
+	if (last_sent.hull != obj->hull_strength) {
 		oo_flags |= (OO_HULL_NEW);
-		Oo_info.player_frame_info[NET_PLAYER_INDEX(pl)].last_sent[net_sig_idx].hull = obj->hull_strength;		
+		last_sent.hull = obj->hull_strength;
 	}
 
 	float temp_max = shield_get_max_quad(obj);
@@ -2446,15 +2454,15 @@ int multi_oo_maybe_update(net_player *pl, object *obj, ubyte *data)
 
 	if (all_max) {
 		// shields are currently perfect, were they perfect last time?
-		if ( !Oo_info.player_frame_info[NET_PLAYER_INDEX(pl)].last_sent[net_sig_idx].perfect_shields_sent){
+		if (!last_sent.perfect_shields_sent) {
 			// send the newly perfected shields
 			oo_flags |= OO_SHIELDS_NEW;
 		}
 		// make sure to mark it as perfect for next time.
-		Oo_info.player_frame_info[NET_PLAYER_INDEX(pl)].last_sent[net_sig_idx].perfect_shields_sent = true;
+		last_sent.perfect_shields_sent = true;
 	} // if they're not perfect, make sure they're marked as not perfect.
 	else {
-		Oo_info.player_frame_info[NET_PLAYER_INDEX(pl)].last_sent[net_sig_idx].perfect_shields_sent = false;
+		last_sent.perfect_shields_sent = false;
 		oo_flags |= OO_SHIELDS_NEW;
 	}
 
@@ -2462,17 +2470,16 @@ int multi_oo_maybe_update(net_player *pl, object *obj, ubyte *data)
 	ai_info *aip = &Ai_info[shipp->ai_index];
 
 	// check to see if the AI mode updated
-	if ((Oo_info.player_frame_info[NET_PLAYER_INDEX(pl)].last_sent[net_sig_idx].ai_mode != aip->mode) 
-		|| (Oo_info.player_frame_info[NET_PLAYER_INDEX(pl)].last_sent[net_sig_idx].ai_submode != aip->submode) 
-		|| (Oo_info.player_frame_info[NET_PLAYER_INDEX(pl)].last_sent[net_sig_idx].target_signature != aip->target_signature)) {
+	if ((last_sent.ai_mode != aip->mode) || (last_sent.ai_submode != aip->submode) ||
+		(last_sent.target_signature != aip->target_signature)) {
 
 		// send, if so.
 		oo_flags |= OO_AI_NEW;
 
 		// set new values to check against later.
-		Oo_info.player_frame_info[NET_PLAYER_INDEX(pl)].last_sent[net_sig_idx].ai_mode = aip->mode;
-		Oo_info.player_frame_info[NET_PLAYER_INDEX(pl)].last_sent[net_sig_idx].ai_submode = aip->submode;
-		Oo_info.player_frame_info[NET_PLAYER_INDEX(pl)].last_sent[net_sig_idx].target_signature = aip->target_signature;
+		last_sent.ai_mode = aip->mode;
+		last_sent.ai_submode = aip->submode;
+		last_sent.target_signature = aip->target_signature;
 	}
 
 	// finally, pack stuff only if we have to 	
