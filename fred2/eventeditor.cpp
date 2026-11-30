@@ -349,28 +349,33 @@ BOOL event_editor::OnInitDialog()
 	box = (CComboBox *) GetDlgItem(IDC_AVI_FILENAME);
 	box->ResetContent();
 	box->AddString("<None>");
-	for (i=0; i<Num_messages; i++) {
-		if (Messages[i].avi_info.name) {
-			maybe_add_head(box, Messages[i].avi_info.name);
-		}
-	}
 
 	if (!Disable_hc_message_ani) {
+		maybe_add_head(box, "Head-TP1");
 		maybe_add_head(box, "Head-TP2");
-		maybe_add_head(box, "Head-VC2");
+		maybe_add_head(box, "Head-TP3");
 		maybe_add_head(box, "Head-TP4");
 		maybe_add_head(box, "Head-TP5");
 		maybe_add_head(box, "Head-TP6");
 		maybe_add_head(box, "Head-TP7");
 		maybe_add_head(box, "Head-TP8");
+		maybe_add_head(box, "Head-VP1");
 		maybe_add_head(box, "Head-VP2");
-		maybe_add_head(box, "Head-VP2");
+		maybe_add_head(box, "Head-CM1");
 		maybe_add_head(box, "Head-CM2");
 		maybe_add_head(box, "Head-CM3");
 		maybe_add_head(box, "Head-CM4");
 		maybe_add_head(box, "Head-CM5");
+		maybe_add_head(box, "Head-VC");
+		maybe_add_head(box, "Head-VC2");
 		maybe_add_head(box, "Head-BSH");
 		
+	}
+
+	for (i=0; i<Num_messages; i++) {
+		if (Messages[i].avi_info.name) {
+			maybe_add_head(box, Messages[i].avi_info.name);
+		}
 	}
 
 	for (auto &thisHead : Custom_head_anis) {
@@ -1625,18 +1630,21 @@ void event_editor::OnBrowseWave()
 	}
 }
 
-char *event_editor::current_message_name(int i)
+// The event editor works on a local copy of the messages, so the sexp tree must list those rather than Messages[].
+SCP_vector<SCP_string> event_editor::getMessages()
 {
-	if ( (i < 0) || (i >= (int)m_messages.size()) ){
-		return NULL;
-	}
+	SCP_vector<SCP_string> list;
+	list.reserve(m_messages.size());
 
-	return m_messages[i].name;
+	for (const auto& msg : m_messages)
+		list.emplace_back(msg.name);
+
+	return list;
 }
 
-char *event_editor::get_message_list_item(int i)
+bool event_editor::hasDefaultMessageParameter()
 {
-	return m_messages[i].name;
+	return !m_messages.empty();
 }
 
 void event_editor::update_persona()
