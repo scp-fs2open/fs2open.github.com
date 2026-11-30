@@ -602,7 +602,7 @@ namespace particle {
 					bool first = true;
 					result.pop_back();
 					while (optional_string("+Child effect:")) {
-						const auto& child_effects = parseLegacyCompositeElement(first ? name : "");
+						auto child_effects = parseLegacyCompositeElement(first ? name : "");
 						result.insert(result.end(), std::make_move_iterator(child_effects.begin()), std::make_move_iterator(child_effects.end()));
 						if (!child_effects.empty()) {
 							first = false;
