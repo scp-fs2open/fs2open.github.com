@@ -439,8 +439,6 @@ void multi_respawn_player(net_player *pl, char cur_primary_bank, char cur_second
         shipp->flags.remove(Ship::Ship_Flags::Secondary_dual_fire);
     }
 
-	Assert( ship_ets != 0 );		// find dave or allender
-
 	// restore the correct ets settings
 	set_recharge_rates(&Objects[shipp->objnum], ((ship_ets & 0x0f00) >> 8), ((ship_ets & 0x00f0) >> 4), (ship_ets & 0x000f));
 
@@ -611,8 +609,6 @@ void multi_respawn_broadcast(net_player *np)
 	ADD_DATA(np->s_info.cur_link_status);
 	ADD_USHORT(np->s_info.ship_ets);
 	ADD_STRING(np->p_info.p_objp->name);
-
-	Assert( np->s_info.ship_ets != 0 );		// find dave or allender
 
 	multi_io_send_to_all_reliable(data, packet_size);
 }

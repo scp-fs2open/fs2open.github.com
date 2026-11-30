@@ -2723,8 +2723,6 @@ void multi_server_update_player_weapons(net_player *pl,ship *shipp)
 	pl->s_info.ship_ets |= ((ushort)shipp->weapon_recharge_index << 4);
 	// engine ets
 	pl->s_info.ship_ets |= ((ushort)shipp->engine_recharge_index);
-
-	Assert( pl->s_info.ship_ets != 0 );
 }
 
 // flush the multidata cache directory
