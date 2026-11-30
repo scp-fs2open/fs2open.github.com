@@ -8532,9 +8532,17 @@ void process_event_update_packet(ubyte *data, header *hinfo)
 		mission_event_unset_directive_special(u_event);
 	}	
 
-	if (Mission_events[u_event].result && !Mission_events[u_event].satisfied_time.isValid()) {
+	// reset-event on the server: the event starts over, so its display times do too
+	if ((store_flags & MEF_CURRENT) && !(Mission_events[u_event].flags & MEF_CURRENT)) {
+		Mission_events[u_event].born_on_date = TIMESTAMP::invalid();
+		Mission_events[u_event].satisfied_time = TIMESTAMP::invalid();
+	}
+
+	// the server also stamps an event that failed, which is done with no result
+	bool done = (Mission_events[u_event].flags & MEF_EVENT_IS_DONE) != 0;
+	if ((Mission_events[u_event].result || done) && !Mission_events[u_event].satisfied_time.isValid()) {
 		Mission_events[u_event].satisfied_time = _timestamp();
-		if ( !Mission_events[u_event].objective_text.empty() ) {
+		if (Mission_events[u_event].result && !Mission_events[u_event].objective_text.empty()) {
 			mission_event_set_completion_sound_timestamp();
 		}
 	}

@@ -19397,6 +19397,11 @@ void sexp_reset_event(int node)
 			eventp->previous_result = 0;
 
 			flush_sexp_tree(eventp->formula);
+
+			// event processing only sends changes it makes itself
+			if (MULTIPLAYER_MASTER) {
+				send_event_update_packet(event_num);
+			}
 		}
 		else
 			Warning(LOCATION, "Could not find event '%s'", name);
