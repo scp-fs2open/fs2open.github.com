@@ -11,6 +11,7 @@
 
 
 #include "asteroid/asteroid.h"
+#include "checkpoint/registry.h"
 #include "cmeasure/cmeasure.h"
 #include "debris/debris.h"
 #include "debugconsole/console.h"
@@ -81,6 +82,7 @@ int Num_objects=-1;
 int Highest_object_index=-1;
 int Highest_ever_object_index=0;
 int Object_next_signature = 1;	//0 is bogus, start at 1
+CHECKPOINT_GLOBAL(Object_next_signature);
 int Object_inited = 0;
 int Show_waypoints = 0;
 
@@ -475,7 +477,26 @@ void obj_shutdown()
 
 static int num_objects_hwm = 0;
 
-/** 
+// Moves a free object slot onto the create list and updates the counts
+static void obj_claim_slot(object *objp)
+{
+	list_remove( &obj_free_list, objp );
+	list_append( &obj_create_list, objp );
+
+	Num_objects++;
+	if (Num_objects > num_objects_hwm) {
+		num_objects_hwm = Num_objects;
+	}
+
+	int objnum = OBJ_INDEX(objp);
+	if (objnum > Highest_object_index) {
+		Highest_object_index = objnum;
+		if (Highest_object_index > Highest_ever_object_index)
+			Highest_ever_object_index = Highest_object_index;
+	}
+}
+
+/**
  * Allocates an object
  *
  * Generally, obj_create() should be called to get an object, since it
@@ -486,7 +507,6 @@ static int num_objects_hwm = 0;
  */
 int obj_allocate(bool essential)
 {
-	int objnum;
 	object *objp;
 
 	if (!Object_inited) {
@@ -510,29 +530,26 @@ int obj_allocate(bool essential)
 	objp = GET_FIRST(&obj_free_list);
 	Assert ( objp != &obj_free_list );		// shouldn't have the dummy element
 
-	// remove objp from the free list
-	list_remove( &obj_free_list, objp );
-	
-	// insert objp onto the end of create list
-	list_append( &obj_create_list, objp );
+	obj_claim_slot(objp);
+	return OBJ_INDEX(objp);
+}
 
-	// increment counter
-	Num_objects++;
+/**
+ * Claims a specific free object slot, like obj_allocate() does for the next free one.  Used when restoring a
+ * checkpoint, where objects must return to the slots they had.
+ *
+ * @return false if the slot is in use
+ */
+bool obj_allocate_at(int objnum)
+{
+	Assert(objnum >= 0 && objnum < MAX_OBJECTS);
 
-	if (Num_objects > num_objects_hwm) {
-		num_objects_hwm = Num_objects;
-	}
+	object *objp = &Objects[objnum];
+	if (objp->type != OBJ_NONE)
+		return false;
 
-	// get objnum
-	objnum = OBJ_INDEX(objp);
-
-	if (objnum > Highest_object_index) {
-		Highest_object_index = objnum;
-		if (Highest_object_index > Highest_ever_object_index)
-			Highest_ever_object_index = Highest_object_index;
-	}
-
-	return objnum;
+	obj_claim_slot(objp);
+	return true;
 }
 
 object_memory_stats obj_get_memory_stats()
