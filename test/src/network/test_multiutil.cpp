@@ -111,7 +111,7 @@ class LeavePacketTest : public ::testing::Test {
 		Net_players[0].flags = NETINFO_FLAG_AM_MASTER | NETINFO_FLAG_CONNECTED;
 		Net_players[1].flags = NETINFO_FLAG_CONNECTED;
 		Net_players[2].flags = NETINFO_FLAG_CONNECTED;
-		// a regression past the checks reads the callsign; fail the test, not the binary
+		// past the checks the handler reads each connected player's callsign
 		for (int i = 0; i < 3; ++i) {
 			strcpy_s(_players[i].callsign, "pilot");
 			Net_players[i].m_player = &_players[i];
@@ -130,14 +130,14 @@ class LeavePacketTest : public ::testing::Test {
 	}
 
 	// returns the bytes the handler consumed, so the caller can check it still skips the whole packet
-	static int receive_leave(short deader_id, short sender_id, bool reliable)
+	static int receive_leave(short deader_id, short sender_id)
 	{
 		ubyte data[4] = {LEAVE_GAME, 0xff, 0, 0};
 		short swap = INTEL_SHORT(deader_id);
 		memcpy(data + 2, &swap, sizeof(swap));
 		header hinfo{};
 		hinfo.id = sender_id;
-		process_leave_game_packet(data, &hinfo, reliable);
+		process_leave_game_packet(data, &hinfo, true);
 		return hinfo.bytes_processed;
 	}
 
@@ -151,6 +151,6 @@ class LeavePacketTest : public ::testing::Test {
 // a client may only say that it is leaving; the server must not drop someone else on its word
 TEST_F(LeavePacketTest, master_ignores_leave_for_another_player)
 {
-	EXPECT_EQ(receive_leave(1, 2, true), 4);
+	EXPECT_EQ(receive_leave(1, 2), 4);
 	EXPECT_TRUE(MULTI_CONNECTED(Net_players[1]));
 }
