@@ -19630,6 +19630,9 @@ void multi_sexp_deal_with_subsys_flag(Ship::Subsystem_Flags ss_flag)
 
 	Current_sexp_network_packet.get_ship(shipp);
 	Current_sexp_network_packet.get_bool(setit);
+	if (shipp == nullptr) {
+		return;
+	}
  
 	while (Current_sexp_network_packet.get_string(ss_name)) 
 	{
