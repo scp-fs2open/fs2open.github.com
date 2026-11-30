@@ -6016,7 +6016,7 @@ const ship_registry_entry *eval_ship(int node)
  * Gets a prop from a sexp node.  Returns the prop entry, or nullptr if the prop is unknown.
  * May be overkill for props. Research required.
  */
-prop *eval_prop(int node)
+prop* eval_prop(int node)
 {
 	if (node < 0)
 		return nullptr;
