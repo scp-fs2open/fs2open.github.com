@@ -39,6 +39,7 @@
 #include "network/multi_endgame.h"
 #include "hud/hudets.h"
 #include "hud/hudshield.h"
+#include "iff_defs/iff_defs.h"
 #include "hud/hudwingmanstatus.h"
 #include "object/objectdock.h"
 #include "object/parseobjectdock.h"
@@ -1228,12 +1229,11 @@ static void ingame_set_wing_gauge_slots(wing* wingp)
 // the joiner's parse objects come from its own mission file, so a class swap the server made must be copied over
 static bool process_ingame_parse_object(ubyte* data, int& offset, header* hinfo)
 {
-	char name[NAME_LENGTH] = "";
-	short ship_class;
+	short pobj_index, ship_class;
 	float hull, shields;
 	short primary[MAX_SHIP_PRIMARY_BANKS], secondary[MAX_SHIP_SECONDARY_BANKS];
 
-	GET_STRING(name);
+	GET_SHORT(pobj_index);
 	GET_SHORT(ship_class);
 	GET_FLOAT(hull);
 	GET_FLOAT(shields);
@@ -1244,7 +1244,8 @@ static bool process_ingame_parse_object(ubyte* data, int& offset, header* hinfo)
 		GET_SHORT(b);
 	}
 
-	p_object* p_objp = mission_parse_find_parse_object(name);
+	// by index, not name: a later wave renames the server's parse object and not the joiner's
+	p_object* p_objp = Parse_objects.in_bounds(pobj_index) ? &Parse_objects[pobj_index] : nullptr;
 	bool bad = p_objp == nullptr || p_objp->subsys_index < 0 || ship_class < 0 || ship_class >= ship_info_size() ||
 		!(hull > 0.0f) || !(shields >= 0.0f);
 	for (int i = 0; i < MAX_SHIP_PRIMARY_BANKS + MAX_SHIP_SECONDARY_BANKS; ++i) {
@@ -1254,7 +1255,7 @@ static bool process_ingame_parse_object(ubyte* data, int& offset, header* hinfo)
 		bad = bad || ((bank < -1 || bank >= weapon_info_size()) && !keep_class_weapons);
 	}
 	if (bad) {
-		mprintf(("ABORTING in-game join since the server sent bad class data for parse object %s!\n", name));
+		mprintf(("ABORTING in-game join since the server sent bad class data for parse object %d!\n", pobj_index));
 		ingame_ships_packet_abort(hinfo);
 		return false;
 	}
@@ -1423,11 +1424,61 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 			}
 			Wings[wing_data].current_wave = current_wave;
 		}
+		short pobj_index;
+		GET_SHORT(pobj_index);
+		if (team < 0 || team >= static_cast<int>(Iff_info.size())) {
+			mprintf(("ABORTING in-game join since ship %s has team %d, outside the IFF list!\n", ship_name, team));
+			ingame_ships_packet_abort(hinfo);
+			return;
+		}
 
 		// lookup ship in the registry
 		auto entry = ship_registry_get(ship_name);
 		p_objp = entry ? entry->p_objp_or_null() : nullptr;
-		if (p_objp == nullptr) {
+		flagset<Ship::Ship_Flags> listed_flags;
+		listed_flags.set_from_vector(ship_flags);
+		bool support_ship = false;
+
+		if (p_objp != nullptr) {
+			// a later wave from the same parse object may have left its own name on it
+			strcpy_s(p_objp->name, ship_name);
+		} else if (pobj_index >= 0) {
+			// a later wave's ship: the server names the parse object, which gets the ship's name as a new wave gives it.
+			// A docked one is refused, because its group can only be built once.
+			p_object* wave_objp = Parse_objects.in_bounds(pobj_index) ? &Parse_objects[pobj_index] : nullptr;
+			const char* number = strrchr(ship_name, ' ');
+			int ordinal = (number != nullptr) ? atoi(number + 1) : 0;
+			if (wave_objp != nullptr && wing_data >= 0 && wave_objp->wingnum == wing_data && ordinal > 0 &&
+				!object_is_docked(wave_objp)) {
+				wing_bash_ship_name(wave_objp, &Wings[wing_data], ordinal);
+				if (!stricmp(wave_objp->name, ship_name)) {
+					p_objp = wave_objp;
+					parse_object_register_wave_ship(p_objp);
+				}
+			}
+		} else if (listed_flags[Ship::Ship_Flags::Warped_support]) {
+			// a support ship has no parse object, so it is set up the way a client sets up one that arrives
+			bool no_shields = false;
+			if (!object_flags.empty()) {
+				flagset<Object::Object_Flags> listed_object_flags;
+				listed_object_flags.set_from_vector(object_flags);
+				no_shields = listed_object_flags[Object::Object_Flags::No_shields];
+			}
+			if (Arriving_support_ship == nullptr &&
+				mission_set_up_server_support_ship(ship_name, ship_class, team, no_shields)) {
+				Arriving_support_ship->net_signature = net_signature;
+				p_objp = Arriving_support_ship;
+				support_ship = true;
+			}
+		} else {
+			// ships made by ship-create or a script aren't sent to any client, so the joiner goes on without this one
+			nprintf(("Network", "Ingame join: skipping %s, which has no parse object\n", ship_name));
+			GET_DATA( p_type );
+			continue;
+		}
+		entry = ship_registry_get(ship_name);
+
+		if (p_objp == nullptr || entry == nullptr) {
 			mprintf(("ABORTING in-game join since FSO couldn't find ship %s in either arrival list or in mission!\n", ship_name));
 			ingame_ships_packet_abort(hinfo);
 			return;
@@ -1476,6 +1527,9 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 		// the server may have changed the class after the ship arrived;
 		// later packets index subsystems and weapon banks by the server's class
 		change_ship_type(ship_num, ship_class, 1);
+		if (support_ship) {
+			mission_parse_support_arrived(objnum);
+		}
 
 		Objects[objnum].flags.reset();
 		Objects[objnum].flags.set_from_vector(object_flags);
@@ -1566,7 +1620,7 @@ void send_ingame_ships_packet(net_player *player)
 
 		p_type = INGAME_SHIP_PARSE_OBJECT;
 		ADD_DATA(p_type);
-		ADD_STRING(p_obj.name);
+		ADD_SHORT(static_cast<short>(POBJ_INDEX(&p_obj)));
 		ADD_SHORT(static_cast<short>(p_obj.ship_class));
 		ADD_FLOAT(p_obj.ship_max_hull_strength);
 		ADD_FLOAT(p_obj.ship_max_shield_strength);
@@ -1647,6 +1701,9 @@ void send_ingame_ships_packet(net_player *player)
 		if(wing_data >= 0){
 			ADD_INT(Wings[wing_data].current_wave);
 		}
+		// a later wave reuses a parse object the joiner can't pick for itself; -1 for a ship made during the mission
+		auto listed_entry = ship_registry_get(shipp->ship_name);
+		ADD_SHORT(static_cast<short>(listed_entry != nullptr ? listed_entry->pobj_num : -1));
 
 		// don't send anymore data if we are getting close to the maximum size of this packet.  Send it off and
 		// keep going

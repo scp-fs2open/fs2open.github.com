@@ -83,7 +83,9 @@ class player;
 // arrived, destroyed, departed and vanished totals, current wave and gone mark and leaves out dying ships, and
 // post-sync data leaves them out too; the ship depart packet is also sent when a warp-out ends, and a client that
 // isn't warping that ship out itself removes it then; the in-game join ship list also carries each ship's class,
-// which the joiner applies before the ship's flags, and every parse object a class swap changed
+// which the joiner applies before the ship's flags, and every parse object a class swap changed (by index); each
+// ship record names the parse object the ship was built from (-1 for a ship made during the mission); the support
+// ship create packet carries the ship's name, class, team and shield state
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64

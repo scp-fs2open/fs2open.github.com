@@ -2756,6 +2756,12 @@ void send_ship_create_packet( object *objp, bool is_support )
 	ADD_DATA(val);
 	if ( is_support ){
 		ADD_VECTOR( objp->pos );
+		ship* shipp = &Ships[objp->instance];
+		ADD_STRING( shipp->ship_name );
+		ADD_SHORT( static_cast<short>(shipp->ship_info_index) );
+		ADD_INT( shipp->team );
+		ubyte no_shields = objp->flags[Object::Object_Flags::No_shields] ? 1 : 0;
+		ADD_DATA( no_shields );
 	}
 
 	// broadcast the packet	
@@ -2770,6 +2776,10 @@ void process_ship_create_packet( ubyte *data, header *hinfo )
 	p_object *objp;
 	vec3d pos = ZERO_VECTOR;
 	ubyte is_support;
+	char support_name[NAME_LENGTH] = "";
+	short support_class = -1;
+	int support_team = 0;
+	ubyte support_no_shields = 0;
 
 	Assert ( !(Net_player->flags & NETINFO_FLAG_AM_MASTER) );
 	offset = HEADER_LENGTH;
@@ -2777,6 +2787,10 @@ void process_ship_create_packet( ubyte *data, header *hinfo )
 	GET_DATA(is_support);
 	if ( is_support ){
 		GET_VECTOR( pos );
+		GET_STRING( support_name );
+		GET_SHORT( support_class );
+		GET_INT( support_team );
+		GET_DATA( support_no_shields );
 	}
 
 	PACKET_SET_SIZE();
@@ -2790,9 +2804,9 @@ void process_ship_create_packet( ubyte *data, header *hinfo )
 			nprintf(("Network", "Ship with sig %d not found on ship arrival list -- not creating!!\n", signature));
 		}
 	} else {
-		// a joiner whose ship list went out after the support ship was called never got that call
-		if(Arriving_support_ship == NULL){
-			nprintf(("Network", "Skipping a support ship create that this client has no record of\n"));
+		// the server's name, class and team replace what this client worked out, or stand in if it never got the call
+		if (!mission_set_up_server_support_ship(support_name, support_class, support_team, support_no_shields != 0)) {
+			nprintf(("Network", "Support ship create ignored: its name, class or team is not valid here\n"));
 			return;
 		}
 		Arriving_support_ship->pos = pos;
