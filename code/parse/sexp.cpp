@@ -2184,9 +2184,14 @@ static int find_mismatched_variable_node(int node)
 // whether a container lookup has modifiers left over after its first container, i.e. it may be a multidimensional chain
 static bool is_multidimensional_lookup(int node)
 {
+	Assertion(node >= 0 && Sexp_nodes[node].subtype == SEXP_ATOM_CONTAINER_DATA,
+		"Attempt to check whether node %d is a multidimensional lookup when it isn't container data. Please report!",
+		node);
+
 	const auto *p_container = get_sexp_container(Sexp_nodes[node].text);
 	const int modifier_node = CAR(node);
-	if (!p_container || modifier_node == -1)
+	// only string data can name the next container in a chain
+	if (!p_container || modifier_node == -1 || none(p_container->type & ContainerType::STRING_DATA))
 		return false;
 
 	int next_modifier = CDR(modifier_node);
@@ -2201,6 +2206,8 @@ static bool is_multidimensional_lookup(int node)
 // Check a modifier's type without evaluating dynamic values or multidimensional lookups.
 static bool modifier_node_matches_type(int node, bool wants_number)
 {
+	Assertion(node >= 0, "Attempt to check the type of a non-existent modifier node. Please report!");
+
 	if (Sexp_nodes[node].subtype == SEXP_ATOM_CONTAINER_DATA)
 	{
 		// the final container of a multidimensional chain is only known at runtime
@@ -2224,7 +2231,7 @@ static bool modifier_node_matches_type(int node, bool wants_number)
 // Validate a container data node's modifiers, including those of nested container lookups.
 static int check_container_modifiers(int node, int *bad_node)
 {
-	const int modifier_node = Sexp_nodes[node].first;
+	const int modifier_node = CAR(node);
 	if (modifier_node == -1)
 	{
 		if (bad_node)
@@ -2527,7 +2534,7 @@ int check_sexp_syntax(int node, int desired_return_type, int recursive, int *bad
 
 			// the modifiers are not visited as arguments, so check their entire subtree here
 			if (deferred_error == SEXP_CHECK_NO_ERROR) {
-				int mod_node = find_mismatched_variable_node(Sexp_nodes[node].first);
+				int mod_node = find_mismatched_variable_node(CAR(node));
 				if (mod_node != -1) {
 					deferred_error = SEXP_CHECK_VARIABLE_TYPE_MISMATCH;
 					deferred_bad_node = mod_node;
