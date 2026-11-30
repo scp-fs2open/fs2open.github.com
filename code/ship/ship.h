@@ -1099,6 +1099,9 @@ typedef struct thruster_particles {
 	particle::ParticleEffectHandle particle_handle;
 } thruster_particles;
 
+// Default time (in seconds) for one full revolution of a model in the tech room viewer
+constexpr float DEFAULT_TECH_ROOM_REVOLUTION_TIME = 5.2f;
+
 typedef struct ship_type_info {
 	char name[NAME_LENGTH];
 
@@ -1115,6 +1118,9 @@ typedef struct ship_type_info {
 
 	// Modifies the audible range used for warp fireball 3d sound effects
 	float warp_sound_range_multiplier;
+
+	// Time (in seconds) for one full revolution of this type's model in the tech room viewer
+	float tech_room_revolution_time;
 
 	//Fog
 	float fog_start_dist;
@@ -1141,6 +1147,7 @@ typedef struct ship_type_info {
 	ship_type_info( )
 		: debris_max_speed( 0.f ),
 		  ff_multiplier( 0.f ), emp_multiplier( 0.f ), warp_sound_range_multiplier( 1.f ),
+		  tech_room_revolution_time( DEFAULT_TECH_ROOM_REVOLUTION_TIME ),
 		  fog_start_dist( 0.f ), fog_complete_dist( 0.f ),
 		  ai_active_dock( 0 ), ai_passive_dock( 0 ),
 		  skip_deathroll_chance( 0.f )
