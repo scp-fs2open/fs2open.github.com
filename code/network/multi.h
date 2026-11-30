@@ -82,7 +82,8 @@ class player;
 // number and list the same ships as the server; the in-game join ship list carries each wing's members, leader,
 // arrived, destroyed, departed and vanished totals, current wave and gone mark and leaves out dying ships, and
 // post-sync data leaves them out too; the ship depart packet is also sent when a warp-out ends, and a client that
-// isn't warping that ship out itself removes it then
+// isn't warping that ship out itself removes it then; the in-game join ship list also carries each ship's class,
+// which the joiner applies before the ship's flags, and every parse object a class swap changed
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64
