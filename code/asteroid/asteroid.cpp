@@ -840,6 +840,16 @@ void asteroid_level_init()
 		Num_asteroids = 0;
 		asteroid_obj_list_init();
 		Asteroid_targets.clear();
+
+		// a mission can start without asteroid_level_close() (e.g. Red Alert replay), so clear the last mission's state
+		for (auto& slot : Asteroids) {
+			slot.flags &= ~AF_USED;
+		}
+		for (auto& info : Asteroid_info) {
+			for (auto& subtype : info.subtypes) {
+				subtype.model_number = -1;
+			}
+		}
 	}
 }
 
