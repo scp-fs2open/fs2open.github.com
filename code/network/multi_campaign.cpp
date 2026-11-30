@@ -177,7 +177,8 @@ void multi_campaign_do_debrief(int player_status)
 		if(player_status == 1){
 			// as in single player: stored when moving on (a chosen loop counts), not on a replay or retry
 			if((Campaign.next_mission != Campaign.current_mission)
-				|| (Campaign.loop_enabled && (Campaign.next_mission == Campaign.loop_mission))){
+				|| ((Campaign.missions[Campaign.current_mission].flags & CMISSION_FLAG_HAS_LOOP)
+					&& Campaign.loop_enabled && (Campaign.next_mission == Campaign.loop_mission))){
 				mission_campaign_store_variables(SEXP_VARIABLE_SAVE_ON_MISSION_PROGRESS, false);
 				mission_campaign_store_containers(ContainerType::SAVE_ON_MISSION_PROGRESS, false);
 			}
