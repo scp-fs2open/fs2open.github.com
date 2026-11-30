@@ -2781,7 +2781,6 @@ void process_ship_create_packet( ubyte *data, header *hinfo )
 	int support_team = 0;
 	ubyte support_no_shields = 0;
 
-	Assert ( !(Net_player->flags & NETINFO_FLAG_AM_MASTER) );
 	offset = HEADER_LENGTH;
 	GET_USHORT(signature);
 	GET_DATA(is_support);

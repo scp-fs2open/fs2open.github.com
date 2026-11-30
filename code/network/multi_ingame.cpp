@@ -1438,6 +1438,7 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 		flagset<Ship::Ship_Flags> listed_flags;
 		listed_flags.set_from_vector(ship_flags);
 		bool support_ship = false;
+		bool later_wave = false;
 
 		if (p_objp != nullptr) {
 			// a later wave from the same parse object may have left its own name on it
@@ -1454,16 +1455,14 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 				if (!stricmp(wave_objp->name, ship_name)) {
 					p_objp = wave_objp;
 					parse_object_register_wave_ship(p_objp);
+					later_wave = true;
 				}
 			}
 		} else if (listed_flags[Ship::Ship_Flags::Warped_support]) {
 			// a support ship has no parse object, so it is set up the way a client sets up one that arrives
-			bool no_shields = false;
-			if (!object_flags.empty()) {
-				flagset<Object::Object_Flags> listed_object_flags;
-				listed_object_flags.set_from_vector(object_flags);
-				no_shields = listed_object_flags[Object::Object_Flags::No_shields];
-			}
+			flagset<Object::Object_Flags> listed_object_flags;
+			listed_object_flags.set_from_vector(object_flags);
+			bool no_shields = listed_object_flags[Object::Object_Flags::No_shields];
 			if (Arriving_support_ship == nullptr &&
 				mission_set_up_server_support_ship(ship_name, ship_class, team, no_shields)) {
 				Arriving_support_ship->net_signature = net_signature;
@@ -1497,7 +1496,7 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 
 		if (ship_class < 0 || ship_class >= ship_info_size()) {
 			mprintf(("ABORTING in-game join since the server sent class %d for ship %s!\n", ship_class, ship_name));
-			multi_quit_game(PROMPT_NONE, MULTI_END_NOTIFY_NONE, MULTI_END_ERROR_INGAME_BOGUS);
+			ingame_ships_packet_abort(hinfo);
 			return;
 		}
 
@@ -1529,6 +1528,12 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 		change_ship_type(ship_num, ship_class, 1);
 		if (support_ship) {
 			mission_parse_support_arrived(objnum);
+		}
+		if (later_wave) {
+			// the parse object's gauge slot may belong to an earlier wave's ship that is still alive, so the wing
+			// record gives this ship a free one
+			Ships[ship_num].wing_status_wing_index = -1;
+			Ships[ship_num].wing_status_wing_pos = -1;
 		}
 
 		Objects[objnum].flags.reset();

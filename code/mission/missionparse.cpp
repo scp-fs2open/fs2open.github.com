@@ -9343,7 +9343,7 @@ bool mission_set_up_server_support_ship(const char* name, int ship_class, int te
 
 	char local_name[NAME_LENGTH] = "";
 	if (Arriving_support_ship == nullptr) {
-		// this client joined after the call, so it never set a support ship up
+		// this client never got the call, so it never set a support ship up
 		support_ship_pobj_init(&Support_ship_pobj, ship_class);
 		Arriving_support_ship = &Support_ship_pobj;
 		The_mission.support_ships.tally++;
