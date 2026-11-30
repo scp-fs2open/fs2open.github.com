@@ -2344,7 +2344,7 @@ int multi_oo_maybe_update(net_player *pl, object *obj, ubyte *data)
 	int net_sig_idx = obj->net_signature;
 	auto& player_last_sent = Oo_info.player_frame_info[player_index].last_sent;
 
-	// a ship with no signature, or whose records were never made, has no record of its own here
+	// signature 0 (a ship-create ship) would use entry 0, the template; a signature past the end has no entry
 	if ((net_sig_idx < SHIP_SIG_MIN) || !player_last_sent.in_bounds(net_sig_idx)) {
 		return 0;
 	}
