@@ -9165,6 +9165,15 @@ void process_sexp_packet(ubyte *data, header *hinfo)
 
 	// only the server sends SEXP packets, so one arriving at the server did not come from the game
 	if (MULTIPLAYER_MASTER) {
+		nprintf(("Network", "Ignoring SEXP packet received by the server from player %d\n", hinfo->id));
+		offset += num_ubytes;
+		PACKET_SET_SIZE();
+		return;
+	}
+
+	// the server never builds an empty or oversized one, and GET_DATA_BLOCK asserts on zero
+	if ((num_ubytes == 0) || (num_ubytes > SEXP_MAX_PACKET_SIZE)) {
+		nprintf(("Network", "Ignoring SEXP packet with a length of %d\n", num_ubytes));
 		offset += num_ubytes;
 		PACKET_SET_SIZE();
 		return;
