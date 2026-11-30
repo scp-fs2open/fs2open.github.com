@@ -3036,7 +3036,7 @@ void process_ship_depart_packet( ubyte *data, header *hinfo )
 		return;
 	}
 
-	// a ship this client has already ended stays in the object list until the next frame
+	// a ship this client has already ended stays in the object list until it is deleted
 	if (objp->flags[Object::Object_Flags::Should_be_dead]) {
 		return;
 	}
@@ -5261,7 +5261,7 @@ void send_ai_info_update_packet(object* objp, char what, object* other_objp, net
 	aip = &Ai_info[Ships[objp->instance].ai_index];
 
 	// do an out here
-	// a packet for one joining player still goes: it docked this ship from the mission file, departing or not
+	// a departing ship sends no updates, except to one joining player, who built it docked as the mission file has it
 	if (Ships[objp->instance].flags[Ship::Ship_Flags::Dying] ||
 		((p == nullptr) && Ships[objp->instance].is_departing()))
 		return;
@@ -5405,7 +5405,7 @@ void process_ai_info_update_packet( ubyte *data, header *hinfo)
 		other_objp = multi_get_network_object( other_net_signature );
 		
 		// if we don't have an object to work with, break out of loop
-		if ( !objp )
+		if ( !objp || !other_objp )
 			break;
 
 		ai_do_objects_undocked_stuff( objp, other_objp );
