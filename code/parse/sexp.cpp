@@ -19398,8 +19398,8 @@ void sexp_reset_event(int node)
 
 			flush_sexp_tree(eventp->formula);
 
-			// event processing only sends changes it makes itself
-			if (MULTIPLAYER_MASTER) {
+			// mission_process_event only sends an update for the event it is evaluating
+			if (MULTIPLAYER_MASTER && event_num != Event_index) {
 				send_event_update_packet(event_num);
 			}
 		}

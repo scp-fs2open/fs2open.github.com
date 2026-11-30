@@ -8523,26 +8523,34 @@ void process_event_update_packet(ubyte *data, header *hinfo)
 	GET_INT(Mission_events[u_event].count);
 	PACKET_SET_SIZE();
 
+	bool done = (Mission_events[u_event].flags & MEF_EVENT_IS_DONE) != 0;
+	// reset-event, or an event that has not started: neither has display times
+	bool not_started = !(Mission_events[u_event].flags & MEF_CURRENT) && !Mission_events[u_event].result && !done;
+
 	// went from non directive special to directive special
 	if(!(store_flags & MEF_DIRECTIVE_SPECIAL) && (Mission_events[u_event].flags & MEF_DIRECTIVE_SPECIAL)){
 		mission_event_set_directive_special(u_event);
 	}
 	// if we went directive special to non directive special
 	else if((store_flags & MEF_DIRECTIVE_SPECIAL) && !(Mission_events[u_event].flags & MEF_DIRECTIVE_SPECIAL)){
-		mission_event_unset_directive_special(u_event);
+		// the server's reset leaves the shared special timer running
+		if (!not_started) {
+			mission_event_unset_directive_special(u_event);
+		}
 	}	
 
-	// reset-event on the server: the event starts over, so its display times do too
-	if ((store_flags & MEF_CURRENT) && !(Mission_events[u_event].flags & MEF_CURRENT)) {
+	if (not_started) {
 		Mission_events[u_event].born_on_date = TIMESTAMP::invalid();
 		Mission_events[u_event].satisfied_time = TIMESTAMP::invalid();
 	}
-
-	// the server also stamps an event that failed, which is done with no result
-	bool done = (Mission_events[u_event].flags & MEF_EVENT_IS_DONE) != 0;
-	if ((Mission_events[u_event].result || done) && !Mission_events[u_event].satisfied_time.isValid()) {
+	// a failed event is done with no result
+	else if (done && !Mission_events[u_event].result && !(store_flags & MEF_EVENT_IS_DONE)) {
 		Mission_events[u_event].satisfied_time = _timestamp();
-		if (Mission_events[u_event].result && !Mission_events[u_event].objective_text.empty()) {
+	}
+
+	if (Mission_events[u_event].result && !Mission_events[u_event].satisfied_time.isValid()) {
+		Mission_events[u_event].satisfied_time = _timestamp();
+		if ( !Mission_events[u_event].objective_text.empty() ) {
 			mission_event_set_completion_sound_timestamp();
 		}
 	}
