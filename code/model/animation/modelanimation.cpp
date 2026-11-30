@@ -222,7 +222,7 @@ namespace animation {
 			}
 
 			if (m_flags[Animation_Flags::Random_starting_phase]) {
-				instanceData.time = util::Random::next() * util::Random::INV_F_MAX_VALUE * instanceData.duration;
+				instanceData.time = frand() * instanceData.duration;
 				//Check if we might be on the way backwards
 				if (m_flags.any_of(Animation_Flags::Loop,Animation_Flags::Auto_Reverse) &&
 					!m_flags[Animation_Flags::Reset_at_completion] && util::Random::flip_coin()) {
@@ -440,7 +440,6 @@ namespace animation {
 
 		// rotation -----
 
-		submodel->canonical_prev_orient = submodel->canonical_orient;
 		submodel->canonical_orient = data.orientation;
 
 		matrix delta;
@@ -453,7 +452,6 @@ namespace animation {
 
 		// translation -----
 
-		submodel->canonical_prev_offset = submodel->canonical_offset;
 		submodel->canonical_offset = data.position;
 		
 		vec3d delta_vec;
@@ -471,7 +469,6 @@ namespace animation {
 		if (!submodel)
 			return;
 
-		submodel->canonical_prev_orient = submodel->canonical_orient;
 		submodel->current_turn_rate = 0.0f;
 	}
 
@@ -485,7 +482,8 @@ namespace animation {
 
 		if(!submodel.second->flags[Model::Submodel_flags::Can_move]){
 			mprintf(("Submodel %s of model %s is animated and has movement enabled.\n", submodel.second->name, model_get(pmi->model_num)->filename));
-			submodel.second->flags.set(Model::Submodel_flags::Can_move);
+			auto pm = model_get(pmi->model_num);
+			model_set_submodel_can_move(pm, static_cast<int>(submodel.second - pm->submodel.get()));
 
 			if (submodel.second->rotation_type == MOVEMENT_TYPE_NONE) {
 				submodel.second->rotation_type = MOVEMENT_TYPE_TRIGGERED;
@@ -618,7 +616,6 @@ namespace animation {
 
 		// rotation -----
 
-		submodel->canonical_prev_orient = submodel->canonical_orient;
 		submodel->canonical_orient = data.orientation;
 
 		submodel->rotation_axis = sm->rotation_axis;
@@ -631,7 +628,6 @@ namespace animation {
 
 		// translation -----
 
-		submodel->canonical_prev_offset = submodel->canonical_offset;
 		submodel->canonical_offset = data.position;
 
 		submodel->translation_axis = sm->translation_axis;
