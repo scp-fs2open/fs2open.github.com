@@ -6384,7 +6384,7 @@ void process_post_sync_data_packet(ubyte *data, header *hinfo)
 		// attempt to get the object
 		objp = multi_get_network_object(net_sig);
 
-		// an in-game joiner lacks player-wing ships that arrived after its ship list went out
+		// an in-game joiner may not have this ship
 		if (objp == nullptr || objp->type != OBJ_SHIP) {
 			nprintf(("Network", "Skipping post sync ship class for unknown ship %d\n", net_sig));
 			continue;
