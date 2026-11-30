@@ -701,7 +701,7 @@ bool device_event_handler(const SDL_Event &evt)
 			// prefer the one with the same serial, then the same counts: it was this stick, so its label stays.
 			auto reuse = joysticks.end();
 			int reuse_rank = 0;
-			auto changed_counts = joysticks.end();
+			SCP_vector<decltype(joysticks.begin())> changed_counts;
 			const auto added_serial = added->getSerial();
 			for (auto iter = joysticks.begin(); iter != joysticks.end(); ++iter)
 			{
@@ -728,7 +728,7 @@ bool device_event_handler(const SDL_Event &evt)
 				}
 				else if (!same_counts && (added_serial.empty() || old_serial.empty()))
 				{
-					changed_counts = iter;
+					changed_counts.push_back(iter);
 				}
 				if (rank > reuse_rank)
 				{
@@ -736,15 +736,20 @@ bool device_event_handler(const SDL_Event &evt)
 					reuse_rank = rank;
 				}
 			}
-			// an entry whose counts changed (reconfigured vJoy) is retaken only if no stick with its old or new counts
-			// would be renumbered by it
-			if (reuse == joysticks.end() && changed_counts != joysticks.end() &&
-				std::none_of(joysticks.begin(), joysticks.end(), [&](const JoystickPtr& other) {
-					return other != *changed_counts &&
-						   (sameModel(other.get(), changed_counts->get()) || sameModel(other.get(), added.get()));
-				}))
+			// retaking an entry whose counts changed would renumber any stick with its old or new counts
+			for (const auto& candidate : changed_counts)
 			{
-				reuse = changed_counts;
+				if (reuse != joysticks.end())
+				{
+					break;
+				}
+				if (std::none_of(joysticks.begin(), joysticks.end(), [&](const JoystickPtr& other) {
+						return other != *candidate &&
+							   (sameModel(other.get(), candidate->get()) || sameModel(other.get(), added.get()));
+					}))
+				{
+					reuse = candidate;
+				}
 			}
 
 			if (reuse != joysticks.end())

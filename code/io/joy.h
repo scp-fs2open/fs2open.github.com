@@ -237,7 +237,7 @@ namespace io
 
 			/**
 			 * @brief Gets the serial number the device reports
-			 * @return The serial, or an empty string if the device has none
+			 * @return The serial, or an empty string if the device has none or still reports the all-zero placeholder
 			 */
 			SCP_string getSerial() const;
 
