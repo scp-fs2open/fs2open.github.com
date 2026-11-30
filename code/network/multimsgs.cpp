@@ -5172,7 +5172,7 @@ void send_repair_info_packet(object* repaired_objp, object* repair_objp, int cod
 		multi_io_send_reliable(p, data, packet_size);
 	}
 
-	nprintf(("Network", "Repair: %s sent (%s/%s)\n", repair_text[cd], Ships[repaired_objp->instance].ship_name, (repair_objp==NULL)?"<none>":Ships[repair_objp->instance].ship_name));
+	nprintf(("Network", "Repair: %s sent (%s/%s)\n", repair_text[cd], Ships[repaired_objp->instance].ship_name, (repair_objp == nullptr) ? "<none>" : Ships[repair_objp->instance].ship_name));
 }
 
 void process_repair_info_packet(ubyte *data, header *hinfo)

@@ -149,24 +149,25 @@ static bool ingame_class_changed(const object* objp, const p_object* p_objp)
 	return p_objp != nullptr && Ships[objp->instance].ship_info_index != p_objp->ship_class;
 }
 
-static ParsedDock ingame_parsed_dock(object* objp, p_object* p_objp, object* other_objp, p_object* other_p_objp)
+static ParsedDock ingame_parsed_dock(object* first, p_object* first_parsed, object* second, p_object* second_parsed)
 {
-	if (p_objp == nullptr || other_p_objp == nullptr) {
+	if (first_parsed == nullptr || second_parsed == nullptr) {
 		return ParsedDock::NONE;
 	}
-	char* name = dock_find_dockpoint_used_by_object(p_objp, other_p_objp);
-	char* other_name = dock_find_dockpoint_used_by_object(other_p_objp, p_objp);
-	if (name == nullptr || other_name == nullptr) {
+	char* first_name = dock_find_dockpoint_used_by_object(first_parsed, second_parsed);
+	char* second_name = dock_find_dockpoint_used_by_object(second_parsed, first_parsed);
+	if (first_name == nullptr || second_name == nullptr) {
 		return ParsedDock::NONE;
 	}
-	int dockpoint = model_find_dock_name_index(Ship_info[Ships[objp->instance].ship_info_index].model_num, name);
-	int other_dockpoint =
-		model_find_dock_name_index(Ship_info[Ships[other_objp->instance].ship_info_index].model_num, other_name);
-	if (dockpoint < 0 || other_dockpoint < 0) {
+	int first_dockpoint =
+		model_find_dock_name_index(Ship_info[Ships[first->instance].ship_info_index].model_num, first_name);
+	int second_dockpoint =
+		model_find_dock_name_index(Ship_info[Ships[second->instance].ship_info_index].model_num, second_name);
+	if (first_dockpoint < 0 || second_dockpoint < 0) {
 		return ParsedDock::NONE;
 	}
-	bool same = dock_find_dockpoint_used_by_object(objp, other_objp) == dockpoint &&
-				dock_find_dockpoint_used_by_object(other_objp, objp) == other_dockpoint;
+	bool same = dock_find_dockpoint_used_by_object(first, second) == first_dockpoint &&
+				dock_find_dockpoint_used_by_object(second, first) == second_dockpoint;
 	return same ? ParsedDock::SAME : ParsedDock::DIFFERENT;
 }
 
