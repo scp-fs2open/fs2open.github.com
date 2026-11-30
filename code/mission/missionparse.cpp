@@ -7390,6 +7390,11 @@ void mission_init(mission *pm, bool quick_init)
 	waypoint_level_close();
 	props_level_close();
 
+	if (!Fred_running && (Game_mode & GM_NORMAL)) {
+		// Switching missions from a briefing can leave model instances behind after their objects are gone.
+		model_instance_free_all();
+	}
+
 	red_alert_invalidate_timestamp();
 	event_music_reset_choices();
 	clear_texture_replacements();
