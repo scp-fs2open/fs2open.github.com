@@ -437,9 +437,8 @@ void multi_io_send_to_all(const ubyte *data, int length, const net_player *ignor
 			continue;
 		}
 
-		// the ship list is a snapshot; broadcasts from then on keep it current
-		bool joining = (Net_players[i].flags & NETINFO_FLAG_INGAME_JOIN) != 0;
-		if (joining && !(Net_players[i].s_info.ingame_join_flags & INGAME_JOIN_FLAG_SENDING_SHIPS)) {
+		// an in-game joiner runs no simulation until it has a ship, so it gets no unreliable broadcasts until then
+		if (Net_players[i].flags & NETINFO_FLAG_INGAME_JOIN) {
 			continue;
 		}
 
@@ -3304,6 +3303,11 @@ void process_secondary_fired_packet(ubyte* data, header* hinfo, int from_player)
 
 		PACKET_SET_SIZE();
 
+		// an in-game joiner runs no simulation until it has a ship, so the missile would sit frozen until then
+		if (Net_player->flags & NETINFO_FLAG_INGAME_JOIN) {
+			return;
+		}
+
 		// find the object (based on network signatures) for the object that fired
 		objp = multi_get_network_object( net_signature );
 		if ( objp == NULL ) {
@@ -4821,7 +4825,9 @@ void process_subsystem_destroyed_packet( ubyte *data, header *hinfo )
 		vm_vec_unrotate( &world_hit_pos, &local_hit_pos, &objp->orient );
 		vm_vec_add2( &world_hit_pos, &objp->pos );
 
-		do_subobj_destroyed_stuff( shipp, subsysp, &world_hit_pos );
+		// an in-game joiner runs no simulation until it has a ship, so the explosion would sit frozen until then
+		bool joining = (Net_player->flags & NETINFO_FLAG_INGAME_JOIN) != 0;
+		do_subobj_destroyed_stuff(shipp, subsysp, &world_hit_pos, joining);
 		if ( objp == Player_obj ) {
 			hud_gauge_popup_start(HUD_DAMAGE_GAUGE, 5000);
 		}
@@ -8559,6 +8565,11 @@ void process_beam_fired_packet(ubyte *data, header *hinfo)
 	}
 
 	PACKET_SET_SIZE();
+
+	// an in-game joiner runs no simulation until it has a ship, so the beam would sit frozen until then
+	if (Net_player->flags & NETINFO_FLAG_INGAME_JOIN) {
+		return;
+	}
 
 	fire_info.beam_info_index = u_beam_info;
 	fire_info.shooter = multi_get_network_object(shooter_sig);
