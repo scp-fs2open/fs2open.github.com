@@ -4600,6 +4600,20 @@ static int alloc_sexp_variable_node(int sexp_var_index, bool quoted)
 	return node;
 }
 
+// for limiting strings that may be very long; useful for dialog boxes
+static char *three_dot_truncate(char *buffer, const char *source, size_t buffer_size)
+{
+	Assertion(buffer && source && buffer_size >= 6, "Invalid arguments!");
+
+	if (SCP_truncate_copy(buffer, source, buffer_size - 1))
+	{
+		SCP_truncate(buffer, buffer_size - 6);
+		strcat(buffer, "[...]");
+	}
+
+	return buffer;
+}
+
 /**
  * Returns the first sexp index of data this function allocates. (start of this sexp)
  *

@@ -181,15 +181,12 @@ TEST(ParseloUtilTest, truncate_utf8_boundary) {
 
 	// \xC3\xA9 is a two-byte character, so cutting at 3 would split it
 	SCP_string test_str;
-	char buf[9];
 
 	Unicode_text_mode = true;
 
 	test_str = "ab\xC3\xA9" "cd";
 	EXPECT_TRUE(SCP_truncate(test_str, 3));
 	EXPECT_EQ(test_str, "ab");
-
-	EXPECT_STREQ(three_dot_truncate(buf, "ab\xC3\xA9" "cdefgh", sizeof(buf)), "ab[...]");
 
 	Unicode_text_mode = false;
 
