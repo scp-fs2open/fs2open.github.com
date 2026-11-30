@@ -9337,7 +9337,7 @@ bool mission_set_up_server_support_ship(const char* name, int ship_class, int te
 {
 	bool name_ok = *name != '\0' && strlen(name) < NAME_LENGTH;
 	if (!name_ok || ship_class < 0 || ship_class >= ship_info_size() || team < 0 ||
-		team >= static_cast<int>(Iff_info.size())) {
+		team >= static_cast<int>(Iff_info.size()) || !Ship_info[ship_class].flags[Ship::Info_Flags::Support]) {
 		return false;
 	}
 

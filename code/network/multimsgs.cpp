@@ -2795,6 +2795,11 @@ void process_ship_create_packet( ubyte *data, header *hinfo )
 
 	PACKET_SET_SIZE();
 
+	// only the server creates ships, so one of these from a client is ignored
+	if (MULTIPLAYER_MASTER) {
+		return;
+	}
+
 	// find the name of this ship on ship ship arrival list.  if found, pass it to parse_object_create
 	if ( !is_support ) {
 		objp = mission_parse_get_arrival_ship( signature );
