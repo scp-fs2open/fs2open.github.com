@@ -9157,8 +9157,8 @@ void process_sexp_packet(ubyte *data, header *hinfo)
 		return;
 	}
 
-	// the server never builds an empty or oversized one, and GET_DATA_BLOCK asserts on zero
-	if ((num_ubytes == 0) || (num_ubytes > SEXP_MAX_PACKET_SIZE)) {
+	// the server never sends a length outside these bounds, and GET_DATA_BLOCK asserts on zero
+	if ((num_ubytes < MIN_SEXP_PACKET_SIZE) || (num_ubytes > SEXP_MAX_PACKET_SIZE)) {
 		nprintf(("Network", "Ignoring SEXP packet with a length of %d\n", num_ubytes));
 		offset += num_ubytes;
 		PACKET_SET_SIZE();
