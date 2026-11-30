@@ -384,15 +384,19 @@ void ai_manage_ets(object* obj)
 	}
 }
 
+static void set_recharge_indices(ship& shipp, int shields, int weapons, int engines)
+{
+	shipp.shield_recharge_index = shields;
+	shipp.weapon_recharge_index = weapons;
+	shipp.engine_recharge_index = engines;
+}
+
 void set_recharge_rates(object* obj, int shields, int weapons, int engines) {
 	Assertion(obj->type == OBJ_SHIP, "Can't set ets values on a non-ship");
 	if (obj->type != OBJ_SHIP)
 		return;
 
-	Ships[obj->instance].shield_recharge_index = shields;
-	Ships[obj->instance].weapon_recharge_index = weapons;
-	Ships[obj->instance].engine_recharge_index = engines;
-
+	set_recharge_indices(Ships[obj->instance], shields, weapons, engines);
 	ets_update_max_speed(obj);
 }
 
@@ -401,42 +405,56 @@ void set_recharge_rates(object* obj, int shields, int weapons, int engines) {
 // engines to their default levels (regardless of whether the ship has power or an ETS)
 void set_default_recharge_rates(object* obj)
 {
+	Assertion(obj->type == OBJ_SHIP, "Can't set ets values on a non-ship");
+	if (obj->type != OBJ_SHIP) {
+		return;
+	}
+
+	auto& shipp = Ships[obj->instance];
 	int ship_properties = ets_properties(obj);
 
 	// the default charge rate depends on what systems are on each ship
 	switch ( ship_properties ) {
 		case HAS_ENGINES | HAS_WEAPONS | HAS_SHIELDS:
-			set_recharge_rates(obj, INTIAL_SHIELD_RECHARGE_INDEX, INTIAL_WEAPON_RECHARGE_INDEX, INTIAL_ENGINE_RECHARGE_INDEX);
+			set_recharge_indices(shipp,
+				INTIAL_SHIELD_RECHARGE_INDEX,
+				INTIAL_WEAPON_RECHARGE_INDEX,
+				INTIAL_ENGINE_RECHARGE_INDEX);
 			break;
 
 		case HAS_ENGINES | HAS_SHIELDS:
-			set_recharge_rates(obj, ONE_HALF_INDEX, ZERO_INDEX, ONE_HALF_INDEX);
+			set_recharge_indices(shipp, ONE_HALF_INDEX, ZERO_INDEX, ONE_HALF_INDEX);
 			break;
 
 		case HAS_WEAPONS | HAS_SHIELDS:
-			set_recharge_rates(obj, ONE_HALF_INDEX, ONE_HALF_INDEX, ZERO_INDEX);
+			set_recharge_indices(shipp, ONE_HALF_INDEX, ONE_HALF_INDEX, ZERO_INDEX);
 			break;
 
 		case HAS_ENGINES | HAS_WEAPONS:
-			set_recharge_rates(obj, ZERO_INDEX, ONE_HALF_INDEX, ONE_HALF_INDEX);
+			set_recharge_indices(shipp, ZERO_INDEX, ONE_HALF_INDEX, ONE_HALF_INDEX);
 			break;
 
 		case HAS_SHIELDS:
-			set_recharge_rates(obj, ALL_INDEX, ZERO_INDEX, ZERO_INDEX);
+			set_recharge_indices(shipp, ALL_INDEX, ZERO_INDEX, ZERO_INDEX);
 			break;
 
 		case HAS_ENGINES:
-			set_recharge_rates(obj, ZERO_INDEX, ZERO_INDEX, ALL_INDEX);
+			set_recharge_indices(shipp, ZERO_INDEX, ZERO_INDEX, ALL_INDEX);
 			break;
 
 		case HAS_WEAPONS:
-			set_recharge_rates(obj, ZERO_INDEX, ALL_INDEX, ZERO_INDEX);
+			set_recharge_indices(shipp, ZERO_INDEX, ALL_INDEX, ZERO_INDEX);
 			break;
 
 		default:
-			set_recharge_rates(obj, ZERO_INDEX, ZERO_INDEX, ZERO_INDEX);
+			set_recharge_indices(shipp, ZERO_INDEX, ZERO_INDEX, ZERO_INDEX);
 			break;
 	} // end switch
+
+	// Unpowered ships still need valid ETS indices, but keep their current forward speed limit.
+	if (Ship_info[shipp.ship_info_index].power_output != 0.0f) {
+		ets_update_max_speed(obj);
+	}
 }
 
 // -------------------------------------------------------------------------------------------------
