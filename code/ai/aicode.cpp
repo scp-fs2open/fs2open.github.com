@@ -209,7 +209,6 @@ int	Num_ai_classes;
 
 int	AI_FrameCount = 0;
 int	AI_watch_object = 0; // Debugging, object to spew debug info for.
-int	Mission_all_attack = 0;					//	!0 means all teams attack all teams.
 
 //	Constant for flag,				Name of flag
 ai_flag_name Ai_flag_names[] = {
@@ -5630,7 +5629,7 @@ void evade_ship()
 		}
 	} else {
 evade_ship_l1: ;
-		if (aip->ai_evasion > Random::next()*Random::INV_F_MAX_VALUE*100.0f) {
+		if (aip->ai_evasion > frand() * 100.0f) {
 			int	temp;
 			float	scale;
 			float	psrandval;	//	some value close to zero to choose whether to turn right or left.
