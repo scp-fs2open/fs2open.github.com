@@ -1490,11 +1490,13 @@ void send_ingame_ships_packet(net_player *player)
 		auto flags_to_send = shipp->flags;
 		flags_to_send.remove(Ship::Ship_Flags::Subsystem_cache_valid);
 
-		// the joiner never runs a warp-in that began before the list, so a ship still warping in is sent as present
+		// the joiner never runs a warp-in or a departure that began before the list, so such a ship is sent as present
 		flags_to_send.remove(Ship::Ship_Flags::Arriving_stage_1);
 		flags_to_send.remove(Ship::Ship_Flags::Arriving_stage_1_dock_follower);
 		flags_to_send.remove(Ship::Ship_Flags::Arriving_stage_2);
 		flags_to_send.remove(Ship::Ship_Flags::Arriving_stage_2_dock_follower);
+		flags_to_send.remove(Ship::Ship_Flags::Depart_warp);
+		flags_to_send.remove(Ship::Ship_Flags::Depart_dockbay);
 
 		auto check = flags_to_send.to_ubyte_vector(ship_flags_out);
 		Assertion(check <= 255, "Somehow FSO thinks there are too many ship flags, %d * 8 to be exact. Please report!", static_cast<int>(check));

@@ -3036,6 +3036,11 @@ void process_ship_depart_packet( ubyte *data, header *hinfo )
 		return;
 	}
 
+	// a ship this client has already ended stays in the object list until the next frame
+	if (objp->flags[Object::Object_Flags::Should_be_dead]) {
+		return;
+	}
+
 	switch (s_method) {
 		case SHIP_DEPARTED_BAY:
 		case SHIP_VANISHED:
@@ -3048,8 +3053,20 @@ void process_ship_depart_packet( ubyte *data, header *hinfo )
 			}
 			break;
 
+		// the server's copy has left; a client that started this warp-out ends it on its own timer
+		case SHIP_DEPARTED_WARP:
+			if (objp->type == OBJ_SHIP && !Ships[objp->instance].flags[Ship::Ship_Flags::Depart_warp]) {
+				nprintf(("Network", "%s has left on the server, removing it\n", Ships[objp->instance].ship_name));
+				ship_actually_depart(objp->instance, s_method);
+			}
+			break;
+
 		// assume standard warp out
 		default: 
+		// an in-game joiner without a ship has no running clock or ship positions for the effect
+		if (Net_player->flags & NETINFO_FLAG_INGAME_JOIN) {
+			break;
+		}
 		// start warping him out
 		shipfx_warpout_start( objp );
 	}

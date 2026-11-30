@@ -81,7 +81,8 @@ class player;
 // skipped, its ship count is the count before skips, and it carries the wing's members and leader, so clients create,
 // number and list the same ships as the server; the in-game join ship list carries each wing's members, leader,
 // arrived, destroyed, departed and vanished totals, current wave and gone mark and leaves out dying ships, and
-// post-sync data leaves them out too
+// post-sync data leaves them out too; the ship depart packet is also sent when a warp-out ends, and a client that
+// isn't warping that ship out itself removes it then
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64

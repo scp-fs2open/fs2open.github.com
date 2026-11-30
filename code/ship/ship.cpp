@@ -8601,7 +8601,10 @@ void ship_actually_depart(int shipnum, int method)
 	dock_evaluate_all_docked_objects(&Objects[Ships[shipnum].objnum], &dfi, ship_actually_depart_helper);
 
 	// in a couple of cases we'll need to send a packet to update clients 
-	if (MULTIPLAYER_MASTER && ((method == SHIP_DEPARTED_BAY) || (method == SHIP_VANISHED)) ) {
+	// a client that never started this warp-out has no timer to end it; as at its start, a player's ship sends nothing
+	bool warp_end =
+		(method == SHIP_DEPARTED_WARP) && !Objects[Ships[shipnum].objnum].flags[Object::Object_Flags::Player_ship];
+	if (MULTIPLAYER_MASTER && ((method == SHIP_DEPARTED_BAY) || (method == SHIP_VANISHED) || warp_end)) {
 		send_ship_depart_packet(&Objects[Ships[shipnum].objnum], method); 
 	}
 }
