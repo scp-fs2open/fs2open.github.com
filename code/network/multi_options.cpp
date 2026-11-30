@@ -235,7 +235,7 @@ void multi_options_read_config()
 				if	( SETTING("+name") ) {
 					NEXT_TOKEN();
 					if (tok != NULL) {
-						strncpy(Multi_options_g.std_pname, tok, STD_NAME_LEN);
+						SCP_truncate_copy(Multi_options_g.std_pname, tok);
 					}
 				} else
 				// standalone won't allow voice transmission
@@ -262,7 +262,7 @@ void multi_options_read_config()
 				if ( SETTING("+passwd") ) {
 					NEXT_TOKEN();
 					if (tok != NULL) {
-						strncpy(Multi_options_g.std_passwd, tok, STD_PASSWD_LEN);
+						SCP_truncate_copy(Multi_options_g.std_passwd, tok);
 #ifdef _WIN32
 						// yuck
 						extern HWND Multi_std_host_passwd;

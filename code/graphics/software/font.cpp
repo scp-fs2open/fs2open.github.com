@@ -29,6 +29,7 @@
 #include "localization/localize.h"
 #include "parse/parselo.h"
 #include "tracing/Monitor.h"
+#include "utils/unicode.h"
 
 namespace
 {
@@ -583,7 +584,7 @@ namespace font
 
 		size_t len = strlen(str);
 		if (len > max_str_len) {
-			len = max_str_len;
+			len = unicode::truncation_length(str, max_str_len);
 			str[len] = 0;
 		}
 
@@ -599,19 +600,20 @@ namespace font
 				return 0;
 			}
 
+			// the ellipsis overwrites the text, so cut points must be found in the original
+			const SCP_string original = str;
+
 			// replace the last few chars with an ellipsis
-			for (size_t i = 0; i < ellipsis_len; ++i) {
-				--len;
-				str[len] = ellipsis_char;
-			}
+			len = unicode::truncation_length(original.c_str(), len - ellipsis_len);
+			memset(str + len, ellipsis_char, ellipsis_len);
 
 			// measure with ellipsis before shrinking further (the ellipsis characters could be narrower than the characters they replaced)
 			gr_get_string_size(&w, nullptr, str, scale, len + ellipsis_len);
 
 			// move the ellipsis back until the whole string fits
 			while (len > 0 && w > max_width) {
-				--len;
-				str[len] = ellipsis_char;
+				len = unicode::truncation_length(original.c_str(), len - 1);
+				memset(str + len, ellipsis_char, ellipsis_len);
 				gr_get_string_size(&w, nullptr, str, scale, len + ellipsis_len);
 			}
 
