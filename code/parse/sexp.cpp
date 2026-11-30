@@ -5854,7 +5854,7 @@ const ship_registry_entry *eval_ship(int node)
  * Gets a prop from a sexp node.  Returns the prop entry, or nullptr if the prop is unknown.
  * May be overkill for props. Research required.
  */
-const prop *eval_prop(int node)
+prop *eval_prop(int node)
 {
 	if (node < 0)
 		return nullptr;
@@ -22051,8 +22051,7 @@ void sexp_activate_deactivate_glow_maps(int n, bool activate)
 
 		auto prop_entry = eval_prop(n);
 		if (prop_entry != nullptr) {
-			prop* propp = prop_id_lookup(Objects[prop_entry->objnum].instance);
-			propp->flags.set(Prop::Prop_Flags::Glowmaps_disabled, !activate);
+			prop_entry->flags.set(Prop::Prop_Flags::Glowmaps_disabled, !activate);
 		}
 	}
 }
@@ -41734,13 +41733,13 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 	// Bobboau
 	{ OP_DEACTIVATE_GLOW_MAPS, "deactivate-glow-maps\r\n"
 		"\tDeactivates the glow maps for a ship or prop.  Takes 1 or more arguments...\r\n"
-		"\tAll: Name of ship or prop on which to deactivate glow maps (ship must be in-mission)\r\n"
+		"\tAll: Name of ship or prop on which to deactivate glow maps (ship or prop must be in-mission)\r\n"
 	},
 
 	// Bobboau
 	{ OP_ACTIVATE_GLOW_MAPS, "activate-glow-maps\r\n"
 		"\tActivates the glow maps for a ship or prop.  Takes 1 or more arguments...\r\n"
-		"\tAll: Name of ship or prop on which to activate glow maps (ship must be in-mission)\r\n"
+		"\tAll: Name of ship or prop on which to activate glow maps (ship or prop must be in-mission)\r\n"
 	},
 
 	// Bobboau
