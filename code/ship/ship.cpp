@@ -17671,7 +17671,6 @@ static const char* ship_get_ai_target_display_name(const ai_goal* aigp)
 
 		// These goals need no special handling
 	case AI_GOAL_DESTROY_TURRET_TYPE:
-		return Weapon_info[aigp->int_data].get_display_name();
 	case AI_GOAL_CHASE_WING:
 	case AI_GOAL_CHASE_SHIP_CLASS:
 	case AI_GOAL_CHASE_SHIP_TYPE:
@@ -17776,6 +17775,10 @@ SCP_string ship_return_orders(ship* sp)
 	case AI_GOAL_WAYPOINTS:
 	case AI_GOAL_WAYPOINTS_ONCE:
 	case AI_GOAL_DESTROY_TURRET_TYPE:
+		if (Weapon_info.in_bounds(aigp->int_data)) {
+			outbuf += Weapon_info[aigp->int_data].get_display_name();
+		}
+		break;
 	case AI_GOAL_LUA:
 		// don't do anything, all info is in order_text
 		break;

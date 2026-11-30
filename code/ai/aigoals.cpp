@@ -1091,7 +1091,7 @@ void ai_add_goal_sub_sexp( int sexp, ai_goal_type type, ai_info *aip, ai_goal *a
 		aigp->ai_mode = AI_GOAL_DESTROY_TURRET_TYPE;
 		aigp->int_data = weapon_info_lookup( CTEXT(CDR(node)));
 		if (aigp->int_data < 0) {
-			Warning(LOCATION, "Weapon type %s (for 'AI destroy turret type' goal) not found!.\n", CTEXT(CDR(node)));
+			Warning(LOCATION, "Weapon type %s (for 'AI destroy turret type' goal) not found!\n", CTEXT(CDR(node)));
 		}
 		aigp->priority = eval_num(CDDR(node), priority_is_nan, priority_is_nan_forever);
 		break;
@@ -1100,7 +1100,7 @@ void ai_add_goal_sub_sexp( int sexp, ai_goal_type type, ai_info *aip, ai_goal *a
 		aigp->ai_mode = AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP;
 		aigp->int_data = weapon_info_lookup( CTEXT(CDR(node)));
 		if (aigp->int_data < 0) {
-			Warning(LOCATION, "Weapon type %s (for 'AI destroy turret type on ship' goal) not found!.\n", CTEXT(CDR(node)));
+			Warning(LOCATION, "Weapon type %s (for 'AI destroy turret type on ship' goal) not found!\n", CTEXT(CDR(node)));
 		}
 		aigp->target_name = ai_get_goal_target_name( CTEXT(CDDR(node)), &aigp->target_name_index );
 		aigp->priority = eval_num(CDDDR(node), priority_is_nan, priority_is_nan_forever);
@@ -2022,7 +2022,7 @@ ai_achievability ai_mission_goal_achievable( int objnum, ai_goal *aigp )
 			// destroyed when shipnum is valid
 
 			if (!Weapon_info.in_bounds(aigp->int_data)) {
-				Warning(LOCATION, "Unknown weapon type index %i found for AI_GOAL_DESTROY_TURRET_TYPE.  Killing ai goal", aigp->int_data );
+				Warning(LOCATION, "Unknown weapon type index %i found for AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP.  Killing ai goal", aigp->int_data );
 				return_val = ai_achievability::NOT_ACHIEVABLE;
 				status = 1;
 			} else if (!target_ship_entry || !target_ship_entry->has_shipp()) { // can't determine the status of this goal if ship not valid
