@@ -2561,12 +2561,13 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 						}
 					}
 				}
-				if (invalid_glow_points > 0)
+				if (invalid_glow_points > 0) {
 					Warning(LOCATION,
 						"Model '%s': replaced NaN or infinite values in %d glow point(s) (first in bank %d).",
 						filename,
 						invalid_glow_points,
 						first_bad_bank);
+				}
 				break;					
 			 }
 
@@ -2634,12 +2635,13 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 						}
 						//mprintf(( "Num slots = %d\n", bank->num_slots ));
 					}
-					if (invalid_thruster_points > 0)
+					if (invalid_thruster_points > 0) {
 						Warning(LOCATION,
 							"Model '%s': replaced NaN or infinite values in %d thruster point(s) (first in bank %d).",
 							filename,
 							invalid_thruster_points,
 							first_bad_bank);
+					}
 				}
 				break;
 
@@ -2878,12 +2880,13 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 							}
 						}
 					}
-					if (invalid_verts > 0)
+					if (invalid_verts > 0) {
 						Warning(LOCATION,
 							"Model '%s': replaced NaN or infinite values in %d path point(s) (first in path '%s').",
 							filename,
 							invalid_verts,
 							pm->paths[first_bad_path].name);
+					}
 				}
 				break;
 
@@ -3735,11 +3738,12 @@ int model_load(const  char* filename, ship_info* sip, ErrorType error_type, bool
 				invalid_normals++;
 		}
 		// stock MediaVPs models trigger this
-		if (invalid_normals > 0)
+		if (invalid_normals > 0) {
 			mprintf(("Submodel '%s' of model '%s' has polygons with an invalid normal (%d).\n",
 				sm->name,
 				filename,
 				invalid_normals));
+		}
 	}
 
 	// clear bsp_data cache
