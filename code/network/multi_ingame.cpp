@@ -1150,10 +1150,13 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 				objp->flags.set(Object::Object_Flags::Player_ship);
 				objp->flags.remove(Object::Object_Flags::Could_be_player);
 			} else {
-				nprintf(("Network",
-					"No ship in the join list for player %s (signature %d)\n",
-					Net_players[j].m_player->callsign,
-					Net_players[j].m_player->objnum));
+				// a player who is still dead isn't in the list; his respawn packet gives him a ship later
+				if (!NETPLAYER_IS_DEAD((&Net_players[j]))) {
+					nprintf(("Network",
+						"No ship in the join list for player %s (signature %d)\n",
+						Net_players[j].m_player->callsign,
+						Net_players[j].m_player->objnum));
+				}
 				Net_players[j].m_player->objnum = -1;
 			}
 		}

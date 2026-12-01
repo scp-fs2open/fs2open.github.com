@@ -1262,9 +1262,13 @@ void send_accept_player_data( net_player *npp, int is_ingame )
 		if ( is_ingame ) {
 			int player_objnum = Net_players[i].m_player->objnum;
 			ushort player_ship_sig = 0;
-			// 0 for a dead or dying player, an observer or the standalone's pseudo-ship: the joiner names no ship for them
-			if (!NETPLAYER_IS_DEAD((&Net_players[i])) && !MULTI_STANDALONE(Net_players[i]) && (player_objnum >= 0)
-				&& (Objects[player_objnum].type == OBJ_SHIP)) {
+			// a dead player's objnum is stale; if he respawns before the joiner's ship list goes out, his new ship
+			// carries his parse object's signature and the joiner finds it there
+			if (NETPLAYER_IS_DEAD((&Net_players[i]))) {
+				if (Net_players[i].p_info.p_objp != nullptr) {
+					player_ship_sig = Net_players[i].p_info.p_objp->net_signature;
+				}
+			} else if (!MULTI_STANDALONE(Net_players[i]) && (player_objnum >= 0) && (Objects[player_objnum].type == OBJ_SHIP)) {
 				player_ship_sig = Objects[player_objnum].net_signature;
 			}
 			ADD_USHORT(player_ship_sig);
