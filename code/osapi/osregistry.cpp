@@ -1050,7 +1050,7 @@ const char* os_config_read_string(const char* section, const char* name, const c
 	char* ptr = profile_get_value(profile, section, name);
 
 	if (ptr != nullptr) {
-		strncpy(tmp_string_data, ptr, 1023);
+		SCP_truncate_copy(tmp_string_data, ptr);
 		default_value = tmp_string_data;
 	}
 

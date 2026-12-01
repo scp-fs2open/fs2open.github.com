@@ -333,7 +333,7 @@ void VariableDialogModel::copyVariable(int index)
 
 	// Find a unique name for the copy
 	int count = 1;
-	const SCP_string base_name = new_var_data.name.substr(0, TOKEN_LENGTH - 5);
+	const SCP_string base_name = SCP_truncate_copy(new_var_data.name, TOKEN_LENGTH - 5);
 	while (true) {
 		SCP_string candidate_name = base_name + "_" + std::to_string(count);
 		if (isVariableNameUnique(candidate_name, -1)) {
@@ -403,7 +403,7 @@ SCP_string VariableDialogModel::getVariableName(int index) const
 void VariableDialogModel::setVariableName(int index, const SCP_string& newName)
 {
 	if (SCP_vector_inbounds(m_variables, index)) {
-		SCP_string truncated_name = newName.substr(0, TOKEN_LENGTH - 1);
+		SCP_string truncated_name = SCP_truncate_copy(newName, TOKEN_LENGTH - 1);
 
 		if (isVariableNameUnique(truncated_name, index)) {
 			modify(m_variables[index].name, truncated_name);
@@ -466,7 +466,7 @@ void VariableDialogModel::setVariableValue(int index, const SCP_string& value)
 
 	auto& var = m_variables[index];
 	if (var.is_string) {
-		SCP_string truncated_name = value.substr(0, TOKEN_LENGTH - 1);
+		SCP_string truncated_name = SCP_truncate_copy(value, TOKEN_LENGTH - 1);
 		modify(var.stringValue, truncated_name);
 	} else {
 		// Use our helper to sanitize the input before converting to an integer
@@ -600,7 +600,7 @@ void VariableDialogModel::copyContainer(int index)
 
 	// Find a unique name for the copy
 	int count = 1;
-	const SCP_string base_name = new_cont_data.name.substr(0, TOKEN_LENGTH - 5);
+	const SCP_string base_name = SCP_truncate_copy(new_cont_data.name, TOKEN_LENGTH - 5);
 	while (true) {
 		SCP_string candidate_name = base_name + "_" + std::to_string(count);
 		if (isContainerNameUnique(candidate_name, -1)) {
@@ -673,7 +673,7 @@ void VariableDialogModel::setContainerName(int index, const SCP_string& newName)
 	}
 
 	// Ensure name does not exceed the engine's limit
-	modify(m_containers[index].name, newName.substr(0, TOKEN_LENGTH - 1));
+	modify(m_containers[index].name, SCP_truncate_copy(newName, TOKEN_LENGTH - 1));
 }
 
 // true = List, false = Map
@@ -948,7 +948,7 @@ void VariableDialogModel::setListItemValue(int containerIndex, int itemIndex, co
 
 	if (cont.values_are_strings) {
 		if (SCP_vector_inbounds(cont.stringValues, itemIndex)) {
-			modify(cont.stringValues[itemIndex], value.substr(0, TOKEN_LENGTH - 1));
+			modify(cont.stringValues[itemIndex], SCP_truncate_copy(value, TOKEN_LENGTH - 1));
 		}
 	} else {
 		if (SCP_vector_inbounds(cont.numberValues, itemIndex)) {
@@ -1101,7 +1101,7 @@ void VariableDialogModel::setMapItemKey(int containerIndex, int itemIndex, const
 		return;
 	}
 
-	SCP_string sanitized_key = key.substr(0, TOKEN_LENGTH - 1);
+	SCP_string sanitized_key = SCP_truncate_copy(key, TOKEN_LENGTH - 1);
 	if (!cont.keys_are_strings) {
 		sanitized_key = trimIntegerString(sanitized_key);
 	}
@@ -1144,7 +1144,7 @@ void VariableDialogModel::setMapItemValue(int containerIndex, int itemIndex, con
 
 	if (cont.values_are_strings) {
 		if (SCP_vector_inbounds(cont.stringValues, itemIndex)) {
-			modify(cont.stringValues[itemIndex], value.substr(0, TOKEN_LENGTH - 1));
+			modify(cont.stringValues[itemIndex], SCP_truncate_copy(value, TOKEN_LENGTH - 1));
 		}
 	} else {
 		if (SCP_vector_inbounds(cont.numberValues, itemIndex)) {

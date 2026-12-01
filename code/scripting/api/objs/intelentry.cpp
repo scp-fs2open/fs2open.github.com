@@ -51,9 +51,7 @@ ADE_VIRTVAR(Name, l_Intelentry, "string", "Intel entry name", "string", "Intel e
 		return ade_set_error(L, "s", "");
 
 	if(ADE_SETTING_VAR && s != nullptr) {
-		auto len = sizeof(Intel_info[idx].name);
-		strncpy(Intel_info[idx].name, s, len);
-		Intel_info[idx].name[len - 1] = 0;
+		SCP_truncate_copy(Intel_info[idx].name, s);
 	}
 
 	return ade_set_args(L, "s", Intel_info[idx].name);
