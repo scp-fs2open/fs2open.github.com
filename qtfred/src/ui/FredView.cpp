@@ -551,6 +551,7 @@ bool FredView::saveMissionAs() {
 	}
 	saveName = newName;
 	_missionModified = false;
+	_viewport->rememberHiddenLayersAs(saveName.toStdString());
 	setLastSaved(QDateTime::currentDateTime());
 
 	if (fixCount > 0)
@@ -833,11 +834,6 @@ void FredView::on_mission_loaded(const std::string& filepath) {
 		_errorCheckerDialog->clearErrors();
 	}
 
-	if (_viewport != nullptr) {
-		_viewport->reloadLayersFromMission(filepath);
-		_tbLayerComboDirty = true;
-	}
-
 	QString filename = "Untitled";
 	if (!filepath.empty()) {
 		filename = QFileInfo(QString::fromStdString(filepath)).fileName();
@@ -859,6 +855,12 @@ void FredView::on_mission_loaded(const std::string& filepath) {
 		addToRecentFiles(qpath);
 	} else {
 		saveName = QString();
+	}
+
+	// keyed by saveName so a mission started from a template doesn't share the template's hidden layers
+	if (_viewport != nullptr) {
+		_viewport->reloadLayersFromMission(saveName.toStdString());
+		_tbLayerComboDirty = true;
 	}
 
 	// Update autosave path and start/stop timer based on whether we have a named file.
