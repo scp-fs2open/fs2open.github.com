@@ -20,7 +20,13 @@ TEST(ControlBindings, FlagNamesRoundTrip)
 			}
 		}
 
-		EXPECT_EQ(CCFToVal(ValToCCF(flags).c_str()), flags) << "flags " << static_cast<int>(flags);
+		// CCFToVal drops AXIS alongside AXIS_BTN, which older builds misparsed and may have saved to presets
+		char expected = flags;
+		if (flags & CCF_AXIS_BTN) {
+			expected &= ~CCF_AXIS;
+		}
+
+		EXPECT_EQ(CCFToVal(ValToCCF(flags).c_str()), expected) << "flags " << static_cast<int>(flags);
 	}
 }
 
@@ -28,6 +34,7 @@ TEST(ControlBindings, AxisButtonIsNotAnAxis)
 {
 	EXPECT_EQ(CCFToVal("AXIS_BTN"), CCF_AXIS_BTN);
 	EXPECT_EQ(CCFToVal("AXIS_BTN, INVERTED"), CCF_AXIS_BTN | CCF_INVERTED);
+	EXPECT_EQ(CCFToVal("AXIS_BTN, AXIS"), CCF_AXIS_BTN);
 	EXPECT_EQ(CCFToVal("AXIS"), CCF_AXIS);
 	EXPECT_EQ(CCFToVal("BUTTON"), CCF_BUTTON);
 }
