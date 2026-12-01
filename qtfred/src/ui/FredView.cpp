@@ -384,6 +384,7 @@ void FredView::loadMissionFile(const QString& pathName, int flags) {
 			_recoveredFromPath = pathName;
 
 		fred->loadMission(pathToLoad, flags);
+		_recoveredFromPath.clear();
 
 		QApplication::restoreOverrideCursor();
 		autoRunErrorChecker();
@@ -841,9 +842,10 @@ void FredView::on_mission_loaded(const std::string& filepath) {
 		_tbLayerComboDirty = true;
 	}
 
-	// a recovered autosave is the mission it was recovered for, as in FRED: saves go to that mission's file
-	const QString missionPath = _recoveredFromPath.isEmpty() ? QString::fromStdString(filepath) : _recoveredFromPath;
-	const bool recovered = !_recoveredFromPath.isEmpty();
+	// a recovered autosave is the mission it was recovered for, as in FRED: saves go to that mission's file;
+	// an empty path means the autosave failed to load and a blank mission replaced it
+	const bool recovered = !_recoveredFromPath.isEmpty() && !filepath.empty();
+	const QString missionPath = recovered ? _recoveredFromPath : QString::fromStdString(filepath);
 	_recoveredFromPath.clear();
 
 	QString filename = "Untitled";
