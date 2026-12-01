@@ -1994,6 +1994,9 @@ ADE_FUNC(loadMission, l_Mission, "string missionName", "Loads a mission", "boole
 	if(!ade_get_args(L, "s", &s))
 		return ade_set_error(L, "b", false);
 
+	if (Game_level_inited)
+		game_level_close();
+
 	// clear post processing settings
 	gr_post_process_set_defaults();
 

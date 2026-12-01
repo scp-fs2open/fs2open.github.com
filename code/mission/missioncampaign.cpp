@@ -988,12 +988,14 @@ void mission_campaign_store_goals_and_events()
 
 void mission_campaign_store_variables(int persistence_type, bool store_red_alert)
 {
-	if (!(Game_mode & GM_CAMPAIGN_MODE) || (Campaign.current_mission < 0))
+	// the campaign may have already moved on, so find the mission that is actually loaded
+	int cur = mission_campaign_find_mission(Mission_filename);
+	if (!(Game_mode & GM_CAMPAIGN_MODE) || (cur < 0))
 		return;
 
-	int cur = Campaign.current_mission;
 	auto mission_obj = &Campaign.missions[cur];
 
+	// NOTE: this function runs once per persistence type, so anything stored here by one call would be cleared by the next
 	mission_obj->variables.clear();
 
 	int num_sexp_variables = sexp_variable_count();
@@ -1044,7 +1046,9 @@ void mission_campaign_store_variables(int persistence_type, bool store_red_alert
 // jg18 - adapted from mission_campaign_store_variables()
 void mission_campaign_store_containers(ContainerType persistence_type, bool store_red_alert)
 {
-	if (!(Game_mode & GM_CAMPAIGN_MODE) || (Campaign.current_mission < 0))
+	// the campaign may have already moved on, so find the mission that is actually loaded
+	int cur = mission_campaign_find_mission(Mission_filename);
+	if (!(Game_mode & GM_CAMPAIGN_MODE) || (cur < 0))
 		return;
 
 	for (const auto &container : get_all_sexp_containers()) {
