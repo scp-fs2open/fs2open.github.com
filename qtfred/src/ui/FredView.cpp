@@ -834,7 +834,7 @@ void FredView::on_mission_loaded(const std::string& filepath) {
 	}
 
 	if (_viewport != nullptr) {
-		_viewport->reloadLayersFromMission();
+		_viewport->reloadLayersFromMission(filepath);
 		_tbLayerComboDirty = true;
 	}
 
