@@ -73,6 +73,7 @@ class Editor : public QObject {
 	void stopAutosaveTimer();
 	void setCurrentMissionPath(const QString& path);
 	const QString& autosaveDirectory() const { return _autosaveDirectory; }
+	static QString autosaveDirectoryPath();
 
 	/*! Load a mission. */
 	bool loadMission(const std::string& filepath, int flags = 0);

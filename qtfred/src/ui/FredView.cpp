@@ -901,8 +901,8 @@ void FredView::addToRecentFiles(const QString& path) {
 	if (QFileInfo(path).baseName().compare("Backup", Qt::CaseInsensitive) == 0)
 		return;
 
-	// so are autosave copies; older builds saved recovered missions there and listed them
-	if (QFileInfo(path).absoluteDir() == QDir(fred->autosaveDirectory()))
+	// so are autosave copies
+	if (QFileInfo(path).absoluteDir() == QDir(Editor::autosaveDirectoryPath()))
 		return;
 
 	// First get the list of existing files
@@ -928,6 +928,12 @@ void FredView::addToRecentFiles(const QString& path) {
 void FredView::updateRecentFileList() {
 	QSettings settings;
 	auto recentFiles = settings.value("FredView/recentFiles").toStringList();
+	// older builds listed recovered missions from the autosave folder; runs before setEditor, so no fred here
+	const QDir autosaveDir(Editor::autosaveDirectoryPath());
+	recentFiles.erase(std::remove_if(recentFiles.begin(),
+						  recentFiles.end(),
+						  [&autosaveDir](const QString& path) { return QFileInfo(path).absoluteDir() == autosaveDir; }),
+		recentFiles.end());
 
 	if (recentFiles.empty()) {
 		// If there are no files, clear the menu and disable it
@@ -940,8 +946,6 @@ void FredView::updateRecentFileList() {
 
 		// Now add the individual files as actions
 		for (auto& path : recentFiles) {
-			if (QFileInfo(path).absoluteDir() == QDir(fred->autosaveDirectory()))
-				continue;
 			auto action = new QAction(path, this);
 			connect(action, &QAction::triggered, this, &FredView::recentFileOpened);
 

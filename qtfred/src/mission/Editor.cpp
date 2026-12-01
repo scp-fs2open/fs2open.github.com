@@ -121,7 +121,7 @@ Editor::Editor() : currentObject{ -1 }, Shield_sys_teams(Iff_info.size(), Global
 	// When a mission was loaded we need to notify everyone that the mission has changed
 	connect(this, &Editor::missionLoaded, this, [this](const std::string&) { missionChanged(); });
 
-	_autosaveDirectory = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/autosave/";
+	_autosaveDirectory = autosaveDirectoryPath();
 	QDir().mkpath(_autosaveDirectory);
 
 	_autosaveTimer = new QTimer(this);
@@ -146,6 +146,10 @@ void Editor::update() {
 	for (auto& viewport : _viewports) {
 		viewport->game_do_frame(currentObject);
 	}
+}
+
+QString Editor::autosaveDirectoryPath() {
+	return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/autosave/";
 }
 
 bool Editor::maybeUseAutosave(std::string& filepath)
