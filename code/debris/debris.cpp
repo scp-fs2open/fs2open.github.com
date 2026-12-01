@@ -510,7 +510,7 @@ object *debris_create_only(int parent_objnum, int parent_ship_class, int alt_typ
 	}
 
 	db = &Debris[n];
-	// a creation that failed after setting flags left them on this free slot
+	// a failed obj_create below can leave DoNotExpire on this free slot
 	db->flags.reset();
 
 

@@ -137,7 +137,7 @@ int shockwave_create(int parent_objnum, const vec3d* pos, const shockwave_create
 	sw = &Shockwaves[i];
 
 	sw->model_id = model_id;
-	sw->flags = (SW_USED | flag);
+	sw->flags = flag;
 	sw->speed = sci->speed;
 	sw->inner_radius = sci->inner_rad;
 	sw->outer_radius = sci->outer_rad;
@@ -187,6 +187,7 @@ int shockwave_create(int parent_objnum, const vec3d* pos, const shockwave_create
 		return -1;
 	}
 
+	sw->flags |= SW_USED;
 	sw->objnum = objnum;
 
 	list_append(&Shockwave_list, sw);
