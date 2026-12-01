@@ -8525,15 +8525,27 @@ void process_event_update_packet(ubyte *data, header *hinfo)
 	int offset = HEADER_LENGTH;
 	int store_flags;
 	ushort u_event;
+	int new_flags, server_formula, new_result, new_count;
 	
 	// get the data
 	GET_USHORT(u_event);
-	store_flags = Mission_events[u_event].flags;
-	GET_INT(Mission_events[u_event].flags);
-	GET_INT(Mission_events[u_event].formula);
-	GET_INT(Mission_events[u_event].result);
-	GET_INT(Mission_events[u_event].count);
+	GET_INT(new_flags);
+	GET_INT(server_formula);
+	GET_INT(new_result);
+	GET_INT(new_count);
 	PACKET_SET_SIZE();
+
+	if (u_event >= Mission_events.size()) {
+		nprintf(("Network", "Ignoring an update for event %d, which this mission doesn't have\n", u_event));
+		return;
+	}
+
+	// sexp node numbers are local to each machine, so the client keeps its own formula
+	SCP_UNUSED(server_formula);
+	store_flags = Mission_events[u_event].flags;
+	Mission_events[u_event].flags = new_flags;
+	Mission_events[u_event].result = new_result;
+	Mission_events[u_event].count = new_count;
 
 	bool done = (Mission_events[u_event].flags & MEF_EVENT_IS_DONE) != 0;
 	// reset-event, or an event that has not started: neither has display times

@@ -19392,15 +19392,19 @@ void sexp_reset_event(int node)
 			eventp->flags &= ~MEF_EVENT_IS_DONE;
 
 			eventp->count = 0;
+			eventp->repeat_count = eventp->initial_repeat_count;
+			eventp->trigger_count = eventp->initial_trigger_count;
 			eventp->satisfied_time = TIMESTAMP::invalid();
 			eventp->born_on_date = TIMESTAMP::invalid();
 			eventp->previous_result = 0;
 
 			flush_sexp_tree(eventp->formula);
 
-			// mission_process_event only sends an update for the event it is evaluating
-			if (MULTIPLAYER_MASTER && event_num != Event_index) {
+			if (MULTIPLAYER_MASTER) {
 				send_event_update_packet(event_num);
+				if (event_num == Event_index) {
+					Event_reset_itself = true;
+				}
 			}
 		}
 		else

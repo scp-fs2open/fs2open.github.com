@@ -172,6 +172,7 @@ struct goal_text {
 };
 
 int Event_index = -1;  // used by sexp code to tell what event it came from
+bool Event_reset_itself = false;
 bool Log_event = false;
 bool Snapshot_all_events = false;
 TIMESTAMP Mission_goal_timestamp;
@@ -885,6 +886,7 @@ void mission_process_event( int event )
 
 	Directive_count = 0;
 	Event_index = event;
+	Event_reset_itself = false;
 	sindex = Mission_events[event].formula;
 	result = Mission_events[event].result;
 
@@ -1076,7 +1078,8 @@ void mission_process_event( int event )
 	}
 
 	// see if anything has changed	
-	if(MULTIPLAYER_MASTER && ((store_flags != Mission_events[event].flags) || (store_result != Mission_events[event].result) || (store_count != Mission_events[event].count)) ){
+	// clients were sent the reset mid-evaluation, so they need the final state even when it matches the starting one
+	if(MULTIPLAYER_MASTER && (Event_reset_itself || (store_flags != Mission_events[event].flags) || (store_result != Mission_events[event].result) || (store_count != Mission_events[event].count)) ){
 		send_event_update_packet(event);
 	}
 }
