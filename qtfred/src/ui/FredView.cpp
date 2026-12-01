@@ -847,10 +847,11 @@ void FredView::on_mission_loaded(const std::string& filepath) {
 	// This will add some additional features on platforms that make use of this information
 	setWindowFilePath(QString::fromStdString(filepath));
 
+	const bool isTemplate = QString::fromStdString(filepath).endsWith(".fst", Qt::CaseInsensitive);
 	if (!filepath.empty()) {
 		auto qpath = QString::fromStdString(filepath);
 		// Templates are loaded to edit, not saved back to their original path
-		if (!qpath.endsWith(".fst", Qt::CaseInsensitive)) {
+		if (!isTemplate) {
 			saveName = qpath;
 		}
 		addToRecentFiles(qpath);
@@ -858,9 +859,8 @@ void FredView::on_mission_loaded(const std::string& filepath) {
 		saveName = QString();
 	}
 
-	// remembered layers belong to the file a save writes; a template has none and starts with every layer shown
+	// a template starts with every layer shown; its hidden set is stored when it is saved
 	if (_viewport != nullptr) {
-		const bool isTemplate = QString::fromStdString(filepath).endsWith(".fst", Qt::CaseInsensitive);
 		_viewport->reloadLayersFromMission(isTemplate ? SCP_string() : saveName.toStdString());
 		_tbLayerComboDirty = true;
 	}
