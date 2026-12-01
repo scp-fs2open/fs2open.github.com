@@ -1472,14 +1472,7 @@ QStringList sexp_tree_view::validOperatorsForNode(int nodeIndex) const
 	const int parent = tree_nodes[nodeIndex].parent;
 	const int argIndex = (parent >= 0) ? _model.find_argument_number(parent, nodeIndex) : 0;
 
-	// a top-level operator must return what the whole tree returns, as in the Replace Operator menu
-	int opf;
-	if (parent < 0) {
-		const int rootType = (_interface != nullptr) ? _interface->getRootReturnType() : OPR_BOOL;
-		opf = (rootType == OPR_NULL) ? OPF_NULL : OPF_BOOL;
-	} else {
-		opf = _model.query_node_argument_type(nodeIndex);
-	}
+	const int opf = _model.query_node_argument_type(nodeIndex);
 	if (opf < 0)
 		return out;
 
@@ -1508,21 +1501,13 @@ QStringList sexp_tree_view::validOperatorsForNode(int nodeIndex) const
 	return out;
 }
 
-// Decides how to edit a node: roots get inline text edit, operator/data positions with valid
-// operator choices get the operator quick-search popup, and pure data nodes get inline edit.
+// Decides how to edit a node: a root label (an event name) gets inline text edit, operator/data positions
+// with valid operator choices get the operator quick-search popup, and pure data nodes get inline edit.
 // Relies on validOperatorsForNode() -> _model._opf.get_listing_opf() to determine if operators are available.
 void sexp_tree_view::openNodeEditor(QTreeWidgetItem* item)
 {
 	if (!item || !_interface)
 		return;
-
-	// a labeled root is an event or goal name; in cue trees the root is the formula's top operator
-	if (!item->parent() && _interface->getFlags()[TreeFlags::LabeledRoot]) {
-		if (_interface->getFlags()[TreeFlags::RootEditable]) {
-			beginItemEdit(item); // sets _currently_editing + calls editItem
-		}
-		return;
-	}
 
 	// If an operator popup is already up, ignore
 	if (_opPopupActive && _opPopup && _opPopup->isVisible())
@@ -1536,8 +1521,13 @@ void sexp_tree_view::openNodeEditor(QTreeWidgetItem* item)
 			break;
 		}
 	}
-	if (nodeIdx < 0)
+	// an item with no tree node is a root label (an event or goal name); in cue trees the root is an operator
+	if (nodeIdx < 0) {
+		if (_interface->getFlags()[TreeFlags::RootEditable]) {
+			beginItemEdit(item);
+		}
 		return;
+	}
 
 	// operator chooser vs inline data edit
 	const QStringList ops = validOperatorsForNode(nodeIdx); // uses get_listing_opf(...)
@@ -1731,7 +1721,8 @@ void sexp_tree_view::endOperatorQuickSearch(bool confirm)
 	if (confirm && !chosenOp.isEmpty() && node >= 0 && node < static_cast<int>(tree_nodes.size())) {
 		setCurrentItemIndex(node);
 		const int op_num = get_operator_index(chosenOp.toUtf8().constData());
-		if (op_num >= 0) {
+		// typed text can name an operator of the wrong type; only the listed operators fit here
+		if (op_num >= 0 && _opAll.contains(chosenOp, Qt::CaseInsensitive)) {
 			_actions.add_or_replace_operator(op_num, /*replace_flag*/ 1);
 			Q_EMIT modified();
 			if (tree_nodes[node].handle)
