@@ -752,14 +752,17 @@ void WingEditorDialogModel::disbandCurrentWing()
 	reloadFromCurWing();
 }
 
+bool WingEditorDialogModel::wingIsFull() const
+{
+	return wingIsValid() && getCurrentWing()->wave_count >= MAX_SHIPS_PER_WING;
+}
+
 bool WingEditorDialogModel::addShipFromLeader()
 {
-	if (!wingIsValid())
+	if (!wingIsValid() || wingIsFull())
 		return false;
 
 	auto* w = getCurrentWing();
-	if (w->wave_count >= MAX_SHIPS_PER_WING)
-		return false;
 
 	// placed as Align Formation places it, anchored on ship_index[0]
 	auto* anchor_objp = &Objects[Ships[w->ship_index[0]].objnum];

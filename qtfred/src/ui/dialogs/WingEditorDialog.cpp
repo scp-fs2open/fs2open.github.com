@@ -512,7 +512,7 @@ void WingEditorDialog::on_disbandWingButton_clicked()
 
 void WingEditorDialog::on_addShipButton_clicked()
 {
-	if (_model->wingIsValid() && Wings[_model->getCurrentWingIndex()].wave_count >= MAX_SHIPS_PER_WING) {
+	if (_model->wingIsFull()) {
 		QMessageBox::information(this, "Add Ship", "Max ships per wing limit reached");
 		return;
 	}
