@@ -1854,6 +1854,7 @@ void FredView::showContextMenu(const QPoint& globalPos) {
 		_viewPopup->exec(globalPos);
 	}
 }
+
 // keeps a multi-selection that includes the clicked wing or path, so Move to Layer applies to all of it
 int FredView::selectForContextMenu(const SCP_vector<int>& members)
 {
@@ -1862,9 +1863,9 @@ int FredView::selectForContextMenu(const SCP_vector<int>& members)
 	});
 	if (!inSelection) {
 		fred->unmark_all();
-		for (int objNum : members) {
-			fred->markObject(objNum);
-		}
+	}
+	for (int objNum : members) {
+		fred->markObject(objNum);
 	}
 	if (members.empty()) {
 		return -1;
