@@ -317,7 +317,7 @@
          <property name="horizontalSpacing">
           <number>0</number>
          </property>
-         <item row="5" column="0">
+         <item row="6" column="0">
           <widget class="QPushButton" name="wingFlagsButton">
            <property name="toolTip">
             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Set special wing flags&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
@@ -334,7 +334,7 @@
            </property>
           </widget>
          </item>
-         <item row="6" column="0">
+         <item row="7" column="0">
           <spacer name="verticalSpacer_2">
            <property name="orientation">
             <enum>Qt::Vertical</enum>
@@ -400,6 +400,16 @@
           </layout>
          </item>
          <item row="4" column="0">
+          <widget class="QPushButton" name="addShipButton">
+           <property name="toolTip">
+            <string>Add a copy of the wing leader to this wing</string>
+           </property>
+           <property name="text">
+            <string>Add Ship</string>
+           </property>
+          </widget>
+         </item>
+         <item row="5" column="0">
           <widget class="QPushButton" name="initialOrdersButton">
            <property name="toolTip">
             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Give orders to the ship&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>

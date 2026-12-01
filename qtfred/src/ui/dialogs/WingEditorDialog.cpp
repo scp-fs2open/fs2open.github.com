@@ -179,6 +179,7 @@ void WingEditorDialog::enableOrDisableControls()
 		// Top section, third column
 		ui->deleteWingButton->setEnabled(on);
 		ui->disbandWingButton->setEnabled(on);
+		ui->addShipButton->setEnabled(on);
 		ui->initialOrdersButton->setEnabled(on);
 		// Middle section
 		ui->setSquadLogoButton->setEnabled(on);
@@ -506,6 +507,16 @@ void WingEditorDialog::on_disbandWingButton_clicked()
 {
 	if (QMessageBox::question(this, "Confirm", "Are you sure you want to disband this wing? This will remove the wing but leave its ships intact.") == QMessageBox::Yes) {
 		_model->disbandCurrentWing();
+	}
+}
+
+void WingEditorDialog::on_addShipButton_clicked()
+{
+	if (!_model->addShipFromLeader()) {
+		QMessageBox::information(this,
+			"Add Ship",
+			QString("No ship was added. A wing holds at most %1 ships, and the mission may have no room for another ship.")
+				.arg(MAX_SHIPS_PER_WING));
 	}
 }
 

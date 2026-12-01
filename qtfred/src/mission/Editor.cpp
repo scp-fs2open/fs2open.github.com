@@ -1490,6 +1490,21 @@ int Editor::rename_ship(int ship, const char* name, bool update_display_name) {
 
 	return 0;
 }
+
+void Editor::add_ship_to_wing(int ship, int wing) {
+	auto& w = Wings[wing];
+	char new_name[NAME_LENGTH];
+	wing_bash_ship_name(new_name, w.name, w.wave_count + 1);
+	rename_ship(ship, new_name);
+	// bash it again for the display name
+	wing_bash_ship_name(&Ships[ship], &w, w.wave_count + 1, true);
+
+	w.ship_index[w.wave_count] = ship;
+	Ships[ship].wingnum = wing;
+	wing_objects[wing][w.wave_count] = Ships[ship].objnum;
+	w.wave_count++;
+}
+
 void Editor::delete_reinforcement(const char* name) {
 	int i = find_item_with_string(Reinforcements, &reinforcements::name, name);
 	if (i < 0)
