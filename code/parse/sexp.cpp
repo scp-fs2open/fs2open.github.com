@@ -19392,11 +19392,23 @@ void sexp_reset_event(int node)
 			eventp->flags &= ~MEF_EVENT_IS_DONE;
 
 			eventp->count = 0;
+			// an event that resets itself keeps its counts, or it would repeat forever instead of stopping as before
+			if (event_num != Event_index) {
+				eventp->repeat_count = eventp->initial_repeat_count;
+				eventp->trigger_count = eventp->initial_trigger_count;
+			}
 			eventp->satisfied_time = TIMESTAMP::invalid();
 			eventp->born_on_date = TIMESTAMP::invalid();
 			eventp->previous_result = 0;
 
 			flush_sexp_tree(eventp->formula);
+
+			if (MULTIPLAYER_MASTER) {
+				send_event_update_packet(event_num);
+				if (event_num == Event_index) {
+					Event_reset_itself = true;
+				}
+			}
 		}
 		else
 			Warning(LOCATION, "Could not find event '%s'", name);

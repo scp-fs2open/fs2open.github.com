@@ -172,6 +172,7 @@ struct goal_text {
 };
 
 int Event_index = -1;  // used by sexp code to tell what event it came from
+bool Event_reset_itself = false;
 bool Log_event = false;
 bool Snapshot_all_events = false;
 TIMESTAMP Mission_goal_timestamp;
@@ -798,6 +799,11 @@ void mission_goal_status_change( int goal_num, int new_status)
 //   FAILED    = event failed, can't possibly become true anymore
 EventStatus mission_get_event_status(int event)
 {
+	// a multiplayer client can first hear of a current event when it is already directive special
+	if ((Mission_events[event].flags & MEF_CURRENT) && !Mission_events[event].born_on_date.isValid()) {
+		Mission_events[event].born_on_date = _timestamp();
+	}
+
 	// check for directive special events first.  We will always return from this part of the if statement
 	if ( Mission_events[event].flags & MEF_DIRECTIVE_SPECIAL ) {
 		Assertion(Mission_events[event].flags & MEF_CURRENT, "An event should have MEF_CURRENT set if it also has MEF_DIRECTIVE_SPECIAL set");
@@ -815,10 +821,6 @@ EventStatus mission_get_event_status(int event)
 
 		return EventStatus::CURRENT;
 	} else if (Mission_events[event].flags & MEF_CURRENT) {
-		if (!Mission_events[event].born_on_date.isValid()) {
-			Mission_events[event].born_on_date = _timestamp();
-		}
-
 		if (Mission_events[event].result) {
 			return EventStatus::SATISFIED;
 		}
@@ -884,6 +886,7 @@ void mission_process_event( int event )
 
 	Directive_count = 0;
 	Event_index = event;
+	Event_reset_itself = false;
 	sindex = Mission_events[event].formula;
 	result = Mission_events[event].result;
 
@@ -1075,7 +1078,8 @@ void mission_process_event( int event )
 	}
 
 	// see if anything has changed	
-	if(MULTIPLAYER_MASTER && ((store_flags != Mission_events[event].flags) || (store_result != Mission_events[event].result) || (store_count != Mission_events[event].count)) ){
+	// clients were sent the reset mid-evaluation, so they need the final state even when it matches the starting one
+	if(MULTIPLAYER_MASTER && (Event_reset_itself || (store_flags != Mission_events[event].flags) || (store_result != Mission_events[event].result) || (store_count != Mission_events[event].count)) ){
 		send_event_update_packet(event);
 	}
 }

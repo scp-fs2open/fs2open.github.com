@@ -5720,6 +5720,8 @@ void parse_event(mission *pm)
 			}
 		}
 	}
+	event->initial_repeat_count = event->repeat_count;
+	event->initial_trigger_count = event->trigger_count;
 
 	if ( optional_string("+Interval:")){
 		stuff_int( &(event->interval) );
