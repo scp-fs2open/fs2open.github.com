@@ -380,12 +380,15 @@ void FredView::loadMissionFile(const QString& pathName, int flags) {
 		auto pathToLoad = pathName.toStdString();
 		if (!(flags & MPF_IS_TEMPLATE) && _viewport->Offer_autosave_recovery)
 			fred->maybeUseAutosave(pathToLoad);
+		if (pathToLoad != pathName.toStdString())
+			_recoveredFromPath = pathName;
 
 		fred->loadMission(pathToLoad, flags);
 
 		QApplication::restoreOverrideCursor();
 		autoRunErrorChecker();
 	} catch (const fso::fred::mission_load_error&) {
+		_recoveredFromPath.clear();
 		QApplication::restoreOverrideCursor();
 
 		QMessageBox::critical(this, tr("Failed loading mission."), tr("Could not parse the mission."));
@@ -838,9 +841,14 @@ void FredView::on_mission_loaded(const std::string& filepath) {
 		_tbLayerComboDirty = true;
 	}
 
+	// a recovered autosave is the mission it was recovered for, as in FRED: saves go to that mission's file
+	const QString missionPath = _recoveredFromPath.isEmpty() ? QString::fromStdString(filepath) : _recoveredFromPath;
+	const bool recovered = !_recoveredFromPath.isEmpty();
+	_recoveredFromPath.clear();
+
 	QString filename = "Untitled";
-	if (!filepath.empty()) {
-		filename = QFileInfo(QString::fromStdString(filepath)).fileName();
+	if (!missionPath.isEmpty()) {
+		filename = QFileInfo(missionPath).fileName();
 	}
 
 	// The "[*]" is the placeholder for showing the modified state of the window
@@ -848,15 +856,16 @@ void FredView::on_mission_loaded(const std::string& filepath) {
 
 	setWindowTitle(title);
 	// This will add some additional features on platforms that make use of this information
-	setWindowFilePath(QString::fromStdString(filepath));
+	setWindowFilePath(missionPath);
 
-	if (!filepath.empty()) {
-		auto qpath = QString::fromStdString(filepath);
-		// Templates are loaded to edit, not saved back to their original path
-		if (!qpath.endsWith(".fst", Qt::CaseInsensitive)) {
-			saveName = qpath;
+	if (!missionPath.isEmpty()) {
+		// Templates are loaded to edit, not saved back to their original path, so they start untitled
+		if (missionPath.endsWith(".fst", Qt::CaseInsensitive)) {
+			saveName = QString();
+		} else {
+			saveName = missionPath;
 		}
-		addToRecentFiles(qpath);
+		addToRecentFiles(missionPath);
 	} else {
 		saveName = QString();
 	}
@@ -865,7 +874,8 @@ void FredView::on_mission_loaded(const std::string& filepath) {
 	fred->setCurrentMissionPath(saveName);
 	restartAutosaveTimer();
 
-	_missionModified = false;
+	// the recovered changes are not in the mission's file until it is saved
+	_missionModified = recovered;
 
 	if (filepath.empty()) {
 		statusBar()->showMessage(tr("Every great mission starts here. No pressure."));
