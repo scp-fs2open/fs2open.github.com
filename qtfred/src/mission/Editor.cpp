@@ -162,14 +162,6 @@ bool Editor::maybeUseAutosave(std::string& filepath)
 	if (autosaveInfo.lastModified() <= originalInfo.lastModified())
 		return false;
 
-	// missions in different folders share the autosave folder, so check it is this mission, as FRED does
-	mission originalInfoMission;
-	mission autosaveInfoMission;
-	if (get_mission_info(qpath.toUtf8().constData(), &originalInfoMission, true, true) != 0 ||
-		get_mission_info(autosavePath.toUtf8().constData(), &autosaveInfoMission, true, true) != 0 ||
-		strcmp(originalInfoMission.created, autosaveInfoMission.created) != 0)
-		return false;
-
 	if (_lastActiveViewport == nullptr || _lastActiveViewport->dialogProvider == nullptr)
 		return false;
 
@@ -179,11 +171,25 @@ bool Editor::maybeUseAutosave(std::string& filepath)
 		"An autosave file for this mission is newer than the original. Load the autosave instead?",
 		{ DialogButton::Yes, DialogButton::No });
 
-	if (result == DialogButton::Yes) {
-		filepath = autosavePath.toStdString();
-		return true;
+	if (result != DialogButton::Yes)
+		return false;
+
+	// as in FRED, check it's this mission (autosaves share one folder); after the prompt, as a bad header aborts
+	mission originalInfoMission;
+	mission autosaveInfoMission;
+	if (get_mission_info(qpath.toUtf8().constData(), &originalInfoMission, true, true) != 0 ||
+		get_mission_info(autosavePath.toUtf8().constData(), &autosaveInfoMission, true, true) != 0 ||
+		strcmp(originalInfoMission.created, autosaveInfoMission.created) != 0) {
+		_lastActiveViewport->dialogProvider->showButtonDialog(DialogType::Warning,
+			"Autosave Recovery",
+			"The autosave could not be read or belongs to a different mission with the same file name. The mission "
+			"file will be loaded instead.",
+			{ DialogButton::Ok });
+		return false;
 	}
-	return false;
+
+	filepath = autosavePath.toStdString();
+	return true;
 }
 
 void Editor::startAutosaveTimer(int intervalSeconds) {
