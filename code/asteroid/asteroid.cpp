@@ -353,8 +353,6 @@ object *asteroid_create(asteroid_field *asfieldp, int asteroid_type, int asteroi
 	asp = &Asteroids[n];
 	asp->asteroid_type = asteroid_type;
 	asp->asteroid_subtype = asteroid_subtype;
-	asp->flags = 0;
-	asp->flags |= AF_USED;
 	asp->check_for_wrap = _timestamp_rand(0, ASTEROID_CHECK_WRAP_TIMESTAMP);
 	asp->check_for_collide = _timestamp_rand(0, ASTEROID_UPDATE_COLLIDE_TIMESTAMP);
 	asp->final_death_time = TIMESTAMP::invalid();
@@ -409,8 +407,11 @@ object *asteroid_create(asteroid_field *asfieldp, int asteroid_type, int asteroi
 	
 	if ( (objnum == -1) || (objnum >= MAX_OBJECTS) ) {
 		mprintf(("Couldn't create asteroid -- out of object slots\n"));
-		return NULL;
+		return nullptr;
 	}
+
+	asp->flags = 0;
+	asp->flags |= AF_USED;
 
 	asp->objnum = objnum;
 	asp->model_instance_num = -1;
@@ -840,16 +841,6 @@ void asteroid_level_init()
 		Num_asteroids = 0;
 		asteroid_obj_list_init();
 		Asteroid_targets.clear();
-
-		// a mission can start without asteroid_level_close() (e.g. Red Alert replay), so clear the last mission's state
-		for (auto& slot : Asteroids) {
-			slot.flags &= ~AF_USED;
-		}
-		for (auto& info : Asteroid_info) {
-			for (auto& subtype : info.subtypes) {
-				subtype.model_number = -1;
-			}
-		}
 	}
 }
 
