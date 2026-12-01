@@ -148,7 +148,8 @@ void Editor::update() {
 	}
 }
 
-QString Editor::autosaveDirectoryPath() {
+QString Editor::autosaveDirectoryPath()
+{
 	return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/autosave/";
 }
 
