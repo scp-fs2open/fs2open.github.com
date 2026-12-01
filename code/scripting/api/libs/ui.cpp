@@ -3403,7 +3403,7 @@ ADE_FUNC(getChat,
 ADE_FUNC(sendChat,
 	l_UserInterface_MultiGeneral,
 	"string",
-	"Sends a string to the current game's IRC chat. Limited to 250 characters. Anything after that is dropped.",
+	"Sends a string to the current game's IRC chat. Limited to 250 bytes (fewer characters for non-ASCII text). Anything after that is dropped.",
 	nullptr,
 	nullptr)
 {
