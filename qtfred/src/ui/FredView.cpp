@@ -506,6 +506,7 @@ bool FredView::saveMissionToCurrentPath() {
 		return false;
 	}
 	_missionModified = false;
+	_viewport->rememberHiddenLayersAs(saveName.toStdString());
 	setLastSaved(QDateTime::currentDateTime());
 
 	if (fixCount > 0)
@@ -857,9 +858,10 @@ void FredView::on_mission_loaded(const std::string& filepath) {
 		saveName = QString();
 	}
 
-	// keyed by saveName so a mission started from a template doesn't share the template's hidden layers
+	// remembered layers belong to the file a save writes; a template has none and starts with every layer shown
 	if (_viewport != nullptr) {
-		_viewport->reloadLayersFromMission(saveName.toStdString());
+		const bool isTemplate = QString::fromStdString(filepath).endsWith(".fst", Qt::CaseInsensitive);
+		_viewport->reloadLayersFromMission(isTemplate ? SCP_string() : saveName.toStdString());
 		_tbLayerComboDirty = true;
 	}
 
