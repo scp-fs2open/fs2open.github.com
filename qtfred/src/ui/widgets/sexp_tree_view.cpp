@@ -1501,7 +1501,7 @@ QStringList sexp_tree_view::validOperatorsForNode(int nodeIndex) const
 	return out;
 }
 
-// Decides how to edit a node: a root label (an event name) gets inline text edit, operator/data positions
+// Decides how to edit a node: a root label gets inline text edit, operator/data positions
 // with valid operator choices get the operator quick-search popup, and pure data nodes get inline edit.
 // Relies on validOperatorsForNode() -> _model._opf.get_listing_opf() to determine if operators are available.
 void sexp_tree_view::openNodeEditor(QTreeWidgetItem* item)
@@ -1722,7 +1722,7 @@ void sexp_tree_view::endOperatorQuickSearch(bool confirm)
 		setCurrentItemIndex(node);
 		const int op_num = get_operator_index(chosenOp.toUtf8().constData());
 		// typed text can name an operator of the wrong type; only the listed operators fit here
-		if (op_num >= 0 && _opAll.contains(chosenOp, Qt::CaseInsensitive)) {
+		if (op_num >= 0 && _opAll.contains(chosenOp)) {
 			_actions.add_or_replace_operator(op_num, /*replace_flag*/ 1);
 			Q_EMIT modified();
 			if (tree_nodes[node].handle)
