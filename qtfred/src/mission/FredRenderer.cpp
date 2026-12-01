@@ -1077,6 +1077,9 @@ void FredRenderer::render_frame(int cur_object_index,
 
 				x = (int) v.screen.xyw.x;
 				y = (int) v.screen.xyw.y + 20;
+				// keep the whole box on screen; near the right or bottom edge it was cut off
+				x = std::max(7, std::min(x, gr_screen.max_w - w - 1));
+				y = std::max(6, std::min(y, gr_screen.max_h - h - 1));
 
 				gr_set_color_fast(&colour_white);
 				gr_rect(x - 7, y - 6, w + 8, h + 7);
