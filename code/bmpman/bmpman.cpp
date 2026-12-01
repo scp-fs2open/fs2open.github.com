@@ -2080,7 +2080,7 @@ bitmap * bm_lock(int handle, int bpp, uint flags, bool nodebug) {
 	if (bm_load_image_data(handle, bpp, flags, nodebug) == -1) {
 		// oops, this isn't good - reset and return NULL
 		bm_unlock( handle );
-		bm_unload( handle, 0, false, true );
+		bm_page_out( handle );
 
 		return NULL;
 	}
@@ -2088,7 +2088,7 @@ bitmap * bm_lock(int handle, int bpp, uint flags, bool nodebug) {
 	if (!gr_bm_data(handle, bmp)) {
 		// graphics subsystem failed, reset and return NULL
 		bm_unlock( handle );
-		bm_unload( handle, 0, false, true );
+		bm_page_out( handle );
 
 		return NULL;
 	}
