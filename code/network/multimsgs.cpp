@@ -1268,7 +1268,7 @@ void send_accept_player_data( net_player *npp, int is_ingame )
 				if (Net_players[i].p_info.p_objp != nullptr) {
 					player_ship_sig = Net_players[i].p_info.p_objp->net_signature;
 				}
-			} else if (!MULTI_STANDALONE(Net_players[i]) && (player_objnum >= 0) && (Objects[player_objnum].type == OBJ_SHIP)) {
+			} else if (!MULTI_STANDALONE(Net_players[i]) && (player_objnum >= 0) && (Objects[player_objnum].type == OBJ_SHIP)) { // NOLINT(readability-simplify-boolean-expr)
 				player_ship_sig = Objects[player_objnum].net_signature;
 			}
 			ADD_USHORT(player_ship_sig);
