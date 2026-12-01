@@ -1472,8 +1472,14 @@ QStringList sexp_tree_view::validOperatorsForNode(int nodeIndex) const
 	const int parent = tree_nodes[nodeIndex].parent;
 	const int argIndex = (parent >= 0) ? _model.find_argument_number(parent, nodeIndex) : 0;
 
-	// Original behavior: compute the OPF type expected at this node
-	const int opf = _model.query_node_argument_type(nodeIndex); // handles top-level = OPF_NULL, etc.
+	// a top-level operator must return what the whole tree returns, as in the Replace Operator menu
+	int opf;
+	if (parent < 0) {
+		const int rootType = (_interface != nullptr) ? _interface->getRootReturnType() : OPR_BOOL;
+		opf = (rootType == OPR_NULL) ? OPF_NULL : OPF_BOOL;
+	} else {
+		opf = _model.query_node_argument_type(nodeIndex);
+	}
 	if (opf < 0)
 		return out;
 
@@ -1510,12 +1516,11 @@ void sexp_tree_view::openNodeEditor(QTreeWidgetItem* item)
 	if (!item || !_interface)
 		return;
 
-	// if this is the root and it's not editable, bail.
-	if (!_interface->getFlags()[TreeFlags::RootEditable] && !item->parent())
-		return;
-
-	if (item && !item->parent()) { // root only
-		beginItemEdit(item);       // sets _currently_editing + calls editItem
+	// a labeled root is an event or goal name; in cue trees the root is the formula's top operator
+	if (!item->parent() && _interface->getFlags()[TreeFlags::LabeledRoot]) {
+		if (_interface->getFlags()[TreeFlags::RootEditable]) {
+			beginItemEdit(item); // sets _currently_editing + calls editItem
+		}
 		return;
 	}
 
