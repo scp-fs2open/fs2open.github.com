@@ -1406,12 +1406,16 @@ void wing_editor::OnAddShip()
 		return;
 	}
 
-	// the copy takes the leader's ship and loadout but fills the next formation slot, as Align places it
+	// placed as Align places it, anchored on ship_index[0]
 	auto anchor_objp = &Objects[Ships[wingp->ship_index[0]].objnum];
 	int objnum = dup_object(&Objects[Ships[wingp->ship_index[wingp->special_ship]].objnum]);
-	if (objnum < 0)
+	if (objnum < 0) {
+		MessageBox("Could not create another ship");
 		return;
+	}
 	obj_merge_created_list();
+	// dup_object leaves this for duplicate_marked_objects to clear, which would otherwise grab the copy later
+	Objects[objnum].flags.remove(Object::Object_Flags::Temp_marked);
 
 	get_absolute_wing_pos(&Objects[objnum].pos, anchor_objp, cur_wing, wingp->wave_count, false);
 	Objects[objnum].orient = anchor_objp->orient;

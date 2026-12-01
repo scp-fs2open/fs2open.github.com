@@ -1503,6 +1503,11 @@ void Editor::add_ship_to_wing(int ship, int wing) {
 	Ships[ship].wingnum = wing;
 	wing_objects[wing][w.wave_count] = Ships[ship].objnum;
 	w.wave_count++;
+
+	const auto max_threshold = MAX_SHIPS_PER_WING - w.wave_count;
+	if (w.threshold > max_threshold) {
+		w.threshold = max_threshold;
+	}
 }
 
 void Editor::delete_reinforcement(const char* name) {

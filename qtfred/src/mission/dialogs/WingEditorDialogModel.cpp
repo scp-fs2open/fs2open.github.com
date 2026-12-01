@@ -761,12 +761,14 @@ bool WingEditorDialogModel::addShipFromLeader()
 	if (w->wave_count >= MAX_SHIPS_PER_WING)
 		return false;
 
-	// the copy takes the leader's ship and loadout but fills the next formation slot, as Align Formation places it
+	// placed as Align Formation places it, anchored on ship_index[0]
 	auto* anchor_objp = &Objects[Ships[w->ship_index[0]].objnum];
 	const int objnum = _editor->dup_object(&Objects[Ships[w->ship_index[w->special_ship]].objnum]);
 	if (objnum < 0)
 		return false;
 	obj_merge_created_list();
+	// dup_object leaves this for duplicate_marked_objects to clear, which would otherwise grab the copy later
+	Objects[objnum].flags.remove(Object::Object_Flags::Temp_marked);
 
 	get_absolute_wing_pos(&Objects[objnum].pos, anchor_objp, _currentWingIndex, w->wave_count, false);
 	Objects[objnum].orient = anchor_objp->orient;

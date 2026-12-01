@@ -512,12 +512,15 @@ void WingEditorDialog::on_disbandWingButton_clicked()
 
 void WingEditorDialog::on_addShipButton_clicked()
 {
-	if (!_model->addShipFromLeader()) {
-		QMessageBox::information(this,
-			"Add Ship",
-			QString("No ship was added. A wing holds at most %1 ships, and the mission may have no room for another ship.")
-				.arg(MAX_SHIPS_PER_WING));
+	if (_model->wingIsValid() && Wings[_model->getCurrentWingIndex()].wave_count >= MAX_SHIPS_PER_WING) {
+		QMessageBox::information(this, "Add Ship", "Max ships per wing limit reached");
+		return;
 	}
+	if (!_model->addShipFromLeader()) {
+		QMessageBox::information(this, "Add Ship", "Could not create another ship");
+		return;
+	}
+	refreshLeaderCombo();
 }
 
 void WingEditorDialog::on_initialOrdersButton_clicked()
