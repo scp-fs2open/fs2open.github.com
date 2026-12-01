@@ -1262,8 +1262,7 @@ void send_accept_player_data( net_player *npp, int is_ingame )
 		if ( is_ingame ) {
 			int player_objnum = Net_players[i].m_player->objnum;
 			ushort player_ship_sig = 0;
-			// 0 when the joiner won't be sent a ship for this player: dead (the respawn packet names the new one),
-			// an observer, or the standalone's pseudo-ship
+			// 0 for a dead or dying player, an observer or the standalone's pseudo-ship: the joiner names no ship for them
 			if (!NETPLAYER_IS_DEAD((&Net_players[i])) && !MULTI_STANDALONE(Net_players[i]) && (player_objnum >= 0)
 				&& (Objects[player_objnum].type == OBJ_SHIP)) {
 				player_ship_sig = Objects[player_objnum].net_signature;
