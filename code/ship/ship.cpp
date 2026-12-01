@@ -17772,13 +17772,14 @@ SCP_string ship_return_orders(ship* sp)
 		break;
 	}
 
-	case AI_GOAL_WAYPOINTS:
-	case AI_GOAL_WAYPOINTS_ONCE:
 	case AI_GOAL_DESTROY_TURRET_TYPE:
 		if (Weapon_info.in_bounds(aigp->int_data)) {
 			outbuf += Weapon_info[aigp->int_data].get_display_name();
 		}
 		break;
+
+	case AI_GOAL_WAYPOINTS:
+	case AI_GOAL_WAYPOINTS_ONCE:
 	case AI_GOAL_LUA:
 		// don't do anything, all info is in order_text
 		break;
