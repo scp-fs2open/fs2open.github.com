@@ -1596,6 +1596,25 @@ static int pof_read_count(CFILE *fp, const char *filename, const char *what, int
 	return count;
 }
 
+static bool replace_invalid_glow_point_values(glow_point* p)
+{
+	bool replaced = false;
+	if (!is_valid_vec(&p->pnt)) {
+		vm_vec_zero(&p->pnt);
+		replaced = true;
+	}
+	if (!is_valid_vec(&p->norm)) {
+		vm_vec_zero(&p->norm);
+		replaced = true;
+	}
+	// 1.0f is the radius thruster points get when the file has none; 0 would trip the light radius assert
+	if (!std::isfinite(p->radius)) {
+		p->radius = 1.0f;
+		replaced = true;
+	}
+	return replaced;
+}
+
 modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename, ErrorType error_type, model_read_deferred_tasks& subsystemParseList)
 {
 	CFILE *fp;
@@ -2444,6 +2463,8 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 				char props[MAX_PROP_LEN];
 
 				int gpb_num = pof_read_count(fp, filename, "glow point banks");
+				int invalid_glow_points = 0;
+				int first_bad_bank = -1;
 
 				pm->n_glow_point_banks = gpb_num;
 				pm->glow_point_banks = nullptr;
@@ -2533,7 +2554,19 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 							vm_vec_zero(&temp_vec);
 						p->norm = temp_vec;
 						p->radius = cfread_float( fp);
+						if (replace_invalid_glow_point_values(p)) {
+							invalid_glow_points++;
+							if (first_bad_bank < 0)
+								first_bad_bank = gpb;
+						}
 					}
+				}
+				if (invalid_glow_points > 0) {
+					Warning(LOCATION,
+						"Model '%s': replaced NaN or infinite values in %d glow point(s) (first in bank %d).",
+						filename,
+						invalid_glow_points,
+						first_bad_bank);
 				}
 				break;					
 			 }
@@ -2543,6 +2576,8 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 				pm->n_thrusters = pof_read_count(fp, filename, "thruster banks");
 
 				if (pm->n_thrusters > 0) {
+					int invalid_thruster_points = 0;
+					int first_bad_bank = -1;
 					pm->thrusters = make_shared<thruster_bank[]>(pm->n_thrusters);
 
 					for (i = 0; i < pm->n_thrusters; i++ ) {
@@ -2592,8 +2627,20 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 							} else {
 								p->radius = 1.0f;
 							}
+							if (replace_invalid_glow_point_values(p)) {
+								invalid_thruster_points++;
+								if (first_bad_bank < 0)
+									first_bad_bank = i;
+							}
 						}
 						//mprintf(( "Num slots = %d\n", bank->num_slots ));
+					}
+					if (invalid_thruster_points > 0) {
+						Warning(LOCATION,
+							"Model '%s': replaced NaN or infinite values in %d thruster point(s) (first in bank %d).",
+							filename,
+							invalid_thruster_points,
+							first_bad_bank);
 					}
 				}
 				break;
@@ -2811,6 +2858,34 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 							}
 						} 
 						
+					}
+				}
+
+				{
+					int invalid_verts = 0;
+					int first_bad_path = -1;
+					for (i = 0; i < pm->n_paths; i++) {
+						for (j = 0; j < pm->paths[i].nverts; j++) {
+							mp_vert* v = &pm->paths[i].verts[j];
+							bool bad_pos = !is_valid_vec(&v->pos);
+							bool bad_radius = !std::isfinite(v->radius);
+							if (bad_pos)
+								vm_vec_zero(&v->pos);
+							if (bad_radius)
+								v->radius = 0.0f;
+							if (bad_pos || bad_radius) {
+								invalid_verts++;
+								if (first_bad_path < 0)
+									first_bad_path = i;
+							}
+						}
+					}
+					if (invalid_verts > 0) {
+						Warning(LOCATION,
+							"Model '%s': replaced NaN or infinite values in %d path point(s) (first in path '%s').",
+							filename,
+							invalid_verts,
+							pm->paths[first_bad_path].name);
 					}
 				}
 				break;
@@ -3656,6 +3731,19 @@ int model_load(const  char* filename, ship_info* sip, ErrorType error_type, bool
 		auto* tree = model_get_bsp_collision_tree(sm->collision_tree_index);
 		model_collide_parse_bsp(tree, bsp_data, pm->version);
 		Macro_ubyte_bounds = nullptr;
+
+		int invalid_normals = 0;
+		for (int k = 0; k < tree->n_leaves; ++k) {
+			if (!is_valid_vec(&tree->leaf_list[k].plane_norm))
+				invalid_normals++;
+		}
+		// stock MediaVPs models trigger this
+		if (invalid_normals > 0) {
+			mprintf(("Submodel '%s' of model '%s' has polygons with an invalid normal (%d).\n",
+				sm->name,
+				filename,
+				invalid_normals));
+		}
 	}
 
 	// clear bsp_data cache
