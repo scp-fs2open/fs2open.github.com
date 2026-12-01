@@ -180,16 +180,21 @@ bool Editor::maybeUseAutosave(std::string& filepath)
 	if (result != DialogButton::Yes)
 		return false;
 
-	// autosaves share one folder, so match $Created as FRED does; after the prompt, as a bad header aborts
+	// autosaves share one folder, so match $Created as FRED does; after the prompt, so No never parses the autosave
 	mission originalInfoMission;
 	mission autosaveInfoMission;
-	if (get_mission_info(qpath.toUtf8().constData(), &originalInfoMission, true, true) != 0 ||
-		get_mission_info(autosavePath.toUtf8().constData(), &autosaveInfoMission, true, true) != 0 ||
-		strcmp(originalInfoMission.created, autosaveInfoMission.created) != 0) {
+	const char* problem = nullptr;
+	if (get_mission_info(autosavePath.toUtf8().constData(), &autosaveInfoMission, true, true) != 0) {
+		problem = "The autosave could not be read.";
+	} else if (get_mission_info(qpath.toUtf8().constData(), &originalInfoMission, true, true) == 0 &&
+			   strcmp(originalInfoMission.created, autosaveInfoMission.created) != 0) {
+		// an unreadable mission file has nothing to compare against, and recovering it is the point
+		problem = "The autosave belongs to a different mission with the same file name.";
+	}
+	if (problem != nullptr) {
 		_lastActiveViewport->dialogProvider->showButtonDialog(DialogType::Warning,
 			"Autosave Recovery",
-			"The autosave could not be read or belongs to a different mission with the same file name. The mission "
-			"file will be loaded instead.",
+			SCP_string(problem) + " The mission file will be loaded instead.",
 			{ DialogButton::Ok });
 		return false;
 	}

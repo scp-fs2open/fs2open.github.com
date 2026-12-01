@@ -391,7 +391,6 @@ void FredView::loadMissionFile(const QString& pathName, int flags) {
 		QApplication::restoreOverrideCursor();
 		autoRunErrorChecker();
 	} catch (const fso::fred::mission_load_error&) {
-		restartAutosaveTimer();
 		QApplication::restoreOverrideCursor();
 
 		QMessageBox::critical(this, tr("Failed loading mission."), tr("Could not parse the mission."));
@@ -714,8 +713,8 @@ void FredView::on_actionFS1_Mission_triggered(bool) {
 
 	fso::fred::util::saveLastDir("missions/importFS1Dest", destDir);
 
-	// unmodified so loadMissionFile won't prompt again; set after the dialogs so cancelling one keeps the prompt
-	_missionModified = false;
+	// a timer autosave during an import's message boxes would save the new mission under the old name
+	fred->stopAutosaveTimer();
 
 	QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
 
@@ -900,7 +899,8 @@ void FredView::newMission() {
 // older builds listed recovered missions from the autosave folder; opening one would save there again
 static bool isAutosaveCopy(const QString& path)
 {
-	return QFileInfo(path).absoluteDir() == QDir(Editor::autosaveDirectoryPath());
+	// compare strings only; QDir equality touches the disk, which stalls on unreachable network paths
+	return QDir::cleanPath(QFileInfo(path).absolutePath()) == QDir::cleanPath(Editor::autosaveDirectoryPath());
 }
 
 void FredView::addToRecentFiles(const QString& path) {
