@@ -148,7 +148,7 @@ void Editor::update() {
 	}
 }
 
-void Editor::maybeUseAutosave(std::string& filepath)
+bool Editor::maybeUseAutosave(std::string& filepath)
 {
 	const QString qpath       = QString::fromStdString(filepath);
 	const QString basename    = QFileInfo(qpath).fileName();
@@ -156,14 +156,22 @@ void Editor::maybeUseAutosave(std::string& filepath)
 
 	const QFileInfo autosaveInfo(autosavePath);
 	if (!autosaveInfo.exists())
-		return;
+		return false;
 
 	const QFileInfo originalInfo(qpath);
 	if (autosaveInfo.lastModified() <= originalInfo.lastModified())
-		return;
+		return false;
+
+	// missions in different folders share the autosave folder, so check it is this mission, as FRED does
+	mission originalInfoMission;
+	mission autosaveInfoMission;
+	if (get_mission_info(qpath.toUtf8().constData(), &originalInfoMission, true, true) != 0 ||
+		get_mission_info(autosavePath.toUtf8().constData(), &autosaveInfoMission, true, true) != 0 ||
+		strcmp(originalInfoMission.created, autosaveInfoMission.created) != 0)
+		return false;
 
 	if (_lastActiveViewport == nullptr || _lastActiveViewport->dialogProvider == nullptr)
-		return;
+		return false;
 
 	const auto result = _lastActiveViewport->dialogProvider->showButtonDialog(
 		DialogType::Question,
@@ -173,7 +181,9 @@ void Editor::maybeUseAutosave(std::string& filepath)
 
 	if (result == DialogButton::Yes) {
 		filepath = autosavePath.toStdString();
+		return true;
 	}
+	return false;
 }
 
 void Editor::startAutosaveTimer(int intervalSeconds) {

@@ -2,6 +2,7 @@
 #include "ui_FredView.h"
 
 #include <ui/util/default_dir.h>
+#include <utils/finally.h>
 
 #include <QDir>
 #include <QFileDialog>
@@ -378,18 +379,15 @@ void FredView::loadMissionFile(const QString& pathName, int flags) {
 		fred->clean_up_selections();
 
 		auto pathToLoad = pathName.toStdString();
-		if (!(flags & MPF_IS_TEMPLATE) && _viewport->Offer_autosave_recovery)
-			fred->maybeUseAutosave(pathToLoad);
-		if (pathToLoad != pathName.toStdString())
+		if (!(flags & MPF_IS_TEMPLATE) && _viewport->Offer_autosave_recovery && fred->maybeUseAutosave(pathToLoad))
 			_recoveredFromPath = pathName;
+		auto clearRecovered = ::util::finally([this] { _recoveredFromPath.clear(); });
 
 		fred->loadMission(pathToLoad, flags);
-		_recoveredFromPath.clear();
 
 		QApplication::restoreOverrideCursor();
 		autoRunErrorChecker();
 	} catch (const fso::fred::mission_load_error&) {
-		_recoveredFromPath.clear();
 		QApplication::restoreOverrideCursor();
 
 		QMessageBox::critical(this, tr("Failed loading mission."), tr("Could not parse the mission."));
@@ -842,11 +840,9 @@ void FredView::on_mission_loaded(const std::string& filepath) {
 		_tbLayerComboDirty = true;
 	}
 
-	// a recovered autosave is the mission it was recovered for, as in FRED: saves go to that mission's file;
-	// an empty path means the autosave failed to load and a blank mission replaced it
+	// a recovered autosave saves to its mission's file, as in FRED; an empty path means it failed to load
 	const bool recovered = !_recoveredFromPath.isEmpty() && !filepath.empty();
 	const QString missionPath = recovered ? _recoveredFromPath : QString::fromStdString(filepath);
-	_recoveredFromPath.clear();
 
 	QString filename = "Untitled";
 	if (!missionPath.isEmpty()) {
@@ -905,6 +901,10 @@ void FredView::addToRecentFiles(const QString& path) {
 	if (QFileInfo(path).baseName().compare("Backup", Qt::CaseInsensitive) == 0)
 		return;
 
+	// so are autosave copies; older builds saved recovered missions there and listed them
+	if (QFileInfo(path).absoluteDir() == QDir(fred->autosaveDirectory()))
+		return;
+
 	// First get the list of existing files
 	QSettings settings;
 	auto recentFiles = settings.value("FredView/recentFiles").toStringList();
@@ -940,6 +940,8 @@ void FredView::updateRecentFileList() {
 
 		// Now add the individual files as actions
 		for (auto& path : recentFiles) {
+			if (QFileInfo(path).absoluteDir() == QDir(fred->autosaveDirectory()))
+				continue;
 			auto action = new QAction(path, this);
 			connect(action, &QAction::triggered, this, &FredView::recentFileOpened);
 

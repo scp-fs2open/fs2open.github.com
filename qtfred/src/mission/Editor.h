@@ -67,7 +67,7 @@ class Editor : public QObject {
 
 	void createNewMission();
 
-	void maybeUseAutosave(std::string& filepath);
+	bool maybeUseAutosave(std::string& filepath);
 
 	void startAutosaveTimer(int intervalSeconds);
 	void stopAutosaveTimer();
