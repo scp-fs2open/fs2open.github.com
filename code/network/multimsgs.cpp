@@ -1262,12 +1262,10 @@ void send_accept_player_data( net_player *npp, int is_ingame )
 		if ( is_ingame ) {
 			int player_objnum = Net_players[i].m_player->objnum;
 			ushort player_ship_sig = 0;
-			// a dead player's objnum is stale; the ship he respawns in carries his parse object's signature
-			if (NETPLAYER_IS_DEAD((&Net_players[i]))) {
-				if (Net_players[i].p_info.p_objp != nullptr) {
-					player_ship_sig = Net_players[i].p_info.p_objp->net_signature;
-				}
-			} else if ((player_objnum >= 0) && (Objects[player_objnum].type == OBJ_SHIP)) {
+			// 0 when the joiner won't be sent a ship for this player: dead (the respawn packet names the new one),
+			// an observer, or the standalone's pseudo-ship
+			if (!NETPLAYER_IS_DEAD((&Net_players[i])) && !MULTI_STANDALONE(Net_players[i]) && (player_objnum >= 0)
+				&& (Objects[player_objnum].type == OBJ_SHIP)) {
 				player_ship_sig = Objects[player_objnum].net_signature;
 			}
 			ADD_USHORT(player_ship_sig);
@@ -1337,7 +1335,7 @@ void process_accept_player_data( ubyte *data, header *hinfo )
 		// get his flags
 		GET_INT(new_flags);
 		
-		if (Net_players[player_num].flags & NETINFO_FLAG_OBSERVER) {
+		if (new_flags & NETINFO_FLAG_OBSERVER) {
 			multi_obs_create_player(player_num, name, &addr, &Players[player_slot_num]);
 
 		} else {

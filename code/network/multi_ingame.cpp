@@ -1138,6 +1138,12 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 				continue;
 			}
 
+			// 0 means the server knows this player has no ship to send
+			if (Net_players[j].m_player->objnum == 0) {
+				Net_players[j].m_player->objnum = -1;
+				continue;
+			}
+
 			objp = multi_get_network_object(static_cast<ushort>(Net_players[j].m_player->objnum));
 			if ((objp != nullptr) && objp->flags[Object::Object_Flags::Could_be_player]) {
 				multi_assign_player_ship(j, objp, Ships[objp->instance].ship_info_index);
