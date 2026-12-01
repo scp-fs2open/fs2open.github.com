@@ -2790,7 +2790,7 @@ void process_ship_create_packet( ubyte *data, header *hinfo )
 			nprintf(("Network", "Ship with sig %d not found on ship arrival list -- not creating!!\n", signature));
 		}
 	} else {
-		// a joiner whose ship list went out after the support ship was called never got that call
+		// a joiner never hears of a call whose requesters were all left out of its join list (e.g. the requester died)
 		if(Arriving_support_ship == NULL){
 			nprintf(("Network", "Skipping a support ship create that this client has no record of\n"));
 			return;

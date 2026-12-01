@@ -198,8 +198,13 @@ static void ingame_send_dock_changes(net_player* player)
 			// a pair that is apart now is undocked whatever its dockpoints; one still docked only if they moved,
 			// which can't be told for a ship whose class changed
 			bool changed = ingame_class_changed(objp, p_objp) || ingame_class_changed(other_objp, ptr->docked_objp);
-			bool moved =
-				!changed && ingame_parsed_dock(objp, p_objp, other_objp, ptr->docked_objp) == ParsedDock::DIFFERENT;
+			ParsedDock parsed =
+				changed ? ParsedDock::NONE : ingame_parsed_dock(objp, p_objp, other_objp, ptr->docked_objp);
+			// a mission-file dock at a dockpoint the model lacks was never made, on the server or the joiner
+			if (!changed && parsed == ParsedDock::NONE) {
+				continue;
+			}
+			bool moved = parsed == ParsedDock::DIFFERENT;
 			if (!dock_check_find_direct_docked_object(objp, other_objp) || moved) {
 				ingame_send_dock_update(player, objp, other_objp, AI_UPDATE_UNDOCK);
 			}
