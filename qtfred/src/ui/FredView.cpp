@@ -103,9 +103,12 @@ public:
 protected:
 	bool eventFilter(QObject* watched, QEvent* event) override
 	{
-		if (event->type() == QEvent::ShortcutOverride && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Tab) {
-			event->accept();
-			return true;
+		if (event->type() == QEvent::ShortcutOverride) {
+			auto* keyEvent = static_cast<QKeyEvent*>(event);
+			if (keyEvent->key() == Qt::Key_Tab && keyEvent->modifiers() == Qt::NoModifier) {
+				event->accept();
+				return true;
+			}
 		}
 		return QObject::eventFilter(watched, event);
 	}
