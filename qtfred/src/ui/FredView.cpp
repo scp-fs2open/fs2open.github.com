@@ -95,6 +95,22 @@ void copyActionSettings(QAction* action, T* target) {
 	action->setChecked(!!(*target));
 }
 
+// Tab is the Next Object shortcut; on these fields it moves to the next field instead
+class TabMovesFocus : public QObject {
+public:
+	using QObject::QObject;
+
+protected:
+	bool eventFilter(QObject* watched, QEvent* event) override
+	{
+		if (event->type() == QEvent::ShortcutOverride && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Tab) {
+			event->accept();
+			return true;
+		}
+		return QObject::eventFilter(watched, event);
+	}
+};
+
 // A translucent overlay that sweeps a soft white gleam left-to-right across
 // the status bar as its progress goes 0 -> 1. Used to celebrate a mission save.
 class StatusShineOverlay : public QWidget {
@@ -1351,7 +1367,8 @@ void FredView::initializeTransformBar() {
 	_transformLabel->setMinimumWidth(24);
 	_transformToolBar->addWidget(_transformLabel);
 
-	auto makeSpinBox = [this](QLabel*& lbl, const QString& axisName, QDoubleSpinBox*& sb) {
+	auto* tabFilter = new TabMovesFocus(_transformToolBar);
+	auto makeSpinBox = [this, tabFilter](QLabel*& lbl, const QString& axisName, QDoubleSpinBox*& sb) {
 		lbl = new QLabel(axisName, _transformToolBar);
 		lbl->setContentsMargins(4, 0, 2, 0);
 		_transformToolBar->addWidget(lbl);
@@ -1360,6 +1377,7 @@ void FredView::initializeTransformBar() {
 		sb->setRange(-99999.9, 99999.9);
 		sb->setFixedWidth(90);
 		sb->setKeyboardTracking(false);
+		sb->installEventFilter(tabFilter);
 		_transformToolBar->addWidget(sb);
 		connect(sb, &QDoubleSpinBox::editingFinished, this, &FredView::onTransformEditingFinished);
 	};
