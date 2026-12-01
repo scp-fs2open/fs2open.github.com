@@ -156,7 +156,8 @@ bool Editor::maybeUseAutosave(std::string& filepath)
 {
 	const QString qpath       = QString::fromStdString(filepath);
 	const QString basename    = QFileInfo(qpath).fileName();
-	const QString autosavePath = _autosaveDirectory + basename;
+	// cfile finds the file name after the native separator; Qt's AppData path uses '/' on Windows too
+	const QString autosavePath = QDir::toNativeSeparators(_autosaveDirectory + basename);
 
 	const QFileInfo autosaveInfo(autosavePath);
 	if (!autosaveInfo.exists())
@@ -178,7 +179,7 @@ bool Editor::maybeUseAutosave(std::string& filepath)
 	if (result != DialogButton::Yes)
 		return false;
 
-	// as in FRED, check it's this mission (autosaves share one folder); after the prompt, as a bad header aborts
+	// autosaves share one folder, so match $Created as FRED does; after the prompt, as a bad header aborts
 	mission originalInfoMission;
 	mission autosaveInfoMission;
 	if (get_mission_info(qpath.toUtf8().constData(), &originalInfoMission, true, true) != 0 ||
