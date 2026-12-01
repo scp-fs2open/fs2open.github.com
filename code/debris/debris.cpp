@@ -510,6 +510,8 @@ object *debris_create_only(int parent_objnum, int parent_ship_class, int alt_typ
 	}
 
 	db = &Debris[n];
+	// a creation that failed after setting flags left them on this free slot
+	db->flags.reset();
 
 
 	// validate or deduce some parameters
@@ -648,7 +650,6 @@ object *debris_create_only(int parent_objnum, int parent_ship_class, int alt_typ
 	if (vaporize) {
 		db->lifeleft *= 3.0f;
 	}
-	db->flags.set(Debris_Flags::Used);
 	db->is_hull = hull_flag;
 	db->source_objnum = parent_objnum;
 	db->damage_type_idx = damage_type_idx;
@@ -687,6 +688,7 @@ object *debris_create_only(int parent_objnum, int parent_ship_class, int alt_typ
 		return nullptr;
 	}
 
+	db->flags.set(Debris_Flags::Used);
 	db->objnum = objnum;
 	obj = &Objects[objnum];
 

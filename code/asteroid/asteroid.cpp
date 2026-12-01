@@ -410,8 +410,7 @@ object *asteroid_create(asteroid_field *asfieldp, int asteroid_type, int asteroi
 		return nullptr;
 	}
 
-	asp->flags = 0;
-	asp->flags |= AF_USED;
+	asp->flags = AF_USED;
 
 	asp->objnum = objnum;
 	asp->model_instance_num = -1;
