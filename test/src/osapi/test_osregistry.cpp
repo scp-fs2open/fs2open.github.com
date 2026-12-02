@@ -234,9 +234,13 @@ TEST_F(OsRegistryTest, RetailQueryLoadsTheProfileStartupWould)
 	// a folder it cannot write to leaves startup unable to create the profile too
 	const auto data_folder = os_get_config_path("retail_query_test/data");
 	ASSERT_EQ(chmod(data_folder.c_str(), 0555), 0);
+	// root can still write here, and startup would then create the profile the checks below expect to be missing
 	const bool writable_anyway = access(data_folder.c_str(), W_OK) == 0;
-	const auto query_read_only = RetailProfileFolder::load(true);
-	const auto startup_read_only = RetailProfileFolder::load(false);
+	SCP_string query_read_only, startup_read_only;
+	if (!writable_anyway) {
+		query_read_only = RetailProfileFolder::load(true);
+		startup_read_only = RetailProfileFolder::load(false);
+	}
 	ASSERT_EQ(chmod(data_folder.c_str(), 0755), 0);
 	if (!writable_anyway) {
 		ASSERT_EQ(query_read_only, "global");
