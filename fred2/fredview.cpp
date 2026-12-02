@@ -16,6 +16,7 @@
 #include "FREDView.h"
 #include "FredRender.h"
 #include "cfile/cfile.h"
+#include "cfile/mod_bootstrap.h"
 #include "Grid.h"
 #include "MainFrm.h"
 #include "MFCGraphicsOperations.h"
@@ -69,6 +70,8 @@
 #include "customstringsdlg.h"
 
 #include "osapi/osapi.h"
+
+#include <filesystem>
 
 #ifdef _DEBUG
 #undef THIS_FILE
@@ -4156,7 +4159,7 @@ void CFREDView::OnAsteroidEditor()
 void CFREDView::OnRunFreeSpace() 
 {
 	BOOL r = FALSE;
-	STARTUPINFO si;
+	STARTUPINFOW si;
 	PROCESS_INFORMATION pi;
 	char *lpMsgBuf;
 
@@ -4201,17 +4204,23 @@ void CFREDView::OnRunFreeSpace()
 	nameAttempts.push_back("fs2_open_r.exe");
 
 	// reconstruct command line
-	extern SCP_string cmdline_build_string();
-	auto commandArgs = cmdline_build_string();
+	extern SCP_string cmdline_build_string(bool include_bootstrap);
+	const auto bootstrap = mod_bootstrap_get();
+	auto commandArgs = std::filesystem::path(cmdline_build_string(false)).wstring();
+	std::wstring working_dir;
+	if (bootstrap) {
+		commandArgs += L" -bootstrap \"";
+		commandArgs += std::filesystem::u8path(bootstrap->filename).wstring();
+		commandArgs += L'"';
+		working_dir = std::filesystem::path(Fred_base_dir).wstring();
+	}
 
 	for (const auto &nameAttempt: nameAttempts) {
-		// CreateProcess actually writes to the C-string, so we have to make it modifiable
-		std::unique_ptr<char[]> fullString(new char[nameAttempt.length() + commandArgs.length() + 1]);
-		strcpy(fullString.get(), nameAttempt.c_str());
-		strcat(fullString.get(), commandArgs.c_str());
+		auto fullString = std::filesystem::path(nameAttempt).wstring() + commandArgs;
 
 		// try to start FS2_open
-		r = CreateProcess(nullptr, fullString.get(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi);
+		r = CreateProcessW(nullptr, fullString.data(), nullptr, nullptr, FALSE, 0, nullptr,
+			bootstrap ? working_dir.c_str() : nullptr, &si, &pi);
 		if (r) {
 			break;
 		}
