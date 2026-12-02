@@ -2,7 +2,7 @@
 
 #include <gtest/gtest.h>
 
-// Slow mouse movement can arrive as many events of less than a pixel each, which must add up rather than truncate to zero
+// Slow mouse movement can arrive as many events of less than a pixel each, which must add up rather than vanish
 TEST(Mouse, SubPixelMotionAddsUp)
 {
 	mouse_reset_deltas();

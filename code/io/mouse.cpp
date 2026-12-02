@@ -50,7 +50,7 @@ int mouse_middle_up = 0;
 int mouse_x1_up = 0;
 int mouse_x2_up = 0;
 
-// Floats because SDL can report motion in fractions of a pixel; truncating each event threw slow movement away
+// Floats because SDL can report motion in fractions of a pixel
 float Mouse_dx = 0.0f;
 float Mouse_dy = 0.0f;
 float Mouse_dz = 0.0f;

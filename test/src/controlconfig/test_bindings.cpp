@@ -141,30 +141,6 @@ void scale_invert(const CC_bind& bind,
 
 static const float No_mouse[JOY_NUM_AXES] = {0.0f};
 
-// Slow mouse aim can be a fraction of a pixel per frame, and it must still turn the ship
-TEST(ControlBindings, SubPixelMouseMotionReachesTheAxis)
-{
-	int axes[CID_JOY_MAX][JOY_NUM_AXES] = {{0}};
-	float mouse[JOY_NUM_AXES] = {0.0f};
-	mouse[MOUSE_X_AXIS] = 0.25f;
-
-	const bool saved_mouse_to_fly = Use_mouse_to_fly;
-	Use_mouse_to_fly = false;
-
-	int out = 0;
-	scale_invert(CC_bind(CID_MOUSE, MOUSE_X_AXIS, CCF_AXIS),
-		0,
-		CC_TYPE_AXIS_REL,
-		1.0f / 60.0f,
-		axes,
-		mouse,
-		&out,
-		true);
-
-	Use_mouse_to_fly = saved_mouse_to_fly;
-	EXPECT_GT(out, 0);
-}
-
 TEST(ControlBindings, FlaglessStickBindOnAxisIsStillAnAxis)
 {
 	int axes[CID_JOY_MAX][JOY_NUM_AXES] = {{0}};
@@ -235,6 +211,54 @@ class ControlPresetFile : public test::FSTestFixture {
 
 	static const uint32_t PRESET_LOCATION = CF_LOCATION_ROOT_USER | CF_LOCATION_ROOT_GAME | CF_LOCATION_TYPE_ROOT;
 };
+
+class ControlAxes : public test::FSTestFixture {
+  public:
+	ControlAxes() : test::FSTestFixture(INIT_CFILE) {}
+
+  protected:
+	void SetUp() override
+	{
+		test::FSTestFixture::SetUp();
+		control_config_common_init();
+		saved_mouse_to_fly = Use_mouse_to_fly;
+	}
+
+	void TearDown() override
+	{
+		mouse_reset_deltas();
+		Use_mouse_to_fly = saved_mouse_to_fly;
+		control_config_common_close();
+		test::FSTestFixture::TearDown();
+	}
+
+	static int heading_after_mouse_motion(const CC_bind& bind, float dx)
+	{
+		Control_config[JOY_HEADING_AXIS].first = bind;
+		Control_config[JOY_HEADING_AXIS].second = CC_bind();
+		mouse_reset_deltas();
+		mouse_event(0.0f, 0.0f, dx, 0.0f);
+
+		int axes[Action::NUM_VALUES] = {0};
+		control_get_axes_readings(axes, 1.0f / 60.0f);
+		return axes[JOY_HEADING_AXIS - JOY_AXIS_BEGIN];
+	}
+
+	bool saved_mouse_to_fly = false;
+};
+
+// Slow mouse aim can be a fraction of a pixel per frame, and it must still turn the ship
+TEST_F(ControlAxes, SubPixelMouseMotionTurnsTheShip)
+{
+	Use_mouse_to_fly = false;
+	EXPECT_GT(heading_after_mouse_motion(CC_bind(CID_MOUSE, MOUSE_X_AXIS, CCF_AXIS), 0.25f), 0);
+	EXPECT_LT(heading_after_mouse_motion(CC_bind(CID_MOUSE, MOUSE_X_AXIS, CCF_AXIS | CCF_INVERTED), 0.25f), 0);
+
+	// With mouse flight on, the mouse rides on the first stick's bind
+	Use_mouse_to_fly = true;
+	const CC_bind stick(CID_JOY0, JOY_X_AXIS, CCF_AXIS);
+	EXPECT_GT(heading_after_mouse_motion(stick, 0.25f), heading_after_mouse_motion(stick, 0.0f));
+}
 
 static json_t* preset_slot(json_t* root, const char* action, const char* slot)
 {
