@@ -258,6 +258,8 @@ TEST_F(ControlAxes, SubPixelMouseMotionTurnsTheShip)
 	Use_mouse_to_fly = true;
 	const CC_bind stick(CID_JOY0, JOY_X_AXIS, CCF_AXIS);
 	EXPECT_GT(heading_after_mouse_motion(stick, 0.25f), heading_after_mouse_motion(stick, 0.0f));
+	const CC_bind inverted_stick(CID_JOY0, JOY_X_AXIS, CCF_AXIS | CCF_INVERTED);
+	EXPECT_LT(heading_after_mouse_motion(inverted_stick, 0.25f), heading_after_mouse_motion(inverted_stick, 0.0f));
 }
 
 static json_t* preset_slot(json_t* root, const char* action, const char* slot)
