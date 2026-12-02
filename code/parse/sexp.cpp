@@ -20107,6 +20107,15 @@ void multi_sexp_destroy_instantly()
 		ship_destroy_instantly(&Objects[shipp->objnum]);
 }
 
+static void dock_check_player_ship_helper(object *objp, dock_function_info *infop)
+{
+	if (objp->flags[Object::Object_Flags::Player_ship])
+	{
+		infop->maintained_variables.bool_value = true;
+		infop->early_return_condition = true;
+	}
+}
+
 // Goober5000
 void sexp_depart_instantly(int n)
 {
@@ -20128,17 +20137,25 @@ void sexp_depart_instantly(int n)
 		if (shipp->flags[Ship::Ship_Flags::Dying])
 			continue;
 
-		// the netcode has no way for a single player to leave the mission early
-		if ((Game_mode & GM_MULTIPLAYER) && objp->flags[Object::Object_Flags::Player_ship])
-			continue;
+		if (Game_mode & GM_MULTIPLAYER)
+		{
+			// the netcode has no way for a single player to leave the mission early, and the whole dock group departs together
+			dock_function_info dfi;
+			dock_evaluate_all_docked_objects(objp, &dfi, dock_check_player_ship_helper);
+			if (dfi.maintained_variables.bool_value)
+				continue;
+
+			// clients finish warp effects on their own and may have already removed this ship
+			if (shipp->flags[Ship::Ship_Flags::Depart_warp])
+				continue;
+		}
 
 		if (!skip_checks && !ship_can_warp_full_check(shipp))
 			continue;
 
-		if (MULTIPLAYER_MASTER)
+		// send only ships that actually departed, since a hook script may have removed one some other way
+		if (mission_do_instant_departure(objp) && MULTIPLAYER_MASTER)
 			Current_sexp_network_packet.send_ship(shipp);
-
-		mission_do_instant_departure(objp);
 	}
 
 	if (MULTIPLAYER_MASTER)
@@ -41807,7 +41824,7 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 
 	{ OP_DEPART_INSTANTLY, "depart-instantly\r\n"
 		"\tMakes the named ships depart via warp without a warp effect, along with anything docked to them.  That is, the ships are instantly gone from the mission, but unlike ship-vanish, the departure is logged as usual.  "
-		"Ships always depart via warp, even if their departure location is a docking bay.  If the player ship departs, the mission ends as it would after a normal warpout.  Player ships are skipped in multiplayer.\r\n"
+		"Ships always depart via warp, even if their departure location is a docking bay.  If the player ship departs, the mission ends as it would after a normal warpout.  In multiplayer, player ships and anything docked to them are skipped.\r\n"
 		"\tTakes 2 or more arguments...\r\n"
 		"\t1: Whether to skip the usual checks for whether a ship can warp out (subsystem health thresholds, subspace drive flags, etc.)  If this is set to false, a ship that fails a check will not depart.\r\n"
 		"\tRest: List of ship names to depart.\r\n" },
