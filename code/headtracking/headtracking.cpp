@@ -55,6 +55,11 @@ namespace headtracking
 		int mode = ModeLocal;
 		bool initRequested = false;
 
+		int validMode(int val)
+		{
+			return (val >= ModeOff && val <= MaxMode) ? val : ModeLocal;
+		}
+
 		bool startProvider()
 		{
 			mprintf(("Initializing head tracking...\n"));
@@ -87,10 +92,10 @@ namespace headtracking
 		}
 
 		// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
-		auto HeadTrackingOption __UNUSED = options::OptionBuilder<int>("Input.HeadTracking",
-			std::pair<const char*, int>{"Head Tracking", 1955},
+		const auto HeadTrackingOption = options::OptionBuilder<int>("Input.HeadTracking",
+			std::pair<const char*, int>{"Head Tracking", 1961},
 #ifdef WIN32
-			std::pair<const char*, int>{"Use a head tracker (TrackIR or FreeTrack) to move the cockpit view", 1956})
+			std::pair<const char*, int>{"Use a head tracker (TrackIR or FreeTrack) to move the cockpit view", 1962})
 			.values({
 				{ModeOff, {"Off", 1286}},
 				{ModeLocal, {"On", 1285}},
@@ -98,23 +103,32 @@ namespace headtracking
 			// An int option, so it must not become a checkbox that saves true/false
 			.flags({options::OptionFlags::ForceMultiValueSelection})
 #else
-			std::pair<const char*, int>{"Use opentrack UDP head tracking to move the cockpit view. Network also accepts trackers on other devices, such as a phone.", 1956})
+			std::pair<const char*, int>{"Use opentrack UDP head tracking to move the cockpit view. Network also accepts trackers on other devices, such as a phone.", 1963})
 			.values({
 				{ModeOff, {"Off", 1286}},
-				{ModeLocal, {"This Computer Only", 1959}},
-				{ModeNetwork, {"Network", 1960}},
+				{ModeLocal, {"This Computer Only", 1966}},
+				{ModeNetwork, {"Network", 1967}},
 			})
 #endif
 			.category(std::make_pair("Input", 1827))
 			.level(options::ExpertLevel::Beginner)
 			.default_val(ModeLocal)
-			.change_listener([](int val, bool) {
-				const int oldMode = mode;
-				mode = (val >= ModeOff && val <= MaxMode) ? val : ModeLocal;
-				if (!initRequested || mode == oldMode) {
-					// Before init(), which checks the option itself
+			.change_listener([](int val, bool initial) {
+				if (initial || !initRequested) {
+					// init() reads the saved value itself, so it also works with in-game options disabled
 					return true;
 				}
+#ifdef WIN32
+				// Re-creating the TrackIR provider mid-session would reload its DLL without unregistering,
+				// so the change takes effect after a restart
+				SCP_UNUSED(val);
+				return false;
+#else
+				const int newMode = validMode(val);
+				if (newMode == mode) {
+					return true;
+				}
+				mode = newMode;
 				if (mode == ModeOff) {
 					mprintf(("Head tracking disabled by option\n"));
 					currentProvider.reset();
@@ -124,6 +138,7 @@ namespace headtracking
 					startProvider();
 				}
 				return true;
+#endif
 			})
 			.finish();
 	}
@@ -148,6 +163,10 @@ namespace headtracking
 	bool init()
 	{
 		initRequested = true;
+
+		// Read the saved setting here rather than relying on the change listener, which only
+		// runs at startup when in-game options are enabled
+		mode = validMode(HeadTrackingOption->getValue());
 
 		if (mode == ModeOff)
 		{

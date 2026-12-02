@@ -308,6 +308,8 @@ void view_modify(angles *ma, angles *da, float max_p, float max_h)
 			}
 
 			vm_vec_unrotate(&leaning_position,&trans,&Eye_matrix);
+			// Set here too, since do_view_slew() returns early during target padlock
+			Headtracking_was_enabled = true;
 
 		} else {
 			// Do slew

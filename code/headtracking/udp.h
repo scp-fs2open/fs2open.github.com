@@ -30,12 +30,18 @@ namespace headtracking::udp
 		bool mHaveData = false;
 		double mPose[6] = {};
 		std::chrono::steady_clock::time_point mLastPacket;
+		std::chrono::steady_clock::time_point mLastDrain;
+		bool mDiscardBacklog = false; // until the queue has been emptied once
 
 		// Reads all queued datagrams, keeping only the newest pose
 		void drainSocket();
 
 	public:
+		// Uses the port and network setting from the options
 		UDPProvider();
+
+		// Port 0 picks a free port; see boundPort()
+		UDPProvider(unsigned short port, bool network);
 
 		~UDPProvider() override;
 
@@ -46,6 +52,9 @@ namespace headtracking::udp
 
 		// True only while opentrack is sending; lets normal view slewing work otherwise
 		bool isActive() override;
+
+		// The local port the socket is bound to
+		unsigned short boundPort() const;
 
 		static SCP_string getName();
 	};

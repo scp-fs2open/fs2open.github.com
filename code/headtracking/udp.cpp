@@ -25,6 +25,10 @@ namespace
 	// Without a packet for this long the tracker is considered stopped
 	const std::chrono::milliseconds ACTIVE_TIMEOUT(1000);
 
+	// Far beyond any real head pose; larger values would overflow the float conversion
+	const double MAX_POSITION_CM = 1000.0;
+	const double MAX_ANGLE_DEG = 360.0;
+
 	// Bounds the work per frame if something floods the port; the rest is read next frame
 	const int MAX_PACKETS_PER_DRAIN = 1000;
 
@@ -38,12 +42,16 @@ namespace
 		Roll,   // degrees
 	};
 
-	int Port = DEFAULT_PORT;
+	int validPort(int val)
+	{
+		// Ignore hand-edited values outside the list
+		return (val >= DEFAULT_PORT - 5 && val <= DEFAULT_PORT + 5) ? val : DEFAULT_PORT;
+	}
 
 	// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
-	auto PortOption __UNUSED = options::OptionBuilder<int>("Input.HeadTrackingUDPPort",
-		std::pair<const char*, int>{"Head Tracking UDP Port", 1957},
-		std::pair<const char*, int>{"Local port that opentrack's \"UDP over network\" output sends head tracking data to", 1958})
+	const auto PortOption = options::OptionBuilder<int>("Input.HeadTrackingUDPPort",
+		std::pair<const char*, int>{"Head Tracking UDP Port", 1964},
+		std::pair<const char*, int>{"Local port that opentrack's \"UDP over network\" output sends head tracking data to", 1965})
 		.category(std::make_pair("Input", 1827))
 		.level(options::ExpertLevel::Advanced)
 		// A short list around opentrack's default, since the options menus can't take typed numbers
@@ -61,9 +69,8 @@ namespace
 			{4247, {"4247", -1}},
 		})
 		.default_val(DEFAULT_PORT)
-		.change_listener([](int val, bool initial) {
-			// Ignore hand-edited values outside the list
-			Port = (val >= DEFAULT_PORT - 5 && val <= DEFAULT_PORT + 5) ? val : DEFAULT_PORT;
+		.change_listener([](int, bool initial) {
+			// The provider reads the port when it starts, so a change only needs a restart
 			if (!initial) {
 				headtracking::internal::restartProvider();
 			}
@@ -89,9 +96,12 @@ namespace
 namespace headtracking::udp
 {
 	UDPProvider::UDPProvider()
+		: UDPProvider(static_cast<unsigned short>(validPort(PortOption->getValue())), internal::acceptNetworkSources())
 	{
-		const auto port = static_cast<unsigned short>(Port);
+	}
 
+	UDPProvider::UDPProvider(unsigned short port, bool network)
+	{
 		mSocket = socket(AF_INET, SOCK_DGRAM, 0);
 		if (mSocket < 0)
 		{
@@ -111,7 +121,6 @@ namespace headtracking::udp
 		std::memset(&addr, 0, sizeof(addr));
 		addr.sin_family = AF_INET;
 		// Loopback unless the player chose Network, so the port isn't exposed by default
-		const bool network = internal::acceptNetworkSources();
 		addr.sin_addr.s_addr = htonl(network ? INADDR_ANY : INADDR_LOOPBACK);
 		addr.sin_port = htons(port);
 
@@ -123,9 +132,23 @@ namespace headtracking::udp
 			throw internal::HeadTrackingException("Failed to bind UDP port " + std::to_string(port) + ": " + err);
 		}
 
+		mLastDrain = std::chrono::steady_clock::now();
+
 		mprintf(("    Listening for opentrack UDP head tracking data on %s:%u\n",
 			network ? "all interfaces" : "127.0.0.1",
-			static_cast<unsigned>(port)));
+			static_cast<unsigned>(boundPort())));
+	}
+
+	unsigned short UDPProvider::boundPort() const
+	{
+		sockaddr_in addr;
+		socklen_t len = sizeof(addr);
+		std::memset(&addr, 0, sizeof(addr));
+		if (getsockname(mSocket, reinterpret_cast<sockaddr*>(&addr), &len) < 0)
+		{
+			return 0;
+		}
+		return ntohs(addr.sin_port);
 	}
 
 	UDPProvider::~UDPProvider()
@@ -141,6 +164,15 @@ namespace headtracking::udp
 	{
 		// Drain every queued datagram so only the newest pose is used; otherwise packets that
 		// arrive faster than the frame rate would pile up in the socket buffer and add latency.
+		// Packets queued while nobody read the socket (menus, pause) arrived at an unknown time,
+		// so after a long gap they're discarded rather than treated as a live tracker.
+		const auto now = std::chrono::steady_clock::now();
+		if ((now - mLastDrain) > ACTIVE_TIMEOUT)
+		{
+			mDiscardBacklog = true;
+		}
+		mLastDrain = now;
+
 		unsigned char buffer[64];
 		for (int count = 0; count < MAX_PACKETS_PER_DRAIN; ++count)
 		{
@@ -148,6 +180,7 @@ namespace headtracking::udp
 			if (received < 0)
 			{
 				// EAGAIN/EWOULDBLOCK: queue is empty. Any other error: keep the last pose.
+				mDiscardBacklog = false;
 				break;
 			}
 			if (static_cast<size_t>(received) != PACKET_SIZE)
@@ -156,13 +189,20 @@ namespace headtracking::udp
 				continue;
 			}
 
-			// The values go straight into the camera, so drop packets with NaN or infinity
+			if (mDiscardBacklog)
+			{
+				continue;
+			}
+
+			// The values go straight into the camera, so drop packets with NaN, infinity or
+			// values no head can produce
 			double pose[6];
 			bool valid = true;
 			for (int i = 0; i < 6; ++i)
 			{
 				pose[i] = decodeLittleEndianDouble(buffer + (i * sizeof(double)));
-				valid = valid && std::isfinite(pose[i]);
+				const double limit = (i <= TZ) ? MAX_POSITION_CM : MAX_ANGLE_DEG;
+				valid = valid && std::isfinite(pose[i]) && std::fabs(pose[i]) <= limit;
 			}
 			if (!valid)
 			{
@@ -171,7 +211,7 @@ namespace headtracking::udp
 
 			std::memcpy(mPose, pose, sizeof(mPose));
 			mHaveData = true;
-			mLastPacket = std::chrono::steady_clock::now();
+			mLastPacket = now;
 		}
 	}
 
