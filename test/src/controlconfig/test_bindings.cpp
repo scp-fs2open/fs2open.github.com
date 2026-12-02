@@ -3,6 +3,7 @@
 #include "controlconfig/presets.h"
 #include "io/joy.h"
 #include "io/key.h"
+#include "io/mouse.h"
 #include "util/FSTestFixture.h"
 
 #include <gtest/gtest.h>
@@ -133,19 +134,46 @@ void scale_invert(const CC_bind& bind,
 	int action,
 	CC_type type,
 	float frame_time,
-	int (&axis_in)[CID_JOY_MAX + 1][JOY_NUM_AXES],
+	int (&axis_in)[CID_JOY_MAX][JOY_NUM_AXES],
+	const float (&mouse_in)[JOY_NUM_AXES],
 	int* axis_out,
 	bool buttons_live);
 
+static const float No_mouse[JOY_NUM_AXES] = {0.0f};
+
+// Slow mouse aim can be a fraction of a pixel per frame, and it must still turn the ship
+TEST(ControlBindings, SubPixelMouseMotionReachesTheAxis)
+{
+	int axes[CID_JOY_MAX][JOY_NUM_AXES] = {{0}};
+	float mouse[JOY_NUM_AXES] = {0.0f};
+	mouse[MOUSE_X_AXIS] = 0.25f;
+
+	const bool saved_mouse_to_fly = Use_mouse_to_fly;
+	Use_mouse_to_fly = false;
+
+	int out = 0;
+	scale_invert(CC_bind(CID_MOUSE, MOUSE_X_AXIS, CCF_AXIS),
+		0,
+		CC_TYPE_AXIS_REL,
+		1.0f / 60.0f,
+		axes,
+		mouse,
+		&out,
+		true);
+
+	Use_mouse_to_fly = saved_mouse_to_fly;
+	EXPECT_GT(out, 0);
+}
+
 TEST(ControlBindings, FlaglessStickBindOnAxisIsStillAnAxis)
 {
-	int axes[CID_JOY_MAX + 1][JOY_NUM_AXES] = {{0}};
+	int axes[CID_JOY_MAX][JOY_NUM_AXES] = {{0}};
 	axes[CID_JOY0][JOY_X_AXIS] = JOY_AXIS_MAX - 1;
 
 	int flagged = 0;
 	int flagless = 0;
-	scale_invert(CC_bind(CID_JOY0, JOY_X_AXIS, CCF_AXIS), 0, CC_TYPE_AXIS_REL, 0.0f, axes, &flagged, true);
-	scale_invert(CC_bind(CID_JOY0, JOY_X_AXIS), 0, CC_TYPE_AXIS_REL, 0.0f, axes, &flagless, true);
+	scale_invert(CC_bind(CID_JOY0, JOY_X_AXIS, CCF_AXIS), 0, CC_TYPE_AXIS_REL, 0.0f, axes, No_mouse, &flagged, true);
+	scale_invert(CC_bind(CID_JOY0, JOY_X_AXIS), 0, CC_TYPE_AXIS_REL, 0.0f, axes, No_mouse, &flagless, true);
 
 	EXPECT_NE(flagged, 0);
 	EXPECT_EQ(flagless, flagged);
@@ -153,27 +181,27 @@ TEST(ControlBindings, FlaglessStickBindOnAxisIsStillAnAxis)
 
 TEST(ControlBindings, OutOfRangeAxisIndexIsIgnored)
 {
-	int axes[CID_JOY_MAX + 1][JOY_NUM_AXES] = {{0}};
+	int axes[CID_JOY_MAX][JOY_NUM_AXES] = {{0}};
 	int out = 0;
-	scale_invert(CC_bind(CID_JOY0, 128, CCF_AXIS), 0, CC_TYPE_AXIS_ABS, 0.0f, axes, &out, true);
-	scale_invert(CC_bind(CID_JOY0, JOY_NUM_AXES, CCF_AXIS), 0, CC_TYPE_AXIS_REL, 0.0f, axes, &out, true);
+	scale_invert(CC_bind(CID_JOY0, 128, CCF_AXIS), 0, CC_TYPE_AXIS_ABS, 0.0f, axes, No_mouse, &out, true);
+	scale_invert(CC_bind(CID_JOY0, JOY_NUM_AXES, CCF_AXIS), 0, CC_TYPE_AXIS_REL, 0.0f, axes, No_mouse, &out, true);
 
 	EXPECT_EQ(out, 0);
 }
 
 TEST(ControlBindings, ReleasedKeyOnAnAxis)
 {
-	int axes[CID_JOY_MAX + 1][JOY_NUM_AXES] = {{0}};
+	int axes[CID_JOY_MAX][JOY_NUM_AXES] = {{0}};
 	int abs_plain = 0;
 	int abs_inverted = 0;
 	int abs_inverted_keys_ignored = 0;
 	int rel_inverted = 0;
 	const CC_bind key(CID_KEYBOARD, KEY_A);
 	const CC_bind inverted_key(CID_KEYBOARD, KEY_A, CCF_INVERTED);
-	scale_invert(key, 0, CC_TYPE_AXIS_ABS, 0.0f, axes, &abs_plain, true);
-	scale_invert(inverted_key, 0, CC_TYPE_AXIS_ABS, 0.0f, axes, &abs_inverted, true);
-	scale_invert(inverted_key, 0, CC_TYPE_AXIS_ABS, 0.0f, axes, &abs_inverted_keys_ignored, false);
-	scale_invert(inverted_key, 0, CC_TYPE_AXIS_REL, 0.0f, axes, &rel_inverted, true);
+	scale_invert(key, 0, CC_TYPE_AXIS_ABS, 0.0f, axes, No_mouse, &abs_plain, true);
+	scale_invert(inverted_key, 0, CC_TYPE_AXIS_ABS, 0.0f, axes, No_mouse, &abs_inverted, true);
+	scale_invert(inverted_key, 0, CC_TYPE_AXIS_ABS, 0.0f, axes, No_mouse, &abs_inverted_keys_ignored, false);
+	scale_invert(inverted_key, 0, CC_TYPE_AXIS_REL, 0.0f, axes, No_mouse, &rel_inverted, true);
 
 	EXPECT_EQ(abs_plain, 0);
 	EXPECT_EQ(abs_inverted, F1_0);
@@ -182,8 +210,8 @@ TEST(ControlBindings, ReleasedKeyOnAnAxis)
 
 	// two binds on one control add up, as two analog binds always have
 	int abs_pair = 0;
-	scale_invert(inverted_key, 0, CC_TYPE_AXIS_ABS, 0.0f, axes, &abs_pair, true);
-	scale_invert(key, 0, CC_TYPE_AXIS_ABS, 0.0f, axes, &abs_pair, true);
+	scale_invert(inverted_key, 0, CC_TYPE_AXIS_ABS, 0.0f, axes, No_mouse, &abs_pair, true);
+	scale_invert(key, 0, CC_TYPE_AXIS_ABS, 0.0f, axes, No_mouse, &abs_pair, true);
 	EXPECT_EQ(abs_pair, F1_0);
 }
 
