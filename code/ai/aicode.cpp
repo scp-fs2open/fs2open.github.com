@@ -2306,7 +2306,7 @@ void evaluate_object_as_nearest_objnum(eval_nearest_objnum *eno)
 
 				// If pursuing, don't pick a target that this ship's type refuses to pursue, or it will park in AIM_NONE holding a target it never attacks.
 				// Only for unconstrained searches: an explicit chase-ship-class/type order should still produce a target even if ai_chase() doesn't chase it.
-				if (eno->for_pursuit && eno->enemy_ship_info_index < 0 && eno->enemy_class_type < 0
+				if (eno->for_pursuit && eno->enemy_ship_info_index < 0 && eno->enemy_class_type < 0 && eno->enemy_turret_wip_index < 0
 					&& ai_declines_pursuit(&Objects[eno->objnum], eno->trial_objp))
 					return;
 
@@ -2586,7 +2586,7 @@ int find_enemy(int objnum, float range, int max_attackers, bool for_pursuit, int
 							if (turret_wip_index < 0 || (ship_get_turret_type_aggregate_hits(target_shipp, turret_wip_index) > 0.0f)) {
 								if (!(target_objp->flags[Object::Object_Flags::Protected])) {
 									// same as get_nearest_objnum: only skip an unpursued target for unconstrained searches
-									if (!for_pursuit || ship_info_index >= 0 || class_type >= 0 || !ai_declines_pursuit(objp, target_objp)) {
+									if (!for_pursuit || ship_info_index >= 0 || class_type >= 0 || turret_wip_index >= 0 || !ai_declines_pursuit(objp, target_objp)) {
 										return target_objnum;
 									}
 								}
