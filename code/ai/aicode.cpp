@@ -15739,7 +15739,7 @@ static void ai_control_info_apply(ai_info *aip)
 	if (aip->ai_override_flags[AI::Maneuver_Override_Flags::Lateral_never_expire] || !timestamp_elapsed(aip->ai_override_lat_timestamp))
 		lateral_maneuver = true;
 
-	if (aip->ai_override_flags[AI::Maneuver_Override_Flags::Rotational_never_expire] || timestamp_elapsed(aip->ai_override_rot_timestamp))
+	if (aip->ai_override_flags[AI::Maneuver_Override_Flags::Rotational_never_expire] || !timestamp_elapsed(aip->ai_override_rot_timestamp))
 		rotational_maneuver = true;
 
 	if (lateral_maneuver || rotational_maneuver) {
