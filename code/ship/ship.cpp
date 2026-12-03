@@ -17773,7 +17773,7 @@ SCP_string ship_return_orders(ship* sp)
 	}
 
 	case AI_GOAL_DESTROY_TURRET_TYPE:
-		if (Weapon_info.in_bounds(aigp->int_data) && (!(Game_mode & GM_MULTIPLAYER) || (Net_player->flags & NETINFO_FLAG_AM_MASTER))) {
+		if (Weapon_info.in_bounds(aigp->int_data) && (!MULTIPLAYER_CLIENT)) { // NOLINT(readability-simplify-boolean-expr): clang doesn't know this is a define
 			outbuf += Weapon_info[aigp->int_data].get_display_name();
 		} else {
 			outbuf += "Turrets";
