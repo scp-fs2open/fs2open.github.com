@@ -85,7 +85,8 @@ class player;
 // isn't warping that ship out itself removes it then; the in-game join ship list also carries each ship's class,
 // which the joiner applies before the ship's flags, and every parse object a class swap changed (by index); each
 // ship record names the parse object the ship was built from (-1 for a ship made during the mission); the support
-// ship create packet carries the ship's name, class, team and shield state
+// ship create packet carries the ship's name, class, team and shield state; the in-game join ship list ends with the
+// server's support ship tally
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64

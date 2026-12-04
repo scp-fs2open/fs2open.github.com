@@ -1559,12 +1559,19 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 		GET_DATA( p_type );
 	}
 
+	int support_tally = 0;
+	if (p_type == INGAME_SHIP_LIST_EOL) {
+		GET_INT(support_tally);
+	}
 	PACKET_SET_SIZE();
 
 	// if we have reached the end of the list and change our network state
 	if ( p_type == INGAME_SHIP_LIST_EOL ) {		
 		// merge all created list
 		obj_merge_created_list();
+
+		// support ships that left or died before the join were never built here, so only the server's count is right
+		The_mission.support_ships.tally = support_tally;
 		ingame_delete_unlisted_ships();
 
 		// fixup player ship stuff
@@ -1772,6 +1779,10 @@ void send_ingame_ships_packet(net_player *player)
 	// end of the ship list!!!
 	p_type = INGAME_SHIP_LIST_EOL;
 	ADD_DATA( p_type );	
+
+	// a support ship still on its way is counted by the joiner itself, when the call is resent or the ship arrives
+	int support_tally = The_mission.support_ships.tally - ((Arriving_support_ship != nullptr) ? 1 : 0);
+	ADD_INT(support_tally);
 	multi_io_send_reliable(player, data, packet_size);
 }
 
