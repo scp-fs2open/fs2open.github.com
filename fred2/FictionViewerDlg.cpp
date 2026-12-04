@@ -96,8 +96,9 @@ void FictionViewerDlg::OnOK()
 		if (!Fiction_viewer_stages.empty())
 			Fiction_viewer_stages.erase(Fiction_viewer_stages.begin());
 
-		// set music
-		Mission_music[SCORE_FICTION_VIEWER] = -1;
+		// the music plays for every stage, so it goes with the last one
+		if (Fiction_viewer_stages.empty())
+			Mission_music[SCORE_FICTION_VIEWER] = -1;
 	}
 	// we have a story file, so save our data
 	else

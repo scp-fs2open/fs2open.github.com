@@ -29,7 +29,7 @@ SexpTreeActions::~SexpTreeActions()
 	open_trees.erase(std::remove(open_trees.begin(), open_trees.end(), this), open_trees.end());
 }
 
-void SexpTreeActions::rename_variable_in_open_trees(const SCP_unordered_map<SCP_string, int>& renamed)
+void SexpTreeActions::refresh_variable_in_open_trees(const SCP_unordered_map<SCP_string, int>& renamed)
 {
 	for (auto* actions : open_tree_actions()) {
 		auto& model = actions->_model;

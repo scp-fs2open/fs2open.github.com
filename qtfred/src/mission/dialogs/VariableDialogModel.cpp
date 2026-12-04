@@ -31,6 +31,7 @@ bool VariableDialogModel::apply()
 	
 	// Apply Variable Changes
 	SCP_vector<std::pair<int, SCP_string>> renamedVariables;
+	SCP_unordered_map<SCP_string, int> changed_indexes;
 
 	// Loop through our new list of deleted variables and remove them from the global state.
 	for (const auto& original_name : m_deleted_variables) {
@@ -57,6 +58,8 @@ bool VariableDialogModel::apply()
 			if (var_info.name != var_info.originalName) {
 				renamedVariables.emplace_back(i, var_info.originalName);
 			}
+			const SCP_string old_text = Sexp_variables[i].text;
+			const int old_type = Sexp_variables[i].type;
 			strcpy_s(Sexp_variables[i].variable_name, var_info.name.c_str());
 			// the stored flags still hold the type the variable was loaded with; the dialog's type is set below
 			Sexp_variables[i].type = var_info.flags & ~(SEXP_VARIABLE_NUMBER | SEXP_VARIABLE_STRING);
@@ -67,6 +70,11 @@ bool VariableDialogModel::apply()
 			} else {
 				strcpy_s(Sexp_variables[i].text, std::to_string(var_info.numberValue).c_str());
 				Sexp_variables[i].type |= SEXP_VARIABLE_NUMBER;
+			}
+
+			if (var_info.name != var_info.originalName || old_text != Sexp_variables[i].text ||
+				old_type != Sexp_variables[i].type) {
+				changed_indexes[var_info.originalName] = i;
 			}
 		} else {
 			// New variable
@@ -94,13 +102,8 @@ bool VariableDialogModel::apply()
 		}
 
 		SexpTreeModel::rename_variable_references(new_names);
-
-		SCP_unordered_map<SCP_string, int> renamed_indexes;
-		for (const auto& renamed : renamedVariables) {
-			renamed_indexes[renamed.second] = renamed.first;
-		}
-		SexpTreeActions::rename_variable_in_open_trees(renamed_indexes);
 	}
+	SexpTreeActions::refresh_variable_in_open_trees(changed_indexes);
 
 	// Apply Container Changes
 	SCP_vector<sexp_container> new_containers;
@@ -115,6 +118,10 @@ bool VariableDialogModel::apply()
 	}
 
 	update_sexp_containers(new_containers, renamed_containers);
+
+	if (_modified) {
+		_editor->missionChanged();
+	}
 
 	return true;
 }
@@ -243,6 +250,17 @@ void VariableDialogModel::sortMap(int containerIndex)
 	}
 }
 
+static int sexp_variable_use_count(const char* variable_name)
+{
+	int count = 0;
+	for (int i = 0; i < Num_sexp_nodes; i++) {
+		if ((Sexp_nodes[i].type & SEXP_FLAG_VARIABLE) && !strcmp(Sexp_nodes[i].text, variable_name)) {
+			count++;
+		}
+	}
+	return count;
+}
+
 bool VariableDialogModel::checkValidity()
 {
 	SCP_string error_message;
@@ -258,12 +276,17 @@ bool VariableDialogModel::checkValidity()
 			error_message += "Duplicate variable name found: \"" + var.name + "\"\n";
 		}
 
-		// the team loadout reads its variables by type, and a mission saved with the wrong one does not load
+		// the team loadout and saved SEXPs keep the type a variable had when they were written, so as in FRED a used
+		// variable keeps its type
 		const int idx = var.originalName.empty() ? -1 : get_index_sexp_variable_name(var.originalName.c_str());
-		if (idx >= 0 && var.is_string != ((Sexp_variables[idx].type & SEXP_VARIABLE_STRING) != 0) &&
-			SexpTreeModel::get_loadout_variable_count(idx) > 0) {
-			error_message +=
-				"The type of variable \"" + var.name + "\" cannot change while the team loadout uses it.\n";
+		if (idx >= 0 && var.is_string != ((Sexp_variables[idx].type & SEXP_VARIABLE_STRING) != 0)) {
+			if (SexpTreeModel::get_loadout_variable_count(idx) > 0) {
+				error_message +=
+					"The type of variable \"" + var.name + "\" cannot change while the team loadout uses it.\n";
+			}
+			if (sexp_variable_use_count(Sexp_variables[idx].variable_name) > 0) {
+				error_message += "The type of variable \"" + var.name + "\" cannot change while SEXPs use it.\n";
+			}
 		}
 	}
 

@@ -121,8 +121,8 @@ public:
 	// Update all references to a renamed/modified variable.
 	// Finds nodes matching old_name and replaces them with updated variable data.
 	void modify_sexp_tree_variable(const char* old_name, int sexp_var_index);
-	// Renames variable nodes (old name -> variable index) in every live tree, since an editor saves its own copy back
-	static void rename_variable_in_open_trees(const SCP_unordered_map<SCP_string, int>& renamed);
+	// Refreshes variable nodes (old name -> variable index) in every live tree, since an editor saves its own copy back
+	static void refresh_variable_in_open_trees(const SCP_unordered_map<SCP_string, int>& renamed);
 	// Rename all container name and container data nodes matching old_name to new_name.
 	// Returns true if any nodes were renamed.
 	bool rename_container_nodes(const SCP_string& old_name, const SCP_string& new_name);
