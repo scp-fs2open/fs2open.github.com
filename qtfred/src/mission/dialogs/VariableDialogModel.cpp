@@ -1,5 +1,6 @@
 #include "VariableDialogModel.h"
 
+#include "missioneditor/sexp_tree_actions.h"
 #include "missioneditor/sexp_tree_model.h"
 #include "parse/sexp.h"
 
@@ -93,6 +94,12 @@ bool VariableDialogModel::apply()
 		}
 
 		SexpTreeModel::rename_variable_references(new_names);
+
+		SCP_unordered_map<SCP_string, int> renamed_indexes;
+		for (const auto& renamed : renamedVariables) {
+			renamed_indexes[renamed.second] = renamed.first;
+		}
+		SexpTreeActions::rename_variable_in_open_trees(renamed_indexes);
 	}
 
 	// Apply Container Changes
