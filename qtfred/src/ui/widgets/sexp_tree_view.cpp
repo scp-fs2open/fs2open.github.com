@@ -3,6 +3,7 @@
 #include "mission/Editor.h"
 #include "mission/EditorViewport.h"
 #include "mission/object.h"
+#include "parse/sexp/SexpHelpIndex.h"
 
 #include <ui/util/menu.h>
 #include <ui/util/SignalBlockers.h>
@@ -1618,8 +1619,9 @@ void sexp_tree_view::startOperatorQuickSearch(QTreeWidgetItem* item, const QStri
 	_opPopupActive = true;
 }
 
-// Filters the operator list widget as the user types. Clears and repopulates _opList with
-// operators from _opAll that contain the text (case-insensitive). Selects the first match.
+// Filters the operator list widget as the user types: name-prefix matches, then name-substring
+// matches, then description matches (SexpHelpIndex, over Sexp_help text) for anything not
+// already found by name. Selects the first match.
 void sexp_tree_view::filterOperatorPopup(const QString& text)
 {
 	_opList->clear();
@@ -1636,12 +1638,46 @@ void sexp_tree_view::filterOperatorPopup(const QString& text)
 		}
 
 		for (const auto& s : _opAll) {
-			if (found_list.insert(s).second && s.contains(text, Qt::CaseInsensitive))
+			// found_list must only gain entries that actually matched 'text' -- it's also used
+			// below to skip description matches already shown by name.
+			if (found_list.find(s) == found_list.end() && s.contains(text, Qt::CaseInsensitive)) {
 				_opList->addItem(s);
+				found_list.insert(s);
+			}
 		}
+
+		addDescriptionMatchesToOperatorPopup(text, found_list);
 	}
 	if (_opList->count() > 0)
 		_opList->setCurrentRow(0);
+}
+
+// Appends description-matched operators (via SexpHelpIndex, over Sexp_help text) to _opList,
+// skipping anything already in 'found_list'. Restricted to operators valid at this node, and
+// capped at that restricted pool's own size rather than a fixed number, so a low-scoring but
+// valid match isn't lost to a cutoff sized for the unrestricted global ranking.
+void sexp_tree_view::addDescriptionMatchesToOperatorPopup(const QString& text, SCP_set<QString>& found_list)
+{
+	SCP_unordered_set<int> allowedOps;
+	for (size_t i = 0; i < Operators.size(); ++i) {
+		if (_opAll.contains(QString::fromStdString(Operators[i].text)))
+			allowedOps.insert(static_cast<int>(i));
+	}
+
+	const auto hits = sexp::sexp_help_index().query(text.toStdString(), allowedOps.size(), &allowedOps);
+	for (const auto& hit : hits) {
+		if (hit.op_index < 0 || static_cast<size_t>(hit.op_index) >= Operators.size())
+			continue;
+
+		const QString opName = QString::fromStdString(Operators[hit.op_index].text);
+		if (found_list.find(opName) != found_list.end())
+			continue;
+
+		found_list.insert(opName);
+		auto* item = new QListWidgetItem(opName, _opList);
+		if (!hit.snippet.empty())
+			item->setToolTip(QString::fromStdString(hit.snippet));
+	}
 }
 
 // Closes the operator quick-search popup and commits the result if confirm is true.
