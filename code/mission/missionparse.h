@@ -542,6 +542,8 @@ extern SCP_vector<p_object> Parse_objects;
 #define POBJ_INDEX(pobjp) (static_cast<int>((pobjp)-Parse_objects.data()))
 
 extern p_object Support_ship_pobj, *Arriving_support_ship;
+extern char Arriving_repair_targets[MAX_AI_GOALS][NAME_LENGTH];
+extern int Num_arriving_repair_targets;
 extern p_object Ship_arrival_list;
 
 // one line of a team loadout: a ship or weapon class (given literally or via a sexp variable)
@@ -627,8 +629,13 @@ void apply_default_custom_data(mission* pm);
 bool mission_maybe_make_ship_arrive(p_object *p_objp, bool force_arrival = false);
 bool mission_maybe_make_wing_arrive(int wingnum, bool force_arrival = false);
 
+p_object *parse_object_find_dock_leader(p_object *pobjp);
+
 // used in squadmate messaging stuff to create wings from reinforcements.
-int parse_wing_create_ships(wing *wingp, int num_to_create, bool force_create = false, bool force_arrival = false, int specific_instance = -1 );
+int parse_wing_create_ships(wing *wingp, int num_to_create, bool force_create = false, bool force_arrival = false, int specific_instance = -1, int skip_mask = -1 );
+
+// a later wave reuses a parse object under the new ship's name, which needs its own registry entry
+void parse_object_register_wave_ship(p_object* p_objp);
 
 // function for getting basic mission data without loading whole mission
 int mission_parse_is_multi(const char *filename, char *mission_name );
@@ -648,6 +655,8 @@ void mission_parse_eval_stuff();
 
 // code to bring in a repair ship.
 void mission_bring_in_support_ship( object *requester_objp );
+// a client takes the name, class, team and shields of a support ship the server made; false if they aren't usable
+bool mission_set_up_server_support_ship(const char* name, int ship_class, int team, bool no_shields);
 int mission_is_support_ship_arriving( void );
 void mission_add_to_arriving_support( object *requester_objp );
 int mission_is_repair_scheduled( object *objp );
