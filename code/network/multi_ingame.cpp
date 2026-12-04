@@ -1561,7 +1561,17 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 
 	int support_tally = 0;
 	if (p_type == INGAME_SHIP_LIST_EOL) {
+		if (offset + static_cast<int>(sizeof(int)) > hinfo->bytes_available) {
+			mprintf(("ABORTING in-game join on a ship list with no support ship tally!\n"));
+			ingame_ships_packet_abort(hinfo);
+			return;
+		}
 		GET_INT(support_tally);
+		if (support_tally < 0) {
+			mprintf(("ABORTING in-game join on a negative support ship tally!\n"));
+			ingame_ships_packet_abort(hinfo);
+			return;
+		}
 	}
 	PACKET_SET_SIZE();
 
@@ -1570,7 +1580,7 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 		// merge all created list
 		obj_merge_created_list();
 
-		// support ships that left or died before the join were never built here, so only the server's count is right
+		// support ships that left or died before the join were never built here; one still on its way is counted later
 		The_mission.support_ships.tally = support_tally;
 		ingame_delete_unlisted_ships();
 
