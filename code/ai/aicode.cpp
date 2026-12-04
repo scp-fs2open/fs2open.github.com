@@ -5629,7 +5629,7 @@ void evade_ship()
 		}
 	} else {
 evade_ship_l1: ;
-		if (aip->ai_evasion > Random::next()*Random::INV_F_MAX_VALUE*100.0f) {
+		if (aip->ai_evasion > frand() * 100.0f) {
 			int	temp;
 			float	scale;
 			float	psrandval;	//	some value close to zero to choose whether to turn right or left.
@@ -15739,7 +15739,7 @@ static void ai_control_info_apply(ai_info *aip)
 	if (aip->ai_override_flags[AI::Maneuver_Override_Flags::Lateral_never_expire] || !timestamp_elapsed(aip->ai_override_lat_timestamp))
 		lateral_maneuver = true;
 
-	if (aip->ai_override_flags[AI::Maneuver_Override_Flags::Rotational_never_expire] || timestamp_elapsed(aip->ai_override_rot_timestamp))
+	if (aip->ai_override_flags[AI::Maneuver_Override_Flags::Rotational_never_expire] || !timestamp_elapsed(aip->ai_override_rot_timestamp))
 		rotational_maneuver = true;
 
 	if (lateral_maneuver || rotational_maneuver) {
@@ -16003,6 +16003,8 @@ void init_ai_object(int objnum)
 	// set lethality to enemy team
 	aip->lethality = 0.0f;
 	aip->ai_override_flags.reset();
+	aip->ai_override_lat_timestamp = 0;
+	aip->ai_override_rot_timestamp = 0;
 	memset(&aip->ai_override_ci,0,sizeof(control_info));
 
 	aip->form_obj_slotnum = -1;
