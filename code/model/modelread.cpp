@@ -1461,7 +1461,7 @@ void maybe_adjust_movement_axis(bool is_rotation, bsp_info *sm)
 	}
 }
 
-void do_movement_sanity_checks(polymodel *pm, int submodel, bool is_rotation, bool is_turret)
+void do_movement_sanity_checks(polymodel *pm, int submodel, bool is_rotation, bool is_turret_barrel)
 {
 	auto sm = &pm->submodel[submodel];
 	auto parent_sm = sm->parent < 0 ? nullptr : &pm->submodel[sm->parent];
@@ -1472,7 +1472,16 @@ void do_movement_sanity_checks(polymodel *pm, int submodel, bool is_rotation, bo
 
 	extract_movement_info(sm, is_rotation, movement_axis_id, movement_axis, movement_type);
 
-	// make sure this is a validly normalized axis - also catch axes that are unspecified or 0,0,0
+	// make sure the axis is actually valid
+	if (!is_valid_vec(movement_axis))
+	{
+		auto str = is_rotation ? "rotation" : "translation";
+
+		Warning(LOCATION, "In %s, submodel '%s' has a %s axis that is not a valid vector!", filename, sm->name, str);
+		*movement_axis = vmd_zero_vector;
+	}
+
+	// make sure this is a normalized axis - also catch axes that are unspecified or 0,0,0
 	// (it would be nice to warn here, but the signal to noise ratio is extremely poor)
 	if (!vm_vec_is_normalized(movement_axis))
 		*movement_type = MOVEMENT_TYPE_NONE;
@@ -1481,34 +1490,43 @@ void do_movement_sanity_checks(polymodel *pm, int submodel, bool is_rotation, bo
 	// (do this before the compatibility check below to prevent doing it twice)
 	maybe_adjust_movement_axis(is_rotation, sm);
 
-	if (is_rotation && is_turret)
+	if (is_rotation && is_turret_barrel)
 	{
+		// note: this block is only reached on the gun part of multipart turrets, not the base; the base submodel runs this function but skips this block
+		Assertion(parent_sm != nullptr, "Unexpected call to do_movement_sanity_checks for a multipart turret barrel with no parent submodel!");
+
 		// important compatibility check: if there are multipart turrets without rotation axes defined, define them
 		// also, some of the retail models got the axes wrong, so fix those :-/
 		// what this boils down to is that we must force turret axes for submodels with frame_of_reference defined
 		//     and also for turrets which don't have their axes set to "other"
+		//     furthermore, if the turret's rotation was reset due to having an invalid axis, we should set it properly
 		auto base = parent_sm;
 		auto gun = sm;
 
 		if (!vm_matrix_equal(base->frame_of_reference, vmd_identity_matrix)
-			|| (base->rotation_axis_id != MOVEMENT_AXIS_OTHER))
+			|| (base->rotation_axis_id != MOVEMENT_AXIS_OTHER)
+			|| (base->rotation_type == MOVEMENT_TYPE_NONE))
 		{
 			base->rotation_axis_id = MOVEMENT_AXIS_Y;
 			base->rotation_axis = vmd_y_vector;
 			base->rotation_type = MOVEMENT_TYPE_TURRET;
 			maybe_adjust_movement_axis(true, base);
 
-			// the base was already checked before this barrel, so its branch, including children checked since, wasn't flagged then
+			// in this code block, the base is the parent submodel, whose `Can_move` may not have been set during its own iteration;
+			// so we need to set the flag now, and this also sets the flag on descendants
 			model_set_submodel_can_move(pm, sm->parent);
 		}
 
 		if (!vm_matrix_equal(gun->frame_of_reference, vmd_identity_matrix)
-			|| (gun->rotation_axis_id != MOVEMENT_AXIS_OTHER))
+			|| (gun->rotation_axis_id != MOVEMENT_AXIS_OTHER)
+			|| (gun->rotation_type == MOVEMENT_TYPE_NONE))
 		{
 			gun->rotation_axis_id = MOVEMENT_AXIS_X;
 			gun->rotation_axis = vmd_x_vector;
 			gun->rotation_type = MOVEMENT_TYPE_TURRET;
 			maybe_adjust_movement_axis(true, gun);
+
+			// in this code block, the gun is the current submodel, whose `Can_move` is set at the bottom of the function (or by the previous block)
 		}
 	}
 
@@ -1594,6 +1612,25 @@ static int pof_read_count(CFILE *fp, const char *filename, const char *what, int
 	}
 
 	return count;
+}
+
+static bool replace_invalid_glow_point_values(glow_point* p)
+{
+	bool replaced = false;
+	if (!is_valid_vec(&p->pnt)) {
+		vm_vec_zero(&p->pnt);
+		replaced = true;
+	}
+	if (!is_valid_vec(&p->norm)) {
+		vm_vec_zero(&p->norm);
+		replaced = true;
+	}
+	// 1.0f is the radius thruster points get when the file has none; 0 would trip the light radius assert
+	if (!std::isfinite(p->radius)) {
+		p->radius = 1.0f;
+		replaced = true;
+	}
+	return replaced;
 }
 
 modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename, ErrorType error_type, model_read_deferred_tasks& subsystemParseList)
@@ -2444,6 +2481,8 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 				char props[MAX_PROP_LEN];
 
 				int gpb_num = pof_read_count(fp, filename, "glow point banks");
+				int invalid_glow_points = 0;
+				int first_bad_bank = -1;
 
 				pm->n_glow_point_banks = gpb_num;
 				pm->glow_point_banks = nullptr;
@@ -2533,7 +2572,19 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 							vm_vec_zero(&temp_vec);
 						p->norm = temp_vec;
 						p->radius = cfread_float( fp);
+						if (replace_invalid_glow_point_values(p)) {
+							invalid_glow_points++;
+							if (first_bad_bank < 0)
+								first_bad_bank = gpb;
+						}
 					}
+				}
+				if (invalid_glow_points > 0) {
+					Warning(LOCATION,
+						"Model '%s': replaced NaN or infinite values in %d glow point(s) (first in bank %d).",
+						filename,
+						invalid_glow_points,
+						first_bad_bank);
 				}
 				break;					
 			 }
@@ -2543,6 +2594,8 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 				pm->n_thrusters = pof_read_count(fp, filename, "thruster banks");
 
 				if (pm->n_thrusters > 0) {
+					int invalid_thruster_points = 0;
+					int first_bad_bank = -1;
 					pm->thrusters = make_shared<thruster_bank[]>(pm->n_thrusters);
 
 					for (i = 0; i < pm->n_thrusters; i++ ) {
@@ -2592,8 +2645,20 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 							} else {
 								p->radius = 1.0f;
 							}
+							if (replace_invalid_glow_point_values(p)) {
+								invalid_thruster_points++;
+								if (first_bad_bank < 0)
+									first_bad_bank = i;
+							}
 						}
 						//mprintf(( "Num slots = %d\n", bank->num_slots ));
+					}
+					if (invalid_thruster_points > 0) {
+						Warning(LOCATION,
+							"Model '%s': replaced NaN or infinite values in %d thruster point(s) (first in bank %d).",
+							filename,
+							invalid_thruster_points,
+							first_bad_bank);
 					}
 				}
 				break;
@@ -2813,6 +2878,34 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 						
 					}
 				}
+
+				{
+					int invalid_verts = 0;
+					int first_bad_path = -1;
+					for (i = 0; i < pm->n_paths; i++) {
+						for (j = 0; j < pm->paths[i].nverts; j++) {
+							mp_vert* v = &pm->paths[i].verts[j];
+							bool bad_pos = !is_valid_vec(&v->pos);
+							bool bad_radius = !std::isfinite(v->radius);
+							if (bad_pos)
+								vm_vec_zero(&v->pos);
+							if (bad_radius)
+								v->radius = 0.0f;
+							if (bad_pos || bad_radius) {
+								invalid_verts++;
+								if (first_bad_path < 0)
+									first_bad_path = i;
+							}
+						}
+					}
+					if (invalid_verts > 0) {
+						Warning(LOCATION,
+							"Model '%s': replaced NaN or infinite values in %d path point(s) (first in path '%s').",
+							filename,
+							invalid_verts,
+							pm->paths[first_bad_path].name);
+					}
+				}
 				break;
 
 			case ID_EYE:					// an eye position(s)
@@ -3023,16 +3116,16 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 				{
 					auto sm = &pm->submodel[submodel];
 
-					bool is_turret = false;
+					bool is_turret_barrel = false;
 					for (const auto& subsystem : subsystemParseList.weapons_subsystems) {
 						if (submodel == subsystem.second.gun_subobj_nr && sm->parent >= 0 && subsystem.first == sm->parent) {
-							is_turret = true;
+							is_turret_barrel = true;
 							break;
 						}
 					}
 
-					do_movement_sanity_checks(pm, submodel, true, is_turret);
-					do_movement_sanity_checks(pm, submodel, false, is_turret);
+					do_movement_sanity_checks(pm, submodel, true, is_turret_barrel);
+					do_movement_sanity_checks(pm, submodel, false, is_turret_barrel);
 				});
 		}
 	}
@@ -3656,6 +3749,19 @@ int model_load(const  char* filename, ship_info* sip, ErrorType error_type, bool
 		auto* tree = model_get_bsp_collision_tree(sm->collision_tree_index);
 		model_collide_parse_bsp(tree, bsp_data, pm->version);
 		Macro_ubyte_bounds = nullptr;
+
+		int invalid_normals = 0;
+		for (int k = 0; k < tree->n_leaves; ++k) {
+			if (!is_valid_vec(&tree->leaf_list[k].plane_norm))
+				invalid_normals++;
+		}
+		// stock MediaVPs models trigger this
+		if (invalid_normals > 0) {
+			mprintf(("Submodel '%s' of model '%s' has polygons with an invalid normal (%d).\n",
+				sm->name,
+				filename,
+				invalid_normals));
+		}
 	}
 
 	// clear bsp_data cache
