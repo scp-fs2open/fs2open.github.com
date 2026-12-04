@@ -17776,7 +17776,7 @@ SCP_string ship_return_orders(ship* sp)
 		if (Weapon_info.in_bounds(aigp->int_data) && (!MULTIPLAYER_CLIENT)) { // NOLINT(readability-simplify-boolean-expr): clang doesn't know this is a define
 			outbuf += Weapon_info[aigp->int_data].get_display_name();
 		} else {
-			outbuf += XSTR("turrets", 1955);;
+			outbuf += XSTR("turrets", 1955);
 		}
 		break;
 
