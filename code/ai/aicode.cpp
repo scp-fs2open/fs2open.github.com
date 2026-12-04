@@ -16003,6 +16003,8 @@ void init_ai_object(int objnum)
 	// set lethality to enemy team
 	aip->lethality = 0.0f;
 	aip->ai_override_flags.reset();
+	aip->ai_override_lat_timestamp = 0;
+	aip->ai_override_rot_timestamp = 0;
 	memset(&aip->ai_override_ci,0,sizeof(control_info));
 
 	aip->form_obj_slotnum = -1;
