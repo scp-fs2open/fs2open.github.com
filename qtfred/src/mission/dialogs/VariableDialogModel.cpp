@@ -276,15 +276,15 @@ bool VariableDialogModel::checkValidity()
 			error_message += "Duplicate variable name found: \"" + var.name + "\"\n";
 		}
 
-		// the team loadout and saved SEXPs keep the type a variable had when they were written, so as in FRED a used
-		// variable keeps its type
+		// existing uses keep the argument type they were written with, so a used variable cannot change type
 		const int idx = var.originalName.empty() ? -1 : get_index_sexp_variable_name(var.originalName.c_str());
 		if (idx >= 0 && var.is_string != ((Sexp_variables[idx].type & SEXP_VARIABLE_STRING) != 0)) {
 			if (SexpTreeModel::get_loadout_variable_count(idx) > 0) {
 				error_message +=
 					"The type of variable \"" + var.name + "\" cannot change while the team loadout uses it.\n";
 			}
-			if (sexp_variable_use_count(Sexp_variables[idx].variable_name) > 0) {
+			if (sexp_variable_use_count(Sexp_variables[idx].variable_name) > 0 ||
+				SexpTreeActions::count_variable_in_open_trees(Sexp_variables[idx].variable_name) > 0) {
 				error_message += "The type of variable \"" + var.name + "\" cannot change while SEXPs use it.\n";
 			}
 		}

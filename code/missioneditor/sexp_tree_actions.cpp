@@ -62,6 +62,25 @@ void SexpTreeActions::refresh_variable_in_open_trees(const SCP_unordered_map<SCP
 	}
 }
 
+int SexpTreeActions::count_variable_in_open_trees(const char* variable_name)
+{
+	int count = 0;
+	for (const auto* actions : open_tree_actions()) {
+		for (const auto& node : actions->_model.tree_nodes) {
+			if (!(node.type & SEXPT_VARIABLE)) {
+				continue;
+			}
+
+			char name[SEXP_TREE_NODE_TEXT_SIZE];
+			get_variable_name_from_sexp_tree_node_text(node.text, name);
+			if (!strcmp(name, variable_name)) {
+				count++;
+			}
+		}
+	}
+	return count;
+}
+
 void SexpTreeActions::set_node_flags(int node_index, int flags)
 {
 	_model.tree_nodes[node_index].flags = flags;
