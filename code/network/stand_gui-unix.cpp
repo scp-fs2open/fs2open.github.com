@@ -692,7 +692,7 @@ static void *webserverCallback(enum mg_event event, struct mg_connection *conn) 
         if (webserverApiRequest(conn, ri)) {
             return const_cast<char*>("");
         }
-        // with no +webui_root there are no web UI files, so anything that isn't an API call is not found
+        // answer every non-API request here, so mongoose never reaches its OPTIONS, PUT or DELETE handling
         if (webuiFilesDisabled) {
             sendResponse(conn, std::string(), HTTP_404_NOT_FOUND);
             return const_cast<char*>("");
@@ -711,6 +711,7 @@ void webapi_shutdown() {
     if (webserverContext) {
         mprintf(("Webapi shutting down\n"));
         mg_stop(webserverContext);
+        webserverContext = nullptr;
     }
 }
 
@@ -729,10 +730,10 @@ void std_configLoaded(multi_global_options *options) {
     sprintf(buffer, "%d", options->webapiPort);
 
     webuiFilesDisabled = options->webuiRootDirectory.empty();
-    // mongoose maps every request onto the document root before our callback runs, and nothing can exist under /dev/null
-    const char *documentRoot = webuiFilesDisabled ? "/dev/null" : options->webuiRootDirectory.c_str();
+    // mongoose maps requests onto the root before our callback; nothing exists under /dev/null/, even for "*"
+    const char *documentRoot = webuiFilesDisabled ? "/dev/null/" : options->webuiRootDirectory.c_str();
 
-    // "$" matches only an empty path, which mongoose never builds, so no file is run as CGI or SSI
+    // "$" never gives match_prefix the positive result CGI and SSI need, so no file is run as either
     const char *mgOptions[] = {
         "listening_ports", buffer,
         "document_root", documentRoot,
@@ -742,7 +743,7 @@ void std_configLoaded(multi_global_options *options) {
         "ssi_pattern", "$",
         NULL };
 
-    mprintf(("Webapi starting on port: %d with document root at: %s\n", options->webapiPort, options->webuiRootDirectory.c_str()));
+    mprintf(("Webapi starting on port: %d with document root at: %s\n", options->webapiPort, documentRoot));
 
     webserverContext = mg_start(&webserverCallback, NULL, mgOptions);
 }
