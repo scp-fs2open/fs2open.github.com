@@ -392,6 +392,9 @@ private:
 	};
 	SCP_vector<PendingCommandBuffer> m_pendingCommandBuffers;
 	size_t m_pendingUploadBytes = 0;
+	static constexpr size_t MAX_PENDING_UPLOADS = 64;
+	// signaled fences available for reuse by the next upload
+	SCP_vector<vk::Fence> m_freeUploadFences;
 
 	vk::Device m_device;
 	vk::PhysicalDevice m_physicalDevice;
@@ -460,6 +463,8 @@ void vulkan_bm_page_in_start();
 void vulkan_bm_page_in_prepare();
 int vulkan_bm_make_render_target(int handle, int* width, int* height, int* bpp, int* mm_lvl, int flags);
 int vulkan_bm_set_render_target(int handle, int face);
+bool vulkan_screen_layer_begin(int bitmap);
+void vulkan_screen_layer_end();
 void vulkan_update_texture(int bitmap_handle, int bpp, const ubyte* data, int width, int height);
 ubyte* vulkan_get_bitmap_from_texture(int bitmap_num, int* width_out, int* height_out);
 
