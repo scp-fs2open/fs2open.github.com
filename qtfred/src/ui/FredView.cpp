@@ -11,6 +11,10 @@
 #include <QMessageBox>
 #include <QDebug>
 #include <QKeyEvent>
+#include <QAbstractSpinBox>
+#include <QApplication>
+#include <QComboBox>
+#include <QLineEdit>
 #include <QProcess>
 #include <QSignalBlocker>
 #include <QSettings>
@@ -87,6 +91,21 @@ SCP_string cmdline_build_string();
 
 namespace {
 
+// Tab is the Next Object shortcut, but in a text field or combo box it moves to the next field
+bool acceptTabInField(QKeyEvent* keyEvent)
+{
+	if (keyEvent->key() != Qt::Key_Tab || keyEvent->modifiers() != Qt::NoModifier) {
+		return false;
+	}
+	auto* focused = QApplication::focusWidget();
+	if (qobject_cast<QLineEdit*>(focused) == nullptr && qobject_cast<QAbstractSpinBox*>(focused) == nullptr &&
+		qobject_cast<QComboBox*>(focused) == nullptr) {
+		return false;
+	}
+	keyEvent->accept();
+	return true;
+}
+
 template<typename T>
 void copyActionSettings(QAction* action, T* target) {
 	Q_ASSERT(action->isCheckable());
@@ -94,25 +113,6 @@ void copyActionSettings(QAction* action, T* target) {
 	// Double negate so that integers get promoted to a "true" boolean
 	action->setChecked(!!(*target));
 }
-
-// Tab is the Next Object shortcut; on these fields it moves to the next field instead
-class TabMovesFocus : public QObject {
-public:
-	using QObject::QObject;
-
-protected:
-	bool eventFilter(QObject* watched, QEvent* event) override
-	{
-		if (event->type() == QEvent::ShortcutOverride) {
-			auto* keyEvent = static_cast<QKeyEvent*>(event);
-			if (keyEvent->key() == Qt::Key_Tab && keyEvent->modifiers() == Qt::NoModifier) {
-				event->accept();
-				return true;
-			}
-		}
-		return QObject::eventFilter(watched, event);
-	}
-};
 
 // A translucent overlay that sweeps a soft white gleam left-to-right across
 // the status bar as its progress goes 0 -> 1. Used to celebrate a mission save.
@@ -345,6 +345,7 @@ void FredView::setEditor(Editor* editor, EditorViewport* viewport) {
 	// Scene Browser dock panel
 	_browserPanel = new SceneBrowserPanel(this, _viewport);
 	addDockWidget(Qt::LeftDockWidgetArea, _browserPanel);
+	_browserPanel->installEventFilter(this);
 	enforceSideDockAreas();
 
 	// Keep the Scene Browser toggle action in sync with the dock's visibility
@@ -376,6 +377,8 @@ void FredView::setEditor(Editor* editor, EditorViewport* viewport) {
 	addToolBar(Qt::TopToolBarArea, ui->toolBar);
 	addToolBarBreak(Qt::TopToolBarArea);
 	addToolBar(Qt::TopToolBarArea, ui->contextToolBar);
+	ui->toolBar->installEventFilter(this);
+	ui->contextToolBar->installEventFilter(this);
 	ui->toolBar->setVisible(true);
 	ui->contextToolBar->setVisible(true);
 
@@ -1265,6 +1268,7 @@ void FredView::quickRenameCurrentObject() {
 
 void FredView::initializeTransformBar() {
 	_transformToolBar = ui->transformToolBar;
+	_transformToolBar->installEventFilter(this);
 	_transformToolBar->setContextMenuPolicy(Qt::PreventContextMenu);
 	_transformToolBar->setVisible(true);
 
@@ -1370,8 +1374,7 @@ void FredView::initializeTransformBar() {
 	_transformLabel->setMinimumWidth(24);
 	_transformToolBar->addWidget(_transformLabel);
 
-	auto* tabFilter = new TabMovesFocus(_transformToolBar);
-	auto makeSpinBox = [this, tabFilter](QLabel*& lbl, const QString& axisName, QDoubleSpinBox*& sb) {
+	auto makeSpinBox = [this](QLabel*& lbl, const QString& axisName, QDoubleSpinBox*& sb) {
 		lbl = new QLabel(axisName, _transformToolBar);
 		lbl->setContentsMargins(4, 0, 2, 0);
 		_transformToolBar->addWidget(lbl);
@@ -1380,7 +1383,6 @@ void FredView::initializeTransformBar() {
 		sb->setRange(-99999.9, 99999.9);
 		sb->setFixedWidth(90);
 		sb->setKeyboardTracking(false);
-		sb->installEventFilter(tabFilter);
 		_transformToolBar->addWidget(sb);
 		connect(sb, &QDoubleSpinBox::editingFinished, this, &FredView::onTransformEditingFinished);
 	};
@@ -2274,6 +2276,9 @@ bool FredView::event(QEvent* event) {
 			event->accept();
 			return true;
 		}
+		if (acceptTabInField(keyEvent)) {
+			return true;
+		}
 		return QMainWindow::event(event);
 	}
 	case QEvent::WindowActivate:
@@ -2285,6 +2290,15 @@ bool FredView::event(QEvent* event) {
 	default:
 		return QMainWindow::event(event);
 	}
+}
+
+bool FredView::eventFilter(QObject* watched, QEvent* event)
+{
+	// a floating panel or toolbar is its own window, so its key events never reach FredView::event
+	if (event->type() == QEvent::ShortcutOverride && acceptTabInField(static_cast<QKeyEvent*>(event))) {
+		return true;
+	}
+	return QMainWindow::eventFilter(watched, event);
 }
 void FredView::changeEvent(QEvent* event) {
 	QMainWindow::changeEvent(event);
