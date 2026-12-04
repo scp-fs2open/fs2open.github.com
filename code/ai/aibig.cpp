@@ -17,6 +17,7 @@
 #include "io/timer.h"
 #include "math/staticrand.h"
 #include "mission/missionparse.h"
+#include "model/model.h"
 #include "object/objcollide.h"
 #include "object/object.h"
 #include "ship/afterburner.h"
@@ -1758,6 +1759,30 @@ void ai_big_strafe_avoid()
 	accelerate_ship(aip, 1.0f);
 }
 
+// Under Fix_standard_strafe, a retreat is done once Pl_objp is at least strafe_retreat_box_dist from En_objp's bounding box.
+// The retreat goal point sits exactly that far out, so this is reached no later than the goal point itself, and it still
+// holds if a fast ship flies past the goal point instead of passing within 70 units of it.
+static bool ai_big_strafe_retreat_far_enough()
+{
+	if (!The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_standard_strafe])
+		return false;
+	if (En_objp == nullptr || En_objp->type != OBJ_SHIP)
+		return false;
+
+	const polymodel *pm = model_get(Ship_info[Ships[En_objp->instance].ship_info_index].model_num);
+	if (pm == nullptr)
+		return false;
+
+	// Pl_objp's position in En_objp's frame, and the nearest point of the box to it
+	vec3d rel, local, nearest;
+	vm_vec_sub(&rel, &Pl_objp->pos, &En_objp->pos);
+	vm_vec_rotate(&local, &rel, &En_objp->orient);
+	for (int i = 0; i < 3; ++i)
+		nearest.a1d[i] = MIN(MAX(local.a1d[i], pm->mins.a1d[i]), pm->maxs.a1d[i]);
+
+	return vm_vec_dist(&local, &nearest) >= The_mission.ai_profile()->strafe_retreat_box_dist;
+}
+
 // move towards aip->goal_point in an evasive manner
 void ai_big_strafe_retreat1()
 {
@@ -1768,7 +1793,7 @@ void ai_big_strafe_retreat1()
 	aip = &Ai_info[Ships[Pl_objp->instance].ai_index];
 
 	dist = vm_vec_dist_quick(&Pl_objp->pos, &aip->goal_point);
-	if ( dist < 70 ) {
+	if ( dist < 70 || ai_big_strafe_retreat_far_enough() ) {
 		aip->submode = AIS_STRAFE_POSITION;
 		aip->submode_start_time = Missiontime;
 //		nprintf(("Alan","Ship %s entering AIS_STRAFE_POSITION\n", Ships[aip->shipnum].ship_name));
@@ -1820,7 +1845,7 @@ void ai_big_strafe_retreat2()
 	}
 
 	dist = vm_vec_dist_quick(&Pl_objp->pos, &aip->goal_point);
-	if ( dist < 70 ) {
+	if ( dist < 70 || ai_big_strafe_retreat_far_enough() ) {
 		aip->submode = AIS_STRAFE_POSITION;
 		aip->submode_start_time = Missiontime;
 //		nprintf(("Alan","Ship %s entering AIS_STRAFE_POSITION\n", Ships[aip->shipnum].ship_name));
