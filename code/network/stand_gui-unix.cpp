@@ -271,6 +271,8 @@ static void sendResponse(mg_connection *conn, std::string const& data, HttpStatu
     if (data.length() > 0) {
         headerStream << "Content-Length: " << data.length() << "\r\n";
         headerStream << "Content-Type: application/json\r\n\r\n";
+    } else {
+        headerStream << "Content-Length: 0\r\n\r\n";
     }
 
     std::string resultString;
@@ -675,6 +677,8 @@ static bool webserverApiRequest(mg_connection *conn, const mg_request_info *ri) 
     return false;
 }
 
+static bool webuiFilesDisabled = true;
+
 static void *webserverCallback(enum mg_event event, struct mg_connection *conn) {
     const struct mg_request_info *ri = mg_get_request_info(conn);
 
@@ -688,8 +692,8 @@ static void *webserverCallback(enum mg_event event, struct mg_connection *conn) 
         if (webserverApiRequest(conn, ri)) {
             return const_cast<char*>("");
         }
-        // with no +webui_root the document root is "", so mongoose would map the URL onto the filesystem
-        if (Multi_options_g.webuiRootDirectory.empty()) {
+        // with no +webui_root there are no web UI files, so anything that isn't an API call is not found
+        if (webuiFilesDisabled) {
             sendResponse(conn, std::string(), HTTP_404_NOT_FOUND);
             return const_cast<char*>("");
         }
@@ -724,10 +728,18 @@ void std_configLoaded(multi_global_options *options) {
     char buffer[16];
     sprintf(buffer, "%d", options->webapiPort);
 
+    webuiFilesDisabled = options->webuiRootDirectory.empty();
+    // mongoose maps every request onto the document root before our callback runs, and nothing can exist under /dev/null
+    const char *documentRoot = webuiFilesDisabled ? "/dev/null" : options->webuiRootDirectory.c_str();
+
+    // "$" matches only an empty path, which mongoose never builds, so no file is run as CGI or SSI
     const char *mgOptions[] = {
         "listening_ports", buffer,
-        "document_root", options->webuiRootDirectory.c_str(),
+        "document_root", documentRoot,
         "num_threads", "4",
+        "enable_directory_listing", "no",
+        "cgi_pattern", "$",
+        "ssi_pattern", "$",
         NULL };
 
     mprintf(("Webapi starting on port: %d with document root at: %s\n", options->webapiPort, options->webuiRootDirectory.c_str()));
