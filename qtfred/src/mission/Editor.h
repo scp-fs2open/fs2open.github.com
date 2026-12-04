@@ -223,6 +223,8 @@ class Editor : public QObject {
 	// DA 1/7/99 These ship names are not variables
 	int rename_ship(int ship, const char* name, bool update_display_name = true);
 
+	void add_ship_to_wing(int ship, int wing);
+
 	/**
 	 * @brief Delete a whole wing, leaving ships intact but wingless.
 	 *
