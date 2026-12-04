@@ -134,7 +134,7 @@ void scale_invert(const CC_bind& bind,
 	int action,
 	CC_type type,
 	float frame_time,
-	int (&axis_in)[CID_JOY_MAX][JOY_NUM_AXES],
+	const int (&axis_in)[CID_JOY_MAX][JOY_NUM_AXES],
 	const float (&mouse_in)[JOY_NUM_AXES],
 	int* axis_out,
 	bool buttons_live);
