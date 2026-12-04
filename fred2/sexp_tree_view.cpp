@@ -172,6 +172,12 @@ void sexp_tree_view::reset_handles()
 		tree_nodes[i].handle = nullptr;
 }
 
+BOOL sexp_tree_view::DeleteAllItems()
+{
+	reset_handles();
+	return CTreeCtrl::DeleteAllItems();
+}
+
 // initializes and creates a tree from a given sexp startpoint.
 void sexp_tree_view::load_tree(int index, const char *deflt)
 {

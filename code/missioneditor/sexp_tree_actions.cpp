@@ -51,7 +51,10 @@ void SexpTreeActions::rename_variable_in_open_trees(const SCP_unordered_map<SCP_
 			snprintf(node.text, sizeof(node.text), "%s(%s)", variable.variable_name, variable.text);
 			node.type &= ~(SEXPT_NUMBER | SEXPT_STRING);
 			node.type |= (variable.type & SEXP_VARIABLE_NUMBER) ? SEXPT_NUMBER : SEXPT_STRING;
-			actions->_ui.ui_set_item_text(node.handle, node.text);
+			// a node outside the category or item the editor shows has no widget item
+			if (node.handle != nullptr) {
+				actions->_ui.ui_set_item_text(node.handle, node.text);
+			}
 			if (model.modified != nullptr) {
 				*model.modified = 1;
 			}
