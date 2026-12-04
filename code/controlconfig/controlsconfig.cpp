@@ -3041,7 +3041,6 @@ int check_control(int id, int key)
  * @param[in,out]   val     raw axis value in, maybe inverted axis value out
  */
 template <typename T>
-inline
 void maybe_invert(bool inv, CC_type type, T &val)
 {
 	if (!inv) {
