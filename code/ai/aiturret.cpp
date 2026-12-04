@@ -1506,6 +1506,10 @@ ship_subsys *aifft_find_turret_subsys(const object *objp, const ship_subsys *ssp
 			continue;
 		}
 		
+		if (pss->flags[Ship::Subsystem_Flags::Turret_protected]) {
+			continue;
+		}
+
 		switch (psub->type) {
 		case SUBSYSTEM_WEAPONS:
 			aifft_list[aifft_list_size] = pss;
