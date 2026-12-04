@@ -271,6 +271,8 @@ static void sendResponse(mg_connection *conn, std::string const& data, HttpStatu
     if (data.length() > 0) {
         headerStream << "Content-Length: " << data.length() << "\r\n";
         headerStream << "Content-Type: application/json\r\n\r\n";
+    } else {
+        headerStream << "Content-Length: 0\r\n\r\n";
     }
 
     std::string resultString;
@@ -675,6 +677,8 @@ static bool webserverApiRequest(mg_connection *conn, const mg_request_info *ri) 
     return false;
 }
 
+static bool webuiFilesDisabled = true;
+
 static void *webserverCallback(enum mg_event event, struct mg_connection *conn) {
     const struct mg_request_info *ri = mg_get_request_info(conn);
 
@@ -685,8 +689,15 @@ static void *webserverCallback(enum mg_event event, struct mg_connection *conn) 
         break;
     }
     case MG_NEW_REQUEST: {
-        bool requestHandled = webserverApiRequest(conn, ri);
-        return requestHandled ? const_cast<char*>("") : NULL;
+        if (webserverApiRequest(conn, ri)) {
+            return const_cast<char*>("");
+        }
+        // answer every non-API request here, so mongoose never reaches its OPTIONS, PUT or DELETE handling
+        if (webuiFilesDisabled) {
+            sendResponse(conn, std::string(), HTTP_404_NOT_FOUND);
+            return const_cast<char*>("");
+        }
+        return nullptr;
     }
     default:
         break;
@@ -700,6 +711,7 @@ void webapi_shutdown() {
     if (webserverContext) {
         mprintf(("Webapi shutting down\n"));
         mg_stop(webserverContext);
+        webserverContext = nullptr;
     }
 }
 
@@ -717,13 +729,21 @@ void std_configLoaded(multi_global_options *options) {
     char buffer[16];
     sprintf(buffer, "%d", options->webapiPort);
 
+    webuiFilesDisabled = options->webuiRootDirectory.empty();
+    // mongoose maps requests onto the root before our callback; nothing exists under /dev/null/, even for "*"
+    const char *documentRoot = webuiFilesDisabled ? "/dev/null/" : options->webuiRootDirectory.c_str();
+
+    // "$" never gives match_prefix the positive result CGI and SSI need, so no file is run as either
     const char *mgOptions[] = {
         "listening_ports", buffer,
-        "document_root", options->webuiRootDirectory.c_str(),
+        "document_root", documentRoot,
         "num_threads", "4",
+        "enable_directory_listing", "no",
+        "cgi_pattern", "$",
+        "ssi_pattern", "$",
         NULL };
 
-    mprintf(("Webapi starting on port: %d with document root at: %s\n", options->webapiPort, options->webuiRootDirectory.c_str()));
+    mprintf(("Webapi starting on port: %d with document root at: %s\n", options->webapiPort, documentRoot));
 
     webserverContext = mg_start(&webserverCallback, NULL, mgOptions);
 }
