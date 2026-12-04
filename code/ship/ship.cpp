@@ -12540,7 +12540,7 @@ bool in_autoaim_fov(ship *shipp, int bank_to_fire, object *obj)
 	const bool autoaim_convergence_flagged = ((sip->aiming_flags[Object::Aiming_Flags::Autoaim_convergence]) || (winfo_p->aiming_flags[Object::Aiming_Flags::Autoaim_convergence]));
 
 	// with accurate autoaim, the ai_profiles player autoaim FOV applies only to player ships, never to AI ones
-	const bool accurate_autoaim = The_mission.ai_profile()->flags[AI::Profile_Flags::Use_accurate_autoaim_and_converge];
+	const bool accurate_autoaim = The_mission.ai_profile()->flags[AI::Profile_Flags::Use_accurate_autoaim_and_convergence];
 	const float player_autoaim_fov = (!accurate_autoaim || Objects[shipp->objnum].flags[Object::Object_Flags::Player_ship]) ? The_mission.ai_profile()->player_autoaim_fov[Game_skill_level] : 0.0f;
 
 	// Now check that we have a target and an FOV value
@@ -12753,7 +12753,7 @@ int ship_fire_primary(object * obj, int force, bool rollback_shot)
 		const bool auto_convergence_flagged = ((sip->aiming_flags[Object::Aiming_Flags::Auto_convergence]) || (winfo_p->aiming_flags[Object::Aiming_Flags::Auto_convergence]));
 
 		// with accurate autoaim, the ai_profiles player autoaim FOV applies only to player ships, never to AI ones
-		const bool accurate_autoaim = The_mission.ai_profile()->flags[AI::Profile_Flags::Use_accurate_autoaim_and_converge];
+		const bool accurate_autoaim = The_mission.ai_profile()->flags[AI::Profile_Flags::Use_accurate_autoaim_and_convergence];
 		const float player_autoaim_fov = (!accurate_autoaim || obj->flags[Object::Object_Flags::Player_ship]) ? The_mission.ai_profile()->player_autoaim_fov[Game_skill_level] : 0.0f;
 
 		// Now add in other checks like difficulty and game mode as appropriate. Also make sure we have a target and an FOV if necessary.

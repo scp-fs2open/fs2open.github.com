@@ -209,7 +209,7 @@ namespace AI {
 									// b) a dynamic chase saves previous_mode/previous_submode; it and strafe entry leave them alone during an ongoing dynamic goal (evading a weapon still overwrites them, which is harmless since the evade resume re-processes orders);
 									// c) resuming guard duty discards any subsystem target and path left over from the interruption;
 									// d) a ship ordered to guard itself, or to guard a wing it leads (including one that becomes leader mid-mission), treats that goal as unachievable instead of holding it forever
-		Use_accurate_autoaim_and_converge,	// a) autoaim and auto convergence compute their lead from the firing ship rather than from the player's ship;
+		Use_accurate_autoaim_and_convergence,	// a) autoaim and auto convergence compute their lead from the firing ship rather than from the player's ship;
 											// b) the player autoaim FOV applies only to player ships, never to AI ones;
 											// c) every gun in a bank converges on the same point, rather than each gun converging along the previous gun's direction
 
