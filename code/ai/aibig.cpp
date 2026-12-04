@@ -17,6 +17,7 @@
 #include "io/timer.h"
 #include "math/staticrand.h"
 #include "mission/missionparse.h"
+#include "model/model.h"
 #include "object/objcollide.h"
 #include "object/object.h"
 #include "ship/afterburner.h"
@@ -1434,6 +1435,32 @@ void ai_big_attack_get_data(vec3d *enemy_pos, float *dist_to_enemy, float *dot_t
 	*enemy_pos = predicted_enemy_pos;
 }
 
+// Under Fix_standard_strafe, Pl_objp is "far enough" once it is at least strafe_retreat_box_dist from En_objp's bounding box.
+// This is the outer edge of a strafe run: a retreat ends here (the retreat goal point sits exactly this far out, so it is reached
+// no later than the goal point, and still holds if a fast ship flies past the goal point), and a retreat cannot start from here,
+// so the collide time/distance checks cannot send a ship that has just finished retreating straight back into a retreat.
+static bool ai_big_strafe_retreat_far_enough()
+{
+	if (!The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_standard_strafe])
+		return false;
+	if (En_objp == nullptr || En_objp->type != OBJ_SHIP)
+		return false;
+
+	const polymodel *pm = model_get(Ship_info[Ships[En_objp->instance].ship_info_index].model_num);
+	if (pm == nullptr)
+		return false;
+
+	// Pl_objp's position in En_objp's frame, and the nearest point of the box to it
+	vec3d rel, local, nearest;
+	vm_vec_sub(&rel, &Pl_objp->pos, &En_objp->pos);
+	vm_vec_rotate(&local, &rel, &En_objp->orient);
+	for (int i = 0; i < 3; ++i)
+		nearest.a1d[i] = MIN(MAX(local.a1d[i], pm->mins.a1d[i]), pm->maxs.a1d[i]);
+
+	float retreat_dist = The_mission.ai_profile()->strafe_retreat_box_dist;
+	return vm_vec_dist_squared(&local, &nearest) >= retreat_dist * retreat_dist;
+}
+
 // check to see if Pl_objp has gotten too close to attacking point.. if so, break off by entering
 // AIS_STRAFE_RETREAT
 static bool ai_big_strafe_maybe_retreat(const vec3d *target_pos)
@@ -1456,7 +1483,7 @@ static bool ai_big_strafe_maybe_retreat(const vec3d *target_pos)
 		vec3d vec_to_tpos;
 		vm_vec_normalized_dir(&vec_to_tpos, target_pos, &Pl_objp->pos);
 		float dot = vm_vec_dot(&vec_to_tpos, &Pl_objp->orient.vec.fvec);
-		if (dot <= 0.0f) {
+		if (dot <= 0.0f || ai_big_strafe_retreat_far_enough()) {
 			collide_time = false;
 			collide_distance = false;
 		} else {
@@ -1768,7 +1795,7 @@ void ai_big_strafe_retreat1()
 	aip = &Ai_info[Ships[Pl_objp->instance].ai_index];
 
 	dist = vm_vec_dist_quick(&Pl_objp->pos, &aip->goal_point);
-	if ( dist < 70 ) {
+	if ( dist < 70 || ai_big_strafe_retreat_far_enough() ) {
 		aip->submode = AIS_STRAFE_POSITION;
 		aip->submode_start_time = Missiontime;
 //		nprintf(("Alan","Ship %s entering AIS_STRAFE_POSITION\n", Ships[aip->shipnum].ship_name));
@@ -1820,7 +1847,7 @@ void ai_big_strafe_retreat2()
 	}
 
 	dist = vm_vec_dist_quick(&Pl_objp->pos, &aip->goal_point);
-	if ( dist < 70 ) {
+	if ( dist < 70 || ai_big_strafe_retreat_far_enough() ) {
 		aip->submode = AIS_STRAFE_POSITION;
 		aip->submode_start_time = Missiontime;
 //		nprintf(("Alan","Ship %s entering AIS_STRAFE_POSITION\n", Ships[aip->shipnum].ship_name));
