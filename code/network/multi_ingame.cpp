@@ -1734,7 +1734,7 @@ void process_ingame_ship_request_packet(ubyte *data, header *hinfo)
 	int code;
 	object *objp;
 	int offset = HEADER_LENGTH;
-	int team, slot_index, i;
+	int i;
 	uint respawn_count;
 	ubyte val, num_secondary_banks, num_primary_banks;
 	p_object *pobj;
@@ -1849,14 +1849,6 @@ void process_ingame_ship_request_packet(ubyte *data, header *hinfo)
 		Player_obj->flags.set(Object::Object_Flags::Player_ship);
 		Player_obj->flags.set(Object::Object_Flags::Physics);
 		multi_assign_player_ship( MY_NET_PLAYER_NUM, objp, Ships[objp->instance].ship_info_index );
-
-		// must change the ship type and weapons.  An ingame joiner know about the default class
-		// and weapons for a ship, but these could have changed.
-		multi_ts_get_team_and_slot(Player_ship->ship_name, &team, &slot_index);
-		Assert( team != -1 );
-		Assert( slot_index != -1 );
-		change_ship_type(objp->instance, Wss_slots_teams[team][slot_index].ship_class);
-		wl_bash_ship_weapons(&Player_ship->weapons,&Wss_slots_teams[team][slot_index]);
 
 		// get the parse object for it and assign the respawn count
 		pobj = mission_parse_get_arrival_ship( objp->net_signature );
