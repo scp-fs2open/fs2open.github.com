@@ -1202,6 +1202,8 @@ add_file_folder("Parse\\\\SEXP"
 	parse/sexp/sexp_lookup.h
 	parse/sexp/SEXPParameterExtractor.cpp
 	parse/sexp/SEXPParameterExtractor.h
+	parse/sexp/SexpHelpIndex.cpp
+	parse/sexp/SexpHelpIndex.h
 )
 
 # Particle files
