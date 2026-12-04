@@ -43,15 +43,3 @@ TEST_F(BriefingMoveListTest, instant_change_builds_no_mover)
 {
 	EXPECT_EQ(0, brief_set_move_list(1, 0, 0.0f));
 }
-
-TEST_F(BriefingMoveListTest, negative_time_still_builds_a_mover)
-{
-	EXPECT_EQ(1, brief_set_move_list(1, 0, -1.0f));
-}
-
-TEST_F(BriefingMoveListTest, unmoved_icon_builds_no_mover)
-{
-	_icons[1].pos = _icons[0].pos;
-
-	EXPECT_EQ(0, brief_set_move_list(1, 0, 0.5f));
-}

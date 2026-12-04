@@ -67,6 +67,7 @@ TEST_F(ScriptingAsyncRunTest, runWithErroredAwait)
 	this->EvalTestScript();
 }
 
+// assumes no earlier test left the game state stack running; a test that starts it has to tear it down
 TEST_F(ScriptingAsyncRunTest, runOnFrameExecutorWithoutGameState)
 {
 	this->EvalTestScript();

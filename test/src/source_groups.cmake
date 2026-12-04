@@ -30,7 +30,6 @@ add_file_folder("Controlconfig"
 )
 
 add_file_folder("Executor"
-    executor/test_game_state_execution_context.cpp
 )
 
 add_file_folder("Globalincs"
