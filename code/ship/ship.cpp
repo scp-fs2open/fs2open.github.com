@@ -12539,8 +12539,9 @@ bool in_autoaim_fov(ship *shipp, int bank_to_fire, object *obj)
 	const bool autoaim_flagged = ((sip->aiming_flags[Object::Aiming_Flags::Autoaim]) || (winfo_p->aiming_flags[Object::Aiming_Flags::Autoaim]));
 	const bool autoaim_convergence_flagged = ((sip->aiming_flags[Object::Aiming_Flags::Autoaim_convergence]) || (winfo_p->aiming_flags[Object::Aiming_Flags::Autoaim_convergence]));
 
-	// the ai_profiles player autoaim FOV applies only to player ships, never to AI ones
-	const float player_autoaim_fov = Objects[shipp->objnum].flags[Object::Object_Flags::Player_ship] ? The_mission.ai_profile()->player_autoaim_fov[Game_skill_level] : 0.0f;
+	// with accurate autoaim, the ai_profiles player autoaim FOV applies only to player ships, never to AI ones
+	const bool accurate_autoaim = The_mission.ai_profile()->flags[AI::Profile_Flags::Use_accurate_autoaim_and_converge];
+	const float player_autoaim_fov = (!accurate_autoaim || Objects[shipp->objnum].flags[Object::Object_Flags::Player_ship]) ? The_mission.ai_profile()->player_autoaim_fov[Game_skill_level] : 0.0f;
 
 	// Now check that we have a target and an FOV value
 	has_converging_autoaim = ((autoaim_convergence_flagged || (player_autoaim_fov > 0.0f && !( Game_mode & GM_MULTIPLAYER ))) && aip->target_objnum != -1);
@@ -12751,8 +12752,9 @@ int ship_fire_primary(object * obj, int force, bool rollback_shot)
 		const bool autoaim_convergence_flagged = ((sip->aiming_flags[Object::Aiming_Flags::Autoaim_convergence]) || (winfo_p->aiming_flags[Object::Aiming_Flags::Autoaim_convergence]));
 		const bool auto_convergence_flagged = ((sip->aiming_flags[Object::Aiming_Flags::Auto_convergence]) || (winfo_p->aiming_flags[Object::Aiming_Flags::Auto_convergence]));
 
-		// the ai_profiles player autoaim FOV applies only to player ships, never to AI ones
-		const float player_autoaim_fov = obj->flags[Object::Object_Flags::Player_ship] ? The_mission.ai_profile()->player_autoaim_fov[Game_skill_level] : 0.0f;
+		// with accurate autoaim, the ai_profiles player autoaim FOV applies only to player ships, never to AI ones
+		const bool accurate_autoaim = The_mission.ai_profile()->flags[AI::Profile_Flags::Use_accurate_autoaim_and_converge];
+		const float player_autoaim_fov = (!accurate_autoaim || obj->flags[Object::Object_Flags::Player_ship]) ? The_mission.ai_profile()->player_autoaim_fov[Game_skill_level] : 0.0f;
 
 		// Now add in other checks like difficulty and game mode as appropriate. Also make sure we have a target and an FOV if necessary.
 		has_converging_autoaim = ((autoaim_convergence_flagged || (player_autoaim_fov > 0.0f && !( Game_mode & GM_MULTIPLAYER ))) && aip->target_objnum != -1);
@@ -12969,8 +12971,8 @@ int ship_fire_primary(object * obj, int force, bool rollback_shot)
 				firing_orient = firing_orient * obj->orient;
 			}
 
-			// firing_orient is overwritten for each firing point below, so keep the bank's own forward
-			// vector for convergence; otherwise each gun would converge along the previous gun's direction
+			// firing_orient is overwritten for each firing point below, so with accurate convergence keep the bank's
+			// own forward vector; otherwise each gun converges along the previous gun's direction
 			const vec3d base_firing_fvec = firing_orient.vec.fvec;
 
 			bool in_automatic_aim_fov = false;
@@ -12989,10 +12991,15 @@ int ship_fire_primary(object * obj, int force, bool rollback_shot)
 					time_to_target = dist_to_target / winfo_p->max_speed;
 				}
 
-				// the lead must be measured from the ship that is firing, 
-				// whether it is the local player, another player in multi, or an AI ship
+				// With accurate autoaim, the lead is measured from the ship that is firing, whether it is the local player,
+				// another player in multi, or an AI ship.  Otherwise, the original behavior is kept: player ships measure
+				// from themselves (which circumvents an old bug that prevented autoaim from working in multi), but any other
+				// ship measures from Player_obj, so AI ships lead as if they were wherever the player is.
+				// A player joining a game in progress has no ship yet, so in that case measure from the shooter.
+				object* object_to_send = (accurate_autoaim || obj->flags[Object::Object_Flags::Player_ship] || Player_obj == nullptr) ? obj : Player_obj;
+
 				vm_vec_scale_add(&predicted_target_pos, &target_position, &target_velocity_vec, time_to_target);
- 				polish_predicted_target_pos(winfo_p, &Objects[aip->target_objnum], &target_position, &predicted_target_pos, dist_to_target, &last_delta_vec, 1, obj);
+				polish_predicted_target_pos(winfo_p, &Objects[aip->target_objnum], &target_position, &predicted_target_pos, dist_to_target, &last_delta_vec, 1, object_to_send);
 				vm_vec_sub(&plr_to_target_vec, &predicted_target_pos, &obj->pos);
 
 				if (has_autoaim) {
@@ -13344,7 +13351,7 @@ int ship_fire_primary(object * obj, int force, bool rollback_shot)
 								vec3d target_vec, firing_vec, convergence_offset;
 
 								// make sure vector is of the set length
-								vm_vec_copy_normalize(&target_vec, &base_firing_fvec);
+								vm_vec_copy_normalize(&target_vec, accurate_autoaim ? &base_firing_fvec : &firing_orient.vec.fvec);
 								if (auto_convergence_flagged && (aip->target_objnum != -1)) {
 									// auto convergence
 									vm_vec_scale(&target_vec, dist_to_aim);
