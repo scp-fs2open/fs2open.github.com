@@ -8,47 +8,54 @@
 
 // Sexp tree action logic — action execution that bridges model and UI.
 
-static SCP_vector<SexpTreeActions*> Open_tree_actions;
+// built on first use, since FRED's global ship and wing editors can register before this file's statics exist
+static SCP_vector<SexpTreeActions*>& open_tree_actions()
+{
+	static SCP_vector<SexpTreeActions*> open_trees;
+	return open_trees;
+}
 
 // Construct with references to the shared model (tree node data) and the
 // UI callback interface (widget updates). Both must outlive this object.
 SexpTreeActions::SexpTreeActions(SexpTreeModel& model, ISexpTreeUI& ui)
 	: _model(model), _ui(ui)
 {
-	Open_tree_actions.push_back(this);
+	open_tree_actions().push_back(this);
 }
 
 SexpTreeActions::~SexpTreeActions()
 {
-	Open_tree_actions.erase(std::remove(Open_tree_actions.begin(), Open_tree_actions.end(), this), Open_tree_actions.end());
+	auto& open_trees = open_tree_actions();
+	open_trees.erase(std::remove(open_trees.begin(), open_trees.end(), this), open_trees.end());
 }
 
 void SexpTreeActions::rename_variable_in_open_trees(const SCP_unordered_map<SCP_string, int>& renamed)
 {
-	for (auto* actions : Open_tree_actions) {
+	for (auto* actions : open_tree_actions()) {
 		auto& model = actions->_model;
-		const int old_item_index = model.item_index;
 
-		// each node is looked up by its old name once, so two variables that trade names do not collide
-		for (int idx = 0; idx < static_cast<int>(model.tree_nodes.size()); idx++) {
-			if (!(model.tree_nodes[idx].type & SEXPT_VARIABLE)) {
+		// only the text and value type change; validating a node here would see siblings that still hold an old name
+		for (auto& node : model.tree_nodes) {
+			if (!(node.type & SEXPT_VARIABLE)) {
 				continue;
 			}
 
-			SCP_string name = model.tree_nodes[idx].text;
-			name = name.substr(0, name.find('('));
+			char name[SEXP_TREE_NODE_TEXT_SIZE];
+			get_variable_name_from_sexp_tree_node_text(node.text, name);
 			const auto it = renamed.find(name);
 			if (it == renamed.cend()) {
 				continue;
 			}
 
-			const int var_idx = it->second;
-			const int type = (Sexp_variables[var_idx].type & SEXP_VARIABLE_NUMBER) ? SEXPT_NUMBER : SEXPT_STRING;
-			model.item_index = idx;
-			actions->replace_variable_data(var_idx, type | SEXPT_VALID | SEXPT_VARIABLE);
+			const sexp_variable& variable = Sexp_variables[it->second];
+			snprintf(node.text, sizeof(node.text), "%s(%s)", variable.variable_name, variable.text);
+			node.type &= ~(SEXPT_NUMBER | SEXPT_STRING);
+			node.type |= (variable.type & SEXP_VARIABLE_NUMBER) ? SEXPT_NUMBER : SEXPT_STRING;
+			actions->_ui.ui_set_item_text(node.handle, node.text);
+			if (model.modified != nullptr) {
+				*model.modified = 1;
+			}
 		}
-
-		model.item_index = old_item_index;
 	}
 }
 
