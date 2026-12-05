@@ -44,6 +44,18 @@ bool isShipType(int type)
 	return type == OBJ_SHIP || type == OBJ_START;
 }
 
+// The value that a box shows for an object: the position, or the heading, pitch, and bank in degrees
+double objectValue(int objnum, int axis, bool rotateMode)
+{
+	if (rotateMode) {
+		angles ang{};
+		vm_extract_angles_matrix(&ang, &Objects[objnum].orient);
+		const float angle = (axis == 0) ? ang.h : (axis == 1) ? ang.p : ang.b;
+		return fl_degrees(angle);
+	}
+	return Objects[objnum].pos.a1d[axis];
+}
+
 // Selects the item with the given data value, without a signal
 void selectByData(QComboBox* combo, int value)
 {
@@ -60,14 +72,15 @@ class StepSpinBox : public QDoubleSpinBox {
   public:
 	using QDoubleSpinBox::QDoubleSpinBox;
 
-	std::function<void()> onStep;
+	// Gets the value before the step
+	std::function<void(double)> onStep;
 
 	void stepBy(int steps) override
 	{
 		const double before = value();
 		QDoubleSpinBox::stepBy(steps);
 		if (value() != before && onStep) {
-			onStep();
+			onStep(before);
 		}
 	}
 };
@@ -225,7 +238,7 @@ void TransformToolBar::addWidgets()
 		_toolbar->addWidget(label);
 
 		auto* stepBox = new StepSpinBox(_toolbar);
-		stepBox->onStep = [this, axis]() { applyStep(axis); };
+		stepBox->onStep = [this, axis](double before) { applyStep(axis, before); };
 		box = stepBox;
 		box->setDecimals(BOX_DECIMALS);
 		box->setRange(-POSITION_LIMIT, POSITION_LIMIT);
@@ -297,30 +310,21 @@ void TransformToolBar::updateBoxes(bool valid, bool rotateMode, bool editable)
 		rotateMode ? tr("B") : tr("Z")};
 	const double limit = rotateMode ? ANGLE_LIMIT : POSITION_LIMIT;
 
-	float values[3] = {};
-	if (valid) {
-		if (rotateMode) {
-			angles ang{};
-			vm_extract_angles_matrix(&ang, &Objects[_editor->currentObject].orient);
-			values[0] = fl_degrees(ang.h);
-			values[1] = fl_degrees(ang.p);
-			values[2] = fl_degrees(ang.b);
-		} else {
-			const vec3d& pos = Objects[_editor->currentObject].pos;
-			values[0] = pos.xyz.x;
-			values[1] = pos.xyz.y;
-			values[2] = pos.xyz.z;
-		}
-	}
+	// Change the range only when the mode changes. A setRange() call on each update stops the auto-repeat of a
+	// held arrow button after one step.
+	const bool rangeChanged = limit != _boxLimit;
+	_boxLimit = limit;
 
 	for (int axis = 0; axis < 3; ++axis) {
 		auto* box = _boxes[axis];
 		_axisLabels[axis]->setText(axisNames[axis]);
-		box->setRange(-limit, limit);
+		if (rangeChanged) {
+			box->setRange(-limit, limit);
+		}
 		box->setEnabled(editable);
 		// Do not change the value while the user types in the box
 		if (valid && !box->hasFocus()) {
-			box->setValue(values[axis]);
+			box->setValue(objectValue(_editor->currentObject, axis, rotateMode));
 		}
 	}
 }
@@ -448,9 +452,11 @@ bool TransformToolBar::eventFilter(QObject* watched, QEvent* event)
 
 	switch (event->type()) {
 	case QEvent::FocusIn: {
-		// The focus also comes back after a popup or a window change. The edit then continues, so keep the record.
+		// The focus also comes back after a popup. The edit then continues, so keep the record. After a window
+		// change, for example a modal dialog that moved the object, the update showed the new value in the box.
+		// Thus start a new record, so that a typed value is compared with the value that the box shows.
 		const auto reason = static_cast<QFocusEvent*>(event)->reason();
-		if (reason != Qt::PopupFocusReason && reason != Qt::ActiveWindowFocusReason) {
+		if (reason != Qt::PopupFocusReason) {
 			_edit = {_editor->currentObject, _viewport->Editing_mode, box->value()};
 		}
 		break;
@@ -488,17 +494,28 @@ bool TransformToolBar::editIsCurrent() const
 	return _editor->currentObject == _edit.object && _viewport->Editing_mode == _edit.mode;
 }
 
-void TransformToolBar::applyStep(int axis)
+void TransformToolBar::applyStep(int axis, double before)
 {
 	// The box shows the value of the current object: the update gives a box with the focus back to the viewport
 	// when the object or the mode changes. Thus the step is for the current object, also if the box did not have
-	// the focus before the step.
-	_edit.object = _editor->currentObject;
-	_edit.mode = _viewport->Editing_mode;
-	applyValue(axis, _boxes[axis]->value());
+	// the focus before the step. The value before the step is the start value, so that a step with Local on
+	// moves each object by exactly one step.
+	auto* box = _boxes[axis];
+	_edit = {_editor->currentObject, _viewport->Editing_mode, before};
+
+	const int curObj = _editor->currentObject;
+	if (query_valid_object(curObj) && Objects[curObj].flags[Object::Object_Flags::Locked_from_editing]) {
+		// applyValue() refuses a locked object. Show the value of the object again.
+		QSignalBlocker blocker(box);
+		box->setValue(objectValue(curObj, axis, _viewport->Editing_mode == CursorMode::Rotating));
+		_edit.startValue = box->value();
+		return;
+	}
+
+	applyValue(axis, box->value());
 
 	// A later Enter must not apply the same value again
-	_edit.startValue = _boxes[axis]->value();
+	_edit.startValue = box->value();
 }
 
 void TransformToolBar::applyValue(int axis, double value)
@@ -529,17 +546,10 @@ void TransformToolBar::applyValue(int axis, double value)
 
 	auto angleOf = [axis](angles& a) -> float& { return (axis == 0) ? a.h : (axis == 1) ? a.p : a.b; };
 
-	float current;
-	if (rotateMode) {
-		angles ang{};
-		vm_extract_angles_matrix(&ang, &Objects[curObj].orient);
-		current = fl_degrees(angleOf(ang));
-	} else {
-		current = Objects[curObj].pos.a1d[axis];
-	}
-
 	const auto newValue = static_cast<float>(value);
-	const float delta   = newValue - current;
+	// Local on: the change of the box value. The box shows a rounded value, so a delta from the exact value of
+	// the object would make a step up to 0.005 shorter.
+	const auto delta    = static_cast<float>(value - _edit.startValue);
 
 	auto apply = [&](object* p) {
 		if (rotateMode) {
@@ -552,13 +562,20 @@ void TransformToolBar::applyValue(int axis, double value)
 		}
 	};
 
-	// Change all the objects first, then move the docked partners
+	// Change all the objects first, then move the docked partners. Start with the current object, so that it
+	// keeps the value in the box. If a docked partner of the current object is also marked, its object_moved()
+	// call then puts the current object back at the same place. With another order, an Enter on an unchanged
+	// value moved a docked pair by the dock offset.
 	if (isMulti) {
 		for (object* p = GET_FIRST(&obj_used_list); p != END_OF_LIST(&obj_used_list); p = GET_NEXT(p)) {
 			if (p->flags[Object::Object_Flags::Marked])
 				apply(p);
 		}
-		marked_objects_moved();
+		object_moved(&Objects[curObj]);
+		for (object* p = GET_FIRST(&obj_used_list); p != END_OF_LIST(&obj_used_list); p = GET_NEXT(p)) {
+			if (p != &Objects[curObj] && p->flags[Object::Object_Flags::Marked])
+				object_moved(p);
+		}
 	} else {
 		apply(&Objects[curObj]);
 		object_moved(&Objects[curObj]);
