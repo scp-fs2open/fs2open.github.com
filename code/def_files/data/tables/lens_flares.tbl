@@ -55,7 +55,10 @@
 ;   brighter, neutral-grey ghosts).
 ; - $Intensity:, blade counts/rotation/curvature and the starburst settings are
 ;   artistic; the shipped values were calibrated visually in the F3 lab
-;   (Render options -> Lens flare options) against retail suns.
+;   (Render options -> Lens flare options) against retail suns. $Intensity:
+;   calibrates the ghosts only: the starburst of each lens has the brightness of
+;   the default $Intensity: (0.2). A sexp or a mission that changes the intensity
+;   scales the starburst by the same factor as the ghosts.
 ; - $Anamorphic Squeeze: stretches every ghost and the starburst horizontally,
 ;   for the oval-ghost anamorphic look; 1.0 (the default, and what every lens
 ;   below uses) is a spherical lens and costs nothing. 2.0 matches a classic 2x

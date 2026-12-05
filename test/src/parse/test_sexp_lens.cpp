@@ -3,6 +3,7 @@
 #include <parse/sexp.h>
 
 #include <graphics/lens_flare.h>
+#include <mission/missionparse.h>
 #include <util/FSTestFixture.h>
 
 #include <algorithm>
@@ -222,8 +223,8 @@ TEST_F(SexpLensTableTest, FlareStrengthBaselineIgnoresLiveOverrides)
 
 	const graphics::lens_settings tabled = graphics::lens_flare_resolve_settings(idx, {});
 
-	graphics::lens_overrides mission;
-	mission.intensity = tabled.intensity * 2.0f;
+	graphics::lens_overrides mission_overrides;
+	mission_overrides.intensity = tabled.intensity * 2.0f;
 
 	// a sexp that faded the flare out to nothing
 	graphics::lens_overrides& live = graphics::lens_flare_overrides();
@@ -232,9 +233,47 @@ TEST_F(SexpLensTableTest, FlareStrengthBaselineIgnoresLiveOverrides)
 	graphics::lens_flare_overrides_changed();
 	ASSERT_FLOAT_EQ(graphics::lens_flare_effective_settings(idx).intensity, 0.0f);
 
-	const graphics::lens_settings base = graphics::lens_flare_resolve_settings(idx, mission);
+	const graphics::lens_settings base = graphics::lens_flare_resolve_settings(idx, mission_overrides);
 	EXPECT_FLOAT_EQ(base.intensity, tabled.intensity * 2.0f);
 	EXPECT_FLOAT_EQ(base.ghost_brightness, tabled.ghost_brightness);
+
+	graphics::lens_flare_reset_for_level();
+}
+
+// The two tests above set the overrides by hand. This one runs the operator itself,
+// so that it also checks the argument order and the baseline that the operator uses.
+TEST_F(SexpLensTableTest, FlareStrengthOperatorScalesAgainstTheBaseline)
+{
+	init_sexp();
+	The_mission.camera_lens_overrides = graphics::lens_overrides();
+
+	const int idx = graphics::lens_flare_lookup("angenieux_100mm");
+	ASSERT_GE(idx, 0);
+	graphics::lens_flare_switch_to("angenieux_100mm");
+	const graphics::lens_settings tabled = graphics::lens_flare_resolve_settings(idx, {});
+
+	auto expect_scaled = [&tabled, idx](float factor, int max_ghosts) {
+		const graphics::lens_settings now = graphics::lens_flare_effective_settings(idx);
+		EXPECT_FLOAT_EQ(now.intensity, tabled.intensity * factor);
+		EXPECT_FLOAT_EQ(now.ghost_brightness, tabled.ghost_brightness * factor);
+		EXPECT_FLOAT_EQ(now.starburst_brightness, tabled.starburst_brightness * factor);
+		EXPECT_FLOAT_EQ(now.starburst_scale, tabled.starburst_scale * factor);
+		EXPECT_EQ(now.max_ghosts, max_ghosts);
+		EXPECT_EQ(now.aperture, tabled.aperture);
+	};
+
+	run_sexp("( set-lens-flare-strength 50 50 50 50 5 )");
+	expect_scaled(0.5f, 5);
+
+	// A repeated call gives the same values. It does not halve them again.
+	run_sexp("( set-lens-flare-strength 50 50 50 50 5 )");
+	expect_scaled(0.5f, 5);
+
+	// 0 and then 100 restore the baseline. An argument that is not given keeps its value.
+	run_sexp("( set-lens-flare-strength 0 0 0 0 )");
+	expect_scaled(0.0f, 5);
+	run_sexp("( set-lens-flare-strength 100 100 100 100 )");
+	expect_scaled(1.0f, 5);
 
 	graphics::lens_flare_reset_for_level();
 }
