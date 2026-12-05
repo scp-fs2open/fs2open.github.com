@@ -1,0 +1,168 @@
+#include "mission/GraphicsSettings.h"
+
+#include <cmdline/cmdline.h>
+#include <mod_table/mod_table.h>
+#include <options/OptionsManager.h>
+
+#include <QSettings>
+
+#include <algorithm>
+#include <cmath>
+
+namespace fso::fred {
+
+namespace {
+
+const char* SETTINGS_GROUP = "Preferences";
+
+const char* KEY_POST_PROCESSING = "view_enable_post_processing";
+const char* KEY_SHADOW_QUALITY = "view_graphics_shadow_quality";
+const char* KEY_SHADOW_CONTACT_HARDENING = "view_graphics_shadow_contact_hardening";
+const char* KEY_AA_MODE = "view_graphics_aa_mode";
+const char* KEY_TEXTURE_FILTER = "view_graphics_texture_filter";
+const char* KEY_ANISOTROPY = "view_graphics_anisotropy";
+const char* KEY_GAMMA = "view_graphics_gamma";
+
+// A settings file can be hand-edited or left over from a build with a different set of values, so
+// anything that ends up in an enum or a fixed value list gets checked rather than cast blindly.
+template <typename T>
+T readEnum(const QSettings& settings, const char* key, T fallback, T highest)
+{
+	const int raw = settings.value(key, static_cast<int>(fallback)).toInt();
+
+	if (raw < 0 || raw > static_cast<int>(highest)) {
+		return fallback;
+	}
+
+	return static_cast<T>(raw);
+}
+
+bool isAnisotropyLevel(float value)
+{
+	if (!std::isfinite(value) || value < 1.0f || value > 1024.0f) {
+		return false;
+	}
+	const auto level = static_cast<int>(value);
+	return static_cast<float>(level) == value && (level & (level - 1)) == 0;
+}
+
+} // namespace
+
+bool GraphicsSettings::operator==(const GraphicsSettings& rhs) const
+{
+	return enablePostProcessing == rhs.enablePostProcessing && shadowQuality == rhs.shadowQuality &&
+	       shadowContactHardening == rhs.shadowContactHardening &&
+	       aaMode == rhs.aaMode && gamma == rhs.gamma &&
+	       textureFilter == rhs.textureFilter && anisotropy == rhs.anisotropy;
+}
+
+GraphicsSettings GraphicsSettings::load()
+{
+	GraphicsSettings out;
+
+	QSettings settings;
+	settings.beginGroup(SETTINGS_GROUP);
+
+	out.enablePostProcessing = settings.value(KEY_POST_PROCESSING, out.enablePostProcessing).toBool();
+	// Without a saved choice, keep the values that parse_cmdline() and mod_table_init() set before this call:
+	// -enable_shadows, -aa, or the $Shadow Quality Default: of a mod.
+	out.shadowQuality = readEnum(settings, KEY_SHADOW_QUALITY, Shadow_quality, ShadowQuality::Ultra);
+	out.shadowContactHardening =
+		settings.value(KEY_SHADOW_CONTACT_HARDENING, out.shadowContactHardening).toBool();
+	out.aaMode = readEnum(settings, KEY_AA_MODE, Gr_aa_mode, AntiAliasMode::SMAA_Ultra);
+
+	// A hand-edited value must stay in the range of the dialog's spin box
+	if (settings.contains(KEY_GAMMA)) {
+		bool ok = false;
+		const float gamma = settings.value(KEY_GAMMA).toFloat(&ok);
+		if (ok && std::isfinite(gamma)) {
+			out.gamma = std::clamp(gamma, MIN_GAMMA, MAX_GAMMA);
+		}
+	}
+
+	if (settings.contains(KEY_TEXTURE_FILTER)) {
+		out.textureFilter = settings.value(KEY_TEXTURE_FILTER).toInt() != 0 ? 1 : 0;
+	}
+
+	// Only a power of two of at least 1 is a level. Any other value means "no choice".
+	if (settings.contains(KEY_ANISOTROPY)) {
+		bool ok = false;
+		const float anisotropy = settings.value(KEY_ANISOTROPY).toFloat(&ok);
+		if (ok && isAnisotropyLevel(anisotropy)) {
+			out.anisotropy = anisotropy;
+		}
+	}
+
+	settings.endGroup();
+
+	return out;
+}
+
+void GraphicsSettings::save() const
+{
+	QSettings settings;
+	settings.beginGroup(SETTINGS_GROUP);
+
+	settings.setValue(KEY_POST_PROCESSING, enablePostProcessing);
+	settings.setValue(KEY_SHADOW_QUALITY, static_cast<int>(shadowQuality));
+	settings.setValue(KEY_SHADOW_CONTACT_HARDENING, shadowContactHardening);
+	settings.setValue(KEY_AA_MODE, static_cast<int>(aaMode));
+	settings.setValue(KEY_GAMMA, gamma);
+
+	// Don't write the sentinels back out -- an absent key is what keeps the engine default in play.
+	if (textureFilter != NO_TEXTURE_FILTER_CHOICE) {
+		settings.setValue(KEY_TEXTURE_FILTER, textureFilter);
+	}
+
+	if (anisotropy != NO_ANISOTROPY_CHOICE) {
+		settings.setValue(KEY_ANISOTROPY, anisotropy);
+	}
+
+	settings.endGroup();
+}
+
+void GraphicsSettings::applyLive() const
+{
+	Gr_aa_mode = aaMode;
+
+	// qtFRED does not load the engine options, so nothing else writes this global. The shadow
+	// code reads it on each frame, thus the change applies immediately. If the GPU cannot do
+	// contact hardening, shadow_contact_hardening_enabled() ignores this value.
+	Shadow_contact_hardening_enabled = shadowContactHardening;
+	gr_set_gamma(gamma);
+}
+
+GraphicsSettings GraphicsSettings::applyBeforeGrInit()
+{
+	const GraphicsSettings settings = load();
+
+	Shadow_quality = settings.shadowQuality;
+
+	auto* options = options::OptionsManager::instance();
+
+	// Overrides are in-memory only, so they steer this session's gr_init() without touching the
+	// config file the game reads its own graphics settings from.
+	if (settings.textureFilter != NO_TEXTURE_FILTER_CHOICE) {
+		options->setOverride("Graphics.TextureFilter", std::to_string(settings.textureFilter), "qtFRED Preferences");
+
+		// When a mod turns off the in-game options, the engine does not read the override. It
+		// reads Gr_texture_filter_override, so set that value also. It is in memory only.
+		if (!Using_in_game_options) {
+			Gr_texture_filter_override = settings.textureFilter;
+		}
+	}
+
+	if (settings.anisotropy != NO_ANISOTROPY_CHOICE) {
+		options->setOverride("Graphics.Anisotropy", std::to_string(settings.anisotropy), "qtFRED Preferences");
+
+		// When a mod turns off the in-game options, the engine does not read the override. It
+		// reads the command-line level, so set that value also. It is in memory only.
+		if (!Using_in_game_options) {
+			Cmdline_aniso_level = static_cast<int>(settings.anisotropy);
+		}
+	}
+
+	return settings;
+}
+
+} // namespace fso::fred
