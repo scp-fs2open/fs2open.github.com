@@ -5164,6 +5164,8 @@ void send_ai_info_update_packet( object *objp, char what, object * other_objp )
 
 		ADD_INT( static_cast<int>(aigp->ai_mode) );
 		ADD_INT( aigp->ai_submode );
+		ADD_INT( aigp->int_data );
+		ADD_FLOAT( aigp->float_data );
 
 		shipnum = -1;
 		if ( aigp->target_name != NULL )
@@ -5207,6 +5209,8 @@ void process_ai_info_update_packet( ubyte *data, header *hinfo)
 	int offset = HEADER_LENGTH;
 	ai_goal_mode mode;
 	int int_mode, submode;
+	int int_data;
+	float float_data;
 	ushort net_signature, other_net_signature;
 	object *objp, *other_objp;
 	ai_info *aip;
@@ -5254,6 +5258,8 @@ void process_ai_info_update_packet( ubyte *data, header *hinfo)
 		GET_INT( int_mode );
 		mode = int_to_ai_goal_mode(int_mode);
 		GET_INT( submode );
+		GET_INT( int_data );
+		GET_FLOAT( float_data );
 		GET_USHORT( other_net_signature );
 
 		if ( mode == AI_GOAL_DOCK || mode == AI_GOAL_REARM_REPAIR ) {
@@ -5271,6 +5277,8 @@ void process_ai_info_update_packet( ubyte *data, header *hinfo)
 		aigp = &aip->goals[aip->active_goal];
 		aigp->ai_mode = mode;
 		aigp->ai_submode = submode;
+		aigp->int_data = int_data;
+		aigp->float_data = float_data;
 
 		// for docking, add the docker and dockee index to the active goal
 		if ( mode == AI_GOAL_DOCK || mode == AI_GOAL_REARM_REPAIR ) {
