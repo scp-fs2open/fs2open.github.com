@@ -130,7 +130,9 @@ scoped to your changed lines rather than `clang-format -i` on the whole file.
 ## Language and portability
 
 - Use `nullptr`, not `NULL`, on each line that you add or change. Do not change
-  legacy `NULL` lines that you do not touch.
+  legacy `NULL` lines that you do not touch. CI enforces this: the `modernize-*`
+  group in `.clang-tidy` includes `modernize-use-nullptr`, and clang-tidy examines
+  the changed lines.
 - For numeric casts, use the macros in `code/math/floating.h` (for example `i2fl()`,
   `fl2i()`, `sz2i()`) when one applies. Otherwise, use a C++ cast, not a C-style cast.
 - In format strings, use `SIZE_T_ARG` for `size_t` and `PTRDIFF_T_ARG` for
@@ -267,6 +269,12 @@ following:
   performing build tasks.
 - Update a module guide or skill only when your change makes something in it false.
   Do not put unrelated documentation edits into a PR (one PR, one topic).
+- Before you write about a mod in a PR, an issue, a commit message, a code comment, or
+  a test, find out if the mod is public. If you cannot find out, ask the user. A
+  contributor can find an engine bug while they work on a mod that is not public yet.
+  Do not name that mod, and do not include its file names, its table entries, its
+  assets, or its story. Describe the bug with retail data, a public mod, or a minimal
+  test case.
 
 ## Useful references
 
