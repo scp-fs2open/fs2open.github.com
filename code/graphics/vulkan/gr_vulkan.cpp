@@ -424,10 +424,10 @@ void vulkan_end_offscreen_frame()
 		// much as the memory: sync objects are stamped with it, and UniformBufferManager's segment
 		// fences can only ever resolve if it moves.
 		renderer->endOffscreenFrame();
-	}
 
-	if (auto* descriptorManager = getDescriptorManager()) {
-		descriptorManager->beginFrame();
+		// The same recycle as setupFrame(): reset the descriptor pools of the slot and drop the draw
+		// manager's cached sets with them. Without the second part, the next draw bound freed sets.
+		renderer->resetFrameSlotDescriptors();
 	}
 
 	if (auto* deletionQueue = getDeletionQueue()) {

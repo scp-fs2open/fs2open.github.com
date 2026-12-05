@@ -811,4 +811,10 @@ bool VulkanRenderer::recreateSwapChain(VulkanPresentTarget& target)
 	return true;
 }
 
+vk::Extent2D wantedSwapChainExtent(const VulkanPresentTarget& target, const vk::SurfaceCapabilitiesKHR& capabilities)
+{
+	const vk::Extent2D window = windowExtent(target);
+	return chooseSwapChainExtent(capabilities, window.width, window.height);
+}
+
 } // namespace graphics::vulkan

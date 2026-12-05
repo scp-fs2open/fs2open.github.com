@@ -86,19 +86,18 @@ void VulkanRenderer::waitForFrameSlot(uint32_t slot)
 
 void VulkanRenderer::waitOrReport(VulkanRenderFrame& frame, const char* what)
 {
-	constexpr uint64_t PROBE_NS = 200000000ULL;    // 0.2s -- far longer than any real frame
-	constexpr uint64_t GIVE_UP_NS = 2000000000ULL; // 2s more before calling it wedged
+	constexpr uint64_t PROBE_NS = 200000000ULL; // 0.2s -- far longer than any real frame
 
 	if (frame.waitForFinish(PROBE_NS)) {
 		return;
 	}
 
-	mprintf(("Vulkan: still waiting on %s after 0.2s; the queue looks wedged.\n", what));
-
-	if (!frame.waitForFinish(GIVE_UP_NS)) {
-		Error(LOCATION, "Vulkan: %s never completed. This is a renderer synchronisation bug, not bad data.",
-			what);
-	}
+	// A long hitch (a driver shader compile, a paused debugger, a slow GPU under load) can also take
+	// this long, so do not stop the game. Write a log line and wait without a limit, as before the
+	// per-target sync objects.
+	mprintf(("Vulkan: still waiting on %s after 0.2s.\n", what));
+	frame.waitForFinish();
+	mprintf(("Vulkan: %s completed.\n", what));
 }
 
 void VulkanRenderer::acquireNextSwapChainImage()
@@ -141,7 +140,13 @@ void VulkanRenderer::acquireNextSwapChainImage()
 		// has finished before it is signalled again.
 		auto& acquire = m_current->acquireSemaphores[m_current->nextAcquire];
 		if (acquire.consumer != nullptr) {
-			waitOrReport(*acquire.consumer, "the frame that last presented with this acquire semaphore");
+			// There are more acquire semaphores than frame slots, so the slot of the consumer can hold a
+			// later frame now. That frame waited for the slot fence first, so the consumer's submit has
+			// completed. Wait only while the slot fence still guards the consumer's submit. Otherwise
+			// each frame would wait for the GPU work of the frame before it.
+			if (acquire.consumer->getSubmittedFrameNumber() == acquire.consumerFrame) {
+				waitOrReport(*acquire.consumer, "the frame that last presented with this acquire semaphore");
+			}
 			acquire.consumer = nullptr;
 		}
 		m_current->currentAcquire = m_current->nextAcquire;
@@ -265,7 +270,9 @@ void VulkanRenderer::setupFrame()
 	m_currentCommandBuffer.begin(beginInfo);
 
 	Assertion(m_descriptorManager, "Vulkan DescriptorManager not initialized in setupFrame!");
-	m_descriptorManager->beginFrame();
+	Assertion(m_drawManager, "Vulkan DrawManager not initialized in setupFrame!");
+	// Also resets the per-frame draw statistics
+	resetFrameSlotDescriptors();
 
 	Assertion(m_stateTracker, "Vulkan StateTracker not initialized in setupFrame!");
 	m_stateTracker->beginFrame(m_currentCommandBuffer);
@@ -284,10 +291,6 @@ void VulkanRenderer::setupFrame()
 	// Reset per-frame flags
 	m_sceneDepthCopiedThisFrame = false;
 	m_sceneDepthSaved = false;
-
-	// Reset per-frame draw statistics
-	Assertion(m_drawManager, "Vulkan DrawManager not initialized in setupFrame!");
-	m_drawManager->resetFrameStats();
 
 	// Begin the composition render pass (clears color to black, depth to far plane)
 	std::array<vk::ClearValue, 2> clearValues;
@@ -429,15 +432,16 @@ bool VulkanRenderer::syncToSurfaceExtent()
 
 	const auto capabilities = m_physicalDevice.getSurfaceCapabilitiesKHR(m_current->surface.get());
 
-	// 0xFFFFFFFF means "the surface takes its size from the swap chain", so there is nothing to
-	// follow. A 0x0 extent is a minimized window; leave the swap chain alone and let the regular
-	// acquire path wait it out rather than recreating into an unusable size here.
-	if (capabilities.currentExtent.width == UINT32_MAX ||
-		capabilities.currentExtent.width == 0 || capabilities.currentExtent.height == 0) {
+	// A surface that reports 0xFFFFFFFF (Wayland) takes its size from the swap chain, so follow the
+	// window size instead, the same as a recreation does. A 0x0 extent is a minimized window; leave
+	// the swap chain alone and let the regular acquire path wait it out rather than recreating into
+	// an unusable size here.
+	const vk::Extent2D wanted = wantedSwapChainExtent(*m_current, capabilities);
+	if (wanted.width == 0 || wanted.height == 0) {
 		return false;
 	}
 
-	if (capabilities.currentExtent == m_current->extent) {
+	if (wanted == m_current->extent) {
 		return false;
 	}
 
@@ -453,12 +457,12 @@ bool VulkanRenderer::syncToSurfaceExtent()
 	if (m_sceneRendering) {
 		Assertion(false, "Tried to resize the Vulkan swap chain to %ux%u while a scene was being "
 			"rendered into it! The resize has been deferred to the next frame.",
-			capabilities.currentExtent.width, capabilities.currentExtent.height);
+			wanted.width, wanted.height);
 		return false;
 	}
 
 	nprintf(("vulkan", "Vulkan: window is %ux%u but the swap chain is %ux%u, rebuilding\n",
-		capabilities.currentExtent.width, capabilities.currentExtent.height,
+		wanted.width, wanted.height,
 		m_current->extent.width, m_current->extent.height));
 
 	const bool restartFrame = m_frameInProgress;
@@ -534,6 +538,7 @@ void VulkanRenderer::flip()
 	// Submit and present
 	auto& acquire = m_current->acquireSemaphores[m_current->currentAcquire];
 	acquire.consumer = m_current->frames[m_currentFrame].get();
+	acquire.consumerFrame = m_frameNumber;
 	auto presentStatus = m_current->frames[m_currentFrame]->submitAndPresent(m_currentCommandBuffers,
 		acquire.semaphore.get(),
 		m_current->renderFinishedSemaphores[m_current->currentImage].get(),

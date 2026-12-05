@@ -266,7 +266,10 @@ void PreferencesDialog::updateUi() {
 	// Raytraced on hardware without it). Each combo keeps its first item selected in that case --
 	// and because updateUi() runs under a SignalBlockers guard, that display fallback never fires a
 	// slot and never turns itself into an explicit choice. See GraphicsSettings::backend.
-	selectComboValue(ui->backendCombo, static_cast<int>(graphics.backend));
+	// With no saved backend, show the backend that runs now. Otherwise the combo showed OpenGL while
+	// qtFRED ran on Vulkan (VideocardFs2open), and a pick of OpenGL changed nothing and saved nothing.
+	const GraphicsAPI shownBackend = (graphics.backend == GraphicsAPI::Default) ? gr_screen.mode : graphics.backend;
+	selectComboValue(ui->backendCombo, static_cast<int>(shownBackend));
 	ui->enablePostProcessing->setChecked(graphics.enablePostProcessing);
 	selectComboValue(ui->shadowQualityCombo, static_cast<int>(graphics.shadowQuality));
 	ui->shadowContactHardening->setChecked(graphics.shadowContactHardening);
