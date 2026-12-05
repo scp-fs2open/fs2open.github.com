@@ -650,7 +650,7 @@ void LabUi::build_shadow_penumbra_sliders()
 	}
 }
 
-void LabUi::build_ssao_controls()
+void LabUi::build_ssao_controls(bool orthographic)
 {
 	if (!ssao_supported()) {
 		return;
@@ -670,6 +670,10 @@ void LabUi::build_ssao_controls()
 	}
 	if (Ssao_samples <= 0) {
 		return;
+	}
+	if (orthographic) {
+		// ssao_enabled() skips SSAO for an orthographic projection.
+		TextWrapped("SSAO is off for the orthographic projection. These controls have no effect.");
 	}
 	// The mod-owned lighting-profile values ($SSAO Max Radius: and the others). These override the
 	// active profile for this session only, as the exposure and tonemapper controls do.
@@ -815,7 +819,7 @@ void LabUi::show_render_options()
 
 			build_shadow_penumbra_sliders();
 
-			build_ssao_controls();
+			build_ssao_controls(use_orthographic_projection);
 
 			build_tone_mapper_combobox();
 
