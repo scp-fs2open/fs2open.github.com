@@ -189,6 +189,11 @@ void opengl_post_pass_bloom()
 
 				glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, dest_tex, mipmap);
 
+				// The pass writes only the used sub-rectangle. Clear the whole level, so that the next
+				// pass does not blur in texels that a larger frame wrote before a shrink. The scissor
+				// test is off, so the clear covers the whole level.
+				glClear(GL_COLOR_BUFFER_BIT);
+
 				glViewport(0, 0, bloom_width, bloom_height);
 
 				opengl_draw_full_screen_textured(0.0f, 0.0f, i2fl(bloom_width) / i2fl(level_width),
