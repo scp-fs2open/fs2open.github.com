@@ -1066,7 +1066,9 @@ static bool shipfx_eye_in_shadow_internal(const vec3d* eye_pos, const object* sr
 
         objp = &Objects[ast->objnum];
 
-        vm_vec_scale_add( &rp1, &rp0, &light_dir, objp->radius*10.0f );
+        if (!shipfx_shadow_ray_end(&rp0, &light_dir, objp, any_distance, &rp1)) {
+            continue;
+        }
 
     	mc_info mc;
 

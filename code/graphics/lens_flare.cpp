@@ -503,6 +503,11 @@ bool lens_flare_sun_starburst_drawn(int sun_n)
 	return SCP_vector_inbounds(Sun_starburst_drawn, sun_n) && Sun_starburst_drawn[sun_n];
 }
 
+bool lens_flare_pass_covers_sun(int sun_n)
+{
+	return lens_flare_active_lens() >= 0 && pass_globally_possible() && stars_sun_has_camera_lens_flare(sun_n);
+}
+
 const lens_flare_textures* lens_flare_get_textures(int lens_idx)
 {
 	if (!SCP_vector_inbounds(Lens_systems, lens_idx)) {
@@ -649,10 +654,18 @@ void emit_starburst(generic_data::lens_flare_instance_data& inst, const lens_sys
 	instance_init(inst, generic_data::LENS_QUAD_STARBURST);
 
 	const float halfext = MAX(set.starburst_scale, 0.0f) * lens.sensor_width * 0.12f;
+
+	// The tint multiplies the starburst by set.intensity, the same as the ghosts. But a lens's
+	// tabled $Intensity: calibrates the ghost energy of its glass and coating (the uncoated
+	// color_heliar_105mm tables 0.015), and the diffraction at the iris does not depend on
+	// either. Thus remove the tabled calibration here, and keep only the change against it
+	// (a sexp or a mission override). Then each lens has a starburst of the same brightness.
+	const float calibration = (lens.intensity > 0.0f) ? LENS_DEFAULT_INTENSITY / lens.intensity : 1.0f;
+
 	for (int k = 0; k < 3; k++) {
 		inst.center.a1d[k] = sdist;
 		inst.halfext.a1d[k] = halfext;
-		inst.color.a1d[k] = MAX(set.starburst_brightness, 0.0f); // see emit_ghost
+		inst.color.a1d[k] = MAX(set.starburst_brightness, 0.0f) * calibration; // see emit_ghost
 	}
 }
 

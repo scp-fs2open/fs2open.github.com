@@ -195,6 +195,9 @@ struct lens_anamorphic {
 // A lens as the tables declare it. Everything here is either the lens's
 // prescription -- the part that makes it *this* lens, and that nothing may
 // override -- or the tabled baseline of a knob that lens_overrides can restyle.
+// The $Intensity: of a lens that does not table one
+constexpr float LENS_DEFAULT_INTENSITY = 0.2f;
+
 struct lens_system {
 	SCP_string name;
 
@@ -208,7 +211,7 @@ struct lens_system {
 	// ---- the tabled look: the baseline lens_overrides lays over ----
 	lens_aperture aperture;     // iris shape + imperfections, shared by ghosts and starburst
 	lens_anamorphic anamorphic; // squeeze + streak
-	float intensity = 0.2f;
+	float intensity = LENS_DEFAULT_INTENSITY;
 	bool starburst = true;
 	float starburst_scale = 1.0f;
 	int max_ghosts = 40;
@@ -279,7 +282,7 @@ struct lens_overrides {
 struct lens_settings {
 	lens_aperture aperture;
 	lens_anamorphic anamorphic;
-	float intensity = 0.2f;
+	float intensity = LENS_DEFAULT_INTENSITY;
 	bool starburst = true;
 	float starburst_scale = 1.0f;
 	int max_ghosts = 40;
@@ -453,6 +456,12 @@ std::optional<int> lens_flare_get_lab_lens();
 // competing sprite of the same artifact, so a thruster flare never makes the
 // thruster glow step aside.
 bool lens_flare_sun_starburst_drawn(int sun_n);
+
+// True when the flare pass can flare this sun in the current scene render: a lens is
+// mounted, the pass can run (HDR, no VR, no full nebula), and the sun did not opt out
+// with +Camera Lens Flare: NO. The legacy $Flare: sprites step aside only in this case.
+// Otherwise the sun keeps its sprite flare.
+bool lens_flare_pass_covers_sun(int sun_n);
 
 // What a draw images. Diagnostics for the lab -- the pass draws every kind the
 // same way, through the same lens.
