@@ -510,7 +510,7 @@ object *debris_create_only(int parent_objnum, int parent_ship_class, int alt_typ
 	}
 
 	db = &Debris[n];
-	// a failed obj_create below can leave DoNotExpire on this free slot
+	// the last piece in this slot may have set DoNotExpire and then failed to create its object
 	db->flags.reset();
 
 
@@ -618,25 +618,24 @@ object *debris_create_only(int parent_objnum, int parent_ship_class, int alt_typ
 		{
 			db->lifeleft = (( sip->debris_max_lifetime - sip->debris_min_lifetime ) * frand()) + sip->debris_min_lifetime;
 		}
-		else if(sip->debris_min_lifetime >= 0.0f)
+		else
 		{
-			if(db->lifeleft < sip->debris_min_lifetime)
-				db->lifeleft = sip->debris_min_lifetime;
-		}
-		else if(sip->debris_max_lifetime >= 0.0f)
-		{
-			if(db->lifeleft > sip->debris_max_lifetime)
-				db->lifeleft = sip->debris_max_lifetime;
-		}
-		// By default, make some pieces blow up shortly after explosion.
-		else if (Random::next() < (Random::MAX_VALUE / 6)) 
-		{
-			db->lifeleft = 2.0f * (frand()) + 0.5f;
-		}
-		else 
-		{
-			db->flags.set(Debris_Flags::DoNotExpire);
-			db->lifeleft = -1.0f; // large hull pieces stay around forever
+			// By default, make some pieces blow up shortly after explosion.
+			if (Random::next() < (Random::MAX_VALUE / 6))
+			{
+				db->lifeleft = 2.0f * (frand()) + 0.5f;
+
+				// a single tabled bound only adjusts pieces that expire
+				if (sip->debris_min_lifetime >= 0.0f && db->lifeleft < sip->debris_min_lifetime)
+					db->lifeleft = sip->debris_min_lifetime;
+				else if (sip->debris_max_lifetime >= 0.0f && db->lifeleft > sip->debris_max_lifetime)
+					db->lifeleft = sip->debris_max_lifetime;
+			}
+			else
+			{
+				db->flags.set(Debris_Flags::DoNotExpire);
+				db->lifeleft = -1.0f; // large hull pieces stay around forever
+			}
 		}
 	} 
 	else 
