@@ -510,7 +510,7 @@ object *debris_create_only(int parent_objnum, int parent_ship_class, int alt_typ
 	}
 
 	db = &Debris[n];
-	// the last piece in this slot may have set DoNotExpire and then failed to create its object
+	// in the event of a failed object creation, a slot will remain free but may retain a stale DoNotExpire
 	db->flags.reset();
 
 
