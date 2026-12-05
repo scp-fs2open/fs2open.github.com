@@ -115,6 +115,9 @@ struct VulkanPresentTarget {
 	struct AcquireSemaphore {
 		vk::UniqueSemaphore semaphore;
 		VulkanRenderFrame* consumer = nullptr;
+		// The frame number of the submit that waits on the semaphore. The consumer slot is reused by
+		// later frames, so the slot alone does not say which submit to wait for.
+		uint64_t consumerFrame = 0;
 	};
 	SCP_vector<AcquireSemaphore> acquireSemaphores;
 	uint32_t nextAcquire = 0;    // round-robin cursor into acquireSemaphores
@@ -173,5 +176,13 @@ struct FrameSyncPoint {
  *         to at all
  */
 bool checkSwapChainSupport(PhysicalDeviceValues& values, vk::SurfaceKHR surface);
+
+/**
+ * @brief The swap chain extent that a recreation of @p target would choose
+ *
+ * The surface extent, or the window size clamped to the surface limits when the surface reports
+ * UINT32_MAX (Wayland lets the client pick).
+ */
+vk::Extent2D wantedSwapChainExtent(const VulkanPresentTarget& target, const vk::SurfaceCapabilitiesKHR& capabilities);
 
 } // namespace graphics::vulkan

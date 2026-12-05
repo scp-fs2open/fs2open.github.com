@@ -227,6 +227,14 @@ class VulkanRenderer {
 	void endOffscreenFrame();
 
 	/**
+	 * @brief Free the descriptor sets of the current frame slot, and drop the draw manager's cached sets
+	 *
+	 * setupFrame() and the off-screen path both call this. The pool reset frees the sets that the draw
+	 * manager caches, so the two must always happen together.
+	 */
+	void resetFrameSlotDescriptors();
+
+	/**
 	 * @brief Stamp the frame currently being recorded, so it can be waited on later
 	 *
 	 * Backs gr_sync_fence(). Records *which* fence, not just when: the frame number alone cannot

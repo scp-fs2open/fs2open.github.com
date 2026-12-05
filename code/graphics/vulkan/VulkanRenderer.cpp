@@ -658,6 +658,17 @@ void VulkanRenderer::endOffscreenFrame()
 	}
 }
 
+void VulkanRenderer::resetFrameSlotDescriptors()
+{
+	if (m_descriptorManager) {
+		m_descriptorManager->beginFrame();
+	}
+	// The cached sets came from the pools that were just reset
+	if (m_drawManager) {
+		m_drawManager->resetFrameStats();
+	}
+}
+
 FrameSyncPoint VulkanRenderer::captureSyncPoint() const
 {
 	FrameSyncPoint point;

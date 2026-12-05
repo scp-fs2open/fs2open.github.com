@@ -56,6 +56,13 @@ void RenderWindow::paintGL() {
 		return;
 	}
 
+	// A minimized or hidden window is not exposed. Under Vulkan its surface is 0x0, and the swap
+	// chain acquire waits in a loop until the size is valid again. That loop does not run the Qt
+	// event loop, so the window could not come back. The exposeEvent() above asks for a frame again.
+	if (!isExposed()) {
+		return;
+	}
+
 	_renderWidget->renderFrame();
 }
 

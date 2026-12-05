@@ -400,6 +400,14 @@ class VulkanDrawManager {
 		vk::DeviceSize size);
 
 	/**
+	 * @brief Drop the pending uniform bindings that name a buffer that is deleted
+	 *
+	 * clearStates() keeps the bindings, so a binding can outlive its buffer. The binding names the
+	 * buffer by index, and the next new buffer can get the same index. Same change as #7978.
+	 */
+	void forgetUniformBuffer(gr_buffer_handle bufferHandle);
+
+	/**
 	 * @brief Get a pending uniform binding by block type index
 	 */
 	const PendingUniformBinding& getPendingUniformBinding(size_t index) const
@@ -677,6 +685,8 @@ class VulkanDrawManager {
 // Global draw manager access
 VulkanDrawManager* getDrawManager();
 void setDrawManager(VulkanDrawManager* manager);
+// Safe to call when the draw manager is already gone (buffers are still deleted during shutdown)
+void forgetPendingUniformBuffer(gr_buffer_handle bufferHandle);
 
 // ========== gr_screen function pointer implementations ==========
 // These free functions implement gr_screen.gf_* function pointers.
