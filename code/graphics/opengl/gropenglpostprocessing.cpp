@@ -113,6 +113,12 @@ void opengl_post_pass_bloom()
 	// we need the scissor test disabled
 	GLboolean scissor_test = GL_state.ScissorTest(GL_FALSE);
 
+	// The scene targets only grow, so the viewport can use only a sub-rectangle of them (qtFRED). The bloom
+	// passes work on the same sub-rectangle of the bloom textures. Otherwise the bloom width in texels would
+	// depend on the size of the allocation, and thus on the resize history.
+	const int alloc_width = std::max(1, Post_texture_width >> 1);
+	const int alloc_height = std::max(1, Post_texture_height >> 1);
+
 	// ------  begin bright pass ------
 	int width, height;
 	{
@@ -123,8 +129,8 @@ void opengl_post_pass_bloom()
 		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, Bloom_textures[0], 0);
 
 		// width and height are 1/2 for the bright pass
-		width = Post_texture_width >> 1;
-		height = Post_texture_height >> 1;
+		width = std::max(1, std::min(gr_screen.max_w, Post_texture_width) >> 1);
+		height = std::max(1, std::min(gr_screen.max_h, Post_texture_height) >> 1);
 
 		glViewport(0, 0, width, height);
 
@@ -138,8 +144,7 @@ void opengl_post_pass_bloom()
 		GL_state.Texture.Enable(0, GL_TEXTURE_2D, Scene_color_texture);
 
 		// Reads the scene texture directly rather than an already-cropped intermediate, so it is
-		// the scaled variant. The blur/composite passes below read Bloom_textures, which this pass
-		// fills edge to edge, so those stay unscaled.
+		// the scaled variant. It fills the width x height sub-rectangle of Bloom_textures[0].
 		opengl_draw_full_screen_scene_texture();
 	}
 	// ------ end bright pass ------
@@ -169,12 +174,16 @@ void opengl_post_pass_bloom()
 			GL_state.Texture.Enable(0, GL_TEXTURE_2D, source_tex);
 
 			for (int mipmap = 0; mipmap < MAX_MIP_BLUR_LEVELS; ++mipmap) {
-				int bloom_width  = width >> mipmap;
-				int bloom_height = height >> mipmap;
+				// The used sub-rectangle of this mip level, and the size of the whole level
+				const int bloom_width  = std::max(1, width >> mipmap);
+				const int bloom_height = std::max(1, height >> mipmap);
+				const int level_width  = std::max(1, alloc_width >> mipmap);
+				const int level_height = std::max(1, alloc_height >> mipmap);
 
+				// The shader steps in texture coordinates, so one texel is one texel of the whole level
 				opengl_set_generic_uniform_data<graphics::generic_data::blur_data>(
 					[&](graphics::generic_data::blur_data* data) {
-						data->texSize = (pass) ? 1.0f / i2fl(bloom_width) : 1.0f / i2fl(bloom_height);
+						data->texSize = (pass) ? 1.0f / i2fl(level_width) : 1.0f / i2fl(level_height);
 						data->level   = mipmap;
 					});
 
@@ -182,7 +191,8 @@ void opengl_post_pass_bloom()
 
 				glViewport(0, 0, bloom_width, bloom_height);
 
-				opengl_draw_full_screen_textured(0.0f, 0.0f, 1.0f, 1.0f);
+				opengl_draw_full_screen_textured(0.0f, 0.0f, i2fl(bloom_width) / i2fl(level_width),
+					i2fl(bloom_height) / i2fl(level_height));
 			}
 		}
 	}
@@ -210,7 +220,7 @@ void opengl_post_pass_bloom()
 
 		glViewport(0, 0, gr_screen.max_w, gr_screen.max_h);
 
-		opengl_draw_full_screen_textured(0.0f, 0.0f, 1.0f, 1.0f);
+		opengl_draw_full_screen_textured(0.0f, 0.0f, i2fl(width) / i2fl(alloc_width), i2fl(height) / i2fl(alloc_height));
 
 		GL_state.SetAlphaBlendMode(ALPHA_BLEND_NONE);
 	}
@@ -1101,6 +1111,65 @@ static void opengl_post_shutdown_render_targets()
 	shutdown_smaa_render_targets();
 }
 
+// Examines the framebuffers that opengl_post_setup_render_targets() made. A grow happens when video memory is
+// most likely short, and opengl_check_for_errors() does nothing in Release builds, so examine them directly.
+static bool opengl_post_render_targets_complete()
+{
+	GL_state.PushFramebufferState();
+
+	bool complete = true;
+	for (GLuint framebuffer : {Smaa_edge_detection_fb, Smaa_blending_weight_fb, Smaa_neighborhood_blending_fb}) {
+		GL_state.BindFrameBuffer(framebuffer);
+		complete = complete && (opengl_check_framebuffer() == 0);
+	}
+
+	// The bloom passes attach the bloom textures one at a time, so attach each one for the check
+	GL_state.BindFrameBuffer(Bloom_framebuffer);
+	for (GLuint texture : Bloom_textures) {
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+		complete = complete && (opengl_check_framebuffer() == 0);
+	}
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+
+	GL_state.PopFramebufferState();
+
+	// A failed allocation can also show only as an error, for example GL_OUT_OF_MEMORY
+	bool no_errors = true;
+	while (glGetError() != GL_NO_ERROR) {
+		no_errors = false;
+	}
+	return complete && no_errors;
+}
+
+// Frees the GL resources of the post-processing, but keeps Post_processing_manager. The options, the SEXPs,
+// and the sun glare code still read the post-processing table.
+static void opengl_post_process_release()
+{
+	if ( !Post_initialized ) {
+		return;
+	}
+
+	opengl_delete_render_framebuffer(Post_framebuffer_id[0]);
+	opengl_delete_render_framebuffer(Post_framebuffer_id[1]);
+
+	opengl_post_shutdown_render_targets();
+
+	opengl_delete_render_texture(Smaa_area_tex);
+	opengl_delete_render_texture(Smaa_search_tex);
+
+	Post_in_frame = false;
+	Post_active_shader_index = 0;
+
+	Post_initialized = 0;
+}
+
+void opengl_post_process_shutdown_after_failed_resize()
+{
+	GL_state.BindFrameBufferBoth(0, 0);
+	opengl_post_process_release();
+	Gr_post_processing_enabled = false;
+}
+
 void opengl_post_resize_render_targets()
 {
 	// Post-processing may have been disabled outright (no FBOs, missing shaders, or turned off in
@@ -1109,8 +1178,20 @@ void opengl_post_resize_render_targets()
 		return;
 	}
 
+	// An error from before the rebuild must not look like a failed rebuild
+	while (glGetError() != GL_NO_ERROR) {
+	}
+
 	opengl_post_shutdown_render_targets();
 	opengl_post_setup_render_targets();
+
+	if ( !opengl_post_render_targets_complete() ) {
+		opengl_post_process_shutdown_after_failed_resize();
+		// Shown one time only: post-processing stays off, so this function returns early from now on
+		ReleaseWarning(LOCATION, "Could not allocate the %dx%d post-processing render targets for the larger "
+			"viewport. Post-processing is off for the rest of this session.",
+			Post_texture_width, Post_texture_height);
+	}
 }
 
 // generate and test the framebuffer and textures that we are going to use
@@ -1218,19 +1299,8 @@ void opengl_post_process_shutdown()
 		return;
 	}
 
-	opengl_delete_render_framebuffer(Post_framebuffer_id[0]);
-	opengl_delete_render_framebuffer(Post_framebuffer_id[1]);
-
 	graphics::Post_processing_manager->clear();
 	graphics::Post_processing_manager = nullptr;
 
-	opengl_post_shutdown_render_targets();
-
-	opengl_delete_render_texture(Smaa_area_tex);
-	opengl_delete_render_texture(Smaa_search_tex);
-
-	Post_in_frame = false;
-	Post_active_shader_index = 0;
-
-	Post_initialized = 0;
+	opengl_post_process_release();
 }

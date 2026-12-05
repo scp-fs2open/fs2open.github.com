@@ -155,6 +155,16 @@ static void opengl_delete_scene_render_targets()
 	opengl_delete_render_texture(Scene_depth_texture_ms);
 	opengl_delete_render_framebuffer(Scene_framebuffer_ms);
 
+	opengl_delete_render_texture(Distortion_texture[0]);
+	opengl_delete_render_texture(Distortion_texture[1]);
+	opengl_delete_render_framebuffer(Distortion_framebuffer);
+}
+
+// Deletes the targets that the frame goes through to the screen: the back buffer of -window_res, the gamma
+// blit, and the screen readback. flip() uses them also when the scene targets failed, so a failed setup keeps
+// them, the same as before the shared cleanup.
+static void opengl_delete_present_render_targets()
+{
 	opengl_delete_render_texture(Back_texture);
 	opengl_delete_render_texture(Back_depth_texture);
 	opengl_delete_render_framebuffer(Back_framebuffer);
@@ -164,14 +174,11 @@ static void opengl_delete_scene_render_targets()
 
 	opengl_delete_render_texture(Readback_texture);
 	opengl_delete_render_framebuffer(Readback_framebuffer);
-
-	opengl_delete_render_texture(Distortion_texture[0]);
-	opengl_delete_render_texture(Distortion_texture[1]);
-	opengl_delete_render_framebuffer(Distortion_framebuffer);
 }
 
-// A failed setup must not keep the targets that it allocated before the failure: with
-// Scene_texture_initialized at 0, opengl_scene_texture_shutdown() does not free them.
+// A failed setup must not keep the scene targets that it allocated before the failure: with
+// Scene_texture_initialized at 0, opengl_scene_texture_shutdown() does not free them. The present targets
+// stay, see opengl_delete_present_render_targets().
 static void opengl_scene_texture_setup_failed()
 {
 	GL_state.BindFrameBuffer(0);
@@ -760,6 +767,9 @@ void opengl_setup_scene_textures(int width, int height)
 
 void opengl_scene_texture_shutdown()
 {
+	// A failed setup keeps the present targets, so delete them also when the scene targets are not initialized
+	opengl_delete_present_render_targets();
+
 	if ( !Scene_texture_initialized ) {
 		return;
 	}
@@ -785,9 +795,11 @@ void gr_opengl_resize_render_targets()
 	const int new_width = MIN(MAX(gr_screen.max_w, Scene_texture_width), GL_max_renderbuffer_size);
 	const int new_height = MIN(MAX(gr_screen.max_h, Scene_texture_height), GL_max_renderbuffer_size);
 
-	// The overwhelmingly common case: qtFred calls gr_screen_resize() every frame and the game
-	// calls it on every SDL resize event, almost always at a size the current targets already
-	// cover -- or, past the hardware limit, at one they never will.
+	// The overwhelmingly common case: qtFred calls gr_screen_resize() every frame, almost always at
+	// a size the current targets already cover -- or, past the hardware limit, at one they never
+	// will. The game does not resize its main window (osapi.cpp handles SDL resize events only
+	// under Fred_running), but each gr_use_viewport() call, for example for -debug_window, also
+	// comes here.
 	if ( new_width == Scene_texture_width && new_height == Scene_texture_height ) {
 		return;
 	}
@@ -810,6 +822,10 @@ void gr_opengl_resize_render_targets()
 	// Leave the framebuffer cache pointing at a name that cannot be deleted out from under it.
 	GL_state.BindFrameBufferBoth(0, 0);
 
+	// The setup examines the GL error state. An error from before the grow must not look like a failed grow.
+	while (glGetError() != GL_NO_ERROR) {
+	}
+
 	// Only the size-dependent resources are touched. The post-processing table, the compiled
 	// shaders and the SMAA lookup textures are all resolution-independent and stay alive, which is
 	// what keeps this cheap enough to run off a window drag. The post-processing targets are
@@ -823,6 +839,9 @@ void gr_opengl_resize_render_targets()
 	// targets on top of scene textures that don't exist would only make it worse, so stop here;
 	// the renderer keeps drawing without the offscreen pipeline.
 	if ( !Scene_texture_initialized ) {
+		// The bloom and SMAA targets, and the post-processing framebuffers, are of no use now
+		opengl_post_process_shutdown_after_failed_resize();
+
 		// Shown one time only: with Scene_texture_initialized at 0, this function returns early
 		// from now on. The options can still show post-processing as on, so tell the user.
 		ReleaseWarning(LOCATION, "Could not allocate %dx%d render targets for the larger viewport. "

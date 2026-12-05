@@ -508,7 +508,8 @@ void main()
 			baseColor.a = clamp((vertIn.position.y-anim_timer) * 10000.0,0.0,1.0);
 		#prereplace ENDIF_FLAG //MODEL_SDR_FLAG_LIGHT
 	} else if (effect_num == 2) {
-		vec2 screenPos = gl_FragCoord.xy * vec2(vpwidth,vpheight);
+		// sFramebuffer has the size of the scene targets, which can be larger than the viewport
+		vec2 screenPos = gl_FragCoord.xy / vec2(textureSize(sFramebuffer, 0));
 		baseColor.a = baseColor.a;
 		float cloak_interp = (sin(vertIn.position.x*vertIn.position.w*0.005+anim_timer*20.0)*sin(vertIn.position.y*vertIn.position.w*0.005)*0.5)-0.5;
 		#prereplace IF_FLAG MODEL_SDR_FLAG_LIGHT

@@ -1140,7 +1140,11 @@ void gr_opengl_init_function_pointers()
 		// If they grew the targets, the scale of the game's scene would drop below 1, and Back and
 		// GammaBlit (sized from the main window) would not agree with the scene targets. qtFRED
 		// renders the scene in each of its viewports, so there all viewports can grow the targets.
-		if (Fred_running || current_viewport == nullptr || current_viewport == os::getMainViewport()) {
+		// FRED2 also calls gr_screen_resize() (from OnSize), but it never renders through the scene
+		// targets, so it must not grow them.
+		if (Qtfred_running) {
+			gr_opengl_resize_render_targets();
+		} else if (!Fred_running && (current_viewport == nullptr || current_viewport == os::getMainViewport())) {
 			gr_opengl_resize_render_targets();
 		}
 	};
