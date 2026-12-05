@@ -500,6 +500,10 @@ bool Editor::rename_wing(int wing, const SCP_string& new_name, bool rename_membe
 	if (Wings[wing].wave_count <= 0)
 		return false;
 
+	// renaming resets the display name, so a name that is not changing is left alone
+	if (new_name == Wings[wing].name)
+		return true;
+
 	auto check = validate_wing_name(new_name, wing);
 	if (!check.ok)
 		return false;

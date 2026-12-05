@@ -16,8 +16,10 @@ bool FictionViewerDialogModel::apply() {
 	const bool empty = stage.story_filename[0] == '\0';
 
 	if (empty) {
-		_fictionViewerStages.clear();
-		Mission_music[SCORE_FICTION_VIEWER] = -1;
+		// only the first stage is edited here, so only it goes; a mission can carry more
+		_fictionViewerStages.erase(_fictionViewerStages.begin());
+		// the music plays for every stage, so it goes with the last one
+		Mission_music[SCORE_FICTION_VIEWER] = _fictionViewerStages.empty() ? -1 : _fictionMusic;
 	} else {
 		// Keep whatever you've edited in _fictionViewerStages
 		Mission_music[SCORE_FICTION_VIEWER] = _fictionMusic; // -1 for none is valid
