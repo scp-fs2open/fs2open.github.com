@@ -15,9 +15,11 @@ namespace {
 
 const char* SETTINGS_GROUP = "Preferences";
 
+const char* KEY_BACKEND = "view_graphics_backend";
 const char* KEY_POST_PROCESSING = "view_enable_post_processing";
 const char* KEY_SHADOW_QUALITY = "view_graphics_shadow_quality";
 const char* KEY_SHADOW_CONTACT_HARDENING = "view_graphics_shadow_contact_hardening";
+const char* KEY_SHADOW_METHOD = "view_graphics_shadow_method";
 const char* KEY_AA_MODE = "view_graphics_aa_mode";
 const char* KEY_TEXTURE_FILTER = "view_graphics_texture_filter";
 const char* KEY_ANISOTROPY = "view_graphics_anisotropy";
@@ -50,9 +52,9 @@ bool isAnisotropyLevel(float value)
 
 bool GraphicsSettings::operator==(const GraphicsSettings& rhs) const
 {
-	return enablePostProcessing == rhs.enablePostProcessing && shadowQuality == rhs.shadowQuality &&
-	       shadowQualityChosen == rhs.shadowQualityChosen &&
-	       shadowContactHardening == rhs.shadowContactHardening &&
+	return backend == rhs.backend && enablePostProcessing == rhs.enablePostProcessing &&
+	       shadowQuality == rhs.shadowQuality && shadowQualityChosen == rhs.shadowQualityChosen &&
+	       shadowContactHardening == rhs.shadowContactHardening && shadowMethod == rhs.shadowMethod &&
 	       aaMode == rhs.aaMode && aaModeChosen == rhs.aaModeChosen && gamma == rhs.gamma &&
 	       textureFilter == rhs.textureFilter && anisotropy == rhs.anisotropy;
 }
@@ -64,6 +66,21 @@ GraphicsSettings GraphicsSettings::load()
 	QSettings settings;
 	settings.beginGroup(SETTINGS_GROUP);
 
+	if (settings.contains(KEY_BACKEND)) {
+		// Only OpenGL and, on a build that has it, Vulkan are valid explicit choices. Stub, a Vulkan
+		// choice this build can't honour, or a garbage value from a hand-edited file all keep
+		// GraphicsAPI::Default, same as an absent key -- see the field comment for why that matters.
+		const auto raw = static_cast<GraphicsAPI>(settings.value(KEY_BACKEND).toInt());
+		if (raw == GraphicsAPI::OpenGL) {
+			out.backend = GraphicsAPI::OpenGL;
+		}
+#ifdef WITH_VULKAN
+		else if (raw == GraphicsAPI::Vulkan) {
+			out.backend = GraphicsAPI::Vulkan;
+		}
+#endif
+	}
+
 	out.enablePostProcessing = settings.value(KEY_POST_PROCESSING, out.enablePostProcessing).toBool();
 	// Without a saved choice, show the values that the engine uses now: before gr_init(), the values that
 	// parse_cmdline() and mod_table_init() set (-enable_shadows, -aa, or the $Shadow Quality Default: of a mod).
@@ -72,6 +89,8 @@ GraphicsSettings GraphicsSettings::load()
 	out.shadowQuality = readEnum(settings, KEY_SHADOW_QUALITY, Shadow_quality, ShadowQuality::Ultra);
 	out.shadowContactHardening =
 		settings.value(KEY_SHADOW_CONTACT_HARDENING, out.shadowContactHardening).toBool();
+	out.shadowMethod =
+		readEnum(settings, KEY_SHADOW_METHOD, out.shadowMethod, ShadowRenderMethod::Raytraced);
 	out.aaModeChosen = settings.contains(KEY_AA_MODE);
 	out.aaMode = readEnum(settings, KEY_AA_MODE, Gr_aa_mode, AntiAliasMode::SMAA_Ultra);
 
@@ -109,6 +128,7 @@ void GraphicsSettings::save() const
 
 	settings.setValue(KEY_POST_PROCESSING, enablePostProcessing);
 	settings.setValue(KEY_SHADOW_CONTACT_HARDENING, shadowContactHardening);
+	settings.setValue(KEY_SHADOW_METHOD, static_cast<int>(shadowMethod));
 	settings.setValue(KEY_GAMMA, gamma);
 
 	// Don't write the sentinels back out -- an absent key is what keeps the engine default in play.
@@ -120,6 +140,10 @@ void GraphicsSettings::save() const
 
 	if (aaModeChosen) {
 		settings.setValue(KEY_AA_MODE, static_cast<int>(aaMode));
+	}
+
+	if (backend != GraphicsAPI::Default) {
+		settings.setValue(KEY_BACKEND, static_cast<int>(backend));
 	}
 
 	if (textureFilter != NO_TEXTURE_FILTER_CHOICE) {
@@ -144,11 +168,24 @@ void GraphicsSettings::applyLive() const
 	// contact hardening, shadow_contact_hardening_enabled() ignores this value.
 	Shadow_contact_hardening_enabled = shadowContactHardening;
 	gr_set_gamma(gamma);
+
+	// Same as Gr_aa_mode: this is what Graphics.ShadowRenderMethod's own .bind_to() does, and it is
+	// harmless to set even when raytraced shadows are not actually available this session --
+	// shadows_use_raytracing() re-checks shadows_raytracing_supported() before anything reads it.
+	Shadow_render_method = shadowMethod;
 }
 
 GraphicsSettings GraphicsSettings::applyBeforeGrInit()
 {
 	const GraphicsSettings settings = load();
+
+	// Commandline always wins (see gr_init()'s own "Commandline ALWAYS wins" comment), so only fill
+	// in the backend here if -vulkan/-opengl didn't already set it. If the user has never chosen one
+	// in Preferences either, settings.backend is itself GraphicsAPI::Default, and this is a no-op --
+	// gr_init() falls through to its own VideocardFs2open/OpenGL fallback exactly as it always has.
+	if (Cmdline_graphics_api == GraphicsAPI::Default) {
+		Cmdline_graphics_api = settings.backend;
+	}
 
 	if (settings.shadowQualityChosen) {
 		Shadow_quality = settings.shadowQuality;
