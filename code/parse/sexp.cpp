@@ -599,6 +599,7 @@ SCP_vector<sexp_oper> Operators = {
 	{ "ship-turret-target-order",		OP_SHIP_TURRET_TARGET_ORDER,			1,	1+ NUM_TURRET_ORDER_TYPES,	SEXP_ACTION_OPERATOR,	},	//WMC
 	{ "turret-subsys-target-disable",	OP_TURRET_SUBSYS_TARGET_DISABLE,		2,	INT_MAX,	SEXP_ACTION_OPERATOR,	},
 	{ "turret-subsys-target-enable",	OP_TURRET_SUBSYS_TARGET_ENABLE,			2,	INT_MAX,	SEXP_ACTION_OPERATOR,	},
+	{ "turret-protect-subsystem",		OP_TURRET_PROTECT_SUBSYSTEM,			3,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// Dustinspace217
 	{ "turret-set-forced-target",	    OP_TURRET_SET_FORCED_TARGET,			3,	INT_MAX,	SEXP_ACTION_OPERATOR,   },  // Asteroth
 	{ "turret-set-forced-subsys-target",OP_TURRET_SET_FORCED_SUBSYS_TARGET,		4,	INT_MAX,	SEXP_ACTION_OPERATOR, },  // Asteroth
 	{ "turret-clear-forced-target",	    OP_TURRET_CLEAR_FORCED_TARGET,			2,	INT_MAX,	SEXP_ACTION_OPERATOR,   },  // Asteroth
@@ -889,6 +890,8 @@ SCP_vector<sexp_oper> Operators = {
 	{ "ai-stay-still",					OP_AI_STAY_STILL,						2,	3,			SEXP_GOAL_OPERATOR,	},
 	{ "ai-play-dead",					OP_AI_PLAY_DEAD,						1,	1,			SEXP_GOAL_OPERATOR,	},
 	{ "ai-play-dead-persistent",		OP_AI_PLAY_DEAD_PERSISTENT,				1,	1,			SEXP_GOAL_OPERATOR, },
+	{ "ai-destroy-turret-type",			OP_AI_DESTROY_TURRET_TYPE,				2,	3,			SEXP_GOAL_OPERATOR, },
+	{ "ai-destroy-turret-type-on-ship",	OP_AI_DESTROY_TURRET_TYPE_ON_SHIP,		3,	4,			SEXP_GOAL_OPERATOR, },
 
 	{ "goals",							OP_GOALS_ID,							1,	INT_MAX,	SEXP_ACTION_OPERATOR,	},
 
@@ -950,6 +953,8 @@ sexp_ai_goal_link Sexp_ai_goal_links[] = {
 	{ AI_GOAL_FORM_ON_WING, OP_AI_FORM_ON_WING },
 	{ AI_GOAL_FLY_TO_SHIP, OP_AI_FLY_TO_SHIP },
 	{ AI_GOAL_REARM_REPAIR, OP_AI_REARM_REPAIR },
+	{ AI_GOAL_DESTROY_TURRET_TYPE, OP_AI_DESTROY_TURRET_TYPE },
+	{ AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP, OP_AI_DESTROY_TURRET_TYPE_ON_SHIP },
 };
 
 SCP_vector<dynamic_sexp_enum_list> Dynamic_enums;
@@ -29246,6 +29251,12 @@ int eval_sexp(int cur_node, int referenced_node)
 				sexp_ship_deal_with_subsystem_flag(cur_node, node, Ship::Subsystem_Flags::No_SS_targeting, false, false);
 				break;
 
+			// only the server picks turret targets, so there is nothing to send to clients
+			case OP_TURRET_PROTECT_SUBSYSTEM:
+				sexp_ship_deal_with_subsystem_flag(cur_node, node, Ship::Subsystem_Flags::Turret_protected, false);
+				sexp_val = SEXP_TRUE;
+				break;
+
 			case OP_SHIP_SUBSYS_NO_REPLACE:
 				sexp_ship_deal_with_subsystem_flag(cur_node, node, Ship::Subsystem_Flags::No_replace, true);
 				sexp_val = SEXP_TRUE;
@@ -32033,6 +32044,7 @@ int query_operator_return_type(int op)
 		case OP_SHIP_TURRET_TARGET_ORDER:
 		case OP_TURRET_SUBSYS_TARGET_DISABLE:
 		case OP_TURRET_SUBSYS_TARGET_ENABLE:
+		case OP_TURRET_PROTECT_SUBSYSTEM:
 		case OP_ADD_REMOVE_ESCORT:
 		case OP_DAMAGED_ESCORT_LIST:
 		case OP_DAMAGED_ESCORT_LIST_ALL:
@@ -32332,6 +32344,8 @@ int query_operator_return_type(int op)
 		case OP_AI_FORM_ON_WING:
 		case OP_AI_FLY_TO_SHIP:
 		case OP_AI_REARM_REPAIR:
+		case OP_AI_DESTROY_TURRET_TYPE:
+		case OP_AI_DESTROY_TURRET_TYPE_ON_SHIP:
 			return OPR_AI_GOAL;
 
 		case OP_ANY_OF:
@@ -32723,6 +32737,7 @@ int query_operator_argument_type(int op_index, int argnum)
 		case OP_SHIP_SUBSYS_NO_LIVE_DEBRIS:
 		case OP_SHIP_SUBSYS_VANISHED:
 		case OP_SHIP_SUBSYS_IGNORE_IF_DEAD:
+		case OP_TURRET_PROTECT_SUBSYSTEM:
 			if (argnum == 0)
 				return OPF_SHIP;
 			else if (argnum == 1)
@@ -33347,6 +33362,24 @@ int query_operator_argument_type(int op_index, int argnum)
 			if (argnum == 0)
 				return OPF_SHIP_TYPE;
 			else if (argnum == 1)
+				return OPF_POSITIVE;
+			else
+				return OPF_BOOL;
+
+		case OP_AI_DESTROY_TURRET_TYPE:
+			if (argnum == 0)
+				return OPF_WEAPON_NAME;
+			else if (argnum == 1)
+				return OPF_POSITIVE;
+			else
+				return OPF_BOOL;
+
+		case OP_AI_DESTROY_TURRET_TYPE_ON_SHIP:
+			if (argnum == 0)
+				return OPF_WEAPON_NAME;
+			else if (argnum == 1)
+				return OPF_SHIP;
+			else if (argnum == 2)
 				return OPF_POSITIVE;
 			else
 				return OPF_BOOL;
@@ -37390,6 +37423,7 @@ int get_category(int op_id)
 		case OP_CHANGE_IFF_COLOR:
 		case OP_TURRET_SUBSYS_TARGET_DISABLE:
 		case OP_TURRET_SUBSYS_TARGET_ENABLE:
+		case OP_TURRET_PROTECT_SUBSYSTEM:
 		case OP_CLEAR_WEAPONS:
 		case OP_SHIP_MANEUVER:
 		case OP_SHIP_ROT_MANEUVER:
@@ -37582,6 +37616,8 @@ int get_category(int op_id)
 		case OP_AI_PLAY_DEAD_PERSISTENT:
 		case OP_AI_FLY_TO_SHIP:
 		case OP_AI_REARM_REPAIR:
+		case OP_AI_DESTROY_TURRET_TYPE:
+		case OP_AI_DESTROY_TURRET_TYPE_ON_SHIP:
 			return OP_CATEGORY_AI;
 
 		case OP_GOALS_ID:
@@ -37830,6 +37866,7 @@ int get_subcategory(int op_id)
 		case OP_SHIP_TURRET_TARGET_ORDER:
 		case OP_TURRET_SUBSYS_TARGET_DISABLE:
 		case OP_TURRET_SUBSYS_TARGET_ENABLE:
+		case OP_TURRET_PROTECT_SUBSYSTEM:
 		case OP_TURRET_SET_PRIMARY_AMMO:
 		case OP_TURRET_SET_SECONDARY_AMMO:
 			return CHANGE_SUBCATEGORY_BEAMS_AND_TURRETS;
@@ -40207,6 +40244,25 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 		"\t4 (optional):\tWhether to afterburn as hard as possible to the target; defaults to false."
 	},
 
+	{ OP_AI_DESTROY_TURRET_TYPE, "Ai-destroy-turret-type (Ship/wing goal)\r\n"
+		"\tThis AI goal causes a ship/wing to destroy all enemy turrets in the mission that "
+		"are carrying a specified weapon.\r\n\r\n"
+		"Takes 2 or 3 arguments...\r\n"
+		"\t1:\tWeapon class that should be attacked\r\n"
+		"\t2:\tGoal priority (number between 0 and 200. Player orders have a priority of 90-100).\r\n"
+		"\t3 (optional):\tWhether to afterburn as hard as possible to the target; defaults to false."
+	},
+
+	{ OP_AI_DESTROY_TURRET_TYPE_ON_SHIP, "Ai-destroy-turret-type-on-ship (Ship/wing goal)\r\n"
+		"\tThis AI goal causes a ship/wing to destroy all turrets on a specified ship that "
+		"are carrying a specified weapon.\r\n\r\n"
+		"Takes 3 or 4 arguments...\r\n"
+		"\t1:\tWeapon class that should be attacked\r\n"
+		"\t2:\tName of ship to target\r\n"
+		"\t3:\tGoal priority (number between 0 and 200. Player orders have a priority of 90-100).\r\n"
+		"\t4 (optional):\tWhether to afterburn as hard as possible to the target; defaults to false."
+	},
+
 	{ OP_AI_GUARD, "Ai-guard (Ship goal)\r\n"
 		"\tCauses the specified ship to guard a ship from other ships not on the same team.\r\n\r\n"
 		"Takes 2 arguments...\r\n"
@@ -41526,6 +41582,14 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 		"\tSets turret to target the subsystems when targeting large targets\r\n"
 		"\t1: Ship to be operated on (ship must be in-mission)\r\n"
 		"\trest: List of turrets that are affected\r\n"},
+
+	// Dustinspace217
+	{ OP_TURRET_PROTECT_SUBSYSTEM, "turret-protect-subsystem\r\n"
+		"\tStops turrets on any ship from picking the specified subsystems to aim at.  Turrets still fire at the ship, aiming at its hull or its other subsystems, so a protected subsystem can still be destroyed by hull hits and splash damage, or by fighters and bombers.  Turrets given a forced subsystem target are not affected.\r\n"
+		"Takes 3 or more arguments...\r\n"
+		"\t1:\tName of a ship (ship must be in-mission)\r\n"
+		"\t2:\tTrue = protect or False = unprotect\r\n"
+		"\tRest:\tName of the ship's subsystem(s)\r\n" },
 
 	{ OP_ADD_REMOVE_ESCORT, "add-remove-escort\r\n"
 		"\tAdds or removes a ship from an escort list.\r\n"

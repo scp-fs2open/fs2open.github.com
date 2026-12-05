@@ -1787,6 +1787,9 @@ void render_frame() {
 
 				x = (int) v.screen.xyw.x;
 				y = (int) v.screen.xyw.y + 20;
+				// keep the whole box inside the drawing area
+				x = std::max(7, std::min(x, gr_screen.clip_width - w - 1));
+				y = std::max(6, std::min(y, gr_screen.clip_height - h - 1));
 
 				gr_set_color_fast(&colour_white);
 				gr_rect(x - 7, y - 6, w + 8, h + 7);
