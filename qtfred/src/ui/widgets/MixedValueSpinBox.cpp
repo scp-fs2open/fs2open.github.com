@@ -1,5 +1,7 @@
 #include "MixedValueSpinBox.h"
 
+#include <QWheelEvent>
+
 #include <algorithm>
 #include <limits>
 
@@ -47,6 +49,16 @@ void MixedValueSpinBox::stepBy(int steps)
 	leaveMixedState();
 	if (!wasBlank)
 		QSpinBox::stepBy(steps);
+}
+
+void MixedValueSpinBox::wheelEvent(QWheelEvent* event)
+{
+	if (!hasFocus()) {
+		// Let the parent widget scroll.
+		event->ignore();
+		return;
+	}
+	QSpinBox::wheelEvent(event);
 }
 
 int MixedValueSpinBox::valueFromText(const QString& text) const

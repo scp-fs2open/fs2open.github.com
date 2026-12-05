@@ -241,6 +241,11 @@ bool Editor::loadMission(const std::string& mission_name, int flags, bool offerA
 	int i, j, ob;
 	object* objp;
 
+	// The recovery question and the load messages can stay open past an interval, while _currentMissionPath
+	// still names the old mission. Stop the timer, so that it does not write the new mission into the autosave
+	// of the old one. Each exit path below starts the timer again, but if the open mission stays, the caller does it.
+	stopAutosaveTimer();
+
 	// A .fst file is always a template, from each caller (recent files, -start_mission). Without the template
 	// flag, Save writes a plain mission over the template file.
 	if (QString::fromStdString(mission_name).endsWith(".fst", Qt::CaseInsensitive))

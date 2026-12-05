@@ -31,6 +31,9 @@ class MixedValueSpinBox : public QSpinBox {
 
   protected:
 	int valueFromText(const QString& text) const override;
+	// Ignores the wheel while the spin box does not have focus. A wheel tick while the user scrolls the dialog
+	// must not change a value, because one step from "-" gives the lowest value to all objects.
+	void wheelEvent(QWheelEvent* event) override;
 
   private:
 	void leaveMixedState();

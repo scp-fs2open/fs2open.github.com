@@ -994,7 +994,7 @@ void FredView::updateRecentFileList() {
 	recentFiles.erase(std::remove_if(recentFiles.begin(), recentFiles.end(), isAutosaveCopy), recentFiles.end());
 
 	// Remove the old actions. A recent-file action can call this function while it sends its own triggered()
-	// signal, so use a deferred delete. Before, the actions had this window as parent, and each update leaked them.
+	// signal, so use a deferred delete.
 	for (auto* action : ui->menuRe_cent_Files->actions()) {
 		ui->menuRe_cent_Files->removeAction(action);
 		action->deleteLater();
