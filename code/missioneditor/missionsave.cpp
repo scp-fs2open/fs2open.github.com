@@ -2474,9 +2474,14 @@ int Fred_mission_save::save_mission_file(const char* pathname)
 	save_mission_internal(savepath);
 
 	if (!err) {
-		if (save_config.create_bak_file) {
-			char backup_name[MAX_PATH_LEN];
+#ifdef _WIN32
+		// A rename or a replace fails on a read-only file.
+		cf_attrib(pathname, 0, FILE_ATTRIBUTE_READONLY, CF_TYPE_MISSIONS);
+#endif
 
+		char backup_name[MAX_PATH_LEN] = "";
+		bool backed_up = false;
+		if (save_config.create_bak_file) {
 			strcpy_s(backup_name, pathname);
 
 			// drop extension
@@ -2485,14 +2490,28 @@ int Fred_mission_save::save_mission_file(const char* pathname)
 				*ext_ch = 0;
 
 			strcat_s(backup_name, ".bak");
-#ifdef _WIN32
-			cf_attrib(pathname, 0, FILE_ATTRIBUTE_READONLY, CF_TYPE_MISSIONS);
-#endif
-			cf_delete(backup_name, CF_TYPE_MISSIONS);
-			cf_rename(pathname, backup_name, CF_TYPE_MISSIONS);
-			cf_rename(savepath, pathname, CF_TYPE_MISSIONS);
-		} else {
-			cf_rename(savepath, pathname, CF_TYPE_MISSIONS);
+
+			// The rename replaces an old backup. It gives CF_RENAME_FAIL_EXIST if the mission file does not exist
+			// yet. That is correct for a new file. For all other failures, keep the old mission file, because it
+			// has no backup.
+			const int backup_result = cf_rename(pathname, backup_name, CF_TYPE_MISSIONS);
+			if (backup_result == CF_RENAME_SUCCESS) {
+				backed_up = true;
+			} else if (backup_result != CF_RENAME_FAIL_EXIST) {
+				mprintf(("Could not rename '%s' to '%s'. The mission is not saved.\n", pathname, backup_name));
+				err = -19;
+				return err;
+			}
+		}
+
+		// Replace the old mission file in one step. If the rename fails, the new content is only in the temporary
+		// file. Put the backup back under the mission name, and report an error.
+		if (cf_rename(savepath, pathname, CF_TYPE_MISSIONS) != CF_RENAME_SUCCESS) {
+			mprintf(("Could not rename '%s' to '%s'. The mission is not saved.\n", savepath, pathname));
+			if (backed_up && cf_rename(backup_name, pathname, CF_TYPE_MISSIONS) != CF_RENAME_SUCCESS) {
+				mprintf(("Could not rename the backup '%s' back to '%s'.\n", backup_name, pathname));
+			}
+			err = -19;
 		}
 	}
 
@@ -2522,9 +2541,11 @@ int Fred_mission_save::save_template_file(const char* pathname)
 	save_mission_internal(savepath);
 
 	if (!err) {
-		// Templates don't get .bak backups; just overwrite directly
-		cf_delete(pathname, CF_TYPE_MISSIONS);
-		cf_rename(savepath, pathname, CF_TYPE_MISSIONS);
+		// Templates get no .bak backup. The rename replaces the old template in one step.
+		if (cf_rename(savepath, pathname, CF_TYPE_MISSIONS) != CF_RENAME_SUCCESS) {
+			mprintf(("Could not rename '%s' to '%s'. The template is not saved.\n", savepath, pathname));
+			err = -19;
+		}
 	}
 
 	return err;
