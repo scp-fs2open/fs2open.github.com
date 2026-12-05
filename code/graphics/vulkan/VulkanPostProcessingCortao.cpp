@@ -438,6 +438,10 @@ bool VulkanCortao::drawPass(vk::CommandBuffer cmd, vk::RenderPass renderPass, vk
 
 vk::ImageView VulkanCortao::execute(vk::CommandBuffer cmd, bool temporalFilterActive)
 {
+	if (m_initFailed && Ssao_samples <= 0) {
+		// SSAO is off. Forget the failure, so that the next quality level tries again.
+		m_initFailed = false;
+	}
 	if (!m_ctx || !m_gbuffer || !m_gbuffer->isInitialized() || !ssao_enabled()) {
 		return nullptr;
 	}
@@ -464,6 +468,15 @@ vk::ImageView VulkanCortao::execute(vk::CommandBuffer cmd, bool temporalFilterAc
 	}
 
 	GR_DEBUG_SCOPE("CORTAO SSAO");
+
+	// A pass that cannot draw (usually a pipeline that did not compile) fails again on each frame.
+	// Thus do not try again until a resize or a quality change.
+	const auto drawFailed = [this]() -> vk::ImageView {
+		mprintf(("VulkanCortao: A CORTAO pass could not draw. SSAO is off until a resize or a quality change.\n"));
+		m_initFailed = true;
+		m_initFailedSamples = Ssao_samples;
+		return nullptr;
+	};
 
 	const uint32_t w = m_ctx->sceneExtent.width;
 	const uint32_t h = m_ctx->sceneExtent.height;
@@ -513,7 +526,7 @@ vk::ImageView VulkanCortao::execute(vk::CommandBuffer cmd, bool temporalFilterAc
 			const vk::Extent2D extent(std::max(1u, w >> mip), std::max(1u, h >> mip));
 			if (!drawPass(cmd, m_packedRenderPass, m_packedMipFramebuffers[mip], extent, SDR_TYPE_CORTAO_PREPASS, 0,
 				views.data(), static_cast<uint32_t>(views.size()), regionBase + mip * m_uboBlockSize, m_uboBlockSize)) {
-				return nullptr;
+				return drawFailed();
 			}
 		}
 	}
@@ -523,7 +536,7 @@ vk::ImageView VulkanCortao::execute(vk::CommandBuffer cmd, bool temporalFilterAc
 		const std::array<vk::ImageView, 3> views = {m_packedFullView, m_gbuffer->normalView(), m_lutView};
 		if (!drawPass(cmd, m_aoRenderPass, m_aoRawFramebuffer, m_ctx->sceneExtent, SDR_TYPE_CORTAO_MAIN, cortao_main_shader_flags(),
 			views.data(), static_cast<uint32_t>(views.size()), mainBlockOffset, m_uboBlockSize)) {
-			return nullptr;
+			return drawFailed();
 		}
 	}
 
@@ -538,7 +551,7 @@ vk::ImageView VulkanCortao::execute(vk::CommandBuffer cmd, bool temporalFilterAc
 		if (!drawPass(cmd, m_aoRenderPass, m_aoFramebuffer, m_ctx->sceneExtent, SDR_TYPE_CORTAO_FILTER,
 			cortao_filter_shader_flags(filterMode),
 			views.data(), static_cast<uint32_t>(views.size()), filterBlockOffset, m_uboBlockSize)) {
-			return nullptr;
+			return drawFailed();
 		}
 	}
 
