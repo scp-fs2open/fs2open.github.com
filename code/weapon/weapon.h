@@ -730,6 +730,7 @@ struct weapon_info
 	animation::ModelAnimationSet animations;
 
 	std::array<SCP_unordered_map<int, float>, PrimarySelectionTargetType::MAX> primary_selection_target_flags;
+	std::array<SCP_unordered_map<SCP_string, float>, PrimarySelectionTargetType::MAX> primary_selection_target_flags_temp;
 
 	enum class WeaponLaunchCurveOutputs {
 		// outputs

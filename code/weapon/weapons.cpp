@@ -773,8 +773,6 @@ static particle::ParticleEffectHandle convertLegacyPspewBuffer(const pspew_legac
 			hasAnim ? bm_load_either(pspew_buffer.particle_spew_anim.c_str()) : particle::Anim_bitmap_id_smoke)); //Bitmap or Anim
 }
 
-SCP_unordered_map<int, std::array<SCP_unordered_map<SCP_string, float>, PrimarySelectionTargetType::MAX>> primary_selection_target_flags_temp;
-
 /**
  * Parse the information for a specific ship type.
  * Return weapon index if successful, otherwise return -1
@@ -2130,12 +2128,11 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 	}
 	
 	if (optional_string("$Primary Selection Target Flags:")) {
-		const int wi_index = static_cast<int>(wip - Weapon_info.data());
 		SCP_string type;
 		SCP_string type_name;
 		float value;
 		for (int i = 0; i < PrimarySelectionTargetType::MAX; i++) {
-			primary_selection_target_flags_temp[wi_index][i] = {};
+			wip->primary_selection_target_flags_temp[i] = {};
 		}
 		while (optional_string("+Condition Type:")) {
 			stuff_string(type, F_NAME);
@@ -2144,13 +2141,13 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 			required_string("+Value Multiplier:");
 			stuff_float(&value);
 			if (type == "ARMOR") {
-				primary_selection_target_flags_temp[wi_index][PrimarySelectionTargetType::ARMOR].emplace(type_name, value);
+				wip->primary_selection_target_flags_temp[PrimarySelectionTargetType::ARMOR].insert_or_assign(type_name, value);
 			} else if (type == "SHIP TYPE") {
-				primary_selection_target_flags_temp[wi_index][PrimarySelectionTargetType::SHIP_TYPE].emplace(type_name, value);
+				wip->primary_selection_target_flags_temp[PrimarySelectionTargetType::SHIP_TYPE].insert_or_assign(type_name, value);
 			} else if (type == "SHIP CLASS") {
-				primary_selection_target_flags_temp[wi_index][PrimarySelectionTargetType::SHIP_CLASS].emplace(type_name, value);
+				wip->primary_selection_target_flags_temp[PrimarySelectionTargetType::SHIP_CLASS].insert_or_assign(type_name, value);
 			} else if (type == "WEAPON CLASS") {
-				primary_selection_target_flags_temp[wi_index][PrimarySelectionTargetType::WEAPON_CLASS].emplace(type_name, value);
+				wip->primary_selection_target_flags_temp[PrimarySelectionTargetType::WEAPON_CLASS].insert_or_assign(type_name, value);
 			} else {
 				error_display(0, "Invalid primary selection target flag type '%s' in weapon '%s'!", type.c_str(), wip->name);
 			}
@@ -4397,7 +4394,7 @@ void populate_primary_selection_flags()
 	for (int i = 0; i < sz2i(Weapon_info.size()); i++) {
 		weapon_info *wip = &Weapon_info[i];
 		for (int flavor = 0; flavor < PrimarySelectionTargetType::MAX; flavor++) {
-			for (auto& [index_name, mult] : primary_selection_target_flags_temp[i][flavor]) {
+			for (auto& [index_name, mult] : wip->primary_selection_target_flags_temp[flavor]) {
 				int index;
 				switch (flavor) {
 					case PrimarySelectionTargetType::ARMOR:
@@ -4425,11 +4422,11 @@ void populate_primary_selection_flags()
 						}
 						break;
 				}
-				wip->primary_selection_target_flags[flavor].emplace(index, mult);
+				wip->primary_selection_target_flags[flavor].insert_or_assign(index, mult);
 			}
+			wip->primary_selection_target_flags_temp[flavor].clear();
 		}
 	}
-	primary_selection_target_flags_temp.clear();
 }
 
 /**
@@ -10220,7 +10217,8 @@ void weapon_info::reset()
 	this->impact_decal = decals::creation_info();
 
 	for (i = 0; i < PrimarySelectionTargetType::MAX; i++) {
-		this->primary_selection_target_flags[i] = {};
+		this->primary_selection_target_flags[i].clear();
+		this->primary_selection_target_flags_temp[i].clear();
 	}
 
 	this->on_create_program = actions::ProgramSet();

@@ -6186,20 +6186,26 @@ int ai_select_primary_weapon_configurable(object *objp, object *other_objp, Weap
 		dph += shockwave_damage;
 
 		int shot_count;
+		int point_count;
 		FiringPattern firing_pattern;
 		if (sinfop->flags[Ship::Info_Flags::Dyn_primary_linking]) {
 			firing_pattern = sinfop->dyn_firing_patterns_allowed[i][swp->dynamic_firing_pattern[i]];
 		} else {
 			firing_pattern = wip->firing_pattern;
 		}
+		int num_slots = model_get(sinfop->model_num)->gun_banks[i].num_slots;
 		if (sinfop->flags[Ship::Info_Flags::Dyn_primary_linking]) {
 			shot_count = wip->cycle_multishot;
+			point_count = MIN(num_slots, swp->primary_bank_slot_count[i] );
 		} else if (wip->b_info.beam_shots) {
 			shot_count = wip->shots;
+			point_count = MIN(wip->b_info.beam_shots, num_slots);
 		} else if (firing_pattern != FiringPattern::STANDARD) {
 			shot_count = wip->cycle_multishot;
+			point_count = MIN(num_slots, wip->shots);
 		} else {
 			shot_count = wip->shots;
+			point_count = num_slots;
 		}
 
 		ai_info *aip = &Ai_info[shipp->ai_index];
@@ -6213,27 +6219,29 @@ int ai_select_primary_weapon_configurable(object *objp, object *other_objp, Weap
 		} else {
 			relevant_hits_left = other_objp->hull_strength;
 		}
-		int burst_shots = wip->burst_shots + 1;
-		int effective_burst_shots = std::max(burst_shots, fl2i(shipp->weapon_energy / (wip->energy_consumed * burst_shots)));
+		float burst_shots_actual = i2fl(wip->burst_shots + 1);
+		float burst_shots_float = i2fl(wip->burst_shots);
+		float effective_burst_shots = std::max(burst_shots_actual, shipp->weapon_energy / (wip->energy_consumed * burst_shots_actual));
 		if (dph * effective_burst_shots >= relevant_hits_left) {
 			oneshot_value = dph * aip->primary_selection_oneshot_modifier;
 		}
 		float fire_rate;
 		if (wip->burst_shots > 1 && wip->burst_flags[Weapon::Burst_Flags::Random_length]) {
-			fire_rate = (wip->burst_shots / (wip->fire_wait + wip->burst_delay * (wip->burst_shots - 1)) + (1 / wip->fire_wait)) / 2;
+			float average_burst_shots = burst_shots_float / 2.f;
+			fire_rate = ((average_burst_shots + 1.f) / (wip->fire_wait + (wip->burst_delay * average_burst_shots)));
 		}
 		else if (wip->burst_shots > 1) {
-			fire_rate = wip->burst_shots / (wip->fire_wait + wip->burst_delay * (wip->burst_shots - 1));
+			fire_rate = (burst_shots_float + 1.f) / (wip->fire_wait + (wip->burst_delay * burst_shots_float));
 		}
 		else {
-			fire_rate = 1 / wip->fire_wait;
+			fire_rate = 1.f / wip->fire_wait;
 		}
 		// if fire can't be sustained indefinitely given energy consumption, take the average between max fire rate and fire rate when we're drained and have to wait for each shot
 		if (fire_rate * wip->energy_consumed > (shipp->max_weapon_regen_per_second * sinfop->max_weapon_reserve)) {
 			fire_rate = (fire_rate + ((shipp->max_weapon_regen_per_second * sinfop->max_weapon_reserve) / wip->energy_consumed)) / 2.0f;
 		}
-		int num_slots = model_get(sinfop->model_num)->gun_banks[i].num_slots;
-		effective_dps = (dph * i2fl(shot_count) * i2fl(num_slots) * burst_shots) * fire_rate;
+		
+		effective_dps = (dph * i2fl(shot_count) * i2fl(point_count)) * fire_rate;
 		
 		float weapon_value = std::max(effective_dps, oneshot_value) * aip->primary_selection_random_factor.next();
 
