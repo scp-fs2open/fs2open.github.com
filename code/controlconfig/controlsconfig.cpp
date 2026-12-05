@@ -3040,8 +3040,8 @@ int check_control(int id, int key)
  * @param[in]       type    Type of the axis value to invert, determines method of inversion
  * @param[in,out]   val     raw axis value in, maybe inverted axis value out
  */
-inline
-void maybe_invert(bool inv, CC_type type, int &val)
+template <typename T>
+void maybe_invert(bool inv, CC_type type, T &val)
 {
 	if (!inv) {
 		return;
@@ -3100,7 +3100,8 @@ static bool button_bind_held(const CC_bind &bind)
  * @param[in]   action      index into axis_out of the action
  * @param[in]   type        CC_type of the control
  * @param[in]   frame_time  Current frame time, used to scale mouse axis
- * @param[in]   axis_in[][] Array of raw axis values
+ * @param[in]   axis_in[][] Array of raw joystick axis values
+ * @param[in]   mouse_in[]  Mouse motion this frame, in fractional pixels
  * @param[out]  axis_out    Output array of the scaled axes
  * @param[in]   buttons_live False while key and button bindings must be ignored (multiplayer chat entry)
  *
@@ -3110,13 +3111,14 @@ void scale_invert(const CC_bind &bind,
 				int action,
 				CC_type type,
 				float frame_time,
-				int (&axis_in)[CID_JOY_MAX + 1][JOY_NUM_AXES],
+				const int (&axis_in)[CID_JOY_MAX][JOY_NUM_AXES],
+				const float (&mouse_in)[JOY_NUM_AXES],
 				int *axis_out,
 				bool buttons_live)
 {
-	const int MOUSE_ID = CID_JOY_MAX;	// Joy axes go in front here, mouse gets tacked on the end
 	float factor = 0.0f;
 	int dx = 0;
+	float mouse_dx = 0.0f;
 	const auto cid = bind.get_cid();
 	const auto btn = bind.get_btn();
 
@@ -3140,9 +3142,9 @@ void scale_invert(const CC_bind &bind,
 	case CID_MOUSE:
 		if (!Use_mouse_to_fly) {
 			// Mouse is treated as mouse, get the axis values
-			dx = axis_in[MOUSE_ID][btn];
-			maybe_invert(bind.is_inverted(), type, dx);
-			axis_out[action] += (int)((float)dx * factor);
+			mouse_dx = mouse_in[btn];
+			maybe_invert(bind.is_inverted(), type, mouse_dx);
+			axis_out[action] += (int)(mouse_dx * factor);
 
 		} // else, Mouse is treated as joy, ignore and let CID_JOY0 case handle it on next call
 		break;
@@ -3150,9 +3152,9 @@ void scale_invert(const CC_bind &bind,
 	case CID_JOY0:
 		if (Use_mouse_to_fly) {
 			// Mouse is treated as Joy0
-			dx = axis_in[MOUSE_ID][btn];
-			maybe_invert(bind.is_inverted(), type, dx);
-			axis_out[action] += (int)((float)dx * factor);
+			mouse_dx = mouse_in[btn];
+			maybe_invert(bind.is_inverted(), type, mouse_dx);
+			axis_out[action] += (int)(mouse_dx * factor);
 		}
 		FALLTHROUGH;
 
@@ -3184,8 +3186,8 @@ void scale_invert(const CC_bind &bind,
 
 void control_get_axes_readings(int *axis_v, float frame_time)
 {
-	int axe[CID_JOY_MAX + 1][JOY_NUM_AXES] = {{0}};
-	const int MOUSE_ID = CID_JOY_MAX;	// Joy axes go in front here, mouse gets tacked on the end
+	int axe[CID_JOY_MAX][JOY_NUM_AXES] = {{0}};
+	float mouse_axes[JOY_NUM_AXES] = {0.0f};
 
 	Assert(axis_v != nullptr);
 
@@ -3200,7 +3202,7 @@ void control_get_axes_readings(int *axis_v, float frame_time)
 	}
 
 	// Read raw mouse
-	mouse_get_delta(&axe[MOUSE_ID][MOUSE_X_AXIS], &axe[MOUSE_ID][MOUSE_Y_AXIS], &axe[MOUSE_ID][MOUSE_Z_AXIS]);
+	mouse_get_delta_float(&mouse_axes[MOUSE_X_AXIS], &mouse_axes[MOUSE_Y_AXIS], &mouse_axes[MOUSE_Z_AXIS]);
 
 	// Once per frame: multi_ignore_controls() can flush keys
 	const bool buttons_live = !((Game_mode & GM_MULTIPLAYER) && multi_ignore_controls());
@@ -3213,12 +3215,12 @@ void control_get_axes_readings(int *axis_v, float frame_time)
 		// Assumes all axes are uniquely bound to an action
 		// Process first
 		if (!item.first.empty()) {
-			scale_invert(item.first, action, item.type, frame_time, axe, axis_v, buttons_live);
+			scale_invert(item.first, action, item.type, frame_time, axe, mouse_axes, axis_v, buttons_live);
 		}
 
 		// Process second.
 		if (!item.second.empty()) {
-			scale_invert(item.second, action, item.type, frame_time, axe, axis_v, buttons_live);
+			scale_invert(item.second, action, item.type, frame_time, axe, mouse_axes, axis_v, buttons_live);
 		}
 
 		//Call Lua hooks
