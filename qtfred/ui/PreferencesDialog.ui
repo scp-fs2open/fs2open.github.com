@@ -514,7 +514,7 @@
           <item row="0" column="1">
            <widget class="QDoubleSpinBox" name="gammaSpin">
             <property name="toolTip">
-             <string>Brightness of the viewport. qtFRED defaults this higher than the game since the viewport isn't normally tonemapped.</string>
+             <string>Brightness of the viewport. On OpenGL, this has no visible effect.</string>
             </property>
             <property name="decimals">
              <number>2</number>
