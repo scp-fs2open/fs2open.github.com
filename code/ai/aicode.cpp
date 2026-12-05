@@ -811,13 +811,13 @@ void parse_ai_class()
 	
 	if (optional_string("$Primary select delay:")) {
 		for (auto& entry : aicp->primary_select_delay)  {
-			entry = ::util::ParsedRandomFloatRange::parseRandomRange(0.001);
+			entry = ::util::ParsedRandomFloatRange::parseRandomRange(0.001f);
 		}
 	}
 
 	if (optional_string("$Primary select delay on target change:")) {
 		for (auto& entry : aicp->primary_select_delay_on_change) {
-			entry = ::util::ParsedRandomFloatRange::parseRandomRange(0.001);
+			entry = ::util::ParsedRandomFloatRange::parseRandomRange(0.001f);
 		}
 	}
 
