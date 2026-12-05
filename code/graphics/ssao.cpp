@@ -45,6 +45,11 @@ static bool ssao_view_supported()
 	if (gr_projection_matrix.a1d[15] != 0.0f) {
 		return false;
 	}
+	// A script can draw the scene into a render target (gr.setTarget, then mn.renderFrame). The render
+	// target can be smaller than the scene target, but CORTAO always uses the size of the scene target.
+	if (gr_screen.rendering_to_texture != -1) {
+		return false;
+	}
 	// In a stereo frame, the engine sets the clip to the swap chain image of the eye.
 	if (openxr_in_stereo_frame()) {
 		return true;

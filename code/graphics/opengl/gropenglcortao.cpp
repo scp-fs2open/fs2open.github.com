@@ -108,6 +108,8 @@ void delete_resources()
 	}
 	for (auto* texture : {&Cortao_packed_texture, &Cortao_ao_raw_texture, &Cortao_ao_texture, &Cortao_lut_texture}) {
 		if (*texture) {
+			// Clear the texture state cache, so that a new texture with the same name is bound again.
+			GL_state.Texture.Delete(*texture);
 			glDeleteTextures(1, texture);
 			*texture = 0;
 		}
@@ -185,15 +187,10 @@ bool create_resources(GLsizei width, GLsizei height)
 	return true;
 }
 
-// Binds the shader, or returns false when it could not be compiled
-bool set_shader(shader_type type, unsigned int flags)
+// Binds the shader. A shader that does not compile stops the game in opengl_compile_shader().
+void set_shader(shader_type type, unsigned int flags)
 {
-	const int handle = gr_opengl_maybe_create_shader(type, flags);
-	if (handle < 0) {
-		return false;
-	}
-	opengl_shader_set_current(handle);
-	return true;
+	opengl_shader_set_current(gr_opengl_maybe_create_shader(type, flags));
 }
 
 void draw_pass(GLuint framebuffer, GLsizei width, GLsizei height)
@@ -208,6 +205,12 @@ void draw_pass(GLuint framebuffer, GLsizei width, GLsizei height)
 
 GLuint opengl_cortao_execute()
 {
+	if (Ssao_samples <= 0 && Cortao_failed) {
+		// SSAO is off. Forget the failed setup, so that the next quality level tries again.
+		Cortao_failed = false;
+		Cortao_width = 0;
+		Cortao_height = 0;
+	}
 	if (!ssao_enabled()) {
 		return 0;
 	}
@@ -247,59 +250,53 @@ GLuint opengl_cortao_execute()
 	// gr_opengl_deferred_lighting_end() masks the alpha channel, but the occlusion is in alpha.
 	const bvec4 savedColorMask = GL_state.ColorMask(true, true, true, true);
 
-	bool ok = true;
 	{
 		GR_DEBUG_SCOPE("CORTAO prepass");
-		ok = set_shader(SDR_TYPE_CORTAO_PREPASS, 0);
-		if (ok) {
-			Current_shader->program->Uniforms.setTextureUniform("PositionBuffer", 0);
-			Current_shader->program->Uniforms.setTextureUniform("NormalBuffer", 1);
-			GL_state.Texture.Enable(0, GL_TEXTURE_2D, Scene_position_texture);
-			GL_state.Texture.Enable(1, GL_TEXTURE_2D, Scene_normal_texture);
+		set_shader(SDR_TYPE_CORTAO_PREPASS, 0);
+		Current_shader->program->Uniforms.setTextureUniform("PositionBuffer", 0);
+		Current_shader->program->Uniforms.setTextureUniform("NormalBuffer", 1);
+		GL_state.Texture.Enable(0, GL_TEXTURE_2D, Scene_position_texture);
+		GL_state.Texture.Enable(1, GL_TEXTURE_2D, Scene_normal_texture);
 
-			for (uint32_t mip = 0; mip < Cortao_mip_levels; ++mip) {
-				opengl_set_generic_uniform_data<cortao_prepass_uniforms>([&](cortao_prepass_uniforms* data) {
-					cortao_fill_prepass_uniforms(*data, w, h, seed, mip);
-				});
-				draw_pass(Cortao_packed_framebuffers[mip], std::max(1, width >> mip), std::max(1, height >> mip));
-			}
+		for (uint32_t mip = 0; mip < Cortao_mip_levels; ++mip) {
+			opengl_set_generic_uniform_data<cortao_prepass_uniforms>([&](cortao_prepass_uniforms* data) {
+				cortao_fill_prepass_uniforms(*data, w, h, seed, mip);
+			});
+			draw_pass(Cortao_packed_framebuffers[mip], std::max(1, width >> mip), std::max(1, height >> mip));
 		}
 	}
 
-	if (ok) {
+	{
 		GR_DEBUG_SCOPE("CORTAO main pass");
-		ok = set_shader(SDR_TYPE_CORTAO_MAIN, cortao_main_shader_flags());
-		if (ok) {
-			Current_shader->program->Uniforms.setTextureUniform("PackedData", 0);
-			Current_shader->program->Uniforms.setTextureUniform("NormalBuffer", 1);
-			Current_shader->program->Uniforms.setTextureUniform("OccluderLookupTable", 2);
-			GL_state.Texture.Enable(0, GL_TEXTURE_2D, Cortao_packed_texture);
-			GL_state.Texture.Enable(1, GL_TEXTURE_2D, Scene_normal_texture);
-			GL_state.Texture.Enable(2, GL_TEXTURE_2D, Cortao_lut_texture);
+		set_shader(SDR_TYPE_CORTAO_MAIN, cortao_main_shader_flags());
+		Current_shader->program->Uniforms.setTextureUniform("PackedData", 0);
+		Current_shader->program->Uniforms.setTextureUniform("NormalBuffer", 1);
+		Current_shader->program->Uniforms.setTextureUniform("OccluderLookupTable", 2);
+		GL_state.Texture.Enable(0, GL_TEXTURE_2D, Cortao_packed_texture);
+		GL_state.Texture.Enable(1, GL_TEXTURE_2D, Scene_normal_texture);
+		GL_state.Texture.Enable(2, GL_TEXTURE_2D, Cortao_lut_texture);
 
-			// The OpenGL G-buffer pass uses the normal viewport, so NDC +Y is the last texel row.
-			opengl_set_generic_uniform_data<cortao_main_uniforms>([&](cortao_main_uniforms* data) {
-				cortao_fill_main_uniforms(*data, w, h, seed, false);
-			});
-			draw_pass(Cortao_ao_raw_framebuffer, width, height);
-		}
+		// The OpenGL G-buffer pass uses the normal viewport, so NDC +Y is the last texel row.
+		opengl_set_generic_uniform_data<cortao_main_uniforms>([&](cortao_main_uniforms* data) {
+			cortao_fill_main_uniforms(*data, w, h, seed, false);
+		});
+		draw_pass(Cortao_ao_raw_framebuffer, width, height);
 	}
 
-	GLuint result = ok ? Cortao_ao_raw_texture : 0;
-	if (ok && filterMode != SsaoFilterMode::Off) {
+	GLuint result = Cortao_ao_raw_texture;
+	if (filterMode != SsaoFilterMode::Off) {
 		GR_DEBUG_SCOPE("CORTAO filter pass");
-		if (set_shader(SDR_TYPE_CORTAO_FILTER, cortao_filter_shader_flags(filterMode))) {
-			Current_shader->program->Uniforms.setTextureUniform("PackedData", 0);
-			Current_shader->program->Uniforms.setTextureUniform("SsaoBuffer", 1);
-			GL_state.Texture.Enable(0, GL_TEXTURE_2D, Cortao_packed_texture);
-			GL_state.Texture.Enable(1, GL_TEXTURE_2D, Cortao_ao_raw_texture);
+		set_shader(SDR_TYPE_CORTAO_FILTER, cortao_filter_shader_flags(filterMode));
+		Current_shader->program->Uniforms.setTextureUniform("PackedData", 0);
+		Current_shader->program->Uniforms.setTextureUniform("SsaoBuffer", 1);
+		GL_state.Texture.Enable(0, GL_TEXTURE_2D, Cortao_packed_texture);
+		GL_state.Texture.Enable(1, GL_TEXTURE_2D, Cortao_ao_raw_texture);
 
-			opengl_set_generic_uniform_data<cortao_filter_uniforms>([&](cortao_filter_uniforms* data) {
-				cortao_fill_filter_uniforms(*data, w, h);
-			});
-			draw_pass(Cortao_ao_framebuffer, width, height);
-			result = Cortao_ao_texture;
-		}
+		opengl_set_generic_uniform_data<cortao_filter_uniforms>([&](cortao_filter_uniforms* data) {
+			cortao_fill_filter_uniforms(*data, w, h);
+		});
+		draw_pass(Cortao_ao_framebuffer, width, height);
+		result = Cortao_ao_texture;
 	}
 
 	GL_state.PopFramebufferState();
