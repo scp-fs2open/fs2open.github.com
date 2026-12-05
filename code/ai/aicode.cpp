@@ -811,13 +811,13 @@ void parse_ai_class()
 	
 	if (optional_string("$Primary select delay:")) {
 		for (auto& entry : aicp->primary_select_delay)  {
-			entry = ::util::ParsedRandomFloatRange::parseRandomRange();
+			entry = ::util::ParsedRandomFloatRange::parseRandomRange(0.001);
 		}
 	}
 
 	if (optional_string("$Primary select delay on target change:")) {
 		for (auto& entry : aicp->primary_select_delay_on_change) {
-			entry = ::util::ParsedRandomFloatRange::parseRandomRange();
+			entry = ::util::ParsedRandomFloatRange::parseRandomRange(0.001);
 		}
 	}
 
@@ -5783,8 +5783,10 @@ std::optional<int> select_primary_setup(ship *shipp, ship *target_shipp, ship_we
 		return -1;
 
 	// if we only have one bank to choose from, just short-circuit
-	if (swp->num_primary_banks == 1 && swp->current_primary_bank == 0)
+	if (swp->num_primary_banks == 1 && swp->current_primary_bank == 0) {
+		shipp->flags.remove(Ship::Ship_Flags::Force_primary_unlinking);
 		return swp->current_primary_bank;
+	}
 
 	if (target_shipp)
 	{
@@ -6095,11 +6097,44 @@ int ai_select_primary_weapon_configurable(object *objp, object *other_objp, Weap
 		sci = &wip->shockwave;
 		has_shockwave = (sci->inner_rad != 0.0f || sci->outer_rad != 0.0f);
 		is_beam = wip->wi_flags[Weapon::Info_Flags::Beam];
-		float dph = wip->damage; // damage per hit
+		float dph; // damage per hit
+		if (is_beam) {
+			dph = wip->damage * wip->b_info.beam_life * (i2fl(MILLISECONDS_PER_SECOND) / i2fl(BEAM_DAMAGE_TIME));
+		} else {
+			dph = wip->damage;
+		}
 		float damage_scale = -1.0f;
 		float shockwave_damage = 0.0f;
 		if (has_shockwave) {
 			shockwave_damage = sci->damage;
+		}
+
+		int shot_count;
+		int point_count;
+		FiringPattern firing_pattern;
+		if (sinfop->flags[Ship::Info_Flags::Dyn_primary_linking]) {
+			firing_pattern = sinfop->dyn_firing_patterns_allowed[i][swp->dynamic_firing_pattern[i]];
+		} else {
+			firing_pattern = wip->firing_pattern;
+		}
+		int num_slots = model_get(sinfop->model_num)->gun_banks[i].num_slots;
+		if (sinfop->flags[Ship::Info_Flags::Dyn_primary_linking]) {
+			shot_count = wip->cycle_multishot;
+			point_count = std::min(num_slots, swp->primary_bank_slot_count[i] );
+		} else if (wip->b_info.beam_shots) {
+			shot_count = wip->shots;
+			point_count = std::min(wip->b_info.beam_shots, num_slots);
+		} else if (firing_pattern != FiringPattern::STANDARD) {
+			shot_count = wip->cycle_multishot;
+			point_count = std::min(num_slots, wip->shots);
+		} else {
+			shot_count = wip->shots;
+			point_count = num_slots;
+		}
+
+		bool no_energy = shipp->weapon_energy < point_count * shot_count * wip->energy_consumed * flFrametime;
+		if (no_energy || (wip->wi_flags[Weapon::Info_Flags::Ballistic] && shipp->weapons.primary_bank_ammo[i] <= 0)) {
+			continue;
 		}
 
 		if (target_shipp != nullptr) {
@@ -6114,7 +6149,7 @@ int ai_select_primary_weapon_configurable(object *objp, object *other_objp, Weap
 			}
 			relevant_ship_type_idx = Ship_info[target_shipp->ship_info_index].class_type;
 			relevant_ship_class_idx = target_shipp->ship_info_index;
-			if (relevant_shields_left > 0.0f) {
+			if (relevant_shields_left > 0.0f && !wip->wi_flags[Weapon::Info_Flags::Pierce_shields]) {
 				damage_scale = weapon_get_damage_scale(wip, nullptr, other_objp);
 				dph *= damage_scale;
 				relevant_armor_type_idx = target_shipp->shield_armor_type_idx;
@@ -6185,31 +6220,9 @@ int ai_select_primary_weapon_configurable(object *objp, object *other_objp, Weap
 
 		dph += shockwave_damage;
 
-		int shot_count;
-		int point_count;
-		FiringPattern firing_pattern;
-		if (sinfop->flags[Ship::Info_Flags::Dyn_primary_linking]) {
-			firing_pattern = sinfop->dyn_firing_patterns_allowed[i][swp->dynamic_firing_pattern[i]];
-		} else {
-			firing_pattern = wip->firing_pattern;
-		}
-		int num_slots = model_get(sinfop->model_num)->gun_banks[i].num_slots;
-		if (sinfop->flags[Ship::Info_Flags::Dyn_primary_linking]) {
-			shot_count = wip->cycle_multishot;
-			point_count = MIN(num_slots, swp->primary_bank_slot_count[i] );
-		} else if (wip->b_info.beam_shots) {
-			shot_count = wip->shots;
-			point_count = MIN(wip->b_info.beam_shots, num_slots);
-		} else if (firing_pattern != FiringPattern::STANDARD) {
-			shot_count = wip->cycle_multishot;
-			point_count = MIN(num_slots, wip->shots);
-		} else {
-			shot_count = wip->shots;
-			point_count = num_slots;
-		}
-
 		ai_info *aip = &Ai_info[shipp->ai_index];
 		float effective_dps;
+
 		float oneshot_value = 0.0f;
 		float relevant_hits_left;
 		if (relevant_shields_left > 0.0f) {
@@ -6221,10 +6234,20 @@ int ai_select_primary_weapon_configurable(object *objp, object *other_objp, Weap
 		}
 		float burst_shots_actual = i2fl(wip->burst_shots + 1);
 		float burst_shots_float = i2fl(wip->burst_shots);
-		float effective_burst_shots = std::max(burst_shots_actual, shipp->weapon_energy / (wip->energy_consumed * burst_shots_actual));
+		float effective_burst_shots;
+		if (wip->energy_consumed > 0.f) {
+			effective_burst_shots = std::min({
+				burst_shots_actual,
+				shipp->weapon_energy / (wip->energy_consumed * burst_shots_actual),
+				wip->wi_flags[Weapon::Info_Flags::Ballistic] ? (swp->primary_bank_ammo[i] / wip->cargo_size) : burst_shots_actual,
+			});
+		} else {
+			effective_burst_shots = burst_shots_actual;
+		}
 		if (dph * effective_burst_shots >= relevant_hits_left) {
 			oneshot_value = dph * aip->primary_selection_oneshot_modifier;
 		}
+
 		float fire_rate;
 		if (wip->burst_shots > 1 && wip->burst_flags[Weapon::Burst_Flags::Random_length]) {
 			float average_burst_shots = burst_shots_float / 2.f;
@@ -6265,7 +6288,7 @@ int ai_select_primary_weapon_configurable(object *objp, object *other_objp, Weap
 	}
 	std::pair<int, float> best_pair = std::make_pair(-1, 0.0f);
 	for (auto pair : weapon_values) {
-		if (std::max(pair.second, 0.0f) >= best_pair.second) {
+		if (pair.second > best_pair.second) {
 			best_pair = pair;
 		}
 	}
@@ -6592,7 +6615,7 @@ int ai_fire_primary_weapon(object *objp)
 		vm_vec_sub2(&ship_local_pos, &enemy_objp->pos);
 		vm_vec_rotate(&ship_local_pos, &ship_local_pos, &enemy_objp->orient);
 		int relevant_quadrant = get_quadrant(&ship_local_pos, enemy_objp);
-		if (relevant_quadrant > 0 && relevant_quadrant < sz2i(enemy_objp->shield_quadrant.size())) {
+		if (relevant_quadrant >= 0 && relevant_quadrant < sz2i(enemy_objp->shield_quadrant.size())) {
 			relevant_shields_left = std::max(shield_get_quad(enemy_objp, relevant_quadrant) - ship_shield_hitpoint_threshold(enemy_objp, false), 0.0f);
 			bool shield_is_down = relevant_shields_left > 0.0f;
 			if (shield_is_down != aip->enemy_shield_is_down) {
