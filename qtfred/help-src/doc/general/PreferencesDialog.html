@@ -51,7 +51,7 @@ tonemapping. Lightshafts do not show in QtFRED. It is off by default, so mission
 they always have until you opt in. The same switch is available as
 <strong>View &rsaquo; Enable Post Processing</strong>.</p>
 <p>Anti-aliasing only changes what you see while post-processing is on,
-because that pipeline applies it. Shadows, texture filtering and gamma also
+because that pipeline applies it. Shadows and texture filtering also
 apply while post-processing is off.</p>
 
 <h3>Shadows &amp; anti-aliasing</h3>
@@ -84,9 +84,10 @@ apply while post-processing is off.</p>
 </ul>
 
 <h3>Gamma</h3>
-<p>Brightness of the viewport, from 0.10 to 5.00. QtFRED defaults this to 3.00,
-higher than the game, because the viewport is not tonemapped unless
-post-processing is enabled. Applies immediately.</p>
+<p>Brightness of the viewport, from 0.10 to 5.00.</p>
+<p><em>On OpenGL, this control has no visible effect.</em> OpenGL applies the
+gamma only in the extra pass of the <code>-window_res</code> mode, and the
+editor renders straight to the window. QtFRED stores the setting.</p>
 
 <h2>Grid</h2>
 <p>Configures the reference grid shown in the main viewport. You can set which

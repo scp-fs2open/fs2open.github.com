@@ -46,8 +46,11 @@ const float FRED_DEAFULT_HTL_DRAW_DIST = 300000.0f;
 const int FRED_COLOUR_WHITE = 0xffffff;
 const int FRED_COLOUR_YELLOW_GREEN = 0xc8ff00;
 
+// The field of view of the HTL projection. The shadow cascades must fit this projection.
+const float FRED_HTL_PROJ_FOV = (4.0f / 9.0f) * PI * FRED_DEFAULT_HTL_FOV;
+
 void enable_htl() {
-	gr_set_proj_matrix((4.0f / 9.0f) * PI * FRED_DEFAULT_HTL_FOV,
+	gr_set_proj_matrix(FRED_HTL_PROJ_FOV,
 					   gr_screen.aspect * static_cast<float>(gr_screen.clip_width)
 						   / static_cast<float>(gr_screen.clip_height),
 					   1.0f,
@@ -87,13 +90,13 @@ struct ScenePostProcessing {
  * afterwards so the next frame's enable_htl() doesn't assert on a stack left open.
  */
 void render_shadows(const std::function<bool(object*)>& filter) {
-	gr_set_proj_matrix(Proj_fov, gr_screen.clip_aspect, Min_draw_distance, Max_draw_distance);
-	gr_set_view_matrix(&Eye_position, &Eye_matrix);
+	// Use the projection of the model pass, so that the cascades fit the frustum that the user looks
+	// through. Proj_fov and the draw distances of the game are different from it.
+	enable_htl();
 
-	shadows_render_all(Proj_fov, &Eye_matrix, &Eye_position, nullptr, nullptr, nullptr, filter);
+	shadows_render_all(FRED_HTL_PROJ_FOV, &Eye_matrix, &Eye_position, nullptr, nullptr, nullptr, filter);
 
-	gr_end_proj_matrix();
-	gr_end_view_matrix();
+	disable_htl();
 }
 
 bool fred_colors_inited = false;
@@ -1058,7 +1061,20 @@ void FredRenderer::render_frame(int cur_object_index,
 	disable_htl();
 	Detail.num_stars = saved_detail_stars;
 
-	render_shadows([this](object* objp) { return isModelShown(objp); });
+	// Only an object that the model pass draws with polygons casts a shadow. Ships and player starts draw
+	// polygons only with Show_ship_models (else only outlines). Props draw polygons when either flag is on.
+	render_shadows([this](object* objp) {
+		if (!isModelShown(objp)) {
+			return false;
+		}
+		if ((objp->type == OBJ_SHIP) || (objp->type == OBJ_START)) {
+			return view().Show_ship_models;
+		}
+		if (objp->type == OBJ_PROP) {
+			return view().Show_ship_models || view().Show_outlines;
+		}
+		return true;
+	});
 
 	if (view().Show_horizon) {
 		gr_set_color(128, 128, 64);
@@ -1075,6 +1091,20 @@ void FredRenderer::render_frame(int cur_object_index,
 	gr_set_color(0, 0, 64);
 	render_models(cur_object_index);
 	render_volumetric_overlay();
+
+	// Inside the post-processing bracket, so that the jump nodes use the depth of the scene and ships hide them
+	gr_set_color(0, 160, 0);
+
+	enable_htl();
+	if (view().Show_jump_nodes) {
+		for (auto& jn : Jump_nodes) {
+			const object* jnObj = jn.GetSCPObject();
+			if (jnObj != nullptr && _viewport->isObjectVisibleInLayer(jnObj)) {
+				jn.Render(&jnObj->pos);
+			}
+		}
+	}
+	disable_htl();
 
 	postProcessing.reset();
 
@@ -1150,19 +1180,6 @@ void FredRenderer::render_frame(int cur_object_index,
 			}
 		}
 	}
-
-	gr_set_color(0, 160, 0);
-
-	enable_htl();
-	if (view().Show_jump_nodes) {
-		for (auto& jn : Jump_nodes) {
-			const object* jnObj = jn.GetSCPObject();
-			if (jnObj != nullptr && _viewport->isObjectVisibleInLayer(jnObj)) {
-				jn.Render(&jnObj->pos);
-			}
-		}
-	}
-	disable_htl();
 
 	sprintf(buf, "(%.1f,%.1f,%.1f)", _viewport->camera.eye_pos.xyz.x, _viewport->camera.eye_pos.xyz.y, _viewport->camera.eye_pos.xyz.z);
 	gr_get_string_size(&w, &h, buf);

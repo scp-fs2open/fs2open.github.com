@@ -45,6 +45,10 @@ struct GraphicsSettings {
 	bool shadowContactHardening = true;
 	AntiAliasMode aaMode = AntiAliasMode::None;
 
+	//! The range of the Gamma spin box in the Preferences dialog
+	static constexpr float MIN_GAMMA = 0.1f;
+	static constexpr float MAX_GAMMA = 5.0f;
+
 	float gamma = 3.0f;  //!< matches the brightness qtFRED has always launched with
 
 	int textureFilter = NO_TEXTURE_FILTER_CHOICE; //!< 0 = bilinear, 1 = trilinear

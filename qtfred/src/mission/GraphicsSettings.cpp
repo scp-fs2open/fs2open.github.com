@@ -6,6 +6,9 @@
 
 #include <QSettings>
 
+#include <algorithm>
+#include <cmath>
+
 namespace fso::fred {
 
 namespace {
@@ -34,6 +37,15 @@ T readEnum(const QSettings& settings, const char* key, T fallback, T highest)
 	return static_cast<T>(raw);
 }
 
+bool isAnisotropyLevel(float value)
+{
+	if (!std::isfinite(value) || value < 1.0f || value > 1024.0f) {
+		return false;
+	}
+	const auto level = static_cast<int>(value);
+	return static_cast<float>(level) == value && (level & (level - 1)) == 0;
+}
+
 } // namespace
 
 bool GraphicsSettings::operator==(const GraphicsSettings& rhs) const
@@ -52,18 +64,33 @@ GraphicsSettings GraphicsSettings::load()
 	settings.beginGroup(SETTINGS_GROUP);
 
 	out.enablePostProcessing = settings.value(KEY_POST_PROCESSING, out.enablePostProcessing).toBool();
-	out.shadowQuality = readEnum(settings, KEY_SHADOW_QUALITY, out.shadowQuality, ShadowQuality::Ultra);
+	// Without a saved choice, keep the values that parse_cmdline() and mod_table_init() set before this call:
+	// -enable_shadows, -aa, or the $Shadow Quality Default: of a mod.
+	out.shadowQuality = readEnum(settings, KEY_SHADOW_QUALITY, Shadow_quality, ShadowQuality::Ultra);
 	out.shadowContactHardening =
 		settings.value(KEY_SHADOW_CONTACT_HARDENING, out.shadowContactHardening).toBool();
-	out.aaMode = readEnum(settings, KEY_AA_MODE, out.aaMode, AntiAliasMode::SMAA_Ultra);
-	out.gamma = settings.value(KEY_GAMMA, out.gamma).toFloat();
+	out.aaMode = readEnum(settings, KEY_AA_MODE, Gr_aa_mode, AntiAliasMode::SMAA_Ultra);
+
+	// A hand-edited value must stay in the range of the dialog's spin box
+	if (settings.contains(KEY_GAMMA)) {
+		bool ok = false;
+		const float gamma = settings.value(KEY_GAMMA).toFloat(&ok);
+		if (ok && std::isfinite(gamma)) {
+			out.gamma = std::clamp(gamma, MIN_GAMMA, MAX_GAMMA);
+		}
+	}
 
 	if (settings.contains(KEY_TEXTURE_FILTER)) {
 		out.textureFilter = settings.value(KEY_TEXTURE_FILTER).toInt() != 0 ? 1 : 0;
 	}
 
+	// Only a power of two of at least 1 is a level. Any other value means "no choice".
 	if (settings.contains(KEY_ANISOTROPY)) {
-		out.anisotropy = settings.value(KEY_ANISOTROPY).toFloat();
+		bool ok = false;
+		const float anisotropy = settings.value(KEY_ANISOTROPY).toFloat(&ok);
+		if (ok && isAnisotropyLevel(anisotropy)) {
+			out.anisotropy = anisotropy;
+		}
 	}
 
 	settings.endGroup();

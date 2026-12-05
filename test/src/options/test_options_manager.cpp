@@ -608,6 +608,14 @@ TEST_F(TextureFilterSetting, WithoutInGameOptionsTheMemoryValueWins)
 	ASSERT_EQ(gr_texture_filter_setting(), 0);
 }
 
+// With only the case above, a function that always returns 0 for the memory value would pass
+TEST_F(TextureFilterSetting, WithoutInGameOptionsTheMemoryValueCanBeTrilinear)
+{
+	Using_in_game_options = false;
+	Gr_texture_filter_override = 1;
+	ASSERT_EQ(gr_texture_filter_setting(), 1);
+}
+
 TEST_F(TextureFilterSetting, InGameOptionsIgnoreTheMemoryValue)
 {
 	Using_in_game_options = true;
