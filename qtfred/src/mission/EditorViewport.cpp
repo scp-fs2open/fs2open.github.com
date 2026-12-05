@@ -970,7 +970,6 @@ bool EditorViewport::deleteLayer(const SCP_string& name, SCP_string* errorMessag
 	for (int objIdx : toReassign) {
 		setObjectLayerByIndex(objIdx, 0);
 	}
-	saveHiddenLayers();
 	syncMissionLayerNames();
 	editor->notifyLayerStructureChanged();
 	editor->notifyLayerListChanged();
@@ -1009,7 +1008,6 @@ bool EditorViewport::renameLayer(const SCP_string& oldName, const SCP_string& ne
 	}
 
 	_layerNames[layerIndex] = newName;
-	saveHiddenLayers();
 
 	// Rewrite the per-object fred_layer string on every object assigned to this layer.
 	std::vector<int> toResync;
@@ -1078,7 +1076,12 @@ void EditorViewport::showAllLayers() {
 void EditorViewport::setHiddenLayersKey(const SCP_string& missionPath) {
 	_hiddenLayersKey.clear();
 	if (!missionPath.empty()) {
-		const auto path = QFileInfo(QString::fromStdString(missionPath)).absoluteFilePath().toUtf8();
+		auto absPath = QFileInfo(QString::fromStdString(missionPath)).absoluteFilePath();
+#ifdef WIN32
+		// Windows paths are case-insensitive
+		absPath = absPath.toLower();
+#endif
+		const auto path = absPath.toUtf8();
 		_hiddenLayersKey = QStringLiteral("HiddenLayers/") +
 			QString::fromLatin1(QCryptographicHash::hash(path, QCryptographicHash::Md5).toHex());
 	}
