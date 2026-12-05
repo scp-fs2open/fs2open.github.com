@@ -79,9 +79,12 @@ class EditorViewport {
 
 	SCP_vector<SCP_string> _layerNames;
 	SCP_vector<bool> _layerVisibility;
+	QString _hiddenLayersKey;
 	std::unordered_map<int, size_t> _objectLayers;
 
 	size_t getLayerIndex(const SCP_string& name) const;
+	void setHiddenLayersKey(const SCP_string& missionPath);
+	void saveHiddenLayers() const;
 	size_t getObjectLayerIndex(int objectIndex) const;
 	bool isLayerVisible(size_t layerIndex) const;
 	void syncMissionLayerNames() const;
@@ -141,7 +144,8 @@ class EditorViewport {
 	bool getLayerVisibility(const SCP_string& name, bool* visible, SCP_string* errorMessage = nullptr) const;
 	void showAllLayers();
 	int getHiddenLayerCount() const;
-	void reloadLayersFromMission();
+	void reloadLayersFromMission(const SCP_string& missionPath);
+	void rememberHiddenLayersAs(const SCP_string& missionPath);
 
 	SCP_string getObjectLayerName(int objectIndex) const;
 	bool moveObjectToLayer(int objectIndex, const SCP_string& layerName, SCP_string* errorMessage = nullptr);

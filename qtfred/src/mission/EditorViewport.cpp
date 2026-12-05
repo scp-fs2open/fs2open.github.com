@@ -10,6 +10,8 @@
 #include "object.h"
 
 #include "EditorViewport.h"
+#include <QCryptographicHash>
+#include <QFileInfo>
 #include <QSettings>
 #include <math/fvi.h>
 #include <jumpnode/jumpnode.h>
@@ -1041,6 +1043,7 @@ bool EditorViewport::setLayerVisibility(const SCP_string& name, bool visible, SC
 		}
 	}
 
+	saveHiddenLayers();
 	needsUpdate();
 	editor->notifyLayerVisibilityChanged();
 	return true;
@@ -1063,14 +1066,54 @@ bool EditorViewport::getLayerVisibility(const SCP_string& name, bool* visible, S
 
 void EditorViewport::showAllLayers() {
 	std::fill(_layerVisibility.begin(), _layerVisibility.end(), true);
+	saveHiddenLayers();
 	needsUpdate();
+	editor->notifyLayerVisibilityChanged();
+}
+
+// hidden layers are remembered per mission file in the editor's settings, not in the mission
+void EditorViewport::setHiddenLayersKey(const SCP_string& missionPath) {
+	_hiddenLayersKey.clear();
+	if (!missionPath.empty()) {
+		auto absPath = QFileInfo(QString::fromStdString(missionPath)).absoluteFilePath();
+#ifdef WIN32
+		// Windows paths are case-insensitive
+		absPath = absPath.toLower();
+#endif
+		const auto path = absPath.toUtf8();
+		_hiddenLayersKey = QStringLiteral("HiddenLayers/") +
+			QString::fromLatin1(QCryptographicHash::hash(path, QCryptographicHash::Md5).toHex());
+	}
+}
+
+void EditorViewport::rememberHiddenLayersAs(const SCP_string& missionPath) {
+	setHiddenLayersKey(missionPath);
+	saveHiddenLayers();
+}
+
+void EditorViewport::saveHiddenLayers() const {
+	if (_hiddenLayersKey.isEmpty()) {
+		return;
+	}
+	QStringList hidden;
+	for (size_t i = 0; i < _layerNames.size(); ++i) {
+		if (!_layerVisibility[i]) {
+			hidden << QString::fromStdString(_layerNames[i]);
+		}
+	}
+	QSettings settings;
+	if (hidden.isEmpty()) {
+		settings.remove(_hiddenLayersKey);
+	} else {
+		settings.setValue(_hiddenLayersKey, hidden);
+	}
 }
 
 int EditorViewport::getHiddenLayerCount() const {
 	return static_cast<int>(std::count(_layerVisibility.begin(), _layerVisibility.end(), false));
 }
 
-void EditorViewport::reloadLayersFromMission() {
+void EditorViewport::reloadLayersFromMission(const SCP_string& missionPath) {
 	_layerNames.clear();
 	_layerVisibility.clear();
 	_objectLayers.clear();
@@ -1086,6 +1129,16 @@ void EditorViewport::reloadLayersFromMission() {
 	}
 
 	_layerVisibility.resize(_layerNames.size(), true);
+
+	setHiddenLayersKey(missionPath);
+	if (!_hiddenLayersKey.isEmpty()) {
+		const auto hidden = QSettings().value(_hiddenLayersKey).toStringList();
+		for (size_t i = 0; i < _layerNames.size(); ++i) {
+			if (hidden.contains(QString::fromStdString(_layerNames[i]))) {
+				_layerVisibility[i] = false;
+			}
+		}
+	}
 	syncMissionLayerNames();
 	editor->notifyLayerListChanged();
 
