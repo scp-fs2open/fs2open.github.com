@@ -538,7 +538,7 @@ void cf_attrib(const char *filename, int set, int clear, int dir_type)
 		fclose(fp);
 
 		DWORD z = GetFileAttributes(longname.c_str());
-		SetFileAttributes(longname.c_str(), z | (set & ~clear));
+		SetFileAttributes(longname.c_str(), (z | set) & ~clear);
 	}
 
 }
@@ -565,13 +565,8 @@ int cf_rename(const char *old_name, const char *name, int dir_type)
 #else
 	const int ret_code = rename(old_longname.c_str(), new_longname.c_str());
 	if(ret_code != 0){
-		switch(errno){
-		case EACCES :
-			return CF_RENAME_FAIL_ACCESS;
-		case ENOENT :
-		default:
-			return CF_RENAME_FAIL_EXIST;
-		}
+		// Only a missing old name is CF_RENAME_FAIL_EXIST, the same as on Windows.
+		return (errno == ENOENT) ? CF_RENAME_FAIL_EXIST : CF_RENAME_FAIL_ACCESS;
 	}
 
 	return CF_RENAME_SUCCESS;

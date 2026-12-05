@@ -1066,3 +1066,38 @@ TEST_F(CFileTest, string_len_zero_buffer_asserts)
 	cfclose(fp);
 }
 #endif
+
+// cf_rename() replaces an existing file in one step on all platforms. The mission save, the shader
+// cache and the multiplayer file transfer use this. On Windows this runs the MoveFileExA() branch.
+TEST_F(CFileTest, rename_replaces_existing_file)
+{
+	const char* source_name = "cf_rename_source.txt";
+	const char* target_name = "cf_rename_target.txt";
+	auto cleanup = util::finally([&]() {
+		cf_delete(source_name, CF_TYPE_DATA);
+		cf_delete(target_name, CF_TYPE_DATA);
+	});
+
+	auto write_file = [](const char* name, const char* text) {
+		CFILE* fp = cfopen(name, "wb", CF_TYPE_DATA);
+		ASSERT_NE(fp, nullptr);
+		cfputs(text, fp);
+		cfclose(fp);
+	};
+	write_file(source_name, "new");
+	write_file(target_name, "old");
+
+	ASSERT_EQ(CF_RENAME_SUCCESS, cf_rename(source_name, target_name, CF_TYPE_DATA));
+
+	SCP_string target_path;
+	cf_create_default_path_string(target_path, CF_TYPE_DATA, target_name);
+	FILE* fp = fopen(target_path.c_str(), "rb");
+	ASSERT_NE(fp, nullptr);
+	char text[8] = {};
+	const size_t length = fread(text, 1, sizeof(text) - 1, fp);
+	fclose(fp);
+	EXPECT_EQ(SCP_string("new"), SCP_string(text, length));
+
+	// The source name does not exist now.
+	EXPECT_EQ(CF_RENAME_FAIL_EXIST, cf_rename(source_name, target_name, CF_TYPE_DATA));
+}
