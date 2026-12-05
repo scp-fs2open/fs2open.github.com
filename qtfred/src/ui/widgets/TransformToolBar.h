@@ -69,8 +69,8 @@ class TransformToolBar : public QObject {
 	// Returns 0, 1, or 2 for a box, and -1 for all other objects
 	int boxAxis(const QObject* object) const;
 	bool editIsCurrent() const;
-	// A step changed the value of a box. Apply it at once.
-	void applyStep(int axis);
+	// A step changed the value of a box from "before". Apply it at once.
+	void applyStep(int axis, double before);
 	void applyValue(int axis, double value);
 
 	QToolBar* _toolbar;
@@ -94,6 +94,7 @@ class TransformToolBar : public QObject {
 	bool _localMove = false;     // the Local preference in move mode
 	bool _localRotate = false;   // the Local preference in rotate mode
 	int _cachedMode = -1;        // -1 forces the restore of the Local preference at the first update
+	double _boxLimit = 0.0;      // the range of the boxes. 0 forces setRange() at the first update.
 };
 
 } // namespace fso::fred
