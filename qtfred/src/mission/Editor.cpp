@@ -215,6 +215,11 @@ bool Editor::loadMission(const std::string& mission_name, int flags, bool offerA
 	int i, j, ob;
 	object* objp;
 
+	// The recovery question and the load messages can stay open past an interval, while _currentMissionPath
+	// still names the old mission. Stop the timer, so that it does not write the new mission into the autosave
+	// of the old one. Each exit path below starts the timer again.
+	stopAutosaveTimer();
+
 	// activate the localizer hash table
 	fhash_flush();
 

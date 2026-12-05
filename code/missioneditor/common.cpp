@@ -418,8 +418,9 @@ static void editor_free_engine_data()
 	control_config_common_close();
 	sexp_shutdown();
 
-	// Use the same order as game_shutdown(). The SEXP data (Lua SEXPs) holds Lua references, so free it first.
-	// After this call, scripting is not available.
+	// The SEXP data (Lua SEXPs) holds Lua references, so free it before Script_system.Clear(), as game_shutdown()
+	// does. Unlike game_shutdown(), the editors free the models and the controls before this call. No
+	// OnStateDestroy handler reads them. After this call, scripting is not available.
 	Script_system.Clear();
 
 	batching_shutdown();
