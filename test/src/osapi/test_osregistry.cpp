@@ -184,7 +184,7 @@ class RetailProfileFolder {
 		return _ok;
 	}
 
-	bool makeDataFolder() const
+	static bool makeDataFolder()
 	{
 		return SDL_CreateDirectory(os_get_config_path(DataFolder).c_str());
 	}
@@ -229,7 +229,7 @@ TEST_F(OsRegistryTest, RetailQueryLoadsTheProfileStartupWould)
 	ASSERT_EQ(RetailProfileFolder::load(true), "global");
 	ASSERT_EQ(RetailProfileFolder::load(false), "global");
 
-	ASSERT_TRUE(folder.makeDataFolder());
+	ASSERT_TRUE(RetailProfileFolder::makeDataFolder());
 #ifdef SCP_UNIX
 	// a folder it cannot write to leaves startup unable to create the profile too
 	const auto data_folder = os_get_config_path("retail_query_test/data");

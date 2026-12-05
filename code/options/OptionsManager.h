@@ -77,7 +77,7 @@ class OptionsManager {
 	std::optional<std::unique_ptr<json_t>> getValueFromConfig(const SCP_string& key) const;
 
 	// The value in the settings file only, ignoring overrides and pending edits; nullopt if the file has none
-	std::optional<std::unique_ptr<json_t>> getSavedValue(const SCP_string& key) const;
+	static std::optional<std::unique_ptr<json_t>> getSavedValue(const SCP_string& key);
 
 	void setConfigValue(const SCP_string& key, std::unique_ptr<json_t>&& value);
 

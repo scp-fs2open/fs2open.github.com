@@ -60,7 +60,7 @@ std::optional<std::unique_ptr<json_t>> OptionsManager::getValueFromConfig(const 
 	return getSavedValue(key);
 }
 
-std::optional<std::unique_ptr<json_t>> OptionsManager::getSavedValue(const SCP_string& key) const
+std::optional<std::unique_ptr<json_t>> OptionsManager::getSavedValue(const SCP_string& key)
 {
 	auto parts = parse_key(key);
 	if (parts.first.empty()) {
