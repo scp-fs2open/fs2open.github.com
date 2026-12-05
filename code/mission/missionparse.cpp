@@ -10009,6 +10009,10 @@ bool check_for_26_3_data()
 		}
 	}
 
+	// the camera lens for physically-based flares, and the overrides of its settings
+	if (!The_mission.camera_lens_name.empty() || The_mission.camera_lens_overrides.any())
+		return true;
+
 	// an older engine stops at the $Editor Layers: and $Hidden Editor Layers: lines
 	return mission_needs_layer_lists();
 }

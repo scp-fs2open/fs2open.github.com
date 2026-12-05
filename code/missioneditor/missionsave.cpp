@@ -3234,7 +3234,7 @@ int Fred_mission_save::save_mission_info()
 	// a lens name or <none> -- is a deliberate choice that has to survive the
 	// round trip even if it happens to match the current $Default Lens:.
 	if (!The_mission.camera_lens_name.empty()) {
-		fso_comment_push(";;FSO 26.1.0;;");
+		fso_comment_push(";;FSO 26.3.0;;");
 		if (optional_string_fred("$Camera Lens:")) {
 			parse_comments(2);
 			fout(" %s", The_mission.camera_lens_name.c_str());
@@ -3243,7 +3243,7 @@ int Fred_mission_save::save_mission_info()
 		}
 		fso_comment_pop();
 	} else {
-		bypass_comment(";;FSO 26.1.0;; $Camera Lens:");
+		bypass_comment(";;FSO 26.3.0;; $Camera Lens:");
 	}
 
 	// the-e's per-mission camera-lens overrides -- the iris, the anamorphic look
@@ -3259,7 +3259,7 @@ int Fred_mission_save::save_mission_info()
 		const graphics::lens_aperture& ap = *lens.aperture;
 		const graphics::lens_aperture def;
 
-		fso_comment_push(";;FSO 26.1.0;;");
+		fso_comment_push(";;FSO 26.3.0;;");
 		if (optional_string_fred("$Lens Aperture:")) {
 			parse_comments(2);
 		} else {
@@ -3293,14 +3293,14 @@ int Fred_mission_save::save_mission_info()
 
 		fso_comment_pop();
 	} else {
-		bypass_comment(";;FSO 26.1.0;; $Lens Aperture:");
+		bypass_comment(";;FSO 26.3.0;; $Lens Aperture:");
 	}
 
 	if (lens.anamorphic) {
 		const graphics::lens_anamorphic& an = *lens.anamorphic;
 		const graphics::lens_anamorphic def;
 
-		fso_comment_push(";;FSO 26.1.0;;");
+		fso_comment_push(";;FSO 26.3.0;;");
 		if (optional_string_fred("$Lens Anamorphic:")) {
 			parse_comments(2);
 		} else {
@@ -3327,7 +3327,7 @@ int Fred_mission_save::save_mission_info()
 
 		fso_comment_pop();
 	} else {
-		bypass_comment(";;FSO 26.1.0;; $Lens Anamorphic:");
+		bypass_comment(";;FSO 26.3.0;; $Lens Anamorphic:");
 	}
 
 	// Unlike the two blocks above -- an iris and an anamorphic look are each one
@@ -3335,7 +3335,7 @@ int Fred_mission_save::save_mission_info()
 	// each is written only if this mission overrode that one.
 	if (lens.intensity || lens.ghost_brightness || lens.starburst_brightness || lens.starburst ||
 		lens.starburst_scale || lens.max_ghosts) {
-		fso_comment_push(";;FSO 26.1.0;;");
+		fso_comment_push(";;FSO 26.3.0;;");
 		if (optional_string_fred("$Lens Flare Strength:")) {
 			parse_comments(2);
 		} else {
@@ -3359,7 +3359,7 @@ int Fred_mission_save::save_mission_info()
 
 		fso_comment_pop();
 	} else {
-		bypass_comment(";;FSO 26.1.0;; $Lens Flare Strength:");
+		bypass_comment(";;FSO 26.3.0;; $Lens Flare Strength:");
 	}
 
 	// sound environment (EFX/EAX) - taylor

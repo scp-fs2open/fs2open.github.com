@@ -1714,9 +1714,11 @@ void stars_draw_sun_glow(int sun_n)
 	material_set_unlit(&mat_params, bitmap_id, 0.5f, true, false);
 	g3_render_rect_screen_aligned_2d(&mat_params, &sun_vex, 0, 0.10f * Suns[sun_n].scale_x * local_scale, true);
 
-	// legacy sprite flares; suppressed while a physically-based camera lens is
-	// mounted, since that models the same artifact properly
-	if (bm->flare && graphics::lens_flare_active_lens() < 0) {
+	// legacy sprite flares; suppressed while the physically-based camera lens
+	// flares this sun, since that models the same artifact properly. Without
+	// post-processing, in VR, or for a sun with +Camera Lens Flare: NO, the
+	// sprites stay.
+	if (bm->flare && !graphics::lens_flare_pass_covers_sun(sun_n)) {
 		vec3d light_dir;
 		vec3d local_light_dir;
 		light_get_global_dir(&light_dir, sun_n);
