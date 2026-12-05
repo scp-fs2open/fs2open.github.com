@@ -766,6 +766,8 @@ void parse_ai_profiles_tbl(const char *filename)
 
 				set_flag(profile, "$fix stale AI order state:", AI::Profile_Flags::Fix_stale_ai_order_state);
 
+				set_flag(profile, "$use accurate autoaim and convergence:", AI::Profile_Flags::Use_accurate_autoaim_and_convergence);
+
 				// end of options ----------------------------------------
 
 				// if we've been through once already and are at the same place, force a move
@@ -1006,5 +1008,8 @@ void ai_profile_t::reset()
 	}
 	if (mod_supports_version(26, 4, 0)) {
 		flags.set(AI::Profile_Flags::Fix_filtered_chase_achievability);
+	}
+	if (mod_supports_version(27, 0, 0)) {
+		flags.set(AI::Profile_Flags::Use_accurate_autoaim_and_convergence);
 	}
 }
