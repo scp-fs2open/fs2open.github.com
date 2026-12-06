@@ -7627,9 +7627,14 @@ void process_homing_weapon_info( ubyte *data, header *hinfo )
 
 	wp->homing_object = homing_object;
 	wp->homing_subsys = nullptr;
-	wp->target_num = OBJ_INDEX(homing_object);
-	wp->target_sig = homing_object->signature;
 	wp->homing_pos = homing_goal;
+
+	// on the server, a countermeasure decoys a locked-homing weapon without replacing its target
+	bool is_cmeasure = (homing_object->type == OBJ_WEAPON) && Weapon_info[Weapons[homing_object->instance].weapon_info_index].wi_flags[Weapon::Info_Flags::Cmeasure];
+	if (!is_cmeasure || !Weapon_info[wp->weapon_info_index].is_locked_homing()) {
+		wp->target_num = OBJ_INDEX(homing_object);
+		wp->target_sig = homing_object->signature;
+	}
 
 	if ( (h_subsys != -1) && (homing_object->type == OBJ_SHIP) ) {
 		wp->homing_subsys = multi_get_indexed_subsys( &Ships[homing_object->instance], h_subsys);
