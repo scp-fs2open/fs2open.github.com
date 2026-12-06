@@ -63,8 +63,8 @@ extern bool check_for_24_3_data();
 extern bool check_for_25_1_data();
 extern bool check_for_26_3_data();
 
-// non-Default editor layers that no ship, waypoint path, jump node or prop is on; +Layer: lines bring back the others
-extern SCP_vector<SCP_string> mission_layers_without_objects();
+// whether the mission needs $Editor Layers: and $Hidden Editor Layers:, i.e. a layer is hidden or holds no objects
+extern bool mission_needs_layer_lists();
 
 #define WING_PLAYER_BASE	0x80000  // used by Fred to tell ship_index in a wing points to a player
 

@@ -3204,7 +3204,7 @@ int Fred_mission_save::save_mission_info()
 
 	// once either line is needed, list every layer so their order survives a reload
 	SCP_vector<SCP_string> extra_layers;
-	if (!mission_layers_without_objects().empty() || !The_mission.fred_hidden_layers.empty()) {
+	if (mission_needs_layer_lists()) {
 		for (const auto& layer_name : The_mission.fred_layers) {
 			if (!lcase_equal(layer_name, "Default")) {
 				extra_layers.push_back(layer_name);

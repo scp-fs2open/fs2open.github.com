@@ -9769,15 +9769,17 @@ bool check_for_26_3_data()
 	}
 
 	// an older engine stops at the $Editor Layers: and $Hidden Editor Layers: lines
-	if (!mission_layers_without_objects().empty() || !The_mission.fred_hidden_layers.empty())
+	if (mission_needs_layer_lists())
 		return true;
 
 	return false;
 }
 
-SCP_vector<SCP_string> mission_layers_without_objects()
+bool mission_needs_layer_lists()
 {
-	SCP_vector<SCP_string> empty_layers;
+	if (!The_mission.fred_hidden_layers.empty())
+		return true;
+
 	for (const auto &layer_name : The_mission.fred_layers)
 	{
 		if (lcase_equal(layer_name, "Default"))
@@ -9804,8 +9806,9 @@ SCP_vector<SCP_string> mission_layers_without_objects()
 			}
 		}
 
+		// an empty layer comes back on reload only through $Editor Layers:
 		if (!used)
-			empty_layers.push_back(layer_name);
+			return true;
 	}
-	return empty_layers;
+	return false;
 }

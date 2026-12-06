@@ -67,7 +67,7 @@ void verticalize_object(matrix* orient) {
 	vm_fix_matrix(orient); // just in case something odd occurs.
 }
 
-// +Layer: lines are unquoted, so ; /* and !* would start a comment there, and a " would end a name in the quoted lists
+// +Layer: lines are unquoted, so ; /* and !* would start a comment and a " would open a quote; the layer lists are quoted
 bool layer_name_is_saveable(const SCP_string& name) {
 	return name.find_first_of("\";") == SCP_string::npos && name.find("/*") == SCP_string::npos &&
 		name.find("!*") == SCP_string::npos;
