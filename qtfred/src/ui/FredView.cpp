@@ -506,7 +506,6 @@ bool FredView::saveMissionToCurrentPath() {
 		return false;
 	}
 	_missionModified = false;
-	_viewport->rememberHiddenLayersAs(saveName.toStdString());
 	setLastSaved(QDateTime::currentDateTime());
 
 	if (fixCount > 0)
@@ -552,7 +551,6 @@ bool FredView::saveMissionAs() {
 	}
 	saveName = newName;
 	_missionModified = false;
-	_viewport->rememberHiddenLayersAs(saveName.toStdString());
 	setLastSaved(QDateTime::currentDateTime());
 
 	if (fixCount > 0)
@@ -835,6 +833,11 @@ void FredView::on_mission_loaded(const std::string& filepath) {
 		_errorCheckerDialog->clearErrors();
 	}
 
+	if (_viewport != nullptr) {
+		_viewport->reloadLayersFromMission();
+		_tbLayerComboDirty = true;
+	}
+
 	QString filename = "Untitled";
 	if (!filepath.empty()) {
 		filename = QFileInfo(QString::fromStdString(filepath)).fileName();
@@ -847,22 +850,15 @@ void FredView::on_mission_loaded(const std::string& filepath) {
 	// This will add some additional features on platforms that make use of this information
 	setWindowFilePath(QString::fromStdString(filepath));
 
-	const bool isTemplate = QString::fromStdString(filepath).endsWith(".fst", Qt::CaseInsensitive);
 	if (!filepath.empty()) {
 		auto qpath = QString::fromStdString(filepath);
 		// Templates are loaded to edit, not saved back to their original path
-		if (!isTemplate) {
+		if (!qpath.endsWith(".fst", Qt::CaseInsensitive)) {
 			saveName = qpath;
 		}
 		addToRecentFiles(qpath);
 	} else {
 		saveName = QString();
-	}
-
-	// a template starts with every layer shown; its hidden set is stored when it is saved
-	if (_viewport != nullptr) {
-		_viewport->reloadLayersFromMission(isTemplate ? SCP_string() : saveName.toStdString());
-		_tbLayerComboDirty = true;
 	}
 
 	// Update autosave path and start/stop timer based on whether we have a named file.

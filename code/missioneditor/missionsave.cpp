@@ -3202,7 +3202,39 @@ int Fred_mission_save::save_mission_info()
 		fso_comment_pop();
 	}
 
+	SCP_vector<SCP_string> extra_layers;
+	for (const auto& layer_name : The_mission.fred_layers) {
+		if (!lcase_equal(layer_name, "Default")) {
+			extra_layers.push_back(layer_name);
+		}
+	}
+	save_layer_list("$Editor Layers:", extra_layers);
+	save_layer_list("$Hidden Editor Layers:", The_mission.fred_hidden_layers);
+
 	return err;
+}
+
+void Fred_mission_save::save_layer_list(const char* tag, const SCP_vector<SCP_string>& names)
+{
+	SCP_string comment = ";;FSO 26.3.0;; ";
+	comment += tag;
+	if (names.empty()) {
+		bypass_comment(comment.c_str());
+		return;
+	}
+
+	fso_comment_push(";;FSO 26.3.0;;");
+	if (optional_string_fred(tag)) {
+		parse_comments(2);
+		fout(" (");
+	} else {
+		fout_version("\n\n%s (", tag);
+	}
+	for (const auto& name : names) {
+		fout(" \"%s\"", name.c_str());
+	}
+	fout(" )");
+	fso_comment_pop();
 }
 
 void Fred_mission_save::save_mission_internal(const char* pathname)

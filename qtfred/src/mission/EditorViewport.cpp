@@ -10,8 +10,6 @@
 #include "object.h"
 
 #include "EditorViewport.h"
-#include <QCryptographicHash>
-#include <QFileInfo>
 #include <QSettings>
 #include <math/fvi.h>
 #include <jumpnode/jumpnode.h>
@@ -886,6 +884,12 @@ bool EditorViewport::isLayerVisible(size_t layerIndex) const {
 
 void EditorViewport::syncMissionLayerNames() const {
 	The_mission.fred_layers = _layerNames;
+	The_mission.fred_hidden_layers.clear();
+	for (size_t i = 0; i < _layerNames.size(); ++i) {
+		if (!_layerVisibility[i]) {
+			The_mission.fred_hidden_layers.push_back(_layerNames[i]);
+		}
+	}
 }
 
 void EditorViewport::setObjectLayerByIndex(int objectIndex, size_t layerIndex) {
@@ -927,6 +931,13 @@ bool EditorViewport::addLayer(const SCP_string& name, SCP_string* errorMessage) 
 		}
 		return false;
 	}
+	// the mission saves layer names in quoted lists and on +Layer: lines, where ; and /* start a comment
+	if (name.find_first_of("\";") != SCP_string::npos || name.find("/*") != SCP_string::npos) {
+		if (errorMessage != nullptr) {
+			*errorMessage = "Layer names cannot contain quotation marks, semicolons or /*.";
+		}
+		return false;
+	}
 	if (getLayerIndex(name) != static_cast<size_t>(-1)) {
 		if (errorMessage != nullptr) {
 			*errorMessage = "Layer names must be unique.";
@@ -937,6 +948,7 @@ bool EditorViewport::addLayer(const SCP_string& name, SCP_string* errorMessage) 
 	_layerNames.push_back(name);
 	_layerVisibility.push_back(true);
 	syncMissionLayerNames();
+	editor->missionChanged();
 	editor->notifyLayerStructureChanged();
 	editor->notifyLayerListChanged();
 	return true;
@@ -970,6 +982,7 @@ bool EditorViewport::deleteLayer(const SCP_string& name, SCP_string* errorMessag
 		setObjectLayerByIndex(objIdx, 0);
 	}
 	syncMissionLayerNames();
+	editor->missionChanged();
 	editor->notifyLayerStructureChanged();
 	editor->notifyLayerListChanged();
 	return true;
@@ -979,6 +992,12 @@ bool EditorViewport::renameLayer(const SCP_string& oldName, const SCP_string& ne
 	if (newName.empty()) {
 		if (errorMessage != nullptr) {
 			*errorMessage = "Layer name cannot be empty.";
+		}
+		return false;
+	}
+	if (newName.find_first_of("\";") != SCP_string::npos || newName.find("/*") != SCP_string::npos) {
+		if (errorMessage != nullptr) {
+			*errorMessage = "Layer names cannot contain quotation marks, semicolons or /*.";
 		}
 		return false;
 	}
@@ -1020,6 +1039,7 @@ bool EditorViewport::renameLayer(const SCP_string& oldName, const SCP_string& ne
 	}
 
 	syncMissionLayerNames();
+	editor->missionChanged();
 	editor->notifyLayerStructureChanged();
 	editor->notifyLayerListChanged();
 	return true;
@@ -1043,7 +1063,8 @@ bool EditorViewport::setLayerVisibility(const SCP_string& name, bool visible, SC
 		}
 	}
 
-	saveHiddenLayers();
+	// saved with the mission, but like the camera position a change of view does not mark the mission changed
+	syncMissionLayerNames();
 	needsUpdate();
 	editor->notifyLayerVisibilityChanged();
 	return true;
@@ -1066,54 +1087,16 @@ bool EditorViewport::getLayerVisibility(const SCP_string& name, bool* visible, S
 
 void EditorViewport::showAllLayers() {
 	std::fill(_layerVisibility.begin(), _layerVisibility.end(), true);
-	saveHiddenLayers();
+	syncMissionLayerNames();
 	needsUpdate();
 	editor->notifyLayerVisibilityChanged();
-}
-
-// hidden layers are remembered per mission file in the editor's settings, not in the mission
-void EditorViewport::setHiddenLayersKey(const SCP_string& missionPath) {
-	_hiddenLayersKey.clear();
-	if (!missionPath.empty()) {
-		auto absPath = QFileInfo(QString::fromStdString(missionPath)).absoluteFilePath();
-#ifdef WIN32
-		// Windows paths are case-insensitive
-		absPath = absPath.toLower();
-#endif
-		const auto path = absPath.toUtf8();
-		_hiddenLayersKey = QStringLiteral("HiddenLayers/") +
-			QString::fromLatin1(QCryptographicHash::hash(path, QCryptographicHash::Md5).toHex());
-	}
-}
-
-void EditorViewport::rememberHiddenLayersAs(const SCP_string& missionPath) {
-	setHiddenLayersKey(missionPath);
-	saveHiddenLayers();
-}
-
-void EditorViewport::saveHiddenLayers() const {
-	if (_hiddenLayersKey.isEmpty()) {
-		return;
-	}
-	QStringList hidden;
-	for (size_t i = 0; i < _layerNames.size(); ++i) {
-		if (!_layerVisibility[i]) {
-			hidden << QString::fromStdString(_layerNames[i]);
-		}
-	}
-	QSettings settings;
-	if (hidden.isEmpty()) {
-		settings.remove(_hiddenLayersKey);
-	} else {
-		settings.setValue(_hiddenLayersKey, hidden);
-	}
 }
 
 int EditorViewport::getHiddenLayerCount() const {
 	return static_cast<int>(std::count(_layerVisibility.begin(), _layerVisibility.end(), false));
 }
 
-void EditorViewport::reloadLayersFromMission(const SCP_string& missionPath) {
+void EditorViewport::reloadLayersFromMission() {
 	_layerNames.clear();
 	_layerVisibility.clear();
 	_objectLayers.clear();
@@ -1129,15 +1112,10 @@ void EditorViewport::reloadLayersFromMission(const SCP_string& missionPath) {
 	}
 
 	_layerVisibility.resize(_layerNames.size(), true);
-
-	setHiddenLayersKey(missionPath);
-	if (!_hiddenLayersKey.isEmpty()) {
-		const auto hidden = QSettings().value(_hiddenLayersKey).toStringList();
-		for (size_t i = 0; i < _layerNames.size(); ++i) {
-			if (hidden.contains(QString::fromStdString(_layerNames[i]))) {
-				_layerVisibility[i] = false;
-			}
-		}
+	for (size_t i = 0; i < _layerNames.size(); ++i) {
+		_layerVisibility[i] = std::none_of(The_mission.fred_hidden_layers.begin(),
+			The_mission.fred_hidden_layers.end(),
+			[&](const SCP_string& hidden) { return lcase_equal(hidden, _layerNames[i]); });
 	}
 	syncMissionLayerNames();
 	editor->notifyLayerListChanged();

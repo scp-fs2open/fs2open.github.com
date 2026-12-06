@@ -1240,6 +1240,20 @@ void parse_mission_info(mission *pm, bool basic = false)
 		}
 	}
 
+	if (optional_string("$Editor Layers:")) {
+		SCP_vector<SCP_string> layer_names;
+		stuff_string_list(layer_names);
+		for (const auto& layer_name : layer_names) {
+			if (!layer_name.empty() && !mission_has_layer_name(pm, layer_name)) {
+				pm->fred_layers.push_back(layer_name);
+			}
+		}
+	}
+
+	if (optional_string("$Hidden Editor Layers:")) {
+		stuff_string_list(pm->fred_hidden_layers);
+	}
+
 	float gravity_accel = 0.0f;
 	if (optional_string("$Gravity Acceleration:")) {
 		stuff_float(&gravity_accel);
@@ -7290,6 +7304,7 @@ void mission::Reset()
 	custom_strings.clear();
 	fred_layers.clear();
 	fred_layers.emplace_back("Default");
+	fred_hidden_layers.clear();
 }
 
 ai_profile_t *mission_get_transient_ai_profile()
@@ -9752,6 +9767,15 @@ bool check_for_26_3_data()
 				return true;
 		}
 	}
+
+	// the editor's layer lists, saved by Fred_mission_save::save_layer_list()
+	for (const auto &layer_name : The_mission.fred_layers)
+	{
+		if (!lcase_equal(layer_name, "Default"))
+			return true;
+	}
+	if (!The_mission.fred_hidden_layers.empty())
+		return true;
 
 	return false;
 }
