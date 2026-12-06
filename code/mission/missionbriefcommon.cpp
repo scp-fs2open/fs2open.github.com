@@ -530,7 +530,7 @@ static void brief_text_color_from_iff(color* clr, const char* iff_name, int alph
 	if (team < 0)
 		return;
 
-	// the icon color is a different slot from the IFF's own color only when an accessibility color is in use
+	// the icon keeps the IFF's own color unless the option gives the IFF a distinct accessibility color
 	auto icon_clr = iff_get_color_by_team(team, -1, 0);
 	if (icon_clr == iff_get_color(Iff_info[team].color_index, 0))
 		return;
@@ -553,8 +553,8 @@ void brief_move_icon_reset()
 
 
 /**
- * Does one time initialization of the briefing and debriefing structures.
- * Namely setting all malloc'ble pointers to NULL.  Called once at game startup.
+ * Initializes the briefing and debriefing structures.
+ * Namely setting all malloc'ble pointers to NULL.  Called at game startup and at each level load.
  */
 void mission_brief_common_init()
 {
