@@ -9792,11 +9792,16 @@ SCP_vector<SCP_string> mission_layers_without_objects()
 		used = used || std::any_of(Jump_nodes.begin(), Jump_nodes.end(), [&layer_name](const CJumpNode &jn) {
 			return lcase_equal(jn.GetFredLayer(), layer_name);
 		});
-		for (const auto &so : list_range(&Ship_obj_list))
+		if (!used)
 		{
-			if (used)
-				break;
-			used = lcase_equal(Ships[Objects[so->objnum].instance].fred_layer, layer_name);
+			for (const auto &so : list_range(&Ship_obj_list))
+			{
+				if (lcase_equal(Ships[Objects[so->objnum].instance].fred_layer, layer_name))
+				{
+					used = true;
+					break;
+				}
+			}
 		}
 
 		if (!used)
