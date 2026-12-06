@@ -14983,12 +14983,11 @@ int aas_1(object *objp, ai_info *aip, vec3d *safe_pos)
 			pos_set = 1;
 			if (IS_VEC_NULL(&weaponp->homing_pos)) {
 				pos_set = 0;
-				if (weaponp->target_num != -1) {
-					if (Objects[weaponp->target_num].type == OBJ_SHIP) {
-						target_ship_obj = &Objects[weaponp->target_num];
-						expected_pos = target_ship_obj->pos;
-						pos_set = 1;
-					}
+				auto weapon_target = weapon_get_target(weaponp);
+				if (weapon_target != nullptr && weapon_target->type == OBJ_SHIP) {
+					target_ship_obj = weapon_target;
+					expected_pos = target_ship_obj->pos;
+					pos_set = 1;
 				}
 			}
 		}

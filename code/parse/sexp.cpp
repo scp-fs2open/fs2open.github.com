@@ -25196,10 +25196,10 @@ int process_special_sexps(int index)
 
 			if (objp->type == OBJ_WEAPON) {
 				if (!stricmp(Weapon_info[Weapons[objp->instance].weapon_info_index].name, "Interceptor#weak")) {
-					int target = Weapons[objp->instance].target_num;
-					if (target != -1) {
-						if (Objects[target].type == OBJ_SHIP) {
-							if (!(stricmp(Ships[Objects[target].instance].ship_name, "Freighter 1")))
+					auto target = weapon_get_target(&Weapons[objp->instance]);
+					if (target != nullptr) {
+						if (target->type == OBJ_SHIP) {
+							if (!(stricmp(Ships[target->instance].ship_name, "Freighter 1")))
 								return SEXP_TRUE;
 						}
 					}
