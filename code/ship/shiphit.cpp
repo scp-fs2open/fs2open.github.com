@@ -3175,7 +3175,7 @@ void ship_apply_local_damage(object *ship_objp, object *other_obj, const vec3d *
 		//	If weapon hits ship on same team and that ship not targeted and parent of weapon not player,
 		//	don't do damage.
 		//	Ie, player can always do damage.  AI can only damage team if that ship is targeted.
-		if (wp->target_num != OBJ_INDEX(ship_objp)) {
+		if (weapon_get_target(wp) != ship_objp) {
 			if ((ship_p->team == wp->team) && (other_obj->parent < 0 || !(Objects[other_obj->parent].flags[Object::Object_Flags::Player_ship]))) {
 				// need to play the impact effect(s) for the weapon if we have one, since we won't get the chance to do it later
 				// we won't account for subsystems; that's a lot of extra logic for little benefit in this edge case
