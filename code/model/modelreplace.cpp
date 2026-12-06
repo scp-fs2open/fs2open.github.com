@@ -369,6 +369,14 @@ void VirtualPOFOperationAddSubmodel::process(polymodel* pm, model_read_deferred_
 	const model_read_deferred_tasks& appendingSubsys = appendingPMholder->deferred();
 	const polymodel* appendingPM = appendingPMholder->pm();
 
+	// submodel insertion renumbers submodels but SKIN bone indices are not remapped yet;
+	// reject rather than render with weights pointing at the wrong bones
+	if ((pm->flags & PM_FLAG_SKINNED) || (appendingPM->flags & PM_FLAG_SKINNED)) {
+		Warning(LOCATION, "Virtual POF submodel insertion is not supported for models with SKIN data; rejecting operation for %s.",
+			virtualPof.name.c_str());
+		return;
+	}
+
 	int src_subobj_no = model_find_submodel_index(appendingPM, subobjNameSrc.c_str());
 	int dest_subobj_no = model_find_submodel_index(pm, subobjNameDest.c_str());
 

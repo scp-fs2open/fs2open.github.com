@@ -208,7 +208,7 @@ struct polymodel_instance
 
 	std::shared_ptr<model_texture_replace> texture_replace = nullptr;
 
-	int objnum;								// id of the object using this pmi, or -1 if no object (e.g. skybox) 
+	int objnum;								// id of the object using this pmi, or -1 if no object (e.g. skybox)
 };
 
 #define MAX_MODEL_SUBSYSTEMS		200				// used in ships.cpp (only place?) for local stack variable DTP; bumped to 200
@@ -429,6 +429,18 @@ struct bsp_collision_tree {
 	bool used;
 };
 
+// one SKIN chunk record: up to 4 bone submodel indices + blend weights
+// for a single DEFPOINTS source vertex
+struct model_skin_vertex {
+	uint bone_indices[4] = {};
+	float weights[4] = {};
+};
+
+struct model_skin_section {
+	int mesh_submodel = -1;
+	SCP_vector<model_skin_vertex> vertices;
+};
+
 class bsp_info
 {
 public:
@@ -505,6 +517,10 @@ public:
 	// buffers used by HT&L
 	vertex_buffer buffer;
 	vertex_buffer trans_buffer;
+
+	// Temporary DEFPOINTS source influences from SKIN; released after vertex buffer packing.
+	std::shared_ptr<model_skin_vertex[]> skin_vertices;
+	uint skin_vertex_count = 0;
 
 	std::shared_ptr<vertex[]> outline_buffer;
 	uint n_verts_outline;
@@ -782,6 +798,7 @@ typedef struct insignia {
 #define PM_FLAG_TRANS_BUFFER			(1<<2)					// render transparency buffer
 #define PM_FLAG_BATCHED					(1<<3)					// this model can be batch rendered
 #define PM_FLAG_HAS_INTRINSIC_MOTION	(1<<4)					// whether this model has an intrinsic rotation or translation submodel somewhere
+#define PM_FLAG_SKINNED					(1<<5)                    // active GPU skinning vertex layout
 
 // Goober5000
 class texture_info
@@ -953,8 +970,9 @@ public:
 	std::shared_ptr<glow_point_bank[]> glow_point_banks;			// array of glow objects -Bobboau
 
 	indexed_vertex_source vert_source;
-	
+
 	vertex_buffer detail_buffers[MAX_MODEL_DETAIL_LEVELS];
+
 };
 
 struct model_read_deferred_tasks {

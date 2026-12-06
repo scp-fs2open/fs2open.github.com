@@ -39,6 +39,7 @@ class polymodel;
 // FREESPACE2 FORMAT
 #define ID_HDR2 0x32524448			// 2RDH (HDR2): POF file header
 #define ID_OBJ2 0x324a424f			// 2JBO (OBJ2): Subobject header
+#define ID_SKIN 0x4e494b53			// NIKS (SKIN): per-vertex bone weights for GPU skinning
 
 #define ID_TXTR 0x52545854				// RTXT (TXTR): Texture filename list
 #define ID_INFO 0x464e4950				// FNIP (PINF): POF file information, like command line, etc
