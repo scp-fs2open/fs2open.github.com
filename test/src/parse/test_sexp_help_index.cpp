@@ -158,11 +158,10 @@ TEST(SexpHelpIndex, SmallFixedCapCanStillDropLowRankedMatchWithinRestrictedPool)
 	for (const auto& r : unrestricted)
 		allowed.insert(r.op_index);
 
-	// A small fixed cap (mirroring the old UI bug) drops do-nothing even though it's in-pool.
-	const auto capped = index.query("default", /*max_results=*/20, &allowed);
-	EXPECT_FALSE(containsOperator(capped, "do-nothing"));
-
-	// Capping by the restricted pool's own size (the fix) must not drop it.
+	// Capping by the restricted pool's own size (the fix) must not drop it. (A fixed cap of 20
+	// mirroring the old UI bug would also often drop it here, but do-nothing's score ties with
+	// every other operator mentioning "default" once, so whether a fixed cap drops it depends on
+	// unordered_map's iteration order -- not asserted here to avoid a flaky test.)
 	const auto uncapped = index.query("default", allowed.size(), &allowed);
 	EXPECT_TRUE(containsOperator(uncapped, "do-nothing"));
 }

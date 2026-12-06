@@ -24,8 +24,9 @@ struct SexpHelpSearchResult {
  */
 class SexpHelpIndex {
 public:
-	// (Re)builds the index from the current contents of Operators and Sexp_help.
-	// Safe to call again if operators are registered/unregistered later (e.g. mod reload).
+	// Builds the index from the current contents of Operators and Sexp_help. Operators only
+	// grows after sexp_startup() (including script-registered DynamicSEXPs), so op_index values
+	// handed out by query() stay valid for the process lifetime once built.
 	void build();
 
 	bool isBuilt() const { return _built; }

@@ -1625,8 +1625,10 @@ void sexp_tree_view::startOperatorQuickSearch(QTreeWidgetItem* item, const QStri
 }
 
 // Filters the operator list widget as the user types: name-prefix matches, then name-substring
-// matches, then description matches (SexpHelpIndex, over Sexp_help text) for anything not
-// already found by name. Selects the first match.
+// matches. If neither matched anything, falls back to description matches (SexpHelpIndex, over
+// Sexp_help text). Selects the first match only when a name actually matched -- a description-only
+// match is left unselected so Enter still falls through to endOperatorQuickSearch's own numeric-
+// commit and closest-operator fallback, instead of silently committing a weaker match.
 void sexp_tree_view::filterOperatorPopup(const QString& text)
 {
 	_opList->clear();
@@ -1634,26 +1636,32 @@ void sexp_tree_view::filterOperatorPopup(const QString& text)
 
 	if (text.isEmpty()) {
 		_opList->addItems(_opAll);
-	} else {
-		for (const auto& s : _opAll) {
-			if (s.startsWith(text, Qt::CaseInsensitive)){
-				_opList->addItem(s);
-				found_list.insert(s);
-			}
-		}
-
-		for (const auto& s : _opAll) {
-			// found_list must only gain entries that actually matched 'text' -- it's also used
-			// below to skip description matches already shown by name.
-			if (found_list.find(s) == found_list.end() && s.contains(text, Qt::CaseInsensitive)) {
-				_opList->addItem(s);
-				found_list.insert(s);
-			}
-		}
-
-		addDescriptionMatchesToOperatorPopup(text, found_list);
+		if (_opList->count() > 0)
+			_opList->setCurrentRow(0);
+		return;
 	}
-	if (_opList->count() > 0)
+
+	for (const auto& s : _opAll) {
+		if (s.startsWith(text, Qt::CaseInsensitive)){
+			_opList->addItem(s);
+			found_list.insert(s);
+		}
+	}
+
+	for (const auto& s : _opAll) {
+		// found_list must only gain entries that actually matched 'text' -- it's also used
+		// below to skip description matches already shown by name.
+		if (found_list.find(s) == found_list.end() && s.contains(text, Qt::CaseInsensitive)) {
+			_opList->addItem(s);
+			found_list.insert(s);
+		}
+	}
+
+	const bool nameMatched = !found_list.empty();
+	if (!nameMatched)
+		addDescriptionMatchesToOperatorPopup(text, found_list);
+
+	if (nameMatched && _opList->count() > 0)
 		_opList->setCurrentRow(0);
 }
 
@@ -1671,9 +1679,6 @@ void sexp_tree_view::addDescriptionMatchesToOperatorPopup(const QString& text, S
 
 	const auto hits = sexp::sexp_help_index().query(text.toStdString(), allowedOps.size(), &allowedOps);
 	for (const auto& hit : hits) {
-		if (hit.op_index < 0 || static_cast<size_t>(hit.op_index) >= Operators.size())
-			continue;
-
 		const QString opName = QString::fromStdString(Operators[hit.op_index].text);
 		if (found_list.find(opName) != found_list.end())
 			continue;

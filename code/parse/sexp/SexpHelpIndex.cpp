@@ -212,9 +212,16 @@ SCP_vector<SexpHelpSearchResult> SexpHelpIndex::query(const SCP_string& query_te
 			snippet = snippetSource;
 		} else {
 			// Find the first query token's position so the snippet is centered on a match.
+			// Search a lowercased copy since queryTokens are already lowercased (tokenize()),
+			// while snippetSource keeps its original case for display; same length, so the
+			// position found in the lowercased copy is valid in the original.
+			SCP_string lowerSource = snippetSource;
+			std::transform(lowerSource.begin(), lowerSource.end(), lowerSource.begin(),
+				[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
 			size_t pos = SCP_string::npos;
 			for (const auto& token : queryTokens) {
-				pos = snippetSource.find(token);
+				pos = lowerSource.find(token);
 				if (pos != SCP_string::npos)
 					break;
 			}
@@ -230,8 +237,13 @@ SCP_vector<SexpHelpSearchResult> SexpHelpIndex::query(const SCP_string& query_te
 		results.push_back(SexpHelpSearchResult{op_index, score, snippet});
 	}
 
-	std::sort(results.begin(), results.end(),
-		[](const SexpHelpSearchResult& a, const SexpHelpSearchResult& b) { return a.score > b.score; });
+	// Break score ties by op_index so row 0 (auto-selected in the UI) is stable rather than
+	// depending on unordered_map's iteration order, which can differ by compiler/stdlib.
+	std::sort(results.begin(), results.end(), [](const SexpHelpSearchResult& a, const SexpHelpSearchResult& b) {
+		if (a.score != b.score)
+			return a.score > b.score;
+		return a.op_index < b.op_index;
+	});
 
 	if (results.size() > max_results)
 		results.resize(max_results);
