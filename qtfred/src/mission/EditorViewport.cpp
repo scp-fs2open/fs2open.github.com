@@ -67,6 +67,12 @@ void verticalize_object(matrix* orient) {
 	vm_fix_matrix(orient); // just in case something odd occurs.
 }
 
+// +Layer: lines are unquoted, so ; /* and !* would start a comment there; the layer lists are quoted
+bool layer_name_is_saveable(const SCP_string& name) {
+	return name.find_first_of("\";") == SCP_string::npos && name.find("/*") == SCP_string::npos &&
+		name.find("!*") == SCP_string::npos;
+}
+
 }
 
 namespace fso::fred {
@@ -931,10 +937,9 @@ bool EditorViewport::addLayer(const SCP_string& name, SCP_string* errorMessage) 
 		}
 		return false;
 	}
-	// the mission saves layer names in quoted lists and on +Layer: lines, where ; and /* start a comment
-	if (name.find_first_of("\";") != SCP_string::npos || name.find("/*") != SCP_string::npos) {
+	if (!layer_name_is_saveable(name)) {
 		if (errorMessage != nullptr) {
-			*errorMessage = "Layer names cannot contain quotation marks, semicolons or /*.";
+			*errorMessage = "Layer names cannot contain quotation marks, semicolons, /* or !*.";
 		}
 		return false;
 	}
@@ -995,9 +1000,9 @@ bool EditorViewport::renameLayer(const SCP_string& oldName, const SCP_string& ne
 		}
 		return false;
 	}
-	if (newName.find_first_of("\";") != SCP_string::npos || newName.find("/*") != SCP_string::npos) {
+	if (!layer_name_is_saveable(newName)) {
 		if (errorMessage != nullptr) {
-			*errorMessage = "Layer names cannot contain quotation marks, semicolons or /*.";
+			*errorMessage = "Layer names cannot contain quotation marks, semicolons, /* or !*.";
 		}
 		return false;
 	}

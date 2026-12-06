@@ -63,6 +63,9 @@ extern bool check_for_24_3_data();
 extern bool check_for_25_1_data();
 extern bool check_for_26_3_data();
 
+// non-Default editor layers that no ship, waypoint path, jump node or prop is on; +Layer: lines bring back the others
+extern SCP_vector<SCP_string> mission_layers_without_objects();
+
 #define WING_PLAYER_BASE	0x80000  // used by Fred to tell ship_index in a wing points to a player
 
 // mission parse flags used for parse_mission() to tell what kind of information to get from the mission file

@@ -3202,13 +3202,7 @@ int Fred_mission_save::save_mission_info()
 		fso_comment_pop();
 	}
 
-	SCP_vector<SCP_string> extra_layers;
-	for (const auto& layer_name : The_mission.fred_layers) {
-		if (!lcase_equal(layer_name, "Default")) {
-			extra_layers.push_back(layer_name);
-		}
-	}
-	save_layer_list("$Editor Layers:", extra_layers);
+	save_layer_list("$Editor Layers:", mission_layers_without_objects());
 	save_layer_list("$Hidden Editor Layers:", The_mission.fred_hidden_layers);
 
 	return err;

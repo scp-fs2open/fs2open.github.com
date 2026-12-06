@@ -9768,14 +9768,39 @@ bool check_for_26_3_data()
 		}
 	}
 
-	// the editor's layer lists, saved by Fred_mission_save::save_layer_list()
-	for (const auto &layer_name : The_mission.fred_layers)
-	{
-		if (!lcase_equal(layer_name, "Default"))
-			return true;
-	}
-	if (!The_mission.fred_hidden_layers.empty())
+	// an older engine stops at the $Editor Layers: and $Hidden Editor Layers: lines
+	if (!mission_layers_without_objects().empty() || !The_mission.fred_hidden_layers.empty())
 		return true;
 
 	return false;
+}
+
+SCP_vector<SCP_string> mission_layers_without_objects()
+{
+	SCP_vector<SCP_string> empty_layers;
+	for (const auto &layer_name : The_mission.fred_layers)
+	{
+		if (lcase_equal(layer_name, "Default"))
+			continue;
+
+		bool used = std::any_of(Props.begin(), Props.end(), [&layer_name](const std::optional<prop> &p) {
+			return p.has_value() && lcase_equal(p->fred_layer, layer_name);
+		});
+		used = used || std::any_of(Waypoint_lists.begin(), Waypoint_lists.end(), [&layer_name](const waypoint_list &wl) {
+			return lcase_equal(wl.get_fred_layer(), layer_name);
+		});
+		used = used || std::any_of(Jump_nodes.begin(), Jump_nodes.end(), [&layer_name](const CJumpNode &jn) {
+			return lcase_equal(jn.GetFredLayer(), layer_name);
+		});
+		for (const auto &so : list_range(&Ship_obj_list))
+		{
+			if (used)
+				break;
+			used = lcase_equal(Ships[Objects[so->objnum].instance].fred_layer, layer_name);
+		}
+
+		if (!used)
+			empty_layers.push_back(layer_name);
+	}
+	return empty_layers;
 }
