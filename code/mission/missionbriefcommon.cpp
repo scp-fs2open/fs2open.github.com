@@ -523,6 +523,21 @@ void brief_set_icon_color(int team)
 	gr_set_color_fast(iff_get_color_by_team(team, -1, 0));
 }
 
+static void brief_text_color_from_iff(color* clr, const char* iff_name, int alpha)
+{
+	// a mod without an IFF of this name keeps the standard briefing color
+	int team = iff_lookup(iff_name);
+	if (team < 0)
+		return;
+
+	// the icon keeps the IFF's own color unless the option gives the IFF a distinct accessibility color
+	auto icon_clr = iff_get_color_by_team(team, -1, 0);
+	if (icon_clr == iff_get_color(Iff_info[team].color_index, 0))
+		return;
+
+	gr_init_alphacolor(clr, icon_clr->red, icon_clr->green, icon_clr->blue, alpha);
+}
+
 // --------------------------------------------------------------------------------------
 //	brief_move_icon_reset()
 //
@@ -538,8 +553,8 @@ void brief_move_icon_reset()
 
 
 /**
- * Does one time initialization of the briefing and debriefing structures.
- * Namely setting all malloc'ble pointers to NULL.  Called once at game startup.
+ * Initializes the briefing and debriefing structures.
+ * Namely setting all malloc'ble pointers to NULL.  Called at game startup and at each level load.
  */
 void mission_brief_common_init()
 {
@@ -549,6 +564,9 @@ void mission_brief_common_init()
 	gr_init_alphacolor( &Brief_color_green, 50, 100, 50, 255 );
 	gr_init_alphacolor( &Brief_color_red, 140, 20, 20, 255 );
 	gr_init_alphacolor( &Brief_color_legacy_neutral, 255, 0, 0, iff_get_alpha_value(false));
+	brief_text_color_from_iff(&Brief_color_green, "Friendly", 255);
+	brief_text_color_from_iff(&Brief_color_red, "Hostile", 255);
+	brief_text_color_from_iff(&Brief_color_legacy_neutral, "Neutral", iff_get_alpha_value(false));
 
 	// extra catch to reset everything that's already loaded - taylor
 	mission_brief_common_reset();
