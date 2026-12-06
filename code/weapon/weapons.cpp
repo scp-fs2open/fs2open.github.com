@@ -5980,8 +5980,18 @@ void find_homing_object_by_sig(object *weapon_objp, int sig)
 
 	wp = &Weapons[weapon_objp->instance];
 
-	int shipnum = ship_get_by_signature(sig);
-	if (shipnum < 0) {
+	object *target_objp = nullptr;
+
+	// the target need not be a ship, e.g. a bomb, but not every weapon has target_num set
+	if (wp->target_num >= 0 && Objects[wp->target_num].signature == sig && !Objects[wp->target_num].flags[Object::Object_Flags::Should_be_dead]) {
+		target_objp = &Objects[wp->target_num];
+	} else {
+		int shipnum = ship_get_by_signature(sig);
+		if (shipnum >= 0)
+			target_objp = &Objects[Ships[shipnum].objnum];
+	}
+
+	if (target_objp == nullptr) {
 		weapon_lose_target(weapon_objp);
 		return;
 	}
@@ -5989,7 +5999,7 @@ void find_homing_object_by_sig(object *weapon_objp, int sig)
 	// save the old object so that multiplayer masters know whether to send a homing update packet
 	old_homing_objp = wp->homing_object;
 
-	wp->homing_object = &Objects[Ships[shipnum].objnum];
+	wp->homing_object = target_objp;
 
 	// if the old homing object is different that the new one, send a packet to clients
 	if ( MULTIPLAYER_MASTER && (old_homing_objp != wp->homing_object) ) {
@@ -6605,6 +6615,7 @@ void weapon_process_pre( object *obj, float  frame_time)
 			obj->phys_info.speed = 0.0f;
 			wp->weapon_max_vel = 0.0f;
 			wp->homing_object = &obj_used_list;
+			wp->homing_subsys = nullptr;
 			wp->target_num    = -1;
 			wp->target_sig    = -1;
 			wp->mine_chase_expires = TIMESTAMP::invalid();
@@ -6733,11 +6744,14 @@ void weapon_process_pre( object *obj, float  frame_time)
 						return;
 				}
 
-				// Set the triggering ship as the homing object and target. Both fields
+				// Set the triggering ship as the homing object and target. All three fields
 				// must be set: homing_object is used by weapon_has_homing_object(),
-				// and target_num is what weapon_set_tracking_info() actually receives.
+				// target_num is what weapon_set_tracking_info() actually receives,
+				// and weapon_home() drops a locked target whose signature doesn't match target_sig.
 				wp->homing_object = check_obj;
 				wp->target_num    = OBJ_INDEX(check_obj);
+				wp->target_sig    = check_obj->signature;
+				wp->homing_subsys = wip->wi_flags[Weapon::Info_Flags::Homing_javelin] ? ship_get_closest_subsys_in_sight(sp, SUBSYSTEM_ENGINE, &obj->pos) : nullptr;
 
 				if (wip->mine_chase_duration > 0.0f) {
 					// Chase mode: become a guided missile for the configured duration.
