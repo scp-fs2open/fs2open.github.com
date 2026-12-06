@@ -93,6 +93,7 @@ gr_capability_def gr_capabilities[] = {
 	GR_CAPABILITY_ENTRY(RAYTRACED_SHADOWS),
 	GR_CAPABILITY_ENTRY(SHADOW_CONTACT_HARDENING),
 	GR_CAPABILITY_ENTRY(FSR),
+	GR_CAPABILITY_ENTRY(GPU_SKINNING),
 };
 
 const size_t gr_capabilities_num = sizeof(gr_capabilities) / sizeof(gr_capabilities[0]);
@@ -3392,10 +3393,17 @@ int poly_list::find_index_fast(poly_list *plist, int idx)
 	return *first_idx;
 }
 
-void poly_list::allocate(int _verts)
+void poly_list::allocate(int _verts, bool allocate_source_vertices)
 {
-	if (_verts <= currently_allocated)
+	if (_verts <= currently_allocated) {
+		if (allocate_source_vertices && source_vertices == NULL && _verts > 0) {
+			source_vertices = (uint*)vm_malloc(sizeof(uint) * currently_allocated);
+		} else if (!allocate_source_vertices && source_vertices != NULL) {
+			vm_free(source_vertices);
+			source_vertices = NULL;
+		}
 		return;
+	}
 
 	if (vert != NULL) {
 		vm_free(vert);
@@ -3417,6 +3425,11 @@ void poly_list::allocate(int _verts)
 		submodels = NULL;
 	}
 
+	if ( source_vertices != NULL ) {
+		vm_free(source_vertices);
+		source_vertices = NULL;
+	}
+
 	if ( sorted_indices != NULL ) {
 		vm_free(sorted_indices);
 		sorted_indices = NULL;
@@ -3431,6 +3444,10 @@ void poly_list::allocate(int _verts)
 		}
 
 		submodels = (int*)vm_malloc(sizeof(int) * _verts);
+
+		if (allocate_source_vertices) {
+			source_vertices = (uint*)vm_malloc(sizeof(uint) * _verts);
+		}
 
 		sorted_indices = (uint*)vm_malloc(sizeof(uint) * _verts);
 	}
@@ -3459,6 +3476,11 @@ poly_list::~poly_list()
 	if ( submodels != NULL ) {
 		vm_free(submodels);
 		submodels = NULL;
+	}
+
+	if ( source_vertices != NULL ) {
+		vm_free(source_vertices);
+		source_vertices = NULL;
 	}
 
 	if (sorted_indices != NULL) {
@@ -3629,7 +3651,7 @@ void poly_list::make_index_buffer(SCP_vector<int> &vertex_list)
 
 poly_list& poly_list::operator = (const poly_list &other_list)
 {
-	allocate(other_list.n_verts);
+	allocate(other_list.n_verts, other_list.source_vertices != NULL);
 
 	memcpy(norm, other_list.norm, sizeof(vec3d) * other_list.n_verts);
 	memcpy(vert, other_list.vert, sizeof(vertex) * other_list.n_verts);
@@ -3639,6 +3661,10 @@ poly_list& poly_list::operator = (const poly_list &other_list)
 	}
 
 	memcpy(submodels, other_list.submodels, sizeof(int) * other_list.n_verts);
+
+	if (other_list.source_vertices != NULL) {
+		memcpy(source_vertices, other_list.source_vertices, sizeof(uint) * other_list.n_verts);
+	}
 
 	memcpy(sorted_indices, other_list.sorted_indices, sizeof(uint) * other_list.n_verts);
 

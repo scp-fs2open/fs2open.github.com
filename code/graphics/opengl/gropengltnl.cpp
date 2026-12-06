@@ -77,6 +77,8 @@ size_t opengl_get_geometry_bytes()
 
 GLint GL_max_elements_vertices = 4096;
 GLint GL_max_elements_indices = 4096;
+GLint GL_max_texture_buffer_size = 0;
+bool GL_skinning_supported = false;
 
 GLuint Shadow_map_depth_texture = 0;
 GLuint Shadow_map_raw_sampler = 0;
@@ -88,11 +90,13 @@ int Shadow_texture_size = 0;
 // a later change of the cascade counts cannot make that value wrong.
 static int Shadow_texture_layers = 0;
 
+static constexpr GLuint Transform_texture_unit = 10;
+static_assert(Transform_texture_unit != SHADOW_MAP_RAW_TEXTURE_UNIT, "Transform and shadow textures must not share a unit");
 gr_buffer_handle Transform_buffer_handle;
 
 SCP_unordered_map<vertex_layout, GLuint> Stored_vertex_arrays;
 
-static opengl_vertex_bind GL_array_binding_data[] =
+static constexpr opengl_vertex_bind GL_array_binding_data[] =
 	{
 		{ vertex_format_data::POSITION4,	4, GL_FLOAT,			GL_FALSE, opengl_vert_attrib::POSITION	},
 		{ vertex_format_data::POSITION3,	3, GL_FLOAT,			GL_FALSE, opengl_vert_attrib::POSITION	},
@@ -108,7 +112,19 @@ static opengl_vertex_bind GL_array_binding_data[] =
 		{ vertex_format_data::RADIUS,		1, GL_FLOAT,			GL_FALSE, opengl_vert_attrib::RADIUS	},
 		{ vertex_format_data::UVEC,			3, GL_FLOAT,			GL_FALSE, opengl_vert_attrib::UVEC		},
 		{ vertex_format_data::MATRIX4,		16, GL_FLOAT,			GL_FALSE, opengl_vert_attrib::MODEL_MATRIX },
+		{ vertex_format_data::MOTION4,		4, GL_FLOAT,			GL_FALSE, opengl_vert_attrib::EFFECT_MOTION },
+		{ vertex_format_data::BONE_INDICES,	4, GL_FLOAT,			GL_FALSE, opengl_vert_attrib::BONE_INDICES },
+		{ vertex_format_data::BONE_WEIGHTS,	4, GL_FLOAT,			GL_FALSE, opengl_vert_attrib::BONE_WEIGHTS },
 	};
+
+static_assert([]() constexpr {
+	for (size_t i = 0; i < sizeof(GL_array_binding_data) / sizeof(GL_array_binding_data[0]); ++i) {
+		if (GL_array_binding_data[i].format != i) {
+			return false;
+		}
+	}
+	return true;
+}(), "OpenGL format lookup table must follow vertex_format_data::vertex_format");
 
 struct opengl_buffer_object {
 	GLuint buffer_id;
@@ -117,7 +133,7 @@ struct opengl_buffer_object {
 	BufferUsageHint usage;
 	size_t size;
 
-	GLuint texture;	// for texture buffer objects
+	GLuint texture = 0;	// for texture buffer objects
 };
 
 static SCP_vector<opengl_buffer_object> GL_buffer_objects;
@@ -383,8 +399,10 @@ void gr_opengl_delete_buffer(gr_buffer_handle handle)
 		break;
 	}
 
-	if ( buffer_obj.type == GL_TEXTURE_BUFFER ) {
+	if (buffer_obj.type == GL_TEXTURE_BUFFER && buffer_obj.texture != 0) {
+		GL_state.Texture.Delete(buffer_obj.texture);
 		glDeleteTextures(1, &buffer_obj.texture);
+		buffer_obj.texture = 0;
 	}
 
 	if (opengl_buffer_is_geometry(buffer_obj.type)) {
@@ -427,7 +445,17 @@ void gr_opengl_bind_uniform_buffer(uniform_block_type bind_point, size_t offset,
 	GL_state.Array.BindUniformBuffer(buffer_handle);
 }
 
-gr_buffer_handle opengl_create_texture_buffer_object()
+static void opengl_attach_transform_texture(const opengl_buffer_object& buffer)
+{
+	const auto previous_unit = GL_state.Texture.GetActiveUnit();
+	GL_state.Texture.SetActiveUnit(Transform_texture_unit);
+	GL_state.Texture.SetTarget(GL_TEXTURE_BUFFER);
+	GL_state.Texture.Enable(buffer.texture);
+	glTexBuffer(GL_TEXTURE_BUFFER, GL_RGBA32F, buffer.buffer_id);
+	GL_state.Texture.SetActiveUnit(previous_unit);
+}
+
+static gr_buffer_handle opengl_create_texture_buffer_object()
 {
 	// create the buffer
 	auto buffer_object_handle =
@@ -439,11 +467,8 @@ gr_buffer_handle opengl_create_texture_buffer_object()
 
 	// create the texture
 	glGenTextures(1, &buffer_obj.texture);
-	glBindTexture(GL_TEXTURE_BUFFER, buffer_obj.texture);
-
-	gr_opengl_update_buffer_data(buffer_object_handle, 100, NULL);
-
-	glTexBuffer(GL_TEXTURE_BUFFER, GL_RGBA32F, buffer_obj.buffer_id);
+	gr_opengl_update_buffer_data(buffer_object_handle, sizeof(matrix4), nullptr);
+	opengl_attach_transform_texture(buffer_obj);
 
 	opengl_check_for_errors();
 
@@ -452,7 +477,7 @@ gr_buffer_handle opengl_create_texture_buffer_object()
 
 void gr_opengl_update_transform_buffer(void* data, size_t size)
 {
-	if (!Transform_buffer_handle.isValid() || size <= 0) {
+	if (!Transform_buffer_handle.isValid() || size == 0) {
 		return;
 	}
 
@@ -462,8 +487,7 @@ void gr_opengl_update_transform_buffer(void* data, size_t size)
 
 	// need to rebind the buffer object to the texture buffer after it's been updated.
 	// didn't have to do this on AMD and Nvidia drivers but Intel drivers seem to want it.
-	glBindTexture(GL_TEXTURE_BUFFER, buffer_obj.texture);
-	glTexBuffer(GL_TEXTURE_BUFFER, GL_RGBA32F, buffer_obj.buffer_id);
+	opengl_attach_transform_texture(buffer_obj);
 }
 
 GLuint opengl_get_transform_buffer_texture()
@@ -581,6 +605,24 @@ size_t opengl_get_shadow_map_bytes()
 
 void opengl_tnl_init()
 {
+	glGetIntegerv(GL_MAX_TEXTURE_BUFFER_SIZE, &GL_max_texture_buffer_size);
+#ifdef USE_OPENGL_ES
+	// Keep the existing rigid/batched path on ES until its skinned variants are validated.
+	GL_skinning_supported = false;
+#else
+	GLint max_vertex_attributes = 0;
+	GLint max_vertex_texture_units = 0;
+	glGetIntegerv(GL_MAX_VERTEX_ATTRIBS, &max_vertex_attributes);
+	glGetIntegerv(GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS, &max_vertex_texture_units);
+	// A current and previous 4x4 matrix require at least eight RGBA32F texels.
+	GL_skinning_supported = GL_max_texture_buffer_size >= 8 && max_vertex_texture_units > 0 &&
+		max_vertex_attributes > static_cast<GLint>(VATTRIB_BONE_WEIGHTS);
+	if (!GL_skinning_supported) {
+		mprintf(("GPU skinning disabled (texture buffer texels=%d, vertex texture units=%d, vertex attributes=%d); using rigid vertices.\n",
+			GL_max_texture_buffer_size, max_vertex_texture_units, max_vertex_attributes));
+	}
+#endif
+
 	Transform_buffer_handle = opengl_create_texture_buffer_object();
 
 	if (Shadow_quality != ShadowQuality::Disabled) {
@@ -625,6 +667,9 @@ void opengl_tnl_shutdown()
 	}
 
 	opengl_destroy_all_buffers();
+	Transform_buffer_handle = {};
+	GL_skinning_supported = false;
+	GL_max_texture_buffer_size = 0;
 }
 
 void opengl_render_model_program(model_material* material_info, indexed_vertex_source *vert_source, vertex_buffer* bufferp, buffer_data *datap)
@@ -642,16 +687,21 @@ void opengl_render_model_program(model_material* material_info, indexed_vertex_s
 	Assertion(vert_source->Ibuffer_handle.isValid(), "The index values must be located in a GPU buffer!");
 
 	// basic setup of all data
+	const bool skinned = (bufferp->flags & VB_FLAG_SKINNED) != 0;
 	opengl_bind_vertex_layout(bufferp->layout,
 		opengl_buffer_get_id(GL_ARRAY_BUFFER, vert_source->Vbuffer_handle),
-		opengl_buffer_get_id(GL_ELEMENT_ARRAY_BUFFER, vert_source->Ibuffer_handle));
+		opengl_buffer_get_id(GL_ELEMENT_ARRAY_BUFFER, vert_source->Ibuffer_handle),
+		skinned ? vert_source->Vertex_offset : 0);
+	const auto base_vertex = skinned
+		? static_cast<GLint>(bufferp->vertex_num_offset)
+		: static_cast<GLint>(vert_source->Base_vertex_offset + bufferp->vertex_num_offset);
 
 	if (Cmdline_drawelements) {
 		glDrawElementsBaseVertex(GL_TRIANGLES,
 								 (GLsizei) datap->n_verts,
 								 element_type,
 								 ibuffer + datap->index_offset,
-								 (GLint) (vert_source->Base_vertex_offset + bufferp->vertex_num_offset));
+								 base_vertex);
 	} else {
 		glDrawRangeElementsBaseVertex(GL_TRIANGLES,
 									  datap->i_first,
@@ -659,7 +709,7 @@ void opengl_render_model_program(model_material* material_info, indexed_vertex_s
 									  (GLsizei) datap->n_verts,
 									  element_type,
 									  ibuffer + datap->index_offset,
-									  (GLint) (vert_source->Base_vertex_offset + bufferp->vertex_num_offset));
+									  base_vertex);
 	}
 
 	GL_state.Texture.SetShaderMode(GL_FALSE);
@@ -686,7 +736,12 @@ void gr_opengl_render_shadow_draw(gr_buffer_handle ubo_handle, size_t ubo_offset
 		return;
 	}
 
-	int shader_handle = gr_opengl_maybe_create_shader(SDR_TYPE_SHADOW_MAP_GEN, gr_is_capable(gr_capability::CAPABILITY_FAST_SHADOWS) ? 0 : SDR_FLAG_SHADOW_FALLBACK);
+	uint shader_flags = gr_is_capable(gr_capability::CAPABILITY_FAST_SHADOWS) ? 0 : SDR_FLAG_SHADOW_FALLBACK;
+	if (buffer->flags & VB_FLAG_SKINNED) {
+		shader_flags |= MODEL_SDR_FLAG_SKINNING;
+	}
+
+	int shader_handle = gr_opengl_maybe_create_shader(SDR_TYPE_SHADOW_MAP_GEN, shader_flags);
 	opengl_shader_set_current(shader_handle);
 
 	GL_state.Texture.SetShaderMode(GL_TRUE);
@@ -694,8 +749,8 @@ void gr_opengl_render_shadow_draw(gr_buffer_handle ubo_handle, size_t ubo_offset
 	gr_bind_uniform_buffer(uniform_block_type::ShadowMapData, ubo_offset, ubo_size, ubo_handle);
 
 	// Bind the transform texture buffer so the vertex shader can read model transforms
-	Current_shader->program->Uniforms.setTextureUniform("transform_tex", 10);
-	GL_state.Texture.Enable(10, GL_TEXTURE_BUFFER, opengl_get_transform_buffer_texture());
+	Current_shader->program->Uniforms.setTextureUniform("transform_tex", Transform_texture_unit);
+	GL_state.Texture.Enable(Transform_texture_unit, GL_TEXTURE_BUFFER, opengl_get_transform_buffer_texture());
 
 	GL_state.SetAlphaBlendMode(ALPHA_BLEND_NONE);
 	gr_zbuffer_set(ZBUFFER_TYPE_FULL);
@@ -709,13 +764,17 @@ void gr_opengl_render_shadow_draw(gr_buffer_handle ubo_handle, size_t ubo_offset
 	// Enable clip distance; actual clipping is gated by the use_clip_plane uniform in the shader
 	GL_state.ClipDistance(0, true);
 
+	const bool skinned = (buffer->flags & VB_FLAG_SKINNED) != 0;
 	opengl_bind_vertex_layout(buffer->layout,
 		opengl_buffer_get_id(GL_ARRAY_BUFFER, vert_src->Vbuffer_handle),
-		opengl_buffer_get_id(GL_ELEMENT_ARRAY_BUFFER, vert_src->Ibuffer_handle));
+		opengl_buffer_get_id(GL_ELEMENT_ARRAY_BUFFER, vert_src->Ibuffer_handle),
+		skinned ? vert_src->Vertex_offset : 0);
 
 	auto ibuffer = reinterpret_cast<GLubyte*>(vert_src->Index_offset);
 	GLenum element_type = (datap->flags & VB_FLAG_LARGE_INDEX) ? GL_UNSIGNED_INT : GL_UNSIGNED_SHORT;
-	auto base_vertex = static_cast<GLint>(vert_src->Base_vertex_offset + buffer->vertex_num_offset);
+	auto base_vertex = skinned
+		? static_cast<GLint>(buffer->vertex_num_offset)
+		: static_cast<GLint>(vert_src->Base_vertex_offset + buffer->vertex_num_offset);
 
 	//Funnily enough, both the modern shadow rendering (using shader_viewport_layer_array), and the super-old fallback without shader5 use the same instanced draw call
 	if (gr_is_capable(gr_capability::CAPABILITY_FAST_SHADOWS) || !GLAD_GL_ARB_gpu_shader5) {
@@ -985,8 +1044,8 @@ void opengl_tnl_set_model_material(model_material *material_info)
 			Current_shader->program->Uniforms.setTextureUniform("shadow_map_raw", SHADOW_MAP_RAW_TEXTURE_UNIT);
 		}
 		Current_shader->program->Uniforms.setTextureUniform("sFramebuffer", 9);
-		if (setAllUniforms || (flags & MODEL_SDR_FLAG_TRANSFORM))
-			Current_shader->program->Uniforms.setTextureUniform("transform_tex", 10);
+		if (setAllUniforms || (flags & MODEL_SDR_FLAG_TRANSFORM) || (Current_shader->flags & MODEL_SDR_FLAG_SKINNING))
+			Current_shader->program->Uniforms.setTextureUniform("transform_tex", Transform_texture_unit);
 
 		//No shader ever defines this, so don't push it.
 		//Current_shader->program->Uniforms.setTextureUniform("sHeightmap", 5);
@@ -1072,8 +1131,8 @@ void opengl_tnl_set_model_material(model_material *material_info)
 		}
 	}
 
-	if ( material_info->is_batched() ) {
-		GL_state.Texture.Enable(10, GL_TEXTURE_BUFFER, opengl_get_transform_buffer_texture());
+	if (material_info->is_batched() || (Current_shader->flags & MODEL_SDR_FLAG_SKINNING)) {
+		GL_state.Texture.Enable(Transform_texture_unit, GL_TEXTURE_BUFFER, opengl_get_transform_buffer_texture());
 	}
 }
 
@@ -1288,16 +1347,12 @@ void gr_opengl_set_viewport(int x, int y, int width, int height) {
 
 void opengl_bind_vertex_component(const vertex_format_data &vert_component, size_t base_offset)
 {
-	opengl_vertex_bind &bind_info = GL_array_binding_data[vert_component.format_type];
-	opengl_vert_attrib &attrib_info = GL_vertex_attrib_info[bind_info.attribute_id];
-
-	Assert(bind_info.attribute_id == attrib_info.attribute_id);
-
-	GLubyte *data_src = reinterpret_cast<GLubyte*>(base_offset) + vert_component.offset;
+	const auto& bind_info = GL_array_binding_data[vert_component.format_type];
+	auto* data_src = reinterpret_cast<GLubyte*>(base_offset + vert_component.offset);
 
 	if ( Current_shader != NULL ) {
 		// grabbing a vertex attribute is dependent on what current shader has been set. i hope no one calls opengl_bind_vertex_layout before opengl_set_current_shader
-		GLint index = attrib_info.attribute_id;
+		GLint index = bind_info.attribute_id;
 
 		if ( index >= 0 ) {
 			GL_state.Array.EnableVertexAttrib(index);
@@ -1336,10 +1391,8 @@ void opengl_bind_vertex_array(const vertex_layout& layout) {
 	for (size_t i = 0; i < layout.get_num_vertex_components(); ++i) {
 		auto component = layout.get_vertex_component(i);
 
-		auto& bind_info = GL_array_binding_data[component->format_type];
-		auto& attrib_info = GL_vertex_attrib_info[bind_info.attribute_id];
-
-		auto attribIndex = attrib_info.attribute_id;
+		const auto& bind_info = GL_array_binding_data[component->format_type];
+		const auto attribIndex = bind_info.attribute_id;
 
 		GLuint add_val_index = 0;
 		for (GLint size = bind_info.size; size > 0; size -=4) {
@@ -1369,9 +1422,9 @@ void opengl_bind_vertex_layout(vertex_layout &layout, GLuint vertexBuffer, GLuin
 	if (!GLAD_GL_ARB_vertex_attrib_binding) {
 		// We don't have support for the new vertex binding functions so fall back to the single VAO implementation
 		GL_state.Array.BindArrayBuffer(vertexBuffer);
-		GL_state.Array.BindElementBuffer(indexBuffer);
-
 		opengl_bind_dynamic_layout(layout, base_offset);
+		// The element binding belongs to the VAO selected by the dynamic layout.
+		GL_state.Array.BindElementBuffer(indexBuffer);
 		return;
 	}
 

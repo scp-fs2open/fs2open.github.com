@@ -34,6 +34,16 @@ in vec4 vertTangent;
 in float vertModelID;
 #endif
 
+#ifdef MODEL_SDR_FLAG_SKINNING
+#ifdef VULKAN
+layout(location = 13) in vec4 vertBoneIds;
+layout(location = 14) in vec4 vertBoneWeights;
+#else
+in vec4 vertBoneIds;
+in vec4 vertBoneWeights;
+#endif
+#endif
+
 #define MAX_LIGHTS 8
 
 struct model_light {
@@ -114,6 +124,9 @@ uniform modelData {
 	float alphaMult;
 
 	int flags;
+#if defined(VULKAN) || defined(MODEL_SDR_FLAG_SKINNING)
+	int skin_matrix_base;
+#endif
 
 #ifdef VULKAN
 	mat4 prevModelMatrix;
@@ -121,6 +134,7 @@ uniform modelData {
 	mat4 velocityPrevViewProj;
 	vec2 velocityUvScale;
 	int prev_transform_stride;
+	int prev_skin_matrix_base;
 #endif
 };
 
@@ -153,9 +167,7 @@ layout(location = 0) out VertexOutput {
 #endif
 } vertOut;
 #else
-#prereplace IF_FLAG_COMPILED MODEL_SDR_FLAG_TRANSFORM
 uniform samplerBuffer transform_tex;
-#prereplace ENDIF_FLAG_COMPILED MODEL_SDR_FLAG_TRANSFORM
 
 out VertexOutput {
 	mat3 tangentMatrix;
@@ -179,6 +191,7 @@ out VertexOutput {
 } vertOut;
 
 #define TEXELS_PER_MATRIX 4
+
 #prereplace IF_FLAG_COMPILED MODEL_SDR_FLAG_TRANSFORM
 void getModelTransform(inout mat4 transform, out bool invisible, int id, int matrix_offset)
 {
@@ -190,6 +203,10 @@ void getModelTransform(inout mat4 transform, out bool invisible, int id, int mat
 	transform[3].w = 1.0;
 }
 #prereplace ENDIF_FLAG_COMPILED MODEL_SDR_FLAG_TRANSFORM
+#endif
+
+#ifdef MODEL_SDR_FLAG_SKINNING
+#include "skinning.sdr"
 #endif
 
 void main()
@@ -222,24 +239,62 @@ void main()
 
 	texCoord = textureMatrix * vertTexCoord;
 	vec4 vertex = vertPosition;
+	vec4 shadowVertex = vertPosition;
+	vec3 skinnedNormal = vertNormal;
+	vec3 skinnedTangent = vertTangent.xyz;
+
+#ifdef MODEL_SDR_FLAG_SKINNING
+	int modelId = int(vertModelID);
+	int skinBase = buffer_matrix_offset + skin_matrix_base;
+	mat4 skin = getSkinningMatrix(modelId, vertBoneIds, vertBoneWeights, skinBase);
+	vertex = skin * vertex;
+	shadowVertex = vertex;
+	skinnedNormal = getSkinningNormal(mat3(skin), skinnedNormal);
+	// Opposing bone rotations can collapse a blended tangent. Match the
+	// normal's bind-space fallback rather than normalizing a zero vector.
+	vec3 blendedTangent = mat3(skin) * skinnedTangent;
+	if (dot(blendedTangent, blendedTangent) > 1e-16) {
+		skinnedTangent = blendedTangent;
+	}
+	orient = mat4(1.0);
+#ifdef VULKAN
+	// Palettes already include the model's root transform, unlike rigid batch history.
+	vec4 prevVertex = vertex;
+	if (prev_skin_matrix_base >= 0) {
+		mat4 prevSkin = getSkinningMatrix(modelId, vertBoneIds, vertBoneWeights,
+			buffer_matrix_offset + prev_skin_matrix_base);
+		prevVertex = prevSkin * vertPosition;
+	}
+	prevOrient = mat4(1.0);
+#endif
+#endif
 
 	// Thruster scale
 	#prereplace IF_FLAG MODEL_SDR_FLAG_THRUSTER
 		if(vertex.z < -1.5) {
 			vertex.z *= thruster_scale;
 		}
+#if defined(VULKAN) && defined(MODEL_SDR_FLAG_SKINNING)
+		if (prevVertex.z < -1.5) {
+			prevVertex.z *= thruster_scale;
+		}
+#endif
 	#prereplace ENDIF_FLAG //MODEL_SDR_FLAG_THRUSTER
 
 	// Transform the normal into eye space and normalize the result.
-	normal = normalize(mat3(modelViewMatrix) * mat3(orient) * vertNormal);
+	normal = normalize(mat3(modelViewMatrix) * mat3(orient) * skinnedNormal);
 	position = modelViewMatrix * orient * vertex;
-		gl_Position = projMatrix * position;
+	gl_Position = projMatrix * position;
 #ifdef VULKAN
 	vertOut.velocityCurClip = velocityViewProj * modelMatrix * orient * vertex;
+#ifdef MODEL_SDR_FLAG_SKINNING
+	vertOut.velocityPrevClip = velocityPrevViewProj * prevModelMatrix * prevOrient * prevVertex;
+#else
 	vertOut.velocityPrevClip = velocityPrevViewProj * prevModelMatrix * prevOrient * vertex;
 #endif
+#endif
 	#prereplace IF_FLAG MODEL_SDR_FLAG_SHADOWS
-		vec4 shadowPos = shadow_mv_matrix * modelMatrix * orient * vertPosition;
+		vec4 shadowPos = shadow_mv_matrix * modelMatrix * orient * shadowVertex;
 		vertOut.shadowPos = shadowPos;
 		for (int i = 0; i < NUM_SHADOW_CASCADES; i++) {
 			vertOut.shadowUV[i] = transformToShadowMap(shadow_proj_matrix[i], i, shadowPos);
@@ -247,7 +302,7 @@ void main()
 	#prereplace ENDIF_FLAG //MODEL_SDR_FLAG_SHADOWS
 
 	// Setup stuff for normal maps and envmaps
-	vec3 t = normalize(mat3(modelViewMatrix) * mat3(orient) * vertTangent.xyz);
+	vec3 t = normalize(mat3(modelViewMatrix) * mat3(orient) * skinnedTangent);
 	vec3 b = cross(normal, t) * vertTangent.w;
 	vertOut.tangentMatrix = mat3(t, b, normal);
 

@@ -55,6 +55,7 @@ class opengl_texture_state
 
 		void SetTarget(GLenum tex_target);
 		void SetActiveUnit(GLuint id = 0);
+		GLuint GetActiveUnit() const { return active_texture_unit; }
 		void Enable(GLuint tex_id = 0);
 		/**
 		 * @brief Directly enables a texture on the specified unit

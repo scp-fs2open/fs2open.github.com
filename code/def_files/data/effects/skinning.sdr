@@ -1,0 +1,41 @@
+mat4 getSkinTransform(int id, int matrix_offset)
+{
+#ifdef VULKAN
+	return transformBuf.transforms[matrix_offset + id];
+#else
+	mat4 transform = mat4(1.0);
+	transform[0] = texelFetch(transform_tex, (matrix_offset + id) * TEXELS_PER_MATRIX);
+	transform[1] = texelFetch(transform_tex, (matrix_offset + id) * TEXELS_PER_MATRIX + 1);
+	transform[2] = texelFetch(transform_tex, (matrix_offset + id) * TEXELS_PER_MATRIX + 2);
+	transform[3] = texelFetch(transform_tex, (matrix_offset + id) * TEXELS_PER_MATRIX + 3);
+	return transform;
+#endif
+}
+
+mat4 getSkinningMatrix(int model_id, vec4 bone_ids, vec4 bone_weights, int matrix_offset)
+{
+	float weight_sum = dot(bone_weights, vec4(1.0));
+	if (weight_sum <= 0.0) {
+		return getSkinTransform(model_id, matrix_offset);
+	}
+
+	mat4 skin = mat4(0.0);
+	for (int i = 0; i < 4; ++i) {
+		if (bone_weights[i] > 0.0) {
+			skin += bone_weights[i] * getSkinTransform(int(bone_ids[i]), matrix_offset);
+		}
+	}
+	return skin / weight_sum;
+}
+
+// Non-uniform scale and blended rotations need the inverse transpose for normals.
+// Degenerate blends have no usable inverse; retain the bind normal in that case.
+vec3 getSkinningNormal(mat3 skin, vec3 normal)
+{
+	vec3 c0 = cross(skin[1], skin[2]);
+	vec3 c1 = cross(skin[2], skin[0]);
+	vec3 c2 = cross(skin[0], skin[1]);
+	float det = dot(skin[0], c0);
+	// The caller normalizes, so only the determinant's sign is needed.
+	return abs(det) > 1e-8 ? sign(det) * (mat3(c0, c1, c2) * normal) : normal;
+}

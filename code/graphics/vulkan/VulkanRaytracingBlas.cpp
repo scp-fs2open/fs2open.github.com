@@ -165,7 +165,10 @@ const VulkanRaytracingManager::BlasEntry* VulkanRaytracingManager::getOrBuildBla
 	}
 
 	polymodel* pm = model_get(pm_id);
-	if (pm == nullptr || submodel_num < 0 || submodel_num >= pm->n_models) {
+	// The static BLAS uses raw raster vertex buffers, not the per-instance
+	// skin palette. Do not put bind-pose geometry in an active TLAS.
+	if (pm == nullptr || (pm->flags & PM_FLAG_SKINNED) ||
+	    submodel_num < 0 || submodel_num >= pm->n_models) {
 		return nullptr;
 	}
 
@@ -207,7 +210,7 @@ void VulkanRaytracingManager::onModelLoaded(int pm_id)
 	}
 
 	polymodel* pm = model_get(pm_id);
-	if (pm == nullptr) {
+	if (pm == nullptr || (pm->flags & PM_FLAG_SKINNED)) {
 		return;
 	}
 

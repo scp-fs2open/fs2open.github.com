@@ -195,6 +195,7 @@ class model_material : public material
 	bool Shadow_casting = false;
 	bool Shadow_receiving = false;
 	bool Batched = false;
+	bool Skinned = false;
 
 	bool Deferred = false;
 	bool HDR = false;
@@ -261,7 +262,7 @@ public:
 	float get_outline_thickness() const;
 	bool uses_thick_outlines() const;
 
-	void set_batching(bool enabled);
+	void set_batching(bool enabled, bool has_skinning = false);
 	bool is_batched() const;
 
 	uint get_shader_flags() const override;

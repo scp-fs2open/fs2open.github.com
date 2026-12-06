@@ -14,6 +14,7 @@
 namespace graphics::vulkan {
 
 class DescriptorWriter;
+struct VulkanShaderModule;
 
 /**
  * @brief Tracks a pending uniform buffer binding
@@ -391,7 +392,7 @@ class VulkanDrawManager {
 	/**
 	 * @brief Build pipeline config from material
 	 */
-	PipelineConfig buildPipelineConfig(material* mat, primitive_type prim_type) const;
+	PipelineConfig buildPipelineConfig(material* mat, primitive_type prim_type, const VulkanShaderModule& shader) const;
 
 	/**
 	 * @brief Bind vertex buffer from handle

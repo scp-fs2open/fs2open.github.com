@@ -229,6 +229,7 @@ class VulkanRenderer {
 	 * @brief Get the maximum uniform buffer range
 	 */
 	uint32_t getMaxUniformBufferSize() const;
+	const vk::PhysicalDeviceLimits& getDeviceLimits() const { return m_deviceProperties.limits; }
 
 	/**
 	 * @brief Get the maximum sampler anisotropy

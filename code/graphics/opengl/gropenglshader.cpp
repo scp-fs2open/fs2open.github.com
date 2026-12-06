@@ -52,7 +52,7 @@ SCP_unordered_map<shader_descriptor_t, size_t, key_hasher> GL_shader_map;
 
 GLuint Framebuffer_fallback_texture_id = 0;
 
-SCP_vector<opengl_vert_attrib> GL_vertex_attrib_info =
+static const opengl_vert_attrib GL_vertex_attrib_info[] =
 	{
 		{ opengl_vert_attrib::POSITION,		"vertPosition",		{{{ 0.0f, 0.0f, 0.0f, 1.0f }}} },
 		{ opengl_vert_attrib::COLOR,		"vertColor",		{{{ 1.0f, 1.0f, 1.0f, 1.0f }}} },
@@ -63,7 +63,23 @@ SCP_vector<opengl_vert_attrib> GL_vertex_attrib_info =
 		{ opengl_vert_attrib::RADIUS,		"vertRadius",		{{{ 1.0f, 0.0f, 0.0f, 0.0f }}} },
 		{ opengl_vert_attrib::UVEC,			"vertUvec",			{{{ 0.0f, 1.0f, 0.0f, 0.0f }}} },
 		{ opengl_vert_attrib::MODEL_MATRIX,	"vertModelMatrix",	{{{ 1.0f, 0.0f, 0.0f, 0.0f }}} },
+		{ opengl_vert_attrib::EFFECT_MOTION,	"vertMotion",		{{{ 0.0f, 0.0f, 0.0f, 0.0f }}} },
+		{ opengl_vert_attrib::BONE_INDICES,	"vertBoneIds",		{{{ 0.0f, 0.0f, 0.0f, 0.0f }}} },
+		{ opengl_vert_attrib::BONE_WEIGHTS,	"vertBoneWeights",	{{{ 0.0f, 0.0f, 0.0f, 0.0f }}} },
 	};
+
+// This table describes named inputs, not locations: vertModelMatrix consumes
+// locations 8–11 and only its first location is assigned by name.
+static void init_shader_attribute(opengl::ShaderProgram& program, VertexAttributeLocation location)
+{
+	for (const auto& info : GL_vertex_attrib_info) {
+		if (info.attribute_id == location) {
+			program.initAttribute(info.name, info.default_value);
+			return;
+		}
+	}
+	Assertion(false, "Missing OpenGL attribute metadata at location %d", static_cast<int>(location));
+}
 
 struct opengl_uniform_block_binding {
 	uniform_block_type block_type;
@@ -258,9 +274,10 @@ static SCP_string get_shader_hash(const SCP_vector<SCP_string>& vert,
 	add_shader_parts(md5, frag);
 
 	// Add the attribute locations so that changes get detected
-	for (uint32_t i = 0; i < (uint32_t)GL_vertex_attrib_info.size(); ++i) {
-		md5.update(GL_vertex_attrib_info[i].name.c_str(), (MD5::size_type) GL_vertex_attrib_info[i].name.size());
-		md5.update(reinterpret_cast<const char*>(&i), sizeof(i));
+	for (const auto& info : GL_vertex_attrib_info) {
+		const auto location = static_cast<uint32_t>(info.attribute_id);
+		md5.update(info.name.c_str(), (MD5::size_type) info.name.size());
+		md5.update(reinterpret_cast<const char*>(&location), sizeof(location));
 	}
 
 	md5.update(GL_implementation_id.data(),
@@ -491,12 +508,10 @@ void opengl_compile_shader_actual(shader_type sdr, const uint &flags, opengl_sha
 				program->addShaderCode(opengl::STAGE_GEOMETRY, sdr_info->geo, geom_content);
 			}
 
-			for (size_t i = 0; i < GL_vertex_attrib_info.size(); ++i) {
-				// Check that the enum values match the position in the vector to make accessing that information more efficient
-				Assertion(GL_vertex_attrib_info[i].attribute_id == i, "Mistmatch between enum values and attribute vector detected!");
-
-				// assign vert attribute binding locations before we link the shader
-				glBindAttribLocation(program->getShaderHandle(), (GLint)i, GL_vertex_attrib_info[i].name.c_str());
+			for (const auto& info : GL_vertex_attrib_info) {
+				// Bind the named attribute at its shared location, not its index in this table.
+				glBindAttribLocation(program->getShaderHandle(),
+					static_cast<GLuint>(info.attribute_id), info.name.c_str());
 			}
 
 			// bind fragment data locations before we link the shader
@@ -529,7 +544,7 @@ void opengl_compile_shader_actual(shader_type sdr, const uint &flags, opengl_sha
 
 	// initialize the attributes
 	for (auto& attr : sdr_info->attributes) {
-		new_shader.program->initAttribute(GL_vertex_attrib_info[attr].name, GL_vertex_attrib_info[attr].default_value);
+		init_shader_attribute(*new_shader.program, attr);
 	}
 
 	for (auto& uniform_block : GL_uniform_blocks) {
@@ -545,7 +560,7 @@ void opengl_compile_shader_actual(shader_type sdr, const uint &flags, opengl_sha
 	// initialize extra attributes from active variants
 	shader_for_each_active_variant(sdr, flags, [&](const ShaderVariantInfo& v) {
 		for (auto& attr : v.attributes) {
-			new_shader.program->initAttribute(GL_vertex_attrib_info[attr].name, GL_vertex_attrib_info[attr].default_value);
+			init_shader_attribute(*new_shader.program, attr);
 		}
 		nprintf(("shaders","	%s\n", v.description));
 	});

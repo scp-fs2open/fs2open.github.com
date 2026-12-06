@@ -31,6 +31,10 @@
 #include "lighting/lighting.h"
 #include "pngutils/pngutils.h"
 
+#define MODEL_SDR_FLAG_MODE_CPP
+#include "def_files/data/effects/model_shader_flags.h"
+#undef MODEL_SDR_FLAG_MODE_CPP
+
 #if defined(_WIN32)
 #include <direct.h>
 #endif
@@ -143,6 +147,26 @@ bool vulkan_is_capable(gr_capability capability)
 		return true;
 	case gr_capability::CAPABILITY_FSR:
 		return vulkan_upscaler_available();
+	case gr_capability::CAPABILITY_GPU_SKINNING: {
+		const auto& limits = getRendererInstance()->getDeviceLimits();
+		if (limits.maxVertexInputAttributes <= VATTRIB_BONE_WEIGHTS ||
+		    limits.maxPerStageDescriptorStorageBuffers == 0 ||
+		    limits.maxStorageBufferRange < sizeof(matrix4)) {
+			return false;
+		}
+
+		// The Vulkan backend requires the runtime compiler (or its source-keyed SPIR-V
+		// cache). Probe skinning before model loading commits to the bind-space layout.
+		auto* shaders = getShaderManager();
+		const auto available = [shaders](shader_type type, unsigned flags) {
+			return shaders && shaders->getShader(shaders->maybeCreateShader(type, flags));
+		};
+		const unsigned modelFlags = MODEL_SDR_FLAG_SKINNING |
+			(Cmdline_no_large_shaders ? MODEL_SDR_FLAG_TRANSFORM : 0);
+		return available(SDR_TYPE_MODEL, modelFlags) &&
+		       (!vulkan_is_capable(gr_capability::CAPABILITY_SHADOWS) ||
+		        available(SDR_TYPE_SHADOW_MAP_GEN, MODEL_SDR_FLAG_SKINNING));
+	}
 	}
 	return false;
 }
@@ -157,6 +181,13 @@ bool vulkan_get_property(gr_property prop, void* dest)
 		return true;
 	case gr_property::UNIFORM_BUFFER_MAX_SIZE:
 		*reinterpret_cast<int*>(dest) = static_cast<int>(renderer->getMaxUniformBufferSize());
+		return true;
+	case gr_property::MAX_TEXTURE_BUFFER_TEXELS:
+		// Shared transform-buffer budget is expressed in RGBA float texels even
+		// though Vulkan exposes this palette as a storage buffer of complete matrices.
+		*reinterpret_cast<int*>(dest) = static_cast<int>(
+			(renderer->getDeviceLimits().maxStorageBufferRange / sizeof(matrix4)) *
+			(sizeof(matrix4) / sizeof(vec4)));
 		return true;
 	case gr_property::MAX_ANISOTROPY:
 		*reinterpret_cast<float*>(dest) = renderer->getMaxAnisotropy();

@@ -13,19 +13,25 @@ class model_batch_buffer
 	size_t Current_offset = 0;
 	// While motion vectors are active, each batch's matrices are followed by the same number of previous-frame ones.
 	int Prev_stride = 0;
+	size_t Skin_matrix_base = 0;
+	int Prev_skin_matrix_base = -1;
+	size_t Matrix_limit = 0;
+	bool Matrix_limit_known = false;
 
 public:
 	void reset();
 
 	size_t get_buffer_offset() const;
 	int get_prev_stride() const;
-	void set_num_models(int n_models);
+	bool set_num_models(int n_models, bool skinned, bool motion_history);
 	void set_model_transform(const matrix4 &transform, int model_id);
 	void set_prev_model_transform(const matrix4 &transform, int model_id);
+	void add_skin_matrices(const SCP_vector<matrix4>& matrices, const SCP_vector<matrix4>& previous);
+	size_t get_skin_matrix_base() const;
+	int get_prev_skin_matrix_base() const;
 
 	void submit_buffer_data();
 
-	void add_matrix(const matrix4 &mat);
 };
 
 template <typename Derived, typename DrawEntryT>
@@ -85,6 +91,11 @@ public:
 		return _transforms.get_transform();
 	}
 
+	const matrix4& get_prev_transform() const
+	{
+		return _prev_transforms.get_transform();
+	}
+
 	void clear_transforms()
 	{
 		_transforms.clear();
@@ -102,9 +113,19 @@ public:
 		}
 	}
 
-	void start_model_batch(int n_models)
+	bool start_model_batch(int n_models, bool skinned = false, bool motion_history = true)
 	{
-		_batchBuffer.set_num_models(n_models);
+		return _batchBuffer.set_num_models(n_models, skinned, motion_history);
+	}
+
+	void add_skin_matrices(const SCP_vector<matrix4>& matrices, const SCP_vector<matrix4>& previous = {})
+	{
+		_batchBuffer.add_skin_matrices(matrices, previous);
+	}
+
+	size_t get_skin_matrix_base() const
+	{
+		return _batchBuffer.get_skin_matrix_base();
 	}
 
 	void add_submodel_to_batch(int model_num)

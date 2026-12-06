@@ -40,6 +40,7 @@
 #include "weapon/weapon.h"
 
 #include <algorithm>
+#include <climits>
 
 extern int Model_texturing;
 extern int Model_polys;
@@ -449,24 +450,137 @@ float model_render_params::get_alpha_mult() const
 	return Alpha_mult;
 }
 
+// POF IDs are not necessarily in parent-first order. Compose each validated
+// hierarchy node once and walk the pending path iteratively, including deep rigs.
+static SCP_vector<matrix4> model_build_skin_pose(const polymodel* pm,
+	const polymodel_instance* pmi,
+	const matrix4& root_transform,
+	bool previous)
+{
+	SCP_vector<matrix4> transforms(pm->n_models);
+	// This walk calls no code that can re-enter it. Keep scratch per worker
+	// and reset logical contents for each pose; the returned palette owns its
+	// storage and stays valid while a previous/current/other model is built.
+	thread_local SCP_vector<bool> ready;
+	thread_local SCP_vector<int> pending;
+	ready.assign(pm->n_models, false);
+	pending.clear();
+
+	for (int i = 0; i < pm->n_models; ++i) {
+		for (int node = i; node >= 0 && !ready[node]; node = pm->submodel[node].parent) {
+			pending.push_back(node);
+		}
+
+		while (!pending.empty()) {
+			const int node = pending.back();
+			pending.pop_back();
+			const auto& submodel = pm->submodel[node];
+			const auto& parent = submodel.parent >= 0 ? transforms[submodel.parent] : root_transform;
+
+			matrix orient = vmd_identity_matrix;
+			// Vertex baking omits the parentless BSP offset. Root animation
+			// still acts around the matching bind-space origin.
+			vec3d offset = submodel.parent >= 0 ? submodel.offset : vmd_zero_vector;
+			if (pmi != nullptr) {
+				const auto& pose = pmi->submodel[node];
+				orient = previous ? pose.canonical_prev_orient : pose.canonical_orient;
+				vm_vec_add2(&offset, previous ? &pose.canonical_prev_offset : &pose.canonical_offset);
+			}
+
+			matrix4 local_transform;
+			vm_matrix4_set_transform(&local_transform, &orient, &offset);
+			vm_matrix4_x_matrix4(&transforms[node], &parent, &local_transform);
+			ready[node] = true;
+		}
+	}
+
+	return transforms;
+}
+
+void model_init_skin_bind_transforms(polymodel* pm)
+{
+	matrix4 identity;
+	vm_matrix4_set_identity(&identity);
+	pm->skin_bind_transforms = model_build_skin_pose(pm, nullptr, identity, false);
+	pm->skin_inverse_bind_transforms.resize(pm->n_models);
+	for (int i = 0; i < pm->n_models; ++i) {
+		Verify(vm_inverse_matrix4(&pm->skin_inverse_bind_transforms[i], &pm->skin_bind_transforms[i]));
+	}
+}
+
+SCP_vector<matrix4> model_build_skin_matrices(const polymodel* pm,
+	const polymodel_instance* pmi,
+	const matrix4& root_transform,
+	const vec3d& scale,
+	bool previous)
+{
+	Assertion(pm->skin_inverse_bind_transforms.size() == static_cast<size_t>(pm->n_models),
+		"SKIN bind transforms were not initialized for model %s.", pm->filename);
+
+	auto skin_matrices = model_build_skin_pose(pm, pmi, root_transform, previous);
+	for (int i = 0; i < pm->n_models; ++i) {
+		auto pose = skin_matrices[i];
+		vm_vec_scale(&pose.vec.rvec, scale.xyz.x);
+		vm_vec_scale(&pose.vec.uvec, scale.xyz.y);
+		vm_vec_scale(&pose.vec.fvec, scale.xyz.z);
+		vm_matrix4_x_matrix4(&skin_matrices[i], &pose, &pm->skin_inverse_bind_transforms[i]);
+	}
+
+	return skin_matrices;
+}
+
 void model_batch_buffer::reset()
 {
 	Submodel_matrices.clear();
 
 	Current_offset = 0;
 	Prev_stride = 0;
+	Skin_matrix_base = 0;
+	Prev_skin_matrix_base = -1;
+	Matrix_limit_known = false;
 }
 
-void model_batch_buffer::set_num_models(int n_models)
+bool model_batch_buffer::set_num_models(int n_models, bool skinned, bool motion_history)
 {
+	if (n_models <= 0) {
+		return false;
+	}
+
+	if (!Matrix_limit_known) {
+		// Shader indices are signed. OpenGL also multiplies matrix indices by four
+		// when addressing RGBA texels; respect both limits before queuing any draws.
+		static_assert(sizeof(matrix4) == 4 * sizeof(vec4), "Transform buffer uses four RGBA texels per matrix");
+		Matrix_limit = INT_MAX / 4;
+		int max_texels = 0;
+		if (gr_get_property(gr_property::MAX_TEXTURE_BUFFER_TEXELS, &max_texels)) {
+			Matrix_limit = max_texels > 0 ? static_cast<size_t>(max_texels) / 4 : 0;
+		}
+		Matrix_limit_known = true;
+	}
+
+	const bool previous = motion_history && Gr_motion_vectors_active;
+	const bool previous_rigid = previous && !skinned;
+	const size_t rigid_palettes = previous_rigid ? 2 : 1;
+	// The skinned vertex shader uses the current rigid slot only for clipModel;
+	// both current and previous positions come from independent skin palettes.
+	const size_t palette_count = rigid_palettes + (skinned ? (previous ? 2 : 1) : 0);
+	const auto models = static_cast<size_t>(n_models);
+	// Check before multiplying, including on 32-bit builds. Don't commit any
+	// offsets on failure; caller takes the whole-instance fallback.
+	if (Submodel_matrices.size() > Matrix_limit || models > (Matrix_limit - Submodel_matrices.size()) / palette_count) {
+		return false;
+	}
+	const auto rigid_count = models * rigid_palettes;
+
 	matrix4 init_mat;
-
 	vm_matrix4_set_identity(&init_mat);
-
 	Current_offset = Submodel_matrices.size();
-	Prev_stride = Gr_motion_vectors_active ? n_models : 0;
+	Prev_stride = previous_rigid ? n_models : 0;
+	Skin_matrix_base = 0;
+	Prev_skin_matrix_base = -1;
 
-	Submodel_matrices.insert(Submodel_matrices.end(), n_models + Prev_stride, init_mat);
+	Submodel_matrices.insert(Submodel_matrices.end(), rigid_count, init_mat);
+	return true;
 }
 
 void model_batch_buffer::set_model_transform(const matrix4 &transform, int model_id)
@@ -486,9 +600,26 @@ int model_batch_buffer::get_prev_stride() const
 	return Prev_stride;
 }
 
-void model_batch_buffer::add_matrix(const matrix4 &mat)
+void model_batch_buffer::add_skin_matrices(const SCP_vector<matrix4>& matrices, const SCP_vector<matrix4>& previous)
 {
-	Submodel_matrices.push_back(mat);
+	Assert(previous.empty() || previous.size() == matrices.size());
+	Assert(Submodel_matrices.size() + matrices.size() + previous.size() <= Matrix_limit);
+	Skin_matrix_base = Submodel_matrices.size() - Current_offset;
+	Submodel_matrices.insert(Submodel_matrices.end(), matrices.begin(), matrices.end());
+	if (!previous.empty()) {
+		Prev_skin_matrix_base = static_cast<int>(Submodel_matrices.size() - Current_offset);
+		Submodel_matrices.insert(Submodel_matrices.end(), previous.begin(), previous.end());
+	}
+}
+
+size_t model_batch_buffer::get_skin_matrix_base() const
+{
+	return Skin_matrix_base;
+}
+
+int model_batch_buffer::get_prev_skin_matrix_base() const
+{
+	return Prev_skin_matrix_base;
 }
 
 size_t model_batch_buffer::get_buffer_offset() const
@@ -534,7 +665,7 @@ void model_draw_list::set_light_filter(const vec3d *pos, float rad)
 	Current_lights_set = _lights.bufferLights();
 }
 
-void model_draw_list::add_buffer_draw(const model_material *render_material, const indexed_vertex_source *vert_src, const vertex_buffer *buffer, size_t texi, uint tmap_flags)
+void model_draw_list::add_buffer_draw(const model_material *render_material, const indexed_vertex_source *vert_src, const vertex_buffer *buffer, size_t texi, uint tmap_flags, const matrix4* inverse_bind)
 {
 	queued_buffer_draw draw_data;
 	draw_data.render_material = *render_material;
@@ -552,6 +683,8 @@ void model_draw_list::add_buffer_draw(const model_material *render_material, con
 		draw_data.render_material.set_shadow_receiving(Shadow_quality != ShadowQuality::Disabled);
 	}
 
+	const bool has_skinning = (buffer->flags & VB_FLAG_SKINNED) != 0;
+
 	if (tmap_flags & TMAP_FLAG_BATCH_TRANSFORMS && buffer->flags & VB_FLAG_MODEL_ID) {
 		vm_matrix4_set_identity(&draw_data.transform);
 		vm_matrix4_set_identity(&draw_data.prev_transform);
@@ -562,14 +695,34 @@ void model_draw_list::add_buffer_draw(const model_material *render_material, con
 		draw_data.scale.xyz.z = 1.0f;
 
 		draw_data.transform_buffer_offset = _batchBuffer.get_buffer_offset();
+		draw_data.skin_matrix_base = has_skinning ? _batchBuffer.get_skin_matrix_base() : 0;
+		draw_data.prev_skin_matrix_base = has_skinning ? _batchBuffer.get_prev_skin_matrix_base() : -1;
 
-		draw_data.render_material.set_batching(true);
+		draw_data.render_material.set_batching(true, has_skinning);
 	} else {
 		draw_data.transform = get_transform();
 		draw_data.prev_transform = _prev_transforms.get_transform();
 		draw_data.scale = _scale;
 		draw_data.transform_buffer_offset = INVALID_SIZE;
-		draw_data.render_material.set_batching(false);
+		if (has_skinning && inverse_bind != nullptr) {
+			// Skinned vertex buffers store model-bind positions, not submodel-local
+			// positions. Undo the bind transform before applying the rigid pose.
+			const auto rigid_from_bind = [&draw_data, inverse_bind](matrix4 pose) {
+				vm_vec_scale(&pose.vec.rvec, draw_data.scale.xyz.x);
+				vm_vec_scale(&pose.vec.uvec, draw_data.scale.xyz.y);
+				vm_vec_scale(&pose.vec.fvec, draw_data.scale.xyz.z);
+				matrix4 result;
+				vm_matrix4_x_matrix4(&result, &pose, inverse_bind);
+				return result;
+			};
+			draw_data.transform = rigid_from_bind(draw_data.transform);
+			draw_data.prev_transform = rigid_from_bind(draw_data.prev_transform);
+			draw_data.scale = SCALE_IDENTITY_VECTOR;
+		}
+		// Skin matrices are only ever populated via add_skin_matrices() in the batched path above,
+		// so a non-batched draw (e.g. outline-only rendering of a skinned model) must not claim
+		// skinning here or the shader will sample bone data that was never uploaded this frame.
+		draw_data.render_material.set_batching(false, false);
 	}
 
 	draw_data.sdr_flags = draw_data.render_material.get_shader_flags();
@@ -819,7 +972,9 @@ void model_draw_list::build_uniform_buffer() {
 												   queued_draw.scale,
 												   queued_draw.transform_buffer_offset,
 												   queued_draw.prev_transform,
-												   queued_draw.prev_transform_stride);
+												   queued_draw.prev_transform_stride,
+												   queued_draw.skin_matrix_base,
+												   queued_draw.prev_skin_matrix_base);
 		queued_draw.uniform_buffer_offset = _dataBuffer.getCurrentAlignerOffset();
 	}
 
@@ -1029,7 +1184,9 @@ void model_render_buffers(model_draw_list* scene, model_material *rendering_mate
 
 	if ( tmap_flags & TMAP_FLAG_BATCH_TRANSFORMS && (mn >= 0) && (mn < pm->n_models) ) {
 		scene->add_submodel_to_batch(mn);
-		return;
+		if (!render_as_thruster && buffer != &submodel->trans_buffer) {
+			return;
+		}
 	}
 
 	int elapsed_time = model_render_determine_elapsed_time(obj_num, model_flags);
@@ -1248,7 +1405,8 @@ void model_render_buffers(model_draw_list* scene, model_material *rendering_mate
 			rendering_material->set_texture_map(TM_MISC_TYPE,	texture_maps[TM_MISC_TYPE]);
 		}
 
-		scene->add_buffer_draw(rendering_material, &pm->vert_source, buffer, i, tmap_flags);
+		scene->add_buffer_draw(rendering_material, &pm->vert_source, buffer, i, tmap_flags,
+			submodel != nullptr && (buffer->flags & VB_FLAG_SKINNED) ? &pm->skin_inverse_bind_transforms[mn] : nullptr);
 	}
 }
 
@@ -2902,14 +3060,17 @@ void model_render_queue(const model_render_params* interp, model_draw_list* scen
 
 	rendering_material.set_depth_bias(0);
 
-	if ( !(model_flags & MR_NO_BATCH) && pm->flags & PM_FLAG_BATCHED
-		&& !(is_outlines_only || is_outlines_only_htl) ) {
-		// always set batched rendering on if supported
+	const bool skinned = (pm->flags & PM_FLAG_SKINNED) != 0;
+	if ((!(model_flags & MR_NO_BATCH) || skinned) && (pm->flags & PM_FLAG_BATCHED)
+		&& !(is_outlines_only || is_outlines_only_htl) && scene->start_model_batch(pm->n_models, skinned)) {
 		tmap_flags |= TMAP_FLAG_BATCH_TRANSFORMS;
-	}
-
-	if ( (tmap_flags & TMAP_FLAG_BATCH_TRANSFORMS) ) {
-		scene->start_model_batch(pm->n_models);
+		if (skinned) {
+			SCP_vector<matrix4> previous;
+			if (Gr_motion_vectors_active) {
+				previous = model_build_skin_matrices(pm, pmi, scene->get_prev_transform(), interp->get_warp_scale(), true);
+			}
+			scene->add_skin_matrices(model_build_skin_matrices(pm, pmi, scene->get_transform(), interp->get_warp_scale()), previous);
+		}
 		model_render_buffers(scene, &rendering_material, interp, &pm->detail_buffers[detail_level], pm, -1, detail_level, tmap_flags);
 	}
 		
@@ -2946,8 +3107,10 @@ void model_render_queue(const model_render_params* interp, model_draw_list* scen
 		}
 	}
 	
-	// make sure batch rendering is unconditionally off.
-	tmap_flags &= ~TMAP_FLAG_BATCH_TRANSFORMS;
+	// Skinned per-submodel passes still need the shared skin matrix block.
+	if (!skinned) {
+		tmap_flags &= ~TMAP_FLAG_BATCH_TRANSFORMS;
+	}
 
 	if ( pm->flags & PM_FLAG_TRANS_BUFFER && !(is_outlines_only || is_outlines_only_htl) ) {
 		trans_buffer = true;
@@ -2981,6 +3144,9 @@ void model_render_queue(const model_render_params* interp, model_draw_list* scen
 			i = pm->submodel[i].next_sibling;
 		}
 	}
+
+	// Insignias and later auxiliary draws are not part of the model batch.
+	tmap_flags &= ~TMAP_FLAG_BATCH_TRANSFORMS;
 
 	// MARKED!
 	if ( !( model_flags & MR_NO_TEXTURING ) && !( model_flags & MR_NO_INSIGNIA) ) {

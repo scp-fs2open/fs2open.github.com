@@ -37,7 +37,9 @@ void convert_model_material(model_uniform_data* data_out,
 							const vec3d& scale,
 							size_t transform_buffer_offset,
 							const matrix4& prev_model_transform,
-							int prev_transform_stride) {
+							int prev_transform_stride,
+							size_t skin_matrix_base,
+							int prev_skin_matrix_base) {
 	auto shader_flags = material.get_shader_flags();
 
 	Assertion(gr_model_matrix_stack.depth() == 1, "Uniform conversion does not respect previous transforms! "
@@ -50,6 +52,7 @@ void convert_model_material(model_uniform_data* data_out,
 	data_out->prevModelMatrix = prev_model_transform;
 	scale_matrix(data_out->prevModelMatrix, scale);
 	data_out->prev_transform_stride = prev_transform_stride;
+	data_out->prev_skin_matrix_base = prev_skin_matrix_base;
 	gr_get_velocity_uniforms(&data_out->velocity);
 	data_out->viewMatrix = gr_view_matrix;
 	vm_matrix4_x_matrix4(&data_out->modelViewMatrix, &gr_view_matrix, &scaled_matrix);
@@ -66,6 +69,7 @@ void convert_model_material(model_uniform_data* data_out,
 	data_out->use_clip_plane = 0;
 
 	data_out->flags = material.get_shader_runtime_early_flags() | material.get_shader_runtime_flags();
+	data_out->skin_matrix_base = static_cast<int>(skin_matrix_base);
 
 	if (material.get_animated_effect() >= 0) {
 		data_out->anim_timer = material.get_animated_effect_time();
@@ -226,7 +230,8 @@ void convert_model_material(model_uniform_data* data_out,
 void convert_shadow_material(shadow_uniform_data* data_out,
 							 const matrix4& model_transform,
 							 const vec3d& scale,
-							 size_t transform_buffer_offset)
+							 size_t transform_buffer_offset,
+							 size_t skin_matrix_base)
 {
 	matrix4 scaled_matrix = model_transform;
 
@@ -237,6 +242,7 @@ void convert_shadow_material(shadow_uniform_data* data_out,
 	vm_matrix4_x_matrix4(&data_out->modelViewMatrix, &gr_view_matrix, &scaled_matrix);
 
 	data_out->buffer_matrix_offset = (int) transform_buffer_offset;
+	data_out->skin_matrix_base = static_cast<int>(skin_matrix_base);
 }
 
 }

@@ -973,6 +973,10 @@ public:
 
 	vertex_buffer detail_buffers[MAX_MODEL_DETAIL_LEVELS];
 
+	// GPU skinning bind pose (identity-rotation submodel offsets composed to model space);
+	// empty for rigid models. Indexed by submodel number.
+	SCP_vector<matrix4> skin_bind_transforms;
+	SCP_vector<matrix4> skin_inverse_bind_transforms;
 };
 
 struct model_read_deferred_tasks {
@@ -1545,7 +1549,7 @@ void model_draw_dock_points_htl(int model_num);
 
 bool model_interp_config_buffer(indexed_vertex_source *vert_src, vertex_buffer *vb, bool update_ibuffer_only);
 bool model_interp_pack_buffer(indexed_vertex_source *vert_src, vertex_buffer *vb);
-void model_interp_submit_buffers(indexed_vertex_source *vert_src, size_t vertex_stride);
+void model_interp_submit_buffers(indexed_vertex_source *vert_src, size_t vertex_stride, bool use_vertex_byte_offset);
 
 void glowpoint_init();
 SCP_vector<glow_point_bank_override>::iterator get_glowpoint_bank_override_by_name(const char* name);

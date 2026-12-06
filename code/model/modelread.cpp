@@ -1216,7 +1216,7 @@ void create_vertex_buffer(polymodel *pm, const model_read_deferred_tasks& deferr
 	pm->flags |= PM_FLAG_BATCHED;
 
 	// ... and then finalize buffer
-	model_interp_submit_buffers(&pm->vert_source, stride);
+	model_interp_submit_buffers(&pm->vert_source, stride, (pm->flags & PM_FLAG_SKINNED) != 0);
 
 	model_interp_process_shield_mesh(pm);
 }
@@ -3803,6 +3803,41 @@ int model_load(const  char* filename, ship_info* sip, ErrorType error_type, bool
 				pm->submodel[i].live_debris[pm->submodel[i].num_live_debris++] = j;
 				pm->submodel[j].flags.set(Model::Submodel_flags::Is_live_debris);
 			}
+		}
+	}
+
+	if (pm->flags & PM_FLAG_SKINNED) {
+		bool drop_skin = false;
+		int max_texture_buffer_texels = 0;
+
+		// Fall back to rigid before packing an unsupported vertex layout. Budget for
+		// the peak skinned batch in model_batch_buffer::set_num_models: current rigid
+		// plus current and previous skin, at four RGBA texels each. Motion vectors
+		// can be enabled after a model is loaded.
+		if (!gr_is_capable(gr_capability::CAPABILITY_GPU_SKINNING)) {
+			mprintf(("WARNING: Dropping SKIN data from model %s: GPU skinning is not supported by the active graphics backend.\n",
+				pm->filename));
+			drop_skin = true;
+		} else {
+			const auto required_texels = static_cast<uint64_t>(pm->n_models) * 12u;
+			if (!gr_get_property(gr_property::MAX_TEXTURE_BUFFER_TEXELS, &max_texture_buffer_texels) ||
+				max_texture_buffer_texels <= 0 || required_texels > static_cast<uint64_t>(max_texture_buffer_texels)) {
+				mprintf(("WARNING: Dropping SKIN data from model %s: %llu transform-buffer texels required, %d available.\n",
+					pm->filename,
+					static_cast<unsigned long long>(required_texels),
+					max_texture_buffer_texels));
+				drop_skin = true;
+			}
+		}
+
+		if (drop_skin) {
+			pm->flags &= ~PM_FLAG_SKINNED;
+			for (i = 0; i < pm->n_models; ++i) {
+				pm->submodel[i].skin_vertices.reset();
+				pm->submodel[i].skin_vertex_count = 0;
+			}
+		} else {
+			model_init_skin_bind_transforms(pm);
 		}
 	}
 

@@ -276,6 +276,7 @@ add_file_folder("Default files\\\\data\\\\effects"
 	def_files/data/effects/shadow_map-g.sdr
 	def_files/data/effects/shadow_map-v.sdr
 	def_files/data/effects/shadows.sdr
+	def_files/data/effects/skinning.sdr
 	def_files/data/effects/shield-impact-v.sdr
 	def_files/data/effects/shield-impact-f.sdr
 	def_files/data/effects/SMAA.sdr

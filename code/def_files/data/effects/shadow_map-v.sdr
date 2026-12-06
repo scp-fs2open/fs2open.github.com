@@ -26,6 +26,16 @@ in vec4 vertTangent;
 in float vertModelID;
 #endif
 
+#ifdef MODEL_SDR_FLAG_SKINNING
+#ifdef VULKAN
+layout(location = 13) in vec4 vertBoneIds;
+layout(location = 14) in vec4 vertBoneWeights;
+#else
+in vec4 vertBoneIds;
+in vec4 vertBoneWeights;
+#endif
+#endif
+
 #ifdef VULKAN
 layout(set = 1, binding = 7, std140)
 #else
@@ -37,6 +47,7 @@ uniform shadowMapData {
 	vec4 clip_equation;
 	int use_clip_plane;
 	int buffer_matrix_offset;
+	int skin_matrix_base;
 };
 
 #include "shadow_cascade_params.sdr" //! #include "shadow_cascade_params.sdr"
@@ -76,6 +87,9 @@ out VertexOutput {
 #endif
 
 #define TEXELS_PER_MATRIX 4
+#ifdef MODEL_SDR_FLAG_SKINNING
+#include "skinning.sdr"
+#endif
 
 #ifndef VULKAN
 void getModelTransform(inout mat4 transform, out bool invisible, int id, int matrix_offset)
@@ -105,10 +119,18 @@ void main()
 	getModelTransform(orient, clipModel, int(vertModelID), buffer_matrix_offset);
 #endif
 
-	vec4 vertex = vertPosition;
+	vec4 shadowVertex = vertPosition;
+	vec3 skinnedNormal = vertNormal;
 
-	normal = normalize(mat3(modelViewMatrix) * mat3(orient) * vertNormal);
-	position = modelViewMatrix * orient * vertex;
+#ifdef MODEL_SDR_FLAG_SKINNING
+	mat4 skin = getSkinningMatrix(int(vertModelID), vertBoneIds, vertBoneWeights, buffer_matrix_offset + skin_matrix_base);
+	shadowVertex = skin * shadowVertex;
+	skinnedNormal = getSkinningNormal(mat3(skin), skinnedNormal);
+	orient = mat4(1.0);
+#endif
+
+	normal = normalize(mat3(modelViewMatrix) * mat3(orient) * skinnedNormal);
+	position = modelViewMatrix * orient * shadowVertex;
 
 #ifdef VULKAN
 	int instanceIndex = gl_InstanceIndex;
@@ -136,13 +158,13 @@ void main()
 
 #ifndef SDR_FLAG_SW_CLIP_FALLBACK
 	if (use_clip_plane != 0) {
-		gl_ClipDistance[0] = dot(clip_equation, modelMatrix * orient * vertex);
+		gl_ClipDistance[0] = dot(clip_equation, modelMatrix * orient * shadowVertex);
 	} else {
 		gl_ClipDistance[0] = 1.0;
 	}
 #else
 	if (use_clip_plane != 0) {
-		vertOut.vClipDist = dot(clip_equation, modelMatrix * orient * vertex);
+		vertOut.vClipDist = dot(clip_equation, modelMatrix * orient * shadowVertex);
 	} else {
 		vertOut.vClipDist = 1.0;
 	}

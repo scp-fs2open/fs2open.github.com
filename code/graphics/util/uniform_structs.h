@@ -147,14 +147,22 @@ struct model_uniform_data {
 	int sMiscmapIndex;
 	float alphaMult;
 	int flags;
-	float pad;
+	int skin_matrix_base;
 
 	// Only the Vulkan shaders declare these, and they're past the end of the OpenGL block.
 	matrix4 prevModelMatrix;
 	velocity_camera_data velocity;
 	int prev_transform_stride;
-	float pad2;
+	int prev_skin_matrix_base; // -1 uses the current pose for previous-frame projection.
 };
+
+static_assert(offsetof(model_uniform_data, skin_matrix_base) == 1052 &&
+	offsetof(model_uniform_data, prevModelMatrix) == 1056 &&
+	offsetof(model_uniform_data, velocity) == 1120 &&
+	offsetof(model_uniform_data, prev_transform_stride) == 1256 &&
+	offsetof(model_uniform_data, prev_skin_matrix_base) == 1260 &&
+	sizeof(model_uniform_data) == 1264,
+	"model_uniform_data must match the std140 layout of the modelData blocks in main-*.sdr");
 
 const size_t model_uniform_data_size = sizeof(model_uniform_data);
 const float mud_align = model_uniform_data_size / 16.0f;
@@ -166,8 +174,12 @@ struct shadow_uniform_data {
 	vec4 clip_equation;
 	int use_clip_plane;
 	int buffer_matrix_offset;
-	float pad[2];
+	int skin_matrix_base;
+	float pad;
 };
+
+static_assert(offsetof(shadow_uniform_data, skin_matrix_base) == 152 && sizeof(shadow_uniform_data) == 160,
+	"shadow_uniform_data must match the std140 layout of the shadowMapData block in shadow_map-v.sdr");
 
 const size_t shadow_uniform_data_size = sizeof(shadow_uniform_data);
 

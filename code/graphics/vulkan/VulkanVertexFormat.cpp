@@ -34,6 +34,8 @@ const VertexFormatMapping VERTEX_FORMAT_MAPPINGS[] = {
 	{ vertex_format_data::MATRIX4,    vk::Format::eR32G32B32A32Sfloat, VATTRIB_MODEL_MATRIX, 16, 64 },
 
 	{ vertex_format_data::MOTION4,    vk::Format::eR32G32B32A32Sfloat, VATTRIB_EFFECT_MOTION, 4, 16 },
+	{ vertex_format_data::BONE_INDICES, vk::Format::eR32G32B32A32Sfloat, VATTRIB_BONE_INDICES, 4, 16 },
+	{ vertex_format_data::BONE_WEIGHTS, vk::Format::eR32G32B32A32Sfloat, VATTRIB_BONE_WEIGHTS, 4, 16 },
 };
 
 const size_t VERTEX_FORMAT_MAPPINGS_COUNT = sizeof(VERTEX_FORMAT_MAPPINGS) / sizeof(VERTEX_FORMAT_MAPPINGS[0]);

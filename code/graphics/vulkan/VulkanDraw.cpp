@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <limits>
 
 #include "VulkanState.h"
 #include "VulkanBuffer.h"
@@ -57,58 +58,60 @@ static VulkanDrawManager* g_drawManager = nullptr;
 // command submission until flip(), each upload must be preserved — we append
 // rather than overwrite, and bind the SSBO with the per-upload byte offset.
 
-// SSBO descriptor offsets must be aligned to minStorageBufferOffsetAlignment.
-// The Vulkan spec guarantees this value is <= 256, so 256 is always safe.
-static constexpr size_t SSBO_OFFSET_ALIGNMENT = 256;
-
 struct TransformBufferState {
 	vk::Buffer buffer;
 	VulkanAllocation allocation;
-	size_t capacity = 0;         // allocated bytes
-	size_t writeOffset = 0;      // append cursor (resets each frame)
-	size_t lastUploadOffset = 0; // byte offset of most recent upload
-	size_t lastUploadSize = 0;   // byte size of most recent upload
+	size_t capacity = 0;
+	size_t writeOffset = 0;
+	size_t lastUploadOffset = 0;
+	size_t lastUploadSize = 0;
 };
 static std::array<TransformBufferState, MAX_FRAMES_IN_FLIGHT> g_transformBuffers;
-static uint32_t g_lastTransformWriteFrame = UINT32_MAX;
+
+static TransformBufferState& currentTransformBuffer()
+{
+	return g_transformBuffers[getDescriptorManager()->getCurrentFrame()];
+}
 
 void vulkan_update_transform_buffer(void* data, size_t size)
 {
+	auto& tb = currentTransformBuffer();
+	// A failed or empty upload must not leave the previous draw list's range live.
+	tb.lastUploadSize = 0;
+	tb.lastUploadOffset = 0;
 	if (!data || size == 0) {
 		return;
 	}
 
-	auto* descManager = getDescriptorManager();
-	uint32_t frameIdx = descManager->getCurrentFrame();
-	auto& tb = g_transformBuffers[frameIdx];
-
-	// Reset write cursor on first call of each frame
-	if (g_lastTransformWriteFrame != frameIdx) {
-		tb.writeOffset = 0;
-		g_lastTransformWriteFrame = frameIdx;
+	const auto& limits = getRendererInstance()->getDeviceLimits();
+	if (size > limits.maxStorageBufferRange || size % sizeof(matrix4) != 0) {
+		nprintf(("vulkan", "Rejected oversized or unaligned transform upload (%zu bytes)\n", size));
+		return;
 	}
 
-	// Align the write offset for SSBO descriptor binding
-	size_t alignedOffset = (tb.writeOffset + SSBO_OFFSET_ALIGNMENT - 1) & ~(SSBO_OFFSET_ALIGNMENT - 1);
-	size_t needed = alignedOffset + size;
-
+	const auto alignment = static_cast<size_t>(
+		std::max(limits.minStorageBufferOffsetAlignment, limits.nonCoherentAtomSize));
+	const auto maxSize = std::numeric_limits<size_t>::max();
+	// Keep descriptor offsets aligned and avoid overlapping noncoherent cache atoms.
 	auto* memManager = getMemoryManager();
+	size_t offset = tb.writeOffset <= maxSize - (alignment - 1)
+		? (tb.writeOffset + alignment - 1) & ~(alignment - 1)
+		: maxSize;
 
-	// Resize if needed, preserving data already written this frame
-	if (needed > tb.capacity) {
-		size_t newCapacity = std::max(needed * 2, static_cast<size_t>(4096));
-
-		auto* bufferManager = getBufferManager();
-		vk::Device device = bufferManager->getDevice();
+	if (offset > tb.capacity || size > tb.capacity - offset) {
+		// Earlier recorded draws already own descriptor sets referencing the old
+		// buffer, so retire it via the frame-safe deletion queue instead of copying it.
+		const size_t doubled = tb.capacity <= maxSize / 2 ? tb.capacity * 2 : tb.capacity;
+		const size_t newCapacity = std::max({size, doubled, size_t{4096}});
+		vk::Device device = getBufferManager()->getDevice();
 
 		vk::BufferCreateInfo bufferInfo;
-		bufferInfo.size = static_cast<vk::DeviceSize>(newCapacity);
+		bufferInfo.size = newCapacity;
 		bufferInfo.usage = vk::BufferUsageFlagBits::eStorageBuffer;
 		bufferInfo.sharingMode = vk::SharingMode::eExclusive;
 
 		vk::Buffer newBuffer;
 		VulkanAllocation newAllocation;
-
 		try {
 			newBuffer = device.createBuffer(bufferInfo);
 		} catch (const vk::SystemError& e) {
@@ -116,41 +119,34 @@ void vulkan_update_transform_buffer(void* data, size_t size)
 			return;
 		}
 
-		Verification(memManager->allocateBufferMemory(newBuffer, MemoryUsage::CpuToGpu, newAllocation),
-			"Failed to allocate memory for Vulkan transform buffer");
-
-		// Copy data already written this frame from old buffer
-		if (tb.buffer && tb.writeOffset > 0) {
-			void* oldMapped = memManager->mapMemory(tb.allocation);
-			void* newMapped = memManager->mapMemory(newAllocation);
-			Assert(oldMapped);
-			Assert(newMapped);
-			memcpy(newMapped, oldMapped, tb.writeOffset);
-			memManager->unmapMemory(tb.allocation);
-			memManager->unmapMemory(newAllocation);
+		if (!memManager->allocateBufferMemory(newBuffer, MemoryUsage::CpuToGpu, newAllocation)) {
+			device.destroyBuffer(newBuffer);
+			nprintf(("vulkan", "Failed to allocate Vulkan transform buffer (%zu bytes)\n", newCapacity));
+			return;
 		}
 
-		// Defer destruction of old buffer
 		if (tb.buffer) {
-			auto* deletionQueue = getDeletionQueue();
-			deletionQueue->queueBuffer(tb.buffer, tb.allocation);
+			getDeletionQueue()->queueBuffer(tb.buffer, tb.allocation);
 		}
-
 		tb.buffer = newBuffer;
 		tb.allocation = newAllocation;
 		tb.capacity = newCapacity;
+		tb.writeOffset = 0;
+		offset = 0;
 	}
 
-	// Upload new data at the aligned offset
 	void* mapped = memManager->mapMemory(tb.allocation);
-	Assert(mapped);
-	memcpy(static_cast<char*>(mapped) + alignedOffset, data, size);
-	memManager->flushMemory(tb.allocation, alignedOffset, size);
+	if (!mapped) {
+		nprintf(("vulkan", "Failed to map Vulkan transform buffer\n"));
+		return;
+	}
+	memcpy(static_cast<char*>(mapped) + offset, data, size);
+	memManager->flushMemory(tb.allocation, offset, size);
 	memManager->unmapMemory(tb.allocation);
 
-	tb.lastUploadOffset = alignedOffset;
+	tb.lastUploadOffset = offset;
 	tb.lastUploadSize = size;
-	tb.writeOffset = alignedOffset + size;
+	tb.writeOffset = offset + size;
 }
 
 VulkanDrawManager* getDrawManager()
@@ -194,9 +190,7 @@ void VulkanDrawManager::shutdown()
 			if (tb.buffer) {
 				device.destroyBuffer(tb.buffer);
 				memManager->freeAllocation(tb.allocation);
-				tb.buffer = nullptr;
-				tb.capacity = 0;
-				tb.writeOffset = 0;
+				tb = {};
 			}
 		}
 	}
@@ -603,6 +597,7 @@ void VulkanDrawManager::renderRocketPrimitives(interface_material* material_info
 namespace {
 struct ModelDrawParams {
 	vk::IndexType indexType;
+	vk::DeviceSize vertexBufferOffset;
 	vk::DeviceSize indexBufferOffset; // vert_source->Index_offset (heap allocation offset)
 	uint32_t firstIndex;
 	int32_t baseVertex;
@@ -614,10 +609,11 @@ ModelDrawParams computeModelDrawParams(const indexed_vertex_source* vs, const ve
 	ModelDrawParams p;
 	p.indexType = (datap->flags & VB_FLAG_LARGE_INDEX) ? vk::IndexType::eUint32 : vk::IndexType::eUint16;
 	p.indexBufferOffset = static_cast<vk::DeviceSize>(vs->Index_offset);
-	// Base vertex: heap allocation position + per-mesh vertex offset (matches
-	// OpenGL's glDrawElementsBaseVertex). firstIndex converts the byte index
-	// offset to an index count for the active index width.
-	p.baseVertex = static_cast<int32_t>(vs->Base_vertex_offset + vb->vertex_num_offset);
+	// A skin layout has a different stride from the shared rigid heap stride.
+	// Bind that allocation by its byte offset, leaving only the mesh-local vertex offset.
+	const bool skinned = (vb->flags & VB_FLAG_SKINNED) != 0;
+	p.vertexBufferOffset = skinned ? static_cast<vk::DeviceSize>(vs->Vertex_offset) : 0;
+	p.baseVertex = static_cast<int32_t>((skinned ? 0 : vs->Base_vertex_offset) + vb->vertex_num_offset);
 	const size_t idxSize = (p.indexType == vk::IndexType::eUint32) ? sizeof(uint32_t) : sizeof(uint16_t);
 	p.firstIndex = static_cast<uint32_t>(datap->index_offset / idxSize);
 	p.indexCount = static_cast<uint32_t>(datap->n_verts);
@@ -654,6 +650,10 @@ void VulkanDrawManager::renderModel(model_material* material_info, indexed_verte
 		return;  // Nothing to draw
 	}
 
+	if (material_info->is_batched() && currentTransformBuffer().lastUploadSize == 0) {
+		return;
+	}
+
 	// Apply model material state and bind pipeline
 	// Model rendering always uses triangles
 	if (!applyMaterial(material_info, PRIM_TYPE_TRIS, &bufferp->layout)) {
@@ -669,11 +669,8 @@ void VulkanDrawManager::renderModel(model_material* material_info, indexed_verte
 	Assertion(vbuffer, "VulkanDrawManager::renderModel got null vertex buffer from valid handle!");
 	Assertion(ibuffer, "VulkanDrawManager::renderModel got null index buffer from valid handle!");
 
-	// Bind vertex buffer at offset 0 (start of heap buffer), matching OpenGL behavior.
-	// The Base_vertex_offset in drawIndexed handles the heap allocation offset.
-	stateTracker->bindVertexBuffer(0, vbuffer, 0);
-
 	const ModelDrawParams dp = computeModelDrawParams(vert_source, bufferp, datap);
+	stateTracker->bindVertexBuffer(0, vbuffer, dp.vertexBufferOffset);
 	stateTracker->bindIndexBuffer(ibuffer, dp.indexBufferOffset, dp.indexType);
 
 	// Issue indexed draw call (one instance)
@@ -711,8 +708,15 @@ void VulkanDrawManager::renderShadowDraw(gr_buffer_handle ubo_handle,
 	auto* descManager = getDescriptorManager();
 	auto* bufferManager = getBufferManager();
 
-	int shaderHandle = gr_maybe_create_shader(SDR_TYPE_SHADOW_MAP_GEN,
-		gr_is_capable(gr_capability::CAPABILITY_FAST_SHADOWS) ? 0 : SDR_FLAG_SHADOW_FALLBACK);
+	if (currentTransformBuffer().lastUploadSize == 0) {
+		return;
+	}
+
+	unsigned shaderFlags = gr_is_capable(gr_capability::CAPABILITY_FAST_SHADOWS) ? 0 : SDR_FLAG_SHADOW_FALLBACK;
+	if (buffer->flags & VB_FLAG_SKINNED) {
+		shaderFlags |= MODEL_SDR_FLAG_SKINNING;
+	}
+	int shaderHandle = gr_maybe_create_shader(SDR_TYPE_SHADOW_MAP_GEN, shaderFlags);
 	auto* shaderManager = getShaderManager();
 	const VulkanShaderModule* shaderModule = shaderHandle >= 0 ? shaderManager->getShaderByHandle(shaderHandle) : nullptr;
 	if (!shaderModule) {
@@ -775,7 +779,7 @@ void VulkanDrawManager::renderShadowDraw(gr_buffer_handle ubo_handle,
 			shadowInputs.cascadeValid = cascade.valid;
 			shadowInputs.shadowDataHandle = ubo_handle.value();
 			shadowInputs.shadowDataSize = ubo_size; // offset is dynamic, so not part of the key
-			auto& tf = g_transformBuffers[descManager->getCurrentFrame()];
+			const auto& tf = currentTransformBuffer();
 			if (tf.buffer && tf.lastUploadSize > 0) {
 				shadowInputs.transformBuffer = tf.buffer;
 				shadowInputs.transformOffset = tf.lastUploadOffset;
@@ -854,9 +858,8 @@ void VulkanDrawManager::renderShadowDraw(gr_buffer_handle ubo_handle,
 		return;
 	}
 
-	stateTracker->bindVertexBuffer(0, vbuffer, 0);
-
 	const ModelDrawParams dp = computeModelDrawParams(vert_src, buffer, datap);
+	stateTracker->bindVertexBuffer(0, vbuffer, dp.vertexBufferOffset);
 	stateTracker->bindIndexBuffer(ibuffer, dp.indexBufferOffset, dp.indexType);
 
 	stateTracker->applyDynamicState();
@@ -997,6 +1000,12 @@ void VulkanDrawManager::resetFrameStats()
 {
 	m_frameStats = {};
 
+	// setupFrame() has waited for this slot's fence; only now can we reuse it.
+	auto& tb = currentTransformBuffer();
+	tb.writeOffset = 0;
+	tb.lastUploadOffset = 0;
+	tb.lastUploadSize = 0;
+
 	// Per-frame reset of the memoized descriptor sets. Called from setupFrame()
 	// AFTER the descriptor manager reset its frame pool, so the cached
 	// VkDescriptorSets have just been freed -- drop them and force a rebuild on
@@ -1053,20 +1062,12 @@ void VulkanDrawManager::printFrameStats()
 }
 
 
-PipelineConfig VulkanDrawManager::buildPipelineConfig(material* mat, primitive_type prim_type) const
+PipelineConfig VulkanDrawManager::buildPipelineConfig(material* mat, primitive_type prim_type,
+                                                        const VulkanShaderModule& shader) const
 {
 	PipelineConfig config;
-
-	// Get shader info from material
-	int shaderHandle = mat->get_shader_handle();
-	auto* shaderManager = getShaderManager();
-	if (shaderHandle >= 0) {
-		const auto* shaderModule = shaderManager->getShaderByHandle(shaderHandle);
-		if (shaderModule) {
-			config.shaderType = shaderModule->type;
-			config.shaderFlags = shaderModule->flags;
-		}
-	}
+	config.shaderType = shader.type;
+	config.shaderFlags = shader.flags;
 
 	// Primitive type
 	config.primitiveType = prim_type;
@@ -1336,13 +1337,19 @@ bool VulkanDrawManager::applyMaterial(material* mat, primitive_type prim_type, v
 	setTextureAddressing(mat->get_texture_addressing());
 	vulkan_zbias(mat->get_depth_bias());
 
-	// Build pipeline configuration from material
-	PipelineConfig config = buildPipelineConfig(mat, prim_type);
-
-	// Track shader handle issues
-	if (mat->get_shader_handle() < 0) {
+	const int shaderHandle = mat->get_shader_handle();
+	if (shaderHandle < 0) {
 		m_frameStats.shaderHandleNeg1++;
 	}
+	const auto* shader = getShaderManager()->getShaderByHandle(shaderHandle);
+	if (!shader) {
+		// In particular do not silently use a rigid shader for a SKIN draw:
+		// its vertices are packed in bind space, not rigid submodel-local space.
+		m_frameStats.applyMaterialFailures++;
+		return false;
+	}
+
+	PipelineConfig config = buildPipelineConfig(mat, prim_type, *shader);
 
 	// Check if we have a valid render pass
 	if (!config.renderPass) {
@@ -1357,7 +1364,7 @@ bool VulkanDrawManager::applyMaterial(material* mat, primitive_type prim_type, v
 	if (!pipeline) {
 		m_frameStats.applyMaterialFailures++;
 		nprintf(("vulkan", "VulkanDrawManager: applyMaterial FAIL - no pipeline (shaderType=%d handle=%d)\n",
-			static_cast<int>(config.shaderType), mat->get_shader_handle()));
+			static_cast<int>(config.shaderType), shaderHandle));
 		return false;
 	}
 
@@ -1456,7 +1463,7 @@ bool VulkanDrawManager::applyMaterial(material* mat, primitive_type prim_type, v
 		matInputs.texHandles[6] = mat->get_texture_map(TM_MISC_TYPE);
 		matInputs.textureAddressing = m_textureAddressing;
 		{
-			auto& tf = g_transformBuffers[descManager->getCurrentFrame()];
+			const auto& tf = currentTransformBuffer();
 			if (tf.buffer && tf.lastUploadSize > 0) {
 				matInputs.transformBuffer = tf.buffer;
 				matInputs.transformOffset = tf.lastUploadOffset;

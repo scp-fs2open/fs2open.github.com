@@ -17,10 +17,13 @@ enum VertexAttributeLocation : uint32_t {
 	VATTRIB_UVEC         = 7,   // vec3
 	VATTRIB_MODEL_MATRIX = 8,   // Occupies locations 8-11
 
-	NUM_VERTEX_ATTRIBS   = 9,
-
-	// Vulkan only, and not listed in ShaderTypeInfo::attributes, which OpenGL indexes its attribute tables with
+	// Vulkan-only effect attribute, not listed in ShaderTypeInfo::attributes.
 	VATTRIB_EFFECT_MOTION = 12, // vec4
+
+	VATTRIB_BONE_INDICES = 13,
+	VATTRIB_BONE_WEIGHTS = 14,
+
+	NUM_VERTEX_ATTRIBS   = 15,
 };
 
 // Shared shader type info — matches the original opengl_shader_type_t layout.

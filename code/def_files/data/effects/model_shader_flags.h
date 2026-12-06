@@ -23,8 +23,13 @@ SDR_FLAG(MODEL_SDR_FLAG_TRANSFORM     , (1 << 11), false)
 SDR_FLAG(MODEL_SDR_FLAG_SHADOWS	      , (1 << 12), false)
 SDR_FLAG(MODEL_SDR_FLAG_THRUSTER      , (1 << 13), false)
 SDR_FLAG(MODEL_SDR_FLAG_ALPHA_MULT    , (1 << 14), false)
-
 #ifndef MODEL_SDR_FLAG_MODE_GLSL
+#ifndef MODEL_SDR_FLAG_MODE_CPP_ARRAY
+// A genuine compile-time flag even for large shaders: only skinned vertex layouts
+// provide the extra bone inputs. The variant table also declares those inputs.
+SDR_FLAG(MODEL_SDR_FLAG_SKINNING      , (1 << 15), false)
+#endif
+
 //The following ones are used ONLY as compile-time flags, but they still need to be defined here to ensure no conflict occurs
 //But since these are checked with ifdefs even for the large shader, they must never be available in GLSL mode
 SDR_FLAG(MODEL_SDR_FLAG_THICK_OUTLINES, (1 << 16), true)

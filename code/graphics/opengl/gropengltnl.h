@@ -24,6 +24,8 @@
 
 extern GLint GL_max_elements_vertices;
 extern GLint GL_max_elements_indices;
+extern GLint GL_max_texture_buffer_size;
+extern bool GL_skinning_supported;
 
 class poly_list;
 class vertex_buffer;

@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include <cfile/cfile.h>
 #include <model/model.h>
+#include <model/modelrender.h>
 #include <model/modelsinc.h>
 
 #include "util/FSTestFixture.h"
@@ -106,6 +107,27 @@ TEST_F(SubmodelLocalizeTest, submodel_instance_localize_roundtrip_world) {
 	EXPECT_VECMAT_NEAR(global, (vec3d{ {{-1.0f, 4.0f, 1.0f}} }));
 	EXPECT_VECMAT_NEAR(roundtrip, local);
 	EXPECT_VECMAT_NEAR(roundtripMat, localMat);
+}
+
+TEST_F(SubmodelLocalizeTest, zero_weight_skin_fallback_matches_rigid_submodel_transform) {
+	model_init_skin_bind_transforms(pm);
+
+	matrix4 rootTransform;
+	vm_matrix4_set_identity(&rootTransform);
+	const auto skinMatrices = model_build_skin_matrices(pm, pmi, rootTransform, SCALE_IDENTITY_VECTOR);
+
+	const vec3d local{ {{0.0f, 1.0f, 0.0f}} };
+	vec3d rootBind;
+	model_local_to_global_point(&rootBind, &local, pm, 2);
+
+	const vec4 rootBind4{ {{rootBind.xyz.x, rootBind.xyz.y, rootBind.xyz.z, 1.0f}} };
+	vec4 skinned4;
+	vm_vec_transform(&skinned4, &rootBind4, &skinMatrices[2]);
+	vec3d skinned{ {{skinned4.xyzw.x, skinned4.xyzw.y, skinned4.xyzw.z}} };
+
+	vec3d rigid;
+	model_instance_local_to_global_point(&rigid, &local, pm, pmi, 2);
+	EXPECT_VECMAT_NEAR(skinned, rigid);
 }
 
 class SkinSectionValidationTest : public testing::Test {

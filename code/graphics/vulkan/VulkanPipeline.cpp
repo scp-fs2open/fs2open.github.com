@@ -5,6 +5,10 @@
 
 #include <type_traits>
 
+#define MODEL_SDR_FLAG_MODE_CPP
+#include "def_files/data/effects/model_shader_flags.h"
+#undef MODEL_SDR_FLAG_MODE_CPP
+
 
 namespace graphics::vulkan {
 
@@ -382,6 +386,34 @@ vk::UniquePipeline VulkanPipelineManager::createPipeline(const PipelineConfig& c
 	// shaders like NanoVG don't declare; the SPIR-V compiler strips unused
 	// inputs, so we must match the pipeline to the actual shader inputs.
 	VertexInputConfig vertexInputConfig = m_vertexFormatCache.getVertexInputConfig(vertexLayout);
+	if ((config.shaderType == SDR_TYPE_MODEL || config.shaderType == SDR_TYPE_SHADOW_MAP_GEN) &&
+	    (config.shaderFlags & MODEL_SDR_FLAG_SKINNING)) {
+		// Bone inputs are required, not generic default attributes. Matrix palette
+		// selection also requires the same vertex's model ID. The model draw binds
+		// one vertex stream at binding 0, so an instance/secondary stream is invalid.
+		constexpr uint32_t boneMask = (1u << VATTRIB_BONE_INDICES) | (1u << VATTRIB_BONE_WEIGHTS);
+		constexpr uint32_t requiredMask = boneMask | (1u << VATTRIB_MODELID);
+		uint32_t validMask = 0;
+		const auto stride = vertexInputConfig.bindings.empty() ? 0 : vertexInputConfig.bindings[0].stride;
+		for (const auto& attr : vertexInputConfig.attributes) {
+			if (attr.binding != 0 || attr.offset > stride) {
+				continue;
+			}
+			if (attr.location == VATTRIB_MODELID && attr.format == vk::Format::eR32Sfloat &&
+			    sizeof(float) <= stride - attr.offset) {
+				validMask |= 1u << attr.location;
+			} else if ((boneMask & (1u << attr.location)) &&
+			           attr.format == vk::Format::eR32G32B32A32Sfloat && sizeof(vec4) <= stride - attr.offset) {
+				validMask |= 1u << attr.location;
+			}
+		}
+		if (validMask != requiredMask || (shader->vertexInputMask & requiredMask) != requiredMask ||
+		    vertexInputConfig.bindings[0].inputRate != vk::VertexInputRate::eVertex) {
+			nprintf(("vulkan", "Rejected skinning pipeline without valid bone/model ID vertex inputs\n"));
+			return {};
+		}
+	}
+
 	if (shader->vertexInputMask != 0) {
 		uint32_t mask = shader->vertexInputMask;
 		auto& attrs = vertexInputConfig.attributes;

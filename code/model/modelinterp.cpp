@@ -54,6 +54,7 @@ struct bsp_vertex
 	vec3d position;
 	vec3d normal;
 	uv_pair tex_coord;
+	uint source_vertex;
 	ubyte r, g, b, a;
 };
 
@@ -96,7 +97,7 @@ public:
 	int get_num_triangles(int texture);
 	int get_num_lines(int texture);
 
-	void generate_triangles(int texture, vertex *vert_ptr, vec3d* norm_ptr);
+	void generate_triangles(int texture, vertex *vert_ptr, vec3d* norm_ptr, uint* source_ptr);
 	void generate_lines(int texture, vertex *vert_ptr);
 
 	SCP_set<int> get_textures_used() const;
@@ -113,6 +114,22 @@ struct interp_vertex {
 	float modelId;
 	vec3d pos;
 };
+
+// Skinned layouts reuse the base attribute offsets; bone data is inserted before position.
+struct interp_skinned_vertex {
+	uv_pair uv;
+	vec3d normal;
+	vec4 tangent;
+	float modelId;
+	vec4 boneIds;
+	vec4 boneWeights;
+	vec3d pos;
+};
+
+static_assert(offsetof(interp_vertex, uv) == offsetof(interp_skinned_vertex, uv));
+static_assert(offsetof(interp_vertex, normal) == offsetof(interp_skinned_vertex, normal));
+static_assert(offsetof(interp_vertex, tangent) == offsetof(interp_skinned_vertex, tangent));
+static_assert(offsetof(interp_vertex, modelId) == offsetof(interp_skinned_vertex, modelId));
 
 // -----------------------
 // Local variables
@@ -1087,7 +1104,20 @@ int check_values(vec3d *N)
 
 int Parse_normal_problem_count = 0;
 
-void model_interp_submit_buffers(indexed_vertex_source *vert_src, size_t vertex_stride)
+static constexpr size_t model_vertex_heap_allocation_size(size_t packed_size)
+{
+	// Rigid models still use a base vertex in interp_vertex units (including Vulkan BLAS).
+	// Keep every allocation in the shared heap on that grid, even when the packed
+	// skinned vertex stride is different. Pad once per model, not per vertex.
+	constexpr auto rigid_stride = sizeof(interp_vertex);
+	return packed_size + (rigid_stride - packed_size % rigid_stride) % rigid_stride;
+}
+
+static_assert(model_vertex_heap_allocation_size(sizeof(interp_vertex)) == sizeof(interp_vertex));
+static_assert(model_vertex_heap_allocation_size(sizeof(interp_skinned_vertex)) % sizeof(interp_vertex) == 0);
+static_assert(model_vertex_heap_allocation_size(sizeof(interp_skinned_vertex)) >= sizeof(interp_skinned_vertex));
+
+void model_interp_submit_buffers(indexed_vertex_source *vert_src, size_t vertex_stride, bool use_vertex_byte_offset)
 {
 	Assert(vert_src != NULL);
 
@@ -1097,12 +1127,14 @@ void model_interp_submit_buffers(indexed_vertex_source *vert_src, size_t vertex_
 
 	if ( vert_src->Vertex_list != nullptr ) {
 		size_t offset;
-		gr_heap_allocate(GpuHeap::ModelVertex, vert_src->Vertex_list_size, vert_src->Vertex_list.get(), offset, vert_src->Vbuffer_handle);
+		gr_heap_allocate(GpuHeap::ModelVertex, model_vertex_heap_allocation_size(vert_src->Vertex_list_size), vert_src->Vertex_list.get(), offset, vert_src->Vbuffer_handle);
 
-		// If this happens then someone must have allocated something from the heap with a different stride than what we
-		// are using.
-		Assertion(offset % vertex_stride == 0, "Offset returned by GPU heap allocation does not match stride value!");
-		vert_src->Base_vertex_offset = offset / vertex_stride;
+		if (use_vertex_byte_offset) {
+			vert_src->Base_vertex_offset = 0;
+		} else {
+			Assertion(offset % vertex_stride == 0, "Offset returned by GPU heap allocation does not match stride value!");
+			vert_src->Base_vertex_offset = offset / vertex_stride;
+		}
 		vert_src->Vertex_offset = offset;
 
 		vert_src->Vertex_list.reset();
@@ -1115,7 +1147,10 @@ void model_interp_submit_buffers(indexed_vertex_source *vert_src, size_t vertex_
 	}
 }
 
-bool model_interp_pack_buffer(indexed_vertex_source *vert_src, vertex_buffer *vb)
+static bool model_interp_pack_buffer(indexed_vertex_source *vert_src,
+	vertex_buffer *vb,
+	const model_skin_vertex *skin_vertices,
+	uint skin_vertex_count)
 {
 	if ( vert_src == NULL ) {
 		return false;
@@ -1126,7 +1161,7 @@ bool model_interp_pack_buffer(indexed_vertex_source *vert_src, vertex_buffer *vb
 	int i, n_verts = 0;
 	size_t j;
 	if ( vert_src->Vertex_list == nullptr ) {
-		vert_src->Vertex_list = make_shared<uint8_t[]>(vert_src->Vertex_list_size);
+		vert_src->Vertex_list = make_shared<uint8_t[]>(model_vertex_heap_allocation_size(vert_src->Vertex_list_size));
 
 		// return invalid if we don't have the memory
 		if ( vert_src->Vertex_list == nullptr ) {
@@ -1144,35 +1179,35 @@ bool model_interp_pack_buffer(indexed_vertex_source *vert_src, vertex_buffer *vb
 	}
 
 	// bump to our index in the array
-	auto array = reinterpret_cast<interp_vertex*>(vert_src->Vertex_list.get() + vb->vertex_offset);
+	auto array = vert_src->Vertex_list.get() + vb->vertex_offset;
 
 	// generate the vertex array
 	n_verts = vb->model_list->n_verts;
 	for ( i = 0; i < n_verts; i++ ) {
 		vertex *vl = &vb->model_list->vert[i];
-		auto outVert = &array[i];
+		interp_vertex outVert{};
 
 		// don't try to generate more data than what's available
-		Assert(((i * sizeof(interp_vertex)) + sizeof(interp_vertex)) <= (vert_src->Vertex_list_size - vb->vertex_offset));
+		Assert(((i * vb->stride) + vb->stride) <= (vert_src->Vertex_list_size - vb->vertex_offset));
 
-		// NOTE: UV->NORM->TSB->MODEL_ID->VERT, This array order *must* be preserved!!
+		// NOTE: UV->NORM->TSB->MODEL_ID->[BONE_IDS->BONE_WEIGHTS]->VERT, This array order *must* be preserved!!
 
 		// tex coords
 		if ( vb->flags & VB_FLAG_UV1 ) {
-			outVert->uv = vl->texture_position;
+			outVert.uv = vl->texture_position;
 		} else {
-			outVert->uv.u = 1.0f;
-			outVert->uv.v = 1.0f;
+			outVert.uv.u = 1.0f;
+			outVert.uv.v = 1.0f;
 		}
 
 		// normals
 		if ( vb->flags & VB_FLAG_NORMAL ) {
 			Assert(vb->model_list->norm != NULL);
-			outVert->normal = vb->model_list->norm[i];
+			outVert.normal = vb->model_list->norm[i];
 		} else {
-			outVert->normal.xyz.x = 0.0f;
-			outVert->normal.xyz.y = 0.0f;
-			outVert->normal.xyz.z = 1.0f;
+			outVert.normal.xyz.x = 0.0f;
+			outVert.normal.xyz.y = 0.0f;
+			outVert.normal.xyz.z = 1.0f;
 		}
 
 		// tangent space data
@@ -1180,26 +1215,45 @@ bool model_interp_pack_buffer(indexed_vertex_source *vert_src, vertex_buffer *vb
 			Assert(vb->model_list->tsb != NULL);
 			tsb_t *tsb = &vb->model_list->tsb[i];
 
-			outVert->tangent.xyzw.x = tsb->tangent.xyz.x;
-			outVert->tangent.xyzw.y = tsb->tangent.xyz.y;
-			outVert->tangent.xyzw.z = tsb->tangent.xyz.z;
-			outVert->tangent.xyzw.w = tsb->scaler;
+			outVert.tangent.xyzw.x = tsb->tangent.xyz.x;
+			outVert.tangent.xyzw.y = tsb->tangent.xyz.y;
+			outVert.tangent.xyzw.z = tsb->tangent.xyz.z;
+			outVert.tangent.xyzw.w = tsb->scaler;
 		} else {
-			outVert->tangent.xyzw.x = 1.0f;
-			outVert->tangent.xyzw.y = 0.0f;
-			outVert->tangent.xyzw.z = 0.0f;
-			outVert->tangent.xyzw.w = 0.0f;
+			outVert.tangent.xyzw.x = 1.0f;
+			outVert.tangent.xyzw.y = 0.0f;
+			outVert.tangent.xyzw.z = 0.0f;
+			outVert.tangent.xyzw.w = 0.0f;
 		}
 
 		if ( vb->flags & VB_FLAG_MODEL_ID ) {
 			Assert(vb->model_list->submodels != NULL);
-			outVert->modelId = (float)vb->model_list->submodels[i];
+			outVert.modelId = (float)vb->model_list->submodels[i];
 		} else {
-			outVert->modelId = 0.0f;
+			outVert.modelId = 0.0f;
 		}
 
-		// verts
-		outVert->pos = vl->world;
+		if ( vb->flags & VB_FLAG_SKINNED ) {
+			interp_skinned_vertex skinnedVert{};
+			skinnedVert.uv = outVert.uv;
+			skinnedVert.normal = outVert.normal;
+			skinnedVert.tangent = outVert.tangent;
+			skinnedVert.modelId = outVert.modelId;
+
+			Assert(vb->model_list->source_vertices != NULL);
+			const uint source_vertex = vb->model_list->source_vertices[i];
+			if (skin_vertices != nullptr && source_vertex < skin_vertex_count) {
+				for (int influence = 0; influence < 4; ++influence) {
+					skinnedVert.boneIds.a1d[influence] = static_cast<float>(skin_vertices[source_vertex].bone_indices[influence]);
+					skinnedVert.boneWeights.a1d[influence] = skin_vertices[source_vertex].weights[influence];
+				}
+			}
+			skinnedVert.pos = vl->world;
+			memcpy(array + i * vb->stride, &skinnedVert, sizeof(skinnedVert));
+		} else {
+			outVert.pos = vl->world;
+			memcpy(array + i * vb->stride, &outVert, sizeof(outVert));
+		}
 	}
 
 	// generate the index array
@@ -1226,6 +1280,11 @@ bool model_interp_pack_buffer(indexed_vertex_source *vert_src, vertex_buffer *vb
 	return true;
 }
 
+bool model_interp_pack_buffer(indexed_vertex_source *vert_src, vertex_buffer *vb)
+{
+	return model_interp_pack_buffer(vert_src, vb, nullptr, 0);
+}
+
 void interp_pack_vertex_buffers(polymodel *pm, int mn)
 {
 	Assert( (mn >= 0) && (mn < pm->n_models) );
@@ -1236,10 +1295,16 @@ void interp_pack_vertex_buffers(polymodel *pm, int mn)
 		return;
 	}
 
-	bool rval = model_interp_pack_buffer(&pm->vert_source, &model->buffer);
+	bool rval = model_interp_pack_buffer(&pm->vert_source,
+		&model->buffer,
+		model->skin_vertices.get(),
+		model->skin_vertex_count);
 
 	if ( model->trans_buffer.flags & VB_FLAG_TRANS && !model->trans_buffer.tex_buf.empty() ) {
-		model_interp_pack_buffer(&pm->vert_source, &model->trans_buffer);
+		model_interp_pack_buffer(&pm->vert_source,
+			&model->trans_buffer,
+			model->skin_vertices.get(),
+			model->skin_vertex_count);
 	}
 
 	if ( !rval ) {
@@ -1247,7 +1312,7 @@ void interp_pack_vertex_buffers(polymodel *pm, int mn)
 	}
 }
 
-void model_interp_set_buffer_layout(vertex_layout *layout)
+void model_interp_set_buffer_layout(vertex_layout *layout, bool skinned)
 {
 	Assert(layout != NULL);
 
@@ -1255,15 +1320,23 @@ void model_interp_set_buffer_layout(vertex_layout *layout)
 	// This reduces the amount of vertex format respecification and since the data contains valid data there is no risk
 	// of reading garbage data on the GPU
 
-	layout->add_vertex_component(vertex_format_data::TEX_COORD2, sizeof(interp_vertex), offsetof(interp_vertex, uv));
+	const size_t stride = skinned ? sizeof(interp_skinned_vertex) : sizeof(interp_vertex);
 
-	layout->add_vertex_component(vertex_format_data::NORMAL, sizeof(interp_vertex), offsetof(interp_vertex, normal));
+	layout->add_vertex_component(vertex_format_data::TEX_COORD2, stride, offsetof(interp_vertex, uv));
 
-	layout->add_vertex_component(vertex_format_data::TANGENT, sizeof(interp_vertex), offsetof(interp_vertex, tangent));
+	layout->add_vertex_component(vertex_format_data::NORMAL, stride, offsetof(interp_vertex, normal));
 
-	layout->add_vertex_component(vertex_format_data::MODEL_ID, sizeof(interp_vertex), offsetof(interp_vertex, modelId));
+	layout->add_vertex_component(vertex_format_data::TANGENT, stride, offsetof(interp_vertex, tangent));
 
-	layout->add_vertex_component(vertex_format_data::POSITION3, sizeof(interp_vertex), offsetof(interp_vertex, pos));
+	layout->add_vertex_component(vertex_format_data::MODEL_ID, stride, offsetof(interp_vertex, modelId));
+
+	if ( skinned ) {
+		layout->add_vertex_component(vertex_format_data::BONE_INDICES, stride, offsetof(interp_skinned_vertex, boneIds));
+		layout->add_vertex_component(vertex_format_data::BONE_WEIGHTS, stride, offsetof(interp_skinned_vertex, boneWeights));
+	}
+
+	layout->add_vertex_component(vertex_format_data::POSITION3, stride,
+		skinned ? offsetof(interp_skinned_vertex, pos) : offsetof(interp_vertex, pos));
 }
 
 bool model_interp_config_buffer(indexed_vertex_source *vert_src, vertex_buffer *vb, bool update_ibuffer_only)
@@ -1279,9 +1352,12 @@ bool model_interp_config_buffer(indexed_vertex_source *vert_src, vertex_buffer *
 
 	// pad out the vertex buffer even if it doesn't use certain attributes
 	// we require consistent stride across vertex buffers so we can use base vertex offsetting for performance reasons
-	vb->stride = sizeof(interp_vertex);
+	// NOTE: skinned models must set VB_FLAG_SKINNED on ALL buffers of the model (and pass their
+	// stride to model_interp_submit_buffers) so the stride stays uniform within a vertex source
+	const bool skinned = (vb->flags & VB_FLAG_SKINNED) != 0;
+	vb->stride = skinned ? sizeof(interp_skinned_vertex) : sizeof(interp_vertex);
 
-	model_interp_set_buffer_layout(&vb->layout);
+	model_interp_set_buffer_layout(&vb->layout, skinned);
 
 	// offsets for this chunk
 	if ( !update_ibuffer_only ) {
@@ -1314,6 +1390,7 @@ void interp_configure_vertex_buffers(polymodel *pm, int mn, const model_read_def
 	Assert( (mn >= 0) && (mn < pm->n_models) );
 
 	bsp_info *model = &pm->submodel[mn];
+	const bool skinned = (pm->flags & PM_FLAG_SKINNED) != 0;
 
 	for (i = 0; i < MAX_MODEL_TEXTURES; i++) {
 		polygon_list[i].n_verts = 0;
@@ -1331,14 +1408,23 @@ void interp_configure_vertex_buffers(polymodel *pm, int mn, const model_read_def
 		int vert_count = bsp_polies->get_num_triangles(i) * 3;
 		total_verts += vert_count;
 
-		polygon_list[i].allocate(vert_count);
+		polygon_list[i].allocate(vert_count, skinned);
 
-		bsp_polies->generate_triangles(i, polygon_list[i].vert, polygon_list[i].norm);
+		bsp_polies->generate_triangles(i,
+			polygon_list[i].vert,
+			polygon_list[i].norm,
+			polygon_list[i].source_vertices);
 		polygon_list[i].n_verts = vert_count;
 
 		// set submodel ID
 		for ( j = 0; j < polygon_list[i].n_verts; ++j ) {
 			polygon_list[i].submodels[j] = mn;
+			if (skinned) {
+				model_local_to_global_point(&polygon_list[i].vert[j].world,
+					&polygon_list[i].vert[j].world,
+					pm,
+					mn);
+			}
 		}
 
 		// for the moment we can only support INT_MAX worth of verts per index buffer
@@ -1382,7 +1468,7 @@ void interp_configure_vertex_buffers(polymodel *pm, int mn, const model_read_def
 
 	model->buffer.model_list = model_list;
 
-	model_list->allocate( (int)total_verts );
+	model_list->allocate( (int)total_verts, skinned );
 
 	for (i = 0; i < MAX_MODEL_TEXTURES; i++) {
 		if ( !polygon_list[i].n_verts )
@@ -1396,12 +1482,23 @@ void interp_configure_vertex_buffers(polymodel *pm, int mn, const model_read_def
 		}
 
 		memcpy( (model_list->submodels) + model_list->n_verts, polygon_list[i].submodels, sizeof(int) * polygon_list[i].n_verts );
+		if (skinned) {
+			memcpy((model_list->source_vertices) + model_list->n_verts,
+				polygon_list[i].source_vertices,
+				sizeof(uint) * polygon_list[i].n_verts);
+		}
 
 		model_list->n_verts += polygon_list[i].n_verts;
 	}
 
-	// no read file so we'll have to generate
-	model_list->make_index_buffer(vertex_list);
+	if (skinned) {
+		// ponytail: keep skinned render vertices unindexed until GPU memory measurements
+		// justify source-aware deduplication.
+		model_list->calculate_tangent();
+	} else {
+		// no read file so we'll have to generate
+		model_list->make_index_buffer(vertex_list);
+	}
 
 	vertex_list.clear();	// done
 
@@ -1415,8 +1512,12 @@ void interp_configure_vertex_buffers(polymodel *pm, int mn, const model_read_def
 	if ( model_list->submodels != NULL ) {
 		vertex_flags |= VB_FLAG_MODEL_ID;
 	}
+	if (skinned) {
+		vertex_flags |= VB_FLAG_SKINNED;
+	}
 
 	model->buffer.flags = vertex_flags;
+	int skinned_first_index = 0;
 
 	for (i = 0; i < MAX_MODEL_TEXTURES; i++) {
 		if ( !polygon_list[i].n_verts )
@@ -1427,11 +1528,16 @@ void interp_configure_vertex_buffers(polymodel *pm, int mn, const model_read_def
 		Verify( new_buffer.get_index() != NULL );
 
 		for (j = 0; j < polygon_list[i].n_verts; j++) {
-			first_index = model_list->find_index_fast(&polygon_list[i], j);
-			Assert(first_index != -1);
+			if (skinned) {
+				first_index = skinned_first_index + j;
+			} else {
+				first_index = model_list->find_index_fast(&polygon_list[i], j);
+				Assert(first_index != -1);
+			}
 
 			new_buffer.assign(j, first_index);
 		}
+		skinned_first_index += polygon_list[i].n_verts;
 
 		new_buffer.texture = i;
 
@@ -2218,6 +2324,7 @@ void bsp_polygon_data::process_tmap(int offset, ubyte* bsp_data)
 		bsp_vertex vert;
 
 		vert.position = Vertex_list[tverts[i].vertnum];
+		vert.source_vertex = tverts[i].vertnum;
 		
 		vert.tex_coord.u = tverts[i].u;
 		vert.tex_coord.v = tverts[i].v;
@@ -2280,6 +2387,7 @@ void bsp_polygon_data::process_tmap2(int offset, ubyte* bsp_data)
 		bsp_vertex vert;
 
 		vert.position = Vertex_list[tverts[i].vertnum];
+		vert.source_vertex = tverts[i].vertnum;
 
 		vert.tex_coord.u = tverts[i].u;
 		vert.tex_coord.v = tverts[i].v;
@@ -2332,6 +2440,7 @@ void bsp_polygon_data::process_flat(int offset, ubyte* bsp_data)
 		int norm = verts[i * 2 + 1];
 
 		vert.position = Vertex_list[vertnum];
+		vert.source_vertex = static_cast<uint>(vertnum);
 		vert.normal = Normal_list[norm];
 
 		vert.r = r;
@@ -2363,7 +2472,7 @@ int bsp_polygon_data::get_num_lines(int texture)
 	return Num_verts[texture];
 }
 
-void bsp_polygon_data::generate_triangles(int texture, vertex *vert_ptr, vec3d* norm_ptr)
+void bsp_polygon_data::generate_triangles(int texture, vertex *vert_ptr, vec3d* norm_ptr, uint* source_ptr)
 {
 	int num_verts = 0;
 
@@ -2383,6 +2492,9 @@ void bsp_polygon_data::generate_triangles(int texture, vertex *vert_ptr, vec3d* 
 
 			vec3d* norm = &norm_ptr[num_verts];
 			*norm = Polygon_vertices[start_index].normal;
+			if (source_ptr != nullptr) {
+				source_ptr[num_verts] = Polygon_vertices[start_index].source_vertex;
+			}
 
 			// second vertex of this triangle. 
 			vert = &vert_ptr[num_verts + 1];
@@ -2391,6 +2503,9 @@ void bsp_polygon_data::generate_triangles(int texture, vertex *vert_ptr, vec3d* 
 
 			norm = &norm_ptr[num_verts + 1];
 			*norm = Polygon_vertices[j].normal;
+			if (source_ptr != nullptr) {
+				source_ptr[num_verts + 1] = Polygon_vertices[j].source_vertex;
+			}
 
 			// third vertex of this triangle. 
 			vert = &vert_ptr[num_verts + 2];
@@ -2399,6 +2514,9 @@ void bsp_polygon_data::generate_triangles(int texture, vertex *vert_ptr, vec3d* 
 
 			norm = &norm_ptr[num_verts + 2];
 			*norm = Polygon_vertices[j+1].normal;
+			if (source_ptr != nullptr) {
+				source_ptr[num_verts + 2] = Polygon_vertices[j + 1].source_vertex;
+			}
 
 			num_verts += 3;
 		}

@@ -248,6 +248,7 @@ void shadow_end_frame();
 struct shadow_batch_entry {
 	size_t uniform_buffer_offset = 0;
 	size_t transform_buffer_offset = 0;
+	size_t skin_matrix_base = 0;
 	bool has_clip_plane;
 	vec4 clip_equation;
 	matrix4 model_matrix;

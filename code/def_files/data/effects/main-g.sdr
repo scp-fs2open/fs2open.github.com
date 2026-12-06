@@ -90,6 +90,9 @@ layout (std140) uniform modelData {
 	float alphaMult;
 
 	int flags;
+#if defined(VULKAN) || defined(MODEL_SDR_FLAG_SKINNING)
+	int skin_matrix_base;
+#endif
 };
 
 in VertexOutput {

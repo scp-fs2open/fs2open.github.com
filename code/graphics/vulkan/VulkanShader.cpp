@@ -8,9 +8,14 @@ namespace graphics::vulkan {
 // Global shader manager pointer
 static VulkanShaderManager* g_shaderManager = nullptr;
 
-static uint32_t vertex_input_mask(const ShaderTypeInfo* typeInfo)
+static uint32_t vertex_input_mask(const ShaderTypeInfo* typeInfo, unsigned int flags)
 {
 	uint32_t mask = shader_vertex_input_mask(*typeInfo);
+	shader_for_each_active_variant(typeInfo->type_id, flags, [&mask](const ShaderVariantInfo& variant) {
+		for (const auto attribute : variant.attributes) {
+			mask |= 1u << attribute;
+		}
+	});
 	// Batched effects also read their motion, which the attribute lists shared with OpenGL can't hold
 	if (typeInfo->type_id == SDR_TYPE_BATCHED_BITMAP || typeInfo->type_id == SDR_TYPE_EFFECT_PARTICLE) {
 		mask |= (1u << VATTRIB_EFFECT_MOTION);
@@ -156,7 +161,7 @@ void VulkanShaderManager::recompileAllShaders(const std::function<void(size_t, s
 						nprintf(("vulkan", "VulkanShaderManager: Failed to create vertex module: %s\n", e.what()));
 					}
 				}
-				shader.vertexInputMask = vertex_input_mask(typeInfo);
+				shader.vertexInputMask = vertex_input_mask(typeInfo, flags);
 
 				SCP_string fragFile = typeInfo->frag;
 				auto fragSpirv = m_compiler->compile(fragFile, vk::ShaderStageFlagBits::eFragment, type, flags, requiresRaytracing);
@@ -248,7 +253,7 @@ int VulkanShaderManager::loadShader(shader_type type, unsigned int flags)
 				vertFile.c_str(), e.what()));
 		}
 	}
-	shader.vertexInputMask = vertex_input_mask(typeInfo);
+	shader.vertexInputMask = vertex_input_mask(typeInfo, flags);
 
 	// Compile fragment shader
 	SCP_string fragFile = typeInfo->frag;

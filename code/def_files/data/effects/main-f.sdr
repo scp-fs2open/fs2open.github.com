@@ -98,6 +98,9 @@ uniform modelData {
 	int sMiscmapIndex;
 	float alphaMult;
 	int flags;
+#if defined(VULKAN) || defined(MODEL_SDR_FLAG_SKINNING)
+	int skin_matrix_base;
+#endif
 
 #ifdef VULKAN
 	mat4 prevModelMatrix;
@@ -105,6 +108,7 @@ uniform modelData {
 	mat4 velocityPrevViewProj;
 	vec2 velocityUvScale;
 	int prev_transform_stride;
+	int prev_skin_matrix_base;
 #endif
 };
 

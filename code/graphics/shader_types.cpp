@@ -131,6 +131,13 @@ static ShaderVariantInfo SHADER_VARIANTS[] = {
 #include "def_files/data/effects/model_shader_flags.h"
 #undef MODEL_SDR_FLAG_MODE_CPP_ARRAY
 
+	// GPU skinning needs a distinct vertex layout and shader variant even with large shaders.
+	{SDR_TYPE_MODEL, false, MODEL_SDR_FLAG_SKINNING, "MODEL_SDR_FLAG_SKINNING",
+		{VATTRIB_BONE_INDICES, VATTRIB_BONE_WEIGHTS}, "Model skinning vertex attributes"},
+
+	{SDR_TYPE_SHADOW_MAP_GEN, false, MODEL_SDR_FLAG_SKINNING, "MODEL_SDR_FLAG_SKINNING",
+		{VATTRIB_BONE_INDICES, VATTRIB_BONE_WEIGHTS}, "Shadow map skinning vertex attributes"},
+
 	{SDR_TYPE_EFFECT_PARTICLE, true, SDR_FLAG_PARTICLE_POINT_GEN, "FLAG_EFFECT_GEOMETRY", {VATTRIB_UVEC}, "Geometry shader point-based particles"},
 
 	{SDR_TYPE_DEFERRED_LIGHTING, false, SDR_FLAG_ENV_MAP, "ENV_MAP", {}, "Render ambient light with env and irrmaps"},
