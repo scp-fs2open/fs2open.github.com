@@ -238,7 +238,7 @@ void gr_opengl_deferred_lighting_finish()
 
 	unsigned int light_shader_flags = ENVMAP > 0 ? SDR_FLAG_ENV_MAP : 0;
 	if (ssao_texture != 0) {
-		light_shader_flags |= graphics::cortao_deferred_shader_flags();
+		light_shader_flags |= graphics::cortao_deferred_shader_flags(ssao_bent_normals_active(ENVMAP > 0));
 	}
 	opengl_shader_set_current(gr_opengl_maybe_create_shader(SDR_TYPE_DEFERRED_LIGHTING, light_shader_flags));
 	

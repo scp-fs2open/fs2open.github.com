@@ -118,6 +118,7 @@ const char *fs2_open_credit_text =
 	"dkjson.lua - Copyright (C) 2010-2014 David Heiko Kolf\n"
 	"CORTAO - Copyright (c) 2026 Daniel Isheden\n"
 	"\n"
+	"\n"
 	"\n";
 
 const char *unmodified_credits = "ORIGINAL VOLITION STAFF:\n\n\n";

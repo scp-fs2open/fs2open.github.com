@@ -1,6 +1,5 @@
 #include "graphics/ssao.h"
 
-#include "bmpman/bmpman.h"
 #include "graphics/2d.h"
 #include "graphics/matrix.h"
 #include "graphics/openxr.h"
@@ -99,9 +98,9 @@ bool ssao_animate_noise(bool temporalFilterActive)
 	}
 }
 
-bool ssao_bent_normals_active()
+bool ssao_bent_normals_active(bool envMapUsable)
 {
-	return Ssao_settings.bent_normals && ENVMAP > 0;
+	return Ssao_settings.bent_normals && envMapUsable;
 }
 
 void ssao_remove_unsupported_options()

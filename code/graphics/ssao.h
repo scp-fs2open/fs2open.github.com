@@ -54,9 +54,10 @@ SsaoFilterMode ssao_filter_mode(bool temporalFilterActive);
 bool ssao_animate_noise(bool temporalFilterActive);
 
 // Whether the CORTAO passes write bent normals this frame. Only the irradiance map lookup of the
-// ambient light uses them, so they are only active when an environment map is present.
+// ambient light uses them, so they are only active when the deferred light pass can use the
+// environment map. Give envMapUsable from the same check that sets SDR_FLAG_ENV_MAP for that pass.
 // Only valid when ssao_enabled().
-bool ssao_bent_normals_active();
+bool ssao_bent_normals_active(bool envMapUsable);
 
 // Remove the SSAO option from the options list when the renderer cannot run the CORTAO passes.
 void ssao_remove_unsupported_options();

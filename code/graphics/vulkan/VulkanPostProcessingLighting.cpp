@@ -692,7 +692,8 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoVie
 		lightShaderFlags |= SDR_FLAG_DEFERRED_RT_SHADOWS;
 	}
 	if (ssaoView) {
-		lightShaderFlags |= cortao_deferred_shader_flags();
+		// VulkanCortao::execute() gives the CORTAO passes the bent-normal flags from the same check.
+		lightShaderFlags |= cortao_deferred_shader_flags(ssao_bent_normals_active(envMapAvailable));
 	}
 	if (envMapAvailable) {
 		lightShaderFlags |= SDR_FLAG_ENV_MAP;

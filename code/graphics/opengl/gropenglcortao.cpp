@@ -4,6 +4,7 @@
 #include "gropengldraw.h"
 #include "gropenglshader.h"
 #include "gropenglstate.h"
+#include "bmpman/bmpman.h"
 #include "graphics/2d.h"
 #include "graphics/cortao_occluder_lut.h"
 #include "graphics/cortao_params.h"
@@ -239,6 +240,8 @@ GLuint opengl_cortao_execute()
 	constexpr bool temporalFilterActive = false;
 	const uint32_t seed = cortao_random_seed(ssao_animate_noise(temporalFilterActive), Cortao_frame++);
 	const SsaoFilterMode filterMode = ssao_filter_mode(temporalFilterActive);
+	// gr_opengl_deferred_lighting_finish() sets SDR_FLAG_ENV_MAP from the same check.
+	const bool bentNormals = ssao_bent_normals_active(ENVMAP > 0);
 	const auto w = static_cast<uint32_t>(width);
 	const auto h = static_cast<uint32_t>(height);
 
@@ -268,7 +271,7 @@ GLuint opengl_cortao_execute()
 
 	{
 		GR_DEBUG_SCOPE("CORTAO main pass");
-		set_shader(SDR_TYPE_CORTAO_MAIN, cortao_main_shader_flags());
+		set_shader(SDR_TYPE_CORTAO_MAIN, cortao_main_shader_flags(bentNormals));
 		Current_shader->program->Uniforms.setTextureUniform("PackedData", 0);
 		Current_shader->program->Uniforms.setTextureUniform("NormalBuffer", 1);
 		Current_shader->program->Uniforms.setTextureUniform("OccluderLookupTable", 2);
@@ -286,7 +289,7 @@ GLuint opengl_cortao_execute()
 	GLuint result = Cortao_ao_raw_texture;
 	if (filterMode != SsaoFilterMode::Off) {
 		GR_DEBUG_SCOPE("CORTAO filter pass");
-		set_shader(SDR_TYPE_CORTAO_FILTER, cortao_filter_shader_flags(filterMode));
+		set_shader(SDR_TYPE_CORTAO_FILTER, cortao_filter_shader_flags(filterMode, bentNormals));
 		Current_shader->program->Uniforms.setTextureUniform("PackedData", 0);
 		Current_shader->program->Uniforms.setTextureUniform("SsaoBuffer", 1);
 		GL_state.Texture.Enable(0, GL_TEXTURE_2D, Cortao_packed_texture);

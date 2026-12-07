@@ -55,9 +55,9 @@ uint32_t cortao_random_seed(bool animate, uint64_t frameNumber)
 	return x;
 }
 
-unsigned int cortao_main_shader_flags()
+unsigned int cortao_main_shader_flags(bool bentNormals)
 {
-	unsigned int flags = ssao_bent_normals_active() ? SDR_FLAG_CORTAO_MAIN_BENT_NORMAL : 0;
+	unsigned int flags = bentNormals ? SDR_FLAG_CORTAO_MAIN_BENT_NORMAL : 0;
 	switch (ssao_sample_count()) {
 	case 4:
 		return flags | SDR_FLAG_CORTAO_SAMPLES_4;
@@ -68,22 +68,22 @@ unsigned int cortao_main_shader_flags()
 	}
 }
 
-unsigned int cortao_filter_shader_flags(SsaoFilterMode mode)
+unsigned int cortao_filter_shader_flags(SsaoFilterMode mode, bool bentNormals)
 {
-	unsigned int flags = ssao_bent_normals_active() ? SDR_FLAG_CORTAO_FILTER_BENT_NORMAL : 0;
+	unsigned int flags = bentNormals ? SDR_FLAG_CORTAO_FILTER_BENT_NORMAL : 0;
 	if (mode == SsaoFilterMode::Large) {
 		flags |= SDR_FLAG_CORTAO_LARGE_FILTER;
 	}
 	return flags;
 }
 
-unsigned int cortao_deferred_shader_flags()
+unsigned int cortao_deferred_shader_flags(bool bentNormals)
 {
 	unsigned int flags = SDR_FLAG_DEFERRED_SSAO;
 	if (Ssao_settings.debug_view) {
 		flags |= SDR_FLAG_DEFERRED_SSAO_DEBUG;
 	}
-	if (ssao_bent_normals_active()) {
+	if (bentNormals) {
 		flags |= SDR_FLAG_DEFERRED_SSAO_BENT_NORMAL;
 	}
 	return flags;
