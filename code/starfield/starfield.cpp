@@ -1577,13 +1577,14 @@ void stars_draw_sun(int show_sun)
 			continue;
 		}
 
-		// When the flare pass is drawing this sun's starburst, skip the sprite so
-		// the two don't stack (the remaining suns are unaffected). Sun_drew is
-		// still counted: it means "a sun was on screen this frame", which drives
-		// the sunspot glare downstream and stays true either way.
-		if (!graphics::lens_flare_sun_starburst_drawn(idx)) {
+		// When the flare pass is drawing this sun's starburst, fade the sprite by the
+		// same amount, so the two don't stack (the remaining suns are unaffected).
+		// Sun_drew is still counted: it means "a sun was on screen this frame",
+		// which drives the sunspot glare downstream and stays true either way.
+		const float sprite_share = 1.0f - graphics::lens_flare_sun_starburst_coverage(idx);
+		if (sprite_share > 0.0f) {
 			material mat_params;
-			material_set_unlit(&mat_params, bitmap_id, 0.999f, true, false);
+			material_set_unlit(&mat_params, bitmap_id, 0.999f * sprite_share, true, false);
 			g3_render_rect_screen_aligned_2d(&mat_params, &sun_vex, 0, SUN_QUAD_RADIUS * Suns[idx].scale_x * local_scale, true);
 		}
 		Sun_drew++;
@@ -1676,9 +1677,10 @@ void stars_draw_sun_glow(int sun_n)
 	if (bm->glow_bitmap < 0)
 		return;
 
-	// when the flare pass is drawing this sun's starburst, skip the bitmap glow so
-	// the two don't stack
-	if (graphics::lens_flare_sun_starburst_drawn(sun_n)) {
+	// when the flare pass is drawing this sun's starburst, fade the bitmap glow by
+	// the same amount, so the two don't stack
+	const float glow_share = 1.0f - graphics::lens_flare_sun_starburst_coverage(sun_n);
+	if (glow_share <= 0.0f) {
 		return;
 	}
 
@@ -1711,7 +1713,7 @@ void stars_draw_sun_glow(int sun_n)
 	//int zbuff = gr_zbuffer_set(GR_ZBUFF_NONE);
 	//g3_draw_bitmap(&sun_vex, 0, 0.10f * Suns[sun_n].scale_x * local_scale, TMAP_FLAG_TEXTURED);
 	material mat_params;
-	material_set_unlit(&mat_params, bitmap_id, 0.5f, true, false);
+	material_set_unlit(&mat_params, bitmap_id, 0.5f * glow_share, true, false);
 	g3_render_rect_screen_aligned_2d(&mat_params, &sun_vex, 0, 0.10f * Suns[sun_n].scale_x * local_scale, true);
 
 	// legacy sprite flares; suppressed while the physically-based camera lens
