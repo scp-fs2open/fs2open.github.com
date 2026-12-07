@@ -5412,9 +5412,10 @@ void find_homing_object(object *weapon_objp, int num)
 
 	float best_dist = 99999.9f;
 
-	// save the old homing object so that multiplayer servers can give the right information
-	// to clients if the object changes
+	// save the old homing object and target so that multiplayer servers can give the right information
+	// to clients if either changes
 	object* old_homing_objp = wp->homing_object;
+	int old_target_sig = wp->target_sig;
 
 	wp->homing_object = &obj_used_list;
 
@@ -5538,8 +5539,8 @@ void find_homing_object(object *weapon_objp, int num)
 	if (wp->homing_object == Player_obj)
 		weapon_maybe_play_warning(wp);
 
-	// if the old homing object is different that the new one, send a packet to clients
-	if ( MULTIPLAYER_MASTER && (old_homing_objp != wp->homing_object) ) {
+	// if the old homing object or target is different than the new one, send a packet to clients
+	if ( MULTIPLAYER_MASTER && ((old_homing_objp != wp->homing_object) || (old_target_sig != wp->target_sig)) ) {
 		send_homing_weapon_info( num );
 	}
 }
@@ -5642,14 +5643,14 @@ void find_homing_object_cmeasures(const SCP_vector<object*> &cmeasure_list)
 static void weapon_lose_target(object *weapon_objp)
 {
 	weapon *wp = &Weapons[weapon_objp->instance];
-	bool had_homing_object = weapon_has_homing_object(wp);
+	bool had_homing_info = weapon_has_homing_object(wp) || (wp->target_sig != -1);
 
 	wp->homing_object = &obj_used_list;
 	wp->homing_subsys = nullptr;
 	wp->target_num = -1;
 	wp->target_sig = -1;
 
-	if (MULTIPLAYER_MASTER && had_homing_object)
+	if (MULTIPLAYER_MASTER && had_homing_info)
 		send_homing_weapon_info(weapon_objp->instance);
 }
 
