@@ -13,6 +13,8 @@
 
 #include <QtWidgets/QtWidgets>
 
+#include <cmath>
+
 #include "FredApplication.h"
 
 #include <SDL3/SDL_vulkan.h>
@@ -361,6 +363,18 @@ std::pair<uint32_t, uint32_t> QtViewport::getSize() {
 	auto size = _viewportWindow->getRenderSurface()->size();
 
 	return std::make_pair((uint32_t) size.width(), (uint32_t) size.height());
+}
+std::pair<uint32_t, uint32_t> QtViewport::getPixelSize() {
+	// getSize() is in logical pixels. FredRenderer::render_frame() and the Vulkan swap chain both use this
+	// value, so gr_screen and the swap chain have the same size also with display scaling. Round rather than
+	// truncate: Qt rounds when it sizes the native surface from the logical size.
+	auto* surface = _viewportWindow->getRenderSurface();
+	const auto size = surface->size();
+	auto* window = dynamic_cast<QWindow*>(surface);
+	const qreal ratio = (window != nullptr) ? window->devicePixelRatio() : 1.0;
+
+	return std::make_pair(static_cast<uint32_t>(std::lround(size.width() * ratio)),
+		static_cast<uint32_t>(std::lround(size.height() * ratio)));
 }
 void QtViewport::swapBuffers() {
 	if (_viewProps.enable_vulkan) {

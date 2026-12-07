@@ -293,6 +293,17 @@ namespace os
 		virtual std::pair<uint32_t, uint32_t> getSize() = 0;
 
 		/**
+		 * @brief Gets the size of the renderable area of this viewport, in device pixels
+		 *
+		 * The default is getSize(). A viewport on a scaled display (for example qtFRED on Wayland with display
+		 * scaling) overrides this. The renderer sizes gr_screen and the swap chain from this one value, so they
+		 * agree.
+		 *
+		 * @return A (width, height) pair
+		 */
+		virtual std::pair<uint32_t, uint32_t> getPixelSize() { return getSize(); }
+
+		/**
 		 * @brief Swaps the buffers of this window
 		 */
 		virtual void swapBuffers() = 0;

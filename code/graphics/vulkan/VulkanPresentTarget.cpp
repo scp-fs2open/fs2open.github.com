@@ -109,7 +109,8 @@ vk::PresentModeKHR choosePresentMode(const PhysicalDeviceValues& values)
 vk::Extent2D windowExtent(const VulkanPresentTarget& target)
 {
 	if (target.viewport != nullptr) {
-		const auto size = target.viewport->getSize();
+		// In device pixels, the same size that qtFRED gives to gr_screen_resize()
+		const auto size = target.viewport->getPixelSize();
 		if (size.first > 0 && size.second > 0) {
 			return {size.first, size.second};
 		}
@@ -598,16 +599,18 @@ bool VulkanRenderer::createSwapChain(VulkanPresentTarget& target,
 	target.preTransform = createInfo.preTransform;
 
 	// Only the main target can draw at a size other than its window. Without -window_res the render
-	// resolution simply is the window, so follow gr_screen (which gr_screen_resize() has already
-	// updated for this recreation). With it, the two are deliberately independent -- the window is
+	// resolution simply is the window, so take the new swap chain extent. gr_screen can still have the
+	// old size here: in qtFRED, vulkan_use_viewport() calls gr_screen_resize() with the old extent, and
+	// the sync in that call rebuilds the swap chain before FredRenderer resizes gr_screen. Without
+	// -window_res, the FSR composition scale is 1, so FSR is not affected. With -window_res, the two are
+	// deliberately independent -- the window is
 	// whatever Cmdline_window_res says (SDLGraphicsOperations::createViewport forces it) while the
 	// engine keeps drawing at gr_screen.max_w/max_h -- so the value captured in initialize() must
 	// survive untouched. qtFRED's extra viewports have no such split: useViewport() resizes
 	// gr_screen to whichever one is current, so they draw at their own swap chain extent.
 	if (&target == m_mainTarget) {
 		if (!Cmdline_window_res) {
-			m_renderExtent =
-				vk::Extent2D(static_cast<uint32_t>(gr_screen.max_w), static_cast<uint32_t>(gr_screen.max_h));
+			m_renderExtent = target.extent;
 		}
 		target.renderExtent = m_renderExtent;
 		// Sets target.compositionExtent too

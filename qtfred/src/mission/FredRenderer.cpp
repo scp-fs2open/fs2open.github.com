@@ -1032,16 +1032,12 @@ void FredRenderer::render_frame(int cur_object_index,
 	gr_use_viewport(_targetView);
 	_devicePixelRatio = static_cast<float>(scale);
 
-	// Round rather than truncate: getSize() is in logical pixels, and Qt rounds when it sizes the
-	// native surface from them. Truncating lands a pixel short of the real surface on fractional
-	// display scaling, which leaves gr_screen (and so the viewport gr_setup_viewport derives from
-	// it) disagreeing with the size the renderer is actually presenting at.
-	const auto logicalSize = _targetView->getSize();
-	const auto width = static_cast<uint32_t>(std::lround(logicalSize.first * scale));
-	const auto height = static_cast<uint32_t>(std::lround(logicalSize.second * scale));
+	// The size in device pixels. The Vulkan swap chain uses the same value where the surface lets the client
+	// select the size (Wayland), so gr_screen and the swap chain agree. See os::Viewport::getPixelSize().
+	const auto pixelSize = _targetView->getPixelSize();
 
 	// Resize the rendering window in case the previous size was different
-	gr_screen_resize(width, height);
+	gr_screen_resize(static_cast<int>(pixelSize.first), static_cast<int>(pixelSize.second));
 
 	char buf[256];
 	int x, y, w, h, inst;

@@ -76,6 +76,7 @@ class QtViewport: public QtSurfaceViewport {
 
 	SDL_Window* toSDLWindow() override;
 	std::pair<uint32_t, uint32_t> getSize() override;
+	std::pair<uint32_t, uint32_t> getPixelSize() override;
 	void swapBuffers() override;
 	void setState(os::ViewportState state) override;
 	void minimize() override;
