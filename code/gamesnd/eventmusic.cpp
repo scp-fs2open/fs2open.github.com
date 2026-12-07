@@ -852,6 +852,9 @@ int event_music_battle_start()
 	if ( Current_pattern == SONG_DEAD_1 )
 		return 0;	// death is the last song to play
 
+	if ( Current_pattern != -1 && Patterns[Current_pattern].next_pattern == SONG_DEAD_1 )
+		return 0;	// death is queued
+
 	if ( Current_pattern != -1 ) {
 		Patterns[Current_pattern].next_pattern = SONG_BTTL_1;
 		Patterns[Current_pattern].force_pattern = TRUE;
@@ -1714,10 +1717,37 @@ void event_sexp_change_soundtrack(const char *name)
 
 void event_music_force_battle(bool force)
 {
+	//	No special tracks in training.
+	if (The_mission.game_type & MISSION_TYPE_TRAINING)
+		return;
+
+	if (force == Event_music_battle_forced)
+		return;
+
 	Event_music_battle_forced = force;
 
 	if (force)
+	{
+		// a battle-over or victory track may have been queued before the battle was forced;
+		// event_music_battle_start won't replace it if Battle 1 is playing or a battle has already started
+		if (Event_music_level_inited && Current_pattern >= 0)
+		{
+			SNDPATTERN *pat = &Patterns[Current_pattern];
+			int queued = pat->next_pattern;
+
+			if (queued == SONG_NRML_1 || queued == SONG_NRML_2 || queued == SONG_NRML_3 || queued == SONG_VICT_2)
+			{
+				if (queued == SONG_VICT_2)
+					Victory2_music_played = false;
+
+				pat->next_pattern = pat->default_next_pattern;
+				pat->force_pattern = FALSE;
+				Event_Music_battle_started = 0;
+			}
+		}
+
 		event_music_battle_start();
+	}
 	else
 		Battle_over_timestamp = TIMESTAMP::immediate();
 }
