@@ -3316,13 +3316,29 @@ void process_countermeasure_fired_packet( ubyte *data, header *hinfo )
 	ship_launch_countermeasure( objp, rand_val );		
 }
 
+// set a weapon's target from the target's net signature, or clear it if the signature is 0 or unknown
+static void multi_set_weapon_target(weapon *wp, ushort target_signature)
+{
+	auto target_objp = multi_get_network_object(target_signature);
+
+	if (target_objp != nullptr) {
+		wp->target_num = OBJ_INDEX(target_objp);
+		wp->target_sig = target_objp->signature;
+	} else {
+		wp->target_num = -1;
+		wp->target_sig = -1;
+	}
+}
+
 // send a packet indicating that a turret has been fired
 void send_turret_fired_packet( int ship_objnum, int subsys_index, int weapon_objnum, float dist_to_target, float target_radius, float target_forward_speed )
 {
 	int packet_size;
-	ushort pnet_signature;
+	ushort pnet_signature, target_signature = 0;
+	short target_subsys_index = -1;
 	ubyte data[MAX_PACKET_SIZE];
-	object *objp;
+	object *objp, *target_objp;
+	weapon *wp;
 	ubyte has_sig = 0;
 	ship_subsys *ssp;
 
@@ -3336,6 +3352,15 @@ void send_turret_fired_packet( int ship_objnum, int subsys_index, int weapon_obj
 	Assert ( objp->type == OBJ_WEAPON );
 	if(Weapon_info[Weapons[objp->instance].weapon_info_index].subtype == WP_MISSILE){
 		has_sig = 1;
+
+		wp = &Weapons[objp->instance];
+		target_objp = weapon_get_target(wp);
+		if (target_objp != nullptr) {
+			target_signature = target_objp->net_signature;
+
+			if ((target_objp->type == OBJ_SHIP) && (wp->homing_subsys != nullptr) && (wp->homing_subsys->parent_objnum == OBJ_INDEX(target_objp)))
+				target_subsys_index = static_cast<short>(ship_get_subsys_index(wp->homing_subsys));
+		}
 	}
 
 	pnet_signature = Objects[ship_objnum].net_signature;
@@ -3352,6 +3377,8 @@ void send_turret_fired_packet( int ship_objnum, int subsys_index, int weapon_obj
 	ADD_USHORT( pnet_signature );	
 	if(has_sig){		
 		ADD_USHORT( objp->net_signature );
+		ADD_USHORT( target_signature );
+		ADD_SHORT( target_subsys_index );
 	}
 	ADD_SHORT( static_cast<short>(Weapons[objp->instance].weapon_info_index) );
 	ADD_SHORT( static_cast<short>(subsys_index) );
@@ -3388,7 +3415,8 @@ void send_turret_fired_packet( int ship_objnum, int subsys_index, int weapon_obj
 void process_turret_fired_packet( ubyte *data, header *hinfo )
 {
 	int offset, weapon_objnum;
-	ushort pnet_signature, wnet_signature;
+	ushort pnet_signature, wnet_signature, target_signature;
+	short target_subsys_index;
 	vec3d pos, temp;
 	matrix orient;
 	vec3d o_fvec;
@@ -3409,8 +3437,12 @@ void process_turret_fired_packet( ubyte *data, header *hinfo )
 	GET_USHORT( pnet_signature );
 	if(has_sig){
 		GET_USHORT( wnet_signature );
+		GET_USHORT( target_signature );
+		GET_SHORT( target_subsys_index );
 	} else {
 		wnet_signature = 0;
+		target_signature = 0;
+		target_subsys_index = -1;
 	}
 	GET_SHORT( wid );
 	GET_SHORT( turret_index );
@@ -3478,6 +3510,18 @@ void process_turret_fired_packet( ubyte *data, header *hinfo )
 	weapon_objnum = weapon_create( &pos, &orient, wid, OBJ_INDEX(objp), -1, true, false, nullptr, -1, -1, launch_curve_data);
 
 	if (weapon_objnum != -1) {
+		if (has_sig) {
+			// set up homing the same way the server did, then take the server's target as-is
+			auto target_objp = multi_get_network_object(target_signature);
+			ship_subsys *target_subsys = nullptr;
+
+			if ((target_objp != nullptr) && (target_objp->type == OBJ_SHIP) && (target_subsys_index >= 0))
+				target_subsys = multi_get_indexed_subsys(&Ships[target_objp->instance], target_subsys_index);
+
+			weapon_set_tracking_info(weapon_objnum, OBJ_INDEX(objp), (target_objp != nullptr) ? OBJ_INDEX(target_objp) : -1, 1, target_subsys);
+			multi_set_weapon_target(&Weapons[Objects[weapon_objnum].instance], target_signature);
+		}
+
 		if ( Weapon_info[wid].launch_snd.isValid() ) {
 			snd_play_3d( gamesnd_get_game_sound(Weapon_info[wid].launch_snd), &pos, &View_position );
 		}		
@@ -7509,8 +7553,8 @@ void send_homing_weapon_info( int weapon_num )
 	ubyte data[MAX_PACKET_SIZE], flags = 0;
 	int s_index;
 	int packet_size;
-	object *homing_object;
-	ushort homing_signature;
+	object *homing_object, *target_objp;
+	ushort homing_signature, target_signature;
 	weapon *wp;
 
 	wp = &Weapons[weapon_num];
@@ -7536,6 +7580,10 @@ void send_homing_weapon_info( int weapon_num )
 		}
 	}
 
+	// the target is sent separately because a decoyed weapon homes on a countermeasure but keeps its target
+	target_objp = weapon_get_target(wp);
+	target_signature = (target_objp != nullptr) ? target_objp->net_signature : 0;
+
 	if (!wp->weapon_flags[Weapon::Weapon_Flags::Multi_Update_Sent] || IS_MAT_NULL(&Objects[wp->objnum].phys_info.ai_desired_orient)) {
 		flags |= HWIF_BIG_UPDATE;
 		wp->weapon_flags.set(Weapon::Weapon_Flags::Multi_Update_Sent);
@@ -7545,6 +7593,7 @@ void send_homing_weapon_info( int weapon_num )
 	ADD_DATA(flags);
 	ADD_USHORT( Objects[wp->objnum].net_signature );
 	ADD_USHORT( homing_signature );
+	ADD_USHORT( target_signature );
 	ADD_SHORT( static_cast<short>(s_index) );
 	ADD_VECTOR( wp->homing_pos);
 
@@ -7566,7 +7615,7 @@ void process_homing_weapon_info( ubyte *data, header *hinfo )
 	ubyte flags;
 	int offset;
 	fix missile_lifetime = 0;
-	ushort weapon_signature, homing_signature;
+	ushort weapon_signature, homing_signature, target_signature;
 	short h_subsys;
 	float launch_speed = 0.0f;
 	vec3d missile_pos = vmd_zero_vector, homing_goal = vmd_zero_vector;
@@ -7580,6 +7629,7 @@ void process_homing_weapon_info( ubyte *data, header *hinfo )
 	GET_DATA(flags);
 	GET_USHORT( weapon_signature );
 	GET_USHORT( homing_signature );
+	GET_USHORT( target_signature );
 	GET_SHORT( h_subsys );
 	GET_VECTOR( homing_goal );
 
@@ -7602,14 +7652,14 @@ void process_homing_weapon_info( ubyte *data, header *hinfo )
 	Assert( weapon_objp->type == OBJ_WEAPON );
 	wp = &Weapons[weapon_objp->instance];
 
+	multi_set_weapon_target(wp, target_signature);
+
 	// be sure that we can find these weapons and 
 	homing_object = multi_get_network_object( homing_signature );
 
 	if ( homing_object == nullptr ) {
 		wp->homing_object = &obj_used_list;
 		wp->homing_subsys = nullptr;
-		wp->target_num = -1;
-		wp->target_sig = -1;
 
 		nprintf(("Network", "Couldn't find homing object for homing update\n"));
 
@@ -7628,13 +7678,6 @@ void process_homing_weapon_info( ubyte *data, header *hinfo )
 	wp->homing_object = homing_object;
 	wp->homing_subsys = nullptr;
 	wp->homing_pos = homing_goal;
-
-	// on the server, a countermeasure decoys a locked-homing weapon without replacing its target
-	bool is_cmeasure = (homing_object->type == OBJ_WEAPON) && Weapon_info[Weapons[homing_object->instance].weapon_info_index].wi_flags[Weapon::Info_Flags::Cmeasure];
-	if (!is_cmeasure || !Weapon_info[wp->weapon_info_index].is_locked_homing()) {
-		wp->target_num = OBJ_INDEX(homing_object);
-		wp->target_sig = homing_object->signature;
-	}
 
 	if ( (h_subsys != -1) && (homing_object->type == OBJ_SHIP) ) {
 		wp->homing_subsys = multi_get_indexed_subsys( &Ships[homing_object->instance], h_subsys);
