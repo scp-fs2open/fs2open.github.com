@@ -19949,7 +19949,7 @@ void sexp_prop_create(int n)
 	if (!stricmp(new_ship_name, SEXP_NONE_STRING))
 		new_ship_name = nullptr;
 
-	// the waiting prop would spawn under a generated name that can differ from one player to the next
+	// the waiting prop would then spawn under a generated name instead of its own
 	if (new_ship_name != nullptr && mission_parse_prop_not_yet_present(new_ship_name))
 	{
 		Warning(LOCATION,
@@ -19986,11 +19986,6 @@ void sexp_prop_create(int n)
 		return;
 
 	// note: model_page_in_textures was called via the sexp preloader
-
-	// the flag is how the server finds this prop again for a player who joins later
-	prop_id_lookup(Objects[objnum].instance)->flags.set(Prop::Prop_Flags::Made_by_sexp);
-	if (MULTIPLAYER_MASTER)
-		send_prop_create_packet(&Objects[objnum]);
 }
 
 // Goober5000
@@ -20089,8 +20084,6 @@ void sexp_prop_vanish(int n)
 		auto prop_entry = eval_prop(n);
 		if (prop_entry != nullptr) {
 			Objects[prop_entry->objnum].flags.set(Object::Object_Flags::Should_be_dead);
-			if (MULTIPLAYER_MASTER)
-				send_prop_remove_packet(Objects[prop_entry->objnum].net_signature);
 		}
 	}
 }
@@ -41836,6 +41829,7 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 
 	{ OP_PROP_VANISH, "prop-vanish\r\n"
 		"\tMakes the named prop vanish\r\n"
+		"\tSingle Player Only!\r\n"
 		"\t1: List of prop names to vanish (prop must be in-mission)\r\n"},
 
 	{ OP_DESTROY_INSTANTLY, "destroy-instantly\r\n"

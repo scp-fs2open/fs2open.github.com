@@ -70,7 +70,6 @@ typedef struct parsed_prop {
 
 	PropStatus status = PropStatus::NOT_YET_PRESENT;
 	object_h objh;
-	ushort net_signature = 0;
 	TIMESTAMP spawn_timestamp;
 	TIMESTAMP despawn_timestamp;
 	bool object_table_was_full = false;

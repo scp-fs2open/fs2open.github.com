@@ -1474,7 +1474,7 @@ ADE_FUNC(createProp,
 		return ade_set_error(L, "o", l_Prop.Set(object_h()));
 	}
 
-	// the waiting prop would spawn under a generated name that can differ from one player to the next
+	// the waiting prop would then spawn under a generated name instead of its own
 	if (name != nullptr && mission_parse_prop_not_yet_present(name)) {
 		Warning(LOCATION,
 			"Invalid name passed to createProp; '%s' belongs to a mission prop that has not spawned yet",

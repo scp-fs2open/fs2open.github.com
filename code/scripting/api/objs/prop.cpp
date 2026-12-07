@@ -38,7 +38,7 @@ ADE_VIRTVAR(Name,
 		strncpy(stored, s, sizeof(stored));
 		stored[sizeof(stored) - 1] = 0;
 
-		// the waiting prop would spawn under a generated name that can differ from one player to the next
+		// the waiting prop would then spawn under a generated name instead of its own
 		if (mission_parse_prop_not_yet_present(stored)) {
 			Warning(LOCATION, "Invalid prop name '%s'; it belongs to a mission prop that has not spawned yet", stored);
 		} else {

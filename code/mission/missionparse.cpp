@@ -5488,7 +5488,7 @@ void post_process_path_stuff()
 	}
 }
 
-int mission_create_parsed_prop(parsed_prop& propp)
+static int mission_create_parsed_prop(parsed_prop& propp)
 {
 	int objnum = prop_create(&propp.orientation, &propp.position, propp.prop_info_index, propp.name);
 
@@ -5513,17 +5513,16 @@ int mission_create_parsed_prop(parsed_prop& propp)
 
 	propp.status = PropStatus::PRESENT;
 	propp.objh = object_h(objnum);
-	propp.net_signature = obj.net_signature;
 
 	return objnum;
 }
 
-bool parsed_prop_made_at_load(const parsed_prop& propp)
+static bool parsed_prop_made_at_load(const parsed_prop& propp)
 {
 	return propp.spawn_cue == Locked_sexp_true && propp.spawn_delay == 0;
 }
 
-bool parsed_prop_is_present(const parsed_prop& propp)
+static bool parsed_prop_is_present(const parsed_prop& propp)
 {
 	return propp.status == PropStatus::PRESENT && propp.objh.isValid() &&
 		   !propp.objh.objp()->flags[Object::Object_Flags::Should_be_dead];
@@ -5543,9 +5542,17 @@ bool mission_parse_prop_not_yet_present(const char* name)
 // MjnMixael
 void post_process_mission_props()
 {
+	bool multi_cues_unused = false;
 	for (auto& propp : Parse_props) {
-		// a cue is not evaluated here: the ship registry it may read does not exist yet, and every player
-		// in a multiplayer game has to make the same props at load to give them the same network signatures
+		// other players aren't told about prop spawns or despawns yet, so multiplayer makes every prop at load
+		if (!Fred_running && (Game_mode & GM_MULTIPLAYER)) {
+			multi_cues_unused = multi_cues_unused || !parsed_prop_made_at_load(propp) ||
+				propp.despawn_cue != Locked_sexp_false;
+			mission_create_parsed_prop(propp);
+			continue;
+		}
+
+		// a cue is not evaluated here: the ship registry it may read does not exist yet
 		if (Fred_running || parsed_prop_made_at_load(propp)) {
 			mission_create_parsed_prop(propp);
 			continue;
@@ -5557,10 +5564,19 @@ void post_process_mission_props()
 			model_page_in_textures(pip.model_num);
 		}
 	}
+
+	if (multi_cues_unused) {
+		mprintf(("Mission props with spawn or despawn cues are all created at mission start in multiplayer\n"));
+	}
 }
 
 void mission_eval_prop_cues()
 {
+	// cues are not used in multiplayer yet
+	if (Game_mode & GM_MULTIPLAYER) {
+		return;
+	}
+
 	for (auto& propp : Parse_props) {
 		if (propp.status == PropStatus::NOT_YET_PRESENT) {
 			if (!eval_sexp(propp.spawn_cue)) {
@@ -5581,10 +5597,7 @@ void mission_eval_prop_cues()
 				propp.object_table_was_full = true;
 				continue;
 			}
-			mprintf(("Prop %s spawned on its cue (network signature %d)\n", propp.name, propp.net_signature));
-			if (MULTIPLAYER_MASTER) {
-				send_prop_spawn_packet(static_cast<int>(&propp - Parse_props.data()), propp.net_signature);
-			}
+			mprintf(("Prop %s spawned on its cue\n", propp.name));
 		} else if (parsed_prop_is_present(propp)) {
 			if (!eval_sexp(propp.despawn_cue)) {
 				continue;
@@ -5598,10 +5611,7 @@ void mission_eval_prop_cues()
 
 			propp.objh.objp()->flags.set(Object::Object_Flags::Should_be_dead);
 			propp.status = PropStatus::EXITED;
-			mprintf(("Prop %s despawned on its cue (network signature %d)\n", propp.name, propp.net_signature));
-			if (MULTIPLAYER_MASTER) {
-				send_prop_remove_packet(propp.net_signature);
-			}
+			mprintf(("Prop %s despawned on its cue\n", propp.name));
 		}
 	}
 }

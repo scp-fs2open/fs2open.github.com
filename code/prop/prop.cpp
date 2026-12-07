@@ -6,7 +6,6 @@
 #include "mission/missionparse.h"
 #include "model/model.h"
 #include "model/modelreplace.h"
-#include "network/multi.h"
 #include "network/multiutil.h"
 #include "parse/parselo.h"
 #include "prop/prop_flags.h"
@@ -540,9 +539,7 @@ int prop_create(const matrix* orient, const vec3d* pos, int prop_type, const cha
 	objp->phys_info.flags = PF_CONST_VEL;
 
 	// For now use the asteroid signature for props as requested by Cyborg.
-	// once its mission is loaded a client only uses the signatures the server sends, so it takes none itself
-	bool client_after_load = MULTIPLAYER_CLIENT && Multi_mission_loaded;
-	if ((Game_mode & GM_MULTIPLAYER) && !client_after_load) {
+	if (Game_mode & GM_MULTIPLAYER) {
 		objp->net_signature = multi_assign_network_signature(MULTI_SIG_ASTEROID);
 	}
 
