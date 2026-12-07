@@ -11,6 +11,7 @@
 #include <QMessageBox>
 #include <QDebug>
 #include <QKeyEvent>
+#include <QAbstractButton>
 #include <QAbstractSpinBox>
 #include <QApplication>
 #include <QComboBox>
@@ -91,7 +92,7 @@ SCP_string cmdline_build_string();
 
 namespace {
 
-// Tab is the Next Object shortcut, but in a text field or combo box it moves to the next field
+// Tab is the Next Object shortcut, but in a text field, combo box or button it moves to the next field
 bool acceptTabInField(QKeyEvent* keyEvent)
 {
 	if (keyEvent->key() != Qt::Key_Tab || keyEvent->modifiers() != Qt::NoModifier) {
@@ -99,7 +100,7 @@ bool acceptTabInField(QKeyEvent* keyEvent)
 	}
 	auto* focused = QApplication::focusWidget();
 	if (qobject_cast<QLineEdit*>(focused) == nullptr && qobject_cast<QAbstractSpinBox*>(focused) == nullptr &&
-		qobject_cast<QComboBox*>(focused) == nullptr) {
+		qobject_cast<QComboBox*>(focused) == nullptr && qobject_cast<QAbstractButton*>(focused) == nullptr) {
 		return false;
 	}
 	keyEvent->accept();
@@ -1722,9 +1723,12 @@ void FredView::ensureViewportFocus() {
 
 		// Don't steal focus from dock widget children — the user is intentionally
 		// interacting with a panel (search bar, buttons, checkboxes, etc.).
+		// In a toolbar only a text field keeps focus; a combo box gives it back so the camera keys still work.
+		const bool textField = qobject_cast<QAbstractSpinBox*>(focusedWidget) != nullptr ||
+			qobject_cast<QLineEdit*>(focusedWidget) != nullptr;
 		QWidget* w = focusedWidget;
 		while (w != nullptr) {
-			if (qobject_cast<QDockWidget*>(w) != nullptr) {
+			if (qobject_cast<QDockWidget*>(w) != nullptr || (textField && qobject_cast<QToolBar*>(w) != nullptr)) {
 				return;
 			}
 			w = w->parentWidget();
