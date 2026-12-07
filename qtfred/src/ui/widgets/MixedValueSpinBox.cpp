@@ -7,7 +7,12 @@
 
 namespace fso::fred {
 
-MixedValueSpinBox::MixedValueSpinBox(QWidget* parent) : QSpinBox(parent) {}
+MixedValueSpinBox::MixedValueSpinBox(QWidget* parent) : QSpinBox(parent)
+{
+	// The default Qt::WheelFocus gives the focus to the box before wheelEvent() runs. Then the
+	// hasFocus() check in wheelEvent() cannot stop a stray wheel tick.
+	setFocusPolicy(Qt::StrongFocus);
+}
 
 void MixedValueSpinBox::setMixed()
 {
