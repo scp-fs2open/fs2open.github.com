@@ -625,7 +625,6 @@ object *debris_create_only(int parent_objnum, int parent_ship_class, int alt_typ
 			{
 				db->lifeleft = 2.0f * (frand()) + 0.5f;
 
-				// a single tabled bound limits this short lifetime
 				if (sip->debris_min_lifetime >= 0.0f && db->lifeleft < sip->debris_min_lifetime)
 					db->lifeleft = sip->debris_min_lifetime;
 				else if (sip->debris_max_lifetime >= 0.0f && db->lifeleft > sip->debris_max_lifetime)
