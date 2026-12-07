@@ -28076,11 +28076,11 @@ void sexp_call_ssm_strike(int node)
 			continue;
 
 		auto target_objp = ship_entry->objp();
-		auto start = &target_objp->pos;
+		vec3d start;
 
-		vm_vec_scale_add(start, start, &target_objp->orient.vec.fvec, -1);
+		vm_vec_scale_add(&start, &target_objp->pos, &target_objp->orient.vec.fvec, -1);
 
-		ssm_create(target_objp, start, ssm_index, nullptr, calling_team);
+		ssm_create(target_objp, &start, ssm_index, nullptr, calling_team);
 	}
 }
 
