@@ -5435,7 +5435,7 @@ void find_homing_object(object *weapon_objp, int num)
 				continue;
 
 			// Spawned weapons should never home in on their parent - even in multiplayer dogfights where they would pass the iff test below
-			if ((wp->weapon_flags[Weapon::Weapon_Flags::Spawned]) && (objp == &Objects[weapon_objp->parent]))
+			if ((wp->weapon_flags[Weapon::Weapon_Flags::Spawned]) && (weapon_objp->parent >= 0) && (objp == &Objects[weapon_objp->parent]))
 				continue; 
 
 			int homing_object_team = obj_team(objp);
@@ -5987,7 +5987,7 @@ void weapon_home(object *obj, int num, float frame_time)
 
 						if (pick_homing_point && !(wip->wi_flags[Weapon::Info_Flags::Non_subsys_homing])) {
 							// If *any* player is parent of homing missile, then use position where lock indicator is
-							if (Objects[obj->parent].flags[Object::Object_Flags::Player_ship]) {
+							if (obj->parent >= 0 && Objects[obj->parent].flags[Object::Object_Flags::Player_ship]) {
 								player* pp;
 
 								// determine the player
@@ -7671,8 +7671,9 @@ void spawn_child_weapons(object *objp, int spawn_index_override)
 		}
 	}
 
-	ship* parent_shipp;
-	parent_shipp = &Ships[Objects[objp->parent].instance];
+	ship* parent_shipp = nullptr;
+	if (parent_num >= 0)
+		parent_shipp = &Ships[Objects[parent_num].instance];
 	starting_sig = 0;
 
 	if ( Game_mode & GM_MULTIPLAYER ) {	 	
@@ -7759,7 +7760,7 @@ void spawn_child_weapons(object *objp, int spawn_index_override)
 				memset(&fire_info, 0, sizeof(beam_fire_info));
 
 				fire_info.accuracy = 0.000001f;		// this will guarantee a hit
-				fire_info.shooter = &Objects[parent_num];
+				fire_info.shooter = (parent_num >= 0) ? &Objects[parent_num] : nullptr;
 				fire_info.turret = NULL;
 				if (child_wip->wi_flags[Weapon::Info_Flags::Inherit_parent_target] && weapon_has_homing_object(wp))
 					fire_info.target = wp->homing_object;
@@ -7770,7 +7771,10 @@ void spawn_child_weapons(object *objp, int spawn_index_override)
 				fire_info.bfi_flags |= BFIF_FLOATING_BEAM | BFIF_TARGETING_COORDS;
 				fire_info.starting_pos = *opos;
 				fire_info.beam_info_index = child_id;
-				fire_info.team = static_cast<char>(obj_team(&Objects[parent_num]));
+				if (parent_num >= 0)
+					fire_info.team = static_cast<char>(obj_team(&Objects[parent_num]));
+				else
+					fire_info.team = (wp != nullptr) ? static_cast<char>(wp->team) : bp->team;
 				fire_info.fire_method = BFM_SPAWNED;
 				fire_info.burst_index = j;
 				// we would normally accumulate this per burst rotation, which we can't do
@@ -7807,7 +7811,9 @@ void spawn_child_weapons(object *objp, int spawn_index_override)
 					float child_factor = child_wip->lifetime_variation_factor_when_child;
 
 					Weapons[Objects[weapon_objnum].instance].lifeleft *= std::max(0.01f, rand_val*(child_factor*2.0f) + (1.0f - child_factor));
-					if (child_wip->wi_flags[Weapon::Info_Flags::Remote]) {
+					if (parent_num < 0)
+						Weapons[Objects[weapon_objnum].instance].team = (wp != nullptr) ? wp->team : bp->team;
+					if (child_wip->wi_flags[Weapon::Info_Flags::Remote] && parent_shipp != nullptr) {
 						parent_shipp->weapons.detonate_weapon_time = timestamp((int)(DEFAULT_REMOTE_DETONATE_TRIGGER_WAIT * 1000));
 						parent_shipp->weapons.remote_detonaters_active++;
 					}
@@ -8347,7 +8353,7 @@ void process_conditional_impact(
 		float damage_hits_fraction = entry.damage / entry.health;
 		for (const auto& ci : conditional_impact_it->second) {
 			if (((!armed_weapon) == ci.dinky)
-				&& (!ci.disable_if_player_parent || (&Objects[weapon_objp->parent] != Player_obj))
+				&& (!ci.disable_if_player_parent || weapon_objp->parent < 0 || (&Objects[weapon_objp->parent] != Player_obj))
 				&& ((entry.hit_type != HitType::HULL || !subsys_hit) || !ci.disable_on_subsys_passthrough)
 				&& health_fraction >= ci.min_health_threshold.next()
 				&& health_fraction <= ci.max_health_threshold.next()
