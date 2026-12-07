@@ -5508,6 +5508,7 @@ void find_homing_object(object *weapon_objp, int num)
 					if (wip->auto_target_method == HomingAcquisitionType::CLOSEST && dist < best_dist) {
 						best_dist = dist;
 						wp->homing_object	= objp;
+						wp->target_num		= OBJ_INDEX(objp);
 						wp->target_sig		= objp->signature;
 						wp->homing_subsys	= target_engines;
 
@@ -5525,6 +5526,7 @@ void find_homing_object(object *weapon_objp, int num)
 		object* target = prospective_targets[Random::next((int)prospective_targets.size())];
 
 		wp->homing_object = target;
+		wp->target_num = OBJ_INDEX(target);
 		wp->target_sig = target->signature;
 		wp->homing_subsys = nullptr;
 
@@ -5661,18 +5663,8 @@ void find_homing_object_by_sig(object *weapon_objp, int sig)
 
 	wp = &Weapons[weapon_objp->instance];
 
-	object *target_objp = nullptr;
-
-	// the target need not be a ship, e.g. a bomb, but not every weapon has target_num set
-	if (wp->target_num >= 0 && Objects[wp->target_num].signature == sig && !Objects[wp->target_num].flags[Object::Object_Flags::Should_be_dead]) {
-		target_objp = &Objects[wp->target_num];
-	} else {
-		int shipnum = ship_get_by_signature(sig);
-		if (shipnum >= 0)
-			target_objp = &Objects[Ships[shipnum].objnum];
-	}
-
-	if (target_objp == nullptr) {
+	// target_num is set along with target_sig, and the target need not be a ship, e.g. a bomb
+	if (wp->target_num < 0 || Objects[wp->target_num].signature != sig || Objects[wp->target_num].flags[Object::Object_Flags::Should_be_dead]) {
 		weapon_lose_target(weapon_objp);
 		return;
 	}
@@ -5680,7 +5672,7 @@ void find_homing_object_by_sig(object *weapon_objp, int sig)
 	// save the old object so that multiplayer masters know whether to send a homing update packet
 	old_homing_objp = wp->homing_object;
 
-	wp->homing_object = target_objp;
+	wp->homing_object = &Objects[wp->target_num];
 
 	// if the old homing object is different that the new one, send a packet to clients
 	if ( MULTIPLAYER_MASTER && (old_homing_objp != wp->homing_object) ) {
