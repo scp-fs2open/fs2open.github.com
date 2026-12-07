@@ -115,10 +115,14 @@ void LabUi::build_lens_flare_options()
 	// The camera's own settings, resolved once: the controls below start from
 	// whatever is currently in force -- a lens's tabled values, or whatever this
 	// panel or a mission has already overridden them with -- so nothing here has
-	// to know which of the two it is looking at.
+	// to know which of the two it is looking at. The strength factors of
+	// set-lens-flare-strength are not included: the controls write these values
+	// back as overrides, and lens_flare_effective_settings() multiplies the
+	// overrides by the factors. A factor left over from a mission would then
+	// apply two times.
 	const int active_lens = graphics::lens_flare_active_lens();
-	graphics::lens_settings settings = graphics::lens_flare_effective_settings(active_lens);
 	auto& overrides = graphics::lens_flare_overrides();
+	graphics::lens_settings settings = graphics::lens_flare_resolve_settings(active_lens, overrides);
 	bool settings_changed = false;
 
 	// A control writes back *only its own* override, and only when it actually

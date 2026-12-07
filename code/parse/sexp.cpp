@@ -17133,11 +17133,11 @@ void sexp_set_lens_dust(int node)
 	});
 }
 
-// Same as sexp_lens_next_pct(), but scaling a percentage against a reference
-// value rather than into 0..1 -- so 100 means "the engine's calibrated default"
-// and a designer states these as a proportion of it instead of having to know
-// that a ghost brightness of 64 is normal.
-void sexp_lens_next_scaled_pct(int& n, float& dest, float reference, float max_val)
+// Same as sexp_lens_next_pct(), but for a factor of the baseline value: 100
+// means "no change", so a designer states these as a proportion of the baseline
+// instead of having to know that a ghost brightness of 64 is normal. The maximum
+// is 10000 percent.
+void sexp_lens_next_factor_pct(int& n, float& dest)
 {
 	if (n < 0)
 		return;
@@ -17145,7 +17145,7 @@ void sexp_lens_next_scaled_pct(int& n, float& dest, float reference, float max_v
 	bool is_nan, is_nan_forever;
 	int pct = eval_num(n, is_nan, is_nan_forever);
 	if (!is_nan && !is_nan_forever)
-		dest = std::clamp(pct / 100.0f * reference, 0.0f, max_val);
+		dest = std::clamp(pct / 100.0f, 0.0f, 100.0f);
 
 	n = CDR(n);
 }
@@ -17160,23 +17160,18 @@ void sexp_set_lens_flare_strength(int node)
 		[node](graphics::lens_settings& set, graphics::lens_overrides& overrides) {
 			int n = node;
 
-			// The percentages are against a baseline: the mounted lens with the
-			// mission's own overrides, without changes from sexps. Thus "50" halves
-			// the value at mission start. A repeated call gives the same value, and
-			// "100" restores the baseline, also after a call with "0".
-			const graphics::lens_settings base = graphics::lens_flare_resolve_settings(
-				graphics::lens_flare_active_lens(), The_mission.camera_lens_overrides);
-
-			sexp_lens_next_scaled_pct(n, set.intensity, base.intensity, 100.0f);
-			sexp_lens_next_scaled_pct(n, set.ghost_brightness, base.ghost_brightness, 10000.0f);
-			sexp_lens_next_scaled_pct(n, set.starburst_brightness, base.starburst_brightness, 1000.0f);
-			sexp_lens_next_scaled_pct(n, set.starburst_scale, base.starburst_scale, 100.0f);
+			// The percentages are factors of a baseline: the mounted lens with the
+			// overrides of the mission. Thus "50" halves the value at mission start.
+			// A repeated call gives the same value, and "100" restores the baseline,
+			// also after a call with "0". The factors stay when set-camera-lens
+			// mounts a different lens, so "50" then halves the values of that lens.
+			graphics::lens_strength_factors& factors = graphics::lens_flare_strength_factors();
+			sexp_lens_next_factor_pct(n, factors.intensity);
+			sexp_lens_next_factor_pct(n, factors.ghost_brightness);
+			sexp_lens_next_factor_pct(n, factors.starburst_brightness);
+			sexp_lens_next_factor_pct(n, factors.starburst_scale);
 			sexp_lens_next_int(n, set.max_ghosts, 0, graphics::MAX_LENS_FLARE_GHOSTS);
 
-			overrides.intensity = set.intensity;
-			overrides.ghost_brightness = set.ghost_brightness;
-			overrides.starburst_brightness = set.starburst_brightness;
-			overrides.starburst_scale = set.starburst_scale;
 			overrides.max_ghosts = set.max_ghosts;
 		});
 }
@@ -42617,11 +42612,11 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 
 	{ OP_SET_LENS_FLARE_STRENGTH, "set-lens-flare-strength\r\n"
 		"\tChanges how strongly the mounted camera lens flares, without changing the\r\n"
-		"\tshape of anything. Every value is a percentage of the value at mission start:\r\n"
-		"\tthe mounted lens with the settings of this mission, without changes from\r\n"
-		"\tsexps. Thus 50 halves that value, and 100 restores it. A repeated call gives\r\n"
-		"\tthe same result, so the same event does the same thing whichever lens is\r\n"
-		"\tmounted.\r\n\r\n"
+		"\tshape of anything. Every value is a percentage of the value of the mounted\r\n"
+		"\tlens with the settings of this mission, without changes from this operator.\r\n"
+		"\tThus 50 halves that value, and 100 restores it. A repeated call gives the\r\n"
+		"\tsame result. The percentages stay when set-camera-lens mounts a different\r\n"
+		"\tlens, so the same event does the same thing whichever lens is mounted.\r\n\r\n"
 		"\tUnlike set-lens-aperture and its relatives, this is cheap: it changes no\r\n"
 		"\ttexture, so there is nothing to rebuild and nothing to stutter. This is the\r\n"
 		"\toperator to use when the flare should brighten or fade over time -- drive it\r\n"

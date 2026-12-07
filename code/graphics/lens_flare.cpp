@@ -34,6 +34,9 @@ lens_flare_tuning Tuning;
 // the camera. One set, because there is one camera.
 lens_overrides Overrides;
 
+// What set-lens-flare-strength did to the camera. See lens_strength_factors.
+lens_strength_factors Strength_factors;
+
 // SDR/HDR consistency (see lens_flare_output_scale()). The flare composites
 // additively into the pre-tonemap HDR scene buffer, so the tonemapper is the
 // only thing that differs between the two output paths. In SDR a compressive
@@ -109,11 +112,11 @@ std::optional<int> Lab_lens;
 SCP_vector<generic_data::lens_flare_data> Frame_data;
 SCP_vector<lens_flare_draw> Frame_draws;
 
-// Indexed by sun: did this frame's draw for that sun include a starburst quad?
+// Indexed by sun: how much of the sprite sun does this frame's starburst replace?
 // Published by lens_flare_frame_update() alongside Frame_draws and read back by
-// lens_flare_sun_starburst_drawn(), so the sun renderer and the flare pass can
+// lens_flare_sun_starburst_coverage(), so the sun renderer and the flare pass can
 // never disagree about which suns the starburst has taken over.
-SCP_vector<bool> Sun_starburst_drawn;
+SCP_vector<float> Sun_starburst_coverage;
 
 // Lens the "flares are running through X" breadcrumb last reported. Logged from
 // the frame build rather than from lens_flare_switch_to(), because mission-info
@@ -250,9 +253,16 @@ bool project_source(const flare_source& src, const film_gate& gate, float efl, f
 
 lens_overrides& lens_flare_overrides() { return Overrides; }
 
+lens_strength_factors& lens_flare_strength_factors() { return Strength_factors; }
+
 lens_settings lens_flare_effective_settings(int lens_idx)
 {
-	return lens_flare_resolve_settings(lens_idx, Overrides);
+	lens_settings s = lens_flare_resolve_settings(lens_idx, Overrides);
+	s.intensity *= Strength_factors.intensity;
+	s.ghost_brightness *= Strength_factors.ghost_brightness;
+	s.starburst_brightness *= Strength_factors.starburst_brightness;
+	s.starburst_scale *= Strength_factors.starburst_scale;
+	return s;
 }
 
 lens_settings lens_flare_resolve_settings(int lens_idx, const lens_overrides& overrides)
@@ -383,12 +393,13 @@ void lens_flare_close()
 	Default_lens = -1;
 	Mission_lens = -1;
 	Overrides.clear();
+	Strength_factors = lens_strength_factors();
 	drop_texture_cache();
 	lens_flare_clear_lab_lens();
 	lens_flare_lab_thruster_flare().reset();
 	Frame_data.clear();
 	Frame_draws.clear();
-	Sun_starburst_drawn.clear();
+	Sun_starburst_coverage.clear();
 	Logged_lens = -2;
 
 	// As in lens_flare_reset_for_level(), and for the same reason: a scheduled
@@ -498,9 +509,9 @@ const SCP_vector<lens_flare_draw>& lens_flare_get_frame_draws()
 	return Frame_draws;
 }
 
-bool lens_flare_sun_starburst_drawn(int sun_n)
+float lens_flare_sun_starburst_coverage(int sun_n)
 {
-	return SCP_vector_inbounds(Sun_starburst_drawn, sun_n) && Sun_starburst_drawn[sun_n];
+	return SCP_vector_inbounds(Sun_starburst_coverage, sun_n) ? Sun_starburst_coverage[sun_n] : 0.0f;
 }
 
 bool lens_flare_pass_covers_sun(int sun_n)
@@ -572,6 +583,7 @@ void lens_flare_reset_for_level()
 	// whole of "one mission's camera cannot carry into the next" -- there is
 	// nothing stamped into a lens to put back.
 	Overrides.clear();
+	Strength_factors = lens_strength_factors();
 	drop_texture_cache();
 
 	// The next mission's suns are not this one's; drop the published frame so
@@ -669,6 +681,20 @@ void emit_starburst(generic_data::lens_flare_instance_data& inst, const lens_sys
 	}
 }
 
+// The brightness of the starburst that emit_starburst() makes, against the
+// calibrated default (the default $Starburst Brightness: through a lens at its
+// tabled $Intensity:), clamped to 0..1. A starburst of size 0 is not visible.
+float starburst_coverage(const lens_system& lens, const lens_settings& set)
+{
+	if (!set.starburst || set.starburst_scale <= 0.0f) {
+		return 0.0f;
+	}
+	const float tabled_intensity = (lens.intensity > 0.0f) ? lens.intensity : LENS_DEFAULT_INTENSITY;
+	const float brightness = MAX(set.starburst_brightness, 0.0f) / lens_settings().starburst_brightness;
+	const float intensity = MAX(set.intensity, 0.0f) / tabled_intensity;
+	return std::clamp(brightness * intensity, 0.0f, 1.0f);
+}
+
 // The anamorphic streak: screen-horizontal, so unlike the other two kinds it
 // reads halfext as a half-length and a half-thickness rather than as three
 // chromatic half-widths.
@@ -753,7 +779,7 @@ static int pack_source_instances(const lens_system& lens, const lens_settings& s
 void lens_flare_clear_frame()
 {
 	Frame_draws.clear();
-	Sun_starburst_drawn.clear();
+	Sun_starburst_coverage.clear();
 }
 
 bool lens_flare_point_visible(const vec3d& world_pos)
@@ -948,7 +974,7 @@ void lens_flare_frame_update()
 	if (Frame_data.size() < sources.size()) {
 		Frame_data.resize(sources.size());
 	}
-	Sun_starburst_drawn.resize(stars_get_num_suns(), false);
+	Sun_starburst_coverage.resize(stars_get_num_suns(), 0.0f);
 
 	// The camera's, not any source's, so it is a frame constant too
 	const float out_scale = lens_flare_output_scale();
@@ -993,11 +1019,12 @@ void lens_flare_frame_update()
 
 		// This sun is committed, and pack_source_instances() reserves the starburst
 		// a slot up front, so a starburst-enabled lens has certainly drawn one. The
-		// sprite sun can now safely step aside for it. Thrusters are not in this
-		// bookkeeping on purpose: an engine's glow is the light the flare is *of*,
-		// not a second drawing of the same artifact, so it keeps rendering.
+		// sprite sun can now step aside for it, as far as the starburst is bright.
+		// Thrusters are not in this bookkeeping on purpose: an engine's glow is the
+		// light the flare is *of*, not a second drawing of the same artifact, so it
+		// keeps rendering.
 		if (src.kind == flare_source_kind::sun) {
-			Sun_starburst_drawn[src.index] = settings.starburst;
+			Sun_starburst_coverage[src.index] = starburst_coverage(lens, settings);
 		}
 	}
 
