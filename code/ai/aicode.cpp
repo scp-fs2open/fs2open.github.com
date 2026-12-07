@@ -13909,8 +13909,8 @@ void ai_manage_bay_doors(object *pl_objp, ai_info *aip, bool done)
 		}
 	}
 
-	// if we are already open, and no longer need to be, then close the doors
-	if ( (parent_ship->bay_doors_status == MA_POS_READY) && (parent_ship->bay_doors_wanting_open <= 0) ) {
+	// if we are open or opening, and no longer need to be, then close the doors
+	if ( (parent_ship->bay_doors_status != MA_POS_NOT_SET) && (parent_ship->bay_doors_wanting_open <= 0) ) {
 		Ship_info[parent_ship->ship_info_index].animations.getDockBayDoors(model_get_instance(parent_ship->model_instance_num), shipp->bay_doors_launched_from).start(animation::ModelAnimationDirection::RWD);
 		parent_ship->bay_doors_status = MA_POS_NOT_SET;
 	}
