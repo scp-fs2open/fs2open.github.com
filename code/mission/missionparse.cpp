@@ -4336,8 +4336,7 @@ void swap_parse_object(p_object *p_obj, int new_ship_class)
 {
 	ship_info *new_ship_info = &Ship_info[new_ship_class];
 	ship_info *old_ship_info = &Ship_info[p_obj->ship_class];
-	int subsys_ind = p_obj->subsys_index;
-	subsys_status *ship_subsystems = &Subsys_status[subsys_ind];
+	subsys_status *ship_subsystems = parse_get_subsys_status(p_obj, NOX("Pilot"));
 
 	// Class
 	// First things first. Change the class of the p_object
@@ -4373,6 +4372,12 @@ void swap_parse_object(p_object *p_obj, int new_ship_class)
 		p_obj->ship_max_shield_strength = new_ship_info->max_shield_strength;
 	}
 	
+	// without a Pilot entry the ship gets the new class's default weapons when it is created
+	if (ship_subsystems == nullptr) {
+		prune_subsys_status(p_obj);
+		return;
+	}
+
 	// Primary weapons
 	// First find out what is the correct number for a ship of this class
 	int num_pbanks = new_ship_info->num_primary_banks;
