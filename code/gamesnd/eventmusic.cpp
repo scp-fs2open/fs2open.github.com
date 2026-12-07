@@ -1184,8 +1184,13 @@ int event_music_player_respawn()
 
 //	Assert(Current_pattern == SONG_DEAD_1);
 
-	Event_Music_battle_started = 0;
-	Patterns[Current_pattern].next_pattern = SONG_NRML_1;
+	if ( Event_music_battle_forced ) {
+		Event_Music_battle_started = 1;
+		Patterns[Current_pattern].next_pattern = SONG_BTTL_1;
+	} else {
+		Event_Music_battle_started = 0;
+		Patterns[Current_pattern].next_pattern = SONG_NRML_1;
+	}
 	Patterns[Current_pattern].force_pattern = TRUE;
 
 	return 0;
@@ -1747,6 +1752,14 @@ void event_music_force_battle(bool force)
 		}
 
 		event_music_battle_start();
+
+		// if the music hasn't started playing yet (e.g. at mission start), start it on Battle 1 instead of after a measure of normal music
+		if (Event_music_level_inited && !Event_music_begun && Event_Music_battle_started && Current_pattern >= 0 && Current_pattern != SONG_BTTL_1 && Patterns[SONG_BTTL_1].handle >= 0)
+		{
+			Patterns[Current_pattern].next_pattern = Patterns[Current_pattern].default_next_pattern;
+			Patterns[Current_pattern].force_pattern = FALSE;
+			Current_pattern = SONG_BTTL_1;
+		}
 	}
 	else
 		Battle_over_timestamp = TIMESTAMP::immediate();
