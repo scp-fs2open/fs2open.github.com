@@ -1435,10 +1435,25 @@ void ai_big_attack_get_data(vec3d *enemy_pos, float *dist_to_enemy, float *dot_t
 	*enemy_pos = predicted_enemy_pos;
 }
 
-// Under Fix_standard_strafe, Pl_objp is "far enough" once it is at least strafe_retreat_box_dist from En_objp's bounding box.
-// This is the outer edge of a strafe run: a retreat ends here (the retreat goal point sits exactly this far out, so it is reached
-// no later than the goal point, and still holds if a fast ship flies past the goal point), and a retreat cannot start from here,
-// so the collide time/distance checks cannot send a ship that has just finished retreating straight back into a retreat.
+// How far beyond En_objp's bounding box a strafe retreat goes. Under Fix_standard_strafe this is strafe_retreat_box_dist, pushed
+// out if needed so that a ship that far out cannot trip the collide time or collide distance check at its current speed.
+static float ai_big_strafe_retreat_dist()
+{
+	const auto profile = The_mission.ai_profile();
+	float retreat_dist = profile->strafe_retreat_box_dist;
+
+	if (profile->flags[AI::Profile_Flags::Fix_standard_strafe]) {
+		float speed = Pl_objp->phys_info.speed;
+		float speed_to_dist_penalty = MAX(0.0f, speed - 50.0f);
+		retreat_dist = MAX(retreat_dist, speed * profile->strafe_retreat_collide_time);
+		retreat_dist = MAX(retreat_dist, profile->strafe_retreat_collide_distance + speed_to_dist_penalty);
+	}
+
+	return retreat_dist;
+}
+
+// Under Fix_standard_strafe, a retreat is done once Pl_objp is at least ai_big_strafe_retreat_dist() from En_objp's bounding box.
+// The goal point is at least that far out, so this still ends the retreat if a fast ship flies past the goal point.
 static bool ai_big_strafe_retreat_far_enough()
 {
 	if (!The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_standard_strafe])
@@ -1457,7 +1472,7 @@ static bool ai_big_strafe_retreat_far_enough()
 	for (int i = 0; i < 3; ++i)
 		nearest.a1d[i] = MIN(MAX(local.a1d[i], pm->mins.a1d[i]), pm->maxs.a1d[i]);
 
-	float retreat_dist = The_mission.ai_profile()->strafe_retreat_box_dist;
+	float retreat_dist = ai_big_strafe_retreat_dist();
 	return vm_vec_dist_squared(&local, &nearest) >= retreat_dist * retreat_dist;
 }
 
@@ -1483,7 +1498,7 @@ static bool ai_big_strafe_maybe_retreat(const vec3d *target_pos)
 		vec3d vec_to_tpos;
 		vm_vec_normalized_dir(&vec_to_tpos, target_pos, &Pl_objp->pos);
 		float dot = vm_vec_dot(&vec_to_tpos, &Pl_objp->orient.vec.fvec);
-		if (dot <= 0.0f || ai_big_strafe_retreat_far_enough()) {
+		if (dot <= 0.0f) {
 			collide_time = false;
 			collide_distance = false;
 		} else {
@@ -1504,7 +1519,7 @@ static bool ai_big_strafe_maybe_retreat(const vec3d *target_pos)
 
 	//if ((dot_to_enemy > 1.0f - 0.1f * En_objp->radius/(dist_to_enemy + 1.0f)) && (Pl_objp->phys_info.speed > dist_to_enemy/5.0f))
 
-	// Inside 2 sec retreat, setting goal point to box point + strafe_retreat_box_dist
+	// Inside 2 sec retreat, setting goal point to box point + retreat distance
 	// If collision, use std collision resolution.
 	if ( !(aip->ai_flags[AI::AI_Flags::Kamikaze]) && ((aip->ai_flags[AI::AI_Flags::Target_collision]) || (collide_time) || (collide_distance)) ) {
 		if (aip->ai_flags[AI::AI_Flags::Target_collision]) {
@@ -1512,13 +1527,13 @@ static bool ai_big_strafe_maybe_retreat(const vec3d *target_pos)
 			aip->ai_flags.remove(AI::AI_Flags::Target_collision);
 			big_ship_collide_recover_start(Pl_objp, En_objp, nullptr);
 		} else {
-			// too close for comfort so fly to box point + strafe_retreat_box_dist
+			// too close for comfort so fly to box point + retreat distance
 			aip->submode = AIS_STRAFE_RETREAT1;
 			aip->submode_start_time = Missiontime;
 
 			int is_inside;
 			vec3d goal_point;
-			get_world_closest_box_point_with_delta(&goal_point, En_objp, &Pl_objp->pos, &is_inside, The_mission.ai_profile()->strafe_retreat_box_dist);
+			get_world_closest_box_point_with_delta(&goal_point, En_objp, &Pl_objp->pos, &is_inside, ai_big_strafe_retreat_dist());
 
 			// set goal point
 			aip->goal_point = goal_point;
