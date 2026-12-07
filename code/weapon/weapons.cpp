@@ -8059,7 +8059,9 @@ void spawn_child_weapons(object *objp, int spawn_index_override, bool on_pierce)
 			spawn_count = wip->spawn_info[i].spawn_count;
 		}
 
-		spawn_count = fl2i(i2fl(spawn_count) * wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::SPAWN_COUNT_MULT, *wp, &wp->modular_curves_instance));
+		// beam curves have no spawn count multiplier
+		if (wp != nullptr)
+			spawn_count = fl2i(i2fl(spawn_count) * wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::SPAWN_COUNT_MULT, *wp, &wp->modular_curves_instance));
 
 		child_id = wip->spawn_info[i].spawn_wep_index;
 		if (child_id < 0)
@@ -8130,7 +8132,7 @@ void spawn_child_weapons(object *objp, int spawn_index_override, bool on_pierce)
 				fire_info.accuracy = 0.000001f;		// this will guarantee a hit
 				fire_info.shooter = (parent_num >= 0) ? &Objects[parent_num] : nullptr;
 				fire_info.turret = NULL;
-				if (child_wip->wi_flags[Weapon::Info_Flags::Inherit_parent_target] && weapon_has_homing_object(wp))
+				if (child_wip->wi_flags[Weapon::Info_Flags::Inherit_parent_target] && wp != nullptr && weapon_has_homing_object(wp))
 					fire_info.target = wp->homing_object;
 				else
 					fire_info.target =  nullptr;
@@ -8153,10 +8155,10 @@ void spawn_child_weapons(object *objp, int spawn_index_override, bool on_pierce)
 				beam_fire(&fire_info);
 			} else {
 				vm_vector_2_matrix_norm(&orient, &tvec, &objp->orient.vec.uvec, &objp->orient.vec.rvec);
-				weapon_objnum = weapon_create(&pos, &orient, child_id, parent_num, -1, wp->weapon_flags[Weapon::Weapon_Flags::Locked_when_fired], true);
+				weapon_objnum = weapon_create(&pos, &orient, child_id, parent_num, -1, wp != nullptr && wp->weapon_flags[Weapon::Weapon_Flags::Locked_when_fired], true);
 
 				//if the child inherits parent target, do it only if the parent weapon was locked to begin with
-				if ((child_wip->wi_flags[Weapon::Info_Flags::Inherit_parent_target]) && (weapon_has_homing_object(wp)))
+				if ((child_wip->wi_flags[Weapon::Info_Flags::Inherit_parent_target]) && wp != nullptr && (weapon_has_homing_object(wp)))
 				{
 					//Deal with swarm weapons
 					if (wp->swarm_info_ptr != nullptr) {
