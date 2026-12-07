@@ -468,8 +468,7 @@ void ssm_process()
 
 							if (weapon_objnum >= 0) {
 								Weapons[Objects[weapon_objnum].instance].team = moveup->sinfo.ssm_team;
-								Weapons[Objects[weapon_objnum].instance].homing_object = moveup->sinfo.target;
-								Weapons[Objects[weapon_objnum].instance].target_sig = moveup->sinfo.target->signature;
+								weapon_set_tracking_info(weapon_objnum, -1, OBJ_INDEX(moveup->sinfo.target), 1);
 							}
 
 							// this makes this particular missile done
