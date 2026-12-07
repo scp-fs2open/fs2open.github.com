@@ -5196,7 +5196,7 @@ void avoid_ship()
 //	Maybe it's time to resume the previous AI mode in aip->previous_mode.
 //	Each type of previous_mode has its own criteria on when to resume.
 //	Return true if previous mode was resumed.
-int maybe_resume_previous_mode(object *objp, ai_info *aip)
+int maybe_resume_previous_mode(object *objp, ai_info *aip, object *enemy_objp)
 {
 	//	Only (maybe) resume previous goal if current goal is dynamic.
 	if (aip->active_goal != AI_ACTIVE_GOAL_DYNAMIC)
@@ -5224,8 +5224,8 @@ int maybe_resume_previous_mode(object *objp, ai_info *aip)
 			//	then stop chasing and resume guarding.
 			if (dist > ai_guard_threshold(guard_objp, (MAX_GUARD_DIST + guard_objp->radius) * 6, &Ships[aip->shipnum]))
 				{
-				if ((En_objp != NULL) && (En_objp->type == OBJ_SHIP)) {
-					if (vm_vec_dist_quick(&guard_objp->pos, &En_objp->pos) >
+				if ((enemy_objp != NULL) && (enemy_objp->type == OBJ_SHIP)) {
+					if (vm_vec_dist_quick(&guard_objp->pos, &enemy_objp->pos) >
 						ai_guard_threshold(guard_objp,
 							(MAX_GUARD_DIST + guard_objp->radius) * 6,
 							&Ships[aip->shipnum])) {
@@ -5402,7 +5402,7 @@ void evade_weapon()
 		weapon_objp = unlocked_weapon_objp;
 	else {
 		if (aip->mode == AIM_EVADE_WEAPON)
-			maybe_resume_previous_mode(Pl_objp, aip);
+			maybe_resume_previous_mode(Pl_objp, aip, En_objp);
 		return;
 	}
 
@@ -5410,7 +5410,7 @@ void evade_weapon()
 
 	if (weapon_objp->type != OBJ_WEAPON) {
 		if (aip->mode == AIM_EVADE_WEAPON)
-			maybe_resume_previous_mode(Pl_objp, aip);
+			maybe_resume_previous_mode(Pl_objp, aip, En_objp);
 		return;
 	}
 	
@@ -10426,8 +10426,10 @@ bool remove_farthest_attacker(int objnum)
 			Ships[farthest_objp->instance].ship_name,
 			Ships[objp2->instance].ship_name));
 
-		// retail passed whichever ship the AI frame last ran
-		if (!maybe_resume_previous_mode(fix_selection ? farthest_objp : Pl_objp, aip)) {
+		// retail passed whichever ship the AI frame last ran and its enemy
+		bool resumed = fix_selection ? maybe_resume_previous_mode(farthest_objp, aip, objp2)
+									 : maybe_resume_previous_mode(Pl_objp, aip, En_objp);
+		if (!resumed) {
 			//	If already ignoring something under player's orders, don't ignore current target.
 			if ((aip->ignore_objnum == UNUSED_OBJNUM) || (aip->ai_flags[AI::AI_Flags::Temporary_ignore]))
 			{
@@ -15714,8 +15716,8 @@ void ai_frame(int objnum)
 	}
 
 	ai_process_subobjects(objnum);
-	maybe_resume_previous_mode(Pl_objp, aip);
-	
+	maybe_resume_previous_mode(Pl_objp, aip, En_objp);
+
 	if (Pl_objp->phys_info.flags & PF_AFTERBURNER_ON ) {
 		if (Missiontime > aip->afterburner_stop_time) {
 			afterburners_stop(Pl_objp);
@@ -16395,13 +16397,10 @@ void maybe_set_dynamic_chase(ai_info *aip, int hitter_objnum)
 {
 	Assert(Ship_info[Ships[aip->shipnum].ship_info_index].is_fighter_bomber());
 
-	// a ship already chasing the hitter is already counted, so under the AI-ship limit it evicts no one
-	bool already_attacking = (aip->mode == AIM_CHASE) && (aip->target_objnum == hitter_objnum);
-	bool skip_limit =
-		already_attacking && The_mission.ai_profile()->flags[AI::Profile_Flags::Max_attackers_applies_to_ai];
+	bool ai_limit = The_mission.ai_profile()->flags[AI::Profile_Flags::Max_attackers_applies_to_ai];
 
 	// limit the number of ships attacking hitter_objnum (by default, only if hitter_objnum is player)
-	if (!skip_limit && ai_maybe_limit_attackers(hitter_objnum) == 1) {
+	if (!ai_limit && ai_maybe_limit_attackers(hitter_objnum) == 1) {
 		return;
 	}
 
@@ -16411,6 +16410,12 @@ void maybe_set_dynamic_chase(ai_info *aip, int hitter_objnum)
 	}
 
 	if (ai_declines_pursuit(&Objects[Ships[aip->shipnum].objnum], &Objects[hitter_objnum])) {
+		return;
+	}
+
+	// with the AI-ship limit, apply it only once the ship will join, and not to a ship already counted as an attacker
+	bool already_attacking = (aip->mode == AIM_CHASE) && (aip->target_objnum == hitter_objnum);
+	if (ai_limit && !already_attacking && ai_maybe_limit_attackers(hitter_objnum) == 1) {
 		return;
 	}
 
