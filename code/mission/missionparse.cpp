@@ -5325,10 +5325,10 @@ void parse_prop(mission* /*pm*/)
 	// if idx is still -1 then we have an empty props.tbl so we parse
 	// everything here and just discard it. A warning has already been generated above.
 	if (idx < 0) {
-		if (p.spawn_cue >= 0 && p.spawn_cue != Locked_sexp_true) {
+		if (p.spawn_cue >= 0) {
 			free_sexp2(p.spawn_cue);
 		}
-		if (p.despawn_cue >= 0 && p.despawn_cue != Locked_sexp_false) {
+		if (p.despawn_cue >= 0) {
 			free_sexp2(p.despawn_cue);
 		}
 		return;

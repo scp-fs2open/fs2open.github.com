@@ -27837,8 +27837,15 @@ void sexp_manipulate_colgroup(int node, bool add_to_group)
 		} else if (mission_parse_prop_not_yet_present(CTEXT(node))) {
 			Warning(LOCATION, "Prop %s has not spawned yet, so manipulate-colgroup did not change it", CTEXT(node));
 			return;
-		} else { // Not a prop or a ship so warn and return
-			Warning(LOCATION, "Invalid object %s specified in manipulate-colgroup SEXP", CTEXT(node));
+		} else {
+			// a mission prop that has left is skipped quietly, like a ship that has exited
+			const char* prop_name = CTEXT(node);
+			bool has_left = std::any_of(Parse_props.begin(), Parse_props.end(), [prop_name](const parsed_prop& pp) {
+				return !stricmp(pp.name, prop_name);
+			});
+			if (!has_left) {
+				Warning(LOCATION, "Invalid object %s specified in manipulate-colgroup SEXP", prop_name);
+			}
 			return;
 		}
 	}

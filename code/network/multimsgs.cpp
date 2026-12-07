@@ -9480,8 +9480,13 @@ void process_prop_info_packet(ubyte* data, header* hinfo)
 	PACKET_SET_SIZE();
 
 	if (packet_type == PROP_INFO_EXITED) {
-		if (MULTIPLAYER_CLIENT && Multi_mission_loaded && SCP_vector_inbounds(Parse_props, parsed_index) &&
-			Parse_props[parsed_index].status == PropStatus::NOT_YET_PRESENT) {
+		if (MULTIPLAYER_MASTER || !Multi_mission_loaded) {
+			return;
+		}
+		if (!SCP_vector_inbounds(Parse_props, parsed_index)) {
+			mprintf(("Prop packet: a prop that left before this player joined is not in this mission file (index %d)\n",
+				parsed_index));
+		} else if (Parse_props[parsed_index].status == PropStatus::NOT_YET_PRESENT) {
 			Parse_props[parsed_index].status = PropStatus::EXITED;
 			mprintf(("Prop packet: %s spawned and left before this player joined\n", Parse_props[parsed_index].name));
 		}
