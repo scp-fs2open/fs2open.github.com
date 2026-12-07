@@ -324,6 +324,7 @@ class opengl_state
 
 		void BindFrameBuffer(GLuint name, GLenum mode = GL_FRAMEBUFFER);
 		void BindFrameBufferBoth(GLuint read, GLuint draw);
+		GLuint CurrentDrawFramebuffer() const { return current_framebuffer.second; }
 
 		void PushFramebufferState();
 		void PopFramebufferState();
