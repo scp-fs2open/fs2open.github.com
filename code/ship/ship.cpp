@@ -20570,8 +20570,8 @@ const char *TypeNames[] = {
 	"cap",
 	"instant cap",
 	"set",
-	"load",
 	"store",
+	"load",
 	"random"
 };
 
