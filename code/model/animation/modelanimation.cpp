@@ -135,6 +135,7 @@ namespace animation {
 					// Normal execution, stop aniamtion at end
 					instanceData.state = ModelAnimationState::PAUSED;
 					instanceData.canonicalDirection = ModelAnimationDirection::RWD;
+					instanceData.instance_flags.set(Animation_Instance_Flags::Completed);
 				}
 			}
 			return;
@@ -216,6 +217,7 @@ namespace animation {
 			instanceData.canonicalDirection = ModelAnimationDirection::FWD;
 			instanceData.state = ModelAnimationState::RUNNING;
 			instanceData.time = 0;
+			instanceData.instance_flags.remove(Animation_Instance_Flags::Completed);
 
 			for (const auto& initialDriver : m_startupDrivers) {
 				initialDriver(*this, instanceData, pmi);
@@ -289,6 +291,11 @@ namespace animation {
 			return;
 		}
 		else if (instanceData.state == ModelAnimationState::PAUSED) {
+			// a completed animation already holds its final pose, so starting it forward again changes nothing
+			if (instanceData.instance_flags[Animation_Instance_Flags::Completed] && direction == ModelAnimationDirection::FWD)
+				return;
+
+			instanceData.instance_flags.remove(Animation_Instance_Flags::Completed);
 			instanceData.state = ModelAnimationState::RUNNING;
 			return;
 		}
