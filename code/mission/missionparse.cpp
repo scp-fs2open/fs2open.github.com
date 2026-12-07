@@ -2042,7 +2042,6 @@ void parse_briefing(mission * /*pm*/, int flags)
 				bi->model_instance_num = -1;
 
 				// Goober5000 - import
-				// an FS1 class FS2 doesn't have is left at -1
 				if ((flags & MPF_IMPORT_FSM) && bi->ship_class >= 0)
 				{
 					// the Faustus is a largeship
