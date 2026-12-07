@@ -527,7 +527,6 @@ static void brief_text_color_from_iff(color* clr, const char* iff_name, int r, i
 {
 	int team = iff_lookup(iff_name);
 	if (team >= 0) {
-		// the icon keeps the IFF's own color unless the option gives the IFF a distinct accessibility color
 		auto icon_clr = iff_get_color_by_team(team, -1, 0);
 		if (icon_clr != iff_get_color(Iff_info[team].color_index, 0)) {
 			gr_init_alphacolor(clr, icon_clr->red, icon_clr->green, icon_clr->blue, iff_get_alpha_value(false));
