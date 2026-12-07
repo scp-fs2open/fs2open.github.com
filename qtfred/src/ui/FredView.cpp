@@ -1567,27 +1567,36 @@ void FredView::onUpdateTransformBar() {
 	// ---- Spin box values (single selection only) ---------------------------
 	if (!valid) return;
 
-	auto setIfUnfocused = [](QDoubleSpinBox* sb, double val) {
-		if (!sb->hasFocus()) sb->setValue(val);
+	auto setIfUnfocused = [this](int idx, QDoubleSpinBox* sb, double val) {
+		if (!sb->hasFocus()) {
+			sb->setValue(val);
+			_transformLastWritten[idx] = sb->value();
+		}
 	};
 
 	if (rotateMode) {
 		angles ang{};
 		vm_extract_angles_matrix(&ang, &Objects[curObj].orient);
-		setIfUnfocused(_transformA, fl_degrees(ang.h));
-		setIfUnfocused(_transformB, fl_degrees(ang.p));
-		setIfUnfocused(_transformC, fl_degrees(ang.b));
+		setIfUnfocused(0, _transformA, fl_degrees(ang.h));
+		setIfUnfocused(1, _transformB, fl_degrees(ang.p));
+		setIfUnfocused(2, _transformC, fl_degrees(ang.b));
 	} else {
 		const vec3d& pos = Objects[curObj].pos;
-		setIfUnfocused(_transformA, pos.xyz.x);
-		setIfUnfocused(_transformB, pos.xyz.y);
-		setIfUnfocused(_transformC, pos.xyz.z);
+		setIfUnfocused(0, _transformA, pos.xyz.x);
+		setIfUnfocused(1, _transformB, pos.xyz.y);
+		setIfUnfocused(2, _transformC, pos.xyz.z);
 	}
 }
 
 void FredView::onTransformEditingFinished() {
 	const int  curObj      = fred->currentObject;
 	if (!query_valid_object(curObj)) return;
+
+	// leaving a field without editing it must not round the object to the box's precision or mark the mission modified
+	if (_transformA->value() == _transformLastWritten[0] && _transformB->value() == _transformLastWritten[1] &&
+		_transformC->value() == _transformLastWritten[2]) {
+		return;
+	}
 
 	const bool rotateMode  = _viewport->Editing_mode == CursorMode::Rotating;
 	const bool localMode   = !_viewport->Group_rotate;  // Local ON = individual = !Group_rotate
@@ -1660,6 +1669,7 @@ void FredView::onTransformEditingFinished() {
 		}
 	}
 
+	_transformLastWritten = {_transformA->value(), _transformB->value(), _transformC->value()};
 	fred->missionChanged();
 }
 
