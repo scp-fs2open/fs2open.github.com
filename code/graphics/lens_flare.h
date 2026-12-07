@@ -290,6 +290,17 @@ struct lens_settings {
 	float starburst_brightness = 1.6f;
 };
 
+// The factors of set-lens-flare-strength. lens_flare_effective_settings() multiplies
+// the values of the mounted lens and the overrides by these. They are factors and
+// not overrides, so they stay correct when set-camera-lens mounts a different lens.
+// 1 is no change. Cleared by lens_flare_reset_for_level().
+struct lens_strength_factors {
+	float intensity = 1.0f;
+	float ghost_brightness = 1.0f;
+	float starburst_brightness = 1.0f;
+	float starburst_scale = 1.0f;
+};
+
 // Parse lens_flares.tbl + *-lens.tbm (embedded default as fallback) and
 // precompute all ghost data. Called once from stars_init(); safe to call again
 // (reloads).
@@ -309,6 +320,11 @@ const lens_system* lens_flare_get_system(int lens_idx);
 // Anything that edits these must follow up with lens_flare_overrides_changed().
 lens_overrides& lens_flare_overrides();
 
+// The factors in force, for reading and for editing in place. Only
+// set-lens-flare-strength changes them. A change has no cost and needs no call to
+// lens_flare_overrides_changed().
+lens_strength_factors& lens_flare_strength_factors();
+
 // Note that the overrides were edited. Only the iris costs anything to change --
 // a 512^2 mask plus its 2D FFT -- so this schedules a texture rebuild, which the
 // per-frame flush then performs at most once every few frames and only if the
@@ -320,14 +336,13 @@ void lens_flare_overrides_changed();
 // shows it while a slider drag is being coalesced. Call once per frame.
 bool lens_flare_aperture_edit_pending();
 
-// The mounted lens's tabled look with the overrides above laid over it -- the
-// single resolver, so no caller re-implements the precedence. Returns the plain
-// defaults for an invalid index.
+// The mounted lens's tabled look with the overrides above laid over it, multiplied by
+// the strength factors -- the single resolver, so no caller re-implements the
+// precedence. Returns the plain defaults (with the factors) for an invalid index.
 lens_settings lens_flare_effective_settings(int lens_idx);
 
-// Same as lens_flare_effective_settings(), but with the given overrides instead of the overrides in force. The
-// set-lens-flare-strength sexp uses this with the mission's own overrides, to get a baseline that the sexps do not
-// change.
+// Same as lens_flare_effective_settings(), but with the given overrides instead of the overrides in force, and
+// without the strength factors.
 lens_settings lens_flare_resolve_settings(int lens_idx, const lens_overrides& overrides);
 
 // Lazily generate (and cache) the iris/starburst textures of the effective
@@ -444,9 +459,12 @@ void lens_flare_set_lab_lens(int lens_idx);
 void lens_flare_clear_lab_lens();
 std::optional<int> lens_flare_get_lab_lens();
 
-// True when the last lens_flare_frame_update() actually put a starburst quad in
-// this sun's draw. Used by the sun renderer to skip the sprite sun and its glow
-// so the two starbursts don't stack.
+// How much of the sprite sun and its glow the starburst of the last
+// lens_flare_frame_update() replaces, from 0 to 1. It is 0 when this sun's draw
+// has no starburst quad. It is 1 when the starburst is at least as bright as the
+// calibrated default. The sun renderer multiplies the sprite sun and its glow by
+// 1 minus this value, so the two starbursts do not stack, and a starburst that a
+// sexp fades out gives the sprite sun back.
 //
 // This reports what the flare pass *is drawing*, read back out of the frame data
 // below rather than re-derived, which is what keeps the sprite and the flare
@@ -455,7 +473,7 @@ std::optional<int> lens_flare_get_lab_lens();
 // Suns only: an engine's glow is the light source the flare is *of*, not a
 // competing sprite of the same artifact, so a thruster flare never makes the
 // thruster glow step aside.
-bool lens_flare_sun_starburst_drawn(int sun_n);
+float lens_flare_sun_starburst_coverage(int sun_n);
 
 // True when the flare pass can flare this sun in the current scene render: a lens is
 // mounted, the pass can run (HDR, no VR, no full nebula), and the sun did not opt out
@@ -520,7 +538,7 @@ void lens_flare_clear_frame();
 // lens_flare_active_lens().
 //
 // The single source of truth for the pass -- the render backends draw exactly
-// these, the sun renderer asks lens_flare_sun_starburst_drawn() about them, and
+// these, the sun renderer asks lens_flare_sun_starburst_coverage() about them, and
 // the lab reports on them.
 const SCP_vector<lens_flare_draw>& lens_flare_get_frame_draws();
 

@@ -212,9 +212,9 @@ TEST_F(SexpLensTableTest, FlareStrengthOperatorTouchesEveryKnobItDocuments)
 	graphics::lens_flare_reset_for_level();
 }
 
-// set-lens-flare-strength scales against lens_flare_resolve_settings() with the
-// mission's own overrides. That baseline must ignore the overrides in force, or
-// a repeated call compounds and a call with 0 can never be undone.
+// lens_flare_resolve_settings() with the mission's own overrides must ignore the
+// overrides in force. Otherwise a value that a sexp changed leaks into the
+// baseline of the mission.
 TEST_F(SexpLensTableTest, FlareStrengthBaselineIgnoresLiveOverrides)
 {
 	const int idx = graphics::lens_flare_lookup("angenieux_100mm");
@@ -276,4 +276,37 @@ TEST_F(SexpLensTableTest, FlareStrengthOperatorScalesAgainstTheBaseline)
 	expect_scaled(1.0f, 5);
 
 	graphics::lens_flare_reset_for_level();
+}
+
+// set-lens-flare-strength stores factors, not values. Thus a strength that a
+// mission sets before set-camera-lens applies to the new lens as a percentage of
+// that lens, and the tabled $Intensity: of the old lens does not carry over.
+TEST_F(SexpLensTableTest, FlareStrengthOperatorKeepsItsFactorsAcrossALensChange)
+{
+	init_sexp();
+	The_mission.camera_lens_overrides = graphics::lens_overrides();
+
+	const int heliar = graphics::lens_flare_lookup("color_heliar_105mm");
+	const int tessar = graphics::lens_flare_lookup("tessar_50mm");
+	ASSERT_GE(heliar, 0);
+	ASSERT_GE(tessar, 0);
+	// The test needs two lenses with a different tabled $Intensity:
+	ASSERT_NE(graphics::lens_flare_get_system(heliar)->intensity, graphics::lens_flare_get_system(tessar)->intensity);
+
+	graphics::lens_flare_switch_to("color_heliar_105mm");
+	run_sexp("( set-lens-flare-strength 50 50 50 50 )");
+	run_sexp("( set-camera-lens \"tessar_50mm\" )");
+	ASSERT_EQ(graphics::lens_flare_active_lens(), tessar);
+
+	const graphics::lens_settings tabled = graphics::lens_flare_resolve_settings(tessar, {});
+	const graphics::lens_settings now = graphics::lens_flare_effective_settings(tessar);
+	EXPECT_FLOAT_EQ(now.intensity, tabled.intensity * 0.5f);
+	EXPECT_FLOAT_EQ(now.ghost_brightness, tabled.ghost_brightness * 0.5f);
+	EXPECT_FLOAT_EQ(now.starburst_brightness, tabled.starburst_brightness * 0.5f);
+	EXPECT_FLOAT_EQ(now.starburst_scale, tabled.starburst_scale * 0.5f);
+
+	// The next mission starts with no factors.
+	graphics::lens_flare_reset_for_level();
+	graphics::lens_flare_switch_to("tessar_50mm");
+	EXPECT_FLOAT_EQ(graphics::lens_flare_effective_settings(tessar).intensity, tabled.intensity);
 }
