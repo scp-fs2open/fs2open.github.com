@@ -672,8 +672,9 @@ void LabUi::build_ssao_controls(bool orthographic)
 		return;
 	}
 	if (orthographic) {
-		// ssao_enabled() skips SSAO for an orthographic projection.
-		TextWrapped("SSAO is off for the orthographic projection. These controls have no effect.");
+		// ssao_enabled() skips SSAO for an orthographic projection. With shadows on, the shadow pass
+		// sets a perspective projection again before the deferred pass, and then SSAO can run.
+		TextWrapped("The orthographic projection usually turns SSAO off. With shadows on, SSAO can still show.");
 	}
 	// The mod-owned lighting-profile values ($SSAO Max Radius: and the others). These override the
 	// active profile for this session only, as the exposure and tonemapper controls do.

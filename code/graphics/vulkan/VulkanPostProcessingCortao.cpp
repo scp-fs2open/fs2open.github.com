@@ -7,6 +7,7 @@
 #include "VulkanTexture.h"
 #include "VulkanPipeline.h"
 #include "VulkanDescriptorManager.h"
+#include "bmpman/bmpman.h"
 #include "graphics/2d.h"
 #include "graphics/cortao_occluder_lut.h"
 #include "graphics/cortao_params.h"
@@ -354,9 +355,9 @@ bool VulkanCortao::onResize()
 	return createTargets();
 }
 
-bool VulkanCortao::drawPass(vk::CommandBuffer cmd, vk::RenderPass renderPass, vk::Framebuffer framebuffer,
-                            vk::Extent2D extent, int shaderType, unsigned int shaderFlags,
-                            const vk::ImageView* views, uint32_t viewCount, vk::DeviceSize uboOffset, vk::DeviceSize uboSize)
+VulkanCortao::PassResult VulkanCortao::drawPass(vk::CommandBuffer cmd, vk::RenderPass renderPass, vk::Framebuffer framebuffer,
+                                                 vk::Extent2D extent, int shaderType, unsigned int shaderFlags,
+                                                 const vk::ImageView* views, uint32_t viewCount, vk::DeviceSize uboOffset, vk::DeviceSize uboSize)
 {
 	auto* pipelineMgr = getPipelineManager();
 	auto* descriptorMgr = getDescriptorManager();
@@ -376,7 +377,7 @@ bool VulkanCortao::drawPass(vk::CommandBuffer cmd, vk::RenderPass renderPass, vk
 	vertex_layout emptyLayout;
 	vk::Pipeline pipeline = pipelineMgr->getPipeline(config, emptyLayout);
 	if (!pipeline) {
-		return false;
+		return PassResult::NoPipeline;
 	}
 	vk::PipelineLayout pipelineLayout = pipelineMgr->getPipelineLayout();
 
@@ -411,7 +412,7 @@ bool VulkanCortao::drawPass(vk::CommandBuffer cmd, vk::RenderPass renderPass, vk
 	vk::DescriptorSet perDrawSet = descriptorMgr->allocateFrameSet(DescriptorSetIndex::PerDraw);
 	if (!materialSet || !perDrawSet) {
 		cmd.endRenderPass();
-		return false;
+		return PassResult::NoDescriptorSet;
 	}
 
 	writer.writeSet(DescriptorSetIndex::Material, materialSet);
@@ -433,7 +434,7 @@ bool VulkanCortao::drawPass(vk::CommandBuffer cmd, vk::RenderPass renderPass, vk
 
 	cmd.draw(3, 1, 0, 0);
 	cmd.endRenderPass();
-	return true;
+	return PassResult::Drawn;
 }
 
 vk::ImageView VulkanCortao::execute(vk::CommandBuffer cmd, bool temporalFilterActive)
@@ -469,12 +470,17 @@ vk::ImageView VulkanCortao::execute(vk::CommandBuffer cmd, bool temporalFilterAc
 
 	GR_DEBUG_SCOPE("CORTAO SSAO");
 
-	// A pass that cannot draw (usually a pipeline that did not compile) fails again on each frame.
-	// Thus do not try again until a resize or a quality change.
-	const auto drawFailed = [this]() -> vk::ImageView {
-		mprintf(("VulkanCortao: A CORTAO pass could not draw. SSAO is off until a resize or a quality change.\n"));
-		m_initFailed = true;
-		m_initFailedSamples = Ssao_samples;
+	// A pass without a pipeline (usually a shader that did not compile) fails again on each frame.
+	// Thus do not try again until a resize or a quality change. A pass without a descriptor set
+	// skips SSAO for this frame only.
+	const auto drawFailed = [this](PassResult result) -> vk::ImageView {
+		if (result == PassResult::NoPipeline) {
+			mprintf(("VulkanCortao: A CORTAO pass has no pipeline. SSAO is off until a resize or a quality change.\n"));
+			m_initFailed = true;
+			m_initFailedSamples = Ssao_samples;
+		} else {
+			nprintf(("vulkan", "VulkanCortao: A CORTAO pass got no descriptor set. SSAO is off for this frame.\n"));
+		}
 		return nullptr;
 	};
 
@@ -483,6 +489,10 @@ vk::ImageView VulkanCortao::execute(vk::CommandBuffer cmd, bool temporalFilterAc
 	const uint32_t seed =
 		cortao_random_seed(ssao_animate_noise(temporalFilterActive), getRendererInstance()->getCurrentFrameNumber());
 	const SsaoFilterMode filterMode = ssao_filter_mode(temporalFilterActive);
+	// The deferred light pass sets SDR_FLAG_ENV_MAP from the same check.
+	auto* texMgr = getTextureManager();
+	const bool bentNormals =
+		ssao_bent_normals_active(ENVMAP > 0 && texMgr != nullptr && texMgr->ensureCubemapUploaded(ENVMAP));
 
 	// The UBO region of this (eye, frame in flight, lighting mode). See UBO_REGIONS.
 	const uint32_t regionIndex = static_cast<uint32_t>(openxr_get_current_eye()) * UBO_REGIONS
@@ -524,9 +534,11 @@ vk::ImageView VulkanCortao::execute(vk::CommandBuffer cmd, bool temporalFilterAc
 		const std::array<vk::ImageView, 2> views = {m_gbuffer->positionView(), m_gbuffer->normalView()};
 		for (uint32_t mip = 0; mip < m_mipLevels; ++mip) {
 			const vk::Extent2D extent(std::max(1u, w >> mip), std::max(1u, h >> mip));
-			if (!drawPass(cmd, m_packedRenderPass, m_packedMipFramebuffers[mip], extent, SDR_TYPE_CORTAO_PREPASS, 0,
-				views.data(), static_cast<uint32_t>(views.size()), regionBase + mip * m_uboBlockSize, m_uboBlockSize)) {
-				return drawFailed();
+			const PassResult result = drawPass(cmd, m_packedRenderPass, m_packedMipFramebuffers[mip], extent,
+				SDR_TYPE_CORTAO_PREPASS, 0, views.data(), static_cast<uint32_t>(views.size()),
+				regionBase + mip * m_uboBlockSize, m_uboBlockSize);
+			if (result != PassResult::Drawn) {
+				return drawFailed(result);
 			}
 		}
 	}
@@ -534,9 +546,11 @@ vk::ImageView VulkanCortao::execute(vk::CommandBuffer cmd, bool temporalFilterAc
 	{
 		GR_DEBUG_SCOPE("CORTAO main pass");
 		const std::array<vk::ImageView, 3> views = {m_packedFullView, m_gbuffer->normalView(), m_lutView};
-		if (!drawPass(cmd, m_aoRenderPass, m_aoRawFramebuffer, m_ctx->sceneExtent, SDR_TYPE_CORTAO_MAIN, cortao_main_shader_flags(),
-			views.data(), static_cast<uint32_t>(views.size()), mainBlockOffset, m_uboBlockSize)) {
-			return drawFailed();
+		const PassResult result = drawPass(cmd, m_aoRenderPass, m_aoRawFramebuffer, m_ctx->sceneExtent,
+			SDR_TYPE_CORTAO_MAIN, cortao_main_shader_flags(bentNormals), views.data(),
+			static_cast<uint32_t>(views.size()), mainBlockOffset, m_uboBlockSize);
+		if (result != PassResult::Drawn) {
+			return drawFailed(result);
 		}
 	}
 
@@ -548,10 +562,11 @@ vk::ImageView VulkanCortao::execute(vk::CommandBuffer cmd, bool temporalFilterAc
 		GR_DEBUG_SCOPE("CORTAO filter pass");
 		// The filter reads only mip 0 of the packed data, with texelFetch().
 		const std::array<vk::ImageView, 2> views = {m_packedFullView, m_aoRaw.view};
-		if (!drawPass(cmd, m_aoRenderPass, m_aoFramebuffer, m_ctx->sceneExtent, SDR_TYPE_CORTAO_FILTER,
-			cortao_filter_shader_flags(filterMode),
-			views.data(), static_cast<uint32_t>(views.size()), filterBlockOffset, m_uboBlockSize)) {
-			return drawFailed();
+		const PassResult result = drawPass(cmd, m_aoRenderPass, m_aoFramebuffer, m_ctx->sceneExtent,
+			SDR_TYPE_CORTAO_FILTER, cortao_filter_shader_flags(filterMode, bentNormals), views.data(),
+			static_cast<uint32_t>(views.size()), filterBlockOffset, m_uboBlockSize);
+		if (result != PassResult::Drawn) {
+			return drawFailed(result);
 		}
 	}
 

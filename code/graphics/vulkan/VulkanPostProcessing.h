@@ -703,10 +703,13 @@ private:
 	bool initResources();
 	bool createTargets();
 	void destroyTargets();
-	// Returns false when the pipeline or a descriptor set is not available. Then the pass did not draw.
-	bool drawPass(vk::CommandBuffer cmd, vk::RenderPass renderPass, vk::Framebuffer framebuffer,
-	              vk::Extent2D extent, int shaderType, unsigned int shaderFlags,
-	              const vk::ImageView* views, uint32_t viewCount, vk::DeviceSize uboOffset, vk::DeviceSize uboSize);
+	// The result of drawPass(). NoPipeline fails again on each frame. NoDescriptorSet comes from an
+	// allocation error, which can go away on a later frame.
+	enum class PassResult { Drawn, NoPipeline, NoDescriptorSet };
+
+	PassResult drawPass(vk::CommandBuffer cmd, vk::RenderPass renderPass, vk::Framebuffer framebuffer,
+	                    vk::Extent2D extent, int shaderType, unsigned int shaderFlags,
+	                    const vk::ImageView* views, uint32_t viewCount, vk::DeviceSize uboOffset, vk::DeviceSize uboSize);
 
 	static constexpr uint32_t MAX_MIP_LEVELS = CORTAO_MAX_MIP_LEVELS;
 	// One UBO block for each prepass mip level, one for the main pass and one for the filter pass.
