@@ -36,7 +36,8 @@ struct GraphicsSettings {
 	 * @brief Run the viewport through the game's HDR scene-texture + post-processing pipeline.
 	 *
 	 * Off by default so missions keep looking exactly as they do today unless a user opts in.
-	 * Everything else on this struct is only visible in the viewport while this is on.
+	 * The shadows, contact hardening and AA are only visible in the viewport while this is on.
+	 * The texture filter, the anisotropy and the gamma apply also without post-processing.
 	 */
 	bool enablePostProcessing = false;
 
@@ -44,6 +45,13 @@ struct GraphicsSettings {
 	//! Size each shadow's penumbra from the distance to its occluder. Same default as the game.
 	bool shadowContactHardening = true;
 	AntiAliasMode aaMode = AntiAliasMode::None;
+
+	// Like the sentinels above: false until the user selects a value in the dialog, or a saved value is
+	// loaded. Without a choice, shadowQuality and aaMode only show the values of the engine
+	// (-enable_shadows, -aa, or the $Shadow Quality Default: of a mod), and save() does not write them.
+	// Then the command line and each mod keep their values.
+	bool shadowQualityChosen = false;
+	bool aaModeChosen = false;
 
 	//! The range of the Gamma spin box in the Preferences dialog
 	static constexpr float MIN_GAMMA = 0.1f;

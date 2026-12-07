@@ -325,7 +325,11 @@ void PreferencesDialog::on_enablePostProcessing_toggled(bool checked) {
 }
 
 void PreferencesDialog::on_shadowQualityCombo_currentIndexChanged(int index) {
-	editGraphics(_model.get(), [=](GraphicsSettings& g) { g.shadowQuality = static_cast<ShadowQuality>(index); });
+	// updateUi() blocks the signals, so only the user comes here
+	editGraphics(_model.get(), [=](GraphicsSettings& g) {
+		g.shadowQuality = static_cast<ShadowQuality>(index);
+		g.shadowQualityChosen = true;
+	});
 }
 
 void PreferencesDialog::on_shadowContactHardening_toggled(bool checked) {
@@ -333,7 +337,11 @@ void PreferencesDialog::on_shadowContactHardening_toggled(bool checked) {
 }
 
 void PreferencesDialog::on_aaModeCombo_currentIndexChanged(int index) {
-	editGraphics(_model.get(), [=](GraphicsSettings& g) { g.aaMode = static_cast<AntiAliasMode>(index); });
+	// updateUi() blocks the signals, so only the user comes here
+	editGraphics(_model.get(), [=](GraphicsSettings& g) {
+		g.aaMode = static_cast<AntiAliasMode>(index);
+		g.aaModeChosen = true;
+	});
 }
 
 void PreferencesDialog::on_textureFilterCombo_currentIndexChanged(int index) {

@@ -3,6 +3,8 @@
 #include "Editor.h"
 #include "EditorViewport.h"
 
+#include <QTimer>
+
 #include <globalincs/alphacolors.h>
 #include <mission/missiongrid.h>
 #include <globalincs/systemvars.h>
@@ -526,7 +528,10 @@ void FredRenderer::cancel_display_active_ship_subsystem(subsys_to_render& Render
 	Render_subsys.cur_subsys = NULL;
 }
 
-void FredRenderer::display_active_ship_subsystem(subsys_to_render& Render_subsys, int cur_object_index) {
+void FredRenderer::display_active_ship_subsystem(subsys_to_render& Render_subsys, int cur_object_index, bool boxes) {
+	const auto highlight = boxes ? subsystem_highlight::BOUNDING_BOX : subsystem_highlight::LABEL;
+	const float label_scale = boxes ? 1.0f : labelFontScale();
+
 	if (cur_object_index != -1) {
 		if (Objects[cur_object_index].type == OBJ_SHIP) {
 			object* objp = &Objects[cur_object_index];
@@ -538,32 +543,26 @@ void FredRenderer::display_active_ship_subsystem(subsys_to_render& Render_subsys
 			if (view().Highlight_selectable_subsys) {
 				auto shipp = &Ships[objp->instance];
 
-				// first pass: draw all bounding boxes
+				// The boxes of all subsystems in one call, and their labels in a second call, so that no box hides
+				// a label
 				for (auto ss : list_range(&shipp->subsys_list)) {
 					if (ss->system_info->subobj_num != -1) {
 						subsys_to_render s2r = { true, objp, ss };
-						fredhtl_render_subsystem_highlight(&s2r, subsystem_highlight::BOUNDING_BOX);
-					}
-				}
-				// second pass: draw all labels
-				for (auto ss : list_range(&shipp->subsys_list)) {
-					if (ss->system_info->subobj_num != -1) {
-						subsys_to_render s2r = { true, objp, ss };
-						fredhtl_render_subsystem_highlight(&s2r, subsystem_highlight::LABEL, labelFontScale());
+						fredhtl_render_subsystem_highlight(&s2r, highlight, label_scale);
 					}
 				}
 			}
 			// otherwise select individual subsystems, or not, as normal
 			else {
-				// switching to a new ship, so reset
+				// switching to a new ship, so reset. The second call of a frame then finds no ship and resets again,
+				// which has no effect.
 				if (objp != Render_subsys.ship_obj) {
 					cancel_display_active_ship_subsystem(Render_subsys);
 					return;
 				}
 
 				if (Render_subsys.do_render) {
-					fredhtl_render_subsystem_highlight(&Render_subsys, subsystem_highlight::BOUNDING_BOX);
-					fredhtl_render_subsystem_highlight(&Render_subsys, subsystem_highlight::LABEL, labelFontScale());
+					fredhtl_render_subsystem_highlight(&Render_subsys, highlight, label_scale);
 				} else {
 					cancel_display_active_ship_subsystem(Render_subsys);
 				}
@@ -955,10 +954,12 @@ void FredRenderer::render_volumetric_overlay() {
 				SCP_string msg = "Volumetric nebula hull POF '";
 				msg += pof;
 				msg += "' was not found. The nebula will render without an editor overlay until a valid POF is set in the Volumetric Nebula dialog.";
-				_viewport->dialogProvider->showButtonDialog(DialogType::Warning,
-															"Volumetric Nebula POF Missing",
-															msg,
-															{ DialogButton::Ok });
+				// This function runs inside the scene frame. A modal dialog here runs the event loop, and a paint in
+				// that loop would start a second frame inside this one. Thus show the dialog after this paint.
+				IDialogProvider* provider = _viewport->dialogProvider;
+				QTimer::singleShot(0, this, [provider, msg]() {
+					provider->showButtonDialog(DialogType::Warning, "Volumetric Nebula POF Missing", msg, {DialogButton::Ok});
+				});
 			}
 		}
 	}
@@ -1106,6 +1107,9 @@ void FredRenderer::render_frame(int cur_object_index,
 	}
 	disable_htl();
 
+	// The boxes also use the depth of the scene, so the hull hides the far edges. Their labels come after the bracket.
+	display_active_ship_subsystem(Render_subsys, cur_object_index, true);
+
 	postProcessing.reset();
 
 	if (view().Show_distances) {
@@ -1113,7 +1117,7 @@ void FredRenderer::render_frame(int cur_object_index,
 	}
 
 	display_ship_info(cur_object_index);
-	display_active_ship_subsystem(Render_subsys, cur_object_index);
+	display_active_ship_subsystem(Render_subsys, cur_object_index, false);
 	render_active_rect(box_marking, marking_box);
 
 	if (query_valid_object(_viewport->Cursor_over) && _viewport->isObjectVisibleInLayer(&Objects[_viewport->Cursor_over])) { // display a tool-tip like infobox

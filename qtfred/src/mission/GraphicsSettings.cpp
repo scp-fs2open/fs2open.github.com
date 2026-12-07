@@ -51,8 +51,9 @@ bool isAnisotropyLevel(float value)
 bool GraphicsSettings::operator==(const GraphicsSettings& rhs) const
 {
 	return enablePostProcessing == rhs.enablePostProcessing && shadowQuality == rhs.shadowQuality &&
+	       shadowQualityChosen == rhs.shadowQualityChosen &&
 	       shadowContactHardening == rhs.shadowContactHardening &&
-	       aaMode == rhs.aaMode && gamma == rhs.gamma &&
+	       aaMode == rhs.aaMode && aaModeChosen == rhs.aaModeChosen && gamma == rhs.gamma &&
 	       textureFilter == rhs.textureFilter && anisotropy == rhs.anisotropy;
 }
 
@@ -64,11 +65,14 @@ GraphicsSettings GraphicsSettings::load()
 	settings.beginGroup(SETTINGS_GROUP);
 
 	out.enablePostProcessing = settings.value(KEY_POST_PROCESSING, out.enablePostProcessing).toBool();
-	// Without a saved choice, keep the values that parse_cmdline() and mod_table_init() set before this call:
-	// -enable_shadows, -aa, or the $Shadow Quality Default: of a mod.
+	// Without a saved choice, show the values that the engine uses now: before gr_init(), the values that
+	// parse_cmdline() and mod_table_init() set (-enable_shadows, -aa, or the $Shadow Quality Default: of a mod).
+	// After gr_init(), Shadow_quality can also be lower, if the GPU cannot do shadows.
+	out.shadowQualityChosen = settings.contains(KEY_SHADOW_QUALITY);
 	out.shadowQuality = readEnum(settings, KEY_SHADOW_QUALITY, Shadow_quality, ShadowQuality::Ultra);
 	out.shadowContactHardening =
 		settings.value(KEY_SHADOW_CONTACT_HARDENING, out.shadowContactHardening).toBool();
+	out.aaModeChosen = settings.contains(KEY_AA_MODE);
 	out.aaMode = readEnum(settings, KEY_AA_MODE, Gr_aa_mode, AntiAliasMode::SMAA_Ultra);
 
 	// A hand-edited value must stay in the range of the dialog's spin box
@@ -104,12 +108,20 @@ void GraphicsSettings::save() const
 	settings.beginGroup(SETTINGS_GROUP);
 
 	settings.setValue(KEY_POST_PROCESSING, enablePostProcessing);
-	settings.setValue(KEY_SHADOW_QUALITY, static_cast<int>(shadowQuality));
 	settings.setValue(KEY_SHADOW_CONTACT_HARDENING, shadowContactHardening);
-	settings.setValue(KEY_AA_MODE, static_cast<int>(aaMode));
 	settings.setValue(KEY_GAMMA, gamma);
 
 	// Don't write the sentinels back out -- an absent key is what keeps the engine default in play.
+	// The QSettings file is the same for all mods, so a value that the user did not choose would
+	// override the command line and the defaults of each mod from then on.
+	if (shadowQualityChosen) {
+		settings.setValue(KEY_SHADOW_QUALITY, static_cast<int>(shadowQuality));
+	}
+
+	if (aaModeChosen) {
+		settings.setValue(KEY_AA_MODE, static_cast<int>(aaMode));
+	}
+
 	if (textureFilter != NO_TEXTURE_FILTER_CHOICE) {
 		settings.setValue(KEY_TEXTURE_FILTER, textureFilter);
 	}
@@ -123,7 +135,9 @@ void GraphicsSettings::save() const
 
 void GraphicsSettings::applyLive() const
 {
-	Gr_aa_mode = aaMode;
+	if (aaModeChosen) {
+		Gr_aa_mode = aaMode;
+	}
 
 	// qtFRED does not load the engine options, so nothing else writes this global. The shadow
 	// code reads it on each frame, thus the change applies immediately. If the GPU cannot do
@@ -136,7 +150,9 @@ GraphicsSettings GraphicsSettings::applyBeforeGrInit()
 {
 	const GraphicsSettings settings = load();
 
-	Shadow_quality = settings.shadowQuality;
+	if (settings.shadowQualityChosen) {
+		Shadow_quality = settings.shadowQuality;
+	}
 
 	auto* options = options::OptionsManager::instance();
 
