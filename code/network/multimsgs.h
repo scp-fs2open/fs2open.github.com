@@ -581,6 +581,13 @@ void send_prop_create_packet(const object* objp, net_player* pl = nullptr);
 void send_prop_remove_packet(ushort signature, net_player* pl = nullptr);
 
 /**
+ * @brief Tells a joining player that a prop from the mission file spawned and left before the player joined.
+ * @param[in] parsed_index The prop's index in Parse_props, which is the same for every player.
+ * @param[in] pl The player to tell.
+ */
+void send_prop_exited_packet(int parsed_index, net_player* pl);
+
+/**
  * @brief Sends one player every prop change since the mission loaded.
  * @note Call it when the server starts including an in-game joiner in its broadcasts, so no change is missed.
  */

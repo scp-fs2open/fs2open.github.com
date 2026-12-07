@@ -27834,6 +27834,9 @@ void sexp_manipulate_colgroup(int node, bool add_to_group)
 		if (prop_entry) {
 			colgroup_id = Objects[prop_entry->objnum].collision_group_id;
 			name = prop_entry->prop_name;
+		} else if (mission_parse_prop_not_yet_present(CTEXT(node))) {
+			Warning(LOCATION, "Prop %s has not spawned yet, so manipulate-colgroup did not change it", CTEXT(node));
+			return;
 		} else { // Not a prop or a ship so warn and return
 			Warning(LOCATION, "Invalid object %s specified in manipulate-colgroup SEXP", CTEXT(node));
 			return;
@@ -41826,7 +41829,6 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 
 	{ OP_PROP_VANISH, "prop-vanish\r\n"
 		"\tMakes the named prop vanish\r\n"
-		"\tSingle Player Only!\r\n"
 		"\t1: List of prop names to vanish (prop must be in-mission)\r\n"},
 
 	{ OP_DESTROY_INSTANTLY, "destroy-instantly\r\n"

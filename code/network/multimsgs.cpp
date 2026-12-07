@@ -9357,7 +9357,7 @@ void send_prop_create_packet(const object* objp, net_player* pl)
 	ADD_DATA(packet_type);
 	ADD_USHORT(objp->net_signature);
 	ADD_STRING(propp->prop_name);
-	ADD_INT(propp->prop_info_index);
+	ADD_SHORT(static_cast<short>(propp->prop_info_index));
 	ADD_VECTOR(objp->pos);
 	// props never get position updates, so the orientation is sent in full
 	ADD_VECTOR(objp->orient.vec.rvec);
@@ -9380,6 +9380,19 @@ void send_prop_remove_packet(ushort signature, net_player* pl)
 	send_prop_info_data(data, packet_size, pl);
 }
 
+void send_prop_exited_packet(int parsed_index, net_player* pl)
+{
+	int packet_size;
+	ubyte data[MAX_PACKET_SIZE];
+	ubyte packet_type = PROP_INFO_EXITED;
+
+	BUILD_HEADER(PROP_INFO);
+	ADD_DATA(packet_type);
+	ADD_INT(parsed_index);
+
+	send_prop_info_data(data, packet_size, pl);
+}
+
 void send_prop_state(net_player* pl)
 {
 	for (const auto& propp : Parse_props) {
@@ -9392,6 +9405,9 @@ void send_prop_state(net_player* pl)
 			}
 		} else if (present) {
 			send_prop_spawn_packet(static_cast<int>(&propp - Parse_props.data()), propp.net_signature, pl);
+		} else if (propp.status != PropStatus::NOT_YET_PRESENT) {
+			// to the joiner this prop would otherwise still be waiting on its cue, which keeps its name reserved
+			send_prop_exited_packet(static_cast<int>(&propp - Parse_props.data()), pl);
 		}
 	}
 
@@ -9426,7 +9442,7 @@ void process_prop_info_packet(ubyte* data, header* hinfo)
 	ubyte packet_type;
 	ushort signature = 0;
 	int parsed_index = -1;
-	int prop_class = -1;
+	short prop_class = -1;
 	char name[NAME_LENGTH] = "";
 	vec3d pos = ZERO_VECTOR;
 	matrix orient = IDENTITY_MATRIX;
@@ -9442,7 +9458,7 @@ void process_prop_info_packet(ubyte* data, header* hinfo)
 	case PROP_INFO_CREATE:
 		GET_USHORT(signature);
 		GET_STRING(name);
-		GET_INT(prop_class);
+		GET_SHORT(prop_class);
 		GET_VECTOR(pos);
 		GET_VECTOR(orient.vec.rvec);
 		GET_VECTOR(orient.vec.uvec);
@@ -9453,11 +9469,24 @@ void process_prop_info_packet(ubyte* data, header* hinfo)
 		GET_USHORT(signature);
 		break;
 
+	case PROP_INFO_EXITED:
+		GET_INT(parsed_index);
+		break;
+
 	default:
 		break;
 	}
 
 	PACKET_SET_SIZE();
+
+	if (packet_type == PROP_INFO_EXITED) {
+		if (MULTIPLAYER_CLIENT && Multi_mission_loaded && SCP_vector_inbounds(Parse_props, parsed_index) &&
+			Parse_props[parsed_index].status == PropStatus::NOT_YET_PRESENT) {
+			Parse_props[parsed_index].status = PropStatus::EXITED;
+			mprintf(("Prop packet: %s spawned and left before this player joined\n", Parse_props[parsed_index].name));
+		}
+		return;
+	}
 
 	// Parse_props belongs to another mission until this one is loaded, and props only get signatures from this pool
 	if (MULTIPLAYER_MASTER || !Multi_mission_loaded || signature < ASTEROID_SIG_MIN || signature >= ASTEROID_SIG_MAX) {

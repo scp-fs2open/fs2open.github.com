@@ -368,6 +368,7 @@ class player;
 #define PROP_INFO_SPAWN				0x1		// a prop from the mission file spawned
 #define PROP_INFO_CREATE			0x2		// a prop was created that is not in the mission file
 #define PROP_INFO_REMOVE			0x3		// a prop was removed
+#define PROP_INFO_EXITED			0x4		// a prop from the mission file spawned and left before this player joined
 
 // commands for squadmate messages
 #define SQUAD_MSG_SHIP				0x1

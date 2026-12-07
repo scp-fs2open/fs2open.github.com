@@ -5435,10 +5435,6 @@ int Fred_mission_save::save_wings()
 	return err;
 }
 
-// Per-prop field handling here MUST stay in sync with:
-//   parse_prop() in missionparse.cpp
-//   clone_prop_instance_data() in missioneditor/objectduplication.cpp
-// When you add a new editable prop field, touch all three.
 void Fred_mission_save::save_prop_cue(const char* key, int cue, int default_cue)
 {
 	if (cue == default_cue) {
@@ -5473,6 +5469,10 @@ void Fred_mission_save::save_prop_delay(const char* key, int delay)
 	fout(" %d", delay);
 }
 
+// Per-prop field handling here MUST stay in sync with:
+//   parse_prop() in missionparse.cpp
+//   clone_prop_instance_data() in missioneditor/objectduplication.cpp
+// When you add a new editable prop field, touch all three.
 int Fred_mission_save::save_props()
 {
 	auto num_props = count_items_with_value(Props);
