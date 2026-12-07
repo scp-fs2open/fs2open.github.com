@@ -17,6 +17,7 @@
 #include "ai/ailua.h"
 #include "asteroid/asteroid.h"
 #include "cfile/cfile.h"
+#include "cfile/cfilesystem.h"
 #include "gamesnd/eventmusic.h"
 #include "hud/hudsquadmsg.h"
 #include "iff_defs/iff_defs.h"
@@ -2443,6 +2444,21 @@ int Fred_mission_save::save_messages()
 	return err;
 }
 
+#ifdef _WIN32
+// MoveFileExA() cannot replace a read-only file. FRED2 refuses to save over a read-only mission before it calls
+// save_mission_file(). qtFRED does not, so clear the read-only attribute and write a log line.
+static void clear_read_only_attribute(const char* filename)
+{
+	SCP_string longname;
+	cf_create_default_path_string(longname, CF_TYPE_MISSIONS, filename);
+	const DWORD attrib = GetFileAttributesA(longname.c_str());
+	if (attrib != INVALID_FILE_ATTRIBUTES && (attrib & FILE_ATTRIBUTE_READONLY)) {
+		mprintf(("Mission save: '%s' is read-only. The save clears the read-only attribute.\n", longname.c_str()));
+		SetFileAttributesA(longname.c_str(), attrib & ~FILE_ATTRIBUTE_READONLY);
+	}
+}
+#endif
+
 int Fred_mission_save::save_mission_file(const char* pathname)
 {
 	char savepath[MAX_PATH_LEN];
@@ -2475,8 +2491,7 @@ int Fred_mission_save::save_mission_file(const char* pathname)
 
 	if (!err) {
 #ifdef _WIN32
-		// A rename or a replace fails on a read-only file.
-		cf_attrib(pathname, 0, FILE_ATTRIBUTE_READONLY, CF_TYPE_MISSIONS);
+		clear_read_only_attribute(pathname);
 #endif
 
 		char backup_name[MAX_PATH_LEN] = "";
@@ -2490,6 +2505,10 @@ int Fred_mission_save::save_mission_file(const char* pathname)
 				*ext_ch = 0;
 
 			strcat_s(backup_name, ".bak");
+#ifdef _WIN32
+			// An older save of a read-only mission can leave a read-only backup.
+			clear_read_only_attribute(backup_name);
+#endif
 
 			// The rename replaces an old backup. It gives CF_RENAME_FAIL_EXIST if the mission file does not exist
 			// yet. That is correct for a new file. For all other failures, keep the old mission file, because it
