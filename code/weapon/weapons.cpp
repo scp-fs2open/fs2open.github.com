@@ -8031,7 +8031,10 @@ void spawn_child_weapons(object *objp, int spawn_index_override, bool on_pierce)
 		parent_shipp = &Ships[Objects[parent_num].instance];
 	starting_sig = 0;
 
-	if ( Game_mode & GM_MULTIPLAYER ) {	 	
+	// beams have no network signature, so there are no reserved slots for their children
+	bool use_reserved_sigs = (Game_mode & GM_MULTIPLAYER) && (objp->type == OBJ_WEAPON);
+
+	if ( use_reserved_sigs ) {
 		// each child takes its slot in the range reserved when objp was created; the counter is put back after
 		starting_sig = multi_get_next_network_signature(MULTI_SIG_NON_PERMANENT);
 	}
@@ -8090,7 +8093,7 @@ void spawn_child_weapons(object *objp, int spawn_index_override, bool on_pierce)
 			// static_rand_cone reads up to three values from its seed, so neighboring children's seeds are three apart
 			// three seeds per child, past the parent's range, so on the first lap they differ from the next weapon's
 			const int child_seed = 3 * (objp->net_signature + 1 + static_cast<int>(seed_slot % 0x10000));
-			if ((Game_mode & GM_MULTIPLAYER) && (wip->spawn_signature_span > 0))
+			if (use_reserved_sigs && (wip->spawn_signature_span > 0))
 			{
 				const int wrapped_slot = static_cast<int>(child_slot % wip->spawn_signature_span);
 				const auto child_signature = multi_non_permanent_signature_after(objp->net_signature, 1 + wrapped_slot);
@@ -8199,7 +8202,7 @@ void spawn_child_weapons(object *objp, int spawn_index_override, bool on_pierce)
 	}
 
 	// in multiplayer, reset the next network signature to the one that was saved.
-	if ( Game_mode & GM_MULTIPLAYER ){ 
+	if ( use_reserved_sigs ){
 		multi_set_network_signature( starting_sig, MULTI_SIG_NON_PERMANENT );
 	} 
 }
