@@ -70,4 +70,36 @@ TEST_F(PropRegistryTest, rename_keeps_a_key_that_points_to_another_entry)
 	EXPECT_EQ(prop_registry_get_index("Crate 1"), 1);
 }
 
+// a script that renames a prop to a present prop's name takes the name's key; removing the prop that lost its name
+// must mark its own entry as exited and leave the renamed prop findable
+TEST_F(PropRegistryTest, cleanup_after_rename_onto_present_name)
+{
+	int renamed = add_present_prop("Alpha", 3);
+	int other = add_present_prop("Beta", 4);
+	int other_entry = prop_registry_get_index("Beta");
+
+	prop_registry_rename(prop_registry_get_index_of(renamed), "Beta", true);
+	strcpy_s(Props[renamed]->prop_name, "Beta");
+	EXPECT_EQ(prop_name_lookup("Beta"), renamed);
+
+	prop_cleanup(other);
+	EXPECT_EQ(Prop_registry[other_entry].status, PropStatus::EXITED);
+	EXPECT_EQ(prop_name_lookup("Beta"), renamed);
+}
+
+// two props swapping names, as a script that swaps two objects' names does: each name ends up on the other prop
+TEST_F(PropRegistryTest, swapped_names_resolve_to_the_swapped_props)
+{
+	int first = add_present_prop("Alpha", 3);
+	int second = add_present_prop("Beta", 4);
+
+	prop_registry_rename(prop_registry_get_index_of(first), "Beta", true);
+	strcpy_s(Props[first]->prop_name, "Beta");
+	prop_registry_rename(prop_registry_get_index_of(second), "Alpha", true);
+	strcpy_s(Props[second]->prop_name, "Alpha");
+
+	EXPECT_EQ(prop_name_lookup("Beta"), first);
+	EXPECT_EQ(prop_name_lookup("Alpha"), second);
+}
+
 } // namespace

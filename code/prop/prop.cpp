@@ -95,6 +95,26 @@ const prop_registry_entry* prop_registry_get(const char* name)
 	return nullptr;
 }
 
+int prop_registry_get_index_of(int propnum)
+{
+	Assertion(SCP_vector_inbounds(Props, propnum) && Props[propnum].has_value(),
+		"Invalid prop index %d passed to prop_registry_get_index_of!",
+		propnum);
+
+	int entry_index = prop_registry_get_index(Props[propnum]->prop_name);
+	if (entry_index >= 0 && Prop_registry[entry_index].status == PropStatus::PRESENT &&
+		Prop_registry[entry_index].propnum == propnum)
+		return entry_index;
+
+	// a script can rename another prop to this prop's name, which moves the name's key away from this prop's entry
+	for (int i = 0; i < static_cast<int>(Prop_registry.size()); ++i) {
+		if (Prop_registry[i].status == PropStatus::PRESENT && Prop_registry[i].propnum == propnum)
+			return i;
+	}
+
+	return -1;
+}
+
 void prop_registry_rename(int entry_index, const char* new_name, bool erase_old_key)
 {
 	Assertion(SCP_vector_inbounds(Prop_registry, entry_index),
@@ -689,11 +709,9 @@ void prop_cleanup(int propnum)
 		"Invalid prop index %d passed to prop_cleanup!",
 		propnum);
 
-	const prop& propp = *Props[propnum];
-
-	// the entry is no longer this prop's if it was cleaned up earlier, or a newer prop has taken its name
-	int entry_index = prop_registry_get_index(propp.prop_name);
-	if (entry_index < 0 || Prop_registry[entry_index].objnum != propp.objnum)
+	// a prop cleaned up earlier has no entry left; a newer prop may have taken it over
+	int entry_index = prop_registry_get_index_of(propnum);
+	if (entry_index < 0)
 		return;
 
 	auto entry = &Prop_registry[entry_index];
