@@ -9404,7 +9404,7 @@ void send_prop_state(net_player* pl)
 		if (status == PropStatus::EXITED) {
 			send_prop_exited_packet(parsed_index, pl);
 		} else if (status == PropStatus::PRESENT &&
-				   !(p_prop.spawn_cue == Locked_sexp_true && p_prop.spawn_delay == 0)) {
+				   (p_prop.spawn_cue != Locked_sexp_true || p_prop.spawn_delay != 0)) {
 			// the joiner made the load-time props itself
 			const auto& entry = Prop_registry[p_prop.registry_index];
 			send_prop_spawn_packet(parsed_index, entry.objp()->net_signature, entry.propp()->prop_name, pl);
