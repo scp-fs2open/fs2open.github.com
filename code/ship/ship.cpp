@@ -11154,6 +11154,11 @@ int ship_create(matrix* orient, vec3d* pos, int ship_type, const char* ship_name
 		strcpy_s(shipp->ship_name, ship_name);
 	}
 
+	// the class's replacement textures, as prop_create applies a prop's, so a ship made by a sexp, a script or an
+	// editor shows them too (needs the name, which the editors use to find a ship's own entries); a mission's ship
+	// gets its own entries applied on top in parse_create_object_sub()
+	ship_apply_replacement_textures(shipp, ship_type);
+
 	ship_set_default_weapons(shipp, sip);	//	Moved up here because ship_set requires that weapon info be valid.  MK, 4/28/98
 	ship_set(shipnum, objnum, ship_type);
 

@@ -758,7 +758,6 @@ int Editor::create_ship(matrix* orient, vec3d* pos, int ship_type) {
 	}
 
 	Ai_info[shipp->ai_index].kamikaze_damage = (int) std::min(1000.0f, 200.0f + (temp_max_hull_strength / 4.0f));
-	ship_apply_replacement_textures(shipp, shipp->ship_info_index);
 	missionChanged();
 
 	return obj;
