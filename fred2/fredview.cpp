@@ -2806,7 +2806,7 @@ int CFREDView::global_error_check()
 		for (const auto& propp : Props) {
 			if (propp.has_value() && (propp->spawn_cue != Locked_sexp_true || propp->spawn_delay != 0 ||
 				propp->despawn_cue != Locked_sexp_false || propp->despawn_delay != 0)) {
-				if (error("Prop \"%s\" has a spawn or despawn cue.  Multiplayer does not use prop cues yet: every prop is created at mission start and none is removed.", propp->prop_name)) {
+				if (error("Prop \"%s\" has a spawn or despawn cue.  Multiplayer does not use prop cues yet: every prop is created at mission start and none is removed by its cue.", propp->prop_name)) {
 					return 1;
 				}
 

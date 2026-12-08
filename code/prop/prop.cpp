@@ -68,12 +68,6 @@ object* prop_registry_entry::objp() const
 	return &Objects[objnum];
 }
 
-prop* prop_registry_entry::propp() const
-{
-	Assertion(has_propp(), "prop_registry_entry::propp() was called on a prop entry that does not have a prop");
-	return prop_id_lookup(propnum);
-}
-
 SCP_vector<prop_registry_entry> Prop_registry;
 SCP_unordered_map<SCP_string, int, SCP_string_lcase_hash, SCP_string_lcase_equal_to> Prop_registry_map;
 
@@ -91,14 +85,6 @@ const prop_registry_entry* prop_registry_get(const char* name)
 	auto idx = prop_registry_get_index(name);
 	if (idx >= 0)
 		return &Prop_registry[idx];
-
-	return nullptr;
-}
-
-const prop_registry_entry* prop_registry_get(int index)
-{
-	if (SCP_vector_inbounds(Prop_registry, index))
-		return &Prop_registry[index];
 
 	return nullptr;
 }
@@ -619,8 +605,9 @@ int prop_create(const matrix* orient, const vec3d* pos, int prop_type, const cha
 		}
 		// a name can be used again after its prop has left, and the entry then stops standing for the mission prop
 		Prop_registry[registry_index].pprop_num = -1;
-	} else if (stricmp(Prop_registry[registry_index].name, propp->prop_name) != 0) {
-		// the mission prop's own name was taken, so its entry follows it to the generated name
+	} else if (prop_registry_get_index(propp->prop_name) != registry_index) {
+		// the name's key belongs to another entry (its own name was taken, or an earlier prop of that name left), so
+		// this entry takes the key for the name the prop now has
 		prop_registry_rename(registry_index, propp->prop_name, true);
 	}
 	auto entry = &Prop_registry[registry_index];
@@ -688,7 +675,7 @@ int prop_create(const matrix* orient, const vec3d* pos, int prop_type, const cha
 }
 
 /**
- * Marks a prop as having left the mission, in the frame it leaves.  The object is deleted later, by prop_delete.
+ * Marks a prop as having left the mission, in the frame it leaves.
  */
 void prop_cleanup(int propnum)
 {

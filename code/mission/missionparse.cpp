@@ -5593,13 +5593,14 @@ void mission_eval_prop_cues()
 			continue;
 		}
 
-		auto& propp = *Props[i];
-		auto objp = &Objects[propp.objnum];
-		if (objp->flags[Object::Object_Flags::Should_be_dead]) {
+		if (Objects[Props[i]->objnum].flags[Object::Object_Flags::Should_be_dead]) {
 			continue;
 		}
 
-		if (eval_sexp(propp.despawn_cue)) {
+		// a Lua sexp in the cue can create a prop, which can move Props, so it is read again afterward
+		if (eval_sexp(Props[i]->despawn_cue)) {
+			auto& propp = *Props[i];
+			auto objp = &Objects[propp.objnum];
 			if (!propp.despawn_timestamp.isValid()) {
 				propp.despawn_timestamp = _timestamp(propp.despawn_delay * MILLISECONDS_PER_SECOND);
 			}

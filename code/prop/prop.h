@@ -103,14 +103,9 @@ struct prop_registry_entry {
 	{
 		return objnum >= 0;
 	}
-	inline bool has_propp() const
-	{
-		return propnum >= 0;
-	}
 
 	parsed_prop* p_propp() const;
 	object* objp() const;
-	prop* propp() const;
 };
 
 extern bool Props_inited;
@@ -132,7 +127,6 @@ extern SCP_unordered_map<SCP_string, int, SCP_string_lcase_hash, SCP_string_lcas
 
 int prop_registry_get_index(const char* name);
 const prop_registry_entry* prop_registry_get(const char* name);
-const prop_registry_entry* prop_registry_get(int index);
 void prop_registry_rename(int entry_index, const char* new_name, bool erase_old_key);
 
 inline int prop_info_size()

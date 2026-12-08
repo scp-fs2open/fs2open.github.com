@@ -356,7 +356,7 @@ int ErrorChecker::checkObjectList() {
 				if ((The_mission.game_type & MISSION_TYPE_MULTI) &&
 					(propp->spawn_cue != Locked_sexp_true || propp->spawn_delay != 0 ||
 						propp->despawn_cue != Locked_sexp_false || propp->despawn_delay != 0)) {
-					warning("Prop \"%s\" has a spawn or despawn cue.  Multiplayer does not use prop cues yet: every prop is created at mission start and none is removed.",
+					warning("Prop \"%s\" has a spawn or despawn cue.  Multiplayer does not use prop cues yet: every prop is created at mission start and none is removed by its cue.",
 						propp->prop_name);
 				}
 			}
