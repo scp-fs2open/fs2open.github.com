@@ -102,4 +102,41 @@ TEST_F(PropRegistryTest, swapped_names_resolve_to_the_swapped_props)
 	EXPECT_EQ(prop_name_lookup("Alpha"), second);
 }
 
+// a prop that takes another prop's name and then gives it up, by a second rename or by leaving, gives the name back
+TEST_F(PropRegistryTest, released_name_returns_to_the_prop_called_by_it)
+{
+	int borrower = add_present_prop("Alpha", 3);
+	int owner = add_present_prop("Beta", 4);
+
+	prop_registry_rename(prop_registry_get_index_of(borrower), "Beta", true);
+	strcpy_s(Props[borrower]->prop_name, "Beta");
+	prop_registry_rename(prop_registry_get_index_of(borrower), "Alpha", true);
+	strcpy_s(Props[borrower]->prop_name, "Alpha");
+	EXPECT_EQ(prop_name_lookup("Beta"), owner);
+	EXPECT_EQ(prop_name_lookup("Alpha"), borrower);
+
+	prop_registry_rename(prop_registry_get_index_of(borrower), "Beta", true);
+	strcpy_s(Props[borrower]->prop_name, "Beta");
+	prop_cleanup(borrower);
+	EXPECT_EQ(prop_name_lookup("Beta"), owner);
+}
+
+// a waiting mission prop gets its name back the same way, so it can still spawn under it
+TEST_F(PropRegistryTest, released_name_returns_to_a_waiting_prop)
+{
+	int borrower = add_present_prop("Alpha", 3);
+	Prop_registry.emplace_back("Gamma");
+	int waiting_entry = static_cast<int>(Prop_registry.size()) - 1;
+	Prop_registry[waiting_entry].status = PropStatus::NOT_YET_PRESENT;
+	Prop_registry_map["Gamma"] = waiting_entry;
+
+	prop_registry_rename(prop_registry_get_index_of(borrower), "Gamma", true);
+	strcpy_s(Props[borrower]->prop_name, "Gamma");
+	EXPECT_EQ(prop_registry_get_index("Gamma"), prop_registry_get_index_of(borrower));
+
+	prop_registry_rename(prop_registry_get_index_of(borrower), "Alpha", true);
+	strcpy_s(Props[borrower]->prop_name, "Alpha");
+	EXPECT_EQ(prop_registry_get_index("Gamma"), waiting_entry);
+}
+
 } // namespace

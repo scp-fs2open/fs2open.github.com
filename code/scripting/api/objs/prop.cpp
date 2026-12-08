@@ -18,7 +18,7 @@ ADE_OBJ_DERIV(l_Prop, object_h, "prop", "Prop handle", l_Object);
 ADE_VIRTVAR(Name,
 	l_Prop,
 	"string",
-	"Prop name. This is the actual name of the prop. Taking the name of another prop makes that prop unreachable by its name; a prop still waiting to spawn under it spawns under a generated name.",
+	"Prop name. This is the actual name of the prop. Taking the name of another prop makes that prop unreachable by its name until the name is given up again; a prop still waiting to spawn under it spawns under a generated name if the name is still taken then.",
 	"string",
 	"Prop name, or empty string if handle is invalid")
 {
@@ -42,7 +42,7 @@ ADE_VIRTVAR(Name,
 		auto name_entry = prop_registry_get(new_name);
 
 		if (name_entry != nullptr && name_entry->status != PropStatus::EXITED && name_entry->propnum != propnum) {
-			Warning(LOCATION, "Prop name '%s' belongs to another prop in the mission; that prop can no longer be found by it", new_name);
+			Warning(LOCATION, "Prop name '%s' belongs to another prop in the mission; that prop can't be found by it until this prop gives it up", new_name);
 		}
 
 		// need to update the prop registry too

@@ -115,6 +115,25 @@ int prop_registry_get_index_of(int propnum)
 	return -1;
 }
 
+// a name one prop took from another goes back to a prop still called by it, a present one before a waiting one
+static void prop_registry_return_name(const char* name, int leaving_index)
+{
+	int waiting_index = -1;
+	for (int i = 0; i < static_cast<int>(Prop_registry.size()); ++i) {
+		if (i == leaving_index || stricmp(Prop_registry[i].name, name) != 0)
+			continue;
+		if (Prop_registry[i].status == PropStatus::PRESENT) {
+			Prop_registry_map[Prop_registry[i].name] = i;
+			return;
+		}
+		if (Prop_registry[i].status == PropStatus::NOT_YET_PRESENT && waiting_index < 0)
+			waiting_index = i;
+	}
+
+	if (waiting_index >= 0)
+		Prop_registry_map[Prop_registry[waiting_index].name] = waiting_index;
+}
+
 void prop_registry_rename(int entry_index, const char* new_name, bool erase_old_key)
 {
 	Assertion(SCP_vector_inbounds(Prop_registry, entry_index),
@@ -127,8 +146,10 @@ void prop_registry_rename(int entry_index, const char* new_name, bool erase_old_
 
 	if (erase_old_key) {
 		auto prop_it = Prop_registry_map.find(entry->name);
-		if (prop_it != Prop_registry_map.end() && prop_it->second == entry_index)
+		if (prop_it != Prop_registry_map.end() && prop_it->second == entry_index) {
 			Prop_registry_map.erase(prop_it);
+			prop_registry_return_name(entry->name, entry_index);
+		}
 	}
 
 	strcpy_s(entry->name, new_name);
@@ -719,9 +740,15 @@ void prop_cleanup(int propnum)
 	entry->objnum = -1;
 	entry->propnum = -1;
 
+	auto prop_it = Prop_registry_map.find(entry->name);
+	if (prop_it == Prop_registry_map.end() || prop_it->second != entry_index)
+		return;
+
 	// In FRED, clean up the registry so that stale references don't stick around.
 	if (Fred_running)
-		Prop_registry_map.erase(entry->name); // don't erase the vector entry to avoid clobbering other indexes
+		Prop_registry_map.erase(prop_it); // don't erase the vector entry to avoid clobbering other indexes
+
+	prop_registry_return_name(entry->name, entry_index);
 }
 
 void prop_delete(object* obj)
