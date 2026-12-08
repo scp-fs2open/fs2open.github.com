@@ -544,11 +544,6 @@ extern SCP_vector<p_object> Parse_objects;
 struct parsed_prop;
 extern SCP_vector<parsed_prop> Parse_props;
 
-/**
- * @brief Whether a name belongs to a mission prop that is still waiting for its spawn cue.
- */
-bool mission_parse_prop_not_yet_present(const char* name);
-
 extern p_object Support_ship_pobj, *Arriving_support_ship;
 extern p_object Ship_arrival_list;
 

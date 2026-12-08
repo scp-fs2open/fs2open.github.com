@@ -50,25 +50,87 @@ int prop_info_lookup(const char* token)
 	return -1;
 }
 
+prop_registry_entry::prop_registry_entry(const char* _name)
+{
+	strcpy_s(name, _name);
+}
+
+parsed_prop* prop_registry_entry::p_propp() const
+{
+	Assertion(has_p_propp(),
+		"prop_registry_entry::p_propp() was called on a prop entry that does not have a parsed prop");
+	return &Parse_props[pprop_num];
+}
+
+object* prop_registry_entry::objp() const
+{
+	Assertion(has_objp(), "prop_registry_entry::objp() was called on a prop entry that does not have an object");
+	return &Objects[objnum];
+}
+
+prop* prop_registry_entry::propp() const
+{
+	Assertion(has_propp(), "prop_registry_entry::propp() was called on a prop entry that does not have a prop");
+	return prop_id_lookup(propnum);
+}
+
+SCP_vector<prop_registry_entry> Prop_registry;
+SCP_unordered_map<SCP_string, int, SCP_string_lcase_hash, SCP_string_lcase_equal_to> Prop_registry_map;
+
+int prop_registry_get_index(const char* name)
+{
+	auto prop_it = Prop_registry_map.find(name);
+	if (prop_it != Prop_registry_map.end())
+		return prop_it->second;
+
+	return -1;
+}
+
+const prop_registry_entry* prop_registry_get(const char* name)
+{
+	auto idx = prop_registry_get_index(name);
+	if (idx >= 0)
+		return &Prop_registry[idx];
+
+	return nullptr;
+}
+
+const prop_registry_entry* prop_registry_get(int index)
+{
+	if (SCP_vector_inbounds(Prop_registry, index))
+		return &Prop_registry[index];
+
+	return nullptr;
+}
+
+void prop_registry_rename(int entry_index, const char* new_name, bool erase_old_key)
+{
+	Assertion(SCP_vector_inbounds(Prop_registry, entry_index),
+		"Invalid prop registry index %d passed to prop_registry_rename!",
+		entry_index);
+	if (!SCP_vector_inbounds(Prop_registry, entry_index))
+		return;
+
+	auto entry = &Prop_registry[entry_index];
+
+	if (erase_old_key) {
+		auto prop_it = Prop_registry_map.find(entry->name);
+		if (prop_it != Prop_registry_map.end() && prop_it->second == entry_index)
+			Prop_registry_map.erase(prop_it);
+	}
+
+	strcpy_s(entry->name, new_name);
+	Prop_registry_map[entry->name] = entry_index;
+}
+
 int prop_name_lookup(const char *name)
 {
 	Assertion(name != nullptr, "NULL name passed to prop_name_lookup");
 
-	for (size_t i=0; i < Props.size(); i++){
-		auto p = Props[i] ? &Props[i].value() : nullptr;
-		if (p == nullptr) {
-			continue;
-		}
-		if (p->objnum >= 0){
-			// a removed prop keeps its object until the frame ends, but its name is free from the moment it is removed
-			if (Objects[p->objnum].type == OBJ_PROP && !Objects[p->objnum].flags[Object::Object_Flags::Should_be_dead]) {
-				if (!stricmp(name, p->prop_name)) {
-					return static_cast<int>(i);
-				}
-			}
-		}
-	}
-	
+	auto entry = prop_registry_get(name);
+	if (entry != nullptr && entry->status == PropStatus::PRESENT)
+		return entry->propnum;
+
 	// couldn't find it
 	return -1;
 }
@@ -422,7 +484,7 @@ void prop_init()
  * Returns object index of prop.
  * @return -1 means failed.
  */
-int prop_create(const matrix* orient, const vec3d* pos, int prop_type, const char* name)
+int prop_create(const matrix* orient, const vec3d* pos, int prop_type, const char* name, int registry_index)
 {
 	prop_info* pip;
 	prop* propp;
@@ -448,15 +510,32 @@ int prop_create(const matrix* orient, const vec3d* pos, int prop_type, const cha
 
 	propp->prop_info_index = prop_type;
 
-	if ((name == nullptr) || (prop_name_lookup(name) >= 0)) {
+	// a name belongs to the prop that is present under it, or to the mission prop that is waiting to spawn under it
+	auto name_is_taken = [registry_index](const char* check_name) {
+		int entry_index = prop_registry_get_index(check_name);
+		if (entry_index < 0) {
+			return false;
+		}
+		auto status = Prop_registry[entry_index].status;
+		return status == PropStatus::PRESENT ||
+			   (status == PropStatus::NOT_YET_PRESENT && entry_index != registry_index);
+	};
+
+	if ((name == nullptr) || name_is_taken(name)) {
+		if (name != nullptr && prop_registry_get(name)->status == PropStatus::NOT_YET_PRESENT) {
+			Warning(LOCATION,
+				"Prop name '%s' belongs to a mission prop that has not spawned yet; using a generated name instead",
+				name);
+		}
+
 		// regular name, regular suffix
 		char base_name[NAME_LENGTH];
 		char suffix[NAME_LENGTH];
 		strcpy_s(base_name, Prop_info[prop_type].name.c_str());
 
-		// the slot number alone can give a name that a prop has, or that a waiting mission prop will take
-		int names_in_use = static_cast<int>(Props.size() + Parse_props.size());
-		for (int number = new_id; number <= new_id + names_in_use; number++) {
+		// the slot number alone can give a name that is taken
+		int last_number = new_id + static_cast<int>(Prop_registry.size());
+		for (int number = new_id; number <= last_number; number++) {
 			sprintf(suffix, NOX(" %d"), number);
 
 			// start building name
@@ -471,7 +550,7 @@ int prop_create(const matrix* orient, const vec3d* pos, int prop_type, const cha
 			// complete building the name by adding suffix number
 			strcat_s(propp->prop_name, suffix);
 
-			if (prop_name_lookup(propp->prop_name) < 0 && !mission_parse_prop_not_yet_present(propp->prop_name)) {
+			if (!name_is_taken(propp->prop_name)) {
 				break;
 			}
 		}
@@ -528,6 +607,26 @@ int prop_create(const matrix* orient, const vec3d* pos, int prop_type, const cha
 	}
 
 	propp->objnum = objnum;
+
+	// update the prop registry
+	// (since scripts and sexps can create props, the entry may not yet exist)
+	if (registry_index < 0) {
+		registry_index = prop_registry_get_index(propp->prop_name);
+		if (registry_index < 0) {
+			Prop_registry.emplace_back(propp->prop_name);
+			registry_index = static_cast<int>(Prop_registry.size() - 1);
+			Prop_registry_map[propp->prop_name] = registry_index;
+		}
+		// a name can be used again after its prop has left, and the entry then stops standing for the mission prop
+		Prop_registry[registry_index].pprop_num = -1;
+	} else if (stricmp(Prop_registry[registry_index].name, propp->prop_name) != 0) {
+		// the mission prop's own name was taken, so its entry follows it to the generated name
+		prop_registry_rename(registry_index, propp->prop_name, true);
+	}
+	auto entry = &Prop_registry[registry_index];
+	entry->status = PropStatus::PRESENT;
+	entry->objnum = objnum;
+	entry->propnum = new_id;
 
 	propp->model_instance_num = model_create_instance(objnum, pip->model_num);
 
@@ -588,6 +687,32 @@ int prop_create(const matrix* orient, const vec3d* pos, int prop_type, const cha
 	return objnum;
 }
 
+/**
+ * Marks a prop as having left the mission, in the frame it leaves.  The object is deleted later, by prop_delete.
+ */
+void prop_cleanup(int propnum)
+{
+	Assertion(SCP_vector_inbounds(Props, propnum) && Props[propnum].has_value(),
+		"Invalid prop index %d passed to prop_cleanup!",
+		propnum);
+
+	const prop& propp = *Props[propnum];
+
+	// the entry is no longer this prop's if it was cleaned up earlier, or a newer prop has taken its name
+	int entry_index = prop_registry_get_index(propp.prop_name);
+	if (entry_index < 0 || Prop_registry[entry_index].objnum != propp.objnum)
+		return;
+
+	auto entry = &Prop_registry[entry_index];
+	entry->status = PropStatus::EXITED;
+	entry->objnum = -1;
+	entry->propnum = -1;
+
+	// In FRED, clean up the registry so that stale references don't stick around.
+	if (Fred_running)
+		Prop_registry_map.erase(entry->name); // don't erase the vector entry to avoid clobbering other indexes
+}
+
 void prop_delete(object* obj)
 {
 	int num = obj->instance;
@@ -597,6 +722,9 @@ void prop_delete(object* obj)
 
 	prop& propp = *Props[num];
 	Assertion(propp.objnum == objnum, "Prop object id does not match passed object!");
+
+	// a prop removed by a cue or a sexp has been through this already; any other removal gets here first
+	prop_cleanup(num);
 
 	propp.objnum = -1;
 
@@ -847,12 +975,19 @@ void prop_render(object* obj, model_draw_list* scene)
 void props_level_init()
 {
 	Props.clear();
+
+	// clear out prop registry
+	Prop_registry.clear();
+	Prop_registry_map.clear();
 }
 
 void props_level_close()
 {
 	// Clear all props and empty prop slots.  Note that this can happen either before or after objects are cleaned up.
 	Props.clear();
+
+	Prop_registry.clear();
+	Prop_registry_map.clear();
 }
 
 // handles prop-ship/debris/asteroid/weapon collisions

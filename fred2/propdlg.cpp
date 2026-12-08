@@ -213,6 +213,11 @@ int prop_dlg::update_data(int redraw)
 		}
 		
 		// Passed name validation
+		// keep the prop registry in sync
+		int entry_index = prop_registry_get_index(prp->prop_name);
+		if (entry_index >= 0)
+			prop_registry_rename(entry_index, m_name, true);
+
 		strcpy_s(prp->prop_name, m_name);
 
 		prp->flags.reset(); // Clear all flags

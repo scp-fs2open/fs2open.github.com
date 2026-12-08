@@ -533,11 +533,18 @@ int create_object_on_grid(int waypoint_instance, bool prop)
 
 void fix_prop_name(int prop)
 {
+	auto propp = prop_id_lookup(prop);
+	int entry_index = prop_registry_get_index(propp->prop_name);
+
 	int i = 1;
 
 	do {
-		sprintf(prop_id_lookup(prop)->prop_name, "U.R.A. Dummy %d", i++);
+		sprintf(propp->prop_name, "U.R.A. Dummy %d", i++);
 	} while (query_prop_name_duplicate(prop));
+
+	// keep the prop registry in sync
+	if (entry_index >= 0 && Prop_registry[entry_index].propnum == prop)
+		prop_registry_rename(entry_index, propp->prop_name, true);
 }
 
 void fix_ship_name(int ship)

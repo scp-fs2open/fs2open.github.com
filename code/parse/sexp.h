@@ -1543,12 +1543,13 @@ extern int count_free_sexp_nodes();
 
 
 struct ship_registry_entry;
+struct prop_registry_entry;
 struct wing;
 
 // Goober5000 - stuff with caching
 // (included in the header file because Lua uses the first four)
 extern const ship_registry_entry *eval_ship(int node);
-extern const prop* eval_prop(int node);
+extern const prop_registry_entry *eval_prop(int node);
 extern wing *eval_wing(int node);
 extern int sexp_get_variable_index(int node);
 extern int sexp_atoi(int node);

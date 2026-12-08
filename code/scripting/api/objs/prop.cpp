@@ -8,7 +8,6 @@
 #include "prop.h"
 #include "propclass.h"
 
-#include "mission/missionparse.h"
 #include "prop/prop.h"
 
 namespace scripting::api {
@@ -19,7 +18,7 @@ ADE_OBJ_DERIV(l_Prop, object_h, "prop", "Prop handle", l_Object);
 ADE_VIRTVAR(Name,
 	l_Prop,
 	"string",
-	"Prop name. This is the actual name of the prop.",
+	"Prop name. This is the actual name of the prop. A name that another prop is using, or is waiting to spawn under, is not accepted.",
 	"string",
 	"Prop name, or empty string if handle is invalid")
 {
@@ -34,15 +33,22 @@ ADE_VIRTVAR(Name,
 	prop* propp = prop_id_lookup(objh->objp()->instance);
 
 	if (ADE_SETTING_VAR && s != nullptr) {
-		char stored[sizeof(propp->prop_name)];
-		strncpy(stored, s, sizeof(stored));
-		stored[sizeof(stored) - 1] = 0;
+		char new_name[NAME_LENGTH];
+		strncpy(new_name, s, NAME_LENGTH);
+		new_name[NAME_LENGTH - 1] = 0;
 
-		// the waiting prop would then spawn under a generated name instead of its own
-		if (mission_parse_prop_not_yet_present(stored)) {
-			Warning(LOCATION, "Invalid prop name '%s'; it belongs to a mission prop that has not spawned yet", stored);
+		int prop_entry_index = prop_registry_get_index(propp->prop_name);
+		auto name_entry = prop_registry_get(new_name);
+
+		// props are found by name, so a name another prop is using, or is waiting to spawn under, stays with that prop
+		if (name_entry != nullptr && name_entry->status != PropStatus::EXITED && name_entry->objnum != propp->objnum) {
+			Warning(LOCATION, "Invalid prop name '%s'; it belongs to another prop in the mission", new_name);
 		} else {
-			strcpy_s(propp->prop_name, stored);
+			// need to update the prop registry too
+			if (prop_entry_index >= 0 && Prop_registry[prop_entry_index].objnum == propp->objnum)
+				prop_registry_rename(prop_entry_index, new_name, true);
+
+			strcpy_s(propp->prop_name, new_name);
 		}
 	}
 

@@ -5488,77 +5488,74 @@ void post_process_path_stuff()
 	}
 }
 
-static int mission_create_parsed_prop(parsed_prop& propp)
+/**
+ * Create a prop from its parsed prop, as parse_create_object does for a ship.
+ * @return The object number, or -1 if the object table is full
+ */
+static int parse_create_prop(parsed_prop* p_propp)
 {
-	int objnum = prop_create(&propp.orientation, &propp.position, propp.prop_info_index, propp.name);
-
+	int objnum = prop_create(&p_propp->orientation,
+		&p_propp->position,
+		p_propp->prop_info_index,
+		p_propp->name,
+		p_propp->registry_index);
 	if (objnum < 0) {
 		return -1;
 	}
 
 	auto& obj = Objects[objnum];
 
-	if (propp.flags[Mission::Parse_Object_Flags::OF_No_collide]) {
+	if (p_propp->flags[Mission::Parse_Object_Flags::OF_No_collide]) {
 		obj.flags.remove(Object::Object_Flags::Collides);
 	}
 
+	obj.collision_group_id = p_propp->collision_group_id;
+
 	auto createdProp = prop_id_lookup(obj.instance);
 	if (createdProp != nullptr) {
-		createdProp->fred_layer = propp.fred_layer;
-		createdProp->spawn_cue = propp.spawn_cue;
-		createdProp->spawn_delay = propp.spawn_delay;
-		createdProp->despawn_cue = propp.despawn_cue;
-		createdProp->despawn_delay = propp.despawn_delay;
+		createdProp->fred_layer = p_propp->fred_layer;
+		createdProp->spawn_cue = p_propp->spawn_cue;
+		createdProp->spawn_delay = p_propp->spawn_delay;
+		createdProp->despawn_cue = p_propp->despawn_cue;
+		createdProp->despawn_delay = p_propp->despawn_delay;
 	}
-
-	propp.status = PropStatus::PRESENT;
-	propp.objh = object_h(objnum);
 
 	return objnum;
-}
-
-static bool parsed_prop_made_at_load(const parsed_prop& propp)
-{
-	return propp.spawn_cue == Locked_sexp_true && propp.spawn_delay == 0;
-}
-
-static bool parsed_prop_is_present(const parsed_prop& propp)
-{
-	return propp.status == PropStatus::PRESENT && propp.objh.isValid() &&
-		   !propp.objh.objp()->flags[Object::Object_Flags::Should_be_dead];
-}
-
-bool mission_parse_prop_not_yet_present(const char* name)
-{
-	if (Fred_running) {
-		return false;
-	}
-
-	return std::any_of(Parse_props.begin(), Parse_props.end(), [name](const parsed_prop& propp) {
-		return propp.status == PropStatus::NOT_YET_PRESENT && !stricmp(propp.name, name);
-	});
 }
 
 // MjnMixael
 void post_process_mission_props()
 {
+	// add all the parsed props to the prop registry.  This must be done before any of them is created.
+	for (auto& p_prop : Parse_props) {
+		prop_registry_entry entry(p_prop.name);
+		entry.status = PropStatus::NOT_YET_PRESENT;
+		entry.pprop_num = static_cast<int>(&p_prop - Parse_props.data());
+
+		Prop_registry.push_back(entry);
+		p_prop.registry_index = static_cast<int>(Prop_registry.size() - 1);
+
+		// if a mission gives two props the same name, the first one keeps it
+		Prop_registry_map.emplace(p_prop.name, p_prop.registry_index);
+	}
+
+	// other players aren't told about prop spawns or despawns yet, so multiplayer makes every prop at load
+	bool multi = !Fred_running && (Game_mode & GM_MULTIPLAYER);
 	bool multi_cues_unused = false;
-	for (auto& propp : Parse_props) {
-		// other players aren't told about prop spawns or despawns yet, so multiplayer makes every prop at load
-		if (!Fred_running && (Game_mode & GM_MULTIPLAYER)) {
-			multi_cues_unused = multi_cues_unused || !parsed_prop_made_at_load(propp) ||
-				propp.despawn_cue != Locked_sexp_false;
-			mission_create_parsed_prop(propp);
-			continue;
-		}
 
+	for (auto& p_prop : Parse_props) {
 		// a cue is not evaluated here: the ship registry it may read does not exist yet
-		if (Fred_running || parsed_prop_made_at_load(propp)) {
-			mission_create_parsed_prop(propp);
+		bool made_at_load = p_prop.spawn_cue == Locked_sexp_true && p_prop.spawn_delay == 0;
+
+		if (Fred_running || multi || made_at_load) {
+			if (multi && (!made_at_load || p_prop.despawn_cue != Locked_sexp_false)) {
+				multi_cues_unused = true;
+			}
+			parse_create_prop(&p_prop);
 			continue;
 		}
 
-		auto& pip = Prop_info[propp.prop_info_index];
+		auto& pip = Prop_info[p_prop.prop_info_index];
 		pip.model_num = model_load(pip.pof_file.c_str());
 		if (pip.model_num >= 0) {
 			model_page_in_textures(pip.model_num);
@@ -5577,41 +5574,52 @@ void mission_eval_prop_cues()
 		return;
 	}
 
-	for (auto& propp : Parse_props) {
-		if (propp.status == PropStatus::NOT_YET_PRESENT) {
-			if (!eval_sexp(propp.spawn_cue)) {
-				continue;
-			}
-			if (!propp.spawn_timestamp.isValid()) {
-				propp.spawn_timestamp = _timestamp(propp.spawn_delay * MILLISECONDS_PER_SECOND);
-			}
-			if (!timestamp_elapsed(propp.spawn_timestamp)) {
-				continue;
-			}
+	for (auto& p_prop : Parse_props) {
+		if (Prop_registry[p_prop.registry_index].status != PropStatus::NOT_YET_PRESENT) {
+			continue;
+		}
 
-			// a full object table can clear up, so the prop keeps waiting; the failed try logs once, not each frame
-			if (propp.object_table_was_full && Num_objects >= MAX_OBJECTS) {
-				continue;
-			}
-			if (mission_create_parsed_prop(propp) < 0) {
-				propp.object_table_was_full = true;
-				continue;
-			}
-			mprintf(("Prop %s spawned on its cue\n", propp.name));
-		} else if (parsed_prop_is_present(propp)) {
-			if (!eval_sexp(propp.despawn_cue)) {
-				continue;
-			}
+		if (!eval_sexp(p_prop.spawn_cue)) {
+			continue;
+		}
+
+		if (!p_prop.spawn_timestamp.isValid()) {
+			p_prop.spawn_timestamp = _timestamp(p_prop.spawn_delay * MILLISECONDS_PER_SECOND);
+		}
+		if (!timestamp_elapsed(p_prop.spawn_timestamp)) {
+			continue;
+		}
+
+		// a full object table can clear up, so the prop keeps waiting
+		if (Num_objects >= MAX_OBJECTS) {
+			continue;
+		}
+
+		if (parse_create_prop(&p_prop) >= 0) {
+			mprintf(("Prop %s spawned on its cue\n", p_prop.name));
+		}
+	}
+
+	for (int i = 0; i < static_cast<int>(Props.size()); i++) {
+		if (!Props[i].has_value()) {
+			continue;
+		}
+
+		auto& propp = *Props[i];
+		auto objp = &Objects[propp.objnum];
+		if (objp->flags[Object::Object_Flags::Should_be_dead]) {
+			continue;
+		}
+
+		if (eval_sexp(propp.despawn_cue)) {
 			if (!propp.despawn_timestamp.isValid()) {
 				propp.despawn_timestamp = _timestamp(propp.despawn_delay * MILLISECONDS_PER_SECOND);
 			}
-			if (!timestamp_elapsed(propp.despawn_timestamp)) {
-				continue;
+			if (timestamp_elapsed(propp.despawn_timestamp)) {
+				objp->flags.set(Object::Object_Flags::Should_be_dead);
+				prop_cleanup(i);
+				mprintf(("Prop %s despawned on its cue\n", propp.prop_name));
 			}
-
-			propp.objh.objp()->flags.set(Object::Object_Flags::Should_be_dead);
-			propp.status = PropStatus::EXITED;
-			mprintf(("Prop %s despawned on its cue\n", propp.name));
 		}
 	}
 }

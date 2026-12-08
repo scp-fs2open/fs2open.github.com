@@ -218,6 +218,11 @@ bool PropEditorDialogModel::setPropName(const SCP_string& name) {
 		return false;
 	}
 
+	// keep the prop registry in sync
+	int entry_index = prop_registry_get_index(prp->prop_name);
+	if (entry_index >= 0)
+		prop_registry_rename(entry_index, trimmed.c_str(), true);
+
 	strcpy_s(prp->prop_name, trimmed.c_str());
 	_propName = trimmed;
 	set_modified();
