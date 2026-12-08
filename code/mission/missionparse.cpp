@@ -2057,7 +2057,7 @@ void parse_briefing(mission * /*pm*/, int flags)
 				bi->model_instance_num = -1;
 
 				// Goober5000 - import
-				if (flags & MPF_IMPORT_FSM)
+				if ((flags & MPF_IMPORT_FSM) && bi->ship_class >= 0)
 				{
 					// the Faustus is a largeship
 					if (!strnicmp(Ship_info[bi->ship_class].name, "GTSC Faustus", 12))
