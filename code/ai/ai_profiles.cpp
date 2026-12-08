@@ -1006,7 +1006,7 @@ void ai_profile_t::reset()
 		flags.set(AI::Profile_Flags::Fix_bay_speed_ramp);
 		flags.set(AI::Profile_Flags::Fix_stale_ai_order_state);
 	}
-	if (mod_supports_version(26, 4, 0)) {
+	if (mod_supports_version(27, 0, 0)) {
 		flags.set(AI::Profile_Flags::Fix_filtered_chase_achievability);
 		flags.set(AI::Profile_Flags::Fix_autoaim);
 	}
