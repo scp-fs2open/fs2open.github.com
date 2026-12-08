@@ -28,7 +28,7 @@ char Voice_abbrev_debriefing[NAME_LENGTH];
 char Voice_abbrev_message[NAME_LENGTH];
 char Voice_abbrev_mission[NAME_LENGTH];
 bool Voice_no_replace_filenames;
-char Voice_script_entry_format[NOTES_LENGTH];
+SCP_string Voice_script_entry_format;
 int Voice_export_selection; // 0=everything, 1=cmd brief, 2=brief, 3=debrief, 4=messages
 bool Voice_group_messages;
 

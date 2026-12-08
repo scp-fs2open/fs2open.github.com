@@ -2576,7 +2576,7 @@ int Fred_mission_save::save_mission_info()
 
 	required_string_fred("$Notes:");
 	parse_comments();
-	fout("\n%s", The_mission.notes);
+	fout("\n%s", coalesce(The_mission.notes.get(), ""));
 
 	required_string_fred("$End Notes:");
 	parse_comments(0);
@@ -2584,7 +2584,7 @@ int Fred_mission_save::save_mission_info()
 	// XSTR
 	required_string_fred("$Mission Desc:");
 	parse_comments(2);
-	fout_ext("\n", "%s", The_mission.mission_desc);
+	fout_ext("\n", "%s", coalesce(The_mission.mission_desc.get(), ""));
 	fout("\n");
 
 	required_string_fred("$end_multi_text");
