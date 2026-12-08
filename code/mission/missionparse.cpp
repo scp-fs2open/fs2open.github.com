@@ -9769,10 +9769,7 @@ bool check_for_26_3_data()
 	}
 
 	// an older engine stops at the $Editor Layers: and $Hidden Editor Layers: lines
-	if (mission_needs_layer_lists())
-		return true;
-
-	return false;
+	return mission_needs_layer_lists();
 }
 
 bool mission_needs_layer_lists()
