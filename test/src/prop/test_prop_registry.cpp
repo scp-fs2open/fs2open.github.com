@@ -14,6 +14,7 @@ class PropRegistryTest : public ::testing::Test {
 	void TearDown() override
 	{
 		props_level_close();
+		Fred_running = 0;
 	}
 
 	// the state prop_create leaves behind; prop_create itself needs a model file
@@ -194,7 +195,20 @@ TEST_F(PropRegistryTest, editor_never_gives_a_name_back_to_a_deleted_prop)
 	int second = add_present_prop("Rock 0", 4);
 	prop_cleanup(second);
 	EXPECT_EQ(prop_registry_get_index("Rock 0"), -1);
-	Fred_running = 0;
+}
+
+// when the first of two props named alike leaves while the second is still waiting, the name goes to the waiting one
+// and sexps that found the first must stop trusting it
+TEST_F(PropRegistryTest, name_given_to_a_waiting_duplicate_stops_sexps_trusting_their_cache)
+{
+	int first = add_present_prop("Crate", 3);
+	Prop_registry.emplace_back("Crate");
+	Prop_registry.back().status = PropStatus::NOT_YET_PRESENT;
+	int waiting_entry = static_cast<int>(Prop_registry.size()) - 1;
+
+	prop_cleanup(first);
+	EXPECT_EQ(prop_registry_get_index("Crate"), waiting_entry);
+	EXPECT_TRUE(Prop_registry_names_moved);
 }
 
 } // namespace

@@ -76,7 +76,7 @@ prop* prop_registry_entry::propp() const
 
 SCP_vector<prop_registry_entry> Prop_registry;
 SCP_unordered_map<SCP_string, int, SCP_string_lcase_hash, SCP_string_lcase_equal_to> Prop_registry_map;
-// sexps cache the prop a name found, which a rename can make stale
+// sexps cache the prop a name found, which a name moved by a rename or given back makes stale
 bool Prop_registry_names_moved = false;
 
 int prop_registry_get_index(const char* name)
