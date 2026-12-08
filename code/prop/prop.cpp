@@ -149,7 +149,7 @@ static void prop_registry_return_name(const char* name, int leaving_index)
 
 PropStatus parsed_prop_status(const parsed_prop& p_prop)
 {
-	// a client can get a prop packet after its level has closed, which empties the registry before Parse_props
+	// a client can get a prop packet after its level has closed, when the registry is empty but Parse_props is not
 	if (!SCP_vector_inbounds(Prop_registry, p_prop.registry_index))
 		return PropStatus::EXITED;
 
