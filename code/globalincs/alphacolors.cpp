@@ -35,7 +35,7 @@ color Color_orange;
 color Color_ui_light_green, Color_ui_green;
 color Color_ui_light_pink, Color_ui_pink;
 
-color Brief_color_red, Brief_color_green, Brief_color_legacy_neutral;
+color Brief_color_hostile, Brief_color_friendly, Brief_color_neutral;
 
 char default_fiction_viewer_color = 'w';
 char default_command_briefing_color = 'w';
@@ -189,9 +189,9 @@ color* DEFAULT_TAG_COLORS[DEFAULT_TAGS] = {
 	&Color_green,
 	&Color_yellow,
 	&Color_blue,
-	&Brief_color_green,
-	&Brief_color_red,
-	&Brief_color_legacy_neutral,
+	&Brief_color_friendly,
+	&Brief_color_hostile,
+	&Brief_color_neutral,
 	&Color_bright_blue,
 	&Color_bright_green,
 	&Color_bright_red,
@@ -561,15 +561,15 @@ void parse_everything_else(const char *filename)
 					break;
 				case 1:	// +Friendly
 					required_string("+Friendly");
-					Tagged_Colors[tag] = &Brief_color_green;
+					Tagged_Colors[tag] = &Brief_color_friendly;
 					break;
 				case 2:	// +Hostile
 					required_string("+Hostile");
-					Tagged_Colors[tag] = &Brief_color_red;
+					Tagged_Colors[tag] = &Brief_color_hostile;
 					break;
 				case 3:	// +Neutral
 					required_string("+Neutral");
-					Tagged_Colors[tag] = &Brief_color_legacy_neutral;
+					Tagged_Colors[tag] = &Brief_color_neutral;
 					break;
 				case -1:
 					// -noparseerrors is set
