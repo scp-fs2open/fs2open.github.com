@@ -26,6 +26,8 @@ PropEditorDialog::PropEditorDialog(FredView* parent, EditorViewport* viewport)
 	connect(prevShortcut, &QShortcut::activated, this, [this] { ui->prevButton->click(); });
 
 	ui->propNameLineEdit->setMaxLength(NAME_LENGTH - 1);
+	ui->spawnDelaySpinBox->setMaximum(MAX_PROP_CUE_DELAY);
+	ui->despawnDelaySpinBox->setMaximum(MAX_PROP_CUE_DELAY);
 
 	ui->spawnCueTree->initializeEditor(viewport->editor, nullptr, viewport);
 	ui->despawnCueTree->initializeEditor(viewport->editor, nullptr, viewport);

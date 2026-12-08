@@ -12,6 +12,9 @@
 
 #define MAX_PROP_DETAIL_LEVELS    MAX_SHIP_DETAIL_LEVELS
 
+// in seconds; the timers count milliseconds in an int
+#define MAX_PROP_CUE_DELAY        99999
+
 typedef struct prop_info {
 	SCP_string name;                                            // Prop name
 	int category_index;                                         // Index of the category this prop belongs to, -1 if it doesn't belong to any category

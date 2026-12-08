@@ -5218,17 +5218,6 @@ void parse_wing(mission *pm)
 	// Goober5000 - wing creation stuff moved to post_process_ships_wings
 }
 
-static int parse_prop_delay(const char* which, const char* prop_name)
-{
-	int delay;
-	stuff_int(&delay);
-	if (delay < 0) {
-		parse_warning_or_record("%s delay on prop %s cannot be negative; corrected to 0.", which, prop_name);
-		delay = 0;
-	}
-	return delay;
-}
-
 // Per-prop field handling here MUST stay in sync with:
 //   Fred_mission_save::save_props() in missionsave.cpp
 //   clone_prop_instance_data() in missioneditor/objectduplication.cpp
@@ -5293,33 +5282,32 @@ void parse_prop(mission* /*pm*/)
 		}
 	}
 
-	// files from other builds may write these keys in another order
-	int key;
-	bool seen[4] = {};
-	char* key_start = Mp;
-	while ((key = optional_string_one_of(4, "+Spawn Cue:", "+Spawn Delay:", "+Despawn Cue:", "+Despawn Delay:")) >= 0) {
-		// a repeated key would overwrite (and leak) the first one; left unread, it gets the usual parse error
-		if (seen[key]) {
-			Mp = key_start;
-			break;
-		}
-		seen[key] = true;
+	if (optional_string("+Spawn Cue:")) {
+		p.spawn_cue = get_sexp_main();
+	}
 
-		switch (key) {
-		case 0:
-			p.spawn_cue = get_sexp_main();
-			break;
-		case 1:
-			p.spawn_delay = parse_prop_delay("Spawn", p.name);
-			break;
-		case 2:
-			p.despawn_cue = get_sexp_main();
-			break;
-		default:
-			p.despawn_delay = parse_prop_delay("Despawn", p.name);
-			break;
+	if (optional_string("+Spawn Delay:")) {
+		stuff_int(&p.spawn_delay);
+		if (p.spawn_delay < 0 || p.spawn_delay > MAX_PROP_CUE_DELAY) {
+			parse_warning_or_record("Spawn delay on prop %s must be from 0 to %d; corrected.",
+				p.name,
+				MAX_PROP_CUE_DELAY);
+			CLAMP(p.spawn_delay, 0, MAX_PROP_CUE_DELAY);
 		}
-		key_start = Mp;
+	}
+
+	if (optional_string("+Despawn Cue:")) {
+		p.despawn_cue = get_sexp_main();
+	}
+
+	if (optional_string("+Despawn Delay:")) {
+		stuff_int(&p.despawn_delay);
+		if (p.despawn_delay < 0 || p.despawn_delay > MAX_PROP_CUE_DELAY) {
+			parse_warning_or_record("Despawn delay on prop %s must be from 0 to %d; corrected.",
+				p.name,
+				MAX_PROP_CUE_DELAY);
+			CLAMP(p.despawn_delay, 0, MAX_PROP_CUE_DELAY);
+		}
 	}
 
 	// if idx is still -1 then we have an empty props.tbl so we parse

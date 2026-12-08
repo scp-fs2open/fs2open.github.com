@@ -236,8 +236,15 @@ int prop_dlg::update_data(int redraw)
 			}
 		}
 
-		int spawn_delay = (m_spawn_delay > 0) ? m_spawn_delay : 0;
-		int despawn_delay = (m_despawn_delay > 0) ? m_despawn_delay : 0;
+		int spawn_delay = m_spawn_delay;
+		int despawn_delay = m_despawn_delay;
+		CLAMP(spawn_delay, 0, MAX_PROP_CUE_DELAY);
+		CLAMP(despawn_delay, 0, MAX_PROP_CUE_DELAY);
+		if (spawn_delay != m_spawn_delay || despawn_delay != m_despawn_delay) {
+			m_spawn_delay = spawn_delay;
+			m_despawn_delay = despawn_delay;
+			UpdateData(FALSE);
+		}
 		if (spawn_delay != prp->spawn_delay || despawn_delay != prp->despawn_delay) {
 			prp->spawn_delay = spawn_delay;
 			prp->despawn_delay = despawn_delay;
