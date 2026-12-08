@@ -7677,7 +7677,10 @@ void spawn_child_weapons(object *objp, int spawn_index_override)
 		parent_shipp = &Ships[Objects[parent_num].instance];
 	starting_sig = 0;
 
-	if ( Game_mode & GM_MULTIPLAYER ) {	 	
+	// beams have no network signature, so there are no reserved slots for their children
+	bool use_reserved_sigs = (Game_mode & GM_MULTIPLAYER) && (objp->type == OBJ_WEAPON);
+
+	if ( use_reserved_sigs ) {
 		// get the next network signature and save it.  Set the next usable network signature to be
 		// the passed in objects signature + 1.  We "reserved" N of these slots when we created objp
 		// for it's spawned children.
@@ -7831,7 +7834,7 @@ void spawn_child_weapons(object *objp, int spawn_index_override)
 	}
 
 	// in multiplayer, reset the next network signature to the one that was saved.
-	if ( Game_mode & GM_MULTIPLAYER ){ 
+	if ( use_reserved_sigs ){
 		multi_set_network_signature( starting_sig, MULTI_SIG_NON_PERMANENT );
 	} 
 }
