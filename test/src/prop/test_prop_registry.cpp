@@ -139,4 +139,31 @@ TEST_F(PropRegistryTest, released_name_returns_to_a_waiting_prop)
 	EXPECT_EQ(prop_registry_get_index("Gamma"), waiting_entry);
 }
 
+// a present prop of that name gets a released name before a waiting one, and a name whose only other holder has left
+// points back at it, so sexps still see that prop as gone
+TEST_F(PropRegistryTest, released_name_prefers_present_then_waiting_then_exited)
+{
+	Prop_registry.emplace_back("Delta");
+	int waiting_entry = static_cast<int>(Prop_registry.size()) - 1;
+	Prop_registry[waiting_entry].status = PropStatus::NOT_YET_PRESENT;
+	int owner = add_present_prop("Delta", 4);
+	int borrower = add_present_prop("Alpha", 3);
+
+	prop_registry_rename(prop_registry_get_index_of(borrower), "Delta", true);
+	strcpy_s(Props[borrower]->prop_name, "Delta");
+	prop_cleanup(borrower);
+	EXPECT_EQ(prop_name_lookup("Delta"), owner);
+
+	prop_cleanup(owner);
+	EXPECT_EQ(prop_registry_get_index("Delta"), waiting_entry);
+
+	Prop_registry[waiting_entry].status = PropStatus::EXITED;
+	int second = add_present_prop("Epsilon", 5);
+	prop_registry_rename(prop_registry_get_index_of(second), "Delta", true);
+	prop_registry_rename(prop_registry_get_index_of(second), "Epsilon", true);
+	auto delta = prop_registry_get("Delta");
+	ASSERT_NE(delta, nullptr);
+	EXPECT_EQ(delta->status, PropStatus::EXITED);
+}
+
 } // namespace
