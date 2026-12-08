@@ -485,6 +485,7 @@ void ssm_process()
 							weapon_objnum = weapon_create(&moveup->sinfo.start_pos[idx], &orient, si->weapon_info_index, -1, -1, true);
 
 							if (weapon_objnum >= 0) {
+								// set after weapon_create(), so the On Weapon Created hook sees the default team, and any team the hook sets is overwritten
 								Weapons[Objects[weapon_objnum].instance].team = moveup->sinfo.ssm_team;
 								if (target_objp != nullptr)
 									weapon_set_tracking_info(weapon_objnum, -1, OBJ_INDEX(target_objp), 1);
