@@ -70,6 +70,7 @@
 #include "menuui/mainhallmenu.h"
 #include "debugconsole/console.h"
 #include "network/multi_mdns.h"
+#include "globalincs/utility.h"
 
 #include <algorithm>
 
@@ -160,13 +161,8 @@ void multi_common_move_to_bottom()
 
 void multi_common_set_text(const char *str,int auto_scroll)
 {
-	// make sure it fits
-	// store the entire string as well
-	if(strlen(str) >= MULTI_COMMON_MAX_TEXT){
-		return ;
-	} else {
-		strcpy_s(Multi_common_all_text,str);
-	}
+	// store the entire string as well, truncated if it doesn't fit
+	strncpy_s(Multi_common_all_text, str, MULTI_COMMON_MAX_TEXT - 1);
 	
 	// split the whole thing up
 	multi_common_split_text();
@@ -4861,7 +4857,7 @@ void multi_create_list_set_item(int abs_index, int mode) {
 
 			int rc = get_mission_info(first_mission.c_str(), mp, true);
 
-			if (!rc && strlen(mp->mission_desc)) {
+			if (!rc && !mp->mission_desc.empty()) {
 				Multi_netgame_common_description += mp->mission_desc;
 			} else {
 				Multi_netgame_common_description += "No description available.";
@@ -8709,7 +8705,8 @@ void multi_maybe_set_mission_loop()
 	if ( (Campaign.missions[cur].flags & CMISSION_FLAG_HAS_LOOP) && (Campaign.loop_mission != -1) && !require_repeat_mission ) {
 
 		char buffer[512];
-		debrief_assemble_optional_mission_popup_text(buffer, Campaign.missions[cur].mission_branch_desc);
+		const auto &desc = Campaign.missions[cur].mission_branch_desc;
+		debrief_assemble_optional_mission_popup_text(buffer, desc.empty() ? nullptr : desc.c_str());
 
 		int choice = popup(0 , 2, POPUP_NO, POPUP_YES, buffer);
 		if (choice == 1) {

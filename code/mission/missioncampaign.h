@@ -89,17 +89,17 @@ class cmission
 {
 public:
 	char				*name = nullptr;		// name of the mission
-	char				*notes = nullptr;		// mission notes for mission (used by Fred)
-	char				briefing_cutscene[NAME_LENGTH] = {};	// name of the cutscene to be played before this mission
+	SCP_string notes;							// mission notes for mission (used by Fred)
+	SCP_string briefing_cutscene;				// name of the cutscene to be played before this mission
 	int				formula = -1;				// sexpression used to determine mission branching.
-	int				completed = 0;			// has the player completed this mission
+	bool			completed = false;		// has the player completed this mission
 	SCP_vector<mgoal> goals;				// vector of mgoals which has the goal completion status
 	SCP_vector<mevent> events;				// vector of mevents which has the event completion status
 	SCP_vector<sexp_variable> variables;	// vector of sexp_variables (of num_variables size) containing mission-persistent variables - Goober5000
 	int				mission_loop_formula = -1;	// formula to determine whether to allow a side loop
-	char			*mission_branch_desc = nullptr;	// message in popup
-	char			*mission_branch_brief_anim = nullptr;
-	char			*mission_branch_brief_sound = nullptr;
+	SCP_string mission_branch_desc;				// text describing mission loop
+	SCP_string mission_branch_brief_anim;
+	SCP_string mission_branch_brief_sound;
 	int				level = 0;				// what level of the tree it's on (Fred)
 	int				pos = 0;				// what x position on level it's on (Fred)
 	int				flags = 0;
@@ -145,9 +145,9 @@ public:
 extern campaign Campaign;
 
 // campaign wasn't ended
-extern int Campaign_ending_via_supernova;
+extern bool Campaign_ending_via_supernova;
 
-// extern'ed so the mission loading can get a list of campains.  Only use this
+// extern'ed so the mission loading can get a list of campaigns.  Only use this
 // data after mission_campaign_build_list() is called
 extern SCP_vector<SCP_string> Campaign_names;
 extern SCP_vector<SCP_string> Campaign_file_names;
@@ -189,7 +189,7 @@ extern void mission_campaign_mission_over( bool do_next_mission = true );
 // frees all memory at game close time
 extern void mission_campaign_clear( void );
 
-// frees and nulls a mission's five vm_strdup'd strings (name, notes, and the
+// frees and nulls a mission's strings (name, notes, briefing cutscene, and the
 // three mission-branch strings)
 extern void mission_campaign_free_mission_strings(cmission &cm);
 

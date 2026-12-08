@@ -21,6 +21,7 @@
 #include "InitialShips.h"
 #include "mission/missionparse.h"
 #include "parse/parselo.h"
+#include "utils/string_utils.h"
 
 #ifdef _DEBUG
 #undef THIS_FILE
@@ -217,9 +218,9 @@ void campaign_tree_wnd::OnCpgnFileSave()
 			src.node,
 			src.is_mission_loop,
 			src.is_mission_fork,
-			src.mission_branch_txt,
-			src.mission_branch_brief_anim,
-			src.mission_branch_brief_sound
+			src.mission_branch_txt.empty() ? nullptr : src.mission_branch_txt.c_str(),
+			src.mission_branch_brief_anim.empty() ? nullptr : src.mission_branch_brief_anim.c_str(),
+			src.mission_branch_brief_sound.empty() ? nullptr : src.mission_branch_brief_sound.c_str()
 		});
 	}
 
@@ -284,9 +285,9 @@ void campaign_tree_wnd::OnCpgnFileSaveAs()
 				src.node,
 				src.is_mission_loop,
 				src.is_mission_fork,
-				src.mission_branch_txt,
-				src.mission_branch_brief_anim,
-				src.mission_branch_brief_sound
+				src.mission_branch_txt.empty() ? nullptr : src.mission_branch_txt.c_str(),
+				src.mission_branch_brief_anim.empty() ? nullptr : src.mission_branch_brief_anim.c_str(),
+				src.mission_branch_brief_sound.empty() ? nullptr : src.mission_branch_brief_sound.c_str()
 			});
 		}
 

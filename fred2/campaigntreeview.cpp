@@ -43,9 +43,9 @@ void init_link(campaign_tree_link &link, int from, int to)
 	link.to_pos = -1;
 	link.is_mission_loop = false;
 	link.is_mission_fork = false;
-	link.mission_branch_txt = nullptr;
-	link.mission_branch_brief_anim = nullptr;
-	link.mission_branch_brief_sound = nullptr;
+	link.mission_branch_txt.clear();
+	link.mission_branch_brief_anim.clear();
+	link.mission_branch_brief_sound.clear();
 	link.p1 = CPoint();
 	link.p2 = CPoint();
 }
@@ -560,43 +560,22 @@ void campaign_tree_view::OnLButtonDown(UINT nFlags, CPoint point)
 		if ( (Cur_campaign_link >= 0) && (Links[Cur_campaign_link].is_mission_loop || Links[Cur_campaign_link].is_mission_fork)) {
 			// HACK!!  UPDATE mission loop/fork desc before changing selections
 			// save mission loop/fork desc
-			char buffer[MISSION_DESC_LENGTH];
+			CString buffer;
 			box = (CEdit *) Campaign_tree_formp->GetDlgItem(IDC_MISSION_LOOP_DESC);
-			box->GetWindowText(buffer, MISSION_DESC_LENGTH);
-			if (strlen(buffer)) {
-				if (Links[Cur_campaign_link].mission_branch_txt) {
-					free(Links[Cur_campaign_link].mission_branch_txt);
-				}
-				Links[Cur_campaign_link].mission_branch_txt = strdup(buffer);
-			} else {
-				Links[Cur_campaign_link].mission_branch_txt = NULL;
-			}
+			box->GetWindowText(buffer);
+			Links[Cur_campaign_link].mission_branch_txt = (LPCTSTR)buffer;
 
 			// HACK!!  UPDATE mission loop/fork desc before changing selections
-			// save mission loop/fork desc			
+			// save mission loop/fork desc
 			box = (CEdit *) Campaign_tree_formp->GetDlgItem(IDC_LOOP_BRIEF_ANIM);
-			box->GetWindowText(buffer, MISSION_DESC_LENGTH);
-			if (strlen(buffer)) {
-				if (Links[Cur_campaign_link].mission_branch_brief_anim) {
-					free(Links[Cur_campaign_link].mission_branch_brief_anim);
-				}
-				Links[Cur_campaign_link].mission_branch_brief_anim = strdup(buffer);
-			} else {
-				Links[Cur_campaign_link].mission_branch_brief_anim = NULL;
-			}
+			box->GetWindowText(buffer);
+			Links[Cur_campaign_link].mission_branch_brief_anim = (LPCTSTR)buffer;
 
 			// HACK!!  UPDATE mission loop/fork desc before changing selections
-			// save mission loop/fork desc			
+			// save mission loop/fork desc
 			box = (CEdit *) Campaign_tree_formp->GetDlgItem(IDC_LOOP_BRIEF_SOUND);
-			box->GetWindowText(buffer, MISSION_DESC_LENGTH);
-			if (strlen(buffer)) {
-				if (Links[Cur_campaign_link].mission_branch_brief_sound) {
-					free(Links[Cur_campaign_link].mission_branch_brief_sound);
-				}
-				Links[Cur_campaign_link].mission_branch_brief_sound = strdup(buffer);
-			} else {
-				Links[Cur_campaign_link].mission_branch_brief_sound = NULL;
-			}
+			box->GetWindowText(buffer);
+			Links[Cur_campaign_link].mission_branch_brief_sound = (LPCTSTR)buffer;
 		}
 		Mission_dragging = Cur_campaign_mission = Cur_campaign_link = -1;
 		for (i = 0; i < sz2i(Campaign.missions.size()); i++)
@@ -613,12 +592,10 @@ void campaign_tree_view::OnLButtonDown(UINT nFlags, CPoint point)
 					Campaign.missions[Cur_campaign_mission].flags &= ~CMISSION_FLAG_FRED_LOAD_PENDING;
 				}
 
-				if (Campaign.missions[Cur_campaign_mission].notes) {
-					convert_multiline_string(str, Campaign.missions[Cur_campaign_mission].notes);
-					box = (CEdit *) Campaign_tree_formp->GetDlgItem(IDC_HELP_BOX);
-					if (box)
-						box->SetWindowText(str);
-				}
+				convert_multiline_string(str, Campaign.missions[Cur_campaign_mission].notes);
+				box = (CEdit *) Campaign_tree_formp->GetDlgItem(IDC_HELP_BOX);
+				if (box)
+					box->SetWindowText(str);
 
 				Campaign_tree_formp->mission_selected(Cur_campaign_mission);
 				break;
@@ -987,8 +964,8 @@ BOOL campaign_tree_view::OnDrop(COleDataObject* pDataObject, DROPEFFECT dropEffe
 	cm->name = strdup(pData);
 	cm->formula = Locked_sexp_true;
 	cm->flags |= CMISSION_FLAG_FRED_LOAD_PENDING;
-	cm->notes = NULL;
-	cm->briefing_cutscene[0] = 0;
+	cm->notes.clear();
+	cm->briefing_cutscene.clear();
 	const int new_mission_idx = sz2i(Campaign.missions.size()) - 1;
 	for (i = 0; i < new_mission_idx; i++)
 		if ((Campaign.missions[i].level == level) && (Campaign.missions[i].pos + 1 == pos)) {
@@ -1082,8 +1059,8 @@ void campaign_tree_view::drop_mission(int m, CPoint point)
 	cm->name = strdup(name);
 	cm->formula = Locked_sexp_true;
 	cm->flags |= CMISSION_FLAG_FRED_LOAD_PENDING;
-	cm->notes = NULL;
-	cm->briefing_cutscene[0] = 0;
+	cm->notes.clear();
+	cm->briefing_cutscene.clear();
 	const int new_mission_idx = sz2i(Campaign.missions.size()) - 1;
 	for (i = 0; i < new_mission_idx; i++)
 		if ((Campaign.missions[i].level == level) && (Campaign.missions[i].pos + 1 == pos)) {
@@ -1298,9 +1275,9 @@ void campaign_tree_view::remove_mission(int m)
 	Elements[m] = Elements[z];
 
 	// free the removed mission's strings before its slot is overwritten; the
-	// vacated last slot, whose pointers now alias slot m's strings, is then popped
+	// vacated last slot, whose name pointer now aliases slot m's name, is then popped
 	mission_campaign_free_mission_strings(Campaign.missions[m]);
-	Campaign.missions[m] = Campaign.missions[z];
+	Campaign.missions[m] = std::move(Campaign.missions[z]);
 	Elements.pop_back();
 	Campaign.missions.pop_back();
 	if (m == Cur_campaign_mission) {

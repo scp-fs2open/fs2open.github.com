@@ -407,8 +407,8 @@ bool Editor::loadMission(const std::string& mission_name, int flags) {
 		time_to_mission_info_string(timeinfo, The_mission.created, DATE_TIME_LENGTH - 1);
 		strcpy_s(The_mission.modified, The_mission.created);
 
-		strcpy_s(The_mission.notes, "This is a FRED2_OPEN created mission.");
-		strcpy_s(The_mission.mission_desc, "Put mission description here");
+		The_mission.notes = "This is a FRED2_OPEN created mission.";
+		The_mission.mission_desc = "Put mission description here";
 		The_mission.fred_hidden_layers.clear();
 
 		for (auto& viewport : _viewports) {
@@ -533,8 +533,8 @@ void Editor::clearMission(bool fast_reload) {
 	The_mission.author = userName;
 	time_to_mission_info_string(timeinfo, The_mission.created, DATE_TIME_LENGTH - 1);
 	strcpy_s(The_mission.modified, The_mission.created);
-	strcpy_s(The_mission.notes, "This is a FRED2_OPEN created mission.");
-	strcpy_s(The_mission.mission_desc, "Put mission description here");
+	The_mission.notes = "This is a FRED2_OPEN created mission.";
+	The_mission.mission_desc = "Put mission description here";
 	apply_default_custom_data(&The_mission);
 
 	// reset alternate name & callsign stuff
