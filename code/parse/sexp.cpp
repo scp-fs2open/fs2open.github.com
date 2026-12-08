@@ -27797,6 +27797,7 @@ void sexp_manipulate_colgroup(int node, bool add_to_group)
 	int colgroup_id = 0;
 	const ship_registry_entry* ship_entry = nullptr;
 	const prop_registry_entry* prop_entry = nullptr;
+	int prop_index = -1;
 	SCP_string name;
 
 	// Ship
@@ -27820,6 +27821,7 @@ void sexp_manipulate_colgroup(int node, bool add_to_group)
 			colgroup_id = (prop_entry->has_objp()) ? prop_entry->objp()->collision_group_id
 												   : prop_entry->p_propp()->collision_group_id;
 			name = prop_entry->name;
+			prop_index = static_cast<int>(prop_entry - Prop_registry.data());
 		} else { // Not a prop or a ship so warn and return
 			Warning(LOCATION, "Invalid object %s specified in manipulate-colgroup SEXP", CTEXT(node));
 			return;
@@ -27863,6 +27865,11 @@ void sexp_manipulate_colgroup(int node, bool add_to_group)
 
 	// Apply it to prop
 	if (prop_entry) {
+		// a group argument can run Lua that creates a prop and moves the registry, so the entry is found again
+		prop_entry = &Prop_registry[prop_index];
+		if (prop_entry->status == PropStatus::EXITED)
+			return;
+
 		if (prop_entry->has_objp()) {
 			prop_entry->objp()->collision_group_id = colgroup_id;
 		} else {
