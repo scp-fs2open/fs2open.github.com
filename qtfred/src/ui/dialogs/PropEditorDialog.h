@@ -32,8 +32,8 @@ class PropEditorDialog : public QDialog {
 	EditorViewport* _viewport;
 
 	SCP_vector<int> _loadedProps;
-	int _loadedSpawnCue = -1;
-	int _loadedDespawnCue = -1;
+	SCP_string _loadedSpawnCue;
+	SCP_string _loadedDespawnCue;
 
 	void initializeUi();
 	void updateUi();

@@ -1946,6 +1946,12 @@ int internal_integrity_check()
 				Int3();
 		}
 
+	for (const auto& propp : Props)
+		if (propp.has_value()) {
+			verify_sexp_tree(propp->spawn_cue);
+			verify_sexp_tree(propp->despawn_cue);
+		}
+
 	return 0;
 }
 

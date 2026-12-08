@@ -5,6 +5,7 @@
 #include <globalincs/globals.h>
 #include <globalincs/linklist.h>
 #include <object/object.h>
+#include <parse/parselo.h>
 #include <prop/prop.h>
 #include <ui/util/SignalBlockers.h>
 #include <ui/util/menu.h>
@@ -14,6 +15,12 @@
 #include <QShortcut>
 
 namespace fso::fred::dialogs {
+
+static SCP_string cueText(int cue) {
+	SCP_string text;
+	convert_sexp_to_string(text, cue, SEXP_SAVE_MODE);
+	return text;
+}
 
 PropEditorDialog::PropEditorDialog(FredView* parent, EditorViewport* viewport)
 	: QDialog(parent), ui(new ::Ui::PropEditorDialog()), _model(new PropEditorDialogModel(this, viewport)), _viewport(viewport) {
@@ -33,11 +40,11 @@ PropEditorDialog::PropEditorDialog(FredView* parent, EditorViewport* viewport)
 	ui->despawnCueTree->initializeEditor(viewport->editor, nullptr, viewport);
 	connect(ui->spawnCueTree, &sexp_tree_view::modified, this, [this] {
 		_model->setSpawnCue(ui->spawnCueTree->_model);
-		_loadedSpawnCue = _model->getSpawnCue();
+		_loadedSpawnCue = cueText(_model->getSpawnCue());
 	});
 	connect(ui->despawnCueTree, &sexp_tree_view::modified, this, [this] {
 		_model->setDespawnCue(ui->despawnCueTree->_model);
-		_loadedDespawnCue = _model->getDespawnCue();
+		_loadedDespawnCue = cueText(_model->getDespawnCue());
 	});
 	connect(ui->spawnCueTree, &sexp_tree_view::helpChanged, ui->cueHelpText, &QPlainTextEdit::setPlainText);
 	connect(ui->despawnCueTree, &sexp_tree_view::helpChanged, ui->cueHelpText, &QPlainTextEdit::setPlainText);
@@ -133,19 +140,21 @@ void PropEditorDialog::initializeUi() {
 }
 
 void PropEditorDialog::loadCueTrees() {
-	// the model reports every mission change, and reloading a tree the user is editing would collapse it
-	if (_loadedProps == _model->getSelectedProps() && _loadedSpawnCue == _model->getSpawnCue() &&
-		_loadedDespawnCue == _model->getDespawnCue()) {
+	// the model reports every mission change, and reloading a tree the user is editing would collapse it.
+	// The text is compared because a ship rename rewrites a cue without changing its node number.
+	auto spawnCue = cueText(_model->getSpawnCue());
+	auto despawnCue = cueText(_model->getDespawnCue());
+	if (_loadedProps == _model->getSelectedProps() && _loadedSpawnCue == spawnCue && _loadedDespawnCue == despawnCue) {
 		return;
 	}
 
 	_loadedProps = _model->getSelectedProps();
-	_loadedSpawnCue = _model->getSpawnCue();
-	_loadedDespawnCue = _model->getDespawnCue();
+	_loadedSpawnCue = spawnCue;
+	_loadedDespawnCue = despawnCue;
 
 	if (_model->hasValidSelection()) {
-		ui->spawnCueTree->load_tree(_loadedSpawnCue, "true");
-		ui->despawnCueTree->load_tree(_loadedDespawnCue, "false");
+		ui->spawnCueTree->load_tree(_model->getSpawnCue(), "true");
+		ui->despawnCueTree->load_tree(_model->getDespawnCue(), "false");
 		ui->spawnCueTree->expandAll();
 		ui->despawnCueTree->expandAll();
 	} else {
