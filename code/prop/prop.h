@@ -103,9 +103,14 @@ struct prop_registry_entry {
 	{
 		return objnum >= 0;
 	}
+	inline bool has_propp() const
+	{
+		return propnum >= 0;
+	}
 
 	parsed_prop* p_propp() const;
 	object* objp() const;
+	prop* propp() const;
 };
 
 extern bool Props_inited;

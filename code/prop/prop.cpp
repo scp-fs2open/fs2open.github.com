@@ -68,6 +68,12 @@ object* prop_registry_entry::objp() const
 	return &Objects[objnum];
 }
 
+prop* prop_registry_entry::propp() const
+{
+	Assertion(has_propp(), "prop_registry_entry::propp() was called on a prop entry that does not have a prop");
+	return prop_id_lookup(propnum);
+}
+
 SCP_vector<prop_registry_entry> Prop_registry;
 SCP_unordered_map<SCP_string, int, SCP_string_lcase_hash, SCP_string_lcase_equal_to> Prop_registry_map;
 
