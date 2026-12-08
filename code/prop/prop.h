@@ -13,7 +13,7 @@
 #define MAX_PROP_DETAIL_LEVELS    MAX_SHIP_DETAIL_LEVELS
 
 // in seconds; the timers count milliseconds in an int
-#define MAX_PROP_CUE_DELAY        99999
+constexpr int MAX_PROP_CUE_DELAY = 99999;
 
 typedef struct prop_info {
 	SCP_string name;                                            // Prop name
