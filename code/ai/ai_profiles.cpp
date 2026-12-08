@@ -677,13 +677,7 @@ void parse_ai_profiles_tbl(const char *filename)
 				}
 
 				if (optional_string("$strafe distance from target bounding box:")) {
-					float box_dist;
-					stuff_float(&box_dist);
-					if (box_dist > 0.0f) {
-						profile->strafe_retreat_box_dist = box_dist;
-					} else {
-						mprintf(("Warning: \"$strafe distance from target bounding box:\" should be > 0 (read %f). Value will not be used.\n", box_dist));
-					}
+					stuff_float(&profile->strafe_retreat_box_dist);
 				}
 
 				if (optional_string("$strafe stops after time unhit:")) {

@@ -17,7 +17,6 @@
 #include "io/timer.h"
 #include "math/staticrand.h"
 #include "mission/missionparse.h"
-#include "model/model.h"
 #include "object/objcollide.h"
 #include "object/object.h"
 #include "ship/afterburner.h"
@@ -1435,8 +1434,8 @@ void ai_big_attack_get_data(vec3d *enemy_pos, float *dist_to_enemy, float *dot_t
 	*enemy_pos = predicted_enemy_pos;
 }
 
-// How far beyond En_objp's bounding box a strafe retreat goes. Under Fix_standard_strafe this is strafe_retreat_box_dist, pushed
-// out if needed so that a ship that far out cannot trip the collide time or collide distance check at its current speed.
+// How far beyond En_objp's bounding box a strafe retreat goes. Under Fix_standard_strafe, strafe_retreat_box_dist is a minimum:
+// the distance is pushed out if needed so that a ship that far out cannot trip the collide time or collide distance check at its current speed.
 static float ai_big_strafe_retreat_dist()
 {
 	const auto profile = The_mission.ai_profile();
@@ -1445,6 +1444,7 @@ static float ai_big_strafe_retreat_dist()
 	if (profile->flags[AI::Profile_Flags::Fix_standard_strafe]) {
 		float speed = Pl_objp->phys_info.speed;
 		float speed_to_dist_penalty = MAX(0.0f, speed - 50.0f);
+		retreat_dist = MAX(retreat_dist, 0.0f);
 		retreat_dist = MAX(retreat_dist, speed * profile->strafe_retreat_collide_time);
 		retreat_dist = MAX(retreat_dist, profile->strafe_retreat_collide_distance + speed_to_dist_penalty);
 	}
@@ -1452,28 +1452,17 @@ static float ai_big_strafe_retreat_dist()
 	return retreat_dist;
 }
 
-// Under Fix_standard_strafe, a retreat is done once Pl_objp is at least ai_big_strafe_retreat_dist() from En_objp's bounding box.
-// The goal point is at least that far out, so this still ends the retreat if a fast ship flies past the goal point.
-static bool ai_big_strafe_retreat_far_enough()
+// Under Fix_standard_strafe, a retreat is done once Pl_objp is as far from En_objp's bounding box as the goal point is.
+// This still ends the retreat if a fast ship flies past the goal point instead of within 70 units of it.
+static bool ai_big_strafe_retreat_far_enough(const vec3d *goal_point)
 {
 	if (!The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_standard_strafe])
 		return false;
-	if (En_objp == nullptr || En_objp->type != OBJ_SHIP)
-		return false;
 
-	const polymodel *pm = model_get(Ship_info[Ships[En_objp->instance].ship_info_index].model_num);
-	if (pm == nullptr)
-		return false;
-
-	// Pl_objp's position in En_objp's frame, and the nearest point of the box to it
-	vec3d rel, local, nearest;
-	vm_vec_sub(&rel, &Pl_objp->pos, &En_objp->pos);
-	vm_vec_rotate(&local, &rel, &En_objp->orient);
-	for (int i = 0; i < 3; ++i)
-		nearest.a1d[i] = MIN(MAX(local.a1d[i], pm->mins.a1d[i]), pm->maxs.a1d[i]);
-
-	float retreat_dist = ai_big_strafe_retreat_dist();
-	return vm_vec_dist_squared(&local, &nearest) >= retreat_dist * retreat_dist;
+	vec3d ship_box_pt, goal_box_pt;
+	get_nearest_bbox_point(En_objp, &Pl_objp->pos, &ship_box_pt);
+	get_nearest_bbox_point(En_objp, goal_point, &goal_box_pt);
+	return vm_vec_dist_squared(&Pl_objp->pos, &ship_box_pt) >= vm_vec_dist_squared(goal_point, &goal_box_pt);
 }
 
 // check to see if Pl_objp has gotten too close to attacking point.. if so, break off by entering
@@ -1810,7 +1799,7 @@ void ai_big_strafe_retreat1()
 	aip = &Ai_info[Ships[Pl_objp->instance].ai_index];
 
 	dist = vm_vec_dist_quick(&Pl_objp->pos, &aip->goal_point);
-	if ( dist < 70 || ai_big_strafe_retreat_far_enough() ) {
+	if ( dist < 70 || ai_big_strafe_retreat_far_enough(&aip->goal_point) ) {
 		aip->submode = AIS_STRAFE_POSITION;
 		aip->submode_start_time = Missiontime;
 //		nprintf(("Alan","Ship %s entering AIS_STRAFE_POSITION\n", Ships[aip->shipnum].ship_name));
@@ -1862,7 +1851,7 @@ void ai_big_strafe_retreat2()
 	}
 
 	dist = vm_vec_dist_quick(&Pl_objp->pos, &aip->goal_point);
-	if ( dist < 70 || ai_big_strafe_retreat_far_enough() ) {
+	if ( dist < 70 || ai_big_strafe_retreat_far_enough(&aip->goal_point) ) {
 		aip->submode = AIS_STRAFE_POSITION;
 		aip->submode_start_time = Missiontime;
 //		nprintf(("Alan","Ship %s entering AIS_STRAFE_POSITION\n", Ships[aip->shipnum].ship_name));
