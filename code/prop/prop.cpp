@@ -149,6 +149,10 @@ static void prop_registry_return_name(const char* name, int leaving_index)
 
 PropStatus parsed_prop_status(const parsed_prop& p_prop)
 {
+	// a client can get a prop packet after its level has closed, which empties the registry before Parse_props
+	if (!SCP_vector_inbounds(Prop_registry, p_prop.registry_index))
+		return PropStatus::EXITED;
+
 	const auto& entry = Prop_registry[p_prop.registry_index];
 	if (entry.pprop_num != static_cast<int>(&p_prop - Parse_props.data()))
 		return PropStatus::EXITED;

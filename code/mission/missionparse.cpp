@@ -5540,7 +5540,6 @@ void post_process_mission_props()
 			model_page_in_textures(pip.model_num);
 		}
 	}
-
 }
 
 void mission_eval_prop_cues()

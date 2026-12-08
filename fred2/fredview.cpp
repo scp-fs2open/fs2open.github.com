@@ -2802,7 +2802,6 @@ int CFREDView::global_error_check()
 		ptr = GET_NEXT(ptr);
 	}
 
-
 	if (t != Player_starts){
 		return internal_error("Total number of player ships is incorrect");
 	}

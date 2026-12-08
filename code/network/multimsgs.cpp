@@ -9480,10 +9480,12 @@ void process_prop_info_packet(ubyte* data, header* hinfo)
 
 	PACKET_SET_SIZE();
 
+	// Parse_props belongs to another mission until this one is loaded
+	if (MULTIPLAYER_MASTER || !Multi_mission_loaded) {
+		return;
+	}
+
 	if (packet_type == PROP_INFO_EXITED) {
-		if (MULTIPLAYER_MASTER || !Multi_mission_loaded) {
-			return;
-		}
 		if (!SCP_vector_inbounds(Parse_props, parsed_index)) {
 			mprintf(("Prop packet: a prop that left before this player joined is not in this mission file (index %d)\n",
 				parsed_index));
@@ -9503,8 +9505,8 @@ void process_prop_info_packet(ubyte* data, header* hinfo)
 		return;
 	}
 
-	// Parse_props belongs to another mission until this one is loaded, and props only get signatures from this pool
-	if (MULTIPLAYER_MASTER || !Multi_mission_loaded || signature < ASTEROID_SIG_MIN || signature >= ASTEROID_SIG_MAX) {
+	// props only get signatures from this pool
+	if (signature < ASTEROID_SIG_MIN || signature >= ASTEROID_SIG_MAX) {
 		return;
 	}
 
@@ -9519,7 +9521,6 @@ void process_prop_info_packet(ubyte* data, header* hinfo)
 		return;
 	}
 
-	const char* prop_name = name;
 	if (packet_type == PROP_INFO_SPAWN && !SCP_vector_inbounds(Parse_props, parsed_index)) {
 		prop_packet_dropped("(unknown mission prop)", signature, "this mission file has no such prop");
 		return;
@@ -9527,7 +9528,7 @@ void process_prop_info_packet(ubyte* data, header* hinfo)
 
 	prop_packet_step_signature_counter(signature);
 
-	// a client numbers the asteroids it throws itself, so the number can move, and every holder moves since it can repeat
+	// a client numbers its own asteroids, so one can hold the number the server gave this prop; it gets a new number
 	for (auto* list : {&obj_used_list, &obj_create_list}) {
 		for (auto* objp : list_range(list)) {
 			if (objp->net_signature == signature && objp->type == OBJ_ASTEROID) {
@@ -9541,41 +9542,40 @@ void process_prop_info_packet(ubyte* data, header* hinfo)
 	if (in_use != nullptr) {
 		// the same packet twice is harmless; with any other object a later removal would hit the wrong one
 		const prop* holder = (in_use->type == OBJ_PROP) ? prop_id_lookup(in_use->instance) : nullptr;
-		if (holder == nullptr || stricmp(holder->prop_name, prop_name) != 0) {
-			prop_packet_dropped(prop_name, signature, "another object has its network signature");
+		if (holder == nullptr || stricmp(holder->prop_name, name) != 0) {
+			prop_packet_dropped(name, signature, "another object has its network signature");
 		}
 		return;
 	}
 
 	if (packet_type == PROP_INFO_SPAWN) {
 		if (parsed_prop_status(Parse_props[parsed_index]) != PropStatus::NOT_YET_PRESENT) {
-			prop_packet_dropped(prop_name, signature, "it is not waiting for its spawn cue");
+			prop_packet_dropped(name, signature, "it is not waiting for its spawn cue");
 			return;
 		}
 
 		// the server's name, since a name taken at spawn gets a generated one that depends on each machine's prop slots
 		int objnum = parse_create_prop(&Parse_props[parsed_index], name);
 		if (objnum < 0) {
-			prop_packet_dropped(prop_name, signature, "the object table is full");
+			prop_packet_dropped(name, signature, "the object table is full");
 			return;
 		}
 
 		Objects[objnum].net_signature = signature;
-		mprintf(("Prop packet: %s spawned (network signature %d)\n", prop_name, signature));
+		mprintf(("Prop packet: %s spawned (network signature %d)\n", name, signature));
 	} else if (packet_type == PROP_INFO_CREATE) {
 		if (prop_class < 0 || prop_class >= prop_info_size()) {
-			prop_packet_dropped(prop_name, signature, "its prop class does not exist");
+			prop_packet_dropped(name, signature, "its prop class does not exist");
 			return;
 		}
 
 		int objnum = prop_create(&orient, &pos, prop_class, name);
 		if (objnum < 0) {
-			prop_packet_dropped(prop_name, signature, "the object table is full");
+			prop_packet_dropped(name, signature, "the object table is full");
 			return;
 		}
 
 		Objects[objnum].net_signature = signature;
-		prop_id_lookup(Objects[objnum].instance)->flags.set(Prop::Prop_Flags::Made_by_sexp);
 		mprintf(("Prop packet: created %s (network signature %d)\n", name, signature));
 	}
 }
