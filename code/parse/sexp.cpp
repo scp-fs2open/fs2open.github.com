@@ -6033,7 +6033,9 @@ const prop_registry_entry *eval_prop(int node)
 		if (Sexp_nodes[node].cache->sexp_node_data_type != OPF_PROP)
 			return nullptr;
 
-		return &Prop_registry[Sexp_nodes[node].cache->other_index];
+		// once a rename has moved a prop name, the cached prop may no longer be the one with this name
+		if (!Prop_registry_names_moved)
+			return &Prop_registry[Sexp_nodes[node].cache->other_index];
 	}
 
 	// maybe forward to a special-arg node

@@ -76,6 +76,8 @@ prop* prop_registry_entry::propp() const
 
 SCP_vector<prop_registry_entry> Prop_registry;
 SCP_unordered_map<SCP_string, int, SCP_string_lcase_hash, SCP_string_lcase_equal_to> Prop_registry_map;
+// sexps cache the prop a name found, which a rename can make stale
+bool Prop_registry_names_moved = false;
 
 int prop_registry_get_index(const char* name)
 {
@@ -126,6 +128,7 @@ static void prop_registry_return_name(const char* name, int leaving_index)
 			continue;
 		if (Prop_registry[i].status == PropStatus::PRESENT) {
 			Prop_registry_map[Prop_registry[i].name] = i;
+			Prop_registry_names_moved = true;
 			return;
 		}
 		if (Prop_registry[i].status == PropStatus::NOT_YET_PRESENT && waiting_index < 0)
@@ -138,6 +141,10 @@ static void prop_registry_return_name(const char* name, int leaving_index)
 		Prop_registry_map[Prop_registry[waiting_index].name] = waiting_index;
 	else if (exited_index >= 0)
 		Prop_registry_map[Prop_registry[exited_index].name] = exited_index;
+	else
+		return;
+
+	Prop_registry_names_moved = true;
 }
 
 void prop_registry_rename(int entry_index, const char* new_name, bool erase_old_key)
@@ -155,8 +162,13 @@ void prop_registry_rename(int entry_index, const char* new_name, bool erase_old_
 		if (prop_it != Prop_registry_map.end() && prop_it->second == entry_index) {
 			Prop_registry_map.erase(prop_it);
 			prop_registry_return_name(entry->name, entry_index);
+			Prop_registry_names_moved = true;
 		}
 	}
+
+	auto taken_it = Prop_registry_map.find(new_name);
+	if (taken_it != Prop_registry_map.end() && taken_it->second != entry_index)
+		Prop_registry_names_moved = true;
 
 	strcpy_s(entry->name, new_name);
 	Prop_registry_map[entry->name] = entry_index;
@@ -1024,6 +1036,7 @@ void props_level_init()
 	// clear out prop registry
 	Prop_registry.clear();
 	Prop_registry_map.clear();
+	Prop_registry_names_moved = false;
 }
 
 void props_level_close()
@@ -1033,6 +1046,7 @@ void props_level_close()
 
 	Prop_registry.clear();
 	Prop_registry_map.clear();
+	Prop_registry_names_moved = false;
 }
 
 // handles prop-ship/debris/asteroid/weapon collisions

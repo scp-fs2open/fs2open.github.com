@@ -129,6 +129,7 @@ extern SCP_vector<std::optional<prop>> Props;
 
 extern SCP_vector<prop_registry_entry> Prop_registry;
 extern SCP_unordered_map<SCP_string, int, SCP_string_lcase_hash, SCP_string_lcase_equal_to> Prop_registry_map;
+extern bool Prop_registry_names_moved;
 
 int prop_registry_get_index(const char* name);
 const prop_registry_entry* prop_registry_get(const char* name);

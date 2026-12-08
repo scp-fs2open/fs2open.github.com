@@ -166,4 +166,22 @@ TEST_F(PropRegistryTest, released_name_prefers_present_then_waiting_then_exited)
 	EXPECT_EQ(delta->status, PropStatus::EXITED);
 }
 
+// sexps stop trusting their cached props only once a rename moves a name to another prop; a mission that names two
+// props alike, whose second prop is renamed at load, keeps the cache
+TEST_F(PropRegistryTest, only_a_moved_name_stops_sexps_trusting_their_cache)
+{
+	Prop_registry.emplace_back("Crate");
+	Prop_registry.emplace_back("Crate");
+	Prop_registry_map["Crate"] = 0;
+	prop_registry_rename(1, "Crate 1", true);
+	EXPECT_FALSE(Prop_registry_names_moved);
+
+	int borrower = add_present_prop("Alpha", 3);
+	prop_registry_rename(prop_registry_get_index_of(borrower), "Crate", true);
+	EXPECT_TRUE(Prop_registry_names_moved);
+
+	props_level_init();
+	EXPECT_FALSE(Prop_registry_names_moved);
+}
+
 } // namespace
