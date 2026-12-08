@@ -31,7 +31,7 @@ bool VoiceActingManagerModel::apply()
 
 	Voice_no_replace_filenames = _noReplace;
 
-	strcpy_s(Voice_script_entry_format, _scriptEntryFormat.c_str());
+	Voice_script_entry_format = _scriptEntryFormat;
 
 	switch (_exportSelection) {
 	case ExportSelection::CommandBriefings:

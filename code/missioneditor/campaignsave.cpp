@@ -114,13 +114,13 @@ int Fred_campaign_save::save_campaign_file(const char* pathname, const SCP_vecto
 		parse_comments(2);
 		fout(" %s", cm.name);
 
-		if (strlen(cm.briefing_cutscene) > 0) {
+		if (cm.briefing_cutscene) {
 			if (optional_string_fred("+Briefing Cutscene:", "$Mission"))
 				parse_comments();
 			else
 				fout("\n+Briefing Cutscene:");
 
-			fout(" %s", cm.briefing_cutscene);
+			fout(" %s", cm.briefing_cutscene.get());
 		}
 
 		required_string_fred("+Flags:", "$Mission:");

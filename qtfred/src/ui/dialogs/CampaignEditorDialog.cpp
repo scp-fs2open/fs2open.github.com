@@ -588,8 +588,8 @@ void CampaignEditorDialog::on_availableMissionsListWidget_itemSelectionChanged()
 		ui->missionNameLineEdit->clear();
 	}
 
-	if (mission_info.notes[0] != '\0') {
-		ui->missionDescriptionPlainTextEdit->setPlainText(QString::fromUtf8(mission_info.notes));
+	if (mission_info.notes) {
+		ui->missionDescriptionPlainTextEdit->setPlainText(QString::fromUtf8(mission_info.notes.get()));
 	} else {
 		ui->missionDescriptionPlainTextEdit->clear();
 	}
@@ -613,8 +613,8 @@ void CampaignEditorDialog::on_graphView_missionSelected(int missionIndex) {
 		ui->missionNameLineEdit->clear();
 	}
 
-	if (mission_info.notes[0] != '\0') {
-		ui->missionDescriptionPlainTextEdit->setPlainText(QString::fromUtf8(mission_info.notes));
+	if (mission_info.notes) {
+		ui->missionDescriptionPlainTextEdit->setPlainText(QString::fromUtf8(mission_info.notes.get()));
 	} else {
 		ui->missionDescriptionPlainTextEdit->clear();
 	}

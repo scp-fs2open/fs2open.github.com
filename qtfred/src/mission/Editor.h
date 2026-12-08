@@ -248,7 +248,7 @@ class Editor : public QObject {
 	void normalizeShieldSysData();
 
 	static void strip_quotation_marks(SCP_string& str);
-	static void pad_with_newline(SCP_string& str, size_t max_size);
+	static void pad_with_newline(SCP_string& str, size_t max_size = std::numeric_limits<size_t>::max());
 	static SCP_string get_display_name_for_text_box(const SCP_string &orig_name);
 
 	// per-team ship and weapon usage (class index -> count used in starting wings)
