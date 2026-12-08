@@ -28068,7 +28068,7 @@ void sexp_call_ssm_strike(int node)
 	if (ssm_index < 0 || calling_team < 0)
 		return;
 
-	for (int n = node; n != -1; n = CDR(n))
+	for (int n = CDR(node); n != -1; n = CDR(n))
 	{
 		// don't do anything if the ship isn't there
 		auto ship_entry = eval_ship(n);
