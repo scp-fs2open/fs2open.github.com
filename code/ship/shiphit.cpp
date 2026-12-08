@@ -1146,6 +1146,20 @@ std::pair<std::optional<ConditionData>, float> do_subobj_hit_stuff(object *ship_
 	return std::make_pair(subsys_impact, damage);
 }
 
+// Record the parent of a weapon or shockwave that is no longer in the mission, such as a ship whose death shockwave outlived it
+static void shiphit_record_exited_killer_parent(const object *killer_objp, player *p)
+{
+	int exited_index = (killer_objp->parent >= 0) ? ship_find_exited_ship_by_signature(killer_objp->parent_sig) : -1;
+
+	if (exited_index >= 0) {
+		p->killer_species = Ship_info[Ships_exited[exited_index].ship_class].species;
+		strcpy_s(p->killer_parent_name, Ships_exited[exited_index].ship_name);
+	} else {
+		p->killer_species = -1;
+		strcpy_s(p->killer_parent_name, "");
+	}
+}
+
 // Store who/what killed the player, so we can tell the player how he died
 static void shiphit_record_player_killer(const object *killer_objp, player *p)
 {
@@ -1154,7 +1168,7 @@ static void shiphit_record_player_killer(const object *killer_objp, player *p)
 	case OBJ_WEAPON:
 		p->killer_objtype=OBJ_WEAPON;
 		p->killer_weapon_index=Weapons[killer_objp->instance].weapon_info_index;
-		if (killer_objp->parent >= 0 && killer_objp->parent < MAX_OBJECTS) {
+		if (killer_objp->parent >= 0 && killer_objp->parent < MAX_OBJECTS && Objects[killer_objp->parent].signature == killer_objp->parent_sig && Objects[killer_objp->parent].type == OBJ_SHIP) {
 			p->killer_species = Ship_info[Ships[Objects[killer_objp->parent].instance].ship_info_index].species;
 
 			if ( &Objects[killer_objp->parent] == Player_obj ) {
@@ -1180,8 +1194,7 @@ static void shiphit_record_player_killer(const object *killer_objp, player *p)
 				strcpy_s(p->killer_parent_name, Ships[Objects[killer_objp->parent].instance].ship_name);
 			}
 		} else {
-			p->killer_species = -1;
-			strcpy_s(p->killer_parent_name, "");
+			shiphit_record_exited_killer_parent(killer_objp, p);
 		}
 
 		break;
@@ -1189,7 +1202,7 @@ static void shiphit_record_player_killer(const object *killer_objp, player *p)
 	case OBJ_SHOCKWAVE:
 		p->killer_objtype=OBJ_SHOCKWAVE;
 		p->killer_weapon_index = shockwave_get_weapon_index(killer_objp->instance);
-		if (killer_objp->parent >= 0 && killer_objp->parent < MAX_OBJECTS) {
+		if (killer_objp->parent >= 0 && killer_objp->parent < MAX_OBJECTS && Objects[killer_objp->parent].signature == killer_objp->parent_sig && Objects[killer_objp->parent].type == OBJ_SHIP) {
 			p->killer_species = Ship_info[Ships[Objects[killer_objp->parent].instance].ship_info_index].species;
 
 			if ( &Objects[killer_objp->parent] == Player_obj ) {
@@ -1209,8 +1222,7 @@ static void shiphit_record_player_killer(const object *killer_objp, player *p)
 				strcpy_s(p->killer_parent_name, Ships[Objects[killer_objp->parent].instance].ship_name);
 			}
 		} else {
-			p->killer_species = -1;
-			strcpy_s(p->killer_parent_name, "");
+			shiphit_record_exited_killer_parent(killer_objp, p);
 		}
 		break;
 
@@ -1397,6 +1409,8 @@ static void ship_hit_music(object *ship_objp, object *other_obj)
 				parent = &Objects[other_obj->parent];
 				if (parent->signature == other_obj->parent_sig)
 					attacker_team = Ships[parent->instance].team;
+			} else {
+				attacker_team = Weapons[other_obj->instance].team;
 			}
 			break;
 
@@ -1678,7 +1692,7 @@ static void player_died_start(const object *killer_objp)
 		switch (killer_objp->type) {
 		case OBJ_WEAPON:
 		case OBJ_SHOCKWAVE:
-			if (killer_objp->parent < 0) {
+			if (killer_objp->parent < 0 || Objects[killer_objp->parent].signature != killer_objp->parent_sig) {
 				other_objp = killer_objp;
 			} else {
 				other_objp = &Objects[killer_objp->parent];
@@ -3215,7 +3229,8 @@ void ship_apply_local_damage(object *ship_objp, object *other_obj, const vec3d *
 		Assert(wip != NULL);
 
 		if (wip->wi_flags[Weapon::Info_Flags::Tag]) {
-			ship_apply_tag(ship_p, wip->tag_level, wip->tag_time, ship_objp, hitpos, wip->SSM_index, wp->team);
+			int tag_team = (other_obj->type == OBJ_BEAM) ? Beams[other_obj->instance].team : wp->team;
+			ship_apply_tag(ship_p, wip->tag_level, wip->tag_time, ship_objp, hitpos, wip->SSM_index, tag_team);
 		}
 	}
 

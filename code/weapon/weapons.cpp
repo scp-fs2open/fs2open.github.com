@@ -7294,6 +7294,7 @@ int weapon_create( const vec3d *pos, const matrix *porient, int weapon_type, int
 	wp->turret_subsys = NULL;
 	vm_vec_zero(&wp->homing_pos);
 	wp->weapon_flags.reset();
+	wp->target_num = -1;
 	wp->target_sig = -1;
 	wp->cmeasure_ignore_list = nullptr;
 	wp->det_range = wip->det_range;
@@ -7813,6 +7814,7 @@ void spawn_child_weapons(object *objp, int spawn_index_override)
 					float child_factor = child_wip->lifetime_variation_factor_when_child;
 
 					Weapons[Objects[weapon_objnum].instance].lifeleft *= std::max(0.01f, rand_val*(child_factor*2.0f) + (1.0f - child_factor));
+					// set after weapon_create(), so the On Weapon Created hook sees the default team, and any team the hook sets is overwritten
 					if (parent_num < 0)
 						Weapons[Objects[weapon_objnum].instance].team = (wp != nullptr) ? wp->team : bp->team;
 					if (child_wip->wi_flags[Weapon::Info_Flags::Remote] && parent_shipp != nullptr) {
