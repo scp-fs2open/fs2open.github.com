@@ -283,21 +283,8 @@ bool ShipTextureReplacementDialogModel::apply()
 			}
 		}
 		if (propp != nullptr) {
-			if (!_multi) {
-				propp->replacement_textures = std::move(_propReplacements);
-				prop_apply_replacement_textures(propp);
-			} else {
-				// every marked prop gets the same list, as every marked ship does
-				for (object* objp = GET_FIRST(&obj_used_list); objp != END_OF_LIST(&obj_used_list); objp = GET_NEXT(objp)) {
-					if (objp->type == OBJ_PROP && objp->flags[Object::Object_Flags::Marked]) {
-						prop* marked = prop_id_lookup(objp->instance);
-						if (marked != nullptr) {
-							marked->replacement_textures = _propReplacements;
-							prop_apply_replacement_textures(marked);
-						}
-					}
-				}
-			}
+			propp->replacement_textures = std::move(_propReplacements);
+			prop_apply_replacement_textures(propp);
 			_editor->missionChanged();
 			return true;
 		}
@@ -307,21 +294,7 @@ bool ShipTextureReplacementDialogModel::apply()
 		// ship's own entries (subtype entries are saved as "<base>-<type>", which FindTexture matches), through the
 		// same function the game uses, so an entry naming the original texture cancels the class's here as well
 		auto apply_to_ship = [](int ship_index) {
-			auto& shipp = Ships[ship_index];
-			const auto& sip = Ship_info[shipp.ship_info_index];
-
-			SCP_vector<texture_replace> own_list;
-			for (const auto& tr : Fred_texture_replacements) {
-				if (!tr.from_table && !stricmp(tr.ship_name, shipp.ship_name)) {
-					own_list.push_back(tr);
-				}
-			}
-
-			modelinstance_apply_replacement_textures(model_get_instance(shipp.model_instance_num),
-				sip.replacement_textures,
-				own_list,
-				sip.name,
-				shipp.ship_name);
+			ship_apply_replacement_textures(&Ships[ship_index], Ships[ship_index].ship_info_index);
 		};
 
 		if (!_multi) {

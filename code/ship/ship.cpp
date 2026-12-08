@@ -6802,7 +6802,28 @@ void ship::apply_replacement_textures(const SCP_vector<texture_replace> &replace
 	modelinstance_replace_textures(pmi, replacements);
 }
 
-void ship_weapon::clear() 
+void ship_apply_replacement_textures(ship* shipp, int ship_class)
+{
+	const auto& sip = Ship_info[ship_class];
+
+	// the editors keep a ship's own entries in Fred_texture_replacements, which their dialogs edit
+	SCP_vector<texture_replace> editor_list;
+	if (Fred_running) {
+		for (const auto& tr : Fred_texture_replacements) {
+			if (!tr.from_table && !stricmp(tr.ship_name, shipp->ship_name)) {
+				editor_list.push_back(tr);
+			}
+		}
+	}
+
+	modelinstance_apply_replacement_textures(model_get_instance(shipp->model_instance_num),
+		sip.replacement_textures,
+		Fred_running ? editor_list : shipp->replacement_textures,
+		sip.name,
+		shipp->ship_name);
+}
+
+void ship_weapon::clear()
 {
     flags.reset();
 
@@ -11283,14 +11304,12 @@ static void ship_model_change(int n, int ship_type)
 	ship_info	*sip;
 	ship			*sp;
 	polymodel * pm;
-	polymodel_instance * pmi;
 	object *objp;
 
 	Assert( n >= 0 && n < MAX_SHIPS );
 	sp = &Ships[n];
 	sip = &(Ship_info[ship_type]);
 	objp = &Objects[sp->objnum];
-	pmi = model_get_instance(sp->model_instance_num);
 
 	// get new model; as in ship_create(), load even if the class already has one, so that this ship holds
 	// its own reference and the model survives a UI preview releasing the one it loaded
@@ -11384,13 +11403,11 @@ static void ship_model_change(int n, int ship_type)
 		sp->cockpit_model_instance = model_create_instance(model_objnum_special::OBJNUM_COCKPIT, sip->cockpit_model_num);
 	else
 		sp->cockpit_model_instance = -1;
-	
-	pmi = model_get_instance(sp->model_instance_num);
 
 	// Goober5000 - deal with texture replacement by re-applying the same code we used during parsing
 	// Lafiel - this now has to happen last, as the texture replacement stuff is stored in the pmi
 	// the new class's list, then the ship's own mission entries, which survive the class change as a prop's do
-	modelinstance_apply_replacement_textures(pmi, sip->replacement_textures, sp->replacement_textures, sip->name, sp->ship_name);
+	ship_apply_replacement_textures(sp, ship_type);
 }
 
 /**
@@ -19116,7 +19133,7 @@ void ship_page_in()
 	// page in insignia bitmaps
 	if(Game_mode & GM_MULTIPLAYER){
 		for(i=0; i<MAX_PLAYERS; i++){
-			if(MULTI_CONNECTED(Net_players[i]) && (Net_players[i].m_player != NULL) && (Net_players[i].m_player->insignia_texture >= 0)){
+			if(MULTI_CONNECTED(Net_players[i]) && (Net_players[i].m_player != nullptr) && (Net_players[i].m_player->insignia_texture >= 0)){
 				bm_page_in_xparent_texture(Net_players[i].m_player->insignia_texture);
 			}
 		}

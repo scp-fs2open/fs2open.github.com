@@ -237,6 +237,9 @@ void clone_ship_instance_data(int src_shipnum, int dest_shipnum)
 			Fred_texture_replacements.push_back(std::move(entry));
 		}
 	}
+
+	// show the copied entries on the duplicate, as clone_prop_instance_data does for a prop
+	ship_apply_replacement_textures(dest, dest->ship_info_index);
 }
 
 // Per-prop field handling here MUST stay in sync with:

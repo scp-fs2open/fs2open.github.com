@@ -165,8 +165,8 @@ bool PropEditorDialogModel::hasMultipleSelection() const {
 	return _selectedPropObjects.size() > 1;
 }
 
-int PropEditorDialogModel::getFirstSelectedPropObject() const {
-	return _selectedPropObjects.empty() ? -1 : _selectedPropObjects.front();
+int PropEditorDialogModel::getSingleSelectedPropObject() const {
+	return _selectedPropObjects.size() == 1 ? _selectedPropObjects.front() : -1;
 }
 
 bool PropEditorDialogModel::hasAnyPropsInMission() {

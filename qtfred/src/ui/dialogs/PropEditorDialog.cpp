@@ -112,7 +112,7 @@ void PropEditorDialog::initializeUi() {
 	ui->nextButton->setEnabled(has_props);
 	ui->prevButton->setEnabled(has_props);
 	ui->layerCombo->setEnabled(enable);
-	ui->textureReplacementButton->setEnabled(_model->getFirstSelectedPropObject() >= 0);
+	ui->textureReplacementButton->setEnabled(_model->getSingleSelectedPropObject() >= 0);
 }
 
 void PropEditorDialog::updateUi() {
@@ -143,12 +143,8 @@ void PropEditorDialog::on_layerCombo_currentIndexChanged(int index) {
 }
 
 void PropEditorDialog::on_textureReplacementButton_clicked() {
-	// modal, so the selected props cannot change or be deleted while their textures are edited; with several marked,
-	// the first one's model lists the textures and every marked prop gets the result, as with marked ships
-	ShipTextureReplacementDialog dialog(this,
-		_viewport,
-		_model->hasMultipleSelection(),
-		_model->getFirstSelectedPropObject());
+	// modal, so the selected prop cannot change or be deleted while its textures are edited
+	ShipTextureReplacementDialog dialog(this, _viewport, false, _model->getSingleSelectedPropObject());
 	dialog.exec();
 }
 

@@ -3172,7 +3172,10 @@ void model_clear_missing_replacement_textures()
 
 void model_log_missing_replacement_texture(const texture_replace& tr, const char* class_name, const char* object_name)
 {
-	if (!Missing_replacement_textures.insert(tr.new_texture).second) {
+	// texture names are case-insensitive, so "Tex" and "tex" are one missing texture
+	SCP_string key = tr.new_texture;
+	SCP_tolower(key);
+	if (!Missing_replacement_textures.insert(key).second) {
 		return;
 	}
 
@@ -3189,6 +3192,7 @@ void modelinstance_apply_replacement_textures(polymodel_instance* pmi,
 	const char* class_name,
 	const char* object_name)
 {
+	Assertion(pmi != nullptr, "No model instance for the replacement textures of %s", object_name);
 	pmi->texture_replace = nullptr;
 
 	// the object's own list goes second, so its entries override the class's

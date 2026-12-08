@@ -181,6 +181,11 @@ void CShipTexturesDlg::OnOK()
 			prop_apply_replacement_textures(propp);
 			set_modified();
 		}
+		else
+		{
+			// show the new entries in the viewport, as for a prop
+			ship_apply_replacement_textures(&Ships[self_ship], Ships[self_ship].ship_info_index);
+		}
 	}	// skipped here if nothing modified
 
 	CDialog::OnOK();

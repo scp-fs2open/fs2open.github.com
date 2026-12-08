@@ -2580,27 +2580,13 @@ int parse_create_object_sub(p_object *p_objp, bool standalone_ship)
 	// reset texture animations
 	shipp->base_texture_anim_timestamp = _timestamp();
 
-	// handle the replacement textures: the class's list from Ship_info (the parse object's copy of it goes stale if a
-	// sexp swaps the class before arrival), then the ship's own entries, which a later class change reapplies
-	{
-		SCP_vector<texture_replace> own_list;
-		for (const auto& tr : p_objp->replacement_textures) {
-			if (!tr.from_table) {
-				own_list.push_back(tr);
-			}
-		}
-
-		modelinstance_apply_replacement_textures(model_get_instance(shipp->model_instance_num),
-			sip->replacement_textures,
-			own_list,
-			sip->name,
-			shipp->ship_name);
-
-		// the editors keep a ship's entries in Fred_texture_replacements, which their dialogs edit
-		if (!Fred_running) {
-			shipp->replacement_textures = std::move(own_list);
-		}
+	// handle the replacement textures: the class's list from Ship_info, then the ship's own entries, which a later
+	// class change reapplies (the editors keep a ship's entries in Fred_texture_replacements instead, which their
+	// dialogs edit)
+	if (!Fred_running) {
+		shipp->replacement_textures = p_objp->replacement_textures;
 	}
+	ship_apply_replacement_textures(shipp, shipp->ship_info_index);
 
 	// Copy across the alt classes (if any) for FRED
 	if (Fred_running) {
@@ -3350,7 +3336,8 @@ int parse_object(mission *pm, int  /*flag*/, p_object *p_objp)
 	p_objp->ship_max_hull_strength = sip->max_hull_strength;
 	Assert(p_objp->ship_max_hull_strength > 0.0f);	// Goober5000: div-0 check (not shield because we might not have one)
 	p_objp->max_shield_recharge = sip->max_shield_recharge;
-	p_objp->replacement_textures = sip->replacement_textures;	// initialize our set with the ship class set, which may be empty
+	// replacement_textures holds only the mission's own entries; the class's list is applied from Ship_info when the
+	// ship is made, as a prop's is, so a class swap before arrival uses the new class's list
 
 	// Karajorma - See if there are any alternate classes specified for this ship. 
 	// The alt class can either be a variable or a ship class name
@@ -5524,13 +5511,12 @@ void post_process_ships_wings()
 					p_obj.flags.set(Mission::Parse_Object_Flags::SF_From_player_wing);
 		}
 
-		// also load any replacement textures (do this outside the parse loop because we may have ship class replacements too)
+		// also load the ship's replacement textures, so one that is missing is reported at load even for a ship that
+		// arrives late (or never); the class's entries are checked when the ship is made, against the class it has then
 		for (SCP_vector<texture_replace>::iterator tr = p_obj.replacement_textures.begin(); tr != p_obj.replacement_textures.end(); ++tr)
 		{
 			tr->new_texture_id = model_load_replacement_texture(tr->new_texture);
-
-			// not found? logged here, at load, so a ship that arrives late (or never) is still reported
-			if (tr->new_texture_id < 0)
+			if (tr->new_texture_id == -1)
 				model_log_missing_replacement_texture(*tr, Ship_info[p_obj.ship_class].name, p_obj.name);
 
 			// account for FRED
@@ -9201,7 +9187,6 @@ void mission_bring_in_support_ship( object *requester_objp )
 	pobj->ship_max_hull_strength = sip->max_hull_strength;
 	Assert(pobj->ship_max_hull_strength > 0.0f);	// Goober5000: div-0 check (not shield because we might not have one)
 	pobj->max_shield_recharge = sip->max_shield_recharge;
-	pobj->replacement_textures = sip->replacement_textures;	// initialize our set with the ship class set, which may be empty
 	pobj->score = sip->score;
 
 	// get average position of all ships

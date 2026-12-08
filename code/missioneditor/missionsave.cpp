@@ -4348,8 +4348,8 @@ int Fred_mission_save::save_objects()
 		}
 
 		// Goober5000 - deal with texture replacement ----------------
+		bool needs_header = true;
 		if (!Fred_texture_replacements.empty()) {
-			bool needs_header = true;
 			fso_comment_push(";;FSO 3.6.8;;");
 
 			for (auto& ii : Fred_texture_replacements) {
@@ -4382,11 +4382,10 @@ int Fred_mission_save::save_objects()
 			}
 
 			fso_comment_pop();
+		}
 
-			if (needs_header) {
-				bypass_comment(";;FSO 3.6.8;; $Texture Replace:", "$Name:");
-			}
-		} else {
+		// this ship wrote no entries, so a header left from removed ones goes too
+		if (needs_header) {
 			bypass_comment(";;FSO 3.6.8;; $Texture Replace:", "$Name:");
 		}
 
