@@ -90,35 +90,48 @@ def main():
         doc = yaml.safe_load(f) or {}
 
     seen = set()
-    count = 0
+    located = []
+    unlocated = []
     for diag in doc.get('Diagnostics') or []:
         msg = diag.get('DiagnosticMessage') or {}
-        file_path = msg.get('FilePath')
-        if not file_path:
-            continue
+        file_path = msg.get('FilePath') or ''
+        path = os.path.relpath(file_path).replace(os.sep, '/') if file_path else ''
+        offset = msg.get('FileOffset', 0)
+        text = 'clang-tidy: %s (%s)' % (msg.get('Message', ''), diag.get('DiagnosticName', ''))
 
         # header diagnostics are repeated once per translation unit that includes the header
-        key = (file_path, msg.get('FileOffset'), diag.get('DiagnosticName'))
+        key = (path, offset, text)
         if key in seen:
             continue
         seen.add(key)
 
-        loc = offset_to_line_col(file_path, msg.get('FileOffset', 0))
+        loc = None
+        if path:
+            try:
+                loc = offset_to_line_col(file_path, offset)
+                if loc is None:
+                    text += ' [offset %d is past the end of the file]' % offset
+            except OSError as e:
+                text += ' [could not read the file: %s]' % e.strerror
         if loc is None:
-            print('Offset %s is out of range for %s' % (msg.get('FileOffset'), file_path), file=sys.stderr)
-            continue
-        line, col = loc
+            unlocated.append((path, text))
+        else:
+            located.append((path, mapper.map(path, loc[0]), loc[1], text))
 
-        path = os.path.relpath(file_path).replace(os.sep, '/')
-        line = mapper.map(path, line)
-        print('::error file=%s,line=%d,col=%d::%s' % (escape_property(path), line, col,
-              escape_data('clang-tidy: %s (%s)' % (msg.get('Message', ''), diag.get('DiagnosticName', '')))))
-        count += 1
+    count = len(located) + len(unlocated)
+    if count == 0:
+        return 0
 
-    if count > 0:
-        print('Found %d clang-tidy issues' % count)
-        return 1
-    return 0
+    # GitHub draws only the first few error annotations of a step, so the total goes first
+    print('::error::Found %d clang-tidy issues' % count)
+    for path, text in unlocated:
+        if path:
+            print('::error file=%s::%s' % (escape_property(path), escape_data(text)))
+        else:
+            print('::error::%s' % escape_data(text))
+    for path, line, col, text in sorted(located):
+        print('::error file=%s,line=%d,col=%d::%s' % (escape_property(path), line, col, escape_data(text)))
+    return 1
 
 
 if __name__ == '__main__':
