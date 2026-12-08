@@ -43,12 +43,13 @@ int filelength(int fd)
 	if (fstat (fd, &buf) == -1)
 		return -1;
 
-	return buf.st_size;
+	return static_cast<int>(buf.st_size);
 }
 
 
 SCP_string dump_stacktrace()
 {
+#ifndef __ANDROID__
 #ifdef SCP_HAVE_EXECINFO_H
 	// The following is adapted from here: https://panthema.net/2008/0901-stacktrace-demangled/
 	const int ADDR_SIZE = 64;
@@ -139,20 +140,9 @@ SCP_string dump_stacktrace()
 #else
 	return "No stacktrace available";
 #endif
-}
-
-// get a filename minus any leading path
-char *clean_filename(char *name)
-{
-	char *p = name + strlen(name)-1;
-
-	// Move p to point to first letter of EXE filename
-	while( (p > name) && (*p != '\\') && (*p != '/') && (*p != ':') )
-		p--;
-
-	p++;
-
-	return p;
+#else
+return "No stacktrace available";
+#endif
 }
 
 // retrieve the current working directory
@@ -213,7 +203,7 @@ void _splitpath (const char *path, char * /*drive*/, char *dir, char *fname, cha
 			lp = ls + strlen(ls);	// move to the end
 		}
 
-		int dist = lp-ls;
+		auto dist = lp-ls;
 
 		if (dist > (_MAX_FNAME-1))
 			dist = _MAX_FNAME-1;

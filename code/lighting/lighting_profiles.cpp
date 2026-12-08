@@ -8,6 +8,7 @@
 
 #include "cmdline/cmdline.h"
 #include "def_files/def_files.h"
+#include "graphics/2d.h"
 #include "io/timer.h"
 #include "lighting/lighting.h"
 #include "osapi/dialogs.h"
@@ -25,10 +26,16 @@ typedef int profile_index;
 profile _current;
 SCP_unordered_map<SCP_string, profile> Profiles;
 SCP_string default_profile_name;
+SCP_string non_mission_profile_name;
 
 const SCP_string &default_name()
 {
 	return default_profile_name;
+}
+
+const SCP_string& non_mission_name()
+{
+	return non_mission_profile_name;
 }
 
 const profile* current()
@@ -54,6 +61,11 @@ void switch_to(const SCP_string& name)
 	_current = Profiles[name];
 }
 
+void switch_to_non_mission()
+{
+	switch_to(non_mission_profile_name);
+}
+
 void update_current_profile()
 {
 	// processes any change-overs and transitions
@@ -64,6 +76,14 @@ void update_current_profile()
 //*************************************************
 TonemapperAlgorithm current_tonemapper()
 {
+	// HDR10 output has no use for the SDR tone curves -- the shader's HdrScene
+	// case is the only one that produces valid extended-range output for it.
+	// Enforce that here, at the single point everything (Vulkan, OpenGL, the
+	// Lab UI) reads the active tonemapper from, rather than mutating the
+	// stored profile value.
+	if (Gr_hdr_output_active) {
+		return TonemapperAlgorithm::HdrScene;
+	}
 	return _current.tonemapper;
 }
 
@@ -75,6 +95,16 @@ const piecewise_power_curve_values& current_piecewise_values()
 float current_exposure()
 {
 	return _current.exposure;
+}
+
+float current_rtao_radius()
+{
+	return _current.rtao_radius;
+}
+
+float current_rtao_strength()
+{
+	return _current.rtao_strength;
 }
 
 piecewise_power_curve_intermediates current_piecewise_intermediates()
@@ -175,6 +205,8 @@ SCP_string tonemapper_to_name(TonemapperAlgorithm tnm)
 		return "Reinhard Jodie";
 	case TonemapperAlgorithm::Uncharted:
 		return "Uncharted 2";
+	case TonemapperAlgorithm::HdrScene:
+		return "HDR (Display-referred)";
 	default:
 		return "<unknown algorithm>";
 	}
@@ -187,6 +219,16 @@ SCP_string tonemapper_to_name(TonemapperAlgorithm tnm)
 void lab_set_exposure(float exIn)
 {
 	_current.exposure = exIn;
+}
+
+void lab_set_rtao_radius(float radius)
+{
+	_current.rtao_radius = radius;
+}
+
+void lab_set_rtao_strength(float strength)
+{
+	_current.rtao_strength = strength;
 }
 
 void lab_set_tonemapper(TonemapperAlgorithm tnin)
@@ -250,7 +292,14 @@ void parse_all();
 void load_profiles()
 {
 	default_profile_name = "Default Profile";
+	non_mission_profile_name = default_profile_name;
 	parse_all();
+	if (Profiles.find(non_mission_profile_name) == Profiles.end()) {
+		mprintf(("Unknown non-mission lighting profile '%s'; using '%s' instead.\n",
+			non_mission_profile_name.c_str(),
+			default_profile_name.c_str()));
+		non_mission_profile_name = default_profile_name;
+	}
 	switch_to(default_profile_name);
 }
 // The logic for grabbing all the parseable files
@@ -341,12 +390,31 @@ void profile::parse(const char* filename, const SCP_string& profile_name, const 
 			tonemapper = tn;
 			parsed = true;
 		}
+		if (optional_string("$Non-mission lighting profile:")) {
+			stuff_string(non_mission_profile_name, F_NAME);
+			parsed = true;
+		}
 		parsed |= parse_optional_float_into("$PPC Toe Strength:", &ppc_values.toe_strength);
 		parsed |= parse_optional_float_into("$PPC Toe Length:", &ppc_values.toe_length);
 		parsed |= parse_optional_float_into("$PPC Shoulder Length:", &ppc_values.shoulder_length);
 		parsed |= parse_optional_float_into("$PPC Shoulder Strength:", &ppc_values.shoulder_strength);
 		parsed |= parse_optional_float_into("$PPC Shoulder Angle:", &ppc_values.shoulder_angle);
 		parsed |= parse_optional_float_into("$Exposure:", &exposure);
+
+		if (parse_optional_float_into("$RTAO Radius:", &rtao_radius)) {
+			parsed = true;
+			if (rtao_radius < 0.0f) {
+				error_display(0, "$RTAO Radius: must be >= 0 (got %f); using 0.", rtao_radius);
+				rtao_radius = 0.0f;
+			}
+		}
+		if (parse_optional_float_into("$RTAO Strength:", &rtao_strength)) {
+			parsed = true;
+			if (rtao_strength < 0.0f) {
+				error_display(0, "$RTAO Strength: must be >= 0 (got %f); using 0.", rtao_strength);
+				rtao_strength = 0.0f;
+			}
+		}
 
 		parsed |= adjustment::parse(filename, "$Missile light brightness:", profile_name, &missile_light_brightness);
 		parsed |= adjustment::parse(filename, "$Missile light radius:", profile_name, &missile_light_radius);
@@ -385,6 +453,11 @@ void profile::parse(const char* filename, const SCP_string& profile_name, const 
 			profile_name,
 			&cockpit_light_radius_modifier);
 
+		parsed |= adjustment::parse(filename,
+			"$Cockpit light intensity modifier:",
+			profile_name,
+			&cockpit_light_intensity_modifier);
+
 		if (!parsed) {
 			stuff_string(buffer, F_RAW);
 			Warning(LOCATION, "Unhandled line in lighting profile\n\t%s", buffer.c_str());
@@ -405,6 +478,9 @@ void profile::reset()
 	ppc_values.shoulder_angle = 0.1f;
 
 	exposure = 4.0f;
+
+	rtao_radius = 20.0f;
+	rtao_strength = 1.0f;
 
 	missile_light_brightness.reset();
 	missile_light_radius.reset();
@@ -445,6 +521,8 @@ void profile::reset()
 
 	cockpit_light_radius_modifier.reset();
 	cockpit_light_radius_modifier.set_multiplier(1.0f);
+	cockpit_light_intensity_modifier.reset();
+	cockpit_light_intensity_modifier.set_multiplier(1.0f);
 }
 
 profile& profile::operator=(const profile& rhs) = default;

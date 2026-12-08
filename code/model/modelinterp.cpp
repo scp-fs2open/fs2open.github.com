@@ -25,6 +25,7 @@
 #include "math/fvi.h"
 #include "math/staticrand.h"
 #include "mission/missionparse.h"
+#include "model/modelinterp.h"
 #include "model/modelrender.h"
 #include "model/modelsinc.h"
 #include "nebula/neb.h"
@@ -41,29 +42,12 @@
 #include <climits>
 
 
-float model_radius = 0;
-
 // Some debug variables used externally for displaying stats
 #ifndef NDEBUG
 int modelstats_num_polys = 0;
 int modelstats_num_polys_drawn = 0;
 int modelstats_num_verts = 0;
-int modelstats_num_sortnorms = 0;
-int modelstats_num_boxes = 0;
 #endif
-
-typedef struct model_light {
-	ubyte r, g, b;
-} model_light;
-
-// a lighting object
-typedef struct model_light_object {
-	model_light *lights;
-
-	int		objnum;
-	int		skip;
-	int		skip_max;
-} model_light_object;
 
 struct bsp_vertex
 {
@@ -97,6 +81,8 @@ class bsp_polygon_data
 	int Num_flat_polies;
 	int Num_flat_verts;
 
+	int bsp_data_size;
+
 	void process_bsp(int offset, ubyte* bsp_data);
 	void process_defpoints(int off, ubyte* bsp_data);
 	void process_sortnorm(int offset, ubyte* bsp_data);
@@ -105,7 +91,7 @@ class bsp_polygon_data
 	void process_tmap2(int offset, ubyte* bsp_data);
 	void process_flat(int offset, ubyte* bsp_data);
 public:
-	bsp_polygon_data(ubyte* bsp_data);
+	bsp_polygon_data(ubyte* bsp_data, int bsp_data_size);
 
 	int get_num_triangles(int texture);
 	int get_num_lines(int texture);
@@ -132,459 +118,8 @@ struct interp_vertex {
 // Local variables
 //
 
-static uint Num_interp_verts_allocated = 0;
-vec3d **Interp_verts = NULL;
-static vertex *Interp_points = NULL;
-static vertex *Interp_splode_points = NULL;
-vec3d *Interp_splode_verts = NULL;
-static uint Interp_num_verts = 0;
-
-static float Interp_box_scale = 1.0f; // this is used to scale both detail boxes and spheres
-
-// -------------------------------------------------------------------
-// lighting save stuff 
-//
-
-model_light_object Interp_lighting_temp;
-model_light_object *Interp_lighting = &Interp_lighting_temp;
-int Interp_use_saved_lighting = 0;
-int Interp_saved_lighting_full = 0;
-//
-// lighting save stuff 
-// -------------------------------------------------------------------
-
-
-static uint Num_interp_norms_allocated = 0;
-static vec3d **Interp_norms = NULL;
-static ubyte *Interp_light_applied = NULL;
-static uint Interp_num_norms = 0;
-static ubyte *Interp_lights;
-
-// Stuff to control rendering parameters
-static color Interp_outline_color;
-static int Interp_detail_level_locked = -1;
-static uint Interp_flags = 0;
-
-// If non-zero, then the subobject gets scaled by Interp_thrust_scale.
-int Interp_thrust_scale_subobj = 0;
-float Interp_thrust_scale = 0.1f;
-static float Interp_thrust_scale_x = 0.0f;//added -bobboau
-static float Interp_thrust_scale_y = 0.0f;//added -bobboau
-
-static int Interp_thrust_bitmap = -1;
-static int Interp_thrust_glow_bitmap = -1;
-static float Interp_thrust_glow_noise = 1.0f;
-static bool Interp_afterburner = false;
-
-// Bobboau's thruster stuff
-static int Interp_secondary_thrust_glow_bitmap = -1;
-static int Interp_tertiary_thrust_glow_bitmap = -1;
-static int Interp_distortion_thrust_bitmap = -1;
-static float Interp_thrust_glow_rad_factor = 1.0f;
-static float Interp_secondary_thrust_glow_rad_factor = 1.0f;
-static float Interp_tertiary_thrust_glow_rad_factor = 1.0f;
-static float Interp_distortion_thrust_rad_factor = 1.0f;
-static float Interp_distortion_thrust_length_factor = 1.0f;
-static float Interp_thrust_glow_len_factor = 1.0f;
-static vec3d Interp_thrust_rotvel = ZERO_VECTOR;
-static bool Interp_draw_distortion = true;
-
-// Bobboau's warp stuff
-static float Interp_warp_scale_x = 1.0f;
-static float Interp_warp_scale_y = 1.0f;
-static float Interp_warp_scale_z = 1.0f;
-
-// if != -1, use this bitmap when rendering ship insignias
-static int Interp_insignia_bitmap = -1;
-
-// if != -1, use this bitmap when rendering with a forced texture
-static int Interp_forced_bitmap = -1;
-
-// our current level of detail (LOD)
-int Interp_detail_level = 0;
-
 // forward references
 int model_should_render_engine_glow(int objnum, int bank_obj);
-
-void model_deallocate_interp_data()
-{
-	if (Interp_verts != nullptr) {
-		vm_free(Interp_verts);
-		Interp_verts = nullptr;
-	}
-
-	if (Interp_points != nullptr) {
-		vm_free(Interp_points);
-		Interp_points = nullptr;
-	}
-
-	if (Interp_splode_points != nullptr) {
-		vm_free(Interp_splode_points);
-		Interp_splode_points = nullptr;
-	}
-
-	if (Interp_splode_verts != nullptr) {
-		vm_free(Interp_splode_verts);
-		Interp_splode_verts = nullptr;
-	}
-
-	if (Interp_norms != nullptr) {
-		vm_free(Interp_norms);
-		Interp_norms = nullptr;
-	}
-
-	if (Interp_light_applied != nullptr) {
-		vm_free(Interp_light_applied);
-		Interp_light_applied = nullptr;
-	}
-
-	if (Interp_lighting_temp.lights != nullptr) {
-		vm_free(Interp_lighting_temp.lights);
-		Interp_lighting_temp.lights = nullptr;
-	}
-
-	Num_interp_verts_allocated = 0;
-	Num_interp_norms_allocated = 0;
-}
-
-extern void model_collide_allocate_point_list(int n_points);
-extern void model_collide_free_point_list();
-
-void model_allocate_interp_data(uint n_verts, uint n_norms)
-{
-	static ubyte dealloc = 0;
-
-	if (!dealloc) {
-		atexit(model_deallocate_interp_data);
-		atexit(model_collide_free_point_list);
-		dealloc = 1;
-	}
-
-	Assert( (n_verts || Num_interp_verts_allocated) && (n_norms || Num_interp_norms_allocated) );
-
-	if (n_verts > Num_interp_verts_allocated) {
-		if (Interp_verts != NULL) {
-			vm_free(Interp_verts);
-			Interp_verts = NULL;
-		}
-		// Interp_verts can't be reliably realloc'd so free and malloc it on each resize (no data needs to be carried over)
-		Interp_verts = (vec3d**) vm_malloc( n_verts * sizeof(vec3d *) );
-
-		Interp_points = (vertex*) vm_realloc( Interp_points, n_verts * sizeof(vertex) );
-		Interp_splode_points = (vertex*) vm_realloc( Interp_splode_points, n_verts * sizeof(vertex) );
-		Interp_splode_verts = (vec3d*) vm_realloc( Interp_splode_verts, n_verts * sizeof(vec3d) );
-
-		Num_interp_verts_allocated = n_verts;
-
-		// model collide needs a similar size to resize it based on this new value
-		model_collide_allocate_point_list( n_verts );
-	}
-
-	if (n_norms > Num_interp_norms_allocated) {
-		if (Interp_norms != NULL) {
-			vm_free(Interp_norms);
-			Interp_norms = NULL;
-		}
-		// Interp_norms can't be reliably realloc'd so free and malloc it on each resize (no data needs to be carried over)
-		Interp_norms = (vec3d**) vm_malloc( n_norms * sizeof(vec3d *) );
-
-		// these next two lighting things aren't values that need to be carried over, but we need to make sure they are 0 by default
-		if (Interp_light_applied != NULL) {
-			vm_free(Interp_light_applied);
-			Interp_light_applied = NULL;
-		}
-
-		if (Interp_lighting_temp.lights != NULL) {
-			vm_free(Interp_lighting_temp.lights);
-			Interp_lighting_temp.lights = NULL;
-		}
-
-		Interp_light_applied = (ubyte*) vm_malloc( n_norms * sizeof(ubyte) );
-		Interp_lighting_temp.lights = (model_light*) vm_malloc( n_norms * sizeof(model_light) );
-
-		memset( Interp_light_applied, 0, n_norms * sizeof(ubyte) );
-		memset( Interp_lighting_temp.lights, 0, n_norms * sizeof(model_light) );
-
-		Num_interp_norms_allocated = n_norms;
-	}
-
-	Interp_num_verts = n_verts;
-	Interp_num_norms = n_norms;
-
-	// check that everything is still usable (works in release and debug builds)
-	Verify( Interp_points != NULL );
-	Verify( Interp_splode_points != NULL );
-	Verify( Interp_verts != NULL );
-	Verify( Interp_splode_verts != NULL );
-	Verify( Interp_norms != NULL );
-	Verify( Interp_light_applied != NULL );
-}
-
-void interp_clear_instance()
-{
-	Interp_thrust_scale = 0.1f;
-	Interp_thrust_scale_x = 0.0f;//added-Bobboau
-	Interp_thrust_scale_y = 0.0f;//added-Bobboau
-	Interp_thrust_bitmap = -1;
-	Interp_thrust_glow_bitmap = -1;
-	Interp_thrust_glow_noise = 1.0f;
-	Interp_insignia_bitmap = -1;
-	Interp_afterburner = false;
-
-	// Bobboau's thruster stuff
-	{
-		Interp_thrust_glow_rad_factor = 1.0f;
-
-		Interp_secondary_thrust_glow_bitmap = -1;
-		Interp_secondary_thrust_glow_rad_factor = 1.0f;
-
-		Interp_tertiary_thrust_glow_bitmap = -1;
-		Interp_tertiary_thrust_glow_rad_factor = 1.0f;
-
-		Interp_thrust_glow_len_factor = 1.0f;
-
-		vm_vec_zero(&Interp_thrust_rotvel);
-	}
-
-	Interp_box_scale = 1.0f;
-
-	Interp_detail_level_locked = -1;
-
-	Interp_forced_bitmap = -1;
-}
-
-/**
- * Scales the engines thrusters by this much
- */
-void model_set_thrust(int  /*model_num*/, mst_info *mst)
-{
-	if (mst == NULL) {
-		Int3();
-		return;
-	}
-
-	Interp_thrust_scale = mst->length.xyz.z;
-	Interp_thrust_scale_x = mst->length.xyz.x;
-	Interp_thrust_scale_y = mst->length.xyz.y;
-
-	CLAMP(Interp_thrust_scale, 0.1f, 1.0f);
-
-	Interp_thrust_bitmap = mst->primary_bitmap;
-	Interp_thrust_glow_bitmap = mst->primary_glow_bitmap;
-	Interp_secondary_thrust_glow_bitmap = mst->secondary_glow_bitmap;
-	Interp_tertiary_thrust_glow_bitmap = mst->tertiary_glow_bitmap;
-	Interp_distortion_thrust_bitmap = mst->distortion_bitmap;
-
-	Interp_thrust_glow_noise = mst->glow_noise;
-	Interp_afterburner = mst->use_ab;
-
-	Interp_thrust_rotvel = mst->rotvel;
-
-	Interp_thrust_glow_rad_factor = mst->glow_rad_factor;
-	Interp_secondary_thrust_glow_rad_factor = mst->secondary_glow_rad_factor;
-	Interp_tertiary_thrust_glow_rad_factor = mst->tertiary_glow_rad_factor;
-	Interp_thrust_glow_len_factor = mst->glow_length_factor;
-	Interp_distortion_thrust_rad_factor = mst->distortion_rad_factor;
-	Interp_distortion_thrust_length_factor = mst->distortion_length_factor;
-
-	Interp_draw_distortion = mst->draw_distortion;
-}
-
-bool splodeing = false;
-int splodeingtexture = -1;
-float splode_level = 0.0f;
-
-float GEOMETRY_NOISE = 0.0f;
-
-// Point list
-// +0      int         id
-// +4      int         size
-// +8      int         n_verts
-// +12     int         n_norms
-// +16     int         offset from start of chunk to vertex data
-// +20     n_verts*char    norm_counts
-// +offset             vertex data. Each vertex n is a point followed by norm_counts[n] normals.
-void model_interp_splode_defpoints(ubyte * p, polymodel * /*pm*/, bsp_info * /*sm*/, float dist)
-{
-	if(dist==0.0f)return;
-
-	if(dist<0.0f)dist*=-1.0f;
-
-	int n;
-	int nverts = w(p+8);	
-	int offset = w(p+16);
-	int nnorms = 0;
-
-	ubyte * normcount = p+20;
-	vertex *dest = Interp_splode_points;
-	vec3d *src = vp(p+offset);
-
-	for (n = 0; n < nverts; n++) {
-		nnorms += normcount[n];
-	}
-
-	model_allocate_interp_data(nverts, nnorms);
-
-	vec3d dir;
-
-	for (n=0; n<nverts; n++ )	{	
-		Interp_splode_verts[n] = *src;		
-			
-		src++;
-
-		vm_vec_avg_n(&dir, normcount[n], src);
-		vm_vec_normalize(&dir);
-
-		for(int i=0; i<normcount[n]; i++)src++;
-
-		vm_vec_scale_add2(&Interp_splode_verts[n], &dir, dist);
-
-		g3_rotate_vertex(dest, &Interp_splode_verts[n]);
-		
-		dest++;
-
-	}
-
-}
-
-// Point list
-// +0      int         id
-// +4      int         size
-// +8      int         n_verts
-// +12     int         n_norms
-// +16     int         offset from start of chunk to vertex data
-// +20     n_verts*char    norm_counts
-// +offset             vertex data. Each vertex n is a point followed by norm_counts[n] normals.
-void model_interp_defpoints(ubyte * p, polymodel *pm, bsp_info *sm)
-{
-	if(splodeing)model_interp_splode_defpoints(p, pm, sm, splode_level*model_radius);
-
-	uint i, n;
-	uint nverts = uw(p+8);	
-	uint offset = uw(p+16);
-	uint next_norm = 0;
-	uint nnorms = 0;
-
-	ubyte * normcount = p+20;
-	vertex *dest = NULL;
-	vec3d *src = vp(p+offset);
-
-	// Get pointer to lights
-	Interp_lights = p+20+nverts;
-
-	for (i = 0; i < nverts; i++) {
-		nnorms += normcount[i];
-	}
-
-	// allocate new Interp data if size is greater than we already have ready to use
-	model_allocate_interp_data(nverts, nnorms);
-
-	dest = Interp_points;
-
-	Assert( dest != NULL );
-
-	#ifndef NDEBUG
-	modelstats_num_verts += nverts;
-	#endif
-
-
-	if (Interp_thrust_scale_subobj)	{
-
-		// Only scale vertices that aren't on the "base" of 
-		// the effect.  Base is something Adam decided to be
-		// anything under 1.5 meters, hence the 1.5f.
-		float min_thruster_dist = -1.5f;
-
-		if ( Interp_flags & MR_IS_MISSILE )	{
-			min_thruster_dist = 0.5f;
-		}
-
-		for (n=0; n<nverts; n++ )	{
-			vec3d tmp;
-
-			Interp_verts[n] = src;
-
-			// Only scale vertices that aren't on the "base" of 
-			// the effect.  Base is something Adam decided to be
-			// anything under 1.5 meters, hence the 1.5f.
-			if ( src->xyz.z < min_thruster_dist )	{
-				tmp.xyz.x = src->xyz.x * 1.0f;
-				tmp.xyz.y = src->xyz.y * 1.0f;
-				tmp.xyz.z = src->xyz.z * Interp_thrust_scale;
-			} else {
-				tmp = *src;
-			}
-			
-			g3_rotate_vertex(dest,&tmp);
-		
-			src++;		// move to normal
-
-			for (i=0; i<normcount[n]; i++ )	{
-				Interp_light_applied[next_norm] = 0;
-				Interp_norms[next_norm] = src;
-
-				next_norm++;
-				src++;
-			}
-			dest++;
-		} 
-	} else if ( (Interp_warp_scale_x != 1.0f) || (Interp_warp_scale_y != 1.0f) || (Interp_warp_scale_z != 1.0f)) {
-		for (n=0; n<nverts; n++ )	{
-			vec3d tmp;
-
-			Interp_verts[n] = src;
-
-			tmp.xyz.x = (src->xyz.x) * Interp_warp_scale_x;
-			tmp.xyz.y = (src->xyz.y) * Interp_warp_scale_y;
-			tmp.xyz.z = (src->xyz.z) * Interp_warp_scale_z;
-			
-			g3_rotate_vertex(dest,&tmp);
-		
-			src++;		// move to normal
-
-			for (i=0; i<normcount[n]; i++ )	{
-				Interp_light_applied[next_norm] = 0;
-				Interp_norms[next_norm] = src;
-
-				next_norm++;
-				src++;
-			}
-			dest++;
-		} 
-	} else {
-		vec3d point;
-
-		for (n=0; n<nverts; n++ )	{	
-
-			if(GEOMETRY_NOISE!=0.0f){
-				GEOMETRY_NOISE = model_radius / 50;
-
-				Interp_verts[n] = src;	
-				point.xyz.x = src->xyz.x + frand_range(GEOMETRY_NOISE,-GEOMETRY_NOISE);
-				point.xyz.y = src->xyz.y + frand_range(GEOMETRY_NOISE,-GEOMETRY_NOISE);
-				point.xyz.z = src->xyz.z + frand_range(GEOMETRY_NOISE,-GEOMETRY_NOISE);
-						
-				g3_rotate_vertex(dest, &point);
-			}else{
-				Interp_verts[n] = src;	
-				g3_rotate_vertex(dest, src);
-			}
-
-			src++;		// move to normal
-
-			for (i=0; i<normcount[n]; i++ )	{
-				Interp_light_applied[next_norm] = 0;
-				Interp_norms[next_norm] = src;
-
-				next_norm++;
-				src++;
-			}
-			dest++;
-		}
-	}
-
-	Interp_num_norms = next_norm;
-}
 
 void model_interp_edge_alpha( ubyte *param_r, ubyte *param_g, ubyte *param_b, vec3d *pnt, vec3d *norm, float alpha, bool invert = false)
 {
@@ -611,7 +146,7 @@ ubyte Interp_subspace_r = 255;
 ubyte Interp_subspace_g = 255;
 ubyte Interp_subspace_b = 255;
 
-void model_draw_debug_points(const polymodel *pm, const bsp_info *submodel, uint flags )
+void model_draw_debug_points(const polymodel *pm, const bsp_info *submodel, uint64_t flags )
 {
 	if ( flags & MR_SHOW_OUTLINE_PRESET )	{
 		return;
@@ -686,7 +221,7 @@ void model_draw_debug_points(const polymodel *pm, const bsp_info *submodel, uint
 /**
  * Debug code to show all the paths of a model
  */
-void model_draw_paths_htl( int model_num, uint flags )
+void model_draw_paths_htl( int model_num, uint64_t flags )
 {
 	int i,j;
 	vec3d pnt;
@@ -739,7 +274,7 @@ void model_draw_paths_htl( int model_num, uint flags )
 }
 
 /**
- * Docking bay and fighter bay paths
+ * Fighter bay approach/departure paths (paths named $bayN)
  */
 void model_draw_bay_paths_htl(int model_num)
 {
@@ -752,6 +287,40 @@ void model_draw_bay_paths_htl(int model_num)
 	}
 
 	int cull = gr_set_cull(0);
+
+	// render fighter bay paths
+	gr_set_color(0, 255, 255);
+
+	// iterate through the paths that exist in the polymodel, searching for $bayN pathnames
+	for (idx = 0; idx<pm->n_paths; idx++) {
+		if ( !strnicmp(pm->paths[idx].name, NOX("$bay"), 4) ) {
+			for(s_idx=0; s_idx<pm->paths[idx].nverts-1; s_idx++){
+				v1 = pm->paths[idx].verts[s_idx].pos;
+				v2 = pm->paths[idx].verts[s_idx+1].pos;
+
+				g3_render_line_3d(true, &v1, &v2);
+			}
+		}
+	}
+
+	gr_set_cull(cull);
+}
+
+/**
+ * Docking bay slot positions and normals
+ */
+void model_draw_dock_points_htl(int model_num)
+{
+	int idx, s_idx;
+	vec3d v1, v2;
+
+	polymodel *pm = model_get(model_num);
+	if(pm == nullptr){
+		return;
+	}
+
+	int cull = gr_set_cull(0);
+
 	// render docking bay normals
 	gr_set_color(0, 255, 0);
 	for(idx=0; idx<pm->n_docks; idx++){
@@ -761,44 +330,20 @@ void model_draw_bay_paths_htl(int model_num)
 
 			// draw the point and normal
 			g3_render_sphere(&v1, 2.0);
-			//g3_draw_htl_line(&v1, &v2);
 			g3_render_line_3d(true, &v1, &v2);
 		}
 	}
 
-	// render figher bay paths
-	gr_set_color(0, 255, 255);
-		
-	// iterate through the paths that exist in the polymodel, searching for $bayN pathnames
-	for (idx = 0; idx<pm->n_paths; idx++) {
-		if ( !strnicmp(pm->paths[idx].name, NOX("$bay"), 4) ) {						
-			for(s_idx=0; s_idx<pm->paths[idx].nverts-1; s_idx++){
-				v1 = pm->paths[idx].verts[s_idx].pos;
-				v2 = pm->paths[idx].verts[s_idx+1].pos;
-
-				//g3_draw_htl_line(&v1, &v2);
-				g3_render_line_3d(true, &v1, &v2);
-			}
-		}
-	}	
-
 	gr_set_cull(cull);
 }
 
-static const int MAX_ARC_SEGMENT_POINTS = 50;
-int Num_arc_segment_points = 0;
-vec3d Arc_segment_points[MAX_ARC_SEGMENT_POINTS];
-
-void interp_render_arc_segment(const vec3d *v1, const vec3d *v2, int depth )
+void interp_generate_arc_segment(SCP_vector<vec3d> &arc_segment_points, const vec3d *v1, const vec3d *v2, ubyte depth_limit, ubyte depth)
 {
 	float d = vm_vec_dist_quick( v1, v2 );
-	const float scaler = 0.30f;
+	constexpr float scaler = 0.30f;
 
-	if ( (d < scaler) || (depth > 4) ) {
-		// the real limit appears to be 33, so we should never hit this unless the code changes
-		Assert( Num_arc_segment_points < MAX_ARC_SEGMENT_POINTS );
-
-		memcpy( &Arc_segment_points[Num_arc_segment_points++], v2, sizeof(vec3d) );
+	if ( (d < scaler) || (depth > depth_limit) ) {
+		arc_segment_points.push_back(*v2);
 	} else {
 		// divide in half
 		vec3d tmp;
@@ -809,8 +354,8 @@ void interp_render_arc_segment(const vec3d *v1, const vec3d *v2, int depth )
 		tmp.xyz.z += (frand() - 0.5f) * d * scaler;
 
 		// add additional point
-		interp_render_arc_segment( v1, &tmp, depth+1 );
-		interp_render_arc_segment( &tmp, v2, depth+1 );
+		interp_generate_arc_segment( arc_segment_points, v1, &tmp, depth_limit, depth+1 );
+		interp_generate_arc_segment( arc_segment_points, &tmp, v2, depth_limit, depth+1 );
 	}
 }
 
@@ -824,7 +369,7 @@ DCF_BOOL( Arcs, Interp_lightning )
 
 int interp_box_offscreen( vec3d *min, vec3d *max )
 {
-	if ( keyd_pressed[KEY_LSHIFT] )	{
+	if ( key_is_pressed(KEY_LSHIFT) )	{
 		return IBOX_ALL_ON;
 	}
 
@@ -867,7 +412,7 @@ int interp_box_offscreen( vec3d *min, vec3d *max )
 	return IBOX_ALL_ON;	
 }
 
-void model_render_shields( polymodel * pm, uint flags )
+void model_render_shields( polymodel * pm, uint64_t flags )
 {
 	int i, j;
 	shield_tri *tri;
@@ -1009,9 +554,7 @@ DCF(model_darkening,"Makes models darker with distance")
 // 3
 // 4 - None
 
-#if MAX_DETAIL_LEVEL != 4
-#error MAX_DETAIL_LEVEL is assumed to be 4 in ModelInterp.cpp
-#endif
+static_assert(MAX_DETAIL_VALUE == 4, "MAX_DETAIL_VALUE is assumed to be 4 in SystemVars.cpp");
 
 
 /**
@@ -1269,21 +812,6 @@ void submodel_get_cross_sectional_random_pos(int model_num, int submodel_num, fl
 	}
 }
 
-// If MR_FLAG_OUTLINE bit set this color will be used for outlines.
-// This defaults to black.
-void model_set_outline_color(int r, int g, int b )
-{
-	gr_init_color( &Interp_outline_color, r, g, b );
-
-}
-
-// IF MR_LOCK_DETAIL is set, then it will always draw detail level 'n'
-// This defaults to 0. (0=highest, larger=lower)
-void model_set_detail_level(int n)
-{
-	Interp_detail_level_locked = n;
-}
-
 /**
  * Returns number of tmaps & flat polys in a submodel;
  */
@@ -1305,19 +833,19 @@ int submodel_get_num_polys_sub( ubyte *p )
 			int prelist = w(p+44);
 			int postlist = w(p+48);
 			int onlist = w(p+52);
-			n += submodel_get_num_polys_sub(p+frontlist);
-			n += submodel_get_num_polys_sub(p+backlist);
-			n += submodel_get_num_polys_sub(p+prelist);
-			n += submodel_get_num_polys_sub(p+postlist );
-			n += submodel_get_num_polys_sub(p+onlist );
+			if (frontlist) n += submodel_get_num_polys_sub(p + frontlist);
+			if (backlist) n += submodel_get_num_polys_sub(p + backlist);
+			if (prelist) n += submodel_get_num_polys_sub(p + prelist);
+			if (postlist) n += submodel_get_num_polys_sub(p + postlist);
+			if (onlist) n += submodel_get_num_polys_sub(p + onlist);
 			}
 			break;
 
 		case OP_SORTNORM2: {
 			int frontlist = w(p + 8);
 			int backlist = w(p + 12);
-			n += submodel_get_num_polys_sub(p + frontlist);
-			n += submodel_get_num_polys_sub(p + backlist);
+			if (frontlist) n += submodel_get_num_polys_sub(p + frontlist);
+			if (backlist) n += submodel_get_num_polys_sub(p + backlist);
 			}
 			end = true; // should not continue after this chunk
 			break;
@@ -1331,6 +859,8 @@ int submodel_get_num_polys_sub( ubyte *p )
 			Int3();		// Bad chunk type!
 			return 0;
 		}
+		if (end) break;
+
 		p += chunk_size;
 		chunk_type = w(p);
 		chunk_size = w(p+4);
@@ -1344,13 +874,9 @@ int submodel_get_num_polys_sub( ubyte *p )
 /**
  * Returns number of tmaps & flat polys in a submodel
  */
-int submodel_get_num_polys(int model_num, int submodel_num )
+int submodel_get_num_polys(int model_num, int submodel_num)
 {
-	polymodel * pm;
-
-	pm = model_get(model_num);
-
-	return submodel_get_num_polys_sub( pm->submodel[submodel_num].bsp_data );
+	return model_get(model_num)->submodel[submodel_num].num_polys;
 }
 
 /**
@@ -1385,7 +911,7 @@ int model_find_texture(int model_num, int bitmap)
 // positive return value means start_point is outside extended box
 // displaces closest point an optional amount delta to the outside of the box
 // closest_box_point can be NULL.
-float get_model_closest_box_point_with_delta(vec3d *closest_box_point, vec3d *start_point, int modelnum, int *is_inside, float delta)
+float get_model_closest_box_point_with_delta(vec3d *closest_box_point, const vec3d *start_point, int modelnum, int *is_inside, float delta)
 {
 	int i, idx;
 	vec3d box_point, ray_direction, *extremes;
@@ -1437,7 +963,7 @@ float get_model_closest_box_point_with_delta(vec3d *closest_box_point, vec3d *st
 // positive return value means start_point is outside extended box
 // displaces closest point an optional amount delta to the outside of the box
 // closest_box_point can be NULL.
-float get_world_closest_box_point_with_delta(vec3d *closest_box_point, object *box_obj, vec3d *start_point, int *is_inside, float delta)
+float get_world_closest_box_point_with_delta(vec3d *closest_box_point, const object *box_obj, const vec3d *start_point, int *is_inside, float delta)
 {
 	vec3d temp, box_start;
 	float dist;
@@ -1510,14 +1036,14 @@ void model_page_out_textures(polymodel* pm, bool release, const SCP_set<int>& sk
 {
 	int i, j;
 	for (i = 0; i < pm->n_textures; i++) {
-		if (skipTextures.count(i) > 0)
+		if (skipTextures.contains(i))
 			continue;
 		pm->maps[i].PageOut(release);
 	}
 
 	// NOTE: "release" doesn't work here for some, as of yet unknown, reason - taylor
 	for (j = 0; j < pm->n_glow_point_banks; j++) {
-		if(skipGlowBanks.count(j) > 0)
+		if(skipGlowBanks.contains(j))
 			continue;
 		glow_point_bank* bank = &pm->glow_point_banks[j];
 
@@ -1543,38 +1069,7 @@ void model_page_out_textures(polymodel* pm, bool release, const SCP_set<int>& sk
 
 
 //**********vertex buffer stuff**********//
-int tri_count[MAX_MODEL_TEXTURES];
 poly_list polygon_list[MAX_MODEL_TEXTURES];
-
-void parse_defpoint(int off, ubyte *bsp_data)
-{
-	uint i, n;
-	uint nverts = uw(off+bsp_data+8);	
-	uint offset = uw(off+bsp_data+16);
-	uint next_norm = 0;
-
-	ubyte *normcount = off+bsp_data+20;
-	vec3d *src = vp(off+bsp_data+offset);
-
-	// Get pointer to lights
-	Interp_lights = off+bsp_data+20+nverts;
-
-#ifndef NDEBUG
-	modelstats_num_verts += nverts;
-#endif
-
-	for (n = 0; n < nverts; n++) {
-		Interp_verts[n] = src;
-		src++; // move to normal
-
-		for (i = 0; i < normcount[n]; i++) {
-			Interp_norms[next_norm] = src;
-
-			next_norm++;
-			src++;
-		}
-	}
-}
 
 int check_values(vec3d *N)
 {
@@ -1592,355 +1087,6 @@ int check_values(vec3d *N)
 
 int Parse_normal_problem_count = 0;
 
-void parse_tmap(int offset, ubyte *bsp_data)
-{
-	int pof_tex = w(bsp_data+offset+TMAP_TEXNUM);
-	uint n_vert = uw(bsp_data+offset+TMAP_NVERTS);
-	ubyte *p = &bsp_data[offset+TMAP_NORMAL];
-	auto tverts = reinterpret_cast<model_tmap_vert_old*>(&bsp_data[offset + TMAP_VERTS]);
-
-	vertex *V;
-	vec3d *v;
-	vec3d *N;
-
-	int problem_count = 0;
-
-	for (uint i = 1; i < (n_vert-1); i++) {
-		V = &polygon_list[pof_tex].vert[(polygon_list[pof_tex].n_verts)];
-		N = &polygon_list[pof_tex].norm[(polygon_list[pof_tex].n_verts)];
-		v = Interp_verts[tverts[0].vertnum];
-		V->world.xyz.x = v->xyz.x;
-		V->world.xyz.y = v->xyz.y;
-		V->world.xyz.z = v->xyz.z;
-		V->texture_position.u = tverts[0].u;
-		V->texture_position.v = tverts[0].v;
-
-		*N = *Interp_norms[tverts[0].normnum];
-
-		if ( IS_VEC_NULL(N) )
-			*N = *vp(p);
-
-	  	problem_count += check_values(N);
-		vm_vec_normalize_safe(N);
-
-		V = &polygon_list[pof_tex].vert[(polygon_list[pof_tex].n_verts)+1];
-		N = &polygon_list[pof_tex].norm[(polygon_list[pof_tex].n_verts)+1];
-		v = Interp_verts[tverts[i].vertnum];
-		V->world.xyz.x = v->xyz.x;
-		V->world.xyz.y = v->xyz.y;
-		V->world.xyz.z = v->xyz.z;
-		V->texture_position.u = tverts[i].u;
-		V->texture_position.v = tverts[i].v;
-
-		*N = *Interp_norms[tverts[i].normnum];
-
-		if ( IS_VEC_NULL(N) )
-			*N = *vp(p);
-
-	 	problem_count += check_values(N);
-		vm_vec_normalize_safe(N);
-
-		V = &polygon_list[pof_tex].vert[(polygon_list[pof_tex].n_verts)+2];
-		N = &polygon_list[pof_tex].norm[(polygon_list[pof_tex].n_verts)+2];
-		v = Interp_verts[tverts[i+1].vertnum];
-		V->world.xyz.x = v->xyz.x;
-		V->world.xyz.y = v->xyz.y;
-		V->world.xyz.z = v->xyz.z;
-		V->texture_position.u = tverts[i+1].u;
-		V->texture_position.v = tverts[i+1].v;
-
-		*N = *Interp_norms[tverts[i+1].normnum];
-
-		if ( IS_VEC_NULL(N) )
-			*N = *vp(p);
-
-		problem_count += check_values(N);
-		vm_vec_normalize_safe(N);
-
-		polygon_list[pof_tex].n_verts += 3;
-	}
-
-	Parse_normal_problem_count += problem_count;
-}
-
-/**
-* @brief Parses a TMAP2POLY chunk into a list of polygons.
-* 
-* @param offset The byte offset to the current TMAP2POLY chunk within bsp_data.
-* @param[in] bsp_data The byte buffer containing the BSP information for the current model.
-*/
-void parse_tmap2(int offset, ubyte* bsp_data)
-{
-	int pof_tex = w(bsp_data + offset + TMAP2_TEXNUM);
-	uint n_vert = uw(bsp_data + offset + TMAP2_NVERTS);
-
-	ubyte* p = &bsp_data[offset + TMAP2_NORMAL];
-	model_tmap_vert* tverts;
-
-	vertex* V;
-	vec3d* v;
-	vec3d* N;
-
-	int problem_count = 0;
-
-	tverts = reinterpret_cast<model_tmap_vert*>(&bsp_data[offset + TMAP2_VERTS]);
-
-	for (uint i = 1; i < (n_vert - 1); i++) {
-		V = &polygon_list[pof_tex].vert[(polygon_list[pof_tex].n_verts)];
-		N = &polygon_list[pof_tex].norm[(polygon_list[pof_tex].n_verts)];
-		v = Interp_verts[tverts[0].vertnum];
-		V->world.xyz.x = v->xyz.x;
-		V->world.xyz.y = v->xyz.y;
-		V->world.xyz.z = v->xyz.z;
-		V->texture_position.u = tverts[0].u;
-		V->texture_position.v = tverts[0].v;
-
-		*N = *Interp_norms[tverts[0].normnum];
-
-		if (IS_VEC_NULL(N))
-			*N = *vp(p);
-
-		problem_count += check_values(N);
-		vm_vec_normalize_safe(N);
-
-		V = &polygon_list[pof_tex].vert[(polygon_list[pof_tex].n_verts) + 1];
-		N = &polygon_list[pof_tex].norm[(polygon_list[pof_tex].n_verts) + 1];
-		v = Interp_verts[tverts[i].vertnum];
-		V->world.xyz.x = v->xyz.x;
-		V->world.xyz.y = v->xyz.y;
-		V->world.xyz.z = v->xyz.z;
-		V->texture_position.u = tverts[i].u;
-		V->texture_position.v = tverts[i].v;
-
-		*N = *Interp_norms[tverts[i].normnum];
-
-		if (IS_VEC_NULL(N))
-			*N = *vp(p);
-
-		problem_count += check_values(N);
-		vm_vec_normalize_safe(N);
-
-		V = &polygon_list[pof_tex].vert[(polygon_list[pof_tex].n_verts) + 2];
-		N = &polygon_list[pof_tex].norm[(polygon_list[pof_tex].n_verts) + 2];
-		v = Interp_verts[tverts[i + 1].vertnum];
-		V->world.xyz.x = v->xyz.x;
-		V->world.xyz.y = v->xyz.y;
-		V->world.xyz.z = v->xyz.z;
-		V->texture_position.u = tverts[i + 1].u;
-		V->texture_position.v = tverts[i + 1].v;
-
-		*N = *Interp_norms[tverts[i + 1].normnum];
-
-		if (IS_VEC_NULL(N))
-			*N = *vp(p);
-
-		problem_count += check_values(N);
-		vm_vec_normalize_safe(N);
-
-		polygon_list[pof_tex].n_verts += 3;
-	}
-
-	Parse_normal_problem_count += problem_count;
-}
-
-void parse_bsp(int offset, ubyte* bsp_data);
-
-void parse_sortnorm(int offset, ubyte* bsp_data)
-{
-	int frontlist, backlist, prelist, postlist, onlist;
-
-	frontlist = w(bsp_data + offset + 36);
-	backlist = w(bsp_data + offset + 40);
-	prelist = w(bsp_data + offset + 44);
-	postlist = w(bsp_data + offset + 48);
-	onlist = w(bsp_data + offset + 52);
-
-	if (prelist) parse_bsp(offset + prelist, bsp_data);
-	if (backlist) parse_bsp(offset + backlist, bsp_data);
-	if (onlist) parse_bsp(offset + onlist, bsp_data);
-	if (frontlist) parse_bsp(offset + frontlist, bsp_data);
-	if (postlist) parse_bsp(offset + postlist, bsp_data);
-}
-
-/**
-* @brief Parses a SORTNORM2 by recursively parsing into the two pointers it contains.
-*
-* @param offset The byte offset to the current SORT2NORM chunk within bsp_data.
-* @param bsp_data The byte buffer containing the BSP information for the current model.
-*/
-void parse_sortnorm2(int offset, ubyte* bsp_data)
-{
-	int frontlist, backlist;
-
-	frontlist = w(bsp_data + offset + 8);
-	backlist = w(bsp_data + offset + 12);
-
-	if (backlist) parse_bsp(offset + backlist, bsp_data);
-	if (frontlist) parse_bsp(offset + frontlist, bsp_data);
-}
-
-void parse_bsp(int offset, ubyte *bsp_data)
-{
-	int id = w(bsp_data+offset);
-	int size = w(bsp_data+offset+4);
-
-	bool end = id == OP_EOF;
-	while (!end) {
-		switch (id)
-		{
-			case OP_DEFPOINTS:
-				parse_defpoint(offset, bsp_data);
-				break;
-
-			case OP_SORTNORM:
-				parse_sortnorm(offset, bsp_data);
-				break;
-
-			case OP_SORTNORM2:
-				parse_sortnorm2(offset, bsp_data);
-				end = true; // should not continue after this chunk
-				break;
-
-			case OP_FLATPOLY:
-				break;
-
-			case OP_TMAPPOLY:
-				parse_tmap(offset, bsp_data);
-				break;
-
-			case OP_BOUNDBOX:
-				break;
-
-			case OP_TMAP2POLY:
-				parse_tmap2(offset, bsp_data);
-				end = true; // should not continue after this chunk
-				break;
-
-			default:
-				return;
-		}
-
-		offset += size;
-		id = w(bsp_data+offset);
-		size = w(bsp_data+offset+4);
-
-		if (size < 1 || id == OP_EOF)
-			end = true;
-	}
-}
-
-void find_tmap(int offset, const ubyte *bsp_data, int id)
-{
-	int pof_tex = cw(bsp_data+offset+(id == OP_TMAP2POLY ? TMAP2_TEXNUM : TMAP_TEXNUM));
-	uint n_vert = cuw(bsp_data+offset+ (id == OP_TMAP2POLY ? TMAP2_NVERTS : TMAP_NVERTS));
-
-	tri_count[pof_tex] += n_vert-2;	
-}
-
-void find_defpoint(int off, ubyte *bsp_data)
-{
-	uint n;
-	uint nverts = uw(off+bsp_data+8);	
-
-	ubyte * normcount = off+bsp_data+20;
-
-	// Get pointer to lights
-	Interp_lights = off+bsp_data+20+nverts;
-
-#ifndef NDEBUG
-	modelstats_num_verts += nverts;
-#endif
-
-	int norm_num = 0;
-
-	for (n = 0; n < nverts; n++) {	
-		norm_num += normcount[n];
-	}
-
-	Interp_num_verts = nverts;
-	Interp_num_norms = norm_num;
-}
-
-void find_tri_counts(int offset, ubyte* bsp_data);
-
-void find_sortnorm(int offset, ubyte* bsp_data)
-{
-	int frontlist, backlist, prelist, postlist, onlist;
-
-	frontlist = w(bsp_data + offset + 36);
-	backlist = w(bsp_data + offset + 40);
-	prelist = w(bsp_data + offset + 44);
-	postlist = w(bsp_data + offset + 48);
-	onlist = w(bsp_data + offset + 52);
-
-	if (prelist) find_tri_counts(offset + prelist, bsp_data);
-	if (backlist) find_tri_counts(offset + backlist, bsp_data);
-	if (onlist) find_tri_counts(offset + onlist, bsp_data);
-	if (frontlist) find_tri_counts(offset + frontlist, bsp_data);
-	if (postlist) find_tri_counts(offset + postlist, bsp_data);
-}
-
-void find_sortnorm2(int offset, ubyte* bsp_data)
-{
-	int frontlist, backlist;
-
-	frontlist = w(bsp_data + offset + 8);
-	backlist = w(bsp_data + offset + 12);
-
-	if (backlist) find_tri_counts(offset + backlist, bsp_data);
-	if (frontlist) find_tri_counts(offset + frontlist, bsp_data);
-}
-
-// tri_count
-void find_tri_counts(int offset, ubyte *bsp_data)
-{
-	int id = w(bsp_data+offset);
-	int size = w(bsp_data+offset+4);
-
-	bool end = id == OP_EOF;
-	while (!end) {
-		switch (id)
-		{
-			case OP_DEFPOINTS:
-				find_defpoint(offset, bsp_data);
-				break;
-
-			case OP_SORTNORM:
-				find_sortnorm(offset, bsp_data);
-				break;
-
-			case OP_SORTNORM2:
-				find_sortnorm2(offset, bsp_data);
-				end = true; // should not continue after this chunk
-				break;
-
-			case OP_FLATPOLY:
-				break;
-
-			case OP_TMAPPOLY:
-				find_tmap(offset, bsp_data, id);
-				break;
-			case OP_TMAP2POLY:
-				find_tmap(offset, bsp_data, id);
-				end = true; // should not continue after this chunk
-				break;
-
-			case OP_BOUNDBOX:
-				break;
-
-			default:
-				return;
-		}
-
-		offset += size;
-		id = w(bsp_data+offset);
-		size = w(bsp_data+offset+4);
-
-		if (size < 1 || id == OP_EOF)
-			end = true;
-	}
-}
-
 void model_interp_submit_buffers(indexed_vertex_source *vert_src, size_t vertex_stride)
 {
 	Assert(vert_src != NULL);
@@ -1949,9 +1095,9 @@ void model_interp_submit_buffers(indexed_vertex_source *vert_src, size_t vertex_
 		return;
 	}
 
-	if ( vert_src->Vertex_list != NULL ) {
+	if ( vert_src->Vertex_list != nullptr ) {
 		size_t offset;
-		gr_heap_allocate(GpuHeap::ModelVertex, vert_src->Vertex_list_size, vert_src->Vertex_list, offset, vert_src->Vbuffer_handle);
+		gr_heap_allocate(GpuHeap::ModelVertex, vert_src->Vertex_list_size, vert_src->Vertex_list.get(), offset, vert_src->Vbuffer_handle);
 
 		// If this happens then someone must have allocated something from the heap with a different stride than what we
 		// are using.
@@ -1959,15 +1105,13 @@ void model_interp_submit_buffers(indexed_vertex_source *vert_src, size_t vertex_
 		vert_src->Base_vertex_offset = offset / vertex_stride;
 		vert_src->Vertex_offset = offset;
 
-		vm_free(vert_src->Vertex_list);
-		vert_src->Vertex_list = NULL;
+		vert_src->Vertex_list.reset();
 	}
 
-	if ( vert_src->Index_list != NULL ) {
-		gr_heap_allocate(GpuHeap::ModelIndex, vert_src->Index_list_size, vert_src->Index_list, vert_src->Index_offset, vert_src->Ibuffer_handle);
+	if ( vert_src->Index_list != nullptr ) {
+		gr_heap_allocate(GpuHeap::ModelIndex, vert_src->Index_list_size, vert_src->Index_list.get(), vert_src->Index_offset, vert_src->Ibuffer_handle);
 
-		vm_free(vert_src->Index_list);
-		vert_src->Index_list = NULL;
+		vert_src->Index_list.reset();
 	}
 }
 
@@ -1981,30 +1125,26 @@ bool model_interp_pack_buffer(indexed_vertex_source *vert_src, vertex_buffer *vb
 
 	int i, n_verts = 0;
 	size_t j;
-	if ( vert_src->Vertex_list == NULL ) {
-		vert_src->Vertex_list = vm_malloc(vert_src->Vertex_list_size);
+	if ( vert_src->Vertex_list == nullptr ) {
+		vert_src->Vertex_list = make_shared<uint8_t[]>(vert_src->Vertex_list_size);
 
 		// return invalid if we don't have the memory
-		if ( vert_src->Vertex_list == NULL ) {
+		if ( vert_src->Vertex_list == nullptr ) {
 			return false;
 		}
-
-		memset(vert_src->Vertex_list, 0, vert_src->Vertex_list_size);
 	}
 
-	if ( vert_src->Index_list == NULL ) {
-		vert_src->Index_list = vm_malloc(vert_src->Index_list_size);
+	if ( vert_src->Index_list == nullptr ) {
+		vert_src->Index_list = make_shared<uint8_t[]>(vert_src->Index_list_size);
 
 		// return invalid if we don't have the memory
-		if ( vert_src->Index_list == NULL ) {
+		if ( vert_src->Index_list == nullptr ) {
 			return false;
 		}
-
-		memset(vert_src->Index_list, 0, vert_src->Index_list_size);
 	}
 
 	// bump to our index in the array
-	auto array = reinterpret_cast<interp_vertex*>(static_cast<uint8_t*>(vert_src->Vertex_list) + (vb->vertex_offset));
+	auto array = reinterpret_cast<interp_vertex*>(vert_src->Vertex_list.get() + vb->vertex_offset);
 
 	// generate the vertex array
 	n_verts = vb->model_list->n_verts;
@@ -2070,7 +1210,7 @@ bool model_interp_pack_buffer(indexed_vertex_source *vert_src, vertex_buffer *vb
 		const uint *index = tex_buf->get_index();
 
 		// bump to our spot in the buffer
-		auto ibuf = static_cast<uint8_t*>(vert_src->Index_list) + offset;
+		auto ibuf = vert_src->Index_list.get() + offset;
 
 		if ( vb->tex_buf[j].flags & VB_FLAG_LARGE_INDEX ) {
 			memcpy(ibuf, index, n_verts * sizeof(uint));
@@ -2177,12 +1317,11 @@ void interp_configure_vertex_buffers(polymodel *pm, int mn, const model_read_def
 
 	for (i = 0; i < MAX_MODEL_TEXTURES; i++) {
 		polygon_list[i].n_verts = 0;
-		tri_count[i] = 0;
 	}
 
 	int milliseconds = timer_get_milliseconds();
 
-	bsp_polygon_data *bsp_polies = new bsp_polygon_data(model->bsp_data);
+	auto bsp_polies = new bsp_polygon_data(model->bsp_data.get(), model->bsp_data_size);
 
 	auto textureReplace = deferredTasks.texture_replacements.find(mn);
 	if (textureReplace != deferredTasks.texture_replacements.end())
@@ -2190,7 +1329,6 @@ void interp_configure_vertex_buffers(polymodel *pm, int mn, const model_read_def
 
 	for (i = 0; i < MAX_MODEL_TEXTURES; i++) {
 		int vert_count = bsp_polies->get_num_triangles(i) * 3;
-		tri_count[i] = vert_count / 3;
 		total_verts += vert_count;
 
 		polygon_list[i].allocate(vert_count);
@@ -2214,9 +1352,9 @@ void interp_configure_vertex_buffers(polymodel *pm, int mn, const model_read_def
 
 	if ( outline_n_lines > 0 ) {
 		model->n_verts_outline = outline_n_lines * 2;
-		model->outline_buffer = (vertex*)vm_malloc(sizeof(vertex) * model->n_verts_outline);
+		model->outline_buffer = make_shared<vertex[]>(model->n_verts_outline);
 
-		bsp_polies->generate_lines(-1, model->outline_buffer);
+		bsp_polies->generate_lines(-1, model->outline_buffer.get());
 	}
 
 	// done with the bsp now that we have the vertex data
@@ -2299,7 +1437,8 @@ void interp_configure_vertex_buffers(polymodel *pm, int mn, const model_read_def
 
 		new_buffer.flags = 0;
 
-		if (polygon_list[i].n_verts >= USHRT_MAX) {
+		// indices address the submodel's vertex list for all textures, so this texture's index count doesn't bound them
+		if (new_buffer.i_last >= USHRT_MAX) {
 			new_buffer.flags |= VB_FLAG_LARGE_INDEX;
 		}
 
@@ -2464,8 +1603,7 @@ void interp_create_transparency_index_buffer(polymodel *pm, int mn)
 
 	SCP_vector<buffer_data> &tex_buffers = pm->submodel[mn].buffer.tex_buf;
 	uint current_tri[NUM_VERTS_PER_TRI];
-	bool transparent_tri = false;
-	int num_tris = 0;
+	SCP_vector<int> transparent_indices;
 
 	for ( int i = 0; i < (int)tex_buffers.size(); ++i ) {
 		buffer_data *tex_buf = &tex_buffers[i];
@@ -2495,13 +1633,21 @@ void interp_create_transparency_index_buffer(polymodel *pm, int mn)
 			continue;
 		}
 
-		SCP_vector<int> transparent_indices;
-
-		transparent_tri = false;
-		num_tris = 0;
+		bool transparent_tri = false;
+		transparent_indices.clear();
 
 		for ( size_t j = 0; j < tex_buf->n_verts; ++j ) {
-			uint index = indices[j];
+			if ( j % NUM_VERTS_PER_TRI == 0 && j != 0 && transparent_tri ) {
+				transparent_tri = false;
+
+				// we have a triangle and it's transparent. 
+				// shove index into the transparency buffer
+ 				transparent_indices.push_back(current_tri[0]);
+ 				transparent_indices.push_back(current_tri[1]);
+ 				transparent_indices.push_back(current_tri[2]);
+			}
+
+			const uint index = indices[j];
 
 			// need the uv coords of the vert at this index
 			float u = model_list->vert[index].texture_position.u;
@@ -2511,21 +1657,13 @@ void interp_create_transparency_index_buffer(polymodel *pm, int mn)
 				transparent_tri = true;
 			}
 
-			current_tri[num_tris] = index;
-			num_tris++;
+			current_tri[j % NUM_VERTS_PER_TRI] = index;
+		}
 
-			if ( num_tris == NUM_VERTS_PER_TRI ) {
-				if ( transparent_tri ) {
-					// we have a triangle and it's transparent. 
-					// shove index into the transparency buffer
-					transparent_indices.push_back(current_tri[0]);
-					transparent_indices.push_back(current_tri[1]);
-					transparent_indices.push_back(current_tri[2]);
-				}
-
-				transparent_tri = false;
-				num_tris = 0;
-			}
+		if ( transparent_tri ) {
+			transparent_indices.push_back(current_tri[0]);
+			transparent_indices.push_back(current_tri[1]);
+			transparent_indices.push_back(current_tri[2]);
 		}
 
 		if ( transparent_indices.empty() ) {
@@ -2542,6 +1680,10 @@ void interp_create_transparency_index_buffer(polymodel *pm, int mn)
 
 		for ( int j = 0; j < (int)transparent_indices.size(); ++j ) {
 			new_buff.assign(j, transparent_indices[j]);
+		}
+
+		if ( new_buff.i_last >= USHRT_MAX ) {
+			new_buff.flags |= VB_FLAG_LARGE_INDEX;
 		}
 	}
 
@@ -2589,14 +1731,16 @@ void model_interp_process_shield_mesh(polymodel * pm)
 	}
 	
 	if ( !buffer.empty() ) {
-		pm->shield.buffer_id = gr_create_buffer(BufferType::Vertex, BufferUsageHint::Static);
-		pm->shield.buffer_n_verts = n_verts;
-		gr_update_buffer_data(pm->shield.buffer_id, buffer.size() * sizeof(vec3d), &buffer[0]);
+		if (*pm->shield.buffer_id == gr_buffer_handle::invalid()) {
+			*pm->shield.buffer_id = gr_create_buffer(BufferType::Vertex, BufferUsageHint::Static);
+			pm->shield.buffer_n_verts = n_verts;
+			gr_update_buffer_data(*pm->shield.buffer_id, buffer.size() * sizeof(vec3d), buffer.data());
 
-		pm->shield.layout.add_vertex_component(vertex_format_data::POSITION3, sizeof(vec3d) * 2, 0);
-		pm->shield.layout.add_vertex_component(vertex_format_data::NORMAL, sizeof(vec3d) * 2, sizeof(vec3d));
+			pm->shield.layout.add_vertex_component(vertex_format_data::POSITION3, sizeof(vec3d) * 2, 0);
+			pm->shield.layout.add_vertex_component(vertex_format_data::NORMAL, sizeof(vec3d) * 2, sizeof(vec3d));
+		}
 	} else {
-		pm->shield.buffer_id = gr_buffer_handle::invalid();
+		*pm->shield.buffer_id = gr_buffer_handle::invalid();
 	}
 }
 
@@ -2887,7 +2031,7 @@ void texture_map::ResetToOriginal()
 		this->textures[i].ResetTexture();
 }
 
-bsp_polygon_data::bsp_polygon_data(ubyte* bsp_data)
+bsp_polygon_data::bsp_polygon_data(ubyte* _bsp_data, int _bsp_data_size)
 {
 	Polygon_vertices.clear();
 	Polygons.clear();
@@ -2900,7 +2044,12 @@ bsp_polygon_data::bsp_polygon_data(ubyte* bsp_data)
 	Num_flat_verts = 0;
 	Num_flat_polies = 0;
 
-	process_bsp(0, bsp_data);
+	bsp_data_size = _bsp_data_size;
+
+	Macro_ubyte_bounds = _bsp_data + _bsp_data_size;
+	process_bsp(0, _bsp_data);
+	Macro_ubyte_bounds = nullptr;
+
 }
 
 void bsp_polygon_data::process_bsp(int offset, ubyte* bsp_data)
@@ -2944,6 +2093,7 @@ void bsp_polygon_data::process_bsp(int offset, ubyte* bsp_data)
 		default:
 			return;
 		}
+		if (end) break;
 
 		offset += size;
 		id = w(bsp_data + offset);
@@ -2954,6 +2104,14 @@ void bsp_polygon_data::process_bsp(int offset, ubyte* bsp_data)
 	}
 }
 
+// Point list
+// +0      int         id
+// +4      int         size
+// +8      int         n_verts
+// +12     int         n_norms
+// +16     int         offset from start of chunk to vertex data
+// +20     n_verts*char    norm_counts
+// +offset             vertex data. Each vertex n is a point followed by norm_counts[n] normals.
 void bsp_polygon_data::process_defpoints(int off, ubyte* bsp_data)
 {
 	uint i, n;
@@ -3029,6 +2187,11 @@ void bsp_polygon_data::process_tmap(int offset, ubyte* bsp_data)
 		return;
 	}
 
+	if (pof_tex < 0 || pof_tex >= MAX_MODEL_TEXTURES) {
+		Error(LOCATION, "Model contains TMAP chunk with invalid texture id (%d)!", pof_tex);
+		return;
+	}
+
 	p = &bsp_data[offset + TMAP_NORMAL];
 
 	auto tverts = reinterpret_cast<model_tmap_vert_old*>(&bsp_data[offset + TMAP_VERTS]);
@@ -3092,6 +2255,11 @@ void bsp_polygon_data::process_tmap2(int offset, ubyte* bsp_data)
 
 	if (n_vert < 3) {
 		Error(LOCATION, "Model contains TMAP2 chunk with less than 3 vertices!");
+		return;
+	}
+
+	if (pof_tex < 0 || pof_tex >= MAX_MODEL_TEXTURES) {
+		Error(LOCATION, "Model contains TMAP2 chunk with invalid texture id (%d)!", pof_tex);
 		return;
 	}
 
@@ -3300,5 +2468,5 @@ void bsp_polygon_data::replace_textures_used(const SCP_map<int, int>& replacemen
 }
 
 SCP_set<int> model_get_textures_used(const polymodel* pm, int submodel) {
-	return bsp_polygon_data{ pm->submodel[submodel].bsp_data }.get_textures_used();
+	return bsp_polygon_data{ pm->submodel[submodel].bsp_data.get(), pm->submodel[submodel].bsp_data_size }.get_textures_used();
 }

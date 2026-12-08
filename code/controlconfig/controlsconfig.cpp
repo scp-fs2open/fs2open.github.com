@@ -10,6 +10,7 @@
 
 
 
+#include "camera/photomode.h"
 #include "cfile/cfile.h"
 #include "cmdline/cmdline.h"
 #include "controlconfig/controlsconfig.h"
@@ -140,6 +141,9 @@ SCP_vector<cc_line> Cc_lines;
 
 // Backups for use when user closes the config menu without saving
 SCP_vector<CCI> Control_config_backup;
+
+// The current preset that the user is working on and will likely want to save to
+static SCP_string Current_preset_name;
 
 // Undo system
 Undo_system Undo_controls;
@@ -405,6 +409,7 @@ DCF(cc_adjust, "UI tool Used to adjust positioning and size of the controls conf
  * from this "origin"
  */
 static int Axes_origin[CID_JOY_MAX][JOY_NUM_AXES];
+static const int AXIS_BIND_DELTA = 16384;
 
 // Rotate selItem forwards
 selItem operator++(selItem& item, int) {
@@ -516,7 +521,7 @@ void control_config_detect_axis_reset()
 CC_bind control_config_detect_axis()
 {
 	int dx, dy, dz;
-	int delta = 16384;
+	int delta = AXIS_BIND_DELTA;
 	int axes_values[CID_JOY_MAX][JOY_NUM_AXES];
 	short j;			// cid of the joy that moved
 	short axis = -1;	// index of the detected axis
@@ -588,6 +593,39 @@ CC_bind control_config_detect_axis()
 }
 
 /**
+ * @brief Detects a joystick axis pushed far enough to bind it as a button, on the side it was pushed to
+ */
+static CC_bind control_config_detect_axis_button()
+{
+	int axes_values[JOY_NUM_AXES];
+
+	for (short j = CID_JOY0; j < CID_JOY_MAX; ++j) {
+		if (!joy_present(j)) {
+			continue;
+		}
+
+		joystick_read_raw_axis(j, JOY_NUM_AXES, axes_values);
+		for (short i = 0; i < JOY_NUM_AXES; ++i) {
+			if (joy_axis_is_trigger(j, i)) {
+				continue;
+			}
+
+			// The move the axis bind asks for, from where the axis rested: a throttle left off center must not bind.
+			// It must also be past the press point, or the same push would press the new control after the bind.
+			const int moved = axes_values[i] - Axes_origin[j][i];
+			const int travel = abs(axes_values[i] - JOY_AXIS_CENTER);
+			const bool negative = axes_values[i] < JOY_AXIS_CENTER;
+			if ((abs(moved) > AXIS_BIND_DELTA) && (travel >= JOY_AXIS_BUTTON_PRESS)) {
+				const char flags = static_cast<char>(CCF_AXIS_BTN | (negative ? CCF_INVERTED : 0));
+				return {static_cast<CID>(j), i, flags};
+			}
+		}
+	}
+
+	return {};
+}
+
+/**
  * @brief Checks all controls for conflicts.  This should be called after any change to any bindings.
  */
 void control_config_conflict_check()
@@ -614,6 +652,11 @@ void control_config_conflict_check()
 			auto &item_j = Control_config[j];
 			if (item_j.empty()) {
 				// skip
+				continue;
+			}
+
+			// Skip conflict check between items in different conflict groups
+			if ((item_i.conflict_groups & item_j.conflict_groups) == 0) {
 				continue;
 			}
 
@@ -730,11 +773,11 @@ void control_config_bind(int i, const CC_bind &new_bind, selItem order, bool API
 	Undo_stack stack;
 	stack.save(Control_config[i].first);
 	stack.save(Control_config[i].second);
-	Undo_controls.save_stack(stack);
+	Undo_controls.save_stack(std::move(stack));
 
 	CCB old(Control_config[i]);
 
-	Control_config[i].take(new_bind, sel);
+	Control_config[i].take(new_bind, sel, Control_config[i].is_axis());
 
 	if (old == Control_config[i]) {
 		// Binding didn't take
@@ -761,7 +804,7 @@ bool control_config_remove_binding(int ctrl, selItem item, bool API_Access)
 
 			stack.save(Control_config[ctrl].first);
 			stack.save(Control_config[ctrl].second);
-			Undo_controls.save_stack(stack);
+			Undo_controls.save_stack(std::move(stack));
 
 			Control_config[ctrl].first.clear();
 			Control_config[ctrl].second.clear();
@@ -795,7 +838,7 @@ bool control_config_remove_binding(int ctrl, selItem item, bool API_Access)
 
 	default:
 		// Coder forgot to add a case!
-		UNREACHABLE("Unhandled selItem case.");
+		UNREACHABLE("Unhandled selItem case: %i", static_cast<int>(item));
 	}
 
 	if (success)
@@ -864,7 +907,7 @@ bool control_config_clear_other(int ctrl, bool API_Access)
 		return false;
 	}
 
-	Undo_controls.save_stack(stack);
+	Undo_controls.save_stack(std::move(stack));
 	control_config_conflict_check();
 
 	if (!API_Access) {
@@ -902,7 +945,7 @@ bool control_config_clear_all(bool API_Access)
 		return false;
 	}
 
-	Undo_controls.save_stack(stack);
+	Undo_controls.save_stack(std::move(stack));
 	control_config_conflict_check();
 
 	if (!API_Access) {
@@ -923,8 +966,8 @@ bool control_config_do_reset(bool cycle, bool API_Access)
 
 	// first, determine how many bindings need to be changed
 	for (size_t e = 0; e < Control_config.size(); ++e) {
-		auto item = Control_config[e];
-		auto default_item = default_bindings[e];
+		const auto& item = Control_config[e];
+		const auto& default_item = default_bindings[e];
 
 		if (item.disabled) {
 			// skip
@@ -966,7 +1009,7 @@ bool control_config_do_reset(bool cycle, bool API_Access)
 		stack.save(item.first);
 		stack.save(item.second);
 	}
-	Undo_controls.save_stack(stack);
+	Undo_controls.save_stack(std::move(stack));
 
 	control_config_use_preset(Control_config_presets[Defaults_cycle_pos]);
 
@@ -1079,7 +1122,7 @@ void control_config_scroll_line_down()
 bool control_config_toggle_modifier(int bit, int ctrl, bool API_Access)
 {
 	int k = Control_config[ctrl].get_btn(CID_KEYBOARD);
-	if (k < 0) {
+	if ((k < 0) || Control_config[ctrl].is_axis()) {
 		if (!API_Access)
 			gamesnd_play_iface(InterfaceSounds::GENERAL_FAIL);
 		return false;
@@ -1088,7 +1131,7 @@ bool control_config_toggle_modifier(int bit, int ctrl, bool API_Access)
 	Undo_stack stack;
 	stack.save(Control_config[ctrl].first);
 	stack.save(Control_config[ctrl].second);
-	Undo_controls.save_stack(stack);
+	Undo_controls.save_stack(std::move(stack));
 
 	Control_config[ctrl].take(CC_bind(CID_KEYBOARD, static_cast<short>(k ^ bit)), -1);
 	control_config_conflict_check();
@@ -1166,6 +1209,11 @@ void control_config_do_bind(bool API_Access)
 	for (short j = CID_JOY0; j < CID_JOY_MAX; ++j) {
 		for (i=0; i<JOY_TOTAL_BUTTONS; ++i) {
 			joy_down_count(CC_bind(static_cast<CID>(j), i), 1);  // clear checking status of all joystick buttons
+		}
+
+		for (short axis = 0; axis < JOY_NUM_AXES; ++axis) {
+			joy_down_count(CC_bind(static_cast<CID>(j), axis, CCF_AXIS_BTN), 1);
+			joy_down_count(CC_bind(static_cast<CID>(j), axis, CCF_AXIS_BTN | CCF_INVERTED), 1);
 		}
 	}
 
@@ -1291,11 +1339,12 @@ bool control_config_accept(bool API_Access)
 			char* cstr; // Must be a char *, because popup_input may return nullptr and std::string don't like it
 
 		retry:;
+			SCP_string default_string = (Current_preset_name.empty()) ? Player->callsign : Current_preset_name;
 			cstr = popup_input(flags,
-				"Confirm new custom preset name.\n\nThe name must not be empty.\n\n Press [Enter] to accept, [Esc] to "
-				"abort to config menu.",
+				XSTR( "Confirm new custom preset name.\n\nThe name must not be empty or a default preset.\n\n Press [Enter] to accept, [Esc] to abort to config menu.", 1867),
 				32 - 6,
-				Player->callsign);
+				default_string.c_str(),
+				"-_");
 			if (cstr == nullptr) {
 				// Abort
 				gamesnd_play_iface(InterfaceSounds::USER_SELECT);
@@ -1312,18 +1361,17 @@ bool control_config_accept(bool API_Access)
 
 			// Check if a hardcoded preset with name already exists. If so, complain to user and force retry
 			auto it = std::find_if(Control_config_presets.begin(), Control_config_presets.end(), [str](CC_preset& p) {
-				return ((p.name == str) && ((p.type == Preset_t::tbl) || (p.type == Preset_t::hardcode)));
+				return ((p.name == str) && ((p.get_type() == Preset_t::tbl) || (p.get_type() == Preset_t::hardcode)));
 			});
 
 			if (it != Control_config_presets.end()) {
-				popup(flags, 1, POPUP_OK, "You may not overwrite a default preset.  Please choose another name.");
+				popup(flags | PF_USE_AFFIRMATIVE_ICON, 1, POPUP_OK, "You may not overwrite a default preset.  Please choose another name.");
 				goto retry;
 			}
 
 			// Check if a preset file with name already exists.  If so, prompt the user
 			CFILE* fp = cfopen((str + ".json").c_str(),
 				"r",
-				CFILE_NORMAL,
 				CF_TYPE_PLAYER_BINDS,
 				false,
 				CF_LOCATION_ROOT_USER | CF_LOCATION_ROOT_GAME | CF_LOCATION_TYPE_ROOT);
@@ -1331,11 +1379,11 @@ bool control_config_accept(bool API_Access)
 				cfclose(fp);
 				int n = popup(flags,
 					2,
-					POPUP_OK,
 					POPUP_CANCEL,
+					POPUP_OK,
 					"'%s'\n Already exists!\n Press OK to overwrite existing preset, or CANCEL to input another name",
 					str.c_str());
-				if ((n == 1) || (n == -1)) {
+				if ((n == 0) || (n == -1)) {
 					// If Cancel button was pressed, or popup dismissed:
 					// retry
 					gamesnd_play_iface(InterfaceSounds::USER_SELECT);
@@ -1344,21 +1392,28 @@ bool control_config_accept(bool API_Access)
 			}
 
 			// Pack the current bindings into a preset, then save the file
-			CC_preset preset;
-			preset.name = str;
+			CC_preset preset(std::move(str), Preset_t::pst);
 			std::copy(Control_config.begin(), Control_config.end(), std::back_inserter(preset.bindings));
 			Control_config_presets.push_back(preset);
 			save_preset_file(preset, true);
 
 			// Reload the presets from file. Do this instead of just pushing the preset to the vector direct to get
 			// consistant ordering
-			Control_config_presets.resize(1);
+			Control_config_presets.erase(Control_config_presets.begin() + 1, Control_config_presets.end());
 			load_preset_files();
+
+			// finally, save the new preset so that changes will get saved to this preset
+			Current_preset_name = preset.name;
 		} else {
 			return false;
 		}
 	}
 	
+	// adds scripting hook for 'On Control Config Menu Closed' --wookieejedi
+	if (scripting::hooks::OnControlConfigMenuClosed->isActive()) {
+		scripting::hooks::OnControlConfigMenuClosed->run(scripting::hook_param_list(scripting::hook_param("OptionsAccepted", 'b', true)));
+	}
+
 	if (!API_Access) {
 		gameseq_post_event(GS_EVENT_PREVIOUS_STATE);
 		gamesnd_play_iface(InterfaceSounds::COMMIT_PRESSED);
@@ -1374,8 +1429,8 @@ void control_config_cancel_exit(bool API_Access)
 	// Check if any changes were made
 	if (!API_Access && (control_config_get_current_preset() == Control_config_presets.end())) {
 		// Changes were made, prompt the user first.
-		int flags = PF_TITLE_WHITE;
-		int choice = popup(flags, 2, POPUP_NO, POPUP_YES, "You have unsaved changes.\n\n\n Do you wish to continue without saving?");
+		int flags = PF_TITLE_WHITE | PF_USE_NEGATIVE_ICON | PF_USE_AFFIRMATIVE_ICON;
+		int choice = popup(flags, 2, POPUP_NO, POPUP_YES, XSTR( "You have unsaved changes.\n\n\n Do you wish to continue without saving?", 1866));
 
 		switch (choice) {
 			case -1:	// Aborted
@@ -1395,6 +1450,11 @@ void control_config_cancel_exit(bool API_Access)
 
 	// Restore all bindings with the backup
 	std::move(Control_config_backup.begin(), Control_config_backup.end(), Control_config.begin());
+
+	// adds scripting hook for 'On Control Config Menu Closed' --wookieejedi
+	if (scripting::hooks::OnControlConfigMenuClosed->isActive()) {
+		scripting::hooks::OnControlConfigMenuClosed->run(scripting::hook_param_list(scripting::hook_param("OptionsAccepted", 'b', false)));
+	}
 
 	if (!API_Access) {
 		gameseq_post_event(GS_EVENT_PREVIOUS_STATE);
@@ -1537,9 +1597,11 @@ void control_config_init(bool API_Access)
 	// Init preset cycling system
 	auto preset_it = control_config_get_current_preset();
 	if (preset_it == Control_config_presets.end()) {
+		Current_preset_name.clear();
 		Defaults_cycle_pos = 0;
 
 	} else {
+		Current_preset_name = preset_it->name;
 		Defaults_cycle_pos = static_cast<unsigned int>(std::distance(Control_config_presets.begin(), preset_it));
 	}
 
@@ -1651,6 +1713,9 @@ void control_config_close(bool API_Access)
 	Cc_lines.clear();
 	Conflicts.clear();
 	Undo_controls.clear();
+
+	// Clear this, just to be tidy
+	Current_preset_name.clear();
 }
 
 SCP_vector<CC_preset>::iterator control_config_get_current_preset(bool invert_agnostic) {
@@ -1746,12 +1811,12 @@ bool control_config_delete_preset(CC_preset preset) {
 	return delete_preset_file(preset);
 }
 
-bool control_config_create_new_preset(SCP_string newName)
+bool control_config_create_new_preset(const SCP_string& newName, bool overwrite)
 {
 
 	// Check if a hardcoded preset with name already exists. If so, complain to user and force retry
 	auto it = std::find_if(Control_config_presets.begin(), Control_config_presets.end(), [newName](CC_preset& p) {
-		return (p.name == newName) && ((p.type == Preset_t::tbl) || (p.type == Preset_t::hardcode));
+		return (p.name == newName) && ((p.get_type() == Preset_t::tbl) || (p.get_type() == Preset_t::hardcode));
 	});
 
 	if (it != Control_config_presets.end()) {
@@ -1759,13 +1824,12 @@ bool control_config_create_new_preset(SCP_string newName)
 	}
 
 	// Check if a preset file with name already exists.
-	if ((cf_exists_full((newName + ".json").c_str(), CF_TYPE_PLAYER_BINDS)) != 0) {
+	if (!overwrite && ((cf_exists_full((newName + ".json").c_str(), CF_TYPE_PLAYER_BINDS)) != 0)) {
 		return false;
 	}
 
 	// Pack the current bindings into a preset, then save the file
-	CC_preset preset;
-	preset.name = newName;
+	CC_preset preset(newName, Preset_t::pst);
 	std::copy(Control_config.begin(), Control_config.end(), std::back_inserter(preset.bindings));
 
 	// Done with the file
@@ -1777,7 +1841,7 @@ bool control_config_create_new_preset(SCP_string newName)
 		save_preset_file(preset, true);
 
 		// Reload the presets from file.
-		Control_config_presets.resize(1);
+		Control_config_presets.erase(Control_config_presets.begin() + 1, Control_config_presets.end());
 		load_preset_files(newName);
 
 		// use the newly created preset
@@ -1785,20 +1849,19 @@ bool control_config_create_new_preset(SCP_string newName)
 
 		return true;
 
-	} else if ((clone->name != preset.name) || (clone->type != Preset_t::pst)) {
+	} else if ((clone->name != preset.name) || (clone->get_type() != Preset_t::pst)) {
 		// Complain and ignore if the preset names or the type differs
 		return false;
-
 	}
 
 	return false; //should be unreachable, but just in case
 }
 
-bool control_config_clone_preset(CC_preset preset, SCP_string newName) {
+bool control_config_clone_preset(const CC_preset& preset, const SCP_string& newName, bool overwrite) {
 
 	// Check if a hardcoded preset with name already exists. If so, complain to user and force retry
 	auto it = std::find_if(Control_config_presets.begin(), Control_config_presets.end(), [newName](CC_preset& p) {
-		return (p.name == newName) && ((p.type == Preset_t::tbl) || (p.type == Preset_t::hardcode));
+		return (p.name == newName) && ((p.get_type() == Preset_t::tbl) || (p.get_type() == Preset_t::hardcode));
 	});
 
 	if (it != Control_config_presets.end()) {
@@ -1806,17 +1869,17 @@ bool control_config_clone_preset(CC_preset preset, SCP_string newName) {
 	}
 
 	// Check if a preset file with name already exists.
-	if ((cf_exists_full((newName + ".json").c_str(), CF_TYPE_PLAYER_BINDS)) != 0) {
+	if (!overwrite && ((cf_exists_full((newName + ".json").c_str(), CF_TYPE_PLAYER_BINDS)) != 0)) {
 		return false;
 	}
 
-	CC_preset newPreset = preset;
-	newPreset.name = newName;
+	CC_preset newPreset(newName, Preset_t::pst);
+	newPreset.bindings = preset.bindings;
 
 	bool success = save_preset_file(newPreset, false);
 
 	// Reload the presets from file.
-	Control_config_presets.resize(1);
+	Control_config_presets.erase(Control_config_presets.begin() + 1, Control_config_presets.end());
 	load_preset_files(newName);
 
 	// use the newly cloned preset
@@ -1896,7 +1959,7 @@ int control_config_draw_list(int select_tease_line) {
 	char buf[256];  // c_str buffer
 	int font_height = gr_get_font_height();
 
-	for (line = Scroll_offset; cc_line_query_visible(line); ++line) {
+	for (line = Scroll_offset; cc_line_query_visible(line) && (line - Scroll_offset < LIST_BUTTONS_MAX); ++line) {
 		z = Cc_lines[line].cc_index;
 
 		// screen coordinate y = list box origin y + (this item's relative y - topmost item's relative y)
@@ -2011,7 +2074,6 @@ int control_config_bind_key_on_frame(int ctrl, selItem item, bool API_Access)
 		for (j = 0; j < JOY_TOTAL_BUTTONS; j++) {
 			if (joy_down_count(CC_bind(static_cast<CID>(joy), j), 1)) {
 				// btn is down, save it in j and joy
-				// Cancel axis bind if any button is pressed
 				bind = true;
 				brk = true;
 				break;
@@ -2059,11 +2121,22 @@ int control_config_bind_key_on_frame(int ctrl, selItem item, bool API_Access)
 		if (!ccb.empty()) {
 			Axis_override = ccb;
 			bind = true;
+		} else {
+			// A key or button drives an axis at a fixed value; ENTER keeps cancelling the bind
+			const int key = k & KEY_MASK;
+			const bool is_modifier =
+				(key == KEY_LSHIFT) || (key == KEY_RSHIFT) || (key == KEY_LALT) || (key == KEY_RALT);
+			if ((k > 0) && (k != KEY_ENTER) && !is_modifier && Config_allowed[key]) {
+				Axis_override = CC_bind(CID_KEYBOARD, static_cast<short>(k & (KEY_MASK | KEY_SHIFTED | KEY_ALTED)));
+				bind = true;
+			} else if (j < JOY_TOTAL_BUTTONS) {
+				Axis_override = CC_bind(static_cast<CID>(joy), j, CCF_BUTTON);
+				bind = true;
+			}
 		}
 
 		if (!done && bind) {
 			if (!Axis_override.empty()) {
-				control_config_bind(ctrl, Axis_override, item, API_Access);
 				control_config_bind(ctrl, Axis_override, item, API_Access);
 				done = true;
 				strcpy_s(bound_string, Axis_override.textify().c_str());
@@ -2091,7 +2164,7 @@ int control_config_bind_key_on_frame(int ctrl, selItem item, bool API_Access)
 		}
 
 		if ((ctrl == BANK_WHEN_PRESSED || ctrl == GLIDE_WHEN_PRESSED) && (Last_key >= 0) && (k <= 0) &&
-			!keyd_pressed[Last_key]) {
+			!key_is_pressed(Last_key)) {
 			// If the selected cc_item is BANK_WHEN_PRESSED or GLIDE_WHEN_PRESSED, and
 			// If the polled key is a modifier, and
 			// k was consumed, and
@@ -2123,10 +2196,26 @@ int control_config_bind_key_on_frame(int ctrl, selItem item, bool API_Access)
 		if (!done && (j < JOY_TOTAL_BUTTONS)) {
 			// Bind the joy button
 			Assert(!Control_config[ctrl].is_axis());
-			control_config_bind(ctrl, CC_bind(static_cast<CID>(joy), j), item, API_Access);
 
-			strcpy_s(bound_string, Joy_button_text[j]);
+			CC_bind joy_bind(static_cast<CID>(joy), j);
+
+			control_config_bind(ctrl, joy_bind, item, API_Access);
+
+			strcpy_s(bound_string, joy_bind.textify().c_str());
 			done = true;
+		}
+
+		if (!done) {
+			const CC_bind axis_bind = control_config_detect_axis_button();
+
+			if (!axis_bind.empty()) {
+				// The push that made the bind must not fire the control later
+				joy_down_count(axis_bind, 1);
+				control_config_bind(ctrl, axis_bind, item, API_Access);
+
+				strcpy_s(bound_string, axis_bind.textify().c_str());
+				done = true;
+			}
 		}
 
 		// Debounce timer to allow mouse double-click (maybe?)
@@ -2159,9 +2248,10 @@ int control_config_bind_key_on_frame(int ctrl, selItem item, bool API_Access)
 
 					if (mouse_down(mouse_bind)) {
 						Assert(!Control_config[ctrl].is_axis());
+
 						control_config_bind(ctrl, mouse_bind, item, API_Access);
 
-						strcpy_s(bound_string, Joy_button_text[i]);
+						strcpy_s(bound_string, mouse_bind.textify().c_str());
 						done = true;
 
 						break;
@@ -2178,6 +2268,16 @@ int control_config_bind_key_on_frame(int ctrl, selItem item, bool API_Access)
 	}
 
 	return (int)done;
+}
+
+/**
+ * @brief Whether a bound key or button is the pressed one, whatever axis direction or BUTTON flag it was bound with
+ */
+static bool same_button(const CC_bind& bound, const CC_bind& pressed)
+{
+	const char ignored = CCF_INVERTED | CCF_BUTTON;
+	return (bound.get_cid() == pressed.get_cid()) && (bound.get_btn() == pressed.get_btn()) &&
+		   ((bound.get_flags() & ~ignored) == pressed.get_flags());
 }
 
 // returns the index of the bind the detected key is matched to. returns -1 if no match or -2 if ESCAPE
@@ -2265,11 +2365,11 @@ int control_config_search_key_on_frame(bool API_Access)
 		// If not done, Find the control bound to the given key
 		if ((ctrl < 0) && (k > 0)) {
 			for (int i = 0; i < CCFG_SIZE; ++i) {
-				if (Control_config[i].first == CC_bind(CID_KEYBOARD, static_cast<short>(k))) {
+				if (same_button(Control_config[i].first, CC_bind(CID_KEYBOARD, static_cast<short>(k)))) {
 					Selected_item = selItem::Primary;
 					ctrl = i;
 					break;
-				} else if (Control_config[i].second == CC_bind(CID_KEYBOARD, static_cast<short>(k))) {
+				} else if (same_button(Control_config[i].second, CC_bind(CID_KEYBOARD, static_cast<short>(k)))) {
 					Selected_item = selItem::Secondary;
 					ctrl = i;
 					break;
@@ -2280,11 +2380,11 @@ int control_config_search_key_on_frame(bool API_Access)
 		// If not done, Find the control bound to the given joy
 		if ((ctrl < 0) && (joy < CID_JOY_MAX)) {
 			for (int i = 0; i < CCFG_SIZE; ++i) {
-				if (Control_config[i].first == CC_bind(static_cast<CID>(joy), j)) {
+				if (same_button(Control_config[i].first, CC_bind(static_cast<CID>(joy), j))) {
 					Selected_item = selItem::Primary;
 					ctrl = i;
 					break;
-				} else if (Control_config[i].second == CC_bind(static_cast<CID>(joy), j)) {
+				} else if (same_button(Control_config[i].second, CC_bind(static_cast<CID>(joy), j))) {
 					Selected_item = selItem::Secondary;
 					ctrl = i;
 					break;
@@ -2311,11 +2411,11 @@ int control_config_search_key_on_frame(bool API_Access)
 				if (mouse_down(CC_bind(CID_MOUSE, j))) {
 					// Find the control bound to the given mouse button
 					for (i = 0; i < CCFG_SIZE; ++i) {
-						if (Control_config[i].first == CC_bind(CID_MOUSE, j)) {
+						if (same_button(Control_config[i].first, CC_bind(CID_MOUSE, j))) {
 							Selected_item = selItem::Primary;
 							ctrl = i;
 							break;
-						} else if (Control_config[i].second == CC_bind(CID_MOUSE, j)) {
+						} else if (same_button(Control_config[i].second, CC_bind(CID_MOUSE, j))) {
 							Selected_item = selItem::Secondary;
 							ctrl = i;
 							break;
@@ -2693,8 +2793,7 @@ void control_config_do_frame(float frametime)
 			strcpy_s(buf, Control_config[i].text.c_str());
 		}
 
-		font::force_fit_string(buf, 255, Conflict_wnd_coords[gr_screen.res][CONTROL_W_COORD]);
-		gr_get_string_size(&w, NULL, buf);
+		w = font::force_fit_string(buf, 255, Conflict_wnd_coords[gr_screen.res][CONTROL_W_COORD]);
 		gr_printf_menu(x - w / 2, y, "%s", buf);
 
 	} else if (*bound_string) {
@@ -2777,8 +2876,22 @@ void control_check_indicate()
 	Control_check_count = 0;
 }
 
+/**
+ * @brief Checks if a control is being used by the player this frame by checking the bound control input bindings.
+ * 
+ * @param[in] id    The IoActionId of the control to check
+ * @param[in] key   DO NOT USE.  Key combination acquired from game_poll(), or -1 to check against a previous poll
+ * 
+ * @returns 0 If the control was disabled by a mod, or
+ * @returns 0 If locked by a script, or
+ * @returns 0 If controls need to be ignored for multiplayer, or
+ * @returns 0 If the control wasn't used, or
+ * @returns 1 If the control was used
+ */
 int check_control_used(int id, int key)
 {
+	// Make sure mouse_down() is only called once during any logic path, 
+	// or the mousewheel may be decayed multiple times!!
 	int mask;
 	static int last_key = 0;
 	auto & item = Control_config[id];
@@ -2798,12 +2911,19 @@ int check_control_used(int id, int key)
 	if (item.disabled || item.locked)
 		return 0;
 
+	// Filter actions based on conflict groups and current mode
+	{
+		int active_group = game_is_photo_mode_active() ? CONFLICT_GROUP_PHOTO_MODE : CONFLICT_GROUP_DEFAULT;
+		if (!(item.conflict_groups & active_group))
+			return 0;
+	}
+
 	short z = item.get_btn(CID_KEYBOARD);	// Get the key that's bound to this control
 
 	if (item.type == CC_TYPE_CONTINUOUS) {
 		
-		// this is awful, need to make a reverse lookup table to do button -> control instead of this control -> button
-		// nonsense.
+		// this is awful, need to make a reverse lookup table to do 
+		// button -> control instead of this control -> button nonsense.
 		if ((joy_down(item.first) || joy_down_count(item.first, 1)) ||
 			(joy_down(item.second) || joy_down_count(item.second, 1))) {
 			// Joy button bound to this control was pressed, control activated
@@ -2813,19 +2933,19 @@ int check_control_used(int id, int key)
 
 		if ((mouse_down(item.first) || mouse_down_count(item.first, 1)) ||
 			(mouse_down(item.second) || mouse_down_count(item.second, 1))) {
-			// Joy button bound to this control was pressed, control activated
+			// Mouse button bound to this control was pressed, control activated
 			control_used(id);
 			return 1;
 		}
 
 		// check what current modifiers are pressed
 		mask = 0;
-		if (keyd_pressed[KEY_LSHIFT] || key_down_count(KEY_LSHIFT) || keyd_pressed[KEY_RSHIFT] || key_down_count(KEY_RSHIFT)) {
+		if (key_is_pressed(KEY_LSHIFT, true) || key_is_pressed(KEY_RSHIFT, true)) {
 			// Any shift key is pressed, add KEY_SHIFTED mask
 			mask |= KEY_SHIFTED;
 		}
 
-		if (keyd_pressed[KEY_LALT] || key_down_count(KEY_LALT) || keyd_pressed[KEY_RALT] || key_down_count(KEY_RALT)) {
+		if (key_is_pressed(KEY_LALT, true) || key_is_pressed(KEY_RALT, true)) {
 			// Any alt key is pressed, add KEY_ALTED to the mask
 			mask |= KEY_ALTED;
 		}
@@ -2841,7 +2961,7 @@ int check_control_used(int id, int key)
 
 			z &= KEY_MASK;
 
-			if (keyd_pressed[z] || key_down_count(z)) {
+			if (key_is_pressed(z, true)) {
 				// Key combo is pressed, control activated
 				control_used(id);
 				return 1;
@@ -2857,6 +2977,15 @@ int check_control_used(int id, int key)
 		//mprintf(("Key used %d\n", key));
 		control_used(id);
 		return 1;
+	}
+
+	// special case to allow actual mouse wheel to work with trigger controls --wookieejedi
+	if (item.type == CC_TYPE_TRIGGER) {
+		if ( mouse_down(item.first, true) || mouse_down(item.second, true) ) {
+			// Mouse wheel bound to this trigger control was pressed, control activated
+			control_used(id);
+			return 1;
+		}
 	}
 
 	return 0;
@@ -2911,8 +3040,8 @@ int check_control(int id, int key)
  * @param[in]       type    Type of the axis value to invert, determines method of inversion
  * @param[in,out]   val     raw axis value in, maybe inverted axis value out
  */
-inline
-void maybe_invert(bool inv, CC_type type, int &val)
+template <typename T>
+void maybe_invert(bool inv, CC_type type, T &val)
 {
 	if (!inv) {
 		return;
@@ -2935,6 +3064,35 @@ void maybe_invert(bool inv, CC_type type, int &val)
 	}
 }
 
+/**
+ * @brief Whether a key, joystick button, hat or mouse button binding is held down right now
+ * @note Reads key state only: check_control_used's key_is_pressed(.., true) also consumes the key's down count
+ */
+static bool button_bind_held(const CC_bind &bind)
+{
+	if (bind.get_cid() != CID_KEYBOARD) {
+		return joy_down(bind) || mouse_down(bind);
+	}
+
+	const short z = bind.get_btn();
+	const auto key = static_cast<short>(z & KEY_MASK);
+	int mask = 0;
+	if (key_is_pressed(KEY_LSHIFT) || key_is_pressed(KEY_RSHIFT)) {
+		mask |= KEY_SHIFTED;
+	}
+
+	if (key_is_pressed(KEY_LALT) || key_is_pressed(KEY_RALT)) {
+		mask |= KEY_ALTED;
+	}
+
+	const bool is_modifier = (key == KEY_LALT) || (key == KEY_RALT) || (key == KEY_LSHIFT) || (key == KEY_RSHIFT);
+	if (!is_modifier && ((z & (KEY_SHIFTED | KEY_ALTED)) != mask)) {
+		return false;
+	}
+
+	return key_is_pressed(key);
+}
+
 /*!
  * Scales, and maybe inverts, the input axis values
  *
@@ -2942,8 +3100,10 @@ void maybe_invert(bool inv, CC_type type, int &val)
  * @param[in]   action      index into axis_out of the action
  * @param[in]   type        CC_type of the control
  * @param[in]   frame_time  Current frame time, used to scale mouse axis
- * @param[in]   axis_in[][] Array of raw axis values
+ * @param[in]   axis_in[][] Array of raw joystick axis values
+ * @param[in]   mouse_in[]  Mouse motion this frame, in fractional pixels
  * @param[out]  axis_out    Output array of the scaled axes
+ * @param[in]   buttons_live False while key and button bindings must be ignored (multiplayer chat entry)
  *
  * @note C++ doesn't like passing multi-dim arrays as arguments
  */
@@ -2951,14 +3111,29 @@ void scale_invert(const CC_bind &bind,
 				int action,
 				CC_type type,
 				float frame_time,
-				int (&axis_in)[CID_JOY_MAX + 1][JOY_NUM_AXES],
-				int *axis_out)
+				const int (&axis_in)[CID_JOY_MAX][JOY_NUM_AXES],
+				const float (&mouse_in)[JOY_NUM_AXES],
+				int *axis_out,
+				bool buttons_live)
 {
-	const int MOUSE_ID = CID_JOY_MAX;	// Joy axes go in front here, mouse gets tacked on the end
 	float factor = 0.0f;
 	int dx = 0;
+	float mouse_dx = 0.0f;
 	const auto cid = bind.get_cid();
 	const auto btn = bind.get_btn();
+
+	// Only keys and BUTTON-flagged binds are buttons here: a flagless joystick bind on an axis control has always meant
+	// that axis
+	if ((cid == CID_KEYBOARD) || (bind.get_flags() & CCF_BUTTON)) {
+		dx = (buttons_live && button_bind_held(bind)) ? F1_0 : 0;
+		maybe_invert(bind.is_inverted(), type, dx);
+		axis_out[action] += dx;
+		return;
+	}
+
+	if ((btn < 0) || (btn >= JOY_NUM_AXES)) {
+		return;
+	}
 
 	factor = (float)Mouse_sensitivity + 1.77f;
 	factor = factor * factor / frame_time / 0.6f;
@@ -2967,9 +3142,9 @@ void scale_invert(const CC_bind &bind,
 	case CID_MOUSE:
 		if (!Use_mouse_to_fly) {
 			// Mouse is treated as mouse, get the axis values
-			dx = axis_in[MOUSE_ID][btn];
-			maybe_invert(bind.is_inverted(), type, dx);
-			axis_out[action] += (int)((float)dx * factor);
+			mouse_dx = mouse_in[btn];
+			maybe_invert(bind.is_inverted(), type, mouse_dx);
+			axis_out[action] += (int)(mouse_dx * factor);
 
 		} // else, Mouse is treated as joy, ignore and let CID_JOY0 case handle it on next call
 		break;
@@ -2977,9 +3152,9 @@ void scale_invert(const CC_bind &bind,
 	case CID_JOY0:
 		if (Use_mouse_to_fly) {
 			// Mouse is treated as Joy0
-			dx = axis_in[MOUSE_ID][btn];
-			maybe_invert(bind.is_inverted(), type, dx);
-			axis_out[action] += (int)((float)dx * factor);
+			mouse_dx = mouse_in[btn];
+			maybe_invert(bind.is_inverted(), type, mouse_dx);
+			axis_out[action] += (int)(mouse_dx * factor);
 		}
 		FALLTHROUGH;
 
@@ -3011,8 +3186,8 @@ void scale_invert(const CC_bind &bind,
 
 void control_get_axes_readings(int *axis_v, float frame_time)
 {
-	int axe[CID_JOY_MAX + 1][JOY_NUM_AXES] = {{0}};
-	const int MOUSE_ID = CID_JOY_MAX;	// Joy axes go in front here, mouse gets tacked on the end
+	int axe[CID_JOY_MAX][JOY_NUM_AXES] = {{0}};
+	float mouse_axes[JOY_NUM_AXES] = {0.0f};
 
 	Assert(axis_v != nullptr);
 
@@ -3027,7 +3202,10 @@ void control_get_axes_readings(int *axis_v, float frame_time)
 	}
 
 	// Read raw mouse
-	mouse_get_delta(&axe[MOUSE_ID][MOUSE_X_AXIS], &axe[MOUSE_ID][MOUSE_Y_AXIS], &axe[MOUSE_ID][MOUSE_Z_AXIS]);
+	mouse_get_delta_float(&mouse_axes[MOUSE_X_AXIS], &mouse_axes[MOUSE_Y_AXIS], &mouse_axes[MOUSE_Z_AXIS]);
+
+	// Once per frame: multi_ignore_controls() can flush keys
+	const bool buttons_live = !((Game_mode & GM_MULTIPLAYER) && multi_ignore_controls());
 
 	for (int action = 0; action < Action::NUM_VALUES; ++action) {
 		const auto action_id = static_cast<IoActionId>(action + JOY_AXIS_BEGIN);
@@ -3037,12 +3215,12 @@ void control_get_axes_readings(int *axis_v, float frame_time)
 		// Assumes all axes are uniquely bound to an action
 		// Process first
 		if (!item.first.empty()) {
-			scale_invert(item.first, action, item.type, frame_time, axe, axis_v);
+			scale_invert(item.first, action, item.type, frame_time, axe, mouse_axes, axis_v, buttons_live);
 		}
 
 		// Process second.
 		if (!item.second.empty()) {
-			scale_invert(item.second, action, item.type, frame_time, axe, axis_v);
+			scale_invert(item.second, action, item.type, frame_time, axe, mouse_axes, axis_v, buttons_live);
 		}
 
 		//Call Lua hooks
@@ -3060,7 +3238,7 @@ void control_get_axes_readings(int *axis_v, float frame_time)
 			case CC_TYPE_AXIS_BTN_POS:
 			default:
 				//This should never happen, especially with the above Assertion. This is required as incomplete switches on an enum generate warnings
-				UNREACHABLE("Unhandled control item type");
+				UNREACHABLE("Unhandled control item type %d", static_cast<int>(item.type));
 				break;
 			}
 		}

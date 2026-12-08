@@ -41,6 +41,9 @@ extern float Min_draw_distance;
 extern float Max_draw_distance;
 extern int Gr_inited;
 
+// # Software Re-added by Kazan --- THIS HAS TO STAY -- It is used by standalone!
+enum class GraphicsAPI : uint8_t { Default, Stub, OpenGL, Vulkan };
+
 // z-buffering stuff
 extern int gr_zbuffering, gr_zbuffering_mode;
 extern int gr_global_zbuffering;
@@ -65,12 +68,53 @@ enum class AntiAliasMode {
 extern AntiAliasMode Gr_aa_mode;
 extern AntiAliasMode Gr_aa_mode_last_frame;
 
+// AA renders at 1:1. Upscale upscales the scene from the render resolution to the window resolution, and everything
+// drawn after it then draws at that size.
+enum class FsrMode {
+	Off = 0,
+	AA = 1,
+	Upscale = 2,
+};
+extern FsrMode Gr_fsr_mode;
+// The chosen FSR major version, or 0 for the newest the renderer offers
+extern int Gr_fsr_major_version;
+// The FSR versions the renderer offers, newest first, such as "4.1.2". Empty without FSR.
+extern SCP_vector<SCP_string> Gr_fsr_versions;
+// The largest image side the renderer supports, which limits the output scale factor. 0 until the renderer is up.
+extern int Gr_max_output_size;
+
+// Draw the HUD and everything else after the scene at the output resolution rather than the render resolution
+extern bool Gr_native_res_hud;
+
+// What Gr_composition_scale should be. While FSR upscales or Gr_native_res_hud is set, this scales the render resolution
+// to cover the output (the window, or an HMD eye image in VR) in both axes, keeping its aspect ratio; the final blit
+// squeezes the rest. Otherwise, or when the output isn't larger than the render resolution, it is 1.
+float gr_wanted_composition_scale(bool fsr_upscaling);
+// Framebuffer pixels per gr_screen unit for what's drawn onto the screen, or into a screen layer, after the scene. Above
+// 1 while FSR upscales or the HUD is drawn at output resolution. Render targets always draw at 1.
+extern float Gr_composition_scale;
+
 bool gr_is_fxaa_mode(AntiAliasMode mode);
 bool gr_is_smaa_mode(AntiAliasMode mode);
+
+// not clamped: only the renderer knows what the card supports
+float gr_anisotropy_setting();
+
+int gr_texture_filter_setting();
 
 extern bool Gr_post_processing_enabled;
 
 extern bool Gr_enable_vsync;
+
+// HDR10 (PQ/ST.2084 + BT.2020) output. Currently only honored by the Vulkan renderer.
+extern bool Gr_enable_hdr;
+// True once the renderer has actually negotiated an HDR10 swap chain (read-only,
+// set by the active renderer). Distinct from Gr_enable_hdr, which is the request.
+extern bool Gr_hdr_output_active;
+// Reference white luminance in nits (the brightness of SDR "paper white" / UI when HDR is active).
+extern float Gr_hdr_paperwhite_nits;
+// Display peak luminance in nits used for tone curve clamping and HDR10 metadata.
+extern float Gr_hdr_peak_nits;
 
 extern bool Deferred_lighting;
 extern bool High_dynamic_range;
@@ -209,19 +253,23 @@ enum shader_type {
 	SDR_TYPE_POST_PROCESS_SMAA_EDGE,
 	SDR_TYPE_POST_PROCESS_SMAA_BLENDING_WEIGHT,
 	SDR_TYPE_POST_PROCESS_SMAA_NEIGHBORHOOD_BLENDING,
+	SDR_TYPE_POST_PROCESS_SMAA_RESOLVE,
 
 	SDR_TYPE_ENVMAP_SPHERE_WARP,
 
 	SDR_TYPE_IRRADIANCE_MAP_GEN,
+
+	SDR_TYPE_SHADOW_MAP_GEN,
+
+	SDR_TYPE_GAMMA_BLIT,
+
+	SDR_TYPE_MOTION_VECTORS,
 
 	NUM_SHADER_TYPES
 };
 
 
 // Shader flags
-#define SDR_FLAG_MODEL_SHADOW_MAP	(1<<13)
-#define SDR_FLAG_MODEL_THICK_OUTLINES (1<<21) // Renders the model geometry as an outline with configurable line width
-
 #define SDR_FLAG_PARTICLE_POINT_GEN			(1<<0)
 
 #define SDR_FLAG_BLUR_HORIZONTAL			(1<<0)
@@ -239,8 +287,19 @@ enum shader_type {
 #define SDR_FLAG_VOLUMETRICS_NOISE (1<<1)
 
 #define SDR_FLAG_COPY_FROM_ARRAY (1 << 0)
+#define SDR_FLAG_COPY_CLAMP01 (1 << 1)
 
 #define SDR_FLAG_TONEMAPPING_LINEAR_OUT (1 << 0)
+
+#define SDR_FLAG_GAMMA_HDR10 (1 << 0)
+
+#define SDR_FLAG_ENV_MAP (1 << 0)
+#define SDR_FLAG_DEFERRED_RT_SHADOWS (1 << 1)
+#define SDR_FLAG_DEFERRED_RTAO (1 << 2)
+
+#define SDR_FLAG_SHADOW_FALLBACK (1 << 0)
+
+#define SDR_FLAG_SHADOW_FALLBACK (1 << 0)
 
 
 enum class uniform_block_type {
@@ -253,6 +312,8 @@ enum class uniform_block_type {
 	Matrices = 6,
 	MovieData = 7,
 	GenericData = 8,
+	ShadowMapData = 9,
+	ShadowCascadeParams = 10,
 
 	NUM_BLOCK_TYPES
 };
@@ -263,7 +324,6 @@ struct vertex_format_data
 		POSITION4,
 		POSITION3,
 		POSITION2,
-		SCREEN_POS,
 		COLOR3,
 		COLOR4,
 		COLOR4F,
@@ -274,14 +334,18 @@ struct vertex_format_data
 		MODEL_ID,
 		RADIUS,
 		UVEC,
+		MATRIX4,
+		MOTION4, // Vulkan only. OpenGL's attribute tables have no slot for it.
 	};
 
 	vertex_format format_type;
 	size_t stride;
 	size_t offset;
+	size_t divisor;
+	size_t buffer_number;
 
-	vertex_format_data(vertex_format i_format_type, size_t i_stride, size_t i_offset) :
-	format_type(i_format_type), stride(i_stride), offset(i_offset) {}
+	vertex_format_data(vertex_format i_format_type, size_t i_stride, size_t i_offset, size_t i_divisor, size_t i_buffer_number) :
+	format_type(i_format_type), stride(i_stride), offset(i_offset), divisor(i_divisor), buffer_number(i_buffer_number) {}
 
 	static inline uint mask(vertex_format v_format) { return 1 << v_format; }
 
@@ -294,7 +358,7 @@ class vertex_layout
 	SCP_vector<vertex_format_data> Vertex_components;
 
 	uint Vertex_mask = 0;
-	size_t Vertex_stride = 0;
+	SCP_unordered_map<size_t, size_t> Vertex_stride;
 public:
 	vertex_layout() {}
 
@@ -304,9 +368,9 @@ public:
 	
 	bool resident_vertex_format(vertex_format_data::vertex_format format_type) const;
 
-	void add_vertex_component(vertex_format_data::vertex_format format_type, size_t stride, size_t offset);
+	void add_vertex_component(vertex_format_data::vertex_format format_type, size_t stride, size_t offset, size_t divisor = 0, size_t buffer_number = 0);
 
-	size_t get_vertex_stride() const { return Vertex_stride; }
+	size_t get_vertex_stride(size_t buffer_number = 0) const { return Vertex_stride.at(buffer_number); }
 
 	bool operator==(const vertex_layout& other) const;
 
@@ -321,7 +385,7 @@ template<> struct hash<vertex_layout> {
 };
 }
 
-typedef enum gr_capability {
+enum class gr_capability {
 	CAPABILITY_ENVIRONMENT_MAP,
 	CAPABILITY_NORMAL_MAP,
 	CAPABILITY_HEIGHT_MAP,
@@ -335,8 +399,28 @@ typedef enum gr_capability {
 	CAPABILITY_TIMESTAMP_QUERY,
 	CAPABILITY_SEPARATE_BLEND_FUNCTIONS,
 	CAPABILITY_PERSISTENT_BUFFER_MAPPING,
-	CAPABILITY_BPTC
-} gr_capability;
+	CAPABILITY_BPTC,
+	CAPABILITY_S3TC,
+	CAPABILITY_LARGE_SHADER,
+	CAPABILITY_INSTANCED_RENDERING,
+	CAPABILITY_FAST_SHADOWS,
+	CAPABILITY_QUERIES_REUSABLE,
+	CAPABILITY_RAYTRACED_SHADOWS,
+	// A second, non-compare sampler bound to the shadow map for raw depth reads, needed by
+	// the shadow-map PCSS blocker search. Vulkan always has this (samplers are independent
+	// of images there); OpenGL needs GL 3.3 (glGenSamplers/glBindSampler), since the compare mode is
+	// otherwise texture-object state shared by every sampler bound to that texture.
+	CAPABILITY_SHADOW_CONTACT_HARDENING,
+	CAPABILITY_FSR
+};
+
+struct gr_capability_def {
+	gr_capability capability;
+	const char* parse_name;
+};
+
+extern gr_capability_def gr_capabilities[];
+extern const size_t gr_capabilities_num;
 
 enum class gr_property
 {
@@ -603,9 +687,8 @@ public:
 };
 
 struct indexed_vertex_source {
-	void* Vertex_list = nullptr;
-	void* Index_list = nullptr;
-
+	std::shared_ptr<uint8_t[]> Vertex_list = nullptr;
+	std::shared_ptr<uint8_t[]> Index_list = nullptr;
 	gr_buffer_handle Vbuffer_handle;
 	size_t Vertex_offset = 0;
 	size_t Base_vertex_offset = 0;
@@ -648,6 +731,56 @@ enum class BufferUsageHint { Static, Dynamic, Streaming, PersistentMapping };
  */
 typedef void* gr_sync;
 
+/**
+ * @brief Per-backend diagnostic counters, populated only when -gr_debug is active
+ *
+ * Each stat group carries its own "valid" flag since not every backend collects every
+ * group (e.g. per-draw-call counters currently only exist in the Vulkan backend). See
+ * gr_get_debug_stats().
+ */
+struct gr_debug_stats {
+	bool uniform_buffer_valid = false;
+	size_t uniform_buffer_size = 0;
+	size_t uniform_buffer_used = 0;
+
+	bool draw_stats_valid = false;
+	int draw_calls = 0;
+	int draw_indexed_calls = 0;
+	int total_vertices = 0;
+	int total_indices = 0;
+	int apply_material_calls = 0;
+	int apply_material_failures = 0;
+	int no_pipeline_skips = 0;
+	int descriptor_sets_allocated = 0;
+	int descriptor_writes = 0;
+	size_t pipeline_count = 0;
+	int on_demand_texture_uploads = 0;
+};
+
+/**
+ * @brief Cross-backend memory usage snapshot for the profiler overlay's memory panel
+ *
+ * Unlike gr_debug_stats, this is always populated when queried (no -gr_debug gate) -- memory
+ * usage is meant to be visible to anyone with the profiler overlay open. Each group still carries
+ * its own "valid" flag since not every backend/build collects every group (e.g. both graphics
+ * backends disabled at build time). See gr_get_memory_stats().
+ */
+struct gr_memory_stats {
+	bool model_heap_valid = false;
+	size_t model_vertex_heap_used = 0;
+	size_t model_vertex_heap_size = 0;
+	size_t model_index_heap_used = 0;
+	size_t model_index_heap_size = 0;
+
+	bool locked_bitmap_ram_valid = false;
+	size_t locked_bitmap_ram_bytes = 0;
+
+	bool gpu_purpose_valid = false;
+	size_t gpu_texture_bytes = 0;
+	size_t gpu_geometry_bytes = 0;
+	size_t gpu_render_target_bytes = 0;
+};
+
 typedef struct screen {
 	int max_w = 0, max_h = 0; // Width and height
 	int max_w_unscaled = 0, max_h_unscaled = 0;
@@ -660,7 +793,7 @@ typedef struct screen {
 	int save_center_w = 0, save_center_h = 0; // Width and height of center monitor
 	int save_center_offset_x = 0, save_center_offset_y = 0;
 	int res = 0;                             // GR_640 or GR_1024
-	int mode = 0;                            // What mode gr_init was called with.
+	GraphicsAPI mode = GraphicsAPI::Default;                            // What mode gr_init was called with.
 	float aspect = 0.0f, clip_aspect = 0.0f; // Aspect ratio = 0, aspect of clip_width/clip_height
 	int rowsize = 0;                         // What you need to add to go to next row (includes bytes_per_pixel)
 	int bits_per_pixel = 0;                  // How many bits per pixel it is. (7,8,15,16,24,32)
@@ -771,6 +904,7 @@ typedef struct screen {
 	std::function<void(bitmap_slot* slot)> gf_bm_create;
 	std::function<void(bitmap_slot* slot)> gf_bm_init;
 	std::function<void()> gf_bm_page_in_start;
+	std::function<void()> gf_bm_page_in_prepare;
 	std::function<bool(int handle, bitmap* bm)> gf_bm_data;
 
 	std::function<int(int handle, int* width, int* height, int* bpp, int* mm_lvl, int flags)> gf_bm_make_render_target;
@@ -778,8 +912,14 @@ typedef struct screen {
 
 	std::function<void(int)> gf_set_texture_addressing;
 
-	std::function<gr_buffer_handle(BufferType type, BufferUsageHint usage)> gf_create_buffer;
+	std::function<gr_buffer_handle(BufferType type, BufferUsageHint usage, bool rt_capable)> gf_create_buffer;
 	std::function<void(gr_buffer_handle handle)> gf_delete_buffer;
+
+	// Optional lifecycle hooks for backends that maintain auxiliary per-model GPU
+	// state (e.g. Vulkan's raytraced-shadow BLAS cache). Default to no-ops so
+	// backends that don't need them (OpenGL, stub) don't have to assign anything.
+	std::function<void(int pm_id)> gf_model_loaded = [](int) {};
+	std::function<void(int pm_id)> gf_model_unloaded = [](int) {};
 
 	std::function<void(gr_buffer_handle handle, size_t size, const void* data)> gf_update_buffer_data;
 	std::function<void(gr_buffer_handle handle, size_t offset, size_t size, const void* data)>
@@ -820,9 +960,12 @@ typedef struct screen {
 	std::function<void()> gf_clear_states;
 
 	std::function<void(int bitmap_handle, int bpp, const ubyte* data, int width, int height)> gf_update_texture;
-	std::function<void(void* data_out, int bitmap_num)> gf_get_bitmap_from_texture;
+	// Reads the texture uploaded for a bitmap back from graphics memory.  Returns a vm_malloc'd buffer
+	// (freed by the caller with vm_free) and reports the dimensions of the returned data, which may be
+	// smaller than the bitmap if the texture was culled at upload; returns nullptr on failure.
+	std::function<ubyte*(int bitmap_num, int* width_out, int* height_out)> gf_get_bitmap_from_texture;
 
-	std::function<void(matrix4* shadow_view_matrix, const matrix* light_matrix, vec3d* eye_pos)> gf_shadow_map_start;
+	std::function<void(matrix4* shadow_view_matrix, const matrix* light_matrix, vec3d* eye_pos, bool first_pass)> gf_shadow_map_start;
 	std::function<void()> gf_shadow_map_end;
 
 	std::function<void()> gf_start_decal_pass;
@@ -832,6 +975,9 @@ typedef struct screen {
 	std::function<
 		void(model_material* material_info, indexed_vertex_source* vert_source, vertex_buffer* bufferp, size_t texi)>
 		gf_render_model;
+	std::function<void(gr_buffer_handle ubo_handle, size_t ubo_offset, size_t ubo_size,
+		vertex_buffer* buffer, indexed_vertex_source* vert_src, size_t texi)>
+		gf_render_shadow_draw;
 	std::function<void(shield_material* material_info,
 		primitive_type prim_type,
 		vertex_layout* layout,
@@ -885,7 +1031,9 @@ typedef struct screen {
 		primitive_type prim_type,
 		vertex_layout* layout,
 		int num_elements,
-		const indexed_vertex_source& buffers)>
+		const indexed_vertex_source& buffers,
+		const gr_buffer_handle& instance_buffer,
+		int num_instances)>
 		gf_render_decals;
 	void (*gf_render_rocket_primitives)(interface_material* material_info,
 		primitive_type prim_type,
@@ -899,6 +1047,14 @@ typedef struct screen {
 
 	std::function<void(const char* name)> gf_push_debug_group;
 	std::function<void()> gf_pop_debug_group;
+
+	// Fills in whichever debug_stats groups this backend collects. Defaults to a no-op
+	// so backends without per-draw-call counters (OpenGL, stub) don't have to assign it.
+	std::function<void(gr_debug_stats& stats)> gf_get_debug_stats = [](gr_debug_stats&) {};
+
+	// Fills in whichever memory_stats groups this backend collects (GPU-purpose byte totals).
+	// Defaults to a no-op so backends without per-purpose tagging don't have to assign it.
+	std::function<void(gr_memory_stats& stats)> gf_get_memory_stats = [](gr_memory_stats&) {};
 
 	std::function<int()> gf_create_query_object;
 	std::function<void(int obj, QueryType type)> gf_query_value;
@@ -918,7 +1074,14 @@ typedef struct screen {
 
 	std::function<void(int x, int y, int width, int height)> gf_set_viewport;
 
+	std::function<bool(int bitmap)> gf_screen_layer_begin;
+	std::function<void()> gf_screen_layer_end;
+
 	std::function<void(bool set_override)> gf_override_fog;
+
+	// ImGui backend integration
+	std::function<void()> gf_imgui_new_frame;
+	std::function<void()> gf_imgui_render_draw_data;
 
 	//OpenXR functions
 	std::function<SCP_vector<const char*>()> gf_openxr_get_extensions;
@@ -929,6 +1092,42 @@ typedef struct screen {
 	std::function<bool()> gf_openxr_flip;
 } screen;
 
+/**
+ * @brief Scripting context render values
+ */
+typedef struct lua_screen {
+	bool active = false;
+	bool force_fso_context = false;
+	color current_color = {
+		0,   // is_alphacolor
+		0,   // alphacolor
+		0,   // magic
+		255, // red
+		255, // green
+		255, // blue
+		255, // alpha
+		0,   // ac_type
+		0    // raw8
+	};
+	float line_width = 1.0f;
+	int current_font_index = 0;
+} lua_screen;
+
+extern lua_screen gr_lua_screen;
+
+bool gr_lua_context_active();
+
+// Macros to easily choose been which context to use for color and line width
+// Note that font is handled slightly differently for the normal game context by using it's own global in the FontManager namespace
+// So FontManager::getCurrentFontIndex() is effectively its own macro
+
+// Gets the current color between the game context and the lua context if active
+#define GR_CURRENT_COLOR (gr_lua_context_active() ? gr_lua_screen.current_color : gr_screen.current_color)
+
+// Gets the current line width between the game context and the lua contet if active
+#define GR_CURRENT_LINE_WIDTH (gr_lua_context_active() ? gr_lua_screen.line_width : gr_screen.line_width)
+
+
 // handy macro
 #define GR_MAYBE_CLEAR_RES(bmap)		do  { int bmw = -1; int bmh = -1; if(bmap != -1){ bm_get_info( bmap, &bmw, &bmh, NULL, NULL, NULL); if((bmw != gr_screen.max_w) || (bmh != gr_screen.max_h)){gr_clear();} } else {gr_clear();} } while(false);
 
@@ -936,11 +1135,7 @@ typedef struct screen {
 //--------------------------------------
 // Call this at application startup
 
-// # Software Re-added by Kazan --- THIS HAS TO STAY -- It is used by standalone!
-#define GR_DEFAULT				(-1)		// set to use default settings
-#define GR_STUB					(100)
-#define GR_OPENGL (104) // Use OpenGl hardware renderer
-#define GR_VULKAN (105) // Use Vulkan hardware renderer
+#define GR_DEFAULT (-1)
 
 // resolution constants   - always keep resolutions in ascending order and starting from 0  
 #define GR_NUM_RESOLUTIONS			2
@@ -952,11 +1147,39 @@ typedef struct screen {
 
 extern const char *Resolution_prefixes[GR_NUM_RESOLUTIONS];
 
-extern bool gr_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps, int d_mode = GR_DEFAULT,
+extern bool gr_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps, GraphicsAPI d_mode = GraphicsAPI::Default,
 					int d_width = GR_DEFAULT, int d_height = GR_DEFAULT, int d_depth = GR_DEFAULT);
+
+// The render API (GraphicsAPI::OpenGL/GraphicsAPI::Vulkan) selected via the "Graphics.RenderAPI" in-game option (or a mod's
+// default settings table). The -vulkan/-opengl command line flags still win over this; see Cmdline_graphics_api.
+extern GraphicsAPI gr_get_configured_render_api();
+
+// The display name of a render API, e.g. "OpenGL". Returns "Unknown???" for GraphicsAPI values that are not
+// a real backend, such as GraphicsAPI::Stub.
+extern const char* gr_render_api_name(GraphicsAPI api);
 
 extern void gr_screen_resize(int width, int height);
 extern int gr_get_resolution_class(int width, int height);
+
+/**
+ * @brief Converts a position or delta from OS window pixels into internal render-target pixels
+ *
+ * @details When -window_res is in effect the frame is rendered into an offscreen buffer sized
+ * gr_screen.max_w/max_h and only stretched to the window when we flip, so everything the engine
+ * draws lives in render space while SDL reports input in window space. These are pure scale
+ * factors with no offset, so they are equally valid for absolute positions and for deltas.
+ *
+ * Note that this is unrelated to the gr_resize_screen_pos() family, which handles the retail
+ * 640/1024 menu coordinate system.
+ */
+void gr_window_to_render_pos(float& x, float& y);
+
+/**
+ * @brief Converts a position or delta from internal render-target pixels into OS window pixels
+ *
+ * @see gr_window_to_render_pos
+ */
+void gr_render_to_window_pos(float& x, float& y);
 
 // Call this when your app ends.
 extern void gr_close();
@@ -993,16 +1216,20 @@ bool gr_resize_screen_posf(float *x, float *y, float *w = NULL, float *h = NULL,
 // Does formatted printing.  This calls gr_string after formatting,
 // so if you don't need to format the string, then call gr_string
 // directly.
-extern void gr_printf( int x, int y, const char * format, SCP_FORMAT_STRING ... ) SCP_FORMAT_STRING_ARGS(3, 4);
+extern void gr_printf(int x, int y, SCP_FORMAT_STRING const char *format, ...) SCP_FORMAT_STRING_ARGS(3, 4);
+extern void gr_printf(int x, int y, size_t len, SCP_FORMAT_STRING const char *format, ...) SCP_FORMAT_STRING_ARGS(4, 5);
 // same as gr_printf but positions text correctly in menus
-extern void gr_printf_menu( int x, int y, const char * format, SCP_FORMAT_STRING ... )  SCP_FORMAT_STRING_ARGS(3, 4);
+extern void gr_printf_menu(int x, int y, SCP_FORMAT_STRING const char *format, ...) SCP_FORMAT_STRING_ARGS(3, 4);
+extern void gr_printf_menu(int x, int y, size_t len, SCP_FORMAT_STRING const char *format, ...) SCP_FORMAT_STRING_ARGS(4, 5);
 // same as gr_printf_menu but accounts for menu zooming
-extern void gr_printf_menu_zoomed( int x, int y, const char * format, SCP_FORMAT_STRING ... )  SCP_FORMAT_STRING_ARGS(3, 4);
+extern void gr_printf_menu_zoomed(int x, int y, SCP_FORMAT_STRING const char *format, ...) SCP_FORMAT_STRING_ARGS(3, 4);
+extern void gr_printf_menu_zoomed(int x, int y, size_t len, SCP_FORMAT_STRING const char *format, ...) SCP_FORMAT_STRING_ARGS(4, 5);
 // same as gr_printf but doesn't resize for non-standard resolutions
-extern void gr_printf_no_resize( int x, int y, const char * format, SCP_FORMAT_STRING ... )  SCP_FORMAT_STRING_ARGS(3, 4);
+extern void gr_printf_no_resize(int x, int y, SCP_FORMAT_STRING const char *format, ...) SCP_FORMAT_STRING_ARGS(3, 4);
+extern void gr_printf_no_resize(int x, int y, size_t len, SCP_FORMAT_STRING const char *format, ...) SCP_FORMAT_STRING_ARGS(4, 5);
 
 // Returns the size of the string in pixels in w and h
-extern void gr_get_string_size( int *w, int *h, const char * text, size_t len = std::string::npos );
+extern void gr_get_string_size( int *w, int *h, const char * text, float scaleMultiplier = 1.0f, size_t len = std::string::npos);
 
 // Returns the height of the current font
 extern int gr_get_font_height();
@@ -1013,7 +1240,7 @@ extern int gr_get_dynamic_font_lines(int number_default_lines);
 extern io::mouse::Cursor* Web_cursor;
 
 // Called by OS when application gets/looses focus
-extern void gr_activate(int active);
+extern void gr_activate(bool active);
 
 #define GR_CALL(x) (x)
 
@@ -1024,8 +1251,28 @@ extern void gr_activate(int active);
 #define gr_blob_screen		GR_CALL(gr_screen.gf_blob_screen)
 #define gr_dump_envmap		GR_CALL(gr_screen.gf_dump_envmap)
 
+void gr_request_screenshot(const char* filename);
+bool gr_is_screenshot_requested();
+
 //#define gr_flip				GR_CALL(gr_screen.gf_flip)
 void gr_flip(bool execute_scripting = true);
+
+/**
+ * @brief Collects whichever graphics-API debug stats are available for the active backend
+ *
+ * Returns a default-constructed (all-invalid) gr_debug_stats unless -gr_debug is active. Safe
+ * to call every frame regardless of backend or debug flag.
+ */
+gr_debug_stats gr_get_debug_stats();
+
+/**
+ * @brief Collects whichever cross-backend memory usage stats are available
+ *
+ * Unlike gr_get_debug_stats(), this is always populated (no -gr_debug gate) -- memory usage is
+ * meant to be visible whenever the profiler overlay is open. Safe to call every frame regardless
+ * of backend or build configuration; groups a backend/build doesn't support stay invalid/zero.
+ */
+gr_memory_stats gr_get_memory_stats();
 
 inline void gr_setup_frame() {
 	gr_screen.gf_setup_frame();
@@ -1081,12 +1328,43 @@ inline int gr_bm_set_render_target(int n, int face = -1)
 
 #define gr_set_texture_addressing GR_CALL(gr_screen.gf_set_texture_addressing)
 
-inline gr_buffer_handle gr_create_buffer(BufferType type, BufferUsageHint usage)
+/**
+ * @brief Create a GPU buffer
+ * @param type The buffer type (Vertex, Index, Uniform)
+ * @param usage Usage hint for optimization
+ * @param rt_capable If true (Vulkan only), the buffer is created with the extra
+ *        usage flags (VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT and
+ *        VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR)
+ *        needed to use it as acceleration structure geometry input. Ignored by
+ *        backends without raytraced shadow support.
+ */
+inline gr_buffer_handle gr_create_buffer(BufferType type, BufferUsageHint usage, bool rt_capable = false)
 {
-	return gr_screen.gf_create_buffer(type, usage);
+	return gr_screen.gf_create_buffer(type, usage, rt_capable);
 }
 
 #define gr_delete_buffer GR_CALL(gr_screen.gf_delete_buffer)
+
+/**
+ * @brief Notify the graphics backend that a model finished loading (its GPU
+ * vertex/index buffers are already uploaded at this point). No-op on backends
+ * that don't need per-model GPU state.
+ */
+inline void gr_model_loaded(int pm_id)
+{
+	gr_screen.gf_model_loaded(pm_id);
+}
+
+/**
+ * @brief Notify the graphics backend that a model is about to be freed, so it
+ * can release any auxiliary per-model GPU state before the model's own GPU
+ * buffers are destroyed.
+ */
+inline void gr_model_unloaded(int pm_id)
+{
+	gr_screen.gf_model_unloaded(pm_id);
+}
+
 #define gr_update_buffer_data GR_CALL(gr_screen.gf_update_buffer_data)
 #define gr_update_buffer_data_offset GR_CALL(gr_screen.gf_update_buffer_data_offset)
 inline void* gr_map_buffer(gr_buffer_handle handle)
@@ -1138,6 +1416,43 @@ inline void gr_post_process_restore_zbuffer()
 #define gr_render_shield_impact			GR_CALL(gr_screen.gf_render_shield_impact)
 
 #define gr_override_fog					GR_CALL(gr_screen.gf_override_fog)
+
+#define gr_imgui_new_frame				GR_CALL(gr_screen.gf_imgui_new_frame)
+#define gr_imgui_render_draw_data		GR_CALL(gr_screen.gf_imgui_render_draw_data)
+
+/**
+ * @brief Registers the mod-defined TrueType font with ImGui
+ *
+ * @details Must be called after the FSO font system has been initialized
+ * and an ImGui context has been created. If no custom font is configured,
+ * the default ImGui font remains unchanged.
+ */
+void gr_init_imgui_font();
+
+/**
+ * @brief Starts an ImGui frame, sized to the render target rather than to the OS window
+ *
+ * @details Drives the renderer backend, the SDL platform backend and ImGui itself, then corrects
+ * the display size the platform backend derived from the window. Must be paired with
+ * ImGui::Render() and gr_imgui_render_draw_data().
+ */
+void gr_imgui_begin_frame();
+
+/**
+ * @brief Renders and submits the open ImGui frame, if any. Called by gr_flip().
+ */
+void gr_imgui_end_frame();
+
+/**
+ * @brief Whether an ImGui frame is currently open for contributions
+ */
+bool gr_imgui_frame_active();
+
+/**
+ * @brief Adds the frame profiler overlay and renders the open ImGui frame, once per presented frame. Called by gr_flip(),
+ * or in VR by the HUD panel, so that both eyes show it.
+ */
+void gr_imgui_draw_overlay();
 
 inline void gr_render_primitives(material* material_info,
 	primitive_type prim_type,
@@ -1204,6 +1519,12 @@ inline void gr_render_movie(movie_material* material_info,
 inline void gr_render_model(model_material* material_info, indexed_vertex_source *vert_source, vertex_buffer* bufferp, size_t texi)
 {
 	gr_screen.gf_render_model(material_info, vert_source, bufferp, texi);
+}
+
+inline void gr_render_shadow_draw(gr_buffer_handle ubo_handle, size_t ubo_offset, size_t ubo_size,
+                                   vertex_buffer* buffer, indexed_vertex_source* vert_src, size_t texi)
+{
+	gr_screen.gf_render_shadow_draw(ubo_handle, ubo_offset, ubo_size, buffer, vert_src, texi);
 }
 
 inline void gr_render_rocket_primitives(interface_material* material_info,
@@ -1274,6 +1595,29 @@ inline void gr_set_viewport(int x, int y, int width, int height)
 	gr_screen.gf_set_viewport(x, y, width, height);
 }
 
+/**
+ * @brief Sets up an offscreen layer that screen drawing can be redirected into, e.g. to show the HUD on a VR panel
+ *
+ * Call it while the game starts up, as the layer is a render target like any other.
+ * @param relative_scale The layer's pixels per gr_screen unit, relative to Gr_composition_scale, which it follows
+ */
+void gr_screen_layer_init(float relative_scale);
+
+// Remakes the screen layer for the current Gr_composition_scale. Renderers that change Gr_composition_scale while running call this.
+void gr_screen_layer_resize();
+
+/**
+ * @brief Redirects what is drawn onto the screen into the screen layer
+ *
+ * Unlike bm_set_render_target(), gr_screen stays exactly as it is, so everything lays itself out as it would on the
+ * screen. The layer starts out transparent and holds premultiplied alpha. Render targets set while it is active return
+ * to it. Must not be nested.
+ *
+ * @return The layer's bitmap handle, or -1 if there is no layer
+ */
+int gr_screen_layer_begin();
+void gr_screen_layer_end();
+
 inline void gr_bind_uniform_buffer(uniform_block_type bind_point, size_t offset, size_t size, gr_buffer_handle buffer)
 {
 	gr_screen.gf_bind_uniform_buffer(bind_point, offset, size, buffer);
@@ -1305,13 +1649,14 @@ void gr_init_color(color *c, int r, int g, int b);
 void gr_init_alphacolor( color *clr, int r, int g, int b, int alpha, int type = AC_TYPE_HUD );
 void gr_set_color( int r, int g, int b );
 void gr_set_color_fast(const color *dst);
+bool gr_compare_color_values(const color& clr1, const color& clr2);
 
 // shader functions
 void gr_create_shader(shader *shade, ubyte r, ubyte g, ubyte b, ubyte c);
 void gr_set_shader(shader *shade);
 
 // new bitmap functions
-void gr_bitmap(int x, int y, int resize_mode = GR_RESIZE_FULL);
+void gr_bitmap(int x, int y, int resize_mode = GR_RESIZE_FULL, bool mirror = false, float scale_factor = 1.0f);
 void gr_bitmap_uv(int _x, int _y, int _w, int _h, float _u0, float _v0, float _u1, float _v1, int resize_mode = GR_RESIZE_FULL);
 
 // special function for drawing polylines. this function is specifically intended for
@@ -1429,6 +1774,10 @@ void gr_set_gamma(float gamma);
 void gr_get_post_process_effect_names(SCP_vector<SCP_string> &names);
 
 bool gr_is_viewport_window();
+
+void gr_uniform_buffer_managers_init();
+
+SDL_DisplayID gr_get_preferred_display();
 
 // Include this last to make the 2D rendering function available everywhere
 #include "graphics/render.h"

@@ -68,7 +68,7 @@ const float UPKEEP_DIST_MULT = 1.2f;
 const float PROBABLY_TOO_MANY_POOFS = 100000.0f;
 
 // bit array of neb2 poofs
-std::unique_ptr<ubyte> Neb2_poof_flags;
+std::unique_ptr<ubyte[]> Neb2_poof_flags;
 
 // array of neb2 bitmaps
 SCP_vector<SCP_string> Neb2_bitmap_filenames;
@@ -78,18 +78,6 @@ char Neb2_texture_name[MAX_FILENAME_LEN] = "";
 
 float max_rotation = 3.75f;
 float neb2_flash_fade = 0.3f;
-
-//WMC - these were originally indexed to SHIP_TYPE_FIGHTER_BOMBER
-const static float Default_fog_near = 10.0f;
-const static float Default_fog_far = 750.0f;
-
-// fog near and far values for rendering the background nebula
-#define NEB_BACKG_FOG_NEAR_GLIDE		2.5f
-#define NEB_BACKG_FOG_NEAR_D3D			4.5f
-#define NEB_BACKG_FOG_FAR_GLIDE			10.0f
-#define NEB_BACKG_FOG_FAR_D3D			10.0f
-float Neb_backg_fog_near = NEB_BACKG_FOG_NEAR_GLIDE;
-float Neb_backg_fog_far = NEB_BACKG_FOG_FAR_GLIDE;
 
 // stats
 int pneb_tried = 0;				// total pnebs tried to render
@@ -104,12 +92,16 @@ int neb_tossed_count = 0;		// nebs tossed because of max render count
 // the AWACS suppression level for the nebula
 float Neb2_awacs = -1.0f;
 
-// The visual render distance multipliers for the nebula
-float Neb2_fog_near_mult = 1.0f;
-float Neb2_fog_far_mult = 1.0f;
+// Deprecated!  Only used for compatibility
+bool  Neb2_fog_save_legacy_values = false;
+float Neb2_fog_legacy_near_mult = 1.0f;
+float Neb2_fog_legacy_far_mult = 1.0f;
 
-// this is the percent of visibility at the fog far distance
-const float NEB_FOG_FAR_PCT = 0.1f;
+// The visual render distance multipliers for the nebula
+float Neb2_fog_near_distance = 10.0f;
+float Neb2_fog_1000m_visibility = 0.00464158883f;
+float Neb2_fog_skybox_clip_distance = Default_max_draw_distance;
+float Neb2_fog_clip_distance = Default_max_draw_distance;
 
 float Neb2_fog_visibility_trail = 1.0f;
 float Neb2_fog_visibility_thruster = 1.5f;
@@ -130,23 +122,41 @@ SCP_vector<poof> Neb2_poofs;
 int Neb2_background_color[3] = {0, 0, 255};			// rgb background color (used for lame rendering)
 
 const SCP_vector<std::pair<int, std::pair<const char*, int>>> DetailLevelValues = {{ 0, {"Minimum", 1680}},
-                                                                                   { 1, {"Low", 1161}},
-                                                                                   { 2, {"Medium", 1162}},
-                                                                                   { 3, {"High", 1163}},
+                                                                                   { 1, {"Low", 1160}},
+                                                                                   { 2, {"Medium", 1161}},
+                                                                                   { 3, {"High", 1162}},
                                                                                    { 4, {"Ultra", 1721}}};
 
+static void parse_nebula_detail_func()
+{
+	constexpr int num_detail_presets = static_cast<int>(DefaultDetailPreset::Num_detail_presets);
+	int value[num_detail_presets];
+	stuff_int_list(value, num_detail_presets, ParseLookupType::RAW_INTEGER_TYPE);
+
+	for (int i = 0; i < num_detail_presets; i++) {
+
+		if (value[i] < 0 || value[i] > MAX_DETAIL_VALUE) {
+			error_display(0, "%i is an invalid detail level value!", value[i]);
+		} else {
+			change_default_detail_level(static_cast<DefaultDetailPreset>(i), DetailSetting::NebulaDetail, value[i]);
+		}
+	}
+}
+
+// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
 const auto NebulaDetailOption __UNUSED = options::OptionBuilder<int>("Graphics.NebulaDetail",
                      std::pair<const char*, int>{"Nebula Detail", 1361},
                      std::pair<const char*, int>{"Detail level of nebulas", 1697})
                      .category(std::make_pair("Graphics", 1825))
                      .values(DetailLevelValues)
-                     .default_val(MAX_DETAIL_LEVEL)
+                     .default_func([]() { return Detail.nebula_detail; })
                      .importance(7)
                      .change_listener([](int val, bool) {
                           Detail.nebula_detail = val;
                           return true;
                      })
                      .flags({options::OptionFlags::RetailBuiltinOption})
+                     .parser(parse_nebula_detail_func)
                      .finish();
 
 // --------------------------------------------------------------------------------------------------------
@@ -188,8 +198,13 @@ void parse_nebula_table(const char* filename)
 		read_file_text(filename, CF_TYPE_TABLES);
 		reset_parse();
 
+		// allow modular tables to not define bitmaps
+		bool skip_background_bitmaps = false;
+		if (Parsing_modular_table && (check_for_string("+Poof:") || check_for_string("$Name:")))
+			skip_background_bitmaps = true;
+
 		// background bitmaps
-		while (!optional_string("#end")) {
+		while (!skip_background_bitmaps && !optional_string("#end")) {
 			// nebula
 			optional_string("+Nebula:");
 			stuff_string(name, F_NAME, MAX_FILENAME_LEN);
@@ -206,7 +221,7 @@ void parse_nebula_table(const char* filename)
 		if (Parsing_modular_table && check_for_eof())
 			return;
 
-		// poofs
+		// poofs (see also check_for_string above)
 		while (required_string_one_of(3, "#end", "+Poof:", "$Name:")) {
 			bool create_if_not_found = true;
 			poof_info pooft;
@@ -277,7 +292,7 @@ void parse_nebula_table(const char* filename)
 					error_display(0, "Bitmap defined for nebula poof %s was not found!", poofp->name);
 
 				if (optional_string("$Scale:"))
-					poofp->scale = ::util::parseUniformRange<float>(0.01f, 100000.0f);
+					poofp->scale = ::util::ParsedRandomFloatRange::parseRandomRange(0.01f, 100000.0f);
 
 				if (optional_string("$Density:")) {
 					stuff_float(&poofp->density);
@@ -288,8 +303,18 @@ void parse_nebula_table(const char* filename)
 					poofp->density = 1 / (poofp->density * poofp->density * poofp->density);
 				}
 
+				if (optional_string("$Alignment:")) {
+					SCP_string type;
+					stuff_string(type, F_NAME);
+
+					if (!stricmp(type.c_str(), "VERTICAL"))
+						poofp->alignment = vmd_y_vector;
+					else
+						Warning(LOCATION, "Unrecognized alignment type '%s' for nebula poof %s", type.c_str(), poofp->name);
+				}
+
 				if (optional_string("$Rotation:"))
-					poofp->rotation = ::util::parseUniformRange<float>(-1000.0f, 1000.0f);
+					poofp->rotation = util::ParsedRandomFloatRange::parseRandomRange(-1000.0f, 1000.0f);
 
 				if (optional_string("$View Distance:")) {
 					stuff_float(&poofp->view_dist);
@@ -308,7 +333,7 @@ void parse_nebula_table(const char* filename)
 				}
 
 				if (optional_string("$Alpha:")) {
-					poofp->alpha = ::util::parseUniformRange<float>(0.0f, 1.0f);
+					poofp->alpha = util::ParsedRandomFloatRange::parseRandomRange(0.0f, 1.0f);
 				}
 			}
 		}
@@ -333,7 +358,7 @@ void neb2_init()
 	Poof_accum.resize(Poof_info.size());
 
 	// set up bit string
-	Neb2_poof_flags.reset(new ubyte[calculate_num_bytes(Poof_info.size())]);
+	Neb2_poof_flags = std::make_unique<ubyte[]>(calculate_num_bytes(Poof_info.size()));
 	clear_all_bits(Neb2_poof_flags.get(), Poof_info.size());
 }
 
@@ -364,8 +389,15 @@ void neb2_get_fog_color(ubyte *r, ubyte *g, ubyte *b)
 void neb2_pre_level_init()
 {
 	Neb2_awacs = -1.0f;
-	Neb2_fog_near_mult = 1.0f;
-	Neb2_fog_far_mult = 1.0f;
+
+	Neb2_fog_save_legacy_values = false;
+	Neb2_fog_legacy_near_mult = 1.0f;
+	Neb2_fog_legacy_far_mult = 1.0f;
+
+	Neb2_fog_near_distance = 10.0f;
+	Neb2_fog_1000m_visibility = 0.00464158883f;
+	Neb2_fog_skybox_clip_distance = Max_draw_distance;
+	Neb2_fog_clip_distance = Max_draw_distance;
 
 	strcpy_s(Neb2_texture_name, "");
 	clear_all_bits(Neb2_poof_flags.get(), Poof_info.size());
@@ -380,7 +412,8 @@ void neb2_level_init()
 
 float nNf_near, nNf_density;
 
-void neb2_poof_setup() {
+void neb2_poof_setup()
+{
 	if (!any_bits_set(Neb2_poof_flags.get(), Poof_info.size()))
 		return;
 
@@ -402,7 +435,7 @@ void neb2_poof_setup() {
 		}
 	}
 	Poof_density_multiplier = Poof_density_sum_square / (Poof_density_sum * Poof_density_sum);
-	Poof_density_multiplier *= (Detail.nebula_detail + 0.5f) / (MAX_DETAIL_LEVEL + 0.5f); // scale the poofs down based on detail level
+	Poof_density_multiplier *= (Detail.nebula_detail + 0.5f) / (MAX_DETAIL_VALUE + 0.5f); // scale the poofs down based on detail level
 }
 
 void neb2_generate_fog_color(const char *fog_color_palette, ubyte fog_color[])
@@ -497,10 +530,6 @@ void neb2_post_level_init(bool fog_color_override)
 	neb_tossed_dot = 0;
 	neb_tossed_count = 0;
 
-	// setup proper fogging values
-	Neb_backg_fog_near = NEB_BACKG_FOG_NEAR_D3D;
-	Neb_backg_fog_far = NEB_BACKG_FOG_FAR_D3D;
-
 	// if we are going to use fullneb, but aren't fullneb yet, then be sure to reset our mode
 	if ( !(The_mission.flags[Mission::Mission_Flags::Fullneb]) ) {
 		Neb2_render_mode = NEB2_RENDER_NONE;
@@ -508,8 +537,7 @@ void neb2_post_level_init(bool fog_color_override)
 	}
 
 	// set the mission fog near dist and density
-	float fog_far;
-	neb2_get_adjusted_fog_values(&nNf_near, &fog_far, &nNf_density, nullptr);
+	neb2_get_adjusted_fog_values(&nNf_near, &nNf_density);
 
 	for (float& accum : Poof_accum)
 		accum = 0.0f;
@@ -615,7 +643,7 @@ DCF(neb_skip, "Toggles culling of objects obscured by nebula")
 }
 int neb2_skip_render(object *objp, float z_depth)
 {
-	float fog_near, fog_far, fog_density;
+	float fog_near, fog_density;
 
 	// if we're never skipping
 	if (!neb_skip_opt) {
@@ -623,7 +651,7 @@ int neb2_skip_render(object *objp, float z_depth)
 	}
 	
 	// get near and far fog values based upon object type and rendering mode
-	neb2_get_adjusted_fog_values(&fog_near, &fog_far, &fog_density);
+	neb2_get_adjusted_fog_values(&fog_near, &fog_density);
 	float fog = pow(fog_density, z_depth - fog_near + objp->radius);
 
 	// by object type
@@ -645,7 +673,9 @@ int neb2_skip_render(object *objp, float z_depth)
 			}
 			break;
 
-		// any ship less than 3% visible at their closest point
+		// any ship or raw pof less than 3% visible at their closest point
+		case OBJ_RAW_POF:
+		case OBJ_PROP:
 		case OBJ_SHIP:
 			if (fog < 0.03f)
 				return 1;
@@ -801,11 +831,16 @@ void neb2_calc_poof_fades() {
 // WACKY LOCAL PLAYER NEBULA STUFF
 //
 
-void neb2_toggle_poof(int poof_idx, bool enabling) {
+void neb2_toggle_poof(int poof_idx, bool enabling)
+{
+	if (enabling)
+		set_bit(Neb2_poof_flags.get(), poof_idx);
+	else
+		clear_bit(Neb2_poof_flags.get(), poof_idx);
+}
 
-	if (enabling) set_bit(Neb2_poof_flags.get(), poof_idx);
-	else clear_bit(Neb2_poof_flags.get(), poof_idx);
-
+void neb2_toggle_poof_finalize()
+{
 	Neb2_poofs.clear();
 
 	// a bit awkward but this will force a full sphere gen
@@ -814,7 +849,7 @@ void neb2_toggle_poof(int poof_idx, bool enabling) {
 	neb2_poof_setup();
 }
 
-void neb2_fade_poofs(int poof_idx, int time, bool type)
+void neb2_fade_poof(int poof_idx, int time, bool type)
 {
 	poof_info* pinfo = &Poof_info[poof_idx];
 
@@ -833,7 +868,10 @@ void new_poof(size_t poof_info_idx, vec3d* pos) {
 	new_poof.rot_speed = fl_radians(pinfo->rotation.next());
 	new_poof.alpha = pinfo->alpha.next();
 	new_poof.anim_time = frand_range(0.0f, pinfo->bitmap.total_time);
-	vm_vec_rand_vec(&new_poof.up_vec);
+	if (pinfo->alignment == vmd_zero_vector)
+		vm_vec_rand_vec(&new_poof.up_vec);
+	else
+		new_poof.up_vec = pinfo->alignment;
 
 	Neb2_poofs.push_back(new_poof);
 }
@@ -974,13 +1012,19 @@ void neb2_render_poofs()
 		vec3d view_pos;
 		{
 			float scalar = -1 / powf((vm_vec_dist(&eye_pos, &pf.pt) / (10 * pf.radius)), 3.f);
+			if (pinfo->alignment != vmd_zero_vector)
+				scalar = 0.0f;
 
 			vm_vec_scale_add(&view_pos, &eye_pos, &eye_orient.vec.fvec, scalar);
 
 			view_pos -= pf.pt;
+
+			if (pinfo->alignment != vmd_zero_vector)
+				vm_project_point_onto_plane(&view_pos, &view_pos, &pinfo->alignment, &vmd_zero_vector);
+
 			vm_vec_normalize(&view_pos);
 
-			vm_vector_2_matrix(&orient, &view_pos, &pf.up_vec, nullptr);
+			vm_vector_2_matrix_norm(&orient, &view_pos, &pf.up_vec, nullptr);
 		}
 
 		// update the poof's up vector to be perpindicular to the camera and also rotated by however much its rotating
@@ -1021,70 +1065,15 @@ void neb2_render_poofs()
 #endif
 }
 
-/*
-//Object types
-#define OBJ_NONE		0	//unused object
-#define OBJ_SHIP		1	//a ship
-#define OBJ_WEAPON		2	//a laser, missile, etc
-#define OBJ_FIREBALL	3	//an explosion
-#define OBJ_START		4	//a starting point marker (player start, etc)
-#define OBJ_WAYPOINT	5	//a waypoint object, maybe only ever used by Fred
-#define OBJ_DEBRIS		6	//a flying piece of ship debris
-#define OBJ_CMEASURE	7	//a countermeasure, such as chaff
-#define OBJ_GHOST		8	//so far, just a placeholder for when a player dies.
-#define OBJ_POINT		9	//generic object type to display a point in Fred.
-#define OBJ_SHOCKWAVE	10	// a shockwave
-#define OBJ_WING		11	// not really a type used anywhere, but I need it for Fred.
-#define OBJ_OBSERVER	12	// used for multiplayer observers (possibly single player later)
-#define OBJ_ASTEROID	13	// An asteroid, you know, a big rock, like debris, sort of.
-#define OBJ_JUMP_NODE	14	// A jump node object, used only in Fred.
-#define OBJ_BEAM		15	// beam weapons. we have to roll them into the object system to get the benefits of the collision pairs
-*/
-// get near and far fog values based upon object type and rendering mode
-void neb2_get_fog_values(float *fnear, float *ffar, object *objp)
-{
-	int type_index = -1;
-
-	//use defaults
-	*fnear = Default_fog_near;
-	*ffar = Default_fog_far;
-
-	if (objp == NULL) {
-		return;
-	}
-
-	// determine what fog index to use
-	if(objp->type == OBJ_SHIP) {
-		Assert((objp->instance >= 0) && (objp->instance < MAX_SHIPS));
-		if((objp->instance >= 0) && (objp->instance < MAX_SHIPS)) {
-			type_index = ship_query_general_type(objp->instance);
-			if(type_index > 0) {
-				*fnear = Ship_types[type_index].fog_start_dist;
-				*ffar = Ship_types[type_index].fog_complete_dist;
-			}
-		}
-	} else if (objp->type == OBJ_FIREBALL) { //mostly here for the warp effect
-		*fnear = objp->radius*2;
-		*ffar = (objp->radius*objp->radius*200)+objp->radius*200;
-		return;
-	}
-}
-
 // This version of the function allows for global adjustment to fog values
-void neb2_get_adjusted_fog_values(float *fnear, float *ffar, float *fdensity, object *objp)
+void neb2_get_adjusted_fog_values(float *fnear, float *fdensity)
 {
-	neb2_get_fog_values(fnear, ffar, objp);
+	// There was code here that adjusted distanced based on object type, but at the time of reworking this, the code was effectively dead and never used.
 
-	// Multiply fog distances by mission multipliers
-	*fnear *= Neb2_fog_near_mult;
-	*ffar *= Neb2_fog_far_mult;
-
-	// Avoide divide-by-zero
-	if ((*fnear - *ffar) == 0)
-		*ffar = *fnear + 1.0f;
+	*fnear = Neb2_fog_near_distance;
 
 	if (fdensity != nullptr)
-		*fdensity = powf(NEB_FOG_FAR_PCT, 1 / (*ffar - *fnear));
+		*fdensity = powf(Neb2_fog_1000m_visibility, 1.f / 1000.f);
 }
 
 // given a position, returns 0 - 1 the fog visibility of that position, 0 = completely obscured
@@ -1102,15 +1091,24 @@ float neb2_get_fog_visibility(const vec3d *pos, float distance_mult)
 }
 
 bool nebula_handle_alpha(float& alpha, const vec3d* pos, float distance_mult) {
-	if (The_mission.flags[Mission::Mission_Flags::Fullneb]) {
-		alpha *= neb2_get_fog_visibility(pos, distance_mult);
-		return true;
+
+	bool bHasNebula = false;
+	float fAlphaMult = 1.0f;
+
+	if (The_mission.flags[Mission::Mission_Flags::Fullneb])
+	{
+		fAlphaMult *= neb2_get_fog_visibility(pos, distance_mult);
+		bHasNebula = true;
 	}
-	else if (The_mission.volumetrics) {
-		alpha *= The_mission.volumetrics->getAlphaToPos(*pos, distance_mult);
-		return true;
+
+	if (The_mission.volumetrics)
+	{
+		fAlphaMult *= The_mission.volumetrics->getAlphaToPos(*pos, distance_mult);
+		bHasNebula = true;
 	}
-	return false;
+
+	alpha *= fAlphaMult;
+	return bHasNebula;
 }
 
 // fogging stuff --------------------------------------------------------------------

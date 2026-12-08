@@ -49,7 +49,7 @@ void jumpnode_dlg::DoDataExchange(CDataExchange* pDX)
 	CDialog::DoDataExchange(pDX);
 	//{{AFX_DATA_MAP(jumpnode_dlg)
 	DDX_Text(pDX, IDC_NAME, m_name);
-	DDX_Text(pDX, IDC_ALT_NAME, m_display);
+	DDX_Text(pDX, IDC_DISPLAY_NAME, m_display);
 	DDX_Text(pDX, IDC_MODEL_FILENAME, m_filename);
 	DDX_Text(pDX, IDC_NODE_R, m_color_r);
 	DDV_MinMaxInt(pDX, m_color_r, 0, 255);
@@ -68,7 +68,7 @@ BEGIN_MESSAGE_MAP(jumpnode_dlg, CDialog)
 	ON_BN_CLICKED(IDC_NODE_HIDDEN, OnHidden)
 	ON_WM_CLOSE()
 	ON_WM_INITMENU()
-	ON_EN_KILLFOCUS(IDC_NAME, OnKillfocusName)
+	ON_EN_CHANGE(IDC_NAME, OnChangeName)
 	//}}AFX_MSG_MAP
 END_MESSAGE_MAP()
 
@@ -86,20 +86,18 @@ BOOL jumpnode_dlg::Create()
 void jumpnode_dlg::OnInitMenu(CMenu* pMenu)
 {
 	int i;
-	SCP_list<CJumpNode>::iterator jnp;
 	CMenu *m;
 
 	m = pMenu->GetSubMenu(0);
 	clear_menu(m);
 
-	i = 0; 
-	for (jnp = Jump_nodes.begin(); jnp != Jump_nodes.end(); ++jnp) {
-		m->AppendMenu(MF_ENABLED | MF_STRING, ID_JUMP_NODE_MENU + i, jnp->GetName());
-		if (jnp->GetSCPObjectNumber() == cur_object_index) {
+	i = 0;
+	for (auto &jnp : Jump_nodes) {
+		m->AppendMenu(MF_ENABLED | MF_STRING, ID_JUMP_NODE_MENU + i, jnp.GetName());
+		if (jnp.GetSCPObjectNumber() == cur_object_index) {
 			m->CheckMenuItem(ID_JUMP_NODE_MENU + i,  MF_BYCOMMAND | MF_CHECKED);
 		}
 		i++;
-
 	}
 
 	m->DeleteMenu(ID_PLACEHOLDER, MF_BYCOMMAND);
@@ -111,9 +109,7 @@ void jumpnode_dlg::OnOK() {
 }
 
 void jumpnode_dlg::OnClose()
-{	
-	UpdateData(TRUE);
-	
+{
 	if (update_data()) {
 		SetWindowPos(&wndTop, 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE);
 		bypass_errors = 0;
@@ -127,19 +123,14 @@ void jumpnode_dlg::OnClose()
 void jumpnode_dlg::initialize_data(int full_update)
 {
 	int enable = TRUE;
-	SCP_list<CJumpNode>::iterator jnp;
 
 	if (!GetSafeHwnd())
 		return;
 
 	if (Objects[cur_object_index].type == OBJ_JUMP_NODE) {
-		for (jnp = Jump_nodes.begin(); jnp != Jump_nodes.end(); ++jnp) {
-			if(jnp->GetSCPObject() == &Objects[cur_object_index])
-				break;
-		}
-		
+		auto jnp = jumpnode_get_by_objnum(cur_object_index);
 		m_name = _T(jnp->GetName());
-		m_display = _T(jnp->GetDisplayName());
+		m_display = _T(jnp->HasDisplayName() ? jnp->GetDisplayName() : "<none>");
 
 		int model = jnp->GetModelNumber();
 		polymodel* pm = model_get(model);
@@ -171,90 +162,34 @@ void jumpnode_dlg::initialize_data(int full_update)
 	GetDlgItem(IDC_NAME)->EnableWindow(enable);
 }
 
-int jumpnode_dlg::update_data()
+int jumpnode_dlg::update_data(int redraw)
 {
 	const char *str;
 	char old_name[255];
-	int i, z;
-	object *ptr;
-	SCP_list<CJumpNode>::iterator jnp;
+	int z;
 
 	if (!GetSafeHwnd())
 		return 0;
 
+	UpdateData(TRUE);
+
 	if (query_valid_object() && Objects[cur_object_index].type == OBJ_JUMP_NODE) {
-		for (jnp = Jump_nodes.begin(); jnp != Jump_nodes.end(); ++jnp) {
-			if(jnp->GetSCPObject() == &Objects[cur_object_index])
-				break;
-		}
+		auto jnp = jumpnode_get_by_objnum(cur_object_index);
+		Assertion(jnp != nullptr, "Jump node object not found in Jump_nodes vector?");
+		int jnp_index = static_cast<int>(jnp - Jump_nodes.data());
 
-		for (i=0; i<MAX_WINGS; i++)
-		{
-			if (!stricmp(Wings[i].name, m_name)) {
-				if (bypass_errors)
-					return 1;
+		m_name.TrimLeft();
+		m_name.TrimRight();
 
-				bypass_errors = 1;
-				z = MessageBox("This jump node name is already being used by a wing\n"
-					"Press OK to restore old name", "Error", MB_ICONEXCLAMATION | MB_OKCANCEL);
-
-				if (z == IDCANCEL)
-					return -1;
-
-				m_name = _T(jnp->GetName());
-				UpdateData(FALSE);
-			}
-		}
-
-		ptr = GET_FIRST(&obj_used_list);
-		while (ptr != END_OF_LIST(&obj_used_list)) {
-			if ((ptr->type == OBJ_SHIP) || (ptr->type == OBJ_START)) {
-				if (!stricmp(m_name, Ships[ptr->instance].ship_name)) {
-					if (bypass_errors)
-						return 1;
-
-					bypass_errors = 1;
-					z = MessageBox("This jump node name is already being used by a ship\n"
-						"Press OK to restore old name", "Error", MB_ICONEXCLAMATION | MB_OKCANCEL);
-
-					if (z == IDCANCEL)
-						return -1;
-
-					m_name = _T(jnp->GetName());
-					UpdateData(FALSE);
-				}
-			}
-
-			ptr = GET_NEXT(ptr);
-		}
-
-		// We don't need to check teams.  "Unknown" is a valid name and also an IFF.
-
-		for ( i=0; i < (int)Ai_tp_list.size(); i++) {
-			if (!stricmp(m_name, Ai_tp_list[i].name)) {
-				if (bypass_errors)
-					return 1;
-
-				bypass_errors = 1;
-				z = MessageBox("This jump node name is already being used by a target priority group.\n"
-					"Press OK to restore old name", "Error", MB_ICONEXCLAMATION | MB_OKCANCEL);
-
-				if (z == IDCANCEL)
-					return -1;
-
-				m_name = _T(jnp->GetName());
-				UpdateData(FALSE);
-			}
-		}
-
-		if (find_matching_waypoint_list((LPCSTR) m_name) != NULL)
-		{
+		SCP_string conflict = check_name_conflict("jump node", m_name, -1, -1, -1, jnp_index);
+		if (!conflict.empty()) {
 			if (bypass_errors)
 				return 1;
 
 			bypass_errors = 1;
-			z = MessageBox("This jump node name is already being used by a waypoint path\n"
-				"Press OK to restore old name", "Error", MB_ICONEXCLAMATION | MB_OKCANCEL);
+			CString msg;
+			msg.Format("%s\nPress OK to restore old name", conflict.c_str());
+			z = MessageBox(msg, "Error", MB_ICONEXCLAMATION | MB_OKCANCEL);
 
 			if (z == IDCANCEL)
 				return -1;
@@ -263,41 +198,11 @@ int jumpnode_dlg::update_data()
 			UpdateData(FALSE);
 		}
 
-		if (!stricmp(m_name.Left(1), "<")) {
-			if (bypass_errors)
-				return 1;
+		lcl_fred_replace_stuff(m_display);
 
-			bypass_errors = 1;
-			z = MessageBox("Jump node names not allowed to begin with <\n"
-				"Press OK to restore old name", "Error", MB_ICONEXCLAMATION | MB_OKCANCEL);
-
-			if (z == IDCANCEL)
-				return -1;
-
-			m_name = _T(jnp->GetName());
-			UpdateData(FALSE);
-		}
-
-		CJumpNode* found = jumpnode_get_by_name(m_name);
-		if(found != NULL && &(*jnp) != found)
-		{
-			if (bypass_errors)
-				return 1;
-
-			bypass_errors = 1;
-			z = MessageBox("This jump node name is already being used by another jump node\n"
-				"Press OK to restore old name", "Error", MB_ICONEXCLAMATION | MB_OKCANCEL);
-
-			if (z == IDCANCEL)
-				return -1;
-
-			m_name = _T(jnp->GetName());
-			UpdateData(FALSE);
-		}
-		
 		strcpy_s(old_name, jnp->GetName());
 		jnp->SetName((LPCSTR) m_name);
-		jnp->SetDisplayName((LPCSTR) m_display);
+		jnp->SetDisplayName((m_display.CompareNoCase("<none>") == 0) ? m_name : m_display);
 
 		int model = jnp->GetModelNumber();
 		polymodel* pm = model_get(model);
@@ -334,7 +239,8 @@ int jumpnode_dlg::update_data()
 		
 	}
 
-	update_map_window();
+	if (redraw)
+		update_map_window();
 
 	return 0;
 }
@@ -378,19 +284,18 @@ void jumpnode_dlg::OnHidden()
 	((CButton*)GetDlgItem(IDC_NODE_HIDDEN))->SetCheck(m_hidden);
 }
 
-void jumpnode_dlg::OnKillfocusName()
+void jumpnode_dlg::OnChangeName()
 {
 	char buffer[NAME_LENGTH];
 
-	// Note, in this dialog, UpdateData(TRUE) is not used to move data from controls to variables until the dialog is closed, so we edit the control text directly
+	// Note, in this dialog, UpdateData(TRUE) is only used in update_data(), so we edit the control text directly
 
 	// grab the name
 	GetDlgItemText(IDC_NAME, buffer, NAME_LENGTH);
 
-	// if this name has a hash, truncate it for the display name
-	if (get_pointer_to_first_hash_symbol(buffer))
-		end_string_at_first_hash_symbol(buffer);
+	// automatically determine or reset the display name
+	auto display_name = get_display_name_for_text_box(buffer);
 
 	// set the display name derived from this name
-	SetDlgItemText(IDC_ALT_NAME, buffer);
+	SetDlgItemText(IDC_DISPLAY_NAME, (LPCTSTR)display_name);
 }

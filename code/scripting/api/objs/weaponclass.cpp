@@ -9,6 +9,7 @@
 #include "mission/missioncampaign.h"
 #include "missionui/missionscreencommon.h"
 #include "model/modelrender.h"
+#include "utils/string_utils.h"
 
 namespace scripting {
 namespace api {
@@ -16,10 +17,11 @@ namespace api {
 
 //**********HANDLE: Weaponclass
 ADE_OBJ(l_Weaponclass, int, "weaponclass", "Weapon class handle");
+ADE_OBJ_VALIDATOR_RANGE(l_Weaponclass, weapon_info_size());
 
 ADE_FUNC(__tostring, l_Weaponclass, NULL, "Weapon class name", "string", "Weapon class name, or an empty string if handle is invalid")
 {
-	int idx;
+	int idx = 0;
 	const char* s = nullptr;
 	if(!ade_get_args(L, "o|s", l_Weaponclass.Get(&idx), &s))
 		return ade_set_error(L, "s", "");
@@ -32,7 +34,7 @@ ADE_FUNC(__tostring, l_Weaponclass, NULL, "Weapon class name", "string", "Weapon
 
 ADE_FUNC(__eq, l_Weaponclass, "weaponclass, weaponclass", "Checks if the two classes are equal", "boolean", "true if equal, false otherwise")
 {
-	int idx1,idx2;
+	int idx1 = 0,idx2 = 0;
 	if(!ade_get_args(L, "oo", l_Weaponclass.Get(&idx1), l_Weaponclass.Get(&idx2)))
 		return ade_set_error(L, "b", false);
 
@@ -47,7 +49,7 @@ ADE_FUNC(__eq, l_Weaponclass, "weaponclass, weaponclass", "Checks if the two cla
 
 ADE_VIRTVAR(Name, l_Weaponclass, "string", "Weapon class name. This is the possibly untranslated name. Use tostring(class) to get the string which should be shown to the user.", "string", "Weapon class name, or empty string if handle is invalid")
 {
-	int idx;
+	int idx = 0;
 	const char* s = nullptr;
 	if(!ade_get_args(L, "o|s", l_Weaponclass.Get(&idx), &s))
 		return ade_set_error(L, "s", "");
@@ -66,7 +68,7 @@ ADE_VIRTVAR(Name, l_Weaponclass, "string", "Weapon class name. This is the possi
 
 ADE_VIRTVAR(AltName, l_Weaponclass, "string", "The alternate weapon class name.", "string", "Alternate weapon class name, or empty string if handle is invalid")
 {
-	int idx;
+	int idx = 0;
 	const char* s = nullptr;
 	if(!ade_get_args(L, "o|s", l_Weaponclass.Get(&idx), &s))
 		return ade_set_error(L, "s", "");
@@ -75,17 +77,40 @@ ADE_VIRTVAR(AltName, l_Weaponclass, "string", "The alternate weapon class name."
 		return ade_set_error(L, "s", "");
 
 	if(ADE_SETTING_VAR && s != nullptr) {
-		auto len = sizeof(Weapon_info[idx].display_name);
-		strncpy(Weapon_info[idx].display_name, s, len);
-		Weapon_info[idx].display_name[len - 1] = 0;
+		if (s == Weapon_info[idx].name) {
+			Weapon_info[idx].display_name = "";
+			Weapon_info[idx].wi_flags.remove(Weapon::Info_Flags::Has_display_name);
+		} else {
+			Weapon_info[idx].display_name = s;
+			Weapon_info[idx].wi_flags.set(Weapon::Info_Flags::Has_display_name);
+		}
 	}
 
-	return ade_set_args(L, "s", Weapon_info[idx].display_name);
+	return ade_set_args(L, "s", Weapon_info[idx].display_name.c_str());
+}
+
+ADE_VIRTVAR(TurretName, l_Weaponclass, "string", "The name displayed for a turret if the turret's first weapon is this weapon class.", "string", "Turret name (aka alternate subsystem name), or empty string if handle is invalid")
+{
+	int idx = 0;
+	const char* s = nullptr;
+	if(!ade_get_args(L, "o|s", l_Weaponclass.Get(&idx), &s))
+		return ade_set_error(L, "s", "");
+
+	if(idx < 0 || idx >= weapon_info_size())
+		return ade_set_error(L, "s", "");
+
+	if(ADE_SETTING_VAR && s != nullptr) {
+		auto len = sizeof(Weapon_info[idx].altSubsysName);
+		strncpy(Weapon_info[idx].altSubsysName, s, len);
+		Weapon_info[idx].altSubsysName[len - 1] = 0;
+	}
+
+	return ade_set_args(L, "s", Weapon_info[idx].altSubsysName);
 }
 
 ADE_VIRTVAR(Title, l_Weaponclass, "string", "Weapon class title", "string", "Weapon class title, or empty string if handle is invalid")
 {
-	int idx;
+	int idx = 0;
 	const char* s = nullptr;
 	if(!ade_get_args(L, "o|s", l_Weaponclass.Get(&idx), &s))
 		return ade_set_error(L, "s", "");
@@ -104,7 +129,7 @@ ADE_VIRTVAR(Title, l_Weaponclass, "string", "Weapon class title", "string", "Wea
 
 ADE_VIRTVAR(Description, l_Weaponclass, "string", "Weapon class description string", "string", "Description string, or empty string if handle is invalid")
 {
-	int idx;
+	int idx = 0;
 	const char* s = nullptr;
 	if(!ade_get_args(L, "o|s", l_Weaponclass.Get(&idx), &s))
 		return ade_set_error(L, "s", "");
@@ -115,24 +140,15 @@ ADE_VIRTVAR(Description, l_Weaponclass, "string", "Weapon class description stri
 	weapon_info *wip = &Weapon_info[idx];
 
 	if(ADE_SETTING_VAR) {
-		vm_free(wip->desc);
-		if(s != nullptr) {
-			wip->desc = (char*)vm_malloc(strlen(s)+1);
-			strcpy(wip->desc, s);
-		} else {
-			wip->desc = nullptr;
-		}
+		wip->desc = coalesce(s, "");
 	}
 
-	if(wip->desc != nullptr)
-		return ade_set_args(L, "s", wip->desc);
-	else
-		return ade_set_args(L, "s", "");
+	return ade_set_args(L, "s", wip->desc.c_str());
 }
 
 ADE_VIRTVAR(TechTitle, l_Weaponclass, "string", "Weapon class tech title", "string", "Tech title, or empty string if handle is invalid")
 {
-	int idx;
+	int idx = 0;
 	const char* s = nullptr;
 	if(!ade_get_args(L, "o|s", l_Weaponclass.Get(&idx), &s))
 		return ade_set_error(L, "s", "");
@@ -151,7 +167,7 @@ ADE_VIRTVAR(TechTitle, l_Weaponclass, "string", "Weapon class tech title", "stri
 
 ADE_VIRTVAR(TechAnimationFilename, l_Weaponclass, "string", "Weapon class animation filename", "string", "Filename, or empty string if handle is invalid")
 {
-	int idx;
+	int idx = 0;
 	const char* s = nullptr;
 	if(!ade_get_args(L, "o|s", l_Weaponclass.Get(&idx), &s))
 		return ade_set_error(L, "s", "");
@@ -170,7 +186,7 @@ ADE_VIRTVAR(TechAnimationFilename, l_Weaponclass, "string", "Weapon class animat
 
 ADE_VIRTVAR(SelectIconFilename, l_Weaponclass, "string", "Weapon class select icon filename", "string", "Filename, or empty string if handle is invalid")
 {
-	int idx;
+	int idx = 0;
 	const char* s = nullptr;
 	if(!ade_get_args(L, "o|s", l_Weaponclass.Get(&idx), &s))
 		return ade_set_error(L, "s", "");
@@ -187,7 +203,7 @@ ADE_VIRTVAR(SelectIconFilename, l_Weaponclass, "string", "Weapon class select ic
 
 ADE_VIRTVAR(SelectAnimFilename, l_Weaponclass, "string", "Weapon class select animation filename", "string", "Filename, or empty string if handle is invalid")
 {
-	int idx;
+	int idx = 0;
 	const char* s = nullptr;
 	if(!ade_get_args(L, "o|s", l_Weaponclass.Get(&idx), &s))
 		return ade_set_error(L, "s", "");
@@ -204,7 +220,7 @@ ADE_VIRTVAR(SelectAnimFilename, l_Weaponclass, "string", "Weapon class select an
 
 ADE_VIRTVAR(TechDescription, l_Weaponclass, "string", "Weapon class tech description string", "string", "Description string, or empty string if handle is invalid")
 {
-	int idx;
+	int idx = 0;
 	const char* s = nullptr;
 	if(!ade_get_args(L, "o|s", l_Weaponclass.Get(&idx), &s))
 		return ade_set_error(L, "s", "");
@@ -215,19 +231,10 @@ ADE_VIRTVAR(TechDescription, l_Weaponclass, "string", "Weapon class tech descrip
 	weapon_info *wip = &Weapon_info[idx];
 
 	if(ADE_SETTING_VAR) {
-		vm_free(wip->tech_desc);
-		if(s != nullptr) {
-			wip->tech_desc = (char*)vm_malloc(strlen(s)+1);
-			strcpy(wip->tech_desc, s);
-		} else {
-			wip->tech_desc = nullptr;
-		}
+		wip->tech_desc = coalesce(s, "");
 	}
 
-	if(wip->tech_desc != nullptr)
-		return ade_set_args(L, "s", wip->tech_desc);
-	else
-		return ade_set_args(L, "s", "");
+	return ade_set_args(L, "s", wip->tech_desc.c_str());
 }
 
 ADE_VIRTVAR(Model, l_Weaponclass, "model", "Model", "model", "Weapon class model, or invalid model handle if weaponclass handle is invalid")
@@ -251,9 +258,41 @@ ADE_VIRTVAR(Model, l_Weaponclass, "model", "Model", "model", "Weapon class model
 	return ade_set_args(L, "o", l_Model.Set(model_h(wip->model_num)));
 }
 
+ADE_VIRTVAR(CloseupPosition, l_Weaponclass, nullptr, "Weapon class closeup position", "vector", "closeup position, or nil if handle is invalid")
+{
+	int idx = 0;
+	if (!ade_get_args(L, "o", l_Weaponclass.Get(&idx)))
+		return ADE_RETURN_NIL;
+
+	if (!SCP_vector_inbounds(Weapon_info, idx))
+		return ADE_RETURN_NIL;
+
+	if (ADE_SETTING_VAR) {
+		LuaError(L, "Setting Closeup Position is not supported");
+	}
+
+	return ade_set_args(L, "o", l_Vector.Set(Weapon_info[idx].closeup_pos));
+}
+
+ADE_VIRTVAR(CloseupZoom, l_Weaponclass, nullptr, "Weapon class closeup zoom", "number", "closeup zoom, or nil if handle is invalid")
+{
+	int idx = 0;
+	if (!ade_get_args(L, "o", l_Weaponclass.Get(&idx)))
+		return ADE_RETURN_NIL;
+
+	if (!SCP_vector_inbounds(Weapon_info, idx))
+		return ADE_RETURN_NIL;
+
+	if (ADE_SETTING_VAR) {
+		LuaError(L, "Setting Closeup Zoom is not supported");
+	}
+
+	return ade_set_args(L, "f", Weapon_info[idx].closeup_zoom);
+}
+
 ADE_VIRTVAR(ArmorFactor, l_Weaponclass, "number", "Amount of weapon damage applied to ship hull (0-1.0)", "number", "Armor factor, or empty string if handle is invalid")
 {
-	int idx;
+	int idx = 0;
 	float f = 0.0f;
 	if(!ade_get_args(L, "o|f", l_Weaponclass.Get(&idx), &f))
 		return ade_set_error(L, "f", 0.0f);
@@ -270,7 +309,7 @@ ADE_VIRTVAR(ArmorFactor, l_Weaponclass, "number", "Amount of weapon damage appli
 
 ADE_VIRTVAR(Damage, l_Weaponclass, "number", "Amount of damage that weapon deals", "number", "Damage amount, or 0 if handle is invalid")
 {
-	int idx;
+	int idx = 0;
 	float f = 0.0f;
 	if(!ade_get_args(L, "o|f", l_Weaponclass.Get(&idx), &f))
 		return ade_set_error(L, "f", 0.0f);
@@ -287,7 +326,7 @@ ADE_VIRTVAR(Damage, l_Weaponclass, "number", "Amount of damage that weapon deals
 
 ADE_VIRTVAR(DamageType, l_Weaponclass, nullptr, nullptr, "number", "Damage Type index, or 0 if handle is invalid. Index is index into armor.tbl")
 {
-	int idx;
+	int idx = 0;
 	if (!ade_get_args(L, "o", l_Weaponclass.Get(&idx)))
 		return ade_set_error(L, "i", 0);
 
@@ -304,7 +343,7 @@ ADE_VIRTVAR(DamageType, l_Weaponclass, nullptr, nullptr, "number", "Damage Type 
 
 ADE_VIRTVAR(FireWait, l_Weaponclass, "number", "Weapon fire wait (cooldown time) in seconds", "number", "Fire wait time, or 0 if handle is invalid")
 {
-	int idx;
+	int idx = 0;
 	float f = 0.0f;
 	if(!ade_get_args(L, "o|f", l_Weaponclass.Get(&idx), &f))
 		return ade_set_error(L, "f", 0.0f);
@@ -313,15 +352,24 @@ ADE_VIRTVAR(FireWait, l_Weaponclass, "number", "Weapon fire wait (cooldown time)
 		return ade_set_error(L, "f", 0.0f);
 
 	if(ADE_SETTING_VAR) {
-		Weapon_info[idx].fire_wait = f;
+		if (Weapon_info[idx].wi_flags[Weapon::Info_Flags::Cmeasure]) {
+			LuaError(L, "Setting Countermeasure Fire Wait is not supported");
+		} else {
+			Weapon_info[idx].fire_wait = f;
+		}
 	}
 
-	return ade_set_args(L, "f", Weapon_info[idx].fire_wait);
+	float fw = Weapon_info[idx].fire_wait;
+	if (Weapon_info[idx].wi_flags[Weapon::Info_Flags::Cmeasure]) {
+		fw = static_cast<float>(Weapon_info[idx].cmeasure_firewait) / 1000.0f;
+	}
+
+	return ade_set_args(L, "f", fw);
 }
 
 ADE_VIRTVAR(FreeFlightTime, l_Weaponclass, "number", "The time the weapon will fly before turing onto its target", "number", "Free flight time or empty string if invalid")
 {
-	int idx;
+	int idx = 0;
 	float f = 0.0f;
 	if(!ade_get_args(L, "o|f", l_Weaponclass.Get(&idx), &f))
 		return ade_set_error(L, "f", 0.0f);
@@ -336,10 +384,9 @@ ADE_VIRTVAR(FreeFlightTime, l_Weaponclass, "number", "The time the weapon will f
 	return ade_set_args(L, "f", Weapon_info[idx].free_flight_time);
 }
 
-ADE_VIRTVAR(SwarmInfo, l_Weaponclass, nullptr, nullptr, "boolean, number, number", 
-	"If the weapon has the swarm flag , the number of swarm missiles, the swarm wait. Returns nil if the handle is invalid.")
+static int swarm_info_helper(lua_State* L)
 {
-	int idx;
+	int idx = 0;
 	if (!ade_get_args(L, "o", l_Weaponclass.Get(&idx)))
 		return ADE_RETURN_NIL;
 
@@ -354,13 +401,25 @@ ADE_VIRTVAR(SwarmInfo, l_Weaponclass, nullptr, nullptr, "boolean, number, number
 	if (Weapon_info[idx].wi_flags[Weapon::Info_Flags::Swarm])
 		flag = true;
 
-	return ade_set_args(L, "bif", flag, Weapon_info[idx].swarm_count, Weapon_info[idx].SwarmWait);
+	return ade_set_args(L, "bii", flag, Weapon_info[idx].swarm_count, Weapon_info[idx].SwarmWait);
 }
 
-ADE_VIRTVAR(CorkscrewInfo, l_Weaponclass, nullptr, nullptr, "boolean, number, number, number, boolean, number", 
-	"If the weapon has the corkscrew flag, the number of corkscrew missiles fired, the radius, the fire delay, counter rotate settings, the twist value. Returns nil if the handle is invalid.")
+ADE_VIRTVAR_DEPRECATED(SwarmInfo, l_Weaponclass, nullptr, nullptr, "boolean",
+	"Returns whether the weapon has the swarm flag, or nil if the handle is invalid.",
+	gameversion::version(24, 2), "Deprecated in favor of weaponclass:getSwarmInfo(), since virtvars can only return a single value.")
 {
-	int idx;
+	return swarm_info_helper(L);
+}
+
+ADE_FUNC(getSwarmInfo, l_Weaponclass, nullptr, nullptr, "boolean, number, number",
+	"Returns three values: a) whether the weapon has the swarm flag, b) the number of swarm missiles fired, c) the swarm wait. Returns nil if the handle is invalid.")
+{
+	return swarm_info_helper(L);
+}
+
+static int corkscrew_info_helper(lua_State* L)
+{
+	int idx = 0;
 	if (!ade_get_args(L, "o", l_Weaponclass.Get(&idx)))
 		return ADE_RETURN_NIL;
 
@@ -389,9 +448,22 @@ ADE_VIRTVAR(CorkscrewInfo, l_Weaponclass, nullptr, nullptr, "boolean, number, nu
 		Weapon_info[idx].cs_twist);
 }
 
+ADE_VIRTVAR_DEPRECATED(CorkscrewInfo, l_Weaponclass, nullptr, nullptr, "boolean, number, number, number, boolean, number",
+	"Returns whether the weapon has the corkscrew flag, or nil if the handle is invalid.",
+	gameversion::version(24, 2), "Deprecated in favor of weaponclass:getCorkscrewInfo(), since virtvars can only return a single value.")
+{
+	return corkscrew_info_helper(L);
+}
+
+ADE_FUNC(getCorkscrewInfo, l_Weaponclass, nullptr, nullptr, "boolean, number, number, number, boolean, number",
+	"Returns six values: a) whether the weapon has the corkscrew flag, b) the number of corkscrew missiles fired, c) the radius, d) the fire delay, e) whether the weapon counter-rotations, f) the twist value. Returns nil if the handle is invalid.")
+{
+	return corkscrew_info_helper(L);
+}
+
 ADE_VIRTVAR(LifeMax, l_Weaponclass, "number", "Life of weapon in seconds", "number", "Life of weapon, or 0 if handle is invalid")
 {
-	int idx;
+	int idx = 0;
 	float f = 0.0f;
 	if(!ade_get_args(L, "o|f", l_Weaponclass.Get(&idx), &f))
 		return ade_set_error(L, "f", 0.0f);
@@ -408,7 +480,7 @@ ADE_VIRTVAR(LifeMax, l_Weaponclass, "number", "Life of weapon in seconds", "numb
 
 ADE_VIRTVAR(Range, l_Weaponclass, "number", "Range of weapon in meters", "number", "Weapon Range, or 0 if handle is invalid")
 {
-	int idx;
+	int idx = 0;
 	float f = 0.0f;
 	if(!ade_get_args(L, "o|f", l_Weaponclass.Get(&idx), &f))
 		return ade_set_error(L, "f", 0.0f);
@@ -425,7 +497,7 @@ ADE_VIRTVAR(Range, l_Weaponclass, "number", "Range of weapon in meters", "number
 
 ADE_VIRTVAR(Mass, l_Weaponclass, "number", "Weapon mass", "number", "Weapon mass, or 0 if handle is invalid")
 {
-	int idx;
+	int idx = 0;
 	float f = 0.0f;
 	if(!ade_get_args(L, "o|f", l_Weaponclass.Get(&idx), &f))
 		return ade_set_error(L, "f", 0.0f);
@@ -442,7 +514,7 @@ ADE_VIRTVAR(Mass, l_Weaponclass, "number", "Weapon mass", "number", "Weapon mass
 
 ADE_VIRTVAR(ShieldFactor, l_Weaponclass, "number", "Amount of weapon damage applied to ship shields (0-1.0)", "number", "Shield damage factor, or 0 if handle is invalid")
 {
-	int idx;
+	int idx = 0;
 	float f = 0.0f;
 	if(!ade_get_args(L, "o|f", l_Weaponclass.Get(&idx), &f))
 		return ade_set_error(L, "f", 0.0f);
@@ -459,7 +531,7 @@ ADE_VIRTVAR(ShieldFactor, l_Weaponclass, "number", "Amount of weapon damage appl
 
 ADE_VIRTVAR(SubsystemFactor, l_Weaponclass, "number", "Amount of weapon damage applied to ship subsystems (0-1.0)", "number", "Subsystem damage factor, or 0 if handle is invalid")
 {
-	int idx;
+	int idx = 0;
 	float f = 0.0f;
 	if(!ade_get_args(L, "o|f", l_Weaponclass.Get(&idx), &f))
 		return ade_set_error(L, "f", 0.0f);
@@ -476,7 +548,7 @@ ADE_VIRTVAR(SubsystemFactor, l_Weaponclass, "number", "Amount of weapon damage a
 
 ADE_VIRTVAR(TargetLOD, l_Weaponclass, "number", "LOD used for weapon model in the targeting computer", "number", "LOD number, or 0 if handle is invalid")
 {
-	int idx;
+	int idx = 0;
 	int lod = 0;
 	if(!ade_get_args(L, "o|i", l_Weaponclass.Get(&idx), &lod))
 		return ade_set_error(L, "i", 0);
@@ -493,7 +565,7 @@ ADE_VIRTVAR(TargetLOD, l_Weaponclass, "number", "LOD used for weapon model in th
 
 ADE_VIRTVAR(Speed, l_Weaponclass, "number", "Weapon max speed, aka $Velocity in weapons.tbl", "number", "Weapon speed, or 0 if handle is invalid")
 {
-	int idx;
+	int idx = 0;
 	float spd = 0.0f;
 	if(!ade_get_args(L, "o|f", l_Weaponclass.Get(&idx), &spd))
 		return ade_set_error(L, "f", 0.0f);
@@ -510,7 +582,7 @@ ADE_VIRTVAR(Speed, l_Weaponclass, "number", "Weapon max speed, aka $Velocity in 
 
 ADE_VIRTVAR(EnergyConsumed, l_Weaponclass, nullptr, nullptr, "number", "Energy Consumed, or 0 if handle is invalid")
 {
-	int idx;
+	int idx = 0;
 	if(!ade_get_args(L, "o", l_Weaponclass.Get(&idx)))
 		return ade_set_error(L, "f", 0.0f);
 
@@ -524,10 +596,30 @@ ADE_VIRTVAR(EnergyConsumed, l_Weaponclass, nullptr, nullptr, "number", "Energy C
 	return ade_set_args(L, "f", Weapon_info[idx].energy_consumed);
 }
 
+ADE_VIRTVAR(ShockwaveDamage, l_Weaponclass, "number", "Damage the shockwave is set to if damage is overridden", "number", "Shockwave Damage if explicitly specified via table, or -1 if unspecified. Returns nil if handle is invalid")
+{
+	int idx = 0;
+	if(!ade_get_args(L, "o", l_Weaponclass.Get(&idx)))
+		return ade_set_error(L, "f", -1.0f);
+
+	if(idx < 0 || idx >= weapon_info_size())
+		return ADE_RETURN_NIL;
+
+	if(ADE_SETTING_VAR) {
+		LuaError(L, "Setting Shockwave Damage is not supported");
+	}
+
+	if (Weapon_info[idx].shockwave.damage_overridden) {
+		return ade_set_args(L, "f", Weapon_info[idx].shockwave.damage);
+	} else {
+		return ade_set_args(L, "f", -1.0f);
+	}
+}
+
 
 ADE_VIRTVAR(InnerRadius, l_Weaponclass, "number", "Radius at which the full explosion damage is done. Marks the line where damage attenuation begins. Same as $Inner Radius in weapons.tbl", "number", "Inner Radius, or 0 if handle is invalid")
 {
-	int idx;
+	int idx = 0;
 	float irad = 0.0f;
 	if(!ade_get_args(L, "o|f", l_Weaponclass.Get(&idx), &irad))
 		return ade_set_error(L, "f", 0.0f);
@@ -545,7 +637,7 @@ ADE_VIRTVAR(InnerRadius, l_Weaponclass, "number", "Radius at which the full expl
 
 ADE_VIRTVAR(OuterRadius, l_Weaponclass, "number", "Maximum Radius at which any damage is done with this weapon. Same as $Outer Radius in weapons.tbl", "number", "Outer Radius, or 0 if handle is invalid")
 {
-	int idx;
+	int idx = 0;
 	float orad = 0.0f;
 	if(!ade_get_args(L, "o|f", l_Weaponclass.Get(&idx), &orad))
 		return ade_set_error(L, "f", 0.0f);
@@ -563,7 +655,7 @@ ADE_VIRTVAR(OuterRadius, l_Weaponclass, "number", "Maximum Radius at which any d
 
 ADE_VIRTVAR(Bomb, l_Weaponclass, "boolean", "Is weapon class flagged as bomb", "boolean", "New flag")
 {
-	int idx;
+	int idx = 0;
 	bool newVal = false;
 	if(!ade_get_args(L, "o|b", l_Weaponclass.Get(&idx), &newVal))
 		return ADE_RETURN_FALSE;
@@ -585,9 +677,31 @@ ADE_VIRTVAR(Bomb, l_Weaponclass, "boolean", "Is weapon class flagged as bomb", "
 		return ADE_RETURN_FALSE;
 }
 
+ADE_VIRTVAR(Puncture, l_Weaponclass, "boolean", "Is weapon class flagged as puncture", "boolean", "New flag")
+{
+	int idx = 0;
+	if(!ade_get_args(L, "o", l_Weaponclass.Get(&idx)))
+		return ADE_RETURN_FALSE;
+
+	if(idx < 0 || idx >= weapon_info_size())
+		return ADE_RETURN_FALSE;
+
+	weapon_info *info = &Weapon_info[idx];
+
+	if(ADE_SETTING_VAR)
+	{
+		LuaError(L, "Setting Puncture flag is not supported");
+	}
+
+	if (info->wi_flags[Weapon::Info_Flags::Puncture])
+		return ADE_RETURN_TRUE;
+	else
+		return ADE_RETURN_FALSE;
+}
+
 ADE_VIRTVAR(CustomData, l_Weaponclass, nullptr, "Gets the custom data table for this weapon class", "table", "The weapon class's custom data table") 
 {
-	int idx;
+	int idx = 0;
 	if(!ade_get_args(L, "o", l_Weaponclass.Get(&idx)))
 		return ADE_RETURN_NIL;
 	
@@ -608,7 +722,7 @@ ADE_VIRTVAR(CustomData, l_Weaponclass, nullptr, "Gets the custom data table for 
 
 ADE_FUNC(hasCustomData, l_Weaponclass, nullptr, "Detects whether the weapon class has any custom data", "boolean", "true if the weaponclass's custom_data is not empty, false otherwise") 
 {
-	int idx;
+	int idx = 0;
 	if(!ade_get_args(L, "o", l_Weaponclass.Get(&idx)))
 		return ADE_RETURN_NIL;
 	
@@ -621,10 +735,70 @@ ADE_FUNC(hasCustomData, l_Weaponclass, nullptr, "Detects whether the weapon clas
 	return ade_set_args(L, "b", result);
 }
 
+ADE_VIRTVAR(CustomStrings,
+	l_Weaponclass,
+	nullptr,
+	"Gets the indexed custom string table for this weapon. Each item in the table is a table with the following values: "
+	"Name - the name of the custom string, Value - the value associated with the custom string, String - the custom "
+	"string itself.",
+	"table",
+	"The weapon's custom data table")
+{
+	int idx = 0;
+	if (!ade_get_args(L, "o", l_Weaponclass.Get(&idx)))
+		return ADE_RETURN_NIL;
+
+	if (idx < 0 || idx >= weapon_info_size())
+		return ADE_RETURN_NIL;
+
+	weapon_info* wip = &Weapon_info[idx];
+
+	if (ADE_SETTING_VAR) {
+		LuaError(L, "Setting Custom Data is not supported");
+	}
+
+	auto table = luacpp::LuaTable::create(L);
+
+	int cnt = 0;
+
+	for (const auto& cs : wip->custom_strings) {
+		cnt++;
+		auto item = luacpp::LuaTable::create(L);
+
+		item.addValue("Name", luacpp::LuaValue::createValue(Script_system.GetLuaSession(), cs.name));
+		item.addValue("Value", luacpp::LuaValue::createValue(Script_system.GetLuaSession(), cs.value));
+		item.addValue("String", luacpp::LuaValue::createValue(Script_system.GetLuaSession(), cs.text));
+
+		table.addValue(cnt, item);
+	}
+
+	return ade_set_args(L, "t", &table);
+}
+
+ADE_FUNC(hasCustomStrings,
+	l_Weaponclass,
+	nullptr,
+	"Detects whether the weapon has any custom strings",
+	"boolean",
+	"true if the weapon's custom_strings is not empty, false otherwise")
+{
+	int idx = 0;
+	if (!ade_get_args(L, "o", l_Weaponclass.Get(&idx)))
+		return ADE_RETURN_NIL;
+
+	if (idx < 0 || idx >= weapon_info_size())
+		return ADE_RETURN_NIL;
+
+	weapon_info* wip = &Weapon_info[idx];
+
+	bool result = !wip->custom_strings.empty();
+	return ade_set_args(L, "b", result);
+}
+
 ADE_VIRTVAR(InTechDatabase, l_Weaponclass, "boolean", "Gets or sets whether this weapon class is visible in the tech room", "boolean", "True or false")
 {
-	int idx;
-	bool new_value;
+	int idx = 0;
+	bool new_value = false;
 	if (!ade_get_args(L, "o|b", l_Weaponclass.Get(&idx), &new_value))
 		return ade_set_error(L, "b", false);
 
@@ -640,8 +814,8 @@ ADE_VIRTVAR(InTechDatabase, l_Weaponclass, "boolean", "Gets or sets whether this
 
 ADE_VIRTVAR(AllowedInCampaign, l_Weaponclass, "boolean", "Gets or sets whether this weapon class is allowed in loadouts in campaign mode", "boolean", "True or false")
 {
-	int idx;
-	bool new_value;
+	int idx = 0;
+	bool new_value = false;
 	if (!ade_get_args(L, "o|b", l_Weaponclass.Get(&idx), &new_value))
 		return ade_set_error(L, "b", false);
 
@@ -649,15 +823,19 @@ ADE_VIRTVAR(AllowedInCampaign, l_Weaponclass, "boolean", "Gets or sets whether t
 		return ade_set_error(L, "b", false);
 
 	if (ADE_SETTING_VAR) {
-		Campaign.weapons_allowed[idx] = new_value;
+		if (new_value) {
+			Campaign.weapons_allowed.insert(idx);
+		} else {
+			Campaign.weapons_allowed.erase(idx);
+		}
 	}
 
-	return Campaign.weapons_allowed[idx] ? ADE_RETURN_TRUE : ADE_RETURN_FALSE;
+	return Campaign.weapons_allowed.contains(idx) ? ADE_RETURN_TRUE : ADE_RETURN_FALSE;
 }
 
 ADE_VIRTVAR(CargoSize, l_Weaponclass, "number", "The cargo size of this weapon class", "number", "The new cargo size or -1 on error")
 {
-	int idx;
+	int idx = 0;
 	float newVal = -1.0f;
 	if(!ade_get_args(L, "o|f", l_Weaponclass.Get(&idx), &newVal))
 		return ade_set_args(L, "f", -1.0f);
@@ -682,9 +860,113 @@ ADE_VIRTVAR(CargoSize, l_Weaponclass, "number", "The cargo size of this weapon c
 	return ade_set_args(L, "f", info->cargo_size);
 }
 
+ADE_VIRTVAR(heatEffectiveness,
+	l_Weaponclass,
+	"number",
+	"The heat effectiveness of this weapon class if it's a countermeasure. Otherwise returns -1",
+	"number",
+	"The heat effectiveness or -1 on error")
+{
+	int idx = 0;
+	if (!ade_get_args(L, "o", l_Weaponclass.Get(&idx)))
+		return ade_set_args(L, "f", -1.0f);
+
+	if (idx < 0 || idx >= weapon_info_size())
+		return ade_set_args(L, "f", -1.0f);
+
+	weapon_info* info = &Weapon_info[idx];
+
+	if (!info->wi_flags[Weapon::Info_Flags::Cmeasure])
+		return ade_set_args(L, "f", -1.0f);
+
+	if (ADE_SETTING_VAR) {
+		LuaError(L, "Setting Heat Effectiveness is not supported");
+	}
+
+	return ade_set_args(L, "f", info->cm_heat_effectiveness);
+}
+
+ADE_VIRTVAR(aspectEffectiveness,
+	l_Weaponclass,
+	"number",
+	"The aspect effectiveness of this weapon class if it's a countermeasure. Otherwise returns -1",
+	"number",
+	"The aspect effectiveness or -1 on error")
+{
+	int idx = 0;
+	if (!ade_get_args(L, "o", l_Weaponclass.Get(&idx)))
+		return ade_set_args(L, "f", -1.0f);
+
+	if (idx < 0 || idx >= weapon_info_size())
+		return ade_set_args(L, "f", -1.0f);
+
+	weapon_info* info = &Weapon_info[idx];
+
+	if (!info->wi_flags[Weapon::Info_Flags::Cmeasure])
+		return ade_set_args(L, "f", -1.0f);
+
+	if (ADE_SETTING_VAR) {
+		LuaError(L, "Setting Aspect Effectiveness is not supported");
+	}
+
+	return ade_set_args(L, "f", info->cm_aspect_effectiveness);
+}
+
+ADE_VIRTVAR(effectiveRange,
+	l_Weaponclass,
+	"number",
+	"The effective range of this weapon class if it's a countermeasure. Otherwise returns -1",
+	"number",
+	"The effective range or -1 on error")
+{
+	int idx = 0;
+	if (!ade_get_args(L, "o", l_Weaponclass.Get(&idx)))
+		return ade_set_args(L, "f", -1.0f);
+
+	if (idx < 0 || idx >= weapon_info_size())
+		return ade_set_args(L, "f", -1.0f);
+
+	weapon_info* info = &Weapon_info[idx];
+
+	if (!info->wi_flags[Weapon::Info_Flags::Cmeasure])
+		return ade_set_args(L, "f", -1.0f);
+
+	if (ADE_SETTING_VAR) {
+		LuaError(L, "Setting Effective Range is not supported");
+	}
+
+	return ade_set_args(L, "f", info->cm_effective_rad);
+}
+
+ADE_VIRTVAR(pulseInterval,
+	l_Weaponclass,
+	"number",
+	"The pulse interval of this weapon class if it's a countermeasure. Otherwise returns -1",
+	"number",
+	"The pulse interval or -1 on error")
+{
+	int idx = 0;
+	if (!ade_get_args(L, "o", l_Weaponclass.Get(&idx)))
+		return ade_set_args(L, "f", -1.0f);
+
+	if (idx < 0 || idx >= weapon_info_size())
+		return ade_set_args(L, "f", -1.0f);
+
+	weapon_info* info = &Weapon_info[idx];
+
+	if (!info->wi_flags[Weapon::Info_Flags::Cmeasure])
+		return ade_set_args(L, "f", -1.0f);
+
+	if (ADE_SETTING_VAR) {
+		LuaError(L, "Setting Pulse Interval is not supported");
+	}
+
+	return ade_set_args(L, "f", info->cmeasure_timer_interval);
+}
+
 ADE_VIRTVAR(BurstShots, l_Weaponclass, "number", "The number of shots in a burst from this weapon.", "number", "Burst shots, 1 for non-burst weapons, or 0 if handle is invalid")
 {
-	int idx;
+	int idx = 0;
 	if (!ade_get_args(L, "o", l_Weaponclass.Get(&idx)))
 		return ade_set_error(L, "i", 0);
 
@@ -699,7 +981,7 @@ ADE_VIRTVAR(BurstShots, l_Weaponclass, "number", "The number of shots in a burst
 
 ADE_VIRTVAR(BurstDelay, l_Weaponclass, "number", "The time in seconds between shots in a burst.", "number", "Burst delay, or 0 if handle is invalid")
 {
-	int idx;
+	int idx = 0;
 	if (!ade_get_args(L, "o", l_Weaponclass.Get(&idx)))
 		return ade_set_error(L, "f", 0.0f);
 
@@ -712,9 +994,39 @@ ADE_VIRTVAR(BurstDelay, l_Weaponclass, "number", "The time in seconds between sh
 	return ade_set_args(L, "f", Weapon_info[idx].burst_delay);
 }
 
+ADE_VIRTVAR(FieldOfFire, l_Weaponclass, "number", "The angular spread for shots of this weapon.", "number", "Fof in degrees, or 0 if handle is invalid")
+{
+	int idx = 0;
+	if (!ade_get_args(L, "o", l_Weaponclass.Get(&idx)))
+		return ade_set_error(L, "f", 0.0f);
+
+	if (idx < 0 || idx >= weapon_info_size())
+		return ade_set_error(L, "f", 0.0f);
+
+	if (ADE_SETTING_VAR)
+		LuaError(L, "Setting FieldOfFire is not supported");
+
+	return ade_set_args(L, "f", Weapon_info[idx].field_of_fire);
+}
+
+ADE_VIRTVAR(MaxFieldOfFire, l_Weaponclass, "number", "The maximum field of fire this weapon can have if it increases while firing.", "number", "Max Fof in degrees, or 0 if handle is invalid")
+{
+	int idx = 0;
+	if (!ade_get_args(L, "o", l_Weaponclass.Get(&idx)))
+		return ade_set_error(L, "f", 0.0f);
+
+	if (idx < 0 || idx >= weapon_info_size())
+		return ade_set_error(L, "f", 0.0f);
+
+	if (ADE_SETTING_VAR)
+		LuaError(L, "Setting MaxFieldOfFire is not supported");
+
+	return ade_set_args(L, "f", Weapon_info[idx].max_fof_spread);
+}
+
 ADE_VIRTVAR(BeamLife, l_Weaponclass, "number", "The time in seconds that a beam lasts while firing.", "number", "Beam life, or 0 if handle is invalid or the weapon is not a beam")
 {
-	int idx;
+	int idx = 0;
 	if (!ade_get_args(L, "o", l_Weaponclass.Get(&idx)))
 		return ade_set_error(L, "f", 0.0f);
 
@@ -724,7 +1036,7 @@ ADE_VIRTVAR(BeamLife, l_Weaponclass, "number", "The time in seconds that a beam 
 	if (ADE_SETTING_VAR)
 		LuaError(L, "Setting BeamLife is not supported");
 
-	if (Weapon_info[idx].wi_flags[Weapon::Info_Flags::Beam] || Weapon_info[idx].subtype == WP_BEAM)
+	if (Weapon_info[idx].is_beam())
 		return ade_set_args(L, "f", Weapon_info[idx].b_info.beam_life);
 
 	return ade_set_args(L, "f", 0.0f);
@@ -732,7 +1044,7 @@ ADE_VIRTVAR(BeamLife, l_Weaponclass, "number", "The time in seconds that a beam 
 
 ADE_VIRTVAR(BeamWarmup, l_Weaponclass, "number", "The time in seconds that a beam takes to warm up.", "number", "Warmup time, or 0 if handle is invalid or the weapon is not a beam")
 {
-	int idx;
+	int idx = 0;
 	if (!ade_get_args(L, "o", l_Weaponclass.Get(&idx)))
 		return ade_set_error(L, "f", 0.0f);
 
@@ -742,7 +1054,7 @@ ADE_VIRTVAR(BeamWarmup, l_Weaponclass, "number", "The time in seconds that a bea
 	if (ADE_SETTING_VAR)
 		LuaError(L, "Setting BeamWarmup is not supported");
 
-	if (Weapon_info[idx].wi_flags[Weapon::Info_Flags::Beam] || Weapon_info[idx].subtype == WP_BEAM)
+	if (Weapon_info[idx].is_beam())
 		return ade_set_args(L, "f", i2fl(Weapon_info[idx].b_info.beam_warmup) / MILLISECONDS_PER_SECOND);
 
 	return ade_set_args(L, "f", 0.0f);
@@ -750,7 +1062,7 @@ ADE_VIRTVAR(BeamWarmup, l_Weaponclass, "number", "The time in seconds that a bea
 
 ADE_VIRTVAR(BeamWarmdown, l_Weaponclass, "number", "The time in seconds that a beam takes to warm down.", "number", "Warmdown time, or 0 if handle is invalid or the weapon is not a beam")
 {
-	int idx;
+	int idx = 0;
 	if (!ade_get_args(L, "o", l_Weaponclass.Get(&idx)))
 		return ade_set_error(L, "f", 0.0f);
 
@@ -760,22 +1072,10 @@ ADE_VIRTVAR(BeamWarmdown, l_Weaponclass, "number", "The time in seconds that a b
 	if (ADE_SETTING_VAR)
 		LuaError(L, "Setting BeamWarmdown is not supported");
 
-	if (Weapon_info[idx].wi_flags[Weapon::Info_Flags::Beam] || Weapon_info[idx].subtype == WP_BEAM)
+	if (Weapon_info[idx].is_beam())
 		return ade_set_args(L, "f", i2fl(Weapon_info[idx].b_info.beam_warmdown) / MILLISECONDS_PER_SECOND);
 
 	return ade_set_args(L, "f", 0.0f);
-}
-
-ADE_FUNC(isValid, l_Weaponclass, NULL, "Detects whether handle is valid", "boolean", "true if valid, false if handle is invalid, nil if a syntax/type error occurs")
-{
-	int idx;
-	if(!ade_get_args(L, "o", l_Weaponclass.Get(&idx)))
-		return ADE_RETURN_NIL;
-
-	if(idx < 0 || idx >= weapon_info_size())
-		return ADE_RETURN_FALSE;
-
-	return ADE_RETURN_TRUE;
 }
 
 ADE_FUNC(renderTechModel,
@@ -786,9 +1086,9 @@ ADE_FUNC(renderTechModel,
 	"boolean",
 	"Whether weapon was rendered")
 {
-	int x1, y1, x2, y2;
+	int x1 = 0, y1 = 0, x2 = 0, y2 = 0;
 	angles rot_angles = {0.0f, 0.0f, 40.0f};
-	int idx;
+	int idx = 0;
 	float zoom = 1.3f;
 	bool lighting = true;
 	if (!ade_get_args(L, "oiiii|ffffb", l_Weaponclass.Get(&idx), &x1, &y1, &x2, &y2, &rot_angles.h, &rot_angles.p, &rot_angles.b, &zoom, &lighting))
@@ -825,8 +1125,8 @@ ADE_FUNC(renderTechModel2,
 	"boolean",
 	"Whether weapon was rendered")
 {
-	int x1, y1, x2, y2;
-	int idx;
+	int x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+	int idx = 0;
 	float zoom = 1.3f;
 	matrix_h* mh = nullptr;
 	if (!ade_get_args(L, "oiiiio|f", l_Weaponclass.Get(&idx), &x1, &y1, &x2, &y2, l_Matrix.GetPtr(&mh), &zoom))
@@ -846,7 +1146,7 @@ ADE_FUNC(renderTechModel2,
 
 ADE_FUNC(renderSelectModel,
 	l_Weaponclass,
-	"number x, number y, [number width = 629, number height = 355, number currentEffectSetting = default, number zoom = 0.65]",
+	"boolean restart, number x, number y, [number width = 629, number height = 355, number currentEffectSetting = default, number zoom = 0.65]",
 	"Draws the 3D select weapon model with the chosen effect at the specified coordinates. Restart should "
 	"be true on the first frame this is called and false on subsequent frames. Note that primary weapons "
 	"will not render anything if they do not have a valid pof model defined! Valid selection effects are 1 (fs1) or 2 (fs2), "
@@ -854,10 +1154,10 @@ ADE_FUNC(renderSelectModel,
 	"boolean",
 	"true if rendered, false if error")
 {
-	int idx;
-	bool restart;
-	int x1;
-	int y1;
+	int idx = 0;
+	bool restart = false;
+	int x1 = 0;
+	int y1 = 0;
 	int x2 = 629;
 	int y2 = 355;
 	int effect = -1;
@@ -885,9 +1185,9 @@ ADE_FUNC(renderSelectModel,
 
 	int modelNum;
 	if (VALID_FNAME(wip->tech_model)) {
-		modelNum = model_load(wip->tech_model, 0, nullptr, 0);
+		modelNum = model_load(wip->tech_model, nullptr, ErrorType::WARNING);
 	} else if (wip->render_type != WRT_LASER) {
-		modelNum = model_load(wip->pofbitmap_name, 0, nullptr);
+		modelNum = model_load(wip->pofbitmap_name, nullptr, ErrorType::FATAL_ERROR);
 	} else {
 		return ade_set_args(L, "b", false);
 	}
@@ -896,7 +1196,15 @@ ADE_FUNC(renderSelectModel,
 
 	model_render_params render_info;
 
+	select_effect_params params;
+	params.effect = effect;
+	params.fs2_grid_color = wip->fs2_effect_grid_color;
+	params.fs2_scanline_color = wip->fs2_effect_scanline_color;
+	params.fs2_grid_density = wip->fs2_effect_grid_density;
+	params.fs2_wireframe_color = wip->fs2_effect_wireframe_color;
+
 	draw_model_rotating(&render_info,
+		-1,
 		modelNum,
 		x1,
 		y1,
@@ -908,14 +1216,14 @@ ADE_FUNC(renderSelectModel,
 		REVOLUTION_RATE,
 		MR_IS_MISSILE | MR_AUTOCENTER | MR_NO_FOGGING,
 		GR_RESIZE_NONE,
-		effect);
+		params);
 
 	return ade_set_args(L, "b", true);
 }
 
 ADE_FUNC(getWeaponClassIndex, l_Weaponclass, NULL, "Gets the index value of the weapon class", "number", "index value of the weapon class")
 {
-	int idx;
+	int idx = 0;
 	if(!ade_get_args(L, "o", l_Weaponclass.Get(&idx)))
 		return ade_set_args(L, "i", -1);
 
@@ -925,9 +1233,9 @@ ADE_FUNC(getWeaponClassIndex, l_Weaponclass, NULL, "Gets the index value of the 
 	return ade_set_args(L, "i", idx + 1);
 }
 
-ADE_FUNC(isLaser, l_Weaponclass, NULL, "Return true if the weapon is a primary weapon (this includes Beams). This function is deprecated, use isPrimary instead.", "boolean", "true if the weapon is a primary, false otherwise")
+ADE_FUNC(isLaser, l_Weaponclass, nullptr, "Return true if the weapon is a 'laser' weapon, which also includes ballistic (ammo-based) weapons.  This also includes most beams, but not necessarily all of them.  See also isPrimary().", "boolean", "true if the weapon is a laser weapon, false otherwise")
 {
-	int idx;
+	int idx = 0;
 	if(!ade_get_args(L, "o", l_Weaponclass.Get(&idx)))
 		return ADE_RETURN_NIL;
 
@@ -940,9 +1248,9 @@ ADE_FUNC(isLaser, l_Weaponclass, NULL, "Return true if the weapon is a primary w
 		return ADE_RETURN_FALSE;
 }
 
-ADE_FUNC(isMissile, l_Weaponclass, NULL, "Return true if the weapon is a secondary weapon. This function is deprecated, use isSecondary instead.", "boolean", "true if the weapon is a secondary, false otherwise")
+ADE_FUNC(isMissile, l_Weaponclass, nullptr, "Return true if the weapon is a 'missile' weapon.  See also isSecondary().", "boolean", "true if the weapon is a missile weapon, false otherwise")
 {
-	int idx;
+	int idx = 0;
 	if(!ade_get_args(L, "o", l_Weaponclass.Get(&idx)))
 		return ADE_RETURN_NIL;
 
@@ -955,9 +1263,9 @@ ADE_FUNC(isMissile, l_Weaponclass, NULL, "Return true if the weapon is a seconda
 		return ADE_RETURN_FALSE;
 }
 
-ADE_FUNC(isPrimary, l_Weaponclass, NULL, "Return true if the weapon is a primary weapon (this includes Beams)", "boolean", "true if the weapon is a primary, false otherwise")
+ADE_FUNC(isPrimary, l_Weaponclass, nullptr, "Return true if the weapon is a primary weapon.  This also includes most beams, but not necessarily all of them.  This function is equivalent to isLaser().", "boolean", "true if the weapon is a primary, false otherwise")
 {
-	int idx;
+	int idx = 0;
 	if(!ade_get_args(L, "o", l_Weaponclass.Get(&idx)))
 		return ADE_RETURN_NIL;
 
@@ -970,9 +1278,24 @@ ADE_FUNC(isPrimary, l_Weaponclass, NULL, "Return true if the weapon is a primary
 		return ADE_RETURN_FALSE;
 }
 
-ADE_FUNC(isSecondary, l_Weaponclass, NULL, "Return true if the weapon is a secondary weapon", "boolean", "true if the weapon is a secondary, false otherwise")
+ADE_FUNC(isNonBeamPrimary, l_Weaponclass, nullptr, "Return true if the weapon is a primary weapon that is not a beam.", "boolean", "true if the weapon is a non-beam primary, false otherwise")
 {
-	int idx;
+	int idx = 0;
+	if(!ade_get_args(L, "o", l_Weaponclass.Get(&idx)))
+		return ADE_RETURN_NIL;
+
+	if(idx < 0 || idx >= weapon_info_size())
+		return ADE_RETURN_FALSE;
+
+	if (Weapon_info[idx].is_non_beam_primary())
+		return ADE_RETURN_TRUE;
+	else
+		return ADE_RETURN_FALSE;
+}
+
+ADE_FUNC(isSecondary, l_Weaponclass, nullptr, "Return true if the weapon is a secondary weapon.  This function is equivalent to isMissile().", "boolean", "true if the weapon is a secondary, false otherwise")
+{
+	int idx = 0;
 	if(!ade_get_args(L, "o", l_Weaponclass.Get(&idx)))
 		return ADE_RETURN_NIL;
 
@@ -985,16 +1308,31 @@ ADE_FUNC(isSecondary, l_Weaponclass, NULL, "Return true if the weapon is a secon
 		return ADE_RETURN_FALSE;
 }
 
-ADE_FUNC(isBeam, l_Weaponclass, NULL, "Return true if the weapon is a beam", "boolean", "true if the weapon is a beam, false otherwise")
+ADE_FUNC(isBeam, l_Weaponclass, nullptr, "Return true if the weapon is a beam", "boolean", "true if the weapon is a beam, false otherwise")
 {
-	int idx;
+	int idx = 0;
 	if(!ade_get_args(L, "o", l_Weaponclass.Get(&idx)))
 		return ADE_RETURN_NIL;
 
 	if(idx < 0 || idx >= weapon_info_size())
 		return ADE_RETURN_FALSE;
 
-	if (Weapon_info[idx].wi_flags[Weapon::Info_Flags::Beam] || Weapon_info[idx].subtype == WP_BEAM)
+	if (Weapon_info[idx].is_beam())
+		return ADE_RETURN_TRUE;
+	else
+		return ADE_RETURN_FALSE;
+}
+
+ADE_FUNC(isCountermeasure, l_Weaponclass, nullptr, "Return true if the weapon is a countermeasure", "boolean", "true if the weapon is a countermeasure, false otherwise")
+{
+	int idx = 0;
+	if(!ade_get_args(L, "o", l_Weaponclass.Get(&idx)))
+		return ADE_RETURN_NIL;
+
+	if(idx < 0 || idx >= weapon_info_size())
+		return ADE_RETURN_FALSE;
+
+	if (Weapon_info[idx].wi_flags[Weapon::Info_Flags::Cmeasure])
 		return ADE_RETURN_TRUE;
 	else
 		return ADE_RETURN_FALSE;
@@ -1016,7 +1354,7 @@ ADE_FUNC(isWeaponRequired,
 
 	//This could be requested before Common_team has been initialized, so let's check.
 	if (Common_select_inited) {
-		return ade_set_args(L, "b", Team_data[Common_team].weapon_required[idx]);
+		return ade_set_args(L, "b", Team_data[Common_team].required_weapons.contains(idx));
 	} else {
 		return ADE_RETURN_NIL;
 	}
@@ -1029,7 +1367,7 @@ ADE_FUNC(isPlayerAllowed,
 	"boolean",
 	"true if player allowed, false otherwise, nil if a syntax/type error occurs")
 {
-	int idx;
+	int idx = 0;
 	if (!ade_get_args(L, "o", l_Weaponclass.Get(&idx)))
 		return ADE_RETURN_NIL;
 

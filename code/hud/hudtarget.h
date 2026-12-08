@@ -63,7 +63,6 @@ extern int Hud_target_w, Hud_target_h;
 
 extern shader Training_msg_glass;
 
-extern char **Ai_class_names;
 extern const char *Submode_text[];
 extern const char *Strafe_submode_text[];
 
@@ -101,7 +100,7 @@ void	hud_target_subsystem_in_reticle();
 void	hud_show_targeting_gauges(float frametime);
 void	hud_target_targets_target();
 void	hud_check_reticle_list();
-void	hud_target_missile(object *source_obj, int next_flag);
+void	hud_target_hostile_bomb_or_bomber(object *source_obj, int next_flag, bool target_bombs = true, bool target_bombers = true, bool target_closest = false);
 void	hud_target_next_list(int hostile=1, int next_flag=1, int team_mask = -1, int attacked_objnum = -1, int play_fail_sound = TRUE, int filter = 0, int turret_attacking_target = 0);
 int	hud_target_closest_repair_ship(int goal_objnum=-1);
 void	hud_target_auto_target_next();
@@ -135,7 +134,7 @@ void hud_cease_subsystem_targeting(bool print_message = true);
 void hud_cease_targeting(bool deliberate = false);
 
 void	hud_restore_subsystem_target(ship* shipp);
-vec3d* get_subsystem_world_pos(object* parent_obj, ship_subsys* subsys, vec3d* world_pos);
+vec3d* get_subsystem_world_pos(const object* parent_obj, const ship_subsys* subsys, vec3d* world_pos);
 void	hud_target_change_check();
 
 void hud_show_hostile_triangle();
@@ -162,9 +161,9 @@ void			hud_prune_hotkeys();
 void			hud_keyed_targets_clear();
 
 // Code to draw filled triangles
-void hud_tri(float x1,float y1,float x2,float y2,float x3,float y3);
+void hud_tri(float x1, float y1, float x2, float y2, float x3, float y3, bool config = false);
 // Code to draw empty triangles.
-void hud_tri_empty(float x1,float y1,float x2,float y2,float x3,float y3);
+void hud_tri_empty(float x1, float y1, float x2, float y2, float x3, float y3, bool config = false);
 
 float hud_find_target_distance( object *targetee, object *targeter );
 float hud_find_target_distance( object *targetee, const vec3d *targeter_pos );
@@ -222,7 +221,7 @@ public:
 	void initBitmaps(char *fname);
 	void initOnColor(int r, int g, int b, int a);
 	void initOffColor(int r, int g, int b, int a);
-	void render(float frametime) override;
+	void render(float frametime, bool config = false) override;
 	void pageIn() override;
 };
 
@@ -245,7 +244,7 @@ public:
 	void initBitmaps(char *fname);
 	void initOnColor(int r, int g, int b, int a);
 	void initOffColor(int r, int g, int b, int a);
-	void render(float frametime) override;
+	void render(float frametime, bool config = false) override;
 	void pageIn() override;
 };
 
@@ -261,7 +260,7 @@ public:
 	void initBitmaps(char *fname);
 	void initCountTextOffsets(int x, int y);
 	void initCountValueOffsets(int x, int y);
-	void render(float frametime) override;
+	void render(float frametime, bool config = false) override;
 	void pageIn() override;
 };
 
@@ -275,7 +274,7 @@ public:
 	HudGaugeAfterburner();
 	void initEnergyHeight(int h);
 	void initBitmaps(char *fname);
-	void render(float frametime) override;
+	void render(float frametime, bool config = false) override;
 	void pageIn() override;
 };
 
@@ -306,7 +305,7 @@ public:
 	void initShowBallistics(bool show_ballistics);
 	void initAlignments(HudAlignment text_align, HudAlignment armed_align);
 	void initArmedOffsets(int x, int y, int h, bool show);
-	void render(float frametime) override;
+	void render(float frametime, bool config = false) override;
 	void pageIn() override;
 };
 
@@ -366,7 +365,7 @@ public:
 	void initSecondaryHeights(int top_h, int text_h);
 	void initLinkIcon();
 
-	void render(float frametime) override;
+	void render(float frametime, bool config = false) override;
 	void pageIn() override;
 	void maybeFlashWeapon(int index);
 };
@@ -394,20 +393,20 @@ protected:
 	char header_text[NAME_LENGTH];
 public:
 	HudGaugeWeaponList(int gauge_object);
-	void initBitmaps(char *fname_first, char *fname_entry, char *fname_last);
+	void initBitmaps(const char *fname_first, const char *fname_entry, const char *fname_last);
 	void initBgFirstOffsetX(int x);
 	void initBgEntryOffsetX(int x);
 	void initBgLastOffsetX(int x);
 	void initBgLastOffsetY(int x);
 	void initBgFirstHeight(int h);
 	void initBgEntryHeight(int h);
-	void initHeaderText(char *text);
+	void initHeaderText(const char *text);
 	void initHeaderOffsets(int x, int y);
 	void initEntryStartY(int y);
 	void initEntryHeight(int h);
 	void initLinkIcon();
 
-	void render(float frametime) override;
+	void render(float frametime, bool config = false) override;
 	void pageIn() override;
 	void maybeFlashWeapon(int index);
 };
@@ -424,7 +423,7 @@ public:
 	void initPrimaryNameOffsetX(int x);
 	void initPrimaryAmmoOffsetX(int x);
 
-	void render(float frametime) override;
+	void render(float frametime, bool config = false) override;
 };
 
 class HudGaugeSecondaryWeapons: public HudGaugeWeaponList
@@ -443,7 +442,7 @@ public:
 	void initSecondaryLinkedOffsetX(int x);
 	void initSecondaryUnlinkedOffsetX(int x);
 
-	void render(float frametime) override;
+	void render(float frametime, bool config = false) override;
 };
 
 class HudGaugeHardpoints: public HudGauge
@@ -463,7 +462,7 @@ public:
 	void initDrawOptions(bool primary_models, bool secondary_models);
 
 	HudGaugeHardpoints();
-	void render(float frametime) override;
+	void render(float frametime, bool config = false) override;
 };
 
 class HudGaugeWarheadCount: public HudGauge
@@ -486,7 +485,7 @@ public:
 	void initMaxSymbols(int count);
 	void initMaxColumns(int count);
 	void initTextAlign(HudAlignment align);
-	void render(float frametime) override;
+	void render(float frametime, bool config = false) override;
 	void pageIn() override;
 };
 
@@ -497,8 +496,8 @@ protected:
 public:
 	HudGaugeOrientationTee();
 	void initRadius(int length);
-	void render(float frametime) override;
-	void renderOrientation(object *from_objp, object *to_objp, matrix *from_orientp);
+	void renderOrientation(object* from_objp, object* to_objp, matrix* from_orientp, bool config = false);
+	void render(float frametime, bool config = false) override;
 	void pageIn() override;
 };
 
@@ -514,9 +513,9 @@ public:
 	void initRadius(int length);
 	void initTriBase(float length);
 	void initTriHeight(float h);
-	void render(float frametime) override;
-	void renderTriangle(vec3d *hostile_pos, int aspect_flag, int show_interior, int split_tri);
-	void renderTriangleMissileTail(float ang, float xpos, float ypos, float cur_dist, int draw_solid, int draw_inside);
+	void renderTriangle(vec3d *hostile_pos, int aspect_flag, int show_interior, int split_tri, bool config);
+	void renderTriangleMissileTail(float ang, float xpos, float ypos, float cur_dist, int draw_solid, int draw_inside, bool config);
+	void render(float frametime, bool config = false) override;
 };
 
 class HudGaugeHostileTriangle: public HudGaugeReticleTriangle
@@ -524,7 +523,7 @@ class HudGaugeHostileTriangle: public HudGaugeReticleTriangle
 protected:
 public:
 	HudGaugeHostileTriangle();
-	void render(float frametime) override;
+	void render(float frametime, bool config = false) override;
 };
 
 class HudGaugeTargetTriangle: public HudGaugeReticleTriangle
@@ -532,7 +531,7 @@ class HudGaugeTargetTriangle: public HudGaugeReticleTriangle
 protected:
 public:
 	HudGaugeTargetTriangle();
-	void render(float frametime) override;
+	void render(float frametime, bool config = false) override;
 };
 
 class HudGaugeMissileTriangles: public HudGaugeReticleTriangle
@@ -540,7 +539,7 @@ class HudGaugeMissileTriangles: public HudGaugeReticleTriangle
 protected:
 public:
 	HudGaugeMissileTriangles();
-	void render(float frametime) override;
+	void render(float frametime, bool config = false) override;
 };
 
 class HudGaugeOffscreen: public HudGauge3DAnchor
@@ -556,9 +555,9 @@ public:
 	void initMaxFrontSeperation(float length);
 	void initTriBase(float length);
 	void initTriHeight(float length);
-	void render(float frametime) override;
-	void calculatePosition(vertex* target_point, vec3d *tpos, vec2d *outcoords, int *dir, float *half_triangle_sep);
-	void renderOffscreenIndicator(vec2d *coords, int dir, float distance, float half_triangle_sep, bool draw_solid = true);
+	void render(float frametime, bool config = false) override;
+	bool calculatePosition(vertex* target_point, vec3d *tpos, vec2d *outcoords, int *dir, float *half_triangle_sep);
+	void renderOffscreenIndicator(vec2d *coords, int dir, float distance, float half_triangle_sep, bool draw_solid = true, bool config = false);
 	void pageIn() override;
 };
 
@@ -571,10 +570,10 @@ public:
 	HudGaugeLeadIndicator();
 	void initHalfSize(float w, float h);
 	void initBitmaps(char *fname);
-	void render(float frametime) override;
-	void renderIndicator(int frame_offset, object *targetp, vec3d *lead_target_pos);
-	void renderLeadCurrentTarget();
-	void renderLeadQuick(vec3d *target_pos, object *targetp);
+	void renderIndicator(int frame_offset, object* targetp, vec3d* lead_target_pos, bool config);
+	void renderLeadCurrentTarget(bool config);
+	void renderLeadQuick(vec3d* target_pos, object* targetp, bool config);
+	void render(float frametime, bool config = false) override;
 	int pickFrame(float prange, float srange, float dist_to_target);
 	void pageIn() override;
 };
@@ -587,7 +586,7 @@ protected:
 public:
 	HudGaugeLeadSight();
 	void initBitmaps(char *fname);
-	void render(float frametime) override;
+	void render(float frametime, bool config = false) override;
 	void renderSight(int indicator_frame, vec3d *target_pos, vec3d *lead_target_pos);
 	void pageIn() override;
 };

@@ -12,12 +12,15 @@
 #include "mission/missionload.h"
 #include "missionui/missionscreencommon.h"
 #include "missionui/missionshipchoice.h"
+#include "options/OptionsManager.h"
 #include "parse/sexp_container.h"
 #include "pilotfile/pilotfile.h"
+#include "pilotfile/plr_hudprefs.h"
 #include "playerman/player.h"
 #include "ship/ship.h"
 #include "sound/audiostr.h"
 #include "stats/medals.h"
+#include "utils/string_utils.h"
 #include "weapon/weapon.h"
 
 #define REDALERT_INTERNAL
@@ -34,6 +37,10 @@ enum class TechroomState : ubyte
 	ADDED = 1,
 	REMOVED = 2
 };
+
+// set when the campaign data in memory was loaded from a savefile for a different campaign than the one loaded;
+// file-level because every pilotfile instance shares Campaign, and a save through Pilot must see a load through any other instance
+static bool Csg_campaign_mismatch = false;
 
 void pilotfile::csg_read_flags()
 {
@@ -75,7 +82,7 @@ void pilotfile::csg_read_info()
 	//       this is not necessarily fatal
 	//
 
-	// ship list (NOTE: may contain more than MAX_SHIP_CLASSES)
+	// ship list (NOTE: may contain more ship classes than this mod defines)
 	list_size = cfread_int(cfp);
 
 	for (idx = 0; idx < list_size; idx++) {
@@ -87,7 +94,7 @@ void pilotfile::csg_read_info()
 		ship_list.push_back(ilist);
 	}
 
-	// weapon list (NOTE: may contain more than MAX_WEAPON_TYPES)
+	// weapon list (NOTE: may contain more weapon classes than this mod defines)
 	list_size = cfread_int(cfp);
 
 	for (idx = 0; idx < list_size; idx++) {
@@ -144,6 +151,25 @@ void pilotfile::csg_read_info()
 	Campaign.loop_reentry = cfread_int(cfp);
 	Campaign.loop_enabled = cfread_int(cfp);
 
+	// check that the mission indexes are within the campaign's missions (-1 for next or reentry means the campaign ends there)
+	// though ensure we only flag if campaign exists and has been loaded
+	if (!Campaign.missions.in_bounds(Campaign.prev_mission)) {
+		Campaign.prev_mission = -1;
+	}
+	if (!Campaign.missions.empty()) {
+		if (!Campaign.missions.in_bounds(Campaign.next_mission) && (Campaign.next_mission != -1)) {
+			Campaign.next_mission = 0; // Prevent trying to load from invalid mission data downstream
+			if (!Csg_campaign_mismatch)
+				m_data_invalid = true; // Causes a warning popup to be displayed
+		}
+		if (!Campaign.missions.in_bounds(Campaign.loop_reentry) && (Campaign.loop_reentry != -1)) {
+			Campaign.loop_reentry = 0;
+			// loop_reentry isn't reset when a loop ends, so a stale value only matters during a loop
+			if (!Csg_campaign_mismatch && Campaign.loop_enabled)
+				m_data_invalid = true;
+		}
+	}
+
 	// missions completed
 	Campaign.num_missions_completed = cfread_int(cfp);
 
@@ -154,7 +180,7 @@ void pilotfile::csg_read_info()
 
 		if (allowed) {
 			if (ship_list[idx].index >= 0) {
-				Campaign.ships_allowed[ship_list[idx].index] = 1;
+				Campaign.ships_allowed.insert(ship_list[idx].index);
 			} else {
 				mprintf(("Found invalid ship \"%s\" in campaign save file. Skipping...\n", ship_list[idx].name.c_str()));
 			}
@@ -168,7 +194,7 @@ void pilotfile::csg_read_info()
 
 		if (allowed) {
 			if (weapon_list[idx].index >= 0) {
-				Campaign.weapons_allowed[weapon_list[idx].index] = 1;
+				Campaign.weapons_allowed.insert(weapon_list[idx].index);
 			} else {
 				mprintf(("Found invalid weapon \"%s\" in campaign save file. Skipping...\n",
 				         weapon_list[idx].name.c_str()));
@@ -238,12 +264,12 @@ void pilotfile::csg_write_info()
 
 	// allowed ships
 	for (idx = 0; idx < ship_info_size(); idx++) {
-		cfwrite_ubyte(Campaign.ships_allowed[idx], cfp);
+		cfwrite_ubyte(Campaign.ships_allowed.contains(idx) ? 1 : 0, cfp);
 	}
 
 	// allowed weapons
 	for (idx = 0; idx < weapon_info_size(); idx++) {
-		cfwrite_ubyte(Campaign.weapons_allowed[idx], cfp);
+		cfwrite_ubyte(Campaign.weapons_allowed.contains(idx) ? 1 : 0, cfp);
 	}
 
 	// single/campaign squad name & image
@@ -257,14 +283,26 @@ void pilotfile::csg_read_missions()
 {
 	int i, j, idx, list_size;
 	cmission *missionp;
+	cmission discarded_mission;
 
 	if ( !m_have_info ) {
 		throw "Missions before Info!";
 	}
 
-	for (i = 0; i < Campaign.num_missions_completed; i++) {
+	const int num_records = Campaign.num_missions_completed;
+
+	for (i = 0; i < num_records; i++) {
 		idx = cfread_int(cfp);
-		missionp = &Campaign.missions[idx];
+		if (Csg_campaign_mismatch) {
+			missionp = &discarded_mission;
+		} else if (Campaign.missions.in_bounds(idx)) {
+			missionp = &Campaign.missions[idx];
+		} else {
+			mprintf(("CSG => Discarding data for invalid mission index %d\n", idx));
+			missionp = &discarded_mission;
+			// the count is written as the number of saved records, so it must not include this one
+			Campaign.num_missions_completed--;
+		}
 
 		missionp->completed = 1;
 
@@ -353,7 +391,7 @@ void pilotfile::csg_write_missions()
 
 	startSection(Section::Missions);
 
-	for (idx = 0; idx < MAX_CAMPAIGN_MISSIONS; idx++) {
+	for (idx = 0; idx < sz2i(Campaign.missions.size()); idx++) {
 		if (Campaign.missions[idx].completed) {
 			missionp = &Campaign.missions[idx];
 
@@ -558,22 +596,26 @@ void pilotfile::csg_read_loadout()
 	cfread_string_len(Player_loadout.filename, MAX_FILENAME_LEN, cfp);
 	cfread_string_len(Player_loadout.last_modified, DATE_TIME_LENGTH, cfp);
 
-	// ship pool
+	// clear out any values from a previously loaded CSG
+	Player_loadout.ship_pool.clear();
+	Player_loadout.weapon_pool.clear();
+
+	// ship pool (-1 means the class is not in the loadout, which is the same as absent)
 	list_size = ship_list.size();
 	for (idx = 0; idx < list_size; idx++) {
 		count = cfread_int(cfp);
 
-		if (ship_list[idx].index >= 0) {
+		if (ship_list[idx].index >= 0 && count != -1) {
 			Player_loadout.ship_pool[ship_list[idx].index] = count;
 		}
 	}
 
-	// weapon pool
+	// weapon pool (0 means the class is not in the loadout, which is the same as absent)
 	list_size = weapon_list.size();
 	for (idx = 0; idx < list_size; idx++) {
 		count = cfread_int(cfp);
 
-		if (weapon_list[idx].index >= 0) {
+		if (weapon_list[idx].index >= 0 && count != 0) {
 			Player_loadout.weapon_pool[weapon_list[idx].index] = count;
 		}
 	}
@@ -668,14 +710,14 @@ void pilotfile::csg_write_loadout()
 	cfwrite_string_len(Player_loadout.filename, cfp);
 	cfwrite_string_len(Player_loadout.last_modified, cfp);
 
-	// ship pool
+	// ship pool (absent classes are not in the loadout, i.e. -1)
 	for (idx = 0; idx < ship_info_size(); idx++) {
-		cfwrite_int(Player_loadout.ship_pool[idx], cfp);
+		cfwrite_int(Player_loadout.ship_pool.value_or(idx, -1), cfp);
 	}
 
-	// weapon pool
+	// weapon pool (absent classes are not in the loadout, i.e. 0)
 	for (idx = 0; idx < weapon_info_size(); idx++) {
-		cfwrite_int(Player_loadout.weapon_pool[idx], cfp);
+		cfwrite_int(Player_loadout.weapon_pool.value_or(idx, 0), cfp);
 	}
 
 	// play ship loadout
@@ -812,84 +854,82 @@ void pilotfile::csg_read_redalert()
 
 	ship_list_size = cfread_int(cfp);
 
-	if (ship_list_size <= 0) {
-		return;
-	}
+	if (ship_list_size > 0) {
+		cfread_string_len(t_string, MAX_FILENAME_LEN, cfp);
 
-	cfread_string_len(t_string, MAX_FILENAME_LEN, cfp);
+		Red_alert_precursor_mission = t_string;
 
-	Red_alert_precursor_mission = t_string;
+		for (idx = 0; idx < ship_list_size; idx++) {
+			red_alert_ship_status ras;
 
-	for (idx = 0; idx < ship_list_size; idx++) {
-		red_alert_ship_status ras;
+			cfread_string_len(t_string, NAME_LENGTH, cfp);
+			ras.name = t_string;
 
-		cfread_string_len(t_string, NAME_LENGTH, cfp);
-		ras.name = t_string;
+			ras.hull = cfread_float(cfp);
 
-		ras.hull = cfread_float(cfp);
-
-		// ship class, index into ship_list[]
-		i = cfread_int(cfp);
-		if ( (i >= (int)ship_list.size()) || (i < RED_ALERT_LOWEST_VALID_SHIP_CLASS) ) {
-			mprintf(("CSG => Parse Warning: Invalid value for red alert ship index (%d), emptying slot.\n", i));
-			ras.ship_class = RED_ALERT_DESTROYED_SHIP_CLASS;
-		} else if ( (i < 0 ) && (i >= RED_ALERT_LOWEST_VALID_SHIP_CLASS) ) {  // ship destroyed/exited
-			ras.ship_class = i;
-		} else {
-			ras.ship_class = ship_list[i].index;
-		}
-
-		// subsystem hits
-		count = cfread_int(cfp);
-
-		for (j = 0; j < count; j++) {
-			hit = cfread_float(cfp);
-			ras.subsys_current_hits.push_back( hit );
-		}
-
-		// subsystem aggregate hits
-		count = cfread_int(cfp);
-
-		for (j = 0; j < count; j++) {
-			hit = cfread_float(cfp);
-			ras.subsys_aggregate_current_hits.push_back( hit );
-		}
-
-		// primary weapon loadout and status
-		count = cfread_int(cfp);
-
-		for (j = 0; j < count; j++) {
+			// ship class, index into ship_list[]
 			i = cfread_int(cfp);
-			weapons.index = weapon_list[i].index;
-			weapons.count = cfread_int(cfp);
-
-			// triggering this means something is really fubar
-			if (weapons.index < 0) {
-				continue;
+			if ( (i >= (int)ship_list.size()) || (i < RED_ALERT_LOWEST_VALID_SHIP_CLASS) ) {
+				mprintf(("CSG => Parse Warning: Invalid value for red alert ship index (%d), emptying slot.\n", i));
+				ras.ship_class = RED_ALERT_DESTROYED_SHIP_CLASS;
+			} else if ( (i < 0 ) && (i >= RED_ALERT_LOWEST_VALID_SHIP_CLASS) ) {  // ship destroyed/exited
+				ras.ship_class = i;
+			} else {
+				ras.ship_class = ship_list[i].index;
 			}
 
-			ras.primary_weapons.push_back( weapons );
-		}
+			// subsystem hits
+			count = cfread_int(cfp);
 
-		// secondary weapon loadout and status
-		count = cfread_int(cfp);
-
-		for (j = 0; j < count; j++) {
-			i = cfread_int(cfp);
-			weapons.index = weapon_list[i].index;
-			weapons.count = cfread_int(cfp);
-
-			// triggering this means something is really fubar
-			if (weapons.index < 0) {
-				continue;
+			for (j = 0; j < count; j++) {
+				hit = cfread_float(cfp);
+				ras.subsys_current_hits.push_back( hit );
 			}
 
-			ras.secondary_weapons.push_back( weapons );
-		}
+			// subsystem aggregate hits
+			count = cfread_int(cfp);
 
-		// this is quite likely a *bad* thing if it doesn't happen
-		if (ras.ship_class >= RED_ALERT_LOWEST_VALID_SHIP_CLASS) {
-			Red_alert_ship_status.push_back( ras );
+			for (j = 0; j < count; j++) {
+				hit = cfread_float(cfp);
+				ras.subsys_aggregate_current_hits.push_back( hit );
+			}
+
+			// primary weapon loadout and status
+			count = cfread_int(cfp);
+
+			for (j = 0; j < count; j++) {
+				i = cfread_int(cfp);
+				weapons.index = weapon_list[i].index;
+				weapons.count = cfread_int(cfp);
+
+				// triggering this means something is really fubar
+				if (weapons.index < 0) {
+					continue;
+				}
+
+				ras.primary_weapons.push_back( weapons );
+			}
+
+			// secondary weapon loadout and status
+			count = cfread_int(cfp);
+
+			for (j = 0; j < count; j++) {
+				i = cfread_int(cfp);
+				weapons.index = weapon_list[i].index;
+				weapons.count = cfread_int(cfp);
+
+				// triggering this means something is really fubar
+				if (weapons.index < 0) {
+					continue;
+				}
+
+				ras.secondary_weapons.push_back( weapons );
+			}
+
+			// this is quite likely a *bad* thing if it doesn't happen
+			if (ras.ship_class >= RED_ALERT_LOWEST_VALID_SHIP_CLASS) {
+				Red_alert_ship_status.push_back( std::move(ras) );
+			}
 		}
 	}
 
@@ -902,26 +942,25 @@ void pilotfile::csg_read_redalert()
 
 	wing_list_size = cfread_int(cfp);
 
-	if (wing_list_size <= 0) {
-		return;
+	if (wing_list_size > 0) {
+		for (idx = 0; idx < wing_list_size; idx++) {
+			red_alert_wing_status rws;
+
+			cfread_string_len(t_string, NAME_LENGTH, cfp);
+			rws.name = t_string;
+
+			rws.latest_wave = cfread_int(cfp);
+
+			rws.wave_count = cfread_int(cfp);
+			rws.total_arrived_count = cfread_int(cfp);
+			rws.total_departed = cfread_int(cfp);
+			rws.total_destroyed = cfread_int(cfp);
+			rws.total_vanished = cfread_int(cfp);
+
+			Red_alert_wing_status.push_back(std::move(rws));
+		}
 	}
 
-	for (idx = 0; idx < wing_list_size; idx++) {
-		red_alert_wing_status rws;
-
-		cfread_string_len(t_string, NAME_LENGTH, cfp);
-		rws.name = t_string;
-
-		rws.latest_wave = cfread_int(cfp);
-
-		rws.wave_count = cfread_int(cfp);
-		rws.total_arrived_count = cfread_int(cfp);
-		rws.total_departed = cfread_int(cfp);
-		rws.total_destroyed = cfread_int(cfp);
-		rws.total_vanished = cfread_int(cfp);
-
-		Red_alert_wing_status.push_back(rws);
-	}
 }
 
 void pilotfile::csg_write_redalert()
@@ -1009,20 +1048,41 @@ void pilotfile::csg_write_redalert()
 
 void pilotfile::csg_read_hud()
 {
-	int idx;
+	const HC_gauge_mappings& gauge_map = HC_gauge_mappings::get_instance();
+	
 	int strikes = 0;
 
 	// flags
-	HUD_config.show_flags = cfread_int(cfp);
-	HUD_config.show_flags2 = cfread_int(cfp);
+	int show_flags = cfread_int(cfp);
+	int show_flags2 = cfread_int(cfp);
 
-	HUD_config.popup_flags = cfread_int(cfp);
-	HUD_config.popup_flags2 = cfread_int(cfp);
+	int popup_flags = cfread_int(cfp);
+	int popup_flags2 = cfread_int(cfp);
+
+	// Convert show_flags (0-31) and show_flags2 (32-63)
+	for (int i = 0; i < 64; i++) {
+		bool is_set = (i < 32) ? (show_flags & (1 << i)) : (show_flags2 & (1 << (i - 32)));
+		SCP_string gauge_id = gauge_map.get_string_id_from_numeric_id(i);
+
+		if (!gauge_id.empty()) {
+			HUD_config.set_gauge_visibility(gauge_id, is_set);
+		}
+	}
+
+	// Convert popup_flags (0-31) and popup_flags2 (32-63)
+	for (int i = 0; i < 64; i++) {
+		bool is_set = (i < 32) ? (popup_flags & (1 << i)) : (popup_flags2 & (1 << (i - 32)));
+		SCP_string gauge_id = gauge_map.get_string_id_from_numeric_id(i);
+
+		if (!gauge_id.empty()) {
+			HUD_config.set_gauge_popup(gauge_id, is_set);
+		}
+	}
 
 	// settings
-	HUD_config.num_msg_window_lines = cfread_ubyte(cfp);
+	SCP_UNUSED(cfread_ubyte(cfp));// Deprecated but still read for file compatibility 3/7/2025
+	SCP_UNUSED(cfread_int(cfp));// Deprecated but still read for file compatibility 3/7/2025
 
-	HUD_config.rp_flags = cfread_int(cfp);
 	HUD_config.rp_dist = cfread_int(cfp);
 	if (HUD_config.rp_dist < 0 || HUD_config.rp_dist >= RR_MAX_RANGES) {
 		ReleaseWarning(LOCATION, "Campaign file has invalid radar range %d, setting to default.\n", HUD_config.rp_dist);
@@ -1032,9 +1092,9 @@ void pilotfile::csg_read_hud()
 
 	// basic colors
 	HUD_config.main_color = cfread_int(cfp);
-	if (HUD_config.main_color < 0 || HUD_config.main_color >= HUD_COLOR_SIZE) {
+	if (HUD_config.main_color < 0 || HUD_config.main_color >= NUM_HUD_COLOR_PRESETS) {
 		ReleaseWarning(LOCATION, "Campaign file has invalid main color selection %i, setting to default.\n", HUD_config.main_color);
-		HUD_config.main_color = HUD_COLOR_GREEN;
+		HUD_config.main_color = HUD_COLOR_PRESET_1;
 		strikes++;
 	}
 
@@ -1054,7 +1114,7 @@ void pilotfile::csg_read_hud()
 	// gauge-specific colors
 	int num_gauges = cfread_int(cfp);
 
-	for (idx = 0; idx < num_gauges; idx++) {
+	for (int idx = 0; idx < num_gauges; idx++) {
 		ubyte red = cfread_ubyte(cfp);
 		ubyte green = cfread_ubyte(cfp);
 		ubyte blue = cfread_ubyte(cfp);
@@ -1064,30 +1124,61 @@ void pilotfile::csg_read_hud()
 			continue;
 		}
 
-		HUD_config.clr[idx].red = red;
-		HUD_config.clr[idx].green = green;
-		HUD_config.clr[idx].blue = blue;
-		HUD_config.clr[idx].alpha = alpha;
+		SCP_string gauge_id = gauge_map.get_string_id_from_numeric_id(idx);
+		if (!gauge_id.empty()) {
+			color clr;
+			gr_init_alphacolor(&clr, red, green, blue, alpha);
+			HUD_config.set_gauge_color(gauge_id, clr);
+		}
 	}
 }
 
 void pilotfile::csg_write_hud()
 {
-	int idx;
-
 	startSection(Section::HUD);
 
-	// flags
-	cfwrite_int(HUD_config.show_flags, cfp);
-	cfwrite_int(HUD_config.show_flags2, cfp);
+	// Get gauge mappings instance
+	const HC_gauge_mappings& gauge_map = HC_gauge_mappings::get_instance();
 
-	cfwrite_int(HUD_config.popup_flags, cfp);
-	cfwrite_int(HUD_config.popup_flags2, cfp);
+	// Initialize bitfields
+	int show_flags = 0, show_flags2 = 0;
+	int popup_flags = 0, popup_flags2 = 0;
+
+	// Convert show_flags_map to bitfield
+	for (int i = 0; i < 64; i++) {
+		SCP_string gauge_id = gauge_map.get_string_id_from_numeric_id(i);
+		if (!gauge_id.empty() && HUD_config.is_gauge_visible(gauge_id)) {
+			if (i < 32) {
+				show_flags |= (1 << i);
+			} else {
+				show_flags2 |= (1 << (i - 32));
+			}
+		}
+	}
+
+	// Convert popup_flags_map to bitfield
+	for (int i = 0; i < 64; i++) {
+		SCP_string gauge_id = gauge_map.get_string_id_from_numeric_id(i);
+		if (!gauge_id.empty() && HUD_config.is_gauge_popup(gauge_id)) {
+			if (i < 32) {
+				popup_flags |= (1 << i);
+			} else {
+				popup_flags2 |= (1 << (i - 32));
+			}
+		}
+	}
+
+	// flags
+	cfwrite_int(show_flags, cfp);
+	cfwrite_int(show_flags2, cfp);
+
+	cfwrite_int(popup_flags, cfp);
+	cfwrite_int(popup_flags2, cfp);
 
 	// settings
-	cfwrite_ubyte(HUD_config.num_msg_window_lines, cfp);
+	cfwrite_ubyte(0, cfp);// Deprecated but still written for file compatibility 3/7/2025
+	cfwrite_int(0, cfp);// Deprecated but still written for file compatibility 3/7/2025
 
-	cfwrite_int(HUD_config.rp_flags, cfp);
 	cfwrite_int(HUD_config.rp_dist, cfp);
 
 	// basic colors
@@ -1097,11 +1188,15 @@ void pilotfile::csg_write_hud()
 	// gauge-specific colors
 	cfwrite_int(NUM_HUD_GAUGES, cfp);
 
-	for (idx = 0; idx < NUM_HUD_GAUGES; idx++) {
-		cfwrite_ubyte(HUD_config.clr[idx].red, cfp);
-		cfwrite_ubyte(HUD_config.clr[idx].green, cfp);
-		cfwrite_ubyte(HUD_config.clr[idx].blue, cfp);
-		cfwrite_ubyte(HUD_config.clr[idx].alpha, cfp);
+	for (int idx = 0; idx < NUM_HUD_GAUGES; idx++) {
+		// Get the gauge string ID from numeric ID
+		SCP_string gauge_id = gauge_map.get_string_id_from_numeric_id(idx);
+		color clr = HUD_config.get_gauge_color(gauge_id);
+
+		cfwrite_ubyte(clr.red, cfp);
+		cfwrite_ubyte(clr.green, cfp);
+		cfwrite_ubyte(clr.blue, cfp);
+		cfwrite_ubyte(clr.alpha, cfp);
 	}
 
 	endSection();
@@ -1121,7 +1216,13 @@ void pilotfile::csg_read_variables()
 			temp_var.type = cfread_int(cfp);
 			cfread_string_len(temp_var.text, TOKEN_LENGTH, cfp);
 			cfread_string_len(temp_var.variable_name, TOKEN_LENGTH, cfp);
-			Campaign.persistent_variables.push_back(temp_var);
+			Campaign.persistent_variables.push_back(std::move(temp_var));
+
+			// eternal variables belong in the player file
+			Assert(!(temp_var.type & SEXP_VARIABLE_SAVE_TO_PLAYER_FILE));
+			if (temp_var.type & SEXP_VARIABLE_SAVE_TO_PLAYER_FILE) {
+				Campaign.persistent_variables.pop_back();
+			}
 		}
 	}
 
@@ -1140,7 +1241,7 @@ void pilotfile::csg_read_variables()
 				temp_var.type = cfread_int(cfp);
 				cfread_string_len(temp_var.text, TOKEN_LENGTH, cfp);
 				cfread_string_len(temp_var.variable_name, TOKEN_LENGTH, cfp);
-				Campaign.red_alert_variables.push_back(temp_var);
+				Campaign.red_alert_variables.push_back(std::move(temp_var));
 			}
 		}
 	}
@@ -1155,11 +1256,9 @@ void pilotfile::csg_write_variables()
 	cfwrite_int((int)Campaign.persistent_variables.size(), cfp);
 
 	for (idx = 0; idx < (int)Campaign.persistent_variables.size(); idx++) {
-		if (!(Campaign.persistent_variables[idx].type & SEXP_VARIABLE_SAVE_TO_PLAYER_FILE)) {
-			cfwrite_int(Campaign.persistent_variables[idx].type, cfp);
-			cfwrite_string_len(Campaign.persistent_variables[idx].text, cfp);
-			cfwrite_string_len(Campaign.persistent_variables[idx].variable_name, cfp);
-		}
+		cfwrite_int(Campaign.persistent_variables[idx].type, cfp);
+		cfwrite_string_len(Campaign.persistent_variables[idx].text, cfp);
+		cfwrite_string_len(Campaign.persistent_variables[idx].variable_name, cfp);
 	}
 
 	cfwrite_int((int)Campaign.red_alert_variables.size(), cfp);
@@ -1176,55 +1275,47 @@ void pilotfile::csg_write_variables()
 void pilotfile::csg_read_settings()
 {
 	clamped_range_warnings.clear();
+
 	// sound/voice/music
-	if (!Using_in_game_options) {
-		float temp_volume = cfread_float(cfp);
-		clamp_value_with_warn(&temp_volume, 0.f, 1.f, "Effects Volume");
-		snd_set_effects_volume(temp_volume);
+	float temp_volume = cfread_float(cfp);
+	clamp_value_with_warn(&temp_volume, 0.f, 1.f, "Effects Volume");
+	snd_set_effects_volume(temp_volume);
+	options::OptionsManager::instance()->set_ingame_range_option("Audio.Effects", Master_sound_volume);
 
-		temp_volume = cfread_float(cfp);
-		clamp_value_with_warn(&temp_volume, 0.f, 1.f, "Music Volume");
-		event_music_set_volume(temp_volume);
+	temp_volume = cfread_float(cfp);
+	clamp_value_with_warn(&temp_volume, 0.f, 1.f, "Music Volume");
+	event_music_set_volume(temp_volume);
+	options::OptionsManager::instance()->set_ingame_range_option("Audio.Music", Master_event_music_volume);
 
-		temp_volume = cfread_float(cfp);
-		clamp_value_with_warn(&temp_volume, 0.f, 1.f, "Voice Volume");
-		snd_set_voice_volume(temp_volume);
+	temp_volume = cfread_float(cfp);
+	clamp_value_with_warn(&temp_volume, 0.f, 1.f, "Voice Volume");
+	snd_set_voice_volume(temp_volume);
+	options::OptionsManager::instance()->set_ingame_range_option("Audio.Voice", Master_voice_volume);
 
-		Briefing_voice_enabled = cfread_int(cfp) != 0;
-	} else {
-		// The values are set by the in-game menu but we still need to read the int from the file to maintain the
-		// correct offset
-		cfread_float(cfp);
-		cfread_float(cfp);
-		cfread_float(cfp);
-
-		cfread_int(cfp);
-	}
+	Briefing_voice_enabled = cfread_int(cfp) != 0;
+	options::OptionsManager::instance()->set_ingame_binary_option("Audio.BriefingVoice", Briefing_voice_enabled);
 
 
 	// skill level
 	Game_skill_level = cfread_int(cfp);
 	clamp_value_with_warn(&Game_skill_level, 0, 4, "Game Skill Level");
+	options::OptionsManager::instance()->set_ingame_range_option("Game.SkillLevel", Game_skill_level);
 
 	// input options
-	if (!Using_in_game_options) {
-		Use_mouse_to_fly   = cfread_int(cfp) != 0;
-		Mouse_sensitivity  = cfread_int(cfp);
-		clamp_value_with_warn(&Mouse_sensitivity, 0, 9, "Mouse Sensitivity");
+	Use_mouse_to_fly   = cfread_int(cfp) != 0;
+	options::OptionsManager::instance()->set_ingame_binary_option("Input.UseMouse", Use_mouse_to_fly);
 
-		Joy_sensitivity    = cfread_int(cfp);
-		clamp_value_with_warn(&Joy_sensitivity, 0, 9, "Joystick Sensitivity");
+	Mouse_sensitivity  = cfread_int(cfp);
+	clamp_value_with_warn(&Mouse_sensitivity, 0, 9, "Mouse Sensitivity");
+	options::OptionsManager::instance()->set_ingame_range_option("Input.MouseSensitivity", Mouse_sensitivity);
 
-		Joy_dead_zone_size = cfread_int(cfp);
-		clamp_value_with_warn(&Joy_dead_zone_size, 0, 45, "Joystick Deadzone");
+	Joy_sensitivity    = cfread_int(cfp);
+	clamp_value_with_warn(&Joy_sensitivity, 0, 9, "Joystick Sensitivity");
+	options::OptionsManager::instance()->set_ingame_range_option("Input.JoystickSensitivity", Joy_sensitivity);
 
-	} else {
-		// The values are set by the in-game menu but we still need to read the int from the file to maintain the correct offset
-		cfread_int(cfp);
-		cfread_int(cfp);
-		cfread_int(cfp);
-		cfread_int(cfp);
-	}
+	Joy_dead_zone_size = cfread_int(cfp);
+	clamp_value_with_warn(&Joy_dead_zone_size, 0, 45, "Joystick Deadzone");
+	options::OptionsManager::instance()->set_ingame_range_option("Input.JoystickDeadZone", Joy_dead_zone_size);
 
 	if (csg_ver < 3) {
 		// detail
@@ -1307,12 +1398,13 @@ void pilotfile::csg_read_controls()
 		auto it = control_config_get_current_preset(true);
 		if (it == Control_config_presets.end()) {
 			// Not a preset, create one and its file
-			CC_preset preset;
-			preset.name = filename;
+			SCP_string preset_name = filename;
 
 			// strip off extension
-			auto n = preset.name.find_last_of('.');
-			preset.name.resize(n);
+			auto n = preset_name.find_last_of('.');
+			preset_name.resize(n);
+
+			CC_preset preset(std::move(preset_name), Preset_t::pst);
 
 			std::copy(Control_config.begin(), Control_config.end(), std::back_inserter(preset.bindings));
 			Control_config_presets.push_back(preset);
@@ -1327,7 +1419,7 @@ void pilotfile::csg_read_controls()
 		cfread_string(buf, sizeof(buf), cfp);
 
 		auto it = std::find_if(Control_config_presets.begin(), Control_config_presets.end(),
-		                       [buf](const CC_preset& preset) { return preset.name == buf; });
+		                       [&buf](const CC_preset& preset) { return preset.name == buf; });
 
 		if (it == Control_config_presets.end()) {
 			Assertion(!Control_config_presets.empty(), "[CSG] Error reading CSG! Control_config_presets empty; Get a coder!");
@@ -1445,6 +1537,12 @@ void pilotfile::csg_read_containers()
 		Campaign.persistent_containers.emplace_back();
 		auto& container = Campaign.persistent_containers.back();
 		csg_read_container(container);
+
+		// eternal containers belong in the player file
+		Assert(!container.is_eternal());
+		if (container.is_eternal()) {
+			Campaign.persistent_containers.pop_back();
+		}
 	}
 
 	Campaign.red_alert_containers.clear();
@@ -1486,7 +1584,7 @@ void pilotfile::csg_read_container(sexp_container& container)
 			container.map_data.emplace(temp_key, temp_buf);
 		}
 	} else {
-		UNREACHABLE("Unknown container type %d", (int)container.type);
+		UNREACHABLE("Unknown container type %d", static_cast<int>(container.type));
 	}
 }
 
@@ -1497,7 +1595,6 @@ void pilotfile::csg_write_containers()
 	cfwrite_int((int)Campaign.persistent_containers.size(), cfp);
 
 	for (const auto& container : Campaign.persistent_containers) {
-		Assert(!container.is_eternal()); // eternal containers should be written to player file
 		csg_write_container(container);
 	}
 
@@ -1527,15 +1624,12 @@ void pilotfile::csg_write_container(const sexp_container &container)
 			cfwrite_string_len(key_data.second.c_str(), cfp);
 		}
 	} else {
-		UNREACHABLE("Unknown container type %d", (int)container.type);
+		UNREACHABLE("Unknown container type %d", static_cast<int>(container.type));
 	}
 }
 
-void pilotfile::csg_reset_data()
+void pilotfile::csg_reset_data(bool reset_ships_and_weapons)
 {
-	int idx;
-	cmission *missionp;
-
 	// internals
 	m_have_flags = false;
 	m_have_info = false;
@@ -1546,8 +1640,10 @@ void pilotfile::csg_reset_data()
 	p->stats.init();
 
 	// zero out allowed ships/weapons
-	memset(Campaign.ships_allowed, 0, sizeof(Campaign.ships_allowed));
-	memset(Campaign.weapons_allowed, 0, sizeof(Campaign.weapons_allowed));
+	if (reset_ships_and_weapons) {
+		Campaign.ships_allowed.clear();
+		Campaign.weapons_allowed.clear();
+	}
 
 	// reset campaign status
 	Campaign.prev_mission = -1;
@@ -1570,14 +1666,14 @@ void pilotfile::csg_reset_data()
 	Red_alert_wing_status.clear();
 
 	// clear out mission stuff
-	for (idx = 0; idx < MAX_CAMPAIGN_MISSIONS; idx++) {
-		missionp = &Campaign.missions[idx];
+	if (!Csg_campaign_mismatch) {
+		for (auto& cm : Campaign.missions) {
+			cm.goals.clear();
+			cm.events.clear();
+			cm.variables.clear();
 
-		missionp->goals.clear();
-		missionp->events.clear();
-		missionp->variables.clear();
-
-		missionp->stats.init();
+			cm.stats.init();
+		}
 	}
 }
 
@@ -1604,8 +1700,7 @@ void pilotfile::csg_close()
 
 bool pilotfile::load_savefile(player *_p, const char *campaign)
 {
-	char base[_MAX_FNAME] = { '\0' };
-	std::ostringstream buf;
+	SCP_string campaign_filename;
 
 	if (Game_mode & GM_MULTIPLAYER) {
 		return false;
@@ -1619,18 +1714,18 @@ bool pilotfile::load_savefile(player *_p, const char *campaign)
 	Assert( (Player_num >= 0) && (Player_num < MAX_PLAYERS) );
 	p = _p;
 
+	auto base = util::get_file_part(campaign);
+	// do a sanity check, but don't arbitrarily drop any extension in case the filename contains a period
+	Assertion(!stristr(base, FS_CAMPAIGN_FILE_EXT), "The campaign should not have an extension at this point!");
+
 	// build up filename for the savefile...
-	_splitpath((char*)campaign, NULL, NULL, base, NULL);
-
-	buf << p->callsign << "." << base << ".csg";
-
-	filename = buf.str().c_str();
+	sprintf(filename, NOX("%s.%s.csg"), p->callsign, base);
 
 	// if campaign file doesn't exist, abort so we don't load irrelevant data
-	buf.str(std::string());
-	buf << base << FS_CAMPAIGN_FILE_EXT;
-	if ( !cf_exists_full((char*)buf.str().c_str(), CF_TYPE_MISSIONS) ) {
-		mprintf(("CSG => Unable to find campaign file '%s'!\n", buf.str().c_str()));
+	campaign_filename = base;
+	campaign_filename += FS_CAMPAIGN_FILE_EXT;
+	if ( !cf_exists_full(campaign_filename.c_str(), CF_TYPE_MISSIONS) ) {
+		mprintf(("CSG => Unable to find campaign file '%s'!\n", campaign_filename.c_str()));
 		return false;
 	}
 
@@ -1638,7 +1733,7 @@ bool pilotfile::load_savefile(player *_p, const char *campaign)
 	m_data_invalid = false;
 
 	// open it, hopefully...
-	cfp = cfopen(filename.c_str(), "rb", CFILE_NORMAL, CF_TYPE_PLAYERS, false,
+	cfp = cfopen(filename.c_str(), "rb", CF_TYPE_PLAYERS, false,
 	             CF_LOCATION_ROOT_USER | CF_LOCATION_ROOT_GAME | CF_LOCATION_TYPE_ROOT);
 
 	if ( !cfp ) {
@@ -1659,7 +1754,13 @@ bool pilotfile::load_savefile(player *_p, const char *campaign)
 
 	mprintf(("CSG => Loading '%s' with version %d...\n", filename.c_str(), (int)csg_ver));
 
-	csg_reset_data();
+	// mission data is stored by index, so it only applies to the campaign it was saved from
+	Csg_campaign_mismatch = (stricmp(base, util::get_file_part(Campaign.filename)) != 0);
+	if (Csg_campaign_mismatch) {
+		mprintf(("CSG => '%s' does not match the loaded campaign; discarding its mission data\n", filename.c_str()));
+	}
+
+	csg_reset_data(true);
 
 	// the point of all this: read in the CSG contents
 	while ( !cfeof(cfp) ) {
@@ -1771,6 +1872,13 @@ bool pilotfile::load_savefile(player *_p, const char *campaign)
 		}
 	}
 
+	mprintf(("HUDPREFS => Loading extended player HUD preferences...\n"));
+	hud_config_load_player_prefs(p->callsign); 
+
+	// Probably don't need to persist these to disk but it'll make sure on next boot we start with these campaign options set
+	// The github tests don't know what to do with the ini file so I guess we'll skip this for now
+	//options::OptionsManager::instance()->persistChanges();
+
 	// if the campaign (for whatever reason) doesn't have a squad image, use the multi one
 	if (p->s_squad_filename[0] == '\0') {
 		strcpy_s(p->s_squad_filename, p->m_squad_filename);
@@ -1787,9 +1895,6 @@ bool pilotfile::load_savefile(player *_p, const char *campaign)
 
 bool pilotfile::save_savefile()
 {
-	char base[_MAX_FNAME] = { '\0' };
-	std::ostringstream buf;
-
 	if (Game_mode & GM_MULTIPLAYER) {
 		return false;
 	}
@@ -1802,16 +1907,20 @@ bool pilotfile::save_savefile()
 		return false;
 	}
 
+	auto base = util::get_file_part(Campaign.filename);
+	// do a sanity check, but don't arbitrarily drop any extension in case the filename contains a period
+	Assertion(!stristr(base, FS_CAMPAIGN_FILE_EXT), "The campaign should not have an extension at this point!");
+
 	// build up filename for the savefile...
-	_splitpath(Campaign.filename, NULL, NULL, base, NULL);
-
-	buf << p->callsign << "." << base << ".csg";
-
-	filename = buf.str().c_str();
+	sprintf(filename, NOX("%s.%s.csg"), p->callsign, base);
 
 	// make sure that we can actually save this safely
 	if (m_data_invalid) {
 		mprintf(("CSG => Skipping save of '%s' due to invalid data check!\n", filename.c_str()));
+		return false;
+	}
+	if (Csg_campaign_mismatch) {
+		mprintf(("CSG => Skipping save of '%s' because the last savefile loaded was for a different campaign!\n", filename.c_str()));
 		return false;
 	}
 
@@ -1823,7 +1932,7 @@ bool pilotfile::save_savefile()
 	Assertion(Red_alert_wing_status.size() <= MAX_WINGS, "Invalid number of Red_alert_wing_status entries: " SIZE_T_ARG "\n", Red_alert_wing_status.size());
 
 	// open it, hopefully...
-	cfp = cfopen(filename.c_str(), "wb", CFILE_NORMAL, CF_TYPE_PLAYERS, false,
+	cfp = cfopen(filename.c_str(), "wb", CF_TYPE_PLAYERS, false,
 	             CF_LOCATION_ROOT_USER | CF_LOCATION_ROOT_GAME | CF_LOCATION_TYPE_ROOT);
 
 	if ( !cfp ) {
@@ -1869,12 +1978,29 @@ bool pilotfile::save_savefile()
 	mprintf(("CSG => Saving:  Containers...\n"));
 	csg_write_containers();
 
+	mprintf(("HUDPREFS => Saving player HUD preferences (testing)...\n"));
+	hud_config_save_player_prefs(p->callsign);
+
 	// Done!
 	mprintf(("CSG => Saving complete!\n"));
 
 	csg_close();
 
 	return true;
+}
+
+void pilotfile::clear_savefile(bool reset_ships_and_weapons)
+{
+	if (Game_mode & GM_MULTIPLAYER) {
+		return;
+	}
+
+	// set player ptr first thing
+	Assert((Player_num >= 0) && (Player_num < MAX_PLAYERS));
+	p = &Players[Player_num];
+
+	Csg_campaign_mismatch = false;
+	csg_reset_data(reset_ships_and_weapons);
 }
 
 /*
@@ -1889,7 +2015,7 @@ bool pilotfile::get_csg_rank(int *rank)
 	p = &t_csg;
 
 	// filename has already been set
-	cfp = cfopen(filename.c_str(), "rb", CFILE_NORMAL, CF_TYPE_PLAYERS, false,
+	cfp = cfopen(filename.c_str(), "rb", CF_TYPE_PLAYERS, false,
 	             CF_LOCATION_ROOT_USER | CF_LOCATION_ROOT_GAME | CF_LOCATION_TYPE_ROOT);
 
 	if ( !cfp ) {

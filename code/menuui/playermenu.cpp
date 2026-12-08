@@ -21,6 +21,7 @@
 #include "globalincs/version.h"
 #include "io/key.h"
 #include "localization/localize.h"
+#include "menuui/barracks.h"
 #include "menuui/mainhallmenu.h"
 #include "menuui/playermenu.h"
 #include "mission/missioncampaign.h"
@@ -78,16 +79,6 @@ const char *Player_select_background_mask_bitmap[GR_NUM_RESOLUTIONS] = {
 
 #define PLAYER_SELECT_MAIN_HALL_OVERLAY		NOX("MainHall1")			// main hall help overlay
 
-// convenient struct for handling all button controls
-struct barracks_buttons {
-	const char *filename;
-	int x, y, xt, yt;
-	int hotspot;
-	UI_BUTTON button;  // because we have a class inside this struct, we need the constructor below..
-
-	barracks_buttons(const char *name, int x1, int y1, int xt1, int yt1, int h) : filename(name), x(x1), y(y1), xt(xt1), yt(yt1), hotspot(h) {}
-};
-
 static barracks_buttons Player_select_buttons[GR_NUM_RESOLUTIONS][NUM_PLAYER_SELECT_BUTTONS] = {
 	{ // GR_640
 		// create, clone and delete (respectively)
@@ -137,7 +128,7 @@ UI_BUTTON Player_select_list_region;		// button for detecting mouse clicks on th
 UI_INPUTBOX Player_select_input_box;		// input box for adding new pilot names
 
 // #define PLAYER_SELECT_PALETTE_FNAME		NOX("InterfacePalette")
-int Player_select_background_bitmap;		// bitmap for this screen
+int Player_select_background_bitmap = -1;		// bitmap for this screen
 // int Player_select_palette;				// palette bitmap for this screen
 int Player_select_autoaccept = 0;
 // int Player_select_palette_set = 0;
@@ -164,6 +155,8 @@ int Player_select_last_is_multi;
 SCP_string Player_select_force_main_hall = "";
 
 static int Player_select_no_save_pilot = 0;		// to skip save of pilot in pilot_select_close()
+
+bool Player_select_pilot_just_committed = false;
 
 int Player_select_screen_active = 0;	// for pilot savefile loading - taylor
 
@@ -204,6 +197,8 @@ int player_select_get_last_pilot_info();
 void player_select_eval_very_first_pilot();
 void player_select_commit();
 void player_select_cancel_create();
+bool player_select_commit_pilot(const char* callsign, bool is_multi);
+void player_select_show_startup_warnings();
 
 
 bool valid_pilot(const char* callsign, bool no_popup) {
@@ -327,13 +322,13 @@ void player_select_init()
 
 	// add some text
 	w = &Player_select_window;
-	w->add_XSTR("Create", 1034, Player_select_buttons[gr_screen.res][CREATE_PILOT_BUTTON].xt, Player_select_buttons[gr_screen.res][CREATE_PILOT_BUTTON].yt, &Player_select_buttons[gr_screen.res][CREATE_PILOT_BUTTON].button, UI_XSTR_COLOR_GREEN);	
-	w->add_XSTR("Clone", 1040, Player_select_buttons[gr_screen.res][CLONE_BUTTON].xt, Player_select_buttons[gr_screen.res][CLONE_BUTTON].yt, &Player_select_buttons[gr_screen.res][CLONE_BUTTON].button, UI_XSTR_COLOR_GREEN);	
-	w->add_XSTR("Remove", 1038, Player_select_buttons[gr_screen.res][DELETE_BUTTON].xt, Player_select_buttons[gr_screen.res][DELETE_BUTTON].yt, &Player_select_buttons[gr_screen.res][DELETE_BUTTON].button, UI_XSTR_COLOR_GREEN);	
+	w->add_XSTR("Create", 1034, Player_select_buttons[gr_screen.res][CREATE_PILOT_BUTTON].text_x, Player_select_buttons[gr_screen.res][CREATE_PILOT_BUTTON].text_y, &Player_select_buttons[gr_screen.res][CREATE_PILOT_BUTTON].button, UI_XSTR_COLOR_GREEN);
+	w->add_XSTR("Clone", 1040, Player_select_buttons[gr_screen.res][CLONE_BUTTON].text_x, Player_select_buttons[gr_screen.res][CLONE_BUTTON].text_y, &Player_select_buttons[gr_screen.res][CLONE_BUTTON].button, UI_XSTR_COLOR_GREEN);
+	w->add_XSTR("Remove", 1038, Player_select_buttons[gr_screen.res][DELETE_BUTTON].text_x, Player_select_buttons[gr_screen.res][DELETE_BUTTON].text_y, &Player_select_buttons[gr_screen.res][DELETE_BUTTON].button, UI_XSTR_COLOR_GREEN);
 
-	w->add_XSTR("Select", 1039, Player_select_buttons[gr_screen.res][ACCEPT_BUTTON].xt, Player_select_buttons[gr_screen.res][ACCEPT_BUTTON].yt, &Player_select_buttons[gr_screen.res][ACCEPT_BUTTON].button, UI_XSTR_COLOR_PINK);	
-	w->add_XSTR("Single", 1041, Player_select_buttons[gr_screen.res][SINGLE_BUTTON].xt, Player_select_buttons[gr_screen.res][SINGLE_BUTTON].yt, &Player_select_buttons[gr_screen.res][SINGLE_BUTTON].button, UI_XSTR_COLOR_GREEN);	
-	w->add_XSTR("Multi", 1042, Player_select_buttons[gr_screen.res][MULTI_BUTTON].xt, Player_select_buttons[gr_screen.res][MULTI_BUTTON].yt, &Player_select_buttons[gr_screen.res][MULTI_BUTTON].button, UI_XSTR_COLOR_GREEN);	
+	w->add_XSTR("Select", 1039, Player_select_buttons[gr_screen.res][ACCEPT_BUTTON].text_x, Player_select_buttons[gr_screen.res][ACCEPT_BUTTON].text_y, &Player_select_buttons[gr_screen.res][ACCEPT_BUTTON].button, UI_XSTR_COLOR_PINK);
+	w->add_XSTR("Single", 1041, Player_select_buttons[gr_screen.res][SINGLE_BUTTON].text_x, Player_select_buttons[gr_screen.res][SINGLE_BUTTON].text_y, &Player_select_buttons[gr_screen.res][SINGLE_BUTTON].button, UI_XSTR_COLOR_GREEN);
+	w->add_XSTR("Multi", 1042, Player_select_buttons[gr_screen.res][MULTI_BUTTON].text_x, Player_select_buttons[gr_screen.res][MULTI_BUTTON].text_y, &Player_select_buttons[gr_screen.res][MULTI_BUTTON].button, UI_XSTR_COLOR_GREEN);
 	for(i=0; i<PLAYER_SELECT_NUM_TEXT; i++) {
 		w->add_XSTR(&Player_select_text[gr_screen.res][i]);
 	}
@@ -386,19 +381,18 @@ void player_select_init()
 		player_select_init_player_stuff(PLAYER_SELECT_MODE_SINGLE);
 	}
 
-	if (Cmdline_benchmark_mode || ((Player_select_num_pilots == 1) && Player_select_input_mode)) {
-		// When benchmarking, just accept automatically
+	if ((Player_select_num_pilots == 1) && Player_select_input_mode) {
+		// accept automatically once the very first pilot is created
 		Player_select_autoaccept = 1;
 	}
 }
 
 // no need to reset this to false because we only ever see player_select once per game run
 static bool Startup_warning_dialog_displayed = false;
+static bool Save_file_warning_displayed = false;
 
-void player_select_do()
+void player_select_show_startup_warnings()
 {
-	int k;
-
 	// Goober5000 - display a popup warning about problems in the mod
 	if ((Global_warning_count > 10 || Global_error_count > 0) && !Startup_warning_dialog_displayed) {
 		char text[512];
@@ -406,7 +400,19 @@ void player_select_do()
 		popup(PF_TITLE_BIG | PF_TITLE_RED | PF_USE_AFFIRMATIVE_ICON, 1, POPUP_OK, text);
 		Startup_warning_dialog_displayed = true;
 	}
-		
+
+	if (!Ingame_options_save_found && Using_in_game_options && !Save_file_warning_displayed) {
+		popup(PF_BODY_BIG | PF_USE_AFFIRMATIVE_ICON, 1, POPUP_OK, XSTR("A new settings file has been created for the current game or mod. You may want to check the options menu to ensure everything is set to your liking.", 1854));
+		Save_file_warning_displayed = true;
+	}
+}
+
+void player_select_do()
+{
+	int k;
+
+	player_select_show_startup_warnings();
+
 	// set the input box at the "virtual" line 0 to be active so the player can enter a callsign
 	if (Player_select_input_mode) {
 		Player_select_input_box.set_focus();
@@ -463,12 +469,6 @@ void player_select_do()
 	gr_set_bitmap(Player_select_background_bitmap);
 	gr_bitmap(0,0,GR_RESIZE_MENU);
 
-	//skip this if pilot is given through cmdline, assuming single-player
-	if (Cmdline_pilot) {
-		player_finish_select(Cmdline_pilot, false);
-		return;
-	}
-
 	// press the accept button
 	if (Player_select_autoaccept) {
 		Player_select_buttons[gr_screen.res][ACCEPT_BUTTON].button.press_button();
@@ -518,65 +518,28 @@ void player_select_close()
 		return;
 	}
 
-	// actually set up the Player struct here
-	if ( (Player_select_pilot == -1) || (Player_select_num_pilots == 0) ) {
-		nprintf(("General","WARNING! No pilot selected! We should be exiting the game now!\n"));
-		return;
+	// a pilot may already have been selected some other way, e.g. by a script
+	if (!Player_select_pilot_just_committed) {
+		// actually set up the Player struct here
+		if ( (Player_select_pilot == -1) || (Player_select_num_pilots == 0) ) {
+			nprintf(("General","WARNING! No pilot selected! We should be exiting the game now!\n"));
+			return;
+		}
+
+		if (!player_select_commit_pilot(Pilots[Player_select_pilot], Player_select_mode == PLAYER_SELECT_MODE_MULTI)) {
+			return;
+		}
 	}
 
 	// unload all bitmaps
 	if(Player_select_background_bitmap >= 0) {
 		bm_release(Player_select_background_bitmap);
 		Player_select_background_bitmap = -1;
-	} 
+	}
 	// if(Player_select_palette >= 0){
 	// 	bm_release(Player_select_palette);
 		//Player_select_palette = -1;GS_EVENT_MAIN_MENU
 	// }
-
-	// setup the player  struct
-	Player_num = 0;
-	Player = &Players[0];
-	Player->flags |= PLAYER_FLAGS_STRUCTURE_IN_USE;
-
-	// New pilot file makes no distinction between multi pilots and regular ones, so let's do this here.
-	if (Player_select_mode == PLAYER_SELECT_MODE_MULTI) {
-		Player->flags |= PLAYER_FLAGS_IS_MULTI;
-	}
-
-	// WMC - Set appropriate game mode
-	if ( Player->flags & PLAYER_FLAGS_IS_MULTI ) {
-		Game_mode = GM_MULTIPLAYER;
-	} else {
-		Game_mode = GM_NORMAL;
-	}
-
-	// now read in a the pilot data
-	if ( !Pilot.load_player(Pilots[Player_select_pilot], Player) ) {
-		Error(LOCATION,"Couldn't load pilot file, bailing");
-		Player = NULL;
-		return;
-	}
-
-	// set the local multi options from the player flags
-	multi_options_init_globals();
-	
-	// read in the current campaign
-	// NOTE: this may fail if there is no current campaign, it's not fatal
-	Pilot.load_savefile(Player, Player->current_campaign);
-
-	// Set singleplayer/multiplayer mode in Player
-	if (Player_select_mode == PLAYER_SELECT_MODE_MULTI) {
-		Player->player_was_multi = 1;
-	} else {
-		Player->player_was_multi = 0;
-	}
-
-	// save the pilot file to a version that we work with
-	Pilot.save_player(Player);
-
-	// Update the LastPlayer key in the registry
-	os_config_write_string(nullptr, "LastPlayer", Player->callsign);
 
 	// Maybe use a different main hall (debug console)
 	if (Player_select_force_main_hall != "") {
@@ -873,20 +836,32 @@ void player_select_scroll_list_down()
 	}
 }
 
+// callsign of the last played pilot, or an empty string if there wasn't one
+static SCP_string player_select_read_last_pilot()
+{
+	auto callsign = player_get_last_player();
+
+	// handle changing from pre-pilot code to post-pilot code, which appended M or S to the callsign;
+	// but only chop it off if the callsign isn't a valid pilot as-is
+	if (!callsign.empty() && (callsign.back() == 'M' || callsign.back() == 'S') && !Pilot.verify((callsign + ".json").c_str()))
+	{
+		auto chopped = callsign.substr(0, callsign.size() - 1);
+		if (Pilot.verify((chopped + ".json").c_str()))
+			callsign = chopped;
+	}
+
+	return callsign;
+}
+
 // fill in the data on the last played pilot (callsign and is_multi or not)
 int player_select_get_last_pilot_info()
 {
-	const char *last_player = os_config_read_string( NULL, "LastPlayer", NULL);
+	auto last_pilot = player_select_read_last_pilot();
 
-	if (last_player == NULL) {
+	if (last_pilot.empty()) {
 		return 0;
 	} else {
-		strcpy_s(Player_select_last_pilot, last_player);
-	}
-
-	// handle changing from pre-pilot code to post-pilot code
-	if (Player_select_last_pilot[strlen(Player_select_last_pilot)-1] == 'M' || Player_select_last_pilot[strlen(Player_select_last_pilot)-1] == 'S') {
-		Player_select_last_pilot[strlen(Player_select_last_pilot)-1]='\0';	// chop off last char, M|P
+		strcpy_s(Player_select_last_pilot, last_pilot.c_str());
 	}
 
 	if ( !Pilot.load_player(Player_select_last_pilot, Player) ) {
@@ -898,56 +873,45 @@ int player_select_get_last_pilot_info()
 	return 1;
 }
 
-int player_select_get_last_pilot()
+bool player_select_auto_select_requested()
 {
-	// if the player has the Cmdline_use_last_pilot command line option set, try and drop out quickly
-	if (Cmdline_use_last_pilot) {
-		int idx;
+	return Cmdline_pilot || Cmdline_use_last_pilot || Cmdline_benchmark_mode || Cmdline_start_mission;
+}
 
-		if ( !player_select_get_last_pilot_info() ) {
-			return 0;
-		}
+bool player_select_try_auto_select()
+{
+	if (!player_select_auto_select_requested())
+		return false;
 
+	SCP_string callsign;
+	if (Cmdline_pilot)
+		callsign = Cmdline_pilot;
+	else
+	{
+		// pilots are sorted by file time, so if the last pilot isn't available, this picks the most recently saved one
 		auto pilots = player_select_enumerate_pilots();
-		// Copy the enumerated pilots into the appropriate local variables
-		Player_select_num_pilots = static_cast<int>(pilots.size());
-		for (auto i = 0; i < MAX_PILOTS; ++i) {
-			if (i < static_cast<int>(pilots.size())) {
-				strcpy_s(Pilots_arr[i], pilots[i].c_str());
-			}
-			Pilots[i] = Pilots_arr[i];
-		}
+		if (pilots.empty())
+			return false;
 
-		Player_select_pilot = -1;
-		idx = 0;
-		// pick the last player
-		for (idx=0;idx<Player_select_num_pilots;idx++) {
-			if (strcmp(Player_select_last_pilot,Pilots_arr[idx])==0) {
-				Player_select_pilot = idx;
+		callsign = pilots.front();
+
+		auto last_pilot = player_select_read_last_pilot();
+		for (const auto &pilot : pilots)
+		{
+			if (!stricmp(pilot.c_str(), last_pilot.c_str()))
+			{
+				callsign = pilot;
 				break;
 			}
 		}
-
-		// set this so that we don't incorrectly create a "blank" pilot - .plr
-		// in the player_select_close() function
-		Player_select_num_pilots = 0;
-
-		// if we've actually found a valid pilot, load him up
-		if (Player_select_pilot != -1) {
-			Player = &Players[0];
-			Pilot.load_player(Pilots_arr[idx], Player);
-			Player->flags |= PLAYER_FLAGS_STRUCTURE_IN_USE;
-
-			// New pilot file makes no distinction between multi pilots and regular ones, so let's do this here.
-			if (Player->player_was_multi) {
-				Player->flags |= PLAYER_FLAGS_IS_MULTI;
-			}
-
-			return 1;
-		}
 	}
 
-	return 0;
+	player_select_show_startup_warnings();
+
+	if (!valid_pilot(callsign.c_str()))
+		return false;
+
+	return player_select_commit_pilot(callsign.c_str(), Cmdline_start_netgame || (Cmdline_connect_addr != nullptr));
 }
 
 void player_select_init_player_stuff(int mode)
@@ -1379,7 +1343,7 @@ DCF(bastion, "Temporarily sets the player to be on the Bastion (or any other mai
 }
 
 SCP_vector<SCP_string> Player_tips;
-int Player_tips_shown = 0;
+bool Player_tips_shown = false;
 
 // tooltips
 void parse_tips_table(const char* filename)
@@ -1388,6 +1352,9 @@ void parse_tips_table(const char* filename)
 	{
 		read_file_text(filename, CF_TYPE_TABLES);
 		reset_parse();
+
+		if (optional_string("$Start Tips at Index:"))
+			stuff_int(&Player_tips_start_index);
 
 		while (!optional_string("#end")) {
 			required_string("+Tip:");
@@ -1406,6 +1373,8 @@ void parse_tips_table(const char* filename)
 	}
 }
 
+int Player_tips_start_index = -1; // index of -1 results in default behavior to pick a random starting index
+
 void player_tips_init()
 {
 	// first parse the default table
@@ -1413,6 +1382,12 @@ void player_tips_init()
 
 	// parse any modular tables
 	parse_modular_table("*-tip.tbm", parse_tips_table);
+
+	// check optional starting index --wookieejedi
+	if (Player_tips_start_index >= static_cast<int>(Player_tips.size())) {
+		Warning(LOCATION, "Player Tips Start Index of %i is larger than the maximum index of " SIZE_T_ARG ". Using default behavior instead.\n", Player_tips_start_index, Player_tips.size());
+		Player_tips_start_index = -1;
+	}
 }
 
 void player_tips_popup()
@@ -1430,13 +1405,19 @@ void player_tips_popup()
 	}
 
 	// only show tips once per instance of FreeSpace
-	if(Player_tips_shown == 1) {
+	if(Player_tips_shown) {
 		return;
 	}
-	Player_tips_shown = 1;
+	Player_tips_shown = true;
 
-	// randomly pick one
-	tip = Random::next((int)Player_tips.size());
+	// pick which tip to start at
+	if (Player_tips_start_index >= 0 && Player_tips_start_index < static_cast<int>(Player_tips.size())) {
+		// mod specified which entry to start with --wookieejedi
+		tip = Player_tips_start_index;
+	} else {
+		// default is to randomly pick one
+		tip = Random::next(static_cast<int>(Player_tips.size()));
+	}
 
 	SCP_string all_txt;
 
@@ -1514,7 +1495,9 @@ SCP_string player_get_last_player()
 	return SCP_string(last_player);
 }
 
-void player_finish_select(const char* callsign, bool is_multi) {
+bool player_select_commit_pilot(const char* callsign, bool is_multi)
+{
+	// setup the player  struct
 	Player_num = 0;
 	Player = &Players[0];
 	Player->flags |= PLAYER_FLAGS_STRUCTURE_IN_USE;
@@ -1535,23 +1518,33 @@ void player_finish_select(const char* callsign, bool is_multi) {
 	if ( !Pilot.load_player(callsign, Player) ) {
 		Error(LOCATION,"Couldn't load pilot file for pilot \"%s\", bailing", callsign);
 		Player = nullptr;
-	} else {
-		// NOTE: this may fail if there is no current campaign, it's not fatal
-		Pilot.load_savefile(Player, Player->current_campaign);
-	}
-
-	if (Player_select_mode == PLAYER_SELECT_MODE_MULTI) {
-		Player->player_was_multi = 1;
-	} else {
-		Player->player_was_multi = 0;
+		return false;
 	}
 
 	// set the local multi options from the player flags
 	multi_options_init_globals();
 
+	// read in the current campaign
+	// NOTE: this may fail if there is no current campaign, it's not fatal
+	Pilot.load_savefile(Player, Player->current_campaign);
+
+	// Set singleplayer/multiplayer mode in Player
+	Player->player_was_multi = is_multi ? 1 : 0;
+
+	// save the pilot file to a version that we work with
+	Pilot.save_player(Player);
+
+	// Update the LastPlayer key in the registry
 	os_config_write_string(nullptr, "LastPlayer", Player->callsign);
 
-	gameseq_post_event(GS_EVENT_MAIN_MENU);
+	Player_select_pilot_just_committed = true;
+	return true;
+}
+
+void player_finish_select(const char* callsign, bool is_multi) {
+	if (player_select_commit_pilot(callsign, is_multi)) {
+		gameseq_post_event(GS_EVENT_MAIN_MENU);
+	}
 }
 bool player_create_new_pilot(const char* callsign, bool is_multi, const char* copy_from_callsign) {
 	SCP_string buf = callsign;

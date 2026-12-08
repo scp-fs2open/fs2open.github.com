@@ -17,6 +17,7 @@
 //
 #include "globalincs/globals.h"
 #include "model/model.h"
+#include "utils/modular_curves.h"
 
 // prototypes
 class object;
@@ -101,7 +102,7 @@ typedef struct beam_fire_info {
 	vec3d			starting_pos;							// starting positiong for floating beams -MageKing17
 	beam_info		*beam_info_override;			// (optional), pass this in to override all beam movement info (for multiplayer)
 	int				num_shots;						// (optional), only used for type D weapons
-	int bank;									// for fighters, which bank of the primary weapons are they in
+	int bank;									// which primary bank the beam is in (for fighters and turrets)
 	int point;									// for fighters, which point on the bank it is from
 	int bfi_flags;
 	char team;									// for floating beams, determines which team the beam is on
@@ -208,7 +209,6 @@ typedef struct beam {
 	beam_info binfo;
 	int bank;
 
-	int Beam_muzzle_stamp;
 	int firingpoint;
 	float		beam_collide_width;
 	float		beam_light_width;
@@ -218,13 +218,15 @@ typedef struct beam {
 	bool rotates;					// type 5s only, determines whether it rotates
 	float type5_rot_speed;          // how fast it rotates if it does
 
-	WeaponState weapon_state;  
+	WeaponState weapon_state;
+
+	modular_curves_entry_instance modular_curves_instance;
 } beam;
 
 extern std::array<beam, MAX_BEAMS> Beams;				// all beams
 extern int Beam_count;
 
-#define BEAM_INDEX(beam)			(int)((beam) - Beams.data())
+#define BEAM_INDEX(beam)			(static_cast<int>((beam)-Beams.data()))
 
 // ------------------------------------------------------------------------------------------------
 // BEAM WEAPON FUNCTIONS
@@ -244,10 +246,10 @@ int beam_fire(beam_fire_info *fire_info);
 int beam_fire_targeting(fighter_beam_fire_info *fire_info);
 
 // return an object index of the guy who's firing this beam
-int beam_get_parent(object *bm);
+int beam_get_parent(const object *bm);
 
 // return weapon_info_index of beam
-int beam_get_weapon_info_index(object *bm);
+int beam_get_weapon_info_index(const object *bm);
 
 // given a beam object, get the # of collisions which happened during the last collision check (typically, last frame)
 int beam_get_num_collisions(int objnum);
@@ -277,6 +279,9 @@ int beam_collide_missile(obj_pair *pair);
 // collide a beam with debris, returns 1 if we can ignore all future collisions between the 2 objects
 int beam_collide_debris(obj_pair *pair);
 
+// collide a beam with a prop, returns 1 if we can ignore all future collisions between the 2 objects
+int beam_collide_prop(obj_pair* pair);
+
 // pre-move (before collision checking - but AFTER ALL OTHER OBJECTS HAVE BEEN MOVED)
 void beam_move_all_pre();
 
@@ -285,6 +290,9 @@ void beam_move_all_post();
 
 // render all beam weapons
 void beam_render_all();
+
+// delete all active beams
+void beam_delete_all();
 
 // early-out function for when adding object collision pairs, return 1 if the pair should be ignored
 int beam_collide_early_out(object *a, object *b);

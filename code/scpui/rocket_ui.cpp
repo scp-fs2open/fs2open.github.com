@@ -13,9 +13,12 @@
 #include "scpui/rocket_ui.h"
 
 #include "cfile/cfile.h"
+#include "io/mouse.h"
+#include "localization/localize.h"
 #include "mod_table/mod_table.h"
 #include "osapi/osapi.h"
 #include "scpui/IncludeNodeHandler.h"
+#include "scpui/RocketDecoratorsInstancer.h"
 #include "scpui/RocketFileInterface.h"
 #include "scpui/RocketLuaSystemInterface.h"
 #include "scpui/RocketRenderingInterface.h"
@@ -42,6 +45,7 @@
 #include <codecvt>
 #include <locale>
 
+
 using namespace Rocket::Core;
 
 namespace {
@@ -55,6 +59,26 @@ Context* input_context = nullptr;
 vec2d render_offset    = {0.f, 0.f};
 
 bool debugger_initialized = false;
+
+/**
+ * @brief Retrieves the current cursor position in render-target pixels
+ *
+ * @details SDL reports event coordinates in window pixels, but a libRocket context is sized from
+ * gr_screen.max_w/max_h and renders through gr_set_2d_matrix, which is also render space. Rather
+ * than duplicating the conversion here we let mouse_get_real_pos do it.
+ *
+ * Note that this is the cursor position as of right now rather than the one carried by the event,
+ * so if several motion events are queued in a single os_poll libRocket sees the latest position
+ * for all of them. That is what it wants for hover state anyway.
+ */
+vec2d get_render_space_mouse_pos()
+{
+	int x = 0;
+	int y = 0;
+	mouse_get_real_pos(&x, &y);
+
+	return {i2fl(x), i2fl(y)};
+}
 
 bool transform_to_rocket(vec2d& in)
 {
@@ -79,27 +103,27 @@ int get_modifier_state()
 
 	auto sdl_mods = SDL_GetModState();
 
-	if (sdl_mods & KMOD_CTRL) {
+	if (sdl_mods & SDL_KMOD_CTRL) {
 		mods |= Input::KM_CTRL;
 	}
 
-	if (sdl_mods & KMOD_SHIFT) {
+	if (sdl_mods & SDL_KMOD_SHIFT) {
 		mods |= Input::KM_SHIFT;
 	}
 
-	if (sdl_mods & KMOD_ALT) {
+	if (sdl_mods & SDL_KMOD_ALT) {
 		mods |= Input::KM_ALT;
 	}
 
-	if (sdl_mods & KMOD_GUI) {
+	if (sdl_mods & SDL_KMOD_GUI) {
 		mods |= Input::KM_META;
 	}
 
-	if (sdl_mods & KMOD_CAPS) {
+	if (sdl_mods & SDL_KMOD_CAPS) {
 		mods |= Input::KM_CAPSLOCK;
 	}
 
-	if (sdl_mods & KMOD_NUM) {
+	if (sdl_mods & SDL_KMOD_NUM) {
 		mods |= Input::KM_NUMLOCK;
 	}
 
@@ -111,22 +135,40 @@ int get_modifier_state()
 	return mods;
 }
 
-void load_fonts()
+// the fonts with this extension, including those that only exist in the current language's subfolder
+SCP_vector<SCP_string> list_fonts(const char* ext)
 {
 	SCP_vector<SCP_string> files;
-	cf_get_file_list(files, CF_TYPE_FONT, "*.ttf");
+	const SCP_string filter = SCP_string("*") + ext;
+	cf_get_file_list(files, CF_TYPE_FONT, filter.c_str());
 
-	for (auto& name : files) {
-		// The file extension gets removed by CFile
-		FontDatabase::LoadFontFace((name + ".ttf").c_str());
+	const int lang = lcl_get_current_lang_index();
+	if (Lcl_languages.in_bounds(lang) && Lcl_languages[lang].lang_ext[0] != '\0')
+	{
+		SCP_vector<SCP_string> localized;
+		cf_get_file_list(localized, CF_TYPE_FONT, (SCP_string(Lcl_languages[lang].lang_ext) + DIR_SEPARATOR_STR + filter).c_str());
+
+		for (const auto& name : localized)
+		{
+			// a listing of a subfolder includes the subfolder in each name
+			auto bare = name.substr(name.rfind(DIR_SEPARATOR_CHAR) + 1);
+			if (!SCP_vector_contains_lcase(files, bare))
+				files.push_back(std::move(bare));
+		}
 	}
 
-	files.clear();
-	cf_get_file_list(files, CF_TYPE_FONT, "*.otf");
+	return files;
+}
 
-	for (auto& name : files) {
-		// The file extension gets removed by CFile
-		FontDatabase::LoadFontFace((name + ".otf").c_str());
+void load_fonts()
+{
+	for (auto ext : { ".ttf", ".otf" })
+	{
+		for (const auto& name : list_fonts(ext))
+		{
+			// The file extension gets removed by CFile
+			FontDatabase::LoadFontFace((name + ext).c_str());
+		}
 	}
 }
 
@@ -142,7 +184,7 @@ bool mouse_motion_handler(const SDL_Event& evt)
 		return false;
 	}
 
-	vec2d evt_pos = {(float)evt.motion.x, (float)evt.motion.y};
+	vec2d evt_pos = get_render_space_mouse_pos();
 	if (!transform_to_rocket(evt_pos)) {
 		// Out of bounds
 		return false;
@@ -150,7 +192,9 @@ bool mouse_motion_handler(const SDL_Event& evt)
 
 	input_context->ProcessMouseMove((int)evt_pos.x, (int)evt_pos.y, get_modifier_state());
 
-	return true;
+	// Don't consume motion: the engine's own handler still has to track the cursor position, which
+	// mouse_get_pos() and thereby e.g. the cursor drawn into the VR headset image depend on.
+	return false;
 }
 
 bool mouse_button_handler(const SDL_Event& evt)
@@ -165,7 +209,7 @@ bool mouse_button_handler(const SDL_Event& evt)
 		return false;
 	}
 
-	vec2d evt_pos = {(float)evt.button.x, (float)evt.button.y};
+	vec2d evt_pos = get_render_space_mouse_pos();
 	if (!transform_to_rocket(evt_pos)) {
 		// Out of bounds
 		return false;
@@ -194,7 +238,7 @@ bool mouse_button_handler(const SDL_Event& evt)
 		return false;
 	}
 
-	if (evt.type == SDL_MOUSEBUTTONUP) {
+	if (evt.type == SDL_EVENT_MOUSE_BUTTON_UP) {
 		// Up
 		input_context->ProcessMouseButtonUp(button, get_modifier_state());
 	} else {
@@ -217,12 +261,11 @@ bool mouse_wheel_handler(const SDL_Event& evt)
 		return false;
 	}
 
-	int wheel_value = evt.wheel.y;
-#if SDL_VERSION_ATLEAST(2, 0, 4)
+	int wheel_value = fl2i(evt.wheel.y);
+
 	if (evt.wheel.direction == SDL_MOUSEWHEEL_FLIPPED) {
 		wheel_value *= -1;
 	}
-#endif
 
 	// libRocket expects a different direction than what SDL delivers
 	input_context->ProcessMouseWheel(-wheel_value, get_modifier_state());
@@ -233,57 +276,57 @@ bool mouse_wheel_handler(const SDL_Event& evt)
 Input::KeyIdentifier translateKey(SDL_Keycode Key)
 {
 	switch (Key) {
-	case SDLK_a:
+	case SDLK_A:
 		return Rocket::Core::Input::KI_A;
-	case SDLK_b:
+	case SDLK_B:
 		return Rocket::Core::Input::KI_B;
-	case SDLK_c:
+	case SDLK_C:
 		return Rocket::Core::Input::KI_C;
-	case SDLK_d:
+	case SDLK_D:
 		return Rocket::Core::Input::KI_D;
-	case SDLK_e:
+	case SDLK_E:
 		return Rocket::Core::Input::KI_E;
-	case SDLK_f:
+	case SDLK_F:
 		return Rocket::Core::Input::KI_F;
-	case SDLK_g:
+	case SDLK_G:
 		return Rocket::Core::Input::KI_G;
-	case SDLK_h:
+	case SDLK_H:
 		return Rocket::Core::Input::KI_H;
-	case SDLK_i:
+	case SDLK_I:
 		return Rocket::Core::Input::KI_I;
-	case SDLK_j:
+	case SDLK_J:
 		return Rocket::Core::Input::KI_J;
-	case SDLK_k:
+	case SDLK_K:
 		return Rocket::Core::Input::KI_K;
-	case SDLK_l:
+	case SDLK_L:
 		return Rocket::Core::Input::KI_L;
-	case SDLK_m:
+	case SDLK_M:
 		return Rocket::Core::Input::KI_M;
-	case SDLK_n:
+	case SDLK_N:
 		return Rocket::Core::Input::KI_N;
-	case SDLK_o:
+	case SDLK_O:
 		return Rocket::Core::Input::KI_O;
-	case SDLK_p:
+	case SDLK_P:
 		return Rocket::Core::Input::KI_P;
-	case SDLK_q:
+	case SDLK_Q:
 		return Rocket::Core::Input::KI_Q;
-	case SDLK_r:
+	case SDLK_R:
 		return Rocket::Core::Input::KI_R;
-	case SDLK_s:
+	case SDLK_S:
 		return Rocket::Core::Input::KI_S;
-	case SDLK_t:
+	case SDLK_T:
 		return Rocket::Core::Input::KI_T;
-	case SDLK_u:
+	case SDLK_U:
 		return Rocket::Core::Input::KI_U;
-	case SDLK_v:
+	case SDLK_V:
 		return Rocket::Core::Input::KI_V;
-	case SDLK_w:
+	case SDLK_W:
 		return Rocket::Core::Input::KI_W;
-	case SDLK_x:
+	case SDLK_X:
 		return Rocket::Core::Input::KI_X;
-	case SDLK_y:
+	case SDLK_Y:
 		return Rocket::Core::Input::KI_Y;
-	case SDLK_z:
+	case SDLK_Z:
 		return Rocket::Core::Input::KI_Z;
 	case SDLK_0:
 		return Rocket::Core::Input::KI_0;
@@ -359,7 +402,7 @@ Input::KeyIdentifier translateKey(SDL_Keycode Key)
 		return Rocket::Core::Input::KI_OEM_5;
 	case SDLK_SEMICOLON:
 		return Rocket::Core::Input::KI_OEM_1;
-	case SDLK_QUOTE:
+	case SDLK_APOSTROPHE:
 		return Rocket::Core::Input::KI_OEM_7;
 	case SDLK_COMMA:
 		return Rocket::Core::Input::KI_OEM_COMMA;
@@ -453,31 +496,31 @@ bool key_event_handler(const SDL_Event& evt)
 	// Check for special key combinations
 	auto sdl_mods = SDL_GetModState();
 
-	auto shift_down = (sdl_mods & KMOD_SHIFT) != 0;
+	auto shift_down = (sdl_mods & SDL_KMOD_SHIFT) != 0;
 
-	if (evt.key.keysym.sym == SDLK_ESCAPE && shift_down) {
+	if (evt.key.key == SDLK_ESCAPE && shift_down) {
 		// Ignore this combination to still enable quitting
 		return false;
 	}
-	if (evt.key.keysym.sym == SDLK_PRINTSCREEN) {
+	if (evt.key.key == SDLK_PRINTSCREEN) {
 		// Ignore print screen buttons to still allow the default engine actions
 		return false;
 	}
-	if (evt.key.keysym.sym == SDLK_LSHIFT || evt.key.keysym.sym == SDLK_RSHIFT || evt.key.keysym.sym == SDLK_LCTRL ||
-	    evt.key.keysym.sym == SDLK_RCTRL||evt.key.keysym.sym == SDLK_LALT||evt.key.keysym.sym == SDLK_RALT) {
+	if (evt.key.key == SDLK_LSHIFT || evt.key.key == SDLK_RSHIFT || evt.key.key == SDLK_LCTRL ||
+	    evt.key.key == SDLK_RCTRL||evt.key.key == SDLK_LALT||evt.key.key == SDLK_RALT) {
 		// Ignore simple key events of modifiers since they are not meaningful to libRocket
 		return false;
 	}
 
-	if (evt.type == SDL_KEYUP) {
-		auto ctrl_down = (sdl_mods & KMOD_CTRL) != 0;
+	if (evt.type == SDL_EVENT_KEY_UP) {
+		auto ctrl_down = (sdl_mods & SDL_KMOD_CTRL) != 0;
 
-		if (evt.key.keysym.sym == SDLK_r && ctrl_down && shift_down) {
+		if (evt.key.key == SDLK_R && ctrl_down && shift_down) {
 			// Ctrl+Shift+R reloads everything
 			scpui::reloadAllContexts();
 
 			return true;
-		} else if (evt.key.keysym.sym == SDLK_d && ctrl_down && shift_down) {
+		} else if (evt.key.key == SDLK_D && ctrl_down && shift_down) {
 			// Ctrl+Shift+D toggles the debugger
 			if (!debugger_initialized) {
 				// First we need to initialize the debugger. We use the current context for that, should work in
@@ -499,27 +542,12 @@ bool key_event_handler(const SDL_Event& evt)
 		}
 	}
 
-	if (evt.type == SDL_KEYDOWN) {
-		return input_context->ProcessKeyDown(translateKey(evt.key.keysym.sym), get_modifier_state());
+	if (evt.type == SDL_EVENT_KEY_DOWN) {
+		return input_context->ProcessKeyDown(translateKey(evt.key.key), get_modifier_state());
 	} else {
-		return input_context->ProcessKeyUp(translateKey(evt.key.keysym.sym), get_modifier_state());
+		return input_context->ProcessKeyUp(translateKey(evt.key.key), get_modifier_state());
 	}
 }
-#if _MSC_VER >= 1900
-std::u16string utf8_to_utf16(const char* utf8_string)
-{
-	std::wstring_convert<std::codecvt_utf8_utf16<int16_t>, int16_t> convert;
-	auto intString = convert.from_bytes(utf8_string);
-
-	return std::u16string(reinterpret_cast<const char16_t*>(intString.data()));
-}
-#else
-std::u16string utf8_to_utf16(const char* utf8_string)
-{
-	std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t> convert;
-	return convert.from_bytes(utf8_string);
-}
-#endif
 
 bool text_input_handler(const SDL_Event& evt)
 {
@@ -533,15 +561,18 @@ bool text_input_handler(const SDL_Event& evt)
 		return false;
 	}
 
-	// libRocket expects UCS-2 so we first need to convert to that
-	auto ucs2String = utf8_to_utf16(evt.text.text);
-
-	bool consumed = true;
-	for (auto& c : ucs2String) {
-		consumed = consumed && input_context->ProcessTextInput(c);
+	// libRocket accepts one UCS-2 character at a time, so codepoints outside the BMP are replaced
+	const char* text = evt.text.text;
+	bool not_consumed = true;
+	while (*text != '\0')
+	{
+		auto codepoint = SDL_StepUTF8(&text, nullptr);
+		if (codepoint > 0xFFFF)
+			codepoint = SDL_INVALID_UNICODE_CODEPOINT;
+		not_consumed = input_context->ProcessTextInput(static_cast<word>(codepoint)) && not_consumed;
 	}
 
-	return consumed;
+	return not_consumed;
 }
 
 } // namespace
@@ -578,6 +609,18 @@ void initialize()
 
 	XMLParser::RegisterNodeHandler("include", new IncludeNodeHandler())->RemoveReference();
 
+	// Register custom underline decorator with its own instancer
+	Rocket::Core::DecoratorInstancer* underline_instancer = new scpui::decorators::UnderlineDecoratorInstancer();
+	Rocket::Core::Factory::RegisterDecoratorInstancer("underline", underline_instancer);
+
+	// Register custom corner-borders decorator with its own instancer
+	Rocket::Core::DecoratorInstancer* corner_borders_instancer = new scpui::decorators::BorderDecoratorInstancer();
+	Rocket::Core::Factory::RegisterDecoratorInstancer("corner-borders", corner_borders_instancer);
+
+	// Decrease the reference counts (as it is managed by libRocket after registration)
+	underline_instancer->RemoveReference();
+	corner_borders_instancer->RemoveReference();
+
 	// Setup the plugin a style sheet properties for the sound support
 	Rocket::Core::RegisterPlugin(new SoundPlugin());
 	Rocket::Core::StyleSheetSpecification::RegisterParser("sound", new SoundPropertyParser());
@@ -594,15 +637,15 @@ void initialize()
 	load_fonts();
 
 	// initialize events
-	os::events::addEventListener(SDL_MOUSEMOTION, os::events::DEFAULT_LISTENER_WEIGHT - 10, mouse_motion_handler);
-	os::events::addEventListener(SDL_MOUSEBUTTONUP, os::events::DEFAULT_LISTENER_WEIGHT - 10, mouse_button_handler);
-	os::events::addEventListener(SDL_MOUSEBUTTONDOWN, os::events::DEFAULT_LISTENER_WEIGHT - 10, mouse_button_handler);
-	os::events::addEventListener(SDL_MOUSEWHEEL, os::events::DEFAULT_LISTENER_WEIGHT - 10, mouse_wheel_handler);
+	os::events::addEventListener(SDL_EVENT_MOUSE_MOTION, os::events::DEFAULT_LISTENER_WEIGHT - 10, mouse_motion_handler);
+	os::events::addEventListener(SDL_EVENT_MOUSE_BUTTON_UP, os::events::DEFAULT_LISTENER_WEIGHT - 10, mouse_button_handler);
+	os::events::addEventListener(SDL_EVENT_MOUSE_BUTTON_DOWN, os::events::DEFAULT_LISTENER_WEIGHT - 10, mouse_button_handler);
+	os::events::addEventListener(SDL_EVENT_MOUSE_WHEEL, os::events::DEFAULT_LISTENER_WEIGHT - 10, mouse_wheel_handler);
 
-	os::events::addEventListener(SDL_KEYUP, os::events::DEFAULT_LISTENER_WEIGHT - 10, key_event_handler);
-	os::events::addEventListener(SDL_KEYDOWN, os::events::DEFAULT_LISTENER_WEIGHT - 10, key_event_handler);
+	os::events::addEventListener(SDL_EVENT_KEY_UP, os::events::DEFAULT_LISTENER_WEIGHT - 10, key_event_handler);
+	os::events::addEventListener(SDL_EVENT_KEY_DOWN, os::events::DEFAULT_LISTENER_WEIGHT - 10, key_event_handler);
 
-	os::events::addEventListener(SDL_TEXTINPUT, os::events::DEFAULT_LISTENER_WEIGHT - 10, text_input_handler);
+	os::events::addEventListener(SDL_EVENT_TEXT_INPUT, os::events::DEFAULT_LISTENER_WEIGHT - 10, text_input_handler);
 
 	rocket_initialized = true;
 }
@@ -662,7 +705,7 @@ void reloadContext(Rocket::Core::Context* context)
 		status.visible   = doc->IsVisible();
 		status.focus     = doc->GetFocusLeafNode() != nullptr;
 
-		documents.push_back(status);
+		documents.push_back(std::move(status));
 	}
 
 	Factory::ClearStyleSheetCache();

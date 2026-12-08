@@ -32,6 +32,7 @@
 #include "sound/fsspeech.h"
 #include "sound/sound.h"
 #include "weapon/emp.h"
+#include "utils/string_utils.h"
 
 
 
@@ -64,7 +65,7 @@ typedef struct {
 	int num;
 	TIMESTAMP timestamp;
 	int length;
-	char *special_message;
+	std::unique_ptr<char[]> special_message;
 } training_message_queue;
 
 SCP_string Training_buf;
@@ -78,7 +79,7 @@ int Training_message_method = 1;
 int Training_num_lines = 0;
 int Training_voice = -1;
 int Training_voice_type;
-int Training_voice_soundstream;
+int Training_voice_soundstream = -1;
 sound_handle Training_voice_snd_handle;
 int Training_flag = 0;
 int Training_failure = 0;
@@ -92,7 +93,7 @@ int	Training_context_speed_set;
 int	Training_context_speed_min;
 int	Training_context_speed_max;
 TIMESTAMP	Training_context_speed_timestamp;
-waypoint_list *Training_context_path;
+int Training_context_waypoint_path;
 int Training_context_goal_waypoint;
 int Training_context_at_waypoint;
 float	Training_context_distance;
@@ -213,13 +214,26 @@ bool HudGaugeDirectives::canRender() const
 		return false;
 	}
 
+	if ((Viewer_mode & (VM_CHASE)) == 0 && only_render_in_chase_view) {
+		return false;
+	}
+
+	if (render_for_cockpit_toggle > 0) {
+		bool cockpit_active = ship_render_player_cockpit_active();
+		if (cockpit_active && (render_for_cockpit_toggle == 2)) {
+			return false;
+		} else if (!cockpit_active && (render_for_cockpit_toggle == 1)) {
+			return false;
+		}
+	}
+
 	if(pop_up) {
 		if(!popUpActive()) {
 			return false;
 		}
 	}
 
-	if (gauge_config == HUD_ETS_GAUGE) {
+	if (gauge_type == HUD_ETS_GAUGE) {
 		if (Ships[Player_obj->instance].flags[Ship::Ship_Flags::No_ets]) {
 			return false;
 		}
@@ -235,51 +249,76 @@ void HudGaugeDirectives::pageIn()
 	bm_page_in_aabitmap(directives_bottom.first_frame, directives_bottom.num_frames);
 }
 
-void HudGaugeDirectives::render(float  /*frametime*/)
+void HudGaugeDirectives::render(float  /*frametime*/, bool config)
 {
-	char buf[256], *second_line;
-	int i, x, y, z, end, offset, bx, by;
-	TIMESTAMP t;
-	color *c;
-
 	Training_obj_num_display_lines = 0;
 
-	if (!Training_obj_num_lines){
+	if (!config && !Training_obj_num_lines){
 		return;
 	}
 
-	offset = 0;
-	end = Training_obj_num_lines;
+	int offset = 0;
+	int end = config ? 4 : Training_obj_num_lines;
 	if (end > Max_directives) {
 		end = Max_directives;
 		offset = Training_obj_num_lines - end;
 	}
 
+	int x = position[0];
+	int y = position[1];
+	float scale = 1.0;
+
+	if (config) {
+		std::tie(x, y, scale) = hud_config_convert_coord_sys(position[0], position[1], base_w, base_h);
+	}
+
 	// draw top of objective display
-	setGaugeColor();
+	setGaugeColor(HUD_C_NONE, config);
 
 	if (directives_top.first_frame >= 0)
-		renderBitmap(directives_top.first_frame, position[0], position[1]);
+		renderBitmap(directives_top.first_frame, x, y, scale, config);
 
 	// print out title
-	renderPrintf(position[0] + header_offsets[0], position[1] + header_offsets[1], EG_OBJ_TITLE, "%s", XSTR( "directives", 422));
+	renderPrintfWithGauge(x + fl2i(header_offsets[0] * scale), y + fl2i(header_offsets[1] * scale), EG_OBJ_TITLE, scale, config, "%s", XSTR( "directives", 422));
 
-	bx = position[0];
-	by = position[1] + middle_frame_offset_y;
+	int bx = x;
+	int by = y + fl2i(middle_frame_offset_y * scale);
 
-	for (i=0; i<end; i++) {
-		x = position[0] + text_start_offsets[0];
-		y = position[1] + text_start_offsets[1] + Training_obj_num_display_lines * text_h;
-		z = TRAINING_OBJ_LINES_MASK(i + offset);
+	char* second_line;
+	for (int i=0; i<end; i++) {
+		int ox = x + fl2i(text_start_offsets[0] * scale);
+		int oy = y + fl2i(text_start_offsets[1] * scale) + Training_obj_num_display_lines * fl2i(text_h * scale);
+		int z = TRAINING_OBJ_LINES_MASK(i + offset);
 
 		int line_x_offset = 0;
 
-		c = &Color_normal;
-		if (Training_obj_lines[i + offset] & TRAINING_OBJ_LINES_KEY) {
-			SCP_string temp_buf = message_translate_tokens(Mission_events[z].objective_key_text.c_str());  // remap keys
+		color* c = &Color_normal;
+		char buf[256];
+		if (!config && Training_obj_lines[i + offset] & TRAINING_OBJ_LINES_KEY) {
+			SCP_string temp_buf = message_translate_tokens(Mission_events[z].objective_key_text.c_str()); // remap keys
 			strcpy_s(buf, temp_buf.c_str());
 			c = &Color_bright_green;
-			line_x_offset = key_line_x_offset;
+			line_x_offset = fl2i(key_line_x_offset * scale);
+		} else if (config){
+			switch (i) {
+			case 0:
+				strcpy_s(buf, "Destroy Enemies");
+				c = &Color_bright_white;
+				break;
+			case 1:
+				strcpy_s(buf, "Target hostile fighters");
+				c = &Color_bright_green;
+				line_x_offset = fl2i(key_line_x_offset * scale);
+				break;
+			case 2:
+				strcpy_s(buf, "Protect Friendlies");
+				c = &Color_bright_red;
+				break;
+			case 3:
+				strcpy_s(buf, "Escort Cruiser");
+				c = &Color_bright_blue;
+				break;
+			}
 		} else {
 			strcpy_s(buf, Mission_events[z].objective_text.c_str());
 			if (Mission_events[z].count){
@@ -287,7 +326,7 @@ void HudGaugeDirectives::render(float  /*frametime*/)
 			}
 
 			// if this is a multiplayer tvt game, and this is event is not for my team, don't display it
-			if((MULTI_TEAM) && (Net_player != NULL)){
+			if((MULTI_TEAM) && (Net_player != nullptr)){
 				if((Mission_events[z].team != -1) && (Net_player->p_info.team != Mission_events[z].team)){
 					continue;
 				}
@@ -302,11 +341,11 @@ void HudGaugeDirectives::render(float  /*frametime*/)
 				c = &Color_bright_red;
 				break;
 
-			case EventStatus::SATISFIED:
-				t = Mission_events[z].satisfied_time;
+			case EventStatus::SATISFIED: {
+				TIMESTAMP t = Mission_events[z].satisfied_time;
 				Assertion(t.isValid(), "Since event %s was satisfied, satisfied_time must be valid here", Mission_events[z].name.c_str());
 				if (timestamp_since(t) < 2 * MILLISECONDS_PER_SECOND) {
-					if (Missiontime % fl2f(.4f) < fl2f(.2f)){
+					if (Missiontime % fl2f(.4f) < fl2f(.2f)) {
 						c = &Color_bright_blue;
 					} else {
 						c = &Color_bright_white;
@@ -315,6 +354,7 @@ void HudGaugeDirectives::render(float  /*frametime*/)
 					c = &Color_bright_blue;
 				}
 				break;
+			}
 
 			default:
 				// stick with Color_normal
@@ -323,7 +363,7 @@ void HudGaugeDirectives::render(float  /*frametime*/)
 		}
 
 		// maybe split the directives line
-		second_line = split_str_once(buf, max_line_width);
+		second_line = split_str_once(buf, fl2i(max_line_width * scale), scale);
 
 		// if we are unable to split the line, just print it once
 		if (second_line == buf) {
@@ -331,42 +371,48 @@ void HudGaugeDirectives::render(float  /*frametime*/)
 		}
 
 		// blit the background frames
-		setGaugeColor();
+		setGaugeColor(HUD_C_NONE, config);
 
 		if (directives_middle.first_frame >= 0)
-			renderBitmap(directives_middle.first_frame, bx, by);
+			renderBitmap(directives_middle.first_frame, bx, by, scale, config);
 		
-		by += text_h;
+		by += fl2i(text_h * scale);
 
 		if ( second_line ) {
 
-			if (directives_top.first_frame >= 0)
-				renderBitmap(directives_middle.first_frame, bx, by);
+			if (directives_middle.first_frame >= 0)
+				renderBitmap(directives_middle.first_frame, bx, by, scale, config);
 			
-			by += text_h;
+			by += fl2i(text_h * scale);
 		}
 
 		// blit the text
 		gr_set_color_fast(c);
 		
-		renderString(x + line_x_offset, y, EG_OBJ1 + i, buf);
+		renderString(ox + line_x_offset, oy, EG_OBJ1 + i, buf, scale, config);
 		
 		Training_obj_num_display_lines++;
 
 		if ( second_line ) {
-			y = position[1] + text_start_offsets[1] + Training_obj_num_display_lines * text_h;
+			oy = y + fl2i(text_start_offsets[1] * scale) + Training_obj_num_display_lines * fl2i(text_h * scale);
 			
-			renderString(x+12, y, EG_OBJ1 + i + 1, second_line);
+			renderString(ox+12, oy, EG_OBJ1 + i + 1, second_line, scale, config);
 			
 			Training_obj_num_display_lines++;
 		}
 	}
 
 	// draw the bottom of objective display
-	setGaugeColor();
+	setGaugeColor(HUD_C_NONE, config);
 
 	if (directives_bottom.first_frame >= 0)
-		renderBitmap(directives_bottom.first_frame, bx, by + bottom_bg_offset);
+		renderBitmap(directives_bottom.first_frame, bx, by + fl2i(bottom_bg_offset * scale), scale, config);
+
+	if (config) {
+		int bmw, bmh;
+		bm_get_info(directives_bottom.first_frame, &bmw, &bmh);
+		hud_config_set_mouse_coords(gauge_config_id, x, bx + fl2i(bmw * scale), y, by + fl2i(bmh * scale));
+	}
 }
 
 /**
@@ -388,7 +434,7 @@ void training_mission_init()
 
 	// Goober5000
 	for (i = 0; i < TRAINING_MESSAGE_QUEUE_MAX; i++)
-		Training_message_queue[i].special_message = NULL;
+		Training_message_queue[i].special_message.reset();
 
 	// only clear player flags if this is actually a training mission
 	if ( The_mission.game_type & MISSION_TYPE_TRAINING ) {
@@ -398,7 +444,7 @@ void training_mission_init()
 	Training_context = 0;
 	Training_context_speed_set = 0;
 	Training_context_speed_timestamp = TIMESTAMP::invalid();
-	Training_context_path = nullptr;
+	Training_context_waypoint_path = -1;
 
 	Players_target = UNINITIALIZED;
 	Players_mlocked = UNINITIALIZED;
@@ -418,8 +464,8 @@ int comp_training_lines_by_born_on_date(const int *e1, const int *e2)
  *
  * Sort on EVENT_CURRENT and born on date, for other events (EVENT_SATISFIED, EVENT_FAILED) sort on born on date
  */
-#define MIN_SATISFIED_TIME		5
-#define MIN_FAILED_TIME			7
+#define MIN_SATISFIED_TIME		5 * MILLISECONDS_PER_SECOND
+#define MIN_FAILED_TIME			7 * MILLISECONDS_PER_SECOND
 void sort_training_objectives()
 {
 	int i, offset;
@@ -507,10 +553,9 @@ void sort_training_objectives()
 		}
 	}
 
-
-	int slot_idx, unkn_vis, last_directive;
 	// go through list and bump as needed
 	for (i=0; i<num_offset_events; i++) {
+		int slot_idx, unkn_vis, slot_directive;
 
 		// find most recent directive that would not be shown
 		for (unkn_vis=offset-1; unkn_vis>=0; unkn_vis--) {
@@ -522,22 +567,32 @@ void sort_training_objectives()
 		// find first slot that can be bumped
 		// look at the last (N-4 to N) positions
 		for (slot_idx=0; slot_idx<Max_directives; slot_idx++) {
-			if ( Training_obj_lines[i+offset] & TRAINING_OBJ_STATUS_KNOWN ) {
+			if ( Training_obj_lines[slot_idx+offset] & TRAINING_OBJ_STATUS_KNOWN ) {
 				break;
 			}
 		}
 
-		// shift and replace (mark old one as STATUS_KNOWN)
-		// store the directive that won't be shown
-		last_directive = Training_obj_lines[Training_obj_num_lines-1];
-
-		for (int j=slot_idx; j>0; j--) {
-			Training_obj_lines[j+offset-1] = Training_obj_lines[j+offset-2];
+		if (slot_idx == Max_directives){
+			// We did not manage to find space for all directives! This is bad, but nothing we can do about it.
+			break;
 		}
+
+		// Since the directive to be shown here is older than the ones currently on display, remove the directive to be bumped and then shift all others up one until that entry.
+		// Store the directive to be bumped for later.
+		slot_directive = Training_obj_lines[slot_idx+offset];
+
+		// Shift newer objectives
+		for (int j=slot_idx; j>0; j--) {
+			Training_obj_lines[j+offset] = Training_obj_lines[j+offset-1];
+		}
+
+		//Place directive to be shown in the topmost slot
 		Training_obj_lines[offset] = Training_obj_lines[unkn_vis];
-		Training_obj_lines[unkn_vis] = last_directive;
-		Training_obj_lines[unkn_vis] &= ~TRAINING_OBJ_LINES_EVENT_STATUS_MASK;
-		Training_obj_lines[unkn_vis] |= TRAINING_OBJ_STATUS_KNOWN;
+
+		//Restore bumped directive on the non-rendered slot
+		Training_obj_lines[unkn_vis] = slot_directive;
+
+		Assertion((Training_obj_lines[unkn_vis] & TRAINING_OBJ_LINES_EVENT_STATUS_MASK) == TRAINING_OBJ_STATUS_KNOWN, "Objective bumped was not known");
 	}
 
 	// remove event status
@@ -644,6 +699,7 @@ void training_mission_shutdown()
 	if (Training_voice >= 0) {
 		if (Training_voice_type) {
 			audiostream_close_file(Training_voice_soundstream, false);
+			Training_voice_soundstream = -1;
 
 		} else {
 			snd_stop(Training_voice_snd_handle);
@@ -652,13 +708,7 @@ void training_mission_shutdown()
 
 	// Goober5000
 	for (i = 0; i < TRAINING_MESSAGE_QUEUE_MAX; i++)
-	{
-		if (Training_message_queue[i].special_message != NULL)
-		{
-			vm_free(Training_message_queue[i].special_message);
-			Training_message_queue[i].special_message = NULL;
-		}
-	}
+		Training_message_queue[i].special_message.reset();
 
 	Training_voice = -1;
 	Training_num_lines = Training_obj_num_lines = 0;
@@ -677,6 +727,11 @@ char *translate_message_token(char *str)
 	}
 
 	return NULL;
+}
+
+void message_translate_tokens(SCP_string &text)
+{
+	text = message_translate_tokens(text.c_str());
 }
 
 /**
@@ -709,10 +764,17 @@ SCP_string message_translate_tokens(const char *text)
 					if (!stricmp(ptr, NOX("none")) && (Training_bind_warning != Missiontime)) {
 						// check if a warning message should be displayed if the key is unbound
 						if ( (The_mission.game_type & MISSION_TYPE_TRAINING) || (Always_warn_player_about_unbound_keys && (The_mission.game_type & MISSION_TYPE_SINGLE)) ) {
+							int xstr_index;
+							if (Control_config[Failed_key_index].indexXSTR > 1) {
+								xstr_index = Control_config[Failed_key_index].indexXSTR;
+							} else if (Control_config[Failed_key_index].indexXSTR == 1) {
+								xstr_index = CONTROL_CONFIG_XSTR + Failed_key_index;
+							} else {
+								xstr_index = -1;
+							}
 							r = popup(PF_TITLE_BIG | PF_TITLE_RED, 2, XSTR( "&Bind Control", 424), XSTR( "&Abort mission", 425),
 								XSTR( "Warning\nYou have no control bound to the action \"%s\".  You must do so before you can continue with your training.", 426),
-								XSTR(Control_config[Failed_key_index].text.c_str(), CONTROL_CONFIG_XSTR + Failed_key_index));
-
+								XSTR(Control_config[Failed_key_index].text.c_str(), xstr_index));
 							if (r) {  // do they want to abort the mission?
 								gameseq_post_event(GS_EVENT_END_GAME);
 								return buf;
@@ -764,13 +826,11 @@ SCP_string message_translate_tokens(const char *text)
  */
 int message_play_training_voice(int index)
 {
-	int len;
-	CFILE *fp;
-
 	if (index < 0) {
 		if (Training_voice >= 0) {
 			if (Training_voice_type) {
 				audiostream_close_file(Training_voice_soundstream, false);
+				Training_voice_soundstream = -1;
 
 			} else {
 				snd_stop(Training_voice_snd_handle);
@@ -782,20 +842,21 @@ int message_play_training_voice(int index)
 	}
 
 	if (!Message_waves[index].num.isValid()) {
-		fp = cfopen(Message_waves[index].name, "rb");
-		if (!fp)
+		// even though we localize the filename here, if we use the audiostream branch, we pass the original filename;
+		// because audiostream_open() performs its own localization
+		const auto localized = cf_localize_filename(Message_waves[index].name, CF_TYPE_ANY, NUM_AUDIO_EXT, audio_ext_list);
+
+		// check the size of the localized file: large files get streamed, small files get played as sounds
+		const auto res = cf_find_file_location_ext(localized.c_str(), NUM_AUDIO_EXT, audio_ext_list, CF_TYPE_ANY);
+		if (!res.found)
 			return -1;
 
-		len = cfilelength(fp);
-		cfclose(fp);
-		if (len > 100000) {
+		if (res.size > 100000) {
 			if ((Training_voice < 0) || !Training_voice_type || (Training_voice != index)) {
 				if (Training_voice >= 0) {
 					if (Training_voice_type) {
-						if (Training_voice == index)
-							audiostream_stop(Training_voice_soundstream, 1, 0);
-						else
-							audiostream_close_file(Training_voice_soundstream, false);
+						audiostream_close_file(Training_voice_soundstream, false);
+						Training_voice_soundstream = -1;
 
 					} else {
 						snd_stop(Training_voice_snd_handle);
@@ -819,7 +880,7 @@ int message_play_training_voice(int index)
 
 		} else {
 			game_snd_entry tmp_gse;
-			strcpy_s(tmp_gse.filename, Message_waves[index].name);
+			strcpy_s(tmp_gse.filename, localized.c_str());
 			Message_waves[index].num = snd_load(&tmp_gse, nullptr, 0);
 			if (!Message_waves[index].num.isValid()) {
 				nprintf(("Warning", "Cannot load message wave: %s.  Will not play\n", Message_waves[index].name));
@@ -831,6 +892,7 @@ int message_play_training_voice(int index)
 	if (Training_voice >= 0) {
 		if (Training_voice_type) {
 			audiostream_close_file(Training_voice_soundstream, false);
+			Training_voice_soundstream = -1;
 
 		} else {
 			snd_stop(Training_voice_snd_handle);
@@ -908,13 +970,8 @@ void message_training_queue(const char *text, TIMESTAMP timestamp, int length)
 		Training_message_queue[Training_message_queue_count].timestamp = timestamp;
 		Training_message_queue[Training_message_queue_count].length = length;
 
-		// Goober5000 - this shouldn't happen, but let's be safe
-		if (Training_message_queue[Training_message_queue_count].special_message != NULL)
-		{
-			Int3();
-			vm_free(Training_message_queue[Training_message_queue_count].special_message);
-			Training_message_queue[Training_message_queue_count].special_message = NULL;
-		}
+		// Goober5000 - this should already be freed here, but let's be safe
+		Training_message_queue[Training_message_queue_count].special_message.reset();
 
 		// Goober5000 - replace variables if necessary
 		// karajorma/jg18 - replace container references if necessary
@@ -922,7 +979,7 @@ void message_training_queue(const char *text, TIMESTAMP timestamp, int length)
 		const bool replace_var = sexp_replace_variable_names_with_values(temp_buf);
 		const bool replace_con = sexp_container_replace_refs_with_values(temp_buf);
 		if (replace_var || replace_con)
-			Training_message_queue[Training_message_queue_count].special_message = vm_strdup(temp_buf.c_str());
+			Training_message_queue[Training_message_queue_count].special_message = util::unique_copy(temp_buf.c_str(), false);
 
 		Training_message_queue_count++;
 	}
@@ -935,22 +992,18 @@ void message_training_remove_from_queue(int idx)
 {
 	// we're overwriting all messages with the next message, but to
 	// avoid memory leaks, we should free the special message entry
-	if (Training_message_queue[idx].special_message != NULL)
-	{
-		vm_free(Training_message_queue[idx].special_message);
-		Training_message_queue[idx].special_message = NULL;
-	}
+	Training_message_queue[idx].special_message.reset();
 
 	// replace current message with the one above it, etc.
 	for (int j=idx+1; j<Training_message_queue_count; j++)
-		Training_message_queue[j - 1] = Training_message_queue[j];
+		Training_message_queue[j - 1] = std::move(Training_message_queue[j]);
 
 	// delete the topmost message
 	Training_message_queue_count--;
 	Training_message_queue[Training_message_queue_count].length = -1;
 	Training_message_queue[Training_message_queue_count].num = -1;
 	Training_message_queue[Training_message_queue_count].timestamp = TIMESTAMP::invalid();
-	Training_message_queue[Training_message_queue_count].special_message = NULL;	// not a memory leak because we copied the pointer
+	Training_message_queue[Training_message_queue_count].special_message.reset();
 }
 
 /**
@@ -991,7 +1044,7 @@ void message_training_queue_check()
 
 	for (int i=0; i<Training_message_queue_count; i++) {
 		if (timestamp_elapsed(Training_message_queue[i].timestamp)) {
-			message_training_setup(Training_message_queue[i].num, Training_message_queue[i].length, Training_message_queue[i].special_message);
+			message_training_setup(Training_message_queue[i].num, Training_message_queue[i].length, Training_message_queue[i].special_message.get());
 
 			// remove this message from the queue now.
 			message_training_remove_from_queue(i);
@@ -1080,13 +1133,14 @@ void HudGaugeTrainingMessages::pageIn()
 /**
  * Displays (renders) the training message to the screen
  */
-void HudGaugeTrainingMessages::render(float  /*frametime*/)
+void HudGaugeTrainingMessages::render(float /*frametime*/, bool config)
 {
-	const char *str;
-	char buf[256];
-	int i, z, x, y, height, mode, count;
+	if (Training_failure) {
+		return;
+	}
 
-	if (Training_failure){
+	// Training messages don't get rendered in Config (for now?)
+	if (config){
 		return;
 	}
 
@@ -1099,7 +1153,7 @@ void HudGaugeTrainingMessages::render(float  /*frametime*/)
 	}
 
 	gr_set_screen_scale(base_w, base_h);
-	height = gr_get_font_height();
+	int height = gr_get_font_height();
 	gr_set_shader(&Training_msg_glass);
 
 	int nx = 0;
@@ -1119,17 +1173,18 @@ void HudGaugeTrainingMessages::render(float  /*frametime*/)
 	gr_reset_screen_scale();
 
 	gr_set_color_fast(&Color_bright_blue);
-	mode = count = 0;
-	for (i=0; i<Training_num_lines; i++) {  // loop through all lines of message
-		str = Training_lines[i];
-		z = 0;
-		x = position[0] + (TRAINING_MESSAGE_WINDOW_WIDTH - TRAINING_LINE_WIDTH) / 2;
-		y = position[1] + i * height + height / 2 + 1;
+	int mode = 0, count = 0;
+	for (int i=0; i<Training_num_lines; i++) {  // loop through all lines of message
+		const char* str = Training_lines[i];
+		int z = 0;
+		int x = position[0] + (TRAINING_MESSAGE_WINDOW_WIDTH - TRAINING_LINE_WIDTH) / 2;
+		int y = position[1] + i * height + height / 2 + 1;
 
+		char buf[256];
 		while ((str - Training_lines[i]) < Training_line_lengths[i]) {  // loop through each character of each line
 			if ((count < MAX_TRAINING_MESSAGE_MODS) && (static_cast<size_t>(str - Training_lines[i]) == Training_message_mods[count].pos)) {
 				buf[z] = 0;
-				renderPrintf(x, y, "%s", buf);
+				renderPrintf(x, y, 1.0, config, "%s", buf);
 				gr_get_string_size(&z, NULL, buf);
 				x += z;
 				z = 0;
@@ -1151,7 +1206,7 @@ void HudGaugeTrainingMessages::render(float  /*frametime*/)
 
 		if (z) {
 			buf[z] = 0;
-			renderPrintf(x, y, "%s", buf);
+			renderPrintf(x, y, 1.0, config, "%s", buf);
 		}
 	}
 }

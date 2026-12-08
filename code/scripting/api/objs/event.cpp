@@ -4,15 +4,15 @@
 #include "scripting/ade.h"
 #include "mission/missiongoals.h"
 
-namespace scripting {
-namespace api {
-
-//**********HANDLE: event
-ADE_OBJ(l_Event, int, "event", "Mission event handle");
-
-ADE_VIRTVAR(Name, l_Event, "string", "Mission event name", "string", NULL)
+namespace scripting::api
 {
-	int idx;
+//**********HANDLE: mission event
+ADE_OBJ(l_Event, int, "mission_event", "Mission event handle");
+ADE_OBJ_VALIDATOR(l_Event, idx, Mission_events.in_bounds(idx));
+
+ADE_VIRTVAR(Name, l_Event, "string", "Mission event name", "string", nullptr)
+{
+	int idx = 0;
 	const char* s = nullptr;
 	if (!ade_get_args(L, "o|s", l_Event.Get(&idx), &s))
 		return ade_set_error(L, "s", "");
@@ -29,9 +29,9 @@ ADE_VIRTVAR(Name, l_Event, "string", "Mission event name", "string", NULL)
 	return ade_set_args(L, "s", mep->name.c_str());
 }
 
-ADE_VIRTVAR(DirectiveText, l_Event, "string", "Directive text", "string", NULL)
+ADE_VIRTVAR(DirectiveText, l_Event, "string", "Directive text", "string", nullptr)
 {
-	int idx;
+	int idx = 0;
 	const char* s = nullptr;
 	if (!ade_get_args(L, "o|s", l_Event.Get(&idx), &s))
 		return ade_set_error(L, "s", "");
@@ -48,9 +48,9 @@ ADE_VIRTVAR(DirectiveText, l_Event, "string", "Directive text", "string", NULL)
 	return ade_set_args(L, "s", mep->objective_text.c_str());
 }
 
-ADE_VIRTVAR(DirectiveKeypressText, l_Event, "string", "Raw directive keypress text, as seen in FRED.", "string", NULL)
+ADE_VIRTVAR(DirectiveKeypressText, l_Event, "string", "Raw directive keypress text, as seen in FRED.", "string", nullptr)
 {
-	int idx;
+	int idx = 0;
 	const char* s = nullptr;
 	if (!ade_get_args(L, "o|s", l_Event.Get(&idx), &s))
 		return ade_set_error(L, "s", "");
@@ -69,7 +69,7 @@ ADE_VIRTVAR(DirectiveKeypressText, l_Event, "string", "Raw directive keypress te
 
 ADE_VIRTVAR(Interval, l_Event, "number", "Time for event to repeat (in seconds)", "number", "Repeat time, or 0 if invalid handle")
 {
-	int idx;
+	int idx = 0;
 	int newinterval = 0;
 	if (!ade_get_args(L, "o|i", l_Event.Get(&idx), &newinterval))
 		return ade_set_error(L, "i", 0);
@@ -88,7 +88,7 @@ ADE_VIRTVAR(Interval, l_Event, "number", "Time for event to repeat (in seconds)"
 
 ADE_VIRTVAR(ObjectCount, l_Event, "number", "Number of objects left for event", "number", "Repeat count, or 0 if invalid handle")
 {
-	int idx;
+	int idx = 0;
 	int newobject = 0;
 	if (!ade_get_args(L, "o|i", l_Event.Get(&idx), &newobject))
 		return ade_set_error(L, "i", 0);
@@ -107,7 +107,7 @@ ADE_VIRTVAR(ObjectCount, l_Event, "number", "Number of objects left for event", 
 
 ADE_VIRTVAR(RepeatCount, l_Event, "number", "Event repeat count", "number", "Repeat count, or 0 if invalid handle")
 {
-	int idx;
+	int idx = 0;
 	int newrepeat = 0;
 	if (!ade_get_args(L, "o|i", l_Event.Get(&idx), &newrepeat))
 		return ade_set_error(L, "i", 0);
@@ -126,7 +126,7 @@ ADE_VIRTVAR(RepeatCount, l_Event, "number", "Event repeat count", "number", "Rep
 
 ADE_VIRTVAR(Score, l_Event, "number", "Event score", "number", "Event score, or 0 if invalid handle")
 {
-	int idx;
+	int idx = 0;
 	int newscore = 0;
 	if (!ade_get_args(L, "o|i", l_Event.Get(&idx), &newscore))
 		return ade_set_error(L, "i", 0);
@@ -143,19 +143,4 @@ ADE_VIRTVAR(Score, l_Event, "number", "Event score", "number", "Event score, or 
 	return ade_set_args(L, "i", mep->score);
 }
 
-ADE_FUNC(isValid, l_Event, NULL, "Detects whether handle is valid", "boolean", "true if valid, false if handle is invalid, nil if a syntax/type error occurs")
-{
-	int idx;
-	if (!ade_get_args(L, "o", l_Event.Get(&idx)))
-		return ADE_RETURN_NIL;
-
-	if (idx < 0 || idx >= (int)Mission_events.size())
-		return ADE_RETURN_FALSE;
-
-	return ADE_RETURN_TRUE;
 }
-
-
-}
-}
-

@@ -383,7 +383,7 @@ void get_vector_data(ubyte *data, int *size, vec3d vec)
 }
 */
 // send the specified data packet to all players
-void multi_io_send(net_player *pl, ubyte *data, int len)
+void multi_io_send(net_player *pl, const ubyte *data, int len)
 {		
 	// invalid
 	if((pl == NULL) || (NET_PLAYER_NUM(pl) >= MAX_PLAYERS)){
@@ -420,7 +420,7 @@ void multi_io_send(net_player *pl, ubyte *data, int len)
 	pl->s_info.unreliable_buffer_size += len;
 }
 
-void multi_io_send_to_all(ubyte *data, int length, net_player *ignore)
+void multi_io_send_to_all(const ubyte *data, int length, const net_player *ignore)
 {	
 	int i;
 	Assert(MULTIPLAYER_MASTER);
@@ -471,7 +471,7 @@ void multi_io_send_force(net_player *pl)
 }
 
 // send the data packet to all players via their reliable sockets
-void multi_io_send_reliable(net_player *pl, ubyte *data, int len)
+void multi_io_send_reliable(net_player *pl, const ubyte *data, int len)
 {	
 	// invalid
 	if((pl == NULL) || (NET_PLAYER_NUM(pl) >= MAX_PLAYERS)){
@@ -508,7 +508,7 @@ void multi_io_send_reliable(net_player *pl, ubyte *data, int len)
 	pl->s_info.reliable_buffer_size += len;
 }
 
-void multi_io_send_to_all_reliable(ubyte* data, int length, net_player *ignore)
+void multi_io_send_to_all_reliable(const ubyte* data, int length, const net_player *ignore)
 {	
 	int i;
 	Assert(MULTIPLAYER_MASTER);
@@ -1728,7 +1728,7 @@ void send_leave_game_packet(short player_id, int kicked_reason, net_player *targ
 }
 
 // process a notification that a player has left the game
-void process_leave_game_packet(ubyte* data, header* hinfo)
+void process_leave_game_packet(ubyte* data, header* hinfo, bool reliable)
 {
 	int offset;
 	short deader_id;
@@ -1744,6 +1744,18 @@ void process_leave_game_packet(ubyte* data, header* hinfo)
 	// get the address of the guy who is to leave
 	GET_SHORT(deader_id);
 	PACKET_SET_SIZE();
+
+	// the game only sends leave packets reliably, so an unreliable one is forged
+	if (!reliable) {
+		nprintf(("Network", "Ignoring unreliable leave game packet for player %d\n", deader_id));
+		return;
+	}
+
+	// only the master announces other players leaving, so a client may only report itself
+	if ((Net_player->flags & NETINFO_FLAG_AM_MASTER) && (deader_id != hinfo->id)) {
+		nprintf(("Network", "Ignoring leave game packet for player %d sent by player %d\n", deader_id, hinfo->id));
+		return;
+	}
 
 	// determine who is dropping and printf out a notification
 	player_num = find_player_index(deader_id);
@@ -1820,20 +1832,8 @@ void process_leave_game_packet(ubyte* data, header* hinfo)
 		delete_player(player_num);
 	} else {
 		*/
+	// delete_player already takes the player off the standalone's lists
 	delete_player(player_num);	
-
-	// OSAPI GUI stuff (if standalone)
-	if (Game_mode & GM_STANDALONE_SERVER) {
-      // returns true if we should reset the standalone
-		if (std_remove_player(&Net_players[player_num])) {
-			nprintf(("Network", "Should reset!!\n"));
-			return;
-		}
-
-		// update these gui vals
-		std_connect_set_host_connect_status();
-		std_connect_set_connect_count();
-	}
 }
 
 //*********************************************************************************************************
@@ -2204,8 +2204,8 @@ void send_netgame_descript_packet(net_addr *addr, int code)
 	int packet_size = 0;
 
 	// Get this out of the way, because we don't want to waste our time if the addr is bad.
+	Assertion(addr != nullptr, "Net address not specified!");
 	if (addr == nullptr) {
-		UNREACHABLE("Net address not specified!");
 		return;
 	}
 
@@ -2507,7 +2507,7 @@ void process_netplayer_update_packet( ubyte *data, header *hinfo )
 #define EXTRA_DEATH_VAPORIZED		(1<<0)
 #define EXTRA_DEATH_WASHED			(1<<1)
 // send a packet indicating a ship has been killed
-void send_ship_kill_packet( object *objp, object *other_objp, float percent_killed, int self_destruct )
+void send_ship_kill_packet( const object *objp, const object *other_objp, float percent_killed, int self_destruct )
 {
 	int packet_size, model;
 	ubyte data[MAX_PACKET_SIZE], was_player, extra_death_info, vaporized;
@@ -2646,7 +2646,7 @@ void process_ship_kill_packet( ubyte *data, header *hinfo )
 	}
 
 	// maybe set wash_killed
-	if (extra_death_info & EXTRA_DEATH_VAPORIZED) {
+	if (extra_death_info & EXTRA_DEATH_WASHED) {
 		Ships[sobjp->instance].wash_killed = 1;
 	}
 
@@ -3044,14 +3044,13 @@ void process_cargo_hidden_packet( ubyte *data, header *hinfo )
 #define SFPF_TARGET_LOCKED		(1<<5)
 
 // send a packet indicating a secondary weapon was fired
-void send_secondary_fired_packet( ship *shipp, ushort starting_sig, int  /*starting_count*/, int num_fired, int allow_swarm )
+void send_secondary_fired_packet( ship *shipp, ushort starting_sig, tracking_info &tinfo, int num_fired, int allow_swarm )
 {
 	int packet_size, net_player_num;
 	ubyte data[MAX_PACKET_SIZE], sinfo, current_bank;
 	object *objp;
 	ushort target_net_signature;
 	int s_index;
-	ai_info *aip;
 
 	// Assert ( starting_count < UCHAR_MAX );
 
@@ -3063,8 +3062,6 @@ void send_secondary_fired_packet( ship *shipp, ushort starting_sig, int  /*start
 			return;
 		}
 	}
-
-	aip = &Ai_info[shipp->ai_index];
 
 	current_bank = (ubyte)shipp->weapons.current_secondary_bank;
 	Assert( (current_bank < MAX_SHIP_SECONDARY_BANKS) );
@@ -3086,7 +3083,7 @@ void send_secondary_fired_packet( ship *shipp, ushort starting_sig, int  /*start
 		sinfo |= SFPF_DUAL_FIRE;
 	}
 
-	if ( aip->current_target_is_locked ){
+	if ( tinfo.locked ){
 		sinfo |= SFPF_TARGET_LOCKED;
 	}
 
@@ -3095,14 +3092,14 @@ void send_secondary_fired_packet( ship *shipp, ushort starting_sig, int  /*start
 	// add the ship's target and any targeted subsystem
 	target_net_signature = 0;
 	s_index = -1;
-	if ( aip->target_objnum != -1) {
-		target_net_signature = Objects[aip->target_objnum].net_signature;
-		if ( (Objects[aip->target_objnum].type == OBJ_SHIP) && (aip->targeted_subsys != NULL) ) {
-			s_index = ship_get_subsys_index( aip->targeted_subsys );
+	if (tinfo.objnum != -1) {
+		target_net_signature = Objects[tinfo.objnum].net_signature;
+		if ( (Objects[tinfo.objnum].type == OBJ_SHIP) && (tinfo.subsys != nullptr) ) {
+			s_index = ship_get_subsys_index( tinfo.subsys );
 		}
 
-		if ( Objects[aip->target_objnum].type == OBJ_WEAPON ) {
-			Assert(Weapon_info[Weapons[Objects[aip->target_objnum].instance].weapon_info_index].wi_flags[Weapon::Info_Flags::Bomb]);
+		if ( Objects[tinfo.objnum].type == OBJ_WEAPON ) {
+			Assert(Weapon_info[Weapons[Objects[tinfo.objnum].instance].weapon_info_index].wi_flags[Weapon::Info_Flags::Bomb]);
 		}
 
 	}
@@ -3137,6 +3134,11 @@ void send_secondary_fired_packet( ship *shipp, ushort starting_sig, int  /*start
 
 	// if this is a rollback shot, the firing player does not need this packet.
 	if (multi_ship_record_get_rollback_wep_mode()) {
+		return;
+	}
+
+	// if this is a dumbfire weapon then skip it since it's client fired
+	if ( !Weapon_info[shipp->weapons.secondary_bank_weapons[current_bank]].is_homing() ) {
 		return;
 	}
 
@@ -3247,7 +3249,7 @@ void process_secondary_fired_packet(ubyte* data, header* hinfo, int from_player)
 		aip->target_objnum = OBJ_INDEX(target_objp);
 
 		if ( (t_subsys != -1) && (target_objp->type == OBJ_SHIP) ) {
-			aip->targeted_subsys = ship_get_indexed_subsys( &Ships[target_objp->instance], t_subsys);
+			aip->targeted_subsys = multi_get_indexed_subsys( &Ships[target_objp->instance], t_subsys);
 		}
 	}
 
@@ -3315,7 +3317,7 @@ void process_countermeasure_fired_packet( ubyte *data, header *hinfo )
 }
 
 // send a packet indicating that a turret has been fired
-void send_turret_fired_packet( int ship_objnum, int subsys_index, int weapon_objnum )
+void send_turret_fired_packet( int ship_objnum, int subsys_index, int weapon_objnum, float dist_to_target, float target_radius, float target_forward_speed )
 {
 	int packet_size;
 	ushort pnet_signature;
@@ -3370,6 +3372,12 @@ void send_turret_fired_packet( int ship_objnum, int subsys_index, int weapon_obj
 	else {
 		ADD_FLOAT(ZERO_VALUE);
 	}
+
+	ADD_FLOAT(dist_to_target);
+
+	ADD_FLOAT(target_radius);
+
+	ADD_FLOAT(target_forward_speed);
 	
 	multi_io_send_to_all(data, packet_size);
 
@@ -3390,6 +3398,9 @@ void process_turret_fired_packet( ubyte *data, header *hinfo )
 	ubyte has_sig = 0;
 	ship *shipp;
 	float angle1, angle2;
+	float dist_to_target;
+	float target_radius;
+	float target_forward_speed;
 
 	// get the data for the turret fired packet
 	offset = HEADER_LENGTH;	
@@ -3405,6 +3416,9 @@ void process_turret_fired_packet( ubyte *data, header *hinfo )
 	GET_SHORT( turret_index );
 	GET_FLOAT( angle1 );
 	GET_FLOAT( angle2 );
+	GET_FLOAT( dist_to_target );
+	GET_FLOAT( target_radius );
+	GET_FLOAT( target_forward_speed );
 	PACKET_SET_SIZE();				// move our counter forward the number of bytes we have read
 
 	// if we don't have a valid weapon index then bail
@@ -3425,12 +3439,13 @@ void process_turret_fired_packet( ubyte *data, header *hinfo )
 	}
 
 	// make an orientation matrix from the o_fvec
-	vm_vector_2_matrix(&orient, &o_fvec, NULL, NULL);
+	// NOTE: o_fvec is NOT normalized due to pack/unpack altering values!
+	vm_vector_2_matrix(&orient, &o_fvec, nullptr, nullptr);
 
 	// find this turret, and set the position of the turret that just fired to be where it fired.  Quite a
 	// hack, but should be suitable.
 	shipp = &Ships[objp->instance];
-	ssp = ship_get_indexed_subsys( shipp, turret_index );
+	ssp = multi_get_indexed_subsys( shipp, turret_index );
 	if(ssp == NULL){
 		return;
 	}
@@ -3448,12 +3463,19 @@ void process_turret_fired_packet( ubyte *data, header *hinfo )
 	// get the world position of the weapon
 	ship_get_global_turret_info(objp, ssp->system_info, &pos, &temp);
 
+	auto launch_curve_data = WeaponLaunchCurveData {
+		ssp->system_info->turret_num_firing_points,
+		dist_to_target,
+		target_radius,
+		target_forward_speed,
+	};
+
 	// create the weapon object
 	if(wnet_signature != 0){		
 		multi_set_network_signature( wnet_signature, MULTI_SIG_NON_PERMANENT );
 	}
 
-	weapon_objnum = weapon_create( &pos, &orient, wid, OBJ_INDEX(objp), -1, 1, 0, 0.0f, ssp);
+	weapon_objnum = weapon_create( &pos, &orient, wid, OBJ_INDEX(objp), -1, true, false, nullptr, -1, -1, launch_curve_data);
 
 	if (weapon_objnum != -1) {
 		if ( Weapon_info[wid].launch_snd.isValid() ) {
@@ -3935,22 +3957,6 @@ void process_ingame_nak(ubyte *data, header *hinfo)
 	}	
 }
 
-// If the end_mission SEXP has been used tell clients to skip straight to the debrief screen
-void send_force_end_mission_packet()
-{
-	ubyte data[MAX_PACKET_SIZE];
-	int packet_size;
-	
-	packet_size = 0;
-	BUILD_HEADER(FORCE_MISSION_END);	
-
-	if (Net_player->flags & NETINFO_FLAG_AM_MASTER)
-	{	
-		// tell everyone to leave the game		
-		multi_io_send_to_all_reliable(data, packet_size);
-	}
-}
-
 // process a packet indicating that we should jump straight to the debrief screen
 void process_force_end_mission_packet(ubyte * /*data*/, header *hinfo)
 {
@@ -3960,13 +3966,13 @@ void process_force_end_mission_packet(ubyte * /*data*/, header *hinfo)
  	
 	PACKET_SET_SIZE();
 
-	ml_string("Receiving force end mission packet");
-
-	// Since only the server sends out these packets it should never receive one
-	Assert (!(Net_player->flags & NETINFO_FLAG_AM_MASTER)); 
-	
-	multi_handle_sudden_mission_end();
-	send_debrief_event();
+	// TODO: Obsolete packet - Remove on next multi bump
+	//
+	// This method of ending a mission was horribly broken and skipped over a
+	// lot of necessary state changes resulting in broken standalone net traffic
+	//
+	// We need to support receiving this packet for compatibility sake, but it
+	// should be removed on the next multi bump (as noted in #6927)
 }
 
 // send a packet telling players to end the mission
@@ -4045,9 +4051,17 @@ void process_endgame_packet(ubyte * /*data*/, header *hinfo)
 		// do any special processing for being in a state other than the gameplay state
 		multi_handle_state_special();
 
+		// If end-mission fired via SEXP, enter debrief immediately (skipping warp-out).
+		// Stats have already been received via multi_broadcast_stats() which send_endgame_packet()
+		// calls before sending this packet, so scoring_level_close() will see correct kill data.
+		if (Multi_sexp_end_mission_pending) {
+			Multi_sexp_end_mission_pending = false;
+			send_debrief_event();
+		}
+
 		// make sure we're not already in the debrief state
 		if((gameseq_get_state() != GS_STATE_DEBRIEF) && (gameseq_get_state() != GS_STATE_MULTI_DOGFIGHT_DEBRIEF)){
-			multi_warpout_all_players();			
+			multi_warpout_all_players();
 		}
 	}	
 }
@@ -4497,8 +4511,8 @@ void process_player_order_packet(ubyte *data, header *hinfo)
 	// check to see if the type of order is a reinforcement call.  If so, intercept it, and
 	// then call them in.
 	if ( type == SQUAD_MSG_REINFORCEMENT ) {
-		Assert( (index >= 0) && (index < Num_reinforcements) );
-		hud_squadmsg_call_reinforcement(index, player_num);
+		Assert(Reinforcements.in_bounds(index));
+		hud_squadmsg_call_reinforcement(Reinforcements[index], player_num);
 		return;
 	}
 
@@ -4513,9 +4527,8 @@ void process_player_order_packet(ubyte *data, header *hinfo)
 	}
 
 	targeted_subsys = NULL;
-	if ( t_subsys != -1 ) {
-		Assert( target_objp != NULL );
-		targeted_subsys = ship_get_indexed_subsys( &Ships[target_objp->instance], t_subsys);
+	if ( (t_subsys != -1) && (target_objp->type == OBJ_SHIP) ) {
+		targeted_subsys = multi_get_indexed_subsys( &Ships[target_objp->instance], t_subsys);
 	}
 
 	// save and restore the target objnum and targeted subsystem so that we don't mess up other things
@@ -4667,9 +4680,9 @@ void process_subsystem_destroyed_packet( ubyte *data, header *hinfo )
 		shipp = &Ships[objp->instance];
 
 		// call to get the pointer to the subsystem we should be working on
-		subsysp = ship_get_indexed_subsys( shipp, (int)uindex );
+		subsysp = multi_get_indexed_subsys( shipp, (int)uindex );
 		if (subsysp == NULL) {
-			nprintf(("Network", "Could not find subsys %d for ship %s to process as being destroyed\n", (int)uindex, shipp->ship_name ));
+			nprintf(("Network", "Could not find subsystem %d of %d on ship %s (%s) to destroy\n", (int)uindex, ship_get_num_subsys(shipp), shipp->ship_name, Ship_info[shipp->ship_info_index].name));
 			PACKET_SET_SIZE();
 			return;
 		}
@@ -4744,9 +4757,9 @@ void process_subsystem_cargo_revealed_packet( ubyte *data, header *hinfo )
 	shipp = &Ships[objp->instance];
 
 	// call to get the pointer to the subsystem we should be working on
-	subsysp = ship_get_indexed_subsys( shipp, (int)uindex );
+	subsysp = multi_get_indexed_subsys( shipp, (int)uindex );
 	if (subsysp == NULL) {
-		nprintf(("Network", "Could not find subsys for ship %s for cargo revealed\n", Ships[objp->instance].ship_name ));
+		nprintf(("Network", "Could not find subsystem %d of %d on ship %s (%s) to reveal cargo\n", (int)uindex, ship_get_num_subsys(shipp), shipp->ship_name, Ship_info[shipp->ship_info_index].name));
 		return;
 	}
 
@@ -4813,9 +4826,9 @@ void process_subsystem_cargo_hidden_packet( ubyte *data, header *hinfo )
 	shipp = &Ships[objp->instance];
 
 	// call to get the pointer to the subsystem we should be working on
-	subsysp = ship_get_indexed_subsys( shipp, (int)uindex );
+	subsysp = multi_get_indexed_subsys( shipp, (int)uindex );
 	if (subsysp == NULL) {
-		nprintf(("Network", "Could not find subsys for ship %s for cargo hidden\n", Ships[objp->instance].ship_name ));
+		nprintf(("Network", "Could not find subsystem %d of %d on ship %s (%s) to hide cargo\n", (int)uindex, ship_get_num_subsys(shipp), shipp->ship_name, Ship_info[shipp->ship_info_index].name));
 		return;
 	}
 
@@ -5146,10 +5159,10 @@ void send_ai_info_update_packet( object *objp, char what, object * other_objp )
 
 		// for orders, we only need to send a little bit of information here.  Be sure that the
 		// first order for this ship is active
-		Assert( (aip->active_goal != AI_GOAL_NONE) && (aip->active_goal != AI_ACTIVE_GOAL_DYNAMIC) );
+		Assert( (aip->active_goal != AI_ACTIVE_GOAL_NONE) && (aip->active_goal != AI_ACTIVE_GOAL_DYNAMIC) );
 		aigp = &aip->goals[aip->active_goal];
 
-		ADD_INT( aigp->ai_mode );
+		ADD_INT( static_cast<int>(aigp->ai_mode) );
 		ADD_INT( aigp->ai_submode );
 
 		shipnum = -1;
@@ -5167,7 +5180,7 @@ void send_ai_info_update_packet( object *objp, char what, object * other_objp )
 		ADD_USHORT( other_signature );
 
 		// for docking, add the dock and dockee index
-		if (aigp->ai_mode & (AI_GOAL_DOCK | AI_GOAL_REARM_REPAIR)) {
+		if (aigp->ai_mode == AI_GOAL_DOCK || aigp->ai_mode == AI_GOAL_REARM_REPAIR) {
 			Assert(aigp->flags[AI::Goal_Flags::Dockee_index_valid] && aigp->flags[AI::Goal_Flags::Docker_index_valid]);
 			Assert( (aigp->docker.index >= 0) && (aigp->docker.index < UCHAR_MAX) );
 			Assert( (aigp->dockee.index >= 0) && (aigp->dockee.index < UCHAR_MAX) );
@@ -5192,7 +5205,8 @@ void send_ai_info_update_packet( object *objp, char what, object * other_objp )
 void process_ai_info_update_packet( ubyte *data, header *hinfo)
 {
 	int offset = HEADER_LENGTH;
-	int mode, submode;
+	ai_goal_mode mode;
+	int int_mode, submode;
 	ushort net_signature, other_net_signature;
 	object *objp, *other_objp;
 	ai_info *aip;
@@ -5237,10 +5251,12 @@ void process_ai_info_update_packet( ubyte *data, header *hinfo)
 		break;
 
 	case AI_UPDATE_ORDERS:
-		GET_INT( mode );
+		GET_INT( int_mode );
+		mode = int_to_ai_goal_mode(int_mode);
 		GET_INT( submode );
 		GET_USHORT( other_net_signature );
-		if ( mode & (AI_GOAL_DOCK|AI_GOAL_REARM_REPAIR) ) {
+
+		if ( mode == AI_GOAL_DOCK || mode == AI_GOAL_REARM_REPAIR ) {
 			GET_DATA(docker_index);
 			GET_DATA(dockee_index);
 		}
@@ -5257,7 +5273,7 @@ void process_ai_info_update_packet( ubyte *data, header *hinfo)
 		aigp->ai_submode = submode;
 
 		// for docking, add the docker and dockee index to the active goal
-		if ( mode & (AI_GOAL_DOCK|AI_GOAL_REARM_REPAIR) ) {
+		if ( mode == AI_GOAL_DOCK || mode == AI_GOAL_REARM_REPAIR ) {
 			aigp->docker.index = docker_index;
 			aigp->dockee.index = dockee_index;
 			aigp->flags.set(AI::Goal_Flags::Dockee_index_valid);
@@ -5275,7 +5291,7 @@ void process_ai_info_update_packet( ubyte *data, header *hinfo)
 			// special case for destroy subsystem -- get the ai_info pointer to our target ship
 			// so that we can properly set up what subsystem this ship is attacking.
 			if ( (mode == AI_GOAL_DESTROY_SUBSYSTEM ) && (submode >= 0) )
-				aip->targeted_subsys = ship_get_indexed_subsys( &Ships[other_objp->instance], submode);
+				aip->targeted_subsys = multi_get_indexed_subsys( &Ships[other_objp->instance], submode);
 		}
 
 		break;
@@ -6552,11 +6568,13 @@ void send_player_stats_block_packet(net_player *pl, int stats_code, net_player *
 	
 	// kill information - alltime
 	switch(stats_code){
-	case STATS_ALLTIME:	
+	case STATS_ALLTIME:
 		// alltime kills
+		// Wire protocol packs offset/count as USHORT; bump to wider field if ship_info_size() ever exceeds USHRT_MAX.
+		Assertion(sc->kills.size() <= USHRT_MAX, "ship_info_size() exceeds STATS_ALLTIME_KILLS packet's USHORT field width");
 		idx = 0;
-		while (idx < MAX_SHIP_CLASSES) {
-			send_player_stats_block_packet(pl, STATS_ALLTIME_KILLS, target, idx, MAX_SHIP_CLASSES-idx);
+		while (idx < sz2i(sc->kills.size())) {
+			send_player_stats_block_packet(pl, STATS_ALLTIME_KILLS, target, idx, sz2i(sc->kills.size())-idx);
 			idx += MAX_SHIPS_PER_PACKET;
 		}
 
@@ -6588,11 +6606,12 @@ void send_player_stats_block_packet(net_player *pl, int stats_code, net_player *
 		ADD_INT(sc->last_backup);  // should be 32-bit value - taylor
 		break;
 
-	case STATS_MISSION:	
-		// mission OKkills	
+	case STATS_MISSION:
+		// mission OKkills
+		Assertion(sc->m_okKills.size() <= USHRT_MAX, "ship_info_size() exceeds STATS_MISSION_CLASS_KILLS packet's USHORT field width");
 		idx = 0;
-		while (idx < MAX_SHIP_CLASSES) {
-			send_player_stats_block_packet(pl, STATS_MISSION_CLASS_KILLS, target, idx, MAX_SHIP_CLASSES-idx);
+		while (idx < sz2i(sc->m_okKills.size())) {
+			send_player_stats_block_packet(pl, STATS_MISSION_CLASS_KILLS, target, idx, sz2i(sc->m_okKills.size())-idx);
 			idx += MAX_SHIPS_PER_PACKET;
 		}
 	
@@ -6635,7 +6654,7 @@ void send_player_stats_block_packet(net_player *pl, int stats_code, net_player *
 		ADD_USHORT(static_cast<ushort>(offset));
 		ADD_USHORT(static_cast<ushort>(len));
 
-		for (idx = offset; idx < len; idx++) {
+		for (idx = offset; idx < offset + len; idx++) {
 			ADD_INT(sc->m_okKills[idx]);
 		}
 		break;
@@ -6646,7 +6665,7 @@ void send_player_stats_block_packet(net_player *pl, int stats_code, net_player *
 		ADD_USHORT(static_cast<ushort>(offset));
 		ADD_USHORT(static_cast<ushort>(len));
 
-		for (idx = offset; idx < len; idx++) {
+		for (idx = offset; idx < offset + len; idx++) {
 			ADD_INT(sc->kills[idx]);
 		}
 		break;
@@ -6708,7 +6727,7 @@ void process_player_stats_block_packet(ubyte *data, header *hinfo)
 		for (idx = si_offset; idx < si_offset+si_count; idx++) {
 			GET_INT(i_tmp);
 
-			if (idx < MAX_SHIP_CLASSES) {
+			if (sc->kills.in_bounds(idx)) {
 				sc->kills[idx] = i_tmp;
 			}
 		}
@@ -6721,7 +6740,7 @@ void process_player_stats_block_packet(ubyte *data, header *hinfo)
 		for (idx = si_offset; idx < si_offset+si_count; idx++) {
 			GET_INT(i_tmp);
 
-			if (idx < MAX_SHIP_CLASSES) {
+			if (sc->m_okKills.in_bounds(idx)) {
 				sc->m_okKills[idx] = i_tmp;
 			}
 		}
@@ -6980,7 +6999,8 @@ void process_asteroid_info( ubyte *data, header *hinfo )
 		
 		// if we know the other object is a weapon, then do a weapon hit to kill the weapon
 		if ( other_objp && (other_objp->type == OBJ_WEAPON) ){
-			weapon_hit( other_objp, objp, &hitpos );
+			bool armed = weapon_hit( other_objp, objp, &hitpos );
+			maybe_play_conditional_impacts({}, other_objp, objp, armed, -1, &hitpos);
 		}
 		break;
 	}
@@ -7188,11 +7208,11 @@ void send_client_update_packet(net_player *pl)
 		}
 		ADD_DATA( percent );
 
-		n_quadrants = (ubyte)objp->n_quadrants;
+		n_quadrants = static_cast<ubyte>(objp->shield_quadrant.size());
 		ADD_DATA( n_quadrants );
-		for (i = 0; i < n_quadrants; i++ ) {
-			percent = (ubyte)(objp->shield_quadrant[i] / shield_get_max_quad(objp) * 100.0f);
-
+		float max_quad = shield_get_max_quad(objp);
+		for (float quadrant: objp->shield_quadrant) {
+			percent = static_cast<ubyte>(quadrant / max_quad * 100.0f);
 			ADD_DATA( percent );
 		}
 
@@ -7324,11 +7344,10 @@ void process_client_update_packet(ubyte *data, header *hinfo)
 			fl_val = hull_percent * shipp->ship_max_hull_strength / 100.0f;
 			objp->hull_strength = fl_val;
 
+			float max_quad = shield_get_max_quad(objp);
 			for ( i = 0; i < n_quadrants; i++ ) {
-				if (i < objp->n_quadrants) {
-					fl_val = (shield_percent[i] * shield_get_max_quad(objp) / 100.0f);
-					objp->shield_quadrant[i] = fl_val;
-				}
+				fl_val = (shield_percent[i] * max_quad / 100.0f);
+				objp->shield_quadrant[i] = fl_val;
 			}
 
 			// for sanity, be sure that the number of susbystems that I read in matches the player.  If not,
@@ -7600,7 +7619,7 @@ void process_homing_weapon_info( ubyte *data, header *hinfo )
 	if ( homing_object->type == OBJ_WEAPON ) {
 		auto flags_check = Weapon_info[Weapons[homing_object->instance].weapon_info_index].wi_flags;
 
-		if ( !((flags_check[Weapon::Info_Flags::Bomb, Weapon::Info_Flags::Cmeasure])) ) {
+		if (flags_check.none_of(Weapon::Info_Flags::Bomb, Weapon::Info_Flags::Cmeasure)) {
 			nprintf(("Network", "Homing object is invalid for homing update\n"));
 			return;
 		}
@@ -7612,13 +7631,13 @@ void process_homing_weapon_info( ubyte *data, header *hinfo )
 	wp->target_sig = homing_object->signature;
 	wp->homing_pos = homing_goal;
 
-	if ( h_subsys != -1 ) {
-		Assert( homing_object->type == OBJ_SHIP );
-		wp->homing_subsys = ship_get_indexed_subsys( &Ships[homing_object->instance], h_subsys);
+	if ( (h_subsys != -1) && (homing_object->type == OBJ_SHIP) ) {
+		wp->homing_subsys = multi_get_indexed_subsys( &Ships[homing_object->instance], h_subsys);
 	}
 
 	if (flags & HWIF_BIG_UPDATE) {
-		wp->creation_time = Missiontime + missile_lifetime;
+		// the sender packed the missile's age, so walk creation_time back from now to recover it
+		wp->creation_time = Missiontime - missile_lifetime;
 		weapon_objp->pos = missile_pos;
 		weapon_objp->orient = orient_in;
 		wp->launch_speed = launch_speed;
@@ -7693,7 +7712,7 @@ void process_reinforcement_avail( ubyte *data, header *hinfo )
 	PACKET_SET_SIZE();
 
 	// sanity check for a valid reinforcement number
-	if ( (rnum >= 0) && (rnum < Num_reinforcements) ) {
+	if (Reinforcements.in_bounds(rnum)) {
 		Reinforcements[rnum].flags |= RF_IS_AVAILABLE;
 	}
 }
@@ -7833,7 +7852,7 @@ void send_non_homing_fired_packet(ship* shipp, int banks_or_number_of_missiles_f
 
 	// We need the time elpased, so send the last frame we got from the server and how much time has happened since then.
 	int last_received_frame = multi_client_lookup_frame_idx();
-	auto time_elapsed = static_cast<ushort>(timestamp_since(multi_client_lookup_frame_timestamp()));
+	auto time_elapsed = static_cast<ushort>(Multi_Timing_Info.get_current_time() - multi_client_lookup_frame_timestamp());
 
 	ADD_INT(last_received_frame);
 	ADD_USHORT(time_elapsed);
@@ -7927,7 +7946,7 @@ void process_non_homing_fired_packet(ubyte* data, header* hinfo)
 
 	object* objp_ref = multi_get_network_object(target_ref);
 
-	if (objp_ref == nullptr || objp_ref->type != OBJ_SHIP) {
+	if ((Is_standalone && !Multi_options_g.std_rollback) || !objp_ref || (objp_ref->type != OBJ_SHIP)) {
 		// new way failed, use the old new way.
 
 		if (objp_ref != nullptr){
@@ -8076,8 +8095,8 @@ void process_animation_triggered_packet(ubyte* data, header* hinfo) {
 	if (animation != animation::ModelAnimationSet::s_animationById.end()) {
 		if (special_mode == 0) {
 			//with the above exit condition, this guarantees a non-null objp
-			int model_instance_num = object_get_model_instance(objp);
-			if(model_instance_num > -1)
+			int model_instance_num = object_get_model_instance_num(objp);
+			if (model_instance_num >= 0)
 				animation->second->start(model_get_instance(model_instance_num), direction, forced, instant, pause, &delay);
 		}
 		else {
@@ -8361,9 +8380,15 @@ void process_beam_fired_packet(ubyte *data, header *hinfo)
 	fire_info.target = multi_get_network_object(target_sig);
 	fire_info.burst_index = 0;
 
-	if ( fire_info.target && (target_subsys_index >= 0) ) {
+	// the weapon class arrives over the network, so validate it before using it to index Weapon_info
+	if (!Weapon_info.in_bounds(fire_info.beam_info_index)) {
+		nprintf(("Network", "Received invalid weapon class %d for BEAM weapon!\n", fire_info.beam_info_index));
+		return;
+	}
+
+	if ( fire_info.target && (target_subsys_index >= 0) && (fire_info.target->type == OBJ_SHIP) ) {
 		ship *targetp = &Ships[fire_info.target->instance];
-		fire_info.target_subsys = ship_get_indexed_subsys(targetp, target_subsys_index);
+		fire_info.target_subsys = multi_get_indexed_subsys(targetp, target_subsys_index);
 	}
 
 	if ( fire_info.shooter && (fire_info.shooter->type == OBJ_SHIP) ) {
@@ -8373,12 +8398,14 @@ void process_beam_fired_packet(ubyte *data, header *hinfo)
 			Assertion(bank >= 0, "Fighter BEAM bank is invalid!");
 			Assertion(point >= 0, "Fighter BEAM point is invalid!");
 
-			if ( (bank < 0) || (point < 0) ) {
+			polymodel *pm = model_get( Ship_info[shipp->ship_info_index].model_num );
+
+			// the bank and point also arrive over the network, so validate them against the model
+			if ( (bank < 0) || (bank >= pm->n_guns) || (point < 0) || (point >= pm->gun_banks[bank].num_slots) ) {
 				nprintf(("Network", "Couldn't get firing point for fighter BEAM weapon!\n"));
 				return;
 			}
 
-			polymodel *pm = model_get( Ship_info[shipp->ship_info_index].model_num );
 			float field_of_fire = Weapon_info[fire_info.beam_info_index].field_of_fire;
 
 			fire_info.local_fire_postion = pm->gun_banks[bank].pnt[point];
@@ -8389,7 +8416,7 @@ void process_beam_fired_packet(ubyte *data, header *hinfo)
 			shipp->beam_sys_info.model_num = Ship_info[shipp->ship_info_index].model_num;
 			shipp->beam_sys_info.turret_gun_sobj = pm->detail[0];
 			shipp->beam_sys_info.turret_num_firing_points = 1;
-			shipp->beam_sys_info.turret_fov = cosf((field_of_fire != 0.0f) ? field_of_fire : 180);
+			shipp->beam_sys_info.turret_fov = cosf(fl_radians((field_of_fire != 0.0f) ? field_of_fire : 180.0f) / 2.0f);
 			shipp->beam_sys_info.pnt = fire_info.local_fire_postion;
 			shipp->beam_sys_info.turret_firing_point[0] = fire_info.local_fire_postion;
 
@@ -8402,7 +8429,7 @@ void process_beam_fired_packet(ubyte *data, header *hinfo)
 			fire_info.bank = bank;
 			fire_info.point = point;
 		} else if (shooter_subsys_index >= 0) {
-			fire_info.turret = ship_get_indexed_subsys(shipp, shooter_subsys_index);
+			fire_info.turret = multi_get_indexed_subsys(shipp, shooter_subsys_index);
 		}
 	}
 
@@ -8618,7 +8645,7 @@ void process_weapon_detonate_packet(ubyte *data, header *hinfo)
 }	
 
 // flak fired packet
-void send_flak_fired_packet(int ship_objnum, int subsys_index, int weapon_objnum, float flak_range)
+void send_flak_fired_packet(int ship_objnum, int subsys_index, int weapon_objnum, float flak_range, float dist_to_target, float target_radius, float target_forward_speed)
 {
 	int packet_size;
 	ushort pnet_signature;
@@ -8666,6 +8693,12 @@ void send_flak_fired_packet(int ship_objnum, int subsys_index, int weapon_objnum
 		ADD_FLOAT(ZERO_VALUE);
 	}
 	ADD_FLOAT( flak_range );
+
+	ADD_FLOAT( dist_to_target );
+
+	ADD_FLOAT( target_radius );
+
+	ADD_FLOAT( target_forward_speed );
 	
 	multi_io_send_to_all(data, packet_size);
 
@@ -8685,6 +8718,9 @@ void process_flak_fired_packet(ubyte *data, header *hinfo)
 	ship *shipp;
 	float angle1, angle2;
 	float flak_range;
+	float dist_to_target;
+	float target_radius;
+	float target_forward_speed;
 
 	// get the data for the turret fired packet
 	offset = HEADER_LENGTH;		
@@ -8695,6 +8731,9 @@ void process_flak_fired_packet(ubyte *data, header *hinfo)
 	GET_FLOAT( angle1 );
 	GET_FLOAT( angle2 );
 	GET_FLOAT( flak_range );
+	GET_FLOAT( dist_to_target );
+	GET_FLOAT( target_radius );
+	GET_FLOAT( target_forward_speed );
 	PACKET_SET_SIZE();				// move our counter forward the number of bytes we have read
 
 	// if we don't have a valid weapon index then bail
@@ -8715,12 +8754,13 @@ void process_flak_fired_packet(ubyte *data, header *hinfo)
 	}
 
 	// make an orientation matrix from the o_fvec
-	vm_vector_2_matrix(&orient, &o_fvec, NULL, NULL);
+	// NOTE: o_fvec is NOT normalized due to pack/unpack altering values!
+	vm_vector_2_matrix(&orient, &o_fvec, nullptr, nullptr);
 
 	// find this turret, and set the position of the turret that just fired to be where it fired.  Quite a
 	// hack, but should be suitable.
 	shipp = &Ships[objp->instance];
-	ssp = ship_get_indexed_subsys( shipp, turret_index );
+	ssp = multi_get_indexed_subsys( shipp, turret_index );
 	if(ssp == NULL){
 		return;
 	}
@@ -8737,18 +8777,40 @@ void process_flak_fired_packet(ubyte *data, header *hinfo)
 	// get the world position of the weapon
 	ship_get_global_turret_info(objp, ssp->system_info, &pos, &dir);
 
+	auto launch_curve_data = WeaponLaunchCurveData {
+		ssp->system_info->turret_num_firing_points,
+		dist_to_target,
+		target_radius,
+		target_forward_speed,
+	};
+
 	// create the weapon object	
-	weapon_objnum = weapon_create( &pos, &orient, wid, OBJ_INDEX(objp), -1, 1, 0, 0.0f, ssp);
+	weapon_objnum = weapon_create( &pos, &orient, wid, OBJ_INDEX(objp), -1, true, false, nullptr, -1, -1, launch_curve_data);
 	if (weapon_objnum != -1) {
-		if ( Weapon_info[wid].launch_snd.isValid() ) {
+		const weapon_info& wip = Weapon_info[wid];
+		if ( wip.launch_snd.isValid() ) {
 			snd_play_3d( gamesnd_get_game_sound(Weapon_info[wid].launch_snd), &pos, &View_position );
 		}
 
-		// create a muzzle flash from a flak gun based upon firing position and weapon type
-		mflash_create(&pos, &dir, &objp->phys_info, Weapon_info[wid].muzzle_flash);
+		object& wp_obj = Objects[weapon_objnum];
+		const weapon& wp = Weapons[wp_obj.instance];
+
+		if (wip.muzzle_effect.isValid()) {
+			float radius_mult = 1.f;
+			if (wip.render_type == WRT_LASER) {
+				radius_mult = wip.weapon_curves.get_output(weapon_info::WeaponCurveOutputs::LASER_RADIUS_MULT, wp, &wp.modular_curves_instance);
+			}
+			//spawn particle effect
+			auto particleSource = particle::ParticleManager::get()->createSource(wip.muzzle_effect);
+			//This could potentially be attached to the ship, but might look weird if the spawn position of the weapon is ever interpolated away from the ship's barrel.
+			particleSource->setHost(std::make_unique<EffectHostVector>(pos, orient, objp->phys_info.vel));
+			particleSource->setTriggerRadius(wp_obj.radius * radius_mult);
+			particleSource->setTriggerVelocity(vm_vec_mag_quick(&wp_obj.phys_info.vel));
+			particleSource->finishCreation();
+		}
 
 		// set its range explicitly - make it long enough so that it's guaranteed to still exist when the server tells us it blew up
-		flak_set_range(&Objects[weapon_objnum], (float)flak_range);
+		flak_set_range(&wp_obj, (float)flak_range);
 	}
 }
 
@@ -8756,7 +8818,7 @@ void process_flak_fired_packet(ubyte *data, header *hinfo)
 #define GET_NORM_VEC(d) do { char vnorm[3]; memcpy(vnorm, data+offset, 3); d.x = (float)vnorm[0] / 127.0f; d.y = (float)vnorm[1] / 127.0f; d.z = (float)vnorm[2] / 127.0f; } while(false);
 
 // player pain packet
-void send_player_pain_packet(net_player *pl, int weapon_info_index, float damage, vec3d *force, vec3d *hitpos, int quadrant_num)
+void send_player_pain_packet(net_player *pl, int weapon_info_index, float damage, const vec3d *force, const vec3d *hitpos, int quadrant_num)
 {
 	ubyte data[MAX_PACKET_SIZE];
 	short windex;
@@ -8788,7 +8850,7 @@ void send_player_pain_packet(net_player *pl, int weapon_info_index, float damage
 	multi_rate_add(1, "pai", packet_size);
 }	
 
-void process_player_pain_packet(ubyte *data, header *hinfo)
+void process_player_pain_packet(const ubyte *data, header *hinfo)
 {
 	int offset;
 	short windex = 0;
@@ -9098,6 +9160,23 @@ void process_sexp_packet(ubyte *data, header *hinfo)
 	ubyte received_packet[MAX_PACKET_SIZE]; 
 
 	GET_USHORT(num_ubytes);
+
+	// only the server sends SEXP packets, so one arriving at the server did not come from the game
+	if (MULTIPLAYER_MASTER) {
+		nprintf(("Network", "Ignoring SEXP packet received by the server from player %d\n", hinfo->id));
+		offset += num_ubytes;
+		PACKET_SET_SIZE();
+		return;
+	}
+
+	// the server never sends a length outside these bounds, and GET_DATA_BLOCK asserts on zero
+	if ((num_ubytes < MIN_SEXP_PACKET_SIZE) || (num_ubytes > SEXP_MAX_PACKET_SIZE)) {
+		nprintf(("Network", "Ignoring SEXP packet with a length of %d\n", num_ubytes));
+		offset += num_ubytes;
+		PACKET_SET_SIZE();
+		return;
+	}
+
 	GET_DATA_BLOCK(received_packet, num_ubytes);
 
 	PACKET_SET_SIZE();

@@ -2,8 +2,12 @@
 #include "graphics/grinternal.h"
 #include "graphics/2d.h"
 #include "graphics/material.h"
+#include "graphics/shadows.h"
 #include "globalincs/systemvars.h"
 #include "cmdline/cmdline.h"
+
+#define MODEL_SDR_FLAG_MODE_CPP
+#include "def_files/data/effects/model_shader_flags.h"
 
 gr_alpha_blend material_determine_blend_mode(int base_bitmap, bool blending)
 {
@@ -180,6 +184,17 @@ void material_set_batched_bitmap(batched_bitmap_material* mat_info, int base_tex
 	material_set_unlit(mat_info, base_tex, alpha, true, true);
 
 	mat_info->set_color_scale(color_scale);
+
+	// When an additive batched bitmap (e.g. a model glowpoint) is drawn into a render target, its
+	// texture typically has no alpha channel, so the sampled alpha is 1 everywhere. Additive alpha
+	// blending then inflates the target's alpha to opaque across the whole sprite quad, even where
+	// the RGB is ~black. Because these render targets are later straight-alpha composited (e.g. the
+	// SCPUI 3D ship/weapon select preview), those dark regions show up as opaque black squares. Skip
+	// alpha writes in that case so the target's coverage (the opaque model silhouette) is preserved.
+	// Normal screen rendering (rendering_to_texture == -1) is unaffected.
+	if (gr_screen.rendering_to_texture != -1 && mat_info->get_blend_mode() == ALPHA_BLEND_ADDITIVE) {
+		mat_info->set_color_mask(true, true, true, false);
+	}
 }
 
 void material_set_batched_opaque_bitmap(batched_bitmap_material* mat_info, int base_tex, float color_scale) {
@@ -284,6 +299,15 @@ int material::get_texture_map(int tex_type) const
 	Assert(tex_type > -1 && tex_type < TM_NUM_TYPES);
 
 	return Texture_maps[tex_type];
+}
+
+int material::get_specular_map(bool* is_spec_gloss) const
+{
+	const auto reflect_map = get_texture_map(TM_SPEC_GLOSS_TYPE);
+	if (is_spec_gloss != nullptr) {
+		*is_spec_gloss = reflect_map >= 0;
+	}
+	return reflect_map >= 0 ? reflect_map : get_texture_map(TM_SPECULAR_TYPE);
 }
 
 bool material::is_textured() const
@@ -671,14 +695,12 @@ bool model_material::is_batched() const
 	return Batched;
 }
 
-void model_material::set_fog(int r, int g, int b, float _near, float _far)
+void model_material::set_fog(int r, int g, int b)
 {
 	Fog_params.enabled = true;
 	Fog_params.r = r;
 	Fog_params.g = g;
 	Fog_params.b = b;
-	Fog_params.dist_near = _near;
-	Fog_params.dist_far = _far;
 }
 
 void model_material::set_fog()
@@ -728,18 +750,72 @@ uint model_material::get_shader_flags() const
 {
 	uint Shader_flags = 0;
 
-	if (Shadow_casting) {
-		// if we're building the shadow map, we likely only need the flags here and above so bail
-		Shader_flags |= SDR_FLAG_MODEL_SHADOW_MAP;
+    if (!gr_is_capable(gr_capability::CAPABILITY_LARGE_SHADER)) {
+        Shader_flags |= get_shader_runtime_early_flags();
+    }
 
+	if (Shadow_casting) {
+		// Shadow map generation now uses a dedicated shader (SDR_TYPE_MODEL_SHADOW_MAP)
 		return Shader_flags;
 	}
 
-	if (uses_thick_outlines() && gr_is_capable(CAPABILITY_THICK_OUTLINE)) {
-		Shader_flags |= SDR_FLAG_MODEL_THICK_OUTLINES;
+	if (uses_thick_outlines() && gr_is_capable(gr_capability::CAPABILITY_THICK_OUTLINE)) {
+		Shader_flags |= MODEL_SDR_FLAG_THICK_OUTLINES;
 	}
 
+	// Must stay a genuine compile-time flag (like SHADOW_MAP/THICK_OUTLINES above),
+	// not one gated only via the runtime `flags` uniform below -- see the comment
+	// on MODEL_SDR_FLAG_RT_SHADOWS in model_shader_flags.h.
+	if (is_shadow_receiving() && shadows_use_raytracing()) {
+		Shader_flags |= MODEL_SDR_FLAG_RT_SHADOWS;
+	}
+
+    if (!gr_is_capable(gr_capability::CAPABILITY_LARGE_SHADER)) {
+        Shader_flags |= get_shader_runtime_flags();
+    }
+
 	return Shader_flags;
+}
+
+int model_material::get_shader_runtime_early_flags() const {
+    int flags = 0;
+    if (is_batched())
+        flags |= MODEL_SDR_FLAG_TRANSFORM;
+    return flags;
+}
+
+int model_material::get_shader_runtime_flags() const {
+    int flags = 0;
+	if (is_lit())
+		flags |= MODEL_SDR_FLAG_LIGHT;
+	if (is_deferred())
+		flags |= MODEL_SDR_FLAG_DEFERRED;
+	if (is_hdr())
+		flags |= MODEL_SDR_FLAG_HDR;
+	if (get_texture_map(TM_BASE_TYPE) >= 0)
+		flags |= MODEL_SDR_FLAG_DIFFUSE;
+	if (get_texture_map(TM_GLOW_TYPE) >= 0)
+		flags |= MODEL_SDR_FLAG_GLOW;
+	if (get_specular_map() >= 0)
+		flags |= MODEL_SDR_FLAG_SPEC;
+	if (get_texture_map(TM_NORMAL_TYPE) >= 0)
+		flags |= MODEL_SDR_FLAG_NORMAL;
+	if (get_texture_map(TM_AMBIENT_TYPE) >= 0)
+		flags |= MODEL_SDR_FLAG_AMBIENT;
+	if (get_texture_map(TM_MISC_TYPE) >= 0)
+		flags |= MODEL_SDR_FLAG_MISC;
+	if (get_texture_map(TM_MISC_TYPE) >= 0 && is_team_color_set())
+		flags |= MODEL_SDR_FLAG_TEAMCOLOR;
+	if (is_fogged())
+		flags |= MODEL_SDR_FLAG_FOG;
+	if (is_shadow_receiving())
+		flags |= MODEL_SDR_FLAG_SHADOWS;
+	if (get_thrust_scale() > 0.0f)
+		flags |= MODEL_SDR_FLAG_THRUSTER;
+	if (is_alpha_mult_active())
+		flags |= MODEL_SDR_FLAG_ALPHA_MULT;
+
+	return flags;
 }
 
 particle_material::particle_material(): 

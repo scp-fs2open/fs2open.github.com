@@ -11,9 +11,10 @@
 #define IDD_VOICE_MANAGER               102
 #define IDR_MAINFRAME                   128
 #define IDR_MAINMENU                    128
-#define IDR_FREDTYPE                    129
-#define IDR_CAMPAIGN_VIEW               130
-#define IDR_CAMPAIGN_DLG                131
+#define IDR_MAINMENU_CLASSIC            129
+#define IDR_FREDTYPE                    130
+#define IDR_CAMPAIGN_VIEW               131
+#define IDR_CAMPAIGN_DLG                132
 #define IDR_TOOLBAR1                    150
 #define IDD_SHIP_EDITBAR                154
 #define IDD_SHIP_CLASS_EDITOR           161
@@ -73,12 +74,14 @@
 #define IDB_OPERATOR                    226
 #define IDB_DATA                        227
 #define IDB_ROOT                        228
+#define IDD_PROP_EDITOR                 229
 #define IDD_ADJUST_GRID                 230
 #define IDD_SHIELD_SYS                  231
 #define IDR_ASTEROID_FIELD_MENU         232
 #define IDR_CPGN_VIEW_OFF               233
 #define IDR_CPGN_VIEW_ON                234
 #define IDD_CALC_RELATIVE_COORDS        235
+#define IDR_PROP_EDIT_MENU              236
 #define IDD_INITIAL_SHIPS               238
 #define IDB_CHAINED                     239
 #define IDB_STOP                        240
@@ -135,6 +138,12 @@
 #define IDD_MUSIC_PLAYER                330
 #define IDD_VOLUMETRICS                 332
 #define IDD_EDIT_CUSTOM_STRINGS         333
+#define IDD_SUPPORT_REARM_OPTIONS       334
+#define IDD_REORDER                     335
+#define IDB_MOVE_TO_TOP                 336
+#define IDB_MOVE_UP                     337
+#define IDB_MOVE_DOWN                   338
+#define IDB_MOVE_TO_BOTTOM              339
 #define IDC_SHIP_CLASS                  1003
 #define IDC_SHIP_WING                   1004
 #define IDC_SOUND_CLIP_NAME             1007
@@ -333,6 +342,7 @@
 #define IDC_SPIN6                       1066
 #define IDC_SET_HEAD_ANIS_USING_MESSAGES_TBL 1066
 #define IDC_CLEAR_PERSONAS_FROM_NON_SENDERS 1067
+#define IDC_CHECK_ANY_WINGMAN_PERSONAS  1068
 #define ID_SHOW_FIGHTERS                1071
 #define IDC_PRIORITY7                   1071
 #define ID_SHOW_CAPITALSHIPS            1072
@@ -495,6 +505,7 @@
 #define IDC_SBITMAP                     1189
 #define IDC_ASCT1_VARIABLES_COMBO1      1189
 #define IDC_WEAPON_VARIABLES_COMBO      1189
+#define IDC_WHICH_TO_SYNC               1189
 #define IDC_ASCT1_CLASS_COMBO2          1190
 #define IDC_BACKGROUND_NUM              1190
 #define IDC_WING_DISPLAY_FILTER         1191
@@ -568,6 +579,8 @@
 #define IDC_FILTER_SHIPS                1213
 #define IDC_IFF_LIST                    1214
 #define IDC_WING_FORMATION_SCALE        1215
+#define IDC_SET_ABSOLUTE                1216
+#define IDC_SET_RELATIVE                1217
 #define IDC_ALL                         1218
 #define IDC_CLEAR                       1219
 #define IDC_INVERT                      1220
@@ -708,7 +721,8 @@
 #define IDC_REINFORCEMENT               1323
 #define IDC_MAIN_HALL                   1323
 #define IDC_DEBRIEFING_PERSONA          1324
-#define IDC_ALT_NAME                    1325
+#define IDC_DISPLAY_NAME                1325
+#define IDC_WING_DISPLAY_NAME           1326
 #define IDC_DOCK1                       1327
 #define IDC_INNER_MIN_X                 1327
 #define IDC_DOCK2                       1328
@@ -957,7 +971,7 @@
 #define IDC_SUBSPACE                    1493
 #define IDC_UPDATE                      1494
 #define IDC_DESC                        1495
-#define IDC_MISSISON_LOOP_DESC          1495
+#define IDC_MISSION_LOOP_DESC           1495
 #define IDC_NO_PROMOTION                1496
 #define IDC_DESC2                       1496
 #define ID_CANCEL                       1497
@@ -1037,7 +1051,7 @@
 #define IDC_BEAM_FREE_ALL_BY_DEFAULT    1544
 #define IDC_NEB2_TOGGLE_TRAILS          1544
 #define IDC_ST_OVERRIDE_NEB             1545
-#define IDC_MAINHALL_LABEL              1545
+#define IDC_SUBSTITUTE_MAIN_HALL        1545
 #define IDC_3D_WARP_EFFECT              1545
 #define IDC_NEB2_FOG_R                  1545
 #define IDC_MISSION_OPTIONS             1546
@@ -1118,7 +1132,6 @@
 #define IDC_SYNC_PERSONAS               1582
 #define IDC_TOGGLE_START_CHASE          1583
 #define IDC_RESTRICT_PATHS_LABEL        1584
-#define IDC_LBL_NOTE                    1584
 #define IDC_PATH_LIST                   1585
 #define IDC_LISTITEM                    1586
 #define IDC_ENTRY_FORMAT_DESC           1588
@@ -1138,6 +1151,8 @@
 #define IDC_ALT_CLASS_DOWN              1603
 #define IDC_ALT_CLASS_INSERT            1604
 #define IDC_PRELOAD_SUBSPACE            1605
+#define IDC_DONT_CHANGE_POSITION        1606
+#define IDC_DONT_CHANGE_ORIENTATION     1607
 #define IDC_SKY_FLAG_NO_LIGHTING        1609
 #define IDC_SKY_FLAG                    1610
 #define IDC_SKY_FLAG_XPARENT            1610
@@ -1163,12 +1178,9 @@
 #define IDC_GROUP_MESSAGES              1628
 #define IDC_INCLUDE_SENDER              1629
 #define IDC_DISABLE_ETS                 1630
-#define IDC_IMMOBILE                    1631
 #define IDC_DISABLE_ETS2                1632
 #define IDC_CLOAKED                     1632
-#define IDC_NEB2_NEAR_MULTIPLIER        1632
 #define IDC_EDIT6                       1633
-#define IDC_NEB2_FAR_MULTIPLIER         1634
 #define IDC_MISSION_LOG_TRUE            1635
 #define IDC_MISSION_LOG_FALSE           1636
 #define IDC_MISSION_LOG_STATE_CHANGE    1637
@@ -1257,6 +1269,50 @@
 #define IDC_NOISE_RESOLUTION            1702
 #define IDC_SPIN_NOISE_RESOLUTION       1703
 #define IDC_REQUIRED_WEAPONS            1704
+#define IDC_SELECT_DEBRIS               1705
+#define IDC_SELECT_ASTEROID             1706
+#define IDC_SMOOTHING                   1707
+#define IDC_SPIN_SMOOTHING              1708
+#define IDC_PROP_NAME                   1709
+#define IDC_PROP_PREV                   1710
+#define IDC_PROP_NEXT                   1711
+#define IDC_PROP_FLAGS                  1712
+#define IDC_NEB2_FOG_1000M_VIS          1713
+#define IDC_NEB2_FOG_NEAR_DIST          1714
+#define IDC_NEB2_FOG_SKYBOX_CLIP        1715
+#define IDC_NEB2_FOG_CLIP               1716
+#define IDC_SUPPORT_REARM_OPTIONS       1717
+#define IDC_DISALLOW_SUPPORT_SHIPS      1718
+#define IDC_LIMIT_SUPPORT_REARM_TO_POOL 1719
+#define IDC_DISALLOW_SUPPORT_REARM      1720
+#define IDC_ALLOW_SUPPORT_REARM_PRECEDENCE 1721
+#define IDC_SUPPORT_REARM_POOL_FROM_LOADOUT 1722
+#define IDC_SUPPORT_REARM_WEAPON_LIST   1723
+#define IDC_SUPPORT_REARM_POOL_AMOUNT   1724
+#define IDC_SUPPORT_REARM_SET_AMOUNT    1725
+#define IDC_SUPPORT_REARM_SET_UNLIMITED 1726
+#define IDC_SUPPORT_REARM_SET_ZERO      1727
+#define IDC_SUPPORT_REARM_SET_ALL_AMOUNT 1728
+#define IDC_SUPPORT_REARM_SET_ALL_UNLIMITED 1729
+#define IDC_SUPPORT_REARM_SET_ALL_ZERO   1730
+#define IDC_SUPPORT_REARM_POOL_TEAM      1731
+#define IDC_REORDER_TYPE                1732
+#define IDC_REORDER_LIST                1733
+#define IDC_REORDER_MOVE_TO_TOP         1734
+#define IDC_REORDER_MOVE_UP             1735
+#define IDC_REORDER_MOVE_DOWN           1736
+#define IDC_REORDER_MOVE_TO_BOTTOM      1737
+#define IDC_EVENT_MOVE_TO_TOP           1738
+#define IDC_EVENT_MOVE_UP               1739
+#define IDC_EVENT_MOVE_DOWN             1740
+#define IDC_EVENT_MOVE_TO_BOTTOM        1741
+#define IDC_MESSAGE_MOVE_TO_TOP         1742
+#define IDC_MESSAGE_MOVE_UP             1743
+#define IDC_MESSAGE_MOVE_DOWN           1744
+#define IDC_MESSAGE_MOVE_TO_BOTTOM      1745
+#define IDC_INSERT_MSG                  1746
+#define IDC_SUN1_ANGULAR_SIZE_OVERRIDE  1747
+#define IDC_SUN1_ANGULAR_SIZE           1748
 #define IDC_SEXP_POPUP_LIST             32770
 #define ID_FILE_MISSIONNOTES            32771
 #define ID_DUPLICATE                    32774
@@ -1292,6 +1348,7 @@
 #define ID_VIEW_ELEVATIONS              32806
 #define ID_VIEW_WAYPOINTS               32807
 #define ID_VIEW_GRID                    32808
+#define ID_EDITORS_PROPS                32809
 #define ID_MIKE_GRIDCONTROL             32811
 #define ID_PROPERTIES_ONE               32812
 #define ID_PROPERTIES_TWO               32813
@@ -1449,13 +1506,15 @@
 #define ID_SHOW_STARTS                  32991
 #define ID_TOGGLE_VIEWPOINT             32992
 #define ID_VIEW_OUTLINE_AT_WARPIN       32993
+#define ID_ERROR_CHECKER_CHECKS_POTENTIAL_ISSUES 32994
 #define ID_CPGN_FILE_NEW                32995
 #define ID_CPGN_FILE_OPEN               32996
 #define ID_CPGN_FILE_SAVE               32997
 #define ID_CPGN_FILE_SAVE_AS            32998
 #define ID_SHOW_STARFRIELD              32999
 #define ID_REVERT                       33000
-#define ID_HIDE_OBJECTS                 33002
+#define ID_ALWAYS_SAVE_DISPLAY_NAMES    33001
+#define ID_HIDE_MARKED_OBJECTS          33002
 #define ID_SHOW_HIDDEN_OBJECTS          33003
 #define ID_GROUP_SET                    33004
 #define ID_EXPAND_ALL                   33005
@@ -1516,6 +1575,8 @@
 #define ID_PREV_SUBSYS                  33060
 #define ID_CANCEL_SUBSYS                33061
 #define ID_HIGHLIGHT_SUBSYS             33062
+#define ID_EDIT_LOCK_MARKED_OBJECTS     33063
+#define ID_EDIT_UNLOCK_ALL_OBJECTS      33064
 #define ID_SHOW_DOCK_POINTS             33065
 #define ID_SHOW_PATHS                   33066
 #define ID_DUMP_STATS                   33067
@@ -1547,19 +1608,41 @@
 #define ID_MISC_POINTUSINGUVEC          33101
 #define ID_MUSIC_PLAYER                 33102
 #define ID_EDITORS_VOLUMETRICS          33103
+#define ID_NEW_PROP_TYPE                33104
+#define ID_STATIC_SHIP_LABEL            33105
+#define ID_STATIC_PROP_LABEL            33106
+#define ID_OUTLINE_LOD_0                33107
+#define ID_OUTLINE_LOD_1                33108
+#define ID_OUTLINE_LOD_2                33109
+#define ID_OUTLINE_LOD_3                33110
+#define ID_OUTLINE_LOD_4                33111
+#define ID_REORDER                      33112
+#define ID_CLASSIC_MENU_LAYOUT          33113
+#define ID_LABEL_FONT_SCALE_50          33114
+#define ID_LABEL_FONT_SCALE_75          33115
+#define ID_LABEL_FONT_SCALE_100         33116
+#define ID_LABEL_FONT_SCALE_125         33117
+#define ID_LABEL_FONT_SCALE_150         33118
+#define ID_LABEL_FONT_SCALE_200         33119
+#define ID_LABEL_FONT_SCALE_250         33120
+#define ID_LABEL_FONT_SCALE_300         33121
+#define ID_LABEL_FONT_SCALE_350         33122
+#define ID_LABEL_FONT_SCALE_400         33123
+#define ID_MISC_ROTATE_SELECTION_MIDPOINT 33124
 #define ID_INDICATOR_MODE               59142
 #define ID_INDICATOR_LEFT               59143
 #define ID_INDICATOR_RIGHT              59144
 #define ID_INDICATOR_MODIFIED           59145
 
+
 // Next default values for new objects
-// 
+//
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_3D_CONTROLS                     1
-#define _APS_NEXT_RESOURCE_VALUE        335
-#define _APS_NEXT_COMMAND_VALUE         33104
-#define _APS_NEXT_CONTROL_VALUE         1705
+#define _APS_NEXT_RESOURCE_VALUE        340
+#define _APS_NEXT_CONTROL_VALUE         1749
+#define _APS_NEXT_COMMAND_VALUE         33125
 #define _APS_NEXT_SYMED_VALUE           105
 #endif
 #endif

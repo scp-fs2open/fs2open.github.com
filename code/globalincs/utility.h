@@ -5,8 +5,10 @@
 #include <vector>
 
 #include "globalincs/globals.h"
+#include "globalincs/pstypes.h"
 #include "globalincs/toolchain.h"
 
+inline static constexpr size_t MAX_ITEMS_SENTINEL = i2sz(-1);
 
 // Goober5000
 // A sort for use with small or almost-sorted lists.  Iteration time is O(n) for a fully-sorted list.
@@ -22,9 +24,9 @@ void insertion_sort(array_t& array_base, int array_size, int (*fncompare)(const 
 	// allocate space for the element being moved
 	// (Taylor says that for optimization purposes malloc/free should be used rather than vm_malloc/vm_free here)
 	current_buf = new T();
+	Assertion(current_buf != nullptr, "Malloc failed!");
 	if (current_buf == nullptr)
 	{
-		UNREACHABLE("Malloc failed!");
 		return;
 	}
 
@@ -104,9 +106,23 @@ typename T::size_type GeneralizedLevenshteinDistance(const T &source,
 	return lev_dist[min_size];
 }
 
-// Lafiel
 template<typename T>
-typename T::size_type stringcost(const T& op, const T& input, typename T::size_type max_expected_length = NAME_LENGTH) {
+bool stringcost_equal(const T& a, const T& b)
+{
+	return a == b;
+}
+
+template<typename charT>
+bool stringcost_tolower_equal(const charT& a, const charT& b)
+{
+	return SCP_tolower(a) == SCP_tolower(b);
+}
+
+// Lafiel
+template<typename T, typename charT = typename T::value_type>
+typename T::size_type stringcost(const T& op, const T& input, typename T::size_type max_expected_length = NAME_LENGTH,
+	bool (*equal_check)(const charT&a, const charT&b) = stringcost_equal<charT>)
+{
 	using TSizeType = typename T::size_type;
 
     if(input.empty())
@@ -123,7 +139,7 @@ typename T::size_type stringcost(const T& op, const T& input, typename T::size_t
     for (TSizeType i = 0; i < op.length(); i++) {
 		std::vector<string_search_it> insert;
         for (auto& it : iterators) {
-            if (it.count < input.length() && op[i] == input[it.count]) {
+            if (it.count < input.length() && equal_check(op[i], input[it.count])) {
                 //We found something. There may be a better match for this later, so only make a copy.
                 insert.emplace_back(string_search_it{it.count + 1, i, i - it.lastpos <= 1 ? it.cost : max_expected_length + i - it.lastpos - 1});
             }
@@ -131,7 +147,7 @@ typename T::size_type stringcost(const T& op, const T& input, typename T::size_t
 
         iterators.insert(iterators.end(), insert.begin(), insert.end());
 
-        if (op[i] == input[0])
+        if (equal_check(op[i], input[0]))
             iterators.emplace_back(string_search_it{1, i, i});
     }
 
@@ -146,5 +162,261 @@ typename T::size_type stringcost(const T& op, const T& input, typename T::size_t
 
     return cost;
 }
+
+// Case-insensitive string comparisons for the *_with_string functions.  A char array field decays to const char*, so it is compared as a C string.
+inline bool item_string_equal(const char* field, const char* str)
+{
+	if (field == nullptr || str == nullptr)
+		return field == str;
+	return stricmp(field, str) == 0;
+}
+
+inline bool item_string_equal(const char* field, const SCP_string& str)
+{
+	return field != nullptr && stricmp(field, str.c_str()) == 0;
+}
+
+inline bool item_string_equal(const SCP_string& field, const SCP_string& str)
+{
+	return lcase_equal(field, str);
+}
+
+inline bool item_string_equal(const SCP_string& field, const char* str)
+{
+	return str != nullptr && stricmp(field.c_str(), str) == 0;
+}
+
+template <typename VECTOR_T, typename ITEM_T, typename FIELD_T, typename STR_T>
+size_t count_items_with_string(const VECTOR_T& item_vector, FIELD_T ITEM_T::* field, const STR_T& str, int start_index = 0, size_t num_items = MAX_ITEMS_SENTINEL)
+{
+	Assertion(start_index >= 0, "start_index cannot be negative!");
+
+	int end = (num_items == MAX_ITEMS_SENTINEL) ? sz2i(item_vector.size()) : sz2i(std::min(i2sz(start_index) + num_items, item_vector.size()));
+	size_t count = 0;
+	for (int index = start_index; index < end; ++index)
+	{
+		if (item_string_equal(item_vector[index].*field, str))
+			++count;
+	}
+
+	return count;
+}
+
+template <typename VECTOR_T, typename ITEM_T, typename FIELD_T>
+size_t count_items_with_ptr_string(const VECTOR_T& item_vector, FIELD_T ITEM_T::* field, const char* str, int start_index = 0, size_t num_items = MAX_ITEMS_SENTINEL)
+{
+	Assertion(start_index >= 0, "start_index cannot be negative!");
+
+	int end = (num_items == MAX_ITEMS_SENTINEL) ? sz2i(item_vector.size()) : sz2i(std::min(i2sz(start_index) + num_items, item_vector.size()));
+	size_t count = 0;
+	for (int index = start_index; index < end; ++index)
+	{
+		const ITEM_T& item = item_vector[index];
+		if (str == nullptr && (item.*field).get() == nullptr)
+			++count;
+		else if (str == nullptr || (item.*field).get() == nullptr)
+			;
+		else if (!stricmp((item.*field).get(), str))
+			++count;
+	}
+
+	return count;
+}
+
+template <typename VECTOR_T, typename ITEM_T, typename FIELD_T>
+size_t count_items_with_field(const VECTOR_T& item_vector, FIELD_T ITEM_T::* field, const FIELD_T& search, int start_index = 0, size_t num_items = MAX_ITEMS_SENTINEL)
+{
+	Assertion(start_index >= 0, "start_index cannot be negative!");
+
+	int end = (num_items == MAX_ITEMS_SENTINEL) ? sz2i(item_vector.size()) : sz2i(std::min(i2sz(start_index) + num_items, item_vector.size()));
+	size_t count = 0;
+	for (int index = start_index; index < end; ++index)
+	{
+		if (item_vector[index].*field == search)
+			++count;
+	}
+
+	return count;
+}
+
+template <typename ITEM_T, typename FIELD_T, typename STR_T>
+size_t count_items_with_string(const ITEM_T* item_array, size_t num_items, FIELD_T ITEM_T::* field, const STR_T& str, int start_index = 0)
+{
+	Assertion(start_index >= 0, "start_index cannot be negative!");
+
+	if (item_array == nullptr)
+		return 0;
+
+	size_t count = 0;
+	for (size_t i = i2sz(start_index); i < num_items; ++i)
+		if (item_string_equal(item_array[i].*field, str))
+			++count;
+
+	return count;
+}
+
+template <typename ITEM_T, typename FIELD_T>
+size_t count_items_with_ptr_string(const ITEM_T* item_array, size_t num_items, FIELD_T ITEM_T::* field, const char* str, int start_index = 0)
+{
+	Assertion(start_index >= 0, "start_index cannot be negative!");
+
+	if (item_array == nullptr)
+		return 0;
+
+	size_t count = 0;
+	for (size_t i = i2sz(start_index); i < num_items; ++i)
+	{
+		if (str == nullptr && (item_array[i].*field).get() == nullptr)
+			++count;
+		else if (str == nullptr || (item_array[i].*field).get() == nullptr)
+			;
+		else if (!stricmp((item_array[i].*field).get(), str))
+			++count;
+	}
+
+	return count;
+}
+
+template <typename ITEM_T, typename FIELD_T>
+size_t count_items_with_field(const ITEM_T* item_array, size_t num_items, FIELD_T ITEM_T::* field, const FIELD_T& search, int start_index = 0)
+{
+	Assertion(start_index >= 0, "start_index cannot be negative!");
+
+	if (item_array == nullptr)
+		return 0;
+
+	size_t count = 0;
+	for (size_t i = i2sz(start_index); i < num_items; ++i)
+		if (item_array[i].*field == search)
+			++count;
+
+	return count;
+}
+
+template <typename VECTOR_T>
+size_t count_items_with_value(const VECTOR_T& item_vector, int start_index = 0, size_t num_items = MAX_ITEMS_SENTINEL)
+{
+	Assertion(start_index >= 0, "start_index cannot be negative!");
+
+	auto begin_it = std::next(item_vector.begin(), start_index);
+	auto end_it = (num_items == MAX_ITEMS_SENTINEL) ? item_vector.end() : std::next(item_vector.begin(), static_cast<ptrdiff_t>(std::min(i2sz(start_index) + num_items, item_vector.size())));
+	return std::count_if(begin_it, end_it,
+		[](const typename VECTOR_T::value_type& element) { return element.has_value(); });
+}
+
+template <typename VECTOR_T, typename ITEM_T, typename FIELD_T, typename STR_T>
+int find_item_with_string(const VECTOR_T& item_vector, FIELD_T ITEM_T::* field, const STR_T& str, int start_index = 0, size_t num_items = MAX_ITEMS_SENTINEL)
+{
+	Assertion(start_index >= 0, "start_index cannot be negative!");
+
+	int end = (num_items == MAX_ITEMS_SENTINEL) ? sz2i(item_vector.size()) : sz2i(std::min(i2sz(start_index) + num_items, item_vector.size()));
+	for (int index = start_index; index < end; ++index)
+	{
+		if (item_string_equal(item_vector[index].*field, str))
+			return index;
+	}
+
+	return -1;
+}
+
+template <typename VECTOR_T, typename ITEM_T, typename FIELD_T>
+int find_item_with_ptr_string(const VECTOR_T& item_vector, FIELD_T ITEM_T::* field, const char* str, int start_index = 0, size_t num_items = MAX_ITEMS_SENTINEL)
+{
+	Assertion(start_index >= 0, "start_index cannot be negative!");
+
+	int end = (num_items == MAX_ITEMS_SENTINEL) ? sz2i(item_vector.size()) : sz2i(std::min(i2sz(start_index) + num_items, item_vector.size()));
+	for (int index = start_index; index < end; ++index)
+	{
+		const ITEM_T& item = item_vector[index];
+		if (str == nullptr && (item.*field).get() == nullptr)
+			return index;
+		else if (str == nullptr || (item.*field).get() == nullptr)
+			;
+		else if (!stricmp((item.*field).get(), str))
+			return index;
+	}
+
+	return -1;
+}
+
+template <typename VECTOR_T, typename ITEM_T, typename FIELD_T>
+int find_item_with_field(const VECTOR_T& item_vector, FIELD_T ITEM_T::* field, const FIELD_T& search, int start_index = 0, size_t num_items = MAX_ITEMS_SENTINEL)
+{
+	Assertion(start_index >= 0, "start_index cannot be negative!");
+
+	int end = (num_items == MAX_ITEMS_SENTINEL) ? sz2i(item_vector.size()) : sz2i(std::min(i2sz(start_index) + num_items, item_vector.size()));
+	for (int index = start_index; index < end; ++index)
+	{
+		if (item_vector[index].*field == search)
+			return index;
+	}
+
+	return -1;
+}
+
+template <typename ITEM_T, typename FIELD_T, typename STR_T>
+int find_item_with_string(const ITEM_T* item_array, size_t num_items, FIELD_T ITEM_T::* field, const STR_T& str, int start_index = 0)
+{
+	Assertion(start_index >= 0, "start_index cannot be negative!");
+
+	if (item_array == nullptr)
+		return -1;
+
+	for (size_t i = i2sz(start_index); i < num_items; ++i)
+		if (item_string_equal(item_array[i].*field, str))
+			return sz2i(i);
+
+	return -1;
+}
+
+template <typename ITEM_T, typename FIELD_T>
+int find_item_with_ptr_string(const ITEM_T* item_array, size_t num_items, FIELD_T ITEM_T::* field, const char* str, int start_index = 0)
+{
+	Assertion(start_index >= 0, "start_index cannot be negative!");
+
+	if (item_array == nullptr)
+		return -1;
+
+	for (size_t i = i2sz(start_index); i < num_items; ++i)
+	{
+		if (str == nullptr && (item_array[i].*field).get() == nullptr)
+			return sz2i(i);
+		else if (str == nullptr || (item_array[i].*field).get() == nullptr)
+			;
+		else if (!stricmp((item_array[i].*field).get(), str))
+			return sz2i(i);
+	}
+
+	return -1;
+}
+
+template <typename ITEM_T, typename FIELD_T>
+int find_item_with_field(const ITEM_T* item_array, size_t num_items, FIELD_T ITEM_T::* field, const FIELD_T& search, int start_index = 0)
+{
+	Assertion(start_index >= 0, "start_index cannot be negative!");
+
+	if (item_array == nullptr)
+		return -1;
+
+	for (size_t i = i2sz(start_index); i < num_items; ++i)
+		if (item_array[i].*field == search)
+			return sz2i(i);
+
+	return -1;
+}
+
+template <typename T>
+const T* coalesce(const T* possibly_null, const T* value_if_null)
+{
+	Assertion(value_if_null != nullptr, "value_if_null can never be null itself!");
+
+	return (possibly_null != nullptr) ? possibly_null : value_if_null;
+}
+
+template<typename... Ts>
+struct overloads : Ts... {
+	constexpr overloads(Ts... t) : Ts(t)... {}
+	using Ts::operator()...;
+};
 
 #endif

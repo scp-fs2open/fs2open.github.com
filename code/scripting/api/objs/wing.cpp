@@ -15,11 +15,12 @@ namespace api {
 
 //**********HANDLE: Wing
 ADE_OBJ(l_Wing, int, "wing", "Wing handle");
+ADE_OBJ_VALIDATOR_RANGE(l_Wing, Num_wings);
 
 ADE_INDEXER(l_Wing, "number Index", "Array of ships in the wing", "ship", "Ship handle, or invalid ship handle if index is invalid or wing handle is invalid")
 {
-	int wdx;
-	int sdx;
+	int wdx = 0;
+	int sdx = 0;
 	object_h *ndx=NULL;
 	if(!ade_get_args(L, "oi|o", l_Wing.Get(&wdx), &sdx, l_Ship.GetPtr(&ndx)))
 		return ade_set_error(L, "o", l_Ship.Set(object_h()));
@@ -32,7 +33,7 @@ ADE_INDEXER(l_Wing, "number Index", "Array of ships in the wing", "ship", "Ship 
 	sdx--;
 
 	if(ADE_SETTING_VAR && ndx != NULL && ndx->isValid()) {
-		Wings[wdx].ship_index[sdx] = ndx->objp->instance;
+		Wings[wdx].ship_index[sdx] = ndx->objp()->instance;
 	}
 
 	return ade_set_args(L, "o", l_Ship.Set(object_h(&Objects[Ships[Wings[wdx].ship_index[sdx]].objnum])));
@@ -40,16 +41,16 @@ ADE_INDEXER(l_Wing, "number Index", "Array of ships in the wing", "ship", "Ship 
 
 ADE_FUNC(__len, l_Wing, NULL, "Gets the number of ships in the wing", "number", "Number of ships in wing, or 0 if invalid handle")
 {
-	int wdx;
+	int wdx = 0;
 	if(!ade_get_args(L, "o", l_Wing.Get(&wdx)) || wdx < 0 || wdx >= Num_wings)
 		return ade_set_error(L, "i", 0);
 
 	return ade_set_args(L, "i", Wings[wdx].current_count);
 }
 
-ADE_VIRTVAR(Name, l_Wing, "string", "Name of Wing", "string", "Wing name, or empty string if handle is invalid")
+ADE_VIRTVAR(Name, l_Wing, "string", "Wing name. This is the actual name of the wing. Use <i>getDisplayString</i> to get the string which should be displayed to the player.", "string", "Wing name, or empty string if handle is invalid")
 {
-	int wdx;
+	int wdx = 0;
 	const char* s = nullptr;
 	if ( !ade_get_args(L, "o|s", l_Wing.Get(&wdx), &s) || wdx < 0 || wdx >= Num_wings )
 		return ade_set_error(L, "s", "");
@@ -63,23 +64,46 @@ ADE_VIRTVAR(Name, l_Wing, "string", "Name of Wing", "string", "Wing name, or emp
 	return ade_set_args(L, "s", Wings[wdx].name);
 }
 
-ADE_FUNC(isValid, l_Wing, NULL, "Detects whether handle is valid", "boolean", "true if valid, false if handle is invalid, nil if a syntax/type error occurs")
+ADE_VIRTVAR(DisplayName, l_Wing, "string", "Wing display name", "string", "The display name of the wing or empty if there is no display string")
 {
-	int idx;
-	if(!ade_get_args(L, "o", l_Wing.Get(&idx)))
-		return ADE_RETURN_NIL;
+	int wingnum = -1;
+	const char* s = nullptr;
+	if (!ade_get_args(L, "o|s", l_Wing.Get(&wingnum), &s))
+		return ade_set_error(L, "s", "");
+
+	if (wingnum < 0 || wingnum >= Num_wings)
+		return ade_set_error(L, "s", "");
+
+	auto wingp = &Wings[wingnum];
+
+	if (ADE_SETTING_VAR && s != nullptr)
+	{
+		wingp->display_name = s;
+
+		// for compatibility reasons, if we are setting this to the empty string, clear the flag
+		wingp->flags.set(Ship::Wing_Flags::Has_display_name, s[0] != 0);
+	}
+
+	return ade_set_args(L, "s", wingp->display_name.c_str());
+}
+
+ADE_FUNC(getBreedName, l_Wing, nullptr, "Gets the FreeSpace type name", "string", "'Wing', or empty string if handle is invalid")
+{
+	int idx = 0;
+	if (!ade_get_args(L, "o", l_Wing.Get(&idx)))
+		return ade_set_error(L, "s", "");
 
 	if (idx < 0 || idx >= Num_wings)
-		return ADE_RETURN_FALSE;
+		return ade_set_error(L, "s", "");
 
-	return ADE_RETURN_TRUE;
+	return ade_set_args(L, "s", "Wing");
 }
 
 ADE_FUNC(setFlag, l_Wing, "boolean set_it, string flag_name", "Sets or clears one or more flags - this function can accept an arbitrary number of flag arguments.  The flag names are currently limited to the arrival and departure parseable flags.", nullptr, "Returns nothing")
 {
-	int wingnum;
-	bool set_it;
-	const char *flag_name;
+	int wingnum = 0;
+	bool set_it = false;
+	const char *flag_name = nullptr;
 
 	if (!ade_get_args(L, "obs", l_Wing.Get(&wingnum), &set_it, &flag_name))
 		return ADE_RETURN_NIL;
@@ -112,8 +136,8 @@ ADE_FUNC(setFlag, l_Wing, "boolean set_it, string flag_name", "Sets or clears on
 
 ADE_FUNC(getFlag, l_Wing, "string flag_name", "Checks whether one or more flags are set - this function can accept an arbitrary number of flag arguments.  The flag names are currently limited to the arrival and departure parseable flags.", "boolean", "Returns whether all flags are set, or nil if the wing is not valid")
 {
-	int wingnum;
-	const char *flag_name;
+	int wingnum = 0;
+	const char *flag_name = nullptr;
 
 	if (!ade_get_args(L, "os", l_Wing.Get(&wingnum), &flag_name))
 		return ADE_RETURN_NIL;
@@ -161,7 +185,7 @@ ADE_FUNC(makeWingArrive, l_Wing, nullptr, "Causes this wing to arrive as if its 
 
 static int wing_getset_helper(lua_State* L, int wing::* field, bool canSet = false, bool canBeNegative = false)
 {
-	int wingnum, value;
+	int wingnum = 0, value = 0;
 	if (!ade_get_args(L, "o|i", l_Wing.Get(&wingnum), &value))
 		return ADE_RETURN_NIL;
 
@@ -184,7 +208,7 @@ static int wing_getset_helper(lua_State* L, int wing::* field, bool canSet = fal
 
 ADE_VIRTVAR(Formation, l_Wing, "wingformation", "Gets or sets the formation of the wing.", "wingformation", "Wing formation, or nil if wing is invalid")
 {
-	int wingnum, formation_id = -1;
+	int wingnum = 0, formation_id = -1;
 
 	if (!ade_get_args(L, "o|o", l_Wing.Get(&wingnum), l_WingFormation.Get(&formation_id)))
 		return ADE_RETURN_NIL;
@@ -204,7 +228,7 @@ ADE_VIRTVAR(Formation, l_Wing, "wingformation", "Gets or sets the formation of t
 
 ADE_VIRTVAR(FormationScale, l_Wing, "number", "Gets or sets the scale (i.e. distance multiplier) of the current wing formation.", "number", "scale of wing formation, nil if wing or formation invalid")
 {
-	int wingnum;
+	int wingnum = 0;
 	float formation_scale = 0.0f;
 
 	if (!ade_get_args(L, "o|f", l_Wing.Get(&wingnum), &formation_scale))
@@ -263,9 +287,10 @@ ADE_VIRTVAR(TotalVanished, l_Wing, nullptr, "Gets the number of ships that have 
 	return wing_getset_helper(L, &wing::total_vanished);
 }
 
-static int wing_getset_location_helper(lua_State* L, int wing::* field, const char* location_type, const char** location_names, size_t location_names_size)
+template <typename LOC>
+static int wing_getset_location_helper(lua_State* L, LOC wing::* field, const char* location_type, const char** location_names, size_t location_names_size)
 {
-	int wingnum;
+	int wingnum = 0;
 	const char* s = nullptr;
 	if (!ade_get_args(L, "o|s", l_Wing.Get(&wingnum), &s))
 		return ADE_RETURN_NIL;
@@ -281,10 +306,10 @@ static int wing_getset_location_helper(lua_State* L, int wing::* field, const ch
 			Warning(LOCATION, "%s location '%s' not found.", location_type, s);
 			return ADE_RETURN_NIL;
 		}
-		Wings[wingnum].*field = location;
+		Wings[wingnum].*field = static_cast<LOC>(location);
 	}
 
-	return ade_set_args(L, "s", location_names[Wings[wingnum].*field]);
+	return ade_set_args(L, "s", location_names[static_cast<int>(Wings[wingnum].*field)]);
 }
 
 ADE_VIRTVAR(ArrivalLocation, l_Wing, "string", "The wing's arrival location", "string", "Arrival location, or nil if handle is invalid")
@@ -297,9 +322,9 @@ ADE_VIRTVAR(DepartureLocation, l_Wing, "string", "The wing's departure location"
 	return wing_getset_location_helper(L, &wing::departure_location, "Departure", Departure_location_names, MAX_DEPARTURE_NAMES);
 }
 
-static int wing_getset_anchor_helper(lua_State* L, int wing::* field)
+static int wing_getset_anchor_helper(lua_State* L, anchor_t wing::* field)
 {
-	int wingnum;
+	int wingnum = 0;
 	const char* s = nullptr;
 	if (!ade_get_args(L, "o|s", l_Wing.Get(&wingnum), &s))
 		return ADE_RETURN_NIL;
@@ -309,10 +334,11 @@ static int wing_getset_anchor_helper(lua_State* L, int wing::* field)
 
 	if (ADE_SETTING_VAR && s != nullptr)
 	{
-		Wings[wingnum].*field = (stricmp(s, "<no anchor>") == 0) ? -1 : get_parse_name_index(s);
+		Wings[wingnum].*field = (stricmp(s, "<no anchor>") == 0) ? anchor_t::invalid() : anchor_t(ship_registry_get_index(s));
 	}
 
-	return ade_set_args(L, "s", (Wings[wingnum].*field >= 0) ? Parse_names[Wings[wingnum].*field].c_str() : "<no anchor>");
+	auto anchor_entry = ship_registry_get(Wings[wingnum].*field);
+	return ade_set_args(L, "s", anchor_entry ? anchor_entry->name : "<no anchor>");
 }
 
 ADE_VIRTVAR(ArrivalAnchor, l_Wing, "string", "The wing's arrival anchor", "string", "Arrival anchor, or nil if handle is invalid")
@@ -348,6 +374,28 @@ ADE_VIRTVAR(DepartureDelay, l_Wing, "number", "The wing's departure delay", "num
 ADE_VIRTVAR(ArrivalDistance, l_Wing, "number", "The wing's arrival distance", "number", "Arrival distance, or nil if handle is invalid")
 {
 	return wing_getset_helper(L, &wing::arrival_distance, true);
+}
+
+ADE_VIRTVAR(WaveDelayMinimum, l_Wing, "number", "The wing's minimum wave delay", "number", "Min wave delay, or nil if handle is invalid")
+{
+	return wing_getset_helper(L, &wing::wave_delay_min, true);
+}
+
+ADE_VIRTVAR(WaveDelayMaximum, l_Wing, "number", "The wing's maximum wave delay", "number", "Max wave delay, or nil if handle is invalid")
+{
+	return wing_getset_helper(L, &wing::wave_delay_max, true);
+}
+
+ADE_FUNC(getDisplayString, l_Wing, nullptr, "Returns the string which should be used when displaying the name of the wing to the player", "string", "The display string or empty if handle is invalid")
+{
+	int wingnum = -1;
+	if (!ade_get_args(L, "o", l_Wing.Get(&wingnum)))
+		return ade_set_error(L, "s", "");
+
+	if (wingnum < 0 || wingnum >= Num_wings)
+		return ade_set_error(L, "s", "");
+
+	return ade_set_args(L, "s", Wings[wingnum].get_display_name());
 }
 
 

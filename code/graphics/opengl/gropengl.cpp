@@ -6,7 +6,7 @@
 #include <direct.h>
 #endif
 
-#if !defined __APPLE_CC__ && defined SCP_UNIX
+#if !defined __APPLE_CC__ && !defined __ANDROID__ && defined SCP_UNIX
 #include<glad/glad_glx.h>
 //Required because X defines none and always, which is used later
 #undef None
@@ -42,10 +42,15 @@
 #include "osapi/osapi.h"
 #include "osapi/osregistry.h"
 #include "pngutils/pngutils.h"
+#ifdef USE_OPENGL_ES
+#include "es_compatibility.h"
+#endif
+
+#include "backends/imgui_impl_opengl3.h"
 
 #include <glad/glad.h>
 
-// minimum GL version we can reliably support is 3.2
+// minimum GL / GLES version we can reliably support is 3.2
 static const int MIN_REQUIRED_GL_VERSION = 32;
 
 // minimum GLSL version we can reliably support is 110
@@ -116,19 +121,60 @@ void gr_opengl_flip()
 		return;
 
 	if (Cmdline_window_res) {
+		GL_state.PopFramebufferState();
+
+		const float gamma = Cmdline_no_set_gamma ? 1.0f : Gr_gamma;
+		GLuint present_source = Back_framebuffer;
+
+		// At gamma 1.0 the correction shader is an identity transform, so skip the extra
+		// fullscreen pass and present Back_framebuffer directly.
+		if (gamma != 1.0f) {
+			// Gamma-correct Back_texture into an offscreen scratch texture. This is an FBO -> FBO
+			// draw, the same class of operation as every other post-process pass. Presenting straight
+			// into the window-system default framebuffer from a shader draw that samples a
+			// just-rendered texture caused flicker on some drivers, so the hand-off to the screen
+			// always goes through glBlitFramebuffer instead.
+			GL_state.BindFrameBuffer(GammaBlit_framebuffer);
+			glViewport(0, 0, opengl_screen_pixel_width(), opengl_screen_pixel_height());
+
+			opengl_shader_set_current(gr_opengl_maybe_create_shader(SDR_TYPE_GAMMA_BLIT, 0));
+
+			GL_state.Texture.Enable(0, GL_TEXTURE_2D, Back_texture);
+			Current_shader->program->Uniforms.setTextureUniform("tex", 0);
+
+			GL_state.SetAlphaBlendMode(gr_alpha_blend::ALPHA_BLEND_NONE);
+			GL_state.SetZbufferType(ZBUFFER_TYPE_NONE);
+			// The last material of the frame may have left color writes disabled (e.g. a masked
+			// model pass in the briefing map render). The old blit-only present ignored the color
+			// mask, but this is a regular draw and needs color writes and no stencil to take effect.
+			GL_state.ColorMask(true, true, true, true);
+			GL_state.StencilTest(GL_FALSE);
+
+			opengl_set_generic_uniform_data<graphics::generic_data::gamma_encode_data>(
+				[gamma](graphics::generic_data::gamma_encode_data* data) {
+					data->gamma = gamma;
+				});
+
+			opengl_draw_full_screen_textured(0.0f, 0.0f, 1.0f, 1.0f);
+
+			present_source = GammaBlit_framebuffer;
+		}
+
 		GL_state.BindFrameBuffer(0, GL_DRAW_FRAMEBUFFER);
-		GL_state.BindFrameBuffer(Back_framebuffer, GL_READ_FRAMEBUFFER);
+		GL_state.BindFrameBuffer(present_source, GL_READ_FRAMEBUFFER);
 
 		glReadBuffer(GL_COLOR_ATTACHMENT0);
 		glDrawBuffer(GL_BACK);
-		glBlitFramebuffer(0, 0, gr_screen.max_w, gr_screen.max_h, 0, 0, Cmdline_window_res->first, Cmdline_window_res->second, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+		glBlitFramebuffer(0, 0, opengl_screen_pixel_width(), opengl_screen_pixel_height(), 0, 0, Cmdline_window_res->first, Cmdline_window_res->second, GL_COLOR_BUFFER_BIT, GL_LINEAR);
 		glDrawBuffer(GL_NONE);
 
-		GL_state.PopFramebufferState();
+		GL_state.BindFrameBuffer(0, GL_READ_FRAMEBUFFER);
 	}
 
 	if (Cmdline_gl_finish)
 		glFinish();
+
+	Assertion(GL_state.ValidForFlip(), "OpenGL state is invalid!");
 
 	current_viewport->swapBuffers();
 
@@ -150,7 +196,7 @@ void gr_opengl_setup_frame() {
 	if (Cmdline_window_res) {
 		GL_state.PushFramebufferState();
 		GL_state.BindFrameBuffer(Back_framebuffer);
-		glViewport(0, 0, gr_screen.max_w, gr_screen.max_h);
+		glViewport(0, 0, opengl_screen_pixel_width(), opengl_screen_pixel_height());
 	}
 }
 
@@ -240,7 +286,10 @@ void gr_opengl_set_clip(int x, int y, int w, int h, int resize_mode)
 	if(GL_rendering_to_texture) {
 		glScissor(x, y, w, h);
 	} else {
-		glScissor(x, gr_screen.max_h-y-h, w, h);
+		// Scale the edges, so that adjacent clip rects stay adjacent
+		const GLint left = opengl_screen_to_pixels(x);
+		const GLint bottom = opengl_screen_to_pixels(gr_screen.max_h - y - h);
+		glScissor(left, bottom, opengl_screen_to_pixels(x + w) - left, opengl_screen_to_pixels(gr_screen.max_h - y) - bottom);
 	}
 }
 
@@ -274,11 +323,21 @@ void gr_opengl_print_screen(const char *filename)
 	GLuint pbo = 0;
 
 	// save to a "screenshots" directory and tack on the filename
-	snprintf(tmp, MAX_PATH_LEN-1, "screenshots/%s.png", filename);
+	snprintf(tmp, MAX_PATH_LEN, "screenshots/%s.png", filename);
 
     _mkdir(os_get_config_path("screenshots").c_str());
 
-//	glReadBuffer(GL_FRONT);
+	GL_state.PushFramebufferState();
+	GL_state.BindFrameBuffer(opengl_screen_readback_framebuffer(), GL_FRAMEBUFFER);
+
+	//Reading from the front buffer here seems to no longer work correctly; that just reads back all zeros
+	glReadBuffer(Cmdline_window_res ? GL_COLOR_ATTACHMENT0 : GL_FRONT);
+
+	// Clamp float values to [0,1] when reading from the GL_RGBA16F back framebuffer.
+	// The default GL_FIXED_ONLY only clamps fixed-point FBOs, leaving float FBO reads
+	// with out-of-range values (HDR > 1.0) producing undefined behavior when converted
+	// to integer types, which manifests as rainbow artifacts on bright areas.
+	glClampColor(GL_CLAMP_READ_COLOR, GL_TRUE);
 
 	// now for the data
 	if (Use_PBOs) {
@@ -286,13 +345,13 @@ void gr_opengl_print_screen(const char *filename)
 		glGenBuffers(1, &pbo);
 
 		if ( !pbo ) {
+			glClampColor(GL_CLAMP_READ_COLOR, GL_FIXED_ONLY);
 			return;
 		}
 
 		glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo);
 		glBufferData(GL_PIXEL_PACK_BUFFER, (gr_screen.max_w * gr_screen.max_h * 4), NULL, GL_STATIC_READ);
 
-		glReadBuffer(GL_FRONT);
 		glReadPixels(0, 0, gr_screen.max_w, gr_screen.max_h, GL_RGBA, GL_UNSIGNED_INT_8_8_8_8_REV, NULL);
 
 		// map the image data so that we can save it to file
@@ -301,6 +360,7 @@ void gr_opengl_print_screen(const char *filename)
 		pixels = (GLubyte*) vm_malloc(gr_screen.max_w * gr_screen.max_h * 4, memory::quiet_alloc);
 
 		if (pixels == NULL) {
+			glClampColor(GL_CLAMP_READ_COLOR, GL_FIXED_ONLY);
 			return;
 		}
 
@@ -308,16 +368,28 @@ void gr_opengl_print_screen(const char *filename)
 		glFlush();
 	}
 
+	glClampColor(GL_CLAMP_READ_COLOR, GL_FIXED_ONLY);
+
+	// Force alpha to fully opaque so screenshots are not saved with transparency.
+	// The framebuffer alpha can be < 255 due to blending operations affecting the alpha
+	// channel as a side effect, even though the rendered image itself is opaque.
+	int num_pixels = gr_screen.max_w * gr_screen.max_h;
+	for (int i = 0; i < num_pixels; i++) {
+		pixels[i * 4 + 3] = 255;
+	}
+
 	if (!png_write_bitmap(os_get_config_path(tmp).c_str(), gr_screen.max_w, gr_screen.max_h, true, pixels)) {
 		ReleaseWarning(LOCATION, "Failed to write screenshot to \"%s\".", os_get_config_path(tmp).c_str());
 	}
-	
+
 	if (pbo) {
 		glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
 		pixels = NULL;
 		glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
 		glDeleteBuffers(1, &pbo);
 	}
+
+	GL_state.PopFramebufferState();
 
 	if (pixels != NULL) {
 		vm_free(pixels);
@@ -328,6 +400,23 @@ SCP_string gr_opengl_blob_screen()
 {
 	GLubyte* pixels = nullptr;
 	GLuint pbo = 0;
+
+	GL_state.PushFramebufferState();
+
+	GLuint source_fbo = 0;
+
+	GLuint render_target = opengl_get_rtt_framebuffer();
+	if (render_target != 0) {
+		source_fbo = render_target;
+	}
+	else {
+		source_fbo = opengl_screen_readback_framebuffer();
+	}
+
+	GL_state.BindFrameBuffer(source_fbo, GL_FRAMEBUFFER);
+
+	//Reading from the front buffer here seems to no longer work correctly; that just reads back all zeros
+	glReadBuffer(source_fbo != 0 ? GL_COLOR_ATTACHMENT0 : GL_FRONT);
 
 	// now for the data
 	if (Use_PBOs) {
@@ -341,7 +430,6 @@ SCP_string gr_opengl_blob_screen()
 		glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo);
 		glBufferData(GL_PIXEL_PACK_BUFFER, (gr_screen.max_w * gr_screen.max_h * 4), NULL, GL_STATIC_READ);
 
-		glReadBuffer(GL_FRONT);
 		glReadPixels(0, 0, gr_screen.max_w, gr_screen.max_h, GL_RGBA, GL_UNSIGNED_INT_8_8_8_8_REV, NULL);
 
 		// map the image data so that we can save it to file
@@ -366,6 +454,8 @@ SCP_string gr_opengl_blob_screen()
 		glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
 		glDeleteBuffers(1, &pbo);
 	}
+
+	GL_state.PopFramebufferState();
 
 	if (pixels != nullptr) {
 		vm_free(pixels);
@@ -411,7 +501,7 @@ void gr_opengl_dump_envmap(const char* filename)
 	glBindTexture(sphere_tex->texture_target, sphere_tex->texture_id);
 	pixels = (GLubyte*)vm_malloc(sphere_width * sphere_height * 4, memory::quiet_alloc);
 	glGetTexImage(sphere_tex->texture_target, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-	snprintf(tmp, MAX_PATH_LEN - 1, "envmaps/%s.png", filename);
+	snprintf(tmp, MAX_PATH_LEN, "envmaps/%s.png", filename);
 	if (!png_write_bitmap(os_get_config_path(tmp).c_str(), 4 * width, 2 * height, true, pixels)) {
 		ReleaseWarning(LOCATION, "Failed to write envmap to \"%s\".", os_get_config_path(tmp).c_str());
 	}
@@ -618,7 +708,7 @@ void gr_opengl_get_region(int  /*front*/, int w, int h, ubyte *data)
 
 }
 
-int gr_opengl_save_screen()
+int  gr_opengl_save_screen()
 {
 	int i;
 	ubyte *sptr = NULL, *dptr = NULL;
@@ -640,7 +730,12 @@ int gr_opengl_save_screen()
 	}
 
 	GLboolean save_state = GL_state.DepthTest(GL_FALSE);
-	glReadBuffer(GL_FRONT_LEFT);
+
+	GL_state.PushFramebufferState();
+	GL_state.BindFrameBuffer(opengl_screen_readback_framebuffer(), GL_FRAMEBUFFER);
+
+	//Reading from the front buffer here seems to no longer work correctly; that just reads back all zeros
+	glReadBuffer(Cmdline_window_res ? GL_COLOR_ATTACHMENT0 : GL_FRONT);
 
 	if ( Use_PBOs ) {
 		GLubyte *pixels = NULL;
@@ -713,6 +808,7 @@ int gr_opengl_save_screen()
 		GL_saved_screen_id = bm_create(32, gr_screen.max_w, gr_screen.max_h, GL_saved_screen, 0);
 	}
 
+	GL_state.PopFramebufferState();
 	GL_state.DepthTest(save_state);
 
 	return GL_saved_screen_id;
@@ -787,10 +883,15 @@ void gr_opengl_zbias(int bias)
 
 void gr_opengl_set_line_width(float width)
 {
-	if (width <= 1.0f) {
-		GL_state.SetLineWidth(width);
+	if (gr_lua_context_active()) {
+		gr_lua_screen.line_width = width;
+	} else {
+		if (width <= 1.0f) {
+			GL_state.SetLineWidth(width);
+		}
+
+		gr_screen.line_width = width;
 	}
-	gr_screen.line_width = width;
 }
 
 int opengl_check_for_errors(const char *err_at)
@@ -839,7 +940,11 @@ std::unique_ptr<os::Viewport> gr_opengl_create_viewport(const os::ViewPortProper
 	attrs.pixel_format.multi_samples = os_config_read_uint(NULL, "OGL_AntiAliasSamples", 0);
 
 	attrs.enable_opengl = true;
+#ifndef USE_OPENGL_ES
 	attrs.gl_attributes.profile = os::OpenGLProfile::Core;
+#else
+	attrs.gl_attributes.profile = os::OpenGLProfile::ES;
+#endif
 
 	return graphic_operations->createViewport(attrs);
 }
@@ -854,7 +959,7 @@ void gr_opengl_use_viewport(os::Viewport* view) {
 
 int opengl_init_display_device()
 {
-	os::ViewPortProperties attrs;
+	os::ViewPortProperties attrs = {};
 	attrs.enable_opengl = true;
 
 	attrs.gl_attributes.major_version = MIN_REQUIRED_GL_VERSION / 10;
@@ -864,9 +969,13 @@ int opengl_init_display_device()
 	attrs.gl_attributes.flags.set(os::OpenGLContextFlags::Debug);
 #endif
 
+#ifndef USE_OPENGL_ES
 	attrs.gl_attributes.profile = os::OpenGLProfile::Core;
+#else
+	attrs.gl_attributes.profile = os::OpenGLProfile::ES;
+#endif
 
-	attrs.display = os_config_read_uint("Video", "Display", 0);
+	attrs.display = gr_get_preferred_display();
 	attrs.width = (uint32_t) gr_screen.max_w;
 	attrs.height = (uint32_t) gr_screen.max_h;
 
@@ -875,7 +984,9 @@ int opengl_init_display_device()
 		attrs.title = Window_title;
 	}
 
-	if (Using_in_game_options) {
+	if (Cmdline_enable_vr) {
+		// Force Windowed mode in VR
+	} else if (Using_in_game_options) {
 		switch (Gr_configured_window_state) {
 		case os::ViewportState::Windowed:
 			// That's the default
@@ -932,6 +1043,21 @@ int opengl_init_display_device()
 	current_viewport = port;
 
 	return 0;
+}
+
+static void gr_opengl_imgui_new_frame()
+{
+	ImGui_ImplOpenGL3_NewFrame();
+}
+
+static void gr_opengl_imgui_render_draw_data()
+{
+	auto* drawData = ImGui::GetDrawData();
+	// Otherwise the target is SDL's drawable, whose (HiDPI) scale the platform backend already set
+	if (drawData && (Cmdline_window_res || opengl_screen_layer_active())) {
+		drawData->FramebufferScale = ImVec2(Gr_composition_scale, Gr_composition_scale);
+	}
+	ImGui_ImplOpenGL3_RenderDrawData(drawData);
 }
 
 void gr_opengl_init_function_pointers()
@@ -1034,6 +1160,7 @@ void gr_opengl_init_function_pointers()
 	gr_screen.gf_stop_decal_pass = gr_opengl_stop_decal_pass;
 
 	gr_screen.gf_render_model = gr_opengl_render_model;
+	gr_screen.gf_render_shadow_draw = gr_opengl_render_shadow_draw;
 	gr_screen.gf_render_primitives= gr_opengl_render_primitives;
 	gr_screen.gf_render_primitives_particle	= gr_opengl_render_primitives_particle;
 	gr_screen.gf_render_primitives_batched	= gr_opengl_render_primitives_batched;
@@ -1045,6 +1172,7 @@ void gr_opengl_init_function_pointers()
 
 	gr_screen.gf_is_capable = gr_opengl_is_capable;
 	gr_screen.gf_get_property = gr_opengl_get_property;
+	gr_screen.gf_get_memory_stats = gr_opengl_get_memory_stats;
 
 	gr_screen.gf_push_debug_group = gr_opengl_push_debug_group;
 	gr_screen.gf_pop_debug_group = gr_opengl_pop_debug_group;
@@ -1064,7 +1192,13 @@ void gr_opengl_init_function_pointers()
 
 	gr_screen.gf_set_viewport = gr_opengl_set_viewport;
 
+	gr_screen.gf_screen_layer_begin = gr_opengl_screen_layer_begin;
+	gr_screen.gf_screen_layer_end = gr_opengl_screen_layer_end;
+
 	gr_screen.gf_override_fog = gr_opengl_override_fog;
+
+	gr_screen.gf_imgui_new_frame = gr_opengl_imgui_new_frame;
+	gr_screen.gf_imgui_render_draw_data = gr_opengl_imgui_render_draw_data;
 
 	gr_screen.gf_openxr_get_extensions = gr_opengl_openxr_get_extensions;
 	gr_screen.gf_openxr_test_capabilities = gr_opengl_openxr_test_capabilities;
@@ -1202,9 +1336,6 @@ static bool printNextDebugMessage() {
 #endif
 
 static void init_extensions() {
-	// if S3TC compression is found, then "GL_ARB_texture_compression" must be an extension
-	Use_compressed_textures = GLAD_GL_EXT_texture_compression_s3tc;
-	Texture_compression_available = true;
 	// Swifty put this in, but it's not doing anything. Once he uses it, he can uncomment it.
 	//int use_base_vertex = Is_Extension_Enabled(OGL_ARB_DRAW_ELEMENTS_BASE_VERTEX);
 
@@ -1215,7 +1346,11 @@ static void init_extensions() {
 	int ver = 0, major = 0, minor = 0;
 	const char *glsl_ver = (const char*)glGetString(GL_SHADING_LANGUAGE_VERSION);
 
+#ifndef USE_OPENGL_ES
 	sscanf(glsl_ver, "%d.%d", &major, &minor);
+#else
+	sscanf(glsl_ver, "OpenGL ES GLSL ES %d.%d", &major, &minor);
+#endif
 	ver = (major * 100) + minor;
 
 	GLSL_version = ver;
@@ -1271,7 +1406,7 @@ bool gr_opengl_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps)
 		Error(LOCATION, "Failed to load OpenGL!");
 	}
 
-#if !defined __APPLE_CC__ && defined SCP_UNIX
+#if !defined __APPLE_CC__ && !defined __ANDROID__ && defined SCP_UNIX
 	if (!gladLoadGLXLoader(GL_context->getLoaderFunction(), nullptr, 0)) {
 		Error(LOCATION, "Failed to load GLX!");
 	}
@@ -1309,10 +1444,40 @@ bool gr_opengl_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps)
 	}
 #endif
 
-	mprintf(( "  OpenGL Vendor    : %s\n", glGetString(GL_VENDOR) ));
-	mprintf(( "  OpenGL Renderer  : %s\n", glGetString(GL_RENDERER) ));
-	mprintf(( "  OpenGL Version   : %s\n", glGetString(GL_VERSION) ));
+	mprintf(("  OpenGL Vendor    : %s\n", glGetString(GL_VENDOR)));
+	mprintf(("  OpenGL Renderer  : %s\n", glGetString(GL_RENDERER)));
+	mprintf(("  OpenGL Version   : %s\n", glGetString(GL_VERSION)));
+	mprintf(( "  GLSL Version	  : %s\n", glGetString(GL_SHADING_LANGUAGE_VERSION)));
 	mprintf(( "\n" ));
+	mprintf(("Extensions: \n"));
+	mprintf(("  Geo shader support : %s\n", GLAD_GL_ARB_gpu_shader5 ? NOX("YES") : NOX("NO")));
+	mprintf(("  Layered viewport support : %s\n", GLAD_GL_ARB_shader_viewport_layer_array ? NOX("YES") : NOX("NO")));
+	mprintf(("  S3TC texture support : %s\n", GLAD_GL_EXT_texture_compression_s3tc ? NOX("YES") : NOX("NO")));
+	mprintf(("  BPTC texture support : %s\n", GLAD_GL_ARB_texture_compression_bptc ? NOX("YES") : NOX("NO")));
+
+	#ifdef USE_OPENGL_ES
+	GLint maxBuffers;
+	glGetIntegerv(GL_MAX_DRAW_BUFFERS, &maxBuffers);
+	mprintf(("  Max draw buffers : %d\n", maxBuffers));
+
+	if (maxBuffers < 6 && (Cmdline_deferred_lighting_cockpit || Cmdline_no_deferred_lighting != 0)) {
+		Warning(LOCATION,
+			"Deferred lightning is enabled in settings but the gpu does not support the minimum of 6 draw buffers. "
+			"This will result in rendering errors.");
+	}
+	
+	mprintf(("  Depth Clamp support : %s\n", GLAD_GL_EXT_depth_clamp ? NOX("YES") : NOX("NO")));
+	mprintf(("  HW Cull distance support : %s\n", GLAD_GL_EXT_clip_cull_distance ? NOX("YES") : NOX("NO")));
+	mprintf(("  Precompiled shaders support : %s\n", GLAD_GL_OES_get_program_binary ? NOX("YES") : NOX("NO")));
+	mprintf(("  Immutable buffer storage support : %s\n", GLAD_GL_EXT_buffer_storage ? NOX("YES") : NOX("NO")));
+	mprintf(("  BGRA8888 format support: %s\n", GLAD_GL_EXT_texture_format_BGRA8888 ? NOX("YES") : NOX("NO")));
+	mprintf(("  Anisotropic filter support: %s\n", GLAD_GL_EXT_texture_filter_anisotropic ? NOX("YES") : NOX("NO")));
+	//for a theorical GLES MSAA implementation
+	mprintf(("  Multisampled render to texture support: %s\n", GLAD_GL_EXT_multisampled_render_to_texture ? NOX("YES") : NOX("NO")));
+	mprintf(("  Multisampled render to texture support 2: %s\n", GLAD_GL_EXT_multisampled_render_to_texture2 ? NOX("YES") : NOX("NO")));
+	glEnable(GL_BLEND); // needed for glBlendFunci
+	#endif
+	mprintf(("\n"));
 
 	// Build a string identifier for this OpenGL implementation
 	GL_implementation_id.clear();
@@ -1374,7 +1539,9 @@ bool gr_opengl_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps)
 	glClear(GL_DEPTH_BUFFER_BIT);
 	glClear(GL_STENCIL_BUFFER_BIT);
 
+	#ifndef USE_OPENGL_ES
 	glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
+	#endif
 
 	glDepthRange(0.0, 1.0);
 
@@ -1388,6 +1555,8 @@ bool gr_opengl_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps)
 	Gr_current_green = &Gr_green;
 	Gr_current_alpha = &Gr_alpha;
 
+	// Initialize uniform buffer managers
+	gr_uniform_buffer_managers_init();
 
 	gr_setup_frame();
 	gr_opengl_reset_clip();
@@ -1412,12 +1581,8 @@ bool gr_opengl_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps)
 		  GL_max_renderbuffer_size,
 		  GL_max_renderbuffer_size ));
 
-	mprintf(( "  Can use compressed textures: %s\n", Use_compressed_textures ? NOX("YES") : NOX("NO") ));
-	mprintf(( "  Texture compression available: %s\n", Texture_compression_available ? NOX("YES") : NOX("NO") ));
-	mprintf(( "  Post-processing enabled: %s\n", (Gr_post_processing_enabled) ? "YES" : "NO"));
-	mprintf(( "  Using %s texture filter.\n", (GL_mipmap_filter) ? NOX("trilinear") : NOX("bilinear") ));
-
-	mprintf(( "  OpenGL Shader Version: %s\n", glGetString(GL_SHADING_LANGUAGE_VERSION) ));
+	mprintf(("  Post-processing enabled: %s\n", (Gr_post_processing_enabled) ? "YES" : "NO"));
+	mprintf(("  Using %s texture filter.\n", (GL_mipmap_filter) ? NOX("trilinear") : NOX("bilinear")));
 
 	mprintf(("  Max uniform block size: %d\n", GL_state.Constants.GetMaxUniformBlockSize()));
 	mprintf(("  Max uniform buffer bindings: %d\n", GL_state.Constants.GetMaxUniformBlockBindings()));
@@ -1437,33 +1602,62 @@ bool gr_opengl_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps)
 bool gr_opengl_is_capable(gr_capability capability)
 {
 	switch ( capability ) {
-	case CAPABILITY_ENVIRONMENT_MAP:
+	case gr_capability::CAPABILITY_ENVIRONMENT_MAP:
 		return true;
-	case CAPABILITY_NORMAL_MAP:
+	case gr_capability::CAPABILITY_NORMAL_MAP:
 		return Cmdline_normal ? true : false;
-	case CAPABILITY_HEIGHT_MAP:
+	case gr_capability::CAPABILITY_HEIGHT_MAP:
 		return Cmdline_height ? true : false;
-	case CAPABILITY_SOFT_PARTICLES:
-	case CAPABILITY_DISTORTION:
+	case gr_capability::CAPABILITY_SOFT_PARTICLES:
+	case gr_capability::CAPABILITY_DISTORTION:
 		return Gr_enable_soft_particles && !Cmdline_no_fbo && !Cmdline_no_geo_sdr_effects;
-	case CAPABILITY_POST_PROCESSING:
+	case gr_capability::CAPABILITY_POST_PROCESSING:
 		return Gr_post_processing_enabled  && !Cmdline_no_fbo;
-	case CAPABILITY_DEFERRED_LIGHTING:
+	case gr_capability::CAPABILITY_DEFERRED_LIGHTING:
 		return !Cmdline_no_fbo && light_deferred_enabled();
-	case CAPABILITY_SHADOWS:
-	case CAPABILITY_THICK_OUTLINE:
+	case gr_capability::CAPABILITY_SHADOWS:
+			return !Cmdline_no_geo_sdr_effects || (GLAD_GL_ARB_vertex_attrib_binding && GLAD_GL_ARB_shader_viewport_layer_array && GLAD_GL_ARB_gpu_shader5);
+	case gr_capability::CAPABILITY_THICK_OUTLINE:
 		return !Cmdline_no_geo_sdr_effects;
-	case CAPABILITY_BATCHED_SUBMODELS:
+	case gr_capability::CAPABILITY_BATCHED_SUBMODELS:
 		return true;
-	case CAPABILITY_TIMESTAMP_QUERY:
+	case gr_capability::CAPABILITY_TIMESTAMP_QUERY:
 		return GLAD_GL_ARB_timer_query != 0; // Timestamp queries are available from 3.3 onwards
-	case CAPABILITY_SEPARATE_BLEND_FUNCTIONS:
+	case gr_capability::CAPABILITY_SEPARATE_BLEND_FUNCTIONS:
 		return GLAD_GL_ARB_draw_buffers_blend != 0; // We need an OpenGL extension for this
-	case CAPABILITY_PERSISTENT_BUFFER_MAPPING:
+	case gr_capability::CAPABILITY_PERSISTENT_BUFFER_MAPPING:
 		return GLAD_GL_ARB_buffer_storage != 0;
-	case CAPABILITY_BPTC:
+	case gr_capability::CAPABILITY_BPTC:
 		return GLAD_GL_ARB_texture_compression_bptc != 0;
+	case gr_capability::CAPABILITY_S3TC:
+		return GLAD_GL_EXT_texture_compression_s3tc != 0;
+	case gr_capability::CAPABILITY_LARGE_SHADER:
+		return !Cmdline_no_large_shaders;
+	case gr_capability::CAPABILITY_INSTANCED_RENDERING:
+		return GLAD_GL_ARB_vertex_attrib_binding;
+	case gr_capability::CAPABILITY_FAST_SHADOWS:
+		return GLAD_GL_ARB_vertex_attrib_binding && GLAD_GL_ARB_shader_viewport_layer_array && GLAD_GL_ARB_gpu_shader5;
+	case gr_capability::CAPABILITY_QUERIES_REUSABLE:
+		return true;
+	case gr_capability::CAPABILITY_RAYTRACED_SHADOWS:
+		// Raytraced shadows are only implemented for the Vulkan backend.
+		return false;
+	case gr_capability::CAPABILITY_SHADOW_CONTACT_HARDENING:
+		// Needs a second sampler object (compare mode off) on the shadow map. Sampler
+		// objects are technically also available pre-3.3 via ARB_sampler_objects, but this
+		// project's glad build only wires glGenSamplers/glBindSampler/glSamplerParameteri
+		// up behind the core GL_VERSION_3_3 flag, not a separate ARB entry point -- so that's
+		// the check that actually reflects whether those functions are non-null here.
+#ifdef USE_OPENGL_ES
+		// GLES has no GLAD_GL_VERSION_3_3 symbol, and the sampler setup here is desktop GL only.
+		return false;
+#else
+		return GLAD_GL_VERSION_3_3 != 0;
+#endif
+	case gr_capability::CAPABILITY_FSR:
+		return false;
 	}
+
 
 	return false;
 }
@@ -1532,7 +1726,7 @@ DCF(ogl_anisotropy, "toggles anisotropic filtering")
 	bool process = true;
 	int value;
 
-	if ( gr_screen.mode != GR_OPENGL ) {
+	if ( gr_screen.mode != GraphicsAPI::OpenGL ) {
 		dc_printf("Can only set anisotropic filter in OpenGL mode.\n");
 		return;
 	}

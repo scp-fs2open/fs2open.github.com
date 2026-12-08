@@ -326,7 +326,7 @@ void std_connect_kick_player()
 // update the ping for this particular player
 void std_connect_update_ping(net_player *p)
 {
-	char str[40],ping[10],sml_ping[10],lookup[50];
+	char str[100],ping[10],lookup[50];
 
 	// as long as his ping is not -1, do an update
 	if(p->s_info.ping.ping_avg > -1){	
@@ -340,13 +340,11 @@ void std_connect_update_ping(net_player *p)
 		// chop it off at pings greater than 1 second
 		if(p->s_info.ping.ping_avg > 1000){
 			strcat_s(str,XSTR("> 1 sec",914));
-			strcpy_s(sml_ping,XSTR("> 1 sec",914));
 		}
 		else {
-			sprintf(ping,"%d",p->s_info.ping.ping_avg); 
+			sprintf(ping,"%d",p->s_info.ping.ping_avg);
 			strcat_s(str,ping);
 			strcat_s(str,XSTR(" ms",915));
-			strcpy_s(sml_ping,ping); strcat_s(sml_ping,XSTR(" ms",915));
 		}
 
 		// set the string
@@ -439,8 +437,9 @@ void std_connect_handle_passwd_change()
 int std_connect_lindex_to_npindex(int index)
 {
 	HWND ctrl;			
-	char list_text[40];	
-	char addr_text[40];
+	// a line on this list holds an IPv6 address of up to 45 characters and a ping
+	char list_text[100];
+	char addr_text[INET6_ADDRSTRLEN];
 	int ret,idx;
 
 	// get the control handle
@@ -1052,7 +1051,7 @@ static HWND Player_stats[MAX_PLAYER_STAT_FIELDS];		// text boxes for player allt
 static HWND Player_mstats[MAX_PLAYER_STAT_FIELDS];		// text boxes for player mission statistics info
 
 // sprintf and set window text to the passed int
-#define STD_ADDSTRING(hwnd,val) { snprintf(txt,sizeof(txt)-1,"%d",(int)val); SetWindowText(hwnd,txt); }
+#define STD_ADDSTRING(hwnd,val) { snprintf(txt,sizeof(txt),"%d",sz2i(val)); SetWindowText(hwnd,txt); }
 
 // intialize all the controls in the player info tab
 void std_pinfo_init_player_info_controls();
@@ -1067,7 +1066,7 @@ void std_pinfo_display_player_info(net_player *p)
 	txt[sizeof(txt)-1] = '\0';
 
 	// set his ship type -- Cyborg17, if it's valid!
-	if (p->p_info.ship_class >= 0 && p->p_info.ship_class < static_cast<int>(Ship_info.size())) {
+	if (p->p_info.ship_class >= 0 && p->p_info.ship_class < ship_info_size()) {
 		SetWindowText(Player_ship_type, Ship_info[p->p_info.ship_class].name);
 	}
 
@@ -1287,7 +1286,7 @@ INT_PTR CALLBACK player_info_proc(HWND hwndDlg,UINT uMsg,WPARAM wParam,LPARAM lP
 				// get the callsign
 				if (SendMessage(Player_name_list, CB_GETLBTEXT, (WPARAM)val, (LPARAM)callsign) != CB_ERR) {
 					// lookup the player
-					player_num = multi_find_player_by_callsign(callsign);
+					player_num = multi_find_player_by_callsign(callsign).first;
 
 					// if we found him then display his info
 					if (player_num != -1) {
@@ -2036,17 +2035,17 @@ void std_build_title_string(char *str)
 	memset(ver_str, 0, sizeof(ver_str));
 
 	if (FS_VERSION_BUILD == 0 && FS_VERSION_HAS_REVIS == 0) { //-V547
-		snprintf(ver_str, sizeof(ver_str)-1, "%i.%i", FS_VERSION_MAJOR, FS_VERSION_MINOR);
+		snprintf(ver_str, sizeof(ver_str), "%i.%i", FS_VERSION_MAJOR, FS_VERSION_MINOR);
 	} else if (FS_VERSION_HAS_REVIS == 0) {
-		snprintf(ver_str, sizeof(ver_str)-1, "%i.%i.%i", FS_VERSION_MAJOR, FS_VERSION_MINOR, FS_VERSION_BUILD);
+		snprintf(ver_str, sizeof(ver_str), "%i.%i.%i", FS_VERSION_MAJOR, FS_VERSION_MINOR, FS_VERSION_BUILD);
 	} else {
-		snprintf(ver_str, sizeof(ver_str)-1, "%i.%i.%i.%i", FS_VERSION_MAJOR, FS_VERSION_MINOR, FS_VERSION_BUILD, FS_VERSION_REVIS);
+		snprintf(ver_str, sizeof(ver_str), "%i.%i.%i.%i", FS_VERSION_MAJOR, FS_VERSION_MINOR, FS_VERSION_BUILD, FS_VERSION_REVIS);
 	}
 
 	// now build the title
 	memset(temp, 0, 256);
 
-	snprintf(temp, sizeof(temp)-1, "%s %s", XSTR("FreeSpace Standalone", 935), ver_str);
+	snprintf(temp, sizeof(temp), "%s %s", XSTR("FreeSpace Standalone", 935), ver_str);
 
 	// output first part
 	strcpy(str, temp);
@@ -2105,22 +2104,22 @@ static HMENU std_create_systray_menu()
 	HMENU stdPopup = CreatePopupMenu();
 
 	// Type of connection:
-	snprintf(tstr, sizeof(tstr)-1, "Connection Type: %s", MULTI_IS_TRACKER_GAME ? "PXO" : "Local/IP");
+	snprintf(tstr, sizeof(tstr), "Connection Type: %s", MULTI_IS_TRACKER_GAME ? "PXO" : "Local/IP");
 	AppendMenu(stdPopup, MF_STRING | MF_GRAYED, 0, tstr);
 
 	// ----------------------------------------------
 	AppendMenu(stdPopup, MF_SEPARATOR, 0, NULL);
 
 	// Game name:
-	snprintf(tstr, sizeof(tstr)-1, "Name: %s", Netgame.name);
+	snprintf(tstr, sizeof(tstr), "Name: %s", Netgame.name);
 	AppendMenu(stdPopup, MF_STRING | MF_GRAYED, 0, tstr);
 
 	// Mission name:
-	snprintf(tstr, sizeof(tstr)-1, "Mission: %s", strlen(Netgame.mission_name) ? Netgame.mission_name : "<none>");
+	snprintf(tstr, sizeof(tstr), "Mission: %s", strlen(Netgame.mission_name) ? Netgame.mission_name : "<none>");
 	AppendMenu(stdPopup, MF_STRING | MF_GRAYED, 0, tstr);
 
 	// Number of players:
-	snprintf(tstr, sizeof(tstr)-1, "Num Players: %d", multi_num_players());
+	snprintf(tstr, sizeof(tstr), "Num Players: %d", multi_num_players());
 	AppendMenu(stdPopup, MF_STRING | MF_GRAYED, 0, tstr);
 
 	// ----------------------------------------------

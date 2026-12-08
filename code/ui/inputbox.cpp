@@ -16,6 +16,7 @@
 #include "io/timer.h"
 #include "ui/ui.h"
 #include "ui/uidefs.h"
+#include "gamesnd/gamesnd.h"
 
 
 
@@ -80,8 +81,8 @@ void UI_INPUTBOX::init_cursor()
 
 void UI_INPUTBOX::create(UI_WINDOW *wnd, int _x, int _y, int _w, int _text_len, const char *_text, int _flags, int pixel_lim, color *clr)
 {
-	textListener = os::events::addEventListener(SDL_TEXTINPUT, 10000, std::bind(&UI_INPUTBOX::handle_textInputEvent, this, std::placeholders::_1));
-	SDL_StartTextInput();
+	textListener = os::events::addEventListener(SDL_EVENT_TEXT_INPUT, 10000, [this](auto && PH1)
+												{ return handle_textInputEvent(std::forward<decltype(PH1)>(PH1)); });
 
 	int tw, th;
 
@@ -99,6 +100,7 @@ void UI_INPUTBOX::create(UI_WINDOW *wnd, int _x, int _y, int _w, int _text_len, 
 
 	base_create( wnd, UI_KIND_INPUTBOX, _x, _y, _w, th+4 );
 	text = (char *) vm_malloc( _text_len + 1);
+	memset(text, 0, _text_len + 1);
 
 	// input boxes no longer use background
 	_flags |= UI_INPUTBOX_FLAG_NO_BACK;
@@ -130,6 +132,7 @@ void UI_INPUTBOX::create(UI_WINDOW *wnd, int _x, int _y, int _w, int _text_len, 
 	locked = 0;
 	valid_chars = NULL;
 	invalid_chars = NULL;
+	valid = true;
 }
 
 void UI_INPUTBOX::set_valid_chars(const char *vchars)
@@ -156,8 +159,6 @@ void UI_INPUTBOX::set_invalid_chars(const char *ichars)
 
 void UI_INPUTBOX::destroy()
 {
-
-	SDL_StopTextInput();
 	os::events::removeEventListener(textListener);
 
 	if (text) {
@@ -181,6 +182,8 @@ void UI_INPUTBOX::destroy()
 		vm_free(passwd_text);
 		passwd_text = NULL;
 	}
+
+	valid = false;
 
 	UI_GADGET::destroy();
 }
@@ -421,13 +424,15 @@ bool UI_INPUTBOX::handle_textInputEvent(const SDL_Event& event) {
 	if (!focus || disabled_flag)
 		return false;
 
-	if (event.text.text[0] != '\0' && event.text.text[0] != '\1') {
+	const char *p = event.text.text;
+
+	if (*p != '\0' && *p != '\1') {
 		int key_used = 0;
-		for (char c : event.text.text) {
-			if (c < 32)
+		for (; *p; ++p) {
+			if (*p < 32)
 				break;
 
-			add_input(c, &key_used);
+			add_input(*p, &key_used);
 		}
 
 		if (key_used && (flags & UI_INPUTBOX_FLAG_EAT_USED))
@@ -496,10 +501,20 @@ int UI_INPUTBOX::pressed()
 	return pressed_down;
 }
 
-void UI_INPUTBOX::get_text(char *out)
+bool UI_INPUTBOX::is_valid()
 {
-	strncpy(out, text, length);
-	out[length] = 0;
+	return valid;
+}
+
+void UI_INPUTBOX::get_text(char *out, size_t max_out_len)
+{
+	strncpy(out, text, max_out_len);
+	out[max_out_len-1] = 0;
+}
+
+void UI_INPUTBOX::get_text(SCP_string &out)
+{
+	out = text;
 }
 
 void UI_INPUTBOX::set_text(const char *in)
@@ -510,7 +525,7 @@ void UI_INPUTBOX::set_text(const char *in)
 	if (in_length > length)
 		Assert(0);	// tried to force text into an input box that won't fit into allocated memory
 
-	strcpy(text, in);
+	strncpy(text, in, length);
 	
 	if (flags & UI_INPUTBOX_FLAG_PASSWD) {
 		memset(passwd_text, INPUTBOX_PASSWD_CHAR, strlen(text));
@@ -526,10 +541,20 @@ void UI_INPUTBOX::append_text(const char *in)
 		return;
 	}
 
+	// check the incoming string to make sure it's valid for the control
+	for (const char *p = in; *p; ++p) {
+		if ( !validate_input(*p) ) {
+			// invalid character, bail!
+			gamesnd_play_iface(InterfaceSounds::GENERAL_FAIL);
+			return;
+		}
+	}
+
 	// current size
 	size_t textlen = strlen(text);
 
 	if (textlen == static_cast<size_t>(length)) {
+		gamesnd_play_iface(InterfaceSounds::GENERAL_FAIL);
 		return;
 	}
 

@@ -36,8 +36,10 @@ enum Joy_axis_index : short {
 	JOY_RX_AXIS,
 	JOY_RY_AXIS,
 	JOY_RZ_AXIS,
+	JOY_U_AXIS,
+	JOY_V_AXIS,
 
-	JOY_NUM_AXES	// Number of axes a joystick may have. Must be last enum in Joy_axis_index.
+	JOY_NUM_AXES	//!< Max number of joy axes that FSO can handle. Must be last enum in Joy_axis_index.
 };
 
 // Aliases for mouse axes.  Really should unify this...
@@ -295,7 +297,25 @@ enum IoActionId : int {
 	JOY_ABS_THROTTLE_AXIS							= 127,
 	JOY_REL_THROTTLE_AXIS							= 128,
 
+	//!< @n
+	//! Communication menu controls
+	//! ----------------------------
+	COMMS_MENU_MOVE_UP,
+	COMMS_MENU_MOVE_DOWN,
+	COMMS_MENU_SELECT,
+
 	TOGGLE_HUD_SHADOWS,
+
+	CYCLE_PRIMARY_WEAPON_PATTERN,
+
+	TOGGLE_PHOTO_MODE,
+	PHOTO_MODE_FILTER_PREV,
+	PHOTO_MODE_FILTER_NEXT,
+	PHOTO_MODE_FILTER_RESET,
+	PHOTO_MODE_PARAM_DECREASE,
+	PHOTO_MODE_PARAM_INCREASE,
+
+	VR_RECENTER,
 
 	/*!
 	 * This must always be below the last defined item
@@ -476,10 +496,12 @@ public:
 	 *
 	 * @param[in] A     The bind to take
 	 * @param[in] order 0 is primary, 1 is secondary, -1 is overwrite existing bind (if any)
+	 * @param[in] same_device_ok    Axis controls: keep a key or button on the same controller in the other slot,
+	 *                              when both are keys or buttons that don't conflict (two keys, opposite directions)
 	 *
-	 * @note Should there be a binding to the same controller as the given binding, it is cleared
+	 * @note Otherwise a binding to the same controller as the given binding in the other slot is cleared
 	 */
-	void take(CC_bind A, int order);
+	void take(CC_bind A, int order, bool same_device_ok = false);
 
 	/*!
 	 * Clears both bindings
@@ -554,26 +576,38 @@ public:
  * A preset, a collection of bindings for use in Control_config with an associated name
  */
 class CC_preset {
-public:
+  public:
 	SCP_vector<CCB> bindings;
 	SCP_string name;
+
+  private:
+	// No default value: the type is always set explicitly by the constructor
 	Preset_t type;
 
-public:
-	CC_preset() = default;
-	CC_preset(const CC_preset& A) = default;
+  public:
+	// No default constructor: every preset must be created with an explicit type
+	CC_preset(SCP_string preset_name, Preset_t preset_type) : name(std::move(preset_name)), type(preset_type) {}
+	CC_preset(const CC_preset&) = default;
 
-	CC_preset& operator=(const CC_preset&);
-	/*!
-	 * Checks if the given preset is a duplicate of this one
-	 */
-	bool is_duplicate_of(CC_preset&);
+	// Preserve target's preset type during copy assignment
+	CC_preset& operator=(const CC_preset& other);
+
+	Preset_t get_type() const
+	{
+		return type;
+	}
+
+	bool is_duplicate_of(const CC_preset& other) const;
 };
 
 /*!
  * Control configuration item type.
  * @detail Contains binding info, documentation, behavior, etc. for a single control
  */
+// Conflict group bitmasks. Bindings only conflict if their groups overlap (bitwise AND != 0).
+static const int CONFLICT_GROUP_DEFAULT    = (1 << 0);  //!< Standard gameplay bindings
+static const int CONFLICT_GROUP_PHOTO_MODE = (1 << 1);  //!< Bindings used within photo mode
+
 class CCI : public CCB {
 public:
 // Inherited from CCB
@@ -582,6 +616,7 @@ public:
 
 // Items Set in menu
 	char tab;               //!< what tab (category) it belongs in
+	int  conflict_groups = CONFLICT_GROUP_DEFAULT;  //!< Bitmask of conflict groups. Bindings only conflict with others sharing at least one group.
 	int  indexXSTR;         //!< what string index we should use to translate this with an XSTR 0 = None, 1= Use item index + CONTROL_CONFIG_XSTR, 2 <= use CCI::indexXSTR directly
 	SCP_string text;        //!< describes the action in the config screen
 
@@ -603,7 +638,7 @@ public:
 	/*!
 	 * Assigns the contents of the given CCI to this CCI
 	 */
-	CCI& operator=(const CCI&);
+	CCI& operator=(const CCI&) = default;
 
 	/*!
 	 * @brief Takes the bindings of the given CCB, but leaves all other members alone
@@ -654,7 +689,7 @@ public:
 	 *   If the type is CC_TYPE_TRIGGER or CC_TYPE_CONTINOUS, the primary is assumed to be a key combo and secondary is assumed to be a joy button.
 	 *   If the type is CC_TYPE_AXIS_ABS, CC_TYPE_AXIS_REL, CC_TYPE_AXIS_BTN_POS, or CC_TYPE_AXIS_BTN_NEG, the primary is a Joy0 axis and the secondary is a Mouse axis
 	 */
-	CCI_builder& operator()(IoActionId action_id, short primary, short secondary, char tab, int indexXSTR, const char *text, CC_type type, bool disabled = false);
+	CCI_builder& operator()(IoActionId action_id, short primary, short secondary, char tab, int indexXSTR, const char *text, CC_type type, bool disabled = false, int conflict_groups = CONFLICT_GROUP_DEFAULT);
 
 private:
 	CCI_builder();	// Only one builder per Control Config, so a default constructor is useless
@@ -683,7 +718,6 @@ extern SCP_vector<conflict> Conflicts; //!< Stores conflict data for the keybind
 
 extern SCP_vector<CCI> Control_config;		//!< Stores the keyboard configuration
 extern SCP_vector<CC_preset> Control_config_presets; // tabled control presets; pointers to config_item arrays
-extern const char **Joy_button_text;			// String table of button labels.  XSTR'd on init.
 
 extern bool Generate_controlconfig_table;
 
@@ -842,7 +876,7 @@ bool control_config_delete_preset(CC_preset preset);
  * @returns TRUE if successful
  * @returns FALSE if the preset already exists with that name
  */
-bool control_config_clone_preset(CC_preset preset, SCP_string name);
+bool control_config_clone_preset(const CC_preset& preset, const SCP_string& name, bool overwrite);
 
 /*!
  * @brief Saves a preset with the current controls
@@ -850,7 +884,7 @@ bool control_config_clone_preset(CC_preset preset, SCP_string name);
  * @returns TRUE if successful
  * @returns FALSE if the preset already exists with that name
  */
-bool control_config_create_new_preset(SCP_string name);
+bool control_config_create_new_preset(const SCP_string& name, bool overwrite);
 
 /*!
  * Returns the IoActionId (index within Control_config[]) of a control bound to the given key
@@ -908,7 +942,18 @@ const char *textify_scancode(int code);
  */
 const char *textify_scancode_universal(int code);
 
-/*!
+/**
+ * @brief Creates a button label based on btn index and locale settings.
+ * 
+ * @param[in]   btn The btn to textify
+ * 
+ * @return The text representation of the btn
+ * 
+ * @note Not thread safe.  Has an internal buffer for the return value which is overwritten on each call.
+ */
+const char* textify_button(int btn);
+
+	/*!
  * @brief Checks how long a control has been active
  *
  * @param[in] id The IoActionId of the control to check
@@ -923,8 +968,12 @@ float check_control_timef(int id);
  * @brief Wrapper for check_control_used. Allows the game to ignore the key if told to do so by the ignore-key SEXP.
  *
  * @param[in] id    The IoActionId of the control to check
- * @param[in] key   The key combo to check against the control. If -1, re-check the last key passed to this function
+ * @param[in] key   DO NOT USE OUTSIDE OF THE MAIN LOOP.  Key combination acquired from game_poll(), or -1 to check against a previous poll
  *
+ * @returns 0 If the control was disabled by a mod, or
+ * @returns 0 If locked by a script, or
+ * @returns 0 If controls need to be ignored for multiplayer, or
+ * @returns 0 If a script is handling the control execution, or
  * @returns 0 If the control wasn't used, or
  * @returns 1 If the control was used
  *

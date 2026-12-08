@@ -7,6 +7,7 @@
  
 
 #include <cstddef>
+#include <optional>
 
 #include "cmdline/cmdline.h"
 #include "graphics/font.h" //for gr_force_fit_string
@@ -29,6 +30,8 @@
 #include "localization/localize.h"
 #include "mission/missionmessage.h"
 #include "mission/missiontraining.h"
+#include "options/Option.h"
+#include "options/OptionsManager.h"
 #include "parse/parselo.h"
 #include "radar/radar.h"
 #include "radar/radardradis.h"
@@ -54,6 +57,104 @@ int Force_scaling_above_res_global[2] = {-1, -1};
 int Hud_font = -1;
 
 bool Chase_view_only_ex = false;
+
+static bool orb_radar_default = false;
+
+// Lock an option only when no loaded gauge depends on the player's value
+struct GaugeSettingTally {
+	int gauges = 0;
+	int set_by_mod = 0;
+	bool value = false;
+};
+static GaugeSettingTally Scan_lines_tally;
+static GaugeSettingTally Rearm_timer_tally;
+static GaugeSettingTally Radar_tally;
+static std::optional<bool> Target_info_from_table;
+static bool Disco_scan_lines_seen = false;
+
+static void tally_gauge_setting(GaugeSettingTally& tally, bool set_by_mod, bool value)
+{
+	++tally.gauges;
+	if (!set_by_mod) {
+		return;
+	}
+	++tally.set_by_mod;
+	tally.value = value;
+}
+
+static void set_option_by_mod(const char* key, bool value)
+{
+	mprintf(("HUD tables set option %s to %s\n", key, value ? "true" : "false"));
+	options::OptionsManager::instance()->setOverride(key,
+		std::unique_ptr<json_t>(value ? json_true() : json_false()),
+		"an active mod",
+		options::OverrideSource::Mod);
+}
+
+static void lock_option_if_mod_set_everywhere(const char* key, const GaugeSettingTally& tally)
+{
+	if ((tally.gauges > 0) && (tally.set_by_mod == tally.gauges)) {
+		set_option_by_mod(key, tally.value);
+	}
+}
+
+static void parse_orb_radar_func()
+{
+	stuff_boolean(&orb_radar_default);
+	// An enforced option is never loaded, so the table value has to reach the variable here
+	Cmdline_orb_radar = orb_radar_default ? 1 : 0;
+}
+
+static auto OrbRadarOption __UNUSED = options::OptionBuilder<bool>("HUD.OrbRadar",
+	std::pair<const char*, int>{"3D Radar", -1},
+	std::pair<const char*, int>{"Shows the 3D orb radar instead of the flat radar. Takes effect after a restart.", -1})
+	.category(std::make_pair("Game", 1824))
+	.default_func([]() { return orb_radar_default; })
+	// Read where the flag was, before the HUD tables are parsed, so a mod's table still overrides it
+	.bind_to_once(&Cmdline_orb_radar)
+	.importance(59)
+	.parser(parse_orb_radar_func)
+	.finish();
+
+static bool dual_scan_lines_default = false;
+
+static void parse_dual_scan_lines_func()
+{
+	stuff_boolean(&dual_scan_lines_default);
+	Cmdline_dualscanlines = dual_scan_lines_default ? 1 : 0;
+}
+
+static auto DualScanLinesOption __UNUSED = options::OptionBuilder<bool>("HUD.DualScanLines",
+	std::pair<const char*, int>{"Dual Scan Lines", -1},
+	std::pair<const char*, int>{"Adds a second pair of scanning lines to the target box while scanning cargo. "
+		"Takes effect after a restart.", -1})
+	.category(std::make_pair("Game", 1824))
+	.default_func([]() { return dual_scan_lines_default; })
+	// Read where the flag was, before the HUD tables are parsed, so a mod's table still overrides it
+	.bind_to_once(&Cmdline_dualscanlines)
+	.importance(58)
+	.parser(parse_dual_scan_lines_func)
+	.finish();
+
+static bool rearm_timer_default = false;
+
+static void parse_rearm_timer_func()
+{
+	stuff_boolean(&rearm_timer_default);
+	Cmdline_rearm_timer = rearm_timer_default ? 1 : 0;
+}
+
+static auto RearmTimerOption __UNUSED = options::OptionBuilder<bool>("HUD.RearmTimer",
+	std::pair<const char*, int>{"Rearm Timer", -1},
+	std::pair<const char*, int>{"Shows the time left until rearming and repair are complete. Takes effect after a "
+		"restart.", -1})
+	.category(std::make_pair("Game", 1824))
+	.default_func([]() { return rearm_timer_default; })
+	// Read where the flag was, before the HUD tables are parsed, so a mod's table still overrides it
+	.bind_to_once(&Cmdline_rearm_timer)
+	.importance(57)
+	.parser(parse_rearm_timer_func)
+	.finish();
 
 //WARNING: If you add gauges to this array, make sure to bump Num_builtin_gauges!
 const int Num_builtin_gauges = 42;
@@ -216,9 +317,10 @@ int parse_ship_start()
 	return ship_index;
 }
 
+SCP_vector<std::pair<SCP_string, SCP_string>> Hud_parsed_ships;
+
 void parse_hud_gauges_tbl(const char *filename)
 {
-	int i;
 	char *saved_Mp = NULL;
 
 	int colors[3] = {255, 255, 255};
@@ -235,11 +337,106 @@ void parse_hud_gauges_tbl(const char *filename)
 		read_file_text(filename, CF_TYPE_TABLES);
 		reset_parse();
 
+		if (optional_string("#HUD Config Settings")) {
+			if (optional_string("$Show Default HUD:")) {
+				stuff_boolean(&HC_show_default_hud);
+			}
+			if (optional_string("$Head Animation:")) {
+				stuff_string(HC_head_anim_filename, F_NAME);
+			}
+
+			if (optional_string("$Shield Gauge Ship:")) {
+				SCP_string temp;
+				stuff_string(temp, F_NAME);
+
+				bool found = false;
+
+				for (const auto& ship : Ship_info) {
+					if (!stricmp(ship.name, temp.c_str())) {
+						HC_hud_shield_ships["default"][SHIELD_GAUGE_PLAYER] = ship.name;
+						found = true;
+						break;
+					}
+				}
+
+				if (!found) {
+					Warning(LOCATION, "Shield gauge ship \"%s\" not found in ships.tbl!", temp.c_str());
+				}
+			}
+
+			if (optional_string("$Shield Gauge Target Ship:")) {
+				SCP_string temp;
+				stuff_string(temp, F_NAME);
+
+				bool found = false;
+
+				for (const auto& ship : Ship_info) {
+					if (!stricmp(ship.name, temp.c_str())) {
+						HC_hud_shield_ships["default"][SHIELD_GAUGE_TARGET] = ship.name;
+						found = true;
+						break;
+					}
+				}
+
+				if (!found) {
+					Warning(LOCATION, "Shield gauge target ship \"%s\" not found in ships.tbl!", temp.c_str());
+				}
+			}
+
+			if (optional_string("$Primary Weapons:")) {
+				stuff_string_list(HC_hud_primary_weapons["default"]);
+			}
+
+			if (optional_string("$Secondary Weapons:")) {
+				stuff_string_list(HC_hud_secondary_weapons["default"]);
+			}
+
+			if (optional_string("$Example Wing Names:")) {
+				stuff_string_list(HC_wingam_gauge_status_names, MAX_SQUADRON_WINGS);
+			}
+
+			for (int i = 0; i < NUM_HUD_COLOR_PRESETS; i++) {
+				SCP_string colorPresetString = "$Color Preset " + std::to_string(i + 1) + ":";
+				SCP_string colourPresetString = "$Colour Preset " + std::to_string(i + 1) + ":";
+				if (optional_string_either(colorPresetString.c_str(), colourPresetString.c_str()) >= 0) {
+					hc_col preset;
+					required_string("+Name:");
+					stuff_string(preset.name, F_NAME);
+
+					required_string("+XSTR ID:");
+					stuff_int(&preset.xstr);
+
+					required_string_either("+Color:", "+Colour:", true);
+					int rgb[3] = {255, 255, 255};
+					stuff_int_list(rgb, 3);
+
+					for (auto& c : rgb) {
+						CLAMP(c, 0, 255);
+					}
+
+					preset.r = rgb[0];
+					preset.g = rgb[1];
+					preset.b = rgb[2];
+
+					HC_colors[i] = std::move(preset);
+					if (optional_string("+Default")) {
+						HC_default_color = i;
+					}
+				}
+			}
+
+			if (optional_string("$Default Preset File:")) {
+				stuff_string(HC_default_preset_file, F_NAME);
+			}
+		}
+
+		optional_string("#HUD Global Settings");
+
 		if (optional_string("$Load Retail Configuration:")) {
 			stuff_boolean(&Hud_retail);
 		}
 
-		if (optional_string("$Color:")) {
+		if (optional_string_either("$Color:", "$Colour:") >= 0) {
 			stuff_int_list(colors, 3);
 
 			check_color(colors);
@@ -264,11 +461,11 @@ void parse_hud_gauges_tbl(const char *filename)
 			stuff_int(&Max_escort_ships);
 		}
 
-		if (optional_string("$Length Unit Multiplier:"))	{
+		if (optional_string("$Distance Unit Multiplier:") || optional_string("$Length Unit Multiplier:"))	{
 			stuff_float(&Hud_unit_multiplier);
 
 			if (Hud_unit_multiplier <= 0.0f) {
-				Warning(LOCATION, "\"$Length Unit Multiplier:\" value of \"%f\" is invalid!  Resetting to default.", Hud_unit_multiplier);
+				Warning(LOCATION, "\"$Distance Unit Multiplier:\" (aka \"$Length Unit Multiplier:\") value of \"%f\" is invalid!  Resetting to default.", Hud_unit_multiplier);
 				Hud_unit_multiplier = 1.0f;
 			}
 		}
@@ -292,9 +489,9 @@ void parse_hud_gauges_tbl(const char *filename)
 			}
 		}
 
-		if (optional_string("$Wireframe Color Override:")) {
+		if (optional_string_either("$Wireframe Color Override:", "$Wireframe Colour Override:") >= 0) {
 			int rgb[3];
-			stuff_int_list(rgb, 3, RAW_INTEGER_TYPE);
+			stuff_int_list(rgb, 3, ParseLookupType::RAW_INTEGER_TYPE);
 			gr_init_color(&Targetbox_color, rgb[0], rgb[1], rgb[2]);
 			Targetbox_color_override = true;
 		}
@@ -341,10 +538,11 @@ void parse_hud_gauges_tbl(const char *filename)
 		SCP_vector<int> ship_classes;
 		bool retail_config = false;
 		int n_ships = 0;
+		SCP_string name;
 
 		while (optional_string("#Gauge Config")) {
 			ship_classes.clear();
-			switch (optional_string_either("$Ship:", "$Ships:")) {
+			switch (optional_string_one_of(3, "$Ship:", "$Ships:", "$Name:")) {
 			case 0:
 				mprintf(("$Ship in hud_gauges.tbl and -hdg.tbms is deprecated. Use \"$Ships: (\"Some ship class\") instead.\n"));
 
@@ -366,7 +564,7 @@ void parse_hud_gauges_tbl(const char *filename)
 						stuff_boolean(&Ship_info[ship_idx].hud_retail);
 					}
 
-					if (optional_string("$Color:")) {
+					if (optional_string_either("$Color:", "$Colour:") >= 0) {
 						stuff_int_list(colors, 3);
 
 						check_color(colors);
@@ -391,21 +589,110 @@ void parse_hud_gauges_tbl(const char *filename)
 				}
 				break;
 			case 1:
+				mprintf(("$Ships in hud_gauges.tbl and -hdg.tbms can be replaced. Gauge Config Settings can now be defined per-ship in ships.tbl. \n"));
+
 				int shiparray[256];
 
-				n_ships = (int)stuff_int_list(shiparray, 256, SHIP_INFO_TYPE);
+				n_ships = sz2i(stuff_int_list(shiparray, 256, ParseLookupType::SHIP_INFO_TYPE));
 
 				if (optional_string("$Load Retail Configuration:")) {
 					stuff_boolean(&retail_config);
 				}
 
-				for (i = 0; i < n_ships; ++i) {
+				for (int i = 0; i < n_ships; ++i) {
 					ship_classes.push_back(shiparray[i]);
 					Ship_info[shiparray[i]].hud_enabled = true;
 					Ship_info[shiparray[i]].hud_retail = retail_config;
 				}
 
-				if (optional_string("$Color:")) {
+				if (optional_string_either("$Color:", "$Colour:") >= 0) {
+					stuff_int_list(colors, 3);
+
+					check_color(colors);
+					gr_init_alphacolor(&ship_color, colors[0], colors[1], colors[2], 255);
+					ship_clr_p = &ship_color;
+				}
+
+				if (optional_string("$Font:")) {
+					ship_font = font::parse_font();
+				}
+				if (optional_string("$Chase View Only:")) {
+					stuff_boolean(&chase_view_only);
+				}
+				break;
+			case 2:
+				stuff_string(name, F_NAME);
+
+				if (optional_string("$Show in HUD Config:")) {
+					bool show = true;
+					stuff_boolean(&show);
+
+					if (!show) {
+						HC_ignored_huds.insert(name);
+					}
+				}
+
+				if (optional_string("$Shield Gauge Ship:")) {
+					SCP_string temp;
+					stuff_string(temp, F_NAME);
+
+					bool found = false;
+
+					for (const auto& ship : Ship_info) {
+						if (!stricmp(ship.name, temp.c_str())) {
+							HC_hud_shield_ships[name][SHIELD_GAUGE_PLAYER] = temp;
+							found = true;
+							break;
+						}
+					}
+
+					if (!found) {
+						Warning(LOCATION, "Shield gauge ship \"%s\" not found in ships.tbl!", temp.c_str());
+					}
+				}
+
+				if (optional_string("$Shield Gauge Target Ship:")) {
+					SCP_string temp;
+					stuff_string(temp, F_NAME);
+
+					bool found = false;
+
+					for (const auto& ship : Ship_info) {
+						if (!stricmp(ship.name, temp.c_str())) {
+							HC_hud_shield_ships[name][SHIELD_GAUGE_TARGET] = ship.name;
+							found = true;
+							break;
+						}
+					}
+
+					if (!found) {
+						Warning(LOCATION, "Shield gauge target ship \"%s\" not found in ships.tbl!", temp.c_str());
+					}
+				}
+
+				if (optional_string("$Primary Weapons:")) {
+					stuff_string_list(HC_hud_primary_weapons[name]);
+				}
+
+				if (optional_string("$Secondary Weapons:")) {
+					stuff_string_list(HC_hud_secondary_weapons[name]);
+				}
+
+				if (optional_string("$Load Retail Configuration:")) {
+					stuff_boolean(&retail_config);
+				}
+
+				// Here we add in any ships who set their HUD Config in ships.tbl
+				for (const auto& pair : Hud_parsed_ships) {
+					if (!stricmp(pair.first.c_str(), name.c_str())) {
+						int idx = ship_info_lookup(pair.second.c_str());
+						ship_classes.push_back(idx);
+						Ship_info[idx].hud_enabled = true;
+						Ship_info[idx].hud_retail = retail_config;
+					}
+				}
+
+				if (optional_string_either("$Color:", "$Colour:") >= 0) {
 					stuff_int_list(colors, 3);
 
 					check_color(colors);
@@ -446,7 +733,7 @@ void parse_hud_gauges_tbl(const char *filename)
 			required_string("$Base:");
 
 			// get the base width and height describing this HUD
-			stuff_int_list(base_res, 2, RAW_INTEGER_TYPE);
+			stuff_int_list(base_res, 2, ParseLookupType::RAW_INTEGER_TYPE);
 
 			// gauge scaling for this base res?
 			if (optional_string("$Scale Gauges:")) {
@@ -479,7 +766,7 @@ void parse_hud_gauges_tbl(const char *filename)
 			// check minimum resolution
 			if (optional_string("$Min:")) {
 				int min_res[2];
-				stuff_int_list(min_res, 2, RAW_INTEGER_TYPE);
+				stuff_int_list(min_res, 2, ParseLookupType::RAW_INTEGER_TYPE);
 
 				if (min_res[0] > gr_screen.max_w) {
 					prune_config = true;
@@ -494,7 +781,7 @@ void parse_hud_gauges_tbl(const char *filename)
 			// check maximum resolution
 			if (optional_string("$Max:")) {
 				int max_res[2];
-				stuff_int_list(max_res, 2, RAW_INTEGER_TYPE);
+				stuff_int_list(max_res, 2, ParseLookupType::RAW_INTEGER_TYPE);
 
 				if (max_res[0] < gr_screen.max_w) {
 					prune_config = true;
@@ -572,6 +859,11 @@ void hud_positions_init()
 	}
 
 	default_hud_gauges.clear();
+	Scan_lines_tally = GaugeSettingTally();
+	Rearm_timer_tally = GaugeSettingTally();
+	Radar_tally = GaugeSettingTally();
+	Target_info_from_table.reset();
+	Disco_scan_lines_seen = false;
 
 	if (cf_exists_full("hud_gauges.tbl", CF_TYPE_TABLES))
 		parse_hud_gauges_tbl("hud_gauges.tbl");
@@ -580,6 +872,18 @@ void hud_positions_init()
 
 	// load missing retail gauges for the default and ship-specific HUDs
 	load_missing_retail_gauges();
+
+	lock_option_if_mod_set_everywhere("HUD.DualScanLines", Scan_lines_tally);
+	// With every target monitor on the disco style no gauge reads the option
+	if (Disco_scan_lines_seen && (Scan_lines_tally.gauges == 0)) {
+		options::OptionsManager::instance()->removeOption(DualScanLinesOption);
+	}
+	lock_option_if_mod_set_everywhere("HUD.RearmTimer", Rearm_timer_tally);
+	lock_option_if_mod_set_everywhere("HUD.OrbRadar", Radar_tally);
+	// One setting for every ship, so even a ship-specific HUD replaces the player's choice
+	if (Target_info_from_table.has_value()) {
+		set_option_by_mod("HUD.TargetInfo", *Target_info_from_table);
+	}
 }
 
 void load_missing_retail_gauges()
@@ -706,38 +1010,44 @@ void init_hud() {
 
 		for(i = 0; i < num_gauges; i++) {
 			config_type = Ship_info[Player_ship->ship_info_index].hud_gauges[i]->getConfigType();
+			SCP_string config_id = Ship_info[Player_ship->ship_info_index].hud_gauges[i]->getConfigId();
 
-			if ( !Ship_info[Player_ship->ship_info_index].hud_gauges[i]->isOffbyDefault() && hud_config_show_flag_is_set(config_type) )
+			if ( !Ship_info[Player_ship->ship_info_index].hud_gauges[i]->isOffbyDefault() && HUD_config.is_gauge_visible(config_id) )
 				Ship_info[Player_ship->ship_info_index].hud_gauges[i]->updateActive(true);
 			else
 				Ship_info[Player_ship->ship_info_index].hud_gauges[i]->updateActive(false);
 
-			Ship_info[Player_ship->ship_info_index].hud_gauges[i]->updatePopUp(hud_config_popup_flag_is_set(config_type) ? true : false);
-			Ship_info[Player_ship->ship_info_index].hud_gauges[i]->updateColor(
-				HUD_config.clr[config_type].red, 
-				HUD_config.clr[config_type].green, 
-				HUD_config.clr[config_type].blue, 
-				HUD_config.clr[config_type].alpha
-				);
+			Ship_info[Player_ship->ship_info_index].hud_gauges[i]->updatePopUp(HUD_config.is_gauge_popup(config_id));
+			color clr;
+			if (config_id.empty()) {
+				const HC_gauge_mappings& gauge_map = HC_gauge_mappings::get_instance();
+				clr = HUD_config.gauge_colors[gauge_map.get_string_id_from_numeric_id(config_type)];
+			} else {
+				clr = HUD_config.get_gauge_color(config_id);
+			}
+			Ship_info[Player_ship->ship_info_index].hud_gauges[i]->updateColor(clr.red, clr.green, clr.blue, clr.alpha);
 		}
 	} else {
 		num_gauges = default_hud_gauges.size();
 
 		for(i = 0; i < num_gauges; i++) {
 			config_type = default_hud_gauges[i]->getConfigType();
+			SCP_string config_id = default_hud_gauges[i]->getConfigId();
 
-			if ( !default_hud_gauges[i]->isOffbyDefault() && hud_config_show_flag_is_set(config_type) )
+			if ( !default_hud_gauges[i]->isOffbyDefault() && HUD_config.is_gauge_visible(config_id) )
 				default_hud_gauges[i]->updateActive(true);
 			else
 				default_hud_gauges[i]->updateActive(false);
 
-			default_hud_gauges[i]->updatePopUp(hud_config_popup_flag_is_set(config_type) ? true : false);
-			default_hud_gauges[i]->updateColor(
-				HUD_config.clr[config_type].red, 
-				HUD_config.clr[config_type].green, 
-				HUD_config.clr[config_type].blue, 
-				HUD_config.clr[config_type].alpha
-				);
+			default_hud_gauges[i]->updatePopUp(HUD_config.is_gauge_popup(config_id));
+			color clr;
+			if (config_id.empty()) {
+				const HC_gauge_mappings& gauge_map = HC_gauge_mappings::get_instance();
+				clr = HUD_config.gauge_colors[gauge_map.get_string_id_from_numeric_id(config_type)];
+			} else {
+				clr = HUD_config.get_gauge_color(config_id);
+			}
+			default_hud_gauges[i]->updateColor(clr.red, clr.green, clr.blue, clr.alpha);
 		}
 	}
 }
@@ -759,40 +1069,46 @@ void set_current_hud()
 		for(i = 0; i < num_gauges; i++) {
 			HudGauge* hgp = Ship_info[Player_ship->ship_info_index].hud_gauges[i].get();
 			config_type = hgp->getConfigType();
+			SCP_string config_id = hgp->getConfigId();
 
-			if ( ( (!hgp->isOffbyDefault() || hgp->isActive()) && hud_config_show_flag_is_set(config_type)) )
+			if ( ( (!hgp->isOffbyDefault() || hgp->isActive()) && HUD_config.is_gauge_visible(config_id)) )
 				hgp->updateActive(true);
 			else
 				hgp->updateActive(false);
 
 			//hgp->updateActive(hud_config_show_flag_is_set(config_type) ? true : false);
-			hgp->updatePopUp(hud_config_popup_flag_is_set(config_type) ? true : false);
-			hgp->updateColor(
-				HUD_config.clr[config_type].red, 
-				HUD_config.clr[config_type].green, 
-				HUD_config.clr[config_type].blue, 
-				HUD_config.clr[config_type].alpha
-				);
+			hgp->updatePopUp(HUD_config.is_gauge_popup(config_id));
+			color clr;
+			if (config_id.empty()) {
+				const HC_gauge_mappings& gauge_map = HC_gauge_mappings::get_instance();
+				clr = HUD_config.gauge_colors[gauge_map.get_string_id_from_numeric_id(config_type)];
+			} else {
+				clr = HUD_config.get_gauge_color(config_id);
+			}
+			hgp->updateColor(clr.red, clr.green, clr.blue, clr.alpha);
 		}
 	} else {
 		num_gauges = default_hud_gauges.size();
 
 		for(i = 0; i < num_gauges; i++) {
 			config_type = default_hud_gauges[i]->getConfigType();
+			SCP_string config_id = default_hud_gauges[i]->getConfigId();
 
-			if ( ( (!default_hud_gauges[i]->isOffbyDefault() || default_hud_gauges[i]->isActive()) && hud_config_show_flag_is_set(config_type)) )
+			if ( ( (!default_hud_gauges[i]->isOffbyDefault() || default_hud_gauges[i]->isActive()) &&HUD_config.is_gauge_visible(config_id)) )
 				default_hud_gauges[i]->updateActive(true);
 			else
 				default_hud_gauges[i]->updateActive(false);
 
 			//default_hud_gauges[i]->updateActive(hud_config_show_flag_is_set(config_type) ? true : false);
-			default_hud_gauges[i]->updatePopUp(hud_config_popup_flag_is_set(config_type) ? true : false);
-			default_hud_gauges[i]->updateColor(
-				HUD_config.clr[config_type].red, 
-				HUD_config.clr[config_type].green, 
-				HUD_config.clr[config_type].blue, 
-				HUD_config.clr[config_type].alpha
-				);
+			default_hud_gauges[i]->updatePopUp(HUD_config.is_gauge_popup(config_id));
+			color clr;
+			if (config_id.empty()) {
+				const HC_gauge_mappings& gauge_map = HC_gauge_mappings::get_instance();
+				clr = HUD_config.gauge_colors[gauge_map.get_string_id_from_numeric_id(config_type)];
+			} else {
+				clr = HUD_config.get_gauge_color(config_id);
+			}
+			default_hud_gauges[i]->updateColor(clr.red, clr.green, clr.blue, clr.alpha);
 		}
 	}
 }
@@ -1223,8 +1539,29 @@ void adjust_for_multimonitor(int *base_res, bool set_position, int *coords)
 	}
 }
 
+// A newly created gauge, used as a T while it is set up.  T may be a base class of the gauge's real type: the n-gon
+// radar is set up as a standard radar.  The gauge still knows its real type, so the copies gauge_assign_common makes
+// for each ship class that uses the gauge are complete n-gon radars, not just their standard radar part.
 template<class T>
-std::unique_ptr<T> gauge_load_common(gauge_settings* settings, T* preAllocated = NULL)
+struct new_gauge {
+	SCP_polymorphic<HudGauge> gauge;
+
+	explicit new_gauge(SCP_polymorphic<HudGauge>&& g) : gauge(std::move(g)) {}
+
+	template<class U, typename = std::enable_if_t<std::is_base_of<T, U>::value>>
+	new_gauge(new_gauge<U>&& other) : gauge(std::move(other.gauge)) {}
+
+	T* operator->() const { return static_cast<T*>(gauge.get()); }
+};
+
+template<class T, typename... Args>
+new_gauge<T> gauge_create(Args&&... args)
+{
+	return new_gauge<T>(SCP_polymorphic<HudGauge>::make<T>(std::forward<Args>(args)...));
+}
+
+template<class T, typename... Args>
+new_gauge<T> gauge_load_common(gauge_settings* settings, Args&&... args)
 {
 	int colors[3] = {255, 255, 255};
 	bool lock_color = false;
@@ -1234,6 +1571,7 @@ std::unique_ptr<T> gauge_load_common(gauge_settings* settings, T* preAllocated =
 	int display_size[2] = {0, 0};
 	int display_offset[2] = {0, 0};
 	int canvas_size[2] = {0, 0};
+	bool visible_in_config = true;
 
 	if(check_base_res(settings->base_res)) {
 		if (settings->set_position) {
@@ -1294,7 +1632,7 @@ std::unique_ptr<T> gauge_load_common(gauge_settings* settings, T* preAllocated =
 	}
 
 	if (settings->set_position) {
-		if ( optional_string("Cockpit Target:") && settings->ship_idx->at(0) >= 0 ) {
+		if ( optional_string("Cockpit Target:") && settings->ship_idx && !settings->ship_idx->empty() && settings->ship_idx->at(0) >= 0 ) {
 			stuff_string(display_name, F_NAME, MAX_FILENAME_LEN);
 
 			if ( optional_string("Canvas Size:") ) {
@@ -1322,7 +1660,7 @@ std::unique_ptr<T> gauge_load_common(gauge_settings* settings, T* preAllocated =
 			colors[2] = settings->use_clr->blue;
 
 			lock_color = true;
-		} else if ( optional_string("Color:") ) {
+		} else if ( optional_string_either("Color:", "Colour:") >= 0 ) {
 			stuff_int_list(colors, 3);
 
 			check_color(colors);
@@ -1365,12 +1703,11 @@ std::unique_ptr<T> gauge_load_common(gauge_settings* settings, T* preAllocated =
 		}
 	}
 
-	std::unique_ptr<T> instance(preAllocated);
-
-	if (instance == NULL)
-	{
-		instance.reset(new T());
+	if (optional_string("Config:")) {
+		stuff_boolean(&visible_in_config);
 	}
+
+	auto instance = gauge_create<T>(std::forward<Args>(args)...);
 
 	instance->initBaseResolution(settings->base_res[0], settings->base_res[1], settings->aspect_quotient);
 	instance->initFont(settings->font_num);
@@ -1393,21 +1730,20 @@ std::unique_ptr<T> gauge_load_common(gauge_settings* settings, T* preAllocated =
 		//In this case, we must always slew every hud gauge, no matter what.
 		instance->initSlew(true);
 	}
+	instance->initVisible_in_config(visible_in_config);
 
 	return instance;
 }
 
 template<typename T>
-void gauge_assign_common(const gauge_settings* settings, std::unique_ptr<T>&& hud_gauge) {
-	if(settings->ship_idx && settings->ship_idx->at(0) >= 0) {
+void gauge_assign_common(const gauge_settings* settings, new_gauge<T>&& hud_gauge) {
+	auto& gauge = hud_gauge.gauge;
+	if(settings->ship_idx && !settings->ship_idx->empty() && settings->ship_idx->at(0) >= 0) {
 		for (auto ship_index = settings->ship_idx->begin(); ship_index != settings->ship_idx->end(); ++ship_index) {
-			std::unique_ptr<T> instance(new T());
-			*instance = *hud_gauge;
-			Ship_info[*ship_index].hud_gauges.push_back(std::move(instance));
+			Ship_info[*ship_index].hud_gauges.push_back(gauge);
 		}
-		// Previous instance goes out of scope here and is destructed
 	} else {
-		default_hud_gauges.push_back(std::move(hud_gauge));
+		default_hud_gauges.push_back(std::move(gauge));
 	}
 }
 
@@ -1430,6 +1766,7 @@ void load_gauge_custom(gauge_settings* settings)
 	int display_size[2] = {0, 0};
 	int display_offset[2] = {0, 0};
 	int canvas_size[2] = {0, 0};
+	bool visible_in_config = true;
 
 	if(check_base_res(settings->base_res)) {
 		if(optional_string("Position:")) {
@@ -1468,7 +1805,7 @@ void load_gauge_custom(gauge_settings* settings)
 			}
 		}
 
-		if ( optional_string("Cockpit Target:") && settings->ship_idx->at(0) >= 0 ) {
+		if ( optional_string("Cockpit Target:") && settings->ship_idx && !settings->ship_idx->empty() &&settings->ship_idx->at(0) >= 0 ) {
 			stuff_string(display_name, F_NAME, MAX_FILENAME_LEN);
 
 			if ( optional_string("Canvas Size:") ) {
@@ -1492,7 +1829,7 @@ void load_gauge_custom(gauge_settings* settings)
 			colors[2] = settings->use_clr->blue;
 
 			lock_color = true;
-		} else if ( optional_string("Color:") ) {
+		} else if ( optional_string_either("Color:", "Colour:") >= 0 ) {
 			stuff_int_list(colors, 3);
 
 			check_color(colors);
@@ -1556,6 +1893,14 @@ void load_gauge_custom(gauge_settings* settings)
 			stuff_boolean(&settings->slew);
 		}
 
+		if (optional_string("Message Gauge:")) {
+			stuff_boolean(&settings->message_gauge);
+		}
+
+		if (optional_string("Config:")) {
+			stuff_boolean(&visible_in_config);
+		}
+
 		if(optional_string("Active by default:")) {
 			stuff_boolean(&active_by_default);
 		}
@@ -1571,7 +1916,7 @@ void load_gauge_custom(gauge_settings* settings)
 		}
 	}
 
-	std::unique_ptr<HudGauge> hud_gauge(new HudGauge(gauge_type, settings->slew, r, g, b, name, text, filename, txtoffset_x, txtoffset_y));
+	auto hud_gauge = gauge_create<HudGauge>(gauge_type, settings->slew, settings->message_gauge, r, g, b, name, text, filename, txtoffset_x, txtoffset_y);
 
 	hud_gauge->initBaseResolution(settings->base_res[0], settings->base_res[1], settings->aspect_quotient);
 	hud_gauge->initPosition(settings->coords[0], settings->coords[1]);
@@ -1585,6 +1930,11 @@ void load_gauge_custom(gauge_settings* settings)
 	hud_gauge->initCockpitTarget(display_name, display_offset[0], display_offset[1], display_size[0], display_size[1], canvas_size[0], canvas_size[1]);
 	hud_gauge->initChase_view_only(settings->chase_view_only);
 	hud_gauge->initCockpit_view_choice(settings->cockpit_view_choice);
+	hud_gauge->initVisible_in_config(visible_in_config);
+	if (openxr_requested()) {
+		//In this case, we must always slew every hud gauge, no matter what.
+		hud_gauge->initSlew(true);
+	}
 
 	gauge_assign_common(settings, std::move(hud_gauge));
 }
@@ -2128,10 +2478,11 @@ void load_gauge_center_reticle(gauge_settings* settings)
 {
 	char fname[MAX_FILENAME_LEN];
 	bool firepoints = false;
-	int scaleX = 15;
-	int scaleY = 10;
+	float scaleX = 15.0f;
+	float scaleY = 10.0f;
 	int size = 5;
 	int autoaim_frame = -1;
+	int flight_cursor_frame = -1;
 	
 	settings->origin[0] = 0.5f;
 	settings->origin[1] = 0.5f;
@@ -2176,18 +2527,22 @@ void load_gauge_center_reticle(gauge_settings* settings)
 		stuff_int(&size);
 
 	if (optional_string("Firepoint X coordinate multiplier:"))
-		stuff_int(&scaleX);
+		stuff_float(&scaleX);
 
 	if (optional_string("Firepoint Y coordinate multiplier:"))
-		stuff_int(&scaleY);
+		stuff_float(&scaleY);
 
-	if(optional_string("Autoaim Frame:"))
+	if (optional_string("Autoaim Frame:"))
 		stuff_int(&autoaim_frame);
+
+	if (optional_string("Flight Cursor Frame:"))
+		stuff_int(&flight_cursor_frame);
 
 	hud_gauge->initBitmaps(fname);
 	hud_gauge->initHiRes(fname);
 	hud_gauge->initFirepointDisplay(firepoints, scaleX, scaleY, size);
 	hud_gauge->setAutoaimFrame(autoaim_frame);
+	hud_gauge->setFlightCursorFrame(flight_cursor_frame);
 
 	gauge_assign_common(settings, std::move(hud_gauge));
 }
@@ -2814,13 +3169,13 @@ void load_gauge_radar_std(gauge_settings* settings)
 	// Cyborg17 - not using auto here is a huge pain to get exactly right and to read. If we put this in a
 	// normal if block, either auto will break or hud_gauge will go out of scope before the last block below.
 	// The ternery operator lets us circumvent this problem by allowing us to use auto, while also loading
-	// the radar, creating the unique_ptr, and staying in scope.
+	// the radar, creating the gauge, and staying in scope.
 
 	// did we have a normal radar? If so, load the regular radar.
 	auto hud_gauge = (num_sides == 0)
 	                     ? gauge_load_common<HudGaugeRadarStd>(settings)
-	                     // if not *construct* and then load the ngon radar
-	                     : gauge_load_common<HudGaugeRadarNgon>(settings, new HudGaugeRadarNgon(num_sides, offset));
+	                     // if not load the ngon radar
+	                     : gauge_load_common<HudGaugeRadarNgon>(settings, num_sides, offset);
 
 	if(optional_string("Filename:")) {
 		stuff_string(fname, F_NAME, MAX_FILENAME_LEN);
@@ -2841,6 +3196,8 @@ void load_gauge_radar_std(gauge_settings* settings)
 		stuff_int_list(Radar_dist_offsets[0], 2);
 	}
 	
+	tally_gauge_setting(Radar_tally, false, false);
+
 	// Only load this if the user hasn't specified a preference
 	if (Cmdline_orb_radar == 0) {
 		hud_gauge->initBitmaps(fname);
@@ -2937,6 +3294,8 @@ void load_gauge_radar_orb(gauge_settings* settings)
 	if(optional_string("Short Distance Offsets:")) {
 		stuff_int_list(Radar_dist_offsets[0], 2);
 	}
+
+	tally_gauge_setting(Radar_tally, false, false);
 
 	//only load this if the user actually wants to use the orb radar.
 	if (Cmdline_orb_radar == 1) {
@@ -3074,7 +3433,7 @@ void load_gauge_radar_dradis(gauge_settings* settings)
 	if(optional_string("Unknown Contact Filename:")) {
 		stuff_string(unknown_fname, F_NAME, MAX_FILENAME_LEN);
 	}
-	if(optional_string("Cockpit Target:") && settings->ship_idx && settings->ship_idx->at(0) >= 0) {
+	if(optional_string("Cockpit Target:") && settings->ship_idx && !settings->ship_idx->empty() && settings->ship_idx->at(0) >= 0) {
 		stuff_string(display_name, F_NAME, MAX_FILENAME_LEN);
 
 		if(optional_string("Canvas Size:")) {
@@ -3133,7 +3492,7 @@ void load_gauge_radar_dradis(gauge_settings* settings)
 		}
 	}
 
-	std::unique_ptr<HudGaugeRadarDradis> hud_gauge(new HudGaugeRadarDradis());
+	auto hud_gauge = gauge_create<HudGaugeRadarDradis>();
 	hud_gauge->initBaseResolution(settings->base_res[0], settings->base_res[1], settings->aspect_quotient);
 	hud_gauge->initPosition(settings->coords[0], settings->coords[1]);
 	hud_gauge->initFont(settings->font_num);
@@ -3147,6 +3506,13 @@ void load_gauge_radar_dradis(gauge_settings* settings)
 	hud_gauge->initSound(loop_snd, loop_snd_volume, arrival_beep_snd, departure_beep_snd, stealth_arrival_snd, stealth_departure_snd, arrival_beep_delay, departure_beep_delay);
 	hud_gauge->initChase_view_only(settings->chase_view_only);
 	hud_gauge->initCockpit_view_choice(settings->cockpit_view_choice);
+	if (openxr_requested()) {
+		//In this case, we must always slew every hud gauge, no matter what.
+		hud_gauge->initSlew(true);
+	}
+
+	// DRADIS ignores the 3D radar option, so the lock keeps showing the player's choice
+	tally_gauge_setting(Radar_tally, true, Cmdline_orb_radar == 1);
 
 	gauge_assign_common(settings, std::move(hud_gauge));
 }
@@ -3294,7 +3660,9 @@ void load_gauge_target_monitor(gauge_settings* settings)
 	if(optional_string("Cargo Contents Offsets:")) {
 		stuff_int_list(Cargo_string_offsets, 2);
 	}
+	bool scan_type_from_table = false;
 	if (optional_string("Cargo Scan Type:")) {
+		scan_type_from_table = true;
 		char type_str[NAME_LENGTH];
 		stuff_string(type_str, F_NAME, NAME_LENGTH);
 
@@ -3333,9 +3701,9 @@ void load_gauge_target_monitor(gauge_settings* settings)
 	if (optional_string("Wireframe:")) {
 		stuff_int(&wireframe);
 	}
-	if (optional_string("Wireframe Color:")) {
+	if (optional_string_either("Wireframe Color:", "Wireframe Colour:") >= 0) {
 		int rgb[3];
-		stuff_int_list(rgb, 3, RAW_INTEGER_TYPE);
+		stuff_int_list(rgb, 3, ParseLookupType::RAW_INTEGER_TYPE);
 		gr_init_color(&wirecolor, rgb[0], rgb[1], rgb[2]);
 		wirecoloroverride = true;
 	}
@@ -3365,6 +3733,12 @@ void load_gauge_target_monitor(gauge_settings* settings)
 	hud_gauge->initHiRes(fname_monitor);
 
 	gauge_assign_common(settings, std::move(hud_gauge));
+	// The option only chooses between the default and dual styles, so a disco gauge has no say in the lock
+	if (Cargo_scan_type == CargoScanType::DISCO_SCAN_LINES) {
+		Disco_scan_lines_seen = true;
+	} else {
+		tally_gauge_setting(Scan_lines_tally, scan_type_from_table, Cargo_scan_type == CargoScanType::DUAL_SCAN_LINES);
+	}
 }
 
 void load_gauge_squad_message(gauge_settings* settings)
@@ -3380,6 +3754,7 @@ void load_gauge_squad_message(gauge_settings* settings)
 	char fname_top[MAX_FILENAME_LEN] = "message1";
 	char fname_middle[MAX_FILENAME_LEN] = "message2";
 	char fname_bottom[MAX_FILENAME_LEN] = "message3";
+	int ship_name_max_w = 200;
 	
 	settings->origin[0] = 1.0f;
 	settings->origin[1] = 0.0f;
@@ -3445,6 +3820,9 @@ void load_gauge_squad_message(gauge_settings* settings)
 	if(optional_string("Page Down Offsets:")) {
 		stuff_int_list(Pgdn_offsets, 2);
 	}
+	if (optional_string("Ship Name Max Width:")) {
+		stuff_int(&ship_name_max_w);
+	}
 
 	hud_gauge->initBitmaps(fname_top, fname_middle, fname_bottom);
 	hud_gauge->initHiRes(fname_top);
@@ -3456,6 +3834,7 @@ void load_gauge_squad_message(gauge_settings* settings)
 	hud_gauge->initItemOffsetX(Item_offset_x);
 	hud_gauge->initPgUpOffsets(Pgup_offsets[0], Pgup_offsets[1]);
 	hud_gauge->initPgDnOffsets(Pgdn_offsets[0], Pgdn_offsets[1]);
+	hud_gauge->initShipNameMaxWidth(ship_name_max_w);
 
 	gauge_assign_common(settings, std::move(hud_gauge));
 }
@@ -3937,11 +4316,11 @@ void load_gauge_auto_target(gauge_settings* settings)
 		stuff_int_list(target_text_offset, 2);
 	}
 
-	if ( optional_string("On Text Color:") ) {
+	if ( optional_string_either("On Text Color:", "On Text Colour:") >= 0 ) {
 		stuff_int_list(on_color, 4);
 	}
 
-	if ( optional_string("Off Text Color:") ) {
+	if ( optional_string_either("Off Text Color:", "Off Text Colour:") >= 0 ) {
 		stuff_int_list(off_color, 4);
 	}
 
@@ -3996,11 +4375,11 @@ void load_gauge_auto_speed(gauge_settings* settings)
 		stuff_int_list(speed_text_offset, 2);
 	}
 
-	if ( optional_string("On Text Color:") ) {
+	if ( optional_string_either("On Text Color:", "On Text Colour:") >= 0 ) {
 		stuff_int_list(on_color, 4);
 	}
 
-	if ( optional_string("Off Text Color:") ) {
+	if ( optional_string_either("Off Text Color:", "Off Text Colour:") >= 0 ) {
 		stuff_int_list(off_color, 4);
 	}
 
@@ -4127,12 +4506,28 @@ void load_gauge_wingman_status(gauge_settings* settings)
 	}
 	
 	int grow_mode = 0; //By default, expand the gauge to the left (in -x direction)
+	int wingname_align_mode = 0; //By default, center wingnames when rendering
 
-	if(optional_string("Expansion Mode:")) {
-		if(optional_string("Right")) 
+	if (optional_string("Expansion Mode:")) {
+		if (optional_string("Left"))
+			grow_mode = 0;
+		else if (optional_string("Right"))
 			grow_mode = 1;
-		else if(optional_string("Down"))
+		else if (optional_string("Down"))
 			grow_mode = 2;
+		else
+			error_display(0, "\"Expansion Mode:\" is invalid, must be either Left, Right, or Down!  Discarding value.");
+	}
+
+	if (optional_string("Wingname Align Mode:")) {
+		if (optional_string("Center"))
+			wingname_align_mode = 0;
+		else if (optional_string("Left"))
+			wingname_align_mode = 1;
+		else if (optional_string("Right"))
+			wingname_align_mode = 2;
+		else
+			error_display(0, "\"Wingname Align Mode:\" is invalid, must be either Center, Left, or Right!  Discarding value.");
 	}
 
 	bool use_full_wingnames = false;
@@ -4141,7 +4536,7 @@ void load_gauge_wingman_status(gauge_settings* settings)
 	}
 
 	bool use_expanded_colors = false;
-	if (optional_string("Use Expanded Colors:")) {
+	if (optional_string_either("Use Expanded Colors:", "Use Expanded Colours:") >= 0) {
 		stuff_boolean(&use_expanded_colors);
 	}
 
@@ -4162,6 +4557,7 @@ void load_gauge_wingman_status(gauge_settings* settings)
 	hud_gauge->initWingWidth(wing_width);
 	hud_gauge->initRightBgOffset(right_bg_offset);
 	hud_gauge->initGrowMode(grow_mode);
+	hud_gauge->initWingnameAlignMode(wingname_align_mode);
 	hud_gauge->initUseFullWingnames(use_full_wingnames);
 	hud_gauge->initUseExpandedColors(use_expanded_colors);
 
@@ -4307,8 +4703,10 @@ void load_gauge_support(gauge_settings* settings)
 	if(optional_string("Dock Time X-offset:")) {
 		stuff_int(&text_dock_val_offset_x);
 	}
+	bool rearm_timer_from_table = false;
 	if (optional_string("Enable Rearm Timer:")) {
 		stuff_boolean(&rearm_timer_choice);
+		rearm_timer_from_table = true;
 	}
 
 	hud_gauge->initBitmaps(fname);
@@ -4320,6 +4718,7 @@ void load_gauge_support(gauge_settings* settings)
 	hud_gauge->initRearmTimer(rearm_timer_choice);
 
 	gauge_assign_common(settings, std::move(hud_gauge));
+	tally_gauge_setting(Rearm_timer_tally, rearm_timer_from_table, rearm_timer_choice);
 }
 
 void load_gauge_training_messages(gauge_settings* settings)
@@ -4793,6 +5192,7 @@ void load_gauge_brackets(gauge_settings* settings)
 	}
 	if (optional_string("Enable Target Info:")) {
 		stuff_boolean(&Extra_target_info);
+		Target_info_from_table = Extra_target_info;
 	}
 
 	hud_gauge->initBitmaps(fname);
@@ -5476,7 +5876,13 @@ void load_gauge_scripting(gauge_settings* settings) {
 	SCP_string name;
 	stuff_string(name, F_NAME);
 
-	hud_gauge->initName(name);
+	bool active_by_default = true;
+	if (optional_string("Active by default:")) {
+		stuff_boolean(&active_by_default);
+	}
+
+	hud_gauge->initName(std::move(name));
+	hud_gauge->initRenderStatus(active_by_default);
 
 	gauge_assign_common(settings, std::move(hud_gauge));
 }

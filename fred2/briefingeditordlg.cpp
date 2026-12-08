@@ -17,6 +17,7 @@
 #include "mission/missionparse.h"
 #include "FredRender.h"
 #include "Management.h"
+#include "globalincs/alphacolors.h"
 #include "globalincs/linklist.h"
 #include "MainFrm.h"
 #include "bmpman/bmpman.h"
@@ -29,6 +30,7 @@
 #include "sound/audiostr.h"
 #include "localization/localize.h"
 #include "mod_table/mod_table.h"
+#include "utils/array_utils.h"
 
 #ifdef _DEBUG
 #undef THIS_FILE
@@ -82,10 +84,11 @@ briefing_editor_dlg::briefing_editor_dlg(CWnd* pParent /*=NULL*/)
 	m_use_wing = FALSE;
 	m_use_cargo = FALSE;
 	//}}AFX_DATA_INIT
+	m_play_icon = nullptr;
 	m_voice_id = -1;
 	m_cur_stage = 0;
 	m_last_stage = m_cur_icon = m_last_icon = -1;
-	m_tree.link_modified(&modified);  // provide way to indicate trees are modified in dialog
+	m_tree._model.modified = &modified;  // provide way to indicate trees are modified in dialog
 
 	// copy view initialization
 	m_copy_view_set = 0;
@@ -100,12 +103,15 @@ void briefing_editor_dlg::DoDataExchange(CDataExchange* pDX)
 	DDX_Check(pDX, IDC_HILIGHT, m_hilight);
 	DDX_CBIndex(pDX, IDC_ICON_IMAGE, m_icon_image);
 	DDX_Text(pDX, IDC_ICON_LABEL, m_icon_label);
+	DDV_MaxChars(pDX, m_icon_label, MAX_LABEL_LEN - 1);
 	DDX_Text(pDX, IDC_ICON_CLOSEUP_LABEL, m_icon_closeup_label);
+	DDV_MaxChars(pDX, m_icon_closeup_label, MAX_LABEL_LEN - 1);
 	DDX_Text(pDX, IDC_ICON_SCALE, m_icon_scale);
 	DDX_Text(pDX, IDC_STAGE_TITLE, m_stage_title);
 	DDX_Text(pDX, IDC_TEXT, m_text);
 	DDX_Text(pDX, IDC_TIME, m_time);
 	DDX_Text(pDX, IDC_VOICE, m_voice);
+	DDV_MaxChars(pDX, m_voice, MAX_FILENAME_LEN - 1);
 	DDX_CBIndex(pDX, IDC_TEAM, m_icon_team);
 	DDX_CBIndex(pDX, IDC_SHIP_TYPE, m_ship_type);
 	DDX_Check(pDX, IDC_LOCAL, m_change_local);
@@ -119,10 +125,6 @@ void briefing_editor_dlg::DoDataExchange(CDataExchange* pDX)
 	DDX_Check(pDX, IDC_USE_WING_ICON, m_use_wing);
 	DDX_Check(pDX, IDC_USE_CARGO_ICON, m_use_cargo);
 	//}}AFX_DATA_MAP
-
-	DDV_MaxChars(pDX, m_voice, MAX_FILENAME_LEN - 1);
-	DDV_MaxChars(pDX, m_icon_label, MAX_LABEL_LEN - 1);
-	DDV_MaxChars(pDX, m_icon_closeup_label, MAX_LABEL_LEN - 1);
 }
 
 BEGIN_MESSAGE_MAP(briefing_editor_dlg, CDialog)
@@ -164,12 +166,11 @@ BOOL briefing_editor_dlg::OnInitDialog()
 	CDialog::OnInitDialog();
 
 	//create tool tip controls
-	m_CloseupLabelToolTip = new CToolTipCtrl();
-	m_CloseupLabelToolTip->Create(this);
+	m_CloseupLabelToolTip.Create(this);
 
 	CWnd* pWnd = GetDlgItem(IDC_ICON_CLOSEUP_LABEL);
-	m_CloseupLabelToolTip->AddTool(pWnd, "If this is blank, the ship class will be used");
-	m_CloseupLabelToolTip->Activate(TRUE);
+	m_CloseupLabelToolTip.AddTool(pWnd, "If this is blank, the ship class will be used");
+	m_CloseupLabelToolTip.Activate(TRUE);
 
 	return TRUE;  // return TRUE unless you set the focus to a control
 				  // EXCEPTION: OCX Property Pages should return FALSE
@@ -177,7 +178,7 @@ BOOL briefing_editor_dlg::OnInitDialog()
 
 BOOL briefing_editor_dlg::PreTranslateMessage(MSG* pMsg)
 {
-	m_CloseupLabelToolTip->RelayEvent(pMsg);
+	m_CloseupLabelToolTip.RelayEvent(pMsg);
 
 	return CDialog::PreTranslateMessage(pMsg);
 }
@@ -237,8 +238,8 @@ void briefing_editor_dlg::create()
 	for (auto &sm: Spooled_music)
 		box->AddString(sm.name);
 
-	m_play_bm.LoadBitmap(IDB_PLAY);
-	((CButton *) GetDlgItem(IDC_PLAY)) -> SetBitmap(m_play_bm);
+	m_play_icon = load_button_icon(IDB_PLAY, RGB(192, 192, 192));
+	((CButton *) GetDlgItem(IDC_PLAY)) -> SetIcon(m_play_icon);
 
 	m_current_briefing = 0;
 	Briefing = &Briefings[m_current_briefing];
@@ -253,19 +254,23 @@ void briefing_editor_dlg::create()
 
 void briefing_editor_dlg::focus_sexp(int select_sexp_node)
 {
-	int i, n;
+	int i, t, n;
 
 	n = m_tree.select_sexp_node = select_sexp_node;
-	if (n != -1) {
-		for (i=0; i<Briefing->num_stages; i++)
-			if (query_node_in_sexp(n, Briefing->stages[i].formula))
-				break;
+	if (n == -1)
+		return;
 
-		if (i < Briefing->num_stages) {
-			m_cur_stage = i;
-			update_data();
-			GetDlgItem(IDC_TREE) -> SetFocus();
-			m_tree.hilite_item(m_tree.select_sexp_node);
+	for (t = 0; t < Num_teams; t++) {
+		for (i = 0; i < Briefings[t].num_stages; i++) {
+			if (query_node_in_sexp(n, Briefings[t].stages[i].formula)) {
+				m_current_briefing = t;
+				Briefing = &Briefings[t];
+				m_cur_stage = i;
+				update_data();
+				GetDlgItem(IDC_TREE)->SetFocus();
+				m_tree.hilite_item(m_tree.select_sexp_node);
+				return;
+			}
 		}
 	}
 }
@@ -307,7 +312,7 @@ void briefing_editor_dlg::OnClose()
 
 	theApp.record_window_data(&Briefing_wnd_data, this);
 	ptr = Briefing_dialog;	// this juggling prevents a crash in certain situations
-	Briefing_dialog = NULL;
+	Briefing_dialog = nullptr;
 	delete ptr;
 
 	FREDDoc_ptr->autosave("briefing editor");
@@ -379,7 +384,7 @@ void briefing_editor_dlg::update_data(int update)
 			ptr->draw_grid = true;
 
 		MODIFY(ptr->flags, i);
-		ptr->formula = m_tree.save_tree();
+		ptr->formula = m_tree._model.save_tree();
 		switch (m_lines.GetCheck()) {
 			case 1:
 				// add lines between every pair of 2 marked icons if there isn't one already.
@@ -427,7 +432,18 @@ void briefing_editor_dlg::update_data(int update)
 
 		if (m_last_icon >= 0) {
 			valid = (m_id != ptr->icons[m_last_icon].id);
-			if (m_id >= 0) {
+			if (m_id < 0) {
+				// briefing icon ids must never be negative; revert to the previous id
+				if (valid) {
+					char msg[1024];
+
+					sprintf(msg, "Icon ID #%d is invalid.  Briefing icon IDs cannot be negative.\n"
+						"Icon ID has been reset back to %d", m_id, ptr->icons[m_last_icon].id);
+
+					m_id = ptr->icons[m_last_icon].id;
+					MessageBox(msg);
+				}
+			} else {
 				if (valid && !m_change_local) {
 					for (i=m_last_stage+1; i<Briefing->num_stages; i++) {
 						if (find_icon(m_id, i) >= 0) {
@@ -467,7 +483,8 @@ void briefing_editor_dlg::update_data(int update)
 			ptr->icons[m_last_icon].id = m_id;
 
 			string_copy(buf, m_icon_label, MAX_LABEL_LEN - 1);
-			if (stricmp(ptr->icons[m_last_icon].label, buf) && !m_change_local) {
+			lcl_fred_replace_stuff(buf, MAX_LABEL_LEN - 1);
+			if (strcmp(ptr->icons[m_last_icon].label, buf) && !m_change_local) {
 				set_modified();
 				reset_icon_loop(m_last_stage);
 				while (get_next_icon(m_id))
@@ -476,7 +493,8 @@ void briefing_editor_dlg::update_data(int update)
 			strcpy_s(ptr->icons[m_last_icon].label, buf);
 
 			string_copy(buf, m_icon_closeup_label, MAX_LABEL_LEN - 1);
-			if (stricmp(ptr->icons[m_last_icon].closeup_label, buf) && !m_change_local) {
+			lcl_fred_replace_stuff(buf, MAX_LABEL_LEN - 1);
+			if (strcmp(ptr->icons[m_last_icon].closeup_label, buf) && !m_change_local) {
 				set_modified();
 				reset_icon_loop(m_last_stage);
 				while (get_next_icon(m_id))
@@ -484,28 +502,33 @@ void briefing_editor_dlg::update_data(int update)
 			}
 			strcpy_s(ptr->icons[m_last_icon].closeup_label, buf);
 
-			if (m_icon_scale > 0)
-				ptr->icons[m_last_icon].scale_factor = m_icon_scale / 100.0f;
+			if (m_icon_scale > 0) {
+				float new_scale = m_icon_scale / 100.0f;
+				if ((ptr->icons[m_last_icon].scale_factor != new_scale) && !m_change_local) {
+					set_modified();
+					reset_icon_loop(m_last_stage);
+					while (get_next_icon(m_id))
+						iconp->scale_factor = new_scale;
+				}
+				ptr->icons[m_last_icon].scale_factor = new_scale;
+			}
 
-			if ( m_hilight )
-				ptr->icons[m_last_icon].flags |= BI_HIGHLIGHT;
-			else
-				ptr->icons[m_last_icon].flags &= ~BI_HIGHLIGHT;
+			// build the new flags for this icon from the checkboxes, preserving any non-editable bits
+			const int editable_flags = BI_HIGHLIGHT | BI_MIRROR_ICON | BI_USE_WING_ICON | BI_USE_CARGO_ICON;
+			int new_flags = ptr->icons[m_last_icon].flags;
+			if (m_hilight)   new_flags |= BI_HIGHLIGHT;      else new_flags &= ~BI_HIGHLIGHT;
+			if (m_flipicon)  new_flags |= BI_MIRROR_ICON;    else new_flags &= ~BI_MIRROR_ICON;
+			if (m_use_wing)  new_flags |= BI_USE_WING_ICON;  else new_flags &= ~BI_USE_WING_ICON;
+			if (m_use_cargo) new_flags |= BI_USE_CARGO_ICON; else new_flags &= ~BI_USE_CARGO_ICON;
 
-			if (m_flipicon)
-				ptr->icons[m_last_icon].flags |= BI_MIRROR_ICON;
-			else
-				ptr->icons[m_last_icon].flags &= ~BI_MIRROR_ICON;
-
-			if (m_use_wing)
-				ptr->icons[m_last_icon].flags |= BI_USE_WING_ICON;
-			else
-				ptr->icons[m_last_icon].flags &= ~BI_USE_WING_ICON;
-
-			if (m_use_cargo)
-				ptr->icons[m_last_icon].flags |= BI_USE_CARGO_ICON;
-			else
-				ptr->icons[m_last_icon].flags &= ~BI_USE_CARGO_ICON;
+			if ((ptr->icons[m_last_icon].flags != new_flags) && !m_change_local) {
+				set_modified();
+				reset_icon_loop(m_last_stage);
+				// apply only the editable bits to later icons, preserving their other flags
+				while (get_next_icon(m_id))
+					iconp->flags = (iconp->flags & ~editable_flags) | (new_flags & editable_flags);
+			}
+			ptr->icons[m_last_icon].flags = new_flags;
 
 			if ((ptr->icons[m_last_icon].type != m_icon_image) && !m_change_local) {
 				set_modified();
@@ -935,6 +958,8 @@ void briefing_editor_dlg::copy_stage(int from, int to)
 		Briefing->stages[to].camera_time = 500;
 		Briefing->stages[to].num_icons = 0;
 		Briefing->stages[to].formula = Locked_sexp_true;
+		Briefing->stages[to].draw_grid = true;
+		Briefing->stages[to].grid_color = Color_briefing_grid;
 		return;
 	}
 
@@ -948,6 +973,9 @@ void briefing_editor_dlg::copy_stage(int from, int to)
 	Briefing->stages[to].num_icons = Briefing->stages[from].num_icons;
 	Briefing->stages[to].num_lines = Briefing->stages[from].num_lines;
 	Briefing->stages[to].formula = Briefing->stages[from].formula;
+	Briefing->stages[to].draw_grid = Briefing->stages[from].draw_grid;
+	// For now let's just always set this back to default. Eventually when we have a UI color picker in qtFRED, we can copy from stage to stage
+	Briefing->stages[to].grid_color = Color_briefing_grid;
 
 	memmove( Briefing->stages[to].icons, Briefing->stages[from].icons, sizeof(brief_icon)*MAX_STAGE_ICONS );
 	memmove( Briefing->stages[to].lines, Briefing->stages[from].lines, sizeof(brief_line)*MAX_BRIEF_STAGE_LINES );
@@ -1079,12 +1107,13 @@ void briefing_editor_dlg::OnMakeIcon()
 
 	strncpy(biconp->label, name, len);
 	biconp->label[len] = 0;
+	biconp->closeup_label[0] = 0;
 //	iconp->text[0] = 0;
 	biconp->type = 0;
 	biconp->team = team;
 	biconp->pos = pos;
 	biconp->flags = 0;
-	biconp->id = Cur_brief_id++;
+	biconp->id = get_unused_briefing_icon_id();
 	biconp->scale_factor = 1.0f;
 
 	biconp->modelnum = -1;
@@ -1199,14 +1228,22 @@ void briefing_editor_dlg::delete_icon(int num)
 	Assert(m_cur_stage >= 0);
 	Assert(Briefing->stages[m_cur_stage].num_icons);
 	z = m_cur_icon;
-	if (z == num)
+	if (!array_adjust_index_for_removal(z, num))
 		z = -1;
-	if (z > num)
-		z--;
 
 	m_cur_icon = -1;
 	update_data(1);
 	obj_delete(icon_obj[num]);
+
+	// remove any lines that reference the icon being deleted, and fix the indexes of the rest
+	int kept = 0;
+	for (i=0; i<Briefing->stages[m_cur_stage].num_lines; i++) {
+		auto &line = Briefing->stages[m_cur_stage].lines[i];
+		if (array_adjust_index_for_removal(line.start_icon, num) && array_adjust_index_for_removal(line.end_icon, num))
+			Briefing->stages[m_cur_stage].lines[kept++] = line;
+	}
+	Briefing->stages[m_cur_stage].num_lines = kept;
+
 	for (i=num+1; i<Briefing->stages[m_cur_stage].num_icons; i++) {
 		Briefing->stages[m_cur_stage].icons[i-1] = Briefing->stages[m_cur_stage].icons[i];
 		icon_obj[i-1] = icon_obj[i];
@@ -1272,9 +1309,12 @@ int briefing_editor_dlg::check_mouse_hit(int x, int y)
 	return -1;
 }
 
-void briefing_editor_dlg::OnPropagateIcons() 
+void briefing_editor_dlg::OnPropagateIcons()
 {
 	object *ptr;
+
+	// commit any pending edits in the icon fields before propagating the icons forward
+	update_data(1);
 
 	ptr = GET_FIRST(&obj_used_list);
 	while (ptr != END_OF_LIST(&obj_used_list)) {
@@ -1315,6 +1355,26 @@ int briefing_editor_dlg::find_icon(int id, int stage)
 	return -1;
 }
 
+// is the given id already used by any icon in any stage of the current briefing?
+bool briefing_editor_dlg::briefing_icon_id_used(int id)
+{
+	for (int s=0; s<Briefing->num_stages; s++)
+		if (find_icon(id, s) >= 0)
+			return true;
+
+	return false;
+}
+
+// find an id that isn't already used by an icon in the current briefing, advancing
+// Cur_brief_id past any values that are already taken (e.g. from manual id edits)
+int briefing_editor_dlg::get_unused_briefing_icon_id()
+{
+	while (briefing_icon_id_used(Cur_brief_id))
+		Cur_brief_id++;
+
+	return Cur_brief_id++;
+}
+
 void briefing_editor_dlg::reset_icon_loop(int stage)
 {
 	stage_loop = stage + 1;
@@ -1327,7 +1387,7 @@ int briefing_editor_dlg::get_next_icon(int id)
 		icon_loop++;
 		if (icon_loop >= Briefing->stages[stage_loop].num_icons) {
 			stage_loop++;
-			if (stage_loop > Briefing->num_stages)
+			if (stage_loop >= Briefing->num_stages)
 				return 0;
 
 			icon_loop = -1;
@@ -1399,9 +1459,10 @@ void briefing_editor_dlg::OnEndlabeleditTree(NMHDR* pNMHDR, LRESULT* pResult)
 	*pResult = m_tree.end_label_edit(pTVDispInfo->item);
 }
 
-BOOL briefing_editor_dlg::DestroyWindow() 
+BOOL briefing_editor_dlg::DestroyWindow()
 {
-	m_play_bm.DeleteObject();
+	Briefing_dialog = nullptr;
+	if (m_play_icon) DestroyIcon(m_play_icon);
 	audiostream_close_file(m_voice_id, 0);
 	return CDialog::DestroyWindow();
 }

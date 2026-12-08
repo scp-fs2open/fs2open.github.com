@@ -19,6 +19,7 @@ struct net_player;
 
 #define CHATBOX_MAX_LEN						125			// max length of the actual text string
 #define CHATBOX_STRING_LEN (CALLSIGN_LEN + CHATBOX_MAX_LEN + 32)
+#define CHATBOX_LINE_LEN (CHATBOX_MAX_LEN - 2) // one wrapped line, plus a joining space, has to fit brief_chat::text
 #define MAX_BRIEF_CHAT_LINES 60 // how many lines we can store in the scrollback buffer
 
 // chatbox flags for creation/switching between modes
@@ -58,6 +59,9 @@ int chatbox_scroll_down();
 
 // clear the contents of the chatbox
 void chatbox_clear();
+
+// send a message to the chatbox
+void chatbox_send_msg(char* msg);
 
 // add a line of text (from the player identified by pid) to the chatbox
 void chatbox_add_line(const char *msg, int pid, int add_id = 1);

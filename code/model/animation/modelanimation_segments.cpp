@@ -1,6 +1,12 @@
 #include "model/animation/modelanimation_segments.h"
 
+#include <utility>
+
 #include "render/3d.h"
+#include "particle/ParticleManager.h"
+#include "particle/hosts/EffectHostObject.h"
+#include "particle/hosts/EffectHostSubmodel.h"
+#include "particle/hosts/EffectHostVector.h"
 
 namespace animation {
 
@@ -60,6 +66,11 @@ namespace animation {
 			segment->exchangeSubmodelPointers(replaceWith);
 	}
 
+	void ModelAnimationSegmentSerial::forceStopAnimation(int pmi_id) {
+		for (const auto& segment : m_segments)
+			segment->forceStopAnimation(pmi_id);
+	}
+
 	void ModelAnimationSegmentSerial::addSegment(std::shared_ptr<ModelAnimationSegment> segment) {
 		m_segments.push_back(std::move(segment));
 	}
@@ -68,7 +79,7 @@ namespace animation {
 		auto submodelOverride = ModelAnimationParseHelper::parseSubmodel();
 
 		ignore_white_space();
-		auto segment = std::shared_ptr<ModelAnimationSegmentSerial>(new ModelAnimationSegmentSerial());
+		auto segment = std::make_shared<ModelAnimationSegmentSerial>();
 
 		while (!optional_string("+End Segment")) {
 			if (submodelOverride)
@@ -129,6 +140,11 @@ namespace animation {
 			segment->exchangeSubmodelPointers(replaceWith);
 	}
 
+	void ModelAnimationSegmentParallel::forceStopAnimation(int pmi_id) {
+		for (const auto& segment : m_segments)
+			segment->forceStopAnimation(pmi_id);
+	}
+
 	void ModelAnimationSegmentParallel::addSegment(std::shared_ptr<ModelAnimationSegment> segment) {
 		m_segments.push_back(std::move(segment));
 	}
@@ -137,7 +153,7 @@ namespace animation {
 		auto submodelOverride = ModelAnimationParseHelper::parseSubmodel();
 
 		ignore_white_space();
-		auto segment = std::shared_ptr<ModelAnimationSegmentParallel>(new ModelAnimationSegmentParallel());
+		auto segment = std::make_shared<ModelAnimationSegmentParallel>();
 
 		while (!optional_string("+End Segment")) {
 			if (submodelOverride)
@@ -165,7 +181,7 @@ namespace animation {
 		required_string("+Time:");
 		float time = 0.0f;
 		stuff_float(&time);
-		auto segment = std::shared_ptr<ModelAnimationSegmentWait>(new ModelAnimationSegmentWait(time));
+		auto segment = std::make_shared<ModelAnimationSegmentWait>(time);
 
 		return segment;
 	}
@@ -237,7 +253,7 @@ namespace animation {
 				error_display(1, "Set Orientation has no target submodel!");
 		}
 
-		auto segment = std::shared_ptr<ModelAnimationSegmentSetOrientation>(new ModelAnimationSegmentSetOrientation(submodel, angle, relationType));
+		auto segment = std::make_shared<ModelAnimationSegmentSetOrientation>(std::move(submodel), angle, relationType);
 
 		return segment;
 	}
@@ -292,7 +308,7 @@ namespace animation {
 				error_display(1, "Set Offset has no target submodel!");
 		}
 
-		auto segment = std::shared_ptr<ModelAnimationSegmentSetOffset>(new ModelAnimationSegmentSetOffset(submodel, target, relationType));
+		auto segment = std::make_shared<ModelAnimationSegmentSetOffset>(std::move(submodel), target, relationType);
 
 		return segment;
 	}
@@ -366,7 +382,7 @@ namespace animation {
 				error_display(1, "Set Angle has no target submodel!");
 		}
 
-		auto segment = std::shared_ptr<ModelAnimationSegmentSetAngle>(new ModelAnimationSegmentSetAngle(submodel, fl_radians(angle)));
+		auto segment = std::make_shared<ModelAnimationSegmentSetAngle>(std::move(submodel), fl_radians(angle));
 
 		return segment;
 	}
@@ -374,7 +390,7 @@ namespace animation {
 
 	static constexpr float angles::*pbh[] = { &angles::p, &angles::b, &angles::h };
 
-	ModelAnimationSegmentRotation::ModelAnimationSegmentRotation(std::shared_ptr<ModelAnimationSubmodel> submodel, tl::optional<angles> targetAngle, tl::optional<angles> velocity, tl::optional<float> time, tl::optional<angles> acceleration, ModelAnimationCoordinateRelation relationType) :
+	ModelAnimationSegmentRotation::ModelAnimationSegmentRotation(std::shared_ptr<ModelAnimationSubmodel> submodel, std::optional<angles> targetAngle, std::optional<angles> velocity, std::optional<float> time, std::optional<angles> acceleration, ModelAnimationCoordinateRelation relationType) :
 		m_submodel(std::move(submodel)), m_targetAngle(targetAngle), m_velocity(velocity), m_time(time), m_acceleration(acceleration), m_relationType(relationType) { }
 
 	ModelAnimationSegment* ModelAnimationSegmentRotation::copy() const {
@@ -610,8 +626,8 @@ namespace animation {
 	}
 	
 	std::shared_ptr<ModelAnimationSegment> ModelAnimationSegmentRotation::parser(ModelAnimationParseHelper* data) {
-		tl::optional<angles> angle, velocity, acceleration;
-		tl::optional<float> time;
+		std::optional<angles> angle, velocity, acceleration;
+		std::optional<float> time;
 		ModelAnimationCoordinateRelation relationType = ModelAnimationCoordinateRelation::RELATIVE_COORDS;
 
 		if (optional_string("+Angle:")) {
@@ -651,13 +667,13 @@ namespace animation {
 				error_display(1, "Rotation has no target submodel!");
 		}
 
-		auto segment = std::shared_ptr<ModelAnimationSegmentRotation>(new ModelAnimationSegmentRotation(submodel, angle, velocity, time, acceleration, relationType));
+		auto segment = std::make_shared<ModelAnimationSegmentRotation>(std::move(submodel), angle, velocity, time, acceleration, relationType);
 
 		return segment;
 	}
 
 
-	ModelAnimationSegmentAxisRotation::ModelAnimationSegmentAxisRotation(std::shared_ptr<ModelAnimationSubmodel> submodel, tl::optional<float> targetAngle, tl::optional<float> velocity, tl::optional<float> time, tl::optional<float> acceleration, const vec3d& axis) :
+	ModelAnimationSegmentAxisRotation::ModelAnimationSegmentAxisRotation(std::shared_ptr<ModelAnimationSubmodel> submodel, std::optional<float> targetAngle, std::optional<float> velocity, std::optional<float> time, std::optional<float> acceleration, const vec3d& axis) :
 			m_submodel(std::move(submodel)), m_targetAngle(targetAngle), m_velocity(velocity), m_time(time), m_acceleration(acceleration) {
 		vm_vec_copy_normalize(&m_axis, &axis);
 	}
@@ -858,7 +874,7 @@ namespace animation {
 	}
 
 	std::shared_ptr<ModelAnimationSegment> ModelAnimationSegmentAxisRotation::parser(ModelAnimationParseHelper* data) {
-		tl::optional<float> angle, velocity, acceleration, time;
+		std::optional<float> angle, velocity, acceleration, time;
 		vec3d axis;
 
 		required_string("+Axis:");
@@ -900,13 +916,13 @@ namespace animation {
 				error_display(1, "Rotation has no target submodel!");
 		}
 
-		auto segment = std::shared_ptr<ModelAnimationSegmentAxisRotation>(new ModelAnimationSegmentAxisRotation(submodel, angle, velocity, time, acceleration, axis));
+		auto segment = std::make_shared<ModelAnimationSegmentAxisRotation>(std::move(submodel), angle, velocity, time, acceleration, axis);
 
 		return segment;
 	}
 	
 
-	ModelAnimationSegmentTranslation::ModelAnimationSegmentTranslation(std::shared_ptr<ModelAnimationSubmodel> submodel, tl::optional<vec3d> target, tl::optional<vec3d> velocity, tl::optional<float> time, tl::optional<vec3d> acceleration, CoordinateSystem coordType, ModelAnimationCoordinateRelation relationType) :
+	ModelAnimationSegmentTranslation::ModelAnimationSegmentTranslation(std::shared_ptr<ModelAnimationSubmodel> submodel, std::optional<vec3d> target, std::optional<vec3d> velocity, std::optional<float> time, std::optional<vec3d> acceleration, CoordinateSystem coordType, ModelAnimationCoordinateRelation relationType) :
 		m_submodel(std::move(submodel)), m_target(target), m_velocity(velocity), m_time(time), m_acceleration(acceleration), m_coordType(coordType), m_relationType(relationType) { }
 
 	ModelAnimationSegment* ModelAnimationSegmentTranslation::copy() const {
@@ -1156,8 +1172,8 @@ namespace animation {
 	}
 
 	std::shared_ptr<ModelAnimationSegment> ModelAnimationSegmentTranslation::parser(ModelAnimationParseHelper* data) {
-		tl::optional<vec3d> offset, velocity, acceleration;
-		tl::optional<float> time;
+		std::optional<vec3d> offset, velocity, acceleration;
+		std::optional<float> time;
 		CoordinateSystem coordSystem = CoordinateSystem::COORDS_PARENT;
 		ModelAnimationCoordinateRelation relationType = ModelAnimationCoordinateRelation::RELATIVE_COORDS;
 
@@ -1215,14 +1231,14 @@ namespace animation {
 				error_display(1, "Translation has no target submodel!");
 		}
 
-		auto segment = std::shared_ptr<ModelAnimationSegmentTranslation>(new ModelAnimationSegmentTranslation(submodel, offset, velocity, time, acceleration, coordSystem, relationType));
+		auto segment = std::make_shared<ModelAnimationSegmentTranslation>(std::move(submodel), offset, velocity, time, acceleration, coordSystem, relationType);
 
 		return segment;
 	}
 
 
-	ModelAnimationSegmentSoundDuring::ModelAnimationSegmentSoundDuring(std::shared_ptr<ModelAnimationSegment> segment, gamesnd_id start, gamesnd_id end, gamesnd_id during, bool flipIfReversed, bool abortPlayingSounds, float radius, std::shared_ptr<ModelAnimationSubmodel> submodel, tl::optional<vec3d> position) :
-		m_segment(std::move(segment)), m_submodel(submodel), m_position(std::move(position)), m_radius(radius), m_start(start), m_end(end), m_during(during), m_flipIfReversed(flipIfReversed), m_abortSoundIfRunning(abortPlayingSounds) { }
+	ModelAnimationSegmentSoundDuring::ModelAnimationSegmentSoundDuring(std::shared_ptr<ModelAnimationSegment> segment, gamesnd_id start, gamesnd_id end, gamesnd_id during, bool flipIfReversed, bool abortPlayingSounds, float radius, std::shared_ptr<ModelAnimationSubmodel> submodel, std::optional<vec3d> position) :
+		m_segment(std::move(segment)), m_submodel(std::move(submodel)), m_position(position), m_radius(radius), m_start(start), m_end(end), m_during(during), m_flipIfReversed(flipIfReversed), m_abortSoundIfRunning(abortPlayingSounds) { }
 
 	ModelAnimationSegment* ModelAnimationSegmentSoundDuring::copy() const {
 		auto newCopy = new ModelAnimationSegmentSoundDuring(*this);
@@ -1250,8 +1266,7 @@ namespace animation {
 		}
 
 		if (0.0f < timeboundLower && timeboundUpper < m_duration.at(pmi_id)) {
-			if (m_during.isValid() && (!m_instances[pmi_id].currentlyPlaying.isValid() || !snd_is_playing(m_instances[pmi_id].currentlyPlaying)))
-				m_instances[pmi_id].currentlyPlaying = playSnd(pmi, m_during, true);
+			playLoopSnd(pmi);
 		}
 
 		if (timeboundLower <= m_duration.at(pmi_id) && m_duration.at(pmi_id) <= timeboundUpper) {
@@ -1267,19 +1282,51 @@ namespace animation {
 		m_segment->exchangeSubmodelPointers(replaceWith);
 	}
 
-	void ModelAnimationSegmentSoundDuring::playStartSnd(polymodel_instance* pmi) {
-		if (m_abortSoundIfRunning && snd_is_playing(m_instances[pmi->id].currentlyPlaying))
-			snd_stop(m_instances[pmi->id].currentlyPlaying);
-		
-		if(m_start.isValid())
-			m_instances[pmi->id].currentlyPlaying = playSnd(pmi, m_start, false);
-	}
-	void ModelAnimationSegmentSoundDuring::playEndSnd(polymodel_instance* pmi) {
-		if (m_abortSoundIfRunning && snd_is_playing(m_instances[pmi->id].currentlyPlaying))
-			snd_stop(m_instances[pmi->id].currentlyPlaying);
+	void ModelAnimationSegmentSoundDuring::forceStopAnimation(int pmi_id) {
+		auto& instance = m_instances[pmi_id];
 
-		if (m_end.isValid()) 
-			m_instances[pmi->id].currentlyPlaying = playSnd(pmi, m_end, false);
+		//If don't interrupt playing sounds is set, just do the stop here if it's looping, otherwise it'll finish soon anyways
+		if ((m_abortSoundIfRunning || instance.interruptableSound) && instance.currentlyPlaying.isValid() && snd_is_playing(instance.currentlyPlaying)) {
+			snd_stop(instance.currentlyPlaying);
+			instance.interruptableSound = false;
+			instance.currentlyPlaying = sound_handle::invalid();
+		}
+
+		m_segment->forceStopAnimation(pmi_id);
+	}
+
+	void ModelAnimationSegmentSoundDuring::playLoopSnd(polymodel_instance* pmi) {
+		auto& instance = m_instances[pmi->id];
+
+		if (m_during.isValid() && (!instance.currentlyPlaying.isValid() || !snd_is_playing(instance.currentlyPlaying))) {
+			instance.currentlyPlaying = playSnd(pmi, m_during, true);
+			instance.interruptableSound = true;
+		}
+	}
+
+	//TODO: We stop interruptableSound here. Ideally, these should be set from looping to non-looping and then have the next sound queued, but the sound system currently seems to not allow that (even though snd_chg_loop_status exists, it's unimplemented)
+	void ModelAnimationSegmentSoundDuring::playStartSnd(polymodel_instance* pmi) {
+		auto& instance = m_instances[pmi->id];
+
+		if ((m_abortSoundIfRunning || instance.interruptableSound) && snd_is_playing(instance.currentlyPlaying))
+			snd_stop(instance.currentlyPlaying);
+
+		if (m_start.isValid()) {
+			instance.currentlyPlaying = playSnd(pmi, m_start, false);
+			instance.interruptableSound = false;
+		}
+	}
+
+	void ModelAnimationSegmentSoundDuring::playEndSnd(polymodel_instance* pmi) {
+		auto& instance = m_instances[pmi->id];
+
+		if ((m_abortSoundIfRunning || instance.interruptableSound) && snd_is_playing(instance.currentlyPlaying))
+			snd_stop(instance.currentlyPlaying);
+
+		if (m_end.isValid()) {
+			instance.currentlyPlaying = playSnd(pmi, m_end, false);
+			instance.interruptableSound = false;
+		}
 	}
 
 	sound_handle ModelAnimationSegmentSoundDuring::playSnd(polymodel_instance* pmi, const gamesnd_id& sound, bool loop) {
@@ -1321,7 +1368,7 @@ namespace animation {
 			stuff_float(&snd_rad);
 		}
 
-		tl::optional<vec3d> position = tl::nullopt;
+		std::optional<vec3d> position = std::nullopt;
 		if (optional_string("+Position:")) {
 			if (!submodel)
 				error_display(1, "Supplied sound position for animation but no parent submodel. Cannot play sound as 3D without attachment to submodel.");
@@ -1334,13 +1381,125 @@ namespace animation {
 		bool flipIfReversed = optional_string("+Flip When Reversed");
 		bool abortSoundIfRunning = !optional_string("+Don't Interrupt Playing Sounds");
 
-		auto segment = std::shared_ptr<ModelAnimationSegmentSoundDuring>(new ModelAnimationSegmentSoundDuring(data->parseSegment(), start_sound, end_sound, loop_sound, flipIfReversed, abortSoundIfRunning, snd_rad, submodel, position));
+		auto segment = std::make_shared<ModelAnimationSegmentSoundDuring>(data->parseSegment(), start_sound, end_sound, loop_sound, flipIfReversed, abortSoundIfRunning, snd_rad, std::move(submodel), std::move(position));
 
 		return segment;
 	}
 
 
-	ModelAnimationSegmentIK::ModelAnimationSegmentIK(const vec3d& targetPosition, const tl::optional<matrix>& targetRotation)
+	ModelAnimationSegmentParticlesDuring::ModelAnimationSegmentParticlesDuring(std::shared_ptr<ModelAnimationSegment> segment, particle::ParticleEffectHandle effect, float atTime, std::shared_ptr<ModelAnimationSubmodel> submodel, std::optional<vec3d> position, std::optional<matrix> orientation, std::optional<ModelAnimationDirection> limitDirection) :
+		m_segment(std::move(segment)), m_submodel(std::move(submodel)), m_position(std::move(position)), m_orientation(std::move(orientation)), m_limitDirection(std::move(limitDirection)), m_effect(effect), m_atTime(atTime) { }
+
+	ModelAnimationSegment* ModelAnimationSegmentParticlesDuring::copy() const {
+		auto newCopy = new ModelAnimationSegmentParticlesDuring(*this);
+		newCopy->m_segment = std::shared_ptr<ModelAnimationSegment>(newCopy->m_segment->copy());
+		return newCopy;
+	}
+
+	void ModelAnimationSegmentParticlesDuring::recalculate(ModelAnimationSubmodelBuffer& base, ModelAnimationSubmodelBuffer& currentAnimDelta, polymodel_instance* pmi) {
+		m_segment->recalculate(base, currentAnimDelta, pmi);
+		m_duration[pmi->id] = m_segment->getDuration(pmi->id);
+	}
+
+	void ModelAnimationSegmentParticlesDuring::calculateAnimation(ModelAnimationSubmodelBuffer& base, float time, int pmi_id) const {
+		m_segment->calculateAnimation(base, time, pmi_id);
+	}
+
+	void ModelAnimationSegmentParticlesDuring::executeAnimation(const ModelAnimationSubmodelBuffer& state, float timeboundLower, float timeboundUpper, ModelAnimationDirection direction, int pmi_id) {
+		float atTime = fminf(fmaxf(m_atTime, 0.0f), m_duration.at(pmi_id));
+		if (timeboundLower <= atTime && atTime <= timeboundUpper && (!m_limitDirection || direction == *m_limitDirection)) {
+		    createParticleSource(model_get_instance(pmi_id));
+		}
+		m_segment->executeAnimation(state, timeboundLower, timeboundUpper, direction, pmi_id);
+	}
+
+	void ModelAnimationSegmentParticlesDuring::exchangeSubmodelPointers(ModelAnimationSet& replaceWith) {
+		m_segment->exchangeSubmodelPointers(replaceWith);
+	}
+
+	void ModelAnimationSegmentParticlesDuring::forceStopAnimation(int pmi_id) {
+		m_segment->forceStopAnimation(pmi_id);
+	}
+
+	void ModelAnimationSegmentParticlesDuring::createParticleSource(polymodel_instance* pmi) const {
+		if (!m_effect.isValid())
+			return;
+
+		auto source = particle::ParticleManager::get()->createSource(m_effect);
+		if (!source)
+			return;
+
+		matrix orient = m_orientation.value_or(vmd_identity_matrix);
+		vec3d pos = m_position.value_or(vmd_zero_vector);
+
+		std::unique_ptr<EffectHost> host;
+
+		if (m_submodel != nullptr && pmi->objnum >= 0) {
+			auto submodel = m_submodel->findSubmodel(pmi);
+			if (submodel.first != nullptr) {
+				host = std::make_unique<EffectHostSubmodel>(&Objects[pmi->objnum], static_cast<int>(submodel.first - pmi->submodel), pos, orient);
+			}
+		}
+
+		if (!host && pmi->objnum >= 0) {
+			host = std::make_unique<EffectHostObject>(&Objects[pmi->objnum], pos, orient);
+		}
+
+		if (!host) {
+			host = std::make_unique<EffectHostVector>(pos, orient, vmd_zero_vector);
+		}
+
+		source->setHost(std::move(host));
+		source->finishCreation();
+	}
+
+	std::shared_ptr<ModelAnimationSegment> ModelAnimationSegmentParticlesDuring::parser(ModelAnimationParseHelper* data) {
+		auto submodel = ModelAnimationParseHelper::parseSubmodel();
+		if (!submodel) {
+			if (data->parentSubmodel)
+				submodel = data->parentSubmodel;
+		}
+
+		required_string("+Effect:");
+		auto effect = particle::util::parseEffect(data->m_animationName);
+
+		required_string("+At Time:");
+		float atTime = 0.0f;
+		stuff_float(&atTime);
+
+		std::optional<vec3d> position = std::nullopt;
+		if (optional_string("+Position:")) {
+			vec3d parse;
+			stuff_vec3d(&parse);
+			position = std::move(parse);
+		}
+
+		std::optional<matrix> orientation = std::nullopt;
+		if (optional_string("+Orientation:")) {
+			angles angle;
+			stuff_angles_deg_phb(&angle);
+			matrix mat;
+			vm_angles_2_matrix(&mat, &angle);
+			orientation = std::move(mat);
+		}
+
+		std::optional<ModelAnimationDirection> limitDirection = std::nullopt;
+		if (optional_string("+Limit Direction:")) {
+			SCP_string buf;
+			stuff_string(buf, F_NAME);
+			if (!stricmp(buf.c_str(), "FWD"))
+				limitDirection = ModelAnimationDirection::FWD;
+			else if (!stricmp(buf.c_str(), "RWD"))
+				limitDirection = ModelAnimationDirection::RWD;
+		}
+
+		auto segment = std::make_shared<ModelAnimationSegmentParticlesDuring>(data->parseSegment(), effect, atTime, submodel, position, orientation, limitDirection);
+
+		return segment;
+	}
+
+
+	ModelAnimationSegmentIK::ModelAnimationSegmentIK(const vec3d& targetPosition, const std::optional<matrix>& targetRotation)
 		: m_targetPosition(targetPosition), m_targetRotation(targetRotation) { }
 	
 	ModelAnimationSegment* ModelAnimationSegmentIK::copy() const {
@@ -1355,7 +1514,7 @@ namespace animation {
 	};
 	
 	void ModelAnimationSegmentIK::recalculate(ModelAnimationSubmodelBuffer& base, ModelAnimationSubmodelBuffer& currentAnimDelta, polymodel_instance* pmi) {
-		auto ik = std::unique_ptr<ik_solver>(new ik_solver_fabrik());
+		auto ik = std::make_unique<ik_solver_fabrik>();
 
 		polymodel* pm = model_get(pmi->model_num);
 		bsp_info* lastSubmodel = nullptr;
@@ -1373,7 +1532,7 @@ namespace animation {
 			ik->addNode(submodel, chainlink.constraint.get());
 		}
 		
-		ik->solve(m_targetPosition, &(*m_targetRotation));
+		ik->solve(m_targetPosition, m_targetRotation ? &*m_targetRotation : nullptr);
 		
 		auto chainlink_it = m_chain.cbegin();
 		for(const auto& solvedlink : *ik){
@@ -1400,7 +1559,7 @@ namespace animation {
 	std::shared_ptr<ModelAnimationSegment> ModelAnimationSegmentIK::parser(ModelAnimationParseHelper* data) {		
 		
 		vec3d targetPosition;
-		tl::optional<matrix> targetRotation;
+		std::optional<matrix> targetRotation;
 		
 		required_string("+Target Position:");
 		stuff_vec3d(&targetPosition);
@@ -1419,8 +1578,8 @@ namespace animation {
 		float time;
 		stuff_float(&time);
 		
-		auto segment = std::shared_ptr<ModelAnimationSegmentIK>(new ModelAnimationSegmentIK(targetPosition, targetRotation));
-		auto parallel = std::shared_ptr<ModelAnimationSegmentParallel>(new ModelAnimationSegmentParallel());
+		auto segment = std::make_shared<ModelAnimationSegmentIK>(targetPosition, targetRotation);
+		auto parallel = std::make_shared<ModelAnimationSegmentParallel>();
 		segment->m_segment = parallel;
 		
 		while(optional_string("$Chain Link:")){
@@ -1432,7 +1591,7 @@ namespace animation {
 					error_display(1, "IK chain link has no target submodel!");
 			}
 
-			tl::optional<angles> acceleration;
+			std::optional<angles> acceleration;
 			if(optional_string("+Acceleration:")){
 				angles accel;
 				stuff_angles_deg_phb(&accel);
@@ -1448,7 +1607,7 @@ namespace animation {
 						required_string("Window");
 						required_string("+Window Size:");
 						stuff_angles_deg_phb(&window);
-						constraint = std::shared_ptr<ik_constraint>(new ik_constraint_window(window));
+						constraint = std::make_shared<ik_constraint_window>(window);
 						break;
 					}
 					case 1: { //Hinge
@@ -1457,7 +1616,7 @@ namespace animation {
 						required_string("+Axis:");
 						stuff_vec3d(&axis);
 						vm_vec_normalize(&axis);
-						constraint = std::shared_ptr<ik_constraint>(new ik_constraint_hinge(axis));
+						constraint = std::make_shared<ik_constraint_hinge>(axis);
 						break;
 					}
 					default:
@@ -1466,11 +1625,11 @@ namespace animation {
 				}
 			}
 			else
-				constraint = std::shared_ptr<ik_constraint>(new ik_constraint());
+				constraint = std::make_shared<ik_constraint>();
 			
-			auto rotation = std::shared_ptr<ModelAnimationSegmentRotation>(new ModelAnimationSegmentRotation(submodel, tl::optional<angles>({0,0,0}), tl::optional<angles>(), time, acceleration, ModelAnimationCoordinateRelation::ABSOLUTE_COORDS));
+			auto rotation = std::make_shared<ModelAnimationSegmentRotation>(submodel, std::optional<angles>({0,0,0}), std::optional<angles>(), time, acceleration, ModelAnimationCoordinateRelation::ABSOLUTE_COORDS);
 			parallel->addSegment(rotation);
-			segment->m_chain.push_back({submodel, constraint, rotation});
+			segment->m_chain.push_back({std::move(submodel), std::move(constraint), std::move(rotation)});
 		}
 		
 		return segment;

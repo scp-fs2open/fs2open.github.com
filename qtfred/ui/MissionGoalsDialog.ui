@@ -43,7 +43,7 @@
         <number>0</number>
        </property>
        <item>
-        <widget class="fso::fred::sexp_tree" name="goalEventTree"/>
+        <widget class="fso::fred::sexp_tree_view" name="goalEventTree"/>
        </item>
        <item alignment="Qt::AlignTop">
         <widget class="QWidget" name="widget_2" native="true">
@@ -108,7 +108,11 @@
               </widget>
              </item>
              <item row="3" column="1">
-              <widget class="QSpinBox" name="goalScore"/>
+              <widget class="QSpinBox" name="goalScore">
+               <property name="maximum">
+                <number>16777215</number>
+               </property>
+              </widget>
              </item>
              <item row="4" column="1">
               <widget class="QComboBox" name="goalTeamCombo">
@@ -187,7 +191,7 @@
            </widget>
           </item>
           <item row="2" column="1">
-           <widget class="QDialogButtonBox" name="buttonBox">
+           <widget class="QDialogButtonBox" name="okAndCancelButtons">
             <property name="orientation">
              <enum>Qt::Horizontal</enum>
             </property>
@@ -248,44 +252,24 @@
  </widget>
  <customwidgets>
   <customwidget>
-   <class>fso::fred::sexp_tree</class>
+   <class>fso::fred::sexp_tree_view</class>
    <extends>QTreeView</extends>
-   <header>ui/widgets/sexp_tree.h</header>
+   <header>ui/widgets/sexp_tree_view.h</header>
   </customwidget>
  </customwidgets>
+ <tabstops>
+  <tabstop>newObjectiveBtn</tabstop>
+  <tabstop>goalTypeCombo</tabstop>
+  <tabstop>goalName</tabstop>
+  <tabstop>goalDescription</tabstop>
+  <tabstop>goalScore</tabstop>
+  <tabstop>goalTeamCombo</tabstop>
+  <tabstop>objectiveInvalidCheck</tabstop>
+  <tabstop>noCompletionMusicCheck</tabstop>
+  <tabstop>displayTypeCombo</tabstop>
+  <tabstop>goalEventTree</tabstop>
+  <tabstop>helpTextBox</tabstop>
+ </tabstops>
  <resources/>
- <connections>
-  <connection>
-   <sender>buttonBox</sender>
-   <signal>rejected()</signal>
-   <receiver>fso::fred::dialogs::MissionGoalsDialog</receiver>
-   <slot>reject()</slot>
-   <hints>
-    <hint type="sourcelabel">
-     <x>506</x>
-     <y>119</y>
-    </hint>
-    <hint type="destinationlabel">
-     <x>286</x>
-     <y>274</y>
-    </hint>
-   </hints>
-  </connection>
-  <connection>
-   <sender>buttonBox</sender>
-   <signal>accepted()</signal>
-   <receiver>fso::fred::dialogs::MissionGoalsDialog</receiver>
-   <slot>accept()</slot>
-   <hints>
-    <hint type="sourcelabel">
-     <x>506</x>
-     <y>113</y>
-    </hint>
-    <hint type="destinationlabel">
-     <x>157</x>
-     <y>274</y>
-    </hint>
-   </hints>
-  </connection>
- </connections>
+ <connections/>
 </ui>

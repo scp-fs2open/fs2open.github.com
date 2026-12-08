@@ -35,7 +35,7 @@ color Color_orange;
 color Color_ui_light_green, Color_ui_green;
 color Color_ui_light_pink, Color_ui_pink;
 
-color Brief_color_red, Brief_color_green, Brief_color_legacy_neutral;
+color Brief_color_hostile, Brief_color_friendly, Brief_color_neutral;
 
 char default_fiction_viewer_color = 'w';
 char default_command_briefing_color = 'w';
@@ -189,9 +189,9 @@ color* DEFAULT_TAG_COLORS[DEFAULT_TAGS] = {
 	&Color_green,
 	&Color_yellow,
 	&Color_blue,
-	&Brief_color_green,
-	&Brief_color_red,
-	&Brief_color_legacy_neutral,
+	&Brief_color_friendly,
+	&Brief_color_hostile,
+	&Brief_color_neutral,
 	&Color_bright_blue,
 	&Color_bright_green,
 	&Color_bright_red,
@@ -324,7 +324,7 @@ void parse_colors(const char *filename)
 					// if so, get its rgba values and initialise it using them
 					mprintf(("'%s' has been redefined.\n", color_names[i]));
 					//if (check_for_string("(")) {
-					stuff_int_list(rgba, 4, RAW_INTEGER_TYPE);
+					stuff_int_list(rgba, 4, ParseLookupType::RAW_INTEGER_TYPE);
 					for (j = 0; j < 4; j++) {
 						if (rgba[j] < 0) {
 							Warning(LOCATION, "RGBA value for '%s' in %s too low (%d), capping to 0.\n", color_names[i], filename, rgba[j]);
@@ -388,9 +388,9 @@ void parse_everything_else(const char *filename)
 					Warning(LOCATION, "Team color in '%s' defined with a name of '%s'; this won't be usable due to 'None' being used for a lack of a team color by the engine.\n", filename, temp2);
 				}
 
-				if (required_string("$Team Stripe Color:")) {
+				if (required_string_either("$Team Stripe Color:", "$Team Stripe Colour:", true) >= 0) {
 					int rgb[3];
-					stuff_int_list(rgb, 3, RAW_INTEGER_TYPE);
+					stuff_int_list(rgb, 3, ParseLookupType::RAW_INTEGER_TYPE);
 					for (i = 0; i < 3; i++) {
 						CLAMP(rgb[i], 0, 255);
 					}
@@ -400,9 +400,9 @@ void parse_everything_else(const char *filename)
 					temp_color.stripe.b = rgb[2] / 255.0f;
 				}
 
-				if (required_string("$Team Base Color:")) {
+				if (required_string_either("$Team Base Color:", "$Team Base Colour:", true) >= 0) {
 					int rgb[3];
-					stuff_int_list(rgb, 3, RAW_INTEGER_TYPE);
+					stuff_int_list(rgb, 3, ParseLookupType::RAW_INTEGER_TYPE);
 					for (i = 0; i < 3; i++) {
 						CLAMP(rgb[i], 0, 255);
 					}
@@ -445,7 +445,7 @@ void parse_everything_else(const char *filename)
 					mprintf(("'%s' has been redefined.\n", color_names[i]));
 					if (check_for_string("(")) {
 						// If we have a list of integers, use them.
-						stuff_int_list(rgba, 4, RAW_INTEGER_TYPE);
+						stuff_int_list(rgba, 4, ParseLookupType::RAW_INTEGER_TYPE);
 						for (j = 0; j < 4; j++) {
 							if (rgba[j] < 0)
 							{
@@ -523,7 +523,7 @@ void parse_everything_else(const char *filename)
 					rgba[3] = 255;	// Odds are pretty high you want it to have full alpha...
 
 					if (check_for_string("(")) {
-						stuff_int_list(rgba, 4, RAW_INTEGER_TYPE);
+						stuff_int_list(rgba, 4, ParseLookupType::RAW_INTEGER_TYPE);
 						for (j = 0; j < 4; j++) {
 							if (rgba[j] < 0)
 							{
@@ -561,15 +561,15 @@ void parse_everything_else(const char *filename)
 					break;
 				case 1:	// +Friendly
 					required_string("+Friendly");
-					Tagged_Colors[tag] = &Brief_color_green;
+					Tagged_Colors[tag] = &Brief_color_friendly;
 					break;
 				case 2:	// +Hostile
 					required_string("+Hostile");
-					Tagged_Colors[tag] = &Brief_color_red;
+					Tagged_Colors[tag] = &Brief_color_hostile;
 					break;
 				case 3:	// +Neutral
 					required_string("+Neutral");
-					Tagged_Colors[tag] = &Brief_color_legacy_neutral;
+					Tagged_Colors[tag] = &Brief_color_neutral;
 					break;
 				case -1:
 					// -noparseerrors is set

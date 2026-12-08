@@ -149,7 +149,7 @@ ADE_FUNC(resolved,
 		values.push_back(val);
 	}
 
-	return ade_set_args(L, "o", l_Promise.Set(LuaPromise::resolved(values)));
+	return ade_set_args(L, "o", l_Promise.Set(LuaPromise::resolved(std::move(values))));
 }
 
 ADE_FUNC(errored,
@@ -169,7 +169,7 @@ ADE_FUNC(errored,
 		values.push_back(val);
 	}
 
-	return ade_set_args(L, "o", l_Promise.Set(LuaPromise::errored(values)));
+	return ade_set_args(L, "o", l_Promise.Set(LuaPromise::errored(std::move(values))));
 }
 
 ADE_FUNC(run,
@@ -332,7 +332,7 @@ ADE_FUNC(yield,
 		explicit yield_resolve_context(executor::Executor* executor) : m_exec(executor) {}
 		void setResolver(Resolver resolver) override
 		{
-			m_exec->post([resolver]() {
+			m_exec->post([resolver = std::move(resolver)]() {
 				resolver(false, luacpp::LuaValueList());
 				return executor::Executor::CallbackResult::Done;
 			});
@@ -375,7 +375,7 @@ ADE_FUNC(error,
 
 	// Push an errored promise on the stack and then yield the coroutine. The awaiter will get this promise and stop
 	// execution.
-	ade_set_args(L, "o", l_Promise.Set(LuaPromise::errored(values)));
+	ade_set_args(L, "o", l_Promise.Set(LuaPromise::errored(std::move(values))));
 	return lua_yield(L, 1);
 }
 
@@ -396,8 +396,8 @@ ADE_FUNC(captureGameState,
 
 ADE_FUNC(createLuaState,
 	l_Async_Context,
-	"function() => enumeration",
-	"Creates an execution state by storing the passed function and calling that when the state is required.",
+	"function() => enumeration /* CONTEXT_* */",
+	"Creates an execution state by storing the passed function and calling that when the state is required. The function must return a CONTEXT_* enumeration.",
 	"execution_context",
 	"The execution context or invalid handle on error")
 {
@@ -420,7 +420,7 @@ ADE_FUNC(combineContexts,
 {
 	SCP_vector<std::shared_ptr<executor::IExecutionContext>> contexts;
 	for (int i = 0; i < lua_gettop(L); ++i) {
-		execution_context_h* ctx;
+		execution_context_h* ctx = nullptr;
 		internal::Ade_get_args_skip = i;
 		if (!ade_get_args(L, "o", l_ExecutionContext.GetPtr(&ctx))) {
 			return ade_set_args(L, "o", l_ExecutionContext.Set(execution_context_h(nullptr)));

@@ -202,7 +202,7 @@ namespace animation {
 
 				auto thisPtr = shared_from_this();
 
-				animEntry.animationList.push_back(thisPtr);
+				animEntry.animationList.push_back(std::move(thisPtr));
 			}
 
 			/* fall-thru */
@@ -222,9 +222,10 @@ namespace animation {
 			}
 
 			if (m_flags[Animation_Flags::Random_starting_phase]) {
-				instanceData.time = util::Random::next() * util::Random::INV_F_MAX_VALUE * instanceData.duration;
+				instanceData.time = frand() * instanceData.duration;
 				//Check if we might be on the way backwards
-				if (m_flags[Animation_Flags::Loop, Animation_Flags::Auto_Reverse] && !m_flags[Animation_Flags::Reset_at_completion] && util::Random::flip_coin()) {
+				if (m_flags.any_of(Animation_Flags::Loop,Animation_Flags::Auto_Reverse) &&
+					!m_flags[Animation_Flags::Reset_at_completion] && util::Random::flip_coin()) {
 					prevTime = instanceData.duration;
 					instanceData.canonicalDirection = ModelAnimationDirection::RWD;
 				}
@@ -240,7 +241,15 @@ namespace animation {
 			}
 
 			m_animation->calculateAnimation(applyBuffer, instanceData.time, pmi->id);
-			m_animation->executeAnimation(applyBuffer, MIN(prevTime, instanceData.time), MAX(prevTime, instanceData.time), instanceData.canonicalDirection, pmi->id);
+
+			if ((prevTime > instanceData.time && instanceData.canonicalDirection == ModelAnimationDirection::FWD) || (prevTime < instanceData.time && instanceData.canonicalDirection == ModelAnimationDirection::RWD)) {
+				//We _should_ have been going FWD, but we appear to have gone backwards (or we _should_ have been going FWD, but we appear to have gone forwards).
+				//This indicates that we looped around, or that we did a hard reset. Unfortunately, we can't quite differentiate that.
+				m_animation->executeAnimation(applyBuffer, 0.0f, MIN(prevTime, instanceData.time), instanceData.canonicalDirection, pmi->id);
+				m_animation->executeAnimation(applyBuffer, MAX(prevTime, instanceData.time), instanceData.duration, instanceData.canonicalDirection, pmi->id);
+			}
+			else
+				m_animation->executeAnimation(applyBuffer, MIN(prevTime, instanceData.time), MAX(prevTime, instanceData.time), instanceData.canonicalDirection, pmi->id);
 			break;
 
 		case ModelAnimationState::PAUSED:
@@ -299,13 +308,15 @@ namespace animation {
 		
 		if (direction == ModelAnimationDirection::RWD) {
 			instanceData.state = ModelAnimationState::RUNNING;
-			instanceData.time -= timeOffset;
+			instanceData.time -= timeOffset; 
+			instanceData.canonicalDirection = ModelAnimationDirection::RWD;
 			if (force)
 				instanceData.time = instant ? 0 : instanceData.duration - timeOffset;
 		}
 		else {
 			instanceData.state = ModelAnimationState::RUNNING;
 			instanceData.time += timeOffset;
+			instanceData.canonicalDirection = ModelAnimationDirection::FWD;
 			if (force)
 				instanceData.time = instant ? instanceData.duration : 0 + timeOffset;
 		}
@@ -324,7 +335,7 @@ namespace animation {
 		}
 	}
 
-	void ModelAnimation::stop(polymodel_instance* pmi, bool cleanup) {
+	void ModelAnimation::stop(polymodel_instance* pmi, bool cleanup, bool forceStop) {
 		//If inaccuracies occur, this needs to reset again, but only if no other animation is running on this submodel
 		/*for (const auto& animation : m_submodelAnimation) {
 			animation->reset(pmi);
@@ -332,6 +343,9 @@ namespace animation {
 
 		if (!pmi)
 			return;
+
+		if (forceStop)
+			m_animation->forceStopAnimation(pmi->id);
 
 		instance_data& instanceData = m_instances[pmi->id];
 		instanceData.time = 0.0f;
@@ -407,7 +421,8 @@ namespace animation {
 	}
 
 	void ModelAnimationSubmodel::reset(polymodel_instance* pmi) {
-		if(!m_submodel)
+		auto cache_it = m_submodel.find(pmi->model_num);
+		if (cache_it == m_submodel.end())
 			findSubmodel(pmi);
 
 		auto dataIt = m_initialData.find({ pmi->id });
@@ -425,7 +440,6 @@ namespace animation {
 
 		// rotation -----
 
-		submodel->canonical_prev_orient = submodel->canonical_orient;
 		submodel->canonical_orient = data.orientation;
 
 		matrix delta;
@@ -438,7 +452,6 @@ namespace animation {
 
 		// translation -----
 
-		submodel->canonical_prev_offset = submodel->canonical_offset;
 		submodel->canonical_offset = data.position;
 		
 		vec3d delta_vec;
@@ -456,7 +469,6 @@ namespace animation {
 		if (!submodel)
 			return;
 
-		submodel->canonical_prev_orient = submodel->canonical_orient;
 		submodel->current_turn_rate = 0.0f;
 	}
 
@@ -470,7 +482,8 @@ namespace animation {
 
 		if(!submodel.second->flags[Model::Submodel_flags::Can_move]){
 			mprintf(("Submodel %s of model %s is animated and has movement enabled.\n", submodel.second->name, model_get(pmi->model_num)->filename));
-			submodel.second->flags.set(Model::Submodel_flags::Can_move);
+			auto pm = model_get(pmi->model_num);
+			model_set_submodel_can_move(pm, static_cast<int>(submodel.second - pm->submodel.get()));
 
 			if (submodel.second->rotation_type == MOVEMENT_TYPE_NONE) {
 				submodel.second->rotation_type = MOVEMENT_TYPE_TRIGGERED;
@@ -502,8 +515,9 @@ namespace animation {
 		polymodel* pm = model_get(pmi->model_num);
 
 		//Do we have a submodel number already cached?
-		if (m_submodel)
-			submodelNumber = *m_submodel;
+		auto cache_it = m_submodel.find(pm->id);
+		if (cache_it != m_submodel.end())
+			submodelNumber = cache_it->second;
 		//We seem to have a submodel name
 		else {
 			for (int i = 0; i < pm->n_models; i++) {
@@ -513,7 +527,7 @@ namespace animation {
 				}
 			}
 
-			m_submodel = submodelNumber;
+			m_submodel.emplace(pm->id, submodelNumber);
 		}
 
 		//If the model does not exist, return null. The system is expected to just silently tolerate this,
@@ -546,11 +560,12 @@ namespace animation {
 		polymodel* pm = model_get(pmi->model_num);
 
 		//Do we have a submodel number already cached?
-		if (m_submodel)
-			submodelNumber = *m_submodel;
+		auto cache_it = m_submodel.find(pm->id);
+		if (cache_it != m_submodel.end())
+			submodelNumber = cache_it->second;
 		//Do we know if we were told to find the barrel submodel or not? This implies we have a subsystem name, not a submodel name
 		else {
-			ship_info* sip = nullptr;
+			const ship_info* sip = nullptr;
 			if (pmi->objnum >= 0) {
 				sip = &Ship_info[Ships[Objects[pmi->objnum].instance].ship_info_index];
 			}
@@ -566,7 +581,7 @@ namespace animation {
 
 			for (int i = 0; i < sip->n_subsystems; i++) {
 				if (!subsystem_stricmp(sip->subsystems[i].subobj_name, m_name.c_str())) {
-					if ((bool)m_findBarrel) {
+					if (m_findBarrel) {
 						//Check if the barrel subobj is a dedicated existing subobj or just the base turret.
 						if (sip->subsystems[i].turret_gun_sobj != sip->subsystems[i].subobj_num)
 							submodelNumber = sip->subsystems[i].turret_gun_sobj;
@@ -579,7 +594,7 @@ namespace animation {
 				}
 			}
 
-			m_submodel = submodelNumber;
+			m_submodel.emplace(pm->id, submodelNumber);
 		}
 
 		//If the model does not exist, return null. The system is expected to just silently tolerate this,
@@ -601,7 +616,6 @@ namespace animation {
 
 		// rotation -----
 
-		submodel->canonical_prev_orient = submodel->canonical_orient;
 		submodel->canonical_orient = data.orientation;
 
 		submodel->rotation_axis = sm->rotation_axis;
@@ -614,7 +628,6 @@ namespace animation {
 
 		// translation -----
 
-		submodel->canonical_prev_offset = submodel->canonical_offset;
 		submodel->canonical_offset = data.position;
 
 		submodel->translation_axis = sm->translation_axis;
@@ -639,7 +652,14 @@ namespace animation {
 		operator=(other);
 	}
 
+	ModelAnimationSet::ModelAnimationSet(ModelAnimationSet&& other) noexcept {
+		*this = std::move(other);
+	}
+
 	ModelAnimationSet& ModelAnimationSet::operator=(ModelAnimationSet&& other) noexcept {
+		if (this == &other)
+			return *this;
+
 		std::swap(m_submodels, other.m_submodels);
 		std::swap(m_animationSet, other.m_animationSet);
 		std::swap(m_moveableSet, other.m_moveableSet);
@@ -654,8 +674,6 @@ namespace animation {
 			}
 		}
 
-
-
 		return *this;
 	}
 
@@ -664,21 +682,21 @@ namespace animation {
 
 		for (const auto& submodel : other.m_submodels) {
 			auto newSubmodel = std::shared_ptr<ModelAnimationSubmodel>(submodel->copy());
-			newSubmodel->m_submodel = tl::nullopt;
-			m_submodels.push_back(newSubmodel);
+			newSubmodel->m_submodel = {};
+			m_submodels.push_back(std::move(newSubmodel));
 		}
 
 		for (const auto& animationTypes : other.m_animationSet) {
 			auto& newAnimations = m_animationSet[animationTypes.first];
 			for (const auto& oldAnimations : animationTypes.second) {
 				for (const auto& oldAnimation : oldAnimations.second) {
-					std::shared_ptr<ModelAnimation> newAnimation = std::shared_ptr<ModelAnimation>(new ModelAnimation(*oldAnimation));
+					std::shared_ptr<ModelAnimation> newAnimation = std::make_shared<ModelAnimation>(*oldAnimation);
 					newAnimation->m_animation = std::shared_ptr<ModelAnimationSegment>(newAnimation->m_animation->copy());
 
 					newAnimation->m_animation->exchangeSubmodelPointers(*this);
 					newAnimation->m_set = this;
 
-					newAnimations[oldAnimations.first].push_back(newAnimation);
+					newAnimations[oldAnimations.first].push_back(std::move(newAnimation));
 				}
 			}
 		}
@@ -689,7 +707,7 @@ namespace animation {
 	}
 
 	std::shared_ptr<ModelAnimation> ModelAnimationSet::emplace(const std::shared_ptr<ModelAnimation>& animation, const SCP_string& request, const SCP_string& name, ModelAnimationTriggerType type, int subtype, unsigned int uniqueId) {
-		auto newAnim = std::shared_ptr<ModelAnimation>(new ModelAnimation(*animation));
+		auto newAnim = std::make_shared<ModelAnimation>(*animation);
 		newAnim->m_set = this;
 		newAnim->m_animation = std::shared_ptr<ModelAnimationSegment>(animation->m_animation->copy());
 		newAnim->m_animation->exchangeSubmodelPointers(*this);
@@ -741,14 +759,14 @@ namespace animation {
 	void ModelAnimationSet::stopAnimations(polymodel_instance* pmi) {
 		if (pmi != nullptr) {
 			for (const auto& anim : s_runningAnimations[pmi->id].animationList) {
-				anim->stop(pmi, false);
+				anim->stop(pmi, false, true);
 			}
 			s_runningAnimations.erase(pmi->id);
 		}
 		else {
 			for (const auto& animList : s_runningAnimations) {
 				for (const auto& anim : animList.second.animationList) {
-					anim->stop(model_get_instance(animList.first), false);
+					anim->stop(model_get_instance(animList.first), false, true);
 				}
 			}
 
@@ -1030,7 +1048,7 @@ namespace animation {
 		}
 	}
 
-	bool ModelAnimationSet::updateMoveable(polymodel_instance* pmi, const SCP_string& name, const SCP_vector<linb::any>& args) const {
+	bool ModelAnimationSet::updateMoveable(polymodel_instance* pmi, const SCP_string& name, const SCP_vector<std::any>& args) const {
 		SCP_string lowername = name;
 		SCP_tolower(lowername);
 		auto moveable = m_moveableSet.find(lowername);
@@ -1041,10 +1059,29 @@ namespace animation {
 		return true;
 	}
 
+	bool ModelAnimationSet::advanceMoveableToFinal(polymodel_instance* pmi, const SCP_string& name) const {
+		SCP_string lowername = name;
+		SCP_tolower(lowername);
+		auto moveable = m_moveableSet.find(lowername);
+		if (moveable == m_moveableSet.end())
+			return false;
+
+		moveable->second->advanceToFinalState(pmi);
+		return true;
+	}
+
 	void ModelAnimationSet::initializeMoveables(polymodel_instance* pmi) {
 		for(const auto& moveable : m_moveableSet){
 			moveable.second->initialize(this, pmi);
 		}
+	}
+
+	void ModelAnimationMoveable::advanceToFinalState(polymodel_instance* pmi) {
+		auto it = m_instances.find(pmi->id);
+		if (it == m_instances.end() || !it->second.animation)
+			return;
+
+		it->second.animation->start(pmi, ModelAnimationDirection::FWD, true, true);
 	}
 
 	SCP_vector<SCP_string> ModelAnimationSet::getRegisteredMoveables() const {
@@ -1074,7 +1111,7 @@ namespace animation {
 				return submodel;
 		}
 
-		auto submodel = std::shared_ptr<ModelAnimationSubmodel>(new ModelAnimationSubmodel(submodelName));
+		auto submodel = std::make_shared<ModelAnimationSubmodel>(std::move(submodelName));
 		m_submodels.push_back(submodel);
 		return submodel;
 	}
@@ -1090,7 +1127,7 @@ namespace animation {
 			}
 		}
 
-		auto submodel = std::shared_ptr<ModelAnimationSubmodelTurret>(new ModelAnimationSubmodelTurret(submodelName, findBarrel, SIP_name));
+		auto submodel = std::make_shared<ModelAnimationSubmodelTurret>(std::move(submodelName), findBarrel, SIP_name);
 		m_submodels.push_back(submodel);
 		return submodel;
 	}
@@ -1227,11 +1264,11 @@ namespace animation {
 
 		switch (turretStatus) {
 		case 0: //Submodel
-			return std::shared_ptr<ModelAnimationSubmodel>(new ModelAnimationSubmodel(name));
+			return std::make_shared<ModelAnimationSubmodel>(name);
 		case 1: //Turret Base
-			return std::shared_ptr<ModelAnimationSubmodel>(new ModelAnimationSubmodelTurret(name, false, ""));
+			return std::make_shared<ModelAnimationSubmodelTurret>(name, false, "");
 		case 2: //Turret Arm
-			return std::shared_ptr<ModelAnimationSubmodel>(new ModelAnimationSubmodelTurret(name, true, ""));
+			return std::make_shared<ModelAnimationSubmodelTurret>(name, true, "");
 		default: //Not specified
 			return nullptr;
 		}
@@ -1264,7 +1301,7 @@ namespace animation {
 			return;
 		}
 
-		auto animation = std::shared_ptr<ModelAnimation>(new ModelAnimation(type == ModelAnimationTriggerType::Initial));
+		auto animation = std::make_shared<ModelAnimation>(type == ModelAnimationTriggerType::Initial);
 		
 		int subtype = ModelAnimationSet::SUBTYPE_DEFAULT;
 		SCP_string name;
@@ -1338,7 +1375,7 @@ namespace animation {
 		if (Animation_types.find(type)->second.second) {
 			//This is a type where the code does not reset the animation. The animation is expected to auto-reset in one way or another.
 			//If it doesn't, nothing will crash, but the result is most likely unintended.
-			if (!animation->m_flags[Animation_Flags::Auto_Reverse, Animation_Flags::Reset_at_completion]) {
+			if (animation->m_flags.none_of(Animation_Flags::Auto_Reverse,Animation_Flags::Reset_at_completion)) {
 				error_display(0, "Animation trigger type %s expects an auto-reset flag to be set.", atype);
 			}
 
@@ -1350,12 +1387,12 @@ namespace animation {
 
 		animation->setAnimation(helper.parseSegment());
 
-		s_animationsById.emplace(helper.m_animationName, ParsedModelAnimation { animation, type, name, subtype });
+		s_animationsById.emplace(helper.m_animationName, ParsedModelAnimation { std::move(animation), type, std::move(name), subtype });
 	}
 
 	void ModelAnimationParseHelper::parseSingleMoveable() {
 		volatile ModelAnimationMoveableOrientation o = ModelAnimationMoveableOrientation(nullptr, angles{ 0,0,0 });
-		volatile ModelAnimationMoveableRotation r = ModelAnimationMoveableRotation(nullptr, angles{ 0,0,0 }, angles{0,0,0}, tl::nullopt);
+		volatile ModelAnimationMoveableRotation r = ModelAnimationMoveableRotation(nullptr, angles{ 0,0,0 }, angles{0,0,0}, std::nullopt);
 		
 		required_string("$Name:");
 		char animID[NAME_LENGTH];
@@ -1462,21 +1499,17 @@ namespace animation {
 					continue;
 				}
 
-				tl::optional<Curve> curve = tl::nullopt;
+				std::optional<Curve> curve = std::nullopt;
 				if (optional_string("+Curve:")) {
-					SCP_string curve_name;
-					stuff_string(curve_name, F_NAME);
-					int curve_id = curve_get_by_name(curve_name);
-					if (curve_id < 0) 
-						error_display(0, "Unknown curve specified! The driver will not use a curve.");
-					else
+					int curve_id = curve_parse(" The driver will not use a curve.");
+					if (curve_id >= 0)
 						curve = Curves[curve_id];
 				}
 
-				driver = [remap_driver_source, curve](ModelAnimation &, ModelAnimation::instance_data &instance, polymodel_instance *pmi, float) {
+				driver = [remap_driver_source = std::move(remap_driver_source), curve = std::move(curve)](ModelAnimation &, ModelAnimation::instance_data &instance, polymodel_instance *pmi, float) {
 					float oldFrametime = instance.time;
 					instance.time = curve ? curve->GetValue(remap_driver_source(pmi)) : remap_driver_source(pmi);
-					CLAMP(instance.time, 0, instance.duration);
+					CLAMP(instance.time, 0.0f, instance.duration);
 					instance.canonicalDirection = oldFrametime < instance.time ? ModelAnimationDirection::FWD : ModelAnimationDirection::RWD;
 				};
 			}
@@ -1491,22 +1524,18 @@ namespace animation {
 				required_string("+Target:");
 				ModelAnimationPropertyDriverTarget target = parse_property_driver_target();
 
-				tl::optional<Curve> curve = tl::nullopt;
+				std::optional<Curve> curve = std::nullopt;
 				if (optional_string("+Curve:")) {
-					SCP_string curve_name;
-					stuff_string(curve_name, F_NAME);
-					int curve_id = curve_get_by_name(curve_name);
-					if (curve_id < 0)
-						error_display(0, "Unknown curve specified! The driver will not use a curve.");
-					else
+					int curve_id = curve_parse(" The driver will not use a curve.");
+					if (curve_id >= 0)
 						curve = Curves[curve_id];
 				}
 
-				propertyDrivers.emplace_back([driver_source, curve, target](ModelAnimation &, ModelAnimation::instance_data &instance, polymodel_instance *pmi) {
+				propertyDrivers.emplace_back([driver_source = std::move(driver_source), curve = std::move(curve), target](ModelAnimation &, ModelAnimation::instance_data &instance, polymodel_instance *pmi) {
 					float& property = instance.*(target.target);
 					property = curve ? curve->GetValue(driver_source(pmi)) : driver_source(pmi);
 					if(target.clamp) {
-						CLAMP(property, 0, instance.*(*target.clamp));
+						CLAMP(property, 0.0f, instance.*(*target.clamp));
 					}
 				});
 			}
@@ -1521,22 +1550,18 @@ namespace animation {
 				required_string("+Target:");
 				ModelAnimationPropertyDriverTarget target = parse_property_driver_target();
 
-				tl::optional<Curve> curve = tl::nullopt;
+				std::optional<Curve> curve = std::nullopt;
 				if (optional_string("+Curve:")) {
-					SCP_string curve_name;
-					stuff_string(curve_name, F_NAME);
-					int curve_id = curve_get_by_name(curve_name);
-					if (curve_id < 0)
-						error_display(0, "Unknown curve specified! The driver will not use a curve.");
-					else
+					int curve_id = curve_parse(" The driver will not use a curve.");
+					if (curve_id >= 0)
 						curve = Curves[curve_id];
 				}
 
-				startupDrivers.emplace_back([driver_source, curve, target](ModelAnimation &, ModelAnimation::instance_data &instance, polymodel_instance *pmi) {
+				startupDrivers.emplace_back([driver_source = std::move(driver_source), curve = std::move(curve), target](ModelAnimation &, ModelAnimation::instance_data &instance, polymodel_instance *pmi) {
 					float& property = instance.*(target.target);
 					property = curve ? curve->GetValue(driver_source(pmi)) : driver_source(pmi);
 					if(target.clamp) {
-						CLAMP(property, 0, instance.*(*target.clamp));
+						CLAMP(property, 0.0f, instance.*(*target.clamp));
 					}
 				});
 			}
@@ -1667,7 +1692,7 @@ namespace animation {
 			if (optional_string("+time:"))
 				skip_token();
 
-			auto anim = std::shared_ptr<ModelAnimation>(new ModelAnimation(true));
+			auto anim = std::make_shared<ModelAnimation>(true);
 
 			char namelower[MAX_NAME_LEN];
 			strncpy(namelower, sp->subobj_name, MAX_NAME_LEN);
@@ -1676,12 +1701,12 @@ namespace animation {
 			//sadly, we also need to check for engine and radar, since these take precedent (as in, an engineturret is an engine before a turret type)
 			if (!strstr(namelower, "engine") && !strstr(namelower, "radar") && strstr(namelower, "turret")) {
 				auto subsysBase = sip->animations.getSubmodel(sp->subobj_name, sip->name, false);
-				auto rotBase = std::shared_ptr<ModelAnimationSegmentSetAngle>(new ModelAnimationSegmentSetAngle(std::move(subsysBase), angle.h));
+				auto rotBase = std::make_shared<ModelAnimationSegmentSetAngle>(std::move(subsysBase), angle.h);
 
 				auto subsysBarrel = sip->animations.getSubmodel(sp->subobj_name, sip->name, true);
-				auto rotBarrel = std::shared_ptr<ModelAnimationSegmentSetAngle>(new ModelAnimationSegmentSetAngle(std::move(subsysBarrel), angle.p));
+				auto rotBarrel = std::make_shared<ModelAnimationSegmentSetAngle>(std::move(subsysBarrel), angle.p);
 
-				auto rot = std::shared_ptr<ModelAnimationSegmentParallel>(new ModelAnimationSegmentParallel());
+				auto rot = std::make_shared<ModelAnimationSegmentParallel>();
 				rot->addSegment(std::move(rotBase));
 				rot->addSegment(std::move(rotBarrel));
 
@@ -1689,7 +1714,7 @@ namespace animation {
 			}
 			else {
 				auto subsys = sip->animations.getSubmodel(sp->subobj_name);
-				auto rot = std::shared_ptr<ModelAnimationSegmentSetOrientation>(new ModelAnimationSegmentSetOrientation(subsys, angle, isRelative ? ModelAnimationCoordinateRelation::RELATIVE_COORDS : ModelAnimationCoordinateRelation::ABSOLUTE_COORDS));
+				auto rot = std::make_shared<ModelAnimationSegmentSetOrientation>(std::move(subsys), angle, isRelative ? ModelAnimationCoordinateRelation::RELATIVE_COORDS : ModelAnimationCoordinateRelation::ABSOLUTE_COORDS);
 				anim->setAnimation(std::move(rot));
 			}
 
@@ -1698,7 +1723,7 @@ namespace animation {
 			sip->animations.emplace(anim, name, name, ModelAnimationTriggerType::Initial, ModelAnimationSet::SUBTYPE_DEFAULT, ModelAnimationParseHelper::getUniqueAnimationID(name + Animation_types.at(ModelAnimationTriggerType::Initial).first + std::to_string(subtype), 'b', sip->name));
 		}
 		else {
-			auto anim = std::shared_ptr<ModelAnimation>(new ModelAnimation());
+			auto anim = std::make_shared<ModelAnimation>();
 			auto subsys = sip->animations.getSubmodel(sp->subobj_name);
 
 			if (type == ModelAnimationTriggerType::TurretFired) {
@@ -1706,12 +1731,12 @@ namespace animation {
 				anim->m_flags += Animation_Flags::Reset_at_completion;
 			}
 
-			auto mainSegment = std::shared_ptr<ModelAnimationSegmentSerial>(new ModelAnimationSegmentSerial());
+			auto mainSegment = std::make_shared<ModelAnimationSegmentSerial>();
 
 			if (optional_string("+delay:")) {
 				int delayByMs;
 				stuff_int(&delayByMs);
-				auto delay = std::shared_ptr<ModelAnimationSegmentWait>(new ModelAnimationSegmentWait(((float)delayByMs) * 0.001f));
+				auto delay = std::make_shared<ModelAnimationSegmentWait>(((float)delayByMs) * 0.001f);
 				mainSegment->addSegment(delay);
 			}
 
@@ -1739,7 +1764,7 @@ namespace animation {
 			required_string("+velocity:");
 			stuff_angles_deg_phb(&velocity);
 
-			tl::optional<angles> acceleration;
+			std::optional<angles> acceleration;
 
 			if (optional_string("+acceleration:")) {
 				angles accel{ 0,0,0 };
@@ -1759,7 +1784,7 @@ namespace animation {
 				//Hence, throw time away, and let the segment handle calculating how long it actually takes
 			}
 
-			auto rotation = std::shared_ptr<ModelAnimationSegmentRotation>(new ModelAnimationSegmentRotation(std::move(subsys), target, velocity, tl::nullopt, acceleration, absolute ? ModelAnimationCoordinateRelation::ABSOLUTE_COORDS : ModelAnimationCoordinateRelation::RELATIVE_COORDS));
+			auto rotation = std::make_shared<ModelAnimationSegmentRotation>(std::move(subsys), target, velocity, std::nullopt, acceleration, absolute ? ModelAnimationCoordinateRelation::ABSOLUTE_COORDS : ModelAnimationCoordinateRelation::RELATIVE_COORDS);
 
 			if (optional_string("$Sound:")) {
 				gamesnd_id start_sound;
@@ -1776,14 +1801,14 @@ namespace animation {
 				required_string("+Radius:");
 				stuff_float(&snd_rad);
 
-				auto sound = std::shared_ptr<ModelAnimationSegmentSoundDuring>(new ModelAnimationSegmentSoundDuring(rotation, start_sound, end_sound, loop_sound, true));
+				auto sound = std::make_shared<ModelAnimationSegmentSoundDuring>(rotation, start_sound, end_sound, loop_sound, true);
 				mainSegment->addSegment(sound);
 			}
 			else
 				mainSegment->addSegment(rotation);
 
 			if (delayByMsReverse != -1) {
-				auto delay = std::shared_ptr<ModelAnimationSegmentWait>(new ModelAnimationSegmentWait(((float)delayByMsReverse) * 0.001f));
+				auto delay = std::make_shared<ModelAnimationSegmentWait>(((float)delayByMsReverse) * 0.001f);
 				mainSegment->addSegment(delay);
 			}
 
@@ -1807,6 +1832,7 @@ namespace animation {
 		{"$Axis Rotation:", 	ModelAnimationSegmentAxisRotation::parser},
 		{"$Translation:", 		ModelAnimationSegmentTranslation::parser},
 		{"$Sound During:", 		ModelAnimationSegmentSoundDuring::parser},
+		{"$Particles During:", 		ModelAnimationSegmentParticlesDuring::parser},
 		{"$Inverse Kinematics:", 	ModelAnimationSegmentIK::parser}
 	};
 	

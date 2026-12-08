@@ -140,7 +140,7 @@ static SCP_vector<line_node> Msg_scrollback_lines;
 
 typedef struct HUD_ft {
 	int	end_time;						//	Timestamp at which this message will go away.
-	char	text[MAX_HUD_LINE_LEN];		//	Text to display.
+	char	text[MAX_HUD_LINE_BUF];		//	Text to display.
 	int	color;							//	0rgb color, 8 bit fields.
 } HUD_ft;
 
@@ -305,7 +305,7 @@ void HudGaugeMessages::processMessageBuffer()
 		ptr = strstr(msg, NOX(": "));
 		if ( ptr ) {
 			int sw;
-			gr_get_string_size(&sw, nullptr, msg, (ptr + 2 - msg));
+			gr_get_string_size(&sw, nullptr, msg, 1.0f, (ptr + 2 - msg));
 			offset = sw;
 		}
 
@@ -331,15 +331,9 @@ void HudGaugeMessages::processMessageBuffer()
 
 void HudGaugeMessages::addPending(const char *text, int source, int x)
 {
-	Assert(text != NULL);
+	Assert(text != nullptr);
 
-	HUD_message_data new_message;
-
-	new_message.text = text;
-	new_message.source = source;
-	new_message.x = x;
-
-	pending_messages.push(new_message);
+	pending_messages.emplace(text, source, x);
 }
 
 void HudGaugeMessages::scrollMessages()
@@ -369,7 +363,7 @@ void HudGaugeMessages::scrollMessages()
 			new_active_msg.target_y = new_active_msg.y;
 		}
 
-		active_messages.push_back(new_active_msg);
+		active_messages.push_back(std::move(new_active_msg));
 	}
 
 	Scroll_in_progress = false;
@@ -437,29 +431,45 @@ void HudGaugeMessages::preprocess()
  * HudGaugeMessages::render() will display the active HUD messages on the HUD.  It will scroll
  * the messages up when a new message arrives.
  */
-void HudGaugeMessages::render(float  /*frametime*/)
+void HudGaugeMessages::render(float  /*frametime*/, bool config)
 {
 	hud_set_default_color();
 
+	int x = position[0];
+	int y = position[1];
+	float scale = 1.0;
+
+	if (config) {
+		std::tie(x, y, scale) = hud_config_convert_coord_sys(position[0], position[1], base_w, base_h);
+        int bmw, bmh;
+		SCP_string msg = XSTR("Terran Fighter: HUD Message Display", 1874);
+		gr_get_string_size(&bmw, &bmh, msg.c_str(), scale);
+		hud_config_set_mouse_coords(gauge_config_id, x, x + bmw, y, y + bmh);
+		setGaugeColor(HUD_C_NONE, config);
+		renderPrintf(x, y, scale, config, "%s", msg.c_str());
+
+		// Config version doesn't need to do anything else
+		return;
+	}
+
 	// dependant on max_width, max_lines, and line_height
-	setClip(position[0], position[1], Window_width, Window_height+2);
+	setClip(x, y, fl2i(Window_width * scale), fl2i(Window_height * scale) + 2);
 
 	//Since setClip already sets makes drawing local, further renderings mustn't additionally slew
 	bool doSlew = reticle_follow;
 	reticle_follow = false;
 
-	for ( SCP_vector<Hud_display_info>::iterator m = active_messages.begin(); m != active_messages.end(); ++m) {
-		if ( !timestamp_elapsed(m->total_life) ) {
-			if ( !(Player->flags & PLAYER_FLAGS_MSG_MODE) || !Hidden_by_comms_menu) {
-				// set the appropriate color					
-				if ( m->msg.source ) {
+	for (auto& active_message : active_messages) {
+		if (!timestamp_elapsed(active_message.total_life)) {
+			if (!(Player->flags & PLAYER_FLAGS_MSG_MODE) || !Hidden_by_comms_menu) {
+				// set the appropriate color
+				if (active_message.msg.source) {
 					setGaugeColor(HUD_C_BRIGHT);
 				} else {
 					setGaugeColor();
 				}
-
 				// print the message out
-				renderPrintf(m->msg.x, m->y, "%s", m->msg.text.c_str());
+				renderString(active_message.msg.x, active_message.y, active_message.msg.text.c_str(), scale);
 			}
 		}
 	}
@@ -468,11 +478,9 @@ void HudGaugeMessages::render(float  /*frametime*/)
 }
 
 //	Similar to HUD printf, but shows only one message at a time, at a fixed location.
-void HUD_fixed_printf(float duration, color col, const char *format, ...)
+void HUD_fixed_printf(float duration, color col, SCP_FORMAT_STRING const char *format, ...)
 {
 	va_list	args;
-	char		tmp[HUD_MSG_LENGTH_MAX];
-	size_t		msg_length;
 
 	// make sure we only print these messages if we're in the correct state
 	if((Game_mode & GM_MULTIPLAYER) && (Netgame.game_state != NETGAME_STATE_IN_MISSION)){
@@ -481,22 +489,9 @@ void HUD_fixed_printf(float duration, color col, const char *format, ...)
 	}
 
 	va_start(args, format);
-	vsnprintf(tmp, sizeof(tmp)-1, format, args);
+	vsnprintf(HUD_fixed_text[0].text, MAX_HUD_LINE_BUF, format, args);
 	va_end(args);
-	tmp[sizeof(tmp)-1] = '\0';
-
-	msg_length = strlen(tmp);
-
-	if ( !msg_length ) {
-		nprintf(("Warning", "HUD_fixed_printf ==> attempt to print a 0 length string in msg window\n"));
-		return;
-
-	} else if (msg_length > MAX_HUD_LINE_LEN - 1){
-		nprintf(("Warning", "HUD_fixed_printf ==> Following string truncated to %d chars: %s\n", MAX_HUD_LINE_LEN - 1, tmp));
-		tmp[MAX_HUD_LINE_LEN-1] = '\0';
-	}
-
-	strcpy_s(HUD_fixed_text[0].text, tmp);
+	HUD_fixed_text[0].text[MAX_HUD_LINE_BUF-1] = '\0';
 
 	if (duration == 0.0f){
 		HUD_fixed_text[0].end_time = timestamp(-1);
@@ -524,11 +519,10 @@ int HUD_source_get_team(int source)
 	return source - HUD_SOURCE_TEAM_OFFSET;
 }
 
-
-void HUD_printf(const char *format, ...)
+void HUD_printf(SCP_FORMAT_STRING const char *format, ...)
 {
 	va_list args;
-	char tmp[HUD_MSG_LENGTH_MAX];
+	SCP_string tmp;
 
 	// make sure we only print these messages if we're in the correct state
 	if((Game_mode & GM_MULTIPLAYER) && (Net_player->state != NETPLAYER_STATE_IN_MISSION)){
@@ -537,9 +531,8 @@ void HUD_printf(const char *format, ...)
 	}
 
 	va_start(args, format);
-	vsnprintf(tmp, sizeof(tmp)-1, format, args);
+	vsprintf(tmp, format, args);
 	va_end(args);
-	tmp[sizeof(tmp)-1] = '\0';
 
 	hud_sourced_print(HUD_SOURCE_COMPUTER, tmp);
 }
@@ -551,10 +544,10 @@ void HUD_printf(const char *format, ...)
 // message on the HUD.  Text is split into multiple lines if width exceeds msg display area
 // width.  'source' is used to indicate who send the message, and is used to color code text.
 //
-void HUD_sourced_printf(int source, const char *format, ...)
+void HUD_sourced_printf(int source, SCP_FORMAT_STRING const char *format, ...)
 {
 	va_list args;
-	char tmp[HUD_MSG_LENGTH_MAX];
+	SCP_string tmp;
 
 	// make sure we only print these messages if we're in the correct state
 	if((Game_mode & GM_MULTIPLAYER) && (Net_player->state != NETPLAYER_STATE_IN_MISSION)){
@@ -563,16 +556,34 @@ void HUD_sourced_printf(int source, const char *format, ...)
 	}
 	
 	va_start(args, format);
-	vsnprintf(tmp, sizeof(tmp)-1, format, args);
+	vsprintf(tmp, format, args);
 	va_end(args);
-	tmp[sizeof(tmp)-1] = '\0';
 
 	hud_sourced_print(source, tmp);
 }
 
+void hud_sourced_print(int source, const SCP_string &msg)
+{
+	if ( msg.empty() ) {
+		nprintf(("Warning", "HUD ==> attempt to print a 0 length string in msg window\n"));
+		return;
+	}
+
+	// add message to the scrollback log first
+	hud_add_msg_to_scrollback(msg.c_str(), source, Missiontime);
+
+	HUD_msg_buffer.emplace_back(msg, source, 0);
+
+	// Invoke the scripting hook
+	if (OnHudMessageReceivedHook->isActive()) {
+		OnHudMessageReceivedHook->run(scripting::hook_param_list(scripting::hook_param("Text", 's', msg.c_str()),
+			scripting::hook_param("SourceType", 'i', source)));
+	}
+}
+
 void hud_sourced_print(int source, const char *msg)
 {
-	if ( !strlen(msg) ) {
+	if ( !*msg ) {
 		nprintf(("Warning", "HUD ==> attempt to print a 0 length string in msg window\n"));
 		return;
 	}
@@ -580,13 +591,7 @@ void hud_sourced_print(int source, const char *msg)
 	// add message to the scrollback log first
 	hud_add_msg_to_scrollback(msg, source, Missiontime);
 
-	HUD_message_data new_msg;
-
-	new_msg.text = SCP_string(msg);
-	new_msg.source = source;
-	new_msg.x = 0;
-
-	HUD_msg_buffer.push_back(new_msg);
+	HUD_msg_buffer.emplace_back(msg, source, 0);
 
 	// Invoke the scripting hook
 	if (OnHudMessageReceivedHook->isActive()) {
@@ -600,7 +605,7 @@ int hud_query_scrollback_size()
 	int count = 0, y_add = 0;
 	int font_height = gr_get_font_height();
 
-	if (Msg_scrollback_lines.size() <= 1 || !HUD_msg_inited)
+	if (Msg_scrollback_lines.empty() || !HUD_msg_inited)
 		return 0;
 
 	for (int i = 0; i < (int)Msg_scrollback_lines.size(); i++) {
@@ -627,28 +632,19 @@ void HUD_add_to_scrollback(const char *text, int source)
 
 void hud_add_msg_to_scrollback(const char *text, int source, int t)
 {
-	size_t msg_len = strlen(text);
-	if (msg_len == 0)
+	if (!*text)
 		return;
-	
-	Assert(msg_len < HUD_MSG_LENGTH_MAX);
-
-	char buf[HUD_MSG_LENGTH_MAX], *ptr;
-	strcpy_s(buf, text);
-	ptr = strstr(buf, NOX(": "));
 
 	int w = 0;
 
 	// determine the length of the sender's name for underlining
+	auto ptr = strstr(text, NOX(": "));
 	if (ptr) {
-		gr_get_string_size(&w, nullptr, buf, (ptr - buf));
+		gr_get_string_size(&w, nullptr, text, 1.0f, (ptr - text));
 	}
 
 	// create the new node for the vector
-	line_node newLine = {t, The_mission.HUD_timer_padding, source, 0, 1, w, ""};
-	newLine.text = text;
-
-	Msg_scrollback_vec.push_back(newLine);
+	Msg_scrollback_vec.emplace_back(t, The_mission.HUD_timer_padding, source, 0, 1, w, text);
 }
 
 // how many lines to skip
@@ -661,7 +657,7 @@ int hud_get_scroll_max_pos()
 		// number of pixels in excess of what can be displayed
 		int excess = Scroll_max - Hud_mission_log_list_coords[gr_screen.res][3];
 
-		if (Msg_scrollback_lines.size() <= 1 || !HUD_msg_inited) {
+		if (Msg_scrollback_lines.empty() || !HUD_msg_inited) {
 			max = 0;
 		} else {
 
@@ -730,7 +726,7 @@ void hud_goto_pos(int delta)
 	if (Scrollback_mode == SCROLLBACK_MODE_MSGS_LOG) {
 		int count = 0, y = 0;
 
-		if (Msg_scrollback_lines.size() <= 1 || !HUD_msg_inited)
+		if (Msg_scrollback_lines.empty() || !HUD_msg_inited)
 			return;
 
 		for (int i = 0; i < (int)Msg_scrollback_lines.size(); i++) {
@@ -812,7 +808,7 @@ void hud_scrollback_button_pressed(int n)
 
 		case SHOW_EVENTS_BUTTON:
 			Scrollback_mode = SCROLLBACK_MODE_EVENT_LOG;
-			Scroll_max = Num_log_lines * gr_get_font_height();
+			Scroll_max = mission_log_scrollback_num_lines() * gr_get_font_height();
 			hud_scroll_reset();
 			break;
 
@@ -843,7 +839,7 @@ void hud_initialize_scrollback_lines()
 
 			int width = 0;
 			int height = 0;
-			gr_get_string_size(&width, &height, node_msg.text.c_str(), node_msg.text.length());
+			gr_get_string_size(&width, &height, node_msg.text.c_str(), 1.0f, node_msg.text.length());
 
 			int max_width = Hud_mission_log_list2_coords[gr_screen.res][2];
 			if (width > max_width) {
@@ -868,7 +864,7 @@ void hud_initialize_scrollback_lines()
 				}
 			} else {
 				node_msg.y = height / 3;
-				Msg_scrollback_lines.push_back(node_msg);
+				Msg_scrollback_lines.push_back(std::move(node_msg));
 			}
 		}
 	}
@@ -913,9 +909,9 @@ void hud_scrollback_init()
 	Background_bitmap = bm_load(Hud_mission_log_fname[gr_screen.res]);
 	// Status_bitmap = bm_load(Hud_mission_log_status_fname[gr_screen.res]);
 
-	message_log_init_scrollback(Hud_mission_log_list_coords[gr_screen.res][2]);
+	mission_log_init_scrollback(Hud_mission_log_list_coords[gr_screen.res][2]);
 	if (Scrollback_mode == SCROLLBACK_MODE_EVENT_LOG)
-		Scroll_max = Num_log_lines * gr_get_font_height();
+		Scroll_max = mission_log_scrollback_num_lines() * gr_get_font_height();
 	else if (Scrollback_mode == SCROLLBACK_MODE_OBJECTIVES)
 		Scroll_max = Num_obj_lines * gr_get_font_height();
 	else
@@ -928,7 +924,7 @@ void hud_scrollback_init()
 void hud_scrollback_close()
 {
 	ML_objectives_close();
-	message_log_shutdown_scrollback();
+	mission_log_shutdown_scrollback();
 	if (Background_bitmap >= 0)
 		bm_release(Background_bitmap);
 	//if (Status_bitmap >= 0)
@@ -960,7 +956,7 @@ void hud_scrollback_do_frame(float  /*frametime*/)
 
 			} else if (Scrollback_mode == SCROLLBACK_MODE_MSGS_LOG) {
 				Scrollback_mode = SCROLLBACK_MODE_EVENT_LOG;
-				Scroll_max = Num_log_lines * gr_get_font_height();
+				Scroll_max = mission_log_scrollback_num_lines() * gr_get_font_height();
 				hud_scroll_reset();
 
 			} else {
@@ -975,7 +971,7 @@ void hud_scrollback_do_frame(float  /*frametime*/)
 		case KEY_SHIFTED | KEY_TAB:
 			if (Scrollback_mode == SCROLLBACK_MODE_OBJECTIVES) {
 				Scrollback_mode = SCROLLBACK_MODE_EVENT_LOG;
-				Scroll_max = Num_log_lines * gr_get_font_height();
+				Scroll_max = mission_log_scrollback_num_lines() * gr_get_font_height();
 				hud_scroll_reset();
 
 			} else if (Scrollback_mode == SCROLLBACK_MODE_MSGS_LOG) {
@@ -1052,7 +1048,7 @@ void hud_scrollback_do_frame(float  /*frametime*/)
 		Buttons[gr_screen.res][SHOW_MSGS_BUTTON].button.draw_forced(2);
 
 		int y = 0;
-		if (!(Msg_scrollback_lines.size() <= 1) && HUD_msg_inited) {
+		if (!Msg_scrollback_lines.empty() && HUD_msg_inited) {
 			int i = 0;
 			for (int j = 0; j < (int)Msg_scrollback_lines.size(); j++) {
 				line_node node_msg = Msg_scrollback_lines[j];
@@ -1140,7 +1136,7 @@ HudGauge(HUD_OBJECT_TALKING_HEAD, HUD_TALKING_HEAD, false, true, (VM_DEAD_VIEW |
 
 void HudGaugeTalkingHead::initialize()
 {
-	head_anim = NULL;
+	head_anim = nullptr;
 	msg_id = -1;
 
 	HudGauge::initialize();
@@ -1176,14 +1172,65 @@ void HudGaugeTalkingHead::initBitmaps(const char *fname)
  * Renders everything for a head animation
  * Also checks for when new head ani's need to start playing
  */
-void HudGaugeTalkingHead::render(float frametime)
+void HudGaugeTalkingHead::render(float frametime, bool config)
 {
 	if ( Head_frame.first_frame == -1 ){
 		return;
 	}
 
-	if(msg_id != -1 && head_anim != NULL) {
-		if(!head_anim->done_playing) {
+	if (config) {
+		int x = position[0];
+		int y = position[1];
+		float scale = 1.0;
+
+		std::tie(x, y, scale) = hud_config_convert_coord_sys(position[0], position[1], base_w, base_h);
+		int bmw, bmh;
+		bm_get_info(Head_frame.first_frame, &bmw, &bmh);
+		hud_config_set_mouse_coords(gauge_config_id, x, x + fl2i(bmw * scale), y, y + fl2i(bmh * scale));
+
+		// Talking head is complex enough that we can do all the config rendering right here and exit early
+		setGaugeColor(HUD_C_NONE, config);
+		renderBitmap(Head_frame.first_frame, x, y, scale, config); // head ani border
+		renderString(x + fl2i(Header_offsets[0] * scale), y + fl2i(Header_offsets[1] * scale), XSTR("message", 217), scale, config); // title
+		// Ideally this would be defined somewhere, maybe in hud_gauges.tbl?
+		SCP_string head_fname = HC_head_anim_filename.empty() ? "head-cm4b.ani" : HC_head_anim_filename;
+		HC_talking_head_frame = bm_load_animation(head_fname.c_str());
+		bm_page_in_aabitmap(HC_talking_head_frame);
+		if (HC_talking_head_frame != -1) {
+			// This isn't *exactly* how heads are drawn on the HUD, but it's close enough for the Config UI
+			renderBitmap(HC_talking_head_frame,
+				x + fl2i(Anim_offsets[0] * scale),
+				y + fl2i(Anim_offsets[1] * scale),
+				scale,
+				config);
+		}
+		return;
+	}
+
+	if(msg_id != -1) {
+
+		// Get our message data. Current max is 2 so this shouldn't be much of a performance hit
+		pmessage* cur_message = nullptr;
+		for (int j = 0; j < Num_messages_playing; ++j) {
+			if (Playing_messages[j].id == msg_id) {
+				cur_message = &Playing_messages[j];
+				break; // only one head ani plays at a time
+			}
+		}
+
+		// Should we play a frame or not?
+		bool play_frame = false;
+		if (head_anim != nullptr) {
+			// New method loops until the message audio is done
+			if (Always_loop_head_anis && cur_message != nullptr && (cur_message->builtin_type != MESSAGE_WINGMAN_SCREAM)) {
+				play_frame = cur_message->play_anim;
+				// Old method only plays once
+			} else if (head_anim != nullptr) {
+				play_frame = !head_anim->done_playing;
+			}
+		}
+
+		if (play_frame) {
 			// draw frame
 			// hud_set_default_color();
 			setGaugeColor();
@@ -1235,24 +1282,34 @@ void HudGaugeTalkingHead::render(float frametime)
 			// draw title
 			renderString(position[0] + Header_offsets[0], position[1] + Header_offsets[1], XSTR("message", 217));
 		} else {
-			for (int j = 0; j < Num_messages_playing; ++j) {
-				if (Playing_messages[j].id == msg_id) {
-					Playing_messages[j].play_anim = false;
-					break;  // only one head ani plays at a time
+			if (cur_message == nullptr) {
+				for (int j = 0; j < Num_messages_playing; ++j) {
+					if (Playing_messages[j].id == msg_id) {
+						Playing_messages[j].play_anim = false;
+						break; // only one head ani plays at a time
+					}
 				}
+			} else {
+				cur_message->play_anim = false;
 			}
 			msg_id = -1;    // allow repeated messages to display a new head ani
-			head_anim = NULL; // Nothing to see here anymore, move along
+			head_anim = nullptr; // Nothing to see here anymore, move along
 		}
 	}
 	// check playing messages to see if we have any messages with talking animations that need to be created.
 	for (int i = 0; i < Num_messages_playing; i++ ) {
 		if(Playing_messages[i].play_anim && Playing_messages[i].id != msg_id ) {
 			msg_id = Playing_messages[i].id;
-			if (Playing_messages[i].anim_data)
-				head_anim = Playing_messages[i].anim_data;	
-			else
-				head_anim = NULL;
+			if (Playing_messages[i].anim_data) {
+				head_anim = Playing_messages[i].anim_data;
+				// If we're using the newer setup then choose a random starting frame
+				if (Use_newer_head_ani_suffix && (Playing_messages[i].builtin_type != MESSAGE_WINGMAN_SCREAM) && head_anim->num_frames > 0) {
+					int random_frame = util::Random::next(head_anim->num_frames); // Generate random frame to start with
+					head_anim->anim_time = (float)random_frame * head_anim->total_time / head_anim->num_frames;
+				}
+			} else {
+				head_anim = nullptr;
+			}
 
 			return;
 		}
@@ -1285,6 +1342,19 @@ bool HudGaugeTalkingHead::canRender() const
 		return false;
 	}
 
+	if ((Viewer_mode & (VM_CHASE)) == 0 && only_render_in_chase_view) {
+		return false;
+	}
+
+	if (render_for_cockpit_toggle > 0) {
+		bool cockpit_active = ship_render_player_cockpit_active();
+		if (cockpit_active && (render_for_cockpit_toggle == 2)) {
+			return false;
+		} else if (!cockpit_active && (render_for_cockpit_toggle == 1)) {
+			return false;
+		}
+	}
+
 	if(pop_up) {
 		if(!popUpActive()) {
 			return false;
@@ -1304,22 +1374,37 @@ void HudGaugeFixedMessages::initCenterText(bool center) {
 	center_text = center;
 }
 
-void HudGaugeFixedMessages::render(float  /*frametime*/) {
+void HudGaugeFixedMessages::render(float  /*frametime*/, bool config) {
 	HUD_ft	*hp;
 
 	hp = &HUD_fixed_text[0];
+	const char* message = config ? XSTR("This is a fixed message", 1875) : hp->text;
 
-	if (!timestamp_elapsed(hp->end_time)) {
-		gr_set_color((hp->color >> 16) & 0xff, (hp->color >> 8) & 0xff, hp->color & 0xff);
-		
-		if (center_text) {
-			int w = 0;
-			gr_get_string_size(&w, nullptr, hp->text);
-			renderString(position[0] - (w / 2), position[1], hp->text);
+	int x = position[0];
+	int y = position[1];
+	float scale = 1.0;
+
+	int w, h;
+	gr_get_string_size(&w, &h, message, scale);
+
+	// This gauge uses the same settings as the message output gauge right now.
+	// That may change in the future, in which case the code below can be restored.
+	if (config) {
+		/*std::tie(x, y, scale) = hud_config_convert_coord_sys(position[0], position[1], base_w, base_h);
+		hud_config_set_mouse_coords(gauge_config_id, x - fl2i(w * scale), x + fl2i(w * scale), y, y + fl2i(h * scale));*/
+		return;
+	}
+
+	if (config || !timestamp_elapsed(hp->end_time)) {
+		if (!config) {
+			gr_set_color((hp->color >> 16) & 0xff, (hp->color >> 8) & 0xff, hp->color & 0xff);
 		} else {
-			renderString(position[0], position[1], hp->text);
+			setGaugeColor(HUD_C_NONE, config);
 		}
-		//renderString(0x8000, MSG_WINDOW_Y_START + MSG_WINDOW_HEIGHT + 8, hp->text);
+
+		int render_x = center_text ? x - (w / 2) : x;
+		
+		renderString(render_x, y, message, scale, config);
 	}
 }
 

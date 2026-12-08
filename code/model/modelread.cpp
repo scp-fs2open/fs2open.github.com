@@ -31,15 +31,21 @@
 #include "math/fvi.h"
 #include "math/vecmat.h"
 #include "model/model.h"
+#include "model/modelinterp.h"
+#include "model/modelrender.h"
 #include "model/modelreplace.h"
 #include "model/modelsinc.h"
 #include "parse/parselo.h"
+#include "prop/prop.h"
 #include "render/3dinternal.h"
 #include "ship/ship.h"
 #include "starfield/starfield.h"
 #include "graphics/shadows.h"
 #include "weapon/weapon.h"
 #include "tracing/tracing.h"
+
+#define MODEL_SDR_FLAG_MODE_CPP
+#include "def_files/data/effects/model_shader_flags.h"
 
 #include <algorithm>
 #include <stack>
@@ -67,12 +73,16 @@ SCP_vector<polymodel_instance*> Polygon_model_instances;
 
 SCP_vector<bsp_collision_tree> Bsp_collision_tree_list;
 
+const ubyte* Macro_ubyte_bounds = nullptr;
+
+//If true, CPU-side vertex buffers are deleted once the model is on-GPU.
+//This is typically desired for memory reasons, but will prevent certain type of particles.
+bool Model_load_clear_CPU_buffers = true;
+
 static int model_initted = 0;
 
 #ifndef NDEBUG
-CFILE *ss_fp = NULL;			// file pointer used to dump subsystem information
-char  model_filename[_MAX_PATH];		// temp used to store filename
-char	debug_name[_MAX_PATH];
+static CFILE *ss_fp = nullptr;			// file pointer used to dump subsystem information
 static bool ss_warning_shown_null = false;		// have we shown the warning dialog concerning the subsystems?
 static bool ss_warning_shown_mismatch = false;	// ditto but for a different warning
 #endif
@@ -181,112 +191,24 @@ public:
 
 SCP_unordered_map<int, intrinsic_motion> Intrinsic_motions;
 
-
 void model_free(polymodel* pm)
 {
-	int i, j;
-	safe_kill(pm->ship_bay);
-
-	if (pm->paths) {
-		for (i = 0; i < pm->n_paths; i++) {
-			for (j = 0; j < pm->paths[i].nverts; j++) {
-				if (pm->paths[i].verts[j].turret_ids) {
-					vm_free(pm->paths[i].verts[j].turret_ids);
-				}
-			}
-			if (pm->paths[i].verts) {
-				vm_free(pm->paths[i].verts);
-			}
-		}
-		vm_free(pm->paths);
-	}
-
-	if (pm->shield.verts) {
-		vm_free(pm->shield.verts);
-	}
-
-	if (pm->shield.tris) {
-		vm_free(pm->shield.tris);
-	}
-
-	if (pm->gun_banks) {	// NOLINT
-		delete[] pm->gun_banks;
-	}
-
-	if (pm->missile_banks) {	// NOLINT
-		delete[] pm->missile_banks;
-	}
-
-	if (pm->docking_bays) {
-		for (i = 0; i < pm->n_docks; i++) {
-			if (pm->docking_bays[i].splines) {
-				vm_free(pm->docking_bays[i].splines);
-			}
-		}
-		vm_free(pm->docking_bays);
-	}
-
-
-	if (pm->thrusters) {
-		for (i = 0; i < pm->n_thrusters; i++) {
-			if (pm->thrusters[i].points)
-				vm_free(pm->thrusters[i].points);
-		}
-
-		vm_free(pm->thrusters);
-	}
-
-	if (pm->glow_point_banks) { // free the glows!!! -Bobboau
-		for (i = 0; i < pm->n_glow_point_banks; i++) {
-			if (pm->glow_point_banks[i].points)
-				vm_free(pm->glow_point_banks[i].points);
-		}
-
-		vm_free(pm->glow_point_banks);
-	}
-
-#ifndef NDEBUG
-	if (pm->debug_info) {
-		vm_free(pm->debug_info);
-	}
-#endif
+	int i;
 
 	if (pm->submodel) {
 		for (i = 0; i < pm->n_models; i++) {
 			pm->submodel[i].buffer.clear();
 
-			if (pm->submodel[i].bsp_data) {
-				vm_free(pm->submodel[i].bsp_data);
-			}
-
 			if (pm->submodel[i].collision_tree_index >= 0) {
 				model_remove_bsp_collision_tree(pm->submodel[i].collision_tree_index);
-			}
-
-			if (pm->submodel[i].outline_buffer != nullptr) {
-				vm_free(pm->submodel[i].outline_buffer);
-				pm->submodel[i].outline_buffer = nullptr;
+				pm->submodel[i].collision_tree_index = -1;
 			}
 		}
-
-		delete[] pm->submodel;
 	}
 
-	if (pm->xc) {
-		vm_free(pm->xc);
-	}
-
-	if (pm->lights) {
-		vm_free(pm->lights);
-	}
-
-	if (pm->shield_collision_tree) {
-		vm_free(pm->shield_collision_tree);
-	}
-
-	if (pm->shield.buffer_id.isValid()) {
-		gr_delete_buffer(pm->shield.buffer_id);
-		pm->shield.buffer_id = gr_buffer_handle::invalid();
+	if (pm->shield.buffer_id->isValid()) {
+		gr_delete_buffer(*pm->shield.buffer_id);
+		*pm->shield.buffer_id = gr_buffer_handle::invalid();
 		pm->shield.buffer_n_verts = 0;
 	}
 
@@ -298,10 +220,7 @@ void model_free(polymodel* pm)
 		pm->vert_source.Base_vertex_offset = 0;
 	}
 
-	if (pm->vert_source.Vertex_list != NULL) {
-		vm_free(pm->vert_source.Vertex_list);
-		pm->vert_source.Vertex_list = NULL;
-	}
+	pm->vert_source.Vertex_list.reset();
 
 	if (pm->vert_source.Ibuffer_handle.isValid()) {
 		gr_heap_deallocate(GpuHeap::ModelIndex, pm->vert_source.Index_offset);
@@ -310,10 +229,7 @@ void model_free(polymodel* pm)
 		pm->vert_source.Index_offset = 0;
 	}
 
-	if (pm->vert_source.Index_list != NULL) {
-		vm_free(pm->vert_source.Index_list);
-		pm->vert_source.Index_list = NULL;
-	}
+	pm->vert_source.Index_list.reset();
 
 	pm->vert_source.Vertex_list_size = 0;
 	pm->vert_source.Index_list_size = 0;
@@ -348,12 +264,21 @@ void model_unload(int modelnum, int force)
 		return;
 	}
 
+	// a full id that doesn't match the slot's occupant is a stale handle to a model that has already been
+	// freed; the slot has since been reused, so unloading it would take out an unrelated model
+	if ( modelnum >= MAX_POLYGON_MODELS && pm->id != modelnum )	{
+		Warning(LOCATION, "Ignoring unload of stale model id %d: slot %d now holds '%s' (id %d). Please backtrace and investigate.\n", modelnum, num, pm->filename, pm->id);
+		return;
+	}
+
 	Assert( pm->used_this_mission >= 0 );
 
 	if (!force && (--pm->used_this_mission > 0))
 		return;
 
 	mprintf(("Unloading model '%s' from slot '%i'\n", pm->filename, num));
+
+	gr_model_unloaded(pm->id);
 
 	// so that the textures can be released
 	pm->used_this_mission = 0;
@@ -366,6 +291,15 @@ void model_unload(int modelnum, int force)
 	for (auto& si : Ship_info) {
 		if (pm->id == si.model_num) {
 			si.model_num = -1;
+
+			// also reset any subsystem model_num references that pointed to this model,
+			// otherwise stale ids can survive across missions and cause subsystems to fail
+			// to re-link when the model is reloaded with a different id.
+			for (int k = 0; k < si.n_subsystems; k++) {
+				if (si.subsystems[k].model_num == pm->id) {
+					si.subsystems[k].model_num = -1;
+				}
+			}
 		}
 
 		if (pm->id == si.cockpit_model_num) {
@@ -384,6 +318,16 @@ void model_unload(int modelnum, int force)
 		}
 		if (pm->id == wi.external_model_num) {
 			wi.external_model_num = -1;
+		}
+	}
+
+	// and props, for the same reason: props_level_close() only clears the prop
+	// instances, so without this the class-level handle survives the model being
+	// freed and the next placement of that prop class reads a slot that has since
+	// been reused by an unrelated model.
+	for (auto& pip : Prop_info) {
+		if (pm->id == pip.model_num) {
+			pip.model_num = -1;
 		}
 	}
 
@@ -413,6 +357,10 @@ void model_free_all()
 void model_instance_free_all()
 {
 	size_t i;
+
+	// invalidate the UI render instance cache first so it doesn't retain stale references
+	// into Polygon_model_instances after the loop below
+	model_clear_cached_ui_render_instances();
 
 	// free any outstanding model instances
 	for ( i = 0; i < Polygon_model_instances.size(); ++i ) {
@@ -463,6 +411,28 @@ void model_page_in_stop()
 	}
 }
 
+model_memory_stats model_get_memory_stats()
+{
+	model_memory_stats stats;
+	stats.valid = true;
+
+	for (const auto pm : Polygon_models) {
+			if (pm == nullptr) {
+			continue;
+		}
+
+		stats.model_count++;
+		stats.vertex_bytes += pm->vert_source.Vertex_list_size;
+		stats.index_bytes += pm->vert_source.Index_list_size;
+
+		for (int j = 0; j < pm->n_models; j++) {
+			stats.bsp_data_bytes += pm->submodel[j].bsp_data_size;
+		}
+	}
+
+	return stats;
+}
+
 void model_init()
 {
 	int i;
@@ -485,15 +455,16 @@ void get_user_prop_value(char *buf, char *value)
 	char *p, *p1, c;
 
 	p = buf;
-	while ( isspace(*p) || (*p == '=') )		// skip white space and equal sign
+	while ( isspace(*p) || (*p == '=') || (*p == ':') )		// skip white space, equal sign, and colon
 		p++;
 	p1 = p;
-	while ( !iscntrl(*p1) )
+	while ( !iscntrl(*p1) )						// copy until we get to a control character
 		p1++;
 	c = *p1;
 	*p1 = '\0';
 	strcpy(value, p);
 	*p1 = c;
+	drop_trailing_white_space(value);			// trim ending whitespace, just as we trimmed leading whitespace
 }
 
 // routine to parse out a vec3d from a user property field of an object
@@ -680,7 +651,11 @@ void model_copy_subsystems( int n_subsystems, model_subsystem *d_sp, model_subsy
 			}
 		}
 		if ( j == n_subsystems )
-			Int3();							// get allender -- something is amiss with models
+			Error(LOCATION, "Subsystem '%s' could not be matched between two ship classes that share a model. "
+				"The destination ship will be missing this subsystem at runtime. "
+				"Check that subsystem names are spelled identically on both ship classes, "
+				"and that any modular table extensions to one ship are mirrored on the other.",
+				source->subobj_name);
 
 	}
 }
@@ -1042,24 +1017,19 @@ void set_subsystem_info(int model_num, model_subsystem *subsystemp, char *props,
 	}
 }
 
-// used in collision code to check if submodel rotates too far
-float get_submodel_delta_angle(const submodel_instance *smi)
+// used in collision code to check if submodel rotates too far since last frame
+static bool submodel_rotated_less_than(const submodel_instance *smi, float max_angle)
 {
-	// find the angle
-	float delta_angle = smi->cur_angle - smi->prev_angle;
-
-	// make sure we get the short way around
-	if (delta_angle > PI) {
-		delta_angle = (PI2 - delta_angle);
-	}
-
-	return delta_angle;
+	// The rotation since last frame is cur * prev^T, and a rotation by angle a has trace 1 + 2cos(a)
+	const auto& cur = smi->canonical_orient;
+	const auto& prev = smi->canonical_prev_orient;
+	const float trace = vm_vec_dot(&cur.vec.rvec, &prev.vec.rvec) + vm_vec_dot(&cur.vec.uvec, &prev.vec.uvec) + vm_vec_dot(&cur.vec.fvec, &prev.vec.fvec);
+	return trace > 1.0f + 2.0f * cosf(max_angle);
 }
 
-float get_submodel_delta_shift(const submodel_instance *smi)
+static bool submodel_shifted_less_than(const submodel_instance *smi, float max_distance)
 {
-	// this is a bit simpler
-	return abs(smi->cur_offset - smi->prev_offset);
+	return vm_vec_dist_squared(&smi->canonical_offset, &smi->canonical_prev_offset) < max_distance * max_distance;
 }
 
 void do_new_subsystem( int n_subsystems, model_subsystem *slist, int subobj_num, float rad, const vec3d *pnt, char *props, const char *subobj_name, int model_num )
@@ -1110,28 +1080,34 @@ void do_new_subsystem( int n_subsystems, model_subsystem *slist, int subobj_num,
 		}
 	}
 #ifndef NDEBUG
-	char bname[_MAX_FNAME];
-
 	if ( !ss_warning_shown_mismatch) {
-		_splitpath(model_filename, NULL, NULL, bname, NULL);
 		// Lets still give a comment about it and not just erase it
 		Warning(LOCATION,"Not all subsystems in model \"%s\" have a record in ships.tbl.\nThis can cause game to crash.\n\nList of subsystems not found from table is in log file.\n", model_get(model_num)->filename );
-		mprintf(("Subsystem %s in model %s was not found in ships.tbl!\n", subobj_name, model_get(model_num)->filename));
 		ss_warning_shown_mismatch = true;
-	} else
+	}
 #endif
-		mprintf(("Subsystem %s in model %s was not found in ships.tbl!\n", subobj_name, model_get(model_num)->filename));
+	mprintf(("Subsystem %s in model %s was not found in ships.tbl!\n", subobj_name, model_get(model_num)->filename));
 
 #ifndef NDEBUG
+	// open the dump file on the first unmatched subsystem; read_and_process_model_file closes it
+	if ( ss_fp == nullptr )	{
+		const char *model_filename = model_get(model_num)->filename;
+		char bname[FILESPEC_LENGTH];
+		char dump_name[_MAX_PATH];
+		_splitpath(model_filename, nullptr, nullptr, bname, nullptr);
+		sprintf(dump_name, "%s.subsystems", bname);
+		ss_fp = cfopen(dump_name, "wb", CF_TYPE_TABLES);
+		if ( ss_fp == nullptr )
+			mprintf(("Can't open debug file for writing subsystems for %s\n", model_filename));
+		else
+			mprintf(("A subsystem was found in model %s that does not have a record in ships.tbl.\nA list of subsystems for this ship will be dumped to:\n\ndata%stables%s%s for inclusion\ninto ships.tbl.\n", model_filename, DIR_SEPARATOR_STR, DIR_SEPARATOR_STR, dump_name));
+	}
 	if ( ss_fp )	{
-		_splitpath(model_filename, NULL, NULL, bname, NULL);
-		mprintf(("A subsystem was found in model %s that does not have a record in ships.tbl.\nA list of subsystems for this ship will be dumped to:\n\ndata%stables%s%s.subsystems for inclusion\ninto ships.tbl.\n", model_filename, DIR_SEPARATOR_STR, DIR_SEPARATOR_STR, bname));
 		char tmp_buffer[128];
 		sprintf(tmp_buffer, "$Subsystem:\t\t\t%s,1,0.0\n", subobj_name);
 		cfputs(tmp_buffer, ss_fp);
 	}
 #endif
-
 }
 
 void print_family_tree(polymodel *obj)
@@ -1217,7 +1193,8 @@ void create_vertex_buffer(polymodel *pm, const model_read_deferred_tasks& deferr
 		interp_pack_vertex_buffers(pm, i);
 
 		// release temporary memory
-		pm->submodel[i].buffer.release();
+		if (Model_load_clear_CPU_buffers)
+			pm->submodel[i].buffer.release();
 		pm->submodel[i].trans_buffer.release();
 	}
 
@@ -1369,17 +1346,25 @@ void determine_submodel_movement(bool is_rotation, const char *filename, bsp_inf
 
 		if (in(p, props, axis_string))
 		{
-			if (get_user_vec3d_value(p + 20, movement_axis, true, sm->name, filename))
-				vm_vec_normalize(movement_axis);
+			if (get_user_vec3d_value(p + strlen(axis_string), movement_axis, true, sm->name, filename))
+			{
+				if (!fl_near_zero(vm_vec_mag(movement_axis)))
+					vm_vec_normalize(movement_axis);
+				else
+				{
+					Warning(LOCATION, "%s on submodel '%s' on ship %s has a magnitude near zero!", axis_string, sm->name, filename);
+					*movement_type = MOVEMENT_TYPE_NONE;
+				}
+			}
 			else
 			{
-				Warning(LOCATION, "Failed to parse %s on subsystem '%s' on ship %s!", axis_string, sm->name, filename);
+				Warning(LOCATION, "Failed to parse %s on submodel '%s' on ship %s!", axis_string, sm->name, filename);
 				*movement_type = MOVEMENT_TYPE_NONE;
 			}
 		}
 		else
 		{
-			Warning(LOCATION, "A %s was not specified for subsystem '%s' on ship %s!", axis_string, sm->name, filename);
+			Warning(LOCATION, "A %s was not specified for submodel '%s' on ship %s!", axis_string, sm->name, filename);
 			*movement_type = MOVEMENT_TYPE_NONE;
 		}
 	}
@@ -1476,46 +1461,72 @@ void maybe_adjust_movement_axis(bool is_rotation, bsp_info *sm)
 	}
 }
 
-void do_movement_sanity_checks(bsp_info *sm, bsp_info *parent_sm, const char *filename, bool is_rotation, bool is_turret)
+void do_movement_sanity_checks(polymodel *pm, int submodel, bool is_rotation, bool is_turret_barrel)
 {
+	auto sm = &pm->submodel[submodel];
+	auto parent_sm = sm->parent < 0 ? nullptr : &pm->submodel[sm->parent];
+	auto filename = pm->filename;
+
 	int *movement_axis_id, *movement_type;
 	vec3d *movement_axis;
 
 	extract_movement_info(sm, is_rotation, movement_axis_id, movement_axis, movement_type);
 
-	// make sure this is a validly normalized axis
-	if (vm_vec_mag(movement_axis) < 0.999f || vm_vec_mag(movement_axis) > 1.001f)
+	// make sure the axis is actually valid
+	if (!is_valid_vec(movement_axis))
+	{
+		auto str = is_rotation ? "rotation" : "translation";
+
+		Warning(LOCATION, "In %s, submodel '%s' has a %s axis that is not a valid vector!", filename, sm->name, str);
+		*movement_axis = vmd_zero_vector;
+	}
+
+	// make sure this is a normalized axis - also catch axes that are unspecified or 0,0,0
+	// (it would be nice to warn here, but the signal to noise ratio is extremely poor)
+	if (!vm_vec_is_normalized(movement_axis))
 		*movement_type = MOVEMENT_TYPE_NONE;
 
 	// maybe use the FOR to manipulate the axes
 	// (do this before the compatibility check below to prevent doing it twice)
 	maybe_adjust_movement_axis(is_rotation, sm);
 
-	if (is_rotation && is_turret)
+	if (is_rotation && is_turret_barrel)
 	{
+		// note: this block is only reached on the gun part of multipart turrets, not the base; the base submodel runs this function but skips this block
+		Assertion(parent_sm != nullptr, "Unexpected call to do_movement_sanity_checks for a multipart turret barrel with no parent submodel!");
+
 		// important compatibility check: if there are multipart turrets without rotation axes defined, define them
 		// also, some of the retail models got the axes wrong, so fix those :-/
 		// what this boils down to is that we must force turret axes for submodels with frame_of_reference defined
 		//     and also for turrets which don't have their axes set to "other"
+		//     furthermore, if the turret's rotation was reset due to having an invalid axis, we should set it properly
 		auto base = parent_sm;
 		auto gun = sm;
 
 		if (!vm_matrix_equal(base->frame_of_reference, vmd_identity_matrix)
-			|| (base->rotation_axis_id != MOVEMENT_AXIS_OTHER))
+			|| (base->rotation_axis_id != MOVEMENT_AXIS_OTHER)
+			|| (base->rotation_type == MOVEMENT_TYPE_NONE))
 		{
 			base->rotation_axis_id = MOVEMENT_AXIS_Y;
 			base->rotation_axis = vmd_y_vector;
 			base->rotation_type = MOVEMENT_TYPE_TURRET;
 			maybe_adjust_movement_axis(true, base);
+
+			// in this code block, the base is the parent submodel, whose `Can_move` may not have been set during its own iteration;
+			// so we need to set the flag now, and this also sets the flag on descendants
+			model_set_submodel_can_move(pm, sm->parent);
 		}
 
 		if (!vm_matrix_equal(gun->frame_of_reference, vmd_identity_matrix)
-			|| (gun->rotation_axis_id != MOVEMENT_AXIS_OTHER))
+			|| (gun->rotation_axis_id != MOVEMENT_AXIS_OTHER)
+			|| (gun->rotation_type == MOVEMENT_TYPE_NONE))
 		{
 			gun->rotation_axis_id = MOVEMENT_AXIS_X;
 			gun->rotation_axis = vmd_x_vector;
 			gun->rotation_type = MOVEMENT_TYPE_TURRET;
 			maybe_adjust_movement_axis(true, gun);
+
+			// in this code block, the gun is the current submodel, whose `Can_move` is set at the bottom of the function (or by the previous block)
 		}
 	}
 
@@ -1540,11 +1551,10 @@ void do_movement_sanity_checks(bsp_info *sm, bsp_info *parent_sm, const char *fi
 		*movement_axis = vmd_zero_vector;
 	}
 
-	// Set the can_move field on submodels which are of a moving type or which have such a parent somewhere down the hierarchy
-	if (*movement_type != MOVEMENT_TYPE_NONE)
-		sm->flags.set(Model::Submodel_flags::Can_move);
-	else if (parent_sm && parent_sm->flags[Model::Submodel_flags::Can_move])
-		sm->flags.set(Model::Submodel_flags::Can_move);
+	// Set the can_move field on submodels which are of a moving type, and on everything below them. A flagged parent has already
+	// flagged this submodel; Can_move set during parsing (e.g. gun_rotation) predates the family tree, so pass that down here.
+	if (*movement_type != MOVEMENT_TYPE_NONE || sm->flags[Model::Submodel_flags::Can_move])
+		model_set_submodel_can_move(pm, submodel);
 }
 
 void resolve_submodel_index(const polymodel *pm, const char *requester, const char *field, int &submodel_index, const SCP_vector<SCP_string> &submodel_list)
@@ -1572,7 +1582,58 @@ void resolve_submodel_index(const polymodel *pm, const char *requester, const ch
 	submodel_index = -1;
 }
 
-modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename, int ferror, model_read_deferred_tasks& subsystemParseList)
+/**
+ * Reads an element count from the current POF chunk, sanitizing it before it is stored in the model.
+ *
+ * @param what a plural noun naming what is being counted, for the warning text
+ * @param max_count the capacity of the destination, if it is a fixed-size array
+ * @param num_in_file if not null, receives the count as it appears in the file, so that a caller which
+ *                    is clamping can still consume the entries past max_count -- necessary whenever
+ *                    more fields follow in the same chunk
+ * @return the count clamped to [0, max_count]
+ */
+static int pof_read_count(CFILE *fp, const char *filename, const char *what, int max_count = INT_MAX, int *num_in_file = nullptr)
+{
+	int count = cfread_int(fp);
+
+	if (count < 0)
+	{
+		Warning(LOCATION, "Model '%s' specifies a negative number of %s (%d)!  Treating it as 0.", filename, what, count);
+		count = 0;
+	}
+
+	if (num_in_file != nullptr)
+		*num_in_file = count;
+
+	if (count > max_count)
+	{
+		Warning(LOCATION, "Model '%s' specifies %d %s, but only %d are supported!  The rest will be ignored.", filename, count, what, max_count);
+		count = max_count;
+	}
+
+	return count;
+}
+
+static bool replace_invalid_glow_point_values(glow_point* p)
+{
+	bool replaced = false;
+	if (!is_valid_vec(&p->pnt)) {
+		vm_vec_zero(&p->pnt);
+		replaced = true;
+	}
+	if (!is_valid_vec(&p->norm)) {
+		vm_vec_zero(&p->norm);
+		replaced = true;
+	}
+	// 1.0f is the radius thruster points get when the file has none; 0 would trip the light radius assert
+	if (!std::isfinite(p->radius)) {
+		p->radius = 1.0f;
+		replaced = true;
+	}
+	return replaced;
+}
+
+modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename, ErrorType error_type, model_read_deferred_tasks& subsystemParseList)
 {
 	CFILE *fp;
 	int version;
@@ -1583,9 +1644,9 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 	fp = cfopen(filename,"rb");
 
 	if (!fp) {
-		if (ferror == 1) {
+		if (error_type == ErrorType::FATAL_ERROR) {
 			Error( LOCATION, "Can't open model file <%s>", filename );
-		} else if (ferror == 0) {
+		} else if (error_type == ErrorType::WARNING) {
 			Warning( LOCATION, "Can't open model file <%s>", filename );
 		}
 
@@ -1595,26 +1656,6 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 	TRACE_SCOPE(tracing::ReadModelFile);
 
 	cfseek(fp, 0, SEEK_SET);
-
-	// code to get a filename to write out subsystem information for each model that
-	// is read.  This info is essentially debug stuff that is used to help get models
-	// into the game quicker
-#if 0
-	{
-		char bname[_MAX_FNAME];
-
-		_splitpath(filename, NULL, NULL, bname, NULL);
-		sprintf(debug_name, "%s.subsystems", bname);
-		ss_fp = cfopen(debug_name, "wb", CFILE_NORMAL, CF_TYPE_TABLES );
-		if ( !ss_fp )	{
-			mprintf(( "Can't open debug file for writing subsystems for %s\n", filename));
-		} else {
-			strcpy_s(model_filename, filename);
-			ss_warning_shown_null = false;
-			ss_warning_shown_mismatch = false;
-		}
-	}
-#endif
 
 	id = cfread_int(fp);
 
@@ -1630,6 +1671,7 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 	
 	if (version < PM_COMPATIBLE_VERSION || (version/100) > PM_OBJFILE_MAJOR_VERSION)	{
 		Warning(LOCATION,"Bad version (%d) in model file <%s>",version,filename);
+		cfclose(fp);
 		return modelread_status::FAIL;
 	}
 	if (version > PM_LATEST_LEGACY_VERSION && version < PM_FIRST_ALIGNED_VERSION) {
@@ -1641,8 +1683,6 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 	}
 
 	pm->version = version;
-	Assert(strlen(filename) < FILESPEC_LENGTH );
-	strcpy_s(pm->filename, filename);
 
 	memset( &pm->view_positions, 0, sizeof(pm->view_positions) );
 
@@ -1664,6 +1704,9 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 	SCP_vector<SCP_string> look_at_submodel_names;
 	SCP_vector<SCP_string> dock_parent_submodel_names;
 
+	// the texture count is clamped while parsing, so remember the real one in order to reject the model afterward
+	int n_textures_in_file = 0;
+
 	while (!cfeof(fp)) {
 
 //		mprintf(("Processing chunk <%c%c%c%c>, len = %d\n",id,id>>8,id>>16,id>>24,len));
@@ -1678,7 +1721,7 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 				//mprintf(0,"Got chunk OHDR, len=%d\n",len);
 
 				if (id == ID_OHDR) {
-					pm->n_models = cfread_int(fp);
+					pm->n_models = pof_read_count(fp, filename, "submodels");
 //					mprintf(( "Num models = %d\n", pm->n_models ));
 					pm->rad = cfread_float(fp);
 					pm->flags = cfread_int(fp);	// 1=Allow tiling
@@ -1686,18 +1729,18 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 				if (id == ID_HDR2) {
 					pm->rad = cfread_float(fp);
 					pm->flags = cfread_int(fp);	// 1=Allow tiling
-					pm->n_models = cfread_int(fp);
+					pm->n_models = pof_read_count(fp, filename, "submodels");
 //					mprintf(( "Num models = %d\n", pm->n_models ));
 				}
                 Assertion(pm->n_models >= 1, "Models without any submodels are not supported!");
 
 				// Check for unrealistic radii
-				if ( pm->rad <= 0.1f )
+				if ( pm->rad <= 0.00001f )
 				{
-					Warning(LOCATION, "Model <%s> has a radius <= 0.1f\n", filename);
+					Warning(LOCATION, "Model <%s> has a radius <= 0.00001f\n", filename);
 				}
 
-				pm->submodel = new bsp_info[pm->n_models];
+				pm->submodel = make_shared<bsp_info[]>(MAX(1,pm->n_models));
 
 				//Assert(pm->n_models <= MAX_SUBMODELS);
 
@@ -1710,24 +1753,27 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 				}
 				model_calc_bound_box(pm->bounding_box, &pm->mins, &pm->maxs);
 				
-				pm->n_detail_levels = cfread_int(fp);
+				int n_detail_levels_in_file = 0;
+				pm->n_detail_levels = pof_read_count(fp, filename, "detail levels", MAX_MODEL_DETAIL_LEVELS, &n_detail_levels_in_file);
 			//	mprintf(( "There are %d detail levels\n", pm->n_detail_levels ));
-				for (i=0; i<pm->n_detail_levels;i++ )	{
-					pm->detail[i] = cfread_int(fp);
-					pm->detail_depth[i] = 0.0f;
-			///		mprintf(( "Detail level %d is model %d.\n", i, pm->detail[i] ));
+				// (read past any levels we had to clamp, so that the rest of the chunk stays aligned)
+				for (i=0; i<n_detail_levels_in_file;i++ )	{
+					int detail_model = cfread_int(fp);
+					if (i < pm->n_detail_levels) {
+						pm->detail[i] = detail_model;
+						pm->detail_depth[i] = 0.0f;
+			///			mprintf(( "Detail level %d is model %d.\n", i, pm->detail[i] ));
+					}
 				}
 
-				pm->num_debris_objects = cfread_int(fp);
-			    if (pm->num_debris_objects > MAX_DEBRIS_OBJECTS) {
-				    Error(LOCATION,
-				          "Model %s specified that it contains %d debris objects but only %d are supported by the "
-				          "engine.",
-				          filename, pm->num_debris_objects, MAX_DEBRIS_OBJECTS);
-			    }
+				int num_debris_objects_in_file = 0;
+				pm->num_debris_objects = pof_read_count(fp, filename, "debris objects", MAX_DEBRIS_OBJECTS, &num_debris_objects_in_file);
 				// mprintf(( "There are %d debris objects\n", pm->num_debris_objects ));
-				for (i=0; i<pm->num_debris_objects;i++ )	{
-					pm->debris_objects[i] = cfread_int(fp);
+				// (read past any we had to clamp, so that the rest of the chunk stays aligned)
+				for (i=0; i<num_debris_objects_in_file;i++ )	{
+					int debris_model = cfread_int(fp);
+					if (i < pm->num_debris_objects)
+						pm->debris_objects[i] = debris_model;
 					// mprintf(( "Debris object %d is model %d.\n", i, pm->debris_objects[i] ));
 				}
 
@@ -1790,11 +1836,12 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 				}
 
 				// read in cross section info
-				pm->xc = NULL;
+				pm->xc = nullptr;
 				if ( pm->version >= 2014 ) {
-					pm->num_xc = cfread_int(fp);
+					// retail models use -1 to mean there are no cross sections
+					pm->num_xc = std::max(cfread_int(fp), 0);
 					if (pm->num_xc > 0) {
-						pm->xc = (cross_section*) vm_malloc(pm->num_xc*sizeof(cross_section));
+						pm->xc = make_shared<cross_section[]>(pm->num_xc);
 						for (i=0; i<pm->num_xc; i++) {
 							pm->xc[i].z = cfread_float(fp);
 							pm->xc[i].radius = cfread_float(fp);
@@ -1805,11 +1852,11 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 				}
 
 				if ( pm->version >= 2007 )	{
-					pm->num_lights = cfread_int(fp);
+					pm->num_lights = pof_read_count(fp, filename, "lights");
 					//mprintf(( "Found %d lights!\n", pm->num_lights ));
 
 					if (pm->num_lights > 0) {
-						pm->lights = (bsp_light *)vm_malloc( sizeof(bsp_light)*pm->num_lights );
+						pm->lights = make_shared<bsp_light[]>(pm->num_lights );
 						for (i=0; i<pm->num_lights; i++ )	{			
 							cfread_vector(&pm->lights[i].pos,fp);
 							pm->lights[i].type = cfread_int(fp);
@@ -1833,7 +1880,12 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 
 				n = cfread_int(fp);
 				//mprintf(("SOBJ IDed itself as %d\n", n));
-				Assert(n < pm->n_models );
+				if (n < 0 || n >= pm->n_models) {
+					// we can't store this subobject anywhere, so skip the chunk; the seek at the bottom
+					// of the loop will put us at the start of the next one
+					Warning(LOCATION, "Model '%s' has a subobject numbered %d, but the model only has %d subobjects!  Skipping it.", filename, n, pm->n_models);
+					break;
+				}
 				auto sm = &pm->submodel[n];
 
 				if (id == ID_OBJ2) {
@@ -1841,16 +1893,27 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 				}
 
 				parent = cfread_int(fp);
-				sm->parent = parent;
-				auto parent_sm = parent < 0 ? nullptr : &pm->submodel[parent];
+				if (parent >= pm->n_models) {
+					Warning(LOCATION, "Model '%s' subobject %d claims subobject %d as its parent, but the model only has %d subobjects!  Treating it as parentless.", filename, n, parent, pm->n_models);
+					parent = -1;
+				}
 				sm->depth = 1;
 				{
+					// the only link being added is n -> parent, so any cycle would have to lead back to n
 					int parent_sm_id = parent;
 					while (parent_sm_id >= 0) {
+						if (parent_sm_id == n) {
+							Warning(LOCATION, "Model '%s' subobject %d is its own ancestor!  Treating it as parentless.", filename, n);
+							parent = -1;
+							sm->depth = 1;
+							break;
+						}
 						sm->depth++;
 						parent_sm_id = pm->submodel[parent_sm_id].parent;
 					}
 				}
+				sm->parent = parent;
+				auto parent_sm = parent < 0 ? nullptr : &pm->submodel[parent];
 
 
 
@@ -1879,8 +1942,8 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 				cfread_string_len(props, MAX_PROP_LEN, fp);			// and the user properties
 
 				// Check for unrealistic radii
-				if ( sm->rad <= 0.1f ) {
-					Warning(LOCATION, "Submodel <%s> in model <%s> has a radius <= 0.1f\n", sm->name, filename);
+				if ( sm->rad <= 0.00001f ) {
+					Warning(LOCATION, "Submodel <%s> in model <%s> has a radius <= 0.00001f\n", sm->name, filename);
 				}
 				
 				// sanity first!
@@ -1931,19 +1994,24 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 
 				if (in(p, props, "$special")) {
 					char type[64];
+					SCP_string type_desc;
+					sprintf(type_desc, "$special property (for submodel %s) allowed token", sm->name);
 
 					get_user_prop_value(p+9, type);
-					if ( !stricmp(type, "subsystem") ) {	// if we have a subsystem, put it into the list!
+					const char* type_list[] = { "subsystem", "no_movement", "no_rotate", "no_translate" };
+					int type_index = string_lookup(type, type_list, 4, type_desc.c_str(), true, true);
+
+					if (type_index == 0) {	// if we have a subsystem, put it into the list!
 						subsystemParseList.model_subsystems.emplace(sm->name, model_read_deferred_tasks::model_subsystem_parse{ n, sm->rad, sm->offset, props });
 					} else {
-						if ( !stricmp(type, "no_rotate") || !stricmp(type, "no_movement") ) {
+						if (type_index == 2 || type_index == 1) {	// this doesn't rotate
 							// mark those submodels which should not move - i.e., those with no subsystem
 							sm->rotation_type = MOVEMENT_TYPE_NONE;
 						} else {
 							// if submodel rotates (via bspgen), then there is either a subsys or special=no_rotate
 							Assert( sm->rotation_type != MOVEMENT_TYPE_REGULAR );
 						}
-						if ( !stricmp(type, "no_translate") || !stricmp(type, "no_movement") ) {
+						if (type_index == 3 || type_index == 1) {	// this doesn't translate
 							// mark those submodels which should not move - i.e., those with no subsystem
 							sm->translation_type = MOVEMENT_TYPE_NONE;
 						} else {
@@ -2050,45 +2118,38 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 				}
 
 				// KeldorKatarn, with modifications
-				if (in(p, props, "$uvec")) {
-					matrix submodel_orient;
+				{
+					bool has_fvec = false, has_uvec = false, has_rvec = false;
+					vec3d fvec, uvec, rvec;
 
-					if (get_user_vec3d_value(p + 5, &submodel_orient.vec.uvec, false, sm->name, pm->filename)) {
-
-						if (in(p, props, "$fvec")) {
-
-							if (get_user_vec3d_value(p + 5, &submodel_orient.vec.fvec, false, sm->name, pm->filename)) {
-
-								vm_vec_normalize(&submodel_orient.vec.uvec);
-								vm_vec_normalize(&submodel_orient.vec.fvec);
-
-								vm_vec_cross(&submodel_orient.vec.rvec, &submodel_orient.vec.uvec, &submodel_orient.vec.fvec);
-								vm_vec_cross(&submodel_orient.vec.fvec, &submodel_orient.vec.rvec, &submodel_orient.vec.uvec);
-
-								vm_vec_normalize(&submodel_orient.vec.fvec);
-								vm_vec_normalize(&submodel_orient.vec.rvec);
-
-								vm_orthogonalize_matrix(&submodel_orient);
-
-								sm->frame_of_reference = submodel_orient;
-
-							} else {
-								Warning(LOCATION,
-									"Submodel '%s' of model '%s' has an improperly formatted $fvec declaration in its properties."
-									"\n\n$fvec should be followed by 3 numbers separated with commas.",
-									sm->name, filename);
-							}
-						} else {
-							Warning(LOCATION, "Improper custom orientation matrix for subsystem %s; you must define both an up vector and a forward vector", sm->name);
-						}
-					} else {
-						Warning(LOCATION,
-							"Submodel '%s' of model '%s' has an improperly formatted $uvec declaration in its properties."
-							"\n\n$uvec should be followed by 3 numbers separated with commas.",
-							sm->name, filename);
-					}
-				} else {
+					// default
 					sm->frame_of_reference = parent_sm ? parent_sm->frame_of_reference : vmd_identity_matrix;
+
+					// parse what we can
+					auto vectors = { std::make_tuple("$fvec", &fvec, &has_fvec), std::make_tuple("$uvec", &uvec, &has_uvec), std::make_tuple("$rvec", &rvec, &has_rvec) };
+					for (auto &item : vectors)
+					{
+						if (in(p, props, std::get<0>(item)))
+						{
+							if (get_user_vec3d_value(p + 5, std::get<1>(item), false, sm->name, pm->filename))
+								*std::get<2>(item) = true;
+							else
+								Warning(LOCATION, "Submodel '%s' of model '%s' has an improperly formatted %s declaration in its properties.\n\n%s should be followed by 3 numbers separated with commas.", sm->name, filename, std::get<0>(item), std::get<0>(item));
+						}
+					}
+
+					// make a matrix if we have at least the fvec or uvec
+					if (has_fvec || has_uvec)
+					{
+						vm_vector_2_matrix_uvec(&sm->frame_of_reference, has_fvec ? &fvec : nullptr, has_uvec ? &uvec : nullptr, has_rvec ? &rvec : nullptr);
+
+						// if the look_at_offset is still the default value (hasn't been set by submodel properties), assume that
+						// by specifying the submodel orientation matrix we are also specifying the "looking" direction
+						if (sm->look_at_offset == -1.0f)
+							sm->look_at_offset = 0.0f;
+					}
+					else if (has_rvec)
+						Warning(LOCATION, "Improper custom orientation matrix for subsystem %s; you must define an $fvec or $uvec", sm->name);
 				}
 
 				{
@@ -2101,11 +2162,13 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 				//ShivanSpS - if pof version is 2200 or higher load bsp_data as it is, otherwise, align it
 				if (pm->version >= 2200)
 				{
-					sm->bsp_data_size = cfread_int(fp);
+					sm->bsp_data_size = pof_read_count(fp, filename, "BSP data bytes");
 					if (sm->bsp_data_size > 0) {
-						sm->bsp_data = (ubyte*)vm_malloc(sm->bsp_data_size);
-						cfread(sm->bsp_data, 1, sm->bsp_data_size, fp);
-						swap_bsp_data(pm, sm->bsp_data);
+						sm->bsp_data = make_shared<ubyte[]>(sm->bsp_data_size);
+						cfread(sm->bsp_data.get(), 1, sm->bsp_data_size, fp);
+						Macro_ubyte_bounds = sm->bsp_data.get() + sm->bsp_data_size;
+						swap_bsp_data(pm, sm->bsp_data.get());
+						Macro_ubyte_bounds = nullptr;
 					}
 					else {
 						sm->bsp_data = nullptr;
@@ -2113,31 +2176,32 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 				}
 				else
 				{
-					sm->bsp_data_size = cfread_int(fp);
+					sm->bsp_data_size = pof_read_count(fp, filename, "BSP data bytes");
 
 					if (sm->bsp_data_size > 0) {
-						auto bsp_data = reinterpret_cast<ubyte *>(vm_malloc(sm->bsp_data_size));
+						auto bsp_data = make_shared<ubyte[]>(sm->bsp_data_size);
 
-						cfread(bsp_data, 1, sm->bsp_data_size, fp);
+						cfread(bsp_data.get(), 1, sm->bsp_data_size, fp);
 
 						// byte swap first thing
-						swap_bsp_data(pm, bsp_data);
+						Macro_ubyte_bounds = bsp_data.get() + sm->bsp_data_size;
+						swap_bsp_data(pm, bsp_data.get());
+						Macro_ubyte_bounds = nullptr;
 
 						extern bool Cmdline_no_bsp_align;
 						if (Cmdline_no_bsp_align) {
 							sm->bsp_data = bsp_data;
 						}
 						else {
-							auto bsp_data_size_aligned = align_bsp_data(bsp_data, nullptr, sm->bsp_data_size);
+							auto bsp_data_size_aligned = align_bsp_data(bsp_data.get(), nullptr, sm->bsp_data_size);
 
 							if (bsp_data_size_aligned != static_cast<uint>(sm->bsp_data_size)) {
-								auto bsp_data_aligned = reinterpret_cast<ubyte*>(vm_malloc(bsp_data_size_aligned));
+								auto bsp_data_aligned = make_shared<ubyte[]>(bsp_data_size_aligned);
 
-								align_bsp_data(bsp_data, bsp_data_aligned, sm->bsp_data_size);
+								align_bsp_data(bsp_data.get(), bsp_data_aligned.get(), sm->bsp_data_size);
 
 								// release unaligned data
-								vm_free(bsp_data);
-								bsp_data = nullptr;
+								bsp_data.reset();
 
 								nprintf(("Model", "BSP ALIGN => %s:%s resized by %d bytes (%d total)\n", pm->filename, sm->name, bsp_data_size_aligned - sm->bsp_data_size, bsp_data_size_aligned));
 
@@ -2158,12 +2222,13 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 
 				// Genghis: if we have a thruster and none of the collision 
 				// properties were provided, then set "nocollide_this_only".
-				if (sm->flags[Model::Submodel_flags::Is_thruster] && !(sm->flags[Model::Submodel_flags::No_collisions, Model::Submodel_flags::Nocollide_this_only, Model::Submodel_flags::Collide_invisible]) )
+				if (sm->flags[Model::Submodel_flags::Is_thruster] &&
+					sm->flags.none_of(Model::Submodel_flags::No_collisions,Model::Submodel_flags::Nocollide_this_only,Model::Submodel_flags::Collide_invisible))
 				{
 					sm->flags.set(Model::Submodel_flags::Nocollide_this_only);
 				}
 
-				sm->flags.set(Model::Submodel_flags::Is_damaged, in(sm->name, "-destroyed"));
+				sm->flags.set(Model::Submodel_flags::Is_damaged, submodel_is_destroyed_form(sm->name));
 
 				break;
 			}
@@ -2172,7 +2237,7 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 			{   //ShivanSpS - if pof version is 2200 or higher ignore SLDC, otherwise convert it to slc2.
 				if (pm->version < 2200) {
 					//mprintf(("SLDC data is being converted to SLC2.\n"));
-					pm->sldc_size = cfread_int(fp);
+					pm->sldc_size = pof_read_count(fp, filename, "shield collision tree bytes");
 
 					std::unique_ptr<ubyte[]> sldc_tree(new ubyte[pm->sldc_size]);
 					std::unique_ptr<ubyte[]> slc2_tree(new ubyte[pm->sldc_size * 2]);
@@ -2181,9 +2246,9 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 					//mprintf(("SLDC Shield Collision Tree was %d bytes in size\n", pm->sldc_size));
 					pm->sldc_size = convert_sldc_to_slc2(sldc_tree.get(), slc2_tree.get(), pm->sldc_size);
 					//mprintf(("SLC2 Shield Collision Tree is %d bytes in size\n", pm->sldc_size));
-					pm->shield_collision_tree = (ubyte*)vm_malloc(pm->sldc_size); //sldc_size is slc2 size, reused variable
-					memcpy(pm->shield_collision_tree, slc2_tree.get(), pm->sldc_size);
-					swap_sldc_data(pm->shield_collision_tree);
+					pm->shield_collision_tree = make_shared<ubyte[]>(pm->sldc_size); //sldc_size is slc2 size, reused variable
+					memcpy(pm->shield_collision_tree.get(), slc2_tree.get(), pm->sldc_size);
+					swap_sldc_data(pm->shield_collision_tree.get());
 				}
 			}
 			break;
@@ -2191,10 +2256,10 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 			case ID_SLC2: // ShivanSpS -Newer version of the SLDC Shield Collision tree, only pof version 2200.
 			{
 				if (pm->version >= 2200) {
-					pm->sldc_size = cfread_int(fp);
-					pm->shield_collision_tree = (ubyte*)vm_malloc(pm->sldc_size);
-					cfread(pm->shield_collision_tree, 1, pm->sldc_size, fp);
-					swap_sldc_data(pm->shield_collision_tree);
+					pm->sldc_size = pof_read_count(fp, filename, "shield collision tree bytes");
+					pm->shield_collision_tree = make_shared<ubyte[]>(pm->sldc_size);
+					cfread(pm->shield_collision_tree.get(), 1, pm->sldc_size, fp);
+					swap_sldc_data(pm->shield_collision_tree.get());
 					//mprintf(( "SLC2 Shield Collision Tree, %d bytes in size\n", pm->sldc_size));
 				}
 			}
@@ -2202,20 +2267,20 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 
 			case ID_SHLD:
 				{
-					pm->shield.nverts = cfread_int( fp );		// get the number of vertices in the list
+					pm->shield.nverts = pof_read_count( fp, filename, "shield vertices" );		// get the number of vertices in the list
 
 					if (pm->shield.nverts > 0) {
-						pm->shield.verts = (shield_vertex *)vm_malloc(pm->shield.nverts * sizeof(shield_vertex) );
+						pm->shield.verts = make_shared<shield_vertex[]>(pm->shield.nverts);
 						Assert( pm->shield.verts );
 						for ( i = 0; i < pm->shield.nverts; i++ ) {						// read in the vertex list
 							cfread_vector( &(pm->shield.verts[i].pos), fp );
 						}
 					}
 
-					pm->shield.ntris = cfread_int( fp );		// get the number of triangles that compose the shield
+					pm->shield.ntris = pof_read_count( fp, filename, "shield triangles" );		// get the number of triangles that compose the shield
 
 					if (pm->shield.ntris > 0) {
-						pm->shield.tris = (shield_tri *)vm_malloc(pm->shield.ntris * sizeof(shield_tri) );
+						pm->shield.tris = make_shared<shield_tri[]>(pm->shield.ntris);
 						Assert( pm->shield.tris );
 						for ( i = 0; i < pm->shield.ntris; i++ ) {
 							cfread_vector( &temp_vec, fp );
@@ -2247,17 +2312,18 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 			case ID_GPNT:
 			case ID_MPNT:
 			{
-				int n_weps = cfread_int(fp);
-				w_bank *wep_banks = nullptr;
+				int max_banks = (id == ID_GPNT) ? MAX_SHIP_PRIMARY_BANKS : MAX_SHIP_SECONDARY_BANKS;
+				int n_weps = pof_read_count(fp, filename, id == ID_GPNT ? "gun banks" : "missile banks", max_banks);
+				std::shared_ptr<w_bank[]> wep_banks = nullptr;
 
 				if (n_weps > 0)
 				{
-					wep_banks = new w_bank[n_weps];
+					wep_banks = make_shared<w_bank[]>(n_weps);
 					for (i = 0; i < n_weps; ++i)
 					{
 						w_bank *bank = &wep_banks[i];
 
-						bank->num_slots = cfread_int(fp);
+						bank->num_slots = pof_read_count(fp, filename, "weapon bank firing points");
 						if (bank->num_slots > 0)
 						{
 							bank->pnt = new vec3d[bank->num_slots];
@@ -2298,11 +2364,10 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 			case ID_DOCK: {
 				char props[MAX_PROP_LEN];
 
-				pm->n_docks = cfread_int(fp);
+				pm->n_docks = pof_read_count(fp, filename, "docking bays");
 
 				if (pm->n_docks > 0) {
-					pm->docking_bays = (dock_bay *)vm_malloc(sizeof(dock_bay) * pm->n_docks);
-					Assert( pm->docking_bays != NULL );
+					pm->docking_bays = make_shared<dock_bay[]>(pm->n_docks);
 
 					for (i = 0; i < pm->n_docks; i++ ) {
 						char *p;
@@ -2311,12 +2376,6 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 						cfread_string_len( props, MAX_PROP_LEN, fp );
 						if (in(p, props, "$name")) {
 							get_user_prop_value(p+5, bay->name);
-
-							auto length = strlen(bay->name);
-							if ((length > 0) && is_white_space(bay->name[length-1])) {
-								nprintf(("Model", "model '%s' has trailing whitespace on bay name '%s'; this will be trimmed\n", pm->filename, bay->name));
-								drop_trailing_white_space(bay->name);
-							}
 							if (strlen(bay->name) == 0) {
 								nprintf(("Model", "model '%s' has an empty name specified for docking point %d\n", pm->filename, i));
 							}
@@ -2335,9 +2394,9 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 						}
 #endif
 
-						bay->num_spline_paths = cfread_int( fp );
+						bay->num_spline_paths = pof_read_count( fp, filename, "docking bay spline paths" );
 						if ( bay->num_spline_paths > 0 ) {
-							bay->splines = (int *)vm_malloc(sizeof(int) * bay->num_spline_paths);
+							bay->splines = make_shared<int[]>(bay->num_spline_paths);
 							for ( j = 0; j < bay->num_spline_paths; j++ )
 								bay->splines[j] = cfread_int(fp);
 						} else {
@@ -2362,17 +2421,31 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 						else
 							bay->type_flags = (DOCK_TYPE_REARM | DOCK_TYPE_GENERIC);
 
-						bay->num_slots = cfread_int(fp);
+						int num_slots_in_file = 0;
+						bay->num_slots = pof_read_count(fp, filename, "docking bay slots", MAX_DOCK_SLOTS, &num_slots_in_file);
 
-						if(bay->num_slots != 2) {
-							Warning(LOCATION, "Model '%s' has %d slots in dock point '%s'; models must have exactly %d slots per dock point.", filename, bay->num_slots, bay->name, 2);
+						// (the too-many case is already reported by pof_read_count)
+						if(num_slots_in_file < MAX_DOCK_SLOTS) {
+							Warning(LOCATION, "Model '%s' has %d slots in dock point '%s'; models must have exactly %d slots per dock point.", filename, num_slots_in_file, bay->name, MAX_DOCK_SLOTS);
 						}
 
-						for (j = 0; j < bay->num_slots; j++) {
-							cfread_vector( &(bay->pnt[j]), fp );
-							cfread_vector( &(bay->norm[j]), fp );
-							if(vm_vec_mag(&(bay->norm[j])) <= 0.0f) {
-								Warning(LOCATION, "Model '%s' dock point '%s' has a null normal. ", filename, bay->name);
+						// (read past any slots we had to clamp, so that the rest of the chunk stays aligned)
+						for (j = 0; j < num_slots_in_file; j++) {
+							vec3d slot_pnt, slot_norm;
+							cfread_vector( &slot_pnt, fp );
+							cfread_vector( &slot_norm, fp );
+
+							if (j >= bay->num_slots)
+								continue;
+
+							bay->pnt[j] = slot_pnt;
+							bay->norm[j] = slot_norm;
+
+							if (vm_vec_mag(&(bay->norm[j])) <= 0.0f) {
+								Warning(LOCATION, "Model '%s' dock point '%s' has a null normal.  Generating a normal in the forward Z direction.", filename, bay->name);
+								bay->norm[j] = vmd_z_vector;
+							} else {
+								vm_vec_normalize(&(bay->norm[j]));
 							}
 						}
 
@@ -2407,16 +2480,15 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 			{
 				char props[MAX_PROP_LEN];
 
-				int gpb_num = cfread_int(fp);
+				int gpb_num = pof_read_count(fp, filename, "glow point banks");
+				int invalid_glow_points = 0;
+				int first_bad_bank = -1;
 
 				pm->n_glow_point_banks = gpb_num;
-				pm->glow_point_banks = NULL;
+				pm->glow_point_banks = nullptr;
 
 				if (gpb_num > 0)
-				{
-					pm->glow_point_banks = (glow_point_bank *) vm_malloc(sizeof(glow_point_bank) * gpb_num);
-					Assert(pm->glow_point_banks != NULL);
-				}
+					pm->glow_point_banks = make_shared<glow_point_bank[]>(gpb_num);
 
 				for (int gpb = 0; gpb < gpb_num; gpb++)
 				{
@@ -2430,13 +2502,13 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 					bank->submodel_parent = cfread_int(fp);
 					bank->LOD = cfread_int(fp);
 					bank->type = cfread_int(fp);
-					bank->num_points = cfread_int(fp);
-					bank->points = NULL;
+					bank->num_points = pof_read_count(fp, filename, "glow points");
+					bank->points = nullptr;
 					bank->glow_bitmap = -1;
 					bank->glow_neb_bitmap = -1;
 
 					if (bank->num_points > 0)
-						bank->points = (glow_point *) vm_malloc(sizeof(glow_point) * bank->num_points);
+						bank->points = make_shared<glow_point[]>(bank->num_points);
 
 					//if((bank->off_time > 0) && (bank->disp_time > 0))
 						//bank->is_on = false;
@@ -2500,27 +2572,40 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 							vm_vec_zero(&temp_vec);
 						p->norm = temp_vec;
 						p->radius = cfread_float( fp);
+						if (replace_invalid_glow_point_values(p)) {
+							invalid_glow_points++;
+							if (first_bad_bank < 0)
+								first_bad_bank = gpb;
+						}
 					}
+				}
+				if (invalid_glow_points > 0) {
+					Warning(LOCATION,
+						"Model '%s': replaced NaN or infinite values in %d glow point(s) (first in bank %d).",
+						filename,
+						invalid_glow_points,
+						first_bad_bank);
 				}
 				break;					
 			 }
 
 			case ID_FUEL:
 				char props[MAX_PROP_LEN];
-				pm->n_thrusters = cfread_int(fp);
+				pm->n_thrusters = pof_read_count(fp, filename, "thruster banks");
 
 				if (pm->n_thrusters > 0) {
-					pm->thrusters = (thruster_bank *)vm_malloc(sizeof(thruster_bank) * pm->n_thrusters);
-					Assert( pm->thrusters != NULL );
+					int invalid_thruster_points = 0;
+					int first_bad_bank = -1;
+					pm->thrusters = make_shared<thruster_bank[]>(pm->n_thrusters);
 
 					for (i = 0; i < pm->n_thrusters; i++ ) {
 						thruster_bank *bank = &pm->thrusters[i];
 
-						bank->num_points = cfread_int(fp);
-						bank->points = NULL;
+						bank->num_points = pof_read_count(fp, filename, "thruster points");
+						bank->points = nullptr;
 
 						if (bank->num_points > 0)
-							bank->points = (glow_point *) vm_malloc(sizeof(glow_point) * bank->num_points);
+							bank->points = make_shared<glow_point[]>(bank->num_points);
 
 						bank->obj_num = -1;
 						bank->submodel_num = -1;
@@ -2560,43 +2645,60 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 							} else {
 								p->radius = 1.0f;
 							}
+							if (replace_invalid_glow_point_values(p)) {
+								invalid_thruster_points++;
+								if (first_bad_bank < 0)
+									first_bad_bank = i;
+							}
 						}
 						//mprintf(( "Num slots = %d\n", bank->num_slots ));
+					}
+					if (invalid_thruster_points > 0) {
+						Warning(LOCATION,
+							"Model '%s': replaced NaN or infinite values in %d thruster point(s) (first in bank %d).",
+							filename,
+							invalid_thruster_points,
+							first_bad_bank);
 					}
 				}
 				break;
 
 			case ID_TGUN:
 			case ID_TMIS: {
-				int n_banks = cfread_int(fp);			// Number of turrets
+				int n_banks = pof_read_count(fp, filename, id == ID_TGUN ? "gun turrets" : "missile turrets");			// Number of turrets
 
 				for ( i = 0; i < n_banks; i++ ) {
 					int n_slots;						// How many firepoints the turret has
 
 					int base_obj = cfread_int(fp);		// The parent subobj of the turret (the gun base)
 					int gun_obj = cfread_int(fp);       // The subobj that the firepoints are physically attached to (the gun barrel)
-					
-					if (base_obj != gun_obj && pm->submodel[gun_obj].parent != base_obj) {
+
+					// both of these index into the submodel list, so make sure they are in range before we use them
+					bool turret_is_valid = (base_obj >= 0 && base_obj < pm->n_models && gun_obj >= 0 && gun_obj < pm->n_models);
+
+					if (!turret_is_valid) {
+						// keep reading, since the remaining turrets in this chunk still need to be parsed
+						Warning(LOCATION, "Model '%s' turret %d references subobjects %d and %d, but the model only has %d subobjects!  Skipping the turret.", filename, i, base_obj, gun_obj, pm->n_models);
+					} else if (base_obj != gun_obj && pm->submodel[gun_obj].parent != base_obj) {
 						Warning(LOCATION, "Model %s turret %s has a gun submodel that is not an immediate child object of the base", pm->filename, pm->submodel[base_obj].name);
 						gun_obj = base_obj; // fall back to singlepart handling
 					}
 
 					cfread_vector(&temp_vec, fp);
 					vm_vec_normalize_safe(&temp_vec);
-					n_slots = cfread_int(fp);
+					int n_slots_in_file = 0;
+					n_slots = pof_read_count(fp, filename, "turret firing points", MAX_TFP, &n_slots_in_file);
 					SCP_vector<vec3d> firingpoints;
-					for (j = 0; j < n_slots; j++) {
-						if (j < MAX_TFP) {
-							vec3d firepoint;
-							cfread_vector(&firepoint, fp);
-							firingpoints.emplace_back(std::move(firepoint));
-						}
-						else
-						{
-							vec3d bogus;
-							cfread_vector(&bogus, fp);
-						}
+					// (read past any firing points we had to clamp, so that the rest of the chunk stays aligned)
+					for (j = 0; j < n_slots_in_file; j++) {
+						vec3d firepoint;
+						cfread_vector(&firepoint, fp);
+						if (j < n_slots)
+							firingpoints.emplace_back(firepoint);
 					}
+					if (!turret_is_valid)
+						continue;
+
 					Assertion(n_slots > 0, "Turret %s in model %s has no firing points.\n", pm->submodel[gun_obj].name, pm->filename);
 
 					subsystemParseList.weapons_subsystems.emplace(base_obj, model_read_deferred_tasks::weapon_subsystem_parse{ i, gun_obj, temp_vec, n_slots, std::move(firingpoints) });
@@ -2610,7 +2712,7 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 				float radius;
 				vec3d pnt;
 
-				n_specials = cfread_int(fp);		// get the number of special subobjects we have
+				n_specials = pof_read_count(fp, filename, "special subobjects");		// get the number of special subobjects we have
 				for (i = 0; i < n_specials; i++) {
 
 					// get the next free object of the subobject list.  Flag error if no more room
@@ -2623,16 +2725,25 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 
 					// check if $Split
 					if (in(name, "$split")) {
-						pm->split_plane[pm->num_split_plane] = pnt.xyz.z;
-						pm->num_split_plane++;
-						Assert(pm->num_split_plane <= MAX_SPLIT_PLANE);
+						// check before writing, not after
+						if (pm->num_split_plane >= MAX_SPLIT_PLANE) {
+							Warning(LOCATION, "Model '%s' has more than %d split planes!  The rest will be ignored.", filename, MAX_SPLIT_PLANE);
+						} else {
+							pm->split_plane[pm->num_split_plane] = pnt.xyz.z;
+							pm->num_split_plane++;
+						}
 					} else if (in(p, props_spcl, "$special")) {
 						char type[64];
+						SCP_string type_desc;
+						sprintf(type_desc, "$special property (for special point %s) allowed token", name);
 
 						get_user_prop_value(p+9, type);
-						if ( !stricmp(type, "subsystem") ) {	// if we have a subsystem, put it into the list!
+						const char *type_list[] = { "subsystem", "shieldpoint" };
+						int type_index = string_lookup(type, type_list, 2, type_desc.c_str(), true, true);
+
+						if (type_index == 0) {	// if we have a subsystem, put it into the list!
 							subsystemParseList.model_subsystems.emplace(&name[1], model_read_deferred_tasks::model_subsystem_parse{ -1, radius, pnt, props_spcl }); // skip the first '$' character of the name
-						} else if ( !stricmp(type, "shieldpoint") ) {
+						} else if (type_index == 1) {
 							pm->shield_points.push_back(pnt);
 						}
 					} else if (in(name, "$enginelarge") || in(name, "$enginehuge")) 
@@ -2652,16 +2763,25 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 				//mprintf(0,"Got chunk TXTR, len=%d\n",len);
 
 
-				n = cfread_int(fp);
+				// Don't overwrite memory!!  (texture indices are baked into the BSP data, so a model with
+				// too many textures is rejected once parsing is finished)
+				pof_read_count(fp, filename, "textures", INT_MAX, &n_textures_in_file);
+				n = std::min(n_textures_in_file, MAX_MODEL_TEXTURES);
 				pm->n_textures = n;
-				// Don't overwrite memory!!
-				Verify(pm->n_textures <= MAX_MODEL_TEXTURES);
 				//mprintf(0,"  num textures = %d\n",n);
-				for (i=0; i<n; i++ )
+				// (read past any we had to clamp, so that the rest of the chunk stays aligned)
+				for (i=0; i<n_textures_in_file; i++ )
 				{
-					char tmp_name[256];
+					char tmp_name[127];
 					cfread_string_len(tmp_name,127,fp);
-					model_load_texture(pm, i, tmp_name);
+					const auto max_buffer_size = static_cast<size_t>(MAX_FILENAME_LEN) - model_texture_longest_suffix().size();
+					if (strlen(tmp_name) >= max_buffer_size)
+					{
+						Warning(LOCATION, "Model '%s', texture '%s' filename is too long!  Truncating to %d characters.", pm->filename, tmp_name, static_cast<int>(max_buffer_size - 1));
+						tmp_name[max_buffer_size - 1] = '\0';
+					}
+					if (i < n)
+						model_load_texture(pm, i, tmp_name);
 					//mprintf(0,"<%s>\n",name_buf);
 				}
 
@@ -2685,10 +2805,8 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 
 				#ifndef NDEBUG
 					pm->debug_info_size = len;
-					pm->debug_info = (char *)vm_malloc(pm->debug_info_size+1);
-					Assert(pm->debug_info!=NULL);
-					memset(pm->debug_info,0,len+1);
-					cfread( pm->debug_info, 1, len, fp );
+					pm->debug_info = make_shared<char[]>(pm->debug_info_size+1);
+					cfread( pm->debug_info.get(), 1, len, fp );
 				#endif
 				break;
 
@@ -2696,16 +2814,13 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 				break;
 
 			case ID_PATH:
-				pm->n_paths = cfread_int( fp );
+				pm->n_paths = pof_read_count( fp, filename, "paths" );
 
 				if (pm->n_paths <= 0) {
 					break;
 				}
 
-				pm->paths = (model_path *)vm_malloc(sizeof(model_path)*pm->n_paths);
-				Assert( pm->paths != NULL );
-
-				memset( pm->paths, 0, sizeof(model_path) * pm->n_paths );
+				pm->paths = make_shared<model_path[]>(pm->n_paths);
 					
 				for (i=0; i<pm->n_paths; i++ )	{
 					cfread_string_len(pm->paths[i].name, MAX_NAME_LEN, fp);
@@ -2738,13 +2853,11 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 						pm->paths[i].parent_submodel = -1;
 					}
 
-					pm->paths[i].nverts = cfread_int( fp );
-					pm->paths[i].verts = (mp_vert *)vm_malloc( sizeof(mp_vert) * pm->paths[i].nverts );
+					pm->paths[i].nverts = pof_read_count( fp, filename, "path vertices" );
+					pm->paths[i].verts = make_shared<mp_vert[]>(pm->paths[i].nverts);
 					pm->paths[i].goal = pm->paths[i].nverts - 1;
 					pm->paths[i].type = MP_TYPE_UNUSED;
 					pm->paths[i].value = 0;
-					Assert(pm->paths[i].verts!=NULL);
-					memset( pm->paths[i].verts, 0, sizeof(mp_vert) * pm->paths[i].nverts );
 
 					for (j=0; j<pm->paths[i].nverts; j++ )	{
 						cfread_vector(&pm->paths[i].verts[j].pos,fp );
@@ -2753,16 +2866,44 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 						{					// version 1802 added turret stuff
 							int nturrets, k;
 
-							nturrets = cfread_int( fp );
+							nturrets = pof_read_count( fp, filename, "path vertex turrets" );
 							pm->paths[i].verts[j].nturrets = nturrets;
 
 							if (nturrets > 0) {
-								pm->paths[i].verts[j].turret_ids = (int *)vm_malloc( sizeof(int) * nturrets );
+								pm->paths[i].verts[j].turret_ids = make_shared<int[]>(nturrets);
 								for ( k = 0; k < nturrets; k++ )
 									pm->paths[i].verts[j].turret_ids[k] = cfread_int( fp );
 							}
 						} 
 						
+					}
+				}
+
+				{
+					int invalid_verts = 0;
+					int first_bad_path = -1;
+					for (i = 0; i < pm->n_paths; i++) {
+						for (j = 0; j < pm->paths[i].nverts; j++) {
+							mp_vert* v = &pm->paths[i].verts[j];
+							bool bad_pos = !is_valid_vec(&v->pos);
+							bool bad_radius = !std::isfinite(v->radius);
+							if (bad_pos)
+								vm_vec_zero(&v->pos);
+							if (bad_radius)
+								v->radius = 0.0f;
+							if (bad_pos || bad_radius) {
+								invalid_verts++;
+								if (first_bad_path < 0)
+									first_bad_path = i;
+							}
+						}
+					}
+					if (invalid_verts > 0) {
+						Warning(LOCATION,
+							"Model '%s': replaced NaN or infinite values in %d path point(s) (first in path '%s').",
+							filename,
+							invalid_verts,
+							pm->paths[first_bad_path].name);
 					}
 				}
 				break;
@@ -2774,24 +2915,33 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 					// all eyes points are stored simply as vectors and their normals.
 					// 0th element is used as usual player view position.
 
-					num_eyes = cfread_int( fp );
+					int num_eyes_in_file = 0;
+					num_eyes = pof_read_count( fp, filename, "eye points", MAX_EYES, &num_eyes_in_file );
 					pm->n_view_positions = num_eyes;
-					Assert ( num_eyes < MAX_EYES );
-					for (i = 0; i < num_eyes; i++ ) {
-						pm->view_positions[i].parent = cfread_int( fp );
-						cfread_vector( &pm->view_positions[i].pnt, fp );
-						cfread_vector( &pm->view_positions[i].norm, fp );
+					// (read past any eye points we had to clamp, so that the rest of the chunk stays aligned)
+					for (i = 0; i < num_eyes_in_file; i++ ) {
+						eye position;
+						position.parent = cfread_int( fp );
+						cfread_vector( &position.pnt, fp );
+						cfread_vector( &position.norm, fp );
+						// normalize, and just point it forward if this fails
+						if (!vm_maybe_normalize(&position.norm, &position.norm))
+							position.norm = vmd_z_vector;
+
+						if (i < num_eyes)
+							pm->view_positions[i] = position;
 					}
 				}
 				break;			
 
-			case ID_INSG:				
-				int num_ins, num_verts, num_faces, idx, idx2, idx3;			
-				
+			case ID_INSG:
+				int num_ins, num_verts, num_faces, idx, idx2, idx3;
+
 				// get the # of insignias
-				num_ins = cfread_int(fp);
+				// (any insignias past the clamp are simply not read, since nothing else follows in this chunk)
+				num_ins = pof_read_count(fp, filename, "insignias", MAX_MODEL_INSIGNIAS);
 				pm->num_ins = num_ins;
-				
+
 				// read in the insignias
 				for(idx=0; idx<num_ins; idx++){
 					// get the detail level
@@ -2801,46 +2951,110 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 					}
 
 					// # of faces
-					num_faces = cfread_int(fp);
-					pm->ins[idx].num_faces = num_faces;
-					Assert(num_faces <= MAX_INS_FACES);
+					int num_faces_in_file = 0;
+					num_faces = pof_read_count(fp, filename, "insignia faces", MAX_INS_FACES, &num_faces_in_file);
+					// (num_faces is the most we can keep; pm->ins[idx].num_faces is set once we know
+					// how many of them actually turned out to be usable)
 
 					// # of vertices
-					num_verts = cfread_int(fp);
-					Assert(num_verts <= MAX_INS_VECS);
+					int num_verts_in_file = 0;
+					num_verts = pof_read_count(fp, filename, "insignia vertices", MAX_INS_VECS, &num_verts_in_file);
 
 					// read in all the vertices
-					for(idx2=0; idx2<num_verts; idx2++){
-						cfread_vector(&pm->ins[idx].vecs[idx2], fp);
+					// (read past any we had to clamp, so that the rest of the chunk stays aligned)
+					for(idx2=0; idx2<num_verts_in_file; idx2++){
+						vec3d vert;
+						cfread_vector(&vert, fp);
+						if (idx2 < num_verts)
+							pm->ins[idx].vecs[idx2] = vert;
 					}
 
 					// read in world offset
 					cfread_vector(&pm->ins[idx].offset, fp);
 
+					vec3d min = {{{FLT_MAX, FLT_MAX, FLT_MAX}}};
+					vec3d max = {{{-FLT_MAX, -FLT_MAX, -FLT_MAX}}};
+					vec3d avg_total = ZERO_VECTOR;
+					vec3d avg_normal = ZERO_VECTOR;
+
 					// read in all the faces
-					for(idx2=0; idx2<pm->ins[idx].num_faces; idx2++){						
+					// (read past any we had to clamp, so that the rest of the chunk stays aligned)
+					int num_good_faces = 0;
+					for(idx2=0; idx2<num_faces_in_file; idx2++){
+						int face_verts[3];
+						float face_u[3], face_v[3];
+
 						// read in 3 vertices
 						for(idx3=0; idx3<3; idx3++){
-							pm->ins[idx].faces[idx2][idx3] = cfread_int(fp);
-							pm->ins[idx].u[idx2][idx3] = cfread_float(fp);
-							pm->ins[idx].v[idx2][idx3] = cfread_float(fp);
+							face_verts[idx3] = cfread_int(fp);
+							face_u[idx3] = cfread_float(fp);
+							face_v[idx3] = cfread_float(fp);
+						}
+
+						if (num_good_faces >= num_faces)
+							continue;
+
+						// the face indexes into the vertex list we just read, so make sure it is in range
+						if (face_verts[0] < 0 || face_verts[0] >= num_verts
+							|| face_verts[1] < 0 || face_verts[1] >= num_verts
+							|| face_verts[2] < 0 || face_verts[2] >= num_verts) {
+							Warning(LOCATION, "Model '%s': insignia face %d references a vertex outside the insignia's %d vertices!  Skipping the face.", filename, idx2, num_verts);
+							continue;
+						}
+
+						int face = num_good_faces++;
+
+						for(idx3=0; idx3<3; idx3++){
+							pm->ins[idx].faces[face][idx3] = face_verts[idx3];
+							pm->ins[idx].u[face][idx3] = face_u[idx3];
+							pm->ins[idx].v[face][idx3] = face_v[idx3];
 						}
 						vec3d tempv;
 
 						//get three points (rotated) and compute normal
+						const vec3d& v1 = pm->ins[idx].vecs[pm->ins[idx].faces[face][0]];
+						const vec3d& v2 = pm->ins[idx].vecs[pm->ins[idx].faces[face][1]];
+						const vec3d& v3 = pm->ins[idx].vecs[pm->ins[idx].faces[face][2]];
 
-						vm_vec_perp(&tempv, 
-							&pm->ins[idx].vecs[pm->ins[idx].faces[idx2][0]], 
-							&pm->ins[idx].vecs[pm->ins[idx].faces[idx2][1]], 
-							&pm->ins[idx].vecs[pm->ins[idx].faces[idx2][2]]);
+						vm_vec_perp(&tempv,
+							&v1,
+							&v2,
+							&v3);
 
 						vm_vec_normalize_safe(&tempv);
 
-						pm->ins[idx].norm[idx2] = tempv;
-//						mprintf(("insignorm %.2f %.2f %.2f\n",pm->ins[idx].norm[idx2].xyz.x, pm->ins[idx].norm[idx2].xyz.y, pm->ins[idx].norm[idx2].xyz.z));
+						pm->ins[idx].norm[face] = tempv;
+	//					mprintf(("insignorm %.2f %.2f %.2f\n",pm->ins[idx].norm[face].xyz.x, pm->ins[idx].norm[face].xyz.y, pm->ins[idx].norm[face].xyz.z));
 
+
+						vm_vec_min(&min, &min, &v1);
+						vm_vec_min(&min, &min, &v2);
+						vm_vec_min(&min, &min, &v3);
+						vm_vec_max(&max, &max, &v1);
+						vm_vec_max(&max, &max, &v2);
+						vm_vec_max(&max, &max, &v3);
+
+						vec3d avg = (v1 + v2 + v3) * (1.0f / 3.0f);
+						avg_total += avg;
+						avg_normal += tempv;
 					}
-				}					
+
+					// only the faces we actually kept are valid
+					pm->ins[idx].num_faces = num_good_faces;
+
+					if (num_good_faces == 0) {
+						Warning(LOCATION, "Model '%s': insignia %d has no usable faces!", filename, idx);
+						pm->ins[idx].position = pm->ins[idx].offset;
+						pm->ins[idx].diameter = 0.0f;
+						pm->ins[idx].orientation = vmd_identity_matrix;
+						continue;
+					}
+
+					pm->ins[idx].position = avg_total / static_cast<float>(num_good_faces) + pm->ins[idx].offset;
+					vec3d bb = max - min;
+					pm->ins[idx].diameter = std::max({bb.xyz.x, bb.xyz.y, bb.xyz.z});
+					vm_vector_2_matrix(&pm->ins[idx].orientation, &avg_normal, &vmd_z_vector);
+				}
 				break;
 
 			// autocentering info
@@ -2862,9 +3076,15 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 		next_chunk = cftell(fp) + len;
 	}
 
+	cfclose(fp);
+
 	// Now that we've processed all the chunks, resolve the submodel indexes if we have any...
 
 	// first do some sanity checking to detect model errors
+	if (n_textures_in_file > MAX_MODEL_TEXTURES) {
+		Warning(LOCATION, "Model %s has %d textures, but only %d are supported!", filename, n_textures_in_file, MAX_MODEL_TEXTURES);
+		return modelread_status::FAIL;
+	}
 	for (i = 0; i < pm->n_detail_levels; i++) {
 		if (pm->detail[i] < 0 || pm->detail[i] >= pm->n_models) {
 			Warning(LOCATION, "Model %s detail %d is %d which is not a valid submodel!", pm->filename, i, pm->detail[i]);
@@ -2895,18 +3115,17 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 			model_iterate_submodel_tree(pm, i, [&](int submodel, int /*level*/, bool /*isLeaf*/)
 				{
 					auto sm = &pm->submodel[submodel];
-					auto parent_sm = sm->parent < 0 ? nullptr : &pm->submodel[sm->parent];
 
-					bool is_turret = false;
+					bool is_turret_barrel = false;
 					for (const auto& subsystem : subsystemParseList.weapons_subsystems) {
 						if (submodel == subsystem.second.gun_subobj_nr && sm->parent >= 0 && subsystem.first == sm->parent) {
-							is_turret = true;
+							is_turret_barrel = true;
 							break;
 						}
 					}
 
-					do_movement_sanity_checks(sm, parent_sm, pm->filename, true, is_turret);
-					do_movement_sanity_checks(sm, parent_sm, pm->filename, false, is_turret);
+					do_movement_sanity_checks(pm, submodel, true, is_turret_barrel);
+					do_movement_sanity_checks(pm, submodel, false, is_turret_barrel);
 				});
 		}
 	}
@@ -2922,6 +3141,7 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 
 			// if we couldn't find it, we shouldn't move
 			if (sm->look_at_submodel < 0) {
+				Warning(LOCATION, "Could not find $look_at target for %s %s!", pm->filename, sm->name);
 				sm->rotation_type = MOVEMENT_TYPE_NONE;
 			}
 			// are we navel-gazing?
@@ -2981,55 +3201,35 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 	// For several revisions, Pof Tools was writing invalid eyepoint data. We cannot guarantee that this will catch all instances,
 	// but should at least head off potential crashes before they happen
 	for (i = 0; i < pm->n_view_positions; ++i) {
-		if (pm->view_positions[i].parent < 0 || pm->view_positions[i].parent >= pm->n_models) {
+		if (pm->view_positions[i].parent >= pm->n_models) {
 			nprintf(("Warning", "Model %s has an invalid eye position %i. Use a recent version of Pof Tools to fix the model.\n", pm->filename, i));
 			pm->view_positions[i].parent = 0;
-			pm->view_positions[i].norm = {{{1.0f, 0.0f, 0.0f}}};
+			pm->view_positions[i].norm = {{{0.0f, 0.0f, 1.0f}}};
 			pm->view_positions[i].pnt = ZERO_VECTOR;
 		}
 	}
-
-#ifndef NDEBUG
-	if ( ss_fp) {
-		int size;
-		
-		cfclose(ss_fp);
-		ss_fp = cfopen(debug_name, "rb");
-		if ( ss_fp )	{
-			size = cfilelength(ss_fp);
-			cfclose(ss_fp);
-			if ( size <= 0 )	{
-				_unlink(debug_name);
-			}
-		}
-	}
-#endif
-
-	cfclose(fp);
 
 	// mprintf(("Done processing chunks\n"));
 	return modelread_status::SUCCESS_REAL;
 }
 
-modelread_status read_model_file(polymodel* pm, const char* filename, int ferror, model_read_deferred_tasks& deferredTasks, model_parse_depth depth = {})
+modelread_status read_model_file(polymodel* pm, const char* filename, ErrorType error_type, model_read_deferred_tasks& deferredTasks, model_parse_depth depth = {})
 {
-	modelread_status status;
-
 	//See if this is a modular, virtual pof, and if so, parse it from there
-	if (read_virtual_model_file(pm, filename, std::move(depth), ferror, deferredTasks)) {
-		status = modelread_status::SUCCESS_VIRTUAL;
-	}
-	else {
-		status = read_model_file_no_subsys(pm, filename, ferror, deferredTasks);
-	}
+	auto virtual_status = read_virtual_model_file(pm, filename, std::move(depth), error_type, deferredTasks);
+	if (virtual_status)
+		return *virtual_status;
 
-	return status;
+	return read_model_file_no_subsys(pm, filename, error_type, deferredTasks);
 }
 
 //reads a binary file containing a 3d model
-modelread_status read_and_process_model_file(polymodel* pm, const char* filename, int n_subsystems, model_subsystem* subsystems, int ferror, model_read_deferred_tasks& deferredTasks)
+modelread_status read_and_process_model_file(polymodel* pm, const char* filename, int n_subsystems, model_subsystem* subsystems, ErrorType error_type, model_read_deferred_tasks& deferredTasks)
 {
-	modelread_status status = read_model_file(pm, filename, ferror, deferredTasks);
+	Assert(strlen(filename) < FILESPEC_LENGTH );
+	strcpy_s(pm->filename, filename);
+	
+	modelread_status status = read_model_file(pm, filename, error_type, deferredTasks);
 
 	//By now, we have finished reading this model. If it was virtual, we might have accumulated cache.
 	//This is now a tradeoff between speed and memory usage. To further accelerate loading, the cache can be kept until all models are loaded, but there is a risk that this cache will be very big.
@@ -3038,12 +3238,24 @@ modelread_status read_and_process_model_file(polymodel* pm, const char* filename
 		virtual_pof_purge_cache();
 	}
 
+#ifndef NDEBUG
+	ss_warning_shown_null = false;
+	ss_warning_shown_mismatch = false;
+#endif
+
 	for (const auto& subsystem : deferredTasks.model_subsystems) {
 		auto propBuffer = make_unique<char[]>(subsystem.second.props.size() + 1);
 		strncpy(propBuffer.get(), subsystem.second.props.c_str(), subsystem.second.props.size() + 1);
 
 		do_new_subsystem(n_subsystems, subsystems, subsystem.second.subobj_nr, subsystem.second.rad, &subsystem.second.pnt, propBuffer.get(), subsystem.first.c_str(), pm->id);		
 	}
+
+#ifndef NDEBUG
+	if (ss_fp != nullptr) {
+		cfclose(ss_fp);
+		ss_fp = nullptr;
+	}
+#endif
 
 	for (const auto& subsystem : deferredTasks.engine_subsystems) {
 		// start off assuming the subsys is invalid
@@ -3088,13 +3300,9 @@ modelread_status read_and_process_model_file(polymodel* pm, const char* filename
 					subsystemp->turret_norm = subsystem.second.turretNorm;
 					subsystemp->turret_gun_sobj = subsystem.second.gun_subobj_nr;
 
-					if (subsystem.second.n_slots > MAX_TFP) {
-						Warning(LOCATION, "Model %s has %i turret firing points on subsystem %s, maximum is %i", pm->filename, subsystem.second.n_slots, subsystemp->name, MAX_TFP);
-					}
-
+					// n_slots was already clamped to MAX_TFP when the model was read
 					for (int j = 0; j < subsystem.second.n_slots; j++) {
-						if (j < MAX_TFP)
-							subsystemp->turret_firing_point[j] = subsystem.second.firingpoints[j];
+						subsystemp->turret_firing_point[j] = subsystem.second.firingpoints[j];
 					}
 					Assertion(subsystem.second.n_slots > 0, "Turret %s in model %s has no firing points.\n", subsystemp->name, pm->filename);
 
@@ -3118,7 +3326,7 @@ modelread_status read_and_process_model_file(polymodel* pm, const char* filename
 
 
 //Goober
-void model_load_texture(polymodel *pm, int i, char *file)
+void model_load_texture(polymodel *pm, int i, const char *file)
 {
 	// NOTE: it doesn't help to use more than MAX_FILENAME_LEN here as bmpman will use that restriction
 	//       we also have to make sure there is always a trailing NUL since overflow doesn't add it
@@ -3145,7 +3353,7 @@ void model_load_texture(polymodel *pm, int i, char *file)
 	else
 	{
 		// check if we should be transparent, include "-trans" but make sure to skip anything that might be "-transport"
-		if ( (strstr(tmp_name, "-trans") && !strstr(tmp_name, "-transpo")) || strstr(tmp_name, "shockwave") || !strcmp(tmp_name, "nameplate") ) {
+		if ((strstr(tmp_name, MODEL_TEXTURE_SUFFIX_TRANS.c_str()) && !strstr(tmp_name, "-transpo")) || strstr(tmp_name, "shockwave") || !strcmp(tmp_name, "nameplate")) {
 			tmap->is_transparent = true;
 		}
 
@@ -3170,7 +3378,7 @@ void model_load_texture(polymodel *pm, int i, char *file)
 	else
 	{
 		strcpy_s(tmp_name, file);
-		strcat_s(tmp_name, "-glow" );
+		strcat_s(tmp_name, MODEL_TEXTURE_SUFFIXES.at(TM_GLOW_TYPE).c_str());
 		strlwr(tmp_name);
 
 		tglow->LoadTexture(tmp_name, pm->filename);
@@ -3189,14 +3397,14 @@ void model_load_texture(polymodel *pm, int i, char *file)
 	{
 		// look for reflectance map
 		strcpy_s(tmp_name, file);
-		strcat_s(tmp_name, "-reflect");
+		strcat_s(tmp_name, MODEL_TEXTURE_SUFFIXES.at(TM_SPEC_GLOSS_TYPE).c_str());
 		strlwr(tmp_name);
 
 		tspecgloss->LoadTexture(tmp_name, pm->filename);
 
 		// look for a legacy shine map as well
 		strcpy_s(tmp_name, file);
-		strcat_s(tmp_name, "-shine");
+		strcat_s(tmp_name, MODEL_TEXTURE_SUFFIXES.at(TM_SPECULAR_TYPE).c_str());
 		strlwr(tmp_name);
 
 		tspec->LoadTexture(tmp_name, pm->filename);
@@ -3210,7 +3418,7 @@ void model_load_texture(polymodel *pm, int i, char *file)
 		tnorm->clear();
 	} else {
 		strcpy_s(tmp_name, file);
-		strcat_s(tmp_name, "-normal");
+		strcat_s(tmp_name, MODEL_TEXTURE_SUFFIXES.at(TM_NORMAL_TYPE).c_str());
 		strlwr(tmp_name);
 
 		tnorm->LoadTexture(tmp_name, pm->filename);
@@ -3222,7 +3430,7 @@ void model_load_texture(polymodel *pm, int i, char *file)
 		theight->clear();
 	} else {
 		strcpy_s(tmp_name, file);
-		strcat_s(tmp_name, "-height");
+		strcat_s(tmp_name, MODEL_TEXTURE_SUFFIXES.at(TM_HEIGHT_TYPE).c_str());
 		strlwr(tmp_name);
 
 		theight->LoadTexture(tmp_name, pm->filename);
@@ -3232,7 +3440,7 @@ void model_load_texture(polymodel *pm, int i, char *file)
 	texture_info *tambient = &tmap->textures[TM_AMBIENT_TYPE];
 
 	strcpy_s(tmp_name, file);
-	strcat_s(tmp_name, "-ao");
+	strcat_s(tmp_name, MODEL_TEXTURE_SUFFIXES.at(TM_AMBIENT_TYPE).c_str());
 	strlwr(tmp_name);
 
 	tambient->LoadTexture(tmp_name, pm->filename);
@@ -3241,7 +3449,7 @@ void model_load_texture(polymodel *pm, int i, char *file)
 	texture_info *tmisc = &tmap->textures[TM_MISC_TYPE];
 
 	strcpy_s(tmp_name, file);
-	strcat_s(tmp_name, "-misc");
+	strcat_s(tmp_name, MODEL_TEXTURE_SUFFIXES.at(TM_MISC_TYPE).c_str());
 	strlwr(tmp_name);
 
 	tmisc->LoadTexture(tmp_name, pm->filename);
@@ -3250,7 +3458,7 @@ void model_load_texture(polymodel *pm, int i, char *file)
 
 	// See if we need to compile a new shader for this material
 	if (Shadow_quality != ShadowQuality::Disabled)
-		gr_maybe_create_shader(SDR_TYPE_MODEL, SDR_FLAG_MODEL_SHADOW_MAP);
+		gr_maybe_create_shader(SDR_TYPE_SHADOW_MAP_GEN, gr_is_capable(gr_capability::CAPABILITY_FAST_SHADOWS) ? 0 : SDR_FLAG_SHADOW_FALLBACK);
 
 	gr_maybe_create_shader(SDR_TYPE_MODEL, 0);
 
@@ -3262,14 +3470,14 @@ int model_load(ship_info* sip, bool prefer_tech_model)
 	if (prefer_tech_model && VALID_FNAME(sip->pof_file_tech)) {
 		// This cannot load into sip->subsystems, as this will overwrite the subsystems model_num to the
 		// techroom model, which is decidedly wrong for the mission itself.
-		return model_load(sip->pof_file_tech, 0, nullptr);
+		return model_load(sip->pof_file_tech);
 	} else {
-		return model_load(sip->pof_file, sip->n_subsystems, &sip->subsystems[0]);
+		return model_load(sip->pof_file, sip);
 	}
 }
 
 //returns the number of this model
-int model_load(const  char* filename, int n_subsystems, model_subsystem* subsystems, int ferror, int duplicate)
+int model_load(const  char* filename, ship_info* sip, ErrorType error_type, bool allow_redundant_load)
 {
 	int i, num;
 	polymodel *pm = NULL;
@@ -3277,13 +3485,23 @@ int model_load(const  char* filename, int n_subsystems, model_subsystem* subsyst
 	if ( !model_initted )
 		model_init();
 
+	int n_subsystems = 0;
+	model_subsystem* subsystems = nullptr;
+
+	if (sip != nullptr) {
+		n_subsystems = sip->n_subsystems;
+		subsystems = sip->subsystems.data();
+	}
+
 	num = -1;
 
 	for (i=0; i< MAX_POLYGON_MODELS; i++)	{
 		if ( Polygon_models[i] )	{
-			if (!stricmp(filename , Polygon_models[i]->filename) && !duplicate) {
+			if (!stricmp(filename , Polygon_models[i]->filename) && !allow_redundant_load) {
 				// Model already loaded; just return.
 				Polygon_models[i]->used_this_mission++;
+				if (sip != nullptr)
+					sip->model_num = Polygon_models[i]->id;
 				return Polygon_models[i]->id;
 			}
 		} else if ( num == -1 )	{
@@ -3302,6 +3520,9 @@ int model_load(const  char* filename, int n_subsystems, model_subsystem* subsyst
 	if (!VALID_FNAME(filename)) {
 		return -1;
 	}
+	pause_parse();
+	Mp = Parse_text;
+	strcpy_s(Current_filename, filename);
 
 	TRACE_SCOPE(tracing::LoadModelFile);
 
@@ -3340,18 +3561,21 @@ int model_load(const  char* filename, int n_subsystems, model_subsystem* subsyst
 
 	model_read_deferred_tasks deferredTasks;
 
-	if (read_and_process_model_file(pm, filename, n_subsystems, subsystems, ferror, deferredTasks) == modelread_status::FAIL)	{
-		if (pm != NULL) {
-			delete pm;
+	if (read_and_process_model_file(pm, filename, n_subsystems, subsystems, error_type, deferredTasks) == modelread_status::FAIL)	{
+		if (pm != nullptr) {
+			// the load can fail after textures have been loaded and memory allocated
+			model_page_out_textures(pm, true);
+			model_free(pm);
 		}
+		Polygon_models[num] = nullptr;
 
-		Polygon_models[num] = NULL;
+		unpause_parse();
 		return -1;
 	}
 
 	pm->used_this_mission++;
 
-#ifdef _DEBUG
+#ifndef NDEBUG
 	if(Fred_running && Parse_normal_problem_count > 0)
 	{
 		char buffer[100];
@@ -3366,22 +3590,16 @@ int model_load(const  char* filename, int n_subsystems, model_subsystem* subsyst
 
 	// Set up the default values
 	for (i=0; i<pm->n_models; i++ )	{
-		pm->submodel[i].my_replacement = -1;	// assume nothing replaces this
-		pm->submodel[i].i_replace = -1;		// assume this doesn't replaces anything
+		pm->submodel[i].next_form = -1;		// assume nothing replaces this
+		pm->submodel[i].prev_form = -1;		// assume this doesn't replace anything
 	}
 
 	// Search for models that have destroyed versions
 	for (i=0; i<pm->n_models; i++ )	{
-		int j;
-		char destroyed_name[128];
-
-		strcpy_s( destroyed_name, pm->submodel[i].name );
-		strcat_s( destroyed_name, "-destroyed" );
-		for (j=0; j<pm->n_models; j++ )	{
-			if ( !stricmp( pm->submodel[j].name, destroyed_name ))	{
-				pm->submodel[i].my_replacement = j;
-				pm->submodel[j].i_replace = i;
-			}
+		int j = submodel_find_destroyed_form(pm->id, pm->submodel[i].name);
+		if (j >= 0) {
+			pm->submodel[i].next_form = j;
+			pm->submodel[j].prev_form = i;
 		}
 
 		// Search for models with live debris
@@ -3399,12 +3617,8 @@ int model_load(const  char* filename, int n_subsystems, model_subsystem* subsyst
 				Assert(pm->submodel[i].num_live_debris < MAX_LIVE_DEBRIS);
 				pm->submodel[i].live_debris[pm->submodel[i].num_live_debris++] = j;
 				pm->submodel[j].flags.set(Model::Submodel_flags::Is_live_debris);
-
-				// make sure live debris doesn't have a parent
-				pm->submodel[j].parent = -1;
 			}
 		}
-
 	}
 
 	// maybe generate vertex buffers
@@ -3412,6 +3626,7 @@ int model_load(const  char* filename, int n_subsystems, model_subsystem* subsyst
 
 	//==============================
 	// Find all the lower detail versions of the hires model
+	SCP_unordered_map<SCP_string, SCP_string, SCP_string_lcase_hash, SCP_string_lcase_equal_to> lower_to_higher_detail_submodels;
 	for (i=0; i<pm->n_models; i++ )	{
 		int j;
 		size_t l1;
@@ -3477,7 +3692,9 @@ int model_load(const  char* filename, int n_subsystems, model_subsystem* subsyst
 				dl2 = SCP_tolower(sm2->name[first_diff]) - 'a';
 
 				// Handle LODs named "detail0/1/2/etc" too (as opposed to "detaila/b/c/etc")
-				if (sm1->parent == -1 && sm2->parent == -1 && !sm1->flags[Model::Submodel_flags::Is_damaged, Model::Submodel_flags::Is_live_debris] && !sm2->flags[Model::Submodel_flags::Is_damaged, Model::Submodel_flags::Is_live_debris]) {
+				if (sm1->parent == -1 && sm2->parent == -1 &&
+					sm1->flags.none_of(Model::Submodel_flags::Is_damaged, Model::Submodel_flags::Is_live_debris) &&
+					sm2->flags.none_of(Model::Submodel_flags::Is_damaged, Model::Submodel_flags::Is_live_debris)) {
 					dl2 = dl2 - dl1;
 					dl1 = 0;
 				}
@@ -3489,6 +3706,8 @@ int model_load(const  char* filename, int n_subsystems, model_subsystem* subsyst
 					if (dl2 >= sm1->num_details ) sm1->num_details = dl2+1;
 					sm1->details[dl2] = j;
   				    mprintf(( "Submodel '%s' is detail level %d of '%s'\n", sm2->name, dl2 + 1, sm1->name ));
+					sm2->flags.set(Model::Submodel_flags::Is_lod);
+					lower_to_higher_detail_submodels.emplace(sm2->name, sm1->name);
 				}
 			}
 		}
@@ -3498,15 +3717,57 @@ int model_load(const  char* filename, int n_subsystems, model_subsystem* subsyst
 				sm1->num_details = 0;
 			}
 		}
-
 	}
+
+#ifndef NDEBUG
+	// make sure no lower detail submodels were actually made subsystems
+	for (const auto& pair : lower_to_higher_detail_submodels) {
+		auto lower_ss = deferredTasks.model_subsystems.find(pair.first);
+		if (lower_ss != deferredTasks.model_subsystems.end()) {
+			auto higher_ss = deferredTasks.model_subsystems.find(pair.second);
+			if (higher_ss != deferredTasks.model_subsystems.end()) {
+				auto lower_ss_name = lower_ss->first.c_str();
+				auto higher_ss_name = higher_ss->first.c_str();
+				Warning(LOCATION, "%s is a lower-detail submodel of %s, but both are configured as subsystems.  Subsystem properties should be removed from lower-detail "
+					"submodels, as this causes them to be recognized as extra subsystems.", lower_ss_name, higher_ss_name);
+			}
+		}
+	}
+#endif
 
 	TRACE_SCOPE(tracing::ModelParseAllBSPTrees);
 
 	for (i = 0; i < pm->n_models; ++i) {
-		pm->submodel[i].collision_tree_index = model_create_bsp_collision_tree();
-		bsp_collision_tree* tree             = model_get_bsp_collision_tree(pm->submodel[i].collision_tree_index);
-		model_collide_parse_bsp(tree, pm->submodel[i].bsp_data, pm->version);
+		auto* sm = &pm->submodel[i];
+		sm->collision_tree_index = model_create_bsp_collision_tree();
+
+		auto* bsp_data = sm->bsp_data.get();
+		Macro_ubyte_bounds = bsp_data + sm->bsp_data_size;
+		if (Cmdline_spew_pof_info) {
+			sm->num_polys = bsp_data != nullptr ? submodel_get_num_polys_sub(bsp_data) : 0;
+		}
+		auto* tree = model_get_bsp_collision_tree(sm->collision_tree_index);
+		model_collide_parse_bsp(tree, bsp_data, pm->version);
+		Macro_ubyte_bounds = nullptr;
+
+		int invalid_normals = 0;
+		for (int k = 0; k < tree->n_leaves; ++k) {
+			if (!is_valid_vec(&tree->leaf_list[k].plane_norm))
+				invalid_normals++;
+		}
+		// stock MediaVPs models trigger this
+		if (invalid_normals > 0) {
+			mprintf(("Submodel '%s' of model '%s' has polygons with an invalid normal (%d).\n",
+				sm->name,
+				filename,
+				invalid_normals));
+		}
+	}
+
+	// clear bsp_data cache
+	for (i = 0; i < pm->n_models; ++i) {
+		pm->submodel[i].bsp_data.reset();
+		pm->submodel[i].bsp_data_size = 0;
 	}
 
 	// Find the core_radius... the minimum of 
@@ -3532,6 +3793,12 @@ int model_load(const  char* filename, int n_subsystems, model_subsystem* subsyst
 	// Goober5000 - originally done in ship_create for no apparent reason
 	model_set_subsys_path_nums(pm, n_subsystems, subsystems);
 	model_set_bay_path_nums(pm);
+
+	unpause_parse();
+	if (sip != nullptr)
+		sip->model_num = pm->id;
+
+	gr_model_loaded(pm->id);
 
 	return pm->id;
 }
@@ -3564,8 +3831,16 @@ int model_create_instance(int objnum, int model_num)
 	}
 	pmi->id = open_slot;
 
-	if (pm->n_models > 0)
+	if (pm->n_models > 0) {
 		pmi->submodel = new submodel_instance[pm->n_models];
+
+		// "damaged" submodels (like -destroyed variants, or debris) are blown-off by default
+		for (int i = 0; i < pm->n_models; i++) {
+			if (pm->submodel[i].flags[Model::Submodel_flags::Is_damaged]) {
+				pmi->submodel[i].blown_off = true;
+			}
+		}
+	}
 
 	// add intrinsic_motion instances if this model is intrinsic-moving
 	if (pm->flags & PM_FLAG_HAS_INTRINSIC_MOTION) {
@@ -3687,10 +3962,9 @@ void model_set_bay_path_nums(polymodel *pm)
 {
 	int i;
 
-	if (pm->ship_bay != NULL)
+	if (pm->ship_bay != nullptr)
 	{
-		vm_free(pm->ship_bay);
-		pm->ship_bay = NULL;
+		pm->ship_bay.reset();
 	}
 
 	/*
@@ -3701,8 +3975,7 @@ void model_set_bay_path_nums(polymodel *pm)
 	*/
 
 	// malloc out storage for the path information
-	pm->ship_bay = (ship_bay *) vm_malloc(sizeof(ship_bay));
-	Assert(pm->ship_bay != NULL);
+	pm->ship_bay = std::make_shared<ship_bay_t>();
 
 	pm->ship_bay->num_paths = 0;
 	// TODO: determine if zeroing out here is affecting any earlier initializations
@@ -3758,43 +4031,6 @@ void model_set_bay_path_nums(polymodel *pm)
 	}
 }
 
-// Get "parent" submodel for live debris submodel
-int model_get_parent_submodel_for_live_debris( int model_num, int live_debris_model_num )
-{
-	polymodel *pm = model_get(model_num);
-
-	Assert(pm->submodel[live_debris_model_num].flags[Model::Submodel_flags::Is_live_debris]);
-
-	int mn;
-	bsp_info *child;
-
-	// Start with the high level of detail hull 
-	// Check all its children until we find the submodel to which the live debris belongs
-	child = &pm->submodel[pm->detail[0]];
-	mn = child->first_child;
-
-	while (mn > 0) {
-		child = &pm->submodel[mn];
-
-		if (child->num_live_debris > 0) {
-			// check all live debris submodels for the current child
-			for (int idx=0; idx<child->num_live_debris; idx++) {
-				if (child->live_debris[idx] == live_debris_model_num) {
-					return mn;
-				}
-			}
-			// DKA 5/26/99: can multiple live debris subsystems with each ship
-			// NO LONGER TRUE Can only be 1 submodel with live debris
-			// Error( LOCATION, "Could not find parent submodel for live debris.  Possible model error");
-		}
-
-		// get next child
-		mn = child->next_sibling;
-	}
-	Error( LOCATION, "Could not find parent submodel for live debris");
-	return -1;
-}
-
 
 float model_get_radius( int modelnum )
 {
@@ -3829,7 +4065,7 @@ polymodel * model_get(int model_num)
 {
 	if ( model_num < 0 ) {
 		Warning(LOCATION, "Invalid model number %d requested. Please post the call stack where an SCP coder can see it.\n", model_num);
-		return NULL;
+		return nullptr;
 	}
 
 	int num = model_num % MAX_POLYGON_MODELS;
@@ -3839,10 +4075,15 @@ polymodel * model_get(int model_num)
 	Assertion( Polygon_models[num], "No model with id %d found. Please backtrace and investigate.\n", num );
 	Assertion( Polygon_models[num]->id == model_num, "Index collision between model %s and requested model %d. Please backtrace and investigate.\n", Polygon_models[num]->filename, model_num );
 
-	if (num < 0 || num > MAX_POLYGON_MODELS || !Polygon_models[num] || Polygon_models[num]->id != model_num)
-		return NULL;
+	if (num < 0 || num >= MAX_POLYGON_MODELS || !Polygon_models[num] || Polygon_models[num]->id != model_num)
+		return nullptr;
 
 	return Polygon_models[num];
+}
+
+int num_model_instances()
+{
+	return static_cast<int>(Polygon_model_instances.size());
 }
 
 polymodel_instance* model_get_instance(int model_instance_num)
@@ -3850,10 +4091,37 @@ polymodel_instance* model_get_instance(int model_instance_num)
 	Assert( model_instance_num >= 0 );
 	Assert( model_instance_num < (int)Polygon_model_instances.size() );
 	if ( model_instance_num < 0 || model_instance_num >= (int)Polygon_model_instances.size() ) {
-		return NULL;
+		return nullptr;
 	} 
 
 	return Polygon_model_instances[model_instance_num];
+}
+
+void model_instance_snapshot_prev_all()
+{
+	for (auto pmi : Polygon_model_instances) {
+		if (!pmi)
+			continue;
+
+		// Submodels that can't move only change pose when set directly, which updates their previous pose right away
+		const auto pm = model_get(pmi->model_num);
+		for (int i = 0; i < pm->n_models; ++i) {
+			if (pm->submodel[i].flags[Model::Submodel_flags::Can_move]) {
+				pmi->submodel[i].canonical_prev_orient = pmi->submodel[i].canonical_orient;
+				pmi->submodel[i].canonical_prev_offset = pmi->submodel[i].canonical_offset;
+			}
+		}
+	}
+}
+
+void model_set_submodel_can_move(polymodel* pm, int submodel_num)
+{
+	auto sm = &pm->submodel[submodel_num];
+	sm->flags.set(Model::Submodel_flags::Can_move);
+
+	// Can_move covers moving because of a parent, too
+	for (int child = sm->first_child; child >= 0; child = pm->submodel[child].next_sibling)
+		model_set_submodel_can_move(pm, child);
 }
 
 // Returns zero is x1,y1,x2,y2 are valid
@@ -4021,9 +4289,31 @@ int subobj_find_2d_bound(float radius ,matrix * /*orient*/, vec3d * pos,int *x1,
 	return 0;
 }
 
+int submodel_find_destroyed_form(int model_num, const char *name_stem)
+{
+	const auto pm = model_get(model_num);
+	Assertion(pm, "model_num must be valid!");
+
+	SCP_string destroyed_name(name_stem);
+	destroyed_name += "-destroyed";
+
+	return find_item_with_string(pm->submodel.get(), i2sz(pm->n_models), &bsp_info::name, destroyed_name);
+}
+
+bool submodel_is_destroyed_form(const char *name)
+{
+	constexpr auto suffix = "-destroyed";
+	constexpr auto suffix_len = std::char_traits<char>::length(suffix);
+
+	auto len = strlen(name);
+	if (len <= suffix_len)
+		return false;
+
+	return stricmp(name + len - suffix_len, suffix) == 0;
+}
 
 // Given a rotating submodel, find the local and world axes of rotation.
-void model_get_rotating_submodel_axis(vec3d *model_axis, vec3d *world_axis, const polymodel *pm, const polymodel_instance *pmi, int submodel_num, matrix *objorient)
+void model_get_rotating_submodel_axis(vec3d *model_axis, vec3d *world_axis, const polymodel *pm, const polymodel_instance *pmi, int submodel_num, const matrix *objorient)
 {
 	Assert(pm->id == pmi->model_num);
 	bsp_info *sm = &pm->submodel[submodel_num];
@@ -4036,8 +4326,6 @@ void model_get_rotating_submodel_axis(vec3d *model_axis, vec3d *world_axis, cons
 // Normalize the submodel angle and convert float angle to angles struct
 void submodel_canonicalize_rotation(bsp_info *sm, submodel_instance *smi, bool clamp)
 {
-	smi->canonical_prev_orient = smi->canonical_orient;
-
 	if (clamp)
 	{
 		// normalize the angle so that we are within a valid range:
@@ -4085,10 +4373,8 @@ void submodel_canonicalize_rotation(bsp_info *sm, submodel_instance *smi, bool c
 // Convert float displacement to vector, but no normalization (clamping) is needed
 void submodel_canonicalize_translation(bsp_info *sm, submodel_instance *smi)
 {
-	smi->canonical_prev_offset = smi->canonical_offset;
-
 	// get the vector
-	switch (sm->rotation_axis_id)
+	switch (sm->translation_axis_id)
 	{
 		case MOVEMENT_AXIS_X:
 			vm_vec_copy_scale(&smi->canonical_offset, &vmd_x_vector, smi->cur_offset);
@@ -4124,9 +4410,6 @@ void submodel_stepped_rotate(model_subsystem *psub, submodel_instance *smi)
 		smi->stepped_rotation_started = _timestamp();
 
 	float elapsed_time = timestamp_since(smi->stepped_rotation_started) / static_cast<float>(MILLISECONDS_PER_SECOND);
-
-	// save last angles
-	smi->prev_angle = smi->cur_angle;
 
 	// angular displacement of one step
 	float step_size = (PI2 / psub->stepped_rotation->num_steps);
@@ -4195,9 +4478,6 @@ void submodel_stepped_translate(model_subsystem *psub, submodel_instance *smi)
 		smi->stepped_translation_started = _timestamp();
 
 	float elapsed_time = timestamp_since(smi->stepped_translation_started) / static_cast<float>(MILLISECONDS_PER_SECOND);
-
-	// save last offset
-	smi->prev_offset = smi->cur_offset;
 
 	// linear displacement of one step
 	float step_size = psub->stepped_translation->step_distance;
@@ -4271,9 +4551,7 @@ void submodel_look_at(polymodel *pm, polymodel_instance *pmi, int submodel_num)
 	Assert(sm->rotation_type == MOVEMENT_TYPE_INTRINSIC);
 	Assert(sm->look_at_submodel >= 0);
 
-	// save last angles
-	smi->prev_angle = smi->cur_angle;
-	smi->canonical_prev_orient = smi->canonical_orient;
+	const float old_angle = smi->cur_angle;
 
 	//------------
 	// Calculate the destination point in world coordinates
@@ -4309,8 +4587,8 @@ void submodel_look_at(polymodel *pm, polymodel_instance *pmi, int submodel_num)
 
 	// calculate turn rate
 	// (try to avoid a one-frame dramatic spike in the turn rate if the angle passes 0.0 or PI2)
-	if (abs(smi->cur_angle - smi->prev_angle) < PI)
-		smi->current_turn_rate = smi->desired_turn_rate = (smi->cur_angle - smi->prev_angle) / flFrametime;
+	if (std::abs(smi->cur_angle - old_angle) < PI)
+		smi->current_turn_rate = smi->desired_turn_rate = (smi->cur_angle - old_angle) / flFrametime;
 
 	// and now set the other submodel fields
 	submodel_canonicalize_rotation(sm, smi, true);
@@ -4347,11 +4625,8 @@ void submodel_translate(model_subsystem *psub, submodel_instance *smi)
 }
 
 // Helper function for both rotation and translation
-void submodel_movement_calc(float &prev_value, float &cur_value, float &current_rate, float desired_rate, float accel, bool instant_accel)
+void submodel_movement_calc(float &cur_value, float &current_rate, float desired_rate, float accel, bool instant_accel)
 {
-	// save last value
-	prev_value = cur_value;
-
 	float delta;
 
 	if (instant_accel) {
@@ -4385,13 +4660,13 @@ void submodel_movement_calc(float &prev_value, float &cur_value, float &current_
 }
 void submodel_rotate(bsp_info *sm, submodel_instance *smi)
 {
-	submodel_movement_calc(smi->prev_angle, smi->cur_angle, smi->current_turn_rate, smi->desired_turn_rate, smi->turn_accel, sm->flags[Model::Submodel_flags::Instant_rotate_accel]);
+	submodel_movement_calc(smi->cur_angle, smi->current_turn_rate, smi->desired_turn_rate, smi->turn_accel, sm->flags[Model::Submodel_flags::Instant_rotate_accel]);
 	submodel_canonicalize_rotation(sm, smi, true);
 }
 
 void submodel_translate(bsp_info *sm, submodel_instance *smi)
 {
-	submodel_movement_calc(smi->prev_offset, smi->cur_offset, smi->current_shift_rate, smi->desired_shift_rate, smi->shift_accel, sm->flags[Model::Submodel_flags::Instant_translate_accel]);
+	submodel_movement_calc(smi->cur_offset, smi->current_shift_rate, smi->desired_shift_rate, smi->shift_accel, sm->flags[Model::Submodel_flags::Instant_translate_accel]);
 	submodel_canonicalize_translation(sm, smi);
 }
 
@@ -4440,6 +4715,10 @@ bool model_rotate_gun(const object *objp, const polymodel *pm, const polymodel_i
 		vm_vec_sub(&dir, &planar_dst, &world_pos);
 		vm_vec_normalize(&dir);
 		desired_base_angle = vm_vec_delta_ang_norm(&rotated_vec, &dir, &world_axis);
+		// for ventral turrets without custom matrixes
+		if (vm_vec_dot(&base_sm->frame_of_reference.vec.uvec, &turret->turret_norm) < 0.0f) {
+			desired_base_angle = PI + desired_base_angle;
+		}
 
 		//------------
 		// Pretend the base is pointing directly at the target
@@ -4702,7 +4981,7 @@ void model_instance_global_to_local_point(vec3d* outpnt, const vec3d* mpnt, cons
 	constexpr int preallocatedStackDepth = 5;
 	std::tuple<const matrix*, const vec3d*, const vec3d*> preallocatedStack[preallocatedStackDepth];
 
-	auto submodelStack = pm->submodel[submodel_num].depth <= preallocatedStackDepth ? preallocatedStack : new std::tuple<const matrix*, const vec3d*, const vec3d*>[pm->submodel[submodel_num].depth];
+	auto submodelStack = submodel_num < 0 || pm->submodel[submodel_num].depth <= preallocatedStackDepth ? preallocatedStack : new std::tuple<const matrix*, const vec3d*, const vec3d*>[pm->submodel[submodel_num].depth];
 	int stackCounter = 0;
 
 	int mn = submodel_num;
@@ -4739,7 +5018,7 @@ void model_instance_global_to_local_point(vec3d* outpnt, const vec3d* mpnt, cons
 
 	*outpnt = resultPnt;
 
-	if (pm->submodel[submodel_num].depth > preallocatedStackDepth)
+	if (submodel_num >= 0 && pm->submodel[submodel_num].depth > preallocatedStackDepth)
 		delete[] submodelStack;
 }
 
@@ -4755,7 +5034,7 @@ void model_instance_global_to_local_dir(vec3d* out_dir, const vec3d* in_dir, con
 	constexpr int preallocatedStackDepth = 5;
 	const matrix* preallocatedStack[preallocatedStackDepth];
 
-	auto submodelStack = pm->submodel[submodel_num].depth <= preallocatedStackDepth ? preallocatedStack : new const matrix*[pm->submodel[submodel_num].depth];
+	auto submodelStack = submodel_num < 0 || pm->submodel[submodel_num].depth <= preallocatedStackDepth ? preallocatedStack : new const matrix*[pm->submodel[submodel_num].depth];
 	int stackCounter = 0;
 
 	int mn = submodel_num;
@@ -4784,7 +5063,7 @@ void model_instance_global_to_local_dir(vec3d* out_dir, const vec3d* in_dir, con
 
 	*out_dir = resultDir;
 
-	if (pm->submodel[submodel_num].depth > preallocatedStackDepth)
+	if (submodel_num >= 0 && pm->submodel[submodel_num].depth > preallocatedStackDepth)
 		delete[] submodelStack;
 }
 
@@ -4794,7 +5073,7 @@ void model_instance_global_to_local_point_orient(vec3d* outpnt, matrix* outorien
 	constexpr int preallocatedStackDepth = 5;
 	std::tuple<const matrix*, const vec3d*, const vec3d*> preallocatedStack[preallocatedStackDepth];
 
-	auto submodelStack = pm->submodel[submodel_num].depth <= preallocatedStackDepth ? preallocatedStack : new std::tuple<const matrix*, const vec3d*, const vec3d*>[pm->submodel[submodel_num].depth];
+	auto submodelStack = submodel_num < 0 || pm->submodel[submodel_num].depth <= preallocatedStackDepth ? preallocatedStack : new std::tuple<const matrix*, const vec3d*, const vec3d*>[pm->submodel[submodel_num].depth];
 	int stackCounter = 0;
 
 	int mn = submodel_num;
@@ -4829,7 +5108,7 @@ void model_instance_global_to_local_point_orient(vec3d* outpnt, matrix* outorien
 	*outpnt = resultPnt;
 	*outorient = resultMat;
 
-	if (pm->submodel[submodel_num].depth > preallocatedStackDepth)
+	if (submodel_num >= 0 && pm->submodel[submodel_num].depth > preallocatedStackDepth)
 		delete[] submodelStack;
 }
 
@@ -4846,6 +5125,7 @@ void model_get_moving_submodel_list(SCP_vector<int> &submodel_vector, const obje
 	
 	int model_instance_num;
 	int model_num;
+
 	if (objp->type == OBJ_SHIP) {
 		model_instance_num = Ships[objp->instance].model_instance_num;
 		model_num = Ship_info[Ships[objp->instance].ship_info_index].model_num;
@@ -4862,7 +5142,7 @@ void model_get_moving_submodel_list(SCP_vector<int> &submodel_vector, const obje
 		if (model_instance_num < 0) {
 			return;
 		}
-		model_num = Asteroid_info[Asteroids[objp->instance].asteroid_type].model_num[Asteroids[objp->instance].asteroid_subtype];
+		model_num = Asteroid_info[Asteroids[objp->instance].asteroid_type].subtypes[Asteroids[objp->instance].asteroid_subtype].model_number;
 	}
 	else {
 		return;
@@ -4879,18 +5159,17 @@ void model_get_moving_submodel_list(SCP_vector<int> &submodel_vector, const obje
 		const auto& child_submodel = pm->submodel[submodel];
 		const auto& child_submodel_instance = pmi->submodel[submodel];
 
-		// Don't check it or its children if it is destroyed or it is a replacement (non-moving)
-		if (child_submodel.flags[Model::Submodel_flags::No_collisions] || child_submodel_instance.blown_off || child_submodel.i_replace != -1) {
+		// Don't check it or its children if it is destroyed or it is a replacement
+		// (we currently assume replacements are -destroyed versions of submodels that might otherwise move)
+		if (child_submodel.flags[Model::Submodel_flags::No_collisions] || child_submodel_instance.blown_off || child_submodel.prev_form != -1) {
 			skipChildren = true;
 			return;
 		}
 
 		if (child_submodel.rotation_type == MOVEMENT_TYPE_REGULAR || child_submodel.rotation_type == MOVEMENT_TYPE_INTRINSIC) {
-			float delta_angle = get_submodel_delta_angle(&child_submodel_instance);
-			isMoving |= delta_angle < MAX_SUBMODEL_COLLISION_ANGULAR_VELOCITY;
+			isMoving |= submodel_rotated_less_than(&child_submodel_instance, MAX_SUBMODEL_COLLISION_ANGULAR_VELOCITY);
 		} else if (child_submodel.translation_type == MOVEMENT_TYPE_REGULAR || child_submodel.translation_type == MOVEMENT_TYPE_INTRINSIC) {
-			float delta_shift = get_submodel_delta_shift(&child_submodel_instance);
-			isMoving |= delta_shift < MAX_SUBMODEL_COLLISION_LINEAR_VELOCITY;
+			isMoving |= submodel_shifted_less_than(&child_submodel_instance, MAX_SUBMODEL_COLLISION_LINEAR_VELOCITY);
 		} else if (child_submodel.flags[Model::Submodel_flags::Can_move]) {
 			isMoving = true;
 		}
@@ -4979,8 +5258,6 @@ void model_clear_instance(int model_num)
 		pm->maps[i].ResetToOriginal();
 	}
 	// ---- end of stuff that should be moved into model instances at some point
-
-	interp_clear_instance();
 }
 
 void model_set_submodel_instance_motion_info(bsp_info *sm, submodel_instance *smi)
@@ -5007,7 +5284,10 @@ void model_set_up_techroom_instance(ship_info *sip, int model_instance_num)
 
 	model_iterate_submodel_tree(pm, pm->detail[0], [&](int submodel, int /*level*/, bool /*isLeaf*/)
 		{
-			model_replicate_submodel_instance(pm, pmi, submodel, empty);
+			auto sm = &pm->submodel[submodel];
+
+			if (sm->flags[Model::Submodel_flags::Can_move])
+				model_replicate_submodel_instance(pm, pmi, submodel, empty);
 		});
 }
 
@@ -5028,17 +5308,21 @@ void model_replicate_submodel_instance_sub(polymodel *pm, polymodel_instance *pm
 
 	submodel_instance *smi = &pmi->submodel[submodel_num];
 	bsp_info *sm = &pm->submodel[submodel_num];
-	
-	// Set the "blown out" flags.
+
+	// Set the "blown off" flags
 	if ( flags[Ship::Subsystem_Flags::No_disappear] ) {
 		smi->blown_off = false;
 	} else if ( copy_from ) {
 		smi->blown_off = copy_from->blown_off;
 	}
 
+	// In the future, we could expand the submodel instance to have a "blown_off_index"
+	// to indicate which form is currently visible, but for now, we'll follow the retail
+	// convention of having just two forms, the second of which is opposite from the first.
+
 	if ( smi->blown_off )	{
-		if ( sm->my_replacement >= 0 && !(flags[Ship::Subsystem_Flags::No_replace]) ) {
-			auto r_smi = &pmi->submodel[sm->my_replacement];
+		if ( sm->next_form >= 0 && !(flags[Ship::Subsystem_Flags::No_replace]) ) {
+			auto r_smi = &pmi->submodel[sm->next_form];
 			r_smi->blown_off = false;
 			if ( copy_from ) {
 				r_smi->cur_angle = copy_from->cur_angle;
@@ -5059,10 +5343,10 @@ void model_replicate_submodel_instance_sub(polymodel *pm, polymodel_instance *pm
 			}
 		}
 	} else {
-		// If submodel isn't yet blown off and has a -destroyed replacement model, we prevent
-		// the replacement model from being drawn by marking it as having been blown off
-		if ( sm->my_replacement >= 0 && sm->my_replacement != submodel_num)	{
-			auto r_smi = &pmi->submodel[sm->my_replacement];
+		// If submodel isn't yet blown off and has a next form (like a -destroyed replacement model),
+		// we prevent the replacement model from being drawn by marking it as having been blown off
+		if ( sm->next_form >= 0 && sm->next_form != submodel_num)	{
+			auto r_smi = &pmi->submodel[sm->next_form];
 			r_smi->blown_off = true;
 		}
 	}
@@ -5118,7 +5402,7 @@ void model_do_intrinsic_motions(object *objp)
 	// we are handling a specific object
 	if (objp)
 	{
-		int model_instance_num = object_get_model_instance(objp);
+		int model_instance_num = object_get_model_instance_num(objp);
 		if (model_instance_num >= 0)
 		{
 			auto obj_it = Intrinsic_motions.find(model_instance_num);
@@ -5145,17 +5429,17 @@ void model_do_intrinsic_motions(object *objp)
 	}
 }
 
-void model_instance_clear_arcs(polymodel *pm, polymodel_instance *pmi)
+void model_instance_clear_arcs(const polymodel *pm, polymodel_instance *pmi)
 {
 	Assert(pm->id == pmi->model_num);
 
 	for (int i = 0; i < pm->n_models; ++i) {
-		pmi->submodel[i].num_arcs = 0;		// Turn off any electric arcing effects
+		pmi->submodel[i].electrical_arcs.clear();		// Turn off any electric arcing effects
 	}
 }
 
 // Adds an electrical arcing effect to a submodel
-void model_instance_add_arc(polymodel *pm, polymodel_instance *pmi, int sub_model_num, vec3d *v1, vec3d *v2, int arc_type, color *primary_color_1, color *primary_color_2, color *secondary_color, float width )
+void model_instance_add_arc(const polymodel *pm, polymodel_instance *pmi, int sub_model_num, const vec3d *v1, const vec3d *v2, const SCP_vector<vec3d> *persistent_arc_points, ubyte arc_type, const color *primary_color_1, const color *primary_color_2, const color *secondary_color, float width, ubyte segment_depth)
 {
 	Assert(pm->id == pmi->model_num);
 
@@ -5170,19 +5454,20 @@ void model_instance_add_arc(polymodel *pm, polymodel_instance *pmi, int sub_mode
 	if ( sub_model_num >= pm->n_models ) return;
 	auto smi = &pmi->submodel[sub_model_num];
 
-	if ( smi->num_arcs < MAX_ARC_EFFECTS )	{
-		smi->arc_type[smi->num_arcs] = (ubyte)arc_type;
-		smi->arc_pts[smi->num_arcs][0] = *v1;
-		smi->arc_pts[smi->num_arcs][1] = *v2;
+	smi->electrical_arcs.emplace_back();
+	auto &new_arc = smi->electrical_arcs.back();
 
-		if (arc_type == MARC_TYPE_SHIP || arc_type == MARC_TYPE_SCRIPTED) {
-			smi->arc_primary_color_1[smi->num_arcs] = *primary_color_1;
-			smi->arc_primary_color_2[smi->num_arcs] = *primary_color_2;
-			smi->arc_secondary_color[smi->num_arcs] = *secondary_color;
-			smi->arc_width[smi->num_arcs] = width;
-		}
+	new_arc.type = arc_type;
+	new_arc.endpoint_1 = *v1;
+	new_arc.endpoint_2 = *v2;
+	new_arc.persistent_arc_points = persistent_arc_points;
+	new_arc.segment_depth = segment_depth;
 
-		smi->num_arcs++;
+	if (arc_type == MARC_TYPE_SHIP || arc_type == MARC_TYPE_SCRIPTED) {
+		new_arc.primary_color_1 = *primary_color_1;
+		new_arc.primary_color_2 = *primary_color_2;
+		new_arc.secondary_color = *secondary_color;
+		new_arc.width = width;
 	}
 }
 
@@ -5351,6 +5636,14 @@ int model_find_bay_path(int modelnum, char *bay_path_name)
 	return -1;
 }
 
+bool model_has_hangar_bay(int modelnum)
+{
+	auto pm = model_get(modelnum);
+	Assertion(pm, "modelnum %d does not exist!", modelnum);
+
+	return ( pm->ship_bay && (pm->ship_bay->num_paths > 0) );
+}
+
 int model_create_bsp_collision_tree()
 {
 	// first find an open slot
@@ -5370,10 +5663,10 @@ int model_create_bsp_collision_tree()
 		return (int)i;
 	}
 
-	bsp_collision_tree tree;
+	bsp_collision_tree tree{};
 
 	tree.used = true;
-	Bsp_collision_tree_list.push_back(tree);
+	Bsp_collision_tree_list.push_back(std::move(tree));
 
 	return (int)(Bsp_collision_tree_list.size() - 1);
 }
@@ -5424,14 +5717,11 @@ void swap_bsp_defpoints(ubyte * p)
 	ubyte * normcount = p+20;
 	vec3d *src = vp(p+offset);
 
-	model_allocate_interp_data(nverts, n_norms);
-
 	for (n=0; n<nverts; n++ )	{
 		src->xyz.x = INTEL_FLOAT( &src->xyz.x );		//tigital
 		src->xyz.y = INTEL_FLOAT( &src->xyz.y );
 		src->xyz.z = INTEL_FLOAT( &src->xyz.z );
 
-		Interp_verts[n] = src;
 		src++;	//tigital
 
 		for (i=0; i<normcount[n]; i++){
@@ -5478,6 +5768,19 @@ void swap_bsp_tmap2poly(polymodel* pm, ubyte* p)
 {
 	uint i, nv;
 	model_tmap_vert* verts;
+	vec3d* bmin = vp(p + TMAP2_BBOX_MIN);
+	vec3d* bmax = vp(p + TMAP2_BBOX_MAX);
+	vec3d* normal = vp(p + TMAP2_NORMAL);
+
+	bmin->xyz.x = INTEL_FLOAT(&bmin->xyz.x);
+	bmin->xyz.y = INTEL_FLOAT(&bmin->xyz.y);
+	bmin->xyz.z = INTEL_FLOAT(&bmin->xyz.z);
+	bmax->xyz.x = INTEL_FLOAT(&bmax->xyz.x);
+	bmax->xyz.y = INTEL_FLOAT(&bmax->xyz.y);
+	bmax->xyz.z = INTEL_FLOAT(&bmax->xyz.z);
+	normal->xyz.x = INTEL_FLOAT(&normal->xyz.x);
+	normal->xyz.y = INTEL_FLOAT(&normal->xyz.y);
+	normal->xyz.z = INTEL_FLOAT(&normal->xyz.z);
 
 	nv = INTEL_INT(uw(p + TMAP2_NVERTS)); // tigital
 	uw(p + TMAP2_NVERTS) = nv;
@@ -5521,32 +5824,6 @@ void swap_bsp_flatpoly( polymodel * pm, ubyte * p )
 	for (i=0; i<nv*2; i++){
 		verts[i] = INTEL_SHORT( verts[i] );
 	}
-
-	if ( pm->version < 2003 )	{
-		// Set the "normal_point" part of field to be the center of the polygon
-		vec3d center_point;
-		vm_vec_zero( &center_point );
-
-		for (i=0;i<nv;i++)	{
-			vm_vec_add2( &center_point, Interp_verts[verts[i*2]] );
-		}
-
-		center_point.xyz.x /= nv;
-		center_point.xyz.y /= nv;
-		center_point.xyz.z /= nv;
-
-		*vp(p+20) = center_point;
-
-		float rad = 0.0f;
-
-		for (i=0;i<nv;i++)	{
-			float dist = vm_vec_dist( &center_point, Interp_verts[verts[i*2]] );
-			if ( dist > rad )	{
-				rad = dist;
-			}
-		}
-		fl(p+32) = rad;
-	}
 }
 
 void swap_bsp_sortnorm2(polymodel* pm, ubyte* p)
@@ -5557,8 +5834,8 @@ void swap_bsp_sortnorm2(polymodel* pm, ubyte* p)
 	w(p + 8) = frontlist;
 	w(p + 12) = backlist;
 
-	vec3d* bmin = vp(p + 8);	//tigital
-	vec3d* bmax = vp(p + 20);
+	vec3d* bmin = vp(p + 16);	//tigital
+	vec3d* bmax = vp(p + 28);
 
 	bmin->xyz.x = INTEL_FLOAT(&bmin->xyz.x);
 	bmin->xyz.y = INTEL_FLOAT(&bmin->xyz.y);
@@ -5669,6 +5946,7 @@ void swap_bsp_data( polymodel * pm, void * model_ptr )
 				Int3();		// Bad chunk type!
 			return;
 		}
+		if (end) break;
 
 		p += chunk_size;
 		chunk_type = INTEL_INT( w(p));	//tigital
@@ -5840,7 +6118,7 @@ void parse_glowpoint_table(const char *filename)
 			}
 
 			if (optional_string("$Texture:")) {
-				char glow_texture_name[32];
+				char glow_texture_name[NAME_LENGTH];
 				stuff_string(glow_texture_name, F_NAME, NAME_LENGTH);
 
 				gpo.glow_bitmap_override = true;
@@ -5857,10 +6135,18 @@ void parse_glowpoint_table(const char *filename)
 						nprintf(("Model", "Glowpoint preset %s texture num is %d\n", gpo.name, gpo.glow_bitmap));
 					}
 
-					char glow_texture_neb_name[256];
-					strncpy(glow_texture_neb_name, glow_texture_name, 256);
-					strcat(glow_texture_neb_name, "-neb");
-					gpo.glow_neb_bitmap = bm_load(glow_texture_neb_name);
+					if (strlen(glow_texture_name) > MAX_FILENAME_LEN - 4 - 1)
+					{
+						nprintf(("Model", "Texture '%s' referenced by glowpoint preset '%s' is too long for the -neb suffix!\n", glow_texture_name, gpo.name));
+						gpo.glow_neb_bitmap = -1;
+					}
+					else
+					{
+						char glow_texture_neb_name[MAX_FILENAME_LEN];
+						strcpy_s(glow_texture_neb_name, glow_texture_name);
+						strcat_s(glow_texture_neb_name, "-neb");
+						gpo.glow_neb_bitmap = bm_load(glow_texture_neb_name);
+					}
 
 					if (gpo.glow_neb_bitmap < 0)
 					{
@@ -6011,6 +6297,11 @@ void parse_glowpoint_table(const char *filename)
 
 void glowpoint_init()
 {
+	// ship_info and prop_info store indices into glowpoint_bank_overrides
+	extern bool Ships_inited;
+	extern bool Props_inited;
+	Assertion(!Ships_inited && !Props_inited, "glowpoint_init() must be called before ship_init() and prop_init()");
+
 	glowpoint_bank_overrides.clear();
 	parse_glowpoint_table("glowpoints.tbl");
 	parse_modular_table(NOX("*-gpo.tbm"), parse_glowpoint_table);
@@ -6188,8 +6479,8 @@ uint align_bsp_data(ubyte* bsp_in, ubyte* bsp_out, uint bsp_size)
 		}
 
 		//Chunk size validation, if fails change it to copy the remaining data in chain
-		auto max_size = end - bsp_in;
-		if (bsp_chunk_size > max_size) {
+		std::ptrdiff_t max_size = end - bsp_in;
+		if (static_cast<std::ptrdiff_t>(bsp_chunk_size) > max_size) {
 			Warning(LOCATION, "Invalid BSP Chunk size detected during BSP data align: Chunk Type: %d, Chunk Size: %d, Max Size: %d", bsp_chunk_type, bsp_chunk_size, static_cast<uint>(max_size));
 			bsp_chunk_size = static_cast<uint>(max_size);
 		}

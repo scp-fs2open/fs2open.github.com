@@ -14,6 +14,7 @@
 
 #include "globalincs/globals.h"
 #include "gamesnd/gamesnd.h"
+#include "mod_table/mod_table.h"
 #include "model/model.h"
 #include "ui/ui.h"
 
@@ -73,7 +74,19 @@ extern int anim_timer_start;
 void common_button_do(int i);
 
 //If new enums are added here be sure to also update the description for the API version in scripting\api\libs\ui.cpp - Mjn
-enum class commit_pressed_status { SUCCESS, GENERAL_FAIL, PLAYER_NO_WEAPONS,  NO_REQUIRED_WEAPON, NO_REQUIRED_WEAPON_MULTIPLE, BANK_GAP_ERROR, PLAYER_NO_SLOT};
+enum class commit_pressed_status { 
+	SUCCESS, 
+	GENERAL_FAIL, 
+	PLAYER_NO_WEAPONS,  
+	NO_REQUIRED_WEAPON, 
+	NO_REQUIRED_WEAPON_MULTIPLE, 
+	BANK_GAP_ERROR, 
+	PLAYER_NO_SLOT, 
+	MULTI_PLAYERS_NO_SHIPS,
+	MULTI_NOT_ALL_ASSIGNED,
+	MULTI_NO_PRIMARY,
+	MULTI_NO_SECONDARY
+};
 
 // common_select_init() performs initialization common to the briefing/ship select/weapon select
 // screens.  This includes loading/setting the palette, loading the background animation, loading
@@ -81,6 +94,7 @@ enum class commit_pressed_status { SUCCESS, GENERAL_FAIL, PLAYER_NO_WEAPONS,  NO
 void common_select_init(bool API_Access = false);
 int	common_select_do(float frametime);
 void	common_select_close();
+void	common_select_level_close();
 void	common_draw_buttons();
 void	common_check_buttons();
 void	common_check_keys(int k);
@@ -177,14 +191,16 @@ extern int Wss_num_wings_teams[MAX_TVT_TEAMS];
 //////////////////////////////////////////////
 // Weapon pool
 //////////////////////////////////////////////
-extern int Wl_pool_teams[MAX_TVT_TEAMS][MAX_WEAPON_TYPES];
-extern int *Wl_pool;
+// weapon class index -> count remaining; an absent entry means the class is not in this mission's loadout
+extern SCP_map<int, int> Wl_pool_teams[MAX_TVT_TEAMS];
+extern SCP_map<int, int> *Wl_pool;
 
 //////////////////////////////////////////////
 // Ship pool
 //////////////////////////////////////////////
-extern int Ss_pool_teams[MAX_TVT_TEAMS][MAX_SHIP_CLASSES];
-extern int *Ss_pool;
+// ship class index -> count remaining; an absent entry means the class is not in this mission's loadout
+extern SCP_map<int, int> Ss_pool_teams[MAX_TVT_TEAMS];
+extern SCP_map<int, int> *Ss_pool;
 
 //////////////////////////////////////////////
 // Saving loadout
@@ -194,11 +210,23 @@ typedef struct loadout_data
 	char				filename[MAX_FILENAME_LEN];				// mission filename
 	char				last_modified[DATE_TIME_LENGTH];	// when mission was last modified
 	wss_unit			unit_data[MAX_WSS_SLOTS];			// ship and weapon data
-	int				weapon_pool[MAX_WEAPON_TYPES];	// available weapons
-	int				ship_pool[MAX_SHIP_CLASSES];			// available ships
+	SCP_map<int, int>	weapon_pool;					// available weapons: class index -> count; absent serialized as 0
+	SCP_map<int, int>	ship_pool;						// available ships: class index -> count; absent serialized as -1 (Ss_pool's not-in-loadout sentinel)
 } loadout_data;
 
 extern loadout_data Player_loadout;
+
+struct select_effect_params {
+	int effect;                  // effect type (0 = none/rotate, 1 = FS1, 2 = FS2)
+	color fs2_grid_color;        // color of the grid in FS2 effect
+	color fs2_scanline_color;    // color of the scanlines in FS2 effect
+	int fs2_grid_density;        // density of the grid in FS2 effect
+	color fs2_wireframe_color;   // color of the model wireframe in FS2 effect
+
+	select_effect_params() : effect(2), fs2_grid_color(Default_fs2_effect_grid_color), fs2_scanline_color(Default_fs2_effect_scanline_color), fs2_grid_density(Default_fs2_effect_grid_density), fs2_wireframe_color(Default_fs2_effect_wireframe_color)
+	{
+	}
+};
 
 void wss_save_loadout();
 void wss_maybe_restore_loadout();
@@ -209,8 +237,9 @@ int store_wss_data(ubyte *data, const unsigned int max_size, interface_snd_id so
 int restore_wss_data(ubyte *data);
 
 class ship_info;
-void draw_model_icon(int model_id, int flags, float closeup_zoom, int x1, int x2, int y1, int y2, ship_info* sip = NULL, int resize_mode = GR_RESIZE_FULL, const vec3d *closeup_pos = &vmd_zero_vector);
-void draw_model_rotating(model_render_params *render_info, int model_id, int x1, int y1, int x2, int y2, float *rotation_buffer, vec3d *closeup_pos=NULL, float closeup_zoom = .65f, float rev_rate = REVOLUTION_RATE, int flags = MR_AUTOCENTER | MR_NO_FOGGING, int resize_mode=GR_RESIZE_FULL, int effect = 2);
+struct weapon_info;
+void draw_model_icon(int model_id, uint64_t flags, int x1, int x2, int y1, int y2, ship_info* sip = nullptr, weapon_info* wip = nullptr, float zoom_multiplier = 1.0f, int resize_mode = GR_RESIZE_FULL);
+void draw_model_rotating(model_render_params *render_info, int ship_class, int model_id, int x1, int y1, int x2, int y2, float *rotation_buffer, const vec3d *closeup_pos=nullptr, float closeup_zoom = .65f, float rev_rate = REVOLUTION_RATE, uint64_t flags = MR_AUTOCENTER | MR_NO_FOGGING, int resize_mode=GR_RESIZE_FULL, select_effect_params effect_params = select_effect_params{});
 
 void common_set_team_pointers(int team);
 void common_reset_team_pointers();

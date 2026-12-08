@@ -19,11 +19,13 @@
 
 class ship_subsys;
 class ship;
+struct prop;
 class waypoint_list;
 class object;
 class waypoint;
 class p_object;
 struct ship_obj;
+class gamesnd_id;
 
 // bumped to 30 by Goober5000
 #define	OPERATOR_LENGTH	30  // if this ever exceeds TOKEN_LENGTH, let JasonH know!
@@ -38,6 +40,7 @@ enum sexp_opf_t : int {
 	OPF_BOOL,
 	OPF_NUMBER,
 	OPF_SHIP,
+	OPF_PROP,
 	OPF_WING,
 	OPF_SUBSYSTEM,
 	OPF_POINT,						// either a 3d point in space, or a waypoint name
@@ -54,11 +57,12 @@ enum sexp_opf_t : int {
 	OPF_SHIP_POINT,					// a waypoint or a ship
 	OPF_GOAL_NAME,					// name of goal (or maybe event?) from a mission
 	OPF_SHIP_WING,					// either a ship or wing name (they don't conflict)
+	OPF_SHIP_PROP,                  // either a ship or a prop
 	OPF_SHIP_WING_WHOLETEAM,		// Karajorma - Ship, wing or an entire team's worth of ships
 	OPF_SHIP_WING_SHIPONTEAM_POINT,	// name of a ship, wing, any ship on a team, or a point
 	OPF_SHIP_WING_POINT,
 	OPF_SHIP_WING_POINT_OR_NONE,	// WMC - Ship, wing, point or none
-	OPF_SHIP_TYPE,					// type of ship (fighter/bomber/etc)
+	OPF_SHIP_TYPE,					// type of ship (fighter/bomber/etc)... NOTE: the type "fighter/bomber" is allowed even though it's not a real ship type; SEXPs must account for this
 	OPF_KEYPRESS,					// a default key
 	OPF_EVENT_NAME,					// name of an event
 	OPF_AI_ORDER,					// a squadmsg order player can give to a ship
@@ -66,6 +70,7 @@ enum sexp_opf_t : int {
 	OPF_MEDAL_NAME,					// name of medals
 	OPF_WEAPON_NAME,				// name of a weapon
 	OPF_SHIP_CLASS_NAME,			// name of a ship class
+	OPF_PROP_CLASS_NAME,            // name of a prop class
 	OPF_CUSTOM_HUD_GAUGE,			// name of custom HUD gauge
 	OPF_HUGE_WEAPON,				// name of a secondary bomb type weapon
 	OPF_SHIP_NOT_PLAYER,			// a ship, but not a player ship
@@ -134,7 +139,8 @@ enum sexp_opf_t : int {
 	OPF_TRANSLATING_SUBSYSTEM,		// Goober5000 - a translating subsystem
 	OPF_ANY_HUD_GAUGE,				// Goober5000 - both custom and builtin
 	OPF_WING_FLAG,					// Goober5000 - The name of a wing flag
-	OPF_ASTEROID_DEBRIS,			// MjnMixael - Debris types as defined in asteroids.tbl
+	OPF_ASTEROID_TYPES,				// MjnMixael - Asteroids from asteroids.tbl, asteroid types only
+	OPF_DEBRIS_TYPES,				// MjnMixael - Asteroids from asteroids.tbl, debris types only
 	OPF_WING_FORMATION,				// Goober5000 - as defined in ships.tbl
 	OPF_MOTION_DEBRIS,				// MjnMixael - Motion debris types as defined in stars.tbl
 	OPF_TURRET_TYPE,				// MjnMixael - Turret types as defined in aiturret.cpp
@@ -143,6 +149,7 @@ enum sexp_opf_t : int {
 	OPF_LUA_GENERAL_ORDER,          // MjnMixael - General orders as defined in sexps.tbl
 	OPF_CHILD_LUA_ENUM,			    // MjnMixael - Used to let Lua Enums reference Enums
 	OPF_MISSION_CUSTOM_STRING,      // MjnMixael - The custom strings as defined in FRED
+	OPF_MESSAGE_TYPE,      // naomimyselfandi - A message type (Attack Target et al.)
 
 	//Must always be at the end of the list
 	First_available_opf_id
@@ -244,6 +251,7 @@ enum : int {
 	CHANGE_SUBCATEGORY_CONTAINERS,
 	CHANGE_SUBCATEGORY_OTHER,
 	STATUS_SUBCATEGORY_MISSION,
+	STATUS_SUBCATEGORY_CUTSCENES,
 	STATUS_SUBCATEGORY_PLAYER,
 	STATUS_SUBCATEGORY_MULTIPLAYER,
 	STATUS_SUBCATEGORY_SHIP_STATUS,
@@ -313,6 +321,7 @@ enum : int {
 	OP_PERFORM_ACTIONS_BOOL_FIRST,	// Goober5000
 	OP_PERFORM_ACTIONS_BOOL_LAST,	// Goober5000
 	OP_HAS_TIME_ELAPSED_MSECS,	// Goober5000
+	OP_IS_TRUE_FOR_DURATION,	// Goober5000
 
 	// OP_CATEGORY_GOAL_EVENT
 	
@@ -349,9 +358,11 @@ enum : int {
 	OP_DESTROYED_DEPARTED_DELAY,
 	OP_PERCENT_SHIPS_DISARMED,	// Goober5000
 	OP_PERCENT_SHIPS_DISABLED,	// Goober5000
+
 	OP_PERCENT_SHIPS_ARRIVED,	// FUBAR-BDHR
 	OP_NAV_IS_VISITED,	// Kazan
 	OP_WAS_DESTROYED_BY_DELAY,	// WCS
+	OP_PERCENT_SHIPS_SCANNED,	// Goober5000
 	
 	// OP_CATEGORY_TIME
 	
@@ -413,14 +424,15 @@ enum : int {
 	OP_NUM_SHIPS_IN_BATTLE,	// phreak
 	OP_CURRENT_SPEED, // WMCoolmon
 	OP_IS_IFF,	// Goober5000
+	OP_IS_SPECIES,	// Goober5000
 	OP_NUM_WITHIN_BOX,	// WMCoolmon
 	OP_SCRIPT_EVAL_NUM, // WMCoolmon
 	OP_SCRIPT_EVAL_STRING, // WMCoolmon
 	OP_NUM_SHIPS_IN_WING,	// Karajorma
 	OP_GET_PRIMARY_AMMO, // Karajorma
 	OP_GET_SECONDARY_AMMO, // Karajorma
+
 	OP_NUM_ASSISTS, // Karajorma
-	
 	OP_SHIP_SCORE, // Karajorma
 	OP_SHIP_DEATHS, // Karajorma
 	OP_RESPAWNS_LEFT, // Karajorma
@@ -431,7 +443,6 @@ enum : int {
 	OP_PRIMARY_FIRED_SINCE, // Karajorma
 	OP_SECONDARY_FIRED_SINCE, // Karajorma
 	OP_CUTSCENES_GET_FOV, // Echelon9
-	OP_GET_THROTTLE_SPEED, // Karajorma
 	OP_HITS_LEFT_SUBSYSTEM_GENERIC, // Goober5000
 	OP_HITS_LEFT_SUBSYSTEM_SPECIFIC, // Goober5000
 	OP_GET_OBJECT_PITCH,	// Goober5000
@@ -453,12 +464,14 @@ enum : int {
 	OP_IS_IN_BOX, // Sushi
 	OP_IS_IN_MISSION, // Goober5000
 	OP_ARE_SHIP_FLAGS_SET, // Karajorma
+	OP_ARE_WING_FLAGS_SET, // Goober5000
+
+	OP_GET_THROTTLE_SPEED, // Karajorma
+	OP_HAS_ARMOR_TYPE, // MjnMixael
 	OP_TURRET_GET_PRIMARY_AMMO, // DahBlount, part of the turret ammo code
+	OP_TURRET_GET_SECONDARY_AMMO,	// DahBlount, part of the turret ammo code
 	OP_TURRET_HAS_PRIMARY_WEAPON,      // MjnMixael
 	OP_TURRET_HAS_SECONDARY_WEAPON, // MjnMixael
-	OP_HAS_ARMOR_TYPE, // MjnMixael
-	
-	OP_TURRET_GET_SECONDARY_AMMO,	// DahBlount, part of the turret ammo code
 	OP_IS_DOCKED,	// Goober5000
 	OP_IS_IN_TURRET_FOV,	// Goober5000
 	OP_GET_HOTKEY, // wookieejedi
@@ -469,16 +482,16 @@ enum : int {
 	OP_SCRIPT_EVAL_BOOL, // Goober5000
 	OP_IS_CONTAINER_EMPTY,	// Karajorma/jg18
 	OP_GET_CONTAINER_SIZE,	// Karajorma/jg18
+
 	OP_LIST_HAS_DATA,	// Karajorma/jg18
 	OP_LIST_DATA_INDEX,	// Karajorma/jg18
 	OP_MAP_HAS_KEY,	// Karajorma/jg18
 	OP_MAP_HAS_DATA_ITEM,	// Karajorma/jg18
 	OP_ANGLE_FVEC_TARGET, // Lafiel
-	
-	OP_ARE_WING_FLAGS_SET, // Goober5000
 	OP_IS_SHIP_EMP_ACTIVE,	// MjnMixael
 	OP_PLAYER_IS_CHEATING_BASTARD,	// The E
 	OP_TURRET_FIRED_SINCE,	// Asteroth
+	OP_GET_SUPERNOVA_STAGE, // Goober5000
 	
 	// OP_CATEGORY_CONDITIONAL
 	// conditional sexpressions
@@ -526,6 +539,7 @@ enum : int {
 	OP_SET_SUBSYSTEM_STRNGTH,
 	OP_PROTECT_SHIP,
 	OP_SEND_MESSAGE,
+	OP_SEND_BUILTIN_MESSAGE,
 	OP_SELF_DESTRUCT,
 	OP_CLEAR_GOALS,
 	OP_ADD_GOAL,
@@ -585,6 +599,7 @@ enum : int {
 	OP_CARGO_NO_DEPLETE,
 	OP_SET_SPECIAL_WARPOUT_NAME,
 	OP_SHIP_VANISH,
+	OP_PROP_VANISH, // MjnMixael
 	OP_SHIELDS_ON,	//-Sesquipedalian
 	OP_SHIELDS_OFF,	//-Sesquipedalian
 	
@@ -639,24 +654,29 @@ enum : int {
 	OP_ROTATING_SUBSYS_SET_TURN_TIME,	// Goober5000
 	OP_PLAYER_USE_AI,	// Goober5000
 	OP_PLAYER_NOT_USE_AI,	// Goober5000
-	
+	OP_SET_PLAYER_TARGET, // LuytenKy
+	OP_CLEAR_PLAYER_TARGET, // LuytenKy
+
 	OP_HUD_DISABLE_EXCEPT_MESSAGES,	// Goober5000
 	OP_FORCE_JUMP,	// Goober5000
 	OP_HUD_SET_TEXT, //WMC
+	OP_HUD_SET_XSTR,
 	OP_HUD_SET_TEXT_NUM, //WMC
 	OP_HUD_SET_COORDS, //WMC
 	OP_HUD_SET_FRAME, //WMC
 	OP_HUD_SET_COLOR, //WMC
+	OP_HUD_RESET_COLOR, // Goober5000
 	OP_HUD_SET_MAX_TARGETING_RANGE, // Goober5000
 	OP_SHIP_TAG, // Goober5000
 	OP_SHIP_UNTAG, // Goober5000
 	OP_SHIP_CHANGE_ALT_NAME,	// Goober5000
+	OP_SHIP_CHANGE_DISPLAY_NAME,
 	OP_SCRAMBLE_MESSAGES,	// phreak
 	OP_UNSCRAMBLE_MESSAGES,	// phreak
 	OP_CUTSCENES_SET_CUTSCENE_BARS,	// WMC
 	OP_CUTSCENES_UNSET_CUTSCENE_BARS,	// WMC
+
 	OP_CUTSCENES_FADE_IN,	// WMC
-	
 	OP_CUTSCENES_FADE_OUT,	// WMC
 	OP_CUTSCENES_SET_CAMERA_POSITION,	// WMC
 	OP_CUTSCENES_SET_CAMERA_FACING,	// WMC
@@ -669,6 +689,7 @@ enum : int {
 	OP_CUTSCENES_SET_TIME_COMPRESSION,	// WMC
 	OP_CUTSCENES_RESET_TIME_COMPRESSION,	// WMC
 	OP_CUTSCENES_FORCE_PERSPECTIVE,	// WMC
+	OP_ALLOW_PHOTO_MODE,
 	OP_JUMP_NODE_SET_JUMPNODE_NAME,	// CommanderDJ
 	OP_JUMP_NODE_SET_JUMPNODE_DISPLAY_NAME,
 	OP_JUMP_NODE_SET_JUMPNODE_COLOR,	// WMC
@@ -678,8 +699,10 @@ enum : int {
 	OP_JUMP_NODE_HIDE_JUMPNODE,	// WMC
 	OP_SHIP_GUARDIAN_THRESHOLD,	// Goober5000
 	OP_SHIP_SUBSYS_GUARDIAN_THRESHOLD,	// Goober5000
+	OP_SET_GUARD_RANGE, //MjnMixael + The Force
 	OP_SET_SKYBOX_MODEL, // taylor
 	OP_SHIP_CREATE,
+	OP_PROP_CREATE,     // MjnMixael
 	OP_WEAPON_CREATE,	// Goober5000
 	OP_SET_OBJECT_SPEED_X, // Deprecated by wookieejedi
 	OP_SET_OBJECT_SPEED_Y, // Deprecated by wookieejedi
@@ -691,7 +714,10 @@ enum : int {
 	OP_REMOVE_SUN_BITMAP,
 	OP_NEBULA_CHANGE_STORM,
 	OP_NEBULA_TOGGLE_POOF,
+	OP_NEBULA_SET_POOFS,
 	OP_NEBULA_FADE_POOF,
+	OP_NEBULA_FADE_POOFS,
+	OP_VOLUMETRICS_TOGGLE,
 	
 	OP_TURRET_CHANGE_WEAPON,
 	OP_TURRET_SET_TARGET_ORDER,
@@ -713,6 +739,7 @@ enum : int {
 	OP_LOCK_SECONDARY_WEAPON, // Karajorma
 	OP_UNLOCK_SECONDARY_WEAPON, // Karajorma
 	OP_SET_CAMERA_SHUDDER,	// Goober5000
+	OP_SET_FRIENDLY_DAMAGE_CAPS, // Kestrellius
 	OP_ALLOW_TREASON, // Karajorma
 	OP_SHIP_COPY_DAMAGE,	// Goober5000
 	OP_CHANGE_SUBSYSTEM_NAME,	// Karajorma
@@ -867,11 +894,13 @@ enum : int {
 	OP_TURRET_SET_INACCURACY,	// Asteroth
 	
 	OP_REPLACE_TEXTURE,	// Lafiel
+	OP_REPLACE_TEXTURE_SKYBOX,	// Lafiel
 	OP_NEBULA_CHANGE_FOG_COLOR,	// Asteroth
 	OP_SET_ALPHA_MULT,	// Lafiel
 	OP_DESTROY_INSTANTLY_WITH_DEBRIS,	// Asteroth
 	OP_TRIGGER_ANIMATION_NEW,	// Lafiel
 	OP_UPDATE_MOVEABLE,	// Lafiel
+	OP_ADVANCE_MOVEABLE, // Lafiel
 	OP_NAV_SET_COLOR, 	// Goober5000
 	OP_NAV_SET_VISITED_COLOR, 	// Goober5000
 	OP_CONTAINER_ADD_TO_LIST,	// Karajorma/jg18
@@ -903,10 +932,17 @@ enum : int {
 	OP_VALIDATE_GENERAL_ORDERS,		// MjnMixael
 	OP_USED_CHEAT,	// Kiloku
 	OP_SET_ASTEROID_FIELD,	// MjnMixael
-
 	OP_SET_DEBRIS_FIELD,	// MjnMixael
+	OP_CONFIG_ASTEROID_FIELD,  // MjnMixael
+	OP_CONFIG_DEBRIS_FIELD,  // MjnMixael
+	OP_CONFIG_FIELD_TARGETS,  // MjnMixael
 	OP_SET_MOTION_DEBRIS,   // MjnMixael
 	OP_GOOD_PRIMARY_TIME,	// plieblang
+	OP_SET_SKYBOX_ALPHA,	// Goober5000
+	OP_NEBULA_SET_RANGE,	// Goober5000
+	OP_SET_SQUADRON_WINGS,	// Goober5000
+	OP_SET_LIGHTSHAFTS_OVERRIDE,	// Dustinspace217
+	OP_TURRET_PROTECT_SUBSYSTEM,	// Dustinspace217
 	
 	// OP_CATEGORY_AI
 	// defined for AI goals
@@ -930,12 +966,15 @@ enum : int {
 	OP_AI_PLAY_DEAD,
 	OP_AI_IGNORE_NEW,	// Goober5000
 	OP_AI_FORM_ON_WING, // The E
-	OP_AI_CHASE_SHIP_CLASS,	// Goober5000
+	OP_AI_CHASE_SHIP_CLASS, // Goober5000
+	OP_AI_CHASE_SHIP_TYPE,	// LuytenKy
 	OP_AI_PLAY_DEAD_PERSISTENT,	// Goober5000
 	OP_AI_FLY_TO_SHIP,	// Goober5000
 	OP_AI_REARM_REPAIR,	// Goober5000
 	OP_AI_DISABLE_SHIP_TACTICAL,	// Goober5000
 	OP_AI_DISARM_SHIP_TACTICAL,	// Goober5000
+	OP_AI_DESTROY_TURRET_TYPE,
+	OP_AI_DESTROY_TURRET_TYPE_ON_SHIP,
 
 	// OP_CATEGORY_UNLISTED
 	
@@ -1000,8 +1039,8 @@ enum : int {
 #define SEXP_HULL_STRING			"Hull"
 #define SEXP_SIM_HULL_STRING		"Simulated Hull"
 #define SEXP_SHIELD_STRING			"Shields"
-#define SEXP_ALL_ENGINES_STRING		"<all engines>"
-#define SEXP_ALL_TURRETS_STRING		"<all turrets>"
+#define SEXP_ALL_GENERIC_SUBSYSTEM_STRING	"<all %s>"
+#define SEXP_ALL_SUBSYSTEMS_STRING			"<all subsystems>"
 #define SEXP_ARGUMENT_STRING		"<argument>"
 #define SEXP_NONE_STRING			"<none>"
 #define SEXP_ANY_STRING				"<any string>"
@@ -1079,7 +1118,7 @@ enum class sexp_mode
 #define SEXP_ATOM				2
 
 // flags for sexpressions -- masked onto the end of the type field
-#define SEXP_FLAG_PERSISTENT				(1<<31)		// should this sexp node be persistant across missions
+#define SEXP_FLAG_PERSISTENT				(1<<31)		// should this sexp node be kept across missions, i.e. not freed -- note, NOT the same as variable/container persistence
 #define SEXP_FLAG_VARIABLE					(1<<30)
 
 // sexp variable definitions
@@ -1103,6 +1142,18 @@ enum class sexp_mode
 #define SEXP_VARIABLE_NETWORK				(1<<28)
 #define SEXP_VARIABLE_SAVE_TO_PLAYER_FILE	(1<<27)
 
+// There are three types of persistence for variables and containers:
+// 1. No persistence: the value is only kept for the duration of a mission's gameplay
+// 2. Campaign-persistence: the value is scoped to a campaign, and has no value outside the campaign
+// 3. Player-persistence: the value is scoped to the player/pilot file, and can be referenced in any campaign
+// And there are two ways that persistent variables/containers are saved:
+// 1. When the mission progresses with an outcome that is "accepted" by the player
+// 2. When the mission closes in any way (progress, quit, restart)
+// So, there can be four combinations of persistence (campaign/player times progress/close).  When persistent variables
+// were first implemented, there was an assumption that player-persistence implied save-on-close, and that
+// campaign-persistence implied save-on-progress, and the original mission parsing code reflects that.  But after the
+// 2018 rework, either type can be used with either save.  The 2018 rework also introduced new terminology:
+// "eternal" means player-persistent, and "non-eternal" means campaign-persistent.
 #define SEXP_VARIABLE_IS_PERSISTENT (SEXP_VARIABLE_SAVE_ON_MISSION_PROGRESS|SEXP_VARIABLE_SAVE_ON_MISSION_CLOSE)
 
 #define BLOCK_EXP_SIZE					6
@@ -1156,19 +1207,23 @@ enum sexp_error_check
 
 	SEXP_CHECK_NONOP_ARGS,              // non-operator has arguments
 	SEXP_CHECK_OP_EXPECTED,             // operator expected, but found data instead
+	SEXP_CHECK_DATA_EXPECTED,           // data expected, but found operator instead
 	SEXP_CHECK_UNKNOWN_OP,              // unrecognized operator
 	SEXP_CHECK_TYPE_MISMATCH,           // return type or data type mismatch
-	SEXP_CHECK_BAD_ARG_COUNT,           // argument count in incorrect
+	SEXP_CHECK_BAD_ARG_COUNT,           // argument count is incorrect
+	SEXP_CHECK_BAD_ARG_COUNT_BENIGN,    // ditto, but don't prevent the mission from loading
 	SEXP_CHECK_UNKNOWN_TYPE,            // unrecognized return type of data type
 
 	SEXP_CHECK_INVALID_NUM = 101,       // number is not valid
 	SEXP_CHECK_INVALID_SHIP,            // invalid ship name
+	SEXP_CHECK_INVALID_PROP,            // invalid prop name
 	SEXP_CHECK_INVALID_WING,            // invalid wing name
 	SEXP_CHECK_INVALID_SUBSYS,          // invalid subsystem
 	SEXP_CHECK_INVALID_IFF,             // invalid iff string
 	SEXP_CHECK_INVALID_POINT,           // invalid point
 	SEXP_CHECK_NEGATIVE_NUM,            // negative number wasn't allowed
 	SEXP_CHECK_INVALID_SHIP_WING,       // invalid ship/wing
+	SEXP_CHECK_INVALID_SHIP_PROP,       // invalid ship/prop
 	SEXP_CHECK_INVALID_SHIP_TYPE,       // invalid ship type
 	SEXP_CHECK_UNKNOWN_MESSAGE,         // invalid message
 	SEXP_CHECK_INVALID_PRIORITY,        // invalid priority for a message
@@ -1186,6 +1241,7 @@ enum sexp_error_check
 	SEXP_CHECK_INVALID_MEDAL_NAME,
 	SEXP_CHECK_INVALID_WEAPON_NAME,
 	SEXP_CHECK_INVALID_SHIP_CLASS_NAME,
+	SEXP_CHECK_INVALID_PROP_CLASS_NAME,
 	SEXP_CHECK_INVALID_CUSTOM_HUD_GAUGE,
 	SEXP_CHECK_INVALID_JUMP_NODE,
 	SEXP_CHECK_INVALID_VARIABLE,
@@ -1228,6 +1284,7 @@ enum sexp_error_check
 	SEXP_CHECK_MISPLACED_SPECIAL_ARGUMENT,
 	SEXP_CHECK_AMBIGUOUS_GOAL_NAME,
 	SEXP_CHECK_AMBIGUOUS_EVENT_NAME,
+	SEXP_CHECK_INVALID_CONTAINER,
 	SEXP_CHECK_MISSING_CONTAINER_MODIFIER,
 	SEXP_CHECK_INVALID_LIST_MODIFIER,
 	SEXP_CHECK_WRONG_MAP_KEY_TYPE,
@@ -1253,6 +1310,9 @@ enum sexp_error_check
 	SEXP_CHECK_INVALID_SHIP_WING_WHOLETEAM,
 	SEXP_CHECK_MUST_BE_INTEGER,
 	SEXP_CHECK_INVALID_CUSTOM_STRING,
+	SEXP_CHECK_INVALID_MESSAGE_TYPE,
+	SEXP_CHECK_VARIABLE_TYPE_MISMATCH,
+	SEXP_CHECK_POTENTIAL_ISSUE,
 };
 
 
@@ -1262,10 +1322,12 @@ enum sexp_error_check
 // numbers used in special_training_check() function
 #define SPECIAL_CHECK_TRAINING_FAILURE	2000
 
-typedef struct sexp_ai_goal_link {
-	int ai_goal;
+enum ai_goal_mode : uint8_t;
+
+struct sexp_ai_goal_link {
+	ai_goal_mode ai_goal;
 	int op_code;
-} sexp_ai_goal_link;
+};
 
 
 enum class sexp_oper_type
@@ -1333,19 +1395,50 @@ struct sexp_cached_data
 	}
 };
 
-typedef struct sexp_node {
+// SEXP nodes use a Lisp-like structure where `first` is CAR (first child) and
+// `rest` is CDR (next sibling).  A sub-expression like ( op arg1 arg2 ) is
+// represented as a SEXP_LIST node whose `first` points to the operator atom,
+// with arguments chained via `rest`:
+//
+//   ListNode (SEXP_LIST, text="")
+//     first -> OpAtom (SEXP_ATOM_OPERATOR, text="op")
+//                rest -> Arg1 (SEXP_ATOM, text="arg1")
+//                          rest -> Arg2 (SEXP_ATOM, text="arg2")
+//                                    rest -> -1
+//
+// Nested sub-expressions become SEXP_LIST nodes in the rest chain:
+//
+//   ListNode (first -> OpAtom)
+//     OpAtom (rest -> InnerList)
+//       InnerList (SEXP_LIST, first -> InnerOp)
+//         InnerOp (rest -> InnerArg1 -> ...)
+//
+// The `parent` field points to the SEXP_LIST node that contains the chain.
+// All siblings in a rest chain share the same parent.  For example, OpAtom,
+// Arg1, and Arg2 above all have parent == ListNode.
+//
+// Top-level sexps (from get_sexp_main) are a special case: the outermost
+// operator and its arguments form a bare rest chain with no wrapping list
+// node, so all nodes in that chain have parent == -1.  This means parent == -1
+// is ambiguous: it could be a true root or a sibling in a top-level chain.
+// See is_sexp_top_level() for how this is handled.
+struct sexp_node
+{
 	char	text[TOKEN_LENGTH];
 	int op_index;				// the index in the Operators array for the operator at this node (or -1 if not an operator)
 	int	type;						// atom, list, or not used
 	int	subtype;					// type of atom or list?
 	int	first;					// if first parameter is sexp, index into Sexp_nodes
 	int	rest;						// index into Sexp_nodes of rest of parameters
+	int	parent;					// index into Sexp_nodes of parent node, or -1 if root/unlinked
 	int	value;					// known to be true, known to be false, or not known
 	int flags;					// Goober5000
 
-	sexp_cached_data *cache;	// Goober5000
-	int cached_variable_index;	// Goober5000
-} sexp_node;
+	std::unique_ptr<sexp_cached_data> cache;	// Goober5000
+	int cached_variable_index;	// Goober5000 - note, this can be used for special-arg nodes, not just variable nodes
+
+	int duration_index;			// Goober5000 - only used if node is the is-true-for-duration operator
+};
 
 // Goober5000
 #define SNF_ARGUMENT_VALID			(1<<0)
@@ -1356,6 +1449,9 @@ typedef struct sexp_node {
 #define SNF_CHECKED_ARG_FOR_VAR		(1<<5)
 #define SNF_CHECKED_NODE_FOR_OPF_POSITIVE	(1<<6)
 #define SNF_NODE_IS_OPF_POSITIVE	(1<<7)
+#define SNF_DESCENDANT_OF_WHEN_ARG_OP		(1<<8)
+#define SNF_NOT_DESCENDANT_OF_WHEN_ARG_OP	(1<<9)
+#define SNF_VARIABLE_TYPE_MISMATCH	(1<<10)
 #define SNF_DEFAULT_VALUE			SNF_ARGUMENT_VALID
 
 typedef struct sexp_variable {
@@ -1404,11 +1500,13 @@ extern int find_free_sexp();
 extern int free_one_sexp(int num);
 extern int free_sexp(int num, int calling_node = -1);
 extern int free_sexp2(int num, int calling_node = -1);
-extern int dup_sexp_chain(int node);
+extern int dup_sexp_chain(int node, int parent_for_root = -1);
 extern int cmp_sexp_chains(int node1, int node2);
 extern int find_sexp_list(int num);
+extern int find_sexp_antecedent(int num);
+extern int find_sexp_root(int node);
 extern int find_parent_operator(int num);
-extern int is_sexp_top_level( int node );
+extern bool is_sexp_top_level( int node );
 
 // Goober5000 - renamed these to be more clear, to prevent bugs :p
 extern int get_operator_index(const char *token);
@@ -1418,11 +1516,13 @@ extern int get_operator_const(int node);
 extern int find_operator_index(int op_const);
 
 extern int check_sexp_syntax(int node, int return_type = OPR_BOOL, int recursive = 0, int *bad_node = 0 /*NULL*/, sexp_mode mode = sexp_mode::GENERAL);
+extern int check_sexp_potential_issues(int node, int *bad_node, SCP_string &issue_msg);
 extern int get_sexp_main(void);	//	Returns start node
 extern int run_sexp(const char* sexpression, bool run_eval_num = false, bool *is_nan_or_nan_forever = nullptr); // debug and lua sexps
 extern int stuff_sexp_variable_list();
 extern int eval_sexp(int cur_node, int referenced_node = -1);
 extern int eval_num(int n, bool &is_nan, bool &is_nan_forever);
+extern gamesnd_id sexp_get_sound_index(int node);
 extern bool is_sexp_true(int cur_node, int referenced_node = -1);
 extern bool map_opf_to_opr(sexp_opf_t opf_type, sexp_opr_t &opr_type);
 const char *opr_type_name(sexp_opr_t opr_type);
@@ -1434,7 +1534,7 @@ extern std::pair<int, sexp_src> query_referenced_in_sexp(sexp_ref_type type, con
 extern void stuff_sexp_text_string(SCP_string &dest, int node, int mode);
 extern int build_sexp_string(SCP_string &accumulator, int cur_node, int level, int mode);
 extern bool sexp_query_type_match(int opf, int opr);
-extern int sexp_match_closest_operator(const SCP_string &str, int opf);
+extern int sexp_match_closest_operator(const SCP_string &str, int opf, size_t min = SCP_string::npos);
 extern bool sexp_recoverable_error(int num);
 extern const char *sexp_error_message(int num);
 extern int count_free_sexp_nodes();
@@ -1444,17 +1544,13 @@ struct ship_registry_entry;
 struct wing;
 
 // Goober5000 - stuff with caching
-// (included in the header file because Lua uses the first three)
+// (included in the header file because Lua uses the first four)
 extern const ship_registry_entry *eval_ship(int node);
+extern prop* eval_prop(int node);
 extern wing *eval_wing(int node);
 extern int sexp_get_variable_index(int node);
 extern int sexp_atoi(int node);
 extern bool sexp_can_construe_as_integer(int node);
-
-// Goober5000
-void do_action_for_each_special_argument(int cur_node);
-bool special_argument_appears_in_sexp_tree(int node);
-bool special_argument_appears_in_sexp_list(int node);
 
 // Goober5000 - for special-arg SEXPs
 extern bool is_when_argument_op(int op_const);
@@ -1480,7 +1576,6 @@ bool sexp_replace_variable_names_with_values(char *text, int max_len);	// Goober
 bool sexp_replace_variable_names_with_values(SCP_string &text);	// Goober5000
 int get_nth_variable_index(int nth, int variable_type);	// Karajorma
 int sexp_variable_count();
-int sexp_campaign_file_variable_count();	// Goober5000
 int sexp_variable_typed_count(int sexp_variables_index, int variable_type); // Karajorma
 void sexp_variable_delete(int index);
 void sexp_variable_sort();
@@ -1626,9 +1721,6 @@ struct object_ship_wing_point_team
 
 	bool operator==(const object_ship_wing_point_team &other) const;
 	bool operator!=(const object_ship_wing_point_team &other) const;
-
-	void serialize(lua_State* /*L*/, const scripting::ade_table_entry& /*tableEntry*/, const luacpp::LuaValue& value, ubyte* data, int& packet_size);
-	void deserialize(lua_State* /*L*/, const scripting::ade_table_entry& /*tableEntry*/, char* data_ptr, ubyte* data, int& offset);
 };
 
 void eval_object_ship_wing_point_team(object_ship_wing_point_team* oswpt, int node, const char* ctext_override = nullptr);

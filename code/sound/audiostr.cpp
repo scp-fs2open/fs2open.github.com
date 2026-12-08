@@ -24,7 +24,7 @@
 #include "sound/ffmpeg/FFmpegWaveFile.h"
 #endif
 
-#define MAX_STREAM_BUFFERS 4
+constexpr size_t MAX_STREAM_BUFFERS = 8;
 
 // status
 #define ASF_FREE	0
@@ -35,7 +35,7 @@
 ubyte *Wavedata_load_buffer = NULL;		// buffer used for cueing audiostreams
 ubyte *Wavedata_service_buffer = NULL;	// buffer used for servicing audiostreams
 
-SDL_mutex* Global_service_lock;
+SDL_Mutex* Global_service_lock;
 
 typedef bool (*TIMERCALLBACK)(ptr_u);
 
@@ -86,7 +86,7 @@ public:
 	void destructor();
 	bool Create (uint nPeriod, uint nRes, ptr_u dwUser, TIMERCALLBACK pfnCallback);
 protected:
-	static uint TimeProc(uint interval, void *param);
+	static uint TimeProc(void *dwUser, SDL_TimerID timerID, Uint32 interval);
 	TIMERCALLBACK m_pfnCallback;
 	ptr_u m_dwUser;
 	uint m_nPeriod;
@@ -110,6 +110,7 @@ public:
 	void Stop_and_Rewind ();
 	void Fade_and_Destroy ();
 	void Fade_and_Stop();
+	void Resume_After_Device_Loss();
 	void	Set_Volume(float vol);
 	float	Get_Volume();
 	double  Get_Duration();
@@ -160,7 +161,7 @@ protected:
 	size_t m_total_uncompressed_bytes_read;
 	size_t m_max_uncompressed_bytes_to_read;
 
-	SDL_mutex* write_lock;
+	SDL_Mutex* write_lock;
 
 };
 
@@ -212,7 +213,7 @@ bool Timer::Create (uint nPeriod, uint nRes, ptr_u dwUser, TIMERCALLBACK pfnCall
 // Calls procedure specified when Timer object was created. The 
 // dwUser parameter contains "this" pointer for associated Timer object.
 // 
-uint Timer::TimeProc(uint interval, void *dwUser)
+uint Timer::TimeProc(void *dwUser, SDL_TimerID /* timerID */, Uint32 interval)
 {
 	// dwUser contains ptr to Timer object
 	Timer * ptimer = (Timer *) dwUser;
@@ -438,7 +439,7 @@ bool AudioStream::WriteWaveData (uint size, uint *num_bytes_written, int service
 	const auto alFormat = openal_get_format(m_fileProps.bytes_per_sample * 8, m_fileProps.num_channels);
 
 	if ( !service ) {
-		for (int ib = 0; ib < MAX_STREAM_BUFFERS; ib++) {
+		for (auto &buffer_id : m_buffer_ids) {
 			num_bytes_read = m_pwavefile->Read(uncompressed_wave_data, m_cbBufSize);
 
 			// if looping then maybe reset wavefile and keep going
@@ -452,8 +453,8 @@ bool AudioStream::WriteWaveData (uint size, uint *num_bytes_written, int service
 				m_bReadingDone = 1;
 				break;
 			} else if (num_bytes_read > 0) {
-				OpenAL_ErrorCheck( alBufferData(m_buffer_ids[ib], alFormat, uncompressed_wave_data, num_bytes_read, m_fileProps.sample_rate), { fRtn = false; goto ErrorExit; } );
-				OpenAL_ErrorCheck( alSourceQueueBuffers(m_source_id, 1, &m_buffer_ids[ib]), { fRtn = false; goto ErrorExit; } );
+				OpenAL_ErrorCheck( alBufferData(buffer_id, alFormat, uncompressed_wave_data, num_bytes_read, m_fileProps.sample_rate), { fRtn = false; goto ErrorExit; } );
+				OpenAL_ErrorCheck( alSourceQueueBuffers(m_source_id, 1, &buffer_id), { fRtn = false; goto ErrorExit; } );
 
 				*num_bytes_written += num_bytes_read;
 			}
@@ -511,7 +512,7 @@ uint AudioStream::GetMaxWriteSize (void)
 
 	OpenAL_ErrorCheck( alGetSourcei(m_source_id, AL_BUFFERS_QUEUED, &q), return 0 );
 
-	if (!n && (q >= MAX_STREAM_BUFFERS)) //all buffers queued
+	if (!n && (q >= sz2i(MAX_STREAM_BUFFERS))) //all buffers queued
 		dwMaxSize = 0;
 
 	//	nprintf(("Alan","Max write size: %d\n", dwMaxSize));
@@ -537,6 +538,13 @@ bool AudioStream::ServiceBuffer (void)
 		return false;
 	}
 
+	// while the device is gone, servicing would keep reading the file ahead of what was heard
+	if ( !ds_device_connected() ) {
+		SDL_UnlockMutex( write_lock );
+
+		return true;
+	}
+
 	if ( m_bFade == true ) {
 		if ( m_lCutoffVolume == 0.0f ) {
 			vol = Get_Volume();
@@ -550,7 +558,7 @@ bool AudioStream::ServiceBuffer (void)
 
 //		nprintf(("Sound","SOUND => Volume for stream sound is %d\n",vol));
 //		nprintf(("Alan","Cuttoff Volume is: %d\n",m_lCutoffVolume));
-		if ( vol < m_lCutoffVolume ) {
+		if ( vol <= m_lCutoffVolume ) {
 			m_bFade = false;
 			m_lCutoffVolume = 0.0f;
 
@@ -598,6 +606,20 @@ bool AudioStream::ServiceBuffer (void)
 			if ( (m_finished_id>0) && ((uint)timer_get_milliseconds() > m_finished_id) ) {
 				m_finished_id = 0;
 				m_bPastLimit = true;
+			}
+
+			// Recover from buffer underrun: if the source stopped because the queue drained
+			// between service ticks, OpenAL will not auto-resume even after WriteWaveData
+			// queues more buffers. We have to call alSourcePlay again ourselves.
+			ALint state = AL_PLAYING;
+			OpenAL_ErrorPrint( alGetSourcei(m_source_id, AL_SOURCE_STATE, &state) );
+			if (state == AL_STOPPED && m_fPlaying && !m_bReadingDone) {
+				ALint queued = 0;
+				OpenAL_ErrorPrint( alGetSourcei(m_source_id, AL_BUFFERS_QUEUED, &queued) );
+				if (queued > 0) {
+					nprintf(("Sound", "SOUND => Audiostream underrun, restarting playback\n"));
+					OpenAL_ErrorPrint( alSourcePlay(m_source_id) );
+				}
 			}
 
 			if ( PlaybackDone() ) {
@@ -697,7 +719,7 @@ void AudioStream::Play (float volume, int looping)
 		Set_Volume(volume);
 
 		// Kick off timer to service buffer
-		m_timer.constructor();
+		m_timer.destructor();
 
 		m_timer.Create (m_nBufService, m_nBufService, ptr_u (this), TimerCallback);
 
@@ -754,6 +776,22 @@ void AudioStream::Fade_and_Stop (void)
 {
 	m_bFade = true;
 	m_bDestroy_when_faded = false;
+}
+
+// Restart a stream that a lost playback device stopped; playback resumes from the start of the queued buffers
+void AudioStream::Resume_After_Device_Loss()
+{
+	SDL_LockMutex(write_lock);
+
+	if ( (status == ASF_USED) && m_fPlaying ) {
+		ALint state = AL_PLAYING;
+		OpenAL_ErrorPrint( alGetSourcei(m_source_id, AL_SOURCE_STATE, &state) );
+		if (state == AL_STOPPED) {
+			OpenAL_ErrorPrint( alSourcePlay(m_source_id) );
+		}
+	}
+
+	SDL_UnlockMutex(write_lock);
 }
 
 
@@ -879,8 +917,6 @@ void audiostream_init()
 		Audio_streams[i].paused_via_sexp_or_script = false;
 	}
 
-	SDL_InitSubSystem(SDL_INIT_TIMER);
-
 	Global_service_lock = SDL_CreateMutex();
 
 	Audiostream_inited = 1;
@@ -987,7 +1023,10 @@ int audiostream_open( const char *filename, int type )
 
 	char fname[MAX_FILENAME_LEN];
 	// copy filename, since we might modify it
-	strcpy_s(fname, filename);
+	if (type == ASF_VOICE)
+		strcpy_s(fname, cf_localize_filename(filename, CF_TYPE_ANY, NUM_AUDIO_EXT, audio_ext_list).c_str());
+	else
+		strcpy_s(fname, filename);
 
 	switch (type)
 	{
@@ -1080,6 +1119,15 @@ void audiostream_close_all(bool fade)
 	}
 }
 
+void audiostream_resume_after_device_loss()
+{
+	if (!Audiostream_inited)
+		return;
+
+	for (auto &stream : Audio_streams)
+		stream.Resume_After_Device_Loss();
+}
+
 void audiostream_play(int i, float volume, int looping)
 {
 	if (!Audiostream_inited)
@@ -1099,6 +1147,9 @@ void audiostream_play(int i, float volume, int looping)
 	CAP(volume, 0.0f, 1.0f);
 
 	Assert( Audio_streams[i].status == ASF_USED );
+	if ( Audio_streams[i].status != ASF_USED )
+		return;
+
 	Audio_streams[i].Set_Default_Volume(volume);
 	Audio_streams[i].Play(volume, looping);
 }
@@ -1127,6 +1178,8 @@ void audiostream_stop(int i, int rewind, int paused)
 
 	Assert( i >= 0 && i < MAX_AUDIO_STREAMS );
 	Assert( Audio_streams[i].status == ASF_USED );
+	if ( Audio_streams[i].status != ASF_USED )
+		return;
 
 	if ( rewind )
 		Audio_streams[i].Stop_and_Rewind();

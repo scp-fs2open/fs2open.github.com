@@ -7,12 +7,13 @@
 #include "vecmath.h"
 #include "weaponclass.h"
 #include "wing.h"
-
-#include "mission/missionparse.h"
+#include "team_colors.h"
+#include "globalincs/alphacolors.h" //Needed for team colors
 
 #include "network/multi.h"
 #include "network/multimsgs.h"
 #include "network/multiutil.h"
+#include "ship/ship.h"
 
 extern bool sexp_check_flag_arrays(const char *flag_name, Object::Object_Flags &object_flag, Ship::Ship_Flags &ship_flags, Mission::Parse_Object_Flags &parse_obj_flag, AI::AI_Flags &ai_flag);
 extern void sexp_alter_ship_flag_helper(object_ship_wing_point_team &oswpt, bool future_ships, Object::Object_Flags object_flag, Ship::Ship_Flags ship_flag, Mission::Parse_Object_Flags parse_obj_flag, AI::AI_Flags ai_flag, bool set_flag);
@@ -89,13 +90,16 @@ ADE_VIRTVAR(
 	return ade_set_args(L, "s", poh->getObject()->get_display_name());
 }
 
-ADE_FUNC(isValid, l_ParseObject, nullptr, "Detect whether the parsed ship handle is valid", "boolean", "true if valid false otherwise")
+ADE_FUNC(getBreedName, l_ParseObject, nullptr, "Gets the FreeSpace type name", "string", "'Parse Object', or empty string if handle is invalid")
 {
 	parse_object_h* poh = nullptr;
 	if (!ade_get_args(L, "o", l_ParseObject.GetPtr(&poh)))
-		return ADE_RETURN_FALSE;
+		return ade_set_error(L, "s", "");
 
-	return ade_set_args(L, "b", poh->isValid());
+	if (!poh->isValid())
+		return ade_set_error(L, "s", "");
+
+	return ade_set_args(L, "s", "Parse Object");
 }
 
 ADE_FUNC(isPlayer, l_ParseObject, nullptr, "Checks whether the parsed ship is a player ship", "boolean", "Whether the parsed ship is a player ship")
@@ -130,8 +134,8 @@ ADE_FUNC(isPlayer, l_ParseObject, nullptr, "Checks whether the parsed ship is a 
 ADE_FUNC(setFlag, l_ParseObject, "boolean set_it, string flag_name", "Sets or clears one or more flags - this function can accept an arbitrary number of flag arguments.  The flag names can be any string that the alter-ship-flag SEXP operator supports.", nullptr, "Returns nothing")
 {
 	parse_object_h *poh = nullptr;
-	bool set_it;
-	const char *flag_name;
+	bool set_it = false;
+	const char *flag_name = nullptr;
 
 	if (!ade_get_args(L, "obs", l_ParseObject.GetPtr(&poh), &set_it, &flag_name))
 		return ADE_RETURN_NIL;
@@ -169,7 +173,7 @@ ADE_FUNC(setFlag, l_ParseObject, "boolean set_it, string flag_name", "Sets or cl
 ADE_FUNC(getFlag, l_ParseObject, "string flag_name", "Checks whether one or more flags are set - this function can accept an arbitrary number of flag arguments.  The flag names can be any string that the alter-ship-flag SEXP operator supports.", "boolean", "Returns whether all flags are set, or nil if the parsed ship is not valid")
 {
 	parse_object_h *poh = nullptr;
-	const char *flag_name;
+	const char *flag_name = nullptr;
 
 	if (!ade_get_args(L, "os", l_ParseObject.GetPtr(&poh), &flag_name))
 		return ADE_RETURN_NIL;
@@ -217,8 +221,8 @@ ADE_FUNC(getFlag, l_ParseObject, "string flag_name", "Checks whether one or more
 
 static int parse_object_getset_helper(lua_State* L, int p_object::* field, bool canSet = false, bool canBeNegative = false)
 {
-	parse_object_h* poh;
-	int value;
+	parse_object_h* poh = nullptr;
+	int value = 0;
 	if (!ade_get_args(L, "o|i", l_ParseObject.GetPtr(&poh), &value))
 		return ADE_RETURN_NIL;
 
@@ -318,6 +322,37 @@ ADE_VIRTVAR(Team, l_ParseObject, "team", "The team of the parsed ship.", "team",
 	}
 
 	return ade_set_args(L, "o", l_Team.Set(poh->getObject()->team));
+}
+
+ADE_VIRTVAR(TeamColor, l_ParseObject, "teamcolor", "The team color. Setting the team color here will not be reflected in the mission if the ship is already created. You must do that on the Ship object instead.", "teamcolor", "The team color handle or nil if not set or invalid.")
+{
+	parse_object_h* poh = nullptr;
+	int idx = -1;
+	if (!ade_get_args(L, "o|o", l_ParseObject.GetPtr(&poh), l_TeamColor.Get(&idx)))
+		return ADE_RETURN_NIL;
+
+	if (!poh->isValid())
+		return ADE_RETURN_NIL;
+
+	// Set team color
+	if (ADE_SETTING_VAR && SCP_vector_inbounds(Team_Names, idx)) {
+		// Verify
+		const auto& it = Team_Colors.find(Team_Names[idx]);
+		if (it == Team_Colors.end()) {
+			mprintf(("Invalid team color specified in mission file for ship %s. Not setting!\n", poh->getObject()->name));
+		} else {
+			poh->getObject()->team_color_setting = Team_Names[idx];
+		}
+	}
+
+	// look up by name
+	for (int i = 0; i < static_cast<int>(Team_Names.size()); ++i) {
+		if (lcase_equal(Team_Names[i], poh->getObject()->team_color_setting)) {
+			return ade_set_args(L, "o", l_TeamColor.Set(i));
+		}
+	}
+
+	return ADE_RETURN_NIL;
 }
 
 ADE_VIRTVAR(InitialHull, l_ParseObject, "number", "The initial hull percentage of this parsed ship.", "number",
@@ -422,9 +457,10 @@ ADE_VIRTVAR(Subsystems, l_ParseObject, nullptr, "Get the list of subsystems of t
 	return ade_set_args(L, "t", tbl);
 }
 
-static int parse_object_getset_location_helper(lua_State* L, int p_object::* field, const char* location_type, const char** location_names, size_t location_names_size)
+template <typename LOC>
+static int parse_object_getset_location_helper(lua_State* L, LOC p_object::* field, const char* location_type, const char** location_names, size_t location_names_size)
 {
-	parse_object_h* poh;
+	parse_object_h* poh = nullptr;
 	const char* s = nullptr;
 	if (!ade_get_args(L, "o|s", l_ParseObject.GetPtr(&poh), &s))
 		return ADE_RETURN_NIL;
@@ -440,10 +476,10 @@ static int parse_object_getset_location_helper(lua_State* L, int p_object::* fie
 			Warning(LOCATION, "%s location '%s' not found.", location_type, s);
 			return ADE_RETURN_NIL;
 		}
-		poh->getObject()->*field = location;
+		poh->getObject()->*field = static_cast<LOC>(location);
 	}
 
-	return ade_set_args(L, "s", location_names[poh->getObject()->*field]);
+	return ade_set_args(L, "s", location_names[static_cast<int>(poh->getObject()->*field)]);
 }
 
 ADE_VIRTVAR(ArrivalLocation, l_ParseObject, "string", "The ship's arrival location", "string", "Arrival location, or nil if handle is invalid")
@@ -456,9 +492,9 @@ ADE_VIRTVAR(DepartureLocation, l_ParseObject, "string", "The ship's departure lo
 	return parse_object_getset_location_helper(L, &p_object::departure_location, "Departure", Departure_location_names, MAX_DEPARTURE_NAMES);
 }
 
-static int parse_object_getset_anchor_helper(lua_State* L, int p_object::* field)
+static int parse_object_getset_anchor_helper(lua_State* L, anchor_t p_object::* field)
 {
-	parse_object_h* poh;
+	parse_object_h* poh = nullptr;
 	const char* s = nullptr;
 	if (!ade_get_args(L, "o|s", l_ParseObject.GetPtr(&poh), &s))
 		return ADE_RETURN_NIL;
@@ -468,10 +504,11 @@ static int parse_object_getset_anchor_helper(lua_State* L, int p_object::* field
 
 	if (ADE_SETTING_VAR && s != nullptr)
 	{
-		poh->getObject()->*field = (stricmp(s, "<no anchor>") == 0) ? -1 : get_parse_name_index(s);
+		poh->getObject()->*field = (stricmp(s, "<no anchor>") == 0) ? anchor_t::invalid() : anchor_t(ship_registry_get_index(s));
 	}
 
-	return ade_set_args(L, "s", (poh->getObject()->*field >= 0) ? Parse_names[poh->getObject()->*field].c_str() : "<no anchor>");
+	auto anchor_entry = ship_registry_get(poh->getObject()->*field);
+	return ade_set_args(L, "s", anchor_entry ? anchor_entry->name : "<no anchor>");
 }
 
 ADE_VIRTVAR(ArrivalAnchor, l_ParseObject, "string", "The ship's arrival anchor", "string", "Arrival anchor, or nil if handle is invalid")
@@ -592,7 +629,7 @@ ADE_VIRTVAR(CollisionGroups, l_ParseObject, "number", "Collision group data", "n
 ADE_FUNC(addToCollisionGroup, l_ParseObject, "number group", "Adds this parsed ship to the specified collision group.  The group must be between 0 and 31, inclusive.", nullptr, "Returns nothing")
 {
 	parse_object_h* poh = nullptr;
-	int group;
+	int group = 0;
 
 	if (!ade_get_args(L, "oi", l_ParseObject.GetPtr(&poh), &group))
 		return ADE_RETURN_NIL;
@@ -611,7 +648,7 @@ ADE_FUNC(addToCollisionGroup, l_ParseObject, "number group", "Adds this parsed s
 ADE_FUNC(removeFromCollisionGroup, l_ParseObject, "number group", "Removes this parsed ship from the specified collision group.  The group must be between 0 and 31, inclusive.", nullptr, "Returns nothing")
 {
 	parse_object_h* poh = nullptr;
-	int group;
+	int group = 0;
 
 	if (!ade_get_args(L, "oi", l_ParseObject.GetPtr(&poh), &group))
 		return ADE_RETURN_NIL;
@@ -802,7 +839,7 @@ ADE_VIRTVAR(SecondaryBanks, l_ParseSubsystem, nullptr, "The overridden secondary
 
 	luacpp::LuaTable tbl = luacpp::LuaTable::create(L);
 	auto po              = poh->getSubsys();
-	for (int i = 0; i < MAX_SHIP_PRIMARY_BANKS; ++i) {
+	for (int i = 0; i < MAX_SHIP_SECONDARY_BANKS; ++i) {
 		if (po->secondary_banks[i] == -1) {
 			break;
 		}
@@ -840,7 +877,7 @@ ADE_VIRTVAR(SecondaryAmmo, l_ParseSubsystem, nullptr, "The overridden secondary 
 
 	luacpp::LuaTable tbl = luacpp::LuaTable::create(L);
 	auto po              = poh->getSubsys();
-	for (int i = 0; i < MAX_SHIP_PRIMARY_BANKS; ++i) {
+	for (int i = 0; i < MAX_SHIP_SECONDARY_BANKS; ++i) {
 		if (po->secondary_banks[i] == -1) {
 			break;
 		}

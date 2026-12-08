@@ -95,7 +95,6 @@ void ds_stop_easy(int sid);
 int ds_get_channel_size(int channel);
 
 int ds_get_sound_id(int channel);
-int ds_get_sound_index(int channel_id);
 
 // Returns the number of channels that are actually playing
 int ds_get_number_channels();
@@ -105,6 +104,7 @@ ds_sound_handle ds3d_play(int sid, int snd_id, const vec3d* pos, const vec3d* ve
                           int priority = DS_MUST_PLAY, bool is_ambient = false);
 
 void ds_do_frame();
+bool ds_device_connected();
 
 // --------------------
 //

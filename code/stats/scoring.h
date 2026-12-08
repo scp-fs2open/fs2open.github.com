@@ -97,7 +97,7 @@ public:
 	int rank;								// all time rank
 	SCP_vector<int> medal_counts;			// all time medal counts
 
-	int kills[MAX_SHIP_CLASSES];		// only valid kills (i.e. not on friendlies).
+	SCP_vector<int> kills;					// only valid kills (i.e. not on friendlies). Sized to ship_info_size() after table parse.
 	int assists;							// alltime assists
 	int kill_count;						// total alltime kills
 	int kill_count_ok;					// total valid alltime kills (no friendlies)
@@ -122,8 +122,8 @@ public:
 	int m_promotion_earned;				// was a promotion earned.  Calculated after mission is over
 
 	int m_score;
-	int m_kills[MAX_SHIP_CLASSES];		// this will represent all kills in the mission (bonehead or not)
-	int m_okKills[MAX_SHIP_CLASSES];	// this will be only the "valid" kills the player made
+	SCP_vector<int> m_kills;				// this will represent all kills in the mission (bonehead or not). Sized to ship_info_size().
+	SCP_vector<int> m_okKills;				// this will be only the "valid" kills the player made. Sized to ship_info_size().
 	int m_kill_count;						// total kills for this mission
 	int m_kill_count_ok;             // total (non-friendly) kills for this mission
 	int m_assists;							// player assits for the mission
@@ -139,11 +139,8 @@ public:
 	int m_dogfight_kills[MAX_PLAYERS];	// kills by player for multiplayer dogfight
 
 	scoring_struct() { init(); }
-	scoring_struct(const scoring_struct &s) { assign(s); }
-	scoring_struct& operator=(const scoring_struct &s) { assign(s); return *this; }
 
 	void init();
-	void assign(const scoring_struct &s);
 
 	bool operator==(const scoring_struct& rhs) const;
 	bool operator!=(const scoring_struct& rhs) const;
@@ -166,8 +163,8 @@ void scoring_level_close(int accepted = 1);
 void scoring_backout_accept( scoring_struct *score );
 void scoring_do_accept( scoring_struct *score );
 
-void scoring_add_damage(object *ship_obj,object *other_obj,float damage);
-int scoring_eval_kill(object *ship_obj);
+void scoring_add_damage(const object *ship_obj, const object *other_obj, float damage);
+int scoring_eval_kill(const object *ship_obj);
 int scoring_eval_kill_on_weapon(object *weapon_obj, object *other_obj);
 void scoring_eval_assists(ship *sp,int killer_sig, bool enemy_player = false);
 
@@ -175,7 +172,7 @@ void scoring_eval_assists(ship *sp,int killer_sig, bool enemy_player = false);
 void scoring_bash_rank(player *pl,int rank);
 
 // eval a hit on an object (for primary and secondary hit purposes)
-void scoring_eval_hit(object *hit_obj, object *other_obj, int from_blast = 0);
+void scoring_eval_hit(const object *hit_obj, const object *other_obj, int from_blast = 0);
 
 // get a scaling factor for adding/subtracting from mission score
 float scoring_get_scale_factor();

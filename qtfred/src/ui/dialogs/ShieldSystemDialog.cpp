@@ -1,13 +1,39 @@
-#include <QCloseEvent>
-#include <QKeyEvent>
+#include <QRadioButton>
 #include "ShieldSystemDialog.h"
 #include "ui/util/SignalBlockers.h"
 #include "ui_ShieldSystemDialog.h"
 
+namespace fso::fred::dialogs {
 
-namespace fso {
-namespace fred {
-namespace dialogs {
+namespace {
+
+QString statusLabelText(GlobalShieldStatus status)
+{
+	switch (status) {
+	case GlobalShieldStatus::HasShields:
+		return QObject::tr("Currently: Has shields");
+	case GlobalShieldStatus::NoShields:
+		return QObject::tr("Currently: No shields");
+	case GlobalShieldStatus::MixedShields:
+	default:
+		return QObject::tr("Currently: Mixed");
+	}
+}
+
+// Clear the selection in a Qt exclusive button group. Without toggling
+// autoExclusive off, neither radio in an exclusive pair can be unchecked
+// programmatically.
+void clearRadioPair(QRadioButton* a, QRadioButton* b)
+{
+	a->setAutoExclusive(false);
+	b->setAutoExclusive(false);
+	a->setChecked(false);
+	b->setChecked(false);
+	a->setAutoExclusive(true);
+	b->setAutoExclusive(true);
+}
+
+} // namespace
 
 ShieldSystemDialog::ShieldSystemDialog(FredView* parent, EditorViewport* viewport) :
 	QDialog(parent),
@@ -15,40 +41,19 @@ ShieldSystemDialog::ShieldSystemDialog(FredView* parent, EditorViewport* viewpor
 	ui(new Ui::ShieldSystemDialog()),
 	_model(new ShieldSystemDialogModel(this, viewport)) {
     ui->setupUi(this);
-	
-	connect(this, &QDialog::accepted, _model.get(), &ShieldSystemDialogModel::apply);
-	connect(this, &QDialog::rejected, _model.get(), &ShieldSystemDialogModel::reject);
 
-	connect(_model.get(), &AbstractDialogModel::modelChanged, this, &ShieldSystemDialog::updateUI);
-
-	connect(ui->shipTeamCombo, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), this, &ShieldSystemDialog::teamSelectionChanged);
-	connect(ui->shipTypeCombo, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), this, &ShieldSystemDialog::typeSelectionChanged);
-
-	connect(ui->teamHasShieldRadio, &QRadioButton::toggled, this,
-		[this](bool) { _model->setCurrentTeamShieldSys(ui->teamHasShieldRadio->isChecked() ? 0 : 1); });
-	connect(ui->teamNoShieldRadio, &QRadioButton::toggled, this,
-		[this](bool) { _model->setCurrentTeamShieldSys(ui->teamNoShieldRadio->isChecked() ? 1 : 0); });
-	connect(ui->typeHasShieldRadio, &QRadioButton::toggled, this,
-		[this](bool) { _model->setCurrentTypeShieldSys(ui->typeHasShieldRadio->isChecked() ? 0 : 1); });
-	connect(ui->typeNoShieldRadio, &QRadioButton::toggled, this,
-		[this](bool) { _model->setCurrentTypeShieldSys(ui->typeNoShieldRadio->isChecked() ? 1 : 0); });
-
-	updateUI();
+	initializeUi();
+	updateUi();
 
 	// Resize the dialog to the minimum size
 	resize(QDialog::sizeHint());
 }
-ShieldSystemDialog::~ShieldSystemDialog() {
-}
 
-void ShieldSystemDialog::updateUI() {
+ShieldSystemDialog::~ShieldSystemDialog() = default;
+
+void ShieldSystemDialog::initializeUi() {
 	util::SignalBlockers blockers(this);
 
-	updateTeam();
-	updateType();
-}
-
-void ShieldSystemDialog::updateTeam() {
 	if (ui->shipTeamCombo->count() == 0) {
 		for (const auto& teamName : _model->getTeamOptions()) {
 			ui->shipTeamCombo->addItem(QString::fromStdString(teamName));
@@ -57,19 +62,6 @@ void ShieldSystemDialog::updateTeam() {
 
 	ui->shipTeamCombo->setCurrentIndex(_model->getCurrentTeam());
 
-	const int status = _model->getCurrentTeamShieldSys();
-
-	ui->teamHasShieldRadio->setChecked(false);
-	ui->teamNoShieldRadio->setChecked(false);
-
-	if (status == 0) {
-		ui->teamHasShieldRadio->setChecked(true);
-	} else if (status == 1) {
-		ui->teamNoShieldRadio->setChecked(true);
-	}
-}
-
-void ShieldSystemDialog::updateType() {
 	if (ui->shipTypeCombo->count() == 0) {
 		for (const auto& typeName : _model->getShipTypeOptions()) {
 			ui->shipTypeCombo->addItem(QString::fromStdString(typeName));
@@ -77,61 +69,80 @@ void ShieldSystemDialog::updateType() {
 	}
 
 	ui->shipTypeCombo->setCurrentIndex(_model->getCurrentShipType());
+}
 
-	const int status = _model->getCurrentTypeShieldSys();
+void ShieldSystemDialog::updateUi() {
+	util::SignalBlockers blockers(this);
 
-	ui->typeHasShieldRadio->setChecked(false);
-	ui->typeNoShieldRadio->setChecked(false);
+	auto typeShieldSys = _model->getCurrentTypeShieldSys();
+	ui->typeCurrentStatusLabel->setText(statusLabelText(typeShieldSys));
+	if (typeShieldSys == GlobalShieldStatus::MixedShields) {
+		clearRadioPair(ui->typeHasShieldRadio, ui->typeNoShieldRadio);
+		ui->applyTypeButton->setEnabled(false);
+	} else {
+		ui->typeHasShieldRadio->setChecked(typeShieldSys == GlobalShieldStatus::HasShields);
+		ui->typeNoShieldRadio->setChecked(typeShieldSys == GlobalShieldStatus::NoShields);
+		ui->applyTypeButton->setEnabled(true);
+	}
 
-	if (status == 0) {
-		ui->typeHasShieldRadio->setChecked(true);
-	} else if (status == 1) {
-		ui->typeNoShieldRadio->setChecked(true);
+	auto teamShieldSys = _model->getCurrentTeamShieldSys();
+	ui->teamCurrentStatusLabel->setText(statusLabelText(teamShieldSys));
+	if (teamShieldSys == GlobalShieldStatus::MixedShields) {
+		clearRadioPair(ui->teamHasShieldRadio, ui->teamNoShieldRadio);
+		ui->applyTeamButton->setEnabled(false);
+	} else {
+		ui->teamHasShieldRadio->setChecked(teamShieldSys == GlobalShieldStatus::HasShields);
+		ui->teamNoShieldRadio->setChecked(teamShieldSys == GlobalShieldStatus::NoShields);
+		ui->applyTeamButton->setEnabled(true);
 	}
 }
 
-void ShieldSystemDialog::teamSelectionChanged(int index) {
-	if (index >= 0) {
-		_model->setCurrentTeam(index);
-	}
-}
-
-void ShieldSystemDialog::typeSelectionChanged(int index) {
+void ShieldSystemDialog::on_shipTypeCombo_currentIndexChanged(int index) {
 	if (index >= 0) {
 		_model->setCurrentShipType(index);
 	}
+	updateUi();
 }
 
-void ShieldSystemDialog::keyPressEvent(QKeyEvent* event) {
-	if (event->key() == Qt::Key_Escape) {
-		// Instead of calling reject when we close a dialog it should try to close the window which will will allow the
-		// user to save unsaved changes
-		event->ignore();
-		this->close();
-		return;
+void ShieldSystemDialog::on_shipTeamCombo_currentIndexChanged(int index) {
+	if (index >= 0) {
+		_model->setCurrentTeam(index);
 	}
-	QDialog::keyPressEvent(event);
+	updateUi();
 }
 
-void ShieldSystemDialog::closeEvent(QCloseEvent* event) {
-	if (_model->query_modified()) {
-		auto button = _viewport->dialogProvider->showButtonDialog(DialogType::Question, "Changes detected", "Do you want to keep your changes?",
-			{ DialogButton::Yes, DialogButton::No, DialogButton::Cancel });
-
-		if (button == DialogButton::Cancel) {
-			event->ignore();
-			return;
-		}
-
-		if (button == DialogButton::Yes) {
-			accept();
-			return;
-		}
+void ShieldSystemDialog::on_typeHasShieldRadio_toggled(bool checked) {
+	if (checked) {
+		ui->applyTypeButton->setEnabled(true);
 	}
-
-	QDialog::closeEvent(event);
 }
 
+void ShieldSystemDialog::on_typeNoShieldRadio_toggled(bool checked) {
+	if (checked) {
+		ui->applyTypeButton->setEnabled(true);
+	}
 }
+
+void ShieldSystemDialog::on_teamHasShieldRadio_toggled(bool checked) {
+	if (checked) {
+		ui->applyTeamButton->setEnabled(true);
+	}
 }
+
+void ShieldSystemDialog::on_teamNoShieldRadio_toggled(bool checked) {
+	if (checked) {
+		ui->applyTeamButton->setEnabled(true);
+	}
 }
+
+void ShieldSystemDialog::on_applyTypeButton_clicked() {
+	_model->applyType(ui->typeHasShieldRadio->isChecked());
+	updateUi();
+}
+
+void ShieldSystemDialog::on_applyTeamButton_clicked() {
+	_model->applyTeam(ui->teamHasShieldRadio->isChecked());
+	updateUi();
+}
+
+} // namespace fso::fred::dialogs

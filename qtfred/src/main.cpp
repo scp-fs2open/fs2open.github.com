@@ -1,15 +1,21 @@
-#include <unordered_map>
-#include <memory>
-#include <functional>
+#include "cmdline/cmdline.h"
 
 #include <QApplication>
 #include <QDir>
 #include <QSplashScreen>
+#include <QStyleFactory>
 #include <QTimer>
 #include <QtCore/QLoggingCategory>
+#include <functional>
+#include <memory>
+#include <unordered_map>
 
 #ifdef _WIN32
 #include "globalincs/mspdb_callstack.h"
+#endif
+
+#ifdef _MSC_VER
+#include <crtdbg.h>
 #endif
 
 #include "mission/Editor.h"
@@ -18,13 +24,18 @@
 #include "globalincs/pstypes.h"
 
 #include "ui/FredView.h"
+#include "ui/dialogs/HelpTopicsDialog.h"
+#include "ui/Theme.h"
 #include "FredApplication.h"
 
 #include <csignal>
 #include <project.h>
 
+
+
 // Globals needed by the engine when built in 'FRED' mode.
 int Fred_running = 1;
+int Qtfred_running = 1;
 int Show_cpu = 0;
 
 // Empty functions to make fred link with the sexp_mission_set_subspace
@@ -59,11 +70,6 @@ void fsoMessageOutput(QtMsgType type, const QMessageLogContext &context, const Q
 	}
 }
 
-// SDL defines this on windows which causes problems
-#ifdef main
-#undef main
-#endif
-
 void handler(int signal) {
 	auto stacktrace = dump_stacktrace();
 
@@ -79,6 +85,19 @@ void game_busy_callback(int  /*count*/) {
 int main(int argc, char* argv[]) {
 	signal( SIGSEGV, handler );
 
+#ifdef _MSC_VER
+	// Report leaks when the CRT shuts down, i.e. after static destructors have run.
+	_CrtSetDbgFlag(_CrtSetDbgFlag(_CRTDBG_REPORT_FLAG) | _CRTDBG_LEAK_CHECK_DF);
+#endif
+
+	// Metadata must to be set as early as possible, before the first SDL_Init().
+	// This is global info and cannot be changed later (i.e., it can't be set per mod)
+	SDL_SetAppMetadata("qtFRED", FS_VERSION_FULL, "us.indiegames.scp.qtFRED");
+
+	SDL_SetAppMetadataProperty(SDL_PROP_APP_METADATA_TYPE_STRING, "application");
+	SDL_SetAppMetadataProperty(SDL_PROP_APP_METADATA_COPYRIGHT_STRING,
+							   "Copyright 1999 Volition, Inc. & Copyright 2002-2026 The Source Code Project.");
+
 	using namespace fso::fred;
 
 #ifdef WIN32
@@ -91,18 +110,21 @@ int main(int argc, char* argv[]) {
 
 	qInstallMessageHandler(fsoMessageOutput);
 
-	SDL_SetMainReady();
-
 	QCoreApplication::setOrganizationName("HardLightProductions");
 	QCoreApplication::setOrganizationDomain("hard-light.net");
 	QCoreApplication::setApplicationName("qtFRED");
 
 	QApplication app(argc, argv);
+	//QApplication::setAttribute(Qt::AA_DisableWindowContextHelpButton); //No longer needed set by default
+
+	// Use Fusion style unconditionally — required for reliable dynamic palette switching
+	QApplication::setStyle(QStyleFactory::create("Fusion"));
+	fso::fred::applyEditorTheme(fso::fred::readThemeModeSetting());
 
 	// Expect that the platform library is in the same directory
 	QCoreApplication::addLibraryPath(QCoreApplication::applicationDirPath());	
 
-	QGuiApplication::setApplicationDisplayName(QApplication::tr("qtFRED v%1").arg(FS_VERSION_FULL));
+	//QGuiApplication::setApplicationDisplayName(QApplication::tr("qtFRED v%1").arg(FS_VERSION_FULL));
 
 #ifndef NDEBUG
 	QLoggingCategory::defaultCategory()->setEnabled(QtDebugMsg, true);
@@ -119,7 +141,7 @@ int main(int argc, char* argv[]) {
 	qGuiApp->processEvents();
 	std::unique_ptr<Editor> fred(new Editor());
 
-	auto baseDir = QDir::toNativeSeparators(QDir::current().absolutePath());
+	auto baseDir = QDir::toNativeSeparators(QDir::current().absolutePath()).toStdString();
 
 	typedef std::unordered_map<SubSystem, QString> SubsystemMap;
 
@@ -174,7 +196,7 @@ int main(int argc, char* argv[]) {
 								 { SubSystem::ScriptingInitHook, app.tr("Running game init scripting hook") },
 	};
 
-	auto initSuccess = fso::fred::initialize(baseDir.toStdString(), argc, argv, fred.get(), [&](const SubSystem& which) {
+	auto initSuccess = fso::fred::initialize(baseDir, argc, argv, fred.get(), [&](const SubSystem& which) {
 		if (initializers.count(which)) {
 			splash.showMessage(initializers.at(which), Qt::AlignHCenter | Qt::AlignBottom, Qt::white);
 		}
@@ -202,6 +224,10 @@ int main(int argc, char* argv[]) {
 
 	// Allow other parts of the code to execute code that needs to run after everything has been set up
 	fredApp->initializeComplete();
+
+	// Initialize the help engine and kick off search indexing in the background
+	// so the Search tab is ready before the user first opens Help Topics.
+	QTimer::singleShot(0, [] { fso::fred::dialogs::HelpTopicsDialog::prewarm(); });
 
 	if (Cmdline_start_mission) {
 		// Automatically load a mission if specified on the command line

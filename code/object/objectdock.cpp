@@ -21,6 +21,7 @@
 void dock_evaluate_tree(object *objp, dock_function_info *infop, void (*function)(object *, dock_function_info *), ubyte *visited_bitstring);
 void dock_move_docked_children_tree(object *objp, object *parent_objp);
 void dock_count_total_docked_objects_helper(object *objp, dock_function_info *infop);
+void dock_clear_already_handled_helper(object *objp, dock_function_info *infop);
 void dock_check_find_docked_object_helper(object *objp, dock_function_info *infop);
 void dock_calc_docked_mins_maxs_helper(object *objp, dock_function_info *infop);
 void dock_calc_docked_center_of_mass_helper(object *objp, dock_function_info *infop);
@@ -391,7 +392,7 @@ object* dock_find_dock_root(object *objp)
 	return fastest_objp;
 }
 
-void dock_calculate_and_apply_whack_docked_object(vec3d* impulse, const vec3d* world_hit_pos, object* objp)
+void dock_calculate_and_apply_whack_docked_object(const vec3d* impulse, const vec3d* world_hit_pos, object* objp)
 {
 	Assertion((objp != nullptr) && (impulse != nullptr) && (world_hit_pos != nullptr),
 		"dock_whack_docked_object invalid argument(s)");
@@ -450,7 +451,6 @@ void dock_calculate_and_apply_whack_docked_object(vec3d* impulse, const vec3d* w
 		&local_delta_rotvel,
 		&root_delta_vel,
 		&root_objp->orient);
-
 }
 
 
@@ -588,6 +588,26 @@ void dock_move_docked_objects(object *objp)
 	dock_move_docked_children_tree(fastest_objp, NULL);
 }
 
+void dock_move_docked_objects_to(object *root_objp)
+{
+	Assert(root_objp != nullptr);
+
+	if (root_objp->type != OBJ_SHIP)
+		return;
+
+	if (!object_is_docked(root_objp))
+		return;
+
+	dock_function_info dfi;
+
+	// special-case: clear the handled flag, then perform a one-time move using the same process that is normally handled by obj_move_all
+	dock_evaluate_all_docked_objects(root_objp, &dfi, dock_clear_already_handled_helper);
+	dock_move_docked_children_tree(root_objp, nullptr);
+
+	// clear the flag again so that it's ready for *this* frame's obj_move_all
+	dock_evaluate_all_docked_objects(root_objp, &dfi, dock_clear_already_handled_helper);
+}
+
 void dock_move_docked_children_tree(object *objp, object *parent_objp)
 {
 	// has this object been handled already?
@@ -622,6 +642,11 @@ void dock_count_total_docked_objects_helper(object * /*objp*/, dock_function_inf
 	infop->maintained_variables.int_value++;
 }
 
+void dock_clear_already_handled_helper(object *objp, dock_function_info * /*infop*/)
+{
+	objp->flags.remove(Object::Object_Flags::Docked_already_handled);
+}
+
 void dock_check_find_docked_object_helper(object *objp, dock_function_info *infop)
 {
 	// if object found, set to true and break
@@ -634,13 +659,11 @@ void dock_check_find_docked_object_helper(object *objp, dock_function_info *info
 
 void dock_calc_docked_mins_maxs_helper(object *objp, dock_function_info *infop)
 {
-	polymodel *pm;
 	vec3d parent_relative_mins, parent_relative_maxs;
 
 	// find the model used by this object
-	int modelnum = object_get_model(objp);
-	Assert(modelnum >= 0);
-	pm = model_get(modelnum);
+	auto pm = object_get_model(objp);
+	Assert(pm);
 
 	// special case: we are already in the correct frame of reference
 	if (objp == infop->parameter_variables.objp_value)
@@ -845,6 +868,15 @@ void object_remove_arriving_stage2_ndl_flag_helper(object *objp, dock_function_i
 		Ships[objp->instance].flags.remove(Ship::Ship_Flags::Arriving_stage_2_dock_follower);
 }
 
+void dock_find_dock_leader_helper(object *objp, dock_function_info *infop)
+{
+	if (Ships[objp->instance].flags[Ship::Ship_Flags::Dock_leader])
+	{
+		infop->maintained_variables.objp_value = objp;
+		infop->early_return_condition = true;
+	}
+}
+
 void dock_calc_total_moi_helper(object* objp, dock_function_info* infop)
 {
 	matrix local_moi, unorient, temp, world_moi;
@@ -1019,7 +1051,7 @@ void dock_remove_instance(object *objp, object *other_objp)
 	else
 	{
 		// Trigger an assertion, we can recover from this one, thankfully.
-		UNREACHABLE("Tried to undock an object that isn't docked!\n");
+		Assertion(false, "Tried to undock an object that isn't docked!\n");
 	}
 }
 

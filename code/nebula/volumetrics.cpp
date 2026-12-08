@@ -22,7 +22,8 @@ volumetric_nebula& volumetric_nebula::parse_volumetric_nebula() {
 
 	//General Settings
 	required_string("+Position:");
-	stuff_vec3d(&pos);
+	vec3d parsedPos;
+	stuff_vec3d(&parsedPos);
 	
 	required_string("+Color:");
 	int rgb[3];
@@ -31,57 +32,102 @@ volumetric_nebula& volumetric_nebula::parse_volumetric_nebula() {
 		error_display(1, "Volumetric nebula color must be fully specified.");
 		return *this;
 	}
-	nebulaColor = std::make_tuple(static_cast<float>(rgb[0]) / 255.0f, static_cast<float>(rgb[1]) / 255.0f , static_cast<float>(rgb[2]) / 255.0f);
+	const int parsedMainColorR = rgb[0];
+	const int parsedMainColorG = rgb[1];
+	const int parsedMainColorB = rgb[2];
 
 	required_string("+Visibility Opacity:");
-	stuff_float(&alphaLim);
+	float visibilityOpacity;
+	stuff_float(&visibilityOpacity);
 
 	required_string("+Visibility Distance:");
-	stuff_float(&opacityDistance);
+	float visibilityDistance;
+	stuff_float(&visibilityDistance);
 
-	if(optional_string("+Steps:")) {
-		stuff_int(&steps);
+	std::optional<int> parsedSteps = std::nullopt;
+	if (optional_string("+Steps:")) {
+		int parsedValue;
+		stuff_int(&parsedValue);
+		parsedSteps = parsedValue;
 	}
 
+	std::optional<int> parsedResolution = std::nullopt;
 	if (optional_string("+Resolution:")) {
-		stuff_int(&resolution);
-		if (resolution > 8) {
-			error_display(0, "Volumetric nebula resolution was set to %d. Maximum is 8.", resolution);
-			resolution = 8;
+		int parsedValue;
+		stuff_int(&parsedValue);
+		if (parsedValue > 8) {
+			error_display(0, "Volumetric nebula resolution was set to %d. Maximum is 8.", parsedValue);
+			parsedValue = 8;
 		}
+		parsedResolution = parsedValue;
 	}
 
+	std::optional<int> parsedOversampling = std::nullopt;
 	if (optional_string("+Oversampling:")) {
-		stuff_int(&oversampling);
+		int parsedValue;
+		stuff_int(&parsedValue);
+		parsedOversampling = parsedValue;
+	}
+
+	std::optional<float> parsedSmoothing = std::nullopt;
+	if (optional_string("+Smoothing:")) {
+		float parsedValue;
+		stuff_float(&parsedValue);
+		parsedSmoothing = parsedValue;
 	}
 
 	//Lighting settings
+	std::optional<float> parsedHenyey = std::nullopt;
 	if (optional_string("+Heyney Greenstein Coefficient:")) {
-		stuff_float(&henyeyGreensteinCoeff);
+		float parsedValue;
+		stuff_float(&parsedValue);
+		parsedHenyey = parsedValue;
 	}
 
+	std::optional<float> parsedSunFalloff = std::nullopt;
 	if (optional_string("+Sun Falloff Factor:")) {
-		stuff_float(&globalLightDistanceFactor);
+		float parsedValue;
+		stuff_float(&parsedValue);
+		parsedSunFalloff = parsedValue;
 	}
 
+	std::optional<int> parsedSunSteps = std::nullopt;
 	if (optional_string("+Sun Steps:")) {
-		stuff_int(&globalLightSteps);
+		int parsedValue;
+		stuff_int(&parsedValue);
+		parsedSunSteps = parsedValue;
 	}
 
 	//Emissive settings
+	std::optional<float> parsedEmissiveSpread = std::nullopt;
 	if (optional_string("+Emissive Light Spread:")) {
-		stuff_float(&emissiveSpread);
+		float parsedValue;
+		stuff_float(&parsedValue);
+		parsedEmissiveSpread = parsedValue;
 	}
 
+	std::optional<float> parsedEmissiveIntensity = std::nullopt;
 	if (optional_string("+Emissive Light Intensity:")) {
-		stuff_float(&emissiveIntensity);
+		float parsedValue;
+		stuff_float(&parsedValue);
+		parsedEmissiveIntensity = parsedValue;
 	}
 
+	std::optional<float> parsedEmissiveFalloff = std::nullopt;
 	if (optional_string("+Emissive Light Falloff:")) {
-		stuff_float(&emissiveFalloff);
+		float parsedValue;
+		stuff_float(&parsedValue);
+		parsedEmissiveFalloff = parsedValue;
 	}
 
 	//Noise settings
+	std::optional<float> parsedNoiseScaleBase = std::nullopt;
+	std::optional<float> parsedNoiseScaleSub = std::nullopt;
+	std::optional<int> parsedNoiseColorR = std::nullopt;
+	std::optional<int> parsedNoiseColorG = std::nullopt;
+	std::optional<int> parsedNoiseColorB = std::nullopt;
+	std::optional<float> parsedNoiseIntensity = std::nullopt;
+	std::optional<int> parsedNoiseResolution = std::nullopt;
 	if (optional_string("+Noise:")) {
 		noiseActive = true;
 
@@ -96,7 +142,8 @@ volumetric_nebula& volumetric_nebula::parse_volumetric_nebula() {
 			//Set smaller scale to about half, but with low-ish periodicity
 			scale[1] = scale[0] * (14.0f / 25.0f);
 		}
-		noiseScale = std::make_tuple(scale[0], scale[1]);
+		parsedNoiseScaleBase = scale[0];
+		parsedNoiseScaleSub = scale[1];
 
 		required_string("+Color:");
 		number = stuff_int_list(rgb, 3);
@@ -104,10 +151,14 @@ volumetric_nebula& volumetric_nebula::parse_volumetric_nebula() {
 			error_display(1, "Volumetric nebula noise color must be fully specified.");
 			return *this;
 		}
-		noiseColor = std::make_tuple(static_cast<float>(rgb[0]) / 255.0f, static_cast<float>(rgb[1]) / 255.0f , static_cast<float>(rgb[2]) / 255.0f);
+		parsedNoiseColorR = rgb[0];
+		parsedNoiseColorG = rgb[1];
+		parsedNoiseColorB = rgb[2];
 
 		if (optional_string("+Intensity:")) {
-			stuff_float(&noiseColorIntensity);
+			float parsedValue;
+			stuff_float(&parsedValue);
+			parsedNoiseIntensity = parsedValue;
 		}
 
 		if (optional_string("+Function Base:")) {
@@ -123,13 +174,50 @@ volumetric_nebula& volumetric_nebula::parse_volumetric_nebula() {
 		}
 
 		if (optional_string("+Resolution:")) {
-			stuff_int(&noiseResolution);
-			if (noiseResolution > 8) {
-				error_display(0, "Volumetric nebula noise resolution was set to %d. Maximum is 8.", noiseResolution);
-				noiseResolution = 8;
+			int parsedValue;
+			stuff_int(&parsedValue);
+			if (parsedValue > 8) {
+				error_display(0, "Volumetric nebula noise resolution was set to %d. Maximum is 8.", parsedValue);
+				parsedValue = 8;
 			}
+			parsedNoiseResolution = parsedValue;
 		}
+
 	}
+
+	auto color_to_unit = [](int value) { return static_cast<float>(std::clamp(value, 0, 255)) / 255.0f; };
+	auto optional_color_to_unit = [&](const std::optional<int>& value) -> std::optional<float> {
+		if (!value) {
+			return std::nullopt;
+		}
+		return color_to_unit(*value);
+	};
+
+	set_runtime_params(
+		parsedPos,
+		parsedSteps,
+		parsedSunSteps,
+		visibilityDistance,
+		visibilityOpacity,
+		parsedEmissiveSpread,
+		parsedEmissiveIntensity,
+		parsedEmissiveFalloff,
+		parsedHenyey,
+		parsedSunFalloff,
+		std::nullopt,
+		parsedNoiseScaleBase,
+		parsedNoiseScaleSub,
+		parsedNoiseIntensity,
+		color_to_unit(parsedMainColorR),
+		color_to_unit(parsedMainColorG),
+		color_to_unit(parsedMainColorB),
+		optional_color_to_unit(parsedNoiseColorR),
+		optional_color_to_unit(parsedNoiseColorG),
+		optional_color_to_unit(parsedNoiseColorB),
+		parsedResolution,
+		parsedOversampling,
+		parsedSmoothing,
+		parsedNoiseResolution);
 
 	return *this;
 }
@@ -151,8 +239,24 @@ const vec3d& volumetric_nebula::getSize() const {
 	return size;
 }
 
+const SCP_string& volumetric_nebula::getHullPof() const {
+	return hullPof;
+}
+
+const std::tuple<float, float, float>& volumetric_nebula::getNebulaColor() const {
+	return nebulaColor;
+}
+
+int volumetric_nebula::getVolumeBitmapSmoothingSteps() const {
+	return std::max(1, static_cast<int>(static_cast<float>(1 << (resolution + oversampling - 1)) * std::min(smoothing, 0.5f)));
+}
+
 bool volumetric_nebula::getEdgeSmoothing() const {
-	return Detail.nebula_detail == MAX_DETAIL_LEVEL || doEdgeSmoothing; //Only for highest setting, or when the lab has an override.
+	return Detail.nebula_detail == MAX_DETAIL_VALUE || doEdgeSmoothing; //Only for highest setting, or when the lab has an override.
+}
+
+bool volumetric_nebula::getConfiguredEdgeSmoothing() const {
+	return doEdgeSmoothing;
 }
 
 int volumetric_nebula::getSteps() const {
@@ -160,7 +264,11 @@ int volumetric_nebula::getSteps() const {
 		return 8;
 
 	//Minimal setting (if not hard-set to 8) is steps / 2, max settings is steps.  Ensure it doesn't drop below 8, 10, 12, 14, 16.
-	return std::max(steps * (MAX_DETAIL_LEVEL + 1) / (2 * (MAX_DETAIL_LEVEL + 1) - Detail.nebula_detail), 8 + 2 * Detail.nebula_detail);
+	return std::max(steps * (MAX_DETAIL_VALUE + 1) / (2 * (MAX_DETAIL_VALUE + 1) - Detail.nebula_detail), 8 + 2 * Detail.nebula_detail);
+}
+
+int volumetric_nebula::getConfiguredSteps() const {
+	return steps;
 }
 
 int volumetric_nebula::getGlobalLightSteps() const {
@@ -168,7 +276,31 @@ int volumetric_nebula::getGlobalLightSteps() const {
 		return 4;
 
 	//Minimal setting (if not hard-set to 4) is globalLightSteps / 2, max settings is globalLightSteps. Ensure it doesn't drop below 4, 5, 6, 7, 8.
-	return std::max(globalLightSteps * (MAX_DETAIL_LEVEL + 1) / (2 * (MAX_DETAIL_LEVEL + 1) - Detail.nebula_detail), 4 + Detail.nebula_detail);
+	return std::max(globalLightSteps * (MAX_DETAIL_VALUE + 1) / (2 * (MAX_DETAIL_VALUE + 1) - Detail.nebula_detail), 4 + Detail.nebula_detail);
+}
+
+int volumetric_nebula::getConfiguredGlobalLightSteps() const {
+	return globalLightSteps;
+}
+
+int volumetric_nebula::getResolution() const
+{
+	return resolution;
+}
+
+int volumetric_nebula::getOversampling() const
+{
+	return oversampling;
+}
+
+int volumetric_nebula::getNoiseResolution() const
+{
+	return noiseResolution;
+}
+
+float volumetric_nebula::getSmoothing() const
+{
+	return smoothing;
 }
 
 float volumetric_nebula::getOpacityDistance() const {
@@ -177,10 +309,6 @@ float volumetric_nebula::getOpacityDistance() const {
 
 float volumetric_nebula::getStepsize() const {
 	return getOpacityDistance() / static_cast<float>(getSteps());
-}
-
-float volumetric_nebula::getStepalpha() const {
-	return -(powf(getAlphaLim(), 1.0f / static_cast<float>(getSteps())) - 1.0f);
 }
 
 float volumetric_nebula::getAlphaLim() const {
@@ -208,7 +336,7 @@ float volumetric_nebula::getGlobalLightDistanceFactor() const {
 }
 
 float volumetric_nebula::getGlobalLightStepsize() const {
-	return getOpacityDistance() / static_cast<float>(getGlobalLightSteps()) * getGlobalLightDistanceFactor();
+	return getOpacityDistance() * static_cast<float>(getVolumeBitmapSmoothingSteps()) / static_cast<float>(getGlobalLightSteps()) * getGlobalLightDistanceFactor();
 }
 
 bool volumetric_nebula::getNoiseActive() const {
@@ -246,6 +374,32 @@ static anl::CInstructionIndex getCustomNoise(anl::CKernel& kernel, const SCP_str
 	return builder.eval(expression);
 }
 
+static inline std::array<ivec3, 6> getNeighbors(const ivec3& pnt){
+	return {
+		ivec3{pnt.x+1, pnt.y, pnt.z},
+		ivec3{pnt.x-1, pnt.y, pnt.z},
+		ivec3{pnt.x, pnt.y+1, pnt.z},
+		ivec3{pnt.x, pnt.y-1, pnt.z},
+		ivec3{pnt.x, pnt.y, pnt.z+1},
+		ivec3{pnt.x, pnt.y, pnt.z-1}
+	};
+}
+
+//Nebula distance must be a lower bound to avoid errors, so subtract sqrt(2) in each dimension
+static inline float getNebDistSquared(const ivec3& l, const ivec3& r, const vec3d& scale, bool lowerBound) {
+	int dx = (l.x - r.x) * (l.x - r.x);
+	int dy = (l.y - r.y) * (l.y - r.y);
+	int dz = (l.z - r.z) * (l.z - r.z);
+
+	if (lowerBound){
+		dx -= 2;
+		dy -= 2;
+		dz -= 2;
+	}
+
+	return (dx < 0 ? 0 : dx) * scale.xyz.x * scale.xyz.x + (dy < 0 ? 0 : dy) * scale.xyz.y * scale.xyz.y + (dz < 0 ? 0 : dz) * scale.xyz.z * scale.xyz.z;
+}
+
 void volumetric_nebula::renderVolumeBitmap() {
 	Assertion(!hullPof.empty(), "Volumetric Nebula was not properly configured. Did you call parse_volumetric_nebula()?");
 	Assertion(!isVolumeBitmapValid(), "Volume bitmap was already rendered!");
@@ -254,7 +408,11 @@ void volumetric_nebula::renderVolumeBitmap() {
 	int nSample = (n << (oversampling - 1)) + 1;
 	auto volumeSampleCache = make_unique<bool[]>(nSample * nSample * nSample);
 
-	int modelnum = model_load(hullPof.c_str(), 0, nullptr);
+	int modelnum = model_load(hullPof.c_str(), nullptr, ErrorType::NONE);
+	if (modelnum < 0) {
+		Warning(LOCATION, "Could not load model '%s'.  Unable to render volume bitmap!", hullPof.c_str());
+		return;
+	}
 
 	const polymodel* pm = model_get(modelnum);
 	//Scale up by 2% to ensure that the 3d volume texture does not end on an axis aligned edge with full opacity.
@@ -277,6 +435,7 @@ void volumetric_nebula::renderVolumeBitmap() {
 	//Calculate minimum "bottom left" corner of scaled size box
 	vec3d bl = pm->mins - (size * ((scaleFactor - 1.0f) / 2.0f / scaleFactor));
 
+	//Go through sampling procedure to test where the nebula even is
 	for (int x = 0; x < nSample; x++) {
 		for (int y = 0; y < nSample; y++) {
 			vec3d start = bl;
@@ -321,26 +480,104 @@ void volumetric_nebula::renderVolumeBitmap() {
 
 	model_unload(modelnum);
 
+	//Sample the nebula values from the binary cubegrid.
 	volumeBitmapData = make_unique<ubyte[]>(n * n * n * 4);
-	float oversamplingDivisor = 255.0f / static_cast<float>((1 << (oversampling - 1)) + 1);
+	int oversamplingCount = (1 << (oversampling - 1));
+
+	int smoothing_steps = getVolumeBitmapSmoothingSteps();
+	float oversamplingDivisor = 255.1f / (static_cast<float>(oversamplingCount + smoothing_steps) * static_cast<float>(oversamplingCount + smoothing_steps) * static_cast<float>(oversamplingCount + smoothing_steps));
+	int smoothStart = smoothing_steps / 2;
+	int smoothStop = (smoothing_steps / 2 + (1 & smoothing_steps));
+
 	for (int x = 0; x < n; x++) {
 		for (int y = 0; y < n; y++) {
 			for (int z = 0; z < n; z++) {
-				volumeBitmapData[COLOR_3D_ARRAY_POS(n, R, x, y, z)] = static_cast<ubyte>(std::get<0>(nebulaColor) * 255.0f);
-				volumeBitmapData[COLOR_3D_ARRAY_POS(n, G, x, y, z)] = static_cast<ubyte>(std::get<1>(nebulaColor) * 255.0f);
-				volumeBitmapData[COLOR_3D_ARRAY_POS(n, B, x, y, z)] = static_cast<ubyte>(std::get<2>(nebulaColor) * 255.0f);
-				
-				float sum = 0.0f;
-				for (int sx = x * oversampling; sx <= (x + 1) * oversampling; sx++) {
-					for (int sy = y * oversampling; sy <= (y + 1) * oversampling; sy++) {
-						for (int sz = z * oversampling; sz <= (z + 1) * oversampling; sz++) {
-							if (volumeSampleCache[sx * nSample * nSample + sy * nSample + sz])
-								sum += 1.0f;
+				int sum = 0;
+				for (int sx = x * oversamplingCount - smoothStart; sx < (x + 1) * oversamplingCount + smoothStop; sx++) {
+					for (int sy = y * oversamplingCount - smoothStart; sy < (y + 1) * oversamplingCount + smoothStop; sy++) {
+						for (int sz = z * oversamplingCount - smoothStart; sz < (z + 1) * oversamplingCount + smoothStop; sz++) {
+							if (sx >= 0 && sx < nSample && sy >= 0 && sy < nSample && sz >= 0 && sz < nSample &&
+								volumeSampleCache[sx * nSample * nSample + sy * nSample + sz])
+								sum++;
 						}
 					}
 				}
-				
-				volumeBitmapData[COLOR_3D_ARRAY_POS(n, A, x, y, z)] = static_cast<ubyte>(sum * oversamplingDivisor);
+
+				volumeBitmapData[COLOR_3D_ARRAY_POS(n, A, x, y, z)] = static_cast<ubyte>(static_cast<float>(sum) * oversamplingDivisor);
+			}
+		}
+	}
+
+	// Test for edges in the nebula to compute the UDF
+	auto volumeEdgeCache = make_unique<ivec3[]>(n * n * n);
+	SCP_set<ivec3> udfBFS_checking, udfBFS_to_check;
+
+	for (int x = 0; x < n; x++) {
+		for (int y = 0; y < n; y++) {
+			for (int z = 0; z < n; z++) {
+				const ubyte& nebula_density = volumeBitmapData[COLOR_3D_ARRAY_POS(n, A, x, y, z)];
+
+				//If we have neither full nor no nebula presence, it's an edge.
+				if (nebula_density > 0 && nebula_density < 255) {
+					udfBFS_to_check.emplace(ivec3{x, y, z});
+					volumeEdgeCache[x * n * n + y * n + z] = ivec3{x, y, z};
+				}
+				else {
+					bool found_edge = false;
+					//it's possible that we get completely sharp edges. So test for that.
+					for (const ivec3& neighbor : getNeighbors({x, y, z})){
+						if (neighbor.x < 0 || neighbor.x >= n || neighbor.y < 0 || neighbor.y >= n || neighbor.z < 0 || neighbor.z >= n)
+							continue;
+
+						if (nebula_density != volumeBitmapData[COLOR_3D_ARRAY_POS(n, A, neighbor.x, neighbor.y, neighbor.z)]){
+							found_edge = true;
+							break;
+						}
+					}
+
+					if (found_edge) {
+						udfBFS_to_check.emplace(ivec3{x, y, z});
+						volumeEdgeCache[x * n * n + y * n + z] = ivec3{x, y, z};
+					}
+					else
+						volumeEdgeCache[x * n * n + y * n + z] = ivec3{-1, -1, -1};
+				}
+			}
+		}
+	}
+
+	//BFS from the known nebula edges to find the distance to the closest edge
+	while(!udfBFS_to_check.empty()){
+		udfBFS_checking = udfBFS_to_check;
+		udfBFS_to_check.clear();
+
+		for (const ivec3& toCheck : udfBFS_checking){
+			const ivec3& closestEdgeTile = volumeEdgeCache[toCheck.x * n * n + toCheck.y * n + toCheck.z];
+
+			for (const ivec3& neighbor : getNeighbors(toCheck)) {
+				if (neighbor.x < 0 || neighbor.x >= n || neighbor.y < 0 || neighbor.y >= n || neighbor.z < 0 || neighbor.z >= n)
+					continue;
+
+				ivec3& neighborClosestEdgeTile = volumeEdgeCache[neighbor.x * n * n + neighbor.y * n + neighbor.z];
+
+				if (neighborClosestEdgeTile.x < 0 || getNebDistSquared(neighbor, closestEdgeTile, size, false) < getNebDistSquared(neighbor, neighborClosestEdgeTile, size, false)) {
+					neighborClosestEdgeTile = closestEdgeTile;
+					udfBFS_to_check.emplace(neighbor);
+				}
+			}
+		}
+	}
+
+	//Compute the actual UDF from the BFS
+	//scale is the maximal distance possible.
+	udfScale = vm_vec_mag(&size);
+	for (int x = 0; x < n; x++) {
+		for (int y = 0; y < n; y++) {
+			for (int z = 0; z < n; z++) {
+				float dist = sqrtf(getNebDistSquared(ivec3{x, y, z}, volumeEdgeCache[x * n * n + y * n + z], size, true)) / static_cast<float>(n); //in meters
+				volumeBitmapData[COLOR_3D_ARRAY_POS(n, R, x, y, z)] = static_cast<ubyte>(dist / udfScale * 255.0f); //UDF
+				volumeBitmapData[COLOR_3D_ARRAY_POS(n, G, x, y, z)] = 0; // Reserved
+				volumeBitmapData[COLOR_3D_ARRAY_POS(n, B, x, y, z)] = 0; // Reserved
 			}
 		}
 	}
@@ -392,6 +629,10 @@ int volumetric_nebula::getNoiseVolumeBitmapHandle() const {
 	return noiseVolumeBitmapHandle;
 }
 
+float volumetric_nebula::getUDFScale() const {
+	return udfScale;
+}
+
 float volumetric_nebula::getAlphaToPos(const vec3d& pnt, float distance_mult) const {
 	// This pretty much emulates the volumetric shader. This could be slow, so I hope it's not needed too often
 	vec3d ray_direction;
@@ -411,7 +652,7 @@ float volumetric_nebula::getAlphaToPos(const vec3d& pnt, float distance_mult) co
 	}
 
 	float alpha = 1.0f;
-	const float stepalpha = getStepalpha();
+	const float stepalpha = -(powf(getAlphaLim(), 1.0f / (getOpacityDistance() / getStepsize())) - 1.0f);
 	const int n = 1 << resolution;
 	for (float stept = maxTmin; stept < minTmax; stept += getStepsize()) {
 		vec3d localpos = (Eye_position + (ray_direction * stept) - bb_min) / size * static_cast<float>(n);
@@ -429,6 +670,133 @@ float volumetric_nebula::getAlphaToPos(const vec3d& pnt, float distance_mult) co
 	
 	CLAMP(alpha, 0.0f, 1.0f);
 	return alpha;
+}
+
+void volumetric_nebula::set_enabled(bool set_enabled){
+	enabled = set_enabled;
+}
+bool volumetric_nebula::get_enabled() const {
+	return enabled;
+};
+
+void volumetric_nebula::set_runtime_params(
+	std::optional<vec3d> position,
+	std::optional<int> renderSteps,
+	std::optional<int> sunSteps,
+	std::optional<float> visibilityDistance,
+	std::optional<float> visibilityOpacity,
+	std::optional<float> emissiveLightSpread,
+	std::optional<float> emissiveLightIntensity,
+	std::optional<float> emissiveLightFalloff,
+	std::optional<float> henyeyGreenstein,
+	std::optional<float> sunFalloffFactor,
+	std::optional<bool> noiseIsActive,
+	std::optional<float> noiseScaleBase,
+	std::optional<float> noiseScaleSub,
+	std::optional<float> noiseIntensity,
+	std::optional<float> mainColorR,
+	std::optional<float> mainColorG,
+	std::optional<float> mainColorB,
+	std::optional<float> noiseColorR,
+	std::optional<float> noiseColorG,
+	std::optional<float> noiseColorB,
+	std::optional<int> renderResolution,
+	std::optional<int> resolutionOversampling,
+	std::optional<float> edgeSmoothingAmount,
+	std::optional<int> noiseRes)
+{
+	auto clamp_int = [](int value, int minValue, int maxValue) { return std::clamp(value, minValue, maxValue); };
+	auto clamp_float = [](float value, float minValue, float maxValue) {
+		return std::clamp(value, minValue, maxValue);
+	};
+	auto clamp_unit = [&](float value) { return clamp_float(value, 0.0f, 1.0f); };
+
+	if (position) {
+		pos = *position;
+	}
+	if (renderSteps) {
+		steps = clamp_int(*renderSteps, 1, 100);
+	}
+	if (sunSteps) {
+		globalLightSteps = clamp_int(*sunSteps, 2, 16);
+	}
+	if (visibilityDistance) {
+		opacityDistance = clamp_float(*visibilityDistance, 0.1f, 999999.0f);
+	}
+	if (visibilityOpacity) {
+		alphaLim = clamp_float(*visibilityOpacity, 0.0001f, 1.0f);
+	}
+	if (renderResolution) {
+		resolution = clamp_int(*renderResolution, 6, 8);
+	}
+	if (resolutionOversampling) {
+		oversampling = clamp_int(*resolutionOversampling, 1, 3);
+	}
+	if (edgeSmoothingAmount) {
+		smoothing = clamp_float(*edgeSmoothingAmount, 0.0f, 0.5f);
+	}
+	doEdgeSmoothing = smoothing > 0.0f;
+	if (emissiveLightSpread) {
+		emissiveSpread = clamp_float(*emissiveLightSpread, 0.0f, 5.0f);
+	}
+	if (emissiveLightIntensity) {
+		emissiveIntensity = clamp_float(*emissiveLightIntensity, 0.0f, 100.0f);
+	}
+	if (emissiveLightFalloff) {
+		emissiveFalloff = clamp_float(*emissiveLightFalloff, 0.01f, 10.0f);
+	}
+	if (henyeyGreenstein) {
+		henyeyGreensteinCoeff = clamp_float(*henyeyGreenstein, -1.0f, 1.0f);
+	}
+	if (sunFalloffFactor) {
+		globalLightDistanceFactor = clamp_float(*sunFalloffFactor, 0.001f, 100.0f);
+	}
+
+	if (mainColorR) {
+		std::get<0>(nebulaColor) = clamp_unit(*mainColorR);
+	}
+	if (mainColorG) {
+		std::get<1>(nebulaColor) = clamp_unit(*mainColorG);
+	}
+	if (mainColorB) {
+		std::get<2>(nebulaColor) = clamp_unit(*mainColorB);
+	}
+
+	if (noiseIsActive) {
+		if (*noiseIsActive) {
+			if (noiseVolumeBitmapHandle >= 0) {
+				noiseActive = true;
+			}
+		} else {
+			noiseActive = false;
+		}
+	}
+
+	if (!noiseActive) {
+		return;
+	}
+
+	if (noiseScaleBase) {
+		std::get<0>(noiseScale) = clamp_float(*noiseScaleBase, 0.01f, 1000.0f);
+	}
+	if (noiseScaleSub) {
+		std::get<1>(noiseScale) = clamp_float(*noiseScaleSub, 0.01f, 1000.0f);
+	}
+	if (noiseIntensity) {
+		noiseColorIntensity = clamp_float(*noiseIntensity, 0.1f, 100.0f);
+	}
+	if (noiseRes) {
+		noiseResolution = clamp_int(*noiseRes, 4, 8);
+	}
+	if (noiseColorR) {
+		std::get<0>(noiseColor) = clamp_unit(*noiseColorR);
+	}
+	if (noiseColorG) {
+		std::get<1>(noiseColor) = clamp_unit(*noiseColorG);
+	}
+	if (noiseColorB) {
+		std::get<2>(noiseColor) = clamp_unit(*noiseColorB);
+	}
 }
 
 void volumetrics_level_close() {

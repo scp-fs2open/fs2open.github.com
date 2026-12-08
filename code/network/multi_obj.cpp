@@ -121,7 +121,7 @@ struct oo_general_info {
 
 	TIMESTAMP timestamps[MAX_FRAMES_RECORDED];					// The timestamp for the recorded frame
 	SCP_vector<rollback_ship_position_records> frame_info;		// Actually keeps track of ship physics info.  Uses net_signature as its index.
-	SCP_vector<oo_netplayer_records> player_frame_info;		// keeps track of player targets and what has been sent to each player. Uses player as the index
+	SCP_vector<oo_netplayer_records> player_frame_info;		// keeps track of player targets and what has been sent to each player. Uses the Net_players slot index, not the player id
 
 	// rollback info
 	bool rollback_mode;										// are we currently creating and moving weapons from the client primary fire packets
@@ -139,8 +139,12 @@ struct oo_general_info {
 
 oo_general_info Oo_info;
 
-// flags
-bool Afterburn_hack = false;			// HACK!!!
+// This is part of a fix for AB trails and related model animations not working
+// for other ships in multi. The "hack" part is so the fix applies to hosts as well.
+// This could possibly be revisited in a future multi bump with a better solution - taylor
+// See: https://github.com/scp-fs2open/fs2open.github.com/commit/186bd01
+// Or: "mantis bug 895 response" in SCP Internal on HLP forums
+static bool Afterburn_hack = false;			// HACK!!!
 
 // returns the last frame's index.
 int multi_find_prev_frame_idx();
@@ -314,7 +318,7 @@ void multi_rollback_ship_record_add_ship(int obj_num)
 	
 	if (objp->type == OBJ_SHIP) {
 		int subsystem_count = Ship_info[Ships[objp->instance].ship_info_index].n_subsystems;
-		objp->interp_info.reset(subsystem_count);
+		Interp_info[obj_num].reset(subsystem_count);
 	}
 	
 	// if we're right where we should be.
@@ -475,7 +479,7 @@ int multi_ship_record_find_frame(int client_frame, int time_elapsed)
 
 	// need to try to make rollback shot make some kind of sense if we have invalid timestamps,
 	// and print to debugif it is.
-	if (!target_timestamp.isValid() || target_timestamp.isNever()) {
+	if (!target_timestamp.isFinite()) {
 		mprintf(("Nonsense timestamp in multi_ship_record_find_frame of %s. Get ~~Allender~~ Cyborg!\n", (target_timestamp.isValid()) ? "isNever" : "NOT isValid"));
 		return frame;
 	};
@@ -484,7 +488,7 @@ int multi_ship_record_find_frame(int client_frame, int time_elapsed)
 
 		// need to try to make rollback shot make some kind of sense if we have invalid timestamps,
 		// and print to debug if it is.	  No need to trigger the Assert in timestamp_in_between, as it is minor here. (i + 1 should be check on previous iteration, most of the time)
-		if (!Oo_info.timestamps[i].isValid() || Oo_info.timestamps[i].isNever()) {
+		if (!Oo_info.timestamps[i].isFinite()) {
 			mprintf(("timestamps[i] is %s, get ~~Allender~~ Cyborg!\n", (Oo_info.timestamps[i].isValid()) ? "isNever" : "invalid"));
 			return frame;
 		}
@@ -500,7 +504,7 @@ int multi_ship_record_find_frame(int client_frame, int time_elapsed)
 
 	// need to try to make rollback shot make some kind of sense if we have invalid timestamps,
 	// and print to debug if it is. No need to trigger the Assert in timestamp_in_between, as it is minor here.
-	if (!Oo_info.timestamps[MAX_FRAMES_RECORDED - 1].isValid() || Oo_info.timestamps[MAX_FRAMES_RECORDED - 1].isNever()) {
+	if (!Oo_info.timestamps[MAX_FRAMES_RECORDED - 1].isFinite()) {
 			mprintf(("timestamps[MAX_FRAMES_FRAMES_RECORDED - 1] is %s, get ~~Allender~~ Cyborg!\n", (Oo_info.timestamps[MAX_FRAMES_RECORDED - 1].isValid()) ? "isNever" : "invalid"));
 			return frame;
 	}
@@ -521,7 +525,7 @@ int multi_ship_record_find_frame(int client_frame, int time_elapsed)
 	for (int i = MAX_FRAMES_RECORDED - 2; i > Oo_info.cur_frame_index; i--) {
 		// need to try to make rollback shot make some kind of sense if we have invalid timestamps,
 		// and print to debug if it is. No need to trigger the Assert in timestamp_in_between, as it is minor here.
-		if (!Oo_info.timestamps[i].isValid() || Oo_info.timestamps[i].isNever()) {
+		if (!Oo_info.timestamps[i].isFinite()) {
 			mprintf(("timestamps[i] is %s, get ~~Allender~~ Cyborg!\n", (Oo_info.timestamps[i].isValid()) ? "isNever" : "invalid"));
 			return frame;
 		}
@@ -632,10 +636,9 @@ void multi_ship_record_do_rollback()
 
 	// set up all restore points and ship portion of the collision list
 	for (ship& cur_ship : Ships) {
-
-		// once this happens, we've run out of ships.
+		// skip destroyed ships
 		if (cur_ship.objnum < 0) {
-			break;
+			continue;
 		}
 
 		objp = &Objects[cur_ship.objnum];
@@ -904,10 +907,10 @@ void multi_ship_record_signal_update(int objnum, TIMESTAMP lower_time_limit, TIM
 		}
 	}
 
-	if (prev_index < 0 || post_index < 0) { 
-		mprintf(("Getting prev_index %d and post_index %d, which is not valid, while trying to update the ship record.\n", prev_index, post_index));
+	if ((prev_index < 0) || (prev_index == post_index)) {
 		return;
-	} else if (prev_index == post_index) {
+	} else if (post_index < 0) {
+		mprintf(("Getting prev_index %d and post_index %d, which is not valid, while trying to update the ship record.\n", prev_index, post_index));
 		return;
 	}
 
@@ -915,9 +918,9 @@ void multi_ship_record_signal_update(int objnum, TIMESTAMP lower_time_limit, TIM
 
 	// now that we have valid values, we need to fix the affected values in the record.
 	do {
-		Objects[objnum].interp_info.reinterpolate_previous(
+		Interp_info[objnum].reinterpolate_previous(
 			Oo_info.timestamps[prev_index], prev_packet_index, current_packet_index,  
-			&info->positions[prev_index], &info->orientations[prev_index], &info->velocities[prev_index], &info->rotational_velocities[prev_index]
+			info->positions[prev_index], info->orientations[prev_index], info->velocities[prev_index], info->rotational_velocities[prev_index]
 			);
 		++prev_index;
 
@@ -946,6 +949,46 @@ int multi_client_lookup_frame_timestamp()
 	return Oo_info.rollback_reference_timestamp;
 }
 
+static void multi_oo_reset_sent_record(oo_info_sent_to_players& sent)
+{
+	sent.timestamp = TIMESTAMP::immediate();
+	sent.position = vmd_zero_vector;
+	sent.hull = -1.0f;
+	sent.ai_mode = -1;
+	sent.ai_submode = -1;
+	sent.target_signature = -1;
+	sent.perfect_shields_sent = false;
+	for (size_t i = 0; i < sent.subsystem_health.size(); i++) {
+		sent.subsystem_health[i] = -1.0f;
+		sent.subsystem_1b[i] = -1.0f;
+		sent.subsystem_1h[i] = -1.0f;
+		sent.subsystem_1p[i] = -1.0f;
+		sent.subsystem_2b[i] = -1.0f;
+		sent.subsystem_2h[i] = -1.0f;
+		sent.subsystem_2p[i] = -1.0f;
+		sent.subsystem_x[i] = 0.0f;
+		sent.subsystem_y[i] = 0.0f;
+		sent.subsystem_z[i] = 0.0f;
+	}
+}
+
+void multi_oo_reset_player_records(int player_index)
+{
+	// the list is empty outside a mission, and joins in the lobby get here too
+	if (!Oo_info.player_frame_info.in_bounds(player_index)) {
+		return;
+	}
+
+	nprintf(("Network", "Resetting object update records for player slot %d.\n", player_index));
+
+	auto& last_sent = Oo_info.player_frame_info[player_index].last_sent;
+
+	// entry 0 is the template that every new ship's record is copied from
+	for (size_t net_sig_idx = SHIP_SIG_MIN; net_sig_idx < last_sent.size(); net_sig_idx++) {
+		multi_oo_reset_sent_record(last_sent[net_sig_idx]);
+	}
+}
+
 // Resets what info we have sent and interpolation info for a respawn
 // To be safe, I believe that most info should be reset.
 void multi_oo_respawn_reset_info(object* objp) 
@@ -958,30 +1001,12 @@ void multi_oo_respawn_reset_info(object* objp)
 
 	// When a player respawns, they keep their net signature, so clean up all the info that could mess things up in the future.
 	for (auto & player_record : Oo_info.player_frame_info) {
-		player_record.last_sent[objp->net_signature].timestamp = TIMESTAMP::immediate();
-		player_record.last_sent[objp->net_signature].position = vmd_zero_vector;
-		player_record.last_sent[objp->net_signature].hull = -1.0f;
-		player_record.last_sent[objp->net_signature].ai_mode = -1;
-		player_record.last_sent[objp->net_signature].ai_submode = -1;
-		player_record.last_sent[objp->net_signature].target_signature = -1;
-		player_record.last_sent[objp->net_signature].perfect_shields_sent = false;
-		for (int i = 0; i < (int)player_record.last_sent[objp->net_signature].subsystem_health.size(); i++) {
-			player_record.last_sent[objp->net_signature].subsystem_health[i] = -1.0f;
-			player_record.last_sent[objp->net_signature].subsystem_1b[i] = -1.0f;
-			player_record.last_sent[objp->net_signature].subsystem_1h[i] = -1.0f;
-			player_record.last_sent[objp->net_signature].subsystem_1p[i] = -1.0f;
-			player_record.last_sent[objp->net_signature].subsystem_2b[i] = -1.0f;
-			player_record.last_sent[objp->net_signature].subsystem_2h[i] = -1.0f;
-			player_record.last_sent[objp->net_signature].subsystem_2p[i] = -1.0f;
-			player_record.last_sent[objp->net_signature].subsystem_x[i] = 0.0f;
-			player_record.last_sent[objp->net_signature].subsystem_y[i] = 0.0f;
-			player_record.last_sent[objp->net_signature].subsystem_z[i] = 0.0f;
-		}
+		multi_oo_reset_sent_record(player_record.last_sent[objp->net_signature]);
 	}
 
 	// To ensure clean interpolation, we should probably just reset everything.
 	int subsystem_count = Ship_info[Ships[objp->instance].ship_info_index].n_subsystems;
-	objp->interp_info.reset(subsystem_count);
+	Interp_info[OBJ_INDEX(objp)].reset(subsystem_count);
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -1169,12 +1194,12 @@ int multi_oo_pack_client_data(ubyte *data, ship* shipp)
 			
 		// targeted subsys index
 		if(Player_ai->targeted_subsys != nullptr){
-			t_subsys = (char)ship_get_subsys_index( Player_ai->targeted_subsys );
+			t_subsys = static_cast<ushort>(ship_get_subsys_index( Player_ai->targeted_subsys ));
 		}
 
 		// locked targeted subsys index
 		if(Player->locking_subsys != nullptr){
-			l_subsys = (char)ship_get_subsys_index( Player->locking_subsys );
+			l_subsys = static_cast<ushort>(ship_get_subsys_index( Player->locking_subsys ));
 		}
 	}
 
@@ -1191,26 +1216,26 @@ int multi_oo_pack_client_data(ubyte *data, ship* shipp)
 	// look for locked slots
 	for (auto & lock : shipp->missile_locks) {
 		if (lock.locked) {
+			// Check to see if this lock will force us over the max.
+			if ((packet_size + sizeof(count) + (OO_LOCK_SIZE * (count+1))) >= OO_MAX_CLIENT_DATA_SIZE) {
+				break;
+			}
+
 			lock_list.push_back(lock.obj->net_signature);
 			// if the subsystem is a nullptr within the lock, send nullptr to the server.
 			if (lock.subsys == nullptr) {
 				subsystems.push_back(OOC_INDEX_NULLPTR_SUBSYSEM);
 			} // otherwise, just send the subsystem index.
 			else {
-				subsystems.push_back( (ubyte)std::distance( GET_FIRST(&Ships[lock.obj->instance].subsys_list), lock.subsys) );
+				subsystems.push_back( static_cast<ushort>(ship_get_subsys_index(lock.subsys)) );
 			}
 				
 			count++;
-
-			// Check to see if the *next* lock will force us over the max.
-			if (((count + 1) * OO_LOCK_SIZE + 1) >= OO_MAX_CLIENT_DATA_SIZE) {
-				break;
-			}
 		}
 	}
 
 	// add the data we just found, in the correct order. (so the simulation will be as exact as possible)
-	ADD_DATA(count);
+	ADD_USHORT(count);
 
 	for (int i = 0; i < (int)lock_list.size(); i++) {
 		ADD_USHORT(lock_list[i]);
@@ -1218,6 +1243,17 @@ int multi_oo_pack_client_data(ubyte *data, ship* shipp)
 	}
 
 	return packet_size;
+}
+
+// vm_extract_angles_matrix_alternate returns angles in the range -PI..PI, but the subsystem list packer
+// encodes them as an unsigned fraction of a full rotation, so wrap negatives around before sending.
+static float multi_oo_normalized_angle(float angle)
+{
+	if (angle < 0.0f) {
+		angle += PI2;
+	}
+
+	return angle / PI2;
 }
 
 // pack the appropriate info into the data
@@ -1352,8 +1388,8 @@ int multi_oo_pack_data(net_player *pl, object *objp, ushort oo_flags, ubyte *dat
 
 		float quad = shield_get_max_quad(objp);
 
-		for (int i = 0; i < objp->n_quadrants; i++) {
-			temp_float = (objp->shield_quadrant[i] / quad);
+		for (float temp_quadrant: objp->shield_quadrant) {
+			temp_float = temp_quadrant / quad;
 			PACK_PERCENT(temp_float);
 		}
 				
@@ -1364,12 +1400,13 @@ int multi_oo_pack_data(net_player *pl, object *objp, ushort oo_flags, ubyte *dat
 			oo_flags &= ~OO_SHIELDS_NEW;
 		}
 		else {
-			multi_rate_add(NET_PLAYER_NUM(pl), "shl", objp->n_quadrants);	
+			multi_rate_add(NET_PLAYER_NUM(pl), "shl", static_cast<int>(objp->shield_quadrant.size()));
 		}
 	}	
 
 	// Cyborg17 - add the subsystem data, now with packer function.
 	if (MULTIPLAYER_MASTER || objp->flags[Object::Object_Flags::Player_ship]) {
+		auto& last_sent = Oo_info.player_frame_info[NET_PLAYER_INDEX(pl)].last_sent[objp->net_signature];
 		SCP_vector<ubyte> flags;
 		SCP_vector<float> subsys_data;
 		ubyte i = 0;
@@ -1381,11 +1418,12 @@ int multi_oo_pack_data(net_player *pl, object *objp, ushort oo_flags, ubyte *dat
 			subsystem = GET_NEXT(subsystem)) {
 			flags.push_back(0);
 			// Don't send destroyed subsystems, (another packet handles that), but check to see if the subsystem changed since the last update. 
-			if (MULTIPLAYER_MASTER && (subsystem->current_hits != 0.0f) && (subsystem->current_hits != Oo_info.player_frame_info[pl->player_id].last_sent[objp->net_signature].subsystem_health[i])) {
+			if (MULTIPLAYER_MASTER && (subsystem->current_hits != 0.0f) &&
+				(subsystem->current_hits != last_sent.subsystem_health[i])) {
 				flags[i] |= OO_SUBSYS_HEALTH;
 				subsys_data.push_back(subsystem->current_hits / subsystem->max_hits);
 				// good thing this cheap because we have to calculate this twice to avoid iterating through the whole system list twice.
-				Oo_info.player_frame_info[pl->player_id].last_sent[objp->net_signature].subsystem_health[i] = subsystem->current_hits;
+				last_sent.subsystem_health[i] = subsystem->current_hits;
 
 				// this should be safe because we only work with subsystems that have health.
 				// and also track the list of subsystems that we packed by index
@@ -1406,34 +1444,34 @@ int multi_oo_pack_data(net_player *pl, object *objp, ushort oo_flags, ubyte *dat
 				}
 
 				// here we're checking to see if the subsystems rotated enough to send.
-				if (angs_1 != nullptr && angs_1->b != Oo_info.player_frame_info[pl->player_id].last_sent[objp->net_signature].subsystem_1b[i]) {
+				if (angs_1 != nullptr && angs_1->b != last_sent.subsystem_1b[i]) {
 					flags[i] |= OO_SUBSYS_ROTATION_1b;
-					subsys_data.push_back(angs_1->b / PI2);
+					subsys_data.push_back(multi_oo_normalized_angle(angs_1->b));
 				}
 
-				if (angs_1 != nullptr && angs_1->h != Oo_info.player_frame_info[pl->player_id].last_sent[objp->net_signature].subsystem_1h[i]) {
+				if (angs_1 != nullptr && angs_1->h != last_sent.subsystem_1h[i]) {
 					flags[i] |= OO_SUBSYS_ROTATION_1h;
-					subsys_data.push_back(angs_1->h / PI2);
+					subsys_data.push_back(multi_oo_normalized_angle(angs_1->h));
 				}
 
-				if (angs_1 != nullptr && angs_1->p != Oo_info.player_frame_info[pl->player_id].last_sent[objp->net_signature].subsystem_1p[i]) {
+				if (angs_1 != nullptr && angs_1->p != last_sent.subsystem_1p[i]) {
 					flags[i] |= OO_SUBSYS_ROTATION_1p;
-					subsys_data.push_back(angs_1->p / PI2);
+					subsys_data.push_back(multi_oo_normalized_angle(angs_1->p));
 				}
 
-				if (angs_2 != nullptr && angs_2->b != Oo_info.player_frame_info[pl->player_id].last_sent[objp->net_signature].subsystem_2b[i]) {
+				if (angs_2 != nullptr && angs_2->b != last_sent.subsystem_2b[i]) {
 					flags[i] |= OO_SUBSYS_ROTATION_2b;
-					subsys_data.push_back(angs_2->b / PI2);
+					subsys_data.push_back(multi_oo_normalized_angle(angs_2->b));
 				}
 
-				if (angs_2 != nullptr && angs_2->h != Oo_info.player_frame_info[pl->player_id].last_sent[objp->net_signature].subsystem_2h[i]) {
+				if (angs_2 != nullptr && angs_2->h != last_sent.subsystem_2h[i]) {
 					flags[i] |= OO_SUBSYS_ROTATION_2h;
-					subsys_data.push_back(angs_2->h / PI2);
+					subsys_data.push_back(multi_oo_normalized_angle(angs_2->h));
 				}
 
-				if (angs_2 != nullptr && angs_2->p != Oo_info.player_frame_info[pl->player_id].last_sent[objp->net_signature].subsystem_2p[i]) {
+				if (angs_2 != nullptr && angs_2->p != last_sent.subsystem_2p[i]) {
 					flags[i] |= OO_SUBSYS_ROTATION_2p;
-					subsys_data.push_back(angs_2->p / PI2);
+					subsys_data.push_back(multi_oo_normalized_angle(angs_2->p));
 				}
 
 				// clang says deleting null pointer has no effect
@@ -1445,17 +1483,17 @@ int multi_oo_pack_data(net_player *pl, object *objp, ushort oo_flags, ubyte *dat
 			if (subsystem->system_info->flags[Model::Subsystem_Flags::Translates]) {
 				auto smi = subsystem->submodel_instance_1;
 
-				if (smi && smi->canonical_offset.xyz.x != Oo_info.player_frame_info[pl->player_id].last_sent[objp->net_signature].subsystem_x[i]) {
+				if (smi && smi->canonical_offset.xyz.x != last_sent.subsystem_x[i]) {
 					flags[i] |= OO_SUBSYS_TRANSLATION_x;
 					subsys_data.push_back(smi->canonical_offset.xyz.x);
 				}
 
-				if (smi && smi->canonical_offset.xyz.y != Oo_info.player_frame_info[pl->player_id].last_sent[objp->net_signature].subsystem_y[i]) {
+				if (smi && smi->canonical_offset.xyz.y != last_sent.subsystem_y[i]) {
 					flags[i] |= OO_SUBSYS_TRANSLATION_y;
 					subsys_data.push_back(smi->canonical_offset.xyz.y);
 				}
 
-				if (smi && smi->canonical_offset.xyz.z != Oo_info.player_frame_info[pl->player_id].last_sent[objp->net_signature].subsystem_z[i]) {
+				if (smi && smi->canonical_offset.xyz.z != last_sent.subsystem_z[i]) {
 					flags[i] |= OO_SUBSYS_TRANSLATION_z;
 					subsys_data.push_back(smi->canonical_offset.xyz.z);
 				}
@@ -1490,15 +1528,18 @@ int multi_oo_pack_data(net_player *pl, object *objp, ushort oo_flags, ubyte *dat
 		auto submode = (short)(aip->submode);
 		ushort target_signature = 0;
 
-		// either send out the waypoint they are trying to get to *or* their current target
+		// either send out the waypoint they are trying to get to *or* their current target.
 		if (umode == AIM_WAYPOINTS) {
 			// if it's already started pointing to a waypoint, grab its net_signature and send that instead
-			if ((aip->wp_list != nullptr) && (aip->wp_index >= 0 && aip->wp_index < static_cast<int>(aip->wp_list->get_waypoints().size()))) {
-				target_signature = Objects[aip->wp_list->get_waypoints().at(aip->wp_index).get_objnum()].net_signature;
+			waypoint* wp;
+			if ((wp = find_waypoint_at_indexes(aip->wp_list_index, aip->wp_index)) != nullptr) {
+				target_signature = Objects[wp->get_objnum()].net_signature;
 			}
-		} // send the target signature. 2021 Version!
-		else if ((aip->goals[0].target_name != nullptr) && strlen(aip->goals[0].target_name) != 0) {
-			
+		} else if (aip->target_objnum >= 0) {
+			// prefer live target_objnum so clients can check both ordered goal targets and spontaneous targets
+			target_signature = Objects[aip->target_objnum].net_signature;
+		}  else if ((aip->goals[0].target_name != nullptr) && strlen(aip->goals[0].target_name) != 0) {
+			// send the target signature. 2021 Version!
 			int instance = ship_name_lookup(aip->goals[0].target_name);
 			if (instance > -1) {
 				target_signature = Objects[Ships[instance].objnum].net_signature;
@@ -1587,27 +1628,37 @@ int multi_oo_pack_data(net_player *pl, object *objp, ushort oo_flags, ubyte *dat
 }
 
 // unpack information for a client, return bytes processed
-int multi_oo_unpack_client_data(net_player* pl, ubyte* data)
+int multi_oo_unpack_client_data(net_player* pl, ubyte* data, bool keep_data)
 {
-	ushort in_flags;
-	ship* shipp = nullptr;
-	object* objp = nullptr;
-	int offset = 0;
-
 	if (pl == nullptr)
 		Error(LOCATION, "Invalid net_player pointer passed to multi_oo_unpack_client\n");
 
+	int offset = 0;
+
+	// read flag info -- this is packed as a single byte, so it must be read back as one
+	ubyte in_flags;
 	memcpy(&in_flags, data, sizeof(ubyte));
 	offset++;
 
-	// get the player ship and object
-	if ((pl->m_player->objnum >= 0) && (Objects[pl->m_player->objnum].type == OBJ_SHIP) && (Objects[pl->m_player->objnum].instance >= 0)) {
+	ship* shipp = nullptr;
+	object* objp = nullptr;
+	ai_info* aip = nullptr;
+
+	// get the player object and ship
+	if (pl->m_player->objnum >= 0) {
 		objp = &Objects[pl->m_player->objnum];
+	}
+
+	if ((objp != nullptr) && (objp->type == OBJ_SHIP) && (objp->instance >= 0)) {
 		shipp = &Ships[objp->instance];
+
+		if (shipp->ai_index != -1) {
+			aip = &Ai_info[shipp->ai_index];
+		}
 	}
 
 	// if we have a valid netplayer pointer
-	if ((pl != nullptr) && !(pl->flags & NETINFO_FLAG_RESPAWNING) && !(pl->flags & NETINFO_FLAG_LIMBO)) {
+	if (keep_data && !(pl->flags & NETINFO_FLAG_RESPAWNING) && !(pl->flags & NETINFO_FLAG_LIMBO)) {
 		// primary fired
 		pl->m_player->ci.fire_primary_count = 0;
 
@@ -1644,8 +1695,8 @@ int multi_oo_unpack_client_data(net_player* pl, ubyte* data)
 		}
 
 		// other locking information
-		if ((shipp != nullptr) && (shipp->ai_index != -1)) {
-			Ai_info[shipp->ai_index].ai_flags.set(AI::AI_Flags::Seek_lock, (in_flags & OOC_TARGET_SEEK_LOCK) != 0);
+		if (aip != nullptr) {
+			aip->ai_flags.set(AI::AI_Flags::Seek_lock, (in_flags & OOC_TARGET_SEEK_LOCK) != 0);
 		}
 
 		// afterburner status
@@ -1657,38 +1708,43 @@ int multi_oo_unpack_client_data(net_player* pl, ubyte* data)
 	// client targeting information	
 	ushort tnet_sig;
 	ushort t_subsys, l_subsys;
-	object* tobj;
 
 	// get the data
 	GET_USHORT(tnet_sig);
 	GET_USHORT(t_subsys);
 	GET_USHORT(l_subsys);
 
-	// try and find the targeted object
-	tobj = nullptr;
-	if (tnet_sig != 0) {
-		tobj = multi_get_network_object(tnet_sig);
-	}
-	// maybe fill in targeted object values
-	if ((tobj != nullptr) && (pl != nullptr) && (pl->m_player->objnum != -1)) {
-		// assign the target object
-		if (Objects[pl->m_player->objnum].type == OBJ_SHIP) {
-			Ai_info[Ships[Objects[pl->m_player->objnum].instance].ai_index].target_objnum = OBJ_INDEX(tobj);
-		}
-		pl->s_info.target_objnum = OBJ_INDEX(tobj);
+	if (keep_data){
+		// try and find the targeted object
+		object* tobj = nullptr;
 
-		// assign subsystems if possible					
-		if (Objects[pl->m_player->objnum].type == OBJ_SHIP) {
-			Ai_info[Ships[Objects[pl->m_player->objnum].instance].ai_index].targeted_subsys = nullptr;
-			if ((t_subsys != OOC_INDEX_NULLPTR_SUBSYSEM) && (tobj->type == OBJ_SHIP)) {
-				Ai_info[Ships[Objects[pl->m_player->objnum].instance].ai_index].targeted_subsys = ship_get_indexed_subsys(&Ships[tobj->instance], t_subsys);
+		if (tnet_sig != 0) {
+			tobj = multi_get_network_object(tnet_sig);
+		}
+
+		// maybe fill in targeted object values
+		if ((tobj != nullptr) && (objp != nullptr)) {
+			// assign the target object
+			if (aip != nullptr) {
+				aip->target_objnum = OBJ_INDEX(tobj);
 			}
-		}
+			pl->s_info.target_objnum = OBJ_INDEX(tobj);
 
-		pl->m_player->locking_subsys = nullptr;
-		if (Objects[pl->m_player->objnum].type == OBJ_SHIP) {
-			if ((l_subsys != OOC_INDEX_NULLPTR_SUBSYSEM) && (tobj->type == OBJ_SHIP)) {
-				pl->m_player->locking_subsys = ship_get_indexed_subsys(&Ships[tobj->instance], l_subsys);
+			// assign subsystems if possible
+			if (aip != nullptr) {
+				aip->targeted_subsys = nullptr;
+
+				if ((t_subsys != OOC_INDEX_NULLPTR_SUBSYSEM) && (tobj->type == OBJ_SHIP)) {
+					aip->targeted_subsys = multi_get_indexed_subsys(&Ships[tobj->instance], t_subsys);
+				}
+			}
+
+			pl->m_player->locking_subsys = nullptr;
+
+			if (shipp != nullptr) {
+				if ((l_subsys != OOC_INDEX_NULLPTR_SUBSYSEM) && (tobj->type == OBJ_SHIP)) {
+					pl->m_player->locking_subsys = multi_get_indexed_subsys(&Ships[tobj->instance], l_subsys);
+				}
 			}
 		}
 	}
@@ -1699,6 +1755,11 @@ int multi_oo_unpack_client_data(net_player* pl, ubyte* data)
 	// Get how many locks were in the packet.
 	GET_USHORT(count);
 
+	// we can finally bail if not keeping the data here, now that we know how long this section is supposed to be.
+	if (!keep_data) {
+		offset += (count * OO_LOCK_SIZE);
+		return offset;
+	}
 
 	lock_info temp_lock_info;
 	ship_clear_lock(&temp_lock_info);
@@ -1716,19 +1777,16 @@ int multi_oo_unpack_client_data(net_player* pl, ubyte* data)
 	for (int i = 0; i < count; i++) {
 		GET_USHORT(multilock_target_net_signature);
 		GET_USHORT(subsystem_index);
+
 		temp_lock_info.obj = multi_get_network_object(multilock_target_net_signature);
 
 		if (temp_lock_info.obj != nullptr && shipp != nullptr) {
 			// if the subsystem is the special null value.
-			if (subsystem_index == OOC_INDEX_NULLPTR_SUBSYSEM) {
+			if (subsystem_index == OOC_INDEX_NULLPTR_SUBSYSEM || temp_lock_info.obj->type != OBJ_SHIP) {
 				temp_lock_info.subsys = nullptr;
 			} // otherwise look it up to store the lock onto the subsystem
 			else {
-				ship_subsys* ml_target_subsysp = GET_FIRST(&Ships[temp_lock_info.obj->instance].subsys_list);
-				for (int j = 0; j < subsystem_index; j++) {
-					ml_target_subsysp = GET_NEXT(ml_target_subsysp);
-				}
-				temp_lock_info.subsys = ml_target_subsysp;
+				temp_lock_info.subsys = multi_get_indexed_subsys(&Ships[temp_lock_info.obj->instance], subsystem_index);
 			}
 			// store the lock.
 			shipp->missile_locks.push_back(temp_lock_info);
@@ -1737,6 +1795,7 @@ int multi_oo_unpack_client_data(net_player* pl, ubyte* data)
 			shipp->missile_locks.push_back(temp_lock_info);
 		}
 	}
+
 	return offset;
 }
 
@@ -1797,6 +1856,8 @@ int multi_oo_unpack_data(net_player* pl, ubyte* data, int seq_num, int time_delt
 		return offset;
 	}
 
+	int objnum = OBJ_INDEX(pobjp);
+
 	// ship pointer
 	shipp = &Ships[pobjp->instance];
 	sip = &Ship_info[shipp->ship_info_index];
@@ -1811,10 +1872,18 @@ int multi_oo_unpack_data(net_player* pl, ubyte* data, int seq_num, int time_delt
 	// SPECIAL CLIENT INFO
 	// ---------------------------------------------------------------------------------------------------------------
 
+	// make sure the ab hack is reset before we read in new info
+	Afterburn_hack = false;
+
 	// if this is from a player, read his button info
 	if(MULTIPLAYER_MASTER){
-		int r0 = multi_oo_unpack_client_data(pl, data + offset);		
+		int r0 = multi_oo_unpack_client_data(pl, data + offset, seq_num > Interp_info[objnum].get_client_info_comparison_frame());
 		offset += r0;
+
+		// update comparison frame
+		if (seq_num > Interp_info[objnum].get_client_info_comparison_frame()) {
+			Interp_info[objnum].set_client_info_comparison_frame(seq_num);
+		}
 	}
 
 	// ---------------------------------------------------------------------------------------------------------------
@@ -1855,7 +1924,7 @@ int multi_oo_unpack_data(net_player* pl, ubyte* data, int seq_num, int time_delt
 			full_physics = true;
 		}
 
-		int r5 = multi_pack_unpack_desired_vel_and_desired_rotvel(0, full_physics, data + offset, &pobjp->phys_info, &local_desired_vel);
+		int r5 = multi_pack_unpack_desired_vel_and_desired_rotvel(0, full_physics, data + offset, &new_phys_info, &local_desired_vel);
 		offset += r5;
 		// change it back to global coordinates.
 		vm_vec_unrotate(&new_phys_info.desired_vel, &local_desired_vel, &new_orient);
@@ -1864,7 +1933,7 @@ int multi_oo_unpack_data(net_player* pl, ubyte* data, int seq_num, int time_delt
 			new_phys_info.desired_rotvel = new_phys_info.rotvel;
 		}
 
-		pobjp->interp_info.add_packet(OBJ_INDEX(pobjp), seq_num, time_delta, &new_pos, &new_phys_info.vel, &new_phys_info.rotvel, &new_phys_info.desired_vel, &new_phys_info.desired_rotvel, &new_angles, pl->player_id);
+		Interp_info[objnum].add_packet(objnum, seq_num, time_delta, &new_pos, &new_phys_info.vel, &new_phys_info.rotvel, &new_phys_info.desired_vel, &new_phys_info.desired_rotvel, &new_angles, pl->player_id);
 	}
 
 	// Packet processing needs to stop here if the ship is still arriving, leaving, dead or dying to prevent bugs.
@@ -1881,26 +1950,27 @@ int multi_oo_unpack_data(net_player* pl, ubyte* data, int seq_num, int time_delt
 	// hull info
 	if ( oo_flags & OO_HULL_NEW ){
 		UNPACK_PERCENT(fpct);
-		if (seq_num > pobjp->interp_info.get_hull_comparison_frame()) {
+		if (seq_num > Interp_info[objnum].get_hull_comparison_frame()) {
 			pobjp->hull_strength = fpct * Ships[pobjp->instance].ship_max_hull_strength;
-			pobjp->interp_info.set_hull_comparison_frame(seq_num);
+			Interp_info[objnum].set_hull_comparison_frame(seq_num);
 		}
 	}	
 
 	// update shields
 	if (oo_flags & OO_SHIELDS_NEW) {
 		float quad = shield_get_max_quad(pobjp);
+		int n_quadrants = static_cast<int>(pobjp->shield_quadrant.size());
 
 		// check before unpacking here so we don't have to recheck for each quadrant.
-		if (seq_num > pobjp->interp_info.get_shields_comparison_frame()) {
-			for (int i = 0; i < pobjp->n_quadrants; i++) {
+		if (seq_num > Interp_info[objnum].get_shields_comparison_frame()) {
+			for (int i = 0; i < n_quadrants; i++) {
 				UNPACK_PERCENT(fpct);
 				pobjp->shield_quadrant[i] = fpct * quad;
 			}
-			pobjp->interp_info.set_shields_comparison_frame(seq_num);
+			Interp_info[objnum].set_shields_comparison_frame(seq_num);
 		}
 		else {
-			for (int i = 0; i < pobjp->n_quadrants; i++) {
+			for (int i = 0; i < n_quadrants; i++) {
 				UNPACK_PERCENT(fpct);
 			}
 		}
@@ -1937,8 +2007,8 @@ int multi_oo_unpack_data(net_player* pl, ubyte* data, int seq_num, int time_delt
 
 				// update health
 				if (flags[i] & OO_SUBSYS_HEALTH) {
-					if (seq_num > pobjp->interp_info.get_subsystem_health_frame(i)) {
-						pobjp->interp_info.set_subsystem_health_frame(i, seq_num);
+					if (seq_num > Interp_info[objnum].get_subsystem_health_frame(i)) {
+						Interp_info[objnum].set_subsystem_health_frame(i, seq_num);
 						subsysp->current_hits = subsys_data[data_idx] * subsysp->max_hits;
 
 						// Aggregate if necessary.
@@ -1954,29 +2024,24 @@ int multi_oo_unpack_data(net_player* pl, ubyte* data, int seq_num, int time_delt
 
 					bool animations_valid = false;
 
-					if (seq_num > pobjp->interp_info.get_subsystem_animation_frame(i)) {
+					if (seq_num > Interp_info[objnum].get_subsystem_animation_frame(i)) {
 						animations_valid = true;
-						pobjp->interp_info.set_subsystem_animation_frame(i, seq_num);						
+						Interp_info[objnum].set_subsystem_animation_frame(i, seq_num);						
 					}
 
-					angles prev_angs_1 = vmd_zero_angles;
-					angles prev_angs_2 = vmd_zero_angles;
 					angles angs_1 = vmd_zero_angles;
 					angles angs_2 = vmd_zero_angles;
 
 					if (subsysp->submodel_instance_1) {
-						vm_extract_angles_matrix_alternate(&prev_angs_1, &subsysp->submodel_instance_1->canonical_prev_orient);
 						vm_extract_angles_matrix_alternate(&angs_1, &subsysp->submodel_instance_1->canonical_orient);
 					}
 
 					if (subsysp->submodel_instance_2) {
-						vm_extract_angles_matrix_alternate(&prev_angs_2, &subsysp->submodel_instance_2->canonical_prev_orient);
 						vm_extract_angles_matrix_alternate(&angs_2, &subsysp->submodel_instance_2->canonical_orient);
 					}
 
 					if (flags[i] & OO_SUBSYS_ROTATION_1b) {
 						if (animations_valid) {
-							prev_angs_1.b = angs_1.b;
 							angs_1.b = (subsys_data[data_idx] * PI2);
 						}
 
@@ -1985,7 +2050,6 @@ int multi_oo_unpack_data(net_player* pl, ubyte* data, int seq_num, int time_delt
 
 					if (flags[i] & OO_SUBSYS_ROTATION_1h) {
 						if (animations_valid) {
-							prev_angs_1.h = angs_1.h;
 							angs_1.h = (subsys_data[data_idx] * PI2);
 						}
 
@@ -1994,7 +2058,6 @@ int multi_oo_unpack_data(net_player* pl, ubyte* data, int seq_num, int time_delt
 
 					if (flags[i] & OO_SUBSYS_ROTATION_1p) {
 						if (animations_valid) {
-							prev_angs_1.p = angs_1.p;
 							angs_1.p = (subsys_data[data_idx] * PI2);
 						}
 
@@ -2003,7 +2066,6 @@ int multi_oo_unpack_data(net_player* pl, ubyte* data, int seq_num, int time_delt
 
 					if (flags[i] & OO_SUBSYS_ROTATION_2b) {
 						if (animations_valid) {
-							prev_angs_2.b = angs_2.b;
 							angs_2.b = (subsys_data[data_idx] * PI2);
 						}
 
@@ -2012,7 +2074,6 @@ int multi_oo_unpack_data(net_player* pl, ubyte* data, int seq_num, int time_delt
 
 					if (flags[i] & OO_SUBSYS_ROTATION_2h) {
 						if (animations_valid) {						
-							prev_angs_2.h = angs_2.h;
 							angs_2.h = (subsys_data[data_idx] * PI2);
 						}
 
@@ -2021,7 +2082,6 @@ int multi_oo_unpack_data(net_player* pl, ubyte* data, int seq_num, int time_delt
 
 					if (flags[i] & OO_SUBSYS_ROTATION_2p) {
 						if (animations_valid) {						
-							prev_angs_2.p = angs_2.p;
 							angs_2.p = (subsys_data[data_idx] * PI2);
 						}
 
@@ -2030,19 +2090,16 @@ int multi_oo_unpack_data(net_player* pl, ubyte* data, int seq_num, int time_delt
 
 					// fix up the subsystem orientation matrixes based on received data
 					if (flags[i] & OO_SUBSYS_ROTATION_1) {
-						vm_angles_2_matrix(&subsysp->submodel_instance_1->canonical_prev_orient, &prev_angs_1);
 						vm_angles_2_matrix(&subsysp->submodel_instance_1->canonical_orient, &angs_1);
 					}
 
 					// fix up the subsystem orientation matrixes based on received data
 					if (flags[i] & OO_SUBSYS_ROTATION_2) {
-						vm_angles_2_matrix(&subsysp->submodel_instance_2->canonical_prev_orient, &prev_angs_2);
 						vm_angles_2_matrix(&subsysp->submodel_instance_2->canonical_orient, &angs_2);
 					}
 
 					if (flags[i] & OO_SUBSYS_TRANSLATION_x) {
 						if (animations_valid) {
-							subsysp->submodel_instance_1->canonical_prev_offset.xyz.x = subsysp->submodel_instance_1->canonical_offset.xyz.x;
 							subsysp->submodel_instance_1->canonical_offset.xyz.x = subsys_data[data_idx];
 						}
 
@@ -2051,7 +2108,6 @@ int multi_oo_unpack_data(net_player* pl, ubyte* data, int seq_num, int time_delt
 
 					if (flags[i] & OO_SUBSYS_TRANSLATION_y) {
 						if (animations_valid) {						
-							subsysp->submodel_instance_1->canonical_prev_offset.xyz.y = subsysp->submodel_instance_1->canonical_offset.xyz.y;
 							subsysp->submodel_instance_1->canonical_offset.xyz.y = subsys_data[data_idx];
 						}
 
@@ -2060,7 +2116,6 @@ int multi_oo_unpack_data(net_player* pl, ubyte* data, int seq_num, int time_delt
 
 					if (flags[i] & OO_SUBSYS_TRANSLATION_z) {
 						if (animations_valid) {						
-							subsysp->submodel_instance_1->canonical_prev_offset.xyz.z = subsysp->submodel_instance_1->canonical_offset.xyz.z;
 							subsysp->submodel_instance_1->canonical_offset.xyz.z = subsys_data[data_idx];
 						}
 
@@ -2097,17 +2152,8 @@ int multi_oo_unpack_data(net_player* pl, ubyte* data, int seq_num, int time_delt
 		float weapon_energy_pct;
 		UNPACK_PERCENT(weapon_energy_pct);
 
-		if( seq_num > pobjp->interp_info.get_ai_comparison_frame() ){
+		if( seq_num > Interp_info[objnum].get_ai_comparison_frame() ){
 			if ( shipp->ai_index >= 0 ){
-				// make sure to undo the wrap if it occurred during compression for unset ai mode.
-				if (umode == 255) {
-					Ai_info[shipp->ai_index].mode = -1; 
-				}
-				else {
-					Ai_info[shipp->ai_index].mode = umode;
-				}
-				Ai_info[shipp->ai_index].submode = submode;		
-
 				// set this guy's target objnum, and other info
 				target_objp = multi_get_network_object( target_signature );
 
@@ -2122,12 +2168,14 @@ int multi_oo_unpack_data(net_player* pl, ubyte* data, int seq_num, int time_delt
 					Ai_info[shipp->ai_index].goals[0].target_name = nullptr;
 				// set their waypoints if in waypoint mode.
 				} else if (umode == AIM_WAYPOINTS) {
-					waypoint* destination = find_waypoint_with_instance(target_objp->instance);
-					if (destination != nullptr) {
-						Ai_info[shipp->ai_index].wp_list = destination->get_parent_list();
-						Ai_info[shipp->ai_index].wp_index = find_index_of_waypoint(Ai_info[shipp->ai_index].wp_list, destination);
+					int wp_list_index = calc_waypoint_list_index(target_objp->instance);
+					int wp_index = calc_waypoint_index(target_objp->instance);
+					if (find_waypoint_at_indexes(wp_list_index, wp_index) != nullptr) {
+						Ai_info[shipp->ai_index].wp_list_index = wp_list_index;
+						Ai_info[shipp->ai_index].wp_index = wp_index;
 					} else {
-						Ai_info[shipp->ai_index].wp_list = nullptr;
+						Ai_info[shipp->ai_index].wp_list_index = -1;
+						Ai_info[shipp->ai_index].wp_index = INVALID_WAYPOINT_POSITION;
 					}
 				} else {
 					Ai_info[shipp->ai_index].target_objnum = OBJ_INDEX(target_objp);
@@ -2137,7 +2185,7 @@ int multi_oo_unpack_data(net_player* pl, ubyte* data, int seq_num, int time_delt
 
 			shipp->weapon_energy = sip->max_weapon_reserve * weapon_energy_pct;
 
-			pobjp->interp_info.set_ai_comparison_frame(seq_num);
+			Interp_info[objnum].set_ai_comparison_frame(seq_num);
 		}		
 	}	
 
@@ -2152,29 +2200,30 @@ int multi_oo_unpack_data(net_player* pl, ubyte* data, int seq_num, int time_delt
 		GET_INT(ai_submode);
 		GET_USHORT(dock_sig);		
 
-		// verify that it's a valid ship							
-		if((shipp != nullptr) && (shipp->ai_index >= 0) && (shipp->ai_index < MAX_AI_INFO)){
-			// bash ai info, this info does not get rebashed, because it is not as vital.
-			Ai_info[shipp->ai_index].ai_flags.from_u64(ai_flags);
-			Ai_info[shipp->ai_index].mode = ai_mode;
-			Ai_info[shipp->ai_index].submode = ai_submode;
+		if (seq_num > Interp_info[objnum].get_support_comparison_frame()) {
+			// verify that it's a valid ship
+			if((shipp != nullptr) && (shipp->ai_index >= 0) && (shipp->ai_index < MAX_AI_INFO)){
+				// bash ai info, this info does not get rebashed, because it is not as vital.
+				Ai_info[shipp->ai_index].ai_flags.from_u64(ai_flags);
+				Ai_info[shipp->ai_index].mode = ai_mode;
+				Ai_info[shipp->ai_index].submode = ai_submode;
 
-			object *objp = multi_get_network_object( dock_sig );
-			if(objp != nullptr){
-				Ai_info[shipp->ai_index].support_ship_objnum = OBJ_INDEX(objp);
-				if ((objp->instance > -1) && (objp->type == OBJ_SHIP)) {
-					Ai_info[shipp->ai_index].goals[0].target_name = Ships[objp->instance].ship_name;
-					Ai_info[shipp->ai_index].goals[0].target_signature = objp->signature;
-				} else {
-					Ai_info[shipp->ai_index].goals[0].target_name = nullptr;
-					Ai_info[shipp->ai_index].goals[0].target_signature = 0;
+				object *objp = multi_get_network_object( dock_sig );
+				if(objp != nullptr){
+					Ai_info[shipp->ai_index].support_ship_objnum = OBJ_INDEX(objp);
+					if ((objp->instance > -1) && (objp->type == OBJ_SHIP)) {
+						Ai_info[shipp->ai_index].goals[0].target_name = Ships[objp->instance].ship_name;
+						Ai_info[shipp->ai_index].goals[0].target_signature = objp->signature;
+					} else {
+						Ai_info[shipp->ai_index].goals[0].target_name = nullptr;
+						Ai_info[shipp->ai_index].goals[0].target_signature = 0;
+					}
 				}
 			}
-		}			
-	} 
 
-	// make sure the ab hack is reset before we read in new info
-	Afterburn_hack = false;
+			Interp_info[objnum].set_support_comparison_frame(seq_num);
+		}
+	}
 
 	// afterburner info
 	if ( (oo_flags & OO_AFTERBURNER_NEW) || Afterburn_hack ) {
@@ -2223,7 +2272,7 @@ int multi_oo_unpack_data(net_player* pl, ubyte* data, int seq_num, int time_delt
 }
 
 // reset the timestamp appropriately for the passed in object
-void multi_oo_reset_timestamp(net_player *pl, object *objp, int range, int in_cone)
+void multi_oo_reset_timestamp(net_player* pl, object* objp, int range, int in_cone, oo_info_sent_to_players& last_sent)
 {
 	int stamp = 0;	
 
@@ -2269,7 +2318,7 @@ void multi_oo_reset_timestamp(net_player *pl, object *objp, int range, int in_co
 
 	// reset the timestamp for this object
 	if(objp->type == OBJ_SHIP){
-		Oo_info.player_frame_info[pl->player_id].last_sent[objp->net_signature].timestamp = _timestamp(stamp);
+		last_sent.timestamp = _timestamp(stamp);
 	} 
 }
 
@@ -2288,15 +2337,23 @@ int multi_oo_maybe_update(net_player *pl, object *obj, ubyte *data)
 	ship_info *sip;
 
 	player_index = NET_PLAYER_INDEX(pl);
-	if(!(player_index >= 0) || !(player_index < MAX_PLAYERS)){
+	if (!Oo_info.player_frame_info.in_bounds(player_index)) {
 		return 0;
 	}
 
 	int net_sig_idx = obj->net_signature;
+	auto& player_last_sent = Oo_info.player_frame_info[player_index].last_sent;
+
+	// signature 0 (a ship-create ship) would use entry 0, the template; a signature past the end has no entry
+	if ((net_sig_idx < SHIP_SIG_MIN) || !player_last_sent.in_bounds(net_sig_idx)) {
+		return 0;
+	}
+
+	auto& last_sent = player_last_sent[net_sig_idx];
 
 	// determine what the timestamp is for this object
 	if(obj->type == OBJ_SHIP){
-		stamp = Oo_info.player_frame_info[pl->player_id].last_sent[net_sig_idx].timestamp;
+		stamp = last_sent.timestamp;
 	} else {
 		return 0;
 	}
@@ -2339,13 +2396,13 @@ int multi_oo_maybe_update(net_player *pl, object *obj, ubyte *data)
 	}
 
 	// reset the timestamp for the next update for this guy
-	multi_oo_reset_timestamp(pl, obj, range, in_cone);
+	multi_oo_reset_timestamp(pl, obj, range, in_cone, last_sent);
 	
 	// position should be almost constant, except for ships that aren't moving.
-	if ( (Oo_info.player_frame_info[pl->player_id].last_sent[net_sig_idx].position != obj->pos) && (vm_vec_mag_quick(&obj->phys_info.vel) > 0.0f ) ) {
+	if ((last_sent.position != obj->pos) && (vm_vec_mag_quick(&obj->phys_info.vel) > 0.0f)) {
 		oo_flags |= OO_POS_AND_ORIENT_NEW;
 		// update the last position sent, will be done in each of the cases below.
-		Oo_info.player_frame_info[pl->player_id].last_sent[net_sig_idx].position = obj->pos;
+		last_sent.position = obj->pos;
 	}   // same with orientation
 	else if (obj->phys_info.rotvel != vmd_zero_vector) {
 		oo_flags |= OO_POS_AND_ORIENT_NEW;
@@ -2379,9 +2436,9 @@ int multi_oo_maybe_update(net_player *pl, object *obj, ubyte *data)
 	}	
 		
 	// maybe update hull
-	if(Oo_info.player_frame_info[pl->player_id].last_sent[net_sig_idx].hull != obj->hull_strength){
+	if (last_sent.hull != obj->hull_strength) {
 		oo_flags |= (OO_HULL_NEW);
-		Oo_info.player_frame_info[pl->player_id].last_sent[net_sig_idx].hull = obj->hull_strength;		
+		last_sent.hull = obj->hull_strength;
 	}
 
 	float temp_max = shield_get_max_quad(obj);
@@ -2399,15 +2456,15 @@ int multi_oo_maybe_update(net_player *pl, object *obj, ubyte *data)
 
 	if (all_max) {
 		// shields are currently perfect, were they perfect last time?
-		if ( !Oo_info.player_frame_info[pl->player_id].last_sent[net_sig_idx].perfect_shields_sent){
+		if (!last_sent.perfect_shields_sent) {
 			// send the newly perfected shields
 			oo_flags |= OO_SHIELDS_NEW;
 		}
 		// make sure to mark it as perfect for next time.
-		Oo_info.player_frame_info[pl->player_id].last_sent[net_sig_idx].perfect_shields_sent = true;
+		last_sent.perfect_shields_sent = true;
 	} // if they're not perfect, make sure they're marked as not perfect.
 	else {
-		Oo_info.player_frame_info[pl->player_id].last_sent[net_sig_idx].perfect_shields_sent = false;
+		last_sent.perfect_shields_sent = false;
 		oo_flags |= OO_SHIELDS_NEW;
 	}
 
@@ -2415,17 +2472,16 @@ int multi_oo_maybe_update(net_player *pl, object *obj, ubyte *data)
 	ai_info *aip = &Ai_info[shipp->ai_index];
 
 	// check to see if the AI mode updated
-	if ((Oo_info.player_frame_info[pl->player_id].last_sent[net_sig_idx].ai_mode != aip->mode) 
-		|| (Oo_info.player_frame_info[pl->player_id].last_sent[net_sig_idx].ai_submode != aip->submode) 
-		|| (Oo_info.player_frame_info[pl->player_id].last_sent[net_sig_idx].target_signature != aip->target_signature)) {
+	if ((last_sent.ai_mode != aip->mode) || (last_sent.ai_submode != aip->submode) ||
+		(last_sent.target_signature != aip->target_signature)) {
 
 		// send, if so.
 		oo_flags |= OO_AI_NEW;
 
 		// set new values to check against later.
-		Oo_info.player_frame_info[pl->player_id].last_sent[net_sig_idx].ai_mode = aip->mode;
-		Oo_info.player_frame_info[pl->player_id].last_sent[net_sig_idx].ai_submode = aip->submode;
-		Oo_info.player_frame_info[pl->player_id].last_sent[net_sig_idx].target_signature = aip->target_signature;
+		last_sent.ai_mode = aip->mode;
+		last_sent.ai_submode = aip->submode;
+		last_sent.target_signature = aip->target_signature;
 	}
 
 	// finally, pack stuff only if we have to 	
@@ -2691,8 +2747,8 @@ void multi_init_oo_and_ship_tracker()
 	temp_sent_to_player.subsystem_z.reserve(MAX_MODEL_SUBSYSTEMS);
 	temp_sent_to_player.subsystem_z.push_back(0.0f);
 
-	temp_netplayer_records.last_sent.push_back(temp_sent_to_player);
-	Oo_info.frame_info.push_back(temp_position_records);
+	temp_netplayer_records.last_sent.push_back(std::move(temp_sent_to_player));
+	Oo_info.frame_info.push_back(std::move(temp_position_records));
 	
 	for (int i = 0; i < MAX_PLAYERS; i++) {
 		Oo_info.player_frame_info.push_back(temp_netplayer_records);

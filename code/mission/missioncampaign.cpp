@@ -27,6 +27,7 @@
 #include "freespace.h"
 #include "missioncampaign.h"
 #include "cfile/cfile.h"
+#include "cmdline/cmdline.h"
 #include "cutscene/cutscenes.h"
 #include "cutscene/movie.h"
 #include "gamesequence/gamesequence.h"
@@ -49,6 +50,7 @@
 #include "ship/ship.h"
 #include "starfield/supernova.h"
 #include "ui/ui.h"
+#include "utils/string_utils.h"
 #include "weapon/weapon.h"
 
 // campaign wasn't ended
@@ -80,10 +82,9 @@ const char *campaign_types[MAX_CAMPAIGN_TYPES] =
 //XSTR:ON
 };
 
-// modules local variables to deal with getting new ships/weapons available to the player
-int Num_granted_ships, Num_granted_weapons;		// per mission counts of new ships and weapons
-int Granted_ships[MAX_SHIP_CLASSES];
-int Granted_weapons[MAX_WEAPON_TYPES];
+// module-local sets of new ships/weapons granted to the player during the current mission
+static SCP_set<int> Granted_ships;
+static SCP_set<int> Granted_weapons;
 
 // variables to control the UI stuff for loading campaigns
 LOCAL UI_WINDOW Campaign_window;
@@ -99,13 +100,29 @@ campaign Campaign;
  * In the type field, we return if the campaign is a single player or multiplayer campaign.  
  * The type field will only be valid if the name returned is non-NULL
  */
-int mission_campaign_get_info(const char *filename, char *name, int *type, int *max_players, char **desc, char **first_mission)
+bool mission_campaign_get_info(const char *filename, SCP_string &name, int *type, int *max_players, char **desc, char **first_mission)
 {
-	int i, success = 0;
-	char campaign_type[NAME_LENGTH], fname[MAX_FILENAME_LEN];
+	int i, success = false;
+	SCP_string campaign_type;
+	char fname[MAX_FILENAME_LEN];
 
-	Assert( name != NULL );
 	Assert( type != NULL );
+
+	// make sure outputs always have sane values
+	name.clear();
+	*type = -1;
+
+	if (max_players) {
+		*max_players = 0;
+	}
+
+	if (desc) {
+		*desc = nullptr;
+	}
+
+	if (first_mission) {
+		*first_mission = nullptr;
+	}
 
 	strncpy(fname, filename, MAX_FILENAME_LEN - 1);
 	auto fname_len = strlen(fname);
@@ -115,7 +132,6 @@ int mission_campaign_get_info(const char *filename, char *name, int *type, int *
 	}
 	Assert(fname_len < MAX_FILENAME_LEN);
 
-	*type = -1;
 	do {
 		try
 		{
@@ -123,23 +139,23 @@ int mission_campaign_get_info(const char *filename, char *name, int *type, int *
 			reset_parse();
 
 			required_string("$Name:");
-			stuff_string(name, F_NAME, NAME_LENGTH);
-			if (name == NULL) {
+			stuff_string(name, F_NAME);
+			if (name.empty()) {
 				nprintf(("Warning", "No name found for campaign file %s\n", filename));
 				break;
 			}
 
 			required_string("$Type:");
-			stuff_string(campaign_type, F_NAME, NAME_LENGTH);
+			stuff_string(campaign_type, F_NAME);
 
 			for (i = 0; i < MAX_CAMPAIGN_TYPES; i++) {
-				if (!stricmp(campaign_type, campaign_types[i])) {
+				if (!stricmp(campaign_type.c_str(), campaign_types[i])) {
 					*type = i;
 				}
 			}
 
-			if (name == NULL) {
-				Warning(LOCATION, "Invalid campaign type \"%s\"\n", campaign_type);
+			if (*type < 0) {
+				Warning(LOCATION, "Invalid campaign type \"%s\"\n", campaign_type.c_str());
 				break;
 			}
 
@@ -165,7 +181,7 @@ int mission_campaign_get_info(const char *filename, char *name, int *type, int *
 
 			// if we found a valid campaign type
 			if ((*type) >= 0) {
-				success = 1;
+				success = true;
 			}
 		}
 		catch (const parse::ParseException& e)
@@ -175,7 +191,6 @@ int mission_campaign_get_info(const char *filename, char *name, int *type, int *
 		}
 	} while (0);
 
-	Assert(success);
 	return success;
 }
 
@@ -249,7 +264,7 @@ void mission_campaign_free_list()
 
 int mission_campaign_maybe_add(const char *filename)
 {
-	char name[NAME_LENGTH];
+	SCP_string name;
 	char *desc = NULL;
 	int type, max_players;
 
@@ -260,7 +275,7 @@ int mission_campaign_maybe_add(const char *filename)
 
 	if ( mission_campaign_get_info( filename, name, &type, &max_players, &desc) ) {
 		if ( !MC_multiplayer && (type == CAMPAIGN_TYPE_SINGLE) ) {
-			Campaign_names[Num_campaigns] = vm_strdup(name);
+			Campaign_names[Num_campaigns] = vm_strdup(name.c_str());
 
 			if (MC_desc)
 				Campaign_descs[Num_campaigns] = desc;
@@ -377,39 +392,37 @@ void mission_campaign_build_list(bool desc, bool sort, bool multiplayer)
  */
 void mission_campaign_get_sw_info()
 {
-    int i, count, ship_list[MAX_SHIP_CLASSES], weapon_list[MAX_WEAPON_TYPES];
+	if (optional_string("+Starting Ships:")) {
+		SCP_vector<int> ship_list;
+		stuff_int_list(ship_list, ParseLookupType::SHIP_INFO_TYPE);
 
-    if (optional_string("+Starting Ships:")) {
-        count = (int)stuff_int_list(ship_list, MAX_SHIP_CLASSES, SHIP_INFO_TYPE);
-
-        // now set the array elements stating which ships we are allowed
-        for (i = 0; i < count; i++) {
-            if (Ship_info[ship_list[i]].flags[Ship::Info_Flags::Player_ship])
-                Campaign.ships_allowed[ship_list[i]] = 1;
-        }
-	}
-	else {
+		// now note which ships we are allowed
+		for (int idx : ship_list) {
+			if (Ship_info[idx].flags[Ship::Info_Flags::Player_ship])
+				Campaign.ships_allowed.insert(idx);
+		}
+	} else {
 		// set allowable ships to the SIF_PLAYER_SHIPs
 		for (auto it = Ship_info.cbegin(); it != Ship_info.cend(); ++it) {
 			if (it->flags[Ship::Info_Flags::Player_ship])
-				Campaign.ships_allowed[std::distance(Ship_info.cbegin(), it)] = 1;
+				Campaign.ships_allowed.insert(static_cast<int>(std::distance(Ship_info.cbegin(), it)));
 		}
 	}
 
-    if (optional_string("+Starting Weapons:")) {
-        count = (int)stuff_int_list(weapon_list, MAX_WEAPON_TYPES, WEAPON_POOL_TYPE);
+	if (optional_string("+Starting Weapons:")) {
+		SCP_vector<int> weapon_list;
+		stuff_int_list(weapon_list, ParseLookupType::WEAPON_POOL_TYPE);
 
-        // now set the array elements stating which ships we are allowed
-		for (i = 0; i < count; i++) {
-			if (Weapon_info[weapon_list[i]].wi_flags[Weapon::Info_Flags::Player_allowed])
-				Campaign.weapons_allowed[weapon_list[i]] = 1;
+		// now note which weapons we are allowed
+		for (int idx : weapon_list) {
+			if (Weapon_info[idx].wi_flags[Weapon::Info_Flags::Player_allowed])
+				Campaign.weapons_allowed.insert(idx);
 		}
-    }
-	else {
+	} else {
 		// set allowable weapons to the player-allowed ones
 		for (auto it = Weapon_info.cbegin(); it != Weapon_info.cend(); ++it) {
 			if (it->wi_flags[Weapon::Info_Flags::Player_allowed])
-				Campaign.weapons_allowed[std::distance(Weapon_info.cbegin(), it)] = 1;
+				Campaign.weapons_allowed.insert(static_cast<int>(std::distance(Weapon_info.cbegin(), it)));
 		}
 	}
 }
@@ -422,7 +435,7 @@ void mission_campaign_get_sw_info()
  * this file.  If you change the format of the campaign file, you should be sure these related
  * functions work properly and update them if it breaks them.
  */
-int mission_campaign_load(const char* filename, const char* full_path, player* pl, int load_savefile, bool reset_stats)
+int mission_campaign_load(const char* filename, const char* full_path, player* pl, int load_savefile)
 {
 	int i;
 	char name[NAME_LENGTH], type[NAME_LENGTH], temp[NAME_LENGTH];
@@ -489,7 +502,7 @@ int mission_campaign_load(const char* filename, const char* full_path, player* p
 			Error(LOCATION, "Unknown campaign type %s!", type);
 
 		if (optional_string("+Description:"))
-			Campaign.desc = stuff_and_malloc_string(F_MULTITEXT, NULL);
+			stuff_string(Campaign.description, F_MULTITEXT);
 
 		// if the type is multiplayer -- get the number of players
 		if ( Campaign.type != CAMPAIGN_TYPE_SINGLE) {
@@ -503,68 +516,81 @@ int mission_campaign_load(const char* filename, const char* full_path, player* p
 			stuff_int( &(Campaign.flags) );
 		}
 
+		if (optional_string("$begin_custom_data_map")) {
+			parse_string_map(Campaign.custom_data, "$end_custom_data_map", "+Val:");
+		}
+
 		// parse the optional ship/weapon information
 		mission_campaign_get_sw_info();
 
 		// parse the mission file and actually read in the mission stuff
 		while ( required_string_either("#End", "$Mission:") ) {
-			cmission *cm;
-
 			required_string("$Mission:");
 			stuff_string(name, F_NAME, NAME_LENGTH);
-			cm = &Campaign.missions[Campaign.num_missions];
-			cm->name = vm_strdup(name);
 
-			cm->notes = NULL;
+			const int this_mission_idx = sz2i(Campaign.missions.size());
+			cmission& cm = Campaign.missions.emplace_back();
+			cm.name = vm_strdup(name);
 
-			cm->briefing_cutscene[0] = 0;
+			cm.notes = nullptr;
+
+			cm.briefing_cutscene[0] = 0;
 			if ( optional_string("+Briefing Cutscene:") )
-				stuff_string( cm->briefing_cutscene, F_NAME, NAME_LENGTH );
+				stuff_string( cm.briefing_cutscene, F_NAME, NAME_LENGTH );
 
-			cm->flags = 0;
+			cm.flags = 0;
 			if (optional_string("+Flags:"))
-				stuff_int(&cm->flags);
+				stuff_int(&cm.flags);
 
-			cm->main_hall = "0";
+			cm.main_hall = "0";
 			// deal with previous campaign versions
-			if (cm->flags & CMISSION_FLAG_BASTION) {
-				cm->main_hall = "1";
+			if (cm.flags & CMISSION_FLAG_BASTION) {
+				cm.main_hall = "1";
 			}
+
+			// clear any other flag bits to prevent bogus values causing surprises
+			cm.flags &= CMISSION_EXTERNAL_FLAG_MASK;
 
 			// Goober5000 - new main hall stuff!
 			// Updated by CommanderDJ
 			if (optional_string("+Main Hall:")) {
 				stuff_string(temp, F_RAW, 32);
-				cm->main_hall = temp;
+				cm.main_hall = temp;
 			}
 
 			// Goober5000 - substitute main hall (like substitute music)
+			cm.substitute_main_hall = "";
 			if (optional_string("+Substitute Main Hall:")) {
 				stuff_string(temp, F_RAW, 32);
+				cm.substitute_main_hall = temp;
 
-				// see if this main hall exists
-				main_hall_defines *mhd = main_hall_get_pointer(temp);
-				if (mhd != NULL) {
-					cm->main_hall = temp;
-				} else {
-					mprintf(("Substitute main hall '%s' not found\n", temp));
+				// if we're running FRED, keep the halls separate (so we can save the campaign file),
+				// but if we're running FS, replace the main hall with the substitute right now
+				if (!Fred_running) {
+					// see if this main hall exists
+					main_hall_defines* mhd = main_hall_get_pointer(temp);
+					if (mhd != nullptr) {
+						cm.main_hall = temp;
+					} else {
+						mprintf(("Substitute main hall '%s' not found\n", temp));
+					}
 				}
 			}
 
 			// Goober5000 - new debriefing persona stuff!
-			cm->debrief_persona_index = 0;
+			cm.debrief_persona_index = 0;
 			if (optional_string("+Debriefing Persona Index:"))
-				stuff_ubyte(&cm->debrief_persona_index);
+				stuff_ubyte(&cm.debrief_persona_index);
 
-			cm->formula = -1;
+			cm.formula = -1;
 			if ( optional_string("+Formula:") ) {
-				cm->formula = get_sexp_main();
+				cm.formula = get_sexp_main();
 				if ( !Fred_running ) {
-					Assert ( cm->formula != -1 );
-					sexp_mark_persistent( cm->formula );
+					Assert ( cm.formula != -1 );
+					sexp_mark_persistent( cm.formula );
 
 				} else {
-					if ( cm->formula == -1 ){
+					if ( cm.formula == -1 ){
 						Campaign_load_failure = CAMPAIGN_ERROR_SEXP_EXHAUSTED;
 						return CAMPAIGN_ERROR_SEXP_EXHAUSTED;
 					}
@@ -573,65 +599,67 @@ int mission_campaign_load(const char* filename, const char* full_path, player* p
 
 			// Do mission branching stuff
 			if ( optional_string("+Mission Loop:") ) {
-				cm->flags |= CMISSION_FLAG_HAS_LOOP;
+				cm.flags |= CMISSION_FLAG_HAS_LOOP;
 			} else if ( optional_string("+Mission Fork:") ) {
-				cm->flags |= CMISSION_FLAG_HAS_FORK;
+				cm.flags |= CMISSION_FLAG_HAS_FORK;
 			}
 
-			cm->mission_branch_desc = NULL;
+			cm.mission_branch_desc = nullptr;
 			if ( optional_string("+Mission Loop Text:") || optional_string("+Mission Fork Text:") ) {
-				cm->mission_branch_desc = stuff_and_malloc_string(F_MULTITEXT, NULL);
+				cm.mission_branch_desc = stuff_and_malloc_string(F_MULTITEXT, nullptr);
 			}
 
-			cm->mission_branch_brief_anim = NULL;
+			cm.mission_branch_brief_anim = nullptr;
 			if ( optional_string("+Mission Loop Brief Anim:") || optional_string("+Mission Fork Brief Anim:") ) {
-				cm->mission_branch_brief_anim = stuff_and_malloc_string(F_MULTITEXT, NULL);
+				ignore_white_space();						// it might be on the next line
+				cm.mission_branch_brief_anim = stuff_and_malloc_string(F_FILESPEC, nullptr);
+				(void)optional_string("$end_multi_text");	// consume the unneeded ending token
 			}
 
-			cm->mission_branch_brief_sound = NULL;
+			cm.mission_branch_brief_sound = nullptr;
 			if ( optional_string("+Mission Loop Brief Sound:") || optional_string("+Mission Fork Brief Sound:") ) {
-				cm->mission_branch_brief_sound = stuff_and_malloc_string(F_MULTITEXT, NULL);
+				ignore_white_space();						// it might be on the next line
+				cm.mission_branch_brief_sound = stuff_and_malloc_string(F_FILESPEC, nullptr);
+				(void)optional_string("$end_multi_text");	// consume the unneeded ending token
 			}
 
-			cm->mission_loop_formula = -1;
+			cm.mission_loop_formula = -1;
 			if ( optional_string("+Formula:") ) {
-				cm->mission_loop_formula = get_sexp_main();
+				cm.mission_loop_formula = get_sexp_main();
 				if ( !Fred_running ) {
-					Assert ( cm->mission_loop_formula != -1 );
-					sexp_mark_persistent( cm->mission_loop_formula );
+					Assert ( cm.mission_loop_formula != -1 );
+					sexp_mark_persistent( cm.mission_loop_formula );
 
 				} else {
-					if ( cm->mission_loop_formula == -1 ){
+					if ( cm.mission_loop_formula == -1 ){
 						Campaign_load_failure = CAMPAIGN_ERROR_SEXP_EXHAUSTED;
 						return CAMPAIGN_ERROR_SEXP_EXHAUSTED;
 					}
 				}
 			}
 
-			cm->level = 0;
+			cm.level = 0;
 			if (optional_string("+Level:")) {
-				stuff_int( &cm->level );
-				if ( cm->level == 0 )  // check if the top (root) of the whole tree
-					Campaign.next_mission = Campaign.num_missions;
+				stuff_int( &cm.level );
+				if ( cm.level == 0 )  // check if the top (root) of the whole tree
+					Campaign.next_mission = this_mission_idx;
 
 			} else
 				Campaign.realign_required = 1;
 
-			cm->pos = 0;
+			cm.pos = 0;
 			if (optional_string("+Position:"))
-				stuff_int( &cm->pos );
+				stuff_int( &cm.pos );
 			else
 				Campaign.realign_required = 1;
 
-			cm->goals.clear();
-			cm->events.clear();
-			cm->variables.clear();
-			cm->flags |= CMISSION_FLAG_FRED_LOAD_PENDING;
-
-			Campaign.num_missions++;
+			cm.goals.clear();
+			cm.events.clear();
+			cm.variables.clear();
+			cm.flags |= CMISSION_FLAG_FRED_LOAD_PENDING;
 		}
 
-		if ((Game_mode & GM_MULTIPLAYER) && Campaign.num_missions > UINT8_MAX)
+		if ((Game_mode & GM_MULTIPLAYER) && Campaign.missions.size() > UINT8_MAX)
 			throw parse::ParseException("Number of campaign missions is too high and breaks multi!");
 	}
 	catch (const parse::FileOpenException& foe)
@@ -639,7 +667,7 @@ int mission_campaign_load(const char* filename, const char* full_path, player* p
 		mprintf(("Error opening '%s'\r\nError message = %s.\r\n", filename, foe.what()));
 
 		Campaign.filename[0] = 0;
-		Campaign.num_missions = 0;
+		Campaign.missions.clear();
 
 		Campaign_file_missing = true;
 		Campaign_load_failure = CAMPAIGN_ERROR_MISSING;
@@ -650,7 +678,7 @@ int mission_campaign_load(const char* filename, const char* full_path, player* p
 		mprintf(("Error parsing '%s'\r\nError message = %s.\r\n", filename, pe.what()));
 
 		Campaign.filename[0] = 0;
-		Campaign.num_missions = 0;
+		Campaign.missions.clear();
 
 		Campaign_file_missing = true;
 		Campaign_load_failure = CAMPAIGN_ERROR_CORRUPT;
@@ -671,16 +699,14 @@ int mission_campaign_load(const char* filename, const char* full_path, player* p
 			// but if the data is invalid for the savefile then it is fatal
 			if ( Pilot.is_invalid() ) {
 				Campaign.filename[0] = 0;
-				Campaign.num_missions = 0;
+				Campaign.missions.clear();
 				Campaign_load_failure = CAMPAIGN_ERROR_SAVEFILE;
 				return CAMPAIGN_ERROR_SAVEFILE;
-			} else {
-				// make sure we initialize red alert data for the new CSG
-				red_alert_clear();
-				// and reset stats when requested
-				if (reset_stats) {
-					pl->stats.init();
-				}
+			}
+			// start with fresh new campaign data
+			else {
+				Pilot.clear_savefile(false);	// don't reset ships and weapons because they are currently the campaign's starting ones
+				Campaign.next_mission = 0;
 				Pilot.save_savefile();
 			}
 		}
@@ -702,13 +728,8 @@ void player_loadout_init()
 	memset(Player_loadout.filename, 0, sizeof(Player_loadout.filename));
 	memset(Player_loadout.last_modified, 0, sizeof(Player_loadout.last_modified));
 
-	for ( i = 0; i < MAX_SHIP_CLASSES; i++ ) {
-		Player_loadout.ship_pool[i] = 0;
-	}
-
-	for ( i = 0; i < MAX_WEAPON_TYPES; i++ ) {
-		Player_loadout.weapon_pool[i] = 0;
-	}
+	Player_loadout.ship_pool.clear();
+	Player_loadout.weapon_pool.clear();
 
 	for ( i = 0; i < MAX_WSS_SLOTS; i++ ) {
 		Player_loadout.unit_data[i].ship_class = -1;
@@ -742,13 +763,15 @@ void mission_campaign_init()
  */
 void mission_campaign_savefile_delete(const char* cfilename)
 {
-	char filename[_MAX_FNAME], base[_MAX_FNAME];
-
-	_splitpath( cfilename, NULL, NULL, base, NULL );
+	char filename[_MAX_FNAME];
 
 	if ( Player->flags & PLAYER_FLAGS_IS_MULTI ) {
 		return;	// no such thing as a multiplayer campaign savefile
 	}
+
+	auto base = util::get_file_part(cfilename);
+	// do a sanity check, but don't arbitrarily drop any extension in case the filename contains a period
+	Assertion(!stristr(base, FS_CAMPAIGN_FILE_EXT), "The campaign should not have an extension at this point!");
 
 	// only support the new filename here - taylor
 	sprintf_safe( filename, NOX("%s.%s.csg"), Player->callsign, base );
@@ -800,7 +823,7 @@ int mission_campaign_next_mission()
 	if ((Campaign.next_mission == -1) || (Campaign.name[0] == '\0')) // will be set to -1 when there is no next mission
 		return -1;
 
-	if (Campaign.num_missions < 1)
+	if (Campaign.missions.empty())
 		return -2;
 
 	Campaign.current_mission = Campaign.next_mission;
@@ -811,9 +834,9 @@ int mission_campaign_next_mission()
 		Campaign.loop_enabled = 0;
 	}
 
-	// reset the number of persistent ships and weapons for the next campaign mission
-	Num_granted_ships = 0;
-	Num_granted_weapons = 0;
+	// reset the persistent ships and weapons for the next campaign mission
+	Granted_ships.clear();
+	Granted_weapons.clear();
 	return 0;
 }
 
@@ -847,11 +870,11 @@ int mission_campaign_previous_mission()
 	Pilot.save_savefile();
 
 	// reset the player stats to be the stats from this level
-	Player->stats.assign( Campaign.missions[Campaign.current_mission].stats );
+	Player->stats = Campaign.missions[Campaign.current_mission].stats;
 
 	strcpy_s( Game_current_mission_filename, Campaign.missions[Campaign.current_mission].name );
-	Num_granted_ships = 0;
-	Num_granted_weapons = 0;
+	Granted_ships.clear();
+	Granted_weapons.clear();
 
 	return 1;
 }
@@ -903,15 +926,11 @@ void mission_campaign_eval_next_mission()
  */
 void mission_campaign_store_goals_and_events()
 {
-	int cur;
-	cmission *mission_obj;
-
 	if (!(Game_mode & GM_CAMPAIGN_MODE) || (Campaign.current_mission < 0))
 		return;
 
-	cur = Campaign.current_mission;
-
-	mission_obj = &Campaign.missions[cur];
+	int cur = Campaign.current_mission;
+	auto mission_obj = &Campaign.missions[cur];
 
 	// first we must save the status of the current missions goals in the campaign mission structure.
 	// After that, we can determine which mission is tagged as the next mission.  Finally, we
@@ -961,72 +980,60 @@ void mission_campaign_store_goals_and_events()
 			else
 				stored_event.status = static_cast<int>(EventStatus::FAILED);
 		} else
-			UNREACHABLE("Mission event formula should be marked MEF_EVENT_IS_DONE at end-of-mission");
+			Assertion(false, "Mission event formula should be marked MEF_EVENT_IS_DONE at end-of-mission");
 	}
 }
 
 void mission_campaign_store_variables(int persistence_type, bool store_red_alert)
 {
-	int cur, i, j;
-	cmission *mission_obj;
-
 	if (!(Game_mode & GM_CAMPAIGN_MODE) || (Campaign.current_mission < 0))
 		return;
 
-	cur = Campaign.current_mission;
-	mission_obj = &Campaign.missions[cur];
+	int cur = Campaign.current_mission;
+	auto mission_obj = &Campaign.missions[cur];
 
-	// handle variables that are saved on mission victory -------------------------------------
 	mission_obj->variables.clear();
 
-	int num_mission_variables = sexp_campaign_file_variable_count();
-
-	if (num_mission_variables > 0) {
-		
-		if (store_red_alert) {
-			for (auto& current_rav : Campaign.red_alert_variables) {
-				Campaign.persistent_variables.push_back(current_rav);
-			}
+	int num_sexp_variables = sexp_variable_count();
+	for (int i = 0; i < num_sexp_variables; i++) {
+		if (!(Sexp_variables[i].type & persistence_type)) {
+			continue;
 		}
 
-		for (i = 0; i < sexp_variable_count(); i++) {
-			if (!(Sexp_variables[i].type & SEXP_VARIABLE_SAVE_TO_PLAYER_FILE)) {
-				if (Sexp_variables[i].type & persistence_type) {
-					bool add_it = true;
-
-					// see if we already have a variable with this name
-					for (j = 0; j < (int)Campaign.persistent_variables.size(); j++) {
-						if (!(stricmp(Sexp_variables[i].variable_name, Campaign.persistent_variables[j].variable_name))) {
-							add_it = false;
-							Campaign.persistent_variables[j].type = Sexp_variables[i].type;
-							strcpy_s(Campaign.persistent_variables[j].text, Sexp_variables[i].text);
-							break;
-						}
-					}
-
-					// new variable
-					if (add_it) {
-						Campaign.persistent_variables.push_back(Sexp_variables[i]);
-					}
-				}
+		// player-persistent (aka "eternal")
+		if (Sexp_variables[i].type & SEXP_VARIABLE_SAVE_TO_PLAYER_FILE) {
+			// see if we already have a variable with this name
+			int j = find_item_with_string(Player->variables, &sexp_variable::variable_name, Sexp_variables[i].variable_name);
+			if (j >= 0) {
+				Player->variables[j].type = Sexp_variables[i].type;
+				strcpy_s(Player->variables[j].text, Sexp_variables[i].text);
 			}
-			// we might need to save some eternal variables
-			else if ((persistence_type & SEXP_VARIABLE_SAVE_ON_MISSION_PROGRESS) && (Sexp_variables[i].type & persistence_type) && (Sexp_variables[i].type & SEXP_VARIABLE_SAVE_TO_PLAYER_FILE)) {
-				bool add_it = true;
+			// new variable
+			else {
+				Player->variables.push_back(Sexp_variables[i]);
+			}
+		}
+		// campaign-persistent
+		else {
+			// see if we already have a variable with this name
+			int j = find_item_with_string(Campaign.persistent_variables, &sexp_variable::variable_name, Sexp_variables[i].variable_name);
+			if (j >= 0) {
+				Campaign.persistent_variables[j].type = Sexp_variables[i].type;
+				strcpy_s(Campaign.persistent_variables[j].text, Sexp_variables[i].text);
+			}
+			// new variable
+			else {
+				Campaign.persistent_variables.push_back(Sexp_variables[i]);
+			}
+		}
+	}
 
-				for (j = 0; j < (int)Player->variables.size(); j++) {
-					if (!(stricmp(Sexp_variables[i].variable_name, Player->variables[j].variable_name))) {
-						Player->variables[j] = Sexp_variables[i];
-
-						add_it = false;
-						break;
-					}
-				}
-
-				// if not found then add new entry
-				if (add_it) {
-					Player->variables.push_back(Sexp_variables[i]);
-				}
+	if (store_red_alert) {
+		for (const auto& current_rav : Campaign.red_alert_variables) {
+			if (find_item_with_string(Campaign.persistent_variables, &sexp_variable::variable_name, current_rav.variable_name) < 0) {
+				Campaign.persistent_variables.push_back(current_rav);
+			} else {
+				Warning(LOCATION, "A red alert variable has the same name as a persistent variable!");
 			}
 		}
 	}
@@ -1038,40 +1045,17 @@ void mission_campaign_store_containers(ContainerType persistence_type, bool stor
 	if (!(Game_mode & GM_CAMPAIGN_MODE) || (Campaign.current_mission < 0))
 		return;
 
-	if (!sexp_container_has_persistent_non_eternal_containers()) {
-		// nothing to do
-		return;
-	}
-
-	if (store_red_alert) {
-		for (const auto& current_con : Campaign.red_alert_containers) {
-			Campaign.persistent_containers.emplace_back(current_con);
-		}
-	}
-
 	for (const auto &container : get_all_sexp_containers()) {
-		if (!container.is_eternal()) {
-			if (any(container.type & persistence_type)) {
-				// see if we already have a container with this name
-				auto cpc_it = std::find_if(Campaign.persistent_containers.begin(),
-					Campaign.persistent_containers.end(),
-					[container](const sexp_container &cpc) {
-						return cpc.name_matches(container);
-					});
+		if (none(container.type & persistence_type)) {
+			continue;
+		}
 
-				if (cpc_it != Campaign.persistent_containers.end()) {
-					*cpc_it = container;
-				} else {
-					// new container
-					Campaign.persistent_containers.emplace_back(container);
-				}
-			}
-		} else if (any(persistence_type & ContainerType::SAVE_ON_MISSION_PROGRESS) &&
-				   any(container.type & persistence_type) && container.is_eternal()) {
-			// we might need to save some eternal player-persistent containers
+		// player-persistent (aka "eternal")
+		if (container.is_eternal()) {
+			// see if we already have a container with this name
 			auto ppc_it = std::find_if(Player->containers.begin(),
 				Player->containers.end(),
-				[container](const sexp_container &ppc) {
+				[&container](const sexp_container& ppc) {
 					return ppc.name_matches(container);
 				});
 
@@ -1079,17 +1063,50 @@ void mission_campaign_store_containers(ContainerType persistence_type, bool stor
 				*ppc_it = container;
 			} else {
 				// new player-persistent container
-				Player->containers.emplace_back(container);
+				Player->containers.push_back(container);
+			}
+		}
+		// campaign-persistent
+		else {
+			// see if we already have a container with this name
+			auto cpc_it = std::find_if(Campaign.persistent_containers.begin(),
+				Campaign.persistent_containers.end(),
+				[&container](const sexp_container& cpc) {
+					return cpc.name_matches(container);
+				});
+
+			if (cpc_it != Campaign.persistent_containers.end()) {
+				*cpc_it = container;
+			} else {
+				// new container
+				Campaign.persistent_containers.push_back(container);
+			}
+		}
+	}
+
+	if (store_red_alert) {
+		for (const auto& container : Campaign.red_alert_containers) {
+			// see if we already have a container with this name
+			auto cpc_it = std::find_if(Campaign.persistent_containers.begin(),
+				Campaign.persistent_containers.end(),
+				[&container](const sexp_container& cpc) {
+					return cpc.name_matches(container);
+				});
+
+			if (cpc_it == Campaign.persistent_containers.end()) {
+				Campaign.persistent_containers.push_back(container);
+			} else {
+				Warning(LOCATION, "A red alert container has the same name as a persistent container!");
 			}
 		}
 	}
 }
 
-void mission_campaign_store_goals_and_events_and_variables()
+void mission_campaign_store_goals_and_events_and_variables(bool store_red_alert_data)
 {
 	mission_campaign_store_goals_and_events();
-	mission_campaign_store_variables(SEXP_VARIABLE_SAVE_ON_MISSION_PROGRESS);
-	mission_campaign_store_containers(ContainerType::SAVE_ON_MISSION_PROGRESS);
+	mission_campaign_store_variables(SEXP_VARIABLE_SAVE_ON_MISSION_PROGRESS, store_red_alert_data);
+	mission_campaign_store_containers(ContainerType::SAVE_ON_MISSION_PROGRESS, store_red_alert_data);
 }
 
 /**
@@ -1099,7 +1116,7 @@ void mission_campaign_store_goals_and_events_and_variables()
  */
 void mission_campaign_mission_over(bool do_next_mission)
 {
-	int mission_num, i;
+	int mission_num;
 	cmission *mission_obj;
 
 	// I don't think that we should have a record for these -- maybe we might??????  If we do,
@@ -1113,21 +1130,13 @@ void mission_campaign_mission_over(bool do_next_mission)
 	mission_obj = &Campaign.missions[mission_num];
 
 	// determine if any ships/weapons were granted this mission
-	for ( i=0; i<Num_granted_ships; i++ ){
-		Campaign.ships_allowed[Granted_ships[i]] = 1;
-	}
-
-	for ( i=0; i<Num_granted_weapons; i++ ){
-		Campaign.weapons_allowed[Granted_weapons[i]] = 1;	
-	}
-
-	// Goober5000 - player-persistent variables are handled when the mission is
-	// over, not necessarily when the mission is accepted
+	Campaign.ships_allowed.insert(Granted_ships.begin(), Granted_ships.end());
+	Campaign.weapons_allowed.insert(Granted_weapons.begin(), Granted_weapons.end());
 
 	// update campaign.mission stats (used to allow backout inRedAlert)
 	// .. but we don't do this if we are inside of the prev/current loop hack
 	if ( Campaign.prev_mission != Campaign.current_mission ) {
-		mission_obj->stats.assign( Player->stats );
+		mission_obj->stats = Player->stats;
 		if(!(Game_mode & GM_MULTIPLAYER)){
 			scoring_backout_accept( &mission_obj->stats );
 		}
@@ -1153,7 +1162,9 @@ void mission_campaign_mission_over(bool do_next_mission)
 		}
 
 		// runs the new scripting conditional hook, "On Campaign Mission Accept" --wookieejedi
-		scripting::hooks::OnCampaignMissionAccept->run();
+		scripting::hooks::OnCampaignMissionAccept->run(
+			scripting::hook_param_list(scripting::hook_param("Mission", 's', mission_obj->name)
+		));
 		
 	} else {
 		// free up the goals and events which were just malloced.  It's kind of like erasing any fact
@@ -1169,74 +1180,59 @@ void mission_campaign_mission_over(bool do_next_mission)
 		mission_campaign_next_mission();			// sets up whatever needs to be set to actually play next mission
 }
 
+void mission_campaign_free_mission_strings(cmission &cm)
+{
+	if (cm.name != nullptr) {
+		vm_free(cm.name);
+		cm.name = nullptr;
+	}
+
+	if (cm.notes != nullptr) {
+		vm_free(cm.notes);
+		cm.notes = nullptr;
+	}
+
+	// the next three are strdup'd return values from parselo.cpp - taylor
+	if (cm.mission_branch_desc != nullptr) {
+		vm_free(cm.mission_branch_desc);
+		cm.mission_branch_desc = nullptr;
+	}
+
+	if (cm.mission_branch_brief_anim != nullptr) {
+		vm_free(cm.mission_branch_brief_anim);
+		cm.mission_branch_brief_anim = nullptr;
+	}
+
+	if (cm.mission_branch_brief_sound != nullptr) {
+		vm_free(cm.mission_branch_brief_sound);
+		cm.mission_branch_brief_sound = nullptr;
+	}
+}
+
 /**
  * Called when the game closes -- to get rid of memory errors for Bounds checker
  * also called at campaign init and campaign load
  */
 void mission_campaign_clear()
 {
-	int i;
-
-	if (Campaign.desc != NULL) {
-		vm_free(Campaign.desc);
-		Campaign.desc = NULL;
-	}
+	Campaign.description.clear();
 
 	// be sure to remove all old malloced strings of Mission_names
 	// we must also free any goal stuff that was from a previous campaign
-	for ( i=0; i<Campaign.num_missions; i++ ) {
-		if ( Campaign.missions[i].name != NULL ) {
-			vm_free(Campaign.missions[i].name);
-			Campaign.missions[i].name = NULL;
-		}
-
-		if (Campaign.missions[i].notes != NULL) {
-			vm_free(Campaign.missions[i].notes);
-			Campaign.missions[i].notes = NULL;
-		}
-
-		Campaign.missions[i].goals.clear();
-		Campaign.missions[i].events.clear();
-		Campaign.missions[i].variables.clear();
-
-		// the next three are strdup'd return values from parselo.cpp - taylor
-		if (Campaign.missions[i].mission_branch_desc != NULL) {
-			vm_free(Campaign.missions[i].mission_branch_desc);
-			Campaign.missions[i].mission_branch_desc = NULL;
-		}
-
-		if (Campaign.missions[i].mission_branch_brief_anim != NULL) {
-			vm_free(Campaign.missions[i].mission_branch_brief_anim);
-			Campaign.missions[i].mission_branch_brief_anim = NULL;
-		}
-
-		if (Campaign.missions[i].mission_branch_brief_sound != NULL) {
-			vm_free(Campaign.missions[i].mission_branch_brief_sound);
-			Campaign.missions[i].mission_branch_brief_sound = NULL;
-		}
+	for (auto& cm : Campaign.missions) {
+		mission_campaign_free_mission_strings(cm);
 
 		if ( !Fred_running ){
-			sexp_unmark_persistent(Campaign.missions[i].formula);		// free any sexpression nodes used by campaign.
+			sexp_unmark_persistent(cm.formula);		// free any sexpression nodes used by campaign.
 		}
-
-		memset(Campaign.missions[i].briefing_cutscene, 0, NAME_LENGTH);
-		Campaign.missions[i].formula = 0;
-		Campaign.missions[i].completed = 0;
-		Campaign.missions[i].mission_loop_formula = 0;
-		Campaign.missions[i].level = 0;
-		Campaign.missions[i].pos = 0;
-		Campaign.missions[i].flags = 0;
-		Campaign.missions[i].main_hall = "";
-		Campaign.missions[i].debrief_persona_index = 0;
-
-		Campaign.missions[i].stats.init();
 	}
+	Campaign.missions.clear();
 
 	memset(Campaign.name, 0, NAME_LENGTH);
 	memset(Campaign.filename, 0, MAX_FILENAME_LEN);
 	Campaign.type = 0;
+	Campaign.custom_data.clear();
 	Campaign.flags = CF_DEFAULT_VALUE;
-	Campaign.num_missions = 0;
 	Campaign.num_missions_completed = 0;
 	Campaign.current_mission = -1;
 	Campaign.next_mission = 0;
@@ -1246,8 +1242,8 @@ void mission_campaign_clear()
 	Campaign.loop_reentry = 0;
 	Campaign.realign_required = 0;
 	Campaign.num_players = 0;
-	memset( Campaign.ships_allowed, 0, sizeof(Campaign.ships_allowed) );
-	memset( Campaign.weapons_allowed, 0, sizeof(Campaign.weapons_allowed) );
+	Campaign.ships_allowed.clear();
+	Campaign.weapons_allowed.clear();
 	Campaign.persistent_variables.clear(); 
 	Campaign.red_alert_variables.clear();
 	Campaign.persistent_containers.clear();
@@ -1255,15 +1251,12 @@ void mission_campaign_clear()
 }
 
 /**
- * Extract the mission filenames for a campaign.  
+ * Extract the mission filenames for a campaign.
  *
  * @param filename	Name of campaign file
- * @param dest		Storage for the mission filename, must be already allocated
- * @param num		Output parameter for the number of mission filenames in the campaign
- *
- * note that dest should allocate at least dest[MAX_CAMPAIGN_MISSIONS][NAME_LENGTH]
+ * @param dest		Mission filenames will be appended here; cleared at entry
  */
-int mission_campaign_get_filenames(char *filename, char dest[][NAME_LENGTH], int *num)
+int mission_campaign_get_filenames(const char *filename, SCP_vector<SCP_string> &dest)
 {
 	// read the mission file and get the list of mission filenames
 	try
@@ -1279,10 +1272,11 @@ int mission_campaign_get_filenames(char *filename, char dest[][NAME_LENGTH], int
 		advance_to_eoln(NULL);
 
 		// parse the mission file and actually read in the mission stuff
-		*num = 0;
+		dest.clear();
 		while ( skip_to_string("$Mission:") == 1 ) {
-			stuff_string(dest[*num], F_NAME, NAME_LENGTH);
-			(*num)++;
+			char name_buf[NAME_LENGTH];
+			stuff_string(name_buf, F_NAME, NAME_LENGTH);
+			dest.emplace_back(name_buf);
 		}
 	}
 	catch (const parse::ParseException& e)
@@ -1327,7 +1321,7 @@ void read_mission_goal_list(int num)
 	char *filename, notes[NOTES_LENGTH];
 	int z;
 
-	Assertion(num >= 0 && num < Campaign.num_missions, "mission number out of range!");
+	Assertion(Campaign.missions.in_bounds(num), "mission number out of range!");
 	filename = Campaign.missions[num].name;
 
 	if (Campaign.missions[num].notes) {
@@ -1429,7 +1423,7 @@ int mission_campaign_find_mission( const char *name )
 		sprintf(realname, NOX("%s%s"), name, FS_MISSION_FILE_EXT );
 	}
 
-	for (i = 0; i < Campaign.num_missions; i++ ) {
+	for (i = 0; i < sz2i(Campaign.missions.size()); i++) {
 		if ( !stricmp(realname, Campaign.missions[i].name) ){
 			return i;
 		}
@@ -1470,7 +1464,6 @@ void mission_campaign_maybe_play_movie(int type)
 		return;
 
 	movie::play(filename);	//Play the movie!
-	cutscene_mark_viewable( filename );
 }
 
 /**
@@ -1519,13 +1512,9 @@ void mission_campaign_save_persistent( int type, int sindex )
 	// based on the type of information, save it off for possible saving into the campsign
 	// savefile when the mission is over
 	if ( type == CAMPAIGN_PERSISTENT_SHIP ) {
-		Assert( Num_granted_ships < MAX_SHIP_CLASSES );
-		Granted_ships[Num_granted_ships] = sindex;
-		Num_granted_ships++;
+		Granted_ships.insert(sindex);
 	} else if ( type == CAMPAIGN_PERSISTENT_WEAPON ) {
-		Assert( Num_granted_weapons < MAX_WEAPON_TYPES );
-		Granted_weapons[Num_granted_weapons] = sindex;
-		Num_granted_weapons++;
+		Granted_weapons.insert(sindex);
 	} else
 		Int3();
 }
@@ -1557,13 +1546,46 @@ int mission_load_up_campaign(bool fall_back_from_current)
 	auto pl = Player;
 
 	// find best campaign to use:
-	//   1) last used
-	//   2) builtin
-	//   3) anything else
+	//   1) cmdline
+	//   2) last used
+	//   3) builtin
+	//   4) anything else
 	// Note that in each step we only fall back when the error is benign, e.g. ignored or missing;
 	// if there's some other real error with the campaign file, we report it.
 	// Also note that if we *have* a current campaign, we shouldn't fall back *at all*, lest we repeatedly
 	// reset what the current campaign is, *unless* we are starting a brand new session or loading a new pilot.
+
+	// cmdline...
+	if ( Cmdline_campaign != nullptr && strlen(Cmdline_campaign) ) {
+		char* campaign = Cmdline_campaign;
+
+		// Clear cmdline value
+		// * Only set campaign once from cmdline.
+		// * Prevent subsequent load failures.
+		// * On success, campaign becomes "last used".
+		Cmdline_campaign = nullptr;
+
+		bool has_last_used_campaign = strlen(pl->current_campaign) > 0;
+		bool campaign_already_set = has_last_used_campaign
+			&& (stricmp(campaign, pl->current_campaign) == 0);
+
+		if (has_last_used_campaign) {
+			mprintf(("Current campaign is '%s'\n", pl->current_campaign));
+		}
+
+		if (!campaign_already_set) {
+			rc = mission_campaign_load(campaign, nullptr, pl);
+
+			if (rc == 0) {
+				// update pilot with the new current campaign (becomes "last used")
+				strcpy_s(pl->current_campaign, Campaign.filename);
+				mprintf(("Set current campaign to '%s'\n", campaign));
+				return rc;
+			} else {
+				mprintf(("Failed to set current campaign to '%s'\n", campaign));
+			}
+		}
+	}
 
 	// last used...
 	if ( strlen(pl->current_campaign) ) {
@@ -1621,6 +1643,9 @@ void mission_campaign_end_init()
 
 void mission_campaign_end_do()
 {
+	mission_campaign_store_variables(SEXP_VARIABLE_SAVE_ON_MISSION_PROGRESS, false);
+	mission_campaign_store_containers(ContainerType::SAVE_ON_MISSION_PROGRESS, false);
+
 	// close out the mission
 	event_music_level_close();
 	mission_goal_fail_incomplete();
@@ -1667,10 +1692,22 @@ void mission_campaign_skip_to_next()
 	mission_goal_mark_events_complete();
 
 	// store
-	mission_campaign_store_goals_and_events_and_variables();
+	mission_campaign_store_goals_and_events_and_variables(false);
 
 	// now set the next mission
 	mission_campaign_eval_next_mission();
+
+	// because all goals/events are marked true, it's possible for the campaign condition to unexpectedly *not* evaluate to the next mission
+	// (e.g. if is-previous-goal-false or is-previous-event-false is used without the optional argument), so this is a failsafe
+	if (Campaign.next_mission == Campaign.current_mission) {
+		Campaign.next_mission++;
+		if (Campaign.next_mission < sz2i(Campaign.missions.size())) {
+			Warning(LOCATION, "mission_campaign_skip_to_next() could not determine the next mission!  Choosing the next-in-sequence mission as a failsafe...");
+		} else {
+			Warning(LOCATION, "mission_campaign_skip_to_next() could not determine the next mission!");
+			Campaign.next_mission = -1;
+		}
+	}
 
 	// clear out relevant player vars
 	Player->failures_this_session = 0;
@@ -1721,24 +1758,25 @@ void mission_campaign_exit_loop()
  * all previous missions marked skipped
  * this relies on correct mission ordering in the campaign file
  */
-void mission_campaign_jump_to_mission(const char* name, bool no_skip)
+bool mission_campaign_jump_to_mission(const char* filename, bool no_skip, bool preserve_loadout)
 {
 	int i = 0, mission_num = -1;
-	char dest_name[64], *p;
+	constexpr size_t dest_filename_size = 64;
+	char dest_filename[dest_filename_size], *p;
 
 	// load in the campaign junk
 	mission_load_up_campaign();
 
-	// tack the .fs2 onto the input name
-	strcpy_s(dest_name, name);
-	p = strchr(dest_name, '.');
-	if (p != NULL)
-		*p = '\0';
-	strcat_s(dest_name, ".fs2");
+	// tack the .fs2 onto the input name if necessary
+	strcpy_s(dest_filename, filename);
+	drop_white_space(dest_filename);
+	p = strchr(dest_filename, '.');
+	if ((p == nullptr || stricmp(p, ".fs2") != 0) && strlen(dest_filename) <= dest_filename_size - 4 - 1)
+		strcat_s(dest_filename, ".fs2");
 
 	// search for our mission
-	for (i = 0; i < Campaign.num_missions; i++) {
-		if ((Campaign.missions[i].name != NULL) && !stricmp(Campaign.missions[i].name, dest_name)) {
+	for (i = 0; i < sz2i(Campaign.missions.size()); i++) {
+		if ((Campaign.missions[i].name != nullptr) && !stricmp(Campaign.missions[i].name, dest_filename)) {
 			mission_num = i;
 			break;
 		} else if (!no_skip) {
@@ -1750,16 +1788,16 @@ void mission_campaign_jump_to_mission(const char* name, bool no_skip)
 
 	if (mission_num < 0) {
 		// if we got here, no match was found
-		// restart the campaign
-		mission_campaign_savefile_delete(Campaign.filename);
-		mission_campaign_load(Campaign.filename);
+		// based on player feedback, let's NOT restart the campaign but rather fail gracefully
+		return false;
 	} else {
-		for (SCP_vector<ship_info>::iterator it = Ship_info.begin(); it != Ship_info.end(); it++) {
-			i = static_cast<int>(std::distance(Ship_info.begin(), it));
-			Campaign.ships_allowed[i] = 1;
-		}
-		for (i = 0; i < weapon_info_size(); i++) {
-			Campaign.weapons_allowed[i] = 1;
+		if (!preserve_loadout) {
+			for (i = 0; i < ship_info_size(); i++) {
+				Campaign.ships_allowed.insert(i);
+			}
+			for (i = 0; i < weapon_info_size(); i++) {
+				Campaign.weapons_allowed.insert(i);
+			}
 		}
 
 		Campaign.next_mission = mission_num;
@@ -1768,85 +1806,89 @@ void mission_campaign_jump_to_mission(const char* name, bool no_skip)
 		Game_mode |= GM_CAMPAIGN_MODE;
 
 		gameseq_post_event(GS_EVENT_START_GAME);
+		return true;
 	}
 }
 
-// Goober5000
-void mission_campaign_save_on_close_variables()
+SCP_vector<SCP_string> mission_campaign_get_valid_next_missions()
 {
-	int i;
+	SCP_vector<SCP_string> valid_missions;
 
-	// make sure we are actually playing a single-player campaign
-	if (!(Game_mode & GM_CAMPAIGN_MODE) || (Campaign.type != CAMPAIGN_TYPE_SINGLE) || (Campaign.current_mission < 0))
-		return;
+	// This can be queried from UI states outside active mission gameplay
+	// where GM_CAMPAIGN_MODE may not be set even though a campaign is loaded.
+	if (Campaign.name[0] == '\0' || Campaign.missions.empty()) {
+		return valid_missions;
+	}
 
-	// now save variables
-	for (i = 0; i < sexp_variable_count(); i++) {
-		// we only want the on mission close type. On campaign progress type are dealt with elsewhere
-		if ( !(Sexp_variables[i].type & SEXP_VARIABLE_SAVE_ON_MISSION_CLOSE) ) {
+	// During normal campaign flow, current_mission is set to -1 after accepting a mission
+	// and before the next mission actually starts. In that window, prev_mission is the
+	// mission whose branching formula produced the current next_mission.
+	// Prefer prev_mission when available since branch selection outside missions is
+	// generally based on the mission just completed.
+	int branch_source_mission = Campaign.prev_mission;
+	if (branch_source_mission < 0) {
+		branch_source_mission = Campaign.current_mission;
+	}
+
+	if (!Campaign.missions.in_bounds(branch_source_mission)) {
+		// Campaigns that haven't started yet can have both current_mission and prev_mission
+		// unset. In that case, next_mission is the only available entry point.
+		if (Campaign.missions.in_bounds(Campaign.next_mission)) {
+			valid_missions.emplace_back(Campaign.missions[Campaign.next_mission].name);
+		}
+		return valid_missions;
+	}
+
+	auto& current = Campaign.missions[branch_source_mission];
+	if (current.formula < 0) {
+		return valid_missions;
+	}
+
+	// This helper is intended to enumerate all valid branches from a cond formula.
+	// If the formula is not cond, return an empty list.
+	if (get_operator_const(CTEXT(current.formula)) != OP_COND) {
+		return valid_missions;
+	}
+
+	const int saved_next = Campaign.next_mission;
+	int clauses = CDR(current.formula);
+
+	while (clauses >= 0) {
+		const int clause = CAR(clauses);
+		if (clause < 0) {
+			clauses = CDR(clauses);
 			continue;
 		}
 
-		bool found = false;
+		flush_sexp_tree(current.formula);
 
-		// deal with eternals 
-		if ((Sexp_variables[i].type & SEXP_VARIABLE_SAVE_TO_PLAYER_FILE)) {
-			// check if variable already exists and updated it
-			for (auto& current_variable : Player->variables) {
-				if (!(stricmp(Sexp_variables[i].variable_name, current_variable.variable_name))) {
-					current_variable = Sexp_variables[i];
+		const int condition = CAR(clause);
+		const int condition_result = eval_sexp(condition);
+		if (condition_result == SEXP_TRUE) {
+			Campaign.next_mission = -1;
+			int actions = CDR(clause);
 
-					found = true;
-					break;
+			while (actions >= 0) {
+				const int exp = CAR(actions);
+				if (exp >= 0) {
+					eval_sexp(exp);
+				}
+				actions = CDR(actions);
+			}
+
+			if (Campaign.missions.in_bounds(Campaign.next_mission) && Campaign.next_mission != branch_source_mission) {
+				const auto& mission_name = Campaign.missions[Campaign.next_mission].name;
+				if (std::find(valid_missions.begin(), valid_missions.end(), mission_name) == valid_missions.end()) {
+					valid_missions.emplace_back(mission_name);
 				}
 			}
-
-			// if not found then add new entry
-			if (!found) {
-				Player->variables.push_back(Sexp_variables[i]);
-			}
 		}
 
+		clauses = CDR(clauses);
 	}
 
-	// store any non-eternal on mission close variables
-	mission_campaign_store_variables(SEXP_VARIABLE_SAVE_ON_MISSION_CLOSE, false);
-}
-
-// jg18 - adapted from mission_campaign_save_on_close_variables()
-void mission_campaign_save_on_close_containers()
-{
-	// make sure we are actually playing a single-player campaign
-	if (!(Game_mode & GM_CAMPAIGN_MODE) || (Campaign.type != CAMPAIGN_TYPE_SINGLE) || (Campaign.current_mission < 0))
-		return;
-
-	// now save containers
-	for (const auto &container : get_all_sexp_containers()) {
-		// we only want the on mission close type. On campaign progress type are dealt with elsewhere
-		if (none(container.type & ContainerType::SAVE_ON_MISSION_CLOSE)) {
-			continue;
-		}
-
-		// deal with eternals
-		if (container.is_eternal()) {
-			// check if container already exists and update it
-			auto ppc_it = std::find_if(Player->containers.begin(),
-				Player->containers.end(),
-				[container](const sexp_container &ppc) {
-					return ppc.name_matches(container);
-				});
-
-			if (ppc_it != Player->containers.end()) {
-				*ppc_it = container;
-			} else {
-				// if not found then add new entry
-				Player->containers.emplace_back(container);
-			}
-		}
-	}
-
-	// store any non-eternal on mission close containers
-	mission_campaign_store_containers(ContainerType::SAVE_ON_MISSION_CLOSE, false);
+	Campaign.next_mission = saved_next;
+	return valid_missions;
 }
 
 void mission_campaign_load_failure_popup()

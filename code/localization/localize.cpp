@@ -12,6 +12,7 @@
 
 #include <cctype>
 
+#include "cmdline/cmdline.h"
 #include "cfile/cfile.h"
 #include "localization/localize.h"
 #include "osapi/osregistry.h"
@@ -21,7 +22,7 @@
 #include "mod_table/mod_table.h"
 #include "options/Option.h"
 
-#include <tl/optional.hpp>
+#include <optional>
 
 // ------------------------------------------------------------------------------------------------------------
 // LOCALIZE DEFINES/VARS
@@ -36,10 +37,10 @@ SCP_vector<lang_info> Lcl_languages;
 // These are the original languages supported by FS2. The code expects these languages to be supported even if the tables don't
 
 lang_info Lcl_builtin_languages[NUM_BUILTIN_LANGUAGES] = {
-	{ "English",  -1, "",   {127,0,176,0,0}, 589986744},    // English ("" is correct; the game data files do not use a language extension for English)
-	{ "German",   -1, "gr", {164,0,176,0,0}, -1132430286 }, // German
-	{ "French",   -1, "fr", {164,0,176,0,0}, 0 },           // French
-	{ "Polish",   -1, "pl", {127,0,176,0,0}, -1131728960},  // Polish
+	{ "English",  1888, "",   {127,0,176,0,0}, 589986744},    // English ("" is correct; the game data files do not use a language extension for English)
+	{ "German",   1889, "gr", {164,0,176,0,0}, -1132430286 }, // German
+	{ "French",   1890, "fr", {164,0,176,0,0}, 0 },           // French
+	{ "Polish",   1891, "pl", {127,0,176,0,0}, -1131728960},  // Polish
 };
 
 int Lcl_special_chars;
@@ -64,8 +65,7 @@ bool *Lcl_unexpected_tstring_check = nullptr;
 // NOTE: with map storage of XSTR strings, the indexes no longer need to be contiguous,
 // but internal strings should still increment XSTR_SIZE to avoid collisions.
 // retail XSTR_SIZE = 1570
-// #define XSTR_SIZE	1832 // This is the next available ID
-
+// #define XSTR_SIZE	1955 // This is the next available ID
 
 // struct to allow for strings.tbl-determined x offset
 // offset is 0 for english, by default
@@ -77,6 +77,9 @@ typedef struct {
 
 SCP_unordered_map<int, lcl_xstr> Xstr_table_map;
 bool Xstr_inited = false;
+
+// Distinct from Xstr_inited.  FRED and qtfred set Xstr_inited without parsing so that XSTR works without actually localizing anything.
+static bool Xstr_tables_parsed = false;
 
 
 // table/mission externalization stuff --------------------
@@ -190,26 +193,28 @@ void lcl_init(int lang_init)
 	// initialize encryption
 	encrypt_init();
 
-	// set up the first language (which should be English)
-	Lcl_languages.push_back(Lcl_builtin_languages[0]);
+	if (Lcl_languages.empty()) {
+		// set up the first language (which should be English)
+		Lcl_languages.push_back(Lcl_builtin_languages[0]);
 
-	// check string.tbl to see which languages we support
-	try
-	{
-		parse_stringstbl_quick("strings.tbl");
-	}
-	catch (const parse::ParseException& e)
-	{
-		mprintf(("TABLES: Unable to parse '%s'!  Error message = %s.\n", "strings.tbl", e.what()));
-	}
+		// check string.tbl to see which languages we support
+		try
+		{
+			parse_stringstbl_quick("strings.tbl");
+		}
+		catch (const parse::ParseException& e)
+		{
+			mprintf(("TABLES: Unable to parse '%s'!  Error message = %s.\n", "strings.tbl", e.what()));
+		}
 
-	parse_modular_table(NOX("*-lcl.tbm"), parse_stringstbl_quick);
+		parse_modular_table(NOX("*-lcl.tbm"), parse_stringstbl_quick);
 
-	// if we only have one language at this point, we need to setup the builtin languages as we might be dealing with an old style strings.tbl
-	// which doesn't support anything beyond the builtin languages. Note, we start at i = 1 because we added the first language above.
-	if (!No_built_in_languages && (static_cast<int>(Lcl_languages.size()) == 1)) {
-		for (int i=1; i<NUM_BUILTIN_LANGUAGES; i++) {
-			Lcl_languages.push_back(Lcl_builtin_languages[i]);
+		// if we only have one language at this point, we need to setup the builtin languages as we might be dealing with an old style strings.tbl
+		// which doesn't support anything beyond the builtin languages. Note, we start at i = 1 because we added the first language above.
+		if (!No_built_in_languages && (static_cast<int>(Lcl_languages.size()) == 1)) {
+			for (int i=1; i<NUM_BUILTIN_LANGUAGES; i++) {
+				Lcl_languages.push_back(Lcl_builtin_languages[i]);
+			}
 		}
 	}
 
@@ -217,21 +222,35 @@ void lcl_init(int lang_init)
 	int lang = -1;
 	if (lang_init < 0) {
 
-		// first we start with any persisted in-game option choice
+		// Resolve the -lang command line flag once, and register it as an override *before* the in-game
+		// option below reads its value, so that the modern (Using_in_game_options) path gets the
+		// cmdline-selected language straight out of the option lookup.
+		int cmdline_lang = -1;
+		if (!Cmdline_lang.empty()) {
+			cmdline_lang = lcl_find_lang_index_by_name(Cmdline_lang);
+			if (Lcl_languages.in_bounds(cmdline_lang)) {
+				options::OptionsManager::instance()->setOverride("Game.Language",
+					std::unique_ptr<json_t>(language_serializer(cmdline_lang)), "-lang");
+			} else {
+				cmdline_lang = -1;
+				Warning(LOCATION, "Unrecognized -lang value \"%s\"; ignoring.", Cmdline_lang.c_str());
+			}
+		}
+
+		// first we start with any persisted in-game option choice (or the -lang override registered above)
 		if (Using_in_game_options) {
 			lang = LanguageOption->getValue();
 
 			// make sure the language index is valid for the current mod
-			if (!SCP_vector_inbounds(Lcl_languages, lang)) {
+			if (!Lcl_languages.in_bounds(lang)) {
 				lang = -1;
 			}
 		}
 
-		// now try the the commandline
+		// now try the commandline. This is still reachable on the modern path too: the option's
+		// deserializer returns -1 when the persisted language no longer exists in the current mod.
 		if (lang < 0) {
-			if (!Cmdline_lang.empty()) {
-				lang = lcl_find_lang_index_by_name(Cmdline_lang);
-			}
+			lang = cmdline_lang;
 		}
 
 		// still nothing, so go to the ini file
@@ -265,6 +284,8 @@ void lcl_init(int lang_init)
 
 void lcl_close() {
 	lcl_xstr_close();
+
+	Lcl_languages.clear();
 }
 
 // parses the string.tbl to see which languages are supported. Doesn't read in any strings.
@@ -562,7 +583,7 @@ struct xstr_delayed_order {
 	int xstr;
 };
 
-static void lcl_delayed_xstr_internal(tl::optional<xstr_delayed_order> to_init) {
+static void lcl_delayed_xstr_internal(std::optional<xstr_delayed_order> to_init) {
 	static SCP_vector<xstr_delayed_order> delayed_init;
 
 	if (to_init) {
@@ -588,6 +609,9 @@ void lcl_delayed_xstr(SCP_string& str, const char* name, int xstr) {
 // initialize the xstr table
 void lcl_xstr_init()
 {
+	if (Xstr_tables_parsed)
+		return;
+
 	Xstr_table_map.clear();
 
 	Assertion(Lcl_ext_str.empty() && Lcl_ext_str_explicit_default.empty(), "Localize system was not shut down properly!");
@@ -652,9 +676,10 @@ void lcl_xstr_init()
 	parse_modular_table(NOX("*-tlc.tbm"), parse_tstringstbl);
 
 
+	Xstr_tables_parsed = true;
 	Xstr_inited = true;
 
-	lcl_delayed_xstr_internal(tl::nullopt);
+	lcl_delayed_xstr_internal(std::nullopt);
 }
 
 
@@ -681,6 +706,9 @@ void lcl_xstr_close()
 		}
 	}
 	Lcl_ext_str_explicit_default.clear();
+
+	Xstr_tables_parsed = false;
+	Xstr_inited = false;
 }
 
 
@@ -1040,9 +1068,9 @@ bool lcl_ext_localize_sub(const char *in, char *text_str, char *out, size_t max_
 	if (id != nullptr)
 		*id = xstr_id;
 
-	// if we made an attempt but failed, let the modder know
+	// if we made an attempt but failed, let the modder know (using a ReleaseWarning)
 	if (xstr_id == -2 && attempted_xstr)
-		error_display(0, "Malformed XSTR detected:\n\n%s\n", in);
+		error_display(2, "Malformed XSTR detected:\n\n%s\n", in);
 
 	// copy the entire string (or as much as we can)
 	auto str_len = strlen(xstr_str);
@@ -1202,9 +1230,9 @@ bool lcl_ext_localize_sub(const SCP_string &in, SCP_string &text_str, SCP_string
 	if (id != nullptr)
 		*id = xstr_id;
 
-	// if we made an attempt but failed, let the modder know
+	// if we made an attempt but failed, let the modder know (using a ReleaseWarning)
 	if (xstr_id == -2 && attempted_xstr)
-		error_display(0, "Malformed XSTR detected:\n\n%s\n", in.c_str());
+		error_display(2, "Malformed XSTR detected:\n\n%s\n", in.c_str());
 
 	// copy the entire string
 	out = xstr_str;
@@ -1362,16 +1390,16 @@ void lcl_get_language_name(char *lang_name)
 // For displaying weapon names in german version
 // since we can't actually just change them outright.
 //
-void lcl_translate_wep_name_gr(char *name)
+void lcl_translate_wep_name_gr(SCP_string &name)
 {
-	if (!strcmp(name, "Morning Star")) {	
-		strcpy(name, "Morgenstern");
-	} else if (!strcmp(name, "MorningStar")) {
-		strcpy(name, "Morgenstern D");
-	} else if (!strcmp(name, "UD-8 Kayser")) {
-		strcpy(name, "Kayserstrahl");
-	} else if (!strcmp(name, "UD-D Kayser")) {
-		strcpy(name, "Kayserstrahl");
+	if (name == "Morning Star") {
+		name = "Morgenstern";
+	} else if (name == "MorningStar") {
+		name = "Morgenstern D";
+	} else if (name == "UD-8 Kayser") {
+		name = "Kayserstrahl";
+	} else if (name == "UD-D Kayser") {
+		name = "Kayserstrahl";
 	}
 }
 
@@ -1616,10 +1644,10 @@ char buf[128];
 // For displaying ship names in german version in the briefing
 // since we can't actually just change them outright.
 //
-void lcl_translate_ship_name_gr(char *name)
+void lcl_translate_ship_name_gr(SCP_string &name)
 {
-	if (!strcmp(name, "GTDR Amazon Advanced")) {	
-		strcpy(name, "GTDR Amazon VII");
+	if (name == "GTDR Amazon Advanced") {
+		name = "GTDR Amazon VII";
 	} 
 }
 

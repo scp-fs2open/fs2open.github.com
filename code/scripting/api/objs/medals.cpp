@@ -29,16 +29,24 @@ bool medal_h::isRank() const
 //**********HANDLE: medal
 ADE_OBJ(l_Medal, medal_h, "medal", "Medal handle");
 
-ADE_FUNC(isValid, l_Medal, nullptr, "Detects whether handle is valid", "boolean", "true if valid, false if handle is invalid, nil if a syntax/type error occurs")
+ADE_VIRTVAR(Name, l_Medal, nullptr, "The name of the medal", "string", "The name")
 {
 	medal_h current;
-	if (!ade_get_args(L, "o", l_Medal.Get(&current)))
+	if (!ade_get_args(L, "o", l_Medal.Get(&current))) {
 		return ADE_RETURN_NIL;
+	}
+	if (!current.isValid()) {
+		return ade_set_error(L, "s", "");
+	}
 
-	return ade_set_args(L, "b", current.isValid());
+	if (ADE_SETTING_VAR) {
+		LuaError(L, "This property is read only.");
+	}
+
+	return ade_set_args(L, "s", current.getMedal()->name);
 }
 
-ADE_VIRTVAR(Name, l_Medal, nullptr, "The name of the medal", "string", "The name")
+ADE_VIRTVAR(DisplayName, l_Medal, nullptr, "The display name of the medal", "string", "The display name")
 {
 	medal_h current;
 	if (!ade_get_args(L, "o", l_Medal.Get(&current))) {

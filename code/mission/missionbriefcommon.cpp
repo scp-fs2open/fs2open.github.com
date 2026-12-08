@@ -49,6 +49,20 @@ brief_screen bscreen;
 #define BRIEF_CUPINFO_X2	639
 #define BRIEF_CUPINFO_Y2	438
 
+float Briefing_Icon_Scale_Factor = 1.0;
+
+// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
+static auto IconScaleFactor __UNUSED = options::OptionBuilder<float>("Game.BriefIconScaleFactor",
+                     std::pair<const char*, int>{"Briefing Icon Scale Factor", 1857},
+                     std::pair<const char*, int>{"Scales the size of the briefing icons", 1858})
+                     .category(std::make_pair("Game", 1824))
+                     .range(0.2f, 4.0f) //Upper limit is somewhat arbitrary
+                     .level(options::ExpertLevel::Advanced)
+                     .default_val(1.0)
+                     .bind_to(&Briefing_Icon_Scale_Factor)
+                     .importance(55)
+                     .finish();
+
 const char *Brief_static_name[GR_NUM_RESOLUTIONS] = {
 	"BriefMap",
 	"2_BriefMap"
@@ -127,6 +141,7 @@ debriefing	*Debriefing;						// pointer to correct debriefing
 
 bool Briefing_voice_enabled = true; // flag which turn on/off voice playback of briefings/debriefings
 
+// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
 static auto BriefingVoiceOption __UNUSED = options::OptionBuilder<bool>("Audio.BriefingVoice",
                      std::pair<const char*, int>{"Briefing voice", 1368},
                      std::pair<const char*, int>{"Enable or disable voice playback in the briefing", 1716})
@@ -245,6 +260,8 @@ typedef struct icon_fade_info
 {
 	hud_anim	fade_anim;
 	vec3d	pos;
+	float   scale_factor;
+	bool    mirror;
 	int		team;
 } fade_icon;
 
@@ -269,9 +286,9 @@ void	brief_render_icons(int stage_num, float frametime);
 void	brief_maybe_create_new_grid(grid *gridp, vec3d *pos, matrix *orient, int force = 0);
 grid	*brief_create_grid(grid *gridp, vec3d *forward, vec3d *right, vec3d *center, int nrows, int ncols, float square_size);
 grid	*brief_create_default_grid(void);
-void	brief_render_grid(grid *gridp);
+void	brief_render_grid(grid *gridp, const color& color);
 void	brief_modify_grid(grid *gridp);
-void	brief_rpd_line(vec3d *v0, vec3d *v1);
+void	brief_rpd_line(vec3d *v0, vec3d *v1, const color& color);
 void	brief_set_text_color(char color_tag);
 extern void get_camera_limits(const matrix *start_camera, const matrix *end_camera, float time, vec3d *acc_max, vec3d *w_max);
 int brief_text_wipe_finished();
@@ -506,6 +523,20 @@ void brief_set_icon_color(int team)
 	gr_set_color_fast(iff_get_color_by_team(team, -1, 0));
 }
 
+static void brief_text_color_from_iff(color* clr, const char* iff_name, int r, int g, int b, int alpha)
+{
+	int team = iff_lookup(iff_name);
+	if (team >= 0) {
+		auto icon_clr = iff_get_color_by_team(team, -1, 0);
+		if (icon_clr != iff_get_color(Iff_info[team].color_index, 0)) {
+			gr_init_alphacolor(clr, icon_clr->red, icon_clr->green, icon_clr->blue, iff_get_alpha_value(false));
+			return;
+		}
+	}
+
+	gr_init_alphacolor(clr, r, g, b, alpha);
+}
+
 // --------------------------------------------------------------------------------------
 //	brief_move_icon_reset()
 //
@@ -521,17 +552,17 @@ void brief_move_icon_reset()
 
 
 /**
- * Does one time initialization of the briefing and debriefing structures.
- * Namely setting all malloc'ble pointers to NULL.  Called once at game startup.
+ * Initializes the briefing and debriefing structures.
+ * Namely setting all malloc'ble pointers to NULL.  Called at game startup and at each level load.
  */
 void mission_brief_common_init()
 {
 	int i,j;
 
 	// setup brief text colors
-	gr_init_alphacolor( &Brief_color_green, 50, 100, 50, 255 );
-	gr_init_alphacolor( &Brief_color_red, 140, 20, 20, 255 );
-	gr_init_alphacolor( &Brief_color_legacy_neutral, 255, 0, 0, iff_get_alpha_value(false));
+	brief_text_color_from_iff(&Brief_color_friendly, "Friendly", 50, 100, 50, 255);
+	brief_text_color_from_iff(&Brief_color_hostile, "Hostile", 140, 20, 20, 255);
+	brief_text_color_from_iff(&Brief_color_neutral, "Neutral", 255, 0, 0, iff_get_alpha_value(false));
 
 	// extra catch to reset everything that's already loaded - taylor
 	mission_brief_common_reset();
@@ -648,7 +679,35 @@ void mission_debrief_common_reset()
 	}
 }
 
+/**
+ * Frees the briefing icon and line buffers that the mission editors allocate in mission_brief_common_init()
+ * and keep for their whole session.  Called at editor shutdown.
+ */
+void mission_brief_common_close()
+{
+	int i, j;
 
+	for (i = 0; i < MAX_TVT_TEAMS; i++)
+	{
+		for (j = 0; j < MAX_BRIEF_STAGES; j++)
+		{
+			if ( Briefings[i].stages[j].icons )
+			{
+				vm_free(Briefings[i].stages[j].icons);
+				Briefings[i].stages[j].icons = nullptr;
+			}
+
+			if ( Briefings[i].stages[j].lines )
+			{
+				vm_free(Briefings[i].stages[j].lines);
+				Briefings[i].stages[j].lines = nullptr;
+			}
+
+			Briefings[i].stages[j].num_icons = 0;
+			Briefings[i].stages[j].num_lines = 0;
+		}
+	}
+}
 
 
 // --------------------------------------------------------------------------------------
@@ -689,14 +748,6 @@ void brief_init_screen(int  /*multiplayer_flag*/)
 	bscreen.map_y1			= Brief_grid_coords[gr_screen.res][1];
 	bscreen.map_y2			= Brief_grid_coords[gr_screen.res][1] + Brief_grid_coords[gr_screen.res][3];
 	bscreen.resize          = GR_RESIZE_MENU;
-}
-
-// --------------------------------------------------------------------------------------
-//	brief_init_colors()
-//
-//
-void brief_init_colors()
-{
 }
 
 bool brief_special_closeup(int briefing_icon_type)
@@ -870,7 +921,6 @@ void brief_init_map()
 	The_grid = brief_create_default_grid();
 	brief_maybe_create_new_grid(The_grid, pos, orient, 1);
 
-	brief_init_colors();
 	brief_move_icon_reset();
 
 	brief_preload_anims();
@@ -895,6 +945,12 @@ void brief_render_fade_outs(float frametime)
 	for (i=0; i<Num_fade_icons; i++) {
 		fi = &Fading_icons[i];
 
+		float scale_factor = fi->scale_factor;
+
+		if (!Fred_running) {
+			scale_factor *= Briefing_Icon_Scale_Factor;
+		}
+
 		g3_rotate_vertex(&tv, &fi->pos);
 
 		if (!(tv.flags & PF_PROJECTED))
@@ -908,20 +964,29 @@ void brief_render_fade_outs(float frametime)
 				continue;
 			}
 
-			bm_get_info( fi->fade_anim.first_frame, &w, &h, NULL);
+			float scaled_w, scaled_h;
+
+			bm_get_info( fi->fade_anim.first_frame, &w, &h, nullptr);
 			float screenX = tv.screen.xyw.x;
 			float screenY = tv.screen.xyw.y;
-			gr_unsize_screen_posf( &screenX, &screenY, NULL, NULL, GR_RESIZE_MENU_NO_OFFSET );
 
-			bxf = screenX - w / 2.0f + 0.5f;
-			byf = screenY - h / 2.0f + 0.5f;
+			int this_resize = bscreen.resize;
+			if (bscreen.resize == GR_RESIZE_MENU) {
+				this_resize = GR_RESIZE_MENU_NO_OFFSET;
+			}
+			gr_unsize_screen_posf(&screenX, &screenY, nullptr, nullptr, this_resize);
+
+			scaled_w = w * scale_factor;
+			scaled_h = h * scale_factor;
+			bxf = screenX - scaled_w / 2.0f + 0.5f;
+			byf = screenY - scaled_h / 2.0f + 0.5f;
 			bx = fl2i(bxf);
 			by = fl2i(byf);
 
 			if ( fi->fade_anim.first_frame >= 0 ) {
 				fi->fade_anim.sx = bx;
 				fi->fade_anim.sy = by;
-				hud_anim_render(&fi->fade_anim, frametime, 1, 0, 0, 0, GR_RESIZE_MENU);
+				hud_anim_render(&fi->fade_anim, frametime, 1, 0, 0, 0, bscreen.resize, fi->mirror, scale_factor);
 			}
 		}
 	}
@@ -1040,6 +1105,10 @@ void brief_render_icon(int stage_num, int icon_num, float frametime, int selecte
 		scale_factor *= bi->scale_factor;
 	}
 
+	if (!Fred_running) {
+		scale_factor *= Briefing_Icon_Scale_Factor;
+	}
+
 	icon_move_info *mi, *next;
 	int interp_pos_found = 0;
 	
@@ -1123,12 +1192,6 @@ void brief_render_icon(int stage_num, int icon_num, float frametime, int selecte
 		bx = fl2i(bxf);
 		by = fl2i(byf);
 		bc = fl2i(sx);
-
-		if ( ( (bx < 0) || (bx > gr_screen.max_w_unscaled) || (by < 0) || (by > gr_screen.max_h_unscaled) ) && !Fred_running ) {
-			bi->x = bx;
-			bi->y = by;
-			return;
-		}
 
 		// render highlight anim frame
 		if ( (bi->flags & BI_SHOWHIGHLIGHT) && (bi->flags & BI_HIGHLIGHT) ) {
@@ -1237,6 +1300,8 @@ void brief_render_icons(int stage_num, float frametime)
 	}
 
 	for ( i = 0; i < num_icons; i++ ) {
+		Briefing->stages[stage_num].icons[i].w = 0;
+		Briefing->stages[stage_num].icons[i].h = 0;
 		brief_render_icon(stage_num, i, frametime, 0);
 	}
 }
@@ -1300,7 +1365,7 @@ void brief_render_map(int stage_num, float frametime)
 	brief_maybe_create_new_grid(The_grid, &Current_cam_pos, &Current_cam_orient);
 
 	if (Briefing->stages[stage_num].draw_grid)
-		brief_render_grid(The_grid);
+		brief_render_grid(The_grid, Briefing->stages[stage_num].grid_color);
 
 	brief_render_fade_outs(frametime);
 
@@ -1552,6 +1617,16 @@ void brief_reset_icons(int stage_num)
  * @param orient target orientation for the camera
  * @param time time in ms to reach target
  */
+vec3d brief_get_current_cam_pos()
+{
+	return Current_cam_pos;
+}
+
+matrix brief_get_current_cam_orient()
+{
+	return Current_cam_orient;
+}
+
 void brief_set_camera_target(vec3d *pos, matrix *orient, int time)
 {
 	float time_in_seconds;
@@ -1603,6 +1678,11 @@ void brief_set_camera_target(vec3d *pos, matrix *orient, int time)
 	vm_vec_zero(&W_init);
 
 	get_camera_limits(&Start_cam_orient, &Target_cam_orient, Total_move_time, &Acc_limit, &Vel_limit);
+}
+
+void brief_cancel_pending_highlight_anims()
+{
+	Play_highlight_flag = 0;
 }
 
 
@@ -1896,6 +1976,8 @@ int brief_set_move_list(int new_stage, int current_stage, float time)
 
 			Fading_icons[Num_fade_icons].fade_anim = bii->fade;
 			Fading_icons[Num_fade_icons].pos = cb->icons[i].pos;
+			Fading_icons[Num_fade_icons].scale_factor = cb->icons[i].scale_factor;
+			Fading_icons[Num_fade_icons].mirror = (cb->icons[i].flags & BI_MIRROR_ICON) != 0;
 			Fading_icons[Num_fade_icons].team = cb->icons[i].team;
 			Num_fade_icons++;
 		}
@@ -2260,13 +2342,13 @@ grid *brief_create_default_grid(void)
 /**
  * Rotate and project points and draw a line.
  */
-void brief_rpd_line(vec3d *v0, vec3d *v1)
+void brief_rpd_line(vec3d *v0, vec3d *v1, const color& clr)
 {
 	vertex	tv0, tv1;
 	g3_rotate_vertex(&tv0, v0);
 	g3_rotate_vertex(&tv1, v1);
 
-	gr_set_color_fast(&Color_briefing_grid);
+	gr_set_color_fast(&clr);
 	g3_draw_line(&tv0, &tv1);
 }
 
@@ -2275,7 +2357,7 @@ void brief_rpd_line(vec3d *v0, vec3d *v1)
  *
  * @param gridp Grid defined in a grid struct to render
  */
-void brief_render_grid(grid *gridp)
+void brief_render_grid(grid *gridp, const color& gridc)
 {
 	int	i, ncols, nrows;
 
@@ -2291,11 +2373,11 @@ void brief_render_grid(grid *gridp)
 
 	//	Draw the column lines.
 	for (i=0; i<=ncols; i++)
-		brief_rpd_line(&gridp->gpoints1[i], &gridp->gpoints2[i]);
+		brief_rpd_line(&gridp->gpoints1[i], &gridp->gpoints2[i], gridc);
 
 	//	Draw the row lines.
 	for (i=0; i<=nrows; i++)
-		brief_rpd_line(&gridp->gpoints3[i], &gridp->gpoints4[i]);
+		brief_rpd_line(&gridp->gpoints3[i], &gridp->gpoints4[i], gridc);
 }
 
 void brief_modify_grid(grid *gridp)

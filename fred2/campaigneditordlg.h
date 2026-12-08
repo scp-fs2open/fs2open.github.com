@@ -11,7 +11,7 @@
 //
 
 #include "resource.h"
-#include "Sexp_tree.h"
+#include "sexp_tree_view.h"
 #include "CampaignFilelistBox.h"
 
 /////////////////////////////////////////////////////////////////////////////
@@ -21,11 +21,11 @@
 #include <afxext.h>
 #endif
 
-class campaign_sexp_tree : public sexp_tree
+class campaign_sexp_tree : public sexp_tree_view
 {
 };
 
-class campaign_editor : public CFormView
+class campaign_editor : public CFormView, public SexpTreeEditorInterface
 {
 private:
 	int m_num_links;
@@ -37,6 +37,19 @@ protected:
 	campaign_editor();           // protected constructor used by dynamic creation
 	DECLARE_DYNCREATE(campaign_editor)
 
+// SexpTreeEditorInterface overrides
+public:
+	bool requireCampaignOperators() const override { return true; }
+	int onRootDeleted(int formula_node) override;
+	void onRootInserted(int old_formula, int new_formula) override;
+	void onRootMoved(int node1, int node2, bool insert_before) override;
+
+	SCP_vector<SCP_string> getMissionNames() override;
+	bool hasDefaultMissionName() override;
+
+	SCP_vector<SCP_string> getMissionGoals(const SCP_string& reference_name) override;
+	SCP_vector<SCP_string> getMissionEvents(const SCP_string& reference_name) override;
+
 // Form Data
 public:
 	void mission_selected(int num);
@@ -45,7 +58,7 @@ public:
 	void update();
 	void load_tree(int save = 1);
 	void save_tree(int clear = 1);
-	int handler(int code, int node, char *str = NULL);
+	void mission_renumbered(int old_num, int new_num);	// keeps save_tree() working when a mission changes slots
 	void initialize( bool init_files, bool clear_path );
 	void load_campaign(const char *filename, const char *full_path);
 	void update_loop_desc_window();
@@ -78,6 +91,7 @@ public:
 	//{{AFX_VIRTUAL(campaign_editor)
 	public:
 	virtual BOOL Create(LPCTSTR lpszClassName, LPCTSTR lpszWindowName, DWORD dwStyle, const RECT& rect, CWnd* pParentWnd, UINT nID, CCreateContext* pContext = NULL);
+	virtual BOOL PreTranslateMessage(MSG* pMsg);
 	protected:
 	virtual void DoDataExchange(CDataExchange* pDX);    // DDX/DDV support
 	virtual void OnUpdate(CView* pSender, LPARAM lHint, CObject* pHint);
@@ -90,6 +104,8 @@ protected:
 	virtual void AssertValid() const;
 	virtual void Dump(CDumpContext& dc) const;
 #endif
+
+	CToolTipCtrl m_SubstituteMainHallToolTip;
 
 	// Generated message map functions
 	//{{AFX_MSG(campaign_editor)
@@ -109,8 +125,10 @@ protected:
 	afx_msg void OnBrowseLoopAni();
 	afx_msg void OnBrowseLoopSound();
 	afx_msg void OnChangeMainHall();
+	afx_msg void OnChangeSubstituteMainHall();
 	afx_msg void OnChangeDebriefingPersona();
 	afx_msg void OnCustomTechDB();
+	afx_msg void OnCustomData();
 	//}}AFX_MSG
 	DECLARE_MESSAGE_MAP()
 };

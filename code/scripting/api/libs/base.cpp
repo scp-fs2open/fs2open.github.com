@@ -86,7 +86,7 @@ ADE_FUNC(error, l_Base, "string Message", "Displays a FreeSpace error message wi
 	if (Cmdline_lua_devmode) {
 		nprintf(("scripting", "ERROR: %s\n", str.c_str()));
 	} else {
-		Error(LOCATION, "%s", lua_tostring(L, -1));
+		Error(LOCATION, "%s", lua_tostring_nullsafe(L, -1));
 	}
 
 	return ADE_RETURN_NIL;
@@ -99,7 +99,7 @@ ADE_FUNC(rand32,
 	"number",
 	"A random integer")
 {
-	int a, b;
+	int a = 0, b = 0;
 	int numargs = ade_get_args(L, "|ii", &a, &b);
 
 	int result;
@@ -131,18 +131,17 @@ ADE_FUNC(rand32f,
 	"number",
 	"A random float")
 {
-	float _max;
+	float _max = 0.0f;
 	int numargs = ade_get_args(L, "|f", &_max);
 
-	// see also frand()
-	int num;
-	do {
-		num = Random::next();
-	} while (num == Random::MAX_VALUE);
-	float result = i2fl(num) * Random::INV_F_MAX_VALUE;
+	float result = frand();
 
-	if (numargs > 0)
+	if (numargs > 0) {
 		result *= _max;
+		// a max at or below FLT_MIN rounds the product back up to max; a negative max is left unclamped
+		if (_max > 0.0f && result >= _max)
+			result = std::nextafter(_max, 0.0f);
+	}
 
 	return ade_set_args(L, "f", result);
 }
@@ -157,7 +156,7 @@ ADE_FUNC(createOrientation,
 	"orientation",
 	"New orientation object, or the identity orientation on failure")
 {
-	matrix m;
+	matrix m = vmd_identity_matrix;
 	int numargs = ade_get_args(L, "|fffffffff", &m.a1d[0], &m.a1d[1], &m.a1d[2], &m.a1d[3], &m.a1d[4], &m.a1d[5], &m.a1d[6], &m.a1d[7], &m.a1d[8]);
 	if(!numargs)
 	{
@@ -207,11 +206,26 @@ ADE_FUNC(createVector, l_Base, "[number x, number y, number z]", "Creates a vect
 	return ade_set_args(L, "o", l_Vector.Set(v3));
 }
 
-ADE_FUNC(createRandomVector, l_Base, nullptr, "Creates a fairly random normalized vector object.", "vector", "Vector object")
+ADE_FUNC(createRandomVector, l_Base, nullptr, "Creates a random normalized vector object.", "vector", "Vector object")
 {
 	vec3d v3;
-	vm_vec_rand_vec(&v3);
+	vm_vec_random_in_sphere(&v3, &vmd_zero_vector, 1.0f, true);
 	return ade_set_args(L, "o", l_Vector.Set(v3));
+}
+
+ADE_FUNC(createRandomOrientation, l_Base, nullptr, "Creates a random orientation object.", "orientation", "Orientation object")
+{
+	vec3d fvec, uvec;
+	matrix fvec_orient, final_orient;
+
+	vm_vec_random_in_sphere(&fvec, &vmd_zero_vector, 1.0f, true);
+	vm_vector_2_matrix_norm(&fvec_orient, &fvec, nullptr, nullptr);
+
+	vm_vec_random_in_circle(&uvec, &vmd_zero_vector, &fvec_orient, 1.0f, true);
+
+	vm_vector_2_matrix_norm(&final_orient, &fvec, &uvec);
+
+	return ade_set_args(L, "o", l_Matrix.Set(matrix_h(&final_orient)));
 }
 
 ADE_FUNC(createSurfaceNormal,
@@ -283,9 +297,14 @@ ADE_FUNC(findPointOnLineNearestSkewLine,
 	return ade_set_args(L, "o", l_Vector.Set(dest));
 }
 
-ADE_FUNC(getFrametimeOverall, l_Base, NULL, "The overall frame time in seconds since the engine has started", "number", "Overall time (seconds)")
+ADE_FUNC(getFrametimeOverall, l_Base, nullptr, "The overall frame time in fix units (seconds * 65536) since the engine has started", "number", "Overall time (fix units)")
 {
 	return ade_set_args(L, "x", game_get_overall_frametime());
+}
+
+ADE_FUNC(getSecondsOverall, l_Base, nullptr, "The overall time in seconds since the engine has started", "number", "Overall time (seconds)")
+{
+	return ade_set_args(L, "f", f2fl(game_get_overall_frametime()));
 }
 
 ADE_FUNC(getMissionFrametime, l_Base, nullptr, "Gets how long this frame is calculated to take. Use it to for animations, physics, etc to make incremental changes. Increased or decreased based on current time compression", "number", "Frame time (seconds)")
@@ -347,7 +366,7 @@ ADE_FUNC(getCurrentPlayer, l_Base, NULL, "Gets a handle of the currently used pl
 ADE_FUNC(loadPlayer, l_Base, "string callsign", "Loads the player with the specified callsign.", "player",
          "Player handle or invalid handle on load failure")
 {
-	const char* callsign;
+	const char* callsign = nullptr;
 	if (!ade_get_args(L, "s", &callsign)) {
 		return ade_set_error(L, "o", l_Player.Set(player_h()));
 	}
@@ -365,7 +384,7 @@ ADE_FUNC(loadPlayer, l_Base, "string callsign", "Loads the player with the speci
 ADE_FUNC(savePlayer, l_Base, "player plr", "Saves the specified player.", "boolean",
          "true of successful, false otherwise")
 {
-	player_h* plh;
+	player_h* plh = nullptr;
 	if (!ade_get_args(L, "o", l_Player.GetPtr(&plh))) {
 		return ADE_RETURN_FALSE;
 	}
@@ -376,8 +395,8 @@ ADE_FUNC(savePlayer, l_Base, "player plr", "Saves the specified player.", "boole
 
 ADE_FUNC(setControlMode,
 	l_Base,
-	"nil|enumeration mode /* LE_*_CONTROL */",
-	"Sets the current control mode for the game.",
+	"nil|enumeration mode /* FLIGHT_CONTROL_* */",
+	"Sets the current flight control mode for the game.",
 	"string",
 	"Current control mode")
 {
@@ -417,8 +436,8 @@ ADE_FUNC(setControlMode,
 
 ADE_FUNC(setButtonControlMode,
 	l_Base,
-	"nil|enumeration mode /* LE_*_BUTTON_CONTROL */",
-	"Sets the current control mode for the game.",
+	"nil|enumeration mode /* BUTTON_CONTROL_* */",
+	"Sets the current button control mode for the game.",
 	"string",
 	"Current control mode")
 {
@@ -536,7 +555,7 @@ ADE_FUNC(replaceTokens,
 	"string",
 	"Updated string or nil if invalid")
 {
-	const char* untranslated_str;
+	const char* untranslated_str = nullptr;
 	if (!ade_get_args(L, "s", &untranslated_str)) {
 		return ADE_RETURN_NIL;
 	}
@@ -553,13 +572,31 @@ ADE_FUNC(replaceVariables,
 	"string",
 	"Updated string or nil if invalid")
 {
-	const char* untranslated_str;
+	const char* untranslated_str = nullptr;
 	if (!ade_get_args(L, "s", &untranslated_str)) {
 		return ADE_RETURN_NIL;
 	}
 
 	SCP_string translated_str = untranslated_str;
 	sexp_replace_variable_names_with_values(translated_str);
+
+	return ade_set_args(L, "s", translated_str.c_str());
+}
+
+ADE_FUNC(replaceContainers,
+	l_Base,
+	"string text",
+	"Returns a string that replaces any container reference with the container value (same as text in Briefings, Debriefings, or Messages). Container ref must be preceded by '&' for replacement to work.",
+	"string",
+	"Updated string or nil if invalid")
+{
+	const char* untranslated_str = nullptr;
+	if (!ade_get_args(L, "s", &untranslated_str)) {
+		return ADE_RETURN_NIL;
+	}
+
+	SCP_string translated_str = untranslated_str;
+	sexp_container_replace_refs_with_values(translated_str);
 
 	return ade_set_args(L, "s", translated_str.c_str());
 }
@@ -574,6 +611,14 @@ ADE_FUNC(inDebug, l_Base, nullptr, "Determines if FSO is running in Release or D
 	#else
 		return ADE_RETURN_FALSE;
 	#endif
+}
+
+ADE_FUNC(inStandalone, l_Base, nullptr, "Determines if FSO is running in Standalone mode or not", "boolean", "true if standalone, false otherwise") {
+	if (Is_standalone) {
+		return ADE_RETURN_TRUE;
+	} else {
+		return ADE_RETURN_FALSE;
+	}
 }
 
 ADE_FUNC(isEngineVersionAtLeast,
@@ -647,9 +692,14 @@ ADE_FUNC(getVersionString, l_Base, nullptr,
 }
 
 ADE_FUNC(getModRootName, l_Base, nullptr,
-	"Returns the name of the current mod's root folder.", "string", "The mod root")
+	"Returns the name of the current mod's root folder.", "string", "The mod root or empty string if the mod runs without a -mod line")
 {
-	SCP_string str = Cmdline_mod;
+	const char* mod = Cmdline_mod;
+	if (mod == nullptr) {
+		mod = "";
+	}
+	
+	SCP_string str = mod;
 
 	// Trim any trailing folders so we get just the name of the root mod folder
 	str = str.substr(0, str.find_first_of(DIR_SEPARATOR_CHAR));
@@ -661,8 +711,7 @@ ADE_FUNC(getModTitle, l_Base, nullptr,
          "Returns the title of the current mod as defined in game_settings.tbl. Will return an empty string if not defined.",
          "string", "The mod title")
 {
-	auto str = Mod_title;
-	return ade_set_args(L, "s", str.c_str());
+	return ade_set_args(L, "s", Mod_title.c_str());
 }
 
 ADE_FUNC(getModVersion, l_Base, nullptr,
@@ -681,7 +730,7 @@ ADE_VIRTVAR(MultiplayerMode, l_Base, "boolean", "Determines if the game is curre
             "true if in multiplayer mode, false if in singleplayer. If neither is the case (e.g. on game init) nil "
             "will be returned")
 {
-	bool b;
+	bool b = false;
 	if (!ade_get_args(L, "*|b", &b)) {
 		return ADE_RETURN_NIL;
 	}
@@ -762,7 +811,7 @@ ADE_FUNC(setDiscordPresence,
 	nullptr,
 	"nothing")
 {
-	const char* text;
+	const char* text = nullptr;
 	bool gp = false;
 	if (!ade_get_args(L, "s|b", &text, &gp)) {
 		return ADE_RETURN_NIL;
@@ -790,7 +839,7 @@ ADE_LIB_DERIV(l_Base_Events, "GameEvents", NULL, "Freespace 2 game events", l_Ba
 
 ADE_INDEXER(l_Base_Events, "number/string IndexOrName", "Array of game events", "gameevent", "Game event, or invalid gameevent handle if index is invalid")
 {
-	const char* name;
+	const char* name = nullptr;
 	if(!ade_get_args(L, "*s", &name))
 		return ade_set_error(L, "o", l_GameEvent.Set(gameevent_h()));
 
@@ -820,7 +869,7 @@ ADE_LIB_DERIV(l_Base_States, "GameStates", NULL, "Freespace 2 states", l_Base);
 
 ADE_INDEXER(l_Base_States, "number/string IndexOrName", "Array of game states", "gamestate", "Game state, or invalid gamestate handle if index is invalid")
 {
-	const char* name;
+	const char* name = nullptr;
 	if(!ade_get_args(L, "*s", &name))
 		return ade_set_error(L, "o", l_GameState.Set(gamestate_h()));
 

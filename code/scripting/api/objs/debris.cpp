@@ -17,7 +17,7 @@ ADE_OBJ_DERIV(l_Debris, object_h, "debris", "Debris handle", l_Object);
 
 ADE_VIRTVAR(IsHull, l_Debris, "boolean", "Whether or not debris is a piece of hull", "boolean", "Whether debris is a hull fragment, or false if handle is invalid")
 {
-	object_h *oh;
+	object_h *oh = nullptr;
 	bool b=false;
 	if(!ade_get_args(L, "o|b", l_Debris.GetPtr(&oh), &b))
 		return ade_set_error(L, "b", false);
@@ -25,7 +25,7 @@ ADE_VIRTVAR(IsHull, l_Debris, "boolean", "Whether or not debris is a piece of hu
 	if(!oh->isValid())
 		return ade_set_error(L, "b", false);
 
-	debris *db = &Debris[oh->objp->instance];
+	debris *db = &Debris[oh->objp()->instance];
 
 	if(ADE_SETTING_VAR) {
 		db->is_hull = b;
@@ -37,7 +37,7 @@ ADE_VIRTVAR(IsHull, l_Debris, "boolean", "Whether or not debris is a piece of hu
 
 ADE_VIRTVAR(OriginClass, l_Debris, "shipclass", "The shipclass of the ship this debris originates from", "shipclass", "The shipclass of the ship that created this debris")
 {
-	object_h *oh;
+	object_h *oh = nullptr;
 	int shipIdx = -1;
 	if(!ade_get_args(L, "o|o", l_Debris.GetPtr(&oh), &shipIdx))
 		return ade_set_error(L, "o", l_Shipclass.Set(-1));
@@ -45,7 +45,7 @@ ADE_VIRTVAR(OriginClass, l_Debris, "shipclass", "The shipclass of the ship this 
 	if(!oh->isValid())
 		return ade_set_error(L, "o", l_Shipclass.Set(-1));
 
-	debris *db = &Debris[oh->objp->instance];
+	debris *db = &Debris[oh->objp()->instance];
 
 	if(ADE_SETTING_VAR) {
 		if (shipIdx >= 0 && shipIdx < ship_info_size())
@@ -66,7 +66,7 @@ ADE_VIRTVAR(DoNotExpire, l_Debris, "boolean", "Whether the debris should expire.
 	if (!objh->isValid())
 		return ADE_RETURN_NIL;
 
-	debris *db = &Debris[objh->objp->instance];
+	debris *db = &Debris[objh->objp()->instance];
 
 	if (ADE_SETTING_VAR)
 	{
@@ -100,7 +100,7 @@ ADE_VIRTVAR(LifeLeft, l_Debris, "number", "The time this debris piece will last.
 	if (!objh->isValid())
 		return ADE_RETURN_NIL;
 
-	debris *db = &Debris[objh->objp->instance];
+	debris *db = &Debris[objh->objp()->instance];
 
 	if (ADE_SETTING_VAR)
 		db->lifeleft = lifeleft;
@@ -110,14 +110,14 @@ ADE_VIRTVAR(LifeLeft, l_Debris, "number", "The time this debris piece will last.
 
 ADE_FUNC(getDebrisRadius, l_Debris, NULL, "The radius of this debris piece", "number", "The radius of this debris piece or -1 if invalid")
 {
-	object_h *oh;
+	object_h *oh = nullptr;
 	if(!ade_get_args(L, "o", l_Debris.GetPtr(&oh)))
 		return ade_set_error(L, "f", -1.0f);
 
 	if(!oh->isValid())
 		return ade_set_error(L, "f", -1.0f);
 
-	debris *db = &Debris[oh->objp->instance];
+	debris *db = &Debris[oh->objp()->instance];
 
 	polymodel *pm = model_get(db->model_num);
 
@@ -130,39 +130,30 @@ ADE_FUNC(getDebrisRadius, l_Debris, NULL, "The radius of this debris piece", "nu
 	return ade_set_error(L, "f", pm->submodel[db->submodel_num].rad);
 }
 
-ADE_FUNC(isValid, l_Debris, NULL, "Return if this debris handle is valid", "boolean", "true if valid false otherwise")
-{
-	object_h *oh;
-	if(!ade_get_args(L, "o", l_Debris.GetPtr(&oh)))
-		return ADE_RETURN_FALSE;
-
-	return ade_set_args(L, "b", oh != NULL && oh->isValid());
-}
-
 ADE_FUNC(isGeneric, l_Debris, nullptr, "Return if this debris is the generic debris model, not a model subobject", "boolean", "true if Debris_model")
 {
-	object_h *oh;
+	object_h *oh = nullptr;
 	if (!ade_get_args(L, "o", l_Debris.GetPtr(&oh)))
 		return ADE_RETURN_FALSE;
 
 	if (!oh->isValid())
 		return ADE_RETURN_FALSE;
 
-	debris *db = &Debris[oh->objp->instance];
+	debris *db = &Debris[oh->objp()->instance];
 
 	return ade_set_args(L, "b", debris_is_generic(db));
 }
 
 ADE_FUNC(isVaporized, l_Debris, nullptr, "Return if this debris is the vaporized debris model, not a model subobject", "boolean", "true if Debris_vaporize_model")
 {
-	object_h *oh;
+	object_h *oh = nullptr;
 	if (!ade_get_args(L, "o", l_Debris.GetPtr(&oh)))
 		return ADE_RETURN_FALSE;
 
 	if (!oh->isValid())
 		return ADE_RETURN_FALSE;
 
-	debris *db = &Debris[oh->objp->instance];
+	debris *db = &Debris[oh->objp()->instance];
 
 	return ade_set_args(L, "b", debris_is_vaporized(db));
 }
@@ -178,7 +169,7 @@ ADE_FUNC(vanish, l_Debris, nullptr, "Vanishes this piece of debris from the miss
 		return ade_set_error(L, "b", false);
 
 	//This skips all the fancy deathroll stuff, and just cleans it from the mission
-	oh->objp->flags.set(Object::Object_Flags::Should_be_dead);
+	oh->objp()->flags.set(Object::Object_Flags::Should_be_dead);
 
 	return ade_set_args(L, "b", true);
 }

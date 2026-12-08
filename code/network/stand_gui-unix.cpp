@@ -131,17 +131,13 @@ public:
     }
 
 	void execute() override {
-        size_t foundPlayerIndex = MAX_PLAYERS;
-        for (size_t idx = 0; idx < MAX_PLAYERS; idx++) {
+        for (int idx = 0; idx < MAX_PLAYERS; idx++) {
             if (MULTI_CONNECTED(Net_players[idx])) {
                 if (Net_players[idx].player_id == mPlayerId) {
-                    foundPlayerIndex = idx;
+					multi_kick_player(idx, 0);
+					break;
                 }
             }
-        }
-        
-        if (foundPlayerIndex < MAX_PLAYERS) {
-            multi_kick_player(foundPlayerIndex, 0);
         }
     }
 private:
@@ -175,19 +171,19 @@ public:
     }
 };
 
-SDL_mutex* webapiCommandQueueMutex = SDL_CreateMutex();
+SDL_Mutex* webapiCommandQueueMutex = SDL_CreateMutex();
 SCP_vector<WebapiCommand*> webapiCommandQueue;
 
 void webapiAddCommand(WebapiCommand *command) {
-    SDL_mutexP(webapiCommandQueueMutex);
+    SDL_LockMutex(webapiCommandQueueMutex);
 
     webapiCommandQueue.push_back(command);
 
-    SDL_mutexV(webapiCommandQueueMutex);
+    SDL_UnlockMutex(webapiCommandQueueMutex);
 }
 
 void webapiExecuteCommands() {
-    SDL_mutexP(webapiCommandQueueMutex);
+    SDL_LockMutex(webapiCommandQueueMutex);
 
     for (SCP_vector<WebapiCommand*>::iterator iter = webapiCommandQueue.begin(); iter != webapiCommandQueue.end();
             ++iter) {
@@ -197,7 +193,7 @@ void webapiExecuteCommands() {
 
     webapiCommandQueue.clear();
 
-    SDL_mutexV(webapiCommandQueueMutex);
+    SDL_UnlockMutex(webapiCommandQueueMutex);
 }
 
 struct LogResource {
@@ -239,7 +235,7 @@ struct LogResource {
 };
 
 
-SDL_mutex *webapi_dataMutex = SDL_CreateMutex();
+SDL_Mutex *webapi_dataMutex = SDL_CreateMutex();
 netgame_info webapi_netgameInfo;
 std::map<short, net_player> webapiNetPlayers;
 float webui_fps;
@@ -461,7 +457,11 @@ json_t* playerGet(ResourceContext * /*context*/) {
         json_object_set(obj, "host", (MULTI_HOST(p)) ? json_true() : json_false());
         json_object_set(obj, "observer", (MULTI_OBSERVER(p)) ? json_true() : json_false());
         json_object_set(obj, "callsign", json_string(p.m_player->callsign));
-        json_object_set(obj, "ship", json_string(Ship_info[p.p_info.ship_class].name));
+        if (p.p_info.ship_class >= 0 && p.p_info.ship_class < ship_info_size()) {
+            json_object_set(obj, "ship", json_string(Ship_info[p.p_info.ship_class].name));
+        } else {
+            json_object_set(obj, "ship", json_string(""));
+        }
 
         json_array_append(playerList, obj);
     }
@@ -622,7 +622,7 @@ static bool webserverApiRequest(mg_connection *conn, const mg_request_info *ri) 
 
                 std::string basicAuthValue = "Basic ";
 
-                basicAuthValue += base64_encode(reinterpret_cast<const unsigned char*>(userNameAndPassword.c_str()), userNameAndPassword.length());
+                basicAuthValue += base64_encode(reinterpret_cast<const unsigned char*>(userNameAndPassword.c_str()), static_cast<uint>(userNameAndPassword.length()));
 
                 const char* authValue = mg_get_header(conn, "Authorization");
                 if (authValue == NULL || strcmp(authValue, basicAuthValue.c_str()) != 0) {
@@ -648,17 +648,19 @@ static bool webserverApiRequest(mg_connection *conn, const mg_request_info *ri) 
                 }
 
                 char entityBuffer[1024];
-                memset(entityBuffer, 0, sizeof(entityBuffer));
 
-                /*int readBytes = */mg_read(conn, &entityBuffer, sizeof(entityBuffer));
+                int readBytes = mg_read(conn, &entityBuffer, sizeof(entityBuffer));
 
                 json_error_t parseError;
-                context.requestEntity = json_loads((const char*) &entityBuffer, JSON_DISABLE_EOF_CHECK, &parseError);
+                // a full buffer has no terminator, so parse only the bytes read
+                context.requestEntity = (readBytes > 0)
+                    ? json_loadb(entityBuffer, static_cast<size_t>(readBytes), JSON_DISABLE_EOF_CHECK, &parseError)
+                    : nullptr;
 
 
-                SDL_mutexP(webapi_dataMutex);
+                SDL_LockMutex(webapi_dataMutex);
                 result = r->handler(&context);
-                SDL_mutexV(webapi_dataMutex);
+                SDL_UnlockMutex(webapi_dataMutex);
 
                 break;
             }
@@ -771,7 +773,7 @@ void std_set_standalone_fps(float fps) {
 }
 
 void std_do_gui_frame() {
-    SDL_mutexP(webapi_dataMutex);
+    SDL_LockMutex(webapi_dataMutex);
 
     webapi_netgameInfo = Netgame;
 
@@ -794,7 +796,7 @@ void std_do_gui_frame() {
         webuiMissionGoals.push_back(Mission_goals[idx]);
     }
 
-    SDL_mutexV(webapi_dataMutex);
+    SDL_UnlockMutex(webapi_dataMutex);
 
     webapiExecuteCommands();
 }

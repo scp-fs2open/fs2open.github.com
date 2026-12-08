@@ -25,18 +25,6 @@ ADE_FUNC(__tostring, l_Camera, NULL, "Camera name", "string", "Camera name, or a
 	return ade_set_args(L, "s", cid.getCamera()->get_name());
 }
 
-ADE_FUNC(isValid, l_Camera, NULL, "True if valid, false or nil if not", "boolean", "true if valid, false if handle is invalid, nil if a syntax/type error occurs")
-{
-	camid cid;
-	if(!ade_get_args(L, "o", l_Camera.Get(&cid)))
-		return ADE_RETURN_NIL;
-
-	if(!cid.isValid())
-		return ADE_RETURN_FALSE;
-
-	return ADE_RETURN_TRUE;
-}
-
 ADE_VIRTVAR(Name, l_Camera, "string", "New camera name", "string", "Camera name")
 {
 	camid cid;
@@ -120,7 +108,7 @@ ADE_VIRTVAR(Self, l_Camera, "object", "New mount object", "object", "Camera obje
 		return ade_set_error(L, "o", l_Object.Set(object_h()));
 
 	if(ADE_SETTING_VAR && oh && oh->isValid()) {
-		cid.getCamera()->set_object_host(oh->objp);
+		cid.getCamera()->set_object_host(oh->objp());
 	}
 
 	return ade_set_object_with_breed(L, OBJ_INDEX(cid.getCamera()->get_object_host()));
@@ -137,7 +125,7 @@ ADE_VIRTVAR(SelfSubsystem, l_Camera, "subsystem", "New mount object subsystem", 
 		return ade_set_error(L, "o", l_Subsystem.Set(ship_subsys_h()));
 
 	if(ADE_SETTING_VAR && sso && sso->isValid()) {
-		cid.getCamera()->set_object_host(sso->objh.objp, sso->ss->system_info->subobj_num);
+		cid.getCamera()->set_object_host(sso->objh.objp(), sso->ss->system_info->subobj_num);
 	}
 
 	object *objp = cid.getCamera()->get_object_host();
@@ -175,7 +163,7 @@ ADE_VIRTVAR(Target, l_Camera, "object", "New target object", "object", "Camera t
 		return ade_set_error(L, "o", l_Object.Set(object_h()));
 
 	if(ADE_SETTING_VAR && oh && oh->isValid()) {
-		cid.getCamera()->set_object_target(oh->objp);
+		cid.getCamera()->set_object_target(oh->objp());
 	}
 
 	return ade_set_object_with_breed(L, OBJ_INDEX(cid.getCamera()->get_object_target()));
@@ -192,7 +180,7 @@ ADE_VIRTVAR(TargetSubsystem, l_Camera, "subsystem", "New target subsystem", "sub
 		return ade_set_error(L, "o", l_Subsystem.Set(ship_subsys_h()));
 
 	if(ADE_SETTING_VAR && sso && sso->isValid()) {
-		cid.getCamera()->set_object_target(sso->objh.objp, sso->ss->system_info->subobj_num);
+		cid.getCamera()->set_object_target(sso->objh.objp(), sso->ss->system_info->subobj_num);
 	}
 
 	object *objp = cid.getCamera()->get_object_target();

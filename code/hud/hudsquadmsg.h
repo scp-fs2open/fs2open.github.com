@@ -30,6 +30,7 @@
 #define MESSAGE_ALL_FIGHTERS		-999
 
 class object;
+struct reinforcements;
 
 // defines for messages that can be sent from the player.  Indexes into Player_orders
 
@@ -61,7 +62,6 @@ class object;
 // used for Message box gauge
 #define NUM_MBOX_FRAMES		3
 
-#define MAX_MENU_ITEMS 50   // max number of items in the menu
 #define MAX_MENU_DISPLAY 10 // max number that can be displayed
 
 // following are defines and character strings that are used as part of messaging mode
@@ -74,6 +74,15 @@ class object;
 #define TYPE_REINFORCEMENT_ITEM 3
 #define TYPE_REPAIR_REARM_ITEM 4
 #define TYPE_REPAIR_REARM_ABORT_ITEM 5
+
+typedef struct mmode_item {
+	int instance;    // instance in Ships/Wings array of this menu item
+	int active;      // active items are in bold text (1) -- inactive items greyed out (0) -- hidden objects not rendered (-1)
+	SCP_string text; // text to display on the menu
+} mmode_item;
+
+extern char Squad_msg_title[256];
+extern SCP_vector<mmode_item> MsgItems;
 
 typedef struct player_order {
 private:
@@ -93,7 +102,7 @@ public:
 	inline void localize() { localized_name = XSTR(hud_name.c_str(), hud_xstr); }
 } player_order;
 
-extern std::vector<player_order> Player_orders;
+extern SCP_vector<player_order> Player_orders;
 
 // following defines are the set of possible commands that can be given to a ship.  A mission designer
 // might not allow some messages
@@ -171,7 +180,7 @@ extern void hud_squadmsg_rearm_shortcut();
 extern int hud_squadmsg_send_ship_command( int shipnum, int command, int send_message, int update_history = SQUADMSG_HISTORY_ADD_ENTRY, int player_num = -1 );
 extern int hud_squadmsg_send_wing_command( int wingnum, int command, int send_message, int update_history = SQUADMSG_HISTORY_ADD_ENTRY, int player_num = -1 );
 extern void hud_squadmsg_send_to_all_fighters( int command, int player_num = -1 );
-extern void hud_squadmsg_call_reinforcement(int reinforcement_num, int player_num = -1);
+extern void hud_squadmsg_call_reinforcement(reinforcements &reinforcement, int player_num = -1);
 
 extern int hud_squadmsg_reinforcements_available(int team);
 
@@ -180,8 +189,14 @@ void hud_enemymsg_toggle();						// debug function to allow messaging of enemies
 // Added for voicer implementation
 void hud_squadmsg_do_mode( int mode );
 
+// functions for menu item selection with simple up/down/select buttons
+void hud_squadmsg_selection_move( bool up );
+void hud_squadmsg_selection_select();
+
 // Added for checking message validity - Mjn
 bool hud_squadmsg_ship_order_valid(int shipnum, int order);
+
+void Hud_set_lua_key(int selection);
 
 class HudGaugeSquadMessage: public HudGauge
 {
@@ -197,6 +212,7 @@ protected:
 
 	int Pgup_offsets[2];
 	int Pgdn_offsets[2];
+	int Ship_name_max_width;
 
 	int flash_timer[2];
 	bool flash_flag;
@@ -211,8 +227,9 @@ public:
 	void initItemOffsetX(int x);
 	void initPgUpOffsets(int x, int y);
 	void initPgDnOffsets(int x, int y);
+	void initShipNameMaxWidth(int w);
 
-	void render(float frametime) override;
+	void render(float frametime, bool config = false) override;
 	bool canRender() const override;
 	void pageIn() override;
 	void initialize() override;

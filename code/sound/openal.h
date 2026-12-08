@@ -3,7 +3,7 @@
 #define _AL_H
 
 
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__ANDROID__)
 #include "al.h"
 #include "alc.h"
 #else
@@ -33,6 +33,9 @@ struct OpenALInformation {
 };
 
 OpenALInformation openal_get_platform_information();
+
+int openal_find_playback_device_by_name(const SCP_string& device);
+int openal_find_capture_device_by_name(const SCP_string& device);
 
 // if an error occurs after executing 'x' then do 'y'
 #define OpenAL_ErrorCheck( x, y )	do {	\
@@ -131,6 +134,16 @@ OpenALInformation openal_get_platform_information();
 #define AL_EXT_float32 1
 #define AL_FORMAT_MONO_FLOAT32			0x10010
 #define AL_FORMAT_STEREO_FLOAT32			0x10011
+#endif
+
+#ifndef ALC_EXT_disconnect
+#define ALC_EXT_disconnect 1
+#define ALC_CONNECTED					0x313
+#endif
+
+#ifndef ALC_SOFT_reopen_device
+#define ALC_SOFT_reopen_device
+typedef ALCboolean (ALC_APIENTRY*LPALCREOPENDEVICESOFT)(ALCdevice *device, const ALCchar *deviceName, const ALCint *attribs);
 #endif
 
 #endif	// _AL_H

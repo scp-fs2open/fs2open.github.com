@@ -1,5 +1,18 @@
 #include "gropenglopenxr.h"
 
+// this block should go before the #includes otherwise MSVC will sometimes warn about APIENTRY redefinition
+// (glad.h checks for redefinition of the symbol, but minwindef.h does not)
+#ifdef WIN32
+
+#define XR_USE_PLATFORM_WIN32
+#include <unknwn.h>
+
+#endif
+// the other platforms do not go before the #includes because this will cause conflicts from symbols defined in XLib,
+// specifically None and Always; see https://stackoverflow.com/questions/22476110/c-compiling-error-including-x11-x-h-x11-xlib-h
+
+#include "cmdline/cmdline.h"
+#include "imgui.h"
 #include "io/cursor.h"
 #include "io/mouse.h"
 #include "graphics/matrix.h"
@@ -9,14 +22,11 @@
 #include "graphics/opengl/gropenglstate.h"
 #include "graphics/opengl/ShaderProgram.h"
 #include "osapi/osapi.h"
+#ifdef USE_OPENGL_ES
+#include "es_compatibility.h"
+#endif
 
-
-#ifdef WIN32
-
-#define XR_USE_PLATFORM_WIN32
-#include <unknwn.h>
-
-#elif defined __APPLE_CC__
+#ifndef FS_OPENXR
 
 //Not supported
 
@@ -31,9 +41,7 @@
 #define XR_USE_GRAPHICS_API_OPENGL
 #include "graphics/openxr_internal.h"
 
-#include <SDL_syswm.h>
-
-#ifndef __APPLE_CC__
+#ifdef FS_OPENXR
 
 //SETUP FUNCTIONS OGL
 SCP_vector<const char*> gr_opengl_openxr_get_extensions() {
@@ -55,7 +63,7 @@ bool gr_opengl_openxr_test_capabilities() {
 	}
 
 	if (requirements.minApiVersionSupported > XR_MAKE_VERSION(GLVersion.major, GLVersion.minor, 0)) {
-		mprintf(("System doesn't meet OpenXR graphics requirements (min %" PRIu64 ", available %" PRIu64 ")!\n", requirements.minApiVersionSupported, static_cast<XrVersion>(XR_MAKE_VERSION(GLVersion.major, GLVersion.minor, 0))));
+		mprintf(("System doesn't meet OpenXR graphics requirements (min " UINT64_T_ARG ", available " UINT64_T_ARG ")!\n", requirements.minApiVersionSupported, static_cast<XrVersion>(XR_MAKE_VERSION(GLVersion.major, GLVersion.minor, 0))));
 		return false;
 	}
 
@@ -64,14 +72,14 @@ bool gr_opengl_openxr_test_capabilities() {
 
 #ifdef WIN32
 bool gr_opengl_openxr_create_session() {
-	SDL_SysWMinfo wmInfo;
-	SDL_VERSION(&wmInfo.version);
-	SDL_GetWindowWMInfo(os::getSDLMainWindow(), &wmInfo);
+	auto hdc = static_cast<HDC>(SDL_GetPointerProperty(SDL_GetWindowProperties(os::getSDLMainWindow()),
+													   SDL_PROP_WINDOW_WIN32_HDC_POINTER,
+													   nullptr));
 
 	XrGraphicsBindingOpenGLWin32KHR graphicsBinding{
 		XR_TYPE_GRAPHICS_BINDING_OPENGL_WIN32_KHR,
 		nullptr,
-		wmInfo.info.win.hdc,
+		hdc,
 		(HGLRC) SDL_GL_GetCurrentContext() //uuuuuugly, and not technically allowed by the standard, but this "opaque" SDL_GLContext type is just the hGLRC on Win32
 	};
 	
@@ -92,40 +100,65 @@ bool gr_opengl_openxr_create_session() {
 }
 #elif defined SCP_UNIX
 bool gr_opengl_openxr_create_session() {
-	SDL_SysWMinfo wmInfo;
-	SDL_VERSION(&wmInfo.version);
-	SDL_GetWindowWMInfo(os::getSDLMainWindow(), &wmInfo);
+	std::variant<std::monostate, XrGraphicsBindingOpenGLXlibKHR> drawingSurface{};
 
-	XWindowAttributes wa;
-	XGetWindowAttributes(wmInfo.info.x11.display, wmInfo.info.x11.window, &wa);
+	// for X11 version
+	if (!SDL_strcmp(SDL_GetCurrentVideoDriver(), "x11")) {
+		auto xdisplay = reinterpret_cast<Display *>(SDL_GetPointerProperty(SDL_GetWindowProperties(os::getSDLMainWindow()),
+																	  SDL_PROP_WINDOW_X11_DISPLAY_POINTER,
+																	  nullptr));
+		auto xwindow = static_cast<Window>(SDL_GetNumberProperty(SDL_GetWindowProperties(os::getSDLMainWindow()),
+																 SDL_PROP_WINDOW_X11_WINDOW_NUMBER,
+																 0));
 
-	GLXContext glxcontext = (GLXContext) SDL_GL_GetCurrentContext(); //uuuuuugly, and not technically allowed by the standard, but this "opaque" SDL_GLContext type is just the GLXContext on X11
+		XWindowAttributes wa;
+		XGetWindowAttributes(xdisplay, xwindow, &wa);
 
-	int glxfbconfigid, glxscreenid, nfbconfigs;
-	glXQueryContext(wmInfo.info.x11.display, glxcontext, GLX_FBCONFIG_ID, &glxfbconfigid);
-	glXQueryContext(wmInfo.info.x11.display, glxcontext, GLX_SCREEN, &glxscreenid);
+		auto glxcontext = (GLXContext) SDL_GL_GetCurrentContext(); //uuuuuugly, and not technically allowed by the standard, but this "opaque" SDL_GLContext type is just the GLXContext on X11
 
-	const int fbconfigattrs[] = {GLX_FBCONFIG_ID, glxfbconfigid, None};
-	GLXFBConfig* fbconfigs = glXChooseFBConfig(wmInfo.info.x11.display, glxscreenid, fbconfigattrs, &nfbconfigs);
+		int glxfbconfigid, glxscreenid, nfbconfigs;
+		glXQueryContext(xdisplay, glxcontext, GLX_FBCONFIG_ID, &glxfbconfigid);
+		glXQueryContext(xdisplay, glxcontext, GLX_SCREEN, &glxscreenid);
 
-	if (nfbconfigs < 1) {
-		mprintf(("Unable to find Linux FBConfig for OpenXR!\n"));
+		const int fbconfigattrs[] = {GLX_FBCONFIG_ID, glxfbconfigid, None};
+		GLXFBConfig* fbconfigs = glXChooseFBConfig(xdisplay, glxscreenid, fbconfigattrs, &nfbconfigs);
+
+		if (nfbconfigs < 1) {
+			mprintf(("Unable to find Linux FBConfig for OpenXR!\n"));
+			return false;
+		}
+
+		drawingSurface = XrGraphicsBindingOpenGLXlibKHR {
+			XR_TYPE_GRAPHICS_BINDING_OPENGL_XLIB_KHR,
+			nullptr,
+			xdisplay,
+			static_cast<uint32_t>(XVisualIDFromVisual(wa.visual)),
+			fbconfigs[0],
+			glXGetCurrentDrawable(),
+			glxcontext
+		};
+	}
+	else if (!SDL_strcmp(SDL_GetCurrentVideoDriver(), "wayland")) {
+		//Unfortunately, XrGraphicsBindingOpenGLWaylandKHR is deprecated and effectively not implemented anywhere, so we are limited to X11 on OpenGL
+		Error("VR with OpenGL cannot use wayland! Use X11 (SDL_VIDEO_DRIVER=x11) or the Vulkan renderer.");
+		return false;
+	}
+	else {
+		Error("Unsupported video driver for OpenXR on Linux! Must be X11 or wayland!");
 		return false;
 	}
 
-	XrGraphicsBindingOpenGLXlibKHR graphicsBinding {
-		XR_TYPE_GRAPHICS_BINDING_OPENGL_XLIB_KHR,
-		nullptr,
-		wmInfo.info.x11.display,
-		static_cast<uint32_t>(XVisualIDFromVisual(wa.visual)),
-		fbconfigs[0],
-		glXGetCurrentDrawable(),
-		glxcontext
-	};
-
 	XrSessionCreateInfo sessionCreateInfo {
 		XR_TYPE_SESSION_CREATE_INFO,
-		&graphicsBinding,
+		std::visit([] (auto& surface) -> void* {
+			if constexpr(std::is_same_v<std::decay_t<decltype(surface)>, std::monostate>) {
+				Assertion(false, "No drawing surface found!");
+				return nullptr;
+			}
+			else {
+				return &surface;
+			}
+		}, drawingSurface),
 		0,
 		xr_system
 	};
@@ -175,7 +208,7 @@ bool gr_opengl_openxr_acquire_swapchain_buffers() {
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
 
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, gr_screen.max_w, gr_screen.max_h, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, NULL);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, opengl_screen_pixel_width(), opengl_screen_pixel_height(), 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, nullptr);
 
 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, xr_swap_tex, 0);
 	opengl_set_object_label(GL_TEXTURE, xr_swap_tex, "XR Swap Texture");
@@ -222,7 +255,7 @@ bool gr_opengl_openxr_flip() {
 
 		glDrawBuffer(GL_COLOR_ATTACHMENT0);
 		glReadBuffer(Cmdline_window_res ? GL_COLOR_ATTACHMENT0 : GL_BACK);
-		glBlitFramebuffer(0, 0, gr_screen.max_w, gr_screen.max_h, 0, 0, gr_screen.max_w, gr_screen.max_h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+		glBlitFramebuffer(0, 0, opengl_screen_pixel_width(), opengl_screen_pixel_height(), 0, 0, opengl_screen_pixel_width(), opengl_screen_pixel_height(), GL_COLOR_BUFFER_BIT, GL_NEAREST);
 		glDrawBuffer(GL_NONE);
 
 		GL_state.PopFramebufferState();
@@ -315,8 +348,9 @@ bool gr_opengl_openxr_flip() {
 			gr_set_clear_color(0, 0, 0);
 			opengl_render_primitives_immediate(PRIM_TYPE_TRIFAN, &vert_def, 4, v, sizeof(v));
 
-			//And if we have a curser, it also needs to be put onscreen manually
-			if (io::mouse::CursorManager::get()->isCursorShown()) {
+			//And if we have a curser, it also needs to be put onscreen manually. Unless ImGui drew its own (see gr_imgui_begin_frame()).
+			const bool imgui_cursor = ImGui::GetCurrentContext() != nullptr && ImGui::GetIO().MouseDrawCursor;
+			if (io::mouse::CursorManager::get()->isCursorShown() && !imgui_cursor) {
 				opengl_shader_set_current(gr_opengl_maybe_create_shader(SDR_TYPE_COPY_WORLD, SDR_FLAG_COPY_FROM_ARRAY));
 				Current_shader->program->Uniforms.setTextureUniform("tex", 0);
 				
@@ -359,7 +393,7 @@ bool gr_opengl_openxr_flip() {
 			gr_end_proj_matrix();
 			gr_end_view_matrix();
 			gr_reset_clip();
-			glViewport(0, 0, gr_screen.max_w, gr_screen.max_h);
+			glViewport(0, 0, opengl_screen_pixel_width(), opengl_screen_pixel_height());
 
 			GL_state.Texture.Enable(0);
 			glFramebufferTexture(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, 0, 0);
@@ -378,7 +412,7 @@ bool gr_opengl_openxr_flip() {
 			glFramebufferTexture(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, image.image, 0);
 			glDrawBuffer(GL_COLOR_ATTACHMENT0);
 			glReadBuffer(Cmdline_window_res ? GL_COLOR_ATTACHMENT0 : GL_BACK);
-			glBlitFramebuffer(0, 0, gr_screen.max_w, gr_screen.max_h, 0, 0, xr_swapchains[i]->width, xr_swapchains[i]->height, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+			glBlitFramebuffer(0, 0, opengl_screen_pixel_width(), opengl_screen_pixel_height(), 0, 0, xr_swapchains[i]->width, xr_swapchains[i]->height, GL_COLOR_BUFFER_BIT, GL_LINEAR);
 			glFramebufferTexture(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, 0, 0);
 			glDrawBuffer(GL_NONE);
 
@@ -462,7 +496,7 @@ bool gr_opengl_openxr_test_capabilities() { return false; }
 
 bool gr_opengl_openxr_create_session() { return false; }
 
-int64_t gr_opengl_openxr_get_swapchain_format(const SCP_vector<int64_t>& allowed) { return 0; }
+int64_t gr_opengl_openxr_get_swapchain_format(const SCP_vector<int64_t>& /*allowed*/) { return 0; }
 
 bool gr_opengl_openxr_acquire_swapchain_buffers() { return false; }
 

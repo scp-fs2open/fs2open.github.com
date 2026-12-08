@@ -15,6 +15,7 @@
 
 #include "freespace.h"
 #include "cmdline/cmdline.h"
+#include "ddsutils/ddsutils.h"
 #include "debugconsole/console.h"
 #include "graphics/matrix.h"
 #include "graphics/paths/PathRenderer.h"
@@ -33,6 +34,8 @@
 #include "render/batching.h"
 #include "starfield/nebula.h"
 #include "starfield/starfield.h"
+#include "graphics/shadows.h"
+#include "starfield/sun_disc.h"
 #include "starfield/supernova.h"
 #include "tracing/tracing.h"
 #include "utils/Random.h"
@@ -91,6 +94,10 @@ typedef struct starfield_bitmap {
 	int glow_fps;
 	int xparent;
 	float r, g, b, i;		// only for suns
+	float angular_size;								// only for suns -- this sun's apparent diameter from stars.tbl;
+													// see SUN_ANGULAR_SIZE_UNSPECIFIED
+	float disc_fraction;							// only for suns -- sun_disc_measure_bitmap() result for bitmap_id,
+													// set by sun_bitmap_load(); negative means "not measured"
 	int glare;										// only for suns
 	int flare;										// Is there a lens-flare for this sun?
 	flare_info flare_infos[MAX_FLARE_COUNT];		// each flare can use a texture in flare_bmp, with different scale
@@ -106,11 +113,14 @@ typedef struct starfield_bitmap_instance {
 	float scale_x, scale_y;							// x and y scale
 	int div_x, div_y;								// # of x and y divisions
 	angles ang;										// angles from FRED
+	float angular_size;								// only for suns -- this mission's apparent diameter for the sun,
+													// in degrees; see SUN_ANGULAR_SIZE_UNSPECIFIED
 	int star_bitmap_index;							// index into starfield_bitmap array
 	int n_verts;
 	vertex *verts;
 
-	starfield_bitmap_instance() : scale_x(1.0f), scale_y(1.0f), div_x(1), div_y(1), star_bitmap_index(0), n_verts(0), verts(NULL) {
+	starfield_bitmap_instance() : scale_x(1.0f), scale_y(1.0f), div_x(1), div_y(1),
+		angular_size(SUN_ANGULAR_SIZE_UNSPECIFIED), star_bitmap_index(0), n_verts(0), verts(nullptr) {
 		ang.p = 0.0f;
 		ang.b = 0.0f;
 		ang.h = 0.0f;
@@ -123,6 +133,8 @@ static SCP_vector<starfield_bitmap_instance> Starfield_bitmap_instances;
 
 // sun bitmaps and sun glow bitmaps
 static SCP_vector<starfield_bitmap> Sun_bitmaps;
+
+float Sun_angular_size_override = -1.0f;
 static SCP_vector<starfield_bitmap_instance> Suns;
 
 // Goober5000
@@ -153,22 +165,32 @@ int Stars_background_inited = 0;			// if we're inited
 int Nmodel_num = -1;							// model num
 int Nmodel_instance_num = -1;					// model instance num
 matrix Nmodel_orient = IDENTITY_MATRIX;			// model orientation
-int Nmodel_flags = DEFAULT_NMODEL_FLAGS;		// model flags
+uint64_t Nmodel_flags = DEFAULT_NMODEL_FLAGS;		// model flags
 int Nmodel_bitmap = -1;						// model texture
+float Nmodel_alpha = 1.0f;					// model transparency
 
 bool Dynamic_environment = false;
 
 bool Motion_debris_override = false;
 bool Motion_debris_enabled = true;
 
+static void parse_motion_debris_func()
+{
+	bool enabled;
+	stuff_boolean(&enabled);
+	Motion_debris_enabled = enabled;
+}
+
+// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
 auto MotionDebrisOption = options::OptionBuilder<bool>("Graphics.MotionDebris",
                      std::pair<const char*, int>{"Motion Debris", 1713},
                      std::pair<const char*, int>{"Enable or disable visible motion debris", 1714})
                      .category(std::make_pair("Graphics", 1825))
-                     .bind_to_once(&Motion_debris_enabled)
-                     .default_val(true)
+                     .bind_to(&Motion_debris_enabled)
+                     .default_func([]() { return Motion_debris_enabled;})
                      .level(options::ExpertLevel::Advanced)
                      .importance(67)
+                     .parser(parse_motion_debris_func)
                      .finish();
 
 static int Default_env_map = -1;
@@ -212,7 +234,7 @@ void stars_load_motion_debris(motion_debris_bitmaps* vclips)
 
 		if ( vclips[i].bm < 0 ) {
 			// try loading it as a single bitmap
-			vclips[i].bm = bm_load(Motion_debris_ptr[i].name);
+			vclips[i].bm = bm_load(vclips[i].name);
 			vclips[i].nframes = 1;
 
 			if (vclips[i].bm <= 0) {
@@ -389,6 +411,8 @@ static void starfield_bitmap_entry_init(starfield_bitmap *sbm)
 	sbm->bitmap_id = -1;
 	sbm->glow_bitmap = -1;
 	sbm->glow_n_frames = 1;
+	sbm->angular_size = SUN_ANGULAR_SIZE_UNSPECIFIED;
+	sbm->disc_fraction = -1.0f;
 
 	for (i = 0; i < MAX_FLARE_BMP; i++) {
 		sbm->flare_bitmaps[i].bitmap_id = -1;
@@ -445,7 +469,7 @@ void parse_startbl(const char *filename)
 					}
 				}
 				else {
-					Starfield_bitmaps.push_back(sbm);
+					Starfield_bitmaps.push_back(std::move(sbm));
 				}
 			}
 
@@ -484,6 +508,17 @@ void parse_startbl(const char *filename)
 						mprintf(("%s\n", warning.c_str()));				// default case is not significant
 					else
 						Warning(LOCATION, "%s", warning.c_str());		// customized case is significant
+				}
+
+				// apparent diameter of the sun's disc in degrees (Sol is ~0.53). It sets the
+				// shadow softness of both shadow methods. Left out, the size is
+				// measured from the sun bitmap instead -- see sun_angular_radius_tangent() -- so
+				// use 0 to ask for hard shadows and "derived" to say "measure it" outright.
+				if (optional_string("$SunAngularSize:")) {
+					if ( !optional_string("derived") ) {
+						stuff_float(&sbm.angular_size);
+						sbm.angular_size = stars_check_angular_size(sbm.angular_size, "$SunAngularSize:", sbm.filename);
+					}
 				}
 
 				// lens flare stuff
@@ -554,7 +589,7 @@ void parse_startbl(const char *filename)
 						Warning(LOCATION, "Sun bitmap '%s' listed more than once!!  Only using the first entry!", sbm.filename);
 				}
 				else {
-					Sun_bitmaps.push_back(sbm);
+					Sun_bitmaps.push_back(std::move(sbm));
 				}
 			}
 
@@ -584,7 +619,7 @@ void parse_startbl(const char *filename)
 					}
 				}
 				if (count == MAX_MOTION_DEBRIS_BITMAPS) {
-					Motion_debris_info.push_back(this_debris);
+					Motion_debris_info.push_back(std::move(this_debris));
 				} else {
 					error_display(0, "Not enough bitmaps defined for motion debris '%s'. Skipping!\n", this_debris.name.c_str());
 				}
@@ -614,7 +649,7 @@ void parse_startbl(const char *filename)
 					}
 				}
 				if (count == MAX_MOTION_DEBRIS_BITMAPS) {
-					Motion_debris_info.push_back(this_debris);
+					Motion_debris_info.push_back(std::move(this_debris));
 				} else {
 					error_display(0, "Not enough bitmaps defined for motion debris '%s'. Skipping!\n", this_debris.name.c_str());
 				}
@@ -644,7 +679,7 @@ void parse_startbl(const char *filename)
 						this_debris.bitmaps[i].name[0] = '\0';
 					}
 
-					Motion_debris_info.push_back(this_debris);
+					Motion_debris_info.push_back(std::move(this_debris));
 					check = static_cast<int>(Motion_debris_info.size()) - 1;
 				}
 
@@ -690,6 +725,77 @@ void parse_startbl(const char *filename)
 	}
 }
 
+/**
+ * @brief Measures how much of a sun's bitmap is its emitting disc, and stores it in disc_fraction
+ *
+ * This reads the bitmap's pixels on the CPU, so it runs once, when the bitmap loads, and never
+ * in the draw path. The size only softens shadows, so with shadows off it does not read the
+ * bitmap. A sun whose stars.tbl entry gives a size also does not need the measurement.
+ */
+static void sun_measure_disc(starfield_bitmap& sb)
+{
+	sb.disc_fraction = 0.0f;
+
+	if ((sb.bitmap_id < 0) || (Shadow_quality == ShadowQuality::Disabled) || (sb.angular_size >= 0.0f)) {
+		return;
+	}
+
+	const float measured = sun_disc_measure_bitmap(sb.bitmap_id);
+
+	// both a bitmap we couldn't read and one with no drawn disc at all fall back to hard
+	// shadows, but they are very different things -- keep them apart in the log, or a broken
+	// read reads as "working as intended". Neither is worth a Warning(): this runs for every
+	// sun in every mission, not just for content that asked for it, and hard shadows are a
+	// perfectly serviceable outcome
+	if (measured < 0.0f) {
+		mprintf(("Sun '%s': could not read the bitmap to measure it, using hard shadows\n", sb.filename));
+	} else if (measured == 0.0f) {
+		// mods ship blank sun bitmaps to get a light source without a visible sun
+		mprintf(("Sun '%s': no drawn disc, using hard shadows\n", sb.filename));
+	} else {
+		// logged once per sun bitmap load -- this is what a mod tunes its suns against. The
+		// size is quoted at +Scale: 1.0 since the measurement is a property of the bitmap; a
+		// mission scaling its sun scales this with it.
+		mprintf(("Sun '%s': measured disc fraction %.3f (%.2f degrees at +Scale: 1.0)\n", sb.filename, measured,
+			fl_degrees(2.0f * atanf(sun_disc_tangent_from_fraction(measured, 1.0f)))));
+	}
+
+	sb.disc_fraction = (measured > 0.0f) ? measured : 0.0f;
+}
+
+/**
+ * @brief Loads the main bitmap of a sun if it is not loaded, then measures its disc
+ *
+ * Tries a static image first, then an animation. All sun bitmap loads go through this
+ * function, so disc_fraction always belongs to the loaded bitmap_id.
+ *
+ * @param warn whether to show a Warning() when the bitmap does not load
+ * @return true if the sun has a loaded bitmap
+ */
+static bool sun_bitmap_load(starfield_bitmap& sb, bool warn)
+{
+	if (sb.bitmap_id >= 0) {
+		return true;
+	}
+
+	sb.bitmap_id = bm_load(sb.filename);
+
+	// maybe didn't load a static image so try for an animated one
+	if (sb.bitmap_id < 0) {
+		sb.bitmap_id = bm_load_animation(sb.filename, &sb.n_frames, &sb.fps, nullptr, nullptr, true);
+
+		if (sb.bitmap_id < 0) {
+			if (warn) {
+				Warning(LOCATION, "Unable to load sun bitmap: '%s'!\n", sb.filename);
+			}
+			return false;
+		}
+	}
+
+	sun_measure_disc(sb);
+	return true;
+}
+
 void stars_load_all_bitmaps()
 {
 	static int Star_bitmaps_loaded = 0;
@@ -722,18 +828,7 @@ void stars_load_all_bitmaps()
 
 	for (auto &sb : Sun_bitmaps) {
 		// normal bitmap
-		if (sb.bitmap_id < 0) {
-			sb.bitmap_id = bm_load(sb.filename);
-
-			// maybe didn't load a static image so try for an animated one
-			if (sb.bitmap_id < 0) {
-				sb.bitmap_id = bm_load_animation(sb.filename, &sb.n_frames, &sb.fps, nullptr, nullptr, true);
-
-				if (sb.bitmap_id < 0) {
-					Warning(LOCATION, "Unable to load sun bitmap: '%s'!\n", sb.filename);
-				}
-			}
-		}
+		sun_bitmap_load(sb, true);
 
 		// glow bitmap
 		if (sb.glow_bitmap < 0) {
@@ -819,7 +914,7 @@ void stars_pre_level_init(bool clear_backgrounds)
 
 	stars_clear_instances();
 
-	stars_set_background_model(NULL, NULL);
+	stars_set_background_model(nullptr, nullptr);
 	stars_set_background_orientation();
 
 	// mark all starfield and sun bitmaps as unused for this mission and release any current bitmaps
@@ -843,6 +938,9 @@ void stars_pre_level_init(bool clear_backgrounds)
 				bm_release(sb.bitmap_id);
 				sb.bitmap_id = -1;
 			}
+
+			// the measurement belongs to the released bitmap; sun_bitmap_load() measures again
+			sb.disc_fraction = -1.0f;
 
 			if (sb.glow_bitmap > 0) {
 				bm_release(sb.glow_bitmap);
@@ -901,7 +999,15 @@ static void environment_map_gen()
 	else if ( strlen(The_mission.envmap_name) ) {
 		// Load the mission map so we can use it later
 		Mission_env_map = bm_load(The_mission.envmap_name);
-		return;
+		// DX10 (BC7) files keep no cube flag, so they cannot be checked here
+		if (Mission_env_map < 0 || bm_is_cubemap(Mission_env_map) || bm_is_compressed(Mission_env_map) == DDS_BC7) {
+			return;
+		}
+		Warning(LOCATION,
+			"Environment map '%s' is not a cubemap; using the generated environment map instead.",
+			The_mission.envmap_name);
+		bm_release(Mission_env_map);
+		Mission_env_map = -1;
 	}
 
 	gr_screen.envmap_render_target = bm_make_render_target(size, size, gen_flags);
@@ -944,7 +1050,7 @@ void stars_post_level_init()
 	float dist, dist_max;
 	ubyte red,green,blue,alpha;
 
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
@@ -1144,7 +1250,7 @@ DCF(stars,"Set parameters for starfield")
 	
 	} else if (arg == "tail") {
 		dc_stuff_float(&val_f);
-		CLAMP(val_f, 0.0, 1.0);
+		CLAMP(val_f, 0.0f, 1.0f);
 		Star_amount = val_f;
 		
 		dc_printf("Star_amount set to %f\n", Star_amount);
@@ -1162,7 +1268,7 @@ DCF(stars,"Set parameters for starfield")
 	
 	} else if (arg == "cap") {
 		dc_stuff_float(&val_f);
-		CLAMP(val_f, 0.0, 255);
+		CLAMP(val_f, 0.0f, 255.0f);
 		Star_cap = val_f;
 		
 		dc_printf("Star_cap set to %f\n", Star_cap);
@@ -1251,6 +1357,61 @@ void stars_get_sun_pos(int sun_n, vec3d *pos)
 	vm_vec_unrotate(pos, &temp, &rot);
 }
 
+/**
+ * @brief The apparent diameter this sun should use, in degrees, or negative if nothing sets one
+ *
+ * @param mission_angular_size this sun instance's +AngularSize: from the mission file
+ */
+static float sun_explicit_angular_size(const starfield_bitmap *bm, float mission_angular_size)
+{
+	// the first layer that specifies a size wins: the LabUi session override, then the
+	// mission's value for this sun instance, then the sun's stars.tbl entry
+	for (float degrees : {Sun_angular_size_override, mission_angular_size, bm->angular_size}) {
+		if (degrees >= 0.0f) {
+			return degrees;
+		}
+	}
+
+	return SUN_ANGULAR_SIZE_UNSPECIFIED;
+}
+
+float stars_check_angular_size(float degrees, const char* field, const char* sun_filename)
+{
+	if (degrees < 0.0f) {
+		error_display(0, "%s for sun '%s' must be >= 0 (got %f); ignoring it.", field, sun_filename, degrees);
+		return SUN_ANGULAR_SIZE_UNSPECIFIED;
+	}
+	if (degrees > SUN_ANGULAR_SIZE_MAX) {
+		error_display(0, "%s for sun '%s' must be <= %.0f (got %f); using %.0f.", field, sun_filename,
+			SUN_ANGULAR_SIZE_MAX, degrees, SUN_ANGULAR_SIZE_MAX);
+		return SUN_ANGULAR_SIZE_MAX;
+	}
+	return degrees;
+}
+
+/**
+ * @brief Tangent of a sun's angular radius, which is what a directional light's source_radius is
+ *
+ * See traceShadowRayCone() in shadows.sdr: for directional lights the source radius *is* the
+ * tangent of the angular radius, so the penumbra widens with occluder distance the way a real
+ * area light's would. 0 means a point source, i.e. hard shadows.
+ *
+ * @param scale_x the mission's +Scale: for this sun instance
+ * @param mission_angular_size this sun instance's +AngularSize: from the mission file
+ */
+static float sun_angular_radius_tangent(starfield_bitmap *bm, float scale_x, float mission_angular_size)
+{
+	const float specified = sun_explicit_angular_size(bm, mission_angular_size);
+
+	if (specified >= 0.0f) {
+		return sun_disc_tangent_from_diameter(specified);
+	}
+
+	// sun_bitmap_load() measured the disc when the bitmap loaded. A sun that was not
+	// measured (for example, with shadows off) gets hard shadows.
+	return sun_disc_tangent_from_fraction(std::max(bm->disc_fraction, 0.0f), scale_x);
+}
+
 // draw sun
 void stars_draw_sun(int show_sun)
 {	
@@ -1264,7 +1425,7 @@ void stars_draw_sun(int show_sun)
 	starfield_bitmap *bm;
 	float local_scale;
 
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
@@ -1299,15 +1460,20 @@ void stars_draw_sun(int show_sun)
 		sun_dir = sun_pos;
 		vm_vec_normalize(&sun_dir);
 
-		// add the light source corresponding to the sun, except when rendering to an envmap
-		if ( !Rendering_to_env )
-			light_add_directional(&sun_dir, bm->i, bm->r, bm->g, bm->b);
-
 		// if supernova
 		if ( supernova_active() && (idx == 0) )
 			local_scale = 1.0f + (SUPERNOVA_SUN_SCALE * supernova_pct_complete());
 		else
 			local_scale = 1.0f;
+
+		// add the light source corresponding to the sun, except when rendering to an envmap.
+		// For directional lights, source_radius carries the tangent of the sun's angular
+		// radius (see traceShadowRayCone() in shadows.sdr), sizing its shadow penumbra.
+		// A measured size uses the drawn scale, so a growing supernova also softens its shadows.
+		if ( !Rendering_to_env ) {
+			light_add_directional(&sun_dir, idx, !bm->glare, bm->i, bm->r, bm->g, bm->b,
+				sun_angular_radius_tangent(bm, Suns[idx].scale_x * local_scale, Suns[idx].angular_size));
+		}
 
 		// draw the sun itself, keep track of how many we drew
 		int bitmap_id = -1;
@@ -1333,7 +1499,7 @@ void stars_draw_sun(int show_sun)
 
 		material mat_params;
 		material_set_unlit(&mat_params, bitmap_id, 0.999f, true, false);
-		g3_render_rect_screen_aligned_2d(&mat_params, &sun_vex, 0, 0.05f * Suns[idx].scale_x * local_scale);
+		g3_render_rect_screen_aligned_2d(&mat_params, &sun_vex, 0, SUN_QUAD_RADIUS * Suns[idx].scale_x * local_scale, true);
 		Sun_drew++;
 
 // 		if ( !g3_draw_bitmap(&sun_vex, 0, 0.05f * Suns[idx].scale_x * local_scale, TMAP_FLAG_TEXTURED) )
@@ -1349,7 +1515,7 @@ void stars_draw_lens_flare(vertex *sun_vex, int sun_n)
 	float dx,dy;
 	vertex flare_vex = *sun_vex; //copy over to flare_vex to get all sorts of properties
 
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
@@ -1404,7 +1570,7 @@ void stars_draw_sun_glow(int sun_n)
 	vertex sun_vex;	
 	float local_scale;
 
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
@@ -1454,7 +1620,7 @@ void stars_draw_sun_glow(int sun_n)
 	//g3_draw_bitmap(&sun_vex, 0, 0.10f * Suns[sun_n].scale_x * local_scale, TMAP_FLAG_TEXTURED);
 	material mat_params;
 	material_set_unlit(&mat_params, bitmap_id, 0.5f, true, false);
-	g3_render_rect_screen_aligned_2d(&mat_params, &sun_vex, 0, 0.10f * Suns[sun_n].scale_x * local_scale);
+	g3_render_rect_screen_aligned_2d(&mat_params, &sun_vex, 0, 0.10f * Suns[sun_n].scale_x * local_scale, true);
 
 	if (bm->flare) {
 		vec3d light_dir;
@@ -1477,7 +1643,7 @@ void stars_draw_bitmaps(int show_bitmaps)
 	int idx;
 	int star_index;
 
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
@@ -1606,17 +1772,17 @@ void subspace_render()
 {
 	int framenum = 0;
 
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
 	if ( Subspace_model_inner < 0 )	{
-		Subspace_model_inner = model_load( "subspace_small.pof", 0, nullptr );
+		Subspace_model_inner = model_load( "subspace_small.pof" );
 		Assert(Subspace_model_inner >= 0);
 	}
 
 	if ( Subspace_model_outer < 0 )	{
-		Subspace_model_outer = model_load( "subspace_big.pof", 0, nullptr );
+		Subspace_model_outer = model_load( "subspace_big.pof" );
 		Assert(Subspace_model_outer >= 0);
 	}
 
@@ -1675,7 +1841,7 @@ void subspace_render()
 
 	gr_zbuffer_set(GR_ZBUFF_NONE);
 
-	int render_flags = MR_NO_LIGHTING | MR_ALL_XPARENT;
+	uint64_t render_flags = MR_NO_LIGHTING | MR_ALL_XPARENT;
 
 	Interp_subspace = 1;
 	Interp_subspace_offset_u = 1.0f - subspace_offset_u;
@@ -1715,7 +1881,7 @@ void subspace_render()
 
 	glow_pos.xyz.x = 0.0f;
 	glow_pos.xyz.y = 0.0f;
-	glow_pos.xyz.z = 100.0f;
+	glow_pos.xyz.z = 1.0f;
 
 	//gr_set_bitmap(Subspace_glow_bitmap, GR_ALPHABLEND_FILTER, GR_BITBLT_MODE_NORMAL, 1.0f);
 	material mat_params;
@@ -1723,13 +1889,13 @@ void subspace_render()
 
 	g3_rotate_faraway_vertex(&glow_vex, &glow_pos);
 	//g3_draw_bitmap(&glow_vex, 0, 17.0f + 0.5f * Noise[framenum], TMAP_FLAG_TEXTURED);
-	g3_render_rect_screen_aligned_2d(&mat_params, &glow_vex, 0, 17.0f + 0.5f * Noise[framenum]);
+	g3_render_rect_screen_aligned_2d(&mat_params, &glow_vex, 0, (17.0f + 0.5f * Noise[framenum]) * 0.01f, true);
 
-	glow_pos.xyz.z = -100.0f;
+	glow_pos.xyz.z = -1.0f;
 
 	g3_rotate_faraway_vertex(&glow_vex, &glow_pos);
 	//g3_draw_bitmap(&glow_vex, 0, 17.0f + 0.5f * Noise[framenum], TMAP_FLAG_TEXTURED);
-	g3_render_rect_screen_aligned_2d(&mat_params, &glow_vex, 0, 17.0f + 0.5f * Noise[framenum]);
+	g3_render_rect_screen_aligned_2d(&mat_params, &glow_vex, 0, (17.0f + 0.5f * Noise[framenum]) * 0.01f, true);
 
 	Interp_subspace = 0;
 	gr_zbuffer_set(saved_gr_zbuffering);
@@ -1747,7 +1913,7 @@ void stars_draw_stars()
 	vertex p1, p2;
 	int can_draw = 1;
 
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
@@ -1760,7 +1926,7 @@ void stars_draw_stars()
 
 	int tmp_num_stars = 0;
 
-	tmp_num_stars = (Detail.num_stars * Num_stars) / MAX_DETAIL_LEVEL;
+	tmp_num_stars = (Detail.num_stars * Num_stars) / MAX_DETAIL_VALUE;
 	CLAMP(tmp_num_stars, 0, Num_stars);
 
 	auto path = graphics::paths::PathRenderer::instance();
@@ -1859,7 +2025,7 @@ void stars_draw_motion_debris()
 	GR_DEBUG_SCOPE("Draw motion debris");
 	TRACE_SCOPE(tracing::DrawMotionDebris);
 
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
@@ -1922,7 +2088,7 @@ void stars_draw(int show_stars, int show_suns, int  /*show_nebulas*/, int show_s
 	GR_DEBUG_SCOPE("Draw Stars");
 	TRACE_SCOPE(tracing::DrawStars);
 
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
@@ -2047,17 +2213,17 @@ void stars_page_in()
 {
 	int idx, i;
 
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
 	// Initialize the subspace stuff
 
 	if (Game_subspace_effect || (The_mission.flags[Mission::Mission_Flags::Preload_subspace])) {
-		Subspace_model_inner = model_load("subspace_small.pof", 0, nullptr);
+		Subspace_model_inner = model_load("subspace_small.pof");
 		Assert(Subspace_model_inner >= 0);
 
-		Subspace_model_outer = model_load("subspace_big.pof", 0, nullptr);
+		Subspace_model_outer = model_load("subspace_big.pof");
 		Assert(Subspace_model_outer >= 0);
 
 		polymodel *pm;
@@ -2129,18 +2295,7 @@ void stars_page_in()
 
 		if (sb.preload) {
 			// normal bitmap
-			if (sb.bitmap_id < 0) {
-				sb.bitmap_id = bm_load(sb.filename);
-
-				// maybe didn't load a static image so try for an animated one
-				if (sb.bitmap_id < 0) {
-					sb.bitmap_id = bm_load_animation(sb.filename, &sb.n_frames, &sb.fps, nullptr, nullptr, true);
-
-					if (sb.bitmap_id < 0) {
-						Warning(LOCATION, "Unable to load sun bitmap: '%s'!\n", sb.filename);
-					}
-				}
-			}
+			sun_bitmap_load(sb, true);
 
 			// glow bitmap
 			if (sb.glow_bitmap < 0) {
@@ -2225,18 +2380,7 @@ void stars_page_in()
 			continue;
 
 		// normal bitmap
-		if (sb.bitmap_id < 0) {
-			sb.bitmap_id = bm_load(sb.filename);
-
-			// maybe didn't load a static image so try for an animated one
-			if (sb.bitmap_id < 0) {
-				sb.bitmap_id = bm_load_animation(sb.filename, &sb.n_frames, &sb.fps, nullptr, nullptr, true);
-
-				if (sb.bitmap_id < 0) {
-					Warning(LOCATION, "Unable to load sun bitmap: '%s'!\n", sb.filename);
-				}
-			}
-		}
+		sun_bitmap_load(sb, true);
 
 		// glow bitmap
 		if (sb.glow_bitmap < 0) {
@@ -2291,9 +2435,13 @@ void stars_draw_background()
 	GR_DEBUG_SCOPE("Draw Background");
 	TRACE_SCOPE(tracing::DrawBackground);
 
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
+
+	// detail settings
+	if (!Detail.planets_suns)
+		return;
 
 	if (Nmodel_num < 0)
 		return;
@@ -2305,32 +2453,38 @@ void stars_draw_background()
 	}
 
 	// draw the model at the player's eye with no z-buffering
-	render_info.set_alpha(1.0f);
+	if (Nmodel_alpha < 1.0f)
+		render_info.set_alpha_mult(Nmodel_alpha);
 	render_info.set_flags(Nmodel_flags | MR_SKYBOX);
 
+	if (Nmodel_instance_num >= 0)
+		render_info.set_replacement_textures(model_get_instance(Nmodel_instance_num)->texture_replace);
+
+	// if No Z-Buffer is on in FRED then check mod flag to see 
+	// if skybox submodels should still have proper z-sorting
+	// wookieejedi
+	bool special_z_buff = ((Nmodel_flags & MR_NO_ZBUFFER) && Skybox_internal_depth_consistency);
+	if (special_z_buff) {
+		render_info.set_flags(Nmodel_flags & ~MR_NO_ZBUFFER);
+	}
+
 	model_render_immediate(&render_info, Nmodel_num, Nmodel_instance_num, &Nmodel_orient, &Eye_position, MODEL_RENDER_ALL, false);
+
+	if (special_z_buff) {
+		gr_zbuffer_clear(TRUE);
+	}
 }
 
-// call this to set a specific model as the background model
-void stars_set_background_model(const char *model_name, const char *texture_name, int flags)
+void stars_set_background_model(int new_model, int new_bitmap, uint64_t flags, float alpha)
 {
-	int new_model = -1;
-	int new_bitmap = -1;
-
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
-	if (model_name != nullptr && *model_name != '\0' && stricmp(model_name, "none") != 0) {
-		new_model = model_load(model_name, 0, nullptr, -1);
-
-		if (texture_name != nullptr && *texture_name != '\0') {
-			new_bitmap = bm_load(texture_name);
-		}
-	}
+	CLAMP(alpha, 0.0f, 1.0f);
 
 	// see if we are actually changing anything
-	if (Nmodel_num == new_model && Nmodel_bitmap == new_bitmap && Nmodel_flags == flags) {
+	if (Nmodel_num == new_model && Nmodel_bitmap == new_bitmap && Nmodel_flags == flags && Nmodel_alpha == alpha) {
 		return;
 	}
 
@@ -2338,7 +2492,7 @@ void stars_set_background_model(const char *model_name, const char *texture_name
 		bm_unload(Nmodel_bitmap);
 		Nmodel_bitmap = -1;
 	}
-	
+
 	if (Nmodel_num >= 0) {
 		model_unload(Nmodel_num);
 		Nmodel_num = -1;
@@ -2352,6 +2506,7 @@ void stars_set_background_model(const char *model_name, const char *texture_name
 	Nmodel_flags = flags;
 	Nmodel_num = new_model;
 	Nmodel_bitmap = new_bitmap;
+	Nmodel_alpha = alpha;
 
 	if (Nmodel_num >= 0) {
 		model_page_in_textures(Nmodel_num);
@@ -2364,6 +2519,27 @@ void stars_set_background_model(const char *model_name, const char *texture_name
 	stars_invalidate_environment_map();
 }
 
+// call this to set a specific model as the background model
+void stars_set_background_model(const char* model_name, const char* texture_name, uint64_t flags, float alpha)
+{
+	int new_model = -1;
+	int new_bitmap = -1;
+
+	if (gr_screen.mode == GraphicsAPI::Stub) {
+		return;
+	}
+
+	if (model_name != nullptr && *model_name != '\0' && stricmp(model_name, "none") != 0) {
+		new_model = model_load(model_name, nullptr, ErrorType::NONE);
+
+		if (texture_name != nullptr && *texture_name != '\0') {
+			new_bitmap = bm_load(texture_name);
+		}
+	}
+
+	stars_set_background_model(new_model, new_bitmap, flags, alpha);
+}
+
 // call this to set a specific orientation for the background
 void stars_set_background_orientation(const matrix *orient)
 {
@@ -2372,6 +2548,12 @@ void stars_set_background_orientation(const matrix *orient)
 	} else {
 		Nmodel_orient = *orient;
 	}
+}
+
+void stars_set_background_alpha(float alpha)
+{
+	CLAMP(alpha, 0.0f, 1.0f);
+	Nmodel_alpha = alpha;
 }
 
 // lookup a starfield bitmap, return index or -1 on fail
@@ -2389,6 +2571,20 @@ int stars_find_bitmap(const char *name)
 
 	// not found 
 	return -1;
+}
+
+// The mission-side list entry and the in-world instance carry the same fields, so keeping the
+// copy in one place is what stops the call sites drifting apart. angular_size is only
+// meaningful for suns, but copying it for bitmaps too is harmless and keeps every caller
+// identical -- which beats being selectively correct in a way no reader can verify.
+static void starfield_copy_entry_to_instance(const starfield_list_entry *sle, starfield_bitmap_instance &sbi)
+{
+	sbi.ang = sle->ang;
+	sbi.scale_x = sle->scale_x;
+	sbi.scale_y = sle->scale_y;
+	sbi.div_x = sle->div_x;
+	sbi.div_y = sle->div_y;
+	sbi.angular_size = sle->angular_size;
 }
 
 // lookup a sun by bitmap filename, return index or -1 on fail
@@ -2423,6 +2619,7 @@ void stars_get_data(bool is_sun, int idx, starfield_list_entry& sle)
 	sle.div_y = item.div_y;
 	sle.scale_x = item.scale_x;
 	sle.scale_y = item.scale_y;
+	sle.angular_size = item.angular_size;
 }
 
 void stars_set_data(bool is_sun, int idx, starfield_list_entry& sle)
@@ -2432,13 +2629,7 @@ void stars_set_data(bool is_sun, int idx, starfield_list_entry& sle)
 	if (!SCP_vector_inbounds(collection, idx))
 		return;
 
-	auto& item = collection[idx];
-
-	item.ang = sle.ang;
-	item.div_x = sle.div_x;
-	item.div_y = sle.div_y;
-	item.scale_x = sle.scale_x;
-	item.scale_y = sle.scale_y;
+	starfield_copy_entry_to_instance(&sle, collection[idx]);
 
 	// this is necessary when modifying bitmaps, but not when modifying suns
 	if (!is_sun)
@@ -2454,13 +2645,7 @@ int stars_add_sun_entry(starfield_list_entry *sun_ptr)
 	Assert(sun_ptr != NULL);
 
 	// copy information
-	sbi.ang.p = sun_ptr->ang.p;
-	sbi.ang.b = sun_ptr->ang.b;
-	sbi.ang.h = sun_ptr->ang.h;
-	sbi.scale_x = sun_ptr->scale_x;
-	sbi.scale_y = sun_ptr->scale_y;
-	sbi.div_x = sun_ptr->div_x;
-	sbi.div_y = sun_ptr->div_y;
+	starfield_copy_entry_to_instance(sun_ptr, sbi);
 
 	int idx = stars_find_sun(sun_ptr->filename);
 
@@ -2476,16 +2661,9 @@ int stars_add_sun_entry(starfield_list_entry *sun_ptr)
 	// make sure any needed bitmaps are loaded
 	if (Sun_bitmaps[idx].bitmap_id < 0) {
 		// normal bitmap
-		Sun_bitmaps[idx].bitmap_id = bm_load(Sun_bitmaps[idx].filename);
-
-			// maybe didn't load a static image so try for an animated one
-		if (Sun_bitmaps[idx].bitmap_id < 0) {
-			Sun_bitmaps[idx].bitmap_id = bm_load_animation(Sun_bitmaps[idx].filename, &Sun_bitmaps[idx].n_frames, &Sun_bitmaps[idx].fps, nullptr, nullptr, true);
-
-			if (Sun_bitmaps[idx].bitmap_id < 0) {
-				// failed
-				return -1;
-			}
+		if (!sun_bitmap_load(Sun_bitmaps[idx], false)) {
+			// failed
+			return -1;
 		}
 
 		// glow bitmap
@@ -2550,13 +2728,7 @@ int stars_add_bitmap_entry(starfield_list_entry *sle)
 	Assert(sle != NULL);
 
 	// copy information
-	sbi.ang.p = sle->ang.p;
-	sbi.ang.b = sle->ang.b;
-	sbi.ang.h = sle->ang.h;
-	sbi.scale_x = sle->scale_x;
-	sbi.scale_y = sle->scale_y;
-	sbi.div_x = sle->div_x;
-	sbi.div_y = sle->div_y;
+	starfield_copy_entry_to_instance(sle, sbi);
 
 	idx = stars_find_bitmap(sle->filename);
 
@@ -2697,12 +2869,6 @@ starfield_bitmap *stars_get_bitmap_entry(int index, bool is_a_sun)
 	return NULL;
 }
 
-bool stars_sun_has_glare(int index)
-{
-	starfield_bitmap *sb = stars_get_bitmap_entry(index, true);
-	return (sb && sb->glare);
-}
-
 // set an instace to not render
 void stars_mark_instance_unused(int index, bool is_a_sun)
 {
@@ -2824,13 +2990,7 @@ void stars_modify_entry_FRED(int index, const char *name, starfield_list_entry *
 	Assert( sbi_new != NULL );
 
     // copy information
-    sbi.ang.p = sbi_new->ang.p;
-	sbi.ang.b = sbi_new->ang.b;
-	sbi.ang.h = sbi_new->ang.h;
-	sbi.scale_x = sbi_new->scale_x;
-	sbi.scale_y = sbi_new->scale_y;
-	sbi.div_x = sbi_new->div_x;
-	sbi.div_y = sbi_new->div_y;
+	starfield_copy_entry_to_instance(sbi_new, sbi);
 
 	if (is_a_sun) {
 		idx = stars_find_sun((char*)name);
@@ -3054,7 +3214,7 @@ void stars_setup_environment_mapping(camid cid) {
 	extern fov_t View_zoom;
 	fov_t old_zoom = View_zoom, new_zoom = 1.0f;//0.925f;
 
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 

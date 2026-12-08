@@ -10,11 +10,15 @@
 #include "parse/parselo.h"
 #include "parse/sexp.h"
 #include "parse/sexp/sexp_lookup.h"
+#include "scripting/api/objs/enums.h"
+#include "scripting/api/objs/event.h"
+#include "scripting/api/objs/goal.h"
 #include "scripting/api/objs/hudgauge.h"
 #include "scripting/api/objs/message.h"
 #include "scripting/api/objs/model.h"
-#include "scripting/api/objs/event.h"
 #include "scripting/api/objs/oswpt.h"
+#include "scripting/api/objs/prop.h"
+#include "scripting/api/objs/propclass.h"
 #include "scripting/api/objs/sexpvar.h"
 #include "scripting/api/objs/ship.h"
 #include "scripting/api/objs/shipclass.h"
@@ -26,17 +30,22 @@
 #include "scripting/api/objs/wing.h"
 #include "scripting/scripting.h"
 #include "ship/ship.h"
+#include "prop/prop.h"
+#include "utils/string_utils.h"
 #include "weapon/weapon.h"
 
 using namespace luacpp;
 
 namespace sexp {
 
-static SCP_unordered_map<SCP_string, int> parameter_type_mapping{{ "boolean",      OPF_BOOL },
+static SCP_unordered_map<SCP_string, int> parameter_type_mapping {
+														  { "boolean",      OPF_BOOL },
 														  { "number",       OPF_NUMBER },
+														  { "string",       OPF_STRING },
 														  { "ship",         OPF_SHIP },
 														  { "shipname",     OPF_SHIP },
-														  { "string",       OPF_STRING },
+														  { "prop",         OPF_PROP },
+														  { "propname",     OPF_PROP },
 														  { "team",         OPF_IFF },
 														  { "waypointpath", OPF_WAYPOINT_PATH },
 														  { "waypoint",     OPF_POINT },
@@ -44,6 +53,7 @@ static SCP_unordered_map<SCP_string, int> parameter_type_mapping{{ "boolean",   
 														  { "message",      OPF_MESSAGE },
 														  { "wing",         OPF_WING },
 														  { "shipclass",    OPF_SHIP_CLASS_NAME },
+														  { "propclass",    OPF_PROP_CLASS_NAME },
 														  { "weaponclass",  OPF_WEAPON_NAME },
 														  { "soundentry",   OPF_GAME_SND }, 
 														  { "ship+waypoint",OPF_SHIP_POINT },
@@ -53,15 +63,17 @@ static SCP_unordered_map<SCP_string, int> parameter_type_mapping{{ "boolean",   
 														  { "ship+wing+waypoint",   OPF_SHIP_WING_POINT },
 														  { "ship+wing+waypoint+none",   OPF_SHIP_WING_POINT_OR_NONE },
 														  { "subsystem",    OPF_SUBSYSTEM },
+														  { "subsystemname",    OPF_SUBSYSTEM },
 														  { "dockpoint",    OPF_DOCKER_POINT },
 														  { "hudgauge",     OPF_ANY_HUD_GAUGE },
 														  { "event",        OPF_EVENT_NAME },
+														  { "goal",         OPF_GOAL_NAME },
 														  { "child_enum",   OPF_CHILD_LUA_ENUM },
                                                           { "custom_string",OPF_MISSION_CUSTOM_STRING },
 														  { "enum",         First_available_opf_id } };
 
 // If a parameter requires a parent parameter then it must be listed here!
-static SCP_vector<SCP_string> parent_parameter_required{"subsystem", "dockpoint", "child_enum"};
+static SCP_vector<SCP_string> parent_parameter_required{"subsystem", "subsystemname", "dockpoint", "child_enum"};
 
 std::pair<SCP_string, int> LuaSEXP::get_parameter_type(const SCP_string& name)
 {
@@ -193,6 +205,29 @@ luacpp::LuaValue LuaSEXP::sexpToLua(int node, int argnum, int parent_node) const
 
 		return LuaValue::createValue(_action.getLuaState(), l_Ship.Set(object_h(objp)));
 	}
+	case OPF_PROP: {
+		auto prop_entry = eval_prop(node);
+
+		// if this is a propname type, we want the name of a valid prop but not the prop itself
+		// (if the prop is not valid, return an empty string)
+		if (argtype.first == "propname") {
+			return LuaValue::createValue(_action.getLuaState(), prop_entry ? prop_entry->prop_name : "");
+		}
+
+		if (!prop_entry || (prop_entry->objnum < 0)) {
+			// Name is invalid
+			return LuaValue::createValue(_action.getLuaState(), l_Prop.Set(object_h()));
+		}
+
+		auto objp = &Objects[prop_entry->objnum];
+
+		// The other SEXP code does not validate the object type so this should be safe
+		Assertion(objp->type == OBJ_PROP,
+			"Prop '%s' was found in the Props array but has a different object type in the Objects array. Get a coder!",
+			CTEXT(node));
+
+		return LuaValue::createValue(_action.getLuaState(), l_Prop.Set(object_h(objp)));
+	}
 	case OPF_MESSAGE: {
 		auto name = CTEXT(node);
 
@@ -218,24 +253,32 @@ luacpp::LuaValue LuaSEXP::sexpToLua(int node, int argnum, int parent_node) const
 		auto name = CTEXT(node);
 		return LuaValue::createValue(_action.getLuaState(), l_Shipclass.Set(ship_info_lookup(name)));
 	}
+	case OPF_PROP_CLASS_NAME: {
+		auto name = CTEXT(node);
+		return LuaValue::createValue(_action.getLuaState(), l_Propclass.Set(prop_info_lookup(name)));
+	}
 	case OPF_WEAPON_NAME: {
 		auto name = CTEXT(node);
 		return LuaValue::createValue(_action.getLuaState(), l_Weaponclass.Set(weapon_info_lookup(name)));
 	}
 	case OPF_GAME_SND: {
-		auto name = CTEXT(node);
-		return LuaValue::createValue(_action.getLuaState(), l_SoundEntry.Set(sound_entry_h(gamesnd_get_by_name(name))));
+		// handle a table index, an operator, or a name (matching what the core SEXPs accept);
+		// -1 or <none> yields an invalid handle that the script can check with :isValid()
+		return LuaValue::createValue(_action.getLuaState(), l_SoundEntry.Set(sound_entry_h(sexp_get_sound_index(node))));
 	}
 	case OPF_STRING: {
 		auto text = CTEXT(node);
 		return LuaValue::createValue(_action.getLuaState(), text);
+	}
+	case OPF_POINT: {
+		auto wpt = find_matching_waypoint(CTEXT(node));
+		return LuaValue::createValue(_action.getLuaState(), l_Waypoint.Set(object_h(wpt->get_objnum())));
 	}
 	case OPF_SHIP_POINT:
 	case OPF_SHIP_WING:
 	case OPF_SHIP_WING_WHOLETEAM:
 	case OPF_SHIP_WING_SHIPONTEAM_POINT:
 	case OPF_SHIP_WING_POINT:
-	case OPF_POINT:
 	case OPF_SHIP_WING_POINT_OR_NONE: {
 		object_ship_wing_point_team oswpt;
 		eval_object_ship_wing_point_team(&oswpt, node);
@@ -244,14 +287,16 @@ luacpp::LuaValue LuaSEXP::sexpToLua(int node, int argnum, int parent_node) const
 	case OPF_SUBSYSTEM: {
 		auto name = CTEXT(node);
 
+		// if this is a subsystemname type, we want the name of a valid subsystem but not the subsystem itself
+		if (argtype.first == "subsystemname") {
+			return LuaValue::createValue(_action.getLuaState(), name);
+		}
+
 		//Use the parent node to get the index of the parameter we should
 		//look at to find the parent object
 		int index = get_dynamic_parameter_index(_name, argnum);
-
 		if (index < 0)
-			error_display(1, "Expected to find a dynamic lua parent parameter for node %i in operator %s but found nothing!",
-				argnum,
-				_name.c_str());
+			error_display(1, "Expected to find a dynamic lua parent parameter for node %i in operator %s but found nothing!", argnum, _name.c_str());
 
 		int this_node = parent_node;
 		for (int i = 0; i <= index; i++) {
@@ -260,13 +305,13 @@ luacpp::LuaValue LuaSEXP::sexpToLua(int node, int argnum, int parent_node) const
 
 		auto ship_entry = eval_ship(this_node);
 
-		if (!ship_entry || !ship_entry->has_shipp()) {
-			// Name is invalid
-			return LuaValue::createValue(_action.getLuaState(), l_Ship.Set(object_h()));
+		if (!ship_entry || !ship_entry->has_objp()) {
+			// Ship is not present in the mission (never arrived, destroyed, or departed)
+			return LuaValue::createValue(_action.getLuaState(), l_Subsystem.Set(ship_subsys_h()));
 		}
 
 		ship_subsys* ss = ship_get_subsys(ship_entry->shipp(), name);
-		
+
 		return LuaValue::createValue(_action.getLuaState(), l_Subsystem.Set(ship_subsys_h(ship_entry->objp(), ss)));
 	}
 	case OPF_DOCKER_POINT: {
@@ -290,7 +335,7 @@ luacpp::LuaValue LuaSEXP::sexpToLua(int node, int argnum, int parent_node) const
 		auto ship_entry = eval_ship(this_node);
 		if (!ship_entry || !ship_entry->has_shipp()) {
 			// Name is invalid
-			return LuaValue::createValue(_action.getLuaState(), l_Ship.Set(object_h()));
+			return LuaValue::createValue(_action.getLuaState(), l_Dockingbay.Set(dockingbay_h()));
 		}
 
 		auto docker_pm = model_get(Ship_info[ship_entry->shipp()->ship_info_index].model_num);
@@ -300,17 +345,17 @@ luacpp::LuaValue LuaSEXP::sexpToLua(int node, int argnum, int parent_node) const
   }
 	case OPF_ANY_HUD_GAUGE: {
 		auto name = CTEXT(node);
-		return LuaValue::createValue(_action.getLuaState(), l_HudGauge.Set(hud_get_gauge(name)));
+		return LuaValue::createValue(_action.getLuaState(), l_HudGauge.Set(hud_get_gauge(name, true)));
 	}
 	case OPF_EVENT_NAME: {
 		auto name = CTEXT(node);
-
-		int i;
-		for (i = 0; i < (int)Mission_events.size(); i++) {
-			if (!stricmp(Mission_events[i].name.c_str(), name))
-				break;
-			}
+		int i = mission_event_lookup(name);
 		return LuaValue::createValue(_action.getLuaState(), l_Event.Set(i));
+	}
+	case OPF_GOAL_NAME: {
+		auto name = CTEXT(node);
+		int i = mission_goal_lookup(name);
+		return LuaValue::createValue(_action.getLuaState(), l_Goal.Set(i));
 	}
 	case OPF_CHILD_LUA_ENUM: {
 		auto text = CTEXT(node);
@@ -331,11 +376,39 @@ luacpp::LuaValue LuaSEXP::sexpToLua(int node, int argnum, int parent_node) const
 			auto text = CTEXT(node);
 			return LuaValue::createValue(_action.getLuaState(), text);
 		} else {
-			UNREACHABLE(
-				"Unhandled argument type! Someone added an argument type but didn't add handling code to execute().");
+			Assertion(false,
+				"Unhandled argument type '%s'! Someone added an argument type but didn't add handling code to execute().", argtype.first.c_str());
 			return LuaValue::createNil(_action.getLuaState());
 		}
 	}
+}
+bool LuaSEXP::maybeExtractSexpSpecialRetVal(const luacpp::LuaValue& value, int& sexp_retval) {
+	// see if this return value is actually a SEXP_ enum
+	if (value.getValueType() == ValueType::USERDATA) {
+		try {
+			using namespace scripting::api;
+			enum_h enumeration;
+			value.getValue(l_Enum.Get(&enumeration));	// this might throw a LuaException
+			switch (enumeration.index) {
+				case LE_SEXP_TRUE:
+				case LE_SEXP_FALSE:
+				case LE_SEXP_KNOWN_FALSE:
+				case LE_SEXP_KNOWN_TRUE:
+				case LE_SEXP_UNKNOWN:
+				case LE_SEXP_NAN:
+				case LE_SEXP_NAN_FOREVER:
+				case LE_SEXP_CANT_EVAL:
+					sexp_retval = *enumeration.value;
+					return true;
+				default:
+					break;
+			}
+		} catch (const LuaException& le) {
+			// just ignore the exception because we follow a different code path if the conversion failed
+			SCP_UNUSED(le);
+		}
+	}
+	return false;
 }
 int LuaSEXP::getSexpReturnValue(const LuaValueList& retVals) const {
 	switch (_return_type) {
@@ -347,6 +420,10 @@ int LuaSEXP::getSexpReturnValue(const LuaValueList& retVals) const {
 					retVals.size());
 			return 0;
 		} else if (retVals[0].getValueType() != ValueType::NUMBER) {
+			int sexp_retval;
+			if (maybeExtractSexpSpecialRetVal(retVals[0], sexp_retval)) {
+				return sexp_retval;
+			}
 			Warning(LOCATION, "Wrong return type detected for Lua SEXP '%s', expected a number.", _name.c_str());
 			return 0;
 		} else {
@@ -360,6 +437,10 @@ int LuaSEXP::getSexpReturnValue(const LuaValueList& retVals) const {
 					retVals.size());
 			return SEXP_FALSE;
 		} else if (retVals[0].getValueType() != ValueType::BOOLEAN) {
+			int sexp_retval;
+			if (maybeExtractSexpSpecialRetVal(retVals[0], sexp_retval)) {
+				return sexp_retval;
+			}
 			Warning(LOCATION, "Wrong return type detected for Lua SEXP '%s', expected a boolean.", _name.c_str());
 			return SEXP_FALSE;
 		} else {
@@ -676,7 +757,7 @@ void LuaSEXP::parseTable() {
 				if (skip)
 					continue;
 
-				thisList.list.push_back(item);
+				thisList.list.push_back(std::move(item));
 			}
 
 			if (thisList.list.size() == 0) {
@@ -686,7 +767,7 @@ void LuaSEXP::parseTable() {
 
 			if (new_enum) {
 				type.second = increment_enum_list_id();
-				Dynamic_enums.push_back(thisList);
+				Dynamic_enums.push_back(std::move(thisList));
 			} else {
 				// Not an error but large mods may lose track of their enum names and I thought this would be helpful -Mjn
 				mprintf(("Found previously existing Lua Enum '%s'. Using that for sexp '%s'!\n",
@@ -695,31 +776,25 @@ void LuaSEXP::parseTable() {
 			}
 
 		}
-		bool parent_required = false;
-		for (int i = 0; i < (int)parent_parameter_required.size(); i++) {
-			if (type.first == parent_parameter_required[i]) {
-				parent_required = true;
-				break;
-			}
 
+		bool parent_required = util::isStringOneOf(type.first, parent_parameter_required);
+
+		// parse this even if this parameter doesn't need a parent, and we'll validate that next
+		int parent_param_index = -1;
+		if (optional_string("+Parent Parameter Index:")) {
+			stuff_int(&parent_param_index);
+			parent_param_index--;
 		}
+		if (parent_param_index >= (param_index + 1)) {
+			error_display(1,
+				"Parent Parameter Index '%i' cannot be greater or equal to %i (the current parameter index)!\n",
+				parent_param_index,
+				param_index + 1);
+		}
+
 		if (parent_required)
 		{
-			int this_index = -1;
-			
-			if (optional_string("+Parent Parameter Index:")) {
-				stuff_int(&this_index);
-				this_index--;
-			}
-
-			if (this_index >= (param_index + 1)) {
-				error_display(1,
-					"Parent Parameter Index '%i' cannot be greater or equal to %i (the current parameter index)!\n",
-					this_index,
-					param_index + 1);
-			}
-			
-			std::pair<int, int> param_map(param_index, this_index);
+			std::pair<int, int> param_map(param_index, parent_param_index);
 
 			// check if this operator already has an entry for dynamic parameters
 			int dyn_index = -1;
@@ -736,23 +811,36 @@ void LuaSEXP::parseTable() {
 				dyn_param.operator_name = _name;
 				dyn_param.parameter_map.push_back(param_map);
 
-				Dynamic_parameters.push_back(dyn_param);
+				Dynamic_parameters.push_back(std::move(dyn_param));
 			}
-
+		}
+		else if (parent_param_index >= 0)
+		{
+			SCP_string msg = "Parent Parameter Index field was specified in SEXP '";
+			msg += _name;
+			msg += "' for a parameter type '";
+			msg += type.first;
+			msg += "' that does not need a parent!  Parameter types requiring parents are:";
+			for (const auto &param: parent_parameter_required)
+			{
+				msg += "\n\t";
+				msg += param;
+			}
+			error_display(1, "%s", msg.c_str());
 		}
 
 		if (type_str == "child_enum") {
 			if (optional_string("+Suffix:")) {
 				SCP_string suffix;
 				stuff_string(suffix, F_NAME);
-				Dynamic_enum_suffixes.push_back({_name, param_index, suffix});
+				Dynamic_enum_suffixes.push_back({_name, param_index, std::move(suffix)});
 			}
 		}
 
 		if (variable_arg_part) {
-			_varargs_type_pattern.push_back(type);
+			_varargs_type_pattern.push_back(std::move(type));
 		} else {
-			_argument_types.push_back(type);
+			_argument_types.push_back(std::move(type));
 		}
 
 		if (optional_string("$Repeat")) {

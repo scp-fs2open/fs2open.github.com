@@ -3,6 +3,8 @@
 #include "globalincs/pstypes.h"
 #include "globalincs/flagset.h"
 #include "graphics/2d.h"
+#include "graphics/rtao.h"
+#include "graphics/shadows.h"
 #include "lighting/lighting_profiles.h"
 #include "camera/camera.h"
 #include "cmdline/cmdline.h"
@@ -10,6 +12,7 @@
 #include "globalincs/systemvars.h"
 #include "starfield/starfield.h"
 #include "graphics/light.h"
+#include "graphics/post_processing.h"
 #include "globalincs/alphacolors.h"
 
 FLAG_LIST(LabRenderFlag) {
@@ -36,6 +39,8 @@ FLAG_LIST(LabRenderFlag) {
 	ShowEmissiveLighting,
 	ShowAfterburners,
 	TimeStopped,
+	NoParticles,
+	UseOrthographicProjection,
 
 	NUM_VALUES
 };
@@ -98,6 +103,7 @@ public:
 		Viewer_mode |= VM_FREECAMERA;
 
 		Motion_debris_override = true;
+		Lightshafts_override = false;
 		Num_stars = 0;
 
 		gr_set_clear_color(0, 0, 0);
@@ -120,6 +126,72 @@ public:
 		Motion_debris_override = false;
 	}
 
+	// Session-only override, same as setAAMode -- does not touch the persisted
+	// Shadow Method option. Only meaningful when the caller has already checked
+	// gr_is_capable(CAPABILITY_RAYTRACED_SHADOWS).
+	static void setShadowRenderMethod(ShadowRenderMethod method) {
+		Shadow_render_method = method;
+	}
+
+	// Session-only override, same as setShadowRenderMethod -- does not touch the
+	// persisted Raytraced Shadow Quality option. Safe to change at any time: the
+	// only thing it gates is whether local lights are picked as shadow casters
+	// while filling the light uniforms, which happens fresh every frame, so
+	// nothing has to be rebuilt for the switch to take effect.
+	static void setRtShadowQuality(RTShadowQuality quality) {
+		Rt_shadow_quality = quality;
+	}
+
+	// Session-only override, same as setShadowRenderMethod -- does not touch the
+	// persisted Max Raytraced Shadow Lights option.
+	static void setMaxRtShadowLights(int count) {
+		Max_rt_shadow_lights = count;
+	}
+
+	// Session-only override, same as setMaxRtShadowLights -- does not touch the persisted
+	// Max Raytraced Local Shadow Lights option. Only consulted at RTShadowQuality::High.
+	static void setMaxRtShadowLocalLights(int count) {
+		Max_rt_shadow_local_lights = count;
+	}
+
+	// Session-only overrides, same as setMaxRtShadowLights -- do not touch the
+	// persisted Min/Max Raytraced Shadow Bias options. See Rt_shadow_bias_min/max
+	// in shadows.h.
+	static void setRtShadowBiasMin(float bias) {
+		Rt_shadow_bias_min = bias;
+	}
+
+	static void setRtShadowBiasMax(float bias) {
+		Rt_shadow_bias_max = bias;
+	}
+
+	// Ray count normally follows Shadow_quality (see shadows_rt_sample_count()), which is
+	// fixed at startup because the shadow map is sized then. The ray count isn't, so the
+	// lab can sweep it live through this session-only override. See
+	// Rt_shadow_samples_override in shadows.h.
+	static void setRtShadowSamples(int samples) {
+		Rt_shadow_samples_override = samples;
+	}
+
+	// Session-only override of every sun's $SunAngularSize (degrees of apparent
+	// diameter); pass a negative value to return to the stars.tbl values. See
+	// Sun_angular_size_override in starfield.h.
+	static void setSunAngularSizeOverride(float degrees) {
+		Sun_angular_size_override = degrees;
+	}
+
+	// Session-only override, same as setRtShadowSamples -- does not touch the
+	// persisted Raytraced Ambient Occlusion option. See Rtao_samples in rtao.h.
+	static void setRtaoSamples(int samples) {
+		Rtao_samples = samples;
+	}
+
+	// Session-only override, same as setRtaoSamples -- does not touch the persisted
+	// Shadow Contact Hardening option. See Shadow_contact_hardening_enabled in shadows.h.
+	static void setShadowContactHardening(bool enabled) {
+		Shadow_contact_hardening_enabled = enabled;
+	}
+
 	static void setTonemapper(ltp::TonemapperAlgorithm mode) {
 		ltp::lab_set_tonemapper(mode);
 	}
@@ -127,24 +199,33 @@ public:
 	void useNextTeamColorPreset() {
 		if (!Team_Colors.empty()) {
 			auto color_itr = Team_Colors.find(currentTeamColor);
+			auto penultimate = Team_Colors.end();
+			penultimate--;
 
-			if (color_itr == Team_Colors.begin()) {
-				color_itr = --Team_Colors.end();
-				currentTeamColor = color_itr->first;
+			if (color_itr == Team_Colors.end()) {	// not found
+				color_itr = Team_Colors.begin();
+			} else if (color_itr == penultimate) {
+				color_itr = Team_Colors.begin();
 			} else {
-				--color_itr;
-				currentTeamColor = color_itr->first;
+				color_itr++;
 			}
+			currentTeamColor = color_itr->first;
 		}
 	}
 
 	void usePreviousTeamColorPreset() {
 		if (!Team_Colors.empty()) {
 			auto color_itr = Team_Colors.find(currentTeamColor);
+			auto penultimate = Team_Colors.end();
+			penultimate--;
 
-			++color_itr;
-			if (color_itr == Team_Colors.end())
+			if (color_itr == Team_Colors.end()) {	// not found
 				color_itr = Team_Colors.begin();
+			} else if (color_itr == Team_Colors.begin()) {
+				color_itr = penultimate;
+			} else {
+				color_itr--;
+			}
 			currentTeamColor = color_itr->first;
 		}
 	}
@@ -158,9 +239,11 @@ public:
 		return currentTeamColor;
 	}
 
-	void resetView() {}
+	void resetView();
 
 	void setRenderFlag(LabRenderFlag flag, bool value) { renderFlags.set(flag, value); }
+	void setShowOrientationWidget(bool value) { showOrientationWidget = value; }
+	bool getShowOrientationWidget() const { return showOrientationWidget; }
 
 	static float setAmbientFactor(float factor) { 
 		ltp::lab_set_ambient(factor);
@@ -216,6 +299,7 @@ private:
 	SCP_string currentTeamColor;
 
 	std::unique_ptr<LabCamera> labCamera;
+	bool showOrientationWidget = true;
 
 	float cameraDistance;
 

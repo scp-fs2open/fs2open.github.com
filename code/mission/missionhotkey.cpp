@@ -26,7 +26,6 @@
 #include "mod_table/mod_table.h"
 #include "object/object.h"
 #include "parse/parselo.h"
-#include "playerman/player.h"
 #include "ship/ship.h"
 #include "sound/audiostr.h"
 #include "ui/ui.h"
@@ -34,7 +33,7 @@
 #include "weapon/weapon.h"
 
 
-static int Key_sets[MAX_KEYED_TARGETS] = {
+int Key_sets[MAX_KEYED_TARGETS] = {
 	KEY_F5,
 	KEY_F6,
 	KEY_F7,
@@ -506,6 +505,12 @@ int get_ship_hotkeys(int n)
 	return Hotkey_bits[Hotkey_lines[n].index];
 }
 
+void hotkey_lines_reset_all() {
+	for (auto& line : Hotkey_lines) {
+		line = hotkey_line();
+	}
+}
+
 // add a line of hotkey smuck to end of list
 int hotkey_line_add(const char *text, HotkeyLineType type, int index, int y)
 {
@@ -630,7 +635,6 @@ int hotkey_build_team_listing(int enemy_team_mask, int y, bool list_enemies)
 
 	for (int i=0; i<Num_wings; i++) {
 		bool add_it;
-		char wing_name[NAME_LENGTH];
 
 		// the wing has to be valid
 		if (Wings[i].current_count && Wings[i].ship_index[Wings[i].special_ship] >= 0) {
@@ -672,8 +676,7 @@ int hotkey_build_team_listing(int enemy_team_mask, int y, bool list_enemies)
 			if ( j < Wings[i].current_count )
 				continue;
 
-			strcpy_s(wing_name, Wings[i].name);
-			end_string_at_first_hash_symbol(wing_name);
+			auto wing_name = Wings[i].get_display_name();
 
 			int z = hotkey_line_add_sorted(wing_name, HotkeyLineType::WING, i, start);
 			if (Wings[i].flags[Ship::Wing_Flags::Expanded]) {
@@ -1014,6 +1017,7 @@ void mission_hotkey_init()
 
 	Scroll_offset = 0;
 	Selected_line = 1;
+	hotkey_lines_reset_all();
 	hotkey_build_listing();
 }
 
@@ -1217,7 +1221,7 @@ void mission_hotkey_do_frame(float  /*frametime*/)
 
 	font::set_font(font::FONT1);
 	int line = Scroll_offset;
-	while (hotkey_line_query_visible(line)) {
+	while (hotkey_line_query_visible(line) && (line - Scroll_offset < LIST_BUTTONS_MAX)) {
 		//int z = Hotkey_lines[line].index;
 		int y = Hotkey_list_coords[gr_screen.res][1] + Hotkey_lines[line].y - Hotkey_lines[Scroll_offset].y;
 		int hotkeys = 0;

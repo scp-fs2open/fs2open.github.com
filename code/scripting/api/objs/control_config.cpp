@@ -52,18 +52,19 @@ ADE_VIRTVAR(Name, l_Preset, nullptr, "The name of the preset", "string", "The na
 
 ADE_FUNC(clonePreset,
 	l_Preset,
-	"string Name",
+	"string Name, [boolean overwrite]",
 	"Clones the preset into a new preset with the specified name. Sets it as the active preset",
 	"boolean",
 	"Returns true if successful, false otherwise")
 {
 	preset_h current;
-	const char* newName;
-	if (!ade_get_args(L, "os", l_Preset.Get(&current), &newName)) {
+	const char* newName = nullptr;
+	bool overwrite = false;
+	if (!ade_get_args(L, "os|b", l_Preset.Get(&current), &newName, &overwrite)) {
 		return ADE_RETURN_FALSE;
 	}
 
-	return ade_set_args(L, "b", control_config_clone_preset(*current.getPreset(), newName));
+	return ade_set_args(L, "b", control_config_clone_preset(*current.getPreset(), newName, overwrite));
 }
 
 ADE_FUNC(deletePreset,
@@ -139,7 +140,7 @@ ADE_FUNC(isBindInverted,
 	"True if inverted, false otherwise. False if the bind is not an axis.")
 {
 	control_h current;
-	int item;
+	int item = 0;
 	if (!ade_get_args(L, "oi", l_Control.Get(&current), &item)) {
 		return ADE_RETURN_NIL;
 	}
@@ -300,7 +301,7 @@ ADE_VIRTVAR(Conflicted,
 	l_Control,
 	nullptr,
 	"Whether or not the bound control has a conflict.",
-	"boolean",
+	"string",
 	"Returns the conflict string if true, nil otherwise")
 {
 	control_h current;
@@ -312,8 +313,7 @@ ADE_VIRTVAR(Conflicted,
 		LuaError(L, "This property is read only.");
 	}
 
-	if (!current.getControl()->is_axis() &&
-		((current.getConflict()->first >= 0) || (current.getConflict()->second >= 0))) {
+	if ((current.getConflict()->first >= 0) || (current.getConflict()->second >= 0)) {
 		int i = current.getConflict()->first;
 		if (i < 0) {
 			i = current.getConflict()->second;
@@ -344,7 +344,7 @@ ADE_FUNC(detectKeypress,
 	"1 if successful or ESC was pressed, 0 otherwise. Returns -1 if the keypress is invalid")
 {
 	control_h current;
-	int item;
+	int item = 0;
 	if (!ade_get_args(L, "oi", l_Control.Get(&current), &item)) {
 		return ADE_RETURN_FALSE;
 	}
@@ -362,7 +362,7 @@ ADE_FUNC(clearBind,
 	"Returns true if successful, false otherwise")
 {
 	control_h current;
-	int item;
+	int item = 0;
 	if (!ade_get_args(L, "oi", l_Control.Get(&current), &item)) {
 		return ADE_RETURN_FALSE;
 	}
@@ -432,7 +432,7 @@ ADE_FUNC(toggleInverted,
 	"Returns true if successful, false otherwise")
 {
 	control_h current;
-	int item;
+	int item = 0;
 	if (!ade_get_args(L, "oi", l_Control.Get(&current), &item)) {
 		return ADE_RETURN_FALSE;
 	}

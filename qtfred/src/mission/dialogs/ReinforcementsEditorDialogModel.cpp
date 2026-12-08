@@ -2,9 +2,7 @@
 #include "ship/ship.h"
 #include <algorithm>
 
-namespace fso {
-namespace fred {
-namespace dialogs {
+namespace fso::fred::dialogs {
 
 ReinforcementsDialogModel::ReinforcementsDialogModel(QObject* parent, EditorViewport* viewport)
 	: AbstractDialogModel(parent, viewport)
@@ -14,8 +12,8 @@ ReinforcementsDialogModel::ReinforcementsDialogModel(QObject* parent, EditorView
 
 void ReinforcementsDialogModel::initializeData()
 {
-	for (int i = 0; i < Num_reinforcements; i++) {
-		_reinforcementList.emplace_back(Reinforcements[i].name, Reinforcements[i].uses, Reinforcements[i].arrival_delay);
+	for (const auto &r : Reinforcements) {
+		_reinforcementList.emplace_back(r.name, r.uses, r.arrival_delay);
 	}
 
 	// add the wings to the model's internal storage
@@ -38,6 +36,9 @@ void ReinforcementsDialogModel::initializeData()
 			continue;
 		}
 
+		// wings can have a use count.
+		_useCountEnabled.emplace_back(currentWing.name);
+
 		bool found = false;
 
 		for (auto& reinforcement : _reinforcementList) {
@@ -48,7 +49,7 @@ void ReinforcementsDialogModel::initializeData()
 		}
 
 		if (!found) {
-			_shipWingPool.push_back(currentWing.name);
+			_shipWingPool.emplace_back(currentWing.name);
 		}
 	}
 
@@ -75,32 +76,21 @@ void ReinforcementsDialogModel::initializeData()
 
 	_selectedReinforcements.clear();
 	_selectedReinforcementIndices.clear();
-	_numberLineEditUpdateRequired = true;
-	_listUpdateRequired = true;
-	modelChanged();
+	_modified = false;
 }
 
 bool ReinforcementsDialogModel::apply() 
 {
-	Num_reinforcements = static_cast<int>(_reinforcementList.size());
-
-	int i = 0;
-
 	// Properly set all reinforcement info.
+	Reinforcements.clear();
 	for (auto& modelReinforcement : _reinforcementList) {
-		strcpy_s(Reinforcements[i].name, std::get<0>(modelReinforcement).c_str());
-		Reinforcements[i].uses = std::get<1>(modelReinforcement);
-		Reinforcements[i].arrival_delay = std::get<2>(modelReinforcement);
-		Reinforcements[i].type = 0;
-		memset( Reinforcements[i].no_messages, 0, MAX_REINFORCEMENT_MESSAGES * NAME_LENGTH );
-		memset( Reinforcements[i].yes_messages, 0, MAX_REINFORCEMENT_MESSAGES * NAME_LENGTH );
-
-		i++;
+		reinforcements reinforcement(std::get<0>(modelReinforcement).c_str());
+		reinforcement.uses = std::get<1>(modelReinforcement);
+		reinforcement.arrival_delay = std::get<2>(modelReinforcement);
+		Reinforcements.push_back(std::move(reinforcement));
 	}
 
 	_shipWingPool.clear();
-	_numberLineEditUpdateRequired = false;
-	_listUpdateRequired = false;
 	_selectedReinforcementIndices.clear();
 
 	return true;
@@ -111,18 +101,6 @@ void ReinforcementsDialogModel::reject()
 	_shipWingPool.clear();
 	_reinforcementList.clear();
 	_selectedReinforcementIndices.clear();
-	_numberLineEditUpdateRequired = false;
-	_listUpdateRequired = false;
-}
-
-bool ReinforcementsDialogModel::numberLineEditUpdateRequired()
-{
-	return _numberLineEditUpdateRequired;
-}
-
-bool ReinforcementsDialogModel::listUpdateRequired()
-{
-	return _listUpdateRequired;
 }
 
 void ReinforcementsDialogModel::addToReinforcements(const SCP_vector<SCP_string>& namesIn)
@@ -139,14 +117,7 @@ void ReinforcementsDialogModel::addToReinforcements(const SCP_vector<SCP_string>
 		}
 	}
 
-	while (_reinforcementList.size() > MAX_REINFORCEMENTS) {
-		_shipWingPool.push_back(std::get<0>(_reinforcementList.back()));
-		_reinforcementList.pop_back();
-	}
-
-	_listUpdateRequired = true;
-	_numberLineEditUpdateRequired = true;
-	modelChanged();
+	set_modified();
 }
 
 void ReinforcementsDialogModel::removeFromReinforcements(const SCP_vector<SCP_string>& namesIn) 
@@ -166,10 +137,7 @@ void ReinforcementsDialogModel::removeFromReinforcements(const SCP_vector<SCP_st
 
 	_selectedReinforcements.clear();
 	updateSelectedIndices();
-
-	_listUpdateRequired = true;
-	_numberLineEditUpdateRequired = true;
-	modelChanged();
+	set_modified();
 }
 
 // remember to call this and getReinforcementList together
@@ -181,8 +149,6 @@ SCP_vector<SCP_string> ReinforcementsDialogModel::getShipPoolList()
 // remember to call this and getShipPoolList together
 SCP_vector<SCP_string> ReinforcementsDialogModel::getReinforcementList()
 {
-	_listUpdateRequired = false;
-
 	SCP_vector<SCP_string> list;
 
 	for (auto& currentReinforcement : _reinforcementList)
@@ -213,6 +179,11 @@ int ReinforcementsDialogModel::getUseCount()
 	}
 
 	return current;
+}
+
+bool ReinforcementsDialogModel::getUseCountEnabled(const SCP_string& name) 
+{
+	return std::find(_useCountEnabled.begin(), _useCountEnabled.end(), name) != _useCountEnabled.end();
 }
 
 int ReinforcementsDialogModel::getBeforeArrivalDelay()
@@ -248,15 +219,28 @@ void ReinforcementsDialogModel::selectReinforcement(const SCP_vector<SCP_string>
 
 	Assertion(namesIn.size() == _selectedReinforcementIndices.size(), "%d vs %d", static_cast<int>(namesIn.size()), static_cast<int>(_selectedReinforcementIndices.size()));
 
-	_numberLineEditUpdateRequired = true;
-	modelChanged();
+	set_modified();
 }
 
 void ReinforcementsDialogModel::setUseCount(int count) 
 {
-	for (auto& reinforcement : _selectedReinforcementIndices) {
-		std::get<1>(_reinforcementList[reinforcement]) = count;
+	if (_selectedReinforcementIndices.empty())
+		return;
+
+	for (int idx : _selectedReinforcementIndices) {
+		if (idx < 0 || idx >= static_cast<int>(_reinforcementList.size()))
+			continue;
+
+		auto& tup = _reinforcementList[idx];
+		const SCP_string& name = std::get<0>(tup);
+
+		if (!getUseCountEnabled(name))
+			continue;
+
+		std::get<1>(tup) = count;
 	}
+
+	set_modified();
 }
 
 void ReinforcementsDialogModel::setBeforeArrivalDelay(int delay) 
@@ -264,6 +248,7 @@ void ReinforcementsDialogModel::setBeforeArrivalDelay(int delay)
 	for (auto& reinforcement : _selectedReinforcementIndices) {
 		std::get<2>(_reinforcementList[reinforcement]) = delay;
 	}
+	set_modified();
 }
 
 void ReinforcementsDialogModel::moveReinforcementsUp()
@@ -282,8 +267,7 @@ void ReinforcementsDialogModel::moveReinforcementsUp()
 
 	if (updatedRequired) {
 		updateSelectedIndices();
-		_listUpdateRequired = true;
-		modelChanged();
+		set_modified();
 	}
 }
 
@@ -301,8 +285,7 @@ void ReinforcementsDialogModel::moveReinforcementsDown()
 
 	if (updatedRequired) {
 		updateSelectedIndices();
-		_listUpdateRequired = true;
-		modelChanged();
+		set_modified();
 	}
 }
 
@@ -325,6 +308,4 @@ void ReinforcementsDialogModel::updateSelectedIndices()
 	std::sort(_selectedReinforcementIndices.begin(), _selectedReinforcementIndices.end());
 }
 
-}
-}
-}
+} // namespace fso::fred::dialogs

@@ -12,6 +12,7 @@
 #include "gamesequence/gamesequence.h"
 #include "controlconfig/controlsconfig.h"
 #include "headtracking/headtracking.h"
+#include "playerman/player.h"
 
 extern int mouse_inited;
 
@@ -74,9 +75,8 @@ ADE_FUNC(getMouseY, l_Mouse, nullptr, "Gets Mouse Y pos", "number", "Mouse y pos
 
 ADE_FUNC(isMouseButtonDown,
 	l_Mouse,
-	"enumeration buttonCheck1 /* MOUSE_*_BUTTON */, [ enumeration buttonCheck2 /* MOUSE_*_BUTTON */, enumeration "
-	"buttonCheck3 /* MOUSE_*_BUTTON */ ]",
-	"Returns whether the specified mouse buttons are up or down",
+	"enumeration buttonCheck1 /* MOUSE_* */, [enumeration buttonCheck2 /* MOUSE_* */, enumeration buttonCheck3 /* MOUSE_* */]",
+	"Returns whether the specified MOUSE_* buttons are up or down",
 	"boolean",
 	"Whether specified mouse buttons are down, or false if mouse is not initialized yet")
 {
@@ -114,8 +114,8 @@ ADE_FUNC(isMouseButtonDown,
 
 ADE_FUNC(mouseButtonDownCount,
 	l_Mouse,
-	"enumeration buttonCheck /* any one of MOUSE_LEFT_BUTTON, MOUSE_RIGHT_BUTTON, MOUSE_MIDDLE_BUTTON, MOUSE_X1_BUTTON, MOUSE_X2_BUTTON */, [ boolean reset_count ]",
-	"Returns the pressed count of the specified button.  The count is then reset, unless reset_count (which defaults to true) is false.",
+	"enumeration buttonCheck /* MOUSE_* */, [boolean reset_count]",
+	"Returns the pressed count of the specified MOUSE_* button.  The count is then reset, unless reset_count (which defaults to true) is false.",
 	"number",
 	"The number of frames this button has been pressed, or -1 if the mouse has not been initialized")
 {
@@ -174,7 +174,7 @@ ADE_FUNC(flushMouse,
 
 static int AxisActionInverted_sub(int AxisAction, int ordinal, lua_State* L)
 {
-	bool b;
+	bool b = false;
 	if (!ade_get_args(L, "*|b", &b))
 		return ade_set_error(L, "b", false);
 
@@ -188,7 +188,7 @@ static int AxisActionInverted_sub(int AxisAction, int ordinal, lua_State* L)
 		bind = &Control_config[AxisAction].second;
 	else
 	{
-		UNREACHABLE("Currently only primary and secondary bindings are supported!");
+		Assertion(false, "Currently only primary and secondary bindings are supported!");
 		return ADE_RETURN_NIL;
 	}
 
@@ -314,6 +314,105 @@ ADE_FUNC(AxisInverted, l_Mouse, "number cid, number axis, boolean inverted", "Ge
 		return ADE_RETURN_FALSE;
 }
 
+ADE_VIRTVAR(FlightCursorMode, l_Mouse, "enumeration /* FLIGHTMODE_* */", "Flight Mode; uses FLIGHTMODE_* enumerations.", "enumeration", "Current flight cursor mode as a FLIGHTMODE_* enumeration")
+{
+	enum_h flightmode_arg;
+
+	if (!ade_get_args(L, "*|o", l_Enum.Get(&flightmode_arg))) {
+		return ade_set_error(L, "o", l_Enum.Set(enum_h()));
+	}
+
+	if (ADE_SETTING_VAR && flightmode_arg.isValid()) {
+		switch (flightmode_arg.index) {
+		case LE_FLIGHTMODE_FLIGHTCURSOR:
+			Player_flight_mode = FlightMode::FlightCursor;
+			break;
+		case LE_FLIGHTMODE_SHIPLOCKED:
+			Player_flight_mode = FlightMode::ShipLocked;
+			break;
+		default:
+			Warning(LOCATION, "Invalid flight mode index %d in io.FlightCursorMode", flightmode_arg.index);
+			break;
+		}
+	}
+
+	switch (Player_flight_mode) {
+	case FlightMode::FlightCursor:
+		return ade_set_args(L, "o", l_Enum.Set(enum_h(LE_FLIGHTMODE_FLIGHTCURSOR)));
+	case FlightMode::ShipLocked:
+		return ade_set_args(L, "o", l_Enum.Set(enum_h(LE_FLIGHTMODE_SHIPLOCKED)));
+	default:
+		return ade_set_error(L, "o", l_Enum.Set(enum_h()));
+	}
+
+}
+
+ADE_VIRTVAR(FlightCursorExtent, l_Mouse, "number angle", "How far from the center the cursor can go.", "number", "Flight cursor extent in radians")
+{
+	float extent_angle = 0.0f;
+
+	if (ADE_SETTING_VAR && ade_get_args(L, "*f", &extent_angle))
+	{
+		Flight_cursor_extent = extent_angle;
+	}
+
+	return ade_set_args(L, "f", Flight_cursor_extent);
+}
+
+ADE_VIRTVAR(FlightCursorDeadzone, l_Mouse, "number angle", "How far from the center the cursor needs to go before registering.", "number", "Flight cursor deadzone in radians")
+{
+	float deadzone_angle = 0.0f;
+
+	if (ADE_SETTING_VAR && ade_get_args(L, "*f", &deadzone_angle))
+	{
+		Flight_cursor_deadzone = deadzone_angle;
+	}
+
+	return ade_set_args(L, "f", Flight_cursor_deadzone);
+}
+
+ADE_VIRTVAR(FlightCursorPitch, l_Mouse, "number", "Flight cursor pitch value", "number", "Flight cursor pitch value")
+{
+	float val_pitch = 0.0f;
+
+	if (ADE_SETTING_VAR && ade_get_args(L, "*f", &val_pitch)) {
+		Player_flight_cursor.p = val_pitch;
+	}
+
+	return ade_set_args(L, "f", Player_flight_cursor.p);
+}
+
+ADE_VIRTVAR(FlightCursorHeading, l_Mouse, "number", "Flight cursor heading value", "number", "Flight cursor heading value")
+{
+	float val_heading = 0.0f;
+
+	if (ADE_SETTING_VAR && ade_get_args(L, "*f", &val_heading)) {
+		Player_flight_cursor.h = val_heading;
+	}
+
+	return ade_set_args(L, "f", Player_flight_cursor.h);
+}
+
+ADE_FUNC(resetFlightCursor, l_Mouse, nullptr, "Resets flight cursor position to the center of the screen.", nullptr, nullptr)
+{
+	SCP_UNUSED(L);
+	Player_flight_cursor.p = 0.0f;
+	Player_flight_cursor.h = 0.0f;
+
+	return ADE_RETURN_NIL;
+}
+
+ADE_VIRTVAR(FlightCursorSensitivity, l_Mouse, "number", "Flight cursor movement sensitivity multiplier", "number", "Flight cursor sensitivity multiplier")
+{
+	float val_sens = 0.0f;
+
+	if (ADE_SETTING_VAR && ade_get_args(L, "*f", &val_sens)) {
+		Player_flight_cursor_sensitivity = val_sens;
+	}
+
+	return ade_set_args(L, "f", Player_flight_cursor_sensitivity);
+}
+
 ADE_FUNC(setCursorImage, l_Mouse, "string filename", "Sets mouse cursor image, and allows you to lock/unlock the image. (A locked cursor may only be changed with the unlock parameter)", "boolean", "true if successful, false otherwise")
 {
 	using namespace io::mouse;
@@ -364,7 +463,7 @@ ADE_FUNC(forceMousePosition, l_Mouse, "number x, number y", "function to force m
 	if(!Gr_inited)
 		return ADE_RETURN_FALSE;
 
-	int x, y;
+	int x = 0, y = 0;
 	if (!(ade_get_args(L, "ii", &x, &y)))
 		return ADE_RETURN_FALSE;
 

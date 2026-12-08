@@ -1,15 +1,20 @@
 #include "freespace.h"
+#include "asteroid/asteroid.h"
 #include "globalincs/vmallocator.h"
 #include "graphics/2d.h"
 #include "graphics/light.h"
+#include "graphics/matrix.h"
 #include "lab/labv2_internal.h"
 #include "lab/renderer/lab_renderer.h"
 #include "lighting/lighting_profiles.h"
 #include "math/bitarray.h"
+#include "model/modelrender.h"
 #include "nebula/neb.h"
 #include "parse/parselo.h"
+#include "particle/particle.h"
 #include "starfield/starfield.h"
 #include "starfield/nebula.h"
+#include "prop/prop.h"
 
 #include "missionui/missionscreencommon.h"
 #include "tracing/tracing.h"
@@ -30,10 +35,11 @@ void LabRenderer::onFrame(float frametime) {
 
 		// print out the current pof filename, to help with... something
 		if (strlen(getLabManager()->ModelFilename.c_str())) {
-			gr_get_string_size(&w, &h, getLabManager()->ModelFilename.c_str());
+			SCP_string lab_text = "POF File: " + getLabManager()->ModelFilename + " Detail Level: " + std::to_string(Lab_object_detail_level);
+			gr_get_string_size(&w, &h, lab_text.c_str());
 			gr_set_color_fast(&Color_white);
-			gr_string(gr_screen.center_offset_x + gr_screen.center_w - w,
-				gr_screen.center_offset_y + gr_screen.center_h - h, getLabManager()->ModelFilename.c_str(), GR_RESIZE_NONE);
+			gr_string(gr_screen.center_offset_x + gr_screen.center_w - w - 20, // add a little padding to the right
+				gr_screen.center_offset_y + gr_screen.center_h - h, lab_text.c_str(), GR_RESIZE_NONE);
 		}
 	}
 
@@ -56,6 +62,12 @@ void LabRenderer::resetGraphicsSettings(gfx_options settings) {
 	Gr_aa_mode = settings.aa_mode;
 }
 
+void LabRenderer::resetView()
+{
+	getLabManager()->CurrentOrientation = vmd_identity_matrix;
+	labCamera->resetView();
+}
+
 void LabRenderer::renderModel(float frametime) {
 	GR_DEBUG_SCOPE("Lab Render Model");
 
@@ -73,7 +85,10 @@ void LabRenderer::renderModel(float frametime) {
 
 	object* obj = &Objects[getLabManager()->CurrentObject];
 
-	obj->pos = getLabManager()->CurrentPosition;
+	// Ships && Objects stay put. Weapons are allowed to move so particle effects look correct
+	if (obj->type == OBJ_SHIP || obj->type == OBJ_ASTEROID) {
+		obj->pos = getLabManager()->CurrentPosition;
+	}
 	obj->orient = getLabManager()->CurrentOrientation;
 
 	Envmap_override = renderFlags[LabRenderFlag::NoEnvMap];
@@ -95,6 +110,7 @@ void LabRenderer::renderModel(float frametime) {
 		Ships[obj->instance].flags.set(Ship::Ship_Flags::Render_without_miscmap, renderFlags[LabRenderFlag::NoMiscMap]);
 		Ships[obj->instance].flags.set(Ship::Ship_Flags::Render_without_weapons, !renderFlags[LabRenderFlag::ShowWeapons]);
 		Ships[obj->instance].flags.set(Ship::Ship_Flags::Render_without_ambientmap, renderFlags[LabRenderFlag::NoAOMap]);
+		Ships[obj->instance].flags.set(Ship::Ship_Flags::No_insignias, !renderFlags[LabRenderFlag::ShowInsignia]);
 
 		Ships[obj->instance].team_name = currentTeamColor;
 
@@ -106,6 +122,63 @@ void LabRenderer::renderModel(float frametime) {
 		}
 	}
 
+	if (obj->type == OBJ_PROP) {
+		prop* propp = prop_id_lookup(obj->instance);
+		propp->flags.set(Prop::Prop_Flags::Draw_as_wireframe, renderFlags[LabRenderFlag::ShowWireframe]);
+		propp->flags.set(Prop::Prop_Flags::Render_full_detail, renderFlags[LabRenderFlag::ShowFullDetail]);
+		propp->flags.set(Prop::Prop_Flags::Render_without_light,
+			renderFlags[LabRenderFlag::NoLighting] || currentMissionBackground == LAB_MISSION_NONE_STRING);
+		propp->flags.set(Prop::Prop_Flags::Render_without_diffuse, renderFlags[LabRenderFlag::NoDiffuseMap]);
+		propp->flags.set(Prop::Prop_Flags::Render_without_glowmap, renderFlags[LabRenderFlag::NoGlowMap]);
+		propp->flags.set(Prop::Prop_Flags::Render_without_normalmap, renderFlags[LabRenderFlag::NoNormalMap]);
+		propp->flags.set(Prop::Prop_Flags::Render_without_specmap, renderFlags[LabRenderFlag::NoSpecularMap]);
+		propp->flags.set(Prop::Prop_Flags::Render_without_reflectmap, renderFlags[LabRenderFlag::NoReflectMap]);
+		propp->flags.set(Prop::Prop_Flags::Render_without_heightmap, renderFlags[LabRenderFlag::NoHeightMap]);
+		propp->flags.set(Prop::Prop_Flags::Render_without_ambientmap, renderFlags[LabRenderFlag::NoAOMap]);
+	}
+
+	if (obj->type == OBJ_WEAPON) {
+		Weapons[obj->instance].weapon_flags.set(Weapon::Weapon_Flags::Draw_as_wireframe, renderFlags[LabRenderFlag::ShowWireframe]);
+		Weapons[obj->instance].weapon_flags.set(Weapon::Weapon_Flags::Render_full_detail, renderFlags[LabRenderFlag::ShowFullDetail]);
+		Weapons[obj->instance].weapon_flags.set(Weapon::Weapon_Flags::Render_without_light,
+			renderFlags[LabRenderFlag::NoLighting] || currentMissionBackground == LAB_MISSION_NONE_STRING);
+		Weapons[obj->instance].weapon_flags.set(Weapon::Weapon_Flags::Render_without_diffuse, renderFlags[LabRenderFlag::NoDiffuseMap]);
+		Weapons[obj->instance].weapon_flags.set(Weapon::Weapon_Flags::Render_without_glowmap, renderFlags[LabRenderFlag::NoGlowMap]);
+		Weapons[obj->instance].weapon_flags.set(Weapon::Weapon_Flags::Render_without_normalmap, renderFlags[LabRenderFlag::NoNormalMap]);
+		Weapons[obj->instance].weapon_flags.set(Weapon::Weapon_Flags::Render_without_specmap, renderFlags[LabRenderFlag::NoSpecularMap]);
+		Weapons[obj->instance].weapon_flags.set(Weapon::Weapon_Flags::Render_without_reflectmap, renderFlags[LabRenderFlag::NoReflectMap]);
+		Weapons[obj->instance].weapon_flags.set(Weapon::Weapon_Flags::Render_without_heightmap, renderFlags[LabRenderFlag::NoHeightMap]);
+		Weapons[obj->instance].weapon_flags.set(Weapon::Weapon_Flags::Render_without_ambientmap, renderFlags[LabRenderFlag::NoAOMap]);
+	}
+
+	if (obj->type == OBJ_RAW_POF) {
+		Pof_objects[obj->instance].flags.set(Object::Raw_Pof_Flags::Draw_as_wireframe, renderFlags[LabRenderFlag::ShowWireframe]);
+		Pof_objects[obj->instance].flags.set(Object::Raw_Pof_Flags::Render_full_detail, renderFlags[LabRenderFlag::ShowFullDetail]);
+		Pof_objects[obj->instance].flags.set(Object::Raw_Pof_Flags::Render_without_light,
+			renderFlags[LabRenderFlag::NoLighting] || currentMissionBackground == LAB_MISSION_NONE_STRING);
+		Pof_objects[obj->instance].flags.set(Object::Raw_Pof_Flags::Render_without_diffuse, renderFlags[LabRenderFlag::NoDiffuseMap]);
+		Pof_objects[obj->instance].flags.set(Object::Raw_Pof_Flags::Render_without_glowmap, renderFlags[LabRenderFlag::NoGlowMap]);
+		Pof_objects[obj->instance].flags.set(Object::Raw_Pof_Flags::Render_without_normalmap, renderFlags[LabRenderFlag::NoNormalMap]);
+		Pof_objects[obj->instance].flags.set(Object::Raw_Pof_Flags::Render_without_specmap, renderFlags[LabRenderFlag::NoSpecularMap]);
+		Pof_objects[obj->instance].flags.set(Object::Raw_Pof_Flags::Render_without_reflectmap, renderFlags[LabRenderFlag::NoReflectMap]);
+		Pof_objects[obj->instance].flags.set(Object::Raw_Pof_Flags::Render_without_heightmap, renderFlags[LabRenderFlag::NoHeightMap]);
+		Pof_objects[obj->instance].flags.set(Object::Raw_Pof_Flags::Render_without_ambientmap, renderFlags[LabRenderFlag::NoAOMap]);
+	}
+
+	if (obj->type == OBJ_ASTEROID) {
+		Asteroids[obj->instance].render_flags.set(Object::Raw_Pof_Flags::Draw_as_wireframe, renderFlags[LabRenderFlag::ShowWireframe]);
+		Asteroids[obj->instance].render_flags.set(Object::Raw_Pof_Flags::Render_full_detail, renderFlags[LabRenderFlag::ShowFullDetail]);
+		Asteroids[obj->instance].render_flags.set(Object::Raw_Pof_Flags::Render_without_light,
+			renderFlags[LabRenderFlag::NoLighting] || currentMissionBackground == LAB_MISSION_NONE_STRING);
+		Asteroids[obj->instance].render_flags.set(Object::Raw_Pof_Flags::Render_without_diffuse, renderFlags[LabRenderFlag::NoDiffuseMap]);
+		Asteroids[obj->instance].render_flags.set(Object::Raw_Pof_Flags::Render_without_glowmap, renderFlags[LabRenderFlag::NoGlowMap]);
+		Asteroids[obj->instance].render_flags.set(Object::Raw_Pof_Flags::Render_without_normalmap, renderFlags[LabRenderFlag::NoNormalMap]);
+		Asteroids[obj->instance].render_flags.set(Object::Raw_Pof_Flags::Render_without_specmap, renderFlags[LabRenderFlag::NoSpecularMap]);
+		Asteroids[obj->instance].render_flags.set(Object::Raw_Pof_Flags::Render_without_reflectmap, renderFlags[LabRenderFlag::NoReflectMap]);
+		Asteroids[obj->instance].render_flags.set(Object::Raw_Pof_Flags::Render_without_heightmap, renderFlags[LabRenderFlag::NoHeightMap]);
+		Asteroids[obj->instance].render_flags.set(Object::Raw_Pof_Flags::Render_without_ambientmap, renderFlags[LabRenderFlag::NoAOMap]);
+	}
+
 	if (renderFlags[LabRenderFlag::ShowWireframe])
 		model_render_set_wireframe_color(&Color_white);
 
@@ -113,6 +186,8 @@ void LabRenderer::renderModel(float frametime) {
 		obj->phys_info.linear_thrust.xyz.z = 1.0f;
 		if (obj->type == OBJ_SHIP) {
 			Ships[obj->instance].flags.remove(Ship::Ship_Flags::No_thrusters);
+		} else if (obj->type == OBJ_WEAPON) {
+			Weapons[obj->instance].weapon_flags.remove(Weapon::Weapon_Flags::No_thruster);
 		}
 		if (renderFlags[LabRenderFlag::ShowAfterburners]) {
 			obj->phys_info.flags |= PF_AFTERBURNER_ON;
@@ -125,19 +200,55 @@ void LabRenderer::renderModel(float frametime) {
 	else {
 		obj->phys_info.linear_thrust.xyz.z = 0.0f;
 
-		if (obj->type == OBJ_SHIP)
+		if (obj->type == OBJ_SHIP) {
 			Ships[obj->instance].flags.set(Ship::Ship_Flags::No_thrusters);
+		} else if (obj->type == OBJ_WEAPON) {
+			Weapons[obj->instance].weapon_flags.set(Weapon::Weapon_Flags::No_thruster);
+		}
+	}
+
+	// Prevent weapons from destroying themselves
+	if (!getLabManager()->AllowWeaponDestruction) {
+		if (obj->type == OBJ_WEAPON) {
+			weapon* wep = &Weapons[obj->instance];
+			weapon_info* wip = &Weapon_info[wep->weapon_info_index];
+
+			if (wip != nullptr && !wip->wi_flags[Weapon::Info_Flags::Beam]) {
+				wep->lifeleft = wip->lifetime;
+			}
+		} else if (obj->type == OBJ_BEAM) {
+			beam* b = &Beams[obj->instance];
+			//Little hack to keep targeting beams going
+			if (b->type == BeamType::TARGETING) {
+				b->life_left = 0.1f;
+			} else {
+				b->life_left = b->life_total;
+			}
+		}
 	}
 
 	obj_move_all(frametime);
 
-	particle::move_all(frametime);
-	particle::ParticleManager::get()->doFrame(frametime);
+	// Force the camera to follow our current object
+	labCamera->updateCamera();
+
+	if (!renderFlags[LabRenderFlag::NoParticles]) {
+		particle::move_all(frametime);
+		particle::ParticleManager::get()->doFrame(frametime);
+	}
 	shockwave_move_all(frametime);
+
+	if (renderFlags[LabRenderFlag::UseOrthographicProjection]) {
+		float dist = labCamera->getCameraDistance();
+		if (dist > 0.0f)
+			gr_activate_ortho_proj_override(dist);
+	}
 
 	Trail_render_override = true;
 	game_render_frame(labCamera->FS_camera);
 	Trail_render_override = false;
+
+	gr_deactivate_ortho_proj_override();
 
 	Motion_debris_enabled = lab_debris_override_save;
 	Envmap_override = lab_envmap_override_save;
@@ -145,8 +256,9 @@ void LabRenderer::renderModel(float frametime) {
 
 	gr_reset_clip();
 	gr_set_color_fast(&HUD_color_debug);
-	if (Cmdline_frame_profile) {
-		tracing::frame_profile_process_frame();
+	// The legacy -profile_frame_time text dump. gr_flip() drains the profiler, so this only
+	// renders what the previous frame produced.
+	if (Cmdline_frame_profile && tracing::frame_profiling_active()) {
 		gr_string(gr_screen.center_offset_x + 20, gr_screen.center_offset_y + 100 + gr_get_font_height() + 1,
 			tracing::get_frame_profile_output().c_str(), GR_RESIZE_NONE);
 	}
@@ -156,13 +268,13 @@ SCP_string get_rot_mode_string(LabRotationMode rotmode)
 {
 	switch (rotmode) {
 	case LabRotationMode::Both:
-		return "Manual rotation mode: Pitch and Yaw";
+		return "Pitch and Yaw";
 	case LabRotationMode::Pitch:
-		return "Manual rotation mode: Pitch";
+		return "Pitch";
 	case LabRotationMode::Yaw:
-		return "Manual rotation mode: Yaw";
+		return "Yaw";
 	case LabRotationMode::Roll:
-		return "Manual rotation mode: Roll";
+		return "Roll";
 	default:
 		return "HOW DID THIS HAPPEN? Ask a coder!";
 	}
@@ -239,27 +351,28 @@ void LabRenderer::renderHud(float) {
 		gr_printf_no_resize(gr_screen.center_offset_x + 2, gr_screen.center_offset_y + gr_screen.center_h - (gr_get_font_height() * 2) - 3, "AA Preset: %s", aa_mode);
 	}
 
-	//Print current Team Color setting, if any
+	// Controls info
+	gr_printf_no_resize(gr_screen.center_offset_x + 2,
+		gr_screen.center_offset_y + gr_screen.center_h - (gr_get_font_height() * 7) - 3,
+		"Open Options -> Controls reference for the full object and camera controls list.");
+
+	// Rotation mode
+	gr_printf_no_resize(gr_screen.center_offset_x + 2,
+		gr_screen.center_offset_y + gr_screen.center_h - (gr_get_font_height() * 5) - 3,
+		"Model rotation axis limit: %s, Rotation speed: %s", get_rot_mode_string(getLabManager()->RotationMode).c_str(),
+		get_rot_speed_string(getLabManager()->RotationSpeedDivisor).c_str());
+
+	// Print current Team Color setting, if any
 	if (currentTeamColor != LAB_TEAM_COLOR_NONE) {
 		gr_printf_no_resize(gr_screen.center_offset_x + 2,
-			gr_screen.center_offset_y + gr_screen.center_h - (gr_get_font_height() * 3) - 3,
-			"Use T and Y to cycle through available Team Color settings. Current: %s",
+			gr_screen.center_offset_y + gr_screen.center_h - (gr_get_font_height() * 4) - 3,
+			"Current Team Color: %s",
 			currentTeamColor.c_str());
 	}
 
-	// Camera usage info
-	gr_printf_no_resize(gr_screen.center_offset_x + 2,
-		gr_screen.center_offset_y + gr_screen.center_h - (gr_get_font_height() * 4) - 3,
-		"%s Use number keys to switch between AA presets. R to cycle model rotation "
-		"modes, S to cycle model rotation speeds, V to reset view, "
-		"M to export environment map.", labCamera->getUsageInfo().c_str());
-
-	// Rotation mode
-	SCP_string text = get_rot_mode_string(getLabManager()->RotationMode);
-	gr_printf_no_resize(gr_screen.center_offset_x + 2,
-		gr_screen.center_offset_y + gr_screen.center_h - (gr_get_font_height() * 5) - 3,
-		"%s Rotation speed: %s", get_rot_mode_string(getLabManager()->RotationMode).c_str(),
-		get_rot_speed_string(getLabManager()->RotationSpeedDivisor).c_str());
+	if (showOrientationWidget) {
+		labCamera->renderOverlay();
+	}
 }
 
 void LabRenderer::useBackground(const SCP_string& mission_name) {
@@ -326,10 +439,16 @@ void LabRenderer::useBackground(const SCP_string& mission_name) {
 		ltp_name = ltp::default_name();
 		if(optional_string("$Lighting Profile:")){
 			stuff_string(ltp_name,F_NAME);
+			if (ltp_name.empty())
+				ltp_name = ltp::default_name();
 		}
 		if (ltp_name != ltp::current()->name) {
 				ltp::switch_to(ltp_name);
 		}
+
+		// Mission headers include additional fields between lighting profile and the
+		// background section. If we stopped at the lighting profile, we need to seek again.
+		skip_to_start_of_string("#Background bitmaps");
 
 		if (optional_string("#Background bitmaps")) {
 			required_string("$Num stars:");
@@ -357,7 +476,7 @@ void LabRenderer::useBackground(const SCP_string& mission_name) {
 			if (optional_string("+Neb2Color:")) {
 				nebula = true;
 				int neb_colors[3];
-				stuff_int_list(neb_colors, 3, RAW_INTEGER_TYPE);
+				stuff_int_list(neb_colors, 3, ParseLookupType::RAW_INTEGER_TYPE);
 				Neb2_fog_color[0] = (ubyte)neb_colors[0];
 				Neb2_fog_color[1] = (ubyte)neb_colors[1];
 				Neb2_fog_color[2] = (ubyte)neb_colors[2];

@@ -15,7 +15,7 @@ namespace paths {
 std::unique_ptr<PathRenderer> PathRenderer::s_instance;
 
 bool PathRenderer::init() {
-	s_instance = std::unique_ptr<PathRenderer>(new PathRenderer());
+	s_instance = std::make_unique<PathRenderer>();
 
 	return true;
 }
@@ -39,7 +39,8 @@ void PathRenderer::beginFrame() {
 	Assertion(!m_inFrame,
 			  "beginFrame() was called withoug ending previous frame! Check your path renderer calls or get a coder!");
 
-	nvgBeginFrame(m_context, gr_screen.max_w, gr_screen.max_h, 1.0f);
+	// The pixel ratio makes text and curves rasterize at the resolution they're drawn at
+	nvgBeginFrame(m_context, gr_screen.max_w, gr_screen.max_h, gr_screen.rendering_to_texture == -1 ? Gr_composition_scale : 1.0f);
 	m_inFrame = true;
 }
 

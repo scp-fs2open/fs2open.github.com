@@ -1,376 +1,413 @@
-#include <jumpnode/jumpnode.h>
 #include <mission/object.h>
 #include <globalincs/linklist.h>
 #include <ship/ship.h>
 #include <iff_defs/iff_defs.h>
+#include <unordered_set>
 #include "mission/dialogs/WaypointEditorDialogModel.h"
+#include "missioneditor/common.h"
 
-namespace fso {
-namespace fred {
-namespace dialogs {
+#include <QTimer>
+
+namespace fso::fred::dialogs {
+
+namespace {
+
+// Writes one or more color channels to every selected path that already uses a custom color.
+// Channels still flagged mixed retain their per-path value; non-mixed channels take the model value.
+// Skips paths without custom color so a channel edit never silently turns custom-color on.
+void applyChannelsToAllPaths(const SCP_vector<int>& selected,
+    int r, int g, int b,
+    bool rMixed, bool gMixed, bool bMixed)
+{
+	for (auto idx : selected) {
+		auto& path = Waypoint_lists[idx];
+		if (!path.get_has_custom_color()) {
+			continue;
+		}
+		int outR = rMixed ? path.get_color_r() : r;
+		int outG = gMixed ? path.get_color_g() : g;
+		int outB = bMixed ? path.get_color_b() : b;
+		path.set_color(outR, outG, outB);
+	}
+}
+
+} // namespace
 
 WaypointEditorDialogModel::WaypointEditorDialogModel(QObject* parent, EditorViewport* viewport) :
 	AbstractDialogModel(parent, viewport) {
 	connect(viewport->editor, &Editor::currentObjectChanged, this, &WaypointEditorDialogModel::onSelectedObjectChanged);
-	connect(viewport->editor,
-			&Editor::objectMarkingChanged,
-			this,
-			&WaypointEditorDialogModel::onSelectedObjectMarkingChanged);
-	connect(viewport->editor, &Editor::missionChanged, this, &WaypointEditorDialogModel::missionChanged);
+	connect(viewport->editor, &Editor::objectMarkingChanged, this, &WaypointEditorDialogModel::onSelectedObjectMarkingChanged);
+	connect(viewport->editor, &Editor::missionChanged, this, &WaypointEditorDialogModel::onMissionChanged);
 
 	initializeData();
 }
-bool WaypointEditorDialogModel::showErrorDialog(const SCP_string& message, const SCP_string& title) {
-	if (bypass_errors) {
-		return true;
-	}
 
-	bypass_errors = 1;
-	auto z = _viewport->dialogProvider->showButtonDialog(DialogType::Error,
-														 title,
-														 message,
-														 { DialogButton::Ok, DialogButton::Cancel });
-
-	if (z == DialogButton::Cancel) {
-		return true;
-	}
-
-	return false;
-}
 bool WaypointEditorDialogModel::apply() {
-	// Reset flag before applying
-	bypass_errors = false;
-
-	const char* str;
-	char old_name[255];
-	int i;
-	object* ptr;
-	SCP_list<CJumpNode>::iterator jnp;
-
-	if (query_valid_object(_editor->currentObject) && Objects[_editor->currentObject].type == OBJ_WAYPOINT) {
-		Assert(
-			_editor->cur_waypoint_list == find_waypoint_list_with_instance(Objects[_editor->currentObject].instance));
-	}
-
-	if (_editor->cur_waypoint_list != NULL) {
-		for (i = 0; i < MAX_WINGS; i++) {
-			if (!stricmp(Wings[i].name, _currentName.c_str())) {
-				if (showErrorDialog("This waypoint path name is already being used by a wing\n"
-										"Press OK to restore old name", "Error")) {
-					return false;
-				}
-
-				_currentName = _editor->cur_waypoint_list->get_name();
-				modelChanged();
-			}
-		}
-
-		ptr = GET_FIRST(&obj_used_list);
-		while (ptr != END_OF_LIST(&obj_used_list)) {
-			if ((ptr->type == OBJ_SHIP) || (ptr->type == OBJ_START)) {
-				if (!stricmp(_currentName.c_str(), Ships[ptr->instance].ship_name)) {
-					if (showErrorDialog("This waypoint path name is already being used by a ship\n"
-											"Press OK to restore old name", "Error")) {
-						return false;
-					}
-
-					_currentName = _editor->cur_waypoint_list->get_name();
-					modelChanged();
-				}
-			}
-
-			ptr = GET_NEXT(ptr);
-		}
-
-		// We don't need to check teams.  "Unknown" is a valid name and also an IFF.
-
-		for (i = 0; i < (int) Ai_tp_list.size(); i++) {
-			if (!stricmp(_currentName.c_str(), Ai_tp_list[i].name)) {
-				if (showErrorDialog("This waypoint path name is already being used by a target priority group.\n"
-										"Press OK to restore old name", "Error")) {
-					return false;
-				}
-
-				_currentName = _editor->cur_waypoint_list->get_name();
-				modelChanged();
-			}
-		}
-
-		for (const auto &ii: Waypoint_lists) {
-			if (!stricmp(ii.get_name(), _currentName.c_str()) && (&ii != _editor->cur_waypoint_list)) {
-				if (showErrorDialog("This waypoint path name is already being used by another waypoint path\n"
-										"Press OK to restore old name", "Error")) {
-					return false;
-				}
-
-				_currentName = _editor->cur_waypoint_list->get_name();
-				modelChanged();
-			}
-		}
-
-		if (jumpnode_get_by_name(_currentName.c_str()) != NULL) {
-			if (showErrorDialog("This waypoint path name is already being used by a jump node\n"
-									"Press OK to restore old name", "Error")) {
-				return false;
-			}
-
-			_currentName = _editor->cur_waypoint_list->get_name();
-			modelChanged();
-		}
-
-		if (_currentName[0] == '<') {
-			if (showErrorDialog("Waypoint names not allowed to begin with <\n"
-									"Press OK to restore old name", "Error")) {
-				return false;
-			}
-
-			_currentName = _editor->cur_waypoint_list->get_name();
-			modelChanged();
-		}
-
-
-		strcpy_s(old_name, _editor->cur_waypoint_list->get_name());
-		str = _currentName.c_str();
-		_editor->cur_waypoint_list->set_name(str);
-		if (strcmp(old_name, str) != 0) {
-			modified = true;
-			update_sexp_references(old_name, str);
-			_editor->ai_update_goal_references(sexp_ref_type::WAYPOINT, old_name, str);
-			_editor->update_texture_replacements(old_name, str);
-		}
-
-		_editor->missionChanged();
-	} else if (Objects[_editor->currentObject].type == OBJ_JUMP_NODE) {
-		for (jnp = Jump_nodes.begin(); jnp != Jump_nodes.end(); ++jnp) {
-			if (jnp->GetSCPObject() == &Objects[_editor->currentObject]) {
-				break;
-			}
-		}
-
-		for (i = 0; i < MAX_WINGS; i++) {
-			if (!stricmp(Wings[i].name, _currentName.c_str())) {
-				if (showErrorDialog("This jump node name is already being used by a wing\n"
-										"Press OK to restore old name", "Error")) {
-					return false;
-				}
-
-				_currentName = jnp->GetName();
-				modelChanged();
-			}
-		}
-
-		ptr = GET_FIRST(&obj_used_list);
-		while (ptr != END_OF_LIST(&obj_used_list)) {
-			if ((ptr->type == OBJ_SHIP) || (ptr->type == OBJ_START)) {
-				if (!stricmp(_currentName.c_str(), Ships[ptr->instance].ship_name)) {
-					if (showErrorDialog("This jump node name is already being used by a ship\n"
-											"Press OK to restore old name", "Error")) {
-						return false;
-					}
-
-					_currentName = jnp->GetName();
-					modelChanged();
-				}
-			}
-
-			ptr = GET_NEXT(ptr);
-		}
-
-		// We don't need to check teams.  "Unknown" is a valid name and also an IFF.
-
-		for (i = 0; i < (int) Ai_tp_list.size(); i++) {
-			if (!stricmp(_currentName.c_str(), Ai_tp_list[i].name)) {
-				if (showErrorDialog("This jump node name is already being used by a target priority group.\n"
-										"Press OK to restore old name", "Error")) {
-					return false;
-				}
-
-				_currentName = jnp->GetName();
-				modelChanged();
-			}
-		}
-
-		if (find_matching_waypoint_list(_currentName.c_str()) != NULL) {
-			if (showErrorDialog("This jump node name is already being used by a waypoint path\n"
-									"Press OK to restore old name", "Error")) {
-				return false;
-			}
-
-			_currentName = jnp->GetName();
-			modelChanged();
-		}
-
-		if (_currentName[0] == '<') {
-			if (showErrorDialog("Jump node names not allowed to begin with <\n"
-									"Press OK to restore old name", "Error")) {
-				return false;
-			}
-
-			_currentName = jnp->GetName();
-			modelChanged();
-		}
-
-		CJumpNode* found = jumpnode_get_by_name(_currentName.c_str());
-		if (found != NULL && &(*jnp) != found) {
-			if (showErrorDialog("This jump node name is already being used by another jump node\n"
-									"Press OK to restore old name", "Error")) {
-				return false;
-			}
-
-			_currentName = jnp->GetName();
-			modelChanged();
-		}
-
-		strcpy_s(old_name, jnp->GetName());
-		jnp->SetName(_currentName.c_str());
-
-		str = _currentName.c_str();
-		if (strcmp(old_name, str) != 0) {
-			update_sexp_references(old_name, str);
-		}
-
-		_editor->missionChanged();
-	}
-
 	return true;
 }
-void WaypointEditorDialogModel::reject() {
-}
-void WaypointEditorDialogModel::onSelectedObjectChanged(int) {
-	initializeData();
-}
-void WaypointEditorDialogModel::onSelectedObjectMarkingChanged(int, bool) {
-	initializeData();
-}
+
+void WaypointEditorDialogModel::reject() {}
+
 void WaypointEditorDialogModel::initializeData() {
-	_enabled = true;
-	SCP_list<CJumpNode>::iterator jnp;
+	_selectedWaypointPaths.clear();
+	_noDrawLinesMixed = false;
+	_hasCustomColorMixed = false;
+	_redMixed = _greenMixed = _blueMixed = false;
 
-	updateElementList();
-
-	if (query_valid_object(_editor->currentObject) && Objects[_editor->currentObject].type == OBJ_WAYPOINT) {
-		Assert(
-			_editor->cur_waypoint_list == find_waypoint_list_with_instance(Objects[_editor->currentObject].instance));
-	}
-
-	if (_editor->cur_waypoint_list != NULL) {
-		_currentName = _editor->cur_waypoint_list->get_name();
-	} else if (Objects[_editor->currentObject].type == OBJ_JUMP_NODE) {
-		for (jnp = Jump_nodes.begin(); jnp != Jump_nodes.end(); ++jnp) {
-			if (jnp->GetSCPObject() == &Objects[_editor->currentObject]) {
-				break;
+	// Collect unique waypoint list indices from all marked OBJ_WAYPOINT objects
+	SCP_vector<bool> seen(Waypoint_lists.size(), false);
+	for (auto* ptr = GET_FIRST(&obj_used_list); ptr != END_OF_LIST(&obj_used_list); ptr = GET_NEXT(ptr)) {
+		if (ptr->type == OBJ_WAYPOINT && ptr->flags[Object::Object_Flags::Marked]) {
+			int listIdx = calc_waypoint_list_index(ptr->instance);
+			if (listIdx >= 0 && listIdx < static_cast<int>(Waypoint_lists.size()) && !seen[listIdx]) {
+				seen[listIdx] = true;
+				_selectedWaypointPaths.push_back(listIdx);
 			}
 		}
-
-		_currentName = jnp->GetName();
-	} else {
-		_currentName = "";
-		_enabled = false;
 	}
 
-	modelChanged();
+	// Fall back to cur_waypoint_list if nothing marked
+	if (_selectedWaypointPaths.empty() && _editor->cur_waypoint_list != nullptr) {
+		int idx = find_index_of_waypoint_list(_editor->cur_waypoint_list);
+		if (idx >= 0) {
+			_selectedWaypointPaths.push_back(idx);
+		}
+	}
+
+	if (!_selectedWaypointPaths.empty()) {
+		const auto& path = Waypoint_lists[_selectedWaypointPaths.front()];
+		_currentName = path.get_name();
+		_noDrawLines = path.get_no_draw_lines();
+		_hasCustomColor = path.get_has_custom_color();
+		_colorR = path.get_color_r();
+		_colorG = path.get_color_g();
+		_colorB = path.get_color_b();
+
+		if (hasMultipleSelection()) {
+			for (size_t i = 1; i < _selectedWaypointPaths.size(); ++i) {
+				const auto& other = Waypoint_lists[_selectedWaypointPaths[i]];
+				if (other.get_no_draw_lines() != _noDrawLines)
+					_noDrawLinesMixed = true;
+				if (other.get_has_custom_color() != _hasCustomColor)
+					_hasCustomColorMixed = true;
+				if (other.get_color_r() != _colorR)
+					_redMixed = true;
+				if (other.get_color_g() != _colorG)
+					_greenMixed = true;
+				if (other.get_color_b() != _colorB)
+					_blueMixed = true;
+			}
+		}
+	} else {
+		_currentName.clear();
+		_noDrawLines = false;
+		_hasCustomColor = false;
+		_colorR = _colorG = _colorB = 255;
+	}
+
+	Q_EMIT waypointPathMarkingChanged();
+	_modified = false;
 }
+
+bool WaypointEditorDialogModel::hasValidSelection() const {
+	return !_selectedWaypointPaths.empty();
+}
+
+bool WaypointEditorDialogModel::hasMultipleSelection() const {
+	return _selectedWaypointPaths.size() > 1;
+}
+
+bool WaypointEditorDialogModel::hasAnyPathsInMission() {
+	return !Waypoint_lists.empty();
+}
+
+int WaypointEditorDialogModel::getSelectionCount() const {
+	return static_cast<int>(_selectedWaypointPaths.size());
+}
+
+bool WaypointEditorDialogModel::validateName(const SCP_string& name) {
+	int exclude_wl = _selectedWaypointPaths.empty() ? -1 : static_cast<int>(_selectedWaypointPaths.front());
+	SCP_string reason = check_name_conflict("waypoint path", name.c_str(), -1, -1, exclude_wl);
+	if (!reason.empty()) {
+		showErrorDialogNoCancel(reason);
+		return false;
+	}
+	return true;
+}
+
+void WaypointEditorDialogModel::showErrorDialogNoCancel(const SCP_string& message) {
+	if (_bypass_errors) {
+		return;
+	}
+	_bypass_errors = true;
+	_viewport->dialogProvider->showButtonDialog(DialogType::Error, "Error", message, {DialogButton::Ok});
+}
+
 const SCP_string& WaypointEditorDialogModel::getCurrentName() const {
 	return _currentName;
 }
-int WaypointEditorDialogModel::getCurrentElementId() const {
-	return _currentElementId;
-}
-bool WaypointEditorDialogModel::isEnabled() const {
-	return _enabled;
-}
-const SCP_vector<WaypointEditorDialogModel::PointListElement>& WaypointEditorDialogModel::getElements() const {
-	return _elements;
-}
-void WaypointEditorDialogModel::updateElementList() {
-	int i;
-	SCP_vector<waypoint_list>::iterator ii;
-	SCP_list<CJumpNode>::iterator jnp;
 
-	_elements.clear();
-	_currentElementId = -1;
-
-	for (i = 0, ii = Waypoint_lists.begin(); ii != Waypoint_lists.end(); ++i, ++ii) {
-		_elements.push_back(PointListElement(ii->get_name(), ID_WAYPOINT_MENU + i));
+bool WaypointEditorDialogModel::setCurrentName(const SCP_string& name) {
+	if (hasMultipleSelection() || _selectedWaypointPaths.empty()) {
+		// Name field should be disabled in these cases; signal failure so the dialog
+		// restores the displayed text from getCurrentName().
+		return false;
 	}
 
-	i = 0;
-	for (jnp = Jump_nodes.begin(); jnp != Jump_nodes.end(); ++jnp) {
-		_elements.push_back(PointListElement(jnp->GetName(), ID_JUMP_NODE_MENU + i));
-		if (jnp->GetSCPObjectNumber() == _editor->currentObject) {
-			_currentElementId = ID_JUMP_NODE_MENU + i;
-		}
-		i++;
+	_bypass_errors = false;
 
+	SCP_string trimmed = name;
+	SCP_trim(trimmed);
+
+	if (!validateName(trimmed)) {
+		return false;
 	}
 
-	if (_editor->cur_waypoint_list != NULL) {
-		int index = find_index_of_waypoint_list(_editor->cur_waypoint_list);
-		Assert(index >= 0);
-		_currentElementId = ID_WAYPOINT_MENU + index;
-	}
-}
-void WaypointEditorDialogModel::idSelected(int id) {
-	if (_currentElementId == id) {
-		// Nothing to do here
-		return;
-	}
+	auto& path = Waypoint_lists[_selectedWaypointPaths.front()];
 
-	int point;
-	object* ptr;
+	char old_name[NAME_LENGTH];
+	strcpy_s(old_name, path.get_name());
+	path.set_name(trimmed.c_str());
+	const char* new_name = path.get_name();
 
-	if ((id >= ID_WAYPOINT_MENU) && (id < ID_WAYPOINT_MENU + (int) Waypoint_lists.size())) {
-		if (apply()) {
-			point = id - ID_WAYPOINT_MENU;
-			_editor->unmark_all();
-			ptr = GET_FIRST(&obj_used_list);
-			while (ptr != END_OF_LIST(&obj_used_list)) {
-				if (ptr->type == OBJ_WAYPOINT) {
-					if (calc_waypoint_list_index(ptr->instance) == point) {
-						_editor->markObject(OBJ_INDEX(ptr));
-					}
-				}
+	if (strcmp(old_name, new_name) != 0) {
+		update_sexp_references(old_name, new_name);
+		_editor->ai_update_goal_references(sexp_ref_type::WAYPOINT_PATH, old_name, new_name);
 
-				ptr = GET_NEXT(ptr);
-			}
-
-			return;
+		for (auto& wpt : path.get_waypoints()) {
+			char old_buf[NAME_LENGTH];
+			char new_buf[NAME_LENGTH];
+			waypoint_stuff_name(old_buf, old_name, wpt.get_index() + 1);
+			waypoint_stuff_name(new_buf, new_name, wpt.get_index() + 1);
+			update_sexp_references(old_buf, new_buf);
+			_editor->ai_update_goal_references(sexp_ref_type::WAYPOINT, old_buf, new_buf);
 		}
 	}
 
-	if ((id >= ID_JUMP_NODE_MENU) && (id < ID_JUMP_NODE_MENU + (int) Jump_nodes.size())) {
-		if (apply()) {
-			point = id - ID_JUMP_NODE_MENU;
-			_editor->unmark_all();
-			ptr = GET_FIRST(&obj_used_list);
-			while ((ptr != END_OF_LIST(&obj_used_list)) && (point > -1)) {
-				if (ptr->type == OBJ_JUMP_NODE) {
-					if (point == 0) {
-						_editor->markObject(OBJ_INDEX(ptr));
-					}
-					point--;
-				}
+	_currentName = new_name;
+	_suppressRefresh = true;
+	set_modified();
+	_editor->missionChanged();
+	_suppressRefresh = false;
+	return true;
+}
 
-				ptr = GET_NEXT(ptr);
-			}
+bool WaypointEditorDialogModel::getNoDrawLines() const { return _noDrawLines; }
 
-			return;
+int WaypointEditorDialogModel::getNoDrawLinesState() const {
+	if (_noDrawLinesMixed) return Qt::PartiallyChecked;
+	return _noDrawLines ? Qt::Checked : Qt::Unchecked;
+}
+
+void WaypointEditorDialogModel::setNoDrawLines(bool val) {
+	_noDrawLines = val;
+	_noDrawLinesMixed = false;
+	for (auto idx : _selectedWaypointPaths) {
+		Waypoint_lists[idx].set_no_draw_lines(val);
+	}
+	_suppressRefresh = true;
+	set_modified();
+	_editor->missionChanged();
+	_suppressRefresh = false;
+}
+
+bool WaypointEditorDialogModel::getHasCustomColor() const { return _hasCustomColor; }
+
+int WaypointEditorDialogModel::getHasCustomColorState() const {
+	if (_hasCustomColorMixed) return Qt::PartiallyChecked;
+	return _hasCustomColor ? Qt::Checked : Qt::Unchecked;
+}
+
+void WaypointEditorDialogModel::setHasCustomColor(bool val) {
+	_hasCustomColor = val;
+	_hasCustomColorMixed = false;
+	for (auto idx : _selectedWaypointPaths) {
+		auto& path = Waypoint_lists[idx];
+		if (val) {
+			// Preserve per-path channel values for channels still flagged mixed; apply
+			// the model's resolved channel values otherwise.
+			int outR = _redMixed   ? path.get_color_r() : _colorR;
+			int outG = _greenMixed ? path.get_color_g() : _colorG;
+			int outB = _blueMixed  ? path.get_color_b() : _colorB;
+			path.set_color(outR, outG, outB);
+		} else {
+			path.clear_color();
 		}
 	}
+	_suppressRefresh = true;
+	set_modified();
+	_editor->missionChanged();
+	_suppressRefresh = false;
 }
-void WaypointEditorDialogModel::setNameEditText(const SCP_string& name) {
-	_currentName = name;
 
-	modelChanged();
+int WaypointEditorDialogModel::getColorR() const { return _colorR; }
+
+void WaypointEditorDialogModel::setColorR(int r) {
+	// The spinbox uses -1 as its "mixed" sentinel (minimum=-1, specialValueText=" ").
+	// A read-back of that sentinel must leave _redMixed untouched... don't "simplify"
+	// this guard by letting the value fall through to a clear.
+	if (r < 0) return;
+	CLAMP(r, 0, 255);
+	_colorR = r;
+	_redMixed = false;
+	if (_hasCustomColor && !_hasCustomColorMixed) {
+		applyChannelsToAllPaths(_selectedWaypointPaths, _colorR, _colorG, _colorB,
+		                        _redMixed, _greenMixed, _blueMixed);
+		_suppressRefresh = true;
+		set_modified();
+		_editor->missionChanged();
+		_suppressRefresh = false;
+	}
 }
-void WaypointEditorDialogModel::missionChanged() {
-	// When the mission is changed we also need to update our data in case one of our elements changed
+
+int WaypointEditorDialogModel::getColorG() const { return _colorG; }
+
+void WaypointEditorDialogModel::setColorG(int g) {
+	// -1 = spinbox "mixed" sentinel; leave _greenMixed untouched. See setColorR.
+	if (g < 0) return;
+	CLAMP(g, 0, 255);
+	_colorG = g;
+	_greenMixed = false;
+	if (_hasCustomColor && !_hasCustomColorMixed) {
+		applyChannelsToAllPaths(_selectedWaypointPaths, _colorR, _colorG, _colorB,
+		                        _redMixed, _greenMixed, _blueMixed);
+		_suppressRefresh = true;
+		set_modified();
+		_editor->missionChanged();
+		_suppressRefresh = false;
+	}
+}
+
+int WaypointEditorDialogModel::getColorB() const { return _colorB; }
+
+void WaypointEditorDialogModel::setColorB(int b) {
+	// -1 = spinbox "mixed" sentinel; leave _blueMixed untouched. See setColorR.
+	if (b < 0) return;
+	CLAMP(b, 0, 255);
+	_colorB = b;
+	_blueMixed = false;
+	if (_hasCustomColor && !_hasCustomColorMixed) {
+		applyChannelsToAllPaths(_selectedWaypointPaths, _colorR, _colorG, _colorB,
+		                        _redMixed, _greenMixed, _blueMixed);
+		_suppressRefresh = true;
+		set_modified();
+		_editor->missionChanged();
+		_suppressRefresh = false;
+	}
+}
+
+bool WaypointEditorDialogModel::isColorRMixed() const { return _redMixed; }
+bool WaypointEditorDialogModel::isColorGMixed() const { return _greenMixed; }
+bool WaypointEditorDialogModel::isColorBMixed() const { return _blueMixed; }
+bool WaypointEditorDialogModel::hasAnyColorMixed() const {
+	return _redMixed || _greenMixed || _blueMixed;
+}
+
+SCP_string WaypointEditorDialogModel::getLayer() const {
+	std::unordered_set<int> selected(_selectedWaypointPaths.begin(), _selectedWaypointPaths.end());
+	SCP_string result;
+	bool first = true;
+	for (auto* ptr = GET_FIRST(&obj_used_list); ptr != END_OF_LIST(&obj_used_list); ptr = GET_NEXT(ptr)) {
+		if (ptr->type != OBJ_WAYPOINT) continue;
+		if (selected.find(calc_waypoint_list_index(ptr->instance)) == selected.end()) continue;
+		SCP_string layer = _viewport->getObjectLayerName(OBJ_INDEX(ptr));
+		if (first) {
+			result = layer;
+			first = false;
+		} else if (result != layer) {
+			return "";
+		}
+	}
+	return result;
+}
+
+void WaypointEditorDialogModel::setLayer(const SCP_string& layer) {
+	// moveObjectToLayer may unmark objects (hidden target layer) and fires
+	// notifyLayerStructureChanged. Both reach back into our refresh slots and would
+	// otherwise rebuild the dialog once per affected waypoint object.
+	_suppressRefresh = true;
+	std::unordered_set<int> selected(_selectedWaypointPaths.begin(), _selectedWaypointPaths.end());
+	for (auto* ptr = GET_FIRST(&obj_used_list); ptr != END_OF_LIST(&obj_used_list); ptr = GET_NEXT(ptr)) {
+		if (ptr->type != OBJ_WAYPOINT) continue;
+		if (selected.find(calc_waypoint_list_index(ptr->instance)) == selected.end()) continue;
+		_viewport->moveObjectToLayer(OBJ_INDEX(ptr), layer);
+	}
+	set_modified();
+	_editor->missionChanged();
+	_suppressRefresh = false;
+	// One refresh now that the dust has settled.
 	initializeData();
 }
 
-WaypointEditorDialogModel::PointListElement::PointListElement(const SCP_string& in_name, int in_id) :
-	name(in_name), id(in_id) {
+void WaypointEditorDialogModel::selectWaypointPathByIndex(int idx) {
+	if (idx < 0 || idx >= static_cast<int>(Waypoint_lists.size()))
+		return;
+
+	// Prevent rebuilding the dialog for each waypoint as we mark them
+	_suppressRefresh = true;
+	_editor->unmark_all();
+	for (auto* ptr = GET_FIRST(&obj_used_list); ptr != END_OF_LIST(&obj_used_list); ptr = GET_NEXT(ptr)) {
+		if (ptr->type == OBJ_WAYPOINT && calc_waypoint_list_index(ptr->instance) == idx) {
+			_editor->markObject(OBJ_INDEX(ptr));
+		}
+	}
+	_suppressRefresh = false;
+	initializeData();
 }
+
+int WaypointEditorDialogModel::getSelectedPathIndex() const {
+	return _selectedWaypointPaths.empty() ? -1 : _selectedWaypointPaths.front();
 }
+
+void WaypointEditorDialogModel::selectNextPath() {
+	if (Waypoint_lists.empty())
+		return;
+	if (_selectedWaypointPaths.empty()) {
+		selectWaypointPathByIndex(0);
+		return;
+	}
+	int next = (_selectedWaypointPaths.front() + 1) % static_cast<int>(Waypoint_lists.size());
+	selectWaypointPathByIndex(next);
 }
+
+void WaypointEditorDialogModel::selectPreviousPath() {
+	if (Waypoint_lists.empty())
+		return;
+	if (_selectedWaypointPaths.empty()) {
+		selectWaypointPathByIndex(static_cast<int>(Waypoint_lists.size()) - 1);
+		return;
+	}
+	int prev = (_selectedWaypointPaths.front() - 1 + static_cast<int>(Waypoint_lists.size()))
+	           % static_cast<int>(Waypoint_lists.size());
+	selectWaypointPathByIndex(prev);
 }
+
+void WaypointEditorDialogModel::scheduleInitializeData() {
+	// Bulk selection changes fire one signal per object, so coalesce
+	// the burst into a single refresh once the event loop settles.tles.
+	if (_initPending) {
+		return;
+	}
+	_initPending = true;
+	QTimer::singleShot(0, this, [this] {
+		_initPending = false;
+		initializeData();
+	});
+}
+
+void WaypointEditorDialogModel::onSelectedObjectChanged(int) {
+	if (_suppressRefresh) return;
+	scheduleInitializeData();
+}
+
+void WaypointEditorDialogModel::onSelectedObjectMarkingChanged(int, bool) {
+	if (_suppressRefresh) return;
+	scheduleInitializeData();
+}
+
+void WaypointEditorDialogModel::onMissionChanged() {
+	if (_suppressRefresh) return;
+	scheduleInitializeData();
+}
+
+} // namespace fso::fred::dialogs

@@ -21,6 +21,7 @@
 #include "io/timer.h"
 #include "mission/missionparse.h"
 #include "mission/missionbriefcommon.h"
+#include "mission/missiontraining.h"
 #include "missionui/missioncmdbrief.h"
 #include "missionui/missionscreencommon.h"
 #include "missionui/missionshipchoice.h"
@@ -36,10 +37,9 @@
 #include "ui/uidefs.h"
 
 
+constexpr int NUM_CBRIEF_LAYOUTS = 2;
 
-#define NUM_CMD_SETTINGS	2
-
-const char *Cmd_brief_fname[NUM_CMD_SETTINGS][GR_NUM_RESOLUTIONS] =
+const char *Cmd_brief_fname[NUM_CBRIEF_LAYOUTS][GR_NUM_RESOLUTIONS] =
 {
 	{
 		"CommandBrief",
@@ -52,7 +52,7 @@ const char *Cmd_brief_fname[NUM_CMD_SETTINGS][GR_NUM_RESOLUTIONS] =
 };
 
 
-const char *Cmd_brief_mask[NUM_CMD_SETTINGS][GR_NUM_RESOLUTIONS] =
+const char *Cmd_brief_mask[NUM_CBRIEF_LAYOUTS][GR_NUM_RESOLUTIONS] =
 {
 	{
 		"CommandBrief-m",
@@ -71,7 +71,7 @@ const char *Cmd_brief_mask[NUM_CMD_SETTINGS][GR_NUM_RESOLUTIONS] =
 #define CMD_W_COORD 2
 #define CMD_H_COORD 3
 
-int Cmd_text_wnd_coords[NUM_CMD_SETTINGS][GR_NUM_RESOLUTIONS][4] =
+int Cmd_text_wnd_coords[NUM_CBRIEF_LAYOUTS][GR_NUM_RESOLUTIONS][4] =
 {
 	// original
 	{
@@ -191,6 +191,11 @@ static int Cmd_brief_paused = 0;
 static int Uses_scroll_buttons = 0;
 
 int Cmd_brief_overlay_id;
+
+// --------------------------------------------------------------------------------------
+// Forward declarations
+// --------------------------------------------------------------------------------------
+void cmd_brief_replace_stage_text(cmd_brief_stage &stage);
 
 void cmd_brief_init_voice()
 {
@@ -563,15 +568,12 @@ void cmd_brief_init(int team)
 	Cmd_brief_inited = 0;
 	Cur_cmd_brief = &Cmd_briefs[team];
 
-	// Goober5000 - replace any variables (probably persistent variables) with their values
-	// karajorma/jg18 - replace container references as well
-	for (i = 0; i < Cur_cmd_brief->num_stages; i++) {
-		sexp_replace_variable_names_with_values(Cur_cmd_brief->stage[i].text);
-		sexp_container_replace_refs_with_values(Cur_cmd_brief->stage[i].text);
-	}
-
 	if (Cur_cmd_brief->num_stages <= 0)
 		return;
+
+	for (i = 0; i < Cur_cmd_brief->num_stages; i++) {
+		cmd_brief_replace_stage_text(Cur_cmd_brief->stage[i]);
+	}
 
 	// for multiplayer, change the state in my netplayer structure
 	if (Game_mode & GM_MULTIPLAYER) {
@@ -649,7 +651,7 @@ void cmd_brief_close()
 		for (i=0; i<Cur_cmd_brief->num_stages; i++) {
 			if (Cur_cmd_brief->stage[i].wave >= 0)
 				audiostream_close_file(Cur_cmd_brief->stage[i].wave, 0);
-
+			Cur_cmd_brief->stage[i].wave = -1;
 		}
 
 		// so that the same ani will reload properly upon return
@@ -763,7 +765,7 @@ void cmd_brief_do_frame(float frametime)
 		int more_txt_x = Cmd_text_wnd_coords[Uses_scroll_buttons][gr_screen.res][CMD_X_COORD] + (Cmd_text_wnd_coords[Uses_scroll_buttons][gr_screen.res][CMD_W_COORD]/2) - 10;
 		int more_txt_y = Cmd_text_wnd_coords[Uses_scroll_buttons][gr_screen.res][CMD_Y_COORD] + Cmd_text_wnd_coords[Uses_scroll_buttons][gr_screen.res][CMD_H_COORD] - 2;				// located below brief text, centered
 
-		gr_get_string_size(&w, &h, XSTR("more", 1469), static_cast<int>(strlen(XSTR("more", 1469))));
+		gr_get_string_size(&w, &h, XSTR("more", 1469), 1.0f, static_cast<int>(strlen(XSTR("more", 1469))));
 		gr_set_color_fast(&Color_black);
 		gr_rect(more_txt_x-2, more_txt_y, w+3, h, GR_RESIZE_MENU);
 		gr_set_color_fast(&Color_more_indicator);
@@ -779,4 +781,14 @@ void cmd_brief_do_frame(float frametime)
 int mission_has_cmd_brief()
 {
 	return (Cur_cmd_brief != NULL && Cur_cmd_brief->num_stages > 0);
+}
+
+// Goober5000 - replace any variables (probably persistent variables) with their values
+// karajorma/jg18 - replace container references as well
+// Goober5000 - replace keybinds also
+void cmd_brief_replace_stage_text(cmd_brief_stage &stage)
+{
+	sexp_replace_variable_names_with_values(stage.text);
+	sexp_container_replace_refs_with_values(stage.text);
+	message_translate_tokens(stage.text);
 }

@@ -63,6 +63,8 @@ void swarm_level_init()
 		tswarmp->turret		  = NULL;
 		tswarmp->target_subsys = NULL;
 		tswarmp->time_to_fire  = 0;
+		tswarmp->swp_pbank = -1;
+		tswarmp->swp_sbank = -1;
 	}
 
 	Turret_swarm_validity_next_check_time = timestamp(TURRET_SWARM_VALIDITY_CHECKTIME);
@@ -286,6 +288,8 @@ int turret_swarm_create()
 	tswarmp->turret = NULL;
 	tswarmp->target_subsys = NULL;
 	tswarmp->time_to_fire = 0;
+	tswarmp->swp_pbank = -1;
+	tswarmp->swp_sbank = -1;
 
 	tswarmp->flags |= SWARM_USED;
 	return i;
@@ -309,10 +313,10 @@ void turret_swarm_delete(int i)
 }
 
 // Set up turret swarm info struct
-void turret_swarm_set_up_info(int parent_objnum, ship_subsys *turret, const weapon_info *wip, int weapon_num)
+void turret_swarm_set_up_info(int parent_objnum, ship_subsys *turret, const weapon_info *wip, int weapon_num, int swp_pbank, int swp_sbank, bool no_tracking_object)
 {
 	turret_swarm_info	*tsi;
-	object *parent_obj, *target_obj;
+	object *parent_obj;
 	ship *shipp;
 	int tsi_index;
 
@@ -334,10 +338,10 @@ void turret_swarm_set_up_info(int parent_objnum, ship_subsys *turret, const weap
 	Assert(parent_obj->type == OBJ_SHIP);
 	shipp = &Ships[parent_obj->instance];
 	Assert(turret->turret_enemy_objnum < MAX_OBJECTS);
-	if((turret->turret_enemy_objnum < 0) || (turret->turret_enemy_objnum >= MAX_OBJECTS)){
+	if (turret->turret_enemy_objnum < 0 && !no_tracking_object)
 		return;
-	}
-	target_obj = &Objects[turret->turret_enemy_objnum];
+	if (turret->turret_enemy_objnum >= MAX_OBJECTS)
+		return;
 
 	// valid swarm weapon
 	Assert(((wip->wi_flags[Weapon::Info_Flags::Swarm]) && (wip->swarm_count > 0)) || ((wip->wi_flags[Weapon::Info_Flags::Corkscrew]) && (wip->cs_num_fired > 0)));
@@ -387,7 +391,7 @@ void turret_swarm_set_up_info(int parent_objnum, ship_subsys *turret, const weap
 	int bank_fired = swp->current_secondary_bank;
 
 	// initialize tsi
-	tsi->weapon_class = weapon_info_get_index(wip);
+	tsi->weapon_class = WEAPON_INFO_INDEX(wip);
 	if (wip->wi_flags[Weapon::Info_Flags::Swarm]) {
 		tsi->num_to_launch = wip->swarm_count;
 	} else {
@@ -399,11 +403,13 @@ void turret_swarm_set_up_info(int parent_objnum, ship_subsys *turret, const weap
 	tsi->parent_objnum = parent_objnum;
 	tsi->parent_sig    = parent_obj->signature;
 	tsi->target_objnum = turret->turret_enemy_objnum;
-	tsi->target_sig    = target_obj->signature;
+	tsi->target_sig    = turret->turret_enemy_objnum >= 0 ? Objects[turret->turret_enemy_objnum].signature : 0;
 	tsi->turret = turret;
 	tsi->target_subsys = turret->targeted_subsys;
 	tsi->time_to_fire = 1;	// first missile next frame
 	tsi->weapon_num = weapon_num;
+	tsi->swp_pbank = swp_pbank;
+	tsi->swp_sbank = swp_sbank;
 }
 
 void turret_swarm_fire_from_turret(turret_swarm_info *tsi);

@@ -103,7 +103,7 @@ AudioProperties getAdjustedAudioProps(const AudioProperties& baseProps)
 		adjusted.format = AV_SAMPLE_FMT_FLT;
 		break;
 	default:
-		UNREACHABLE("Unhandled switch value!");
+		UNREACHABLE("Unhandled switch value %d!", bytes_per_sample);
 		adjusted.format = AV_SAMPLE_FMT_NONE;
 		break;
 	}
@@ -151,9 +151,10 @@ FFmpegWaveFile::~FFmpegWaveFile()
 	av_frame_free(&m_decodeFrame);
 
 	if (m_audioCodecCtx) {
-		avcodec_close(m_audioCodecCtx);
 #if LIBAVCODEC_VERSION_INT > AV_VERSION_INT(57, 24, 255)
 		avcodec_free_context(&m_audioCodecCtx);
+#else
+		avcodec_close(m_audioCodecCtx);
 #endif
 		m_audioCodecCtx = nullptr;
 	}

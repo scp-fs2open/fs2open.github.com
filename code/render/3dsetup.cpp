@@ -128,11 +128,13 @@ void g3_set_fov(fov_t zoom) {
 	Proj_fov = zoom * PROJ_FOV_FACTOR;
 }
 
-float g3_get_hfov(const fov_t& fov) {
-	if (mpark::holds_alternative<float>(fov))
-		return mpark::get<float>(fov);
+float g3_get_hfov(const fov_t& fov, bool visible_fov) {
+	SCP_UNUSED(visible_fov);
+
+	if (std::holds_alternative<float>(fov))
+		return std::get<float>(fov);
 	else {
-		const auto& afov = mpark::get<asymmetric_fov>(fov);
+		const auto& afov = std::get<asymmetric_fov>(fov);
 		return afov.right - afov.left;
 	}
 }
@@ -188,10 +190,19 @@ void scale_matrix(void)
 
 	Matrix_scale = Window_scale;
 
-	float s = 1.0f / tanf(g3_get_hfov(Proj_fov) * 0.5f);
+	if (std::holds_alternative<asymmetric_fov>(Proj_fov)) {
+		// Must match gr_set_proj_matrix() exactly, or anything placed via g3_project_vertex() drifts against the
+		// rendered world. The frustum extents already encode the aspect ratio, so Window_scale does not apply.
+		// The off-center part is handled by g3_compensate_asymmetric_fov().
+		const auto& afov = std::get<asymmetric_fov>(Proj_fov);
+		Matrix_scale.xyz.x = 2.0f / (tanf(afov.right) - tanf(afov.left));
+		Matrix_scale.xyz.y = 2.0f / (tanf(afov.up) - tanf(afov.down));
+	} else {
+		float s = 1.0f / tanf(g3_get_hfov(Proj_fov) * 0.5f);
 
-	Matrix_scale.xyz.x *= s;
-	Matrix_scale.xyz.y *= s;
+		Matrix_scale.xyz.x *= s;
+		Matrix_scale.xyz.y *= s;
+	}
 
 	//now scale matrix elements
 

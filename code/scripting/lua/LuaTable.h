@@ -70,8 +70,14 @@ class LuaTable: public LuaValue {
 	 *
 	 * This wraps a shared pointer to an iterator so that this class can be copied like the iterator interface expects
 	 */
-	class iterator: public std::iterator<std::input_iterator_tag, std::pair<LuaValue, LuaValue>> {
+	class iterator {
 	 public:
+		using iterator_category = std::input_iterator_tag;
+		using value_type = std::pair<LuaValue, LuaValue>;
+		using difference_type = std::ptrdiff_t;
+		using pointer = value_type*;
+		using reference = value_type&;
+
 		explicit iterator(const LuaTable& _parent);
 		iterator();
 
@@ -103,6 +109,12 @@ class LuaTable: public LuaValue {
      * Dereferences the stored reference to the table if it exists.
      */
 	~LuaTable() override;
+
+	// Since we have a user-declared destructor, we need these too.
+	LuaTable(const LuaTable&) noexcept = default;
+	LuaTable& operator=(const LuaTable&) noexcept = default;
+	LuaTable(LuaTable&&) noexcept = default;
+	LuaTable& operator=(LuaTable&&) noexcept = default;
 
 	/**
      * @brief Sets the metatable.

@@ -6,17 +6,22 @@
 #include "scripting/api/objs/decaldefinition.h"
 #include "scripting/api/objs/fireballclass.h"
 #include "scripting/api/objs/intelentry.h"
+#include "scripting/api/objs/propclass.h"
 #include "scripting/api/objs/shipclass.h"
 #include "scripting/api/objs/shiptype.h"
+#include "scripting/api/objs/team_colors.h"
 #include "scripting/api/objs/weaponclass.h"
 #include "scripting/api/objs/wingformation.h"
+#include "scripting/api/objs/particle.h"
 
 #include "decals/decals.h"
 #include "fireball/fireballs.h"
 #include "menuui/techmenu.h"
 #include "mission/missionmessage.h"
+#include "prop/prop.h"
 #include "ship/ship.h"
 #include "weapon/weapon.h"
+#include "particle/ParticleManager.h"
 
 
 extern bool Ships_inited;
@@ -37,7 +42,7 @@ ADE_INDEXER(l_Tables_ShipClasses, "number/string IndexOrName", "Array of ship cl
 	if(!Ships_inited)
 		return ade_set_error(L, "o", l_Shipclass.Set(-1));
 
-	const char* name;
+	const char* name = nullptr;
 	if(!ade_get_args(L, "*s", &name))
 		return ade_set_error(L, "o", l_Shipclass.Set(-1));
 
@@ -75,7 +80,7 @@ ADE_INDEXER(l_Tables_ShipTypes, "number/string IndexOrName", "Array of ship type
 	if (!Ships_inited)
 		return ade_set_error(L, "o", l_Shiptype.Set(-1));
 
-	const char* name;
+	const char* name = nullptr;
 	if (!ade_get_args(L, "*s", &name))
 		return ade_set_error(L, "o", l_Shiptype.Set(-1));
 
@@ -107,6 +112,44 @@ ADE_FUNC(__len, l_Tables_ShipTypes, nullptr, "Number of ship types", "number", "
 	return ade_set_args(L, "i", Ship_types.size());
 }
 
+//*****SUBLIBRARY: Tables/ShipClasses
+ADE_LIB_DERIV(l_Tables_PropClasses, "PropClasses", nullptr, nullptr, l_Tables);
+ADE_INDEXER(l_Tables_PropClasses, "number/string IndexOrName", "Array of prop classes", "propclass", "Prop class handle, or invalid handle if index is invalid")
+{
+	if(!Props_inited)
+		return ade_set_error(L, "o", l_Propclass.Set(-1));
+
+	const char* name = nullptr;
+	if(!ade_get_args(L, "*s", &name))
+		return ade_set_error(L, "o", l_Propclass.Set(-1));
+
+	int idx = prop_info_lookup(name);
+
+	if(idx < 0) {
+		try {
+			idx = std::stoi(name);
+			idx--; // Lua->FS2
+		} catch (const std::exception&) {
+			// Not a number
+			return ade_set_error(L, "o", l_Propclass.Set(-1));
+		}
+
+		if (idx < 0 || idx >= prop_info_size()) {
+			return ade_set_error(L, "o", l_Propclass.Set(-1));
+		}
+	}
+
+	return ade_set_args(L, "o", l_Propclass.Set(idx));
+}
+
+ADE_FUNC(__len, l_Tables_PropClasses, nullptr, "Number of prop classes", "number", "Number of prop classes, or 0 if prop classes haven't been loaded yet")
+{
+	if(!Props_inited)
+		return ade_set_args(L, "i", 0);	//No props loaded...should be 0
+
+	return ade_set_args(L, "i", Prop_info.size());
+}
+
 //*****SUBLIBRARY: Tables/WeaponClasses
 ADE_LIB_DERIV(l_Tables_WeaponClasses, "WeaponClasses", NULL, NULL, l_Tables);
 
@@ -115,7 +158,7 @@ ADE_INDEXER(l_Tables_WeaponClasses, "number/string IndexOrWeaponName", "Array of
 	if(!Weapons_inited)
 		return ade_set_error(L, "o", l_Weaponclass.Set(-1));
 
-	const char* name;
+	const char* name = nullptr;
 	if(!ade_get_args(L, "*s", &name))
 		return 0;
 
@@ -153,7 +196,7 @@ ADE_INDEXER(l_Tables_IntelEntries, "number/string IndexOrName", "Array of intel 
 	if(!Intel_inited)
 		return ade_set_error(L, "o", l_Intelentry.Set(-1));
 
-	const char* name;
+	const char* name = nullptr;
 	if(!ade_get_args(L, "*s", &name))
 		return ade_set_error(L, "o", l_Intelentry.Set(-1));
 
@@ -192,7 +235,7 @@ ADE_INDEXER(l_Tables_FireballClasses, "number/string IndexOrFireballUniqueID", "
 	if (!fireballs_inited)
 		return ade_set_error(L, "o", l_Fireballclass.Set(-1));
 
-	const char* name;
+	const char* name = nullptr;
 	if (!ade_get_args(L, "*s", &name))
 		return 0;
 
@@ -220,7 +263,7 @@ ADE_FUNC(__len, l_Tables_FireballClasses, NULL, "Number of fireball classes", "n
 	if (!fireballs_inited)
 		return ade_set_args(L, "i", 0);
 
-	return ade_set_args(L, "i", Num_fireball_types);
+	return ade_set_args(L, "i", static_cast<int>(Fireball_info.size()));
 }
 
 //*****SUBLIBRARY: Tables/SimulatedSpeechOverrides
@@ -250,7 +293,7 @@ ADE_LIB_DERIV(l_Tables_DecalDefinitions, "DecalDefinitions", nullptr, nullptr, l
 
 ADE_INDEXER(l_Tables_DecalDefinitions, "number/string IndexOrDecalName", "Array of decal definitions", "decaldefinition", "Decal definition handle, or invalid handle if name is invalid")
 {
-	const char* name;
+	const char* name = nullptr;
 	if (!ade_get_args(L, "*s", &name))
 		return 0;
 
@@ -300,7 +343,7 @@ ADE_LIB_DERIV(l_Tables_WingFormations, "WingFormations", nullptr, nullptr, l_Tab
 
 ADE_INDEXER(l_Tables_WingFormations, "number/string IndexOrName", "Array of wing formations", "wingformation", "Wing formation handle, or invalid handle if name is invalid")
 {
-	const char* name;
+	const char* name = nullptr;
 	if (!ade_get_args(L, "*s", &name))
 		return 0;
 
@@ -338,6 +381,49 @@ ADE_FUNC(__len, l_Tables_WingFormations, nullptr, "Number of wing formations", "
 {
 	// add 1 since "Default" is always first
 	return ade_set_args(L, "i", static_cast<int>(Wing_formations.size()) + 1);
+}
+
+//*****SUBLIBRARY: Tables/TeamColors
+ADE_LIB_DERIV(l_Tables_TeamColors, "TeamColors", nullptr, nullptr, l_Tables);
+
+ADE_INDEXER(l_Tables_TeamColors, "number/string IndexOrName", "Array of team colors", "teamcolor", "Team color handle, or invalid handle if name is invalid")
+{
+	const char* name = nullptr;
+	if (!ade_get_args(L, "*s", &name))
+		return ade_set_error(L, "o", l_TeamColor.Set(-1));
+
+	// look up by name
+	for (int i = 0; i < static_cast<int>(Team_Names.size()); ++i) {
+		if (!stricmp(Team_Names[i].c_str(), name)) {
+			return ade_set_args(L, "o", l_TeamColor.Set(i));
+		}
+	}
+
+	// look up by number
+	int idx = atoi(name);
+	if (idx > 0) {
+		idx--; // Lua --> C/C++
+	} else {
+		return ade_set_args(L, "o", l_TeamColor.Set(-1));
+	}
+
+	return ade_set_args(L, "o", l_TeamColor.Set(idx));
+}
+
+ADE_FUNC(__len, l_Tables_TeamColors, nullptr, "Number of  team colors", "number", "Number of team colors")
+{
+	return ade_set_args(L, "i", static_cast<int>(Team_Names.size()));
+}
+
+//*****SUBLIBRARY: Tables/ShipTypes
+ADE_LIB_DERIV(l_Tables_ParticleEffects, "ParticleEffects", nullptr, nullptr, l_Tables);
+ADE_INDEXER(l_Tables_ParticleEffects, "string Name", "Array of particle effects", "particle_effect", "Particle Effect handle, or invalid handle if name is invalid")
+{
+	const char* name = nullptr;
+	if (!ade_get_args(L, "*s", &name))
+		return ade_set_error(L, "o", l_ParticleEffect.Set(particle::ParticleEffectHandle::invalid()));
+
+	return ade_set_args(L, "o", l_ParticleEffect.Set(particle::ParticleManager::get()->getEffectByName(name)));
 }
 
 }

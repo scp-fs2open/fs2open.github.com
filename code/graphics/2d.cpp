@@ -22,28 +22,39 @@
 #include "material.h"
 #include "matrix.h"
 
+#include "bmpman/bmpman.h"
 #include "cmdline/cmdline.h"
 #include "debugconsole/console.h"
 #include "executor/global_executors.h"
 #include "graphics/openxr.h"
 #include "graphics/paths/PathRenderer.h"
 #include "graphics/post_processing.h"
+#include "graphics/software/FontManager.h"
+#include "graphics/software/NVGFont.h"
 #include "graphics/util/GPUMemoryHeap.h"
 #include "graphics/util/UniformBuffer.h"
 #include "graphics/util/UniformBufferManager.h"
 #include "graphics/shadows.h"
 #include "io/mouse.h"
+#include "mod_table/mod_table.h"
+#include "model/modelrender.h"
 #include "libs/jansson.h"
 #include "options/Option.h"
+#include "options/OptionsManager.h"
 #include "osapi/osapi.h"
 #include "parse/parselo.h"
 #include "popup/popup.h"
 #include "render/3d.h"
 #include "scripting/hook_api.h"
 #include "scripting/scripting.h"
+#include "tracing/ProfilerOverlay.h"
 #include "tracing/tracing.h"
 #include "utils/boost/hash_combine.h"
+#include "utils/string_utils.h"
 #include "gamesequence/gamesequence.h"
+
+#include "imgui.h"
+#include "backends/imgui_impl_sdl3.h"
 
 #ifdef WITH_OPENGL
 #include "graphics/opengl/gropengl.h"
@@ -52,24 +63,54 @@
 #include "graphics/vulkan/gr_vulkan.h"
 #endif
 
-#include <SDL_surface.h>
-
 #include <algorithm>
 #include <climits>
+#include <cmath>
+#include <cstring>
+#include <limits>
 
-#if (SDL_VERSION_ATLEAST(1, 2, 7))
-#include "SDL_cpuinfo.h"
-#endif
+#define GR_CAPABILITY_ENTRY(capability) gr_capability_def{ gr_capability::CAPABILITY_##capability, #capability }
+
+gr_capability_def gr_capabilities[] = {
+	GR_CAPABILITY_ENTRY(ENVIRONMENT_MAP),
+	GR_CAPABILITY_ENTRY(NORMAL_MAP),
+	GR_CAPABILITY_ENTRY(HEIGHT_MAP),
+	GR_CAPABILITY_ENTRY(SOFT_PARTICLES),
+	GR_CAPABILITY_ENTRY(DISTORTION),
+	GR_CAPABILITY_ENTRY(POST_PROCESSING),
+	GR_CAPABILITY_ENTRY(DEFERRED_LIGHTING),
+	GR_CAPABILITY_ENTRY(SHADOWS),
+	GR_CAPABILITY_ENTRY(THICK_OUTLINE),
+	GR_CAPABILITY_ENTRY(BATCHED_SUBMODELS),
+	GR_CAPABILITY_ENTRY(TIMESTAMP_QUERY),
+	GR_CAPABILITY_ENTRY(SEPARATE_BLEND_FUNCTIONS),
+	GR_CAPABILITY_ENTRY(PERSISTENT_BUFFER_MAPPING),
+	gr_capability_def {gr_capability::CAPABILITY_BPTC, "BPTC Texture Compression"}, //This one had a different parse string already!
+	gr_capability_def {gr_capability::CAPABILITY_S3TC, "S3TC Texture Compression"},
+	GR_CAPABILITY_ENTRY(LARGE_SHADER),
+	GR_CAPABILITY_ENTRY(INSTANCED_RENDERING),
+	GR_CAPABILITY_ENTRY(FAST_SHADOWS),
+	GR_CAPABILITY_ENTRY(RAYTRACED_SHADOWS),
+	GR_CAPABILITY_ENTRY(SHADOW_CONTACT_HARDENING),
+	GR_CAPABILITY_ENTRY(FSR),
+};
+
+const size_t gr_capabilities_num = sizeof(gr_capabilities) / sizeof(gr_capabilities[0]);
+
+#undef GR_CAPABILITY_ENTRY
 
 const char* Resolution_prefixes[GR_NUM_RESOLUTIONS] = {"", "2_"};
 
 screen gr_screen;
+
+lua_screen gr_lua_screen;
 
 color_gun Gr_red, Gr_green, Gr_blue, Gr_alpha;
 color_gun Gr_t_red, Gr_t_green, Gr_t_blue, Gr_t_alpha;
 color_gun Gr_ta_red, Gr_ta_green, Gr_ta_blue, Gr_ta_alpha;
 color_gun *Gr_current_red, *Gr_current_green, *Gr_current_blue, *Gr_current_alpha;
 
+static SCP_string Pending_screenshot_filename;
 
 ubyte Gr_original_palette[768];		// The palette 
 ubyte Gr_current_palette[768];
@@ -113,31 +154,72 @@ static bool gamma_change_listener(float new_val, bool initial)
 	return true;
 }
 
+static void parse_gamma_func()
+{
+	float value;
+	stuff_float(&value);
+
+	constexpr float EPSILON = 0.0001f;
+
+	if (value < 0.1f - EPSILON || value > 5.0f + EPSILON) {
+		error_display(0, "%f is not a valid gamma value! (Out of range)", value);
+		return;
+	}
+
+	float expected_i = value / 0.05f;
+	int i = fl2i(std::round(expected_i));
+
+	if (std::abs(value - (0.05f * i)) < EPSILON && i >= 2 && i <= 100) {
+		Gr_gamma = value;
+		return;
+	}
+
+	error_display(0, "%f is not a valid gamma value! (Invalid increment)", value);
+}
+
+// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
 static auto GammaOption __UNUSED = options::OptionBuilder<float>("Graphics.Gamma",
                      std::pair<const char*, int>{"Brightness", 1375},
                      std::pair<const char*, int>{"The brightness value used for the game window", 1738})
                      .category(std::make_pair("Graphics", 1825))
-                     .default_val(1.0f)
+                     .default_func([]() { return Gr_gamma; })
                      .enumerator(gamma_value_enumerator)
                      .display(gamma_display)
                      .change_listener(gamma_change_listener)
                      .flags({options::OptionFlags::RetailBuiltinOption})
+                     .parser(parse_gamma_func)
                      .finish();
 
+static void parse_lighting_func()
+{
+	constexpr int num_detail_presets = static_cast<int>(DefaultDetailPreset::Num_detail_presets);
+	int value[num_detail_presets];
+	stuff_int_list(value, num_detail_presets, ParseLookupType::RAW_INTEGER_TYPE);
+
+	for (int i = 0; i < num_detail_presets; i++) {
+
+		if (value[i] < 0 || value[i] > MAX_DETAIL_VALUE) {
+			error_display(0, "%i is an invalid detail level value!", value[i]);
+		} else {
+			change_default_detail_level(static_cast<DefaultDetailPreset>(i), DetailSetting::Lighting, value[i]);
+		}
+	}
+}
 
 const SCP_vector<std::pair<int, std::pair<const char*, int>>> DetailLevelValues = {{ 0, {"Minimum", 1680}},
-                                                                                   { 1, {"Low", 1161}},
-                                                                                   { 2, {"Medium", 1162}},
-                                                                                   { 3, {"High", 1163}},
+                                                                                   { 1, {"Low", 1160}},
+                                                                                   { 2, {"Medium", 1161}},
+                                                                                   { 3, {"High", 1162}},
                                                                                    { 4, {"Ultra", 1721}}};
 
+// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
 const auto LightingOption __UNUSED = options::OptionBuilder<int>("Graphics.Lighting",
                      std::pair<const char*, int>{"Lighting", 1367},
                      std::pair<const char*, int>{"Level of detail of the lighting", 1715})
                      .importance(1)
                      .category(std::make_pair("Graphics", 1825))
                      .values(DetailLevelValues)
-                     .default_val(MAX_DETAIL_LEVEL)
+                     .default_func([]() { return Detail.lighting; })
                      .change_listener([](int val, bool initial) {
                           Detail.lighting = val;
                           if (!initial) {
@@ -146,29 +228,102 @@ const auto LightingOption __UNUSED = options::OptionBuilder<int>("Graphics.Light
                           return true;
                      })
                      .flags({options::OptionFlags::RetailBuiltinOption})
+                     .parser(parse_lighting_func)
                      .finish();
 
-os::ViewportState Gr_configured_window_state = os::ViewportState::Windowed;
-
-static bool mode_change_func(os::ViewportState state, bool initial)
+const char* gr_render_api_name(GraphicsAPI api)
 {
-	Gr_configured_window_state = state;
-
-	if (initial) {
-		return false;
+	switch (api) {
+	case GraphicsAPI::OpenGL:
+		return "OpenGL";
+	case GraphicsAPI::Vulkan:
+		return "Vulkan";
+	default:
+		return "Unknown???";
 	}
-
-	auto window = os::getMainViewport();
-	if (window == nullptr) {
-		return false;
-	}
-
-	window->setState(state);
-
-	return true;
 }
 
-static auto WindowModeOption __UNUSED = options::OptionBuilder<os::ViewportState>("Graphics.WindowMode",
+// The Graphics.RenderAPI option only exists in builds that actually support choosing a backend at runtime.
+// In an OpenGL-only build there's nothing to choose between, so there's no point cluttering the options menu
+// with a one-item dropdown -- gr_get_configured_render_api() just returns the fixed default in that case.
+#ifdef WITH_VULKAN
+
+static GraphicsAPI Gr_configured_render_api = GraphicsAPI::OpenGL;
+
+static void parse_render_api_func()
+{
+	SCP_string value;
+	stuff_string(value, F_NAME);
+	if (lcase_equal(value, "opengl")) {
+		Gr_configured_render_api = GraphicsAPI::OpenGL;
+	} else if (lcase_equal(value, "vulkan")) {
+		Gr_configured_render_api = GraphicsAPI::Vulkan;
+	} else {
+		error_display(0, "%s is an invalid render API", value.c_str());
+	}
+}
+
+static SCP_vector<GraphicsAPI> render_api_enumerator() { return {GraphicsAPI::OpenGL, GraphicsAPI::Vulkan}; }
+
+static SCP_string render_api_display(const GraphicsAPI& api) { return gr_render_api_name(api); }
+
+// Read directly via getValue() at the one call site that needs it (gr_init() itself), rather than bound to a
+// global via a change listener -- like Resolution/Anisotropy, this can't take effect without a restart, so
+// there is no "live" value to keep in sync.
+// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
+static auto RenderAPIOption __UNUSED = options::OptionBuilder<GraphicsAPI>("Graphics.RenderAPI",
+                     std::pair<const char*, int>{"Render API", -1},
+                     std::pair<const char*, int>{"Selects the rendering backend used by the engine. Requires a restart to take effect.", -1})
+                     .category(std::make_pair("Graphics", 1825))
+                     .level(options::ExpertLevel::Advanced)
+                     .enumerator(render_api_enumerator)
+                     .display(render_api_display)
+                     .flags({options::OptionFlags::ForceMultiValueSelection})
+                     .default_func([]() { return Gr_configured_render_api; })
+                     .importance(99)
+                     .parser(parse_render_api_func)
+                     .finish();
+
+GraphicsAPI gr_get_configured_render_api()
+{
+	return RenderAPIOption->getValue();
+}
+
+#else
+
+GraphicsAPI gr_get_configured_render_api()
+{
+	// No backend choice in an OpenGL-only build; Default resolves to OpenGL in gr_init().
+	return GraphicsAPI::Default;
+}
+
+#endif
+
+#ifndef __ANDROID__
+os::ViewportState Gr_configured_window_state = os::ViewportState::Fullscreen;
+#else
+os::ViewportState Gr_configured_window_state = os::ViewportState::Borderless;
+#endif
+
+static bool mode_change_func(os::ViewportState state, bool initial);
+
+static void parse_window_mode_func()
+{
+	SCP_string value;
+	stuff_string(value, F_NAME);
+	if (lcase_equal(value, "windowed")) {
+		Gr_configured_window_state = os::ViewportState::Windowed;
+	} else if (lcase_equal(value, "borderless")) {
+		Gr_configured_window_state = os::ViewportState::Borderless;
+	} else if (lcase_equal(value, "fullscreen")) {
+		Gr_configured_window_state = os::ViewportState::Fullscreen;
+	} else {
+		error_display(0, "%s is an invalide window mode", value.c_str());
+	}
+}
+
+// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
+static auto WindowModeOption = options::OptionBuilder<os::ViewportState>("Graphics.WindowMode",
                      std::pair<const char*, int>{"Window Mode", 1772},
                      std::pair<const char*, int>{"Controls how the game window is created", 1773})
                      .category(std::make_pair("Graphics", 1825))
@@ -177,12 +332,14 @@ static auto WindowModeOption __UNUSED = options::OptionBuilder<os::ViewportState
                               {os::ViewportState::Borderless, {"Borderless", 1675}},
                               {os::ViewportState::Windowed, {"Windowed", 1676}}})
                      .importance(98)
-                     .default_val(os::ViewportState::Fullscreen)
+                     .default_func([]() { return Gr_configured_window_state; })
                      .change_listener(mode_change_func)
+                     .parser(parse_window_mode_func)
                      .finish();
 
+// coverity[GLOBAL_INIT_ORDER] -- safe; Hook::Factory() uses Meyers singleton
 const std::shared_ptr<scripting::OverridableHook<>> OnFrameHook = scripting::OverridableHook<>::Factory(
-	"On Frame", "Called every frame as the last action before showing the frame result to the user.", {}, tl::nullopt, CHA_ONFRAME);
+	"On Frame", "Called every frame as the last action before showing the frame result to the user.", {}, std::nullopt, CHA_ONFRAME);
 
 // z-buffer stuff
 int gr_zbuffering        = 0;
@@ -194,7 +351,8 @@ int gr_stencil_mode = 0;
 
 // Default clipping distances
 const float Default_min_draw_distance = 1.0f;
-const float Default_max_draw_distance = 1e10;
+// Reduced from 1e10 to 1e6, as beyond that FSO's physics precision is horrendous anyways, and it allows reasonable lighting and particle clipping all the way out until that point, unlike 1e7 or above where the depth precision just is not enough
+const float Default_max_draw_distance = 1e6f;
 float Min_draw_distance_cockpit = 0.02f;
 float Min_draw_distance = Default_min_draw_distance;
 float Max_draw_distance = Default_max_draw_distance;
@@ -217,49 +375,228 @@ bool Save_custom_screen_size;
 bool Deferred_lighting = false;
 bool High_dynamic_range = false;
 
-static ushort* Gr_original_gamma_ramp = nullptr;
-
-static int videodisplay_deserializer(const json_t* value)
+// Get instace id of preferred display
+// Note that a displays instance id could change, so don't cache it
+SDL_DisplayID gr_get_preferred_display()
 {
-	int id;
+	SDL_DisplayID display_id = SDL_GetPrimaryDisplay();
+	int count = 0;
+
+	auto preferred = os_config_read_uint("Video", "Display", 0);
+
+	if (preferred == 0) {
+		return display_id;
+	}
+
+	// We're making the assumption here that displays will generally be in the
+	// same position between launches of FSO *and* that no display is unplugged
+	// or plugged in while FSO is running.
+
+	auto displays = SDL_GetDisplays(&count);
+
+	if (displays) {
+		if (preferred < static_cast<unsigned int>(count)) {
+			display_id = displays[preferred];
+		}
+
+		SDL_free(displays);
+	}
+
+	return display_id;
+}
+
+// This is not a good way to identify displays as the array position may change
+// if a monitor is unplugged while FSO is running. However it's no more or less
+// reliable than the previous SDL2 code.
+//
+// An alternate method would be to use the name of the display for reference,
+// however that alone is insufficient as multiple displays could have the same
+// name. The most reliable method is to use the physical layout of the
+// multi-monitor setup. But that's only a viable method if the user can visually
+// see the monitor setup and choose accordingly. So at present, given our use of
+// a simple dropdown list to show displays, it's not really an option.
+
+static void set_preferred_display(SDL_DisplayID display_id)
+{
+	int count = 0;
+
+	// We're making the assumption here that displays will generally be in the
+	// same position between launches of FSO *and* that no display is unplugged
+	// or plugged in while FSO is running.
+
+	auto displays = SDL_GetDisplays(&count);
+
+	if ( !displays ) {
+		return;
+	}
+
+	for (int i = 0; i < count; ++i) {
+		if (displays[i] == display_id) {
+			os_config_write_uint("Video", "Display", static_cast<uint32_t>(i));
+			break;
+		}
+	}
+
+	SDL_free(displays);
+}
+
+static SDL_DisplayID videodisplay_deserializer(const json_t* value)
+{
+	SDL_DisplayID display_id = SDL_GetPrimaryDisplay();
+	int index = 0, count = 0;
 
 	json_error_t err;
-	if (json_unpack_ex((json_t*)value, &err, 0, "i", &id) != 0) {
+	if (json_unpack_ex((json_t*)value, &err, 0, "i", &index) != 0) {
 		throw json_exception(err);
 	}
 
-	return id;
-}
-static json_t* videodisplay_serializer(int value) { return json_pack("i", value); }
-static SCP_vector<int> videodisplay_enumerator()
-{
-	SCP_vector<int> vals;
-	for (int i = 0; i < SDL_GetNumVideoDisplays(); ++i) {
-		vals.push_back(i);
+	auto displays = SDL_GetDisplays(&count);
+
+	if (displays) {
+		if (index >= 0 && index < count) {
+			display_id = displays[index];
+		}
+
+		SDL_free(displays);
 	}
+
+	return display_id;
+}
+
+static json_t* videodisplay_serializer(SDL_DisplayID id)
+{
+	int value = 0;
+
+	auto displays = SDL_GetDisplays(nullptr);
+
+	if (displays) {
+		for (int i = 0; displays[i]; ++i) {
+			if (displays[i] == id) {
+				value = i;
+				break;
+			}
+		}
+
+		SDL_free(displays);
+	}
+
+	return json_pack("i", value);
+}
+
+static SCP_vector<SDL_DisplayID> videodisplay_enumerator()
+{
+	SCP_vector<SDL_DisplayID> vals;
+
+	auto displays = SDL_GetDisplays(nullptr);
+
+	if (displays) {
+		for (int i = 0; displays[i]; ++i) {
+			vals.push_back(displays[i]);
+		}
+
+		SDL_free(displays);
+	}
+
 	return vals;
 }
-static SCP_string videodisplay_display(int id)
+static SCP_string videodisplay_display(SDL_DisplayID id)
 {
 	SCP_string out;
-	sprintf(out, "(%d) %s", id + 1, SDL_GetDisplayName(id));
+	sprintf(out, "(%u) %s", id, SDL_GetDisplayName(id));
 	return out;
 }
-static bool videodisplay_change(int display, bool initial)
+static bool fullscreen_on_display(os::Viewport* viewport, SDL_Window* window, SDL_DisplayID display)
+{
+	const bool fullscreen = viewport->getState() == os::ViewportState::Fullscreen;
+	const auto original = SDL_GetDisplayForWindow(window);
+	bool settled = true;
+	if (original == display) {
+		if (!fullscreen) {
+			viewport->setState(os::ViewportState::Fullscreen);
+			settled = SDL_SyncWindow(window);
+		}
+		return settled;
+	}
+
+	// The renderer cannot be resized mid-session, so a display without a mode of the window's size needs a restart
+	// Scaled size, not pixels: SDL lists display modes in scaled units
+	int width, height;
+	SDL_DisplayMode target;
+	if (!SDL_GetWindowSize(window, &width, &height) ||
+		!SDL_GetClosestFullscreenDisplayMode(display, width, height, 0.0f, true, &target) || target.w != width ||
+		target.h != height) {
+		if (!fullscreen) {
+			viewport->setState(os::ViewportState::Fullscreen);
+			settled = SDL_SyncWindow(window);
+		}
+		return settled;
+	}
+
+	if (fullscreen) {
+		// KWin ignores a fullscreen move to another screen, and undoes one made too soon after leaving fullscreen
+		mprintf(("Leaving fullscreen to move the window to display %u\n", display));
+		if (!SDL_SetWindowFullscreen(window, false)) {
+			return settled;
+		}
+		settled = SDL_SyncWindow(window);
+		SDL_Delay(100);
+		SDL_PumpEvents();
+	}
+
+	// KWin on X11 fullscreens a window on the screen it is over; Wayland ignores this and uses the mode's display
+	SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED_DISPLAY(display), SDL_WINDOWPOS_CENTERED_DISPLAY(display));
+	settled = SDL_SyncWindow(window) && settled;
+
+	if (SDL_SetWindowFullscreenMode(window, &target) && SDL_SetWindowFullscreen(window, true)) {
+		const bool synced = SDL_SyncWindow(window);
+		// A request still pending after a timed-out sync is left to finish
+		if (!synced || viewport->getState() == os::ViewportState::Fullscreen) {
+			return synced && settled;
+		}
+	}
+
+	// Fullscreen on the starting display beats a window until the restart moves it
+	mprintf(("Could not go fullscreen on display %u; going back to display %u\n", display, original));
+	SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED_DISPLAY(original), SDL_WINDOWPOS_CENTERED_DISPLAY(original));
+	settled = SDL_SyncWindow(window) && settled;
+	viewport->setState(os::ViewportState::Fullscreen);
+	return SDL_SyncWindow(window) && settled;
+}
+
+// The listeners run in no fixed order, so they only record the new values and apply_window_placement() acts after the
+// persist
+static bool videodisplay_change(SDL_DisplayID display, bool initial)
 {
 	if (initial) {
 		return false;
 	}
 
-	auto window = os::getSDLMainWindow();
-	if (window == nullptr) {
-		return false;
-	}
-
-	SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED_DISPLAY(display), SDL_WINDOWPOS_CENTERED_DISPLAY(display));
+	set_preferred_display(display);
 	return true;
 }
-static auto VideoDisplayOption = options::OptionBuilder<int>("Graphics.Display",
+
+static SDL_DisplayID videodisplay_default()
+{
+	// gr_get_preferred_display() calls SDL_GetPrimaryDisplay()/SDL_GetDisplays(), which require the video
+	// subsystem. As with resolution_default(), this default can be evaluated during startup before
+	// gr_init_sub() brings video up, so temporarily initialize it if needed.
+	const bool video_was_inited = SDL_WasInit(SDL_INIT_VIDEO) != 0;
+	if ( !video_was_inited && !SDL_InitSubSystem(SDL_INIT_VIDEO) ) {
+		mprintf(("videodisplay_default: could not initialize SDL video to query preferred display: %s\n", SDL_GetError()));
+		return 0;
+	}
+
+	SDL_DisplayID display = gr_get_preferred_display();
+
+	if ( !video_was_inited ) {
+		SDL_QuitSubSystem(SDL_INIT_VIDEO);
+	}
+
+	return display;
+}
+
+// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
+static auto VideoDisplayOption = options::OptionBuilder<SDL_DisplayID>("Graphics.Display",
                      std::pair<const char*, int>{"Primary display", 1741},
                      std::pair<const char*, int>{"The display used for rendering", 1742})
                      .category(std::make_pair("Graphics", 1825))
@@ -269,10 +606,121 @@ static auto VideoDisplayOption = options::OptionBuilder<int>("Graphics.Display",
                      .enumerator(videodisplay_enumerator)
                      .display(videodisplay_display)
                      .flags({options::OptionFlags::ForceMultiValueSelection})
-                     .default_val(0)
+                     .default_func(videodisplay_default)
                      .change_listener(videodisplay_change)
                      .importance(99)
                      .finish();
+
+static bool mode_change_func(os::ViewportState state, bool initial)
+{
+	Gr_configured_window_state = state;
+
+	if (initial) {
+		return false;
+	}
+
+	return true;
+}
+
+static void save_fullscreen_display(SDL_DisplayID display)
+{
+	auto manager = options::OptionsManager::instance();
+	const auto& key = VideoDisplayOption->getConfigKey();
+	// 0 is SDL's unknown monitor, and a pending Display edit is the player's own choice still waiting to be persisted
+	if (display == 0 || manager->hasPendingEdit(key)) {
+		return;
+	}
+	const auto saved_display = VideoDisplayOption->getValue();
+	if (saved_display == display) {
+		return;
+	}
+
+	mprintf(("Fullscreen landed on display %u; saving it as the display option in place of display %u\n",
+		display,
+		saved_display));
+	manager->setConfigValue(key, std::unique_ptr<json_t>(videodisplay_serializer(display)));
+	if (!manager->persistOptionChanges(VideoDisplayOption.get())) {
+		mprintf(("Could not save display %u as the display option\n", display));
+	}
+}
+
+static SCP_vector<const options::OptionBase*> apply_window_placement(
+	const SCP_vector<const options::OptionBase*>& changed)
+{
+	const bool display_changed = std::find(changed.begin(), changed.end(), VideoDisplayOption.get()) != changed.end();
+	const bool mode_changed = std::find(changed.begin(), changed.end(), WindowModeOption.get()) != changed.end();
+	if (!display_changed && !mode_changed) {
+		return {};
+	}
+
+	auto viewport = os::getMainViewport();
+	auto window = os::getSDLMainWindow();
+	const auto state = Gr_configured_window_state;
+	SDL_DisplayID display = 0;
+	if (display_changed) {
+		display = VideoDisplayOption->getValue();
+	} else if (window != nullptr) {
+		// Fullscreen picked alone stays on the monitor the player moved the window to
+		display = SDL_GetDisplayForWindow(window);
+	}
+	bool settled = true;
+	if (viewport != nullptr && window != nullptr) {
+		if (state == os::ViewportState::Fullscreen) {
+			// A window may not have been able to reach the target display, so fullscreen can move it
+			settled = fullscreen_on_display(viewport, window, display);
+		} else {
+			if (viewport->getState() != state) {
+				viewport->setState(state);
+				settled = SDL_SyncWindow(window);
+			}
+			if (display_changed) {
+				SDL_SetWindowPosition(window,
+					SDL_WINDOWPOS_CENTERED_DISPLAY(display),
+					SDL_WINDOWPOS_CENTERED_DISPLAY(display));
+				settled = SDL_SyncWindow(window) && settled;
+			}
+		}
+	}
+
+	// Each option is judged by where the window ended up
+	const auto not_applied = [&]() {
+		SCP_vector<const options::OptionBase*> unapplied;
+		const bool on_display = window != nullptr && SDL_GetDisplayForWindow(window) == display;
+		// A monitor with no mode of the window's size leaves fullscreen on the display of the last fullscreen mode
+		const bool fullscreen_elsewhere =
+			window != nullptr && state == os::ViewportState::Fullscreen && !display_changed && !on_display;
+		// A display move can also leave the window out of its mode, e.g. when the new monitor refuses fullscreen
+		const bool wrong_mode = viewport != nullptr && viewport->getState() != state;
+		// The prompt names only options in this persist, so a mode the move broke counts against Display
+		if (display_changed && (!on_display || (wrong_mode && !mode_changed))) {
+			unapplied.push_back(VideoDisplayOption.get());
+		}
+		if (mode_changed && (viewport == nullptr || wrong_mode || fullscreen_elsewhere)) {
+			unapplied.push_back(WindowModeOption.get());
+		}
+		return unapplied;
+	};
+
+	// SDL gives up after 100 ms on X11, so a slow window manager gets up to half a second more
+	auto unapplied = not_applied();
+	for (int wait = 0; !settled && wait < 10 && !unapplied.empty(); ++wait) {
+		SDL_Delay(50);
+		SDL_PumpEvents();
+		unapplied = not_applied();
+	}
+	for (const auto* option : unapplied) {
+		mprintf(("%s did not take effect; asking for a restart\n", option->getConfigKey().c_str()));
+	}
+	// The saved Display follows where the game actually is, even over a Display choice waiting on a restart
+	if (!display_changed && unapplied.empty() && state == os::ViewportState::Fullscreen) {
+		save_fullscreen_display(display);
+	}
+	return unapplied;
+}
+
+// coverity[GLOBAL_INIT_ORDER] -- safe; OptionsManager::instance() is a Meyers singleton
+static const int Window_placement_hook __UNUSED =
+	options::OptionsManager::instance()->addPostPersistHook(apply_window_placement);
 
 struct ResolutionInfo {
 	uint32_t width  = 0;
@@ -305,17 +753,41 @@ static json_t* resolution_serializer(const ResolutionInfo& value)
 static SCP_vector<ResolutionInfo> resolution_enumerator()
 {
 	SCP_vector<ResolutionInfo> out;
-	auto display = VideoDisplayOption->getValue();
-	for (auto i = 0; i < SDL_GetNumDisplayModes(display); ++i) {
-		SDL_DisplayMode mode;
-		if (SDL_GetDisplayMode(display, i, &mode) != 0) {
-			continue;
-		}
+	const bool video_was_inited = SDL_WasInit(SDL_INIT_VIDEO) != 0;
+	if ( !video_was_inited && !SDL_InitSubSystem(SDL_INIT_VIDEO) ) {
+		mprintf(("resolution_default: could not initialize SDL video to query desktop mode: %s\n", SDL_GetError()));
+		return {};
+	}
 
-		auto res = ResolutionInfo(mode.w, mode.h);
+	auto modes = SDL_GetFullscreenDisplayModes(VideoDisplayOption->getValue(), nullptr);
+
+	if ( !modes ) {
+		return out;
+	}
+
+	for (int i = 0; modes[i]; ++i) {
+		auto mode = modes[i];
+
+		auto res = ResolutionInfo(mode->w, mode->h);
 		if (std::find(out.begin(), out.end(), res) == out.end()) {
-			out.push_back(res);
+			out.emplace_back(res);
 		}
+	}
+
+	if ( !video_was_inited ) {
+		SDL_QuitSubSystem(SDL_INIT_VIDEO);
+	}
+
+	SDL_free(modes);
+
+	return out;
+}
+static SCP_vector<ResolutionInfo> resolution_vr_enumerator()
+{
+	SCP_vector<ResolutionInfo> out;
+
+	for (int i = 1000; i <= 6000; i += 500) {
+		out.emplace_back(ResolutionInfo(i, i));
 	}
 
 	return out;
@@ -328,47 +800,81 @@ static SCP_string resolution_display(const ResolutionInfo& info)
 }
 static ResolutionInfo resolution_default()
 {
-	SDL_DisplayMode mode;
-	if (SDL_GetDesktopDisplayMode(VideoDisplayOption->getValue(), &mode) != 0) {
+	// SDL_GetDesktopDisplayMode() requires the video subsystem to be initialized, but this default is
+	// evaluated during startup (via OptionsManager::loadInitialValues() and gr_init()) before gr_init_sub()
+	// brings video up. If we don't init it here we'd query a dead subsystem and silently default to 0x0.
+	// So temporarily bring video up if needed, mirroring the legacy config path in gr_init().
+	const bool video_was_inited = SDL_WasInit(SDL_INIT_VIDEO) != 0;
+	if ( !video_was_inited && !SDL_InitSubSystem(SDL_INIT_VIDEO) ) {
+		mprintf(("resolution_default: could not initialize SDL video to query desktop mode: %s\n", SDL_GetError()));
 		return {};
 	}
-	return {(uint32_t)mode.w, (uint32_t)mode.h};
+
+	// Use gr_get_preferred_display() rather than the raw VideoDisplayOption default, which is an unvalidated
+	// display id; this matches the sibling query in gr_init() and always resolves to a valid display.
+	auto mode = SDL_GetDesktopDisplayMode(gr_get_preferred_display());
+
+	ResolutionInfo result;
+	if ( mode ) {
+		result = {(uint32_t)mode->w, (uint32_t)mode->h};
+	}
+
+	if ( !video_was_inited ) {
+		SDL_QuitSubSystem(SDL_INIT_VIDEO);
+	}
+
+	return result;
 }
-static bool resolution_change(const ResolutionInfo& /*info*/, bool initial)
+static ResolutionInfo resolution_vr_default()
+{
+	return {(uint32_t)2500, (uint32_t)2500};
+}
+static bool resolution_change(const ResolutionInfo& info __UNUSED, bool initial)
+{
+	if (initial) {
+		return false;
+	}
+
+	return false;
+
+	// The following code should change the size of the window properly but FSO currently can't handle that
+	/*
+	auto window = os::getSDLMainWindow();
+	if (window == nullptr) {
+		return false;
+	}
+
+	auto display = VideoDisplayOption->getValue();
+	if (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) {
+		SDL_DisplayMode target;
+
+		if ( !SDL_GetClosestFullscreenDisplayMode(display, info.width, info.height, 0.0f, true, &target) ) {
+			return false;
+		}
+
+		SDL_SetWindowFullscreenMode(window, &target);
+	} else {
+		SDL_SetWindowSize(window, info.width, info.height);
+		// Recenter the window
+		SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED_DISPLAY(display), SDL_WINDOWPOS_CENTERED_DISPLAY(display));
+	}
+
+	return true;
+	*/
+}
+
+static bool resolution_vr_change(const ResolutionInfo& /*info*/, bool initial)
 {
 	if (initial) {
 		return false;
 	}
 	return false;
-	// The following code should change the size of the window properly but FSO currently can't handle that
-	/*
-	auto window = os::getSDLMainWindow();
-	if (window == nullptr) {
-	    return;
-	}
-
-	auto display = VideoDisplayOption->getValue();
-	if (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) {
-	    SDL_DisplayMode target;
-	    target.w            = info.width;
-	    target.h            = info.height;
-	    target.format       = 0; // don't care
-	    target.refresh_rate = 0; // don't care
-	    target.driverdata   = 0; // initialize to 0
-
-	    SDL_DisplayMode closest;
-	    if (SDL_GetClosestDisplayMode(display, &target, &closest) == nullptr) {
-	        return;
-	    }
-
-	    SDL_SetWindowDisplayMode(window, &closest);
-	} else {
-	    SDL_SetWindowSize(window, info.width, info.height);
-	    // Recenter the window
-	    SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED_DISPLAY(display), SDL_WINDOWPOS_CENTERED_DISPLAY(display));
-	}
-	 */
 }
+
+// Resolution cannot support default settings because graphics have not been
+// initialized so we can't validate the setting. But also, this should probably
+// only ever be a user setting
+// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
 static auto ResolutionOption = options::OptionBuilder<ResolutionInfo>("Graphics.Resolution",
                      std::pair<const char*, int>{"Resolution", 1748},
                      std::pair<const char*, int>{"The rendering resolution", 1749})
@@ -383,20 +889,82 @@ static auto ResolutionOption = options::OptionBuilder<ResolutionInfo>("Graphics.
                      .importance(100)
                      .finish();
 
-bool Gr_enable_soft_particles = false;
+void removeResolutionOption()
+{
+	options::OptionsManager::instance()->removeOption(ResolutionOption);
+}
 
+// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
+static auto ResolutionVROption = options::OptionBuilder<ResolutionInfo>("Graphics.ResolutionVR",
+	std::pair<const char*, int>{"VR Resolution", 1878},
+	std::pair<const char*, int>{"The rendering resolution when in VR mode", 1879})
+								   .category(std::make_pair("Graphics", 1825))
+								   .level(options::ExpertLevel::Beginner)
+								   .deserializer(resolution_deserializer)
+								   .serializer(resolution_serializer)
+								   .enumerator(resolution_vr_enumerator)
+								   .display(resolution_display)
+								   .default_func(resolution_vr_default)
+								   .change_listener(resolution_vr_change)
+								   .importance(101)
+								   .finish();
+
+void removeResolutionVROption()
+{
+	options::OptionsManager::instance()->removeOption(ResolutionVROption);
+}
+
+bool Gr_enable_soft_particles = true;
+
+static void parse_soft_particle_func() {
+	bool value;
+	stuff_boolean(&value);
+
+	Gr_enable_soft_particles = value;
+}
+
+// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
 static auto SoftParticlesOption __UNUSED = options::OptionBuilder<bool>("Graphics.SoftParticles",
                      std::pair<const char*, int>{"Soft Particles", 1761},
                      std::pair<const char*, int>{"Enable or disable soft particle rendering", 1762})
                      .category(std::make_pair("Graphics", 1825))
                      .level(options::ExpertLevel::Advanced)
-                     .default_val(true)
+                     .default_func([]() { return Gr_enable_soft_particles; })
                      .bind_to_once(&Gr_enable_soft_particles)
                      .importance(68)
+                     .parser(parse_soft_particle_func)
                      .finish();
 
-flagset<FramebufferEffects> Gr_framebuffer_effects;
+flagset<FramebufferEffects> Gr_framebuffer_effects{};
 
+static void parse_framebuffer_func() {
+	SCP_string value;
+	stuff_string(value, F_NAME);
+
+	// Convert to lowercase once
+    SCP_tolower(value);
+
+    // Use a map to associate strings with their respective actions
+    static const std::unordered_map<std::string, std::function<void()>> effectActions = {
+        {"shockwaves", []() { Gr_framebuffer_effects.set(FramebufferEffects::Shockwaves); }},
+        {"thrusters",  []() { Gr_framebuffer_effects.set(FramebufferEffects::Thrusters); }},
+        {"all",        []() { 
+                              Gr_framebuffer_effects.set(FramebufferEffects::Shockwaves);
+                              Gr_framebuffer_effects.set(FramebufferEffects::Thrusters);
+        }},
+        {"none",       []() { /* No-op */ }}
+    };
+
+    auto it = effectActions.find(value);
+    if (it != effectActions.end()) {
+        Gr_framebuffer_effects = flagset<FramebufferEffects>(); // Clear only if valid
+        it->second(); // Execute the corresponding action
+    } else {
+        error_display(0, "%s is not a valid framebuffer effect setting", value.c_str());
+    }
+}
+
+// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
 static auto FramebufferEffectsOption __UNUSED = options::OptionBuilder<flagset<FramebufferEffects>>("Graphics.FramebufferEffects",
                      std::pair<const char*, int>{"Framebuffer effects", 1732},
                      std::pair<const char*, int>{"Controls which framebuffer effects will be applied to the scene", 1733})
@@ -406,14 +974,43 @@ static auto FramebufferEffectsOption __UNUSED = options::OptionBuilder<flagset<F
                               {{FramebufferEffects::Shockwaves}, {"Shockwaves", 1688}},
                               {{FramebufferEffects::Thrusters}, {"Thrusters", 1689}},
                               {{FramebufferEffects::Shockwaves, FramebufferEffects::Thrusters}, {"All", 1690}}})
-                     .default_val({})
+                     .default_func([]() { return Gr_framebuffer_effects; } )
                      .bind_to_once(&Gr_framebuffer_effects)
                      .importance(77)
+                     .parser(parse_framebuffer_func)
                      .finish();
 
 AntiAliasMode Gr_aa_mode = AntiAliasMode::None;
 AntiAliasMode Gr_aa_mode_last_frame = AntiAliasMode::None;
 
+static void parse_anti_aliasing_func() {
+	SCP_string value;
+	stuff_string(value, F_NAME);
+
+	SCP_tolower(value);
+
+	// Map of valid values to AntiAliasMode
+	static const std::unordered_map<std::string, AntiAliasMode> aaModeMap = {
+		{"none", AntiAliasMode::None},
+		{"fxaa low", AntiAliasMode::FXAA_Low},
+		{"fxaa medium", AntiAliasMode::FXAA_Medium},
+		{"fxaa high", AntiAliasMode::FXAA_High},
+		{"smaa low", AntiAliasMode::SMAA_Low},
+		{"smaa medium", AntiAliasMode::SMAA_Medium},
+		{"smaa high", AntiAliasMode::SMAA_High},
+		{"smaa ultra", AntiAliasMode::SMAA_Ultra},
+	};
+
+	// Look up the value in the map
+	auto it = aaModeMap.find(value);
+	if (it != aaModeMap.end()) {
+		Gr_aa_mode = it->second; // Set the mode
+	} else {
+		error_display(0, "%s is not a valid anti aliasing setting", value.c_str());
+	}
+}
+
+// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
 static auto AAOption __UNUSED = options::OptionBuilder<AntiAliasMode>("Graphics.AAMode",
                      std::pair<const char*, int>{"Anti Aliasing", 1752},
                      std::pair<const char*, int>{"Controls the anti aliasing mode of the engine.", 1753})
@@ -427,12 +1024,343 @@ static auto AAOption __UNUSED = options::OptionBuilder<AntiAliasMode>("Graphics.
                               {AntiAliasMode::SMAA_Medium, {"SMAA Medium", 1685}},
                               {AntiAliasMode::SMAA_High, {"SMAA High", 1686}},
                               {AntiAliasMode::SMAA_Ultra, {"SMAA Ultra", 1687}}})
-                     .default_val(AntiAliasMode::None)
+                     .default_func([]() { return Gr_aa_mode; } )
                      .bind_to(&Gr_aa_mode)
                      .importance(79)
+                     .parser(parse_anti_aliasing_func)
                      .finish();
 
+FsrMode Gr_fsr_mode = FsrMode::Off;
+int Gr_fsr_major_version = 0;
+SCP_vector<SCP_string> Gr_fsr_versions;
+int Gr_max_output_size = 0;
+float Gr_composition_scale = 1.0f;
+bool Gr_native_res_hud = false;
+
+static float output_scale_factor()
+{
+	// In VR, the window only mirrors the HMD
+	std::optional<std::pair<int, int>> output;
+	if (openxr_requested()) {
+		output = openxr_get_eye_resolution();
+	} else if (Cmdline_window_res.has_value()) {
+		output = std::make_pair(static_cast<int>(Cmdline_window_res->first), static_cast<int>(Cmdline_window_res->second));
+	}
+	if (!output.has_value()) {
+		return 1.0f;
+	}
+	const float factor = std::max(i2fl(output->first) / i2fl(gr_screen.max_w), i2fl(output->second) / i2fl(gr_screen.max_h));
+	if (factor <= 1.0f || std::max(gr_screen.max_w, gr_screen.max_h) * factor > Gr_max_output_size) {
+		return 1.0f;
+	}
+	return factor;
+}
+
+float gr_wanted_composition_scale(bool fsr_upscaling)
+{
+	return fsr_upscaling || Gr_native_res_hud ? output_scale_factor() : 1.0f;
+}
+
+static int Screen_layer = -1;
+static int Screen_layer_w = 0;
+static int Screen_layer_h = 0;
+static float Screen_layer_relative_scale = 0.0f;
+static bool Screen_layer_active = false;
+static float Screen_layer_saved_scale = 1.0f;
+
+void gr_screen_layer_init(float relative_scale)
+{
+	Screen_layer_relative_scale = relative_scale;
+	gr_screen_layer_resize();
+}
+
+void gr_screen_layer_resize()
+{
+	if (Screen_layer_relative_scale <= 0.0f) {
+		return;
+	}
+
+	// Within the GPU's limit, so it never has to shrink one side and break the aspect ratio
+	const float scale = std::min(Gr_composition_scale * Screen_layer_relative_scale,
+		i2fl(Gr_max_output_size) / i2fl(std::max(gr_screen.max_w, gr_screen.max_h)));
+	const int w = static_cast<int>(std::lround(gr_screen.max_w * scale));
+	const int h = static_cast<int>(std::lround(gr_screen.max_h * scale));
+	if (Screen_layer >= 0) {
+		if (w == Screen_layer_w && h == Screen_layer_h) {
+			return;
+		}
+		bm_release(Screen_layer, 1);
+	}
+
+	// The same formats as the screen, so that whatever can draw to the screen (like ImGui) can draw into the layer too
+	Screen_layer = bm_make_render_target(w, h,
+		BMP_FLAG_RENDER_TARGET_DYNAMIC | BMP_FLAG_RENDER_TARGET_DEPTH_ATTACHMENT | BMP_FLAG_RENDER_TARGET_HDR);
+	Screen_layer_w = w;
+	Screen_layer_h = h;
+}
+
+int gr_screen_layer_begin()
+{
+	Assertion(!Screen_layer_active, "Screen layers must not be nested!");
+	if (Screen_layer < 0 || !gr_screen.gf_screen_layer_begin(Screen_layer)) {
+		return -1;
+	}
+
+	int w, h;
+	bm_get_info(Screen_layer, &w, &h);
+	Screen_layer_saved_scale = Gr_composition_scale;
+	Gr_composition_scale = i2fl(w) / i2fl(gr_screen.max_w);
+	Screen_layer_active = true;
+
+	return Screen_layer;
+}
+
+void gr_screen_layer_end()
+{
+	if (!Screen_layer_active) {
+		return;
+	}
+
+	// Before the renderer goes back to the screen, which it sets up at the screen's scale
+	Gr_composition_scale = Screen_layer_saved_scale;
+	Screen_layer_active = false;
+	gr_screen.gf_screen_layer_end();
+}
+
+static int fsr_setting(FsrMode mode, int major_version)
+{
+	return mode == FsrMode::Off ? 0 : major_version * 10 + static_cast<int>(mode);
+}
+
+static SCP_vector<int> fsr_setting_enumerator()
+{
+	SCP_vector<int> out{0};
+
+	// Options are also enumerated before gr_init has set up the renderer.
+	if (gr_screen.gf_is_capable && gr_is_capable(gr_capability::CAPABILITY_FSR)) {
+		for (const auto& version : Gr_fsr_versions) {
+			const int major = atoi(version.c_str());
+			out.push_back(fsr_setting(FsrMode::AA, major));
+			if (output_scale_factor() > 1.0f) {
+				out.push_back(fsr_setting(FsrMode::Upscale, major));
+			}
+		}
+	}
+
+	return out;
+}
+
+static SCP_string fsr_setting_display(int setting)
+{
+	const auto mode = static_cast<FsrMode>(setting % 10);
+	if (mode == FsrMode::Off) {
+		return "Off";
+	}
+
+	SCP_string label = "FSR";
+	for (const auto& name : Gr_fsr_versions) {
+		if (atoi(name.c_str()) == setting / 10) {
+			label += " " + name;
+			break;
+		}
+	}
+	return label + (mode == FsrMode::AA ? " AA" : " Upscale");
+}
+
+static void fsr_apply_setting(int setting)
+{
+	const int mode = setting % 10;
+	Gr_fsr_mode = mode <= static_cast<int>(FsrMode::Upscale) ? static_cast<FsrMode>(mode) : FsrMode::Off;
+	Gr_fsr_major_version = setting / 10;
+}
+
+// -fsr only names a mode, and what of it can run is only known once the renderer is up. Settle it on the closest
+// setting that is offered (the newest version, Upscale dropping to AA, or Off), so that both the FSR state and the
+// locked option show what actually runs.
+static void fsr_resolve_cmdline_setting()
+{
+	const auto options = options::OptionsManager::instance();
+	if (options->getOverrideReason("Graphics.FSR") != "-fsr") {
+		return;
+	}
+
+	int resolved = 0;
+	if (Gr_fsr_mode != FsrMode::Off) {
+		// The offered settings are ordered newest version first
+		const auto offered = fsr_setting_enumerator();
+		const auto newest = [&offered](FsrMode mode) {
+			const auto it = std::find_if(offered.begin(), offered.end(), [mode](int setting) { return setting % 10 == static_cast<int>(mode); });
+			return it == offered.end() ? 0 : *it;
+		};
+		resolved = newest(Gr_fsr_mode);
+		if (resolved == 0) {
+			// Upscale is only offered with a larger window
+			resolved = newest(FsrMode::AA);
+		}
+	}
+
+	fsr_apply_setting(resolved);
+	options->setOverride("Graphics.FSR", std::unique_ptr<json_t>(json_integer(resolved)), "-fsr");
+}
+
+// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
+static auto FsrOption __UNUSED = options::OptionBuilder<int>("Graphics.FSR",
+                     std::pair<const char*, int>{"AMD FSR", -1},
+                     std::pair<const char*, int>{"AMD's temporal anti aliasing and upscaling. AA keeps the rendering resolution. Upscale renders the 3D scene at the configured resolution and upscales it to the window/monitor resolution.", -1})
+                     .category(std::make_pair("Graphics", 1825))
+                     .level(options::ExpertLevel::Advanced)
+                     .enumerator(fsr_setting_enumerator)
+                     .display(fsr_setting_display)
+                     .flags({options::OptionFlags::ForceMultiValueSelection})
+                     .default_func([]() { return fsr_setting(Gr_fsr_mode, Gr_fsr_major_version); } )
+                     .change_listener([](const int& setting, bool) {
+                         fsr_apply_setting(setting);
+                         return true;
+                     })
+                     .importance(77)
+                     .finish();
+static SCP_vector<float> anisotropic_value_enumerator()
+{
+	float max;
+	if (!gr_get_property(gr_property::MAX_ANISOTROPY, &max)) {
+		return {};
+	}
+
+	if (max <= 2.0f) {
+		return {};
+	}
+
+	SCP_vector<float> out;
+
+	// We assume here that the anisotropy levels are powers of two...
+	float current = 1.0f;
+	while (current <= max) {
+		out.push_back(current);
+		current *= 2.0f;
+	}
+
+	return out;
+}
+static SCP_string anisotropic_display(float val)
+{
+	if (val < 2.0f) {
+		return "None";
+	}
+
+	SCP_string out;
+	sprintf(out, "%.0fx", val);
+	return out;
+}
+static float anisotropic_default()
+{
+	float max;
+	if (!gr_get_property(gr_property::MAX_ANISOTROPY, &max)) {
+		return 1.0f;
+	}
+	return max;
+}
+
+// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
+static auto AnisotropyOption = options::OptionBuilder<float>("Graphics.Anisotropy",
+                     std::pair<const char*, int>{"Anistropic filtering", 1736},
+                     std::pair<const char*, int>{"Controls the amount of anistropic filtering of the textures", 1737})
+                     .enumerator(anisotropic_value_enumerator)
+                     .category(std::make_pair("Graphics", 1825))
+                     .display(anisotropic_display)
+                     .default_func(anisotropic_default)
+                     .level(options::ExpertLevel::Advanced)
+                     .importance(78)
+                     .finish();
+
+float gr_anisotropy_setting()
+{
+	if (Using_in_game_options) {
+		return AnisotropyOption->getValue();
+	}
+	if (Cmdline_aniso_level != 0) {
+		return static_cast<float>(Cmdline_aniso_level);
+	}
+	return anisotropic_default();
+}
+
+// trilinear, which the launcher setting has always defaulted to
+static int Texture_filter = 1;
+
+const SCP_vector<std::pair<int, std::pair<const char*, int>>> TextureFilteringValues = {{0, {"Bilinear", 1677}},
+																		                { 1, {"Trilinear", 1678}}};
+
+static void parse_texture_filtering_func()
+{
+	SCP_string mode;
+	stuff_string(mode, F_NAME);
+
+	// Convert to lowercase once
+	SCP_tolower(mode);
+
+	// Use a map to associate strings with their respective actions
+	static const std::unordered_map<std::string, std::function<void()>> effectActions = {
+		{"bilinear", []() { Texture_filter = 0; }},
+		{"trilinear", []() { Texture_filter = 1; }}};
+
+	auto it = effectActions.find(mode);
+	if (it != effectActions.end()) {
+		it->second(); // Execute the corresponding action
+	} else {
+		error_display(0, "%s is not a valid texturing filtering setting", mode.c_str());
+	}
+}
+
+// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
+static auto TextureFilteringOption = options::OptionBuilder<int>("Graphics.TextureFilter",
+                     std::pair<const char*, int>{"Texture Filtering", 1763},
+                     std::pair<const char*, int>{"Texture filtering option", 1764})
+                     .importance(1)
+                     .category(std::make_pair("Graphics", 1825))
+                     .values(TextureFilteringValues)
+                     .default_func([]() {return Texture_filter;})
+                     .bind_to_once(&Texture_filter)
+                     .flags({options::OptionFlags::ForceMultiValueSelection})
+                     .parser(parse_texture_filtering_func)
+                     .finish();
+
+int gr_texture_filter_setting()
+{
+	if (Using_in_game_options) {
+		// read live: qtFRED sets an override and never loads initial values into the bound copy
+		return TextureFilteringOption->getValue();
+	}
+	return static_cast<int>(std::min(os_config_read_uint(nullptr, "TextureFilter", 1), 1u));
+}
+
 extern int Cmdline_msaa_enabled;
+
+static void parse_msaa_func()
+{
+	SCP_string value;
+	stuff_string(value, F_NAME);
+
+	// Convert to lowercase
+	SCP_string lowercase_value = value;
+	SCP_tolower(lowercase_value);
+
+	// Map valid values to MSAA settings
+	static const std::unordered_map<std::string, int> msaaMap = {
+		{"off", 0},
+		{"4 samples", 4},
+		{"8 samples", 8},
+		//{"16 samples", 16},
+	};
+
+	// Look up the value in the map
+	auto it = msaaMap.find(lowercase_value);
+	if (it != msaaMap.end()) {
+		Cmdline_msaa_enabled = it->second; // Set the MSAA level
+	} else {
+		error_display(0, "%s is not a valid MSAA setting", value.c_str());
+	}
+}
+
+// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
 static auto MSAAOption __UNUSED = options::OptionBuilder<int>("Graphics.MSAASamples",
                      std::pair<const char*, int>{"Multisample Anti Aliasing", 1758},
                      std::pair<const char*, int>{"Controls whether multisample anti asliasing is enabled, and with how many samples", 1759})
@@ -441,10 +1369,11 @@ static auto MSAAOption __UNUSED = options::OptionBuilder<int>("Graphics.MSAASamp
                      .values({{0, {"Off", 1693}},
                               {4, {"4 Samples", 1694}},
                               {8, {"8 Samples", 1695}},
-                              {16, {"16 Samples", 1696}}})
-                     .default_val(0)
+                              {16, {"16 Samples", 1935}}})
+                     .default_func([]() { return Cmdline_msaa_enabled; } )
                      .bind_to_once(&Cmdline_msaa_enabled)
                      .importance(78)
+                     .parser(parse_msaa_func)
                      .finish();
 
 bool gr_is_fxaa_mode(AntiAliasMode mode)
@@ -455,34 +1384,133 @@ bool gr_is_smaa_mode(AntiAliasMode mode) {
 	return mode == AntiAliasMode::SMAA_Low || mode == AntiAliasMode::SMAA_Medium || mode == AntiAliasMode::SMAA_High || mode == AntiAliasMode::SMAA_Ultra;
 }
 
+static void parse_post_processing_func()
+{
+	bool value;
+	stuff_boolean(&value);
+
+	Gr_post_processing_enabled = value;
+}
+
 bool Gr_post_processing_enabled = true;
 
+// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
 static auto PostProcessOption __UNUSED = options::OptionBuilder<bool>("Graphics.PostProcessing",
                      std::pair<const char*, int>{"Post processing", 1726},
                      std::pair<const char*, int>{"Controls whether post processing is enabled in the engine.", 1727})
                      .category(std::make_pair("Graphics", 1825))
                      .level(options::ExpertLevel::Advanced)
-                     .default_val(true)
+                     .default_func([]() { return Gr_post_processing_enabled; })
                      .bind_to_once(&Gr_post_processing_enabled)
                      .importance(69)
+                     .parser(parse_post_processing_func)        
+                     .finish();
+
+// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
+static auto NativeResHudOption __UNUSED = options::OptionBuilder<bool>("Graphics.NativeResHUD",
+                     std::pair<const char*, int>{"HUD at output resolution", -1},
+                     std::pair<const char*, int>{"Draws the HUD at the window/monitor (or VR headset) resolution even when the 3D scene renders at a lower resolution. Sharper, but lines become thinner.", -1})
+                     .category(std::make_pair("Graphics", 1825))
+                     .level(options::ExpertLevel::Advanced)
+                     .default_func([]() { return Gr_native_res_hud; })
+                     .bind_to_once(&Gr_native_res_hud)
+                     .importance(76)
                      .finish();
 
 bool Gr_enable_vsync = true;
 
+static void parse_vsync_func()
+{
+	bool value;
+	stuff_boolean(&value);
+
+	Gr_enable_vsync = value;
+}
+
+// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
 static auto VSyncOption __UNUSED = options::OptionBuilder<bool>("Graphics.VSync",
                      std::pair<const char*, int>{"Vertical Sync", 1766},
                      std::pair<const char*, int>{"Controls how the engine does vertical synchronization", 1767})
                      .category(std::make_pair("Graphics", 1825))
                      .level(options::ExpertLevel::Advanced)
-                     .default_val(true)
+                     .default_func([]() { return Gr_enable_vsync; })
                      .bind_to_once(&Gr_enable_vsync)
                      .importance(70)
+                     .parser(parse_vsync_func)
+                     .finish();
+
+bool Gr_enable_hdr = false;
+bool Gr_hdr_output_active = false;
+
+static void parse_hdr_func()
+{
+	bool value;
+	stuff_boolean(&value);
+
+	Gr_enable_hdr = value;
+}
+
+// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
+static auto HDROption __UNUSED = options::OptionBuilder<bool>("Graphics.HDR",
+                     std::pair<const char*, int>{"HDR Output", -1},
+                     std::pair<const char*, int>{"Enables HDR10 (PQ / BT.2020) output on supported displays. Vulkan renderer only. Requires a restart to take effect.", -1})
+                     .category(std::make_pair("Graphics", 1825))
+                     .level(options::ExpertLevel::Advanced)
+                     .default_func([]() { return Gr_enable_hdr; })
+                     .bind_to_once(&Gr_enable_hdr)
+                     .importance(68)
+                     .parser(parse_hdr_func)
+                     .finish();
+
+float Gr_hdr_paperwhite_nits = 200.0f;
+
+static void parse_hdr_paperwhite_func()
+{
+	float value;
+	stuff_float(&value);
+
+	Gr_hdr_paperwhite_nits = value;
+}
+
+// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
+static auto HDRPaperWhiteOption __UNUSED = options::OptionBuilder<float>("Graphics.HDRPaperWhite",
+                     std::pair<const char*, int>{"HDR Paper White", -1},
+                     std::pair<const char*, int>{"Reference white luminance in nits for UI and SDR-referenced content when HDR output is active.", -1})
+                     .category(std::make_pair("Graphics", 1825))
+                     .level(options::ExpertLevel::Advanced)
+                     .default_func([]() { return Gr_hdr_paperwhite_nits; })
+                     .range(80.0f, 480.0f)
+                     .bind_to(&Gr_hdr_paperwhite_nits)
+                     .importance(67)
+                     .parser(parse_hdr_paperwhite_func)
+                     .finish();
+
+float Gr_hdr_peak_nits = 1000.0f;
+
+static void parse_hdr_peak_func()
+{
+	float value;
+	stuff_float(&value);
+
+	Gr_hdr_peak_nits = value;
+}
+
+// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
+static auto HDRPeakOption __UNUSED = options::OptionBuilder<float>("Graphics.HDRPeakLuminance",
+                     std::pair<const char*, int>{"HDR Peak Luminance", -1},
+                     std::pair<const char*, int>{"Display peak luminance in nits used for HDR tone curve clamping and HDR10 metadata.", -1})
+                     .category(std::make_pair("Graphics", 1825))
+                     .level(options::ExpertLevel::Advanced)
+                     .default_func([]() { return Gr_hdr_peak_nits; })
+                     .range(400.0f, 4000.0f)
+                     .bind_to(&Gr_hdr_peak_nits)
+                     .importance(66)
+                     .parser(parse_hdr_peak_func)
                      .finish();
 
 static std::unique_ptr<graphics::util::UniformBufferManager> UniformBufferManager;
 
 // Forward definitions
-static void uniform_buffer_managers_init();
 static void uniform_buffer_managers_deinit();
 static void uniform_buffer_managers_retire_buffers();
 
@@ -1032,15 +2060,6 @@ void gr_close()
 	if(Cmdline_enable_vr)
 		openxr_close();
 
-	if (Gr_original_gamma_ramp != nullptr && os::getSDLMainWindow() != nullptr) {
-		SDL_SetWindowGammaRamp(os::getSDLMainWindow(), Gr_original_gamma_ramp, (Gr_original_gamma_ramp + 256),
-		                       (Gr_original_gamma_ramp + 512));
-	}
-
-	// This is valid even if Gr_original_gamma_ramp is nullptr
-	vm_free(Gr_original_gamma_ramp);
-	Gr_original_gamma_ramp = nullptr;
-
 	gpu_heap_deinit();
 
 	// Cleanup uniform buffer managers
@@ -1052,27 +2071,29 @@ void gr_close()
 
 	graphics::paths::PathRenderer::shutdown();
 
+	// Free bitmaps before destroying the graphics backend, since
+	// gf_bm_free_data needs the backend (texture manager, GL context, etc.)
+	bm_close();
+
 	switch (gr_screen.mode) {
-		case GR_OPENGL:
+		case GraphicsAPI::OpenGL:
 #ifdef WITH_OPENGL
 			gr_opengl_cleanup(true);
 #endif
 			break;
 
-		case GR_VULKAN:
+		case GraphicsAPI::Vulkan:
 #ifdef WITH_VULKAN
 			graphics::vulkan::cleanup();
 #endif
 			break;
 
-		case GR_STUB:
+		case GraphicsAPI::Stub:
 			break;
-	
+
 		default:
 			Int3();		// Invalid graphics mode
 	}
-
-	bm_close();
 
 	Gr_inited = 0;
 }
@@ -1157,6 +2178,27 @@ void gr_screen_resize(int width, int height)
 	gr_screen.save_max_h_unscaled_zoomed = gr_screen.max_h_unscaled_zoomed;
 
 	gr_setup_viewport();
+}
+
+void gr_window_to_render_pos(float& x, float& y)
+{
+	if (!Cmdline_window_res) {
+		// Rendering goes straight to the window, so the two spaces are the same
+		return;
+	}
+
+	x *= i2fl(gr_screen.max_w) / static_cast<float>(Cmdline_window_res->first);
+	y *= i2fl(gr_screen.max_h) / static_cast<float>(Cmdline_window_res->second);
+}
+
+void gr_render_to_window_pos(float& x, float& y)
+{
+	if (!Cmdline_window_res) {
+		return;
+	}
+
+	x *= static_cast<float>(Cmdline_window_res->first) / i2fl(gr_screen.max_w);
+	y *= static_cast<float>(Cmdline_window_res->second) / i2fl(gr_screen.max_h);
 }
 
 int gr_get_resolution_class(int width, int height)
@@ -1263,25 +2305,25 @@ static void init_colors()
 	Gr_ta_alpha.scale = 17;
 }
 
-static void gr_init_function_pointers(int mode) {
+static void gr_init_function_pointers(GraphicsAPI mode) {
 	gr_screen = {};
 
 	switch (mode) {
-	case GR_OPENGL:
+	case GraphicsAPI::OpenGL:
 #ifdef WITH_OPENGL
 		gr_opengl_init_function_pointers();
 #else
 		Error(LOCATION, "OpenGL renderer was requested but that was not compiled into this build.");
 #endif
 		break;
-	case GR_VULKAN:
+	case GraphicsAPI::Vulkan:
 #ifdef WITH_VULKAN
 		graphics::vulkan::initialize_function_pointers();
 #else
 		Error(LOCATION, "Vulkan renderer was requested but that was not compiled into this build.");
 #endif
 		break;
-	case GR_STUB:
+	case GraphicsAPI::Stub:
 		gr_stub_init_function_pointers();
 		break;
 	default:
@@ -1289,7 +2331,7 @@ static void gr_init_function_pointers(int mode) {
 	}
 }
 
-static bool gr_init_sub(std::unique_ptr<os::GraphicsOperations>&& graphicsOps, int mode, int width, int height,
+static bool gr_init_sub(std::unique_ptr<os::GraphicsOperations>&& graphicsOps, GraphicsAPI mode, int width, int height,
 						int depth, float center_aspect_ratio)
 {
 	int res = GR_1024;
@@ -1323,7 +2365,6 @@ static bool gr_init_sub(std::unique_ptr<os::GraphicsOperations>&& graphicsOps, i
 	if (Fred_running) {
 		gr_screen.custom_size = false;
 		res = GR_640;
-		mode = GR_OPENGL;
 	}
 
 	Save_custom_screen_size = gr_screen.custom_size;
@@ -1391,7 +2432,7 @@ static bool gr_init_sub(std::unique_ptr<os::GraphicsOperations>&& graphicsOps, i
 	init_colors();
 
 	switch (mode) {
-	case GR_OPENGL:
+	case GraphicsAPI::OpenGL:
 #ifdef WITH_OPENGL
 		rc = gr_opengl_init(std::move(graphicsOps));
 #else
@@ -1399,7 +2440,7 @@ static bool gr_init_sub(std::unique_ptr<os::GraphicsOperations>&& graphicsOps, i
 		rc = false;
 #endif
 		break;
-	case GR_VULKAN:
+	case GraphicsAPI::Vulkan:
 #ifdef WITH_VULKAN
 		rc = graphics::vulkan::initialize(std::move(graphicsOps));
 #else
@@ -1407,7 +2448,7 @@ static bool gr_init_sub(std::unique_ptr<os::GraphicsOperations>&& graphicsOps, i
 		rc = false;
 #endif
 		break;
-	case GR_STUB:
+	case GraphicsAPI::Stub:
 		SCP_UNUSED(graphicsOps);
 		rc = gr_stub_init();
 		break;
@@ -1448,35 +2489,37 @@ static void init_window_icon() {
 
 	SDL_SetWindowIcon(sdl_wnd, surface);
 
-	SDL_FreeSurface(surface);
+	SDL_DestroySurface(surface);
 	bm_release(icon_handle);
 }
 
-SCP_string gr_capability_to_string(gr_capability capability) 
+SCP_string gr_capability_to_human_readable_string(gr_capability capability)
 {
-	switch (capability) {
-	case CAPABILITY_BPTC:
-		return "BPTC Texture Compression";
-	default:
+	auto capability_it = std::find_if(&gr_capabilities[0], &gr_capabilities[gr_capabilities_num],
+		[capability](const gr_capability_def &entry) { return entry.capability == capability; });
+
+	if (capability_it != &gr_capabilities[gr_capabilities_num])
+		return capability_it->parse_name;
+	else
 		return "Invalid Capability";
-	}
 }
 
-bool gr_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps, int d_mode, int d_width, int d_height, int d_depth)
+bool gr_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps, GraphicsAPI d_mode, int d_width, int d_height, int d_depth)
 {
-	int width = 1024, height = 768, depth = 32, mode = GR_OPENGL;
+	int width = 1024, height = 768, depth = 32;
+	GraphicsAPI mode = GraphicsAPI::OpenGL;
 	float center_aspect_ratio = -1.0f;
 	const char *ptr = NULL;
 	// If already inited, shutdown the previous graphics
 	if (Gr_inited) {
 		switch (gr_screen.mode) {
-			case GR_OPENGL:
+			case GraphicsAPI::OpenGL:
 #ifdef WITH_OPENGL
 				gr_opengl_cleanup(false);
 #endif
 				break;
 			
-			case GR_STUB:
+			case GraphicsAPI::Stub:
 				break;
 	
 			default:
@@ -1485,9 +2528,29 @@ bool gr_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps, int d_mode, 
 	}
 
 	if (Using_in_game_options) {
-		auto res = ResolutionOption->getValue();
-		width = res.width;
-		height = res.height;
+		if (Cmdline_enable_vr) {
+			// in VR mode, so set resolution using VR values
+			// and hide/disable the default resolution option
+			auto res = ResolutionVROption->getValue();
+			width = res.width;
+			height = res.height;
+			removeResolutionOption();
+		} else {
+			// in non-VR mode, so set resolution using default values
+			// and hide/disable the VR resolution option
+			auto res = ResolutionOption->getValue();
+			width = res.width;
+			height = res.height;
+			removeResolutionVROption();
+		}
+
+		// Pick the rendering backend from the in-game Graphics.RenderAPI option (or the mod's default
+		// settings table), but only where the caller did not ask for a specific one. FRED passes OpenGL and
+		// the unit tests pass Stub, and neither should be replaced by a player setting.
+		// A -vulkan/-opengl command line flag still wins below via Cmdline_graphics_api.
+		if (d_mode == GraphicsAPI::Default) {
+			d_mode = gr_get_configured_render_api();
+		}
 	} else if ( !Is_standalone ) {
 		// We cannot continue without this, quit, but try to help the user out first
 		ptr = os_config_read_string(nullptr, NOX("VideocardFs2open"), nullptr);
@@ -1496,18 +2559,16 @@ bool gr_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps, int d_mode, 
 		if (ptr == nullptr) {
 			// If we don't have a display mode, use SDL to get default settings
 			// We need to initialize SDL to do this
-
-			if (SDL_InitSubSystem(SDL_INIT_VIDEO) == 0)
+			if (SDL_InitSubSystem(SDL_INIT_VIDEO))
 			{
-				auto display = static_cast<int>(os_config_read_uint("Video", "Display", 0));
-				SDL_DisplayMode displayMode;
-				if (SDL_GetDesktopDisplayMode(display, &displayMode) == 0)
+				auto displayMode = SDL_GetDesktopDisplayMode(gr_get_preferred_display());
+				if (displayMode)
 				{
-					width = displayMode.w;
-					height = displayMode.h;
-					int sdlBits = SDL_BITSPERPIXEL(displayMode.format);
+					width = displayMode->w;
+					height = displayMode->h;
+					int sdlBits = SDL_BITSPERPIXEL(displayMode->format);
 
-					if (SDL_ISPIXELFORMAT_ALPHA(displayMode.format))
+					if (SDL_ISPIXELFORMAT_ALPHA(displayMode->format))
 					{
 						depth = sdlBits;
 					}
@@ -1533,6 +2594,8 @@ bool gr_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps, int d_mode, 
 
 					os_config_write_string(nullptr, NOX("VideocardFs2open"), videomode.c_str());
 				}
+
+				SDL_QuitSubSystem(SDL_INIT_VIDEO);
 			}
 		} else {
 			Assert(ptr != nullptr);
@@ -1547,26 +2610,31 @@ bool gr_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps, int d_mode, 
 			SCP_string videoApi(ptr, ptr + 4);
 
 			if (videoApi == "OGL ") {
-				d_mode = GR_OPENGL; // GR_OPENGL;
+				d_mode = GraphicsAPI::OpenGL; // GR_OPENGL;
 			} else if (videoApi == "VK  ") {
-				d_mode = GR_VULKAN;
+				d_mode = GraphicsAPI::Vulkan;
 			} else {
 				ReleaseWarning(LOCATION, "Unknown video API '%s'", videoApi.c_str());
 			}
 		}
 
-		if (Cmdline_res != nullptr) {
-			int tmp_width = 0;
-			int tmp_height = 0;
-
-			if ( sscanf(Cmdline_res, "%dx%d", &tmp_width, &tmp_height) == 2 ) {
-				width = tmp_width;
-				height = tmp_height;
-			}
-		}
-
 		Gr_enable_soft_particles = Cmdline_softparticles != 0;
 	}
+
+	//Commandline ALWAYS wins for Graphics API and resolution
+	if (Cmdline_graphics_api != GraphicsAPI::Default)
+		d_mode = Cmdline_graphics_api;
+
+	if (Cmdline_res != nullptr) {
+		int tmp_width = 0;
+		int tmp_height = 0;
+
+		if ( sscanf(Cmdline_res, "%dx%d", &tmp_width, &tmp_height) == 2 ) {
+			width = tmp_width;
+			height = tmp_height;
+		}
+	}
+
 	if (Cmdline_center_res != NULL) {
 		int tmp_center_width = 0;
 		int tmp_center_height = 0;
@@ -1576,9 +2644,50 @@ bool gr_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps, int d_mode, 
 		}
 	}
 
-	if (d_mode == GR_DEFAULT) {
-		// OpenGL should be default
-		mode = GR_OPENGL;
+	if (!Fred_running && !Cmdline_window_res.has_value()) {
+		// For whatever reason, it seems that a combination of Win 11 and presumably NVidia GPU's causes weird artifacts.
+		// These artifacts do not appear in windowed mode, or with an attached renderdoc / nvidia nsight.
+		// Similarly using the -window_res command line parameter prevents this.
+		// To the best of our knowledge, this is because all of the aforementioned methods route the rendering through another buffer
+		// (be that a window, a render overlay from nsight, or an FSO-internal buffer) instead of directly rendering to the OS-provided direct screen backbuffer.
+		// As the cost of -window_res is one single blit of a fullscreen buffer, it's probably an acceptable compromise to get rid of render artifacts.
+		// As such, forcibly enable -window_res at the screen resolution here, if we're in fullscreen.
+		//
+		// Additionally, SDL3+ doesn't work when reading from the GL_FRONT buffers, so we need our own intermediate buffers.
+		//
+		// Furthermore, gamma handling now also requires a blit of the final scene (not just the 3D scene, since it needs to work on menus as well).
+		//
+		// As such, window_res is effectively no longer optional, part of the core render path and must always be enabled.
+		// The only reason it is not yet refactored into an always-on thing is due to issues with FRED integration.
+		int window_width = width;
+		int window_height = height;
+
+		// In exclusive fullscreen, the window must match the monitor. Using the render resolution instead would require a
+		// video mode switch to that resolution, which may not exist as a display mode (leaving the window at a different
+		// size than window_res) and is repeated on every alt-tab.
+		if (!gr_is_viewport_window()) {
+			if (SDL_InitSubSystem(SDL_INIT_VIDEO)) {
+				auto displayMode = SDL_GetDesktopDisplayMode(gr_get_preferred_display());
+				if (displayMode) {
+					window_width = displayMode->w;
+					window_height = displayMode->h;
+				} else {
+					mprintf(("Could not query desktop display mode for fullscreen window size: %s\n", SDL_GetError()));
+				}
+
+				SDL_QuitSubSystem(SDL_INIT_VIDEO);
+			} else {
+				mprintf(("Could not initialize SDL video for fullscreen window size: %s\n", SDL_GetError()));
+			}
+		}
+
+		mprintf(("Forcing window_res to %dx%d (render resolution %dx%d)\n", window_width, window_height, width, height));
+		Cmdline_window_res.emplace(static_cast<uint16_t>(window_width), static_cast<uint16_t>(window_height));
+	}
+
+	if (d_mode == GraphicsAPI::Default) {
+		// OpenGL should be default.
+		mode = GraphicsAPI::OpenGL;
 	} else {
 		mode = d_mode;
 	}
@@ -1595,11 +2704,19 @@ bool gr_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps, int d_mode, 
 
 	// if we are in standalone mode then just use special defaults
 	if (Is_standalone) {
-		mode = GR_STUB;
+		mode = GraphicsAPI::Stub;
 		width = 640;
 		height = 480;
 		depth = 16;
 		center_aspect_ratio = -1.0f;
+	}
+
+	// FRED doesn't support Vulkan yet (see qtfred/README.md for what's needed to change that), so it always
+	// falls back to OpenGL regardless of what was requested. This must happen before gr_init_function_pointers()
+	// below, since that's what binds gr_screen's gf_* dispatch table to the chosen API; doing the override any
+	// later (e.g. in gr_init_sub()) would leave the dispatch table pointing at the wrong backend.
+	if (Fred_running) {
+		mode = GraphicsAPI::OpenGL;
 	}
 
 	gr_init_function_pointers(mode);
@@ -1636,25 +2753,25 @@ bool gr_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps, int d_mode, 
 // built in debug mode.  This helps if you run with the debugger active as the
 // game won't be switching from fullscreen to minimized every time you hit a breakpoint or
 // warning message.
-#ifdef _DEBUG
+#ifndef NDEBUG
 #ifdef _FORCE_DEBUG_WIDESCREEN
 	width = 1280;
 	height = 800;
 	depth = 32;
 	center_aspect_ratio = -1.0f;
-	Cmdline_window = 1;
+	Cmdline_window = true;
 #elif defined(_FORCE_DEBUG_1024)
 	width = 1024;
 	height = 768;
 	depth = 32;
 	center_aspect_ratio = -1.0f;
-	Cmdline_window = 1;
+	Cmdline_window = true;
 #elif defined(_FORCE_DEBUG_640)
 	width = 640;
 	height = 480;
 	depth = 32;
 	center_aspect_ratio = -1.0f;
-	Cmdline_window = 1;
+	Cmdline_window = true;
 #endif
 #endif
 
@@ -1672,6 +2789,8 @@ bool gr_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps, int d_mode, 
 		return false;
 	}
 
+	fsr_resolve_cmdline_setting();
+
 	gr_set_palette_internal(Gr_current_palette_name, NULL, 0);
 
 	bm_init();
@@ -1685,19 +2804,17 @@ bool gr_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps, int d_mode, 
 
 	gr_light_init();
 
-	// Initialize uniform buffer managers
-	uniform_buffer_managers_init();
-
 	gpu_heap_init();
 
 	mprintf(("Checking graphics capabilities:\n"));
 	mprintf(("  Persistent buffer mapping: %s\n",
-	         gr_is_capable(CAPABILITY_PERSISTENT_BUFFER_MAPPING) ? "Enabled" : "Disabled"));
+	         gr_is_capable(gr_capability::CAPABILITY_PERSISTENT_BUFFER_MAPPING) ? "Enabled" : "Disabled"));
 
 	mprintf(("Checking mod required rendering features...\n"));
 	for (gr_capability ext : Required_render_ext) {
 		if (!gr_is_capable(ext)) {
-			Error(LOCATION, "Feature %s required by mod not supported by system.\n", gr_capability_to_string(ext).c_str());
+			Error(LOCATION, "Feature %s required by mod not supported by system.\n",
+				gr_capability_to_human_readable_string(ext).c_str());
 		}
 	}
 	mprintf(("  All required features are supported.\n"));
@@ -1745,10 +2862,22 @@ bool gr_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps, int d_mode, 
 
 	Gr_inited = 1;
 
-	if (!gr_is_capable(CAPABILITY_SHADOWS) && Shadow_quality != ShadowQuality::Disabled) {
+	if (!gr_is_capable(gr_capability::CAPABILITY_SHADOWS) && Shadow_quality != ShadowQuality::Disabled) {
 		Warning(LOCATION, "Shadows are enabled, but the system does not fulfill the requirements. Disabling shadows...");
 		Shadow_quality = ShadowQuality::Disabled;
 	}
+
+	// Drop options that have no meaning for the renderer we ended up with, so they don't
+	// appear in the options menu. HDR10 output is Vulkan-only; the raytraced-shadow options
+	// are gated on raytracing support (removed below). The bound globals keep their
+	// defaults, so nothing about the rendering path changes.
+	if (gr_screen.mode != GraphicsAPI::Vulkan) {
+		auto* options_mgr = options::OptionsManager::instance();
+		options_mgr->removeOption(HDROption);
+		options_mgr->removeOption(HDRPaperWhiteOption);
+		options_mgr->removeOption(HDRPeakOption);
+	}
+	shadows_remove_unsupported_options();
 
 	if(Cmdline_enable_vr)
 		openxr_init();
@@ -1756,10 +2885,9 @@ bool gr_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps, int d_mode, 
 	return true;
 }
 
-int gr_activated = 0;
-void gr_activate(int active)
+static bool gr_activated = true;	// start activated
+void gr_activate(bool active)
 {
-
 	if (gr_activated == active) {
 		return;
 	}
@@ -1837,7 +2965,29 @@ void gr_set_color( int r, int g, int b )
 
 void gr_set_color_fast(const color *dst)
 {
-	gr_screen.current_color = *dst;
+	if (gr_lua_context_active()) {
+		gr_lua_screen.current_color = *dst;
+	} else {
+		gr_screen.current_color = *dst;
+	}
+}
+
+//Compares the RGBA values of two colors. Returns true if the colors are identical
+bool gr_compare_color_values(const color& clr1, const color& clr2)
+{
+	if (clr1.red != clr2.red) {
+		return false;
+	}
+	if (clr1.green != clr2.green) {
+		return false;
+	}
+	if (clr1.blue != clr2.blue) {
+		return false;
+	}
+	if (clr1.alpha != clr2.alpha) {
+		return false;
+	}
+	return true;
 }
 
 // shader functions
@@ -1859,7 +3009,7 @@ void gr_set_shader(shader *shade)
 }
 
 // new bitmap functions
-void gr_bitmap(int _x, int _y, int resize_mode)
+void gr_bitmap(int _x, int _y, int resize_mode, bool mirror, float scale_factor)
 {
 	GR_DEBUG_SCOPE("2D Bitmap");
 
@@ -1867,11 +3017,16 @@ void gr_bitmap(int _x, int _y, int resize_mode)
 	float x, y, w, h;
 	vertex verts[4];
 
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
 	bm_get_info(gr_screen.current_bitmap, &_w, &_h, NULL, NULL, NULL);
+
+	if (scale_factor != 1.0f) {
+		_w = static_cast<int>(_w * scale_factor);
+		_h = static_cast<int>(_h * scale_factor);
+	}
 
 	x = i2fl(_x);
 	y = i2fl(_y);
@@ -1887,22 +3042,22 @@ void gr_bitmap(int _x, int _y, int resize_mode)
 
 	verts[0].screen.xyw.x = x;
 	verts[0].screen.xyw.y = y;
-	verts[0].texture_position.u = 0.0f;
+	verts[0].texture_position.u = mirror ? 1.0f : 0.0f;
 	verts[0].texture_position.v = 0.0f;
 
 	verts[1].screen.xyw.x = x + w;
 	verts[1].screen.xyw.y = y;
-	verts[1].texture_position.u = 1.0f;
+	verts[1].texture_position.u = mirror ? 0.0f : 1.0f;
 	verts[1].texture_position.v = 0.0f;
 
 	verts[2].screen.xyw.x = x + w;
 	verts[2].screen.xyw.y = y + h;
-	verts[2].texture_position.u = 1.0f;
+	verts[2].texture_position.u = mirror ? 0.0f : 1.0f;
 	verts[2].texture_position.v = 1.0f;
 
 	verts[3].screen.xyw.x = x;
 	verts[3].screen.xyw.y = y + h;
-	verts[3].texture_position.u = 0.0f;
+	verts[3].texture_position.u = mirror ? 1.0f : 0.0f;
 	verts[3].texture_position.v = 1.0f;
 
 	// turn off zbuffering
@@ -2581,20 +3736,152 @@ void gr_set_bitmap(int bitmap_num, int alphablend_mode, int bitblt_mode, float a
 	gr_screen.current_bitmap          = bitmap_num;
 }
 
-static void output_uniform_debug_data()
+gr_debug_stats gr_get_debug_stats()
 {
-	if (gr_screen.mode == GR_STUB) {
+	gr_debug_stats stats;
+
+	if (!Cmdline_graphics_debug_output) {
+		return stats;
+	}
+
+	if (UniformBufferManager) {
+		stats.uniform_buffer_valid = true;
+		stats.uniform_buffer_size = UniformBufferManager->getBufferSize();
+		stats.uniform_buffer_used = UniformBufferManager->getCurrentlyUsedSize();
+	}
+
+	gr_screen.gf_get_debug_stats(stats);
+
+	return stats;
+}
+
+void gr_init_imgui_font()
+{
+	// Keep the default ImGui font if no custom font is configured
+	// or no ImGui context is available.
+	if (ImGui_font.empty() || ImGui::GetCurrentContext() == nullptr) {
 		return;
 	}
 
-	int line_height = gr_get_font_height() + 1;
+	auto* selectedFont = font::FontManager::getFont(ImGui_font);
+	const auto* fontData = font::FontManager::getTrueTypeFontData(ImGui_font);
 
-	gr_set_color_fast(&Color_bright_white);
+	if (selectedFont == nullptr || fontData == nullptr || fontData->data == nullptr || fontData->size <= 100 ||
+		fontData->size > static_cast<size_t>(std::numeric_limits<int>::max())) {
+		Warning(LOCATION,
+			"The configured ImGui font '%s' has no usable TrueType font data. "
+			"Using the default ImGui font.",
+			ImGui_font.c_str());
+		return;
+	}
 
-	gr_printf_no_resize(gr_screen.center_offset_x + 20, gr_screen.center_offset_y + 160,
-	                    "Uniform buffer size: " SIZE_T_ARG, UniformBufferManager->getBufferSize());
-	gr_printf_no_resize(gr_screen.center_offset_x + 20, gr_screen.center_offset_y + 160 + line_height,
-	                    "Currently used data: " SIZE_T_ARG, UniformBufferManager->getCurrentlyUsedSize());
+	// Only TrueType fonts can reach this point.
+	const auto* trueTypeFont = static_cast<const font::NVGFont*>(selectedFont);
+	constexpr float defaultFontSize = 13.0f;
+
+	float fontSize = trueTypeFont->getSize();
+
+	if (!std::isfinite(fontSize) || fontSize <= 0.0f) {
+		Warning(LOCATION,
+			"ImGui font '%s' has an invalid size (%g). Using the default size of %.0f.",
+			ImGui_font.c_str(),
+			fontSize,
+			defaultFontSize);
+		fontSize = defaultFontSize;
+	}
+
+	// ImGui takes ownership of this copy, not of FSO's font data.
+	void* imguiFontData = ImGui::MemAlloc(fontData->size);
+
+	if (imguiFontData == nullptr) {
+		Warning(LOCATION,
+			"Failed to allocate memory for ImGui font '%s'. "
+			"Using the default ImGui font.",
+			ImGui_font.c_str());
+		return;
+	}
+
+	std::memcpy(imguiFontData, fontData->data.get(), fontData->size);
+
+	ImGuiIO& io = ImGui::GetIO();
+
+	ImFont* imguiFont = io.Fonts->AddFontFromMemoryTTF(imguiFontData, static_cast<int>(fontData->size), fontSize);
+
+	if (imguiFont != nullptr) {
+		io.FontDefault = imguiFont;
+
+		mprintf(("ImGui font '%s' registered successfully.\n", ImGui_font.c_str()));
+	} else {
+		Warning(LOCATION,
+			"Failed to register ImGui font '%s'. "
+			"Using the default ImGui font.",
+			ImGui_font.c_str());
+	}
+}
+
+static bool Imgui_frame_active = false;
+
+void gr_imgui_begin_frame()
+{
+	if (Imgui_frame_active) {
+		return;
+	}
+
+	// The stub renderer (standalone server) never assigns the ImGui entry points.
+	if (!gr_screen.gf_imgui_new_frame || !ImGui::GetCurrentContext()) {
+		return;
+	}
+
+	gr_imgui_new_frame();      // renderer backend (OpenGL/Vulkan)
+	ImGui_ImplSDL3_NewFrame(); // platform backend, derives the display size from the SDL window
+
+	if (Cmdline_window_res) {
+		// The platform backend just sized ImGui to the window, but with -window_res active the
+		// frame is rendered into an offscreen buffer at gr_screen.max_w/max_h and only stretched
+		// to the window when we flip. Left alone, the ImGui renderer backend would set a
+		// window-sized viewport and projection on a render-sized target, so the UI would be drawn
+		// into a corner of the frame at the wrong scale before being stretched a second time.
+		//
+		// The framebuffer scale is the target's pixel ratio, which is 1:1 by definition here.
+		ImGuiIO& io = ImGui::GetIO();
+		io.DisplaySize = ImVec2(i2fl(gr_screen.max_w), i2fl(gr_screen.max_h));
+		io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
+	}
+
+	// An HMD can't show the OS cursor, and FSO's own cursor, which VR draws into the image instead, stops following the
+	// mouse while ImGui has it. So ImGui draws its cursor itself then.
+	ImGuiIO& io = ImGui::GetIO();
+	io.MouseDrawCursor = openxr_enabled() && io.WantCaptureMouse;
+
+	ImGui::NewFrame();
+	Imgui_frame_active = true;
+}
+
+void gr_imgui_end_frame()
+{
+	if (!Imgui_frame_active) {
+		return;
+	}
+
+	ImGui::Render();
+	gr_imgui_render_draw_data();
+	Imgui_frame_active = false;
+}
+
+bool gr_imgui_frame_active()
+{
+	return Imgui_frame_active;
+}
+
+void gr_imgui_draw_overlay()
+{
+	// Every presented frame drains the frame profiler and contributes the overlay window to
+	// this frame's ImGui pass. Doing it here rather than per game state is what keeps the
+	// profiler's event buffer bounded: collection is global, so the drain has to be too.
+	tracing::profiler_overlay_frame();
+
+	// Closes whatever ImGui frame the overlay (or the lab, or the options screen) opened.
+	gr_imgui_end_frame();
 }
 
 void gr_flip(bool execute_scripting)
@@ -2613,6 +3900,19 @@ void gr_flip(bool execute_scripting)
 		}
 	}
 
+	model_process_cached_ui_render_instances();
+
+	// In VR, the HUD panel takes this for both eyes at once (see hud_vr_end())
+	if (!openxr_in_stereo_frame()) {
+		gr_imgui_draw_overlay();
+	}
+
+	// IMPORTANT: No rendering may happen after this point until gf_flip()/gr_setup_frame().
+	// gr_reset_immediate_buffer() resets the write offset to 0, so any subsequent immediate
+	// buffer write would overwrite vertex data that already-recorded draw commands reference.
+	// In Vulkan (deferred submission), the GPU reads the final buffer state at submit time,
+	// so overwrites here silently corrupt earlier draws. OpenGL's immediate execution hides
+	// this, but it is still logically wrong for any deferred-submission backend.
 	gr_reset_immediate_buffer();
 
 	// Do per frame operations on the matrix state
@@ -2622,20 +3922,33 @@ void gr_flip(bool execute_scripting)
 
 	mouse_reset_deltas();
 
-	if (Cmdline_graphics_debug_output) {
-		output_uniform_debug_data();
-	}
-
 	// Use this opportunity for retiring the uniform buffers
 	uniform_buffer_managers_retire_buffers();
 
 	TRACE_SCOPE(tracing::PageFlip);
+
+	if (!Pending_screenshot_filename.empty()) {
+		gr_print_screen(Pending_screenshot_filename.c_str());
+		Pending_screenshot_filename.clear();
+	}
 
 	//Prevent a real page flip if OpenXR is on and claims that that wasn't the full image yet
 	if (!gr_openxr_flip()) {
 		gr_screen.gf_flip();
 		gr_setup_frame();
 	}
+}
+
+void gr_request_screenshot(const char* filename)
+{
+	if (Pending_screenshot_filename.empty()) {
+		Pending_screenshot_filename = filename;
+	}
+}
+
+bool gr_is_screenshot_requested()
+{
+	return !Pending_screenshot_filename.empty();
 }
 
 void gr_print_timestamp(int x, int y, fix timestamp, int resize_mode)
@@ -2649,9 +3962,9 @@ void gr_print_timestamp(int x, int y, fix timestamp, int resize_mode)
 	gr_string(x, y, time.c_str(), resize_mode);
 }
 
-static void uniform_buffer_managers_init()
+void gr_uniform_buffer_managers_init()
 {
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
@@ -2660,7 +3973,7 @@ static void uniform_buffer_managers_init()
 
 static void uniform_buffer_managers_deinit()
 {
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
@@ -2669,7 +3982,7 @@ static void uniform_buffer_managers_deinit()
 
 static void uniform_buffer_managers_retire_buffers()
 {
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
@@ -2685,62 +3998,72 @@ SCP_vector<DisplayData> gr_enumerate_displays()
 {
 	// It seems that linux cannot handle having the video subsystem inited
 	// too late
-	if (SDL_InitSubSystem(SDL_INIT_VIDEO) < 0) {
+	if ( !SDL_InitSubSystem(SDL_INIT_VIDEO) ) {
 		return SCP_vector<DisplayData>();
 	}
 
 	SCP_vector<DisplayData> data;
 
-	auto num_displays = SDL_GetNumVideoDisplays();
-	for (auto i = 0; i < num_displays; ++i) {
+	auto displays = SDL_GetDisplays(nullptr);
+
+	if ( !displays ) {
+		return data;
+	}
+
+	for (auto i = 0; displays[i]; ++i) {
+		SDL_DisplayID id = displays[i];
+
 		DisplayData display;
 		display.index = i;
 
 		SDL_Rect bounds;
-		if (SDL_GetDisplayBounds(i, &bounds) == 0) {
+		if ( !SDL_GetDisplayBounds(id, &bounds) ) {
 			display.x = bounds.x;
 			display.y = bounds.y;
 			display.width = bounds.w;
 			display.height = bounds.h;
 		}
 
-		auto name = SDL_GetDisplayName(i);
+		auto name = SDL_GetDisplayName(id);
 		if (name != nullptr) {
 			display.name = name;
 		}
 
-		auto num_mods = SDL_GetNumDisplayModes(i);
-		for (auto j = 0; j < num_mods; ++j) {
-			SDL_DisplayMode mode;
-			if (SDL_GetDisplayMode(i, j, &mode) != 0) {
-				continue;
-			}
-			
-			VideoModeData videoMode;
-			videoMode.width = mode.w;
-			videoMode.height = mode.h;
+		auto modes = SDL_GetFullscreenDisplayModes(id, nullptr);
 
-			int sdlBits = SDL_BITSPERPIXEL(mode.format);
+		if (modes) {
+			for (int j = 0; modes[j]; ++j) {
+				SDL_DisplayMode *mode = modes[j];
 
-			if (SDL_ISPIXELFORMAT_ALPHA(mode.format)) {
-				videoMode.bit_depth = sdlBits;
-			} else {
-				// Fix a few values
-				if (sdlBits == 24) {
-					videoMode.bit_depth = 32;
-				} else if (sdlBits == 15) {
-					videoMode.bit_depth = 16;
-				} else {
+				VideoModeData videoMode;
+				videoMode.width = mode->w;
+				videoMode.height = mode->h;
+
+				int sdlBits = SDL_BITSPERPIXEL(mode->format);
+
+				if (SDL_ISPIXELFORMAT_ALPHA(mode->format)) {
 					videoMode.bit_depth = sdlBits;
+				} else {
+					// Fix a few values
+					if (sdlBits == 24) {
+						videoMode.bit_depth = 32;
+					} else if (sdlBits == 15) {
+						videoMode.bit_depth = 16;
+					} else {
+						videoMode.bit_depth = sdlBits;
+					}
 				}
+
+				display.video_modes.push_back(videoMode);
 			}
 
-			display.video_modes.push_back(videoMode);
+			SDL_free(modes);
 		}
 
-		data.push_back(display);
+		data.push_back(std::move(display));
 	}
-	
+
+	SDL_free(displays);
 	SDL_QuitSubSystem(SDL_INIT_VIDEO);
 
 	return data;
@@ -2763,7 +4086,7 @@ size_t hash<vertex_layout>::operator()(const vertex_layout& data) const {
 bool vertex_layout::resident_vertex_format(vertex_format_data::vertex_format format_type) const {
 	return ( Vertex_mask & vertex_format_data::mask(format_type) ) ? true : false;
 }
-void vertex_layout::add_vertex_component(vertex_format_data::vertex_format format_type, size_t stride, size_t offset) {
+void vertex_layout::add_vertex_component(vertex_format_data::vertex_format format_type, size_t stride, size_t offset, size_t divisor, size_t buffer_number ) {
 	// A stride value of 0 is not handled consistently by the graphics API so we must enforce that that does not happen
 	Assertion(stride != 0, "The stride of a vertex component may not be zero!");
 
@@ -2772,15 +4095,16 @@ void vertex_layout::add_vertex_component(vertex_format_data::vertex_format forma
 		return;
 	}
 
-	if (Vertex_mask == 0) {
+	auto stride_it = Vertex_stride.find(buffer_number);
+	if (stride_it == Vertex_stride.end()) {
 		// This is the first element so we need to initialize the global stride here
-		Vertex_stride = stride;
+		stride_it = Vertex_stride.emplace(buffer_number, stride).first;
 	}
 
-	Assertion(Vertex_stride == stride, "The strides of all elements must be the same in a vertex layout!");
+	Assertion(stride_it->second == stride, "The strides of all elements must be the same in a vertex layout!");
 
 	Vertex_mask |= (1 << format_type);
-	Vertex_components.push_back(vertex_format_data(format_type, stride, offset));
+	Vertex_components.emplace_back(format_type, stride, offset, divisor, buffer_number);
 }
 bool vertex_layout::operator==(const vertex_layout& other) const {
 	if (Vertex_mask != other.Vertex_mask) {
@@ -2809,7 +4133,7 @@ size_t vertex_layout::hash() const {
 static std::unique_ptr<graphics::util::GPUMemoryHeap> gpu_heaps [static_cast<size_t>(GpuHeap::NUM_VALUES)];
 
 static void gpu_heap_init() {
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
@@ -2850,101 +4174,37 @@ void gr_heap_deallocate(GpuHeap heap_type, size_t data_offset)
 	gpuHeap->freeGpuData(data_offset);
 }
 
-// I feel dirty...
-static void make_gamma_ramp(float gamma, ushort* ramp)
+gr_memory_stats gr_get_memory_stats()
 {
-	ushort x, y;
-	ushort base_ramp[256];
+	gr_memory_stats stats;
 
-	Assert(ramp != nullptr);
-
-	// generate the base ramp values first off
-
-	// if no gamma set then just do this quickly
-	if (gamma <= 0.0f) {
-		memset(ramp, 0, 3 * 256 * sizeof(ushort));
-		return;
+	// gpu_heaps[] entries stay null when gpu_heap_init() early-returned (GraphicsAPI::Stub, e.g.
+	// a build with both graphics backends disabled), so this must not assume a live heap.
+	auto vertex_heap = get_gpu_heap(GpuHeap::ModelVertex);
+	auto index_heap = get_gpu_heap(GpuHeap::ModelIndex);
+	if (vertex_heap != nullptr && index_heap != nullptr) {
+		stats.model_heap_valid = true;
+		stats.model_vertex_heap_used = vertex_heap->usedBytes();
+		stats.model_vertex_heap_size = vertex_heap->bufferSize();
+		stats.model_index_heap_used = index_heap->usedBytes();
+		stats.model_index_heap_size = index_heap->bufferSize();
 	}
-	// identity gamma, avoid all of the math
-	else if (gamma == 1.0f || Gr_original_gamma_ramp == nullptr) {
-		if (Gr_original_gamma_ramp != nullptr) {
-			memcpy(ramp, Gr_original_gamma_ramp, 3 * 256 * sizeof(ushort));
-		}
-		// set identity if no original ramp
-		else {
-			for (x = 0; x < 256; x++) {
-				ramp[x]       = (x << 8) | x;
-				ramp[x + 256] = (x << 8) | x;
-				ramp[x + 512] = (x << 8) | x;
-			}
-		}
 
-		return;
-	}
-	// for everything else we need to actually figure it up
-	else {
-		double g = 1.0 / (double)gamma;
-		double val;
+	stats.locked_bitmap_ram_valid = true;
+	stats.locked_bitmap_ram_bytes = bm_texture_ram;
 
-		Assert(Gr_original_gamma_ramp != nullptr);
+	gr_screen.gf_get_memory_stats(stats);
 
-		for (x = 0; x < 256; x++) {
-			val = (pow(x / 255.0, g) * 65535.0 + 0.5);
-			CLAMP(val, 0, 65535);
-
-			base_ramp[x] = (ushort)val;
-		}
-
-		for (y = 0; y < 3; y++) {
-			for (x = 0; x < 256; x++) {
-				val = (base_ramp[x] * 2) - Gr_original_gamma_ramp[x + y * 256];
-				CLAMP(val, 0, 65535);
-
-				ramp[x + y * 256] = (ushort)val;
-			}
-		}
-	}
+	return stats;
 }
 
 void gr_set_gamma(float gamma)
 {
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
 	Gr_gamma = gamma;
-
-	// new way - but not while running FRED
-	if (!Fred_running && !Cmdline_no_set_gamma && os::getSDLMainWindow() != nullptr) {
-		if (Gr_original_gamma_ramp == nullptr) {
-			// First time we are here so get the current (original) gamma ramp here so we can reset it later
-			Gr_original_gamma_ramp = (ushort*)vm_malloc(3 * 256 * sizeof(ushort), memory::quiet_alloc);
-
-			if (Gr_original_gamma_ramp == nullptr) {
-				mprintf(("  Unable to allocate memory for gamma ramp!  Disabling...\n"));
-				Cmdline_no_set_gamma = 1;
-			} else {
-				SDL_GetWindowGammaRamp(os::getSDLMainWindow(), Gr_original_gamma_ramp, (Gr_original_gamma_ramp + 256),
-									   (Gr_original_gamma_ramp + 512));
-			}
-		}
-
-		auto gamma_ramp = (ushort*)vm_malloc(3 * 256 * sizeof(ushort), memory::quiet_alloc);
-
-		if (gamma_ramp == nullptr) {
-			Int3();
-			return;
-		}
-
-		memset(gamma_ramp, 0, 3 * 256 * sizeof(ushort));
-
-		// Create the Gamma lookup table
-		make_gamma_ramp(gamma, gamma_ramp);
-
-		SDL_SetWindowGammaRamp(os::getSDLMainWindow(), gamma_ramp, (gamma_ramp + 256), (gamma_ramp + 512));
-
-		vm_free(gamma_ramp);
-	}
 }
 
 void gr_get_post_process_effect_names(SCP_vector<SCP_string>& names)
@@ -2966,7 +4226,9 @@ bool gr_is_viewport_window()
 		return true;
 	}
 	
-	if (Using_in_game_options) {
+	if (Cmdline_enable_vr) {
+		return true;
+	} else if (Using_in_game_options) {
 		switch (Gr_configured_window_state)
 		{
 		case os::ViewportState::Windowed:
@@ -2983,4 +4245,12 @@ bool gr_is_viewport_window()
 	}
 
 	return false;
+}
+
+bool gr_lua_context_active() {
+	if (gr_lua_screen.force_fso_context) {
+		return false;
+	}
+
+	return gr_lua_screen.active;
 }

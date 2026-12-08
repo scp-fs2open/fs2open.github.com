@@ -5,6 +5,7 @@
 #include "object/object.h"
 
 #include "utils/RandomRange.h"
+#include "utils/reset_on_move.h"
 
 namespace decals {
 
@@ -20,9 +21,12 @@ class DecalDefinition {
 	SCP_string _normalMapFilename;
 	bool _loopNormal = true;
 
-	int _diffuseBitmap = -1;
-	int _glowBitmap = -1;
-	int _normalBitmap = -1;
+	// reset_on_move so that the defaulted move operations below transfer the
+	// handles; the destructor bm_release()s them, so a moved-from element must
+	// not keep aliasing live handles
+	util::reset_on_move<int, -1> _diffuseBitmap;
+	util::reset_on_move<int, -1> _glowBitmap;
+	util::reset_on_move<int, -1> _normalBitmap;
 
  public:
 	explicit DecalDefinition(SCP_string name);
@@ -33,8 +37,8 @@ class DecalDefinition {
 	DecalDefinition& operator=(const DecalDefinition&) = delete;
 
 	// Move constructor and operator
-	DecalDefinition(DecalDefinition&& other) noexcept;
-	DecalDefinition& operator=(DecalDefinition&& other) noexcept;
+	DecalDefinition(DecalDefinition&& other) noexcept = default;
+	DecalDefinition& operator=(DecalDefinition&& other) noexcept = default;
 
 	void parse();
 	void loadBitmaps();
@@ -48,6 +52,27 @@ class DecalDefinition {
 	bool isDiffuseLooping() const;
 	bool isGlowLooping() const;
 	bool isNormalLooping() const;
+};
+
+struct Decal {
+	//DecalDefinition idx vs immediate diffuse/glow/normal
+	std::variant<int, std::tuple<int, int, int>> definition_handle = -1;
+	object_h object;
+	int orig_obj_type = OBJ_NONE;
+	int submodel = -1;
+
+	float creation_time = -1.0f; //!< The mission time at which this decal was created
+	float lifetime = -1.0f; //!< The time this decal is active. When negative it never expires
+
+	vec3d position = vmd_zero_vector;
+	vec3d scale;
+	matrix orientation = vmd_identity_matrix;
+
+	Decal();
+
+	void markForDeletion();
+
+	bool isValid() const;
 };
 
 extern SCP_vector<DecalDefinition> DecalDefinitions;
@@ -65,10 +90,10 @@ typedef int DecalReference;
  */
 struct creation_info {
 	DecalReference definition_handle = -1;
-	util::UniformFloatRange radius = ::util::UniformFloatRange(-1.0f);
+	util::ParsedRandomFloatRange radius = ::util::UniformFloatRange(-1.0f);
 	float width = -1.0f;
 	float height = -1.0f;
-	util::UniformFloatRange lifetime = ::util::UniformFloatRange(-1.0f);
+	util::ParsedRandomFloatRange lifetime = ::util::UniformFloatRange(-1.0f);
 	bool random_rotation = false;
 };
 
@@ -108,6 +133,8 @@ void loadBitmaps(const creation_info& info);
  */
 void pageInDecal(const creation_info& info);
 
+bool decalSystemActive();
+
 /**
  * @brief Shut down the decal system. Must be called from game_shutdown
  */
@@ -134,9 +161,13 @@ void renderAll();
  * orientation should look along the direction
  */
 void addDecal(creation_info& info,
-			  object* host,
+			  const object* host,
 			  int submodel,
 			  const vec3d& local_pos,
 			  const matrix& local_orient);
+
+void addSingleFrameDecal(Decal&& info);
+
+void invalidateForShip(const ship* shipp);
 
 }

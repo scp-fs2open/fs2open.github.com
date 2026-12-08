@@ -2,6 +2,7 @@
 //
 
 #include "subsystem.h"
+#include "model.h"
 #include "model_path.h"
 #include "object.h"
 #include "ship.h"
@@ -9,13 +10,14 @@
 #include "vecmath.h"
 #include "hud/hudtarget.h"
 #include "ship/shiphit.h"
+#include "modelinstance.h"
 
 #include "network/multi.h"
 #include "network/multimsgs.h"
 #include "network/multiutil.h"
 
 void sexp_beam_or_turret_free_one(ship_subsys *turret, bool is_beam, bool free);
-bool turret_fire_weapon(int weapon_num, ship_subsys *turret, int parent_objnum, const vec3d *orig_firing_pos, const vec3d *orig_firing_vec, const vec3d *predicted_pos = nullptr, float flak_range_override = 100.0f, bool play_sound = true);
+bool turret_fire_weapon(int weapon_num, ship_subsys *turret, int parent_objnum, const WeaponLaunchCurveData& launch_curve_data, const vec3d *orig_firing_pos, const vec3d *orig_firing_vec, const vec3d *predicted_pos = nullptr, float flak_range_override = 100.0f, bool play_sound = true);
 
 namespace scripting {
 namespace api {
@@ -23,12 +25,12 @@ namespace api {
 ship_subsys_h::ship_subsys_h() : objh(), ss(nullptr) {}
 ship_subsys_h::ship_subsys_h(object* objp_in, ship_subsys* sub) : objh(objp_in), ss(sub) {}
 
-bool ship_subsys_h::isValid() const { return objh.isValid() && objh.objp->type == OBJ_SHIP && ss != nullptr; }
+bool ship_subsys_h::isValid() const { return objh.isValid() && objh.objp()->type == OBJ_SHIP && ss != nullptr; }
 
 void ship_subsys_h::serialize(lua_State* /*L*/, const scripting::ade_table_entry& /*tableEntry*/, const luacpp::LuaValue& value, ubyte* data, int& packet_size) {
 	ship_subsys_h subsys;
 	value.getValue(l_Subsystem.Get(&subsys));
-	const ushort& netsig = subsys.objh.isValid() ? subsys.objh.objp->net_signature : 0;
+	const ushort& netsig = subsys.objh.isValid() ? subsys.objh.objp()->net_signature : 0;
 	const int& subsys_index = subsys.isValid() ? ship_get_subsys_index(subsys.ss) : -1;
 	ADD_USHORT(netsig);
 	ADD_INT(subsys_index);
@@ -40,7 +42,7 @@ void ship_subsys_h::deserialize(lua_State* /*L*/, const scripting::ade_table_ent
 	GET_USHORT(net_signature);
 	GET_INT(subsys);
 	object* obj = multi_get_network_object(net_signature);
-	new(data_ptr) ship_subsys_h(obj, obj == nullptr || obj->type != OBJ_SHIP || subsys == -1 ? nullptr : ship_get_indexed_subsys(&Ships[obj->instance], subsys));
+	new(data_ptr) ship_subsys_h(obj, obj == nullptr || obj->type != OBJ_SHIP || subsys == -1 ? nullptr : multi_get_indexed_subsys(&Ships[obj->instance], subsys));
 }
 
 //**********HANDLE: Subsystem
@@ -49,7 +51,7 @@ ADE_OBJ(l_Subsystem, ship_subsys_h, "subsystem", "Ship subsystem handle");
 
 ADE_FUNC(__tostring, l_Subsystem, NULL, "Returns name of subsystem", "string", "Subsystem name, or empty string if handle is invalid")
 {
-	ship_subsys_h *sso;
+	ship_subsys_h *sso = nullptr;
 	if(!ade_get_args(L, "o", l_Subsystem.GetPtr(&sso)))
 		return ade_set_error(L, "s", "");
 
@@ -59,9 +61,21 @@ ADE_FUNC(__tostring, l_Subsystem, NULL, "Returns name of subsystem", "string", "
 	return ade_set_args(L, "s", ship_subsys_get_name(sso->ss));
 }
 
+ADE_FUNC(__eq, l_Subsystem, "subsystem, subsystem", "Checks if the two subsystem handles refer to the same subsystem", "boolean", "true if equal, false otherwise")
+{
+	ship_subsys_h *sso1 = nullptr, *sso2 = nullptr;
+	if (!ade_get_args(L, "oo", l_Subsystem.GetPtr(&sso1), l_Subsystem.GetPtr(&sso2)))
+		return ade_set_error(L, "b", false);
+
+	if (!sso1->isValid() || !sso2->isValid())
+		return ade_set_error(L, "b", false);
+
+	return ade_set_args(L, "b", sso1->objh.objp() == sso2->objh.objp() && sso1->ss == sso2->ss);
+}
+
 ADE_VIRTVAR(ArmorClass, l_Subsystem, "string", "Current Armor class", "string", "Armor class name, or empty string if none is set")
 {
-	ship_subsys_h *sso;
+	ship_subsys_h *sso = nullptr;
 	const char* s    = nullptr;
 	const char *name = nullptr;
 
@@ -91,7 +105,7 @@ ADE_VIRTVAR(ArmorClass, l_Subsystem, "string", "Current Armor class", "string", 
 
 ADE_VIRTVAR(AWACSIntensity, l_Subsystem, "number", "Subsystem AWACS intensity", "number", "AWACS intensity, or 0 if handle is invalid")
 {
-	ship_subsys_h *sso;
+	ship_subsys_h *sso = nullptr;
 	float f = -1.0f;
 	if(!ade_get_args(L, "o|f", l_Subsystem.GetPtr(&sso), &f))
 		return ade_set_error(L, "f", 0.0f);
@@ -107,7 +121,7 @@ ADE_VIRTVAR(AWACSIntensity, l_Subsystem, "number", "Subsystem AWACS intensity", 
 
 ADE_VIRTVAR(AWACSRadius, l_Subsystem, "number", "Subsystem AWACS radius", "number", "AWACS radius, or 0 if handle is invalid")
 {
-	ship_subsys_h *sso;
+	ship_subsys_h *sso = nullptr;
 	float f = -1.0f;
 	if(!ade_get_args(L, "o|f", l_Subsystem.GetPtr(&sso), &f))
 		return ade_set_error(L, "f", 0.0f);
@@ -121,9 +135,41 @@ ADE_VIRTVAR(AWACSRadius, l_Subsystem, "number", "Subsystem AWACS radius", "numbe
 	return ade_set_args(L, "f", sso->ss->awacs_radius);
 }
 
+ADE_VIRTVAR(Submodel, l_Subsystem, "submodel", "The submodel corresponding to this subsystem, if one exists", "submodel", "Submodel handle, or invalid submodel handle if this subsystem does not have a submodel, or if the subsystem handle is invalid")
+{
+	ship_subsys_h *sso = nullptr;
+	if (!ade_get_args(L, "o", l_Subsystem.GetPtr(&sso)))
+		return ade_set_error(L, "o", l_Submodel.Set(submodel_h()));
+
+	if (!sso->isValid())
+		return ade_set_error(L, "o", l_Submodel.Set(submodel_h()));
+
+	if (ADE_SETTING_VAR)
+		LuaError(L, "Setting the Submodel is not allowed!");
+
+	return ade_set_args(L, "o", l_Submodel.Set(submodel_h(sso->ss->system_info->model_num, sso->ss->system_info->subobj_num)));
+}
+
+ADE_VIRTVAR(SubmodelInstance, l_Subsystem, "submodel_instance", "The submodel instance corresponding to this subsystem, if one exists", "submodel_instance", "Submodel instance handle, or invalid submodel instance handle if this subsystem does not have a submodel instance, or if the subsystem handle is invalid")
+{
+	ship_subsys_h *sso = nullptr;
+	if (!ade_get_args(L, "o", l_Subsystem.GetPtr(&sso)))
+		return ade_set_error(L, "o", l_SubmodelInstance.Set(submodelinstance_h()));
+
+	if (!sso->isValid())
+		return ade_set_error(L, "o", l_SubmodelInstance.Set(submodelinstance_h()));
+
+	if (ADE_SETTING_VAR)
+		LuaError(L, "Setting the SubmodelInstance is not allowed!");
+
+	auto shipp = &Ships[sso->objh.objp()->instance];
+	auto pmi = model_get_instance(shipp->model_instance_num);
+	return ade_set_args(L, "o", l_SubmodelInstance.Set(submodelinstance_h(pmi, sso->ss->system_info->subobj_num)));
+}
+
 ADE_VIRTVAR(Orientation, l_Subsystem, "orientation", "Orientation of subobject or turret base", "orientation", "Subsystem orientation, or identity orientation if handle is invalid")
 {
-	ship_subsys_h *sso;
+	ship_subsys_h *sso = nullptr;
 	matrix_h *mh = nullptr;
 	if (!ade_get_args(L, "o|o", l_Subsystem.GetPtr(&sso), l_Matrix.GetPtr(&mh)))
 		return ade_set_error(L, "o", l_Matrix.Set(matrix_h()));
@@ -140,8 +186,10 @@ ADE_VIRTVAR(Orientation, l_Subsystem, "orientation", "Orientation of subobject o
 		auto pm = model_get(sso->ss->system_info->model_num);
 		auto sm = &pm->submodel[sso->ss->system_info->subobj_num];
 
-		smi->canonical_prev_orient = smi->canonical_orient;
 		smi->canonical_orient = *mh->GetMatrix();
+		// the per-frame snapshot skips submodels that can't move
+		if (!sm->flags[Model::Submodel_flags::Can_move])
+			smi->canonical_prev_orient = smi->canonical_orient;
 
 		float angle = 0.0f;
 		vm_closest_angle_to_matrix(&smi->canonical_orient, &sm->rotation_axis, &angle);
@@ -155,7 +203,7 @@ ADE_VIRTVAR(Orientation, l_Subsystem, "orientation", "Orientation of subobject o
 
 ADE_VIRTVAR(GunOrientation, l_Subsystem, "orientation", "Orientation of turret gun", "orientation", "Gun orientation, or null orientation if handle is invalid")
 {
-	ship_subsys_h *sso;
+	ship_subsys_h *sso = nullptr;
 	matrix_h *mh = nullptr;
 	if(!ade_get_args(L, "o|o", l_Subsystem.GetPtr(&sso), l_Matrix.GetPtr(&mh)))
 		return ade_set_error(L, "o", l_Matrix.Set(matrix_h()));
@@ -169,8 +217,12 @@ ADE_VIRTVAR(GunOrientation, l_Subsystem, "orientation", "Orientation of turret g
 
 	if(ADE_SETTING_VAR && mh)
 	{
-		smi->canonical_prev_orient = smi->canonical_orient;
 		smi->canonical_orient = *mh->GetMatrix();
+
+		// the per-frame snapshot skips submodels that can't move
+		auto pm = model_get(sso->ss->system_info->model_num);
+		if (!pm->submodel[sso->ss->system_info->turret_gun_sobj].flags[Model::Submodel_flags::Can_move])
+			smi->canonical_prev_orient = smi->canonical_orient;
 	}
 
 	return ade_set_args(L, "o", l_Matrix.Set(matrix_h(&smi->canonical_orient)));
@@ -183,7 +235,7 @@ ADE_VIRTVAR(TranslationOffset,
 	"vector",
 	"Offset, or zero vector if handle is not valid")
 {
-	ship_subsys_h *sso;
+	ship_subsys_h *sso = nullptr;
 	vec3d *vec = nullptr;
 	if (!ade_get_args(L, "o|o", l_Subsystem.GetPtr(&sso), l_Vector.GetPtr(&vec)))
 		return ade_set_error(L, "o", l_Vector.Set(vmd_zero_vector));
@@ -197,8 +249,12 @@ ADE_VIRTVAR(TranslationOffset,
 
 	if (ADE_SETTING_VAR && vec != nullptr)
 	{
-		smi->canonical_prev_offset = smi->canonical_offset;
 		smi->canonical_offset = *vec;
+
+		// the per-frame snapshot skips submodels that can't move
+		auto pm = model_get(sso->ss->system_info->model_num);
+		if (!pm->submodel[sso->ss->system_info->subobj_num].flags[Model::Submodel_flags::Can_move])
+			smi->canonical_prev_offset = smi->canonical_offset;
 
 		smi->cur_offset = vm_vec_mag(vec);
 	}
@@ -208,7 +264,7 @@ ADE_VIRTVAR(TranslationOffset,
 
 ADE_VIRTVAR(HitpointsLeft, l_Subsystem, "number", "Subsystem hitpoints left", "number", "Hitpoints left, or 0 if handle is invalid. Setting a value of 0 will disable it - set a value of -1 or lower to actually blow it up.")
 {
-	ship_subsys_h *sso;
+	ship_subsys_h *sso = nullptr;
 	float f = -1.0f;
 	if(!ade_get_args(L, "o|f", l_Subsystem.GetPtr(&sso), &f))
 		return ade_set_error(L, "f", 0.0f);
@@ -218,12 +274,16 @@ ADE_VIRTVAR(HitpointsLeft, l_Subsystem, "number", "Subsystem hitpoints left", "n
 
 	if(ADE_SETTING_VAR)
 	{
+		bool was_destroyed = (sso->ss->current_hits <= 0.0f);
+
 		//Only go down to 0 hits
 		sso->ss->current_hits = MAX(0.0f, f);
 
-		ship *shipp = &Ships[sso->objh.objp->instance];
+		ship *shipp = &Ships[sso->objh.objp()->instance];
 		if (f <= -1.0f && sso->ss->current_hits <= 0.0f) {
 			do_subobj_destroyed_stuff(shipp, sso->ss, NULL);
+		} else if (was_destroyed && sso->ss->current_hits > 0.0f && sso->ss->max_hits > 0.0f) {
+			restore_subsystem_submodels(shipp, sso->ss);
 		}
 		ship_recalc_subsys_strength(shipp);
 	}
@@ -233,7 +293,7 @@ ADE_VIRTVAR(HitpointsLeft, l_Subsystem, "number", "Subsystem hitpoints left", "n
 
 ADE_VIRTVAR(HitpointsMax, l_Subsystem, "number", "Subsystem hitpoints max", "number", "Max hitpoints, or 0 if handle is invalid")
 {
-	ship_subsys_h *sso;
+	ship_subsys_h *sso = nullptr;
 	float f = -1.0f;
 	if(!ade_get_args(L, "o|f", l_Subsystem.GetPtr(&sso), &f))
 		return ade_set_error(L, "f", 0.0f);
@@ -243,9 +303,9 @@ ADE_VIRTVAR(HitpointsMax, l_Subsystem, "number", "Subsystem hitpoints max", "num
 
 	if(ADE_SETTING_VAR)
 	{
-		sso->ss->max_hits = MIN(0.0f, f);
+		sso->ss->max_hits = MAX(0.0f, f);
 
-		ship_recalc_subsys_strength(&Ships[sso->objh.objp->instance]);
+		ship_recalc_subsys_strength(&Ships[sso->objh.objp()->instance]);
 	}
 
 	return ade_set_args(L, "f", sso->ss->max_hits);
@@ -253,7 +313,7 @@ ADE_VIRTVAR(HitpointsMax, l_Subsystem, "number", "Subsystem hitpoints max", "num
 
 ADE_VIRTVAR(Position, l_Subsystem, "vector", "Subsystem position with regards to main ship (Local Vector)", "vector", "Subsystem position, or null vector if subsystem handle is invalid")
 {
-	ship_subsys_h *sso;
+	ship_subsys_h *sso = nullptr;
 	vec3d *v = NULL;
 	if(!ade_get_args(L, "o|o", l_Subsystem.GetPtr(&sso), l_Vector.GetPtr(&v)))
 		return ade_set_error(L, "o", l_Vector.Set(vmd_zero_vector));
@@ -273,7 +333,7 @@ ADE_VIRTVAR(WorldPosition, l_Subsystem, "vector",
             "Subsystem position in world space. This handles subsystem attached to a rotating submodel properly.",
             "vector", "Subsystem position, or null vector if subsystem handle is invalid")
 {
-	ship_subsys_h* sso;
+	ship_subsys_h* sso = nullptr;
 	vec3d* v = nullptr;
 	if (!ade_get_args(L, "o|o", l_Subsystem.GetPtr(&sso), l_Vector.GetPtr(&v)))
 		return ade_set_error(L, "o", l_Vector.Set(vmd_zero_vector));
@@ -282,14 +342,14 @@ ADE_VIRTVAR(WorldPosition, l_Subsystem, "vector",
 		return ade_set_error(L, "o", l_Vector.Set(vmd_zero_vector));
 
 	vec3d world_pos;
-	get_subsystem_world_pos(sso->objh.objp, sso->ss, &world_pos);
+	get_subsystem_world_pos(sso->objh.objp(), sso->ss, &world_pos);
 
 	return ade_set_args(L, "o", l_Vector.Set(world_pos));
 }
 
 ADE_VIRTVAR(GunPosition, l_Subsystem, "vector", "Subsystem gun position with regards to main ship (Local vector)", "vector", "Gun position, or null vector if subsystem handle is invalid")
 {
-	ship_subsys_h *sso;
+	ship_subsys_h *sso = nullptr;
 	vec3d *v = NULL;
 	if(!ade_get_args(L, "o|o", l_Subsystem.GetPtr(&sso), l_Vector.GetPtr(&v)))
 		return ade_set_error(L, "o", l_Vector.Set(vmd_zero_vector));
@@ -297,7 +357,7 @@ ADE_VIRTVAR(GunPosition, l_Subsystem, "vector", "Subsystem gun position with reg
 	if (!sso->isValid())
 		return ade_set_error(L, "o", l_Vector.Set(vmd_zero_vector));
 
-	polymodel *pm = model_get(Ship_info[Ships[sso->objh.objp->instance].ship_info_index].model_num);
+	polymodel *pm = model_get(Ship_info[Ships[sso->objh.objp()->instance].ship_info_index].model_num);
 	Assert(pm != NULL);
 
 	if(sso->ss->system_info->turret_gun_sobj < 0)
@@ -313,7 +373,7 @@ ADE_VIRTVAR(GunPosition, l_Subsystem, "vector", "Subsystem gun position with reg
 
 ADE_VIRTVAR(Name, l_Subsystem, "string", "Subsystem name", "string", "Subsystem name, or an empty string if handle is invalid")
 {
-	ship_subsys_h *sso;
+	ship_subsys_h *sso = nullptr;
 	const char* s = nullptr;
 	if(!ade_get_args(L, "o|s", l_Subsystem.GetPtr(&sso), &s))
 		return ade_set_error(L, "s", "");
@@ -329,9 +389,41 @@ ADE_VIRTVAR(Name, l_Subsystem, "string", "Subsystem name", "string", "Subsystem 
 	return ade_set_args(L, "s", ship_subsys_get_name(sso->ss));
 }
 
+ADE_VIRTVAR(NameOnHUD, l_Subsystem, "string", "Subsystem name as it would be displayed on the HUD", "string", "Subsystem name on HUD, or an empty string if handle is invalid")
+{
+	ship_subsys_h *sso = nullptr;
+
+	if (!ade_get_args(L, "o", l_Subsystem.GetPtr(&sso)))
+		return ade_set_error(L, "s", "");
+
+	if (!sso->isValid())
+		return ade_set_error(L, "s", "");
+
+	if (ADE_SETTING_VAR)
+		LuaError(L, "Setting the NameOnHUD is not allowed!");
+
+	return ade_set_args(L, "s", ship_subsys_get_name_on_hud(sso->ss));
+}
+
+ADE_VIRTVAR(CanonicalName, l_Subsystem, "string", "Canonical subsystem name that can be used to reference this subsystem in a SEXP or script", "string", "Canonical subsystem name, or an empty string if handle is invalid")
+{
+	ship_subsys_h *sso = nullptr;
+
+	if (!ade_get_args(L, "o", l_Subsystem.GetPtr(&sso)))
+		return ade_set_error(L, "s", "");
+
+	if (!sso->isValid())
+		return ade_set_error(L, "s", "");
+
+	if (ADE_SETTING_VAR)
+		LuaError(L, "Setting the CanonicalName is not allowed!");
+
+	return ade_set_args(L, "s", ship_subsys_get_canonical_name(sso->ss));
+}
+
 ADE_VIRTVAR(NumFirePoints, l_Subsystem, "number", "Number of firepoints", "number", "Number of fire points, or 0 if handle is invalid")
 {
-	ship_subsys_h* sso;
+	ship_subsys_h* sso = nullptr;
 	if (!ade_get_args(L, "o", l_Subsystem.GetPtr(&sso)))
 		return ade_set_error(L, "i", 0);
 
@@ -348,8 +440,8 @@ ADE_VIRTVAR(NumFirePoints, l_Subsystem, "number", "Number of firepoints", "numbe
 
 ADE_VIRTVAR(FireRateMultiplier, l_Subsystem, "number", "Factor by which turret's rate of fire is multiplied.  This can also be set with the turret-set-rate-of-fire SEXP.  As with the SEXP, assigning a negative value will cause this to be reset to default.", "number", "Firing rate multiplier, or 0 if handle is invalid")
 {
-	ship_subsys_h* sso;
-	float multiplier;
+	ship_subsys_h* sso = nullptr;
+	float multiplier = 0.0f;
 	if (!ade_get_args(L, "o|f", l_Subsystem.GetPtr(&sso), &multiplier))
 		return ade_set_error(L, "f", 0.0f);
 
@@ -368,21 +460,21 @@ ADE_VIRTVAR(FireRateMultiplier, l_Subsystem, "number", "Factor by which turret's
 	return ade_set_args(L, "f", sso->ss->rof_scaler);
 }
 
-ADE_FUNC(getModelName, l_Subsystem, NULL, "Returns the original name of the subsystem in the model file", "string", "name or empty string on error")
+ADE_FUNC(getModelName, l_Subsystem, nullptr, "Returns the original name of the subsystem as defined in the ship class, which could possibly correspond to a submodel in the model file.  This is the same as CanonicalName.", "string", "name or empty string on error")
 {
-	ship_subsys_h *sso;
+	ship_subsys_h *sso = nullptr;
 	if(!ade_get_args(L, "o", l_Subsystem.GetPtr(&sso)))
 		return ade_set_error(L, "s", "");
 
 	if (!sso->isValid())
 		return ade_set_error(L, "s", "");
 
-	return ade_set_args(L, "s", sso->ss->system_info->subobj_name);
+	return ade_set_args(L, "s", ship_subsys_get_canonical_name(sso->ss));
 }
 
 ADE_VIRTVAR(PrimaryBanks, l_Subsystem, "weaponbanktype", "Array of primary weapon banks", "weaponbanktype", "Primary banks, or invalid weaponbanktype handle if subsystem handle is invalid")
 {
-	ship_subsys_h *sso, *sso2 = nullptr;
+	ship_subsys_h *sso = nullptr, *sso2 = nullptr;
 	if(!ade_get_args(L, "o|o", l_Subsystem.GetPtr(&sso), l_Subsystem.GetPtr(&sso2)))
 		return ade_set_error(L, "o", l_WeaponBankType.Set(ship_banktype_h()));
 
@@ -407,12 +499,12 @@ ADE_VIRTVAR(PrimaryBanks, l_Subsystem, "weaponbanktype", "Array of primary weapo
 		memcpy(dst->primary_bank_weapons, src->primary_bank_weapons, sizeof(dst->primary_bank_weapons));
 	}
 
-	return ade_set_args(L, "o", l_WeaponBankType.Set(ship_banktype_h(sso->objh.objp, dst, SWH_PRIMARY)));
+	return ade_set_args(L, "o", l_WeaponBankType.Set(ship_banktype_h(sso->objh.objp(), dst, SWH_PRIMARY)));
 }
 
 ADE_VIRTVAR(SecondaryBanks, l_Subsystem, "weaponbanktype", "Array of secondary weapon banks", "weaponbanktype", "Secondary banks, or invalid weaponbanktype handle if subsystem handle is invalid")
 {
-	ship_subsys_h *sso, *sso2 = nullptr;
+	ship_subsys_h *sso = nullptr, *sso2 = nullptr;
 	if(!ade_get_args(L, "o|o", l_Subsystem.GetPtr(&sso), l_Subsystem.GetPtr(&sso2)))
 		return ade_set_error(L, "o", l_WeaponBankType.Set(ship_banktype_h()));
 
@@ -438,13 +530,13 @@ ADE_VIRTVAR(SecondaryBanks, l_Subsystem, "weaponbanktype", "Array of secondary w
 		memcpy(dst->secondary_next_slot, src->secondary_next_slot, sizeof(dst->secondary_next_slot));
 	}
 
-	return ade_set_args(L, "o", l_WeaponBankType.Set(ship_banktype_h(sso->objh.objp, dst, SWH_SECONDARY)));
+	return ade_set_args(L, "o", l_WeaponBankType.Set(ship_banktype_h(sso->objh.objp(), dst, SWH_SECONDARY)));
 }
 
 
 ADE_VIRTVAR(Target, l_Subsystem, "object", "Object targeted by this subsystem. If used to set a new target or clear it, AI targeting will be switched off.", "object", "Targeted object, or invalid object handle if subsystem handle is invalid")
 {
-	ship_subsys_h *sso;
+	ship_subsys_h *sso = nullptr;
 	object_h *objh = nullptr;
 	if(!ade_get_args(L, "o|o", l_Subsystem.GetPtr(&sso), l_Object.GetPtr(&objh)))
 		return ade_set_error(L, "o", l_Object.Set(object_h()));
@@ -456,7 +548,7 @@ ADE_VIRTVAR(Target, l_Subsystem, "object", "Object targeted by this subsystem. I
 
 	if(ADE_SETTING_VAR)	{
 		if (objh && objh->isValid()) {
-			ss->turret_enemy_objnum = OBJ_INDEX(objh->objp);
+			ss->turret_enemy_objnum = objh->objnum;
 			ss->turret_enemy_sig = objh->sig;
 			ss->targeted_subsys = nullptr;
 			ss->scripting_target_override = true;
@@ -473,7 +565,7 @@ ADE_VIRTVAR(Target, l_Subsystem, "object", "Object targeted by this subsystem. I
 
 ADE_VIRTVAR(TurretResets, l_Subsystem, "boolean", "Specifies whether this turrets resets after a certain time of inactivity", "boolean", "true if turret resets, false otherwise")
 {
-	ship_subsys_h *sso;
+	ship_subsys_h *sso = nullptr;
 	bool newVal = false;
 	if (!ade_get_args(L, "o|b", l_Subsystem.GetPtr(&sso), &newVal))
 		return ADE_RETURN_FALSE;
@@ -494,7 +586,7 @@ ADE_VIRTVAR(TurretResets, l_Subsystem, "boolean", "Specifies whether this turret
 
 ADE_VIRTVAR(TurretResetDelay, l_Subsystem, "number", "The time (in milliseconds) after that the turret resets itself", "number", "Reset delay")
 {
-	ship_subsys_h *sso;
+	ship_subsys_h *sso = nullptr;
 	int newVal = -1;
 	if (!ade_get_args(L, "o|i", l_Subsystem.GetPtr(&sso), &newVal))
 		return ade_set_error(L, "i", -1);
@@ -516,7 +608,7 @@ ADE_VIRTVAR(TurretResetDelay, l_Subsystem, "number", "The time (in milliseconds)
 
 ADE_VIRTVAR(TurnRate, l_Subsystem, "number", "The turn rate", "number", "Turnrate or -1 on error")
 {
-	ship_subsys_h *sso;
+	ship_subsys_h *sso = nullptr;
 	float newVal = -1.0f;
 	if (!ade_get_args(L, "o|f", l_Subsystem.GetPtr(&sso), &newVal))
 		return ade_set_error(L, "f", -1.0f);
@@ -534,7 +626,7 @@ ADE_VIRTVAR(TurnRate, l_Subsystem, "number", "The turn rate", "number", "Turnrat
 
 ADE_VIRTVAR(Targetable, l_Subsystem, "boolean", "Targetability of this subsystem", "boolean", "true if targetable, false otherwise or on error")
 {
-	ship_subsys_h *sso;
+	ship_subsys_h *sso = nullptr;
 	bool newVal = false;
 	if (!ade_get_args(L, "o|b", l_Subsystem.GetPtr(&sso), &newVal))
 		return ade_set_error(L, "b", false);
@@ -552,7 +644,7 @@ ADE_VIRTVAR(Targetable, l_Subsystem, "boolean", "Targetability of this subsystem
 
 ADE_VIRTVAR(Radius, l_Subsystem, "number", "The radius of this subsystem", "number", "The radius or 0 on error")
 {
-	ship_subsys_h *sso;
+	ship_subsys_h *sso = nullptr;
 	if (!ade_get_args(L, "o", l_Subsystem.GetPtr(&sso)))
 		return ade_set_error(L, "f", 0.0f);
 
@@ -569,7 +661,7 @@ ADE_VIRTVAR(Radius, l_Subsystem, "number", "The radius of this subsystem", "numb
 
 ADE_VIRTVAR(TurretLocked, l_Subsystem, "boolean", "Whether the turret is locked. Setting to true locks the turret; setting to false frees it.", "boolean", "True if turret is locked, false otherwise")
 {
-	ship_subsys_h *sso;
+	ship_subsys_h *sso = nullptr;
 	bool newVal = false;
 	if (!ade_get_args(L, "o|b", l_Subsystem.GetPtr(&sso), &newVal))
 		return ade_set_error(L, "b", false);
@@ -587,7 +679,7 @@ ADE_VIRTVAR(TurretLocked, l_Subsystem, "boolean", "Whether the turret is locked.
 
 ADE_VIRTVAR(TurretLockedWithTimestamp, l_Subsystem, "boolean", "Behaves like TurretLocked, but when the turret is freed, there will be a short random delay (between 50 and 4000 milliseconds) before firing, to be consistent with SEXP behavior.", "boolean", "True if turret is locked, false otherwise")
 {
-	ship_subsys_h *sso;
+	ship_subsys_h *sso = nullptr;
 	bool newVal = false;
 	if (!ade_get_args(L, "o|b", l_Subsystem.GetPtr(&sso), &newVal))
 		return ade_set_error(L, "b", false);
@@ -605,7 +697,7 @@ ADE_VIRTVAR(TurretLockedWithTimestamp, l_Subsystem, "boolean", "Behaves like Tur
 
 ADE_VIRTVAR(BeamFree, l_Subsystem, "boolean", "Whether the turret is beam-freed. Setting to true beam-frees the turret; setting to false beam-locks it.", "boolean", "True if turret is beam-freed, false otherwise")
 {
-	ship_subsys_h *sso;
+	ship_subsys_h *sso = nullptr;
 	bool newVal = false;
 	if (!ade_get_args(L, "o|b", l_Subsystem.GetPtr(&sso), &newVal))
 		return ade_set_error(L, "b", false);
@@ -623,7 +715,7 @@ ADE_VIRTVAR(BeamFree, l_Subsystem, "boolean", "Whether the turret is beam-freed.
 
 ADE_VIRTVAR(BeamFreeWithTimestamp, l_Subsystem, "boolean", "Behaves like BeamFree, but when the turret is freed, there will be a short random delay (between 50 and 4000 milliseconds) before firing, to be consistent with SEXP behavior.", "boolean", "True if turret is beam-freed, false otherwise")
 {
-	ship_subsys_h *sso;
+	ship_subsys_h *sso = nullptr;
 	bool newVal = false;
 	if (!ade_get_args(L, "o|b", l_Subsystem.GetPtr(&sso), &newVal))
 		return ade_set_error(L, "b", false);
@@ -641,7 +733,7 @@ ADE_VIRTVAR(BeamFreeWithTimestamp, l_Subsystem, "boolean", "Behaves like BeamFre
 
 ADE_VIRTVAR(NextFireTimestamp, l_Subsystem, "number", "The next time the turret may attempt to fire", "number", "Mission time (seconds) or -1 on error")
 {
-	ship_subsys_h *sso;
+	ship_subsys_h *sso = nullptr;
 	float newVal = -1.0f;
 	if (!ade_get_args(L, "o|f", l_Subsystem.GetPtr(&sso), &newVal))
 		return ade_set_error(L, "f", -1.0f);
@@ -649,18 +741,27 @@ ADE_VIRTVAR(NextFireTimestamp, l_Subsystem, "number", "The next time the turret 
 	if (!sso->isValid())
 		return ade_set_error(L, "f", -1.0f);
 
-	if(ADE_SETTING_VAR)
+	float currentTime = f2fl(Missiontime);
+
+	if (ADE_SETTING_VAR)
 	{
-		sso->ss->turret_next_fire_stamp = (int)(newVal * 1000);
+		float delta = newVal - currentTime;
+		if (delta < 0.0f)
+		{
+			mprintf(("NextFireTimestamp: Specified value is in the past; setting to the current time\n"));
+			delta = 0.0f;
+		}
+
+		sso->ss->turret_next_fire_stamp = timestamp(fl2i(delta * MILLISECONDS_PER_SECOND));
 	}
 
-	return ade_set_args(L, "f", sso->ss->turret_next_fire_stamp / 1000.0f);
+	return ade_set_args(L, "f", currentTime + timestamp_until(sso->ss->turret_next_fire_stamp) / i2fl(MILLISECONDS_PER_SECOND));
 }
 
 ADE_VIRTVAR(ModelPath, l_Subsystem, "modelpath", "The model path points belonging to this subsystem", "modelpath",
             "The model path of this subsystem")
 {
-	ship_subsys_h* sso;
+	ship_subsys_h* sso = nullptr;
 	if (!ade_get_args(L, "o", l_Subsystem.GetPtr(&sso)))
 		return ade_set_error(L, "o", l_ModelPath.Set(model_path_h()));
 
@@ -687,7 +788,7 @@ ADE_VIRTVAR(ModelPath, l_Subsystem, "modelpath", "The model path points belongin
 ADE_FUNC(targetingOverride, l_Subsystem, "boolean", "If set to true, AI targeting for this turret is switched off. If set to false, the AI will take over again.", "boolean", "Returns true if successful, false otherwise")
 {
 	bool targetOverride = false;
-	ship_subsys_h *sso;
+	ship_subsys_h *sso = nullptr;
 	if(!ade_get_args(L, "ob", l_Subsystem.GetPtr(&sso), &targetOverride))
 		return ADE_RETURN_FALSE;
 
@@ -707,8 +808,8 @@ ADE_FUNC(getModelFlag,
 	"boolean", 
 	"Returns whether all flags are set, or nil if the subsystem is not valid")
 {
-	ship_subsys_h* sso;
-	const char* flag_name;
+	ship_subsys_h* sso = nullptr;
+	const char* flag_name = nullptr;
 
 	if (!ade_get_args(L, "os", l_Subsystem.GetPtr(&sso), &flag_name))
 		return ADE_RETURN_NIL;
@@ -745,7 +846,7 @@ ADE_FUNC(getModelFlag,
 
 ADE_FUNC(hasFired, l_Subsystem, NULL, "Determine if a subsystem has fired", "boolean", "true if if fired, false if not fired, or nil if invalid. resets fired flag when called.")
 {
-	ship_subsys_h *sso;
+	ship_subsys_h *sso = nullptr;
 	if(!ade_get_args(L, "o", l_Subsystem.GetPtr(&sso)))
 		return ADE_RETURN_NIL;
 
@@ -762,7 +863,7 @@ ADE_FUNC(hasFired, l_Subsystem, NULL, "Determine if a subsystem has fired", "boo
 
 ADE_FUNC(isTurret, l_Subsystem, NULL, "Determines if this subsystem is a turret", "boolean", "true if subsystem is turret, false otherwise or nil on error")
 {
-	ship_subsys_h *sso;
+	ship_subsys_h *sso = nullptr;
 	if(!ade_get_args(L, "o", l_Subsystem.GetPtr(&sso)))
 		return ADE_RETURN_NIL;
 
@@ -774,7 +875,7 @@ ADE_FUNC(isTurret, l_Subsystem, NULL, "Determines if this subsystem is a turret"
 
 ADE_FUNC(isMultipartTurret, l_Subsystem, NULL, "Determines if this subsystem is a multi-part turret", "boolean", "true if subsystem is multi-part turret, false otherwise or nil on error")
 {
-	ship_subsys_h* sso;
+	ship_subsys_h* sso = nullptr;
 	if (!ade_get_args(L, "o", l_Subsystem.GetPtr(&sso)))
 		return ADE_RETURN_NIL;
 
@@ -786,7 +887,7 @@ ADE_FUNC(isMultipartTurret, l_Subsystem, NULL, "Determines if this subsystem is 
 
 ADE_FUNC(isTargetInFOV, l_Subsystem, "object Target", "Determines if the object is in the turrets FOV", "boolean", "true if in FOV, false if not, nil on error or if subsystem is not a turret ")
 {
-	ship_subsys_h *sso;
+	ship_subsys_h *sso = nullptr;
 	object_h *newh = nullptr;
 	if(!ade_get_args(L, "o|o", l_Subsystem.GetPtr(&sso), l_Object.GetPtr(&newh)))
 		return ADE_RETURN_NIL;
@@ -795,9 +896,9 @@ ADE_FUNC(isTargetInFOV, l_Subsystem, "object Target", "Determines if the object 
 		return ADE_RETURN_NIL;
 
 	vec3d	tpos,tvec;
-	ship_get_global_turret_info(sso->objh.objp, sso->ss->system_info, &tpos, &tvec);
+	ship_get_global_turret_info(sso->objh.objp(), sso->ss->system_info, &tpos, &tvec);
 
-	int in_fov = object_in_turret_fov(newh->objp,sso->ss,&tvec,&tpos,vm_vec_dist(&newh->objp->pos,&tpos));
+	int in_fov = object_in_turret_fov(newh->objp(),sso->ss,&tvec,&tpos,vm_vec_dist(&newh->objp()->pos,&tpos));
 
 	if (in_fov)
 		return ADE_RETURN_TRUE;
@@ -807,7 +908,7 @@ ADE_FUNC(isTargetInFOV, l_Subsystem, "object Target", "Determines if the object 
 
 ADE_FUNC(isPositionInFOV, l_Subsystem, "vector Target", "Determines if a position is in the turrets FOV", "boolean", "true if in FOV, false if not, nil on error or if subsystem is not a turret ")
 {
-	ship_subsys_h* sso;
+	ship_subsys_h* sso = nullptr;
 	vec3d target = vmd_zero_vector;
 	if (!ade_get_args(L, "o|o", l_Subsystem.GetPtr(&sso), l_Vector.Get(&target)))
 		return ADE_RETURN_NIL;
@@ -816,7 +917,7 @@ ADE_FUNC(isPositionInFOV, l_Subsystem, "vector Target", "Determines if a positio
 		return ADE_RETURN_NIL;
 
 	vec3d tpos, tvec;
-	ship_get_global_turret_info(sso->objh.objp, sso->ss->system_info, &tpos, &tvec);
+	ship_get_global_turret_info(sso->objh.objp(), sso->ss->system_info, &tpos, &tvec);
 
 	vec3d v2e;
 	vm_vec_normalized_dir(&v2e, &target, &tpos);
@@ -830,7 +931,7 @@ ADE_FUNC(isPositionInFOV, l_Subsystem, "vector Target", "Determines if a positio
 
 ADE_FUNC(fireWeapon, l_Subsystem, "[number TurretWeaponIndex = 1, number FlakRange = 100, vector OverrideFiringVec]", "Fires weapon on turret", nullptr, nullptr)
 {
-	ship_subsys_h *sso;
+	ship_subsys_h *sso = nullptr;
 	int wnum = 1;
 	float flak_range = 100.0f;
 	vec3d* override_gvec = nullptr;
@@ -862,11 +963,19 @@ ADE_FUNC(fireWeapon, l_Subsystem, "[number TurretWeaponIndex = 1, number FlakRan
 	//Get default turret info
 	vec3d gpos, gvec;
 
-	ship_get_global_turret_gun_info(sso->objh.objp, sso->ss, &gpos, false, &gvec, true, nullptr);
+	ship_get_global_turret_gun_info(sso->objh.objp(), sso->ss, &gpos, false, &gvec, true, nullptr);
 	if (override_gvec != nullptr)
-		gvec = *override_gvec;
+		vm_vec_copy_normalize(&gvec, override_gvec);
 
-	bool rtn = turret_fire_weapon(wnum, sso->ss, OBJ_INDEX(sso->objh.objp), &gpos, &gvec, NULL, flak_range);
+	// we don't have a target, so just set the range and radius to 0
+	auto launch_curve_data = WeaponLaunchCurveData {
+		sso->ss->system_info->turret_num_firing_points,
+		0.f,
+		0.f,
+		0.f,
+	};
+
+	bool rtn = turret_fire_weapon(wnum, sso->ss, sso->objh.objnum, launch_curve_data, &gpos, &gvec, nullptr, flak_range);
 
 	sso->ss->turret_next_fire_pos++;
 
@@ -875,7 +984,7 @@ ADE_FUNC(fireWeapon, l_Subsystem, "[number TurretWeaponIndex = 1, number FlakRan
 
 ADE_FUNC(rotateTurret, l_Subsystem, "vector Pos, boolean reset=false", "Rotates the turret to face Pos or resets the turret to its original state", "boolean", "true on success false otherwise")
 {
-	ship_subsys_h *sso;
+	ship_subsys_h *sso = nullptr;
 	vec3d pos = vmd_zero_vector;
 	bool reset = false;
 	if (!ade_get_args(L, "oo|b", l_Subsystem.GetPtr(&sso), l_Vector.Get(&pos), &reset))
@@ -888,7 +997,7 @@ ADE_FUNC(rotateTurret, l_Subsystem, "vector Pos, boolean reset=false", "Rotates 
 		return ADE_RETURN_NIL;
 
 	//Get default turret info
-	object *objp = sso->objh.objp;
+	object *objp = sso->objh.objp();
 
 	auto pmi = model_get_instance(Ships[objp->instance].model_instance_num);
 	auto pm = model_get(pmi->model_num);
@@ -903,7 +1012,7 @@ ADE_FUNC(rotateTurret, l_Subsystem, "vector Pos, boolean reset=false", "Rotates 
 
 ADE_FUNC(getTurretHeading, l_Subsystem, NULL, "Returns the turrets forward vector", "vector", "Returns a normalized version of the forward vector in the ship's reference frame or null vector on error")
 {
-	ship_subsys_h *sso;
+	ship_subsys_h *sso = nullptr;
 	if(!ade_get_args(L, "o", l_Subsystem.GetPtr(&sso)))
 		return ade_set_error(L, "o", l_Vector.Set(vmd_zero_vector));
 
@@ -911,7 +1020,7 @@ ADE_FUNC(getTurretHeading, l_Subsystem, NULL, "Returns the turrets forward vecto
 		return ade_set_error(L, "o", l_Vector.Set(vmd_zero_vector));
 
 	vec3d gvec;
-	object *objp = sso->objh.objp;
+	object *objp = sso->objh.objp();
 
 	auto pmi = model_get_instance(Ships[objp->instance].model_instance_num);
 	auto pm = model_get(pmi->model_num);
@@ -927,7 +1036,7 @@ ADE_FUNC(getTurretHeading, l_Subsystem, NULL, "Returns the turrets forward vecto
 ADE_FUNC(getFOVs, l_Subsystem, nullptr, "Returns current turrets FOVs", "number, number, number",
          "Standard FOV, maximum barrel elevation, turret base fov.")
 {
-	ship_subsys_h *sso;
+	ship_subsys_h *sso = nullptr;
 	float fov, fov_e, fov_y;
 	if(!ade_get_args(L, "o", l_Subsystem.GetPtr(&sso)))
 		return ADE_RETURN_NIL;
@@ -949,7 +1058,7 @@ ADE_FUNC(
     "Retrieves the next position and firing normal this turret will fire from. This function returns a world position",
     "vector, vector", "vector or null vector on error")
 {
-	ship_subsys_h *sso;
+	ship_subsys_h *sso = nullptr;
 	if(!ade_get_args(L, "o", l_Subsystem.GetPtr(&sso)))
 		return ade_set_error(L, "oo", l_Vector.Set(vmd_zero_vector), l_Vector.Set(vmd_zero_vector));
 
@@ -958,14 +1067,14 @@ ADE_FUNC(
 
 	vec3d gpos, gvec;
 
-	ship_get_global_turret_gun_info(sso->objh.objp, sso->ss, &gpos, false, &gvec, true, nullptr);
+	ship_get_global_turret_gun_info(sso->objh.objp(), sso->ss, &gpos, false, &gvec, true, nullptr);
 
 	return ade_set_args(L, "oo", l_Vector.Set(gpos), l_Vector.Set(gvec));
 }
 
 ADE_FUNC(getTurretMatrix, l_Subsystem, nullptr, "Returns current subsystems turret matrix", "orientation", "Turret matrix.")
 {
-	ship_subsys_h *sso;
+	ship_subsys_h *sso = nullptr;
 	matrix m;
 	if(!ade_get_args(L, "o", l_Subsystem.GetPtr(&sso)))
 		return ADE_RETURN_NIL;
@@ -976,7 +1085,7 @@ ADE_FUNC(getTurretMatrix, l_Subsystem, nullptr, "Returns current subsystems turr
 	model_subsystem *tp = sso->ss->system_info;
 
 	// we have to fake a turret matrix because that field is no longer part of model_subsystem
-	vm_vector_2_matrix(&m, &tp->turret_norm, nullptr, nullptr);
+	vm_vector_2_matrix_norm(&m, &tp->turret_norm, nullptr, nullptr);
 
 	return ade_set_args(L, "o", l_Matrix.Set(matrix_h(&m)));
 }
@@ -991,7 +1100,7 @@ ADE_FUNC(getParent, l_Subsystem, NULL, "The object parent of this subsystem, is 
 	if (!sso->isValid())
 		return ade_set_error(L, "o", l_Object.Set(object_h()));
 
-	return ade_set_object_with_breed(L, OBJ_INDEX(sso->objh.objp));
+	return ade_set_object_with_breed(L, sso->objh.objnum);
 }
 
 ADE_FUNC(isInViewFrom, l_Subsystem, "vector from",
@@ -1008,21 +1117,12 @@ ADE_FUNC(isInViewFrom, l_Subsystem, "vector from",
 		return ADE_RETURN_FALSE;
 
 	vec3d world_pos;
-	get_subsystem_world_pos(sso->objh.objp, sso->ss, &world_pos);
+	get_subsystem_world_pos(sso->objh.objp(), sso->ss, &world_pos);
 
 	// Disable facing check since the HUD code does the same
-	bool in_sight = ship_subsystem_in_sight(sso->objh.objp, sso->ss, from, &world_pos, false);
+	bool in_sight = ship_subsystem_in_sight(sso->objh.objp(), sso->ss, from, &world_pos, false);
 
 	return ade_set_args(L, "b", in_sight);
-}
-
-ADE_FUNC(isValid, l_Subsystem, NULL, "Detects whether handle is valid", "boolean", "true if valid, false if handle is invalid, nil if a syntax/type error occurs")
-{
-	ship_subsys_h *sso;
-	if(!ade_get_args(L, "o", l_Subsystem.GetPtr(&sso)))
-		return ADE_RETURN_NIL;
-
-	return ade_set_args(L, "b", sso->isValid());
 }
 
 }

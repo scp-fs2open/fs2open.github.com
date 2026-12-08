@@ -172,9 +172,9 @@ int ade_index_handler(lua_State* L) {
 	lua_pop(L, 1);    //WMC - metatable
 
 	if (type_name != nullptr) {
-		LuaError(L, "Could not find index '%s' in type '%s'", lua_tostring(L, key_ldx), type_name);
+		LuaError(L, "Could not find index '%s' in type '%s'", lua_tostring_nullsafe(L, key_ldx), type_name);
 	} else {
-		LuaError(L, "Could not find index '%s'", lua_tostring(L, key_ldx));
+		LuaError(L, "Could not find index '%s'", lua_tostring_nullsafe(L, key_ldx));
 	}
 	return 0;
 }
@@ -264,7 +264,7 @@ const SCP_vector<SCP_string>& ade_manager::getTypeNames() const { return _type_n
 
 static int deprecatedFunctionHandler(lua_State* L)
 {
-	const char* functionName = lua_tostring(L, lua_upvalueindex(1));
+	const char* functionName = lua_tostring_nullsafe(L, lua_upvalueindex(1));
 	LuaError(L,
 			 "Deprecated function '%s' has been called that is not available in the targeted engine version. Check "
 			 "the documentation for a possible replacement.",
@@ -316,14 +316,15 @@ int ade_table_entry::SetTable(lua_State* L, int p_amt_ldx, int p_mtb_ldx)
 				// when using va_args for some reason.
 				lua_pushstring(L, "<UNNAMED FUNCTION>");
 				lua_pushboolean(L, 0);
-				lua_pushcclosure(L, Function, 2);
+				lua_pushlightuserdata(L, Obj_upvalue);	// upvalue(3) = Reference to ade_obj, if this is a generated function
+				lua_pushcclosure(L, Function, 3);
 			}
 			nset++;
 			break;
 		}
 
 		default:
-			UNREACHABLE("Unhandled value type '%c'!", Type);
+			Assertion(false, "Unhandled value type '%c'!", Type);
 			break;
 		}
 
@@ -430,7 +431,7 @@ int ade_table_entry::SetTable(lua_State* L, int p_amt_ldx, int p_mtb_ldx)
 			lua_pushstring(L, "__gc");
 			lua_pushfstring(L, "%s Destructor", GetName()); // upvalue(1) = function name
 			lua_pushboolean(L, 0);                          // upvalue(2) = setting true/false
-			lua_pushlightuserdata(L, Destructor_upvalue);   // upvalue(3) = Reference to ade_obj
+			lua_pushlightuserdata(L, Obj_upvalue);          // upvalue(3) = Reference to ade_obj
 			lua_pushcclosure(L, Destructor, 3);
 			lua_rawset(L, mtb_ldx);
 		}
@@ -488,6 +489,20 @@ int ade_table_entry::SetTable(lua_State* L, int p_amt_ldx, int p_mtb_ldx)
 size_t ade_table_entry::AddSubentry(ade_table_entry& n_ate) {
 	ade_table_entry ate = n_ate;
 	ate.ParentIdx = Idx;
+
+	// If a subentry with this name already exists (e.g. an explicitly declared function overriding one that was
+	// automatically generated), replace it in place so that both Lua and the documentation see only the latest one
+	if (ate.Name != nullptr) {
+		for (size_t i = 0; i < Num_subentries; i++) {
+			auto& existing = ade_manager::getInstance()->getEntry(Subentries[i]);
+			if (existing.Name != nullptr && strcmp(existing.Name, ate.Name) == 0) {
+				ate.Idx = existing.Idx;
+				existing = ate;
+				return ate.Idx;
+			}
+		}
+	}
+
 	size_t new_idx = ade_manager::getInstance()->addTableEntry(ate);
 
 	//WMC - Oi. Moving the Ade_table_entries vector
@@ -544,7 +559,7 @@ std::unique_ptr<DocumentationElement> ade_table_entry::ToDocumentationElement(
 			obj->type = ElementType::Function;
 		}
 
-		auto typeNames = ade_manager::getInstance()->getTypeNames();
+		const auto& typeNames = ade_manager::getInstance()->getTypeNames();
 
 		if (ReturnType != nullptr) {
 			type_parser type_parser(typeNames);
@@ -582,7 +597,7 @@ std::unique_ptr<DocumentationElement> ade_table_entry::ToDocumentationElement(
 				overloadArgList.simple.assign(overload);
 			}
 
-			obj->overloads.push_back(overloadArgList);
+			obj->overloads.push_back(std::move(overloadArgList));
 		}
 
 		if (ReturnDescription != nullptr) {
@@ -596,7 +611,7 @@ std::unique_ptr<DocumentationElement> ade_table_entry::ToDocumentationElement(
 		std::unique_ptr<DocumentationElementProperty> obj(new DocumentationElementProperty());
 		obj->type = ElementType::Property;
 
-		auto typeNames = ade_manager::getInstance()->getTypeNames();
+		const auto& typeNames = ade_manager::getInstance()->getTypeNames();
 
 		//***Type Name(ShortName)
 		if (ReturnType != nullptr) {
@@ -642,8 +657,8 @@ std::unique_ptr<DocumentationElement> ade_table_entry::ToDocumentationElement(
 	case 's':
 	case 'x':
 	default:
-		UNREACHABLE("Unknown Type %c was used used!", Type);
-		break;
+		Assertion(false, "Unknown Type %c was used used!", Type);
+		return {};
 	}
 
 	if (Name != nullptr) {
@@ -684,7 +699,7 @@ SCP_string ade_table_entry::GetFullPath() const
 
 	size_t currentIdx = ParentIdx;
 	while (currentIdx != UINT_MAX) {
-		const auto entry = ade_manager::getInstance()->getEntry(currentIdx);
+		const auto& entry = ade_manager::getInstance()->getEntry(currentIdx);
 
 		SCP_string entryName(entry.GetName());
 
@@ -839,7 +854,7 @@ SCP_string ade_tostring(lua_State *L, int argnum, bool add_typeinfo)
 			break;
 
 		case LUA_TSTRING:
-			s = lua_tostring(L, argnum);
+			s = lua_tostring_nullsafe(L, argnum);
 			if (add_typeinfo)
 				sprintf(buf, "String [%s]", s);
 			else
@@ -868,13 +883,10 @@ SCP_string ade_tostring(lua_State *L, int argnum, bool add_typeinfo)
 				lua_pushnil(L);
 				if (lua_next(L, argnum))
 				{
-					firstkey = lua_tostring(L, -2);
-					if (firstkey != nullptr)
-					{
-						buf += ", First key: [";
-						buf += firstkey;
-						buf += "]";
-					}
+					firstkey = lua_tostring_nullsafe(L, -2);
+					buf += ", First key: [";
+					buf += firstkey;
+					buf += "]";
 					lua_pop(L, 1);	//Key
 				}
 				lua_pop(L, 1);	//Nil
@@ -889,7 +901,7 @@ SCP_string ade_tostring(lua_State *L, int argnum, bool add_typeinfo)
 			if (upname != nullptr)
 			{
 				buf += " ";
-				buf += lua_tostring(L, -1);
+				buf += lua_tostring_nullsafe(L, -1);
 				buf += "()";
 				lua_pop(L, 1);
 			}
@@ -922,7 +934,7 @@ SCP_string ade_tostring(lua_State *L, int argnum, bool add_typeinfo)
 
 		default:
 			if (add_typeinfo)
-				sprintf(buf, "<UNKNOWN>: %s (%f) (%s)", lua_typename(L, type), lua_tonumber(L, argnum), lua_tostring(L, argnum));
+				sprintf(buf, "<UNKNOWN>: %s (%f) (%s)", lua_typename(L, type), lua_tonumber(L, argnum), lua_tostring_nullsafe(L, argnum));
 			else
 				buf = "Unknown Lua type";
 			break;
@@ -1020,7 +1032,7 @@ void load_default_script(lua_State* L, const char* name)
 		// Load from disk (or built-in file)
 		source_name = name;
 
-		auto cfp = cfopen(name, "rb", CFILE_NORMAL, CF_TYPE_SCRIPTS);
+		auto cfp = cfopen(name, "rb", CF_TYPE_SCRIPTS);
 		Assertion(cfp != nullptr, "Failed to open default file!");
 
 		auto length = cfilelength(cfp);

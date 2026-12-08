@@ -1,21 +1,18 @@
 #pragma once
 
+#include "globalincs/pstypes.h"
 #include "network/multi_time_manager.h"
+#include "physics/physics_state.h"
 
 struct physics_info;
 
-constexpr int PACKET_INFO_LIMIT = 4; // we should never need more than 4 packets to do interpolation.  Overwrite the oldest ones if we do.
+constexpr size_t PACKET_INFO_LIMIT = 4; // we should never need more than 4 packets to do interpolation.  Overwrite the oldest ones if we do.
 
 typedef struct packet_info {
 
 	int frame;							// this allows us to directly compare one packet to another.  
 	int remote_missiontime;				// the remote timestamp that matches this packet.
-	vec3d 	position;						// what it says on the tin
-	vec3d 	velocity;						// what it says on the tin
-	vec3d 	rotational_velocity;			// what it says on the tin
-	vec3d 	desired_velocity;				// what it says on the tin
-	vec3d 	desired_rotational_velocity;	// this one is only actually from the packet when we are dealing with a player ship.
-	matrix	orientation;					// the orientation as transmitted by the other instance
+	physics_snapshot snapshot;			// the received physics info translated into the physics snapshot type for easy interpolation
 
 	packet_info(int frame_in = 0, int time_in = 0, const vec3d* position_in = &vmd_zero_vector, const vec3d* velocity_in = &vmd_zero_vector, 
 		const vec3d* rotational_velocity_in = &vmd_zero_vector, const vec3d* desired_velocity_in = &vmd_zero_vector, const vec3d* desired_rotational_velocity_in = &vmd_zero_vector,
@@ -23,12 +20,12 @@ typedef struct packet_info {
 	{	
 		frame = frame_in;
 		remote_missiontime = time_in;
-		position = *position_in;
-		velocity = *velocity_in;
-		rotational_velocity = *rotational_velocity_in;
-		desired_velocity = *desired_velocity_in;
-		desired_rotational_velocity = *desired_rotational_velocity_in;
-		vm_angles_2_matrix(&orientation, angles_in);
+		snapshot.position = *position_in;
+		snapshot.velocity = *velocity_in;
+		snapshot.rotational_velocity = *rotational_velocity_in;
+		snapshot.desired_velocity = *desired_velocity_in;
+		snapshot.desired_rotational_velocity = *desired_rotational_velocity_in;
+		vm_angles_2_matrix(&snapshot.orientation, angles_in);
 	}
 
 } packet_info;
@@ -45,25 +42,28 @@ private:
 	SCP_vector<packet_info> _packets;	// all the info from the position/orientation portion of packets that we care to keep
 	int _source_player_index;
 
-	void reassess_packet_index(vec3d* pos, matrix* ori, physics_info* pip);		// for finding which packets from within _packets we should use
+	void reassess_packet_index(vec3d* pos = nullptr, matrix* ori = nullptr, physics_info* pip = nullptr);		// for finding which packets from within _packets we should use
 	void replace_packet(int index, vec3d* pos, matrix* orient, physics_info* pip);	// a function that acts as a workaround, when coming out of simulation_mode
 
 	// Frame numbers that helps us figure out if we should ignore new information coming from the server because
 	// we already received a newer packet than this one for that type of info.
 	int _hull_comparison_frame;						// what frame was the last hull information received?
 	int _shields_comparison_frame;					// what frame was the last shield information received?
+	int _client_info_comparison_frame; 				// what frame was the last cleint info received?
 	SCP_vector<std::pair<int,int>> _subsystems_comparison_frame;	// what frame was the last subsystem information received? (for each subsystem) First is health, second is animation
 	int _ai_comparison_frame;						// what frame was the last ai information received?
+	int _support_comparison_frame;					// what frame was the last support information received?
 
 public:
 
 	// adds a new packet, whilst also manually sorting the relevant entries
 	void add_packet(int objnum, int frame, int time_delta, vec3d* position, vec3d* velocity, vec3d* rotational_velocity, vec3d* desired_velocity, vec3d* desired_rotational_velocity, angles* angles, int player_index);
 	void interpolate_main(vec3d* pos, matrix* ori, physics_info* pip, vec3d* last_pos, matrix* last_orient, vec3d* gravity, bool player_ship);
-	void reinterpolate_previous(TIMESTAMP stamp, int prev_packet_index, int next_packet_index,  vec3d* position, matrix* orientation, vec3d* velocity, vec3d* rotational_velocity);
+	void reinterpolate_previous(TIMESTAMP stamp, int prev_packet_index, int next_packet_index,  vec3d& position, matrix& orientation, vec3d& velocity, vec3d& rotational_velocity);
 
-	int get_hull_comparison_frame() { return _hull_comparison_frame; }
-	int get_shields_comparison_frame() { return _shields_comparison_frame; }
+	int get_hull_comparison_frame() const { return _hull_comparison_frame; }
+	int get_shields_comparison_frame() const { return _shields_comparison_frame; }
+	int get_client_info_comparison_frame() const { return _client_info_comparison_frame; }
 	
 	int get_subsystem_health_frame(int i) 
 	{ 
@@ -85,10 +85,12 @@ public:
 	}
 
 
-	int get_ai_comparison_frame() { return _ai_comparison_frame; }
+	int get_ai_comparison_frame() const { return _ai_comparison_frame; }
+	int get_support_comparison_frame() const { return _support_comparison_frame; }
 
 	void set_hull_comparison_frame(int frame) { _hull_comparison_frame = frame; }
 	void set_shields_comparison_frame(int frame) { _shields_comparison_frame = frame; }
+	void set_client_info_comparison_frame(int frame) { _client_info_comparison_frame = frame; }
 
 	void set_subsystem_health_frame(int i, int frame)
 	{ 
@@ -105,6 +107,7 @@ public:
 	}
 
 	void set_ai_comparison_frame(int frame) { _ai_comparison_frame = frame; }
+	void set_support_comparison_frame(int frame) { _support_comparison_frame = frame; }
 
 	void force_interpolation_mode() { _simulation_mode = true; }
 
@@ -123,6 +126,7 @@ public:
 		_local_skip_forward = 0;
 		_hull_comparison_frame = -1;
 		_shields_comparison_frame = -1;
+		_client_info_comparison_frame = -1;
 		_source_player_index = -1;
 
 
@@ -133,6 +137,7 @@ public:
 		}
 
 		_ai_comparison_frame = -1;
+		_support_comparison_frame = -1;
 	}
 
 	void clean_up() 
@@ -152,7 +157,17 @@ public:
 		_local_skip_forward = 0;
 		_hull_comparison_frame = -1;
 		_shields_comparison_frame = -1;
+		_client_info_comparison_frame = -1;
 		_ai_comparison_frame = -1;
+		_support_comparison_frame = -1;
 		_source_player_index = -1;
 	}
 };
+
+void multi_interpolate_clear_all();
+
+void multi_interpolate_clear_helper(int objnum);
+
+void interpolate_main_helper(int objnum, vec3d* pos, matrix* ori, physics_info* pip, vec3d* last_pos, matrix* last_orient, vec3d* gravity, bool player_ship);
+
+extern SCP_unordered_map<int, interpolation_manager> Interp_info;

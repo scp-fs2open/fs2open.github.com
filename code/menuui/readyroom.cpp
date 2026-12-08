@@ -67,8 +67,7 @@ int Campaign_list_coords[GR_NUM_RESOLUTIONS][4] = {
 #define MODE_CAMPAIGNS	0
 #define MODE_MISSIONS	1
 
-#define MAX_LINES					200
-#define MAX_DESC_LINES			200
+#define MAX_LINES					200		// NOLINT(modernize-macro-to-enum)
 #define NUM_BUTTONS				11
 #define LIST_BUTTONS_MAX		42
 
@@ -203,7 +202,7 @@ static char *Mission_filenames[MAX_MISSIONS] = { NULL };
 static char *Standalone_mission_names[MAX_MISSIONS] = { NULL };
 static int  Standalone_mission_flags[MAX_MISSIONS];
 static char *Campaign_missions[MAX_MISSIONS] = { NULL };
-static char *Campaign_mission_names[MAX_CAMPAIGN_MISSIONS] = { NULL };
+static SCP_vector<char*> Campaign_mission_names;
 static int Campaign_mission_flags[MAX_MISSIONS];
 static int Simroom_show_all = 0;
 static int Standalone_mission_names_inited = 0;
@@ -494,7 +493,7 @@ int build_standalone_mission_list_do_frame(bool API_Access)
 			Lcl_unexpected_tstring_check = nullptr;
 
 			if (condition) {
-				Standalone_mission_names[Num_standalone_missions_with_info] = vm_strdup(The_mission.name);
+				Standalone_mission_names[Num_standalone_missions_with_info] = vm_strdup(The_mission.name.c_str());
 				Standalone_mission_flags[Num_standalone_missions_with_info] = The_mission.game_type;
 				int y = Num_lines * (font_height + 2);
 
@@ -507,7 +506,7 @@ int build_standalone_mission_list_do_frame(bool API_Access)
 					api_mission.author = The_mission.author;
 					api_mission.visible = 1;
 
-					Sim_Missions.push_back(api_mission);
+					Sim_Missions.push_back(std::move(api_mission));
 				}
 
 				// determine some extra information
@@ -545,7 +544,7 @@ int build_campaign_mission_list_do_frame(bool API_Access)
 	static int valid_missions_with_info = 0; // we use this to avoid blank entries in the mission list
 
 	// When no campaign files in data directory
-	if (Campaign.num_missions == 0) {
+	if (Campaign.missions.empty()) {
 		Campaign_mission_names_inited = 1;
 		return 1;
 	}
@@ -553,6 +552,11 @@ int build_campaign_mission_list_do_frame(bool API_Access)
 	// change popup
 	sprintf(popup_str, XSTR("Campaign Mission\n\n%s", 990), Campaign.missions[Num_campaign_missions_with_info].name);
 	popup_change_text(popup_str.c_str());
+
+	// Ensure storage matches the number of missions we are about to process
+	if (Campaign_mission_names.size() != Campaign.missions.size()) {
+		Campaign_mission_names.assign(Campaign.missions.size(), nullptr);
+	}
 
 	// Set global variable so we we'll have list available next time
 	Campaign_mission_names[Num_campaign_missions_with_info] = NULL;
@@ -566,7 +570,7 @@ int build_campaign_mission_list_do_frame(bool API_Access)
 			auto filename = Campaign.missions[Num_campaign_missions_with_info].name;
 			
 			// add to list
-			Campaign_mission_names[Num_campaign_missions_with_info] = vm_strdup(The_mission.name);
+			Campaign_mission_names[Num_campaign_missions_with_info] = vm_strdup(The_mission.name.c_str());
 			Campaign_mission_flags[Num_campaign_missions_with_info] = The_mission.game_type;
 			int y = valid_missions_with_info * (font_height + 2);
 
@@ -579,7 +583,7 @@ int build_campaign_mission_list_do_frame(bool API_Access)
 				api_mission.author = The_mission.author;
 				api_mission.visible = Campaign.missions[Num_campaign_missions_with_info].completed;
 
-				Sim_CMissions.push_back(api_mission);
+				Sim_CMissions.push_back(std::move(api_mission));
 			}
 
 			// determine some extra information
@@ -597,7 +601,7 @@ int build_campaign_mission_list_do_frame(bool API_Access)
 
 	Num_campaign_missions_with_info++;
 
-	if (Num_campaign_missions_with_info == Campaign.num_missions) {
+	if (Num_campaign_missions_with_info == sz2i(Campaign.missions.size())) {
 		valid_missions_with_info = 0;
 		Campaign_mission_names_inited = 1;
 		return 1;
@@ -685,10 +689,10 @@ void sim_room_reset_campaign_listing()
 		return;
 
 
-	for (int i=0; i<Campaign.num_missions; i++) {
-		if (Campaign_mission_names[i]) {
-			vm_free(Campaign_mission_names[i]);
-			Campaign_mission_names[i] = NULL;
+	for (auto*& name : Campaign_mission_names) {
+		if (name) {
+			vm_free(name);
+			name = nullptr;
 		}
 	}
 
@@ -1052,7 +1056,7 @@ void sim_room_init()
 		mission_campaign_next_mission();
 	} else {
 		Campaign.filename[0] = 0;
-		Campaign.num_missions = 0;
+		Campaign.missions.clear();
 
 		// don't display the popup in the sim room - first because there is already logic to prevent listing campaign missions,
 		// second because there's not much the player can do about it in the sim room, and third because displaying the popup
@@ -1139,10 +1143,10 @@ void sim_room_close()
 	}
 
 	if (Campaign_mission_names_inited) {
-		for (i=0; i<Campaign.num_missions; i++) {
-			if (Campaign_mission_names[i]) {
-				vm_free(Campaign_mission_names[i]);
-				Campaign_mission_names[i] = NULL;
+		for (auto*& name : Campaign_mission_names) {
+			if (name) {
+				vm_free(name);
+				name = nullptr;
 			}
 		}
 	}
@@ -1217,10 +1221,10 @@ void api_sim_room_build_mission_list(bool API_Access)
 	}
 
 	if (Campaign_mission_names_inited) {
-		for (i = 0; i < Campaign.num_missions; i++) {
-			if (Campaign_mission_names[i]) {
-				vm_free(Campaign_mission_names[i]);
-				Campaign_mission_names[i] = NULL;
+		for (auto*& name : Campaign_mission_names) {
+			if (name) {
+				vm_free(name);
+				name = nullptr;
 			}
 		}
 	}
@@ -1380,7 +1384,7 @@ void sim_room_do_frame(float  /*frametime*/)
 	}
 
 	line = Scroll_offset;
-	while (sim_room_line_query_visible(line)) {
+	while (sim_room_line_query_visible(line) && (line - Scroll_offset < LIST_BUTTONS_MAX)) {
 		y = list_y + sim_room_lines[line].y - sim_room_lines[Scroll_offset].y;
 
 		if (sim_room_lines[line].type != READYROOM_LINE_CAMPAIGN) {
@@ -1507,14 +1511,6 @@ UI_XSTR Cr_text[GR_NUM_RESOLUTIONS][CR_NUM_TEXT] = {
 	}
 };
 
-/*
-static struct {
-	char *text;
-	int len;
-} campaign_desc_lines[MAX_DESC_LINES];
-*/
-
-static int Num_desc_lines;
 static int Desc_scroll_offset;
 static int Selected_campaign_index;
 static int Active_campaign_index;
@@ -1584,11 +1580,10 @@ void campaign_room_scroll_info_down()
 
 void campaign_reset(const SCP_string& campaign_file)
 {
-	auto filename = campaign_file + FS_CAMPAIGN_FILE_EXT;
+	// note: we do not toss all-time stats from player's performance in campaign up till now
+	mission_campaign_savefile_delete(campaign_file.c_str());
 
-	mission_campaign_savefile_delete(filename.c_str());
-
-	const int load_status = mission_campaign_load(filename.c_str(), nullptr, nullptr, 1 , false);	// retail doesn't reset stats when resetting the campaign
+	const int load_status = mission_campaign_load(campaign_file.c_str(), nullptr, nullptr, 1);
 
 	// see if we successfully loaded this campaign
 	if (load_status == 0) {
@@ -1690,7 +1685,7 @@ bool campaign_build_campaign_list() {
 		mission_campaign_next_mission();
 	} else {
 		Campaign.filename[0] = 0;
-		Campaign.num_missions = 0;
+		Campaign.missions.clear();
 
 		mission_campaign_load_failure_popup();
 	}
@@ -1785,7 +1780,6 @@ void campaign_room_init()
 	Campaign_room_overlay_id = help_overlay_get_index(CAMPAIGN_ROOM_OVERLAY);
 	help_overlay_set_state(Campaign_room_overlay_id,gr_screen.res,0);
 
-	Num_desc_lines = 0;
 	Desc_scroll_offset = Scroll_offset = 0;
 
 	// this stuff needs to happen before the mission_campaign_build_list() call
@@ -1938,7 +1932,7 @@ void campaign_room_do_frame(float  /*frametime*/)
 	font::set_font(font::FONT1);
 	int font_height = gr_get_font_height();
 	line = Scroll_offset;
-	while (sim_room_line_query_visible(line)) {
+	while (sim_room_line_query_visible(line) && (line - Scroll_offset < LIST_BUTTONS_MAX)) {
 		y = Cr_list_coords[gr_screen.res][1] + sim_room_lines[line].y - sim_room_lines[Scroll_offset].y;
 
 		List_buttons[line - Scroll_offset].update_dimensions(Cr_list_coords[gr_screen.res][0], y, Cr_list_coords[gr_screen.res][2], font_height);

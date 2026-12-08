@@ -104,23 +104,70 @@ DCF(light,"Changes lighting parameters")
 // used by In-Game Options menu
 static bool DeferredLightingEnabled = true;
 
+static void parse_deferred_lighting_func()
+{
+	bool enabled;
+	stuff_boolean(&enabled);
+	DeferredLightingEnabled = enabled;
+}
+
+// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
 static auto DeferredLightingOption = options::OptionBuilder<bool>("Graphics.DeferredLighting",
                   std::pair<const char*, int>{"Deferred Lighting", 1782},
                   std::pair<const char*, int>{"Enables or disables deferred lighting", 1783})
                   .category(std::make_pair("Graphics", 1825))
-                  .default_val(true)
+                  .default_func([]() { return DeferredLightingEnabled;})
                   .level(options::ExpertLevel::Advanced)
                   .bind_to_once(&DeferredLightingEnabled)
                   .importance(60)
+                  .parser(parse_deferred_lighting_func)
                   .finish();
 
+static bool DeferredCockpitLightingEnabled = true;
+
+static void parse_deferredcockpit_lighting_func()
+{
+	bool enabled;
+	stuff_boolean(&enabled);
+	DeferredCockpitLightingEnabled = enabled;
+}
+
+// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
+static auto DeferredCockpitLightingOption = options::OptionBuilder<bool>("Graphics.DeferredCockpitLighting",
+                  std::pair<const char*, int>{"Deferred Cockpit Lighting", 1864},
+                  std::pair<const char*, int>{"Enables or disables deferred lighting in cockpits (requires Deferred Lighting to be enabled)", 1865})
+                  .category(std::make_pair("Graphics", 1825))
+                  .default_func([]() { return DeferredCockpitLightingEnabled;})
+                  .level(options::ExpertLevel::Advanced)
+                  .bind_to_once(&DeferredCockpitLightingEnabled)
+                  .importance(60)
+                  .parser(parse_deferredcockpit_lighting_func)
+                  .finish();
 
 bool light_deferred_enabled()
 {
 	if (Using_in_game_options) {
-		return DeferredLightingOption->getValue();
+		static bool isToggledOn = DeferredLightingOption->getValue();
+		// This used to get the value of the option object itself,
+		// however that is not a free operation and changing it requires a restart anyway
+		// if the restart requirement is lifted care should be taken to cache this value
+		// and never look it up more than once a frame
+		// otherwise the performance footprint is measurable enough to worry about.
+		return isToggledOn;
 	} else {
 		return !Cmdline_no_deferred_lighting;
+	}
+}
+
+bool light_deferredcockpit_enabled()
+{
+	if (Using_in_game_options) {
+		static bool isToggledOn = DeferredCockpitLightingOption->getValue();
+		// Note, the above comment within light_deferred_enabled()
+		// about caching the value also applies here.
+		return isToggledOn;
+	} else {
+		return Cmdline_deferred_lighting_cockpit;
 	}
 }
 
@@ -176,21 +223,23 @@ static void light_rotate(light * l)
 	}
 }
 
-void light_add_directional(const vec3d* dir, const hdr_color* new_color, const float source_radius)
+void light_add_directional(const vec3d* dir, int sun_index, bool no_glare, const hdr_color* new_color, const float source_radius)
 {
 	Assert(new_color!= nullptr);
-	light_add_directional(dir, new_color->i(), new_color->r(), new_color->g(), new_color->b(), source_radius);
+	light_add_directional(dir, sun_index, no_glare, new_color->i(), new_color->r(), new_color->g(), new_color->b(), source_radius);
 }
 namespace ltp=lighting_profiles;
-void light_add_directional(const vec3d *dir, float intensity, float r, float g, float b, const float source_radius)
+void light_add_directional(const vec3d *dir, int sun_index, bool no_glare, float intensity, float r, float g, float b, const float source_radius)
 {
 	if (Lighting_off) return;
 
 	Num_lights++;
 
-	light l;
+	light l{};
 
 	l.type = Light_Type::Directional;
+	l.flags = no_glare ? (LF_DEFAULT | LF_NO_GLARE) : LF_DEFAULT;
+	l.sun_index = sun_index;
 
 	vm_vec_copy_scale( &l.vec, dir, -1.0f );
 
@@ -214,13 +263,13 @@ void light_add_directional(const vec3d *dir, float intensity, float r, float g, 
 }
 
 
-void light_add_point(const vec3d* pos, float r1, float r2, const hdr_color* new_color, float source_radius)
+void light_add_point(const vec3d* pos, float r1, float r2, const hdr_color* new_color, float source_radius, bool no_rt_shadow)
 {
 	Assert(new_color!= nullptr);
-	light_add_point(pos, r1, r2, new_color->i(), new_color->r(), new_color->g(), new_color->b(), source_radius);
+	light_add_point(pos, r1, r2, new_color->i(), new_color->r(), new_color->g(), new_color->b(), source_radius, no_rt_shadow);
 }
 
-void light_add_point(const vec3d *pos, float r1, float r2, float intensity, float r, float g, float b, const float source_radius)
+void light_add_point(const vec3d *pos, float r1, float r2, float intensity, float r, float g, float b, const float source_radius, bool no_rt_shadow)
 {
 	Assertion( r1 > 0.0f, "Invalid radius r1 specified for light: %f. Radius must be > 0.0f. Examine stack trace to determine culprit.\n", r1 );
 	Assertion( r2 > 0.0f, "Invalid radius r2 specified for light: %f. Radius must be > 0.0f. Examine stack trace to determine culprit.\n", r2 );
@@ -229,10 +278,12 @@ void light_add_point(const vec3d *pos, float r1, float r2, float intensity, floa
 
 	if (!Lighting_flag) return;
 
-	light l;
+	light l{};
 
 	Num_lights++;
 	l.type = Light_Type::Point;
+	l.flags = no_rt_shadow ? (LF_DEFAULT | LF_NO_RT_SHADOW) : LF_DEFAULT;
+	l.sun_index = -1;
 	l.vec = *pos;
 	l.r = r;
 	l.g = g;
@@ -267,11 +318,13 @@ void light_add_tube(const vec3d *p0, const vec3d *p1, float r1, float r2, float 
 
 	if (!Lighting_flag) return;
 
-	light l;
+	light l{};
 
 	Num_lights++;
 
 	l.type = Light_Type::Tube;
+	l.flags = LF_DEFAULT;
+	l.sun_index = -1;
 	l.vec = *p0;
 	l.vec2 = *p1;
 	l.r = r;
@@ -288,8 +341,6 @@ void light_add_tube(const vec3d *p0, const vec3d *p1, float r1, float r2, float 
 	l.instance = Num_lights-1;
 
 	l.source_radius = MAX(0.0f,source_radius);
-	l.local_vec = vmd_zero_vector;
-	l.local_vec2 = vmd_zero_vector;
 
 	Lights.push_back(l);
 }
@@ -301,6 +352,10 @@ void light_rotate_all()
 
 	for (auto& l : Lights)
 		light_rotate(&l);
+
+	// the sun lights are separate copies, and light_apply_rgb reads these
+	for (auto& l : Static_light)
+		light_rotate(&l);
 }
 
 /**
@@ -308,7 +363,7 @@ void light_rotate_all()
  */
 int light_get_global_count()
 {
-	return (int)Static_light.size();
+	return static_cast<int>(Static_light.size());
 }
 
 /**
@@ -317,19 +372,46 @@ int light_get_global_count()
  * @param pos   Position
  * @param n     Light source
  *
- * Returns 0 if there is no global light.
+ * Returns false if there is no global light.
  */
-int light_get_global_dir(vec3d *pos, int n)
+bool light_get_global_dir(vec3d *pos, int n)
 {
-	if ( (n < 0) || (n >= (int)Static_light.size()) ) {
-		return 0;
+	if (!SCP_vector_inbounds(Static_light, n)) {
+		return false;
 	}
 
 	if (pos) {
 		*pos = Static_light[n].vec;
 		vm_vec_scale( pos, -1.0f );
 	}
-	return 1;
+	return true;
+}
+
+bool light_has_glare(int n)
+{
+	if (!SCP_vector_inbounds(Static_light, n)) {
+		return false;
+	}
+
+	return (Static_light[n].flags & LF_NO_GLARE) == 0;
+}
+
+int light_get_sun_index(int n)
+{
+	if (!SCP_vector_inbounds(Static_light, n)) {
+		return -1;
+	}
+
+	return Static_light[n].sun_index;
+}
+
+int light_find_for_sun(int sun_index)
+{
+	for (size_t n = 0; n < Static_light.size(); ++n)
+		if (Static_light[n].sun_index == sun_index)
+			return static_cast<int>(n);
+
+	return -1;
 }
 
 void light_apply_rgb( ubyte *param_r, ubyte *param_g, ubyte *param_b, const vec3d *pos, const vec3d *norm, float static_light_level )
@@ -473,16 +555,17 @@ void light_add_cone(const vec3d *pos, const vec3d *dir, float angle, float inner
 
 	if (!Lighting_flag) return;
 
-	light l;
+	light l{};
 
 	Num_lights++;
 
 	l.type = Light_Type::Cone;
+	l.flags = dual_cone ? (LF_DEFAULT | LF_DUAL_CONE) : LF_DEFAULT;
+	l.sun_index = -1;
 	l.vec = *pos;
 	l.vec2= *dir;
 	l.cone_angle = angle;
 	l.cone_inner_angle = inner_angle;
-	l.dual_cone = dual_cone;
 	l.r = r;
 	l.g = g;
 	l.b = b;

@@ -20,6 +20,7 @@
 #include "scripting/api/objs/model.h"
 #include "scripting/api/objs/vecmath.h"
 #include "playerman/player.h"
+#include "prop/prop.h"
 #include "ship/ship.h"
 #include "ship/shiphit.h"
 
@@ -130,6 +131,18 @@ int collide_debris_ship( obj_pair * pair )
 					ship_damage = MIN(ship_damage, cap_percent_damage * shipp->ship_max_hull_strength);
 				}
 
+				if (Ship_info[shipp->ship_info_index].flags[Ship::Info_Flags::Big_damage] &&
+					The_mission.ai_profile()->flags[AI::Profile_Flags::Debris_respects_big_damage]) {
+
+					// scale based on hull
+					float hull_pct = ship_objp->hull_strength / shipp->ship_max_hull_strength;
+					if (hull_pct > 0.1f) {
+						ship_damage *= hull_pct;
+					} else {
+						ship_damage = 0.0f;
+					}
+				}
+
 				// apply damage to debris
 				// no need for force, already handled in calculate_ship_ship_collision_physics
 				debris_hit( debris_objp, ship_objp, &hitpos, debris_damage, nullptr);		// speed => damage
@@ -140,17 +153,17 @@ int collide_debris_ship( obj_pair * pair )
 
 				if ( debris_hit_info.heavy == ship_objp) {
 					int quadrant_num = get_ship_quadrant_from_global(&hitpos, ship_objp);
-					if (The_mission.ai_profile->flags[AI::Profile_Flags::No_shield_damage_from_ship_collisions] || 
+					if (The_mission.ai_profile()->flags[AI::Profile_Flags::No_shield_damage_from_ship_collisions] || 
 						(ship_objp->flags[Object::Object_Flags::No_shields]) || !ship_is_shield_up(ship_objp, quadrant_num) ) {
 						quadrant_num = -1;
 					}
 					if (apply_ship_damage) {
-						ship_apply_local_damage(debris_hit_info.heavy, debris_hit_info.light, &hitpos, ship_damage, Debris[debris_objp->instance].damage_type_idx, quadrant_num, CREATE_SPARKS, debris_hit_info.heavy_submodel_num);
+						ship_apply_local_damage(debris_hit_info.heavy, debris_hit_info.light, &hitpos, ship_damage, Debris[debris_objp->instance].damage_type_idx, quadrant_num, CREATE_SPARKS, debris_hit_info.heavy_submodel_num, nullptr, 1.f, nullptr, DamageSource::Collision);
 					}
 				} else {
 					// don't draw sparks using sphere hit position
 					if (apply_ship_damage) {
-						ship_apply_local_damage(debris_hit_info.light, debris_hit_info.heavy, &hitpos, ship_damage, Debris[debris_objp->instance].damage_type_idx, MISS_SHIELDS, NO_SPARKS);
+						ship_apply_local_damage(debris_hit_info.light, debris_hit_info.heavy, &hitpos, ship_damage, Debris[debris_objp->instance].damage_type_idx, MISS_SHIELDS, NO_SPARKS, -1, nullptr, 1.f, nullptr, DamageSource::Collision);
 					}
 				}
 
@@ -331,14 +344,14 @@ int collide_asteroid_ship( obj_pair * pair )
 
 				if ( asteroid_hit_info.heavy == ship_objp) {
 					int quadrant_num = get_ship_quadrant_from_global(&hitpos, ship_objp);
-					if (The_mission.ai_profile->flags[AI::Profile_Flags::No_shield_damage_from_ship_collisions] || 
+					if (The_mission.ai_profile()->flags[AI::Profile_Flags::No_shield_damage_from_ship_collisions] || 
 						(ship_objp->flags[Object::Object_Flags::No_shields]) || !ship_is_shield_up(ship_objp, quadrant_num) ) {
 						quadrant_num = -1;
 					}
-					ship_apply_local_damage(asteroid_hit_info.heavy, asteroid_hit_info.light, &hitpos, ship_damage, ast_damage_type, quadrant_num, CREATE_SPARKS, asteroid_hit_info.heavy_submodel_num);
+					ship_apply_local_damage(asteroid_hit_info.heavy, asteroid_hit_info.light, &hitpos, ship_damage, ast_damage_type, quadrant_num, CREATE_SPARKS, asteroid_hit_info.heavy_submodel_num, nullptr, 1.f, nullptr, DamageSource::Collision);
 				} else {
 					// don't draw sparks (using sphere hitpos)
-					ship_apply_local_damage(asteroid_hit_info.light, asteroid_hit_info.heavy, &hitpos, ship_damage, ast_damage_type, MISS_SHIELDS, NO_SPARKS);
+					ship_apply_local_damage(asteroid_hit_info.light, asteroid_hit_info.heavy, &hitpos, ship_damage, ast_damage_type, MISS_SHIELDS, NO_SPARKS, -1, nullptr, 1.f, nullptr, DamageSource::Collision);
 				}
 
 				// maybe print Collision on HUD
@@ -394,6 +407,219 @@ int collide_asteroid_ship( obj_pair * pair )
 		if (time > 100) {
 			pair->next_check_time = timestamp( fl2i(time) );
 		} else {
+			pair->next_check_time = timestamp(0);	// check next time
+		}
+		return 0;
+	}
+}
+
+/**
+ * Checks debris-prop collisions.
+ * @param pair obj_pair pointer to the two objects. pair->a is debris and pair->b is prop.
+ * @return 1 if all future collisions between these can be ignored
+ */
+int collide_debris_prop(obj_pair* pair)
+{
+	float dist;
+	object* debris_objp = pair->a;
+	object* prop_objp = pair->b;
+
+	Assert(debris_objp->type == OBJ_DEBRIS);
+	Assert(prop_objp->type == OBJ_PROP);
+
+	if (reject_due_collision_groups(debris_objp, prop_objp))
+		return 0;
+
+	dist = vm_vec_dist(&debris_objp->pos, &prop_objp->pos);
+	if (dist < debris_objp->radius + prop_objp->radius) {
+		int hit;
+		vec3d	hitpos;
+		// create and initialize ship_ship_hit_info struct
+		collision_info_struct debris_hit_info;
+		init_collision_info_struct(&debris_hit_info);
+
+		if (debris_objp->radius > prop_objp->radius) {
+			debris_hit_info.heavy = debris_objp;
+			debris_hit_info.light = prop_objp;
+		}
+		else {
+			debris_hit_info.heavy = prop_objp;
+			debris_hit_info.light = debris_objp;
+		}
+
+		hit = prop_check_collision(prop_objp, debris_objp, &hitpos, &debris_hit_info);
+		if (hit)
+		{
+			bool ship_override = false, debris_override = false;
+
+			// get submodel handle if scripting needs it
+			bool has_submodel = (debris_hit_info.heavy_submodel_num >= 0);
+			scripting::api::submodel_h smh(debris_hit_info.heavy_model_num, debris_hit_info.heavy_submodel_num);
+
+			if (scripting::hooks::OnDebrisCollision->isActive()) {
+				ship_override = scripting::hooks::OnDebrisCollision->isOverride(scripting::hooks::CollisionConditions{ {prop_objp, debris_objp} },
+					scripting::hook_param_list(scripting::hook_param("Self", 'o', prop_objp),
+						scripting::hook_param("Object", 'o', debris_objp),
+						scripting::hook_param("Prop", 'o', prop_objp),
+						scripting::hook_param("Debris", 'o', debris_objp),
+						scripting::hook_param("Hitpos", 'o', hitpos)));
+			}
+
+			if (scripting::hooks::OnPropCollision->isActive()) {
+				debris_override = scripting::hooks::OnPropCollision->isOverride(scripting::hooks::CollisionConditions{ {prop_objp, debris_objp} },
+					scripting::hook_param_list(scripting::hook_param("Self", 'o', debris_objp),
+						scripting::hook_param("Object", 'o', prop_objp),
+						scripting::hook_param("Prop", 'o', prop_objp),
+						scripting::hook_param("Debris", 'o', debris_objp),
+						scripting::hook_param("Hitpos", 'o', hitpos),
+						scripting::hook_param("PropSubmodel", 'o', scripting::api::l_Submodel.Set(smh), has_submodel && (debris_hit_info.heavy == prop_objp))));
+			}
+
+			if (!ship_override && !debris_override)
+			{
+				// do collision physics
+				calculate_ship_ship_collision_physics(&debris_hit_info);
+
+				if (debris_hit_info.impulse < 0.5f)
+					return 0;
+
+				float debris_damage = debris_hit_info.impulse / debris_objp->phys_info.mass;	// ie, delta velocity of debris
+
+				// apply damage to debris
+				// no need for force, already handled in calculate_ship_ship_collision_physics
+				debris_hit(debris_objp, prop_objp, &hitpos, debris_damage, nullptr);		// speed => damage
+
+				collide_ship_ship_do_sound(&hitpos, prop_objp, debris_objp,false );
+			}
+
+			return 0;
+		}
+	}
+	else {	//	Bounding spheres don't intersect, set timestamp for next collision check.
+		float	debris_speed;
+		float	time;
+
+		debris_speed = debris_objp->phys_info.speed;
+
+		time = 1000.0f * (dist - prop_objp->radius - debris_objp->radius - 10.0f) / (debris_speed);		// 10.0f is a safety factor
+		time -= 200.0f;		// allow one frame slow frame at ~5 fps
+
+		if (time > 100) {
+			pair->next_check_time = timestamp(fl2i(time));
+		}
+		else {
+			pair->next_check_time = timestamp(0);	// check next time
+		}
+	}
+
+	return 0;
+}
+
+/**
+ * Checks asteroid-prop collisions.
+ * @param pair obj_pair pointer to the two objects. pair->a is asteroid and pair->b is prop.
+ * @return 1 if all future collisions between these can be ignored
+ */
+int collide_asteroid_prop(obj_pair* pair)
+{
+	if (!Asteroids_enabled)
+		return 0;
+
+	float		dist;
+	object* asteroid_objp = pair->a;
+	object* prop_objp = pair->b;
+
+	if (asteroid_objp->hull_strength < 0.0f)
+		return 0;
+
+	Assert(asteroid_objp->type == OBJ_ASTEROID);
+	Assert(prop_objp->type == OBJ_PROP);
+
+	dist = vm_vec_dist(&asteroid_objp->pos, &prop_objp->pos);
+
+	if (dist < asteroid_objp->radius + prop_objp->radius) {
+		int hit;
+		vec3d	hitpos;
+		// create and initialize ship_ship_hit_info struct
+		collision_info_struct asteroid_hit_info;
+		init_collision_info_struct(&asteroid_hit_info);
+
+		if (asteroid_objp->radius > prop_objp->radius) {
+			asteroid_hit_info.heavy = asteroid_objp;
+			asteroid_hit_info.light = prop_objp;
+		}
+		else {
+			asteroid_hit_info.heavy = prop_objp;
+			asteroid_hit_info.light = asteroid_objp;
+		}
+
+		hit = prop_check_collision(prop_objp, asteroid_objp, &hitpos, &asteroid_hit_info);
+		if (hit)
+		{
+			bool ship_override = false, asteroid_override = false;
+
+			// get submodel handle if scripting needs it
+			bool has_submodel = (asteroid_hit_info.heavy_submodel_num >= 0);
+			scripting::api::submodel_h smh(asteroid_hit_info.heavy_model_num, asteroid_hit_info.heavy_submodel_num);
+
+			//Scripting support
+			if (scripting::hooks::OnAsteroidCollision->isActive()) {
+				ship_override = scripting::hooks::OnAsteroidCollision->isOverride(scripting::hooks::CollisionConditions{ {prop_objp, asteroid_objp} },
+					scripting::hook_param_list(scripting::hook_param("Self", 'o', prop_objp),
+						scripting::hook_param("Object", 'o', asteroid_objp),
+						scripting::hook_param("Prop", 'o', prop_objp),
+						scripting::hook_param("Asteroid", 'o', asteroid_objp),
+						scripting::hook_param("Hitpos", 'o', hitpos)));
+			}
+			if (scripting::hooks::OnPropCollision->isActive()) {
+				asteroid_override = scripting::hooks::OnPropCollision->isOverride(scripting::hooks::CollisionConditions{ {prop_objp, asteroid_objp} },
+					scripting::hook_param_list(scripting::hook_param("Self", 'o', asteroid_objp),
+						scripting::hook_param("Object", 'o', prop_objp),
+						scripting::hook_param("Prop", 'o', prop_objp),
+						scripting::hook_param("Asteroid", 'o', asteroid_objp),
+						scripting::hook_param("Hitpos", 'o', hitpos),
+						scripting::hook_param("PropSubmodel", 'o', scripting::api::l_Submodel.Set(smh), has_submodel && (asteroid_hit_info.heavy == prop_objp))));
+			}
+
+			if (!ship_override && !asteroid_override)
+			{
+				float		asteroid_damage;
+
+				//vec3d asteroid_vel = asteroid_objp->phys_info.vel;
+
+				// do collision physics
+				calculate_ship_ship_collision_physics(&asteroid_hit_info);
+
+				if (asteroid_hit_info.impulse < 0.5f)
+					return 0;
+
+				asteroid_damage = asteroid_hit_info.impulse / asteroid_objp->phys_info.mass;	// ie, delta velocity of asteroid
+
+				// apply damage to asteroid
+				asteroid_hit(asteroid_objp, prop_objp, &hitpos, asteroid_damage, nullptr);		// speed => damage
+
+				collide_ship_ship_do_sound(&hitpos, prop_objp, asteroid_objp, false);
+			}
+
+			return 0;
+		}
+
+		return 0;
+	}
+	else {
+		// estimate earliest time at which pair can hit
+		float asteroid_max_speed, time;
+
+		asteroid_max_speed = vm_vec_mag(&asteroid_objp->phys_info.vel);		// Asteroid... vel gets reset, not max vel.z
+		asteroid_max_speed = MAX(asteroid_max_speed, 10.0f);
+
+		time = 1000.0f * (dist - prop_objp->radius - asteroid_objp->radius - 10.0f) / (asteroid_max_speed);		// 10.0f is a safety factor
+		time -= 200.0f;		// allow one frame slow frame at ~5 fps
+
+		if (time > 100) {
+			pair->next_check_time = timestamp(fl2i(time));
+		}
+		else {
 			pair->next_check_time = timestamp(0);	// check next time
 		}
 		return 0;

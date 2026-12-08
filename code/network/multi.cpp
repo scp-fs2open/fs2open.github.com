@@ -130,9 +130,9 @@ server_item* Game_server_head;								// list of permanent game servers to be qu
 
 // timestamp data
 int Netgame_send_time = -1;							// timestamp used to send netgame info to players before misison starts
-int State_send_time = -1;								// timestamp used to send state information to the host before a mission starts
+time_t State_send_time = -1;								// timestamp used to send state information to the host before a mission starts
 int Gameinfo_send_time = -1;							// timestamp used by master to send game information to clients
-int Next_ping_time = -1;								// when we should next ping all
+time_t Next_ping_time = -1;								// when we should next ping all
 int Multi_server_check_count = 0;					// var to keep track of reentrancy when checking server status
 int Next_bytes_time = -1;								// bytes sent
 
@@ -160,6 +160,8 @@ char Multi_tracker_id_string[255];
 // current file checksum
 ushort Multi_current_file_checksum = 0;
 int Multi_current_file_length = -1;
+
+bool Multi_sexp_end_mission_pending = false;
 
 
 // -------------------------------------------------------------------------------------------------
@@ -248,6 +250,9 @@ void multi_vars_init()
 	Multi_current_file_checksum = 0;
 	Multi_current_file_length = -1;
 
+	// sexp end-mission deferred debrief flag
+	Multi_sexp_end_mission_pending = false;
+
 	Active_games.clear();
 	Game_server_head = NULL;
 
@@ -317,6 +322,9 @@ void multi_level_init()
 
 	// initialize respawning
 	multi_respawn_init();
+
+	// forget ordered lua packet timestamps from any previous game
+	multi_lua_reset_packet_order();
 
 	// initialize all netgame timestamps
 	multi_reset_timestamps();
@@ -523,7 +531,7 @@ void process_packet_normal(ubyte* data, header *header_info, bool reliable)
 			break;
 
 		case LEAVE_GAME:
-			process_leave_game_packet(data, header_info);
+			process_leave_game_packet(data, header_info, reliable);
 			break;
 
 		case GAME_QUERY:
@@ -1198,7 +1206,7 @@ void multi_do_frame()
 		
 		// ping everyone
 		multi_ping_send_all();
-		Next_ping_time = (int) time(NULL);		
+		Next_ping_time = time(NULL);		
 	}	
 	
 	// if I am the master, and we are not yet actually playing the mission, send off netgame
@@ -1218,7 +1226,7 @@ void multi_do_frame()
 					send_netplayer_update_packet();
 				}				
 				
-				State_send_time = (int) time(NULL);
+				State_send_time = time(NULL);
 			}
 		}
 	}
@@ -1403,7 +1411,7 @@ void multi_pause_do_frame()
 	if((Next_ping_time < 0) || ((time(NULL) - Next_ping_time) > PING_SEND_TIME) ){
 		multi_ping_send_all();
 		
-		Next_ping_time = (int) time(NULL);
+		Next_ping_time = time(NULL);
 	}
 
 	// periodically send a client update packet to all clients
@@ -1752,7 +1760,7 @@ void multi_standalone_postgame_init()
 	if ( Game_mode & GM_CAMPAIGN_MODE ) {
 		// MUST store goals and events first - may be used to evaluate next mission
 		// store goals and events
-		mission_campaign_store_goals_and_events_and_variables();
+		mission_campaign_store_goals_and_events();
 
 		// evaluate next mission
 		mission_campaign_eval_next_mission();

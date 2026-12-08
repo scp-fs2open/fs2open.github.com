@@ -310,7 +310,6 @@ UI_XSTR Debrief_strings[GR_NUM_RESOLUTIONS][NUM_DEBRIEF_TEXT] = {
 
 
 char Debrief_current_callsign[CALLSIGN_LEN+10];
-player *Debrief_player;
 
 static UI_WINDOW Debrief_ui_window;
 static UI_BUTTON List_region;
@@ -404,8 +403,8 @@ typedef struct voice_map {
 	int	persona_index;
 } voice_map;
 
-voice_map Debrief_promotion_voice_mapping[NUM_VOLITION_CAMPAIGNS][MAX_CAMPAIGN_MISSIONS] = {
-	{		// FreeSpace2 campaign 
+voice_map Debrief_promotion_voice_mapping[NUM_VOLITION_CAMPAIGNS][35] = {
+	{		// FreeSpace2 campaign
 		{ "SM1-01.fs2",			1 },
 		{ "SM1-02.fs2",			1 },
 		{ "SM1-03.fs2",			1 },
@@ -438,7 +437,7 @@ voice_map Debrief_promotion_voice_mapping[NUM_VOLITION_CAMPAIGNS][MAX_CAMPAIGN_M
 		{ "SM3-08.fs2",			9 },
 		{ "SM3-09.fs2",			9 },
 		{ "SM3-10.fs2",			9 },			// no debriefing for 3-10
-		
+
 		{ "loop1-1.fs2",			4 },
 		{ "loop1-2.fs2",			4 },
 		{ "loop1-3.fs2",			5 },
@@ -886,7 +885,7 @@ int debrief_find_persona_index()
 {
 	int i, j;
 
-	if ((Campaign.current_mission >= 0) && (Campaign.missions[Campaign.current_mission].name))
+	if (Campaign.missions.in_bounds(Campaign.current_mission) && (Campaign.missions[Campaign.current_mission].name))
 	{
 		// Goober5000 - first see if the campaign supplied a persona index
 		// (0 means use the Volition default)
@@ -926,7 +925,8 @@ void debrief_choose_voice(char *voice_dest, size_t buf_size, char *voice_base, i
 		if (snprintf(voice_dest, buf_size, NOX("%d_%s"), persona_index, voice_base) < static_cast<int>(buf_size))
 		{
 			// if it exists, we're done
-			if (cf_exists_full_ext(voice_dest, CF_TYPE_VOICE_DEBRIEFINGS, NUM_AUDIO_EXT, audio_ext_list))
+			const auto localized = cf_localize_filename(voice_dest, CF_TYPE_VOICE_DEBRIEFINGS, NUM_AUDIO_EXT, audio_ext_list);
+			if (cf_exists_full_ext(localized.c_str(), CF_TYPE_VOICE_DEBRIEFINGS, NUM_AUDIO_EXT, audio_ext_list))
 				return;
 		}
 
@@ -1119,7 +1119,6 @@ void debrief_multi_list_init()
 	// switch stats display to this newly selected player
 	set_player_stats(Multi_list[0].net_player_index);
 	strcpy_s(Debrief_current_callsign, Multi_list[0].callsign);	
-	Debrief_player = Player;
 }
 
 void debrief_multi_list_scroll_up()
@@ -1172,7 +1171,6 @@ void debrief_multi_list_draw()
 				// switch stats display to this newly selected player
 				set_player_stats(Multi_list[idx].net_player_index);
 				strcpy_s(Debrief_current_callsign, Multi_list[idx].callsign);	
-				Debrief_player = Net_players[Multi_list[idx].net_player_index].m_player;				
 				break;
 			}
 		}
@@ -1328,8 +1326,8 @@ void debrief_accept(int ok_to_post_start_game_event, bool API_Access)
 		// mission that isn't in a campaign.
 		if ( Game_mode & GM_CAMPAIGN_MODE ) {
 
-			mission_campaign_store_variables(SEXP_VARIABLE_SAVE_ON_MISSION_PROGRESS);
-			mission_campaign_store_containers(ContainerType::SAVE_ON_MISSION_PROGRESS);
+			mission_campaign_store_variables(SEXP_VARIABLE_SAVE_ON_MISSION_PROGRESS, false);
+			mission_campaign_store_containers(ContainerType::SAVE_ON_MISSION_PROGRESS, false);
 
 			// check for possible mission loop
 			// check for (1) mission loop available, (2) don't have to repeat last mission
@@ -1510,24 +1508,16 @@ void debrief_stats_render()
 	
 	switch ( Current_stage ) {
 		case DEBRIEF_MISSION_STATS:
-			i = Current_stage - 1;
-			if ( i < 0 )
-				i = 0;
-
 			// display mission completion time
 			debrief_render_mission_time(y);
-
 			y += 2*font_height;
-			show_stats_label(i, 0, y, font_height);
-			show_stats_numbers(i, Debrief_text_x2[gr_screen.res], y, font_height);
+
+			show_stats_label(StatsType::MISSION_STATS, 0, y, font_height);
+			show_stats_numbers(StatsType::MISSION_STATS, Debrief_text_x2[gr_screen.res], y, font_height);
 			break;
 		case DEBRIEF_ALLTIME_STATS:
-			i = Current_stage - 1;
-			if ( i < 0 )
-				i = 0;
-
-			show_stats_label(i, 0, y, font_height);
-			show_stats_numbers(i, Debrief_text_x2[gr_screen.res], y, font_height);
+			show_stats_label(StatsType::ALL_TIME_EVER_STATS, 0, y, font_height);
+			show_stats_numbers(StatsType::ALL_TIME_EVER_STATS, Debrief_text_x2[gr_screen.res], y, font_height);
 			break;
 
 		case DEBRIEF_ALLTIME_KILLS:
@@ -1719,8 +1709,6 @@ void debrief_button_pressed(int num)
 void debrief_setup_ship_kill_stats(int  /*stage_num*/)
 {
 	int i;
-	//ushort *kill_arr;
-	int *kill_arr;	//DTP max ships
 	debrief_stats_kill_info	*kill_info;
 
 	Assert(Current_stage < DEBRIEF_NUM_STATS_PAGES);
@@ -1732,31 +1720,32 @@ void debrief_setup_ship_kill_stats(int  /*stage_num*/)
 		Debrief_stats_kills = new debrief_stats_kill_info[Ship_info.size()];
 	}
 
-	Assert(Debrief_player != NULL);
+	auto stats_type = ( Current_stage == DEBRIEF_MISSION_KILLS ) ? StatsType::MISSION_STATS : StatsType::ALL_TIME_EVER_STATS;
 
-	// kill_ar points to an array of MAX_SHIP_TYPE ints
-	if ( Current_stage == DEBRIEF_MISSION_KILLS ) {
-		kill_arr = Debrief_player->stats.m_okKills;
-	} else {		
-		kill_arr = Debrief_player->stats.kills;
-	}
-
+	// wookieejedi - Show kills by ship type, but if using display name
+	// then consolidate values for similarly named entries
+	std::map<SCP_string, int, SCP_string_lcase_less_than> kill_map;
 	Num_text_lines = 0;
 	i = 0;
 	for ( auto it = Ship_info.begin(); it != Ship_info.end(); i++, ++it ) {
+		int num_kills = stats_get_kills(stats_type, i);
 
 		// code used to add in mission kills, but the new system assumes that the player will accept, so
 		// all time stats already have mission stats added in.
-		if ( kill_arr[i] <= 0 ){
+		if ( num_kills <= 0 ){
 			continue;
 		}
 
+		// wookieejedi - consolidate by display name or ship class name
+		const char* name_key = it->get_display_name();
+		kill_map[name_key] += num_kills;
+	}
 
+	// wookieejedi - now copy into Debrief_stats_kills[] for display
+	for (const auto& [name, count] : kill_map) {
 		kill_info = &Debrief_stats_kills[Num_text_lines++];
-
-		kill_info->num = kill_arr[i];
-
-		strcpy_s(kill_info->text, it->name);
+		kill_info->num = count;
+		strcpy_s(kill_info->text, name.c_str());
 		strcat_s(kill_info->text, NOX(":"));
 	}
 
@@ -1786,7 +1775,6 @@ void debrief_check_buttons()
 			// switch stats display to this newly selected player
 			set_player_stats(Multi_list[z].net_player_index);
 			strcpy_s(Debrief_current_callsign, Multi_list[z].callsign);
-			Debrief_player = Net_players[Multi_list[z].net_player_index].m_player;
 			Multi_list_select = z;
 			debrief_setup_ship_kill_stats(Current_stage);
 			gamesnd_play_iface(InterfaceSounds::USER_SELECT);
@@ -1963,7 +1951,9 @@ void debrief_init(bool API_Access)
 	// be backed out if used chooses to replace them.
 	scoring_level_close();
 
-	debrief_ui_init(); // init UI items
+	if (!API_Access) {
+		debrief_ui_init(); // init UI items
+	}
 	debrief_award_init();
 	show_stats_init();
 	debrief_voice_init();
@@ -1974,8 +1964,6 @@ void debrief_init(bool API_Access)
 //	rank_bitmaps_load();
 
 	strcpy_s(Debrief_current_callsign, Player->callsign);
-	Debrief_player = Player;
-//	Debrief_current_net_player_index = debrief_multi_list[0].net_player_index;
 
 	// Only setup Debrief_stages and Recommendations if not running through API access.
 	if (!API_Access) {
@@ -2027,21 +2015,23 @@ void debrief_init(bool API_Access)
 		multi_debrief_init();
 
 		// if i'm not the host of the game, disable the multi kick button
-		if (!(Net_player->flags & NETINFO_FLAG_GAME_HOST)) {
+		if (!API_Access && !(Net_player->flags & NETINFO_FLAG_GAME_HOST)) {
 			Buttons[gr_screen.res][MULTI_KICK].button.disable();
 		}
 	} else {
-		Buttons[gr_screen.res][PLAYER_SCROLL_UP].button.disable();
-		Buttons[gr_screen.res][PLAYER_SCROLL_DOWN].button.disable();
-		Buttons[gr_screen.res][MULTI_PINFO_POPUP].button.disable();
-		Buttons[gr_screen.res][MULTI_KICK].button.disable();
-		Buttons[gr_screen.res][PLAYER_SCROLL_UP].button.hide();
-		Buttons[gr_screen.res][PLAYER_SCROLL_DOWN].button.hide();
-		Buttons[gr_screen.res][MULTI_PINFO_POPUP].button.hide();		
-		Buttons[gr_screen.res][MULTI_KICK].button.hide();
+		if (!API_Access) {
+			Buttons[gr_screen.res][PLAYER_SCROLL_UP].button.disable();
+			Buttons[gr_screen.res][PLAYER_SCROLL_DOWN].button.disable();
+			Buttons[gr_screen.res][MULTI_PINFO_POPUP].button.disable();
+			Buttons[gr_screen.res][MULTI_KICK].button.disable();
+			Buttons[gr_screen.res][PLAYER_SCROLL_UP].button.hide();
+			Buttons[gr_screen.res][PLAYER_SCROLL_DOWN].button.hide();
+			Buttons[gr_screen.res][MULTI_PINFO_POPUP].button.hide();
+			Buttons[gr_screen.res][MULTI_KICK].button.hide();
+		}
 	}
 
-	if (!Award_active) {
+	if (!API_Access && !Award_active) {
 		Buttons[gr_screen.res][MEDALS_BUTTON].button.disable();
 		Buttons[gr_screen.res][MEDALS_BUTTON].button.hide();
 	}
@@ -2113,11 +2103,13 @@ void debrief_close(bool API_Access)
 	}
 
 	// unload bitmaps
-	if (Background_bitmap >= 0){
+	// Not used by the API
+	if (!API_Access && Background_bitmap >= 0) {
 		bm_release(Background_bitmap);
 	}
 
-	if (Award_bg_bitmap >= 0){
+	// Not used by the API
+	if (!API_Access && Award_bg_bitmap >= 0) {
 		bm_release(Award_bg_bitmap);
 	}
 
@@ -2133,8 +2125,10 @@ void debrief_close(bool API_Access)
 		bm_release(Badge_bitmap);
 	}
 
-	Debrief_ui_window.destroy();
-	common_free_interface_palette(); // restore game palette
+	if (!API_Access) {
+		Debrief_ui_window.destroy();
+		common_free_interface_palette(); // restore game palette
+	}
 	show_stats_close();
 
 	if (Game_mode & GM_MULTIPLAYER){
@@ -2217,7 +2211,7 @@ void debrief_draw_award_text()
 	curr_y = start_y;
 
 	// draw the strings
-	for (i=0; i<Debrief_award_text_num_lines; i++) {
+	for (i=0; i<Debrief_award_text_num_lines && i < AWARD_TEXT_MAX_LINES; i++) {
 		gr_get_string_size(&sw, NULL, Debrief_award_text[i]);
 		x = (Medal_bitmap < 0) ? (Debrief_award_text_coords[gr_screen.res][0] + (field_width - sw) / 2) : Debrief_award_text_coords[gr_screen.res][0];
 		if (i==AWARD_TEXT_MAX_LINES-1) x += 7;				// hack because of the shape of the box
@@ -2284,7 +2278,8 @@ void debrief_do_frame(float frametime)
 {
 	int k=0, new_k=0;
 	const char *please_wait_str = XSTR("Please Wait", 1242);
-	char buf[256];
+	const size_t max_buf_len = 255;
+	char buf[max_buf_len+1];
 
 	Assert(Debrief_inited);	
 
@@ -2465,8 +2460,9 @@ void debrief_do_frame(float frametime)
 
 	// draw the title of the mission
 	gr_set_color_fast(&Color_bright_white);
-	strcpy_s(buf, The_mission.name);
-	font::force_fit_string(buf, 255, Debrief_title_coords[gr_screen.res][2]);
+	strncpy(buf, The_mission.name.c_str(), max_buf_len);
+	buf[max_buf_len] = '\0';
+	font::force_fit_string(buf, max_buf_len, Debrief_title_coords[gr_screen.res][2]);
 	gr_string(Debrief_title_coords[gr_screen.res][0], Debrief_title_coords[gr_screen.res][1], buf, GR_RESIZE_MENU);	
 
 #if !defined(NDEBUG)
@@ -2613,7 +2609,6 @@ void debrief_replace_stage_text(debrief_stage &stage)
 	sexp_replace_variable_names_with_values(stage.recommendation_text);
 	sexp_container_replace_refs_with_values(stage.text);
 	sexp_container_replace_refs_with_values(stage.recommendation_text);
-
-	stage.text = message_translate_tokens(stage.text.c_str());
-	stage.recommendation_text = message_translate_tokens(stage.recommendation_text.c_str());
+	message_translate_tokens(stage.text);
+	message_translate_tokens(stage.recommendation_text);
 }

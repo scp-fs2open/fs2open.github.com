@@ -15,12 +15,14 @@
 #include "gamehelp/contexthelp.h"
 #include "gamesnd/gamesnd.h"
 #include "globalincs/alphacolors.h"
+#include "globalincs/utility.h"
 #include "graphics/shadows.h"
 #include "graphics/matrix.h"
 #include "hud/hudbrackets.h"
 #include "io/mouse.h"
 #include "io/timer.h"
 #include "lighting/lighting.h"
+#include "lighting/lighting_profiles.h"
 #include "localization/localize.h"
 #include "menuui/snazzyui.h"
 #include "missionui/chatbox.h"
@@ -29,6 +31,7 @@
 #include "missionui/missionshipchoice.h"
 #include "missionui/missionweaponchoice.h"
 #include "model/model.h"
+#include "model/modelrender.h"
 #include "mod_table/mod_table.h"
 #include "network/multi.h"
 #include "network/multi_pmsg.h"
@@ -77,8 +80,7 @@ typedef struct wl_bitmap_group
 #define WEAPON_ICON_FRAME_SELECTED			2
 #define WEAPON_ICON_FRAME_DISABLED			3
 
-
-#define NUM_WEAPON_SETTINGS	2
+constexpr int NUM_WL_LAYOUTS = 2;
 
 #define MAX_WEAPON_BUTTONS	8
 #define MIN_WEAPON_BUTTONS	7
@@ -93,6 +95,32 @@ typedef struct wl_bitmap_group
 #define WL_BUTTON_DUMMY						5
 #define WL_BUTTON_MULTI_LOCK				6
 #define WL_BUTTON_APPLY_ALL					7
+
+// mask regions for icons in the scrollable lists
+// NOLINTBEGIN(modernize-macro-to-enum)
+#define ICON_PRIMARY_0				28
+#define ICON_PRIMARY_1				29
+#define ICON_PRIMARY_2				30
+#define ICON_PRIMARY_3				31
+#define ICON_SECONDARY_0			10
+#define ICON_SECONDARY_1			11
+#define ICON_SECONDARY_2			12
+#define ICON_SECONDARY_3			13
+// NOLINTEND(modernize-macro-to-enum)
+
+constexpr int NUM_PRIMARY_MASK_REGIONS = 4;
+constexpr int NUM_SECONDARY_MASK_REGIONS = 4;
+
+// mask regions for icons that sit above the ship
+// NOLINTBEGIN(modernize-macro-to-enum)
+#define ICON_SHIP_PRIMARY_0		32
+#define ICON_SHIP_PRIMARY_1		33
+#define ICON_SHIP_PRIMARY_2		34
+#define ICON_SHIP_SECONDARY_0		35
+#define ICON_SHIP_SECONDARY_1		36
+#define ICON_SHIP_SECONDARY_2		37
+#define ICON_SHIP_SECONDARY_3		38
+// NOLINTEND(modernize-macro-to-enum)
 
 extern int anim_timer_start;
 
@@ -132,7 +160,7 @@ static wl_buttons Buttons[GR_NUM_RESOLUTIONS][MAX_WEAPON_BUTTONS] = {
 };
 
 
-static const char *Wl_mask_single[NUM_WEAPON_SETTINGS][GR_NUM_RESOLUTIONS] = {
+static const char *Wl_mask_single[NUM_WL_LAYOUTS][GR_NUM_RESOLUTIONS] = {
 	{
 		"weaponloadout-m",
 		"2_weaponloadout-m"
@@ -143,7 +171,7 @@ static const char *Wl_mask_single[NUM_WEAPON_SETTINGS][GR_NUM_RESOLUTIONS] = {
 	}
 };
 
-static const char *Wl_mask_multi[NUM_WEAPON_SETTINGS][GR_NUM_RESOLUTIONS] = {
+static const char *Wl_mask_multi[NUM_WL_LAYOUTS][GR_NUM_RESOLUTIONS] = {
 	{
 		"weaponloadoutmulti-m",
 		"2_weaponloadoutmulti-m"
@@ -155,7 +183,7 @@ static const char *Wl_mask_multi[NUM_WEAPON_SETTINGS][GR_NUM_RESOLUTIONS] = {
 	}
 };
 
-static const char *Wl_loadout_select_mask[NUM_WEAPON_SETTINGS][GR_NUM_RESOLUTIONS] = {
+static const char *Wl_loadout_select_mask[NUM_WL_LAYOUTS][GR_NUM_RESOLUTIONS] = {
 	{
 		"weaponloadout-m",
 		"2_weaponloadout-m"
@@ -167,7 +195,7 @@ static const char *Wl_loadout_select_mask[NUM_WEAPON_SETTINGS][GR_NUM_RESOLUTION
 };
 
 
-static const char *Weapon_select_background_fname[NUM_WEAPON_SETTINGS][GR_NUM_RESOLUTIONS] = {
+static const char *Weapon_select_background_fname[NUM_WL_LAYOUTS][GR_NUM_RESOLUTIONS] = {
 	{
 		"WeaponLoadout",
 		"2_WeaponLoadout"
@@ -178,7 +206,7 @@ static const char *Weapon_select_background_fname[NUM_WEAPON_SETTINGS][GR_NUM_RE
 	}
 };
 
-static const char *Weapon_select_multi_background_fname[NUM_WEAPON_SETTINGS][GR_NUM_RESOLUTIONS] = {
+static const char *Weapon_select_multi_background_fname[NUM_WL_LAYOUTS][GR_NUM_RESOLUTIONS] = {
 	{
 		"WeaponLoadoutMulti",
 		"2_WeaponLoadoutMulti"
@@ -319,30 +347,45 @@ static int Wl_ship_name_coords[GR_NUM_RESOLUTIONS][2] = {
 ///////////////////////////////////////////////////////////////////////
 typedef struct wl_ship_class_info
 {
-	int				overhead_bitmap;
-	int				model_num;
+	int				overhead_bitmap = -1;
+	int				model_num = -1;
 	generic_anim	animation;
+
+	wl_ship_class_info()
+	{
+		generic_anim_init(&animation, nullptr);
+	}
 } wl_ship_class_info;
 
-wl_ship_class_info	Wl_ships[MAX_SHIP_CLASSES];
+// overhead-view data, keyed by ship class; an absent entry means nothing is loaded for that class
+SCP_map<int, wl_ship_class_info>	Wl_ships;
 
-typedef struct wl_icon_info
+struct wl_icon_info
 {
 	int				icon_bmaps[NUM_ICON_FRAMES];
-	int				laser_bmap;
-	int				model_index;
-	int				can_use;
+	int				laser_bmap = -1;
+	int				model_index = -1;
+	bool			can_use_for_ship = false;
+	TriStateBool	can_use_for_bank = TriStateBool::UNKNOWN_;
 	generic_anim	animation;
-} wl_icon_info;
 
-wl_icon_info	Wl_icons_teams[MAX_TVT_TEAMS][MAX_WEAPON_TYPES];
-wl_icon_info	*Wl_icons = NULL;
+	wl_icon_info()
+	{
+		for (int &bmap : icon_bmaps)
+			bmap = -1;
+		generic_anim_init(&animation, nullptr);
+	}
+};
 
-int Plist[MAX_WEAPON_TYPES];	// used to track scrolling of primary icon list
-int Plist_start, Plist_size;
+// ui info for weapon icons, keyed by weapon class; entries hold usability flags for all weapon classes, but icon bitmaps/models are loaded only for pool weapons
+SCP_map<int, wl_icon_info>	Wl_icons_teams[MAX_TVT_TEAMS];
+SCP_map<int, wl_icon_info>	*Wl_icons = nullptr;
 
-int Slist[MAX_WEAPON_TYPES];	// used to track scrolling of primary icon list
-int Slist_start, Slist_size;
+SCP_vector<int> Plist;	// weapon classes in the primary icon list, in pool order
+int Plist_start;			// scroll offset into Plist
+
+SCP_vector<int> Slist;	// weapon classes in the secondary icon list, in pool order
+int Slist_start;			// scroll offset into Slist
 
 static int Selected_wl_slot = -1;			// Currently selected ship slot
 static int Selected_wl_class = -1;			// Class of weapon that is selected
@@ -419,7 +462,7 @@ UI_XSTR Weapon_select_text[GR_NUM_RESOLUTIONS][WEAPON_SELECT_NUM_TEXT] = {
 ///////////////////////////////////////////////////////////////////////
 typedef struct carried_icon
 {
-	int weapon_class;		// index Wl_icons[] for carried icon (-1 if carried from bank)
+	int weapon_class;		// weapon class of the carried icon (-1 if carried from bank)
 	int num;					// number of units of weapon
 	int from_bank;			// bank index that icon came from (0..2 primary, 3..6 secondary).  -1 if from list
 	int from_slot;			// ship slot that weapon is part of 
@@ -460,10 +503,10 @@ const char *wl_tooltip_handler(const char *str)
 		return NULL;
 
 	if (!stricmp(str, "@weapon_desc")) {
-		char *str2;
+		const char *str2;
 		int x, y, w, h;
 
-		str2 = Weapon_info[Selected_wl_class].desc;
+		str2 = Weapon_info[Selected_wl_class].desc.c_str();
 		gr_get_string_size(&w, &h, str2);
 		x = Wl_weapon_desc_coords[gr_screen.res][0] - w / 2;
 		y = Wl_weapon_desc_coords[gr_screen.res][1] - h / 2;
@@ -567,7 +610,7 @@ void weapon_button_do(int i)
 {
 	switch ( i ) {
 			case WL_BUTTON_SCROLL_PRIMARY_UP:
-				if ( common_scroll_up_pressed(&Plist_start, Plist_size, 4) ) {
+				if ( common_scroll_up_pressed(&Plist_start, sz2i(Plist.size()), NUM_PRIMARY_MASK_REGIONS) ) {
 					gamesnd_play_iface(InterfaceSounds::SCROLL);
 				} else {
 					gamesnd_play_iface(InterfaceSounds::GENERAL_FAIL);
@@ -575,7 +618,7 @@ void weapon_button_do(int i)
 			break;
 
 			case WL_BUTTON_SCROLL_PRIMARY_DOWN:
-				if ( common_scroll_down_pressed(&Plist_start, Plist_size, 4) ) {
+				if ( common_scroll_down_pressed(&Plist_start, sz2i(Plist.size()), NUM_PRIMARY_MASK_REGIONS) ) {
 					gamesnd_play_iface(InterfaceSounds::SCROLL);
 				} else {
 					gamesnd_play_iface(InterfaceSounds::GENERAL_FAIL);
@@ -583,7 +626,7 @@ void weapon_button_do(int i)
 			break;
 
 			case WL_BUTTON_SCROLL_SECONDARY_UP:
-				if ( common_scroll_up_pressed(&Slist_start, Slist_size, 4) ) {
+				if ( common_scroll_up_pressed(&Slist_start, sz2i(Slist.size()), NUM_SECONDARY_MASK_REGIONS) ) {
 					gamesnd_play_iface(InterfaceSounds::SCROLL);
 				} else {
 					gamesnd_play_iface(InterfaceSounds::GENERAL_FAIL);
@@ -591,7 +634,7 @@ void weapon_button_do(int i)
 			break;
 
 			case WL_BUTTON_SCROLL_SECONDARY_DOWN:
-				if ( common_scroll_down_pressed(&Slist_start, Slist_size, 4) ) {
+				if ( common_scroll_down_pressed(&Slist_start, sz2i(Slist.size()), NUM_SECONDARY_MASK_REGIONS) ) {
 					gamesnd_play_iface(InterfaceSounds::SCROLL);
 				} else {
 					gamesnd_play_iface(InterfaceSounds::GENERAL_FAIL);
@@ -738,8 +781,11 @@ void draw_3d_overhead_view(int model_num,
 	int bank_prim_offset,
 	int bank_sec_offset,
 	int bank_y_offset,
-	overhead_style style)
+	overhead_style style,
+	const SCP_string& tcolor)
 {
+	lighting_profiles::set_non_mission_profile non_mission_lighting_profile;
+	
 	ship_info* sip = &Ship_info[ship_class];
 
 	if (model_num < 0) {
@@ -795,6 +841,12 @@ void draw_3d_overhead_view(int model_num,
 		Glowpoint_use_depth_buffer = false;
 
 		model_clear_instance(model_num);
+		int model_instance = -1;
+		auto cache_result = model_get_cached_ui_render_instance(model_num, &model_instance);
+		// Only set up the instance when it was freshly created; the cached instance persists across frames.
+		if (cache_result == TriStateBool::TRUE_) {
+			model_set_up_techroom_instance(sip, model_instance);
+		}
 		polymodel* pm = model_get(model_num);
 
 		if (sip->replacement_textures.size() > 0) {
@@ -806,15 +858,16 @@ void draw_3d_overhead_view(int model_num,
 			shadows_start_render(&vmd_identity_matrix,
 				&Eye_position,
 				Proj_fov,
+				Proj_fov,
 				gr_screen.clip_aspect,
-				-sip->closeup_pos.xyz.z + pm->rad,
+				SCP_vector {{-sip->closeup_pos.xyz.z + pm->rad,
 				-sip->closeup_pos.xyz.z + pm->rad + 200.0f,
 				-sip->closeup_pos.xyz.z + pm->rad + 2000.0f,
-				-sip->closeup_pos.xyz.z + pm->rad + 10000.0f);
+				-sip->closeup_pos.xyz.z + pm->rad + 10000.0f}});
 
 			render_info.set_flags(MR_NO_TEXTURING | MR_NO_LIGHTING | MR_AUTOCENTER);
 
-			model_render_immediate(&render_info, model_num, &object_orient, &vmd_zero_vector);
+			model_render_immediate(&render_info, model_num, model_instance, &object_orient, &vmd_zero_vector);
 			shadows_end_render();
 			gr_set_clip(x1, y1, x2, y2, resize_mode);
 		}
@@ -824,7 +877,12 @@ void draw_3d_overhead_view(int model_num,
 
 		render_info.set_flags(MR_AUTOCENTER | MR_NO_FOGGING);
 
-		model_render_immediate(&render_info, model_num, &object_orient, &vmd_zero_vector);
+		if (sip->uses_team_colors) {
+			SCP_string tc = tcolor.empty() ? sip->default_team_name : tcolor;
+			render_info.set_team_color(tc, "none", 0, 0);
+		}
+
+		model_render_immediate(&render_info, model_num, model_instance, &object_orient, &vmd_zero_vector);
 
 		Glowpoint_use_depth_buffer = true;
 
@@ -838,7 +896,7 @@ void draw_3d_overhead_view(int model_num,
 		vec3d subobj_pos;
 		int x, y;
 		int xc, yc;
-		int num_found = 2;
+		int num_found = 0;
 
 		int bank_coords[MAX_SHIP_WEAPONS][2] = {
 			{bank1_x, bank1_y},
@@ -854,12 +912,17 @@ void draw_3d_overhead_view(int model_num,
 		for (x = 0; x < pm->n_guns; x++) {
 			if ((weapon_array[x] == selected_weapon_class && hovered_weapon_slot < 0) ||
 				x == hovered_weapon_slot) {
-				Assert(num_found < NUM_ICON_FRAMES);
-				gr_set_color_fast(&Icon_colors[ICON_FRAME_NORMAL + num_found]);
+				Assert(num_found < MAX_SHIP_SECONDARY_BANKS);
+				gr_set_color_fast(&Overhead_line_colors[num_found]);
 				gr_circle(bank_coords[x][0] + bank_prim_offset, bank_coords[x][1] + bank_y_offset, 5, resize_mode);
 				for (y = 0; y < pm->gun_banks[x].num_slots; y++) {
 					// Stuff
-					vm_vec_unrotate(&subobj_pos, &pm->gun_banks[x].pnt[y], &object_orient);
+					if (pm->flags & PM_FLAG_AUTOCEN) {
+						vm_vec_sub(&subobj_pos, &pm->gun_banks[x].pnt[y], &pm->autocenter);
+						vm_vec_unrotate(&subobj_pos, &subobj_pos, &object_orient);
+					} else {
+						vm_vec_unrotate(&subobj_pos, &pm->gun_banks[x].pnt[y], &object_orient);
+					}
 					g3_rotate_vertex(&draw_point, &subobj_pos);
 					g3_project_vertex(&draw_point);
 					int resize = resize_mode;
@@ -908,7 +971,7 @@ void draw_3d_overhead_view(int model_num,
 					gr_curve(lineendx, lineendy, 5, curve, resize_mode);
 
 					if (curve == 0 || curve == 1) {
-						lineendy = bank_coords[x][1] + lround(bank_y_offset * 1.5);
+						lineendy = bank_coords[x][1] + static_cast<int>(lround(bank_y_offset * 1.5));
 					} else {
 						lineendy = bank_coords[x][1] + (bank_y_offset / 2);
 					}
@@ -920,20 +983,25 @@ void draw_3d_overhead_view(int model_num,
 			}
 		}
 
-		num_found = 2;
+		num_found = 0;
 		// Render selected secondary lines
 		for (x = 0; x < pm->n_missiles; x++) {
 			if ((weapon_array[x + MAX_SHIP_PRIMARY_BANKS] == selected_weapon_class &&
 					hovered_weapon_slot < 0) ||
 				x + MAX_SHIP_PRIMARY_BANKS == hovered_weapon_slot) {
-				Assert(num_found < NUM_ICON_FRAMES);
-				gr_set_color_fast(&Icon_colors[ICON_FRAME_NORMAL + num_found]);
+				Assert(num_found < MAX_SHIP_PRIMARY_BANKS);
+				gr_set_color_fast(&Overhead_line_colors[num_found]);
 				gr_circle(bank_coords[x + MAX_SHIP_PRIMARY_BANKS][0] + bank_sec_offset,
 					bank_coords[x + MAX_SHIP_PRIMARY_BANKS][1] + bank_y_offset,
 					5,
 					resize_mode);
 				for (y = 0; y < pm->missile_banks[x].num_slots; y++) {
-					vm_vec_unrotate(&subobj_pos, &pm->missile_banks[x].pnt[y], &object_orient);
+					if (pm->flags & PM_FLAG_AUTOCEN) {
+						vm_vec_sub(&subobj_pos, &pm->missile_banks[x].pnt[y], &pm->autocenter);
+						vm_vec_unrotate(&subobj_pos, &subobj_pos, &object_orient);
+					} else {
+						vm_vec_unrotate(&subobj_pos, &pm->missile_banks[x].pnt[y], &object_orient);
+					}
 					g3_rotate_vertex(&draw_point, &subobj_pos);
 					g3_project_vertex(&draw_point);
 					int resize = resize_mode;
@@ -982,7 +1050,7 @@ void draw_3d_overhead_view(int model_num,
 					if (curve == 1 || curve == 2) {
 						lineendy = bank_coords[x + MAX_SHIP_PRIMARY_BANKS][1] + (bank_y_offset / 2);
 					} else {
-						lineendy = bank_coords[x + MAX_SHIP_PRIMARY_BANKS][1] + lround(bank_y_offset * 1.5);
+						lineendy = bank_coords[x + MAX_SHIP_PRIMARY_BANKS][1] + static_cast<int>(lround(bank_y_offset * 1.5));
 					}
 
 					gr_line(xc, lineendy, xc, yc, resize_mode);
@@ -1161,48 +1229,58 @@ int wl_get_ship_class(int wl_slot)
 }
 
 /**
- * Return true if weapon_flags indicates a weapon that is legal for use in current game type.
- * Function added by MK on 9/6/99 to support separate legal loadouts for dogfight missions.
- * name changed by Goober5000 to better reflect what it actually does
+ * Return the weapon class shown at the given on-screen row of a scrolling icon list,
+ * or -1 if that row is past the end of the list.
  */
-int eval_weapon_flag_for_game_type(int weapon_flags)
+static int wl_get_weapon_class_from_list(const SCP_vector<int> &list, int list_start, int row)
 {
-	int	rval = 0;
+	size_t list_index = list_start + row;
+	if ( list_index >= list.size() )
+		return -1;
 
-	if (MULTI_DOGFIGHT) {
-		if (weapon_flags & DOGFIGHT_WEAPON)
-			rval = 1;
-	}
-	else
-		if (weapon_flags & REGULAR_WEAPON)
-			rval  = 1;
-
-	return rval;
+	return list[list_index];
 }
 
 /**
  * Go through the possible weapons to choose from, and flag some as disabled since
  * that ship class cannot use that kind of weapon.  The weapon filter is specified
  * in ships.tbl, where each ship has a list of all the possible weapons it can use.
+ * @param ship_class the ship class that might equip this weapon
+ * @param bank_index index of bank (0..2 primary, 0..6 secondary), or <0 if the bank is not being considered
  */
-void wl_set_disabled_weapons(int ship_class)
+void wl_set_disabled_weapons(int ship_class, int bank_index)
 {
-	int				i;
-	ship_info		*sip;
-
-	if ( ship_class == - 1 )
+	if ( ship_class < 0 )
 		return;
 
 	Assert(ship_class >= 0 && ship_class < ship_info_size());
-	Assert( Wl_icons != NULL );
+	Assert(bank_index < MAX_SHIP_PRIMARY_BANKS + MAX_SHIP_SECONDARY_BANKS);
+	Assert( (Wl_pool != nullptr) && (Wl_icons != nullptr) && (Wss_slots != nullptr) );
 
-	sip = &Ship_info[ship_class];
+	auto sip = &Ship_info[ship_class];
 
-	for ( i = 0; i < MAX_WEAPON_TYPES; i++ )
+	// Set the flags for every weapon class, not just the ones with pool or slot entries at this
+	// moment: a script may drop a weapon into a bank between calls (see the Loadout_Weapon
+	// setter), and its icon flags must already be valid when the player interacts with it.
+	// Flag-only entries in the icon map are cheap; icon bitmaps still load only for pool weapons.
+	for ( int weapon_class = 0; weapon_class < weapon_info_size(); weapon_class++ )
 	{
-		//	Determine whether weapon #i is allowed on this ship class in the current type of mission.
+		auto &wi = Weapon_info[weapon_class];
+		auto &icon = (*Wl_icons)[weapon_class];
+
+		//	Determine whether this weapon is allowed on this ship class in the current type of mission.
 		//	As of 9/6/99, the only difference is dogfight missions have a different list of legal weapons.
-		Wl_icons[i].can_use = eval_weapon_flag_for_game_type(sip->allowed_weapons[i]);
+		icon.can_use_for_ship = eval_weapon_flag_for_game_type(sip->allowed_weapons[weapon_class]);
+
+		//	Also determine whether the weapon can be used on this bank
+		if ( bank_index < 0 || !icon.can_use_for_ship )
+			icon.can_use_for_bank = TriStateBool::UNKNOWN_;
+		else if ( (wi.is_primary() && bank_index >= MAX_SHIP_PRIMARY_BANKS) || (wi.is_secondary() && bank_index < MAX_SHIP_PRIMARY_BANKS) )
+			icon.can_use_for_bank = TriStateBool::UNKNOWN_;
+		else if ( ship_class_bank_allows_weapon(sip, bank_index, weapon_class) )
+			icon.can_use_for_bank = TriStateBool::TRUE_;
+		else
+			icon.can_use_for_bank = TriStateBool::FALSE_;
 	}
 }
 
@@ -1232,26 +1310,27 @@ void maybe_select_wl_slot(int block, int slot)
  */
 void maybe_select_new_weapon(int index)
 {
-	int weapon_class;
+	int region_index, weapon_class;
 
 	// if a weapon is being carried, do nothing
 	if ( wl_icon_being_carried() ) {
 		return;
 	}
 
-	int region_index = ICON_PRIMARY_0+index;
-	if ( index > 3 ) {
-		region_index = ICON_SECONDARY_0 + (index - 4);
+	if ( index < NUM_PRIMARY_MASK_REGIONS ) {
+		region_index = ICON_PRIMARY_0 + index;
+	} else {
+		region_index = ICON_SECONDARY_0 + (index - NUM_PRIMARY_MASK_REGIONS);
 	}
 
 	if ( Wl_mouse_down_on_region != region_index ) {
 		return;
 	}
 
-	if ( index < 4 ) {
-		weapon_class = Plist[Plist_start+index];
+	if ( index < NUM_PRIMARY_MASK_REGIONS ) {
+		weapon_class = wl_get_weapon_class_from_list(Plist, Plist_start, index);
 	} else {
-		weapon_class = Slist[Slist_start+index-4];
+		weapon_class = wl_get_weapon_class_from_list(Slist, Slist_start, index - NUM_PRIMARY_MASK_REGIONS);
 	}
 
 	if ( weapon_class >= 0 ) {
@@ -1289,6 +1368,9 @@ void maybe_select_new_ship_weapon(int index)
 	}
 
 	Selected_wl_class = wep[index];
+
+	// some weapons are bank-specific, so re-check the disabled weapons
+	wl_set_disabled_weapons(Wss_slots[Selected_wl_slot].ship_class, index);
 }
 
 /**
@@ -1296,16 +1378,12 @@ void maybe_select_new_ship_weapon(int index)
  */
 void wl_init_pool(team_data *td)
 {
-	int i;
-
 	Assert( Wl_pool != NULL );
 
-	for ( i = 0; i < MAX_WEAPON_TYPES; i++ ) {
-		Wl_pool[i] = 0;
-	}
+	Wl_pool->clear();
 
-	for ( i = 0; i < td->num_weapon_choices; i++ ) {
-		Wl_pool[td->weaponry_pool[i]] += td->weaponry_count[i];	// read from mission
+	for ( auto &entry : td->weapon_choices ) {
+		(*Wl_pool)[entry.class_index] += entry.count;	// read from mission
 	}
 }
 
@@ -1330,7 +1408,7 @@ void wl_load_icons(int weapon_class)
 
 	Assert( Wl_icons != NULL );
 
-	icon = &Wl_icons[weapon_class];
+	icon = &(*Wl_icons)[weapon_class];
 
 	if (!Use_3d_weapon_icons || (wip->render_type == WRT_LASER && !VALID_FNAME(wip->tech_model)))
 	{
@@ -1347,12 +1425,47 @@ void wl_load_icons(int weapon_class)
 	{
 		if(VALID_FNAME(wip->tech_model))
 		{
-			icon->model_index = model_load(wip->tech_model, 0, NULL, 0);
+			icon->model_index = model_load(wip->tech_model, nullptr, ErrorType::WARNING);
 		}
 		if(wip->render_type != WRT_LASER && icon->model_index == -1)
 		{
-			icon->model_index = model_load(wip->pofbitmap_name, 0, NULL);
+			icon->model_index = model_load(wip->pofbitmap_name);
 		}
+	}
+}
+
+/**
+ * Release the bitmaps and models held by one team's weapon icon map, while leaving the map populated.
+ */
+static void wl_unload_team_icons(SCP_map<int, wl_icon_info> &icons)
+{
+	for ( auto &[weapon_class, icon] : icons ) {
+		for ( int &bmap : icon.icon_bmaps ) {
+			if ( bmap >= 0 ) {
+				bm_release(bmap);
+				bmap = -1;
+			}
+		}
+
+		if ( icon.model_index >= 0 ) {
+			model_unload(icon.model_index);
+			icon.model_index = -1;
+		}
+		if ( icon.laser_bmap >= 0 ) {
+			bm_unload(icon.laser_bmap);
+			icon.laser_bmap = -1;
+		}
+	}
+}
+
+/**
+ * Release and drop every team's weapon icon map
+ */
+static void wl_unload_all_teams_icons()
+{
+	for ( auto &team_icons : Wl_icons_teams ) {
+		wl_unload_team_icons(team_icons);
+		team_icons.clear();
 	}
 }
 
@@ -1361,72 +1474,17 @@ void wl_load_icons(int weapon_class)
  */
 void wl_load_all_icons()
 {
+	Assert( (Wl_icons != nullptr) && (Wl_pool != nullptr) );
 
-	int i, j;
+	// drop any icon data from a previous load of this team
+	wl_unload_team_icons(*Wl_icons);
+	Wl_icons->clear();
 
-	Assert( (Wl_icons != NULL) && (Wl_pool != NULL) );
-
-	for ( i = 0; i < MAX_WEAPON_TYPES; i++ ) {
-		// clear out data
-		generic_anim_init(&Wl_icons[i].animation, NULL);
-		for ( j = 0; j < NUM_ICON_FRAMES; j++ ) {
-			Wl_icons[i].icon_bmaps[j] = -1;
+	// note: unlike the ship pool, icons are only loaded for classes with ships remaining
+	for ( const auto &[weapon_class, count] : *Wl_pool ) {
+		if ( count > 0 ) {
+			wl_load_icons(weapon_class);
 		}
-		Wl_icons[i].model_index = -1;
-		Wl_icons[i].laser_bmap = -1;
-
-		if ( Wl_pool[i] > 0 ) {
-			wl_load_icons(i);
-		}
-	}
-}
-
-/**
- * Frees the bitmaps used for weapon icons 
- */
-void wl_unload_icons()
-{
-	int					i,j;
-	wl_icon_info		*icon;
-
-	Assert( Wl_icons != NULL );
-
-	for ( i = 0; i < MAX_WEAPON_TYPES; i++ ) {
-		icon = &Wl_icons[i];
-
-		for ( j = 0; j < NUM_ICON_FRAMES; j++ ) {
-			if ( icon->icon_bmaps[j] >= 0 ) {
-				bm_release(icon->icon_bmaps[j]);
-				icon->icon_bmaps[j] = -1;
-			}
-		}
-
-		if(icon->model_index >= 0) {
-			model_unload(icon->model_index);
-			icon->model_index = -1;
-		}
-		if(icon->laser_bmap >= 0) {
-			bm_unload(icon->laser_bmap);
-			icon->laser_bmap = -1;
-		}
-		if(Cur_Anim.num_frames > 0)
-			generic_anim_unload(&Cur_Anim);
-	}
-}
-
-/**
- * init ship-class specific data
- */
-void wl_init_ship_class_data()
-{
-	int i;
-	wl_ship_class_info	*wl_ship;
-
-	for ( i = 0; i < ship_info_size(); i++ ) {
-		wl_ship = &Wl_ships[i];
-		wl_ship->overhead_bitmap = -1;
-		wl_ship->model_num = -1;
-		generic_anim_init(&wl_ship->animation, NULL);
 	}
 }
 
@@ -1435,26 +1493,31 @@ void wl_init_ship_class_data()
  */
 void wl_free_ship_class_data()
 {
-	int i;
-	wl_ship_class_info	*wl_ship;
-
-	for ( i = 0; i < ship_info_size(); i++ ) {
-		wl_ship = &Wl_ships[i];
-
-		if ( wl_ship->overhead_bitmap != -1 ) {
-			bm_release(wl_ship->overhead_bitmap);
-			wl_ship->overhead_bitmap = -1;
+	for ( auto &[ship_class, wl_ship] : Wl_ships ) {
+		if ( wl_ship.overhead_bitmap != -1 ) {
+			bm_release(wl_ship.overhead_bitmap);
+			wl_ship.overhead_bitmap = -1;
 		}
 
-		if ( wl_ship->model_num != -1 ) {
+		if ( wl_ship.model_num != -1 ) {
 			// this should unload the model from memory only if it's not used in the mission
-			model_unload(wl_ship->model_num);
-			wl_ship->model_num = -1;
+			model_unload(wl_ship.model_num);
+			wl_ship.model_num = -1;
 		}
 
-		if(wl_ship->animation.num_frames)
-			generic_anim_unload(&wl_ship->animation);
+		if(wl_ship.animation.num_frames)
+			generic_anim_unload(&wl_ship.animation);
 	}
+
+	Wl_ships.clear();
+}
+
+/**
+ * init ship-class specific data
+ */
+void wl_init_ship_class_data()
+{
+	wl_free_ship_class_data();
 }
 
 /**
@@ -1537,19 +1600,15 @@ void wl_maybe_reset_selected_weapon_class()
 	}
 
 	// then check for a primary weapon in the pool
-	for ( i = 0; i < Plist_size; i++ ) {
-		if ( Plist[i] >= 0 ) {
-			Selected_wl_class = Plist[i];
-			return;
-		}
+	if ( !Plist.empty() ) {
+		Selected_wl_class = Plist.front();
+		return;
 	}
 
 	// finally, if no others found yet, check for a secondary weapon in the pool
-	for ( i = 0; i < Slist_size; i++ ) {
-		if ( Slist[i] >= 0 ) {
-			Selected_wl_class = Slist[i];
-			return;
-		}
+	if ( !Slist.empty() ) {
+		Selected_wl_class = Slist.front();
+		return;
 	}
 }
 
@@ -1561,7 +1620,7 @@ void wl_set_selected_slot(int slot_num)
 	Selected_wl_slot = slot_num;
 	if ( Selected_wl_slot >= 0 ) {
 		Assert( Wss_slots != NULL );
-		wl_set_disabled_weapons(Wss_slots[slot_num].ship_class);
+		wl_set_disabled_weapons(Wss_slots[slot_num].ship_class, -1);
 	}
 }
 
@@ -1711,23 +1770,9 @@ void wl_cull_illegal_weapons(int ship_class, int *wep, int *wep_count)
 	if (sip->allowed_weapons.weapon_and_flags.empty())
 		return;
 
-	int i, check_flag;
-	for ( i=0; i < MAX_SHIP_WEAPONS; i++ )
+	for ( int i=0; i < MAX_SHIP_WEAPONS; i++ )
 	{
-		if ( wep[i] < 0 ) {
-			continue;
-		}
-
-		check_flag = sip->allowed_weapons[wep[i]];
-
-		// possibly change flag if it's restricted
-		if (eval_weapon_flag_for_game_type(sip->restricted_loadout_flag[i]))
-		{
-			check_flag = sip->allowed_bank_restricted_weapons[i][wep[i]];
-		}
-
-
-		if ( !eval_weapon_flag_for_game_type(check_flag) ) {
+		if ( !ship_class_bank_allows_weapon(sip, i, wep[i]) ) {
 //			wep[i] = -1;
 			wep_count[i] = 0;
 		}
@@ -1783,25 +1828,12 @@ void wl_get_default_weapons(int ship_class, int slot_num, int *wep, int *wep_cou
  */
 void wl_add_index_to_list(int wi_index)
 {
-	int i;
 	if ( Weapon_info[wi_index].subtype == WP_MISSILE ) {
-
-		for ( i=0; i<Slist_size; i++ ) {
-			if ( Slist[i] == wi_index )
-				break;
-		}
-
-		if ( i == Slist_size ) 
-			Slist[Slist_size++] = wi_index;
-
+		if ( !Slist.contains(wi_index) )
+			Slist.push_back(wi_index);
 	} else {
-		for ( i=0; i<Plist_size; i++ ) {
-			if ( Plist[i] == wi_index )
-				break;
-		}
-
-		if ( i == Plist_size ) 
-			Plist[Plist_size++] = wi_index;
+		if ( !Plist.contains(wi_index) )
+			Plist.push_back(wi_index);
 	}
 }
 
@@ -1810,15 +1842,17 @@ void wl_add_index_to_list(int wi_index)
  */
 void wl_remove_weps_from_pool(int *wep, int *wep_count, int ship_class)
 {
-	int i, wi_index;
+	int bank, wi_index;
+	auto &si = Ship_info[ship_class];
 
 	Assert( Wl_pool != NULL );
 
-	for ( i = 0; i < MAX_SHIP_WEAPONS; i++ ) {
-		wi_index = wep[i];
+	for ( bank = 0; bank < MAX_SHIP_WEAPONS; bank++ ) {
+		wi_index = wep[bank];
 		if ( wi_index >= 0 ) {
-			if ( (wep_count[i] > 0) && ((Wl_pool[wi_index] - wep_count[i]) >= 0) ) {
-				Wl_pool[wi_index] -= wep_count[i];
+			int pool_count = Wl_pool->value_or(wi_index, 0);
+			if ( (wep_count[bank] > 0) && ((pool_count - wep_count[bank]) >= 0) ) {
+				(*Wl_pool)[wi_index] -= wep_count[bank];
 			} else {
 				// not enough weapons in pool
 				// TEMP HACK: FRED doesn't fill in a weapons pool if there are no starting wings... so
@@ -1827,12 +1861,12 @@ void wl_remove_weps_from_pool(int *wep, int *wep_count, int ship_class)
 					wl_add_index_to_list(wi_index);
 				} else {
 
-					if ( (Wl_pool[wi_index] <= 0) || (wep_count[i] == 0) ) {
+					if ( (pool_count <= 0) || (wep_count[bank] == 0) ) {
 						// fresh out of this weapon, pick an alternate pool weapon if we can
 						for (const auto &new_index : Player_weapon_precedence) {
 							Assertion(new_index >= 0, "Somehow, a negative index (%d) got into Player_weapon_precedence; this should not happen. Get a coder!", new_index);
 
-							if ( Wl_pool[new_index] <= 0 ) {
+							if ( Wl_pool->value_or(new_index, 0) <= 0 ) {
 								continue;
 							}
 
@@ -1841,33 +1875,37 @@ void wl_remove_weps_from_pool(int *wep, int *wep_count, int ship_class)
 								continue;
 							}
 
-							if ( !eval_weapon_flag_for_game_type(Ship_info[ship_class].allowed_weapons[new_index]) ) {
+							if ( !ship_class_bank_allows_weapon(&si, bank, new_index) ) {
 								continue;
 							}
 
-							wep[i] = new_index;
+							wep[bank] = new_index;
 							wi_index = new_index;
 							break;
 						}
 					}
 
-					int new_wep_count = wep_count[i];
+					int new_wep_count = wep_count[bank];
 					if ( Weapon_info[wi_index].subtype == WP_MISSILE )
 					{
 						int secondary_bank_index;
-						secondary_bank_index = i-3;
+						secondary_bank_index = bank - MAX_SHIP_PRIMARY_BANKS;
 						if ( secondary_bank_index < 0 ) {
 							Int3();
 							secondary_bank_index = 0;
 						}
-						new_wep_count = wl_calc_missile_fit(wi_index, Ship_info[ship_class].secondary_bank_ammo_capacity[secondary_bank_index]);
+						new_wep_count = wl_calc_missile_fit(wi_index, si.secondary_bank_ammo_capacity[secondary_bank_index]);
 					}
 
-					wep_count[i] = MIN(new_wep_count, Wl_pool[wi_index]);
-					Assert(wep_count[i] >= 0);
-					Wl_pool[wi_index] -= wep_count[i];
-					if ( wep_count[i] <= 0 ) {
-						wep[i] = -1;
+					// re-read the count, since the precedence loop may have picked a different weapon
+					pool_count = Wl_pool->value_or(wi_index, 0);
+					wep_count[bank] = MIN(new_wep_count, pool_count);
+					Assert(wep_count[bank] >= 0);
+					if ( wep_count[bank] > 0 ) {
+						(*Wl_pool)[wi_index] -= wep_count[bank];
+					} else {
+						// nothing to take
+						wep[bank] = -1;
 					}
 				}
 			}
@@ -1909,27 +1947,20 @@ void wl_fill_slots()
  */
 void wl_init_icon_lists()
 {
-	int i;
-
 	Assert( Wl_pool != NULL );
 
-	Plist_start = 0;		// offset into Plist[]
+	Plist_start = 0;
 	Slist_start = 0;
 
-	Plist_size = 0;		// number of active elements in Plist[]
-	Slist_size = 0;
+	Plist.clear();
+	Slist.clear();
 
-	for ( i = 0; i < MAX_WEAPON_TYPES; i++ ) {
-		Plist[i] = -1;
-		Slist[i] = -1;
-	}
-
-	for ( i = 0; i < weapon_info_size(); i++ ) {
-		if ( Wl_pool[i] > 0 ) {
-			if ( Weapon_info[i].subtype == WP_MISSILE ) {
-				Slist[Slist_size++] = i;
+	for ( const auto &[weapon_class, count] : *Wl_pool ) {
+		if ( count > 0 ) {
+			if ( Weapon_info[weapon_class].subtype == WP_MISSILE ) {
+				Slist.push_back(weapon_class);
 			} else {
-				Plist[Plist_size++] = i;
+				Plist.push_back(weapon_class);
 			}
 		}
 	}
@@ -1941,8 +1972,8 @@ void wl_init_icon_lists()
 void wl_set_team_pointers(int team)
 {
 	Assert( (team >= 0) && (team < MAX_TVT_TEAMS) );
-	
-	Wl_icons = Wl_icons_teams[team];
+
+	Wl_icons = &Wl_icons_teams[team];
 }
 
 /**
@@ -1951,11 +1982,11 @@ void wl_set_team_pointers(int team)
 void wl_reset_team_pointers()
 {
 	Assert( !Weapon_select_open );
-	
+
 	if ( Weapon_select_open )
 		return;
-	
-	Wl_icons = NULL;
+
+	Wl_icons = nullptr;
 }
 
 /**
@@ -1975,16 +2006,13 @@ void weapon_select_init_team(int team_num)
 }
 
 /**
- * Close out what weapon_select_init_team() set up but only when we are not acutally
- * in the weapon select screen - taylor
+ * Release the icons, anims, and ship class data that weapon_select_init_team() set up
  */
-void weapon_select_close_team()
+void weapon_select_common_close()
 {
-	if (Weapon_select_open)
-		return;
-
-	wl_unload_icons();
+	wl_unload_all_teams_icons();
 	wl_unload_all_anims();
+	wl_free_ship_class_data();
 }
 
 /**
@@ -1993,20 +2021,17 @@ void weapon_select_close_team()
  */
 void weapon_select_common_init(bool API_Access)
 {
-	int idx;
-
+	// In team-vs-team, initialize every other team first; we always initialize our own team
+	// last so that the team pointers -- which common_set_team_pointers repoints to whichever
+	// team was initialized most recently -- are left pointing at our team for the rest of the screen.
 	if(MULTI_TEAM){
-		// initialize for all teams
-		for(idx=0;idx<MULTI_TS_MAX_TVT_TEAMS;idx++){
-			weapon_select_init_team(idx);
+		for(int idx=0;idx<MULTI_TS_MAX_TVT_TEAMS;idx++){
+			if(idx != Common_team)
+				weapon_select_init_team(idx);
 		}
-
-		// re-initialize for me specifically
-		weapon_select_init_team(Common_team);
-	} else {	
-		// initialize for my own team
-		weapon_select_init_team(Common_team);
 	}
+
+	weapon_select_init_team(Common_team);
 
 	if (!API_Access) {
 		wl_reset_selected_slot();
@@ -2039,7 +2064,7 @@ void weapon_select_init()
 
 	wl_maybe_reset_selected_slot();
 	Assert( Wss_slots != NULL );
-	wl_set_disabled_weapons(Wss_slots[Selected_wl_slot].ship_class);
+	wl_set_disabled_weapons(Wss_slots[Selected_wl_slot].ship_class, -1);
 
 	Weapon_select_overlay_id = help_overlay_get_index(WL_OVERLAY);
 	help_overlay_set_state(Weapon_select_overlay_id,gr_screen.res,0);
@@ -2232,9 +2257,12 @@ void do_mouse_over_list_weapon(int index)
 {
 	Hot_weapon_icon = index;
 
-	int region_index = ICON_PRIMARY_0+index;
-	if ( index > 3 ) {
-		region_index = ICON_SECONDARY_0 + (index - 4);
+	int region_index;
+
+	if ( index < NUM_PRIMARY_MASK_REGIONS ) {
+		region_index = ICON_PRIMARY_0 + index;
+	} else {
+		region_index = ICON_SECONDARY_0 + (index - NUM_PRIMARY_MASK_REGIONS);
 	}
 	
 	if ( Wl_mouse_down_on_region != region_index ){
@@ -2290,10 +2318,10 @@ int do_mouse_over_ship_weapon(int index)
 
 	if ( wl_icon_being_carried() && is_moved ) {
 		if ( Weapon_info[Carried_wl_icon.weapon_class].subtype != WP_MISSILE ) {
-			if ( (index < 3) && (Wss_slots[Selected_wl_slot].wep_count[index] >= 0) ) 
+			if ( (index < MAX_SHIP_PRIMARY_BANKS) && (Wss_slots[Selected_wl_slot].wep_count[index] >= 0) )
 				Hot_weapon_bank = index;
 		} else {
-			if ( index >= 3 && ( Wss_slots[Selected_wl_slot].wep_count[index] >= 0) ) 
+			if ( index >= MAX_SHIP_PRIMARY_BANKS && ( Wss_slots[Selected_wl_slot].wep_count[index] >= 0) )
 				Hot_weapon_bank = index;
 		}
 	}
@@ -2370,7 +2398,7 @@ void wl_render_weapon_desc(float frametime)
 
 				// draw the bright letters
 				gr_set_color_fast(&Color_bright_white);
-				gr_get_string_size(&w, &h, Weapon_desc_lines[i], curr_len);
+				gr_get_string_size(&w, &h, Weapon_desc_lines[i], 1.0f, curr_len);
 				gr_printf_menu(weapon_title_coords[0]+w, weapon_title_coords[1]+(line_height*i), "%c", bright_char[i]);
 
 				// restore the bright char to the string
@@ -2398,7 +2426,7 @@ void wl_render_weapon_desc(float frametime)
 
 				// draw the bright letters
 				gr_set_color_fast(&Color_bright_white);
-				gr_get_string_size(&w, &h, Weapon_desc_lines[i], curr_len);
+				gr_get_string_size(&w, &h, Weapon_desc_lines[i], 1.0f, curr_len);
 				gr_printf_menu(weapon_desc_coords[0]+w, weapon_desc_coords[1]+(line_height*(i-2)), "%c", bright_char[i]);
 
 				// restore the bright char to the string
@@ -2450,7 +2478,7 @@ void wl_weapon_desc_start_wipe()
 
 	// break title into two lines if too long
 	strcpy_s(Weapon_desc_lines[0], Weapon_info[Selected_wl_class].title);
-	gr_get_string_size(&w, &h, Weapon_info[Selected_wl_class].title, title_len);
+	gr_get_string_size(&w, &h, Weapon_info[Selected_wl_class].title, 1.0f, title_len);
 	if (w > Weapon_title_max_width[gr_screen.res]) {
 		// split
 		currchar_src = (size_t)(((float)title_len / (float)w) * Weapon_title_max_width[gr_screen.res]);			// char to start space search at
@@ -2471,9 +2499,10 @@ void wl_weapon_desc_start_wipe()
 	
 	// break current description into lines (break at the /n's)
 	currchar_src = 0;
-	if (Weapon_info[Selected_wl_class].desc != NULL) {
-		while (Weapon_info[Selected_wl_class].desc[currchar_src] != '\0') {
-			if (Weapon_info[Selected_wl_class].desc[currchar_src] == '\n') {
+	if (!Weapon_info[Selected_wl_class].desc.empty()) {
+		auto desc = Weapon_info[Selected_wl_class].desc.c_str();
+		while (desc[currchar_src] != '\0') {
+			if (desc[currchar_src] == '\n') {
 				// break here
 				if (currchar_src != 0) {					// protect against leading /n's
 					Weapon_desc_lines[currline_dest][currchar_dest] = '\0';
@@ -2482,7 +2511,7 @@ void wl_weapon_desc_start_wipe()
 				}
 			} else {
 				// straight copy
-				Weapon_desc_lines[currline_dest][currchar_dest] = Weapon_info[Selected_wl_class].desc[currchar_src];
+				Weapon_desc_lines[currline_dest][currchar_dest] = desc[currchar_src];
 				currchar_dest++;
 			}
 
@@ -2744,14 +2773,22 @@ void weapon_select_do(float frametime)
 
 		//Get the model
 		if (VALID_FNAME(wip->tech_model)) {
-			modelIdx = model_load(wip->tech_model, 0, NULL, 0);
+			modelIdx = model_load(wip->tech_model, nullptr, ErrorType::WARNING);
 		}
 		if (wip->render_type != WRT_LASER && modelIdx == -1) {
-			modelIdx = model_load(wip->pofbitmap_name, 0, NULL);
+			modelIdx = model_load(wip->pofbitmap_name, nullptr, ErrorType::FATAL_ERROR);
 		}
+
+		select_effect_params params;
+		params.effect = wip->selection_effect;
+		params.fs2_grid_color = wip->fs2_effect_grid_color;
+		params.fs2_scanline_color = wip->fs2_effect_scanline_color;
+		params.fs2_grid_density = wip->fs2_effect_grid_density;
+		params.fs2_wireframe_color = wip->fs2_effect_wireframe_color;
 
 		model_render_params render_info;
 		draw_model_rotating(&render_info, 
+			-1,
 			modelIdx,
 			weapon_ani_coords[0],
 			weapon_ani_coords[1],
@@ -2763,7 +2800,7 @@ void weapon_select_do(float frametime)
 			REVOLUTION_RATE,
 			MR_IS_MISSILE | MR_AUTOCENTER | MR_NO_FOGGING,
 			GR_RESIZE_MENU,
-			wip->selection_effect);
+			params);
 	} else if ( Weapon_anim_class != -1 && ( Selected_wl_class == Weapon_anim_class )) {
 		Assert(Selected_wl_class >= 0 && Selected_wl_class < weapon_info_size());
 		if ( Weapon_anim_class != Selected_wl_class )
@@ -2779,7 +2816,7 @@ void weapon_select_do(float frametime)
 		wl_render_overhead_view(frametime);
 		wl_draw_ship_weapons(Selected_wl_slot);
 		for ( int i = 0; i < MAX_WING_BLOCKS; i++ ) {
-			draw_wing_block(i, Hot_wl_slot, Selected_wl_slot, -1, false);
+			draw_wing_block(i, Hot_wl_slot, Selected_wl_slot, -1, false, true);
 		}
 		common_render_selected_screen_button();
 	}
@@ -2797,9 +2834,9 @@ void weapon_select_do(float frametime)
 		sx = mx + Wl_delta_x;
 		sy = my + Wl_delta_y;
 
-		if ( Wl_icons[Carried_wl_icon.weapon_class].can_use > 0)
+		if ( (*Wl_icons)[Carried_wl_icon.weapon_class].can_use_for_ship )
 		{
-			wl_icon_info *icon = &Wl_icons[Carried_wl_icon.weapon_class];
+			wl_icon_info *icon = &(*Wl_icons)[Carried_wl_icon.weapon_class];
 			weapon_info *wip = &Weapon_info[Carried_wl_icon.weapon_class];
 			if(icon->icon_bmaps[WEAPON_ICON_FRAME_SELECTED] != -1)
 			{
@@ -2818,7 +2855,7 @@ void weapon_select_do(float frametime)
 				if(icon->model_index != -1)
 				{
 					//Draw the model
-					draw_model_icon(icon->model_index, MR_NO_FOGGING | MR_NO_LIGHTING, wip->closeup_zoom / 2.5f, sx, sy, w, h, NULL, GR_RESIZE_MENU, &wip->closeup_pos);
+					draw_model_icon(icon->model_index, MR_NO_FOGGING | MR_NO_LIGHTING, sx, sy, w, h, nullptr, wip, 0.4f, GR_RESIZE_MENU);
 				}
 				else if(icon->laser_bmap != -1)
 				{
@@ -2851,7 +2888,8 @@ void weapon_select_do(float frametime)
 		}
 
 		// check so see if this is really a legal weapon to carry away
-		if ( !Wl_icons[Carried_wl_icon.weapon_class].can_use )
+		// (don't check can_use_for_bank here because we may drop the weapon on a bank that wasn't previously selected)
+		if ( !(*Wl_icons)[Carried_wl_icon.weapon_class].can_use_for_ship )
 		{
 			int diffx, diffy;
 			diffx = abs(Carried_wl_icon.from_x-mx);
@@ -2931,11 +2969,6 @@ void weapon_select_close()
 	// unload bitmaps
 	bm_release(WeaponSelectMaskBitmap);
 
-	wl_unload_icons();
-	wl_unload_all_anims();
-	// ...must be last...
-	wl_free_ship_class_data();
-
 	Selected_wl_class = -1;
 	Weapon_select_open = 0;
 
@@ -2961,7 +2994,7 @@ void wl_render_icon_count(int num, int x, int y)
 	Assert(number_to_draw >= 0);
 
 	sprintf(buf, "%d", number_to_draw);
-	gr_get_string_size(&num_w, &num_h, buf, strlen(buf));
+	gr_get_string_size(&num_w, &num_h, buf, 1.0f, strlen(buf));
 
 	// render
 	gr_set_color_fast(&Color_white);
@@ -2972,7 +3005,7 @@ void wl_render_icon_count(int num, int x, int y)
 /**
  * Render icon 
  *
- * @param index             index into Wl_icons[], identifying which weapon to draw
+ * @param index             weapon class, identifying which weapon to draw
  * @param x                 x screen position to draw icon at
  * @param y                 y screen position to draw icon at
  * @param num               count for weapon
@@ -2990,7 +3023,7 @@ void wl_render_icon(int index, int x, int y, int num, int draw_num_flag, int hot
 	if ( Selected_wl_slot == -1 )
 		return;
 
-	icon = &Wl_icons[index];
+	icon = &(*Wl_icons)[index];
 
 	if ( icon->icon_bmaps[0] == -1 && icon->model_index == -1 && icon->laser_bmap == -1) {
 		wl_load_icons(index);
@@ -3025,7 +3058,7 @@ void wl_render_icon(int index, int x, int y, int num, int draw_num_flag, int hot
 	}
 
 	// if icon is disabled
-	if ( !icon->can_use ) {
+	if ( !icon->can_use_for_ship || icon->can_use_for_bank == TriStateBool::FALSE_ ) {
 		if(icon->icon_bmaps[0] != -1)
 			bitmap_id = icon->icon_bmaps[WEAPON_ICON_FRAME_DISABLED];	// disabled icon
 		else
@@ -3040,6 +3073,9 @@ void wl_render_icon(int index, int x, int y, int num, int draw_num_flag, int hot
 	}
 	else
 	{
+		// the icon bitmap can be invalid without a color having been chosen, e.g. when the icon ani is missing frames
+		if (color_to_draw == nullptr)
+			color_to_draw = &Icon_colors[ICON_FRAME_NORMAL];
 		gr_set_color_fast(color_to_draw);
 
 		graphics::line_draw_list line_draw_list;
@@ -3049,7 +3085,7 @@ void wl_render_icon(int index, int x, int y, int num, int draw_num_flag, int hot
 		if(icon->model_index != -1)
 		{
 			//Draw the model
-			draw_model_icon(icon->model_index, MR_NO_FOGGING | MR_NO_LIGHTING, Weapon_info[index].closeup_zoom * 0.4f, x, y, 56, 24, NULL, GR_RESIZE_MENU);
+			draw_model_icon(icon->model_index, MR_NO_FOGGING | MR_NO_LIGHTING, x, y, 56, 24, nullptr, &Weapon_info[index], 0.4f, GR_RESIZE_MENU);
 		}
 		else if(icon->laser_bmap != -1)
 		{
@@ -3138,7 +3174,7 @@ void draw_wl_icon_with_number(int list_count, int weapon_class)
 	Assert( (Wl_icons != NULL) && (Wl_pool != NULL) );
 
 
-	if(Wl_icons[weapon_class].can_use)
+	if ( (*Wl_icons)[weapon_class].can_use_for_ship && (*Wl_icons)[weapon_class].can_use_for_bank != TriStateBool::FALSE_ )
 	{
 		gr_set_color_fast(&Icon_colors[WEAPON_ICON_FRAME_NORMAL]);
 	}
@@ -3148,7 +3184,7 @@ void draw_wl_icon_with_number(int list_count, int weapon_class)
 	}
 
 	wl_render_icon(weapon_class, Wl_weapon_icon_coords[gr_screen.res][list_count][0], Wl_weapon_icon_coords[gr_screen.res][list_count][1],
-					   Wl_pool[weapon_class], 1, list_count, -1, weapon_class);
+					   Wl_pool->value_or(weapon_class, 0), 1, list_count, -1, weapon_class);
 }
 
 /**
@@ -3156,19 +3192,17 @@ void draw_wl_icon_with_number(int list_count, int weapon_class)
  */
 void draw_wl_icons()
 {
-	int i, count;
-
-	count=0;
-	for ( i = Plist_start; i < Plist_size; i++ ) {
+	int count=0;
+	for ( size_t i = Plist_start; i < Plist.size(); ++i ) {
 		draw_wl_icon_with_number(count, Plist[i]);
-		if ( ++count > 3 )
+		if ( ++count >= NUM_PRIMARY_MASK_REGIONS )
 			break;
 	}
 
 	count=0;
-	for ( i = Slist_start; i < Slist_size; i++ ) {
-		draw_wl_icon_with_number(count+4, Slist[i]);
-		if ( ++count > 3 )
+	for ( size_t i = Slist_start; i < Slist.size(); ++i ) {
+		draw_wl_icon_with_number(count+NUM_PRIMARY_MASK_REGIONS, Slist[i]);
+		if ( ++count >= NUM_SECONDARY_MASK_REGIONS )
 			break;
 	}
 }
@@ -3196,20 +3230,20 @@ void wl_pick_icon_from_list(int index)
 		return;
 	}
 
-	if ( index < 4 ) {
-		weapon_class = Plist[Plist_start+index];
+	if ( index < NUM_PRIMARY_MASK_REGIONS ) {
+		weapon_class = wl_get_weapon_class_from_list(Plist, Plist_start, index);
 	} else {
-		weapon_class = Slist[Slist_start+index-4];
+		weapon_class = wl_get_weapon_class_from_list(Slist, Slist_start, index - NUM_PRIMARY_MASK_REGIONS);
 	}
 
 	// there isn't a weapon there at all!
-	if ( weapon_class < 0 ) 
+	if ( weapon_class < 0 )
 		return;
 
 	Assert( Wl_pool != NULL );
 
 	// no weapons left of that class
-	if ( Wl_pool[weapon_class] <= 0 ) {
+	if ( Wl_pool->value_or(weapon_class, 0) <= 0 ) {
 		return;
 	}
 
@@ -3230,7 +3264,7 @@ void pick_from_ship_slot(int num)
 {
 	int mx, my, *wep, *wep_count;
 		
-	Assert(num < 7);
+	Assert(num < MAX_SHIP_WEAPONS);
 
 	if ( Selected_wl_slot == -1 )
 		return;
@@ -3251,7 +3285,8 @@ void pick_from_ship_slot(int num)
 		return;
 	}
 
-	Assert(Wl_icons[wep[num]].can_use);
+	Assert((*Wl_icons)[wep[num]].can_use_for_ship);
+	// we can't Assert on can_use_for_bank here because we may have clicked on a bank that isn't selected
 
 	wl_set_carried_icon(num, Selected_wl_slot, wep[num]);
 	common_flash_button_init();
@@ -3427,7 +3462,7 @@ void start_weapon_animation(int weapon_class)
 
 	Weapon_anim_class = weapon_class;
 
-	if ( Wl_icons[weapon_class].model_index >= 0 )
+	if ( (*Wl_icons)[weapon_class].model_index >= 0 )
 		return;
 }
 
@@ -3549,14 +3584,14 @@ void wl_saturate_bank(int ship_slot, int bank)
 		return;
 	}
 
-	max_count = wl_calc_missile_fit(slot->wep[bank], Ship_info[slot->ship_class].secondary_bank_ammo_capacity[bank-3]);
+	max_count = wl_calc_missile_fit(slot->wep[bank], Ship_info[slot->ship_class].secondary_bank_ammo_capacity[bank - MAX_SHIP_PRIMARY_BANKS]);
 	overflow = slot->wep_count[bank] - max_count;
 	if ( overflow > 0 ) {
 		Assert( Wl_pool != NULL );
 
 		slot->wep_count[bank] -= overflow;
 		// add overflow back to pool
-		Wl_pool[slot->wep[bank]] += overflow;
+		(*Wl_pool)[slot->wep[bank]] += overflow;
 	}
 }
 
@@ -3607,40 +3642,36 @@ int wl_swap_slot_slot(int from_bank, int to_bank, int ship_slot, interface_snd_i
 		ship_info *sip = &Ship_info[slot->ship_class];
 
 		// check the to-bank first
-		if (eval_weapon_flag_for_game_type(sip->restricted_loadout_flag[to_bank])) {
-			if (!eval_weapon_flag_for_game_type(sip->allowed_bank_restricted_weapons[to_bank][slot->wep[from_bank]])) {
-				SCP_string txt;
-				sprintf(txt, XSTR("This bank is unable to carry %s weaponry", 1628), Weapon_info[slot->wep[from_bank]].get_display_name());
+		if (!ship_class_bank_allows_weapon(sip, to_bank, slot->wep[from_bank])) {
+			SCP_string txt;
+			sprintf(txt, XSTR("This bank is unable to carry %s weaponry", 1628), Weapon_info[slot->wep[from_bank]].get_display_name());
 
-				if ( !(Game_mode & GM_MULTIPLAYER) || (Netgame.host == pl) ) {
-					popup(PF_USE_AFFIRMATIVE_ICON, 1, POPUP_OK, txt.c_str());
-				} else if (pl != NULL) {
-					send_game_chat_packet(Netgame.host, txt.c_str(), MULTI_MSG_TARGET, pl, nullptr, 1);
-				}
-
-				return forced_update;
+			if ( !(Game_mode & GM_MULTIPLAYER) || (Netgame.host == pl) ) {
+				popup(PF_USE_AFFIRMATIVE_ICON, 1, POPUP_OK, txt.c_str());
+			} else if (pl != nullptr) {
+				send_game_chat_packet(Netgame.host, txt.c_str(), MULTI_MSG_TARGET, pl, nullptr, 1);
 			}
+
+			return forced_update;
 		}
 
 		// check the from-bank
-		if (eval_weapon_flag_for_game_type(sip->restricted_loadout_flag[from_bank])) {
-			if (!eval_weapon_flag_for_game_type(sip->allowed_bank_restricted_weapons[from_bank][slot->wep[to_bank]])) {
-				// going from "from" to "to" is valid (from previous if), but going the other way isn't...
-				// so return the "to" to the list and just move the "from"
+		if (!ship_class_bank_allows_weapon(sip, from_bank, slot->wep[to_bank])) {
+			// going from "from" to "to" is valid (from previous if), but going the other way isn't...
+			// so return the "to" to the list and just move the "from"
 
-				// put to_bank back into list
-				Wl_pool[slot->wep[to_bank]] += slot->wep_count[to_bank];			// return to list
-				slot->wep[to_bank] = -1;											// remove from slot
-				slot->wep_count[to_bank] = 0;
-				*sound=InterfaceSounds::ICON_DROP;				// unless it changes later
-				forced_update = 1;					// because we can't return right away
-			}
+			// put to_bank back into list
+			(*Wl_pool)[slot->wep[to_bank]] += slot->wep_count[to_bank];			// return to list
+			slot->wep[to_bank] = -1;											// remove from slot
+			slot->wep_count[to_bank] = 0;
+			*sound=InterfaceSounds::ICON_DROP;				// unless it changes later
+			forced_update = 1;					// because we can't return right away
 		}
 	}
 
 	if ( class_mismatch_flag ) {
 		// put from_bank back into list
-		Wl_pool[slot->wep[from_bank]] += slot->wep_count[from_bank];		// return to list
+		(*Wl_pool)[slot->wep[from_bank]] += slot->wep_count[from_bank];		// return to list
 		slot->wep[from_bank] = -1;														// remove from slot
 		slot->wep_count[from_bank] = 0;
 		*sound=InterfaceSounds::ICON_DROP;
@@ -3659,7 +3690,7 @@ int wl_swap_slot_slot(int from_bank, int to_bank, int ship_slot, interface_snd_i
 		// case 2a: secondaries are the same type
 		if ( slot->wep[from_bank] == slot->wep[to_bank] ) {
 			int dest_max, dest_can_fit, source_can_give;
-			dest_max = wl_calc_missile_fit(slot->wep[to_bank], Ship_info[slot->ship_class].secondary_bank_ammo_capacity[to_bank-3]);
+			dest_max = wl_calc_missile_fit(slot->wep[to_bank], Ship_info[slot->ship_class].secondary_bank_ammo_capacity[to_bank - MAX_SHIP_PRIMARY_BANKS]);
 
 			dest_can_fit = dest_max - slot->wep_count[to_bank];
 
@@ -3715,7 +3746,7 @@ int wl_dump_to_list(int from_bank, int to_list, int ship_slot, interface_snd_id 
 	}
 
 	// put weapon bank to the list
-	Wl_pool[to_list] += slot->wep_count[from_bank];			// return to list
+	(*Wl_pool)[to_list] += slot->wep_count[from_bank];			// return to list
 	slot->wep[from_bank] = -1;										// remove from slot
 	slot->wep_count[from_bank] = 0;
 	*sound=InterfaceSounds::ICON_DROP;
@@ -3755,26 +3786,24 @@ int wl_grab_from_list(int from_list, int to_bank, int ship_slot, interface_snd_i
 	Assert(slot->wep[to_bank] < 0);
 
 	// ensure that pool has weapon
-	if ( Wl_pool[from_list] <= 0 ) {
+	if ( Wl_pool->value_or(from_list, 0) <= 0 ) {
 		return 0;
 	}
 
 	ship_info *sip = &Ship_info[slot->ship_class];
 
 	// ensure that this bank will accept the weapon...
-	if (eval_weapon_flag_for_game_type(sip->restricted_loadout_flag[to_bank])) {
-		if (!eval_weapon_flag_for_game_type(sip->allowed_bank_restricted_weapons[to_bank][from_list])) {
-			SCP_string txt;
-			sprintf(txt, XSTR("This bank is unable to carry %s weaponry", 1628), Weapon_info[from_list].get_display_name());
+	if (!ship_class_bank_allows_weapon(sip, to_bank, from_list)) {
+		SCP_string txt;
+		sprintf(txt, XSTR("This bank is unable to carry %s weaponry", 1628), Weapon_info[from_list].get_display_name());
 
-			if ( !(Game_mode & GM_MULTIPLAYER) || (Netgame.host == pl) ) {
-				popup(PF_USE_AFFIRMATIVE_ICON, 1, POPUP_OK, txt.c_str());
-			} else if (pl != NULL) {
-				send_game_chat_packet(Netgame.host, txt.c_str(), MULTI_MSG_TARGET, pl, nullptr, 1);
-			}
-
-			return 0;
+		if ( !(Game_mode & GM_MULTIPLAYER) || (Netgame.host == pl) ) {
+			popup(PF_USE_AFFIRMATIVE_ICON, 1, POPUP_OK, txt.c_str());
+		} else if (pl != nullptr) {
+			send_game_chat_packet(Netgame.host, txt.c_str(), MULTI_MSG_TARGET, pl, nullptr, 1);
 		}
+
+		return 0;
 	}
 
 	// we will have some sort of success from this point
@@ -3788,11 +3817,12 @@ int wl_grab_from_list(int from_list, int to_bank, int ship_slot, interface_snd_i
 	}
 
 	// take weapon from list
-	if ( Wl_pool[from_list] < max_fit ) {
-		max_fit = Wl_pool[from_list];
+	int pool_count = Wl_pool->value_or(from_list, 0);
+	if ( pool_count < max_fit ) {
+		max_fit = pool_count;
 		update=2;
 	}
-	Wl_pool[from_list] -= max_fit;
+	(*Wl_pool)[from_list] -= max_fit;
 
 	// put on the slot
 	slot->wep[to_bank] = from_list;
@@ -3832,30 +3862,28 @@ int wl_swap_list_slot(int from_list, int to_bank, int ship_slot, interface_snd_i
 	Assert(slot->wep[to_bank] >= 0);
 
 	// ensure that pool has weapon
-	if ( Wl_pool[from_list] <= 0 ) {
+	if ( Wl_pool->value_or(from_list, 0) <= 0 ) {
 		return 0;
 	}
 
 	ship_info *sip = &Ship_info[slot->ship_class];
 
 	// ensure that this bank will accept the weapon
-	if (eval_weapon_flag_for_game_type(sip->restricted_loadout_flag[to_bank])) {
-		if (!eval_weapon_flag_for_game_type(sip->allowed_bank_restricted_weapons[to_bank][from_list])) {
-			SCP_string txt;
-			sprintf(txt, XSTR("This bank is unable to carry %s weaponry", 1628), Weapon_info[from_list].get_display_name());
+	if (!ship_class_bank_allows_weapon(sip, to_bank, from_list)) {
+		SCP_string txt;
+		sprintf(txt, XSTR("This bank is unable to carry %s weaponry", 1628), Weapon_info[from_list].get_display_name());
 
-			if ( !(Game_mode & GM_MULTIPLAYER) || (Netgame.host == pl) ) {
-				popup(PF_USE_AFFIRMATIVE_ICON, 1, POPUP_OK, txt.c_str());
-			} else if (pl != NULL) {
-				send_game_chat_packet(Netgame.host, txt.c_str(), MULTI_MSG_TARGET, pl, nullptr, 1);
-			}
-
-			return 0;
+		if ( !(Game_mode & GM_MULTIPLAYER) || (Netgame.host == pl) ) {
+			popup(PF_USE_AFFIRMATIVE_ICON, 1, POPUP_OK, txt.c_str());
+		} else if (pl != nullptr) {
+			send_game_chat_packet(Netgame.host, txt.c_str(), MULTI_MSG_TARGET, pl, nullptr, 1);
 		}
+
+		return 0;
 	}
 
 	// dump slot weapon back into list
-	Wl_pool[slot->wep[to_bank]] += slot->wep_count[to_bank];
+	(*Wl_pool)[slot->wep[to_bank]] += slot->wep_count[to_bank];
 	slot->wep_count[to_bank] = 0;
 	slot->wep[to_bank] = -1;
 
@@ -3869,10 +3897,11 @@ int wl_swap_list_slot(int from_list, int to_bank, int ship_slot, interface_snd_i
 	}
 
 	// take weapon from list
-	if ( Wl_pool[from_list] < max_fit ) {
-		max_fit = Wl_pool[from_list];
+	int pool_count = Wl_pool->value_or(from_list, 0);
+	if ( pool_count < max_fit ) {
+		max_fit = pool_count;
 	}
-	Wl_pool[from_list] -= max_fit;
+	(*Wl_pool)[from_list] -= max_fit;
 
 	// put on the slot
 	slot->wep[to_bank] = from_list;
@@ -4078,27 +4107,24 @@ void wl_apply_current_loadout_to_all_ships_in_current_wing()
 			{
 				SCP_string temp;
 				sprintf(temp, XSTR("%s is unable to carry %s weaponry", 1629), ship_name, wep_display_name);
-				error_messages.push_back(temp);
+				error_messages.push_back(std::move(temp));
 
 				error_flag = true;
 				continue;
 			}
 
 			// make sure this bank can accept this weapon
-			if (eval_weapon_flag_for_game_type(sip->restricted_loadout_flag[cur_bank]))
+			if (!ship_class_bank_allows_weapon(sip, cur_bank, weapon_type_to_add))
 			{
-				if (!eval_weapon_flag_for_game_type(sip->allowed_bank_restricted_weapons[cur_bank][weapon_type_to_add]))
-				{
-					SCP_string temp;
-					if (cur_bank < MAX_SHIP_PRIMARY_BANKS)
-						sprintf(temp, XSTR("%s is unable to carry %s weaponry in primary bank %d", 1630), ship_name, wep_display_name, cur_bank+1);
-					else
-						sprintf(temp, XSTR("%s is unable to carry %s weaponry in secondary bank %d", 1631), ship_name, wep_display_name, cur_bank+1-MAX_SHIP_PRIMARY_BANKS);
-					error_messages.push_back(temp);
+				SCP_string temp;
+				if (cur_bank < MAX_SHIP_PRIMARY_BANKS)
+					sprintf(temp, XSTR("%s is unable to carry %s weaponry in primary bank %d", 1630), ship_name, wep_display_name, cur_bank+1);
+				else
+					sprintf(temp, XSTR("%s is unable to carry %s weaponry in secondary bank %d", 1631), ship_name, wep_display_name, cur_bank+1-MAX_SHIP_PRIMARY_BANKS);
+				error_messages.push_back(std::move(temp));
 
-					error_flag = true;
-					continue;
-				}
+				error_flag = true;
+				continue;
 			}
 
 			// add from the weapon pool
@@ -4109,7 +4135,7 @@ void wl_apply_current_loadout_to_all_ships_in_current_wing()
 			{
 				SCP_string temp;
 				sprintf(temp, XSTR("Insufficient %s available to arm %s", 1632), Weapon_info[weapon_type_to_add].get_display_name(), ship_name);
-				error_messages.push_back(temp);
+				error_messages.push_back(std::move(temp));
 
 				error_flag = true;
 				continue;

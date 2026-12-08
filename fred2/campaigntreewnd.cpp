@@ -17,7 +17,7 @@
 #include "Management.h"
 #include "MainFrm.h"
 #include "FREDView.h"
-#include "MissionSave.h"
+#include "missioneditor/campaignsave.h"
 #include "InitialShips.h"
 #include "mission/missionparse.h"
 #include "parse/parselo.h"
@@ -71,26 +71,26 @@ BOOL campaign_tree_wnd::OnCreateClient(LPCREATESTRUCT, CCreateContext* pContext)
 	LoadAccelTable("IDR_ACC_CAMPAIGN");
 	Mission_filename_cb_format = RegisterClipboardFormat("Mission Filename");
 	Campaign_modified = 0;
-	clear_mission();
+	clear_mission(true);
 
 	// create a splitter with 1 row, 2 columns
 	if (!m_splitter.CreateStatic(this, 1, 2))
 	{
-		TRACE0("Failed to CreateStaticSplitter\n");
+		mprintf(("Failed to CreateStaticSplitter\n"));
 		return FALSE;
 	}
 
 	// add the first splitter pane - the campaign input form in column 0
 	if (!m_splitter.CreateView(0, 0, RUNTIME_CLASS(campaign_editor), CSize(0, 0), pContext))
 	{
-		TRACE0("Failed to create first pane\n");
+		mprintf(("Failed to create first pane\n"));
 		return FALSE;
 	}
 
 	// add the second splitter pane - the campaign tree view in column 1
 	if (!m_splitter.CreateView(0, 1, RUNTIME_CLASS(campaign_tree_view), CSize(240, 100), pContext))
 	{
-		TRACE0("Failed to create second pane\n");
+		mprintf(("Failed to create second pane\n"));
 		return FALSE;
 	}
 
@@ -159,7 +159,19 @@ void campaign_tree_wnd::OnDestroy()
 
 void campaign_tree_wnd::OnCpgnFileSave() 
 {
-	CFred_mission_save save;
+	Fred_campaign_save save;
+
+	// This if/else is not strictly necessary as the underlying enum values match
+	// the Mission_save_format values but it is clearer to read and more robust against
+	// future changes.
+	if (Mission_save_format == FSO_FORMAT_RETAIL) {
+		save.set_save_format(MissionFormat::RETAIL);
+	} else if (Mission_save_format == FSO_FORMAT_COMPATIBILITY_MODE) {
+		save.set_save_format(MissionFormat::COMPATIBILITY_MODE);
+	} else {
+		save.set_save_format(MissionFormat::STANDARD);
+	}
+
 
 	Campaign_tree_formp->update();
 	if (!Campaign.filename[0]) {
@@ -190,7 +202,26 @@ void campaign_tree_wnd::OnCpgnFileSave()
 	*/	
 
 	auto full_path = (LPCSTR)Campaign_tree_formp->GetCurrentCampaignPath();
-	if (save.save_campaign_file(full_path))
+
+	Campaign_tree_formp->save_tree(0); // flush all changes so they get saved.
+	Campaign_tree_viewp->sort_elements();
+
+	SCP_vector<campaign_link> links;
+	for (const auto& src : Links) {
+		links.emplace_back(campaign_link{
+			src.from,
+			src.to,
+			src.sexp,
+			src.node,
+			src.is_mission_loop,
+			src.is_mission_fork,
+			src.mission_branch_txt,
+			src.mission_branch_brief_anim,
+			src.mission_branch_brief_sound
+		});
+	}
+
+	if (save.save_campaign_file(full_path, links))
 	{
 		MessageBox("An error occured while saving!", "Error", MB_OK | MB_ICONEXCLAMATION);
 		return;
@@ -203,7 +234,18 @@ void campaign_tree_wnd::OnCpgnFileSave()
 void campaign_tree_wnd::OnCpgnFileSaveAs() 
 {
 	const char *old_name = nullptr;
-	CFred_mission_save save;
+	Fred_campaign_save save;
+
+	// This if/else is not strictly necessary as the underlying enum values match
+	// the Mission_save_format values but it is clearer to read and more robust against
+	// future changes.
+	if (Mission_save_format == FSO_FORMAT_RETAIL) {
+		save.set_save_format(MissionFormat::RETAIL);
+	} else if (Mission_save_format == FSO_FORMAT_COMPATIBILITY_MODE) {
+		save.set_save_format(MissionFormat::COMPATIBILITY_MODE);
+	} else {
+		save.set_save_format(MissionFormat::STANDARD);
+	}
 
 	Campaign_tree_formp->update();
 	if (Campaign.filename[0])
@@ -227,7 +269,26 @@ void campaign_tree_wnd::OnCpgnFileSaveAs()
 		}
 
 		string_copy(Campaign.filename, name, MAX_FILENAME_LEN - 1);
-		if (save.save_campaign_file((LPCSTR)dlg.GetPathName()))
+
+		Campaign_tree_formp->save_tree(0); // flush all changes so they get saved.
+		Campaign_tree_viewp->sort_elements();
+
+		SCP_vector<campaign_link> links;
+		for (const auto& src : Links) {
+			links.emplace_back(campaign_link{
+				src.from,
+				src.to,
+				src.sexp,
+				src.node,
+				src.is_mission_loop,
+				src.is_mission_fork,
+				src.mission_branch_txt,
+				src.mission_branch_brief_anim,
+				src.mission_branch_brief_sound
+			});
+		}
+
+		if (save.save_campaign_file((LPCSTR)dlg.GetPathName(), links))
 		{
 			MessageBox("An error occured while saving!", "Error", MB_OK | MB_ICONEXCLAMATION);
 			return;
@@ -245,11 +306,11 @@ void campaign_tree_wnd::OnCpgnFileNew()
 			return;
 
 	Campaign.filename[0] = 0;
-	Campaign.num_missions = 0;
+	Campaign.missions.clear();
 	Campaign.num_players = 0;
 	strcpy_s(Campaign.name, "Unnamed");
-	Campaign.desc = NULL;
 	Campaign_tree_viewp->free_links();
+	Elements.clear();
 	Campaign_tree_formp->initialize(true, true);
 	Campaign_modified = 0;
 	Campaign.flags = CF_DEFAULT_VALUE;
@@ -306,20 +367,16 @@ void campaign_tree_wnd::OnErrorChecker()
 int campaign_tree_wnd::error_checker()
 {
 	int i, j, z;
-	int mcount[MAX_CAMPAIGN_MISSIONS], true_at[MAX_CAMPAIGN_MISSIONS];
-
-	for (i=0; i<MAX_CAMPAIGN_MISSIONS; i++) {
-		mcount[i] = 0;
-		true_at[i] = -1;
-	}
+	SCP_vector<int> mcount(Campaign.missions.size(), 0);
+	SCP_vector<int> true_at(Campaign.missions.size(), -1);
 
 	g_err = 0;
-	for (i=0; i<Total_links; i++) {
+	for (i = 0; i < sz2i(Links.size()); i++) {
 		// #1 check: illegal source mission
-		if ( (Links[i].from < 0) || (Links[i].from >= Campaign.num_missions) )
+		if (!Campaign.missions.in_bounds(Links[i].from))
 			return internal_error("Branch #%d has illegal source mission", i);
 		// #2 check: illegal target mission
-		if ( (Links[i].to < -1) || (Links[i].to >= Campaign.num_missions) )
+		if (!Campaign.missions.in_bounds(Links[i].to) && (Links[i].to != -1))
 			return internal_error("Branch #%d has illegal target mission", i);
 		// #3 check: formula syntax
 		Sexp_useful_number = Links[i].from;
@@ -358,14 +415,14 @@ int campaign_tree_wnd::error_checker()
 	}
 
 	// #7 check: not always true last branch
-	for (i=0; i<Campaign.num_missions; i++)
+	for (i = 0; i < sz2i(Campaign.missions.size()); i++)
 		if (mcount[i] && true_at[i] < mcount[i])
 			if (error("Mission \"%s\" last branch isn't set to true", Campaign.missions[i].name))
 				return 1;
 
 	// #8 check: duplicate mission
-	for (i=z=0; i<Campaign.num_missions; i++) {
-		for (j=0; j<Campaign.num_missions; j++)
+	for (i = z = 0; i < sz2i(Campaign.missions.size()); i++) {
+		for (j = 0; j < sz2i(Campaign.missions.size()); j++)
 			if ((i != j) && !stricmp(Campaign.missions[i].name, Campaign.missions[j].name))
 				return internal_error("Mission \"%s\" is listed twice in campaign", Campaign.missions[i].name);
 
@@ -385,7 +442,7 @@ int campaign_tree_wnd::error_checker()
 	// #11 check: Multi player number
 	// check that all missions in a multiplayer game have the same number of players
 	if ( Campaign.type != CAMPAIGN_TYPE_SINGLE ) {
-		for (i = 0; i < Campaign.num_missions; i++ ) {
+		for (i = 0; i < sz2i(Campaign.missions.size()); i++) {
 			mission a_mission;
 
 			get_mission_info(Campaign.missions[i].name, &a_mission);
@@ -418,20 +475,25 @@ int campaign_tree_wnd::error(const char *msg, ...)
 
 int campaign_tree_wnd::internal_error(const char *msg, ...)
 {
-	SCP_string buf, buf2;
+	SCP_string buf;
 	va_list args;
 
-	g_err++;
 	va_start(args, msg);
 	vsprintf(buf, msg, args);
 	va_end(args);
 
-	sprintf(buf2, "%s\n\nThis is an internal error.  Please let Hoffoss\n"
-		"know about this so he can fix it.  Click cancel to debug.", buf.c_str());
+	g_err++;
 
-	nprintf(("Error", buf.c_str()));
-	if (MessageBox(buf2.c_str(), "Internal Error", MB_OKCANCEL | MB_ICONEXCLAMATION) == IDCANCEL)
+#ifndef NDEBUG
+	nprintf(("Internal Error", buf.c_str()));
+
+	buf += "\n\nThis is an internal error.  Please notify a coder about this.  Click cancel to debug.";
+
+	if (MessageBox(buf.c_str(), "Internal Error", MB_OKCANCEL | MB_ICONEXCLAMATION) == IDCANCEL)
 		Int3();  // drop to debugger so the problem can be analyzed.
+#else
+	MessageBox(buf.c_str(), "Error", MB_OK | MB_ICONEXCLAMATION);
+#endif
 
 	return -1;
 }
@@ -467,9 +529,9 @@ int campaign_tree_wnd::fred_check_sexp(int sexp, int type, char *msg, ...)
 		err = 1;
 
 	if (err)
-		return internal_error(error_buf.c_str());
+		return internal_error("%s", error_buf.c_str());
 
-	if (error(error_buf.c_str()))
+	if (error("%s", error_buf.c_str()))
 		return 1;
 
 	return 0;

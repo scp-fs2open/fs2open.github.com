@@ -27,11 +27,22 @@ namespace font
 	* Does this by dropping characters at the end of the string and adding '...' to the end.
 	*
 	* @param str		string to crop.  Modifies this string directly
-	* @param max_str	max characters allowed in str
+	* @param max_str_len	max characters allowed in str (not including \0)
 	* @param max_width number of pixels to limit string to (less than or equal to).
 	* @return			The width of the string
 	*/
-	int force_fit_string(char *str, int max_str, int max_width);
+	int force_fit_string(char *str, size_t max_str_len, int max_width, float scale = 1.0f);
+
+	/**
+	* Crops a string if required to force it to not exceed max_width pixels when printed.
+	* Does this by dropping characters at the end of the string and adding '...' to the end.
+	*
+	* @param str		string to crop.  Modifies this string directly
+	* @param max_str_len	max bytes allowed in str (not including \0)
+	* @param max_width number of pixels to limit string to (less than or equal to).
+	* @return			The width of the string
+	*/
+	int force_fit_string(SCP_string &str, size_t max_str_len, int max_width, float scale = 1.0f);
 
 	/**
 	* @brief Inites the font system
@@ -42,6 +53,13 @@ namespace font
 	void init();
 
 	/**
+	 * @brief Verifies which font options should be available
+	 *
+	 * Removes options if they are not valid for the current font definitions,
+	 */
+	void checkFontOptions();
+
+	/**
 	* @brief Closes the Font system
 	*
 	* Deallocates all allocated memory for the fonts and the respective font data.
@@ -49,13 +67,12 @@ namespace font
 	void close();
 
 	/**
-	* Retrieves the font which is located at index @c font_num and sets this font
-	* as the current font
-	* @param font_num The new font number, may not be an illegal font number
+	* Sets this font number as the current font
+	* @param font_num The new font number; may not be an illegal font number
 	*/
 	inline void set_font(int fontnum)
 	{
-		FontManager::setCurrentFont(FontManager::getFont(fontnum));
+		FontManager::setCurrentFontIndex(fontnum);
 	}
 
 	/**

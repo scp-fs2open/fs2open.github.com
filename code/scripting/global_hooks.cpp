@@ -9,20 +9,51 @@ namespace hooks {
 const std::shared_ptr<Hook<>> OnGameInit = Hook<>::Factory("On Game Init",
 	"Executed at the start of the engine after all game data has been loaded.",
 	{},
-	tl::nullopt,
+	std::nullopt,
 	CHA_GAMEINIT);
 
 const std::shared_ptr<Hook<>> OnSplashEnd = Hook<>::Factory("On Splash End",
 	"Executed just after the splash screen fades out.",
 	{});
 
-const std::shared_ptr<Hook<>> OnIntroAboutToPlay = Hook<>::Factory("On Intro About To Play",
+const std::shared_ptr<OverridableHook<>> OnIntroAboutToPlay = OverridableHook<>::Factory("On Intro About To Play",
 	"Executed just before the intro movie is played.",
 	{});
 
+const std::shared_ptr<OverridableHook<>> OnMovieAboutToPlay = OverridableHook<>::Factory("On Movie About To Play",
+	"Executed just before any cutscene movie is played.",
+	{
+		{"Filename", "string", "The filename of the movie that is about to play."},
+		{"ViaTechRoom", "boolean", "Whether the movie player was invoked through the tech room."},
+	});
+
+const std::shared_ptr<Hook<>> OnOptionsTabChanged = Hook<>::Factory("On Options Menu Tab Changed",
+	"Executed whenever a tab is changed within the Options Menu.",
+	{
+		{"TabNumber", "number", "The number of the tab that has been changed to, with 0 = Options Tab, 1 = Multi Tab, and 2 = Details Tab. "},
+	});
+
+const std::shared_ptr<Hook<>> OnOptionsMenuClosed = Hook<>::Factory("On Options Menu Closed",
+	"Executed whenever the Options Menu is closed.",
+	{
+		{"OptionsAccepted", "boolean", "Whether or not the options are being accepted and saved. Value is true if the options are accepted/saved, false if the options are discarded and not accepted/saved. "},
+	});
+
+const std::shared_ptr<Hook<>> OnHUDConfigMenuClosed = Hook<>::Factory("On HUD Config Menu Closed",
+	"Executed whenever the HUD Config Menu is closed.",
+	{
+		{"OptionsAccepted", "boolean", "Whether or not the options are being accepted and saved. Value is true if the options are accepted/saved, false if the options are discarded and not accepted/saved. "},
+	});
+
+const std::shared_ptr<Hook<>> OnControlConfigMenuClosed = Hook<>::Factory("On Controls Config Menu Closed",
+	"Executed whenever the Control Config Menu is closed.",
+	{
+		{"OptionsAccepted", "boolean", "Whether or not the options are being accepted and saved. Value is true if the options are accepted/saved, false if the options are discarded and not accepted/saved. "},
+	});
+
 const std::shared_ptr<OverridableHook<>> OnStateStart = OverridableHook<>::Factory("On State Start",
 	"Executed whenever a new state is entered.",
-	{ 
+	{
 		{"OldState", "gamestate", "The gamestate that was executing."}, 
 		{"NewState", "gamestate", "The gamestate that will be executing."}
 	});
@@ -31,9 +62,14 @@ const std::shared_ptr<Hook<>> OnLoadScreen = Hook<>::Factory("On Load Screen",
 	"Executed regularly during loading of a mission.",
 	{ {"Progress", "number", "A number from 0 to 1 indicating how far along the loading process the game is."}});
 
+const std::shared_ptr<Hook<>> OnLoadComplete =
+	Hook<>::Factory("On Load Complete", "Executed once a mission load has completed.", {});
+
 const std::shared_ptr<Hook<>> OnCampaignMissionAccept = Hook<>::Factory("On Campaign Mission Accept",
 	"Invoked after a campaign mission once the player accepts the result and moves on to the next mission instead of replaying it.",
-	{});
+	{
+		{"Mission", "string", "The filename of the mission that was just accepted."}
+	});
 
 const std::shared_ptr<Hook<>> OnBriefStage = Hook<>::Factory("On Briefing Stage",
 	"Invoked for each briefing stage what it is shown.",
@@ -50,6 +86,14 @@ const std::shared_ptr<Hook<>> OnGameplayStart = Hook<>::Factory("On Gameplay Sta
 	"Invoked when the gameplay portion of a mission starts.",
 	{ {"Player", "object", "The player object."} });
 
+const std::shared_ptr<Hook<>> OnPhotoModeStarted = Hook<>::Factory("On Photo Mode Started",
+	"Invoked when Photo Mode is enabled.",
+	{});
+
+const std::shared_ptr<Hook<>> OnPhotoModeEnded = Hook<>::Factory("On Photo Mode Ended",
+	"Invoked when Photo Mode is disabled.",
+	{});
+
 const std::shared_ptr<Hook<ControlActionConditions>> OnAction = Hook<ControlActionConditions>::Factory("On Action",
 	"Invoked whenever a user action was invoked through control input.",
 	{ {"Action", "string", "The name of the action that was executed."} });
@@ -58,13 +102,23 @@ const std::shared_ptr<Hook<ControlActionConditions>> OnActionStopped = Hook<Cont
 	"Invoked whenever a user action is no longer invoked through control input.",
 	{ {"Action", "string", "The name of the action that was stopped."} });
 
-const std::shared_ptr<Hook<>> OnKeyPressed = Hook<>::Factory("On Key Pressed",
-	"Invoked whenever a key is pressed.",
-	{ {"Key", "string", "The scancode of the key that has been pressed."} });
+const std::shared_ptr<OverridableHook<KeyPressConditions>> OnKeyPressed = OverridableHook<KeyPressConditions>::Factory("On Key Pressed",
+	"Invoked whenever a key is pressed. If overridden, FSO behaves as if this key has simply not been pressed. "
+	"The only thing that FSO will do with this key if overridden is fire the corresponding OnKeyReleased hook once the key is released. "
+	"Be especially careful if overriding modifier keys (such as Alt and Shift) with this.",
+	{
+		{"Key", "string", "The scancode of the key that has been pressed."},
+		{"RawKey", "string", "The scancode of the key that has been pressed, without modifiers applied."}
+	});
 
-const std::shared_ptr<Hook<>> OnKeyReleased = Hook<>::Factory("On Key Released",
+const std::shared_ptr<Hook<KeyPressConditions>> OnKeyReleased = Hook<KeyPressConditions>::Factory("On Key Released",
 	"Invoked whenever a key is released.",
-	{ {"Key", "string", "The scancode of the key that has been released."} });
+	{
+		{"Key", "string", "The scancode of the key that has been pressed."},
+		{"RawKey", "string", "The scancode of the key that has been pressed, without modifiers applied."},
+		{"TimeHeld", "number", "The time that this key has been held down in milliseconds. Can be 0 if input latency fluctuates."},
+		{"WasOverridden", "boolean", "Whether or not the key press corresponding to this release was overridden."}
+	});
 
 const std::shared_ptr<Hook<>> OnMouseMoved = Hook<>::Factory("On Mouse Moved",
 	"Invoked whenever the mouse is moved.",
@@ -85,6 +139,16 @@ const std::shared_ptr<Hook<ShipSourceConditions>> OnAfterburnerStart = Hook<Ship
 const std::shared_ptr<Hook<ShipSourceConditions>> OnAfterburnerEnd = Hook<ShipSourceConditions>::Factory("On Afterburner Stop",
 	"Invoked whenever a ship stops using its afterburners",
 	{ { "Ship", "ship", "The ship which had been using its afterburners" } });
+
+const std::shared_ptr<Hook<>> OnSupportRearmStarted = Hook<>::Factory("On Support Rearm Started",
+	"Invoked when a support ship begins actively rearming/repairing a target ship.",
+	{ { "Support Ship", "ship", "The support ship performing the service." },
+	  { "Target Ship", "ship", "The ship being serviced by the support ship." } });
+
+const std::shared_ptr<Hook<>> OnSupportRearmFinished = Hook<>::Factory("On Support Rearm Finished",
+	"Invoked when a support ship finishes rearming/repairing a target ship.",
+	{ { "Support Ship", "ship", "The support ship that performed the service." },
+	  { "Target Ship", "ship", "The ship that was serviced." } });
 
 const std::shared_ptr<Hook<ShipSourceConditions>> OnWaypointsDone = Hook<ShipSourceConditions>::Factory("On Waypoints Done",
 	"Invoked whenever a ship stops using its afterburners",
@@ -119,6 +183,24 @@ const std::shared_ptr<OverridableHook<CollisionConditions>> OnShipCollision = Ov
 		{"Asteroid", "object", "The asteroid object with which the ship collided (only set for asteroid collisions)"},
 		{"ShipB", "ship", "For ship-on-ship collisions, the same as \"Object\" (only set for ship-on-ship collisions)"},
 		{"ShipBSubmodel", "submodel", "For ship-on-ship collisions, the submodel of \"ShipB\" involved in the collision, if \"ShipB\" was the heavier object"},
+		{"Prop", "prop", "The prop object with which the ship collided (only set for prop collisions)."},
+		{"PropSubmodel", "submodel", "The submodel of \"Prop\" involved in the collision."},
+		{"Weapon", "weapon", "The weapon object with which the ship collided (only set for weapon collisions)"},
+		{"Beam", "weapon", "The beam object with which the ship collided (only set for beam collisions)"}});
+
+const std::shared_ptr<OverridableHook<CollisionConditions>> OnPropCollision = OverridableHook<CollisionConditions>::Factory("On Prop Collision",
+	"Invoked when a prop collides with another object. Note: When two props collide this will be called twice, once "
+	"with each prop as the \"Self\" parameter.",
+	{{"Self", "object", "The object the prop collided with."},
+		{"Object", "prop",
+			"The prop that collided with \"Self\". Provided for consistency with other collision hooks."},
+		{"Prop", "prop", "FFor prop-on-object collisions, the same as \"Object\"."},
+		{"Hitpos", "vector", "The world position where the collision was detected"},
+		{"PropSubmodel", "submodel", "The submodel of \"Prop\" involved in the collision, if \"Prop\" was the heavier object"},
+		{"Debris", "object", "The debris object with which the prop collided (only set for debris collisions)"},
+		{"Asteroid", "object", "The asteroid object with which the prop collided (only set for asteroid collisions)"},
+		{"Ship", "ship", "The ship object with which the prop collided (only set for ship collisions)"},
+		{"ShipSubmodel", "submodel", "The submodel of \"Ship\" involved in the collision, if \"Ship\" was the heavier object"},
 		{"Weapon", "weapon", "The weapon object with which the ship collided (only set for weapon collisions)"},
 		{"Beam", "weapon", "The beam object with which the ship collided (only set for beam collisions)"}});
 
@@ -135,6 +217,7 @@ const std::shared_ptr<OverridableHook<CollisionConditions>> OnWeaponCollision = 
 		{"Debris", "object", "The debris object with which the weapon collided (only set for debris collisions)"},
 		{"Asteroid", "object", "The asteroid object with which the weapon collided (only set for asteroid collisions)"},
 		{"Ship", "ship", "The ship object with which the weapon collided (only set for ship collisions)."},
+		{"Prop", "prop", "The prop object with which the weapon collided (only set for prop collisions)."},
 		{"WeaponB", "weapon", "For weapon on weapon collisions, the \"other\" weapon."},
 		{"Beam", "weapon", "The beam object with which the weapon collided (only set for beam collisions)"} });
 
@@ -149,6 +232,7 @@ const std::shared_ptr<OverridableHook<CollisionConditions>> OnDebrisCollision = 
 		{"Hitpos", "vector", "The world position where the collision was detected"},
 		{"Asteroid", "object", "The asteroid object with which the debris collided (only set for asteroid collisions)"},
 		{"Ship", "ship", "The ship object with which the debris collided (only set for ship collisions)."},
+		{"Prop", "prop", "The prop object with which the debris collided (only set for prop collisions)."},
 		{"Weapon", "weapon", "The weapon object with which the debris collided (only set for weapon collisions)"},
 		{"Beam", "weapon", "The beam object with which the debris collided (only set for beam collisions)"} });
 
@@ -163,6 +247,7 @@ const std::shared_ptr<OverridableHook<CollisionConditions>> OnAsteroidCollision 
 		{"Hitpos", "vector", "The world position where the collision was detected"},
 		{"Debris", "object", "The debris object with which the asteroid collided (only set for debris collisions)"},
 		{"Ship", "ship", "The ship object with which the asteroid collided (only set for ship collisions)"},
+		{"Prop", "prop", "The prop object with which the asteroid collided (only set for prop collisions)."},
 		{"Weapon", "weapon", "The weapon object with which the asteroid collided (only set for weapon collisions)"},
 		{"Beam", "weapon", "The beam object with which the asteroid collided (only set for beam collisions)"} });
 
@@ -177,6 +262,7 @@ const std::shared_ptr<OverridableHook<CollisionConditions>> OnBeamCollision = Ov
 		{"Hitpos", "vector", "The world position where the collision was detected"},
 		{"Debris", "object", "The debris object with which the beam collided (only set for debris collisions)"},
 		{"Ship", "ship", "The ship object with which the beam collided (only set for ship collisions)"},
+		{"Prop", "prop", "The prop object with which the beam collided (only set for prop collisions)."},
 		{"Asteroid", "object", "The asteroid object with which the beam collided (only set for asteroid collisions)"},
 		{"Weapon", "weapon", "The weapon object with which the beam collided (only set for weapon collisions)"}});
 
@@ -221,6 +307,14 @@ const std::shared_ptr<Hook<WeaponDeathConditions>> OnMissileDeath = Hook<WeaponD
 		{"Object", "object", "The object that the weapon hit - a ship, asteroid, or piece of debris.  Always set but could be invalid if there is no other object.  If this missile was destroyed by another weapon, the 'other object' will be invalid but the DestroyedByWeapon flag will be set."},
 	});
 
+const std::shared_ptr<OverridableHook<WeaponProximityTriggeredConditions>> OnWeaponProximityTriggered = OverridableHook<WeaponProximityTriggeredConditions>::Factory(
+	"On Weapon Proximity Triggered", "Called when a ship passes a weapon's proximity checks. The weapon may then detonate immediately or, if it is a mine with a chase duration, enter chase mode.",
+	{
+		{"Weapon", "weapon", "The weapon that was triggered."},
+		{"Ship", "object", "The ship whose proximity triggered the weapon."},
+		{"Position", "vector", "The world coordinates of the weapon at the time of triggering."},
+	});
+
 const std::shared_ptr<Hook<>> OnBeamDeath = Hook<>::Factory(
 	"On Beam Death", "Called when a beam has been removed from the mission (whether by finishing firing, destruction of turret, etc.).",
 	{
@@ -258,8 +352,8 @@ const std::shared_ptr<Hook<ShipDepartConditions>> OnShipDepart = Hook<ShipDepart
 	"Invoked when a ship departs the mission without being destroyed.",
 	{
 		{"Ship", "ship", "The ship departing the mission"},
-		{"JumpNode", "string", "The name of the jump node the ship jumped out of. Can be nil."},
-		{"Method", "ship", "The name of the method the ship used to depart. One of: 'SHIP_DEPARTED', 'SHIP_DEPARTED_WARP', 'SHIP_DEPARTED_BAY', 'SHIP_VANISHED', 'SHIP_DEPARTED_REDALERT'."},
+		{"JumpNode", "string", "The name of the jump node the ship was in when it departed. Can be nil."},
+		{"Method", "string", "The name of the method the ship used to depart. One of: 'SHIP_DEPARTED', 'SHIP_DEPARTED_WARP', 'SHIP_DEPARTED_BAY', 'SHIP_VANISHED', 'SHIP_DEPARTED_REDALERT'."},
 	});
 
 const std::shared_ptr<Hook<WeaponDeathConditions>> OnWeaponDelete = Hook<WeaponDeathConditions>::Factory("On Weapon Delete",
@@ -350,6 +444,18 @@ const std::shared_ptr<OverridableHook<>> OnHudCommMenuOpened = OverridableHook<>
 		{"Player", "object", "The player object."}
 	});
 
+const std::shared_ptr<OverridableHook<CommOrderConditions>> OnHudCommOrderIssued = OverridableHook<CommOrderConditions>::Factory(
+	"On HUD Comm Order Issued",
+	"Invoked when the player issues an order through the squad message menu.",
+	{
+		{"Sender", "ship", "The ship that sent the order. Usually the player."},
+		{"Recipient", "oswpt", "The recipient of the order."},
+		{"Target", "ship", "The target if the order, if any. Usually the Player's current target."},
+		{"Subsystem", "subsystem", "The target subsystem, if any. Usually the Player's current target."},
+		{"Order", "enumeration", "The order issued. Will be one of the SQUAD_MESSAGE_* enumerations."},
+		{"Name", "string", "The name of the order as it appears in the squad message menu. Useful for LuaAI orders."}
+	});
+
 const std::shared_ptr<OverridableHook<>> OnHudCommMenuClosed = OverridableHook<>::Factory("On HUD Comm Menu Closed",
 	"Invoked when the HUD comm menu, or squad message menu, is hidden.",
 	{
@@ -362,7 +468,7 @@ const std::shared_ptr<OverridableHook<ObjectDrawConditions>> OnHudDraw = Overrid
 		{"Self", "object", "The object from which the scene is viewed."},
 		{"Player", "object", "The player object."} 
 	},
-	tl::nullopt,
+	std::nullopt,
 	CHA_HUDDRAW);
 
 const std::shared_ptr<OverridableHook<ObjectDrawConditions>> OnObjectRender = OverridableHook<ObjectDrawConditions>::Factory("On Object Render",
@@ -374,7 +480,7 @@ const std::shared_ptr<OverridableHook<ObjectDrawConditions>> OnObjectRender = Ov
 const std::shared_ptr<Hook<>> OnSimulation = Hook<>::Factory("On Simulation",
 	"Invoked every time that FSO processes physics and AI.",
 	{},
-	tl::nullopt,
+	std::nullopt,
 	CHA_SIMULATION);
 
 const std::shared_ptr<OverridableHook<>> OnDialogInit = OverridableHook<>::Factory("On Dialog Init",
@@ -401,7 +507,8 @@ const std::shared_ptr<OverridableHook<>> OnDialogFrame = OverridableHook<>::Fact
 	{
 		{"Submit", "function(number | string | nil result) -> nil", "A callback function that should be called if the popup resolves. Should be string only if it is an input popup. Pass nil to abort."},
 		{"IsDeathPopup", "boolean", "True if this popup is an in-mission death popup and should be styled as such."},
-		{"Freeze", "boolean", "If not nil and true, the popup should not process any inputs but just render."}
+		{"Freeze", "boolean", "If not nil and true, the popup should not process any inputs but just render."},
+		{"Text", "string", "The dialog text as it may have been updated this frame"}
 	});
 
 const std::shared_ptr<Hook<>> OnDialogClose = Hook<>::Factory("On Dialog Close",
@@ -414,6 +521,15 @@ const std::shared_ptr<Hook<>> OnCheat = Hook<>::Factory("On Cheat",
 	"Called when a cheat is used",
 	{
 		{ "Cheat", "string", "The cheat code the user typed" },
+	});
+
+const std::shared_ptr<OverridableHook<>> OnMissionGoalStatusChanged = scripting::OverridableHook<>::Factory(
+	"On Mission Goal Status Changed", "Called when a goal is marked as failed or completed.",
+	{
+		{"Name", "string", "The name of the goal."},
+		{"Description", "string", "The description of the goal."},
+		{"Type", "number", "The goal type. 1 for Primary, 2 for secondary, 3 for bonus."},
+		{"State", "boolean", "True if the goal was completed, false if it was failed."},
 	});
 
 const std::shared_ptr<Hook<>> OnMissionAboutToEndHook = Hook<>::Factory("On Mission About To End",
@@ -443,6 +559,22 @@ const std::shared_ptr<Hook<>> OnCameraSetUpHook = Hook<>::Factory("On Camera Set
 		{"Camera", "camera", "The camera about to be used for rendering."},
 	});
 
+const std::shared_ptr<Hook<ShipDamageConditions>> OnShipDamage = Hook<ShipDamageConditions>::Factory(
+	"On Ship Damage", "Called after damage is applied to a ship; lethal hits run before the On Ship Death Started hook.  "
+		"Only called where damage is applied: in single player and on a multiplayer server, not on multiplayer clients.",
+	{
+		{"Target", "ship", "The ship that took the damage."},
+		{"Source", "object", "The weapon, beam, shockwave, or other object that caused the damage. Could be nil."},
+		{"Attacker", "object", "The source ship or parent object, if available."},
+		{"SourceKind", "string", "NON_BEAM_WEAPON, BEAM, SHOCKWAVE, COLLISION, EXPLOSION, WASH, SELF (the ship damaged itself, such as a self-destruct), or OTHER."},
+		{"DamageType", "string", "The damage type, or UNKNOWN if none is defined."},
+		{"ShieldDamage", "number", "Actual total shield strength removed by this damage application."},
+		{"HullDamage", "number", "Actual hull strength removed, clamped to the target's remaining hull."},
+		{"SubsystemDamage", "table", "Maps each subsystem's CanonicalName to the strength it lost in this damage application. Only subsystems that lost strength are listed, in no particular order."},
+		{"Quadrant", "number", "Shield quadrant hit, or -1 when no single quadrant applies."},
+		{"LethalHit", "boolean", "Whether this hit reduced positive hull strength to zero or below."},
+	});
+
 // ========== FRED HOOKS ==========
 
 const std::shared_ptr<Hook<>> FredOnMissionLoad = Hook<>::Factory("FRED On Mission Load",
@@ -458,7 +590,7 @@ const std::shared_ptr<Hook<>> FredOnMissionSpecsSave = Hook<>::Factory("FRED On 
 const std::shared_ptr<OverridableHook<>> OnSplashScreen = OverridableHook<>::Factory("On Splash Screen",
 	"Will be called once when the splash screen shows for the first time.",
 	{},
-	HookDeprecationOptions(gameversion::version(23, 0), HookDeprecationOptions::DeprecationLevel::LEVEL_WARN, HookDeprecationOptions::DeprecationLevel::LEVEL_ERROR),
+	HookDeprecationOptions(gameversion::version(23, 2), HookDeprecationOptions::DeprecationLevel::LEVEL_WARN, HookDeprecationOptions::DeprecationLevel::LEVEL_ERROR),
 	CHA_SPLASHSCREEN);
 
 const std::shared_ptr<OverridableHook<ObjectDeathConditions>> OnDeath = OverridableHook<ObjectDeathConditions>::Factory("On Death",
@@ -471,7 +603,7 @@ const std::shared_ptr<OverridableHook<ObjectDeathConditions>> OnDeath = Overrida
 			"vector",
 			"The position of the hit that caused the death (only set for ships and only if available)"},
 	},
-	HookDeprecationOptions(gameversion::version(23, 0)));
+	HookDeprecationOptions(gameversion::version(23, 2)));
 
 } // namespace hooks
 } // namespace scripting

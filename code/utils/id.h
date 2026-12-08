@@ -29,10 +29,10 @@ public:
 	typedef Tag tag_type;
 	typedef Impl impl_type;
 
-	static ID invalid() { return ID(); }
+	static constexpr ID invalid() { return ID(); }
 
 	// Defaults to ID::invalid()
-	ID() : m_val(default_value) { }
+	constexpr ID() : m_val(default_value) { }
 
 	// Explicit constructor:
 	explicit ID(Impl val) : m_val(val) { }
@@ -41,6 +41,11 @@ public:
 
 	friend bool operator==(ID a, ID b) { return a.m_val == b.m_val; }
 	friend bool operator!=(ID a, ID b) { return a.m_val != b.m_val; }
+	friend bool operator< (ID a, ID b) { return a.m_val < b.m_val; }
+	friend bool operator<=(ID a, ID b) { return a.m_val <= b.m_val; }
+	friend bool operator> (ID a, ID b) { return a.m_val > b.m_val; }
+	friend bool operator>=(ID a, ID b) { return a.m_val >= b.m_val; }
+
 	friend std::ostream& operator<< (std::ostream& stream, const ID& id) {
 		stream << id.value();
 		return stream;
@@ -50,6 +55,15 @@ public:
 
 protected:
 	Impl m_val;
+};
+
+struct ID_Hash
+{
+	template <class Tag, class Impl, Impl default_value>
+	size_t operator()(const ID<Tag, Impl, default_value> &id) const
+	{
+		return std::hash<Impl>{}(id.value());
+	}
 };
 
 }

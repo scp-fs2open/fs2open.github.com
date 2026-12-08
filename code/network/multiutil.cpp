@@ -63,11 +63,13 @@
 #include "network/multiteamselect.h"
 #include "network/multiui.h"
 #include "network/multi_kick.h"
+#include "network/multi_lua.h"
 #include "network/multi_data.h"
 #include "network/multi_voice.h"
 #include "network/multi_team.h"
 #include "network/multi_respawn.h"
 #include "network/multi_ingame.h"
+#include "network/multi_obj.h"
 #include "network/multi_observer.h"
 #include "network/multi_pinfo.h"
 #include "network/multi_endgame.h"
@@ -522,7 +524,7 @@ int find_player_socket(PSNET_SOCKET_RELIABLE sock)
 
 // multi_find_player_by_object returns a player num (reference by Net_players[x]) when given a object *.
 // used to find netplayers in game when only the object is known
-int multi_find_player_by_object( object *objp )
+int multi_find_player_by_object( const object *objp )
 {
 	int i, objnum;
 
@@ -893,6 +895,8 @@ void delete_player(int player_num,int kicked_reason)
 	ml_printf(NOX("Deleting player %s"), Net_players[player_num].m_player->callsign);
 	
 	psnet_rel_close_socket(Net_players[player_num].reliable_socket);					// close out the reliable socket
+
+	multi_lua_forget_player(Net_players[player_num].player_id);
 
 	// if this guy was ingame joining, the remove my netgame flag so others may join
 	if ( Net_players[player_num].flags & NETINFO_FLAG_INGAME_JOIN ) {
@@ -1270,16 +1274,29 @@ void multi_maybe_send_ship_status()
 	}
 }
 
-int multi_find_player_by_callsign(const char *callsign)
+std::pair<int, int> multi_find_player_by_callsign(const char *callsign, bool requires_ship)
 {
 	int idx;
 	for(idx=0;idx<MAX_PLAYERS;idx++){
+		// the standalone's own player is named "server", and a pilot can have that callsign too
+		if (MULTI_STANDALONE(Net_players[idx])) {
+			continue;
+		}
+
 		if(MULTI_CONNECTED(Net_players[idx]) && (strcmp(callsign,Net_players[idx].m_player->callsign)==0)){
-			return idx;
+			if (!requires_ship) {
+				return {idx, -1};
+			}
+
+			// two pilots can share a callsign, so skip a match that has no ship
+			const int shipnum = multi_get_player_ship(idx);
+			if (shipnum >= 0) {
+				return {idx, shipnum};
+			}
 		}
 	}
 
-	return -1;
+	return {-1, -1};
 }
 
 // if Game_current_mission_filename is a builtin multiplayer mission
@@ -2407,7 +2424,7 @@ void multi_process_valid_join_request(join_request *jr, net_addr *who_from, int 
 		}
 
 		// set his reliable connect time
-		Net_players[net_player_num].s_info.reliable_connect_time = (int) time(nullptr);
+		Net_players[net_player_num].s_info.reliable_connect_time = time(nullptr);
 
 		// send the accept packet here
 		send_accept_packet(net_player_num, (Net_players[net_player_num].flags & NETINFO_FLAG_INGAME_JOIN) ? ACCEPT_OBSERVER | ACCEPT_INGAME : ACCEPT_OBSERVER);
@@ -2457,7 +2474,7 @@ void multi_process_valid_join_request(join_request *jr, net_addr *who_from, int 
 		}		
 
 		// set his reliable connect time
-		Net_players[net_player_num].s_info.reliable_connect_time = (int) time(nullptr);
+		Net_players[net_player_num].s_info.reliable_connect_time = time(nullptr);
 
 		// if he's joining as a host (on the standalone)
 		if(Net_players[net_player_num].flags & NETINFO_FLAG_GAME_HOST){
@@ -2541,6 +2558,9 @@ void multi_process_valid_join_request(join_request *jr, net_addr *who_from, int 
 
 	// notify datarate
 	multi_rate_reset(net_player_num);
+
+	// otherwise a player joining mid-mission inherits what was sent to the slot's last player and misses updates
+	multi_oo_reset_player_records(net_player_num);
 }
 
 // if a player is trying to join a restricted game, evaluate the keypress (accept or not, etc)
@@ -2936,11 +2956,7 @@ int multi_get_connection_speed()
 	int cspeed;
 	const char *connection_speed;
 
-#ifdef _WIN32	
-	connection_speed = os_config_read_string(nullptr, "ConnectionSpeed", "");	
-#else
 	connection_speed = os_config_read_string(nullptr, "ConnectionSpeed", "Fast");
-#endif
 
 	if ( !stricmp(connection_speed, NOX("Slow")) ) {
 		cspeed = CONNECTION_SPEED_288;
@@ -2952,8 +2968,10 @@ int multi_get_connection_speed()
 		cspeed = CONNECTION_SPEED_CABLE;
 	} else if ( !stricmp(connection_speed, NOX("Fast")) ) {
 		cspeed = CONNECTION_SPEED_T1;
+	} else if (!stricmp(connection_speed, NOX("None"))) {
+		cspeed = CONNECTION_SPEED_T1;	// default to Fast, per the os_config_read_string() call; per #define in multi.h, None doesn't really mean anything
 	} else {
-		cspeed = CONNECTION_SPEED_NONE;
+		cspeed = CONNECTION_SPEED_NONE;	// this will now no longer be returned unless the connection speed string is invalid
 	}
 
 	return cspeed;
@@ -2998,7 +3016,7 @@ void multi_update_valid_missions()
 	}
 	
 	// attempt to open the valid mission config file
-	in = cfopen(MULTI_VALID_MISSION_FILE, "rt", CFILE_NORMAL, CF_TYPE_DATA);
+	in = cfopen(MULTI_VALID_MISSION_FILE, "rt", CF_TYPE_DATA);
 
 	if (in != nullptr) {
 		// read in all listed missions
@@ -3071,7 +3089,7 @@ void multi_update_valid_missions()
 	}
 
 	// now rewrite the outfile with the new mission info
-	in = cfopen(MULTI_VALID_MISSION_FILE, "wt", CFILE_NORMAL, CF_TYPE_DATA);
+	in = cfopen(MULTI_VALID_MISSION_FILE, "wt", CF_TYPE_DATA);
 	if(in == nullptr){
 		// if we're a standalone, kill the validate dialog
 		if(Game_mode & GM_STANDALONE_SERVER){
@@ -3312,7 +3330,7 @@ void bitbuffer_put( bitbuffer *bitbuf, uint data, int bit_count )
 {
 	uint mask;
 
-	mask = 1L << ( bit_count - 1 );
+	mask = 1U << ( bit_count - 1 );
 	while ( mask != 0) {
 		if ( mask & data )	{
 			bitbuf->rack |= bitbuf->mask;
@@ -3332,7 +3350,7 @@ uint bitbuffer_get_unsigned( bitbuffer *bitbuf, int bit_count )
 	uint local_mask;
 	uint return_value;
 
-	local_mask = 1L << ( bit_count - 1 );
+	local_mask = 1U << ( bit_count - 1 );
 	return_value = 0;
 
 	while ( local_mask != 0)	{
@@ -3357,7 +3375,7 @@ int bitbuffer_get_signed( bitbuffer *bitbuf, int bit_count )
 	uint local_mask;
 	uint return_value;
 
-	local_mask = 1L << ( bit_count - 1 );
+	local_mask = 1U << ( bit_count - 1 );
 	return_value = 0;
 	while ( local_mask != 0)	{
 		if ( bitbuf->mask == 0x80 ) {
@@ -3492,9 +3510,10 @@ int multi_pack_unpack_vel( int write, ubyte *data, matrix *orient, physics_info 
 		a = fl2i(round(r * 16.0f)); 
 		b = fl2i(round(u * 16.0f));
 		c = fl2i(round(f * 32.0f));
-		CAP(a,-2048,2047);
-		CAP(b,-2048,2047);
-		CAP(c,-4096,4095);
+		// the full range of the 13 and 14 bit fields, about 256 m/s each way
+		CAP(a,-4096,4095);
+		CAP(b,-4096,4095);
+		CAP(c,-8192,8191);
 		bitbuffer_put( &buf, (uint)a, 13 );
 		bitbuffer_put( &buf, (uint)b, 13 );
 		bitbuffer_put( &buf, (uint)c, 14 );
@@ -3627,9 +3646,9 @@ int multi_pack_unpack_desired_vel_and_desired_rotvel( int write, bool full_physi
 			a = bitbuffer_get_signed(&buf,5);
 			b = bitbuffer_get_signed(&buf,5);
 			c = bitbuffer_get_signed(&buf,5);
-			pi->rotvel.xyz.x = pi->max_rotvel.xyz.x * i2fl(a)/15.0f;
-			pi->rotvel.xyz.y = pi->max_rotvel.xyz.y * i2fl(b)/15.0f;
-			pi->rotvel.xyz.z = pi->max_rotvel.xyz.z * i2fl(c)/15.0f;
+			pi->desired_rotvel.xyz.x = pi->max_rotvel.xyz.x * i2fl(a)/15.0f;
+			pi->desired_rotvel.xyz.y = pi->max_rotvel.xyz.y * i2fl(b)/15.0f;
+			pi->desired_rotvel.xyz.z = pi->max_rotvel.xyz.z * i2fl(c)/15.0f;
 
 		}
 
@@ -4104,3 +4123,13 @@ void multi_send_anti_timeout_ping()
 #ifdef _MSC_VER
 #pragma optimize("", on)
 #endif
+
+ship_subsys* multi_get_indexed_subsys(ship* shipp, int index)
+{
+	if (index < 0 || index >= ship_get_num_subsys(shipp)) {
+		nprintf(("Network", "Ship %s (%s) has %d subsystems, but a packet named subsystem %d\n", shipp->ship_name, Ship_info[shipp->ship_info_index].name, ship_get_num_subsys(shipp), index));
+		return nullptr;
+	}
+
+	return ship_get_indexed_subsys(shipp, index);
+}

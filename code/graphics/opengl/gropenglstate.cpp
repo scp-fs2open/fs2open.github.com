@@ -12,6 +12,9 @@
 #include "graphics/material.h"
 #include "gropenglstate.h"
 #include "math/vecmat.h"
+#ifdef USE_OPENGL_ES
+#include "es_compatibility.h"
+#endif
 
 extern GLfloat GL_max_anisotropy;
 
@@ -34,6 +37,7 @@ void opengl_texture_state::init(GLuint n_units)
 
 	for (unsigned int unit = 0; unit < num_texture_units; unit++) {
 		units[unit].enabled = GL_FALSE;
+		units[unit].bound_sampler = 0;
 
 		default_values(unit);
 
@@ -90,17 +94,20 @@ void opengl_texture_state::Enable(GLuint tex_id)
 		return;
 	}
 
-	if (units[active_texture_unit].texture_id != tex_id) {
-		glBindTexture(units[active_texture_unit].texture_target, tex_id);
-		units[active_texture_unit].texture_id = tex_id;
-	}
+	glBindTexture(units[active_texture_unit].texture_target, tex_id);
+	units[active_texture_unit].texture_id = tex_id;
+
+	// A sampler that an earlier bind set belongs to the earlier texture. No GL call when
+	// the unit has no sampler.
+	BindSampler(active_texture_unit, 0);
 }
 
-void opengl_texture_state::Enable(GLuint unit, GLenum tex_target, GLuint tex_id) {
+void opengl_texture_state::Enable(GLuint unit, GLenum tex_target, GLuint tex_id, GLuint sampler) {
 	Assertion(unit < num_texture_units, "Invalid texture unit value!");
 
-	if (units[unit].texture_target == tex_target && units[unit].texture_id == tex_id) {
-		// The texture unit already uses this texture. There is no need to change it
+	if (units[unit].texture_target == tex_target && units[unit].texture_id == tex_id
+		&& units[unit].bound_sampler == sampler) {
+		// The texture unit already uses this texture and sampler. There is no need to change it
 		return;
 	}
 
@@ -108,6 +115,19 @@ void opengl_texture_state::Enable(GLuint unit, GLenum tex_target, GLuint tex_id)
 	SetActiveUnit(unit);
 	SetTarget(tex_target);
 	Enable(tex_id);
+	BindSampler(unit, sampler);
+}
+
+void opengl_texture_state::BindSampler(GLuint unit, GLuint sampler)
+{
+	Assertion(unit < num_texture_units, "Invalid texture unit value!");
+
+	if (units[unit].bound_sampler == sampler) {
+		return;
+	}
+
+	glBindSampler(unit, sampler);
+	units[unit].bound_sampler = sampler;
 }
 
 void opengl_texture_state::Delete(GLuint tex_id)
@@ -125,6 +145,7 @@ void opengl_texture_state::Delete(GLuint tex_id)
 
 			glBindTexture(units[i].texture_target, 0);
 			units[i].texture_id = 0;
+			BindSampler(i, 0);
 
 			default_values(i, units[i].texture_target);
 
@@ -183,6 +204,7 @@ void opengl_state::init()
 	glBlendFunc(GL_ONE, GL_ZERO);
 	blendfunc_Value.first = GL_ONE;
 	blendfunc_Value.second = GL_ZERO;
+	blendfunc_alpha_Value = blendfunc_Value;
 	buffer_blendfunc_Value.fill(blendfunc_Value);
 
 	glDepthFunc(GL_LESS);
@@ -193,7 +215,7 @@ void opengl_state::init()
 	current_program = 0;
 	glUseProgram(0);
 
-	current_framebuffer = 0;
+	current_framebuffer = {0, 0};
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
 	framebuffer_stack.clear();
@@ -357,6 +379,13 @@ GLboolean opengl_state::ClipDistance(GLint num, bool state)
 
 	GLboolean save_state = clipdistance_Status[num];
 
+#ifdef USE_OPENGL_ES
+	if (!GLAD_GL_EXT_clip_cull_distance) {
+		clipdistance_Status[num] = state;
+		return save_state;
+	}
+#endif
+
 	if (state != clipdistance_Status[num]) {
 		if (state) {
 			glEnable(GL_CLIP_DISTANCE0+num);
@@ -405,14 +434,28 @@ bvec4 opengl_state::ColorMask(bool red, bool green, bool blue, bool alpha)
 
 void opengl_state::BlendFunc(GLenum s_val, GLenum d_val)
 {
-	if (s_val != blendfunc_Value.first || d_val != blendfunc_Value.second) {
-		glBlendFunc(s_val, d_val);
-		blendfunc_Value.first = s_val;
-		blendfunc_Value.second = d_val;
+	BlendFuncSeparate(s_val, d_val, s_val, d_val);
+}
 
-		// This has set all the buffer blend modes as well
-		buffer_blendfunc_Value.fill(blendfunc_Value);
+void opengl_state::BlendFuncSeparate(GLenum s_val, GLenum d_val, GLenum s_alpha, GLenum d_alpha)
+{
+	const std::pair<GLenum, GLenum> rgb_factors(s_val, d_val), alpha_factors(s_alpha, d_alpha);
+	if (rgb_factors == blendfunc_Value && alpha_factors == blendfunc_alpha_Value) {
+		return;
 	}
+
+	if (rgb_factors == alpha_factors) {
+		glBlendFunc(s_val, d_val);
+		// This has set all the buffer blend modes as well
+		buffer_blendfunc_Value.fill(rgb_factors);
+	} else {
+		glBlendFuncSeparate(s_val, d_val, s_alpha, d_alpha);
+		// The buffer cache only tracks color factors, so it cannot represent this state
+		buffer_blendfunc_Value.fill({GL_INVALID_ENUM, GL_INVALID_ENUM});
+	}
+
+	blendfunc_Value = rgb_factors;
+	blendfunc_alpha_Value = alpha_factors;
 }
 void opengl_state::BlendFunci(int buffer, GLenum s_val, GLenum d_val) {
 	Assertion(GLAD_GL_ARB_draw_buffers_blend != 0, "Buffer blend modes are not supported by this OpenGL implementation!");
@@ -436,36 +479,57 @@ void opengl_state::BlendFunci(int buffer, GLenum s_val, GLenum d_val) {
 
 void opengl_state::SetAlphaBlendMode(gr_alpha_blend ab)
 {
+	GLenum s_val, d_val;
 	switch (ab) {
 		case ALPHA_BLEND_ALPHA_BLEND_ALPHA:
-			GL_state.BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+			s_val = GL_SRC_ALPHA;
+			d_val = GL_ONE_MINUS_SRC_ALPHA;
 			break;
 
 		case ALPHA_BLEND_NONE:
-			GL_state.BlendFunc(GL_ONE, GL_ZERO);
+			s_val = GL_ONE;
+			d_val = GL_ZERO;
 			break;
 
 		case ALPHA_BLEND_ADDITIVE:
-			GL_state.BlendFunc(GL_ONE, GL_ONE);
+			s_val = GL_ONE;
+			d_val = GL_ONE;
 			break;
 
 		case ALPHA_BLEND_ALPHA_ADDITIVE:
-			GL_state.BlendFunc(GL_SRC_ALPHA, GL_ONE);
+			s_val = GL_SRC_ALPHA;
+			d_val = GL_ONE;
 			break;
 
 		case ALPHA_BLEND_ALPHA_BLEND_SRC_COLOR:
-			GL_state.BlendFunc(/*GL_SRC_COLOR*/GL_SRC_ALPHA, GL_ONE_MINUS_SRC_COLOR);
+			s_val = /*GL_SRC_COLOR*/GL_SRC_ALPHA;
+			d_val = GL_ONE_MINUS_SRC_COLOR;
 			break;
 
 		case ALPHA_BLEND_PREMULTIPLIED:
-			GL_state.BlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+			s_val = GL_ONE;
+			d_val = GL_ONE_MINUS_SRC_ALPHA;
 			break;
 
 		default:
-			break;
+			GL_state.Blend(GL_TRUE);
+			return;
+	}
+
+	if (!coverage_alpha) {
+		GL_state.BlendFunc(s_val, d_val);
+	} else if (ab == ALPHA_BLEND_ADDITIVE || ab == ALPHA_BLEND_ALPHA_ADDITIVE) {
+		GL_state.BlendFuncSeparate(s_val, d_val, GL_ZERO, GL_ONE);
+	} else {
+		GL_state.BlendFuncSeparate(s_val, d_val, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 	}
 
 	GL_state.Blend( (ab == ALPHA_BLEND_NONE) ? GL_FALSE : GL_TRUE );
+}
+
+void opengl_state::SetCoverageAlpha(bool enable)
+{
+	coverage_alpha = enable;
 }
 
 void opengl_state::SetAlphaBlendModei(int buffer, gr_alpha_blend ab)
@@ -552,22 +616,56 @@ bool opengl_state::IsCurrentProgram(GLuint program) {
 	return current_program == program;
 }
 void opengl_state::BindFrameBuffer(GLuint name, GLenum mode) {
-	if (current_framebuffer != name) {
-		glBindFramebuffer(mode, name);
-		current_framebuffer = name;
+	switch(mode) {
+		case GL_FRAMEBUFFER:
+			if (current_framebuffer.first != current_framebuffer.second || current_framebuffer.first != name) {
+				glBindFramebuffer(mode, name);
+				current_framebuffer = {name, name};
+			}
+			break;
+		case GL_READ_FRAMEBUFFER:
+			if (current_framebuffer.first != name) {
+				glBindFramebuffer(mode, name);
+				current_framebuffer.first = name;
+			}
+			break;
+		case GL_DRAW_FRAMEBUFFER:
+			if (current_framebuffer.second != name) {
+				glBindFramebuffer(mode, name);
+				current_framebuffer.second = name;
+			}
+			break;
+		default:
+			UNREACHABLE("Invalid BindFrameBuffer mode %d!", mode);
+	}
+}
+void opengl_state::BindFrameBufferBoth(GLuint read, GLuint draw) {
+	if (read != current_framebuffer.first) {
+		glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
+		current_framebuffer.first = read;
+	}
+	if (draw != current_framebuffer.second) {
+		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw);
+		current_framebuffer.second = draw;
 	}
 }
 void opengl_state::PushFramebufferState() {
 	framebuffer_stack.push_back(current_framebuffer);
 }
 void opengl_state::PopFramebufferState() {
-	Assertion(framebuffer_stack.size() > 0, "Tried to pop the framebuffer state stack while it was empty!");
+	Assertion(!framebuffer_stack.empty(), "Tried to pop the framebuffer state stack while it was empty!");
 
-	auto restoreBuffer = framebuffer_stack.back();
+	auto [restoreBufferRead, restoreBufferDraw] = framebuffer_stack.back();
 	framebuffer_stack.pop_back();
 
-	BindFrameBuffer(restoreBuffer);
+	BindFrameBufferBoth(restoreBufferRead, restoreBufferDraw);
 }
+
+bool opengl_state::ValidForFlip() const {
+	//Check everything that may put the state into an invalid state for rendering
+	return framebuffer_stack.empty() && current_framebuffer.first == 0 && current_framebuffer.second == 0;
+}
+
 void opengl_state::BindVertexArray(GLuint vao) {
 	if (current_vao == vao) {
 		return;

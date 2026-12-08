@@ -11,7 +11,10 @@
 
 #include "asteroid/asteroid.h"
 #include "cmdline/cmdline.h"
+#include "decals/decals.h"
 #include "gamesequence/gamesequence.h"
+#include "globalincs/systemvars.h"
+#include "math/floating.h"
 #include "graphics/light.h"
 #include "graphics/matrix.h"
 #include "graphics/shadows.h"
@@ -20,11 +23,14 @@
 #include "io/timer.h"
 #include "jumpnode/jumpnode.h"
 #include "lighting/lighting.h"
+#include "lighting/lighting_profiles.h"
 #include "math/staticrand.h"
 #include "missionui/missionscreencommon.h"
 #include "mod_table/mod_table.h"
 #include "nebula/neb.h"
 #include "particle/particle.h"
+#include "prop/prop.h"
+#include "parse/encrypt.h"
 #include "render/3dinternal.h"
 #include "render/batching.h"
 #include "ship/ship.h"
@@ -38,20 +44,116 @@
 extern int Model_texturing;
 extern int Model_polys;
 extern int tiling;
-extern float model_radius;
-
-extern const int MAX_ARC_SEGMENT_POINTS;
-extern int Num_arc_segment_points;
-extern vec3d Arc_segment_points[];
 
 extern bool Scene_framebuffer_in_frame;
 color Wireframe_color;
 
-extern void interp_render_arc_segment(const vec3d *v1, const vec3d *v2, int depth);
+int Lab_object_detail_level = -1; // Used to display the detail level in the lab
 
-int model_render_determine_elapsed_time(int objnum, uint flags);
+extern void interp_generate_arc_segment(SCP_vector<vec3d> &arc_segment_points, const vec3d *v1, const vec3d *v2, ubyte depth_limit, ubyte depth);
 
-model_batch_buffer TransformBufferHandler;
+int model_render_determine_elapsed_time(int objnum, uint64_t flags);
+
+SCP_unordered_map<cached_ui_render_instance_key, cached_ui_render_instance_entry, cached_ui_render_instance_key_hash> Cached_ui_render_instance_cache;
+int Ui_render_instance_cache_last_processed_framecount = -1;
+constexpr int UI_RENDER_INSTANCE_CACHE_UNUSED_FRAMES_GRACE = 5;
+
+size_t model_hash_subsystem_name_list_for_cache(const SCP_vector<SCP_string>& subsystem_names)
+{
+	if (subsystem_names.empty()) {
+		return 0;
+	}
+
+	SCP_vector<SCP_string> normalized_names;
+	normalized_names.reserve(subsystem_names.size());
+
+	for (const auto& name : subsystem_names) {
+		auto normalized = name;
+		SCP_tolower(normalized);
+		normalized_names.push_back(std::move(normalized));
+	}
+
+	std::sort(normalized_names.begin(), normalized_names.end());
+
+	size_t seed = 0;
+	
+	boost::hash_combine(seed, static_cast<uint32_t>(normalized_names.size()));
+	for (const auto& name : normalized_names) {
+		boost::hash_combine(seed, hash_fnv1a(name));
+	}
+
+	return seed;
+}
+
+// Returns TriStateBool::TRUE_ if a new instance was created, TriStateBool::FALSE_ if an existing instance was returned,
+// or TriStateBool::UNKNOWN_ if there was an error (and model_instance_out will be set to -1 in this case)
+TriStateBool model_get_cached_ui_render_instance(int model_num, int* model_instance_out, size_t instance_data_hash)
+{
+	Assertion(model_instance_out != nullptr, "model_instance_out must not be null!");
+	if (model_instance_out == nullptr) {
+		return TriStateBool::UNKNOWN_;
+	}
+
+	cached_ui_render_instance_key key;
+	key.model_num = model_num;
+	key.state_instance_id = gameseq_get_state_instance_id();
+	key.instance_data_hash = instance_data_hash;
+
+	auto& entry = Cached_ui_render_instance_cache[key];
+
+	auto created_new = false;
+
+	if (entry.model_instance < 0) {
+		entry.model_instance = model_create_instance(model_objnum_special::OBJNUM_NONE, model_num);
+		if (entry.model_instance < 0) {
+			Warning(LOCATION, "Failed to create cached UI render model instance for model id %d.", model_num);
+			Cached_ui_render_instance_cache.erase(key);
+			*model_instance_out = -1;
+			return TriStateBool::UNKNOWN_;
+		}
+		created_new = true;
+	}
+
+	entry.last_used_framecount = Framecount;
+	*model_instance_out = entry.model_instance;
+	return created_new ? TriStateBool::TRUE_ : TriStateBool::FALSE_;
+}
+
+void model_process_cached_ui_render_instances()
+{
+	if (Ui_render_instance_cache_last_processed_framecount == Framecount) {
+		return;
+	}
+
+	Ui_render_instance_cache_last_processed_framecount = Framecount;
+
+	for (auto it = Cached_ui_render_instance_cache.begin(); it != Cached_ui_render_instance_cache.end();) {
+		// This should never trigger but if it does it means something has gone very wrong with the cache management logic
+		Assertion(it->second.model_instance >= 0, "Corrupted UI render instance cache entry found");
+
+		if (it->second.model_instance < 0 || it->second.last_used_framecount < 0 ||
+			(Framecount - it->second.last_used_framecount) > UI_RENDER_INSTANCE_CACHE_UNUSED_FRAMES_GRACE) {
+			if (it->second.model_instance >= 0) {
+				model_delete_instance(it->second.model_instance);
+			}
+			it = Cached_ui_render_instance_cache.erase(it);
+		} else {
+			++it;
+		}
+	}
+}
+
+void model_clear_cached_ui_render_instances()
+{
+	for (auto& instance : Cached_ui_render_instance_cache) {
+		if (instance.second.model_instance >= 0) {
+			model_delete_instance(instance.second.model_instance);
+		}
+	}
+
+	Cached_ui_render_instance_cache.clear();
+	Ui_render_instance_cache_last_processed_framecount = -1;
+}
 
 model_render_params::model_render_params() :
 	Model_flags(MR_NORMAL),
@@ -59,13 +161,13 @@ model_render_params::model_render_params() :
 	Objnum(-1),
 	Detail_level_locked(-1),
 	Depth_scale(1500.0f),
+	Attached_model_draw_distance(-1.0f),
 	Warp_bitmap(-1),
 	Warp_alpha(-1.0f),
 	Xparent_alpha(1.0f),
 	Forced_bitmap(-1),
 	Insignia_bitmap(-1),
-	Replacement_textures(NULL),
-	Manage_replacement_textures(false),
+	Replacement_textures(nullptr),
 	Team_color_set(false),
 	Clip_plane_set(false),
 	Animated_effect(-1),
@@ -91,13 +193,7 @@ model_render_params::model_render_params() :
 	gr_init_color(&Color, 0, 0, 0);
 }
 
-model_render_params::~model_render_params() 
-{
-	if (Manage_replacement_textures)
-		vm_free(const_cast<int*>(Replacement_textures));
-}
-
-uint model_render_params::get_model_flags() const
+uint64_t model_render_params::get_model_flags() const
 {
 	return Model_flags; 
 }
@@ -118,8 +214,13 @@ int model_render_params::get_detail_level_lock() const
 }
 
 float model_render_params::get_depth_scale() const
-{ 
-	return Depth_scale; 
+{
+	return Depth_scale;
+}
+
+float model_render_params::get_attached_model_draw_distance() const
+{
+	return Attached_model_draw_distance;
 }
 
 int model_render_params::get_warp_bitmap() const
@@ -157,7 +258,7 @@ int model_render_params::get_insignia_bitmap() const
 	return Insignia_bitmap; 
 }
 
-const int* model_render_params::get_replacement_textures() const
+std::shared_ptr<const model_texture_replace> model_render_params::get_replacement_textures() const
 { 
 	return Replacement_textures; 
 }
@@ -223,19 +324,14 @@ bool model_render_params::is_team_color_set() const
 	return Team_color_set;
 }
 
-void model_render_params::set_replacement_textures(const int *textures)
+void model_render_params::set_replacement_textures(std::shared_ptr<const model_texture_replace> textures)
 {
-	Replacement_textures = textures;
+	Replacement_textures = std::move(textures);
 }
 
 void model_render_params::set_replacement_textures(int modelnum, const SCP_vector<texture_replace>& replacement_textures)
 {
-	auto textures = (int*)vm_malloc(MAX_REPLACEMENT_TEXTURES * sizeof(int));
-
-	for (int i = 0; i < MAX_REPLACEMENT_TEXTURES; i++)
-		textures[i] = -1;
-
-	Manage_replacement_textures = true;
+	auto textures = std::make_shared<model_texture_replace>();
 
 	polymodel* pm = model_get(modelnum);
 
@@ -247,11 +343,11 @@ void model_render_params::set_replacement_textures(int modelnum, const SCP_vecto
 
 			int tnum = tmap->FindTexture(tr.old_texture);
 			if (tnum > -1)
-				textures[i * TM_NUM_TYPES + tnum] = bm_load(tr.new_texture);
+				(*textures)[i * TM_NUM_TYPES + tnum] = bm_load(tr.new_texture);
 		}
 	}
 
-	Replacement_textures = textures;
+	Replacement_textures = std::move(textures);
 }
 
 void model_render_params::set_insignia_bitmap(int bitmap)
@@ -291,6 +387,11 @@ void model_render_params::set_depth_scale(float scale)
 	Depth_scale = scale;
 }
 
+void model_render_params::set_attached_model_draw_distance(float distance)
+{
+	Attached_model_draw_distance = distance;
+}
+
 void model_render_params::set_debug_flags(uint flags)
 {
 	Debug_flags = flags;
@@ -301,7 +402,7 @@ void model_render_params::set_object_number(int num)
 	Objnum = num;
 }
 
-void model_render_params::set_flags(uint flags)
+void model_render_params::set_flags(uint64_t flags)
 {
 	Model_flags = flags;
 }
@@ -353,6 +454,7 @@ void model_batch_buffer::reset()
 	Submodel_matrices.clear();
 
 	Current_offset = 0;
+	Prev_stride = 0;
 }
 
 void model_batch_buffer::set_num_models(int n_models)
@@ -362,15 +464,26 @@ void model_batch_buffer::set_num_models(int n_models)
 	vm_matrix4_set_identity(&init_mat);
 
 	Current_offset = Submodel_matrices.size();
+	Prev_stride = Gr_motion_vectors_active ? n_models : 0;
 
-	for ( int i = 0; i < n_models; ++i ) {
-		Submodel_matrices.push_back(init_mat);
-	}
+	Submodel_matrices.insert(Submodel_matrices.end(), n_models + Prev_stride, init_mat);
 }
 
 void model_batch_buffer::set_model_transform(const matrix4 &transform, int model_id)
 {
 	Submodel_matrices[Current_offset + model_id] = transform;
+}
+
+void model_batch_buffer::set_prev_model_transform(const matrix4 &transform, int model_id)
+{
+	if (Prev_stride > 0) {
+		Submodel_matrices[Current_offset + Prev_stride + model_id] = transform;
+	}
+}
+
+int model_batch_buffer::get_prev_stride() const
+{
+	return Prev_stride;
 }
 
 void model_batch_buffer::add_matrix(const matrix4 &mat)
@@ -383,100 +496,42 @@ size_t model_batch_buffer::get_buffer_offset() const
 	return Current_offset;
 }
 
-void model_batch_buffer::allocate_memory()
-{
-	auto size = Submodel_matrices.size() * sizeof(matrix4);
-
-	if ( Mem_alloc == NULL || Mem_alloc_size < size ) {
-		if ( Mem_alloc != NULL ) {
-			vm_free(Mem_alloc);
-		}
-
-		Mem_alloc = vm_malloc(size);
-	}
-
-	Mem_alloc_size = size;
-	memcpy(Mem_alloc, &Submodel_matrices[0], size);
-}
-
 void model_batch_buffer::submit_buffer_data()
 {
 	if ( Submodel_matrices.empty() ) {
 		return;
 	}
 
-	allocate_memory();
-
-	gr_update_transform_buffer(Mem_alloc, Mem_alloc_size);
+	// the graphics backends copy the data before returning, so it can be passed directly
+	gr_update_transform_buffer(Submodel_matrices.data(), Submodel_matrices.size() * sizeof(matrix4));
 }
 
-model_draw_list::model_draw_list():
-Transformations()
+model_draw_list::model_draw_list()
 {
 	reset();
 }
 
-void model_draw_list::reset()
-{
-	Render_elements.clear();
-	Render_keys.clear();
-
-	Transformations.clear();
-
-	Current_scale.xyz.x = 1.0f;
-	Current_scale.xyz.y = 1.0f;
-	Current_scale.xyz.z = 1.0f;
-
-	Render_initialized = false;
-}
-
-void model_draw_list::sort_draws()
-{
-	std::sort(Render_keys.begin(), Render_keys.end(),
-			  [this](const int a, const int b) { return model_draw_list::sort_draw_pair(this, a, b); });
-}
-
-void model_draw_list::start_model_batch(int n_models)
-{
-	TransformBufferHandler.set_num_models(n_models);
-}
-
-void model_draw_list::add_submodel_to_batch(int model_num)
-{
-	matrix4 transform;
-
-	transform = Transformations.get_transform();
-
-	// set scale
-	vm_vec_scale(&transform.vec.rvec, Current_scale.xyz.x);
-	vm_vec_scale(&transform.vec.uvec, Current_scale.xyz.y);
-	vm_vec_scale(&transform.vec.fvec, Current_scale.xyz.z);
-
-	// set visibility
-	transform.a1d[15] = 0.0f;
-
-	TransformBufferHandler.set_model_transform(transform, model_num);
-}
-
-void model_draw_list::add_arc(const vec3d *v1, const vec3d *v2, const color *primary, const color *secondary, float arc_width)
+void model_draw_list::add_arc(const vec3d *v1, const vec3d *v2, const SCP_vector<vec3d> *persistent_arc_points, const color *primary, const color *secondary, float arc_width, ubyte segment_depth)
 {
 	arc_effect new_arc;
 
-	new_arc.transform = Transformations.get_transform();
+	new_arc.transform = get_transform();
 	new_arc.v1 = *v1;
 	new_arc.v2 = *v2;
 	new_arc.primary = *primary;
 	new_arc.secondary = *secondary;
 	new_arc.width = arc_width;
+	new_arc.segment_depth = segment_depth;
+	new_arc.persistent_arc_points = persistent_arc_points;
 
 	Arcs.push_back(new_arc);
 }
 
 void model_draw_list::set_light_filter(const vec3d *pos, float rad)
 {
-	Scene_light_handler.setLightFilter(pos, rad);
+	_lights.setLightFilter(pos, rad);
 
-	Current_lights_set = Scene_light_handler.bufferLights();
+	Current_lights_set = _lights.bufferLights();
 }
 
 void model_draw_list::add_buffer_draw(const model_material *render_material, const indexed_vertex_source *vert_src, const vertex_buffer *buffer, size_t texi, uint tmap_flags)
@@ -484,17 +539,11 @@ void model_draw_list::add_buffer_draw(const model_material *render_material, con
 	queued_buffer_draw draw_data;
 	draw_data.render_material = *render_material;
 
-	if (Rendering_to_shadow_map) {
-		draw_data.render_material.set_shadow_casting(true);
-	} else {
-		// If the zbuffer type is FULL then this buffer may be drawn in the deferred lighting part otherwise we need to
-		// make sure that the deferred flag is disabled or else some parts of the rendered colors go missing
-		// TODO: This should really be handled somewhere else. This feels like a crude hack...
+	{
 		auto possibly_deferred = draw_data.render_material.get_depth_mode() == ZBUFFER_TYPE_FULL
-			&& gr_is_capable(CAPABILITY_DEFERRED_LIGHTING) && light_deferred_enabled();
+			&& gr_is_capable(gr_capability::CAPABILITY_DEFERRED_LIGHTING) && light_deferred_enabled();
 
 		if (possibly_deferred) {
-			// Fog is handled differently in deferred shader situations
 			draw_data.render_material.set_fog();
 		}
 
@@ -505,17 +554,20 @@ void model_draw_list::add_buffer_draw(const model_material *render_material, con
 
 	if (tmap_flags & TMAP_FLAG_BATCH_TRANSFORMS && buffer->flags & VB_FLAG_MODEL_ID) {
 		vm_matrix4_set_identity(&draw_data.transform);
+		vm_matrix4_set_identity(&draw_data.prev_transform);
+		draw_data.prev_transform_stride = _batchBuffer.get_prev_stride();
 
 		draw_data.scale.xyz.x = 1.0f;
 		draw_data.scale.xyz.y = 1.0f;
 		draw_data.scale.xyz.z = 1.0f;
 
-		draw_data.transform_buffer_offset = TransformBufferHandler.get_buffer_offset();
+		draw_data.transform_buffer_offset = _batchBuffer.get_buffer_offset();
 
 		draw_data.render_material.set_batching(true);
 	} else {
-		draw_data.transform = Transformations.get_transform();
-		draw_data.scale = Current_scale;
+		draw_data.transform = get_transform();
+		draw_data.prev_transform = _prev_transforms.get_transform();
+		draw_data.scale = _scale;
 		draw_data.transform_buffer_offset = INVALID_SIZE;
 		draw_data.render_material.set_batching(false);
 	}
@@ -528,8 +580,7 @@ void model_draw_list::add_buffer_draw(const model_material *render_material, con
 	draw_data.flags = tmap_flags;
 	draw_data.lights = Current_lights_set;
 
-	Render_elements.push_back(draw_data);
-	Render_keys.push_back((int) (Render_elements.size() - 1));
+	push_element(std::move(draw_data));
 }
 
 void model_draw_list::render_buffer(const queued_buffer_draw &render_elements)
@@ -546,14 +597,13 @@ void model_draw_list::render_buffer(const queued_buffer_draw &render_elements)
 vec3d model_draw_list::get_view_position() const
 {
 	matrix basis_world;
-	matrix4 transform_mat = Transformations.get_transform();
+	matrix4 transform_mat = _transforms.get_transform();
 	matrix orient;
 	vec3d pos;
 
 	vm_matrix4_get_orientation(&orient, &transform_mat);
 	vm_matrix4_get_offset(&pos, &transform_mat);
 
-	// get the world basis of our current local space.
 	vm_matrix_x_matrix(&basis_world, &Object_matrix, &orient);
 
 	vec3d eye_pos_local;
@@ -565,52 +615,15 @@ vec3d model_draw_list::get_view_position() const
 	return return_val;
 }
 
-void model_draw_list::push_transform(const vec3d *pos, const matrix *orient)
-{
-	Transformations.push(pos, orient);
-}
-
-void model_draw_list::pop_transform()
-{
-	Transformations.pop();
-}
-
-void model_draw_list::set_scale(const vec3d *scale)
-{
-	if ( scale == NULL ) {
-		Current_scale.xyz.x = 1.0f;
-		Current_scale.xyz.y = 1.0f;
-		Current_scale.xyz.z = 1.0f;
-		return;
-	}
-
-	Current_scale = *scale;
-}
-
 void model_draw_list::init()
 {
 	reset();
 
 	for (auto& l : Lights) {
 		if ( l.type == Light_Type::Directional || !Deferred_lighting ) {
-			Scene_light_handler.addLight(&l);
+			_lights.addLight(&l);
 		}	
 	}
-
-	TransformBufferHandler.reset();
-}
-
-void model_draw_list::init_render(bool sort)
-{
-	if ( sort ) {
-		sort_draws();
-	}
-
-	TransformBufferHandler.submit_buffer_data();
-
-	build_uniform_buffer();
-
-	Render_initialized = true;
 }
 
 void model_draw_list::render_all(gr_zbuffer_type depth_mode)
@@ -618,15 +631,13 @@ void model_draw_list::render_all(gr_zbuffer_type depth_mode)
 	GR_DEBUG_SCOPE("Render draw list");
 	TRACE_SCOPE(tracing::SubmitDraws);
 
-	Assertion(Render_initialized, "init_render must be called before any render_all call!");
+	Assertion(_initialized, "init_render must be called before any render_all call!");
 
-	Scene_light_handler.resetLightState();
+	_lights.resetLightState();
 
-	for ( size_t i = 0; i < Render_keys.size(); ++i ) {
-		int render_index = Render_keys[i];
-
-		if ( depth_mode == ZBUFFER_TYPE_DEFAULT || Render_elements[render_index].render_material.get_depth_mode() == depth_mode ) {
-			render_buffer(Render_elements[render_index]);
+	for (int render_index : _keys) {
+		if ( depth_mode == ZBUFFER_TYPE_DEFAULT || _elements[render_index].render_material.get_depth_mode() == depth_mode ) {
+			render_buffer(_elements[render_index]);
 		}
 	}
 
@@ -637,7 +648,7 @@ void model_draw_list::render_arc(const arc_effect &arc)
 {
 	g3_start_instance_matrix(&arc.transform);	
 
-	model_render_arc(&arc.v1, &arc.v2, &arc.primary, &arc.secondary, arc.width);
+	model_render_arc(&arc.v1, &arc.v2, arc.persistent_arc_points, &arc.primary, &arc.secondary, arc.width, arc.segment_depth);
 
 	g3_done_instance(true);
 }
@@ -657,7 +668,7 @@ void model_draw_list::add_insignia(const model_render_params *params, const poly
 {
 	insignia_draw_data new_insignia;
 
-	new_insignia.transform = Transformations.get_transform();
+	new_insignia.transform = get_transform();
 	new_insignia.pm = pm;
 	new_insignia.detail_level = detail_level;
 	new_insignia.bitmap_num = bitmap_num;
@@ -691,10 +702,10 @@ void model_draw_list::render_insignia(const insignia_draw_data &insignia_info)
 	g3_done_instance(true);
 }
 
-void model_draw_list::render_insignias()
+void model_draw_list::render_insignias() const
 {
-	for ( size_t i = 0; i < Insignias.size(); ++i ) {
-		render_insignia(Insignias[i]);
+	for (const auto& ins : Insignias) {
+		render_insignia(ins);
 	}
 }
 
@@ -705,7 +716,7 @@ void model_draw_list::add_outline(const vertex* vert_array, int n_verts, const c
 	draw_info.vert_array = vert_array;
 	draw_info.n_verts = n_verts;
 	draw_info.clr = *clr;
-	draw_info.transform = Transformations.get_transform();
+	draw_info.transform = get_transform();
 
 	Outlines.push_back(draw_info);
 }
@@ -734,10 +745,10 @@ void model_draw_list::render_outline(const outline_draw &outline_info)
 	g3_done_instance(true);
 }
 
-bool model_draw_list::sort_draw_pair(const model_draw_list* target, const int a, const int b)
+bool model_draw_list::sort_draw_pair(int a, int b) const
 {
-	auto draw_call_a = &target->Render_elements[a];
-	auto draw_call_b = &target->Render_elements[b];
+	auto draw_call_a = &_elements[a];
+	auto draw_call_b = &_elements[b];
 
 	if ( draw_call_a->sdr_flags != draw_call_b->sdr_flags ) {
 		return draw_call_a->sdr_flags < draw_call_b->sdr_flags;
@@ -790,17 +801,15 @@ void model_draw_list::build_uniform_buffer() {
 
 	TRACE_SCOPE(tracing::BuildModelUniforms);
 
-	_dataBuffer = gr_get_uniform_buffer(uniform_block_type::ModelData, Render_keys.size());
+	_dataBuffer = gr_get_uniform_buffer(uniform_block_type::ModelData, _keys.size());
 
-	for (auto render_index : Render_keys) {
-		auto& queued_draw = Render_elements[render_index];
+	for (auto render_index : _keys) {
+		auto& queued_draw = _elements[render_index];
 
-		// Set lighting here so that it can be captured by the uniform conversion below
 		if ( queued_draw.render_material.is_lit() ) {
-			Scene_light_handler.setLights(&queued_draw.lights);
+			_lights.setLights(&queued_draw.lights);
 		} else {
-
-			Scene_light_handler.resetLightState();
+			_lights.resetLightState();
 		}
 
 		auto element = _dataBuffer.aligner().addTypedElement<graphics::model_uniform_data>();
@@ -808,7 +817,9 @@ void model_draw_list::build_uniform_buffer() {
 												   queued_draw.render_material,
 												   queued_draw.transform,
 												   queued_draw.scale,
-												   queued_draw.transform_buffer_offset);
+												   queued_draw.transform_buffer_offset,
+												   queued_draw.prev_transform,
+												   queued_draw.prev_transform_stride);
 		queued_draw.uniform_buffer_offset = _dataBuffer.getCurrentAlignerOffset();
 	}
 
@@ -822,11 +833,8 @@ model_draw_list::~model_draw_list() {
 
 void model_render_add_lightning(model_draw_list *scene, const model_render_params* interp, const polymodel *pm, const submodel_instance *smi )
 {
-	int i;
 	float width = 0.9f;
 	color primary, secondary;
-
-	Assert( smi->num_arcs > 0 );
 
 	if ( interp->get_model_flags() & MR_SHOW_OUTLINE_PRESET ) {
 		return;
@@ -837,9 +845,9 @@ void model_render_add_lightning(model_draw_list *scene, const model_render_param
  		return;
  	}
 
-	for ( i = 0; i < smi->num_arcs; i++ ) {
+	for (auto &arc: smi->electrical_arcs) {
 		// pick a color based upon arc type
-		switch ( smi->arc_type[i] ) {
+		switch ( arc.type ) {
 			// "normal", FreeSpace 1 style arcs
 		case MARC_TYPE_DAMAGED:
 			if ( Random::flip_coin() )	{
@@ -865,14 +873,14 @@ void model_render_add_lightning(model_draw_list *scene, const model_render_param
 		case MARC_TYPE_SCRIPTED:
 		case MARC_TYPE_SHIP:
 			if ( Random::flip_coin() )	{
-				primary = smi->arc_primary_color_1[i];
+				primary = arc.primary_color_1;
 			} else {
-				primary = smi->arc_primary_color_2[i];
+				primary = arc.primary_color_2;
 			}
 
-			secondary = smi->arc_secondary_color[i];
+			secondary = arc.secondary_color;
 
-			width = smi->arc_width[i];
+			width = arc.width;
 
 			break;
 
@@ -899,36 +907,39 @@ void model_render_add_lightning(model_draw_list *scene, const model_render_param
 			break;
 
 		default:
-			UNREACHABLE("Unknown arc type of %d found in model_render_add_lightning(), please contact an SCP coder!", smi->arc_type[i]);
+			UNREACHABLE("Unknown arc type of %d found in model_render_add_lightning(), please contact an SCP coder!", arc.type);
 		}
 
 		// render the actual arc segment
 		if (width > 0.0f)
-			scene->add_arc(&smi->arc_pts[i][0], &smi->arc_pts[i][1], &primary, &secondary, width);
+			scene->add_arc(&arc.endpoint_1, &arc.endpoint_2, arc.persistent_arc_points, &primary, &secondary, width, arc.segment_depth);
 	}
 }
 
-float model_render_determine_depth(int obj_num, int model_num, const matrix* orient, const vec3d* pos, int detail_level_locked)
+float model_render_determine_depth(int obj_num, int model_num, const matrix* orient, const vec3d* pos, int detail_level_locked, const vec3d* eye_pos)
 {
+	if (eye_pos == nullptr)
+		eye_pos = &Eye_position;
+
 	vec3d closest_pos;
-	float depth = model_find_closest_point( &closest_pos, model_num, -1, orient, pos, &Eye_position );
+	float depth = model_find_closest_point( &closest_pos, model_num, -1, orient, pos, eye_pos );
 
 	if ( detail_level_locked < 0 ) {
 		switch (Detail.detail_distance) {
 		case 0:		// lowest
-			depth /= The_mission.ai_profile->detail_distance_mult[0];
+			depth /= The_mission.ai_profile()->detail_distance_mult[0];
 			break;
 		case 1:		// lower than normal
-			depth /= The_mission.ai_profile->detail_distance_mult[1];
+			depth /= The_mission.ai_profile()->detail_distance_mult[1];
 			break;
 		case 2:		// default
-			depth /= The_mission.ai_profile->detail_distance_mult[2];
+			depth /= The_mission.ai_profile()->detail_distance_mult[2];
 			break;
 		case 3:		// above normal
-			depth /= The_mission.ai_profile->detail_distance_mult[3];
+			depth /= The_mission.ai_profile()->detail_distance_mult[3];
 			break;
 		case 4:		// even more normal
-			depth /= The_mission.ai_profile->detail_distance_mult[4];
+			depth /= The_mission.ai_profile()->detail_distance_mult[4];
 			break;
 		}
 
@@ -957,9 +968,8 @@ int model_render_determine_detail(float depth, int model_num, int detail_level_l
 			i = detail_level_locked+1;
 		} else {
 
-#if MAX_DETAIL_LEVEL != 4
-#error Code in modelrender.cpp assumes MAX_DETAIL_LEVEL == 4
-#endif
+			static_assert(MAX_DETAIL_VALUE == 4, "MAX_DETAIL_VALUE is assumed to be 4 in SystemVars.cpp");
+
 			for ( i = 0; i < pm->n_detail_levels; i++ )	{
 				if ( depth <= pm->detail_depth[i] ) {
 					break;
@@ -989,7 +999,7 @@ int model_render_determine_detail(float depth, int model_num, int detail_level_l
 void model_render_buffers(model_draw_list* scene, model_material *rendering_material, const model_render_params* interp, const vertex_buffer *buffer, const polymodel *pm, int mn, int detail_level, uint tmap_flags)
 {
 	bsp_info *submodel = nullptr;
-	const uint model_flags = interp->get_model_flags();
+	const uint64_t model_flags = interp->get_model_flags();
 	const uint debug_flags = interp->get_debug_flags();
 	const int obj_num = interp->get_object_number();
 
@@ -1054,7 +1064,7 @@ void model_render_buffers(model_draw_list* scene, model_material *rendering_mate
 
 	int texture_maps[TM_NUM_TYPES] = { -1 };
 	size_t buffer_size = buffer->tex_buf.size();
-	const int *replacement_textures = interp->get_replacement_textures();
+	const auto& replacement_textures = interp->get_replacement_textures();
 
 	for ( size_t i = 0; i < buffer_size; i++ ) {
 		int tmap_num = buffer->tex_buf[i].texture;
@@ -1081,13 +1091,16 @@ void model_render_buffers(model_draw_list* scene, model_material *rendering_mate
 			
 		} else if ( !no_texturing ) {
 			// pick the texture, animating it if necessary
-			if ( (replacement_textures != NULL) && (replacement_textures[rt_begin_index + TM_BASE_TYPE] == REPLACE_WITH_INVISIBLE) ) {
+			if ( (replacement_textures != nullptr) && ((*replacement_textures)[rt_begin_index + TM_BASE_TYPE] == REPLACE_WITH_INVISIBLE) ) {
 				// invisible textures aren't rendered, but we still have to skip assigning the underlying model texture
 				texture_maps[TM_BASE_TYPE] = -1;
-			} else if ( (replacement_textures != NULL) && (replacement_textures[rt_begin_index + TM_BASE_TYPE] >= 0) ) {
+			} else if ( (replacement_textures != nullptr) && ((*replacement_textures)[rt_begin_index + TM_BASE_TYPE] >= 0) ) {
 				// an underlying texture is replaced with a real new texture
-				tex_replace[TM_BASE_TYPE] = texture_info(replacement_textures[rt_begin_index + TM_BASE_TYPE]);
+				tex_replace[TM_BASE_TYPE] = texture_info((*replacement_textures)[rt_begin_index + TM_BASE_TYPE]);
 				texture_maps[TM_BASE_TYPE] = model_interp_get_texture(&tex_replace[TM_BASE_TYPE], elapsed_time);
+			} else if ( (obj_num >= 0) && (Objects[obj_num].type == OBJ_SHOCKWAVE) && (tmap->textures[TM_BASE_TYPE].GetNumFrames() > 1) ) {
+				// shockwaves are special, their current frame has to come out of the shockwave code to get the timing correct
+				texture_maps[TM_BASE_TYPE] = tmap->textures[TM_BASE_TYPE].GetTexture() + shockwave_get_framenum(Objects[obj_num].instance, tmap->textures[TM_BASE_TYPE].GetTexture());
 			} else {
 				// we just use the underlying texture
 				texture_maps[TM_BASE_TYPE] = model_interp_get_texture(&tmap->textures[TM_BASE_TYPE], elapsed_time);
@@ -1101,8 +1114,8 @@ void model_render_buffers(model_draw_list* scene, model_material *rendering_mate
 			if ( !(model_flags & MR_NO_GLOWMAPS) ) {
 				auto tglow = &tmap->textures[TM_GLOW_TYPE];
 
-				if ( (replacement_textures != NULL) && (replacement_textures[rt_begin_index + TM_GLOW_TYPE] >= 0) ) {
-					tex_replace[TM_GLOW_TYPE] = texture_info(replacement_textures[rt_begin_index + TM_GLOW_TYPE]);
+				if ( (replacement_textures != nullptr) && ((*replacement_textures)[rt_begin_index + TM_GLOW_TYPE] >= 0) ) {
+					tex_replace[TM_GLOW_TYPE] = texture_info((*replacement_textures)[rt_begin_index + TM_GLOW_TYPE]);
 					texture_maps[TM_GLOW_TYPE] = model_interp_get_texture(&tex_replace[TM_GLOW_TYPE], elapsed_time);
 				} else if (tglow->GetTexture() >= 0) {
 					// shockwaves are special, their current frame has to come out of the shockwave code to get the timing correct
@@ -1115,8 +1128,8 @@ void model_render_buffers(model_draw_list* scene, model_material *rendering_mate
 			}
 
 			if (!(debug_flags & MR_DEBUG_NO_SPEC)) {
-				if (replacement_textures != NULL && replacement_textures[rt_begin_index + TM_SPECULAR_TYPE] >= 0) {
-					tex_replace[TM_SPECULAR_TYPE] = texture_info(replacement_textures[rt_begin_index + TM_SPECULAR_TYPE]);
+				if (replacement_textures != nullptr && (*replacement_textures)[rt_begin_index + TM_SPECULAR_TYPE] >= 0) {
+					tex_replace[TM_SPECULAR_TYPE] = texture_info((*replacement_textures)[rt_begin_index + TM_SPECULAR_TYPE]);
 					texture_maps[TM_SPECULAR_TYPE] = model_interp_get_texture(&tex_replace[TM_SPECULAR_TYPE], elapsed_time);
 				}
 				else {
@@ -1124,38 +1137,39 @@ void model_render_buffers(model_draw_list* scene, model_material *rendering_mate
 				}
 			}
 
-			if ( replacement_textures != NULL && replacement_textures[rt_begin_index + TM_SPEC_GLOSS_TYPE] >= 0 ) {
-				tex_replace[TM_SPEC_GLOSS_TYPE] = texture_info(replacement_textures[rt_begin_index + TM_SPEC_GLOSS_TYPE]);
+			if ( replacement_textures != nullptr && (*replacement_textures)[rt_begin_index + TM_SPEC_GLOSS_TYPE] >= 0 ) {
+				tex_replace[TM_SPEC_GLOSS_TYPE] = texture_info((*replacement_textures)[rt_begin_index + TM_SPEC_GLOSS_TYPE]);
 				texture_maps[TM_SPEC_GLOSS_TYPE] = model_interp_get_texture(&tex_replace[TM_SPEC_GLOSS_TYPE], elapsed_time);
 			} else {
 				texture_maps[TM_SPEC_GLOSS_TYPE] = model_interp_get_texture(&tmap->textures[TM_SPEC_GLOSS_TYPE], elapsed_time);
 			}
 
-			if (detail_level < 2) {
+			if (detail_level < 2 || Detail.detail_distance > 2) {
 				// likewise, etc.
 				auto norm_map = &tmap->textures[TM_NORMAL_TYPE];
 				auto height_map = &tmap->textures[TM_HEIGHT_TYPE];
 				auto ambient_map = &tmap->textures[TM_AMBIENT_TYPE];
 				auto misc_map = &tmap->textures[TM_MISC_TYPE];
 
-				if (replacement_textures != NULL) {
-					if (replacement_textures[rt_begin_index + TM_NORMAL_TYPE] >= 0) {
-						tex_replace[TM_NORMAL_TYPE] = texture_info(replacement_textures[rt_begin_index + TM_NORMAL_TYPE]);
+				if (replacement_textures != nullptr) {
+					const auto& replacement_textures_deref = *replacement_textures;
+					if (replacement_textures_deref[rt_begin_index + TM_NORMAL_TYPE] >= 0) {
+						tex_replace[TM_NORMAL_TYPE] = texture_info(replacement_textures_deref[rt_begin_index + TM_NORMAL_TYPE]);
 						norm_map = &tex_replace[TM_NORMAL_TYPE];
 					}
 
-					if (replacement_textures[rt_begin_index + TM_HEIGHT_TYPE] >= 0) {
-						tex_replace[TM_HEIGHT_TYPE] = texture_info(replacement_textures[rt_begin_index + TM_HEIGHT_TYPE]);
+					if (replacement_textures_deref[rt_begin_index + TM_HEIGHT_TYPE] >= 0) {
+						tex_replace[TM_HEIGHT_TYPE] = texture_info(replacement_textures_deref[rt_begin_index + TM_HEIGHT_TYPE]);
 						height_map = &tex_replace[TM_HEIGHT_TYPE];
 					}
 
-					if (replacement_textures[rt_begin_index + TM_AMBIENT_TYPE] >= 0) {
-						tex_replace[TM_AMBIENT_TYPE] = texture_info(replacement_textures[rt_begin_index + TM_AMBIENT_TYPE]);
+					if (replacement_textures_deref[rt_begin_index + TM_AMBIENT_TYPE] >= 0) {
+						tex_replace[TM_AMBIENT_TYPE] = texture_info(replacement_textures_deref[rt_begin_index + TM_AMBIENT_TYPE]);
 						ambient_map = &tex_replace[TM_AMBIENT_TYPE];
 					}
 
-					if (replacement_textures[rt_begin_index + TM_MISC_TYPE] >= 0) {
-						tex_replace[TM_MISC_TYPE] = texture_info(replacement_textures[rt_begin_index + TM_MISC_TYPE]);
+					if (replacement_textures_deref[rt_begin_index + TM_MISC_TYPE] >= 0) {
+						tex_replace[TM_MISC_TYPE] = texture_info(replacement_textures_deref[rt_begin_index + TM_MISC_TYPE]);
 						misc_map = &tex_replace[TM_MISC_TYPE];
 					}
 				}
@@ -1171,20 +1185,6 @@ void model_render_buffers(model_draw_list* scene, model_material *rendering_mate
 			}
 		} else {
 			alpha = forced_alpha;
-
-			//Check for invisible or transparent textures so they don't show up in the shadow maps - Valathil
-			if ( Rendering_to_shadow_map ) {
-				if ( (replacement_textures != NULL) && (replacement_textures[rt_begin_index + TM_BASE_TYPE] >= 0) ) {
-					tex_replace[TM_BASE_TYPE] = texture_info(replacement_textures[rt_begin_index + TM_BASE_TYPE]);
-					texture_maps[TM_BASE_TYPE] = model_interp_get_texture(&tex_replace[TM_BASE_TYPE], elapsed_time);
-				} else {
-					texture_maps[TM_BASE_TYPE] = model_interp_get_texture(&tmap->textures[TM_BASE_TYPE], elapsed_time);
-				}
-
-				if ( texture_maps[TM_BASE_TYPE] <= 0 ) {
-					continue;
-				}
-			}
 		}
 
 		if ( (texture_maps[TM_BASE_TYPE] == -1) && !no_texturing && !(debug_flags & MR_DEBUG_NO_DIFFUSE) ) {
@@ -1202,7 +1202,7 @@ void model_render_buffers(model_draw_list* scene, model_material *rendering_mate
 			use_blending = true;
 		}
 
-		if (rendering_material->is_alpha_mult_active()) {
+		if (rendering_material->is_alpha_mult_active() && !(model_flags & MR_SKYBOX)) {
 			use_blending = true;
 		}
 
@@ -1215,22 +1215,18 @@ void model_render_buffers(model_draw_list* scene, model_material *rendering_mate
 		if ( use_blending ) {
 			use_depth_test = true;
 		} else {
-			if ( (model_flags & MR_NO_ZBUFFER) || (model_flags & MR_ALL_XPARENT) ) {
-				use_depth_test = false;
-			} else {
-				use_depth_test = true;
-			}
+			use_depth_test = !((model_flags & MR_NO_ZBUFFER) || (model_flags & MR_ALL_XPARENT));
 		}
 
 		gr_alpha_blend blend_mode = model_render_determine_blend_mode(texture_maps[TM_BASE_TYPE], use_blending);
 		gr_zbuffer_type depth_mode = material_determine_depth_mode(use_depth_test, use_blending);
 
-		if (rendering_material->is_alpha_mult_active()) {
+		if (rendering_material->is_alpha_mult_active() && !(model_flags & MR_SKYBOX)) {
 			blend_mode = ALPHA_BLEND_PREMULTIPLIED;
 		}
 
 		rendering_material->set_depth_mode(depth_mode);
-		rendering_material->set_blend_mode(blend_mode);
+		rendering_material->set_blend_mode(depth_mode == ZBUFFER_TYPE_FULL ? ALPHA_BLEND_NONE : blend_mode);
 		
 		color clr = interp->get_color();
 		model_render_determine_color(&clr, alpha, blend_mode, no_texturing ? true : false, rendering_material->is_desaturated());
@@ -1275,7 +1271,7 @@ void model_render_children_buffers(model_draw_list* scene, model_material *rende
 		}
 	}
 
-	const uint model_flags = interp->get_model_flags();
+	const uint64_t model_flags = interp->get_model_flags();
 
 	if (sm->flags[Model::Submodel_flags::Is_thruster]) {
 		if ( !( model_flags & MR_SHOW_THRUSTERS ) ) {
@@ -1301,12 +1297,20 @@ void model_render_children_buffers(model_draw_list* scene, model_material *rende
 		vm_vec_add2(&submodel_offset, &smi->canonical_offset);
 	}
 
-	scene->push_transform(&submodel_offset, &submodel_orient);
+	matrix prev_submodel_orient = submodel_orient;
+	vec3d prev_submodel_offset = submodel_offset;
+
+	if ( smi != nullptr ) {
+		prev_submodel_orient = smi->canonical_prev_orient;
+		vm_vec_add(&prev_submodel_offset, &sm->offset, &smi->canonical_prev_offset);
+	}
+
+	scene->push_transform(&submodel_offset, &submodel_orient, &prev_submodel_offset, &prev_submodel_orient);
 	
 	if ( (model_flags & MR_SHOW_OUTLINE || model_flags & MR_SHOW_OUTLINE_HTL || model_flags & MR_SHOW_OUTLINE_PRESET) && 
 		sm->outline_buffer != nullptr ) {
 		color outline_color = interp->get_color();
-		scene->add_outline(sm->outline_buffer, sm->n_verts_outline, &outline_color);
+		scene->add_outline(sm->outline_buffer.get(), sm->n_verts_outline, &outline_color);
 	} else {
 		if ( trans_buffer && sm->trans_buffer.flags & VB_FLAG_TRANS ) {
 			model_render_buffers(scene, rendering_material, interp, &sm->trans_buffer, pm, mn, detail_level, tmap_flags);
@@ -1315,7 +1319,7 @@ void model_render_children_buffers(model_draw_list* scene, model_material *rende
 		} 
 	}
 
-	if ( smi != nullptr && smi->num_arcs > 0 ) {
+	if ( smi != nullptr && !smi->electrical_arcs.empty() ) {
 		model_render_add_lightning( scene, interp, pm, smi );
 	}
 
@@ -1336,7 +1340,7 @@ void model_render_children_buffers(model_draw_list* scene, model_material *rende
 	scene->pop_transform();
 }
 
-float model_render_determine_light_factor(const model_render_params* interp, const vec3d *pos, uint flags)
+float model_render_determine_light_factor(const model_render_params* interp, const vec3d *pos, uint64_t flags)
 {
 	if ( flags & MR_IS_ASTEROID ) {
 		// Dim it based on distance
@@ -1384,7 +1388,7 @@ float model_render_determine_box_scale()
 
 // Goober5000
 // Returns milliseconds since texture animation started.
-int model_render_determine_elapsed_time(int objnum, uint flags)
+int model_render_determine_elapsed_time(int objnum, uint64_t flags)
 {
 	if ( objnum >= 0 ) {
 		object *objp = &Objects[objnum];
@@ -1400,7 +1404,7 @@ int model_render_determine_elapsed_time(int objnum, uint flags)
 	return timestamp_get_mission_time_in_milliseconds();
 }
 
-bool model_render_determine_autocenter(vec3d *auto_back, const polymodel *pm, int detail_level, uint flags)
+bool model_render_determine_autocenter(vec3d *auto_back, const polymodel *pm, int detail_level, uint64_t flags)
 {
 	if ( flags & MR_AUTOCENTER ) {
 		// standard autocenter using data in model
@@ -1422,7 +1426,8 @@ bool model_render_determine_autocenter(vec3d *auto_back, const polymodel *pm, in
 
 void model_render_determine_color(color *clr, float alpha, gr_alpha_blend blend_mode, bool no_texturing, bool desaturate)
 {
-	clr->alpha = static_cast<ubyte>((alpha * 255.0f));
+	CLAMP(alpha, 0.0f, 1.0f);
+	clr->alpha = static_cast<ubyte>(alpha * 255.0f);
 
 	if ( no_texturing || desaturate ) {
 		// don't override the given color if we're not texturing or we're desaturating
@@ -1450,7 +1455,7 @@ gr_alpha_blend model_render_determine_blend_mode(int base_bitmap, bool blending)
 	return ALPHA_BLEND_ALPHA_BLEND_ALPHA;
 }
 
-bool model_render_check_detail_box(const vec3d *view_pos, const polymodel *pm, int submodel_num, uint flags)
+bool model_render_check_detail_box(const vec3d *view_pos, const polymodel *pm, int submodel_num, uint64_t flags)
 {
 	Assert(pm != NULL);
 
@@ -1521,6 +1526,14 @@ void submodel_render_immediate(const model_render_params *render_info, const pol
 	gr_reset_lighting();
 }
 
+// Anything not drawn at its object's own position, like the player's hull in the cockpit, doesn't move with it.
+static void push_object_transform(model_draw_list* scene, int objnum, const vec3d* pos, const matrix* orient)
+{
+	const object* objp = objnum >= 0 ? &Objects[objnum] : nullptr;
+	const bool at_object_pos = objp != nullptr && pos == &objp->pos;
+	scene->push_transform(pos, orient, at_object_pos ? &objp->last_pos : pos, at_object_pos ? &objp->last_orient : orient);
+}
+
 void submodel_render_queue(const model_render_params *render_info, model_draw_list *scene, const polymodel *pm, const polymodel_instance *pmi, int submodel_num, const matrix *orient, const vec3d *pos)
 {
 	Assert(!pmi || pm->id == pmi->model_num);
@@ -1539,8 +1552,7 @@ void submodel_render_queue(const model_render_params *render_info, model_draw_li
 		rendering_material.set_team_color(render_info->get_team_color());
 	}
 		
-	uint flags = render_info->get_model_flags();
-	int objnum = render_info->get_object_number();
+	uint64_t flags = render_info->get_model_flags();
 
 	// Set the flags we will pass to the tmapper
 	uint tmap_flags = TMAP_FLAG_GOURAUD | TMAP_FLAG_RGB;
@@ -1569,7 +1581,8 @@ void submodel_render_queue(const model_render_params *render_info, model_draw_li
 	bool is_outlines_only_htl = (flags & MR_NO_POLYS) && (flags & MR_SHOW_OUTLINE_HTL);
 
 	//set to true since D3d and OGL need the api matrices set
-	scene->push_transform(pos, orient);
+	push_object_transform(scene, render_info->get_object_number(), pos, orient);
+	rendering_material.set_velocity_output(true);
 
 	
 	vec3d auto_back = ZERO_VECTOR;
@@ -1604,26 +1617,15 @@ void submodel_render_queue(const model_render_params *render_info, model_draw_li
 
 	// RT - Put this here to fog debris
 	if( tmap_flags & TMAP_FLAG_PIXEL_FOG ) {
-		float fog_near, fog_far;
-		object *obj = NULL;
-
-		if (objnum >= 0)
-			obj = &Objects[objnum];
-
-		neb2_get_adjusted_fog_values(&fog_near, &fog_far, nullptr, obj);
 		unsigned char r, g, b;
 		neb2_get_fog_color(&r, &g, &b);
 
-		rendering_material.set_fog(r, g, b, fog_near, fog_far);
+		rendering_material.set_fog(r, g, b);
 	} else {
 		rendering_material.set_fog();
 	}
 
-	if(Rendering_to_shadow_map) {
-		rendering_material.set_depth_bias(-1024);
-	} else {
-		rendering_material.set_depth_bias(0);
-	}
+	rendering_material.set_depth_bias(0);
 
 	vec3d view_pos = scene->get_view_position();
 
@@ -1635,7 +1637,7 @@ void submodel_render_queue(const model_render_params *render_info, model_draw_li
 		}
 	}
 	
-	if ( pmi && pmi->submodel[submodel_num].num_arcs > 0 )	{
+	if ( pmi && !pmi->submodel[submodel_num].electrical_arcs.empty() )	{
 		model_render_add_lightning( scene, render_info, pm, &pmi->submodel[submodel_num] );
 	}
 
@@ -1690,11 +1692,11 @@ void model_render_glowpoint_bitmap(int point_num, const vec3d *pos, const matrix
 
 		if ((shipp->is_arriving()) && (shipp->warpin_effect != nullptr)
 			&& Warp_params[shipp->warpin_params_index].warp_type != WT_HYPERSPACE) {
-			warp_effect = shipp->warpin_effect;
+			warp_effect = shipp->warpin_effect.get();
 		}
 		else if ((shipp->flags[Ship::Ship_Flags::Depart_warp]) && (shipp->warpout_effect != nullptr) 
 			&& Warp_params[shipp->warpout_params_index].warp_type != WT_HYPERSPACE) {
-			warp_effect = shipp->warpout_effect;
+			warp_effect = shipp->warpout_effect.get();
 		}
 
 		if (warp_effect != nullptr && point_is_clipped_by_warp(&world_pnt, warp_effect))
@@ -1849,10 +1851,10 @@ void model_render_glowpoint_add_light(int point_num, const vec3d *pos, const mat
 		WarpEffect* warp_effect = nullptr;
 
 		if ((shipp->is_arriving()) && Warp_params[shipp->warpin_params_index].warp_type != WT_HYPERSPACE) {
-			warp_effect = shipp->warpin_effect;
+			warp_effect = shipp->warpin_effect.get();
 		}
 		else if ((shipp->flags[Ship::Ship_Flags::Depart_warp]) && Warp_params[shipp->warpout_params_index].warp_type != WT_HYPERSPACE) {
-			warp_effect = shipp->warpout_effect;
+			warp_effect = shipp->warpout_effect.get();
 		}
 
 		if (warp_effect != nullptr && point_is_clipped_by_warp(&world_pnt, warp_effect))
@@ -1972,11 +1974,10 @@ float model_render_get_point_activation(const glow_point_bank* bank, const glow_
 void model_render_set_glow_points(const polymodel *pm, int objnum)
 {
 	int time = timestamp();
-	glow_point_bank_override *gpo = NULL;
+	glow_point_bank_override *gpo = nullptr;
 	bool override_all = false;
-	SCP_unordered_map<int, void*>::iterator gpoi;
-	ship_info *sip = NULL;
-	ship *shipp = NULL;
+	ship_info *sip = nullptr;
+	ship *shipp = nullptr;
 
 	if ( Glowpoint_override ) {
 		return;
@@ -1988,11 +1989,11 @@ void model_render_set_glow_points(const polymodel *pm, int objnum)
 		if ( objp != NULL && objp->type == OBJ_SHIP ) {
 			shipp = &Ships[Objects[objnum].instance];
 			sip = &Ship_info[shipp->ship_info_index];
-			gpoi = sip->glowpoint_bank_override_map.find(-1);
+			auto gpoi = sip->glowpoint_bank_override_map.find(-1);
 
 			if (gpoi != sip->glowpoint_bank_override_map.end()) {
 				override_all = true;
-				gpo = (glow_point_bank_override*)sip->glowpoint_bank_override_map[-1];
+				gpo = &glowpoint_bank_overrides[gpoi->second];
 			}
 		}
 	}
@@ -2001,12 +2002,12 @@ void model_render_set_glow_points(const polymodel *pm, int objnum)
 		glow_point_bank *bank = &pm->glow_point_banks[i];
 
 		if ( !override_all && sip ) {
-			gpoi = sip->glowpoint_bank_override_map.find(i);
+			auto gpoi = sip->glowpoint_bank_override_map.find(i);
 
 			if ( gpoi != sip->glowpoint_bank_override_map.end() ) {
-				gpo = (glow_point_bank_override*) sip->glowpoint_bank_override_map[i];
+				gpo = &glowpoint_bank_overrides[gpoi->second];
 			} else {
-				gpo = NULL;
+				gpo = nullptr;
 			}
 		}
 
@@ -2035,26 +2036,21 @@ void model_render_glow_points(const polymodel *pm, const polymodel_instance *pmi
 {
 	Assert(pmi == nullptr || pm->id == pmi->model_num);
 
-	if ( Rendering_to_shadow_map ) {
-		return;
-	}
-
 	int i, j;
 
 	int cull = gr_set_cull(0);
 
 	glow_point_bank_override *gpo = nullptr;
 	bool override_all = false;
-	SCP_unordered_map<int, void*>::iterator gpoi;
 	ship_info *sip = nullptr;
 
 	if ( shipp ) {
 		sip = &Ship_info[shipp->ship_info_index];
-		gpoi = sip->glowpoint_bank_override_map.find(-1);
+		auto gpoi = sip->glowpoint_bank_override_map.find(-1);
 
 		if(gpoi != sip->glowpoint_bank_override_map.end()) {
 			override_all = true;
-			gpo = (glow_point_bank_override*) sip->glowpoint_bank_override_map[-1];
+			gpo = &glowpoint_bank_overrides[gpoi->second];
 		}
 	}
 
@@ -2062,9 +2058,9 @@ void model_render_glow_points(const polymodel *pm, const polymodel_instance *pmi
 		glow_point_bank *bank = &pm->glow_point_banks[i];
 
 		if(!override_all && sip) {
-			gpoi = sip->glowpoint_bank_override_map.find(i);
+			auto gpoi = sip->glowpoint_bank_override_map.find(i);
 			if(gpoi != sip->glowpoint_bank_override_map.end()) {
-				gpo = (glow_point_bank_override*) sip->glowpoint_bank_override_map[i];
+				gpo = &glowpoint_bank_overrides[gpoi->second];
 			} else {
 				gpo = nullptr;
 			}
@@ -2089,8 +2085,8 @@ void model_render_glow_points(const polymodel *pm, const polymodel_instance *pmi
 				Assert( bank->points != nullptr );
 				int flick;
 
-				if (pmi != nullptr && pmi->submodel[pm->detail[0]].num_arcs > 0) {
-					flick = static_rand( timestamp() % 20 ) % (pmi->submodel[pm->detail[0]].num_arcs + j); //the more damage, the more arcs, the more likely the lights will fail
+				if (pmi != nullptr && !pmi->submodel[pm->detail[0]].electrical_arcs.empty()) {
+					flick = static_rand( timestamp() % 20 ) % (pmi->submodel[pm->detail[0]].electrical_arcs.size() + j); //the more damage, the more arcs, the more likely the lights will fail
 				} else {
 					flick = 1;
 				}
@@ -2111,17 +2107,17 @@ void model_render_glow_points(const polymodel *pm, const polymodel_instance *pmi
 
 // These scaling functions were adapted from Elecman's code.
 // https://forum.unity.com/threads/this-script-gives-you-objects-screen-size-in-pixels.48966/#post-2107126
-float convert_pixel_size_and_distance_to_diameter(float pixelsize, float distance, float field_of_view_deg, int screen_height)
+float convert_pixel_size_and_distance_to_diameter(float pixelsize, float distance, float field_of_view, int screen_width)
 {
-	float diameter = (pixelsize * distance * field_of_view_deg) / (fl_degrees(screen_height));
+	float diameter = (pixelsize * distance * tanf(field_of_view)) / (screen_width);
 	return diameter;
 }
 
 // These scaling functions were adapted from Elecman's code.
 // https://forum.unity.com/threads/this-script-gives-you-objects-screen-size-in-pixels.48966/#post-2107126
-float convert_distance_and_diameter_to_pixel_size(float distance, float diameter, float field_of_view_deg, int screen_height)
+float convert_distance_and_diameter_to_pixel_size(float distance, float diameter, float field_of_view, int screen_width)
 {
-	float pixel_size = (diameter * fl_degrees(screen_height)) / (distance * field_of_view_deg);
+	float pixel_size = (diameter * screen_width) / (distance * tanf(field_of_view));
 	return pixel_size;
 }
 
@@ -2135,16 +2131,16 @@ float model_render_get_diameter_clamped_to_min_pixel_size(const vec3d* pos, floa
 	float current_pixel_size = convert_distance_and_diameter_to_pixel_size(
 		distance_to_eye,
 		diameter,
-		fl_degrees(g3_get_hfov(Eye_fov)),
-		gr_screen.max_h);
+		g3_get_hfov(Eye_fov),
+		gr_screen.max_w);
 
 	float scaled_diameter = diameter;
 	if (current_pixel_size < min_pixel_size) {
 		scaled_diameter = convert_pixel_size_and_distance_to_diameter(
 			min_pixel_size,
 			distance_to_eye,
-			fl_degrees(g3_get_hfov(Eye_fov)),
-			gr_screen.max_h);
+			g3_get_hfov(Eye_fov),
+			gr_screen.max_w);
 	}
 
 	return scaled_diameter;
@@ -2160,10 +2156,6 @@ void model_queue_render_thrusters(const model_render_params *interp, const polym
 	polymodel_instance *pmi = nullptr;
 	vertex p;
 	bool do_render = false;
-
-	if ( Rendering_to_shadow_map ) {
-		return;
-	}
 
 	if ( pm == NULL ) {
 		Int3();
@@ -2244,7 +2236,7 @@ void model_queue_render_thrusters(const model_render_params *interp, const polym
 			glow_point *gpt = &bank->points[j];
 			vec3d loc_offset = gpt->pnt;
 			vec3d loc_norm = gpt->norm;
-			vec3d world_pnt;
+			vec3d world_pnt = loc_offset;
 			vec3d world_norm;
 
 			if ( submodel_rotation ) {
@@ -2253,16 +2245,17 @@ void model_queue_render_thrusters(const model_render_params *interp, const polym
 				if (pmi == nullptr)
 					pmi = model_get_instance(shipp->model_instance_num);
 
-				tempv = loc_offset;
+
 				if (IS_VEC_NULL(&loc_norm)) {	// zero vectors are allowed for glowpoint norms
-					model_instance_local_to_global_point(&loc_offset, &tempv, pm, pmi, bank->submodel_num);
+					model_instance_local_to_global_point(&world_pnt, &loc_offset, pm, pmi, bank->submodel_num);
 				} else {
 					vec3d tempn = loc_norm;
-					model_instance_local_to_global_point_dir(&loc_offset, &loc_norm, &tempv, &tempn, pm, pmi, bank->submodel_num);
+					model_instance_local_to_global_point_dir(&world_pnt, &loc_norm, &loc_offset, &tempn, pm, pmi, bank->submodel_num);
 				}
 			}
 
-			vm_vec_unrotate(&world_pnt, &loc_offset, orient);
+			tempv = world_pnt;
+			vm_vec_unrotate(&world_pnt, &tempv, orient);
 			vm_vec_add2(&world_pnt, pos);
 
 			if (shipp) {
@@ -2271,11 +2264,11 @@ void model_queue_render_thrusters(const model_render_params *interp, const polym
 
 				if ((shipp->is_arriving()) && (shipp->warpin_effect != nullptr)
 					&& Warp_params[shipp->warpin_params_index].warp_type != WT_HYPERSPACE) {
-					warp_effect = shipp->warpin_effect;
+					warp_effect = shipp->warpin_effect.get();
 				}
 				else if ((shipp->flags[Ship::Ship_Flags::Depart_warp]) && (shipp->warpout_effect != nullptr)
 					&& Warp_params[shipp->warpout_params_index].warp_type != WT_HYPERSPACE) {
-					warp_effect = shipp->warpout_effect;
+					warp_effect = shipp->warpout_effect.get();
 				}
 
 				if (warp_effect != nullptr && point_is_clipped_by_warp(&world_pnt, warp_effect))
@@ -2347,14 +2340,14 @@ void model_queue_render_thrusters(const model_render_params *interp, const polym
 			// start primary thruster glows
 			if ( (thruster_info.primary_glow_bitmap >= 0) && (d > 0.0f) ) {
 				p.r = p.g = p.b = p.a = (ubyte)(255.0f * d);
-				batching_add_volume_bitmap(thruster_info.primary_glow_bitmap, &p, 0, (w * 0.5f * thruster_info.glow_rad_factor), d, w * 0.325f);
+				batching_add_volume_bitmap(thruster_info.primary_glow_bitmap, &p, 0, (w * 0.5f * thruster_info.glow_rad_factor), d, w * Primary_thruster_glow_depth_factor);
 			}
 
 			// start tertiary thruster glows
 			if (thruster_info.tertiary_glow_bitmap >= 0) {
 				p.screen.xyw.w -= w;
 				p.r = p.g = p.b = p.a = (ubyte)(255.0f * fog_int);
-				batching_add_volume_bitmap_rotated(thruster_info.tertiary_glow_bitmap, &p, magnitude * 4, w * 0.6f * thruster_info.tertiary_glow_rad_factor, fog_int, -w*0.5f);
+				batching_add_volume_bitmap_rotated(thruster_info.tertiary_glow_bitmap, &p, magnitude * 4, w * 0.6f * thruster_info.tertiary_glow_rad_factor, fog_int, w * Tertiary_thruster_glow_depth_factor);
 			}
 
 			// begin secondary glows
@@ -2407,7 +2400,6 @@ void model_queue_render_thrusters(const model_render_params *interp, const polym
 			// begin particles
 			if (shipp) {
 				ship_info *sip = &Ship_info[shipp->ship_info_index];
-				particle::particle_emitter pe;
 				thruster_particles *tp;
 				size_t num_particles = 0;
 
@@ -2422,33 +2414,20 @@ void model_queue_render_thrusters(const model_render_params *interp, const polym
 					else
 						tp = &sip->normal_thruster_particles[k];
 
-					float v = vm_vec_mag_quick(&Objects[shipp->objnum].phys_info.desired_vel);
+					auto source = particle::ParticleManager::get()->createSource(tp->particle_handle);
 
-					vm_vec_unrotate(&npnt, &gpt->pnt, orient);
-					vm_vec_add2(&npnt, pos);
+					//This is a 180° flip around y matrix
+					matrix orientParticle = { { { { { { -1.0f, 0.0f, 0.0f } } }, { { { 0.0f, 1.0f, 0.0f } } }, { { { 0.0f, 0.0f, -1.0f } } } } } };
 
-					// Where the particles emit from
-					pe.pos = npnt;
-					// Initial velocity of all the particles
-					pe.vel = Objects[shipp->objnum].phys_info.desired_vel;
-					pe.min_vel = v * 0.75f;
-					pe.max_vel =  v * 1.25f;
-					// What normal the particle emit around
-					pe.normal = orient->vec.fvec;
-					vm_vec_negate(&pe.normal);
-
-					// Lowest number of particles to create
-					pe.num_low = tp->n_low;
-					// Highest number of particles to create
-					pe.num_high = tp->n_high;
-					pe.min_rad = gpt->radius * tp->min_rad;
-					pe.max_rad = gpt->radius * tp->max_rad;
-					// How close they stick to that normal 0=on normal, 1=180, 2=360 degree
-					pe.normal_variance = tp->variance;
-					pe.min_life = 0.0f;
-					pe.max_life = 1.0f;
-
-					particle::emit( &pe, particle::PARTICLE_BITMAP, tp->thruster_bitmap.first_frame);
+					std::unique_ptr<EffectHost> host;
+					if (bank->submodel_num < 0)
+						host = std::make_unique<EffectHostObject>(&Objects[shipp->objnum], loc_offset, orientParticle);
+					else
+						host = std::make_unique<EffectHostSubmodel>(&Objects[shipp->objnum], bank->submodel_num, loc_offset, orientParticle);
+					source->setHost(std::move(host));
+					source->setTriggerRadius(gpt->radius);
+					source->setTriggerVelocity(vm_vec_mag_quick(&Objects[shipp->objnum].phys_info.desired_vel));
+					source->finishCreation();
 				}
 			}
 		}
@@ -2472,6 +2451,9 @@ void model_render_insignias(const insignia_draw_data *insignia_data)
 
 	material insignia_material;
 	insignia_material.set_depth_bias(1);
+
+	// light_apply_rgb needs the lights in this insignia's frame of reference, which the caller's instance has set up
+	light_rotate_all();
 
 	// set the proper texture
 	material_set_unlit(&insignia_material, bitmap_num, 0.65f, true, true);
@@ -2512,9 +2494,9 @@ void model_render_insignias(const insignia_draw_data *insignia_data)
 			vecs[2].texture_position.u = pm->ins[idx].u[s_idx][2];
 			vecs[2].texture_position.v = pm->ins[idx].v[s_idx][2];
 
-			light_apply_rgb( &vecs[0].r, &vecs[0].g, &vecs[0].b, &pm->ins[idx].vecs[i1], &pm->ins[idx].norm[i1], 1.5f );
-			light_apply_rgb( &vecs[1].r, &vecs[1].g, &vecs[1].b, &pm->ins[idx].vecs[i2], &pm->ins[idx].norm[i2], 1.5f );
-			light_apply_rgb( &vecs[2].r, &vecs[2].g, &vecs[2].b, &pm->ins[idx].vecs[i3], &pm->ins[idx].norm[i3], 1.5f );
+			light_apply_rgb( &vecs[0].r, &vecs[0].g, &vecs[0].b, &t1, &pm->ins[idx].norm[s_idx], 1.5f );
+			light_apply_rgb( &vecs[1].r, &vecs[1].g, &vecs[1].b, &t2, &pm->ins[idx].norm[s_idx], 1.5f );
+			light_apply_rgb( &vecs[2].r, &vecs[2].g, &vecs[2].b, &t3, &pm->ins[idx].norm[s_idx], 1.5f );
 			vecs[0].a = vecs[1].a = vecs[2].a = 255;
 
 			// draw the polygon
@@ -2523,27 +2505,40 @@ void model_render_insignias(const insignia_draw_data *insignia_data)
 	}
 }
 
-void model_render_arc(const vec3d *v1, const vec3d *v2, const color *primary, const color *secondary, float arc_width)
+SCP_vector<vec3d> Arc_segment_points;
+
+void model_render_arc(const vec3d *v1, const vec3d *v2, const SCP_vector<vec3d> *persistent_arc_points, const color *primary, const color *secondary, float arc_width, ubyte depth_limit)
 {
-	Num_arc_segment_points = 0;
+	int size;
+	const vec3d *pvecs;
 
-	// need need to add the first point
-	memcpy( &Arc_segment_points[Num_arc_segment_points++], v1, sizeof(vec3d) );
+	if (persistent_arc_points) {
+		size = static_cast<int>(persistent_arc_points->size());
+		pvecs = persistent_arc_points->data();
+	} else {
+		Arc_segment_points.clear();
 
-	// this should fill in all of the middle, and the last, points
-	interp_render_arc_segment(v1, v2, 0);
+		// need to add the first point
+		Arc_segment_points.push_back(*v1);
+
+		// this should fill in all of the middle, and the last, points
+		interp_generate_arc_segment(Arc_segment_points, v1, v2, depth_limit, 0);
+
+		size = static_cast<int>(Arc_segment_points.size());
+		pvecs = Arc_segment_points.data();
+	}
 
 	// use primary color for fist pass
 	Assert( primary );
 
-	g3_render_rod(primary, Num_arc_segment_points, Arc_segment_points, arc_width);
+	g3_render_rod(primary, size, pvecs, arc_width);
 
 	if (secondary) {
-		g3_render_rod(secondary, Num_arc_segment_points, Arc_segment_points, arc_width * 0.33f);
+		g3_render_rod(secondary, size, pvecs, arc_width * 0.33f);
 	}
 }
 
-void model_render_debug_children(const polymodel *pm, int mn, int detail_level, uint debug_flags)
+void model_render_debug_children(const polymodel *pm, int mn, int detail_level, uint64_t debug_flags)
 {
 	int i;
 
@@ -2577,7 +2572,7 @@ void model_render_debug_children(const polymodel *pm, int mn, int detail_level, 
 	g3_done_instance(true);
 }
 
-void model_render_debug(int model_num, const matrix *orient, const vec3d *pos, uint flags, uint debug_flags, int objnum, int detail_level_locked )
+void model_render_debug(int model_num, const matrix *orient, const vec3d *pos, uint64_t flags, uint debug_flags, int objnum, int detail_level_locked )
 {
 	polymodel *pm = model_get(model_num);	
 	
@@ -2629,6 +2624,10 @@ void model_render_debug(int model_num, const matrix *orient, const vec3d *pos, u
 
 	if ( debug_flags & MR_DEBUG_BAY_PATHS ) {
 		model_draw_bay_paths_htl(model_num);
+	}
+
+	if ( debug_flags & MR_DEBUG_DOCK_POINTS ) {
+		model_draw_dock_points_htl(model_num);
 	}
 
 	if ( (flags & MR_AUTOCENTER) && (set_autocen) ) {
@@ -2696,7 +2695,7 @@ void model_render_queue(const model_render_params* interp, model_draw_list* scen
 	int i;
 
 	const int objnum = interp->get_object_number();
-	const int model_flags = interp->get_model_flags();
+	const uint64_t model_flags = interp->get_model_flags();
 
 	model_material rendering_material;
 	polymodel *pm = model_get(model_num);
@@ -2731,8 +2730,8 @@ void model_render_queue(const model_render_params* interp, model_draw_list* scen
 		scene->set_light_filter(pos, pm->rad);
 	}
 
-	ship *shipp = NULL;
-	object *objp = NULL;
+	ship *shipp = nullptr;
+	object *objp = nullptr;
 
 	if (objnum >= 0) {
 		objp = &Objects[objnum];
@@ -2743,7 +2742,7 @@ void model_render_queue(const model_render_params* interp, model_draw_list* scen
 			tentative_num = shipp->model_instance_num;
 		}
 		else {
-			tentative_num = object_get_model_instance(objp);
+			tentative_num = object_get_model_instance_num(objp);
 		}
 
 		if (tentative_num >= 0) {
@@ -2793,29 +2792,35 @@ void model_render_queue(const model_render_params* interp, model_draw_list* scen
 	bool is_outlines_only = (model_flags & MR_NO_POLYS) && ((model_flags & MR_SHOW_OUTLINE_PRESET) || (model_flags & MR_SHOW_OUTLINE));
 	bool is_outlines_only_htl = (model_flags & MR_NO_POLYS) && (model_flags & MR_SHOW_OUTLINE_HTL);
 
-	scene->push_transform(pos, orient);
+	float depth;
+	if (interp->get_attached_model_draw_distance() >= 0.0f) {
+		// this is an attached weapon model, rendered inside its parent's pushed transform, so pos
+		// is in the parent's frame; measure the depth from the eye position in that same frame
+		vec3d local_eye = scene->get_view_position();
+		depth = model_render_determine_depth(objnum, model_num, orient, pos, interp->get_detail_level_lock(), &local_eye);
 
-	float depth = model_render_determine_depth(objnum, model_num, orient, pos, interp->get_detail_level_lock());
-	int detail_level = model_render_determine_detail(depth, model_num, interp->get_detail_level_lock());
-
-	// If we're rendering attached weapon models, check against the ships' tabled Weapon Model Draw Distance (which defaults to 200)
-	if ( model_flags & MR_ATTACHED_MODEL && shipp != NULL ) {
-		if (depth > Ship_info[shipp->ship_info_index].weapon_model_draw_distance) {
-			scene->pop_transform();
+		// don't render weapon models beyond the ship's tabled Weapon Model Draw Distance (which defaults to 200)
+		if (depth > interp->get_attached_model_draw_distance()) {
 			return;
 		}
+	} else {
+		depth = model_render_determine_depth(objnum, model_num, orient, pos, interp->get_detail_level_lock());
 	}
 
-// #ifndef NDEBUG
-// 	if ( Interp_detail_level == 0 )	{
-// 		MONITOR_INC( NumHiModelsRend, 1 );
-// 	} else if ( Interp_detail_level == pm->n_detail_levels-1 ) {
-// 		MONITOR_INC( NumLowModelsRend, 1 );
-// 	}  else {
-// 		MONITOR_INC( NumMedModelsRend, 1 );
-// 	}
-// #endif
-	
+	push_object_transform(scene, objnum, pos, orient);
+
+	// The skybox moves with the camera, so its pixels are better served by camera reprojection at the far plane.
+	rendering_material.set_velocity_output(model_num != Nmodel_num);
+	// Detailed star textures on the skybox alias under a negative bias
+	rendering_material.set_texture_lod_bias(!(model_flags & MR_SKYBOX));
+
+	int detail_level = model_render_determine_detail(depth, model_num, interp->get_detail_level_lock());
+
+	// Send the detail level to the lab for displaying
+	if (gameseq_get_state() == GS_STATE_LAB) {
+		Lab_object_detail_level = detail_level;
+	}
+
 	vec3d auto_back = ZERO_VECTOR;
 	bool set_autocen = model_render_determine_autocenter(&auto_back, pm, detail_level, model_flags);
 	
@@ -2825,24 +2830,16 @@ void model_render_queue(const model_render_params* interp, model_draw_list* scen
 
 	// if we're in nebula mode, fog everything except for the warp holes and other non-fogged models
 	if ( (The_mission.flags[Mission::Mission_Flags::Fullneb]) && (Neb2_render_mode != NEB2_RENDER_NONE) && !(model_flags & MR_NO_FOGGING) ) {
-		float fog_near = 10.0f, fog_far = 1000.0f;
-		neb2_get_adjusted_fog_values(&fog_near, &fog_far, nullptr, objp);
-
 		unsigned char r, g, b;
 		neb2_get_fog_color(&r, &g, &b);
 
-		rendering_material.set_fog(r, g, b, fog_near, fog_far);
+		rendering_material.set_fog(r, g, b);
 	} else {
 		rendering_material.set_fog();
 	}
 
 	if (interp->is_alpha_mult_set()) {
-		float alphamult = 1.0f;
-
-		if (interp->is_alpha_mult_set()) {
-			alphamult *= interp->get_alpha_mult();
-		}
-		rendering_material.set_alpha_mult(alphamult);
+		rendering_material.set_alpha_mult(interp->get_alpha_mult());
 	}
 
 	if ( is_outlines_only_htl ) {
@@ -2903,11 +2900,7 @@ void model_render_queue(const model_render_params* interp, model_draw_list* scen
 		rendering_material.set_color_mask(true, true, true, true);
 	}
 
-	if ( Rendering_to_shadow_map ) {
-		rendering_material.set_depth_bias(-1024);
-	} else {
-		rendering_material.set_depth_bias(0);
-	}
+	rendering_material.set_depth_bias(0);
 
 	if ( !(model_flags & MR_NO_BATCH) && pm->flags & PM_FLAG_BATCHED
 		&& !(is_outlines_only || is_outlines_only_htl) ) {
@@ -2935,8 +2928,6 @@ void model_render_queue(const model_render_params* interp, model_draw_list* scen
 		i = pm->submodel[i].next_sibling;
 	}
 
-	model_radius = pm->submodel[pm->detail[detail_level]].rad;
-
 	//*************************** draw the hull of the ship *********************************************
 	vec3d view_pos = scene->get_view_position();
 
@@ -2945,11 +2936,11 @@ void model_render_queue(const model_render_params* interp, model_draw_list* scen
 
 		if ( (is_outlines_only || is_outlines_only_htl) && pm->submodel[detail_model_num].outline_buffer != NULL ) {
 			color outline_color = interp->get_color();
-			scene->add_outline(pm->submodel[detail_model_num].outline_buffer, pm->submodel[detail_model_num].n_verts_outline, &outline_color);
+			scene->add_outline(pm->submodel[detail_model_num].outline_buffer.get(), pm->submodel[detail_model_num].n_verts_outline, &outline_color);
 		} else {
 			model_render_buffers(scene, &rendering_material, interp, &pm->submodel[detail_model_num].buffer, pm, detail_model_num, detail_level, tmap_flags);
 
-			if ( pmi != nullptr && pmi->submodel[detail_model_num].num_arcs > 0 ) {
+			if ( pmi != nullptr && !pmi->submodel[detail_model_num].electrical_arcs.empty() ) {
 				model_render_add_lightning( scene, interp, pm, &pmi->submodel[detail_model_num] );
 			}
 		}
@@ -2991,8 +2982,32 @@ void model_render_queue(const model_render_params* interp, model_draw_list* scen
 		}
 	}
 
-	if ( !( model_flags & MR_NO_TEXTURING ) ) {
-		scene->add_insignia(interp, pm, detail_level, interp->get_insignia_bitmap());
+	// MARKED!
+	if ( !( model_flags & MR_NO_TEXTURING ) && !( model_flags & MR_NO_INSIGNIA) ) {
+		int bitmap_num = interp->get_insignia_bitmap();
+		if ( Render_insignias_as_decals && objnum >= 0 && (pm->num_ins > 0) && (bitmap_num >= 0) ) {
+			for (int ins_idx = 0; ins_idx < pm->num_ins; ins_idx++) {
+				const insignia& ins = pm->ins[ins_idx];
+				// skip insignias not on our detail level
+				if (ins.detail_level != detail_level) {
+					continue;
+				}
+
+				decals::Decal decal;
+				decal.object = &Objects[objnum];
+				decal.position = ins.position;
+				decal.submodel = -1;
+				decal.scale = vec3d{{{ins.diameter, ins.diameter, ins.diameter}}};
+				decal.orig_obj_type = OBJ_SHIP;
+				decal.creation_time = f2fl(Missiontime);
+				decal.lifetime = 1.0f;
+				decal.orientation = ins.orientation;
+				decal.definition_handle = std::make_tuple(bitmap_num, -1, -1);
+				decals::addSingleFrameDecal(std::move(decal));
+			}
+		} else {
+			scene->add_insignia(interp, pm, detail_level, bitmap_num);
+		}
 	}
 
 	if ( (model_flags & MR_AUTOCENTER) && (set_autocen) ) {
@@ -3025,7 +3040,7 @@ void model_render_queue(const model_render_params* interp, model_draw_list* scen
 void model_render_only_glowpoint_lights(const model_render_params* interp, int model_num, int model_instance_num, const matrix* orient, const vec3d* pos)
 {
 	const int objnum = interp->get_object_number();
-	const int model_flags = interp->get_model_flags();
+	const uint64_t model_flags = interp->get_model_flags();
 
 	polymodel *pm = model_get(model_num);
 	polymodel_instance *pmi = nullptr;
@@ -3039,12 +3054,13 @@ void model_render_only_glowpoint_lights(const model_render_params* interp, int m
 		objp = &Objects[objnum];
 		int tentative_num = -1;
 
+		// TODO: Add Prop support here
 		if (objp->type == OBJ_SHIP) {
 			shipp = &Ships[objp->instance];
 			tentative_num = shipp->model_instance_num;
 		}
 		else {
-			tentative_num = object_get_model_instance(objp);
+			tentative_num = object_get_model_instance_num(objp);
 		}
 
 		if (tentative_num >= 0) {
@@ -3083,17 +3099,56 @@ void model_render_set_wireframe_color(const color* clr)
 	Wireframe_color = *clr;
 }
 
+void modelinstance_replace_active_texture(polymodel_instance* pmi, const char* old_name, const char* new_name)
+{
+	Assert(pmi != nullptr);
+	if (pmi == nullptr)
+		return;
+	polymodel* pm = model_get(pmi->model_num);
+
+	int final_index = -1;
+
+	for (int i = 0; i < pm->n_textures; i++)
+	{
+		int tm_num = pm->maps[i].FindTexture(old_name);
+		if (tm_num > -1)
+		{
+			final_index = i * TM_NUM_TYPES + tm_num;
+			break;
+		}
+	}
+
+	if (final_index >= 0)
+	{
+		int texture;
+
+		if (!stricmp(new_name, "invisible"))
+			texture = REPLACE_WITH_INVISIBLE;
+		else
+			texture = bm_load_either(new_name);
+
+		if (pmi->texture_replace == nullptr) {
+			pmi->texture_replace = std::make_shared<model_texture_replace>();
+		}
+
+		(*pmi->texture_replace)[final_index] = texture;
+	} else
+		Warning(LOCATION, "Invalid texture '%s' used for replacement texture", old_name);
+}
+
 // renders a model as if in the tech room or briefing UI
 // model_type 1 for ship class, 2 for weapon class, 3 for pof
-bool render_tech_model(tech_render_type model_type, int x1, int y1, int x2, int y2, float zoom, bool lighting, int class_idx, const matrix* orient, const SCP_string &pof_filename, float close_zoom, const vec3d *close_pos)
+bool render_tech_model(tech_render_type model_type, int x1, int y1, int x2, int y2, float zoom, bool lighting, int class_idx, const matrix* orient, const SCP_string &pof_filename, float close_zoom, const vec3d *close_pos, const SCP_string& tcolor, const SCP_vector<SCP_string>& destroyed_subsystems)
 {
 
+	lighting_profiles::set_non_mission_profile non_mission_lighting_profile;
+	
 	model_render_params render_info;
 	const vec3d *closeup_pos;
 	float closeup_zoom;
 	int model_num;
 	bool model_lighting = true;
-	uint render_flags = MR_AUTOCENTER | MR_NO_FOGGING;
+	uint64_t render_flags = MR_AUTOCENTER | MR_NO_FOGGING;
 
 	switch (model_type) {
 		case TECH_SHIP:
@@ -3104,7 +3159,7 @@ bool render_tech_model(tech_render_type model_type, int x1, int y1, int x2, int 
 			closeup_zoom = sip->closeup_zoom;
 
 			if (sip->uses_team_colors) {
-				render_info.set_team_color(sip->default_team_name, "none", 0, 0);
+				render_info.set_team_color(!tcolor.empty() ? tcolor : sip->default_team_name, "none", 0, 0);
 			}
 
 			if (sip->flags[Ship::Info_Flags::No_lighting]) {
@@ -3112,7 +3167,24 @@ bool render_tech_model(tech_render_type model_type, int x1, int y1, int x2, int 
 			}
 
 			// Make sure model is loaded
-			model_num = model_load(sip->pof_file, sip->n_subsystems, &sip->subsystems[0], 0);
+			model_num = model_load(sip, true);
+			render_info.set_replacement_textures(model_num, sip->replacement_textures);
+
+			break;
+
+		case TECH_PROP:
+			prop_info* pip;
+			pip = &Prop_info[class_idx];
+
+			closeup_pos = &pip->closeup_pos;
+			closeup_zoom = pip->closeup_zoom;
+
+			if (pip->flags[Prop::Info_Flags::No_lighting]) {
+				model_lighting = false;
+			}
+
+			// Make sure model is loaded
+			model_num = model_load(pip->pof_file.c_str());
 
 			break;
 
@@ -3129,7 +3201,7 @@ bool render_tech_model(tech_render_type model_type, int x1, int y1, int x2, int 
 
 			// Make sure model is loaded
 			if (VALID_FNAME(wip->tech_model)) {
-				model_num = model_load(wip->tech_model, 0, nullptr, 0);
+				model_num = model_load(wip->tech_model, nullptr, ErrorType::WARNING);
 			} else {
 				// no tech model!!
 				return false;
@@ -3140,14 +3212,14 @@ bool render_tech_model(tech_render_type model_type, int x1, int y1, int x2, int 
 		case TECH_POF:
 			closeup_pos = close_pos;
 			closeup_zoom = close_zoom;
-			model_num = model_load(pof_filename.c_str(), 0, nullptr);
+			model_num = model_load(pof_filename.c_str());
 
 			break;
 
 		case TECH_JUMP_NODE:
 			closeup_pos = close_pos;
 			closeup_zoom = close_zoom;
-			model_num = model_load(pof_filename.c_str(), 0, nullptr);
+			model_num = model_load(pof_filename.c_str());
 			render_info.set_color(HUD_color_red, HUD_color_green, HUD_color_blue);
 			render_flags |= MR_NO_POLYS | MR_SHOW_OUTLINE_HTL | MR_NO_TEXTURING;
 			model_lighting = false;
@@ -3180,10 +3252,37 @@ bool render_tech_model(tech_render_type model_type, int x1, int y1, int x2, int 
 
 	int model_instance = -1;
 
-	// Create an instance for ships that can be used to clear out destroyed subobjects from rendering
+	// Get a cached UI render instance for ships so repeated UI/Lua renders avoid per-call allocation churn
 	if (model_type == TECH_SHIP) {
-		model_instance = model_create_instance(model_objnum_special::OBJNUM_NONE, model_num);
-		model_set_up_techroom_instance(&Ship_info[class_idx], model_instance);
+		auto sip = &Ship_info[class_idx];
+		const auto subsystem_hash = model_hash_subsystem_name_list_for_cache(destroyed_subsystems);
+		const auto cache_result = model_get_cached_ui_render_instance(model_num, &model_instance, subsystem_hash);
+		if (cache_result == TriStateBool::TRUE_) {
+			model_set_up_techroom_instance(sip, model_instance);
+			if (!destroyed_subsystems.empty()) {
+				auto pm = model_get(model_num);
+				auto pmi = model_get_instance(model_instance);
+				flagset<Ship::Subsystem_Flags> empty;
+
+				for (int idx = 0; idx < sip->n_subsystems; ++idx) {
+					auto& subsystem = sip->subsystems[idx];
+
+					if (subsystem.subobj_num < 0 || subsystem.subobj_num >= pm->n_models ||
+						subsystem.model_num != model_num) {
+						continue;
+					}
+
+					for (auto& destroyed_name : destroyed_subsystems) {
+						if (!stricmp(subsystem.subobj_name, destroyed_name.c_str()) ||
+							!stricmp(subsystem.name, destroyed_name.c_str())) {
+							pmi->submodel[subsystem.subobj_num].blown_off = true;
+							model_replicate_submodel_instance(pm, pmi, subsystem.subobj_num, empty);
+							break;
+						}
+					}
+				}
+			}
+		}
 	}
 
 	render_info.set_detail_level_lock(0);
@@ -3211,10 +3310,6 @@ bool render_tech_model(tech_render_type model_type, int x1, int y1, int x2, int 
 	// Bye!!
 	g3_end_frame();
 	gr_reset_clip();
-
-	// Now that we've rendered the frame we can remove the instance if one was created for ships
-	if (model_type == TECH_SHIP)
-		model_delete_instance(model_instance);
 
 	return true;
 }

@@ -91,7 +91,6 @@ void parse_cutscene_table(const char* filename)
 	cutscene_info_init(&csnt);
 
 	cutscene_info *csnp;
-	bool create_if_not_found = true;
 
 	try
 	{
@@ -106,6 +105,7 @@ void parse_cutscene_table(const char* filename)
 
 		while (required_string_either("#End", "$Filename:"))
 		{
+			bool create_if_not_found = true;
 			bool csn_new = false;
 			
 			required_string("$Filename:");
@@ -155,6 +155,7 @@ void parse_cutscene_table(const char* filename)
 				stuff_string(buf, F_MULTITEXT, sizeof(buf));
 				drop_white_space(buf);
 				compact_multitext_string(buf);
+				vm_free(csnp->description);
 				csnp->description = vm_strdup(buf);
 			}
 
@@ -169,7 +170,8 @@ void parse_cutscene_table(const char* filename)
 				csnp->flags.reset();
 			}
 
-			if (Cutscenes.empty())
+			// The entry was already added above, so the first cutscene is the only one in the list
+			if (csn_new && Cutscenes.size() == 1)
 			{
 				// The original code assumes the first movie is the intro, so make it viewable
 				csnp->flags.set(Cutscene::Cutscene_Flags::Viewable);
@@ -179,15 +181,13 @@ void parse_cutscene_table(const char* filename)
 			{
 				bool flag;
 				stuff_boolean(&flag);
-				if (flag)
-					csnp->flags.set(Cutscene::Cutscene_Flags::Always_viewable);
+				csnp->flags.set(Cutscene::Cutscene_Flags::Always_viewable, flag);
 			}
 			if (optional_string("$Never Viewable:"))
 			{
 				bool flag;
 				stuff_boolean(&flag);
-				if (flag)
-					csnp->flags.set(Cutscene::Cutscene_Flags::Never_viewable);
+				csnp->flags.set(Cutscene::Cutscene_Flags::Never_viewable, flag);
 			}
 			if (optional_string("$Custom data:")) {
 				parse_string_map(csnp->custom_data, "$end_custom_data", "+Val:");
@@ -354,32 +354,30 @@ static const char* Text_lines[MAX_TEXT_LINES];
 
 void cutscenes_screen_play()
 {
-	char name[MAX_FILENAME_LEN]; // *full_name 
-	int which_cutscene;
-
-	Assert((Selected_line >= 0) && (Selected_line < (int) Cutscene_list.size()));
-	which_cutscene = Cutscene_list[Selected_line];
-
-	strcpy_s(name, Cutscenes[which_cutscene].filename);
-//	full_name = cf_add_ext(name, NOX(".mve"));
+	// The list is empty while the pilot has no viewable cutscene, and Enter or Play still lands here.
+	if (Cutscene_list.empty()) {
+		gamesnd_play_iface(InterfaceSounds::GENERAL_FAIL);
+		return;
+	}
+	Assertion(SCP_vector_inbounds(Cutscene_list, Selected_line), "Selected line %d is out of range!", Selected_line);
+	int which_cutscene = Cutscene_list[Selected_line];
 
 	main_hall_stop_music(true);
 	main_hall_stop_ambient();
-	auto rval = movie::play(name);
+	auto rval = movie::play(Cutscenes[which_cutscene].filename, true);
 	main_hall_start_music();
 
 	if (!rval)
 	{
-		char str[256];
+		SCP_string str;
 
 		if (Cmdline_nomovies)
-			strcpy_s(str, XSTR("Movies are currently disabled.", 1574));
+			str = XSTR("Movies are currently disabled.", 1574);
 		else
 			sprintf(str, XSTR("Unable to play movie %s.", 204), Cutscenes[which_cutscene].name);
 
-		popup(PF_USE_AFFIRMATIVE_ICON, 1, POPUP_OK, str);
+		popup(PF_USE_AFFIRMATIVE_ICON, 1, POPUP_OK, str.c_str());
 	}
-
 }
 
 void cutscenes_screen_scroll_line_up()
@@ -544,7 +542,8 @@ void cutscenes_screen_init()
 	int u = 0;
 	for (auto cut = Cutscenes.begin(); cut != Cutscenes.end(); ++cut, ++u)
 	{
-		if (cut->flags[Cutscene::Cutscene_Flags::Viewable, Cutscene::Cutscene_Flags::Always_viewable] && !cut->flags[Cutscene::Cutscene_Flags::Never_viewable])
+		if ((cut->flags.any_of(Cutscene::Cutscene_Flags::Viewable,Cutscene::Cutscene_Flags::Always_viewable)) &&
+			!cut->flags[Cutscene::Cutscene_Flags::Never_viewable])
 		{
 			Cutscene_list.push_back(u);
 		}

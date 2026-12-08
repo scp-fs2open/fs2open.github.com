@@ -18,8 +18,9 @@ DECLARE_ADE_OBJ(l_Vector, vec3d);
 //I initially store the matrix in this struct.
 enum class MatrixState {
 	Fine,
-	MatrixOutOfdate,
-	AnglesOutOfDate
+	MatrixOutOfDate,
+	AnglesOutOfDate,
+	NeedsOrthonormalize		// matrix is not orthonormal; orthogonalize before use; angles are also stale
 };
 struct matrix_h {
  private:
@@ -45,8 +46,8 @@ struct matrix_h {
 
 	void SetStatus(MatrixState n_status);
 
-	void serialize(lua_State* /*L*/, const scripting::ade_table_entry& /*tableEntry*/, const luacpp::LuaValue& value, ubyte* data, int& packet_size);
-	void deserialize(lua_State* /*L*/, const scripting::ade_table_entry& /*tableEntry*/, char* data_ptr, ubyte* data, int& offset);
+	static void serialize(lua_State* /*L*/, const scripting::ade_table_entry& /*tableEntry*/, const luacpp::LuaValue& value, ubyte* data, int& packet_size);
+	static void deserialize(lua_State* /*L*/, const scripting::ade_table_entry& /*tableEntry*/, char* data_ptr, ubyte* data, int& offset);
 };
 
 DECLARE_ADE_OBJ(l_Matrix, matrix_h);

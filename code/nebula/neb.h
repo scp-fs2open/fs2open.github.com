@@ -25,9 +25,6 @@ class ship;
 class object;
 
 extern bool Nebula_sexp_used;
-// fog near and far values for rendering the background nebula
-extern float Neb_backg_fog_near;
-extern float Neb_backg_fog_far;
 
 // nebula rendering mode
 #define NEB2_RENDER_NONE								0			// no rendering
@@ -38,9 +35,15 @@ extern int Neb2_render_mode;
 // the AWACS suppresion level for the nebula
 extern float Neb2_awacs;
 
+extern bool  Neb2_fog_save_legacy_values;
+extern float Neb2_fog_legacy_near_mult;
+extern float Neb2_fog_legacy_far_mult;
+
 // The visual render distance multipliers for the nebula
-extern float Neb2_fog_near_mult;
-extern float Neb2_fog_far_mult;
+extern float Neb2_fog_near_distance;
+extern float Neb2_fog_1000m_visibility;
+extern float Neb2_fog_skybox_clip_distance;
+extern float Neb2_fog_clip_distance;
 
 extern float Neb2_fog_visibility_trail;
 extern float Neb2_fog_visibility_thruster;
@@ -55,7 +58,7 @@ extern float Neb2_fog_visibility_shockwave;
 extern float Neb2_fog_visibility_fireball_const;
 extern float Neb2_fog_visibility_fireball_scaled_factor;
 
-extern std::unique_ptr<ubyte> Neb2_poof_flags;
+extern std::unique_ptr<ubyte[]> Neb2_poof_flags;
 
 // pof texture filenames
 extern SCP_vector<SCP_string> Neb2_bitmap_filenames;
@@ -67,11 +70,12 @@ typedef struct poof_info {
 	char name[NAME_LENGTH];
 	char bitmap_filename[MAX_FILENAME_LEN];
 	generic_anim bitmap;
-	::util::UniformFloatRange scale;
+	::util::ParsedRandomFloatRange scale;
 	float density;						 // poofs per square meter; can get *really* small but vague approximation is ok at those levels
-	::util::UniformFloatRange rotation;
+	::util::ParsedRandomFloatRange rotation;
 	float view_dist;
-	::util::UniformFloatRange alpha;
+	::util::ParsedRandomFloatRange alpha;
+	vec3d alignment;
 
 	// These values are dynamic, unlike the above and can change during a mission.
 	// They are used for fading poof types in and out via sexp
@@ -80,18 +84,20 @@ typedef struct poof_info {
 	bool fade_in;			// true if fading the poof type in, false if fading out
 	float fade_multiplier;	// the current multiplier for a poof's alpha transparency used to render the poofs of this type
 
-	poof_info() {
+	poof_info() : 
+		scale(::util::UniformFloatRange(175.f)),
+		rotation(::util::UniformFloatRange(-3.7f, 3.7f)),
+		alpha(::util::UniformFloatRange(0.8f))
+	{
 		bitmap_filename[0] = '\0';
 		generic_anim_init(&bitmap);
-		scale = ::util::UniformFloatRange(175.0f, 175.0f);
 		density = 1 / (110.f * 110.f * 110.f);
-		rotation = ::util::UniformFloatRange(-3.7f, 3.7f);
 		view_dist = 250.f;
-		alpha = ::util::UniformFloatRange(0.8f, 0.8f);
 		fade_start = TIMESTAMP::invalid();
 		fade_duration = -1;
 		fade_in = true;
 		fade_multiplier = -1.0f;
+		alignment = vmd_zero_vector;
 	}
 } poof_info;
 
@@ -159,18 +165,16 @@ void neb2_render_setup(camid cid);
 
 // turns a poof on or off
 void neb2_toggle_poof(int poof_idx, bool enabling);
+void neb2_toggle_poof_finalize();	// must be called after all poofs have been toggled
 
 // fades poofs
-void neb2_fade_poofs(int poof_idx, int time, bool type);
+void neb2_fade_poof(int poof_idx, int time, bool type);
 
 // render the player nebula
 void neb2_render_poofs();
 
-// get near and far fog values based upon object type and rendering mode
-void neb2_get_fog_values(float *fnear, float *ffar, object *obj = NULL);
-
 // get adjusted near and far fog values (allows mission-specific fog adjustments)
-void neb2_get_adjusted_fog_values(float *fnear, float *ffar, float *fdensity = nullptr, object *obj = nullptr);
+void neb2_get_adjusted_fog_values(float *fnear, float *fdensity = nullptr);
 
 // given a position, returns 0 - 1 the fog visibility of that position, 0 = completely obscured
 // distance_mult will multiply the result, use for things that can be obscured but can 'shine through' the nebula more than normal

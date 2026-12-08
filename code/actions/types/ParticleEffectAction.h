@@ -2,7 +2,6 @@
 
 #include "actions/Action.h"
 #include "actions/expression/ActionExpression.h"
-#include "particle/ParticleManager.h"
 
 namespace actions {
 namespace types {
@@ -18,8 +17,6 @@ class ParticleEffectAction : public Action {
 	~ParticleEffectAction() override;
 
 	ActionResult execute(ProgramLocals& locals) const override;
-
-	std::unique_ptr<Action> clone() const override;
 
   private:
 	expression::TypedActionExpression<ValueType> m_effectExpression;

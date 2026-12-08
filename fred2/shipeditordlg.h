@@ -12,7 +12,7 @@
 #ifndef _SHIPEDITORDLG_H
 #define _SHIPEDITORDLG_H
 
-#include "Sexp_tree.h"
+#include "sexp_tree_view.h"
 #include "ShipGoalsDlg.h"
 #include "Management.h"
 
@@ -101,9 +101,10 @@ public:
 	CSpinButtonCtrl	m_destroy_spin;
 	CSpinButtonCtrl	m_arrival_delay_spin;
 	CSpinButtonCtrl	m_departure_delay_spin;
-	sexp_tree	m_arrival_tree;
-	sexp_tree	m_departure_tree;
+	sexp_tree_view	m_arrival_tree;
+	sexp_tree_view	m_departure_tree;
 	CString	m_ship_name;
+	CString m_ship_display_name;
 	CString	m_cargo1;
 	int		m_ship_class_combo_index;
 	int		m_team;
@@ -148,6 +149,7 @@ protected:
 	afx_msg void OnEndlabeleditArrivalTree(NMHDR* pNMHDR, LRESULT* pResult);
 	afx_msg void OnEndlabeleditDepartureTree(NMHDR* pNMHDR, LRESULT* pResult);
 	afx_msg void OnGoals();
+	afx_msg void OnChangeShipName();
 	afx_msg void OnSelchangeShipClass();
 	afx_msg void OnInitialStatus();
 	afx_msg void OnWeapons();

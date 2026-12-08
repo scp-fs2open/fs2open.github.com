@@ -5,6 +5,7 @@
 #include "object/object.h"
 #include "object/waypoint.h"
 #include "network/multiutil.h"
+#include <limits.h>
 
 //********************GLOBALS********************
 SCP_vector<waypoint_list> Waypoint_lists;
@@ -19,9 +20,9 @@ const int INVALID_WAYPOINT_POSITION = INT_MAX;
 //********************CLASS MEMBERS********************
 waypoint::waypoint()
 {
-	this->m_position.xyz.x = 0.0f;
-	this->m_position.xyz.y = 0.0f;
-	this->m_position.xyz.z = 0.0f;
+	this->m_parsed_position.xyz.x = 0.0f;
+	this->m_parsed_position.xyz.y = 0.0f;
+	this->m_parsed_position.xyz.z = 0.0f;
 
 	this->m_objnum = -1;
 }
@@ -30,21 +31,19 @@ waypoint::waypoint(const vec3d *position)
 {
 	Assert(position != NULL);
 
-	this->m_position.xyz.x = position->xyz.x;
-	this->m_position.xyz.y = position->xyz.y;
-	this->m_position.xyz.z = position->xyz.z;
+	this->m_parsed_position.xyz.x = position->xyz.x;
+	this->m_parsed_position.xyz.y = position->xyz.y;
+	this->m_parsed_position.xyz.z = position->xyz.z;
 
 	this->m_objnum = -1;
 }
 
-waypoint::~waypoint()
-{
-	// nothing to do
-}
-
 const vec3d *waypoint::get_pos() const
 {
-	return &m_position;
+	if (m_objnum >= 0)
+		return &Objects[m_objnum].pos;
+
+	return &m_parsed_position;
 }
 
 int waypoint::get_objnum() const
@@ -89,12 +88,19 @@ int waypoint::get_index() const
 void waypoint::set_pos(const vec3d *pos)
 {
 	Assert(pos != NULL);
-	this->m_position = *pos;
+
+	if (m_objnum >= 0)
+		Objects[m_objnum].pos = *pos;
+	else
+		this->m_parsed_position = *pos;
 }
 
 waypoint_list::waypoint_list()
 {
 	this->m_name[0] = '\0';
+	this->m_no_draw_lines = false;
+	this->m_has_custom_color = false;
+	this->m_color_r = this->m_color_g = this->m_color_b = 255;
 }
 
 waypoint_list::waypoint_list(const char *name)
@@ -102,11 +108,9 @@ waypoint_list::waypoint_list(const char *name)
 	Assert(name != NULL);
 	Assert(find_matching_waypoint_list(name) == NULL);
 	strcpy_s(this->m_name, name);
-}
-
-waypoint_list::~waypoint_list()
-{
-	// nothing to do
+	this->m_no_draw_lines = false;
+	this->m_has_custom_color = false;
+	this->m_color_r = this->m_color_g = this->m_color_b = 255;
 }
 
 const char *waypoint_list::get_name() const
@@ -126,13 +130,63 @@ SCP_vector<waypoint> &waypoint_list::get_waypoints()
 
 void waypoint_list::set_name(const char *name)
 {
-	Assert(name != NULL);
-	strcpy_s(this->m_name, name);
+	Assertion(name != nullptr, "Waypoint name cannot be null!");
+
+	auto len = strlen(name);
+	if (len >= NAME_LENGTH)
+		len = NAME_LENGTH - 5;	// leave room for a colon, three digits, and a null terminator for points that belong to this list
+
+	strncpy(this->m_name, name, len);
+	this->m_name[len] = '\0';
+}
+
+void waypoint_list::set_no_draw_lines(bool val)
+{
+	m_no_draw_lines = val;
+}
+
+void waypoint_list::set_color(int r, int g, int b)
+{
+	m_color_r = r;
+	m_color_g = g;
+	m_color_b = b;
+	m_has_custom_color = true;
+}
+
+void waypoint_list::clear_color()
+{
+	m_has_custom_color = false;
+}
+
+bool waypoint_list::get_no_draw_lines() const
+{
+	return m_no_draw_lines;
+}
+
+bool waypoint_list::get_has_custom_color() const
+{
+	return m_has_custom_color;
+}
+
+int waypoint_list::get_color_r() const
+{
+	return m_color_r;
+}
+
+int waypoint_list::get_color_g() const
+{
+	return m_color_g;
+}
+
+int waypoint_list::get_color_b() const
+{
+	return m_color_b;
 }
 
 //********************FUNCTIONS********************
 void waypoint_level_close()
 {
+	// Clear all waypoint lists and all their waypoints.  Note that this can happen either before or after objects are cleaned up.
 	Waypoint_lists.clear();
 }
 
@@ -152,13 +206,17 @@ void calc_waypoint_indexes(int waypoint_instance, int &waypoint_list_index, int 
 
 int calc_waypoint_list_index(int waypoint_instance)
 {
-	Assert(waypoint_instance >= 0);
+	if (waypoint_instance < 0)
+		return -1;
+
 	return waypoint_instance / 0x10000;
 }
 
 int calc_waypoint_index(int waypoint_instance)
 {
-	Assert(waypoint_instance >= 0);
+	if (waypoint_instance < 0)
+		return -1;
+
 	return waypoint_instance & 0xffff;
 }
 
@@ -197,7 +255,7 @@ void waypoint_create_game_objects()
 
 waypoint_list *find_matching_waypoint_list(const char *name)
 {
-	Assert(name != NULL);
+	Assert(name != nullptr);
 
 	for (auto &ii: Waypoint_lists)
 	{
@@ -205,7 +263,22 @@ waypoint_list *find_matching_waypoint_list(const char *name)
 			return &ii;
 	}
 
-	return NULL;
+	return nullptr;
+}
+
+int find_matching_waypoint_list_index(const char *name)
+{
+	Assert(name != nullptr);
+
+	int i = 0;
+	for (auto &ii: Waypoint_lists)
+	{
+		if (!stricmp(ii.get_name(), name))
+			return i;
+		i++;
+	}
+
+	return -1;
 }
 
 // NOTE: waypoint names are always in the format Name:index
@@ -265,19 +338,10 @@ waypoint *find_matching_waypoint(const char *name)
 
 waypoint *find_waypoint_with_objnum(int objnum)
 {
-	if (objnum < 0 || Objects[objnum].type != OBJ_WAYPOINT)
-		return NULL;
+	if (objnum < 0 || objnum >= MAX_OBJECTS || Objects[objnum].type != OBJ_WAYPOINT)
+		return nullptr;
 
-	for (auto &ii: Waypoint_lists)
-	{
-		for (auto &jj: ii.get_waypoints())
-		{
-			if (jj.get_objnum() == objnum)
-				return &jj;
-		}
-	}
-
-	return NULL;
+	return find_waypoint_with_instance(Objects[objnum].instance);
 }
 
 waypoint_list *find_waypoint_list_with_instance(int waypoint_instance, int *waypoint_index)
@@ -308,34 +372,30 @@ waypoint_list *find_waypoint_list_with_instance(int waypoint_instance, int *wayp
 waypoint *find_waypoint_with_instance(int waypoint_instance)
 {
 	if (waypoint_instance < 0)
-		return NULL;
+		return nullptr;
 
-	waypoint_list *wp_list = find_waypoint_list_at_index(calc_waypoint_list_index(waypoint_instance));
-	if (wp_list == NULL)
-		return NULL;
-
-	return find_waypoint_at_index(wp_list, calc_waypoint_index(waypoint_instance));
+	return find_waypoint_at_indexes(calc_waypoint_list_index(waypoint_instance), calc_waypoint_index(waypoint_instance));
 }
 
 waypoint_list *find_waypoint_list_at_index(int index)
 {
-	Assert(index >= 0);
-
-	if (index >= 0 && index < (int)Waypoint_lists.size())
+	if (SCP_vector_inbounds(Waypoint_lists, index))
 		return &Waypoint_lists[index];
 
-	return NULL;
+	return nullptr;
 }
 
 waypoint *find_waypoint_at_index(waypoint_list *list, int index)
 {
-	Assert(list != NULL);
-	Assert(index >= 0);
-
-	if (index >= 0 && index < (int)list->get_waypoints().size())
+	if (list && SCP_vector_inbounds(list->get_waypoints(), index))
 		return &list->get_waypoints()[index];
 
-	return NULL;
+	return nullptr;
+}
+
+waypoint *find_waypoint_at_indexes(int list_index, int index)
+{
+	return find_waypoint_at_index(find_waypoint_list_at_index(list_index), index);
 }
 
 int find_index_of_waypoint_list(const waypoint_list *wp_list)
@@ -380,6 +440,50 @@ void waypoint_find_unique_name(char *dest_name, int start_index)
 	} while (collision != NULL);
 }
 
+void waypoint_stuff_name(char *dest, const char *waypoint_list_name, int waypoint_num)
+{
+	constexpr size_t name_max_len = NAME_LENGTH - 3 - 1 - 1;	// a colon, three digits, and a null terminator
+
+	if (waypoint_num < 1)
+	{
+		Error(LOCATION, "A waypoint number must be at least 1!");
+		*dest = 0;
+		return;
+	}
+	if (waypoint_num >= 1000)
+	{
+		Error(LOCATION, "This waypoint number has more than three digits!  If you actually need this, first convince a coder that you are sane and then ask for the limit to be increased.");
+		*dest = 0;
+		return;
+	}
+
+	auto name_len = std::min(strlen(waypoint_list_name), name_max_len);
+	strncpy(dest, waypoint_list_name, name_len);
+	sprintf(dest + name_len, ":%d", waypoint_num);
+}
+
+void waypoint_stuff_name(SCP_string &dest, const char *waypoint_list_name, int waypoint_num)
+{
+	constexpr size_t name_max_len = NAME_LENGTH - 3 - 1 - 1;	// a colon, three digits, and a null terminator
+
+	if (waypoint_num < 1)
+	{
+		Error(LOCATION, "A waypoint number must be at least 1!");
+		dest = "";
+		return;
+	}
+	if (waypoint_num >= 1000)
+	{
+		Error(LOCATION, "This waypoint number has more than three digits!  If you actually need this, first convince a coder that you are sane and then ask for the limit to be increased.");
+		dest = "";
+		return;
+	}
+
+	dest.assign(waypoint_list_name, std::min(strlen(waypoint_list_name), name_max_len));
+	dest += ":";
+	dest.append(std::to_string(waypoint_num));
+}
+
 void waypoint_add_list(const char *name, const SCP_vector<vec3d> &vec_list)
 {
 	Assert(name != NULL);
@@ -387,6 +491,12 @@ void waypoint_add_list(const char *name, const SCP_vector<vec3d> &vec_list)
 	if (find_matching_waypoint_list(name) != NULL)
 	{
 		Warning(LOCATION, "Waypoint list '%s' already exists in this mission!  Not adding the new list...", name);
+		return;
+	}
+
+	if (vec_list.empty())
+	{
+		Warning(LOCATION, "Waypoint list '%s' has no waypoints!  Not adding the list...", name);
 		return;
 	}
 
@@ -404,7 +514,7 @@ void waypoint_add_list(const char *name, const SCP_vector<vec3d> &vec_list)
 	Assert(wp_list.get_waypoints().size() <= 0xffff);
 }
 
-int waypoint_add(const vec3d *pos, int waypoint_instance)
+int waypoint_add(const vec3d *pos, int waypoint_instance, bool first_waypoint_in_list)
 {
 	Assert(pos != NULL);
 	waypoint_list *wp_list;
@@ -416,29 +526,35 @@ int waypoint_add(const vec3d *pos, int waypoint_instance)
 	{
 		// get a name for it
 		char buf[NAME_LENGTH];
-		waypoint_find_unique_name(buf, (int)(Waypoint_lists.size() + 1));
+		waypoint_find_unique_name(buf, static_cast<int>(Waypoint_lists.size()) + 1);
 
 		// add new list with that name
-		waypoint_list new_list(buf);
-		Waypoint_lists.push_back(new_list);
+		Waypoint_lists.emplace_back(buf);
 		wp_list = &Waypoint_lists.back();
 
 		// set up references
-		wp_list_index = (int)(Waypoint_lists.size() - 1);
-		wp_index = (int) wp_list->get_waypoints().size();
+		wp_list_index = static_cast<int>(Waypoint_lists.size()) - 1;
+		wp_index = static_cast<int>(wp_list->get_waypoints().size());
 	}
-	// create the waypoint on the same list as, and immediately after, waypoint_instance
+	// create the waypoint on the same list as, and immediately after, waypoint_instance (unless it's the first waypoint)
 	else
 	{
 		calc_waypoint_indexes(waypoint_instance, wp_list_index, wp_index);
 		wp_list = find_waypoint_list_at_index(wp_list_index);
 
-		// theoretically waypoint_instance points to a current waypoint, so advance past it
-		wp_index++;
+		if (first_waypoint_in_list)
+		{
+			wp_index = 0;
+		}
+		else
+		{
+			// theoretically waypoint_instance points to a current waypoint, so advance past it
+			wp_index++;
+		}
 
 		// it has to be on, or at the end of, an existing list
 		Assert(wp_list != NULL);
-		Assert((uint) wp_index <= wp_list->get_waypoints().size());
+		Assert(wp_index <= static_cast<int>(wp_list->get_waypoints().size()));
 
 		// iterate through all waypoints that are at this index or later,
 		// and edit their instances so that they point to a waypoint one place higher

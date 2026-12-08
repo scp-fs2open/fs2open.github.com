@@ -13,10 +13,12 @@
 #include "mission/missionparse.h"
 #include "parse/parselo.h"
 #include "ship/ship.h"
+#include "options/Option.h"
 
 extern int radar_target_id_flags;
 
 SCP_vector<iff_info> Iff_info;
+SCP_vector<const char *> Iff_info_names;		// to be filled in from Iff_info
 
 int Iff_traitor;
 
@@ -31,6 +33,15 @@ int IFF_COLOR_TAGGED    = 2;
 // global only to file
 SCP_vector <std::pair<color, color>> Iff_colors;		// AL 1-2-97: Create two IFF colors, regular and bright
 
+typedef struct {
+	int r;
+	int g;
+	int b;
+} temp_color_t;
+
+// parallel to Iff_colors
+static SCP_vector<temp_color_t> temp_colors;
+
 flag_def_list rti_flags[] = {
 	{ "crosshairs",			RTIF_CROSSHAIRS,	0 },
 	{ "blink",				RTIF_BLINK,			0 },
@@ -39,6 +50,22 @@ flag_def_list rti_flags[] = {
 };
 
 int Num_rti_flags = sizeof(rti_flags)/sizeof(flag_def_list);
+
+static bool AccessiblitySupported = false;
+
+// used by In-Game Options menu
+static bool AccessibilityEnabled = false;
+
+// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
+static auto AccessibilityOption = options::OptionBuilder<bool>("Game.IffAccessibility",
+	std::pair<const char*, int>{"Accessibility IFF Colors", 1855},
+	std::pair<const char*, int>{"Enables or disables IFF Accessibility color overrides", 1856})
+										 .category(std::make_pair("Game", 1824))
+										 .default_val(false)
+										 .level(options::ExpertLevel::Advanced)
+										 .bind_to_once(&AccessibilityEnabled)
+										 .importance(60)
+										 .finish();
 
 /**
  * Borrowed from ship.cpp, ship_iff_init_colors
@@ -64,15 +91,7 @@ int iff_get_alpha_value(bool is_bright)
  */
 int iff_init_color(int r, int g, int b)
 {
-	typedef struct {
-		int r;
-		int g;
-		int b;
-	} temp_color_t;
-
 	int i, idx;
-
-	static SCP_vector<temp_color_t> temp_colors;
 
 	Assert(r >= 0 && r <= 255);
 	Assert(g >= 0 && g <= 255);
@@ -113,6 +132,8 @@ struct observed_color_t {
 
 static SCP_vector<SCP_vector<observed_color_t>> observed_color_table;
 
+static SCP_vector<SCP_vector<observed_color_t>> accessibility_observed_color_table;
+
 void resolve_iff_data()
 {
 	// first get the traitor
@@ -125,9 +146,13 @@ void resolve_iff_data()
 			Iff_info[Iff_traitor].iff_name);
 	}
 
+	Iff_info_names.clear();
+
 	// next get the attackees and colors
 	for (int cur_iff = 0; cur_iff < (int)Iff_info.size(); cur_iff++) {
 		iff_info* iff = &Iff_info[cur_iff];
+
+		Iff_info_names.push_back(iff->iff_name);
 
 		// clear the iffs to be attacked
 		iff->attackee_bitmask = 0;
@@ -157,13 +182,37 @@ void resolve_iff_data()
 			int target_iff = iff_lookup(observed_color.iff_name);
 
 			// valid?
-			if (target_iff >= 0)
+			if (target_iff >= 0) {
 				iff->observed_color_map[target_iff] = observed_color.color_index;
-			else
+			} else{
 				Warning(LOCATION,
 					"Observed color IFF %s not found for IFF %s in iff_defs.tbl!\n",
 					observed_color.iff_name,
 					iff->iff_name);
+			}
+		}
+
+		// resolve the accessibility observed color list names
+		for (const auto& observed_color : accessibility_observed_color_table[cur_iff]) {
+			// find out who
+			int target_iff = iff_lookup(observed_color.iff_name);
+
+			// valid?
+			if (target_iff >= 0) {
+				iff->accessibility_observed_color_map[target_iff] = observed_color.color_index;
+			} else {
+				Warning(LOCATION,
+					"Observed color IFF %s not found for IFF %s in iff_defs.tbl!\n",
+					observed_color.iff_name,
+					iff->iff_name);
+			}
+		}
+
+		// an IFF that no table gave an accessibility color, such as one a mod adds in a tbm, keeps its normal colors
+		if (iff->accessibility_color_index < 0) {
+			iff->accessibility_color_index = iff->color_index;
+			iff->accessibility_observed_color_map.insert(iff->observed_color_map.begin(),
+				iff->observed_color_map.end());
 		}
 
 		// resolve the all teams at war relationships
@@ -218,10 +267,10 @@ void parse_iff_table(const char* filename)
 {
 	int i, j, k;
 
-	iff_info ifft;
+	iff_info ifft{};
+	ifft.hotkey_team = IFF_hotkey_team::Default;
 	iff_info* iffp;
 	int cur_iff;
-	bool create_if_not_found = true;
 
 	try
 	{
@@ -246,13 +295,17 @@ void parse_iff_table(const char* filename)
 			stuff_string(traitor_name, F_NAME, NAME_LENGTH);
 		}
 
+		if (optional_string("$Accessibility Supported:")) {
+			stuff_boolean(&AccessiblitySupported);
+		}
+
 		int rgb[3];
 
 		// check if alternate colours are wanted to be used for these
 		// Marks various stuff... like asteroids
 		if ((optional_string("$Selection Color:")) || (optional_string("$Selection Colour:")))
 		{
-			stuff_int_list(rgb, 3, RAW_INTEGER_TYPE);
+			stuff_int_list(rgb, 3, ParseLookupType::RAW_INTEGER_TYPE);
 			IFF_COLOR_SELECTION = iff_init_color(rgb[0], rgb[1], rgb[2]);
 		}
 		else if (!Parsing_modular_table)
@@ -261,7 +314,7 @@ void parse_iff_table(const char* filename)
 		// Marks the ship currently saying something
 		if ((optional_string("$Message Color:")) || (optional_string("$Message Colour:")))
 		{
-			stuff_int_list(rgb, 3, RAW_INTEGER_TYPE);
+			stuff_int_list(rgb, 3, ParseLookupType::RAW_INTEGER_TYPE);
 			IFF_COLOR_MESSAGE = iff_init_color(rgb[0], rgb[1], rgb[2]);
 		}
 		else if (!Parsing_modular_table)
@@ -270,7 +323,7 @@ void parse_iff_table(const char* filename)
 		// Marks the tagged ships
 		if ((optional_string("$Tagged Color:")) || (optional_string("$Tagged Colour:")))
 		{
-			stuff_int_list(rgb, 3, RAW_INTEGER_TYPE);
+			stuff_int_list(rgb, 3, ParseLookupType::RAW_INTEGER_TYPE);
 			IFF_COLOR_TAGGED = iff_init_color(rgb[0], rgb[1], rgb[2]);
 		}
 		else if (!Parsing_modular_table)
@@ -311,7 +364,7 @@ void parse_iff_table(const char* filename)
 		// Parse blip colours, their order is hardcoded.
 		if ((optional_string("$Missile Blip Color:")) || (optional_string("$Missile Blip Colour:")))
 		{
-			stuff_int_list(rgb, 3, RAW_INTEGER_TYPE);
+			stuff_int_list(rgb, 3, ParseLookupType::RAW_INTEGER_TYPE);
 			for (i = 0; i < 3; i++)
 			{
 				Assert(rgb[i] >= 0 && rgb[i] <= 255);
@@ -322,7 +375,7 @@ void parse_iff_table(const char* filename)
 
 		if ((optional_string("$Navbuoy Blip Color:")) || (optional_string("$Navbuoy Blip Colour:")))
 		{
-			stuff_int_list(rgb, 3, RAW_INTEGER_TYPE);
+			stuff_int_list(rgb, 3, ParseLookupType::RAW_INTEGER_TYPE);
 			for (i = 0; i < 3; i++)
 			{
 				Assert(rgb[i] >= 0 && rgb[i] <= 255);
@@ -333,7 +386,7 @@ void parse_iff_table(const char* filename)
 
 		if ((optional_string("$Warping Blip Color:")) || (optional_string("$Warping Blip Colour:")))
 		{
-			stuff_int_list(rgb, 3, RAW_INTEGER_TYPE);
+			stuff_int_list(rgb, 3, ParseLookupType::RAW_INTEGER_TYPE);
 			for (i = 0; i < 3; i++)
 			{
 				Assert(rgb[i] >= 0 && rgb[i] <= 255);
@@ -344,7 +397,7 @@ void parse_iff_table(const char* filename)
 
 		if ((optional_string("$Node Blip Color:")) || (optional_string("$Node Blip Colour:")))
 		{
-			stuff_int_list(rgb, 3, RAW_INTEGER_TYPE);
+			stuff_int_list(rgb, 3, ParseLookupType::RAW_INTEGER_TYPE);
 			for (i = 0; i < 3; i++)
 			{
 				Assert(rgb[i] >= 0 && rgb[i] <= 255);
@@ -355,7 +408,7 @@ void parse_iff_table(const char* filename)
 
 		if ((optional_string("$Tagged Blip Color:")) || (optional_string("$Tagged Blip Colour:")))
 		{
-			stuff_int_list(rgb, 3, RAW_INTEGER_TYPE);
+			stuff_int_list(rgb, 3, ParseLookupType::RAW_INTEGER_TYPE);
 			for (i = 0; i < 3; i++)
 			{
 				Assert(rgb[i] >= 0 && rgb[i] <= 255);
@@ -395,7 +448,7 @@ void parse_iff_table(const char* filename)
 		}
 
 		if (optional_string("$Radar Target ID Flags:")) {
-			parse_string_flag_list((int*)&radar_target_id_flags, rti_flags, Num_rti_flags);
+			parse_string_flag_list(radar_target_id_flags, rti_flags, Num_rti_flags);
 			if (optional_string("+reset"))
 				radar_target_id_flags = 0;
 		}
@@ -403,6 +456,7 @@ void parse_iff_table(const char* filename)
 		// begin reading data
 		while (required_string_either("#End", "$IFF Name:"))
 		{
+			bool create_if_not_found = true;
 
 			// get the iff name
 			required_string("$IFF Name:");
@@ -435,9 +489,12 @@ void parse_iff_table(const char* filename)
 				Iff_info.push_back(ifft);
 				attack_names.emplace_back();
 				observed_color_table.emplace_back();
+				accessibility_observed_color_table.emplace_back();
 				iffp = &Iff_info[Iff_info.size() - 1];
 				//Initialize this to white for new IFFs
 				iffp->color_index = iff_init_color(255, 255, 255);
+				// -1 until a table sets it; resolve_iff_data() falls back to the normal colors
+				iffp->accessibility_color_index = -1;
 				//Make sure flags are reset for new IFFs
 				iffp->default_parse_flags.reset();
 			}
@@ -446,8 +503,14 @@ void parse_iff_table(const char* filename)
 
 			// get the iff color
 			if (optional_string_either("$Colour:", "$Color:") != -1) {
-				stuff_int_list(rgb, 3, RAW_INTEGER_TYPE);
+				stuff_int_list(rgb, 3, ParseLookupType::RAW_INTEGER_TYPE);
 				iffp->color_index = iff_init_color(rgb[0], rgb[1], rgb[2]);
+			}
+
+			// get the accessiblity iff color
+			if (optional_string_either("$Accessibility Colour:", "$Accessibility Color:") != -1) {
+				stuff_int_list(rgb, 3, ParseLookupType::RAW_INTEGER_TYPE);
+				iffp->accessibility_color_index = iff_init_color(rgb[0], rgb[1], rgb[2]);
 			}
 
 
@@ -466,12 +529,23 @@ void parse_iff_table(const char* filename)
 				required_string("As:");
 
 				// get color observed
-				stuff_int_list(rgb, 3, RAW_INTEGER_TYPE);
+				stuff_int_list(rgb, 3, ParseLookupType::RAW_INTEGER_TYPE);
 				observed_color_table[cur_iff].back().color_index = iff_init_color(rgb[0], rgb[1], rgb[2]);
 			}
 
+			// get the list of accessibility observed colors
+			while (optional_string("+Accessibility Sees")) {
+				accessibility_observed_color_table[cur_iff].emplace_back();
+				// get iff observed
+				stuff_string_until(accessibility_observed_color_table[cur_iff].back().iff_name, "As:", NAME_LENGTH);
+				required_string("As:");
+
+				// get color observed
+				stuff_int_list(rgb, 3, ParseLookupType::RAW_INTEGER_TYPE);
+				accessibility_observed_color_table[cur_iff].back().color_index = iff_init_color(rgb[0], rgb[1], rgb[2]);
+			}
+
 			// get F3 override
-			iffp->hotkey_team = IFF_hotkey_team::Default;
 			if (optional_string("+Hotkey Team:"))
 			{
 				char temp[NAME_LENGTH];
@@ -484,16 +558,16 @@ void parse_iff_table(const char* filename)
 				else if (!stricmp(temp, "None"))
 					iffp->hotkey_team = IFF_hotkey_team::None;
 				else
-					Warning(LOCATION, "Unrecognized +Hotkey Tean: %s\n", temp);
+					Warning(LOCATION, "Unrecognized +Hotkey Team: %s\n", temp);
 			}
 
 
 			// get flags ----------------------------------------------------------
 
 			// get iff flags
-			iffp->flags = 0;
 			if (optional_string("$Flags:"))
 			{
+				iffp->flags = 0;
 				SCP_vector<SCP_string> flag_strings;
 				stuff_string_list(flag_strings);
 
@@ -517,19 +591,49 @@ void parse_iff_table(const char* filename)
 			}
 
             // get default ship flags
+			SCP_vector<SCP_string> unparsed_flags;
             if (optional_string("$Default Ship Flags:"))
             {
-                parse_string_flag_list(iffp->default_parse_flags, Parse_object_flags, Num_parse_object_flags, nullptr);
+                parse_string_flag_list(iffp->default_parse_flags, Parse_object_flags, Num_parse_object_flags, &unparsed_flags);
             }
 
             // again, for compatibility reasons
             if (optional_string("$Default Ship Flags2:"))
             {
-                parse_string_flag_list(iffp->default_parse_flags, Parse_object_flags, Num_parse_object_flags, nullptr);
+                parse_string_flag_list(iffp->default_parse_flags, Parse_object_flags, Num_parse_object_flags, &unparsed_flags);
             }
 
+			for (const auto &unparsed : unparsed_flags)
+			{
+				// catch typos or deprecations
+				if (!stricmp(unparsed.c_str(), "no-collide") || !stricmp(unparsed.c_str(), "no_collide"))
+					iffp->default_parse_flags.set(Mission::Parse_Object_Flags::OF_No_collide);
+				else if (!stricmp(unparsed.c_str(), "cannot-perform-scan"))
+					iffp->default_parse_flags.set(Mission::Parse_Object_Flags::SF_Cannot_perform_scan_hide_cargo);
+				else
+					error_display(0, "Unknown default ship flag for IFF %s: %s\n", iffp->iff_name, unparsed.c_str());
+			}
+
+			// these flags only make sense on individual ships
+			for (size_t idx = 0; idx < Num_parse_object_flags; ++idx)
+			{
+				auto flag = Parse_object_flags[idx].def;
+				if (flag != Mission::Parse_Object_Flags::AIF_No_dynamic
+					&& flag != Mission::Parse_Object_Flags::SF_Red_alert_store_status
+					&& flag != Mission::Parse_Object_Flags::Knossos_warp_in
+					&& flag != Mission::Parse_Object_Flags::OF_Player_start)
+					continue;
+
+				if (iffp->default_parse_flags[flag])
+				{
+					error_display(0, "The \"%s\" flag cannot be a default ship flag; ignoring it for IFF %s\n", Parse_object_flags[idx].name, iffp->iff_name);
+					iffp->default_parse_flags.remove(flag);
+				}
+			}
+
 			// this is cleared between each level but let's just set it here for thoroughness
-			iffp->ai_rearm_timestamp = TIMESTAMP::invalid();
+			iffp->ai_good_rearm_timestamp = TIMESTAMP::invalid();
+			iffp->ai_bad_rearm_timestamp = TIMESTAMP::invalid();
 		}
 
 		required_string("#End");
@@ -550,8 +654,35 @@ void iff_init()
 	// parse any modular tables
 	parse_modular_table("*-iff.tbm", parse_iff_table);
 
+	if (!AccessiblitySupported) {
+		options::OptionsManager::instance()->removeOption(AccessibilityOption);
+		AccessibilityEnabled = false;
+	}
+
 	// now resolve the relationships
 	resolve_iff_data();
+}
+
+void iff_close()
+{
+	Iff_info.clear();
+	Iff_info_names.clear();
+	Iff_colors.clear();
+	temp_colors.clear();
+
+	attack_names.clear();
+	observed_color_table.clear();
+	accessibility_observed_color_table.clear();
+
+	strcpy_s(traitor_name, "Traitor");
+	Iff_traitor = 0;
+	AccessiblitySupported = false;
+
+	// the table's built-in colors are created before it sets the brightness, so they use this initial value
+	iff_bright_delta = 0;
+
+	// the table only adds flags to this
+	radar_target_id_flags = 0;
 }
 
 /**
@@ -588,7 +719,7 @@ int iff_get_attackee_mask(int attacker_team)
 		return 0;
 
 	//	All teams attack all other teams.
-	if (Mission_all_attack)
+	if (The_mission.flags[Mission::Mission_Flags::All_attack])
 	{
 		return Iff_info[attacker_team].attackee_bitmask_all_teams_at_war;
 	}
@@ -664,14 +795,22 @@ color *iff_get_color(int color_index, int is_bright)
  */
 color *iff_get_color_by_team(int team, int seen_from_team, int is_bright)
 {
-	Assert(team >= 0 && team < (int)Iff_info.size());
-	Assert(seen_from_team < (int)Iff_info.size());
-	Assert(is_bright == 0 || is_bright == 1);
+	Assertion(SCP_vector_inbounds(Iff_info, team), "Cannot get color by team because team is invalid. Get a coder!");
+	Assertion((is_bright == 0 || is_bright == 1), "Error with brightness selection when getting color. Get a coder!");
+
+	int color_index;
+
+	if (AccessibilityEnabled) {
+		color_index = Iff_info[team].accessibility_color_index;
+	} else {
+		color_index = Iff_info[team].color_index;
+	}
 
 
 	// is this guy being seen by anyone?
-	if (seen_from_team < 0)
-		return is_bright == 0 ? &Iff_colors[Iff_info[team].color_index].first : &Iff_colors[Iff_info[team].color_index].second;
+	if (seen_from_team < 0) {
+		return is_bright == 0 ? &Iff_colors[color_index].first : &Iff_colors[color_index].second;
+	}
 
 	// Goober5000 - base the following on "sees X as" from iff code
 	// c.f. AL's comment:
@@ -681,13 +820,21 @@ color *iff_get_color_by_team(int team, int seen_from_team, int is_bright)
 	//						drawn friendly.  If the team is different than the player's, then draw the
 	//						appropriate IFF.
 
+	// This goes here because seen_from_team can validly be a negative number. In that case color_map is undefined
+	// but that doesn't matter because we return in the statement above here. Below here, color_map needs to be defined
+	// which will happen if seen_from_team is valid.
+	Assertion(SCP_vector_inbounds(Iff_info, seen_from_team), "Cannot get color because seen_from_team is invalid. Get a coder!");
 
-	// assume an observed color is defined; if not, use normal color
-	auto it = Iff_info[seen_from_team].observed_color_map.find(team);
-	int color_index = Iff_info[team].color_index;
+	if (SCP_vector_inbounds(Iff_info, seen_from_team)) {
+		const auto& color_map = AccessibilityEnabled ? Iff_info[seen_from_team].accessibility_observed_color_map : Iff_info[seen_from_team].observed_color_map;
 
-	if (it != Iff_info[seen_from_team].observed_color_map.end())
-		color_index = it->second;
+		// assume an observed color is defined; if not, use normal color
+		auto it = color_map.find(team);
+
+		if (it != color_map.end()) {
+			color_index = it->second;
+		}
+	}
 	
 	return is_bright == 0 ? &Iff_colors[color_index].first : &Iff_colors[color_index].second;
 }
@@ -699,22 +846,38 @@ color *iff_get_color_by_team(int team, int seen_from_team, int is_bright)
  */
 color *iff_get_color_by_team_and_object(int team, int seen_from_team, int is_bright, object *objp)
 {
-	Assert(team >= 0 && team < (int)Iff_info.size());
-	Assert(seen_from_team < (int)Iff_info.size());
-	Assert(is_bright == 0 || is_bright == 1);
+	Assertion(SCP_vector_inbounds(Iff_info, team), "Cannot get color by team because team is invalid. Get a coder!");
+	Assertion((is_bright == 0 || is_bright == 1), "Error with brightness selection when getting color. Get a coder!");
 
-	int alt_color_index = -1;
+	int color_index;
+
+	if (AccessibilityEnabled) {
+		color_index = Iff_info[team].accessibility_color_index;
+	} else {
+		color_index = Iff_info[team].color_index;	
+	}
 
 	// is this guy being seen by anyone?
-	if (seen_from_team < 0)
-		return is_bright == 0 ? &Iff_colors[Iff_info[team].color_index].first : &Iff_colors[Iff_info[team].color_index].second;
-
-	int color_index = -1;
-	{
-		auto it = Iff_info[seen_from_team].observed_color_map.find(team);
-		if (it != Iff_info[seen_from_team].observed_color_map.end())
-			color_index = it->second;
+	if (seen_from_team < 0) {
+		return is_bright == 0 ? &Iff_colors[color_index].first : &Iff_colors[color_index].second;
 	}
+
+	// This goes here because seen_from_team can validly be a negative number. In that case color_map is undefined
+	// but that doesn't matter because we return in the statement above here. Below here, color_map needs to be defined
+	// which will happen if seen_from_team is valid.
+	Assertion(SCP_vector_inbounds(Iff_info, seen_from_team), "Cannot get color because seen_from_team is invalid. Get a coder!");
+
+	if (SCP_vector_inbounds(Iff_info, seen_from_team)) {
+		const auto& color_map = AccessibilityEnabled ? Iff_info[seen_from_team].accessibility_observed_color_map : Iff_info[seen_from_team].observed_color_map;
+
+		auto it = color_map.find(team);
+
+		if (it != color_map.end()) {
+			color_index = it->second;
+		}
+	}
+
+	int alt_color_index = -1;
 
 	// switch in case some sort of parent iff color inheritance for example for bombs is wanted...
 	switch(objp->type)
@@ -738,12 +901,15 @@ color *iff_get_color_by_team_and_object(int team, int seen_from_team, int is_bri
 			break;
 	}
 
+
+	int this_color_index = -1;
 	// temporary solution.... 
-	if (alt_color_index >= 0)
-		color_index = alt_color_index;
-	if (color_index < 0)
-		color_index = Iff_info[team].color_index;
+	if (alt_color_index >= 0) {
+		this_color_index = alt_color_index;
+	} else {
+		this_color_index = color_index;
+	}
 
 
-	return is_bright == 0 ? &Iff_colors[color_index].first : &Iff_colors[color_index].second;
+	return is_bright == 0 ? &Iff_colors[this_color_index].first : &Iff_colors[this_color_index].second;
 }

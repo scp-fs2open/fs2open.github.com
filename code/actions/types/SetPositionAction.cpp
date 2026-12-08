@@ -25,10 +25,5 @@ ActionResult SetPositionAction::execute(ProgramLocals& locals) const
 	return ActionResult::Finished;
 }
 
-std::unique_ptr<Action> SetPositionAction::clone() const
-{
-	return std::unique_ptr<Action>(new SetPositionAction(*this));
-}
-
 } // namespace types
 } // namespace actions

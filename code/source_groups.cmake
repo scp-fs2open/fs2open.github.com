@@ -115,6 +115,8 @@ add_file_folder("Bmpman"
 add_file_folder("Camera"
 	camera/camera.cpp
 	camera/camera.h
+	camera/photomode.cpp
+	camera/photomode.h
 )
 
 add_file_folder("Cheats Table"
@@ -229,6 +231,8 @@ add_file_folder("Default files\\\\data\\\\effects"
 	def_files/data/effects/brightpass-f.sdr
 	def_files/data/effects/copy-f.sdr
 	def_files/data/effects/decal-f.sdr
+	def_files/data/effects/default-material-f.sdr
+	def_files/data/effects/default-material-v.sdr
 	def_files/data/effects/decal-v.sdr
 	def_files/data/effects/deferred-clear-f.sdr
 	def_files/data/effects/deferred-clear-v.sdr
@@ -245,13 +249,18 @@ add_file_folder("Default files\\\\data\\\\effects"
 	def_files/data/effects/fxaa-v.sdr
 	def_files/data/effects/fxaapre-f.sdr
 	def_files/data/effects/gamma.sdr
+	def_files/data/effects/gamma-correct-f.sdr
 	def_files/data/effects/irrmap-f.sdr
 	def_files/data/effects/lighting.sdr
 	def_files/data/effects/ls-f.sdr
 	def_files/data/effects/main-f.sdr
 	def_files/data/effects/main-g.sdr
 	def_files/data/effects/main-v.sdr
+	def_files/data/effects/main_large.sdr
+	def_files/data/effects/main_small.sdr
 	def_files/data/effects/model_shader_flags.h
+	def_files/data/effects/motion-vector-f.sdr
+	def_files/data/effects/motion-vectors.sdr
 	def_files/data/effects/msaa-f.sdr
 	def_files/data/effects/nanovg-f.sdr
 	def_files/data/effects/nanovg-v.sdr
@@ -262,6 +271,10 @@ add_file_folder("Default files\\\\data\\\\effects"
 	def_files/data/effects/post-v.sdr
 	def_files/data/effects/rocketui-f.sdr
 	def_files/data/effects/rocketui-v.sdr
+	def_files/data/effects/shadow_cascade_params.sdr
+	def_files/data/effects/shadow_map-f.sdr
+	def_files/data/effects/shadow_map-g.sdr
+	def_files/data/effects/shadow_map-v.sdr
 	def_files/data/effects/shadows.sdr
 	def_files/data/effects/shield-impact-v.sdr
 	def_files/data/effects/shield-impact-f.sdr
@@ -272,10 +285,12 @@ add_file_folder("Default files\\\\data\\\\effects"
 	def_files/data/effects/smaa-edge-f.sdr
 	def_files/data/effects/smaa-neighbour-v.sdr
 	def_files/data/effects/smaa-neighbour-f.sdr
+	def_files/data/effects/smaa-resolve-f.sdr
 	def_files/data/effects/tonemapping-f.sdr
 	def_files/data/effects/video-f.sdr
 	def_files/data/effects/video-v.sdr
 	def_files/data/effects/volumetric-f.sdr
+	def_files/data/effects/z-compress.sdr
 )
 
 add_file_folder("Default files\\\\data\\\\maps"
@@ -286,8 +301,10 @@ add_file_folder("Default files\\\\data\\\\maps"
 )
 
 add_file_folder("Default files\\\\data\\\\scripts"
+	def_files/data/scripts/cfile_include.lua
 	def_files/data/scripts/cfile_require.lua
 	def_files/data/scripts/dkjson.lua
+	def_files/data/scripts/forwarders.lua
 )
 
 add_file_folder("Default files\\\\data\\\\tables"
@@ -389,23 +406,25 @@ add_file_folder("GlobalIncs"
 	globalincs/alphacolors.h
 	globalincs/crashdump.cpp
 	globalincs/crashdump.h
+	globalincs/flagset.h
 	globalincs/fsmemory.h
 	globalincs/globals.h
 	globalincs/linklist.h
 	globalincs/pstypes.h
 	globalincs/safe_strings.cpp
 	globalincs/safe_strings.h
+	globalincs/scp_defines.h
 	globalincs/systemvars.cpp
 	globalincs/systemvars.h
 	globalincs/toolchain.h
+	globalincs/type_traits.h
 	globalincs/undosys.cpp
 	globalincs/undosys.h
 	globalincs/utility.h
 	globalincs/version.cpp
 	globalincs/version.h
+	globalincs/vmallocator.cpp
 	globalincs/vmallocator.h
-	globalincs/scp_defines.h
-	globalincs/flagset.h
 )
 
 IF (WIN32)
@@ -460,6 +479,13 @@ add_file_folder("Graphics"
 	graphics/post_processing.h
 	graphics/render.cpp
 	graphics/render.h
+	graphics/shader_preprocess.cpp
+	graphics/shader_preprocess.h
+	graphics/shader_types.cpp
+	graphics/shader_types.h
+	graphics/render_queue.h
+	graphics/rtao.cpp
+	graphics/rtao.h
 	graphics/shadows.cpp
 	graphics/shadows.h
 	graphics/tmapper.h
@@ -506,6 +532,7 @@ if (FSO_BUILD_WITH_OPENGL)
 		graphics/opengl/ShaderProgram.h
 		graphics/opengl/SmaaAreaTex.h
 		graphics/opengl/SmaaSearchTex.h
+		graphics/opengl/es_compatibility.h
 	)
 endif()
 
@@ -554,6 +581,10 @@ add_file_folder("Graphics\\\\SoftwareGr\\\\Font"
 add_file_folder("Graphics\\\\Util"
 	graphics/util/GPUMemoryHeap.cpp
 	graphics/util/GPUMemoryHeap.h
+	graphics/util/pixel_swizzle.h
+	graphics/util/pixel_swizzle.cpp
+	graphics/util/primitives.h
+	graphics/util/primitives.cpp
 	graphics/util/uniform_structs.h
 	graphics/util/UniformAligner.h
 	graphics/util/UniformAligner.cpp
@@ -567,12 +598,68 @@ if (FSO_BUILD_WITH_VULKAN)
 	add_file_folder("Graphics\\\\Vulkan"
 		graphics/vulkan/gr_vulkan.cpp
 		graphics/vulkan/gr_vulkan.h
-		graphics/vulkan/RenderFrame.cpp
-		graphics/vulkan/RenderFrame.h
-		graphics/vulkan/vulkan_stubs.cpp
-		graphics/vulkan/vulkan_stubs.h
+		graphics/vulkan/VulkanBarrier.cpp
+		graphics/vulkan/VulkanBarrier.h
+		graphics/vulkan/VulkanBuffer.cpp
+		graphics/vulkan/VulkanBuffer.h
+		graphics/vulkan/VulkanConvert.cpp
+		graphics/vulkan/VulkanConvert.h
+		graphics/vulkan/VulkanDeferred.cpp
+		graphics/vulkan/VulkanDeferred.h
+		graphics/vulkan/VulkanDeletionQueue.cpp
+		graphics/vulkan/VulkanDeletionQueue.h
+		graphics/vulkan/VulkanDescriptorManager.cpp
+		graphics/vulkan/VulkanDescriptorManager.h
+		graphics/vulkan/VulkanDraw.cpp
+		graphics/vulkan/VulkanDraw.h
+		graphics/vulkan/VulkanDrawAPI.cpp
+		graphics/vulkan/VulkanMemory.cpp
+		graphics/vulkan/VulkanMemory.h
+		graphics/vulkan/VulkanOpenXR.cpp
+		graphics/vulkan/VulkanOpenXR.h
+		graphics/vulkan/VulkanPerFrameUbo.cpp
+		graphics/vulkan/VulkanPerFrameUbo.h
+		graphics/vulkan/VulkanPipeline.cpp
+		graphics/vulkan/VulkanPipeline.h
+		graphics/vulkan/VulkanPostProcessing.cpp
+		graphics/vulkan/VulkanPostProcessing.h
+		graphics/vulkan/VulkanPostProcessingBloom.cpp
+		graphics/vulkan/VulkanPostProcessingCommon.cpp
+		graphics/vulkan/VulkanPostProcessingDistortion.cpp
+		graphics/vulkan/VulkanPostProcessingFog.cpp
+		graphics/vulkan/VulkanPostProcessingGBuffer.cpp
+		graphics/vulkan/VulkanPostProcessingLDR.cpp
+		graphics/vulkan/VulkanPostProcessingLighting.cpp
+		graphics/vulkan/VulkanPostProcessingMSAA.cpp
+		graphics/vulkan/VulkanPostProcessingSMAA.cpp
+		graphics/vulkan/VulkanPostProcessingMotion.cpp
+		graphics/vulkan/VulkanPostProcessingShadow.cpp
+		graphics/vulkan/VulkanQuery.cpp
+		graphics/vulkan/VulkanQuery.h
+		graphics/vulkan/VulkanRaytracing.cpp
+		graphics/vulkan/VulkanRaytracing.h
+		graphics/vulkan/VulkanRaytracingBlas.cpp
+		graphics/vulkan/VulkanRaytracingTlas.cpp
 		graphics/vulkan/VulkanRenderer.cpp
 		graphics/vulkan/VulkanRenderer.h
+		graphics/vulkan/VulkanRendererImGui.cpp
+		graphics/vulkan/VulkanRendererLoop.cpp
+		graphics/vulkan/VulkanRendererSetup.cpp
+		graphics/vulkan/VulkanRenderFrame.cpp
+		graphics/vulkan/VulkanRenderFrame.h
+		graphics/vulkan/VulkanShader.cpp
+		graphics/vulkan/VulkanShader.h
+		graphics/vulkan/VulkanShaderCompiler.cpp
+		graphics/vulkan/VulkanShaderCompiler.h
+		graphics/vulkan/VulkanState.cpp
+		graphics/vulkan/VulkanState.h
+		graphics/vulkan/VulkanUpscaler.cpp
+		graphics/vulkan/VulkanUpscaler.h
+		graphics/vulkan/VulkanTexture.cpp
+		graphics/vulkan/VulkanTexture.h
+		graphics/vulkan/VulkanTextureAPI.cpp
+		graphics/vulkan/VulkanVertexFormat.cpp
+		graphics/vulkan/VulkanVertexFormat.h
 	)
 endif()
 
@@ -633,6 +720,8 @@ add_file_folder("Hud"
 	hud/hudtarget.h
 	hud/hudtargetbox.cpp
 	hud/hudtargetbox.h
+	hud/hudvr.cpp
+	hud/hudvr.h
 	hud/hudwingmanstatus.cpp
 	hud/hudwingmanstatus.h
 )
@@ -668,7 +757,11 @@ add_file_folder("Io"
 	io/joy.h
 	io/joy-sdl.cpp
 	io/joy_ff.h
-	io/joy_ff-sdl.cpp
+	io/joy_ff.cpp
+	io/joy_haptic.h
+	io/joy_haptic.cpp
+	io/joy_rumble.h
+	io/joy_rumble.cpp
 	io/spacemouse.cpp
 	io/spacemouse.h
 )
@@ -830,6 +923,28 @@ add_file_folder("Mission"
 	mission/mission_flags.h
 )
 
+# MissionEditor file
+add_file_folder("MissionEditor"
+	missioneditor/common.cpp
+	missioneditor/common.h
+	missioneditor/campaignsave.cpp
+	missioneditor/campaignsave.h
+	missioneditor/missionsave.cpp
+	missioneditor/missionsave.h
+	missioneditor/objectduplication.cpp
+	missioneditor/objectduplication.h
+	missioneditor/sexp_annotation_model.cpp
+	missioneditor/sexp_annotation_model.h
+	missioneditor/sexp_tree_model.cpp
+	missioneditor/sexp_tree_model.h
+	missioneditor/sexp_tree_opf.cpp
+	missioneditor/sexp_tree_opf.h
+	missioneditor/sexp_tree_actions.cpp
+	missioneditor/sexp_tree_actions.h
+	missioneditor/slot_operations.cpp
+	missioneditor/slot_operations.h
+)
+
 # MissionUI files
 add_file_folder("MissionUI"
 	missionui/chatbox.cpp
@@ -867,6 +982,7 @@ add_file_folder("Model"
 	model/model.h
 	model/modelcollide.cpp
 	model/modelinterp.cpp
+	model/modelinterp.h
 	model/modelread.cpp
 	model/modelrender.h
 	model/modelrender.cpp
@@ -1022,6 +1138,7 @@ add_file_folder("Object"
 	object/waypoint.cpp
 	object/waypoint.h
 	object/object_flags.h
+	object/object_instance.h
 )
 
 # Observer files
@@ -1031,6 +1148,8 @@ add_file_folder("Observer"
 )
 
 add_file_folder("Options"
+	options/default_settings_table.cpp
+	options/default_settings_table.h
 	options/Ingame_Options.cpp
 	options/Ingame_Options.h
 	options/Ingame_Options_internal.h
@@ -1070,6 +1189,8 @@ add_file_folder("Parse"
 	parse/encrypt.h
 	parse/generic_log.cpp
 	parse/generic_log.h
+	parse/md5_hash.cpp
+	parse/md5_hash.h
 	parse/parsehi.cpp
 	parse/parsehi.h
 	parse/parselo.cpp
@@ -1097,38 +1218,48 @@ add_file_folder("Parse\\\\SEXP"
 
 # Particle files
 add_file_folder("Particle"
+	particle/EffectHost.h
+	particle/EffectHost.cpp
 	particle/particle.cpp
 	particle/particle.h
+	particle/ParticleEffect.cpp
 	particle/ParticleEffect.h
 	particle/ParticleManager.cpp
 	particle/ParticleManager.h
+	particle/ParticleParse.cpp
 	particle/ParticleSource.cpp
 	particle/ParticleSource.h
-	particle/ParticleSourceWrapper.cpp
-	particle/ParticleSourceWrapper.h
+	particle/ParticleVolume.h
 )
 
-add_file_folder("Particle\\\\Effects"
-	particle/effects/BeamPiercingEffect.cpp
-	particle/effects/BeamPiercingEffect.h
-	particle/effects/CompositeEffect.cpp
-	particle/effects/CompositeEffect.h
-	particle/effects/ConeShape.h
-	particle/effects/GenericShapeEffect.h
-	particle/effects/ParticleEmitterEffect.cpp
-	particle/effects/ParticleEmitterEffect.h
-	particle/effects/SingleParticleEffect.cpp
-	particle/effects/SingleParticleEffect.h
-	particle/effects/SphereShape.h
-	particle/effects/VolumeEffect.cpp
-	particle/effects/VolumeEffect.h
+add_file_folder("Particle\\\\Hosts"
+	particle/hosts/EffectHostBeam.cpp
+	particle/hosts/EffectHostBeam.h
+	particle/hosts/EffectHostObject.cpp
+	particle/hosts/EffectHostObject.h
+	particle/hosts/EffectHostParticle.cpp
+	particle/hosts/EffectHostParticle.h
+	particle/hosts/EffectHostSubmodel.cpp
+	particle/hosts/EffectHostSubmodel.h
+	particle/hosts/EffectHostTurret.cpp
+	particle/hosts/EffectHostTurret.h
+	particle/hosts/EffectHostVector.cpp
+	particle/hosts/EffectHostVector.h
 )
 
-add_file_folder("Particle\\\\Util"
-	particle/util/EffectTiming.cpp
-	particle/util/EffectTiming.h
-	particle/util/ParticleProperties.cpp
-	particle/util/ParticleProperties.h
+add_file_folder("Particle\\\\Volumes"
+	particle/volumes/ConeVolume.cpp
+	particle/volumes/ConeVolume.h
+	particle/volumes/LegacyAACuboidVolume.cpp
+	particle/volumes/LegacyAACuboidVolume.h
+	particle/volumes/ModelSurfaceVolume.cpp
+	particle/volumes/ModelSurfaceVolume.h
+	particle/volumes/PointVolume.cpp
+	particle/volumes/PointVolume.h
+	particle/volumes/RingVolume.cpp
+	particle/volumes/RingVolume.h
+	particle/volumes/SpheroidVolume.cpp
+	particle/volumes/SpheroidVolume.h
 )
 
 # PcxUtils files
@@ -1141,6 +1272,8 @@ add_file_folder("PcxUtils"
 add_file_folder("Physics"
 	physics/physics.cpp
 	physics/physics.h
+	physics/physics_state.cpp
+	physics/physics_state.h
 )
 
 # PilotFile files
@@ -1158,6 +1291,8 @@ add_file_folder("PilotFile"
 	pilotfile/pilotfile_convert.h
 	pilotfile/plr.cpp
 	pilotfile/plr_convert.cpp
+	pilotfile/plr_hudprefs.cpp
+	pilotfile/plr_hudprefs.h
 )
 
 # Playerman files
@@ -1180,6 +1315,13 @@ add_file_folder("Popup"
 	popup/popup.h
 	popup/popupdead.cpp
 	popup/popupdead.h
+)
+
+# Prop files
+add_file_folder("Prop"
+	prop/prop.cpp
+	prop/prop.h
+	prop/prop_flags.h
 )
 
 # Radar files
@@ -1214,6 +1356,10 @@ add_file_folder("ScpUi"
 	scpui/IncludeNodeHandler.h
 	scpui/rocket_ui.cpp
 	scpui/rocket_ui.h
+	scpui/RocketDecorators.cpp
+	scpui/RocketDecorators.h
+	scpui/RocketDecoratorsInstancer.cpp
+	scpui/RocketDecoratorsInstancer.h
 	scpui/RocketFileInterface.cpp
 	scpui/RocketFileInterface.h
 	scpui/RocketLuaSystemInterface.cpp
@@ -1241,10 +1387,13 @@ add_file_folder("Scripting"
 	scripting/ade_args.h
 	scripting/ade_doc.cpp
 	scripting/ade_doc.h
+	scripting/ade_external_serializer.h
 	scripting/doc_html.cpp
 	scripting/doc_html.h
 	scripting/doc_json.cpp
 	scripting/doc_json.h
+	scripting/doc_luastub.cpp
+	scripting/doc_luastub.h
 	scripting/doc_parser.cpp
 	scripting/doc_parser.h
 	scripting/global_hooks.cpp
@@ -1292,6 +1441,8 @@ add_file_folder("Scripting\\\\Api\\\\Libs"
 	scripting/api/libs/controls.h
 	scripting/api/libs/engine.cpp
 	scripting/api/libs/engine.h
+	scripting/api/libs/globals.cpp
+	scripting/api/libs/globals.h
 	scripting/api/libs/graphics.cpp
 	scripting/api/libs/graphics.h
 	scripting/api/libs/hookvars.cpp
@@ -1341,6 +1492,8 @@ add_file_folder("Scripting\\\\Api\\\\Objs"
 	scripting/api/objs/cmd_brief.h
 	scripting/api/objs/cockpit_display.cpp
 	scripting/api/objs/cockpit_display.h
+	scripting/api/objs/comm_order.cpp
+	scripting/api/objs/comm_order.h
 	scripting/api/objs/control_binding.cpp
 	scripting/api/objs/control_binding.h
 	scripting/api/objs/control_config.cpp
@@ -1381,6 +1534,8 @@ add_file_folder("Scripting\\\\Api\\\\Objs"
 	scripting/api/objs/gamehelp.h
 	scripting/api/objs/gamestate.cpp
 	scripting/api/objs/gamestate.h
+	scripting/api/objs/goal.cpp
+	scripting/api/objs/goal.h
 	scripting/api/objs/hudconfig.cpp
 	scripting/api/objs/hudconfig.h
 	scripting/api/objs/hudgauge.cpp
@@ -1433,6 +1588,10 @@ add_file_folder("Scripting\\\\Api\\\\Objs"
 	scripting/api/objs/player.h
 	scripting/api/objs/promise.cpp
 	scripting/api/objs/promise.h
+	scripting/api/objs/prop.cpp
+	scripting/api/objs/prop.h
+	scripting/api/objs/propclass.cpp
+	scripting/api/objs/propclass.h
 	scripting/api/objs/rank.cpp
 	scripting/api/objs/rank.h
 	scripting/api/objs/redalert.cpp
@@ -1459,12 +1618,16 @@ add_file_folder("Scripting\\\\Api\\\\Objs"
 	scripting/api/objs/sound.h
 	scripting/api/objs/species.cpp
 	scripting/api/objs/species.h
+	scripting/api/objs/support_rearm_pool.cpp
+	scripting/api/objs/support_rearm_pool.h
 	scripting/api/objs/streaminganim.cpp
 	scripting/api/objs/streaminganim.h
 	scripting/api/objs/subsystem.cpp
 	scripting/api/objs/subsystem.h
 	scripting/api/objs/team.cpp
 	scripting/api/objs/team.h
+	scripting/api/objs/team_colors.cpp
+	scripting/api/objs/team_colors.h
 	scripting/api/objs/techroom.cpp
 	scripting/api/objs/techroom.h
 	scripting/api/objs/texture.cpp
@@ -1477,6 +1640,8 @@ add_file_folder("Scripting\\\\Api\\\\Objs"
 	scripting/api/objs/tracing_category.h
 	scripting/api/objs/vecmath.cpp
 	scripting/api/objs/vecmath.h
+	scripting/api/objs/volumetric.cpp
+	scripting/api/objs/volumetric.h
 	scripting/api/objs/waypoint.cpp
 	scripting/api/objs/waypoint.h
 	scripting/api/objs/weaponclass.cpp
@@ -1519,6 +1684,7 @@ add_file_folder("Scripting\\\\Lua\\\\BitOp"
 
 # Ship files
 add_file_folder("Ship"
+	ship/anchor_t.h
 	ship/afterburner.cpp
 	ship/afterburner.h
 	ship/awacs.cpp
@@ -1557,16 +1723,30 @@ add_file_folder("Sound"
 	sound/rtvoice.h
 	sound/sound.cpp
 	sound/sound.h
-	sound/speech.cpp
 	sound/speech.h
 	sound/voicerec.cpp
 	sound/voicerec.h
 )
 
-if (APPLE)
+if (WIN32)
 	add_file_folder("Sound"
 		${file_root_sound}
-		sound/speech.mm
+		sound/speech_win.cpp
+	)
+elseif (APPLE)
+	add_file_folder("Sound"
+		${file_root_sound}
+		sound/speech_mac.mm
+	)
+elseif (ANDROID)
+	add_file_folder("Sound"
+		${file_root_sound}
+		sound/speech_android.cpp
+	)
+elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+	add_file_folder("Sound"
+		${file_root_sound}
+		sound/speech_linux.cpp
 	)
 endif()
 
@@ -1592,6 +1772,8 @@ add_file_folder("Starfield"
 	starfield/nebula.h
 	starfield/starfield.cpp
 	starfield/starfield.h
+	starfield/sun_disc.cpp
+	starfield/sun_disc.h
 	starfield/supernova.cpp
 	starfield/supernova.h
 	starfield/starfield_flags.h
@@ -1623,6 +1805,8 @@ add_file_folder("Tracing"
 	tracing/MainFrameTimer.cpp
 	tracing/Monitor.h
 	tracing/Monitor.cpp
+	tracing/ProfilerOverlay.h
+	tracing/ProfilerOverlay.cpp
 	tracing/scopes.cpp
 	tracing/scopes.h
 	tracing/ThreadedEventProcessor.h
@@ -1653,6 +1837,7 @@ add_file_folder("Ui"
 )
 
 add_file_folder("Utils"
+	utils/array_utils.h
 	utils/base64.cpp
 	utils/base64.h
 	utils/encoding.cpp
@@ -1663,12 +1848,18 @@ add_file_folder("Utils"
 	utils/HeapAllocator.h
 	utils/id.h
 	utils/join_string.h
+	utils/modular_curves.h
 	utils/Random.cpp
 	utils/Random.h
 	utils/RandomRange.h
+	utils/reset_on_move.h
 	utils/string_utils.cpp
 	utils/string_utils.h
+	utils/table_viewer.cpp
+	utils/table_viewer.h
 	utils/strings.h
+	utils/threading.cpp
+	utils/threading.h
 	utils/tuples.h
 	utils/unicode.cpp
 	utils/unicode.h
@@ -1707,4 +1898,10 @@ add_file_folder("Weapon"
 add_file_folder("Windows Stubs"
 	windows_stub/config.h
 	windows_stub/stubs.cpp
+)
+
+# ktx utils files
+add_file_folder("ktxutils"
+	ktxutils/ktxutils.cpp
+	ktxutils/ktxutils.h
 )

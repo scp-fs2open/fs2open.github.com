@@ -492,10 +492,12 @@ void initial_status::OnOK()
 		handle_inconsistent_flag(Ships[m_ship].flags, Ship::Ship_Flags::Afterburner_locked, m_afterburner_locked);
 	}
 
-	if (m_team_color_setting.IsWindowEnabled() && m_team_color_setting.GetCurSel() > 0)
-		Ships[m_ship].team_name = Team_Names[m_team_color_setting.GetCurSel() - 1];
-	else
-		Ships[m_ship].team_name = "none";
+	if (m_team_color_setting.IsWindowEnabled()) {
+		if (m_team_color_setting.GetCurSel() > 0)
+			Ships[m_ship].team_name = Team_Names[m_team_color_setting.GetCurSel() - 1];
+		else
+			Ships[m_ship].team_name = "none";
+	}
 
 	update_docking_info();
 
@@ -599,6 +601,7 @@ void initial_status::change_subsys()
 
 		// update cargo name
 		if (strlen(m_cargo_name) > 0) { //-V805
+			lcl_fred_replace_stuff(m_cargo_name);
 			cargo_index = string_lookup(m_cargo_name, Cargo_names, Num_cargo);
 			if (cargo_index == -1) {
 				if (Num_cargo < MAX_CARGO);

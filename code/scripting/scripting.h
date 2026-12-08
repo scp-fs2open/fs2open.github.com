@@ -88,6 +88,18 @@ void scripting_state_init();
 void scripting_state_close();
 void scripting_state_do_frame(float frametime, bool doKeys);
 
+/**
+ * @brief Lua heap usage snapshot, for the profiler overlay's memory panel
+ *
+ * @details Reports Lua's own GC byte count for the main script state (see lua_gc(),
+ * LUA_GCCOUNT/LUA_GCCOUNTB). Invalid before the Lua state is created or after it is torn down.
+ */
+struct scripting_memory_stats {
+	bool valid = false;
+	size_t lua_heap_bytes = 0;
+};
+scripting_memory_stats scripting_get_memory_stats();
+
 const scripting::HookBase* scripting_string_to_action(const char* action);
 ConditionalType scripting_string_to_condition(const char* condition);
 
@@ -101,6 +113,7 @@ struct script_condition
 	// CHC_STATE, CHC_OBJECTTYPE - stores the value of enum matching the name requested by the condition string.
 	// CHC_SHIPCLASS, CHC_WEAPONCLASS - stores the index of the info object requested by the condition
 	// CHC_VERSION, CHC_APPLICATION - stores validity of the check in 1 for true or 0 for false, as the condition will not change after load.
+	// CHC_KEYPRESS - stores the keycode
 	// see ConditionedHook::AddCondition for exact implimentation
 	int condition_cached_value;
 };
@@ -112,7 +125,7 @@ public:
 
 	script_hook hook;
 
-	bool ConditionsValid(const linb::any& local_condition_data) const;
+	bool ConditionsValid(const std::any& local_condition_data) const;
 };
 
 //**********Main script_state function
@@ -208,8 +221,8 @@ public:
 	int RunBytecode(const script_function& hd, char format = '\0', T* data = nullptr);
 	int RunBytecode(const script_function& hd);
 	bool IsOverride(const script_hook &hd);
-	int RunCondition(int action_type, linb::any local_condition_data);
-	bool IsConditionOverride(int action_type, linb::any local_condition_data);
+	int RunCondition(int action_type, const std::any& local_condition_data);
+	bool IsConditionOverride(int action_type, const std::any& local_condition_data);
 
 	void RunInitFunctions();
 
@@ -350,6 +363,7 @@ void script_init();
 extern class script_state Script_system;
 extern bool Output_scripting_meta;
 extern bool Output_scripting_json;
+extern bool Output_scripting_luastub;
 extern bool Scripting_game_init_run;
 
 //*************************Conditional scripting*************************

@@ -37,6 +37,7 @@
 #include "io/timer.h"
 #include "inetfile/inetgetfile.h"
 #include "cfile/cfilesystem.h"
+#include "options/OptionsManager.h"
 #include "osapi/osregistry.h"
 #include "parse/parselo.h"
 #include "stats/scoring.h"
@@ -997,6 +998,10 @@ void multi_pxo_ban_clicked();
 void multi_pxo_init(int use_last_channel, bool api_access)
 {
 	if (!api_access) {
+		// clear screen
+		gr_reset_clip();
+		gr_clear();
+
 		// load the background bitmap
 		Multi_pxo_bitmap = bm_load(Multi_pxo_bitmap_fname[gr_screen.res]);
 		if (Multi_pxo_bitmap < 0) {
@@ -1350,8 +1355,14 @@ void multi_pxo_do_normal(bool api_access)
 					case 0:
 						nprintf(("Network","PXO CANCEL\n"));
 
-						// flip his "pxo" bit temporarily and push him to the join game screen
+						// flip player "pxo" off and push to the join game screen,
+						// they will have to follow the instructions above to toggle PXO back on
+						// and since player is accepting, we need to persist changes
 						Multi_options_g.pxo = false;
+						options::OptionsManager::instance()->set_ingame_binary_option("Multi.TogglePXO", false);
+						if (Using_in_game_options) {
+							options::OptionsManager::instance()->persistChanges();
+						}
 						// Net_game_tcp_mode = NET_TCP;
 						gameseq_post_event(GS_EVENT_MULTI_JOIN_GAME);
 						break;
@@ -1535,59 +1546,6 @@ void multi_pxo_strip_space(char *string1,char *string2)
 	}
 }
 
-static int open_url(const char *url)
-{
-#if defined(_WIN32) || defined(__APPLE__)
-	const char *open_cmd = "open";
-#else
-	const char *open_cmd = "xdg-open";
-#endif
-
-	char s_url[256];
-
-	// make sure it's a valid web uri
-	if ( !SDL_strncasecmp(url, "http://", 7) || !SDL_strncasecmp(url, "https://", 8) ) {
-		SDL_strlcpy(s_url, url, SDL_arraysize(s_url));
-	} else {
-		SDL_snprintf(s_url, SDL_arraysize(s_url), "http://%s", url);
-	}
-
-#ifdef _WIN32
-	int rval = (int) ShellExecuteA(NULL, open_cmd, s_url, NULL, NULL, SW_SHOWNORMAL);
-
-	if (rval <= 32) {
-		return -1;
-	}
-
-	return 0;
-#else
-	int statval = 0;
-	pid_t mpid = fork();
-
-	if (mpid < 0) {
-		// nothing, will return error
-	} else if (mpid == 0) {
-		int rv = 0;
-
-		rv = execlp(open_cmd, open_cmd, s_url, nullptr);
-
-		exit(rv);
-	} else {
-		waitpid(mpid, &statval, 0);
-
-		if ( WIFEXITED(statval) ) {
-			if (WEXITSTATUS(statval) == 0) {
-				return 0;
-			} else {
-				return -1;
-			}
-		}
-	}
-
-	return -1;
-#endif
-}
-
 // fire up the given URL
 void multi_pxo_url(const char *url)
 {
@@ -1601,7 +1559,12 @@ void multi_pxo_url(const char *url)
 		return;
 	}
 
-	if ( open_url(url) ) {
+	// if it's not a web uri then bail (security measure)
+	if (SDL_strncasecmp(url, "http://", 7) && SDL_strncasecmp(url, "https://", 8)) {
+		return;
+	}
+
+	if ( !SDL_OpenURL(url) ) {
 		popup(PF_USE_AFFIRMATIVE_ICON | PF_TITLE_RED | PF_TITLE_BIG,1,POPUP_OK,XSTR("Warning\nCould not locate/launch default Internet Browser",943));
 	} else {
 		// short delay before allowing another click
@@ -2736,7 +2699,7 @@ void multi_pxo_clear_players()
 void multi_pxo_add_player(const char *name)
 {
 	SCP_string new_player = name;
-	Multi_pxo_players.push_back(new_player);
+	Multi_pxo_players.push_back(std::move(new_player));
 }
 
 /**
@@ -3018,8 +2981,6 @@ void multi_pxo_chat_process_incoming(const char *txt,int mode)
  */
 void multi_pxo_chat_blit()
 {
-	int token_width;
-	
 	// blit the title line
 	char title[MAX_PXO_TEXT_LEN];
 	memset(title,0,MAX_PXO_TEXT_LEN);
@@ -3032,10 +2993,9 @@ void multi_pxo_chat_blit()
 	} else {
 		strcpy_s(title,XSTR("Parallax Online - No Channel", 956));
 	}	
-	font::force_fit_string(title, MAX_PXO_TEXT_LEN-1, Multi_pxo_chat_coords[gr_screen.res][2] - 10);
-	gr_get_string_size(&token_width,nullptr,title);
+	int title_width = font::force_fit_string(title, MAX_PXO_TEXT_LEN-1, Multi_pxo_chat_coords[gr_screen.res][2] - 10);
 	gr_set_color_fast(&Color_normal);
-	gr_string(Multi_pxo_chat_coords[gr_screen.res][0] + ((Multi_pxo_chat_coords[gr_screen.res][2] - token_width)/2), Multi_pxo_chat_title_y[gr_screen.res], title, GR_RESIZE_MENU);	
+	gr_string(Multi_pxo_chat_coords[gr_screen.res][0] + ((Multi_pxo_chat_coords[gr_screen.res][2] - title_width)/2), Multi_pxo_chat_title_y[gr_screen.res], title, GR_RESIZE_MENU);
 	
 	int disp_count, y_start;
 	int line_height = gr_get_font_height() + 1;
@@ -3067,12 +3027,13 @@ void multi_pxo_chat_blit()
 
 			// normal mode, just highlight the server
 			case CHAT_MODE_PRIVATE:
-			case CHAT_MODE_NORMAL:
+			case CHAT_MODE_NORMAL: {
 				char piece[MAX_CHAT_LINE_LEN + 1];
 				strcpy_s(piece, line->text);
 				tok = strtok(piece, " ");
 				if (tok != nullptr) {
 					// get the width of just the first "piece"
+					int token_width;
 					gr_get_string_size(&token_width, nullptr, tok);
 
 					// draw it brightly
@@ -3090,6 +3051,7 @@ void multi_pxo_chat_blit()
 					}
 				}
 				break;
+			}
 
 			// carry mode, display with no highlight
 			case CHAT_MODE_CARRY:
@@ -3201,6 +3163,11 @@ void multi_pxo_chat_process()
 	const char *remainder;
 	char msg[512];
 	int msg_pixel_width;
+
+	// Bail if the input box is not ready to go
+	if (!Multi_pxo_chat_input.is_valid()) {
+		return;
+	}
 
 	// if the chat line is getting too long, fire off the message, putting the last
 	// word on the next input line.
@@ -3448,7 +3415,7 @@ void multi_pxo_set_end_of_motd()
 	
 	// write out the motd for next time
 	if(strlen(Pxo_motd)){
-		CFILE *out = cfopen("oldmotd.txt", "wb", CFILE_NORMAL, CF_TYPE_DATA);
+		CFILE *out = cfopen("oldmotd.txt", "wb", CF_TYPE_DATA);
 		if(out != NULL){
 			// write all the text
 			cfwrite(&new_chksum, sizeof(new_chksum), 1, out);
@@ -4682,7 +4649,7 @@ void multi_pxo_help_load()
 
 	// read in the text file
 	in = NULL;
-	in = cfopen(MULTI_PXO_HELP_FILE,"rt",CFILE_NORMAL,CF_TYPE_DATA);			
+	in = cfopen(MULTI_PXO_HELP_FILE,"rt",CF_TYPE_DATA);			
 	Assert(in != NULL);
 	if(in == NULL){
 		return;
@@ -5028,7 +4995,7 @@ void multi_pxo_ban_parse_banner_file()
 	char urls[10][512];
 	int num_banners, idx;
 
-	CFILE *in = cfopen(PXO_BANNERS_CONFIG_FILE, "rt", CFILE_NORMAL, CF_TYPE_MULTI_CACHE);
+	CFILE *in = cfopen(PXO_BANNERS_CONFIG_FILE, "rt", CF_TYPE_MULTI_CACHE);
 
 	// bad
 	if(in == NULL){

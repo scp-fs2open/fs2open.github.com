@@ -20,7 +20,9 @@
 #include "cfile/cfile.h"
 #include "FREDDoc.h"
 #include "parse/parselo.h"
+#include "mission/missioncampaign.h"
 #include "mission/missiongoals.h"
+#include "missioneditor/common.h"
 
 #ifdef _DEBUG
 #undef THIS_FILE
@@ -38,7 +40,8 @@ IMPLEMENT_DYNCREATE(campaign_editor, CFormView)
 campaign_editor *Campaign_tree_formp;
 
 campaign_editor::campaign_editor()
-	: CFormView(campaign_editor::IDD)
+	: CFormView(campaign_editor::IDD),
+	  SexpTreeEditorInterface({ TreeFlags::LabeledRoot, TreeFlags::RootDeletable })
 {
 	//{{AFX_DATA_INIT(campaign_editor)
 	m_name = _T("");
@@ -51,12 +54,79 @@ campaign_editor::campaign_editor()
 	m_custom_tech_db = FALSE;
 	//}}AFX_DATA_INIT
 
-	m_tree.m_mode = MODE_CAMPAIGN;
+	m_tree._model._interface = this;
 	m_num_links = 0;
-	m_tree.link_modified(&Campaign_modified);
+	m_tree._model.modified = &Campaign_modified;
 	m_last_mission = -1;
 
 	m_current_campaign_path = _T("");
+}
+
+int campaign_editor::onRootDeleted(int formula_node)
+{
+	int i;
+	for (i = 0; i < sz2i(Links.size()); i++) {
+		if ((Links[i].from == Cur_campaign_mission) && (Links[i].node == formula_node)) {
+			break;
+		}
+	}
+
+	if (i < sz2i(Links.size())) {
+		Campaign_tree_viewp->delete_link(i);
+		m_num_links--;
+	}
+	return formula_node;
+}
+
+void campaign_editor::onRootInserted(int old_formula, int new_formula) { insert_handler(old_formula, new_formula); }
+void campaign_editor::onRootMoved(int node1, int node2, bool insert_before) { move_handler(node1, node2, insert_before); }
+
+SCP_vector<SCP_string> campaign_editor::getMissionNames()
+{
+	SCP_vector<SCP_string> list;
+	if (Cur_campaign_mission < 0)
+		return list;
+
+	// only list missions the player could have already played: the current mission and
+	// any mission at an earlier level in the campaign tree
+	for (int i = 0; i < sz2i(Campaign.missions.size()); i++)
+	{
+		if ((i == Cur_campaign_mission) || (Campaign.missions[i].level < Campaign.missions[Cur_campaign_mission].level))
+			list.emplace_back(Campaign.missions[i].name);
+	}
+
+	return list;
+}
+
+bool campaign_editor::hasDefaultMissionName()
+{
+	return Cur_campaign_mission >= 0;
+}
+
+SCP_vector<SCP_string> campaign_editor::getMissionGoals(const SCP_string& reference_name)
+{
+	SCP_vector<SCP_string> list;
+	int idx = load_and_find_campaign_mission(reference_name.c_str());
+	if (idx < 0)
+		return list;
+
+	for (const auto& goal : Campaign.missions[idx].goals)
+		list.emplace_back(goal.name);
+
+	return list;
+}
+
+SCP_vector<SCP_string> campaign_editor::getMissionEvents(const SCP_string& reference_name)
+{
+	SCP_vector<SCP_string> list;
+	int idx = load_and_find_campaign_mission(reference_name.c_str());
+	if (idx < 0)
+		return list;
+
+	for (const auto& event : Campaign.missions[idx].events)
+		list.emplace_back(event.name);
+
+	return list;
 }
 
 campaign_editor::~campaign_editor()
@@ -73,14 +143,13 @@ void campaign_editor::DoDataExchange(CDataExchange* pDX)
 	DDX_CBIndex(pDX, IDC_CAMPAIGN_TYPE, m_type);
 	DDX_Text(pDX, IDC_NUM_PLAYERS, m_num_players);
 	DDX_Text(pDX, IDC_DESC2, m_desc);
-	DDX_Text(pDX, IDC_MISSISON_LOOP_DESC, m_branch_desc);
+	//DDV_MaxChars(pDX, m_desc, MISSION_DESC_LENGTH - 1);
+	DDX_Text(pDX, IDC_MISSION_LOOP_DESC, m_branch_desc);
+	DDV_MaxChars(pDX, m_branch_desc, MISSION_DESC_LENGTH - 1);
 	DDX_Text(pDX, IDC_LOOP_BRIEF_ANIM, m_branch_brief_anim);
 	DDX_Text(pDX, IDC_LOOP_BRIEF_SOUND, m_branch_brief_sound);
 	DDX_Check(pDX, IDC_CUSTOM_TECH_DB, m_custom_tech_db);
 	//}}AFX_DATA_MAP
-
-	DDV_MaxChars(pDX, m_desc, MISSION_DESC_LENGTH - 1);
-	DDV_MaxChars(pDX, m_branch_desc, MISSION_DESC_LENGTH - 1);	
 }
 
 BEGIN_MESSAGE_MAP(campaign_editor, CFormView)
@@ -101,8 +170,10 @@ BEGIN_MESSAGE_MAP(campaign_editor, CFormView)
 	ON_BN_CLICKED(IDC_LOOP_BRIEF_BROWSE, OnBrowseLoopAni)
 	ON_BN_CLICKED(IDC_LOOP_BRIEF_SOUND_BROWSE, OnBrowseLoopSound)
 	ON_EN_CHANGE(IDC_MAIN_HALL, OnChangeMainHall)
+	ON_EN_CHANGE(IDC_SUBSTITUTE_MAIN_HALL, OnChangeSubstituteMainHall)
 	ON_EN_CHANGE(IDC_DEBRIEFING_PERSONA, OnChangeDebriefingPersona)
 	ON_BN_CLICKED(IDC_CUSTOM_TECH_DB, OnCustomTechDB)
+	ON_BN_CLICKED(IDC_OPEN_CUSTOM_DATA, OnCustomData)
 	//}}AFX_MSG_MAP
 END_MESSAGE_MAP()
 
@@ -170,7 +241,20 @@ BOOL campaign_editor::Create(LPCTSTR lpszClassName, LPCTSTR lpszWindowName, DWOR
 		}
 	}
 
+	//create tool tip controls
+	m_SubstituteMainHallToolTip.Create(this);
+
+	CWnd* pWnd = GetDlgItem(IDC_SUBSTITUTE_MAIN_HALL);
+	m_SubstituteMainHallToolTip.AddTool(pWnd, "Main hall to be used if optional main hall pack is present");
+	m_SubstituteMainHallToolTip.Activate(TRUE);
+
 	return r;
+}
+
+BOOL campaign_editor::PreTranslateMessage(MSG* pMsg)
+{
+	m_SubstituteMainHallToolTip.RelayEvent(pMsg);
+	return CFormView::PreTranslateMessage(pMsg);
 }
 
 void campaign_editor::load_campaign(const char *filename, const char *full_path)
@@ -236,8 +320,8 @@ void campaign_editor::initialize( bool init_files, bool clear_path )
 	m_type = Campaign.type;
 	m_num_players.Format("%d", Campaign.num_players);
 
-	if (Campaign.desc) {
-		convert_multiline_string(m_desc, Campaign.desc);
+	if (!Campaign.description.empty()) {
+		convert_multiline_string(m_desc, Campaign.description);
 	} else {
 		m_desc = _T("");
 	}
@@ -264,11 +348,12 @@ void campaign_editor::initialize( bool init_files, bool clear_path )
 
 void campaign_editor::mission_selected(int num)
 {
-	CEdit *bc_dialog, *bc_hall, *bc_persona;
+	CEdit *bc_dialog, *bc_hall, *bc_substitute_hall, *bc_persona;
 	char personatext[10];
 
 	bc_dialog = (CEdit *) GetDlgItem(IDC_BRIEFING_CUTSCENE);
 	bc_hall = (CEdit *) GetDlgItem(IDC_MAIN_HALL);
+	bc_substitute_hall = (CEdit *) GetDlgItem(IDC_SUBSTITUTE_MAIN_HALL);
 	bc_persona = (CEdit *) GetDlgItem(IDC_DEBRIEFING_PERSONA);
 
 	// clear out the text for the briefing cutscene, and put in new text if specified
@@ -278,6 +363,7 @@ void campaign_editor::mission_selected(int num)
 
 	// new main hall stuff
 	bc_hall->SetWindowText(Campaign.missions[num].main_hall.c_str());
+	bc_substitute_hall->SetWindowText(Campaign.missions[num].substitute_main_hall.c_str());
 
 	// new debriefing persona stuff
 	sprintf(personatext, "%d", Campaign.missions[num].debrief_persona_index);
@@ -286,8 +372,6 @@ void campaign_editor::mission_selected(int num)
 
 void campaign_editor::update()
 {
-	char buf[MISSION_DESC_LENGTH];
-
 	// get data from dlog box
 	UpdateData(TRUE);
 
@@ -300,15 +384,11 @@ void campaign_editor::update()
 	Campaign.type = m_type;
 
 	// update campaign desc
-	deconvert_multiline_string(buf, m_desc, MISSION_DESC_LENGTH - 1);
-	if (Campaign.desc) {
-		free(Campaign.desc);
-	}
+	SCP_string desc_buf;
+	deconvert_multiline_string(desc_buf, m_desc);
 
-	Campaign.desc = NULL;
-	if (strlen(buf)) {
-		Campaign.desc = strdup(buf);
-	}
+	Campaign.description.clear();
+	Campaign.description = desc_buf;
 
 	// update flags
 	Campaign.flags = CF_DEFAULT_VALUE;
@@ -320,7 +400,7 @@ void campaign_editor::update()
 
 	// set the number of players in a multiplayer mission equal to the number of players in the first mission
 	if ( Campaign.type != CAMPAIGN_TYPE_SINGLE ) {
-		if ( Campaign.num_missions == 0 ) {
+		if (Campaign.missions.empty()) {
 			Campaign.num_players = 0;
 		} else {
 			mission a_mission;
@@ -356,22 +436,24 @@ void campaign_editor::load_tree(int save_first)
 		GetDlgItem(IDC_SEXP_TREE)->EnableWindow(FALSE);
 		GetDlgItem(IDC_BRIEFING_CUTSCENE)->EnableWindow(FALSE);
 		GetDlgItem(IDC_MAIN_HALL)->EnableWindow(FALSE);
+		GetDlgItem(IDC_SUBSTITUTE_MAIN_HALL)->EnableWindow(FALSE);
 		return;
 	}
 
 	GetDlgItem(IDC_SEXP_TREE)->EnableWindow(TRUE);
 	GetDlgItem(IDC_BRIEFING_CUTSCENE)->EnableWindow(TRUE);
 	GetDlgItem(IDC_MAIN_HALL)->EnableWindow(TRUE);
+	GetDlgItem(IDC_SUBSTITUTE_MAIN_HALL)->EnableWindow(TRUE);
 
-	GetDlgItem(IDC_MISSISON_LOOP_DESC)->EnableWindow(FALSE);	
+	GetDlgItem(IDC_MISSION_LOOP_DESC)->EnableWindow(FALSE);
 	GetDlgItem(IDC_LOOP_BRIEF_ANIM)->EnableWindow(FALSE);
 	GetDlgItem(IDC_LOOP_BRIEF_SOUND)->EnableWindow(FALSE);
 	GetDlgItem(IDC_LOOP_BRIEF_BROWSE)->EnableWindow(FALSE);
 	GetDlgItem(IDC_LOOP_BRIEF_SOUND_BROWSE)->EnableWindow(FALSE);
 
-	for (i=0; i<Total_links; i++) {
+	for (i = 0; i < sz2i(Links.size()); i++) {
 		if (Links[i].from == Cur_campaign_mission) {
-			Links[i].node = m_tree.load_sub_tree(Links[i].sexp, true, "do-nothing");
+			Links[i].node = m_tree._model.load_sub_tree(Links[i].sexp, true, "do-nothing");
 			m_num_links++;
 
 			if (Links[i].from == Links[i].to) {
@@ -402,7 +484,7 @@ void campaign_editor::load_tree(int save_first)
 
 void campaign_editor::OnRclickTree(NMHDR* pNMHDR, LRESULT* pResult) 
 {
-	m_tree.right_clicked(MODE_CAMPAIGN);
+	m_tree.right_clicked();
 	*pResult = 0;
 }
 
@@ -425,49 +507,30 @@ void campaign_editor::OnEndlabeleditSexpTree(NMHDR* pNMHDR, LRESULT* pResult)
 	*pResult = m_tree.end_label_edit(pTVDispInfo->item);
 }
 
-int campaign_editor::handler(int code, int node, char *str)
-{
-	int i;
-
-	switch (code) {
-	case ROOT_DELETED:
-		for (i=0; i<Total_links; i++){
-			if ((Links[i].from == Cur_campaign_mission) && (Links[i].node == node)){
-				break;
-			}
-		}
-
-		Campaign_tree_viewp->delete_link(i);
-		m_num_links--;
-		return node;
-
-	default:
-		Int3();
-	}
-
-	return -1;
-}
-
 void campaign_editor::save_tree(int clear)
 {
-	int i;
-
 	if (m_last_mission < 0){
 		return;  // nothing to save
 	}
 
-	for (i=0; i<Total_links; i++){
-		if (Links[i].from == m_last_mission) {
-			sexp_unmark_persistent(Links[i].sexp);
-			free_sexp2(Links[i].sexp);
-			Links[i].sexp = m_tree.save_tree(Links[i].node);
-			sexp_mark_persistent(Links[i].sexp);
+	for (auto& link : Links) {
+		if (link.from == m_last_mission) {
+			sexp_unmark_persistent(link.sexp);
+			free_sexp2(link.sexp);
+			link.sexp = m_tree._model.save_tree(link.node);
+			sexp_mark_persistent(link.sexp);
 		}
 	}
 
 	if (clear){
 		m_last_mission = -1;
 	}
+}
+
+void campaign_editor::mission_renumbered(int old_num, int new_num)
+{
+	if (m_last_mission == old_num)
+		m_last_mission = new_num;
 }
 
 void campaign_editor::OnSelchangedSexpTree(NMHDR* pNMHDR, LRESULT* pResult) 
@@ -490,13 +553,13 @@ void campaign_editor::OnSelchangedSexpTree(NMHDR* pNMHDR, LRESULT* pResult)
 
 	// get identifier of parent
 	node = (int)m_tree.GetItemData(h);
-	for (i=0; i<Total_links; i++){
+	for (i = 0; i < sz2i(Links.size()); i++) {
 		if ((Links[i].from == Cur_campaign_mission) && (Links[i].node == node)){
 			break;
 		}
 	}
 
-	if (i == Total_links) {
+	if (i == sz2i(Links.size())) {
 		Cur_campaign_link = -1;
 		return;
 	}
@@ -511,15 +574,14 @@ void campaign_editor::OnSelchangedSexpTree(NMHDR* pNMHDR, LRESULT* pResult)
 	*pResult = 0;
 }
 
-void campaign_editor::OnMoveUp() 
+void campaign_editor::OnMoveUp()
 {
 	int i, last = -1;
-	campaign_tree_link temp;
 	HTREEITEM h1, h2;
 
 	if (Cur_campaign_link >= 0) {
-		save_tree();
-		for (i=0; i<Total_links; i++){
+		save_tree(0);
+		for (i = 0; i < sz2i(Links.size()); i++) {
 			if (Links[i].from == Cur_campaign_mission) {
 				if (i == Cur_campaign_link){
 					break;
@@ -529,15 +591,13 @@ void campaign_editor::OnMoveUp()
 			}
 		}
 
-		if ((last != -1) && (i < Total_links)) {
+		if ((last != -1) && (i < sz2i(Links.size()))) {
 			h1 = m_tree.GetParentItem(m_tree.handle(Links[i].node));
 			h2 = m_tree.GetParentItem(m_tree.handle(Links[last].node));
 			m_tree.move_root(h1, h2, true);
 			m_tree.SelectItem(m_tree.GetParentItem(m_tree.handle(Links[i].node)));
 
-			temp = Links[last];
-			Links[last] = Links[i];
-			Links[i] = temp;
+			std::swap(Links[i], Links[last]);
 			Cur_campaign_link = last;
 		}
 	}
@@ -545,32 +605,29 @@ void campaign_editor::OnMoveUp()
 	GetDlgItem(IDC_SEXP_TREE)->SetFocus();
 }
 
-void campaign_editor::OnMoveDown() 
+void campaign_editor::OnMoveDown()
 {
 	int i, j;
-	campaign_tree_link temp;
 	HTREEITEM h1, h2;
 
 	if (Cur_campaign_link >= 0) {
-		save_tree();
-		for (i=0; i<Total_links; i++)
+		save_tree(0);
+		for (i = 0; i < sz2i(Links.size()); i++)
 			if (Links[i].from == Cur_campaign_mission)
 				if (i == Cur_campaign_link)
 					break;
 
-		for (j=i+1; j<Total_links; j++)
+		for (j = i + 1; j < sz2i(Links.size()); j++)
 			if (Links[j].from == Cur_campaign_mission)
 				break;
 
-		if (j < Total_links) {
+		if (j < sz2i(Links.size())) {
 			h1 = m_tree.GetParentItem(m_tree.handle(Links[i].node));
 			h2 = m_tree.GetParentItem(m_tree.handle(Links[j].node));
 			m_tree.move_root(h1, h2, false);
 			m_tree.SelectItem(m_tree.GetParentItem(m_tree.handle(Links[i].node)));
 
-			temp = Links[j];
-			Links[j] = Links[i];
-			Links[i] = temp;
+			std::swap(Links[i], Links[j]);
 			Cur_campaign_link = j;
 		}
 	}
@@ -583,19 +640,19 @@ void campaign_editor::move_handler(int node1, int node2, bool insert_before)
 	int index1, index2;
 	campaign_tree_link temp;
 
-	for (index1=0; index1<Total_links; index1++){
+	for (index1 = 0; index1 < sz2i(Links.size()); index1++) {
 		if ((Links[index1].from == Cur_campaign_mission) && (Links[index1].node == node1)){
 			break;
 		}
 	}
-	Assert(index1 < Total_links);
+	Assert(index1 < sz2i(Links.size()));
 
-	for (index2=0; index2<Total_links; index2++){
+	for (index2 = 0; index2 < sz2i(Links.size()); index2++) {
 		if ((Links[index2].from == Cur_campaign_mission) && (Links[index2].node == node2)){
 			break;
 		}
 	}
-	Assert(index2 < Total_links);
+	Assert(index2 < sz2i(Links.size()));
 
 	temp = Links[index1];
 
@@ -620,13 +677,13 @@ void campaign_editor::insert_handler(int old, int node)
 {
 	int i;
 
-	for (i=0; i<Total_links; i++){
+	for (i = 0; i < sz2i(Links.size()); i++) {
 		if ((Links[i].from == Cur_campaign_mission) && (Links[i].node == old)){
 			break;
 		}
 	}
 
-	Assert(i < Total_links);
+	Assert(i < sz2i(Links.size()));
 	Links[i].node = node;
 	return;
 }
@@ -726,7 +783,7 @@ void campaign_editor::update_loop_desc_window()
 	}
 
 	// maybe enable description window
-	GetDlgItem(IDC_MISSISON_LOOP_DESC)->EnableWindow(enable_branch_desc_window);
+	GetDlgItem(IDC_MISSION_LOOP_DESC)->EnableWindow(enable_branch_desc_window);
 	GetDlgItem(IDC_LOOP_BRIEF_ANIM)->EnableWindow(enable_branch_desc_window);
 	GetDlgItem(IDC_LOOP_BRIEF_SOUND)->EnableWindow(enable_branch_desc_window);
 	GetDlgItem(IDC_LOOP_BRIEF_BROWSE)->EnableWindow(enable_branch_desc_window);
@@ -880,7 +937,7 @@ void campaign_editor::OnBrowseLoopSound()
 	}
 }
 
-void campaign_editor::OnChangeMainHall() 
+void campaign_editor::OnChangeMainHall()
 {
 	CString str;
 	UpdateData(TRUE);
@@ -889,6 +946,18 @@ void campaign_editor::OnChangeMainHall()
 	{
 		GetDlgItem(IDC_MAIN_HALL)->GetWindowText(str);
 		Campaign.missions[Cur_campaign_mission].main_hall = SCP_string((LPCTSTR)(str));
+	}
+}
+
+void campaign_editor::OnChangeSubstituteMainHall()
+{
+	CString str;
+	UpdateData(TRUE);
+
+	if (Cur_campaign_mission >= 0)
+	{
+		GetDlgItem(IDC_SUBSTITUTE_MAIN_HALL)->GetWindowText(str);
+		Campaign.missions[Cur_campaign_mission].substitute_main_hall = SCP_string((LPCTSTR)(str));
 	}
 }
 
@@ -919,6 +988,16 @@ void campaign_editor::OnCustomTechDB()
 		Campaign.flags |= CF_CUSTOM_TECH_DATABASE;
 	else
 		Campaign.flags &= ~CF_CUSTOM_TECH_DATABASE;
+}
+
+void campaign_editor::OnCustomData()
+{
+	UpdateData(TRUE);
+
+	CustomDataDlg dlg(&Campaign.custom_data, this);
+	dlg.DoModal();
+
+	UpdateData(FALSE);
 }
 
 CString campaign_editor::GetPathWithoutFile() const

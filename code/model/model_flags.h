@@ -10,6 +10,7 @@ namespace Model {
 		Is_live_debris,					// whether current submodel is a live debris model
 		Is_thruster,					// is an engine thruster submodel
 		Is_damaged,						// is a submodel that represents a damaged submodel (e.g. a -destroyed version of some other submodel)
+		Is_lod,							// is a submodel that is a lower LOD of a different submodel
 		Do_not_scale_detail_distances,	// if set should not scale boxes or spheres based on 'model detail' settings
 		Gun_rotation,					// for animated weapon models
 		Instant_rotate_accel,			// rotating submodels instantly reach their desired velocity
@@ -68,22 +69,25 @@ namespace Model {
         No_autorepair_if_disabled,	// Inversion of the previous; disallows this particular subsystem if the ship-wide flag is set (MageKing17)
         Share_fire_direction,		// (DahBlount) Whenever the turret fires a beam, make all beams fire in the same direction.
         No_sparks,          // Subsystem does not generate sparks if hit - m!m
-		No_impact_debris,    // Don't spawn the small debris on impact - m!m
+		Disable_all_generic_impact_debris,    // Don't spawn generic debris pieces on impact - m!m
+		Disable_all_generic_explosion_debris, // Don't spawn generic debris pieces on explosion - wookieejedi
 		Hide_turret_from_loadout_stats, // Turret is not accounted for in auto-generated "Turrets" line in the ship loadout window --wookieejedi
 		Turret_distant_firepoint,	//Turret barrel is very long and should be taken into account when aiming -- Kiloku
+		Override_submodel_impact,	// if a weapon impacted a submodel, but this subsystem is within range, the subsystem takes priority -- Goober5000
+		Burst_ignores_RoF_Mult,		// The turret's fire rate multiplier won't affect burst delay.
 
         NUM_VALUES
 	};
 
 	FLAG_LIST(Render_Flags) {
 		Normal,					// Draw a normal object
-		Show_outline,			// Draw the object in outline mode. Color specified by model_set_outline_color
+		Show_outline,			// Draw the object in outline mode. Color specified by model_render_params::set_color
 		Show_pivots,			// Show the pivot points
 		Show_paths,				// Show the paths associated with a model
 		Show_radius,			// Show the radius around the object
 		Show_shields,			// Show the shield mesh
-		Show_thrusters,			// Show the engine thrusters. See model_set_thrust for how long it draws.
-		Lock_detail,			// Only draw the detail level defined in model_set_detail_level
+		Show_thrusters,			// Show the engine thrusters. See model_render_params::set_thruster_info for how long it draws.
+		Lock_detail,			// Only draw the detail level defined in model_render_params::set_detail_level_lock
 		No_polys,				// Don't draw the polygons.
 		No_lighting,			// Don't perform any lighting on the model.
 		No_texturing,			// Draw textures as flat-shaded polygons.

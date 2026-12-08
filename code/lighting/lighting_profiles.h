@@ -25,7 +25,12 @@ enum class TonemapperAlgorithm : int
 	Reinhard_Jodie = 5,
 	Reinhard_Extended = 6,
 	PPC = 7,
-	PPC_RGB = 8
+	PPC_RGB = 8,
+	// Display-referred, paper-white-relative. Not an author-selectable choice
+	// (see name_to_tonemapper()) -- current_tonemapper() forces this whenever
+	// Gr_hdr_output_active is true, overriding whatever the active profile
+	// or Lab UI has stored.
+	HdrScene = 9
 };
 
 struct piecewise_power_curve_values {
@@ -54,6 +59,13 @@ class profile {
 	TonemapperAlgorithm tonemapper;
 	piecewise_power_curve_values ppc_values;
 	float exposure;
+	// Raytraced ambient occlusion tuning (only sampled when rtao_enabled(), see
+	// graphics/rtao.h). Radius is the AO ray length in world units -- it is
+	// content-scale-dependent (fighters vs. capships), which is why it lives in
+	// the mod-owned lighting profile rather than a user option. Strength is an
+	// exponent on the occlusion term (1 = physical, >1 darkens, <1 lightens).
+	float rtao_radius;
+	float rtao_strength;
 	adjustment missile_light_brightness;
 	adjustment missile_light_radius;
 	adjustment laser_light_brightness;
@@ -72,6 +84,7 @@ class profile {
 	// Strictly speaking this should be handled by postproc but we need something for the non-postproc people.
 	adjustment overall_brightness;
 	adjustment cockpit_light_radius_modifier;
+	adjustment cockpit_light_intensity_modifier;
 
 	void reset();
 	profile& operator=(const profile& rhs);
@@ -81,6 +94,7 @@ class profile {
 };
 
 const SCP_string &default_name();
+const SCP_string& non_mission_name();
 const profile* current();
 enum TonemapperAlgorithm name_to_tonemapper(SCP_string name);
 SCP_string tonemapper_to_name(TonemapperAlgorithm tnm);
@@ -90,7 +104,11 @@ const piecewise_power_curve_values& current_piecewise_values();
 piecewise_power_curve_intermediates current_piecewise_intermediates();
 piecewise_power_curve_intermediates calc_intermediates(piecewise_power_curve_values input);
 float current_exposure();
+float current_rtao_radius();
+float current_rtao_strength();
 void lab_set_exposure(float exIn);
+void lab_set_rtao_radius(float radius);
+void lab_set_rtao_strength(float strength);
 void lab_set_tonemapper(TonemapperAlgorithm tnin);
 void lab_set_ppc(const piecewise_power_curve_values &ppcin);
 const piecewise_power_curve_values &lab_get_ppc();
@@ -102,4 +120,23 @@ float lab_get_emissive();
 void lab_set_emissive(float in);
 SCP_vector<SCP_string> list_profiles();
 void switch_to(const SCP_string& name);
+void switch_to_non_mission();
+
+// Use the tech room profile and then automatically
+// remove it on destruction.
+class set_non_mission_profile {
+  public:
+	set_non_mission_profile() : _old_profile_name(current()->name)
+	{
+		switch_to_non_mission();
+	}
+
+	~set_non_mission_profile()
+	{
+		switch_to(_old_profile_name);
+	}
+
+  private:
+	SCP_string _old_profile_name;
+};
 } // namespace lighting_profiles

@@ -6,8 +6,8 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>229</width>
-    <height>157</height>
+    <width>277</width>
+    <height>172</height>
    </rect>
   </property>
   <property name="windowTitle">
@@ -66,15 +66,15 @@
       <string>&amp;Music</string>
      </property>
      <property name="buddy">
-      <cstring>musicComboBox</cstring>
+      <cstring>musicWidget</cstring>
      </property>
     </widget>
    </item>
    <item row="3" column="1">
-    <widget class="QComboBox" name="musicComboBox"/>
+    <widget class="fso::fred::MusicComboWidget" name="musicWidget"/>
    </item>
    <item row="4" column="1">
-    <widget class="QDialogButtonBox" name="dialogButtonBox">
+    <widget class="QDialogButtonBox" name="okAndCancelButtons">
      <property name="standardButtons">
       <set>QDialogButtonBox::Cancel|QDialogButtonBox::Ok</set>
      </property>
@@ -82,39 +82,13 @@
    </item>
   </layout>
  </widget>
+ <customwidgets>
+  <customwidget>
+   <class>fso::fred::MusicComboWidget</class>
+   <extends>QWidget</extends>
+   <header>ui/widgets/MusicComboWidget.h</header>
+  </customwidget>
+ </customwidgets>
  <resources/>
- <connections>
-  <connection>
-   <sender>dialogButtonBox</sender>
-   <signal>accepted()</signal>
-   <receiver>fso::fred::dialogs::FictionViewerDialog</receiver>
-   <slot>accept()</slot>
-   <hints>
-    <hint type="sourcelabel">
-     <x>138</x>
-     <y>134</y>
-    </hint>
-    <hint type="destinationlabel">
-     <x>114</x>
-     <y>78</y>
-    </hint>
-   </hints>
-  </connection>
-  <connection>
-   <sender>dialogButtonBox</sender>
-   <signal>rejected()</signal>
-   <receiver>fso::fred::dialogs::FictionViewerDialog</receiver>
-   <slot>reject()</slot>
-   <hints>
-    <hint type="sourcelabel">
-     <x>138</x>
-     <y>134</y>
-    </hint>
-    <hint type="destinationlabel">
-     <x>114</x>
-     <y>78</y>
-    </hint>
-   </hints>
-  </connection>
- </connections>
+ <connections/>
 </ui>

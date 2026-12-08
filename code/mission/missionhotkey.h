@@ -13,8 +13,11 @@
 #define __MISSIONHOTKEY_H__
 
 #include "globalincs/globals.h"
+#include "playerman/player.h"
 
 #define MAX_LINES MAX_SHIPS // retail was 200, bump it to match MAX_SHIPS
+
+extern int Key_sets[MAX_KEYED_TARGETS];
 
 // Types of items that can be in the hotkey list
 enum class HotkeyLineType
@@ -45,6 +48,9 @@ void mission_hotkey_reset_saved();
 void mission_hotkey_mf_add( int set, int objnum, int how_to_add );
 
 void mission_hotkey_exit();
+
+// function to reset the hotkey list
+void hotkey_lines_reset_all();
 
 // function to build the hotkey listing
 void hotkey_build_listing();

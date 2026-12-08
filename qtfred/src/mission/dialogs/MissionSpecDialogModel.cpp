@@ -12,13 +12,14 @@
 
 #include "cfile/cfile.h"
 #include "localization/localize.h"
+#include "missioneditor/common.h"
 #include "mission/missionmessage.h"
+#include "mission/mission_flags.h"
+#include "scripting/global_hooks.h"
 
 #include <QtWidgets>
 
-namespace fso {
-namespace fred {
-namespace dialogs {
+namespace fso::fred::dialogs {
 
 MissionSpecDialogModel::MissionSpecDialogModel(QObject* parent, EditorViewport* viewport) :
 	AbstractDialogModel(parent, viewport) {
@@ -26,6 +27,8 @@ MissionSpecDialogModel::MissionSpecDialogModel(QObject* parent, EditorViewport* 
 }
 
 void MissionSpecDialogModel::initializeData() {
+	prepareSquadLogoList();
+
 	_m_mission_title = The_mission.name;
 	_m_designer_name = The_mission.author;
 	_m_created = The_mission.created;
@@ -33,7 +36,6 @@ void MissionSpecDialogModel::initializeData() {
 	_m_mission_notes = The_mission.notes;
 	_m_mission_desc = The_mission.mission_desc;
 
-	_m_full_war = Mission_all_attack;
 	_m_disallow_support = (The_mission.support_ships.max_support_ships == 0);
 
 	_m_flags = The_mission.flags;
@@ -52,7 +54,7 @@ void MissionSpecDialogModel::initializeData() {
 	}
 
 	_m_type = The_mission.game_type;
-	_m_ai_profile = AI_PROFILES_INDEX(The_mission.ai_profile);
+	_m_ai_profile = The_mission.ai_profile_index;
 
 	_m_event_music = Current_soundtrack_num + 1;
 	_m_substitute_event_music = The_mission.substitute_event_music_name;
@@ -62,13 +64,54 @@ void MissionSpecDialogModel::initializeData() {
 
 	_m_num_respawns = The_mission.num_respawns;
 	_m_max_respawn_delay = The_mission.max_respawn_delay;
+	_m_player_entry_delay = f2fl(Entry_delay_time);
 	_m_max_hull_repair_val = The_mission.support_ships.max_hull_repair_val;
 	_m_max_subsys_repair_val = The_mission.support_ships.max_subsys_repair_val;
 
+	_m_support_rearm_settings.disallowSupportShips = (The_mission.support_ships.max_support_ships == 0);
+	_m_support_rearm_settings.supportRepairsHull = The_mission.flags[Mission::Mission_Flags::Support_repairs_hull];
+	_m_support_rearm_settings.maxHullRepair = The_mission.support_ships.max_hull_repair_val;
+	_m_support_rearm_settings.maxSubsysRepair = The_mission.support_ships.max_subsys_repair_val;
+	_m_support_rearm_settings.disallowSupportRearm = The_mission.support_ships.disallow_rearm;
+	_m_support_rearm_settings.limitRearmToPool = The_mission.flags[Mission::Mission_Flags::Limited_support_rearm_pool];
+	_m_support_rearm_settings.rearmPoolFromLoadout = The_mission.support_ships.rearm_pool_from_loadout;
+	_m_support_rearm_settings.allowWeaponPrecedence = The_mission.support_ships.allow_rearm_weapon_precedence;
+	_m_support_rearm_settings.rearmWeaponPool = The_mission.support_ships.rearm_weapon_pool;
+
 	_m_contrail_threshold = The_mission.contrail_threshold;
 	_m_contrail_threshold_flag = (_m_contrail_threshold != CONTRAIL_THRESHOLD_DEFAULT);
+	_m_large_ship_no_collide_collision_group = The_mission.large_ship_no_collide_collision_group;
+
+	_m_custom_data = The_mission.custom_data;
+	_m_custom_strings = The_mission.custom_strings;
+	_m_sound_env = The_mission.sound_environment;
+
+	// init starting wings
+	for (int i = 0; i < MAX_STARTING_WINGS; i++) {
+		_m_custom_starting_wings[i] = Starting_wing_names[i];
+	}
+
+	// init squadron wings
+	for (int i = 0; i < MAX_SQUADRON_WINGS; i++) {
+		_m_custom_squadron_wings[i] = Squadron_wing_names[i];
+	}
+
+	// init tvt wings
+	for (int i = 0; i < MAX_TVT_WINGS; i++) {
+		_m_custom_tvt_wings[i] = TVT_wing_names[i];
+	}
 
 	modelChanged();
+	_modified = false;
+}
+
+void MissionSpecDialogModel::prepareSquadLogoList()
+{
+	pilot_load_squad_pic_list();
+
+	for (int i = 0; i < Num_pilot_squad_images; i++) {
+		_m_squadLogoList.emplace_back(Pilot_squad_image_names[i]);
+	}
 }
 
 bool MissionSpecDialogModel::apply() {
@@ -89,9 +132,16 @@ bool MissionSpecDialogModel::apply() {
 	The_mission.game_type = new_m_type;
 	The_mission.num_respawns = _m_num_respawns;
 	The_mission.max_respawn_delay = _m_max_respawn_delay;
-	The_mission.support_ships.max_support_ships = (_m_disallow_support) ? 0 : -1;
-	The_mission.support_ships.max_hull_repair_val = _m_max_hull_repair_val;
-	The_mission.support_ships.max_subsys_repair_val = _m_max_subsys_repair_val;
+	Entry_delay_time = fl2f(_m_player_entry_delay);
+	The_mission.large_ship_no_collide_collision_group = _m_large_ship_no_collide_collision_group;
+
+	The_mission.support_ships.max_support_ships = (_m_support_rearm_settings.disallowSupportShips) ? 0 : -1;
+	The_mission.support_ships.max_hull_repair_val = _m_support_rearm_settings.maxHullRepair;
+	The_mission.support_ships.max_subsys_repair_val = _m_support_rearm_settings.maxSubsysRepair;
+	The_mission.support_ships.disallow_rearm = _m_support_rearm_settings.disallowSupportRearm;
+	The_mission.support_ships.allow_rearm_weapon_precedence = _m_support_rearm_settings.allowWeaponPrecedence;
+	The_mission.support_ships.rearm_pool_from_loadout = _m_support_rearm_settings.rearmPoolFromLoadout;
+	The_mission.support_ships.rearm_weapon_pool = _m_support_rearm_settings.rearmWeaponPool;
 	
 	// Copy mission flags
 	The_mission.flags = _m_flags;
@@ -114,7 +164,7 @@ bool MissionSpecDialogModel::apply() {
 	// puts "$End Notes:" on a different line to ensure it's not interpreted as part of a comment
 	Editor::pad_with_newline(_m_mission_notes, NOTES_LENGTH - 1);
 
-	strncpy(The_mission.name, _m_mission_title.c_str(), NAME_LENGTH-1);
+	The_mission.name = _m_mission_title;
 	The_mission.author = _m_designer_name;
 	strncpy(The_mission.loading_screen[GR_640], _m_loading_640.c_str(), NAME_LENGTH-1);
 	strncpy(The_mission.loading_screen[GR_1024], _m_loading_1024.c_str(), NAME_LENGTH-1);
@@ -130,7 +180,7 @@ bool MissionSpecDialogModel::apply() {
 		strncpy(The_mission.squad_filename, _m_squad_filename.c_str(), MAX_FILENAME_LEN);
 	}
 
-	The_mission.ai_profile = &Ai_profiles[_m_ai_profile];
+	The_mission.ai_profile_index = _m_ai_profile;
 
 	Current_soundtrack_num = _m_event_music - 1;
 	strcpy_s(The_mission.substitute_event_music_name, _m_substitute_event_music.c_str());
@@ -141,12 +191,37 @@ bool MissionSpecDialogModel::apply() {
 	else
 		strcpy_s(The_mission.command_sender, _m_command_sender.c_str());
 
-	Mission_all_attack = (int)_m_full_war;
-
 	// update the Num_teams variable accoriding to mission types
 	Num_teams = 1;
 	if ((The_mission.game_type & MISSION_TYPE_MULTI) && (The_mission.game_type & MISSION_TYPE_MULTI_TEAMS)) {
 		Num_teams = 2;
+	}
+
+	The_mission.custom_data = _m_custom_data;
+	The_mission.custom_strings = _m_custom_strings;
+
+	The_mission.sound_environment = _m_sound_env;
+
+	// copy starting wings
+	for (int i = 0; i < MAX_STARTING_WINGS; i++) {
+		strcpy_s(Starting_wing_names[i], _m_custom_starting_wings[i].c_str());
+	}
+
+	// copy squadron wings
+	for (int i = 0; i < MAX_SQUADRON_WINGS; i++) {
+		strcpy_s(Squadron_wing_names[i], _m_custom_squadron_wings[i].c_str());
+	}
+
+	// copy tvt wings
+	for (int i = 0; i < MAX_TVT_WINGS; i++) {
+		strcpy_s(TVT_wing_names[i], _m_custom_tvt_wings[i].c_str());
+	}
+
+	update_custom_wing_indexes();
+
+	// scripts may rebuild LuaEnums when custom data/strings change.
+	if (scripting::hooks::FredOnMissionSpecsSave->isActive()) {
+		scripting::hooks::FredOnMissionSpecsSave->run();
 	}
 
 	return true;
@@ -218,6 +293,18 @@ int MissionSpecDialogModel::getMaxRespawnDelay() {
 	return _m_max_respawn_delay;
 }
 
+void MissionSpecDialogModel::setPlayerEntryDelay(float m_player_entry_delay) {
+	if (m_player_entry_delay < 0.0f) {
+		m_player_entry_delay = 0.0f;
+	}
+
+	modify(_m_player_entry_delay, m_player_entry_delay);
+}
+
+float MissionSpecDialogModel::getPlayerEntryDelay() const {
+	return _m_player_entry_delay;
+}
+
 void MissionSpecDialogModel::setSquadronName(const SCP_string& m_squad_name) {
 	modify(_m_squad_name, m_squad_name);
 }
@@ -252,6 +339,7 @@ SCP_string MissionSpecDialogModel::getHighResLoadingScren() {
 
 void MissionSpecDialogModel::setDisallowSupport(bool m_disallow_support) {
 	modify(_m_disallow_support, m_disallow_support);
+	_m_support_rearm_settings.disallowSupportShips = m_disallow_support;
 }
 
 bool MissionSpecDialogModel::getDisallowSupport() {
@@ -260,6 +348,7 @@ bool MissionSpecDialogModel::getDisallowSupport() {
 
 void MissionSpecDialogModel::setHullRepairMax(float m_max_hull_repair_val) {
 	modify(_m_max_hull_repair_val, m_max_hull_repair_val);
+	_m_support_rearm_settings.maxHullRepair = m_max_hull_repair_val;
 }
 
 int MissionSpecDialogModel::getHullRepairMax() {
@@ -272,6 +361,21 @@ void MissionSpecDialogModel::setSubsysRepairMax(float m_max_subsys_repair_val){
 
 int MissionSpecDialogModel::getSubsysRepairMax() {
 	return _m_max_subsys_repair_val;
+}
+
+SupportRearmSettings MissionSpecDialogModel::getSupportRearmSettings() const
+{
+	return _m_support_rearm_settings;
+}
+
+void MissionSpecDialogModel::setSupportRearmSettings(const SupportRearmSettings& settings)
+{
+	modify(_m_support_rearm_settings, settings);
+	_m_disallow_support = settings.disallowSupportShips;
+	_m_max_hull_repair_val = settings.maxHullRepair;
+	_m_max_subsys_repair_val = settings.maxSubsysRepair;
+	setMissionFlagDirect(Mission::Mission_Flags::Support_repairs_hull, settings.supportRepairsHull);
+	setMissionFlagDirect(Mission::Mission_Flags::Limited_support_rearm_pool, settings.limitRearmToPool);
 }
 
 void MissionSpecDialogModel::setTrailThresholdFlag(bool m_contrail_threshold_flag) {
@@ -322,7 +426,23 @@ SCP_string MissionSpecDialogModel::getSubEventMusic() {
 	return _m_substitute_event_music;
 }
 
-void MissionSpecDialogModel::setMissionFlag(Mission::Mission_Flags flag, bool enabled) {
+void MissionSpecDialogModel::setMissionFlag(const SCP_string& flag_name, bool enabled)
+{
+	// Find the matching flagDef by name
+	for (size_t i = 0; i < Num_parse_mission_flags; ++i) {
+		if (!stricmp(flag_name.c_str(), Parse_mission_flags[i].name)) {
+			if (enabled)
+				_m_flags.set(Parse_mission_flags[i].def);
+			else
+				_m_flags.remove(Parse_mission_flags[i].def);
+			break;
+		}
+	}
+
+	set_modified();
+}
+
+void MissionSpecDialogModel::setMissionFlagDirect(Mission::Mission_Flags flag, bool enabled) {
 	if (_m_flags[flag] != enabled) {
 		_m_flags.set(flag, enabled);
 		set_modified();
@@ -330,17 +450,59 @@ void MissionSpecDialogModel::setMissionFlag(Mission::Mission_Flags flag, bool en
 	}
 }
 
-const flagset<Mission::Mission_Flags>& MissionSpecDialogModel::getMissionFlags() const {
-	return _m_flags;
+void MissionSpecDialogModel::setLargeShipNoCollideCollisionGroup(int group)
+{
+	if (group < 0) {
+		group = 0;
+	} else if (group > 31) {
+		group = 31;
+	}
+
+	modify(_m_large_ship_no_collide_collision_group, group);
 }
 
-void MissionSpecDialogModel::setMissionFullWar(bool enabled) {
-	if (_m_full_war != enabled) {
-		_m_full_war = enabled;
-		_m_flags.set(Mission::Mission_Flags::All_attack, enabled);
-		set_modified();
-		modelChanged();
+int MissionSpecDialogModel::getLargeShipNoCollideCollisionGroup() const
+{
+	return _m_large_ship_no_collide_collision_group;
+}
+
+bool MissionSpecDialogModel::getMissionFlag(Mission::Mission_Flags flag) const {
+	return _m_flags[flag];
+}
+
+const SCP_vector<std::pair<SCP_string, bool>>& MissionSpecDialogModel::getMissionFlagsList() {
+	_m_flag_data.clear();
+	for (size_t i = 0; i < Num_parse_mission_flags; ++i) {
+		auto flagDef = Parse_mission_flags[i];
+
+		// Skip flags that have checkboxes elsewhere than the flag list or are inactive
+		if (flagDef.is_special || !flagDef.in_use) {
+			continue;
+		}
+
+		bool checked = _m_flags[flagDef.def];
+		_m_flag_data.emplace_back(flagDef.name, checked);
 	}
+	return _m_flag_data;
+}
+
+SCP_vector<std::pair<SCP_string, SCP_string>> MissionSpecDialogModel::getMissionFlagDescriptions()
+{
+	const size_t num_descs = Num_parse_mission_flag_descriptions;
+	SCP_vector<std::pair<SCP_string, SCP_string>> descriptions;
+	descriptions.reserve(Num_parse_mission_flags);
+	for (size_t i = 0; i < Num_parse_mission_flags; ++i) {
+		const auto& flagDef = Parse_mission_flags[i];
+		if (flagDef.is_special || !flagDef.in_use)
+			continue;
+		for (size_t j = 0; j < num_descs; ++j) {
+			if (Parse_mission_flag_descriptions[j].def == flagDef.def) {
+				descriptions.emplace_back(flagDef.name, Parse_mission_flag_descriptions[j].flag_desc);
+				break;
+			}
+		}
+	}
+	return descriptions;
 }
 
 void MissionSpecDialogModel::setAIProfileIndex(int m_ai_profile) {
@@ -352,7 +514,7 @@ int MissionSpecDialogModel::getAIProfileIndex() const {
 }
 
 void MissionSpecDialogModel::setMissionDescText(const SCP_string& m_mission_desc) {
-	modify(_m_mission_desc, m_mission_desc.substr(0, MIN(MISSION_DESC_LENGTH, m_mission_desc.length())));
+	modify(_m_mission_desc, m_mission_desc.substr(0, MIN(static_cast<size_t>(MISSION_DESC_LENGTH), m_mission_desc.length())));
 }
 
 SCP_string MissionSpecDialogModel::getMissionDescText() {
@@ -360,23 +522,78 @@ SCP_string MissionSpecDialogModel::getMissionDescText() {
 }
 
 void MissionSpecDialogModel::setDesignerNoteText(const SCP_string& m_mission_notes) {
-	modify(_m_mission_notes, m_mission_notes.substr(0, MIN(NOTES_LENGTH, m_mission_notes.length())));
+	modify(_m_mission_notes, m_mission_notes.substr(0, MIN(static_cast<size_t>(NOTES_LENGTH), m_mission_notes.length())));
 }
 
 SCP_string MissionSpecDialogModel::getDesignerNoteText() {
 	return _m_mission_notes;
 }
 
-void MissionSpecDialogModel::set_modified() {
-	if (!_modified) {
-		_modified = true;
+void MissionSpecDialogModel::setCustomData(const SCP_map<SCP_string, SCP_string>& custom_data)
+{
+	modify(_m_custom_data, custom_data);
+	set_modified();
+}
+
+SCP_map<SCP_string, SCP_string> MissionSpecDialogModel::getCustomData() const
+{
+	return _m_custom_data;
+}
+
+void MissionSpecDialogModel::setCustomStrings(const SCP_vector<custom_string>& custom_strings)
+{
+	modify(_m_custom_strings, custom_strings);
+}
+
+SCP_vector<custom_string> MissionSpecDialogModel::getCustomStrings() const
+{
+	return _m_custom_strings;
+}
+
+void MissionSpecDialogModel::setSoundEnvironmentParams(const sound_env& snd_env)
+{
+	modify(_m_sound_env, snd_env);
+}
+
+sound_env MissionSpecDialogModel::getSoundEnvironmentParams() const
+{
+	return _m_sound_env;
+}
+
+void MissionSpecDialogModel::setCustomStartingWings(const std::array<SCP_string, MAX_STARTING_WINGS>& starting_wings)
+{
+	for (int i = 0; i < MAX_STARTING_WINGS; i++) {
+		modify(_m_custom_starting_wings[i], starting_wings[i]);
 	}
 }
 
-bool MissionSpecDialogModel::query_modified() {
-	return _modified;
+std::array<SCP_string, MAX_STARTING_WINGS> MissionSpecDialogModel::getCustomStartingWings() const
+{
+	return _m_custom_starting_wings;
 }
 
+void MissionSpecDialogModel::setCustomSquadronWings(const std::array<SCP_string, MAX_SQUADRON_WINGS>& squadron_wings)
+{
+	for (int i = 0; i < MAX_SQUADRON_WINGS; i++) {
+		modify(_m_custom_squadron_wings[i], squadron_wings[i]);
+	}
 }
+
+std::array<SCP_string, MAX_SQUADRON_WINGS> MissionSpecDialogModel::getCustomSquadronWings() const
+{
+	return _m_custom_squadron_wings;
 }
+
+void MissionSpecDialogModel::setCustomTvTWings(const std::array<SCP_string, MAX_TVT_WINGS>& tvt_wings)
+{
+	for (int i = 0; i < MAX_TVT_WINGS; i++) {
+		modify(_m_custom_tvt_wings[i], tvt_wings[i]);
+	}
 }
+
+std::array<SCP_string, MAX_TVT_WINGS> MissionSpecDialogModel::getCustomTvTWings() const
+{
+	return _m_custom_tvt_wings;
+}
+
+} // namespace fso::fred::dialogs

@@ -14,10 +14,9 @@
 #include "globalincs/pstypes.h"
 
 #include "libs/jansson.h"
-#include "SDL_joystick.h"
 
 // z64: Moved up here for compatibility. Bye bye, organization!
-const int JOY_NUM_BUTTONS = 32;
+const int JOY_NUM_BUTTONS = 128;	// Max number of buttons FSO can handle.  OS max may differ.
 const int JOY_NUM_HAT_POS = 4;
 const int JOY_TOTAL_BUTTONS = (JOY_NUM_BUTTONS + JOY_NUM_HAT_POS);
 
@@ -60,12 +59,12 @@ namespace io
 			 * This object will take ownership of the passed SDL handle and it will be freed when this
 			 * object is deleted.
 			 *
-			 * @param device_id The SDL device index
-			 * 
+			 * @param id The SDL joystick id
+			 *
 			 * @throws a std::runtime_error if SDL_JoystickOpen() could not open the joystick. Clients creating a Joystick
 			 *   instance should call SDL_GetError() afterwards to get details from SDL.
 			 */
-			explicit Joystick(int device_id);
+			explicit Joystick(int id);
 
 			/**
 			 * @brief Moves the resources of the other object into @c this
@@ -92,6 +91,20 @@ namespace io
 			 * @return @c true if the joystick is attached, @c false otherwise
 			 */
 			bool isAttached() const;
+
+			/**
+			 * @brief Determines if this joystick is considered a gamepad
+			 *
+			 * @return @c true if the joystick is a gamepad, @c false otherwise
+			 */
+			bool isGamepad() const;
+
+			/**
+			 * @brief Determines if this joystick has haptic features
+			 *
+			 * @return @c true if the joystick has hapic features, @c false otherwise
+			 */
+			bool isHaptic() const;
 
 			/**
 			 * @brief Gets the value of the specified axis
@@ -129,6 +142,23 @@ namespace io
 			 * current code base.
 			 */
 			int getButtonDownCount(int index, bool reset);
+
+			/**
+			 * @brief Seconds since the axis was pushed past half travel on one side, 0 if it is not
+			 *
+			 * @param axis      The axis index
+			 * @param negative  The negative side instead of the positive one
+			 */
+			float getAxisButtonDownTime(int axis, bool negative) const;
+
+			/**
+			 * @brief How many times the axis was pushed past half travel on one side
+			 *
+			 * @param axis      The axis index
+			 * @param negative  The negative side instead of the positive one
+			 * @param reset     Set the count back to zero
+			 */
+			int getAxisButtonDownCount(int axis, bool negative, bool reset);
 
 			/**
 			 * @brief Gets the relative ball movement
@@ -212,16 +242,16 @@ namespace io
 			SDL_JoystickID getID() const;
 
 			/**
-			 * @brief Gets the device index of this joystick
-			 * @return The device index
-			 */
-			int getDeviceId() const;
-
-			/**
 			 * @brief The SDL joystick handle
 			 * @return The handle
 			 */
-			SDL_Joystick* getDevice();
+			SDL_Joystick* getJoystick();
+
+			/**
+			 * @brief The SDL gampad handle
+			 * @return The handle
+			 */
+			SDL_Gamepad* getGamepad();
 
 			/**
 			 * @brief Handles a SDL joystick event
@@ -255,13 +285,19 @@ namespace io
 			void handleButtonEvent(const SDL_JoyButtonEvent& evt);
 			void handleHatEvent(const SDL_JoyHatEvent& evt);
 
-			int _device_id; //!< The OS device index
+			void handleAxisEvent(const SDL_GamepadAxisEvent& evt);
+			void handleButtonEvent(const SDL_GamepadButtonEvent& evt);
+
+			void updateAxisButtons(int axis, Sint16 value);
+
+			SDL_JoystickID _id;     //!< The instance ID
 			SDL_Joystick *_joystick; //!< The SDL joystick handle
+			SDL_Gamepad *_gamepad;  //!< The SDL gamepad handle
 
 			SCP_string _guidStr;    //!< The GUID string
 			SCP_string _name;       //!< The joystick name
-			SDL_JoystickID _id;     //!< The instance ID
 			bool _isHaptic = false; //!< If this joystick supports haptic feedback
+			bool _isGamepad = false; //!< If this joystick is considered a gamepad
 
 			SCP_vector<Sint16> _axisValues; //!< The current axes values
 			SCP_vector<coord2d> _ballValues; //!< The ball values
@@ -274,6 +310,9 @@ namespace io
 			};
 
 			SCP_vector<button_info> _button;
+
+			//! Two per axis (positive side, then negative): pushed past half travel
+			SCP_vector<button_info> _axisButton;
 
 			struct hat_info
 			{
@@ -347,10 +386,21 @@ namespace io
 	}
 }
 
+// integer Aliases for hat positions (because z64 is lazy)
+const int iHAT_UP = io::joystick::HAT_UP + JOY_NUM_BUTTONS;
+const int iHAT_RIGHT = io::joystick::HAT_RIGHT + JOY_NUM_BUTTONS;
+const int iHAT_DOWN = io::joystick::HAT_DOWN + JOY_NUM_BUTTONS;
+const int iHAT_LEFT = io::joystick::HAT_LEFT + JOY_NUM_BUTTONS;
+
 const int JOY_AXIS_MIN = 0;
 const int JOY_AXIS_CENTER = 32768;	//  = JOY_AXIS_MIN + ((JOY_AXIS_MAX - JOY_AXIS_MIN) / 2)
 const int JOY_AXIS_MAX = 65536;
 const int JOY_AXIS_RANGE = (JOY_AXIS_MAX - JOY_AXIS_MIN) / 2;	// Currently equal to JOY_AXIS_CENTER
+
+// An axis bound as a button presses at half travel and lets go a little lower, so a noisy stick near half travel
+// doesn't press it over and over
+const int JOY_AXIS_BUTTON_PRESS = 16384;
+const int JOY_AXIS_BUTTON_RELEASE = 12288;
 
 int joystick_read_raw_axis(short cid, int num_axes, int *axis);
 
@@ -359,6 +409,13 @@ float joy_down_time(const CC_bind &bind);
 int joy_down_count(const CC_bind &bind, int reset_count);
 
 int joy_down(const CC_bind &bind);
+
+short joy_get_button_axis(const short cid, short btn);
+
+/**
+ * @brief Whether the given axis is a gamepad trigger, which already works as a button (see joy_get_button_axis)
+ */
+bool joy_axis_is_trigger(short cid, short axis);
 
 /**
  * Checks if the given joystick is present or not

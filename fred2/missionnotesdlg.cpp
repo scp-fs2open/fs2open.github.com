@@ -21,6 +21,7 @@
 #include "mission/missionparse.h"
 #include "mission/missionmessage.h"
 #include "scripting/global_hooks.h"
+#include "supportrearmdlg.h"
 
 #ifdef _DEBUG
 #undef THIS_FILE
@@ -58,13 +59,11 @@ CMissionNotesDlg::CMissionNotesDlg(CWnd* pParent /*=NULL*/) : CDialog(CMissionNo
 	m_scramble = FALSE;
 	m_num_respawns = 0;
 	m_max_respawn_delay = -1;
-	m_disallow_support = 0;
 	m_no_promotion = FALSE;
 	m_no_builtin_msgs = FALSE;
 	m_no_builtin_command_msgs = FALSE;
 	m_no_traitor = FALSE;
 	m_toggle_trails = FALSE;
-	m_support_repairs_hull = FALSE;
 	m_beam_free_all_by_default = FALSE;
 	m_player_start_using_ai = FALSE;
 	m_toggle_start_chase_view = FALSE;
@@ -77,8 +76,6 @@ CMissionNotesDlg::CMissionNotesDlg(CWnd* pParent /*=NULL*/) : CDialog(CMissionNo
 	m_end_to_mainhall = FALSE;
 	m_override_hashcommand = FALSE;
 	m_preload_subspace = FALSE;
-	m_max_hull_repair_val = 0.0f;
-	m_max_subsys_repair_val = 100.0f;
 	m_contrail_threshold = CONTRAIL_THRESHOLD_DEFAULT;
 	m_contrail_threshold_flag = FALSE;
 	//}}AFX_DATA_INIT
@@ -109,16 +106,14 @@ void CMissionNotesDlg::DoDataExchange(CDataExchange* pDX)
 	DDX_Check(pDX, IDC_RED_ALERT, m_red_alert);
 	DDX_Check(pDX, IDC_SCRAMBLE, m_scramble);
 	DDX_Text(pDX, IDC_RESPAWNS, m_num_respawns);
-	DDX_Text(pDX, IDC_MAX_RESPAWN_DELAY, m_max_respawn_delay);
 	DDV_MinMaxUInt(pDX, m_num_respawns, 0, 99);
+	DDX_Text(pDX, IDC_MAX_RESPAWN_DELAY, m_max_respawn_delay);
 	DDV_MinMaxInt(pDX, m_max_respawn_delay, -1, 999);
-	DDX_Check(pDX, IDC_SUPPORT_ALLOWED, m_disallow_support);
 	DDX_Check(pDX, IDC_NO_PROMOTION, m_no_promotion);
 	DDX_Check(pDX, IDC_DISABLE_BUILTIN_MSGS, m_no_builtin_msgs);
 	DDX_Check(pDX, IDC_DISABLE_BUILTIN_COMMAND_MSGS, m_no_builtin_command_msgs);
 	DDX_Check(pDX, IDC_NO_TRAITOR, m_no_traitor);
 	DDX_Check(pDX, IDC_SPECS_TOGGLE_TRAILS, m_toggle_trails);
-	DDX_Check(pDX, IDC_SUPPORT_REPAIRS_HULL, m_support_repairs_hull);
 	DDX_Check(pDX, IDC_BEAM_FREE_ALL_BY_DEFAULT, m_beam_free_all_by_default);
 	DDX_Check(pDX, IDC_PLAYER_START_AI, m_player_start_using_ai);
 	DDX_Check(pDX, IDC_TOGGLE_START_CHASE, m_toggle_start_chase_view);
@@ -131,10 +126,6 @@ void CMissionNotesDlg::DoDataExchange(CDataExchange* pDX)
 	DDX_Check(pDX, IDC_END_TO_MAINHALL, m_end_to_mainhall);
 	DDX_Check(pDX, IDC_OVERRIDE_HASHCOMMAND, m_override_hashcommand);
 	DDX_Check(pDX, IDC_PRELOAD_SUBSPACE, m_preload_subspace);
-	DDX_Text(pDX, IDC_MAX_HULL_REPAIR_VAL, m_max_hull_repair_val);
-	DDV_MinMaxFloat(pDX, m_max_hull_repair_val, 0, 100);
-	DDX_Text(pDX, IDC_MAX_SUBSYS_REPAIR_VAL, m_max_subsys_repair_val);
-	DDV_MinMaxFloat(pDX, m_max_subsys_repair_val, 0, 100);
 	DDX_Text(pDX, IDC_CONTRAIL_THRESHOLD, m_contrail_threshold);
 	DDV_MinMaxInt(pDX, m_contrail_threshold, 0, 1000);
 	DDX_Check(pDX, IDC_CONTRAIL_THRESHOLD_CHECK, m_contrail_threshold_flag);
@@ -155,6 +146,7 @@ BEGIN_MESSAGE_MAP(CMissionNotesDlg, CDialog)
 	ON_BN_CLICKED(IDC_SOUND_ENVIRONMENT_BUTTON, OnSoundEnvironment)
 	ON_BN_CLICKED(IDC_OPEN_CUSTOM_DATA, OnCustomData)
 	ON_BN_CLICKED(IDC_OPEN_CUSTOM_STRINGS, OnCustomStrings)
+	ON_BN_CLICKED(IDC_SUPPORT_REARM_OPTIONS, OnSupportRearmOptions)
 	//}}AFX_MSG_MAP
 END_MESSAGE_MAP()
 
@@ -182,7 +174,7 @@ int CMissionNotesDlg::query_modified()
 	if (Current_soundtrack_num != m_event_music - 1){
 		return 1;
 	}
-	if (Mission_all_attack != m_full_war){
+	if (The_mission.flags[Mission::Mission_Flags::All_attack] != (m_full_war != 0)){
 		return 1;
 	}
 
@@ -232,9 +224,6 @@ void CMissionNotesDlg::OnOK()
 	MODIFY(The_mission.game_type, new_m_type );
 	MODIFY(The_mission.num_respawns, (int)m_num_respawns );
 	MODIFY(The_mission.max_respawn_delay, m_max_respawn_delay );
-	MODIFY(The_mission.support_ships.max_support_ships, (m_disallow_support) ? 0 : -1);
-	MODIFY(The_mission.support_ships.max_hull_repair_val, m_max_hull_repair_val);
-	MODIFY(The_mission.support_ships.max_subsys_repair_val, m_max_subsys_repair_val);
 
 	flags = The_mission.flags;
 
@@ -243,6 +232,8 @@ void CMissionNotesDlg::OnOK()
 
 	// set flags for scramble
     The_mission.flags.set(Mission::Mission_Flags::Scramble, m_scramble != 0);
+
+	The_mission.flags.set(Mission::Mission_Flags::All_attack, m_full_war != 0);
 
 	// set the flags for no promotion
     The_mission.flags.set(Mission::Mission_Flags::No_promotion, m_no_promotion != 0);
@@ -265,9 +256,6 @@ void CMissionNotesDlg::OnOK()
 	} else {
 		The_mission.contrail_threshold = CONTRAIL_THRESHOLD_DEFAULT;
 	}
-
-	//set support ship repairing flags
-    The_mission.flags.set(Mission::Mission_Flags::Support_repairs_hull, m_support_repairs_hull != 0);
 
 	// set default beam free
     The_mission.flags.set(Mission::Mission_Flags::Beam_free_all_by_default, m_beam_free_all_by_default != 0);
@@ -320,7 +308,7 @@ void CMissionNotesDlg::OnOK()
 	// puts "$End Notes:" on a different line to ensure it's not interpreted as part of a comment
 	pad_with_newline(m_mission_notes, NOTES_LENGTH - 1);
 
-	string_copy(The_mission.name, m_mission_title, NAME_LENGTH - 1, 1);
+	string_copy(The_mission.name, m_mission_title, true);
 	string_copy(The_mission.author, m_designer_name, true);
 	string_copy(The_mission.loading_screen[GR_640], m_loading_640, NAME_LENGTH - 1, 1);
 	string_copy(The_mission.loading_screen[GR_1024], m_loading_1024, NAME_LENGTH - 1, 1);
@@ -336,7 +324,7 @@ void CMissionNotesDlg::OnOK()
 		string_copy(The_mission.squad_filename, m_squad_filename, MAX_FILENAME_LEN - 1);
 	}
 
-	The_mission.ai_profile = &Ai_profiles[m_ai_profile];
+	The_mission.ai_profile_index = m_ai_profile;
 
 	MODIFY(Current_soundtrack_num, m_event_music - 1);
 	strcpy_s(The_mission.substitute_event_music_name, m_substitute_event_music);
@@ -347,7 +335,6 @@ void CMissionNotesDlg::OnOK()
 	else
 		strcpy_s(The_mission.command_sender, m_command_sender);
 
-	MODIFY(Mission_all_attack, m_full_war);
 	if (query_modified()){
 		set_modified();
 	}
@@ -388,7 +375,7 @@ BOOL CMissionNotesDlg::OnInitDialog()
 	team = (CButton *)GetDlgItem(IDC_TEAMVTEAM);
 	dogfight = (CButton *)GetDlgItem(IDC_DOGFIGHT);
 
-	m_mission_title_orig = m_mission_title = _T(The_mission.name);
+	m_mission_title_orig = m_mission_title = _T(The_mission.name.c_str());
 	m_designer_name_orig = m_designer_name = _T(The_mission.author.c_str());
 	m_created = _T(The_mission.created);
 	m_modified = _T(The_mission.modified);
@@ -398,14 +385,12 @@ BOOL CMissionNotesDlg::OnInitDialog()
 	convert_multiline_string(m_mission_desc, The_mission.mission_desc);
 	m_red_alert = (The_mission.flags[Mission::Mission_Flags::Red_alert]) ? 1 : 0;
 	m_scramble = (The_mission.flags[Mission::Mission_Flags::Scramble]) ? 1 : 0;
-	m_full_war = Mission_all_attack;
-	m_disallow_support = (The_mission.support_ships.max_support_ships == 0) ? 1 : 0;
+	m_full_war = (The_mission.flags[Mission::Mission_Flags::All_attack]) ? 1 : 0;
 	m_no_promotion = (The_mission.flags[Mission::Mission_Flags::No_promotion]) ? 1 : 0;
 	m_no_builtin_msgs = (The_mission.flags[Mission::Mission_Flags::No_builtin_msgs]) ? 1 : 0;
 	m_no_builtin_command_msgs = (The_mission.flags[Mission::Mission_Flags::No_builtin_command]) ? 1 : 0;
 	m_no_traitor = (The_mission.flags[Mission::Mission_Flags::No_traitor]) ? 1 : 0;
 	m_toggle_trails = (The_mission.flags[Mission::Mission_Flags::Toggle_ship_trails]) ? 1 : 0;
-	m_support_repairs_hull = (The_mission.flags[Mission::Mission_Flags::Support_repairs_hull]) ? 1 : 0;
 	m_beam_free_all_by_default = (The_mission.flags[Mission::Mission_Flags::Beam_free_all_by_default]) ? 1 : 0;
 	m_player_start_using_ai = (The_mission.flags[Mission::Mission_Flags::Player_start_ai]) ? 1 : 0;
 	m_toggle_start_chase_view = (The_mission.flags[Mission::Mission_Flags::Toggle_start_chase_view]) ? 1 : 0;
@@ -425,8 +410,8 @@ BOOL CMissionNotesDlg::OnInitDialog()
 	CDialog::OnInitDialog();
 
 	box = (CComboBox *) GetDlgItem(IDC_AI_PROFILE);
-	for (i=0; i<Num_ai_profiles; i++){
-		box->AddString(Ai_profiles[i].profile_name);
+	for (const auto &profile : Ai_profiles){
+		box->AddString(profile.profile_name);
 	}
 
 	box = (CComboBox *) GetDlgItem(IDC_EVENT_MUSIC);
@@ -470,7 +455,7 @@ BOOL CMissionNotesDlg::OnInitDialog()
 	}
 
 	m_type = The_mission.game_type;
-	m_ai_profile = AI_PROFILES_INDEX(The_mission.ai_profile);
+	m_ai_profile = The_mission.ai_profile_index;
 
 	m_event_music = Current_soundtrack_num + 1;
 	m_substitute_event_music = The_mission.substitute_event_music_name;
@@ -511,8 +496,6 @@ BOOL CMissionNotesDlg::OnInitDialog()
 	m_max_respawn_delay_spin.SetRange(-1, 999);
 	m_num_respawns = The_mission.num_respawns;
 	m_max_respawn_delay = The_mission.max_respawn_delay;
-	m_max_hull_repair_val = The_mission.support_ships.max_hull_repair_val;
-	m_max_subsys_repair_val = The_mission.support_ships.max_subsys_repair_val;
 
 	m_contrail_threshold = The_mission.contrail_threshold;
 	m_contrail_threshold_flag = (m_contrail_threshold != CONTRAIL_THRESHOLD_DEFAULT);
@@ -670,7 +653,13 @@ void CMissionNotesDlg::OnLoad640()
 	}	
 }
 
-
+void CMissionNotesDlg::OnSupportRearmOptions()
+{
+	CSupportRearmDlg dlg(this);
+	if (dlg.DoModal() == IDOK) {
+		set_modified();
+	}
+}
 
 void CMissionNotesDlg::OnEnChangeLoadingScreen641()
 {
@@ -725,7 +714,7 @@ void CMissionNotesDlg::OnCustomData()
 {
 	UpdateData(TRUE);
 
-	CustomDataDlg dlg;
+	CustomDataDlg dlg(&The_mission.custom_data, this);
 	dlg.DoModal();
 
 	UpdateData(FALSE);

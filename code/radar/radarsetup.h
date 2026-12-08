@@ -36,10 +36,9 @@ typedef struct blip	{
 	int radar_color_image_2d;
 	int radar_image_size;
 	float radar_projection_size;
-	TIMESTAMP last_update;
 
 	float   dist;
-	object* objp;
+	int		objnum;
 } blip;
 
 
@@ -71,6 +70,8 @@ extern blip	Blip_dim_list[MAX_BLIP_TYPES];			// linked list of dim blips
 extern blip	Blips[MAX_BLIPS];								// blips pool
 extern int	N_blips;										// next blip index to take from pool
 
+extern SCP_map<int, TIMESTAMP> Blip_last_update;	// map of objnums to timestamps
+
 // blip flags
 #define BLIP_CURRENT_TARGET	(1<<0)
 #define BLIP_DRAW_DIM		(1<<1)	// object is farther than Radar_bright_range units away
@@ -88,10 +89,18 @@ enum RadarVisibility
 	DISTORTED //!< Visible but not fully
 };
 
+enum class RadarIconMode {
+	Off = 0,
+	On = 1,
+	TargetOnly = 2
+};
+extern RadarIconMode Radar_2d_icon_mode;
+
 void radar_frame_init();
 void radar_mission_init();
 void radar_plot_object( object *objp );
 RadarVisibility radar_is_visible( object *objp );
+void radar_check_2d_icon_options();
 
 extern sound_handle Radar_static_looping;
 
@@ -124,8 +133,8 @@ public:
 	void initDistanceInfinityOffsets(int x, int y);
 	void initInfinityIcon();
 
-	void drawRange();
-	void render(float frametime) override;
+	void drawRange(bool config);
+	void render(float frametime, bool config = false) override;
 	void initialize() override;
 	void pageIn() override;
 };

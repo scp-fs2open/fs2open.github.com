@@ -71,7 +71,7 @@ namespace
 		}
 	}
 
-	void parse_nvg_font(const SCP_string& fontFilename)
+	bool parse_nvg_font(const SCP_string& fontFilename)
 	{
 		float size = 8.0f;
 		SCP_string fontStr;
@@ -95,6 +95,16 @@ namespace
 			}
 		}
 
+		// This must happen before the font is loaded to set the size
+		bool autoSize = false;
+		if (optional_string("+Auto Size:")) {
+			stuff_boolean(&autoSize);
+
+			if (autoSize && !Fred_running) {
+				size = calculate_auto_font_size(size);
+			}
+		}
+
 		// Build name from existing values if no name is specified
 		if (!hasName)
 		{
@@ -112,21 +122,33 @@ namespace
 			if (hasName)
 			{
 				error_display(0, "Font with name \"%s\" is already present! Font names have to be unique!", fontStr.c_str());
-				return;
+				return false;
 			}
 			else
 			{
 				error_display(0, "Found font with same default name (\"%s\"). This is most likely a duplicate.", fontStr.c_str());
-				return;
+				return false;
 			}
 		}
 
-		NVGFont *nvgFont = FontManager::loadNVGFont(fontFilename, size);
+		auto nvgPair = FontManager::loadNVGFont(fontFilename, size);
+		auto nvgFont = nvgPair.first;
 
 		if (nvgFont == NULL)
 		{
 			error_display(0, "Couldn't load font \"%s\".", fontFilename.c_str());
-			return;
+			return false;
+		}
+
+		// Now we can set the auto size behavior which is used for special character rendering
+		nvgFont->setAutoScaleBehavior(autoSize);
+
+		if (optional_string("+Can Scale:")) {
+			bool temp;
+			
+			stuff_boolean(&temp);
+
+			nvgFont->setScaleBehavior(temp);
 		}
 
 		if (optional_string("+Top offset:"))
@@ -154,7 +176,7 @@ namespace
 
 			if (temp < 0.0f)
 			{
-				error_display(0, "Invalid tab spacing %f. Has to be greater or equal to zero.", temp);
+				error_display(0, "Invalid tab width %f! Has to be greater than or equal to zero.", temp);
 			}
 			else
 			{
@@ -169,7 +191,7 @@ namespace
 
 			if (temp < 0.0f)
 			{
-				error_display(0, "Invalid letter spacing %f! Has to be greater or equal to zero.", temp);
+				error_display(0, "Invalid letter spacing %f! Has to be greater than or equal to zero.", temp);
 			}
 			else
 			{
@@ -205,10 +227,9 @@ namespace
 					}
 				}
 				else {
-					auto old_entry = FontManager::getFontByFilename(fontName);
+					int old_index = FontManager::getFontIndexByFilename(fontName);
 					
-					if (old_entry != nullptr) {
-						int old_index = FontManager::getFontIndex(old_entry);
+					if (old_index >= 0) {
 						special_char_index = Lcl_languages[0].special_char_indexes[old_index];
 					} else {
 
@@ -235,7 +256,7 @@ namespace
 				}
 			}
 
-			auto font_id = FontManager::getFontIndex(nvgFont);
+			int font_id = nvgPair.second;
 
 			// add the index specified to all languages
 			for (auto & Lcl_language : Lcl_languages) {
@@ -268,16 +289,19 @@ namespace
 
 		// Make sure that the height is not invalid
 		nvgFont->computeFontMetrics();
+
+		return true;
 	}
 
-	void parse_vfnt_font(const SCP_string& fontFilename)
+	bool parse_vfnt_font(const SCP_string& fontFilename)
 	{
-		VFNTFont *font = FontManager::loadVFNTFont(fontFilename);
+		auto vfntPair = FontManager::loadVFNTFont(fontFilename);
+		auto font = vfntPair.first;
 
 		if (font == NULL)
 		{
 			error_display(0, "Couldn't load font\"%s\".", fontFilename.c_str());
-			return;
+			return false;
 		}
 
 		SCP_string fontName;
@@ -293,8 +317,9 @@ namespace
 
 		font->setName(fontName);
 		font->setFilename(fontFilename);
+		font->setFamilyName("Volition Font");
 
-		auto font_id = FontManager::getFontIndex(font);
+		int font_id = vfntPair.second;
 
 		int user_defined_default_special_char_index = (int)DEFAULT_SPECIAL_CHAR_INDEX;
 		// 'default' special char index for all languages using this font
@@ -365,6 +390,22 @@ namespace
 			}
 		}
 
+		if (optional_string_either("+Auto Size", "+Auto Size:") >= 0) {
+			bool temp;
+
+			stuff_boolean(&temp);
+
+			font->setAutoScaleBehavior(temp);
+		}
+
+		if (optional_string("+Can Scale:")) {
+			bool temp;
+
+			stuff_boolean(&temp);
+
+			font->setScaleBehavior(temp);
+		}
+
 		if (optional_string("+Top offset:"))
 		{
 			float temp;
@@ -382,8 +423,26 @@ namespace
 
 			font->setBottomOffset(temp);
 		}
+
+		if (optional_string("+Tab width:"))
+		{
+			float temp;
+			stuff_float(&temp);
+
+			if (temp < 0.0f)
+			{
+				error_display(0, "Invalid tab width %f! Has to be greater than or equal to zero.", temp);
+			}
+			else
+			{
+				font->setTabWidth(temp);
+			}
+		}
+
 		// Make sure that the height is not invalid
 		font->computeFontMetrics();
+
+		return true;
 	}
 
 	void font_parse_setup(const char *fileName)
@@ -421,24 +480,38 @@ namespace
 			FontType type;
 			SCP_string fontName;
 
+			SCP_vector<SCP_string> skipped_font_names;
+
 			while (parse_type(type, fontName))
 			{
+				bool parsed = false;
+
 				switch (type)
 				{
 				case VFNT_FONT:
 					if (Unicode_text_mode) {
-						WarningEx(LOCATION, "Bitmap fonts are not supported in Unicode text mode! Font %s will be ignored.", fontName.c_str());
-						skip_to_start_of_string_one_of({"$TrueType:", "$Font:", "#End"});
+						skipped_font_names.push_back(fontName);
 					} else {
-						parse_vfnt_font(fontName);
+						parsed = parse_vfnt_font(fontName);
 					}
 					break;
 				case NVG_FONT:
-					parse_nvg_font(fontName);
+					parsed = parse_nvg_font(fontName);
 					break;
 				default:
 					error_display(0, "Unknown font type %d! Get a coder!", (int)type);
 					break;
+				}
+
+				if (!parsed)
+					skip_to_start_of_string_one_of({ "$TrueType:", "$Font:", "#End" });
+			}
+
+			// check if we skipped any fonts
+			if (!skipped_font_names.empty()) {
+				Warning(LOCATION, "One or more bitmap fonts were skipped because they are not supported in Unicode text mode. The list of fonts is in the debug log.");
+				for (const auto& skippedFont : skipped_font_names) {
+					mprintf(("Warning: Skipped bitmap font: %s\n", skippedFont.c_str()));
 				}
 			}
 
@@ -484,6 +557,12 @@ namespace font
 		font_initialized = true;
 	}
 
+	void checkFontOptions() {
+		if (!FontManager::hasScalingFonts()) {
+			removeFontMultiplierOption();
+		}
+	}
+
 	void close()
 	{
 		if (!font_initialized) {
@@ -495,27 +574,60 @@ namespace font
 		font_initialized = false;
 	}
 
-	int force_fit_string(char *str, int max_str, int max_width)
+	int force_fit_string(char *str, size_t max_str_len, int max_width, float scale)
 	{
+		if (max_width <= 0 || max_str_len == 0) {
+			*str = 0;
+			return 0;
+		}
+
+		size_t len = strlen(str);
+		if (len > max_str_len) {
+			len = max_str_len;
+			str[len] = 0;
+		}
+
 		int w;
-
-		gr_get_string_size(&w, NULL, str);
+		gr_get_string_size(&w, nullptr, str, scale);
 		if (w > max_width) {
-			if ((int)strlen(str) > max_str - 3) {
-				Assert(max_str >= 3);
-				str[max_str - 3] = 0;
+			constexpr char ellipsis_char = '.';
+			constexpr size_t ellipsis_len = 3;
+
+			// make sure an ellipsis will fit
+			if (len < ellipsis_len) {
+				*str = 0;
+				return 0;
 			}
 
-			strcpy(str + strlen(str) - 1, "...");
-			gr_get_string_size(&w, NULL, str);
-			while (w > max_width) {
-				Assert(strlen(str) >= 4);  // if this is hit, a bad max_width was passed in and the calling function needs fixing.
-				strcpy(str + strlen(str) - 4, "...");
-				gr_get_string_size(&w, NULL, str);
+			// replace the last few chars with an ellipsis
+			for (size_t i = 0; i < ellipsis_len; ++i) {
+				--len;
+				str[len] = ellipsis_char;
 			}
+
+			// measure with ellipsis before shrinking further (the ellipsis characters could be narrower than the characters they replaced)
+			gr_get_string_size(&w, nullptr, str, scale, len + ellipsis_len);
+
+			// move the ellipsis back until the whole string fits
+			while (len > 0 && w > max_width) {
+				--len;
+				str[len] = ellipsis_char;
+				gr_get_string_size(&w, nullptr, str, scale, len + ellipsis_len);
+			}
+
+			str[len + ellipsis_len] = 0;
 		}
 
 		return w;
+	}
+
+	int force_fit_string(SCP_string &str, size_t max_str_len, int max_width, float scale)
+	{
+		// the char* overload only ever shortens the string, so operating on the buffer
+		// in-place and resizing to the new length afterward is safe
+		int width = force_fit_string(str.data(), max_str_len, max_width, scale);
+		str.resize(strlen(str.c_str()));
+		return width;
 	}
 
 	void stuff_first(SCP_string &firstFont)
@@ -563,7 +675,7 @@ namespace font
 		{
 			if (fontNum < 0 || fontNum >= FontManager::numberOfFonts())
 			{
-				error_display(0, "Invalid font number %d! must be greater or equal to zero and smaller than %d.", fontNum, FontManager::numberOfFonts());
+				error_display(0, "Invalid font number %d! Must be greater than or equal to zero and smaller than %d.", fontNum, FontManager::numberOfFonts());
 				font_idx = -1;
 			}
 			else
@@ -585,9 +697,9 @@ namespace font
 		return FontManager::getFont(name);
 	}
 
-	FSFont *get_font_by_filename(const SCP_string& name)
+	FSFont *get_font_by_filename(const SCP_string& filename)
 	{
-		return FontManager::getFontByFilename(name);
+		return FontManager::getFontByFilename(filename);
 	}
 
 	
@@ -605,7 +717,7 @@ namespace font
 	*
 	* @return	The character width.
 	*/
-	int get_char_width_old(fo::font* fnt, ubyte c1, ubyte c2, int *width, int* spacing)
+	int get_char_width_old(const fo::font* fnt, ubyte c1, ubyte c2, int *width, int* spacing)
 	{
 		int i, letter;
 
@@ -669,7 +781,7 @@ int gr_get_dynamic_font_lines(int number_default_lines) {
 	return fl2i((number_default_lines * 10) / (gr_get_font_height() + 1));
 }
 
-void gr_get_string_size(int *w1, int *h1, const char *text, size_t len)
+void gr_get_string_size(int* w1, int* h1, const char* text, float scaleMultiplier, size_t len)
 {
 	if (!FontManager::isReady())
 	{
@@ -685,7 +797,7 @@ void gr_get_string_size(int *w1, int *h1, const char *text, size_t len)
 	float w = 0.0f;
 	float h = 0.0f;
 
-	FontManager::getCurrentFont()->getStringSize(text, len, -1, &w, &h);
+	FontManager::getCurrentFont()->getStringSize(text, len, -1, &w, &h, scaleMultiplier);
 
 	if (w1)
 	{
@@ -713,60 +825,81 @@ void gr_string_win(int x, int y, char *s)
 
 #endif   // ifdef _WIN32
 
-char grx_printf_text[2048];
+static char grx_printf_text[2048];
 
-void gr_printf(int x, int y, const char * format, ...)
+void gr_printf_args(int resize_mode, int x, int y, size_t len, SCP_FORMAT_STRING const char *format, va_list args)
 {
-	va_list args;
+	if (!FontManager::isReady())
+		return;
 
-	if (!FontManager::isReady()) return;
+	len = std::min(len, sizeof(grx_printf_text) - 1);
 
-	va_start(args, format);
-	vsnprintf(grx_printf_text, sizeof(grx_printf_text) - 1, format, args);
-	va_end(args);
-	grx_printf_text[sizeof(grx_printf_text) - 1] = '\0';
+	vsnprintf(grx_printf_text, len+1, format, args);
+	grx_printf_text[len] = '\0';
 
-	gr_string(x, y, grx_printf_text);
+	gr_string(x, y, grx_printf_text, resize_mode, 1.0f, len);
 }
 
-void gr_printf_menu(int x, int y, const char * format, ...)
+void gr_printf(int x, int y, SCP_FORMAT_STRING const char *format, ...)
 {
 	va_list args;
-
-	if (!FontManager::isReady()) return;
-
 	va_start(args, format);
-	vsnprintf(grx_printf_text, sizeof(grx_printf_text) - 1, format, args);
+	gr_printf_args(GR_RESIZE_FULL, x, y, std::string::npos, format, args);
 	va_end(args);
-	grx_printf_text[sizeof(grx_printf_text) - 1] = '\0';
-
-	gr_string(x, y, grx_printf_text, GR_RESIZE_MENU);
 }
 
-void gr_printf_menu_zoomed(int x, int y, const char * format, ...)
+void gr_printf(int x, int y, size_t len, SCP_FORMAT_STRING const char *format, ...)
 {
 	va_list args;
-
-	if (!FontManager::isReady()) return;
-
 	va_start(args, format);
-	vsnprintf(grx_printf_text, sizeof(grx_printf_text) - 1, format, args);
+	gr_printf_args(GR_RESIZE_FULL, x, y, len, format, args);
 	va_end(args);
-	grx_printf_text[sizeof(grx_printf_text) - 1] = '\0';
-
-	gr_string(x, y, grx_printf_text, GR_RESIZE_MENU_ZOOMED);
 }
 
-void gr_printf_no_resize(int x, int y, const char * format, ...)
+void gr_printf_menu(int x, int y, SCP_FORMAT_STRING const char *format, ...)
 {
 	va_list args;
-
-	if (!FontManager::isReady()) return;
-
 	va_start(args, format);
-	vsnprintf(grx_printf_text, sizeof(grx_printf_text) - 1, format, args);
+	gr_printf_args(GR_RESIZE_MENU, x, y, std::string::npos, format, args);
 	va_end(args);
-	grx_printf_text[sizeof(grx_printf_text) - 1] = '\0';
+}
 
-	gr_string(x, y, grx_printf_text, GR_RESIZE_NONE);
+void gr_printf_menu(int x, int y, size_t len, SCP_FORMAT_STRING const char *format, ...)
+{
+	va_list args;
+	va_start(args, format);
+	gr_printf_args(GR_RESIZE_MENU, x, y, len, format, args);
+	va_end(args);
+}
+
+void gr_printf_menu_zoomed(int x, int y, SCP_FORMAT_STRING const char *format, ...)
+{
+	va_list args;
+	va_start(args, format);
+	gr_printf_args(GR_RESIZE_MENU_ZOOMED, x, y, std::string::npos, format, args);
+	va_end(args);
+}
+
+void gr_printf_menu_zoomed(int x, int y, size_t len, SCP_FORMAT_STRING const char *format, ...)
+{
+	va_list args;
+	va_start(args, format);
+	gr_printf_args(GR_RESIZE_MENU_ZOOMED, x, y, len, format, args);
+	va_end(args);
+}
+
+void gr_printf_no_resize(int x, int y, SCP_FORMAT_STRING const char *format, ...)
+{
+	va_list args;
+	va_start(args, format);
+	gr_printf_args(GR_RESIZE_NONE, x, y, std::string::npos, format, args);
+	va_end(args);
+}
+
+void gr_printf_no_resize(int x, int y, size_t len, SCP_FORMAT_STRING const char *format, ...)
+{
+	va_list args;
+	va_start(args, format);
+	gr_printf_args(GR_RESIZE_NONE, x, y, len, format, args);
+	va_end(args);
 }

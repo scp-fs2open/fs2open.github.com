@@ -25,6 +25,7 @@
 #include "hud/hud.h"
 #include "hud/hudartillery.h"
 #include "iff_defs/iff_defs.h"
+#include "species_defs/species_defs.h"
 #include "io/joy_ff.h"
 #include "io/timer.h"
 #include "math/curve.h"
@@ -38,10 +39,12 @@
 #include "network/multiutil.h"
 #include "object/objcollide.h"
 #include "object/objectdock.h"
+#include "object/objectshield.h"
 #include "object/objectsnd.h"
 #include "parse/parsehi.h"
 #include "parse/parselo.h"
 #include "scripting/global_hooks.h"
+#include "scripting/api/objs/vecmath.h"
 #include "particle/particle.h"
 #include "playerman/player.h"
 #include "radar/radar.h"
@@ -55,12 +58,17 @@
 #include "weapon/flak.h"
 #include "weapon/muzzleflash.h"
 #include "weapon/swarm.h"
-#include "particle/effects/SingleParticleEffect.h"
-#include "particle/effects/BeamPiercingEffect.h"
-#include "particle/effects/ParticleEmitterEffect.h"
+#include "particle/ParticleEffect.h"
+#include "particle/volumes/ConeVolume.h"
+#include "particle/volumes/LegacyAACuboidVolume.h"
+#include "particle/volumes/SpheroidVolume.h"
+#include "particle/volumes/RingVolume.h"
+#include "particle/volumes/PointVolume.h"
 #include "tracing/Monitor.h"
 #include "tracing/tracing.h"
+#include "utils/string_utils.h"
 #include "weapon.h"
+#include "model/modelrender.h"
 
 
 // Since SSMs are parsed after weapons, if we want to allow SSM strikes to be specified by name, we need to store those names until after SSMs are parsed.
@@ -78,6 +86,11 @@ typedef struct delayed_ssm_index_data {
 } delayed_ssm_index_data;
 SCP_unordered_map<SCP_string, delayed_ssm_index_data> Delayed_SSM_indices_data;
 SCP_vector<SCP_string> Delayed_SSM_indices;
+
+// Temporary storage for proximity type/class names pending resolution after ship_init().
+// Keyed by weapon_info_index (not name) so a duplicate-named entry can't clobber another's pending list.
+static SCP_unordered_map<int, SCP_vector<SCP_string>> Pending_proximity_type_names;
+static SCP_unordered_map<int, SCP_vector<SCP_string>> Pending_proximity_class_names;
 
 
 #ifndef NDEBUG
@@ -97,8 +110,7 @@ missile_obj Missile_obj_list;						// head of linked list of missile_obj structs
 
 #define DEFAULT_WEAPON_SPAWN_COUNT	10
 
-int	Num_spawn_types = 0;
-char** Spawn_names = nullptr;
+SCP_vector<SCP_string> Spawn_names;
 
 //WEAPON SUBTYPE STUFF
 const char *Weapon_subtype_names[] = {
@@ -120,27 +132,18 @@ const size_t Num_burst_fire_flags = sizeof(Burst_fire_flags)/sizeof(flag_def_lis
 
 flag_def_list_new<Weapon::Beam_Info_Flags> Beam_info_flags[] = {
 	{ "burst shares random target",		Weapon::Beam_Info_Flags::Burst_share_random,		        true, false },
-	{ "track own texture tiling",       Weapon::Beam_Info_Flags::Track_own_texture_tiling,          true, false }
+	{ "track own texture tiling",       Weapon::Beam_Info_Flags::Track_own_texture_tiling,          true, false },
+	{ "direct fire lead target",        Weapon::Beam_Info_Flags::Direct_fire_lead_target,           true, false }
 };
 
 const size_t Num_beam_info_flags = sizeof(Beam_info_flags) / sizeof(flag_def_list_new<Weapon::Beam_Info_Flags>);
-
-weapon_explosions Weapon_explosions;
-
-SCP_vector<lod_checker> LOD_checker;
 
 special_flag_def_list_new<Weapon::Info_Flags, weapon_info*, flagset<Weapon::Info_Flags>&> Weapon_Info_Flags[] = {
 	{ "spawn",							Weapon::Info_Flags::Spawn,								true, [](const SCP_string& spawn, weapon_info* weaponp, flagset<Weapon::Info_Flags>& flags) {
 		if (weaponp->num_spawn_weapons_defined < MAX_SPAWN_TYPES_PER_WEAPON)
 		{
-			//We need more spawning slots
-			//allocate in slots of 10
-			if ((Num_spawn_types % 10) == 0) {
-				Spawn_names = (char**)vm_realloc(Spawn_names, (Num_spawn_types + 10) * sizeof(*Spawn_names));
-			}
-
 			flags.set(Weapon::Info_Flags::Spawn);
-			weaponp->spawn_info[weaponp->num_spawn_weapons_defined].spawn_wep_index = (short)Num_spawn_types;
+			weaponp->spawn_info[weaponp->num_spawn_weapons_defined].spawn_wep_index = (short)Spawn_names.size();
 			size_t start_num = spawn.find_first_of(',');
 			if (start_num == SCP_string::npos) {
 				weaponp->spawn_info[weaponp->num_spawn_weapons_defined].spawn_count = DEFAULT_WEAPON_SPAWN_COUNT;
@@ -152,8 +155,7 @@ special_flag_def_list_new<Weapon::Info_Flags, weapon_info*, flagset<Weapon::Info
 
 			weaponp->maximum_children_spawned += weaponp->spawn_info[weaponp->num_spawn_weapons_defined].spawn_count;
 
-			Spawn_names[Num_spawn_types] = vm_strndup(spawn.substr(0, start_num).c_str(), start_num);
-			Num_spawn_types++;
+			Spawn_names.push_back(spawn.substr(0, start_num));
 			weaponp->num_spawn_weapons_defined++;
 		}
 		else {
@@ -196,7 +198,9 @@ special_flag_def_list_new<Weapon::Info_Flags, weapon_info*, flagset<Weapon::Info
 		Warning(LOCATION, "The \"beam no whack\" flag has been deprecated.  Set the beam's mass to 0 instead.  This has been done for you.\n");
 		weaponp->mass = 0.0f;
 	}}, //special case
-    { "cycle",							Weapon::Info_Flags::Cycle,								true },
+    { "cycle",							Weapon::Info_Flags::NUM_VALUES,							false, [](const SCP_string& /*spawn*/, weapon_info* weaponp, flagset<Weapon::Info_Flags>& /*flags*/) {
+		weaponp->firing_pattern = FiringPattern::CYCLE_FORWARD;
+	}}, //special case
     { "small only",						Weapon::Info_Flags::Small_only,							true },
     { "same turret cooldown",			Weapon::Info_Flags::Same_turret_cooldown,				true },
     { "apply no light",					Weapon::Info_Flags::Mr_no_lighting,						true },
@@ -249,6 +253,14 @@ special_flag_def_list_new<Weapon::Info_Flags, weapon_info*, flagset<Weapon::Info
 	{ "no_fred",						Weapon::Info_Flags::No_fred,							true },
 	{ "detonate on expiration",			Weapon::Info_Flags::Detonate_on_expiration,				true },
 	{ "ignores countermeasures",		Weapon::Info_Flags::Ignores_countermeasures,			true },
+	{ "freespace 1 missile behavior",   Weapon::Info_Flags::Freespace_1_missile_behavior,       true, [](const SCP_string& /*spawn*/, weapon_info* weaponp, flagset<Weapon::Info_Flags>& flags) {
+		if (!(weaponp->is_locked_homing())) {
+			Warning(LOCATION, "\"freespace 1 missile behavior\" only applies to aspect seekers.");
+			flags.remove(Weapon::Info_Flags::Freespace_1_missile_behavior);
+		}
+	}}, //special case
+	{"dogfight variant",                Weapon::Info_Flags::Dogfight_weapon,                    true},
+	{"mine",                            Weapon::Info_Flags::Mine,                               true},
 };
 
 const size_t num_weapon_info_flags = sizeof(Weapon_Info_Flags) / sizeof(special_flag_def_list_new<Weapon::Info_Flags, weapon_info*, flagset<Weapon::Info_Flags>&>);
@@ -296,10 +308,6 @@ const float HOMING_DEFAULT_FREE_FLIGHT_FACTOR = 0.25f;
 // time delay between each swarm missile that is fired
 #define SWARM_MISSILE_DELAY				150
 
-// homing missiles have an extended lifetime so they don't appear to run out of gas before they can hit a moving target at extreme
-// range. Check the comment in weapon_set_tracking_info() for more details
-#define LOCKED_HOMING_EXTENDED_LIFE_FACTOR			1.2f
-
 // default number of missiles or bullets rearmed per load sound during rearm
 #define REARM_NUM_MISSILES_PER_BATCH 4              
 #define REARM_NUM_BALLISTIC_PRIMARIES_PER_BATCH 100 
@@ -311,239 +319,7 @@ extern int compute_num_homing_objects(const object *target_objp);
 
 void weapon_spew_stats(WeaponSpewType type);
 
-
-weapon_explosions::weapon_explosions()
-{
-	ExplosionInfo.clear();
-}
-
-int weapon_explosions::GetIndex(char *filename)
-{
-	if ( filename == NULL ) {
-		Int3();
-		return -1;
-	}
-
-	for (size_t i = 0; i < ExplosionInfo.size(); i++) {
-		if ( !stricmp(ExplosionInfo[i].lod[0].filename, filename)) {
-			return (int)i;
-		}
-	}
-
-	return -1;
-}
-
-int weapon_explosions::Load(char *filename, int expected_lods)
-{
-	char name_tmp[MAX_FILENAME_LEN] = "";
-	int bitmap_id = -1;
-	int nframes, nfps;
-	weapon_expl_info new_wei;
-
-	Assert( expected_lods <= MAX_WEAPON_EXPL_LOD );
-
-	//Check if it exists
-	int idx = GetIndex(filename);
-
-	if (idx != -1)
-		return idx;
-
-	new_wei.lod_count = 1;
-
-	strcpy_s(new_wei.lod[0].filename, filename);
-	new_wei.lod[0].bitmap_id = bm_load_animation(filename, &new_wei.lod[0].num_frames, &new_wei.lod[0].fps, nullptr, nullptr, true);
-
-	if (new_wei.lod[0].bitmap_id < 0) {
-		Warning(LOCATION, "Weapon explosion '%s' does not have an LOD0 anim!", filename);
-
-		// if we don't have the first then it's only safe to assume that the rest are missing or not usable
-		return -1;
-	}
-
-	// 2 chars for the lod, 4 for the extension that gets added automatically
-	if ( (MAX_FILENAME_LEN - strlen(filename)) > 6 ) {
-		for (idx = 1; idx < expected_lods; idx++) {
-			sprintf(name_tmp, "%s_%d", filename, idx);
-
-			bitmap_id = bm_load_animation(name_tmp, &nframes, &nfps, nullptr, nullptr, true);
-
-			if (bitmap_id > 0) {
-				strcpy_s(new_wei.lod[idx].filename, name_tmp);
-				new_wei.lod[idx].bitmap_id = bitmap_id;
-				new_wei.lod[idx].num_frames = nframes;
-				new_wei.lod[idx].fps = nfps;
-
-				new_wei.lod_count++;
-			} else {
-				break;
-			}
-		}
-
-		if (new_wei.lod_count != expected_lods)
-			Warning(LOCATION, "For '%s', %i of %i LODs are missing!", filename, expected_lods - new_wei.lod_count, expected_lods);
-	}
-	else {
-		Warning(LOCATION, "Filename '%s' is too long to have any LODs.", filename);
-	}
-
-	ExplosionInfo.push_back( new_wei );
-
-	return (int)(ExplosionInfo.size() - 1);
-}
-
-void weapon_explosions::PageIn(int idx)
-{
-	int i;
-
-	if ( (idx < 0) || (idx >= (int)ExplosionInfo.size()) )
-		return;
-
-	weapon_expl_info *wei = &ExplosionInfo[idx];
-
-	for ( i = 0; i < wei->lod_count; i++ ) {
-		if ( wei->lod[i].bitmap_id >= 0 ) {
-			bm_page_in_xparent_texture( wei->lod[i].bitmap_id, wei->lod[i].num_frames );
-		}
-	}
-}
-
-int weapon_explosions::GetAnim(int weapon_expl_index, vec3d *pos, float size)
-{
-	if ( (weapon_expl_index < 0) || (weapon_expl_index >= (int)ExplosionInfo.size()) )
-		return -1;
-
-	//Get our weapon expl for the day
-	weapon_expl_info *wei = &ExplosionInfo[weapon_expl_index];
-
-	if (wei->lod_count == 1)
-		return wei->lod[0].bitmap_id;
-
-	// now we have to do some work
-	vertex v;
-	int x, y, w, h, bm_size;
-	int must_stop = 0;
-	int best_lod = 1;
-	int behind = 0;
-
-	// start the frame
-	extern int G3_count;
-
-	if(!G3_count){
-		g3_start_frame(1);
-		must_stop = 1;
-	}
-	g3_set_view_matrix(&Eye_position, &Eye_matrix, Eye_fov);
-
-	// get extents of the rotated bitmap
-	g3_rotate_vertex(&v, pos);
-
-	// if vertex is behind, find size if in front, then drop down 1 LOD
-	if (v.codes & CC_BEHIND) {
-		float dist = vm_vec_dist_quick(&Eye_position, pos);
-		vec3d temp;
-
-		behind = 1;
-		vm_vec_scale_add(&temp, &Eye_position, &Eye_matrix.vec.fvec, dist);
-		g3_rotate_vertex(&v, &temp);
-
-		// if still behind, bail and go with default
-		if (v.codes & CC_BEHIND) {
-			behind = 0;
-		}
-	}
-
-	if (!g3_get_bitmap_dims(wei->lod[0].bitmap_id, &v, size, &x, &y, &w, &h, &bm_size)) {
-		if (Detail.hardware_textures == 4) {
-			// straight LOD
-			if(w <= bm_size/8){
-				best_lod = 3;
-			} else if(w <= bm_size/2){
-				best_lod = 2;
-			} else if(w <= 1.3f*bm_size){
-				best_lod = 1;
-			} else {
-				best_lod = 0;
-			}
-		} else {
-			// less aggressive LOD for lower detail settings
-			if(w <= bm_size/8){
-				best_lod = 3;
-			} else if(w <= bm_size/3){
-				best_lod = 2;
-			} else if(w <= (1.15f*bm_size)){
-				best_lod = 1;
-			} else {
-				best_lod = 0;
-			}		
-		}
-	}
-
-	// if it's behind, bump up LOD by 1
-	if (behind)
-		best_lod++;
-
-	// end the frame
-	if (must_stop)
-		g3_end_frame();
-
-	best_lod = MIN(best_lod, wei->lod_count - 1);
-	Assert( (best_lod >= 0) && (best_lod < MAX_WEAPON_EXPL_LOD) );
-
-	return wei->lod[best_lod].bitmap_id;
-}
-
-
-void parse_weapon_expl_tbl(const char *filename)
-{
-	uint i;
-	lod_checker lod_check;
-	
-	try
-	{
-		read_file_text(filename, CF_TYPE_TABLES);
-		reset_parse();
-
-		required_string("#Start");
-		while (required_string_either("#End", "$Name:"))
-		{
-			memset(&lod_check, 0, sizeof(lod_checker));
-
-			// base filename
-			required_string("$Name:");
-			stuff_string(lod_check.filename, F_NAME, MAX_FILENAME_LEN);
-
-			//Do we have an LOD num
-			if (optional_string("$LOD:"))
-			{
-				stuff_int(&lod_check.num_lods);
-			}
-
-			// only bother with this if we have 1 or more lods and less than max lods,
-			// otherwise the stardard level loading will take care of the different effects
-			if ((lod_check.num_lods > 0) && (lod_check.num_lods < MAX_WEAPON_EXPL_LOD)) {
-				// name check, update lod count if it already exists
-				for (i = 0; i < LOD_checker.size(); i++) {
-					if (!stricmp(LOD_checker[i].filename, lod_check.filename)) {
-						LOD_checker[i].num_lods = lod_check.num_lods;
-					}
-				}
-
-				// old entry not found, add new entry
-				if (i == LOD_checker.size()) {
-					LOD_checker.push_back(lod_check);
-				}
-			}
-		}
-		required_string("#End");
-	}
-	catch (const parse::ParseException& e)
-	{
-		mprintf(("TABLES: Unable to parse '%s'!  Error message = %s.\n", filename, e.what()));
-		return;
-	}
-}
-
-/**
+/*
  * Clear out the Missile_obj_list
  */
 void missile_obj_list_init()
@@ -593,16 +369,6 @@ void missle_obj_list_remove(int index)
 }
 
 /**
- * Called externally to generate an address from an index into
- * the Missile_objs[] array
- */
-missile_obj *missile_obj_return_address(int index)
-{
-	Assert(index >= 0 && index < MAX_MISSILE_OBJS);
-	return &Missile_objs[index];
-}
-
-/**
  * Return the index of Weapon_info[].name that is *name.
  */
 int weapon_info_lookup(const char *name)
@@ -614,17 +380,6 @@ int weapon_info_lookup(const char *name)
 			return (int)std::distance(Weapon_info.cbegin(), it);
 
 	return -1;
-}
-
-/**
- * Return the index of Weapon_info used by this pointer.  Equivalent to the old WEAPON_INFO_INDEX macro:
- * #define WEAPON_INFO_INDEX(wip)		(int)(wip-Weapon_info)
- */
-int weapon_info_get_index(const weapon_info *wip)
-{
-	Assertion(wip != nullptr, "NULL wip passed to weapon_info_get_index");
-	const weapon_info *data = Weapon_info.data();
-	return static_cast<int>(std::distance(data, wip));
 }
 
 //	Parse the weapon flags.
@@ -779,7 +534,9 @@ void parse_shockwave_info(shockwave_create_info *sci, const char *pre_char)
 	sprintf(buf, "%sShockwave damage:", pre_char);
 	if(optional_string(buf.c_str())) {
 		stuff_float(&sci->damage);
-		sci->damage_overidden = true;
+		if (sci->damage < 0.0f)
+			sci->damage = 0.0f;
+		sci->damage_overridden = true;
 	}
 
 	sprintf(buf, "%sShockwave damage type:", pre_char);
@@ -811,11 +568,7 @@ void parse_shockwave_info(shockwave_create_info *sci, const char *pre_char)
 
 	sprintf(buf, "%sShockwave Radius Multiplier over Lifetime Curve:", pre_char);
 	if (optional_string(buf.c_str())) {
-		SCP_string curve_name;
-		stuff_string(curve_name, F_NAME);
-		sci->radius_curve_idx = curve_get_by_name(curve_name);
-		if (sci->radius_curve_idx < 0)
-			Warning(LOCATION, "Unrecognized shockwave radius curve '%s'", curve_name.c_str());
+		sci->radius_curve_idx = curve_parse(" Shockwave will not use a curve.");
 	}
 
 	sprintf(buf, "%sShockwave Speed:", pre_char);
@@ -846,6 +599,11 @@ void parse_shockwave_info(shockwave_create_info *sci, const char *pre_char)
 		sci->rot_defined = true;
 	}
 
+	sprintf(buf, "%sShockwave Rotation Is Relative To Parent:", pre_char);
+	if(optional_string(buf.c_str())) {
+		stuff_boolean(&sci->rot_parent_relative);
+	}
+
 	sprintf(buf, "%sShockwave Model:", pre_char);
 	if(optional_string(buf.c_str())) {
 		stuff_string(sci->pof_name, F_NAME, MAX_FILENAME_LEN);
@@ -861,6 +619,149 @@ void parse_shockwave_info(shockwave_create_info *sci, const char *pre_char)
 }
 
 static SCP_vector<SCP_string> Removed_weapons;
+
+enum Pspew_legacy_type {
+	PSPEW_NONE,			//used to disable a spew, useful for xmts
+	PSPEW_DEFAULT,		//std fs2 pspew
+	PSPEW_HELIX,		//q2 style railgun trail
+	PSPEW_SPARKLER,		//random particles in every direction, can be sperical or ovoid
+	PSPEW_RING,			//outward expanding ring
+	PSPEW_PLUME,		//spewers arrayed within a radius for thruster style effects, may converge or scatter
+};
+
+struct pspew_legacy_parse_data {
+       // particle spew stuff
+	   Pspew_legacy_type particle_spew_type;                 //added pspew type field -nuke
+       int particle_spew_count;
+       int particle_spew_time;
+       float particle_spew_vel;
+       float particle_spew_radius;
+       float particle_spew_lifetime;
+       float particle_spew_scale;
+       float particle_spew_z_scale;    //length value for some effects -nuke
+       float particle_spew_rotation_rate;      //rotation rate for some particle effects -nuke
+       vec3d particle_spew_offset;                     //offsets and normals, yay!
+       vec3d particle_spew_velocity;
+       SCP_string particle_spew_anim;
+};
+
+static SCP_unordered_map<int, SCP_unordered_map<int, pspew_legacy_parse_data>> pspew_legacy_parse_data_buffer;
+static bool pspew_do_warning = false;
+
+static particle::ParticleEffectHandle convertLegacyPspewBuffer(const pspew_legacy_parse_data& pspew_buffer, const weapon_info* wip) {
+	auto particle_spew_count = static_cast<float>(pspew_buffer.particle_spew_count);
+	float particle_spew_spawns_per_second = 1000.f / static_cast<float>(pspew_buffer.particle_spew_time);
+
+	if (particle_spew_spawns_per_second > 60.f) {
+		mprintf(("Warning: %s(line %i): PSPEW requested with a spawn frequency of over 60FPS. This used to be capped to spawn once a frame. It will now be artificially capped at 60 spawns per second.\n", Current_filename, get_line_num()));
+		particle_spew_spawns_per_second = 60.f;
+		pspew_do_warning = true;
+	}
+
+	bool hasAnim = !pspew_buffer.particle_spew_anim.empty() && bm_validate_filename(pspew_buffer.particle_spew_anim, true, true);
+
+	std::unique_ptr<particle::ParticleVolume> velocity_vol, position_vol;
+	bool absolutePositionVelocityInherit = false;
+	std::optional<::util::ParsedRandomFloatRange> positionBasedVelocity = std::nullopt;
+	particle::ParticleEffect::ShapeDirection direction = particle::ParticleEffect::ShapeDirection::ALIGNED;
+
+	switch (pspew_buffer.particle_spew_type) {
+		case PSPEW_DEFAULT:
+			position_vol = std::make_unique<particle::ConeVolume>(::util::UniformFloatRange(-PI_2, PI_2), powf(pspew_buffer.particle_spew_scale, 3.0f));
+			direction = particle::ParticleEffect::ShapeDirection::REVERSE;
+			break;
+		case PSPEW_HELIX: {
+			particle_spew_count = 1.f;
+			particle_spew_spawns_per_second *= pspew_buffer.particle_spew_count;
+
+			int curve_id = static_cast<int>(Curves.size());
+			auto& curve = Curves.emplace_back(SCP_string(";PSPEWHelixCurve;") + wip->name);
+			curve.keyframes.emplace_back(curve_keyframe{vec2d{0.f, 0.f}, CurveInterpFunction::Linear, 0.f, 0.f});
+			curve.keyframes.emplace_back(curve_keyframe{vec2d{1.f / pspew_buffer.particle_spew_rotation_rate, PI2}, CurveInterpFunction::Linear, 0.f, 0.f});
+
+			auto vel_vol_temp = std::make_unique<particle::PointVolume>();
+			vel_vol_temp->posOffset = vec3d {{{pspew_buffer.particle_spew_scale, 0.f, 0.f}}};
+			float rot_rnd_min = 0.f;
+			float rot_rnd_max = 1.0f / pspew_buffer.particle_spew_rotation_rate;
+			if (rot_rnd_max < rot_rnd_min)
+				std::swap(rot_rnd_min, rot_rnd_max);
+			vel_vol_temp->m_modular_curves.add_curve("Time Running", particle::PointVolume::VolumeModularCurveOutput::OFFSET_ROT, modular_curves_entry{curve_id, ::util::UniformFloatRange(1.f), ::util::UniformFloatRange(rot_rnd_min, rot_rnd_max), true});
+			velocity_vol = std::move(vel_vol_temp);
+		}
+			break;
+		case PSPEW_SPARKLER: {
+			//This is really strange behaviour cause the old sparklers (likely accidentally) cumulated the random velocity for each particle.
+			//This does not do this, but at least tries to emulate the resulting velocity magnitudes in similar chaotic fashion.
+			int curve_id_dist = static_cast<int>(Curves.size());
+			auto& curve_dist = Curves.emplace_back(SCP_string(";PSPEWSparklerCurveDist;") + wip->name);
+			curve_dist.keyframes.emplace_back(curve_keyframe{vec2d{0.f, 1.f / particle_spew_count}, CurveInterpFunction::Linear, 0.f, 0.f});
+			curve_dist.keyframes.emplace_back(curve_keyframe{vec2d{1.f, 1.f}, CurveInterpFunction::Linear, 0.f, 0.f});
+
+			int curve_id_bias = static_cast<int>(Curves.size());
+			auto& curve_bias = Curves.emplace_back(SCP_string(";PSPEWSparklerCurveBias;") + wip->name);
+			curve_bias.keyframes.emplace_back(curve_keyframe{vec2d{0.f, 0.f}, CurveInterpFunction::Linear, 0.f, 0.f});
+			curve_bias.keyframes.emplace_back(curve_keyframe{vec2d{1.f, particle_spew_count}, CurveInterpFunction::Linear, 0.f, 0.f});
+
+			auto vel_vol_temp = std::make_unique<particle::SpheroidVolume>(1.f, pspew_buffer.particle_spew_z_scale, pspew_buffer.particle_spew_scale * particle_spew_count);
+			vel_vol_temp->m_modular_curves.add_curve("Fraction Particles Spawned", particle::SpheroidVolume::VolumeModularCurveOutput::RADIUS, modular_curves_entry{curve_id_dist});
+			vel_vol_temp->m_modular_curves.add_curve("Fraction Particles Spawned", particle::SpheroidVolume::VolumeModularCurveOutput::BIAS, modular_curves_entry{curve_id_bias});
+			velocity_vol = std::move(vel_vol_temp);
+		}
+			break;
+		case PSPEW_RING: {
+			static const int ring_pspew_rot = []() -> int {
+				int curve_id = static_cast<int>(Curves.size());
+				auto& curve = Curves.emplace_back(";PSPEWRingCurve");
+				curve.keyframes.emplace_back(curve_keyframe{vec2d{0.f, 0.f}, CurveInterpFunction::Linear, 0.f, 0.f});
+				curve.keyframes.emplace_back(curve_keyframe{vec2d{1.f, PI2}, CurveInterpFunction::Linear, 0.f, 0.f});
+				return curve_id;
+			}();
+
+			auto vel_vol_temp = std::make_unique<particle::PointVolume>();
+			vel_vol_temp->posOffset = vec3d {{{pspew_buffer.particle_spew_scale, 0.f, 0.f}}};
+			vel_vol_temp->m_modular_curves.add_curve("Fraction Particles Spawned", particle::PointVolume::VolumeModularCurveOutput::OFFSET_ROT, modular_curves_entry{ring_pspew_rot});
+			velocity_vol = std::move(vel_vol_temp);
+		}
+			break;
+		case PSPEW_PLUME:
+			position_vol = std::make_unique<particle::RingVolume>(pspew_buffer.particle_spew_scale, false);
+			positionBasedVelocity = ::util::UniformFloatRange(pspew_buffer.particle_spew_z_scale);
+			absolutePositionVelocityInherit = true;
+			break;
+		default:
+			UNREACHABLE("Invalid PSPEW legacy type %d!", pspew_buffer.particle_spew_type);
+	}
+
+	return particle::ParticleManager::get()->addEffect(particle::ParticleEffect(
+			"", //Name
+			::util::UniformFloatRange(particle_spew_count), //Particle num
+			particle::ParticleEffect::Duration::ALWAYS, //permanent Particle Emission
+			::util::UniformFloatRange(), //No duration
+			::util::UniformFloatRange (particle_spew_spawns_per_second), //Single particle only
+			direction, //Particle direction
+			::util::UniformFloatRange(pspew_buffer.particle_spew_vel), //Velocity Inherit
+			false, //Velocity Inherit absolute?
+			std::move(velocity_vol), //Velocity volume
+			::util::UniformFloatRange(1.f), //Velocity volume multiplier
+			particle::ParticleEffect::VelocityScaling::NONE, //Velocity directional scaling
+			std::nullopt, //Orientation-based velocity
+			positionBasedVelocity, //Position-based velocity
+			std::move(position_vol), //Position volume
+			particle::ParticleEffectHandle::invalid(), //Trail
+			1.f, //Chance
+			false, //Affected by detail
+			-1.f, //Culling range multiplier
+			!hasAnim, //Disregard Animation Length. Must be true for everything using particle::Anim_bitmap_X
+			false, //Don't reverse animation
+			false, //parent local
+			false, //ignore velocity inherit if parented
+			absolutePositionVelocityInherit, //position velocity inherit absolute?
+			IS_VEC_NULL(&pspew_buffer.particle_spew_velocity) ? std::nullopt : std::optional(pspew_buffer.particle_spew_velocity), //Local velocity offset
+			IS_VEC_NULL(&pspew_buffer.particle_spew_offset) ? std::nullopt : std::optional(pspew_buffer.particle_spew_offset), //Local offset
+			::util::UniformFloatRange(pspew_buffer.particle_spew_lifetime), //Lifetime
+			::util::UniformFloatRange(pspew_buffer.particle_spew_radius), //Radius
+			hasAnim ? bm_load_either(pspew_buffer.particle_spew_anim.c_str()) : particle::Anim_bitmap_id_smoke)); //Bitmap or Anim
+}
 
 /**
  * Parse the information for a specific ship type.
@@ -954,11 +855,6 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 			return -1;
 		}
 
-		// Check if there are too many weapon classes
-		if (Weapon_info.size() >= MAX_WEAPON_TYPES) {
-			Error(LOCATION, "Too many weapon classes before '%s'; maximum is %d.\n", fname, MAX_WEAPON_TYPES);
-		}
-
 		w_id = weapon_info_size();
 		Weapon_info.push_back(weapon_info());
 		wip = &Weapon_info.back();
@@ -968,7 +864,7 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 
 		// if this name has a hash, create a default display name
 		if (get_pointer_to_first_hash_symbol(wip->name)) {
-			strcpy_s(wip->display_name, wip->name);
+			wip->display_name = wip->name;
 			end_string_at_first_hash_symbol(wip->display_name, true);
 			consolidate_double_characters(wip->display_name, '#');
 			wip->wi_flags.set(Weapon::Info_Flags::Has_display_name);
@@ -976,16 +872,17 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 
 		// do German translation
 		if (Lcl_gr && !Disable_built_in_translations) {
-			if (!wip->display_name[0]) {
-				strcpy_s(wip->display_name, wip->name);
+			if (!wip->has_display_name()) {
+				wip->display_name = wip->name;
+				lcl_translate_wep_name_gr(wip->display_name);
+				wip->wi_flags.set(Weapon::Info_Flags::Has_display_name);
 			}
-			lcl_translate_wep_name_gr(wip->display_name);
 		}
 	}
 
 	if (optional_string("$Alt name:") || optional_string("$Display Name:"))
 	{
-		stuff_string(wip->display_name, F_NAME, NAME_LENGTH);
+		stuff_string(wip->display_name, F_NAME);
 		wip->wi_flags.set(Weapon::Info_Flags::Has_display_name);
 	}
 
@@ -1025,15 +922,10 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 	}
 
 	if (optional_string("+Description:")) {
-		if (wip->desc != NULL) {
-			vm_free(wip->desc);
-			wip->desc = NULL;
-		}
-
-		stuff_malloc_string(&wip->desc, F_MULTITEXT);
+		stuff_string(wip->desc, F_MULTITEXT);
 
 		// Check if the text exceeds the limits
-		auto current_line = wip->desc;
+		auto current_line = wip->desc.c_str();
 		size_t num_lines = 0;
 		while (current_line != nullptr) {
 			auto line_end = strchr(current_line, '\n');
@@ -1063,12 +955,7 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 	}
 
 	if (optional_string("+Tech Description:")) {
-		if (wip->tech_desc != NULL) {
-			vm_free(wip->tech_desc);
-			wip->tech_desc = NULL;
-		}
-
-		stuff_malloc_string(&wip->tech_desc, F_MULTITEXT);
+		stuff_string(wip->tech_desc, F_MULTITEXT);
 	}
 
 	if (optional_string("$Turret Name:")) {
@@ -1087,9 +974,31 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 		}
 	}
 
+	if (optional_string("+Icon_closeup_pos:")) {
+		vec3d icon_pos;
+		stuff_vec3d(&icon_pos);
+		wip->icon_closeup_pos = icon_pos;
+	}
+
+	if (optional_string("+Icon_closeup_zoom:")) {
+		float icon_zoom;
+		stuff_float(&icon_zoom);
+
+		if (icon_zoom <= 0.0f) {
+			mprintf(("Warning!  Weapon '%s' has a +Icon_closeup_zoom value that is less than or equal to 0 (%f). Ignoring value.\n", wip->name, icon_zoom));
+			wip->icon_closeup_zoom = std::nullopt;
+		} else {
+			wip->icon_closeup_zoom = icon_zoom;
+		}
+	}
+
 	// Weapon fadein effect, used when no ani is specified or weapon_select_3d is active
 	if (first_time) {
 		wip->selection_effect = Default_weapon_select_effect; // By default, use the FS2 effect
+		wip->fs2_effect_grid_color = Default_fs2_effect_grid_color;
+		wip->fs2_effect_scanline_color = Default_fs2_effect_scanline_color;
+		wip->fs2_effect_grid_density = Default_fs2_effect_grid_density;
+		wip->fs2_effect_wireframe_color = Default_fs2_effect_wireframe_color;
 	}
 	if(optional_string("$Selection Effect:")) {
 		char effect[NAME_LENGTH];
@@ -1101,6 +1010,44 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 		else if (!stricmp(effect, "off"))
 			wip->selection_effect = 0;
 	}	
+
+	if (optional_string("$FS2 effect grid color:")) {
+		int rgb[3];
+		stuff_int_list(rgb, 3);
+		CLAMP(rgb[0], 0, 255);
+		CLAMP(rgb[1], 0, 255);
+		CLAMP(rgb[2], 0, 255);
+		gr_init_color(&wip->fs2_effect_grid_color, rgb[0], rgb[1], rgb[2]);
+	}
+
+	if (optional_string("$FS2 effect scanline color:")) {
+		int rgb[3];
+		stuff_int_list(rgb, 3);
+		CLAMP(rgb[0], 0, 255);
+		CLAMP(rgb[1], 0, 255);
+		CLAMP(rgb[2], 0, 255);
+		gr_init_color(&wip->fs2_effect_scanline_color, rgb[0], rgb[1], rgb[2]);
+	}
+
+	if (optional_string("$FS2 effect grid density:")) {
+		int tmp;
+		stuff_int(&tmp);
+		// only set value if it is above 0
+		if (tmp > 0) {
+			wip->fs2_effect_grid_density = tmp;
+		} else {
+			Warning(LOCATION, "The $FS2 effect grid density must be above 0.\n");
+		}
+	}
+
+	if (optional_string("$FS2 effect wireframe color:")) {
+		int rgb[3];
+		stuff_int_list(rgb, 3);
+		CLAMP(rgb[0], 0, 255);
+		CLAMP(rgb[1], 0, 255);
+		CLAMP(rgb[2], 0, 255);
+		gr_init_color(&wip->fs2_effect_wireframe_color, rgb[0], rgb[1], rgb[2]);
+	}
 
 	//Check for the HUD image string
 	if(optional_string("$HUD Image:")) {
@@ -1126,7 +1073,7 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 		stuff_int(&wip->hud_target_lod);
 
 	if(optional_string("$Detail distance:")) {
-		wip->num_detail_levels = (int)stuff_int_list(wip->detail_distance, MAX_MODEL_DETAIL_LEVELS, RAW_INTEGER_TYPE);
+		wip->num_detail_levels = sz2i(stuff_int_list(wip->detail_distance, MAX_MODEL_DETAIL_LEVELS, ParseLookupType::RAW_INTEGER_TYPE));
 	}
 
 	if ( optional_string("$External Model File:") )
@@ -1192,6 +1139,10 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 		stuff_float(&wip->laser_headon_switch_rate);
 	}
 
+	if (optional_string("@Laser Bitmap Color:")) {
+		stuff_vec3d(&wip->bitmap_color);
+	}
+
 	if(optional_string("@Laser Color:"))
 	{
 		// This might be confusing at first glance. If we're a modular table (!first_time),
@@ -1226,12 +1177,12 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 		stuff_float(&wip->laser_length);
 	}
 
+	if (optional_string("@Multiply Laser Length By Frametime:")) {
+		stuff_boolean(&wip->laser_length_by_frametime);
+	}
+
 	if (optional_string("@Laser Length Multiplier over Lifetime Curve:")) {
-		SCP_string curve_name;
-		stuff_string(curve_name, F_NAME);
-		wip->laser_length_curve_idx = curve_get_by_name(curve_name);
-		if (wip->laser_length_curve_idx < 0)
-			Warning(LOCATION, "Unrecognized laser length curve '%s' for weapon %s", curve_name.c_str(), wip->name);
+		wip->weapon_curves.add_curve("Lifetime", weapon_info::WeaponCurveOutputs::LASER_LENGTH_MULT, modular_curves_entry{curve_parse(" Laser Length will not be modified.")});
 	}
 	
 	if(optional_string("@Laser Head Radius:")) {
@@ -1243,19 +1194,28 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 	}
 
 	if (optional_string("@Laser Radius Multiplier over Lifetime Curve:")) {
-		SCP_string curve_name;
-		stuff_string(curve_name, F_NAME);
-		wip->laser_radius_curve_idx = curve_get_by_name(curve_name);
-		if (wip->laser_radius_curve_idx < 0)
-			Warning(LOCATION, "Unrecognized laser radius curve '%s' for weapon %s", curve_name.c_str(), wip->name);
+		wip->weapon_curves.add_curve("Lifetime", weapon_info::WeaponCurveOutputs::LASER_RADIUS_MULT, modular_curves_entry{curve_parse(" Laser Radius will not be modified.")});
+	}
+	if (optional_string("@Laser Glow Length Scale:")) {
+		stuff_float(&wip->laser_glow_length_scale);
 	}
 
+	if (optional_string("@Laser Glow Head Scale:")) {
+		stuff_float(&wip->laser_glow_head_scale);
+	}
+
+	if (optional_string("@Laser Glow Tail Scale:")) {
+		stuff_float(&wip->laser_glow_tail_scale);
+	}
+
+  if (optional_string("@Laser Position Offset:")) {
+			stuff_vec3d(&wip->laser_pos_offset);
+	}
+
+  parse_optional_float_into("@Laser Min Pixel Size:", &wip->laser_min_pixel_size);
+
 	if (optional_string("@Laser Opacity over Lifetime Curve:")) {
-		SCP_string curve_name;
-		stuff_string(curve_name, F_NAME);
-		wip->laser_alpha_curve_idx = curve_get_by_name(curve_name);
-		if (wip->laser_alpha_curve_idx < 0)
-			Warning(LOCATION, "Unrecognized laser alpha curve '%s' for weapon %s", curve_name.c_str(), wip->name);
+		wip->weapon_curves.add_curve("Lifetime", weapon_info::WeaponCurveOutputs::LASER_ALPHA_MULT, modular_curves_entry{curve_parse(" Laser Opacity will not be modified.")});
 	}
 
 	if (parse_optional_color3i_into("$Light color:", &wip->light_color)) {
@@ -1308,9 +1268,15 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 
 	if(optional_string("$Damage:")) {
 		stuff_float(&wip->damage);
+
+		if (wip->damage < 0.0f) {
+			Warning(LOCATION, "$Damage in weapon '%s' should not be negative.\nConsider the 'heals' flag instead if this is intentional. ", wip->name);
+			wip->damage = 0.0f;
+		}
+
 		//WMC - now that shockwave damage can be set for them individually,
 		//do this automagically
-		if(!wip->shockwave.damage_overidden) {
+		if(!wip->shockwave.damage_overridden) {
 			wip->shockwave.damage = wip->damage;
 		}
 	}
@@ -1320,7 +1286,7 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 		stuff_float(&wip->damage_time);
 		if(optional_string("+Attenuation Damage:")){
 			stuff_float(&wip->atten_damage);
-		} else if (optional_string_either("+Min Damage:", "+Max Damage:")) {
+		} else if (optional_string_either("+Min Damage:", "+Max Damage:") >= 0) {
 			Warning(LOCATION, "+Min Damage: and +Max Damage: in %s are deprecated, please change to +Attenuation Damage:.", wip->name);
 			stuff_float(&wip->atten_damage);
 		}
@@ -1336,12 +1302,11 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 		}
 	}
 
+	std::optional<modular_curves_entry> damage_mult_curve;
+
 	if (optional_string("$Damage Multiplier over Lifetime Curve:")) {
-		SCP_string curve_name;
-		stuff_string(curve_name, F_NAME);
-		wip->damage_curve_idx = curve_get_by_name(curve_name);
-		if (wip->damage_curve_idx < 0)
-			Warning(LOCATION, "Unrecognized damage curve '%s' for weapon %s", curve_name.c_str(), wip->name);
+		//Legacy table. Just populates the modular curve set!
+		damage_mult_curve.emplace(modular_curves_entry{curve_parse(" Weapon Damage will not be modified.")});
 	}
 	
 	if(optional_string("$Damage Type:")) {
@@ -1372,6 +1337,148 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 
 	if(optional_string("$Detonation Radius:")) {
 		stuff_float(&wip->det_radius);
+	}
+
+	// Generic proximity detonation. Any weapon (mine, flak, missile, etc.) can opt in by setting
+	// $Proximity Radius:. The mine-specific behavior (chase, sensors range, etc.) lives in $MineInfo:.
+	if (optional_string("$Proximity Radius:")) {
+		stuff_float(&wip->proximity_radius);
+		if (wip->proximity_radius <= 0.0f) {
+			wip->proximity_radius = 1.0f;
+			error_display(0, "Weapon '%s': $Proximity Radius must be positive. Setting to 1.\n", wip->name);
+		}
+
+		if (optional_string("+Proximity IFF:")) {
+			// Replace (not append) on a modular override, matching the Type/Class lists below.
+			wip->proximity_iff.clear();
+			SCP_vector<SCP_string> iff_names;
+			stuff_string_list(iff_names);
+			for (const SCP_string& iff_name : iff_names) {
+				int iff_idx = iff_lookup(iff_name.c_str());
+				if (iff_idx < 0)
+					error_display(0, "Weapon '%s': +Proximity IFF entry '%s' not found.\n", wip->name, iff_name.c_str());
+				else
+					wip->proximity_iff.push_back(iff_idx);
+			}
+		}
+
+		if (optional_string("+Proximity Species:")) {
+			wip->proximity_species.clear();
+			SCP_vector<SCP_string> species_names;
+			stuff_string_list(species_names);
+			for (const SCP_string& species_name : species_names) {
+				int species_idx = species_info_lookup(species_name.c_str());
+				if (species_idx < 0)
+					error_display(0, "Weapon '%s': +Proximity Species entry '%s' not found.\n", wip->name, species_name.c_str());
+				else
+					wip->proximity_species.push_back(species_idx);
+			}
+		}
+
+		const int wi_index = static_cast<int>(wip - Weapon_info.data());
+
+		if (optional_string("+Proximity Type:")) {
+			stuff_string_list(Pending_proximity_type_names[wi_index]);
+		}
+
+		if (optional_string("+Proximity Class:")) {
+			stuff_string_list(Pending_proximity_class_names[wi_index]);
+		}
+
+		// Launcher-relative filter: hostile/friendly/neutral, combinable. Default (no entry) = any relation.
+		if (optional_string("+Proximity Relation:")) {
+			// Rebuild from scratch on a modular override rather than OR-ing onto prior bits.
+			wip->proximity_relation_mask = 0;
+			SCP_vector<SCP_string> relation_names;
+			stuff_string_list(relation_names);
+			for (const SCP_string& rel : relation_names) {
+				if (!stricmp(rel.c_str(), "hostile"))
+					wip->proximity_relation_mask |= Weapon::Proximity::Relation_Hostile;
+				else if (!stricmp(rel.c_str(), "friendly"))
+					wip->proximity_relation_mask |= Weapon::Proximity::Relation_Friendly;
+				else if (!stricmp(rel.c_str(), "neutral"))
+					wip->proximity_relation_mask |= Weapon::Proximity::Relation_Neutral;
+				else
+					error_display(0, "Weapon '%s': +Proximity Relation entry '%s' is not one of hostile/friendly/neutral.\n", wip->name, rel.c_str());
+			}
+		}
+
+		if (optional_string("+Detonate Chance:")) {
+			stuff_float(&wip->proximity_detonate_chance);
+			if (wip->proximity_detonate_chance < 0.0f || wip->proximity_detonate_chance > 1.0f) {
+				CLAMP(wip->proximity_detonate_chance, 0.0f, 1.0f);
+				error_display(0, "Weapon '%s': +Detonate Chance must be in [0.0, 1.0]. Clamping.\n", wip->name);
+			}
+		}
+
+		if (optional_string("+Stealth Proximity Multiplier:")) {
+			stuff_float(&wip->proximity_stealth_multiplier);
+			if (wip->proximity_stealth_multiplier < 0.0f) {
+				wip->proximity_stealth_multiplier = 0.0f;
+				error_display(0, "Weapon '%s': +Stealth Proximity Multiplier cannot be negative. Setting to 0.\n", wip->name);
+			}
+		}
+	}
+
+	if (optional_string("$MineInfo:")) {
+		wip->wi_flags.set(Weapon::Info_Flags::Mine);
+
+		// Mines without an explicit $Proximity Radius: get the historical default
+		if (wip->proximity_radius <= 0.0f)
+			wip->proximity_radius = 50.0f;
+
+		if (optional_string("+Sensors Range:")) {
+			stuff_float(&wip->mine_sensors_range);
+			if (wip->mine_sensors_range < 0.0f) {
+				wip->mine_sensors_range = 0.0f;
+				error_display(0, "Mine weapon '%s': +Sensors Range cannot be negative. Setting to 0.\n", wip->name);
+			}
+		}
+
+		if (optional_string("+Targetable Range:")) {
+			stuff_float(&wip->mine_targetable_range);
+			if (wip->mine_targetable_range < 0.0f) {
+				wip->mine_targetable_range = 0.0f;
+				error_display(0, "Mine weapon '%s': +Targetable Range cannot be negative. Setting to 0.\n", wip->name);
+			}
+		}
+
+		// Mines must have finite detection ranges. Defaults scale off proximity_radius so a tiny
+		// proximity radius doesn't accidentally produce a galaxy-spanning blip.
+		if (wip->mine_sensors_range < 0.0f)
+			wip->mine_sensors_range = wip->proximity_radius * 60.0f;
+		if (wip->mine_targetable_range < 0.0f)
+			wip->mine_targetable_range = wip->proximity_radius * 30.0f;
+
+		if (optional_string("+Chase Duration:")) {
+			stuff_float(&wip->mine_chase_duration);
+			if (wip->mine_chase_duration < 0.0f) {
+				wip->mine_chase_duration = 0.0f;
+				error_display(0, "Mine weapon '%s': +Chase Duration cannot be negative. Setting to 0 (immediate detonation).\n", wip->name);
+			}
+		}
+
+		if (optional_string("+Detonates on Chase Timeout:")) {
+			stuff_boolean(&wip->mine_detonates_on_chase_timeout);
+		}
+
+		if (optional_string("+Chase Cooldown:")) {
+			stuff_float(&wip->mine_chase_cooldown);
+			if (wip->mine_chase_cooldown < 0.0f) {
+				wip->mine_chase_cooldown = 0.0f;
+				error_display(0, "Mine weapon '%s': +Chase Cooldown cannot be negative. Setting to 0.\n", wip->name);
+			}
+		}
+
+		// The sensors envelope must encompass the targetable range: anything close enough to lock
+		// must also be detectable. If a mine is authored with a larger targetable range, grow the
+		// sensors range to match so a mine can never be "targetable but beyond sensors range".
+		// (When the two ranges coincide there is simply no distorted-blip phase, which is fine.)
+		if (wip->mine_targetable_range > wip->mine_sensors_range) {
+			error_display(0, "Mine weapon '%s': +Targetable Range (%.1f) exceeds +Sensors Range (%.1f). Raising Sensors Range to match; the distorted blip state will never occur.\n",
+				wip->name, wip->mine_targetable_range, wip->mine_sensors_range);
+			wip->mine_sensors_range = wip->mine_targetable_range;
+		}
 	}
 
 	if(optional_string("$Flak Detonation Accuracy:")) {
@@ -1452,6 +1559,16 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 		}
 	}
 
+	wip->weapon_launch_curves.parse("$Launch Curve:");
+
+	wip->weapon_curves.parse("$Lifetime Curve:");
+
+	wip->weapon_hit_curves.parse("$Hit Curve:");
+
+	wip->beam_curves.parse("$Beam Curve:");
+
+	wip->beam_hit_curves.parse("$Beam Hit Curve:");
+
 	if(optional_string("$Energy Consumed:")) {
 		stuff_float(&wip->energy_consumed);
 	}
@@ -1476,7 +1593,30 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 			error_display(0, "Weapon %s autoaim fov was greater than 180, setting to %f\n", wip->name, fovt);
 		}
 
+		wip->aiming_flags.set(Object::Aiming_Flags::Autoaim); 
 		wip->autoaim_fov = fovt * PI / 180.0f;
+
+		if (optional_string("+Converging Autoaim"))
+			wip->aiming_flags.set(Object::Aiming_Flags::Autoaim_convergence);
+
+		if (optional_string("+Minimum Distance:"))
+			stuff_float(&wip->minimum_convergence_distance);
+	}
+
+	if (optional_string("$Convergence:")) {
+		if (optional_string("+Automatic")) {
+			wip->aiming_flags.set(Object::Aiming_Flags::Auto_convergence);
+			if (optional_string("+Minimum Distance:"))
+				stuff_float(&wip->minimum_convergence_distance);
+		}
+		if (optional_string("+Standard")) {
+			wip->aiming_flags.set(Object::Aiming_Flags::Std_convergence);
+			if (required_string("+Distance:"))
+				stuff_float(&wip->convergence_distance);
+		}
+
+		//Purposefully left off +Offset here because I don't think it makes much sense per weapon as it has more to do with ship bank positioning.
+		//Would be trivial to add if someone wanted but we'd have to decide which takes precedent.. ship or weapon?
 	}
 
 	bool temp_is_homing = false;	// this variable should ONLY be used to store the parse value.  All checks aside from the block five lines later should exclusively use wip->is_homing()
@@ -1540,11 +1680,7 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 			}
 
 			if (optional_string("+Turn Rate Multiplier over Lifetime Curve:")) {
-				SCP_string curve_name;
-				stuff_string(curve_name, F_NAME);
-				wip->turn_rate_curve_idx = curve_get_by_name(curve_name);
-				if (wip->turn_rate_curve_idx < 0)
-					Warning(LOCATION, "Unrecognized turn rate curve '%s' for weapon %s", curve_name.c_str(), wip->name);
+				wip->weapon_curves.add_curve("Lifetime", weapon_info::WeaponCurveOutputs::TURN_RATE_MULT, modular_curves_entry{curve_parse(" Turn Rate will not be modified.")});
 			}
 
 			if(optional_string("+View Cone:")) {
@@ -1601,11 +1737,7 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 			}
 
 			if (optional_string("+Turn Rate Multiplier over Lifetime Curve:")) {
-				SCP_string curve_name;
-				stuff_string(curve_name, F_NAME);
-				wip->turn_rate_curve_idx = curve_get_by_name(curve_name);
-				if (wip->turn_rate_curve_idx < 0)
-					Warning(LOCATION, "Unrecognized turn rate curve '%s' for weapon %s", curve_name.c_str(), wip->name);
+				wip->weapon_curves.add_curve("Lifetime", weapon_info::WeaponCurveOutputs::TURN_RATE_MULT, modular_curves_entry{curve_parse(" Turn Rate will not be modified.")});
 			}
 
 			if(optional_string("+View Cone:")) {
@@ -1882,6 +2014,8 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 
 	parse_game_sound("$LoopFiringSnd:", &wip->loop_firing_snd);
 
+	parse_game_sound("$LinkedLoopFiringSnd:", &wip->linked_loop_firing_snd);
+
 	parse_game_sound("$EndFiringSnd:", &wip->end_firing_snd);
 
 	parse_game_sound("$TrackingSnd:", &wip->hud_tracking_snd);
@@ -1973,6 +2107,10 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 			wip->reloaded_per_batch = REARM_NUM_BALLISTIC_PRIMARIES_PER_BATCH;
 		}
 	}
+
+	if (optional_string("$Disallow Support Rearm:")) {
+		stuff_boolean(&wip->disallow_rearm);
+	}
 	   
 	if (optional_string("+Weapon Range:")) {
 		stuff_float(&wip->weapon_range);
@@ -2010,6 +2148,26 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 	}
 
 	parse_wi_flags(wip);
+
+	// List of retail dogfight weapons to enforce dogfight flag on
+	static const SCP_unordered_set<SCP_string> retailDogfightWeapons = {
+		"Subach HL-D",
+		"Mekhu HL-7D",
+		"MorningStar D",
+		"Prometheus D",
+		"Maxim D",
+		"UD-D Kayser",
+		"Rockeye D",
+		"Tempest D",
+		"Hornet D",
+		"Tornado D",
+		"Harpoon D"
+	};
+
+	// If we're a retail dogfight weapon then mark it
+	if (retailDogfightWeapons.contains(wip->name)) {
+		wip->wi_flags.set(Weapon::Info_Flags::Dogfight_weapon);
+	}
 
 	// be friendly; make sure ballistic flags are synchronized - Goober5000
 	// primary
@@ -2157,18 +2315,38 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 		{
 			using namespace particle;
 
-			// Only beams do this randomization
-			if (subtype == WP_BEAM)
-			{
-				// The original formula is (1.2f + 0.007f * (float)(rand() % 100)) which generates values within [1.2, 1.9)
-				auto singleEffect = effects::SingleParticleEffect::createInstance(bitmapIndex, size * 1.2f, size * 1.9f);
-				wip->impact_weapon_expl_effect = ParticleManager::get()->addEffect(singleEffect);
-			}
-			else
-			{
-				auto singleEffect = effects::SingleParticleEffect::createInstance(bitmapIndex, size, size);
-				wip->impact_weapon_expl_effect = ParticleManager::get()->addEffect(singleEffect);
-			}
+			// The original formula is (1.2f + 0.007f * (float)(rand() % 100)) which generates values within [1.2, 1.9)
+			// NOTE: in practice, most beams are WP_LASER
+			auto&& radius = subtype == WP_BEAM ? ::util::UniformFloatRange(size * 1.2f, size * 1.9f) : ::util::UniformFloatRange(size);
+			wip->impact_weapon_expl_effect = ParticleManager::get()->addEffect(ParticleEffect(
+					"", //Name
+					::util::UniformFloatRange(1.f), //Particle num
+					ParticleEffect::Duration::ONETIME, //Single Particle Emission
+					::util::UniformFloatRange(), //No duration
+					::util::UniformFloatRange (-1.f), //Single particle only
+					ParticleEffect::ShapeDirection::ALIGNED, //Particle direction
+					::util::UniformFloatRange(0.f), //Velocity Inherit
+					false, //Velocity Inherit absolute?
+					nullptr, //Velocity volume
+					::util::UniformFloatRange(0.f), //Velocity volume multiplier
+					ParticleEffect::VelocityScaling::NONE, //Velocity directional scaling
+					std::nullopt, //Orientation-based velocity
+					std::nullopt, //Position-based velocity
+					nullptr, //Position volume
+					ParticleEffectHandle::invalid(), //Trail
+					1.f, //Chance
+					false, //Affected by detail
+					-1.f, //Culling range multiplier
+					false, //Disregard Animation Length. Must be true for everything using particle::Anim_bitmap_X
+					false, //Don't reverse animation
+					false, //parent local
+					false, //ignore velocity inherit if parented
+					false, //position velocity inherit absolute?
+					std::nullopt, //Local velocity offset
+					std::nullopt, //Local offset
+					::util::UniformFloatRange(-1.f), //Lifetime
+					radius, //Radius
+					bitmapIndex)); //Bitmap
 		}
 	}
 
@@ -2177,17 +2355,23 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 	} else if (first_time) {
 		using namespace particle;
 
-		// Default value
-		wip->shield_impact_explosion_radius = 1.0f;
 		if (wip->impact_weapon_expl_effect.isValid()) {
-			auto singleEffect = dynamic_cast<effects::SingleParticleEffect*>(ParticleManager::get()->getEffect(wip->impact_weapon_expl_effect));
-
-			if (singleEffect)
-			{
-				// Initialize with value of the previously created single particle effect
-				wip->shield_impact_explosion_radius = singleEffect->getProperties().m_radius.next();
+			// Initialize with value of the previously created single particle effect
+			wip->shield_impact_explosion_radius = 0.0f;
+			const auto& particle_effect = ParticleManager::get()->getEffect(wip->impact_weapon_expl_effect);
+			for (const auto& particle_def : particle_effect) {
+				wip->shield_impact_explosion_radius += particle_def.m_radius.avg();
 			}
+			wip->shield_impact_explosion_radius /= static_cast<float>(particle_effect.size());
 		}
+		else {
+			// Default value
+			wip->shield_impact_explosion_radius = 1.0f;
+		}
+	}
+
+	if (optional_string("$Shield Impact Effect Radius:")) {
+		stuff_float(&wip->shield_impact_effect_radius);
 	}
 
 	if (optional_string("$Dinky Impact Effect:")) {
@@ -2221,18 +2405,38 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 			{
 				using namespace particle;
 
-				// Only beams do this randomization
-				if (subtype == WP_BEAM)
-				{
-					// The original formula is (1.2f + 0.007f * (float)(rand() % 100)) which generates values within [1.2, 1.9)
-					auto singleEffect = effects::SingleParticleEffect::createInstance(bitmapID, size * 1.2f, size * 1.9f);
-					wip->dinky_impact_weapon_expl_effect = ParticleManager::get()->addEffect(singleEffect);
-				}
-				else
-				{
-					auto singleEffect = effects::SingleParticleEffect::createInstance(bitmapID, size, size);
-					wip->dinky_impact_weapon_expl_effect = ParticleManager::get()->addEffect(singleEffect);
-				}
+				// The original formula is (1.2f + 0.007f * (float)(rand() % 100)) which generates values within [1.2, 1.9)
+				// NOTE: in practice, most beams are WP_LASER
+				auto&& radius = subtype == WP_BEAM ? ::util::UniformFloatRange(size * 1.2f, size * 1.9f) : ::util::UniformFloatRange(size);
+				wip->dinky_impact_weapon_expl_effect = ParticleManager::get()->addEffect(ParticleEffect(
+						"", //Name
+						::util::UniformFloatRange(1.f), //Particle num
+						ParticleEffect::Duration::ONETIME, //Single Particle Emission
+						::util::UniformFloatRange(), //No duration
+						::util::UniformFloatRange (-1.f), //Single particle only
+						ParticleEffect::ShapeDirection::ALIGNED, //Particle direction
+						::util::UniformFloatRange(0.f), //Velocity Inherit
+						false, //Velocity Inherit absolute?
+						nullptr, //Velocity volume
+						::util::UniformFloatRange(0.f), //Velocity volume multiplier
+						ParticleEffect::VelocityScaling::NONE, //Velocity directional scaling
+						std::nullopt, //Orientation-based velocity
+						std::nullopt, //Position-based velocity
+						nullptr, //Position volume
+						ParticleEffectHandle::invalid(), //Trail
+						1.f, //Chance
+						false, //Affected by detail
+						-1.f, //Culling range multiplier
+						false, //Disregard Animation Length. Must be true for everything using particle::Anim_bitmap_X
+						false, //Don't reverse animation
+						false, //parent local
+						false, //ignore velocity inherit if parented
+						false, //position velocity inherit absolute?
+						std::nullopt, //Local velocity offset
+						std::nullopt, //Local offset
+						::util::UniformFloatRange(-1.f), //Lifetime
+						radius, //Radius
+						bitmapID)); //Bitmap
 			}
 		}
 		else if (first_time) {
@@ -2262,7 +2466,6 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 		// Do not add features here!
 
 		using namespace particle;
-		using namespace effects;
 
 		int effectIndex = -1;
 		float radius = 0.0f;
@@ -2271,9 +2474,6 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 		float velocity = 0.0f;
 		float back_velocity = 0.0f;
 		float variance = 0.0f;
-
-		particle_emitter emitter;
-		memset(&emitter, 0, sizeof(emitter));
 
 		if (optional_string("$Piercing Impact Explosion:"))
 		{
@@ -2307,32 +2507,145 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 
 		if (effectIndex >= 0 && radius != 0.0f)
 		{
-			emitter.max_vel = 2.0f * velocity;
-			emitter.min_vel = 0.5f * velocity;
-			emitter.max_life = 2.0f * life;
-			emitter.min_life = 0.25f * life;
-			emitter.num_high = 2 * count;
-			emitter.num_low = count / 2;
-			emitter.normal_variance = variance;
-			emitter.max_rad = 2.0f * radius;
-			emitter.min_rad = 0.5f * radius;
-			emitter.vel = vmd_zero_vector;
-
-			auto emitterEffect = new ParticleEmitterEffect();
-			emitterEffect->setValues(emitter, effectIndex, 10.0f);
-			wip->piercing_impact_effect = ParticleManager::get()->addEffect(emitterEffect);
+			wip->piercing_impact_effect = ParticleManager::get()->addEffect(ParticleEffect(
+					"", //Name
+					::util::UniformFloatRange(count / 2.f, 2.f * count), //Particle num
+					ParticleEffect::Duration::ONETIME, //Single Particle Emission
+					::util::UniformFloatRange(), //No duration
+					::util::UniformFloatRange (-1.f), //Single particle only
+					ParticleEffect::ShapeDirection::ALIGNED, //Particle direction
+					::util::UniformFloatRange(1.f), //Velocity Inherit
+					false, //Velocity Inherit absolute?
+					std::make_unique<LegacyAACuboidVolume>(variance, 1.f, true), //Velocity volume
+					::util::UniformFloatRange(MIN(0.5f * velocity, 2.0f * velocity), MAX(0.5f * velocity, 2.0f * velocity)), //Velocity volume multiplier
+					ParticleEffect::VelocityScaling::NONE, //Velocity directional scaling
+					std::nullopt, //Orientation-based velocity
+					std::nullopt, //Position-based velocity
+					nullptr, //Position volume
+					ParticleEffectHandle::invalid(), //Trail
+					1.f, //Chance
+					true, //Affected by detail
+					10.f, //Culling range multiplier
+					false, //Disregard Animation Length. Must be true for everything using particle::Anim_bitmap_X
+					false, //Don't reverse animation
+					false, //parent local
+					false, //ignore velocity inherit if parented
+					false, //position velocity inherit absolute?
+					std::nullopt, //Local velocity offset
+					std::nullopt, //Local offset
+					::util::UniformFloatRange(0.25f * life, 2.0f * life), //Lifetime
+					::util::UniformFloatRange(0.5f * radius, 2.0f * radius), //Radius
+					effectIndex)); //Bitmap
 
 			if (back_velocity != 0.0f)
 			{
-				emitter.max_vel = 2.0f * back_velocity;
-				emitter.min_vel = 0.5f * back_velocity;
-				emitter.num_high /= 2;
-				emitter.num_low /= 2;
-
-				auto secondaryEffect = new ParticleEmitterEffect();
-				secondaryEffect->setValues(emitter, effectIndex, 10.0f);
-				wip->piercing_impact_secondary_effect = ParticleManager::get()->addEffect(secondaryEffect);
+				wip->piercing_impact_secondary_effect = ParticleManager::get()->addEffect(ParticleEffect(
+						"", //Name
+						::util::UniformFloatRange(count / 4.f, i2fl(count)), //Particle num
+						ParticleEffect::Duration::ONETIME, //Single Particle Emission
+						::util::UniformFloatRange(), //No duration
+						::util::UniformFloatRange (-1.f), //Single particle only
+						ParticleEffect::ShapeDirection::ALIGNED, //Particle direction
+						::util::UniformFloatRange(1.f), //Velocity Inherit
+						false, //Velocity Inherit absolute?
+						std::make_unique<LegacyAACuboidVolume>(variance, 1.f, true), //Velocity volume
+						::util::UniformFloatRange(MIN(0.5f * back_velocity, 2.0f * back_velocity), MAX(0.5f * back_velocity, 2.0f * back_velocity)), //Velocity volume multiplier
+						ParticleEffect::VelocityScaling::NONE, //Velocity directional scaling
+						std::nullopt, //Orientation-based velocity
+						std::nullopt, //Position-based velocity
+						nullptr, //Position volume
+						ParticleEffectHandle::invalid(), //Trail
+						1.f, //Chance
+						true, //Affected by detail
+						10.f, //Culling range multiplier
+						false, //Disregard Animation Length. Must be true for everything using particle::Anim_bitmap_X
+						false, //Don't reverse animation
+						false, //parent local
+						false, //ignore velocity inherit if parented
+						false, //position velocity inherit absolute?
+						std::nullopt, //Local velocity offset
+						std::nullopt, //Local offset
+						::util::UniformFloatRange(0.25f * life, 2.0f * life), //Lifetime
+						::util::UniformFloatRange(0.5f * radius, 2.0f * radius), //Radius
+						effectIndex)); //Bitmap
 			}
+		}
+	}
+
+	while (optional_string("$Conditional Impact:")) {
+		ImpactCondition impact_condition;
+		ConditionalImpact ci;
+		ci.min_health_threshold = ::util::UniformFloatRange(std::numeric_limits<float>::lowest());
+		ci.max_health_threshold = ::util::UniformFloatRange(std::numeric_limits<float>::max());
+		ci.min_damage_hits_ratio = ::util::UniformFloatRange(std::numeric_limits<float>::lowest());
+		ci.max_damage_hits_ratio = ::util::UniformFloatRange(std::numeric_limits<float>::max());
+		ci.min_angle_threshold = ::util::UniformFloatRange(0.f);
+		ci.max_angle_threshold = ::util::UniformFloatRange(180.f);
+		ci.laser_pokethrough_threshold = 0.1f;
+		ci.dinky = false;
+		ci.disable_if_player_parent = false;
+		ci.disable_on_subsys_passthrough = false;
+		ci.disable_main_on_pokethrough = false;
+
+		bool invalid_armor = false;
+		if (optional_string("+Armor Type:")) {
+			stuff_string(fname, F_NAME, NAME_LENGTH);
+			if (!stricmp(fname, "NO ARMOR")) {
+				impact_condition = -1;
+			} else {
+				impact_condition = armor_type_get_idx(fname);
+				if (std::holds_alternative<int>(impact_condition) && std::get<int>(impact_condition) < 0) {
+					Warning(LOCATION, "Armor type '%s' not found for conditional impact in weapon %s!", fname, wip->name);
+					invalid_armor = true;
+				}
+			};
+		} else if (optional_string("+Asteroid")) {
+			impact_condition = SpecialImpactCondition::ASTEROID;
+		} else if (optional_string("+Debris")) {
+			impact_condition = SpecialImpactCondition::DEBRIS;
+		} else if (optional_string("+Empty Space")) {
+			impact_condition = SpecialImpactCondition::EMPTY_SPACE;
+		}
+		if (optional_string("+Min Health Threshold:")) {
+			ci.min_health_threshold = ::util::ParsedRandomFloatRange::parseRandomRange();
+		}
+		if (optional_string("+Max Health Threshold:")) {
+			ci.max_health_threshold = ::util::ParsedRandomFloatRange::parseRandomRange();
+		}
+		if (optional_string("+Min Damage/Hitpoints Ratio:")) {
+			ci.min_damage_hits_ratio = ::util::ParsedRandomFloatRange::parseRandomRange();
+		}
+		if (optional_string("+Max Damage/Hitpoints Ratio:")) {
+			ci.max_damage_hits_ratio = ::util::ParsedRandomFloatRange::parseRandomRange();
+		}
+		if (optional_string("+Min Angle Threshold:")) {
+			ci.min_angle_threshold = ::util::ParsedRandomFloatRange::parseRandomRange();
+		}
+		if (optional_string("+Max Angle Threshold:")) {
+			ci.max_angle_threshold = ::util::ParsedRandomFloatRange::parseRandomRange();
+		}
+		parse_optional_bool_into("+Dinky:", &ci.dinky);
+		parse_optional_bool_into("+Disable If Player Parent:", &ci.disable_if_player_parent);
+		parse_optional_bool_into("+Disable On Subsystem Passthrough:", &ci.disable_on_subsys_passthrough);
+		
+		required_string("+Effect Name:");
+			ci.effect = particle::util::parseEffect(wip->name);
+		if (optional_string("+Laser Pokethrough Effect Name:")) {
+			ci.pokethrough_effect = particle::util::parseEffect(wip->name);
+			if (optional_string("+Laser Pokethrough Threshold:")) {
+				stuff_float(&ci.laser_pokethrough_threshold);
+			}
+			parse_optional_bool_into("+Disable Main On Pokethrough:", &ci.disable_main_on_pokethrough);
+		}
+
+		SCP_vector<ConditionalImpact> ci_vec;
+		if (wip->conditional_impacts.count(impact_condition) == 1) {
+			SCP_vector<ConditionalImpact> existing_cis = wip->conditional_impacts[impact_condition];
+			ci_vec.insert(ci_vec.end(), existing_cis.begin(), existing_cis.end());
+		}
+		ci_vec.push_back(ci);
+		if (!invalid_armor) {
+			wip->conditional_impacts[impact_condition] = ci_vec;
 		}
 	}
 
@@ -2361,12 +2674,13 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 		}
 	}
 
-	// muzzle flash
-	if ( optional_string("$Muzzleflash:") ) {
+	if (optional_string("$Muzzle Effect:")) {
+		wip->muzzle_effect = particle::util::parseEffect(wip->name);
+	} else if (optional_string("$Muzzleflash:")) {
 		stuff_string(fname, F_NAME, NAME_LENGTH);
 
 		// look it up
-		wip->muzzle_flash = mflash_lookup(fname);
+		wip->muzzle_effect = mflash_lookup(fname);
 	}
 
 	// EMP optional stuff (if WIF_EMP is not set, none of this matters, anyway)
@@ -2547,11 +2861,23 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 		if (spawn_weap < MAX_SPAWN_TYPES_PER_WEAPON)
 		{
 			// Get delay out of the way before handling interval so we can do adjusted lifetime 
+			float delay = 0.f;
 			if (optional_string("+Delay:")) {
-				stuff_float(&wip->spawn_info[spawn_weap].spawn_interval_delay);
+				stuff_float(&delay);
+
+				// since curves are used for spawn rate now, we just parse the value into a curve of spawn rate over absolute age
+				// this will behave correctly even if it's being used together with other spawn rate curves
+				SCP_string curve_name = wip->name;
+				curve_name += "SpawnDelayCurve" + std::to_string(spawn_weap);
+
+				Curve new_curve = Curve(curve_name);
+				new_curve.keyframes.emplace_back(curve_keyframe{ vec2d { 0.f, 0.f}, CurveInterpFunction::Constant, 0.0f, 1.0f });
+				new_curve.keyframes.emplace_back(curve_keyframe{ vec2d { delay, 1.f}, CurveInterpFunction::Constant, 0.0f, 1.0f });
+				Curves.emplace_back(std::move(new_curve));
+				wip->weapon_curves.add_curve("Age", weapon_info::WeaponCurveOutputs::SPAWN_RATE_MULT, modular_curves_entry{(static_cast<int>(Curves.size()) - 1)});
 			}
 
-			float adjusted_lifetime = wip->lifetime - wip->spawn_info[spawn_weap].spawn_interval_delay;
+			float adjusted_lifetime = wip->lifetime - delay;
 
 			if (temp_interval >= MINIMUM_SPAWN_INTERVAL) {
 				wip->spawn_info[spawn_weap].spawn_interval = temp_interval;
@@ -2595,6 +2921,41 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 		}
 	}
 
+	spawn_weap = 0;
+
+	while (optional_string("$Spawn Aimed:"))
+	{
+		bool dum_bool;
+		stuff_boolean(&dum_bool);
+		if (spawn_weap < MAX_SPAWN_TYPES_PER_WEAPON)
+			wip->spawn_info[spawn_weap++].spawn_aimed = dum_bool;
+	}
+
+	spawn_weap = 0;
+
+	while (optional_string("$Spawn Aim Lead:"))
+	{
+		stuff_float(&dum_float);
+		if (spawn_weap < MAX_SPAWN_TYPES_PER_WEAPON) {
+			if (dum_float < 0.0f) {
+				error_display(0, "Weapon '%s': $Spawn Aim Lead cannot be negative. Setting to 0.\n", wip->name);
+				dum_float = 0.0f;
+			}
+			wip->spawn_info[spawn_weap++].spawn_aim_lead = dum_float;
+		}
+	}
+
+	// Cross-validate aimed spawn fields
+	for (int si = 0; si < wip->num_spawn_weapons_defined; si++) {
+		if (wip->spawn_info[si].spawn_aim_lead > 0.0f && !wip->spawn_info[si].spawn_aimed)
+			error_display(0, "Weapon '%s' spawn %d: $Spawn Aim Lead is set but $Spawn Aimed is NO. Lead will be ignored.\n", wip->name, si);
+	}
+
+	if (optional_string("$Lifetime Variation Factor When Child:"))
+	{
+		stuff_float(&wip->lifetime_variation_factor_when_child);
+	}
+
 	if (wip->wi_flags[Weapon::Info_Flags::Local_ssm] && optional_string("$Local SSM:"))
 	{
 		if(optional_string("+Warpout Delay:")) {
@@ -2634,8 +2995,8 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 				}
 			}
 			else {
-				if ((temp < 0) || (temp >= Num_fireball_types)) {
-					error_display(0, "Fireball index [%d] out of range (should be 0-%d) for LSSM weapon [%s].", temp, Num_fireball_types - 1, wip->name);
+				if (!SCP_vector_inbounds(Fireball_info, temp)) {
+					error_display(0, "Fireball index [%d] out of range (should be 0-%d) for LSSM weapon [%s].", temp, static_cast<int>(Fireball_info.size()) - 1, wip->name);
 					wip->lssm_warpeffect = FIREBALL_WARP;
 				}
 				else {
@@ -2664,6 +3025,26 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 		if (optional_string("+Missile Detonation Radius:"))
 			stuff_float(&wip->cm_detonation_rad);
 
+		if (optional_string("+Launch Vector:")) {
+			stuff_vec3d(&wip->cm_launch_vec);
+		}
+
+		if (optional_string("+Launch Speed:")) {
+			stuff_float(&wip->cm_launch_speed);
+			if (wip->cm_launch_speed < 0) {
+				Warning(LOCATION, "Countermeasure launch speed for weapon \'%s\' should be non-negative. Value will not be used.", wip->name);
+				wip->cm_launch_speed = 25.0f;
+			}
+		}
+
+		if (optional_string("+Launch Variance:")) {
+			stuff_float(&wip->cm_launch_variance);
+			if (wip->cm_launch_variance < 0) {
+				Warning(LOCATION, "Countermeasure launch variance for weapon \'%s\' should be non-negative. Value will not be used.", wip->name);
+				wip->cm_launch_variance = 2.0f;
+			}
+		}
+
 		if (optional_string("+Single Missile Kill:"))
 			stuff_boolean(&wip->cm_kill_single);
 
@@ -2671,8 +3052,9 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 			stuff_int(&wip->cmeasure_timer_interval);
 		}
 
-		if (optional_string("+Use Fire Wait:")) {
-			wip->cmeasure_firewait = (int) (wip->fire_wait*1000.0f);
+		// This was originally coded with the colon which implies a boolean input but that was not needed
+		if (optional_string_either("+Use Fire Wait:", "+Use Fire Wait") >= 0) {
+			wip->cmeasure_firewait = (int)(wip->fire_wait * 1000.0f);
 		}
 
 		if (optional_string("+Failure Launch Delay Multiplier for AI:")) {
@@ -2701,6 +3083,7 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 	if ( optional_string("$BeamInfo:") ) {
 		wip->wi_flags.set(Weapon::Info_Flags::Beam);
 		// beam type
+
 		if(optional_string("+Type:")) {
 			stuff_string(fname, F_NAME, NAME_LENGTH);
 
@@ -2737,25 +3120,83 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 			stuff_float(&wip->b_info.beam_muzzle_radius);
 		}
 
-		// particle spew count
-		if(optional_string("+PCount:")) {
-			stuff_int(&wip->b_info.beam_particle_count);
+		if (optional_string("+Muzzle Particle Effect:")) {
+			wip->b_info.beam_muzzle_effect = particle::util::parseEffect(wip->name);
 		}
+		else {
+			int pcount = 0;
+			float pradius = 1.f, pangle = 0.f;
+			SCP_string pani;
 
-		// particle radius
-		if(optional_string("+PRadius:")) {
-			stuff_float(&wip->b_info.beam_particle_radius);
-		}
+			if (wip->b_info.beam_muzzle_effect.isValid()) {
+				//We're modifying existing data. Restore old values... Ugly, but oh well.
+				const auto& oldEffect = particle::ParticleManager::get()->getEffect(wip->b_info.beam_muzzle_effect).front();
+				pcount = static_cast<int>(oldEffect.m_particleNum.max());
+				pradius = oldEffect.m_radius.max();
+				auto cone_volume = dynamic_cast<const particle::ConeVolume*>(oldEffect.m_spawnVolume.get());
+				if (cone_volume != nullptr) {
+					pangle = cone_volume->m_deviation.max();
+				}
+				pani = bm_get_filename(oldEffect.m_bitmap_list.front());
+			}
 
-		// angle off turret normal
-		if(optional_string("+PAngle:")) {
-			stuff_float(&wip->b_info.beam_particle_angle);
-		}
+			// particle spew count
+			if (optional_string("+PCount:")) {
+				stuff_int(&pcount);
+			}
 
-		// particle bitmap/ani		
-		if ( optional_string("+PAni:") ) {
-			stuff_string(fname, F_NAME, NAME_LENGTH);
-			generic_anim_init(&wip->b_info.beam_particle_ani, fname);
+			// particle radius
+			if (optional_string("+PRadius:")) {
+				stuff_float(&pradius);
+			}
+
+			// angle off turret normal
+			if (optional_string("+PAngle:")) {
+				stuff_float(&pangle);
+				pangle = fl_radians(pangle);
+			}
+
+			// particle bitmap/ani
+			if (optional_string("+PAni:")) {
+				stuff_string(pani, F_NAME);
+			}
+
+			if (pcount > 0 && !pani.empty()) {
+				float p_time_ref = wip->b_info.beam_life + ((float)wip->b_info.beam_warmup / 1000.0f);
+				float p_vel = wip->b_info.beam_muzzle_radius / (0.6f * p_time_ref);
+
+				auto effect = particle::ParticleEffect(
+					"", //Name
+					::util::UniformFloatRange(0.f, static_cast<float>(pcount)), //Particle num
+					particle::ParticleEffect::Duration::RANGE,
+					::util::UniformFloatRange((float)wip->b_info.beam_warmup / 1000.0f), //Emit for beam warmup time
+					::util::UniformFloatRange (10.f), //One particle every 100ms
+					particle::ParticleEffect::ShapeDirection::ALIGNED, //Particle direction
+					::util::UniformFloatRange(1.f), //Velocity Inherit
+					false, //Velocity Inherit absolute?
+					nullptr, //Velocity volume
+					::util::UniformFloatRange(), //Velocity volume multiplier
+					particle::ParticleEffect::VelocityScaling::NONE, //Velocity directional scaling
+					std::nullopt, //Orientation-based velocity
+					::util::UniformFloatRange(p_vel * -1.2f, p_vel * -0.85f), //Position-based velocity
+					std::make_unique<particle::ConeVolume>(::util::UniformFloatRange(-pangle, pangle), ::util::UniformFloatRange(wip->b_info.beam_muzzle_radius * 0.75f, wip->b_info.beam_muzzle_radius * 0.9f)), //Position volume
+					particle::ParticleEffectHandle::invalid(), //Trail
+					1.f, //Chance
+					false, //Affected by detail
+					-1.f, //Culling range multiplier
+					true, //Disregard Animation Length. Must be true for everything using particle::Anim_bitmap_X and for most pspews
+					true, //reverse animation, for whatever reason
+					true, //parent local
+					true, //ignore velocity inherit if parented
+					true, //position velocity inherit absolute?
+					std::nullopt, //Local velocity offset
+					std::nullopt, //Local offset
+					::util::UniformFloatRange(0.5f * p_time_ref, 0.7f * p_time_ref), // Lifetime
+					::util::UniformFloatRange(pradius), //Radius
+					bm_load_animation(pani.c_str())); //Bitmap
+
+				wip->b_info.beam_muzzle_effect = particle::ParticleManager::get()->addEffect(std::move(effect));
+			}
 		}
 
 		// magic miss #
@@ -2806,11 +3247,7 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 		}
 
 		if (optional_string("+Opacity over Lifetime Curve:")) {
-			SCP_string curve_name;
-			stuff_string(curve_name, F_NAME);
-			wip->b_info.beam_alpha_curve_idx = curve_get_by_name(curve_name);
-			if (wip->b_info.beam_alpha_curve_idx < 0)
-				Warning(LOCATION, "Unrecognized beam alpha curve '%s' for weapon %s", curve_name.c_str(), wip->name);
+			wip->beam_curves.add_curve("Beam Lifetime", weapon_info::BeamCurveOutputs::BEAM_ALPHA_MULT, modular_curves_entry{curve_parse(" Beam Lifetime will not be modified.")});
 		}
 
 		// # of shots (only used for type D beams)
@@ -2918,21 +3355,40 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 			{
 				using namespace particle;
 
-				if (defaultEffect)
-				{
-					// 'size * 1.5f * 0.005f' is another weird thing, the original code scales the lifetime of the flash particles based on size
-					// so the new effects have to simulate that, but that onyl applies to the default effect, not a custom effect
-					// seriously, who though that would be a good idea?
-					auto singleEffect = effects::SingleParticleEffect::createInstance(bitmapIndex, size * 1.2f, size * 1.9f, size * 1.5f * 0.005f);
-					wip->flash_impact_weapon_expl_effect = ParticleManager::get()->
-						addEffect(singleEffect);
-				}
-				else
-				{
-					auto singleEffect = effects::SingleParticleEffect::createInstance(bitmapIndex, size * 1.2f, size * 1.9f);
-					wip->flash_impact_weapon_expl_effect = ParticleManager::get()->
-						addEffect(singleEffect);
-				}
+				// 'size * 1.5f * 0.005f' is another weird thing, the original code scales the lifetime of the flash particles based on size
+				// so the new effects have to simulate that, but that onyl applies to the default effect, not a custom effect
+				// seriously, who though that would be a good idea?
+				auto&& lifetime = defaultEffect ? ::util::UniformFloatRange(size * 1.5f * 0.005f) : ::util::UniformFloatRange(-1.f);
+
+				wip->flash_impact_weapon_expl_effect = ParticleManager::get()->addEffect(ParticleEffect(
+						"", //Name
+						::util::UniformFloatRange(1.f), //Particle num
+						ParticleEffect::Duration::ONETIME, //Single Particle Emission
+						::util::UniformFloatRange(), //No duration
+						::util::UniformFloatRange (-1.f), //Single particle only
+						ParticleEffect::ShapeDirection::ALIGNED, //Particle direction
+						::util::UniformFloatRange(0.f), //Velocity Inherit
+						false, //Velocity Inherit absolute?
+						nullptr, //Velocity volume
+						::util::UniformFloatRange(0.f), //Velocity volume multiplier
+						ParticleEffect::VelocityScaling::NONE, //Velocity directional scaling
+						std::nullopt, //Orientation-based velocity
+						std::nullopt, //Position-based velocity
+						nullptr, //Position volume
+						ParticleEffectHandle::invalid(), //Trail
+						1.f, //Chance
+						false, //Affected by detail
+						-1.f, //Culling range multiplier
+						false, //Disregard Animation Length. Must be true for everything using particle::Anim_bitmap_X
+						false, //Don't reverse animation
+						false, //parent local
+						false, //ignore velocity inherit if parented
+						false, //position velocity inherit absolute?
+						std::nullopt, //Local velocity offset
+						std::nullopt, //Local offset
+						lifetime, //Lifetime
+						::util::UniformFloatRange(size * 1.2f, size * 1.9f), //Radius
+						bitmapIndex)); //Bitmap
 			}
 		}
 
@@ -2978,13 +3434,76 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 			if (bitmapIndex >= 0 && radius > 0.0f)
 			{
 				using namespace particle;
-				using namespace effects;
 
-				auto piercingEffect = new BeamPiercingEffect();
-				piercingEffect->setValues(bitmapIndex, radius, velocity, back_velocity, variance);
+				SCP_string particle_effect_name = "__internal_wip_beampiercing_" + SCP_string(wip->name);
+				SCP_vector<ParticleEffect> piercingEffect;
 
-				wip->piercing_impact_effect = ParticleManager::get()->
-					addEffect(piercingEffect);
+				float baseVelocity = velocity == 0.f ? radius : velocity;
+				float backVelocity = back_velocity == 0.f ? baseVelocity * -0.2f : back_velocity;
+
+				//Primary particle
+				piercingEffect.emplace_back(
+						particle_effect_name, //Name
+						::util::UniformFloatRange(1.f), //Particle num
+						ParticleEffect::Duration::ONETIME, //Single Particle Emission
+						::util::UniformFloatRange(), //No duration
+						::util::UniformFloatRange (-1.f), //Single particle only
+						ParticleEffect::ShapeDirection::ALIGNED, //Particle direction
+						::util::UniformFloatRange(0.f), //Velocity Inherit
+						false, //Velocity Inherit absolute?
+						std::make_unique<SpheroidVolume>(1.f, 1.f, 1.f), //Velocity volume
+						::util::UniformFloatRange(baseVelocity * variance), //Velocity volume multiplier
+						ParticleEffect::VelocityScaling::NONE, //Velocity directional scaling
+						::util::UniformFloatRange(MIN(baseVelocity, 2.0f * baseVelocity), MAX(baseVelocity, 2.0f * baseVelocity)), //Orientation-based velocity
+						std::nullopt, //Position-based velocity
+						nullptr, //Position volume
+						ParticleEffectHandle::invalid(), //Trail
+						1.f, //Chance
+						false, //Affected by detail
+						-1.f, //Culling range multiplier
+						false, //Disregard Animation Length. Must be true for everything using particle::Anim_bitmap_X
+						false, //Don't reverse animation
+						false, //parent local
+						false, //ignore velocity inherit if parented
+						false, //position velocity inherit absolute?
+						std::nullopt, //Local velocity offset
+						std::nullopt, //Local offset
+						::util::UniformFloatRange(-1.f), //Lifetime
+						::util::UniformFloatRange(radius * 0.5f, radius * 2.f), //Radius
+						bitmapIndex);
+
+				//Splash particle
+				piercingEffect.emplace_back(
+						"", //Name, empty as it's a non-findable part of a composite
+						::util::UniformFloatRange(1.f), //Particle num
+						ParticleEffect::Duration::ONETIME, //Single Particle Emission
+						::util::UniformFloatRange(), //No duration
+						::util::UniformFloatRange (-1.f), //Single particle only
+						ParticleEffect::ShapeDirection::ALIGNED, //Particle direction
+						::util::UniformFloatRange(0.f), //Velocity Inherit
+						false, //Velocity Inherit absolute?
+						std::make_unique<SpheroidVolume>(1.f, 1.f, 1.f), //Velocity volume
+						::util::UniformFloatRange(backVelocity * variance), //Velocity volume multiplier
+						ParticleEffect::VelocityScaling::NONE, //Velocity directional scaling
+						::util::UniformFloatRange(MIN(backVelocity, 2.0f * backVelocity), MAX(backVelocity, 2.0f * backVelocity)), //Orientation-based velocity
+						std::nullopt, //Position-based velocity
+						nullptr, //Position volume
+						ParticleEffectHandle::invalid(), //Trail
+						1.f, //Chance
+						false, //Affected by detail
+						-1.f, //Culling range multiplier
+						false, //Disregard Animation Length. Must be true for everything using particle::Anim_bitmap_X
+						false, //Don't reverse animation
+						false, //parent local
+						false, //ignore velocity inherit if parented
+						false, //position velocity inherit absolute?
+						std::nullopt, //Local velocity offset
+						std::nullopt, //Local offset
+						::util::UniformFloatRange(-1.f), //Lifetime
+						::util::UniformFloatRange(radius * 0.5f, radius * 2.f), //Radius
+						bitmapIndex);
+
+				wip->piercing_impact_effect = ParticleManager::get()->addEffect(std::move(piercingEffect));
 			}
 		}
 
@@ -3052,6 +3571,12 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 				stuff_vec3d(&t5info->end_pos_rand);
 			}
 
+			if (optional_string("+Slash position over beam lifetime curve:")) {
+				t5info->slash_pos_curve_idx = curve_parse(" Slash Position will not be modified.");
+				if (t5info->no_translate)
+					error_display(0, "Beam weapon %s has a slash position curve defined, but doesn't slash!", wip->name);
+			}
+
 			if (optional_string("+Orient Offsets to Target:")) {
 				stuff_boolean(&t5info->target_orient_positions);
 			}
@@ -3063,6 +3588,10 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 			if (optional_string("+Continuous Rotation:")) {
 				stuff_float(&t5info->continuous_rot);
 				t5info->continuous_rot *= (PI / 180.f);
+			}
+
+			if (optional_string("+Rotation over beam lifetime curve:")) {
+				t5info->rot_curve_idx = curve_parse(" Beam Rotation will not be modified.");
 			}
 
 			if (optional_string("+Continuous Rotation Axis:")) {
@@ -3119,7 +3648,7 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 			if (optional_string("+Per Burst Rotation:")) {
 				stuff_float(&t5info->per_burst_rot);
 				t5info->per_burst_rot = fl_radians(t5info->per_burst_rot);
-				if (t5info->per_burst_rot < -PI2 || t5info->per_burst_rot > PI2) {
+				if (t5info->per_burst_rot > PI2) {
 					Warning(LOCATION, "Per Burst Rotation on beam '%s' must not exceed 360 degrees.", wip->name);
 					t5info->per_burst_rot = 0.0f;
 				}
@@ -3289,6 +3818,13 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 		}
 	}
 
+	if (damage_mult_curve) {
+		if (wip->is_beam())
+			wip->beam_hit_curves.add_curve("Lifetime", weapon_info::BeamHitCurveOutputs::DAMAGE_MULT, *damage_mult_curve);
+		else
+			wip->weapon_hit_curves.add_curve("Lifetime", weapon_info::WeaponHitCurveOutputs::DAMAGE_MULT, *damage_mult_curve);
+	}
+
 	while ( optional_string("$Pspew:") ) {
 		int spew_index = -1;
 		// check for pspew flag
@@ -3299,9 +3835,12 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 		// index for xmt edit, replace and remove support
 		if (optional_string("+Index:")) {
 			stuff_int(&spew_index);
-			if (spew_index < 0 || spew_index >= MAX_PARTICLE_SPEWERS) {
-				Warning(LOCATION, "+Index in particle spewer out of range. It must be between 0 and %i. Tag will be ignored.", MAX_PARTICLE_SPEWERS);
+			if (spew_index < 0) {
+				Warning(LOCATION, "+Index in particle spewer out of range. It must be positive.");
 				spew_index = -1;
+			}
+			else if (spew_index >= static_cast<int>(wip->particle_spewers.size())) {
+				wip->particle_spewers.resize(spew_index + 1, particle::ParticleEffectHandle::invalid());
 			}
 		}
 		// check for remove flag
@@ -3309,24 +3848,13 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 			if (spew_index < 0) {
 				Warning(LOCATION, "+Index not specified or is out of range, can not remove spewer.");
 			} else { // restore defaults
-				wip->particle_spewers[spew_index].particle_spew_type = PSPEW_NONE;
-				wip->particle_spewers[spew_index].particle_spew_count = 1;
-				wip->particle_spewers[spew_index].particle_spew_time = 25;
-				wip->particle_spewers[spew_index].particle_spew_vel = 0.4f;
-				wip->particle_spewers[spew_index].particle_spew_radius = 2.0f;
-				wip->particle_spewers[spew_index].particle_spew_lifetime = 0.15f;
-				wip->particle_spewers[spew_index].particle_spew_scale = 0.8f;
-				wip->particle_spewers[spew_index].particle_spew_z_scale = 1.0f;
-				wip->particle_spewers[spew_index].particle_spew_rotation_rate = 10.0f;
-				wip->particle_spewers[spew_index].particle_spew_offset = vmd_zero_vector;
-				wip->particle_spewers[spew_index].particle_spew_velocity = vmd_zero_vector;
-				generic_anim_init(&wip->particle_spewers[spew_index].particle_spew_anim, NULL);
+				wip->particle_spewers[spew_index] = particle::ParticleEffectHandle::invalid();
 			}
 		} else { // were not removing the spewer
 			if (spew_index < 0) { // index us ether not used or is invalid, so figure out where to put things
 				//find a free slot in the pspew info array
-				for (size_t s = 0; s < MAX_PARTICLE_SPEWERS; s++) {
-					if (wip->particle_spewers[s].particle_spew_type == PSPEW_NONE) {
+				for (size_t s = 0; s < wip->particle_spewers.size(); s++) {
+					if (!wip->particle_spewers[s].isValid()) {
 						spew_index = (int)s;
 						break;
 					}
@@ -3334,86 +3862,130 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 			}
 			// no empty spot found, the modder tried to define too many spewers, or screwed up the xmts, or my code sucks
 			if ( spew_index < 0 ) {
-				Warning(LOCATION, "Too many particle spewers, max number of spewers is %i.", MAX_PARTICLE_SPEWERS);
-			} else { // we have a valid index, now parse the spewer already
+				spew_index = static_cast<int>(wip->particle_spewers.size());
+				wip->particle_spewers.emplace_back(particle::ParticleEffectHandle::invalid());
+			}
+
+			if (optional_string("+Effect:")) {
+				wip->particle_spewers[spew_index] = particle::util::parseEffect(wip->name);
+			}
+			else { // we have a valid index, now parse the spewer already
+				auto& pspew_buffer = pspew_legacy_parse_data_buffer[WEAPON_INFO_INDEX(wip)][spew_index];
+				if (pspew_buffer.particle_spew_type == PSPEW_NONE) {
+					//This must be an uninitialized effect, store defaults.
+					pspew_buffer.particle_spew_count = 1;
+					pspew_buffer.particle_spew_time = 25;
+					pspew_buffer.particle_spew_vel = 0.4f;
+					pspew_buffer.particle_spew_radius = 2.0f;
+					pspew_buffer.particle_spew_lifetime = 0.15f;
+					pspew_buffer.particle_spew_scale = 0.8f;
+					pspew_buffer.particle_spew_z_scale = 1.0f;
+					pspew_buffer.particle_spew_rotation_rate = 10.0f;
+					pspew_buffer.particle_spew_offset = vmd_zero_vector;
+					pspew_buffer.particle_spew_velocity = vmd_zero_vector;
+				}
+
 				if (optional_string("+Type:")) { // added type field for pspew types, 0 is the default for reverse compatability -nuke
 					char temp_pspew_type[NAME_LENGTH];
 					stuff_string(temp_pspew_type, F_NAME, NAME_LENGTH);
 
 					if (!stricmp(temp_pspew_type, NOX("DEFAULT"))) {
-						wip->particle_spewers[spew_index].particle_spew_type = PSPEW_DEFAULT;
+						pspew_buffer.particle_spew_type = PSPEW_DEFAULT;
 					} else if (!stricmp(temp_pspew_type, NOX("HELIX"))) {
-						wip->particle_spewers[spew_index].particle_spew_type = PSPEW_HELIX;
+						pspew_buffer.particle_spew_type = PSPEW_HELIX;
 					} else if (!stricmp(temp_pspew_type, NOX("SPARKLER"))) {	// new types can be added here
-						wip->particle_spewers[spew_index].particle_spew_type = PSPEW_SPARKLER;
+						pspew_buffer.particle_spew_type = PSPEW_SPARKLER;
 					} else if (!stricmp(temp_pspew_type, NOX("RING"))) {
-						wip->particle_spewers[spew_index].particle_spew_type = PSPEW_RING;
+						pspew_buffer.particle_spew_type = PSPEW_RING;
 					} else if (!stricmp(temp_pspew_type, NOX("PLUME"))) {
-						wip->particle_spewers[spew_index].particle_spew_type = PSPEW_PLUME;
+						pspew_buffer.particle_spew_type = PSPEW_PLUME;
 					} else {
-						wip->particle_spewers[spew_index].particle_spew_type = PSPEW_DEFAULT;
+						pspew_buffer.particle_spew_type = PSPEW_DEFAULT;
 					}
 				// for compatibility with existing tables that don't have a type tag
-				} else if (wip->particle_spewers[spew_index].particle_spew_type == PSPEW_NONE) { // make sure the omission of type wasn't to edit an existing entry
-					wip->particle_spewers[spew_index].particle_spew_type = PSPEW_DEFAULT;
+				} else if (pspew_buffer.particle_spew_type == PSPEW_NONE) { // make sure the omission of type wasn't to edit an existing entry
+					pspew_buffer.particle_spew_type = PSPEW_DEFAULT;
 				}
 
 				if (optional_string("+Count:")) {
-					stuff_int(&wip->particle_spewers[spew_index].particle_spew_count);
+					stuff_int(&pspew_buffer.particle_spew_count);
 				}
 
 				if (optional_string("+Time:")) {
-					stuff_int(&wip->particle_spewers[spew_index].particle_spew_time);
+					stuff_int(&pspew_buffer.particle_spew_time);
 				}
 
 				if (optional_string("+Vel:")) {
-					stuff_float(&wip->particle_spewers[spew_index].particle_spew_vel);
+					stuff_float(&pspew_buffer.particle_spew_vel);
 				}
 
 				if (optional_string("+Radius:")) {
-					stuff_float(&wip->particle_spewers[spew_index].particle_spew_radius);
+					stuff_float(&pspew_buffer.particle_spew_radius);
 				}
 
 				if (optional_string("+Life:")) {
-					stuff_float(&wip->particle_spewers[spew_index].particle_spew_lifetime);
+					stuff_float(&pspew_buffer.particle_spew_lifetime);
 				}
 
 				if (optional_string("+Scale:")) {
-					stuff_float(&wip->particle_spewers[spew_index].particle_spew_scale);
+					stuff_float(&pspew_buffer.particle_spew_scale);
 				}
 
 				if (optional_string("+Z Scale:")) {
-					stuff_float(&wip->particle_spewers[spew_index].particle_spew_z_scale);
+					stuff_float(&pspew_buffer.particle_spew_z_scale);
 				}
 
 				if (optional_string("+Rotation Rate:")) {
-					stuff_float(&wip->particle_spewers[spew_index].particle_spew_rotation_rate);
+					stuff_float(&pspew_buffer.particle_spew_rotation_rate);
 				}
 
 				if (optional_string("+Offset:")) {
-					stuff_vec3d(&wip->particle_spewers[spew_index].particle_spew_offset);
+					stuff_vec3d(&pspew_buffer.particle_spew_offset);
 				}
 
 				if (optional_string("+Initial Velocity:")) {
-					stuff_vec3d(&wip->particle_spewers[spew_index].particle_spew_velocity);
+					stuff_vec3d(&pspew_buffer.particle_spew_velocity);
 				}
 
 				if (optional_string("+Bitmap:")) {
-					stuff_string(fname, F_NAME, MAX_FILENAME_LEN);
-					generic_anim_init(&wip->particle_spewers[spew_index].particle_spew_anim, fname);
+					stuff_string(pspew_buffer.particle_spew_anim, F_NAME);
 				}
+
+				//if (wip->particle_spewers[spew_index].isValid()) {
+					//We had a previous particle effect set here, so we could clear it if we have too much overhead from memory waste.
+					//But as clearing a particle requires significant memory movement as we erase from a vector, don't for now.
+				//}
+
+				wip->particle_spewers[spew_index] = convertLegacyPspewBuffer(pspew_buffer, wip);
 			}
 		}	
 	}
 	// check to see if the pspew flag was enabled but no pspew tags were given, for compatability with retail tables
 	if (wip->wi_flags[Weapon::Info_Flags::Particle_spew]) {
 		bool nospew = true;
-		for (size_t s = 0; s < MAX_PARTICLE_SPEWERS; s++)
-			if (wip->particle_spewers[s].particle_spew_type != PSPEW_NONE) {
+		for (const auto& spewer : wip->particle_spewers) {
+			if (spewer.isValid()) {
 				nospew = false;
+				break;
 			}
+		}
 		if (nospew) { // set first spewer to default
-			wip->particle_spewers[0].particle_spew_type = PSPEW_DEFAULT;
+			if (wip->particle_spewers.empty()) {
+				wip->particle_spewers.emplace_back(particle::ParticleEffectHandle::invalid());
+			}
+			auto& pspew_buffer = pspew_legacy_parse_data_buffer[WEAPON_INFO_INDEX(wip)][0];
+			pspew_buffer.particle_spew_count = 1;
+			pspew_buffer.particle_spew_time = 25;
+			pspew_buffer.particle_spew_vel = 0.4f;
+			pspew_buffer.particle_spew_radius = 2.0f;
+			pspew_buffer.particle_spew_lifetime = 0.15f;
+			pspew_buffer.particle_spew_scale = 0.8f;
+			pspew_buffer.particle_spew_z_scale = 1.0f;
+			pspew_buffer.particle_spew_rotation_rate = 10.0f;
+			pspew_buffer.particle_spew_offset = vmd_zero_vector;
+			pspew_buffer.particle_spew_velocity = vmd_zero_vector;
+			pspew_buffer.particle_spew_type = PSPEW_DEFAULT;
+			wip->particle_spewers[0] = convertLegacyPspewBuffer(pspew_buffer, wip);
 		}
 	}
 
@@ -3434,7 +4006,7 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 			temp_data.ssm_entry = fname;
 			if (Delayed_SSM_data.find(wip->name) == Delayed_SSM_data.end())
 				Delayed_SSM_names.push_back(wip->name);
-			Delayed_SSM_data[wip->name] = temp_data;
+			Delayed_SSM_data[wip->name] = std::move(temp_data);
 		} else {
 			// We'll still want to validate the index later. -MageKing17
 			delayed_ssm_index_data temp_data;
@@ -3442,35 +4014,61 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 			temp_data.linenum = get_line_num();
 			if (Delayed_SSM_indices_data.find(wip->name) == Delayed_SSM_indices_data.end())
 				Delayed_SSM_indices.push_back(wip->name);
-			Delayed_SSM_indices_data[wip->name] = temp_data;
+			Delayed_SSM_indices_data[wip->name] = std::move(temp_data);
 		}
 	}// SSM index -Bobboau
 
 	if(optional_string("$FOF:")){
 		stuff_float(&wip->field_of_fire);
 
-		if(optional_string("+FOF Spread Rate:")){
+		bool max_required = false;
+		if (optional_string("+FOF Spread Rate:")) {
 			stuff_float(&wip->fof_spread_rate);
-			if(required_string("+FOF Reset Rate:")){
+			if (required_string("+FOF Reset Rate:")) {
 				stuff_float(&wip->fof_reset_rate);
 			}
+			max_required = true;
+		}
 
-			if(required_string("+Max FOF:")){
-				float max_fof;
-				stuff_float(&max_fof);
-				wip->max_fof_spread = max_fof - wip->field_of_fire;
+		if (optional_string("+Max FOF:")){
+			float max_fof;
+			stuff_float(&max_fof);
+			wip->max_fof_spread = max_fof - wip->field_of_fire;
 
-				if (wip->max_fof_spread <= 0.0f) {
-					Warning(LOCATION, "WARNING: +Max FOF must be at least as big as $FOF for '%s'! Defaulting to match $FOF, no spread will occur!", wip->name);
-					wip->max_fof_spread = 0.0f;
-				}
+			if (wip->max_fof_spread <= 0.0f) {
+				error_display(0, "+Max FOF must be at least as big as $FOF for '%s'! Defaulting to match $FOF, no spread will occur!", wip->name);
+				wip->max_fof_spread = 0.0f;
 			}
+		}
+
+		if (max_required && wip->max_fof_spread <= 0.0f) {
+			error_display(0, "+Max FOF for '%s' must be used if +FOF Spread Rate: is used! Disabling FOF spread instead...", wip->name);
+			wip->fof_spread_rate = 0.0f;
+			wip->fof_reset_rate = 0.0f;
+		}		
+	}
+
+	if(optional_string("$Firing Pattern:")) {
+		stuff_string(fname, F_NAME, NAME_LENGTH);
+		if (!stricmp(fname, "CYCLE FORWARD")) {
+			wip->firing_pattern = FiringPattern::CYCLE_FORWARD;
+		} else if (!stricmp(fname, "CYCLE REVERSE")) {
+			wip->firing_pattern = FiringPattern::CYCLE_REVERSE;
+		} else if (!stricmp(fname, "RANDOM EXHAUSTIVE")) {
+			wip->firing_pattern = FiringPattern::RANDOM_EXHAUSTIVE;
+		} else if (!stricmp(fname, "RANDOM NONREPEATING")) {
+			wip->firing_pattern = FiringPattern::RANDOM_NONREPEATING;
+		} else if (!stricmp(fname, "RANDOM REPEATING")) {
+			wip->firing_pattern = FiringPattern::RANDOM_REPEATING;
 		}
 	}
 
-
 	if( optional_string("$Shots:")){
 		stuff_int(&wip->shots);
+	}
+
+	if( optional_string("$Cycle Multishot:")){
+		stuff_int(&wip->cycle_multishot);
 	}
 
 	//Left in for compatibility
@@ -3526,13 +4124,20 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 
 	if (optional_string("$Weapon Hitpoints:")) {
 		stuff_int(&wip->weapon_hitpoints);
-	} else if (first_time && (wip->wi_flags[Weapon::Info_Flags::Turret_Interceptable, Weapon::Info_Flags::Fighter_Interceptable])) {
-		wip->weapon_hitpoints = 25;
+	} else if (first_time && (wip->wi_flags.any_of(Weapon::Info_Flags::Turret_Interceptable,Weapon::Info_Flags::Fighter_Interceptable,Weapon::Info_Flags::Mine))) {
+		wip->weapon_hitpoints = wip->is_mine() ? 50 : 25; // mines are tankier by default, like bombs
 	}
 
 	// making sure bombs get their hitpoints assigned
 	if ((wip->wi_flags[Weapon::Info_Flags::Bomb]) && (wip->weapon_hitpoints == 0)) {
 		wip->weapon_hitpoints = 50;
+	}
+
+	// mines with hitpoints are destructible, so let turrets and fighters intercept them
+	// (explicit "$Weapon Hitpoints: 0" leaves a mine indestructible and unflagged on purpose)
+	if (wip->is_mine() && wip->weapon_hitpoints > 0) {
+		wip->wi_flags.set(Weapon::Info_Flags::Turret_Interceptable);
+		wip->wi_flags.set(Weapon::Info_Flags::Fighter_Interceptable);
 	}
 
 	if (wip->weapon_hitpoints <= 0.0f && (wip->wi_flags[Weapon::Info_Flags::No_radius_doubling])) {
@@ -3718,6 +4323,27 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 		parse_string_map(wip->custom_data, "$end_custom_data", "+Val:");
 	}
 
+	if (optional_string("$Custom Strings")) {
+		while (optional_string("$Name:")) {
+			custom_string cs;
+
+			// The name of the string
+			stuff_string(cs.name, F_NAME);
+
+			// Arbitrary string value used for grouping strings together
+			required_string("+Value:");
+			stuff_string(cs.value, F_NAME);
+
+			// The string text itself
+			required_string("+String:");
+			stuff_string(cs.text, F_MULTITEXT);
+
+			wip->custom_strings.push_back(cs);
+		}
+
+		required_string("$end_custom_strings");
+	}
+
 	return w_id;
 }
 
@@ -3733,16 +4359,13 @@ void translate_spawn_types()
     {
         for (j = 0; j < Weapon_info[i].num_spawn_weapons_defined; j++)
         {
-            if ( (Weapon_info[i].spawn_info[j].spawn_wep_index > -1) && (Weapon_info[i].spawn_info[j].spawn_wep_index < Num_spawn_types) )
+            int spawn_type = Weapon_info[i].spawn_info[j].spawn_wep_index;
+            if ( Spawn_names.in_bounds(spawn_type) )
             {
-                int	spawn_type = Weapon_info[i].spawn_info[j].spawn_wep_index;
-
-                Assert( spawn_type < Num_spawn_types );
-
 				bool found_a_match = false;
                 for (k = 0; k < weapon_info_size(); k++)
                 {
-                    if ( !stricmp(Spawn_names[spawn_type], Weapon_info[k].name) ) 
+                    if ( !stricmp(Spawn_names[spawn_type].c_str(), Weapon_info[k].name) )
                     {
                         Weapon_info[i].spawn_info[j].spawn_wep_index = (short)k;
 
@@ -3755,7 +4378,7 @@ void translate_spawn_types()
                 }
 
 				if (!found_a_match) {
-					Warning(LOCATION, "Couldn't find spawn weapon %s for Weapon %s.\n", Spawn_names[spawn_type], Weapon_info[i].name);
+					Warning(LOCATION, "Couldn't find spawn weapon %s for Weapon %s.\n", Spawn_names[spawn_type].c_str(), Weapon_info[i].name);
 					Weapon_info[i].spawn_info[j].spawn_wep_index = -1;
 				}
             }
@@ -3855,20 +4478,22 @@ void parse_weaponstbl(const char *filename)
 void weapon_sort_by_type()
 {
 	weapon_info *lasers = NULL, *big_lasers = NULL, *beams = NULL, *missiles = NULL, *big_missiles = NULL, *child_primaries = NULL, *child_secondaries = NULL;
-	int num_lasers = 0, num_big_lasers = 0, num_beams = 0, num_missiles = 0, num_big_missiles = 0, num_child_primaries = 0, num_child_secondaries = 0;
-	int i, weapon_index;
+	unsigned int num_lasers = 0, num_big_lasers = 0, num_beams = 0, num_missiles = 0, num_big_missiles = 0, num_child_primaries = 0, num_child_secondaries = 0;
+	int weapon_index;
 
 	// get the initial count of each weapon type
-	for (i = 0; i < weapon_info_size(); i++) {
-		switch (Weapon_info[i].subtype)
+	for (const auto& wi : Weapon_info) {
+		switch (wi.subtype)
 		{
 			case WP_UNUSED:
 				continue;
 
 			case WP_LASER:
-				if (Weapon_info[i].wi_flags[Weapon::Info_Flags::Child])
+				if (wi.wi_flags[Weapon::Info_Flags::Beam])      // many beams are found in the laser section
+					num_beams++;
+				else if (wi.wi_flags[Weapon::Info_Flags::Child])
 					num_child_primaries++;
-				else if (Weapon_info[i].wi_flags[Weapon::Info_Flags::Big_only])
+				else if (wi.wi_flags[Weapon::Info_Flags::Big_only])
 					num_big_lasers++;
 				else
 					num_lasers++;
@@ -3879,9 +4504,9 @@ void weapon_sort_by_type()
 				break;
 
 			case WP_MISSILE:
-				if (Weapon_info[i].wi_flags[Weapon::Info_Flags::Child])
+				if (wi.wi_flags[Weapon::Info_Flags::Child])
 					num_child_secondaries++;
-				else if (Weapon_info[i].wi_flags[Weapon::Info_Flags::Big_only])
+				else if (wi.wi_flags[Weapon::Info_Flags::Big_only])
 					num_big_missiles++;
 				else
 					num_missiles++;
@@ -3896,73 +4521,68 @@ void weapon_sort_by_type()
 	// allocate the buckets
 	if (num_lasers) {
 		lasers = new weapon_info[num_lasers];
-		Verify( lasers != NULL );
 		num_lasers = 0;
 	}
 
 	if (num_big_lasers) {
 		big_lasers = new weapon_info[num_big_lasers];
-		Verify( big_lasers != NULL );
 		num_big_lasers = 0;
 	}
 
 	if (num_beams) {
 		beams = new weapon_info[num_beams];
-		Verify( beams != NULL );
 		num_beams = 0;
 	}
 
 	if (num_missiles) {
 		missiles = new weapon_info[num_missiles];
-		Verify( missiles != NULL );
 		num_missiles = 0;
 	}
 
 	if (num_big_missiles) {
 		big_missiles = new weapon_info[num_big_missiles];
-		Verify( big_missiles != NULL );
 		num_big_missiles = 0;
 	}
 
 	if (num_child_primaries) {
 		child_primaries = new weapon_info[num_child_primaries];
-		Verify( child_primaries != NULL );
 		num_child_primaries = 0;
 	}
 
 	if (num_child_secondaries) {
 		child_secondaries = new weapon_info[num_child_secondaries];
-		Verify( child_secondaries != NULL );
 		num_child_secondaries = 0;
 	}
 
 	// fill the buckets
-	for (i = 0; i < weapon_info_size(); i++) {
-		switch (Weapon_info[i].subtype)
+	for (auto& wi : Weapon_info) {
+		switch (wi.subtype)
 		{
 			case WP_UNUSED:
 				continue;
 
 			case WP_LASER:
-				if (Weapon_info[i].wi_flags[Weapon::Info_Flags::Child])
-					child_primaries[num_child_primaries++] = Weapon_info[i];
-				else if (Weapon_info[i].wi_flags[Weapon::Info_Flags::Big_only])
-					big_lasers[num_big_lasers++] = Weapon_info[i];
+				if (wi.wi_flags[Weapon::Info_Flags::Beam])      // many beams are found in the laser section
+					beams[num_beams++] = std::move(wi);
+				else if (wi.wi_flags[Weapon::Info_Flags::Child])
+					child_primaries[num_child_primaries++] = std::move(wi);
+				else if (wi.wi_flags[Weapon::Info_Flags::Big_only])
+					big_lasers[num_big_lasers++] = std::move(wi);
 				else
-					lasers[num_lasers++] = Weapon_info[i];
+					lasers[num_lasers++] = std::move(wi);
 				break;
 		
 			case WP_BEAM:
-				beams[num_beams++] = Weapon_info[i];
+				beams[num_beams++] = std::move(wi);
 				break;
 
 			case WP_MISSILE:
-				if (Weapon_info[i].wi_flags[Weapon::Info_Flags::Child])
-					child_secondaries[num_child_secondaries++] = Weapon_info[i];
-				else if (Weapon_info[i].wi_flags[Weapon::Info_Flags::Big_only])
-					big_missiles[num_big_missiles++] = Weapon_info[i];
+				if (wi.wi_flags[Weapon::Info_Flags::Child])
+					child_secondaries[num_child_secondaries++] = std::move(wi);
+				else if (wi.wi_flags[Weapon::Info_Flags::Big_only])
+					big_missiles[num_big_missiles++] = std::move(wi);
 				else
-					missiles[num_missiles++]=Weapon_info[i];
+					missiles[num_missiles++] = std::move(wi);
 				break;
 
 			default:
@@ -3973,29 +4593,29 @@ void weapon_sort_by_type()
 	weapon_index = 0;
 
 	// reorder the weapon_info structure according to our rules defined above
-	for (i = 0; i < num_lasers; i++, weapon_index++)
-		Weapon_info[weapon_index] = lasers[i];
+	for (size_t i = 0; i < num_lasers; i++, weapon_index++)
+		Weapon_info[weapon_index] = std::move(lasers[i]);
 
-	for (i = 0; i < num_big_lasers; i++, weapon_index++)
-		Weapon_info[weapon_index] = big_lasers[i];
+	for (size_t i = 0; i < num_big_lasers; i++, weapon_index++)
+		Weapon_info[weapon_index] = std::move(big_lasers[i]);
 
-	for (i = 0; i < num_beams; i++, weapon_index++)
-		Weapon_info[weapon_index] = beams[i];
+	for (size_t i = 0; i < num_beams; i++, weapon_index++)
+		Weapon_info[weapon_index] = std::move(beams[i]);
 
-	for (i = 0; i < num_child_primaries; i++, weapon_index++)
-		Weapon_info[weapon_index] = child_primaries[i];
+	for (size_t i = 0; i < num_child_primaries; i++, weapon_index++)
+		Weapon_info[weapon_index] = std::move(child_primaries[i]);
 
 	// designate start of secondary weapons so that we'll have the correct offset later on
 	First_secondary_index = weapon_index;
 
-	for (i = 0; i < num_missiles; i++, weapon_index++)
-		Weapon_info[weapon_index] = missiles[i];
+	for (size_t i = 0; i < num_missiles; i++, weapon_index++)
+		Weapon_info[weapon_index] = std::move(missiles[i]);
 
-	for (i = 0; i < num_big_missiles; i++, weapon_index++)
-		Weapon_info[weapon_index] = big_missiles[i];
+	for (size_t i = 0; i < num_big_missiles; i++, weapon_index++)
+		Weapon_info[weapon_index] = std::move(big_missiles[i]);
 
-	for (i = 0; i < num_child_secondaries; i++, weapon_index++)
-		Weapon_info[weapon_index] = child_secondaries[i];
+	for (size_t i = 0; i < num_child_secondaries; i++, weapon_index++)
+		Weapon_info[weapon_index] = std::move(child_secondaries[i]);
 
 
 	if (lasers)			delete [] lasers;
@@ -4102,12 +4722,6 @@ void weapon_release_bitmaps()
 		}
 
 		if (wip->wi_flags[Weapon::Info_Flags::Beam]) {
-			// particle animation
-			if (wip->b_info.beam_particle_ani.first_frame >= 0) {
-				bm_release(wip->b_info.beam_particle_ani.first_frame);
-				wip->b_info.beam_particle_ani.first_frame = -1;
-			}
-
 			// muzzle glow
 			if (wip->b_info.beam_glow.first_frame >= 0) {
 				bm_release(wip->b_info.beam_glow.first_frame);
@@ -4129,17 +4743,6 @@ void weapon_release_bitmaps()
 			if (wip->tr_info.texture.bitmap_id >= 0) {
 				bm_release(wip->tr_info.texture.bitmap_id);
 				wip->tr_info.texture.bitmap_id = -1;
-			}
-		}
-
-		if (wip->wi_flags[Weapon::Info_Flags::Particle_spew]) { // tweaked for multiple particle spews -nuke
-			for (size_t s = 0; s < MAX_PARTICLE_SPEWERS; s++)  { // just bitmaps that got loaded
-				if (wip->particle_spewers[s].particle_spew_type != PSPEW_NONE){
-					if (wip->particle_spewers[s].particle_spew_anim.first_frame >= 0) {
-						bm_release(wip->particle_spewers[s].particle_spew_anim.first_frame);
-						wip->particle_spewers[s].particle_spew_anim.first_frame = -1;
-					}
-				}
 			}
 		}
 
@@ -4232,10 +4835,6 @@ void weapon_load_bitmaps(int weapon_index)
 	}
 
 	if (wip->wi_flags[Weapon::Info_Flags::Beam]) {
-		// particle animation
-		if ( (wip->b_info.beam_particle_ani.first_frame < 0) && strlen(wip->b_info.beam_particle_ani.filename) )
-			generic_anim_load(&wip->b_info.beam_particle_ani);
-
 		// muzzle glow
 		if ( (wip->b_info.beam_glow.first_frame < 0) && strlen(wip->b_info.beam_glow.filename) ) {
 			if ( generic_anim_load(&wip->b_info.beam_glow) ) {
@@ -4278,30 +4877,6 @@ void weapon_load_bitmaps(int weapon_index)
 
 		if (wip->tr_info.texture.bitmap_id == -1) {
 			Warning(LOCATION, "Trail bitmap %s could not be loaded. Trail will not be rendered.", wip->tr_info.texture.filename);
-		}
-	}
-
-	//WMC - Don't try to load an anim if no anim is specified, Mmkay?
-	if (wip->wi_flags[Weapon::Info_Flags::Particle_spew]) {
-		for (size_t s = 0; s < MAX_PARTICLE_SPEWERS; s++) {	// looperfied for multiple pspewers -nuke
-			if (wip->particle_spewers[s].particle_spew_type != PSPEW_NONE){
-
-				if ((wip->particle_spewers[s].particle_spew_anim.first_frame < 0) 
-					&& (wip->particle_spewers[s].particle_spew_anim.filename[0] != '\0') ) {
-
-					wip->particle_spewers[s].particle_spew_anim.first_frame = bm_load(wip->particle_spewers[s].particle_spew_anim.filename);
-
-					if (wip->particle_spewers[s].particle_spew_anim.first_frame >= 0) {
-						wip->particle_spewers[s].particle_spew_anim.num_frames = 1;
-						wip->particle_spewers[s].particle_spew_anim.total_time = 1;
-					}
-					// fall back to an animated type
-					else if ( generic_anim_load(&wip->particle_spewers[s].particle_spew_anim) ) {
-						mprintf(("Could not find a usable particle spew bitmap for '%s'!\n", wip->name));
-						Warning(LOCATION, "Could not find a usable particle spew bitmap (%s) for weapon '%s'!\n", wip->particle_spewers[s].particle_spew_anim.filename, wip->name);
-					}
-				}
-			}
 		}
 	}
 
@@ -4376,7 +4951,7 @@ void weapon_generate_indexes_for_substitution() {
 		}
 
 		if (wip->failure_rate > 0.0f) {
-			if (VALID_FNAME(wip->failure_sub_name)) {
+			if (VALID_FNAME(wip->failure_sub_name.c_str())) {
 				wip->failure_sub = weapon_info_lookup(wip->failure_sub_name.c_str());
 
 				if (wip->failure_sub == -1) { // invalid sub weapon
@@ -4525,26 +5100,48 @@ void weapon_do_post_parse()
 		}
 	}
 
+	pspew_legacy_parse_data_buffer.clear();
+	if (pspew_do_warning) {
+		Warning(LOCATION, "At least one legacy PSPEW was requested with a spawn frequency of over 60FPS. See the log for details.");
+	}
+
 	// translate all spawn type weapons to referrnce the appropriate spawned weapon entry
 	translate_spawn_types();
 }
 
-void weapon_expl_info_init()
+// Called after ship_init() to resolve proximity ship type/class names into indices.
+void weapon_post_ship_init()
 {
-	int i;
+	const int num_weapons = static_cast<int>(Weapon_info.size());
 
-	parse_weapon_expl_tbl("weapon_expl.tbl");
-
-	// check for, and load, modular tables
-	parse_modular_table(NOX("*-wxp.tbm"), parse_weapon_expl_tbl);
-
-	// we've got our list so pass it off for final checking and loading
-	for (i = 0; i < (int)LOD_checker.size(); i++) {
-		Weapon_explosions.Load( LOD_checker[i].filename, LOD_checker[i].num_lods );
+	for (const auto& entry : Pending_proximity_type_names) {
+		const int wi_index = entry.first;
+		Assertion(wi_index >= 0 && wi_index < num_weapons, "Pending proximity type entry has out-of-range weapon_info index %d (num_weapons=%d).", wi_index, num_weapons);
+		weapon_info& wip = Weapon_info[wi_index];
+		for (const SCP_string& type_name : entry.second) {
+			int idx = ship_type_name_lookup(type_name.c_str());
+			if (idx < 0)
+				Warning(LOCATION, "Weapon '%s': +Proximity Type entry '%s' not found.\n", wip.name, type_name.c_str());
+			else
+				wip.proximity_type.push_back(idx);
+		}
 	}
 
-	// done
-	LOD_checker.clear();
+	for (const auto& entry : Pending_proximity_class_names) {
+		const int wi_index = entry.first;
+		Assertion(wi_index >= 0 && wi_index < num_weapons, "Pending proximity class entry has out-of-range weapon_info index %d (num_weapons=%d).", wi_index, num_weapons);
+		weapon_info& wip = Weapon_info[wi_index];
+		for (const SCP_string& class_name : entry.second) {
+			int idx = ship_info_lookup(class_name.c_str());
+			if (idx < 0)
+				Warning(LOCATION, "Weapon '%s': +Proximity Class entry '%s' not found.\n", wip.name, class_name.c_str());
+			else
+				wip.proximity_class.push_back(idx);
+		}
+	}
+
+	Pending_proximity_type_names.clear();
+	Pending_proximity_class_names.clear();
 }
 
 /**
@@ -4553,10 +5150,10 @@ void weapon_expl_info_init()
 void weapon_init()
 {
 	if ( !Weapons_inited ) {
-		//Init weapon explosion info
-		weapon_expl_info_init();
-
-		Num_spawn_types = 0;
+		Spawn_names.clear();
+		Pending_proximity_type_names.clear();
+		Pending_proximity_class_names.clear();
+		Default_cmeasure_name[0] = '\0';
 
 		// parse weapons.tbl
 		Removed_weapons.clear();
@@ -4581,22 +5178,15 @@ void weapon_init()
 
 
 /**
- * Call from game_shutdown() only!!
+ * Frees the weapon tables
  */
 void weapon_close()
 {
 	int i;
 
 	for (i = 0; i < weapon_info_size(); i++) {
-		if (Weapon_info[i].desc) {
-			vm_free(Weapon_info[i].desc);
-			Weapon_info[i].desc = NULL;
-		}
-
-		if (Weapon_info[i].tech_desc) {
-			vm_free(Weapon_info[i].tech_desc);
-			Weapon_info[i].tech_desc = NULL;
-		}
+		Weapon_info[i].desc.clear();
+		Weapon_info[i].tech_desc.clear();
 	}
 
 	if (used_weapons != NULL) {
@@ -4604,17 +5194,9 @@ void weapon_close()
 		used_weapons = NULL;
 	}
 
-	if (Spawn_names != NULL) {
-		for (i=0; i<Num_spawn_types; i++) {
-			if (Spawn_names[i] != NULL) {
-				vm_free(Spawn_names[i]);
-				Spawn_names[i] = NULL;
-			}
-		}
+	Spawn_names.clear();
 
-		vm_free(Spawn_names);
-		Spawn_names = NULL;
-	}
+	Weapons_inited = false;
 }
 
 /**
@@ -4647,7 +5229,8 @@ void weapon_level_init()
 					case LockRestrictionType::CLASS: idx = ship_info_lookup(name); break;
 					case LockRestrictionType::SPECIES: idx = species_info_lookup(name); break;
 					case LockRestrictionType::IFF: idx = iff_lookup(name); break;
-					default: Assertion(false, "Unknown multi lock restriction type %d", (int)pair.first);
+					default:
+						UNREACHABLE("Unknown multi lock restriction type %d", static_cast<int>(pair.first));
 						idx = -1;
 				}
 				if ( idx >= 0 ) {
@@ -4680,9 +5263,6 @@ void weapon_level_init()
 
 MONITOR( NumWeaponsRend )
 
-const float weapon_glow_scale_f = 2.3f;
-const float weapon_glow_scale_r = 2.3f;
-const float weapon_glow_scale_l = 1.5f;
 const float weapon_glow_alpha = 0.85f;
 
 void weapon_delete(object *obj)
@@ -4705,8 +5285,12 @@ void weapon_delete(object *obj)
 
 	Assert(wp->weapon_info_index >= 0);
 	wp->weapon_info_index = -1;
+
 	if (wp->swarm_info_ptr != nullptr)
 		wp->swarm_info_ptr.reset();
+
+	if (wp->homing_cache_ptr != nullptr)
+		wp->homing_cache_ptr.reset();
 
 	if(wp->cscrew_index >= 0) {
 		cscrew_delete(wp->cscrew_index);
@@ -4726,8 +5310,10 @@ void weapon_delete(object *obj)
 	if (wp->hud_in_flight_snd_sig.isValid() && snd_is_playing(wp->hud_in_flight_snd_sig))
 		snd_stop(wp->hud_in_flight_snd_sig);
 
-	if (wp->model_instance_num >= 0)
+	if (wp->model_instance_num >= 0) {
 		model_delete_instance(wp->model_instance_num);
+		wp->model_instance_num = -1;
+	}
 
 	if (wp->cmeasure_ignore_list != nullptr) {
 		delete wp->cmeasure_ignore_list;
@@ -4876,7 +5462,7 @@ void find_homing_object(object *weapon_objp, int num)
 
 					// Goober5000: if missiles can't home on sensor-ghosted ships,
 					// they definitely shouldn't home on stealth ships
-					if ( sp->flags[Ship::Ship_Flags::Stealth] && (The_mission.ai_profile->flags[AI::Profile_Flags::Fix_heat_seeker_stealth_bug]) ) {
+					if ( sp->flags[Ship::Ship_Flags::Stealth] && (The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_heat_seeker_stealth_bug]) ) {
 						continue;
 					}
 
@@ -4894,14 +5480,14 @@ void find_homing_object(object *weapon_objp, int num)
 					//	For co-op, it's probably also OK.
 					if (!( Game_mode & GM_MULTIPLAYER ) && objp == Player_obj) {
 						int	num_homers = compute_num_homing_objects(objp);
-						if (The_mission.ai_profile->max_allowed_player_homers[Game_skill_level] < num_homers)
+						if (The_mission.ai_profile()->max_allowed_player_homers[Game_skill_level] < num_homers)
 							continue;
 					}
 				}
                 else if (objp->type == OBJ_WEAPON)
 				{
                     //don't attempt to home on weapons if the weapon is a huge weapon or is a javelin homing weapon.
-                    if (wip->wi_flags[Weapon::Info_Flags::Huge, Weapon::Info_Flags::Homing_javelin])
+					if (wip->wi_flags.any_of(Weapon::Info_Flags::Huge,Weapon::Info_Flags::Homing_javelin))
                         continue;
                     
                     //don't look for local ssms that are gone for the time being
@@ -5091,7 +5677,7 @@ bool aspect_should_lose_target(weapon* wp)
 			if (target_info->wi_flags[Weapon::Info_Flags::Cmeasure])
 			{
 				// Check if we can home on this countermeasure
-				bool home_on_cmeasure = The_mission.ai_profile->flags[AI::Profile_Flags::Aspect_lock_countermeasure]
+				bool home_on_cmeasure = The_mission.ai_profile()->flags[AI::Profile_Flags::Aspect_lock_countermeasure]
 					|| target_info->wi_flags[Weapon::Info_Flags::Cmeasure_aspect_home_on];
 
 				if (!home_on_cmeasure)
@@ -5135,10 +5721,17 @@ void weapon_home(object *obj, int num, float frame_time)
 	else
 		max_speed=wip->max_speed;
 
+	bool fs1_behavior = The_mission.ai_profile()->flags[AI::Profile_Flags::Freespace_1_missile_behavior] || wip->wi_flags[Weapon::Info_Flags::Freespace_1_missile_behavior];
+
+	float free_flight_time = wip->free_flight_time / 2.0f;
+	if (fs1_behavior) {
+		free_flight_time = wip->free_flight_time;
+	}
+
 	//	If not [free-flight-time] gone by, don't home yet.
 	// Goober5000 - this has been fixed back to more closely follow the original logic.  Remember, the retail code
-	// had 0.5 second of free flight time, the first half of which was spent ramping up to full speed.
-	if ((hobjp == &obj_used_list) || ( f2fl(Missiontime - wp->creation_time) < (wip->free_flight_time / 2) )) {
+	// had 0.5 second of free flight time, the first half of which was spent ramping up to full speed. (wip->free_flight_time / 2.0f in the above)
+	if ((hobjp == &obj_used_list) || ( f2fl(Missiontime - wp->creation_time) < free_flight_time)) {
 		if (f2fl(Missiontime - wp->creation_time) > wip->free_flight_time) {
 			// If this is a heat seeking homing missile and [free-flight-time] has elapsed since firing
 			// and we don't have a target (else we wouldn't be inside the IF), find a new target.
@@ -5217,8 +5810,21 @@ void weapon_home(object *obj, int num, float frame_time)
 	if (wp->homing_subsys != NULL) {
 		if (wp->homing_subsys->flags[Ship::Subsystem_Flags::Missiles_ignore_if_dead]) {
 			if ((wp->homing_subsys->max_hits > 0) && (wp->homing_subsys->current_hits <= 0)) {
-				wp->homing_object = &obj_used_list;
-				return;
+				if (The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_ignore_if_dead_flag]) {
+					// fixed way: clear dead subsys so the missile picks a hull attack point 
+					// or, for Javelins, re-acquire another engine
+					wp->homing_subsys = nullptr;
+					if (wip->wi_flags[Weapon::Info_Flags::Homing_javelin] && hobjp->type == OBJ_SHIP) {
+						int sindex = ship_get_by_signature(wp->target_sig);
+						if (sindex >= 0) {
+							wp->homing_subsys = ship_get_closest_subsys_in_sight(&Ships[sindex], SUBSYSTEM_ENGINE, &obj->pos);
+						}
+					}
+				} else {
+					// old way: resulted in weapon not homing
+					wp->homing_object = &obj_used_list;
+					return;
+				}
 			}
 		}
 	}
@@ -5274,7 +5880,7 @@ void weapon_home(object *obj, int num, float frame_time)
 	{
 		weapon_info* hobj_infop = &Weapon_info[Weapons[hobjp->instance].weapon_info_index];
 
-		bool home_on_cmeasure = The_mission.ai_profile->flags[AI::Profile_Flags::Aspect_lock_countermeasure]
+		bool home_on_cmeasure = The_mission.ai_profile()->flags[AI::Profile_Flags::Aspect_lock_countermeasure]
 			|| hobj_infop->wi_flags[Weapon::Info_Flags::Cmeasure_aspect_home_on];
 
 		// don't home on countermeasures or non-bombs, that's handled elsewhere
@@ -5314,7 +5920,7 @@ void weapon_home(object *obj, int num, float frame_time)
 			// add this missile to nearest_locked_object if its the closest
 			// with the flag, only do it if its also mostly pointed at its target
 			if (((aip->nearest_locked_object == -1) || (dist < aip->nearest_locked_distance)) && 
-				(!(The_mission.ai_profile->flags[AI::Profile_Flags::Improved_missile_avoidance]) || vm_vec_dot(&target_vector, &obj->orient.vec.fvec) > 0.5f)) {
+				(!(The_mission.ai_profile()->flags[AI::Profile_Flags::Improved_missile_avoidance]) || vm_vec_dot(&target_vector, &obj->orient.vec.fvec) > 0.5f)) {
 				aip->nearest_locked_object = OBJ_INDEX(obj);
 				aip->nearest_locked_distance = dist;
 			}
@@ -5453,25 +6059,24 @@ void weapon_home(object *obj, int num, float frame_time)
             (wp->homing_object->type == OBJ_SHIP) && 
             (wip->subtype != WP_LASER))				
         {
-			if (Fixed_missile_detonation)
+			// by default, we just detonate the missile immediately
+			wp->lifeleft = 0.001f;
+
+			// try to be smart about this... if we are homing on a subsystem, give the missile enough time to reach the other side of it
+			if (Fixed_missile_detonation && wp->homing_subsys)
 			{
-				// try to be smart about this... if we have a submodel, and it's not destroyed, give the missile enough time to reach the other side of it
-				if (wp->homing_subsys && wp->homing_subsys->submodel_instance_1 && !wp->homing_subsys->submodel_instance_1->blown_off)
+				// if we have a submodel, use the submodel radius
+				if (wp->homing_subsys->system_info->subobj_num >= 0)
 				{
 					auto pm = model_get(Ship_info[Ships[wp->homing_object->instance].ship_info_index].model_num);
 					auto sm = &pm->submodel[wp->homing_subsys->system_info->subobj_num];
 					wp->lifeleft = sm->rad / obj->phys_info.speed;
 				}
-				// otherwise detonate the missile immediately
+				// otherwise use the subsystem radius
 				else
 				{
-					wp->lifeleft = 0.001f;
+					wp->lifeleft = wp->homing_subsys->system_info->radius / obj->phys_info.speed;
 				}
-			}
-			else
-			{
-				// retail just detonates the missile immediately
-				wp->lifeleft = 0.001f;
 			}
 
 			// this flag is needed so we don't prolong the missile's life by repeatedly detonating it
@@ -5481,13 +6086,17 @@ void weapon_home(object *obj, int num, float frame_time)
 			return;
         }
 
-		//	Only lead target if more than one second away.  Otherwise can miss target.  I think this
-		//	is what's causing Harbingers to miss the super destroyer. -- MK, 4/15/98
-		if ((old_dot > 0.1f) && (time_to_target > 0.1f)) {
-			if (wip->wi_flags[Weapon::Info_Flags::Variable_lead_homing]) {
-				vm_vec_scale_add2(&target_pos, &hobjp->phys_info.vel, (0.33f * wip->target_lead_scaler * MIN(time_to_target, 6.0f)));
-			} else if (wip->is_locked_homing()) {
-				vm_vec_scale_add2(&target_pos, &hobjp->phys_info.vel, MIN(time_to_target, 2.0f));
+		float pure_pursuit_time = fs1_behavior ? 1.0f : 0.1f;
+		if ((old_dot > 0.1f)) {
+			if ((time_to_target > pure_pursuit_time)) {
+				if (wip->wi_flags[Weapon::Info_Flags::Variable_lead_homing]) {
+					vm_vec_scale_add2(&target_pos, &hobjp->phys_info.vel, (0.33f * wip->target_lead_scaler * MIN(time_to_target, 6.0f)));
+				}
+				else if (wip->is_locked_homing()) {
+					vm_vec_scale_add2(&target_pos, &hobjp->phys_info.vel, MIN(time_to_target, 2.0f));
+				} 
+			} else if (fs1_behavior) {
+				vm_vec_scale_add2(&target_pos, &hobjp->phys_info.vel, MIN(time_to_target, 2.0f) * -1.0f);
 			}
 		}
 
@@ -5512,9 +6121,16 @@ void weapon_home(object *obj, int num, float frame_time)
 		//	at max speed, else move slower based on how far from ahead.
 		//	Asteroth - but not for homing primaries
 		if (old_dot < 0.90f && wip->subtype != WP_LASER) {
-			obj->phys_info.speed = MAX(0.2f, old_dot* (float) fabs(old_dot));
-			if (obj->phys_info.speed < max_speed*0.75f)
-				obj->phys_info.speed = max_speed*0.75f;
+			if (fs1_behavior) {
+				obj->phys_info.speed = max_speed * MAX(0.2f, fabsf(old_dot));
+				if (obj->phys_info.speed < max_speed * 0.25f)
+					obj->phys_info.speed = max_speed * 0.25f;
+			}
+			else {
+				obj->phys_info.speed = MAX(0.2f, old_dot * fabsf(old_dot));
+				if (obj->phys_info.speed < max_speed * 0.75f)
+					obj->phys_info.speed = max_speed * 0.75f;
+			}
 		} else
 			obj->phys_info.speed = max_speed;
 
@@ -5535,8 +6151,8 @@ void weapon_home(object *obj, int num, float frame_time)
 		vm_vec_copy_scale( &obj->phys_info.desired_vel, &obj->orient.vec.fvec, obj->phys_info.speed);
 
 		vec3d turnrate_mod = vm_vec_new(1.0f, 1.0f, 1.0f);
-		if (wip->turn_rate_curve_idx >= 0)
-			turnrate_mod *= Curves[wip->turn_rate_curve_idx].GetValue(time_alive / wip->lifetime);
+
+		turnrate_mod *= wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::TURN_RATE_MULT, *wp, &wp->modular_curves_instance);
 
 		// turn the missile towards the target only if non-swarm.  Homing swarm missiles choose
 		// a different vector to turn towards, this is done in swarm_update_direction().
@@ -5545,7 +6161,13 @@ void weapon_home(object *obj, int num, float frame_time)
 			vel = vm_vec_mag(&obj->phys_info.desired_vel);
 
 			vm_vec_copy_scale(&obj->phys_info.desired_vel, &obj->orient.vec.fvec, vel);
+		}
 
+		// (likely) fs1 code to early detonate if still nearby the target but not pointing at it
+		if (fs1_behavior && (old_dot < 0.0f) && (dist_to_target < 50.0f)) {
+			if (wp->lifeleft > 0.01f)
+				wp->lifeleft = 0.01f;
+			wp->weapon_flags.set(Weapon::Weapon_Flags::Begun_detonation);
 		}
 	}
 }
@@ -5633,27 +6255,202 @@ void weapon_process_pre( object *obj, float  frame_time)
 	//WMC - Originally flak_maybe_detonate, moved here.
 	if(wp->det_range > 0.0f)
 	{
-		vec3d temp;
-		vm_vec_sub(&temp, &obj->pos, &wp->start_pos);
-		if(vm_vec_mag(&temp) >= wp->det_range){
+		if (vm_vec_dist_squared(&obj->pos, &wp->start_pos) >= wp->det_range * wp->det_range) {
 			weapon_detonate(obj);		
 		}
 	}
 
+	float det_radius_adjusted = wip->det_radius;
+
 	//WMC - Maybe detonate weapon anyway!
-	if(wip->det_radius > 0.0f)
+	if(det_radius_adjusted > 0.0f)
 	{
+		det_radius_adjusted *= wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::DET_RADIUS_MULT, *wp, &wp->modular_curves_instance);
+
+		det_radius_adjusted = MAX(det_radius_adjusted, 0.f);
+
 		if((weapon_has_homing_object(wp)) && (wp->homing_object->type != 0))
 		{
-			if(!IS_VEC_NULL(&wp->homing_pos) && vm_vec_dist(&wp->homing_pos, &obj->pos) <= wip->det_radius)
+			if(!IS_VEC_NULL(&wp->homing_pos) && vm_vec_dist_squared(&wp->homing_pos, &obj->pos) <= det_radius_adjusted * det_radius_adjusted)
 			{
 				weapon_detonate(obj);
 			}
 		} else if(wp->target_num > -1)
 		{
-			if(vm_vec_dist(&obj->pos, &Objects[wp->target_num].pos) <= wip->det_radius)
+			if(vm_vec_dist_squared(&obj->pos, &Objects[wp->target_num].pos) <= det_radius_adjusted * det_radius_adjusted)
 			{
 				weapon_detonate(obj);
+			}
+		}
+	}
+
+	// Mine chase/cooldown lifecycle: handle every frame for any mine, independent of proximity_radius
+	// (which can theoretically be cleared at runtime). The proximity scan itself is gated on
+	// proximity_radius > 0 below, so future non-mine weapons can opt into proximity detonation
+	// without inheriting the mine-specific chase state machine.
+	if (wip->is_mine()) {
+		// Chase timeout: check whether an active chase has expired
+		if (wp->mine_chase_expires.isFinite() && timestamp_elapsed(wp->mine_chase_expires)) {
+			if (wip->mine_detonates_on_chase_timeout) {
+				weapon_detonate(obj);
+				return;
+			}
+			// Give up: return to stationary at current position. State restored to "pre-chase"
+			// so the mine reappears on radar/sensors and is targetable as before.
+			// TODO: rather than insta-stopping, dampen velocity to a halt over a few frames for a smoother look.
+			vm_vec_zero(&obj->phys_info.vel);
+			vm_vec_zero(&obj->phys_info.desired_vel);
+			obj->phys_info.speed = 0.0f;
+			wp->weapon_max_vel = 0.0f;
+			wp->homing_object = &obj_used_list;
+			wp->target_num    = -1;
+			wp->target_sig    = -1;
+			wp->mine_chase_expires = TIMESTAMP::invalid();
+			if (wip->mine_chase_cooldown > 0.0f)
+				wp->mine_chase_cooldown_expires = _timestamp(fl2i(wip->mine_chase_cooldown * 1000.0f));
+			else
+				wp->mine_chase_cooldown_expires = TIMESTAMP::invalid();
+		}
+
+		// Cooldown lapsed - clear it so the field stays clean
+		if (wp->mine_chase_cooldown_expires.isFinite() && timestamp_elapsed(wp->mine_chase_cooldown_expires))
+			wp->mine_chase_cooldown_expires = TIMESTAMP::invalid();
+	}
+
+	// Proximity detonation: scan nearby ships and detonate if a qualifying one is within range.
+	// Gated on proximity_radius (not is_mine()) so future non-mine weapon types can use this path.
+	if (wip->proximity_radius > 0.0f) {
+		// Skip if mine is actively chasing
+		bool chasing = wp->mine_chase_expires.isFinite() && !timestamp_elapsed(wp->mine_chase_expires);
+		bool cooling_down = wp->mine_chase_cooldown_expires.isFinite();
+
+		// Arming gate: reuse the standard $Arm time: field - a proximity weapon won't trigger
+		// until this many fix-seconds after creation. weapon_armed() also enforces this for
+		// direct collisions; checking here additionally suppresses proximity triggers.
+		bool armed = !chasing && !cooling_down && (Missiontime - wp->creation_time) >= wip->arm_time;
+
+		// Roll detonate chance once per ~62ms time bucket (Missiontime >> 12)
+		// Within a bucket the result is sticky across frames and across all candidate ships.
+		// Deterministic in multiplayer because Missiontime is lockstep-synced; the multiplicative
+		// hash gives per-weapon variation that XOR alone couldn't (net_signature is 16-bit).
+		bool roll_passed = true;
+		if (armed && wip->proximity_detonate_chance < 1.0f) {
+			uint32_t roll_seed = (obj->net_signature * 2654435761u) ^ static_cast<uint32_t>(Missiontime >> 12);
+			roll_passed = (static_randf(static_cast<int>(roll_seed & 0x7FFFFFFFu)) < wip->proximity_detonate_chance);
+		}
+
+		if (armed && roll_passed) {
+			float base_prox = wip->proximity_radius;
+
+			for (const auto *sop : list_range(&Ship_obj_list)) {
+				object *check_obj = &Objects[sop->objnum];
+				if (check_obj->flags[Object::Object_Flags::Should_be_dead])
+					continue;
+
+				const ship *sp = &Ships[check_obj->instance];
+
+				// Dying or departing ships are no longer valid proximity targets
+				if (sp->flags[Ship::Ship_Flags::Dying]
+					|| sp->flags[Ship::Ship_Flags::Depart_warp])
+					continue;
+
+				// Protected ships are immune to mine proximity detonation
+				if (check_obj->flags[Object::Object_Flags::Protected])
+					continue;
+
+				// Stealth ships may have a reduced proximity trigger radius
+				float effective_prox = base_prox;
+				if (wip->proximity_stealth_multiplier < 1.0f &&
+				    sp->flags[Ship::Ship_Flags::Stealth]) {
+					effective_prox *= wip->proximity_stealth_multiplier;
+				}
+
+				// Distance check (cheap rejection)
+				if (vm_vec_dist_squared(&obj->pos, &check_obj->pos) > effective_prox * effective_prox)
+					continue;
+
+				// Apply filters: AND across categories, OR within each category. Empty category = pass all.
+				const ship_info* sip = &Ship_info[sp->ship_info_index];
+
+				if (!wip->proximity_iff.empty()) {
+					bool matched = false;
+					for (int iff_idx : wip->proximity_iff) {
+						if (sp->team == iff_idx) { matched = true; break; }
+					}
+					if (!matched) continue;
+				}
+
+				if (!wip->proximity_species.empty()) {
+					bool matched = false;
+					for (int spec_idx : wip->proximity_species) {
+						if (sip->species == spec_idx) { matched = true; break; }
+					}
+					if (!matched) continue;
+				}
+
+				if (!wip->proximity_type.empty()) {
+					bool matched = false;
+					for (int type_idx : wip->proximity_type) {
+						if (sip->class_type == type_idx) { matched = true; break; }
+					}
+					if (!matched) continue;
+				}
+
+				if (!wip->proximity_class.empty()) {
+					bool matched = false;
+					for (int class_idx : wip->proximity_class) {
+						if (sp->ship_info_index == class_idx) { matched = true; break; }
+					}
+					if (!matched) continue;
+				}
+
+				// Launcher-relative relation filter. Categories are mutually exclusive and exhaustive:
+				// friendly = same team; hostile = launcher attacks target; neutral = everything else.
+				if (wip->proximity_relation_mask != 0) {
+					bool is_friendly = (wp->team == sp->team);
+					bool is_hostile  = !is_friendly && iff_x_attacks_y(wp->team, sp->team);
+					bool is_neutral  = !is_friendly && !is_hostile;
+					bool matched =
+						((wip->proximity_relation_mask & Weapon::Proximity::Relation_Hostile)  && is_hostile) ||
+						((wip->proximity_relation_mask & Weapon::Proximity::Relation_Friendly) && is_friendly) ||
+						((wip->proximity_relation_mask & Weapon::Proximity::Relation_Neutral)  && is_neutral);
+					if (!matched) continue;
+				}
+
+				// A ship passed all proximity checks. Fire the overridable trigger hook before the weapon reacts
+				if (scripting::hooks::OnWeaponProximityTriggered->isActive()) {
+					auto proxParamList = scripting::hook_param_list(
+						scripting::hook_param("Weapon",   'o', obj),
+						scripting::hook_param("Ship",     'o', check_obj),
+						scripting::hook_param("Position", 'o', scripting::api::l_Vector.Set(obj->pos))
+					);
+					scripting::hooks::WeaponProximityTriggeredConditions proxConds{ wp, sp };
+					bool overridden = scripting::hooks::OnWeaponProximityTriggered->isOverride(proxConds, proxParamList);
+					scripting::hooks::OnWeaponProximityTriggered->run(proxConds, proxParamList);
+					if (overridden)
+						return;
+				}
+
+				// Set the triggering ship as the homing object and target. Both fields
+				// must be set: homing_object is used by weapon_has_homing_object(),
+				// and target_num is what weapon_set_tracking_info() actually receives.
+				wp->homing_object = check_obj;
+				wp->target_num    = OBJ_INDEX(check_obj);
+
+				if (wip->mine_chase_duration > 0.0f) {
+					// Chase mode: become a guided missile for the configured duration.
+					// Contact with the ship (handled by normal weapon collision) causes detonation.
+					// NOTE: chase reuses the existing homing-missile movement code, so the weapon must
+					// have a homing flag (Homing_aspect/Homing_heat/Homing_javelin) set in its table for
+					// it to actually move. A mine with mine_chase_duration > 0 but no homing flag will
+					// sit still until the chase timer expires - by design.
+					wp->mine_chase_expires = _timestamp(fl2i(wip->mine_chase_duration * 1000.0f));
+					wp->weapon_max_vel = wip->max_speed;
+				} else {
+					// Immediate detonation mode.
+					weapon_detonate(obj);
+				}
+				return;
 			}
 		}
 	}
@@ -5737,14 +6534,22 @@ static void weapon_set_state(weapon_info* wip, weapon* wp, WeaponState state)
 	if ((map_entry != wip->state_effects.end()) && map_entry->second.isValid())
 	{
 		auto source = particle::ParticleManager::get()->createSource(map_entry->second);
-
-		object* objp = &Objects[wp->objnum];
-		source.moveToObject(objp, &vmd_zero_vector);
-		source.setWeaponState(wp->weapon_state);
-		source.setVelocity(&objp->phys_info.vel);
-
-		source.finish();
+		source->setHost(std::make_unique<EffectHostObject>(&Objects[wp->objnum], vmd_zero_vector));
+		source->finishCreation();
 	}
+
+	if (wip->wi_flags[Weapon::Info_Flags::Particle_spew]) {
+		for (const auto& effect : wip->particle_spewers) {
+			if (!effect.isValid())
+				continue;
+
+			auto source = particle::ParticleManager::get()->createSource(effect);
+			auto host = std::make_unique<EffectHostObject>(&Objects[wp->objnum], vmd_zero_vector);
+			source->setHost(std::move(host));
+			source->finishCreation();
+		}
+	}
+
 }
 
 static void weapon_update_state(weapon* wp)
@@ -5813,29 +6618,35 @@ void weapon_process_post(object * obj, float frame_time)
 
 	wp = &Weapons[num];
 
-	wp->lifeleft -= frame_time;
-
 	wip = &Weapon_info[wp->weapon_info_index];
+
+	// Mines have infinite lifetime - skip the countdown
+	if (!wip->is_mine()) {
+		wp->lifeleft -= frame_time;
+	}
 
 	// do continuous spawns
 	if (wip->wi_flags[Weapon::Info_Flags::Spawn]) {
 		for (int i = 0; i < wip->num_spawn_weapons_defined; i++) {
-			if (wip->spawn_info[i].spawn_interval >= MINIMUM_SPAWN_INTERVAL) {
-				if (timestamp_elapsed(wp->next_spawn_time[i])) {
-					spawn_child_weapons(obj, i);
+			bool spawn = wp->last_spawn_time[i].isNever();
+			float rate_mult = wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::SPAWN_RATE_MULT, *wp, &wp->modular_curves_instance);
+			if (rate_mult > 0.f) {
+				int required_elapsed = fl2i((wip->spawn_info[i].spawn_interval / rate_mult) * MILLISECONDS_PER_SECOND);
+				spawn |= timestamp_elapsed(timestamp_delta(wp->last_spawn_time[i], required_elapsed));
+			}
 
-					// do the spawn effect
-					if (wip->spawn_info[i].spawn_effect.isValid()) {
-						auto particleSource = particle::ParticleManager::get()->createSource(wip->spawn_info[i].spawn_effect);
-						particleSource.moveTo(&obj->pos);
-						particleSource.setOrientationFromVec(&obj->phys_info.vel);
-						particleSource.setVelocity(&obj->phys_info.vel);
-						particleSource.finish();
-					}
+			if (spawn) {
+				spawn_child_weapons(obj, i);
 
-					// update next_spawn_time
-					wp->next_spawn_time[i] = timestamp() + (int)(wip->spawn_info[i].spawn_interval * 1000.f);
+				// do the spawn effect
+				if (wip->spawn_info[i].spawn_effect.isValid()) {
+					auto particleSource = particle::ParticleManager::get()->createSource(wip->spawn_info[i].spawn_effect);
+					particleSource->setHost(std::make_unique<EffectHostObject>(obj, vmd_zero_vector));
+					particleSource->finishCreation();
 				}
+
+				// update next_spawn_time
+				wp->last_spawn_time[i] = _timestamp();
 			}
 		}
 	}
@@ -5876,7 +6687,7 @@ void weapon_process_post(object * obj, float frame_time)
 	}
 
 	// plot homing missiles on the radar
-	if (((wip->wi_flags[Weapon::Info_Flags::Bomb]) || (wip->wi_flags[Weapon::Info_Flags::Shown_on_radar])) && !(wip->wi_flags[Weapon::Info_Flags::Dont_show_on_radar])) {
+	if (((wip->wi_flags[Weapon::Info_Flags::Bomb]) || wip->is_mine() || (wip->wi_flags[Weapon::Info_Flags::Shown_on_radar])) && !(wip->wi_flags[Weapon::Info_Flags::Dont_show_on_radar])) {
 		if ( hud_gauge_active(HUD_RADAR) ) {
 			radar_plot_object( obj );
 		}
@@ -5906,7 +6717,7 @@ void weapon_process_post(object * obj, float frame_time)
 		}
 	}
 
-	if ( wip->wi_flags[Weapon::Info_Flags::Thruster] )	{
+	if (wip->wi_flags[Weapon::Info_Flags::Thruster] && !wp->weapon_flags[Weapon::Weapon_Flags::No_thruster]) {
 		ship_do_weapon_thruster_frame( wp, obj, flFrametime );	
 	}
 
@@ -5918,10 +6729,6 @@ void weapon_process_post(object * obj, float frame_time)
 	#else
 		weapon_maybe_play_flyby_sound(obj, wp);
 	#endif
-
-	if(wip->wi_flags[Weapon::Info_Flags::Particle_spew] && wp->lssm_stage != 3 ){
-		weapon_maybe_spew_particle(obj);
-	}
 
 	// If this flag is true this is evaluated in weapon_process_pre()
 	if (!Framerate_independent_turning) {
@@ -6026,8 +6833,8 @@ void weapon_process_post(object * obj, float frame_time)
 			vm_vec_random_in_circle(&warpin, &wp->lssm_target_pos, &target_objp->orient, wip->lssm_warpin_radius + target_objp->radius, true);
 	
 			//orient the missile properly
-			vm_vec_sub(&fvec,&wp->lssm_target_pos, &warpin);
-			vm_vector_2_matrix(&orient,&fvec,NULL,NULL);
+			vm_vec_normalized_dir(&fvec, &wp->lssm_target_pos, &warpin);
+			vm_vector_2_matrix_norm(&orient, &fvec, nullptr, nullptr);
 
 			//get the size of the warp, directly using the model if possible
 			float warp_size = obj->radius;
@@ -6079,7 +6886,7 @@ void weapon_process_post(object * obj, float frame_time)
 		}
 	}
 
-	if (wip->hud_in_flight_snd.isValid() && obj->parent_sig == Player_obj->signature)
+	if (Player_obj != nullptr && wip->hud_in_flight_snd.isValid() && obj->parent_sig == Player_obj->signature)
 	{
 		bool play_sound = false;
 		switch (wip->in_flight_play_type)
@@ -6171,7 +6978,7 @@ void weapon_set_tracking_info(int weapon_objnum, int parent_objnum, int target_o
 
 			// Goober5000 - if we're going bonkers, pretend we're not targeting our own team
 			ai_info *parent_aip = &Ai_info[Ships[parent_objp->instance].ai_index];
-			if (parent_aip->active_goal != AI_GOAL_NONE && parent_aip->active_goal != AI_ACTIVE_GOAL_DYNAMIC) {
+			if (parent_aip->active_goal != AI_ACTIVE_GOAL_NONE && parent_aip->active_goal != AI_ACTIVE_GOAL_DYNAMIC) {
 				if (parent_aip->goals[parent_aip->active_goal].flags[AI::Goal_Flags::Target_own_team]) {
 					targeting_same = 0;
 				}
@@ -6240,31 +7047,69 @@ void weapon_set_tracking_info(int weapon_objnum, int parent_objnum, int target_o
 	}
 }
 
-size_t* get_pointer_to_weapon_fire_pattern_index(int weapon_type, int ship_idx, ship_subsys * src_turret)
+static size_t *get_pointer_to_weapon_fire_pattern_index(ship_weapon *ship_weapon_p, int swp_pbank, int swp_sbank)
 {
-	Assertion(ship_idx >= 0 && ship_idx < MAX_SHIPS, "Invalid ship index in get_pointer_to_weapon_fire_pattern_index()");
-	ship* shipp = &Ships[ship_idx];
-	ship_weapon* ship_weapon_p = &(shipp->weapons);
-	if(src_turret)
+	if (ship_weapon_p)
 	{
-		ship_weapon_p = &src_turret->weapons;
+		if (swp_pbank >= 0)
+		{
+			Assertion(swp_pbank < MAX_SHIP_PRIMARY_BANKS, "swp_pbank is %d, which is out of range [0,%d)", swp_pbank, MAX_SHIP_PRIMARY_BANKS);
+			return &(ship_weapon_p->primary_bank_substitution_pattern_index[swp_pbank]);
+		}
+		if (swp_sbank >= 0)
+		{
+			Assertion(swp_sbank < MAX_SHIP_SECONDARY_BANKS, "swp_sbank is %d, which is out of range [0,%d)", swp_sbank, MAX_SHIP_SECONDARY_BANKS);
+			return &(ship_weapon_p->secondary_bank_substitution_pattern_index[swp_sbank]);
+		}
 	}
-	Assert( ship_weapon_p != NULL );
+	return nullptr;
+}
 
-	// search for the corresponding bank pattern index for the weapon_type that is being fired.
-	// Note: Because a weapon_type may not be unique to a weapon bank per ship this search may attribute
-	// the weapon to the wrong bank.  Hopefully this isn't a problem.
-	for ( int pi = 0; pi < MAX_SHIP_PRIMARY_BANKS; pi++ ) {
-		if ( ship_weapon_p->primary_bank_weapons[pi] == weapon_type ) {
-			return &(ship_weapon_p->primary_bank_pattern_index[pi]);
+// gets the substitution pattern pointer for a given weapon
+// returns [use_substitution, substituted_weapon_info_index]
+std::tuple<bool, int> get_weapon_substitution_tuple(int weapon_info_index, ship_weapon *swp, int pbank, int sbank, ship *shipp_to_check)
+{
+	auto wip = &Weapon_info[weapon_info_index];
+	if (wip->num_substitution_patterns == 0)
+		return { false, -1 };
+
+	bool paired_shot = false;
+	if (shipp_to_check)
+	{
+		// only advance the pattern once per linked/paired shot rather than once per projectile
+		if (wip->subtype == WP_LASER)
+		{
+			paired_shot = shipp_to_check->flags[Ship::Ship_Flags::Primary_linked];
+		}
+		else if (wip->subtype == WP_MISSILE && shipp_to_check->flags[Ship::Ship_Flags::Secondary_dual_fire])
+		{
+			// for dual fire, also check whether the armed bank can actually use it, since the flag is ignored rather than cleared for banks that can't
+			paired_shot = ship_secondary_bank_can_dual_fire(shipp_to_check, sbank);
 		}
 	}
-	for ( int si = 0; si < MAX_SHIP_SECONDARY_BANKS; si++ ) {
-		if ( ship_weapon_p->secondary_bank_weapons[si] == weapon_type ) {
-			return &(ship_weapon_p->secondary_bank_pattern_index[si]);
+
+	auto position = get_pointer_to_weapon_fire_pattern_index(swp, pbank, sbank);
+	if (position)
+	{
+		size_t curr_pos = *position;
+		if (paired_shot && curr_pos > 0)
+			curr_pos--;
+		++(*position);
+		*position = (*position) % wip->num_substitution_patterns;
+
+		if (wip->weapon_substitution_pattern[curr_pos] == -1)
+		{
+			// weapon doesn't want any sub
+			return { true, -1 };
+		}
+		else if (wip->weapon_substitution_pattern[curr_pos] != weapon_info_index)
+		{
+			// weapon wants to sub with weapon other than me
+			return { true, wip->weapon_substitution_pattern[curr_pos] };
 		}
 	}
-	return NULL;
+
+	return { false, -1 };
 }
 
 /**
@@ -6273,7 +7118,7 @@ size_t* get_pointer_to_weapon_fire_pattern_index(int weapon_type, int ship_idx, 
  * @return Index of weapon in the Objects[] array, -1 if the weapon object was not created
  */
 int Weapons_created = 0;
-int weapon_create( const vec3d *pos, const matrix *porient, int weapon_type, int parent_objnum, int group_id, bool is_locked, bool is_spawned, float fof_cooldown, ship_subsys *src_turret )
+int weapon_create( const vec3d *pos, const matrix *porient, int weapon_type, int parent_objnum, int group_id, bool is_locked, bool is_spawned, ship_weapon *src_swp, int src_pbank, int src_sbank, const WeaponLaunchCurveData& launch_curve_data )
 {
 	int			n, objnum;
 	object		*objp, *parent_objp=NULL;
@@ -6298,42 +7143,29 @@ int weapon_create( const vec3d *pos, const matrix *porient, int weapon_type, int
 
 	if ( (wip->num_substitution_patterns > 0) && (parent_objp != NULL)) {
 		// using substitution
+		// linked/dual fire pairing only applies to ship-level fire, not to turrets or non-ship parents
+		ship *parent_shipp = nullptr;
+		if (parent_objp->type == OBJ_SHIP && src_swp == &Ships[parent_objp->instance].weapons)
+			parent_shipp = &Ships[parent_objp->instance];
+		auto [use_substitution, substituted_weapon_info_index] = get_weapon_substitution_tuple(weapon_type, src_swp, src_pbank, src_sbank, parent_shipp);
 
-		// get to the instance of the gun
-		Assertion( parent_objp->type == OBJ_SHIP, "Expected type OBJ_SHIP, got %d", parent_objp->type );
-		Assertion( (parent_objp->instance < MAX_SHIPS) && (parent_objp->instance >= 0),
-			"Ship index is %d, which is out of range [%d,%d)", parent_objp->instance, 0, MAX_SHIPS);
-		ship* parent_shipp = &(Ships[parent_objp->instance]);
-		Assert( parent_shipp != NULL );
+		if (use_substitution) {
+			if (substituted_weapon_info_index < 0)
+				return -1;
 
-		size_t *position = get_pointer_to_weapon_fire_pattern_index(weapon_type, parent_objp->instance, src_turret);
-		Assertion( position != NULL, "'%s' is trying to fire a weapon that is not selected", Ships[parent_objp->instance].ship_name );
-
-		size_t curr_pos = *position;
-		if (((Weapon_info[weapon_type].subtype == WP_LASER && parent_shipp->flags[Ship::Ship_Flags::Primary_linked]) ||
-			 (Weapon_info[weapon_type].subtype == WP_MISSILE && parent_shipp->flags[Ship::Ship_Flags::Secondary_dual_fire])) &&
-			 (curr_pos > 0)) {
-			curr_pos--;
-		}
-		++(*position);
-		*position = (*position) % wip->num_substitution_patterns;
-
-		if ( wip->weapon_substitution_pattern[curr_pos] == -1 ) {
-			// weapon doesn't want any sub
-			return -1;
-		} else if ( wip->weapon_substitution_pattern[curr_pos] != weapon_type ) {
-			// weapon wants to sub with weapon other than me
-			return weapon_create(pos, porient, wip->weapon_substitution_pattern[curr_pos], parent_objnum, group_id, is_locked, is_spawned, fof_cooldown);
+			return weapon_create(pos, porient, substituted_weapon_info_index, parent_objnum, group_id, is_locked, is_spawned, src_swp, src_pbank, src_sbank, launch_curve_data);
 		}
 	}
 
+	float failure_rate = wip->failure_rate * wip->weapon_launch_curves.get_output(weapon_info::WeaponLaunchCurveOutputs::FAILURE_RATE_MULT, launch_curve_data);
+
 	// Let's setup a fast failure check with a uniform distribution.
-	if (wip->failure_rate > 0.0f) {
+	if (failure_rate > 0.0f) {
 		util::UniformFloatRange rng(0.0f, 1.0f);
 		float test = rng.next();
-		if (test < wip->failure_rate) {
+		if (test < failure_rate) {
 			if (wip->failure_sub != -1) {
-				return weapon_create(pos, porient, wip->failure_sub, parent_objnum, group_id, is_locked, is_spawned, fof_cooldown);
+				return weapon_create(pos, porient, wip->failure_sub, parent_objnum, group_id, is_locked, is_spawned, src_swp, src_pbank, src_sbank, launch_curve_data);
 			} else {
 				return -1;
 			}
@@ -6360,7 +7192,7 @@ int weapon_create( const vec3d *pos, const matrix *porient, int weapon_type, int
 			return -1;
 		}
 
-		wip->model_num = model_load(wip->pofbitmap_name, 0, NULL);
+		wip->model_num = model_load(wip->pofbitmap_name);
 
 		if (wip->model_num < 0) {
 			Error(LOCATION, "Cannot create weapon %s; model file %s could not be loaded", wip->name, wip->pofbitmap_name);
@@ -6385,17 +7217,22 @@ int weapon_create( const vec3d *pos, const matrix *porient, int weapon_type, int
 
 	orient = &morient;
 
-	float combined_fof = wip->field_of_fire;
-	// If there is a fof_cooldown value, increase the spread linearly
-	if (fof_cooldown != 0.0f) {
-		combined_fof = wip->field_of_fire + (fof_cooldown * wip->max_fof_spread);
+	float combined_fof = wip->field_of_fire * wip->weapon_launch_curves.get_output(weapon_info::WeaponLaunchCurveOutputs::FOF_MULT, launch_curve_data);
+	{
+		// If there is a fof_cooldown value, increase the spread linearly
+		float fof_cooldown = 0.0f;
+		if (src_swp && src_pbank >= 0)
+			fof_cooldown = src_swp->primary_bank_fof_cooldown[src_pbank];
+//		if (src_swp && src_sbank >= 0)
+//			fof_cooldown = src_swp->secondary_bank_fof_cooldown[src_sbank];
+		if (fof_cooldown != 0.0f)
+			combined_fof = wip->field_of_fire + (fof_cooldown * wip->max_fof_spread);
 	}
 
 	if(combined_fof > 0.0f){
 		vec3d f;
 		vm_vec_random_cone(&f, &orient->vec.fvec, combined_fof);
-		vm_vec_normalize(&f);
-		vm_vector_2_matrix( orient, &f, NULL, NULL);
+		vm_vector_2_matrix_norm(orient, &f, nullptr, nullptr);
 	}
 
 	Weapons_created++;
@@ -6482,16 +7319,6 @@ int weapon_create( const vec3d *pos, const matrix *porient, int weapon_type, int
 		swarm_create(objp, wp->swarm_info_ptr.get());
 	} 	
 
-	// if this is a particle spewing weapon, setup some stuff
-	if (wip->wi_flags[Weapon::Info_Flags::Particle_spew]) {
-		for (size_t s = 0; s < MAX_PARTICLE_SPEWERS; s++) {		// allow for multiple time values
-			if (wip->particle_spewers[s].particle_spew_type != PSPEW_NONE) {
-				wp->particle_spew_time[s] = -1;
-				wp->particle_spew_rand = frand_range(0, PI2);	// per weapon randomness
-			}
-		}
-	}
-
 	// assign the network signature.  The starting sig is sent to all clients, so this call should
 	// result in the same net signature numbers getting assigned to every player in the game
 	if ( Game_mode & GM_MULTIPLAYER ) {
@@ -6520,15 +7347,19 @@ int weapon_create( const vec3d *pos, const matrix *porient, int weapon_type, int
 		rand_val = static_randf(Objects[objnum].net_signature);
 	}
 
+	float life_mult = wip->weapon_launch_curves.get_output(weapon_info::WeaponLaunchCurveOutputs::LIFE_MULT, launch_curve_data);
+
 	wp->weapon_info_index = weapon_type;
 	if(wip->life_min < 0.0f && wip->life_max < 0.0f) {
-		wp->lifeleft = wip->lifetime;
+		wp->lifeleft = wip->lifetime * life_mult;
 	} else {
-		wp->lifeleft = ((rand_val) * (wip->life_max - wip->life_min)) + wip->life_min;
+		wp->lifeleft = (((rand_val) * (wip->life_max - wip->life_min)) + wip->life_min) * life_mult;
 		if((wip->wi_flags[Weapon::Info_Flags::Cmeasure]) && (parent_objp != NULL) && (parent_objp->flags[Object::Object_Flags::Player_ship])) {
-			wp->lifeleft *= The_mission.ai_profile->cmeasure_life_scale[Game_skill_level];
+			wp->lifeleft *= The_mission.ai_profile()->cmeasure_life_scale[Game_skill_level];
 		}
 	}
+
+	wp->modular_curves_instance = wip->weapon_curves.create_instance();
 
 	if(wip->wi_flags[Weapon::Info_Flags::Cmeasure]) {
 		// For the next two frames, any non-timer-based countermeasures will pulse each frame.
@@ -6548,7 +7379,7 @@ int weapon_create( const vec3d *pos, const matrix *porient, int weapon_type, int
 	objp->phys_info.side_slip_time_const = 0.0f;
 	objp->phys_info.rotdamp = wip->turn_accel_time ? wip->turn_accel_time / 2.f : 0.0f;
 	vm_vec_zero(&objp->phys_info.max_vel);
-	objp->phys_info.max_vel.xyz.z = wip->max_speed;
+	objp->phys_info.max_vel.xyz.z = wip->max_speed * wip->weapon_launch_curves.get_output(weapon_info::WeaponLaunchCurveOutputs::VELOCITY_MULT, launch_curve_data);
 	vm_vec_zero(&objp->phys_info.max_rotvel);
 	objp->shield_quadrant[0] = wip->damage;
 	if (wip->weapon_hitpoints > 0){
@@ -6618,7 +7449,7 @@ int weapon_create( const vec3d *pos, const matrix *porient, int weapon_type, int
 
 	// Turey - maybe make the initial speed of the weapon take into account the velocity of the parent.
 	// Improves aiming during gliding.
-	if ((parent_objp != nullptr) && (The_mission.ai_profile->flags[AI::Profile_Flags::Use_additive_weapon_velocity]) && !(already_inherited_parent_speed)) {
+	if ((parent_objp != nullptr) && (The_mission.ai_profile()->flags[AI::Profile_Flags::Use_additive_weapon_velocity]) && !(already_inherited_parent_speed)) {
 		float pspeed = vm_vec_mag( &parent_objp->phys_info.vel );
 		vm_vec_scale_add2( &objp->phys_info.vel, &parent_objp->phys_info.vel, wip->vel_inherit_amount );
 		wp->weapon_max_vel += pspeed * wip->vel_inherit_amount;
@@ -6626,6 +7457,15 @@ int weapon_create( const vec3d *pos, const matrix *porient, int weapon_type, int
 
 		if (wip->acceleration_time > 0.0f)
 			wp->launch_speed += pspeed;
+	}
+
+	// Mines are stationary: zero all velocity after all other velocity setup
+	if (wip->is_mine()) {
+		vm_vec_zero(&objp->phys_info.vel);
+		vm_vec_zero(&objp->phys_info.desired_vel);
+		objp->phys_info.speed = 0.0f;
+		wp->weapon_max_vel = 0.0f;
+		wp->launch_speed = 0.0f;
 	}
 
 	// create the corkscrew
@@ -6637,9 +7477,6 @@ int weapon_create( const vec3d *pos, const matrix *porient, int weapon_type, int
 
 	if (wip->wi_flags[Weapon::Info_Flags::Local_ssm])
 	{
-
-		Assert(parent_objp);		//local ssms must have a parent
-
 		wp->lssm_warpout_time=timestamp(wip->lssm_warpout_delay);
 		wp->lssm_warpin_time=timestamp(wip->lssm_warpout_delay + wip->lssm_warpin_delay);
 		wp->lssm_stage=1;
@@ -6692,20 +7529,15 @@ int weapon_create( const vec3d *pos, const matrix *porient, int weapon_type, int
 	if (wip->wi_flags[Weapon::Info_Flags::Spawn]) {
 		for (int i = 0; i < wip->num_spawn_weapons_defined; i++) {
 			if (wip->spawn_info[i].spawn_interval >= MINIMUM_SPAWN_INTERVAL) {
-				int delay;
-				if (wip->spawn_info[i].spawn_interval_delay < 0.f)
-					delay = (int)(wip->spawn_info[i].spawn_interval * 1000);
-				else
-					delay = (int)(wip->spawn_info[i].spawn_interval_delay * 1000);
-
-				if (delay < 10)
-					delay = 10; // cap at 10 ms
-				wp->next_spawn_time[i] = timestamp(delay);
+				wp->last_spawn_time[i] = TIMESTAMP::never();
 			}
 			else
-				wp->next_spawn_time[i] = INT_MAX; // basically never expire
+				wp->last_spawn_time[i] = TIMESTAMP::invalid(); // never spawn
 		}
 	}
+
+	wp->mine_chase_expires          = TIMESTAMP::invalid();
+	wp->mine_chase_cooldown_expires = TIMESTAMP::invalid();
 
 	//	Set detail levels for POF-type weapons.
 	if (Weapon_info[wp->weapon_info_index].model_num != -1) {
@@ -6749,7 +7581,7 @@ int weapon_create( const vec3d *pos, const matrix *porient, int weapon_type, int
 
 	Num_weapons++;
 
-	if (Weapons_inherit_parent_collision_group) {
+	if (Weapons_inherit_parent_collision_group && parent_objnum >= 0) {
 		Objects[objnum].collision_group_id = Objects[parent_objnum].collision_group_id;
 	}
 
@@ -6770,13 +7602,26 @@ int weapon_create( const vec3d *pos, const matrix *porient, int weapon_type, int
 		obj_snd_assign(objnum, wip->ambient_snd, &vmd_zero_vector , OS_MAIN);
 	}
 
+	// if this is a particle spewing weapon, setup some stuff
+	if (wip->wi_flags[Weapon::Info_Flags::Particle_spew]) {
+		for (const auto& effect : wip->particle_spewers) {
+			if(!effect.isValid())
+				continue;
+
+			auto source = particle::ParticleManager::get()->createSource(effect);
+			auto host = std::make_unique<EffectHostObject>(objp, vmd_zero_vector);
+			source->setHost(std::move(host));
+			source->finishCreation();
+		}
+	}
+
 	//Only try and play animations on POF Weapons
 	if (wip->render_type == WRT_POF && wp->model_instance_num > -1) {
 		wip->animations.getAll(model_get_instance(wp->model_instance_num), animation::ModelAnimationTriggerType::OnSpawn).start(animation::ModelAnimationDirection::FWD);
 	}
 
 	if (scripting::hooks::OnWeaponCreated->isActive()) {
-		scripting::hooks::OnWeaponCreated->run(scripting::hooks::WeaponCreatedConditions{ wp, &Objects[parent_objnum] },
+		scripting::hooks::OnWeaponCreated->run(scripting::hooks::WeaponCreatedConditions{ wp, parent_objnum < 0 ? nullptr : &Objects[parent_objnum] },
 			scripting::hook_param_list(
 				scripting::hook_param("Weapon", 'o', &Objects[objnum])
 			));
@@ -6865,6 +7710,8 @@ void spawn_child_weapons(object *objp, int spawn_index_override)
 			spawn_count = wip->spawn_info[i].spawn_count;
 		}
 
+		spawn_count = fl2i(i2fl(spawn_count) * wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::SPAWN_COUNT_MULT, *wp, &wp->modular_curves_instance));
+
 		child_id = wip->spawn_info[i].spawn_wep_index;
 		if (child_id < 0)
 			continue;
@@ -6878,18 +7725,31 @@ void spawn_child_weapons(object *objp, int spawn_index_override)
 			matrix	orient;
 
 
-			// for multiplayer, use the static randvec functions based on the network signatures to provide
-			// the randomness so that it is the same on all machines.
-			if ( Game_mode & GM_MULTIPLAYER ) {
-				if (wip->spawn_info[i].spawn_min_angle <= 0)
-					static_rand_cone(objp->net_signature + j, &tvec, fvec, wip->spawn_info[i].spawn_angle);
-				else
-					static_rand_cone(objp->net_signature + j, &tvec, fvec, wip->spawn_info[i].spawn_min_angle, wip->spawn_info[i].spawn_angle);
+			// Compute spawn direction.
+			if (wip->spawn_info[i].spawn_aimed && wp != nullptr && weapon_has_homing_object(wp)) {
+				// Aimed spawn: point directly at the homing object with optional constant-velocity
+				// lead extrapolation.  wp != nullptr guard handles beam-spawned weapons (which have
+				// no weapon struct). They fall through to the random cone below.
+				// Direction is deterministic (derived from a known object position), so no
+				// static_rand seeding is needed for multiplayer consistency.
+				vec3d target_pos = wp->homing_object->pos;
+				if (wip->spawn_info[i].spawn_aim_lead > 0.0f)
+					vm_vec_scale_add2(&target_pos, &wp->homing_object->phys_info.vel, wip->spawn_info[i].spawn_aim_lead);
+				vm_vec_normalized_dir(&tvec, &target_pos, opos);
 			} else {
-				if(wip->spawn_info[i].spawn_min_angle <= 0)
-					vm_vec_random_cone(&tvec, fvec, wip->spawn_info[i].spawn_angle);
-				else
-					vm_vec_random_cone(&tvec, fvec, wip->spawn_info[i].spawn_min_angle, wip->spawn_info[i].spawn_angle);
+				// Standard random cone: for multiplayer, use static randvec functions keyed on
+				// network signatures so all machines produce the same spread.
+				if (Game_mode & GM_MULTIPLAYER) {
+					if (wip->spawn_info[i].spawn_min_angle <= 0)
+						static_rand_cone(objp->net_signature + j, &tvec, fvec, wip->spawn_info[i].spawn_angle);
+					else
+						static_rand_cone(objp->net_signature + j, &tvec, fvec, wip->spawn_info[i].spawn_min_angle, wip->spawn_info[i].spawn_angle);
+				} else {
+					if (wip->spawn_info[i].spawn_min_angle <= 0)
+						vm_vec_random_cone(&tvec, fvec, wip->spawn_info[i].spawn_angle);
+					else
+						vm_vec_random_cone(&tvec, fvec, wip->spawn_info[i].spawn_min_angle, wip->spawn_info[i].spawn_angle);
+				}
 			}
 			vm_vec_scale_add(&pos, opos, &tvec, objp->radius);
 
@@ -6920,8 +7780,8 @@ void spawn_child_weapons(object *objp, int spawn_index_override)
 				// fire the beam
 				beam_fire(&fire_info);
 			} else {
-				vm_vector_2_matrix(&orient, &tvec, nullptr, nullptr);
-				weapon_objnum = weapon_create(&pos, &orient, child_id, parent_num, -1, wp->weapon_flags[Weapon::Weapon_Flags::Locked_when_fired], 1);
+				vm_vector_2_matrix_norm(&orient, &tvec, &objp->orient.vec.uvec, &objp->orient.vec.rvec);
+				weapon_objnum = weapon_create(&pos, &orient, child_id, parent_num, -1, wp->weapon_flags[Weapon::Weapon_Flags::Locked_when_fired], true);
 
 				//if the child inherits parent target, do it only if the parent weapon was locked to begin with
 				if ((child_wip->wi_flags[Weapon::Info_Flags::Inherit_parent_target]) && (weapon_has_homing_object(wp)))
@@ -6944,7 +7804,9 @@ void spawn_child_weapons(object *objp, int spawn_index_override)
 						rand_val = static_randf(objp->net_signature + j);
 					}
 
-					Weapons[Objects[weapon_objnum].instance].lifeleft *= rand_val*0.4f + 0.8f;
+					float child_factor = child_wip->lifetime_variation_factor_when_child;
+
+					Weapons[Objects[weapon_objnum].instance].lifeleft *= std::max(0.01f, rand_val*(child_factor*2.0f) + (1.0f - child_factor));
 					if (child_wip->wi_flags[Weapon::Info_Flags::Remote]) {
 						parent_shipp->weapons.detonate_weapon_time = timestamp((int)(DEFAULT_REMOTE_DETONATE_TRIGGER_WAIT * 1000));
 						parent_shipp->weapons.remote_detonaters_active++;
@@ -6968,7 +7830,7 @@ void spawn_child_weapons(object *objp, int spawn_index_override)
  * Figures out whether to play disarmed or armed hit sound, checks that the
  * chosen one exists, and plays it
  */
-void weapon_play_impact_sound(weapon_info *wip, vec3d *hitpos, bool is_armed)
+void weapon_play_impact_sound(const weapon_info *wip, const vec3d *hitpos, bool is_armed)
 {
 	if(is_armed)
 	{
@@ -6993,10 +7855,8 @@ void weapon_play_impact_sound(weapon_info *wip, vec3d *hitpos, bool is_armed)
  *
  * @note Uses Weapon_impact_timer global for timer variable
  */
-void weapon_hit_do_sound(object *hit_obj, weapon_info *wip, vec3d *hitpos, bool is_armed, int quadrant)
+void weapon_hit_do_sound(const object *hit_obj, const weapon_info *wip, const vec3d *hitpos, bool is_armed, int quadrant)
 {
-	float shield_str;
-
 	// If non-missiles (namely lasers) expire without hitting a ship, don't play impact sound
 	if	( wip->subtype != WP_MISSILE ) {		
 		if ( !hit_obj ) {
@@ -7013,6 +7873,7 @@ void weapon_hit_do_sound(object *hit_obj, weapon_info *wip, vec3d *hitpos, bool 
 			// do nothing
 			break;
 
+		case OBJ_PROP:
 		case OBJ_ASTEROID:
 			if ( timestamp_elapsed(Weapon_impact_timer) ) {
 				weapon_play_impact_sound(wip, hitpos, is_armed);	
@@ -7033,14 +7894,16 @@ void weapon_hit_do_sound(object *hit_obj, weapon_info *wip, vec3d *hitpos, bool 
 
 	if ( timestamp_elapsed(Weapon_impact_timer) ) {
 
+		float shield_percent;
+
 		if ( hit_obj->type == OBJ_SHIP && quadrant >= 0 ) {
-			shield_str = ship_quadrant_shield_strength(hit_obj, quadrant);
+			shield_percent = shield_get_quad_percent(hit_obj, quadrant);
 		} else {
-			shield_str = 0.0f;
+			shield_percent = 0.0f;
 		}
 
-		// play a shield hit if shields are above 10% max in this quadrant
-		if ( shield_str > 0.1f ) {
+		// play a shield hit if shields are above X% max in this quadrant
+		if ( shield_percent > Shield_percent_skips_damage ) {
 			// Play a shield impact sound effect
 			if ( !(Use_weapon_class_sounds_for_hits_to_player) && (hit_obj == Player_obj)) {
 				snd_play_3d( gamesnd_get_game_sound(GameSounds::SHIELD_HIT_YOU), hitpos, &Eye_position );
@@ -7091,7 +7954,7 @@ extern bool turret_weapon_has_flags(const ship_weapon *swp, Weapon::Info_Flags f
  * @param blast_pos	World pos of weapon blast
  * @param wi_index	Weapon info index of weapon causing blast
  */
-void weapon_do_electronics_effect(object *ship_objp, vec3d *blast_pos, int wi_index)
+void weapon_do_electronics_effect(const object *ship_objp, const vec3d *blast_pos, int wi_index)
 {
 	weapon_info			*wip;
 	ship				*shipp;
@@ -7182,7 +8045,7 @@ void weapon_do_electronics_effect(object *ship_objp, vec3d *blast_pos, int wi_in
  * @return		No damage occurred, -1
  * @return		Damage occured, 0
  */
-int weapon_area_calc_damage(object *objp, vec3d *pos, float inner_rad, float outer_rad, float max_blast, float max_damage, float *blast, float *damage, float limit)
+int weapon_area_calc_damage(const object *objp, const vec3d *pos, float inner_rad, float outer_rad, float max_blast, float max_damage, float *blast, float *damage, float limit)
 {
 	float dist;
 	vec3d box_pt;
@@ -7237,10 +8100,9 @@ int weapon_area_calc_damage(object *objp, vec3d *pos, float inner_rad, float out
  * @param blast				Force of blast
  * @param make_shockwave	Boolean, whether to create a shockwave or not
  */
-void weapon_area_apply_blast(vec3d * /*force_apply_pos*/, object *objp, vec3d *blast_pos, float blast, bool make_shockwave)
+void weapon_area_apply_blast(const vec3d * /*force_apply_pos*/, object *objp, const vec3d *blast_pos, float blast, bool make_shockwave)
 {
 	vec3d		force, vec_blast_to_ship, vec_ship_to_impact;
-	polymodel		*pm;
 
 	Assertion(objp->type == OBJ_SHIP || objp->type == OBJ_ASTEROID || objp->type == OBJ_DEBRIS, "weapon_area_apply_blast can only be called on ships, asteroids, or debris");
 	if (!(objp->type == OBJ_SHIP || objp->type == OBJ_ASTEROID || objp->type == OBJ_DEBRIS))
@@ -7257,8 +8119,7 @@ void weapon_area_apply_blast(vec3d * /*force_apply_pos*/, object *objp, vec3d *b
 
 	vm_vec_sub(&vec_ship_to_impact, blast_pos, &objp->pos);
 
-	int model_num = object_get_model(objp);
-	pm = model_get(model_num);
+	auto pm = object_get_model(objp);
 	Assert ( pm != NULL );
 	if (!pm)
 		return;
@@ -7284,9 +8145,9 @@ void weapon_area_apply_blast(vec3d * /*force_apply_pos*/, object *objp, vec3d *b
  * @param wobjp		Object pointer to weapon causing explosion
  * @param sci		Shockwave info
  * @param pos		World pos of explosion center
- * @param other_obj	Object pointer to ship that weapon impacted on (can be NULL)
+ * @param impacted_obj	Object pointer to ship that weapon impacted on (can be NULL)
  */
-void weapon_do_area_effect(object *wobjp, shockwave_create_info *sci, vec3d *pos, object *other_obj)
+void weapon_do_area_effect(object *wobjp, const shockwave_create_info *sci, const vec3d *pos, const object *impacted_obj)
 {
 	weapon_info	*wip;
 	object		*objp;
@@ -7322,28 +8183,53 @@ void weapon_do_area_effect(object *wobjp, shockwave_create_info *sci, vec3d *pos
 		}
 
 		// scale damage
-		damage *= weapon_get_damage_scale(wip, wobjp, other_obj);		
+		damage *= weapon_get_damage_scale(wip, wobjp, impacted_obj);		
 
 		weapon_info* target_wip;
 
 		switch ( objp->type ) {
-		case OBJ_SHIP:
+		case OBJ_SHIP: {
 			// If we're doing an AoE Electronics blast, do the electronics stuff (unless it also has the regular "electronics"
 			// flag and this is the ship the missile directly impacted; then leave it for the regular code below) -MageKing17
-			if ( (wip->wi_flags[Weapon::Info_Flags::Aoe_Electronics]) && !((objp->flags[Object::Object_Flags::Invulnerable]) || ((objp == other_obj) && (wip->wi_flags[Weapon::Info_Flags::Electronics]))) ) {
+			if ( (wip->wi_flags[Weapon::Info_Flags::Aoe_Electronics]) && !((objp->flags[Object::Object_Flags::Invulnerable]) || ((objp == impacted_obj) && (wip->wi_flags[Weapon::Info_Flags::Electronics]))) ) { // NOLINT(readability-simplify-boolean-expr)
 				weapon_do_electronics_effect(objp, pos, Weapons[wobjp->instance].weapon_info_index);
 			}
+
+			weapon* wp = &Weapons[wobjp->instance];
+			ship* shipp = &Ships[objp->instance];
+
+			// if this is friendly fire, we check for the friendly fire cap values
+			if (wp->team == shipp->team) {
+				if (wobjp->parent > -1 && &Objects[wobjp->parent] == objp && The_mission.ai_profile()->weapon_self_damage_cap[Game_skill_level] >= 0.f) {
+					// if this is a ship damaging itself, we use the self damage cap
+					damage = MIN(damage, The_mission.ai_profile()->weapon_self_damage_cap[Game_skill_level]);
+				} else if (The_mission.ai_profile()->weapon_friendly_damage_cap[Game_skill_level] >= 0.f) {
+					// otherwise we use the friendly damage cap
+					damage = MIN(damage, The_mission.ai_profile()->weapon_friendly_damage_cap[Game_skill_level]);
+				}
+			}
+
 			ship_apply_global_damage(objp, wobjp, pos, damage, wip->shockwave.damage_type_idx);
 			weapon_area_apply_blast(nullptr, objp, pos, blast, false);
 			break;
+			}
 		case OBJ_ASTEROID:
 			weapon_area_apply_blast(nullptr, objp, pos, blast, true);
 			asteroid_hit(objp, nullptr, nullptr, damage, nullptr);
 			break;
-		case OBJ_WEAPON:
+		case OBJ_WEAPON: {
+		
 			target_wip = &Weapon_info[Weapons[objp->instance].weapon_info_index];
 			if (target_wip->armor_type_idx >= 0)
 				damage = Armor_types[target_wip->armor_type_idx].GetDamage(damage, wip->shockwave.damage_type_idx, 1.0f, false);
+
+			weapon* wp = &Weapons[wobjp->instance];
+			weapon* target_wp = &Weapons[objp->instance];
+		
+			// if this is friendly fire, we check for the friendly fire cap value
+			if (wp->team == target_wp->team && The_mission.ai_profile()->weapon_friendly_damage_cap[Game_skill_level] >= 0.f) {
+				damage = MIN(damage, The_mission.ai_profile()->weapon_friendly_damage_cap[Game_skill_level]);
+			}
 
 			objp->hull_strength -= damage;
 			if (objp->hull_strength < 0.0f) {
@@ -7352,6 +8238,7 @@ void weapon_do_area_effect(object *wobjp, shockwave_create_info *sci, vec3d *pos
 				Weapons[objp->instance].weapon_flags.set(Weapon::Weapon_Flags::Destroyed_by_weapon);
 			}
 			break;
+			}
 		default:
 			Int3();
 			break;
@@ -7411,98 +8298,221 @@ bool weapon_armed(weapon *wp, bool hit_target)
 	return true;
 }
 
+static std::unique_ptr<EffectHost> weapon_hit_make_effect_host(const object* weapon_obj, const object* impacted_obj, int impacted_submodel, const vec3d* hitpos, const vec3d* local_hitpos) {
+	if (impacted_obj == nullptr || impacted_obj->type != OBJ_SHIP || local_hitpos == nullptr) {
+		//Fall back to Vector. Since we don't have a ship, it's quite likely whatever we're hitting will immediately die, so don't try to attach a particle source.
+		vec3d vel = impacted_obj == nullptr ? weapon_obj->phys_info.vel : impacted_obj->phys_info.vel;
+		auto vector_host = std::make_unique<EffectHostVector>(*hitpos, weapon_obj->last_orient, vel);
+		vector_host->setRadius(impacted_obj == nullptr ? weapon_obj->radius : impacted_obj->radius);
+		return vector_host;
+	}
+	else {
+		vec3d local_norm;
+		model_instance_global_to_local_dir(&local_norm, &weapon_obj->last_orient.vec.fvec, object_get_model(impacted_obj), object_get_model_instance(impacted_obj), impacted_submodel, &impacted_obj->orient);
 
-/**
- * Called when a weapon hits something (or, in the case of
- * missiles explodes for any particular reason)
- */
-void weapon_hit( object * weapon_obj, object * other_obj, vec3d * hitpos, int quadrant, vec3d* hitnormal )
-{
-	Assert(weapon_obj != NULL);
-	if(weapon_obj == NULL){
+		matrix orient;
+		vm_vector_2_matrix_norm(&orient, &local_norm);
+
+		if (impacted_submodel < 0) {
+			//Fall back to object
+			return std::make_unique<EffectHostObject>(impacted_obj, *local_hitpos, orient);
+		}
+		else {
+			//Full subobject
+			return std::make_unique<EffectHostSubmodel>(impacted_obj, impacted_submodel, *local_hitpos, orient);
+		}
+	}
+}
+
+void process_conditional_impact(
+	const ConditionData& entry,
+	const object* weapon_objp,
+	const weapon_info* wip,
+	const object* impacted_objp,
+	bool armed_weapon,
+	bool subsys_hit,
+	int submodel,
+	const vec3d* hitpos,
+	const vec3d* local_hitpos,
+	const vec3d* hitnormal,
+	float hit_angle,
+	float radius_mult,
+	float laser_pokethrough_amount,
+	const vec3d* laser_head_pos,
+	bool* valid_conditional_impact
+) {
+	auto conditional_impact_it = wip->conditional_impacts.find(entry.condition);
+	if (conditional_impact_it != wip->conditional_impacts.end()) {
+		float health_fraction = entry.health / entry.max_health;
+		float damage_hits_fraction = entry.damage / entry.health;
+		for (const auto& ci : conditional_impact_it->second) {
+			if (((!armed_weapon) == ci.dinky)
+				&& (!ci.disable_if_player_parent || (&Objects[weapon_objp->parent] != Player_obj))
+				&& ((entry.hit_type != HitType::HULL || !subsys_hit) || !ci.disable_on_subsys_passthrough)
+				&& health_fraction >= ci.min_health_threshold.next()
+				&& health_fraction <= ci.max_health_threshold.next()
+				&& damage_hits_fraction >= ci.min_damage_hits_ratio.next()
+				&& damage_hits_fraction <= ci.max_damage_hits_ratio.next()
+				&& hit_angle >= fl_radians(ci.min_angle_threshold.next())
+				&& hit_angle <= fl_radians(ci.max_angle_threshold.next())
+			) {
+				bool pokethrough = (laser_pokethrough_amount >= ci.laser_pokethrough_threshold && ci.pokethrough_effect && wip->render_type == WRT_LASER);
+
+				if (!(pokethrough && ci.disable_main_on_pokethrough)) {
+					auto particleSource = particle::ParticleManager::get()->createSource(ci.effect);
+					particleSource->setHost(weapon_hit_make_effect_host(weapon_objp, impacted_objp, submodel, hitpos, local_hitpos));
+					particleSource->setTriggerRadius(weapon_objp->radius * radius_mult);
+					particleSource->setTriggerVelocity(vm_vec_mag_quick(&weapon_objp->phys_info.vel));
+					if (hitnormal) {
+						particleSource->setNormal(*hitnormal);
+					}
+					particleSource->finishCreation();
+				}
+
+				if (pokethrough) {
+					auto pokethroughParticleSource = particle::ParticleManager::get()->createSource(ci.pokethrough_effect.value());
+					pokethroughParticleSource->setHost(weapon_hit_make_effect_host(weapon_objp, nullptr, submodel, laser_head_pos, nullptr));
+					pokethroughParticleSource->setTriggerRadius(weapon_objp->radius * radius_mult);
+					pokethroughParticleSource->setTriggerVelocity(vm_vec_mag_quick(&weapon_objp->phys_info.vel));
+					if (hitnormal) {
+						pokethroughParticleSource->setNormal(*hitnormal);
+					}
+					pokethroughParticleSource->finishCreation();
+				}
+
+				*valid_conditional_impact = true;
+			}
+		}
+	}
+}
+
+void maybe_play_conditional_impacts(const std::array<std::optional<ConditionData>, NumHitTypes>& impact_data, const object* weapon_objp, const object* impacted_objp, bool armed_weapon, int submodel, const vec3d* hitpos, const vec3d* local_hitpos, const vec3d* hitnormal) {
+	if (weapon_objp == nullptr || weapon_objp->type != OBJ_WEAPON) {
 		return;
 	}
-	Assert((weapon_obj->type == OBJ_WEAPON) && (weapon_obj->instance >= 0) && (weapon_obj->instance < MAX_WEAPONS));
-	if((weapon_obj->type != OBJ_WEAPON) || (weapon_obj->instance < 0) || (weapon_obj->instance >= MAX_WEAPONS)){
-		return;
+	auto wp = &Weapons[weapon_objp->instance];
+	auto wip = &Weapon_info[wp->weapon_info_index];
+	ship* shipp = nullptr;
+	if (impacted_objp != nullptr && impacted_objp->type == OBJ_SHIP) {
+		shipp = &Ships[impacted_objp->instance];
 	}
 
-	int			num = weapon_obj->instance;
-	int			weapon_type = Weapons[num].weapon_info_index;
-	weapon_info	*wip;
-	weapon *wp;
-	bool		hit_target = false;
-
-	ship		*shipp;
-	int         objnum;
-
-	Assert((weapon_type >= 0) && (weapon_type < weapon_info_size()));
-	if ((weapon_type < 0) || (weapon_type >= weapon_info_size())) {
-		return;
-	}
-	wp = &Weapons[weapon_obj->instance];
-	wip = &Weapon_info[weapon_type];
-	objnum = wp->objnum;
-
-	if (scripting::hooks::OnMissileDeathStarted->isActive() && wip->subtype == WP_MISSILE) {
-		// analagous to On Ship Death Started
-		scripting::hooks::OnMissileDeathStarted->run(scripting::hooks::WeaponDeathConditions{ wp },
-			scripting::hook_param_list(
-			scripting::hook_param("Weapon", 'o', weapon_obj),
-			scripting::hook_param("Object", 'o', other_obj)));
+	float hit_angle = 0.0f;
+	vec3d reverse_incoming = weapon_objp->orient.vec.fvec;
+	vm_vec_negate(&reverse_incoming);
+	if (hitnormal) {
+		hit_angle = vm_vec_delta_ang(hitnormal, &reverse_incoming, nullptr);
 	}
 
-	// check if the weapon actually hit the intended target
-	if (weapon_has_homing_object(wp))
-		if (wp->homing_object == other_obj)
-			hit_target = true;
-
-	//This is an expensive check
-	bool armed_weapon = weapon_armed(&Weapons[num], hit_target);
-
-	// if this is the player ship, and is a laser hit, skip it. wait for player "pain" to take care of it
-	if ((other_obj != Player_obj) || (wip->subtype != WP_LASER) || !MULTIPLAYER_CLIENT) {
-		weapon_hit_do_sound(other_obj, wip, hitpos, armed_weapon, quadrant);
+	float radius_mult = 1.0f;
+	if (wip->render_type == WRT_LASER) {
+		radius_mult = wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::LASER_RADIUS_MULT, *wp, &wp->modular_curves_instance);
 	}
 
-	if (wip->impact_weapon_expl_effect.isValid() && armed_weapon) {
-		auto particleSource = particle::ParticleManager::get()->createSource(wip->impact_weapon_expl_effect);
-		particleSource.moveTo(hitpos);
-		particleSource.setOrientationFromVec(&weapon_obj->phys_info.vel);
-		particleSource.setVelocity(&weapon_obj->phys_info.vel);
+	float laser_pokethrough_amount = 0.0f;
+	vec3d laser_head_pos = vmd_zero_vector;
+	if (wip->render_type == WRT_LASER) {
+		float length_mult = wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::LASER_LENGTH_MULT, *wp, &wp->modular_curves_instance);
+
+		if (wip->laser_length_by_frametime) {
+			length_mult *= flFrametime;
+		}
+
+		float laser_length = wip->laser_length * length_mult;
+
+		vm_vec_scale_add(&laser_head_pos, &weapon_objp->last_pos, &weapon_objp->orient.vec.fvec, laser_length);
+		laser_pokethrough_amount = vm_vec_dist_quick(&laser_head_pos, hitpos) / laser_length;
+	}
+
+	bool subsys_hit = impact_data[static_cast<std::underlying_type_t<HitType>>(HitType::SUBSYS)].has_value();
+	bool valid_conditional_impact = false;
+
+	for (const auto& entry : impact_data) {
+		if (!entry.has_value()) {
+			continue;
+		}
+		process_conditional_impact(
+			*entry,
+			weapon_objp,
+			wip,
+			impacted_objp,
+			armed_weapon,
+			subsys_hit,
+			submodel,
+			hitpos,
+			local_hitpos,
+			hitnormal,
+			hit_angle,
+			radius_mult,
+			laser_pokethrough_amount,
+			&laser_head_pos,
+			&valid_conditional_impact
+		);
+	}
+
+	// check for empty space impacts
+	if (impacted_objp == nullptr) {
+		auto space_entry = ConditionData {
+			SpecialImpactCondition::EMPTY_SPACE,
+			HitType::NONE,
+			0.0f,
+			1.0f,
+			1.0f,
+		};
+		process_conditional_impact(
+			space_entry,
+			weapon_objp,
+			wip,
+			impacted_objp,
+			armed_weapon,
+			subsys_hit,
+			submodel,
+			hitpos,
+			local_hitpos,
+			hitnormal,
+			hit_angle,
+			radius_mult,
+			laser_pokethrough_amount,
+			&laser_head_pos,
+			&valid_conditional_impact
+		);
+	}
+	
+	if (!valid_conditional_impact && wip->impact_weapon_expl_effect.isValid() && armed_weapon) {
+    	auto particleSource = particle::ParticleManager::get()->createSource(wip->impact_weapon_expl_effect);
+
+		particleSource->setHost(weapon_hit_make_effect_host(weapon_objp, impacted_objp, submodel, hitpos, local_hitpos));
+		particleSource->setTriggerRadius(weapon_objp->radius * radius_mult);
+		particleSource->setTriggerVelocity(vm_vec_mag_quick(&weapon_objp->phys_info.vel));
 
 		if (hitnormal)
 		{
-			particleSource.setOrientationNormal(hitnormal);
+			particleSource->setNormal(*hitnormal);
 		}
-
-		particleSource.finish();
-	} else if (wip->dinky_impact_weapon_expl_effect.isValid() && !armed_weapon) {
+		particleSource->finishCreation();
+	} else if (!valid_conditional_impact && wip->dinky_impact_weapon_expl_effect.isValid() && !armed_weapon) {
 		auto particleSource = particle::ParticleManager::get()->createSource(wip->dinky_impact_weapon_expl_effect);
-		particleSource.moveTo(hitpos);
-		particleSource.setOrientationFromVec(&weapon_obj->phys_info.vel);
-		particleSource.setVelocity(&weapon_obj->phys_info.vel);
+		particleSource->setHost(weapon_hit_make_effect_host(weapon_objp, impacted_objp, submodel, hitpos, local_hitpos));
+		particleSource->setTriggerRadius(weapon_objp->radius * radius_mult);
+		particleSource->setTriggerVelocity(vm_vec_mag_quick(&weapon_objp->phys_info.vel));
 
 		if (hitnormal)
 		{
-			particleSource.setOrientationNormal(hitnormal);
+			particleSource->setNormal(*hitnormal);
 		}
-
-		particleSource.finish();
+		particleSource->finishCreation();
 	}
 
-	if ((other_obj != nullptr) && (quadrant == -1) && (wip->piercing_impact_effect.isValid() && armed_weapon)) {
-		if ((other_obj->type == OBJ_SHIP) || (other_obj->type == OBJ_DEBRIS)) {
+	if (impacted_objp != nullptr && !impact_data[static_cast<std::underlying_type_t<HitType>>(HitType::SHIELD)].has_value() && (!valid_conditional_impact && wip->piercing_impact_effect.isValid() && armed_weapon)) {
+		if ((impacted_objp->type == OBJ_SHIP) || (impacted_objp->type == OBJ_DEBRIS)) {
 
 			int ok_to_draw = 1;
 
-			if (other_obj->type == OBJ_SHIP) {
+			if (impacted_objp->type == OBJ_SHIP) {
 				float draw_limit, hull_pct;
 				int dmg_type_idx, piercing_type;
 
-				shipp = &Ships[other_obj->instance];
-
-				hull_pct = other_obj->hull_strength / shipp->ship_max_hull_strength;
+				hull_pct = impacted_objp->hull_strength / shipp->ship_max_hull_strength;
 				dmg_type_idx = wip->damage_type_idx;
 				draw_limit = Ship_info[shipp->ship_info_index].piercing_damage_draw_limit;
 				
@@ -7523,38 +8533,91 @@ void weapon_hit( object * weapon_obj, object * other_obj, vec3d * hitpos, int qu
 				using namespace particle;
 
 				auto primarySource = ParticleManager::get()->createSource(wip->piercing_impact_effect);
-				primarySource.moveTo(&weapon_obj->pos);
-				primarySource.setOrientationMatrix(&weapon_obj->last_orient);
-				primarySource.setVelocity(&weapon_obj->phys_info.vel);
+				primarySource->setHost(weapon_hit_make_effect_host(weapon_objp, impacted_objp, submodel, hitpos, local_hitpos));
+				primarySource->setTriggerRadius(weapon_objp->radius * radius_mult);
+				primarySource->setTriggerVelocity(vm_vec_mag_quick(&weapon_objp->phys_info.vel));
 
 				if (hitnormal)
 				{
-					primarySource.setOrientationNormal(hitnormal);
+					primarySource->setNormal(*hitnormal);
 				}
-
-				primarySource.finish();
+				primarySource->finishCreation();
 
 				if (wip->piercing_impact_secondary_effect.isValid()) {
 					auto secondarySource = ParticleManager::get()->createSource(wip->piercing_impact_secondary_effect);
-					secondarySource.moveTo(&weapon_obj->pos);
-					secondarySource.setOrientationMatrix(&weapon_obj->last_orient);
-					secondarySource.setVelocity(&weapon_obj->phys_info.vel);
+					secondarySource->setHost(weapon_hit_make_effect_host(weapon_objp, impacted_objp, submodel, hitpos, local_hitpos));
+					secondarySource->setTriggerRadius(weapon_objp->radius * radius_mult);
+					secondarySource->setTriggerVelocity(vm_vec_mag_quick(&weapon_objp->phys_info.vel));
 
 					if (hitnormal)
 					{
-						secondarySource.setOrientationNormal(hitnormal);
+						secondarySource->setNormal(*hitnormal);
 					}
-
-					secondarySource.finish();
+					secondarySource->finishCreation();
 				}
 			}
 		}
+	}
+}
+
+/**
+ * Called when a weapon hits something (or, in the case of
+ * missiles explodes for any particular reason)
+ * Returns true if weapon is armed, false otherwise
+ */
+bool weapon_hit( object* weapon_obj, object* impacted_obj, const vec3d* hitpos, int quadrant)
+{
+	Assert(weapon_obj != nullptr);
+	if(weapon_obj == nullptr){
+		return false;
+	}
+	Assert((weapon_obj->type == OBJ_WEAPON) && (weapon_obj->instance >= 0) && (weapon_obj->instance < MAX_WEAPONS));
+	if((weapon_obj->type != OBJ_WEAPON) || (weapon_obj->instance < 0) || (weapon_obj->instance >= MAX_WEAPONS)){
+		return false;
+	}
+
+	int			num = weapon_obj->instance;
+	int			weapon_type = Weapons[num].weapon_info_index;
+	weapon_info	*wip;
+	weapon *wp;
+	bool		hit_target = false;
+
+	ship		*shipp;
+	int         objnum;
+
+	Assert((weapon_type >= 0) && (weapon_type < weapon_info_size()));
+	if ((weapon_type < 0) || (weapon_type >= weapon_info_size())) {
+		return false;
+	}
+	wp = &Weapons[weapon_obj->instance];
+	wip = &Weapon_info[weapon_type];
+	objnum = wp->objnum;
+
+	if (scripting::hooks::OnMissileDeathStarted->isActive() && wip->subtype == WP_MISSILE) {
+		// analagous to On Ship Death Started
+		scripting::hooks::OnMissileDeathStarted->run(scripting::hooks::WeaponDeathConditions{ wp },
+			scripting::hook_param_list(
+			scripting::hook_param("Weapon", 'o', weapon_obj),
+			scripting::hook_param("Object", 'o', impacted_obj)));
+	}
+
+	// check if the weapon actually hit the intended target
+	if (weapon_has_homing_object(wp))
+		if (wp->homing_object == impacted_obj)
+			hit_target = true;
+
+	//This is an expensive check
+	bool armed_weapon = weapon_armed(&Weapons[num], hit_target);
+
+	// if this is the player ship, and is a laser hit, skip it. wait for player "pain" to take care of it
+	if ((impacted_obj != Player_obj) || (wip->subtype != WP_LASER) || !MULTIPLAYER_CLIENT) { // NOLINT(readability-simplify-boolean-expr)
+		weapon_hit_do_sound(impacted_obj, wip, hitpos, armed_weapon, quadrant);
 	}
 
 	//Set shockwaves flag
 	int sw_flag = SW_WEAPON;
 
-	if ( ((other_obj) && (other_obj->type == OBJ_WEAPON)) || (Weapons[num].weapon_flags[Weapon::Weapon_Flags::Destroyed_by_weapon])) {
+	if ( ((impacted_obj) && (impacted_obj->type == OBJ_WEAPON)) || (Weapons[num].weapon_flags[Weapon::Weapon_Flags::Destroyed_by_weapon])) {
 		sw_flag |= SW_WEAPON_KILL;
 	}
 
@@ -7571,7 +8634,7 @@ void weapon_hit( object * weapon_obj, object * other_obj, vec3d * hitpos, int qu
 			shockwave_create(OBJ_INDEX(weapon_obj), hitpos, sci, sw_flag, -1);
 		}
 		else {
-			weapon_do_area_effect(weapon_obj, sci, hitpos, other_obj);
+			weapon_do_area_effect(weapon_obj, sci, hitpos, impacted_obj);
 		}
 	}
 
@@ -7581,13 +8644,13 @@ void weapon_hit( object * weapon_obj, object * other_obj, vec3d * hitpos, int qu
 	}	
 
 	// if this weapon has the "Electronics" flag set, then disrupt subsystems in sphere
-	if ((other_obj != NULL) && (wip->wi_flags[Weapon::Info_Flags::Electronics])) {
-		if (other_obj->type == OBJ_SHIP) {
-			weapon_do_electronics_effect(other_obj, &weapon_obj->pos, Weapons[weapon_obj->instance].weapon_info_index);
+	if ((impacted_obj != nullptr) && (wip->wi_flags[Weapon::Info_Flags::Electronics])) {
+		if (impacted_obj->type == OBJ_SHIP) {
+			weapon_do_electronics_effect(impacted_obj, &weapon_obj->pos, Weapons[weapon_obj->instance].weapon_info_index);
 		}
 	}
 
-	if (!wip->pierce_objects || wip->spawn_children_on_pierce || !other_obj) {
+	if (!wip->pierce_objects || wip->spawn_children_on_pierce || !impacted_obj) {
 		// spawn weapons - note the change from FS 1 multiplayer.
 		if (wip->wi_flags[Weapon::Info_Flags::Spawn]) {
 			if (!((wip->wi_flags[Weapon::Info_Flags::Dont_spawn_if_shot]) && (Weapons[num].weapon_flags[Weapon::Weapon_Flags::Destroyed_by_weapon]))) {			// prevent spawning of children if shot down and the dont spawn if shot flag is set (DahBlount)
@@ -7596,9 +8659,9 @@ void weapon_hit( object * weapon_obj, object * other_obj, vec3d * hitpos, int qu
 		}
 	}
 
-	//No other_obj means this weapon detonates
-	if (wip->pierce_objects && other_obj)
-		return;
+	//No impacted_obj means this weapon detonates
+	if (wip->pierce_objects && impacted_obj && impacted_obj->type != OBJ_WEAPON)
+		return armed_weapon;
 
 	// For all objects that had this weapon as a target, wipe it out, forcing find of a new enemy
 	for ( auto so = GET_FIRST(&Ship_obj_list); so != END_OF_LIST(&Ship_obj_list); so = GET_NEXT(so) ) {
@@ -7616,7 +8679,7 @@ void weapon_hit( object * weapon_obj, object * other_obj, vec3d * hitpos, int qu
 			set_target_objnum(aip, -1);
 			//	If this ship had a dynamic goal of chasing this weapon, clear the dynamic goal.
 			if (aip->resume_goal_time != -1)
-				aip->active_goal = AI_GOAL_NONE;
+				aip->active_goal = AI_ACTIVE_GOAL_NONE;
 		}
         
 		if (aip->goal_objnum == objnum) {
@@ -7638,7 +8701,7 @@ void weapon_hit( object * weapon_obj, object * other_obj, vec3d * hitpos, int qu
 		scripting::hooks::OnMissileDeath->run(scripting::hooks::WeaponDeathConditions{ wp },
 			scripting::hook_param_list(
 			scripting::hook_param("Weapon", 'o', weapon_obj),
-			scripting::hook_param("Object", 'o', other_obj)));
+			scripting::hook_param("Object", 'o', impacted_obj)));
 	}
 
     weapon_obj->flags.set(Object::Object_Flags::Should_be_dead);
@@ -7649,6 +8712,7 @@ void weapon_hit( object * weapon_obj, object * other_obj, vec3d * hitpos, int qu
 		if ( parent->type == OBJ_SHIP && parent->signature == weapon_obj->parent_sig)
 			Ships[Objects[weapon_obj->parent].instance].weapons.remote_detonaters_active--;
 	}
+	return armed_weapon;
 }
 
 void weapon_detonate(object *objp)
@@ -7670,9 +8734,11 @@ void weapon_detonate(object *objp)
 	// call weapon hit
 	// Wanderer - use last frame pos for the corkscrew missiles
 	if ( (Weapon_info[Weapons[objp->instance].weapon_info_index].wi_flags[Weapon::Info_Flags::Corkscrew]) ) {
-		weapon_hit(objp, NULL, &objp->last_pos);
+		bool armed = weapon_hit(objp, nullptr, &objp->last_pos);
+		maybe_play_conditional_impacts({}, objp, nullptr, armed, -1, &objp->pos);
 	} else {
-		weapon_hit(objp, NULL, &objp->pos);
+		bool armed = weapon_hit(objp, nullptr, &objp->pos);
+		maybe_play_conditional_impacts({}, objp, nullptr, armed, -1, &objp->pos);
 	}
 }
 
@@ -7716,6 +8782,100 @@ void weapon_mark_as_used(int weapon_type)
 	}
 }
 
+/**
+ * Pages in the model(s) and, optionally, all graphics for a single weapon.
+ *
+ * @param wip           Pointer to the weapon_info to page in.
+ * @param load_graphics When true, page in all textures/bitmaps (POF texture maps, laser
+ *                      bitmaps, trail/beam/thruster/decal graphics).  When false only the
+ *                      model geometry is loaded; non-model graphics will load lazily on
+ *                      first render (used by weapons_page_in_cheats).
+ */
+static void weapon_page_in_one(weapon_info *wip, bool load_graphics)
+{
+	wip->wi_flags.remove(Weapon::Info_Flags::Thruster);		// Assume no thrusters
+
+	switch (wip->render_type)
+	{
+		case WRT_POF:
+		{
+			wip->model_num = model_load(wip->pofbitmap_name);
+			polymodel *pm = model_get(wip->model_num);
+
+			// If it has a model, and the model pof has thrusters, then set
+			// the flags
+			if (pm->n_thrusters > 0)
+				wip->wi_flags.set(Weapon::Info_Flags::Thruster);
+
+			if (load_graphics)
+				for (int j = 0; j < pm->n_textures; j++)
+					pm->maps[j].PageIn();
+
+			break;
+		}
+
+		case WRT_LASER:
+		{
+			if (load_graphics)
+			{
+				bm_page_in_texture(wip->laser_bitmap.first_frame);
+				bm_page_in_texture(wip->laser_glow_bitmap.first_frame);
+				bm_page_in_texture(wip->laser_headon_bitmap.first_frame);
+				bm_page_in_texture(wip->laser_glow_headon_bitmap.first_frame);
+			}
+
+			break;
+		}
+
+		case WRT_NONE:
+			break;
+
+		default:
+			UNREACHABLE("Weapon %s has an invalid rendering type %d", wip->name, wip->render_type);
+	}
+
+	wip->external_model_num = -1;
+
+	if (VALID_FNAME(wip->external_model_name))
+		wip->external_model_num = model_load(wip->external_model_name);
+
+	if (wip->external_model_num >= 0)
+	{
+		polymodel *external_pm = model_get(wip->external_model_num);
+
+		// only the first gun bank of an external model supplies firing points
+		if (external_pm->n_guns > 1)
+			Warning(LOCATION, "External model %s of weapon %s has %d gun banks; only the firing points of the first bank are used.", wip->external_model_name, wip->name, external_pm->n_guns);
+	}
+
+	//Load shockwaves
+	shockwave_create_info_load(&wip->shockwave);
+	shockwave_create_info_load(&wip->dinky_shockwave);
+
+	if (load_graphics)
+	{
+		// trail bitmaps
+		if ((wip->wi_flags[Weapon::Info_Flags::Trail]) && (wip->tr_info.texture.bitmap_id > -1))
+			bm_page_in_texture(wip->tr_info.texture.bitmap_id);
+
+		// if this is a beam weapon, page in its stuff
+		if (wip->wi_flags[Weapon::Info_Flags::Beam])
+		{
+			// all beam sections
+			for (int idx = 0; idx < wip->b_info.beam_num_sections; idx++)
+				bm_page_in_texture(wip->b_info.sections[idx].texture.first_frame);
+
+			// muzzle glow
+			bm_page_in_texture(wip->b_info.beam_glow.first_frame);
+		}
+
+		bm_page_in_texture(wip->thruster_flame.first_frame);
+		bm_page_in_texture(wip->thruster_glow.first_frame);
+
+		decals::pageInDecal(wip->impact_decal);
+	}
+}
+
 void weapons_page_in()
 {
 	TRACE_SCOPE(tracing::WeaponPageIn);
@@ -7726,8 +8886,8 @@ void weapons_page_in()
 
 	// for weapons in weaponry pool
 	for (i = 0; i < Num_teams; i++) {
-		for (j = 0; j < Team_data[i].num_weapon_choices; j++) {
-			used_weapons[Team_data[i].weaponry_pool[j]] += Team_data[i].weaponry_count[j];
+		for (auto &entry : Team_data[i].weapon_choices) {
+			used_weapons[entry.class_index] += entry.count;
 		}
 	}
 
@@ -7762,90 +8922,7 @@ void weapons_page_in()
 
 		weapon_load_bitmaps(i);
 
-		weapon_info *wip = &Weapon_info[i];
-
-        wip->wi_flags.remove(Weapon::Info_Flags::Thruster);		// Assume no thrusters
-		
-		switch (wip->render_type)
-		{
-			case WRT_POF:
-			{
-				wip->model_num = model_load( wip->pofbitmap_name, 0, NULL );
-
-				polymodel *pm = model_get( wip->model_num );
-
-				// If it has a model, and the model pof has thrusters, then set
-				// the flags
-				if (pm->n_thrusters > 0) {
-                    wip->wi_flags.set(Weapon::Info_Flags::Thruster);
-				}
-		
-				for (j = 0; j < pm->n_textures; j++)
-					pm->maps[j].PageIn();
-
-				break;
-			}
-
-			case WRT_LASER:
-			{
-				bm_page_in_texture( wip->laser_bitmap.first_frame );
-				bm_page_in_texture( wip->laser_glow_bitmap.first_frame );
-				bm_page_in_texture (wip->laser_headon_bitmap.first_frame );
-				bm_page_in_texture (wip->laser_glow_headon_bitmap.first_frame);
-
-				break;
-			}
-
-			default:
-				Assertion(wip->render_type != WRT_POF && wip->render_type != WRT_LASER, "Weapon %s does not have a valid rendering type. Type passed: %d\n", wip->name, wip->render_type);	// Invalid weapon rendering type.
-		}
-
-		wip->external_model_num = -1;
-
-		if (VALID_FNAME(wip->external_model_name))
-			wip->external_model_num = model_load( wip->external_model_name, 0, NULL );
-
-		if (wip->external_model_num == -1)
-			wip->external_model_num = wip->model_num;
-
-
-		//Load shockwaves
-		shockwave_create_info_load(&wip->shockwave);
-		shockwave_create_info_load(&wip->dinky_shockwave);
-
-		// trail bitmaps
-		if ( (wip->wi_flags[Weapon::Info_Flags::Trail]) && (wip->tr_info.texture.bitmap_id > -1) )
-			bm_page_in_texture( wip->tr_info.texture.bitmap_id );
-
-		// if this is a beam weapon, page in its stuff
-		if (wip->wi_flags[Weapon::Info_Flags::Beam]) {
-			// all beam sections
-			for (idx = 0; idx < wip->b_info.beam_num_sections; idx++)
-				bm_page_in_texture(wip->b_info.sections[idx].texture.first_frame);
-
-			// muzzle glow
-			bm_page_in_texture(wip->b_info.beam_glow.first_frame);
-
-			// particle ani
-			bm_page_in_texture(wip->b_info.beam_particle_ani.first_frame);
-		}
-
-		if (wip->wi_flags[Weapon::Info_Flags::Particle_spew]) {
-			for (size_t s = 0; s < MAX_PARTICLE_SPEWERS; s++) {	// looped, multi particle spew -nuke
-				if (wip->particle_spewers[s].particle_spew_type != PSPEW_NONE) {
-					bm_page_in_texture(wip->particle_spewers[s].particle_spew_anim.first_frame);
-				}
-			}
-		}
-
-		// muzzle flashes
-		if (wip->muzzle_flash >= 0)
-			mflash_mark_as_used(wip->muzzle_flash);
-
-		bm_page_in_texture(wip->thruster_flame.first_frame);
-		bm_page_in_texture(wip->thruster_glow.first_frame);
-
-		decals::pageInDecal(wip->impact_decal);
+		weapon_page_in_one(&Weapon_info[i], true);
 	}
 }
 
@@ -7866,9 +8943,6 @@ void weapons_page_in_cheats()
 
 	Assert( used_weapons != NULL );
 
-	// force a page in of all muzzle flashes
-	mflash_page_in(true);
-
 	// page in models for all weapon types that aren't already loaded
 	for (i = 0; i < weapon_info_size(); i++) {
 		// skip over anything that's already loaded
@@ -7877,34 +8951,7 @@ void weapons_page_in_cheats()
 
 		weapon_load_bitmaps(i);
 
-		weapon_info *wip = &Weapon_info[i];
-		
-        wip->wi_flags.remove(Weapon::Info_Flags::Thruster);		// Assume no thrusters
-
-		if ( wip->render_type == WRT_POF ) {
-			wip->model_num = model_load( wip->pofbitmap_name, 0, NULL );
-				
-			polymodel *pm = model_get( wip->model_num );
-				
-			// If it has a model, and the model pof has thrusters, then set
-			// the flags
-			if ( pm->n_thrusters > 0 )	{
-                wip->wi_flags.set(Weapon::Info_Flags::Thruster);
-			}
-		}
-		
-		wip->external_model_num = -1;
-		
-		if (VALID_FNAME(wip->external_model_name))
-			wip->external_model_num = model_load( wip->external_model_name, 0, NULL );
-
-		if (wip->external_model_num == -1)
-			wip->external_model_num = wip->model_num;
-		
-		
-		//Load shockwaves
-		shockwave_create_info_load(&wip->shockwave);
-		shockwave_create_info_load(&wip->dinky_shockwave);
+		weapon_page_in_one(&Weapon_info[i], false);
 
 		used_weapons[i]++;
 	}
@@ -7953,91 +9000,7 @@ bool weapon_page_in(int weapon_type)
 		// Page in bitmaps for the weapon
 		weapon_load_bitmaps(page_in_weapons.at(k));
 
-		weapon_info *wip = &Weapon_info[page_in_weapons.at(k)];
-
-		wip->wi_flags.remove(Weapon::Info_Flags::Thruster);		// Assume no thrusters
-
-		switch (wip->render_type)
-		{
-		case WRT_POF:
-		{
-			wip->model_num = model_load(wip->pofbitmap_name, 0, NULL);
-
-			polymodel *pm = model_get(wip->model_num);
-
-			// If it has a model, and the model pof has thrusters, then set
-			// the flags
-			if (pm->n_thrusters > 0) {
-				wip->wi_flags.set(Weapon::Info_Flags::Thruster);
-			}
-
-			for (int j = 0; j < pm->n_textures; j++)
-				pm->maps[j].PageIn();
-
-			break;
-		}
-
-		case WRT_LASER:
-		{
-			bm_page_in_texture(wip->laser_bitmap.first_frame);
-			bm_page_in_texture(wip->laser_glow_bitmap.first_frame);
-			bm_page_in_texture(wip->laser_headon_bitmap.first_frame);
-			bm_page_in_texture(wip->laser_glow_headon_bitmap.first_frame);
-
-			break;
-		}
-
-		default:
-			Assertion(wip->render_type != WRT_POF && wip->render_type != WRT_LASER, "Weapon %s does not have a valid rendering type. Type passed: %d\n", wip->name, wip->render_type);	// Invalid weapon rendering type.
-		}
-
-		wip->external_model_num = -1;
-
-		if (VALID_FNAME(wip->external_model_name))
-			wip->external_model_num = model_load(wip->external_model_name, 0, NULL);
-
-		if (wip->external_model_num == -1)
-			wip->external_model_num = wip->model_num;
-
-
-		//Load shockwaves
-		shockwave_create_info_load(&wip->shockwave);
-		shockwave_create_info_load(&wip->dinky_shockwave);
-
-		// trail bitmaps
-		if ((wip->wi_flags[Weapon::Info_Flags::Trail]) && (wip->tr_info.texture.bitmap_id > -1))
-			bm_page_in_texture(wip->tr_info.texture.bitmap_id);
-
-		// if this is a beam weapon, page in its stuff
-		if (wip->wi_flags[Weapon::Info_Flags::Beam]) {
-			// all beam sections
-			for (int idx = 0; idx < wip->b_info.beam_num_sections; idx++)
-				bm_page_in_texture(wip->b_info.sections[idx].texture.first_frame);
-
-			// muzzle glow
-			bm_page_in_texture(wip->b_info.beam_glow.first_frame);
-
-			// particle ani
-			bm_page_in_texture(wip->b_info.beam_particle_ani.first_frame);
-		}
-
-		if (wip->wi_flags[Weapon::Info_Flags::Particle_spew]) {
-			for (size_t s = 0; s < MAX_PARTICLE_SPEWERS; s++) {	// looped, multi particle spew -nuke
-				if (wip->particle_spewers[s].particle_spew_type != PSPEW_NONE) {
-					bm_page_in_texture(wip->particle_spewers[s].particle_spew_anim.first_frame);
-				}
-			}
-		}
-
-		// muzzle flashes
-		if (wip->muzzle_flash >= 0)
-			mflash_mark_as_used(wip->muzzle_flash);
-
-		bm_page_in_texture(wip->thruster_flame.first_frame);
-		bm_page_in_texture(wip->thruster_glow.first_frame);
-
-		// Page in decal bitmaps
-		decals::pageInDecal(wip->impact_decal);
+		weapon_page_in_one(&Weapon_info[page_in_weapons.at(k)], true);
 
 		used_weapons[page_in_weapons.at(k)]++;	// Ensures weapon can be counted as used
 	}
@@ -8100,434 +9063,10 @@ void weapon_get_laser_color(color *c, object *objp)
 	gr_init_color( c, r, g, b );
 }
 
-// default weapon particle spew data
-
-int Weapon_particle_spew_count = 1;
-int Weapon_particle_spew_time = 25;
-float Weapon_particle_spew_vel = 0.4f;
-float Weapon_particle_spew_radius = 2.0f;
-float Weapon_particle_spew_lifetime = 0.15f;
-float Weapon_particle_spew_scale = 0.8f;
-
-/**
- * For weapons flagged as particle spewers, spew particles. wheee
- */
-void weapon_maybe_spew_particle(object *obj)
-{
-	weapon *wp;
-	weapon_info *wip;
-	int idx;
-
-	// check some stuff
-	Assert(obj->type == OBJ_WEAPON);
-	Assert(obj->instance >= 0);
-	Assert(Weapons[obj->instance].weapon_info_index >= 0);
-	Assert(Weapon_info[Weapons[obj->instance].weapon_info_index].wi_flags[Weapon::Info_Flags::Particle_spew]);
-	
-	wp = &Weapons[obj->instance];
-	wip = &Weapon_info[wp->weapon_info_index];
-	vec3d spawn_pos, spawn_vel, output_pos, output_vel, input_pos, input_vel;
-
-	for (int psi = 0; psi < MAX_PARTICLE_SPEWERS; psi++) {	// iterate through spewers	-nuke
-		if (wip->particle_spewers[psi].particle_spew_type != PSPEW_NONE) {
-			// if the weapon's particle timestamp has elapsed
-			if ((wp->particle_spew_time[psi] == -1) || timestamp_elapsed(wp->particle_spew_time[psi])) {
-				// reset the timestamp
-				wp->particle_spew_time[psi] = timestamp(wip->particle_spewers[0].particle_spew_time);
-
-				// turn normals and origins to world space if we need to
-				if (!vm_vec_same(&wip->particle_spewers[psi].particle_spew_offset, &vmd_zero_vector)) {	// don't xform unused vectors
-					vm_vec_unrotate(&spawn_pos, &wip->particle_spewers[psi].particle_spew_offset, &obj->orient);
-				} else {
-					spawn_pos = vmd_zero_vector;
-				}
-
-				if (!vm_vec_same(&wip->particle_spewers[psi].particle_spew_velocity, &vmd_zero_vector)) {
-					vm_vec_unrotate(&spawn_vel, &wip->particle_spewers[psi].particle_spew_velocity, &obj->orient);
-				} else {
-					spawn_vel = vmd_zero_vector;
-				}
-
-				// spew some particles
-				if (wip->particle_spewers[psi].particle_spew_type == PSPEW_DEFAULT)	// default pspew type
-				{		// do the default pspew
-						vec3d direct, direct_temp, particle_pos;
-						vec3d null_vec = ZERO_VECTOR;
-						vec3d vel;
-						float ang;
-
-					for (idx = 0; idx < wip->particle_spewers[psi].particle_spew_count; idx++) {
-						// get the backward vector of the weapon
-						direct = obj->orient.vec.fvec;
-						vm_vec_negate(&direct);
-
-						// randomly perturb x, y and z
-						
-						// uvec
-						ang = frand_range(-PI_2,PI_2);	// fl_radian(frand_range(-90.0f, 90.0f));	-optimized by nuke
-						vm_rot_point_around_line(&direct_temp, &direct, ang, &null_vec, &obj->orient.vec.fvec);			
-						direct = direct_temp;
-						vm_vec_scale(&direct, wip->particle_spewers[psi].particle_spew_scale);
-
-						// rvec
-						ang = frand_range(-PI_2,PI_2);	// fl_radian(frand_range(-90.0f, 90.0f));	-optimized by nuke
-						vm_rot_point_around_line(&direct_temp, &direct, ang, &null_vec, &obj->orient.vec.rvec);			
-						direct = direct_temp;
-						vm_vec_scale(&direct, wip->particle_spewers[psi].particle_spew_scale);
-
-						// fvec
-						ang = frand_range(-PI_2,PI_2);	// fl_radian(frand_range(-90.0f, 90.0f));	-optimized by nuke
-						vm_rot_point_around_line(&direct_temp, &direct, ang, &null_vec, &obj->orient.vec.uvec);			
-						direct = direct_temp;
-						vm_vec_scale(&direct, wip->particle_spewers[psi].particle_spew_scale);
-
-						// get a velocity vector of some percentage of the weapon's velocity
-						vel = obj->phys_info.vel;
-						vm_vec_scale(&vel, wip->particle_spewers[psi].particle_spew_vel);
-
-						// maybe add in offset and initial velocity
-						if (!vm_vec_same(&spawn_vel, &vmd_zero_vector)) { // add in particle velocity if its available
-							vm_vec_add2(&vel, &spawn_vel);
-						}
-						if (!vm_vec_same(&spawn_pos, &vmd_zero_vector)) { // add offset if available
-							vm_vec_add2(&direct, &spawn_pos);
-						}
-
-						if (wip->wi_flags[Weapon::Info_Flags::Corkscrew]) {
-							vm_vec_add(&particle_pos, &obj->last_pos, &direct);
-						} else {
-							vm_vec_add(&particle_pos, &obj->pos, &direct);
-						}
-
-						// emit the particle
-						if (wip->particle_spewers[psi].particle_spew_anim.first_frame < 0) {
-							particle::create(&particle_pos,
-											 &vel,
-											 wip->particle_spewers[psi].particle_spew_lifetime,
-											 wip->particle_spewers[psi].particle_spew_radius,
-											 particle::PARTICLE_SMOKE);
-						} else {
-							particle::create(&particle_pos,
-											 &vel,
-											 wip->particle_spewers[psi].particle_spew_lifetime,
-											 wip->particle_spewers[psi].particle_spew_radius,
-											 particle::PARTICLE_BITMAP,
-											 wip->particle_spewers[psi].particle_spew_anim.first_frame);
-						}
-					}
-				} else if (wip->particle_spewers[psi].particle_spew_type == PSPEW_HELIX) { // helix
-					float segment_length = wip->max_speed * flFrametime; // determine how long the segment is
-					float segment_angular_length = PI2 * wip->particle_spewers[psi].particle_spew_rotation_rate * flFrametime; 	// determine how much the segment rotates
-					float rotation_value = (wp->lifeleft * PI2 * wip->particle_spewers[psi].particle_spew_rotation_rate) + wp->particle_spew_rand; // calculate a rotational start point based on remaining life
-					float inc = 1.0f / wip->particle_spewers[psi].particle_spew_count;	// determine our incriment
-					float particle_rot;
-					vec3d input_pos_l = ZERO_VECTOR;
-					
-					for (float is = 0; is < 1; is += inc ) { // use iterator as a scaler
-						particle_rot = rotation_value + (segment_angular_length * is); // find what point of the rotation were at
-						input_vel.xyz.x = sinf(particle_rot) * wip->particle_spewers[psi].particle_spew_scale; // determine x/y velocity based on scale and rotation
-						input_vel.xyz.y = cosf(particle_rot) * wip->particle_spewers[psi].particle_spew_scale;
-						input_vel.xyz.z = wip->max_speed * wip->particle_spewers[psi].particle_spew_vel; // velocity inheritance
-						vm_vec_unrotate(&output_vel, &input_vel, &obj->orient);				// orient velocity to weapon
-						input_pos_l.xyz.x = input_vel.xyz.x * flFrametime * (1.0f - is);	// interpolate particle motion
-						input_pos_l.xyz.y = input_vel.xyz.y * flFrametime * (1.0f - is);
-						input_pos_l.xyz.z = segment_length * is;							// position particle correctly on the z axis
-						vm_vec_unrotate(&input_pos, &input_pos_l, &obj->orient);			// orient to weapon
-						vm_vec_sub(&output_pos, &obj->pos, &input_pos);						// translate to world space
-
-						//maybe add in offset and initial velocity
-						if (!vm_vec_same(&spawn_vel, &vmd_zero_vector)) { // add particle velocity if needed
-							vm_vec_add2(&output_vel, &spawn_vel);
-						}
-						if (!vm_vec_same(&spawn_pos, &vmd_zero_vector)) { // add offset if needed
-							vm_vec_add2(&output_pos, &spawn_pos);
-						}
-
-						//emit particles
-						if (wip->particle_spewers[psi].particle_spew_anim.first_frame < 0) {
-							particle::create(&output_pos,
-											 &output_vel,
-											 wip->particle_spewers[psi].particle_spew_lifetime,
-											 wip->particle_spewers[psi].particle_spew_radius,
-											 particle::PARTICLE_SMOKE);
-						} else {
-							particle::create(&output_pos,
-											 &output_vel,
-											 wip->particle_spewers[psi].particle_spew_lifetime,
-											 wip->particle_spewers[psi].particle_spew_radius,
-											 particle::PARTICLE_BITMAP,
-											 wip->particle_spewers[psi].particle_spew_anim.first_frame);
-						}
-					}
-				} else if (wip->particle_spewers[psi].particle_spew_type == PSPEW_SPARKLER) { // sparkler
-					vec3d temp_vel;
-					output_vel = obj->phys_info.vel;
-					vm_vec_scale(&output_vel, wip->particle_spewers[psi].particle_spew_vel);
-
-					for (idx = 0; idx < wip->particle_spewers[psi].particle_spew_count; idx++) {
-						// create a random unit vector and scale it
-						vm_vec_rand_vec_quick(&input_vel);
-						vm_vec_scale(&input_vel, wip->particle_spewers[psi].particle_spew_scale);
-						
-						if (wip->particle_spewers[psi].particle_spew_z_scale != 1.0f) {	// don't do the extra math for spherical effect
-							temp_vel = input_vel;
-							temp_vel.xyz.z *= wip->particle_spewers[psi].particle_spew_z_scale;	// for an ovoid particle effect to better combine with laser effects
-							vm_vec_unrotate(&input_vel, &temp_vel, &obj->orient);				// so it has to be rotated
-						}
-
-						vm_vec_add2(&output_vel, &input_vel); // add to weapon velocity
-						output_pos = obj->pos;
-
-						// maybe add in offset and initial velocity
-						if (!vm_vec_same(&spawn_vel, &vmd_zero_vector)) { // add particle velocity if needed
-							vm_vec_add2(&output_vel, &spawn_vel);
-						}
-						if (!vm_vec_same(&spawn_pos, &vmd_zero_vector)) { // add offset if needed
-							vm_vec_add2(&output_pos, &spawn_pos);
-						}
-
-						// emit particles
-						if (wip->particle_spewers[psi].particle_spew_anim.first_frame < 0) {
-							particle::create(&output_pos,
-											 &output_vel,
-											 wip->particle_spewers[psi].particle_spew_lifetime,
-											 wip->particle_spewers[psi].particle_spew_radius,
-											 particle::PARTICLE_SMOKE);
-						} else {
-							particle::create(&output_pos,
-											 &output_vel,
-											 wip->particle_spewers[psi].particle_spew_lifetime,
-											 wip->particle_spewers[psi].particle_spew_radius,
-											 particle::PARTICLE_BITMAP,
-											 wip->particle_spewers[psi].particle_spew_anim.first_frame);
-						}
-					}
-				} else if (wip->particle_spewers[psi].particle_spew_type == PSPEW_RING) {
-					float inc = PI2 / wip->particle_spewers[psi].particle_spew_count;	
-
-					for (float ir = 0; ir < PI2; ir += inc) { // use iterator for rotation
-						input_vel.xyz.x = sinf(ir) * wip->particle_spewers[psi].particle_spew_scale; // generate velocity from rotation data
-						input_vel.xyz.y = cosf(ir) * wip->particle_spewers[psi].particle_spew_scale;
-						input_vel.xyz.z = obj->phys_info.fspeed * wip->particle_spewers[psi].particle_spew_vel;
-						vm_vec_unrotate(&output_vel, &input_vel, &obj->orient); // rotate it to model
-
-						output_pos = obj->pos;
-
-						// maybe add in offset amd iitial velocity
-						if (!vm_vec_same(&spawn_vel, &vmd_zero_vector)) { // add particle velocity if needed
-							vm_vec_add2(&output_vel, &spawn_vel);
-						}
-						if (!vm_vec_same(&spawn_pos, &vmd_zero_vector)) { // add offset if needed
-							vm_vec_add2(&output_pos, &spawn_pos);
-						}
-
-						// emit particles
-						if (wip->particle_spewers[psi].particle_spew_anim.first_frame < 0) {
-							particle::create(&output_pos,
-											 &output_vel,
-											 wip->particle_spewers[psi].particle_spew_lifetime,
-											 wip->particle_spewers[psi].particle_spew_radius,
-											 particle::PARTICLE_SMOKE);
-						} else {
-							particle::create(&output_pos,
-											 &output_vel,
-											 wip->particle_spewers[psi].particle_spew_lifetime,
-											 wip->particle_spewers[psi].particle_spew_radius,
-											 particle::PARTICLE_BITMAP,
-											 wip->particle_spewers[psi].particle_spew_anim.first_frame);
-						}
-					}
-				} else if (wip->particle_spewers[psi].particle_spew_type == PSPEW_PLUME) {
-					float ang_rand, len_rand, sin_ang, cos_ang;
-					vec3d input_pos_l = ZERO_VECTOR;
-					
-					for (int i = 0; i < wip->particle_spewers[psi].particle_spew_count; i++) {
-						// use polar coordinates to ensure a disk shaped spew plane
-						ang_rand = frand_range(-PI,PI);
-						len_rand = frand() * wip->particle_spewers[psi].particle_spew_scale;
-						sin_ang = sinf(ang_rand);
-						cos_ang = cosf(ang_rand);
-						// compute velocity
-						input_vel.xyz.x = wip->particle_spewers[psi].particle_spew_z_scale * -sin_ang;
-						input_vel.xyz.y = wip->particle_spewers[psi].particle_spew_z_scale * -cos_ang;
-						input_vel.xyz.z = obj->phys_info.fspeed * wip->particle_spewers[psi].particle_spew_vel;
-						vm_vec_unrotate(&output_vel, &input_vel, &obj->orient); // rotate it to model
-						// place particle on a disk prependicular to the weapon normal and rotate to model space
-						input_pos_l.xyz.x = sin_ang * len_rand;
-						input_pos_l.xyz.y = cos_ang * len_rand;
-						vm_vec_unrotate(&input_pos, &input_pos_l, &obj->orient); // rotate to world
-						vm_vec_sub(&output_pos, &obj->pos, &input_pos); // translate to world
-						
-						// maybe add in offset amd iitial velocity
-						if (!vm_vec_same(&spawn_vel, &vmd_zero_vector)) { // add particle velocity if needed
-							vm_vec_add2(&output_vel, &spawn_vel);
-						}
-						if (!vm_vec_same(&spawn_pos, &vmd_zero_vector)) { // add offset if needed
-							vm_vec_add2(&output_pos, &spawn_pos);
-						}
-
-						//emit particles
-						if (wip->particle_spewers[psi].particle_spew_anim.first_frame < 0) {
-							particle::create(&output_pos,
-											 &output_vel,
-											 wip->particle_spewers[psi].particle_spew_lifetime,
-											 wip->particle_spewers[psi].particle_spew_radius,
-											 particle::PARTICLE_SMOKE);
-						} else {
-							particle::create(&output_pos,
-											 &output_vel,
-											 wip->particle_spewers[psi].particle_spew_lifetime,
-											 wip->particle_spewers[psi].particle_spew_radius,
-											 particle::PARTICLE_BITMAP,
-											 wip->particle_spewers[psi].particle_spew_anim.first_frame);
-						}
-					}
-				}
-			}
-		}
-	}
-}
-
-/**
- * Debug console functionality
- */
-void dcf_pspew();
-DCF(pspew_count, "Number of particles spewed at a time")
-{
-	if (dc_optional_string_either("help", "--help")) {
-		dcf_pspew();
-		return;
-	}
-
-	if (dc_optional_string_either("status", "--status") || dc_optional_string_either("?", "--?")) {
-			dc_printf("Partical count is %i\n", Weapon_particle_spew_count);
-			return;
-	}
-
-	dc_stuff_int(&Weapon_particle_spew_count);
-	
-	dc_printf("Partical count set to %i\n", Weapon_particle_spew_count);
-}
-
-DCF(pspew_time, "Time between particle spews")
-{
-	if (dc_optional_string_either("help", "--help")) {
-		dcf_pspew();
-		return;
-	}
-
-	if (dc_optional_string_either("status", "--status") || dc_optional_string_either("?", "--?")) {
-		dc_printf("Particle spawn period is %i\n", Weapon_particle_spew_time);
-		return;
-	}
-
-	dc_stuff_int(&Weapon_particle_spew_time);
-
-	dc_printf("Particle spawn period set to %i\n", Weapon_particle_spew_time);
-}
-
-DCF(pspew_vel, "Relative velocity of particles (0.0 - 1.0)")
-{
-	if (dc_optional_string_either("help", "--help")) {
-		dcf_pspew();
-		return;
-	}
-
-	if (dc_optional_string_either("status", "--status") || dc_optional_string_either("?", "--?")) {
-		dc_printf("Particle relative velocity is %f\n", Weapon_particle_spew_vel);
-		return;
-	}
-
-	dc_stuff_float(&Weapon_particle_spew_vel);
-
-	dc_printf("Particle relative velocity set to %f\n", Weapon_particle_spew_vel);
-}
-
-DCF(pspew_size, "Size of spewed particles")
-{
-	if (dc_optional_string_either("help", "--help")) {
-		dcf_pspew();
-		return;
-	}
-
-	if (dc_optional_string_either("status", "--status") || dc_optional_string_either("?", "--?")) {
-		dc_printf("Particle size is %f\n", Weapon_particle_spew_radius);
-		return;
-	}
-
-	dc_stuff_float(&Weapon_particle_spew_radius);
-
-	dc_printf("Particle size set to %f\n", Weapon_particle_spew_radius);
-}
-
-DCF(pspew_life, "Lifetime of spewed particles")
-{
-	if (dc_optional_string_either("help", "--help")) {
-		dcf_pspew();
-		return;
-	}
-
-	if (dc_optional_string_either("status", "--status") || dc_optional_string_either("?", "--?")) {
-		dc_printf("Particle lifetime is %f\n", Weapon_particle_spew_lifetime);
-		return;
-	}
-
-	dc_stuff_float(&Weapon_particle_spew_lifetime);
-
-	dc_printf("Particle lifetime set to %f\n", Weapon_particle_spew_lifetime);
-}
-
-DCF(pspew_scale, "How far away particles are from the weapon path")
-{
-	if (dc_optional_string_either("help", "--help")) {
-		dcf_pspew();
-		return;
-	}
-
-	if (dc_optional_string_either("status", "--status") || dc_optional_string_either("?", "--?")) {
-		dc_printf("Particle scale is %f\n", Weapon_particle_spew_scale);
-	}
-
-	dc_stuff_float(&Weapon_particle_spew_scale);
-
-	dc_printf("Particle scale set to %f\n", Weapon_particle_spew_scale);
-}
-
-// Help and Status provider
-DCF(pspew, "Particle spew help and status provider")
-{
-	if (dc_optional_string_either("status", "--status") || dc_optional_string_either("?", "--?")) {
-		dc_printf("Particle spew settings\n\n");
-
-		dc_printf(" Count   (pspew_count) : %d\n", Weapon_particle_spew_count);
-		dc_printf(" Time     (pspew_time) : %d\n", Weapon_particle_spew_time);
-		dc_printf(" Velocity  (pspew_vel) : %f\n", Weapon_particle_spew_vel);
-		dc_printf(" Size     (pspew_size) : %f\n", Weapon_particle_spew_radius);
-		dc_printf(" Lifetime (pspew_life) : %f\n", Weapon_particle_spew_lifetime);
-		dc_printf(" Scale   (psnew_scale) : %f\n", Weapon_particle_spew_scale);
-		return;
-	}
-
-	dc_printf("Available particlar spew commands:\n");
-	dc_printf("pspew_count : %s\n", dcmd_pspew_count.help);
-	dc_printf("pspew_time  : %s\n", dcmd_pspew_time.help);
-	dc_printf("pspew_vel   : %s\n", dcmd_pspew_vel.help);
-	dc_printf("pspew_size  : %s\n", dcmd_pspew_size.help);
-	dc_printf("pspew_life  : %s\n", dcmd_pspew_life.help);
-	dc_printf("pspew_scale : %s\n\n", dcmd_pspew_scale.help);
-
-	dc_printf("To view status of all pspew settings, type in 'pspew --status'.\n");
-	dc_printf("Passing '--status' as an argument to any of the individual spew commands will show the status of that variable only.\n\n");
-
-	dc_printf("These commands adjust the various properties of the particle spew system, which is used by weapons when they are fired, are in-flight, and die (either by impact or by end of life time.\n");
-	dc_printf("Generally, a large particle count with small size and scale will result in a nice dense particle spew.\n");
-	dc_printf("Be advised, this effect is applied to _ALL_ weapons, and as such may drastically reduce framerates on lower powered platforms.\n");
-}
-
 /**
  * Return a scale factor for damage which should be applied for 2 collisions
  */
-float weapon_get_damage_scale(weapon_info *wip, object *wep, object *target)
+float weapon_get_damage_scale(const weapon_info *wip, const object *wep, const object *target)
 {
 	weapon *wp;	
 	int from_player = 0;
@@ -8563,7 +9102,7 @@ float weapon_get_damage_scale(weapon_info *wip, object *wep, object *target)
 	
 	// if the hit object was a ship and we're doing damage scaling
 	if ( (target->type == OBJ_SHIP) &&
-		!(The_mission.ai_profile->flags[AI::Profile_Flags::Disable_weapon_damage_scaling]) &&
+		!(The_mission.ai_profile()->flags[AI::Profile_Flags::Disable_weapon_damage_scaling]) &&
 		!(Ship_info[Ships[target->instance].ship_info_index].flags[Ship::Info_Flags::Disable_weapon_damage_scaling])
 	) {
 		ship_info *sip;
@@ -8600,7 +9139,7 @@ float weapon_get_damage_scale(weapon_info *wip, object *wep, object *target)
 		if( is_big_damage_ship && !(wip->hurts_big_ships()) ){
 
 			// if the player is firing it
-			if ( from_player && !(The_mission.ai_profile->flags[AI::Profile_Flags::Player_weapon_scale_fix])) {
+			if ( from_player && !(The_mission.ai_profile()->flags[AI::Profile_Flags::Player_weapon_scale_fix])) {
 				// if it's a laser weapon
 				if(wip->subtype == WP_LASER){
 					total_scale *= 0.01f;
@@ -8652,44 +9191,48 @@ void weapon_unpause_sounds()
 	beam_unpause_sounds();
 }
 
-void shield_impact_explosion(vec3d *hitpos, object *objp, float radius, int idx) {
-	int expl_ani_handle = Weapon_explosions.GetAnim(idx, hitpos, radius);
-	particle::create(hitpos,
-					 &vmd_zero_vector,
-					 0.0f,
-					 radius,
-					 particle::PARTICLE_BITMAP_PERSISTENT,
-					 expl_ani_handle,
-					 objp);
+void shield_impact_explosion(const vec3d& hitpos, const vec3d& hitdir, const object *objp, const object *weapon_objp, float radius, particle::ParticleEffectHandle handle) {
+	matrix localorient = objp->orient * weapon_objp->orient;
+	vec3d hitdir_global;
+	vm_vec_unrotate(&hitdir_global, &hitdir, &objp->orient);
+
+	auto particleSource = particle::ParticleManager::get()->createSource(handle);
+	particleSource->setHost(std::make_unique<EffectHostObject>(objp, hitpos, localorient));
+	particleSource->setNormal(hitdir_global);
+	particleSource->setTriggerRadius(radius);
+	particleSource->setTriggerVelocity(vm_vec_mag_quick(&weapon_objp->phys_info.vel));
+
+	particleSource->finishCreation();
 }
 
 // renders another laser bitmap on top of the regular bitmap based on the angle of the camera to the front of the laser
 // the two are cross-faded into each other so it can switch to the more appropriate bitmap depending on the angle
 // returns the alpha multiplier to be used for the main bitmap
-float weapon_render_headon_bitmap(object* wep_objp, vec3d* headp, vec3d* tailp, int bitmap, float width1, float width2, int r, int g, int b){
+float weapon_render_headon_bitmap(object* wep_objp, vec3d* headp, vec3d* tailp, float switch_ang, float switch_rate, int bitmap, float width1, float width2, int r, int g, int b){
 	weapon* wp = &Weapons[wep_objp->instance];
 	weapon_info* wip = &Weapon_info[wp->weapon_info_index];
 
 	vec3d center, reye;
-	vm_vec_avg(&center, headp, &wep_objp->pos);
+	vm_vec_avg(&center, headp, tailp);
+
 	vm_vec_sub(&reye, &Eye_position, &center);
 	vm_vec_normalize(&reye);
 	float ang = vm_vec_delta_ang_norm(&reye, &wep_objp->orient.vec.fvec, nullptr);
 	float head_alpha, side_alpha;
 
 	// get the head vs side apparent proportions
-	if (wip->laser_headon_switch_ang < 0.0f) {
+	if (switch_ang < 0.0f) {
 		head_alpha = ((width1 + width2) / 2) * fabs(cosf(ang));
 		side_alpha = wip->laser_length * fabs(sinf(ang));
 	}
 	else {
-		head_alpha = tanf(wip->laser_headon_switch_ang);
+		head_alpha = tanf(switch_ang);
 		side_alpha = 1 / head_alpha;
 		side_alpha = side_alpha * fabs(sinf(ang));
 		head_alpha = head_alpha * fabs(cosf(ang));
 	}
-	head_alpha = powf(head_alpha, wip->laser_headon_switch_rate);
-	side_alpha = powf(side_alpha, wip->laser_headon_switch_rate);
+	head_alpha = powf(head_alpha, switch_rate);
+	side_alpha = powf(side_alpha, switch_rate);
 
 	// turn it into 0..1
 	float head_side_total = head_alpha + side_alpha;
@@ -8697,7 +9240,7 @@ float weapon_render_headon_bitmap(object* wep_objp, vec3d* headp, vec3d* tailp, 
 	side_alpha /= head_side_total;
 
 	// make the transition instant past 20
-	if (wip->laser_headon_switch_rate >= 20.0f) {
+	if (switch_rate >= 20.0f) {
 		if (head_alpha > side_alpha) {
 			head_alpha = 1.0f;
 			side_alpha = 0.0f;
@@ -8710,7 +9253,8 @@ float weapon_render_headon_bitmap(object* wep_objp, vec3d* headp, vec3d* tailp, 
 
 	r = (int)(r * head_alpha);   g = (int)(g * head_alpha);   b = (int)(b * head_alpha);
 
-	batching_add_laser(bitmap, headp, width1, tailp, width2, r, g, b);
+	const vec3d motion = wep_objp->pos - wep_objp->last_pos;
+	batching_add_laser(bitmap, headp, width1, tailp, width2, r, g, b, &motion);
 
 	return side_alpha;
 }
@@ -8729,6 +9273,7 @@ void weapon_render(object* obj, model_draw_list *scene)
 	num = obj->instance;
 	wp = &Weapons[num];
 	wip = &Weapon_info[Weapons[num].weapon_info_index];
+
 
 	if (wip->wi_flags[Weapon::Info_Flags::Transparent]) {
 		if (wp->alpha_current == -1.0f) {
@@ -8756,24 +9301,84 @@ void weapon_render(object* obj, model_draw_list *scene)
 	{
 	case WRT_LASER:
 		{
+			const vec3d motion = obj->pos - obj->last_pos;
+			float length_mult = wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::LASER_LENGTH_MULT, *wp, &wp->modular_curves_instance);
+
+			if (wip->laser_length_by_frametime) {
+				length_mult *= flFrametime;
+			}
+			
+			float laser_length = wip->laser_length;
+			laser_length *= length_mult;
+			if (laser_length < Do_not_render_lasers_below_length) {
+				return;
+			}
+
+			float radius_mult = wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::LASER_RADIUS_MULT, *wp, &wp->modular_curves_instance);
+			float head_radius_mult = wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::LASER_HEAD_RADIUS_MULT, *wp, &wp->modular_curves_instance);
+			float tail_radius_mult = wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::LASER_TAIL_RADIUS_MULT, *wp, &wp->modular_curves_instance);
+			
+			float head_radius = wip->laser_head_radius;
+			float tail_radius = wip->laser_tail_radius;
+			head_radius *= head_radius_mult * radius_mult;
+			tail_radius *= tail_radius_mult * radius_mult;
+
+			if (head_radius < Do_not_render_lasers_below_radius && tail_radius < Do_not_render_lasers_below_radius) {
+				return;
+			}
+
+			if (head_radius <= Do_not_render_lasers_below_radius) {
+				head_radius = Do_not_render_lasers_below_radius;
+			}
+			if (tail_radius <= Do_not_render_lasers_below_radius) {
+				tail_radius = Do_not_render_lasers_below_radius;
+			}
+
+			float offset_x_mult = wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::LASER_OFFSET_X_MULT, *wp, &wp->modular_curves_instance);
+			float offset_y_mult = wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::LASER_OFFSET_Y_MULT, *wp, &wp->modular_curves_instance);
+			float offset_z_mult = wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::LASER_OFFSET_Z_MULT, *wp, &wp->modular_curves_instance);
+			float switch_ang_mult = wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::LASER_HEADON_SWITCH_ANG_MULT, *wp, &wp->modular_curves_instance);
+			float switch_rate_mult = wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::LASER_HEADON_SWITCH_RATE_MULT, *wp, &wp->modular_curves_instance);
+			bool anim_has_curve = wip->weapon_curves.has_curve(weapon_info::WeaponCurveOutputs::LASER_ANIM_STATE) || wip->weapon_curves.has_curve(weapon_info::WeaponCurveOutputs::LASER_ANIM_STATE_ADD);
+			// We'll be using both anim_state and anim_state_add if either one has a curve defined, even if the other doesn't,
+			// so we need to make sure they've got sensible defaults, which in this case means 0.
+			float anim_state = 0.f;
+			if (wip->weapon_curves.has_curve(weapon_info::WeaponCurveOutputs::LASER_ANIM_STATE)) {
+				anim_state = wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::LASER_ANIM_STATE, *wp, &wp->modular_curves_instance);
+			}
+			float anim_state_add = 0.f;
+			if (wip->weapon_curves.has_curve(weapon_info::WeaponCurveOutputs::LASER_ANIM_STATE_ADD)) {
+				anim_state_add = wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::LASER_ANIM_STATE_ADD, *wp, &wp->modular_curves_instance);
+			}
+			float alpha_mult = wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::LASER_ALPHA_MULT, *wp, &wp->modular_curves_instance);
+			float bitmap_r_mult = wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::LASER_BITMAP_R_MULT, *wp, &wp->modular_curves_instance);
+			float bitmap_g_mult = wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::LASER_BITMAP_G_MULT, *wp, &wp->modular_curves_instance);
+			float bitmap_b_mult = wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::LASER_BITMAP_B_MULT, *wp, &wp->modular_curves_instance);
+			float glow_r_mult = wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::LASER_GLOW_R_MULT, *wp, &wp->modular_curves_instance);
+			float glow_g_mult = wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::LASER_GLOW_G_MULT, *wp, &wp->modular_curves_instance);
+			float glow_b_mult = wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::LASER_GLOW_B_MULT, *wp, &wp->modular_curves_instance);
 
 			float alphaf = 1.0f;
 			int framenum = 0;
 			int headon_framenum = 0;
 
-			float time = f2fl(Missiontime - wp->creation_time) / wip->lifetime;
-			float laser_length = wip->laser_length;
-			if (wip->laser_length_curve_idx >= 0)
-				laser_length *= Curves[wip->laser_length_curve_idx].GetValue(time);
-			float radius_mult = 1.0f;
-			if (wip->laser_radius_curve_idx >= 0) {
-				radius_mult = Curves[wip->laser_radius_curve_idx].GetValue(time);
-				if (radius_mult <= 0.0001f)
-					radius_mult = 0.0001f;
-			}
+			vec3d rotated_offset;
 
-			if (laser_length < 0.0001f)
-				return;
+			vm_vec_unrotate(&rotated_offset, &wip->laser_pos_offset, &obj->orient);
+
+			rotated_offset.xyz.x *= offset_x_mult;
+			rotated_offset.xyz.y *= offset_y_mult;
+			rotated_offset.xyz.z *= offset_z_mult;
+
+			// By default, the laser's actual position is at its tail point, near the trailing edge of the bitmap.
+			// Before deriving the headp from the tailp, we move the tailp by the modder-specified offset, multiplied by laser_length.
+			// That way, the offset is relative to laser_length, and moving the bitmap so that the laser's position is, for example,
+			// at the center or head of the laser is easy.
+			vec3d headp, tailp;
+				vm_vec_scale_add(&tailp, &obj->pos, &rotated_offset, laser_length);
+				vm_vec_scale_add(&headp, &tailp, &obj->orient.vec.fvec, laser_length);
+
+			float main_bitmap_alpha_mult = 1.0;
 
 			if (wip->laser_bitmap.first_frame >= 0) {					
 				gr_set_color_fast(&wip->laser_color_1);
@@ -8781,54 +9386,74 @@ void weapon_render(object* obj, model_draw_list *scene)
 				if (wip->laser_bitmap.num_frames > 1) {
 					wp->laser_bitmap_frame += flFrametime;
 
-					framenum = bm_get_anim_frame(wip->laser_bitmap.first_frame, wp->laser_bitmap_frame, wip->laser_bitmap.total_time, true);
+					if (anim_has_curve) {
+						framenum = fl2i((i2fl(wip->laser_bitmap.num_frames - 1) * anim_state) + anim_state_add);
+					} else {
+						framenum = bm_get_anim_frame(wip->laser_bitmap.first_frame, wp->laser_bitmap_frame, wip->laser_bitmap.total_time, true);
+					}
+
+					CLAMP(framenum, 0, wip->laser_bitmap.num_frames - 1);
 				}
 
 				if (wip->laser_headon_bitmap.num_frames > 1) {
 					wp->laser_headon_bitmap_frame += flFrametime;
 
-					headon_framenum = bm_get_anim_frame(wip->laser_headon_bitmap.first_frame, wp->laser_headon_bitmap_frame, wip->laser_headon_bitmap.total_time, true);
+					if (anim_has_curve) {
+						headon_framenum = fl2i((i2fl(wip->laser_headon_bitmap.num_frames - 1) * anim_state) + anim_state_add);
+					} else {
+						headon_framenum = bm_get_anim_frame(wip->laser_headon_bitmap.first_frame, wp->laser_headon_bitmap_frame, wip->laser_headon_bitmap.total_time, true);
+					}
+
+					CLAMP(headon_framenum, 0, wip->laser_headon_bitmap.num_frames - 1);
 				}
 
-				if (wip->wi_flags[Weapon::Info_Flags::Transparent])
+				if (wip->wi_flags[Weapon::Info_Flags::Transparent]) {
 					alphaf = wp->alpha_current;
-				if (wip->laser_alpha_curve_idx >= 0)
-					alphaf *= Curves[wip->laser_alpha_curve_idx].GetValue(time);
+				}
+				alphaf *= alpha_mult;
 				CLAMP(alphaf, 0.0f, 1.0f);
 
 				if (Neb_affects_weapons) {
 					float nebalpha = 1.0f;
-					if(nebula_handle_alpha(nebalpha, &obj->pos, Neb2_fog_visibility_weapon))
+					if(nebula_handle_alpha(nebalpha, &tailp, Neb2_fog_visibility_weapon))
 						alphaf *= nebalpha;
 				}
 
-				vec3d headp;
-				vm_vec_scale_add(&headp, &obj->pos, &obj->orient.vec.fvec, laser_length);
-
 				// Scale the laser so that it always appears some configured amount of pixels wide, no matter the distance.
 				// Only affects width, length remains unchanged.
-				float scaled_head_radius = model_render_get_diameter_clamped_to_min_pixel_size(&headp, wip->laser_head_radius * radius_mult, Min_pixel_size_laser);
-				float scaled_tail_radius = model_render_get_diameter_clamped_to_min_pixel_size(&obj->pos, wip->laser_tail_radius * radius_mult, Min_pixel_size_laser);
+				float scaled_head_radius = model_render_get_diameter_clamped_to_min_pixel_size(&headp, head_radius, wip->laser_min_pixel_size);
+				float scaled_tail_radius = model_render_get_diameter_clamped_to_min_pixel_size(&tailp, tail_radius, wip->laser_min_pixel_size);
 
-				int alpha = static_cast<int>(alphaf * 255.0f);
+				int bitmap_r = fl2i(alphaf * wip->bitmap_color.xyz.x * bitmap_r_mult);
+				int bitmap_g = fl2i(alphaf * wip->bitmap_color.xyz.y * bitmap_g_mult);
+				int bitmap_b = fl2i(alphaf * wip->bitmap_color.xyz.z * bitmap_b_mult);
+				CLAMP(bitmap_r, 0, 255);
+				CLAMP(bitmap_g, 0, 255);
+				CLAMP(bitmap_b, 0, 255);
 
 				// render the head-on bitmap if appropriate and maybe adjust the main bitmap's alpha
 				if (wip->laser_headon_bitmap.first_frame >= 0) {
-					float main_bitmap_alpha_mult = weapon_render_headon_bitmap(obj, &headp, &obj->pos,
+					main_bitmap_alpha_mult = weapon_render_headon_bitmap(obj, &headp, &tailp,
+						wip->laser_headon_switch_ang * switch_ang_mult,
+						wip->laser_headon_switch_rate * switch_rate_mult,
 						wip->laser_headon_bitmap.first_frame + headon_framenum,
 						scaled_head_radius,
 						scaled_tail_radius,
-						alpha, alpha, alpha);
-					alpha = static_cast<int>(alphaf * main_bitmap_alpha_mult * 255.0);
+						bitmap_r, bitmap_g, bitmap_b);
+
+					bitmap_r = fl2i(i2fl(bitmap_r) * main_bitmap_alpha_mult);
+					bitmap_g = fl2i(i2fl(bitmap_g) * main_bitmap_alpha_mult);
+					bitmap_b = fl2i(i2fl(bitmap_b) * main_bitmap_alpha_mult);
 				}
 
 				batching_add_laser(
 					wip->laser_bitmap.first_frame + framenum,
 					&headp,
 					scaled_head_radius,
-					&obj->pos,
+					&tailp,
 					scaled_tail_radius,
-					alpha, alpha, alpha);
+					bitmap_r, bitmap_g, bitmap_b,
+					&motion);
 			}
 
 			// maybe draw laser glow bitmap
@@ -8838,10 +9463,12 @@ void weapon_render(object* obj, model_draw_list *scene)
 
 				// *Tail point "getting bigger" as well as headpoint isn't being taken into consideration, so
 				//  it caused uneven glow between the head and tail, which really shows in big lasers. So...fixed!    -Et1
-				vec3d headp2, tailp;
+				vec3d headp2, tailp2;
 
-				vm_vec_scale_add(&headp2, &obj->pos, &obj->orient.vec.fvec, laser_length * weapon_glow_scale_l);
-				vm_vec_scale_add(&tailp, &obj->pos, &obj->orient.vec.fvec, laser_length * (1 -  weapon_glow_scale_l) );
+				float glow_scale_l_modified = wip->laser_glow_length_scale / 2.f + 0.5f;
+
+				vm_vec_scale_add(&headp2, &tailp, &obj->orient.vec.fvec, laser_length * glow_scale_l_modified);
+				vm_vec_scale_add(&tailp2, &tailp, &obj->orient.vec.fvec, laser_length * (1 - glow_scale_l_modified));
 
 				framenum = 0;
 
@@ -8857,9 +9484,13 @@ void weapon_render(object* obj, model_draw_list *scene)
 					while (wp->laser_glow_bitmap_frame > wip->laser_glow_bitmap.total_time)
 						wp->laser_glow_bitmap_frame -= wip->laser_glow_bitmap.total_time;
 
-					framenum = fl2i( (wp->laser_glow_bitmap_frame * wip->laser_glow_bitmap.num_frames) / wip->laser_glow_bitmap.total_time );
+					if (anim_has_curve) {
+						framenum = fl2i((i2fl(wip->laser_glow_bitmap.num_frames - 1) * anim_state) + anim_state_add);
+					} else {
+						framenum = fl2i( (wp->laser_glow_bitmap_frame * wip->laser_glow_bitmap.num_frames) / wip->laser_glow_bitmap.total_time );
+					}
 
-					CLAMP(framenum, 0, wip->laser_glow_bitmap.num_frames-1);
+					CLAMP(framenum, 0, wip->laser_glow_bitmap.num_frames - 1);
 				}
 
 				if (wip->laser_glow_headon_bitmap.num_frames > 1) {
@@ -8874,7 +9505,11 @@ void weapon_render(object* obj, model_draw_list *scene)
 					while (wp->laser_glow_headon_bitmap_frame > wip->laser_glow_headon_bitmap.total_time)
 						wp->laser_glow_headon_bitmap_frame -= wip->laser_glow_headon_bitmap.total_time;
 
-					headon_framenum = fl2i((wp->laser_glow_headon_bitmap_frame * wip->laser_glow_headon_bitmap.num_frames) / wip->laser_glow_headon_bitmap.total_time);
+					if (anim_has_curve) {
+						headon_framenum = fl2i((i2fl(wip->laser_glow_headon_bitmap.num_frames - 1) * anim_state) + anim_state_add);
+					} else {
+						headon_framenum = fl2i((wp->laser_glow_headon_bitmap_frame * wip->laser_glow_headon_bitmap.num_frames) / wip->laser_glow_headon_bitmap.total_time);
+					}
 
 					CLAMP(headon_framenum, 0, wip->laser_glow_headon_bitmap.num_frames - 1);
 				}
@@ -8884,44 +9519,53 @@ void weapon_render(object* obj, model_draw_list *scene)
 				} else {
 					alphaf = weapon_glow_alpha;
 				}
-				if (wip->laser_alpha_curve_idx >= 0)
-					alphaf *= Curves[wip->laser_alpha_curve_idx].GetValue(time);
+				alphaf *= alpha_mult;
 				CLAMP(alphaf, 0.0f, 1.0f);
 
 				if (Neb_affects_weapons) {
 					float nebalpha = 1.0f;
-					if (nebula_handle_alpha(nebalpha, &obj->pos, Neb2_fog_visibility_weapon))
+					if (nebula_handle_alpha(nebalpha, &tailp, Neb2_fog_visibility_weapon))
 						alphaf *= nebalpha;
 				}
 
 				// Scale the laser so that it always appears some configured amount of pixels wide, no matter the distance.
 				// Only affects width, length remains unchanged.
-				float scaled_head_radius = model_render_get_diameter_clamped_to_min_pixel_size(&headp2, wip->laser_head_radius * radius_mult, Min_pixel_size_laser);
-				float scaled_tail_radius = model_render_get_diameter_clamped_to_min_pixel_size(&tailp, wip->laser_tail_radius * radius_mult, Min_pixel_size_laser);
+				float scaled_head_radius = model_render_get_diameter_clamped_to_min_pixel_size(&headp2, head_radius, wip->laser_min_pixel_size);
+				float scaled_tail_radius = model_render_get_diameter_clamped_to_min_pixel_size(&tailp2, tail_radius, wip->laser_min_pixel_size);
 
-				int r = static_cast<int>(static_cast<float>(c.red) * alphaf);
-				int g = static_cast<int>(static_cast<float>(c.green) * alphaf);
-				int b = static_cast<int>(static_cast<float>(c.blue) * alphaf);
+				int r = fl2i(i2fl(c.red) * glow_r_mult * alphaf);
+				int g = fl2i(i2fl(c.green) * glow_g_mult * alphaf);
+				int b = fl2i(i2fl(c.blue) * glow_b_mult * alphaf);
 
 				// render the head-on bitmap if appropriate and maybe adjust the main bitmap's alpha
 				if (wip->laser_glow_headon_bitmap.first_frame >= 0) {
-					float main_bitmap_alpha_mult = weapon_render_headon_bitmap(obj, &headp2, &tailp,
+					float head_alpha = 1.0f - main_bitmap_alpha_mult;
+
+					r = fl2i(r * head_alpha);
+					g = fl2i(g * head_alpha);
+					b = fl2i(b * head_alpha);
+
+					batching_add_laser(
 						wip->laser_glow_headon_bitmap.first_frame + headon_framenum,
-						scaled_head_radius * weapon_glow_scale_f,
-						scaled_tail_radius * weapon_glow_scale_r,
-						r, g, b);
-					r = static_cast<int>(static_cast<float>(c.red) * alphaf * main_bitmap_alpha_mult);
-					g = static_cast<int>(static_cast<float>(c.green) * alphaf * main_bitmap_alpha_mult);
-					b = static_cast<int>(static_cast<float>(c.blue) * alphaf * main_bitmap_alpha_mult);
+						&headp2,
+						scaled_head_radius * wip->laser_glow_head_scale,
+						&tailp2,
+						scaled_tail_radius * wip->laser_glow_tail_scale,
+						r, g, b,
+						&motion);
+					r = fl2i(i2fl(c.red) * glow_r_mult * alphaf * main_bitmap_alpha_mult);
+					g = fl2i(i2fl(c.green) * glow_g_mult * alphaf * main_bitmap_alpha_mult);
+					b = fl2i(i2fl(c.blue) * glow_b_mult * alphaf * main_bitmap_alpha_mult);
 				}
 
 				batching_add_laser(
 					wip->laser_glow_bitmap.first_frame + framenum,
 					&headp2,
-					scaled_head_radius * weapon_glow_scale_f,
-					&tailp,
-					scaled_tail_radius * weapon_glow_scale_r,
-					r, g, b);
+					scaled_head_radius * wip->laser_glow_head_scale,
+					&tailp2,
+					scaled_tail_radius * wip->laser_glow_tail_scale,
+					r, g, b,
+					&motion);
 			}
 
 			break;
@@ -8931,9 +9575,9 @@ void weapon_render(object* obj, model_draw_list *scene)
 		{
 			model_render_params render_info;
 
-			uint render_flags = MR_NORMAL|MR_IS_MISSILE|MR_NO_BATCH;
+			uint64_t render_flags = MR_NORMAL|MR_IS_MISSILE|MR_NO_BATCH;
 
-			if (wip->wi_flags[Weapon::Info_Flags::Mr_no_lighting])
+			if (wip->wi_flags[Weapon::Info_Flags::Mr_no_lighting] || wp->weapon_flags[Weapon::Weapon_Flags::Render_without_light])
 				render_flags |= MR_NO_LIGHTING;
 
 			if (wip->wi_flags[Weapon::Info_Flags::Transparent]) {
@@ -8941,11 +9585,50 @@ void weapon_render(object* obj, model_draw_list *scene)
 				render_flags |= MR_ALL_XPARENT;
 			}
 
+			if (wp->weapon_flags[Weapon::Weapon_Flags::Glowmaps_disabled]) {
+				render_flags |= MR_NO_GLOWMAPS;
+			}
+
+			if (wp->weapon_flags[Weapon::Weapon_Flags::Draw_as_wireframe]) {
+				render_flags |= MR_SHOW_OUTLINE_HTL | MR_NO_POLYS | MR_NO_TEXTURING;
+				render_info.set_color(Wireframe_color);
+			}
+
+			if (wp->weapon_flags[Weapon::Weapon_Flags::Render_full_detail]) {
+				render_flags |= MR_FULL_DETAIL;
+			}
+
+			uint debug_flags = render_info.get_debug_flags();
+
+			if (wp->weapon_flags[Weapon::Weapon_Flags::Render_without_diffuse]) {
+				debug_flags |= MR_DEBUG_NO_DIFFUSE;
+			}
+
+			if (wp->weapon_flags[Weapon::Weapon_Flags::Render_without_glowmap]) {
+				debug_flags |= MR_DEBUG_NO_GLOW;
+			}
+
+			if (wp->weapon_flags[Weapon::Weapon_Flags::Render_without_normalmap]) {
+				debug_flags |= MR_DEBUG_NO_NORMAL;
+			}
+
+			if (wp->weapon_flags[Weapon::Weapon_Flags::Render_without_ambientmap]) {
+				debug_flags |= MR_DEBUG_NO_AMBIENT;
+			}
+
+			if (wp->weapon_flags[Weapon::Weapon_Flags::Render_without_specmap]) {
+				debug_flags |= MR_DEBUG_NO_SPEC;
+			}
+
+			if (wp->weapon_flags[Weapon::Weapon_Flags::Render_without_reflectmap]) {
+				debug_flags |= MR_DEBUG_NO_REFLECT;
+			}
+
 			model_clear_instance(wip->model_num);
 
 			render_info.set_object_number(wp->objnum);
 
-			if ( (wip->wi_flags[Weapon::Info_Flags::Thruster]) && ((wp->thruster_bitmap > -1) || (wp->thruster_glow_bitmap > -1)) ) {
+			if ( (wip->wi_flags[Weapon::Info_Flags::Thruster]) && !wp->weapon_flags[Weapon::Weapon_Flags::No_thruster] && ((wp->thruster_bitmap > -1) || (wp->thruster_glow_bitmap > -1)) ) {
 				float ft;
 				mst_info mst;
 
@@ -8982,6 +9665,10 @@ void weapon_render(object* obj, model_draw_list *scene)
 			}
 
 			render_info.set_flags(render_flags);
+			render_info.set_debug_flags(debug_flags);
+
+			if (wp->model_instance_num >= 0)
+				render_info.set_replacement_textures(model_get_instance(wp->model_instance_num)->texture_replace);
 
 			model_render_queue(&render_info, scene, wip->model_num, &obj->orient, &obj->pos);
 
@@ -9076,9 +9763,9 @@ void weapon_info::reset()
 	int i, j;
 
 	memset(this->name, 0, sizeof(this->name));
-	memset(this->display_name, 0, sizeof(this->display_name));
+	this->display_name.clear();
 	memset(this->title, 0, sizeof(this->title));
-	this->desc = nullptr;
+	this->desc.clear();
 	memset(this->altSubsysName, 0, sizeof(this->altSubsysName));
 
 	memset(this->pofbitmap_name, 0, sizeof(this->pofbitmap_name));
@@ -9086,7 +9773,7 @@ void weapon_info::reset()
 	memset(this->external_model_name, 0, sizeof(this->external_model_name));
 	this->external_model_num = -1;
 
-	this->tech_desc = nullptr;
+	this->tech_desc.clear();
 	memset(this->tech_anim_filename, 0, sizeof(this->tech_anim_filename));
 	memset(this->tech_title, 0, sizeof(this->tech_title));
 	memset(this->tech_model, 0, sizeof(this->tech_model));
@@ -9102,6 +9789,8 @@ void weapon_info::reset()
 
 	vm_vec_zero(&this->closeup_pos);
 	this->closeup_zoom = 1.0f;
+	this->icon_closeup_pos = std::nullopt;
+	this->icon_closeup_zoom = std::nullopt;
 
 	memset(this->hud_filename, 0, sizeof(this->hud_filename));
 	this->hud_image_index = -1;
@@ -9113,17 +9802,25 @@ void weapon_info::reset()
 	this->laser_headon_switch_ang = -1.0f;
 	this->laser_headon_switch_rate = 2.0f;
 	this->laser_length = 10.0f;
-	this->laser_length_curve_idx = -1;
+	this->laser_length_by_frametime = false;
+	this->bitmap_color = { { { 255.f, 255.f, 255.f } } };
 	gr_init_color(&this->laser_color_1, 255, 255, 255);
 	gr_init_color(&this->laser_color_2, 255, 255, 255);
 	this->laser_head_radius = 1.0f;
 	this->laser_tail_radius = 1.0f;
-	this->laser_radius_curve_idx = -1;
-	this->laser_alpha_curve_idx = -1;
+	this->laser_glow_length_scale = 2.0f;
+	this->laser_glow_head_scale = 2.3f;
+	this->laser_glow_tail_scale = 2.3f;
+	this->laser_min_pixel_size = Min_pixel_size_laser;
+	vm_vec_zero(&this->laser_pos_offset);
 
 	this->light_color_set = false;
 	this->light_color.reset();
 	this->light_radius = -1.0f; //Defaults handled at runtime via lighting profile if left negative
+
+	this->weapon_curves.reset();
+	this->weapon_hit_curves.reset();
+	this->beam_curves.reset();
 
 	this->collision_radius_override = -1.0f;
 	this->max_speed = 10.0f;
@@ -9142,7 +9839,6 @@ void weapon_info::reset()
 	this->atten_damage = -1.0f;
 	this->damage_incidence_max = 1.0f;
 	this->damage_incidence_min = 1.0f;
-	this->damage_curve_idx = -1;
 
 	shockwave_create_info_init(&this->shockwave);
 	shockwave_create_info_init(&this->dinky_shockwave);
@@ -9152,6 +9848,19 @@ void weapon_info::reset()
 	this->arm_radius = 0.0f;
 	this->det_range = 0.0f;
 	this->det_radius = 0.0f;
+	this->proximity_radius = 0.0f;
+	this->proximity_iff.clear();
+	this->proximity_species.clear();
+	this->proximity_type.clear();
+	this->proximity_class.clear();
+	this->proximity_relation_mask = 0;
+	this->proximity_detonate_chance = 1.0f;
+	this->proximity_stealth_multiplier = 1.0f;
+	this->mine_sensors_range = -1.0f;
+	this->mine_targetable_range = -1.0f;
+	this->mine_chase_duration = 0.0f;
+	this->mine_detonates_on_chase_timeout = true;
+	this->mine_chase_cooldown = 5.0f;
 
 	this->flak_detonation_accuracy = 65.0f;
 	this->flak_targeting_accuracy = 60.0f; // Standard value as defined in flak.cpp
@@ -9171,15 +9880,19 @@ void weapon_info::reset()
 
 	this->turn_time = 1.0f;
 	this->turn_accel_time = 0.f;
-	this->turn_rate_curve_idx = -1;
 	this->cargo_size = 1.0f;
 	this->autoaim_fov = 0.0f;
 	this->rearm_rate = 1.0f;
+	this->disallow_rearm = false;
 	this->reloaded_per_batch = -1;
 	this->weapon_range = WEAPON_DEFAULT_TABLED_MAX_RANGE;
 	// *Minimum weapon range, default is 0 -Et1
 	this->weapon_min_range = 0.0f;
 	this->optimum_range = 0.0f;
+
+	this->aiming_flags.reset();
+	this->minimum_convergence_distance = 0.0f;
+	this->convergence_distance = 100.0f;
 
 	this->pierce_objects = false;
 	this->spawn_children_on_pierce = false;
@@ -9195,7 +9908,11 @@ void weapon_info::reset()
 		this->spawn_info[i].spawn_interval = -1.f;
 		this->spawn_info[i].spawn_interval_delay = -1.f;
 		this->spawn_info[i].spawn_chance = 1.f;
+		this->spawn_info[i].spawn_aimed = false;
+		this->spawn_info[i].spawn_aim_lead = 0.0f;
 	}
+
+	this->lifetime_variation_factor_when_child = 0.2f;
 
 	this->swarm_count = -1;
 	// *Default is 150  -Et1
@@ -9255,7 +9972,12 @@ void weapon_info::reset()
 	memset(this->icon_filename, 0, sizeof(this->icon_filename));
 	memset(this->anim_filename, 0, sizeof(this->anim_filename));
 	this->selection_effect = Default_weapon_select_effect;
+	this->fs2_effect_grid_color = Default_fs2_effect_grid_color;
+	this->fs2_effect_scanline_color = Default_fs2_effect_scanline_color;
+	this->fs2_effect_grid_density = Default_fs2_effect_grid_density;
+	this->fs2_effect_wireframe_color = Default_fs2_effect_wireframe_color;
 
+	this->shield_impact_effect_radius = -1.0f;
 	this->shield_impact_explosion_radius = 1.0f;
 
 	this->impact_weapon_expl_effect = particle::ParticleEffectHandle::invalid();
@@ -9264,6 +9986,10 @@ void weapon_info::reset()
 
 	this->piercing_impact_effect = particle::ParticleEffectHandle::invalid();
 	this->piercing_impact_secondary_effect = particle::ParticleEffectHandle::invalid();
+
+	this->conditional_impacts.clear();
+
+	this->muzzle_effect = particle::ParticleEffectHandle::invalid();
 
 	this->state_effects.clear();
 
@@ -9281,13 +10007,13 @@ void weapon_info::reset()
 	this->tag_time = -1.0f;
 	this->tag_level = -1;
 
-	this->muzzle_flash = -1;
-
 	this->field_of_fire = 0.0f;
 	this->fof_spread_rate = 0.0f;
 	this->fof_reset_rate = 0.0f;
 	this->max_fof_spread = 0.0f;
+	this->firing_pattern = FiringPattern::STANDARD;
 	this->shots = 1;
+	this->cycle_multishot = 1;
 
 	//customizeable corkscrew stuff
 	this->cs_num_fired = 4;
@@ -9320,16 +10046,12 @@ void weapon_info::reset()
 	this->b_info.beam_warmup = -1;
 	this->b_info.beam_warmdown = -1;
 	this->b_info.beam_muzzle_radius = 0.0f;
-	this->b_info.beam_particle_count = -1;
-	this->b_info.beam_particle_radius = 0.0f;
-	this->b_info.beam_particle_angle = 0.0f;
 	this->b_info.beam_loop_sound = gamesnd_id();
 	this->b_info.beam_warmup_sound = gamesnd_id();
 	this->b_info.beam_warmdown_sound = gamesnd_id();
 	this->b_info.beam_num_sections = 0;
 	this->b_info.glow_length = 0;
 	this->b_info.directional_glow = false;
-	this->b_info.beam_alpha_curve_idx = -1;
 	this->b_info.beam_shots = 1;
 	this->b_info.beam_shrink_factor = 0.0f;
 	this->b_info.beam_shrink_pct = 0.0f;
@@ -9351,9 +10073,11 @@ void weapon_info::reset()
 	vm_vec_zero(&this->b_info.t5info.end_pos_offset);
 	vm_vec_zero(&this->b_info.t5info.start_pos_rand);
 	vm_vec_zero(&this->b_info.t5info.end_pos_rand);
+	this->b_info.t5info.slash_pos_curve_idx = -1;
 	this->b_info.t5info.target_orient_positions = false;
 	this->b_info.t5info.target_scale_positions = false;
 	this->b_info.t5info.continuous_rot = 0.f;
+	this->b_info.t5info.rot_curve_idx = -1;
 	this->b_info.t5info.continuous_rot_axis = Type5BeamRotAxis::UNSPECIFIED;
 	this->b_info.t5info.per_burst_rot = 0.f;
 	this->b_info.t5info.per_burst_rot_axis = Type5BeamRotAxis::UNSPECIFIED;
@@ -9361,7 +10085,8 @@ void weapon_info::reset()
 	this->b_info.t5info.burst_rot_axis = Type5BeamRotAxis::UNSPECIFIED;
 
 	generic_anim_init(&this->b_info.beam_glow, NULL);
-	generic_anim_init(&this->b_info.beam_particle_ani, NULL);
+
+	this->b_info.beam_muzzle_effect = particle::ParticleEffectHandle::invalid();
 
 	for (i = 0; i < (int)Iff_info.size(); i++)
 		for (j = 0; j < NUM_SKILL_LEVELS; j++)
@@ -9382,25 +10107,15 @@ void weapon_info::reset()
 		bsip->translation = 0.0f;
 	}
 
-	for (size_t s = 0; s < MAX_PARTICLE_SPEWERS; s++) {						// default values for everything -nuke
-		this->particle_spewers[s].particle_spew_type = PSPEW_NONE;				// added by nuke
-		this->particle_spewers[s].particle_spew_count = 1;
-		this->particle_spewers[s].particle_spew_time = 25;
-		this->particle_spewers[s].particle_spew_vel = 0.4f;
-		this->particle_spewers[s].particle_spew_radius = 2.0f;
-		this->particle_spewers[s].particle_spew_lifetime = 0.15f;
-		this->particle_spewers[s].particle_spew_scale = 0.8f;
-		this->particle_spewers[s].particle_spew_z_scale = 1.0f;			// added by nuke
-		this->particle_spewers[s].particle_spew_rotation_rate = 10.0f;
-		this->particle_spewers[s].particle_spew_offset = vmd_zero_vector;
-		this->particle_spewers[s].particle_spew_velocity = vmd_zero_vector;
-		generic_anim_init(&this->particle_spewers[s].particle_spew_anim, NULL);
-	}
+	this->particle_spewers.clear();			// added by nuke
 
 	this->cm_aspect_effectiveness = 1.0f;
 	this->cm_heat_effectiveness = 1.0f;
 	this->cm_effective_rad = MAX_CMEASURE_TRACK_DIST;
 	this->cm_detonation_rad = CMEASURE_DETONATE_DISTANCE;
+	this->cm_launch_vec = {{{0.0f, 0.0f, -1.0f}}};
+	this->cm_launch_speed = 25.0f;
+	this->cm_launch_variance = 2.0f;
 	this->cm_kill_single = false;
 	this->cmeasure_timer_interval = 0;
 	this->cmeasure_firewait = CMEASURE_WAIT;
@@ -9457,7 +10172,7 @@ void weapon_info::reset()
 const char* weapon_info::get_display_name() const
 {
 	if (has_display_name())
-		return display_name;
+		return display_name.c_str();
 	else
 		return name;
 }
@@ -9467,6 +10182,184 @@ bool weapon_info::has_display_name() const
 	return wi_flags[Weapon::Info_Flags::Has_display_name];
 }
 
+SCP_map<SCP_string, weapon_stat_value> weapon_get_stats(const weapon_info &wi)
+{
+	SCP_map<SCP_string, weapon_stat_value> stats;
+
+	bool is_beam = wi.wi_flags[Weapon::Info_Flags::Beam];
+	bool primary = wi.is_primary();
+
+	stats["type"] = SCP_string(primary ? "primary" : "secondary");
+	stats["is_beam"] = is_beam;
+	stats["allowed_for_player"] = (bool)wi.wi_flags[Weapon::Info_Flags::Player_allowed];
+
+	// max_speed and range
+	if (is_beam) {
+		stats["max_speed"] = 0.0f;
+		stats["standard_range"] = wi.b_info.range;
+	} else {
+		stats["max_speed"] = wi.max_speed;
+		stats["standard_range"] = wi.max_speed * wi.lifetime;
+	}
+
+	// Per-hit damage (beams: total damage over beam lifetime)
+	float damage;
+	if (is_beam)
+		damage = wi.damage * wi.b_info.beam_life * (1000.0f / static_cast<float>(BEAM_DAMAGE_TIME));
+	else
+		damage = wi.damage;
+
+	// Fire rate (shots/sec).
+	// Primaries account for burst fire; secondaries use simple 1/fire_wait
+	// (matching the existing weapon_spew_stats behavior).
+	float fire_rate;
+	if (primary && wi.burst_shots > 1 && wi.burst_flags[Weapon::Burst_Flags::Random_length])
+		fire_rate = (wi.burst_shots / (wi.fire_wait + wi.burst_delay * (wi.burst_shots - 1)) + (1 / wi.fire_wait)) / 2;
+	else if (primary && wi.burst_shots > 1)
+		fire_rate = wi.burst_shots / (wi.fire_wait + wi.burst_delay * (wi.burst_shots - 1));
+	else
+		fire_rate = 1 / wi.fire_wait;
+
+	// Damage multipliers
+	float hull_multiplier = 1.0f;
+	float shield_multiplier = 1.0f;
+	float subsys_multiplier = 1.0f;
+
+	// Area effect: inner/outer radius > 0
+	bool area_effect = (wi.shockwave.inner_rad > 0.0f || wi.shockwave.outer_rad > 0.0f);
+	if (area_effect) {
+		hull_multiplier = 2.0f;
+		shield_multiplier = 2.0f;
+	}
+
+	// Shockwave: speed > 0
+	bool has_shockwave = (wi.shockwave.speed > 0.0f);
+	if (has_shockwave) {
+		subsys_multiplier = 2.0f;
+	}
+
+	// Puncture
+	if (wi.wi_flags[Weapon::Info_Flags::Puncture])
+		hull_multiplier /= 4;
+
+	// Damage factors (beams ignore unless specified)
+	float armor_factor = wi.armor_factor;
+	float shield_factor = wi.shield_factor;
+	float subsys_factor = wi.subsystem_factor;
+	if (is_beam && !Beams_use_damage_factors)
+		armor_factor = shield_factor = subsys_factor = 1.0f;
+
+	stats["damage_hull"] = hull_multiplier * damage * armor_factor;
+	stats["dps_hull"] = hull_multiplier * damage * armor_factor * fire_rate;
+	stats["damage_shield"] = shield_multiplier * damage * shield_factor;
+	stats["dps_shield"] = shield_multiplier * damage * shield_factor * fire_rate;
+	stats["damage_subsystem"] = subsys_multiplier * damage * subsys_factor;
+	stats["dps_subsystem"] = subsys_multiplier * damage * subsys_factor * fire_rate;
+
+	stats["fire_interval"] = wi.fire_wait;
+	stats["fire_rate"] = fire_rate;
+	stats["has_area_effect"] = area_effect;
+	stats["has_shockwave"] = has_shockwave;
+
+	// Primary-only: power use
+	if (primary)
+		stats["energy_consumption_rate"] = wi.energy_consumed / wi.fire_wait;
+	else
+		stats["energy_consumption_rate"] = 0.0f;
+
+	// Secondary-only: reload
+	if (!primary) {
+		stats["reload_rate"] = wi.reloaded_per_batch / wi.rearm_rate;
+		stats["reload_rate_reciprocal"] = wi.rearm_rate / wi.reloaded_per_batch;
+	} else {
+		stats["reload_rate"] = 0.0f;
+		stats["reload_rate_reciprocal"] = 0.0f;
+	}
+
+	return stats;
+}
+
+// Strip trailing ".0" from a formatted number string, e.g. "5.0" -> "5"
+static void strip_trailing_zero(char *buf)
+{
+	char *p = strstr(buf, ".0");
+	if (p)
+		*p = '\0';
+}
+
+SCP_string weapon_get_stats_text(const weapon_info &wi)
+{
+	auto stats = weapon_get_stats(wi);
+
+	bool primary = wi.is_primary();
+	bool is_beam = std::get<bool>(stats["is_beam"]);
+
+	SCP_string result;
+	char buf[256];
+
+	// Name
+	sprintf(buf, "%s\n", wi.name);
+	result += buf;
+
+	// Velocity and range
+	if (is_beam) {
+		sprintf(buf, "\tVelocity: N/A        Range: %.0f\n", std::get<float>(stats["standard_range"]));
+	} else {
+		sprintf(buf, "\tVelocity: %-11.0fRange: %.0f\n", std::get<float>(stats["max_speed"]), std::get<float>(stats["standard_range"]));
+	}
+	result += buf;
+
+	if (primary) {
+		// DPS line (burst-aware, already computed in map)
+		sprintf(buf, "\tDPS: %.0f Hull, %.0f Shield, %.0f Subsystem\n",
+			std::get<float>(stats["dps_hull"]),
+			std::get<float>(stats["dps_shield"]),
+			std::get<float>(stats["dps_subsystem"]));
+		result += buf;
+
+		// Power Use (burst-aware: energy_consumed * ROF) and ROF
+		float fire_rate = std::get<float>(stats["fire_rate"]);
+		char watts[NAME_LENGTH];
+		sprintf(watts, "%.1f", wi.energy_consumed * fire_rate);
+		strip_trailing_zero(watts);
+		strcat(watts, "W");
+
+		char rof[NAME_LENGTH];
+		sprintf(rof, "%.1f", fire_rate);
+		strip_trailing_zero(rof);
+		strcat(rof, "/s");
+
+		sprintf(buf, "\tPower Use: %-10sROF: %s\n\n", watts, rof);
+		result += buf;
+	} else {
+		// Damage line (per-hit, not DPS)
+		sprintf(buf, "\tDamage: %.0f Hull, %.0f Shield, %.0f Subsystem\n",
+			std::get<float>(stats["damage_hull"]),
+			std::get<float>(stats["damage_shield"]),
+			std::get<float>(stats["damage_subsystem"]));
+		result += buf;
+
+		// Fire Wait and Reload
+		char wait[NAME_LENGTH];
+		sprintf(wait, "%.1f", std::get<float>(stats["fire_interval"]));
+		strip_trailing_zero(wait);
+		strcat(wait, "s");
+
+		bool flip = wi.rearm_rate <= 1.0f;
+		char flip_str[NAME_LENGTH];
+		sprintf(flip_str, "%d/", wi.reloaded_per_batch);
+
+		char reload[NAME_LENGTH];
+		sprintf(reload, "%.1f", flip ? wi.reloaded_per_batch / wi.rearm_rate : wi.rearm_rate);
+		strip_trailing_zero(reload);
+
+		sprintf(buf, "\tFire Wait: %-10sReload: %s%s%ss\n\n", wait, !flip ? flip_str : "", reload, flip ? "/" : "");
+		result += buf;
+	}
+
+	return result;
+}
+
 void weapon_spew_stats(WeaponSpewType type)
 {
 #ifndef NDEBUG
@@ -9474,289 +10367,129 @@ void weapon_spew_stats(WeaponSpewType type)
 		return;	// then why did we even call the function?
 	bool all_weapons = (type == WeaponSpewType::ALL);
 
-	// csv weapon stats for comparisons
-	mprintf(("Name,Type,Velocity,Range,Damage Hull,DPS Hull,Damage Shield,DPS Shield,Damage Subsystem,DPS Subsystem,Power Use,Fire Wait,ROF,Reload,1/Reload,Area Effect,Shockwave%s\n", all_weapons ? ",Player Allowed" : ""));
-	for (auto &wi : Weapon_info)
-	{
-		if (wi.subtype != WP_LASER && wi.subtype != WP_BEAM)
-			continue;
+	// CSV column definitions: display header and corresponding map key
+	struct csv_column { const char *header; const char *key; };
+	static const csv_column columns[] = {
+		{"Name",              nullptr},
+		{"Type",              "type"},
+		{"Velocity",          "max_speed"},
+		{"Range",             "standard_range"},
+		{"Damage Hull",       "damage_hull"},
+		{"DPS Hull",          "dps_hull"},
+		{"Damage Shield",     "damage_shield"},
+		{"DPS Shield",        "dps_shield"},
+		{"Damage Subsystem",  "damage_subsystem"},
+		{"DPS Subsystem",     "dps_subsystem"},
+		{"Power Use",         "energy_consumption_rate"},
+		{"Fire Wait",         "fire_interval"},
+		{"ROF",               "fire_rate"},
+		{"Reload",            "reload_rate"},
+		{"1/Reload",          "reload_rate_reciprocal"},
+		{"Area Effect",       "has_area_effect"},
+		{"Shockwave",         "has_shockwave"},
+		{"Player Allowed",    "allowed_for_player"},
+	};
+	static const int num_columns = sizeof(columns) / sizeof(columns[0]);
 
-		if (all_weapons || wi.wi_flags[Weapon::Info_Flags::Player_allowed])
-		{
-			mprintf(("%s,%s,", wi.name, "Primary"));
-			//Beam range is set in the b_info and velocity isn't very relevant to them.
-			if (wi.wi_flags[Weapon::Info_Flags::Beam])
-				mprintf((",%.2f,",wi.b_info.range));
-			else
-				mprintf(("%.2f,%.2f,", wi.max_speed, wi.max_speed * wi.lifetime));
-
-			float damage;
-			if (wi.wi_flags[Weapon::Info_Flags::Beam])
-				damage = wi.damage * wi.b_info.beam_life * (1000.0f / i2fl(BEAM_DAMAGE_TIME));
-			else
-				damage = wi.damage;
-
-			float fire_rate;
-			//To get overall fire rate, divide the number of shots in a firing cycle by the length of that cycle
-			//In random length bursts, average between the longest and shortest firing cycle to get average rof
-			if (wi.burst_shots > 1 && (wi.burst_flags[Weapon::Burst_Flags::Random_length]))
-				fire_rate = (wi.burst_shots / (wi.fire_wait + wi.burst_delay * (wi.burst_shots - 1)) + (1 / wi.fire_wait)) / 2;
-			else if (wi.burst_shots > 1)
-				fire_rate = wi.burst_shots / (wi.fire_wait + wi.burst_delay * (wi.burst_shots - 1));
-			else
-				fire_rate = 1 / wi.fire_wait;
-
-			// doubled damage is handled strangely...
-			float hull_multiplier = 1.0f;
-			float shield_multiplier = 1.0f;
-			float subsys_multiplier = 1.0f;
-
-			// area effect?
-			if (wi.shockwave.inner_rad > 0.0f || wi.shockwave.outer_rad > 0.0f)
-			{
-				hull_multiplier = 2.0f;
-				shield_multiplier = 2.0f;
-
-				// shockwave?
-				if (wi.shockwave.speed > 0.0f)
-				{
-					subsys_multiplier = 2.0f;
-				}
-			}
-
-			// puncture?
-			if (wi.wi_flags[Weapon::Info_Flags::Puncture])
-				hull_multiplier /= 4;
-
-			// beams ignore factors unless specified
-			float armor_factor = wi.armor_factor;
-			float shield_factor = wi.shield_factor;
-			float subsys_factor = wi.subsystem_factor;
-			if (wi.wi_flags[Weapon::Info_Flags::Beam] && !Beams_use_damage_factors)
-				armor_factor = shield_factor = subsys_factor = 1.0f;
-
-			mprintf(("%.2f,%.2f,", hull_multiplier * damage * armor_factor, hull_multiplier * damage * armor_factor * fire_rate));
-			mprintf(("%.2f,%.2f,", shield_multiplier * damage * shield_factor, shield_multiplier * damage * shield_factor * fire_rate));
-			mprintf(("%.2f,%.2f,", subsys_multiplier * damage * subsys_factor, subsys_multiplier * damage * subsys_factor * fire_rate));
-
-			mprintf(("%.2f,", wi.energy_consumed / wi.fire_wait));
-			mprintf(("%.2f,%.2f,", wi.fire_wait, fire_rate));
-			mprintf((",,"));	// no reload for primaries
-
-			if (wi.shockwave.inner_rad > 0.0f || wi.shockwave.outer_rad > 0.0f)
-				mprintf(("Yes,"));
-			else
-				mprintf((","));
-
-			if (wi.shockwave.speed > 0.0f)
-				mprintf(("Yes"));
-
-			if (all_weapons)
-			{
-				mprintf((","));
-				mprintf((wi.wi_flags[Weapon::Info_Flags::Player_allowed] ? "Yes" : ""));
-			}
-
-			mprintf(("\n"));
+	// Format a variant value as a CSV cell
+	auto format_csv = [](const weapon_stat_value &val, bool blank) -> SCP_string {
+		if (blank)
+			return "";
+		if (auto *f = std::get_if<float>(&val)) {
+			char buf[64];
+			sprintf(buf, "%.2f", *f);
+			return buf;
 		}
-	}
-	for (auto &wi : Weapon_info)
-	{
-		if (wi.subtype != WP_MISSILE)
+		if (auto *b = std::get_if<bool>(&val))
+			return *b ? "Yes" : "";
+		return std::get<SCP_string>(val);
+	};
+
+	// Determine whether a CSV cell should be blank based on weapon type and map key
+	auto is_blank = [](const char *key, bool primary, bool is_beam) -> bool {
+		if (!key)
+			return false;
+		if (is_beam && !strcmp(key, "max_speed"))
+			return true;
+		if (primary && (!strcmp(key, "reload_rate") || !strcmp(key, "reload_rate_reciprocal")))
+			return true;
+		if (!primary && !strcmp(key, "energy_consumption_rate"))
+			return true;
+		return false;
+	};
+
+	// CSV header
+	for (int i = 0; i < num_columns; i++) {
+		if (!all_weapons && !strcmp(columns[i].header, "Player Allowed"))
 			continue;
-
-		if (all_weapons || wi.wi_flags[Weapon::Info_Flags::Player_allowed] || wi.wi_flags[Weapon::Info_Flags::Child])
-		{
-			mprintf(("%s,%s,", wi.name, "Secondary"));
-			mprintf(("%.2f,%.2f,", wi.max_speed, wi.max_speed * wi.lifetime));
-
-			// doubled damage is handled strangely...
-			float hull_multiplier = 1.0f;
-			float shield_multiplier = 1.0f;
-			float subsys_multiplier = 1.0f;
-
-			// area effect?
-			if (wi.shockwave.inner_rad > 0.0f || wi.shockwave.outer_rad > 0.0f)
-			{
-				hull_multiplier = 2.0f;
-				shield_multiplier = 2.0f;
-
-				// shockwave?
-				if (wi.shockwave.speed > 0.0f)
-				{
-					subsys_multiplier = 2.0f;
-				}
-			}
-
-			// puncture?
-			if (wi.wi_flags[Weapon::Info_Flags::Puncture])
-				hull_multiplier /= 4;
-
-			mprintf(("%.2f,%.2f,", hull_multiplier * wi.damage * wi.armor_factor, hull_multiplier * wi.damage * wi.armor_factor / wi.fire_wait));
-			mprintf(("%.2f,%.2f,", shield_multiplier * wi.damage * wi.shield_factor, shield_multiplier * wi.damage * wi.shield_factor / wi.fire_wait));
-			mprintf(("%.2f,%.2f,", subsys_multiplier * wi.damage * wi.subsystem_factor, subsys_multiplier * wi.damage * wi.subsystem_factor / wi.fire_wait));
-
-			mprintf((","));	// no power use for secondaries
-			mprintf(("%.2f,%.2f,", wi.fire_wait, 1.0f / wi.fire_wait));
-			mprintf(("%.2f,%.2f,", wi.reloaded_per_batch / wi.rearm_rate, wi.rearm_rate / wi.reloaded_per_batch));	// rearm_rate is actually the reciprocal of what is in weapons.tbl
-
-			if (wi.shockwave.inner_rad > 0.0f || wi.shockwave.outer_rad > 0.0f)
-				mprintf(("Yes,"));
-			else
-				mprintf((","));
-
-			if (wi.shockwave.speed > 0.0f)
-				mprintf(("Yes"));
-
-			if (all_weapons)
-			{
-				mprintf((","));
-				mprintf((wi.wi_flags[Weapon::Info_Flags::Player_allowed] ? "Yes" : ""));
-			}
-
-			mprintf(("\n"));
-		}
+		if (i > 0)
+			mprintf((","));
+		mprintf(("%s", columns[i].header));
 	}
-
-	// mvp-style stats
 	mprintf(("\n"));
-	for (auto &wi : Weapon_info)
-	{
-		if (wi.subtype != WP_LASER && wi.subtype != WP_BEAM)
+
+	// CSV rows — primaries
+	for (auto &wi : Weapon_info) {
+		if (!wi.is_primary())
+			continue;
+		if (!all_weapons && !wi.wi_flags[Weapon::Info_Flags::Player_allowed])
 			continue;
 
-		if (all_weapons || wi.wi_flags[Weapon::Info_Flags::Player_allowed])
-		{
-			mprintf(("%s\n", wi.name));
-			//Beam range is set in the b_info and velocity isn't very relevant to them.
-			if (wi.wi_flags[Weapon::Info_Flags::Beam])
-				mprintf(("\tVelocity: N/A        Range: %.0f\n", wi.b_info.range));
+		auto stats = weapon_get_stats(wi);
+		bool is_beam = std::get<bool>(stats["is_beam"]);
+
+		for (int i = 0; i < num_columns; i++) {
+			if (!all_weapons && !strcmp(columns[i].header, "Player Allowed"))
+				continue;
+			if (i > 0)
+				mprintf((","));
+			const char *key = columns[i].key;
+			if (key)
+				mprintf(("%s", format_csv(stats[key], is_blank(key, true, is_beam)).c_str()));
 			else
-				mprintf(("\tVelocity: %-11.0fRange: %.0f\n", wi.max_speed, wi.max_speed* wi.lifetime));
-
-			float damage;
-			if (wi.wi_flags[Weapon::Info_Flags::Beam])
-				damage = wi.damage * wi.b_info.beam_life * (1000.0f / i2fl(BEAM_DAMAGE_TIME));
-			else
-				damage = wi.damage;
-
-			float fire_rate;
-			//We need to count the length of a firing cycle and then divide by the number of shots in that cycle
-			//In random length bursts, average between the longest and shortest firing cycle to get average rof
-			if (wi.burst_shots > 1 && (wi.burst_flags[Weapon::Burst_Flags::Random_length]))
-				fire_rate = (wi.burst_shots / (wi.fire_wait + wi.burst_delay * (wi.burst_shots - 1)) + (1 / wi.fire_wait)) / 2;
-			else if (wi.burst_shots > 1)
-				fire_rate = wi.burst_shots / (wi.fire_wait + wi.burst_delay * (wi.burst_shots - 1));
-			else
-				fire_rate = 1 / wi.fire_wait;
-
-			// doubled damage is handled strangely...
-			float hull_multiplier = 1.0f;
-			float shield_multiplier = 1.0f;
-			float subsys_multiplier = 1.0f;
-
-			// area effect?
-			if (wi.shockwave.inner_rad > 0.0f || wi.shockwave.outer_rad > 0.0f)
-			{
-				hull_multiplier = 2.0f;
-				shield_multiplier = 2.0f;
-
-				// shockwave?
-				if (wi.shockwave.speed > 0.0f)
-				{
-					subsys_multiplier = 2.0f;
-				}
-			}
-
-			// puncture?
-			if (wi.wi_flags[Weapon::Info_Flags::Puncture])
-				hull_multiplier /= 4;
-
-			// beams ignore factors unless specified
-			float armor_factor = wi.armor_factor;
-			float shield_factor = wi.shield_factor;
-			float subsys_factor = wi.subsystem_factor;
-			if (wi.wi_flags[Weapon::Info_Flags::Beam] && !Beams_use_damage_factors)
-				armor_factor = shield_factor = subsys_factor = 1.0f;
-
-			mprintf(("\tDPS: "));
-			mprintf(("%.0f Hull, ", hull_multiplier * damage * armor_factor * fire_rate));
-			mprintf(("%.0f Shield, ", shield_multiplier * damage * shield_factor * fire_rate));
-			mprintf(("%.0f Subsystem\n", subsys_multiplier * damage * subsys_factor * fire_rate));
-
-			char watts[NAME_LENGTH];
-			sprintf(watts, "%.1f", wi.energy_consumed * fire_rate);
-			char *p = strstr(watts, ".0");
-			if (p)
-				*p = 0;
-			strcat(watts, "W");
-
-			char rof[NAME_LENGTH];
-			sprintf(rof, "%.1f", fire_rate);
-			p = strstr(rof, ".0");
-			if (p)
-				*p = 0;
-			strcat(rof, "/s");
-
-			mprintf(("\tPower Use: %-10sROF: %s\n\n", watts, rof));
+				mprintf(("%s", wi.name));
 		}
+		mprintf(("\n"));
 	}
-	for (auto &wi : Weapon_info)
-	{
-		if (wi.subtype != WP_MISSILE)
+
+	// CSV rows — secondaries
+	for (auto &wi : Weapon_info) {
+		if (!wi.is_secondary())
+			continue;
+		if (!all_weapons && !wi.wi_flags[Weapon::Info_Flags::Player_allowed] && !wi.wi_flags[Weapon::Info_Flags::Child])
 			continue;
 
-		if (all_weapons || wi.wi_flags[Weapon::Info_Flags::Player_allowed] || wi.wi_flags[Weapon::Info_Flags::Child])
-		{
-			mprintf(("%s\n", wi.name));
-			mprintf(("\tVelocity: %-11.0fRange: %.0f\n", wi.max_speed, wi.max_speed * wi.lifetime));
+		auto stats = weapon_get_stats(wi);
 
-			// doubled damage is handled strangely...
-			float hull_multiplier = 1.0f;
-			float shield_multiplier = 1.0f;
-			float subsys_multiplier = 1.0f;
-
-			// area effect?
-			if (wi.shockwave.inner_rad > 0.0f || wi.shockwave.outer_rad > 0.0f)
-			{
-				hull_multiplier = 2.0f;
-				shield_multiplier = 2.0f;
-
-				// shockwave?
-				if (wi.shockwave.speed > 0.0f)
-				{
-					subsys_multiplier = 2.0f;
-				}
-			}
-
-			// puncture?
-			if (wi.wi_flags[Weapon::Info_Flags::Puncture])
-				hull_multiplier /= 4;
-
-			mprintf(("\tDamage: "));
-			mprintf(("%.0f Hull, ", hull_multiplier * wi.damage * wi.armor_factor));
-			mprintf(("%.0f Shield, ", shield_multiplier * wi.damage * wi.shield_factor));
-			mprintf(("%.0f Subsystem\n", subsys_multiplier * wi.damage * wi.subsystem_factor));
-
-			char wait[NAME_LENGTH];
-			sprintf(wait, "%.1f", wi.fire_wait);
-			char *p = strstr(wait, ".0");
-			if (p)
-				*p = 0;
-			strcat(wait, "s");
-
-			bool flip = wi.rearm_rate <= 1.0f;
-			char flip_str[NAME_LENGTH];
-			sprintf(flip_str, "%d/", wi.reloaded_per_batch);
-
-			char reload[NAME_LENGTH];
-			sprintf(reload, "%.1f", flip ? wi.reloaded_per_batch / wi.rearm_rate : wi.rearm_rate);
-			p = strstr(reload, ".0");
-			if (p)
-				*p = 0;
-
-			mprintf(("\tFire Wait: %-10sReload: %s%s%ss\n\n", wait, !flip ? flip_str : "", reload, flip ? "/" : ""));
+		for (int i = 0; i < num_columns; i++) {
+			if (!all_weapons && !strcmp(columns[i].header, "Player Allowed"))
+				continue;
+			if (i > 0)
+				mprintf((","));
+			const char *key = columns[i].key;
+			if (key)
+				mprintf(("%s", format_csv(stats[key], is_blank(key, false, false)).c_str()));
+			else
+				mprintf(("%s", wi.name));
 		}
+		mprintf(("\n"));
+	}
+
+	// MediaVP-style stats
+	mprintf(("\n"));
+	for (auto &wi : Weapon_info) {
+		if (!wi.is_primary())
+			continue;
+		if (!all_weapons && !wi.wi_flags[Weapon::Info_Flags::Player_allowed])
+			continue;
+		mprintf(("%s", weapon_get_stats_text(wi).c_str()));
+	}
+	for (auto &wi : Weapon_info) {
+		if (!wi.is_secondary())
+			continue;
+		if (!all_weapons && !wi.wi_flags[Weapon::Info_Flags::Player_allowed] && !wi.wi_flags[Weapon::Info_Flags::Child])
+			continue;
+		mprintf(("%s", weapon_get_stats_text(wi).c_str()));
 	}
 #endif
 }
@@ -9937,4 +10670,66 @@ bool weapon_multilock_can_lock_on_target(object* shooter, object* target_objp, w
 
 bool weapon_has_homing_object(weapon* wp) {
 	return wp->homing_object != &obj_used_list;
+}
+
+float weapon_get_lifetime_pct(const weapon& wp) {
+	return f2fl(Missiontime - wp.creation_time) / Weapon_info[wp.weapon_info_index].lifetime;
+}
+
+float weapon_get_age(const weapon& wp) {
+	return f2fl(Missiontime - wp.creation_time);
+}
+
+float weapon_get_viewing_angle(const weapon& wp) {
+	object* wep_objp = &Objects[wp.objnum];
+	weapon_info* wip = &Weapon_info[wp.weapon_info_index];
+	vec3d center;
+	if (wip->render_type != WRT_LASER) {
+		center = wep_objp->pos;
+	} else {
+		vec3d rotated_offset;
+		vm_vec_unrotate(&rotated_offset, &wip->laser_pos_offset, &wep_objp->orient);
+
+		center = wep_objp->pos + (wep_objp->orient.vec.fvec * wip->laser_length * 0.5f);
+		center += rotated_offset * wip->laser_length;
+	}
+
+	vec3d reye;
+	vm_vec_sub(&reye, &center, &Eye_position);
+	vm_vec_normalize(&reye);
+	return vm_vec_dot(&reye, &wep_objp->orient.vec.fvec);
+}
+
+float weapon_get_apparent_size(const weapon& wp) {
+	object* wep_objp = &Objects[wp.objnum];
+
+	float dist = vm_vec_dist(&Eye_position, &wep_objp->pos);
+	
+	return convert_distance_and_diameter_to_pixel_size(
+		dist,
+		wep_objp->radius * 2.0f,
+		g3_get_hfov(Eye_fov),
+		gr_screen.max_w) / i2fl(gr_screen.max_w);
+}
+
+float weapon_get_target_dot(const weapon& wp) {
+	const object* wep_objp = &Objects[wp.objnum];
+
+	vec3d target_pos;
+
+	if (wp.homing_object != &obj_used_list && (wp.homing_object->type != OBJ_NONE) && (!IS_VEC_NULL(&wp.homing_pos))) {
+		target_pos = wp.homing_pos;
+	} else if(wp.target_num > -1 && Objects[wp.target_num].type != OBJ_NONE && Objects[wp.target_num].signature == wp.target_sig)	{
+		target_pos = Objects[wp.target_num].pos;
+	} else {
+		return 1.f;
+	}
+	vec3d dir;
+	vm_vec_sub(&dir, &target_pos, &wep_objp->pos);
+	if (vm_vec_mag(&dir) == 0) {
+		return 1.f;
+	} else {
+		vm_vec_normalize(&dir);
+		return vm_vec_dot(&dir, &wep_objp->orient.vec.fvec);	
+	}
 }

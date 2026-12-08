@@ -473,7 +473,7 @@ char *ChatGetString(void)
 	struct timeval timeout; 
 	char ch[2];
 	char *p;
-	int bytesread;
+	long bytesread;
 	static char return_string[MAXCHATBUFFER];
 	
 	timeout.tv_sec=0;            
@@ -503,8 +503,11 @@ char *ChatGetString(void)
 				
 				return p;
 			}
-			Assert(strlen(Input_chat_buffer) < MAXCHATBUFFER-1);
-			strcat_s(Input_chat_buffer,ch);
+			// a chat server line can outgrow this buffer: keep what fits rather than hit the fatal string error
+			if (strlen(Input_chat_buffer) < MAXCHATBUFFER-1)
+			{
+				strcat_s(Input_chat_buffer,ch);
+			}
 		}
 		else
 		{

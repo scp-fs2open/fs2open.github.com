@@ -14,6 +14,7 @@
 #include "hud/hudtarget.h"
 #include "playerman/player.h"
 #include "ship/ship.h"
+#include "freespace.h"
 
 extern int Training_obj_num_display_lines;
 
@@ -24,7 +25,7 @@ namespace api {
 //**********LIBRARY: HUD library
 ADE_LIB(l_HUD, "HUD", "hu", "HUD library");
 
-ADE_VIRTVAR(HUDDrawn, l_HUD, "boolean", "Current HUD draw status", "boolean", "If the HUD is drawn or not")
+ADE_VIRTVAR(HUDDrawn, l_HUD, "boolean", "Whether the HUD is toggled on, i.e. is the HUD enabled.  See also hu.isOnHudDrawCalled()", "boolean", "Whether the HUD can be drawn")
 {
 	bool to_draw = false;
 
@@ -95,7 +96,7 @@ static int getDefaultGaugeIndex(lua_State* L)
 	}
 	else
 	{
-		const char* name;
+		const char* name = nullptr;
 		if (!ade_get_args(L, "s", &name))
 			return -1;
 
@@ -110,7 +111,9 @@ ADE_FUNC(getHUDConfigShowStatus, l_HUD, "number|string gaugeNameOrIndex", "Gets 
 	if ((idx < 0) || (idx >= (int)default_hud_gauges.size()))
 		return ADE_RETURN_NIL;
 
-	if (hud_config_show_flag_is_set(idx))
+	const HC_gauge_mappings& gauge_map = HC_gauge_mappings::get_instance();
+
+	if (HUD_config.is_gauge_visible(gauge_map.get_string_id_from_numeric_id(idx)))
 		return ADE_RETURN_TRUE;
 	else
 		return ADE_RETURN_FALSE;
@@ -127,7 +130,7 @@ ADE_FUNC(setHUDGaugeColor, l_HUD,
 	int g = 0;
 	int b = 0;
 	int a = 0;
-	color col;
+	color col = {};
 
 	if (lua_isnumber(L, 2)) {
 		if (!ade_get_args(L, "*|iiii", &r, &g, &b, &a))
@@ -148,7 +151,9 @@ ADE_FUNC(setHUDGaugeColor, l_HUD,
 	if ((idx < 0) || (idx >= NUM_HUD_GAUGES))
 		return ADE_RETURN_FALSE;
 
-	gr_init_alphacolor(&HUD_config.clr[idx], r, g, b, a);
+	const HC_gauge_mappings& gauge_map = HC_gauge_mappings::get_instance();
+
+	gr_init_alphacolor(&HUD_config.gauge_colors[gauge_map.get_string_id_from_numeric_id(idx)], r, g, b, a);
 
 	return ADE_RETURN_TRUE;
 }
@@ -168,7 +173,9 @@ ADE_FUNC(getHUDGaugeColor,
 	if ((idx < 0) || (idx >= NUM_HUD_GAUGES))
 		return ADE_RETURN_NIL;
 
-	color cur = HUD_config.clr[idx];
+	const HC_gauge_mappings& gauge_map = HC_gauge_mappings::get_instance();
+
+	color cur = HUD_config.gauge_colors[gauge_map.get_string_id_from_numeric_id(idx)];
 
 	if (!rc) {
 		return ade_set_args(L, "iiii", (int)cur.red, (int)cur.green, (int)cur.blue, (int)cur.alpha);
@@ -189,7 +196,7 @@ ADE_FUNC(setHUDGaugeColorInMission, l_HUD,
 	int g = 0;
 	int b = 0;
 	int a = 255;
-	color col;
+	color col = {};
 
 	if (lua_isnumber(L, 2)) {
 		if (!ade_get_args(L, "*|iiii", &r, &g, &b, &a))
@@ -241,7 +248,7 @@ ADE_FUNC(getHUDGaugeColorInMission,
 
 ADE_FUNC(getHUDGaugeHandle, l_HUD, "string Name", "Returns a handle to a specified HUD gauge", "HudGauge", "HUD Gauge handle, or nil if invalid")
 {
-	const char* name;
+	const char* name = nullptr;
 	if (!ade_get_args(L, "s", &name))
 		return ADE_RETURN_NIL;
 	HudGauge* gauge = nullptr;
@@ -253,10 +260,10 @@ ADE_FUNC(getHUDGaugeHandle, l_HUD, "string Name", "Returns a handle to a specifi
 		return ade_set_args(L, "o", l_HudGauge.Set(gauge));
 }
 
-ADE_FUNC(flashTargetBox, l_HUD, "enumeration section, [number duration_in_milliseconds]", "Flashes a section of the target box with a default duration of " SCP_TOKEN_TO_STR(TBOX_FLASH_DURATION) " milliseconds", nullptr, nullptr)
+ADE_FUNC(flashTargetBox, l_HUD, "enumeration section /* TBOX_* */, [number duration_in_milliseconds]", "Flashes a section of the target box with a default duration of " SCP_TOKEN_TO_STR(TBOX_FLASH_DURATION) " milliseconds", nullptr, nullptr)
 {
 	enum_h section;
-	int num_args, duration;
+	int num_args, duration = 0;
 	
 	num_args = ade_get_args(L, "o|i", l_Enum.Get(&section), &duration);
 	if (num_args == 1)
@@ -300,7 +307,7 @@ ADE_FUNC(flashTargetBox, l_HUD, "enumeration section, [number duration_in_millis
 
 ADE_FUNC(getTargetDistance, l_HUD, "object targetee, [vector targeter_position]", "Returns the distance as displayed on the HUD, that is, the distance from a position to the bounding box of a target.  If targeter_position is nil, the function will use the player's position.", "number", "The distance, or nil if invalid")
 {
-	object_h *targetee_h;
+	object_h *targetee_h = nullptr;
 	vec3d *targeter_pos = nullptr;
 
 	if (!ade_get_args(L, "o|o", l_Object.GetPtr(&targetee_h), l_Vector.GetPtr(&targeter_pos)))
@@ -320,7 +327,7 @@ ADE_FUNC(getTargetDistance, l_HUD, "object targetee, [vector targeter_position]"
 		}
 	}
 
-	auto dist = hud_find_target_distance(targetee_h->objp, targeter_pos);
+	auto dist = hud_find_target_distance(targetee_h->objp(), targeter_pos);
 	return ade_set_args(L, "f", dist);
 }
 
@@ -332,6 +339,11 @@ ADE_FUNC(getDirectiveLines, l_HUD, nullptr, "Returns the number of lines display
 ADE_FUNC(isCommMenuOpen, l_HUD, nullptr, "Returns whether the HUD comm menu is currently being displayed", "boolean", "Whether the comm menu is open")
 {
 	return ade_set_args(L, "b", (Player->flags & PLAYER_FLAGS_MSG_MODE) != 0);
+}
+
+ADE_FUNC(isOnHudDrawCalled, l_HUD, nullptr, "Returns whether the On Hud Draw hook is called this frame.  This is useful for scripting logic that is relevant to HUD drawing but is not part of the On Hud Draw hook", "boolean", "Whether the On Hud Draw hook is called this frame")
+{
+	return ade_set_args(L, "b", game_actually_playing() && !Pre_player_entry && !(Game_mode & GM_STANDALONE_SERVER) && !(Viewer_mode & (VM_EXTERNAL | VM_DEAD_VIEW | VM_WARP_CHASE | VM_PADLOCK_ANY)));
 }
 
 ADE_VIRTVAR(toggleCockpits, l_HUD, "boolean", "Gets or sets whether the the cockpit model will be rendered.", "boolean", "true if being rendered, false otherwise")

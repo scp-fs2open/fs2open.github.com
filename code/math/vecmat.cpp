@@ -66,31 +66,15 @@ bool vm_matrix_equal(const matrix4 &self, const matrix4 &other)
 // -----------------------------------------------------------
 // atan2_safe()
 //
-// Wrapper around atan2() that used atanf() to calculate angle.  Safe
-// for optimized builds.  Handles special cases when x == 0.
+// Wrapper around atan2() that handles the special case of x == 0 and y == 0.
 //
 float atan2_safe(float y, float x)
 {
-	float ang;
+	// special case
+	if ( x == 0.0f && y == 0.0f )
+		return 0.0f;
 
-	// special case, x == 0
-	if ( x == 0.0f ) {
-		if ( y == 0.0f ) 
-			ang = 0.0f;
-		else if ( y > 0.0f )
-			ang = PI_2;
-		else
-			ang = -PI_2;
-
-		return ang;
-	}
-	
-	ang = atanf(y/x);
-	if ( x < 0.0f ){
-		ang += PI;
-	}
-
-	return ang;
+	return atan2(y, x);
 }
 
 // ---------------------------------------------------------------------
@@ -306,6 +290,19 @@ vec3d *vm_vec_avg_n(vec3d *dest, int n, const vec3d src[])
 	return dest;
 }
 
+//Calculates the componentwise minimum of the two vectors
+void vm_vec_min(vec3d* dest, const vec3d* src0, const vec3d* src1) {
+	dest->xyz.x = std::min(src0->xyz.x, src1->xyz.x);
+	dest->xyz.y = std::min(src0->xyz.y, src1->xyz.y);
+	dest->xyz.z = std::min(src0->xyz.z, src1->xyz.z);
+}
+
+//Calculates the componentwise maximum of the two vectors
+void vm_vec_max(vec3d* dest, const vec3d* src0, const vec3d* src1) {
+	dest->xyz.x = std::max(src0->xyz.x, src1->xyz.x);
+	dest->xyz.y = std::max(src0->xyz.y, src1->xyz.y);
+	dest->xyz.z = std::max(src0->xyz.z, src1->xyz.z);
+}
 
 //averages two vectors. returns ptr to dest
 //dest can equal either source
@@ -417,6 +414,16 @@ void vm_vec_scale2(vec3d *dest, float n, float d)
 	dest->xyz.z = dest->xyz.z* n * d;
 }
 
+// interpolate between two vectors
+// dest = src0 + (k * (src1 - src0))
+// Might be helpful to think of vec0 as the before, and vec1 as the after
+void vm_vec_linear_interpolate(vec3d* dest, const vec3d* src0, const vec3d* src1, const float k)
+{
+	dest->xyz.x = ((src1->xyz.x - src0->xyz.x) * k) + src0->xyz.x;
+	dest->xyz.y = ((src1->xyz.y - src0->xyz.y) * k) + src0->xyz.y;
+	dest->xyz.z = ((src1->xyz.z - src0->xyz.z) * k) + src0->xyz.z;
+}
+
 //returns dot product of 2 vectors
 float vm_vec_dot(const vec3d *v0, const vec3d *v1)
 {
@@ -478,7 +485,8 @@ float vm_vec_dist(const vec3d *v0, const vec3d *v1)
 bool vm_vec_is_normalized(const vec3d *v)
 {
 	// By the standards of FSO, it is sufficient to check that the magnitude is close to 1.
-	return vm_vec_mag(v) > 0.999f && vm_vec_mag(v) < 1.001f;
+	float mag = vm_vec_mag(v);
+	return mag > 0.999f && mag < 1.001f;
 }
 
 //normalize a vector. returns mag of source vec (always greater than zero)
@@ -489,10 +497,10 @@ float vm_vec_copy_normalize(vec3d *dest, const vec3d *src)
 	m = vm_vec_mag(src);
 
 	//	Mainly here to trap attempts to normalize a null vector.
-	if (m <= 0.0f) {
-		mprintf(("Null vec3d in vec3d normalize.\n"
-				 "Trace out of vecmat.cpp and find offending code.\n"));
-
+	if (fl_near_zero(m)) {
+		// Since vectors are not expected to be null in this function, this really ought to be a Warning, as in the original release.
+		nprintf(("Network", "Null vec3d in vec3d normalize.\n"
+			"Trace out of vecmat.cpp and find offending code.\n"));
 		dest->xyz.x = 1.0f;
 		dest->xyz.y = 0.0f;
 		dest->xyz.z = 0.0f;
@@ -512,37 +520,51 @@ float vm_vec_copy_normalize(vec3d *dest, const vec3d *src)
 //normalize a vector. returns mag of source vec (always greater than zero)
 float vm_vec_normalize(vec3d *v)
 {
-	float t;
-	t = vm_vec_copy_normalize(v,v);
-	return t;
+	return vm_vec_copy_normalize(v,v);
 }
 
 // Normalize a vector.
-// If vector is 0,0,0, return 1.0f, and change v to 1,0,0.  
+// If vector is 0,0,0, return 1.0f, and change v to 1,0,0.
 // Otherwise return the magnitude.
-// No warning() generated for null vector.
-float vm_vec_normalize_safe(vec3d *v)
+// No warning() generated for null vector, as it is expected that some vectors may be null.
+float vm_vec_copy_normalize_safe(vec3d *dest, const vec3d *src, bool fallbackToZeroVec)
 {
 	float m;
 
-	m = vm_vec_mag(v);
+	m = vm_vec_mag(src);
 
 	//	Mainly here to trap attempts to normalize a null vector.
-	if (m <= 0.0f) {
-		v->xyz.x = 1.0f;
-		v->xyz.y = 0.0f;
-		v->xyz.z = 0.0f;
-		return 1.0f;
+	if (fl_near_zero(m)) {
+		if (fallbackToZeroVec) {
+			dest->xyz.x = 0.0f;
+			dest->xyz.y = 0.0f;
+			dest->xyz.z = 0.0f;
+			return 0.0f;
+		}
+		else {
+			dest->xyz.x = 1.0f;
+			dest->xyz.y = 0.0f;
+			dest->xyz.z = 0.0f;
+			return 1.0f;
+		}
 	}
 
 	float im = 1.0f / m;
 
-	v->xyz.x *= im;
-	v->xyz.y *= im;
-	v->xyz.z *= im;
+	dest->xyz.x = src->xyz.x * im;
+	dest->xyz.y = src->xyz.y * im;
+	dest->xyz.z = src->xyz.z * im;
 
 	return m;
+}
 
+// Normalize a vector.
+// If vector is 0,0,0, return 1.0f, and change v to 1,0,0.
+// Otherwise return the magnitude.
+// No warning() generated for null vector.
+float vm_vec_normalize_safe(vec3d *v, bool fallbackToZeroVec)
+{
+	return vm_vec_copy_normalize_safe(v,v, fallbackToZeroVec);
 }
 
 //return the normalized direction vector between two points
@@ -824,30 +846,47 @@ void vm_vector_2_matrix_gen_vectors(matrix *m)
 	}
 }
 
-matrix *vm_vector_2_matrix(matrix *m, const vec3d *fvec, const vec3d *uvec, const vec3d *rvec)
+/**
+ * @brief Generates a matrix from a normalized uvec.
+ *
+ * @param[in,out] matrix The matrix to generate
+ *
+ * @details The matrix's uvec is used to generate the fvec and rvec
+ *
+ * @sa vm_vector_2_matrix_uvec(), vm_vector_2_matrix_uvec_norm()
+ */
+void vm_vector_2_matrix_gen_vectors_uvec(matrix* m)
 {
-	vec3d fvec_norm;
-	vm_vec_copy_normalize(&fvec_norm, fvec);
-	fvec = &fvec_norm;
+	vec3d* xvec = &m->vec.rvec;
+	vec3d* yvec = &m->vec.uvec;
+	vec3d* zvec = &m->vec.fvec;
 
-	vec3d uvec_norm;
-	if (uvec != nullptr) {
-		vm_vec_copy_normalize(&uvec_norm, uvec);
-		uvec = &uvec_norm;
+	if ((yvec->xyz.x == 0.0f) && (yvec->xyz.z == 0.0f)) {		// vec is straight up or down
+		m->vec.rvec.xyz.x = 1.0f;
+		m->vec.fvec.xyz.z = (yvec->xyz.y > 0.0f) ? 1.0f : -1.0f;
+
+		m->vec.rvec.xyz.y = m->vec.rvec.xyz.z = m->vec.fvec.xyz.x = m->vec.fvec.xyz.y = 0.0f;
 	}
+	else { 		//not straight up or down
 
-	vec3d rvec_norm;
-	if (rvec != nullptr) {
-		vm_vec_copy_normalize(&rvec_norm, rvec);
-		rvec = &rvec_norm;
+		xvec->xyz.x = yvec->xyz.z;
+		xvec->xyz.y = 0.0f;
+		xvec->xyz.z = -yvec->xyz.x;
+
+		vm_vec_normalize(xvec);
+
+		vm_vec_cross(zvec, xvec, yvec);
+
 	}
-
-	// Call the actuall function for normalized vectors
-	return vm_vector_2_matrix_norm(m, fvec, uvec, rvec);
 }
 
 matrix *vm_vector_2_matrix_norm(matrix *m, const vec3d *fvec, const vec3d *uvec, const vec3d *rvec)
 {
+	// sanity
+	Assertion(fvec == nullptr || vm_vec_is_normalized(fvec), "if fvec is provided, it must be normalized!");
+	Assertion(uvec == nullptr || vm_vec_is_normalized(uvec), "if uvec is provided, it must be normalized!");
+	Assertion(rvec == nullptr || vm_vec_is_normalized(rvec), "if rvec is provided, it must be normalized!");
+
 	matrix temp = vmd_identity_matrix;
 
 	vec3d *xvec=&temp.vec.rvec;
@@ -900,6 +939,119 @@ matrix *vm_vector_2_matrix_norm(matrix *m, const vec3d *fvec, const vec3d *uvec,
 	// Copy the computed values into the output parameter
 	*m = temp;
 	return m;
+}
+
+matrix* vm_vector_2_matrix_uvec_norm(matrix* m, const vec3d* fvec, const vec3d* uvec, const vec3d* rvec)
+{
+
+	// sanity
+	Assertion(fvec == nullptr || vm_vec_is_normalized(fvec), "if fvec is provided, it must be normalized!");
+	Assertion(uvec == nullptr || vm_vec_is_normalized(uvec), "if uvec is provided, it must be normalized!");
+	Assertion(rvec == nullptr || vm_vec_is_normalized(rvec), "if rvec is provided, it must be normalized!");
+	Assertion(fvec != nullptr || uvec != nullptr, "vm_vector_2_matrix_uvec_norm requires one of fvec or uvec!");
+
+	matrix temp = vmd_identity_matrix;
+
+	vec3d* xvec = &temp.vec.rvec;
+	vec3d* yvec = &temp.vec.uvec;
+	vec3d* zvec = &temp.vec.fvec;
+
+	if (uvec != nullptr) { // use up vec as the 'primary'
+		*yvec = *uvec;
+		if (rvec == nullptr && fvec == nullptr) {     //only up vec
+			vm_vector_2_matrix_gen_vectors_uvec(&temp);
+		}
+		else if (fvec != nullptr){                      //use fwd vec
+			*zvec = *fvec;
+
+			vm_vec_cross(xvec, yvec, zvec);
+
+			//normalize new perpendicular vector
+			vm_vec_normalize(xvec);
+
+			//now recompute fwd vector, in case it wasn't entirely perpendiclar
+			vm_vec_cross(zvec, xvec, yvec);
+		} else { // else use rvec
+			*xvec = *rvec;
+
+			vm_vec_cross(zvec, xvec, yvec);
+
+			//normalize new perpendicular vector
+			vm_vec_normalize(zvec);
+
+			//now recompute right vector, in case it wasn't entirely perpendiclar
+			vm_vec_cross(xvec, yvec, zvec);
+		}
+	}
+	else if (fvec != nullptr) {      //use fwd vec as the 'primary'
+		*zvec = *fvec;
+
+		if (rvec != nullptr) { // use rvec
+			*xvec = *rvec;
+
+			vm_vec_cross(yvec, zvec, xvec);
+
+			//normalize new perpendicular vector
+			vm_vec_normalize(yvec);
+
+			//now recompute right vector, in case it wasn't entirely perpendiclar
+			vm_vec_cross(xvec, yvec, zvec);
+		} else { // only fwd vec
+			vm_vector_2_matrix_gen_vectors(&temp);
+		}
+	}
+
+	// Copy the computed values into the output parameter
+	*m = temp;
+	return m;
+}
+
+matrix *vm_vector_2_matrix(matrix *m, const vec3d *fvec, const vec3d *uvec, const vec3d *rvec)
+{
+	vec3d fvec_norm;
+	if (fvec != nullptr) {
+		vm_vec_copy_normalize(&fvec_norm, fvec);
+		fvec = &fvec_norm;
+	}
+
+	vec3d uvec_norm;
+	if (uvec != nullptr) {
+		vm_vec_copy_normalize(&uvec_norm, uvec);
+		uvec = &uvec_norm;
+	}
+
+	vec3d rvec_norm;
+	if (rvec != nullptr) {
+		vm_vec_copy_normalize(&rvec_norm, rvec);
+		rvec = &rvec_norm;
+	}
+
+	// Call the actuall function for normalized vectors
+	return vm_vector_2_matrix_norm(m, fvec, uvec, rvec);
+}
+
+matrix* vm_vector_2_matrix_uvec(matrix* m, const vec3d* fvec, const vec3d* uvec, const vec3d* rvec)
+{
+	vec3d fvec_norm;
+	if (fvec != nullptr) {
+		vm_vec_copy_normalize(&fvec_norm, fvec);
+		fvec = &fvec_norm;
+	}
+
+	vec3d uvec_norm;
+	if (uvec != nullptr) {
+		vm_vec_copy_normalize(&uvec_norm, uvec);
+		uvec = &uvec_norm;
+	}
+
+	vec3d rvec_norm;
+	if (rvec != nullptr) {
+		vm_vec_copy_normalize(&rvec_norm, rvec);
+		rvec = &rvec_norm;
+	}
+
+	// Call the actuall function for normalized vectors
+	return vm_vector_2_matrix_uvec_norm(m, fvec, uvec, rvec);
 }
 
 
@@ -1393,6 +1545,8 @@ void vm_vec_rand_vec(vec3d *rvec)
 // Returns the rotated point in "out".
 void vm_rot_point_around_line(vec3d *out, const vec3d *in, float angle, const vec3d *line_point, const vec3d *line_dir)
 {
+	Assertion(line_dir != nullptr && vm_vec_is_normalized(line_dir), "line_dir vector must be normalized!");
+
 	vec3d tmp, tmp1;
 	matrix m, r;
 	angles ta;
@@ -1713,10 +1867,10 @@ float vm_closest_angle_to_matrix(const matrix* mat, const vec3d* rot_axis, float
 		//If we support IEEE float handling, we don't need this, the div by 0 will be handled correctly with the INF. If not, do this:
 		const float yz_recip = (!std::numeric_limits<float>::is_iec559 && y * z < 0.001f) ? FLT_MAX : 1.0f / (y * z);
 
-		solutions = { 2 * atan2_safe(-sr_neg * (y * y + sr) * yz_recip, -2 * sr_neg),
-					  2 * atan2_safe(sr_neg * (y * y + sr) * yz_recip, 2 * sr_neg),
-					  2 * atan2_safe(-sr_pos * (y * y - sr) * yz_recip, -2 * sr_pos),
-					  2 * atan2_safe(sr_pos * (y * y - sr) * yz_recip, 2 * sr_pos) };
+		solutions = { 2.0f * atan2_safe(-sr_neg * (y * y + sr) * yz_recip, -2.0f * sr_neg),
+					  2.0f * atan2_safe(sr_neg * (y * y + sr) * yz_recip, 2.0f * sr_neg),
+					  2.0f * atan2_safe(-sr_pos * (y * y - sr) * yz_recip, -2.0f * sr_pos),
+					  2.0f * atan2_safe(sr_pos * (y * y - sr) * yz_recip, 2.0f * sr_pos) };
 	}
 	float value = -2.0f;
 	float correct = 0;
@@ -2336,7 +2490,8 @@ void vm_vec_random_cone(vec3d *out, const vec3d *in, float max_angle, const matr
 	if(orient != NULL){
 		rot = orient;
 	} else {
-		vm_vector_2_matrix(&m, in, NULL, NULL);
+		Assertion(in != nullptr && vm_vec_is_normalized(in), "input vector must be normalized!");
+		vm_vector_2_matrix_norm(&m, in, nullptr, nullptr);
 		rot = &m;
 	}
 
@@ -2363,7 +2518,8 @@ void vm_vec_random_cone(vec3d *out, const vec3d *in, float min_angle, float max_
 	if(orient != NULL){
 		rot = orient;
 	} else {
-		vm_vector_2_matrix(&m, in, NULL, NULL);
+		Assertion(in != nullptr && vm_vec_is_normalized(in), "input vector must be normalized!");
+		vm_vector_2_matrix_norm(&m, in, nullptr, nullptr);
 		rot = &m;
 	}
 	
@@ -2931,68 +3087,6 @@ void vm_match_bank(vec3d* out_rvec, const vec3d* goal_fvec, const matrix* match_
 	vm_vec_unrotate(out_rvec, &temp, &dest_frame);
 }
 
-// Cyborg17 - Rotational interpolation between two angle structs in radians.  Assumes that the rotation direction is the smaller arc difference.
-// src0 is the starting angle struct, src1 is the ending angle struct, interp_perc must be a float between 0.0f and 1.0f inclusive.
-// rot_vel is only used to determine the rotation direction. This functions assumes a <= 2PI rotation in any axis.  
-// You will get inaccurate results otherwise.
-void vm_interpolate_angles_quick(angles *dest0, angles *src0, angles *src1, float interp_perc) {
-	
-	Assertion((interp_perc >= 0.0f) && (interp_perc <= 1.0f), "Interpolation percentage, %f, sent to vm_interpolate_angles is invalid. The valid range is [0,1], go find a coder!", interp_perc);
-
-	angles arc_measures;
-
-	arc_measures.p = src1->p - src0->p;	
-	arc_measures.h = src1->h - src0->h;	
-	arc_measures.b = src1->b - src0->b;
-
-	  // pitch
-	  // if start and end are basically the same, assume we can basically jump to the end.
-	if ( (fabs(arc_measures.p) < 0.00001f) ) {
-		arc_measures.p = 0.0f;
-
-	} // Test if we actually need to go in the other direction
-	else if (arc_measures.p > (PI*1.5f)) {
-		arc_measures.p = PI2 - arc_measures.p;
-
-	} // Test if we actually need to go in the other direction for negative values
-	else if (arc_measures.p < -PI_2) {
-		arc_measures.p = -PI2 - arc_measures.p;
-	}
-
-	  // heading
-	  // if start and end are basically the same, assume we can basically jump to the end.
-	if ( (fabs(arc_measures.h) < 0.00001f) ) {
-		arc_measures.h = 0.0f;
-
-	} // Test if we actually need to go in the other direction
-	else if (arc_measures.h > (PI*1.5f)) {
-		arc_measures.h = PI2 - arc_measures.h;
-
-	} // Test if we actually need to go in the other direction for negative values
-	else if (arc_measures.h < -PI_2) {
-		arc_measures.h = -PI2 - arc_measures.h;
-	}
-
-	// bank
-	// if start and end are basically the same, assume we can basically jump to the end.
-	if ( (fabs(arc_measures.b) < 0.00001f) ) {
-		arc_measures.b = 0.0f;
-
-	} // Test if we actually need to go in the other direction
-	else if (arc_measures.b > (PI*1.5f)) {
-		arc_measures.b = PI2 - arc_measures.b;
-
-	} // Test if we actually need to go in the other direction for negative values
-	else if (arc_measures.b < -PI_2) {
-		arc_measures.b = -PI2 - arc_measures.b;
-	}
-
-	// Now just multiply the difference in angles by the given percentage, and then subtract it from the destination angles.
-	// If arc_measures is 0.0f, then we are basically bashing to the ending orientation without worrying about the inbetween.
-	dest0->p = src0->p + (arc_measures.p * interp_perc);
-	dest0->h = src0->h + (arc_measures.h * interp_perc);
-	dest0->b = src0->b + (arc_measures.b * interp_perc);
-}
 
 // Interpolate between two matrices, using t as a percentage progress between them.
 // Intended values for t are [0.0f, 1.0f], but values outside this range are allowed,
@@ -3033,7 +3127,7 @@ void vm_interpolate_matrices(matrix* out_orient, const matrix* curr_orient, cons
 	matrix rot_matrix;
 
 	vm_quaternion_rotate(&rot_matrix, t * theta, &rot_axis); // get the matrix that rotates current to our interpolated matrix
-	vm_matrix_x_matrix(out_orient, &rot_matrix, curr_orient); // do the final rotation
+	vm_matrix_x_matrix(out_orient, curr_orient, &rot_matrix); // do the final rotation
 	
 }
 

@@ -29,7 +29,7 @@ ADE_FUNC(addHook,
 {
 	using namespace luacpp;
 
-	const char* hook_name;
+	const char* hook_name = nullptr;
 	LuaFunction hook;
 	LuaTable conditionals;
 	LuaFunction override_func;
@@ -51,7 +51,7 @@ ADE_FUNC(addHook,
 	}
 
 	action.hook.hook_function.language = SC_LUA;
-	action.hook.hook_function.function = hook;
+	action.hook.hook_function.function = std::move(hook);
 
 	if (override_func.isValid()) {
 		action.hook.override_function.language = SC_LUA;

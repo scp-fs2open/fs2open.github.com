@@ -28,6 +28,7 @@
 #include "playerman/player.h"
 #include "cfile/cfile.h"
 #include "network/multi_fstracker.h"
+#include "utils/encoding.h"
 
 #include <climits>
 
@@ -51,12 +52,13 @@ char Multi_options_proxy[512] = "";
 ushort Multi_options_proxy_port = 0;
 bool Multi_cfg_missing = true;
 
+// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
 auto TogglePXOOption __UNUSED = options::OptionBuilder<bool>("Multi.TogglePXO",
 									std::pair<const char*, int>{"PXO", 1383},
 									std::pair<const char*, int>{"Whether or not to play games on the local network or on PXO", 1809})
 									.category(std::make_pair("Multi", 1828))
 									.level(options::ExpertLevel::Beginner)
-									.default_val(true)
+									.default_val(false)  // false to match FSO defaults, will set to default when loading new pilots anyway
 									.bind_to(&Multi_options_g.pxo)
 									.importance(10)
 									.flags({options::OptionFlags::RetailBuiltinOption})
@@ -83,17 +85,18 @@ static bool local_broadcast_change(bool val, bool initial)
 		} else {
 			Player->m_local_options.flags |= MLO_FLAG_LOCAL_BROADCAST;
 		}
-		BroadcastGamesLocally = (Player->m_local_options.flags & MLO_FLAG_LOCAL_BROADCAST) ? 1 : 0;
+		BroadcastGamesLocally = (Player->m_local_options.flags & MLO_FLAG_LOCAL_BROADCAST);
 		return true;
 	}
 }
 
+// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
 auto LocalBroadcastOption __UNUSED = options::OptionBuilder<bool>("Multi.LocalBroadcast",
 									std::pair<const char*, int>{"Broadcast Locally", 1387},
 									std::pair<const char*, int>{"Whether or not to broadcast games on the local network", 1808})
 									.category(std::make_pair("Multi", 1828))
 									.level(options::ExpertLevel::Beginner)
-									.default_val(false)
+									.default_val(true) // true to match FSO defaults, will set to default when loading new pilots anyway
                                     .bind_to(&BroadcastGamesLocally)
 									.change_listener(local_broadcast_change)
 									.importance(10)
@@ -112,13 +115,14 @@ static bool flush_cache_change(bool val, bool initial)
 		} else {
 			Player->m_local_options.flags |= MLO_FLAG_FLUSH_CACHE;
 		}
-		AlwaysFlushCache = (Player->m_local_options.flags & MLO_FLAG_FLUSH_CACHE) ? 1 : 0;
+		AlwaysFlushCache = (Player->m_local_options.flags & MLO_FLAG_FLUSH_CACHE);
 		return true;
 	}
 }
 
-static SCP_string flush_cache_display(bool mode) { return mode ? XSTR("Never", 1400) : XSTR("Before Game", 1401); }
+static SCP_string flush_cache_display(bool mode) { return mode ? XSTR("Before Game", 1401) : XSTR("Never", 1400); }
 
+// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
 auto FlushCacheOption __UNUSED = options::OptionBuilder<bool>("Multi.FlushCache",
 									std::pair<const char*, int>{"Flush Cache", 1399},
 									std::pair<const char*, int>{"Whether or not flush the multidata cache before games", 1810})
@@ -144,13 +148,14 @@ static bool transfer_missions_change(bool val, bool initial)
 		} else {
 			Player->m_local_options.flags |= MLO_FLAG_XFER_MULTIDATA;
 		}
-		CacheMissionsToMultidata = (Player->m_local_options.flags & MLO_FLAG_XFER_MULTIDATA) ? 1 : 0;
+		CacheMissionsToMultidata = (Player->m_local_options.flags & MLO_FLAG_XFER_MULTIDATA);
 		return true;
 	}
 }
 
 static SCP_string transfer_missions_display(bool mode) { return mode ? XSTR("/multidata", 1397) : XSTR("/missions", 1398); }
 
+// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
 auto TransferMissionsOption __UNUSED = options::OptionBuilder<bool>("Multi.TransferMissions",
 									std::pair<const char*, int>{"Transfer Missions", 1396},
 									std::pair<const char*, int>{"What appdata folder to save missions to", 1811})
@@ -185,7 +190,7 @@ void multi_options_read_config()
 	Multi_options_g.log = (Cmdline_multi_log) ? 1 : 0;
 
 	// read in the config file
-	in = cfopen(MULTI_CFG_FILE, "rt", CFILE_NORMAL, CF_TYPE_DATA);
+	in = cfopen(MULTI_CFG_FILE, "rt", CF_TYPE_DATA);
 	
 	// if we failed to open the config file, user default settings
 	if (in == NULL) {
@@ -193,7 +198,10 @@ void multi_options_read_config()
 	} else {
 		Multi_cfg_missing = false;
 
-		while ( !cfeof(in) ) {
+		// some editors save a UTF-8 byte order mark, which would hide the first option
+		bool readable = util::check_encoding_and_skip_bom(in, MULTI_CFG_FILE, nullptr, true) >= 0;
+
+		while ( readable && !cfeof(in) ) {
 			// read in the game info
 			memset(str, 0, 512);
 			cfgets(str, 512, in);
@@ -314,6 +322,19 @@ void multi_options_read_config()
 							Multi_options_g.webapiPort = (ushort) result;
 						}
 					}
+				} else
+				// set framerate for standalone
+				if ( SETTING("+fps_cap") ) {
+					NEXT_TOKEN();
+					if (tok != nullptr) {
+						if ((atoi(tok) >= 15) && (atoi(tok) <= 120)) {
+							Multi_options_g.std_framecap = atoi(tok);
+						}
+					}
+				} else
+				// disable rollback for primary/dumbfire weapons
+				if ( SETTING("+rollback_disabled") ) {
+					Multi_options_g.std_rollback = false;
 				}
 			}
 
@@ -458,13 +479,8 @@ void multi_options_set_local_defaults(multi_local_options *options)
 	// accept pix by default and broadcast on the local subnet
 	options->flags = (MLO_FLAG_ACCEPT_PIX | MLO_FLAG_LOCAL_BROADCAST);	
 
-	// set the object update level based on the type of network connection specified by the user
-	// at install (or launcher) time.
-	if ( Psnet_connection == NETWORK_CONNECTION_DIALUP ) {
-		options->obj_update_level = OBJ_UPDATE_LOW;
-	} else {
-		options->obj_update_level = Default_multi_object_update_level;
-	}
+	// set the object update level based on the type of network connection specified by the mod
+	options->obj_update_level = Default_multi_object_update_level;
 }
 
 // fill in the passed netgame options struct with the data from my player file data (only host/server should do this)
@@ -491,9 +507,9 @@ void multi_options_local_load(multi_local_options *options, net_player *pxo_pl)
 // fill out the in-game options local globals using the player data
 void multi_options_init_globals()
 {
-	BroadcastGamesLocally = (Player->m_local_options.flags & MLO_FLAG_LOCAL_BROADCAST) ? 1 : 0;
-	AlwaysFlushCache = (Player->m_local_options.flags & MLO_FLAG_FLUSH_CACHE) ? 1 : 0;
-	CacheMissionsToMultidata = (Player->m_local_options.flags & MLO_FLAG_XFER_MULTIDATA) ? 1 : 0;
+	BroadcastGamesLocally = (Player->m_local_options.flags & MLO_FLAG_LOCAL_BROADCAST);
+	AlwaysFlushCache = (Player->m_local_options.flags & MLO_FLAG_FLUSH_CACHE);
+	CacheMissionsToMultidata = (Player->m_local_options.flags & MLO_FLAG_XFER_MULTIDATA);
 }
 
 // add data from a multi_server_options struct
@@ -755,7 +771,7 @@ void multi_options_process_packet(unsigned char *data, header *hinfo)
 	// get mission choice options
 	case MULTI_OPTION_MISSION: {
 		netgame_info ng;
-		char title[NAME_LENGTH+1];
+		SCP_string title;
 		int campaign_type,max_players;
 
 		Assert(Game_mode & GM_STANDALONE_SERVER);
@@ -784,7 +800,6 @@ void multi_options_process_packet(unsigned char *data, header *hinfo)
 
 			// set the netgame max players here if the filename has changed
 			if(strcmp(Netgame.campaign_name,ng.campaign_name) != 0){				
-				memset(title,0,NAME_LENGTH+1);			
 				if(!mission_campaign_get_info(ng.campaign_name,title,&campaign_type,&max_players)){
 					Netgame.max_players = 0;
 				} else {

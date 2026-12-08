@@ -1,17 +1,44 @@
+#ifdef GL_ES
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+precision highp sampler2DArray;
+#endif
 
 #include "gamma.sdr"
+#include "z-compress.sdr"
 
+layout(location = 0) out vec4 fragOut0;
+
+#ifdef VULKAN
+layout(location = 0) in vec4 fragTexCoord;
+layout(location = 1) in vec4 fragColor;
+layout(location = 2) in float fragRadius;
+layout(location = 3) in vec4 fragPosition;
+layout(location = 4) in vec4 fragVelocityCurClip;
+layout(location = 5) in vec4 fragVelocityPrevClip;
+layout(location = 6) in float fragHasMotion;
+
+layout(location = 6) out vec4 fragOut6;
+
+layout(set = 1, binding = 1) uniform sampler2DArray baseMap;
+layout(set = 1, binding = 4) uniform sampler2D depthMap;
+#else
 in float fragRadius;
 in vec4 fragPosition;
 in vec4 fragTexCoord;
 in vec4 fragColor;
 
-out vec4 fragOut0;
-
 uniform sampler2DArray baseMap;
 uniform sampler2D depthMap;
+#endif
 
-layout (std140) uniform genericData {
+#ifdef VULKAN
+layout(std140, set = 2, binding = 0)
+#else
+layout(std140)
+#endif
+uniform genericData {
 	float window_width;
 	float window_height;
 	float nearZ;
@@ -19,7 +46,16 @@ layout (std140) uniform genericData {
 	int linear_depth;
 	int srgb;
 	int blend_alpha;
+#ifdef VULKAN
+	mat4 velocityViewProj;
+	mat4 velocityPrevViewProj;
+	vec2 velocityUvScale;
+#endif
 };
+
+#ifdef VULKAN
+#include "motion-vectors.sdr"
+#endif
 
 
 void main()
@@ -31,6 +67,9 @@ void main()
 	float offset_len = length(offset);
 	if ( offset_len > fragRadius ) {
 		fragOut0 = vec4(0.0, 0.0, 0.0, 0.0);
+#ifdef VULKAN
+		fragOut6 = vec4(0.0);
+#endif
 		return;
 	}
 	vec2 depthCoord = vec2(gl_FragCoord.x / window_width, gl_FragCoord.y / window_height );
@@ -38,7 +77,13 @@ void main()
 	float sceneDepthLinear;
 	float fragDepthLinear;
 	if ( linear_depth == 1 ) {
-		sceneDepthLinear = -sceneDepth.z;
+		// Position buffer .z == 0 means no deferred geometry was rendered at this pixel
+		// (G-buffer was cleared to zero). Treat as max distance so particles render fully.
+		if (sceneDepth.z == 0.0) {
+			sceneDepthLinear = farZ;
+		} else {
+			sceneDepthLinear = -uncompress_depth_value(sceneDepth.z);
+		}
 		fragDepthLinear = -fragPosition.z;
 	} else {
 		sceneDepthLinear = ( 2.0 * farZ * nearZ ) / ( farZ + nearZ - sceneDepth.x * (farZ-nearZ) );
@@ -52,4 +97,7 @@ void main()
 	fragmentColor.rgb *= (srgb == 1) ? 1.5 : 1.0;
 	fragmentColor = (blend_alpha == 1) ? vec4(fragmentColor.rgb, fragmentColor.a * intensity) : vec4(fragmentColor.rgb * intensity, fragmentColor.a);
 	fragOut0 = max(fragmentColor, vec4(0.0));
+#ifdef VULKAN
+	fragOut6 = effect_motion(fragVelocityCurClip, fragVelocityPrevClip, fragHasMotion, velocityUvScale, fragOut0);
+#endif
 }

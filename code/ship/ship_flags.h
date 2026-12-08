@@ -36,6 +36,7 @@ namespace Ship {
         No_autorepair_if_disabled,  // Inversion of the above; allow a specific subsystem not to repair itself after being disabled if the ship has the "repair disabled subsystems" flag - MageKing17
 		Forced_target,				// The turrets current target is being forced by SEXP, and won't let it go until it dies or is cleared by SEXP
 		Forced_subsys_target,		// The turrets current subsystem target is being forced by SEXP, implies Forced_target
+		Turret_protected,			// turrets don't pick this subsystem to aim at, though they can still hit it
 
 		NUM_VALUES
 	};
@@ -65,7 +66,7 @@ namespace Ship {
 		Arriving_stage_1_dock_follower,		// "Arriving but Not the Dock Leader"; these guys need some warp stuff done but not all
 		Arriving_stage_2,			// ship is arriving. In other words, doing warp in effect, stage 2             
 		Arriving_stage_2_dock_follower,		// "Arriving but Not the Dock Leader"; these guys need some warp stuff done but not all
-		Engines_on,					// engines sound should play if set
+		Engine_sound_on,                // engines sound should play if set
 		Dock_leader,				// Goober5000 - this guy is in charge of everybody he's docked to
 		Cargo_revealed,				// ship's cargo is revealed to all friendly ships
 		From_player_wing,			// set for ships that are members of any player starting wing
@@ -108,7 +109,8 @@ namespace Ship {
 		No_thrusters,				// The E - Thrusters on this ship are not rendered.
 		Ship_locked,				// Karajorma - Prevents the player from changing the ship class on loadout screen
 		Weapons_locked,				// Karajorma - Prevents the player from changing the weapons on the ship on the loadout screen
-		Scramble_messages,			// Goober5000 - all messages sent from this ship appear scrambled
+		Scramble_messages,			// Goober5000 - all messages sent from or received by this ship appear scrambled
+		EMP_doesnt_scramble_messages,	// Goober5000 - when EMP is active, messages will not have the scramble effect
         No_secondary_lockon,        // zookeeper - secondary lock-on disabled
         No_disabled_self_destruct,  // Goober5000 - ship will not self-destruct after 90 seconds if engines or weapons destroyed (c.f. ai_maybe_self_destruct)
 		Subsystem_movement_locked,	// The_E -- Rotating subsystems are locked in place.
@@ -135,10 +137,13 @@ namespace Ship {
 		Fail_sound_locked_secondary,		// Kiloku -- Play the firing fail sound when the weapon is locked.
 		Subsystem_cache_valid,		// Goober5000 - whether the subsystem list index caches can be used
 		Aspect_immune,						// Kiloku -- Ship cannot be targeted by Aspect Seekers.
-		Cannot_perform_scan,		// Goober5000 - ship cannot scan other ships
+		Cannot_perform_scan_hide_cargo,		// Goober5000 - ship cannot scan other ships, and cargo will not be shown on the HUD
+		Cannot_perform_scan_show_cargo,		// Goober5000 - ship cannot scan other ships, but cargo will be shown on the HUD
 		No_targeting_limits,				//MjnMixael -- Ship is always targetable regardless of AWACS or targeting range limits
 		Maneuver_despite_engines,	// Goober5000 - ship can move even when engines are disabled or disrupted
 		Force_primary_unlinking,	// plieblang - turned on when the ship is under good-primary-time
+		No_scanned_cargo,                 //MjnMixael -- The cargo will never be revealed, instead always returning "Scanned" or "Not Scanned"
+		No_insignias,				// Cyborg -- do not render insignias, even when one is defined for them.
 
 		NUM_VALUES
 
@@ -214,17 +219,8 @@ namespace Ship {
 		Instantaneous_acceleration,		// Goober5000
 		Has_display_name,				// Goober5000
 		Large_ship_deathroll,			// Asteroth - big ships dont normally deathroll, this makes them do it!
-		No_impact_debris,				// wookieejedi - Don't spawn the small debris on impact
-
-		NUM_VALUES
-	};
-
-	FLAG_LIST(Aiming_Flags) {
-		Autoaim = 0,			// has autoaim
-		Auto_convergence,		// has automatic convergence
-		Std_convergence,		// has standard - ie. non-automatic - convergence
-		Autoaim_convergence,	// has autoaim with convergence
-		Convergence_offset,		// marks that convergence has offset value
+		Disable_all_generic_impact_debris,    // wookieejedi - Don't spawn debris on impact
+		Disable_all_generic_explosion_debris, // wookieejedi - Don't spawn debris on explosion
 
 		NUM_VALUES
 	};
@@ -236,7 +232,8 @@ namespace Ship {
         Target_as_threat,
         Show_attack_direction,
         No_class_display,
-        Scannable,
+        Targetable_as_unscanned,
+        Scannable_by_default,
         Warp_pushes,
         Warp_pushable,
         Turret_tgt_ship_tgt,
@@ -275,8 +272,7 @@ namespace Ship {
     // Not all wing flags are parseable or saveable in mission files. Right now, the only ones which can be set by mission designers are:
     // ignore_count, reinforcement, no_arrival_music, no_arrival_message, no_first_wave_message, no_arrival_warp, no_departure_warp,
 	// same_arrival_warp_when_docked, same_departure_warp_when_docked, no_dynamic, and nav_carry_status
-    // Should that change, bump this variable and make sure to make the necessary changes to parse_wing (in missionparse)
-#define PARSEABLE_WING_FLAGS 11
+    // The list of parseable flags is in missionparse.cpp
 	
     FLAG_LIST(Wing_Flags) {
 		Gone,					// all ships were either destroyed or departed
@@ -296,6 +292,8 @@ namespace Ship {
 		Same_arrival_warp_when_docked,		// Goober5000
 		Same_departure_warp_when_docked,	// Goober5000
 		No_first_wave_message,		// don't play arrival message for the first wave
+		Waypoints_no_formation, // wing will not try to form up when running a waypoint together
+		Has_display_name,			// Goober5000
 
 		NUM_VALUES
 	};

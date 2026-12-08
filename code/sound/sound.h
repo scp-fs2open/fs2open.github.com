@@ -24,6 +24,9 @@
 #define GAME_SND_USE_DS3D			(1<<0)
 #define GAME_SND_VOICE				(1<<1)
 #define GAME_SND_NOT_VALID			(1<<2)
+#define GAME_SND_PRELOAD			(1<<3)	//!< preload sound (ie read from disk before mission starts)
+#define GAME_SND_RETAIL_STYLE		(1<<4)
+#define GAME_SND_EXPLICITLY_EMPTY	(1<<5)	// a sound that has been parsed as empty
 
 // Priorities that can be passed to snd_play() functions to limit how many concurrent sounds of a 
 // given type are played.
@@ -93,10 +96,9 @@ struct game_snd
 	GameSoundCycleType cycle_type = GameSoundCycleType::SequentialCycle;
 	size_t last_entry_index; //!< The last sound entry used by this sound.
 
-	util::UniformFloatRange pitch_range; //!< The range of possible pitch values used randomly for this sound
-	util::UniformFloatRange volume_range; //!< The possible range of the default volume (range is (0, 1]).
+	util::ParsedRandomFloatRange pitch_range; //!< The range of possible pitch values used randomly for this sound
+	util::ParsedRandomFloatRange volume_range; //!< The possible range of the default volume (range is (0, 1]).
 
-	bool preload = false;			//!< preload sound (ie read from disk before mission starts)
 	EnhancedSoundData enhanced_sound_data;
 
 	game_snd( );
@@ -110,15 +112,32 @@ typedef struct sound_env
 	float decay;
 } sound_env;
 
+inline bool operator==(const sound_env& a, const sound_env& b) {
+     return a.id == b.id && a.volume == b.volume && a.damping == b.damping && a.decay == b.decay;
+}
+inline bool operator!=(const sound_env& a, const sound_env& b) { return !(a == b); }
+
 extern int		Sound_enabled;
 extern float	Default_sound_volume;		// 0 -> 1.0
 extern float	Default_voice_volume;		// 0 -> 1.0
 extern float	Master_sound_volume;		// 0 -> 1.0
 extern float	Master_voice_volume;		// 0 -> 1.0
-extern size_t		Snd_sram;					// System memory consumed by sound data
+extern size_t		Snd_sram;					// Bytes held in OpenAL sound-effect and music-streaming buffers
 extern float aav_voice_volume;
 extern float aav_music_volume;
 extern float aav_effect_volume;
+
+/**
+ * @brief Audio buffer usage snapshot, for the profiler overlay's memory panel
+ *
+ * @details Reports Snd_sram: the bytes held in OpenAL buffers for loaded sound effects and the
+ * music-streaming ring buffers. This is buffer data handed to the OpenAL driver, not an FSO heap
+ * allocation, so it is a lower bound on the audio subsystem's real footprint.
+ */
+struct sound_memory_stats {
+	size_t audio_buffer_bytes = 0;
+};
+sound_memory_stats snd_get_memory_stats();
 
 void snd_set_effects_volume(float volume);
 
@@ -129,6 +148,7 @@ sound_load_id snd_load(game_snd_entry* entry, int* flags, int allow_hardware_loa
 
 int snd_unload(sound_load_id sndnum);
 void	snd_unload_all();
+void snd_unload_cleanup();
 
 // Plays a sound with volume between 0 and 1.0, where 0 is the
 // inaudible and 1.0 is the loudest sound in the game.

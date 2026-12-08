@@ -7,6 +7,8 @@
  *
 */ 
 
+#include "globalincs/globals.h"
+#include "mod_table/mod_table.h"
 
 
 #ifndef __MISSION_WEAPON_CHOICE_H__
@@ -17,25 +19,6 @@ struct wss_unit;
 class ship_weapon;
 struct team_data;
 
-// mask regions for icons in the scrollable lists
-#define ICON_PRIMARY_0				28
-#define ICON_PRIMARY_1				29
-#define ICON_PRIMARY_2				30
-#define ICON_PRIMARY_3				31
-#define ICON_SECONDARY_0			10
-#define ICON_SECONDARY_1			11
-#define ICON_SECONDARY_2			12
-#define ICON_SECONDARY_3			13
-
-// mask regions for icons that sit above the ship
-#define ICON_SHIP_PRIMARY_0		32
-#define ICON_SHIP_PRIMARY_1		33
-#define ICON_SHIP_PRIMARY_2		34
-#define ICON_SHIP_SECONDARY_0		35
-#define ICON_SHIP_SECONDARY_1		36
-#define ICON_SHIP_SECONDARY_2		37
-#define ICON_SHIP_SECONDARY_3		38
-
 #define WEAPON_DESC_MAX_LINES			7				// max lines in the description incl. title
 #define WEAPON_DESC_MAX_LENGTH		50				// max chars per line of description text
 
@@ -45,7 +28,7 @@ void weapon_select_init();
 void weapon_select_common_init(bool API_Access = false);
 void weapon_select_do(float frametime);
 void weapon_select_close();
-void weapon_select_close_team();
+void weapon_select_common_close();
 
 void draw_3d_overhead_view(int model_num,
 	int ship_class,
@@ -76,7 +59,8 @@ void draw_3d_overhead_view(int model_num,
 	int bank_prim_offset = 106,
 	int bank_sec_offset = -50,
 	int bank_y_offset = 12,
-	overhead_style style = Default_overhead_ship_style);
+	overhead_style style = Default_overhead_ship_style,
+	const SCP_string& tcolor = "");
 
 void	wl_update_parse_object_weapons(p_object *pobjp, wss_unit *slot);
 int	wl_update_ship_weapons(int objnum, wss_unit *slot);
@@ -93,7 +77,6 @@ void wl_reset_selected_slot();
 void wl_remove_weps_from_pool(int *wep, int *wep_count, int ship_class);
 void wl_get_ship_class_weapons(int ship_class, int *wep, int *wep_count);
 void wl_get_default_weapons(int ship_class, int slot_num, int *wep, int *wep_count);
-int eval_weapon_flag_for_game_type(int weapon_flags);
 int wl_calc_missile_fit(int wi_index, int capacity);
 
 void wl_synch_interface();

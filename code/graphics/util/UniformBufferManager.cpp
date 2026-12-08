@@ -14,6 +14,8 @@ size_t getElementSize(uniform_block_type type)
 		return sizeof(graphics::deferred_light_data);
 	case uniform_block_type::ModelData:
 		return sizeof(graphics::model_uniform_data);
+	case uniform_block_type::ShadowMapData:
+		return sizeof(graphics::shadow_uniform_data);
 	case uniform_block_type::NanoVGData:
 		return sizeof(graphics::nanovg_draw_data);
 	case uniform_block_type::DecalInfo:
@@ -22,9 +24,11 @@ size_t getElementSize(uniform_block_type type)
 		return sizeof(graphics::matrix_uniforms);
 	case uniform_block_type::MovieData:
 		return sizeof(graphics::movie_uniforms);
+	case uniform_block_type::ShadowCascadeParams:
+		return 0;
 	case uniform_block_type::NUM_BLOCK_TYPES:
 	default:
-		UNREACHABLE("Invalid block type encountered!");
+		UNREACHABLE("Invalid block type %d encountered!", static_cast<int>(type));
 		return 0;
 	}
 }
@@ -37,14 +41,16 @@ size_t getHeaderSize(uniform_block_type type)
 	case uniform_block_type::DecalInfo:
 		return sizeof(graphics::decal_globals);
 	case uniform_block_type::ModelData:
+	case uniform_block_type::ShadowMapData:
 	case uniform_block_type::NanoVGData:
 	case uniform_block_type::Matrices:
 	case uniform_block_type::MovieData:
 	case uniform_block_type::GenericData:
+	case uniform_block_type::ShadowCascadeParams:
 		return 0;
 	case uniform_block_type::NUM_BLOCK_TYPES:
 	default:
-		UNREACHABLE("Invalid block type encountered!");
+		UNREACHABLE("Invalid block type %d encountered!", static_cast<int>(type));
 		return 0;
 	}
 }
@@ -59,7 +65,7 @@ UniformBufferManager::UniformBufferManager()
 	bool success = gr_get_property(gr_property::UNIFORM_BUFFER_OFFSET_ALIGNMENT, &_offset_alignment);
 	Assertion(success, "Uniform buffer usage requires a backend which allows to query the offset alignment!");
 
-	_use_persistent_mapping = gr_is_capable(CAPABILITY_PERSISTENT_BUFFER_MAPPING);
+	_use_persistent_mapping = gr_is_capable(gr_capability::CAPABILITY_PERSISTENT_BUFFER_MAPPING);
 
 	_segment_fences.fill(nullptr);
 	changeSegmentSize(4096);

@@ -36,17 +36,18 @@ static void gr_flash_internal(int r, int g, int b, int a, bool alpha_flash)
 		render_material.set_blend_mode(ALPHA_BLEND_ALPHA_ADDITIVE);
 	}
 
-	int glVertices[8] = { x1, y1, x1, y2, x2, y1, x2, y2 };
+	float glVertices[8] = { (float)x1, (float)y1, (float)x1, (float)y2,
+	                        (float)x2, (float)y1, (float)x2, (float)y2 };
 
 	vertex_layout vert_def;
 
-	vert_def.add_vertex_component(vertex_format_data::SCREEN_POS, sizeof(int) * 2, 0);
+	vert_def.add_vertex_component(vertex_format_data::POSITION2, sizeof(float) * 2, 0);
 
-	gr_render_primitives_2d_immediate(&render_material, PRIM_TYPE_TRISTRIP, &vert_def, 4, glVertices, sizeof(int) * 8);
+	gr_render_primitives_2d_immediate(&render_material, PRIM_TYPE_TRISTRIP, &vert_def, 4, glVertices, sizeof(float) * 8);
 }
 
 void gr_flash(int r, int g, int b) {
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
@@ -58,7 +59,7 @@ void gr_flash(int r, int g, int b) {
 }
 
 void gr_flash_alpha(int r, int g, int b, int a) {
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
@@ -166,7 +167,7 @@ static void bitmap_ex_internal(int x,
 }
 
 void gr_aabitmap(int x, int y, int resize_mode, bool mirror, float scale_factor) {
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
@@ -206,8 +207,10 @@ void gr_aabitmap(int x, int y, int resize_mode, bool mirror, float scale_factor)
 		return;
 	}
 
+	int delta_left = 0, delta_right = 0;
+
 	if (dx1 < clip_left) {
-		sx = clip_left - dx1;
+		delta_left = clip_left - dx1;
 		dx1 = clip_left;
 	}
 
@@ -217,12 +220,17 @@ void gr_aabitmap(int x, int y, int resize_mode, bool mirror, float scale_factor)
 	}
 
 	if (dx2 > clip_right) {
+		delta_right = dx2 - clip_right;
 		dx2 = clip_right;
 	}
 
 	if (dy2 > clip_bottom) {
 		dy2 = clip_bottom;
 	}
+
+	// When mirrored, the destination's left edge maps to the source's right edge,
+	// so a left-side dest clip drops pixels from the right of the source (and vice versa).
+	sx = mirror ? delta_right : delta_left;
 
 	if ((sx < 0) || (sy < 0)) {
 		return;
@@ -242,28 +250,39 @@ void gr_aabitmap(int x, int y, int resize_mode, bool mirror, float scale_factor)
 					   resize_mode,
 					   true,
 					   mirror,
-					   &gr_screen.current_color,
+					   &GR_CURRENT_COLOR,
 					   scale_factor);
 }
-void gr_aabitmap_ex(int x, int y, int w, int h, int sx, int sy, int resize_mode, bool mirror) {
-	if (gr_screen.mode == GR_STUB) {
+void gr_aabitmap_ex(int x, int y, int w, int h, int sx, int sy, int resize_mode, bool mirror, float scale_factor) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
-
 
 	int reclip;
 #ifndef NDEBUG
 	int count = 0;
 #endif
 
+	int bw, bh, do_resize;
+
+	bm_get_info(gr_screen.current_bitmap, &bw, &bh);
+
+	if (scale_factor != 1.0f) {
+		bw = fl2i(bw * scale_factor);
+		bh = fl2i(bh * scale_factor);
+
+		// If we're scaling then we need to scale these to make sure the right and bottom clip planes are scaled as well
+		w = fl2i(w * scale_factor);
+		h = fl2i(h * scale_factor);
+
+		sx = fl2i(sx * scale_factor);
+		sy = fl2i(sy * scale_factor);
+	}
+
 	int dx1 = x;
 	int dx2 = x + w - 1;
 	int dy1 = y;
 	int dy2 = y + h - 1;
-
-	int bw, bh, do_resize;
-
-	bm_get_info(gr_screen.current_bitmap, &bw, &bh);
 
 	if (resize_mode != GR_RESIZE_NONE && (gr_screen.custom_size || (gr_screen.rendering_to_texture != -1))) {
 		do_resize = 1;
@@ -296,7 +315,12 @@ void gr_aabitmap_ex(int x, int y, int w, int h, int sx, int sy, int resize_mode,
 		}
 
 		if (dx1 < clip_left) {
-			sx += clip_left - dx1;
+			int delta = clip_left - dx1;
+			// When mirrored, dest-left maps to source-right, so drop from the source's right
+			// edge (handled via reduced w below) instead of advancing sx.
+			if (!mirror) {
+				sx += delta;
+			}
 			dx1 = clip_left;
 		}
 
@@ -306,13 +330,17 @@ void gr_aabitmap_ex(int x, int y, int w, int h, int sx, int sy, int resize_mode,
 		}
 
 		if (dx2 > clip_right) {
+			int delta = dx2 - clip_right;
+			// When mirrored, dest-right maps to source-left, so advance sx by the right delta.
+			if (mirror) {
+				sx += delta;
+			}
 			dx2 = clip_right;
 		}
 
 		if (dy2 > clip_bottom) {
 			dy2 = clip_bottom;
 		}
-
 
 		if (sx < 0) {
 			dx1 -= sx;
@@ -365,19 +393,20 @@ void gr_aabitmap_ex(int x, int y, int w, int h, int sx, int sy, int resize_mode,
 
 	// We now have dx1,dy1 and dx2,dy2 and sx, sy all set validly within clip regions.
 	bitmap_ex_internal(dx1,
-					   dy1,
-					   (dx2 - dx1 + 1),
-					   (dy2 - dy1 + 1),
-					   sx,
-					   sy,
-					   resize_mode,
-					   true,
-					   mirror,
-					   &gr_screen.current_color);
+		dy1,
+		(dx2 - dx1 + 1),
+		(dy2 - dy1 + 1),
+		sx,
+		sy,
+		resize_mode,
+		true,
+		mirror,
+		&GR_CURRENT_COLOR,
+		scale_factor);
 }
 //these are penguins bitmap functions
-void gr_bitmap_ex(int x, int y, int w, int h, int sx, int sy, int resize_mode) {
-	if (gr_screen.mode == GR_STUB) {
+void gr_bitmap_ex(int x, int y, int w, int h, int sx, int sy, int resize_mode, bool mirror, float scale_factor) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
@@ -386,14 +415,26 @@ void gr_bitmap_ex(int x, int y, int w, int h, int sx, int sy, int resize_mode) {
 	int count = 0;
 #endif
 
+	int bw, bh, do_resize;
+
+	bm_get_info(gr_screen.current_bitmap, &bw, &bh);
+
+	if (scale_factor != 1.0f) {
+		bw = fl2i(bw * scale_factor);
+		bh = fl2i(bh * scale_factor);
+
+		// If we're scaling then we need to scale these to make sure the right and bottom clip planes are scaled as well
+		w = fl2i(w * scale_factor);
+		h = fl2i(h * scale_factor);
+
+		sx = fl2i(sx * scale_factor);
+		sy = fl2i(sy * scale_factor);
+	}
+
 	int dx1 = x;
 	int dx2 = x + w - 1;
 	int dy1 = y;
 	int dy2 = y + h - 1;
-
-	int bw, bh, do_resize;
-
-	bm_get_info(gr_screen.current_bitmap, &bw, &bh);
 
 	if (resize_mode != GR_RESIZE_NONE && (gr_screen.custom_size || (gr_screen.rendering_to_texture != -1))) {
 		do_resize = 1;
@@ -426,7 +467,12 @@ void gr_bitmap_ex(int x, int y, int w, int h, int sx, int sy, int resize_mode) {
 		}
 
 		if (dx1 < clip_left) {
-			sx += clip_left - dx1;
+			int delta = clip_left - dx1;
+			// When mirrored, dest-left maps to source-right, so drop from the source's right
+			// edge (handled via reduced w below) instead of advancing sx.
+			if (!mirror) {
+				sx += delta;
+			}
 			dx1 = clip_left;
 		}
 
@@ -436,6 +482,11 @@ void gr_bitmap_ex(int x, int y, int w, int h, int sx, int sy, int resize_mode) {
 		}
 
 		if (dx2 > clip_right) {
+			int delta = dx2 - clip_right;
+			// When mirrored, dest-right maps to source-left, so advance sx by the right delta.
+			if (mirror) {
+				sx += delta;
+			}
 			dx2 = clip_right;
 		}
 
@@ -496,7 +547,7 @@ void gr_bitmap_ex(int x, int y, int w, int h, int sx, int sy, int resize_mode) {
 	gr_init_alphacolor(&clr, 255, 255, 255, fl2i(gr_screen.current_alpha * 255.0f));
 
 	// We now have dx1,dy1 and dx2,dy2 and sx, sy all set validly within clip regions.
-	bitmap_ex_internal(dx1, dy1, (dx2 - dx1 + 1), (dy2 - dy1 + 1), sx, sy, resize_mode, false, false, &clr);
+	bitmap_ex_internal(dx1, dy1, (dx2 - dx1 + 1), (dy2 - dy1 + 1), sx, sy, resize_mode, false, mirror, &clr, scale_factor);
 }
 
 #define MAX_VERTS_PER_DRAW 300
@@ -505,34 +556,33 @@ struct v4 {
 };
 static v4 String_render_buff[MAX_VERTS_PER_DRAW];
 
-namespace font {
-extern int get_char_width_old(font* fnt, ubyte c1, ubyte c2, int* width, int* spacing);
-}
-
 static void gr_string_old(float sx,
-						  float sy,
-						  const char* s,
-						  const char* end,
-						  font::font* fontData,
-						  float height,
-						  int resize_mode) {
+	float sy,
+	const char* s,
+	const char* end,
+	const font::font* fontData,
+	const font::FSFont* fontMetrics,
+	int resize_mode,
+	float scaleMultiplier)
+{
 	GR_DEBUG_SCOPE("Render VFNT string");
 
-	int width, spacing, letter;
-	float x, y;
-	bool do_resize;
-	float bw, bh;
-	float u0, u1, v0, v1;
-	float x1, x2, y1, y2;
+	const float height = fontMetrics->getHeight();
+	const bool canAutoScale = fontMetrics->getAutoScaleBehavior();
+	const bool canScale = fontMetrics->getScaleBehavior();
+	const float tabWidth = fontMetrics->getTabWidth();
+
+	float x = sx;
+	float y = sy;
 
 	material render_mat;
 	render_mat.set_blend_mode(ALPHA_BLEND_ALPHA_BLEND_ALPHA);
 	render_mat.set_depth_mode(ZBUFFER_TYPE_NONE);
 	render_mat.set_texture_map(TM_BASE_TYPE, fontData->bitmap_id);
-	render_mat.set_color(gr_screen.current_color.red,
-						 gr_screen.current_color.green,
-						 gr_screen.current_color.blue,
-						 gr_screen.current_color.alpha);
+	render_mat.set_color(GR_CURRENT_COLOR.red,
+		GR_CURRENT_COLOR.green,
+		GR_CURRENT_COLOR.blue,
+		GR_CURRENT_COLOR.alpha);
 	render_mat.set_cull_mode(false);
 	render_mat.set_texture_type(material::TEX_TYPE_AABITMAP);
 
@@ -542,10 +592,10 @@ static void gr_string_old(float sx,
 
 	bm_get_info(fontData->bitmap_id, &ibw, &ibh);
 
-	bw = i2fl(ibw);
-	bh = i2fl(ibh);
+	float bw = i2fl(ibw);
+	float bh = i2fl(ibh);
 
-	//	if ( (gr_screen.custom_size && resize) || (gr_screen.rendering_to_texture != -1) ) {
+	bool do_resize;
 	if (resize_mode != GR_RESIZE_NONE && (gr_screen.custom_size || (gr_screen.rendering_to_texture != -1))) {
 		do_resize = true;
 	} else {
@@ -557,25 +607,31 @@ static void gr_string_old(float sx,
 	int clip_top = ((do_resize) ? gr_screen.clip_top_unscaled : gr_screen.clip_top);
 	int clip_bottom = ((do_resize) ? gr_screen.clip_bottom_unscaled : gr_screen.clip_bottom);
 
-	x = sx;
-	y = sy;
-
-	spacing = 0;
-
 	vertex_layout vert_def;
 
-	vert_def.add_vertex_component(vertex_format_data::POSITION2, sizeof(v4), (int) offsetof(v4, x));
-	vert_def.add_vertex_component(vertex_format_data::TEX_COORD2, sizeof(v4), (int) offsetof(v4, u));
+	vert_def.add_vertex_component(vertex_format_data::POSITION2, sizeof(v4), (int)offsetof(v4, x));
+	vert_def.add_vertex_component(vertex_format_data::TEX_COORD2, sizeof(v4), (int)offsetof(v4, u));
 
 	gr_set_2d_matrix();
 
-	// pick out letter coords, draw it, goto next letter and do the same
-	while (s < end) {
-		x += spacing;
+	float scale_factor = (canScale && !Fred_running) ? get_font_scale_factor() : 1.0f;
 
+	if (canAutoScale && !Fred_running) {
+		float autoSizedFont = calculate_auto_font_size(height);
+
+		// Calculate the auto scale factor
+		float auto_scale_factor = autoSizedFont / height;
+		scale_factor *= auto_scale_factor;
+	}
+
+	scale_factor *= scaleMultiplier;
+
+	int letter;
+	while (s < end) {
+		// Handle line breaks
 		while (*s == '\n') {
 			s++;
-			y += height;
+			y += height * scale_factor;
 			x = sx;
 		}
 
@@ -583,139 +639,101 @@ static void gr_string_old(float sx,
 			break;
 		}
 
-		letter = font::get_char_width_old(fontData, (ubyte)s[0], (ubyte)s[1], &width, &spacing);
+		// Handle tabs
+		if (*s == '\t') {
+			s++;
+			x += tabWidth * scale_factor;
+			continue;
+		}
+
+		// Get character width and spacing
+		int raw_width = 0, raw_spacing = 0;
+		letter = font::get_char_width_old(fontData,
+			(ubyte)s[0],
+			(ubyte)s[1],
+			&raw_width,
+			&raw_spacing);
 		s++;
 
-		// not in font, draw as space
+		// Not in font, draw as space
 		if (letter < 0) {
+			x += raw_spacing * scale_factor;
 			continue;
 		}
 
-		float xd, yd, xc, yc;
-		float wc, hc;
-
-		// Check if this character is totally clipped
-		if ((x + width) < clip_left) {
-			continue;
-		}
-
-		if ((y + height) < clip_top) {
-			continue;
-		}
-
-		if (x > clip_right) {
-			continue;
-		}
-
-		if (y > clip_bottom) {
-			continue;
-		}
-
-		xd = yd = 0;
-
-		if (x < clip_left) {
-			xd = clip_left - x;
-		}
-
-		if (y < clip_top) {
-			yd = clip_top - y;
-		}
-
-		xc = x + xd;
-		yc = y + yd;
-
-		wc = width - xd;
-		hc = height - yd;
-
-		if ((xc + wc) > clip_right) {
-			wc = clip_right - xc;
-		}
-
-		if ((yc + hc) > clip_bottom) {
-			hc = clip_bottom - yc;
-		}
-
-		if ((wc < 1) || (hc < 1)) {
-			continue;
-		}
-
+		// UV coordinates
 		int u = fontData->bm_u[letter];
 		int v = fontData->bm_v[letter];
+		float char_width = i2fl(raw_width);
+		float char_height = i2fl(height);
 
-		x1 = xc + ((do_resize) ? gr_screen.offset_x_unscaled : gr_screen.offset_x);
-		y1 = yc + ((do_resize) ? gr_screen.offset_y_unscaled : gr_screen.offset_y);
-		x2 = x1 + wc;
-		y2 = y1 + hc;
+		// Scale output dimensions and positions
+		float xc = x; // Keep the X position unscaled
+		float yc = y; // Keep the Y position unscaled
+		float wc = char_width * scale_factor; // Scale width
+		float hc = char_height * scale_factor; // Scale height
 
+		// Check if the character is completely out of bounds. This uses scaled width and height
+		if ((xc > clip_right) || ((xc + wc) < clip_left) || (yc > clip_bottom) || ((yc + hc) < clip_top)) {
+			x += raw_spacing * scale_factor;
+			continue;
+		}
+
+		// Apply offsets
+		float x1 = xc + ((do_resize) ? gr_screen.offset_x_unscaled : gr_screen.offset_x);
+		float y1 = yc + ((do_resize) ? gr_screen.offset_y_unscaled : gr_screen.offset_y);
+		float x2 = x1 + wc;
+		float y2 = y1 + hc;
+
+		// Resize screen positions
 		if (do_resize) {
 			gr_resize_screen_posf(&x1, &y1, NULL, NULL, resize_mode);
 			gr_resize_screen_posf(&x2, &y2, NULL, NULL, resize_mode);
 		}
 
-		u0 = (i2fl(u + xd) / bw);
-		v0 = (i2fl(v + yd) / bh);
+		// Get the character from the UV
+		float u0 = u / bw;
+		float v0 = v / bh;
+		float u1 = (u + char_width) / bw;
+		float v1 = (v + char_height) / bh;
 
-		u1 = (i2fl((u + xd) + wc) / bw);
-		v1 = (i2fl((v + yd) + hc) / bh);
+		// Add vertices for the character
+		String_render_buff[buffer_offset++] = {x1, y1, u0, v0};
+		String_render_buff[buffer_offset++] = {x1, y2, u0, v1};
+		String_render_buff[buffer_offset++] = {x2, y1, u1, v0};
+		String_render_buff[buffer_offset++] = {x1, y2, u0, v1};
+		String_render_buff[buffer_offset++] = {x2, y1, u1, v0};
+		String_render_buff[buffer_offset++] = {x2, y2, u1, v1};
 
+		// If the buffer is full, render it now
 		if (buffer_offset == MAX_VERTS_PER_DRAW) {
 			gr_render_primitives_immediate(&render_mat,
-										   PRIM_TYPE_TRIS,
-										   &vert_def,
-										   buffer_offset,
-										   String_render_buff,
-										   sizeof(v4) * buffer_offset);
+				PRIM_TYPE_TRIS,
+				&vert_def,
+				buffer_offset,
+				String_render_buff,
+				sizeof(v4) * buffer_offset);
 			buffer_offset = 0;
 		}
 
-		String_render_buff[buffer_offset].x = x1;
-		String_render_buff[buffer_offset].y = y1;
-		String_render_buff[buffer_offset].u = u0;
-		String_render_buff[buffer_offset].v = v0;
-		buffer_offset++;
-
-		String_render_buff[buffer_offset].x = x1;
-		String_render_buff[buffer_offset].y = y2;
-		String_render_buff[buffer_offset].u = u0;
-		String_render_buff[buffer_offset].v = v1;
-		buffer_offset++;
-
-		String_render_buff[buffer_offset].x = x2;
-		String_render_buff[buffer_offset].y = y1;
-		String_render_buff[buffer_offset].u = u1;
-		String_render_buff[buffer_offset].v = v0;
-		buffer_offset++;
-
-		String_render_buff[buffer_offset].x = x1;
-		String_render_buff[buffer_offset].y = y2;
-		String_render_buff[buffer_offset].u = u0;
-		String_render_buff[buffer_offset].v = v1;
-		buffer_offset++;
-
-		String_render_buff[buffer_offset].x = x2;
-		String_render_buff[buffer_offset].y = y1;
-		String_render_buff[buffer_offset].u = u1;
-		String_render_buff[buffer_offset].v = v0;
-		buffer_offset++;
-
-		String_render_buff[buffer_offset].x = x2;
-		String_render_buff[buffer_offset].y = y2;
-		String_render_buff[buffer_offset].u = u1;
-		String_render_buff[buffer_offset].v = v1;
-		buffer_offset++;
+		// Advance x for the next character
+		x += raw_spacing * scale_factor;
 	}
 
+	// Render remaining vertices in the buffer
 	if (buffer_offset) {
 		gr_render_primitives_immediate(&render_mat,
-									   PRIM_TYPE_TRIS,
-									   &vert_def,
-									   buffer_offset,
-									   String_render_buff,
-									   sizeof(v4) * buffer_offset);
+			PRIM_TYPE_TRIS,
+			&vert_def,
+			buffer_offset,
+			String_render_buff,
+			sizeof(v4) * buffer_offset);
 	}
 
 	gr_end_2d_matrix();
 }
+
+
 
 namespace {
 bool buffering_nanovg = false; //!< flag for when NanoVG buffering is enabled
@@ -765,7 +783,7 @@ graphics::paths::PathRenderer* beginDrawing(int resize_mode) {
 
 	path->beginPath();
 
-	path->setStrokeWidth(gr_screen.line_width);
+	path->setStrokeWidth(GR_CURRENT_LINE_WIDTH);
 
 	return path;
 }
@@ -779,8 +797,9 @@ void endDrawing(graphics::paths::PathRenderer* path) {
 }
 }
 
-void gr_string(float sx, float sy, const char* s, int resize_mode, size_t in_length) {
-	if (gr_screen.mode == GR_STUB) {
+void gr_string(float sx, float sy, const char* s, int resize_mode, float scaleMultiplier, size_t in_length)
+{
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
@@ -809,17 +828,30 @@ void gr_string(float sx, float sy, const char* s, int resize_mode, size_t in_len
 		VFNTFont* fnt = static_cast<VFNTFont*>(currentFont);
 		fo::font* fontData = fnt->getFontData();
 
-		gr_string_old(sx, sy, s, s + length, fontData, fnt->getHeight(), resize_mode);
+		gr_string_old(sx, sy, s, s + length, fontData, currentFont, resize_mode, scaleMultiplier);
 	} else if (currentFont->getType() == NVG_FONT) {
 		GR_DEBUG_SCOPE("Render TTF string");
 
 		auto path = beginDrawing(resize_mode);
-		path->translate(sx, sy);
 
 		auto nvgFont = static_cast<NVGFont*>(currentFont);
 
+		float scale_factor = (nvgFont->getScaleBehavior() && !Fred_running) ? get_font_scale_factor() : 1.0f;
+		scale_factor *= scaleMultiplier;
+
+		float originalSize = nvgFont->getSize();
+		float scaledSize = originalSize * scale_factor;
+
+		// Calculate the offset to center the text
+		float offsetX = 0.0f;
+		// This is a compromise to try and size the text around center to minimize text offsets during scaling behavior.
+		// TODO Update this if multiline text is found to be negatively affected or a proper method of setting text anchors is added
+		float offsetY = (scaledSize - originalSize) * 0.5f;
+
+		path->translate(sx - offsetX, sy - offsetY);
+
 		path->fontFaceId(nvgFont->getHandle());
-		path->fontSize(nvgFont->getSize());
+		path->fontSize(scaledSize);
 		path->textLetterSpacing(nvgFont->getLetterSpacing());
 		path->textAlign(static_cast<TextAlign>(ALIGN_TOP | ALIGN_LEFT));
 
@@ -831,7 +863,7 @@ void gr_string(float sx, float sy, const char* s, int resize_mode, size_t in_len
 
 		bool twoPassRequired = false;
 
-		path->setFillColor(&gr_screen.current_color);
+		path->setFillColor(&GR_CURRENT_COLOR);
 
 		// Do a two pass algorithm, first render text using NanoVG, then render old characters
 		for (int pass = 0; pass < 2; ++pass) {
@@ -852,13 +884,13 @@ void gr_string(float sx, float sy, const char* s, int resize_mode, size_t in_len
 						case '\n':
 							doRender = false;
 
-							y += nvgFont->getHeight();
+							y += nvgFont->getHeight() * scale_factor;
 							x = 0;
 							break;
 						case '\t':
 							doRender = false;
 
-							x += nvgFont->getTabWidth();
+							x += nvgFont->getTabWidth() * scale_factor;
 							break;
 						case '\r':
 							// Ignore Carriage return chars
@@ -893,8 +925,9 @@ void gr_string(float sx, float sy, const char* s, int resize_mode, size_t in_len
 									  text,
 									  text + 1,
 									  nvgFont->getSpecialCharacterFont(),
-									  nvgFont->getHeight(),
-									  resize_mode);
+									  nvgFont,
+									  resize_mode,
+									  scaleMultiplier);
 					}
 
 					int width;
@@ -933,19 +966,33 @@ void gr_string(float sx, float sy, const char* s, int resize_mode, size_t in_len
 	}
 }
 
+void gr_string_outlined(int x, int y, const char* text, const color* foreground, const color* outline, int offset, int resize_mode, float scaleMultiplier, size_t length)
+{
+	// draw outline by rendering text at all surrounding offsets
+	gr_set_color_fast(outline);
+	for (int dx = -offset; dx <= offset; dx++)
+		for (int dy = -offset; dy <= offset; dy++)
+			if (dx || dy)
+				gr_string(x + dx, y + dy, text, resize_mode, scaleMultiplier, length);
+
+	// draw foreground text on top
+	gr_set_color_fast(foreground);
+	gr_string(x, y, text, resize_mode, scaleMultiplier, length);
+}
+
 static void gr_line(float x1, float y1, float x2, float y2, int resize_mode) {
 	auto path = beginDrawing(resize_mode);
 
 	if ((x1 == x2) && (y1 == y2)) {
 		path->circle(x1, y1, 1.5);
 
-		path->setFillColor(&gr_screen.current_color);
+		path->setFillColor(&GR_CURRENT_COLOR);
 		path->fill();
 	} else {
 		path->moveTo(x1, y1);
 		path->lineTo(x2, y2);
 
-		path->setStrokeColor(&gr_screen.current_color);
+		path->setStrokeColor(&GR_CURRENT_COLOR);
 		path->stroke();
 	}
 
@@ -953,7 +1000,7 @@ static void gr_line(float x1, float y1, float x2, float y2, int resize_mode) {
 }
 
 void gr_line(int x1, int y1, int x2, int y2, int resize_mode) {
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
@@ -961,7 +1008,7 @@ void gr_line(int x1, int y1, int x2, int y2, int resize_mode) {
 }
 
 void gr_aaline(vertex* v1, vertex* v2) {
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
@@ -975,22 +1022,22 @@ void gr_aaline(vertex* v1, vertex* v2) {
 }
 
 void gr_gradient(int x1, int y1, int x2, int y2, int resize_mode) {
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
-	if (!gr_screen.current_color.is_alphacolor) {
+	if (!GR_CURRENT_COLOR.is_alphacolor) {
 		gr_line(x1, y1, x2, y2, resize_mode);
 		return;
 	}
 
 	auto path = beginDrawing(resize_mode);
 
-	color endColor = gr_screen.current_color;
+	color endColor = GR_CURRENT_COLOR;
 	endColor.alpha = 0;
 
 	auto gradientPaint =
-		path->createLinearGradient(i2fl(x1), i2fl(y1), i2fl(x2), i2fl(y2), &gr_screen.current_color, &endColor);
+		path->createLinearGradient(i2fl(x1), i2fl(y1), i2fl(x2), i2fl(y2), &GR_CURRENT_COLOR, &endColor);
 
 	path->moveTo(i2fl(x1), i2fl(y1));
 	path->lineTo(i2fl(x2), i2fl(y2));
@@ -1001,7 +1048,7 @@ void gr_gradient(int x1, int y1, int x2, int y2, int resize_mode) {
 	endDrawing(path);
 }
 void gr_pixel(int x, int y, int resize_mode) {
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
@@ -1009,33 +1056,33 @@ void gr_pixel(int x, int y, int resize_mode) {
 }
 
 void gr_circle(int xc, int yc, int d, int resize_mode) {
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
 	auto path = beginDrawing(resize_mode);
 
 	path->circle(i2fl(xc), i2fl(yc), d / 2.0f);
-	path->setFillColor(&gr_screen.current_color);
+	path->setFillColor(&GR_CURRENT_COLOR);
 	path->fill();
 
 	endDrawing(path);
 }
 void gr_unfilled_circle(int xc, int yc, int d, int resize_mode) {
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
 	auto path = beginDrawing(resize_mode);
 
 	path->circle(i2fl(xc), i2fl(yc), d / 2.0f);
-	path->setStrokeColor(&gr_screen.current_color);
+	path->setStrokeColor(&GR_CURRENT_COLOR);
 	path->stroke();
 
 	endDrawing(path);
 }
 void gr_arc(int xc, int yc, float r, float angle_start, float angle_end, bool fill, int resize_mode) {
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
@@ -1054,18 +1101,18 @@ void gr_arc(int xc, int yc, float r, float angle_start, float angle_end, bool fi
 		path->arc(i2fl(xc), i2fl(yc), r, fl_radians(angle_start), fl_radians(angle_end), DIR_CW);
 		path->lineTo(i2fl(xc), i2fl(yc));
 
-		path->setFillColor(&gr_screen.current_color);
+		path->setFillColor(&GR_CURRENT_COLOR);
 		path->fill();
 	} else {
 		path->arc(i2fl(xc), i2fl(yc), r, fl_radians(angle_start), fl_radians(angle_end), DIR_CW);
-		path->setStrokeColor(&gr_screen.current_color);
+		path->setStrokeColor(&GR_CURRENT_COLOR);
 		path->stroke();
 	}
 
 	endDrawing(path);
 }
 void gr_curve(int xc, int yc, int r, int direction, int resize_mode) {
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
@@ -1109,14 +1156,14 @@ void gr_curve(int xc, int yc, int r, int direction, int resize_mode) {
 	}
 
 	path->arc(centerX, centerY, i2fl(r), beginAngle, endAngle, DIR_CW);
-	path->setStrokeColor(&gr_screen.current_color);
+	path->setStrokeColor(&GR_CURRENT_COLOR);
 	path->stroke();
 
 	endDrawing(path);
 }
 
 void gr_rect(int x, int y, int w, int h, int resize_mode, float angle) {
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
@@ -1130,14 +1177,14 @@ void gr_rect(int x, int y, int w, int h, int resize_mode, float angle) {
 		path->translate(-offsetX, -offsetY);
 	}
 	path->rectangle(i2fl(x), i2fl(y), i2fl(w), i2fl(h));
-	path->setFillColor(&gr_screen.current_color);
+	path->setFillColor(&GR_CURRENT_COLOR);
 	path->fill();
 
 	endDrawing(path);
 }
 
 void gr_shade(int x, int y, int w, int h, int resize_mode) {
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
@@ -1159,7 +1206,7 @@ void gr_shade(int x, int y, int w, int h, int resize_mode) {
 }
 
 void gr_2d_start_buffer() {
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
@@ -1172,7 +1219,7 @@ void gr_2d_start_buffer() {
 }
 
 void gr_2d_stop_buffer() {
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
@@ -1187,10 +1234,10 @@ void gr_2d_stop_buffer() {
 gr_buffer_handle gr_immediate_buffer_handle;
 static size_t immediate_buffer_offset = 0;
 static size_t immediate_buffer_size = 0;
-static const int IMMEDIATE_BUFFER_RESIZE_BLOCK_SIZE = 2048;
+static const size_t IMMEDIATE_BUFFER_RESIZE_BLOCK_SIZE = 2048;
 
 size_t gr_add_to_immediate_buffer(size_t size, void* data) {
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return 0;
 	}
 
@@ -1220,7 +1267,7 @@ size_t gr_add_to_immediate_buffer(size_t size, void* data) {
 	return old_offset;
 }
 void gr_reset_immediate_buffer() {
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
@@ -1242,7 +1289,7 @@ void gr_render_primitives_immediate(material* material_info,
 									int n_verts,
 									void* data,
 									size_t size) {
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
@@ -1258,7 +1305,7 @@ void gr_render_primitives_2d_immediate(material* material_info,
 	void* data,
 	size_t size)
 {
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
@@ -1415,7 +1462,7 @@ static void draw_bitmap_list(bitmap_rect_list* list, int n_bm, int resize_mode, 
 
 void gr_bitmap_list(bitmap_rect_list* list, int n_bm, int resize_mode, float angle)
 {
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
@@ -1430,7 +1477,7 @@ void gr_bitmap_list(bitmap_rect_list* list, int n_bm, int resize_mode, float ang
 
 void gr_aabitmap_list(bitmap_rect_list* list, int n_bm, int resize_mode, float angle)
 {
-	if (gr_screen.mode == GR_STUB) {
+	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
 	}
 
@@ -1438,7 +1485,7 @@ void gr_aabitmap_list(bitmap_rect_list* list, int n_bm, int resize_mode, float a
 	render_mat.set_blend_mode(ALPHA_BLEND_ALPHA_BLEND_ALPHA);
 	render_mat.set_depth_mode(ZBUFFER_TYPE_NONE);
 	render_mat.set_texture_map(TM_BASE_TYPE, gr_screen.current_bitmap);
-	render_mat.set_color(gr_screen.current_color);
+	render_mat.set_color(GR_CURRENT_COLOR);
 	render_mat.set_cull_mode(false);
 	render_mat.set_texture_type(material::TEX_TYPE_AABITMAP);
 

@@ -19,6 +19,7 @@
 #include "fireball/fireballs.h"
 #include "gamesequence/gamesequence.h"
 #include "gamesnd/gamesnd.h"
+#include "graphics/shadows.h"
 #include "hud/hudmessage.h"
 #include "io/timer.h"
 #include "lighting/lighting.h"
@@ -32,8 +33,8 @@
 #include "object/objectdock.h"
 #include "object/objectsnd.h"
 #include "parse/parselo.h"
-#include "particle/particle.h"
 #include "playerman/player.h"
+#include "prop/prop.h"
 #include "render/3d.h" // needed for View_position, which is used when playing a 3D sound
 #include "render/batching.h"
 #include "scripting/hook_api.h"
@@ -73,25 +74,25 @@ static void shipfx_remove_submodel_ship_sparks(ship* shipp, int submodel_num)
 	Assert(submodel_num != -1);
 
 	// maybe no active sparks on submodel
-	if (shipp->num_hits == 0) {
+	if (shipp->num_sparks == 0) {
 		return;
 	}
 
-	for (int spark_num = 0; spark_num < shipp->num_hits; spark_num++) {
+	for (int spark_num = 0; spark_num < shipp->num_sparks; spark_num++) {
 		if (shipp->sparks[spark_num].submodel_num == submodel_num) {
 			shipp->sparks[spark_num].end_time = timestamp(1);
 		}
 	}
 }
 
-void model_get_rotating_submodel_axis(vec3d *model_axis, vec3d *world_axis, const polymodel *pm, const polymodel_instance *pmi, int submodel_num, matrix *objorient);
+void model_get_rotating_submodel_axis(vec3d *model_axis, vec3d *world_axis, const polymodel *pm, const polymodel_instance *pmi, int submodel_num, const matrix *objorient);
 
 /**
  * Check if subsystem has live debris and create
  *
  * DKA: 5/26/99 make velocity of debris scale according to size of debris subobject (at least for large subobjects)
  */
-static void shipfx_subsystem_maybe_create_live_debris(object *ship_objp, ship *ship_p, ship_subsys *subsys, vec3d *exp_center, float exp_mag)
+static void shipfx_subsystem_maybe_create_live_debris(object *ship_objp, const ship *ship_p, const ship_subsys *subsys, const vec3d *exp_center, float exp_mag, bool no_fireballs = false)
 {
 	// initializations
 	ship *shipp = &Ships[ship_objp->instance];
@@ -147,8 +148,11 @@ static void shipfx_subsystem_maybe_create_live_debris(object *ship_objp, ship *s
 		if(fireball_type < 0) {
 			fireball_type = FIREBALL_EXPLOSION_MEDIUM;
 		}
-		// create fireball here.
-		fireball_create(&end_world_pos, fireball_type, FIREBALL_MEDIUM_EXPLOSION, OBJ_INDEX(ship_objp), pm->submodel[live_debris_submodel].rad);
+
+		if (!no_fireballs) {
+			// create fireball here.
+			fireball_create(&end_world_pos, fireball_type, FIREBALL_MEDIUM_EXPLOSION, OBJ_INDEX(ship_objp), pm->submodel[live_debris_submodel].rad);
+		}
 
 		// create debris
 		live_debris_obj = debris_create(ship_objp, pm->id, live_debris_submodel, &end_world_pos, exp_center, 1, exp_mag, subsys);
@@ -219,7 +223,7 @@ static void shipfx_subsystem_maybe_create_live_debris(object *ship_objp, ship *s
 static void shipfx_maybe_create_live_debris_at_ship_death( object *ship_objp )
 {
 	// if ship has live debris, detonate that subsystem now
-	// search for any live debris
+	// search for any submodels which have live debris
 
 	ship *shipp = &Ships[ship_objp->instance];
 	polymodel *pm = model_get(Ship_info[shipp->ship_info_index].model_num);
@@ -230,47 +234,31 @@ static void shipfx_maybe_create_live_debris_at_ship_death( object *ship_objp )
 		return;
 	}
 
-	int live_debris_submodel = -1;
-	for (int idx=0; idx<pm->num_debris_objects; idx++) {
-		if (pm->submodel[pm->debris_objects[idx]].flags[Model::Submodel_flags::Is_live_debris]) {
-			live_debris_submodel = pm->debris_objects[idx];
+	for (auto pss: list_range(&shipp->subsys_list)) {
+		if (pss->system_info != nullptr) {
+			int submodel_num = pss->system_info->subobj_num;
 
-			// get submodel that produces live debris
-			int model_get_parent_submodel_for_live_debris( int model_num, int live_debris_model_num );
-			int parent = model_get_parent_submodel_for_live_debris(pm->id, live_debris_submodel);
-			Assert(parent != -1);
+			// Subsystems without a valid submodel cannot produce live debris
+			if (submodel_num < 0 || submodel_num >= pm->n_models) {
+				continue;
+			}
 
-			// check if already blown off  (ship model set)
-			if ( !pmi->submodel[parent].blown_off ) {
-		
-				// get ship_subsys for live_debris
-				// Go through all subsystems and look for submodel the subsystems with "parent" submodel.
-				ship_subsys	*pss = NULL;
-				for ( pss = GET_FIRST(&shipp->subsys_list); pss != END_OF_LIST(&shipp->subsys_list); pss = GET_NEXT(pss) ) {
-					if (pss->system_info->subobj_num == parent) {
-						break;
-					}
-				}
+			// find the submodels which aren't already blown up and have live debris
+			if (!pmi->submodel[submodel_num].blown_off && pm->submodel[submodel_num].num_live_debris > 0) {
+				vec3d exp_center, tmp = ZERO_VECTOR;
+				model_instance_local_to_global_point(&exp_center, &tmp, pm, pmi, submodel_num, &ship_objp->orient, &ship_objp->pos);
+				
+				// create its debris
+				shipfx_subsystem_maybe_create_live_debris(ship_objp, shipp, pss, &exp_center, 3.0f);
 
-				Assert (pss != NULL);
-				if (pss != NULL) {
-					if (pss->system_info != NULL) {
-						vec3d exp_center, tmp = ZERO_VECTOR;
-						model_instance_local_to_global_point(&exp_center, &tmp, pm, pmi, parent, &ship_objp->orient, &ship_objp->pos );
-
-						// if not blown off, blow it off
-						shipfx_subsystem_maybe_create_live_debris(ship_objp, shipp, pss, &exp_center, 3.0f);
-
-						// now set subsystem as blown off, so we only get one copy
-						pmi->submodel[parent].blown_off = true;
-					}
-				}
+				// now set subsystem as blown off, so we only get one copy
+				pmi->submodel[submodel_num].blown_off = true;
 			}
 		}
 	}
 }
 
-void shipfx_blow_off_subsystem(object *ship_objp, ship *ship_p, ship_subsys *subsys, vec3d *exp_center, bool no_explosion)
+void shipfx_blow_off_subsystem(object *ship_objp, ship *ship_p, const ship_subsys *subsys, const vec3d *exp_center, bool no_explosion, bool no_fireballs)
 {
 	vec3d subobj_pos;
 
@@ -283,22 +271,33 @@ void shipfx_blow_off_subsystem(object *ship_objp, ship *ship_p, ship_subsys *sub
 
 	// create debris shards
     if (!(subsys->flags[Ship::Subsystem_Flags::Vanished]) && !no_explosion) {
-		shipfx_blow_up_model(ship_objp, psub->subobj_num, 50, &subobj_pos );
+		// default debris shard creation is flag dependent --wookieejedi
+		int num_shards;
+		if (Disable_all_noncustom_generic_debris ||  
+			(Ship_info[ship_p->ship_info_index].flags[Ship::Info_Flags::Disable_all_generic_explosion_debris]) ||
+			(subsys->system_info->flags[Model::Subsystem_Flags::Disable_all_generic_explosion_debris])) {
+			num_shards = 0;
+		} else {
+			num_shards = 50;
+		}
+		shipfx_blow_up_model(ship_objp, psub->subobj_num, num_shards, &subobj_pos, subsys);
 
 		// create live debris objects, if any
-		// TODO:  some MULTIPLAYER implcations here!!
-		shipfx_subsystem_maybe_create_live_debris(ship_objp, ship_p, subsys, exp_center, 1.0f);
+		// TODO:  some MULTIPLAYER implications here!!
+		shipfx_subsystem_maybe_create_live_debris(ship_objp, ship_p, subsys, exp_center, 1.0f, no_fireballs);
 		
-		int fireball_type = fireball_ship_explosion_type(&Ship_info[ship_p->ship_info_index]);
-		if(fireball_type < 0) {
-			fireball_type = FIREBALL_EXPLOSION_MEDIUM;
+		if (!no_fireballs) {
+			int fireball_type = fireball_ship_explosion_type(&Ship_info[ship_p->ship_info_index]);
+			if(fireball_type < 0) {
+				fireball_type = FIREBALL_EXPLOSION_MEDIUM;
+			}
+			// create first fireball
+			fireball_create( &subobj_pos, fireball_type, FIREBALL_MEDIUM_EXPLOSION, OBJ_INDEX(ship_objp), psub->radius );
 		}
-		// create first fireball
-		fireball_create( &subobj_pos, fireball_type, FIREBALL_MEDIUM_EXPLOSION, OBJ_INDEX(ship_objp), psub->radius );
 	}
 }
 
-static void shipfx_blow_up_hull(object *obj, polymodel *pm, polymodel_instance *pmi, vec3d *exp_center)
+static void shipfx_blow_up_hull(object *obj, const polymodel *pm, const polymodel_instance *pmi, const vec3d *exp_center)
 {
 	int i;
 	ushort sig_save;
@@ -344,7 +343,7 @@ static void shipfx_blow_up_hull(object *obj, polymodel *pm, polymodel_instance *
 /**
  * Creates "ndebris" pieces of debris on random verts of the the "submodel" in the ship's model.
  */
-void shipfx_blow_up_model(object *obj, int submodel, int ndebris, vec3d *exp_center)
+void shipfx_blow_up_model(object *obj, int submodel, int ndebris, const vec3d *exp_center, const ship_subsys *subsys)
 {
 	int i;
 
@@ -375,7 +374,7 @@ void shipfx_blow_up_model(object *obj, int submodel, int ndebris, vec3d *exp_cen
 		vm_vec_avg( &tmp, &pnt1, &pnt2 );
 		model_instance_local_to_global_point(&outpnt, &tmp, pm, pmi, submodel, &obj->orient, &obj->pos );
 
-		debris_create( obj, use_ship_debris ? Ship_info[Ships[obj->instance].ship_info_index].generic_debris_model_num : -1, -1, &outpnt, exp_center, 0, 1.0f );
+		debris_create( obj, use_ship_debris ? Ship_info[Ships[obj->instance].ship_info_index].generic_debris_model_num : -1, -1, &outpnt, exp_center, false, 1.0f, subsys );
 	}
 }
 
@@ -480,10 +479,11 @@ void shipfx_actually_warpin(ship *shipp, object *objp)
 
 	// dock leader needs to handle dockees
 	if (object_is_docked(objp)) {
-		Assertion(shipp->flags[Ship::Ship_Flags::Dock_leader], "The docked ship warping in (%s) should only be the dock leader at this point!\n", shipp->ship_name);
+		Assertion(shipp->flags[Ship::Ship_Flags::Dock_leader], "The docked ship warping in (%s) should be the dock leader at this point!\n", shipp->ship_name);
 		dock_function_info dfi;
 		dock_evaluate_all_docked_objects(objp, &dfi, object_remove_arriving_stage1_ndl_flag_helper);
 		dock_evaluate_all_docked_objects(objp, &dfi, object_remove_arriving_stage2_ndl_flag_helper);
+		shipp->flags.remove(Ship::Ship_Flags::Dock_leader);	// the dock leader flag is only used for arrival and could interfere with future scripted warpIn() calls
 	}
 
 	// let physics in on it too.
@@ -527,7 +527,6 @@ void shipfx_warpin_start( object *objp )
 	if (shipp->is_arriving())
 	{
 		mprintf(( "Ship '%s' is already arriving!\n", shipp->ship_name ));
-		Int3();
 		return;
 	}
 
@@ -544,7 +543,7 @@ void shipfx_warpin_start( object *objp )
 		auto params = scripting::hook_param_list(scripting::hook_param("Self", 'o', objp));
 		auto conditions = scripting::hooks::ShipSourceConditions{ shipp };
 		if (OnWarpInHook->isOverride(conditions, params)) {
-			OnWarpInHook->run(conditions, params);
+			OnWarpInHook->run(conditions, std::move(params));
 			return;
 		}
 	}
@@ -564,7 +563,7 @@ void shipfx_warpin_start( object *objp )
 	{
 		auto params = scripting::hook_param_list(scripting::hook_param("Self", 'o', objp));
 		auto conditions = scripting::hooks::ShipSourceConditions{ shipp };
-		OnWarpInHook->run(conditions, params);
+		OnWarpInHook->run(conditions, std::move(params));
 	}
 }
 
@@ -597,7 +596,7 @@ static void shipfx_actually_warpout(ship *shipp, object *objp)
 		auto params = scripting::hook_param_list(scripting::hook_param("Self", 'o', objp));
 		auto conditions = scripting::hooks::ShipSourceConditions{ shipp };
 		if (OnWarpOutCompleteHook->isOverride(conditions, params)) {
-			OnWarpOutCompleteHook->run(conditions, params);
+			OnWarpOutCompleteHook->run(conditions, std::move(params));
 			return;
 		}
 	}
@@ -707,7 +706,7 @@ void shipfx_warpout_start( object *objp )
 		auto params = scripting::hook_param_list(scripting::hook_param("Self", 'o', objp));
 		auto conditions = scripting::hooks::ShipSourceConditions{ shipp };
 		if (OnWarpOutHook->isOverride(conditions, params)) {
-			OnWarpOutHook->run(conditions, params);
+			OnWarpOutHook->run(conditions, std::move(params));
 			return;
 		}
 	}
@@ -749,7 +748,7 @@ void shipfx_warpout_start( object *objp )
 	if (OnWarpOutHook->isActive()) {
 		auto params = scripting::hook_param_list(scripting::hook_param("Self", 'o', objp));
 		auto conditions = scripting::hooks::ShipSourceConditions{ shipp };
-		OnWarpOutHook->run(conditions, params);
+		OnWarpOutHook->run(conditions, std::move(params));
 	}
 }
 
@@ -785,7 +784,7 @@ void shipfx_warpout_frame( object *objp, float frametime )
 /**
  * Given world point see if it is in a shadow.
  */
-bool shipfx_eye_in_shadow( vec3d *eye_pos, object * src_obj, int sun_n )
+bool shipfx_eye_in_shadow( vec3d *eye_pos, object * src_obj, int light_n )
 {
 	object *objp;
 	ship_obj *so;
@@ -793,16 +792,10 @@ bool shipfx_eye_in_shadow( vec3d *eye_pos, object * src_obj, int sun_n )
 	vec3d rp0, rp1;
 	vec3d light_dir;
 
-	// The mc_info struct only needs to be initialized once for this entire function.  This is because
-	// every time the mc variable is reused, every parameter that model_collide reads from is reassigned.
-	// Therefore the stale fields in the rest of the struct do not matter because either a) they are never
-	// read from, or b) they are overwritten by the new collision calculation.
-	mc_info mc;
-
-	rp0 = *eye_pos;	
+	rp0 = *eye_pos;
 	
 	// get the light dir
-	if(!light_get_global_dir(&light_dir, sun_n)){
+	if(!light_get_global_dir(&light_dir, light_n)){
 		return false;
 	}
 
@@ -813,6 +806,8 @@ bool shipfx_eye_in_shadow( vec3d *eye_pos, object * src_obj, int sun_n )
 			continue;
 
 		if ( src_obj != objp )	{
+			mc_info mc;
+
 			vm_vec_scale_add( &rp1, &rp0, &light_dir, objp->radius*10.0f );
 
 			mc.model_instance_num = Ships[objp->instance].model_instance_num;
@@ -821,10 +816,36 @@ bool shipfx_eye_in_shadow( vec3d *eye_pos, object * src_obj, int sun_n )
 			mc.pos = &objp->pos;
 			mc.p0 = &rp0;
 			mc.p1 = &rp1;
-			mc.flags = MC_CHECK_MODEL;	
+			mc.flags = MC_CHECK_MODEL | MC_RESPECT_DETAIL_BOX_SPHERE;
 
 			if (model_collide(&mc)) {
 				return true;
+			}
+		}
+	}
+
+	for (const auto& p : Props) {
+		if (p.has_value()) {
+			objp = &Objects[p->objnum];
+			if (objp->flags[Object::Object_Flags::Should_be_dead])
+				continue;
+
+			if (src_obj != objp) {
+				mc_info mc;
+
+				vm_vec_scale_add(&rp1, &rp0, &light_dir, objp->radius * 10.0f);
+
+				mc.model_instance_num = p->model_instance_num;
+				mc.model_num = Prop_info[p->prop_info_index].model_num;
+				mc.orient = &objp->orient;
+				mc.pos = &objp->pos;
+				mc.p0 = &rp0;
+				mc.p1 = &rp1;
+				mc.flags = MC_CHECK_MODEL;
+
+				if (model_collide(&mc)) {
+					return true;
+				}
 			}
 		}
 	}
@@ -838,6 +859,8 @@ bool shipfx_eye_in_shadow( vec3d *eye_pos, object * src_obj, int sun_n )
 		objp = &Objects[db.objnum];
 
 		vm_vec_scale_add( &rp1, &rp0, &light_dir, objp->radius*10.0f );
+
+		mc_info mc;
 
 		mc.model_instance_num = -1;
 		mc.model_num = db.model_num;	// Fill in the model to check
@@ -863,9 +886,11 @@ bool shipfx_eye_in_shadow( vec3d *eye_pos, object * src_obj, int sun_n )
 				vm_vec_scale_add( &rp1, &rp0, &light_dir, Viewer_obj->radius*2.0f );
 				vec3d pos,eye_posi;
 				matrix eye_ori;
-				ship_get_eye(&eye_posi, &eye_ori, Viewer_obj, false);
+				object_get_eye(&eye_posi, &eye_ori, Viewer_obj, false);
 				vm_vec_unrotate(&pos, &sip->cockpit_offset, &eye_ori);
 				vm_vec_add2(&pos, &eye_posi);
+
+				mc_info mc;
 
 				mc.model_instance_num = -1;
 				mc.model_num = sip->cockpit_model_num;
@@ -874,7 +899,7 @@ bool shipfx_eye_in_shadow( vec3d *eye_pos, object * src_obj, int sun_n )
 				mc.pos = &pos;
 				mc.p0 = &rp0;
 				mc.p1 = &rp1;
-				mc.flags = MC_CHECK_MODEL;
+				mc.flags = MC_CHECK_MODEL | MC_RESPECT_DETAIL_BOX_SPHERE;
 
 				int mc_result = model_collide(&mc);
 				mc.pos = NULL;
@@ -912,8 +937,11 @@ bool shipfx_eye_in_shadow( vec3d *eye_pos, object * src_obj, int sun_n )
 				}
 			}
 
-			if ( sip->flags[Ship::Info_Flags::Show_ship_model] ) {
+			if ( sip->flags[Ship::Info_Flags::Show_ship_model] 
+				&& (!Show_ship_only_if_cockpits_enabled || ship_cockpit_enabled(sip)) ) {
 				vm_vec_scale_add( &rp1, &rp0, &light_dir, Viewer_obj->radius*10.0f );
+
+				mc_info mc;
 
 				mc.model_instance_num = -1;
 				mc.model_num = sip->model_num;
@@ -922,7 +950,7 @@ bool shipfx_eye_in_shadow( vec3d *eye_pos, object * src_obj, int sun_n )
 				mc.pos = &Viewer_obj->pos;
 				mc.p0 = &rp0;
 				mc.p1 = &rp1;
-				mc.flags = MC_CHECK_MODEL;
+				mc.flags = MC_CHECK_MODEL | MC_RESPECT_DETAIL_BOX_SPHERE;
 
 				if( model_collide(&mc) ) {
 					if ( mc.t_poly ) {
@@ -978,8 +1006,10 @@ bool shipfx_eye_in_shadow( vec3d *eye_pos, object * src_obj, int sun_n )
 
         vm_vec_scale_add( &rp1, &rp0, &light_dir, objp->radius*10.0f );
 
+    	mc_info mc;
+
 		mc.model_instance_num = -1;
-		mc.model_num = Asteroid_info[ast->asteroid_type].model_num[ast->asteroid_subtype];	// Fill in the model to check
+		mc.model_num = Asteroid_info[ast->asteroid_type].subtypes[ast->asteroid_subtype].model_number;	// Fill in the model to check
 		mc.submodel_num = -1;
 		mc.orient = &objp->orient;					// The object's orient
 		mc.pos = &objp->pos;							// The object's position
@@ -1035,7 +1065,7 @@ void shipfx_flash_init()
 /**
  * Given that a ship fired a weapon, light up the model accordingly.
  */
-void shipfx_flash_create(object *objp, int model_num, vec3d *gun_pos, vec3d *gun_dir, int is_primary, int weapon_info_index)
+void shipfx_flash_create(object *objp, int model_num, vec3d *gun_pos, vec3d *gun_dir, int is_primary, int weapon_info_index, int weapon_objnum)
 {
 	int i;
 	int objnum = OBJ_INDEX(objp);
@@ -1051,12 +1081,39 @@ void shipfx_flash_create(object *objp, int model_num, vec3d *gun_pos, vec3d *gun
 	// HACK - let the flak guns do this on their own since they fire so quickly
 	// Also don't create if its the player in the cockpit unless he's also got show_ship_model, provided render_player_mflash isnt on
 	bool in_cockpit_view = (Viewer_mode & (VM_EXTERNAL | VM_CHASE | VM_OTHER_SHIP | VM_WARP_CHASE)) == 0;
-	bool player_show_ship_model = objp == Player_obj && Ship_info[Ships[objp->instance].ship_info_index].flags[Ship::Info_Flags::Show_ship_model];
-	if ((Weapon_info[weapon_info_index].muzzle_flash >= 0) && !(Weapon_info[weapon_info_index].wi_flags[Weapon::Info_Flags::Flak]) &&
+	bool player_show_ship_model = (
+		objp == Player_obj 
+		&& Ship_info[Ships[objp->instance].ship_info_index].flags[Ship::Info_Flags::Show_ship_model]
+		&& (!Show_ship_only_if_cockpits_enabled || ship_cockpit_enabled(&Ship_info[Ships[objp->instance].ship_info_index])));
+
+	auto* wip = &Weapon_info[weapon_info_index];
+	
+	if (!(wip->wi_flags[Weapon::Info_Flags::Flak]) &&
 		(objp != Player_obj || Render_player_mflash || (!in_cockpit_view || player_show_ship_model))) {
-		vec3d real_dir;
-		vm_vec_rotate(&real_dir, gun_dir,&objp->orient);	
-		mflash_create(gun_pos, &real_dir, &objp->phys_info, Weapon_info[weapon_info_index].muzzle_flash, objp);		
+			// if there's a muzzle effect entry, we use that
+			if (Weapon_info[weapon_info_index].muzzle_effect.isValid()) {
+				matrix gunOrient;
+				vm_vector_2_matrix_norm(&gunOrient, gun_dir);
+
+				// spawn particle effect
+				auto particleSource = particle::ParticleManager::get()->createSource(Weapon_info[weapon_info_index].muzzle_effect);
+				//This should probably end up attached to the subobject, not the object, but it's not that much of a problem since primaries / secondaries rarely move.
+				particleSource->setHost(std::make_unique<EffectHostObject>(objp, *gun_pos, gunOrient, true));
+
+				auto *weapon_objp = &Objects[weapon_objnum];
+				auto *wp = &Weapons[weapon_objp->instance];
+
+				float radius_mult = 1.f;
+
+				if (wip->render_type == WRT_LASER) {
+					radius_mult = wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::LASER_RADIUS_MULT, *wp, &wp->modular_curves_instance);
+				}
+
+				particleSource->setTriggerRadius(weapon_objp->radius * radius_mult);
+				particleSource->setTriggerVelocity(vm_vec_mag_quick(&weapon_objp->phys_info.vel));
+
+				particleSource->finishCreation();
+			}
 	}
 
 	if ( pm->num_lights < 1 ) return;
@@ -1147,61 +1204,6 @@ void shipfx_flash_do_frame(float frametime)
 
 }
 
-float Particle_width = 1.2f;
-DCF(particle_width, "Sets multiplier for angular width of the particle spew ( 0 - 5)")
-{
-	float value;
-
-	if (dc_optional_string_either("status", "--status") || dc_optional_string_either("?", "--?")) {
-		dc_printf("Particle_width : %f\n", Particle_width);
-		return;
-	}
-
-	dc_stuff_float(&value);
-
-	CLAMP(value, 0.0, 5.0);
-	Particle_width = value;
-
-	dc_printf("Particle_width set to %f\n", Particle_width);
-}
-
-float Particle_number = 1.2f;
-DCF(particle_num, "Sets multiplier for the number of particles created")
-{
-	
-	float value;
-
-	if (dc_optional_string_either("status", "--status") || dc_optional_string_either("?", "--?")) {
-		dc_printf("Particle_number : %f\n", Particle_number);
-		return;
-	}
-
-	dc_stuff_float(&value);
-
-	CLAMP(value, 0.0, 5.0);
-	Particle_number = value;
-
-	dc_printf("Particle_number set to %f\n", Particle_number);
-}
-
-float Particle_life = 1.2f;
-DCF(particle_life, "Multiplier for the lifetime of particles created")
-{
-	float value;
-
-	if (dc_optional_string_either("status", "--status") || dc_optional_string_either("?", "--?")) {
-		dc_printf("Particle_life : %f\n", Particle_life);
-		return;
-	}
-
-	dc_stuff_float(&value);
-
-	CLAMP(value, 0.0, 5.0);
-	Particle_life = value;
-
-	dc_printf("Particle_life set to %f\n", Particle_life);
-}
-
 // Make sparks fly off of ship n.
 // sn = spark number to spark, corrosponding to element in
 //      ship->hitpos array.  If this isn't -1, it is a just
@@ -1212,33 +1214,16 @@ void shipfx_emit_spark( int n, int sn )
 	object * obj;
 	vec3d outpnt;
 	ship *shipp = &Ships[n];
-	float ship_radius, spark_scale_factor;
 
 	ship_info *sip = &Ship_info[shipp->ship_info_index];
-	if(sn > -1 && sip->impact_spew.n_high <= 0)
+	if(sn > -1 && !sip->impact_spew.isValid())
 		return;
 
-	if(sn < 0 && sip->damage_spew.n_high <= 0)
+	if(sn < 0 && !sip->damage_spew.isValid())
 		return;
 	
-	if ( shipp->num_hits <= 0 )
+	if ( shipp->num_sparks <= 0 )
 		return;
-
-	// get radius of ship
-	ship_radius = model_get_radius(sip->model_num);
-
-	// get spark_scale_factor -- how much to increase ship sparks, based on radius
-	if (ship_radius > 40) {
-		spark_scale_factor = 1.0f;
-	} else if (ship_radius > 20) {
-		spark_scale_factor = (ship_radius - 20.0f) / 20.0f;
-	} else {
-		spark_scale_factor = 0.0f;
-	}
-
-	float spark_time_scale  = 1.0f + spark_scale_factor * (Particle_life   - 1.0f);
-	float spark_width_scale = 1.0f + spark_scale_factor * (Particle_width  - 1.0f);
-	float spark_num_scale   = 1.0f + spark_scale_factor * (Particle_number - 1.0f);
 
 	obj = &Objects[shipp->objnum];
 
@@ -1253,7 +1238,7 @@ void shipfx_emit_spark( int n, int sn )
 
 	int spark_num;
 	if ( sn == -1 ) {
-		spark_num = Random::next(shipp->num_hits);
+		spark_num = Random::next(shipp->num_sparks);
 	} else {
 		spark_num = sn;
 	}
@@ -1263,10 +1248,11 @@ void shipfx_emit_spark( int n, int sn )
 		return;
 	}
 
+	auto pmi = model_get_instance(shipp->model_instance_num);
+	auto pm = model_get(pmi->model_num);
+
 	// get spark position
 	if (shipp->sparks[spark_num].submodel_num != -1) {
-		auto pmi = model_get_instance(shipp->model_instance_num);
-		auto pm = model_get(pmi->model_num);
 		model_instance_local_to_global_point(&outpnt, &shipp->sparks[spark_num].pos, pm, pmi, shipp->sparks[spark_num].submodel_num, &obj->orient, &obj->pos);
 	} else {
 		// rotate sparks correctly with current ship orient
@@ -1278,30 +1264,14 @@ void shipfx_emit_spark( int n, int sn )
 	WarpEffect* warp_effect = nullptr;
 
 	if ((shipp->is_arriving()) && (shipp->warpin_effect))
-		warp_effect = shipp->warpin_effect;
+		warp_effect = shipp->warpin_effect.get();
 	else if ((shipp->flags[Ship::Ship_Flags::Depart_warp]) && (shipp->warpout_effect))
-		warp_effect = shipp->warpout_effect;
+		warp_effect = shipp->warpout_effect.get();
 
 	if (warp_effect != nullptr && point_is_clipped_by_warp(&outpnt, warp_effect))
 		return;
 
 	if ( create_spark )	{
-
-		particle::particle_emitter pe;
-		particle_effect		pef;
-
-		pe.pos = outpnt;				// Where the particles emit from
-
-        if (shipp->is_arriving() || shipp->flags[Ship::Ship_Flags::Depart_warp]) {
-			// No velocity if going through warp.
-			pe.vel = vmd_zero_vector;
-		} else {
-			// Initial velocity of all the particles.
-			// 0.0f = 0% of parent's.
-			// 1.0f = 100% of parent's.
-			vm_vec_copy_scale( &pe.vel, &obj->phys_info.vel, 0.7f );
-		}
-
 		// TODO: add velocity from rotation if submodel is rotating
 		// v_rot = w x r
 
@@ -1319,18 +1289,20 @@ void shipfx_emit_spark( int n, int sn )
 			vm_vec_scale_add2(&tmp_norm,&tmp_vel, -2.0f);
 			vm_vec_normalize_safe(&tmp_norm);
 		}
-				
-		pe.normal = tmp_norm;			// What normal the particle emit around
 
-		if (sn > -1)
-			pef = sip->impact_spew;
-		else
-			pef = sip->damage_spew;
+		vec3d local_norm;
+		model_instance_global_to_local_dir(&local_norm, &tmp_norm, pm, pmi, shipp->sparks[spark_num].submodel_num, &obj->orient);
 
-		pe.min_rad = pef.min_rad;
-		pe.max_rad = pef.max_rad;
-		pe.min_vel = pef.min_vel;				// How fast the slowest particle can move
-		pe.max_vel = pef.max_vel;				// How fast the fastest particle can move
+		matrix orient;
+		vm_vector_2_matrix_norm(&orient, &local_norm);
+
+		std::unique_ptr<EffectHost> particleHost;
+		if (shipp->sparks[spark_num].submodel_num != -1) {
+			particleHost = std::make_unique<EffectHostSubmodel>(obj, shipp->sparks[spark_num].submodel_num, shipp->sparks[spark_num].pos, orient);
+		}
+		else {
+			particleHost = std::make_unique<EffectHostObject>(obj, shipp->sparks[spark_num].pos, orient);
+		}
 
 		// first time through - set up end time and make heavier initially
 		if ( sn > -1 )	{
@@ -1345,37 +1317,14 @@ void shipfx_emit_spark( int n, int sn )
 					shipp->sparks[spark_num].end_time = timestamp( 100000000 );
 				}
 			}
-			pe.num_low = pef.n_low;				// Lowest number of particles to create (hardware)
-			pe.num_high = pef.n_high;
-			pe.normal_variance = pef.variance;	//	How close they stick to that normal 0=good, 1=360 degree
-			pe.min_life = pef.min_life;				// How long the particles live
-			pe.max_life = pef.max_life;				// How long the particles live
 
-			particle::emit( &pe, particle::PARTICLE_FIRE, 0 );
+			auto source = particle::ParticleManager::get()->createSource(sip->impact_spew);
+			source->setHost(std::move(particleHost));
+			source->finishCreation();
 		} else {
-			if (pef.n_high > 1) {
-				pe.num_low = pef.n_low;
-				pe.num_high = pef.n_high;
-			} else {
-				pe.num_low  = (int) (20.0f * spark_num_scale);
-				pe.num_high = (int) (50.0f * spark_num_scale);
-			}
-			
-			if (pef.variance > 0.0f) {
-				pe.normal_variance = pef.variance;
-			} else {
-				pe.normal_variance = 0.2f * spark_width_scale;
-			}
-
-			if (pef.max_life > 0.0f) {
-				pe.min_life = pef.min_life;
-				pe.max_life = pef.max_life;
-			} else {
-				pe.min_life = 0.7f * spark_time_scale;
-				pe.max_life = 1.5f * spark_time_scale;
-			}
-			
-			particle::emit( &pe, particle::PARTICLE_SMOKE, 0 );
+			auto source = particle::ParticleManager::get()->createSource(sip->damage_spew);
+			source->setHost(std::move(particleHost));
+			source->finishCreation();
 		}
 	}
 
@@ -1606,11 +1555,7 @@ void shipfx_queue_render_ship_halves_and_debris(model_draw_list *scene, clip_shi
 	vm_vec_add2(&debris_clip_plane_pt, &half_ship->local_pivot);
 
 	// set up render flags
-	uint render_flags = MR_NORMAL;
-
-	if ( Rendering_to_shadow_map ) {
-		render_flags |= MR_NO_TEXTURING | MR_NO_LIGHTING;
-	}
+	uint64_t render_flags = MR_NORMAL;
 
 	if (shipp->flags[Ship::Ship_Flags::Glowmaps_disabled]) {
 		render_flags |= MR_NO_GLOWMAPS;
@@ -1646,7 +1591,7 @@ void shipfx_queue_render_ship_halves_and_debris(model_draw_list *scene, clip_shi
 				model_render_params render_info;
 
 				render_info.set_clip_plane(debris_clip_plane_pt, clip_plane_norm);
-				render_info.set_replacement_textures(shipp->ship_replacement_textures);
+				render_info.set_replacement_textures(pmi->texture_replace);
 				render_info.set_flags(render_flags);
 
 				submodel_render_queue(&render_info, scene, pm, pmi, pm->debris_objects[i], &half_ship->orient, &tmp);
@@ -1690,7 +1635,7 @@ void shipfx_queue_render_ship_halves_and_debris(model_draw_list *scene, clip_shi
 
 	render_info.set_flags(render_flags);
 	render_info.set_clip_plane(model_clip_plane_pt, clip_plane_norm);
-	render_info.set_replacement_textures(shipp->ship_replacement_textures);
+	render_info.set_replacement_textures(pmi->texture_replace);
 	render_info.set_object_number(shipp->objnum);
 
 	if (Ship_info[shipp->ship_info_index].uses_team_colors && !shipp->flags[Ship::Ship_Flags::Render_without_miscmap]) {
@@ -1728,7 +1673,7 @@ void shipfx_large_blowup_init(ship *shipp)
 	split_ship_init(shipp, &Split_ships[i] );
 }
 
-void shipfx_debris_limit_speed(debris *db, ship *shipp)
+void shipfx_debris_limit_speed(const debris *db, const ship *shipp)
 {
 	if(db == NULL || shipp == NULL)
 		return;
@@ -1925,7 +1870,13 @@ static void maybe_fireball_wipe(clip_ship* half_ship, sound_handle* handle_array
 	if ( timestamp_elapsed(half_ship->next_fireball) ) {
 		if ( half_ship->length_left > 0.2f*fl_abs(half_ship->explosion_vel) )	{
 			ship_info *sip = &Ship_info[Ships[half_ship->parent_obj->instance].ship_info_index];
-			
+
+			if ( !sip->split_particles.isValid() ) {
+				// time out forever
+				half_ship->next_fireball = timestamp(-1);
+				return;
+			}
+
 			polymodel* pm = model_get(sip->model_num);
 
 			vec3d model_clip_plane_pt, orig_ship_world_center, temp;
@@ -1940,8 +1891,9 @@ static void maybe_fireball_wipe(clip_ship* half_ship, sound_handle* handle_array
 			vm_vec_scale(&temp, 0.1f*frand());
 			vm_vec_add2(&model_clip_plane_pt, &temp);
 
-			float rad = get_model_cross_section_at_z(half_ship->cur_clip_plane_pt, pm);
-			if (rad < 1) {
+			float cross_section_rad = get_model_cross_section_at_z(half_ship->cur_clip_plane_pt, pm);
+			float rad = cross_section_rad;
+			if (cross_section_rad < 1) {
 				// changed from 0.4 & 0.6 to 0.6 & 0.9 as later 1.5 multiplier was removed
 				rad = half_ship->parent_obj->radius * frand_range(0.6f, 0.9f);
 			} else {
@@ -1949,18 +1901,28 @@ static void maybe_fireball_wipe(clip_ship* half_ship, sound_handle* handle_array
 				// changed from 1.4 & 1.6 to 2.1 & 2.4 as later 1.5 multiplier was removed
 				rad *= frand_range(2.1f, 2.4f);
 			}
-
+			
 			rad = MIN(rad, half_ship->parent_obj->radius);
+			
+			if (sip->propagating_exp_particles.isValid()) {
+				auto source = particle::ParticleManager::get()->createSource(sip->propagating_exp_particles);
+				auto host = std::make_unique<EffectHostVector>(model_clip_plane_pt, half_ship->orient, half_ship->phys_info.vel);
+				// for particle effects, we'll ignore all the special logic applied to rad and just use the raw radius; the modder can handle it using curves
+				host->setRadius(cross_section_rad);
+				source->setHost(std::move(host));
+				source->setNormal(half_ship->orient.vec.uvec);
+				source->finishCreation();
+			} else {
+				//defaults to 1.0 now that multiplier was applied to the static values above
+				rad *= sip->prop_exp_rad_mult;
 
-			//defaults to 1.0 now that multiplier was applied to the static values above
-			rad *= sip->prop_exp_rad_mult;
-
-			int fireball_type = fireball_ship_explosion_type(sip);
-			if(fireball_type < 0) {
-				fireball_type = FIREBALL_EXPLOSION_LARGE1 + Random::next(FIREBALL_NUM_LARGE_EXPLOSIONS);
+				int fireball_type = fireball_ship_explosion_type(sip);
+				if(fireball_type < 0) {
+					fireball_type = FIREBALL_EXPLOSION_LARGE1 + Random::next(FIREBALL_NUM_LARGE_EXPLOSIONS);
+				}
+				int low_res_fireballs = Bs_exp_fire_low;
+				fireball_create(&model_clip_plane_pt, fireball_type, FIREBALL_LARGE_EXPLOSION, OBJ_INDEX(half_ship->parent_obj), rad, false, &half_ship->parent_obj->phys_info.vel, 0.0f, -1, nullptr, low_res_fireballs);
 			}
-			int low_res_fireballs = Bs_exp_fire_low;
-			fireball_create(&model_clip_plane_pt, fireball_type, FIREBALL_LARGE_EXPLOSION, OBJ_INDEX(half_ship->parent_obj), rad, false, &half_ship->parent_obj->phys_info.vel, 0.0f, -1, nullptr, low_res_fireballs);
 
 			// start the next fireball up (3-4 per frame) + 30%
 			int time_low, time_high;
@@ -1972,46 +1934,20 @@ static void maybe_fireball_wipe(clip_ship* half_ship, sound_handle* handle_array
 			do_sub_expl_sound(half_ship->parent_obj->radius, &model_clip_plane_pt, handle_array);
 
 			// do particles
-			particle::particle_emitter	pe;
-			particle_effect		pef = sip->split_particles;
 
-			pe.num_low = pef.n_low;					// Lowest number of particles to create
-			pe.num_high = pef.n_high;				// Highest number of particles to create
-			pe.pos = model_clip_plane_pt;	// Where the particles emit from
-			pe.vel = half_ship->phys_info.vel;		// Initial velocity of all the particles
+			//This does not seem right, but is current particle behaviour
+			vec3d normal = vmd_x_vector;
 
-			float range = 1.0f + 0.002f*half_ship->parent_obj->radius;
+			auto source = particle::ParticleManager::get()->createSource(sip->split_particles);
 
-			if (pef.max_life > 0.0f) {
-				pe.min_life = pef.min_life;
-				pe.max_life = pef.max_life;
-			} else {
-				pe.min_life = 0.5f*range;				// How long the particles live
-				pe.max_life = 6.0f*range;				// How long the particles live
-			}
+			matrix orient;
+			vm_vector_2_matrix_norm(&orient, &normal);
 
-			pe.normal = vmd_x_vector;		// What normal the particle emit around
-			pe.normal_variance = pef.variance;		//	How close they stick to that normal 0=on normal, 1=180, 2=360 degree
-
-			if (pef.max_vel > 0.0f) {
-				pe.min_vel = pef.min_vel;
-				pe.max_vel = pef.max_vel;
-			} else {
-				pe.min_vel = 0.0f;									// How fast the slowest particle can move
-				pe.max_vel = half_ship->explosion_vel;				// How fast the fastest particle can move
-			}
-			float scale = half_ship->parent_obj->radius * 0.01f;
-			if (pef.max_rad > 0.0f) {
-				pe.min_rad = pef.min_rad;
-				pe.max_rad = pef.max_rad;
-			} else {
-				pe.min_rad = 0.5f*scale;				// Min radius
-				pe.max_rad = 1.5f*scale;				// Max radius
-			}
-
-			if (pe.num_high > 0) {
-				particle::emit( &pe, particle::PARTICLE_SMOKE2, 0, range );
-			}
+			auto host = std::make_unique<EffectHostVector>(model_clip_plane_pt, orient, half_ship->phys_info.vel, vmd_identity_matrix, true);
+			host->setRadius(half_ship->parent_obj->radius);
+			source->setHost(std::move(host));
+			source->setTriggerVelocity(half_ship->explosion_vel);
+			source->finishCreation();
 
 			if (sip->generic_debris_model_num >= 0) {
 				// spawn a bunch of debris pieces, first determine the cross sectional average position to be the force explosion center
@@ -2106,6 +2042,39 @@ void shipfx_large_blowup_queue_render(model_draw_list *scene, ship* shipp)
 	}
 }
 
+void shipfx_shadow_render_blowup(shadow_render_list* shadow_list, ship* shipp)
+{
+	Assert(shipp->large_ship_blowup_index > -1);
+	Assert(shipp->large_ship_blowup_index < (int)Split_ships.size());
+
+	split_ship* the_split_ship = &Split_ships[shipp->large_ship_blowup_index];
+	Assert(the_split_ship->used);
+
+	auto pmi = model_get_instance(shipp->model_instance_num);
+	auto pm = model_get(pmi->model_num);
+
+	for (int half_idx = 0; half_idx < 2; half_idx++) {
+		clip_ship* half = (half_idx == 0) ? &the_split_ship->front_ship : &the_split_ship->back_ship;
+		if (half->length_left <= 0) continue;
+
+		vec3d clip_plane_norm, orig_ship_world_center, model_clip_plane_pt;
+		vm_vec_unrotate(&clip_plane_norm, &half->clip_plane_norm, &half->orient);
+		vm_vec_unrotate(&orig_ship_world_center, &half->model_center_disp_to_orig_center, &half->orient);
+		vm_vec_add2(&orig_ship_world_center, &half->local_pivot);
+
+		vec3d temp;
+		vm_vec_make(&temp, 0.0f, 0.0f, half->cur_clip_plane_pt);
+		vm_vec_unrotate(&model_clip_plane_pt, &temp, &half->orient);
+		vm_vec_add2(&model_clip_plane_pt, &orig_ship_world_center);
+
+		shadow_render_list::clip_plane_info clip;
+		clip.normal = clip_plane_norm;
+		clip.position = model_clip_plane_pt;
+
+		shadow_render_list::add_model_draws(shadow_list, pm, pmi, shipp->objnum, &half->local_pivot, &half->orient, &clip);
+	}
+}
+
 // ================== DO THE ELECTRIC ARCING STUFF =====================
 // Creates any new ones, moves old ones.
 
@@ -2152,48 +2121,50 @@ void shipfx_do_lightning_arcs_frame( ship *shipp )
 			if (skip) continue;
 
 			if (submodel_1 >= 0 && submodel_2 >= 0) {
-				// spawn the arc in the first unused slot
-				for (int j = 0; j < MAX_ARC_EFFECTS; j++) {
-					if (!shipp->arc_timestamp[j].isValid()) {
-						shipp->arc_timestamp[j] = _timestamp(fl2i(arc_info->duration * MILLISECONDS_PER_SECOND));
+				// spawn the arc in the first unused slot, or in a new slot if there are no unused ones
+				auto arc = ship_find_or_create_electrical_arc_slot(shipp, shipp->electrical_arcs.size() >= MAX_ARC_EFFECTS);
+				if (arc) {
+					arc->timestamp = _timestamp(fl2i(arc_info->duration * MILLISECONDS_PER_SECOND));
 
-						vec3d v1, v2, offset;
-						// subtract away the submodel's offset, since these positions were in frame of ref of the whole ship
-						model_find_submodel_offset(&offset, pm, submodel_1);
-						v1 = arc_info->pos.first - offset;
-						model_find_submodel_offset(&offset, pm, submodel_2);
-						v2 = arc_info->pos.second - offset;
+					vec3d v1, v2, offset;
+					// subtract away the submodel's offset, since these positions were in frame of ref of the whole ship
+					model_find_submodel_offset(&offset, pm, submodel_1);
+					v1 = arc_info->pos.first - offset;
+					model_find_submodel_offset(&offset, pm, submodel_2);
+					v2 = arc_info->pos.second - offset;
 
-						model_instance_local_to_global_point(&v1, &v1, shipp->model_instance_num, submodel_1, &vmd_identity_matrix, &vmd_zero_vector);
-						shipp->arc_pts[j][0] = v1;
-						model_instance_local_to_global_point(&v2, &v2, shipp->model_instance_num, submodel_2, &vmd_identity_matrix, &vmd_zero_vector);
-						shipp->arc_pts[j][1] = v2;
+					model_instance_local_to_global_point(&v1, &v1, shipp->model_instance_num, submodel_1, &vmd_identity_matrix, &vmd_zero_vector);
+					arc->endpoint_1 = v1;
+					model_instance_local_to_global_point(&v2, &v2, shipp->model_instance_num, submodel_2, &vmd_identity_matrix, &vmd_zero_vector);
+					arc->endpoint_2 = v2;
 
-						//Set the arc colors
-						shipp->arc_primary_color_1[j] = arc_info->primary_color_1;
-						shipp->arc_primary_color_2[j] = arc_info->primary_color_2;
-						shipp->arc_secondary_color[j] = arc_info->secondary_color;
+					//Set the arc colors
+					arc->primary_color_1 = arc_info->primary_color_1;
+					arc->primary_color_2 = arc_info->primary_color_2;
+					arc->secondary_color = arc_info->secondary_color;
 
-						shipp->arc_type[j] = MARC_TYPE_SHIP;
+					arc->type = MARC_TYPE_SHIP;
 
-						if (arc_info->width > 0.0f) {
-							shipp->arc_width[j] = arc_info->width;
-						} else {
-							// same width as other arc types in model_render_add_lightning
-							// try and scale the size a bit so that it looks equally well on smaller vessels
-							shipp->arc_width[j] = Arc_width_default_damage;
-							if (pm->rad < Arc_width_no_multiply_over_radius_damage) {
-								shipp->arc_width[j] *= (pm->rad * Arc_width_radius_multiplier_damage);
+					if (arc_info->width > 0.0f) {
+						arc->width = arc_info->width;
+					} else {
+						// same width as other arc types in model_render_add_lightning
+						// try and scale the size a bit so that it looks equally well on smaller vessels
+						arc->width = Arc_width_default_damage;
+						if (pm->rad < Arc_width_no_multiply_over_radius_damage) {
+							arc->width *= (pm->rad * Arc_width_radius_multiplier_damage);
 
-								if (shipp->arc_width[j] < Arc_width_minimum_damage) {
-									shipp->arc_width[j] = Arc_width_minimum_damage;
-								}
+							if (arc->width < Arc_width_minimum_damage) {
+								arc->width = Arc_width_minimum_damage;
 							}
 						}
-
-						shipp->passive_arc_next_times[passive_arc_info_idx] = timestamp((int)(arc_info->frequency * 1000));
-						break;
 					}
+
+					arc->segment_depth = 4;	// previously hard-coded in interp_generate_arc_segment()
+
+					arc->persistent_arc_points.reset();	// by default, no persistent points
+
+					shipp->passive_arc_next_times[passive_arc_info_idx] = _timestamp(fl2i(arc_info->frequency * MILLISECONDS_PER_SECOND));
 				}
 			}
 		}
@@ -2233,9 +2204,9 @@ void shipfx_do_lightning_arcs_frame( ship *shipp )
 	}
 
 	// Kill off old sparks
-	for (auto &arc_stamp : shipp->arc_timestamp) {
-		if (arc_stamp.isValid() && timestamp_elapsed(arc_stamp)) {
-			arc_stamp = TIMESTAMP::invalid();
+	for (auto &arc: shipp->electrical_arcs) {
+		if (arc.timestamp.isValid() && timestamp_elapsed(arc.timestamp)) {
+			arc.timestamp = TIMESTAMP::invalid();
 		}
 	}
 
@@ -2244,7 +2215,7 @@ void shipfx_do_lightning_arcs_frame( ship *shipp )
 		return;
 	}
 
-	if (!timestamp_valid(shipp->arc_next_time))	{
+	if (!shipp->arc_next_time.isValid()) {
 		// start the next fireball up in the next 10 seconds or so... 
 		int freq;
 		
@@ -2258,14 +2229,14 @@ void shipfx_do_lightning_arcs_frame( ship *shipp )
 		}
 
 		// set the next arc time
-		shipp->arc_next_time = timestamp_rand(freq*2,freq*4);
+		shipp->arc_next_time = _timestamp_rand(freq*2,freq*4);
 	}
 
 	if ( timestamp_elapsed(shipp->arc_next_time) )	{
 
-		shipp->arc_next_time = timestamp(-1);		// invalid, so it gets restarted next frame
+		shipp->arc_next_time = TIMESTAMP::invalid();		// invalid, so it gets restarted next frame
 
-		int n, n_arcs = Random::next(1, 3);
+		int n_arcs = Random::next(1, 3);
 
 		vec3d v1 = submodel_get_random_point(model_num, -1);
 		vec3d v2 = submodel_get_random_point(model_num, -1);
@@ -2303,84 +2274,83 @@ void shipfx_do_lightning_arcs_frame( ship *shipp )
 			
 		}
 		
-		n = 0;
-
 		float factor = 1.0f + 0.0025f*obj->radius;
 		int a = (int) (factor*100.0f);
 		int b = (int) (factor*1000.0f);
 		int lifetime = Random::next(a, b);
 
 		// Create the arc effects
-		int num_damage_arcs = 0;
-		for (int i=0; i<MAX_ARC_EFFECTS; i++ )	{
-			if ( !shipp->arc_timestamp[i].isValid() )	{
-				shipp->arc_timestamp[i] = _timestamp(lifetime);	// live up to a second
+		auto num_damage_arcs = std::count_if(shipp->electrical_arcs.begin(), shipp->electrical_arcs.end(), [](const ship_electrical_arc &arc) {
+			return arc.timestamp.isValid() && (arc.type == MARC_TYPE_DAMAGED || arc.type == MARC_TYPE_EMP);
+		});
+		for (int n = 0; n < n_arcs && num_damage_arcs < MAX_SHIP_DAMAGE_ARCS; n++) {
+			auto arc = ship_find_or_create_electrical_arc_slot(shipp, false);
+			if (arc) {
+				arc->timestamp = _timestamp(lifetime);	// live up to a second
 
 				switch( n )	{
 				case 0:
-					shipp->arc_pts[i][0] = v1;
-					shipp->arc_pts[i][1] = v2;
+					arc->endpoint_1 = v1;
+					arc->endpoint_2 = v2;
 					break;
 				case 1:
-					shipp->arc_pts[i][0] = v2;
-					shipp->arc_pts[i][1] = v3;
+					arc->endpoint_1 = v2;
+					arc->endpoint_2 = v3;
 					break;
-
 				case 2:
-					shipp->arc_pts[i][0] = v2;
-					shipp->arc_pts[i][1] = v4;
+					arc->endpoint_1 = v2;
+					arc->endpoint_2 = v4;
 					break;
 
 				default:
-					Int3();
+					Assertion(false, "Unhandled case %d for electrical arc creation in shipfx_do_lightning_arcs_frame()!", n);
 				}
 
 				// determine what kind of arc to create
 				if((shipp->emp_intensity > 0.0f) || (disrupted_arc)){
-					shipp->arc_type[i] = MARC_TYPE_EMP;
+					arc->type = MARC_TYPE_EMP;
 				} else {
-					shipp->arc_type[i] = MARC_TYPE_DAMAGED;
+					arc->type = MARC_TYPE_DAMAGED;
 				}
-					
-				n++;
-				num_damage_arcs++;
-				if ( n == n_arcs || num_damage_arcs >= MAX_SHIP_DAMAGE_ARCS)
-					break;	// Don't need to create anymore
-			} else if (shipp->arc_type[i] == MARC_TYPE_DAMAGED || shipp->arc_type[i] == MARC_TYPE_EMP) {
-				num_damage_arcs ++;
-			}
-	
-			// rotate v2 out of local coordinates into world.
-			// Use v2 since it is used in every bolt.  See above switch().
-			vec3d snd_pos;
-			vm_vec_unrotate(&snd_pos, &v2, &obj->orient);
-			vm_vec_add2(&snd_pos, &obj->pos );
 
-			//Play a sound effect
-			if ( lifetime > 750 )	{
-				// 1.00 second effect
-				snd_play_3d( gamesnd_get_game_sound(GameSounds::DEBRIS_ARC_05), &snd_pos, &View_position, obj->radius );
-			} else if ( lifetime >  500 )	{
-				// 0.75 second effect
-				snd_play_3d( gamesnd_get_game_sound(GameSounds::DEBRIS_ARC_04), &snd_pos, &View_position, obj->radius );
-			} else if ( lifetime >  250 )	{
-				// 0.50 second effect
-				snd_play_3d( gamesnd_get_game_sound(GameSounds::DEBRIS_ARC_03), &snd_pos, &View_position, obj->radius );
-			} else if ( lifetime >  100 )	{
-				// 0.25 second effect
-				snd_play_3d( gamesnd_get_game_sound(GameSounds::DEBRIS_ARC_02), &snd_pos, &View_position, obj->radius );
-			} else {
-				// 0.10 second effect
-				snd_play_3d( gamesnd_get_game_sound(GameSounds::DEBRIS_ARC_01), &snd_pos, &View_position, obj->radius );
+				arc->segment_depth = 4;	// previously hard-coded in interp_generate_arc_segment()
+
+				arc->persistent_arc_points.reset();	// by default, no persistent points
+
+				num_damage_arcs++;
 			}
+		}
+
+		// rotate v2 out of local coordinates into world.
+		// Use v2 since it is used in every bolt.  See above switch().
+		vec3d snd_pos;
+		vm_vec_unrotate(&snd_pos, &v2, &obj->orient);
+		vm_vec_add2(&snd_pos, &obj->pos );
+
+		//Play a sound effect
+		if ( lifetime > 750 )	{
+			// 1.00 second effect
+			snd_play_3d( gamesnd_get_game_sound(GameSounds::DEBRIS_ARC_05), &snd_pos, &View_position, obj->radius );
+		} else if ( lifetime >  500 )	{
+			// 0.75 second effect
+			snd_play_3d( gamesnd_get_game_sound(GameSounds::DEBRIS_ARC_04), &snd_pos, &View_position, obj->radius );
+		} else if ( lifetime >  250 )	{
+			// 0.50 second effect
+			snd_play_3d( gamesnd_get_game_sound(GameSounds::DEBRIS_ARC_03), &snd_pos, &View_position, obj->radius );
+		} else if ( lifetime >  100 )	{
+			// 0.25 second effect
+			snd_play_3d( gamesnd_get_game_sound(GameSounds::DEBRIS_ARC_02), &snd_pos, &View_position, obj->radius );
+		} else {
+			// 0.10 second effect
+			snd_play_3d( gamesnd_get_game_sound(GameSounds::DEBRIS_ARC_01), &snd_pos, &View_position, obj->radius );
 		}
 	}
 
 	// maybe move arc points around
-	for (int i=0; i<MAX_ARC_EFFECTS; i++ )	{
+	for (auto &arc: shipp->electrical_arcs)	{
 		//Only move arc points around for Damaged or EMP type arcs
-		if (((shipp->arc_type[i] == MARC_TYPE_DAMAGED) || (shipp->arc_type[i] == MARC_TYPE_EMP)) && shipp->arc_timestamp[i].isValid()) {
-			if ( !timestamp_elapsed( shipp->arc_timestamp[i] ) )	{							
+		if (((arc.type == MARC_TYPE_DAMAGED) || (arc.type == MARC_TYPE_EMP)) && arc.timestamp.isValid()) {
+			if (!timestamp_elapsed(arc.timestamp)) {
 				// Maybe move a vertex....  20% of the time maybe?
 				int mr = Random::next();
 				if ( mr < Random::MAX_VALUE/5 )	{
@@ -2389,9 +2359,9 @@ void shipfx_do_lightning_arcs_frame( ship *shipp )
 					vec3d static_one;
 
 					if ( mr % 2 )	{
-						static_one = shipp->arc_pts[i][0];
+						static_one = arc.endpoint_1;
 					} else {
-						static_one = shipp->arc_pts[i][1];
+						static_one = arc.endpoint_2;
 					}
 
 					// For large ships, cap the length to be 25% of max radius
@@ -2409,7 +2379,10 @@ void shipfx_do_lightning_arcs_frame( ship *shipp )
 						}
 					}
 
-					shipp->arc_pts[i][mr % 2] = v1;
+					if (mr % 2 == 0)
+						arc.endpoint_1 = v1;
+					else
+						arc.endpoint_2 = v1;
 				}
 			}
 		}
@@ -2671,7 +2644,7 @@ void engine_wash_ship_process(ship *shipp)
 
 	// is it time to check for engine wash 
 	int time_to_next_hit = timestamp_until(shipp->wash_timestamp);
-	if (time_to_next_hit < 0) {
+	if (time_to_next_hit <= 0) {
 		if (time_to_next_hit < -ENGINE_WASH_CHECK_INTERVAL) {
 			time_to_next_hit = 0;
 		}
@@ -2900,302 +2873,6 @@ void shipfx_stop_engine_wash_sound()
 	}
 }
 
-class CombinedVariable
-{
-public:
-	static const int TYPE_NONE;
-	static const int TYPE_FLOAT;
-	static const int TYPE_IMAGE;
-	static const int TYPE_INT;
-	static const int TYPE_SOUND;
-	static const int TYPE_STRING;
-private:
-	int Type;
-	float	su_Float;
-	int		su_Image;
-	int		su_Int;
-	gamesnd_id su_Sound;
-	char	*su_String;
-public:
-	//TYPE_NONE
-	CombinedVariable();
-	//TYPE_FLOAT
-	CombinedVariable(float n_Float);
-	//TYPE_INT
-	CombinedVariable(int n_Int);
-	//TYPE_IMAGE
-	CombinedVariable(int n_Int, ubyte type_override);
-	//TYPE_SOUND
-	CombinedVariable(gamesnd_id n_snd);
-	//TYPE_STRING
-	CombinedVariable(char *n_String);
-	//All types
-	~CombinedVariable();
-
-	//Returns 1 if buffer was successfully written to
-	int getFloat(float *output);
-	//Returns handle or < 0 on failure/wrong type
-	int getHandle();
-	//Returns handle, or < 0 on failure/wrong type
-	int getImage();
-	//Returns 1 if buffer was successfully written to
-	int getInt(int *output);
-	//Returns handle, or < 0 on failure/wrong type
-	gamesnd_id getSound();
-	//Returns 1 if buffer was successfully written to
-	int getString(char *output, size_t output_max);
-
-	//Returns true if TYPE_NONE
-	bool isEmpty();
-};
-
-//Workaround for MSVC6
-const int CombinedVariable::TYPE_NONE=0;
-const int CombinedVariable::TYPE_FLOAT = 1;
-const int CombinedVariable::TYPE_IMAGE = 2;
-const int CombinedVariable::TYPE_INT = 3;
-const int CombinedVariable::TYPE_SOUND = 4;
-const int CombinedVariable::TYPE_STRING  = 5;
-
-//Member functions
-CombinedVariable::CombinedVariable()
-{
-	Type = TYPE_NONE;
-}
-
-CombinedVariable::CombinedVariable(float n_Float)
-{
-	Type = TYPE_FLOAT;
-	su_Float = n_Float;
-}
-
-CombinedVariable::CombinedVariable(int n_Int)
-{
-	Type = TYPE_INT;
-	su_Int = n_Int;
-}
-
-CombinedVariable::CombinedVariable(int n_Int, ubyte type_override)
-{
-	if(type_override == TYPE_IMAGE)
-	{
-		Type = TYPE_IMAGE;
-		su_Image = n_Int;
-	}
-	else
-	{
-		Type = TYPE_INT;
-		su_Int = n_Int;
-	}
-}
-CombinedVariable::CombinedVariable(gamesnd_id n_snd) {
-	Type = TYPE_SOUND;
-	su_Sound = n_snd;
-}
-
-CombinedVariable::CombinedVariable(char *n_String)
-{
-	Type = TYPE_STRING;
-	su_String = (char *)vm_malloc(strlen(n_String)+1);
-	strcpy(su_String, n_String);
-}
-
-CombinedVariable::~CombinedVariable()
-{
-	if(Type == TYPE_STRING)
-	{
-		vm_free(su_String);
-	}
-}
-
-int CombinedVariable::getFloat(float *output)
-{
-	if(Type == TYPE_FLOAT)
-	{
-		*output  = su_Float;
-		return 1;
-	}
-	if(Type == TYPE_IMAGE)
-	{
-		*output = i2fl(su_Image);
-		return 1;
-	}
-	if(Type == TYPE_INT)
-	{
-		*output = i2fl(su_Int);
-		return 1;
-	}
-	if(Type == TYPE_STRING)
-	{
-		*output = (float)atof(su_String);
-		return 1;
-	}
-	return 0;
-}
-int CombinedVariable::getHandle()
-{
-	int i = 0;
-	if(this->getInt(&i))
-		return i;
-	else
-		return -1;
-}
-int CombinedVariable::getImage()
-{
-	if(Type == TYPE_IMAGE)
-		return this->getHandle();
-	else
-		return -1;
-}
-int CombinedVariable::getInt(int *output)
-{
-	if(output == NULL)
-		return 0;
-
-	if(Type == TYPE_FLOAT)
-	{
-		*output  = fl2i(su_Float);
-		return 1;
-	}
-	if(Type == TYPE_IMAGE)
-	{
-		*output = su_Image;
-		return 1;
-	}
-	if(Type == TYPE_INT)
-	{
-		*output = su_Int;
-		return 1;
-	}
-	if(Type == TYPE_STRING)
-	{
-		*output = atoi(su_String);
-		return 1;
-	}
-
-	return 0;
-}
-gamesnd_id CombinedVariable::getSound()
-{
-	if(Type == TYPE_SOUND)
-		return su_Sound;
-	else
-		return {};
-}
-int CombinedVariable::getString(char *output, size_t output_max)
-{
-	if(output == NULL || output_max == 0)
-		return 0;
-
-	if(Type == TYPE_FLOAT)
-	{
-		snprintf(output, output_max, "%f", su_Float);
-		return 1;
-	}
-	if(Type == TYPE_IMAGE)
-	{
-		if(bm_is_valid(su_Image))
-			snprintf(output, output_max, "%s", bm_get_filename(su_Image));
-		return 1;
-	}
-	if(Type == TYPE_INT)
-	{
-		snprintf(output, output_max, "%i", su_Int);
-		return 1;
-	}
-	if(Type == TYPE_SOUND)
-	{
-		Error(LOCATION, "Sound CombinedVariables are not supported yet.");
-		/*if(snd_is_valid(su_Sound))
-			snprintf(output, output_max, "%s", snd_get_filename(su_Sound));*/
-		return 1;
-	}
-	if(Type == TYPE_STRING)
-	{
-		strncpy(output, su_String, output_max);
-		return 1;
-	}
-	return 0;
-}
-bool CombinedVariable::isEmpty()
-{
-	return (Type != TYPE_NONE);
-}
-
-void parse_combined_variable_list(CombinedVariable *dest, flag_def_list *src, size_t num)
-{
-	if(dest == NULL || src == NULL || num == 0)
-		return;
-
-	char buf[NAME_LENGTH*2];
-	buf[sizeof(buf)-1] = '\0';
-
-	flag_def_list *sp = NULL;
-	CombinedVariable *dp = NULL;
-	for(size_t i = 0; i < num; i++)
-	{
-		sp = &src[i];
-		dp = &dest[i];
-
-		snprintf(buf, sizeof(buf)-1, "+%s:", sp->name);
-		if(optional_string(buf))
-		{
-			switch(sp->var)
-			{
-				case CombinedVariable::TYPE_FLOAT:
-				{
-					float f = 0.0f;
-					stuff_float(&f);
-					*dp = CombinedVariable(f);
-					break;
-				}
-				case CombinedVariable::TYPE_INT:
-				{
-					int myInt = 0;
-					stuff_int(&myInt);
-					*dp = CombinedVariable(myInt);
-					break;
-				}
-				case CombinedVariable::TYPE_IMAGE:
-				{
-					char buf2[MAX_FILENAME_LEN];
-					stuff_string(buf2, F_NAME, MAX_FILENAME_LEN);
-					int idx = bm_load(buf2);
-					*dp = CombinedVariable(idx, CombinedVariable::TYPE_IMAGE);
-					break;
-				}
-				case CombinedVariable::TYPE_SOUND:
-				{
-					char buf2[MAX_FILENAME_LEN];
-					stuff_string(buf2, F_NAME, MAX_FILENAME_LEN);
-					auto idx = gamesnd_get_by_name(buf);
-					*dp = CombinedVariable(idx);
-					break;
-				}
-				case CombinedVariable::TYPE_STRING:
-				{
-					char buf2[MAX_NAME_LEN + MAX_FILENAME_LEN];
-					stuff_string(buf2, F_NAME, MAX_FILENAME_LEN+MAX_NAME_LEN);
-					*dp = CombinedVariable(buf2);
-					break;
-				}
-			}
-		}
-	}
-}
-
-#define WV_ANIMATION		0
-#define WV_RADIUS			1
-#define WV_SPEED			2
-#define WV_TIME				3
-
-flag_def_list Warp_variables[] = {
-	{"Animation",		WV_ANIMATION,		CombinedVariable::TYPE_STRING},
-	{"Radius",			WV_RADIUS,			CombinedVariable::TYPE_FLOAT},
-	{"Speed",			WV_SPEED,			CombinedVariable::TYPE_FLOAT},
-	{"Time",			WV_TIME,			CombinedVariable::TYPE_FLOAT},
-};
-
 
 WarpParams::WarpParams()
 {
@@ -3273,50 +2950,44 @@ void ship_set_warp_effects(object *objp)
 	if (warpout_type & WT_DEFAULT_WITH_FIREBALL)
 		warpout_type = WT_DEFAULT;
 
-	if (shipp->warpin_effect != nullptr)
-		delete shipp->warpin_effect;
-
 	switch (warpin_type)
 	{
 		case WT_DEFAULT:
 		case WT_KNOSSOS:
 		case WT_DEFAULT_THEN_KNOSSOS:
-			shipp->warpin_effect = new WE_Default(objnum, WarpDirection::WARP_IN);
+			shipp->warpin_effect = std::make_unique<WE_Default>(objnum, WarpDirection::WARP_IN);
 			break;
 		case WT_IN_PLACE_ANIM:
-			shipp->warpin_effect = new WE_BSG(objnum, WarpDirection::WARP_IN);
+			shipp->warpin_effect = std::make_unique<WE_BSG>(objnum, WarpDirection::WARP_IN);
 			break;
 		case WT_SWEEPER:
-			shipp->warpin_effect = new WE_Homeworld(objnum, WarpDirection::WARP_IN);
+			shipp->warpin_effect = std::make_unique<WE_Homeworld>(objnum, WarpDirection::WARP_IN);
 			break;
 		case WT_HYPERSPACE:
-			shipp->warpin_effect = new WE_Hyperspace(objnum, WarpDirection::WARP_IN);
+			shipp->warpin_effect = std::make_unique<WE_Hyperspace>(objnum, WarpDirection::WARP_IN);
 			break;
 		default:
-			shipp->warpin_effect = new WarpEffect();
+			shipp->warpin_effect = std::make_unique<WarpEffect>();
 	}
-
-	if (shipp->warpout_effect != nullptr)
-		delete shipp->warpout_effect;
 
 	switch (warpout_type)
 	{
 		case WT_DEFAULT:
 		case WT_KNOSSOS:
 		case WT_DEFAULT_THEN_KNOSSOS:
-			shipp->warpout_effect = new WE_Default(objnum, WarpDirection::WARP_OUT);
+			shipp->warpout_effect = std::make_unique<WE_Default>(objnum, WarpDirection::WARP_OUT);
 			break;
 		case WT_IN_PLACE_ANIM:
-			shipp->warpout_effect = new WE_BSG(objnum, WarpDirection::WARP_OUT);
+			shipp->warpout_effect = std::make_unique<WE_BSG>(objnum, WarpDirection::WARP_OUT);
 			break;
 		case WT_SWEEPER:
-			shipp->warpout_effect = new WE_Homeworld(objnum, WarpDirection::WARP_OUT);
+			shipp->warpout_effect = std::make_unique<WE_Homeworld>(objnum, WarpDirection::WARP_OUT);
 			break;
 		case WT_HYPERSPACE:
-			shipp->warpout_effect = new WE_Hyperspace(objnum, WarpDirection::WARP_OUT);
+			shipp->warpout_effect = std::make_unique<WE_Hyperspace>(objnum, WarpDirection::WARP_OUT);
 			break;
 		default:
-			shipp->warpout_effect = new WarpEffect();
+			shipp->warpout_effect = std::make_unique<WarpEffect>();
 	}
 }
 
@@ -3739,11 +3410,11 @@ int WE_Default::getWarpOrientation(matrix* output) const
 	auto objp = &Objects[m_objnum];
 
 	if (this->m_direction == WarpDirection::WARP_IN)
-		vm_vector_2_matrix(output, &objp->orient.vec.fvec, nullptr, nullptr);
+		vm_vector_2_matrix_norm(output, &objp->orient.vec.fvec, nullptr, nullptr);
 	else {
 		vec3d backwards = objp->orient.vec.fvec;
 		vm_vec_negate(&backwards);
-		vm_vector_2_matrix(output, &backwards, nullptr, nullptr);
+		vm_vector_2_matrix_norm(output, &backwards, nullptr, nullptr);
 	}
     return 1;
 }
@@ -4127,7 +3798,7 @@ int WE_BSG::getWarpOrientation(matrix* output) const
 
 	auto objp = &Objects[m_objnum];
 
-	vm_vector_2_matrix(output, &objp->orient.vec.fvec, NULL, NULL);
+	vm_vector_2_matrix_norm(output, &objp->orient.vec.fvec, nullptr, nullptr);
 	return 1;
 }
 
@@ -4416,7 +4087,7 @@ int WE_Homeworld::getWarpOrientation(matrix* output) const
 	else {
 		vec3d backwards = objp->orient.vec.fvec;
 		vm_vec_negate(&backwards);
-		vm_vector_2_matrix(output, &backwards, &objp->orient.vec.uvec, nullptr);
+		vm_vector_2_matrix_norm(output, &backwards, &objp->orient.vec.uvec, nullptr);
 	}
 
 	return 1;

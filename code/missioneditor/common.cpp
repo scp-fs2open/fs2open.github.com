@@ -1,0 +1,457 @@
+// methods and members common to any mission editor FSO may have
+#include "common.h"
+#include "ai/ai.h"
+#include "ai/aigoals.h"
+#include "cmdline/cmdline.h"
+#include "controlconfig/controlsconfig.h"
+#include "globalincs/linklist.h"
+#include "mission/missionparse.h"
+#include "iff_defs/iff_defs.h"
+#include "io/cursor.h"
+#include "jumpnode/jumpnode.h"
+#include "localization/fhash.h"
+#include "mission/missionbriefcommon.h"
+#include "mission/missioncampaign.h"
+#include "model/model.h"
+#include "object/object.h"
+#include "object/waypoint.h"
+#include "parse/sexp.h"
+#include "render/batching.h"
+#include "ship/ship.h"
+#include "weapon/weapon.h"
+
+// to keep track of data
+char Voice_abbrev_briefing[NAME_LENGTH];
+char Voice_abbrev_campaign[NAME_LENGTH];
+char Voice_abbrev_command_briefing[NAME_LENGTH];
+char Voice_abbrev_debriefing[NAME_LENGTH];
+char Voice_abbrev_message[NAME_LENGTH];
+char Voice_abbrev_mission[NAME_LENGTH];
+bool Voice_no_replace_filenames;
+char Voice_script_entry_format[NOTES_LENGTH];
+int Voice_export_selection; // 0=everything, 1=cmd brief, 2=brief, 3=debrief, 4=messages
+bool Voice_group_messages;
+
+SCP_string Voice_script_default_string = "Sender: $sender\r\nPersona: $persona\r\nFile: $filename\r\nMessage: $message";
+SCP_string Voice_script_instructions_string = "$name - name of the message\r\n"
+                                              "$filename - name of the message file\r\n"
+                                              "$message - text of the message\r\n"
+                                              "$persona - persona of the sender\r\n"
+                                              "$sender - name of the sender\r\n"
+                                              "$note - message notes\r\n\r\n"
+                                              "Note that $persona and $sender will only appear for the Message section.";
+
+float normalize_degrees(float deg)
+{
+	while (deg < -180.0f)
+		deg += 360.0f;
+	while (deg > 180.0f)
+		deg -= 360.0f;
+	// check for negative zero
+	if (deg == -0.0f)
+		deg = 0.0f;
+	return deg;
+}
+
+void time_to_mission_info_string(const std::tm* src, char* dest, size_t dest_max_len)
+{
+	std::strftime(dest, dest_max_len, "%x at %X", src);
+}
+
+void stuff_special_arrival_anchor_name(char* buf, int iff_index, int restrict_to_players, bool retail_format)
+{
+	const char* iff_name = Iff_info[iff_index].iff_name;
+
+	// stupid retail hack
+	if (retail_format && !stricmp(iff_name, "hostile") && !restrict_to_players)
+		iff_name = "enemy";
+
+	if (restrict_to_players)
+		sprintf(buf, "<any %s player>", iff_name);
+	else
+		sprintf(buf, "<any %s>", iff_name);
+
+	strlwr(buf);
+}
+
+void stuff_special_arrival_anchor_name(char* buf, int anchor_num, bool retail_format)
+{
+	// filter out iff
+	int iff_index = anchor_num;
+	iff_index &= ~ANCHOR_SPECIAL_ARRIVAL;
+	iff_index &= ~ANCHOR_SPECIAL_ARRIVAL_PLAYER;
+
+	// filter players
+	int restrict_to_players = (anchor_num & ANCHOR_SPECIAL_ARRIVAL_PLAYER);
+
+	// get name
+	stuff_special_arrival_anchor_name(buf, iff_index, restrict_to_players, retail_format);
+}
+
+// Ship and wing arrival and departure anchors should always be ship registry entry indexes, except for a very brief window during mission parsing.
+// But FRED and QtFRED dialogs use ship indexes instead.  So, rather than refactor all the dialogs, this converts between the two.  If an anchor
+// is a valid ship registry index, the equivalent ship index is returned; otherwise the special value (-1 or a flag) is returned instead.
+int anchor_to_target(anchor_t anchor)
+{
+	auto anchor_entry = ship_registry_get(anchor);
+	return anchor_entry ? anchor_entry->shipnum : anchor.value();
+}
+
+// Ship and wing arrival and departure anchors should always be ship registry entry indexes, except for a very brief window during mission parsing.
+// But FRED and QtFRED dialogs use ship indexes instead.  So, rather than refactor all the dialogs, this converts between the two.  If a target
+// is a valid ship index, the equivalent ship registry index is returned; otherwise the special value (-1 or a flag) is returned instead.
+anchor_t target_to_anchor(int target)
+{
+	if (target >= 0 && target < MAX_SHIPS)
+		return anchor_t(ship_registry_get_index(Ships[target].ship_name));
+	else
+		return anchor_t(target);
+}
+
+void update_custom_wing_indexes()
+{
+	int i;
+
+	for (i = 0; i < MAX_STARTING_WINGS; i++)
+		Starting_wings[i] = wing_name_lookup(Starting_wing_names[i], 1);
+
+	for (i = 0; i < MAX_SQUADRON_WINGS; i++)
+		Squadron_wings[i] = wing_name_lookup(Squadron_wing_names[i], 1);
+
+	for (i = 0; i < MAX_TVT_WINGS; i++)
+		TVT_wings[i] = wing_name_lookup(TVT_wing_names[i], 1);
+}
+
+void generate_ship_usage_list_team(int team, SCP_map<int, int>& usage)
+{
+	usage.clear();
+
+	if (The_mission.game_type & MISSION_TYPE_MULTI_TEAMS)
+	{
+		Assert(team >= 0 && team < MAX_TVT_TEAMS);
+
+		for (int i = 0; i < MAX_TVT_WINGS_PER_TEAM; i++)
+			generate_ship_usage_list_wing(TVT_wings[(team * MAX_TVT_WINGS_PER_TEAM) + i], usage);
+	}
+	else
+	{
+		for (int starting_wing: Starting_wings)
+			generate_ship_usage_list_wing(starting_wing, usage);
+	}
+}
+
+void generate_ship_usage_list_wing(int wing_num, SCP_map<int, int>& usage)
+{
+	int i;
+
+	if (wing_num < 0) {
+		return;
+	}
+
+	i = Wings[wing_num].wave_count;
+	while (i--) {
+		usage[Ships[Wings[wing_num].ship_index[i]].ship_info_index]++;
+	}
+}
+
+void generate_weaponry_usage_list_team(int team, SCP_map<int, int>& usage)
+{
+	int i;
+
+	usage.clear();
+
+	if (The_mission.game_type & MISSION_TYPE_MULTI_TEAMS) {
+		Assert(team >= 0 && team < MAX_TVT_TEAMS);
+
+		for (i = 0; i < MAX_TVT_WINGS_PER_TEAM; i++) {
+			generate_weaponry_usage_list_wing(TVT_wings[(team * MAX_TVT_WINGS_PER_TEAM) + i], usage);
+		}
+	} else {
+		for (i = 0; i < MAX_STARTING_WINGS; i++) {
+			generate_weaponry_usage_list_wing(Starting_wings[i], usage);
+		}
+	}
+}
+
+void generate_weaponry_usage_list_wing(int wing_num, SCP_map<int, int>& usage)
+{
+	int i, j;
+	ship_weapon* swp;
+
+	if (wing_num < 0) {
+		return;
+	}
+
+	i = Wings[wing_num].wave_count;
+	while (i--) {
+		swp = &Ships[Wings[wing_num].ship_index[i]].weapons;
+		j = swp->num_primary_banks;
+		while (j--) {
+			if (Weapon_info.in_bounds(swp->primary_bank_weapons[j])) {
+				usage[swp->primary_bank_weapons[j]]++;
+			}
+		}
+
+		j = swp->num_secondary_banks;
+		while (j--) {
+			if (Weapon_info.in_bounds(swp->secondary_bank_weapons[j])) {
+				usage[swp->secondary_bank_weapons[j]] +=
+					sz2i(floor((swp->secondary_bank_ammo[j] * swp->secondary_bank_capacity[j] / 100.0f /
+								   Weapon_info[swp->secondary_bank_weapons[j]].cargo_size) + 0.5f));
+			}
+		}
+	}
+}
+
+void ensure_valid_player_start_shipnum()
+{
+	// nothing to do if the current player start is still valid
+	if (Player_start_shipnum >= 0 && Player_start_shipnum < MAX_SHIPS
+		&& Ships[Player_start_shipnum].objnum >= 0
+		&& Objects[Ships[Player_start_shipnum].objnum].type == OBJ_START)
+	{
+		return;
+	}
+
+	// otherwise repoint to the first remaining player start, or -1 if there are none
+	Player_start_shipnum = -1;
+	for (auto *objp : list_range(&obj_used_list))
+	{
+		if (objp->type == OBJ_START)
+		{
+			Player_start_shipnum = objp->instance;
+			break;
+		}
+	}
+}
+
+bool set_single_player_start(int objnum)
+{
+	if (objnum < 0 || objnum >= MAX_OBJECTS
+		|| (Objects[objnum].type != OBJ_SHIP && Objects[objnum].type != OBJ_START))
+	{
+		Assertion(false, "set_single_player_start() called for object %d, which is not a ship", objnum);
+		return false;
+	}
+
+	bool changed = false;
+
+	for (auto *objp : list_range(&obj_used_list))
+	{
+		if (objp->type != OBJ_SHIP && objp->type != OBJ_START)
+			continue;
+
+		if (OBJ_INDEX(objp) == objnum)
+		{
+			// set as player ship
+			if (objp->type != OBJ_START)
+			{
+				objp->type = OBJ_START;
+				Player_starts++;
+				changed = true;
+			}
+			objp->flags.set(Object::Object_Flags::Player_ship);
+		}
+		else
+		{
+			// set as regular ship
+			if (objp->type == OBJ_START)
+			{
+				objp->type = OBJ_SHIP;
+				Player_starts--;
+				changed = true;
+			}
+			objp->flags.remove(Object::Object_Flags::Player_ship);
+		}
+	}
+
+	ensure_valid_player_start_shipnum();
+
+	return changed;
+}
+
+SCP_string check_name_conflict(const char *entity_type, const char *name, int exclude_ship, int exclude_wing, int exclude_waypoint_list, int exclude_jump_node)
+{
+	SCP_string msg;
+
+	// Name must not be empty
+	if (name[0] == '\0') {
+		msg += "This ";
+		msg += entity_type;
+		msg += " name cannot be empty";
+		return msg;
+	}
+
+	// Check wings
+	for (int i = 0; i < MAX_WINGS; i++) {
+		if (Wings[i].wave_count && i != exclude_wing && !stricmp(Wings[i].name, name)) {
+			msg += "This ";
+			msg += entity_type;
+			msg += " name is already being used by ";
+			msg += (exclude_wing >= 0) ? "another wing" : "a wing";
+			return msg;
+		}
+	}
+
+	// Check ships
+	for (auto ptr: list_range(&obj_used_list)) {
+		if ((ptr->type == OBJ_SHIP || ptr->type == OBJ_START) && ptr->instance != exclude_ship) {
+			if (!stricmp(Ships[ptr->instance].ship_name, name)) {
+				msg += "This ";
+				msg += entity_type;
+				msg += " name is already being used by ";
+				msg += (exclude_ship >= 0) ? "another ship" : "a ship";
+				return msg;
+			}
+		}
+	}
+
+	// We don't need to check teams.  "Unknown" is a valid name and also an IFF.
+
+	// Check target priority groups
+	for (const auto &ai_tp: Ai_tp_list) {
+		if (!stricmp(ai_tp.name, name)) {
+			msg += "This ";
+			msg += entity_type;
+			msg += " name is already being used by a target priority group";
+			return msg;
+		}
+	}
+
+	// Check waypoint lists
+	int wl_size = sz2i(Waypoint_lists.size());
+	for (int i = 0; i < wl_size; i++) {
+		if (i != exclude_waypoint_list && !stricmp(Waypoint_lists[i].get_name(), name)) {
+			msg += "This ";
+			msg += entity_type;
+			msg += " name is already being used by ";
+			msg += (exclude_waypoint_list >= 0) ? "another waypoint path" : "a waypoint path";
+			return msg;
+		}
+	}
+
+	// Check jump nodes
+	int jn_size = sz2i(Jump_nodes.size());
+	for (int i = 0; i < jn_size; i++) {
+		if (i != exclude_jump_node && !stricmp(Jump_nodes[i].GetName(), name)) {
+			msg += "This ";
+			msg += entity_type;
+			msg += " name is already being used by ";
+			msg += (exclude_jump_node >= 0) ? "another jump node" : "a jump node";
+			return msg;
+		}
+	}
+
+	// Name must not start with '<' (used for invalidated SEXP references)
+	if (name[0] == '<') {
+		msg += "This ";
+		msg += entity_type;
+		msg += " name is not allowed to begin with <";
+		return msg;
+	}
+
+	return "";	// no error
+}
+
+void editor_free_engine_data()
+{
+	// models, model instances, and collision trees; done before ship_close() because model_unload() walks Ship_info
+	model_free_all();
+
+	// weapon and ship table data, and ship subsystems
+	weapon_close();
+	ship_close();
+
+	// the editors hold strdup'd media names in every message, including the builtin ones
+	for (auto &msg : Messages)
+		message_free_media_names(msg);
+
+	mission_parse_close();
+	mission_brief_common_close();
+	fhash_flush();
+	control_config_common_close();
+	sexp_shutdown();
+	batching_shutdown();
+
+	// the cursors hold bitmaps, so this must happen before the graphics system shuts down
+	io::mouse::CursorManager::shutdown();
+
+	if (Cmdline_mod != nullptr)
+	{
+		delete[] Cmdline_mod;
+		Cmdline_mod = nullptr;
+	}
+}
+
+int load_and_find_campaign_mission(const char *mission_filename)
+{
+	if (!mission_filename || !mission_filename[0])
+		return -1;
+
+	int idx = mission_campaign_find_mission(mission_filename);
+	if (idx < 0)
+		return -1;
+
+	if (Campaign.missions[idx].flags & CMISSION_FLAG_FRED_LOAD_PENDING)
+	{
+		read_mission_goal_list(idx);
+		Campaign.missions[idx].flags &= ~CMISSION_FLAG_FRED_LOAD_PENDING;
+	}
+
+	return idx;
+}
+
+// Update AI goal references in every Ai_info entry and every wing.
+void ai_update_goal_references(sexp_ref_type type, const char *old_name, const char *new_name)
+{
+	for (int i = 0; i < MAX_AI_INFO; i++)	// loop through all Ai_info entries
+		if (Ai_info[i].shipnum >= 0)			// skip if unused
+			ai_update_goal_references(Ai_info[i].goals, type, old_name, new_name);
+
+	for (auto &w : Wings)		// loop through all wings
+		if (w.wave_count > 0)		// skip if unpopulated
+			ai_update_goal_references(w.ai_goals, type, old_name, new_name);
+}
+
+void ai_remove_goal_references(sexp_ref_type type, const char *name)
+{
+	ai_update_goal_references(type, name, nullptr);
+}
+
+bool get_object_bounds(bool marked_only, vec3d* center, float* radius)
+{
+	vec3d mins = ZERO_VECTOR, maxs = ZERO_VECTOR;
+	bool found = false;
+
+	for (auto* objp : list_range(&obj_used_list)) {
+		if (marked_only && !objp->flags[Object::Object_Flags::Marked]) {
+			continue;
+		}
+		if (!found) {
+			mins = maxs = objp->pos;
+			found = true;
+			continue;
+		}
+		mins.xyz.x = std::min(mins.xyz.x, objp->pos.xyz.x);
+		mins.xyz.y = std::min(mins.xyz.y, objp->pos.xyz.y);
+		mins.xyz.z = std::min(mins.xyz.z, objp->pos.xyz.z);
+		maxs.xyz.x = std::max(maxs.xyz.x, objp->pos.xyz.x);
+		maxs.xyz.y = std::max(maxs.xyz.y, objp->pos.xyz.y);
+		maxs.xyz.z = std::max(maxs.xyz.z, objp->pos.xyz.z);
+	}
+
+	if (!found) {
+		return false;
+	}
+
+	vm_vec_avg(center, &mins, &maxs);
+	*radius = 0.0f;
+	for (auto* objp : list_range(&obj_used_list)) {
+		if (marked_only && !objp->flags[Object::Object_Flags::Marked]) {
+			continue;
+		}
+		*radius = std::max(*radius, vm_vec_dist(center, &objp->pos));
+	}
+
+	return true;
+}
