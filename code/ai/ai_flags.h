@@ -210,7 +210,7 @@ namespace AI {
 									// c) resuming guard duty discards any subsystem target and path left over from the interruption;
 									// d) a ship ordered to guard itself, or to guard a wing it leads (including one that becomes leader mid-mission), treats that goal as unachievable instead of holding it forever
 		Max_attackers_applies_to_ai,	// Max Player Attackers also limits attackers on AI ships, except big and huge ones
-		Fix_max_attackers,	// a) the attacker limit evicts the farthest attacker rather than the closest, judges whether that ship resumes guarding by its own position and target, and holds the cap when no one can be evicted;
+		Fix_max_attackers,	// a) the attacker limit evicts the farthest attacker rather than the closest, never one under an explicit order, judges whether that ship resumes guarding by its own position and target, and holds the cap when no one can be evicted;
 							// b) orders that pick their own target (chase any, chase ship class or type, destroy turret type, and a fighter attacking after its engines are blown) honor Max Player Attackers rather than a hardcoded 4, so with a low cap such an order can find no target when every candidate is at the cap
 
 		NUM_VALUES
