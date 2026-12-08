@@ -184,4 +184,17 @@ TEST_F(PropRegistryTest, only_a_moved_name_stops_sexps_trusting_their_cache)
 	EXPECT_FALSE(Prop_registry_names_moved);
 }
 
+// in the editors a deleted prop is gone for good, so a released name must not go back to it: the error check would
+// then accept a sexp naming a prop that does not exist
+TEST_F(PropRegistryTest, editor_never_gives_a_name_back_to_a_deleted_prop)
+{
+	Fred_running = 1;
+	int first = add_present_prop("Rock 0", 3);
+	prop_cleanup(first);
+	int second = add_present_prop("Rock 0", 4);
+	prop_cleanup(second);
+	EXPECT_EQ(prop_registry_get_index("Rock 0"), -1);
+	Fred_running = 0;
+}
+
 } // namespace

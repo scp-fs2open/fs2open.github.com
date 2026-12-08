@@ -150,6 +150,9 @@ int prop_create(const matrix* orient,
 	int prop_type,
 	const char* name = nullptr,
 	int registry_index = -1);
+/**
+ * @brief Marks a prop as having left the mission, in the frame it leaves.
+ */
 void prop_cleanup(int propnum);
 void prop_delete(object* obj);
 void prop_render(object* obj, model_draw_list* scene);

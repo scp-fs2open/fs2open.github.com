@@ -42,7 +42,7 @@ ADE_VIRTVAR(Name,
 		auto name_entry = prop_registry_get(new_name);
 
 		if (name_entry != nullptr && name_entry->status != PropStatus::EXITED && name_entry->propnum != propnum) {
-			Warning(LOCATION, "Prop name '%s' belongs to another prop in the mission; that prop can't be found by it until this prop gives it up", new_name);
+			mprintf(("Prop name '%s' moves from another prop, which can't be found by it until this prop gives it up\n", new_name));
 		}
 
 		// need to update the prop registry too

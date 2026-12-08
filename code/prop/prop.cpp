@@ -117,8 +117,7 @@ int prop_registry_get_index_of(int propnum)
 	return -1;
 }
 
-// a name one prop took from another goes back to a prop still called by it: a present one, else a waiting one, else
-// one that has left, so sexps still see that prop as gone
+// a released name goes back to a prop still called by it: present, else waiting, else (in game) one that has left
 static void prop_registry_return_name(const char* name, int leaving_index)
 {
 	int waiting_index = -1;
@@ -139,7 +138,7 @@ static void prop_registry_return_name(const char* name, int leaving_index)
 
 	if (waiting_index >= 0)
 		Prop_registry_map[Prop_registry[waiting_index].name] = waiting_index;
-	else if (exited_index >= 0)
+	else if (!Fred_running && exited_index >= 0)
 		Prop_registry_map[Prop_registry[exited_index].name] = exited_index;
 	else
 		return;
@@ -671,8 +670,7 @@ int prop_create(const matrix* orient, const vec3d* pos, int prop_type, const cha
 		// a name can be used again after its prop has left, and the entry then stops standing for the mission prop
 		Prop_registry[registry_index].pprop_num = -1;
 	} else if (prop_registry_get_index(propp->prop_name) != registry_index) {
-		// the name's key belongs to another entry (its own name was taken, or an earlier prop of that name left), so
-		// this entry takes the key for the name the prop now has
+		// the name's key is another entry's (this name was taken, or an earlier prop of it left), so it comes back here
 		prop_registry_rename(registry_index, propp->prop_name, true);
 	}
 	auto entry = &Prop_registry[registry_index];
@@ -739,9 +737,6 @@ int prop_create(const matrix* orient, const vec3d* pos, int prop_type, const cha
 	return objnum;
 }
 
-/**
- * Marks a prop as having left the mission, in the frame it leaves.
- */
 void prop_cleanup(int propnum)
 {
 	Assertion(SCP_vector_inbounds(Props, propnum) && Props[propnum].has_value(),
