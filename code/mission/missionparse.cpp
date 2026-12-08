@@ -5480,7 +5480,7 @@ void post_process_path_stuff()
  * Create a prop from its parsed prop, as parse_create_object does for a ship.
  * @return The object number, or -1 if the object table is full
  */
-static int parse_create_prop(parsed_prop* p_propp)
+int parse_create_prop(parsed_prop* p_propp)
 {
 	int objnum = prop_create(&p_propp->orientation,
 		&p_propp->position,
@@ -5527,18 +5527,10 @@ void post_process_mission_props()
 		Prop_registry_map.emplace(p_prop.name, p_prop.registry_index);
 	}
 
-	// other players aren't told about prop spawns or despawns yet, so multiplayer makes every prop at load
-	bool multi = !Fred_running && (Game_mode & GM_MULTIPLAYER);
-	bool multi_cues_unused = false;
-
 	for (auto& p_prop : Parse_props) {
-		// a cue is not evaluated here: the ship registry it may read does not exist yet
-		bool made_at_load = p_prop.spawn_cue == Locked_sexp_true && p_prop.spawn_delay == 0;
-
-		if (Fred_running || multi || made_at_load) {
-			if (multi && (!made_at_load || p_prop.despawn_cue != Locked_sexp_false)) {
-				multi_cues_unused = true;
-			}
+		// a cue is not evaluated here: the ship registry it may read does not exist yet, and every player in a
+		// multiplayer game has to make the same props at load to give them the same network signatures
+		if (Fred_running || (p_prop.spawn_cue == Locked_sexp_true && p_prop.spawn_delay == 0)) {
 			parse_create_prop(&p_prop);
 			continue;
 		}
@@ -5550,18 +5542,10 @@ void post_process_mission_props()
 		}
 	}
 
-	if (multi_cues_unused) {
-		mprintf(("Mission props with spawn or despawn cues are all created at mission start in multiplayer\n"));
-	}
 }
 
 void mission_eval_prop_cues()
 {
-	// cues are not used in multiplayer yet
-	if (Game_mode & GM_MULTIPLAYER) {
-		return;
-	}
-
 	for (auto& p_prop : Parse_props) {
 		if (Prop_registry[p_prop.registry_index].status != PropStatus::NOT_YET_PRESENT) {
 			continue;
@@ -5583,8 +5567,12 @@ void mission_eval_prop_cues()
 			continue;
 		}
 
-		if (parse_create_prop(&p_prop) >= 0) {
+		int objnum = parse_create_prop(&p_prop);
+		if (objnum >= 0) {
 			mprintf(("Prop %s spawned on its cue\n", p_prop.name));
+			if (MULTIPLAYER_MASTER) {
+				send_prop_spawn_packet(static_cast<int>(&p_prop - Parse_props.data()), Objects[objnum].net_signature);
+			}
 		}
 	}
 
@@ -5606,6 +5594,9 @@ void mission_eval_prop_cues()
 			}
 			if (timestamp_elapsed(propp.despawn_timestamp)) {
 				objp->flags.set(Object::Object_Flags::Should_be_dead);
+				if (MULTIPLAYER_MASTER) {
+					send_prop_remove_packet(objp->net_signature);
+				}
 				prop_cleanup(i);
 				mprintf(("Prop %s despawned on its cue\n", propp.prop_name));
 			}

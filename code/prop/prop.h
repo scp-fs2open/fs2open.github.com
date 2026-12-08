@@ -136,6 +136,11 @@ const prop_registry_entry* prop_registry_get(const char* name);
 int prop_registry_get_index_of(int propnum);
 void prop_registry_rename(int entry_index, const char* new_name, bool erase_old_key);
 
+/**
+ * @brief The state of the mission prop a parsed prop describes: EXITED once a prop made later has taken its entry.
+ */
+PropStatus parsed_prop_status(const parsed_prop& p_prop);
+
 inline int prop_info_size()
 {
 	return static_cast<int>(Prop_info.size());
@@ -154,6 +159,11 @@ int prop_create(const matrix* orient,
  * @brief Marks a prop as having left the mission, in the frame it leaves.
  */
 void prop_cleanup(int propnum);
+/**
+ * @brief Marks a registry entry as having left the mission and hands its name back, as prop_cleanup does for a prop.
+ * @note A client uses it for a mission prop that the server says left before the client joined.
+ */
+void prop_registry_mark_exited(int entry_index);
 void prop_delete(object* obj);
 void prop_render(object* obj, model_draw_list* scene);
 

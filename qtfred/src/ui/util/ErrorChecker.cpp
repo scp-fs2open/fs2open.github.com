@@ -352,13 +352,6 @@ int ErrorChecker::checkObjectList() {
 					fred_check_sexp(propp->despawn_cue, OPR_BOOL, "despawn cue of prop \"%s\"", propp->prop_name)) {
 					return -1;
 				}
-
-				if ((The_mission.game_type & MISSION_TYPE_MULTI) &&
-					(propp->spawn_cue != Locked_sexp_true || propp->spawn_delay != 0 ||
-						propp->despawn_cue != Locked_sexp_false || propp->despawn_delay != 0)) {
-					warning("Prop \"%s\" has a spawn or despawn cue.  Multiplayer does not use prop cues yet: every prop is created at mission start and none is removed by its cue.",
-						propp->prop_name);
-				}
 			}
 		} else if (ptr->type == OBJ_JUMP_NODE) {
 			// nothing needed

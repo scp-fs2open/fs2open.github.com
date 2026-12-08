@@ -544,6 +544,12 @@ extern SCP_vector<p_object> Parse_objects;
 struct parsed_prop;
 extern SCP_vector<parsed_prop> Parse_props;
 
+/**
+ * @brief Creates the prop a parsed prop describes, under its registry entry.
+ * @return The new object's index, or -1 if the prop could not be created.
+ */
+int parse_create_prop(parsed_prop* p_propp);
+
 extern p_object Support_ship_pobj, *Arriving_support_ship;
 extern p_object Ship_arrival_list;
 

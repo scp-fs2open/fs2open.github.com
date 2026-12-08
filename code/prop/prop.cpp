@@ -6,6 +6,7 @@
 #include "mission/missionparse.h"
 #include "model/model.h"
 #include "model/modelreplace.h"
+#include "network/multi.h"
 #include "network/multiutil.h"
 #include "parse/parselo.h"
 #include "prop/prop_flags.h"
@@ -144,6 +145,15 @@ static void prop_registry_return_name(const char* name, int leaving_index)
 		return;
 
 	Prop_registry_names_moved = true;
+}
+
+PropStatus parsed_prop_status(const parsed_prop& p_prop)
+{
+	const auto& entry = Prop_registry[p_prop.registry_index];
+	if (entry.pprop_num != static_cast<int>(&p_prop - Parse_props.data()))
+		return PropStatus::EXITED;
+
+	return entry.status;
 }
 
 void prop_registry_rename(int entry_index, const char* new_name, bool erase_old_key)
@@ -573,9 +583,15 @@ int prop_create(const matrix* orient, const vec3d* pos, int prop_type, const cha
 
 	if ((name == nullptr) || name_is_taken(name)) {
 		if (name != nullptr && prop_registry_get(name)->status == PropStatus::NOT_YET_PRESENT) {
-			Warning(LOCATION,
-				"Prop name '%s' belongs to a mission prop that has not spawned yet; using a generated name instead",
-				name);
+			if (!Is_standalone) {
+				Warning(LOCATION,
+					"Prop name '%s' belongs to a mission prop that has not spawned yet; using a generated name instead",
+					name);
+			} else {
+				nprintf(("Warning",
+					"Prop name '%s' belongs to a mission prop that has not spawned yet; using a generated name instead\n",
+					name));
+			}
 		}
 
 		// regular name, regular suffix
@@ -688,7 +704,9 @@ int prop_create(const matrix* orient, const vec3d* pos, int prop_type, const cha
 	objp->phys_info.flags = PF_CONST_VEL;
 
 	// For now use the asteroid signature for props as requested by Cyborg.
-	if (Game_mode & GM_MULTIPLAYER) {
+	// once its mission is loaded a client only uses the signatures the server sends, so it takes none itself
+	bool client_after_load = MULTIPLAYER_CLIENT && Multi_mission_loaded;
+	if ((Game_mode & GM_MULTIPLAYER) && !client_after_load) {
 		objp->net_signature = multi_assign_network_signature(MULTI_SIG_ASTEROID);
 	}
 
@@ -747,6 +765,15 @@ void prop_cleanup(int propnum)
 	int entry_index = prop_registry_get_index_of(propnum);
 	if (entry_index < 0)
 		return;
+
+	prop_registry_mark_exited(entry_index);
+}
+
+void prop_registry_mark_exited(int entry_index)
+{
+	Assertion(SCP_vector_inbounds(Prop_registry, entry_index),
+		"Invalid prop registry index %d passed to prop_registry_mark_exited!",
+		entry_index);
 
 	auto entry = &Prop_registry[entry_index];
 	entry->status = PropStatus::EXITED;

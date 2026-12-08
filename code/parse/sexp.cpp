@@ -19970,6 +19970,11 @@ void sexp_prop_create(int n)
 		return;
 
 	// note: model_page_in_textures was called via the sexp preloader
+
+	// the flag is how the server finds this prop again for a player who joins later
+	prop_id_lookup(Objects[objnum].instance)->flags.set(Prop::Prop_Flags::Made_by_sexp);
+	if (MULTIPLAYER_MASTER)
+		send_prop_create_packet(&Objects[objnum]);
 }
 
 // Goober5000
@@ -20068,6 +20073,8 @@ void sexp_prop_vanish(int n)
 		auto prop_entry = eval_prop(n);
 		if (prop_entry != nullptr && prop_entry->status == PropStatus::PRESENT) {
 			prop_entry->objp()->flags.set(Object::Object_Flags::Should_be_dead);
+			if (MULTIPLAYER_MASTER)
+				send_prop_remove_packet(prop_entry->objp()->net_signature);
 			prop_cleanup(prop_entry->propnum);
 		}
 	}
@@ -41837,7 +41844,7 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 
 	{ OP_PROP_VANISH, "prop-vanish\r\n"
 		"\tMakes the named prop vanish\r\n"
-		"\tSingle Player Only!\r\n"
+		"\tIn multiplayer it does not reach props that a script made on another player's computer.\r\n"
 		"\t1: List of prop names to vanish (prop must be in-mission)\r\n"},
 
 	{ OP_DESTROY_INSTANTLY, "destroy-instantly\r\n"
