@@ -77,7 +77,8 @@ class player;
 // Version 61 - 4/17/2023 - Added compatibility for whackable asteroids (added force)
 // Version 62 - 5/26/2025 - Added some modular curve input data to turret firing packets; 5/31/2025 - Added another input
 // Version 63 - 8/4/2026 - Added target forward speed to turret and flak fired packets
-// Version 64 - 11/22/2026 - Added the prop packet: props that spawn, are created or are removed during a mission
+// Version 64 - 12/8/2026 - Added the prop packet (spawned, created, removed, left before a player joined); clients make
+//              cued and prop-create props only from it and take no prop signatures after load
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64

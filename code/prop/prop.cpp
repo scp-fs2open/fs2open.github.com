@@ -704,10 +704,18 @@ int prop_create(const matrix* orient, const vec3d* pos, int prop_type, const cha
 	objp->phys_info.flags = PF_CONST_VEL;
 
 	// For now use the asteroid signature for props as requested by Cyborg.
-	// once its mission is loaded a client only uses the signatures the server sends, so it takes none itself
+	// a client after load takes none; the server's packets number the props it needs
 	bool client_after_load = MULTIPLAYER_CLIENT && Multi_mission_loaded;
 	if ((Game_mode & GM_MULTIPLAYER) && !client_after_load) {
 		objp->net_signature = multi_assign_network_signature(MULTI_SIG_ASTEROID);
+
+		// the asteroid numbers wrap in a long mission, so a number another object still holds is skipped
+		for (int tries = 0; tries < ASTEROID_SIG_MAX - ASTEROID_SIG_MIN; tries++) {
+			const object* holder = multi_get_network_object(objp->net_signature);
+			if (holder == nullptr || holder == objp)
+				break;
+			objp->net_signature = multi_assign_network_signature(MULTI_SIG_ASTEROID);
+		}
 	}
 
 	// this is a little 'dangerous', values like this can cause the physics to do wierd things

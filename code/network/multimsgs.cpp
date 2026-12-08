@@ -9332,7 +9332,7 @@ static void send_prop_info_data(const ubyte* data, int packet_size, net_player* 
 	}
 }
 
-void send_prop_spawn_packet(int parsed_index, ushort signature, net_player* pl)
+void send_prop_spawn_packet(int parsed_index, ushort signature, const char* name, net_player* pl)
 {
 	int packet_size;
 	ubyte data[MAX_PACKET_SIZE];
@@ -9342,6 +9342,7 @@ void send_prop_spawn_packet(int parsed_index, ushort signature, net_player* pl)
 	ADD_DATA(packet_type);
 	ADD_INT(parsed_index);
 	ADD_USHORT(signature);
+	ADD_STRING(name);
 
 	send_prop_info_data(data, packet_size, pl);
 }
@@ -9405,7 +9406,8 @@ void send_prop_state(net_player* pl)
 		} else if (status == PropStatus::PRESENT &&
 				   !(p_prop.spawn_cue == Locked_sexp_true && p_prop.spawn_delay == 0)) {
 			// the joiner made the load-time props itself
-			send_prop_spawn_packet(parsed_index, Prop_registry[p_prop.registry_index].objp()->net_signature, pl);
+			const auto& entry = Prop_registry[p_prop.registry_index];
+			send_prop_spawn_packet(parsed_index, entry.objp()->net_signature, entry.propp()->prop_name, pl);
 		}
 	}
 
@@ -9451,6 +9453,7 @@ void process_prop_info_packet(ubyte* data, header* hinfo)
 	case PROP_INFO_SPAWN:
 		GET_INT(parsed_index);
 		GET_USHORT(signature);
+		GET_STRING(name);
 		break;
 
 	case PROP_INFO_CREATE:
@@ -9517,18 +9520,14 @@ void process_prop_info_packet(ubyte* data, header* hinfo)
 	}
 
 	const char* prop_name = name;
-	if (packet_type == PROP_INFO_SPAWN) {
-		if (!SCP_vector_inbounds(Parse_props, parsed_index)) {
-			prop_packet_dropped("(unknown mission prop)", signature, "this mission file has no such prop");
-			return;
-		}
-		prop_name = Parse_props[parsed_index].name;
+	if (packet_type == PROP_INFO_SPAWN && !SCP_vector_inbounds(Parse_props, parsed_index)) {
+		prop_packet_dropped("(unknown mission prop)", signature, "this mission file has no such prop");
+		return;
 	}
 
 	prop_packet_step_signature_counter(signature);
 
-	// clients number the asteroids they throw themselves, so that number means nothing to the server and can move;
-	// the numbering can already repeat, so every holder moves, not only the first
+	// a client numbers the asteroids it throws itself, so the number can move, and every holder moves since it can repeat
 	for (auto* list : {&obj_used_list, &obj_create_list}) {
 		for (auto* objp : list_range(list)) {
 			if (objp->net_signature == signature && objp->type == OBJ_ASTEROID) {
@@ -9554,7 +9553,8 @@ void process_prop_info_packet(ubyte* data, header* hinfo)
 			return;
 		}
 
-		int objnum = parse_create_prop(&Parse_props[parsed_index]);
+		// the server's name, since a name taken at spawn gets a generated one that depends on each machine's prop slots
+		int objnum = parse_create_prop(&Parse_props[parsed_index], name);
 		if (objnum < 0) {
 			prop_packet_dropped(prop_name, signature, "the object table is full");
 			return;

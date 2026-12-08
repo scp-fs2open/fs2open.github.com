@@ -5480,12 +5480,12 @@ void post_process_path_stuff()
  * Create a prop from its parsed prop, as parse_create_object does for a ship.
  * @return The object number, or -1 if the object table is full
  */
-int parse_create_prop(parsed_prop* p_propp)
+int parse_create_prop(parsed_prop* p_propp, const char* name)
 {
 	int objnum = prop_create(&p_propp->orientation,
 		&p_propp->position,
 		p_propp->prop_info_index,
-		p_propp->name,
+		(name != nullptr) ? name : p_propp->name,
 		p_propp->registry_index);
 	if (objnum < 0) {
 		return -1;
@@ -5528,8 +5528,7 @@ void post_process_mission_props()
 	}
 
 	for (auto& p_prop : Parse_props) {
-		// a cue is not evaluated here: the ship registry it may read does not exist yet, and every player in a
-		// multiplayer game has to make the same props at load to give them the same network signatures
+		// a cue can read the ship registry, which does not exist yet, and every player must make the same props here
 		if (Fred_running || (p_prop.spawn_cue == Locked_sexp_true && p_prop.spawn_delay == 0)) {
 			parse_create_prop(&p_prop);
 			continue;
@@ -5571,7 +5570,9 @@ void mission_eval_prop_cues()
 		if (objnum >= 0) {
 			mprintf(("Prop %s spawned on its cue\n", p_prop.name));
 			if (MULTIPLAYER_MASTER) {
-				send_prop_spawn_packet(static_cast<int>(&p_prop - Parse_props.data()), Objects[objnum].net_signature);
+				send_prop_spawn_packet(static_cast<int>(&p_prop - Parse_props.data()),
+					Objects[objnum].net_signature,
+					prop_id_lookup(Objects[objnum].instance)->prop_name);
 			}
 		}
 	}
