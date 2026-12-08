@@ -19144,7 +19144,8 @@ void ship_page_in()
 	}
 
 	// page in replacement textures - Goober5000
-	// from each ship's final instance, so textures of a class it left (a loadout change) are not loaded; props do the same
+	// from each ship's final instance, so textures of a class it left before paging (the red-alert class restore)
+	// are not loaded; props do the same
 	for (i = 0; i < MAX_SHIPS; i++) {
 		if (Ships[i].objnum >= 0) {
 			modelinstance_page_in_replacement_textures(object_get_model_instance(&Objects[Ships[i].objnum]));

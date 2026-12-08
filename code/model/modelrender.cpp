@@ -337,8 +337,9 @@ void model_render_params::set_replacement_textures(int modelnum, const SCP_vecto
 
 	for (const auto& tr : replacement_textures)
 	{
-		// same loading as a ship or prop in the mission, so "invisible" and animations work here too
-		int new_texture = model_load_replacement_texture(tr.new_texture);
+		// "invisible" as in the mission; plain bm_load otherwise, because menus call this every frame and bm_load
+		// returns a loaded bitmap from its cache, where bm_load_either would search for an animation file first
+		int new_texture = !stricmp(tr.new_texture, "invisible") ? REPLACE_WITH_INVISIBLE : bm_load(tr.new_texture);
 		if (new_texture == -1)
 			continue;
 
