@@ -1335,7 +1335,10 @@ int brief_setup_closeup(brief_icon *bi, bool api_access)
 		break;
 
 	default:
-		Assert( Closeup_icon->ship_class != -1 );
+		if (Closeup_icon->ship_class < 0) {
+			Closeup_icon = nullptr;
+			return -1;
+		}
 		sip = &Ship_info[Closeup_icon->ship_class];
 		strcpy_s(Closeup_type_name, sip->name);
 
