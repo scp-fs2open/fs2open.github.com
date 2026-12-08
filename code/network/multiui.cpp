@@ -8704,11 +8704,9 @@ void multi_maybe_set_mission_loop()
 	// check for (1) mission loop available, (2) don't have to repeat last mission
 	if ( (Campaign.missions[cur].flags & CMISSION_FLAG_HAS_LOOP) && (Campaign.loop_mission != -1) && !require_repeat_mission ) {
 
-		char buffer[512];
-		const auto &desc = Campaign.missions[cur].mission_branch_desc;
-		debrief_assemble_optional_mission_popup_text(buffer, desc.empty() ? nullptr : desc.c_str());
+		auto text = debrief_assemble_optional_mission_popup_text(Campaign.missions[cur].mission_branch_desc);
 
-		int choice = popup(0 , 2, POPUP_NO, POPUP_YES, buffer);
+		int choice = popup(0 , 2, POPUP_NO, POPUP_YES, "%s", text.c_str());
 		if (choice == 1) {
 			Campaign.loop_enabled = 1;
 			Campaign.next_mission = Campaign.loop_mission;
