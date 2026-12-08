@@ -260,9 +260,8 @@ bool ShipTextureReplacementDialogModel::apply()
 		}
 
 		for (size_t i = 0; i < getSize(); i++) {
-			// for a prop, naming the original texture is a real entry: it cancels the class's replacement
-			if ((!_currentTextures[i]["main"].empty()) &&
-				((_currentTextures[i]["main"] != _defaultTextures[i]) || (propp != nullptr))) {
+			// naming the original texture is a real entry: it cancels the class's replacement
+			if (!_currentTextures[i]["main"].empty()) {
 				_mainChanged = true;
 				SCP_string name = _currentTextures[i]["main"];
 				if (testTexture(name)) {
@@ -284,99 +283,45 @@ bool ShipTextureReplacementDialogModel::apply()
 			}
 		}
 		if (propp != nullptr) {
-			propp->replacement_textures = std::move(_propReplacements);
-			prop_apply_replacement_textures(propp);
+			if (!_multi) {
+				propp->replacement_textures = std::move(_propReplacements);
+				prop_apply_replacement_textures(propp);
+			} else {
+				// every marked prop gets the same list, as every marked ship does
+				for (object* objp = GET_FIRST(&obj_used_list); objp != END_OF_LIST(&obj_used_list); objp = GET_NEXT(objp)) {
+					if (objp->type == OBJ_PROP && objp->flags[Object::Object_Flags::Marked]) {
+						prop* marked = prop_id_lookup(objp->instance);
+						if (marked != nullptr) {
+							marked->replacement_textures = _propReplacements;
+							prop_apply_replacement_textures(marked);
+						}
+					}
+				}
+			}
 			_editor->missionChanged();
 			return true;
 		}
 		_editor->missionChanged();
 
-		// Update each affected ship's pmi so the viewport reflects the new textures immediately.
-		// Subtype entries are saved as old_texture = "<base>-<type>" by saveSubMap, so the standard
-		// ship::apply_replacement_textures path would resolve them correctly. We instead write slots
-		// directly from _currentTextures because the dialog already has inherit-from-main resolved
-		// and the new bitmaps still need to be loaded. Doing both in one pass is simpler than
-		// pre-populating new_texture_id on every entry just to call apply_replacement_textures.
-		// After rebuilding we re-layer from_table entries (which remove_ship_entries left intact)
-		// so they survive the make_shared reset of pmi->texture_replace.
-		auto load_tex = [](const SCP_string& name) -> int {
-			if (lcase_equal(name, "invisible"))
-				return REPLACE_WITH_INVISIBLE;
-			int id = bm_load(name);
-			if (id < 0) {
-				int nf, fps;
-				id = bm_load_animation(name.c_str(), &nf, &fps, nullptr, nullptr, false, true);
-			}
-			return id;
-		};
-
-		auto apply_to_ship = [&](int ship_index) {
+		// Update each affected ship's pmi so the viewport shows what the game will: the class's list, then the
+		// ship's own entries (subtype entries are saved as "<base>-<type>", which FindTexture matches), through the
+		// same function the game uses, so an entry naming the original texture cancels the class's here as well
+		auto apply_to_ship = [](int ship_index) {
 			auto& shipp = Ships[ship_index];
-			auto* pmi = model_get_instance(shipp.model_instance_num);
-			auto* pm = model_get(Ship_info[shipp.ship_info_index].model_num);
+			const auto& sip = Ship_info[shipp.ship_info_index];
 
-			pmi->texture_replace = std::make_shared<model_texture_replace>();
-
-			for (size_t i = 0; i < getSize(); i++) {
-				if (_defaultTextures[i].empty())
-					continue;
-
-				const SCP_string& mainName = _currentTextures[i].at("main");
-
-				// Apply to every texture group that uses this base texture; two parts can share
-				// a base bitmap and ship::apply_replacement_textures updates them all.
-				for (int groupIdx = 0; groupIdx < pm->n_textures; groupIdx++) {
-					if (pm->maps[groupIdx].FindTexture(_defaultTextures[i].c_str()) < 0)
-						continue;
-
-					// Main (base) slot.
-					if (!mainName.empty() && !lcase_equal(mainName, _defaultTextures[i])) {
-						int id = load_tex(mainName);
-						if (id != -1)
-							(*pmi->texture_replace)[groupIdx * TM_NUM_TYPES + TM_BASE_TYPE] = id;
-					}
-
-					// Sub-type slots.
-					for (const auto& [tmType, suffix] : MODEL_TEXTURE_SUFFIXES) {
-						const SCP_string typeKey = suffix.substr(1);
-						if (!_replaceMap[i].at(typeKey))
-							continue;
-
-						SCP_string fullName;
-						if (_inheritMap[i].at(typeKey)) {
-							if (mainName.empty() || lcase_equal(mainName, _defaultTextures[i]))
-								continue;
-							fullName = (mainName != "invisible") ? mainName + suffix : mainName;
-						} else {
-							const SCP_string& typeName = _currentTextures[i].at(typeKey);
-							if (typeName.empty())
-								continue;
-							fullName = (typeName != "invisible") ? typeName + suffix : typeName;
-						}
-
-						int id = load_tex(fullName);
-						if (id != -1)
-							(*pmi->texture_replace)[groupIdx * TM_NUM_TYPES + tmType] = id;
-					}
-				}
-			}
-
-			// Re-layer from_table replacements; remove_ship_entries left them in place but the
-			// make_shared above wiped them from the pmi.
+			SCP_vector<texture_replace> own_list;
 			for (const auto& tr : Fred_texture_replacements) {
-				if (!tr.from_table)
-					continue;
-				if (stricmp(tr.ship_name, shipp.ship_name) != 0)
-					continue;
-				int id = (tr.new_texture_id != -1) ? tr.new_texture_id : load_tex(tr.new_texture);
-				if (id == -1)
-					continue;
-				for (int j = 0; j < pm->n_textures; j++) {
-					int tnum = pm->maps[j].FindTexture(tr.old_texture);
-					if (tnum >= 0)
-						(*pmi->texture_replace)[j * TM_NUM_TYPES + tnum] = id;
+				if (!tr.from_table && !stricmp(tr.ship_name, shipp.ship_name)) {
+					own_list.push_back(tr);
 				}
 			}
+
+			modelinstance_apply_replacement_textures(model_get_instance(shipp.model_instance_num),
+				sip.replacement_textures,
+				own_list,
+				sip.name,
+				shipp.ship_name);
 		};
 
 		if (!_multi) {
