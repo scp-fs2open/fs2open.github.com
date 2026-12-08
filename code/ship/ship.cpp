@@ -6790,18 +6790,6 @@ const char* ship::get_display_name() const {
 	}
 }
 
-void ship::apply_replacement_textures(const SCP_vector<texture_replace> &replacements)
-{
-	if (replacements.empty())
-		return;
-
-	polymodel_instance* pmi = model_get_instance(model_instance_num);
-
-	pmi->texture_replace = std::make_shared<model_texture_replace>();
-
-	modelinstance_replace_textures(pmi, replacements);
-}
-
 void ship_apply_replacement_textures(ship* shipp, int ship_class)
 {
 	const auto& sip = Ship_info[ship_class];

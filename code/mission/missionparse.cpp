@@ -5515,8 +5515,7 @@ void post_process_ships_wings()
 		// arrives late (or never); the class's entries are checked when the ship is made, against the class it has then
 		for (SCP_vector<texture_replace>::iterator tr = p_obj.replacement_textures.begin(); tr != p_obj.replacement_textures.end(); ++tr)
 		{
-			tr->new_texture_id = model_load_replacement_texture(tr->new_texture);
-			if (tr->new_texture_id == -1)
+			if (model_load_replacement_texture(tr->new_texture) == -1)
 				model_log_missing_replacement_texture(*tr, Ship_info[p_obj.ship_class].name, p_obj.name);
 
 			// account for FRED

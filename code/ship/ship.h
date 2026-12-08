@@ -968,8 +968,6 @@ public:
 
 	const char* get_display_name() const;
 	bool has_display_name() const;
-
-	void apply_replacement_textures(const SCP_vector<texture_replace> &replacements);
 };
 
 struct ai_target_priority {
