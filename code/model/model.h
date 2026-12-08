@@ -1534,15 +1534,23 @@ void model_log_missing_replacement_texture(const texture_replace& tr, const char
 /**
  * @brief Rebuilds an instance's replacement textures from its class's list, then the object's own list
  *
- * @details Loads each texture by name, leaves out any that fail to load (so the class's texture, or the model's,
- *  stays visible), and pages the rest in. Ships and props both use this, at creation and on a class change.
- *  It discards replacements set any other way (for example by a sexp or the scripting API).
+ * @details Loads each texture by name and leaves out any that fail to load (so the class's texture, or the model's,
+ *  stays visible). Ships and props both use this, at creation and on a class change. It discards replacements set
+ *  any other way (for example by a sexp or the scripting API). Paging in is left to
+ *  modelinstance_page_in_replacement_textures(), which level paging calls on each object's final instance.
  */
 void modelinstance_apply_replacement_textures(polymodel_instance* pmi,
 	const SCP_vector<texture_replace>& class_list,
 	const SCP_vector<texture_replace>& own_list,
 	const char* class_name,
 	const char* object_name);
+
+/**
+ * @brief Marks an instance's replacement textures to be loaded with the level
+ *
+ * @details Only has an effect while a level is paging in (between bm_page_in_start and bm_page_in_stop).
+ */
+void modelinstance_page_in_replacement_textures(const polymodel_instance* pmi);
 
 void model_do_intrinsic_motions(object *objp);
 

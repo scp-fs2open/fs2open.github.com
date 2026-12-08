@@ -335,15 +335,20 @@ void model_render_params::set_replacement_textures(int modelnum, const SCP_vecto
 
 	polymodel* pm = model_get(modelnum);
 
-	for (const auto& tr : replacement_textures) 
+	for (const auto& tr : replacement_textures)
 	{
-		for (int i = 0; i < pm->n_textures; ++i) 
+		// same loading as a ship or prop in the mission, so "invisible" and animations work here too
+		int new_texture = model_load_replacement_texture(tr.new_texture);
+		if (new_texture == -1)
+			continue;
+
+		for (int i = 0; i < pm->n_textures; ++i)
 		{
 			texture_map *tmap = &pm->maps[i];
 
 			int tnum = tmap->FindTexture(tr.old_texture);
 			if (tnum > -1)
-				(*textures)[i * TM_NUM_TYPES + tnum] = bm_load(tr.new_texture);
+				(*textures)[i * TM_NUM_TYPES + tnum] = new_texture;
 		}
 	}
 
@@ -3170,12 +3175,17 @@ void model_clear_missing_replacement_textures()
 	Missing_replacement_textures.clear();
 }
 
+// texture names are case-insensitive, so "Tex" and "tex" are one missing texture
+static SCP_string missing_texture_key(const char* filename)
+{
+	SCP_string key = filename;
+	SCP_tolower(key);
+	return key;
+}
+
 void model_log_missing_replacement_texture(const texture_replace& tr, const char* class_name, const char* object_name)
 {
-	// texture names are case-insensitive, so "Tex" and "tex" are one missing texture
-	SCP_string key = tr.new_texture;
-	SCP_tolower(key);
-	if (!Missing_replacement_textures.insert(key).second) {
+	if (!Missing_replacement_textures.insert(missing_texture_key(tr.new_texture)).second) {
 		return;
 	}
 
@@ -3199,6 +3209,11 @@ void modelinstance_apply_replacement_textures(polymodel_instance* pmi,
 	for (const auto* list : {&class_list, &own_list}) {
 		SCP_vector<texture_replace> loaded;
 		for (auto tr : *list) {
+			// a texture already found missing this mission is skipped without searching every file type again
+			if (Missing_replacement_textures.count(missing_texture_key(tr.new_texture)) > 0) {
+				continue;
+			}
+
 			tr.new_texture_id = model_load_replacement_texture(tr.new_texture);
 
 			// leave out a texture that did not load, so whatever it would have replaced stays visible
@@ -3211,13 +3226,17 @@ void modelinstance_apply_replacement_textures(polymodel_instance* pmi,
 		}
 		modelinstance_replace_textures(pmi, loaded);
 	}
+}
 
-	// only marks the bitmaps; it takes effect while a level is paging in and does nothing later in the mission
-	if (!Fred_running && pmi->texture_replace != nullptr) {
-		for (const auto& texture : *pmi->texture_replace) {
-			if (texture >= 0) {
-				bm_page_in_texture(texture);
-			}
+void modelinstance_page_in_replacement_textures(const polymodel_instance* pmi)
+{
+	if (pmi == nullptr || pmi->texture_replace == nullptr) {
+		return;
+	}
+
+	for (const auto& texture : *pmi->texture_replace) {
+		if (texture >= 0) {
+			bm_page_in_texture(texture);
 		}
 	}
 }

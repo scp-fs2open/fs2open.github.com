@@ -145,7 +145,7 @@ class Fred_mission_save {
 	bool bypass_comment(const char* comment, const char* end = nullptr);
 
 	/**
-	 * @brief Moves past every copy of the comment before the end marker, as bypass_comment does for one
+	 * @brief Deletes every copy of the comment before the end marker, as bypass_comment does for one
 	 */
 	void bypass_all_comments(const char* comment, const char* end);
 

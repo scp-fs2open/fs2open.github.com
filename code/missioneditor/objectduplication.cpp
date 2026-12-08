@@ -220,10 +220,8 @@ void clone_ship_instance_data(int src_shipnum, int dest_shipnum)
 	dest->persona_index = src->persona_index;
 
 	// texture replacement... copy any entries whose ship_name matches src.
-	// Skip from_table entries: those came from the ship class's .tbl/.tbm and
-	// apply to every instance of the class automatically, so re-attaching one
-	// to the duplicate would create a duplicate override that save_objects
-	// wouldn't write anyway.
+	// The list holds only mission entries (a class's list is applied from Ship_info, not copied here); the
+	// from_table check stays as a guard so a class entry could never be attached to the duplicate.
 	{
 		SCP_vector<texture_replace> new_entries;
 		for (const auto& tr : Fred_texture_replacements) {

@@ -19138,8 +19138,13 @@ void ship_page_in()
 			bm_page_in_xparent_texture(Wings[i].wing_insignia_texture);
 	}
 
-	// replacement textures are paged in by modelinstance_apply_replacement_textures() as each ship is created,
-	// which happens while the level is paging in, as for props
+	// page in replacement textures - Goober5000
+	// from each ship's final instance, so textures of a class it left (a loadout change) are not loaded; props do the same
+	for (i = 0; i < MAX_SHIPS; i++) {
+		if (Ships[i].objnum >= 0) {
+			modelinstance_page_in_replacement_textures(object_get_model_instance(&Objects[Ships[i].objnum]));
+		}
+	}
 
 	// should never be NULL, this entire function wouldn't work
 	delete[] ship_class_used;

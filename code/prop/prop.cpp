@@ -848,6 +848,16 @@ void props_level_init()
 	model_clear_missing_replacement_textures();
 }
 
+// called while a level is paging in, after the mission's props are made
+void props_page_in()
+{
+	for (const auto& propp : Props) {
+		if (propp.has_value()) {
+			modelinstance_page_in_replacement_textures(model_get_instance(propp->model_instance_num));
+		}
+	}
+}
+
 void props_level_close()
 {
 	// Clear all props and empty prop slots.  Note that this can happen either before or after objects are cleaned up.
