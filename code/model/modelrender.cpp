@@ -3162,6 +3162,62 @@ void modelinstance_replace_textures(polymodel_instance* pmi, const SCP_vector<te
 	}
 }
 
+// so a missing replacement texture is logged once per mission, not once per ship or prop that names it
+static SCP_unordered_set<SCP_string> Missing_replacement_textures;
+
+void model_clear_missing_replacement_textures()
+{
+	Missing_replacement_textures.clear();
+}
+
+void model_log_missing_replacement_texture(const texture_replace& tr, const char* class_name, const char* object_name)
+{
+	if (!Missing_replacement_textures.insert(tr.new_texture).second) {
+		return;
+	}
+
+	if (tr.from_table) {
+		mprintf(("Could not load replacement texture %s for class %s\n", tr.new_texture, class_name));
+	} else {
+		mprintf(("Could not load replacement texture %s, first seen on %s\n", tr.new_texture, object_name));
+	}
+}
+
+void modelinstance_apply_replacement_textures(polymodel_instance* pmi,
+	const SCP_vector<texture_replace>& class_list,
+	const SCP_vector<texture_replace>& own_list,
+	const char* class_name,
+	const char* object_name)
+{
+	pmi->texture_replace = nullptr;
+
+	// the object's own list goes second, so its entries override the class's
+	for (const auto* list : {&class_list, &own_list}) {
+		SCP_vector<texture_replace> loaded;
+		for (auto tr : *list) {
+			tr.new_texture_id = model_load_replacement_texture(tr.new_texture);
+
+			// leave out a texture that did not load, so whatever it would have replaced stays visible
+			if (tr.new_texture_id == -1) {
+				model_log_missing_replacement_texture(tr, class_name, object_name);
+				continue;
+			}
+
+			loaded.push_back(tr);
+		}
+		modelinstance_replace_textures(pmi, loaded);
+	}
+
+	// only marks the bitmaps; it takes effect while a level is paging in and does nothing later in the mission
+	if (!Fred_running && pmi->texture_replace != nullptr) {
+		for (const auto& texture : *pmi->texture_replace) {
+			if (texture >= 0) {
+				bm_page_in_texture(texture);
+			}
+		}
+	}
+}
+
 // renders a model as if in the tech room or briefing UI
 // model_type 1 for ship class, 2 for weapon class, 3 for pof
 bool render_tech_model(tech_render_type model_type, int x1, int y1, int x2, int y2, float zoom, bool lighting, int class_idx, const matrix* orient, const SCP_string &pof_filename, float close_zoom, const vec3d *close_pos, const SCP_string& tcolor, const SCP_vector<SCP_string>& destroyed_subsystems)

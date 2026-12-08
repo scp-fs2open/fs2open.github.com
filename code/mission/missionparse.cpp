@@ -2580,8 +2580,27 @@ int parse_create_object_sub(p_object *p_objp, bool standalone_ship)
 	// reset texture animations
 	shipp->base_texture_anim_timestamp = _timestamp();
 
-	// handle the replacement textures
-	shipp->apply_replacement_textures(p_objp->replacement_textures);
+	// handle the replacement textures: the class's list from Ship_info (the parse object's copy of it goes stale if a
+	// sexp swaps the class before arrival), then the ship's own entries, which a later class change reapplies
+	{
+		SCP_vector<texture_replace> own_list;
+		for (const auto& tr : p_objp->replacement_textures) {
+			if (!tr.from_table) {
+				own_list.push_back(tr);
+			}
+		}
+
+		modelinstance_apply_replacement_textures(model_get_instance(shipp->model_instance_num),
+			sip->replacement_textures,
+			own_list,
+			sip->name,
+			shipp->ship_name);
+
+		// the editors keep a ship's entries in Fred_texture_replacements, which their dialogs edit
+		if (!Fred_running) {
+			shipp->replacement_textures = std::move(own_list);
+		}
+	}
 
 	// Copy across the alt classes (if any) for FRED
 	if (Fred_running) {
@@ -5510,9 +5529,9 @@ void post_process_ships_wings()
 		{
 			tr->new_texture_id = model_load_replacement_texture(tr->new_texture);
 
-			// not found?
+			// not found? logged here, at load, so a ship that arrives late (or never) is still reported
 			if (tr->new_texture_id < 0)
-				mprintf(("Could not load replacement texture %s for ship %s\n", tr->new_texture, p_obj.name));
+				model_log_missing_replacement_texture(*tr, Ship_info[p_obj.ship_class].name, p_obj.name);
 
 			// account for FRED
 			if (Fred_running)

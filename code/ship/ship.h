@@ -803,6 +803,10 @@ public:
 
 	TIMESTAMP base_texture_anim_timestamp;	// Goober5000 - zero mark for texture animations
 
+	// the mission's own texture replacements for this ship (not its class's), kept so a class change can reapply them;
+	// empty in the editors, which keep them in Fred_texture_replacements
+	SCP_vector<texture_replace> replacement_textures;
+
 	float total_damage_received;        // total damage received (for scoring purposes)
 	float damage_ship[MAX_DAMAGE_SLOTS];    // damage applied from each player
 	int   damage_ship_id[MAX_DAMAGE_SLOTS]; // signature of the damager (corresponds to each entry in damage_ship)

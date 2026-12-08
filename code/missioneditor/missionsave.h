@@ -145,6 +145,11 @@ class Fred_mission_save {
 	bool bypass_comment(const char* comment, const char* end = nullptr);
 
 	/**
+	 * @brief Moves past every copy of the comment before the end marker, as bypass_comment does for one
+	 */
+	void bypass_all_comments(const char* comment, const char* end);
+
+	/**
 	 * @brief Pops a comment off of the fso_ver_comment stack, deleting it
 	 *
 	 * @param[in] pop_all If true, clears the entire stack

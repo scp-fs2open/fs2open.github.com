@@ -6668,6 +6668,8 @@ void ship::clear()
 
 	base_texture_anim_timestamp = _timestamp();
 
+	replacement_textures.clear();
+
 	total_damage_received = 0.0f;
 	memset(&damage_ship, 0, MAX_DAMAGE_SLOTS * sizeof(float));
 	for(int i = 0; i < MAX_DAMAGE_SLOTS; i++)
@@ -11386,32 +11388,9 @@ static void ship_model_change(int n, int ship_type)
 	pmi = model_get_instance(sp->model_instance_num);
 
 	// Goober5000 - deal with texture replacement by re-applying the same code we used during parsing
-	// wookieejedi - replacement textures are loaded in mission parse, so need to load any new textures here
 	// Lafiel - this now has to happen last, as the texture replacement stuff is stored in the pmi
-	if ( !sip->replacement_textures.empty() ) {
-
-		// clear and reset replacement textures because the new positions may be different
-		pmi->texture_replace = std::make_shared<model_texture_replace>();
-		auto& texture_replace_deref = *pmi->texture_replace;
-
-		// now fill them in according to texture name
-		for (const auto& tr : sip->replacement_textures) {
-			// look for textures
-			for (auto j = 0; j < pm->n_textures; j++) {
-
-				texture_map* tmap = &pm->maps[j];
-				int tnum = tmap->FindTexture(tr.old_texture);
-
-				if (tnum > -1) {
-					// load new texture
-					int new_tex = bm_load_either(tr.new_texture);
-					if (new_tex > -1) {
-						texture_replace_deref[j * TM_NUM_TYPES + tnum] = new_tex;
-					}
-				}
-			}
-		}
-	}
+	// the new class's list, then the ship's own mission entries, which survive the class change as a prop's do
+	modelinstance_apply_replacement_textures(pmi, sip->replacement_textures, sp->replacement_textures, sip->name, sp->ship_name);
 }
 
 /**
@@ -19154,26 +19133,8 @@ void ship_page_in()
 			bm_page_in_xparent_texture(Wings[i].wing_insignia_texture);
 	}
 
-	// page in replacement textures - Goober5000
-	for (i = 0; i < MAX_SHIPS; i++)
-	{
-		// is this a valid ship?
-		if (Ships[i].objnum >= 0)
-		{
-			polymodel_instance* pmi = object_get_model_instance(&Objects[Ships[i].objnum]);
-			// do we have any textures?
-			if (pmi->texture_replace != nullptr)
-			{
-				// page in replacement textures
-				for (const auto& texture : *pmi->texture_replace)
-				{
-					if (texture >= 0) {
-						bm_page_in_texture(texture);
-					}
-				}
-			}
-		}
-	}
+	// replacement textures are paged in by modelinstance_apply_replacement_textures() as each ship is created,
+	// which happens while the level is paging in, as for props
 
 	// should never be NULL, this entire function wouldn't work
 	delete[] ship_class_used;

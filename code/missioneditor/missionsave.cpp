@@ -133,6 +133,13 @@ bool Fred_mission_save::bypass_comment(const char* comment, const char* end)
 	return false;
 }
 
+void Fred_mission_save::bypass_all_comments(const char* comment, const char* end)
+{
+	// each pass deletes one line of the mission text, so the loop ends
+	while (bypass_comment(comment, end)) {
+	}
+}
+
 void Fred_mission_save::convert_special_tags_to_retail(char* text, int max_len)
 {
 	replace_all(text, "$quote", "''", max_len);
@@ -4348,7 +4355,7 @@ int Fred_mission_save::save_objects()
 			for (auto& ii : Fred_texture_replacements) {
 				if (!stricmp(shipp->ship_name, ii.ship_name) && !(ii.from_table)) {
 					if (needs_header) {
-						if (optional_string_fred("$Texture Replace:")) {
+						if (optional_string_fred("$Texture Replace:", "$Name:")) {
 							parse_comments(1);
 						} else {
 							fout_version("\n$Texture Replace:");
@@ -4358,14 +4365,14 @@ int Fred_mission_save::save_objects()
 					}
 
 					// write out this entry
-					if (optional_string_fred("+old:")) {
+					if (optional_string_fred("+old:", "$Name:")) {
 						parse_comments(1);
 						fout(" %s", ii.old_texture);
 					} else {
 						fout_version("\n+old: %s", ii.old_texture);
 					}
 
-					if (optional_string_fred("+new:")) {
+					if (optional_string_fred("+new:", "$Name:")) {
 						parse_comments(1);
 						fout(" %s", ii.new_texture);
 					} else {
@@ -4375,13 +4382,26 @@ int Fred_mission_save::save_objects()
 			}
 
 			fso_comment_pop();
+
+			if (needs_header) {
+				bypass_comment(";;FSO 3.6.8;; $Texture Replace:", "$Name:");
+			}
 		} else {
 			bypass_comment(";;FSO 3.6.8;; $Texture Replace:", "$Name:");
 		}
 
+		// a tagged line left behind by a removed entry would pass its version tag on to the next key
+		bypass_all_comments(";;FSO 3.6.8;; +old:", "$Name:");
+		bypass_all_comments(";;FSO 3.6.8;; +new:", "$Name:");
+
 		// end of texture replacement -------------------------------
 
 		fso_comment_pop();
+	}
+
+	// lines of ships not written above (deleted) are left here
+	for (const char* comment : {";;FSO 3.6.8;; $Texture Replace:", ";;FSO 3.6.8;; +old:", ";;FSO 3.6.8;; +new:"}) {
+		bypass_all_comments(comment, "#Wings");
 	}
 
 	fso_comment_pop(true);
@@ -5446,12 +5466,6 @@ int Fred_mission_save::save_props()
 {
 	auto num_props = count_items_with_value(Props);
 
-	// each pass deletes one line of the mission text, so the loop ends
-	auto bypass_all = [this](const char* comment, const char* end) {
-		while (bypass_comment(comment, end)) {
-		}
-	};
-
 	if ((save_config.save_format != MissionFormat::RETAIL) && (num_props > 0)) {
 		fred_parse_flag = 0;
 		size_t count = 0;
@@ -5534,8 +5548,8 @@ int Fred_mission_save::save_props()
 				}
 
 				// a tagged line left behind by a removed entry would pass its version tag on to the next key
-				bypass_all(";;FSO 26.3.0;; +old:", "$Name:");
-				bypass_all(";;FSO 26.3.0;; +new:", "$Name:");
+				bypass_all_comments(";;FSO 26.3.0;; +old:", "$Name:");
+				bypass_all_comments(";;FSO 26.3.0;; +new:", "$Name:");
 
 				fso_comment_pop();
 			}
@@ -5544,7 +5558,7 @@ int Fred_mission_save::save_props()
 
 	// lines of props not written above (deleted, or skipped by this format) are left here
 	for (const char* comment : {";;FSO 26.3.0;; $Texture Replace:", ";;FSO 26.3.0;; +old:", ";;FSO 26.3.0;; +new:"}) {
-		bypass_all(comment, "#Events");
+		bypass_all_comments(comment, "#Events");
 	}
 
 	fso_comment_pop(true);

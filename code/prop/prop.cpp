@@ -26,9 +26,6 @@ SCP_vector<prop_category> Prop_categories;
 
 static SCP_vector<SCP_string> Removed_props;
 
-// so a missing replacement texture is logged once per mission, not once per prop that names it
-static SCP_unordered_set<SCP_string> Missing_replacement_textures;
-
 flag_def_list_new<Prop::Info_Flags> Prop_flags[] = {
     { "no_collide",					Prop::Info_Flags::No_collide,				true, false },
     { "no_fred",					Prop::Info_Flags::No_fred,				true, false },
@@ -724,42 +721,12 @@ void change_prop_type(int n, int prop_type)
 
 void prop_apply_replacement_textures(prop* propp)
 {
-	polymodel_instance* pmi = model_get_instance(propp->model_instance_num);
-	pmi->texture_replace = nullptr;
-
-	for (const auto* list : {&Prop_info[propp->prop_info_index].replacement_textures, &propp->replacement_textures}) {
-		SCP_vector<texture_replace> loaded;
-		for (auto tr : *list) {
-			tr.new_texture_id = model_load_replacement_texture(tr.new_texture);
-
-			// leave out a texture that did not load, so whatever it would have replaced stays visible
-			if (tr.new_texture_id == -1) {
-				if (Missing_replacement_textures.insert(tr.new_texture).second) {
-					if (tr.from_table) {
-						mprintf(("Could not load replacement texture %s for prop class %s\n",
-							tr.new_texture,
-							Prop_info[propp->prop_info_index].name.c_str()));
-					} else {
-						mprintf(("Could not load replacement texture %s, first seen on prop %s\n",
-							tr.new_texture,
-							propp->prop_name));
-					}
-				}
-				continue;
-			}
-
-			loaded.push_back(tr);
-		}
-		modelinstance_replace_textures(pmi, loaded);
-	}
-
-	if (!Fred_running && pmi->texture_replace != nullptr) {
-		for (const auto& texture : *pmi->texture_replace) {
-			if (texture >= 0) {
-				bm_page_in_texture(texture);
-			}
-		}
-	}
+	const auto& pip = Prop_info[propp->prop_info_index];
+	modelinstance_apply_replacement_textures(model_get_instance(propp->model_instance_num),
+		pip.replacement_textures,
+		propp->replacement_textures,
+		pip.name.c_str(),
+		propp->prop_name);
 }
 
 void prop_render(object* obj, model_draw_list* scene)
@@ -876,7 +843,9 @@ void prop_render(object* obj, model_draw_list* scene)
 void props_level_init()
 {
 	Props.clear();
-	Missing_replacement_textures.clear();
+
+	// props_level_init runs at every mission start in the game, FRED, qtFRED and the lab, before ships are made
+	model_clear_missing_replacement_textures();
 }
 
 void props_level_close()
