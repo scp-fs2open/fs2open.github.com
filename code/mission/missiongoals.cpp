@@ -867,7 +867,7 @@ void mission_event_unset_directive_special(int event)
 	Mission_directive_special_timestamp = TIMESTAMP::invalid();
 }
 
-void mission_event_set_known_false(int event)
+static void mission_event_set_known_false(int event)
 {
 	auto eventp = &Mission_events[event];
 	eventp->timestamp = _timestamp();
@@ -1060,15 +1060,13 @@ void mission_process_event( int event )
 	Event_index = -1;
 	Mission_events[event].result = result;
 
-	// failing here, in place of the bookkeeping below, keeps a true event from being scored or playing the completion
-	// sound
+	// a fail in place of the bookkeeping below gives a true event no score or completion sound
 	if (Event_pending_action == EventAction::Fail) {
 		mission_event_fail(event);
 		return;
 	}
 
-	// if the sexpression is known false, then no need to evaluate anymore
-	// (unless the event reset itself, e.g. from the else branch of an if-then-else whose condition is known false)
+	// if the sexpression is known false, then no need to evaluate anymore, unless it reset itself (e.g. an else branch)
 	if ((sindex >= 0) && (Sexp_nodes[sindex].value == SEXP_KNOWN_FALSE) &&
 		(Event_pending_action != EventAction::Reset)) {
 		// (The update this sends would always fire on MULTIPLAYER_MASTER on retail because sindex and the formula were guaranteed to be different)

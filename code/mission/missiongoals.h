@@ -172,7 +172,6 @@ void mission_goal_validation_change( int goal_num, bool valid );
 void mission_event_set_directive_special(int event);
 void mission_event_unset_directive_special(int event);
 
-void mission_event_set_known_false(int event);
 void mission_event_fail(int event);
 void mission_event_reset(int event);
 

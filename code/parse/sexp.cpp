@@ -38933,9 +38933,8 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 
 	{ OP_RESET_EVENT, "Reset-Event (Action operator)\r\n"
 		"Clears all information associated with an event, resetting SEXP nodes and status flags so that it is as if the event had never been evaluated.  "
-		"An event that resets itself does so after its actions run, so no other event or directive sees it as true, although "
-		"its score and directive sound still apply; it is re-evaluated at every goal check, with no interval, while its "
-		"condition stays true, and it may run twice in one frame.  "
+		"An event that resets itself does so after its actions run, so no other event or directive sees it as true; it is "
+		"re-evaluated at every goal check, with no interval, while its condition stays true, and may run twice in a frame.  "
 		"Takes 1 or more arguments...\r\n"
 		"\tAll:\tName of the event"
 	},
@@ -38944,8 +38943,8 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 		"Fails one or more events, as if their formulas had become known false.  A failed event is never evaluated again, "
 		"is-event-false becomes true for it, events chained after it will not fire, and it gives no score.  A failed directive "
 		"shows as failed if the player has reached it; otherwise it never appears.  An event that is already done is left "
-		"alone.  An event that fails itself still runs its actions and records as true in the event log, then reports "
-		"failed.\r\n"
+		"alone.  An event that fails itself still runs its actions and records its result in the event log, then reports "
+		"failed.  If an event both fails and resets itself, the last call wins.\r\n"
 		"Takes 1 or more arguments...\r\n"
 		"\tAll:\tName of the event"
 	},
