@@ -25,6 +25,7 @@ class texture_map_h
  protected:
 	int model_num;		// polymodel::id, as in model_h
 	int pmi_id;			// polymodel_instance::id, or -1 for a model-level handle
+	int owner_sig;		// signature of the object pmi_id belonged to, as model_instance_owner_signature() gives it
 	int map_index;		// index into polymodel::maps
 
  public:
