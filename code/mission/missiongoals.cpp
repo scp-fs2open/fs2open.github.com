@@ -866,6 +866,22 @@ void mission_event_unset_directive_special(int event)
 	Mission_directive_special_timestamp = TIMESTAMP::invalid();
 }
 
+void mission_event_set_known_false(int event)
+{
+	auto eventp = &Mission_events[event];
+	eventp->timestamp = _timestamp();
+	eventp->flags &= ~MEF_TIMESTAMP_HAS_INTERVAL;
+	eventp->satisfied_time = _timestamp();
+	// _argv[-1] - repeat_count of -1 would mean repeat indefinitely, so set to 0 instead.
+	eventp->repeat_count = 0;
+	eventp->flags |= MEF_EVENT_IS_DONE;	// in lieu of setting formula to -1
+
+	// Also send an update.
+	if (MULTIPLAYER_MASTER) {
+		send_event_update_packet(event);
+	}
+}
+
 void mission_event_set_completion_sound_timestamp()
 {
 	Mission_directive_sound_timestamp = _timestamp(DIRECTIVE_SOUND_DELAY);
@@ -1008,18 +1024,8 @@ void mission_process_event( int event )
 
 	// if the sexpression is known false, then no need to evaluate anymore
 	if ((sindex >= 0) && (Sexp_nodes[sindex].value == SEXP_KNOWN_FALSE)) {
-		Mission_events[event].timestamp = _timestamp();
-		Mission_events[event].flags &= ~MEF_TIMESTAMP_HAS_INTERVAL;
-		Mission_events[event].satisfied_time = _timestamp();
-		// _argv[-1] - repeat_count of -1 would mean repeat indefinitely, so set to 0 instead.
-		Mission_events[event].repeat_count = 0;
-		Mission_events[event].flags |= MEF_EVENT_IS_DONE;	// in lieu of setting formula to -1
-
-		// Also send an update.
-		// (This would always fire on MULTIPLAYER_MASTER on retail because sindex and the formula were guaranteed to be different)
-		if (MULTIPLAYER_MASTER) {
-			send_event_update_packet(event);
-		}
+		// (The update this sends would always fire on MULTIPLAYER_MASTER on retail because sindex and the formula were guaranteed to be different)
+		mission_event_set_known_false(event);
 		return;
 	}
 

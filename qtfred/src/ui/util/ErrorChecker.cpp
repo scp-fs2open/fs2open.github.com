@@ -1070,6 +1070,11 @@ int ErrorChecker::checkMissionEvents() {
 		if (fred_check_sexp(event.formula, OPR_NULL, "mission event \"%s\"", event.name.c_str())) {
 			return -1;
 		}
+
+		if (query_fail_event_names(event.formula, event.name.c_str())) {
+			error("Mission event \"%s\" uses fail-event on itself; use fail-event from a different event",
+				  event.name.c_str());
+		}
 	}
 	return 0;
 }

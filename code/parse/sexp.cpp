@@ -213,6 +213,7 @@ SCP_vector<sexp_oper> Operators = {
 	{ "is-previous-event-false",		OP_PREVIOUS_EVENT_FALSE,				2,	3,			SEXP_BOOLEAN_OPERATOR,	},
 	{ "is-previous-event-incomplete",	OP_PREVIOUS_EVENT_INCOMPLETE,			2,	3,			SEXP_BOOLEAN_OPERATOR,	},
 	{ "reset-event",					OP_RESET_EVENT,							1,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// Goober5000
+	{ "fail-event",						OP_FAIL_EVENT,							1,	INT_MAX,	SEXP_ACTION_OPERATOR,	},
 	{ "reset-goal",						OP_RESET_GOAL,							1,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// Goober5000
 
 	//Objectives Category
@@ -1833,6 +1834,25 @@ int query_node_in_sexp(int node, int sexp)
 	}
 
 	return 0;
+}
+
+/**
+ * Determine if a fail-event within the given sexp chain names the given event.
+ */
+bool query_fail_event_names(int sexp, const char* event_name)
+{
+	if (sexp == -1)
+		return false;
+
+	if (Sexp_nodes[sexp].subtype == SEXP_ATOM_OPERATOR && get_operator_const(sexp) == OP_FAIL_EVENT) {
+		for (int arg = CDR(sexp); arg >= 0; arg = CDR(arg)) {
+			if (!stricmp(CTEXT(arg), event_name))
+				return true;
+		}
+	}
+
+	return query_fail_event_names(Sexp_nodes[sexp].first, event_name) ||
+		   query_fail_event_names(Sexp_nodes[sexp].rest, event_name);
 }
 
 /**
@@ -19410,6 +19430,40 @@ void sexp_reset_event(int node)
 }
 
 /**
+ * Fails events that are not already done or currently true, as if their formulas had become known false.
+ */
+void sexp_fail_event(int node)
+{
+	for (int n = node; n >= 0; n = CDR(n))
+	{
+		auto name = CTEXT(n);
+		int event_num = mission_event_lookup(name);
+		if (event_num < 0)
+		{
+			Warning(LOCATION, "Could not find event '%s'", name);
+			continue;
+		}
+
+		// the running event's own bookkeeping runs after its actions and would overwrite the failure
+		if (event_num == Event_index)
+		{
+			Warning(LOCATION, "Event '%s' cannot fail itself; use fail-event from a different event", name);
+			continue;
+		}
+
+		auto eventp = &Mission_events[event_num];
+		if ((eventp->flags & MEF_EVENT_IS_DONE) || eventp->result)
+			continue;
+
+		// a special directive reports its own status, so it would never show as failed
+		if (eventp->flags & MEF_DIRECTIVE_SPECIAL)
+			mission_event_unset_directive_special(event_num);
+
+		mission_event_set_known_false(event_num);
+	}
+}
+
+/**
  * Resets a goal, its status, and its nodes so that it is as if the goal had never been evaluated.
  */
 void sexp_reset_goal(int node)
@@ -28679,6 +28733,11 @@ int eval_sexp(int cur_node, int referenced_node)
 				sexp_val = SEXP_TRUE;
 				break;
 
+			case OP_FAIL_EVENT:
+				sexp_fail_event(node);
+				sexp_val = SEXP_TRUE;
+				break;
+
 			case OP_RESET_GOAL:
 				sexp_reset_goal(node);
 				sexp_val = SEXP_TRUE;
@@ -32319,6 +32378,7 @@ int query_operator_return_type(int op)
 		case OP_FORCE_REARM:
 		case OP_ABORT_REARM:
 		case OP_RESET_EVENT:
+		case OP_FAIL_EVENT:
 		case OP_RESET_GOAL:
 			return OPR_NULL;
 
@@ -33861,6 +33921,7 @@ int query_operator_argument_type(int op_index, int argnum)
 				return OPF_POSITIVE;
 
 		case OP_RESET_EVENT:
+		case OP_FAIL_EVENT:
 			return OPF_EVENT_NAME;
 
 		case OP_RESET_GOAL:
@@ -37030,6 +37091,7 @@ int get_category(int op_id)
 		case OP_EVENT_TRUE_MSECS_DELAY:
 		case OP_EVENT_FALSE_MSECS_DELAY:
 		case OP_RESET_EVENT:
+		case OP_FAIL_EVENT:
 		case OP_RESET_GOAL:
 			return OP_CATEGORY_GOAL_EVENT;
 
@@ -38912,6 +38974,16 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 
 	{ OP_RESET_EVENT, "Reset-Event (Action operator)\r\n"
 		"Clears all information associated with an event, resetting SEXP nodes and status flags so that it is as if the event had never been evaluated.  "
+		"Takes 1 or more arguments...\r\n"
+		"\tAll:\tName of the event"
+	},
+
+	{ OP_FAIL_EVENT, "Fail-Event (Action operator)\r\n"
+		"Fails one or more events, as if their formulas had become known false.  A failed event is never evaluated again, "
+		"is-event-false becomes true for it, events chained after it will not fire, and it gives no score.  A failed directive "
+		"shows as failed if the player has reached it; otherwise it never appears.  An event that is already done, or is "
+		"currently true, is left alone; for a repeating event, that means one whose most recent check was true.  An event "
+		"cannot fail itself, because its result is decided after its actions run; use a separate event.\r\n"
 		"Takes 1 or more arguments...\r\n"
 		"\tAll:\tName of the event"
 	},
