@@ -1023,8 +1023,12 @@ void lens_flare_frame_update()
 		// Thrusters are not in this bookkeeping on purpose: an engine's glow is the
 		// light the flare is *of*, not a second drawing of the same artifact, so it
 		// keeps rendering.
+		// src.intensity includes the occlusion visibility and the brightness of the
+		// sun. Thus the sprite comes back smoothly while a ship moves across the
+		// sun, and a dim sun hides the sprite only as far as its starburst shows.
 		if (src.kind == flare_source_kind::sun) {
-			Sun_starburst_coverage[src.index] = starburst_coverage(lens, settings);
+			Sun_starburst_coverage[src.index] =
+				starburst_coverage(lens, settings) * std::clamp(src.intensity, 0.0f, 1.0f);
 		}
 	}
 

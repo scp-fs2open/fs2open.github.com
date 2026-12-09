@@ -304,6 +304,9 @@ TEST_F(SexpLensTableTest, FlareStrengthOperatorKeepsItsFactorsAcrossALensChange)
 	EXPECT_FLOAT_EQ(now.ghost_brightness, tabled.ghost_brightness * 0.5f);
 	EXPECT_FLOAT_EQ(now.starburst_brightness, tabled.starburst_brightness * 0.5f);
 	EXPECT_FLOAT_EQ(now.starburst_scale, tabled.starburst_scale * 0.5f);
+	// The call had no fifth argument, so the ghost count of heliar does not carry over.
+	ASSERT_NE(graphics::lens_flare_get_system(heliar)->max_ghosts, graphics::lens_flare_get_system(tessar)->max_ghosts);
+	EXPECT_EQ(now.max_ghosts, tabled.max_ghosts);
 
 	// The next mission starts with no factors.
 	graphics::lens_flare_reset_for_level();

@@ -17170,9 +17170,12 @@ void sexp_set_lens_flare_strength(int node)
 			sexp_lens_next_factor_pct(n, factors.ghost_brightness);
 			sexp_lens_next_factor_pct(n, factors.starburst_brightness);
 			sexp_lens_next_factor_pct(n, factors.starburst_scale);
-			sexp_lens_next_int(n, set.max_ghosts, 0, graphics::MAX_LENS_FLARE_GHOSTS);
-
-			overrides.max_ghosts = set.max_ghosts;
+			// Write the override only when the fifth argument is present. Otherwise
+			// the ghost count of the current lens stays after a lens change.
+			if (n >= 0) {
+				sexp_lens_next_int(n, set.max_ghosts, 0, graphics::MAX_LENS_FLARE_GHOSTS);
+				overrides.max_ghosts = set.max_ghosts;
+			}
 		});
 }
 
