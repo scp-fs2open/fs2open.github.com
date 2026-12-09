@@ -1494,6 +1494,21 @@ int psnet_rel_send(PSNET_SOCKET_RELIABLE socketid, ubyte *data, int length, int 
 	return 0;
 }
 
+int psnet_rel_free_send_buffers(PSNET_SOCKET_RELIABLE socketid)
+{
+	if ((socketid >= MAXRELIABLESOCKETS) || (Reliable_sockets[socketid].status != RNF_CONNECTED)) {
+		return 0;
+	}
+
+	int free_buffers = 0;
+	for (auto buffer : Reliable_sockets[socketid].sbuffers) {
+		if (buffer == nullptr) {
+			free_buffers++;
+		}
+	}
+	return free_buffers;
+}
+
 // Return codes:
 // -1 socket not connected
 // 0 No packet ready to receive

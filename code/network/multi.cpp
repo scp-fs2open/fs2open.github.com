@@ -40,6 +40,7 @@
 #include "missionui/missiondebrief.h"
 #include "network/multi_pause.h"
 #include "mission/missiongoals.h"
+#include "mission/missionlog.h"
 #include "network/multi_log.h"
 #include "network/multi_rate.h"
 #include "network/multi_lua.h"
@@ -1245,6 +1246,7 @@ void multi_do_frame()
 
 			// for any potential ingame joiners
 			multi_handle_ingame_joiners();
+			mission_log_replay_frame();
 		} else {
 			// the clients need to do some processing of stuff as well			
 		}

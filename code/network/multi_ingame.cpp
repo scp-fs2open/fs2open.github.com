@@ -40,6 +40,7 @@
 #include "hud/hudets.h"
 #include "hud/hudshield.h"
 #include "mission/missionhotkey.h"
+#include "mission/missionlog.h"
 #include "globalincs/alphacolors.h"
 #include "io/timer.h"
 #include "playerman/player.h"
@@ -225,6 +226,7 @@ void multi_handle_ingame_joiners()
 				Net_players[idx].flags &= ~(NETINFO_FLAG_INGAME_JOIN);
 				send_event_state(&Net_players[idx]);
 				send_goal_state(&Net_players[idx]);
+				mission_log_replay_start(&Net_players[idx]);
 				Netgame.flags &= ~(NG_FLAG_INGAME_JOINING_CRITICAL | NG_FLAG_INGAME_JOINING);
 			}
 		
@@ -1681,6 +1683,7 @@ void process_ingame_ship_request_packet(ubyte *data, header *hinfo)
 		Net_players[player_num].flags &= ~(NETINFO_FLAG_INGAME_JOIN);
 		send_event_state(&Net_players[player_num]);
 		send_goal_state(&Net_players[player_num]);
+		mission_log_replay_start(&Net_players[player_num]);
 		multi_assign_player_ship( player_num, objp, Ships[objp->instance].ship_info_index );
 
 		// update his ets and link status stuff

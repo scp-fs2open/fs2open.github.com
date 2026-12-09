@@ -313,8 +313,12 @@ void send_ship_create_packet(object *objp, bool is_support = false );
 // packet indicating a ship is departing
 void send_ship_depart_packet( object *objp, int method = -1 );
 
-// send a mission log item packet
-void send_mission_log_packet( log_entry* entry );
+// send a mission log item packet; returns the packet's size
+#define LOG_UPDATE_CATCH_UP		(1<<0)		// replayed to an in-game joiner
+#define LOG_UPDATE_PDISPLAY		(1<<1)		// a primary display name follows
+#define LOG_UPDATE_SDISPLAY		(1<<2)		// a secondary display name follows
+
+int send_mission_log_packet(log_entry* entry, bool catch_up = false, net_player* pl = nullptr);
 
 // send a mission message packet
 void send_mission_message_packet(int id, const char *who_from, int priority, int timing, int source, int builtin_type, int multi_target, int multi_team_filter, int delay = 0, int event_num_to_cancel = -1);
@@ -523,6 +527,9 @@ void process_sw_query_packet(ubyte *data, header *hinfo);
 #define EVENT_UPDATE_RESET		(1<<0)		// the server reset the event
 #define EVENT_UPDATE_CATCH_UP	(1<<1)		// part of the event state sent to an in-game joiner
 #define EVENT_UPDATE_HAS_TIME	(1<<2)		// the server has a satisfied time for the event
+#define EVENT_UPDATE_STAMP		(1<<3)		// the event's timestamp follows, in ms from now
+#define EVENT_UPDATE_STAMP_IMMEDIATE	(1<<4)	// the event's timestamp is immediate
+#define EVENT_UPDATE_STAMP_NEVER	(1<<5)		// the event's timestamp is never
 
 void send_event_update_packet(int event, ubyte update_flags = 0, net_player* pl = nullptr);
 void process_event_update_packet(ubyte *data, header *hinfo);
