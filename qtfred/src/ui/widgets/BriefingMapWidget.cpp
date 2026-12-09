@@ -652,12 +652,11 @@ void BriefingMapWidget::restoreMainViewportFrame(bool wasActive) {
 		return;
 	}
 	auto* mainView = _viewport->renderer->getTargetViewport();
-	auto mainSize = mainView->getSize();
 	gr_use_viewport(mainView);
-	// Round rather than truncate: getSize() is in logical pixels, and Qt rounds when it sizes the
-	// native surface from them, same as FredRenderer::render_frame().
-	gr_screen_resize(static_cast<int>(std::lround(mainSize.first * devicePixelRatio())),
-		static_cast<int>(std::lround(mainSize.second * devicePixelRatio())));
+	// Use the device pixel ratio of the main view, not of this dialog: the two windows can be on
+	// monitors with a different scale. Same as FredRenderer::render_frame().
+	const auto pixelSize = mainView->getPixelSize();
+	gr_screen_resize(static_cast<int>(pixelSize.first), static_cast<int>(pixelSize.second));
 	g3_start_frame(0);
 	g3_set_view_matrix(&_viewport->camera.eye_pos, &_viewport->camera.eye_orient, 0.5f);
 }
