@@ -2578,6 +2578,14 @@ int Fred_mission_save::save_mission_info()
 	parse_comments();
 	fout("\n%s", coalesce(The_mission.notes.get(), ""));
 
+	// make sure $End Notes starts on the beginning of its own line
+	if (The_mission.notes) {
+		auto notes = The_mission.notes.get();
+		auto len = strlen(notes);
+		if (len > 0 && notes[len - 1] != '\n')
+			fout("\n");
+	}
+
 	required_string_fred("$End Notes:");
 	parse_comments(0);
 
