@@ -12542,15 +12542,18 @@ bool in_autoaim_fov(ship *shipp, int bank_to_fire, object *obj)
 	const bool autoaim_flagged = ((sip->aiming_flags[Object::Aiming_Flags::Autoaim]) || (winfo_p->aiming_flags[Object::Aiming_Flags::Autoaim]));
 	const bool autoaim_convergence_flagged = ((sip->aiming_flags[Object::Aiming_Flags::Autoaim_convergence]) || (winfo_p->aiming_flags[Object::Aiming_Flags::Autoaim_convergence]));
 
+	const bool fix_autoaim = The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_autoaim];
+	const float player_autoaim_fov = (!fix_autoaim || Objects[shipp->objnum].flags[Object::Object_Flags::Player_ship]) ? The_mission.ai_profile()->player_autoaim_fov[Game_skill_level] : 0.0f;
+
 	// Now check that we have a target and an FOV value
-	has_converging_autoaim = ((autoaim_convergence_flagged || (The_mission.ai_profile()->player_autoaim_fov[Game_skill_level] > 0.0f && !( Game_mode & GM_MULTIPLAYER ))) && aip->target_objnum != -1);
+	has_converging_autoaim = ((autoaim_convergence_flagged || (player_autoaim_fov > 0.0f && !( Game_mode & GM_MULTIPLAYER ))) && aip->target_objnum != -1);
 	has_autoaim = ((autoaim_flagged || has_converging_autoaim || (sip->bank_autoaim_fov[bank_to_fire] > 0.0f)) && aip->target_objnum != -1);
 
 	if (!has_autoaim) {
 		return false;
 	}
 
-	autoaim_fov = std::max({shipp->autoaim_fov, The_mission.ai_profile()->player_autoaim_fov[Game_skill_level], winfo_p->autoaim_fov, sip->bank_autoaim_fov[bank_to_fire]});
+	autoaim_fov = std::max({shipp->autoaim_fov, player_autoaim_fov, winfo_p->autoaim_fov, sip->bank_autoaim_fov[bank_to_fire]});
 
 	if (aip->targeted_subsys != nullptr) {
 		get_subsystem_world_pos(&Objects[aip->target_objnum], aip->targeted_subsys, &target_position);
@@ -12751,15 +12754,18 @@ int ship_fire_primary(object * obj, int force, bool rollback_shot)
 		const bool autoaim_convergence_flagged = ((sip->aiming_flags[Object::Aiming_Flags::Autoaim_convergence]) || (winfo_p->aiming_flags[Object::Aiming_Flags::Autoaim_convergence]));
 		const bool auto_convergence_flagged = ((sip->aiming_flags[Object::Aiming_Flags::Auto_convergence]) || (winfo_p->aiming_flags[Object::Aiming_Flags::Auto_convergence]));
 
+		const bool fix_autoaim = The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_autoaim];
+		const float player_autoaim_fov = (!fix_autoaim || obj->flags[Object::Object_Flags::Player_ship]) ? The_mission.ai_profile()->player_autoaim_fov[Game_skill_level] : 0.0f;
+
 		// Now add in other checks like difficulty and game mode as appropriate. Also make sure we have a target and an FOV if necessary.
-		has_converging_autoaim = ((autoaim_convergence_flagged || (The_mission.ai_profile()->player_autoaim_fov[Game_skill_level] > 0.0f && !( Game_mode & GM_MULTIPLAYER ))) && aip->target_objnum != -1);
+		has_converging_autoaim = ((autoaim_convergence_flagged || (player_autoaim_fov > 0.0f && !( Game_mode & GM_MULTIPLAYER ))) && aip->target_objnum != -1);
 		has_autoaim = ((autoaim_flagged || has_converging_autoaim || (sip->bank_autoaim_fov[bank_to_fire] > 0.0f)) && aip->target_objnum != -1);
 		needs_target_pos = ((auto_convergence_flagged || has_autoaim) && aip->target_objnum != -1);
 		// TODO: check if weapon has launch curves that might need distance to enemy
 
 		if (needs_target_pos) {
 			if (has_autoaim) {
-				autoaim_fov = std::max({shipp->autoaim_fov, The_mission.ai_profile()->player_autoaim_fov[Game_skill_level], winfo_p->autoaim_fov, sip->bank_autoaim_fov[bank_to_fire]});
+				autoaim_fov = std::max({shipp->autoaim_fov, player_autoaim_fov, winfo_p->autoaim_fov, sip->bank_autoaim_fov[bank_to_fire]});
 			}
 
 			// If a subsystem is targeted, fire in that direction instead
@@ -12966,6 +12972,10 @@ int ship_fire_primary(object * obj, int force, bool rollback_shot)
 				firing_orient = firing_orient * obj->orient;
 			}
 
+			// each shot below may aim firing_orient at its own convergence point, so every shot starts again from the
+			// bank's orientation rather than from wherever the previous gun was aimed
+			const matrix bank_firing_orient = firing_orient;
+
 			bool in_automatic_aim_fov = false;
 			float dist_to_aim = 0;
 
@@ -12982,11 +12992,8 @@ int ship_fire_primary(object * obj, int force, bool rollback_shot)
 					time_to_target = dist_to_target / winfo_p->max_speed;
 				}
 
-				// This is to circumvent a nine-year-old bug that prevents autoaim from working in multi. In most cases polish_predicted_target_pos needs
-				// the Player object, but in multi it needs the shooting object.  Also, additional conditions would need to be added in the future if you 
-				// want to apply autoaim to AI, for whatever reason.
-				// a player joining a game in progress has no ship yet, so measure from the shooter
-				object* object_to_send = (obj->flags[Object::Object_Flags::Player_ship] || Player_obj == nullptr) ? obj : Player_obj;
+				// without the fix, non-player ships keep leading from Player_obj, which mods may have tuned AI accuracy around
+				object* object_to_send = (fix_autoaim || obj->flags[Object::Object_Flags::Player_ship] || Player_obj == nullptr) ? obj : Player_obj;
 
 				vm_vec_scale_add(&predicted_target_pos, &target_position, &target_velocity_vec, time_to_target);
 				polish_predicted_target_pos(winfo_p, &Objects[aip->target_objnum], &target_position, &predicted_target_pos, dist_to_target, &last_delta_vec, 1, object_to_send);
@@ -13305,6 +13312,8 @@ int ship_fire_primary(object * obj, int force, bool rollback_shot)
 							sub_shots = weapon_model->gun_banks[0].num_slots;
 
 						for(int s = 0; s<sub_shots; s++){
+							firing_orient = bank_firing_orient;
+
 							pnt = pm->gun_banks[bank_to_fire].pnt[pt];
 							vec3d dir;
 							dir = pm->gun_banks[bank_to_fire].norm[pt];
