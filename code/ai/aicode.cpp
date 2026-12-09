@@ -2673,7 +2673,7 @@ void ai_attack_object(object* attacker, object* attacked, int ship_info_index, i
 	if (attacked == nullptr) {
 		aip->choose_enemy_timestamp = timestamp(0);
 		// retail hardcoded the attacker limit here instead of using the profile value
-		int max_attackers = The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_max_attackers]
+		int max_attackers = The_mission.ai_profile()->flags[AI::Profile_Flags::Max_attackers_applies_to_ai]
 			? The_mission.ai_profile()->max_attackers[Game_skill_level]
 			: 4;
 		// nebula safe
@@ -15584,6 +15584,13 @@ void ai_frame(int objnum)
 		}
 	}
 
+	// An order that picks its own target may find every candidate at the table cap; rather than process it again every
+	// frame (resending it in multiplayer), wait for the ship's next enemy check.  Read before find_enemy() restarts it.
+	bool order_search_waits = The_mission.ai_profile()->flags[AI::Profile_Flags::Max_attackers_applies_to_ai] &&
+							  (target_objnum < 0) && !timestamp_elapsed(aip->choose_enemy_timestamp) &&
+							  (aip->active_goal >= 0) && (aip->active_goal < MAX_AI_GOALS) &&
+							  ai_goal_picks_own_target(aip->goals[aip->active_goal].ai_mode);
+
 	//	Find an enemy if don't already have one.
 	En_objp = NULL;
 	if ( ai_need_new_target(Pl_objp, target_objnum) ) {
@@ -15660,7 +15667,7 @@ void ai_frame(int objnum)
 		// Without this fighter/bomber whose strafe target is destroyed drops to AIM_NONE (see ai_execute_behavior)
 		// with its active_goal still set, so a standing order like attack-any is never re-processed
 		// and the ship slows to zero and remains still until another order is issued.
-		if (En_objp == nullptr) {
+		if (En_objp == nullptr && !order_search_waits) {
 			aip->active_goal = -1;
 		}
 	}
@@ -15669,7 +15676,7 @@ void ai_frame(int objnum)
 	// returns early while active_goal is set.  Clear the active goal so the order is re-processed next frame.
 	else if (The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_ai_target_recovery] && aip->mode == AIM_NONE
 		&& aip->active_goal >= 0 && aip->active_goal < MAX_AI_GOALS
-		&& ai_goal_is_standing_chase(aip->goals[aip->active_goal].ai_mode)) {
+		&& ai_goal_is_standing_chase(aip->goals[aip->active_goal].ai_mode) && !order_search_waits) {
 		aip->active_goal = -1;
 	}
 
