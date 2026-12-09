@@ -10378,7 +10378,20 @@ static bool ai_fixed_attacker_limit()
 		AI::Profile_Flags::Max_attackers_applies_to_ai);
 }
 
-//	For all objects attacking object #objnum, remove the one that is farthest away (under the fix, not one under an order).
+// a ship whose goal attacks this one by name comes straight back: ai_attack_object() clears the ignore an eviction sets
+static bool ai_goal_names_target(const ai_info* aip, const ship* target_shipp)
+{
+	// the list is sorted, so this is the goal in force, or the one a dynamic chase returns to
+	const ai_goal* aigp = &aip->goals[0];
+	ai_goal_mode mode = aigp->ai_mode;
+
+	return !aigp->flags[AI::Goal_Flags::Goal_on_hold] && (aigp->target_name != nullptr) &&
+		   (mode == AI_GOAL_CHASE || mode == AI_GOAL_DESTROY_SUBSYSTEM || mode == AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP ||
+			   ai_goal_is_disable_or_disarm(mode)) &&
+		   (stricmp(aigp->target_name, target_shipp->ship_name) == 0);
+}
+
+//	For all objects attacking object #objnum, remove the one that is farthest away.
 //	Retail inverted the comparison and removed the closest attacker instead; the fixed limit corrects this.
 //	Do this by resuming previous behavior, if any.  If not, set target_objnum to -1.
 //	Returns true if an attacker was removed.
@@ -10388,6 +10401,7 @@ bool remove_farthest_attacker(int objnum)
 	ship_obj	*so;
 	float		farthest_dist;
 	bool		fix_selection = ai_fixed_attacker_limit();
+	bool		keep_goal_attackers = The_mission.ai_profile()->flags[AI::Profile_Flags::Max_attackers_applies_to_ai];
 
 	objp2 = &Objects[objnum];
 
@@ -10405,8 +10419,8 @@ bool remove_farthest_attacker(int objnum)
 
 				aip2 = &Ai_info[Ships[objp->instance].ai_index];
 
-				// a ship under an explicit order would only take it up again, so it is not evicted
-				if (fix_selection && aip2->active_goal >= 0 && aip2->active_goal != AI_ACTIVE_GOAL_DYNAMIC)
+				// a ship whose goal names this target would come straight back, so it is not evicted
+				if (keep_goal_attackers && ai_goal_names_target(aip2, &Ships[objp2->instance]))
 					continue;
 
 				if ((aip2->mode == AIM_CHASE) && (aip2->target_objnum == objnum)) {
@@ -10485,7 +10499,7 @@ int ai_maybe_limit_attackers(int attacked_objnum)
 
 		if (num_attacking == The_mission.ai_profile()->max_attackers[Game_skill_level]) {
 			bool removed = remove_farthest_attacker(attacked_objnum);
-			// nobody to remove (cap 0, or only players or ordered ships attack): a new attacker would go over the cap
+			// nobody could be removed, so a new attacker would go over the cap
 			rval = (removed || !ai_fixed_attacker_limit()) ? 0 : 1;
 		} else if (num_attacking > The_mission.ai_profile()->max_attackers[Game_skill_level]) {
 			rval=1;
