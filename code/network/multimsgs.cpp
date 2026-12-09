@@ -8614,6 +8614,10 @@ void process_event_update_packet(ubyte *data, header *hinfo)
 	// went from non directive special to directive special
 	if(!(store_flags & MEF_DIRECTIVE_SPECIAL) && (Mission_events[u_event].flags & MEF_DIRECTIVE_SPECIAL)){
 		mission_event_set_directive_special(u_event);
+		// a joiner arriving after the server's own delay ran out shows the directive done, as the server does
+		if ((update_flags & EVENT_UPDATE_CATCH_UP) && (new_flags & MEF_DIRECTIVE_TEMP_TRUE)) {
+			Mission_events[u_event].flags |= MEF_DIRECTIVE_TEMP_TRUE;
+		}
 	}
 	// if we went directive special to non directive special (a reset leaves the shared timer alone, as on the server)
 	else if ((store_flags & MEF_DIRECTIVE_SPECIAL) && !(Mission_events[u_event].flags & MEF_DIRECTIVE_SPECIAL) &&
