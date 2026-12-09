@@ -5720,31 +5720,69 @@ void process_firing_info_packet( ubyte *data, header *hinfo )
 
 // packet to deal with changing status of mission goals.  used to be sent every so often from server
 // to clients, but with addition of reliable sockets, send when complete, invalid, etc.
-// goal_num is the index into mission_goals.  new_status means failed, success, etc.  -1 if not used.
-// valid means goal is changing to invalid(0) or valid(1).  only applies if new_status == -1
-void send_mission_goal_info_packet( int goal_num, int new_status, int valid )
+// goal_num is the index into mission_goals.  new_status is failed, complete or incomplete (reset-goal), else -1.
+// valid means goal is changing to invalid(0) or valid(1); used when new_status == -1, and in a joiner's catch-up
+void send_mission_goal_info_packet(int goal_num, int new_status, int valid, bool catch_up, net_player* pl)
 {
 	ubyte data[MAX_PACKET_SIZE];
 	int packet_size;
+	ubyte catch_up_byte = catch_up ? 1 : 0;
 
 	BUILD_HEADER(MISSION_GOAL_INFO);
 
 	ADD_INT(goal_num);
 	ADD_INT(new_status);
 	ADD_INT(valid);
-	
-	multi_io_send_to_all_reliable(data, packet_size);
+	ADD_DATA(catch_up_byte);
+
+	if (pl == nullptr) {
+		multi_io_send_to_all_reliable(data, packet_size);
+	} else {
+		multi_io_send_reliable(pl, data, packet_size);
+	}
+}
+
+void send_goal_state(net_player* pl)
+{
+	// every goal, since a goal can be parsed as invalid
+	for (int i = 0; i < (int)Mission_goals.size(); i++) {
+		int valid = (Mission_goals[i].type & INVALID_GOAL) ? 0 : 1;
+		send_mission_goal_info_packet(i, Mission_goals[i].satisfied, valid, true, pl);
+	}
 }
 
 void process_mission_goal_info_packet( ubyte *data, header *hinfo )
 {
 	int offset, goal_num, new_status, valid;
+	ubyte catch_up;
 
 	offset = HEADER_LENGTH;
 	GET_INT(goal_num);
 	GET_INT(new_status);
 	GET_INT(valid);
+	GET_DATA(catch_up);
 	PACKET_SET_SIZE();
+
+	if ((goal_num < 0) || (goal_num >= (int)Mission_goals.size())) {
+		return;
+	}
+
+	// a joiner takes the goal as it stands now, without the message, music or hook of a change
+	if (catch_up) {
+		Mission_goals[goal_num].satisfied = new_status;
+		if (valid) {
+			Mission_goals[goal_num].type &= ~INVALID_GOAL;
+		} else {
+			Mission_goals[goal_num].type |= INVALID_GOAL;
+		}
+		return;
+	}
+
+	// reset-goal announces nothing on the server either
+	if (new_status == GOAL_INCOMPLETE) {
+		Mission_goals[goal_num].satisfied = GOAL_INCOMPLETE;
+		return;
+	}
 
 	// if new_status != -1, then this is a change in goal status (i.e. goal failed, or is successful)
 	if ( new_status != -1 ){

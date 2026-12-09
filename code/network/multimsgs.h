@@ -436,7 +436,11 @@ void send_cargo_hidden_packet(ship *shipp);
 
 void send_subsystem_cargo_hidden_packet(ship *shipp, int index);
 
-void send_mission_goal_info_packet(int goal_num, int new_status, int valid);
+void send_mission_goal_info_packet(int goal_num,
+	int new_status,
+	int valid,
+	bool catch_up = false,
+	net_player* pl = nullptr);
 
 void send_player_settings_packet(net_player *p = NULL);
 
@@ -530,6 +534,13 @@ void process_event_update_packet(ubyte *data, header *hinfo);
  * joiner first changes only how long a finished line stays highlighted, because each update carries the whole state.
  */
 void send_event_state(net_player* pl);
+
+/**
+ * @brief Sends one player the status and validity of every mission goal.
+ * @note Called with send_event_state, for the same reason, except that a status broadcast reaching the joiner first
+ * would also show its message and play its music.
+ */
+void send_goal_state(net_player* pl);
 
 // variable update packet
 void send_variable_update_packet(int variable_index, char *value);

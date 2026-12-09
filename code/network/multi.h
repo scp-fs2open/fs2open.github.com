@@ -79,6 +79,7 @@ class player;
 // Version 63 - 8/4/2026 - Added target forward speed to turret and flak fired packets
 // Version 64 - 12/9/2026 - Event updates carry a reset/catch-up byte in place of the formula and go to in-game
 //                          joiners; reset-event sends them; clients clear reset times and time failed events
+//                          goal updates gain a catch-up byte and go to in-game joiners; reset-goal sends them
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64

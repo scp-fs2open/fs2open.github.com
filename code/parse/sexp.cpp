@@ -19446,6 +19446,9 @@ void sexp_reset_goal(int node)
 		{
 			auto goalp = &Mission_goals[goal_num];
 
+			if (MULTIPLAYER_MASTER && goalp->satisfied != GOAL_INCOMPLETE)
+				send_mission_goal_info_packet(goal_num, GOAL_INCOMPLETE, -1);
+
 			goalp->satisfied = GOAL_INCOMPLETE;
 			flush_sexp_tree(goalp->formula);
 		}
