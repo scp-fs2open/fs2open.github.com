@@ -900,6 +900,8 @@ void mission_event_reset(int event)
 
 	eventp->result = 0;
 	eventp->timestamp = TIMESTAMP::invalid();
+	eventp->repeat_count = eventp->original_repeat_count;
+	eventp->trigger_count = eventp->original_trigger_count;
 
 	// clear the flags that are changed over the course of the event's lifetime,
 	// leaving alone the flags that define how the event is configured
