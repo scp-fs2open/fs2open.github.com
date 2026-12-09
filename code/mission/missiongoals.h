@@ -129,6 +129,13 @@ extern SCP_vector<mission_event> Mission_events;
 
 extern TIMESTAMP Mission_goal_timestamp;
 extern int Event_index;  // used by sexp code to tell what event it came from
+enum class EventAction {
+	None,
+	Reset,
+	Fail
+};
+// what the event at Event_index asked to do to itself, applied after its actions
+extern EventAction Event_pending_action;
 extern bool Log_event;
 extern bool Snapshot_all_events;
 
@@ -164,6 +171,8 @@ void mission_event_set_directive_special(int event);
 void mission_event_unset_directive_special(int event);
 
 void mission_event_set_known_false(int event);
+void mission_event_fail(int event);
+void mission_event_reset(int event);
 
 // Cyborg - set the directive completion sound timestamp
 void mission_event_set_completion_sound_timestamp();

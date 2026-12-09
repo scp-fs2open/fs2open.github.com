@@ -172,6 +172,7 @@ struct goal_text {
 };
 
 int Event_index = -1;  // used by sexp code to tell what event it came from
+EventAction Event_pending_action = EventAction::None;
 bool Log_event = false;
 bool Snapshot_all_events = false;
 TIMESTAMP Mission_goal_timestamp;
@@ -882,6 +883,40 @@ void mission_event_set_known_false(int event)
 	}
 }
 
+void mission_event_fail(int event)
+{
+	// a special directive reports its own status, so it would never show as failed
+	if (Mission_events[event].flags & MEF_DIRECTIVE_SPECIAL)
+		mission_event_unset_directive_special(event);
+
+	// the status checks look at the result before the done flag
+	Mission_events[event].result = 0;
+	mission_event_set_known_false(event);
+}
+
+void mission_event_reset(int event)
+{
+	auto eventp = &Mission_events[event];
+
+	eventp->result = 0;
+	eventp->timestamp = TIMESTAMP::invalid();
+
+	// clear the flags that are changed over the course of the event's lifetime,
+	// leaving alone the flags that define how the event is configured
+	eventp->flags &= ~MEF_CURRENT;
+	eventp->flags &= ~MEF_DIRECTIVE_SPECIAL;
+	eventp->flags &= ~MEF_DIRECTIVE_TEMP_TRUE;
+	eventp->flags &= ~MEF_TIMESTAMP_HAS_INTERVAL;
+	eventp->flags &= ~MEF_EVENT_IS_DONE;
+
+	eventp->count = 0;
+	eventp->satisfied_time = TIMESTAMP::invalid();
+	eventp->born_on_date = TIMESTAMP::invalid();
+	eventp->previous_result = 0;
+
+	flush_sexp_tree(eventp->formula);
+}
+
 void mission_event_set_completion_sound_timestamp()
 {
 	Mission_directive_sound_timestamp = _timestamp(DIRECTIVE_SOUND_DELAY);
@@ -900,6 +935,7 @@ void mission_process_event( int event )
 
 	Directive_count = 0;
 	Event_index = event;
+	Event_pending_action = EventAction::None;
 	sindex = Mission_events[event].formula;
 	result = Mission_events[event].result;
 
@@ -1022,8 +1058,17 @@ void mission_process_event( int event )
 	Event_index = -1;
 	Mission_events[event].result = result;
 
+	// failing here, in place of the bookkeeping below, keeps a true event from being scored or playing the completion
+	// sound
+	if (Event_pending_action == EventAction::Fail) {
+		mission_event_fail(event);
+		return;
+	}
+
 	// if the sexpression is known false, then no need to evaluate anymore
-	if ((sindex >= 0) && (Sexp_nodes[sindex].value == SEXP_KNOWN_FALSE)) {
+	// (unless the event reset itself, e.g. from the else branch of an if-then-else whose condition is known false)
+	if ((sindex >= 0) && (Sexp_nodes[sindex].value == SEXP_KNOWN_FALSE) &&
+		(Event_pending_action != EventAction::Reset)) {
 		// (The update this sends would always fire on MULTIPLAYER_MASTER on retail because sindex and the formula were guaranteed to be different)
 		mission_event_set_known_false(event);
 		return;
@@ -1078,6 +1123,10 @@ void mission_process_event( int event )
 			Mission_events[event].timestamp = _timestamp( interval );
 			Mission_events[event].flags |= MEF_TIMESTAMP_HAS_INTERVAL;
 		}
+	}
+
+	if (Event_pending_action == EventAction::Reset) {
+		mission_event_reset(event);
 	}
 
 	// see if anything has changed	

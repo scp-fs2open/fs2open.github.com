@@ -3163,12 +3163,6 @@ int CFREDView::global_error_check()
 		if (fred_check_sexp(Mission_events[i].formula, OPR_NULL, "mission event \"%s\"", Mission_events[i].name.c_str())){
 			return -1;
 		}
-
-		if (query_fail_event_names(Mission_events[i].formula, Mission_events[i].name.c_str()) &&
-			error("Mission event \"%s\" uses fail-event on itself; use fail-event from a different event",
-				Mission_events[i].name.c_str())) {
-			return 1;
-		}
 	}
 
 	for (i=0; i<(int)Mission_goals.size(); i++){

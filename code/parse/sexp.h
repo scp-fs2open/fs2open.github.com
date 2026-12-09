@@ -1565,7 +1565,6 @@ extern void sexp_mark_persistent( int n );
 extern int verify_sexp_tree(int node);
 extern int query_sexp_ai_goal_valid(int sexp_ai_goal, int ship);
 int query_node_in_sexp(int node, int sexp);
-bool query_fail_event_names(int sexp, const char* event_name);
 void flush_sexp_tree(int node);
 
 // sexp_variable

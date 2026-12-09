@@ -1837,25 +1837,6 @@ int query_node_in_sexp(int node, int sexp)
 }
 
 /**
- * Determine if a fail-event within the given sexp chain names the given event.
- */
-bool query_fail_event_names(int sexp, const char* event_name)
-{
-	if (sexp == -1)
-		return false;
-
-	if (Sexp_nodes[sexp].subtype == SEXP_ATOM_OPERATOR && get_operator_const(sexp) == OP_FAIL_EVENT) {
-		for (int arg = CDR(sexp); arg >= 0; arg = CDR(arg)) {
-			if (!stricmp(CTEXT(arg), event_name))
-				return true;
-		}
-	}
-
-	return query_fail_event_names(Sexp_nodes[sexp].first, event_name) ||
-		   query_fail_event_names(Sexp_nodes[sexp].rest, event_name);
-}
-
-/**
  * Find the node that contains the given node as its first element.
  */
 int find_sexp_list(int num)
@@ -19402,35 +19383,18 @@ void sexp_reset_event(int node)
 	{
 		auto name = CTEXT(n);
 		int event_num = mission_event_lookup(name);
-		if (event_num >= 0)
-		{
-			auto eventp = &Mission_events[event_num];
-
-			eventp->result = 0;
-			eventp->timestamp = TIMESTAMP::invalid();
-
-			// clear the flags that are changed over the course of the event's lifetime,
-			// leaving alone the flags that define how the event is configured
-			eventp->flags &= ~MEF_CURRENT;
-			eventp->flags &= ~MEF_DIRECTIVE_SPECIAL;
-			eventp->flags &= ~MEF_DIRECTIVE_TEMP_TRUE;
-			eventp->flags &= ~MEF_TIMESTAMP_HAS_INTERVAL;
-			eventp->flags &= ~MEF_EVENT_IS_DONE;
-
-			eventp->count = 0;
-			eventp->satisfied_time = TIMESTAMP::invalid();
-			eventp->born_on_date = TIMESTAMP::invalid();
-			eventp->previous_result = 0;
-
-			flush_sexp_tree(eventp->formula);
-		}
-		else
+		if (event_num < 0)
 			Warning(LOCATION, "Could not find event '%s'", name);
+		// the running event's own bookkeeping comes after its actions, so its reset waits until then
+		else if (event_num == Event_index)
+			Event_pending_action = EventAction::Reset;
+		else
+			mission_event_reset(event_num);
 	}
 }
 
 /**
- * Fails events that are not already done or currently true, as if their formulas had become known false.
+ * Fails events that are not already done, as if their formulas had become known false.
  */
 void sexp_fail_event(int node)
 {
@@ -19444,22 +19408,17 @@ void sexp_fail_event(int node)
 			continue;
 		}
 
-		// the running event's own bookkeeping runs after its actions and would overwrite the failure
+		// the running event's own bookkeeping comes after its actions, so its failure waits until then
 		if (event_num == Event_index)
 		{
-			Warning(LOCATION, "Event '%s' cannot fail itself; use fail-event from a different event", name);
+			Event_pending_action = EventAction::Fail;
 			continue;
 		}
 
-		auto eventp = &Mission_events[event_num];
-		if ((eventp->flags & MEF_EVENT_IS_DONE) || eventp->result)
+		if (Mission_events[event_num].flags & MEF_EVENT_IS_DONE)
 			continue;
 
-		// a special directive reports its own status, so it would never show as failed
-		if (eventp->flags & MEF_DIRECTIVE_SPECIAL)
-			mission_event_unset_directive_special(event_num);
-
-		mission_event_set_known_false(event_num);
+		mission_event_fail(event_num);
 	}
 }
 
@@ -38974,6 +38933,9 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 
 	{ OP_RESET_EVENT, "Reset-Event (Action operator)\r\n"
 		"Clears all information associated with an event, resetting SEXP nodes and status flags so that it is as if the event had never been evaluated.  "
+		"An event that resets itself does so after its actions run, so no other event or directive sees it as true, although "
+		"its score and directive sound still apply; it is re-evaluated at every goal check, with no interval, while its "
+		"condition stays true, and it may run twice in one frame.  "
 		"Takes 1 or more arguments...\r\n"
 		"\tAll:\tName of the event"
 	},
@@ -38981,9 +38943,9 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 	{ OP_FAIL_EVENT, "Fail-Event (Action operator)\r\n"
 		"Fails one or more events, as if their formulas had become known false.  A failed event is never evaluated again, "
 		"is-event-false becomes true for it, events chained after it will not fire, and it gives no score.  A failed directive "
-		"shows as failed if the player has reached it; otherwise it never appears.  An event that is already done, or is "
-		"currently true, is left alone; for a repeating event, that means one whose most recent check was true.  An event "
-		"cannot fail itself, because its result is decided after its actions run; use a separate event.\r\n"
+		"shows as failed if the player has reached it; otherwise it never appears.  An event that is already done is left "
+		"alone.  An event that fails itself still runs its actions and records as true in the event log, then reports "
+		"failed.\r\n"
 		"Takes 1 or more arguments...\r\n"
 		"\tAll:\tName of the event"
 	},
