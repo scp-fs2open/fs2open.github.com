@@ -72,12 +72,21 @@ cortao_uint cortao_samplePackedData(cortao_float2 texCoords, cortao_float mipmap
 	return floatBitsToUint(textureLod(PackedData, texCoords, mipmap).r);
 }
 
+// Normalizes the normal, or gives +Z for a zero normal. Do not use a ternary operator on a vec3:
+// some shaderc versions make it into an OpSelect with a scalar condition, which SPIR-V permits only
+// from version 1.4 (VUID-VkShaderModuleCreateInfo-pCode-08737). mix() with a bvec3 gives an
+// OpSelect with a vector condition, which all SPIR-V versions permit.
+vec3 cortao_safeNormalize(vec3 normal, float normalLengthSq)
+{
+	return mix(vec3(0.0, 0.0, 1.0), normal * inversesqrt(max(normalLengthSq, 1e-8)), bvec3(normalLengthSq > 1e-8));
+}
+
 cortao_half3 cortao_loadNormal(cortao_int2 pixelCoords)
 {
 	// Decals add to the normal buffer, so the normal is not always a unit vector.
 	vec3 normal = texelFetch(NormalBuffer, pixelCoords, 0).xyz;
 	float normalLengthSq = dot(normal, normal);
-	return normalLengthSq > 1e-8 ? normal * inversesqrt(normalLengthSq) : vec3(0.0, 0.0, 1.0);
+	return cortao_safeNormalize(normal, normalLengthSq);
 }
 
 // The output target is RGBA8. RGB holds the bent normal as n * 0.5 + 0.5 in view space (BENT_NORMAL
