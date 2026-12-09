@@ -10495,8 +10495,8 @@ bool remove_farthest_attacker(int objnum)
 // if attacked_objnum is the player
 // input:	attacked_objnum	=>		object index for ship we want to limit attacks on
 //
-//	exit:			1	=>	num attackers exceeds maximum, abort
-//					0	=>	removed the farthest attacker
+//	exit:			1	=>	num attackers exceeds maximum, or (fixed limit) is at it with nobody to remove: abort
+//					0	=>	at the maximum; the farthest attacker was removed (retail: the closest, or nobody)
 //					-1	=>	nothing was done
 int ai_maybe_limit_attackers(int attacked_objnum)
 {

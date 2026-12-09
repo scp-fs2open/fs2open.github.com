@@ -60,8 +60,9 @@ $AI Maybe Links Energy Weapons: 90, 60, 40, 20, 10
 $Max Missiles Locked on Player: 2, 3, 4, 7, 99							
 																		
 ;; maximum number of ships allowed to be attacking the player at a		
-;; given time (single-player only; no restriction in multiplayer)		
-;; ($max player attackers applies to AI ships: extends it to AI ships other than big and huge ones)
+;; given time (in multiplayer too, where it applies to each player)		
+;; ($max player attackers applies to AI ships: extends it to AI ships other than big and huge ones,
+;; and to orders that pick their own target, such as attack any)
 $Max Player Attackers: 2, 3, 4, 5, 99									
 																		
 ;; maximum number of active (i.e. 'thrown') asteroids that can be		
