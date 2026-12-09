@@ -27,6 +27,8 @@
 #include "mission/missiongoals.h"
 #include "mission/missionlog.h"
 #include "mission/missionmessage.h"
+#include "mission/missiontraining.h"
+#include "mod_table/mod_table.h"
 #include "network/stand_gui.h"
 #include "gamesnd/gamesnd.h"
 #include "ship/shiphit.h"
@@ -8502,7 +8504,7 @@ void process_sw_query_packet(ubyte *data, header *hinfo)
 	}
 }
 
-void send_event_update_packet(int event)
+void send_event_update_packet(int event, ubyte update_flags, net_player* pl)
 {
 	ubyte data[MAX_PACKET_SIZE];
 	ushort u_event = (ushort)event;
@@ -8511,13 +8513,27 @@ void send_event_update_packet(int event)
 	// build the header and add the event
 	BUILD_HEADER(EVENT_UPDATE);
 	ADD_USHORT(u_event);
+	ADD_DATA(update_flags);
 	ADD_INT(Mission_events[event].flags);
-	ADD_INT(Mission_events[event].formula);
 	ADD_INT(Mission_events[event].result);
 	ADD_INT(Mission_events[event].count);
 
-	// send to all players	
-	multi_io_send_to_all_reliable(data, packet_size);
+	if (pl == nullptr) {
+		multi_io_send_to_all_reliable(data, packet_size);
+	} else {
+		multi_io_send_reliable(pl, data, packet_size);
+	}
+}
+
+void send_event_state(net_player* pl)
+{
+	// an event in its parsed state has nothing to tell the joiner
+	for (int i = 0; i < (int)Mission_events.size(); i++) {
+		const auto& event = Mission_events[i];
+		if ((event.flags & (MEF_CURRENT | MEF_DIRECTIVE_SPECIAL | MEF_EVENT_IS_DONE)) || event.result || event.count) {
+			send_event_update_packet(i, EVENT_UPDATE_CATCH_UP, pl);
+		}
+	}
 }
 
 void process_event_update_packet(ubyte *data, header *hinfo)
@@ -8525,19 +8541,32 @@ void process_event_update_packet(ubyte *data, header *hinfo)
 	int offset = HEADER_LENGTH;
 	int store_flags;
 	ushort u_event;
-	
+	ubyte update_flags;
+	int new_flags, new_result, new_count;
+
 	// get the data
 	GET_USHORT(u_event);
-	store_flags = Mission_events[u_event].flags;
-	GET_INT(Mission_events[u_event].flags);
-	GET_INT(Mission_events[u_event].formula);
-	GET_INT(Mission_events[u_event].result);
-	GET_INT(Mission_events[u_event].count);
+	GET_DATA(update_flags);
+	GET_INT(new_flags);
+	GET_INT(new_result);
+	GET_INT(new_count);
 	PACKET_SET_SIZE();
 
-	// only reset-event clears these flags, and the times must go with them so a later completion plays its sound again
-	bool was_reset = ((store_flags & MEF_EVENT_IS_DONE) && !(Mission_events[u_event].flags & MEF_EVENT_IS_DONE)) ||
-					 ((store_flags & MEF_CURRENT) && !(Mission_events[u_event].flags & MEF_CURRENT));
+	if (u_event >= Mission_events.size()) {
+		return;
+	}
+
+	// each machine sets the temporarily-true bit from its own directive timer, so the client keeps its own
+	store_flags = Mission_events[u_event].flags;
+	Mission_events[u_event].flags = (new_flags & ~MEF_DIRECTIVE_TEMP_TRUE) | (store_flags & MEF_DIRECTIVE_TEMP_TRUE);
+	Mission_events[u_event].result = new_result;
+	Mission_events[u_event].count = new_count;
+
+	// a reset also clears the temporarily-true bit and the times, so a later completion plays its sound again
+	bool was_reset = (update_flags & EVENT_UPDATE_RESET) != 0;
+	if (was_reset) {
+		Mission_events[u_event].flags &= ~MEF_DIRECTIVE_TEMP_TRUE;
+	}
 
 	// went from non directive special to directive special
 	if(!(store_flags & MEF_DIRECTIVE_SPECIAL) && (Mission_events[u_event].flags & MEF_DIRECTIVE_SPECIAL)){
@@ -8552,6 +8581,15 @@ void process_event_update_packet(ubyte *data, header *hinfo)
 	if (was_reset) {
 		Mission_events[u_event].satisfied_time = TIMESTAMP::invalid();
 		Mission_events[u_event].born_on_date = TIMESTAMP::invalid();
+	}
+
+	// a joiner never saw this event finish, so it is dated far enough back to show as old news, with no sound
+	if ((update_flags & EVENT_UPDATE_CATCH_UP) &&
+		(Mission_events[u_event].result || (Mission_events[u_event].flags & MEF_EVENT_IS_DONE))) {
+		auto long_ago = TIMESTAMP(MAX(2, _timestamp().value() - (MIN_FAILED_TIME + Directive_wait_time)));
+		Mission_events[u_event].satisfied_time = long_ago;
+		Mission_events[u_event].born_on_date = long_ago;
+		return;
 	}
 
 	if (Mission_events[u_event].result && !Mission_events[u_event].satisfied_time.isValid()) {

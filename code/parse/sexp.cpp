@@ -19399,7 +19399,7 @@ void sexp_reset_event(int node)
 			// an event already in its reset state has nothing new to tell clients
 			if (MULTIPLAYER_MASTER &&
 				(old_flags != eventp->flags || old_result != eventp->result || old_count != eventp->count))
-				send_event_update_packet(event_num);
+				send_event_update_packet(event_num, EVENT_UPDATE_RESET);
 		}
 	}
 }

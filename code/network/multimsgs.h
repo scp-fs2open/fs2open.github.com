@@ -516,8 +516,19 @@ void send_sw_query_packet(ubyte code, char *txt);
 void process_sw_query_packet(ubyte *data, header *hinfo);
 
 // event update packet
-void send_event_update_packet(int event);
+#define EVENT_UPDATE_RESET		(1<<0)		// the server reset the event
+#define EVENT_UPDATE_CATCH_UP	(1<<1)		// part of the event state sent to an in-game joiner
+
+void send_event_update_packet(int event, ubyte update_flags = 0, net_player* pl = nullptr);
 void process_event_update_packet(ubyte *data, header *hinfo);
+
+/**
+ * @brief Sends one player every event that is no longer in its starting state.
+ * @note Call it when the server starts including an in-game joiner in its broadcasts, so no change is missed. This
+ * relies on broadcasts skipping a player until NETINFO_FLAG_INGAME_JOIN is cleared. A broadcast that reaches the
+ * joiner first does no harm, because each update carries the event's whole state.
+ */
+void send_event_state(net_player* pl);
 
 // variable update packet
 void send_variable_update_packet(int variable_index, char *value);

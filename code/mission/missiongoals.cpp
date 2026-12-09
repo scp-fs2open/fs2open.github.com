@@ -1131,7 +1131,7 @@ void mission_process_event( int event )
 
 	// see if anything has changed	
 	if(MULTIPLAYER_MASTER && ((store_flags != Mission_events[event].flags) || (store_result != Mission_events[event].result) || (store_count != Mission_events[event].count)) ){
-		send_event_update_packet(event);
+		send_event_update_packet(event, (Event_pending_action == EventAction::Reset) ? EVENT_UPDATE_RESET : 0);
 	}
 }
 
