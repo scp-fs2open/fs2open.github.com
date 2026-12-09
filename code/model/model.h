@@ -1507,6 +1507,51 @@ void model_page_out_textures(polymodel* pm, bool release = false, const SCP_set<
 
 void modelinstance_replace_active_texture(polymodel_instance* pmi, const char* old_name, const char* new_name);
 
+struct texture_replace;
+
+/**
+ * @brief Loads the bitmap or animation for a replacement texture
+ *
+ * @return The bitmap handle, REPLACE_WITH_INVISIBLE for "invisible", or -1 if nothing could be loaded
+ */
+int model_load_replacement_texture(const char* filename);
+
+/**
+ * @brief Sets each replacement's new_texture_id on every texture of the instance's model that uses its old_texture
+ */
+void modelinstance_replace_textures(polymodel_instance* pmi, const SCP_vector<texture_replace>& replacements);
+
+/**
+ * @brief Forgets which missing replacement textures were logged; call at the start of each mission
+ */
+void model_clear_missing_replacement_textures();
+
+/**
+ * @brief Logs a replacement texture that could not be loaded, once per texture name per mission
+ */
+void model_log_missing_replacement_texture(const texture_replace& tr, const char* class_name, const char* object_name);
+
+/**
+ * @brief Rebuilds an instance's replacement textures from its class's list, then the object's own list
+ *
+ * @details Loads each texture by name and leaves out any that fail to load (so the class's texture, or the model's,
+ *  stays visible). Ships and props both use this, at creation and on a class change. It discards replacements set
+ *  any other way (for example by a sexp or the scripting API). Paging in is left to
+ *  modelinstance_page_in_replacement_textures(), which level paging calls on each object's final instance.
+ */
+void modelinstance_apply_replacement_textures(polymodel_instance* pmi,
+	const SCP_vector<texture_replace>& class_list,
+	const SCP_vector<texture_replace>& own_list,
+	const char* class_name,
+	const char* object_name);
+
+/**
+ * @brief Marks an instance's replacement textures to be loaded with the level
+ *
+ * @details Only has an effect while a level is paging in (between bm_page_in_start and bm_page_in_stop).
+ */
+void modelinstance_page_in_replacement_textures(const polymodel_instance* pmi);
+
 void model_do_intrinsic_motions(object *objp);
 
 int model_should_render_engine_glow(int objnum, int bank_obj);

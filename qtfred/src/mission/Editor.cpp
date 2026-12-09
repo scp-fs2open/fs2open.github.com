@@ -705,6 +705,9 @@ int Editor::create_ship(matrix* orient, vec3d* pos, int ship_type) {
 
 	if (query_ship_name_duplicate(Objects[obj].instance)) {
 		fix_ship_name(Objects[obj].instance);
+
+		// ship_create applied textures under the duplicate name, which can match another ship's own entries
+		ship_apply_replacement_textures(shipp, shipp->ship_info_index);
 	}
 
 	// default stuff according to species and IFF
@@ -758,17 +761,6 @@ int Editor::create_ship(matrix* orient, vec3d* pos, int ship_type) {
 	}
 
 	Ai_info[shipp->ai_index].kamikaze_damage = (int) std::min(1000.0f, 200.0f + (temp_max_hull_strength / 4.0f));
-	auto replacements = sip->replacement_textures;
-	for (auto& tr : replacements) {
-		if (!stricmp(tr.new_texture, "invisible")) {
-			// invisible is a special case
-			tr.new_texture_id = REPLACE_WITH_INVISIBLE;
-		} else {
-			// try to load texture or anim as normal
-			tr.new_texture_id = bm_load_either(tr.new_texture);
-		}
-	}
-	shipp->apply_replacement_textures(replacements);
 	missionChanged();
 
 	return obj;

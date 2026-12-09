@@ -803,6 +803,10 @@ public:
 
 	TIMESTAMP base_texture_anim_timestamp;	// Goober5000 - zero mark for texture animations
 
+	// the mission's own texture replacements for this ship (not its class's), kept so a class change can reapply them;
+	// empty in the editors, which keep them in Fred_texture_replacements
+	SCP_vector<texture_replace> replacement_textures;
+
 	float total_damage_received;        // total damage received (for scoring purposes)
 	float damage_ship[MAX_DAMAGE_SLOTS];    // damage applied from each player
 	int   damage_ship_id[MAX_DAMAGE_SLOTS]; // signature of the damager (corresponds to each entry in damage_ship)
@@ -964,8 +968,6 @@ public:
 
 	const char* get_display_name() const;
 	bool has_display_name() const;
-
-	void apply_replacement_textures(const SCP_vector<texture_replace> &replacements);
 };
 
 struct ai_target_priority {
@@ -1803,6 +1805,18 @@ extern void ship_level_close();		// called after the end of each level
 //returns -1 if failed
 extern int ship_create(matrix* orient, vec3d* pos, int ship_type, const char* ship_name = nullptr, bool standalone_ship = false);
 extern void change_ship_type(int n, int ship_type, int by_sexp = 0);
+
+/**
+ * @brief Rebuilds a ship's replacement textures from its class's list, then its own mission entries
+ *
+ * @details The own entries are ship::replacement_textures in the game and the ship's rows of
+ *  Fred_texture_replacements in the editors. Like prop_apply_replacement_textures, it discards replacements set
+ *  any other way (for example by the replace-texture sexp after arrival or the scripting API).
+ *
+ * @param ship_class The class whose list applies; passed in because a class change rebuilds the model before it
+ *  sets ship::ship_info_index
+ */
+void ship_apply_replacement_textures(ship* shipp, int ship_class);
 extern void ship_process_pre( object * objp, float frametime );
 extern void ship_process_post( object * objp, float frametime );
 extern void ship_render( object * obj, model_draw_list * scene );
