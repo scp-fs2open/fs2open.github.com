@@ -1039,13 +1039,7 @@ void game_do_frame() {
 				objp = GET_NEXT(objp);
 			}
 
-			objp = GET_FIRST(&obj_used_list);
-			while (objp != END_OF_LIST(&obj_used_list)) {
-				if (objp->flags[Object::Object_Flags::Marked])
-					object_moved(objp);
-
-				objp = GET_NEXT(objp);
-			}
+			marked_objects_moved(cur_object_index);
 
 			set_modified();
 		}
@@ -1222,15 +1216,7 @@ void level_controlled() {
 			objp = GET_NEXT(objp);
 		}
 
-		objp = GET_FIRST(&obj_used_list);
-		while (objp != END_OF_LIST(&obj_used_list)) {
-			if (objp->flags[Object::Object_Flags::Marked]) {
-				object_moved(objp);
-				count++;
-			}
-
-			objp = GET_NEXT(objp);
-		}
+		count = marked_objects_moved(cur_object_index);
 
 		if (count) {
 			if (count > 1)
@@ -2318,15 +2304,7 @@ void verticalize_controlled() {
 			objp = GET_NEXT(objp);
 		}
 
-		objp = GET_FIRST(&obj_used_list);
-		while (objp != END_OF_LIST(&obj_used_list)) {
-			if (objp->flags[Object::Object_Flags::Marked]) {
-				object_moved(objp);
-				count++;
-			}
-
-			objp = GET_NEXT(objp);
-		}
+		count = marked_objects_moved(cur_object_index);
 
 		if (count) {
 			if (count > 1)

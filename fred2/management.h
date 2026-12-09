@@ -114,6 +114,10 @@ int sexp_reference_handler(int node, sexp_src source, int source_index, char* ms
 char* object_name(int obj);
 const char* get_order_name(ai_goal_mode order);
 void object_moved(object* ptr);
+// Calls object_moved() for each marked object. The object first_objnum, if it is marked, comes first. Then a
+// docked partner that is also marked puts that object back at the same place, so the first object keeps its
+// new position and orientation. The same as marked_objects_moved() in qtFRED. Returns the number of marked objects.
+int marked_objects_moved(int first_objnum = -1);
 int invalidate_references(const char* name, sexp_ref_type type);
 int query_whole_wing_marked(int wing);
 
