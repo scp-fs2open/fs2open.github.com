@@ -1545,12 +1545,18 @@ vec3d ai_get_acc_limit(vec3d* vel_limit, const object* objp) {
 }
 
 
+// shared with the attacker limit, which must not evict anyone for a ship whose switch would be refused
+static bool ai_can_switch_target(const ai_info* aip)
+{
+	return (aip == Player_ai) || timestamp_elapsed(aip->ok_to_target_timestamp);
+}
+
 //	Set aip->target_objnum to objnum
 //	Update aip->previous_target_objnum.
 //	If new target (objnum) is different than old target, reset target_time.
 int set_target_objnum(ai_info *aip, int objnum)
 {
-	if ((aip != Player_ai) && (!timestamp_elapsed(aip->ok_to_target_timestamp))) {
+	if (!ai_can_switch_target(aip)) {
 		return aip->target_objnum;
 	}
 
@@ -10638,7 +10644,9 @@ void guard_object_was_hit(object *guard_objp, object *hitter_objp)
 
 					if ( hitter_objp->type == OBJ_SHIP ) {
 						// limit the number of ships attacking hitter_objnum (by default, only if hitter_objnum is player)
-						if ( ai_maybe_limit_attackers(hitter_objnum) == 1 ) {
+						// fixed limit: not when the switch below is refused, or nobody replaces the evicted ship
+						if ((!ai_fixed_attacker_limit() || ai_can_switch_target(aip)) &&
+							ai_maybe_limit_attackers(hitter_objnum) == 1) {
 							return;
 						}
 					}
@@ -16444,9 +16452,11 @@ void maybe_set_dynamic_chase(ai_info *aip, int hitter_objnum)
 		return;
 	}
 
-	// with the fixed limit, apply it only once the ship will join, and not to a ship already counted as an attacker
+	// with the fixed limit, apply it only once the ship will join: not to a ship already counted as an attacker,
+	// and not when the switch below will be refused, since nobody would replace the evicted ship
 	bool already_attacking = (aip->mode == AIM_CHASE) && (aip->target_objnum == hitter_objnum);
-	if (fixed_limit && !already_attacking && ai_maybe_limit_attackers(hitter_objnum) == 1) {
+	if (fixed_limit && !already_attacking && ai_can_switch_target(aip) &&
+		ai_maybe_limit_attackers(hitter_objnum) == 1) {
 		return;
 	}
 
