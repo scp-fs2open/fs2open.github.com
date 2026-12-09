@@ -1591,6 +1591,7 @@ void stuff_string(std::unique_ptr<char[]> &outstr, int type, bool null_if_empty,
 {
 	SCP_string tmp_result;
 	stuff_string(tmp_result, type, terminators);
+	drop_white_space(tmp_result);
 	outstr = util::unique_copy(tmp_result.c_str(), null_if_empty);
 }
 
@@ -1599,6 +1600,7 @@ void stuff_string(SCP_vm_unique_ptr<char> &outstr, int type, bool null_if_empty,
 {
 	SCP_string tmp_result;
 	stuff_string(tmp_result, type, terminators);
+	drop_white_space(tmp_result);
 	outstr = util::vm_unique_copy(tmp_result.c_str(), null_if_empty);
 }
 
