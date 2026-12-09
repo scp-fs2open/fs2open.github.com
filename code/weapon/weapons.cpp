@@ -9624,8 +9624,6 @@ void weapon_render(object* obj, model_draw_list *scene)
 				debug_flags |= MR_DEBUG_NO_REFLECT;
 			}
 
-			model_clear_instance(wip->model_num);
-
 			render_info.set_object_number(wp->objnum);
 
 			if ( (wip->wi_flags[Weapon::Info_Flags::Thruster]) && !wp->weapon_flags[Weapon::Weapon_Flags::No_thruster] && ((wp->thruster_bitmap > -1) || (wp->thruster_glow_bitmap > -1)) ) {

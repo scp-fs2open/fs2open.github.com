@@ -3249,8 +3249,6 @@ bool render_tech_model(tech_render_type model_type, int x1, int y1, int x2, int 
 	common_setup_room_lights();
 
 	// Draw the model!!
-	model_clear_instance(model_num);
-
 	int model_instance = -1;
 
 	// Get a cached UI render instance for ships so repeated UI/Lua renders avoid per-call allocation churn

@@ -1301,9 +1301,6 @@ void model_get_moving_submodel_list(SCP_vector<int> &submodel_vector, const obje
 // Given a polygon model index, get a list of a model tree starting from that index
 void model_get_submodel_tree_list(SCP_vector<int> &submodel_vector, const polymodel *pm, int mn);
 
-// Currently does nothing
-extern void model_clear_instance(int model_num);
-
 // Restores every loaded model's textures to the ones loaded from its model file, undoing script assignments
 extern void model_reset_all_textures();
 
