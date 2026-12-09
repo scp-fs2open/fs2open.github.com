@@ -5744,7 +5744,7 @@ void send_mission_goal_info_packet(int goal_num, int new_status, int valid, bool
 
 void send_goal_state(net_player* pl)
 {
-	// every goal, since a goal can be parsed as invalid
+	// every goal: one that is valid and incomplete now may have started invalid
 	for (int i = 0; i < (int)Mission_goals.size(); i++) {
 		int valid = (Mission_goals[i].type & INVALID_GOAL) ? 0 : 1;
 		send_mission_goal_info_packet(i, Mission_goals[i].satisfied, valid, true, pl);
@@ -8607,6 +8607,8 @@ void process_event_update_packet(ubyte *data, header *hinfo)
 	bool was_reset = (update_flags & EVENT_UPDATE_RESET) != 0;
 	if (was_reset) {
 		Mission_events[u_event].flags &= ~MEF_DIRECTIVE_TEMP_TRUE;
+		Mission_events[u_event].satisfied_time = TIMESTAMP::invalid();
+		Mission_events[u_event].born_on_date = TIMESTAMP::invalid();
 	}
 
 	// went from non directive special to directive special
@@ -8619,12 +8621,7 @@ void process_event_update_packet(ubyte *data, header *hinfo)
 		mission_event_unset_directive_special(u_event);
 	}	
 
-	if (was_reset) {
-		Mission_events[u_event].satisfied_time = TIMESTAMP::invalid();
-		Mission_events[u_event].born_on_date = TIMESTAMP::invalid();
-	}
-
-	// a joiner never saw this event finish, so it is dated far enough back to read as old news, with no sound
+	// a joiner learns of this event late, so its times are set far enough back to read as old news, with no sound
 	if ((update_flags & EVENT_UPDATE_CATCH_UP) &&
 		((update_flags & EVENT_UPDATE_HAS_TIME) || (Mission_events[u_event].flags & MEF_EVENT_IS_DONE))) {
 		auto long_ago = TIMESTAMP(MAX(2, _timestamp().value() - (MIN_FAILED_TIME + Directive_wait_time)));

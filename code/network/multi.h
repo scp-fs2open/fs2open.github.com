@@ -77,9 +77,9 @@ class player;
 // Version 61 - 4/17/2023 - Added compatibility for whackable asteroids (added force)
 // Version 62 - 5/26/2025 - Added some modular curve input data to turret firing packets; 5/31/2025 - Added another input
 // Version 63 - 8/4/2026 - Added target forward speed to turret and flak fired packets
-// Version 64 - 12/9/2026 - Event updates carry a reset/catch-up byte in place of the formula and go to in-game
-//                          joiners; reset-event sends them; clients clear reset times and time failed events
-//                          goal updates gain a catch-up byte and go to in-game joiners; reset-goal sends them
+// Version 64 - 12/9/2026 - Event updates carry a flag byte in place of the formula and go to in-game joiners;
+//                          reset-event sends them; clients clear reset times and time failed events. Goal updates
+//                          gain a catch-up byte and go to in-game joiners; reset-goal sends them
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64

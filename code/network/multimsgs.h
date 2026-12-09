@@ -530,15 +530,13 @@ void process_event_update_packet(ubyte *data, header *hinfo);
 /**
  * @brief Sends one player every event that is no longer in its starting state.
  * @note Call it when the server starts including an in-game joiner in its broadcasts, so no change is missed. This
- * relies on broadcasts skipping a player until NETINFO_FLAG_INGAME_JOIN is cleared. A broadcast that reaches the
- * joiner first changes only how long a finished line stays highlighted, because each update carries the whole state.
+ * relies on broadcasts skipping a player until NETINFO_FLAG_INGAME_JOIN is cleared.
  */
 void send_event_state(net_player* pl);
 
 /**
  * @brief Sends one player the status and validity of every mission goal.
- * @note Called with send_event_state, for the same reason, except that a status broadcast reaching the joiner first
- * would also show its message and play its music.
+ * @note Called with send_event_state, for the same reason.
  */
 void send_goal_state(net_player* pl);
 
