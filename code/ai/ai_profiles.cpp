@@ -766,6 +766,8 @@ void parse_ai_profiles_tbl(const char *filename)
 
 				set_flag(profile, "$fix stale AI order state:", AI::Profile_Flags::Fix_stale_ai_order_state);
 
+				set_flag(profile, "$fix autoaim:", AI::Profile_Flags::Fix_autoaim);
+
 				set_flag(profile, "$max player attackers applies to AI ships:", AI::Profile_Flags::Max_attackers_applies_to_ai);
 
 				set_flag(profile, "$fix max attackers:", AI::Profile_Flags::Fix_max_attackers);
@@ -1008,8 +1010,9 @@ void ai_profile_t::reset()
 		flags.set(AI::Profile_Flags::Fix_bay_speed_ramp);
 		flags.set(AI::Profile_Flags::Fix_stale_ai_order_state);
 	}
-	if (mod_supports_version(26, 4, 0)) {
+	if (mod_supports_version(27, 0, 0)) {
 		flags.set(AI::Profile_Flags::Fix_filtered_chase_achievability);
+		flags.set(AI::Profile_Flags::Fix_autoaim);
 		flags.set(AI::Profile_Flags::Fix_max_attackers);
 	}
 }
