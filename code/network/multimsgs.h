@@ -13,6 +13,7 @@
 #ifndef MULTI_MSGS_H
 #define MULTI_MSGS_H
 
+#include "globalincs/globals.h"
 #include "globalincs/pstypes.h"
 
 #include <cstdint>
@@ -304,8 +305,20 @@ void send_missile_kill_packet(object* objp);
 
 void process_weapon_kill_packet(ubyte* data, header* hinfo);
 
+// a wing's ships (net signatures, in the server's order) and its leader (0 = none)
+struct wing_membership {
+	ushort sigs[MAX_SHIPS_PER_WING];
+	int count = 0;
+	ushort leader = 0;
+};
+// a ship that is dying or about to be deleted; member lists, the join list and post-sync data leave it out
+bool ship_is_leaving(const ship* shipp);
+void add_wing_membership(ubyte* data, int& packet_size, const wing* wingp);
+bool get_wing_membership(ubyte* data, int& offset, int bytes_available, wing_membership& members);
+void set_wing_membership(wing* wingp, const wing_membership& members);
+
 // send a packet indicating a wing of ships should be created
-void send_wing_create_packet( wing *wingp, int num_to_create, int pre_create_count );
+void send_wing_create_packet( wing *wingp, int num_created, int num_requested, ubyte skipped_positions, int pre_create_count, int pre_create_skipped );
 
 // send a packet indicating a ship should be created
 void send_ship_create_packet(object *objp, bool is_support = false );
@@ -380,7 +393,7 @@ void send_netplayer_load_packet(net_player *pl);
 
 void send_jump_into_mission_packet(net_player *pl = NULL);
 
-void send_repair_info_packet(object *repaired_objp, object *repair_objp, int code );
+void send_repair_info_packet(object* repaired_objp, object* repair_objp, int code, net_player* p = nullptr);
 
 void send_mission_sync_packet(int mode,int start_campaign = 0);
 
@@ -459,7 +472,7 @@ void send_client_update_packet(net_player *pl);
 // send information about this currently active game to the specified address
 void send_game_active_packet(net_addr* addr);
 
-void send_ai_info_update_packet(object *objp, char what, object * other_objp = NULL);
+void send_ai_info_update_packet(object* objp, char what, object* other_objp = nullptr, net_player* p = nullptr);
 void process_ai_info_update_packet(ubyte *data, header *hinfo);
 
 void send_asteroid_create(object *new_objp, object *parent_objp, int asteroid_type, vec3d *relvec);

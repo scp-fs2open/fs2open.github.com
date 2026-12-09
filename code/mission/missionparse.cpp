@@ -4346,6 +4346,7 @@ void swap_parse_object(p_object *p_obj, int new_ship_class)
 	// Class
 	// First things first. Change the class of the p_object
 	p_obj->ship_class = new_ship_class;
+	p_obj->flags.set(Mission::Parse_Object_Flags::Class_swapped);
 
 	if (p_obj->wingnum > -1 && p_obj->pos_in_wing == 0) {
 		Wings[p_obj->wingnum].special_ship_ship_info_index = new_ship_class;
@@ -4450,6 +4451,19 @@ int find_wing_name(char *name)
 	return -1;
 }
 
+void parse_object_register_wave_ship(p_object* p_objp)
+{
+	if (ship_registry_exists(p_objp->name))
+		return;
+
+	ship_registry_entry entry(p_objp->name);
+	entry.status = ShipStatus::NOT_YET_PRESENT;
+	entry.pobj_num = POBJ_INDEX(p_objp);
+
+	Ship_registry.push_back(entry);
+	Ship_registry_map[p_objp->name] = static_cast<int>(Ship_registry.size() - 1);
+}
+
 /**
 * @brief						Tries to create a wing of ships
 * @param[inout]	wingp			Pointer to the wing structure of the wing to be created
@@ -4458,9 +4472,10 @@ int find_wing_name(char *name)
 *								have been met yet.
 * @param[in] force_arrival		If true, the wing will assume its arrival cue is true
 * @param[in] specific_instance	Set this to create a specific ship from this wing
+* @param[in] skip_mask			Multiplayer clients: the wing positions the server skipped; -1 decides locally
 * @returns						Number of ships created
 */
-int parse_wing_create_ships( wing *wingp, int num_to_create, bool force_create, bool force_arrival, int specific_instance )
+int parse_wing_create_ships( wing *wingp, int num_to_create, bool force_create, bool force_arrival, int specific_instance, int skip_mask )
 {
 	int wingnum, objnum, num_create_save;
 	int time_to_arrive;
@@ -4469,6 +4484,7 @@ int parse_wing_create_ships( wing *wingp, int num_to_create, bool force_create, 
 
 	// we need to send this in multiplayer
 	pre_create_count = wingp->total_arrived_count;
+	int pre_create_skipped = wingp->red_alert_skipped_ships;
 
 	// force_create is used to force creation of the wing -- used for multiplayer
 	if ( !force_create ) {
@@ -4577,6 +4593,9 @@ int parse_wing_create_ships( wing *wingp, int num_to_create, bool force_create, 
 	// finally we can create the wing.
 
 	num_create_save = num_to_create;
+	int num_requested = num_to_create;
+	int skipped_positions = 0;
+	static_assert(MAX_SHIPS_PER_WING <= 8, "the wing create packet sends skipped positions as one byte");
 
 	wingnum = WING_INDEX(wingp);					// get the wing number
 
@@ -4609,12 +4628,19 @@ int parse_wing_create_ships( wing *wingp, int num_to_create, bool force_create, 
 		Assert((p_objp->pos_in_wing >= 0) && (p_objp->pos_in_wing < MAX_SHIPS_PER_WING));
 
 		// skip ships destroyed before mission in a similar way that red-alert-deleted ships are skipped
-		if (p_objp->destroy_before_mission_time >= 0)
+		// (a client skips what the server skipped: its own red-alert data can differ from the server's)
+		bool skip_now = p_objp->destroy_before_mission_time >= 0;
+		if (skip_mask >= 0)
+			skip_now = (skip_mask & (1 << p_objp->pos_in_wing)) != 0;
+		if (skip_now)
 		{
 			num_to_create--;
 			num_create_save--;
 			ship_add_ship_type_count(p_objp->ship_class, -1);
 			wingp->red_alert_skipped_ships++;	// even though it isn't red-alert, this is needed for keeping indexes correct
+			skipped_positions |= (1 << p_objp->pos_in_wing);
+			if (skip_mask >= 0)
+				p_objp->flags.remove(Mission::Parse_Object_Flags::Red_alert_deleted);
 
 			// skip over this parse object
 			if (num_to_create == 0)
@@ -4636,12 +4662,13 @@ int parse_wing_create_ships( wing *wingp, int num_to_create, bool force_create, 
 			continue;
 		}
 		// when not creating a specific ship, we should skip over any ships that weren't carried along in the red-alert
-        else if (p_objp->flags[Mission::Parse_Object_Flags::Red_alert_deleted])
+		else if (skip_mask < 0 && p_objp->flags[Mission::Parse_Object_Flags::Red_alert_deleted])
 		{
 			num_to_create--;
 			num_create_save--;
 			ship_add_ship_type_count(p_objp->ship_class, -1);
 			wingp->red_alert_skipped_ships++;
+			skipped_positions |= (1 << p_objp->pos_in_wing);
 
 			// clear the flag so that this parse object can be used for the next wave
             p_objp->flags.remove(Mission::Parse_Object_Flags::Red_alert_deleted);
@@ -4658,6 +4685,10 @@ int parse_wing_create_ships( wing *wingp, int num_to_create, bool force_create, 
 		// if we have the maximum number of ships in the wing, we must bail as well
 		if (wingp->current_count >= MAX_SHIPS_PER_WING)
 		{
+			mprintf(("Wing %s is full (%d ships); the rest of wave %d is not created\n",
+				wingp->name,
+				wingp->current_count,
+				wingp->current_wave));
 			Int3();					// this is bogus -- we should always allow all ships to be created
 			num_to_create = 0;
 			break;
@@ -4675,8 +4706,8 @@ int parse_wing_create_ships( wing *wingp, int num_to_create, bool force_create, 
 			// if the bash renamed this parse object (which can happen if the ship was saved using the legacy
 			// hash format), re-key its not-yet-present registry entry so that the old name doesn't shadow
 			// lookups of the new name.  (For subsequent waves, the pre-bash name belongs to a previous wave's
-			// ship, whose entry must keep its key; the status and parse object checks exclude that case.)
-			if (stricmp(pre_bash_name, p_objp->name) != 0)
+			// ship, whose entry must keep its key, even on an in-game joiner that never saw that ship.)
+			if (pre_create_count == 0 && stricmp(pre_bash_name, p_objp->name) != 0)
 			{
 				auto ship_it = Ship_registry_map.find(pre_bash_name);
 				if (ship_it != Ship_registry_map.end()
@@ -4688,15 +4719,7 @@ int parse_wing_create_ships( wing *wingp, int num_to_create, bool force_create, 
 			}
 
 			// subsequent waves of ships will not be in the ship registry, so add them
-			if (!ship_registry_exists(p_objp->name))
-			{
-				ship_registry_entry entry(p_objp->name);
-				entry.status = ShipStatus::NOT_YET_PRESENT;
-				entry.pobj_num = POBJ_INDEX(p_objp);
-
-				Ship_registry.push_back(entry);
-				Ship_registry_map[p_objp->name] = static_cast<int>(Ship_registry.size() - 1);
-			}
+			parse_object_register_wave_ship(p_objp);
 		}
 		// make sure we still handle wing display names in a single-wave wing
 		else if (wingp->has_display_name())
@@ -4830,7 +4853,7 @@ int parse_wing_create_ships( wing *wingp, int num_to_create, bool force_create, 
 		// if in multiplayer (and I am the host) and in the mission, send a wing create command to all
 		// other players
 		if ( MULTIPLAYER_MASTER ){
-			send_wing_create_packet( wingp, num_create_save, pre_create_count );
+			send_wing_create_packet( wingp, num_create_save, num_requested, static_cast<ubyte>(skipped_positions), pre_create_count, pre_create_skipped );
 		}
 
 #ifndef NDEBUG
@@ -7765,6 +7788,22 @@ void parse_object_clear_handled_flag_helper(p_object *pobjp, p_dock_function_inf
     pobjp->flags.remove(Mission::Parse_Object_Flags::Already_handled);
 }
 
+static void parse_object_find_dock_leader_helper(p_object *pobjp, p_dock_function_info *infop)
+{
+	if (pobjp->flags[Mission::Parse_Object_Flags::SF_Dock_leader])
+	{
+		infop->maintained_variables.objp_value = pobjp;
+		infop->early_return_condition = true;
+	}
+}
+
+p_object *parse_object_find_dock_leader(p_object *pobjp)
+{
+	p_dock_function_info dfi;
+	dock_evaluate_all_docked_objects(pobjp, &dfi, parse_object_find_dock_leader_helper);
+	return dfi.maintained_variables.objp_value != nullptr ? dfi.maintained_variables.objp_value : pobjp;
+}
+
 // Goober5000
 void parse_object_clear_all_handled_flags()
 {
@@ -9166,6 +9205,35 @@ int get_warp_in_pos(vec3d *pos, object *objp, float x, float y, float z)
 	return pp_collide_any(&objp->pos, pos, objp->radius, objp, NULL, 1);
 }
 
+static void support_ship_pobj_init(p_object* pobj, int ship_class)
+{
+	*pobj = p_object();		// get a fresh p_object with default fields
+	pobj->ship_class = ship_class;
+	auto sip = &Ship_info[ship_class];
+
+	// initialize class-specific fields
+	pobj->ai_class = sip->ai_class;
+	pobj->warpin_params_index = sip->warpin_params_index;
+	pobj->warpout_params_index = sip->warpout_params_index;
+	pobj->ship_max_shield_strength = sip->max_shield_strength;
+	pobj->ship_max_hull_strength = sip->max_hull_strength;
+	Assert(pobj->ship_max_hull_strength > 0.0f);	// Goober5000: div-0 check (not shield because we might not have one)
+	pobj->max_shield_recharge = sip->max_shield_recharge;
+	pobj->replacement_textures = sip->replacement_textures;	// initialize our set with the ship class set, which may be empty
+	pobj->score = sip->score;
+
+	// Goober5000 - take some stuff from mission flags
+	pobj->arrival_location = The_mission.support_ships.arrival_location;
+	pobj->arrival_anchor = The_mission.support_ships.arrival_anchor;
+	pobj->departure_location = The_mission.support_ships.departure_location;
+	pobj->departure_anchor = The_mission.support_ships.departure_anchor;
+
+	pobj->arrival_cue = Locked_sexp_true;
+	pobj->departure_cue = Locked_sexp_false;
+
+	pobj->initial_velocity = 100;		// start at 100% velocity
+}
+
 /**
  * Modified by Goober5000 to allow more flexibility in support ships
  */
@@ -9202,22 +9270,9 @@ void mission_bring_in_support_ship( object *requester_objp )
 	// object since I'm no longer working with a mission file.  These exceptions will be noted with
 	// comments
 
-	Support_ship_pobj = p_object();		// get a fresh p_object with default fields
+	support_ship_pobj_init(&Support_ship_pobj, ship_class);
 	Arriving_support_ship = &Support_ship_pobj;
 	pobj = Arriving_support_ship;
-	pobj->ship_class = ship_class;
-	auto sip = &Ship_info[ship_class];
-
-	// initialize class-specific fields
-	pobj->ai_class = sip->ai_class;
-	pobj->warpin_params_index = sip->warpin_params_index;
-	pobj->warpout_params_index = sip->warpout_params_index;
-	pobj->ship_max_shield_strength = sip->max_shield_strength;
-	pobj->ship_max_hull_strength = sip->max_hull_strength;
-	Assert(pobj->ship_max_hull_strength > 0.0f);	// Goober5000: div-0 check (not shield because we might not have one)
-	pobj->max_shield_recharge = sip->max_shield_recharge;
-	pobj->replacement_textures = sip->replacement_textures;	// initialize our set with the ship class set, which may be empty
-	pobj->score = sip->score;
 
 	// get average position of all ships
 	obj_get_average_ship_pos( &center );
@@ -9266,23 +9321,52 @@ void mission_bring_in_support_ship( object *requester_objp )
 	Num_arriving_repair_targets = 0;
 	mission_add_to_arriving_support( requester_objp );
 
-	// Goober5000 - take some stuff from mission flags
-	pobj->arrival_location = The_mission.support_ships.arrival_location;
-	pobj->arrival_anchor = The_mission.support_ships.arrival_anchor;
-	pobj->departure_location = The_mission.support_ships.departure_location;
-	pobj->departure_anchor = The_mission.support_ships.departure_anchor;
-
 	pobj->arrival_delay = timestamp_rand(WARP_IN_TIME_MIN, WARP_IN_TIME_MAX);
-	pobj->arrival_cue = Locked_sexp_true;
-	pobj->departure_cue = Locked_sexp_false;
 
-	pobj->initial_velocity = 100;		// start at 100% velocity
-
-    if (Player_obj->flags[Object::Object_Flags::No_shields])  {
+	if (Player_obj != nullptr && Player_obj->flags[Object::Object_Flags::No_shields]) {
 		pobj->flags.set(Mission::Parse_Object_Flags::OF_No_shields);	// support ships have no shields when player has not shields
 	}
 
 	pobj->net_signature = multi_assign_network_signature(MULTI_SIG_SHIP);
+}
+
+bool mission_set_up_server_support_ship(const char* name, int ship_class, int team, bool no_shields)
+{
+	bool name_ok = *name != '\0' && strlen(name) < NAME_LENGTH;
+	if (!name_ok || ship_class < 0 || ship_class >= ship_info_size() || team < 0 ||
+		team >= static_cast<int>(Iff_info.size()) || !Ship_info[ship_class].flags[Ship::Info_Flags::Support]) {
+		return false;
+	}
+
+	char local_name[NAME_LENGTH] = "";
+	if (Arriving_support_ship == nullptr) {
+		// this client never got the call, so it never set a support ship up
+		support_ship_pobj_init(&Support_ship_pobj, ship_class);
+		Arriving_support_ship = &Support_ship_pobj;
+		The_mission.support_ships.tally++;
+	} else {
+		strcpy_s(local_name, Arriving_support_ship->name);
+		if (Arriving_support_ship->ship_class != ship_class) {
+			support_ship_pobj_init(Arriving_support_ship, ship_class);
+		}
+	}
+	p_object* pobj = Arriving_support_ship;
+
+	// a client that joined late counts support ships from 1 again, so its own name can differ from the server's
+	int local_entry = (*local_name != '\0') ? ship_registry_get_index(local_name) : -1;
+	if (local_entry >= 0 && stricmp(local_name, name) != 0 && !ship_registry_exists(name)) {
+		ship_registry_rename(local_entry, name, true);
+	} else if (!ship_registry_exists(name)) {
+		ship_registry_entry entry(name);
+		entry.status = ShipStatus::NOT_YET_PRESENT;
+		entry.pobj_num = -1;
+		Ship_registry.push_back(entry);
+		Ship_registry_map[name] = static_cast<int>(Ship_registry.size() - 1);
+	}
+	strcpy_s(pobj->name, name);
+	pobj->team = team;
+	pobj->flags.set(Mission::Parse_Object_Flags::OF_No_shields, no_shields);
+	return true;
 }
 
 /**
