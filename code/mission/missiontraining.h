@@ -14,9 +14,8 @@
 
 class TIMESTAMP;
 
-// how long a satisfied or failed directive stays highlighted before it reads as old news
-#define MIN_SATISFIED_TIME		5 * MILLISECONDS_PER_SECOND
-#define MIN_FAILED_TIME			7 * MILLISECONDS_PER_SECOND
+#define MIN_SATISFIED_TIME		(5 * MILLISECONDS_PER_SECOND)
+#define MIN_FAILED_TIME			(7 * MILLISECONDS_PER_SECOND)
 
 extern int Max_directives;
 extern int Training_message_method;

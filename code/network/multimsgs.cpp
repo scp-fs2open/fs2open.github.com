@@ -8527,11 +8527,14 @@ void send_event_update_packet(int event, ubyte update_flags, net_player* pl)
 
 void send_event_state(net_player* pl)
 {
-	// an event in its parsed state has nothing to tell the joiner
 	for (int i = 0; i < (int)Mission_events.size(); i++) {
 		const auto& event = Mission_events[i];
 		if ((event.flags & (MEF_CURRENT | MEF_DIRECTIVE_SPECIAL | MEF_EVENT_IS_DONE)) || event.result || event.count) {
-			send_event_update_packet(i, EVENT_UPDATE_CATCH_UP, pl);
+			ubyte update_flags = EVENT_UPDATE_CATCH_UP;
+			if (event.satisfied_time.isValid()) {
+				update_flags |= EVENT_UPDATE_HAS_TIME;
+			}
+			send_event_update_packet(i, update_flags, pl);
 		}
 	}
 }
@@ -8583,9 +8586,9 @@ void process_event_update_packet(ubyte *data, header *hinfo)
 		Mission_events[u_event].born_on_date = TIMESTAMP::invalid();
 	}
 
-	// a joiner never saw this event finish, so it is dated far enough back to show as old news, with no sound
+	// a joiner never saw this event finish, so it is dated far enough back to read as old news, with no sound
 	if ((update_flags & EVENT_UPDATE_CATCH_UP) &&
-		(Mission_events[u_event].result || (Mission_events[u_event].flags & MEF_EVENT_IS_DONE))) {
+		((update_flags & EVENT_UPDATE_HAS_TIME) || (Mission_events[u_event].flags & MEF_EVENT_IS_DONE))) {
 		auto long_ago = TIMESTAMP(MAX(2, _timestamp().value() - (MIN_FAILED_TIME + Directive_wait_time)));
 		Mission_events[u_event].satisfied_time = long_ago;
 		Mission_events[u_event].born_on_date = long_ago;
