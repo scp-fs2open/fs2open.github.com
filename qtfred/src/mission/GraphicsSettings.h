@@ -36,8 +36,8 @@ struct GraphicsSettings {
 	 * @brief Run the viewport through the game's HDR scene-texture + post-processing pipeline.
 	 *
 	 * Off by default so missions keep looking exactly as they do today unless a user opts in.
-	 * The shadows, contact hardening and AA are only visible in the viewport while this is on.
-	 * The texture filter, the anisotropy and the gamma apply also without post-processing.
+	 * The AA is only visible in the viewport while this is on. The shadows, the contact hardening,
+	 * the texture filter, the anisotropy and the gamma apply also without post-processing.
 	 */
 	bool enablePostProcessing = false;
 

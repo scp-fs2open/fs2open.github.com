@@ -917,8 +917,11 @@ void gr_opengl_resize_render_targets()
 		opengl_setup_scene_render_targets(new_width, new_height);
 
 		// opengl_check_for_errors() in the setup gives 0 in Release builds. Thus examine the errors here also, so
-		// that a failed allocation outside the examined framebuffers is not missed.
-		if (Scene_texture_initialized && opengl_drain_gl_errors()) {
+		// that a failed allocation outside the examined framebuffers is not missed. Drain the errors also after a
+		// failed setup: a setup that stops at opengl_check_framebuffer() leaves its error in the queue, and the
+		// check of the present targets below must not see it.
+		const bool scene_gl_error = opengl_drain_gl_errors();
+		if (Scene_texture_initialized && scene_gl_error) {
 			opengl_scene_texture_setup_failed();
 			Scene_texture_initialized = 0;
 		}
@@ -932,6 +935,11 @@ void gr_opengl_resize_render_targets()
 		mprintf(("Could not create the %dx%d present targets. The frame goes to the window directly.\n",
 			opengl_screen_pixel_width(), opengl_screen_pixel_height()));
 		opengl_delete_present_render_targets();
+
+		// The last flip set the draw buffer of the window to GL_NONE. The frame now draws into the window, so
+		// set it back.
+		GL_state.BindFrameBuffer(0);
+		glDrawBuffer(GL_BACK);
 
 		// Do not try again on each frame. A different screen size tries again.
 		Present_back_width = opengl_screen_pixel_width();

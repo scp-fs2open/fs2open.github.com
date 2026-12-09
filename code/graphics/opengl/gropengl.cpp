@@ -122,7 +122,10 @@ void gr_opengl_flip()
 
 	if (Cmdline_window_res) {
 		GL_state.PopFramebufferState();
+	}
 
+	// Without Back_framebuffer (the present targets could not be created), the frame is already in the window.
+	if (Cmdline_window_res && Back_framebuffer != 0) {
 		const float gamma = Cmdline_no_set_gamma ? 1.0f : Gr_gamma;
 		GLuint present_source = Back_framebuffer;
 
