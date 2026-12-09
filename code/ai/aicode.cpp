@@ -10371,8 +10371,15 @@ int num_ships_attacking(int target_objnum)
 	return count;
 }
 
+// The AI-ship option brings the attacker-limit fixes with it, so that it never runs the retail eviction
+static bool ai_fixed_attacker_limit()
+{
+	return The_mission.ai_profile()->flags.any_of(AI::Profile_Flags::Fix_max_attackers,
+		AI::Profile_Flags::Max_attackers_applies_to_ai);
+}
+
 //	For all objects attacking object #objnum, remove the one that is farthest away (under the fix, not one under an order).
-//	Retail inverted the comparison and removed the closest attacker instead; Fix_max_attackers corrects this.
+//	Retail inverted the comparison and removed the closest attacker instead; the fixed limit corrects this.
 //	Do this by resuming previous behavior, if any.  If not, set target_objnum to -1.
 //	Returns true if an attacker was removed.
 bool remove_farthest_attacker(int objnum)
@@ -10380,7 +10387,7 @@ bool remove_farthest_attacker(int objnum)
 	object	*objp, *objp2, *farthest_objp;
 	ship_obj	*so;
 	float		farthest_dist;
-	bool		fix_selection = The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_max_attackers];
+	bool		fix_selection = ai_fixed_attacker_limit();
 
 	objp2 = &Objects[objnum];
 
@@ -10479,7 +10486,7 @@ int ai_maybe_limit_attackers(int attacked_objnum)
 		if (num_attacking == The_mission.ai_profile()->max_attackers[Game_skill_level]) {
 			bool removed = remove_farthest_attacker(attacked_objnum);
 			// nobody to remove (cap 0, or only players or ordered ships attack): a new attacker would go over the cap
-			rval = (removed || !The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_max_attackers]) ? 0 : 1;
+			rval = (removed || !ai_fixed_attacker_limit()) ? 0 : 1;
 		} else if (num_attacking > The_mission.ai_profile()->max_attackers[Game_skill_level]) {
 			rval=1;
 		}
@@ -10531,9 +10538,8 @@ void guard_object_was_hit(object *guard_objp, object *hitter_objp)
 			return;
 
 		// limit the number of ships attacking hitter_objnum (by default, only if hitter_objnum is player)
-		// with the AI-ship limit on, the chase branches below apply it, so a guard that backs out evicts no one
-		if (!The_mission.ai_profile()->flags[AI::Profile_Flags::Max_attackers_applies_to_ai] &&
-			ai_maybe_limit_attackers(hitter_objnum) == 1) {
+		// with the fixed limit, the chase branches below apply it, so a guard that backs out evicts no one
+		if (!ai_fixed_attacker_limit() && ai_maybe_limit_attackers(hitter_objnum) == 1) {
 			return;
 		}
 
@@ -16401,10 +16407,10 @@ void maybe_set_dynamic_chase(ai_info *aip, int hitter_objnum)
 {
 	Assert(Ship_info[Ships[aip->shipnum].ship_info_index].is_fighter_bomber());
 
-	bool ai_limit = The_mission.ai_profile()->flags[AI::Profile_Flags::Max_attackers_applies_to_ai];
+	bool fixed_limit = ai_fixed_attacker_limit();
 
 	// limit the number of ships attacking hitter_objnum (by default, only if hitter_objnum is player)
-	if (!ai_limit && ai_maybe_limit_attackers(hitter_objnum) == 1) {
+	if (!fixed_limit && ai_maybe_limit_attackers(hitter_objnum) == 1) {
 		return;
 	}
 
@@ -16417,9 +16423,9 @@ void maybe_set_dynamic_chase(ai_info *aip, int hitter_objnum)
 		return;
 	}
 
-	// with the AI-ship limit, apply it only once the ship will join, and not to a ship already counted as an attacker
+	// with the fixed limit, apply it only once the ship will join, and not to a ship already counted as an attacker
 	bool already_attacking = (aip->mode == AIM_CHASE) && (aip->target_objnum == hitter_objnum);
-	if (ai_limit && !already_attacking && ai_maybe_limit_attackers(hitter_objnum) == 1) {
+	if (fixed_limit && !already_attacking && ai_maybe_limit_attackers(hitter_objnum) == 1) {
 		return;
 	}
 
