@@ -769,13 +769,7 @@ int drag_objects()
 			objp = GET_NEXT(objp);
 		}
 
-		objp = GET_FIRST(&obj_used_list);
-		while (objp != END_OF_LIST(&obj_used_list)) {
-			if (objp->flags[Object::Object_Flags::Marked])
-				object_moved(objp);
-
-			objp = GET_NEXT(objp);
-		}
+		marked_objects_moved(cur_object_index);
 	}
 
 	if (Briefing_dialog)
@@ -908,13 +902,7 @@ int drag_rotate_objects()
 		objp = GET_NEXT(objp);
 	}
 
-	objp = GET_FIRST(&obj_used_list);
-	while (objp != END_OF_LIST(&obj_used_list)) {
-		if (objp->flags[Object::Object_Flags::Marked])
-			object_moved(objp);
-
-		objp = GET_NEXT(objp);
-	}
+	marked_objects_moved(cur_object_index);
 
 	set_modified();
 	return rval;
@@ -978,10 +966,7 @@ void cancel_drag()
 		}
 
 		// Put the docked partners back with the restored objects
-		for (object* objp = GET_FIRST(&obj_used_list); objp != END_OF_LIST(&obj_used_list); objp = GET_NEXT(objp)) {
-			if (objp->flags[Object::Object_Flags::Marked])
-				object_moved(objp);
-		}
+		marked_objects_moved(cur_object_index);
 	}
 
 	button_down = box_marking = 0;
