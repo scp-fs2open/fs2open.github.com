@@ -1021,7 +1021,6 @@ ADE_FUNC(drawModel, l_Graphics, "model model, vector position, orientation orien
 	gr_set_view_matrix(&Eye_position, &Eye_matrix);
 
 	//Draw the ship!!
-	model_clear_instance(model_num);
 	model_render_params render_info;
 
 	render_info.set_detail_level_lock(0);
@@ -1080,8 +1079,6 @@ ADE_FUNC(drawModelOOR, l_Graphics, "model Model, vector Position, orientation Or
 	matrix *orient = mh->GetMatrix();
 
 	//Draw the ship!!
-	model_clear_instance(model_num);
-
 	model_render_params render_info;
 	render_info.set_flags(flags);
 

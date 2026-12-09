@@ -1244,7 +1244,6 @@ void debris_render(object * obj, model_draw_list *scene)
 	texture_info *tbase = nullptr;
 
 	auto pm = model_get(db->model_num);
-	model_clear_instance( db->model_num );
 
 	// Swap in a different texture depending on the species
 	if (db->species >= 0)

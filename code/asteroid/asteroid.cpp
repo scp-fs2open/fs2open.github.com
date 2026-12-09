@@ -1486,8 +1486,6 @@ void asteroid_render(object * obj, model_draw_list *scene)
 
 		Assert( asp->flags & AF_USED );
 
-		model_clear_instance( Asteroid_info[asp->asteroid_type].subtypes[asp->asteroid_subtype].model_number);
-
 		model_render_params render_info;
 
 		uint64_t render_flags = MR_IS_ASTEROID;

@@ -749,8 +749,6 @@ void FredRenderer::render_one_model_htl(object* objp,
 
 		z = objp->instance;
 
-		model_clear_instance(Ship_info[Ships[z].ship_info_index].model_num);
-
 		if (!view().Lighting_on) {
 			flags |= MR_NO_LIGHTING;
 		}

@@ -7999,10 +7999,6 @@ void ship_render_player_ship(object* objp, const vec3d* cam_offset, const matrix
 
 	gr_reset_clip();
 
-	//Deal with the model
-	if(renderCockpitModel)
-		model_clear_instance(sip->cockpit_model_num);
-
 	gr_post_process_save_zbuffer();
 
 	gr_set_proj_matrix(Proj_fov, gr_screen.clip_aspect, Min_draw_distance_cockpit, Max_draw_distance);
@@ -21778,7 +21774,6 @@ void ship_render(object* obj, model_draw_list* scene)
 	auto pmi = model_get_instance(shipp->model_instance_num);
 	auto pm = model_get(pmi->model_num);
 
-	model_clear_instance(sip->model_num);
 	model_instance_clear_arcs(pm, pmi);
 
 	// Only render electrical arcs if within 500m of the eye (for a 10m piece)

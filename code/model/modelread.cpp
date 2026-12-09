@@ -5249,10 +5249,6 @@ void model_instance_local_to_global_dir(vec3d *out_dir, const vec3d *in_dir, con
 }
 
 
-void model_clear_instance(int /*model_num*/)
-{
-}
-
 void model_reset_all_textures()
 {
 	for (auto pm : Polygon_models)
