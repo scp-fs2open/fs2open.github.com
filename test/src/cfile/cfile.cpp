@@ -12,6 +12,10 @@
 
 #include "util/FSTestFixture.h"
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 class CFileInitTest : public test::FSTestFixture {
  public:
 	CFileInitTest() : test::FSTestFixture(INIT_NONE) {
@@ -1101,3 +1105,36 @@ TEST_F(CFileTest, rename_replaces_existing_file)
 	// The source name does not exist now.
 	EXPECT_EQ(CF_RENAME_FAIL_EXIST, cf_rename(source_name, target_name, CF_TYPE_DATA));
 }
+
+#ifdef _WIN32
+// The mission save renames a read-only mission file to the backup name, and clears the read-only
+// attribute only for a file that stays in place. Thus a rename of a read-only source must succeed.
+TEST_F(CFileTest, rename_moves_read_only_source)
+{
+	const char* source_name = "cf_rename_read_only_source.txt";
+	const char* target_name = "cf_rename_read_only_target.txt";
+	SCP_string source_path;
+	SCP_string target_path;
+	cf_create_default_path_string(source_path, CF_TYPE_DATA, source_name);
+	cf_create_default_path_string(target_path, CF_TYPE_DATA, target_name);
+	auto cleanup = util::finally([&]() {
+		SetFileAttributesA(source_path.c_str(), FILE_ATTRIBUTE_NORMAL);
+		SetFileAttributesA(target_path.c_str(), FILE_ATTRIBUTE_NORMAL);
+		cf_delete(source_name, CF_TYPE_DATA);
+		cf_delete(target_name, CF_TYPE_DATA);
+	});
+
+	CFILE* fp = cfopen(source_name, "wb", CF_TYPE_DATA);
+	ASSERT_NE(fp, nullptr);
+	cfputs("text", fp);
+	cfclose(fp);
+	ASSERT_NE(0, SetFileAttributesA(source_path.c_str(), FILE_ATTRIBUTE_READONLY));
+
+	ASSERT_EQ(CF_RENAME_SUCCESS, cf_rename(source_name, target_name, CF_TYPE_DATA));
+
+	// The attribute moves with the file.
+	const DWORD attrib = GetFileAttributesA(target_path.c_str());
+	ASSERT_NE(INVALID_FILE_ATTRIBUTES, attrib);
+	EXPECT_NE(0u, attrib & FILE_ATTRIBUTE_READONLY);
+}
+#endif

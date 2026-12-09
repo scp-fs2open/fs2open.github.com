@@ -524,26 +524,6 @@ int cf_exists_full_ext(const char *filename, int dir_type, const int num_ext, co
 	return cf_find_file_location_ext(filename, num_ext, ext_list, dir_type).found;
 }
 
-#ifdef _WIN32
-void cf_attrib(const char *filename, int set, int clear, int dir_type)
-{
-	SCP_string longname;
-
-	Assert( CF_TYPE_SPECIFIED(dir_type) );
-
-	cf_create_default_path_string(longname, dir_type, filename);
-
-	FILE *fp = fopen(longname.c_str(), "rb");
-	if (fp) {
-		fclose(fp);
-
-		DWORD z = GetFileAttributes(longname.c_str());
-		SetFileAttributes(longname.c_str(), (z | set) & ~clear);
-	}
-
-}
-#endif
-
 int cf_rename(const char *old_name, const char *name, int dir_type)
 {
 	Assert( CF_TYPE_SPECIFIED(dir_type) );

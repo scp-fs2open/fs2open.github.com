@@ -296,9 +296,6 @@ int cf_rename(const char *old_name, const char *name, int type = CF_TYPE_ANY);
 // parent paths.
 void cf_create_directory(int dir_type, uint32_t location_flags = CF_LOCATION_ALL);
 
-// changes the attributes of a file
-void cf_attrib(const char *name, int set, int clear, int type);
-
 // flush (delete all files in) the passed directory (by type), return the # of files deleted
 // NOTE : WILL NOT DELETE READ-ONLY FILES
 int cfile_flush_dir(int type);

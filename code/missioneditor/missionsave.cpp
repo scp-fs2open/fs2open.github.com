@@ -2446,15 +2446,28 @@ int Fred_mission_save::save_messages()
 
 #ifdef _WIN32
 // MoveFileExA() cannot replace a read-only file. FRED2 refuses to save over a read-only mission before it calls
-// save_mission_file(). qtFRED does not, so clear the read-only attribute and write a log line.
-static void clear_read_only_attribute(const char* filename)
+// save_mission_file(). qtFRED does not, so clear the read-only attribute and write a log line. Returns true if the
+// attribute was set, so that set_read_only_attribute() can set it again after a failed save.
+static bool clear_read_only_attribute(const char* filename)
 {
 	SCP_string longname;
 	cf_create_default_path_string(longname, CF_TYPE_MISSIONS, filename);
 	const DWORD attrib = GetFileAttributesA(longname.c_str());
-	if (attrib != INVALID_FILE_ATTRIBUTES && (attrib & FILE_ATTRIBUTE_READONLY)) {
-		mprintf(("Mission save: '%s' is read-only. The save clears the read-only attribute.\n", longname.c_str()));
-		SetFileAttributesA(longname.c_str(), attrib & ~FILE_ATTRIBUTE_READONLY);
+	if (attrib == INVALID_FILE_ATTRIBUTES || !(attrib & FILE_ATTRIBUTE_READONLY)) {
+		return false;
+	}
+	mprintf(("Mission save: '%s' is read-only. The save clears the read-only attribute.\n", longname.c_str()));
+	SetFileAttributesA(longname.c_str(), attrib & ~FILE_ATTRIBUTE_READONLY);
+	return true;
+}
+
+static void set_read_only_attribute(const char* filename)
+{
+	SCP_string longname;
+	cf_create_default_path_string(longname, CF_TYPE_MISSIONS, filename);
+	const DWORD attrib = GetFileAttributesA(longname.c_str());
+	if (attrib != INVALID_FILE_ATTRIBUTES) {
+		SetFileAttributesA(longname.c_str(), attrib | FILE_ATTRIBUTE_READONLY);
 	}
 }
 #endif
@@ -2490,10 +2503,6 @@ int Fred_mission_save::save_mission_file(const char* pathname)
 	save_mission_internal(savepath);
 
 	if (!err) {
-#ifdef _WIN32
-		clear_read_only_attribute(pathname);
-#endif
-
 		char backup_name[MAX_PATH_LEN] = "";
 		bool backed_up = false;
 		if (save_config.create_bak_file) {
@@ -2523,6 +2532,13 @@ int Fred_mission_save::save_mission_file(const char* pathname)
 			}
 		}
 
+#ifdef _WIN32
+		// MoveFileExA() can rename a read-only file to the backup name (the test rename_moves_read_only_source
+		// examines this), and the backup keeps the attribute. Only an old mission file that stays in place stops
+		// the next rename, so clear the attribute only in that case.
+		const bool was_read_only = !backed_up && clear_read_only_attribute(pathname);
+#endif
+
 		// Replace the old mission file in one step. If the rename fails, the new content is only in the temporary
 		// file. Put the backup back under the mission name, and report an error.
 		if (cf_rename(savepath, pathname, CF_TYPE_MISSIONS) != CF_RENAME_SUCCESS) {
@@ -2530,6 +2546,12 @@ int Fred_mission_save::save_mission_file(const char* pathname)
 			if (backed_up && cf_rename(backup_name, pathname, CF_TYPE_MISSIONS) != CF_RENAME_SUCCESS) {
 				mprintf(("Could not rename the backup '%s' back to '%s'.\n", backup_name, pathname));
 			}
+#ifdef _WIN32
+			// The old mission file is not changed, so it keeps its read-only attribute.
+			if (was_read_only) {
+				set_read_only_attribute(pathname);
+			}
+#endif
 			err = -19;
 		}
 	}
