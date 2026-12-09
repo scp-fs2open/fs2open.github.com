@@ -10336,10 +10336,8 @@ float dock_orient_and_approach(object *docker_objp, int docker_index, object *do
 	return fdist;
 }
 
-/**
- * Given an object number, return the number of ships attacking it.
- */
-int num_ships_attacking(int target_objnum)
+// small_ships_only is for the attacker limit, which is about fighters crowding a target: a big ship takes no slot
+static int count_ships_attacking(int target_objnum, bool small_ships_only)
 {
 	object	*attacking_objp;
 	ai_info	*attacking_aip;
@@ -10353,6 +10351,9 @@ int num_ships_attacking(int target_objnum)
 		if (attacking_objp->flags[Object::Object_Flags::Should_be_dead])
 			continue;
 		if (attacking_objp->instance < 0)
+			continue;
+
+		if (small_ships_only && Ship_info[Ships[attacking_objp->instance].ship_info_index].is_big_or_huge())
 			continue;
 
 		attacking_aip = &Ai_info[Ships[attacking_objp->instance].ai_index];
@@ -10375,6 +10376,14 @@ int num_ships_attacking(int target_objnum)
 	}
 
 	return count;
+}
+
+/**
+ * Given an object number, return the number of ships attacking it.
+ */
+int num_ships_attacking(int target_objnum)
+{
+	return count_ships_attacking(target_objnum, false);
 }
 
 // The AI-ship option brings the attacker-limit fixes with it, so that it never runs the retail eviction
@@ -10424,6 +10433,10 @@ bool remove_farthest_attacker(int objnum)
 				ai_info	*aip2;
 
 				aip2 = &Ai_info[Ships[objp->instance].ai_index];
+
+				// a big ship takes no slot under the fixed limit, so removing one would make no room
+				if (fix_selection && Ship_info[Ships[objp->instance].ship_info_index].is_big_or_huge())
+					continue;
 
 				// a ship whose goal names this target would come straight back, so it is not evicted
 				if (keep_goal_attackers && ai_goal_names_target(aip2, &Ships[objp2->instance]))
@@ -10500,13 +10513,14 @@ int ai_maybe_limit_attackers(int attacked_objnum)
 	}
 
 	if (limit_attackers) {
+		bool fixed_limit = ai_fixed_attacker_limit();
 		int num_attacking;
-		num_attacking = num_ships_attacking(attacked_objnum);
+		num_attacking = count_ships_attacking(attacked_objnum, fixed_limit);
 
 		if (num_attacking == The_mission.ai_profile()->max_attackers[Game_skill_level]) {
 			bool removed = remove_farthest_attacker(attacked_objnum);
 			// nobody could be removed, so a new attacker would go over the cap
-			rval = (removed || !ai_fixed_attacker_limit()) ? 0 : 1;
+			rval = (removed || !fixed_limit) ? 0 : 1;
 		} else if (num_attacking > The_mission.ai_profile()->max_attackers[Game_skill_level]) {
 			rval=1;
 		}
