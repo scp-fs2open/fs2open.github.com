@@ -899,9 +899,12 @@ void parse_mission_info(mission *pm, bool basic = false)
 
 	required_string("$Notes:");
 	stuff_string(pm->notes, F_NOTES);
+	drop_white_space(pm->notes);
 
-	if (optional_string("$Mission Desc:"))
+	if (optional_string("$Mission Desc:")) {
 		stuff_string(pm->mission_desc, F_MULTITEXT);
+		drop_white_space(pm->mission_desc);
+	}
 
 	if ( optional_string("+Game Type:")) {
 		// HACK HACK HACK -- stuff_string was changed to *not* ignore carriage returns.  Since the

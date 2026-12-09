@@ -1309,6 +1309,7 @@ void read_mission_goal_list(int num)
 		if (skip_to_string("#Mission Info")) {
 			if (skip_to_string("$Notes:")) {
 				stuff_string(Campaign.missions[num].notes, F_NOTES);
+				drop_white_space(Campaign.missions[num].notes);
 			}
 		}
 
