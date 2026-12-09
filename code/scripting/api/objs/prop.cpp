@@ -72,13 +72,12 @@ ADE_VIRTVAR(Class,
 ADE_VIRTVAR(Textures,
 	l_Prop,
 	"modelinstancetextures",
-	"Gets prop textures",
+	"Gets prop textures.  Assigning another instance's Textures or TextureMaps makes this prop share those replacement textures; both must use the same model.",
 	"modelinstancetextures",
 	"Prop textures, or invalid proptextures handle if prop handle is invalid")
 {
-	object_h* sh = nullptr;
 	object_h* dh = nullptr;
-	if (!ade_get_args(L, "o|o", l_Prop.GetPtr(&dh), l_Prop.GetPtr(&sh)))
+	if (!ade_get_args(L, "o", l_Prop.GetPtr(&dh)))
 		return ade_set_error(L, "o", l_ModelInstanceTextures.Set(modelinstance_h()));
 
 	if (!dh->isValid())
@@ -88,8 +87,11 @@ ADE_VIRTVAR(Textures,
 
 	polymodel_instance* dest = model_get_instance(propp->model_instance_num);
 
-	if (ADE_SETTING_VAR && sh && sh->isValid()) {
-		dest->texture_replace = model_get_instance(prop_id_lookup(sh->objp()->instance)->model_instance_num)->texture_replace;
+	if (ADE_SETTING_VAR)
+	{
+		auto src = get_texture_source_instance(L, 2);
+		if (src != nullptr)
+			model_instance_share_replacement_textures(L, dest, src);
 	}
 
 	return ade_set_args(L, "o", l_ModelInstanceTextures.Set(modelinstance_h(dest)));
@@ -98,13 +100,12 @@ ADE_VIRTVAR(Textures,
 ADE_VIRTVAR(TextureMaps,
 	l_Prop,
 	"modelinstancetexturemaps",
-	"Gets the prop's materials.  Assigning another prop's TextureMaps makes this prop share that prop's replacement textures, exactly as assigning Textures does.",
+	"Gets the prop's materials.  Assigning another instance's Textures or TextureMaps makes this prop share those replacement textures; both must use the same model.",
 	"modelinstancetexturemaps",
 	"Array of the prop's materials, or invalid modelinstancetexturemaps handle if prop handle is invalid")
 {
-	object_h* sh = nullptr;
-	object_h* dh;
-	if (!ade_get_args(L, "o|o", l_Prop.GetPtr(&dh), l_Prop.GetPtr(&sh)))
+	object_h* dh = nullptr;
+	if (!ade_get_args(L, "o", l_Prop.GetPtr(&dh)))
 		return ade_set_error(L, "o", l_ModelInstanceTextureMaps.Set(modelinstance_h()));
 
 	if (!dh->isValid())
@@ -114,8 +115,12 @@ ADE_VIRTVAR(TextureMaps,
 
 	polymodel_instance* dest = model_get_instance(propp->model_instance_num);
 
-	if (ADE_SETTING_VAR && sh && sh->isValid())
-		dest->texture_replace = model_get_instance(prop_id_lookup(sh->objp()->instance)->model_instance_num)->texture_replace;
+	if (ADE_SETTING_VAR)
+	{
+		auto src = get_texture_source_instance(L, 2);
+		if (src != nullptr)
+			model_instance_share_replacement_textures(L, dest, src);
+	}
 
 	return ade_set_args(L, "o", l_ModelInstanceTextureMaps.Set(modelinstance_h(dest)));
 }

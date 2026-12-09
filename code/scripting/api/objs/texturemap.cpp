@@ -57,13 +57,13 @@ int model_instance_find_texture_slot(const polymodel_instance *pmi, const polymo
 
 
 texture_map_h::texture_map_h()
-	: model_num(-1), pmi_id(-1), map_index(-1)
+	: model_num(-1), pmi_id(-1), owner_sig(-1), map_index(-1)
 {}
 texture_map_h::texture_map_h(polymodel *pm, int n_map_index)
-	: model_num(pm ? pm->id : -1), pmi_id(-1), map_index(n_map_index)
+	: model_num(pm ? pm->id : -1), pmi_id(-1), owner_sig(-1), map_index(n_map_index)
 {}
 texture_map_h::texture_map_h(polymodel_instance *pmi, int n_map_index)
-	: model_num(pmi ? pmi->model_num : -1), pmi_id(pmi ? pmi->id : -1), map_index(n_map_index)
+	: model_num(pmi ? pmi->model_num : -1), pmi_id(pmi ? pmi->id : -1), owner_sig(model_instance_owner_signature(pmi ? pmi->id : -1)), map_index(n_map_index)
 {}
 
 polymodel *texture_map_h::GetModel() const
@@ -144,11 +144,11 @@ bool texture_map_h::isValid() const
 
 	if (pmi_id >= 0)
 	{
-		if (pmi_id >= num_model_instances())
+		if (!model_instance_exists(pmi_id) || model_get_instance(pmi_id)->model_num != model_num)
 			return false;
 
-		auto pmi = model_get_instance(pmi_id);
-		if (pmi == nullptr || pmi->model_num != model_num)
+		// the instance number may have been reused by another object
+		if (model_instance_owner_signature(pmi_id) != owner_sig)
 			return false;
 	}
 
@@ -158,10 +158,10 @@ bool texture_map_h::isValid() const
 
 
 //**********HANDLE: texture_map
-ADE_OBJ(l_TextureMap, texture_map_h, "texture_map", "One material of a model: the set of " SCP_TOKEN_TO_STR(TM_NUM_TYPES) " texture slots (base, glow, specular, normal, height, misc, reflectance, ambient occlusion) that the model draws a group of polygons with.  Handles come from the TextureMaps array of a model or of a model instance (ship, prop, etc.).  A model-level handle reads and writes the shared model, and so affects everything drawn with that model, except where an instance has its own replacement for the slot; such a change lasts until it is reset (see resetToOriginal()) or the mission ends.  An instance-level handle reads the instance's replacement texture for a slot if one is set (otherwise the model's texture) and writes replacement textures on that instance only.  The flat \"textures\" and \"modelinstancetextures\" handles expose the same slots as one array with " SCP_TOKEN_TO_STR(TM_NUM_TYPES) " entries per material.");
+ADE_OBJ(l_TextureMap, texture_map_h, "texture_map", "One material of a model: the set of " SCP_TOKEN_TO_STR(TM_NUM_TYPES) " texture slots (base, glow, specular, normal, height, misc, reflectance, ambient occlusion) that the model draws a group of polygons with.  Handles come from the TextureMaps array of a model or of a model instance (ship, prop, etc.).  A model-level handle reads and writes the shared model, and so affects everything drawn with that model, except where an instance has its own replacement for the slot; such a change lasts until it is reset (see resetToOriginal()) or the mission ends.  An instance-level handle reads the instance's replacement texture for a slot if one is set (otherwise the model's texture; a slot replaced with \"invisible\" also reads back as the model's texture) and writes replacement textures on that instance only.  The flat \"textures\" and \"modelinstancetextures\" handles expose the same slots as one array with " SCP_TOKEN_TO_STR(TM_NUM_TYPES) " entries per material.");
 
 // Setter documentation shared by every slot accessor
-#define TEXTURE_MAP_SET_DOC "Setting a model-level handle changes the shared model until it is reset or the mission ends; setting an instance-level handle sets a replacement texture on that instance only.  Assign nil or an invalid texture handle to blank the slot at model level or to clear the replacement at instance level.  The model or instance takes its own reference to the texture, so the script does not need to keep the handle alive."
+#define TEXTURE_MAP_SET_DOC "Setting a model-level handle changes the shared model until it is reset or the mission ends; setting an instance-level handle sets a replacement texture on that instance only.  Assign nil or an invalid texture handle to blank the slot at model level or to clear the replacement at instance level."
 
 // Gets or sets one slot of a texture map; the caller has already parsed the arguments, and value_index is the stack
 // position of the value being assigned
@@ -303,7 +303,7 @@ ADE_VIRTVAR(IsTransparent, l_TextureMap, nullptr, "Whether the model marks this 
 	return ade_set_args(L, "b", tmap->is_transparent);
 }
 
-ADE_VIRTVAR(IsAmbient, l_TextureMap, nullptr, "Whether this material uses an ambient (self-illuminated) shader", "boolean", "true if ambient, false if not or if handle is invalid")
+ADE_VIRTVAR(IsAmbient, l_TextureMap, nullptr, "Whether the model marks this material as ambient (-amb in its texture filename).  The renderer does not currently use this.", "boolean", "true if ambient, false if not or if handle is invalid")
 {
 	texture_map_h *tmh = nullptr;
 	if (!ade_get_args(L, "o", l_TextureMap.GetPtr(&tmh)))
@@ -334,7 +334,7 @@ ADE_FUNC(resetToOriginal, l_TextureMap, nullptr, "Model-level handles only: rest
 	return ADE_RETURN_TRUE;
 }
 
-ADE_FUNC(resetToModel, l_TextureMap, nullptr, "Instance-level handles only: clears the " SCP_TOKEN_TO_STR(TM_NUM_TYPES) " replacement textures of this material, so that the instance draws the model's textures again.  Note that instances which were assigned each other's Textures share one set of replacement textures, so this affects those instances too.", "boolean", "true if cleared, false if the handle is invalid or is a model-level handle")
+ADE_FUNC(resetToModel, l_TextureMap, nullptr, "Instance-level handles only: clears the " SCP_TOKEN_TO_STR(TM_NUM_TYPES) " replacement textures of this material, so that the instance draws the model's textures again.  This clears replacements from every source, including the ship class table, the mission, and scripts.  Instances that share this instance's replacement textures are affected too: those assigned each other's Textures or TextureMaps, and debris from a ship's hull.", "boolean", "true if cleared, false if the handle is invalid or is a model-level handle")
 {
 	texture_map_h *tmh = nullptr;
 	if (!ade_get_args(L, "o", l_TextureMap.GetPtr(&tmh)))
@@ -370,7 +370,7 @@ ADE_FUNC(__len, l_ModelTextureMaps, nullptr, "Number of materials on the model",
 	return ade_set_args(L, "i", pm->n_textures);
 }
 
-ADE_INDEXER(l_ModelTextureMaps, "number/string IndexOrTextureFilename", "Gets a material by 1-based index, or by the filename of the texture in any of its slots.  If no material's current textures match, the textures loaded from the model file are checked the same way.", "texture_map", "Material handle, or invalid texture_map handle if the model handle is invalid or nothing matches")
+ADE_INDEXER(l_ModelTextureMaps, "number/string IndexOrTextureFilename", "Gets a material by 1-based index, or by the filename of the texture in any of its slots.  If several materials use the file, the first one is returned.  If no material's current textures match, the textures loaded from the model file are checked the same way.", "texture_map", "Material handle, or invalid texture_map handle if the model handle is invalid or nothing matches")
 {
 	model_h *mdl = nullptr;
 	int index = -1;
@@ -422,7 +422,7 @@ ADE_FUNC(__len, l_ModelInstanceTextureMaps, nullptr, "Number of materials on the
 	return ade_set_args(L, "i", pm->n_textures);
 }
 
-ADE_INDEXER(l_ModelInstanceTextureMaps, "number/string IndexOrTextureFilename", "Gets a material by 1-based index, or by texture filename.  A filename is matched first against this instance's replacement textures, then against the texture in any slot of any material of the model, and then against the textures loaded from the model file.", "texture_map", "Material handle, or invalid texture_map handle if the model instance handle is invalid or nothing matches")
+ADE_INDEXER(l_ModelInstanceTextureMaps, "number/string IndexOrTextureFilename", "Gets a material by 1-based index, or by texture filename.  A filename is matched first against this instance's replacement textures, then against the texture in any slot of any material of the model, and then against the textures loaded from the model file; if several materials match, the first one is returned.", "texture_map", "Material handle, or invalid texture_map handle if the model instance handle is invalid or nothing matches")
 {
 	modelinstance_h *mih = nullptr;
 	int index = -1;
