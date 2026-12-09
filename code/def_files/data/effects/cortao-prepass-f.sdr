@@ -75,7 +75,8 @@ void main()
 		// Decals add to the normal buffer, so the normal is not always a unit vector.
 		vec3 normal = texelFetch(NormalBuffer, ivec2(pixel), 0).xyz;
 		float normalLengthSq = dot(normal, normal);
-		normal = normalLengthSq > 1e-8 ? normal * inversesqrt(normalLengthSq) : vec3(0.0, 0.0, 1.0);
+		// Not a ternary operator on a vec3, see cortao_safeNormalize() in cortao-main-f.sdr
+		normal = mix(vec3(0.0, 0.0, 1.0), normal * inversesqrt(max(normalLengthSq, 1e-8)), bvec3(normalLengthSq > 1e-8));
 
 		// The same packing as cortao_prepass() in CORTAOPrepass.h
 		uint seed = cortao_hash(cortao_seed(pixel) + randomSeed);
