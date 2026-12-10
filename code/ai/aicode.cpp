@@ -6319,12 +6319,6 @@ void set_primary_weapon_linkage(object *objp)
 	ship_weapon	*swp;
 	weapon_info *wip;
 
-	object *target_objp = &Objects[aip->target_objnum];
-	ship *target_shipp = nullptr;
-	if (target_objp != nullptr && target_objp->type == OBJ_SHIP) {
-		target_shipp = &Ships[target_objp->instance];
-	}
-
 	shipp = &Ships[objp->instance];
 
 	if (Num_weapons > (int) (MAX_WEAPONS * 0.75f)) {
@@ -6338,6 +6332,11 @@ void set_primary_weapon_linkage(object *objp)
 	sip = &Ship_info[shipp->ship_info_index];
 	aip	= &Ai_info[shipp->ai_index];
 	swp = &shipp->weapons;
+	object *target_objp = &Objects[aip->target_objnum];
+	ship *target_shipp = nullptr;
+	if (target_objp != nullptr && target_objp->type == OBJ_SHIP) {
+		target_shipp = &Ships[target_objp->instance];
+	}
 
 	shipp->flags.remove(Ship::Ship_Flags::Primary_linked);
 
