@@ -31,7 +31,7 @@ ADE_FUNC(__len, l_ModelInstanceTextures, nullptr, "Number of texture slots on th
 	return ade_set_args(L, "i", pm->n_textures*TM_NUM_TYPES);
 }
 
-ADE_INDEXER(l_ModelInstanceTextures, "number/string IndexOrTextureFilename", "Gets or sets a texture slot.  A number is a 1-based index into the flat array (see the \"modelinstancetextures\" handle description for the layout).  A string is matched first against the filenames of this instance's replacement textures, then against the filename of every slot on every material of the model, and then against the textures loaded from the model file.  Setting a slot sets a replacement texture on this instance only; set it to nil or an invalid texture handle to clear the replacement.  A slot replaced with \"invisible\" reads back as the model's texture.", "texture", "Texture, or invalid texture handle if the handle is invalid or the index/name does not match")
+ADE_INDEXER(l_ModelInstanceTextures, "number/string IndexOrTextureFilename", "Gets or sets a texture slot.  A number is a 1-based index into the flat array (see the \"modelinstancetextures\" handle description for the layout).  A string is matched first against the filenames of this instance's replacement textures, then against the filename of every slot on every material of the model, and then against the textures loaded from the model file.  Set a slot to nil or an invalid texture handle to clear its replacement.  Assign the invisible texture (see gr.loadTexture) to make the slot draw nothing; reading such a slot returns the invisible texture.", "texture", "Texture, or invalid texture handle if the handle is invalid or the index/name does not match")
 {
 	modelinstance_h *mih = nullptr;
 	const char* s = nullptr;
@@ -50,7 +50,7 @@ ADE_INDEXER(l_ModelInstanceTextures, "number/string IndexOrTextureFilename", "Ge
 	{
 		final_index = atoi(s) - 1;	//Lua->FS2
 
-		if (final_index < 0 || final_index >= MAX_REPLACEMENT_TEXTURES)
+		if (final_index < 0 || final_index >= TM_NUM_TYPES*pm->n_textures)
 			return ade_set_error(L, "o", l_Texture.Set(texture_h()));
 	}
 
@@ -66,10 +66,10 @@ ADE_INDEXER(l_ModelInstanceTextures, "number/string IndexOrTextureFilename", "Ge
 			pmi->texture_replace->clear(final_index);
 	}
 
-	if (pmi->texture_replace != nullptr && (*pmi->texture_replace)[final_index] >= 0)
+	if (pmi->texture_replace != nullptr && ((*pmi->texture_replace)[final_index] >= 0 || (*pmi->texture_replace)[final_index] == REPLACE_WITH_INVISIBLE))
 		return ade_set_args(L, "o", l_Texture.Set(texture_h((*pmi->texture_replace)[final_index])));
 	else
-		return ade_set_args(L, "o", l_Texture.Set(texture_h(pm->maps[final_index / TM_NUM_TYPES].textures[final_index % TM_NUM_TYPES].GetTexture())));
+		return ade_set_args(L, "o", l_Texture.Set(texture_h(model_slot_texture(pm->maps[final_index / TM_NUM_TYPES], final_index % TM_NUM_TYPES))));
 }
 
 

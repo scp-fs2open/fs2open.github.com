@@ -18,6 +18,10 @@ int model_find_texture_slot(const polymodel *pm, const char *name);
 // As above, but checks the instance's replacement textures first, as the "modelinstancetextures" Lua handle does.
 int model_instance_find_texture_slot(const polymodel_instance *pmi, const polymodel *pm, const char *name);
 
+// The texture a model's own slot reports to Lua.  A blank base map is reported as REPLACE_WITH_INVISIBLE, since a material
+// without one is not drawn; models mark invisible materials this way.
+int model_slot_texture(const texture_map &tmap, int slot);
+
 // A handle to one texture_map (material) of a model, or of a model instance.  A model-level handle reads and writes the
 // polymodel's own texture_info slots; an instance-level handle reads and writes the instance's replacement textures.
 class texture_map_h

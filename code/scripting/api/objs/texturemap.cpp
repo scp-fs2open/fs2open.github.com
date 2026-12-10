@@ -56,6 +56,17 @@ int model_instance_find_texture_slot(const polymodel_instance *pmi, const polymo
 }
 
 
+int model_slot_texture(const texture_map &tmap, int slot)
+{
+	int texture = tmap.textures[slot].GetTexture();
+
+	if (slot == TM_BASE_TYPE && texture < 0)
+		return REPLACE_WITH_INVISIBLE;
+
+	return texture;
+}
+
+
 texture_map_h::texture_map_h()
 	: model_num(-1), pmi_id(-1), owner_sig(-1), map_index(-1)
 {}
@@ -108,12 +119,12 @@ int texture_map_h::GetSlotTexture(int slot) const
 		if (pmi->texture_replace != nullptr)
 		{
 			int replacement = (*pmi->texture_replace)[map_index * TM_NUM_TYPES + slot];
-			if (replacement >= 0)
+			if (replacement >= 0 || replacement == REPLACE_WITH_INVISIBLE)
 				return replacement;
 		}
 	}
 
-	return model_get(model_num)->maps[map_index].textures[slot].GetTexture();
+	return model_slot_texture(model_get(model_num)->maps[map_index], slot);
 }
 
 void texture_map_h::SetSlotTexture(int slot, int bm_handle) const
@@ -158,10 +169,10 @@ bool texture_map_h::isValid() const
 
 
 //**********HANDLE: texture_map
-ADE_OBJ(l_TextureMap, texture_map_h, "texture_map", "One material of a model: the set of " SCP_TOKEN_TO_STR(TM_NUM_TYPES) " texture slots (base, glow, specular, normal, height, misc, reflectance, ambient occlusion) that the model draws a group of polygons with.  Handles come from the TextureMaps array of a model or of a model instance (ship, prop, etc.).  A model-level handle reads and writes the shared model, and so affects everything drawn with that model, except where an instance has its own replacement for the slot; such a change lasts until it is reset (see resetToOriginal()) or the mission ends.  An instance-level handle reads the instance's replacement texture for a slot if one is set (otherwise the model's texture; a slot replaced with \"invisible\" also reads back as the model's texture) and writes replacement textures on that instance only.  The flat \"textures\" and \"modelinstancetextures\" handles expose the same slots as one array with " SCP_TOKEN_TO_STR(TM_NUM_TYPES) " entries per material.");
+ADE_OBJ(l_TextureMap, texture_map_h, "texture_map", "One material of a model: the set of " SCP_TOKEN_TO_STR(TM_NUM_TYPES) " texture slots (base, glow, specular, normal, height, misc, reflectance, ambient occlusion) that the model draws a group of polygons with.  Handles come from the TextureMaps array of a model or of a model instance (ship, prop, etc.).  A model-level handle reads and writes the shared model, and so affects everything drawn with that model, except where an instance has its own replacement for the slot; such a change lasts until it is reset (see resetToOriginal()) or the mission ends.  At either level, a material whose base map is blank is not drawn at all, which is how a model marks an invisible material such as a force field; such a base map reads back as the invisible texture.  (Thruster and warp effect materials also have no base map, since other code draws them, so they read back as invisible too.)  An instance-level handle reads the instance's replacement texture for a slot if one is set (otherwise the model's texture; an invisible slot reads back as the invisible texture) and writes replacement textures on that instance only.  The flat \"textures\" and \"modelinstancetextures\" handles expose the same slots as one array with " SCP_TOKEN_TO_STR(TM_NUM_TYPES) " entries per material.");
 
 // Setter documentation shared by every slot accessor
-#define TEXTURE_MAP_SET_DOC "Setting a model-level handle changes the shared model until it is reset or the mission ends; setting an instance-level handle sets a replacement texture on that instance only.  Assign nil or an invalid texture handle to blank the slot at model level or to clear the replacement at instance level."
+#define TEXTURE_MAP_SET_DOC "At instance level, assign nil or an invalid texture handle to clear the replacement, or the invisible texture (see gr.loadTexture) to make the slot draw nothing.  At model level, nil, an invalid handle, and the invisible texture all blank the slot; blanking the base map makes the whole material invisible."
 
 // Gets or sets one slot of a texture map; the caller has already parsed the arguments, and value_index is the stack
 // position of the value being assigned
