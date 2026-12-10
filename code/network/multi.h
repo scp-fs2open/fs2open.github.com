@@ -79,7 +79,7 @@ class player;
 // Version 63 - 8/4/2026 - Added target forward speed to turret and flak fired packets
 // STANDALONE_ONLY
 
-#define MULTI_FS_SERVER_VERSION							63
+#define MULTI_FS_SERVER_VERSION							64
 
 #define MULTI_FS_SERVER_COMPATIBLE_VERSION			MULTI_FS_SERVER_VERSION
 
