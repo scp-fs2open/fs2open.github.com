@@ -5164,7 +5164,8 @@ void send_ai_info_update_packet( object *objp, char what, object * other_objp )
 
 		ADD_INT( static_cast<int>(aigp->ai_mode) );
 		ADD_INT( aigp->ai_submode );
-		ADD_USHORT( static_cast<ushort>(aigp->flags[AI::Goal_Flags::Waypoints_in_reverse]) );
+		ubyte waypoints_reversed = aigp->flags[AI::Goal_Flags::Waypoints_in_reverse];
+		ADD_DATA( waypoints_reversed );
 		ADD_INT( aigp->priority );
 		ADD_STRING( aigp->target_name );
 		ADD_INT( aigp->target_name_index );
@@ -5216,7 +5217,7 @@ void process_ai_info_update_packet( ubyte *data, header *hinfo)
 	int offset = HEADER_LENGTH;
 	ai_goal_mode mode;
 	int int_mode, submode;
-	ushort waypoints_reversed;
+	ubyte waypoints_reversed;
 	char target_name[NAME_LENGTH];
 	int priority, target_name_index, wp_list_index, target_instance, target_signature, int_data;
 	float float_data;
@@ -5267,7 +5268,7 @@ void process_ai_info_update_packet( ubyte *data, header *hinfo)
 		GET_INT( int_mode );
 		mode = int_to_ai_goal_mode(int_mode);
 		GET_INT( submode );
-		GET_USHORT( waypoints_reversed );
+		GET_DATA( waypoints_reversed );
 		GET_INT( priority );
 		GET_STRING( target_name );
 		GET_INT( target_name_index );
