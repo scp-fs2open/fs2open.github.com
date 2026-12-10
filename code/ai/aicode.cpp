@@ -10660,8 +10660,7 @@ void guard_object_was_hit(object *guard_objp, object *hitter_objp)
 					if ( hitter_objp->type == OBJ_SHIP ) {
 						// limit the number of ships attacking hitter_objnum (by default, only if hitter_objnum is player)
 						// fixed limit: if the switch below will be refused, evicting would leave the slot empty
-						if ((!ai_fixed_attacker_limit() || aip->target_objnum == hitter_objnum ||
-								ai_can_switch_target(aip)) &&
+						if ((!ai_fixed_attacker_limit() || ai_can_switch_target(aip)) &&
 							ai_maybe_limit_attackers(hitter_objnum) == 1) {
 							return;
 						}
@@ -16462,8 +16461,7 @@ void maybe_set_dynamic_chase(ai_info *aip, int hitter_objnum)
 	}
 
 	// with the fixed limit, apply it only once the ship will join: not to a ship already counted as an attacker,
-	// and not when the switch below will be refused, since nobody would replace the evicted ship (a ship that
-	// already targets the hitter keeps it either way, so it still joins)
+	// and not when the switch below will be refused, since nobody would replace the evicted ship
 	bool already_attacking = (aip->mode == AIM_CHASE) && (aip->target_objnum == hitter_objnum);
 	bool will_target = (aip->target_objnum == hitter_objnum) || ai_can_switch_target(aip);
 	if (fixed_limit && !already_attacking && will_target &&
