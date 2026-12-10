@@ -1042,6 +1042,7 @@ void game_level_close()
 		ct_level_close();
 		beam_level_close();
 		mission_brief_common_reset();		// close out parsed briefing/mission stuff
+		mission_parse_level_close();		// let go of the replacement textures the parse objects were holding
 		photo_mode_set_active(false);
 		cam_close();
 		subtitles_close();
@@ -1146,6 +1147,7 @@ void game_level_init()
 	Multi_ping_timestamp = UI_TIMESTAMP::invalid();
 
 	obj_init();						// Must be inited before the other systems
+	model_instance_free_all();
 
 	if ( !(Game_mode & GM_STANDALONE_SERVER) ) {
 		model_page_in_start();		// mark any existing models as unused but don't unload them yet
@@ -6043,7 +6045,7 @@ void game_enter_state( int old_state, int new_state )
 			const auto result = mission_load_up_campaign(pilot_just_committed);
 
 			// if there was a problem, pass an empty main hall which will set up appropriate defaults
-			if (result != 0) {
+			if (result != 0 || Campaign.missions.empty()) {
 				main_hall_init("");
 			}
 			// if we're coming from the end of a campaign, we want to load the first mainhall of the campaign
