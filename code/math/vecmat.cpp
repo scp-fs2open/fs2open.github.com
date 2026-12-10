@@ -2563,7 +2563,7 @@ void vm_vec_unit_sphere_point(vec3d *out, float z_scale, float phi_scale)
 // if on_surface is true, the point will be on the surface of the sphere
 void vm_vec_random_in_sphere(vec3d *out, const vec3d *in, float radius, bool on_surface, bool bias_towards_center)
 {
-	// Built on first use, so with -seed it takes its generator after Random::seed_ranges() has run.
+	// Built on first use, so with -seed it takes its generator after Random::seed_for_replay() has run.
 	static util::UniformFloatRange float_range(0.0f, 1.0f);
 
 	vec3d temp;

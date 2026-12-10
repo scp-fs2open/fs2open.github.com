@@ -9,13 +9,13 @@
 #include "globalincs/pstypes.h"
 #include "globalincs/systemvars.h"
 
-extern bool Cmdline_reuse_rng_seed;
-
 namespace util {
 
 thread_local std::mt19937 seeder {std::random_device()()};
 
 namespace {
+thread_local bool Replay_seed_initialized = false;
+
 template <typename RngType>
 class RandomImpl {
 public:
@@ -57,17 +57,19 @@ void Random::seed(unsigned int val)
 	SCP_rng.seed(val);
 }
 
-void Random::seed_ranges(unsigned int val)
+void Random::seed_for_replay(unsigned int val)
 {
-	Assert(val > 0);
+	// Preserve the explicit seed's existing gameplay meaning; do not spend a gameplay draw
+	// ordering a message or selecting asteroid split child types.
+	seed(val);
 	seeder.seed(val);
+	Replay_seed_initialized = true;
 }
 
 unsigned int Random::shuffle_seed()
 {
-	// multiplayer seeds the main RNG from the netgame and ignores -seed, so don't draw from it there
-	if (Cmdline_reuse_rng_seed && !(Game_mode & GM_MULTIPLAYER)) {
-		return static_cast<unsigned int>(next());
+	if (Replay_seed_initialized && !(Game_mode & GM_MULTIPLAYER)) {
+		return static_cast<unsigned int>(seeder());
 	}
 
 	std::random_device rd;

@@ -10,11 +10,11 @@ public:
 
 	// seed(1) will result in RNG using its default seed
 	static void seed(unsigned int val);
-	// Seed independent RandomRange instances created after this call.
-	static void seed_ranges(unsigned int val);
+	// Initialize the gameplay stream and the existing range/shuffle seed source for a direct replay.
+	// Call once, before parsing, on the thread that constructs the ranges.
+	static void seed_for_replay(unsigned int val);
 
-	// Seed for a one-off generator handed to std::shuffle. With -seed (outside multiplayer) it is drawn
-	// from the main RNG, so shuffles repeat from run to run; otherwise it comes from the OS, as before.
+	// A one-off shuffle seed; use the range seeder for a replay, otherwise preserve OS entropy.
 	static unsigned int shuffle_seed();
 
 	// return a value in [0, MAX_VALUE]
