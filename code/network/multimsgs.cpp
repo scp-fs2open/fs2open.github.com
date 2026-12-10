@@ -3494,8 +3494,8 @@ int send_mission_log_packet(log_entry* entry, bool catch_up, net_player* pl)
 	ubyte type;
 	ubyte log_flags = catch_up ? LOG_UPDATE_CATCH_UP : 0;
 	int sindex;
-	short primary_team = static_cast<short>(entry->primary_team);
-	short secondary_team = static_cast<short>(entry->secondary_team);
+	auto primary_team = static_cast<short>(entry->primary_team);
+	auto secondary_team = static_cast<short>(entry->secondary_team);
 
 	Assert ( MULTIPLAYER_MASTER );
 
