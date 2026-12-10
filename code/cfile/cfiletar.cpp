@@ -178,7 +178,7 @@ bool cf_read_tar_index(FILE* fp, SCP_vector<CFilePackEntry>& entries)
 				return false;
 			}
 			SCP_string data(static_cast<size_t>(size), '\0');
-			if (!cf_pack_read_at(fp, data_offset, &data[0], data.size())) {
+			if (!cf_pack_read_at(fp, data_offset, data.data(), data.size())) {
 				return false;
 			}
 			if (type == 'L') {

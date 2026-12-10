@@ -158,7 +158,7 @@ bool get_data_offset(FILE* fp, const ZipMember& member, uint64_t directory_offse
 		return false;
 	}
 	SCP_string local_path(path.size(), '\0');
-	return cf_pack_read_at(fp, name_offset, &local_path[0], local_path.size()) && local_path == path;
+	return cf_pack_read_at(fp, name_offset, local_path.data(), local_path.size()) && local_path == path;
 }
 
 time_t zip_mtime(uint16_t date, uint16_t time)
@@ -214,7 +214,7 @@ bool cf_read_zip_index(FILE* fp, SCP_vector<CFilePackEntry>& entries)
 			continue;
 		}
 		SCP_string path(name_size, '\0');
-		if (!cf_pack_read_at(fp, name_offset, &path[0], path.size())) {
+		if (!cf_pack_read_at(fp, name_offset, path.data(), path.size())) {
 			return false;
 		}
 		if (path.back() == '/' || path.back() == '\\') {
