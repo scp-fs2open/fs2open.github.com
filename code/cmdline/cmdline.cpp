@@ -525,7 +525,7 @@ cmdline_parm no_unfocused_pause_arg("-no_unfocused_pause", NULL, AT_NONE); //Cmd
 cmdline_parm retail_time_compression_range_arg("-orig_speedx_range", NULL, AT_NONE); //Cmdline_retail_time_compression_range
 cmdline_parm benchmark_mode_arg("-benchmark_mode", NULL, AT_NONE); //Cmdline_benchmark_mode
 cmdline_parm headless_arg("-headless", nullptr, AT_NONE);
-cmdline_parm fixed_dt_arg("-fixed_dt", "Authoritative simulation step in seconds", AT_FLOAT);
+cmdline_parm fixed_dt_arg("-fixed_dt", "Base simulation step before time compression, in seconds", AT_FLOAT);
 cmdline_parm max_sim_time_arg("-max_sim_time", "End after this many simulated seconds", AT_FLOAT);
 cmdline_parm sim_result_arg("-sim_result", "Write the simulation result JSON to this path", AT_STRING);
 cmdline_parm pilot_arg("-pilot", nullptr, AT_STRING); //Cmdline_pilot
@@ -2439,11 +2439,17 @@ bool SetCmdlineParams()
 			return false;
 		}
 
+		if (!Cmdline_start_mission || !*Cmdline_start_mission)
+		{
+			Error(LOCATION, "-headless requires -start_mission to start an unattended run.");
+			return false;
+		}
+
 		Cmdline_headless = true;
 		Cmdline_freespace_no_sound = 1;
 		Cmdline_freespace_no_music = 1;
 		Cmdline_nomovies = 1;
-		// frames run as fast as the CPU allows, on a mission clock that advances by -fixed_dt per frame
+		// frames run as fast as the CPU allows, on a mission clock that uses -fixed_dt as the base step before time compression
 		Cmdline_NoFPSCap = 1;
 	}
 	else if (fixed_dt_arg.found() || max_sim_time_arg.found() || sim_result_arg.found())
@@ -2468,10 +2474,11 @@ bool SetCmdlineParams()
 	if (max_sim_time_arg.found())
 	{
 		const float max_sim_time = max_sim_time_arg.get_float();
-		// mission time is 16.16 fixed point, so it cannot count past 32767 seconds
-		if (!(max_sim_time > 0.0f && max_sim_time <= 32767.0f)) // NOLINT(readability-simplify-boolean-expr)
+		// Require at least one representable simulation tick. The rest of the engine's
+		// mission timers still use signed 16.16 fixed point, so keep the upper bound.
+		if (!(max_sim_time >= 1.0f / 65536.0f && max_sim_time <= 32767.0f)) // NOLINT(readability-simplify-boolean-expr)
 		{
-			Error(LOCATION, "-max_sim_time must be finite, greater than zero and at most 32767 seconds.");
+			Error(LOCATION, "-max_sim_time must be finite and in the range [1/65536, 32767] seconds.");
 			return false;
 		}
 		Cmdline_max_sim_time = max_sim_time;

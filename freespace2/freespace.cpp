@@ -362,20 +362,29 @@ static const char* Sim_run_termination = nullptr;
 static SCP_string Sim_run_mission;
 // the -sim_result outcome, taken when the run's end is decided, before anything later can change it
 static json_t* Sim_run_outcome = nullptr;
+static bool Sim_run_result_write_failed = false;
 
 extern uint Cmdline_rng_seed;
+
+// The wide mission clock and this threshold both use whole microseconds.
+static uint64_t sim_time_limit_microseconds()
+{
+	return static_cast<uint64_t>(static_cast<double>(Cmdline_max_sim_time) * MICROSECONDS_PER_SECOND);
+}
 
 // The -sim_result outcome as it stands now; wall_seconds is added when it is written.
 static json_t* sim_run_snapshot(const char* termination)
 {
 	const char* mission_name = Sim_run_mission.empty() ? Game_current_mission_filename : Sim_run_mission.c_str();
-	json_t* result = json_pack("{s:i,s:s,s:i,s:f,s:f,s:f,s:b,s:s}",
+	json_t* result = json_pack("{s:i,s:s,s:i,s:f,s:f,s:f,s:f,s:f,s:b,s:s}",
 		"schema", 1,
 		"mission", mission_name,
 		"seed", static_cast<int>(Cmdline_rng_seed),
 		"fixed_dt", Cmdline_fixed_dt,
+		"fixed_dt_effective", f2fl(fl2f(Cmdline_fixed_dt)),
 		"max_sim_time", Cmdline_max_sim_time,
-		"simulated_seconds", f2fl(timestamp_get_mission_time()),
+		"max_sim_time_effective", sim_time_limit_microseconds() / static_cast<double>(MICROSECONDS_PER_SECOND),
+		"simulated_seconds", timestamp_get_mission_time_in_microseconds() / static_cast<double>(MICROSECONDS_PER_SECOND),
 		"time_limit_reached", !strcmp(termination, "time_limit") ? 1 : 0,
 		"termination", termination);
 	if (result == nullptr) {
@@ -4470,11 +4479,9 @@ void game_frame(bool paused)
 			// gr_flip normally dispatches these callbacks after simulation. Mods
 			// commonly run authoritative game logic (AI, economy, objectives) from
 			// OnFrame, so preserve that work while omitting presentation in headless runs.
-			gr_process_frame_callbacks();
-
-			// The frame counter normally advances while the frame is drawn. Mission messages,
-			// auto-targeting and other per-frame checks read it.
+			// Match the visible path: callbacks observe the incremented frame counter.
 			game_get_framerate();
+			gr_process_frame_callbacks();
 		}
 
 	}
@@ -4829,7 +4836,7 @@ void game_do_frame(bool set_frametime)
 		}
 	}
 
-	if (Cmdline_max_sim_time > 0.0f && timestamp_get_mission_time() >= fl2f(Cmdline_max_sim_time)) {
+	if (Cmdline_max_sim_time > 0.0f && timestamp_get_mission_time_in_microseconds() >= sim_time_limit_microseconds()) {
 		sim_run_end("time_limit");
 	}
 }
@@ -5425,6 +5432,9 @@ void game_process_event( int current_state, int event )
 				// always enter the main menu -- do the automatic network startup stuff elsewhere
 				// so that we still have valid checks for networking modes, etc.
 				gameseq_set_state(GS_STATE_MAIN_MENU);
+			} else if (Cmdline_headless) {
+				ReleaseWarning(LOCATION, "Headless run could not select a valid pilot; ending the run.");
+				sim_run_end("start_failed");
 			} else {
 				gameseq_set_state(GS_STATE_INITIAL_PLAYER_SELECT);
 			}
@@ -7255,7 +7265,7 @@ int game_main(int argc, char *argv[])
 
 	game_shutdown();
 
-	return 0;
+	return Sim_run_result_write_failed ? 1 : 0;
 }
 
 // game_shutdown()
@@ -7271,13 +7281,15 @@ void game_shutdown(void)
 		json_t* result = Sim_run_outcome != nullptr ? Sim_run_outcome
 			: sim_run_snapshot(Sim_run_termination != nullptr ? Sim_run_termination : "quit");
 		Sim_run_outcome = nullptr;
-		if (result != nullptr) {
-			json_object_set_new(result, "wall_seconds", json_real(wall_time));
-
-			if (json_dump_file(result, Cmdline_sim_result, JSON_INDENT(2) | JSON_SORT_KEYS) != 0) {
-				ReleaseWarning(LOCATION, "Failed to write simulation result to '%s'.", Cmdline_sim_result);
-			}
+		if (result == nullptr) {
+			Sim_run_result_write_failed = true;
+		} else {
+			Sim_run_result_write_failed = json_object_set_new(result, "wall_seconds", json_real(wall_time)) != 0
+				|| json_dump_file(result, Cmdline_sim_result, JSON_INDENT(2) | JSON_SORT_KEYS) != 0;
 			json_decref(result);
+		}
+		if (Sim_run_result_write_failed) {
+			ReleaseWarning(LOCATION, "Failed to write simulation result to '%s'.", Cmdline_sim_result);
 		}
 	}
 
