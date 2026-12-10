@@ -19,13 +19,16 @@ import run_batch  # noqa: E402
 STUB_OK = r"""
 import json, os, sys
 args = sys.argv[1:]
-path = args[args.index("-sim_result") + 1]
-seed = int(args[args.index("-seed") + 1])
-json.dump({"schema": 1, "seed": seed, "simulated_seconds": 12.5, "termination": "time_limit",
-           "keep_stdout": os.environ.get("FSO_KEEP_STDOUT")}, open(path, "w"))
+def arg(flag):
+    return args[args.index(flag) + 1]
+json.dump({"schema": 1, "mission": arg("-start_mission").upper() + ".FS2", "seed": int(arg("-seed")),
+           "fixed_dt": float(arg("-fixed_dt")), "max_sim_time": float(arg("-max_sim_time")),
+           "simulated_seconds": 12.5, "wall_seconds": 0.5, "time_limit_reached": True,
+           "termination": "time_limit", "goals": [], "keep_stdout": os.environ.get("FSO_KEEP_STDOUT")},
+          open(arg("-sim_result"), "w"))
 """
 STUB_START_FAILED = STUB_OK.replace('"time_limit"', '"start_failed"')
-STUB_PLAYER_DIED = STUB_OK.replace('"time_limit"', '"player_died"')
+STUB_PLAYER_DIED = STUB_OK.replace('"time_limit"', '"player_died"').replace("True", "False")
 STUB_SLEEP = "import time; time.sleep(60)"
 STUB_CRASH = "import sys; sys.exit(3)"
 # What the engine prints to stderr under -noninteractive for a warning, then a Lua error (message, separator, traceback)
@@ -84,7 +87,8 @@ class PlanTests(Fixture):
             "fixed_dt must be at least": {"fixed_dt": 0},
             "fixed_dt must be at least 1.52587890625e-05 and at most 0.25": {"fixed_dt": 0.5},
             "max_sim_time": {"max_sim_time": -1},
-            "max_sim_time must be above 0.0 and at most 32767": {"max_sim_time": 40000},
+            "max_sim_time must be at least 1.52587890625e-05 and at most 32767.0": {"max_sim_time": 40000},
+            "max_sim_time must be at least": {"max_sim_time": 1 / 131072},
             "seeds must be": {"seeds": [0]},
             "simple name": {"mission": "../escape"},
             "mod directory not found": {"mods": ["nope"]},
@@ -107,6 +111,22 @@ class PlanTests(Fixture):
             run_batch.load_plan(path)
         self.assertIn("base_workspace", str(ctx.exception))
         self.assertIn("pilot", str(ctx.exception))
+
+    def test_reserved_flags_are_rejected_even_with_the_engine_flag_check_disabled(self):
+        for values in (["-SEED", "999"], ["-MOD", "mymod"], ["-SIM_RESULT", "elsewhere.json"], ["--help"]):
+            with self.subTest(values=values):
+                path = self.plan_file(extra_args=values)
+                with self.assertRaisesRegex(run_batch.PlanError, "runner-owned"):
+                    run_batch.load_plan(path)
+                self.assertEqual(run_batch.main([str(path), "--dry-run", "--skip-flag-check"]), 2)
+
+    def test_fingerprint_changes_for_same_path_same_size_engine_replacement(self):
+        candidate = self.root / "engine"
+        candidate.write_bytes(b"12")
+        plan = run_batch.load_plan(self.plan_file(engine=str(candidate)))
+        before = run_batch.plan_fingerprint(plan)
+        candidate.write_bytes(b"13")
+        self.assertNotEqual(run_batch.plan_fingerprint(plan), before)
 
     def test_base_workspace_without_vp_files_is_rejected(self):
         (self.base / "root_fs2.vp").unlink()
@@ -255,7 +275,9 @@ class RunTests(Fixture):
         (runs / "r0002" / "result.json").write_text(json.dumps({"index": 2, "seed": 99, "status": "ok"}))  # old plan
         (runs / "r0003").mkdir()
         kept = {"index": 3, "seed": 10, "status": "ok", "exit_code": 0, "timed_out": False,
-                "sim_result": {"simulated_seconds": 1.0, "termination": "time_limit"}, "problems": [],
+                "sim_result": {"schema": 1, "mission": "test-mission", "seed": 10, "fixed_dt": 1 / 30,
+                               "max_sim_time": 20, "simulated_seconds": 1.0, "wall_seconds": .5,
+                               "time_limit_reached": True, "termination": "time_limit", "goals": []}, "problems": [],
                 "plan_fingerprint": run_batch.plan_fingerprint(run_batch.load_plan(path))}
         (runs / "r0003" / "result.json").write_text(json.dumps(kept))
         original = run_batch.run_one
@@ -268,6 +290,51 @@ class RunTests(Fixture):
             record = json.loads((runs / f"r{index:04d}" / "result.json").read_text())
             self.assertEqual((record["status"], record["seed"]), ("ok", seed))
         self.assertEqual(json.loads((runs / "r0003" / "result.json").read_text()), kept)  # not rerun
+
+    def test_engine_result_must_match_the_plan_and_be_valid_json(self):
+        cases = (
+            ("effective seed", 'int(arg("-seed"))', "999", "does not match requested seed"),
+            ("mission", 'arg("-start_mission").upper() + ".FS2"', '"other"', "does not match requested mission"),
+            ("schema", '"schema": 1', '"schema": True', "expected engine result schema"),
+            ("boolean duration", '"wall_seconds": 0.5', '"wall_seconds": False', "wall_seconds"),
+            ("bad timestep", 'float(arg("-fixed_dt"))', '0.2', "does not match requested"),
+            ("nonfinite", '12.5', 'float("nan")', "non-finite JSON number"),
+            ("negative", '12.5', '-1', "simulated_seconds"),
+            ("bad goal", '"goals": []', '"goals": [{"name":"x","type":"primary","status":"wrong"}]', "goals"),
+        )
+        plan = run_batch.load_plan(self.plan_file())
+        for index, (name, needle, replacement, error) in enumerate(cases):
+            with self.subTest(name=name):
+                record = run_batch.run_one(plan, index, 500, launcher=self.stub(STUB_OK.replace(needle, replacement, 1)))
+                self.assertEqual(record["status"], "failed")
+                self.assertTrue(any(error in p for p in record["problems"]), record["problems"])
+
+    def test_resume_reruns_changed_input_and_wrong_engine_identity(self):
+        path = self.plan_file(seeds=[77, 78], repeats=None, seed_start=None, extra_args=["-nosound"])
+        runs = self.root / "out" / "runs"
+        argv = [str(path), "--resume", "--skip-flag-check"]
+        original = run_batch.run_one
+        run_batch.run_one = functools.partial(original, launcher=self.stub(STUB_OK))
+        try:
+            def verify(expected):
+                self.assertEqual(run_batch.main(argv), 0)
+                summary = json.loads((self.root / "out" / "summary.json").read_text())
+                self.assertEqual(summary["kept_from_previous"], expected)
+
+            verify(0)
+            verify(2)
+            (self.base / "data" / "debug.log").write_text("new noise")
+            verify(2)
+            (self.base / "mymod" / "data" / "table.tbm").write_text("y")
+            verify(0)
+            record_path = runs / "r0000" / "result.json"
+            record = json.loads(record_path.read_text())
+            record["sim_result"]["seed"] = 999
+            record_path.write_text(json.dumps(record))
+            verify(1)
+            self.assertEqual(json.loads(record_path.read_text())["sim_result"]["seed"], 77)
+        finally:
+            run_batch.run_one = original
 
     def test_timeout_kills_the_process(self):
         plan = run_batch.load_plan(self.plan_file(timeout_seconds=1))

@@ -15,6 +15,7 @@ import ctypes
 import functools
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -37,7 +38,15 @@ FINISHED = {"time_limit", "player_died", "mission_exit", "left_mission"}
 PACK_SUFFIXES = (".vp", ".vpc")  # root packs, plain and compressed
 FLAG_CHECK_TIMEOUT = 60.0
 # The plan keys that change what a run does. A kept run must have been made with the same values (and its seed).
-FINGERPRINT_KEYS = ("engine", "base_workspace", "mission", "pilot", "mods", "fixed_dt", "max_sim_time", "extra_args")
+FINGERPRINT_KEYS = (
+    "engine", "base_workspace", "mission", "pilot", "mods", "fixed_dt", "max_sim_time", "base_port", "extra_args",
+)
+# The runner must be the only producer of these flags, including the stackable -mod.
+OWNED_FLAGS = frozenset({
+    "-portable_mode", "-parse_cmdline_only", "-port", "-start_mission", "-pilot", "-headless",
+    "-fixed_dt", "-max_sim_time", "-sim_result", "-noninteractive", "-nomovies", "-seed", "-mod",
+    "-help", "--help", "-h", "-?",
+})
 
 # Plan keys, with None meaning "required". Unknown keys are rejected so typos fail loudly.
 PLAN_DEFAULTS: dict[str, Any] = {
@@ -115,11 +124,14 @@ def load_plan(path: Path) -> dict[str, Any]:
     plan["mods"] = [_name(mod, "mod") for mod in plan["mods"]]
     if not isinstance(plan["extra_args"], list) or not all(isinstance(a, str) for a in plan["extra_args"]):
         raise PlanError("extra_args must be a list of strings")
+    owned = sorted({arg.casefold() for arg in plan["extra_args"] if arg.casefold() in OWNED_FLAGS})
+    if owned:
+        raise PlanError(f"extra_args cannot override runner-owned flags: {', '.join(owned)}; use plan fields instead")
     if not isinstance(plan["keep_workspaces"], bool):
         raise PlanError(f"keep_workspaces must be true or false, got {plan['keep_workspaces']!r}")
 
     plan["fixed_dt"] = _number(plan, "fixed_dt", FIXED_DT_MIN, 0.25)
-    plan["max_sim_time"] = _number(plan, "max_sim_time", 0.0, MAX_SIM_TIME, low_inclusive=False)
+    plan["max_sim_time"] = _number(plan, "max_sim_time", FIXED_DT_MIN, MAX_SIM_TIME)
     plan["timeout_seconds"] = _number(plan, "timeout_seconds", 0.0, 1e7, low_inclusive=False)
     plan["workers"] = _number(plan, "workers", 1, 256, integer=True)
     plan["base_port"] = _number(plan, "base_port", 1024, 65000, integer=True)
@@ -221,7 +233,7 @@ def root_packs(base: Path) -> list[Path]:
 
 
 def link_or_copy(source: str, destination: str) -> None:
-    """Hardlink packs (immutable and large); copy everything else so a run can never write through to the base."""
+    """Hardlink read-only-by-contract packs and copy everything else."""
     if source.lower().endswith(PACK_SUFFIXES):
         try:
             os.link(source, destination)
@@ -386,10 +398,59 @@ def unknown_flags(command: list[str], known: set[str]) -> list[str]:
                    if argument.startswith("-") and argument.lower() not in known})
 
 
+def _staged_tree(directory: Path, ancestors: frozenset[Path] = frozenset()):
+    """Yield staged inputs like copytree, following links and skipping log entries."""
+    real = directory.resolve(strict=True)
+    if real in ancestors:
+        raise OSError(f"workspace contains a directory-link cycle: {directory}")
+    yield directory
+    for path in sorted(directory.iterdir()):
+        if path.name.lower().endswith(".log"):
+            continue
+        if path.is_dir():
+            yield from _staged_tree(path, ancestors | {real})
+        else:
+            yield path
+
+
+def _file_digest(path: Path) -> str:
+    if not path.is_file():
+        raise OSError(f"expected regular file: {path}")
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for block in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def plan_fingerprint(plan: dict[str, Any]) -> str:
-    """A short hash of the plan values that change what a run does (FINGERPRINT_KEYS)."""
+    """Hash plan values and staged input content once before entering the worker pool."""
     values = {key: str(plan[key]) if isinstance(plan[key], Path) else plan[key] for key in FINGERPRINT_KEYS}
-    return hashlib.sha256(json.dumps(values, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+    base = plan["base_workspace"]
+    try:
+        digest = hashlib.sha256()
+        content_hashes: dict[Path, str] = {}
+
+        def add(record):
+            digest.update(json.dumps(record, sort_keys=True).encode("utf-8") + b"\n")
+
+        def file_hash(path: Path) -> str:
+            real = path.resolve(strict=True)
+            if real not in content_hashes:
+                content_hashes[real] = _file_digest(real)
+            return content_hashes[real]
+
+        add(["headless-batch-v2", values, file_hash(plan["engine"])])
+        for path in sorted(root_packs(base)):
+            add(["file", path.relative_to(base).as_posix(), file_hash(path)])
+        for directory in (base / name for name in ("data", *plan["mods"])):
+            if directory.is_dir():
+                for path in _staged_tree(directory):
+                    relative = path.relative_to(base).as_posix()
+                    add(["dir", relative] if path.is_dir() else ["file", relative, file_hash(path)])
+        return digest.hexdigest()
+    except (OSError, RuntimeError) as exc:
+        raise PlanError(f"cannot fingerprint engine or workspace inputs: {exc}") from exc
 
 
 def engine_reason(stderr_text: str) -> str | None:
@@ -404,11 +465,67 @@ def engine_reason(stderr_text: str) -> str | None:
     return candidates[-1] if candidates else None
 
 
+def _finite_number(value: Any) -> bool:
+    if type(value) not in (int, float):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _finite_float(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError(f"non-finite JSON number: {text}")
+    return value
+
+
+def _mission_id(value: str) -> str:
+    normalized = value.casefold()
+    return normalized[:-4] if normalized.endswith(".fs2") else normalized
+
+
+def sidecar_problem(result: Any, plan: dict[str, Any], seed: int) -> str | None:
+    if not isinstance(result, dict):
+        return "engine result is not a JSON object"
+    term = result.get("termination")
+    if not isinstance(term, str) or term not in FINISHED:
+        return f"mission did not run to an end (termination {term!r})"
+    if type(result.get("schema")) is not int or result["schema"] != 1:
+        return f"expected engine result schema 1, got {result.get('schema')!r}"
+    mission = result.get("mission")
+    if not isinstance(mission, str) or _mission_id(mission) != _mission_id(plan["mission"]):
+        return f"engine result mission {mission!r} does not match requested mission {plan['mission']!r}"
+    if type(result.get("seed")) is not int or result["seed"] != seed:
+        return f"engine result seed {result.get('seed')!r} does not match requested seed {seed}"
+    for key in ("fixed_dt", "max_sim_time", "simulated_seconds", "wall_seconds"):
+        value = result.get(key)
+        if not _finite_number(value) or value < 0:
+            return f"engine result {key} must be a finite nonnegative number"
+        if key in ("fixed_dt", "max_sim_time") and not math.isclose(value, plan[key], rel_tol=1e-6):
+            return f"engine result {key} {value!r} does not match requested {plan[key]!r}"
+    for key in ("fixed_dt_effective", "max_sim_time_effective"):
+        if key in result and (not _finite_number(result[key]) or result[key] <= 0):
+            return f"engine result {key} must be a finite positive number"
+    if type(result.get("time_limit_reached")) is not bool or result["time_limit_reached"] != (term == "time_limit"):
+        return "engine result time_limit_reached must be boolean and agree with termination"
+    goals = result.get("goals")
+    if not isinstance(goals, list) or any(
+        not isinstance(goal, dict) or not isinstance(goal.get("name"), str)
+        or goal.get("type") not in ("primary", "secondary", "bonus")
+        or goal.get("status") not in ("complete", "failed", "incomplete")
+        for goal in goals
+    ):
+        return "engine result goals must be a list of valid goal records"
+    return None
+
+
 def read_engine_result(path: Path) -> tuple[dict[str, Any] | None, str | None]:
     """The engine's -sim_result sidecar, or None and why it is not usable."""
     try:
-        result = json.loads(path.read_text(encoding="utf-8"))
-    except ValueError as exc:  # truncated or not UTF-8 (json.JSONDecodeError and UnicodeDecodeError)
+        result = json.loads(path.read_text(encoding="utf-8"), parse_float=_finite_float, parse_constant=_finite_float)
+    except (OSError, ValueError) as exc:
         return None, f"unreadable engine result: {exc}"
     if not isinstance(result, dict):
         return None, f"engine result is not a JSON object: {type(result).__name__}"
@@ -425,7 +542,8 @@ def run_one(plan: dict[str, Any], index: int, seed: int, launcher: tuple[str, ..
     port = plan["base_port"] + index
     record: dict[str, Any] = {"index": index, "seed": seed, "port": port, "status": "failed",
                               "exit_code": None, "timed_out": False, "wall_seconds": None,
-                              "sim_result": None, "problems": [], "plan_fingerprint": plan_fingerprint(plan)}
+                              "sim_result": None, "problems": [],
+                              "plan_fingerprint": plan.get("_fingerprint") or plan_fingerprint(plan)}
     try:
         prepare_workspace(plan["base_workspace"], workspace, plan["mods"])
         command = build_command(plan, seed, port, result_path, launcher)
@@ -451,17 +569,14 @@ def run_one(plan: dict[str, Any], index: int, seed: int, launcher: tuple[str, ..
             record["problems"].append("killed: the batch was interrupted")
         if result_path.is_file():
             record["sim_result"], problem = read_engine_result(result_path)
+            problem = problem or sidecar_problem(record["sim_result"], plan, seed)
             if problem:
                 record["problems"].append(problem)
-            else:
-                termination = record["sim_result"].get("termination")
-                if not isinstance(termination, str) or termination not in FINISHED:
-                    record["problems"].append(f"mission did not run to an end (termination {termination!r})")
         else:
             record["problems"].append("engine wrote no -sim_result file")
         if record["timed_out"]:
             record["problems"].append(f"killed after {plan['timeout_seconds']} s")
-        if record["exit_code"] not in (0, None) and not record["timed_out"]:
+        if record["exit_code"] != 0 and not record["timed_out"]:
             record["problems"].append(f"engine exit code {record['exit_code']}")
         reason = engine_reason((run_dir / "stderr.txt").read_text(encoding="utf-8", errors="replace"))
         if record["problems"] and reason:
@@ -606,7 +721,12 @@ def main(argv: list[str] | None = None) -> int:
                   "deprecated but still accepted", file=sys.stderr)
             return 2
 
-    fingerprint = plan_fingerprint(plan)
+    try:
+        fingerprint = plan_fingerprint(plan)
+    except PlanError as exc:
+        print(f"plan error: {exc}", file=sys.stderr)
+        return 2
+    plan["_fingerprint"] = fingerprint
     done: dict[int, dict[str, Any]] = {}
     if runs_dir.exists():
         for index, seed in enumerate(plan["seeds"]):
@@ -614,8 +734,13 @@ def main(argv: list[str] | None = None) -> int:
             if not run_dir.exists():
                 continue
             previous = read_record(run_dir / "result.json")
-            if (previous and previous.get("status") == "ok" and previous.get("seed") == seed
-                    and previous.get("plan_fingerprint") == fingerprint):
+            if (previous and previous.get("status") == "ok"
+                    and type(previous.get("index")) is int and previous["index"] == index
+                    and type(previous.get("seed")) is int and previous["seed"] == seed
+                    and type(previous.get("exit_code")) is int and previous["exit_code"] == 0
+                    and previous.get("timed_out") is False
+                    and previous.get("plan_fingerprint") == fingerprint
+                    and sidecar_problem(previous.get("sim_result"), plan, seed) is None):
                 done[index] = previous
             else:
                 # failed, interrupted before it wrote a record, or made by another plan or seed: rerun it cleanly

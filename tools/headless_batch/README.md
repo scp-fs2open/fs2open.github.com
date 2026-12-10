@@ -13,10 +13,10 @@ below.
 | Option | Effect |
 |---|---|
 | `-headless` | No window, renderer, audio, speech, joystick, HUD/radar presentation or movies. Graphics runs on the stub backend. Frames run as fast as possible, and mission time comes from a virtual clock that advances only by simulated time, which removes the main dependence of results on machine speed (see Reproducibility for what remains). Wall-clock timers (profiling, UI deadlines) keep real time. Implies `-nomovies` and `-noninteractive` (warnings are only logged; an error or a Lua error ends the process instead of opening a dialog). |
-| `-fixed_dt <seconds>` | Length of one simulation step. Default 1/30; must be in [1/65536, 0.25]. It sets the step, it does not enlarge the engine's integration step. |
-| `-max_sim_time <seconds>` | End the run once this much mission time has been simulated. Must be above 0 and at most 32767 (the range of the engine's fixed-point mission clock). |
-| `-sim_result <path>` | When the engine shuts down, write a JSON file describing the run (below). |
-| `-seed <n>` | Existing option. With this change it seeds the generators the simulation uses: the main generator, the generator that `RandomRange` instances use, and the ship firepoint, asteroid-split and random-message-sender shuffles. |
+| `-fixed_dt <seconds>` | Requested base step before time compression, in seconds. Default 1/30; must be in [1/65536, 0.25]. Pre-player entry has a separate base step. |
+| `-max_sim_time <seconds>` | End the run once this much mission time has been simulated. Use [1/65536, 32767] seconds with the updated headless engine. |
+| `-sim_result <path>` | When the engine shuts down, write a JSON file describing the run (below). The updated engine exits nonzero if a requested file cannot be written. |
+| `-seed <n>` | Existing option. The engine always reports the seed it accepted. Full replay repeatability depends on the engine and content, including the separate RNG and firepoint changes in #7893 and #7772. |
 
 `-sim_result` file:
 
@@ -27,6 +27,10 @@ below.
   "goals": [ { "name": "Destroy the convoy", "type": "primary", "status": "complete" } ] }
 ```
 
+`fixed_dt` and `max_sim_time` are the engine's parsed requests. Newer builds additionally report
+`fixed_dt_effective` (quantized base step, before time compression) and `max_sim_time_effective`
+(the clock threshold used). `simulated_seconds` is the measured outcome; a final step may cross the threshold.
+
 `termination` is one of:
 
 - `time_limit`: `-max_sim_time` ended the run;
@@ -34,7 +38,7 @@ below.
 - `mission_exit`: the mission ended normally and reached the debriefing;
 - `left_mission`: gameplay ended some other way, for example `end-mission` back to the main hall, a red alert, or
   the end of a campaign;
-- `start_failed`: the default loadout could not be committed, so the mission never started;
+- `start_failed`: no valid pilot could be selected or the default loadout could not be committed;
 - `load_failed`: the mission could not be loaded;
 - `quit`: the engine quit by another route (the window closed, a signal, a script quitting the game).
 
@@ -122,7 +126,7 @@ Unknown keys are rejected, so a misspelt option fails instead of being ignored.
 | `fixed_dt` | no | 1/30 | Passed to `-fixed_dt`. |
 | `timeout_seconds` | no | 600 | Wall-clock limit per run; a run over it is killed and counted as failed. |
 | `base_port` | no | 39000 | Run *i* binds UDP port `base_port + i`. Every engine process binds one at startup, so ports must be unique. |
-| `extra_args` | no | `[]` | Extra engine arguments appended to the command line. |
+| `extra_args` | no | `[]` | Extra engine arguments. Runner-owned flags (including `-seed`, `-mod` and `-sim_result`) are rejected case-insensitively, even with `--skip-flag-check`. Use the plan keys. |
 | `keep_workspaces` | no | `false` | Keep each run's `w/` workspace after the run instead of deleting it. Without it, a failed run keeps only its `.log` files, and files a mod or script writes into the workspace (its own logs or telemetry) are deleted with it. Each kept workspace holds a link to every pack, and NTFS allows 1023 per file. |
 
 ## What a run does
@@ -156,9 +160,10 @@ the killed runs to write their records (marked `killed: the batch was interrupte
 `results.jsonl`, and exits with code 130 without writing `summary.json` (one left by an earlier invocation is
 deleted when the batch starts). `--resume` continues from there.
 
-A run is `ok` only if the engine exited with code 0 and wrote a readable result file whose `termination` is
-`time_limit`, `player_died`, `mission_exit` or `left_mission` (a player death is an outcome of the mission, not a
-failure of the run). A nonzero exit, a missing or unreadable result, a mission that never started or never loaded,
+A run is `ok` only if the engine exited with code 0 and wrote a valid schema-1 sidecar with the
+requested mission, seed, step and limit, finite timings, and a recognized terminal outcome
+(`time_limit`, `player_died`, `mission_exit` or `left_mission`). A player death is an outcome of the mission,
+not a failure of the run. A nonzero exit, a missing or unreadable result, a mission that never started or never loaded,
 an engine that quit by another route (`quit`), or a timeout is a failure and is recorded with the reason; a run whose result could not be read is not
 reported as a success. With `-noninteractive` the engine prints an error, or a Lua error and its traceback, to
 stderr before it exits, so a failed run's problems quote that message (`engine said: ...`) and `stderr.txt` has it
@@ -177,12 +182,13 @@ output_dir/
                      logs/ (a failed run's engine logs), w/ (workspace, only with keep_workspaces)
 ```
 
-`--resume` keeps a finished (`ok`) run only if its seed and its plan fingerprint (a hash of `engine`,
-`base_workspace`, `mission`, `pilot`, `mods`, `fixed_dt`, `max_sim_time` and `extra_args`) still match the plan,
-and reruns the others (failed, interrupted, or made by another plan or seed) from a clean workspace. The
-fingerprint holds paths, not file contents: a rebuilt engine or changed data at the same paths keeps the old runs,
-so use a new `output_dir` after changing either. Run folders past the end of the plan's seed list are left in
-place and not reported. It rewrites
+`--resume` checks each saved result against the requested run and reuses it only when run identity and the
+input fingerprint match. The fingerprint hashes the executable, staged game packs, loose inputs and pilot, plus
+the plan's simulation options once before the batch. A rebuild or changed staged asset at the same path invalidates
+old results. Logs are ignored. Keep those inputs unchanged during the run: hardlinked packs are shared and
+external dependencies such as system DLLs and paths outside the staged workspace are not tracked. If a dependency
+outside the staged workspace changes, use a fresh output directory. Run folders past the end of the seed list
+are left in place and not reported. It rewrites
 `results.jsonl` from the final records, so no row from an earlier invocation remains, and the simulated seconds per
 wall second count only the runs made by this invocation. Without `--resume` a non-empty `runs/` folder is refused so
 earlier results are never overwritten. The exit code is 0 when every run is `ok`, 1 when any failed, 2 for a plan
