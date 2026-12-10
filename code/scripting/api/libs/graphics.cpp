@@ -1673,7 +1673,8 @@ ADE_FUNC(loadTexture, l_Graphics, "string Filename, [boolean LoadIfAnimation, bo
 		 "Gets a handle to a texture. If second argument is set to true, animations will also be loaded."
 			 "If third argument is set to true, every other animation frame will not be loaded if system has less than 48 MB memory."
 			 "<br>The texture stays loaded for as long as any Lua reference to the handle exists; its reference is released automatically once the handle is garbage collected.  "
-			 "Call unload() to release the texture sooner.",
+			 "Call unload() to release the texture sooner.  "
+			 "The filename \"invisible\" gives the invisible texture, as it does in tables (see texture:isInvisible()).",
 		 "texture",
 		 "Texture handle, or invalid texture handle if texture couldn't be loaded")
 {
@@ -1684,6 +1685,9 @@ ADE_FUNC(loadTexture, l_Graphics, "string Filename, [boolean LoadIfAnimation, bo
 
 	if(!ade_get_args(L, "s|bb", &s, &b, &d))
 		return ade_set_error(L, "o", l_Texture.Set(texture_h()));
+
+	if (!stricmp(s, "invisible"))
+		return ade_set_args(L, "o", l_Texture.Set(texture_h(REPLACE_WITH_INVISIBLE, false)));
 
 	if(b) {
 		idx = bm_load_animation(s, nullptr, nullptr, nullptr, nullptr, d);
