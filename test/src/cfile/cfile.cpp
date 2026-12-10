@@ -223,14 +223,29 @@ TEST_F(CFileTest, reads_zip_and_tar_packs)
 		EXPECT_TRUE(cfeof(fp));
 	}
 
+	for (const auto name : {"bundled/zip-lz41.tbl", "bundled/tar-lz41.tbl"}) {
+		SCOPED_TRACE(name);
+		auto fp = cfopen(name, "rb", CF_TYPE_TABLES);
+		ASSERT_NE(fp, nullptr);
+		auto close = util::finally([&] { cfclose(fp); });
+		const char expected[] = "packed LZ41 data";
+		ASSERT_EQ(cfilelength(fp), sizeof(expected) - 1);
+		char data[sizeof(expected)]{};
+		EXPECT_EQ(cfread(data, 1, sizeof(data), fp), sizeof(expected) - 1);
+		EXPECT_STREQ(data, expected);
+		EXPECT_TRUE(cfeof(fp));
+	}
+
 	EXPECT_FALSE(cf_exists("deflated.tbl", CF_TYPE_TABLES));
 	EXPECT_FALSE(cf_exists("tar-link.tbl", CF_TYPE_TABLES));
 	EXPECT_FALSE(cf_exists("outside.tbl", CF_TYPE_TABLES));
 
 	SCP_vector<SCP_string> tables;
-	EXPECT_EQ(cf_get_file_list(tables, CF_TYPE_TABLES, "bundled/*.tbl", CF_SORT_NAME), 3);
+	EXPECT_EQ(cf_get_file_list(tables, CF_TYPE_TABLES, "bundled/*.tbl", CF_SORT_NAME), 5);
 	const SCP_vector<SCP_string> expected = {"bundled" DIR_SEPARATOR_STR "pax-pack",
+	                                        "bundled" DIR_SEPARATOR_STR "tar-lz41",
 	                                        "bundled" DIR_SEPARATOR_STR "tar-pack",
+	                                        "bundled" DIR_SEPARATOR_STR "zip-lz41",
 	                                        "bundled" DIR_SEPARATOR_STR "zip-pack"};
 	EXPECT_EQ(expected, tables);
 }

@@ -778,6 +778,17 @@ int is_ext_in_list( const char *ext_list, const char *ext )
 	return 0;
 }
 
+static size_t cf_get_asset_extension(SCP_string& name)
+{
+	// Index LZ41 assets under their original filename.
+	const auto ext = name.rfind('.');
+	if (ext != SCP_string::npos && !stricmp(name.c_str() + ext, ".lz41")) {
+		name.erase(ext);
+		return name.rfind('.');
+	}
+	return ext;
+}
+
 // Run a basic test for indexed files that may be shadowed
 #ifndef NDEBUG
 	#define ENABLE_SHADOW_CHECK		1
@@ -903,13 +914,8 @@ void cf_search_root_path(int root_index)
 		cf_get_list_of_files(search_path, files, "*.*", cf_should_scan_subdirs(i));
 
 		for (auto &file : files) {
-			auto ext_idx = file.name.rfind('.');
 			auto orig_name = file.name;
-
-			if ( ext_idx != SCP_string::npos && SCP_string_lcase_equal_to()(file.name.substr(ext_idx), SCP_string(".lz41")) ) {
-				file.name = file.name.erase(ext_idx, file.name.length());
-				ext_idx = file.name.rfind('.');
-			}
+			const auto ext_idx = cf_get_asset_extension(file.name);
 
 			if ( ext_idx == SCP_string::npos || !is_ext_in_list(Pathtypes[i].extensions, file.name.substr(ext_idx+1).c_str()) ) {
 				continue;
@@ -1019,9 +1025,9 @@ static void cf_search_container_pack(int root_index, const SCP_string& archive_p
 		const auto path = cf_normalize_pack_path(std::move(entry.path));
 		const auto separator = path.rfind(DIR_SEPARATOR_CHAR);
 		const auto directory = separator == SCP_string::npos ? SCP_string() : path.substr(0, separator);
-		const auto name_start = separator == SCP_string::npos ? 0 : separator + 1;
-		const auto ext = path.rfind('.');
-		if (ext == SCP_string::npos || ext < name_start) {
+		auto name = separator == SCP_string::npos ? path : path.substr(separator + 1);
+		const auto ext = cf_get_asset_extension(name);
+		if (ext == SCP_string::npos) {
 			continue;
 		}
 
@@ -1033,12 +1039,12 @@ static void cf_search_container_pack(int root_index, const SCP_string& archive_p
 		const auto base_length = strlen(path_spec.path);
 		if ((directory.size() > base_length &&
 		     (directory[base_length] != DIR_SEPARATOR_CHAR || !cf_should_scan_subdirs(path_type))) ||
-		    !is_ext_in_list(path_spec.extensions, path.c_str() + ext)) {
+		    !is_ext_in_list(path_spec.extensions, name.c_str() + ext)) {
 			continue;
 		}
 
 		_file_list_t file;
-		file.name = path.substr(name_start);
+		file.name = std::move(name);
 		if (directory.size() > base_length) {
 			file.sub_path = directory.substr(base_length + 1) + DIR_SEPARATOR_CHAR;
 		}
