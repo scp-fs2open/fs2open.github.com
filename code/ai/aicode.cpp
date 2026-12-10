@@ -5230,7 +5230,7 @@ int maybe_resume_previous_mode(object *objp, ai_info *aip, object *enemy_objp)
 			//	then stop chasing and resume guarding.
 			if (dist > ai_guard_threshold(guard_objp, (MAX_GUARD_DIST + guard_objp->radius) * 6, &Ships[aip->shipnum]))
 				{
-				if ((enemy_objp != NULL) && (enemy_objp->type == OBJ_SHIP)) {
+				if ((enemy_objp != nullptr) && (enemy_objp->type == OBJ_SHIP)) {
 					if (vm_vec_dist_quick(&guard_objp->pos, &enemy_objp->pos) >
 						ai_guard_threshold(guard_objp,
 							(MAX_GUARD_DIST + guard_objp->radius) * 6,
