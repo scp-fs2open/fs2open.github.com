@@ -284,7 +284,7 @@ ADE_VIRTVAR(Orientation, l_ParseObject, "orientation", "The orientation of the p
 	return ade_set_args(L, "o", l_Matrix.Set(matrix_h(&poh->getObject()->orient)));
 }
 
-ADE_VIRTVAR(ShipClass, l_ParseObject, "shipclass", "The ship class of the parsed ship. Setting it before this parse object's first arrival changes the class and adjusts weapons and subsystems as change-ship-class does, and this object's parse subsystem handles taken earlier may then refer to a different subsystem.", "shipclass", "The ship class")
+ADE_VIRTVAR(ShipClass, l_ParseObject, "shipclass", "The ship class of the parsed ship. Setting it before this parse object's first arrival changes the class and adjusts weapons and subsystems as change-ship-class does, and this object's parse subsystem handles taken earlier may then refer to a different subsystem. The change is made only on the machine running the script and is not sent to multiplayer clients.", "shipclass", "The ship class")
 {
 	parse_object_h* poh = nullptr;
 	int newClass        = -1;

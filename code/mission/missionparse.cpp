@@ -4360,6 +4360,7 @@ void swap_parse_object(p_object *p_obj, int new_ship_class)
 	// shield. So first lets see if there is one. 
 	if ((p_obj->ship_max_shield_strength != old_ship_info->max_shield_strength) && 
 		(p_obj->ship_max_shield_strength > 0) &&
+		(old_ship_info->max_shield_strength > 0) &&
 		(new_ship_info->max_shield_strength > 0))
 	{
 		// This ship is using special hitpoints to alter the shield strength
