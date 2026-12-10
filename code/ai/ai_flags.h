@@ -214,7 +214,7 @@ namespace AI {
 		Max_attackers_applies_to_ai,	// a) Max Player Attackers also limits attackers on AI ships, except big and huge ones, and brings the Fix_max_attackers fixes with it;
 										// b) the limit never evicts a ship whose goal attacks that target by name, since the goal would send it straight back;
 										// c) big and huge attackers take no slot and are never evicted;
-										// d) orders that pick their own target (chase any, chase ship class or type, destroy turret type, and a fighter attacking after its engines are blown) honor Max Player Attackers rather than a hardcoded 4; with a low cap such an order can find every candidate full, and is then tried again at the ship's next enemy check
+										// d) orders that pick their own target (chase any, chase ship class or type, destroy turret type, and a fighter attacking after its engines are blown) honor Max Player Attackers rather than a hardcoded 4; with a low cap such an order can find every candidate full, and is then processed again each frame as in retail
 		Fix_max_attackers,	// a) the attacker limit evicts the farthest attacker rather than the closest, and judges whether that ship resumes guarding by its own position and target;
 							// b) it holds the cap when no one can be evicted;
 							// c) it runs only for a ship that really joins the attack: not one already attacking, one that then declines to chase, or one whose target switch is refused

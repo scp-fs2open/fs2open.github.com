@@ -112,10 +112,6 @@ inline bool ai_goal_is_standing_chase(ai_goal_mode ai_mode)
 {
 	return ai_mode == AI_GOAL_CHASE_ANY;
 }
-inline bool ai_goal_picks_own_target(ai_goal_mode ai_mode)
-{
-	return ai_mode == AI_GOAL_CHASE_ANY || ai_mode == AI_GOAL_CHASE_SHIP_CLASS || ai_mode == AI_GOAL_CHASE_SHIP_TYPE || ai_mode == AI_GOAL_DESTROY_TURRET_TYPE;
-}
 
 enum class ai_achievability { ACHIEVABLE, NOT_ACHIEVABLE, NOT_KNOWN, SATISFIED };
 

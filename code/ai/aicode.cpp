@@ -10336,8 +10336,8 @@ float dock_orient_and_approach(object *docker_objp, int docker_index, object *do
 	return fdist;
 }
 
-// small_ships_only is for the attacker limit, which is about fighters crowding a target: a big ship takes no slot
-static int count_ships_attacking(int target_objnum, bool small_ships_only)
+// skip_big_ships is for the attacker limit, which is about fighters crowding a target: a big ship takes no slot
+static int count_ships_attacking(int target_objnum, bool skip_big_ships)
 {
 	object	*attacking_objp;
 	ai_info	*attacking_aip;
@@ -10353,7 +10353,7 @@ static int count_ships_attacking(int target_objnum, bool small_ships_only)
 		if (attacking_objp->instance < 0)
 			continue;
 
-		if (small_ships_only && Ship_info[Ships[attacking_objp->instance].ship_info_index].is_big_or_huge())
+		if (skip_big_ships && Ship_info[Ships[attacking_objp->instance].ship_info_index].is_big_or_huge())
 			continue;
 
 		attacking_aip = &Ai_info[Ships[attacking_objp->instance].ai_index];
@@ -10434,15 +10434,15 @@ bool remove_farthest_attacker(int objnum)
 
 				aip2 = &Ai_info[Ships[objp->instance].ai_index];
 
-				// a big ship takes no slot under the AI-ship limit, so removing one would make no room
-				if (ai_ships_limit && Ship_info[Ships[objp->instance].ship_info_index].is_big_or_huge())
-					continue;
-
-				// a ship whose goal names this target would come straight back, so it is not evicted
-				if (ai_ships_limit && ai_goal_names_target(aip2, &Ships[objp2->instance]))
-					continue;
-
 				if ((aip2->mode == AIM_CHASE) && (aip2->target_objnum == objnum)) {
+					// a big ship takes no slot under the AI-ship limit, so removing one would make no room
+					if (ai_ships_limit && Ship_info[Ships[objp->instance].ship_info_index].is_big_or_huge())
+						continue;
+
+					// a ship whose goal names this target would come straight back, so it is not evicted
+					if (ai_ships_limit && ai_goal_names_target(aip2, &Ships[objp2->instance]))
+						continue;
+
 					if (iff_x_attacks_y(Ships[objp->instance].team, Ships[objp2->instance].team)) {
 						float	dist;
 
@@ -10659,7 +10659,7 @@ void guard_object_was_hit(object *guard_objp, object *hitter_objp)
 
 					if ( hitter_objp->type == OBJ_SHIP ) {
 						// limit the number of ships attacking hitter_objnum (by default, only if hitter_objnum is player)
-						// fixed limit: not when the switch below is refused, or nobody replaces the evicted ship
+						// fixed limit: if the switch below will be refused, evicting would leave the slot empty
 						if ((!ai_fixed_attacker_limit() || ai_can_switch_target(aip)) &&
 							ai_maybe_limit_attackers(hitter_objnum) == 1) {
 							return;
@@ -15607,13 +15607,6 @@ void ai_frame(int objnum)
 		}
 	}
 
-	// An order that picks its own target may find every candidate at the table cap; rather than process it again every
-	// frame (resending it in multiplayer), wait for the ship's next enemy check.  Read before find_enemy() restarts it.
-	bool order_search_waits = The_mission.ai_profile()->flags[AI::Profile_Flags::Max_attackers_applies_to_ai] &&
-							  (target_objnum < 0) && !timestamp_elapsed(aip->choose_enemy_timestamp) &&
-							  (aip->active_goal >= 0) && (aip->active_goal < MAX_AI_GOALS) &&
-							  ai_goal_picks_own_target(aip->goals[aip->active_goal].ai_mode);
-
 	//	Find an enemy if don't already have one.
 	En_objp = NULL;
 	if ( ai_need_new_target(Pl_objp, target_objnum) ) {
@@ -15690,7 +15683,7 @@ void ai_frame(int objnum)
 		// Without this fighter/bomber whose strafe target is destroyed drops to AIM_NONE (see ai_execute_behavior)
 		// with its active_goal still set, so a standing order like attack-any is never re-processed
 		// and the ship slows to zero and remains still until another order is issued.
-		if (En_objp == nullptr && !order_search_waits) {
+		if (En_objp == nullptr) {
 			aip->active_goal = -1;
 		}
 	}
@@ -15699,7 +15692,7 @@ void ai_frame(int objnum)
 	// returns early while active_goal is set.  Clear the active goal so the order is re-processed next frame.
 	else if (The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_ai_target_recovery] && aip->mode == AIM_NONE
 		&& aip->active_goal >= 0 && aip->active_goal < MAX_AI_GOALS
-		&& ai_goal_is_standing_chase(aip->goals[aip->active_goal].ai_mode) && !order_search_waits) {
+		&& ai_goal_is_standing_chase(aip->goals[aip->active_goal].ai_mode)) {
 		aip->active_goal = -1;
 	}
 
