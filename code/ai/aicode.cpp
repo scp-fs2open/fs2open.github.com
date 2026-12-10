@@ -6049,29 +6049,7 @@ int ai_select_primary_weapon(object *objp, object *other_objp, Weapon::Info_Flag
 	}
 }
 
-// More comprehensive version of primary selection, with high modder control.
-int ai_select_primary_weapon_configurable(object *objp, object *other_objp, Weapon::Info_Flags flags, float relevant_shields_left = -1.0f)
-{
-	ship	*shipp = &Ships[objp->instance];
-	ship	*target_shipp = nullptr;
-	ship_weapon *swp = &shipp->weapons;
-	ship_info *sinfop = &Ship_info[shipp->ship_info_index];
-
-	if (other_objp && other_objp->type == OBJ_SHIP) {
-		target_shipp = &Ships[other_objp->instance];
-	}
-
-	//if we're not using configurable, use the previous version of this function instead.
-	if (!(Ai_info[shipp->ai_index].ai_profile_flags[AI::Profile_Flags::Configurable_primary_weapon_selection]))
-	{
-		return ai_select_primary_weapon(objp, other_objp, flags);
-	}
-
-	auto early_return_value = select_primary_setup(shipp, target_shipp, swp, other_objp);
-	if (early_return_value.has_value()) {
-		return early_return_value.value();
-	}
-
+SCP_unordered_map<int, float> ai_get_primary_weapon_values(object *objp, ship *shipp, ship_info *sinfop, ship_weapon *swp, object *other_objp, ship *target_shipp, float relevant_shields_left) {
 	weapon_info *wip;
 	shockwave_create_info *sci;
 	bool has_shockwave;
@@ -6091,9 +6069,12 @@ int ai_select_primary_weapon_configurable(object *objp, object *other_objp, Weap
 	for (int i = 0; i < swp->num_primary_banks; i++) {
 		int wip_i = swp->primary_bank_weapons[i];
 		if (wip_i < 0) {
+			weapon_values.emplace(i, 0.0f);
 			continue;
 		}
 		wip = &Weapon_info[wip_i];
+
+		
 		sci = &wip->shockwave;
 		has_shockwave = (sci->inner_rad != 0.0f || sci->outer_rad != 0.0f);
 		is_beam = wip->wi_flags[Weapon::Info_Flags::Beam];
@@ -6134,6 +6115,7 @@ int ai_select_primary_weapon_configurable(object *objp, object *other_objp, Weap
 
 		bool no_energy = shipp->weapon_energy < point_count * shot_count * wip->energy_consumed * flFrametime;
 		if (no_energy || (wip->wi_flags[Weapon::Info_Flags::Ballistic] && shipp->weapons.primary_bank_ammo[i] <= 0)) {
+			weapon_values.emplace(i, 0.0f);
 			continue;
 		}
 
@@ -6207,7 +6189,9 @@ int ai_select_primary_weapon_configurable(object *objp, object *other_objp, Weap
 				dph = Armor_types[relevant_armor_type_idx].GetDamage(dph, wip->damage_type_idx, 1.0, is_beam);
 			}
 			if (has_shockwave) {
-				shockwave_damage = Armor_types[relevant_armor_type_idx].GetDamage(dph, sci->damage_type_idx, 1.0, is_beam);
+				if (relevant_armor_type_idx >= 0) {
+					shockwave_damage = Armor_types[relevant_armor_type_idx].GetDamage(sci->damage, sci->damage_type_idx, 1.0, is_beam);
+				}
 				if (sci->speed <= 0.0f) {
 					shockwave_damage *= weapon_get_damage_scale(wip, nullptr, other_objp);
 				}
@@ -6225,7 +6209,7 @@ int ai_select_primary_weapon_configurable(object *objp, object *other_objp, Weap
 
 		float oneshot_value = 0.0f;
 		float relevant_hits_left;
-		if (relevant_shields_left > 0.0f) {
+		if (relevant_shields_left > 0.0f && !wip->wi_flags[Weapon::Info_Flags::Pierce_shields]) {
 			relevant_hits_left = relevant_shields_left;
 		} else if (target_subsys) {
 			relevant_hits_left = target_subsys->current_hits;
@@ -6235,11 +6219,11 @@ int ai_select_primary_weapon_configurable(object *objp, object *other_objp, Weap
 		float burst_shots_actual = i2fl(wip->burst_shots + 1);
 		float burst_shots_float = i2fl(wip->burst_shots);
 		float effective_burst_shots;
-		if (wip->energy_consumed > 0.f) {
+		if (wip->energy_consumed > 0.f || wip->wi_flags[Weapon::Info_Flags::Ballistic]) {
 			effective_burst_shots = std::min({
 				burst_shots_actual,
 				shipp->weapon_energy / (wip->energy_consumed * burst_shots_actual),
-				wip->wi_flags[Weapon::Info_Flags::Ballistic] ? (swp->primary_bank_ammo[i] / wip->cargo_size) : burst_shots_actual,
+				wip->wi_flags[Weapon::Info_Flags::Ballistic] ? swp->primary_bank_ammo[i] : burst_shots_actual,
 			});
 		} else {
 			effective_burst_shots = burst_shots_actual;
@@ -6286,9 +6270,37 @@ int ai_select_primary_weapon_configurable(object *objp, object *other_objp, Weap
 		}
 		weapon_values.emplace(i, weapon_value);
 	}
+	return weapon_values;
+}
+
+// More comprehensive version of primary selection, with high modder control.
+int ai_select_primary_weapon_configurable(object *objp, object *other_objp, Weapon::Info_Flags flags, float relevant_shields_left = -1.0f)
+{
+	ship	*shipp = &Ships[objp->instance];
+	ship	*target_shipp = nullptr;
+	ship_weapon *swp = &shipp->weapons;
+	ship_info *sinfop = &Ship_info[shipp->ship_info_index];
+
+	if (other_objp && other_objp->type == OBJ_SHIP) {
+		target_shipp = &Ships[other_objp->instance];
+	}
+
+	//if we're not using configurable, use the previous version of this function instead.
+	if (!(Ai_info[shipp->ai_index].ai_profile_flags[AI::Profile_Flags::Configurable_primary_weapon_selection]))
+	{
+		return ai_select_primary_weapon(objp, other_objp, flags);
+	}
+
+	auto early_return_value = select_primary_setup(shipp, target_shipp, swp, other_objp);
+	if (early_return_value.has_value()) {
+		return early_return_value.value();
+	}
+
+	SCP_unordered_map<int, float> weapon_values = ai_get_primary_weapon_values(objp, shipp, sinfop, swp, other_objp, target_shipp, relevant_shields_left);
+
 	std::pair<int, float> best_pair = std::make_pair(-1, 0.0f);
 	for (auto pair : weapon_values) {
-		if (pair.second > best_pair.second) {
+		if (pair.second >= best_pair.second) {
 			best_pair = pair;
 		}
 	}
@@ -6306,6 +6318,12 @@ void set_primary_weapon_linkage(object *objp)
 	ai_info	*aip;
 	ship_weapon	*swp;
 	weapon_info *wip;
+
+	object *target_objp = &Objects[aip->target_objnum];
+	ship *target_shipp = nullptr;
+	if (target_objp != nullptr && target_objp->type == OBJ_SHIP) {
+		target_shipp = &Ships[target_objp->instance];
+	}
 
 	shipp = &Ships[objp->instance];
 
@@ -6329,9 +6347,9 @@ void set_primary_weapon_linkage(object *objp)
 	}
 
 	// AL: ensure target is a ship!
-	if ( (aip->target_objnum != -1) && (Objects[aip->target_objnum].type == OBJ_SHIP) ) {
+	if ( (aip->target_objnum != -1) && (target_shipp != nullptr) ) {
 		// If trying to destroy a big ship (i.e., not disable/disarm), always unleash all weapons
-		if ( Ship_info[Ships[Objects[aip->target_objnum].instance].ship_info_index].is_big_ship() ) {
+		if ( Ship_info[target_shipp->ship_info_index].is_big_ship() ) {
 			if ( aip->targeted_subsys == nullptr ) {
 				if (!sip->flags[Ship::Info_Flags::No_primary_linking] ) {
 					shipp->flags.set(Ship::Ship_Flags::Primary_linked);
@@ -6368,6 +6386,26 @@ void set_primary_weapon_linkage(object *objp)
 			int r = static_rand((Missiontime >> 17) ^ OBJ_INDEX(objp));
 			if ( (r&3) != 0)
 				return;
+		}
+	}
+
+	if (Ai_info[shipp->ai_index].ai_profile_flags[AI::Profile_Flags::Configurable_primary_weapon_selection]) {
+		float relevant_shields_left = -1.0f;
+		if (target_shipp != nullptr) {
+			vec3d ship_local_pos = objp->pos;
+			vm_vec_sub2(&ship_local_pos, &target_objp->pos);
+			vm_vec_rotate(&ship_local_pos, &ship_local_pos, &target_objp->orient);
+			int relevant_quadrant = get_quadrant(&ship_local_pos, target_objp);
+			if (relevant_quadrant >= 0 && relevant_quadrant < sz2i(target_objp->shield_quadrant.size())) {
+				relevant_shields_left = std::max(shield_get_quad(target_objp, relevant_quadrant) - ship_shield_hitpoint_threshold(target_objp, false), 0.0f);
+			}
+		}
+		SCP_unordered_map<int, float> weapon_values = ai_get_primary_weapon_values(objp, shipp, sip, swp, target_objp, target_shipp, relevant_shields_left);
+		// if any of the weapons we'd be linking with are totally illegitimate against this target, bail
+		for (auto pair : weapon_values) {
+			if (pair.first != swp->current_primary_bank && pair.second <= 0.0f && !Weapon_info[swp->primary_bank_weapons[0]].wi_flags[Weapon::Info_Flags::Nolink]) {
+				return;
+			}
 		}
 	}
 

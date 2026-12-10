@@ -204,13 +204,13 @@ void parse_ai_profiles_tbl(const char *filename)
 
 				if (optional_string("$Primary select delay:")) {
 					for (auto& entry : profile->primary_select_delay) {
-						entry = ::util::ParsedRandomFloatRange::parseRandomRange();
+						entry = ::util::ParsedRandomFloatRange::parseRandomRange(0.01f);
 					}
 				}
 			
 				if (optional_string("$Primary select delay on target change:")) {
 					for (auto& entry : profile->primary_select_delay_on_change) {
-						entry = ::util::ParsedRandomFloatRange::parseRandomRange();
+						entry = ::util::ParsedRandomFloatRange::parseRandomRange(0.01f);
 					}
 				}
 
