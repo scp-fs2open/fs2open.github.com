@@ -1116,7 +1116,8 @@ void model_render_buffers(model_draw_list* scene, model_material *rendering_mate
 			if ( !(model_flags & MR_NO_GLOWMAPS) ) {
 				auto tglow = &tmap->textures[TM_GLOW_TYPE];
 
-				if ( (replacement_textures != nullptr) && ((*replacement_textures)[rt_begin_index + TM_GLOW_TYPE] >= 0) ) {
+				// any replacement but -1 overrides the model's texture; REPLACE_WITH_INVISIBLE gives an empty texture_info
+				if ( (replacement_textures != nullptr) && ((*replacement_textures)[rt_begin_index + TM_GLOW_TYPE] != -1) ) {
 					tex_replace[TM_GLOW_TYPE] = texture_info((*replacement_textures)[rt_begin_index + TM_GLOW_TYPE]);
 					texture_maps[TM_GLOW_TYPE] = model_interp_get_texture(&tex_replace[TM_GLOW_TYPE], elapsed_time);
 				} else if (tglow->GetTexture() >= 0) {
@@ -1130,7 +1131,7 @@ void model_render_buffers(model_draw_list* scene, model_material *rendering_mate
 			}
 
 			if (!(debug_flags & MR_DEBUG_NO_SPEC)) {
-				if (replacement_textures != nullptr && (*replacement_textures)[rt_begin_index + TM_SPECULAR_TYPE] >= 0) {
+				if (replacement_textures != nullptr && (*replacement_textures)[rt_begin_index + TM_SPECULAR_TYPE] != -1) {
 					tex_replace[TM_SPECULAR_TYPE] = texture_info((*replacement_textures)[rt_begin_index + TM_SPECULAR_TYPE]);
 					texture_maps[TM_SPECULAR_TYPE] = model_interp_get_texture(&tex_replace[TM_SPECULAR_TYPE], elapsed_time);
 				}
@@ -1139,7 +1140,7 @@ void model_render_buffers(model_draw_list* scene, model_material *rendering_mate
 				}
 			}
 
-			if ( replacement_textures != nullptr && (*replacement_textures)[rt_begin_index + TM_SPEC_GLOSS_TYPE] >= 0 ) {
+			if ( replacement_textures != nullptr && (*replacement_textures)[rt_begin_index + TM_SPEC_GLOSS_TYPE] != -1 ) {
 				tex_replace[TM_SPEC_GLOSS_TYPE] = texture_info((*replacement_textures)[rt_begin_index + TM_SPEC_GLOSS_TYPE]);
 				texture_maps[TM_SPEC_GLOSS_TYPE] = model_interp_get_texture(&tex_replace[TM_SPEC_GLOSS_TYPE], elapsed_time);
 			} else {
@@ -1155,22 +1156,22 @@ void model_render_buffers(model_draw_list* scene, model_material *rendering_mate
 
 				if (replacement_textures != nullptr) {
 					const auto& replacement_textures_deref = *replacement_textures;
-					if (replacement_textures_deref[rt_begin_index + TM_NORMAL_TYPE] >= 0) {
+					if (replacement_textures_deref[rt_begin_index + TM_NORMAL_TYPE] != -1) {
 						tex_replace[TM_NORMAL_TYPE] = texture_info(replacement_textures_deref[rt_begin_index + TM_NORMAL_TYPE]);
 						norm_map = &tex_replace[TM_NORMAL_TYPE];
 					}
 
-					if (replacement_textures_deref[rt_begin_index + TM_HEIGHT_TYPE] >= 0) {
+					if (replacement_textures_deref[rt_begin_index + TM_HEIGHT_TYPE] != -1) {
 						tex_replace[TM_HEIGHT_TYPE] = texture_info(replacement_textures_deref[rt_begin_index + TM_HEIGHT_TYPE]);
 						height_map = &tex_replace[TM_HEIGHT_TYPE];
 					}
 
-					if (replacement_textures_deref[rt_begin_index + TM_AMBIENT_TYPE] >= 0) {
+					if (replacement_textures_deref[rt_begin_index + TM_AMBIENT_TYPE] != -1) {
 						tex_replace[TM_AMBIENT_TYPE] = texture_info(replacement_textures_deref[rt_begin_index + TM_AMBIENT_TYPE]);
 						ambient_map = &tex_replace[TM_AMBIENT_TYPE];
 					}
 
-					if (replacement_textures_deref[rt_begin_index + TM_MISC_TYPE] >= 0) {
+					if (replacement_textures_deref[rt_begin_index + TM_MISC_TYPE] != -1) {
 						tex_replace[TM_MISC_TYPE] = texture_info(replacement_textures_deref[rt_begin_index + TM_MISC_TYPE]);
 						misc_map = &tex_replace[TM_MISC_TYPE];
 					}
