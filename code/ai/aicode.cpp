@@ -10416,7 +10416,7 @@ bool remove_farthest_attacker(int objnum)
 	ship_obj	*so;
 	float		farthest_dist;
 	bool		fix_selection = ai_fixed_attacker_limit();
-	bool		keep_goal_attackers = The_mission.ai_profile()->flags[AI::Profile_Flags::Max_attackers_applies_to_ai];
+	bool		ai_ships_limit = The_mission.ai_profile()->flags[AI::Profile_Flags::Max_attackers_applies_to_ai];
 
 	objp2 = &Objects[objnum];
 
@@ -10434,12 +10434,12 @@ bool remove_farthest_attacker(int objnum)
 
 				aip2 = &Ai_info[Ships[objp->instance].ai_index];
 
-				// a big ship takes no slot under the fixed limit, so removing one would make no room
-				if (fix_selection && Ship_info[Ships[objp->instance].ship_info_index].is_big_or_huge())
+				// a big ship takes no slot under the AI-ship limit, so removing one would make no room
+				if (ai_ships_limit && Ship_info[Ships[objp->instance].ship_info_index].is_big_or_huge())
 					continue;
 
 				// a ship whose goal names this target would come straight back, so it is not evicted
-				if (keep_goal_attackers && ai_goal_names_target(aip2, &Ships[objp2->instance]))
+				if (ai_ships_limit && ai_goal_names_target(aip2, &Ships[objp2->instance]))
 					continue;
 
 				if ((aip2->mode == AIM_CHASE) && (aip2->target_objnum == objnum)) {
@@ -10515,7 +10515,8 @@ int ai_maybe_limit_attackers(int attacked_objnum)
 	if (limit_attackers) {
 		bool fixed_limit = ai_fixed_attacker_limit();
 		int num_attacking;
-		num_attacking = count_ships_attacking(attacked_objnum, fixed_limit);
+		num_attacking = count_ships_attacking(attacked_objnum,
+			The_mission.ai_profile()->flags[AI::Profile_Flags::Max_attackers_applies_to_ai]);
 
 		if (num_attacking == The_mission.ai_profile()->max_attackers[Game_skill_level]) {
 			bool removed = remove_farthest_attacker(attacked_objnum);
