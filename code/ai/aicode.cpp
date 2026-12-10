@@ -10471,7 +10471,8 @@ bool remove_farthest_attacker(int objnum)
 			Ships[objp2->instance].ship_name));
 
 		// retail passed whichever ship the AI frame last ran and its enemy
-		bool resumed = fix_selection ? maybe_resume_previous_mode(farthest_objp, aip, objp2)
+		object* enemy_objp = objp2;
+		bool resumed = fix_selection ? maybe_resume_previous_mode(farthest_objp, aip, enemy_objp)
 									 : maybe_resume_previous_mode(Pl_objp, aip, En_objp);
 		if (!resumed) {
 			//	If already ignoring something under player's orders, don't ignore current target.
