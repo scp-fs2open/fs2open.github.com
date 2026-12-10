@@ -5810,6 +5810,7 @@ void process_mission_goal_info_packet( ubyte *data, header *hinfo )
 	PACKET_SET_SIZE();
 
 	if ((goal_num < 0) || (goal_num >= (int)Mission_goals.size())) {
+		nprintf(("Network", "Ignoring an update for goal %d, which this mission doesn't have\n", goal_num));
 		return;
 	}
 
@@ -8659,6 +8660,7 @@ void process_event_update_packet(ubyte *data, header *hinfo)
 	PACKET_SET_SIZE();
 
 	if (u_event >= Mission_events.size()) {
+		nprintf(("Network", "Ignoring an update for event %d, which this mission doesn't have\n", u_event));
 		return;
 	}
 
