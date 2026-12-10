@@ -936,7 +936,7 @@ public:
 	// its bookend nodes, and the owning pointers are unique_ptrs.  Callers must
 	// still fix up external back-references (Objects[].instance,
 	// Ai_info[].shipnum, etc.) -- see reassign_ship_slot in
-	// missioneditor/common.cpp.
+	// missioneditor/slot_operations.cpp.
 	// All the defaulted special member functions are defaulted in ship.cpp
 	// rather than here because they need the complete WarpEffect type.
 	// The moves are not declared noexcept because the implicit exception
@@ -965,7 +965,11 @@ public:
 	const char* get_display_name() const;
 	bool has_display_name() const;
 
+	// Applies replacement textures whose bitmaps have already been loaded (new_texture_id is set); the model instance takes its own references
 	void apply_replacement_textures(const SCP_vector<texture_replace> &replacements);
+
+	// Applies replacement textures given by filename only (e.g. a ship class's table entry), loading the bitmaps for the model instance
+	void load_and_apply_replacement_textures(const SCP_vector<texture_replace> &replacements) const;
 };
 
 struct ai_target_priority {
@@ -1891,6 +1895,19 @@ extern int ship_info_lookup(const char *name);
 extern int ship_name_lookup(const char *name, int inc_players = 0);	// returns the index into Ship array of name
 extern int ship_type_name_lookup(const char *name);
 
+/**
+ * @brief Whether REGULAR_WEAPON / DOGFIGHT_WEAPON flags allow a weapon in the current game type
+ */
+bool eval_weapon_flag_for_game_type(int weapon_flags);
+
+/**
+ * @brief Whether a ship class can load a weapon in one of its banks, in the current game type
+ * @param[in] bank Index into the class's bank lists, secondaries starting at MAX_SHIP_PRIMARY_BANKS; -1 checks only
+ * the class-wide list
+ * @param[in] weapon_class Weapon_info index; -1 (an empty bank) is always allowed
+ */
+bool ship_class_bank_allows_weapon(const ship_info* sip, int bank, int weapon_class);
+
 inline int ship_info_size()
 {
 	return static_cast<int>(Ship_info.size());
@@ -1947,13 +1964,14 @@ extern int ship_find_num_turrets(object *objp);
 extern void compute_slew_matrix(matrix *orient, angles *a);
 extern void object_get_eye(vec3d *eye_pos, matrix *eye_orient, const object *obj, bool do_slew = true, bool local_pos = false, bool local_orient = false);
 
-extern ship_subsys *ship_find_first_subsys(ship *sp, int subsys_type, const vec3d *attacker_pos = nullptr);
-extern ship_subsys *ship_get_indexed_subsys(ship *sp, int index);	// returns index'th subsystem of this ship
+extern ship_subsys *ship_find_first_subsys(ship *sp, int subsys_type, const vec3d *attacker_pos = nullptr, int wip_index = -1);
+extern ship_subsys *ship_get_indexed_subsys(ship *sp, int index);	// returns index'th subsystem of this ship, or nullptr if there is none
 extern int ship_find_subsys(const ship *sp, const char *ss_name);		// returns numerical index in linked list of subsystems
 extern int ship_get_subsys_index(const ship_subsys *subsys);
 
 extern bool ship_subsystems_blown(const ship *shipp, int type, bool skip_dying_check = false);
 extern float ship_get_subsystem_strength(const ship *shipp, int type, bool skip_dying_check = false, bool no_minimum_engine_str = false);
+extern float ship_get_turret_type_aggregate_hits(const ship *shipp, int wi_index);
 extern ship_subsys *ship_get_subsys(const ship *shipp, const char *subsys_name);
 extern int ship_get_num_subsys(const ship *shipp);
 extern ship_subsys *ship_get_closest_subsys_in_sight(const ship *sp, int subsys_type, const vec3d *attacker_pos);
@@ -2004,7 +2022,7 @@ bool ship_can_bay_depart(ship *sp);			// checks to see if a ship has a departure
 
 int ship_return_subsys_path_normal(const ship *sp, const ship_subsys *ss, const vec3d *gsubpos, vec3d *norm);
 bool ship_subsystem_in_sight(const object *objp, const ship_subsys *subsys, const vec3d *eye_pos, const vec3d *subsys_pos, bool do_facing_check = true, float *dot_out = nullptr, vec3d *vec_out = nullptr);
-ship_subsys *ship_return_next_subsys(ship *shipp, int type, vec3d *attacker_pos);
+ship_subsys *ship_return_next_subsys(ship *shipp, int type, vec3d *attacker_pos, int turret_wip_index = -1);
 
 // defines and definition for function to get a random ship of a particular team (any ship,
 // any ship but player ships, or only players)
