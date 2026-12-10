@@ -135,6 +135,9 @@ add_file_folder("CFile"
 	cfile/cfilesystem.h
 	cfile/cfilecompression.cpp
 	cfile/cfilecompression.h
+	cfile/cfilepack.h
+	cfile/cfiletar.cpp
+	cfile/cfilezip.cpp
 )
 
 # Cmdline files

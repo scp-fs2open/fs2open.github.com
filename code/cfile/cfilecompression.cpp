@@ -14,6 +14,7 @@
 #include "lz4.h"
 #include "cfilecompression.h"
 #include "cfilearchive.h"
+#include "cfilepack.h"
 
 /*INTERNAL FUNCTIONS*/
 /*LZ41*/
@@ -92,7 +93,7 @@ int comp_fseek(CFILE* cf, int offset, int where)
 //Special fseek for compressed files handled by FSO, only SEEK_SET and SEEK_END is supported.
 int fso_fseek(CFILE* cfile, int offset, int where)
 {
-	size_t goal_position;
+	uint64_t goal_position;
 
 	switch (where) {
 	case SEEK_SET: goal_position = offset + cfile->lib_offset; break;
@@ -106,8 +107,7 @@ int fso_fseek(CFILE* cfile, int offset, int where)
 	int result = 0;
 	if (cfile->fp)
 	{
-		result = fseek(cfile->fp, (long)goal_position, SEEK_SET);
-		Assertion(goal_position >= cfile->lib_offset, "Invalid offset values detected while seeking! Goal was " SIZE_T_ARG ", lib_offset is " SIZE_T_ARG ".", goal_position, cfile->lib_offset);
+		result = goal_position <= INT64_MAX ? cf_stdio_seek(cfile->fp, static_cast<int64_t>(goal_position), SEEK_SET) : -1;
 	}
 	return result;
 }

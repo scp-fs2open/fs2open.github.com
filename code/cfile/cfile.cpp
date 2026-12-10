@@ -28,6 +28,7 @@
 
 #include "cfile/cfile.h"
 #include "cfile/cfilearchive.h"
+#include "cfile/cfilepack.h"
 #include "cfile/cfilesystem.h"
 #include "osapi/osapi.h"
 #include "parse/encrypt.h"
@@ -103,7 +104,7 @@ static const char *Cfile_cdrom_dir = NULL;
 //
 static int cfget_cfile_block();
 static CFILE *cf_open_fill_cfblock(const char* source, int line, const char* original_filename, FILE * fp, int type);
-static CFILE *cf_open_packed_cfblock(const char* source, int line, const char* original_filename, FILE *fp, int type, size_t offset, size_t size);
+static CFILE *cf_open_packed_cfblock(const char* source, int line, const char* original_filename, FILE *fp, int type, uint64_t offset, size_t size);
 static CFILE *cf_open_memory_fill_cfblock(const char* source, int line, const char* original_filename, const void* data, size_t size, int dir_type);
 
 static void cf_chksum_long_init();
@@ -931,8 +932,14 @@ static CFILE *cf_open_fill_cfblock(const char* source, int line, const char* ori
 // returns:   success ==> ptr to CFILE structure.  
 //            error   ==> NULL
 //
-static CFILE *cf_open_packed_cfblock(const char* source, int line, const char* original_filename, FILE *fp, int type, size_t offset, size_t size)
+static CFILE *cf_open_packed_cfblock(const char* source, int line, const char* original_filename, FILE *fp, int type, uint64_t offset, size_t size)
 {
+	if (offset > INT64_MAX || size > INT64_MAX - offset ||
+	    cf_stdio_seek(fp, static_cast<int64_t>(offset), SEEK_SET) != 0) {
+		fclose(fp);
+		return nullptr;
+	}
+
 	// Found it in a pack file
 	int cfile_block_index;
 	
@@ -1598,15 +1605,14 @@ static int cf_chksum_do(CFILE *cfile, ushort *chk_short, uint *chk_long, int max
 	return 1;
 }
 
-// get the chksum of a pack file (VP)
+// get the chksum of a pack file
 int cf_chksum_pack(const char *filename, uint *chk_long, bool full)
 {
-	const size_t safe_size = 2097152; // 2 Meg
+	const int64_t safe_size = 2097152; // 2 Meg
 	const int header_offset = 32;  // skip 32bytes for header (header is currently smaller than this though)
 
 	ubyte cf_buffer[CF_CHKSUM_SAMPLE_SIZE];
 	size_t read_size;
-	size_t max_size;
 
 	if (chk_long == NULL) {
 		Int3();
@@ -1622,35 +1628,30 @@ int cf_chksum_pack(const char *filename, uint *chk_long, bool full)
 
 	*chk_long = 0;
 
-	// get the max size
-	fseek(fp, 0, SEEK_END);
-	max_size = (size_t)ftell(fp);
-
-	// maybe do a chksum of the entire file
-	if (full) {
-		fseek(fp, 0, SEEK_SET);
-	}
-	// othewise it's only a partial check
-	else {
-		if (max_size > safe_size) {
-			max_size = safe_size;
-		}
-
-		Assertion(max_size > header_offset,
-			"max_size (" SIZE_T_ARG ") > header_offset in packfile %s", max_size, filename);
-		max_size -= header_offset;
-
-		fseek(fp, -((long)max_size), SEEK_END);
+	const auto length = cf_stdio_seek(fp, 0, SEEK_END) == 0 ? cf_stdio_tell(fp) : -1;
+	if (length < 0) {
+		fclose(fp);
+		return 0;
 	}
 
-	size_t cf_total = 0;
+	auto sample_size = full ? length : std::min(length, safe_size);
+	if (!full && sample_size > header_offset) {
+		sample_size -= header_offset;
+	}
+	if (cf_stdio_seek(fp, full ? 0 : -sample_size, full ? SEEK_SET : SEEK_END) != 0) {
+		fclose(fp);
+		return 0;
+	}
+	const auto max_size = static_cast<uint64_t>(sample_size);
+
+	uint64_t cf_total = 0;
 	size_t cf_len = 0;
 	do {
 		// determine how much we want to read
 		if ( (max_size - cf_total) >= CF_CHKSUM_SAMPLE_SIZE )
 			read_size = CF_CHKSUM_SAMPLE_SIZE;
 		else
-			read_size = max_size - cf_total;
+			read_size = static_cast<size_t>(max_size - cf_total);
 
 		// read in some buffer
 		cf_len = fread(cf_buffer, 1, read_size, fp);
@@ -1828,7 +1829,7 @@ int cfile_get_path_type(const SCP_string& dir)
 
 		// don't allow unknown subdirs directly under data
 		if (Pathtype.index == CF_TYPE_DATA) {
-			if (buf == Pathtype.path) {
+			if (!stricmp(buf.c_str(), Pathtype.path)) {
 				best_match = CF_TYPE_DATA;
 			}
 

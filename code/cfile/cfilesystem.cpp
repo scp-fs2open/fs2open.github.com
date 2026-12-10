@@ -35,6 +35,7 @@
 #endif
 
 #include "cfile/cfile.h"
+#include "cfile/cfilepack.h"
 #include "cfile/cfilesystem.h"
 #include "cmdline/cmdline.h"
 #include "globalincs/pstypes.h"
@@ -96,7 +97,7 @@ typedef struct cf_file {
 	int			pathtype_index;						// Where in Paths this is located
 	time_t		write_time;							// When it was last written
 	int			size;								// How big it is in bytes
-	int			pack_offset;						// For pack files, where it is at.   0 if not in a pack file.  This can be used to tell if in a pack file.
+	uint64_t	pack_offset;						// For pack files, where it is at.   0 if not in a pack file.  This can be used to tell if in a pack file.
 	SCP_string	real_name;							// For real files, the full path
 	SCP_string	sub_path;							// subfolder path off of pathtype root (should include trailing directory seperator)
 	const void*	data;								// For in-memory files, the data pointer
@@ -195,7 +196,7 @@ struct _file_list_t {
 	time_t m_time;
 	size_t size;
 	int pathtype;
-	int offset;
+	uint64_t offset;
 
 	_file_list_t() : m_time(0), size(0), pathtype(CF_TYPE_INVALID), offset(0) {}
 };
@@ -492,9 +493,9 @@ void cf_build_pack_list( cf_root *root )
 	int i;
 
 #ifdef _WIN32
-	const SCP_vector<SCP_string> filters = { "*.vpc", "*.vp" };
+	const SCP_vector<SCP_string> filters = { "*.vpc", "*.vp", "*.zip", "*.tar" };
 #else
-	const SCP_vector<SCP_string> filters = { "*.[vV][pP][cC]", "*.[vV][pP]" };
+	const SCP_vector<SCP_string> filters = { "*.[vV][pP][cC]", "*.[vV][pP]", "*.[zZ][iI][pP]", "*.[tT][aA][rR]" };
 #endif
 
 	// now just setup all the root info
@@ -764,6 +765,9 @@ void cf_build_root_list(const char *cdrom_dir)
 int is_ext_in_list( const char *ext_list, const char *ext )
 {
 	char tmp_ext[128];
+	if (strlen(ext) >= sizeof(tmp_ext)) {
+		return 0;
+	}
 
 	strcpy_s( tmp_ext, ext);
 	strlwr(tmp_ext);
@@ -971,6 +975,85 @@ static int cf_add_pack_files(const int root_index, SCP_vector<_file_list_t> &fil
 	return static_cast<int>(files.size());
 }
 
+static SCP_string cf_normalize_pack_path(SCP_string path)
+{
+	normalize_directory_separators(path);
+	if (path.empty() || path.front() == DIR_SEPARATOR_CHAR || path.back() == DIR_SEPARATOR_CHAR ||
+	    path.find(':') != SCP_string::npos || path.find('\0') != SCP_string::npos) {
+		return {};
+	}
+
+	SCP_string normalized;
+	for (size_t start = 0; start < path.size();) {
+		const auto separator = path.find(DIR_SEPARATOR_CHAR, start);
+		const auto end = separator == SCP_string::npos ? path.size() : separator;
+		const auto length = end - start;
+		if (length == 2 && path.compare(start, length, "..") == 0) {
+			return {};
+		}
+		if (length != 0 && path.compare(start, length, ".") != 0) {
+			if (!normalized.empty()) {
+				normalized += DIR_SEPARATOR_CHAR;
+			}
+			normalized.append(path, start, length);
+		}
+		start = end + 1;
+	}
+	return normalized;
+}
+
+static void cf_search_container_pack(int root_index, const SCP_string& archive_path, FILE* fp, bool zip)
+{
+	SCP_vector<CFilePackEntry> entries;
+	if (!(zip ? cf_read_zip_index(fp, entries) : cf_read_tar_index(fp, entries))) {
+		mprintf(("Skipping pack file '%s' because its %s index could not be read...\n", archive_path.c_str(),
+		         zip ? "ZIP" : "TAR"));
+		return;
+	}
+
+	SCP_vector<_file_list_t> files;
+	for (auto& entry : entries) {
+		if (entry.size > INT_MAX) {
+			continue; // CFILE exposes member lengths and seek positions as int.
+		}
+		const auto path = cf_normalize_pack_path(std::move(entry.path));
+		const auto separator = path.rfind(DIR_SEPARATOR_CHAR);
+		const auto directory = separator == SCP_string::npos ? SCP_string() : path.substr(0, separator);
+		const auto name_start = separator == SCP_string::npos ? 0 : separator + 1;
+		const auto ext = path.rfind('.');
+		if (ext == SCP_string::npos || ext < name_start) {
+			continue;
+		}
+
+		const auto path_type = cfile_get_path_type(directory);
+		if (path_type == CF_TYPE_INVALID) {
+			continue;
+		}
+		const auto& path_spec = Pathtypes[path_type];
+		const auto base_length = strlen(path_spec.path);
+		if ((directory.size() > base_length &&
+		     (directory[base_length] != DIR_SEPARATOR_CHAR || !cf_should_scan_subdirs(path_type))) ||
+		    !is_ext_in_list(path_spec.extensions, path.c_str() + ext)) {
+			continue;
+		}
+
+		_file_list_t file;
+		file.name = path.substr(name_start);
+		if (directory.size() > base_length) {
+			file.sub_path = directory.substr(base_length + 1) + DIR_SEPARATOR_CHAR;
+		}
+		file.pathtype = path_type;
+		file.m_time = entry.mtime;
+		file.size = static_cast<size_t>(entry.size);
+		file.offset = entry.offset;
+		files.push_back(std::move(file));
+	}
+
+	mprintf(("Searching root pack '%s' ... ", archive_path.c_str()));
+	const auto count = cf_add_pack_files(root_index, files);
+	mprintf(("%i files\n", count));
+}
+
 void cf_search_root_pack(int root_index)
 {
 	int num_files = 0;
@@ -982,6 +1065,13 @@ void cf_search_root_pack(int root_index)
 	FILE *fp = fopen( root->path.c_str(), "rb" );
 	// Read the file header
 	if (!fp) {
+		return;
+	}
+
+	const auto extension = strrchr(root->path.c_str(), '.');
+	if (extension && (!stricmp(extension, ".zip") || !stricmp(extension, ".tar"))) {
+		cf_search_container_pack(root_index, root->path, fp, !stricmp(extension, ".zip"));
+		fclose(fp);
 		return;
 	}
 
@@ -1070,7 +1160,7 @@ void cf_search_root_pack(int root_index)
 
 			//mprintf(( "Current dir = '%s'\n", search_path.c_str() ));
 		} else {
-			if (path_type != CF_TYPE_INVALID) {
+			if (path_type != CF_TYPE_INVALID && find.offset > 0 && find.size > 0) {
 				char *ext = strrchr( find.filename, '.' );
 				if ( ext )	{
 					if ( is_ext_in_list( Pathtypes[path_type].extensions, ext ) )	{
@@ -1427,7 +1517,7 @@ CFileLocation cf_find_file_location(const char* filespec, int pathtype, uint32_t
 		if ( !stricmp(filename.c_str(), f->name_ext.c_str()) ) {
 			CFileLocation res(true);
 			res.size = static_cast<size_t>(f->size);
-			res.offset = (size_t)f->pack_offset;
+			res.offset = f->pack_offset;
 			res.data_ptr = f->data;
 			res.name_ext = f->name_ext;
 			res.m_time = f->write_time;
@@ -1652,7 +1742,7 @@ CFileLocationExt cf_find_file_location_ext(const char *filename, const int ext_n
 				CFileLocationExt res(cur_ext);
 				res.found = true;
 				res.size = static_cast<size_t>(f->size);
-				res.offset = (size_t)f->pack_offset;
+				res.offset = f->pack_offset;
 				res.data_ptr = f->data;
 				res.name_ext = f->name_ext;
 				res.m_time = f->write_time;

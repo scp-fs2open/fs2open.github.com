@@ -379,7 +379,7 @@ struct CFileLocation {
 	SCP_string name_ext;
 	SCP_string full_name;
 	size_t size          = 0;
-	size_t offset        = 0;
+	uint64_t offset      = 0;
 	time_t m_time        = 0;
 	const void* data_ptr = nullptr;
 

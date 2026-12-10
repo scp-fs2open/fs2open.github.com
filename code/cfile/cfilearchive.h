@@ -38,7 +38,7 @@ struct CFILE {
 	int dir_type;        // directory location
 	FILE* fp;                // File pointer if opening an individual file
 	const void* data;            // Pointer for memory-mapped file access.  NULL if not mem-mapped.
-	size_t lib_offset;
+	uint64_t lib_offset;
 	size_t raw_position;
 	size_t size;                // for packed files
 
@@ -54,7 +54,7 @@ struct CFILE {
 extern std::array<CFILE, MAX_CFILE_BLOCKS> Cfile_block_list;
 
 // Called once to setup the low-level reading code.
-void cf_init_lowlevel_read_code(CFILE* cfile, size_t lib_offset, size_t size, size_t pos);
+void cf_init_lowlevel_read_code(CFILE* cfile, uint64_t lib_offset, size_t size, size_t pos);
 
 // This checks if the file is compressed or not, and creates the proper compression info if so.
 void cf_check_compression(CFILE* cfile);

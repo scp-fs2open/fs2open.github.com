@@ -189,6 +189,52 @@ TEST_F(CFileTest, subfolders)
 	ASSERT_TRUE(loc.found);
 }
 
+TEST_F(CFileTest, reads_zip_and_tar_packs)
+{
+	// The ZIP uses a ZIP64 directory and data descriptors. Neither pack has directory entries.
+	const char* extensions[] = { ".tbl", ".tbm" };
+	for (const auto name : {"bundled/zip-pack", "bundled/tar-pack", "bundled/pax-pack"}) {
+		SCOPED_TRACE(name);
+		const auto location = cf_find_file_location_ext(name, 2, extensions, CF_TYPE_TABLES);
+		ASSERT_TRUE(location.found);
+		ASSERT_GT(location.offset, 0u);
+
+		auto fp = cfopen_special(location, "rb", CF_TYPE_TABLES);
+		ASSERT_NE(fp, nullptr);
+		auto close = util::finally([&] { cfclose(fp); });
+		ASSERT_EQ(cfilelength(fp), 6);
+		ASSERT_EQ(cfseek(fp, -3, CF_SEEK_END), 0);
+
+		char data[8]{};
+		EXPECT_EQ(cfread(data, 1, sizeof(data), fp), 3);
+		EXPECT_STREQ(data, "def");
+		EXPECT_TRUE(cfeof(fp));
+		ASSERT_EQ(cfseek(fp, -20, CF_SEEK_CUR), 0);
+		EXPECT_EQ(cftell(fp), 0);
+		EXPECT_EQ(cfgetc(fp), 'a');
+	}
+
+	for (const auto name : {"zip-empty.tbl", "tar-empty.tbl"}) {
+		SCOPED_TRACE(name);
+		auto fp = cfopen(name, "rb", CF_TYPE_TABLES);
+		ASSERT_NE(fp, nullptr);
+		auto close = util::finally([&] { cfclose(fp); });
+		EXPECT_EQ(cfilelength(fp), 0);
+		EXPECT_TRUE(cfeof(fp));
+	}
+
+	EXPECT_FALSE(cf_exists("deflated.tbl", CF_TYPE_TABLES));
+	EXPECT_FALSE(cf_exists("tar-link.tbl", CF_TYPE_TABLES));
+	EXPECT_FALSE(cf_exists("outside.tbl", CF_TYPE_TABLES));
+
+	SCP_vector<SCP_string> tables;
+	EXPECT_EQ(cf_get_file_list(tables, CF_TYPE_TABLES, "bundled/*.tbl", CF_SORT_NAME), 3);
+	const SCP_vector<SCP_string> expected = {"bundled" DIR_SEPARATOR_STR "pax-pack",
+	                                        "bundled" DIR_SEPARATOR_STR "tar-pack",
+	                                        "bundled" DIR_SEPARATOR_STR "zip-pack"};
+	EXPECT_EQ(expected, tables);
+}
+
 TEST_F(CFileTest, subfolder_list)
 {
 	SCP_vector<SCP_string> table_files;

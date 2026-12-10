@@ -25,8 +25,10 @@
 #include "cfile/cfile.h"
 #include "cfile/cfilearchive.h"
 #include "cfile/cfilecompression.h"
+#include "cfile/cfilepack.h"
 #include "luaconf.h"
 
+#include <algorithm>
 #include <sstream>
 #include <limits>
 
@@ -34,7 +36,7 @@
 #define CHECK_POSITION
 
 // Called once to setup the low-level reading code.
-void cf_init_lowlevel_read_code( CFILE * cfile, size_t lib_offset, size_t size, size_t pos )
+void cf_init_lowlevel_read_code( CFILE * cfile, uint64_t lib_offset, size_t size, size_t pos )
 {
 	Assert(cfile != nullptr);
 
@@ -42,16 +44,11 @@ void cf_init_lowlevel_read_code( CFILE * cfile, size_t lib_offset, size_t size, 
 	cfile->raw_position = pos;
 	cfile->size = size;
 
-	if ( cfile->fp )	{
-		if ( cfile->lib_offset )	{
-			fseek( cfile->fp, (long)cfile->lib_offset, SEEK_SET );
-		}
-
-		#if defined(CHECK_POSITION) && !defined(NDEBUG)
-		auto raw_position = ftell(cfile->fp) - cfile->lib_offset;
-		Assert(raw_position == cfile->raw_position);
-		#endif
+	#if defined(CHECK_POSITION) && !defined(NDEBUG)
+	if (cfile->fp) {
+		Assert(static_cast<uint64_t>(cf_stdio_tell(cfile->fp)) == cfile->lib_offset + cfile->raw_position);
 	}
+	#endif
 }
 
 //This function checks the file header to see if the file is compressed, if so it fills the correct compression info.
@@ -97,8 +94,7 @@ int cfeof(CFILE *cfile)
 
 	#if defined(CHECK_POSITION) && !defined(NDEBUG)
     if (cfile->fp) {
-		auto raw_position = ftell(cfile->fp) - cfile->lib_offset;
-		Assert(raw_position == cfile->raw_position);
+		Assert(static_cast<uint64_t>(cf_stdio_tell(cfile->fp)) == cfile->lib_offset + cfile->raw_position);
 	}
 	#endif
 		
@@ -124,8 +120,7 @@ int cftell( CFILE * cfile )
 
 	#if defined(CHECK_POSITION) && !defined(NDEBUG)
     if (cfile->fp) {
-		auto raw_position = ftell(cfile->fp) - cfile->lib_offset;
-		Assert(raw_position == cfile->raw_position);
+		Assert(static_cast<uint64_t>(cf_stdio_tell(cfile->fp)) == cfile->lib_offset + cfile->raw_position);
 	}
 	#endif
 
@@ -149,47 +144,42 @@ int cfseek( CFILE *cfile, int offset, int where )
 	if (cfile->compression_info.header != 0)
 		return comp_fseek(cfile, offset, where);
 
-	size_t goal_position;
+	size_t base;
 
 	switch( where )	{
 	case CF_SEEK_SET:
-		goal_position = offset+cfile->lib_offset;
+		base = 0;
 		break;
 	case CF_SEEK_CUR:	
-		{
-			goal_position = cfile->raw_position+offset+cfile->lib_offset;
-		}
+		base = cfile->raw_position;
 		break;
 	case CF_SEEK_END:
-		goal_position = cfile->size+offset+cfile->lib_offset;
+		base = cfile->size;
 		break;
 	default:
 		Int3();
 		return 1;
 	}
 
-	// Make sure we don't seek beyond the end of the file
-	CAP(goal_position, cfile->lib_offset, cfile->lib_offset + cfile->size);
-
-	int result = 0;
+	// Clamp the member-relative position before adding its absolute offset in the pack.
+	const auto goal = offset < 0 ? base - std::min(base, static_cast<size_t>(-static_cast<int64_t>(offset)))
+	                             : base + std::min(cfile->size - base, static_cast<size_t>(offset));
 
 	if (cfile->fp) {
-		// If we have a file pointer we can also seek in that file
-		result = fseek(cfile->fp, (long)goal_position, SEEK_SET );
-		Assertion(goal_position >= cfile->lib_offset, "Invalid offset values detected while seeking! Goal was " SIZE_T_ARG ", lib_offset is " SIZE_T_ARG ".", goal_position, cfile->lib_offset);
+		const auto position = cfile->lib_offset + goal;
+		if (position > INT64_MAX || cf_stdio_seek(cfile->fp, static_cast<int64_t>(position), SEEK_SET) != 0) {
+			return 1;
+		}
 	}
-	// If we only have a data pointer this will do all the work
-	cfile->raw_position = goal_position - cfile->lib_offset;
-	Assertion(cfile->raw_position <= cfile->size, "Invalid raw_position value detected!");
+	cfile->raw_position = goal;
 
 	#if defined(CHECK_POSITION) && !defined(NDEBUG)
 	if (cfile->fp) {
-		auto tmp_offset = ftell(cfile->fp) - cfile->lib_offset;
-		Assert(tmp_offset == cfile->raw_position);
+		Assert(static_cast<uint64_t>(cf_stdio_tell(cfile->fp)) == cfile->lib_offset + cfile->raw_position);
 	}
 	#endif
 
-	return result;	
+	return 0;
 }
 
 
@@ -260,8 +250,7 @@ int cfread(void *buf, int elsize, int nelem, CFILE *cfile)
 	#if defined(CHECK_POSITION) && !defined(NDEBUG)
 	//Raw position is not the fp position with compressed files
     if (cfile->fp && cfile->compression_info.header == 0) {
-		auto tmp_offset = ftell(cfile->fp) - cfile->lib_offset;
-		Assert(tmp_offset == cfile->raw_position);
+		Assert(static_cast<uint64_t>(cf_stdio_tell(cfile->fp)) == cfile->lib_offset + cfile->raw_position);
 	}
 	#endif
 
@@ -286,9 +275,9 @@ int cfread_lua_number(double *buf, CFILE *cfile)
 	size_t advance = 0;
 	int items_read;
 	if (cfile->fp) {
-		long orig_pos = ftell(cfile->fp);
+		const auto orig_pos = cf_stdio_tell(cfile->fp);
 		items_read = fscanf(cfile->fp, LUA_NUMBER_SCAN, buf);
-		advance = (size_t) (ftell(cfile->fp)-orig_pos);
+		advance = static_cast<size_t>(cf_stdio_tell(cfile->fp) - orig_pos);
 	} else {
 		int read;
 		// %n returns the number of bytes currently read so we append that to the scan format at the end so it will return
@@ -305,8 +294,7 @@ int cfread_lua_number(double *buf, CFILE *cfile)
 
 	#if defined(CHECK_POSITION) && !defined(NDEBUG)
     if (cfile->fp) {
-		auto tmp_offset = ftell(cfile->fp) - cfile->lib_offset;
-		Assert(tmp_offset==cfile->raw_position);
+		Assert(static_cast<uint64_t>(cf_stdio_tell(cfile->fp)) == cfile->lib_offset + cfile->raw_position);
 	}
 	#endif
 
