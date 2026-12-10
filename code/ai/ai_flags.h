@@ -210,6 +210,8 @@ namespace AI {
 									// c) resuming guard duty discards any subsystem target and path left over from the interruption;
 									// d) a ship ordered to guard itself, or to guard a wing it leads (including one that becomes leader mid-mission), treats that goal as unachievable instead of holding it forever
 		Player_wing_orders_same_priority_as_ship_orders,	// player orders to a wing get the same goal priority as orders to an individual ship, rather than a lower one
+		Fix_autoaim,				// a) autoaim and auto convergence compute their lead from the firing ship rather than from the player's ship;
+									// b) the player autoaim FOV applies only to player ships, never to AI ones
 
 		NUM_VALUES
 	};

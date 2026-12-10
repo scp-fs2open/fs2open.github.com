@@ -599,6 +599,7 @@ SCP_vector<sexp_oper> Operators = {
 	{ "ship-turret-target-order",		OP_SHIP_TURRET_TARGET_ORDER,			1,	1+ NUM_TURRET_ORDER_TYPES,	SEXP_ACTION_OPERATOR,	},	//WMC
 	{ "turret-subsys-target-disable",	OP_TURRET_SUBSYS_TARGET_DISABLE,		2,	INT_MAX,	SEXP_ACTION_OPERATOR,	},
 	{ "turret-subsys-target-enable",	OP_TURRET_SUBSYS_TARGET_ENABLE,			2,	INT_MAX,	SEXP_ACTION_OPERATOR,	},
+	{ "turret-protect-subsystem",		OP_TURRET_PROTECT_SUBSYSTEM,			3,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// Dustinspace217
 	{ "turret-set-forced-target",	    OP_TURRET_SET_FORCED_TARGET,			3,	INT_MAX,	SEXP_ACTION_OPERATOR,   },  // Asteroth
 	{ "turret-set-forced-subsys-target",OP_TURRET_SET_FORCED_SUBSYS_TARGET,		4,	INT_MAX,	SEXP_ACTION_OPERATOR, },  // Asteroth
 	{ "turret-clear-forced-target",	    OP_TURRET_CLEAR_FORCED_TARGET,			2,	INT_MAX,	SEXP_ACTION_OPERATOR,   },  // Asteroth
@@ -889,6 +890,8 @@ SCP_vector<sexp_oper> Operators = {
 	{ "ai-stay-still",					OP_AI_STAY_STILL,						2,	3,			SEXP_GOAL_OPERATOR,	},
 	{ "ai-play-dead",					OP_AI_PLAY_DEAD,						1,	1,			SEXP_GOAL_OPERATOR,	},
 	{ "ai-play-dead-persistent",		OP_AI_PLAY_DEAD_PERSISTENT,				1,	1,			SEXP_GOAL_OPERATOR, },
+	{ "ai-destroy-turret-type",			OP_AI_DESTROY_TURRET_TYPE,				2,	3,			SEXP_GOAL_OPERATOR, },
+	{ "ai-destroy-turret-type-on-ship",	OP_AI_DESTROY_TURRET_TYPE_ON_SHIP,		3,	4,			SEXP_GOAL_OPERATOR, },
 
 	{ "goals",							OP_GOALS_ID,							1,	INT_MAX,	SEXP_ACTION_OPERATOR,	},
 
@@ -950,6 +953,8 @@ sexp_ai_goal_link Sexp_ai_goal_links[] = {
 	{ AI_GOAL_FORM_ON_WING, OP_AI_FORM_ON_WING },
 	{ AI_GOAL_FLY_TO_SHIP, OP_AI_FLY_TO_SHIP },
 	{ AI_GOAL_REARM_REPAIR, OP_AI_REARM_REPAIR },
+	{ AI_GOAL_DESTROY_TURRET_TYPE, OP_AI_DESTROY_TURRET_TYPE },
+	{ AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP, OP_AI_DESTROY_TURRET_TYPE_ON_SHIP },
 };
 
 SCP_vector<dynamic_sexp_enum_list> Dynamic_enums;
@@ -1475,12 +1480,25 @@ int alloc_sexp(const char *text, int type, int subtype, int first, int rest)
 	Sexp_nodes[node].subtype = subtype;
 	Sexp_nodes[node].first = first;
 	Sexp_nodes[node].rest = rest;
+	Sexp_nodes[node].parent = -1;
 	Sexp_nodes[node].value = SEXP_UNKNOWN;
 	Sexp_nodes[node].flags = SNF_DEFAULT_VALUE;
 	Sexp_nodes[node].op_index = NO_OPERATOR_INDEX_DEFINED;
 	Sexp_nodes[node].cache.reset();
 	Sexp_nodes[node].cached_variable_index = -1;
 	Sexp_nodes[node].duration_index = -1;
+
+	// if this node was created with a first child, set the parent of the
+	// entire rest chain (the child and all its siblings)
+	if (first != -1 && first != Locked_sexp_true && first != Locked_sexp_false)
+	{
+		int child = first;
+		while (child != -1)
+		{
+			Sexp_nodes[child].parent = node;
+			child = Sexp_nodes[child].rest;
+		}
+	}
 
 	// special-arg?
 	if (type == SEXP_ATOM && !strcmp(text, SEXP_ARGUMENT_STRING))
@@ -1589,6 +1607,13 @@ int free_one_sexp(int num)
 	if ((num == Locked_sexp_true) || (num == Locked_sexp_false))
 		return 0;
 
+	// the children may outlive this node, so they must not keep pointing to it
+	for (int n = Sexp_nodes[num].first; n >= 0; n = Sexp_nodes[n].rest)
+	{
+		if (n != Locked_sexp_true && n != Locked_sexp_false)
+			Sexp_nodes[n].parent = -1;
+	}
+
 	Sexp_nodes[num].type = SEXP_NOT_USED;
 	clear_cache(num);
 	return 1;
@@ -1629,7 +1654,11 @@ int free_sexp(int num, int calling_node)
 	if (calling_node >= 0) 
 	{
 		if (Sexp_nodes[calling_node].first == num)
+		{
 			Sexp_nodes[calling_node].first = rest;
+			if (rest != -1)
+				Sexp_nodes[rest].parent = calling_node;
+		}
 
 		if (Sexp_nodes[calling_node].rest == num)
 			Sexp_nodes[calling_node].rest = rest;
@@ -1710,9 +1739,17 @@ int verify_sexp_tree(int node)
 }
 
 /**
+ * Duplicate a sexp chain rooted at @p node, returning the new root index.
+ *
+ * @p parent_for_root is the parent index that should be stamped onto the
+ * returned head and every sibling reachable via the head's `.rest` chain.
+ * When attaching to a node's `.first` slot, pass that node; when attaching to a
+ * node's `.rest` slot, pass that node's parent.  Pass -1 for a free-standing
+ * top-level duplicate.
+ *
  * @todo CASE OF SEXP VARIABLES - ONLY 1 COPY OF VARIABLE
  */
-int dup_sexp_chain(int node)
+int dup_sexp_chain(int node, int parent_for_root)
 {
 	int cur, first, rest;
 
@@ -1721,8 +1758,8 @@ int dup_sexp_chain(int node)
 	}
 
 	// TODO - CASE OF SEXP VARIABLES - ONLY 1 COPY OF VARIABLE
-	first = dup_sexp_chain(Sexp_nodes[node].first);
-	rest = dup_sexp_chain(Sexp_nodes[node].rest);
+	first = dup_sexp_chain(Sexp_nodes[node].first, -1);
+	rest = dup_sexp_chain(Sexp_nodes[node].rest, parent_for_root);
 
 	// copy the text, since alloc_sexp may reallocate Sexp_nodes before reading it
 	char text[TOKEN_LENGTH];
@@ -1736,7 +1773,12 @@ int dup_sexp_chain(int node)
 		if (rest != -1){
 			free_sexp(rest);
 		}
+		return -1;
 	}
+
+	// set the parent, except for locked nodes, which are shared singletons that don't get a parent
+	if (cur != Locked_sexp_true && cur != Locked_sexp_false)
+		Sexp_nodes[cur].parent = parent_for_root;
 
 	return cur;
 }
@@ -1794,20 +1836,101 @@ int query_node_in_sexp(int node, int sexp)
 }
 
 /**
- * Find the index of the list associated with an operator
+ * Find the node that contains the given node as its first element.
  */
 int find_sexp_list(int num)
 {
-	int i;
+	if (num < 0 || num >= Num_sexp_nodes)
+		return -1;
 
-	for (i = 0; i < Num_sexp_nodes; i++)
+	// quick check via the parent, to narrow the search
+	int p = Sexp_nodes[num].parent;
+	if (p >= 0)
+		return (Sexp_nodes[p].first == num) ? p : -1;
+
+	// longer check, since parent == -1 is ambiguous
+	// (see is_sexp_top_level)
+	for (int i = 0; i < Num_sexp_nodes; i++)
 	{
+		if (Sexp_nodes[i].type == SEXP_NOT_USED || i == num)
+			continue;
 		if (Sexp_nodes[i].first == num)
 			return i;
 	}
 
-	// not found
 	return -1;
+}
+
+/**
+ * Find the node that contains the given node as its rest element.
+ */
+int find_sexp_antecedent(int num)
+{
+	if (num < 0 || num >= Num_sexp_nodes)
+		return -1;
+
+	// quick check via the parent, to narrow the search
+	int p = Sexp_nodes[num].parent;
+	if (p >= 0)
+	{
+		// a chain head is referenced via its parent's first, not via any rest;
+		// it legitimately has no antecedent
+		if (Sexp_nodes[p].first == num)
+			return -1;
+
+		// look through the "rest" chain starting from the first child
+		for (int n = Sexp_nodes[p].first; n >= 0; n = Sexp_nodes[n].rest)
+		{
+			if (Sexp_nodes[n].rest == num)
+				return n;
+		}
+
+		// If we get here, the parent field is stale or wrong: a node with parent == p
+		// must be reachable via p's first-child chain.  Nodes in top-level rest chains
+		// (which have no wrapping list node) must have parent == -1 per the parser's
+		// convention; an antecedent that points to this node via rest while our parent
+		// is some other node means the invariant was broken at an assignment site.
+		Assertion(false, "find_sexp_antecedent: node %d has parent %d, but is not in that node's first-child chain!", num, p);
+		return -1;
+	}
+
+	// longer check, since parent == -1 is ambiguous
+	// (see is_sexp_top_level)
+	for (int i = 0; i < Num_sexp_nodes; i++)
+	{
+		if (Sexp_nodes[i].type == SEXP_NOT_USED || i == num)
+			continue;
+		if (Sexp_nodes[i].rest == num)
+			return i;
+	}
+
+	return -1;
+}
+
+/**
+ * Find the root node of the SEXP tree that contains the given node.
+ */
+int find_sexp_root(int node)
+{
+	if (node < 0)
+		return -1;
+
+	// visit each parent
+	while (Sexp_nodes[node].parent >= 0)
+		node = Sexp_nodes[node].parent;
+
+	// this node's parent is -1, so we need to do one more loop (see also is_sexp_top_level)
+	for (int i = 0; i < Num_sexp_nodes; i++)
+	{
+		if ((Sexp_nodes[i].type == SEXP_NOT_USED) || (i == node))
+			continue;
+
+		if ((Sexp_nodes[i].first == node) || (Sexp_nodes[i].rest == node))
+			return find_sexp_root(i);
+	}
+
+	// no references: we've reached the true root
+	return node;
 }
 
 /**
@@ -1815,62 +1938,92 @@ int find_sexp_list(int num)
  */
 int find_parent_operator(int node)
 {
-	int i;
-	Assert((node >= 0) && (node < Num_sexp_nodes));
+	if (node < 0 || node >= Num_sexp_nodes)
+		return -1;
 
+	// operators are enclosed within a list, and the list will be the argument
 	if (Sexp_nodes[node].subtype == SEXP_ATOM_OPERATOR)
 	{
 		node = find_sexp_list(node);
 
 		// are we already at the top of the list?  this will happen for non-standard sexps
 		// (sexps that fire instantly instead of using a conditional) such as:
-		// $Formula: ( do-nothing ) 
+		// $Formula: ( do-nothing )
 		if (node < 0)
 			return -1;
 	}
 
-	// iterate backwards through the sexps nodes (i.e. do the inverse of CDR)
-	while (Sexp_nodes[node].subtype != SEXP_ATOM_OPERATOR)
+	// quick check
+	int p = Sexp_nodes[node].parent;
+	if (p >= 0)
 	{
-		for (i = 0; i < Num_sexp_nodes; i++)
+		int op = Sexp_nodes[p].first;
+		if (op < 0 || Sexp_nodes[op].subtype != SEXP_ATOM_OPERATOR)
+			return -1;
+
+		// look through the "rest" chain of this operator
+		for (int n = Sexp_nodes[op].rest; n >= 0; n = Sexp_nodes[n].rest)
 		{
-			if (Sexp_nodes[i].rest == node)
-				break;
+			if (n == node)
+				return op;
 		}
 
-		if (i == Num_sexp_nodes)
-			return -1;  // not found, probably at top node already.
-
-		node = i;
+		// a node with parent == p must be reachable via p's first-child chain;
+		// if it isn't, the parent field is stale, so assert and return -1
+		Assertion(false, "find_parent_operator: node %d has parent %d, but is not in that node's first-child chain!", node, p);
+		return -1;
 	}
 
-	return node;
+	// no parent, so we need to reverse-iterate until we find the operator
+	int n = node, a;
+	while (true)
+	{
+		a = find_sexp_antecedent(n);
+		if (a < 0)
+			break;
+		n = a;
+	}
+
+	if (Sexp_nodes[n].subtype == SEXP_ATOM_OPERATOR)
+		return n;
+	else
+		return -1;
 }
 
 /**
  * Determine if an sexpression node is the top level node of an sexpression tree.
  *
- * Top level nodes do not have their node id in anyone elses first or rest index.
+ * Top level nodes do not have their node id in anyone else's first or rest index.
+ * Note: we can't simply check parent == -1, because top-level chains from get_sexp_main()
+ * link operator and argument nodes via rest without a wrapping list node.
  */
-int is_sexp_top_level( int node )
+bool is_sexp_top_level(int node)
 {
-	int i;
-
 	Assert((node >= 0) && (node < Num_sexp_nodes));
 
 	if (Sexp_nodes[node].type == SEXP_NOT_USED)
-		return 0;
+		return false;
 
-	for (i = 0; i < Num_sexp_nodes; i++)
+	// fast path: if the node has a parent, it's definitely not top-level
+	if (Sexp_nodes[node].parent != -1)
+		return false;
+
+	// parent == -1 is ambiguous: it could be a true root, or a sibling in a
+	// top-level rest chain (from get_sexp_main) that has no wrapping list node.
+	// Fall back to a full scan to distinguish the two cases.
+	// (This isn't too catastrophic, because the vast majority of nodes use the
+	// fast path, and also because the is_sexp_top_level() function is only used
+	// for mission post-processing and in update_sexp_references() in FRED.)
+	for (int i = 0; i < Num_sexp_nodes; i++)
 	{
-		if ((Sexp_nodes[i].type == SEXP_NOT_USED) || (i == node ))				// don't check myself or unused nodes
+		if ((Sexp_nodes[i].type == SEXP_NOT_USED) || (i == node))
 			continue;
 
 		if ((Sexp_nodes[i].first == node) || (Sexp_nodes[i].rest == node))
-			return 0;
+			return false;
 	}
 
-	return 1;
+	return true;
 }
 
 /**
@@ -3281,15 +3434,16 @@ int check_sexp_syntax(int node, int desired_return_type, int recursive, int *bad
 
 				if (Fred_running) {
 					if (mode == sexp_mode::CAMPAIGN) {
-						for (i=0; i<Campaign.num_missions; i++)
+						for (i = 0; i < sz2i(Campaign.missions.size()); i++) {
 							if (!stricmp(CTEXT(node), Campaign.missions[i].name)) {
 								if ((i != Sexp_useful_number) && (Campaign.missions[i].level >= Campaign.missions[Sexp_useful_number].level))
 									return SEXP_CHECK_INVALID_LEVEL;
 
 								break;
 							}
+						}
 
-						if (i == Campaign.num_missions)
+						if (i == sz2i(Campaign.missions.size()))
 							return SEXP_CHECK_INVALID_MISSION_NAME;
 
 					} else {
@@ -3334,7 +3488,7 @@ int check_sexp_syntax(int node, int desired_return_type, int recursive, int *bad
 					}
 
 					// look for mission
-					count = count_items_with_string(Campaign.missions, i2sz(Campaign.num_missions), &cmission::name, CTEXT(z));
+					count = count_items_with_string(Campaign.missions, &cmission::name, CTEXT(z));
 
 					// only check for a missing mission -- it's ok if the same mission appears multiple times in the campaign
 					if (count == 0) {
@@ -4841,6 +4995,7 @@ int get_sexp()
 				node = alloc_sexp("", SEXP_LIST, SEXP_ATOM_LIST, node, -1);
 			}
 			Sexp_nodes[last].rest = node;
+			Sexp_nodes[node].parent = Sexp_nodes[last].parent;
 
 			if (message != nullptr) {
 				SCP_string context;
@@ -5869,7 +6024,7 @@ const ship_registry_entry *eval_ship(int node)
  * Gets a prop from a sexp node.  Returns the prop entry, or nullptr if the prop is unknown.
  * May be overkill for props. Research required.
  */
-const prop *eval_prop(int node)
+prop* eval_prop(int node)
 {
 	if (node < 0)
 		return nullptr;
@@ -15701,7 +15856,7 @@ void sexp_next_mission(int n)
 		Error( LOCATION, "Mission name is NULL in campaign file for next-mission command!");
 	}
 
-	for (int i = 0; i < Campaign.num_missions; ++i) {
+	for (int i = 0; i < sz2i(Campaign.missions.size()); ++i) {
 		if ( !stricmp(Campaign.missions[i].name, mission_name) ) {
 			Campaign.next_mission = i;
 			return;
@@ -22066,10 +22221,16 @@ void sexp_activate_deactivate_glow_maps(int n, bool activate)
 	for ( ; n != -1; n = CDR(n))
 	{
 		auto ship_entry = eval_ship(n);
-		if (!ship_entry || !ship_entry->has_shipp())
+		if (ship_entry != nullptr) {
+			if (ship_entry->has_shipp())
+				ship_entry->shipp()->flags.set(Ship::Ship_Flags::Glowmaps_disabled, !activate);
 			continue;
+		}
 
-		ship_entry->shipp()->flags.set(Ship::Ship_Flags::Glowmaps_disabled, !activate);
+		auto prop_entry = eval_prop(n);
+		if (prop_entry != nullptr) {
+			prop_entry->flags.set(Prop::Prop_Flags::Glowmaps_disabled, !activate);
+		}
 	}
 }
 
@@ -29099,6 +29260,12 @@ int eval_sexp(int cur_node, int referenced_node)
 				sexp_ship_deal_with_subsystem_flag(cur_node, node, Ship::Subsystem_Flags::No_SS_targeting, false, false);
 				break;
 
+			// only the server picks turret targets, so there is nothing to send to clients
+			case OP_TURRET_PROTECT_SUBSYSTEM:
+				sexp_ship_deal_with_subsystem_flag(cur_node, node, Ship::Subsystem_Flags::Turret_protected, false);
+				sexp_val = SEXP_TRUE;
+				break;
+
 			case OP_SHIP_SUBSYS_NO_REPLACE:
 				sexp_ship_deal_with_subsystem_flag(cur_node, node, Ship::Subsystem_Flags::No_replace, true);
 				sexp_val = SEXP_TRUE;
@@ -31886,6 +32053,7 @@ int query_operator_return_type(int op)
 		case OP_SHIP_TURRET_TARGET_ORDER:
 		case OP_TURRET_SUBSYS_TARGET_DISABLE:
 		case OP_TURRET_SUBSYS_TARGET_ENABLE:
+		case OP_TURRET_PROTECT_SUBSYSTEM:
 		case OP_ADD_REMOVE_ESCORT:
 		case OP_DAMAGED_ESCORT_LIST:
 		case OP_DAMAGED_ESCORT_LIST_ALL:
@@ -32185,6 +32353,8 @@ int query_operator_return_type(int op)
 		case OP_AI_FORM_ON_WING:
 		case OP_AI_FLY_TO_SHIP:
 		case OP_AI_REARM_REPAIR:
+		case OP_AI_DESTROY_TURRET_TYPE:
+		case OP_AI_DESTROY_TURRET_TYPE_ON_SHIP:
 			return OPR_AI_GOAL;
 
 		case OP_ANY_OF:
@@ -32576,6 +32746,7 @@ int query_operator_argument_type(int op_index, int argnum)
 		case OP_SHIP_SUBSYS_NO_LIVE_DEBRIS:
 		case OP_SHIP_SUBSYS_VANISHED:
 		case OP_SHIP_SUBSYS_IGNORE_IF_DEAD:
+		case OP_TURRET_PROTECT_SUBSYSTEM:
 			if (argnum == 0)
 				return OPF_SHIP;
 			else if (argnum == 1)
@@ -33202,6 +33373,24 @@ int query_operator_argument_type(int op_index, int argnum)
 			if (argnum == 0)
 				return OPF_SHIP_TYPE;
 			else if (argnum == 1)
+				return OPF_POSITIVE;
+			else
+				return OPF_BOOL;
+
+		case OP_AI_DESTROY_TURRET_TYPE:
+			if (argnum == 0)
+				return OPF_WEAPON_NAME;
+			else if (argnum == 1)
+				return OPF_POSITIVE;
+			else
+				return OPF_BOOL;
+
+		case OP_AI_DESTROY_TURRET_TYPE_ON_SHIP:
+			if (argnum == 0)
+				return OPF_WEAPON_NAME;
+			else if (argnum == 1)
+				return OPF_SHIP;
+			else if (argnum == 2)
 				return OPF_POSITIVE;
 			else
 				return OPF_BOOL;
@@ -34456,9 +34645,11 @@ int query_operator_argument_type(int op_index, int argnum)
 
 		case OP_DEACTIVATE_GLOW_POINTS:	//-Bobboau
 		case OP_ACTIVATE_GLOW_POINTS:	//-Bobboau
-		case OP_DEACTIVATE_GLOW_MAPS:	//-Bobboau
-		case OP_ACTIVATE_GLOW_MAPS:		//-Bobboau
 			return OPF_SHIP;	//a list of ships that are to be activated/deactivated
+
+		case OP_DEACTIVATE_GLOW_MAPS:
+		case OP_ACTIVATE_GLOW_MAPS:
+			return OPF_SHIP_PROP;
 
 		case OP_DEACTIVATE_GLOW_POINT_BANK:
 		case OP_ACTIVATE_GLOW_POINT_BANK:
@@ -37245,6 +37436,7 @@ int get_category(int op_id)
 		case OP_CHANGE_IFF_COLOR:
 		case OP_TURRET_SUBSYS_TARGET_DISABLE:
 		case OP_TURRET_SUBSYS_TARGET_ENABLE:
+		case OP_TURRET_PROTECT_SUBSYSTEM:
 		case OP_CLEAR_WEAPONS:
 		case OP_SHIP_MANEUVER:
 		case OP_SHIP_ROT_MANEUVER:
@@ -37437,6 +37629,8 @@ int get_category(int op_id)
 		case OP_AI_PLAY_DEAD_PERSISTENT:
 		case OP_AI_FLY_TO_SHIP:
 		case OP_AI_REARM_REPAIR:
+		case OP_AI_DESTROY_TURRET_TYPE:
+		case OP_AI_DESTROY_TURRET_TYPE_ON_SHIP:
 			return OP_CATEGORY_AI;
 
 		case OP_GOALS_ID:
@@ -37685,6 +37879,7 @@ int get_subcategory(int op_id)
 		case OP_SHIP_TURRET_TARGET_ORDER:
 		case OP_TURRET_SUBSYS_TARGET_DISABLE:
 		case OP_TURRET_SUBSYS_TARGET_ENABLE:
+		case OP_TURRET_PROTECT_SUBSYSTEM:
 		case OP_TURRET_SET_PRIMARY_AMMO:
 		case OP_TURRET_SET_SECONDARY_AMMO:
 			return CHANGE_SUBCATEGORY_BEAMS_AND_TURRETS;
@@ -40062,6 +40257,25 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 		"\t4 (optional):\tWhether to afterburn as hard as possible to the target; defaults to false."
 	},
 
+	{ OP_AI_DESTROY_TURRET_TYPE, "Ai-destroy-turret-type (Ship/wing goal)\r\n"
+		"\tThis AI goal causes a ship/wing to destroy all enemy turrets in the mission that "
+		"are carrying a specified weapon.\r\n\r\n"
+		"Takes 2 or 3 arguments...\r\n"
+		"\t1:\tWeapon class that should be attacked\r\n"
+		"\t2:\tGoal priority (number between 0 and 200. Player orders have a priority of 90-100).\r\n"
+		"\t3 (optional):\tWhether to afterburn as hard as possible to the target; defaults to false."
+	},
+
+	{ OP_AI_DESTROY_TURRET_TYPE_ON_SHIP, "Ai-destroy-turret-type-on-ship (Ship/wing goal)\r\n"
+		"\tThis AI goal causes a ship/wing to destroy all turrets on a specified ship that "
+		"are carrying a specified weapon.\r\n\r\n"
+		"Takes 3 or 4 arguments...\r\n"
+		"\t1:\tWeapon class that should be attacked\r\n"
+		"\t2:\tName of ship to target\r\n"
+		"\t3:\tGoal priority (number between 0 and 200. Player orders have a priority of 90-100).\r\n"
+		"\t4 (optional):\tWhether to afterburn as hard as possible to the target; defaults to false."
+	},
+
 	{ OP_AI_GUARD, "Ai-guard (Ship goal)\r\n"
 		"\tCauses the specified ship to guard a ship from other ships not on the same team.\r\n\r\n"
 		"Takes 2 arguments...\r\n"
@@ -41386,6 +41600,14 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 		"\t1: Ship to be operated on (ship must be in-mission)\r\n"
 		"\trest: List of turrets that are affected\r\n"},
 
+	// Dustinspace217
+	{ OP_TURRET_PROTECT_SUBSYSTEM, "turret-protect-subsystem\r\n"
+		"\tStops turrets on any ship from picking the specified subsystems to aim at.  Turrets still fire at the ship, aiming at its hull or its other subsystems, so a protected subsystem can still be destroyed by hull hits and splash damage, or by fighters and bombers.  Turrets given a forced subsystem target are not affected.\r\n"
+		"Takes 3 or more arguments...\r\n"
+		"\t1:\tName of a ship (ship must be in-mission)\r\n"
+		"\t2:\tTrue = protect or False = unprotect\r\n"
+		"\tRest:\tName of the ship's subsystem(s)\r\n" },
+
 	{ OP_ADD_REMOVE_ESCORT, "add-remove-escort\r\n"
 		"\tAdds or removes a ship from an escort list.\r\n"
 		"\t1: Ship to be added or removed (ship must be in-mission)\r\n"
@@ -41756,14 +41978,14 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 
 	// Bobboau
 	{ OP_DEACTIVATE_GLOW_MAPS, "deactivate-glow-maps\r\n"
-		"\tDeactivates the glow maps for a ship.  Takes 1 or more arguments...\r\n"
-		"\tAll: Name of ship on which to deactivate glow maps (ship must be in-mission)\r\n"
+		"\tDeactivates the glow maps for a ship or prop.  Takes 1 or more arguments...\r\n"
+		"\tAll: Name of ship or prop on which to deactivate glow maps (ship or prop must be in-mission)\r\n"
 	},
 
 	// Bobboau
 	{ OP_ACTIVATE_GLOW_MAPS, "activate-glow-maps\r\n"
-		"\tActivates the glow maps for a ship.  Takes 1 or more arguments...\r\n"
-		"\tAll: Name of ship on which to activate glow maps (ship must be in-mission)\r\n"
+		"\tActivates the glow maps for a ship or prop.  Takes 1 or more arguments...\r\n"
+		"\tAll: Name of ship or prop on which to activate glow maps (ship or prop must be in-mission)\r\n"
 	},
 
 	// Bobboau
