@@ -519,7 +519,7 @@ static bool fullscreen_on_display(os::Viewport* viewport, SDL_Window* window, SD
 	}
 
 	// The renderer cannot be resized mid-session, so a display without a mode of the window's size needs a restart
-	// Scaled size, not pixels: SDL lists display modes in scaled units
+	// Window size, not pixel size: SDL lists display modes in window units (pixels everywhere but macOS)
 	int width, height;
 	SDL_DisplayMode target;
 	if (!SDL_GetWindowSize(window, &width, &height) ||
@@ -3821,6 +3821,37 @@ void gr_init_imgui_font()
 
 static bool Imgui_frame_active = false;
 
+// ImGui lays out in render pixels and knows nothing of the desktop's scale, so at 200% it would be half the size of
+// everything else. Scaled by the display scale, and by how much the -window_res stretch shrinks the frame, it has the
+// size on screen a DPI-aware app would have.
+static void gr_imgui_apply_dpi_scale()
+{
+	static std::optional<ImGuiStyle> base_style;
+	static float applied_scale = 1.0f;
+
+	float scale = SDL_GetWindowDisplayScale(os::getSDLMainWindow());
+	// In VR, ImGui is shown in the HMD, not stretched to the window
+	if (Cmdline_window_res && !openxr_enabled() && Cmdline_window_res->first > 0) {
+		scale *= i2fl(gr_screen.max_w) / static_cast<float>(Cmdline_window_res->first);
+	}
+	if (!std::isfinite(scale) || scale <= 0.0f) {
+		scale = 1.0f;
+	}
+
+	if (!base_style) {
+		base_style = ImGui::GetStyle();
+	}
+	if (fl_equal(scale, applied_scale)) {
+		return;
+	}
+
+	ImGuiStyle& style = ImGui::GetStyle();
+	style = *base_style;
+	style.ScaleAllSizes(scale);
+	style.FontScaleDpi = scale;
+	applied_scale = scale;
+}
+
 void gr_imgui_begin_frame()
 {
 	if (Imgui_frame_active) {
@@ -3852,6 +3883,8 @@ void gr_imgui_begin_frame()
 	// mouse while ImGui has it. So ImGui draws its cursor itself then.
 	ImGuiIO& io = ImGui::GetIO();
 	io.MouseDrawCursor = openxr_enabled() && io.WantCaptureMouse;
+
+	gr_imgui_apply_dpi_scale();
 
 	ImGui::NewFrame();
 	Imgui_frame_active = true;
