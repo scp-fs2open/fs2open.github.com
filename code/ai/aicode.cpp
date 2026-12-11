@@ -6073,7 +6073,6 @@ SCP_unordered_map<int, float> ai_get_primary_weapon_values(object *objp, ship *s
 			continue;
 		}
 		wip = &Weapon_info[wip_i];
-
 		
 		sci = &wip->shockwave;
 		has_shockwave = (sci->inner_rad != 0.0f || sci->outer_rad != 0.0f);
@@ -16100,6 +16099,12 @@ void ai_process( object * obj, int ai_index, float frametime )
 	Last_ai_obj = OBJ_INDEX(obj);
 }
 
+enum PrimarySelectionSeedType {
+	FACTOR,
+	DELAY,
+	DELAY_ON_CHANGE,
+};
+
 /**
  * Initialize ::ai_info struct of object objnum.
  */
@@ -16176,6 +16181,10 @@ void init_ai_object(int objnum)
 
 	//Init stuff from AI class and AI profiles
 	init_aip_from_class_and_profile(aip, &Ai_classes[Ship_info[ship_type].ai_class], The_mission.ai_profile);
+
+	aip->primary_selection_random_factor.seed(hash_fnv1a(objp->signature ^ PrimarySelectionSeedType::FACTOR));
+	aip->primary_select_delay.seed(hash_fnv1a(objp->signature ^ PrimarySelectionSeedType::DELAY));
+	aip->primary_select_delay_on_change.seed(hash_fnv1a(objp->signature ^ PrimarySelectionSeedType::DELAY_ON_CHANGE));
 
 	aip->wp_list_index = -1;
 	aip->wp_index = INVALID_WAYPOINT_POSITION;
