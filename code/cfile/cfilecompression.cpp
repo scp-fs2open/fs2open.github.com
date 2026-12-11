@@ -153,8 +153,8 @@ void lz41_load_offsets(CFILE* cf)
 
 size_t lz41_stream_random_access(CFILE* cf, char* bytes_out, size_t offset, size_t length)
 {
-	LZ4_streamDecode_t lz4_stream_decode_body;
-	LZ4_streamDecode_t* lz4_stream_decode = &lz4_stream_decode_body;
+	LZ4_streamDecode_t lz4_stream_decode;
+	LZ4_setStreamDecode(&lz4_stream_decode, nullptr, 0);
 	/* The blocks (current_block to end_block) contain the data we want */
 	size_t current_block = offset / cf->compression_info.block_size;
 	size_t end_block = ((offset + length - 1) / cf->compression_info.block_size) + 1;
@@ -185,7 +185,7 @@ size_t lz41_stream_random_access(CFILE* cf, char* bytes_out, size_t offset, size
 			auto bytes_read = fread(cmp_buf, cmp_bytes, 1, cf->fp);
 			Assertion(bytes_read == 1, "Error reading from compressed file.");
 
-			cf->compression_info.last_decoded_block_bytes = LZ4_decompress_safe_continue(lz4_stream_decode, cmp_buf, cf->compression_info.decoder_buffer, cmp_bytes, cf->compression_info.block_size);
+			cf->compression_info.last_decoded_block_bytes = LZ4_decompress_safe_continue(&lz4_stream_decode, cmp_buf, cf->compression_info.decoder_buffer, cmp_bytes, cf->compression_info.block_size);
 			if (cf->compression_info.last_decoded_block_bytes <= 0)
 			{
 				free(cmp_buf);
