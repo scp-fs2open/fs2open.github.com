@@ -3831,16 +3831,17 @@ static void gr_imgui_apply_dpi_scale()
 	// In VR, ImGui is shown in the HMD, where neither the desktop's scale nor the window stretch applies
 	float scale = 1.0f;
 	if (!openxr_enabled()) {
-		scale = SDL_GetWindowDisplayScale(os::getSDLMainWindow());
-		if (Cmdline_window_res && Cmdline_window_res->first > 0) {
-			scale *= i2fl(gr_screen.max_w) / static_cast<float>(Cmdline_window_res->first);
-		}
+		float stretch_x = 1.0f;
+		float stretch_y = 1.0f;
+		gr_window_to_render_pos(stretch_x, stretch_y);
+		scale = SDL_GetWindowDisplayScale(os::getSDLMainWindow()) * stretch_x;
 	}
-	// Below 1 the text would be drawn smaller than before and then stretched, which blurs it
+	// Below 1 the text would be too small, and blurred when the frame is stretched to the window
 	if (!std::isfinite(scale) || scale < 1.0f) {
 		scale = 1.0f;
 	}
 
+	// A new ImGui context starts from its own unscaled style
 	if (styled_context != ImGui::GetCurrentContext()) {
 		styled_context = ImGui::GetCurrentContext();
 		base_style = ImGui::GetStyle();
@@ -3855,6 +3856,7 @@ static void gr_imgui_apply_dpi_scale()
 	style.ScaleAllSizes(scale);
 	style.FontScaleDpi = scale;
 	applied_scale = scale;
+	mprintf(("ImGui scale set to %.2f\n", scale));
 }
 
 void gr_imgui_begin_frame()
