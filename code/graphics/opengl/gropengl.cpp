@@ -331,10 +331,12 @@ void gr_opengl_print_screen(const char *filename)
     _mkdir(os_get_config_path("screenshots").c_str());
 
 	GL_state.PushFramebufferState();
-	GL_state.BindFrameBuffer(opengl_screen_readback_framebuffer(), GL_FRAMEBUFFER);
+	// The readback framebuffer is 0 also with -window_res when its present targets could not be created
+	const GLuint source_fbo = opengl_screen_readback_framebuffer();
+	GL_state.BindFrameBuffer(source_fbo, GL_FRAMEBUFFER);
 
 	//Reading from the front buffer here seems to no longer work correctly; that just reads back all zeros
-	glReadBuffer(Cmdline_window_res ? GL_COLOR_ATTACHMENT0 : GL_FRONT);
+	glReadBuffer(source_fbo != 0 ? GL_COLOR_ATTACHMENT0 : GL_FRONT);
 
 	// Clamp float values to [0,1] when reading from the GL_RGBA16F back framebuffer.
 	// The default GL_FIXED_ONLY only clamps fixed-point FBOs, leaving float FBO reads
@@ -735,10 +737,12 @@ int  gr_opengl_save_screen()
 	GLboolean save_state = GL_state.DepthTest(GL_FALSE);
 
 	GL_state.PushFramebufferState();
-	GL_state.BindFrameBuffer(opengl_screen_readback_framebuffer(), GL_FRAMEBUFFER);
+	// The readback framebuffer is 0 also with -window_res when its present targets could not be created
+	const GLuint source_fbo = opengl_screen_readback_framebuffer();
+	GL_state.BindFrameBuffer(source_fbo, GL_FRAMEBUFFER);
 
 	//Reading from the front buffer here seems to no longer work correctly; that just reads back all zeros
-	glReadBuffer(Cmdline_window_res ? GL_COLOR_ATTACHMENT0 : GL_FRONT);
+	glReadBuffer(source_fbo != 0 ? GL_COLOR_ATTACHMENT0 : GL_FRONT);
 
 	if ( Use_PBOs ) {
 		GLubyte *pixels = NULL;

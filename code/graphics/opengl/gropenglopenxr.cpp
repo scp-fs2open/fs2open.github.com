@@ -248,13 +248,15 @@ bool gr_opengl_openxr_flip() {
 		GR_DEBUG_SCOPE("XR Blit");
 
 		GL_state.PushFramebufferState();
-		GL_state.BindFrameBuffer(Cmdline_window_res ? Back_framebuffer : 0, GL_READ_FRAMEBUFFER);
+		// Back_framebuffer is 0 also with -window_res when its present targets could not be created
+		const GLuint source_fbo = Cmdline_window_res ? Back_framebuffer : 0;
+		GL_state.BindFrameBuffer(source_fbo, GL_READ_FRAMEBUFFER);
 		GL_state.BindFrameBuffer(xr_fbo, GL_DRAW_FRAMEBUFFER);
 
 		glFramebufferTexture(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, xr_swap_tex, 0);
 
 		glDrawBuffer(GL_COLOR_ATTACHMENT0);
-		glReadBuffer(Cmdline_window_res ? GL_COLOR_ATTACHMENT0 : GL_BACK);
+		glReadBuffer(source_fbo != 0 ? GL_COLOR_ATTACHMENT0 : GL_BACK);
 		glBlitFramebuffer(0, 0, opengl_screen_pixel_width(), opengl_screen_pixel_height(), 0, 0, opengl_screen_pixel_width(), opengl_screen_pixel_height(), GL_COLOR_BUFFER_BIT, GL_NEAREST);
 		glDrawBuffer(GL_NONE);
 
@@ -406,12 +408,14 @@ bool gr_opengl_openxr_flip() {
 			GR_DEBUG_SCOPE("XR Blit");
 
 			GL_state.PushFramebufferState();
-			GL_state.BindFrameBuffer(Cmdline_window_res ? Back_framebuffer : 0, GL_READ_FRAMEBUFFER);
+			// Back_framebuffer is 0 also with -window_res when its present targets could not be created
+			const GLuint source_fbo = Cmdline_window_res ? Back_framebuffer : 0;
+			GL_state.BindFrameBuffer(source_fbo, GL_READ_FRAMEBUFFER);
 			GL_state.BindFrameBuffer(xr_fbo, GL_DRAW_FRAMEBUFFER);
 
 			glFramebufferTexture(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, image.image, 0);
 			glDrawBuffer(GL_COLOR_ATTACHMENT0);
-			glReadBuffer(Cmdline_window_res ? GL_COLOR_ATTACHMENT0 : GL_BACK);
+			glReadBuffer(source_fbo != 0 ? GL_COLOR_ATTACHMENT0 : GL_BACK);
 			glBlitFramebuffer(0, 0, opengl_screen_pixel_width(), opengl_screen_pixel_height(), 0, 0, xr_swapchains[i]->width, xr_swapchains[i]->height, GL_COLOR_BUFFER_BIT, GL_LINEAR);
 			glFramebufferTexture(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, 0, 0);
 			glDrawBuffer(GL_NONE);

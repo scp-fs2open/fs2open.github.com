@@ -37,7 +37,9 @@ struct GraphicsSettings {
 	 *
 	 * Off by default so missions keep looking exactly as they do today unless a user opts in.
 	 * The AA is only visible in the viewport while this is on. The shadows, the contact hardening,
-	 * the texture filter, the anisotropy and the gamma apply also without post-processing.
+	 * the texture filter and the anisotropy apply also without post-processing. The gamma does not
+	 * depend on it either, but OpenGL applies the gamma only in the -window_res mode, which qtFRED
+	 * does not use. Thus the gamma has no visible effect on OpenGL.
 	 */
 	bool enablePostProcessing = false;
 

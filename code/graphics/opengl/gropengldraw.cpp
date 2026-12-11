@@ -889,8 +889,9 @@ void gr_opengl_resize_render_targets()
 		return;
 	}
 
-	// gr_setup_frame() binds Back_framebuffer after each flip, and qtFRED resizes after that, at the start of
-	// its frame. Thus bind the new Back_framebuffer again at the end, or the frame goes to the window.
+	// gr_setup_frame() binds Back_framebuffer after each flip, and a resize after that (for example from
+	// gr_use_viewport()) deletes it. Thus bind the new Back_framebuffer again at the end, or the frame goes to the
+	// window.
 	const bool back_was_bound = Cmdline_window_res && Back_framebuffer != 0 &&
 	                            GL_state.CurrentDrawFramebuffer() == Back_framebuffer;
 
@@ -1622,7 +1623,7 @@ int opengl_screen_pixel_height()
 
 GLuint opengl_screen_readback_framebuffer()
 {
-	if (!Cmdline_window_res) {
+	if (!Cmdline_window_res || Back_framebuffer == 0) {
 		return 0;
 	}
 	if (Readback_framebuffer == 0) {
