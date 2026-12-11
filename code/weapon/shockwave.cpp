@@ -691,14 +691,14 @@ void shockwave_level_close()
 	// unload default shockwave, and erase all others
 	auto it = Shockwave_info.begin();
 	if (it->bitmap_id >= 0)
-		bm_unload( it->bitmap_id );
+		bm_page_out( it->bitmap_id );
 	else if (it->model_id >= 0)
 		model_page_out_textures( it->model_id );
 	if (Default_2D_shockwave_index == 1) {
 		// 3D shockwaves and framebuffer shockwaves are both enabled and the default 2D shockwave is in the next slot of the vector
 		++it;
 		Assertion(it->bitmap_id >= 0, "Default 2D shockwave was loaded but is somehow missing its bitmap; get a coder!\n");
-		bm_unload(it->bitmap_id);
+		bm_page_out(it->bitmap_id);
 	}
 
 	for (++it; it != Shockwave_info.end(); ++it) {

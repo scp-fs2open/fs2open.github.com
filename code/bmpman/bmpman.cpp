@@ -82,6 +82,13 @@ SCP_vector<std::array<bitmap_slot, BM_BLOCK_SIZE>> bm_blocks;
 // --------------------------------------------------------------------------------------------------------------------
 // Definition of private variables at file scope (static).
 static bool bm_inited = false;
+
+// Some objects with static storage duration (e.g. model_texture_replace held by a global shared_ptr) release bitmaps
+// in their destructors.  If the program exits without bm_close(), bm_blocks may be destroyed before they are, so this
+// guard, which is destroyed before bm_blocks because it is defined after it, marks bmpman as uninitialized first.
+static struct bm_static_destruction_guard {
+	~bm_static_destruction_guard() { bm_inited = false; }
+} Bm_static_destruction_guard;
 static uint Bm_next_signature = 0x1234;
 static int Bm_low_mem = 0;
 
@@ -720,7 +727,8 @@ static void bm_free_pixel_data(bitmap_slot* bs)
 
 	// reset the load_count to at least 1, don't do this in SkipFree though
 	// since the real count ends up wrong
-	be->load_count = 1;
+	if (be->load_count < 1)
+		be->load_count = 1;
 
 SkipFree:
 
@@ -1391,14 +1399,13 @@ bool bm_load_and_parse_eff(const char *filename, int dir_type, int *nframes, int
 	SCP_vector<char> file_text_raw(raw_len, '\0');
 	SCP_vector<char> file_text(Unicode_text_mode ? raw_len : raw_len * 2, '\0');
 
-	// pause anything that may happen to be parsing right now
-	pause_parse();
-
 	try
 	{
-		// now start parsing the EFF
+		// pause any current parsing and start parsing the EFF; parsing unpauses when the guard goes out of scope
+		PauseParseGuard guard(file_text.data(), filename);
+
+		// read the EFF into our own buffers so we don't disturb anything that may happen to be parsing right now
 		read_file_text(filename, dir_type, file_text.data(), file_text_raw.data());
-		reset_parse(file_text.data());
 
 		required_string("$Type:");
 		stuff_string(ext, F_NAME, sizeof(ext));
@@ -1415,12 +1422,8 @@ bool bm_load_and_parse_eff(const char *filename, int dir_type, int *nframes, int
 	catch (const parse::ParseException& e)
 	{
 		mprintf(("BMPMAN: Unable to parse '%s'!  Error message = %s.\n", filename, e.what()));
-		unpause_parse();
 		return false;
 	}
-
-	// done with EFF so unpause parsing so whatever can continue
-	unpause_parse();
 
 	if (!stricmp(NOX("dds"), ext)) {
 		c_type = BM_TYPE_DDS;
@@ -2072,7 +2075,7 @@ bitmap * bm_lock(int handle, int bpp, uint flags, bool nodebug) {
 	if (bm_load_image_data(handle, bpp, flags, nodebug) == -1) {
 		// oops, this isn't good - reset and return NULL
 		bm_unlock( handle );
-		bm_unload( handle );
+		bm_page_out( handle );
 
 		return NULL;
 	}
@@ -2080,7 +2083,7 @@ bitmap * bm_lock(int handle, int bpp, uint flags, bool nodebug) {
 	if (!gr_bm_data(handle, bmp)) {
 		// graphics subsystem failed, reset and return NULL
 		bm_unlock( handle );
-		bm_unload( handle );
+		bm_page_out( handle );
 
 		return NULL;
 	}
@@ -2953,6 +2956,9 @@ void bm_print_bitmaps() {
 int bm_release(int handle, int clear_render_targets) {
 	Assert(handle >= 0);
 
+	if (!bm_inited)
+		return 0;
+
 	bitmap_entry *be;
 
 	be = bm_get_entry(handle);
@@ -3050,6 +3056,45 @@ int bm_release(int handle, int clear_render_targets) {
 	}
 
 	return 1;
+}
+
+int bm_add_ref(int handle) {
+	if (!bm_is_valid(handle))
+		return -1;
+
+	// render targets are not counted, because bm_release() will not release them anyway
+	if (bm_is_render_target(handle))
+		return handle;
+
+	// animations are counted on their first frame
+	int first_frame = bm_get_info(handle);
+	if (first_frame < 0)
+		return -1;
+
+	bm_get_entry(first_frame)->load_count++;
+
+	return first_frame;
+}
+
+int bm_release_ref(int handle) {
+	if (!bm_is_valid(handle))
+		return 0;
+
+	// animations are counted on their first frame
+	int first_frame = bm_get_info(handle);
+	if (first_frame < 0)
+		return 0;
+
+	// a locked bitmap can't be freed right now, but our reference can still be given up; the data is then freed by a
+	// later release (render targets are never counted, see bm_add_ref())
+	auto be = bm_get_entry(first_frame);
+	if (be->ref_count != 0 && !bm_is_render_target(first_frame)) {
+		if (be->load_count > 0)
+			be->load_count--;
+		return 0;
+	}
+
+	return bm_release(first_frame);
 }
 
 bool bm_release_rendertarget(int handle) {
@@ -3276,13 +3321,16 @@ bool bm_set_render_target(int handle, int face) {
 	return false;
 }
 
-int bm_unload(int handle, int clear_render_targets, bool nodebug) {
+int bm_unload(int handle, int clear_render_targets, bool nodebug, bool keep_reference) {
 	bitmap_entry *be;
 	bitmap *bmp;
 
 	if (handle == -1) {
 		return -1;
 	}
+
+	if (!bm_inited)
+		return -1;
 
 	be = bm_get_entry(handle);
 	bmp = &be->bm;
@@ -3307,12 +3355,21 @@ int bm_unload(int handle, int clear_render_targets, bool nodebug) {
 	// this gets set for each bm_load() call so we can make sure and not unload it
 	// from memory, even if we *can*, until it's really not needed anymore
 	if (!Bm_ignore_load_count) {
-		if (be->load_count > 0)
-			be->load_count--;
+		if (keep_reference) {
+			// someone else holds a reference and may be using the data
+			if (be->load_count > 1) {
+				if (!nodebug)
+					nprintf(("BmpMan", "Not paging out %s because it has a load count of %d\n", be->filename, be->load_count));
+				return 0;
+			}
+		} else {
+			if (be->load_count > 0)
+				be->load_count--;
 
-		if (be->load_count != 0 && !nodebug) {
-			nprintf(("BmpMan", "Tried to unload %s that has a load count of %d.. not unloading\n", be->filename, be->load_count + 1));
-			return 0;
+			if (be->load_count != 0 && !nodebug) {
+				nprintf(("BmpMan", "Tried to unload %s that has a load count of %d.. not unloading\n", be->filename, be->load_count + 1));
+				return 0;
+			}
 		}
 	}
 
@@ -3339,6 +3396,18 @@ int bm_unload(int handle, int clear_render_targets, bool nodebug) {
 	}
 
 	return 1;
+}
+
+int bm_page_out(int handle) {
+	if (!bm_is_valid(handle))
+		return 0;
+
+	// animations are counted on their first frame
+	int first_frame = bm_get_info(handle);
+	if (first_frame < 0)
+		return 0;
+
+	return (bm_unload(first_frame, 0, false, true) == 1) ? 1 : 0;
 }
 
 void bm_unload_all() {
