@@ -683,8 +683,11 @@ void emit_starburst(generic_data::lens_flare_instance_data& inst, const lens_sys
 
 // The brightness of the starburst that emit_starburst() makes, against the
 // calibrated default (the default $Starburst Brightness: through a lens at its
-// tabled $Intensity:), clamped to 0..1. A starburst of size 0 is not visible.
-float starburst_coverage(const lens_system& lens, const lens_settings& set)
+// tabled $Intensity:, from a source of intensity 1). source_intensity is the
+// intensity of the source, with its occlusion visibility. The product of the three
+// factors is clamped one time to 0..1, thus a strong starburst setting can
+// compensate for a dim sun. A starburst of size 0 is not visible.
+float starburst_coverage(const lens_system& lens, const lens_settings& set, float source_intensity)
 {
 	if (!set.starburst || set.starburst_scale <= 0.0f) {
 		return 0.0f;
@@ -692,7 +695,7 @@ float starburst_coverage(const lens_system& lens, const lens_settings& set)
 	const float tabled_intensity = (lens.intensity > 0.0f) ? lens.intensity : LENS_DEFAULT_INTENSITY;
 	const float brightness = MAX(set.starburst_brightness, 0.0f) / lens_settings().starburst_brightness;
 	const float intensity = MAX(set.intensity, 0.0f) / tabled_intensity;
-	return std::clamp(brightness * intensity, 0.0f, 1.0f);
+	return std::clamp(brightness * intensity * MAX(source_intensity, 0.0f), 0.0f, 1.0f);
 }
 
 // The anamorphic streak: screen-horizontal, so unlike the other two kinds it
@@ -1027,8 +1030,7 @@ void lens_flare_frame_update()
 		// sun. Thus the sprite comes back smoothly while a ship moves across the
 		// sun, and a dim sun hides the sprite only as far as its starburst shows.
 		if (src.kind == flare_source_kind::sun) {
-			Sun_starburst_coverage[src.index] =
-				starburst_coverage(lens, settings) * std::clamp(src.intensity, 0.0f, 1.0f);
+			Sun_starburst_coverage[src.index] = starburst_coverage(lens, settings, src.intensity);
 		}
 	}
 
