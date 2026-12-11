@@ -355,7 +355,11 @@ cortao_half3 cortao_resolveBentNormal(cortao_uint rayBits) {
 			
 			cortao_half3 rayDirection = cortao_rayDirection(i);
 			
-			bentNormal += rayDirection * ((rayBits & (1u << i)) == 0u ? cortao_half(1.0) : cortao_half(0.0));
+			// FSO change: the weight is 1.0 for an unoccluded ray and 0.0 for an occluded ray. The
+			// reference uses a ternary operator here, which the optimizer of some shaderc versions
+			// makes into a vec3 OpSelect with a scalar condition. SPIR-V permits that only from
+			// version 1.4 (VUID-VkShaderModuleCreateInfo-pCode-08737).
+			bentNormal += rayDirection * cortao_half(1u - ((rayBits >> i) & 1u));
 		}
 		return normalize(bentNormal); //Normalize the bent normal in the end.
 	#endif
