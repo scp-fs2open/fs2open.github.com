@@ -3821,32 +3821,37 @@ void gr_init_imgui_font()
 
 static bool Imgui_frame_active = false;
 
-// ImGui lays out in render pixels and knows nothing of the desktop's scale, so at 200% it would be half the size of
-// everything else. Scaled by the display scale, and by how much the -window_res stretch shrinks the frame, it has the
-// size on screen a DPI-aware app would have.
+// ImGui draws in render pixels and does not know the desktop's scale, so scale it to match the rest of the desktop
 static void gr_imgui_apply_dpi_scale()
 {
-	static std::optional<ImGuiStyle> base_style;
+	static ImGuiContext* styled_context = nullptr;
+	static ImGuiStyle base_style;
 	static float applied_scale = 1.0f;
 
-	float scale = SDL_GetWindowDisplayScale(os::getSDLMainWindow());
-	// In VR, ImGui is shown in the HMD, not stretched to the window
-	if (Cmdline_window_res && !openxr_enabled() && Cmdline_window_res->first > 0) {
-		scale *= i2fl(gr_screen.max_w) / static_cast<float>(Cmdline_window_res->first);
+	// In VR, ImGui is shown in the HMD, where neither the desktop's scale nor the window stretch applies
+	float scale = 1.0f;
+	if (!openxr_enabled()) {
+		scale = SDL_GetWindowDisplayScale(os::getSDLMainWindow());
+		if (Cmdline_window_res && Cmdline_window_res->first > 0) {
+			scale *= i2fl(gr_screen.max_w) / static_cast<float>(Cmdline_window_res->first);
+		}
 	}
-	if (!std::isfinite(scale) || scale <= 0.0f) {
+	// Below 1 the text would be drawn smaller than before and then stretched, which blurs it
+	if (!std::isfinite(scale) || scale < 1.0f) {
 		scale = 1.0f;
 	}
 
-	if (!base_style) {
+	if (styled_context != ImGui::GetCurrentContext()) {
+		styled_context = ImGui::GetCurrentContext();
 		base_style = ImGui::GetStyle();
+		applied_scale = 1.0f;
 	}
 	if (fl_equal(scale, applied_scale)) {
 		return;
 	}
 
 	ImGuiStyle& style = ImGui::GetStyle();
-	style = *base_style;
+	style = base_style;
 	style.ScaleAllSizes(scale);
 	style.FontScaleDpi = scale;
 	applied_scale = scale;
