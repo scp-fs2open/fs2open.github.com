@@ -2702,9 +2702,7 @@ static void parse_ship_values(ship_info* sip, const bool is_template, const bool
 			}
 
 			// add it if we aren't over the limit
-			if (sip->replacement_textures.size() < MAX_MODEL_TEXTURES)
-				sip->replacement_textures.push_back(tr);
-			else
+			if (!add_replacement_texture(sip->replacement_textures, tr))
 				mprintf(("Too many replacement textures specified for ship '%s'!\n", sip->name));
 		}
 	}

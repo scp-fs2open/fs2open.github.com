@@ -21915,6 +21915,18 @@ void ship_copy_damage(const ship_registry_entry *target, const ship_registry_ent
 	}
 }
 
+static void sexp_add_replacement_texture(p_object *p_objp, const texture_replace &replace)
+{
+	if (!add_replacement_texture(p_objp->replacement_textures, replace))
+	{
+		mprintf(("Too many replacement textures specified for ship '%s'!\n", p_objp->name));
+
+		// the check skips REPLACE_WITH_INVISIBLE
+		if (replace.new_texture_id >= 0)
+			bm_release_ref(replace.new_texture_id);
+	}
+}
+
 void sexp_replace_texture(int n, bool skybox)
 {
 	auto old_name = CTEXT(n);
@@ -21966,7 +21978,7 @@ void sexp_replace_texture(int n, bool skybox)
 				else
 					replace.new_texture_id = bm_load_either(new_name);
 
-				pobjp->replacement_textures.push_back(replace);
+				sexp_add_replacement_texture(pobjp, replace);
 			}
 			// If the ship is already in the mission
 			else
@@ -22007,7 +22019,7 @@ void sexp_replace_texture(int n, bool skybox)
 					else
 						replace.new_texture_id = bm_load_either(new_name);
 
-					p_objp->replacement_textures.push_back(replace);
+					sexp_add_replacement_texture(p_objp, replace);
 				}
 			}
 			break;

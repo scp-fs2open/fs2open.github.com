@@ -403,6 +403,10 @@ typedef struct texture_replace {
 	bool from_table;
 } texture_replace;
 
+// Adds a replacement texture, overwriting any existing entry for the same old texture, so that each texture is replaced
+// at most once.  Returns false if the list is full.
+bool add_replacement_texture(SCP_vector<texture_replace> &replacements, const texture_replace &tr);
+
 extern SCP_vector<texture_replace> Fred_texture_replacements;
 
 // which ships have had the "immobile" flag migrated to "don't-change-position" and "don't-change-orientation"
