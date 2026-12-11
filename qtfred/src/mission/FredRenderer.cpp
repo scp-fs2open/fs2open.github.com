@@ -1066,6 +1066,10 @@ void FredRenderer::render_frame(int cur_object_index,
 	std::optional<ScenePostProcessing> postProcessing;
 	if (view().Graphics.enablePostProcessing) {
 		postProcessing.emplace();
+	} else {
+		// gr_scene_texture_begin() builds the ray-tracing data of the frame. Without it, raytraced shadows on
+		// Vulkan would go missing or use old positions.
+		gr_prepare_frame_ray_tracing();
 	}
 
 	// Force max star detail so the editor always shows the full Num_stars count

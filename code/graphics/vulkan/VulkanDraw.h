@@ -719,6 +719,7 @@ void vulkan_clear_states();
 
 // Scene texture
 void vulkan_scene_texture_begin();
+void vulkan_prepare_frame_ray_tracing();
 void vulkan_scene_texture_end();
 void vulkan_copy_effect_texture();
 

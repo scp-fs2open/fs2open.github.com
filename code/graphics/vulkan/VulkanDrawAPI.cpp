@@ -209,6 +209,39 @@ void vulkan_clear_states()
 	drawManager->clearStates();
 }
 
+// Builds the ray-tracing TLAS for this frame if it is necessary and not built yet. A TLAS build must be outside a
+// render pass, so this ends the current pass. When sceneTargetFollows is true, the caller starts the scene pass
+// next. Otherwise this resumes the pass that the build interrupted.
+namespace {
+void vulkan_build_pending_frame_tlas(bool sceneTargetFollows)
+{
+	auto* renderer = getRendererInstance();
+	if (!vulkan_frame_tlas_pending() || renderer->isSceneRendering()) {
+		return;
+	}
+
+	renderer->endCurrentRenderPass();
+	vulkan_build_frame_tlas();
+
+	if (!sceneTargetFollows) {
+		auto* texMgr = getTextureManager();
+		const int rtHandle = (renderer->isRenderTargetActive() && texMgr) ? texMgr->getCurrentRenderTarget() : -1;
+		auto* rtSlot = rtHandle >= 0 ? texMgr->getTextureSlot(rtHandle) : nullptr;
+		if (rtSlot != nullptr) {
+			renderer->resumeRenderTargetPass(rtSlot);
+		} else {
+			renderer->resumeSwapChainPass();
+		}
+		vulkan_restore_scene_viewport();
+	}
+}
+} // namespace
+
+void vulkan_prepare_frame_ray_tracing()
+{
+	vulkan_build_pending_frame_tlas(false);
+}
+
 void vulkan_scene_texture_begin()
 {
 	GR_DEBUG_SCOPE("Begin scene texture");
@@ -224,25 +257,9 @@ void vulkan_scene_texture_begin()
 		renderer->isMainTargetCurrent();
 
 	// Build the ray-tracing TLAS for this frame here, one time, before the scene draws start.
-	// The camera and the objects are final at this point. A TLAS build must be outside a render
-	// pass. The scene pass starts below, so the build adds no pass break to that path.
-	if (vulkan_frame_tlas_pending() && !renderer->isSceneRendering()) {
-		renderer->endCurrentRenderPass();
-		vulkan_build_frame_tlas();
-
-		if (!useSceneTarget) {
-			// No scene pass follows, so resume the pass that the build interrupted.
-			auto* texMgr = getTextureManager();
-			const int rtHandle = (renderer->isRenderTargetActive() && texMgr) ? texMgr->getCurrentRenderTarget() : -1;
-			auto* rtSlot = rtHandle >= 0 ? texMgr->getTextureSlot(rtHandle) : nullptr;
-			if (rtSlot != nullptr) {
-				renderer->resumeRenderTargetPass(rtSlot);
-			} else {
-				renderer->resumeSwapChainPass();
-			}
-			vulkan_restore_scene_viewport();
-		}
-	}
+	// The camera and the objects are final at this point. The scene pass starts below, so the
+	// build adds no pass break to that path.
+	vulkan_build_pending_frame_tlas(useSceneTarget);
 
 	if (useSceneTarget) {
 		renderer->beginSceneRendering();

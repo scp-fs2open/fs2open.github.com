@@ -958,6 +958,10 @@ typedef struct screen {
 
 	std::function<void()> gf_scene_texture_begin;
 	std::function<void()> gf_scene_texture_end;
+	// Prepares the ray-tracing data of this frame (the TLAS) for a frame that draws the scene without a
+	// gr_scene_texture_begin()/end() scope. gr_scene_texture_begin() does this itself. Call it after the camera
+	// and the objects are final, before the scene draws. A backend without ray tracing does nothing.
+	std::function<void()> gf_prepare_frame_ray_tracing;
 	std::function<void()> gf_copy_effect_texture;
 
 	// The viewport is now gr_screen.max_w x max_h; bring whatever the backend sized to the old one
@@ -1449,6 +1453,7 @@ inline void gr_flush_mapped_buffer(gr_buffer_handle handle, size_t offset, size_
 
 #define gr_scene_texture_begin GR_CALL(gr_screen.gf_scene_texture_begin)
 #define gr_scene_texture_end GR_CALL(gr_screen.gf_scene_texture_end)
+#define gr_prepare_frame_ray_tracing GR_CALL(gr_screen.gf_prepare_frame_ray_tracing)
 #define gr_copy_effect_texture GR_CALL(gr_screen.gf_copy_effect_texture)
 
 #define gr_post_process_set_effect GR_CALL(gr_screen.gf_post_process_set_effect)
