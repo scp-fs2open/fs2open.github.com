@@ -17058,17 +17058,20 @@ void sexp_lens_next_pct(int& n, float& dest, float min_val, float max_val)
 }
 
 // Same, for a plain integer argument.
-void sexp_lens_next_int(int& n, int& dest, int min_val, int max_val)
+// Returns true when the argument is present and is a number, thus when dest has a new value.
+bool sexp_lens_next_int(int& n, int& dest, int min_val, int max_val)
 {
 	if (n < 0)
-		return;
+		return false;
 
 	bool is_nan, is_nan_forever;
 	int val = eval_num(n, is_nan, is_nan_forever);
-	if (!is_nan && !is_nan_forever)
+	const bool has_value = !is_nan && !is_nan_forever;
+	if (has_value)
 		dest = std::clamp(val, min_val, max_val);
 
 	n = CDR(n);
+	return has_value;
 }
 
 void sexp_lens_next_degrees(int& n, float& dest)
@@ -17170,12 +17173,11 @@ void sexp_set_lens_flare_strength(int node)
 			sexp_lens_next_factor_pct(n, factors.ghost_brightness);
 			sexp_lens_next_factor_pct(n, factors.starburst_brightness);
 			sexp_lens_next_factor_pct(n, factors.starburst_scale);
-			// Write the override only when the fifth argument is present. Otherwise
-			// the ghost count of the current lens stays after a lens change.
-			if (n >= 0) {
-				sexp_lens_next_int(n, set.max_ghosts, 0, graphics::MAX_LENS_FLARE_GHOSTS);
+			// Write the override only when the fifth argument is present and is a
+			// number. Otherwise the ghost count of the current lens stays after a
+			// lens change.
+			if (sexp_lens_next_int(n, set.max_ghosts, 0, graphics::MAX_LENS_FLARE_GHOSTS))
 				overrides.max_ghosts = set.max_ghosts;
-			}
 		});
 }
 
