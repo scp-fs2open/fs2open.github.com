@@ -3,11 +3,13 @@
 #include "graphics/2d.h"
 #include "graphics/shadows.h"
 #include "cmdline/cmdline.h"
+#include "hud/hud.h"
 #include "localization/localize.h"
 #include "mod_table/mod_table.h"
 #include "parse/parselo.h"
 #include "math/floating.h"
 #include "osapi/osregistry.h"
+#include "utils/finally.h"
 
 #include "util/FSTestFixture.h"
 
@@ -100,143 +102,6 @@ TEST_F(OptionsManagerOverride, LaterOverrideReplacesEarlierOne)
 	ASSERT_EQ(*reason, "-second_flag");
 }
 
-// A script can persist one option while another still has an edit pending, so a listener that reads another
-// option has to see only what was persisted.
-TEST_F(OptionsManagerOverride, CommittedValueIgnoresPendingEdit)
-{
-	auto* mgr = OptionsManager::instance();
-
-	mgr->setConfigValue("Test.Committed.Pending", std::unique_ptr<json_t>(json_integer(7)));
-
-	auto pending = mgr->getValueFromConfig("Test.Committed.Pending");
-	ASSERT_TRUE(pending.has_value());
-	ASSERT_EQ(json_integer_value(pending->get()), 7);
-
-	ASSERT_FALSE(mgr->getValueFromConfig("Test.Committed.Pending", PendingEdits::Ignore).has_value());
-}
-
-TEST_F(OptionsManagerOverride, CommittedValueStillHonorsOverride)
-{
-	auto* mgr = OptionsManager::instance();
-
-	mgr->setOverride("Test.Committed.Override", "42", "-test_flag");
-
-	auto result = mgr->getValueFromConfig("Test.Committed.Override", PendingEdits::Ignore);
-	ASSERT_TRUE(result.has_value());
-	ASSERT_EQ(json_integer_value(result->get()), 42);
-}
-
-TEST_F(OptionsManagerOverride, WindowModeCommittedValueIgnoresPendingEdit)
-{
-	auto* opt = OptionsManager::instance()->getOptionByKey("Graphics.WindowMode");
-	ASSERT_NE(opt, nullptr);
-	auto* typedOpt = static_cast<const Option<os::ViewportState>*>(opt);
-
-	class WindowStateGuard {
-	  public:
-		WindowStateGuard() : _original(Gr_configured_window_state) {}
-		~WindowStateGuard() { Gr_configured_window_state = _original; }
-
-	  private:
-		os::ViewportState _original;
-	};
-	WindowStateGuard guard;
-
-	// No override and no persisted ini value, so the committed value is the default
-	Gr_configured_window_state = os::ViewportState::Fullscreen;
-	OptionsManager::instance()->setConfigValue("Graphics.WindowMode",
-		std::unique_ptr<json_t>(json_integer(static_cast<int>(os::ViewportState::Windowed))));
-
-	ASSERT_EQ(typedOpt->getValue(), os::ViewportState::Windowed);
-	ASSERT_EQ(typedOpt->getCommittedValue(), os::ViewportState::Fullscreen);
-}
-
-// The display and window mode listeners read each other's committed value, which needs a real settings profile to
-// write to and read back from. FSTestFixture runs in portable mode, so the file is test_data/data/options_settings.ini.
-class OptionsManagerPersist : public test::FSTestFixture {
-  public:
-	OptionsManagerPersist() : test::FSTestFixture(INIT_CFILE) { pushModDir("options"); }
-
-  protected:
-	void SetUp() override
-	{
-		_save_found = Ingame_options_save_found;
-		test::FSTestFixture::SetUp();
-
-		// On a fresh checkout the first init found no settings file and loaded no profile; it created the file, so
-		// load again from it
-		Ingame_options_save_found = true;
-		os_deinit_registry_stuff();
-		os_init_registry_stuff(nullptr, "Test");
-
-		_first = makeOption("Test.Persist.First", &_second_seen_by_first, "Test.Persist.Second");
-		_second = makeOption("Test.Persist.Second", &_first_seen_by_second, "Test.Persist.First");
-
-		// Start from known committed values; the file keeps whatever an earlier run wrote
-		OptionsManager::instance()->discardChanges();
-		setBoth(1);
-		ASSERT_TRUE(OptionsManager::instance()->persistChanges().empty());
-		ASSERT_EQ(_first->getCommittedValue(), 1);
-		ASSERT_EQ(_second->getCommittedValue(), 1);
-		_first_seen_by_second = 0;
-		_second_seen_by_first = 0;
-	}
-	void TearDown() override
-	{
-		OptionsManager::instance()->discardChanges();
-		OptionsManager::instance()->removeOption(_first);
-		OptionsManager::instance()->removeOption(_second);
-		Ingame_options_save_found = _save_found;
-
-		test::FSTestFixture::TearDown();
-	}
-
-	static std::shared_ptr<const Option<int>> makeOption(const char* key, int* seen, const char* other_key)
-	{
-		return OptionBuilder<int>(key, SCP_string(key), SCP_string(key))
-			.default_val(0)
-			.change_listener([seen, other_key](const int&, bool) {
-				auto* other = static_cast<const Option<int>*>(OptionsManager::instance()->getOptionByKey(other_key));
-				*seen = other->getCommittedValue();
-				return true;
-			})
-			.finish();
-	}
-	static void setBoth(int value)
-	{
-		OptionsManager::instance()->setConfigValue("Test.Persist.First", std::unique_ptr<json_t>(json_integer(value)));
-		OptionsManager::instance()->setConfigValue("Test.Persist.Second", std::unique_ptr<json_t>(json_integer(value)));
-	}
-
-	std::shared_ptr<const Option<int>> _first;
-	std::shared_ptr<const Option<int>> _second;
-	int _first_seen_by_second = 0;
-	int _second_seen_by_first = 0;
-	bool _save_found = true;
-};
-
-// One Apply of several options: persistChanges() writes every value before it notifies any listener, so either
-// listener, whichever runs first, sees the other option's new value
-TEST_F(OptionsManagerPersist, PersistChangesShowsEveryNewValueToEveryListener)
-{
-	setBoth(2);
-	ASSERT_TRUE(OptionsManager::instance()->persistChanges().empty());
-
-	ASSERT_EQ(_first_seen_by_second, 2);
-	ASSERT_EQ(_second_seen_by_first, 2);
-}
-
-// A script can persist one option alone; another option's edit stays pending and its committed value stays old
-TEST_F(OptionsManagerPersist, PersistOneOptionKeepsTheOtherCommittedValueOld)
-{
-	setBoth(2);
-	ASSERT_TRUE(OptionsManager::instance()->persistOptionChanges(_second.get()));
-
-	ASSERT_EQ(_first_seen_by_second, 1);
-	ASSERT_EQ(_first->getValue(), 2);
-	ASSERT_EQ(_first->getCommittedValue(), 1);
-}
-
 // The tests above exercise getValueFromConfig() directly with synthetic keys and integer payloads. The
 // tests below instead go through real, statically-registered Option<T> instances (confirmed live by the
 // probe test above), each with the same JSON value cmdline.cpp builds for that option, so a malformed value
@@ -247,10 +112,55 @@ TEST_F(OptionsManagerPersist, PersistOneOptionKeepsTheOtherCommittedValueOld)
 // type) rather than getCurrentValueDescription(), because several options' display functions call XSTR() for
 // localized display strings (e.g. "On"/"Off", the shadow quality tiers). XSTR() hits an Int3() unless
 // lcl_xstr_init() ran first, and the OptionsManagerOverride fixture never runs it. Only FSTestFixture does,
-// and Xstr_inited stays set for the rest of the process afterwards, so under --gtest_shuffle a display call
-// from this fixture crashes or passes purely by test order. getValue() only exercises the deserializer, which
-// is exactly the contract these tests are checking anyway. The one test that must go through a display
-// function uses the OptionsManagerOverrideLocalized fixture below instead.
+// and its teardown resets Xstr_inited, so a display call from this fixture would hit the Int3() regardless
+// of test order. getValue() only exercises the deserializer, which is exactly the contract these tests are
+// checking anyway. The one test that must go through a display function uses the
+// OptionsManagerOverrideLocalized fixture below instead.
+
+// The display and window mode apply in a hook after the persist; what it could not apply must reach the restart prompt
+// like an option whose listener returned false. Nothing is pending, so the test writes no settings.
+TEST_F(OptionsManagerOverride, PostPersistHookReportsWhatItCouldNotApply)
+{
+	auto* mgr = OptionsManager::instance();
+	auto* opt = mgr->getOptionByKey("Graphics.VSync");
+	ASSERT_NE(opt, nullptr);
+
+	const OptionBase* unapplied_by_hook = opt;
+	int calls = 0;
+	const int hook = mgr->addPostPersistHook([&](const SCP_vector<const OptionBase*>& changed) {
+		++calls;
+		EXPECT_TRUE(changed.empty());
+		SCP_vector<const OptionBase*> unapplied;
+		if (unapplied_by_hook != nullptr) {
+			unapplied.push_back(unapplied_by_hook);
+		}
+		return unapplied;
+	});
+	auto remove_hook = util::finally([mgr, hook]() { mgr->removePostPersistHook(hook); });
+
+	mgr->discardChanges();
+	const auto unchanged = mgr->persistChanges();
+	ASSERT_EQ(unchanged.size(), 1u);
+	EXPECT_EQ(unchanged[0], opt);
+
+	unapplied_by_hook = nullptr;
+	EXPECT_TRUE(mgr->persistChanges().empty());
+	EXPECT_EQ(calls, 2);
+}
+
+TEST_F(OptionsManagerOverride, RemovedPostPersistHookNoLongerRuns)
+{
+	auto* mgr = OptionsManager::instance();
+	auto* opt = mgr->getOptionByKey("Graphics.VSync");
+	ASSERT_NE(opt, nullptr);
+
+	const int hook = mgr->addPostPersistHook(
+		[opt](const SCP_vector<const OptionBase*>&) { return SCP_vector<const OptionBase*>{opt}; });
+	mgr->removePostPersistHook(hook);
+
+	mgr->discardChanges();
+	EXPECT_TRUE(mgr->persistChanges().empty());
+}
 
 TEST_F(OptionsManagerOverride, BoolOverrideRoundTrips)
 {
@@ -412,6 +322,84 @@ TEST_F(OptionsManagerOverrideLocalized, MsaaOverrideAcceptsEverySampleCountTheFl
 	}
 }
 
+// Persisting writes the settings file, so this needs FSTestFixture's portable profile
+// (test_data/data/options_settings.ini, ignored by git); the value written is the same on every run.
+class OptionsManagerPersistHook : public test::FSTestFixture {
+  public:
+	OptionsManagerPersistHook() : test::FSTestFixture(INIT_CFILE) { pushModDir("options"); }
+
+  protected:
+	void SetUp() override
+	{
+		test::FSTestFixture::SetUp();
+
+		// Once any os_init finds no settings file the flag stays false with no profile, so each persist would leak one
+		_save_found = Ingame_options_save_found;
+		os_deinit_registry_stuff();
+		Ingame_options_save_found = true;
+		os_init_registry_stuff(nullptr, "Test");
+
+		_option =
+			OptionBuilder<int>("Test.Hook.Changed", SCP_string("Test.Hook.Changed"), SCP_string("Test.Hook.Changed"))
+				.default_val(0)
+				.change_listener([](const int&, bool) { return true; })
+				.finish();
+	}
+	void TearDown() override
+	{
+		OptionsManager::instance()->discardChanges();
+		OptionsManager::instance()->removeOption(_option);
+		Ingame_options_save_found = _save_found;
+
+		test::FSTestFixture::TearDown();
+	}
+
+	std::shared_ptr<const Option<int>> _option;
+	bool _save_found = true;
+};
+
+TEST_F(OptionsManagerPersistHook, HookReceivesTheOptionsThisPersistNotified)
+{
+	auto* mgr = OptionsManager::instance();
+	SCP_vector<const OptionBase*> received;
+	const int hook = mgr->addPostPersistHook([&received](const SCP_vector<const OptionBase*>& changed) {
+		received = changed;
+		return SCP_vector<const OptionBase*>();
+	});
+	auto remove_hook = util::finally([mgr, hook]() { mgr->removePostPersistHook(hook); });
+
+	mgr->setConfigValue("Test.Hook.Changed", std::unique_ptr<json_t>(json_integer(1)));
+	EXPECT_TRUE(mgr->persistChanges().empty());
+	ASSERT_EQ(received.size(), 1u);
+	EXPECT_EQ(received[0], _option.get());
+
+	received.clear();
+	mgr->setConfigValue("Test.Hook.Changed", std::unique_ptr<json_t>(json_integer(1)));
+	EXPECT_TRUE(mgr->persistOptionChanges(_option.get()));
+	ASSERT_EQ(received.size(), 1u);
+	EXPECT_EQ(received[0], _option.get());
+}
+
+// persistOptionChanges() returns one bool for its own option, so another option a hook reports only reaches the log
+TEST_F(OptionsManagerPersistHook, PersistOneOptionReportsOnlyThatOption)
+{
+	auto* mgr = OptionsManager::instance();
+	auto* other = mgr->getOptionByKey("Graphics.VSync");
+	ASSERT_NE(other, nullptr);
+
+	const OptionBase* reported = _option.get();
+	const int hook = mgr->addPostPersistHook(
+		[&reported](const SCP_vector<const OptionBase*>&) { return SCP_vector<const OptionBase*>{reported}; });
+	auto remove_hook = util::finally([mgr, hook]() { mgr->removePostPersistHook(hook); });
+
+	mgr->setConfigValue("Test.Hook.Changed", std::unique_ptr<json_t>(json_integer(1)));
+	EXPECT_FALSE(mgr->persistOptionChanges(_option.get()));
+
+	reported = other;
+	mgr->setConfigValue("Test.Hook.Changed", std::unique_ptr<json_t>(json_integer(1)));
+	EXPECT_TRUE(mgr->persistOptionChanges(_option.get()));
+}
+
 // Graphics.RenderAPI only exists in builds compiled with Vulkan support (code/graphics/2d.cpp gates the whole
 // option definition on #ifdef WITH_VULKAN) -- in an OpenGL-only build there's nothing to choose between, so
 // gr_get_configured_render_api() just returns GraphicsAPI::Default and no option is registered at all.
@@ -561,9 +549,8 @@ class TextureFilterSetting : public OptionsManagerOverride {
 	static void parseDefault(const char* value)
 	{
 		SCP_string text = SCP_string(value) + "\n";
-		reset_parse(text.data());
+		PauseParseGuard guard(text.data(), "TextureFilter default");
 		OptionsManager::instance()->getOptionByKey("Graphics.TextureFilter")->parseDefaultSetting();
-		reset_parse(nullptr);
 	}
 	void SetUp() override { _saved_ingame = Using_in_game_options; }
 	void TearDown() override
@@ -662,4 +649,123 @@ TEST_F(OptionsManagerOverride, LanguageObjectOverrideRoundTrips)
 		"-lang");
 
 	ASSERT_EQ(typedOpt->getValue(), expected_idx);
+}
+
+// Restores the HUD globals these options write, so a failing assertion can't leak a value into later tests.
+class HudOptionGlobalsGuard {
+  public:
+	HudOptionGlobalsGuard()
+		: _orb(Cmdline_orb_radar), _scan(Cmdline_dualscanlines), _rearm(Cmdline_rearm_timer),
+		  _ballistic(Cmdline_ballistic_gauge), _targetInfo(Extra_target_info)
+	{
+	}
+	~HudOptionGlobalsGuard()
+	{
+		Cmdline_orb_radar = _orb;
+		Cmdline_dualscanlines = _scan;
+		Cmdline_rearm_timer = _rearm;
+		Cmdline_ballistic_gauge = _ballistic;
+		Extra_target_info = _targetInfo;
+	}
+
+  private:
+	int _orb;
+	int _scan;
+	int _rearm;
+	int _ballistic;
+	bool _targetInfo;
+};
+
+// cmdline.cpp overrides these keys by name; a typo there would leave an override no option ever reads.
+TEST_F(OptionsManagerOverride, HudFlagOptionsAreRegistered)
+{
+	for (const char* key :
+		{"HUD.OrbRadar", "HUD.DualScanLines", "HUD.RearmTimer", "HUD.TargetInfo", "HUD.BallisticGauge"}) {
+		ASSERT_NE(OptionsManager::instance()->getOptionByKey(key), nullptr) << key;
+	}
+}
+
+// These three are read once when the HUD is built, so a change after startup must ask for a restart.
+TEST_F(OptionsManagerOverride, HudStartupOptionsApplyOnlyOnInitialLoad)
+{
+	HudOptionGlobalsGuard guard;
+	Cmdline_orb_radar = 0;
+	Cmdline_dualscanlines = 0;
+	Cmdline_rearm_timer = 0;
+
+	for (const char* key : {"HUD.OrbRadar", "HUD.DualScanLines", "HUD.RearmTimer"}) {
+		auto* opt = OptionsManager::instance()->getOptionByKey(key);
+		ASSERT_NE(opt, nullptr) << key;
+		OptionsManager::instance()->setOverride(key, std::unique_ptr<json_t>(json_true()), "-test_flag");
+		opt->loadInitial();
+		ASSERT_FALSE(opt->valueChanged(json_false())) << key;
+		ASSERT_TRUE(opt->getIsOnce()) << key;
+	}
+
+	ASSERT_EQ(Cmdline_orb_radar, 1);
+	ASSERT_EQ(Cmdline_dualscanlines, 1);
+	ASSERT_EQ(Cmdline_rearm_timer, 1);
+}
+
+TEST_F(OptionsManagerOverride, TargetInfoOptionAppliesLive)
+{
+	HudOptionGlobalsGuard guard;
+	auto* opt = OptionsManager::instance()->getOptionByKey("HUD.TargetInfo");
+	ASSERT_NE(opt, nullptr);
+
+	Extra_target_info = false;
+	ASSERT_TRUE(opt->valueChanged(json_true()));
+	ASSERT_TRUE(Extra_target_info);
+	ASSERT_TRUE(opt->valueChanged(json_false()));
+	ASSERT_FALSE(Extra_target_info);
+}
+
+TEST_F(OptionsManagerOverride, BallisticGaugeOptionAppliesLive)
+{
+	HudOptionGlobalsGuard guard;
+	auto* opt = OptionsManager::instance()->getOptionByKey("HUD.BallisticGauge");
+	ASSERT_NE(opt, nullptr);
+
+	Cmdline_ballistic_gauge = 0;
+	ASSERT_TRUE(opt->valueChanged(json_true()));
+	ASSERT_EQ(Cmdline_ballistic_gauge, 1);
+	ASSERT_TRUE(opt->valueChanged(json_false()));
+	ASSERT_EQ(Cmdline_ballistic_gauge, 0);
+}
+
+// The options UI words the tooltip by source, so a mod's override must not read as a command line flag
+TEST_F(OptionsManagerOverride, OverrideRemembersItsSource)
+{
+	auto* mgr = OptionsManager::instance();
+	mgr->setOverride("Test.OverrideSource.Flag", std::unique_ptr<json_t>(json_true()), "-test_flag");
+	mgr->setOverride("Test.OverrideSource.Mod",
+		std::unique_ptr<json_t>(json_true()),
+		"an active mod",
+		OverrideSource::Mod);
+
+	ASSERT_EQ(mgr->getOverrideSource("Test.OverrideSource.Flag"), OverrideSource::CommandLine);
+	ASSERT_EQ(mgr->getOverrideSource("Test.OverrideSource.Mod"), OverrideSource::Mod);
+	ASSERT_FALSE(mgr->getOverrideSource("Test.OverrideSource.Missing").has_value());
+}
+
+// Flags are read before the HUD tables, so a mod's override replaces a flag's and must carry the mod's source
+TEST_F(OptionsManagerOverride, ModOverrideReplacesFlagOverride)
+{
+	auto* mgr = OptionsManager::instance();
+	mgr->setOverride("Test.OverrideSource.Replaced", std::unique_ptr<json_t>(json_true()), "-test_flag");
+	mgr->setOverride("Test.OverrideSource.Replaced",
+		std::unique_ptr<json_t>(json_false()),
+		"an active mod",
+		OverrideSource::Mod);
+
+	ASSERT_EQ(mgr->getOverrideSource("Test.OverrideSource.Replaced"), OverrideSource::Mod);
+	ASSERT_EQ(mgr->getOverrideReason("Test.OverrideSource.Replaced"), SCP_string("an active mod"));
+}
+
+TEST_F(OptionsManagerOverride, StringOverrideKeepsItsSource)
+{
+	auto* mgr = OptionsManager::instance();
+	mgr->setOverride("Test.OverrideSource.String", "true", "an active mod", OverrideSource::Mod);
+
+	ASSERT_EQ(mgr->getOverrideSource("Test.OverrideSource.String"), OverrideSource::Mod);
 }

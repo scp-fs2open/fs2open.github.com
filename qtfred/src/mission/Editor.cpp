@@ -758,17 +758,7 @@ int Editor::create_ship(matrix* orient, vec3d* pos, int ship_type) {
 	}
 
 	Ai_info[shipp->ai_index].kamikaze_damage = (int) std::min(1000.0f, 200.0f + (temp_max_hull_strength / 4.0f));
-	auto replacements = sip->replacement_textures;
-	for (auto& tr : replacements) {
-		if (!stricmp(tr.new_texture, "invisible")) {
-			// invisible is a special case
-			tr.new_texture_id = REPLACE_WITH_INVISIBLE;
-		} else {
-			// try to load texture or anim as normal
-			tr.new_texture_id = bm_load_either(tr.new_texture);
-		}
-	}
-	shipp->apply_replacement_textures(replacements);
+	shipp->load_and_apply_replacement_textures(sip->replacement_textures);
 	missionChanged();
 
 	return obj;
@@ -1376,10 +1366,11 @@ int Editor::delete_ship_from_wing(int ship) {
 			}
 
 			Assert(i != -1);  // Error, object should be in wing.
+			// the last ship moves into the vacated slot below
 			if (Wings[wing].special_ship == i) {
 				Wings[wing].special_ship = 0;
-			} else if (Wings[wing].special_ship > i) {
-				Wings[wing].special_ship--;
+			} else if (Wings[wing].special_ship == end) {
+				Wings[wing].special_ship = i;
 			}
 
 			if (i != end) {
@@ -1417,7 +1408,7 @@ int Editor::invalidate_references(const char* name, sexp_ref_type type) {
 
 	sprintf(new_name, "<%s>", name);
 	update_sexp_references(name, new_name);
-	ai_update_goal_references(type, name, new_name);
+	::ai_remove_goal_references(type, name);
 	update_texture_replacements(name, new_name);
 	i = find_item_with_string(Reinforcements, &reinforcements::name, name);
 	if (i >= 0)
@@ -1426,19 +1417,7 @@ int Editor::invalidate_references(const char* name, sexp_ref_type type) {
 	return 0;
 }
 void Editor::ai_update_goal_references(sexp_ref_type type, const char* old_name, const char* new_name) {
-	int i;
-
-	for (i = 0; i < MAX_AI_INFO; i++) {  // loop through all Ai_info entries
-		if (Ai_info[i].shipnum != -1) {  // skip if unused
-			::ai_update_goal_references(Ai_info[i].goals, type, old_name, new_name);
-		}
-	}
-
-	for (i = 0; i < MAX_WINGS; i++) {
-		if (Wings[i].wave_count) {
-			::ai_update_goal_references(Wings[i].ai_goals, type, old_name, new_name);
-		}
-	}
+	::ai_update_goal_references(type, old_name, new_name);
 }
 void Editor::update_texture_replacements(const char* old_name, const char* new_name) {
 	for (SCP_vector<texture_replace>::iterator ii = Fred_texture_replacements.begin();

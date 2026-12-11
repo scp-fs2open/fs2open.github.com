@@ -11,6 +11,7 @@
 #include <utility>
 #include <variant>
 #include <optional>
+#include <type_traits>
 
 namespace options {
 
@@ -81,7 +82,7 @@ class OptionBase {
 
 	flagset<OptionFlags> _flags;
 
-	std::optional<std::unique_ptr<json_t>> getConfigValue(PendingEdits pending = PendingEdits::Include) const;
+	std::optional<std::unique_ptr<json_t>> getConfigValue() const;
 
 	OptionBase(SCP_string config_key, SCP_string title, SCP_string description);
 
@@ -216,21 +217,6 @@ class Option : public OptionBase {
 		return el;
 	}
 
-	T readValue(PendingEdits pending) const
-	{
-		try {
-			std::optional<std::unique_ptr<json_t>> config_value = getConfigValue(pending);
-			//missing keys are signalled via the optional
-			if (!config_value.has_value()) {
-				return _defaultValueFunc();
-			}
-			return _deserializer(config_value->get());
-		} catch (const std::exception&) {
-			// deserializers are allowed to throw on error
-			return _defaultValueFunc();
-		}
-	}
-
   public:
 	Option(const SCP_string& config_key, const SCP_string& title, const SCP_string& description)
 	    : OptionBase(config_key, title, description)
@@ -291,11 +277,17 @@ class Option : public OptionBase {
 	}
 	T getValue() const
 	{
-		return readValue(PendingEdits::Include);
-	}
-	T getCommittedValue() const
-	{
-		return readValue(PendingEdits::Ignore);
+		try {
+			std::optional<std::unique_ptr<json_t>> config_value = getConfigValue();
+			//missing keys are signalled via the optional
+			if (!config_value.has_value()) {
+				return _defaultValueFunc();
+			}
+			return _deserializer(config_value->get());
+		} catch (const std::exception&) {
+			// deserializers are allowed to throw on error
+			return _defaultValueFunc();
+		}
 	}
 	ValueDescription getCurrentValueDescription() const override
 	{
@@ -578,6 +570,20 @@ class OptionBuilder {
 		return change_listener([dest](const T& val, bool initial) {
 			if (initial) {
 				*dest = val;
+			}
+			return initial;
+		});
+	}
+	//As above, for a bool option whose variable is an integer
+	template <typename U>
+	OptionBuilder& bind_to_once(U* dest)
+	{
+		static_assert(std::is_same_v<T, bool> && std::is_integral_v<U>,
+			"only a bool option can bind to an integer variable");
+		_instance.setIsOnce(true);
+		return change_listener([dest](const T& val, bool initial) {
+			if (initial) {
+				*dest = static_cast<U>(val);
 			}
 			return initial;
 		});

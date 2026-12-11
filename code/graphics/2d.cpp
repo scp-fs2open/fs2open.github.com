@@ -29,11 +29,14 @@
 #include "graphics/openxr.h"
 #include "graphics/paths/PathRenderer.h"
 #include "graphics/post_processing.h"
+#include "graphics/software/FontManager.h"
+#include "graphics/software/NVGFont.h"
 #include "graphics/util/GPUMemoryHeap.h"
 #include "graphics/util/UniformBuffer.h"
 #include "graphics/util/UniformBufferManager.h"
 #include "graphics/shadows.h"
 #include "io/mouse.h"
+#include "mod_table/mod_table.h"
 #include "model/modelrender.h"
 #include "libs/jansson.h"
 #include "options/Option.h"
@@ -62,7 +65,9 @@
 
 #include <algorithm>
 #include <climits>
-
+#include <cmath>
+#include <cstring>
+#include <limits>
 
 #define GR_CAPABILITY_ENTRY(capability) gr_capability_def{ gr_capability::CAPABILITY_##capability, #capability }
 
@@ -448,7 +453,7 @@ static SDL_DisplayID videodisplay_deserializer(const json_t* value)
 	auto displays = SDL_GetDisplays(&count);
 
 	if (displays) {
-		if (index < count) {
+		if (index >= 0 && index < count) {
 			display_id = displays[index];
 		}
 
@@ -502,13 +507,15 @@ static SCP_string videodisplay_display(SDL_DisplayID id)
 }
 static bool fullscreen_on_display(os::Viewport* viewport, SDL_Window* window, SDL_DisplayID display)
 {
-	const bool fullscreen = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
+	const bool fullscreen = viewport->getState() == os::ViewportState::Fullscreen;
 	const auto original = SDL_GetDisplayForWindow(window);
+	bool settled = true;
 	if (original == display) {
 		if (!fullscreen) {
 			viewport->setState(os::ViewportState::Fullscreen);
+			settled = SDL_SyncWindow(window);
 		}
-		return true;
+		return settled;
 	}
 
 	// The renderer cannot be resized mid-session, so a display without a mode of the window's size needs a restart
@@ -520,83 +527,52 @@ static bool fullscreen_on_display(os::Viewport* viewport, SDL_Window* window, SD
 		target.h != height) {
 		if (!fullscreen) {
 			viewport->setState(os::ViewportState::Fullscreen);
+			settled = SDL_SyncWindow(window);
 		}
-		return false;
+		return settled;
 	}
 
 	if (fullscreen) {
-		// KWin keeps a fullscreen window on its screen when asked to fullscreen it on another one
+		// KWin ignores a fullscreen move to another screen, and undoes one made too soon after leaving fullscreen
+		mprintf(("Leaving fullscreen to move the window to display %u\n", display));
 		if (!SDL_SetWindowFullscreen(window, false)) {
-			return false;
+			return settled;
 		}
-
-		// KWin puts the window back on its old screen when it is fullscreened again too soon; a sync that times out
-		// changes nothing here
-		SDL_SyncWindow(window);
+		settled = SDL_SyncWindow(window);
 		SDL_Delay(100);
 		SDL_PumpEvents();
 	}
 
 	// KWin on X11 fullscreens a window on the screen it is over; Wayland ignores this and uses the mode's display
 	SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED_DISPLAY(display), SDL_WINDOWPOS_CENTERED_DISPLAY(display));
-	SDL_SyncWindow(window);
+	settled = SDL_SyncWindow(window) && settled;
 
 	if (SDL_SetWindowFullscreenMode(window, &target) && SDL_SetWindowFullscreen(window, true)) {
 		const bool synced = SDL_SyncWindow(window);
-		if ((SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0) {
-			return synced && SDL_GetDisplayForWindow(window) == display;
+		// A request still pending after a timed-out sync is left to finish
+		if (!synced || viewport->getState() == os::ViewportState::Fullscreen) {
+			return synced && settled;
 		}
 	}
 
 	// Fullscreen on the starting display beats a window until the restart moves it
+	mprintf(("Could not go fullscreen on display %u; going back to display %u\n", display, original));
 	SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED_DISPLAY(original), SDL_WINDOWPOS_CENTERED_DISPLAY(original));
-	SDL_SyncWindow(window);
+	settled = SDL_SyncWindow(window) && settled;
 	viewport->setState(os::ViewportState::Fullscreen);
-	return false;
+	return SDL_SyncWindow(window) && settled;
 }
 
+// The listeners run in no fixed order, so they only record the new values and apply_window_placement() acts after the
+// persist
 static bool videodisplay_change(SDL_DisplayID display, bool initial)
 {
 	if (initial) {
 		return false;
 	}
 
-	auto viewport = os::getMainViewport();
-	auto window = os::getSDLMainWindow();
-	if (viewport == nullptr || window == nullptr) {
-		return false;
-	}
-
 	set_preferred_display(display);
-
-	// One Apply can also change the window mode, and the two listeners run in no fixed order, so take the new mode
-	// first; when the mode listener runs second it finds the window already in place
-	const auto state = WindowModeOption->getCommittedValue();
-	if (state == os::ViewportState::Fullscreen) {
-		return fullscreen_on_display(viewport, window, display);
-	}
-
-	const auto flags = SDL_GetWindowFlags(window);
-	auto current = os::ViewportState::Windowed;
-	if (flags & SDL_WINDOW_FULLSCREEN) {
-		current = os::ViewportState::Fullscreen;
-	} else if (flags & SDL_WINDOW_BORDERLESS) {
-		current = os::ViewportState::Borderless;
-	}
-	if (current != state) {
-		viewport->setState(state);
-		SDL_SyncWindow(window);
-	}
-
-	if (!SDL_SetWindowPosition(window,
-			SDL_WINDOWPOS_CENTERED_DISPLAY(display),
-			SDL_WINDOWPOS_CENTERED_DISPLAY(display))) {
-		return false;
-	}
-
-	// Wayland never lets a window place itself, so a windowed move there fails this check; a move SDL could not
-	// confirm in time is reported the same way
-	return SDL_SyncWindow(window) && SDL_GetDisplayForWindow(window) == display;
+	return true;
 }
 
 static SDL_DisplayID videodisplay_default()
@@ -643,22 +619,108 @@ static bool mode_change_func(os::ViewportState state, bool initial)
 		return false;
 	}
 
-	auto window = os::getMainViewport();
-	auto sdl_window = os::getSDLMainWindow();
-	if (window == nullptr || sdl_window == nullptr) {
-		return false;
-	}
-
-	// Fullscreen belongs on the display the player chose, which a window may not have been able to reach
-	const auto display = VideoDisplayOption->getCommittedValue();
-	if (state == os::ViewportState::Fullscreen && SDL_GetDisplayForWindow(sdl_window) != display) {
-		return fullscreen_on_display(window, sdl_window, display);
-	}
-
-	window->setState(state);
-
 	return true;
 }
+
+static void save_fullscreen_display(SDL_DisplayID display)
+{
+	auto manager = options::OptionsManager::instance();
+	const auto& key = VideoDisplayOption->getConfigKey();
+	// 0 is SDL's unknown monitor, and a pending Display edit is the player's own choice still waiting to be persisted
+	if (display == 0 || manager->hasPendingEdit(key)) {
+		return;
+	}
+	const auto saved_display = VideoDisplayOption->getValue();
+	if (saved_display == display) {
+		return;
+	}
+
+	mprintf(("Fullscreen landed on display %u; saving it as the display option in place of display %u\n",
+		display,
+		saved_display));
+	manager->setConfigValue(key, std::unique_ptr<json_t>(videodisplay_serializer(display)));
+	if (!manager->persistOptionChanges(VideoDisplayOption.get())) {
+		mprintf(("Could not save display %u as the display option\n", display));
+	}
+}
+
+static SCP_vector<const options::OptionBase*> apply_window_placement(
+	const SCP_vector<const options::OptionBase*>& changed)
+{
+	const bool display_changed = std::find(changed.begin(), changed.end(), VideoDisplayOption.get()) != changed.end();
+	const bool mode_changed = std::find(changed.begin(), changed.end(), WindowModeOption.get()) != changed.end();
+	if (!display_changed && !mode_changed) {
+		return {};
+	}
+
+	auto viewport = os::getMainViewport();
+	auto window = os::getSDLMainWindow();
+	const auto state = Gr_configured_window_state;
+	SDL_DisplayID display = 0;
+	if (display_changed) {
+		display = VideoDisplayOption->getValue();
+	} else if (window != nullptr) {
+		// Fullscreen picked alone stays on the monitor the player moved the window to
+		display = SDL_GetDisplayForWindow(window);
+	}
+	bool settled = true;
+	if (viewport != nullptr && window != nullptr) {
+		if (state == os::ViewportState::Fullscreen) {
+			// A window may not have been able to reach the target display, so fullscreen can move it
+			settled = fullscreen_on_display(viewport, window, display);
+		} else {
+			if (viewport->getState() != state) {
+				viewport->setState(state);
+				settled = SDL_SyncWindow(window);
+			}
+			if (display_changed) {
+				SDL_SetWindowPosition(window,
+					SDL_WINDOWPOS_CENTERED_DISPLAY(display),
+					SDL_WINDOWPOS_CENTERED_DISPLAY(display));
+				settled = SDL_SyncWindow(window) && settled;
+			}
+		}
+	}
+
+	// Each option is judged by where the window ended up
+	const auto not_applied = [&]() {
+		SCP_vector<const options::OptionBase*> unapplied;
+		const bool on_display = window != nullptr && SDL_GetDisplayForWindow(window) == display;
+		// A monitor with no mode of the window's size leaves fullscreen on the display of the last fullscreen mode
+		const bool fullscreen_elsewhere =
+			window != nullptr && state == os::ViewportState::Fullscreen && !display_changed && !on_display;
+		// A display move can also leave the window out of its mode, e.g. when the new monitor refuses fullscreen
+		const bool wrong_mode = viewport != nullptr && viewport->getState() != state;
+		// The prompt names only options in this persist, so a mode the move broke counts against Display
+		if (display_changed && (!on_display || (wrong_mode && !mode_changed))) {
+			unapplied.push_back(VideoDisplayOption.get());
+		}
+		if (mode_changed && (viewport == nullptr || wrong_mode || fullscreen_elsewhere)) {
+			unapplied.push_back(WindowModeOption.get());
+		}
+		return unapplied;
+	};
+
+	// SDL gives up after 100 ms on X11, so a slow window manager gets up to half a second more
+	auto unapplied = not_applied();
+	for (int wait = 0; !settled && wait < 10 && !unapplied.empty(); ++wait) {
+		SDL_Delay(50);
+		SDL_PumpEvents();
+		unapplied = not_applied();
+	}
+	for (const auto* option : unapplied) {
+		mprintf(("%s did not take effect; asking for a restart\n", option->getConfigKey().c_str()));
+	}
+	// The saved Display follows where the game actually is, even over a Display choice waiting on a restart
+	if (!display_changed && unapplied.empty() && state == os::ViewportState::Fullscreen) {
+		save_fullscreen_display(display);
+	}
+	return unapplied;
+}
+
+// coverity[GLOBAL_INIT_ORDER] -- safe; OptionsManager::instance() is a Meyers singleton
+static const int Window_placement_hook __UNUSED =
+	options::OptionsManager::instance()->addPostPersistHook(apply_window_placement);
 
 struct ResolutionInfo {
 	uint32_t width  = 0;
@@ -971,25 +1033,98 @@ static auto AAOption __UNUSED = options::OptionBuilder<AntiAliasMode>("Graphics.
 FsrMode Gr_fsr_mode = FsrMode::Off;
 int Gr_fsr_major_version = 0;
 SCP_vector<SCP_string> Gr_fsr_versions;
-int Gr_fsr_max_output_size = 0;
+int Gr_max_output_size = 0;
 float Gr_composition_scale = 1.0f;
+bool Gr_native_res_hud = false;
 
-static float fsr_window_factor()
+static float output_scale_factor()
 {
-	if (!Cmdline_window_res.has_value()) {
+	// In VR, the window only mirrors the HMD
+	std::optional<std::pair<int, int>> output;
+	if (openxr_requested()) {
+		output = openxr_get_eye_resolution();
+	} else if (Cmdline_window_res.has_value()) {
+		output = std::make_pair(static_cast<int>(Cmdline_window_res->first), static_cast<int>(Cmdline_window_res->second));
+	}
+	if (!output.has_value()) {
 		return 1.0f;
 	}
-	const float factor = std::max(i2fl(Cmdline_window_res->first) / i2fl(gr_screen.max_w),
-		i2fl(Cmdline_window_res->second) / i2fl(gr_screen.max_h));
-	if (factor <= 1.0f || std::max(gr_screen.max_w, gr_screen.max_h) * factor > Gr_fsr_max_output_size) {
+	const float factor = std::max(i2fl(output->first) / i2fl(gr_screen.max_w), i2fl(output->second) / i2fl(gr_screen.max_h));
+	if (factor <= 1.0f || std::max(gr_screen.max_w, gr_screen.max_h) * factor > Gr_max_output_size) {
 		return 1.0f;
 	}
 	return factor;
 }
 
-float gr_fsr_upscale_factor(FsrMode mode)
+float gr_wanted_composition_scale(bool fsr_upscaling)
 {
-	return mode == FsrMode::Upscale ? fsr_window_factor() : 1.0f;
+	return fsr_upscaling || Gr_native_res_hud ? output_scale_factor() : 1.0f;
+}
+
+static int Screen_layer = -1;
+static int Screen_layer_w = 0;
+static int Screen_layer_h = 0;
+static float Screen_layer_relative_scale = 0.0f;
+static bool Screen_layer_active = false;
+static float Screen_layer_saved_scale = 1.0f;
+
+void gr_screen_layer_init(float relative_scale)
+{
+	Screen_layer_relative_scale = relative_scale;
+	gr_screen_layer_resize();
+}
+
+void gr_screen_layer_resize()
+{
+	if (Screen_layer_relative_scale <= 0.0f) {
+		return;
+	}
+
+	// Within the GPU's limit, so it never has to shrink one side and break the aspect ratio
+	const float scale = std::min(Gr_composition_scale * Screen_layer_relative_scale,
+		i2fl(Gr_max_output_size) / i2fl(std::max(gr_screen.max_w, gr_screen.max_h)));
+	const int w = static_cast<int>(std::lround(gr_screen.max_w * scale));
+	const int h = static_cast<int>(std::lround(gr_screen.max_h * scale));
+	if (Screen_layer >= 0) {
+		if (w == Screen_layer_w && h == Screen_layer_h) {
+			return;
+		}
+		bm_release(Screen_layer, 1);
+	}
+
+	// The same formats as the screen, so that whatever can draw to the screen (like ImGui) can draw into the layer too
+	Screen_layer = bm_make_render_target(w, h,
+		BMP_FLAG_RENDER_TARGET_DYNAMIC | BMP_FLAG_RENDER_TARGET_DEPTH_ATTACHMENT | BMP_FLAG_RENDER_TARGET_HDR);
+	Screen_layer_w = w;
+	Screen_layer_h = h;
+}
+
+int gr_screen_layer_begin()
+{
+	Assertion(!Screen_layer_active, "Screen layers must not be nested!");
+	if (Screen_layer < 0 || !gr_screen.gf_screen_layer_begin(Screen_layer)) {
+		return -1;
+	}
+
+	int w, h;
+	bm_get_info(Screen_layer, &w, &h);
+	Screen_layer_saved_scale = Gr_composition_scale;
+	Gr_composition_scale = i2fl(w) / i2fl(gr_screen.max_w);
+	Screen_layer_active = true;
+
+	return Screen_layer;
+}
+
+void gr_screen_layer_end()
+{
+	if (!Screen_layer_active) {
+		return;
+	}
+
+	// Before the renderer goes back to the screen, which it sets up at the screen's scale
+	Gr_composition_scale = Screen_layer_saved_scale;
+	Screen_layer_active = false;
+	gr_screen.gf_screen_layer_end();
 }
 
 static int fsr_setting(FsrMode mode, int major_version)
@@ -1006,7 +1141,7 @@ static SCP_vector<int> fsr_setting_enumerator()
 		for (const auto& version : Gr_fsr_versions) {
 			const int major = atoi(version.c_str());
 			out.push_back(fsr_setting(FsrMode::AA, major));
-			if (fsr_window_factor() > 1.0f) {
+			if (output_scale_factor() > 1.0f) {
 				out.push_back(fsr_setting(FsrMode::Upscale, major));
 			}
 		}
@@ -1269,6 +1404,17 @@ static auto PostProcessOption __UNUSED = options::OptionBuilder<bool>("Graphics.
                      .bind_to_once(&Gr_post_processing_enabled)
                      .importance(69)
                      .parser(parse_post_processing_func)        
+                     .finish();
+
+// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
+static auto NativeResHudOption __UNUSED = options::OptionBuilder<bool>("Graphics.NativeResHUD",
+                     std::pair<const char*, int>{"HUD at output resolution", -1},
+                     std::pair<const char*, int>{"Draws the HUD at the window/monitor (or VR headset) resolution even when the 3D scene renders at a lower resolution. Sharper, but lines become thinner.", -1})
+                     .category(std::make_pair("Graphics", 1825))
+                     .level(options::ExpertLevel::Advanced)
+                     .default_func([]() { return Gr_native_res_hud; })
+                     .bind_to_once(&Gr_native_res_hud)
+                     .importance(76)
                      .finish();
 
 bool Gr_enable_vsync = true;
@@ -3609,6 +3755,70 @@ gr_debug_stats gr_get_debug_stats()
 	return stats;
 }
 
+void gr_init_imgui_font()
+{
+	// Keep the default ImGui font if no custom font is configured
+	// or no ImGui context is available.
+	if (ImGui_font.empty() || ImGui::GetCurrentContext() == nullptr) {
+		return;
+	}
+
+	auto* selectedFont = font::FontManager::getFont(ImGui_font);
+	const auto* fontData = font::FontManager::getTrueTypeFontData(ImGui_font);
+
+	if (selectedFont == nullptr || fontData == nullptr || fontData->data == nullptr || fontData->size <= 100 ||
+		fontData->size > static_cast<size_t>(std::numeric_limits<int>::max())) {
+		Warning(LOCATION,
+			"The configured ImGui font '%s' has no usable TrueType font data. "
+			"Using the default ImGui font.",
+			ImGui_font.c_str());
+		return;
+	}
+
+	// Only TrueType fonts can reach this point.
+	const auto* trueTypeFont = static_cast<const font::NVGFont*>(selectedFont);
+	constexpr float defaultFontSize = 13.0f;
+
+	float fontSize = trueTypeFont->getSize();
+
+	if (!std::isfinite(fontSize) || fontSize <= 0.0f) {
+		Warning(LOCATION,
+			"ImGui font '%s' has an invalid size (%g). Using the default size of %.0f.",
+			ImGui_font.c_str(),
+			fontSize,
+			defaultFontSize);
+		fontSize = defaultFontSize;
+	}
+
+	// ImGui takes ownership of this copy, not of FSO's font data.
+	void* imguiFontData = ImGui::MemAlloc(fontData->size);
+
+	if (imguiFontData == nullptr) {
+		Warning(LOCATION,
+			"Failed to allocate memory for ImGui font '%s'. "
+			"Using the default ImGui font.",
+			ImGui_font.c_str());
+		return;
+	}
+
+	std::memcpy(imguiFontData, fontData->data.get(), fontData->size);
+
+	ImGuiIO& io = ImGui::GetIO();
+
+	ImFont* imguiFont = io.Fonts->AddFontFromMemoryTTF(imguiFontData, static_cast<int>(fontData->size), fontSize);
+
+	if (imguiFont != nullptr) {
+		io.FontDefault = imguiFont;
+
+		mprintf(("ImGui font '%s' registered successfully.\n", ImGui_font.c_str()));
+	} else {
+		Warning(LOCATION,
+			"Failed to register ImGui font '%s'. "
+			"Using the default ImGui font.",
+			ImGui_font.c_str());
+	}
+}
+
 static bool Imgui_frame_active = false;
 
 void gr_imgui_begin_frame()
@@ -3638,6 +3848,11 @@ void gr_imgui_begin_frame()
 		io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
 	}
 
+	// An HMD can't show the OS cursor, and FSO's own cursor, which VR draws into the image instead, stops following the
+	// mouse while ImGui has it. So ImGui draws its cursor itself then.
+	ImGuiIO& io = ImGui::GetIO();
+	io.MouseDrawCursor = openxr_enabled() && io.WantCaptureMouse;
+
 	ImGui::NewFrame();
 	Imgui_frame_active = true;
 }
@@ -3658,6 +3873,17 @@ bool gr_imgui_frame_active()
 	return Imgui_frame_active;
 }
 
+void gr_imgui_draw_overlay()
+{
+	// Every presented frame drains the frame profiler and contributes the overlay window to
+	// this frame's ImGui pass. Doing it here rather than per game state is what keeps the
+	// profiler's event buffer bounded: collection is global, so the drain has to be too.
+	tracing::profiler_overlay_frame();
+
+	// Closes whatever ImGui frame the overlay (or the lab, or the options screen) opened.
+	gr_imgui_end_frame();
+}
+
 void gr_flip(bool execute_scripting)
 {
 	// Execute external "On Frame" work items
@@ -3676,13 +3902,10 @@ void gr_flip(bool execute_scripting)
 
 	model_process_cached_ui_render_instances();
 
-	// Every presented frame drains the frame profiler and contributes the overlay window to
-	// this frame's ImGui pass. Doing it here rather than per game state is what keeps the
-	// profiler's event buffer bounded: collection is global, so the drain has to be too.
-	tracing::profiler_overlay_frame();
-
-	// Closes whatever ImGui frame the overlay (or the lab, or the options screen) opened.
-	gr_imgui_end_frame();
+	// In VR, the HUD panel takes this for both eyes at once (see hud_vr_end())
+	if (!openxr_in_stereo_frame()) {
+		gr_imgui_draw_overlay();
+	}
 
 	// IMPORTANT: No rendering may happen after this point until gf_flip()/gr_setup_frame().
 	// gr_reset_immediate_buffer() resets the write offset to 0, so any subsequent immediate

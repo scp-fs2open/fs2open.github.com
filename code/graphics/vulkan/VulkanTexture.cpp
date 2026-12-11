@@ -148,6 +148,7 @@ void tcache_slot_vulkan::reset()
 	bitmapHandle = -1;
 	arrayIndex = 0;
 	used = false;
+	pendingPageOut = false;
 	framebuffer = nullptr;
 	framebufferView = nullptr;
 	renderPass = nullptr;
@@ -297,6 +298,9 @@ bool VulkanTextureManager::init(vk::Device device, vk::PhysicalDevice physicalDe
 	mprintf(("VulkanTextureManager: ETC2 Texture Support = %s\n", supportsETC2 ? "YES" : "NO"));
 	mprintf(("VulkanTextureManager: BCn Texture Support = %s\n", supportsBC ? "YES" : "NO"));
 
+	// reserved up front so returning a fence to the list never allocates in the middle of retiring an upload
+	m_freeUploadFences.reserve(MAX_PENDING_UPLOADS);
+
 	m_initialized = true;
 	return true;
 }
@@ -306,6 +310,14 @@ void VulkanTextureManager::shutdown()
 	if (!m_initialized) {
 		return;
 	}
+	// Upload ownership is independent of frame retirement. Complete and reclaim
+	// it before destroying the command pool or allocator during shutdown.
+	m_graphicsQueue.waitIdle();
+	processPendingCommandBuffers();
+	for (auto fence : m_freeUploadFences) {
+		m_device.destroyFence(fence);
+	}
+	m_freeUploadFences.clear();
 
 	// Destroy fallback 3D texture
 	if (m_fallback3DView) {
@@ -375,7 +387,7 @@ void VulkanTextureManager::shutdown()
 bool VulkanTextureManager::releaseAnimationSlotRef(tcache_slot_vulkan* ts)
 {
 	// Non-array textures own their image outright — nothing to ref-count.
-	if (ts->arrayLayers <= 1 || ts->bitmapHandle < 0) {
+	if (ts->arrayLayers <= 1 || ts->isCubemap || ts->bitmapHandle < 0) {
 		return true;
 	}
 
@@ -420,54 +432,58 @@ bool VulkanTextureManager::releaseAnimationSlotRef(tcache_slot_vulkan* ts)
 	return true;
 }
 
-void VulkanTextureManager::flushTextures() const
+void VulkanTextureManager::keepTexture(tcache_slot_vulkan& texture)
 {
-	if (!m_initialized) {
+	if (!texture.pendingPageOut) {
+		return;
+	}
+	texture.pendingPageOut = false;
+	if (texture.isCubemap || texture.arrayLayers <= 1) {
 		return;
 	}
 
-	int flushed = 0;
-	auto* deletionQueue = getDeletionQueue();
+	// One marked frame keeps the whole shared image.
+	const int first = texture.bitmapHandle - static_cast<int>(texture.arrayIndex);
+	for (int frame = first; frame < first + static_cast<int>(texture.arrayLayers); ++frame) {
+		auto* other = bm_get_gr_info<tcache_slot_vulkan>(frame, true);
+		if (other && other->image == texture.image) {
+			other->pendingPageOut = false;
+		}
+	}
+}
 
+void VulkanTextureManager::pageInStart()
+{
 	for (auto& block : bm_blocks) {
 		for (auto& slot : block) {
-			if (!slot.gr_info) {
-				continue;
+			if (auto* ts = static_cast<tcache_slot_vulkan*>(slot.gr_info)) {
+				ts->pendingPageOut = ts->imageView && !ts->isRenderTarget &&
+					slot.entry.type != BM_TYPE_USER && slot.entry.type != BM_TYPE_3D;
 			}
+		}
+	}
+}
 
+void VulkanTextureManager::pageInPrepare() const
+{
+	for (auto& block : bm_blocks) {
+		for (auto& slot : block) {
 			auto* ts = static_cast<tcache_slot_vulkan*>(slot.gr_info);
-
-			if (!ts->image) {
-				continue;
+			if (ts && (slot.entry.preloaded || slot.entry.ref_count > 0)) {
+				keepTexture(*ts);
 			}
-
-			// Skip render targets — they are managed by the post-processor
-			// and scene texture system, not by the bitmap paging system
-			if (ts->isRenderTarget) {
-				continue;
-			}
-
-			// For shared animation texture arrays: only destroy the actual image
-			// when no other frame references it (detaches this slot in place and
-			// returns false otherwise).
-			if (!releaseAnimationSlotRef(ts)) {
-				continue;
-			}
-
-			// Queue deferred destruction of GPU resources
-			if (ts->imageView) {
-				deletionQueue->queueImageView(ts->imageView);
-			}
-			if (ts->image) {
-				deletionQueue->queueImage(ts->image, ts->allocation);
-			}
-
-			ts->reset();
-			flushed++;
 		}
 	}
 
-	nprintf(("vulkan", "VulkanTextureManager: Flushed %d textures for level transition\n", flushed));
+	// Retire unused images through the normal deferred deletion path before precaching.
+	for (auto& block : bm_blocks) {
+		for (auto& slot : block) {
+			const auto* ts = static_cast<const tcache_slot_vulkan*>(slot.gr_info);
+			if (ts && ts->pendingPageOut) {
+				bm_free_data(&slot, false);
+			}
+		}
+	}
 }
 
 void VulkanTextureManager::bm_init(bitmap_slot* slot) const
@@ -1094,6 +1110,16 @@ bool VulkanTextureManager::bm_data(int handle, bitmap* bm, int compType)
 		return true;
 	}
 
+	// A CPU lock can recover file pixels after upload. Reuse the existing image
+	// until the bitmap is explicitly invalidated or released.
+	const auto type = bm_get_entry(handle)->type;
+	if (type != BM_TYPE_USER && type != BM_TYPE_3D) {
+		const auto* ts = getTextureSlot(handle);
+		if (ts && ts->imageView) {
+			return true;
+		}
+	}
+
 	// Detect animated texture arrays
 	int numFrames = 0;
 	int baseFrame = bm_get_base_frame(handle, &numFrames);
@@ -1393,7 +1419,7 @@ int VulkanTextureManager::bm_make_render_target(int handle, int* width, int* hei
 
 	bool isCubemapRT = (flags & BMP_FLAG_CUBEMAP) != 0;
 	uint32_t arrayLayers = isCubemapRT ? 6 : 1;
-	vk::Format format = LDR_COLOR_FORMAT;
+	vk::Format format = (flags & BMP_FLAG_RENDER_TARGET_HDR) ? HDR_COLOR_FORMAT : LDR_COLOR_FORMAT;
 
 	// Create image for render target
 	vk::ImageUsageFlags usage = vk::ImageUsageFlagBits::eColorAttachment |
@@ -1861,7 +1887,7 @@ ubyte* VulkanTextureManager::get_bitmap_from_texture(int bitmap_num, int* width_
 	*width_out = 0;
 	*height_out = 0;
 
-	auto* ts = bm_get_gr_info<tcache_slot_vulkan>(bitmap_num, true);
+	auto* ts = getTextureSlot(bitmap_num);
 	if (!ts) {
 		return nullptr;
 	}
@@ -2253,7 +2279,25 @@ tcache_slot_vulkan* VulkanTextureManager::getTextureSlot(int handle)
 	if (!slot || !slot->gr_info) {
 		return nullptr;
 	}
-	return static_cast<tcache_slot_vulkan*>(slot->gr_info);
+	auto* texture = static_cast<tcache_slot_vulkan*>(slot->gr_info);
+	keepTexture(*texture);
+	return texture;
+}
+
+void VulkanTextureManager::releaseCpuBitmapData(int handle)
+{
+	int numFrames = 1;
+	const int baseFrame = bm_get_base_frame(handle, &numFrames);
+	if (baseFrame < 0) {
+		return;
+	}
+	for (int frame = baseFrame; frame < baseFrame + numFrames; ++frame) {
+		const auto* ts = getTextureSlot(frame);
+		if (ts != nullptr && ts->imageView) {
+			// Drawing can reuse the GPU image. A later CPU lock may reread the file.
+			bm_unload_fast(frame);
+		}
+	}
 }
 
 bool VulkanTextureManager::ensureCubemapUploaded(int handle)
@@ -2285,6 +2329,9 @@ bool VulkanTextureManager::ensureCubemapUploaded(int handle)
 			ts = getTextureSlot(handle);
 			uploaded = (ts != nullptr && ts->imageView && ts->isCubemap) || uploadCubemap(handle, bmp, compType);
 			bm_unlock(handle);
+			if (uploaded) {
+				releaseCpuBitmapData(handle);
+			}
 		}
 	}
 
@@ -2736,6 +2783,20 @@ bool VulkanTextureManager::createStaticTexture2D(uint32_t width, uint32_t height
 bool VulkanTextureManager::createStagingBuffer(size_t size, vk::Buffer& outBuffer,
                                                VulkanAllocation& outAllocation)
 {
+	processPendingCommandBuffers();
+	constexpr size_t maxPendingUploadBytes = 64 * 1024 * 1024;
+	// A single large upload may exceed this limit, but never accumulate more
+	// uploads behind it. Waiting on an upload fence does not submit or retire
+	// the render command buffer currently being recorded.
+	while (!m_pendingCommandBuffers.empty() &&
+	       (m_pendingCommandBuffers.size() >= MAX_PENDING_UPLOADS || m_pendingUploadBytes >= maxPendingUploadBytes ||
+	        size > maxPendingUploadBytes - m_pendingUploadBytes)) {
+		nprintf(("vulkan", "Texture upload budget: waiting with %zu uploads and %zu staging bytes pending\n",
+			m_pendingCommandBuffers.size(), m_pendingUploadBytes));
+		const auto result = m_device.waitForFences(m_pendingCommandBuffers.front().fence, VK_TRUE, UINT64_MAX);
+		Assertion(result == vk::Result::eSuccess, "Failed waiting for a texture upload fence");
+		processPendingCommandBuffers();
+	}
 	vk::BufferCreateInfo bufferInfo;
 	bufferInfo.size = size;
 	bufferInfo.usage = vk::BufferUsageFlagBits::eTransferSrc;
@@ -2901,28 +2962,42 @@ void VulkanTextureManager::submitUploadAsync(vk::CommandBuffer cmd, vk::Buffer s
 	submitInfo.commandBufferCount = 1;
 	submitInfo.pCommandBuffers = &cmd;
 
-	m_graphicsQueue.submit(submitInfo, nullptr);
-
-	// Defer staging buffer destruction (2 frames matches MAX_FRAMES_IN_FLIGHT)
-	auto* deletionQueue = getDeletionQueue();
-	deletionQueue->queueBuffer(stagingBuffer, stagingAllocation);
-
-	// Defer command buffer free
-	m_pendingCommandBuffers.push_back({cmd, VulkanDeletionQueue::FRAMES_TO_WAIT});
+	vk::Fence fence;
+	if (m_freeUploadFences.empty()) {
+		fence = m_device.createFence(vk::FenceCreateInfo{});
+	} else {
+		// fences in the free list are signaled and must be reset before submit
+		m_device.resetFences(m_freeUploadFences.back());
+		fence = m_freeUploadFences.back();
+		m_freeUploadFences.pop_back();
+	}
+	try {
+		m_graphicsQueue.submit(submitInfo, fence);
+	} catch (...) {
+		m_device.destroyFence(fence);
+		throw;
+	}
+	m_pendingCommandBuffers.push_back({cmd, stagingBuffer, stagingAllocation, fence});
+	m_pendingUploadBytes += static_cast<size_t>(stagingAllocation.size);
+	Assertion(m_pendingCommandBuffers.size() <= MAX_PENDING_UPLOADS,
+		"%zu texture uploads are pending; an upload skipped the budget wait in createStagingBuffer",
+		m_pendingCommandBuffers.size());
 }
 
 void VulkanTextureManager::processPendingCommandBuffers()
 {
-	auto it = m_pendingCommandBuffers.begin();
-	while (it != m_pendingCommandBuffers.end()) {
-		if (it->framesRemaining == 0) {
-			m_device.freeCommandBuffers(m_commandPool, it->cb);
-			it = m_pendingCommandBuffers.erase(it);
-		} else {
-			it->framesRemaining--;
-			++it;
-		}
+	// each upload leaves the list as soon as it is released, so a throw from a later fence cannot release it twice
+	while (!m_pendingCommandBuffers.empty() &&
+	       m_device.getFenceStatus(m_pendingCommandBuffers.front().fence) == vk::Result::eSuccess) {
+		auto& pending = m_pendingCommandBuffers.front();
+		m_pendingUploadBytes -= static_cast<size_t>(pending.stagingAllocation.size);
+		m_device.destroyBuffer(pending.stagingBuffer);
+		m_memoryManager->freeAllocation(pending.stagingAllocation);
+		m_device.freeCommandBuffers(m_commandPool, pending.cb);
+		m_freeUploadFences.push_back(pending.fence);
+		m_pendingCommandBuffers.erase(m_pendingCommandBuffers.begin());
 	}
+	Assert(m_pendingCommandBuffers.empty() == (m_pendingUploadBytes == 0));
 }
 
 uint32_t VulkanTextureManager::calculateMipLevels(uint32_t width, uint32_t height)

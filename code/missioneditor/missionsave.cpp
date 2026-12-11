@@ -171,6 +171,13 @@ void Fred_mission_save::convert_special_tags_to_retail() const
 	}
 }
 
+void Fred_mission_save::fout_puts(const char* str)
+{
+	if (cfputs(str, fp) == EOF && err == 0) {
+		err = -19;
+	}
+}
+
 int Fred_mission_save::fout(const char* format, ...)
 {
 	// don't output anything if we're saving in retail and have version-specific comments active
@@ -189,7 +196,7 @@ int Fred_mission_save::fout(const char* format, ...)
 	vsprintf(str, format, args);
 	va_end(args);
 
-	cfputs(str.c_str(), fp);
+	fout_puts(str.c_str());
 	return 0;
 }
 
@@ -256,23 +263,23 @@ int Fred_mission_save::fout_ext(const char* pre_str, const char* format, ...)
 					if (first_line) {
 						first_line = false;
 					} else {
-						cfputs(fso_ver_comment.back().c_str(), fp);
-						cfputs(" ", fp);
+						fout_puts(fso_ver_comment.back().c_str());
+						fout_puts(" ");
 					}
 
-					cfputs(str_p, fp);
-					cfputc('\n', fp);
+					fout_puts(str_p);
+					fout_puts("\n");
 
 					str_p = ch + 1;
 				} else {
 					if (first_line) {
 						first_line = false;
 					} else {
-						cfputs(fso_ver_comment.back().c_str(), fp);
-						cfputs(" ", fp);
+						fout_puts(fso_ver_comment.back().c_str());
+						fout_puts(" ");
 					}
 
-					cfputs(str_p, fp);
+					fout_puts(str_p);
 
 					str_p = ch + 1;
 
@@ -282,9 +289,9 @@ int Fred_mission_save::fout_ext(const char* pre_str, const char* format, ...)
 
 			// be sure to account for any ending elements too
 			if (strlen(str_p)) {
-				cfputs(fso_ver_comment.back().c_str(), fp);
-				cfputs(" ", fp);
-				cfputs(str_p, fp);
+				fout_puts(fso_ver_comment.back().c_str());
+				fout_puts(" ");
+				fout_puts(str_p);
 			}
 
 			vm_free(str_out_c);
@@ -292,7 +299,7 @@ int Fred_mission_save::fout_ext(const char* pre_str, const char* format, ...)
 		}
 	}
 
-	cfputs(str_out_c, fp);
+	fout_puts(str_out_c);
 
 	vm_free(str_out_c);
 	return 0;
@@ -324,7 +331,7 @@ int Fred_mission_save::fout_version(const char* format, ...)
 		str_scp.append(fso_ver_comment.back().c_str());
 		str_scp.append(" ");
 
-		cfputs(str_scp.c_str(), fp);
+		fout_puts(str_scp.c_str());
 
 		str_scp = "";
 	}
@@ -351,23 +358,23 @@ int Fred_mission_save::fout_version(const char* format, ...)
 					if (first_line) {
 						first_line = false;
 					} else {
-						cfputs(fso_ver_comment.back().c_str(), fp);
-						cfputs(" ", fp);
+						fout_puts(fso_ver_comment.back().c_str());
+						fout_puts(" ");
 					}
 
-					cfputs(str_p, fp);
-					cfputc('\n', fp);
+					fout_puts(str_p);
+					fout_puts("\n");
 
 					str_p = ch + 1;
 				} else {
 					if (first_line) {
 						first_line = false;
 					} else {
-						cfputs(fso_ver_comment.back().c_str(), fp);
-						cfputs(" ", fp);
+						fout_puts(fso_ver_comment.back().c_str());
+						fout_puts(" ");
 					}
 
-					cfputs(str_p, fp);
+					fout_puts(str_p);
 
 					str_p = ch + 1;
 
@@ -377,9 +384,9 @@ int Fred_mission_save::fout_version(const char* format, ...)
 
 			// be sure to account for any ending elements too
 			if (strlen(str_p)) {
-				cfputs(fso_ver_comment.back().c_str(), fp);
-				cfputs(" ", fp);
-				cfputs(str_p, fp);
+				fout_puts(fso_ver_comment.back().c_str());
+				fout_puts(" ");
+				fout_puts(str_p);
 			}
 
 			vm_free(str_c);
@@ -387,7 +394,7 @@ int Fred_mission_save::fout_version(const char* format, ...)
 		}
 	}
 
-	cfputs(str_c, fp);
+	fout_puts(str_c);
 
 	vm_free(str_c);
 	return 0;
@@ -598,6 +605,34 @@ void Fred_mission_save::save_ai_goals(ai_goal* goalp, int ship)
 
 		} else if (goalp[i].ai_mode == AI_GOAL_WARP) {
 			fout("( ai-warp-out %d ) ", goalp[i].priority);
+
+		} else if (goalp[i].ai_mode == AI_GOAL_DESTROY_TURRET_TYPE) {
+			if (Weapon_info.in_bounds(goalp[i].int_data)) {
+				fout( "( ai-destroy-turret-type \"%s\" %d ) ", Weapon_info[goalp[i].int_data].name, goalp[i].priority );
+			} else {
+				auto shipname = "a wing";
+				if (ship >= 0) {
+					shipname = Ships[ship].ship_name;
+				}
+				Warning(LOCATION,
+					"AI destroy turret type goal for \"%s\" has invalid weapon index %i\n",
+					shipname,
+					goalp[i].int_data);
+			}
+
+		} else if (goalp[i].ai_mode == AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP) {
+			if (!Weapon_info.in_bounds(goalp[i].int_data)) {
+				auto shipname = "a wing";
+				if (ship >= 0) {
+					shipname = Ships[ship].ship_name;
+				}
+				Warning(LOCATION,
+					"AI destroy turret type on ship goal for \"%s\" has invalid weapon index %i\n",
+					shipname,
+					goalp[i].int_data);
+			} else {
+				fout( "( ai-destroy-turret-type-on-ship \"%s\" \"%s\" %d ) ", Weapon_info[goalp[i].int_data].name, goalp[i].target_name, goalp[i].priority );
+			}
 
 		} else {
 			valid = 1;
@@ -2577,7 +2612,9 @@ int Fred_mission_save::save_mission_info()
 		fout("\n+Flags:");
 	}
 
-	fout(" " UINT64_T_ARG, The_mission.flags.to_u64());
+	auto mission_flags = The_mission.flags;
+	mission_clear_inactive_flags(mission_flags);
+	fout(" " UINT64_T_ARG, mission_flags.to_u64());
 
 	// maybe write out Nebula values
 	if (The_mission.flags[Mission::Mission_Flags::Fullneb]) {
@@ -2923,7 +2960,10 @@ int Fred_mission_save::save_mission_info()
 		}
 	}
 
-	if (Mission_all_attack) {
+	// older engines read All Teams at War only from this tag, not from the mission flag
+	if (The_mission.flags[Mission::Mission_Flags::All_attack] &&
+		(save_config.save_format == MissionFormat::RETAIL ||
+			The_mission.required_fso_version <= gameversion::version(26, 3))) {
 		if (optional_string_fred("+All Teams Attack")) {
 			parse_comments();
 		} else {
@@ -3113,15 +3153,14 @@ int Fred_mission_save::save_mission_info()
 	}
 
 	// Goober5000's AI profile stuff
-	int profile_index = AI_PROFILES_INDEX(The_mission.ai_profile);
-	Assert(profile_index >= 0 && profile_index < MAX_AI_PROFILES);
+	Assertion(Ai_profiles.in_bounds(The_mission.ai_profile_index), "Mission AI profile index %d is out of range!", The_mission.ai_profile_index);
 
 	fso_comment_push(";;FSO 3.6.9;;");
 	if (optional_string_fred("$AI Profile:")) {
 		parse_comments(2);
-		fout(" %s", The_mission.ai_profile->profile_name);
+		fout(" %s", The_mission.ai_profile()->profile_name);
 	} else {
-		fout_version("\n\n$AI Profile: %s", The_mission.ai_profile->profile_name);
+		fout_version("\n\n$AI Profile: %s", The_mission.ai_profile()->profile_name);
 	}
 	fso_comment_pop();
 
@@ -3286,9 +3325,14 @@ void Fred_mission_save::save_mission_internal(const char* pathname)
 		fout("\n");
 	}
 
-	cfclose(fp);
-	if (err)
+	// the last buffered bytes are written out only here
+	if (cfclose(fp) != 0 && err == 0)
+		err = -19;
+	if (err) {
 		mprintf(("Mission saving error code #%d\n", err));
+		// a cut-off file must not be left where autosave recovery or Undo would load it
+		cf_delete(pathname, CF_TYPE_MISSIONS);
+	}
 }
 
 int Fred_mission_save::save_music()

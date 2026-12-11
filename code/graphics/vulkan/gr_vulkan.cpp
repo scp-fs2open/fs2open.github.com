@@ -233,9 +233,9 @@ void vulkan_imgui_render_draw_data()
 {
 	auto* renderer = getRendererInstance();
 	if (renderer) {
-		// The composition image is larger than ImGui's display while FSR upscales
+		// The composition image (or the screen layer) is larger than ImGui's display while it is above gr_screen size
 		auto* drawData = ImGui::GetDrawData();
-		const auto extent = renderer->getCompositionExtent();
+		const auto extent = renderer->isScreenLayerActive() ? renderer->getScreenLayerExtent() : renderer->getCompositionExtent();
 		if (drawData && drawData->DisplaySize.x > 0.0f && drawData->DisplaySize.y > 0.0f) {
 			drawData->FramebufferScale = ImVec2(static_cast<float>(extent.width) / drawData->DisplaySize.x,
 				static_cast<float>(extent.height) / drawData->DisplaySize.y);
@@ -489,6 +489,7 @@ void init_function_pointers()
 	gr_screen.gf_bm_create = vulkan_bm_create;
 	gr_screen.gf_bm_init = vulkan_bm_init;
 	gr_screen.gf_bm_page_in_start = vulkan_bm_page_in_start;
+	gr_screen.gf_bm_page_in_prepare = vulkan_bm_page_in_prepare;
 	gr_screen.gf_bm_data = vulkan_bm_data;
 	gr_screen.gf_bm_make_render_target = vulkan_bm_make_render_target;
 	gr_screen.gf_bm_set_render_target = vulkan_bm_set_render_target;
@@ -595,6 +596,9 @@ void init_function_pointers()
 	gr_screen.gf_sync_delete = vulkan_sync_delete;
 
 	gr_screen.gf_set_viewport = vulkan_set_viewport;
+
+	gr_screen.gf_screen_layer_begin = vulkan_screen_layer_begin;
+	gr_screen.gf_screen_layer_end = vulkan_screen_layer_end;
 
 	gr_screen.gf_openxr_get_extensions = vulkan_openxr_get_extensions;
 	gr_screen.gf_openxr_test_capabilities = vulkan_openxr_test_capabilities;
