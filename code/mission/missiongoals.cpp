@@ -889,7 +889,6 @@ void mission_event_fail(int event)
 	if (Mission_events[event].flags & MEF_DIRECTIVE_SPECIAL)
 		mission_event_unset_directive_special(event);
 
-	// the status checks look at the result before the done flag
 	Mission_events[event].result = 0;
 	mission_event_set_known_false(event);
 }
@@ -1060,15 +1059,14 @@ void mission_process_event( int event )
 	Event_index = -1;
 	Mission_events[event].result = result;
 
-	// a fail in place of the bookkeeping below gives a true event no score or completion sound
+	// handle a self-fail before the bookkeeping below, so that an event which just came out true gets no score or completion sound
 	if (Event_pending_action == EventAction::Fail) {
 		mission_event_fail(event);
 		return;
 	}
 
-	// if the sexpression is known false, then no need to evaluate anymore, unless it reset itself (e.g. an else branch)
-	if ((sindex >= 0) && (Sexp_nodes[sindex].value == SEXP_KNOWN_FALSE) &&
-		(Event_pending_action != EventAction::Reset)) {
+	// if the sexpression is known false, then no need to evaluate anymore, unless it reset itself
+	if ((sindex >= 0) && (Sexp_nodes[sindex].value == SEXP_KNOWN_FALSE) && (Event_pending_action != EventAction::Reset)) {
 		// (The update this sends would always fire on MULTIPLAYER_MASTER on retail because sindex and the formula were guaranteed to be different)
 		mission_event_set_known_false(event);
 		return;
