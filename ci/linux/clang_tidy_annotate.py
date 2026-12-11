@@ -124,7 +124,7 @@ def main():
 
     # GitHub draws only the first few error annotations of a step, so the total goes first
     print('::error::Found %d clang-tidy issues' % count)
-    for path, text in unlocated:
+    for path, text in sorted(unlocated):
         if path:
             print('::error file=%s::%s' % (escape_property(path), escape_data(text)))
         else:
