@@ -313,3 +313,28 @@ TEST_F(SexpLensTableTest, FlareStrengthOperatorKeepsItsFactorsAcrossALensChange)
 	graphics::lens_flare_switch_to("tessar_50mm");
 	EXPECT_FLOAT_EQ(graphics::lens_flare_effective_settings(tessar).intensity, tabled.intensity);
 }
+
+// A fifth argument that is not a number does not write the ghost count. Otherwise the
+// ghost count of the current lens goes into the overrides and stays after a lens change.
+TEST_F(SexpLensTableTest, FlareStrengthOperatorIgnoresANaNGhostCount)
+{
+	init_sexp();
+	The_mission.camera_lens_overrides = graphics::lens_overrides();
+
+	const int heliar = graphics::lens_flare_lookup("color_heliar_105mm");
+	const int tessar = graphics::lens_flare_lookup("tessar_50mm");
+	ASSERT_GE(heliar, 0);
+	ASSERT_GE(tessar, 0);
+	ASSERT_NE(graphics::lens_flare_get_system(heliar)->max_ghosts, graphics::lens_flare_get_system(tessar)->max_ghosts);
+
+	graphics::lens_flare_switch_to("color_heliar_105mm");
+	// The mission has no ships, so hits-left gives NaN.
+	run_sexp("( set-lens-flare-strength 100 100 100 100 ( hits-left \"No Such Ship\" ) )");
+	run_sexp("( set-camera-lens \"tessar_50mm\" )");
+	ASSERT_EQ(graphics::lens_flare_active_lens(), tessar);
+
+	const graphics::lens_settings tabled = graphics::lens_flare_resolve_settings(tessar, {});
+	EXPECT_EQ(graphics::lens_flare_effective_settings(tessar).max_ghosts, tabled.max_ghosts);
+
+	graphics::lens_flare_reset_for_level();
+}
