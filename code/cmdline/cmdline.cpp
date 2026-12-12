@@ -1695,6 +1695,11 @@ bool SetCmdlineParams()
 		}
 	}
 
+	// Set this before reading parameters that can report an error for a missing value.
+	if (noninteractive_arg.found() || headless_arg.found()) {
+		Cmdline_noninteractive = true;
+	}
+
 	// object update control
 	if(objupd_arg.found()){
 		Cmdline_objupd = objupd_arg.get_int();
@@ -2421,21 +2426,12 @@ bool SetCmdlineParams()
 		Cmdline_benchmark_mode = true;
 	}
 
-	// before the headless checks below, so that their errors are reported without a dialog
-	if (noninteractive_arg.found())
-	{
-		Cmdline_noninteractive = true;
-	}
-
 	if (headless_arg.found())
 	{
-		// nobody can dismiss an error or warning dialog, so report and exit instead (as -standalone does)
-		Cmdline_noninteractive = true;
-
 		// headless runs are single player only
-		if (standalone_arg.found() || connect_arg.found() || startgame_arg.found())
+		if (standalone_arg.found() || connect_arg.found() || Cmdline_start_netgame)
 		{
-			Error(LOCATION, "-headless cannot be combined with -standalone, -connect or -startgame.");
+			Error(LOCATION, "-headless cannot be combined with -standalone, -connect, -startgame or -almission.");
 			return false;
 		}
 

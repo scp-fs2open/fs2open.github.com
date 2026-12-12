@@ -360,6 +360,7 @@ static uint64_t Sim_run_wall_start_us = 0;
 static const char* Sim_run_termination = nullptr;
 // the mission the run played, taken when it loads (a campaign red alert names the next mission before the run ends)
 static SCP_string Sim_run_mission;
+static bool Sim_run_clock_started = false;
 // the -sim_result outcome, taken when the run's end is decided, before anything later can change it
 static json_t* Sim_run_outcome = nullptr;
 static bool Sim_run_result_write_failed = false;
@@ -376,6 +377,10 @@ static uint64_t sim_time_limit_microseconds()
 static json_t* sim_run_snapshot(const char* termination)
 {
 	const char* mission_name = Sim_run_mission.empty() ? Game_current_mission_filename : Sim_run_mission.c_str();
+	if (*mission_name == '\0' && Cmdline_start_mission != nullptr) {
+		mission_name = Cmdline_start_mission;
+	}
+	const auto mission_time_us = Sim_run_clock_started ? timestamp_get_mission_time_in_microseconds() : 0;
 	json_t* result = json_pack("{s:i,s:s,s:i,s:f,s:f,s:f,s:f,s:f,s:b,s:s}",
 		"schema", 1,
 		"mission", mission_name,
@@ -384,7 +389,7 @@ static json_t* sim_run_snapshot(const char* termination)
 		"fixed_dt_effective", f2fl(fl2f(Cmdline_fixed_dt)),
 		"max_sim_time", Cmdline_max_sim_time,
 		"max_sim_time_effective", sim_time_limit_microseconds() / static_cast<double>(MICROSECONDS_PER_SECOND),
-		"simulated_seconds", timestamp_get_mission_time_in_microseconds() / static_cast<double>(MICROSECONDS_PER_SECOND),
+		"simulated_seconds", mission_time_us / static_cast<double>(MICROSECONDS_PER_SECOND),
 		"time_limit_reached", !strcmp(termination, "time_limit") ? 1 : 0,
 		"termination", termination);
 	if (result == nullptr) {
@@ -415,8 +420,9 @@ static void sim_run_end(const char* termination)
 		if (Cmdline_sim_result != nullptr) {
 			Sim_run_outcome = sim_run_snapshot(termination);
 		}
-		gameseq_post_event(GS_EVENT_QUIT_GAME);
 	}
+	// A state change (such as entering debrief) can discard the earlier quit event.
+	gameseq_post_event(GS_EVENT_QUIT_GAME);
 }
 
 int	frame_int = -1;
@@ -2106,6 +2112,11 @@ void game_init()
 
 	if (LoggingEnabled && Cmdline_debug_window) {
 		outwnd_debug_window_init();
+	}
+
+	// The frame profiler is an overlay and relies on rendered frame boundaries.
+	if (Cmdline_headless) {
+		Cmdline_frame_profile = false;
 	}
 
 	// This needs to happen after graphics initialization
@@ -4561,6 +4572,7 @@ void game_time_level_init()
 
 	Missiontime = 0;
 	timestamp_start_mission();
+	Sim_run_clock_started = true;
 }
 
 void game_time_level_close()
@@ -7213,7 +7225,7 @@ int game_main(int argc, char *argv[])
 	if (Cmdline_spew_pof_info) {
 		game_spew_pof_info();
 		game_shutdown();
-		return 0;
+		return Sim_run_result_write_failed ? 1 : 0;
 	}
 
 	// maybe spew VP CRCs, and exit
@@ -7221,7 +7233,7 @@ int game_main(int argc, char *argv[])
 		extern void cfile_spew_pack_file_crcs();
 		cfile_spew_pack_file_crcs();
 		game_shutdown();
-		return 0;
+		return Sim_run_result_write_failed ? 1 : 0;
 	}
 
 	// This needs to be done after the dynamic SEXP init so that our documentation contains the dynamic sexps
