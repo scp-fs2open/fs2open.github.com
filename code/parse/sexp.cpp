@@ -213,6 +213,7 @@ SCP_vector<sexp_oper> Operators = {
 	{ "is-previous-event-false",		OP_PREVIOUS_EVENT_FALSE,				2,	3,			SEXP_BOOLEAN_OPERATOR,	},
 	{ "is-previous-event-incomplete",	OP_PREVIOUS_EVENT_INCOMPLETE,			2,	3,			SEXP_BOOLEAN_OPERATOR,	},
 	{ "reset-event",					OP_RESET_EVENT,							1,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// Goober5000
+	{ "fail-event",						OP_FAIL_EVENT,							1,	INT_MAX,	SEXP_ACTION_OPERATOR,	},
 	{ "reset-goal",						OP_RESET_GOAL,							1,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// Goober5000
 
 	//Objectives Category
@@ -19382,30 +19383,42 @@ void sexp_reset_event(int node)
 	{
 		auto name = CTEXT(n);
 		int event_num = mission_event_lookup(name);
-		if (event_num >= 0)
-		{
-			auto eventp = &Mission_events[event_num];
-
-			eventp->result = 0;
-			eventp->timestamp = TIMESTAMP::invalid();
-
-			// clear the flags that are changed over the course of the event's lifetime,
-			// leaving alone the flags that define how the event is configured
-			eventp->flags &= ~MEF_CURRENT;
-			eventp->flags &= ~MEF_DIRECTIVE_SPECIAL;
-			eventp->flags &= ~MEF_DIRECTIVE_TEMP_TRUE;
-			eventp->flags &= ~MEF_TIMESTAMP_HAS_INTERVAL;
-			eventp->flags &= ~MEF_EVENT_IS_DONE;
-
-			eventp->count = 0;
-			eventp->satisfied_time = TIMESTAMP::invalid();
-			eventp->born_on_date = TIMESTAMP::invalid();
-			eventp->previous_result = 0;
-
-			flush_sexp_tree(eventp->formula);
-		}
-		else
+		if (event_num < 0)
 			Warning(LOCATION, "Could not find event '%s'", name);
+		// the running event's own bookkeeping comes after its actions, so its reset waits until then
+		else if (event_num == Event_index)
+			Event_pending_action = EventAction::Reset;
+		else
+			mission_event_reset(event_num);
+	}
+}
+
+/**
+ * Fails events that are not already done, as if their formulas had become known false.
+ */
+void sexp_fail_event(int node)
+{
+	for (int n = node; n >= 0; n = CDR(n))
+	{
+		auto name = CTEXT(n);
+		int event_num = mission_event_lookup(name);
+		if (event_num < 0)
+		{
+			Warning(LOCATION, "Could not find event '%s'", name);
+			continue;
+		}
+
+		// the running event's own bookkeeping comes after its actions, so its failure waits until then
+		if (event_num == Event_index)
+		{
+			Event_pending_action = EventAction::Fail;
+			continue;
+		}
+
+		if (Mission_events[event_num].flags & MEF_EVENT_IS_DONE)
+			continue;
+
+		mission_event_fail(event_num);
 	}
 }
 
@@ -28679,6 +28692,11 @@ int eval_sexp(int cur_node, int referenced_node)
 				sexp_val = SEXP_TRUE;
 				break;
 
+			case OP_FAIL_EVENT:
+				sexp_fail_event(node);
+				sexp_val = SEXP_TRUE;
+				break;
+
 			case OP_RESET_GOAL:
 				sexp_reset_goal(node);
 				sexp_val = SEXP_TRUE;
@@ -32319,6 +32337,7 @@ int query_operator_return_type(int op)
 		case OP_FORCE_REARM:
 		case OP_ABORT_REARM:
 		case OP_RESET_EVENT:
+		case OP_FAIL_EVENT:
 		case OP_RESET_GOAL:
 			return OPR_NULL;
 
@@ -33861,6 +33880,7 @@ int query_operator_argument_type(int op_index, int argnum)
 				return OPF_POSITIVE;
 
 		case OP_RESET_EVENT:
+		case OP_FAIL_EVENT:
 			return OPF_EVENT_NAME;
 
 		case OP_RESET_GOAL:
@@ -37030,6 +37050,7 @@ int get_category(int op_id)
 		case OP_EVENT_TRUE_MSECS_DELAY:
 		case OP_EVENT_FALSE_MSECS_DELAY:
 		case OP_RESET_EVENT:
+		case OP_FAIL_EVENT:
 		case OP_RESET_GOAL:
 			return OP_CATEGORY_GOAL_EVENT;
 
@@ -38912,6 +38933,17 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 
 	{ OP_RESET_EVENT, "Reset-Event (Action operator)\r\n"
 		"Clears all information associated with an event, resetting SEXP nodes and status flags so that it is as if the event had never been evaluated.  "
+		"An event that resets itself does so after its actions run, so no other event or directive sees it as true.  "
+		"Takes 1 or more arguments...\r\n"
+		"\tAll:\tName of the event"
+	},
+
+	{ OP_FAIL_EVENT, "Fail-Event (Action operator)\r\n"
+		"Fails one or more events, as if their formulas had become known false.  A failed event is never evaluated again, "
+		"is-event-false becomes true for it, events chained after it will not fire, and it gives no score.  A failed directive "
+		"shows as failed if the player has reached it; otherwise it never appears.  An event that is already done is left "
+		"alone.  An event that fails itself still runs its actions and records its result in the event log, then reports "
+		"failed.  If an event both fails and resets itself, the last call wins.\r\n"
 		"Takes 1 or more arguments...\r\n"
 		"\tAll:\tName of the event"
 	},
