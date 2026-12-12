@@ -11,6 +11,11 @@
 #include <QMessageBox>
 #include <QDebug>
 #include <QKeyEvent>
+#include <QAbstractButton>
+#include <QAbstractSpinBox>
+#include <QApplication>
+#include <QComboBox>
+#include <QLineEdit>
 #include <QProcess>
 #include <QSignalBlocker>
 #include <QSettings>
@@ -86,6 +91,21 @@
 SCP_string cmdline_build_string();
 
 namespace {
+
+// Tab is the Next Object shortcut, but in a text field, combo box or button it moves to the next field
+bool acceptTabInField(QKeyEvent* keyEvent)
+{
+	if (keyEvent->key() != Qt::Key_Tab || keyEvent->modifiers() != Qt::NoModifier) {
+		return false;
+	}
+	auto* focused = QApplication::focusWidget();
+	if (qobject_cast<QLineEdit*>(focused) == nullptr && qobject_cast<QAbstractSpinBox*>(focused) == nullptr &&
+		qobject_cast<QComboBox*>(focused) == nullptr && qobject_cast<QAbstractButton*>(focused) == nullptr) {
+		return false;
+	}
+	keyEvent->accept();
+	return true;
+}
 
 template<typename T>
 void copyActionSettings(QAction* action, T* target) {
@@ -326,6 +346,7 @@ void FredView::setEditor(Editor* editor, EditorViewport* viewport) {
 	// Scene Browser dock panel
 	_browserPanel = new SceneBrowserPanel(this, _viewport);
 	addDockWidget(Qt::LeftDockWidgetArea, _browserPanel);
+	_browserPanel->installEventFilter(this);
 	enforceSideDockAreas();
 
 	// Keep the Scene Browser toggle action in sync with the dock's visibility
@@ -357,6 +378,8 @@ void FredView::setEditor(Editor* editor, EditorViewport* viewport) {
 	addToolBar(Qt::TopToolBarArea, ui->toolBar);
 	addToolBarBreak(Qt::TopToolBarArea);
 	addToolBar(Qt::TopToolBarArea, ui->contextToolBar);
+	ui->toolBar->installEventFilter(this);
+	ui->contextToolBar->installEventFilter(this);
 	ui->toolBar->setVisible(true);
 	ui->contextToolBar->setVisible(true);
 
@@ -1246,6 +1269,7 @@ void FredView::quickRenameCurrentObject() {
 
 void FredView::initializeTransformBar() {
 	_transformToolBar = ui->transformToolBar;
+	_transformToolBar->installEventFilter(this);
 	_transformToolBar->setContextMenuPolicy(Qt::PreventContextMenu);
 	_transformToolBar->setVisible(true);
 
@@ -1544,27 +1568,36 @@ void FredView::onUpdateTransformBar() {
 	// ---- Spin box values (single selection only) ---------------------------
 	if (!valid) return;
 
-	auto setIfUnfocused = [](QDoubleSpinBox* sb, double val) {
-		if (!sb->hasFocus()) sb->setValue(val);
+	auto setIfUnfocused = [this](int idx, QDoubleSpinBox* sb, double val) {
+		if (!sb->hasFocus()) {
+			sb->setValue(val);
+			_transformLastWritten[idx] = sb->value();
+		}
 	};
 
 	if (rotateMode) {
 		angles ang{};
 		vm_extract_angles_matrix(&ang, &Objects[curObj].orient);
-		setIfUnfocused(_transformA, fl_degrees(ang.h));
-		setIfUnfocused(_transformB, fl_degrees(ang.p));
-		setIfUnfocused(_transformC, fl_degrees(ang.b));
+		setIfUnfocused(0, _transformA, fl_degrees(ang.h));
+		setIfUnfocused(1, _transformB, fl_degrees(ang.p));
+		setIfUnfocused(2, _transformC, fl_degrees(ang.b));
 	} else {
 		const vec3d& pos = Objects[curObj].pos;
-		setIfUnfocused(_transformA, pos.xyz.x);
-		setIfUnfocused(_transformB, pos.xyz.y);
-		setIfUnfocused(_transformC, pos.xyz.z);
+		setIfUnfocused(0, _transformA, pos.xyz.x);
+		setIfUnfocused(1, _transformB, pos.xyz.y);
+		setIfUnfocused(2, _transformC, pos.xyz.z);
 	}
 }
 
 void FredView::onTransformEditingFinished() {
 	const int  curObj      = fred->currentObject;
 	if (!query_valid_object(curObj)) return;
+
+	// leaving a field without editing it must not round the object to the box's precision or mark the mission modified
+	if (_transformA->value() == _transformLastWritten[0] && _transformB->value() == _transformLastWritten[1] &&
+		_transformC->value() == _transformLastWritten[2]) {
+		return;
+	}
 
 	const bool rotateMode  = _viewport->Editing_mode == CursorMode::Rotating;
 	const bool localMode   = !_viewport->Group_rotate;  // Local ON = individual = !Group_rotate
@@ -1637,6 +1670,7 @@ void FredView::onTransformEditingFinished() {
 		}
 	}
 
+	_transformLastWritten = {_transformA->value(), _transformB->value(), _transformC->value()};
 	fred->missionChanged();
 }
 
@@ -1689,9 +1723,12 @@ void FredView::ensureViewportFocus() {
 
 		// Don't steal focus from dock widget children — the user is intentionally
 		// interacting with a panel (search bar, buttons, checkboxes, etc.).
+		// In a toolbar only a text field keeps focus; a combo box gives it back so the camera keys still work.
+		const bool textField = qobject_cast<QAbstractSpinBox*>(focusedWidget) != nullptr ||
+			qobject_cast<QLineEdit*>(focusedWidget) != nullptr;
 		QWidget* w = focusedWidget;
 		while (w != nullptr) {
-			if (qobject_cast<QDockWidget*>(w) != nullptr) {
+			if (qobject_cast<QDockWidget*>(w) != nullptr || (textField && qobject_cast<QToolBar*>(w) != nullptr)) {
 				return;
 			}
 			w = w->parentWidget();
@@ -2264,6 +2301,9 @@ bool FredView::event(QEvent* event) {
 			event->accept();
 			return true;
 		}
+		if (acceptTabInField(keyEvent)) {
+			return true;
+		}
 		return QMainWindow::event(event);
 	}
 	case QEvent::WindowActivate:
@@ -2275,6 +2315,15 @@ bool FredView::event(QEvent* event) {
 	default:
 		return QMainWindow::event(event);
 	}
+}
+
+bool FredView::eventFilter(QObject* watched, QEvent* event)
+{
+	// a floating panel or toolbar is its own window, so its key events never reach FredView::event
+	if (event->type() == QEvent::ShortcutOverride && acceptTabInField(static_cast<QKeyEvent*>(event))) {
+		return true;
+	}
+	return QMainWindow::eventFilter(watched, event);
 }
 void FredView::changeEvent(QEvent* event) {
 	QMainWindow::changeEvent(event);

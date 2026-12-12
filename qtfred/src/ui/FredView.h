@@ -17,6 +17,8 @@
 #include <mission/FredRenderer.h>
 #include <mission/IDialogProvider.h>
 
+#include <array>
+#include <limits>
 #include <memory>
 #include <ui/widgets/ObjectComboBox.h>
 
@@ -196,6 +198,7 @@ class FredView: public QMainWindow, public IDialogProvider {
 	void viewWindowActivated();
  protected:
  bool event(QEvent* event) override;
+	bool eventFilter(QObject* watched, QEvent* event) override;
 	void changeEvent(QEvent* event) override;
  	void closeEvent(QCloseEvent* event) override;
 
@@ -343,6 +346,8 @@ class FredView: public QMainWindow, public IDialogProvider {
 	QDoubleSpinBox* _transformA          = nullptr;
 	QDoubleSpinBox* _transformB          = nullptr;
 	QDoubleSpinBox* _transformC          = nullptr;
+	std::array<double, 3> _transformLastWritten = {std::numeric_limits<double>::quiet_NaN(),
+		std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN()};
 	QComboBox*      _transformMoveSpeedCombo = nullptr;
 	QComboBox*      _transformRotSpeedCombo  = nullptr;
 	// Last camera speeds written to QSettings; lets us persist on change instead of only on close.
