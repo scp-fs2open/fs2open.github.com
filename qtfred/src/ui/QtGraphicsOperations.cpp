@@ -105,7 +105,7 @@ namespace fred {
 namespace {
 bool g_vulkanSurfaces = false;
 #if QTFRED_HAS_VULKAN
-// Set once QtGraphicsOperations builds the instance, cleared when it goes. Windows need to reach it
+// Set once QtGraphicsOperations builds the instance, cleared in its destructor. Windows need to reach it
 // at construction time (see fredVulkanInstance()), which is well before they could be handed one.
 QVulkanInstance* g_vulkanInstance = nullptr;
 #endif
@@ -130,6 +130,13 @@ QtGraphicsOperations::QtGraphicsOperations(Editor* editor) : _editor(editor) {
 	}
 }
 QtGraphicsOperations::~QtGraphicsOperations() {
+#if QTFRED_HAS_VULKAN
+	// _vulkanInstance goes with this object, so no window may reach it after this point.
+	if (g_vulkanInstance == _vulkanInstance.get()) {
+		g_vulkanInstance = nullptr;
+	}
+#endif
+
 	if (_vulkanLibraryLoaded) {
 		SDL_Vulkan_UnloadLibrary();
 		_vulkanLibraryLoaded = false;

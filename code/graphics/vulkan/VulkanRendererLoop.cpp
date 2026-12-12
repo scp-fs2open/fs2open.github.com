@@ -361,8 +361,15 @@ bool VulkanRenderer::useViewport(os::Viewport* viewport)
 		created->viewport = viewport;
 
 		if (!createTargetResources(*created)) {
-			mprintf(("Vulkan: could not present to this viewport; staying on the previous one.\n"));
+			mprintf(("Vulkan: could not present to this viewport. Staying on the previous one.\n"));
 			releaseTargetMemory(*created);
+			destroyTargetSwapChain(*created);
+			// Keep the surface. To release it, qtFRED destroys the native window, and a window inside
+			// createWindowContainer() then stays blank for good. The surface goes when the viewport
+			// is released or the renderer shuts down, and a later attempt uses it again.
+			if (created->surface) {
+				m_unusableSurfaces[viewport] = std::move(created->surface);
+			}
 			return false;
 		}
 
@@ -386,6 +393,10 @@ bool VulkanRenderer::useViewport(os::Viewport* viewport)
 
 void VulkanRenderer::releaseViewport(os::Viewport* viewport)
 {
+	// A viewport that could not be presented to can still hold its surface (see useViewport()). The
+	// window goes now, so the surface goes with it.
+	m_unusableSurfaces.erase(viewport);
+
 	auto entry = m_targets.find(viewport);
 	if (entry == m_targets.end()) {
 		return;
@@ -408,11 +419,16 @@ void VulkanRenderer::releaseViewport(os::Viewport* viewport)
 	m_device->waitIdle();
 
 	if (m_current == entry->second.get()) {
-		// Whatever was set up against this target cannot be presented now.
+		// Whatever was set up against this target cannot be presented now. Open a frame on the main
+		// target only if one was open here, the same as useViewport(). Otherwise the next
+		// gr_setup_frame() opens a second command buffer and render pass on top of this one.
+		const bool restartFrame = m_frameInProgress;
 		discardFrame();
 		m_current = m_mainTarget;
-		acquireNextSwapChainImage();
-		setupFrame();
+		if (restartFrame) {
+			acquireNextSwapChainImage();
+			setupFrame();
+		}
 	}
 
 	// Order matters and is not left to member destruction: the swap chain has to go before the
@@ -583,8 +599,8 @@ void VulkanRenderer::flip()
 	// setupFrame(): the texture manager frees them on a countdown of FRAMES_TO_WAIT calls, which
 	// only means "the GPU has moved on" if each call corresponds to a frame that actually
 	// completed. setupFrame() stopped being that the moment viewports could be switched --
-	// useViewport() sets a frame up on the incoming target without ever flipping it, so with
-	// qtFRED's briefing map running there are about three setupFrame() calls per completed frame.
+	// useViewport() sets a frame up on the incoming target without ever flipping it, so with two
+	// targets in use there can be several setupFrame() calls per completed frame.
 	// The countdown then ran out while uploads were still executing and freed command buffers in
 	// the pending state (VUID-vkFreeCommandBuffers-pCommandBuffers-00047). Ticking it here, next
 	// to the deletion queue and after the fence wait above, ties it back to real frame completion.

@@ -57,16 +57,12 @@ Vulkan loader, the required instance extensions, and `VkSurfaceKHR` creation for
 does not, so `getVulkanSupport()` falls back to the `os::GraphicsOperations` base class default of
 `nullptr` there, and `-vulkan` always falls back to OpenGL in the MFC editor.
 
-qtFRED presents to two independent surfaces: the main viewport, and the briefing map's own window,
-which renders on its own timer and switches between them with `gr_use_viewport()`. `VulkanRenderer`
-keeps a `VulkanPresentTarget` (surface, swap chain, framebuffers, sync objects) per viewport it has
-been asked to present to, created the first time that viewport is used and torn down when the
-viewport goes away — e.g. when the briefing editor dialog is closed, which happens against a live
-device since `BriefingEditorDialog` is built with `Qt::WA_DeleteOnClose`.
-
-**Known limitation:** the main viewport does not present while the briefing map's timer is driving
-the render loop (it sits on an already-acquired swap chain image the whole time). Not a regression
-and doesn't block using the backend; see that document's *Follow-up work* section.
+qtFRED presents only to its main viewport. Under Vulkan, the briefing map does not call
+`gr_use_viewport()`. It renders into an off-screen render target and reads the result back into a
+`QImage`, so it has no surface and no swap chain of its own. `VulkanRenderer` can still keep a
+`VulkanPresentTarget` (surface, swap chain, framebuffers, sync objects) for each viewport that
+`gr_use_viewport()` gets. It creates the target when the viewport is first used, and destroys it when
+the viewport is released. Nothing in qtFRED creates a second target today.
 
 `fred2/` (the Windows MFC editor) is out of scope and stays OpenGL-only.
 

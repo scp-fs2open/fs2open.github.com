@@ -812,6 +812,7 @@ void VulkanRenderer::shutdown()
 		destroyTargetSwapChain(*entry.second);
 		entry.second->surface.reset();
 	}
+	m_unusableSurfaces.clear();
 
 	// Deletion queue must be flushed before memory manager shutdown
 	if (m_deletionQueue) {

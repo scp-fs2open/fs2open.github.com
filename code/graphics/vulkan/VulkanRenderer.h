@@ -130,9 +130,10 @@ class VulkanRenderer {
 	/**
 	 * @brief Make a viewport's surface the one subsequent drawing presents to
 	 *
-	 * Backs gr_use_viewport(). Creating the target on first use is deliberate: qtFRED's briefing map
-	 * appears and disappears with its dialog, so there is no point in the session at which the full
-	 * set of viewports is known.
+	 * Backs gr_use_viewport(). Creating the target on first use is deliberate: a viewport can appear
+	 * and disappear with its window, so there is no point in the session at which the full set of
+	 * viewports is known. Nothing creates a second target today: qtFRED's briefing map renders
+	 * off-screen under Vulkan and does not call gr_use_viewport().
 	 *
 	 * A frame is always already open when this is called -- gr_flip() ends with gr_setup_frame() --
 	 * and it belongs to the outgoing target, which has also already acquired an image there. That
@@ -147,8 +148,8 @@ class VulkanRenderer {
 	 * @brief Drop the target belonging to a viewport that is going away
 	 *
 	 * Must be called while the renderer is still alive and before the viewport's window is
-	 * destroyed. qtFRED's briefing editor is opened with WA_DeleteOnClose, so this happens against a
-	 * live device every time the user closes the dialog.
+	 * destroyed. qtFRED's briefing map calls it against a live device every time the user closes the
+	 * briefing editor (WA_DeleteOnClose). Under Vulkan, that viewport normally has no target.
 	 */
 	void releaseViewport(os::Viewport* viewport);
 
@@ -690,19 +691,23 @@ class VulkanRenderer {
 	vk::Queue m_graphicsQueue;
 	vk::Queue m_presentQueue;
 
-	// Everything downstream of a surface lives in the target it belongs to. There is exactly one in
-	// the game; qtFRED presents through two (its main viewport and the briefing map).
+	// Everything downstream of a surface lives in the target it belongs to. Today there is exactly
+	// one, in the game and in qtFRED. qtFRED's briefing map renders off-screen under Vulkan.
 	//
 	// m_current means only "where drawing goes right now" -- the frame loop reads it, the setup path
 	// does not. Everything that builds or tears down a target takes it as a parameter, so a target
 	// can be built before it is ever current and abandoned if that fails.
 	//
-	// Keyed by os::Viewport* rather than by index into os::viewports, deliberately: qtFRED's
-	// briefing map hands its viewport straight to gr_use_viewport() and never registers it with
-	// os::addViewport(), so that list does not contain every viewport we present to.
+	// Keyed by os::Viewport* rather than by index into os::viewports, deliberately: a caller can
+	// give gr_use_viewport() a viewport that it never registered with os::addViewport() (qtFRED's
+	// briefing map does that under OpenGL), so that list does not contain every viewport.
 	SCP_unordered_map<os::Viewport*, std::unique_ptr<VulkanPresentTarget>> m_targets;
 	VulkanPresentTarget* m_mainTarget = nullptr;
 	VulkanPresentTarget* m_current = nullptr;
+
+	// Surfaces of viewports that useViewport() could not build a target for. They stay alive
+	// because a release can destroy the native window (see useViewport()).
+	SCP_unordered_map<os::Viewport*, VulkanSurfaceHandle> m_unusableSurfaces;
 
 	bool m_hdrMetadataSupported = false; // VK_EXT_hdr_metadata device extension enabled
 

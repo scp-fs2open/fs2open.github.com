@@ -236,8 +236,8 @@ bool VulkanRenderer::initialize()
 	}
 
 	// Everything from the surface down hangs off a target, so the main one has to exist before
-	// createTargetSurface() has anywhere to put its handle. The game only ever has this one; qtFRED
-	// adds a second when the briefing map first asks to be rendered into.
+	// createTargetSurface() has anywhere to put its handle. The game and qtFRED have only this one.
+	// useViewport() adds a target for each other viewport that it gets.
 	auto mainTarget = std::make_unique<VulkanPresentTarget>();
 	mainTarget->viewport = os::getMainViewport();
 	m_mainTarget = mainTarget.get();

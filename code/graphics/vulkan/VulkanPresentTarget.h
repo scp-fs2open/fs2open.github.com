@@ -52,10 +52,10 @@ class VulkanSurfaceHandle {
 /**
  * @brief One presentable surface and everything sized to it
  *
- * The renderer used to hold exactly one of each of these, which is all the game ever needs. qtFRED
- * presents through two independent windows -- its main viewport and the briefing map, which renders
- * on its own timer -- and switches between them with gr_use_viewport(), so each needs its own
- * surface, swap chain and extent-sized resources.
+ * The renderer used to hold exactly one of each of these, which is all the game ever needs. A
+ * caller that presents through more than one window switches between them with gr_use_viewport(),
+ * and each window needs its own surface, swap chain and extent-sized resources. Nothing creates a
+ * second target today: qtFRED's briefing map renders off-screen under Vulkan.
  *
  * What is *not* here is as deliberate as what is: the render passes, the post-processor and the
  * frame-in-flight cursor stay on the renderer. See the comments on those members.
@@ -129,9 +129,9 @@ struct VulkanPresentTarget {
 	// has returned that same image. Keying it on the image is what makes that automatic; keying it
 	// on the frame slot (2 of them against 4 images) meant a submit could re-signal a semaphore the
 	// presentation engine still held (VUID-vkQueueSubmit-pSignalSemaphores-00067). That normally
-	// resolves itself once the image comes round again -- but a target that stops presenting (the
-	// main viewport, once qtFRED's briefing map is driving the render loop) never re-acquires it,
-	// and the pending question hangs the validation layer's state tracking for good.
+	// resolves itself once the image comes round again -- but a target that stops presenting (for
+	// example, while another target is current) never re-acquires it, and the pending question
+	// hangs the validation layer's state tracking for good.
 	SCP_vector<vk::UniqueSemaphore> renderFinishedSemaphores;
 
 	// vkAcquireNextImageKHR hands out an image that only a present gives back, so a viewport switch

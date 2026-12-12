@@ -198,6 +198,14 @@ void VulkanSurfaceHandle::reset()
 
 bool VulkanRenderer::createTargetSurface(VulkanPresentTarget& target)
 {
+	// An earlier attempt for this viewport failed after it got a surface. Use that surface again.
+	const auto unusable = m_unusableSurfaces.find(target.viewport);
+	if (unusable != m_unusableSurfaces.end()) {
+		target.surface = std::move(unusable->second);
+		m_unusableSurfaces.erase(unusable);
+		return true;
+	}
+
 	auto* vulkanSupport = m_graphicsOps->getVulkanSupport();
 	Assertion(vulkanSupport != nullptr, "initializeInstance() should have rejected this already!");
 
@@ -766,17 +774,22 @@ bool VulkanRenderer::recreateSwapChain(VulkanPresentTarget& target)
 	// Recreate the post-processor's extent-sized targets (scene color/depth,
 	// G-buffer, bloom chains, LDR/SMAA targets, ...). Its render passes and
 	// samplers are extent-independent and stay alive, keeping pipelines valid.
-	if (m_postProcessor && !m_postProcessor->resize(target.renderExtent, target.compositionExtent)) {
+	// The post-processor belongs to the main target (useSceneTarget() requires isMainTargetCurrent()),
+	// so a rebuild of another target must not resize it to that target's window.
+	const bool isMainTarget = &target == m_mainTarget;
+	if (isMainTarget && m_postProcessor &&
+		!m_postProcessor->resize(target.renderExtent, target.compositionExtent)) {
 		mprintf(("Vulkan: post-processor resize failed, disabling post-processing!\n"));
 		setPostProcessor(nullptr);
 		m_postProcessor->shutdown();
 		m_postProcessor.reset();
 	}
 
-	// Drop renderer-side cached state that may reference destroyed views
-	if (m_drawManager) {
+	// Drop renderer-side cached state that may reference destroyed post-processor views
+	if (isMainTarget && m_drawManager) {
 		m_drawManager->onResize();
 	}
+	m_sceneDepthSaved = false;
 	m_sceneDepthCopiedThisFrame = false;
 
 	// Update VulkanRenderFrame handles to point to the new swap chain.
