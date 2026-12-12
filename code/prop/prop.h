@@ -2,13 +2,18 @@
 
 #include "globalincs/pstypes.h"
 
+#include "io/timer.h"
 #include "mission/mission_flags.h"
 #include "object/object.h"
 #include "object/objcollide.h"
+#include "parse/sexp.h"
 #include "prop/prop_flags.h"
 #include "ship/ship.h"
 
 #define MAX_PROP_DETAIL_LEVELS    MAX_SHIP_DETAIL_LEVELS
+
+// in seconds; the timers count milliseconds in an int
+constexpr int MAX_PROP_CUE_DELAY = 99999;
 
 typedef struct prop_info {
 	SCP_string name;                                            // Prop name
@@ -27,7 +32,7 @@ typedef struct prop_info {
 
 typedef struct prop {
 	char prop_name[NAME_LENGTH];
-	int objnum;
+	int objnum = -1;
 	int prop_info_index;
 	int model_instance_num;
 	uint create_time;                     // time prop was created, set by gettime()
@@ -37,6 +42,11 @@ typedef struct prop {
 	// glow points
 	SCP_deque<bool> glow_point_bank_active;
 	flagset<Prop::Prop_Flags> flags;
+	int spawn_cue = Locked_sexp_true;
+	int spawn_delay = 0;
+	int despawn_cue = Locked_sexp_false;
+	int despawn_delay = 0;
+	TIMESTAMP despawn_timestamp;
 } prop;
 
 typedef struct prop_category {
@@ -51,7 +61,57 @@ typedef struct parsed_prop {
 	vec3d position;
 	flagset<Mission::Parse_Object_Flags> flags;
 	SCP_string fred_layer = "Default";
+	int spawn_cue = Locked_sexp_true;
+	int spawn_delay = 0;
+	int despawn_cue = Locked_sexp_false;
+	int despawn_delay = 0;
+	TIMESTAMP spawn_timestamp;
+	int collision_group_id = 0;
+	int registry_index = -1;
 } parsed_prop;
+
+// Overall prop status, for reference by sexps and scripts.  This follows the ship registry.
+enum class PropStatus {
+	// The prop_registry_entry hasn't been initialized yet
+	INVALID = 0,
+
+	// A mission prop is waiting for its spawn cue as a parsed prop
+	NOT_YET_PRESENT,
+
+	// A prop is currently in-mission, and its objp and propp pointers are valid
+	PRESENT,
+
+	// A prop has despawned or vanished; the objp and propp pointers are nullptr
+	EXITED
+};
+
+struct prop_registry_entry {
+	PropStatus status = PropStatus::INVALID;
+	char name[NAME_LENGTH] = {0};
+
+	int pprop_num = -1;
+	int objnum = -1;
+	int propnum = -1;
+
+	prop_registry_entry(const char* _name);
+
+	inline bool has_p_propp() const
+	{
+		return pprop_num >= 0;
+	}
+	inline bool has_objp() const
+	{
+		return objnum >= 0;
+	}
+	inline bool has_propp() const
+	{
+		return propnum >= 0;
+	}
+
+	parsed_prop* p_propp() const;
+	object* objp() const;
+	prop* propp() const;
+};
 
 extern bool Props_inited;
 
@@ -67,6 +127,20 @@ extern SCP_vector<prop_category> Prop_categories;
 // The vector is cleared at the end of each mission, never during.
 extern SCP_vector<std::optional<prop>> Props;
 
+extern SCP_vector<prop_registry_entry> Prop_registry;
+extern SCP_unordered_map<SCP_string, int, SCP_string_lcase_hash, SCP_string_lcase_equal_to> Prop_registry_map;
+extern bool Prop_registry_names_moved;
+
+int prop_registry_get_index(const char* name);
+const prop_registry_entry* prop_registry_get(const char* name);
+int prop_registry_get_index_of(int propnum);
+void prop_registry_rename(int entry_index, const char* new_name, bool erase_old_key);
+
+/**
+ * @brief The state of the mission prop a parsed prop describes: EXITED once a prop made later has taken its entry.
+ */
+PropStatus parsed_prop_status(const parsed_prop& p_prop);
+
 inline int prop_info_size()
 {
 	return static_cast<int>(Prop_info.size());
@@ -76,7 +150,20 @@ inline int prop_info_size()
 void prop_init();
 
 // Object management
-int prop_create(const matrix* orient, const vec3d* pos, int prop_type, const char* name = nullptr);
+int prop_create(const matrix* orient,
+	const vec3d* pos,
+	int prop_type,
+	const char* name = nullptr,
+	int registry_index = -1);
+/**
+ * @brief Marks a prop as having left the mission, in the frame it leaves.
+ */
+void prop_cleanup(int propnum);
+/**
+ * @brief Marks a registry entry as having left the mission and hands its name back, as prop_cleanup does for a prop.
+ * @note A client uses it for a mission prop that the server says left before the client joined.
+ */
+void prop_registry_mark_exited(int entry_index);
 void prop_delete(object* obj);
 void prop_render(object* obj, model_draw_list* scene);
 

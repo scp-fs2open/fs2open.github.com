@@ -5441,6 +5441,38 @@ int Fred_mission_save::save_wings()
 // When you add a new editable prop field, touch all three.
 int Fred_mission_save::save_props()
 {
+	auto save_cue = [this](const char* key, int cue, int default_cue) {
+		if (cue == default_cue) {
+			bypass_comment((SCP_string(";;FSO 26.3.0;; ") + key).c_str(), "$Name:");
+			return;
+		}
+
+		if (optional_string_fred(key, "$Name:")) {
+			parse_comments();
+		} else {
+			fout_version("\n%s", key);
+		}
+
+		SCP_string sexp_out;
+		convert_sexp_to_string(sexp_out, cue, SEXP_SAVE_MODE);
+		fout_version(" %s", sexp_out.c_str());
+	};
+
+	auto save_delay = [this](const char* key, int delay) {
+		if (delay == 0) {
+			bypass_comment((SCP_string(";;FSO 26.3.0;; ") + key).c_str(), "$Name:");
+			return;
+		}
+
+		if (optional_string_fred(key, "$Name:")) {
+			parse_comments();
+		} else {
+			fout_version("\n%s", key);
+		}
+
+		fout(" %d", delay);
+	};
+
 	auto num_props = count_items_with_value(Props);
 
 	if ((save_config.save_format != MissionFormat::RETAIL) && (num_props > 0)) {
@@ -5495,6 +5527,14 @@ int Fred_mission_save::save_props()
 
 					fout(" %s", p->fred_layer.c_str());
 				}
+
+				// see check_for_26_3_data()
+				fso_comment_push(";;FSO 26.3.0;;");
+				save_cue("+Spawn Cue:", p->spawn_cue, Locked_sexp_true);
+				save_delay("+Spawn Delay:", p->spawn_delay);
+				save_cue("+Despawn Cue:", p->despawn_cue, Locked_sexp_false);
+				save_delay("+Despawn Delay:", p->despawn_delay);
+				fso_comment_pop();
 
 				fso_comment_pop();
 			}

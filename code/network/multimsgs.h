@@ -558,6 +558,46 @@ void process_self_destruct_packet(ubyte *data, header *hinfo);
 void send_sexp_packet(ubyte *sexp_packet, int num_ubytes);
 void process_sexp_packet(ubyte *data, header *hinfo);
 
+/**
+ * @brief Tells clients that a prop from the mission file has spawned.
+ * @param[in] parsed_index The prop's index in Parse_props, which is the same for every player.
+ * @param[in] signature The network signature the server gave the prop.
+ * @param[in] name The name the prop has on the server, which can be a generated one.
+ * @param[in] pl The one player to tell, or nullptr for every player.
+ */
+void send_prop_spawn_packet(int parsed_index, ushort signature, const char* name, net_player* pl = nullptr);
+
+/**
+ * @brief Tells clients to create a prop that is not in the mission file.
+ * @param[in] objp The prop the server created.
+ * @param[in] pl The one player to tell, or nullptr for every player.
+ */
+void send_prop_create_packet(const object* objp, net_player* pl = nullptr);
+
+/**
+ * @brief Tells clients to remove a prop.
+ * @param[in] signature The prop's network signature.
+ * @param[in] pl The one player to tell, or nullptr for every player.
+ */
+void send_prop_remove_packet(ushort signature, net_player* pl = nullptr);
+
+/**
+ * @brief Tells a joining player that a prop from the mission file spawned and left before the player joined.
+ * @param[in] parsed_index The prop's index in Parse_props, which is the same for every player.
+ * @param[in] pl The player to tell.
+ */
+void send_prop_exited_packet(int parsed_index, net_player* pl);
+
+/**
+ * @brief Sends one player every prop change since the mission loaded.
+ * @note Call it when the server starts including an in-game joiner in its broadcasts, so no change is missed. This
+ * relies on broadcasts skipping a player until NETINFO_FLAG_INGAME_JOIN is cleared; a change sent before the
+ * snapshot would reach the joiner in the wrong order.
+ */
+void send_prop_state(net_player* pl);
+
+void process_prop_info_packet(ubyte* data, header* hinfo);
+
 // Turret is tracking new object.
 void send_turret_tracking_packet(int ship_objnum, int subsys_index);
 void process_turret_tracking_packet(ubyte *data, header *hinfo);

@@ -6019,10 +6019,9 @@ const ship_registry_entry *eval_ship(int node)
 }
 
 /**
- * Gets a prop from a sexp node.  Returns the prop entry, or nullptr if the prop is unknown.
- * May be overkill for props. Research required.
+ * Gets a prop from a sexp node.  Returns the prop registry entry, or nullptr if the prop is unknown.
  */
-prop* eval_prop(int node)
+const prop_registry_entry *eval_prop(int node)
 {
 	if (node < 0)
 		return nullptr;
@@ -6034,12 +6033,9 @@ prop* eval_prop(int node)
 		if (Sexp_nodes[node].cache->sexp_node_data_type != OPF_PROP)
 			return nullptr;
 
-		// props can be removed mid-mission, so the cache also holds the object signature to catch that
-		auto objp = &Objects[Sexp_nodes[node].cache->ship_registry_index];
-		if (objp->signature == Sexp_nodes[node].cache->numeric_literal)
-			return prop_id_lookup(objp->instance);
-
-		Sexp_nodes[node].cache.reset();
+		// once a rename has moved a prop name, the cached prop may no longer be the one with this name
+		if (!Prop_registry_names_moved)
+			return &Prop_registry[Sexp_nodes[node].cache->other_index];
 	}
 
 	// maybe forward to a special-arg node
@@ -6052,16 +6048,15 @@ prop* eval_prop(int node)
 			return eval_prop(arg_node);
 	}
 
-	auto prop_idx = prop_name_lookup(CTEXT(node));
-	if (prop_idx >= 0)
+	// look up the prop in the prop registry
+	int prop_entry_index = prop_registry_get_index(CTEXT(node));
+	if (prop_entry_index >= 0)
 	{
-		auto propp = prop_id_lookup(prop_idx);
-
 		// cache the value if it can't change later and we're in-game
 		if (!Fred_running && !is_node_value_dynamic(node))
-			Sexp_nodes[node].cache = std::make_unique<sexp_cached_data>(OPF_PROP, Objects[propp->objnum].signature, propp->objnum);
+			Sexp_nodes[node].cache = std::make_unique<sexp_cached_data>(OPF_PROP, prop_entry_index);
 
-		return propp;
+		return &Prop_registry[prop_entry_index];
 	}
 
 	// we know nothing about this prop, apparently
@@ -19975,6 +19970,11 @@ void sexp_prop_create(int n)
 		return;
 
 	// note: model_page_in_textures was called via the sexp preloader
+
+	// the flag is how the server finds this prop again for a player who joins later
+	prop_id_lookup(Objects[objnum].instance)->flags.set(Prop::Prop_Flags::Made_by_sexp);
+	if (MULTIPLAYER_MASTER)
+		send_prop_create_packet(&Objects[objnum]);
 }
 
 // Goober5000
@@ -20071,8 +20071,11 @@ void sexp_prop_vanish(int n)
 {
 	for (; n != -1; n = CDR(n)) {
 		auto prop_entry = eval_prop(n);
-		if (prop_entry != nullptr) {
-			Objects[prop_entry->objnum].flags.set(Object::Object_Flags::Should_be_dead);
+		if (prop_entry != nullptr && prop_entry->status == PropStatus::PRESENT) {
+			prop_entry->objp()->flags.set(Object::Object_Flags::Should_be_dead);
+			if (MULTIPLAYER_MASTER)
+				send_prop_remove_packet(prop_entry->objp()->net_signature);
+			prop_cleanup(prop_entry->propnum);
 		}
 	}
 }
@@ -22226,8 +22229,8 @@ void sexp_activate_deactivate_glow_maps(int n, bool activate)
 		}
 
 		auto prop_entry = eval_prop(n);
-		if (prop_entry != nullptr) {
-			prop_entry->flags.set(Prop::Prop_Flags::Glowmaps_disabled, !activate);
+		if (prop_entry != nullptr && prop_entry->has_propp()) {
+			prop_entry->propp()->flags.set(Prop::Prop_Flags::Glowmaps_disabled, !activate);
 		}
 	}
 }
@@ -27802,7 +27805,8 @@ void sexp_manipulate_colgroup(int node, bool add_to_group)
 {
 	int colgroup_id = 0;
 	const ship_registry_entry* ship_entry = nullptr;
-	const prop* prop_entry = nullptr;
+	const prop_registry_entry* prop_entry = nullptr;
+	int prop_index = -1;
 	SCP_string name;
 
 	// Ship
@@ -27820,8 +27824,13 @@ void sexp_manipulate_colgroup(int node, bool add_to_group)
 		prop_entry = eval_prop(node);
 
 		if (prop_entry) {
-			colgroup_id = Objects[prop_entry->objnum].collision_group_id;
-			name = prop_entry->prop_name;
+			if (prop_entry->status == PropStatus::EXITED)
+				return;
+
+			colgroup_id = (prop_entry->has_objp()) ? prop_entry->objp()->collision_group_id
+												   : prop_entry->p_propp()->collision_group_id;
+			name = prop_entry->name;
+			prop_index = static_cast<int>(prop_entry - Prop_registry.data());
 		} else { // Not a prop or a ship so warn and return
 			Warning(LOCATION, "Invalid object %s specified in manipulate-colgroup SEXP", CTEXT(node));
 			return;
@@ -27865,7 +27874,16 @@ void sexp_manipulate_colgroup(int node, bool add_to_group)
 
 	// Apply it to prop
 	if (prop_entry) {
-		Objects[prop_entry->objnum].collision_group_id = colgroup_id;
+		// a group argument can run Lua that creates a prop and moves the registry, so the entry is found again
+		prop_entry = &Prop_registry[prop_index];
+		if (prop_entry->status == PropStatus::EXITED)
+			return;
+
+		if (prop_entry->has_objp()) {
+			prop_entry->objp()->collision_group_id = colgroup_id;
+		} else {
+			prop_entry->p_propp()->collision_group_id = colgroup_id;
+		}
 	}
 }
 
@@ -27907,12 +27925,20 @@ void sexp_manipulate_colgroup_new(int node, bool add_to_group)
 			auto prop_entry = eval_prop(node);
 
 			if (prop_entry) {
-				object& obj = Objects[prop_entry->objnum];
+				if (prop_entry->status == PropStatus::EXITED)
+					continue;
 
-				if (add_to_group)
-					obj.collision_group_id |= (1 << group);
-				else
-					obj.collision_group_id &= ~(1 << group);
+				if (prop_entry->has_objp()) {
+					if (add_to_group)
+						prop_entry->objp()->collision_group_id |= (1 << group);
+					else
+						prop_entry->objp()->collision_group_id &= ~(1 << group);
+				} else {
+					if (add_to_group)
+						prop_entry->p_propp()->collision_group_id |= (1 << group);
+					else
+						prop_entry->p_propp()->collision_group_id &= ~(1 << group);
+				}
 			}
 		}
 	}
@@ -27934,10 +27960,12 @@ int sexp_get_colgroup(int node)
 	// Prop
 	} else {
 		auto prop_entry = eval_prop(node);
-		if (prop_entry) {
-			const object& obj = Objects[prop_entry->objnum];
-
-			return obj.collision_group_id;
+		// a prop that has left is not NAN_FOREVER as a ship is: prop-create can bring its name back
+		if (prop_entry && prop_entry->status != PropStatus::EXITED) {
+			if (prop_entry->has_objp())
+				return prop_entry->objp()->collision_group_id;
+			else
+				return prop_entry->p_propp()->collision_group_id;
 		}
 	}
 
@@ -35452,6 +35480,17 @@ std::pair<int, sexp_src> query_referenced_in_sexp(sexp_ref_type  /*type*/, const
 		}
 	}
 
+	for (i = 0; i < static_cast<int>(Props.size()); i++) {
+		if (Props[i].has_value()) {
+			if (query_node_in_sexp(n, Props[i]->spawn_cue)) {
+				return std::make_pair(i, sexp_src::PROP_SPAWN);
+			}
+			if (query_node_in_sexp(n, Props[i]->despawn_cue)) {
+				return std::make_pair(i, sexp_src::PROP_DESPAWN);
+			}
+		}
+	}
+
 	for (i=0; i<(int)Mission_events.size(); i++){
 		if (query_node_in_sexp(n, Mission_events[i].formula)){
 			return std::make_pair(i, sexp_src::EVENT);
@@ -41805,7 +41844,7 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 
 	{ OP_PROP_VANISH, "prop-vanish\r\n"
 		"\tMakes the named prop vanish\r\n"
-		"\tSingle Player Only!\r\n"
+		"\tIn multiplayer it does not reach props that a script made on another player's computer.\r\n"
 		"\t1: List of prop names to vanish (prop must be in-mission)\r\n"},
 
 	{ OP_DESTROY_INSTANTLY, "destroy-instantly\r\n"
