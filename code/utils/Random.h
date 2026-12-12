@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <iterator>
+#include <random>
 #include <type_traits>
 
 namespace util {
@@ -21,6 +22,7 @@ public:
 
 	// A one-off shuffle seed; use the range seeder for a replay, otherwise preserve OS entropy.
 	static unsigned int shuffle_seed();
+	static bool use_replay_shuffle();
 
 	// return a value in [0, MAX_VALUE]
 	static int next(); // uniformly between 0 and MAX_VALUE
@@ -80,6 +82,18 @@ void deterministic_shuffle(RandomIt first, RandomIt last, URBG &&g)
 		auto r = static_cast<uint64_t>(g() - gen_t::min());
 		auto j = static_cast<diff_t>(r % static_cast<uint64_t>(i + 1));
 		std::iter_swap(first + i, first + j);
+	}
+}
+
+// Use the portable permutation for direct replay; keep the stock shuffle and entropy elsewhere.
+template <typename RandomIt>
+void replay_aware_shuffle(RandomIt first, RandomIt last)
+{
+	std::mt19937 rng(Random::shuffle_seed());
+	if (Random::use_replay_shuffle()) {
+		deterministic_shuffle(first, last, rng);
+	} else {
+		std::shuffle(first, last, rng);
 	}
 }
 } // namespace util

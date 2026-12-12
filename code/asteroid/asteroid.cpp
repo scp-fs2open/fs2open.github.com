@@ -1901,8 +1901,7 @@ static void asteroid_maybe_break_up(object *pasteroid_obj)
 								roids_to_create.push_back(split->asteroid_type);
 					}
 
-					std::mt19937 shuffle_rng(util::Random::shuffle_seed());
-					std::shuffle(roids_to_create.begin(), roids_to_create.end(), shuffle_rng);
+					util::replay_aware_shuffle(roids_to_create.begin(), roids_to_create.end());
 
 					size_t total_roids = roids_to_create.size();
 					for (size_t i = 0; i < total_roids; i++) {

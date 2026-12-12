@@ -1945,8 +1945,9 @@ void game_init()
 
 	// Seed the existing range source before table parsing for explicit, direct SP replays.
 	// Leave ordinary startup and explicit multiplayer entry on the stock paths.
-	if (Cmdline_reuse_rng_seed && Cmdline_start_mission && !Is_standalone
-		&& !Cmdline_start_netgame && !Cmdline_connect_addr) {
+	const bool replay_rng_seeded = Cmdline_reuse_rng_seed && Cmdline_start_mission && !Is_standalone
+		&& !Cmdline_start_netgame && !Cmdline_connect_addr;
+	if (replay_rng_seeded) {
 		Random::seed_for_replay(Cmdline_rng_seed);
 	} else {
 		Random::seed(static_cast<unsigned int>(time(nullptr)));
@@ -1976,6 +1977,7 @@ void game_init()
 		nprintf(("Network", "Standalone running\n"));
 	}
 
+	mprintf(("Replay RNG seeding: %s\n", replay_rng_seeded ? "enabled for direct single-player replay" : "not enabled"));
 	mprintf(("Platform: %s\n", SDL_GetPlatform()));
 	mprintf(("CPU: %s, %d logical cores\n", get_cpu_type(), SDL_GetNumLogicalCPUCores()));
 	mprintf(("Memory: %d MiB\n", SDL_GetSystemRAM()));

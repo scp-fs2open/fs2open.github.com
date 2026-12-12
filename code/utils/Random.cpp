@@ -68,9 +68,14 @@ void Random::seed_for_replay(unsigned int val)
 	Replay_seed_initialized = true;
 }
 
+bool Random::use_replay_shuffle()
+{
+	return Replay_seed_initialized && !(Game_mode & GM_MULTIPLAYER);
+}
+
 unsigned int Random::shuffle_seed()
 {
-	if (Replay_seed_initialized && !(Game_mode & GM_MULTIPLAYER)) {
+	if (use_replay_shuffle()) {
 		return static_cast<unsigned int>(seeder());
 	}
 
