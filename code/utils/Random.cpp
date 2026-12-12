@@ -1,18 +1,23 @@
 #include "Random.h"
 #include "RandomRange.h"
 
+#include "math/staticrand.h"
+
 #include <limits>
 #include <random>
 
 #include <cstdint>
 
 #include "globalincs/pstypes.h"
+#include "globalincs/systemvars.h"
 
 namespace util {
 
 thread_local std::mt19937 seeder {std::random_device()()};
 
 namespace {
+thread_local bool Replay_seed_initialized = false;
+
 template <typename RngType>
 class RandomImpl {
 public:
@@ -54,6 +59,30 @@ void Random::seed(unsigned int val)
 	SCP_rng.seed(val);
 }
 
+void Random::seed_for_replay(unsigned int val)
+{
+	// Preserve the explicit seed's existing gameplay meaning; do not spend a gameplay draw
+	// ordering a message or selecting asteroid split child types.
+	seed(val);
+	seeder.seed(val);
+	Replay_seed_initialized = true;
+}
+
+bool Random::use_replay_shuffle()
+{
+	return Replay_seed_initialized && !(Game_mode & GM_MULTIPLAYER);
+}
+
+unsigned int Random::shuffle_seed()
+{
+	if (use_replay_shuffle()) {
+		return static_cast<unsigned int>(seeder());
+	}
+
+	std::random_device rd;
+	return rd();
+}
+
 int Random::next()
 {
 	return SCP_rng.next();
@@ -83,5 +112,13 @@ bool Random::flip_coin()
 void Random::advance(unsigned long long distance)
 {
 	SCP_rng.advance(distance);
+}
+
+static_assert(StaticRandGenerator::max() == static_cast<unsigned int>(STATIC_RAND_MAX), "StaticRandGenerator::max() must match STATIC_RAND_MAX");
+
+StaticRandGenerator::result_type StaticRandGenerator::operator()()
+{
+	// mask before the cast: static_rand() negates a negative input, which would overflow for INT_MIN
+	return static_cast<result_type>(static_rand(static_cast<int>((m_seed + m_count++) & 0x7fffffffu)));
 }
 } // namespace util
