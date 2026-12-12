@@ -259,6 +259,7 @@ def main():
         except:
             sys.stderr.write('Error exporting fixes.\n')
             traceback.print_exc()
+            sys.exit(1)
 
     if tmpdir:
         shutil.rmtree(tmpdir)
