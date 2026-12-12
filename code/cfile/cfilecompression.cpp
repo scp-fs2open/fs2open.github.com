@@ -14,6 +14,7 @@
 #include "lz4.h"
 #include "cfilecompression.h"
 #include "cfilearchive.h"
+#include "cfilepack.h"
 
 /*INTERNAL FUNCTIONS*/
 /*LZ41*/
@@ -92,7 +93,7 @@ int comp_fseek(CFILE* cf, int offset, int where)
 //Special fseek for compressed files handled by FSO, only SEEK_SET and SEEK_END is supported.
 int fso_fseek(CFILE* cfile, int offset, int where)
 {
-	size_t goal_position;
+	uint64_t goal_position;
 
 	switch (where) {
 	case SEEK_SET: goal_position = offset + cfile->lib_offset; break;
@@ -106,8 +107,7 @@ int fso_fseek(CFILE* cfile, int offset, int where)
 	int result = 0;
 	if (cfile->fp)
 	{
-		result = fseek(cfile->fp, (long)goal_position, SEEK_SET);
-		Assertion(goal_position >= cfile->lib_offset, "Invalid offset values detected while seeking! Goal was " SIZE_T_ARG ", lib_offset is " SIZE_T_ARG ".", goal_position, cfile->lib_offset);
+		result = goal_position <= INT64_MAX ? cf_stdio_seek(cfile->fp, static_cast<int64_t>(goal_position), SEEK_SET) : -1;
 	}
 	return result;
 }
@@ -153,8 +153,8 @@ void lz41_load_offsets(CFILE* cf)
 
 size_t lz41_stream_random_access(CFILE* cf, char* bytes_out, size_t offset, size_t length)
 {
-	LZ4_streamDecode_t lz4_stream_decode_body;
-	LZ4_streamDecode_t* lz4_stream_decode = &lz4_stream_decode_body;
+	LZ4_streamDecode_t lz4_stream_decode;
+	LZ4_setStreamDecode(&lz4_stream_decode, nullptr, 0);
 	/* The blocks (current_block to end_block) contain the data we want */
 	size_t current_block = offset / cf->compression_info.block_size;
 	size_t end_block = ((offset + length - 1) / cf->compression_info.block_size) + 1;
@@ -185,7 +185,7 @@ size_t lz41_stream_random_access(CFILE* cf, char* bytes_out, size_t offset, size
 			auto bytes_read = fread(cmp_buf, cmp_bytes, 1, cf->fp);
 			Assertion(bytes_read == 1, "Error reading from compressed file.");
 
-			cf->compression_info.last_decoded_block_bytes = LZ4_decompress_safe_continue(lz4_stream_decode, cmp_buf, cf->compression_info.decoder_buffer, cmp_bytes, cf->compression_info.block_size);
+			cf->compression_info.last_decoded_block_bytes = LZ4_decompress_safe_continue(&lz4_stream_decode, cmp_buf, cf->compression_info.decoder_buffer, cmp_bytes, cf->compression_info.block_size);
 			if (cf->compression_info.last_decoded_block_bytes <= 0)
 			{
 				free(cmp_buf);
