@@ -608,7 +608,9 @@ int create_ship(matrix *orient, vec3d *pos, int ship_type)
 
 	// default stuff according to species and IFF
 	shipp->team = Species_info[Ship_info[shipp->ship_info_index].species].default_iff;
-	resolve_parse_flags(&Objects[obj], Iff_info[shipp->team].default_parse_flags);
+	resolve_parse_flags(Iff_info[shipp->team].default_parse_flags, *shipp, (shipp->ship_max_shield_strength == 0.0f));
+	if (Iff_info[shipp->team].default_parse_flags[Mission::Parse_Object_Flags::SF_Guardian])
+		shipp->ship_guardian_threshold = SHIP_GUARDIAN_THRESHOLD_DEFAULT;
 
 	// default shield setting
 	shipp->special_shield = -1;
@@ -660,17 +662,7 @@ int create_ship(matrix *orient, vec3d *pos, int ship_type)
 	}
 
 	Ai_info[shipp->ai_index].kamikaze_damage = (int) std::min(1000.0f, 200.0f + (temp_max_hull_strength / 4.0f));
-	auto replacements = sip->replacement_textures;
-	for (auto& tr : replacements) {
-		if (!stricmp(tr.new_texture, "invisible")) {
-			// invisible is a special case
-			tr.new_texture_id = REPLACE_WITH_INVISIBLE;
-		} else {
-			// try to load texture or anim as normal
-			tr.new_texture_id = bm_load_either(tr.new_texture);
-		}
-	}
-	shipp->apply_replacement_textures(replacements);
+	shipp->load_and_apply_replacement_textures(sip->replacement_textures);
 	return obj;
 }
 
@@ -1486,10 +1478,11 @@ int delete_ship_from_wing(int ship)
 			}
 
 			Assert(i != -1);  // Error, object should be in wing.
+			// the last ship moves into the vacated slot below
 			if (Wings[wing].special_ship == i){
 				Wings[wing].special_ship = 0;
-			} else if (Wings[wing].special_ship > i) {
-				Wings[wing].special_ship--;
+			} else if (Wings[wing].special_ship == end) {
+				Wings[wing].special_ship = i;
 			}
 
 			if (i != end) {
@@ -1901,7 +1894,7 @@ int invalidate_references(const char *name, sexp_ref_type type)
 
 	sprintf(new_name, "<%s>", name);
 	update_sexp_references(name, new_name);
-	ai_update_goal_references(type, name, new_name);
+	ai_remove_goal_references(type, name);
 	update_texture_replacements(name, new_name);
 	int i = find_item_with_string(Reinforcements, &reinforcements::name, name);
 	if (i >= 0)
@@ -2009,19 +2002,6 @@ int get_ship_from_obj(object *objp)
 
 	Int3();
 	return 0;
-}
-
-void ai_update_goal_references(sexp_ref_type type, const char *old_name, const char *new_name)
-{
-	int i;
-
-	for (i=0; i<MAX_AI_INFO; i++)  // loop through all Ai_info entries
-		if (Ai_info[i].shipnum != -1)  // skip if unused
-			ai_update_goal_references(Ai_info[i].goals, type, old_name, new_name);
-
-	for (i=0; i<MAX_WINGS; i++)
-		if (Wings[i].wave_count)
-			ai_update_goal_references(Wings[i].ai_goals, type, old_name, new_name);
 }
 
 std::pair<int, sexp_src> query_referenced_in_ai_goals(sexp_ref_type type, const char *name)

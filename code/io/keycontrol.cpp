@@ -21,6 +21,7 @@
 #include "ship/ship_flags.h"
 #include "playerman/player.h"
 #include "weapon/weapon.h"
+#include "graphics/openxr.h"
 #include "hud/hud.h"
 #include "gamesequence/gamesequence.h"
 #include "mission/missiongoals.h"
@@ -351,7 +352,9 @@ int Normal_key_set[] = {
 		
 	COMMS_MENU_MOVE_UP,
 	COMMS_MENU_MOVE_DOWN,
-	COMMS_MENU_SELECT
+	COMMS_MENU_SELECT,
+
+	VR_RECENTER
 };
 
 int Dead_key_set[] = {
@@ -393,7 +396,9 @@ int Dead_key_set[] = {
 	MULTI_OBSERVER_ZOOM_TO,
 
 	TIME_SPEED_UP,
-	TIME_SLOW_DOWN
+	TIME_SLOW_DOWN,
+
+	VR_RECENTER
 };
 
 int Critical_key_set[] = {	
@@ -501,7 +506,9 @@ int Non_critical_key_set[] = {
 
 	COMMS_MENU_MOVE_UP,
 	COMMS_MENU_MOVE_DOWN,
-	COMMS_MENU_SELECT
+	COMMS_MENU_SELECT,
+
+	VR_RECENTER
 };
 
 int Ignored_keys[CCFG_MAX];
@@ -1774,7 +1781,8 @@ void game_process_keys()
 		int i;
 		for (i=0; i<NUM_BUTTON_FIELDS; i++)
 			Player->bi.status[i] |= Player->lua_bi.status[i];
-		Player->lua_bi = Player->bi;		
+		// clear after merging so a scripted press acts once, like a key press, instead of repeating every frame
+		button_info_clear(&Player->lua_bi);
 	} else {
 		// just copy over the values
 		Player->lua_bi = Player->bi;
@@ -1840,7 +1848,7 @@ int button_function_critical(int n, net_player *p = NULL)
 					polymodel *pm = model_get( sip->model_num );
 					count = (int)ftables.getNext( pm->gun_banks[ swp->current_primary_bank ].num_slots, swp->primary_bank_slot_count[ swp->current_primary_bank ] );
 					swp->primary_bank_slot_count[ swp->current_primary_bank ] = count;
-					swp->primary_firepoint_next_to_fire_index[swp->current_primary_bank] = 0;
+					swp->primary_firepoint_state[swp->current_primary_bank].restart();
 				}
 			}
 			break;
@@ -1852,7 +1860,7 @@ int button_function_critical(int n, net_player *p = NULL)
 				if (sip->flags[Ship::Info_Flags::Dyn_primary_linking]) {
 					int new_pattern = (swp->dynamic_firing_pattern[swp->current_primary_bank] + 1) % (sip->dyn_firing_patterns_allowed[swp->current_primary_bank].size());
 					swp->dynamic_firing_pattern[swp->current_primary_bank] = new_pattern;
-					swp->primary_firepoint_next_to_fire_index[swp->current_primary_bank] = 0;
+					swp->primary_firepoint_state[swp->current_primary_bank].restart();
 				}
 			} break;
 
@@ -2626,6 +2634,10 @@ int button_function(int n)
 
 		case PHOTO_MODE_PARAM_INCREASE:
 			game_adjust_photo_mode_filter_parameter(1);
+			break;
+
+		case VR_RECENTER:
+			openxr_request_recenter();
 			break;
 
 		case HUD_TARGETBOX_TOGGLE_WIREFRAME:

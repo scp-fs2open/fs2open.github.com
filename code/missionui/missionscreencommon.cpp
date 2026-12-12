@@ -33,6 +33,8 @@
 #include "io/timer.h"
 #include "lighting/lighting.h"
 #include "lighting/lighting_profiles.h"
+#include "starfield/starfield.h"
+#include "starfield/sun_disc.h"
 #include "missionui/chatbox.h"
 #include "missionui/missionbrief.h"
 #include "missionui/missionscreencommon.h"
@@ -1664,19 +1666,10 @@ void draw_model_icon(int model_id, uint64_t flags, int x, int y, int w, int h, s
 		common_setup_room_lights();
 	}
 
-	if (sip != NULL && sip->replacement_textures.size() > 0) 
-	{
-		render_info.set_replacement_textures(model_id, sip->replacement_textures);
-	}
-
 	Glowpoint_override = true;
 	model_clear_instance(model_id);
 	int model_instance = -1;
-	auto cache_result = model_get_cached_ui_render_instance(model_id, &model_instance);
-	// Only set up the instance when it was freshly created; the cached instance persists across frames.
-	if (sip != nullptr && cache_result == TriStateBool::TRUE_) {
-		model_set_up_techroom_instance(sip, model_instance);
-	}
+	model_get_cached_ui_render_instance_for_class(render_info, model_id, sip, &model_instance);
 
 	render_info.set_flags(flags);
 	model_render_immediate(&render_info, model_id, model_instance, &object_orient, &vmd_zero_vector);
@@ -1695,12 +1688,10 @@ void draw_model_rotating(model_render_params *render_info, int ship_class, int m
 	if (model_id < 0)
 		return;
 
+	bool is_ship = !(flags & MR_IS_MISSILE) && Ship_info.in_bounds(ship_class);
+
 	int model_instance = -1;
-	auto cache_result = model_get_cached_ui_render_instance(model_id, &model_instance);
-	// Only set up the instance when it was freshly created; the cached instance persists across frames.
-	if (!(flags & MR_IS_MISSILE) && SCP_vector_inbounds(Ship_info, ship_class) && cache_result == TriStateBool::TRUE_) {
-		model_set_up_techroom_instance(&Ship_info[ship_class], model_instance);
-	}
+	model_get_cached_ui_render_instance_for_class(*render_info, model_id, is_ship ? &Ship_info[ship_class] : nullptr, &model_instance);
 
 	lighting_profiles::set_non_mission_profile non_mission_lighting_profile;
 
@@ -1989,16 +1980,23 @@ void draw_model_rotating(model_render_params *render_info, int ship_class, int m
  */
 void common_setup_room_lights()
 {
+	// These stand in for a sun rather than for a point source, so they get a sun's apparent
+	// size: for a directional light source_radius is the tangent of the angular radius, and
+	// it is what sizes both the raytraced penumbra cone and the shadow map's filter width
+	// (see shadow_smoothness_scale() in shadows.cpp). Leaving it at 0 would read as a light
+	// with no extent at all and give these rooms hard, aliased shadow edges.
+	const float room_light_source_radius = sun_disc_tangent_from_diameter(SUN_ANGULAR_SIZE_SOL);
+
 	light_reset();
 	auto tempv = vm_vec_new(-1.0f,0.3f,-1.0f);
 	auto tempc = hdr_color(1.0f,0.95f,0.9f, 0.0f, 1.5f);
-	light_add_directional(&tempv,-1,false,&tempc);
+	light_add_directional(&tempv,-1,false,&tempc,room_light_source_radius);
 	tempv.xyz={-0.4f,0.4f,1.1f};
 	tempc = hdr_color(0.788f,0.886f,1.0f,0.0f,1.5f);
-	light_add_directional(&tempv,-1,false,&tempc);
+	light_add_directional(&tempv,-1,false,&tempc,room_light_source_radius);
 	tempv.xyz={0.4f,0.1f,0.4f};
 	tempc = hdr_color(1.0f,1.0f,1.0f,0.0f,0.4f);
-	light_add_directional(&tempv,-1,false,&tempc);
+	light_add_directional(&tempv,-1,false,&tempc,room_light_source_radius);
 	gr_set_ambient_light(53, 53, 53);
 }
 

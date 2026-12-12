@@ -105,6 +105,62 @@ struct external_weapon_state
 	bool spin_up_requested = false;	// set each frame the bank tries to fire; consumed by update_external_weapon_spin()
 };
 
+// Per-bank firing point state for the FiringPattern feature: which point fires next, and in what
+// order.  next() consumes points at fire time; peek() lets the HUD preview upcoming points without
+// disturbing the state.  shot_index is the position within the current volley (0 to shot_count-1).
+//
+// The shuffling is deterministic: it is driven by static_rand(), which is seeded identically on every
+// machine in a multiplayer game, so given the same seed and the same sequence of calls every machine
+// and platform produces the same firing point order.  The banks start in sync, but they do not
+// necessarily stay that way.  Any of these desyncs a bank until its next reset:
+// - a dropped fire packet
+// - a secondary volley that the server clamped for ammo (clients don't clamp it; see ship_fire_secondary)
+// - a secondary volley in which every projectile failed to launch, since the server advances the state
+//   but sends no packet
+// - a dynamic linking slot count or pattern change, which reaches only the server and the player who
+//   made it
+// - a player joining mid-mission, whose state for every existing ship starts from scratch
+class FirepointState
+{
+	SCP_vector<int> m_indices;			// firing point order, shuffled; used by the RANDOM_* patterns
+	int m_cursor = 0;					// next-to-fire position; used by the CYCLE_* and RANDOM_EXHAUSTIVE patterns
+	unsigned int m_seed = 0;			// see seed()
+	unsigned int m_shuffle_count = 0;	// combined with the seed so that each successive shuffle is different
+
+	void ensure(int num_points);
+	void shuffle(SCP_vector<int>::iterator first, SCP_vector<int>::iterator last);
+
+public:
+	void clear();
+
+	// sets the seed for all subsequent shuffles; call before reset()
+	void seed(unsigned int seed);
+
+	void reset(int num_points);
+
+	// the number of firing points this state was last reset for
+	int num_points() const;
+
+	// return to the start of the cycle without changing the firing point order
+	void restart() { m_cursor = 0; }
+
+	// returns the model firing point index for this shot and advances the state
+	int next(FiringPattern pattern, int shot_index, int num_points);
+
+	// returns the model firing point index that next(pattern, shot_index, ...) would return, without advancing
+	int peek(FiringPattern pattern, int shot_index, int num_points) const;
+
+	// per-volley upkeep (reshuffling for the RANDOM_* patterns); call once after a volley is fired
+	void post_fire(FiringPattern pattern, int shot_count, int num_points);
+};
+
+// How many firing points fire in a volley, and how many projectiles each of those points fires
+struct FirepointCounts
+{
+	int shot_count;
+	int multishot_count;
+};
+
 class ship_weapon {
 public:
 	int num_primary_banks;					// Number of primary banks (same as model)
@@ -135,7 +191,6 @@ public:
 	int primary_bank_ammo[MAX_SHIP_PRIMARY_BANKS];			// Number of missiles left in primary bank
 	int primary_bank_start_ammo[MAX_SHIP_PRIMARY_BANKS];	// Number of missiles starting in primary bank
 	int primary_bank_capacity[MAX_SHIP_PRIMARY_BANKS];		// Max number of projectiles in bank
-	int primary_next_slot[MAX_SHIP_PRIMARY_BANKS];			// Next slot to fire in the bank
 	int primary_bank_rearm_time[MAX_SHIP_PRIMARY_BANKS];	// timestamp which indicates when bank can get new projectile
 	// end ballistic primary support
 
@@ -149,7 +204,6 @@ public:
 	int secondary_bank_ammo[MAX_SHIP_SECONDARY_BANKS];			// Number of missiles left in secondary bank
 	int secondary_bank_start_ammo[MAX_SHIP_SECONDARY_BANKS];	// Number of missiles starting in secondary bank -- Every time the secondary bank changes, this must change too!
 	int secondary_bank_capacity[MAX_SHIP_SECONDARY_BANKS];		// Max number of missiles in bank
-	int secondary_next_slot[MAX_SHIP_SECONDARY_BANKS];			// Next slot to fire in the bank
 	int secondary_bank_rearm_time[MAX_SHIP_SECONDARY_BANKS];	// timestamp which indicates when bank can get new missile
 
 	int tertiary_bank_ammo;			// Number of shots left tertiary bank
@@ -175,9 +229,8 @@ public:
 	int	burst_counter[MAX_SHIP_PRIMARY_BANKS + MAX_SHIP_SECONDARY_BANKS];
 	int	burst_seed[MAX_SHIP_PRIMARY_BANKS + MAX_SHIP_SECONDARY_BANKS];    // A random seed, recalculated only when the weapon's burst resets
 
-	SCP_vector<int> primary_firepoint_indices[MAX_SHIP_PRIMARY_BANKS];	// A list of firepoint indices which is shuffled for random fire ordering
-	int primary_firepoint_next_to_fire_index[MAX_SHIP_PRIMARY_BANKS];	// For cycle firing modes, keeps track of which firepoint we're on
-																		// For randomized ones, keeps track of where we are in primary_firepoint_indices
+	FirepointState primary_firepoint_state[MAX_SHIP_PRIMARY_BANKS];		// per-bank firing point cycling state for the FiringPattern feature
+	FirepointState secondary_firepoint_state[MAX_SHIP_SECONDARY_BANKS];
 
 	size_t primary_bank_substitution_pattern_index[MAX_SHIP_PRIMARY_BANKS];
 	size_t secondary_bank_substitution_pattern_index[MAX_SHIP_SECONDARY_BANKS];
@@ -756,7 +809,7 @@ public:
 	float	afterburner_fuel;					// amount of afterburner fuel remaining (capacity is stored
 												// as afterburner_fuel_capacity in ship_info).
 	float   afterburner_last_engage_fuel;      // the fuel level when the afterburners were last engaged
-	int   afterburner_last_end_time;         // timestamp when the ship last stopped its afterburner
+	TIMESTAMP afterburner_last_end_time;     // when the ship last stopped its afterburner
 
 	int cmeasure_count;						//	Number of charges of countermeasures this ship can hold.
 	int current_cmeasure;					//	Currently selected countermeasure.
@@ -936,7 +989,7 @@ public:
 	// its bookend nodes, and the owning pointers are unique_ptrs.  Callers must
 	// still fix up external back-references (Objects[].instance,
 	// Ai_info[].shipnum, etc.) -- see reassign_ship_slot in
-	// missioneditor/common.cpp.
+	// missioneditor/slot_operations.cpp.
 	// All the defaulted special member functions are defaulted in ship.cpp
 	// rather than here because they need the complete WarpEffect type.
 	// The moves are not declared noexcept because the implicit exception
@@ -965,7 +1018,11 @@ public:
 	const char* get_display_name() const;
 	bool has_display_name() const;
 
+	// Applies replacement textures whose bitmaps have already been loaded (new_texture_id is set); the model instance takes its own references
 	void apply_replacement_textures(const SCP_vector<texture_replace> &replacements);
+
+	// Applies replacement textures given by filename only (e.g. a ship class's table entry), loading the bitmaps for the model instance
+	void load_and_apply_replacement_textures(const SCP_vector<texture_replace> &replacements) const;
 };
 
 struct ai_target_priority {
@@ -1262,17 +1319,17 @@ public:
 	int			species;								// which species this craft belongs to
 	int			class_type;						//For type table
 
-	std::unique_ptr<char[]> type_str;							// type string used by tooltips
-	std::unique_ptr<char[]> maneuverability_str;			// string used by tooltips
-	std::unique_ptr<char[]> armor_str;							// string used by tooltips
-	std::unique_ptr<char[]> manufacturer_str;				// string used by tooltips
-	std::unique_ptr<char[]> desc;								// string used by tooltips
-	std::unique_ptr<char[]> tech_desc;							// string used by tech database
+	SCP_string type_str;							// type string used by tooltips
+	SCP_string maneuverability_str;			// string used by tooltips
+	SCP_string armor_str;							// string used by tooltips
+	SCP_string manufacturer_str;				// string used by tooltips
+	SCP_string desc;								// string used by tooltips
+	SCP_string tech_desc;							// string used by tech database
 	char		tech_title[NAME_LENGTH];			// ship's name (in tech database)
 
-	std::unique_ptr<char[]> ship_length;						// string used by multiplayer ship desc
-	std::unique_ptr<char[]> gun_mounts;			         // string used by multiplayer ship desc
-	std::unique_ptr<char[]> missile_banks;					// string used by multiplayer ship desc
+	SCP_string ship_length;						// string used by multiplayer ship desc
+	SCP_string gun_mounts;			         // string used by multiplayer ship desc
+	SCP_string missile_banks;					// string used by multiplayer ship desc
 
 	char		cockpit_pof_file[MAX_FILENAME_LEN];	// POF file for cockpit view
 	vec3d		cockpit_offset;
@@ -1378,7 +1435,7 @@ public:
 	// (n_subsystems describes the subsystems array; the wrapper keeps it
 	// consistent with the array by resetting it to 0 in a moved-from ship_info)
 	util::reset_on_move<int> n_subsystems;			// this number comes from ships.tbl
-	std::unique_ptr<model_subsystem[]> subsystems;	// see model.h for structure definition
+	SCP_vector<model_subsystem> subsystems;	// see model.h for structure definition
 	particle::ParticleEffectHandle default_subsys_death_effect;
 
 	// Energy Transfer System fields
@@ -1604,7 +1661,7 @@ public:
 
 	int damage_lightning_type;
 
-	SCP_vector<std::unique_ptr<HudGauge>> hud_gauges;
+	SCP_vector<SCP_polymorphic<HudGauge>> hud_gauges;
 	bool hud_enabled;
 	bool hud_retail;
 
@@ -1621,14 +1678,17 @@ public:
 
 	ship_info();
 	~ship_info() = default;
-	void clone(const ship_info& other);
+	void clone(const ship_info& other) { *this = other; }
 
 	ship_info(ship_info&& other) = default;					// NOLINT(performance-noexcept-move-constructor) - not declared noexcept because the implicit exception specification differs by standard library
 	ship_info &operator=(ship_info&& other) = default;		// NOLINT(performance-noexcept-move-constructor) - ditto
 
-	// Deleted so nobody copies a ship class by accident; use clone() for a deliberate deep copy.
-	ship_info(const ship_info& other) = delete;
-	ship_info &operator=(const ship_info& other) = delete;
+  private:
+	// Private so nobody copies a ship class by accident; use clone() for a deliberate deep copy.
+	ship_info(const ship_info& other) = default;
+	ship_info &operator=(const ship_info& other) = default;
+
+  public:
 
     //Helper functions
     
@@ -1853,6 +1913,28 @@ extern void ship_actually_depart(int shipnum, int method = SHIP_DEPARTED_WARP);
 extern bool in_autoaim_fov(ship *shipp, int bank_to_fire, object *obj);
 extern int ship_stop_fire_primary(object * obj);
 extern int ship_fire_primary(object * objp, int force = 0, bool rollback_shot = false);
+
+// the firing pattern currently in effect for this bank: the ship's dynamic pattern if dynamic linking is active, otherwise the weapon's pattern
+FiringPattern ship_get_firing_pattern(const ship_info *sip, const ship_weapon *swp, const weapon_info *wip, bool is_primary, int bank);
+
+// how many firing points fire per volley (shot_count) and how many projectiles each fires (multishot_count)
+FirepointCounts ship_get_firepoint_counts(const ship_info *sip, const ship_weapon *swp, const weapon_info *wip, FiringPattern pattern, bool is_primary, int bank, int num_points, float multishot_curve_mult = 1.0f);
+
+// the same for a secondary bank, including the dual fire doubling if it applies to this bank
+FirepointCounts ship_get_secondary_firepoint_counts(const ship *shipp, int bank, int num_points);
+
+// limits a secondary volley to the projectiles the ship can afford in ammo and energy, but at least one
+FirepointCounts ship_clamp_secondary_volley(const ship *shipp, int bank, FirepointCounts counts);
+
+// whether this firing point of a secondary bank holds a missile; when the bank has fewer missiles than
+// points, the missiles are in the points that will fire next.  For the RANDOM_* patterns those points
+// are reshuffled after each volley, so the drawn missiles can move to different points.
+bool ship_secondary_point_loaded(const ship *shipp, int bank, int point, int num_points);
+
+// copy src's bank count, weapons and bank state onto dst, keeping at most max_banks banks
+void ship_copy_primary_banks(ship_weapon *dst, const ship_weapon *src, int max_banks);
+void ship_copy_secondary_banks(ship_weapon *dst, const ship_weapon *src, int max_banks);
+
 extern vec3d ship_get_external_model_fp_offset(external_weapon_state *ext, const weapon_info *wip, const polymodel *weapon_model, const w_bank *ship_bank, int slot, bool advance_counter, int sub_shot = 0);
 extern void ship_get_weapon_model_slot_transform(const w_bank *bank, int slot, float reload_slide_back, vec3d *outpnt, matrix *outorient);
 extern int ship_get_external_weapon_model_instance(ship_weapon *swp, int bank, int display_model_num);
@@ -1887,6 +1969,19 @@ extern int get_subsystem_pos(vec3d *pos, const object *objp, const ship_subsys *
 extern int ship_info_lookup(const char *name);
 extern int ship_name_lookup(const char *name, int inc_players = 0);	// returns the index into Ship array of name
 extern int ship_type_name_lookup(const char *name);
+
+/**
+ * @brief Whether REGULAR_WEAPON / DOGFIGHT_WEAPON flags allow a weapon in the current game type
+ */
+bool eval_weapon_flag_for_game_type(int weapon_flags);
+
+/**
+ * @brief Whether a ship class can load a weapon in one of its banks, in the current game type
+ * @param[in] bank Index into the class's bank lists, secondaries starting at MAX_SHIP_PRIMARY_BANKS; -1 checks only
+ * the class-wide list
+ * @param[in] weapon_class Weapon_info index; -1 (an empty bank) is always allowed
+ */
+bool ship_class_bank_allows_weapon(const ship_info* sip, int bank, int weapon_class);
 
 inline int ship_info_size()
 {
@@ -1944,13 +2039,14 @@ extern int ship_find_num_turrets(object *objp);
 extern void compute_slew_matrix(matrix *orient, angles *a);
 extern void object_get_eye(vec3d *eye_pos, matrix *eye_orient, const object *obj, bool do_slew = true, bool local_pos = false, bool local_orient = false);
 
-extern ship_subsys *ship_find_first_subsys(ship *sp, int subsys_type, const vec3d *attacker_pos = nullptr);
-extern ship_subsys *ship_get_indexed_subsys(ship *sp, int index);	// returns index'th subsystem of this ship
+extern ship_subsys *ship_find_first_subsys(ship *sp, int subsys_type, const vec3d *attacker_pos = nullptr, int wip_index = -1);
+extern ship_subsys *ship_get_indexed_subsys(ship *sp, int index);	// returns index'th subsystem of this ship, or nullptr if there is none
 extern int ship_find_subsys(const ship *sp, const char *ss_name);		// returns numerical index in linked list of subsystems
 extern int ship_get_subsys_index(const ship_subsys *subsys);
 
 extern bool ship_subsystems_blown(const ship *shipp, int type, bool skip_dying_check = false);
 extern float ship_get_subsystem_strength(const ship *shipp, int type, bool skip_dying_check = false, bool no_minimum_engine_str = false);
+extern float ship_get_turret_type_aggregate_hits(const ship *shipp, int wi_index);
 extern ship_subsys *ship_get_subsys(const ship *shipp, const char *subsys_name);
 extern int ship_get_num_subsys(const ship *shipp);
 extern ship_subsys *ship_get_closest_subsys_in_sight(const ship *sp, int subsys_type, const vec3d *attacker_pos);
@@ -1974,7 +2070,7 @@ extern void	ship_wing_cleanup( int shipnum, wing *wingp );
 extern void wing_maybe_cleanup( wing *wingp, int team = -1 );
 
 extern int ship_find_repair_ship( object *requester_obj, object **ship_we_found = NULL );
-extern void ship_close();	// called in game_shutdown() to free malloced memory
+extern void ship_close();	// frees the ship tables
 
 
 extern void ship_assign_sound_all();
@@ -2001,7 +2097,7 @@ bool ship_can_bay_depart(ship *sp);			// checks to see if a ship has a departure
 
 int ship_return_subsys_path_normal(const ship *sp, const ship_subsys *ss, const vec3d *gsubpos, vec3d *norm);
 bool ship_subsystem_in_sight(const object *objp, const ship_subsys *subsys, const vec3d *eye_pos, const vec3d *subsys_pos, bool do_facing_check = true, float *dot_out = nullptr, vec3d *vec_out = nullptr);
-ship_subsys *ship_return_next_subsys(ship *shipp, int type, vec3d *attacker_pos);
+ship_subsys *ship_return_next_subsys(ship *shipp, int type, vec3d *attacker_pos, int turret_wip_index = -1);
 
 // defines and definition for function to get a random ship of a particular team (any ship,
 // any ship but player ships, or only players)

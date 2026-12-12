@@ -66,6 +66,7 @@
 #include "particle/volumes/PointVolume.h"
 #include "tracing/Monitor.h"
 #include "tracing/tracing.h"
+#include "utils/string_utils.h"
 #include "weapon.h"
 #include "model/modelrender.h"
 
@@ -391,7 +392,7 @@ void parse_wi_flags(weapon_info *weaponp)
     // have to do this slightly out of order in order to handle spawn properly
     // skip OVER flags, check for +override and reset num_spawn_weapons_defined
     // otherwise if done afterward, new and old spawn weapons can get mixed up
-    pause_parse();
+    PauseParseGuard guard(Mp, Current_filename);	// bookmark the current position for lookahead; rewinds on unpause
     SCP_vector<SCP_string> flags;
     stuff_string_list(flags);
     if (optional_string("+override")) {
@@ -415,7 +416,8 @@ void parse_wi_flags(weapon_info *weaponp)
 			Weapon::Info_Flags::Apply_Recoil,
 			Weapon::Info_Flags::Has_display_name,
 			Weapon::Info_Flags::Vampiric,
-			Weapon::Info_Flags::Detonate_on_expiration
+			Weapon::Info_Flags::Detonate_on_expiration,
+			Weapon::Info_Flags::Firing_pattern_specified
 		};
 
 		// clear all flags except for the ones that are preset by other fields in the weapon
@@ -426,7 +428,7 @@ void parse_wi_flags(weapon_info *weaponp)
     	weaponp->wi_flags = cleared_wi_flags;
     	weaponp->num_spawn_weapons_defined = 0;
     }
-    unpause_parse();
+    guard.unpause();	// rewind so the flag list can be parsed for real
 
 	// To make sure +override doesn't overwrite previously parsed values we parse the flags into a separate flagset
     SCP_vector<SCP_string> unparsed;
@@ -890,12 +892,21 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 	{
 		stuff_string(fname, F_NAME, NAME_LENGTH);
 
+		int new_subtype = WP_UNUSED;
 		if(!stricmp("Primary", fname)) {
-			wip->subtype = WP_LASER;
+			new_subtype = WP_LASER;
 		} else if(!stricmp("Secondary", fname)) {
-			wip->subtype = WP_MISSILE;
+			new_subtype = WP_MISSILE;
 		} else {
 			Warning(LOCATION, "Unknown subtype on weapon '%s'", wip->name);
+		}
+
+		// primary/secondary defaults (such as the firing pattern) are assigned on the first entry, so a later
+		// entry can't switch between the two
+		if (new_subtype != WP_UNUSED && !first_time && wip->subtype != WP_UNUSED && ((new_subtype == WP_MISSILE) != wip->is_secondary())) {
+			error_display(0, "Weapon %s cannot be changed between a primary and a secondary by a later entry.  Keeping it as a %s.", wip->name, wip->is_secondary() ? "secondary" : "primary");
+		} else if (new_subtype != WP_UNUSED) {
+			wip->subtype = new_subtype;
 		}
 	}
 	else if(wip->subtype != WP_UNUSED && !first_time)
@@ -909,11 +920,14 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 		wip->subtype = subtype;
 	}
 
-	// assign subtype-specific flags
+	// assign subtype-specific flags and defaults
 	if (first_time)
 	{
 		if (wip->subtype == WP_MISSILE)
 			wip->wi_flags.set(Weapon::Info_Flags::Detonate_on_expiration);
+
+		// retail primaries fire all points at once while retail secondaries cycle
+		wip->firing_pattern = wip->is_primary() ? FiringPattern::ALL_AT_ONCE : FiringPattern::CYCLE_FORWARD;
 	}
 
 	if (optional_string("+Title:")) {
@@ -921,10 +935,10 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 	}
 
 	if (optional_string("+Description:")) {
-		stuff_string(wip->desc, F_MULTITEXT, true);
+		stuff_string(wip->desc, F_MULTITEXT);
 
 		// Check if the text exceeds the limits
-		auto current_line = wip->desc.get();
+		auto current_line = wip->desc.c_str();
 		size_t num_lines = 0;
 		while (current_line != nullptr) {
 			auto line_end = strchr(current_line, '\n');
@@ -954,7 +968,7 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 	}
 
 	if (optional_string("+Tech Description:")) {
-		stuff_string(wip->tech_desc, F_MULTITEXT, true);
+		stuff_string(wip->tech_desc, F_MULTITEXT);
 	}
 
 	if (optional_string("$Turret Name:")) {
@@ -3249,7 +3263,8 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 			wip->beam_curves.add_curve("Beam Lifetime", weapon_info::BeamCurveOutputs::BEAM_ALPHA_MULT, modular_curves_entry{curve_parse(" Beam Lifetime will not be modified.")});
 		}
 
-		// # of shots (only used for type D beams)
+		// # of shots: the number of aim vectors for antifighter (type D) turret beams, and for fighter beams
+		// without a $Firing Pattern:, the number of firing points per trigger pull (see uses_legacy_fighter_beam_firing)
 		if(optional_string("+Shots:")) {
 			stuff_int(&wip->b_info.beam_shots);
 		}
@@ -4049,25 +4064,31 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 
 	if(optional_string("$Firing Pattern:")) {
 		stuff_string(fname, F_NAME, NAME_LENGTH);
-		if (!stricmp(fname, "CYCLE FORWARD")) {
-			wip->firing_pattern = FiringPattern::CYCLE_FORWARD;
-		} else if (!stricmp(fname, "CYCLE REVERSE")) {
-			wip->firing_pattern = FiringPattern::CYCLE_REVERSE;
-		} else if (!stricmp(fname, "RANDOM EXHAUSTIVE")) {
-			wip->firing_pattern = FiringPattern::RANDOM_EXHAUSTIVE;
-		} else if (!stricmp(fname, "RANDOM NONREPEATING")) {
-			wip->firing_pattern = FiringPattern::RANDOM_NONREPEATING;
-		} else if (!stricmp(fname, "RANDOM REPEATING")) {
-			wip->firing_pattern = FiringPattern::RANDOM_REPEATING;
+		auto pattern = firing_pattern_from_string(fname);
+		if (pattern.has_value()) {
+			wip->firing_pattern = *pattern;
+			wip->wi_flags.set(Weapon::Info_Flags::Firing_pattern_specified);
+		} else {
+			error_display(0, "\"%s\" is not a valid $Firing Pattern: for weapon %s", fname, wip->name);
 		}
 	}
 
+	// note that zero is allowed for this, and means the weapon fires nothing
 	if( optional_string("$Shots:")){
 		stuff_int(&wip->shots);
+		if (wip->shots < 0) {
+			error_display(0, "$Shots: for weapon %s cannot be negative; setting to 0", wip->name);
+			wip->shots = 0;
+		}
 	}
 
+	// note that zero is allowed for this, and means the weapon fires nothing
 	if( optional_string("$Cycle Multishot:")){
 		stuff_int(&wip->cycle_multishot);
+		if (wip->cycle_multishot < 0) {
+			error_display(0, "$Cycle Multishot: for weapon %s cannot be negative; setting to 0", wip->name);
+			wip->cycle_multishot = 0;
+		}
 	}
 
 	//Left in for compatibility
@@ -4202,7 +4223,7 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 	if (optional_string("$Failure Rate:")) {
 		stuff_float(&wip->failure_rate);
 		if (optional_string("+Failure Substitute:")) {
-			stuff_string(wip->failure_sub_name, F_NAME, true);
+			stuff_string(wip->failure_sub_name, F_NAME);
 		}
 	}
 
@@ -4665,6 +4686,17 @@ void weapon_post_process_entries()
 			if (wi.b_info.beam_num_sections == 0) {
 				Warning(LOCATION, "The beam '%s' has 0 usable sections!", wi.name);
 			}
+
+			// a tabled pattern takes the place of the legacy fighter beam mapping, in which +Shots: was the number of
+			// firing points (for antifighter beams, +Shots: is the turret's aim vector count, which is unaffected)
+			// (ALL_AT_ONCE fires every point, so $Shots: is beams per point and the advice doesn't apply)
+			if (wi.wi_flags[Weapon::Info_Flags::Firing_pattern_specified] && wi.b_info.beam_type != BeamType::ANTIFIGHTER
+				&& wi.firing_pattern != FiringPattern::ALL_AT_ONCE
+				&& wi.b_info.beam_shots > 1 && wi.b_info.beam_shots != wi.shots) {
+				Warning(LOCATION, "Beam '%s' has both a $Firing Pattern: and a +Shots: of %d.  When fired as a fighter beam, the firing pattern takes precedence, "
+					"so $Shots: (currently %d) is the number of firing points per shot and +Shots: is ignored.  "
+					"Set $Shots: to %d to keep the previous number of firing points.", wi.name, wi.b_info.beam_shots, wi.shots, wi.b_info.beam_shots);
+			}
 		}
 
 		// if detonation range and lifetime range are the same, detonate on expiration
@@ -4950,25 +4982,25 @@ void weapon_generate_indexes_for_substitution() {
 		}
 
 		if (wip->failure_rate > 0.0f) {
-			if (VALID_FNAME(wip->failure_sub_name.get())) {
-				wip->failure_sub = weapon_info_lookup(wip->failure_sub_name.get());
+			if (VALID_FNAME(wip->failure_sub_name.c_str())) {
+				wip->failure_sub = weapon_info_lookup(wip->failure_sub_name.c_str());
 
 				if (wip->failure_sub == -1) { // invalid sub weapon
 					Warning(LOCATION, "Weapon '%s' requests substitution with '%s' which does not seem to exist",
-						wip->name, wip->failure_sub_name.get());
+						wip->name, wip->failure_sub_name.c_str());
 					wip->failure_rate = 0.0f;
 				}
 
 				if (Weapon_info[wip->failure_sub].subtype != wip->subtype) {
 					// Check to make sure secondaries can't be launched by primaries and vice versa
 					Warning(LOCATION, "Weapon '%s' requests substitution with '%s' which is of a different subtype.",
-						wip->name, wip->failure_sub_name.get());
+						wip->name, wip->failure_sub_name.c_str());
 					wip->failure_sub = -1;
 					wip->failure_rate = 0.0f;
 				}
 			}
 
-			wip->failure_sub_name.reset();
+			wip->failure_sub_name.clear();
 		}
 	}
 }
@@ -5150,6 +5182,9 @@ void weapon_init()
 {
 	if ( !Weapons_inited ) {
 		Spawn_names.clear();
+		Pending_proximity_type_names.clear();
+		Pending_proximity_class_names.clear();
+		Default_cmeasure_name[0] = '\0';
 
 		// parse weapons.tbl
 		Removed_weapons.clear();
@@ -5174,15 +5209,15 @@ void weapon_init()
 
 
 /**
- * Call from game_shutdown() only!!
+ * Frees the weapon tables
  */
 void weapon_close()
 {
 	int i;
 
 	for (i = 0; i < weapon_info_size(); i++) {
-		Weapon_info[i].desc.reset();
-		Weapon_info[i].tech_desc.reset();
+		Weapon_info[i].desc.clear();
+		Weapon_info[i].tech_desc.clear();
 	}
 
 	if (used_weapons != NULL) {
@@ -5191,6 +5226,8 @@ void weapon_close()
 	}
 
 	Spawn_names.clear();
+
+	Weapons_inited = false;
 }
 
 /**
@@ -5456,7 +5493,7 @@ void find_homing_object(object *weapon_objp, int num)
 
 					// Goober5000: if missiles can't home on sensor-ghosted ships,
 					// they definitely shouldn't home on stealth ships
-					if ( sp->flags[Ship::Ship_Flags::Stealth] && (The_mission.ai_profile->flags[AI::Profile_Flags::Fix_heat_seeker_stealth_bug]) ) {
+					if ( sp->flags[Ship::Ship_Flags::Stealth] && (The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_heat_seeker_stealth_bug]) ) {
 						continue;
 					}
 
@@ -5474,7 +5511,7 @@ void find_homing_object(object *weapon_objp, int num)
 					//	For co-op, it's probably also OK.
 					if (!( Game_mode & GM_MULTIPLAYER ) && objp == Player_obj) {
 						int	num_homers = compute_num_homing_objects(objp);
-						if (The_mission.ai_profile->max_allowed_player_homers[Game_skill_level] < num_homers)
+						if (The_mission.ai_profile()->max_allowed_player_homers[Game_skill_level] < num_homers)
 							continue;
 					}
 				}
@@ -5671,7 +5708,7 @@ bool aspect_should_lose_target(weapon* wp)
 			if (target_info->wi_flags[Weapon::Info_Flags::Cmeasure])
 			{
 				// Check if we can home on this countermeasure
-				bool home_on_cmeasure = The_mission.ai_profile->flags[AI::Profile_Flags::Aspect_lock_countermeasure]
+				bool home_on_cmeasure = The_mission.ai_profile()->flags[AI::Profile_Flags::Aspect_lock_countermeasure]
 					|| target_info->wi_flags[Weapon::Info_Flags::Cmeasure_aspect_home_on];
 
 				if (!home_on_cmeasure)
@@ -5715,7 +5752,7 @@ void weapon_home(object *obj, int num, float frame_time)
 	else
 		max_speed=wip->max_speed;
 
-	bool fs1_behavior = The_mission.ai_profile->flags[AI::Profile_Flags::Freespace_1_missile_behavior] || wip->wi_flags[Weapon::Info_Flags::Freespace_1_missile_behavior];
+	bool fs1_behavior = The_mission.ai_profile()->flags[AI::Profile_Flags::Freespace_1_missile_behavior] || wip->wi_flags[Weapon::Info_Flags::Freespace_1_missile_behavior];
 
 	float free_flight_time = wip->free_flight_time / 2.0f;
 	if (fs1_behavior) {
@@ -5804,7 +5841,7 @@ void weapon_home(object *obj, int num, float frame_time)
 	if (wp->homing_subsys != NULL) {
 		if (wp->homing_subsys->flags[Ship::Subsystem_Flags::Missiles_ignore_if_dead]) {
 			if ((wp->homing_subsys->max_hits > 0) && (wp->homing_subsys->current_hits <= 0)) {
-				if (The_mission.ai_profile->flags[AI::Profile_Flags::Fix_ignore_if_dead_flag]) {
+				if (The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_ignore_if_dead_flag]) {
 					// fixed way: clear dead subsys so the missile picks a hull attack point 
 					// or, for Javelins, re-acquire another engine
 					wp->homing_subsys = nullptr;
@@ -5874,7 +5911,7 @@ void weapon_home(object *obj, int num, float frame_time)
 	{
 		weapon_info* hobj_infop = &Weapon_info[Weapons[hobjp->instance].weapon_info_index];
 
-		bool home_on_cmeasure = The_mission.ai_profile->flags[AI::Profile_Flags::Aspect_lock_countermeasure]
+		bool home_on_cmeasure = The_mission.ai_profile()->flags[AI::Profile_Flags::Aspect_lock_countermeasure]
 			|| hobj_infop->wi_flags[Weapon::Info_Flags::Cmeasure_aspect_home_on];
 
 		// don't home on countermeasures or non-bombs, that's handled elsewhere
@@ -5914,7 +5951,7 @@ void weapon_home(object *obj, int num, float frame_time)
 			// add this missile to nearest_locked_object if its the closest
 			// with the flag, only do it if its also mostly pointed at its target
 			if (((aip->nearest_locked_object == -1) || (dist < aip->nearest_locked_distance)) && 
-				(!(The_mission.ai_profile->flags[AI::Profile_Flags::Improved_missile_avoidance]) || vm_vec_dot(&target_vector, &obj->orient.vec.fvec) > 0.5f)) {
+				(!(The_mission.ai_profile()->flags[AI::Profile_Flags::Improved_missile_avoidance]) || vm_vec_dot(&target_vector, &obj->orient.vec.fvec) > 0.5f)) {
 				aip->nearest_locked_object = OBJ_INDEX(obj);
 				aip->nearest_locked_distance = dist;
 			}
@@ -7041,6 +7078,26 @@ void weapon_set_tracking_info(int weapon_objnum, int parent_objnum, int target_o
 	}
 }
 
+std::optional<FiringPattern> firing_pattern_from_string(const char *name)
+{
+	static const std::pair<const char *, FiringPattern> pattern_names[] =
+	{
+		{ "ALL AT ONCE",         FiringPattern::ALL_AT_ONCE },
+		{ "CYCLE FORWARD",       FiringPattern::CYCLE_FORWARD },
+		{ "CYCLE REVERSE",       FiringPattern::CYCLE_REVERSE },
+		{ "RANDOM EXHAUSTIVE",   FiringPattern::RANDOM_EXHAUSTIVE },
+		{ "RANDOM NONREPEATING", FiringPattern::RANDOM_NONREPEATING },
+		{ "RANDOM REPEATING",    FiringPattern::RANDOM_REPEATING },
+	};
+
+	for (const auto &entry : pattern_names)
+	{
+		if (!stricmp(entry.first, name))
+			return entry.second;
+	}
+	return std::nullopt;
+}
+
 static size_t *get_pointer_to_weapon_fire_pattern_index(ship_weapon *ship_weapon_p, int swp_pbank, int swp_sbank)
 {
 	if (ship_weapon_p)
@@ -7059,51 +7116,21 @@ static size_t *get_pointer_to_weapon_fire_pattern_index(ship_weapon *ship_weapon
 	return nullptr;
 }
 
-// gets the substitution pattern pointer for a given weapon
-// returns [use_substitution, substituted_weapon_info_index]
-std::tuple<bool, int> get_weapon_substitution_tuple(int weapon_info_index, ship_weapon *swp, int pbank, int sbank, ship *shipp_to_check)
+int weapon_resolve_substitution(int weapon_info_index, ship_weapon *swp, int pbank, int sbank)
 {
 	auto wip = &Weapon_info[weapon_info_index];
 	if (wip->num_substitution_patterns == 0)
-		return { false, -1 };
-
-	bool paired_shot = false;
-	if (shipp_to_check)
-	{
-		// only advance the pattern once per linked/paired shot rather than once per projectile
-		if (wip->subtype == WP_LASER)
-		{
-			paired_shot = shipp_to_check->flags[Ship::Ship_Flags::Primary_linked];
-		}
-		else if (wip->subtype == WP_MISSILE && shipp_to_check->flags[Ship::Ship_Flags::Secondary_dual_fire])
-		{
-			// for dual fire, also check whether the armed bank can actually use it, since the flag is ignored rather than cleared for banks that can't
-			paired_shot = ship_secondary_bank_can_dual_fire(shipp_to_check, sbank);
-		}
-	}
+		return weapon_info_index;
 
 	auto position = get_pointer_to_weapon_fire_pattern_index(swp, pbank, sbank);
-	if (position)
-	{
-		size_t curr_pos = *position;
-		if (paired_shot && curr_pos > 0)
-			curr_pos--;
-		++(*position);
-		*position = (*position) % wip->num_substitution_patterns;
+	if (!position)
+		return weapon_info_index;
 
-		if (wip->weapon_substitution_pattern[curr_pos] == -1)
-		{
-			// weapon doesn't want any sub
-			return { true, -1 };
-		}
-		else if (wip->weapon_substitution_pattern[curr_pos] != weapon_info_index)
-		{
-			// weapon wants to sub with weapon other than me
-			return { true, wip->weapon_substitution_pattern[curr_pos] };
-		}
-	}
+	size_t curr_pos = *position;
+	*position = (*position + 1) % wip->num_substitution_patterns;
 
-	return { false, -1 };
+	// an entry of -1 means this step of the pattern fires nothing
+	return wip->weapon_substitution_pattern[curr_pos];
 }
 
 /**
@@ -7112,7 +7139,7 @@ std::tuple<bool, int> get_weapon_substitution_tuple(int weapon_info_index, ship_
  * @return Index of weapon in the Objects[] array, -1 if the weapon object was not created
  */
 int Weapons_created = 0;
-int weapon_create( const vec3d *pos, const matrix *porient, int weapon_type, int parent_objnum, int group_id, bool is_locked, bool is_spawned, ship_weapon *src_swp, int src_pbank, int src_sbank, const WeaponLaunchCurveData& launch_curve_data )
+int weapon_create( const vec3d *pos, const matrix *porient, int weapon_type, int parent_objnum, int group_id, bool is_locked, bool is_spawned, ship_weapon *src_swp, int src_pbank, int src_sbank, const WeaponLaunchCurveData& launch_curve_data, bool resolve_substitution )
 {
 	int			n, objnum;
 	object		*objp, *parent_objp=NULL;
@@ -7135,20 +7162,13 @@ int weapon_create( const vec3d *pos, const matrix *porient, int weapon_type, int
 		parent_objp = &Objects[parent_objnum];
 	}
 
-	if ( (wip->num_substitution_patterns > 0) && (parent_objp != NULL)) {
-		// using substitution
-		// linked/dual fire pairing only applies to ship-level fire, not to turrets or non-ship parents
-		ship *parent_shipp = nullptr;
-		if (parent_objp->type == OBJ_SHIP && src_swp == &Ships[parent_objp->instance].weapons)
-			parent_shipp = &Ships[parent_objp->instance];
-		auto [use_substitution, substituted_weapon_info_index] = get_weapon_substitution_tuple(weapon_type, src_swp, src_pbank, src_sbank, parent_shipp);
+	if ( resolve_substitution && (wip->num_substitution_patterns > 0) && (parent_objp != nullptr)) {
+		int substituted_weapon_type = weapon_resolve_substitution(weapon_type, src_swp, src_pbank, src_sbank);
+		if (substituted_weapon_type < 0)
+			return -1;
 
-		if (use_substitution) {
-			if (substituted_weapon_info_index < 0)
-				return -1;
-
-			return weapon_create(pos, porient, substituted_weapon_info_index, parent_objnum, group_id, is_locked, is_spawned, src_swp, src_pbank, src_sbank, launch_curve_data);
-		}
+		if (substituted_weapon_type != weapon_type)
+			return weapon_create(pos, porient, substituted_weapon_type, parent_objnum, group_id, is_locked, is_spawned, src_swp, src_pbank, src_sbank, launch_curve_data);
 	}
 
 	float failure_rate = wip->failure_rate * wip->weapon_launch_curves.get_output(weapon_info::WeaponLaunchCurveOutputs::FAILURE_RATE_MULT, launch_curve_data);
@@ -7159,7 +7179,7 @@ int weapon_create( const vec3d *pos, const matrix *porient, int weapon_type, int
 		float test = rng.next();
 		if (test < failure_rate) {
 			if (wip->failure_sub != -1) {
-				return weapon_create(pos, porient, wip->failure_sub, parent_objnum, group_id, is_locked, is_spawned, src_swp, src_pbank, src_sbank, launch_curve_data);
+				return weapon_create(pos, porient, wip->failure_sub, parent_objnum, group_id, is_locked, is_spawned, src_swp, src_pbank, src_sbank, launch_curve_data, resolve_substitution);
 			} else {
 				return -1;
 			}
@@ -7349,7 +7369,7 @@ int weapon_create( const vec3d *pos, const matrix *porient, int weapon_type, int
 	} else {
 		wp->lifeleft = (((rand_val) * (wip->life_max - wip->life_min)) + wip->life_min) * life_mult;
 		if((wip->wi_flags[Weapon::Info_Flags::Cmeasure]) && (parent_objp != NULL) && (parent_objp->flags[Object::Object_Flags::Player_ship])) {
-			wp->lifeleft *= The_mission.ai_profile->cmeasure_life_scale[Game_skill_level];
+			wp->lifeleft *= The_mission.ai_profile()->cmeasure_life_scale[Game_skill_level];
 		}
 	}
 
@@ -7443,7 +7463,7 @@ int weapon_create( const vec3d *pos, const matrix *porient, int weapon_type, int
 
 	// Turey - maybe make the initial speed of the weapon take into account the velocity of the parent.
 	// Improves aiming during gliding.
-	if ((parent_objp != nullptr) && (The_mission.ai_profile->flags[AI::Profile_Flags::Use_additive_weapon_velocity]) && !(already_inherited_parent_speed)) {
+	if ((parent_objp != nullptr) && (The_mission.ai_profile()->flags[AI::Profile_Flags::Use_additive_weapon_velocity]) && !(already_inherited_parent_speed)) {
 		float pspeed = vm_vec_mag( &parent_objp->phys_info.vel );
 		vm_vec_scale_add2( &objp->phys_info.vel, &parent_objp->phys_info.vel, wip->vel_inherit_amount );
 		wp->weapon_max_vel += pspeed * wip->vel_inherit_amount;
@@ -8194,12 +8214,12 @@ void weapon_do_area_effect(object *wobjp, const shockwave_create_info *sci, cons
 
 			// if this is friendly fire, we check for the friendly fire cap values
 			if (wp->team == shipp->team) {
-				if (wobjp->parent > -1 && &Objects[wobjp->parent] == objp && The_mission.ai_profile->weapon_self_damage_cap[Game_skill_level] >= 0.f) {
+				if (wobjp->parent > -1 && &Objects[wobjp->parent] == objp && The_mission.ai_profile()->weapon_self_damage_cap[Game_skill_level] >= 0.f) {
 					// if this is a ship damaging itself, we use the self damage cap
-					damage = MIN(damage, The_mission.ai_profile->weapon_self_damage_cap[Game_skill_level]);
-				} else if (The_mission.ai_profile->weapon_friendly_damage_cap[Game_skill_level] >= 0.f) {
+					damage = MIN(damage, The_mission.ai_profile()->weapon_self_damage_cap[Game_skill_level]);
+				} else if (The_mission.ai_profile()->weapon_friendly_damage_cap[Game_skill_level] >= 0.f) {
 					// otherwise we use the friendly damage cap
-					damage = MIN(damage, The_mission.ai_profile->weapon_friendly_damage_cap[Game_skill_level]);
+					damage = MIN(damage, The_mission.ai_profile()->weapon_friendly_damage_cap[Game_skill_level]);
 				}
 			}
 
@@ -8221,8 +8241,8 @@ void weapon_do_area_effect(object *wobjp, const shockwave_create_info *sci, cons
 			weapon* target_wp = &Weapons[objp->instance];
 		
 			// if this is friendly fire, we check for the friendly fire cap value
-			if (wp->team == target_wp->team && The_mission.ai_profile->weapon_friendly_damage_cap[Game_skill_level] >= 0.f) {
-				damage = MIN(damage, The_mission.ai_profile->weapon_friendly_damage_cap[Game_skill_level]);
+			if (wp->team == target_wp->team && The_mission.ai_profile()->weapon_friendly_damage_cap[Game_skill_level] >= 0.f) {
+				damage = MIN(damage, The_mission.ai_profile()->weapon_friendly_damage_cap[Game_skill_level]);
 			}
 
 			objp->hull_strength -= damage;
@@ -9096,7 +9116,7 @@ float weapon_get_damage_scale(const weapon_info *wip, const object *wep, const o
 	
 	// if the hit object was a ship and we're doing damage scaling
 	if ( (target->type == OBJ_SHIP) &&
-		!(The_mission.ai_profile->flags[AI::Profile_Flags::Disable_weapon_damage_scaling]) &&
+		!(The_mission.ai_profile()->flags[AI::Profile_Flags::Disable_weapon_damage_scaling]) &&
 		!(Ship_info[Ships[target->instance].ship_info_index].flags[Ship::Info_Flags::Disable_weapon_damage_scaling])
 	) {
 		ship_info *sip;
@@ -9133,7 +9153,7 @@ float weapon_get_damage_scale(const weapon_info *wip, const object *wep, const o
 		if( is_big_damage_ship && !(wip->hurts_big_ships()) ){
 
 			// if the player is firing it
-			if ( from_player && !(The_mission.ai_profile->flags[AI::Profile_Flags::Player_weapon_scale_fix])) {
+			if ( from_player && !(The_mission.ai_profile()->flags[AI::Profile_Flags::Player_weapon_scale_fix])) {
 				// if it's a laser weapon
 				if(wip->subtype == WP_LASER){
 					total_scale *= 0.01f;
@@ -9247,7 +9267,8 @@ float weapon_render_headon_bitmap(object* wep_objp, vec3d* headp, vec3d* tailp, 
 
 	r = (int)(r * head_alpha);   g = (int)(g * head_alpha);   b = (int)(b * head_alpha);
 
-	batching_add_laser(bitmap, headp, width1, tailp, width2, r, g, b);
+	const vec3d motion = wep_objp->pos - wep_objp->last_pos;
+	batching_add_laser(bitmap, headp, width1, tailp, width2, r, g, b, &motion);
 
 	return side_alpha;
 }
@@ -9294,6 +9315,7 @@ void weapon_render(object* obj, model_draw_list *scene)
 	{
 	case WRT_LASER:
 		{
+			const vec3d motion = obj->pos - obj->last_pos;
 			float length_mult = wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::LASER_LENGTH_MULT, *wp, &wp->modular_curves_instance);
 
 			if (wip->laser_length_by_frametime) {
@@ -9444,7 +9466,8 @@ void weapon_render(object* obj, model_draw_list *scene)
 					scaled_head_radius,
 					&tailp,
 					scaled_tail_radius,
-					bitmap_r, bitmap_g, bitmap_b);
+					bitmap_r, bitmap_g, bitmap_b,
+					&motion);
 			}
 
 			// maybe draw laser glow bitmap
@@ -9542,7 +9565,8 @@ void weapon_render(object* obj, model_draw_list *scene)
 						scaled_head_radius * wip->laser_glow_head_scale,
 						&tailp2,
 						scaled_tail_radius * wip->laser_glow_tail_scale,
-						r, g, b);
+						r, g, b,
+						&motion);
 					r = fl2i(i2fl(c.red) * glow_r_mult * alphaf * main_bitmap_alpha_mult);
 					g = fl2i(i2fl(c.green) * glow_g_mult * alphaf * main_bitmap_alpha_mult);
 					b = fl2i(i2fl(c.blue) * glow_b_mult * alphaf * main_bitmap_alpha_mult);
@@ -9554,7 +9578,8 @@ void weapon_render(object* obj, model_draw_list *scene)
 					scaled_head_radius * wip->laser_glow_head_scale,
 					&tailp2,
 					scaled_tail_radius * wip->laser_glow_tail_scale,
-					r, g, b);
+					r, g, b,
+					&motion);
 			}
 
 			break;
@@ -9754,7 +9779,7 @@ void weapon_info::reset()
 	memset(this->name, 0, sizeof(this->name));
 	this->display_name.clear();
 	memset(this->title, 0, sizeof(this->title));
-	this->desc = nullptr;
+	this->desc.clear();
 	memset(this->altSubsysName, 0, sizeof(this->altSubsysName));
 
 	memset(this->pofbitmap_name, 0, sizeof(this->pofbitmap_name));
@@ -9762,7 +9787,7 @@ void weapon_info::reset()
 	memset(this->external_model_name, 0, sizeof(this->external_model_name));
 	this->external_model_num = -1;
 
-	this->tech_desc = nullptr;
+	this->tech_desc.clear();
 	memset(this->tech_anim_filename, 0, sizeof(this->tech_anim_filename));
 	memset(this->tech_title, 0, sizeof(this->tech_title));
 	memset(this->tech_model, 0, sizeof(this->tech_model));
@@ -10000,7 +10025,7 @@ void weapon_info::reset()
 	this->fof_spread_rate = 0.0f;
 	this->fof_reset_rate = 0.0f;
 	this->max_fof_spread = 0.0f;
-	this->firing_pattern = FiringPattern::STANDARD;
+	this->firing_pattern = FiringPattern::CYCLE_FORWARD;
 	this->shots = 1;
 	this->cycle_multishot = 1;
 
@@ -10140,7 +10165,7 @@ void weapon_info::reset()
 		this->targeting_priorities[i] = -1;
 
 	this->failure_rate = 0.0f;
-	this->failure_sub_name.reset();
+	this->failure_sub_name.clear();
 	this->failure_sub = -1;
 
 	this->num_substitution_patterns = 0;
@@ -10699,4 +10724,26 @@ float weapon_get_apparent_size(const weapon& wp) {
 		wep_objp->radius * 2.0f,
 		g3_get_hfov(Eye_fov),
 		gr_screen.max_w) / i2fl(gr_screen.max_w);
+}
+
+float weapon_get_target_dot(const weapon& wp) {
+	const object* wep_objp = &Objects[wp.objnum];
+
+	vec3d target_pos;
+
+	if (wp.homing_object != &obj_used_list && (wp.homing_object->type != OBJ_NONE) && (!IS_VEC_NULL(&wp.homing_pos))) {
+		target_pos = wp.homing_pos;
+	} else if(wp.target_num > -1 && Objects[wp.target_num].type != OBJ_NONE && Objects[wp.target_num].signature == wp.target_sig)	{
+		target_pos = Objects[wp.target_num].pos;
+	} else {
+		return 1.f;
+	}
+	vec3d dir;
+	vm_vec_sub(&dir, &target_pos, &wep_objp->pos);
+	if (vm_vec_mag(&dir) == 0) {
+		return 1.f;
+	} else {
+		vm_vec_normalize(&dir);
+		return vm_vec_dot(&dir, &wep_objp->orient.vec.fvec);	
+	}
 }

@@ -51,6 +51,7 @@
 #include <ui/dialogs/GlobalShipFlagsDialog.h>
 #include <ui/dialogs/VoiceActingManager.h>
 #include <globalincs/linklist.h>
+#include <missioneditor/common.h>
 #include <ui/dialogs/FictionViewerDialog.h>
 #include <ui/dialogs/CommandBriefingDialog.h>
 #include <ui/dialogs/DebriefingDialog.h>
@@ -142,6 +143,7 @@ namespace fred {
 
 FredView::FredView(QWidget* parent) : QMainWindow(parent), ui(new Ui::FredView()) {
 	ui->setupUi(this);
+	applyMenuLayout(false);
 	enforceSideDockAreas();
 
 	setFocusPolicy(Qt::NoFocus);
@@ -222,6 +224,7 @@ void FredView::setEditor(Editor* editor, EditorViewport* viewport) {
 	_viewport = viewport;
 
 	setIconSize(QSize(_viewport->toolbar_icon_size, _viewport->toolbar_icon_size));
+	applyMenuLayout(_viewport->Classic_menu_layout);
 
 	// Let the viewport use us for displaying dialogs
 	_viewport->dialogProvider = this;
@@ -284,7 +287,12 @@ void FredView::setEditor(Editor* editor, EditorViewport* viewport) {
 		save.set_view_orient(_viewport->camera.view_orient);
 		save.set_fred_alt_names(Fred_alt_names);
 		save.set_fred_callsigns(Fred_callsigns);
-		save.save_autosave_file(savePath.toUtf8().constData());
+		// shown for one interval, so a later successful autosave clears it and a persistent failure shows it again
+		if (save.save_autosave_file(savePath.toUtf8().constData()) != 0) {
+			statusBar()->showMessage(
+				tr("Autosave failed at %1").arg(QDateTime::currentDateTime().toString(QStringLiteral("h:mm:ss AP"))),
+				_viewport->autosave_interval_seconds * 1000);
+		}
 	});
 	connect(fred, &Editor::layerListChanged, this, [this]() { _tbLayerComboDirty = true; });
 
@@ -493,7 +501,10 @@ bool FredView::saveMissionToCurrentPath() {
 	save.set_fred_alt_names(Fred_alt_names);
 	save.set_fred_callsigns(Fred_callsigns);
 
-	save.save_mission_file(saveName.replace('/', DIR_SEPARATOR_CHAR).toUtf8().constData());
+	if (save.save_mission_file(saveName.replace('/', DIR_SEPARATOR_CHAR).toUtf8().constData()) != 0) {
+		QMessageBox::critical(this, tr("Failed saving mission."), tr("An error occurred while saving the mission."));
+		return false;
+	}
 	_missionModified = false;
 	setLastSaved(QDateTime::currentDateTime());
 
@@ -519,11 +530,11 @@ bool FredView::saveMissionAs() {
 		return false;
 
 	const QString lastDir = fso::fred::util::getLastDir("missions/saveMission", CF_TYPE_MISSIONS);
-	saveName = QFileDialog::getSaveFileName(this, tr("Save mission"), lastDir, tr("FS2 missions (*.fs2)"));
-	if (saveName.isEmpty())
+	QString newName = QFileDialog::getSaveFileName(this, tr("Save mission"), lastDir, tr("FS2 missions (*.fs2)"));
+	if (newName.isEmpty())
 		return false;
 
-	fso::fred::util::saveLastDir("missions/saveMission", saveName);
+	fso::fred::util::saveLastDir("missions/saveMission", newName);
 
 	Fred_mission_save save;
 	save.set_save_format(_missionSaveFormat);
@@ -534,7 +545,11 @@ bool FredView::saveMissionAs() {
 	save.set_fred_alt_names(Fred_alt_names);
 	save.set_fred_callsigns(Fred_callsigns);
 
-	save.save_mission_file(saveName.replace('/', DIR_SEPARATOR_CHAR).toUtf8().constData());
+	if (save.save_mission_file(newName.replace('/', DIR_SEPARATOR_CHAR).toUtf8().constData()) != 0) {
+		QMessageBox::critical(this, tr("Failed saving mission."), tr("An error occurred while saving the mission."));
+		return false;
+	}
+	saveName = newName;
 	_missionModified = false;
 	setLastSaved(QDateTime::currentDateTime());
 
@@ -558,6 +573,20 @@ void FredView::restartAutosaveTimer() {
 	if (!fred || !_viewport)
 		return;
 	fred->startAutosaveTimer(_viewport->autosave_interval_seconds);
+}
+
+void FredView::applyMenuLayout(bool classic) {
+	// Both layouts are in FredView.ui and share the same actions, so shortcuts and checked
+	// states carry over; this only picks which menus are shown.
+	QMenu* const groupedMenus[] = { ui->menuObjects, ui->menuEnvironment, ui->menuMission, ui->menuNarrative, ui->menuTools };
+	QMenu* const classicMenus[] = { ui->menuClassicEditors, ui->menuClassicMisc };
+
+	for (auto* menu : groupedMenus) {
+		menu->menuAction()->setVisible(!classic);
+	}
+	for (auto* menu : classicMenus) {
+		menu->menuAction()->setVisible(classic);
+	}
 }
 
 void FredView::saveAsTemplate() {
@@ -591,7 +620,8 @@ void FredView::saveAsTemplate() {
 	save.set_fred_callsigns(Fred_callsigns);
 	save.set_template_info(metaDialog.templateInfo());
 
-	save.save_template_file(templateName.replace('/', DIR_SEPARATOR_CHAR).toUtf8().constData());
+	if (save.save_template_file(templateName.replace('/', DIR_SEPARATOR_CHAR).toUtf8().constData()) != 0)
+		QMessageBox::critical(this, tr("Failed saving template."), tr("An error occurred while saving the template."));
 }
 
 void FredView::loadTemplate() {
@@ -1461,28 +1491,10 @@ void FredView::onUpdateTransformBar() {
 	if (valid && numMarked <= 1) {
 		_transformRadiusLabel->setText(QString::number(static_cast<double>(Objects[curObj].radius), 'f', 1));
 	} else if (numMarked > 1 && obj_used_list.next != nullptr) {
-		// Bounding radius of the selection: distance from centroid to the farthest object.
-		float cx = 0.0f, cy = 0.0f, cz = 0.0f;
-		int   cnt = 0;
-		for (object* p = GET_FIRST(&obj_used_list); p != END_OF_LIST(&obj_used_list); p = GET_NEXT(p)) {
-			if (!p->flags[Object::Object_Flags::Marked]) continue;
-			cx += p->pos.xyz.x;
-			cy += p->pos.xyz.y;
-			cz += p->pos.xyz.z;
-			++cnt;
-		}
-		if (cnt > 0) {
-			cx /= cnt; cy /= cnt; cz /= cnt;
-			float maxDist = 0.0f;
-			for (object* p = GET_FIRST(&obj_used_list); p != END_OF_LIST(&obj_used_list); p = GET_NEXT(p)) {
-				if (!p->flags[Object::Object_Flags::Marked]) continue;
-				float dx = p->pos.xyz.x - cx;
-				float dy = p->pos.xyz.y - cy;
-				float dz = p->pos.xyz.z - cz;
-				float d  = sqrtf(dx*dx + dy*dy + dz*dz);
-				if (d > maxDist) maxDist = d;
-			}
-			_transformRadiusLabel->setText(QString::number(static_cast<double>(maxDist), 'f', 1));
+		vec3d center;
+		float radius;
+		if (get_object_bounds(true, &center, &radius)) {
+			_transformRadiusLabel->setText(QString::number(static_cast<double>(radius), 'f', 1));
 		} else {
 			_transformRadiusLabel->setText(tr("--"));
 		}
@@ -1842,25 +1854,40 @@ void FredView::showContextMenu(const QPoint& globalPos) {
 		_viewPopup->exec(globalPos);
 	}
 }
+
+// keeps a multi-selection that includes the clicked wing or path, so Move to Layer applies to all of it
+int FredView::selectForContextMenu(const SCP_vector<int>& members)
+{
+	bool inSelection = std::any_of(members.begin(), members.end(), [](int objNum) {
+		return Objects[objNum].flags[Object::Object_Flags::Marked];
+	});
+	if (!inSelection) {
+		fred->unmark_all();
+	}
+	for (int objNum : members) {
+		fred->markObject(objNum);
+	}
+	if (members.empty()) {
+		return -1;
+	}
+	fred->selectObject(members.front());
+	return members.front();
+}
+
 void FredView::showWingContextMenu(int wingIndex, const QPoint& globalPos)
 {
 	if (wingIndex < 0 || wingIndex >= MAX_WINGS) return;
 
-	// Find first valid wing member for layer population and current-object
-	int firstObjNum = -1;
-	fred->unmark_all();
+	SCP_vector<int> members;
 	for (int si = 0; si < Wings[wingIndex].wave_count; si++) {
 		int shipIdx = Wings[wingIndex].ship_index[si];
 		if (shipIdx < 0) continue;
 		int objNum = Ships[shipIdx].objnum;
 		if (objNum >= 0 && Objects[objNum].type != OBJ_NONE) {
-			fred->markObject(objNum);
-			if (firstObjNum < 0)
-				firstObjNum = objNum;
+			members.push_back(objNum);
 		}
 	}
-	if (firstObjNum >= 0)
-		fred->selectObject(firstObjNum);
+	int firstObjNum = selectForContextMenu(members);
 
 	QString wingName = QString::fromUtf8(Wings[wingIndex].name);
 
@@ -1900,19 +1927,15 @@ void FredView::showWaypointPathContextMenu(int pathIndex, const QPoint& globalPo
 	auto& wl = Waypoint_lists[pathIndex];
 	if (wl.get_waypoints().empty()) return;
 
-	// Select all waypoints in the path
-	int firstObjNum = -1;
-	fred->unmark_all();
+	SCP_vector<int> members;
 	for (const auto& wp : wl.get_waypoints()) {
 		int objNum = wp.get_objnum();
 		if (objNum >= 0 && Objects[objNum].type != OBJ_NONE) {
-			fred->markObject(objNum);
-			if (firstObjNum < 0)
-				firstObjNum = objNum;
+			members.push_back(objNum);
 		}
 	}
-	if (firstObjNum >= 0)
-		fred->selectObject(firstObjNum);
+	int firstObjNum = selectForContextMenu(members);
+	bool othersMarked = fred->getNumMarked() > static_cast<int>(members.size());
 
 	QString pathName = QString::fromUtf8(wl.get_name());
 
@@ -1938,7 +1961,7 @@ void FredView::showWaypointPathContextMenu(int pathIndex, const QPoint& globalPo
 
 	menu.addSeparator();
 
-	auto* deleteAction = menu.addAction(tr("Delete %1").arg(pathName));
+	auto* deleteAction = menu.addAction(othersMarked ? tr("Delete Selected") : tr("Delete %1").arg(pathName));
 	connect(deleteAction, &QAction::triggered, this, [this]() {
 		fred->delete_marked();
 	});
@@ -2879,7 +2902,7 @@ void FredView::on_actionOrbitSelected_triggered(bool enabled) {
 		vec3d v, loc;
 		matrix m;
 
-		loc = Objects[fred->currentObject].pos;
+		loc = _viewport->selectionMidpoint(fred->currentObject);
 		vm_vec_sub(&v, &loc, &_viewport->camera.view_pos);
 
 		if (v.xyz.x || v.xyz.y || v.xyz.z) {

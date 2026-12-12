@@ -36,7 +36,6 @@
 #include "utils/modular_curves.h"
 
 #include <optional>
-#include <tuple>
 
 class object;
 class ship;
@@ -352,18 +351,22 @@ struct ConditionalImpact {
 };
 
 enum class FiringPattern {
-	STANDARD,
-	CYCLE_FORWARD,
+	ALL_AT_ONCE,			// every firing point fires each volley (the default for primaries, per retail)
+	CYCLE_FORWARD,			// firing points take turns (the default for secondaries, per retail)
 	CYCLE_REVERSE,
-	RANDOM_EXHAUSTIVE,
-	RANDOM_NONREPEATING,
-	RANDOM_REPEATING,
+	RANDOM_EXHAUSTIVE,		// random order, but each point fires once before any point repeats
+	RANDOM_NONREPEATING,	// random order; consecutive volleys avoid repeating points where possible
+	RANDOM_REPEATING,		// fully random order every volley
 };
+
+// maps a tables string (e.g. "CYCLE FORWARD") to a firing pattern; case-insensitive
+std::optional<FiringPattern> firing_pattern_from_string(const char *name);
 
 float weapon_get_lifetime_pct(const weapon& wp);
 float weapon_get_age(const weapon& wp);
 float weapon_get_viewing_angle(const weapon& wp);
 float weapon_get_apparent_size(const weapon& wp);
+float weapon_get_target_dot(const weapon& wp);
 
 float beam_get_warmup_lifetime_pct(const beam& wp);
 float beam_get_warmdown_lifetime_pct(const beam& wp);
@@ -384,7 +387,7 @@ struct weapon_info
 	char	name[NAME_LENGTH];				// name of this weapon
 	SCP_string display_name;				// display name of this weapon
 	char	title[WEAPON_TITLE_LEN];		// official title of weapon (used by tooltips)
-	std::unique_ptr<char[]> desc;				// weapon's description (used by tooltips)
+	SCP_string desc;				// weapon's description (used by tooltips)
 	char	altSubsysName[NAME_LENGTH];        // rename turret to this if this is the turrets first weapon
 
 	char	pofbitmap_name[MAX_FILENAME_LEN];	// Name of the pof representing this if POF, or bitmap filename if bitmap
@@ -392,7 +395,7 @@ struct weapon_info
 	char	external_model_name[MAX_FILENAME_LEN];					//the model rendered on the weapon points of a ship
 	int		external_model_num;					// modelnum of the model rendered on the weapon points of a ship; -1 if $External Model File: was not given
 
-	std::unique_ptr<char[]> tech_desc;		// weapon's description (in tech database)
+	SCP_string tech_desc;		// weapon's description (in tech database)
 	char	tech_anim_filename[MAX_FILENAME_LEN];	// weapon's tech room animation
 	char	tech_title[NAME_LENGTH];			// weapon's name (in tech database)
 	char	tech_model[MAX_FILENAME_LEN];		//Image to display in the techroom (TODO) or the weapon selection screen if the ANI isn't specified/missing
@@ -616,8 +619,8 @@ struct weapon_info
 	float fof_spread_rate;			//How quickly the FOF will spread for each shot (primary weapons only, this doesn't really make sense for turrets)
 	float fof_reset_rate;			//How quickly the FOF spread will reset over time (primary weapons only, this doesn't really make sense for turrets)
 	float max_fof_spread;			//The maximum fof increase that the shots can spread to
-	FiringPattern firing_pattern;
-	int	  shots;					//the number of shots that will be fired at a time, 
+	FiringPattern firing_pattern;	// see also Info_Flags::Firing_pattern_specified
+	int	  shots;					//the number of shots that will be fired at a time,
 									//only realy usefull when used with FOF to make a shot gun effect
 									//now also used for weapon point cycleing
 	int   cycle_multishot;			//ugly hack -- used to control multishot if the weapon uses any non-standard firing pattern, since $shots is used for fire point number
@@ -703,7 +706,7 @@ struct weapon_info
 
 	// Optional weapon failures
 	float failure_rate;
-	std::unique_ptr<char[]> failure_sub_name;
+	SCP_string failure_sub_name;
 	int failure_sub;
 
 	// the optional pattern of weapons that this weapon will fire
@@ -834,7 +837,8 @@ struct weapon_info
 			>{}},
 			std::pair {"Parent Radius", modular_curves_submember_input<&weapon::objnum, &Objects, &object::parent, &Objects, &object::radius>{}},
 			std::pair {"Viewing Angle", modular_curves_functional_input<weapon_get_viewing_angle>{}},
-			std::pair {"Apparent Size", modular_curves_functional_input<weapon_get_apparent_size>{}}
+			std::pair {"Apparent Size", modular_curves_functional_input<weapon_get_apparent_size>{}},
+			std::pair {"Dot To Target", modular_curves_functional_input<weapon_get_target_dot>{}}
 	);
 
   public:
@@ -951,6 +955,17 @@ struct weapon_info
     inline bool is_beam()               const { return subtype == WP_BEAM || wi_flags[Weapon::Info_Flags::Beam]; }
     inline bool is_non_beam_primary()   const { return subtype == WP_LASER && !wi_flags[Weapon::Info_Flags::Beam]; }
 
+    // Fighter beams predate firing patterns, and originally cycled forward through +Shots: firing points per
+    // trigger pull, firing $Shots: beams from each.  That behavior is kept for compatibility unless the weapon
+    // tables a $Firing Pattern:, in which case the beam fires exactly like a gun would with that pattern.
+    inline bool uses_legacy_fighter_beam_firing() const { return is_beam() && b_info.beam_shots > 0 && !wi_flags[Weapon::Info_Flags::Firing_pattern_specified]; }
+
+    // Secondaries have always launched one missile from one firing point per trigger pull, and $Shots: already
+    // means something for the same weapon when it is fired from a turret.  Honoring $Shots: and $Cycle Multishot:
+    // on a secondary bank would therefore silently rebalance existing tables, so it only happens for a secondary
+    // that opts in by tabling a $Firing Pattern:.
+    inline bool uses_legacy_secondary_firing() const { return is_secondary() && !wi_flags[Weapon::Info_Flags::Firing_pattern_specified]; }
+
     inline bool is_homing() const { return wi_flags.any_of(Weapon::Info_Flags::Homing_heat,Weapon::Info_Flags::Homing_aspect,Weapon::Info_Flags::Homing_javelin); }
 	inline bool is_locked_homing() const { return wi_flags.any_of(Weapon::Info_Flags::Homing_aspect,Weapon::Info_Flags::Homing_javelin); }
 	inline bool hurts_big_ships() const { return wi_flags.any_of(Weapon::Info_Flags::Bomb,Weapon::Info_Flags::Beam,Weapon::Info_Flags::Huge,Weapon::Info_Flags::Big_only); }
@@ -961,6 +976,15 @@ struct weapon_info
 	bool has_display_name() const;
 
 	void reset();
+	void clone(const weapon_info& other) { *this = other; }
+
+	weapon_info(weapon_info&& other) = default;					// NOLINT(performance-noexcept-move-constructor) - not declared noexcept because the implicit exception specification differs by standard library
+	weapon_info &operator=(weapon_info&& other) = default;		// NOLINT(performance-noexcept-move-constructor) - ditto
+
+  private:
+	// Private so nobody copies a weapon class by accident; use clone() for a deliberate deep copy.
+	weapon_info(const weapon_info& other) = default;
+	weapon_info &operator=(const weapon_info& other) = default;
 };
 
 extern special_flag_def_list_new<Weapon::Info_Flags, weapon_info*, flagset<Weapon::Info_Flags>&> Weapon_Info_Flags[];
@@ -1000,7 +1024,7 @@ inline int weapon_info_size()
 
 void weapon_init();					// called at game startup
 void weapon_post_ship_init();		// called after ship_init() to resolve mine proximity ship type/class names
-void weapon_close();				// called at game shutdown
+void weapon_close();				// frees the weapon tables
 void weapon_level_init();			// called before the start of each level
 void weapon_render(object* obj, model_draw_list *scene);
 void weapon_delete( object * obj );
@@ -1041,7 +1065,8 @@ int weapon_create( const vec3d *pos,
 		0.f,
 		0.f,
 		0.f
-	});
+	},
+	bool resolve_substitution = true);
 void weapon_set_tracking_info(int weapon_objnum, int parent_objnum, int target_objnum, int target_is_locked = 0, ship_subsys *target_subsys = NULL);
 
 inline void weapon_set_tracking_info(int weapon_objnum, int parent_objnum, tracking_info &tinfo)
@@ -1049,9 +1074,10 @@ inline void weapon_set_tracking_info(int weapon_objnum, int parent_objnum, track
 	weapon_set_tracking_info(weapon_objnum, parent_objnum, tinfo.objnum, tinfo.locked, tinfo.subsys);
 }
 
-// gets the substitution pattern pointer for a given weapon
-// returns [use_substitution, substituted_weapon_info_index]
-std::tuple<bool, int> get_weapon_substitution_tuple(int weapon_info_index, ship_weapon *swp, int pbank, int sbank, ship *shipp_to_check);
+// Steps the bank's $Substitute: pattern and returns the weapon class to fire: weapon_info_index itself if the
+// weapon has no pattern, or -1 if this step fires nothing.  Ship banks call this themselves (primaries once per
+// projectile, secondaries once per volley) and then pass resolve_substitution = false to weapon_create.
+int weapon_resolve_substitution(int weapon_info_index, ship_weapon *swp, int pbank, int sbank);
 
 bool weapon_armed(weapon *wp, bool hit_target);
 void maybe_play_conditional_impacts(const std::array<std::optional<ConditionData>, NumHitTypes>& impact_data, const object* weapon_objp, const object* impacted_objp, bool armed_weapon, int submodel, const vec3d* hitpos, const vec3d* local_hitpos = nullptr, const vec3d* hit_normal = nullptr);

@@ -39,6 +39,7 @@
 #include "network/multiutil.h"
 #include "object/object.h"
 #include "libs/renderdoc/renderdoc.h"
+#include "options/Option.h"
 #include "parse/parselo.h"
 #include "playerman/player.h"
 #include "render/3dinternal.h"
@@ -76,6 +77,29 @@ SCP_vector<target_display_info> target_display_list;
 object* hostile_obj = NULL;
 
 static int ballistic_hud_index = 0;	// Goober5000
+
+static bool ballistic_gauge_default = false;
+
+static void parse_ballistic_gauge_func()
+{
+	stuff_boolean(&ballistic_gauge_default);
+	// An enforced option is never loaded, so the table value has to reach the variable here
+	Cmdline_ballistic_gauge = ballistic_gauge_default ? 1 : 0;
+}
+
+static auto BallisticGaugeOption __UNUSED = options::OptionBuilder<bool>("HUD.BallisticGauge",
+	std::pair<const char*, int>{"Ballistic Ammo Gauge", -1},
+	std::pair<const char*, int>{"Shows an ammo gauge in place of the energy gauge for ships with ballistic primary "
+		"weapons.", -1})
+	.category(std::make_pair("Game", 1824))
+	.default_func([]() { return ballistic_gauge_default; })
+	.change_listener([](bool val, bool) {
+		Cmdline_ballistic_gauge = val ? 1 : 0;
+		return true;
+	})
+	.importance(47)
+	.parser(parse_ballistic_gauge_func)
+	.finish();
 
 extern object obj_used_list;		// dummy node in linked list of active objects
 extern char *Cargo_names[];
@@ -3873,7 +3897,7 @@ bool hud_calculate_lead_pos(vec3d* shooter_pos, vec3d *lead_target_pos, vec3d *t
 		}
 	}
 
-	if(The_mission.ai_profile->flags[AI::Profile_Flags::Use_additive_weapon_velocity])
+	if(The_mission.ai_profile()->flags[AI::Profile_Flags::Use_additive_weapon_velocity])
 		vm_vec_scale_sub2(&target_speed, &Player_obj->phys_info.vel, wip->vel_inherit_amount);
 
 	// test if the target is moving at all
@@ -3970,14 +3994,14 @@ void polish_predicted_target_pos(weapon_info *wip, object *targetp, vec3d *enemy
 	
 	vec3d enemy_vel = targetp->phys_info.vel;
 	vec3d enemy_acc;
-	if (The_mission.ai_profile->second_order_lead_predict_factor > 0) {
+	if (The_mission.ai_profile()->second_order_lead_predict_factor > 0) {
 		vec3d world_rotvel;
 		vm_vec_unrotate(&world_rotvel, &targetp->phys_info.rotvel, &targetp->orient);
 		vm_vec_cross(&enemy_acc, &world_rotvel, &enemy_vel);
 	}
 	// additive velocity stuff
 	// not just the player's main target
-	if (The_mission.ai_profile->flags[AI::Profile_Flags::Use_additive_weapon_velocity]) {
+	if (The_mission.ai_profile()->flags[AI::Profile_Flags::Use_additive_weapon_velocity]) {
 		vm_vec_scale_sub2( &enemy_vel, &reference_object->phys_info.vel, wip->vel_inherit_amount);
 	}
 
@@ -3985,8 +4009,8 @@ void polish_predicted_target_pos(weapon_info *wip, object *targetp, vec3d *enemy
 		dist_to_enemy = vm_vec_dist_quick(predicted_enemy_pos, &reference_pos);
 		time_to_enemy = dist_to_enemy/weapon_speed;
 		vm_vec_scale_add(predicted_enemy_pos, enemy_pos, &enemy_vel, time_to_enemy);
-		if (The_mission.ai_profile->second_order_lead_predict_factor > 0) {
-			vm_vec_scale_add(predicted_enemy_pos, predicted_enemy_pos, &enemy_acc, (time_to_enemy * time_to_enemy / 2) * The_mission.ai_profile->second_order_lead_predict_factor);
+		if (The_mission.ai_profile()->second_order_lead_predict_factor > 0) {
+			vm_vec_scale_add(predicted_enemy_pos, predicted_enemy_pos, &enemy_acc, (time_to_enemy * time_to_enemy / 2) * The_mission.ai_profile()->second_order_lead_predict_factor);
 		}
 		vm_vec_sub(last_delta_vec, predicted_enemy_pos, &last_predicted_enemy_pos);
 		last_predicted_enemy_pos= *predicted_enemy_pos;
@@ -7904,7 +7928,6 @@ void HudGaugeHardpoints::render(float /*frametime*/, bool config)
 	float alpha = gr_screen.current_color.alpha / 255.0f;
 
 	//secondary weapons
-	int num_secondaries_rendered = 0;
 	if ( draw_secondary_models ) {
 		auto ship_pm = model_get(sip->model_num);
 
@@ -7942,12 +7965,19 @@ void HudGaugeHardpoints::render(float /*frametime*/, bool config)
 				}
 			} else {
 				auto weapon_pm = model_get(display_model_num);
-				num_secondaries_rendered = 0;
+
+				// figure out which points will fire next so they can be highlighted
+				int next_shot_count = 0;
+				FiringPattern firing_pattern = FiringPattern::ALL_AT_ONCE;
+				if (swp->current_secondary_bank == i) {
+					firing_pattern = ship_get_firing_pattern(sip, swp, wip, false, i);
+					next_shot_count = ship_clamp_secondary_volley(sp, i, ship_get_secondary_firepoint_counts(sp, i, bank->num_slots)).shot_count;
+				}
 
 				for(k = 0; k < bank->num_slots; k++)
 				{
-					if (num_secondaries_rendered >= sp->weapons.secondary_bank_ammo[i])
-						break;
+					if (!ship_secondary_point_loaded(sp, i, k, bank->num_slots))
+						continue;
 
 					float reload_pct = sp->secondary_point_reload_pct.get(i, k);
 					if (reload_pct <= 0.0f)
@@ -7955,13 +7985,19 @@ void HudGaugeHardpoints::render(float /*frametime*/, bool config)
 
 					model_render_params weapon_render_info;
 
-					if ( swp->current_secondary_bank == i && ( swp->secondary_next_slot[i] == k || ( swp->secondary_next_slot[i]+1 == k && sp->flags[Ship::Ship_Flags::Secondary_dual_fire] && ship_secondary_bank_can_dual_fire(sp, i) ) ) ) {
+					bool fires_next = false;
+					for (int q = 0; q < next_shot_count; q++) {
+						if (swp->secondary_firepoint_state[i].peek(firing_pattern, q, bank->num_slots) == k) {
+							fires_next = true;
+							break;
+						}
+					}
+
+					if (fires_next) {
 						weapon_render_info.set_color(Color_bright_blue);
 					} else {
 						weapon_render_info.set_color(Color_bright_white);
 					}
-
-					num_secondaries_rendered++;
 
 					weapon_render_info.set_detail_level_lock(detail_level_lock);
 					weapon_render_info.set_flags(render_flags);
