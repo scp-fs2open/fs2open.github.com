@@ -323,6 +323,9 @@ void multi_level_init()
 	// initialize respawning
 	multi_respawn_init();
 
+	// forget ordered lua packet timestamps from any previous game
+	multi_lua_reset_packet_order();
+
 	// initialize all netgame timestamps
 	multi_reset_timestamps();
 
@@ -528,7 +531,7 @@ void process_packet_normal(ubyte* data, header *header_info, bool reliable)
 			break;
 
 		case LEAVE_GAME:
-			process_leave_game_packet(data, header_info);
+			process_leave_game_packet(data, header_info, reliable);
 			break;
 
 		case GAME_QUERY:
@@ -1757,7 +1760,7 @@ void multi_standalone_postgame_init()
 	if ( Game_mode & GM_CAMPAIGN_MODE ) {
 		// MUST store goals and events first - may be used to evaluate next mission
 		// store goals and events
-		mission_campaign_store_goals_and_events_and_variables(false);
+		mission_campaign_store_goals_and_events();
 
 		// evaluate next mission
 		mission_campaign_eval_next_mission();

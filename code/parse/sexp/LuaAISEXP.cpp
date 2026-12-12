@@ -51,7 +51,7 @@ bool LuaAISEXP::parseCheckEndOfDescription() {
 	// Since we're stuffing strings, this is the best way to "unstuff" a string
 	// if we determine we're finished with the description - and we also want
 	// to preserve whitespace (which the parser eats) while building the description
-	pause_parse();
+	PauseParseGuard guard(Mp, Current_filename);	// bookmark the current position for lookahead; rewinds when the guard goes out of scope
 
 	// look for any token that can follow $Description
 	auto possible_tokens =
@@ -76,7 +76,6 @@ bool LuaAISEXP::parseCheckEndOfDescription() {
 		}
 	}
 
-	unpause_parse();
 	return found;
 }
 
@@ -153,13 +152,6 @@ void LuaAISEXP::parseTable() {
 
 				// Now get a list of all lua categories to add. Meow.
 				SCP_vector<SCP_string> lua_cat_list = ai_lua_get_general_order_categories();
-
-				// If we have too many categories then we have an oopsie!
-				if ((int)lua_cat_list.size() > (MAX_MENU_ITEMS - NUM_COMM_ORDER_TYPES)) {
-					Warning(LOCATION, "Too many defined Lua General Order Categories! Setting order to first available: %s", lua_cat_list[0].c_str());
-
-					order.category = lua_cat_list[0];
-				}
 
 				// General orders explicitely do not show up in FRED as sexps because they
 				// they are only meant for the comms board

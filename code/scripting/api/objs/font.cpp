@@ -50,7 +50,7 @@ ADE_FUNC(__tostring, l_Font, nullptr, "Name of font", "string", "Font filename, 
 
 ADE_FUNC(__eq, l_Font, "font, font", "Checks if the two fonts are equal", "boolean", "true if equal, false otherwise")
 {
-	font_h *fh1, *fh2;
+	font_h *fh1 = nullptr, *fh2 = nullptr;
 	if (!ade_get_args(L, "oo", l_Font.GetPtr(&fh1), l_Font.GetPtr(&fh2)))
 		return ade_set_error(L, "b", false);
 
@@ -184,15 +184,6 @@ ADE_FUNC(hasCanScale, l_Font, nullptr, "True if this font is allowed to scale ba
 		return ADE_RETURN_NIL;
 
 	return ade_set_args(L, "b", fh != nullptr && fh->Get()->getScaleBehavior());
-}
-
-ADE_FUNC(isValid, l_Font, nullptr, "True if valid, false or nil if not", "boolean", "Detects whether handle is valid")
-{
-	font_h *fh = nullptr;
-	if (!ade_get_args(L, "o", l_Font.GetPtr(&fh)))
-		return ADE_RETURN_NIL;
-
-	return ade_set_args(L, "b", fh != nullptr && fh->isValid());
 }
 
 }

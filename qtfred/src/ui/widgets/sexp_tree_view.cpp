@@ -312,6 +312,13 @@ void sexp_tree_view::ui_set_item_image(void* handle, NodeImage image)
 	applyNodeIcon(static_cast<QTreeWidgetItem*>(handle), image);
 }
 
+// Keep Qt inline editing consistent with the shared model after node type changes.
+void sexp_tree_view::ui_set_item_editable(void* handle, bool editable)
+{
+	auto* item = static_cast<QTreeWidgetItem*>(handle);
+	item->setFlags(item->flags().setFlag(Qt::ItemIsEditable, editable));
+}
+
 // Returns the first child QTreeWidgetItem, or nullptr. Called by _actions to traverse the tree.
 void* sexp_tree_view::ui_get_child_item(void* handle) const
 {
@@ -587,6 +594,7 @@ QTreeWidgetItem* sexp_tree_view::move_branch(QTreeWidgetItem* source, QTreeWidge
 	// Create the destination item
 	const auto icon = source->icon(0);
 	QTreeWidgetItem* h = insertWithIcon(source->text(0), icon, parent, after);
+	h->setFlags(source->flags());
 	if (idx < tree_nodes.size()) {
 		tree_nodes[idx].handle = h;
 	}
@@ -630,6 +638,7 @@ void sexp_tree_view::copy_branch(QTreeWidgetItem* source, QTreeWidgetItem* paren
 
 	const auto icon = source->icon(0);
 	QTreeWidgetItem* h = insertWithIcon(source->text(0), icon, parent, after);
+	h->setFlags(source->flags());
 	size_t idx = 0;
 	for (; idx < tree_nodes.size(); ++idx) {
 		if (tree_nodes[idx].handle == source) {
@@ -1463,8 +1472,7 @@ QStringList sexp_tree_view::validOperatorsForNode(int nodeIndex) const
 	const int parent = tree_nodes[nodeIndex].parent;
 	const int argIndex = (parent >= 0) ? _model.find_argument_number(parent, nodeIndex) : 0;
 
-	// Original behavior: compute the OPF type expected at this node
-	const int opf = _model.query_node_argument_type(nodeIndex); // handles top-level = OPF_NULL, etc.
+	const int opf = _model.query_node_argument_type(nodeIndex);
 	if (opf < 0)
 		return out;
 
@@ -1493,22 +1501,13 @@ QStringList sexp_tree_view::validOperatorsForNode(int nodeIndex) const
 	return out;
 }
 
-// Decides how to edit a node: roots get inline text edit, operator/data positions with valid
-// operator choices get the operator quick-search popup, and pure data nodes get inline edit.
+// Decides how to edit a node: a root label gets inline text edit, operator/data positions
+// with valid operator choices get the operator quick-search popup, and pure data nodes get inline edit.
 // Relies on validOperatorsForNode() -> _model._opf.get_listing_opf() to determine if operators are available.
 void sexp_tree_view::openNodeEditor(QTreeWidgetItem* item)
 {
 	if (!item || !_interface)
 		return;
-
-	// if this is the root and it's not editable, bail.
-	if (!_interface->getFlags()[TreeFlags::RootEditable] && !item->parent())
-		return;
-
-	if (item && !item->parent()) { // root only
-		beginItemEdit(item);       // sets _currently_editing + calls editItem
-		return;
-	}
 
 	// If an operator popup is already up, ignore
 	if (_opPopupActive && _opPopup && _opPopup->isVisible())
@@ -1522,8 +1521,13 @@ void sexp_tree_view::openNodeEditor(QTreeWidgetItem* item)
 			break;
 		}
 	}
-	if (nodeIdx < 0)
+	// an item with no tree node is a root label (an event or goal name); in cue trees the root is an operator
+	if (nodeIdx < 0) {
+		if (_interface->getFlags()[TreeFlags::RootEditable]) {
+			beginItemEdit(item);
+		}
 		return;
+	}
 
 	// operator chooser vs inline data edit
 	const QStringList ops = validOperatorsForNode(nodeIdx); // uses get_listing_opf(...)
@@ -1693,6 +1697,7 @@ void sexp_tree_view::endOperatorQuickSearch(bool confirm)
 					type |= SEXPT_MODIFIER;
 
 				_actions.replace_data(typed.toUtf8().constData(), type);
+				Q_EMIT modified();
 				setFocus(Qt::OtherFocusReason);
 				return; // done
 			}
@@ -1716,7 +1721,8 @@ void sexp_tree_view::endOperatorQuickSearch(bool confirm)
 	if (confirm && !chosenOp.isEmpty() && node >= 0 && node < static_cast<int>(tree_nodes.size())) {
 		setCurrentItemIndex(node);
 		const int op_num = get_operator_index(chosenOp.toUtf8().constData());
-		if (op_num >= 0) {
+		// typed text can name an operator of the wrong type; only the listed operators fit here
+		if (op_num >= 0 && _opAll.contains(chosenOp)) {
 			_actions.add_or_replace_operator(op_num, /*replace_flag*/ 1);
 			Q_EMIT modified();
 			if (tree_nodes[node].handle)
@@ -1815,9 +1821,10 @@ void sexp_tree_view::insertOperatorAction(int op) {
 	auto* old_item = tree_item_handle(tree_nodes[item_index]);
 	auto* root_parent = old_item ? old_item->parent() : nullptr;
 	const int old_item_index = item_index;
+	const bool is_formula_root = tree_nodes[old_item_index].parent == -1;
 	const int node = _actions.insert_operator(op, root_parent);
 
-	if (_interface->getFlags()[TreeFlags::LabeledRoot] && root_parent != nullptr) {
+	if (is_formula_root && _interface->getFlags()[TreeFlags::LabeledRoot] && root_parent != nullptr) {
 		rootNodeFormulaChanged(old_item_index, node);
 		root_parent->setData(0, FormulaDataRole, node);
 	}
@@ -1882,6 +1889,10 @@ void sexp_tree_view::replaceStringDataHandler() {
 // Sets the _currently_editing flag and calls Qt's editItem() to start inline text editing.
 // The flag ensures that handleItemChange() only processes intentional edits, not programmatic changes.
 void sexp_tree_view::beginItemEdit(QTreeWidgetItem* item) {
+	if (item == nullptr || !item->flags().testFlag(Qt::ItemIsEditable)) {
+		return;
+	}
+
 	_currently_editing = true;
 	
 	editItem(item);

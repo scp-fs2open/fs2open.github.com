@@ -333,7 +333,7 @@ bool ShipTextureReplacementDialogModel::apply()
 					if (!mainName.empty() && !lcase_equal(mainName, _defaultTextures[i])) {
 						int id = load_tex(mainName);
 						if (id != -1)
-							(*pmi->texture_replace)[groupIdx * TM_NUM_TYPES + TM_BASE_TYPE] = id;
+							pmi->texture_replace->adopt(groupIdx * TM_NUM_TYPES + TM_BASE_TYPE, id);
 					}
 
 					// Sub-type slots.
@@ -356,7 +356,7 @@ bool ShipTextureReplacementDialogModel::apply()
 
 						int id = load_tex(fullName);
 						if (id != -1)
-							(*pmi->texture_replace)[groupIdx * TM_NUM_TYPES + tmType] = id;
+							pmi->texture_replace->adopt(groupIdx * TM_NUM_TYPES + tmType, id);
 					}
 				}
 			}
@@ -368,14 +368,19 @@ bool ShipTextureReplacementDialogModel::apply()
 					continue;
 				if (stricmp(tr.ship_name, shipp.ship_name) != 0)
 					continue;
-				int id = (tr.new_texture_id != -1) ? tr.new_texture_id : load_tex(tr.new_texture);
+				// FRED entries never carry a loaded bitmap, so load it here
+				int id = load_tex(tr.new_texture);
 				if (id == -1)
 					continue;
+				// one bitmap may go into several slots, so each slot takes its own reference
 				for (int j = 0; j < pm->n_textures; j++) {
 					int tnum = pm->maps[j].FindTexture(tr.old_texture);
 					if (tnum >= 0)
-						(*pmi->texture_replace)[j * TM_NUM_TYPES + tnum] = id;
+						pmi->texture_replace->reference(j * TM_NUM_TYPES + tnum, id);
 				}
+				// and the reference from loading is no longer needed (the check skips REPLACE_WITH_INVISIBLE)
+				if (id >= 0)
+					bm_release_ref(id);
 			}
 		};
 
@@ -487,6 +492,8 @@ SCP_string ShipTextureReplacementDialogModel::getDefaultName(size_t index) const
 void ShipTextureReplacementDialogModel::setMap(size_t index, const SCP_string& type, const SCP_string& newName)
 {
 	Assertion(index < _currentTextures.size(), "Texture index out of bounds");
+	if (_defaultTextures[index].empty())
+		return;
 	auto pos = _currentTextures[index].find(type);
 	if (pos == _currentTextures[index].end()) {
 		error_display(1, "Tried to set non existant map type %s. Get a programmer", type.c_str());
@@ -499,6 +506,8 @@ void ShipTextureReplacementDialogModel::setMap(size_t index, const SCP_string& t
 SCP_string ShipTextureReplacementDialogModel::getMap(size_t index, const SCP_string& type) const
 {
 	Assertion(index < _currentTextures.size(), "Texture index out of bounds");
+	if (_defaultTextures[index].empty())
+		return "";
 	auto pos = _currentTextures[index].find(type);
 	if (pos == _currentTextures[index].end()) {
 		error_display(1, "Asked for non existant map type %s. Get a programmer", type.c_str());

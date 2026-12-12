@@ -699,7 +699,7 @@ enum : int {
 	OP_JUMP_NODE_HIDE_JUMPNODE,	// WMC
 	OP_SHIP_GUARDIAN_THRESHOLD,	// Goober5000
 	OP_SHIP_SUBSYS_GUARDIAN_THRESHOLD,	// Goober5000
-	OP_SET_GUARD_RANGE, //MjnMixael
+	OP_SET_GUARD_RANGE, //MjnMixael + The Force
 	OP_SET_SKYBOX_MODEL, // taylor
 	OP_SHIP_CREATE,
 	OP_PROP_CREATE,     // MjnMixael
@@ -941,6 +941,8 @@ enum : int {
 	OP_SET_SKYBOX_ALPHA,	// Goober5000
 	OP_NEBULA_SET_RANGE,	// Goober5000
 	OP_SET_SQUADRON_WINGS,	// Goober5000
+	OP_SET_LIGHTSHAFTS_OVERRIDE,	// Dustinspace217
+	OP_TURRET_PROTECT_SUBSYSTEM,	// Dustinspace217
 	
 	// OP_CATEGORY_AI
 	// defined for AI goals
@@ -971,6 +973,8 @@ enum : int {
 	OP_AI_REARM_REPAIR,	// Goober5000
 	OP_AI_DISABLE_SHIP_TACTICAL,	// Goober5000
 	OP_AI_DISARM_SHIP_TACTICAL,	// Goober5000
+	OP_AI_DESTROY_TURRET_TYPE,
+	OP_AI_DESTROY_TURRET_TYPE_ON_SHIP,
 
 	// OP_CATEGORY_UNLISTED
 	
@@ -1203,6 +1207,7 @@ enum sexp_error_check
 
 	SEXP_CHECK_NONOP_ARGS,              // non-operator has arguments
 	SEXP_CHECK_OP_EXPECTED,             // operator expected, but found data instead
+	SEXP_CHECK_DATA_EXPECTED,           // data expected, but found operator instead
 	SEXP_CHECK_UNKNOWN_OP,              // unrecognized operator
 	SEXP_CHECK_TYPE_MISMATCH,           // return type or data type mismatch
 	SEXP_CHECK_BAD_ARG_COUNT,           // argument count is incorrect
@@ -1236,6 +1241,7 @@ enum sexp_error_check
 	SEXP_CHECK_INVALID_MEDAL_NAME,
 	SEXP_CHECK_INVALID_WEAPON_NAME,
 	SEXP_CHECK_INVALID_SHIP_CLASS_NAME,
+	SEXP_CHECK_INVALID_PROP_CLASS_NAME,
 	SEXP_CHECK_INVALID_CUSTOM_HUD_GAUGE,
 	SEXP_CHECK_INVALID_JUMP_NODE,
 	SEXP_CHECK_INVALID_VARIABLE,
@@ -1305,6 +1311,7 @@ enum sexp_error_check
 	SEXP_CHECK_MUST_BE_INTEGER,
 	SEXP_CHECK_INVALID_CUSTOM_STRING,
 	SEXP_CHECK_INVALID_MESSAGE_TYPE,
+	SEXP_CHECK_VARIABLE_TYPE_MISMATCH,
 	SEXP_CHECK_POTENTIAL_ISSUE,
 };
 
@@ -1388,21 +1395,50 @@ struct sexp_cached_data
 	}
 };
 
-typedef struct sexp_node {
+// SEXP nodes use a Lisp-like structure where `first` is CAR (first child) and
+// `rest` is CDR (next sibling).  A sub-expression like ( op arg1 arg2 ) is
+// represented as a SEXP_LIST node whose `first` points to the operator atom,
+// with arguments chained via `rest`:
+//
+//   ListNode (SEXP_LIST, text="")
+//     first -> OpAtom (SEXP_ATOM_OPERATOR, text="op")
+//                rest -> Arg1 (SEXP_ATOM, text="arg1")
+//                          rest -> Arg2 (SEXP_ATOM, text="arg2")
+//                                    rest -> -1
+//
+// Nested sub-expressions become SEXP_LIST nodes in the rest chain:
+//
+//   ListNode (first -> OpAtom)
+//     OpAtom (rest -> InnerList)
+//       InnerList (SEXP_LIST, first -> InnerOp)
+//         InnerOp (rest -> InnerArg1 -> ...)
+//
+// The `parent` field points to the SEXP_LIST node that contains the chain.
+// All siblings in a rest chain share the same parent.  For example, OpAtom,
+// Arg1, and Arg2 above all have parent == ListNode.
+//
+// Top-level sexps (from get_sexp_main) are a special case: the outermost
+// operator and its arguments form a bare rest chain with no wrapping list
+// node, so all nodes in that chain have parent == -1.  This means parent == -1
+// is ambiguous: it could be a true root or a sibling in a top-level chain.
+// See is_sexp_top_level() for how this is handled.
+struct sexp_node
+{
 	char	text[TOKEN_LENGTH];
 	int op_index;				// the index in the Operators array for the operator at this node (or -1 if not an operator)
 	int	type;						// atom, list, or not used
 	int	subtype;					// type of atom or list?
 	int	first;					// if first parameter is sexp, index into Sexp_nodes
 	int	rest;						// index into Sexp_nodes of rest of parameters
+	int	parent;					// index into Sexp_nodes of parent node, or -1 if root/unlinked
 	int	value;					// known to be true, known to be false, or not known
 	int flags;					// Goober5000
 
-	sexp_cached_data *cache;	// Goober5000
+	std::unique_ptr<sexp_cached_data> cache;	// Goober5000
 	int cached_variable_index;	// Goober5000 - note, this can be used for special-arg nodes, not just variable nodes
 
 	int duration_index;			// Goober5000 - only used if node is the is-true-for-duration operator
-} sexp_node;
+};
 
 // Goober5000
 #define SNF_ARGUMENT_VALID			(1<<0)
@@ -1415,6 +1451,7 @@ typedef struct sexp_node {
 #define SNF_NODE_IS_OPF_POSITIVE	(1<<7)
 #define SNF_DESCENDANT_OF_WHEN_ARG_OP		(1<<8)
 #define SNF_NOT_DESCENDANT_OF_WHEN_ARG_OP	(1<<9)
+#define SNF_VARIABLE_TYPE_MISMATCH	(1<<10)
 #define SNF_DEFAULT_VALUE			SNF_ARGUMENT_VALID
 
 typedef struct sexp_variable {
@@ -1463,11 +1500,13 @@ extern int find_free_sexp();
 extern int free_one_sexp(int num);
 extern int free_sexp(int num, int calling_node = -1);
 extern int free_sexp2(int num, int calling_node = -1);
-extern int dup_sexp_chain(int node);
+extern int dup_sexp_chain(int node, int parent_for_root = -1);
 extern int cmp_sexp_chains(int node1, int node2);
 extern int find_sexp_list(int num);
+extern int find_sexp_antecedent(int num);
+extern int find_sexp_root(int node);
 extern int find_parent_operator(int num);
-extern int is_sexp_top_level( int node );
+extern bool is_sexp_top_level( int node );
 
 // Goober5000 - renamed these to be more clear, to prevent bugs :p
 extern int get_operator_index(const char *token);
@@ -1507,7 +1546,7 @@ struct wing;
 // Goober5000 - stuff with caching
 // (included in the header file because Lua uses the first four)
 extern const ship_registry_entry *eval_ship(int node);
-extern const prop* eval_prop(int node);
+extern prop* eval_prop(int node);
 extern wing *eval_wing(int node);
 extern int sexp_get_variable_index(int node);
 extern int sexp_atoi(int node);

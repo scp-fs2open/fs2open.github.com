@@ -125,8 +125,8 @@ ADE_FUNC(drawMovie, l_MoviePlayer, "number x1, number y1, [number x2, number y2]
          "Draws the current frame of the movie at the specified coordinates.", nullptr, "Returns nothing")
 {
 	movie_player_h* ph = nullptr;
-	float x1;
-	float y1;
+	float x1 = 0.0f;
+	float y1 = 0.0f;
 	float x2 = -1.f;
 	float y2 = -1.f;
 	float alpha = 1.f;
@@ -169,24 +169,6 @@ ADE_FUNC(stop, l_MoviePlayer, nullptr,
 	ph->player()->stopPlayback();
 
 	return ADE_RETURN_NIL;
-}
-
-ADE_FUNC(isValid, l_MoviePlayer, nullptr, "Determines if this handle is valid", "boolean",
-         "true if valid, false otherwise")
-{
-	movie_player_h* ph = nullptr;
-	if (!ade_get_args(L, "o", l_MoviePlayer.GetPtr(&ph)))
-		return ADE_RETURN_FALSE;
-
-	if (ph == nullptr) {
-		return ADE_RETURN_FALSE;
-	}
-
-	if (!ph->isValid()) {
-		return ADE_RETURN_FALSE;
-	}
-
-	return ADE_RETURN_TRUE;
 }
 
 } // namespace api

@@ -348,6 +348,8 @@ void Editor::remove_ship_from_wing(int ship, int min)
 			Assert(i != -1); // Error, object should be in wing.
 			if (Wings[wing].special_ship == i) {
 				Wings[wing].special_ship = 0;
+			} else if (Wings[wing].special_ship == end) {
+				Wings[wing].special_ship = i;
 			}
 
 			// if not last element, move last element to position to fill gap
@@ -452,7 +454,7 @@ bool Editor::wing_is_player_wing(int wing)
 		}
 	// Single player wing check
 	} else {
-		if (Player_start_shipnum >= 0 && Player_start_shipnum < MAX_SHIPS) {
+		if (Player_start_shipnum >= 0 && Player_start_shipnum < MAX_SHIPS && Ships[Player_start_shipnum].objnum >= 0) {
 			const int pw = Ships[Player_start_shipnum].wingnum;
 			return pw >= 0 && pw == wing;
 		}

@@ -62,6 +62,7 @@ void lcl_fred_replace_stuff(CString& text);
 CString get_display_name_for_text_box(const char *orig_name);
 
 bool fred_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps);
+void fred_shutdown();
 void set_physics_controls();
 int dup_object(object* objp);
 int create_object_on_grid(int waypoint_instance = -1, bool prop = false);
@@ -98,14 +99,13 @@ int query_initial_orders_conflict(int wing);
 int query_initial_orders_empty(ai_goal* ai_goals);
 int set_reinforcement(const char* name, int state);
 int get_docking_list(int model_index);
-int rename_ship(int ship, const char* name);
+int rename_ship(int ship, const char* name, bool update_display_name = true);
 void fix_ship_name(int ship);
 int internal_integrity_check();
 void correct_marking();
 int get_ship_from_obj(int obj);
 int get_ship_from_obj(object* objp);
 void set_valid_dock_points(int ship, int type, CComboBox* box);
-void ai_update_goal_references(sexp_ref_type type, const char* old_name, const char* new_name);
 std::pair<int, sexp_src> query_referenced_in_ai_goals(sexp_ref_type type, const char* name);
 int advanced_stricmp(char* one, char* two);
 int reference_handler(const char* name, sexp_ref_type type, int obj);
@@ -116,9 +116,6 @@ const char* get_order_name(ai_goal_mode order);
 void object_moved(object* ptr);
 int invalidate_references(const char* name, sexp_ref_type type);
 int query_whole_wing_marked(int wing);
-void generate_weaponry_usage_list(int team, int* arr);
-void generate_weaponry_usage_list(int* arr, int wing);
-void generate_ship_usage_list(int* arr, int wing);
 
 CJumpNode* jumpnode_get_by_name(const CString& name);
 

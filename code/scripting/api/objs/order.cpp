@@ -177,6 +177,12 @@ ADE_FUNC(getType, l_Order, NULL, "Gets the type of the order.", "enumeration", "
 		case AI_GOAL_CHASE_SHIP_TYPE:
 			eh_idx = LE_ORDER_ATTACK_SHIP_TYPE;
 			break;
+		case AI_GOAL_DESTROY_TURRET_TYPE:
+			eh_idx = LE_ORDER_DESTROY_TURRET_TYPE;
+			break;
+		case AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP:
+			eh_idx = LE_ORDER_DESTROY_TURRET_TYPE_ON_SHIP;
+			break;
 		case AI_GOAL_LUA:
 			eh_idx = LE_ORDER_LUA;
 			break;
@@ -233,6 +239,7 @@ ADE_VIRTVAR(Target, l_Order, "object", "Target of the order. Value may also be a
 				case AI_GOAL_STAY_NEAR_SHIP:
 				case AI_GOAL_FLY_TO_SHIP:
 				case AI_GOAL_STAY_STILL:
+				case AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP:
 					if ((newh->objp()->type == OBJ_SHIP) && stricmp(Ships[newh->objp()->instance].ship_name, ohp->aigp->target_name)) {
 						ohp->aigp->target_name = ai_get_goal_target_name(Ships[newh->objp()->instance].ship_name, &ohp->aigp->target_name_index);
 						ohp->aigp->time = (ohp->odx == 0) ? Missiontime : 0;
@@ -364,7 +371,8 @@ ADE_VIRTVAR(Target, l_Order, "object", "Target of the order. Value may also be a
 		case AI_GOAL_STAY_STILL:
 		case AI_GOAL_REARM_REPAIR:
 		case AI_GOAL_DOCK:
-		case AI_GOAL_UNDOCK: {
+		case AI_GOAL_UNDOCK:
+		case AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP: {
 			auto target_entry = ship_registry_get(ohp->aigp->target_name);
 			if (target_entry && target_entry->has_shipp()) {
 				shipnum = target_entry->shipnum;
@@ -559,15 +567,6 @@ ADE_VIRTVAR(PurgeWhenNewGoalAdded, l_Order, "boolean", "Whether this goal should
 	return goal_flag_helper(L, AI::Goal_Flags::Purge_when_new_goal_added);
 }
 
-ADE_FUNC(isValid, l_Order, NULL, "Detects whether handle is valid", "boolean", "true if valid, false if handle is invalid, nil if a syntax/type error occurs")
-{
-	order_h *ohp = NULL;
-	if(!ade_get_args(L, "o", l_Order.GetPtr(&ohp)))
-		return ADE_RETURN_NIL;
-
-	return ade_set_args(L, "b", ohp->isValid());
-}
-
 //**********HANDLE: shiporders
 ADE_OBJ(l_ShipOrders, object_h, "shiporders", "Ship orders");
 
@@ -586,7 +585,7 @@ ADE_FUNC(__len, l_ShipOrders, NULL, "Number of ship orders", "number", "Number o
 ADE_INDEXER(l_ShipOrders, "number Index", "Array of ship orders", "order", "Order, or invalid order handle on failure")
 {
 	object_h *objh = NULL;
-	int i;
+	int i = 0;
 
 	if (!ade_get_args(L, "oi", l_ShipOrders.GetPtr(&objh), &i))
 		return ade_set_error(L, "o", l_Order.Set(order_h()));
@@ -602,15 +601,6 @@ ADE_INDEXER(l_ShipOrders, "number Index", "Array of ship orders", "order", "Orde
 		return ade_set_args(L, "o", l_Order.Set(order_h(objh->objp(), i)));
 	else
 		return ade_set_args(L, "o", l_Order.Set(order_h()));
-}
-
-ADE_FUNC(isValid, l_ShipOrders, NULL, "Detects whether handle is valid", "boolean", "true if valid, false if handle is invalid, nil if a syntax/type error occurs")
-{
-	object_h *oh;
-	if(!ade_get_args(L, "o", l_ShipOrders.GetPtr(&oh)))
-		return ADE_RETURN_NIL;
-
-	return ade_set_args(L, "b", oh->isValid());
 }
 
 

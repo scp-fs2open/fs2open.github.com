@@ -44,8 +44,7 @@ using namespace parse;
 // to know that a modular table is currently being parsed
 bool	Parsing_modular_table = false;
 
-char		Current_filename[MAX_PATH_LEN];
-char		Current_filename_sub[MAX_PATH_LEN];	//Last attempted file to load, don't know if ex or not.
+char		Current_filename[MAX_PATH_LEN];	// the file currently being read or parsed
 char		Error_str[ERROR_LENGTH];
 int		Warning_count, Error_count;
 int		fred_parse_flag = 0;
@@ -53,7 +52,7 @@ int		Token_found_flag;
 
 char 	*Parse_text = nullptr;
 char	*Parse_text_raw = nullptr;
-char	*Mp = NULL, *Mp_save = NULL;
+char	*Mp = nullptr;
 const char	*token_found;
 
 SCP_vector<Bookmark> Bookmarks;	// Stack of all our previously paused parsing
@@ -2257,7 +2256,7 @@ int parse_get_line(char *lineout, int max_line_len, const char *textin, int inpu
 			else if (found_line_ending != file_line_ending_type && !warned_for_this_file)
 			{
 				// we can't use error_display() here because we're in the middle of reading the file
-				Warning(LOCATION, "In %s, an inconsistent line ending was detected on line %d.  Please check the file for line ending errors.", Current_filename_sub, line_num);
+				Warning(LOCATION, "In %s, an inconsistent line ending was detected on line %d.  Please check the file for line ending errors.", Current_filename, line_num);
 				warned_for_this_file = true;
 			}
 
@@ -2299,7 +2298,7 @@ void read_file_text(const char *filename, int mode, char *processed_text, char *
 		throw parse::FileOpenException("Filename must not be null!");
 
 	// copy the filename
-	strcpy_s(Current_filename_sub, filename);
+	strcpy_s(Current_filename, filename);
 
 	// if we are paused then processed_text and raw_text must not be NULL!!
 	if ( !Bookmarks.empty() && ((processed_text == NULL) || (raw_text == NULL)) ) {
@@ -2323,8 +2322,8 @@ void read_file_text(const char *filename, int mode, char *processed_text, char *
 void read_file_text_from_default(const default_file& file, char *processed_text, char *raw_text)
 {
 	// we have no filename, so copy a substitute
-	strcpy_s(Current_filename_sub, "internal default file ");
-	strcat_s(Current_filename_sub, file.filename);
+	strcpy_s(Current_filename, "internal default file ");
+	strcat_s(Current_filename, file.filename);
 
 	// if we are paused then processed_text and raw_text must not be NULL!!
 	if ( !Bookmarks.empty() && ((processed_text == NULL) || (raw_text == NULL)) ) {
@@ -2371,11 +2370,19 @@ void stop_parse()
 	}
 
 	Parse_text_size = 0;
+	Mp = nullptr;
+
+	Current_filename[0] = '\0';
 }
 
 void allocate_parse_text(size_t size)
 {
 	Assert( size > 0 );
+
+	// while parsing is paused, the shared buffers are referenced by the bookmark
+	// stack (and Parse_text may not even point at them), so clearing or
+	// reallocating them would corrupt the paused parse
+	Assertion( Bookmarks.empty(), "allocate_parse_text() must not be called while parsing is paused!" );
 
 	// Make sure that there is space for the terminating null character
 	size += 1;
@@ -2698,7 +2705,7 @@ void read_file_bytes(const char *filename, int mode, char *raw_bytes)
 		throw parse::FileOpenException("Filename must not be null!");
 
 	// copy the filename
-	strcpy_s(Current_filename_sub, filename);
+	strcpy_s(Current_filename, filename);
 
 	// if we are paused then raw_bytes must not be NULL!!
 	if ( !Bookmarks.empty() && (raw_bytes == nullptr) ) {
@@ -2980,6 +2987,79 @@ int stuff_long(long *l, bool optional)
 	{
 		retval = 2;
 		diag_printf("Stuffed long: %ld\n", *l);
+	}
+	else if (optional)
+		retval = comma ? 1 : 0;
+	else
+		skip_token();
+
+	return retval;
+}
+
+//	Stuff an unsigned 64-bit value pointed at by Mp.
+//	Advances past integer characters.
+int stuff_uint64(std::uint64_t *l, bool optional)
+{
+	char *str_start = Mp;
+
+	// since strtoull ignores white space anyway, might as well make it explicit
+	ignore_white_space();
+
+	// this is a bit cumbersome
+	size_t span;
+	if (*Mp == '+')
+	{
+		span = strspn(Mp + 1, "0123456789");
+
+		// account for the sign symbol, but not if it's the only valid character
+		if (span > 0)
+			++span;
+	}
+	else
+		span = strspn(Mp, "0123456789");
+
+	// don't call strtoull unless we found digits, because it will happily parse
+	// (and wrap around) a negative number
+	std::uint64_t result = (span > 0) ? strtoull(Mp, nullptr, 10) : 0;
+	bool success = false, comma = false;
+	int retval = 0;
+
+	// no number found?
+	if (span == 0)
+	{
+		if (!optional)
+			error_display(1, "Expected unsigned integer, found [%.32s].\n", next_tokens());
+	}
+	else
+	{
+		*l = result;
+		success = true;
+	}
+
+	if (success)
+		Mp += span;
+
+	// if an unexpected character is part of the number, warn about it
+	if (success && unexpected_numeric_char(*Mp))
+	{
+		error_display(0, "Expected unsigned integer, found [%.32s].\n", next_tokens(true));
+		// Rather than back up to str_start, do what retail did and continue
+		// merrily parsing along at the next character.  (Optional numbers
+		// will still back up to str_start - c.f. a few lines down.)
+		if (optional)
+			success = false;
+	}
+
+	if (check_first_non_grayspace_char(Mp, ',', &Mp))
+		comma = true;
+
+	if (optional && !success)
+		Mp = str_start;
+
+	if (success)
+	{
+		retval = 2;
+		diag_printf("Stuffed uint64: " UINT64_T_ARG "\n", *l);
 	}
 	else if (optional)
 		retval = comma ? 1 : 0;
@@ -3639,29 +3719,54 @@ void find_and_stuff_or_add(const char *id, int *addr, int f_type, char *strlist[
 	}
 }
 
-// pause current parsing so that some else can be parsed without interfering
-// with the currently parsing file
-void pause_parse()
+PauseParseGuard::PauseParseGuard(char *text, const char *filename)
 {
-	Bookmark Mark;
+	// text may be null when nothing is being parsed, but a filename is always needed for error reporting
+	Assertion(filename != nullptr, "PauseParseGuard filename must not be null!");
 
+	// pause current parsing so that the supplied text can be parsed without interfering with the currently parsing file
+	Bookmark Mark;
 	Mark.filename = Current_filename;
+	Mark.Parse_text = Parse_text;
 	Mark.Mp = Mp;
 	Mark.Warning_count = Warning_count;
 	Mark.Error_count = Error_count;
-
 	Bookmarks.push_back(std::move(Mark));
+	m_depth = Bookmarks.size();
+
+	// point the parser at the new text.  Parse_text must track the start of the buffer containing Mp so that get_line_num() walks the right buffer.
+	// If text is the parser's current position (the lookahead idiom), the position is still within the current buffer, so the buffer start is
+	// unchanged; otherwise the supplied text becomes the new buffer.
+	if (text != Mp)
+		Parse_text = text;
+	Mp = text;
+	Warning_count = 0;
+	Error_count = 0;
+
+	// install the new filename, truncating if necessary; skip the copy when the caller passes Current_filename itself to bookmark the current position
+	if (filename != Current_filename)
+		snprintf(Current_filename, sizeof(Current_filename), "%s", filename);
 }
 
-// unpause parsing to continue with previously parsing file
-void unpause_parse()
+PauseParseGuard::~PauseParseGuard()
 {
-	Assert( !Bookmarks.empty() );
+	unpause();
+}
+
+// unpause parsing to continue with the previously parsing file
+void PauseParseGuard::unpause()
+{
+	if (!m_active)
+		return;
+	m_active = false;
+
+	Assertion(Bookmarks.size() == m_depth, "Bookmark stack mismatch: expected depth " SIZE_T_ARG " but found " SIZE_T_ARG ".  Something between pausing and unpausing left the stack unbalanced.", m_depth, Bookmarks.size());
 	if (Bookmarks.empty())
 		return;
 
-	Bookmark Mark = Bookmarks.back();
+	const Bookmark &Mark = Bookmarks.back();
 
+	Parse_text = Mark.Parse_text;
 	Mp = Mark.Mp;
 	Warning_count = Mark.Warning_count;
 	Error_count = Mark.Error_count;
@@ -3671,18 +3776,13 @@ void unpause_parse()
 	Bookmarks.pop_back();
 }
 
-void reset_parse(char *text)
+// restart parsing at the beginning of the parse text; to parse some other text, use PauseParseGuard
+void reset_parse()
 {
-	if (text != NULL) {
-		Mp = text;
-	} else {
-		Mp = Parse_text;
-	}
+	Mp = Parse_text;
 
 	Warning_count = 0;
 	Error_count = 0;
-
-	strcpy_s(Current_filename, Current_filename_sub);
 }
 
 // Display number of warnings and errors at the end of a parse.
