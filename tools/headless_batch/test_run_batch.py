@@ -11,6 +11,7 @@ import stat
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -21,7 +22,7 @@ import json, os, sys
 args = sys.argv[1:]
 def arg(flag):
     return args[args.index(flag) + 1]
-json.dump({"schema": 1, "mission": arg("-start_mission").upper() + ".FS2", "seed": int(arg("-seed")),
+json.dump({"schema": 1, "mission": arg("-start_mission").upper(), "seed": int(arg("-seed")),
            "fixed_dt": float(arg("-fixed_dt")), "max_sim_time": float(arg("-max_sim_time")),
            "simulated_seconds": 12.5, "wall_seconds": 0.5, "time_limit_reached": True,
            "termination": "time_limit", "goals": [], "keep_stdout": os.environ.get("FSO_KEEP_STDOUT")},
@@ -161,6 +162,7 @@ class RunTests(Fixture):
             self.assertIn(flag, command)
         self.assertEqual(command[command.index("-seed") + 1], "501")
         self.assertEqual(command[command.index("-port") + 1], "40001")
+        self.assertEqual(command[command.index("-start_mission") + 1], "test-mission.fs2")
         self.assertEqual(command[command.index("-mod") + 1], "mymod")
         self.assertEqual(command[command.index("-max_sim_time") + 1], "20.0")
 
@@ -174,6 +176,52 @@ class RunTests(Fixture):
         self.assertEqual((self.base / "mymod" / "data" / "table.tbm").read_text(), "x")  # a run cannot write through
         self.assertFalse((destination / "data" / "debug.log").exists())
         self.assertTrue((destination / "data" / "players" / "Tester.json").is_file())
+
+    def test_relative_symlink_pack_stages_and_hashes_the_target_bytes(self):
+        target = self.root / "actual-pack.vp"
+        target.write_bytes(b"one")
+        link = self.base / "linked.vp"
+        try:
+            link.symlink_to(Path("..") / target.name)
+        except OSError as exc:
+            if sys.platform == "win32" and exc.winerror == 1314:
+                self.skipTest("Windows does not grant permission to create symlinks")
+            raise
+        plan = run_batch.load_plan(self.plan_file())
+        original_fingerprint = run_batch.plan_fingerprint(plan)
+        destination = self.root / "w"
+        run_batch.prepare_workspace(self.base, destination, ["mymod"])
+        staged = destination / link.name
+        self.assertFalse(staged.is_symlink())
+        self.assertTrue(staged.samefile(target))
+        self.assertEqual(staged.read_bytes(), b"one")
+        target.write_bytes(b"two")
+        self.assertEqual(staged.read_bytes(), b"two")
+        self.assertNotEqual(run_batch.plan_fingerprint(plan), original_fingerprint)
+
+    def test_dotted_mission_keeps_its_identity_through_the_engine(self):
+        missions = self.base / "data" / "missions"
+        missions.mkdir()
+        (missions / "trial.fs2").write_text("ordinary goal")
+        (missions / "trial.v2.fs2").write_text("dotted goal")
+        stub = STUB_OK.replace(
+            'json.dump(', 'from pathlib import Path\n'
+            'loaded = Path(arg("-start_mission")).stem + ".fs2"\n'
+            'goal = (Path("data/missions") / loaded).read_text()\njson.dump('
+        ).replace('"goals": []', '"goals": [{"name": goal, "type": "primary", "status": "complete"}]')
+        launcher = self.stub(stub)
+        for index, (mission, goal) in enumerate((("trial.v2", "dotted goal"), ("trial", "ordinary goal"),
+                                                 ("trial.v2.FS2", "dotted goal"))):
+            with self.subTest(mission=mission):
+                plan = run_batch.load_plan(self.plan_file(mission=mission))
+                record = run_batch.run_one(plan, index, 500, launcher=launcher)
+                self.assertEqual(record["status"], "ok", record["problems"])
+                self.assertEqual(record["sim_result"]["goals"][0]["name"], goal)
+        plan = run_batch.load_plan(self.plan_file(mission="trial.v2"))
+        wrong_result = stub.replace('arg("-start_mission").upper()', '"trial.fs2"')
+        record = run_batch.run_one(plan, 3, 500, launcher=self.stub(wrong_result))
+        self.assertEqual(record["status"], "failed")
+        self.assertIn("does not match requested mission", " ".join(record["problems"]))
 
     def base_files_writable(self):
         return {name: os.access(self.base / name, os.W_OK)
@@ -294,7 +342,7 @@ class RunTests(Fixture):
     def test_engine_result_must_match_the_plan_and_be_valid_json(self):
         cases = (
             ("effective seed", 'int(arg("-seed"))', "999", "does not match requested seed"),
-            ("mission", 'arg("-start_mission").upper() + ".FS2"', '"other"', "does not match requested mission"),
+            ("mission", 'arg("-start_mission").upper()', '"other"', "does not match requested mission"),
             ("schema", '"schema": 1', '"schema": True', "expected engine result schema"),
             ("boolean duration", '"wall_seconds": 0.5', '"wall_seconds": False', "wall_seconds"),
             ("bad timestep", 'float(arg("-fixed_dt"))', '0.2', "does not match requested"),
@@ -335,6 +383,22 @@ class RunTests(Fixture):
             self.assertEqual(json.loads(record_path.read_text())["sim_result"]["seed"], 77)
         finally:
             run_batch.run_one = original
+
+    def test_resume_keeps_finished_runs_when_base_port_changes(self):
+        overrides = {"seeds": [77, 78], "repeats": None, "seed_start": None}
+        path = self.plan_file(**overrides)
+        runs = self.root / "out" / "runs"
+        launcher = self.stub(STUB_OK)
+        with patch.object(run_batch, "run_one", functools.partial(run_batch.run_one, launcher=launcher)):
+            self.assertEqual(run_batch.main([str(path), "--skip-flag-check"]), 0)
+            (runs / "r0001" / "result.json").unlink()
+            self.plan_file(base_port=41000, **overrides)
+            self.assertEqual(run_batch.main([str(path), "--resume", "--skip-flag-check"]), 0)
+            summary = json.loads((self.root / "out" / "summary.json").read_text())
+            self.assertEqual(summary["kept_from_previous"], 1)
+            for index, port in enumerate((40000, 41001)):
+                record = json.loads((runs / f"r{index:04d}" / "result.json").read_text())
+                self.assertEqual(record["port"], port)
 
     def test_timeout_kills_the_process(self):
         plan = run_batch.load_plan(self.plan_file(timeout_seconds=1))

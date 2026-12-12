@@ -39,7 +39,7 @@ PACK_SUFFIXES = (".vp", ".vpc")  # root packs, plain and compressed
 FLAG_CHECK_TIMEOUT = 60.0
 # The plan keys that change what a run does. A kept run must have been made with the same values (and its seed).
 FINGERPRINT_KEYS = (
-    "engine", "base_workspace", "mission", "pilot", "mods", "fixed_dt", "max_sim_time", "base_port", "extra_args",
+    "engine", "base_workspace", "mission", "pilot", "mods", "fixed_dt", "max_sim_time", "extra_args",
 )
 # The runner must be the only producer of these flags, including the stackable -mod.
 OWNED_FLAGS = frozenset({
@@ -236,7 +236,8 @@ def link_or_copy(source: str, destination: str) -> None:
     """Hardlink read-only-by-contract packs and copy everything else."""
     if source.lower().endswith(PACK_SUFFIXES):
         try:
-            os.link(source, destination)
+            # Link the target bytes, as the fingerprint does. A relative symlink may dangle after staging.
+            os.link(os.path.realpath(source), destination)
             return
         except OSError as exc:
             raise RuntimeError(
@@ -305,9 +306,12 @@ def prepare_workspace(base: Path, destination: Path, mods: list[str]) -> None:
 
 def build_command(plan: dict[str, Any], seed: int, port: int, result_path: Path, launcher: tuple[str, ...] = ()) -> list[str]:
     """The engine command line for one run. `launcher` is test plumbing (an interpreter argument before the flags)."""
+    mission = plan["mission"]
+    if not mission.casefold().endswith(".fs2"):
+        mission += ".fs2"
     command = [str(plan["engine"]), *launcher,
                "-portable_mode", "-parse_cmdline_only", "-port", str(port),
-               "-start_mission", plan["mission"], "-pilot", plan["pilot"],
+               "-start_mission", mission, "-pilot", plan["pilot"],
                "-headless", "-fixed_dt", repr(plan["fixed_dt"]), "-max_sim_time", repr(plan["max_sim_time"]),
                "-sim_result", str(result_path), "-noninteractive", "-nomovies", "-seed", str(seed)]
     if plan["mods"]:
@@ -440,7 +444,7 @@ def plan_fingerprint(plan: dict[str, Any]) -> str:
                 content_hashes[real] = _file_digest(real)
             return content_hashes[real]
 
-        add(["headless-batch-v2", values, file_hash(plan["engine"])])
+        add(["headless-batch-v3", values, file_hash(plan["engine"])])
         for path in sorted(root_packs(base)):
             add(["file", path.relative_to(base).as_posix(), file_hash(path)])
         for directory in (base / name for name in ("data", *plan["mods"])):
@@ -721,6 +725,7 @@ def main(argv: list[str] | None = None) -> int:
                   "deprecated but still accepted", file=sys.stderr)
             return 2
 
+    print("Hashing engine and staged workspace inputs for resume...", file=sys.stderr, flush=True)
     try:
         fingerprint = plan_fingerprint(plan)
     except PlanError as exc:

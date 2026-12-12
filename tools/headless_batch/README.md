@@ -116,7 +116,7 @@ Unknown keys are rejected, so a misspelt option fails instead of being ignored.
 | `engine` | yes | | Path to the engine executable. |
 | `base_workspace` | yes | | Portable workspace described above. |
 | `output_dir` | yes | | Where runs and results go. Keep the path short on Windows, see Limits. |
-| `mission` | yes | | Passed to `-start_mission`. A simple name (letters, digits, `_ . -`). |
+| `mission` | yes | | A simple name (letters, digits, `_ . -`). The runner appends `.fs2` if missing before passing it to `-start_mission`. |
 | `pilot` | yes | | Stored pilot, passed to `-pilot`. |
 | `max_sim_time` | yes | | Simulated seconds to run, passed to `-max_sim_time`. |
 | `mods` | no | `[]` | Mod folder names under the base workspace, passed to `-mod` in this order. |
@@ -185,7 +185,9 @@ output_dir/
 `--resume` checks each saved result against the requested run and reuses it only when run identity and the
 input fingerprint match. The fingerprint hashes the executable, staged game packs, loose inputs and pilot, plus
 the plan's simulation options once before the batch. A rebuild or changed staged asset at the same path invalidates
-old results. Logs are ignored. Keep those inputs unchanged during the run: hardlinked packs are shared and
+old results. Matching results are kept when only `base_port` changes. Runs that are still needed use the new port range.
+Results from earlier fingerprint formats are rerun once. Logs are ignored. Keep inputs unchanged during the run:
+pack links point to the actual files and share their bytes, and
 external dependencies such as system DLLs and paths outside the staged workspace are not tracked. If a dependency
 outside the staged workspace changes, use a fresh output directory. Run folders past the end of the seed list
 are left in place and not reported. It rewrites
@@ -206,7 +208,7 @@ from a console, the engine writes them to that console instead.
 
 ## Reproducibility
 
-`-seed` removes the known engine-side sources of run-to-run variation, but it does not make runs exact replays.
+`-seed` controls the engine RNGs used by the simulation. Same-seed runs can still diverge.
 A script that draws its own random numbers (for example Lua `math.random()`, which uses a separate generator)
 must seed itself from the run seed. In our tests two short same-seed runs of one scenario were identical, while
 two same-seed runs of a long scenario with many AI-driven ships diverged (24 versus 25 losses), and the cause was
@@ -228,7 +230,7 @@ expected to match frame for frame either.
   process. More workers than physical cores did not help in our measurements.
 - **Not a rendering test.** Anything that depends on the renderer, audio or input does not run.
 - **Single player, through `-start_mission`.** The screens are only passed automatically on the way into and out of
-  a single-player mission. Without `-start_mission` the engine waits at the main hall, unless a script drives it.
+  a single-player mission. The engine requires a mission name with `-headless`.
 - **Negative option values.** The engine's command-line parser reads a value that starts with `-` (for example
   `-seed -1`) as a new option and shows an "Unrecognized command line parameter" message box, which blocks a
   headless run. The runner cannot produce this (seeds must be above zero and `fixed_dt` is range-checked); keep to
@@ -236,6 +238,6 @@ expected to match frame for frame either.
 
 ## Tests
 
-`python -m unittest tools/headless_batch/test_run_batch.py`. They cover plan validation, command construction,
+`python -m unittest tools/headless_batch/test_run_batch.py` runs 28 tests. They cover plan validation, command construction,
 workspace staging, the same-volume and path-length checks, resume, and a stub engine for success, crash, missing
 result and timeout. They need no game files. CI does not run them yet.
