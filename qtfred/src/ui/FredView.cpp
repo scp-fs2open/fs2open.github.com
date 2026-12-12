@@ -2,6 +2,7 @@
 #include "ui_FredView.h"
 
 #include <ui/util/default_dir.h>
+#include <utils/finally.h>
 
 #include <QDir>
 #include <QFileDialog>
@@ -377,9 +378,13 @@ void FredView::loadMissionFile(const QString& pathName, int flags) {
 		// probably good to clear selections in qtFRED too
 		fred->clean_up_selections();
 
+		// a timer autosave during this load's message boxes would save the new mission under the old name
+		fred->stopAutosaveTimer();
+
 		auto pathToLoad = pathName.toStdString();
-		if (!(flags & MPF_IS_TEMPLATE) && _viewport->Offer_autosave_recovery)
-			fred->maybeUseAutosave(pathToLoad);
+		if (!(flags & MPF_IS_TEMPLATE) && _viewport->Offer_autosave_recovery && fred->maybeUseAutosave(pathToLoad))
+			_recoveredFromPath = pathName;
+		auto clearRecovered = ::util::finally([this] { _recoveredFromPath.clear(); });
 
 		fred->loadMission(pathToLoad, flags);
 
@@ -688,8 +693,6 @@ void FredView::on_actionFS1_Mission_triggered(bool) {
 	if (!maybePromptToSaveMissionChanges(tr("importing an FS1 mission"))) {
 		return;
 	}
-	// Mark as unmodified so loadMissionFile won't prompt again after import
-	_missionModified = false;
 
 	QStringList srcPaths = QFileDialog::getOpenFileNames(this,
 		tr("Select FS1 mission(s) to import"),
@@ -709,6 +712,9 @@ void FredView::on_actionFS1_Mission_triggered(bool) {
 		return;
 
 	fso::fred::util::saveLastDir("missions/importFS1Dest", destDir);
+
+	// a timer autosave during an import's message boxes would save the new mission under the old name
+	fred->stopAutosaveTimer();
 
 	QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
 
@@ -838,9 +844,13 @@ void FredView::on_mission_loaded(const std::string& filepath) {
 		_tbLayerComboDirty = true;
 	}
 
+	// a recovered autosave saves to its mission's file, as in FRED; an empty path means it failed to load
+	const bool recovered = !_recoveredFromPath.isEmpty() && !filepath.empty();
+	const QString missionPath = recovered ? _recoveredFromPath : QString::fromStdString(filepath);
+
 	QString filename = "Untitled";
-	if (!filepath.empty()) {
-		filename = QFileInfo(QString::fromStdString(filepath)).fileName();
+	if (!missionPath.isEmpty()) {
+		filename = QFileInfo(missionPath).fileName();
 	}
 
 	// The "[*]" is the placeholder for showing the modified state of the window
@@ -848,15 +858,16 @@ void FredView::on_mission_loaded(const std::string& filepath) {
 
 	setWindowTitle(title);
 	// This will add some additional features on platforms that make use of this information
-	setWindowFilePath(QString::fromStdString(filepath));
+	setWindowFilePath(missionPath);
 
-	if (!filepath.empty()) {
-		auto qpath = QString::fromStdString(filepath);
-		// Templates are loaded to edit, not saved back to their original path
-		if (!qpath.endsWith(".fst", Qt::CaseInsensitive)) {
-			saveName = qpath;
+	if (!missionPath.isEmpty()) {
+		// Templates and FS1 sources are loaded to edit, not saved back to their own path, so they start untitled
+		if (missionPath.endsWith(".fst", Qt::CaseInsensitive) || missionPath.endsWith(".fsm", Qt::CaseInsensitive)) {
+			saveName = QString();
+		} else {
+			saveName = missionPath;
 		}
-		addToRecentFiles(qpath);
+		addToRecentFiles(missionPath);
 	} else {
 		saveName = QString();
 	}
@@ -865,7 +876,8 @@ void FredView::on_mission_loaded(const std::string& filepath) {
 	fred->setCurrentMissionPath(saveName);
 	restartAutosaveTimer();
 
-	_missionModified = false;
+	// the recovered changes are not in the mission's file until it is saved
+	_missionModified = recovered;
 
 	if (filepath.empty()) {
 		statusBar()->showMessage(tr("Every great mission starts here. No pressure."));
@@ -884,18 +896,29 @@ void FredView::newMission() {
 
 	fred->createNewMission();
 }
+// older builds listed recovered missions from the autosave folder; opening one would save there again
+static bool isAutosaveCopy(const QString& path)
+{
+	// compare strings only; QDir equality touches the disk, which stalls on unreachable network paths
+	return QDir::cleanPath(QFileInfo(path).absolutePath()) == QDir::cleanPath(Editor::autosaveDirectoryPath());
+}
+
 void FredView::addToRecentFiles(const QString& path) {
-	// Templates are not mission files; don't pollute the recent list with them
-	if (path.endsWith(".fst", Qt::CaseInsensitive))
+	// Templates and FS1 sources are not mission files; don't pollute the recent list with them
+	if (path.endsWith(".fst", Qt::CaseInsensitive) || path.endsWith(".fsm", Qt::CaseInsensitive))
 		return;
 
 	// Backup files are internal; don't pollute the recent list with them
 	if (QFileInfo(path).baseName().compare("Backup", Qt::CaseInsensitive) == 0)
 		return;
 
+	if (isAutosaveCopy(path))
+		return;
+
 	// First get the list of existing files
 	QSettings settings;
 	auto recentFiles = settings.value("FredView/recentFiles").toStringList();
+	recentFiles.erase(std::remove_if(recentFiles.begin(), recentFiles.end(), isAutosaveCopy), recentFiles.end());
 
 	if (recentFiles.contains(path)) {
 		// If this file is already here then remove it since we don't want duplicate entries
@@ -916,6 +939,7 @@ void FredView::addToRecentFiles(const QString& path) {
 void FredView::updateRecentFileList() {
 	QSettings settings;
 	auto recentFiles = settings.value("FredView/recentFiles").toStringList();
+	recentFiles.erase(std::remove_if(recentFiles.begin(), recentFiles.end(), isAutosaveCopy), recentFiles.end());
 
 	if (recentFiles.empty()) {
 		// If there are no files, clear the menu and disable it

@@ -285,6 +285,7 @@ class FredView: public QMainWindow, public IDialogProvider {
 	QAction* _controlModeCurrentShip = nullptr;
 
 	QString saveName = nullptr;
+	QString _recoveredFromPath;
 	MissionFormat _missionSaveFormat = MissionFormat::STANDARD;
 
 	std::unique_ptr<Ui::FredView> ui;
