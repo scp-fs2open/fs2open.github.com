@@ -4340,8 +4340,8 @@ void swap_parse_object(p_object *p_obj, int new_ship_class)
 {
 	ship_info *new_ship_info = &Ship_info[new_ship_class];
 	ship_info *old_ship_info = &Ship_info[p_obj->ship_class];
-	int subsys_ind = p_obj->subsys_index;
-	subsys_status *ship_subsystems = &Subsys_status[subsys_ind];
+	subsys_status *ship_subsystems = parse_get_subsys_status(p_obj, NOX("Pilot"));
+	bool class_changed = (p_obj->ship_class != new_ship_class);
 
 	// Class
 	// First things first. Change the class of the p_object
@@ -4365,6 +4365,7 @@ void swap_parse_object(p_object *p_obj, int new_ship_class)
 	// shield. So first lets see if there is one. 
 	if ((p_obj->ship_max_shield_strength != old_ship_info->max_shield_strength) && 
 		(p_obj->ship_max_shield_strength > 0) &&
+		(old_ship_info->max_shield_strength > 0) &&
 		(new_ship_info->max_shield_strength > 0))
 	{
 		// This ship is using special hitpoints to alter the shield strength
@@ -4377,6 +4378,13 @@ void swap_parse_object(p_object *p_obj, int new_ship_class)
 		p_obj->ship_max_shield_strength = new_ship_info->max_shield_strength;
 	}
 	
+	// without a Pilot entry the ship gets the new class's default weapons when it is created
+	if (ship_subsystems == nullptr) {
+		if (class_changed)
+			prune_subsys_status(p_obj);
+		return;
+	}
+
 	// Primary weapons
 	// First find out what is the correct number for a ship of this class
 	int num_pbanks = new_ship_info->num_primary_banks;
@@ -4421,6 +4429,11 @@ void swap_parse_object(p_object *p_obj, int new_ship_class)
 			ship_subsystems->secondary_banks[j] = -1;
 		}
 	}
+
+	// Subsystems
+	// Any subsystems from the mission file that the new class doesn't have are no longer relevant
+	if (class_changed)
+		prune_subsys_status(p_obj);
 }
 
 // Goober5000 - this needs to search the vector instead of using the registry, because it can be used during parsing before the registry is populated
@@ -8968,6 +8981,99 @@ int insert_subsys_status(p_object *pobjp)
 		array_adjust_index_for_insertion(pobj.subsys_index, new_index);
 
 	return new_index;
+}
+
+// wookieejedi
+static void remove_subsys_status(p_object *pobjp, int index)
+{
+	Assertion((index >= pobjp->subsys_index) && (index < pobjp->subsys_index + pobjp->subsys_count),
+		"Subsystem index %d does not belong to parse object %s!", index, pobjp->name);
+
+	// shift the elements downward, which keeps each parse object's subsystems contiguous
+	memmove(&Subsys_status[index], &Subsys_status[index + 1], sizeof(subsys_status) * (Subsys_index - 1 - index));
+
+	Subsys_index--;
+
+	// the parse object has one less subsystem
+	pobjp->subsys_count--;
+
+	// we also have to adjust all the indexes in existing parse objects
+	// (each p_object's subsys_index points to subsystem 0 in its list)
+	for (auto &pobj: Parse_objects)
+	{
+		// bump down base index to account for the removed subsystem
+		if (pobj.subsys_index > index)
+			pobj.subsys_index--;
+	}
+}
+
+// the mission file can fill more banks than the same-named turret has on the new class
+static void trim_subsys_banks(int *banks, const int *tabled_banks, int max_banks)
+{
+	if (banks[0] == SUBSYS_STATUS_NO_CHANGE)
+		return;
+
+	auto is_filled = [](int weapon_class) { return weapon_class >= 0; };
+
+	// the mission disarmed this turret on purpose
+	if (std::none_of(banks, banks + max_banks, is_filled))
+		return;
+
+	auto banks_left = std::count_if(tabled_banks, tabled_banks + max_banks, is_filled);
+	if (banks_left == 0)
+	{
+		// clearing the banks would also disarm the turret if a later class change gives it banks again
+		banks[0] = SUBSYS_STATUS_NO_CHANGE;
+		return;
+	}
+
+	// empty banks are skipped when the ship is created, so only the filled ones count
+	for (int i = 0; i < max_banks; i++)
+	{
+		if (banks[i] < 0)
+			continue;
+
+		if (banks_left > 0)
+			banks_left--;
+		else
+			banks[i] = -1;
+	}
+}
+
+// wookieejedi - When a parse object's ship class is changed, such as by the loadout screen, any subsystems
+// that the new class doesn't have are no longer meaningful, so get rid of them.  Otherwise they would be
+// looked up, and warned about, if and when the ship is created.  Weapon banks that a kept turret doesn't have go too.
+void prune_subsys_status(p_object *pobjp)
+{
+	if (!Ship_info.in_bounds(pobjp->ship_class))
+		return;
+
+	auto sip = &Ship_info[pobjp->ship_class];
+
+	// iterate backward so that a removal doesn't shift the entries we haven't checked yet
+	for (int i = pobjp->subsys_count - 1; i >= 0; i--)
+	{
+		int index = pobjp->subsys_index + i;
+
+		// the Pilot subsystem isn't an actual subsystem; it holds the ship's own weapons
+		if (!subsystem_stricmp(Subsys_status[index].name, NOX("pilot")))
+			continue;
+
+		bool found = false;
+		for (int j = 0; j < sip->n_subsystems; j++)
+		{
+			if (!subsystem_stricmp(sip->subsystems[j].subobj_name, Subsys_status[index].name))
+			{
+				trim_subsys_banks(Subsys_status[index].primary_banks, sip->subsystems[j].primary_banks, MAX_SHIP_PRIMARY_BANKS);
+				trim_subsys_banks(Subsys_status[index].secondary_banks, sip->subsystems[j].secondary_banks, MAX_SHIP_SECONDARY_BANKS);
+				found = true;
+				break;
+			}
+		}
+
+		if (!found)
+			remove_subsys_status(pobjp, index);
+	}
 }
 
 // Goober5000
