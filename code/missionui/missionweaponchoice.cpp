@@ -44,6 +44,7 @@
 #include "render/3d.h"
 #include "render/batching.h"
 #include "ship/ship.h"
+#include "utils/unicode.h"
 #include "weapon/weapon.h"
 
 
@@ -2347,6 +2348,15 @@ void weapon_select_render(float  /*frametime*/)
 	}
 }
 
+// gets the bytes of the character that contains byte index, so the wipe never splits a character
+static void wl_get_wipe_char_bounds(const char *str, size_t index, size_t len, size_t &char_start, size_t &char_end)
+{
+	char_start = unicode::truncation_length(str, index);
+	char_end = char_start + 1;
+	while (char_end < len && unicode::truncation_length(str, char_end) != char_end)
+		++char_end;
+}
+
 /**
  * Draw the weapon description text
  * @note this wipes in
@@ -2368,7 +2378,7 @@ void wl_render_weapon_desc(float frametime)
 	}
 
 	// render the normal version of the weapom desc
-	char bright_char[WEAPON_DESC_MAX_LINES];			// one bright char per line
+	SCP_string bright_char;			// the bright char of the line being drawn
 	if (!Weapon_desc_wipe_done) {
 		// draw mid-wipe version
 		// decide which char is last (and bright)
@@ -2381,20 +2391,22 @@ void wl_render_weapon_desc(float frametime)
 
 			if (bright_char_index < curr_len) {
 				// save bright char and plunk in some nulls to shorten string
-				bright_char[i] = Weapon_desc_lines[i][bright_char_index];
-				Weapon_desc_lines[i][bright_char_index] = '\0';
+				size_t char_start, char_end;
+				wl_get_wipe_char_bounds(Weapon_desc_lines[i], bright_char_index, curr_len, char_start, char_end);
+				bright_char.assign(Weapon_desc_lines[i] + char_start, char_end - char_start);
+				Weapon_desc_lines[i][char_start] = '\0';
 
 				// draw the strings
-				gr_set_color_fast(&Color_white);			
+				gr_set_color_fast(&Color_white);
 				gr_string(weapon_title_coords[0], weapon_title_coords[1]+(line_height*i), Weapon_desc_lines[i], GR_RESIZE_MENU);
 
 				// draw the bright letters
 				gr_set_color_fast(&Color_bright_white);
 				gr_get_string_size(&w, &h, Weapon_desc_lines[i], 1.0f, curr_len);
-				gr_printf_menu(weapon_title_coords[0]+w, weapon_title_coords[1]+(line_height*i), "%c", bright_char[i]);
+				gr_printf_menu(weapon_title_coords[0]+w, weapon_title_coords[1]+(line_height*i), "%s", bright_char.c_str());
 
 				// restore the bright char to the string
-				Weapon_desc_lines[i][bright_char_index] = bright_char[i];
+				Weapon_desc_lines[i][char_start] = bright_char[0];
 
 			} else {
 				// draw the string
@@ -2409,8 +2421,10 @@ void wl_render_weapon_desc(float frametime)
 
 			if (bright_char_index < curr_len) {
 				// save bright char and plunk in some nulls to shorten string
-				bright_char[i] = Weapon_desc_lines[i][bright_char_index];
-				Weapon_desc_lines[i][bright_char_index] = '\0';
+				size_t char_start, char_end;
+				wl_get_wipe_char_bounds(Weapon_desc_lines[i], bright_char_index, curr_len, char_start, char_end);
+				bright_char.assign(Weapon_desc_lines[i] + char_start, char_end - char_start);
+				Weapon_desc_lines[i][char_start] = '\0';
 
 				// draw the string
 				gr_set_color_fast(&Color_white);
@@ -2419,10 +2433,10 @@ void wl_render_weapon_desc(float frametime)
 				// draw the bright letters
 				gr_set_color_fast(&Color_bright_white);
 				gr_get_string_size(&w, &h, Weapon_desc_lines[i], 1.0f, curr_len);
-				gr_printf_menu(weapon_desc_coords[0]+w, weapon_desc_coords[1]+(line_height*(i-2)), "%c", bright_char[i]);
+				gr_printf_menu(weapon_desc_coords[0]+w, weapon_desc_coords[1]+(line_height*(i-2)), "%s", bright_char.c_str());
 
 				// restore the bright char to the string
-				Weapon_desc_lines[i][bright_char_index] = bright_char[i];
+				Weapon_desc_lines[i][char_start] = bright_char[0];
 
 			} else {
 				// draw the string

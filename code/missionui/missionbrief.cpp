@@ -1227,8 +1227,7 @@ void brief_render(float frametime, bool api_access)
 		// force-fit mission title if necessary
 		const size_t max_buf_len = 255;
 		char buf[max_buf_len + 1];
-		strncpy(buf, The_mission.name.c_str(), max_buf_len);
-		buf[max_buf_len] = '\0';
+		SCP_truncate_copy(buf, The_mission.name, max_buf_len);
 		const int max_coords_width = (Game_mode & GM_MULTIPLAYER) ? Title_coords_multi[gr_screen.res][2] : Title_coords[gr_screen.res][2];
 		w = font::force_fit_string(buf, max_buf_len, max_coords_width);
 

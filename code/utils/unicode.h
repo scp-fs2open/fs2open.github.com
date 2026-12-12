@@ -126,6 +126,17 @@ class codepoint_range {
 size_t encoded_size(codepoint_t cp);
 
 /**
+ * @brief Adjusts a truncation length so that the cut does not split a UTF-8 sequence
+ *
+ * In non-Unicode mode this returns @c len unchanged.
+ *
+ * @param str The string to be truncated. It must have at least @c len + 1 readable bytes.
+ * @param len The desired length in bytes.
+ * @return The largest length <= @c len that ends on a character boundary.
+ */
+size_t truncation_length(const char* str, size_t len);
+
+/**
  * @brief Appends the given code point to the byte range specified by buffer.
  *
  * @c buffer can be a pointer to a character buffer or an output iterator. If the engine is in Unicode mode then the

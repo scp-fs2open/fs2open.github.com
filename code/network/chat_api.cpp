@@ -11,6 +11,7 @@
 #include "network/chat_api.h"
 #include "network/psnet2.h"
 #include "network/multi_log.h"
+#include "utils/unicode.h"
 
 #ifdef SCP_UNIX
 #include <sys/time.h>
@@ -43,6 +44,7 @@ char Orignial_nick_name[33];
 int Nick_variety = 0;
 char szChat_channel[33] = "";
 char Input_chat_buffer[MAXCHATBUFFER] = "";
+static bool Input_chat_buffer_full = false;
 char Chat_tracker_id[65];
 char Getting_user_channel_info_for[33] = "";
 char Getting_user_tracker_info_for[33] = "";
@@ -72,6 +74,7 @@ void ChatInit(void)
 	Nick_variety = 0;
 	memset(szChat_channel, 0, sizeof(szChat_channel));
 	memset(Input_chat_buffer, 0, sizeof(Input_chat_buffer));
+	Input_chat_buffer_full = false;
 	memset(Chat_tracker_id, 0, sizeof(Chat_tracker_id));
 	memset(Getting_user_channel_info_for, 0, sizeof(Getting_user_channel_info_for));
 	memset(Getting_user_tracker_info_for, 0, sizeof(Getting_user_tracker_info_for));
@@ -268,6 +271,7 @@ void DisconnectFromChatServer()
 	Socket_connecting = 0;
 	Socket_connected = 0;
 	Input_chat_buffer[0] = '\0';
+	Input_chat_buffer_full = false;
 	if(User_list)
 	{
 		vm_free(User_list);
@@ -498,15 +502,27 @@ char *ChatGetString(void)
 				}
 				strncpy(return_string, Input_chat_buffer, sizeof(return_string)-1);
 				Input_chat_buffer[0] = '\0';
+				Input_chat_buffer_full = false;
 				
 				p = ParseIRCMessage(return_string,MSG_REMOTE);
 				
 				return p;
 			}
 			// a chat server line can outgrow this buffer: keep what fits rather than hit the fatal string error
-			if (strlen(Input_chat_buffer) < MAXCHATBUFFER-1)
+			if (!Input_chat_buffer_full)
 			{
-				strcat_s(Input_chat_buffer,ch);
+				auto len = strlen(Input_chat_buffer);
+				if (len < MAXCHATBUFFER-1)
+				{
+					strcat_s(Input_chat_buffer,ch);
+				}
+				else
+				{
+					// the first byte that doesn't fit decides whether the kept text ends mid-character
+					Input_chat_buffer[len] = ch[0];
+					Input_chat_buffer[unicode::truncation_length(Input_chat_buffer, len)] = '\0';
+					Input_chat_buffer_full = true;
+				}
 			}
 		}
 		else
@@ -996,8 +1012,8 @@ char * ParseIRCMessage(char *Line, int iMode)
 			char sztopic[200];
 			memset(channel_list_name, 0, sizeof(channel_list_name));
 			memset(sztopic, 0, sizeof(sztopic));
-			strncpy(sztopic, GetWordNum(3,szRemLine), sizeof(sztopic)-1);
-			strncpy(channel_list_name, GetWordNum(1,szRemLine), sizeof(channel_list_name)-1);
+			SCP_truncate_copy(sztopic, GetWordNum(3,szRemLine));
+			SCP_truncate_copy(channel_list_name, GetWordNum(1,szRemLine));
 			AddChannel(channel_list_name,(short)atoi(GetWordNum(2,szRemLine)),sztopic);
 		}
 		return NULL;
@@ -1252,8 +1268,8 @@ void AddChannel(char *channel,unsigned short numusers,char *topic)
 	{
 		Firstchannel = (Chat_channel *)vm_malloc(sizeof(Chat_channel));
 		Assert(Firstchannel);
-		strncpy(Firstchannel->channel_name, channel, sizeof(Firstchannel->channel_name)-1);
-		strncpy(Firstchannel->topic, topic, sizeof(Firstchannel->topic)-1);
+		SCP_truncate_copy(Firstchannel->channel_name, channel);
+		SCP_truncate_copy(Firstchannel->topic, topic);
 		Firstchannel->users = numusers;
 		Firstchannel->next = NULL;
 		Currchannel = Firstchannel;
@@ -1267,8 +1283,8 @@ void AddChannel(char *channel,unsigned short numusers,char *topic)
 		Currchannel->next = (Chat_channel *)vm_malloc(sizeof(Chat_channel));
 		Assert(Currchannel->next);
 		Currchannel = Currchannel->next;
-		strncpy(Currchannel->channel_name, channel, sizeof(Currchannel->channel_name)-1);
-		strncpy(Currchannel->topic, topic, sizeof(Currchannel->topic)-1);
+		SCP_truncate_copy(Currchannel->channel_name, channel);
+		SCP_truncate_copy(Currchannel->topic, topic);
 		Currchannel->users = numusers;
 	}
 	Currchannel->next = NULL;

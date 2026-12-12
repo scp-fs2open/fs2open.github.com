@@ -1390,8 +1390,7 @@ struct sexp_cached_data
 				(int)(sizeof(container_CTEXT_result) - 1));
 		}
 
-		const auto length = _container_CTEXT_result.copy(container_CTEXT_result, sizeof(container_CTEXT_result) - 1);
-		container_CTEXT_result[length] = 0;
+		SCP_truncate_copy(container_CTEXT_result, _container_CTEXT_result);
 	}
 };
 

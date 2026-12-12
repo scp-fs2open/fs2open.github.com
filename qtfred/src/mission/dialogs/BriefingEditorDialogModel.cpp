@@ -1245,14 +1245,6 @@ void BriefingEditorDialogModel::makeIcon(const SCP_string& label, int typeIndex,
 
 	// Small scoped helpers
 	auto clamp = [](int v, int lo, int hi) { return (v < lo) ? lo : (v > hi ? hi : v); };
-	auto copy_cstr = [&](char* dst, size_t cap, const SCP_string& src) {
-		if (cap == 0)
-			return;
-		const size_t n = std::min(cap - 1, src.size());
-		if (n)
-			std::memcpy(dst, src.data(), n);
-		dst[n] = '\0';
-	};
 	auto next_icon_id = [&]() {
 		int maxId = -1;
 		for (int st = 0; st < briefing.num_stages; ++st) {
@@ -1279,8 +1271,8 @@ void BriefingEditorDialogModel::makeIcon(const SCP_string& label, int typeIndex,
 	ic.ship_class = safeClass;
 
 	// Labels
-	copy_cstr(ic.label, MAX_LABEL_LEN, label);
-	copy_cstr(ic.closeup_label, MAX_LABEL_LEN, SCP_string()); // empty by default
+	SCP_truncate_copy(ic.label, label);
+	SCP_truncate_copy(ic.closeup_label, ""); // empty by default
 
 	// Defaults
 	ic.pos = vmd_zero_vector; // renderer can move it after creation
