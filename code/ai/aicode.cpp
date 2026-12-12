@@ -1545,12 +1545,18 @@ vec3d ai_get_acc_limit(vec3d* vel_limit, const object* objp) {
 }
 
 
+// shared with the attacker limit, which must not evict anyone for a ship whose switch would be refused
+static bool ai_can_switch_target(const ai_info* aip)
+{
+	return (aip == Player_ai) || timestamp_elapsed(aip->ok_to_target_timestamp);
+}
+
 //	Set aip->target_objnum to objnum
 //	Update aip->previous_target_objnum.
 //	If new target (objnum) is different than old target, reset target_time.
 int set_target_objnum(ai_info *aip, int objnum)
 {
-	if ((aip != Player_ai) && (!timestamp_elapsed(aip->ok_to_target_timestamp))) {
+	if (!ai_can_switch_target(aip)) {
 		return aip->target_objnum;
 	}
 
@@ -1978,6 +1984,7 @@ int num_enemies_attacking(int objnum)
 	ship_subsys	*ssp;
 	ship_obj		*so;
 	int			count;
+	bool		skip_big_ships = The_mission.ai_profile()->flags[AI::Profile_Flags::Max_attackers_applies_to_ai];
 
 	count = 0;
 
@@ -1988,6 +1995,10 @@ int num_enemies_attacking(int objnum)
 
 		Assert(objp->instance != -1);
 		sp = &Ships[objp->instance];
+
+		// the attacker limit gives big ships no slot, so neither they nor their turrets may fill the target here
+		if (skip_big_ships && Ship_info[sp->ship_info_index].is_big_or_huge())
+			continue;
 
 		if (Ai_info[sp->ai_index].target_objnum == objnum)
 			count++;
@@ -2672,8 +2683,12 @@ void ai_attack_object(object* attacker, object* attacked, int ship_info_index, i
 	//	This is how "engage enemy" gets processed
 	if (attacked == nullptr) {
 		aip->choose_enemy_timestamp = timestamp(0);
+		// retail hardcoded the attacker limit here instead of using the profile value
+		int max_attackers = The_mission.ai_profile()->flags[AI::Profile_Flags::Max_attackers_applies_to_ai]
+			? The_mission.ai_profile()->max_attackers[Game_skill_level]
+			: 4;
 		// nebula safe
-		set_target_objnum(aip, find_enemy(OBJ_INDEX(attacker), 99999.9f, 4, true, ship_info_index, class_type, turret_wip_index));
+		set_target_objnum(aip, find_enemy(OBJ_INDEX(attacker), 99999.9f, max_attackers, true, ship_info_index, class_type, turret_wip_index));
 	} else {
 		// check if we can see attacked in nebula
 		if (aip->target_objnum != OBJ_INDEX(attacked)) {
@@ -5192,7 +5207,7 @@ void avoid_ship()
 //	Maybe it's time to resume the previous AI mode in aip->previous_mode.
 //	Each type of previous_mode has its own criteria on when to resume.
 //	Return true if previous mode was resumed.
-int maybe_resume_previous_mode(object *objp, ai_info *aip)
+int maybe_resume_previous_mode(object *objp, ai_info *aip, object *enemy_objp)
 {
 	//	Only (maybe) resume previous goal if current goal is dynamic.
 	if (aip->active_goal != AI_ACTIVE_GOAL_DYNAMIC)
@@ -5220,8 +5235,8 @@ int maybe_resume_previous_mode(object *objp, ai_info *aip)
 			//	then stop chasing and resume guarding.
 			if (dist > ai_guard_threshold(guard_objp, (MAX_GUARD_DIST + guard_objp->radius) * 6, &Ships[aip->shipnum]))
 				{
-				if ((En_objp != NULL) && (En_objp->type == OBJ_SHIP)) {
-					if (vm_vec_dist_quick(&guard_objp->pos, &En_objp->pos) >
+				if ((enemy_objp != nullptr) && (enemy_objp->type == OBJ_SHIP)) {
+					if (vm_vec_dist_quick(&guard_objp->pos, &enemy_objp->pos) >
 						ai_guard_threshold(guard_objp,
 							(MAX_GUARD_DIST + guard_objp->radius) * 6,
 							&Ships[aip->shipnum])) {
@@ -5398,7 +5413,7 @@ void evade_weapon()
 		weapon_objp = unlocked_weapon_objp;
 	else {
 		if (aip->mode == AIM_EVADE_WEAPON)
-			maybe_resume_previous_mode(Pl_objp, aip);
+			maybe_resume_previous_mode(Pl_objp, aip, En_objp);
 		return;
 	}
 
@@ -5406,7 +5421,7 @@ void evade_weapon()
 
 	if (weapon_objp->type != OBJ_WEAPON) {
 		if (aip->mode == AIM_EVADE_WEAPON)
-			maybe_resume_previous_mode(Pl_objp, aip);
+			maybe_resume_previous_mode(Pl_objp, aip, En_objp);
 		return;
 	}
 	
@@ -10326,10 +10341,8 @@ float dock_orient_and_approach(object *docker_objp, int docker_index, object *do
 	return fdist;
 }
 
-/**
- * Given an object number, return the number of ships attacking it.
- */
-int num_ships_attacking(int target_objnum)
+// skip_big_ships is for the attacker limit, which is about fighters crowding a target: a big ship takes no slot
+static int count_ships_attacking(int target_objnum, bool skip_big_ships)
 {
 	object	*attacking_objp;
 	ai_info	*attacking_aip;
@@ -10343,6 +10356,9 @@ int num_ships_attacking(int target_objnum)
 		if (attacking_objp->flags[Object::Object_Flags::Should_be_dead])
 			continue;
 		if (attacking_objp->instance < 0)
+			continue;
+
+		if (skip_big_ships && Ship_info[Ships[attacking_objp->instance].ship_info_index].is_big_or_huge())
 			continue;
 
 		attacking_aip = &Ai_info[Ships[attacking_objp->instance].ai_index];
@@ -10367,17 +10383,49 @@ int num_ships_attacking(int target_objnum)
 	return count;
 }
 
+/**
+ * Given an object number, return the number of ships attacking it.
+ */
+int num_ships_attacking(int target_objnum)
+{
+	return count_ships_attacking(target_objnum, false);
+}
+
+// The AI-ship option brings the attacker-limit fixes with it, so that it never runs the retail eviction
+static bool ai_fixed_attacker_limit()
+{
+	return The_mission.ai_profile()->flags.any_of(AI::Profile_Flags::Fix_max_attackers,
+		AI::Profile_Flags::Max_attackers_applies_to_ai);
+}
+
+// a ship whose goal attacks this one by name comes straight back: ai_attack_object() clears the ignore an eviction sets
+static bool ai_goal_names_target(const ai_info* aip, const ship* target_shipp)
+{
+	// the list is sorted, so this is the goal in force, or the one a dynamic chase returns to
+	const ai_goal* aigp = &aip->goals[0];
+	ai_goal_mode mode = aigp->ai_mode;
+
+	return !aigp->flags[AI::Goal_Flags::Goal_on_hold] && (aigp->target_name != nullptr) &&
+		   (mode == AI_GOAL_CHASE || mode == AI_GOAL_DESTROY_SUBSYSTEM || mode == AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP ||
+			   ai_goal_is_disable_or_disarm(mode)) &&
+		   (stricmp(aigp->target_name, target_shipp->ship_name) == 0);
+}
+
 //	For all objects attacking object #objnum, remove the one that is farthest away.
+//	Retail inverted the comparison and removed the closest attacker instead; the fixed limit corrects this.
 //	Do this by resuming previous behavior, if any.  If not, set target_objnum to -1.
-void remove_farthest_attacker(int objnum)
+//	Returns true if an attacker was removed.
+bool remove_farthest_attacker(int objnum)
 {
 	object	*objp, *objp2, *farthest_objp;
 	ship_obj	*so;
 	float		farthest_dist;
+	bool		fix_selection = ai_fixed_attacker_limit();
+	bool		ai_ships_limit = The_mission.ai_profile()->flags[AI::Profile_Flags::Max_attackers_applies_to_ai];
 
 	objp2 = &Objects[objnum];
 
-	farthest_dist = 9999999.9f;
+	farthest_dist = fix_selection ? -1.0f : 9999999.9f;
 	farthest_objp = NULL;
 
 	for ( so = GET_FIRST(&Ship_obj_list); so != END_OF_LIST(&Ship_obj_list); so = GET_NEXT(so) ) {
@@ -10392,11 +10440,19 @@ void remove_farthest_attacker(int objnum)
 				aip2 = &Ai_info[Ships[objp->instance].ai_index];
 
 				if ((aip2->mode == AIM_CHASE) && (aip2->target_objnum == objnum)) {
+					// a big ship takes no slot under the AI-ship limit, so removing one would make no room
+					if (ai_ships_limit && Ship_info[Ships[objp->instance].ship_info_index].is_big_or_huge())
+						continue;
+
+					// a ship whose goal names this target would come straight back, so it is not evicted
+					if (ai_ships_limit && ai_goal_names_target(aip2, &Ships[objp2->instance]))
+						continue;
+
 					if (iff_x_attacks_y(Ships[objp->instance].team, Ships[objp2->instance].team)) {
 						float	dist;
 
 						dist = vm_vec_dist_quick(&objp->pos, &objp2->pos);
-						if (dist < farthest_dist) {
+						if (fix_selection ? (dist > farthest_dist) : (dist < farthest_dist)) {
 							farthest_dist = dist;
 							farthest_objp = objp;
 						}
@@ -10414,8 +10470,16 @@ void remove_farthest_attacker(int objnum)
 
 		aip = &Ai_info[Ships[farthest_objp->instance].ai_index];
 
-		if (!maybe_resume_previous_mode(Pl_objp, aip))
-		{
+		nprintf(("AI",
+			"%s stops attacking %s to keep under the attacker limit\n",
+			Ships[farthest_objp->instance].ship_name,
+			Ships[objp2->instance].ship_name));
+
+		// retail passed whichever ship the AI frame last ran and its enemy
+		object* enemy_objp = objp2;
+		bool resumed = fix_selection ? maybe_resume_previous_mode(farthest_objp, aip, enemy_objp)
+									 : maybe_resume_previous_mode(Pl_objp, aip, En_objp);
+		if (!resumed) {
 			//	If already ignoring something under player's orders, don't ignore current target.
 			if ((aip->ignore_objnum == UNUSED_OBJNUM) || (aip->ai_flags[AI::AI_Flags::Temporary_ignore]))
 			{
@@ -10427,27 +10491,43 @@ void remove_farthest_attacker(int objnum)
 			aip->target_objnum = -1;
 			ai_do_default_behavior(farthest_objp);
 		}
+		return true;
 	}
+
+	return false;
 }
 
-// Maybe limit the number of attackers on attack_objnum.  For now, only limit attackers
-// in attacked_objnum is the player
+// Maybe limit the number of attackers on attack_objnum.  By default, only limit attackers
+// if attacked_objnum is the player
 // input:	attacked_objnum	=>		object index for ship we want to limit attacks on
 //
-//	exit:			1	=>	num attackers exceeds maximum, abort
-//					0	=>	removed the farthest attacker
+//	exit:			1	=>	num attackers exceeds maximum, or (fixed limit) is at it with nobody to remove: abort
+//					0	=>	at the maximum; the farthest attacker was removed (retail: the closest, or nobody)
 //					-1	=>	nothing was done
 int ai_maybe_limit_attackers(int attacked_objnum)
 {
 	int rval=-1;
+	object *attacked_objp = &Objects[attacked_objnum];
 
-	if ( Objects[attacked_objnum].flags[Object::Object_Flags::Player_ship]) {
+	bool limit_attackers = attacked_objp->flags[Object::Object_Flags::Player_ship];
+
+	// optionally limit attackers on AI ships too, exempting big and huge ships as find_enemy() does
+	if (!limit_attackers && (attacked_objp->type == OBJ_SHIP)
+		&& The_mission.ai_profile()->flags[AI::Profile_Flags::Max_attackers_applies_to_ai])
+	{
+		limit_attackers = !Ship_info[Ships[attacked_objp->instance].ship_info_index].is_big_or_huge();
+	}
+
+	if (limit_attackers) {
+		bool fixed_limit = ai_fixed_attacker_limit();
 		int num_attacking;
-		num_attacking = num_ships_attacking(attacked_objnum);
+		num_attacking = count_ships_attacking(attacked_objnum,
+			The_mission.ai_profile()->flags[AI::Profile_Flags::Max_attackers_applies_to_ai]);
 
 		if (num_attacking == The_mission.ai_profile()->max_attackers[Game_skill_level]) {
-			remove_farthest_attacker(attacked_objnum);
-			rval=0;
+			bool removed = remove_farthest_attacker(attacked_objnum);
+			// nobody could be removed, so a new attacker would go over the cap
+			rval = (removed || !fixed_limit) ? 0 : 1;
 		} else if (num_attacking > The_mission.ai_profile()->max_attackers[Game_skill_level]) {
 			rval=1;
 		}
@@ -10498,8 +10578,9 @@ void guard_object_was_hit(object *guard_objp, object *hitter_objp)
 		if (ai_declines_pursuit(guard_objp, hitter_objp))
 			return;
 
-		// limit the number of ships attacking hitter_objnum (for now, only if hitter_objnum is player)
-		if ( ai_maybe_limit_attackers(hitter_objnum) == 1 ) {
+		// limit the number of ships attacking hitter_objnum (by default, only if hitter_objnum is player)
+		// with the fixed limit, the chase branches below apply it, so a guard that backs out evicts no one
+		if (!ai_fixed_attacker_limit() && ai_maybe_limit_attackers(hitter_objnum) == 1) {
 			return;
 		}
 
@@ -10525,7 +10606,7 @@ void guard_object_was_hit(object *guard_objp, object *hitter_objp)
 				return;
 			}
 
-			// limit the number of ships attacking hitter_objnum (for now, only if hitter_objnum is player)
+			// limit the number of ships attacking hitter_objnum (by default, only if hitter_objnum is player)
 			if ( ai_maybe_limit_attackers(hitter_objnum) == 1 ) {
 				return;
 			}
@@ -10548,7 +10629,7 @@ void guard_object_was_hit(object *guard_objp, object *hitter_objp)
 		if (aip->target_objnum == -1) {
 
 			if ( hitter_objp->type == OBJ_SHIP ) {
-				// limit the number of ships attacking hitter_objnum (for now, only if hitter_objnum is player)
+				// limit the number of ships attacking hitter_objnum (by default, only if hitter_objnum is player)
 				if ( ai_maybe_limit_attackers(hitter_objnum) == 1 ) {
 					return;
 				}
@@ -10583,8 +10664,10 @@ void guard_object_was_hit(object *guard_objp, object *hitter_objp)
 				if (num_attacking_new < num_attacking_cur) {
 
 					if ( hitter_objp->type == OBJ_SHIP ) {
-						// limit the number of ships attacking hitter_objnum (for now, only if hitter_objnum is player)
-						if ( ai_maybe_limit_attackers(hitter_objnum) == 1 ) {
+						// limit the number of ships attacking hitter_objnum (by default, only if hitter_objnum is player)
+						// fixed limit: if the switch below will be refused, evicting would leave the slot empty
+						if ((!ai_fixed_attacker_limit() || ai_can_switch_target(aip)) &&
+							ai_maybe_limit_attackers(hitter_objnum) == 1) {
 							return;
 						}
 					}
@@ -15686,8 +15769,8 @@ void ai_frame(int objnum)
 	}
 
 	ai_process_subobjects(objnum);
-	maybe_resume_previous_mode(Pl_objp, aip);
-	
+	maybe_resume_previous_mode(Pl_objp, aip, En_objp);
+
 	if (Pl_objp->phys_info.flags & PF_AFTERBURNER_ON ) {
 		if (Missiontime > aip->afterburner_stop_time) {
 			afterburners_stop(Pl_objp);
@@ -16367,8 +16450,10 @@ void maybe_set_dynamic_chase(ai_info *aip, int hitter_objnum)
 {
 	Assert(Ship_info[Ships[aip->shipnum].ship_info_index].is_fighter_bomber());
 
-	// limit the number of ships attacking hitter_objnum (for now, only if hitter_objnum is player)
-	if ( ai_maybe_limit_attackers(hitter_objnum) == 1 ) {
+	bool fixed_limit = ai_fixed_attacker_limit();
+
+	// limit the number of ships attacking hitter_objnum (by default, only if hitter_objnum is player)
+	if (!fixed_limit && ai_maybe_limit_attackers(hitter_objnum) == 1) {
 		return;
 	}
 
@@ -16378,6 +16463,15 @@ void maybe_set_dynamic_chase(ai_info *aip, int hitter_objnum)
 	}
 
 	if (ai_declines_pursuit(&Objects[Ships[aip->shipnum].objnum], &Objects[hitter_objnum])) {
+		return;
+	}
+
+	// with the fixed limit, apply it only once the ship will join: not to a ship already counted as an attacker,
+	// and not when the switch below will be refused, since nobody would replace the evicted ship
+	bool already_attacking = (aip->mode == AIM_CHASE) && (aip->target_objnum == hitter_objnum);
+	bool will_target = (aip->target_objnum == hitter_objnum) || ai_can_switch_target(aip);
+	if (fixed_limit && !already_attacking && will_target &&
+		ai_maybe_limit_attackers(hitter_objnum) == 1) {
 		return;
 	}
 
