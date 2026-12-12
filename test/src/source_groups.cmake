@@ -106,6 +106,10 @@ add_file_folder("Pilotfile"
     pilotfile/plr.cpp
 )
 
+add_file_folder("Prop"
+    prop/test_prop_registry.cpp
+)
+
 add_file_folder("Scripting"
     scripting/ade_args.cpp
     scripting/doc_parser.cpp

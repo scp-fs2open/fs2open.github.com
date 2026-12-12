@@ -541,6 +541,9 @@ public:
 extern SCP_vector<p_object> Parse_objects;
 #define POBJ_INDEX(pobjp) (static_cast<int>((pobjp)-Parse_objects.data()))
 
+struct parsed_prop;
+extern SCP_vector<parsed_prop> Parse_props;
+
 extern p_object Support_ship_pobj, *Arriving_support_ship;
 extern p_object Ship_arrival_list;
 

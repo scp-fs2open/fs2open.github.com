@@ -5,6 +5,7 @@
 #include <globalincs/globals.h>
 #include <globalincs/linklist.h>
 #include <object/object.h>
+#include <parse/parselo.h>
 #include <prop/prop.h>
 #include <ui/util/SignalBlockers.h>
 #include <ui/util/menu.h>
@@ -14,6 +15,12 @@
 #include <QShortcut>
 
 namespace fso::fred::dialogs {
+
+static SCP_string cueText(int cue) {
+	SCP_string text;
+	convert_sexp_to_string(text, cue, SEXP_SAVE_MODE);
+	return text;
+}
 
 PropEditorDialog::PropEditorDialog(FredView* parent, EditorViewport* viewport)
 	: QDialog(parent), ui(new ::Ui::PropEditorDialog()), _model(new PropEditorDialogModel(this, viewport)), _viewport(viewport) {
@@ -26,6 +33,21 @@ PropEditorDialog::PropEditorDialog(FredView* parent, EditorViewport* viewport)
 	connect(prevShortcut, &QShortcut::activated, this, [this] { ui->prevButton->click(); });
 
 	ui->propNameLineEdit->setMaxLength(NAME_LENGTH - 1);
+	ui->spawnDelaySpinBox->setMaximum(MAX_PROP_CUE_DELAY);
+	ui->despawnDelaySpinBox->setMaximum(MAX_PROP_CUE_DELAY);
+
+	ui->spawnCueTree->initializeEditor(viewport->editor, nullptr, viewport);
+	ui->despawnCueTree->initializeEditor(viewport->editor, nullptr, viewport);
+	connect(ui->spawnCueTree, &sexp_tree_view::modified, this, [this] {
+		_model->setSpawnCue(ui->spawnCueTree->_model);
+		_loadedSpawnCue = cueText(_model->getSpawnCue());
+	});
+	connect(ui->despawnCueTree, &sexp_tree_view::modified, this, [this] {
+		_model->setDespawnCue(ui->despawnCueTree->_model);
+		_loadedDespawnCue = cueText(_model->getDespawnCue());
+	});
+	connect(ui->spawnCueTree, &sexp_tree_view::helpChanged, ui->cueHelpText, &QPlainTextEdit::setPlainText);
+	connect(ui->despawnCueTree, &sexp_tree_view::helpChanged, ui->cueHelpText, &QPlainTextEdit::setPlainText);
 
 	initializeUi();
 	updateUi();
@@ -111,6 +133,34 @@ void PropEditorDialog::initializeUi() {
 	ui->nextButton->setEnabled(has_props);
 	ui->prevButton->setEnabled(has_props);
 	ui->layerCombo->setEnabled(enable);
+	ui->spawnDelaySpinBox->setEnabled(enable);
+	ui->despawnDelaySpinBox->setEnabled(enable);
+	ui->spawnCueTree->setEnabled(enable);
+	ui->despawnCueTree->setEnabled(enable);
+}
+
+void PropEditorDialog::loadCueTrees() {
+	// the model reports every mission change, and reloading a tree the user is editing would collapse it.
+	// The text is compared because a ship rename rewrites a cue without changing its node number.
+	auto spawnCue = cueText(_model->getSpawnCue());
+	auto despawnCue = cueText(_model->getDespawnCue());
+	if (_loadedProps == _model->getSelectedProps() && _loadedSpawnCue == spawnCue && _loadedDespawnCue == despawnCue) {
+		return;
+	}
+
+	_loadedProps = _model->getSelectedProps();
+	_loadedSpawnCue = spawnCue;
+	_loadedDespawnCue = despawnCue;
+
+	if (_model->hasValidSelection()) {
+		ui->spawnCueTree->load_tree(_model->getSpawnCue(), "true");
+		ui->despawnCueTree->load_tree(_model->getDespawnCue(), "false");
+		ui->spawnCueTree->expandAll();
+		ui->despawnCueTree->expandAll();
+	} else {
+		ui->spawnCueTree->clear_tree("");
+		ui->despawnCueTree->clear_tree("");
+	}
 }
 
 void PropEditorDialog::updateUi() {
@@ -118,6 +168,10 @@ void PropEditorDialog::updateUi() {
 
 	ui->propNameLineEdit->setText(QString::fromStdString(_model->getPropName()));
 	ui->layerCombo->setCurrentIndex(ui->layerCombo->findData(QString::fromStdString(_model->getLayer())));
+	ui->spawnDelaySpinBox->setValue(_model->getSpawnDelay());
+	ui->despawnDelaySpinBox->setValue(_model->getDespawnDelay());
+	ui->cuesDifferLabel->setVisible(_model->cuesDiffer());
+	loadCueTrees();
 }
 
 void PropEditorDialog::on_propNameLineEdit_editingFinished() {
@@ -138,6 +192,14 @@ void PropEditorDialog::on_layerCombo_currentIndexChanged(int index) {
 	if (index < 0)
 		return;
 	_model->setLayer(ui->layerCombo->itemData(index).toString().toUtf8().constData());
+}
+
+void PropEditorDialog::on_spawnDelaySpinBox_valueChanged(int value) {
+	_model->setSpawnDelay(value);
+}
+
+void PropEditorDialog::on_despawnDelaySpinBox_valueChanged(int value) {
+	_model->setDespawnDelay(value);
 }
 
 } // namespace fso::fred::dialogs

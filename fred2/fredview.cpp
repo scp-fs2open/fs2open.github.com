@@ -2773,7 +2773,16 @@ int CFREDView::global_error_check()
 			//Shouldn't be needed anymore.
 			//If we really do need it, call me and I'll write a is_valid function for jumpnodes -WMC
 		} 
-		else if (ptr->type == OBJ_JUMP_NODE || ptr->type == OBJ_PROP)
+		else if (ptr->type == OBJ_PROP)
+		{
+			const prop* propp = prop_id_lookup(ptr->instance);
+			if (propp != nullptr &&
+				(fred_check_sexp(propp->spawn_cue, OPR_BOOL, "spawn cue of prop \"%s\"", propp->prop_name) ||
+				fred_check_sexp(propp->despawn_cue, OPR_BOOL, "despawn cue of prop \"%s\"", propp->prop_name))) {
+				return -1;
+			}
+		}
+		else if (ptr->type == OBJ_JUMP_NODE)
 		{
 			//nothing needs to be done here, we just need to make sure the else doesn't occur
 		}
@@ -2791,6 +2800,20 @@ int CFREDView::global_error_check()
 		
 		obj_count++;
 		ptr = GET_NEXT(ptr);
+	}
+
+	if (multi) {
+		for (const auto& propp : Props) {
+			if (propp.has_value() && (propp->spawn_cue != Locked_sexp_true || propp->spawn_delay != 0 ||
+				propp->despawn_cue != Locked_sexp_false || propp->despawn_delay != 0)) {
+				if (error("Prop \"%s\" has a spawn or despawn cue.  Multiplayer does not use prop cues yet: every prop is created at mission start and none is removed by its cue.", propp->prop_name)) {
+					return 1;
+				}
+
+				// one notice covers every such prop in the mission
+				break;
+			}
+		}
 	}
 
 	if (t != Player_starts){
