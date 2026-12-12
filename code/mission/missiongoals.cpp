@@ -172,6 +172,7 @@ struct goal_text {
 };
 
 int Event_index = -1;  // used by sexp code to tell what event it came from
+EventAction Event_pending_action = EventAction::None;
 bool Log_event = false;
 bool Snapshot_all_events = false;
 TIMESTAMP Mission_goal_timestamp;
@@ -798,6 +799,11 @@ void mission_goal_status_change( int goal_num, int new_status)
 //   FAILED    = event failed, can't possibly become true anymore
 EventStatus mission_get_event_status(int event)
 {
+	// set before the special branch returns, since a client can learn of an event already special
+	if ((Mission_events[event].flags & MEF_CURRENT) && !Mission_events[event].born_on_date.isValid()) {
+		Mission_events[event].born_on_date = _timestamp();
+	}
+
 	// check for directive special events first.  We will always return from this part of the if statement
 	if ( Mission_events[event].flags & MEF_DIRECTIVE_SPECIAL ) {
 		Assertion(Mission_events[event].flags & MEF_CURRENT, "An event should have MEF_CURRENT set if it also has MEF_DIRECTIVE_SPECIAL set");
@@ -815,10 +821,6 @@ EventStatus mission_get_event_status(int event)
 
 		return EventStatus::CURRENT;
 	} else if (Mission_events[event].flags & MEF_CURRENT) {
-		if (!Mission_events[event].born_on_date.isValid()) {
-			Mission_events[event].born_on_date = _timestamp();
-		}
-
 		if (Mission_events[event].result) {
 			return EventStatus::SATISFIED;
 		}
@@ -866,6 +868,58 @@ void mission_event_unset_directive_special(int event)
 	Mission_directive_special_timestamp = TIMESTAMP::invalid();
 }
 
+static void mission_event_set_known_false(int event)
+{
+	auto eventp = &Mission_events[event];
+	eventp->timestamp = _timestamp();
+	eventp->flags &= ~MEF_TIMESTAMP_HAS_INTERVAL;
+	eventp->satisfied_time = _timestamp();
+	// _argv[-1] - repeat_count of -1 would mean repeat indefinitely, so set to 0 instead.
+	eventp->repeat_count = 0;
+	eventp->flags |= MEF_EVENT_IS_DONE;	// in lieu of setting formula to -1
+
+	// Also send an update.
+	if (MULTIPLAYER_MASTER) {
+		send_event_update_packet(event);
+	}
+}
+
+void mission_event_fail(int event)
+{
+	// a special directive reports its own status, so it would never show as failed
+	if (Mission_events[event].flags & MEF_DIRECTIVE_SPECIAL)
+		mission_event_unset_directive_special(event);
+
+	// the status checks look at the result before the done flag
+	Mission_events[event].result = 0;
+	mission_event_set_known_false(event);
+}
+
+void mission_event_reset(int event)
+{
+	auto eventp = &Mission_events[event];
+
+	eventp->result = 0;
+	eventp->timestamp = TIMESTAMP::invalid();
+	eventp->repeat_count = eventp->original_repeat_count;
+	eventp->trigger_count = eventp->original_trigger_count;
+
+	// clear the flags that are changed over the course of the event's lifetime,
+	// leaving alone the flags that define how the event is configured
+	eventp->flags &= ~MEF_CURRENT;
+	eventp->flags &= ~MEF_DIRECTIVE_SPECIAL;
+	eventp->flags &= ~MEF_DIRECTIVE_TEMP_TRUE;
+	eventp->flags &= ~MEF_TIMESTAMP_HAS_INTERVAL;
+	eventp->flags &= ~MEF_EVENT_IS_DONE;
+
+	eventp->count = 0;
+	eventp->satisfied_time = TIMESTAMP::invalid();
+	eventp->born_on_date = TIMESTAMP::invalid();
+	eventp->previous_result = 0;
+
+	flush_sexp_tree(eventp->formula);
+}
+
 void mission_event_set_completion_sound_timestamp()
 {
 	Mission_directive_sound_timestamp = _timestamp(DIRECTIVE_SOUND_DELAY);
@@ -884,6 +938,7 @@ void mission_process_event( int event )
 
 	Directive_count = 0;
 	Event_index = event;
+	Event_pending_action = EventAction::None;
 	sindex = Mission_events[event].formula;
 	result = Mission_events[event].result;
 
@@ -1006,20 +1061,17 @@ void mission_process_event( int event )
 	Event_index = -1;
 	Mission_events[event].result = result;
 
-	// if the sexpression is known false, then no need to evaluate anymore
-	if ((sindex >= 0) && (Sexp_nodes[sindex].value == SEXP_KNOWN_FALSE)) {
-		Mission_events[event].timestamp = _timestamp();
-		Mission_events[event].flags &= ~MEF_TIMESTAMP_HAS_INTERVAL;
-		Mission_events[event].satisfied_time = _timestamp();
-		// _argv[-1] - repeat_count of -1 would mean repeat indefinitely, so set to 0 instead.
-		Mission_events[event].repeat_count = 0;
-		Mission_events[event].flags |= MEF_EVENT_IS_DONE;	// in lieu of setting formula to -1
+	// a fail in place of the bookkeeping below gives a true event no score or completion sound
+	if (Event_pending_action == EventAction::Fail) {
+		mission_event_fail(event);
+		return;
+	}
 
-		// Also send an update.
-		// (This would always fire on MULTIPLAYER_MASTER on retail because sindex and the formula were guaranteed to be different)
-		if (MULTIPLAYER_MASTER) {
-			send_event_update_packet(event);
-		}
+	// if the sexpression is known false, then no need to evaluate anymore, unless it reset itself (e.g. an else branch)
+	if ((sindex >= 0) && (Sexp_nodes[sindex].value == SEXP_KNOWN_FALSE) &&
+		(Event_pending_action != EventAction::Reset)) {
+		// (The update this sends would always fire on MULTIPLAYER_MASTER on retail because sindex and the formula were guaranteed to be different)
+		mission_event_set_known_false(event);
 		return;
 	}
 
@@ -1074,9 +1126,13 @@ void mission_process_event( int event )
 		}
 	}
 
+	if (Event_pending_action == EventAction::Reset) {
+		mission_event_reset(event);
+	}
+
 	// see if anything has changed	
 	if(MULTIPLAYER_MASTER && ((store_flags != Mission_events[event].flags) || (store_result != Mission_events[event].result) || (store_count != Mission_events[event].count)) ){
-		send_event_update_packet(event);
+		send_event_update_packet(event, (Event_pending_action == EventAction::Reset) ? EVENT_UPDATE_RESET : 0);
 	}
 }
 

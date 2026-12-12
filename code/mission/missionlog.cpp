@@ -36,10 +36,20 @@ static int X, Line_offset, P_width;
 SCP_vector<log_line_complete> Log_scrollback_vec;
 SCP_vector<log_entry> Log_entries;
 
+// on a multiplayer client, how many entries at the front of the log came from the server's replay to an ingame joiner
+static size_t Log_catch_up_count = 0;
+
 void mission_log_init()
 {
 	// zero out all the memory so we don't get bogus information when playing across missions!
 	Log_entries.clear();
+	Log_catch_up_count = 0;
+
+	// a replay still running indexes the log just cleared
+	for (auto& np : Net_players) {
+		np.s_info.log_replay_next = -1;
+		np.s_info.log_replay_end = 0;
+	}
 }
 
 // following function adds an entry into the mission log.
@@ -282,34 +292,64 @@ void mission_log_add_entry(LogType type, const char *pname, const char *sname, i
 }
 
 // function, used in multiplayer only, which adds an entry sent by the host of the game, into
-// the mission log.  The index of the log entry is passed as one of the parameters in addition to
-// the normal parameters used for adding an entry to the log
-void mission_log_add_entry_multi( LogType type, const char *pname, const char *sname, int index, fix timestamp, int flags )
+// the mission log, exactly as the host made it
+void mission_log_add_entry_multi(log_entry&& entry, bool catch_up)
 {
 	// we'd better be in multiplayer and not the master of the game
 	Assert ( Game_mode & GM_MULTIPLAYER );
 	Assert ( !(Net_player->flags & NETINFO_FLAG_AM_MASTER) );
 
-	Log_entries.emplace_back();
-	auto &entry = Log_entries.back();
-
-	entry.type = type;
-	if ( pname ) {
-		Assert (strlen(pname) < NAME_LENGTH);
-		strcpy_s(entry.pname, pname);
+	// replayed entries were made before any the joiner got live, so they go ahead of those
+	if (catch_up) {
+		Log_entries.insert(Log_entries.begin() + Log_catch_up_count, std::move(entry));
+		Log_catch_up_count++;
+	} else {
+		Log_entries.push_back(std::move(entry));
 	}
-	if ( sname ) {
-		Assert (strlen(sname) < NAME_LENGTH);
-		strcpy_s(entry.sname, sname);
+}
+
+void mission_log_replay_start(net_player* pl)
+{
+	pl->s_info.log_replay_end = static_cast<int>(Log_entries.size());
+	pl->s_info.log_replay_next = Log_entries.empty() ? -1 : 0;
+	nprintf(("Network", "Log replay of %d entries to player %d\n", pl->s_info.log_replay_end, NET_PLAYER_NUM(pl)));
+}
+
+void mission_log_replay_frame()
+{
+	// a full reliable window drops every packet to that player, not only the log, so the replay uses only room to spare
+	constexpr int REPLAY_RESERVE_BUFFERS = 50;
+	constexpr int REPLAY_MAX_BUFFERS_PER_FRAME = 4;
+
+	for (auto& np : Net_players) {
+		auto& si = np.s_info;
+		if (si.log_replay_next < 0) {
+			continue;
+		}
+		// a player who left, or a new joiner already in that slot, gets nothing more of this replay
+		if (!MULTI_CONNECTED(np) || (np.flags & NETINFO_FLAG_INGAME_JOIN)) {
+			nprintf(("Network",
+				"Log replay to player %d stopped at %d of %d\n",
+				NET_PLAYER_NUM(&np),
+				si.log_replay_next,
+				si.log_replay_end));
+			si.log_replay_next = -1;
+			continue;
+		}
+
+		int spare = psnet_rel_free_send_buffers(np.reliable_socket) - REPLAY_RESERVE_BUFFERS;
+		int budget = std::min(spare, REPLAY_MAX_BUFFERS_PER_FRAME) * MAX_PACKET_SIZE;
+		int end = std::min(si.log_replay_end, static_cast<int>(Log_entries.size()));
+		int bytes = 0;
+		while (si.log_replay_next < end && bytes < budget) {
+			bytes += send_mission_log_packet(&Log_entries[si.log_replay_next], true, &np);
+			si.log_replay_next++;
+		}
+		if (si.log_replay_next >= end) {
+			nprintf(("Network", "Log replay to player %d finished\n", NET_PLAYER_NUM(&np)));
+			si.log_replay_next = -1;
+		}
 	}
-	entry.index = index;
-
-	entry.flags = flags;
-	entry.timestamp = timestamp;
-	entry.timer_padding = The_mission.HUD_timer_padding;
-
-	entry.pname_display = entry.pname;
-	entry.sname_display = entry.sname;
 }
 
 // function to determine is the given event has taken place count number of times.

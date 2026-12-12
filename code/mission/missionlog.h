@@ -94,8 +94,22 @@ extern void mission_log_init();
 // adds an entry to the mission log.  The name is a string identifier that is the object
 // of the event.  The multiplayer version of this takes the actual entry number to modify.
 extern void mission_log_add_entry(LogType type, const char *pname, const char *sname, int index = -1, int flags = 0);
-extern void mission_log_add_entry_multi(LogType type, const char *pname, const char *sname, int index, fix timestamp,
-                                        int flags);
+extern void mission_log_add_entry_multi(log_entry&& entry, bool catch_up);
+
+// the longest display name a log entry carries to clients
+#define LOG_DISPLAY_NAME_LENGTH		128
+
+struct net_player;
+
+/**
+ * @brief Starts sending one player every log entry made so far, a few each frame (mission_log_replay_frame).
+ * @note Called when the server starts including an in-game joiner in its broadcasts: entries made from then on reach
+ * it live, and the client puts the replayed ones ahead of them.
+ */
+extern void mission_log_replay_start(net_player* pl);
+
+// sends each joiner still behind its next few replayed log entries; called every frame on the server
+extern void mission_log_replay_frame();
 
 // function to determine if event happened and what time it happened
 extern int mission_log_get_time(LogType type, const char *name, const char *sname, fix *time);
