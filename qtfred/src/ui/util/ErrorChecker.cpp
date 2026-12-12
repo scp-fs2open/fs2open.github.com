@@ -639,10 +639,6 @@ int ErrorChecker::checkWings() {
 				}
 			}
 
-			if ((Wings[i].special_ship < 0) || (Wings[i].special_ship >= Wings[i].wave_count)) {
-				return internal_error("Special ship out of range for \"%s\"", Wings[i].name);
-			}
-
 			if (Wings[i].num_waves < 0) {
 				return internal_error("Number of waves for \"%s\" is negative", Wings[i].name);
 			}

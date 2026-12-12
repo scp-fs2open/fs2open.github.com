@@ -5208,9 +5208,15 @@ int Fred_mission_save::save_wings()
 		parse_comments();
 		fout(" %d", w.threshold);
 
-		required_string_fred("$Special Ship:");
-		parse_comments();
-		fout(" %d\t\t;! %s", w.special_ship, Ships[w.ship_index[w.special_ship]].ship_name);
+		// retail requires this field
+		if (save_config.save_format == MissionFormat::RETAIL) {
+			if (optional_string_fred("$Special Ship:", "$Name:"))
+				parse_comments();
+			else
+				fout("\n$Special Ship:");
+
+			fout(" %d\t\t;! %s", 0, Ships[w.ship_index[0]].ship_name);
+		}
 
 		if (save_config.save_format != MissionFormat::RETAIL) {
 			if (w.formation >= 0 && w.formation < static_cast<int>(Wing_formations.size())) {

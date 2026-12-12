@@ -44,7 +44,6 @@ class WingEditorDialogModel : public AbstractDialogModel {
 	int getMaxWaveThreshold() const;
 	int getMinArrivalDistance() const;
 
-	std::pair<int, SCP_vector<SCP_string>> getLeaderList() const;
 	static SCP_vector<std::pair<int, SCP_string>> getHotkeyList();
 	static SCP_vector<std::pair<int, SCP_string>> getFormationList();
 	static SCP_vector<std::pair<int, SCP_string>> getArrivalLocationList();
@@ -58,8 +57,6 @@ class WingEditorDialogModel : public AbstractDialogModel {
 	void setWingName(const SCP_string& name);
 	SCP_string getWingDisplayName() const;
 	void setWingDisplayName(const SCP_string& displayName);
-	int getWingLeaderIndex() const;
-	void setWingLeaderIndex(int newLeaderIndex);
 	int getNumberOfWaves() const;
 	void setNumberOfWaves(int newTotalWaves);
 	int getWaveThreshold() const;

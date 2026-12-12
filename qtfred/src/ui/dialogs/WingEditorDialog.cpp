@@ -100,7 +100,6 @@ void WingEditorDialog::updateUi()
 	// Top section, first column
 	ui->wingNameEdit->setText(_model->getWingName().c_str());
 	ui->wingDisplayNameEdit->setText(_model->getWingDisplayName().c_str());
-	ui->wingLeaderCombo->setCurrentIndex(_model->getWingLeaderIndex());
 	ui->numWavesSpinBox->setValue(_model->getNumberOfWaves());
 	ui->waveThresholdSpinBox->setValue(_model->getWaveThreshold());
 	ui->hotkeyCombo->setCurrentIndex(ui->hotkeyCombo->findData(_model->getHotkey()));
@@ -167,7 +166,6 @@ void WingEditorDialog::enableOrDisableControls()
 		// Top section, first column
 		ui->wingNameEdit->setEnabled(on);
 		ui->wingDisplayNameEdit->setEnabled(on);
-		ui->wingLeaderCombo->setEnabled(on);
 		ui->numWavesSpinBox->setEnabled(on);
 		ui->waveThresholdSpinBox->setEnabled(on);
 		ui->hotkeyCombo->setEnabled(on);
@@ -277,7 +275,6 @@ void WingEditorDialog::clearGeneralFields()
 
 	ui->wingNameEdit->clear();
 	ui->wingDisplayNameEdit->clear();
-	ui->wingLeaderCombo->setCurrentIndex(-1);
 
 	ui->hotkeyCombo->setCurrentIndex(-1);
 	ui->formationCombo->setCurrentIndex(-1);
@@ -310,17 +307,6 @@ void WingEditorDialog::clearDepartureFields()
 	ui->departureTargetCombo->setCurrentIndex(-1);
 
 	ui->departureTree->clear();
-}
-
-void WingEditorDialog::refreshLeaderCombo()
-{
-	util::SignalBlockers blockers(this);
-	ui->wingLeaderCombo->clear();
-	auto [sel, names] = _model->getLeaderList();
-	for (int i = 0; i < (int)names.size(); ++i) {
-		ui->wingLeaderCombo->addItem(QString::fromUtf8(names[i].c_str()), i);
-	}
-	ui->wingLeaderCombo->setCurrentIndex((sel >= 0 && sel < (int)names.size()) ? sel : -1);
 }
 
 void WingEditorDialog::refreshHotkeyCombo()
@@ -377,7 +363,6 @@ void WingEditorDialog::refreshDepartureTargetCombo()
 
 void WingEditorDialog::initializeUi()
 {
-	refreshLeaderCombo();
 	refreshHotkeyCombo();
 	refreshFormationCombo();
 	refreshArrivalLocationCombo();
@@ -417,11 +402,6 @@ void WingEditorDialog::on_wingDisplayNameEdit_editingFinished()
 	if (newDisplayName != _model->getWingDisplayName()) {
 		_model->setWingDisplayName(newDisplayName);
 	}
-}
-
-void WingEditorDialog::on_wingLeaderCombo_currentIndexChanged(int index)
-{
-	_model->setWingLeaderIndex(index);
 }
 
 void WingEditorDialog::on_numWavesSpinBox_valueChanged(int value)

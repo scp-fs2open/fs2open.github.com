@@ -7183,17 +7183,8 @@ object_ship_wing_point_team::object_ship_wing_point_team(wing* wingp)
 	else
 		type = OSWPT_TYPE_WING_NOT_PRESENT;
 
-	// point to wing leader if he is valid
-	if ((wingp->special_ship >= 0) && (wingp->ship_index[wingp->special_ship] >= 0))
-	{
-		objnum = Ships[wingp->ship_index[wingp->special_ship]].objnum;
-	}
-	// boo... well, just point to ship at index 0
-	else
-	{
-		objnum = Ships[wingp->ship_index[0]].objnum;
-		Warning(LOCATION, "Substituting ship '%s' at index 0 for nonexistent wing leader at index %d!", Ships[Objects[objnum].instance].ship_name, wingp->special_ship);
-	}
+	// point to wing leader
+	objnum = Ships[wingp->ship_index[0]].objnum;
 }
 
 bool object_ship_wing_point_team::matches(const ship *shipp) const
@@ -7448,17 +7439,8 @@ void eval_object_ship_wing_point_team(object_ship_wing_point_team *oswpt, int no
 		{
 			oswpt->type = OSWPT_TYPE_WING;
 
-			// point to wing leader if he is valid
-			if ((wingp->special_ship >= 0) && (wingp->ship_index[wingp->special_ship] >= 0))
-			{
-				oswpt->objnum = Ships[wingp->ship_index[wingp->special_ship]].objnum;
-			}
-			// boo... well, just point to ship at index 0
-			else
-			{
-				oswpt->objnum = Ships[wingp->ship_index[0]].objnum;
-				Warning(LOCATION, "Substituting ship '%s' at index 0 for nonexistent wing leader at index %d!", Ships[Objects[oswpt->objnum].instance].ship_name, wingp->special_ship);
-			}
+			// point to wing leader
+			oswpt->objnum = Ships[wingp->ship_index[0]].objnum;
 		}
 		// it's still a valid wing even if nobody is here
 		else
