@@ -180,6 +180,7 @@ BEGIN_MESSAGE_MAP(wing_editor, CDialog)
 	ON_BN_CLICKED(IDC_CUSTOM_WARPIN_PARAMS, OnBnClickedCustomWarpinParams)
 	ON_BN_CLICKED(IDC_CUSTOM_WARPOUT_PARAMS, OnBnClickedCustomWarpoutParams)
 	ON_BN_CLICKED(IDC_WING_FORMATION_ALIGN, OnWingFormationAlign)
+	ON_BN_CLICKED(IDC_WING_ADD_SHIP, OnAddShip)
 	ON_EN_CHANGE(IDC_WING_NAME, OnChangeWingName)
 	ON_EN_CHANGE(IDC_WING_WAVES, OnChangeWingWaves)
 	//}}AFX_MSG_MAP
@@ -454,6 +455,7 @@ void wing_editor::initialize_data_safe(int full_update)
 	GetDlgItem(IDC_WING_WAVES)->EnableWindow(waves_enabled);
 	GetDlgItem(IDC_WING_WAVE_THRESHOLD)->EnableWindow(waves_enabled);
 	GetDlgItem(IDC_DISBAND_WING)->EnableWindow(enable);
+	GetDlgItem(IDC_WING_ADD_SHIP)->EnableWindow(enable);
 	GetDlgItem(IDC_SPIN_WAVES)->EnableWindow(waves_enabled);
 	GetDlgItem(IDC_SPIN_WAVE_THRESHOLD)->EnableWindow(waves_enabled);
 
@@ -1391,6 +1393,37 @@ void wing_editor::OnWingFormationAlign()
 	// roll back temporary formation
 	wingp->formation = old_formation;
 	wingp->formation_scale = old_formation_scale;
+}
+
+void wing_editor::OnAddShip()
+{
+	if (update_data())
+		return;
+
+	auto wingp = &Wings[cur_wing];
+	if (wingp->wave_count >= MAX_SHIPS_PER_WING) {
+		MessageBox("Max ships per wing limit reached");
+		return;
+	}
+
+	// placed as Align places it, anchored on ship_index[0]
+	auto anchor_objp = &Objects[Ships[wingp->ship_index[0]].objnum];
+	int objnum = dup_object(&Objects[Ships[wingp->ship_index[wingp->special_ship]].objnum]);
+	if (objnum < 0) {
+		MessageBox("Could not create another ship");
+		return;
+	}
+	obj_merge_created_list();
+	// dup_object leaves this for duplicate_marked_objects to clear, which would otherwise grab the copy later
+	Objects[objnum].flags.remove(Object::Object_Flags::Temp_marked);
+
+	get_absolute_wing_pos(&Objects[objnum].pos, anchor_objp, cur_wing, wingp->wave_count, false);
+	Objects[objnum].orient = anchor_objp->orient;
+	add_ship_to_wing(Objects[objnum].instance, cur_wing);
+
+	set_modified();
+	initialize_data(1);
+	update_map_window();
 }
 
 void wing_editor::OnChangeWingName()
