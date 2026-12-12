@@ -15360,18 +15360,23 @@ static bool ai_dynamic_chase_target_is_threat(const ai_info *aip)
  */
 static bool ai_roll_courage(ai_info *aip)
 {
-	aip->courage_roll_passed = frand() * 100.0f < aip->ai_courage;
+	aip->courage_roll = frand() * 100.0f;
 	aip->courage_roll_timestamp = timestamp(DELAY_TARGET_TIME);
 
-	return aip->courage_roll_passed;
+	return aip->courage_roll < aip->ai_courage;
 }
 
 /**
- * @return the result of the last courage roll if it still stands, otherwise the result of a new one.
+ * Check the last courage roll if it still stands, otherwise make a new one.
+ * @param courage_modifier added to the ship's courage for this check, e.g. -15 for something that takes more courage than usual
+ * @return true if the roll passes.
  */
-bool ai_passes_courage_check(ai_info *aip)
+bool ai_passes_courage_check(ai_info *aip, float courage_modifier)
 {
-	return timestamp_elapsed(aip->courage_roll_timestamp) ? ai_roll_courage(aip) : aip->courage_roll_passed;
+	if (timestamp_elapsed(aip->courage_roll_timestamp))
+		ai_roll_courage(aip);
+
+	return aip->courage_roll < aip->ai_courage + courage_modifier;
 }
 
 /**
@@ -15984,7 +15989,7 @@ void init_ai_object(int objnum)
 	aip->resume_goal_time = -1;
 	aip->last_hit_by_target_time = -1;
 	aip->courage_roll_timestamp = timestamp(1);
-	aip->courage_roll_passed = false;
+	aip->courage_roll = 100.0f;
 	aip->prev_accel = 0.0f;
 	aip->prev_dot_to_goal = 0.0f;
 

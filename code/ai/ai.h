@@ -339,7 +339,7 @@ typedef struct ai_info {
 	fix		resume_goal_time;					//	Time at which to resume interrupted goal, if nothing else intervenes.
 	fix		last_hit_by_target_time;			//	Missiontime of last time this ship was hit by its current target, or -1 if it hasn't been.
 	int		courage_roll_timestamp;				//	Until this elapses, the result of the last courage roll stands.
-	bool	courage_roll_passed;				//	Result of the last courage roll.
+	float	courage_roll;						//	The last courage roll, from 0 to 100.  Passes if below the ship's courage.
 	float		prev_accel;							//	Acceleration last frame.
 	float		prev_dot_to_goal;					//	dot of fvec to goal last frame, used to see if making progress towards goal.
 	vec3d	goal_point;							//	Used in AIM_SAFETY, AIM_STILL and in circling.
@@ -602,7 +602,7 @@ extern int is_instructor(object *objp);
 extern int find_enemy(int objnum, float range, int max_attackers, bool for_pursuit, int ship_info_index = -1, int class_type = -1, int turret_wip_index = -1);
 extern bool ai_targets_for_pursuit(const ai_info *aip);
 extern bool ai_declines_pursuit(const object *attacker_objp, const object *target_objp);
-extern bool ai_passes_courage_check(ai_info *aip);
+extern bool ai_passes_courage_check(ai_info *aip, float courage_modifier = 0.0f);
 
 float ai_get_weapon_speed(const ship_weapon *swp);
 void set_predicted_enemy_pos_turret(vec3d *predicted_enemy_pos, const vec3d *gun_pos, const object *pobjp, const vec3d *enemy_pos, const vec3d *enemy_vel, float weapon_speed, float time_enemy_in_range);
