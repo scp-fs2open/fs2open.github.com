@@ -303,6 +303,7 @@ void ssm_get_random_start_pos(vec3d *out, const vec3d *start, const matrix *orie
 // level init
 void ssm_level_init()
 {
+	Ssm_strikes.clear();
 }
 
 // start a subspace missile effect
@@ -348,7 +349,8 @@ void ssm_create(object *target, const vec3d *start, size_t ssm_index, const ssm_
 		// stuff info
 		ssm.sinfo.count = count;
 		ssm.sinfo.ssm_index = ssm_index;
-		ssm.sinfo.target = target;
+		ssm.sinfo.target_objnum = OBJ_INDEX(target);
+		ssm.sinfo.target_sig = target->signature;
 		ssm.sinfo.ssm_team = team;
 
 		// Instead of pushing them on one at a time, let's just grab all the memory we'll need at once
@@ -414,6 +416,11 @@ void ssm_process()
 		Assertion(moveup->sinfo.ssm_index < Ssm_info.size(), "Invalid SSM index detected!");
 		si = &Ssm_info[moveup->sinfo.ssm_index];
 
+		// the target may have died or departed since the strike was called
+		object *target_objp = nullptr;
+		if (moveup->sinfo.target_objnum >= 0 && Objects[moveup->sinfo.target_objnum].signature == moveup->sinfo.target_sig && !Objects[moveup->sinfo.target_objnum].flags[Object::Object_Flags::Should_be_dead])
+			target_objp = &Objects[moveup->sinfo.target_objnum];
+
 		// check all the individual missiles
 		finished = 1;
 		for(idx=0; idx<moveup->sinfo.count; idx++){
@@ -427,14 +434,25 @@ void ssm_process()
 						weapon_info *wip = &Weapon_info[si->weapon_info_index];
 
 						// get an orientation
-						vec3d temp;
 						matrix orient;
 
-						vm_vec_normalized_dir(&temp, &moveup->sinfo.target->pos, &moveup->sinfo.start_pos[idx]);
-						vm_vector_2_matrix_norm(&orient, &temp, nullptr, nullptr);
+						if (target_objp != nullptr) {
+							vec3d temp;
+							vm_vec_normalized_dir(&temp, &target_objp->pos, &moveup->sinfo.start_pos[idx]);
+							vm_vector_2_matrix_norm(&orient, &temp, nullptr, nullptr);
+						} else {
+							// fire along the warp effect's orientation
+							orient = Objects[moveup->fireballs[idx]].orient;
+						}
 
 						// are we a beam? -MageKing17
 						if (wip->wi_flags[Weapon::Info_Flags::Beam]) {
+							// subspace strike beams require a target
+							if (target_objp == nullptr) {
+								moveup->done_flags[idx] = true;
+								continue;
+							}
+
 							int num_beams = wip->b_info.beam_type == BeamType::OMNI && (int)wip->b_info.t5info.burst_rot_pattern.size() > 1 ?
 								(int)wip->b_info.t5info.burst_rot_pattern.size() : 1;
 							for (int i = 0; i < num_beams; i++) {
@@ -444,7 +462,7 @@ void ssm_process()
 								fire_info.accuracy = 0.000001f;		// this will guarantee a hit
 								fire_info.shooter = nullptr;
 								fire_info.turret = nullptr;
-								fire_info.target = moveup->sinfo.target;
+								fire_info.target = target_objp;
 								fire_info.target_subsys = nullptr;
 								fire_info.bfi_flags |= BFIF_FLOATING_BEAM;
 								fire_info.starting_pos = moveup->sinfo.start_pos[idx];
@@ -467,9 +485,10 @@ void ssm_process()
 							weapon_objnum = weapon_create(&moveup->sinfo.start_pos[idx], &orient, si->weapon_info_index, -1, -1, true);
 
 							if (weapon_objnum >= 0) {
+								// set after weapon_create(), so the On Weapon Created hook sees the default team, and any team the hook sets is overwritten
 								Weapons[Objects[weapon_objnum].instance].team = moveup->sinfo.ssm_team;
-								Weapons[Objects[weapon_objnum].instance].homing_object = moveup->sinfo.target;
-								Weapons[Objects[weapon_objnum].instance].target_sig = moveup->sinfo.target->signature;
+								if (target_objp != nullptr)
+									weapon_set_tracking_info(weapon_objnum, -1, OBJ_INDEX(target_objp), 1);
 							}
 
 							// this makes this particular missile done
@@ -479,11 +498,17 @@ void ssm_process()
 				}
 				// maybe create his warpin effect
 				else if((moveup->sinfo.delay_stamp[idx].isValid()) && timestamp_elapsed(moveup->sinfo.delay_stamp[idx])){
+					// don't start warping in once the target is gone
+					if (target_objp == nullptr) {
+						moveup->done_flags[idx] = true;
+						continue;
+					}
+
 					// get an orientation
 					vec3d temp;
 					matrix orient;
 
-                    vm_vec_normalized_dir(&temp, &moveup->sinfo.target->pos, &moveup->sinfo.start_pos[idx]);
+                    vm_vec_normalized_dir(&temp, &target_objp->pos, &moveup->sinfo.start_pos[idx]);
 					vm_vector_2_matrix_norm(&orient, &temp, nullptr, nullptr);
 					moveup->fireballs[idx] = fireball_create(&moveup->sinfo.start_pos[idx], si->fireball_type, FIREBALL_WARP_EFFECT, -1, si->warp_radius, false, &vmd_zero_vector, si->warp_time, 0, &orient);
 				}
