@@ -9013,13 +9013,36 @@ static void trim_subsys_banks(int *banks, const int *tabled_banks, int max_banks
 	if (banks[0] == SUBSYS_STATUS_NO_CHANGE)
 		return;
 
-	auto num_tabled = std::count_if(tabled_banks, tabled_banks + max_banks, [](int weapon) { return weapon >= 0; });
-	std::fill(banks + num_tabled, banks + max_banks, -1);
+	auto is_filled = [](int weapon_class) { return weapon_class >= 0; };
+
+	// the mission disarmed this turret on purpose
+	if (std::none_of(banks, banks + max_banks, is_filled))
+		return;
+
+	auto banks_left = std::count_if(tabled_banks, tabled_banks + max_banks, is_filled);
+	if (banks_left == 0)
+	{
+		// clearing the banks would also disarm the turret if a later class change gives it banks again
+		banks[0] = SUBSYS_STATUS_NO_CHANGE;
+		return;
+	}
+
+	// empty banks are skipped when the ship is created, so only the filled ones count
+	for (int i = 0; i < max_banks; i++)
+	{
+		if (banks[i] < 0)
+			continue;
+
+		if (banks_left > 0)
+			banks_left--;
+		else
+			banks[i] = -1;
+	}
 }
 
 // wookieejedi - When a parse object's ship class is changed, such as by the loadout screen, any subsystems
 // that the new class doesn't have are no longer meaningful, so get rid of them.  Otherwise they would be
-// looked up, and warned about, if and when the ship is created.
+// looked up, and warned about, if and when the ship is created.  Weapon banks that a kept turret doesn't have go too.
 void prune_subsys_status(p_object *pobjp)
 {
 	if (!Ship_info.in_bounds(pobjp->ship_class))
