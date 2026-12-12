@@ -6,12 +6,13 @@
 #include "object.h"
 #include "vecmath.h"
 #include "texture.h"
+#include "texturemap.h"
 
 namespace scripting {
 namespace api {
 
 //**********HANDLE: modelinstancetextures (compatible with preceding shiptextures)
-ADE_OBJ(l_ModelInstanceTextures, modelinstance_h, "modelinstancetextures", "Flat array of textures for one model instance.  It has the same layout as the model's \"textures\" handle: each material (texture_map) contributes " SCP_TOKEN_TO_STR(TM_NUM_TYPES) " consecutive entries, in this order: base, glow, specular, normal, height, misc, reflectance, ambient occlusion.  So for material N (1-based), the base map is at index (N-1)*" SCP_TOKEN_TO_STR(TM_NUM_TYPES) "+1, the glow map at (N-1)*" SCP_TOKEN_TO_STR(TM_NUM_TYPES) "+2, and so on.  Reads return the instance's replacement texture for that slot if one is set, otherwise the model's texture.  Writes set a replacement texture on this instance only.");
+ADE_OBJ(l_ModelInstanceTextures, modelinstance_h, "modelinstancetextures", "Flat array of textures for one model instance.  It has the same layout as the model's \"textures\" handle.  Reads return the instance's replacement texture for that slot if one is set, otherwise the model's texture.  Writes set a replacement texture on this instance only.  The TextureMaps array exposes the same slots, grouped per material, as texture_map handles.");
 
 ADE_FUNC(__len, l_ModelInstanceTextures, nullptr, "Number of texture slots on the model instance, i.e. the number of materials multiplied by " SCP_TOKEN_TO_STR(TM_NUM_TYPES), "number", "Number of texture slots, or 0 if handle is invalid")
 {
@@ -30,7 +31,7 @@ ADE_FUNC(__len, l_ModelInstanceTextures, nullptr, "Number of texture slots on th
 	return ade_set_args(L, "i", pm->n_textures*TM_NUM_TYPES);
 }
 
-ADE_INDEXER(l_ModelInstanceTextures, "number/string IndexOrTextureFilename", "Gets or sets a texture slot.  A number is a 1-based index into the flat array (see the \"modelinstancetextures\" handle description for the layout).  A string is matched first against the filenames of this instance's replacement textures, then against the filename of every slot on every material of the model.  Setting a slot sets a replacement texture on this instance only; set it to an invalid texture handle to clear the replacement.  The instance takes its own reference to the texture, so the script does not need to keep the handle alive.", "texture", "Texture, or invalid texture handle if the handle is invalid or the index/name does not match")
+ADE_INDEXER(l_ModelInstanceTextures, "number/string IndexOrTextureFilename", "Gets or sets a texture slot.  A number is a 1-based index into the flat array (see the \"modelinstancetextures\" handle description for the layout).  A string is matched first against the filenames of this instance's replacement textures, then against the filename of every slot on every material of the model, and then against the textures loaded from the model file.  Set a slot to nil or an invalid texture handle to clear its replacement.  Assign the invisible texture (see gr.loadTexture) to make the slot draw nothing; reading such a slot returns the invisible texture.", "texture", "Texture, or invalid texture handle if the handle is invalid or the index/name does not match")
 {
 	modelinstance_h *mih = nullptr;
 	const char* s = nullptr;
@@ -43,41 +44,13 @@ ADE_INDEXER(l_ModelInstanceTextures, "number/string IndexOrTextureFilename", "Ge
 
 	polymodel_instance *pmi = mih->Get();
 	polymodel *pm = model_get(pmi->model_num);
-	int final_index = -1;
-	int i;
-
-	char fname[MAX_FILENAME_LEN];
-	if (pmi->texture_replace != nullptr)
-	{
-		for(i = 0; i < MAX_REPLACEMENT_TEXTURES; i++)
-		{
-			bm_get_filename((*pmi->texture_replace)[i], fname);
-
-			if(!strextcmp(fname, s)) {
-				final_index = i;
-				break;
-			}
-		}
-	}
-
-	if(final_index < 0)
-	{
-		for (i = 0; i < pm->n_textures; i++)
-		{
-			int tm_num = pm->maps[i].FindTexture(s);
-			if(tm_num > -1)
-			{
-				final_index = i*TM_NUM_TYPES+tm_num;
-				break;
-			}
-		}
-	}
+	int final_index = model_instance_find_texture_slot(pmi, pm, s);
 
 	if (final_index < 0)
 	{
 		final_index = atoi(s) - 1;	//Lua->FS2
 
-		if (final_index < 0 || final_index >= MAX_REPLACEMENT_TEXTURES)
+		if (final_index < 0 || final_index >= TM_NUM_TYPES*pm->n_textures)
 			return ade_set_error(L, "o", l_Texture.Set(texture_h()));
 	}
 
@@ -86,29 +59,75 @@ ADE_INDEXER(l_ModelInstanceTextures, "number/string IndexOrTextureFilename", "Ge
 			pmi->texture_replace = std::make_shared<model_texture_replace>();
 		}
 
-		// an invalid texture handle clears the replacement
+		// nil or an invalid texture handle clears the replacement
 		if (tdx != nullptr)
 			pmi->texture_replace->reference(final_index, tdx->handle);
+		else if (lua_isnil(L, 3))
+			pmi->texture_replace->clear(final_index);
 	}
 
-	if (pmi->texture_replace != nullptr && (*pmi->texture_replace)[final_index] >= 0)
+	if (pmi->texture_replace != nullptr && ((*pmi->texture_replace)[final_index] >= 0 || (*pmi->texture_replace)[final_index] == REPLACE_WITH_INVISIBLE))
 		return ade_set_args(L, "o", l_Texture.Set(texture_h((*pmi->texture_replace)[final_index])));
 	else
-		return ade_set_args(L, "o", l_Texture.Set(texture_h(pm->maps[final_index / TM_NUM_TYPES].textures[final_index % TM_NUM_TYPES].GetTexture())));
+		return ade_set_args(L, "o", l_Texture.Set(texture_h(model_slot_texture(pm->maps[final_index / TM_NUM_TYPES], final_index % TM_NUM_TYPES))));
 }
 
 
 ADE_OBJ(l_ModelInstance, modelinstance_h, "model_instance", "Model instance handle");
 
-modelinstance_h::modelinstance_h(int pmi_id)
+int model_instance_owner_signature(int pmi_id)
 {
-	_pmi_id = pmi_id;
+	if (!model_instance_exists(pmi_id))
+		return -1;
+
+	int objnum = model_get_instance(pmi_id)->objnum;
+	return (objnum >= 0) ? Objects[objnum].signature : -1;
 }
+
+polymodel_instance *get_texture_source_instance(lua_State *L, int stack_pos)
+{
+	for (const auto *handle_type : { &l_ModelInstanceTextures, &l_ModelInstanceTextureMaps })
+	{
+		if (luacpp::convert::ade_odata_is_userdata_type(L, stack_pos, *handle_type))
+		{
+			modelinstance_h mih;
+			if (!luacpp::convert::popValue(L, handle_type->Get(&mih), stack_pos, false))
+				return nullptr;
+
+			return mih.Get();
+		}
+	}
+
+	LuaError(L, "Replacement textures can only be shared from another instance's Textures or TextureMaps");
+	return nullptr;
+}
+
+void model_instance_share_replacement_textures(lua_State *L, polymodel_instance *dest, polymodel_instance *src)
+{
+	if (dest == src)
+		return;
+
+	if (dest->model_num != src->model_num)
+	{
+		LuaError(L, "Replacement textures can only be shared between instances of the same model");
+		return;
+	}
+
+	// create the array on the source if it has none yet, so that later changes on either side are shared
+	if (src->texture_replace == nullptr)
+		src->texture_replace = std::make_shared<model_texture_replace>();
+
+	dest->texture_replace = src->texture_replace;
+}
+
+modelinstance_h::modelinstance_h(int pmi_id)
+	: _pmi_id(pmi_id), _owner_sig(model_instance_owner_signature(pmi_id))
+{}
 modelinstance_h::modelinstance_h(polymodel_instance *pmi)
-	: _pmi_id(pmi ? pmi->id : -1)
+	: modelinstance_h(pmi ? pmi->id : -1)
 {}
 modelinstance_h::modelinstance_h()
-	: _pmi_id(-1)
+	: _pmi_id(-1), _owner_sig(-1)
 {}
 polymodel_instance *modelinstance_h::Get() const
 {
@@ -128,20 +147,20 @@ int modelinstance_h::GetModelID() const
 }
 bool modelinstance_h::isValid() const
 {
-	return (_pmi_id >= 0) && (_pmi_id < num_model_instances()) && (model_get_instance(_pmi_id) != nullptr);
+	return model_instance_exists(_pmi_id) && (model_instance_owner_signature(_pmi_id) == _owner_sig);
 }
 
 
 ADE_OBJ(l_SubmodelInstance, submodelinstance_h, "submodel_instance", "Submodel instance handle");
 
 submodelinstance_h::submodelinstance_h(int pmi_id, int submodel_num)
-	: _pmi_id(pmi_id), _submodel_num(submodel_num)
+	: _pmi_id(pmi_id), _submodel_num(submodel_num), _owner_sig(model_instance_owner_signature(pmi_id))
 {}
 submodelinstance_h::submodelinstance_h(polymodel_instance *pmi, int submodel_num)
-	: _pmi_id(pmi ? pmi->id : -1), _submodel_num(submodel_num)
+	: submodelinstance_h(pmi ? pmi->id : -1, submodel_num)
 {}
 submodelinstance_h::submodelinstance_h()
-	: _pmi_id(-1), _submodel_num(-1)
+	: _pmi_id(-1), _submodel_num(-1), _owner_sig(-1)
 {}
 polymodel_instance *submodelinstance_h::GetModelInstance() const
 {
@@ -173,7 +192,7 @@ int submodelinstance_h::GetSubmodelIndex() const
 }
 bool submodelinstance_h::isValid() const
 {
-	if (_pmi_id >= 0 && _submodel_num >= 0 && _pmi_id < num_model_instances())
+	if (_submodel_num >= 0 && model_instance_exists(_pmi_id) && model_instance_owner_signature(_pmi_id) == _owner_sig)
 	{
 		auto pmi = model_get_instance(_pmi_id);
 		if (pmi != nullptr && pmi->model_num >= 0)
@@ -221,7 +240,11 @@ ADE_FUNC(getModel, l_ModelInstance, nullptr, "Returns the model used by this ins
 	if (!ade_get_args(L, "o", l_ModelInstance.GetPtr(&mih)))
 		return ade_set_error(L, "o", l_Model.Set(model_h()));
 
-	return ade_set_args(L, "o", l_Model.Set(model_h(mih->Get()->model_num)));
+	auto pmi = mih->Get();
+	if (pmi == nullptr)
+		return ade_set_error(L, "o", l_Model.Set(model_h()));
+
+	return ade_set_args(L, "o", l_Model.Set(model_h(pmi->model_num)));
 }
 
 ADE_FUNC(getObject, l_ModelInstance, nullptr, "Returns the object that this instance refers to", "object", "An object")
@@ -230,27 +253,49 @@ ADE_FUNC(getObject, l_ModelInstance, nullptr, "Returns the object that this inst
 	if (!ade_get_args(L, "o", l_ModelInstance.GetPtr(&mih)))
 		return ade_set_error(L, "o", l_Object.Set(object_h()));
 
-	if (mih->Get()->objnum < 0)
+	auto pmi = mih->Get();
+	if (pmi == nullptr || pmi->objnum < 0)
 		return ade_set_error(L, "o", l_Object.Set(object_h()));
 
-	return ade_set_object_with_breed(L, mih->Get()->objnum);
+	return ade_set_object_with_breed(L, pmi->objnum);
 }
 
-ADE_VIRTVAR(Textures, l_ModelInstance, "modelinstancetextures", "Gets model instance textures", "modelinstancetextures", "Model instance textures, or invalid modelinstancetextures handle if modelinstance handle is invalid")
+ADE_VIRTVAR(Textures, l_ModelInstance, "modelinstancetextures", "Gets model instance textures.  Assigning another instance's Textures or TextureMaps makes this instance share those replacement textures; both must use the same model.", "modelinstancetextures", "Model instance textures, or invalid modelinstancetextures handle if modelinstance handle is invalid")
 {
-	modelinstance_h *sh = nullptr;
 	modelinstance_h *dh = nullptr;
-	if(!ade_get_args(L, "o|o", l_ModelInstance.GetPtr(&dh), l_ModelInstance.GetPtr(&sh)))
+	if(!ade_get_args(L, "o", l_ModelInstance.GetPtr(&dh)))
 		return ade_set_error(L, "o", l_ModelInstanceTextures.Set(modelinstance_h()));
 
 	if(!dh->isValid())
 		return ade_set_error(L, "o", l_ModelInstanceTextures.Set(modelinstance_h()));
 
-	if(ADE_SETTING_VAR && sh && sh->isValid()) {
-		dh->Get()->texture_replace = sh->Get()->texture_replace;
+	if(ADE_SETTING_VAR)
+	{
+		auto src = get_texture_source_instance(L, 2);
+		if (src != nullptr)
+			model_instance_share_replacement_textures(L, dh->Get(), src);
 	}
 
 	return ade_set_args(L, "o", l_ModelInstanceTextures.Set(modelinstance_h(dh->Get())));
+}
+
+ADE_VIRTVAR(TextureMaps, l_ModelInstance, "modelinstancetexturemaps", "Gets the model instance's materials.  Assigning another instance's Textures or TextureMaps makes this instance share those replacement textures; both must use the same model.", "modelinstancetexturemaps", "Array of the model instance's materials, or invalid modelinstancetexturemaps handle if modelinstance handle is invalid")
+{
+	modelinstance_h *dh = nullptr;
+	if(!ade_get_args(L, "o", l_ModelInstance.GetPtr(&dh)))
+		return ade_set_error(L, "o", l_ModelInstanceTextureMaps.Set(modelinstance_h()));
+
+	if(!dh->isValid())
+		return ade_set_error(L, "o", l_ModelInstanceTextureMaps.Set(modelinstance_h()));
+
+	if(ADE_SETTING_VAR)
+	{
+		auto src = get_texture_source_instance(L, 2);
+		if (src != nullptr)
+			model_instance_share_replacement_textures(L, dh->Get(), src);
+	}
+
+	return ade_set_args(L, "o", l_ModelInstanceTextureMaps.Set(modelinstance_h(dh->Get())));
 }
 
 ADE_VIRTVAR(SubmodelInstances, l_ModelInstance, nullptr, "Submodel instances", "submodel_instances", "Model submodel instances, or an invalid modelsubmodelinstances handle if the model instance handle is invalid")

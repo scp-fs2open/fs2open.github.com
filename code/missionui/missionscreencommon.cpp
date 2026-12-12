@@ -1667,7 +1667,6 @@ void draw_model_icon(int model_id, uint64_t flags, int x, int y, int w, int h, s
 	}
 
 	Glowpoint_override = true;
-	model_clear_instance(model_id);
 	int model_instance = -1;
 	model_get_cached_ui_render_instance_for_class(render_info, model_id, sip, &model_instance);
 
@@ -1825,7 +1824,6 @@ void draw_model_rotating(model_render_params *render_info, int ship_class, int m
 			common_setup_room_lights();
 
 			// render the ships
-			model_clear_instance(model_id);
 			render_info->set_detail_level_lock(0);
 
 			gr_zbuffer_set(true);
@@ -1926,8 +1924,6 @@ void draw_model_rotating(model_render_params *render_info, int ship_class, int m
 
 		//setup lights
 		common_setup_room_lights();
-
-		model_clear_instance(model_id);
 
 		render_info->set_detail_level_lock(0);
 

@@ -87,7 +87,7 @@ bool VulkanRaytracingManager::buildBlas(BlasEntry& entry, int pm_id, int submode
 		if (tmap_num < 0 || pm->maps[tmap_num].is_transparent) {
 			continue;
 		}
-		if (pm->maps[tmap_num].textures[TM_BASE_TYPE].GetTexture() < 0) {
+		if (pm->maps[tmap_num].textures[TM_BASE_TYPE].GetOriginalTexture() < 0) {
 			continue;
 		}
 

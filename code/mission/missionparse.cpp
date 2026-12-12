@@ -3935,9 +3935,7 @@ int parse_object(mission *pm, int  /*flag*/, p_object *p_objp)
 			}
 
 			// add it if we aren't over the limit
-			if (p_objp->replacement_textures.size() < MAX_MODEL_TEXTURES)
-				p_objp->replacement_textures.push_back(tr);
-			else
+			if (!add_replacement_texture(p_objp->replacement_textures, tr))
 				mprintf(("Too many replacement textures specified for ship '%s'!\n", p_objp->name));
 		}
 	}
@@ -5461,6 +5459,27 @@ void post_process_mission_props()
 			}
 		}
 	}
+}
+
+bool add_replacement_texture(SCP_vector<texture_replace> &replacements, const texture_replace &tr)
+{
+	for (auto &existing : replacements)
+	{
+		if (!strextcmp(existing.old_texture, tr.old_texture))
+		{
+			// the check skips REPLACE_WITH_INVISIBLE
+			if (existing.new_texture_id >= 0)
+				bm_release_ref(existing.new_texture_id);
+			existing = tr;
+			return true;
+		}
+	}
+
+	if (replacements.size() >= MAX_MODEL_TEXTURES)
+		return false;
+
+	replacements.push_back(tr);
+	return true;
 }
 
 // Loads the bitmaps for a parse object's replacement textures.  The parse object holds a reference to each one for the

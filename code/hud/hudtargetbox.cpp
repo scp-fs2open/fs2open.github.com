@@ -834,7 +834,6 @@ void HudGaugeTargetBox::renderTargetDebris(object *target_objp)
 		vm_vec_copy_scale(&obj_pos,&orient_vec,factor);
 
 		renderTargetSetup(&camera_eye, &camera_orient, 0.5f);
-		model_clear_instance(debrisp->model_num);
 
 		model_render_params render_info;
 
@@ -999,7 +998,6 @@ void HudGaugeTargetBox::renderTargetWeapon(object *target_objp)
 		}
 
 		renderTargetSetup(&camera_eye, &camera_orient, View_zoom * (1.0f/3.0f));
-		model_clear_instance(viewed_model_num);
 		
 		model_render_params render_info;
 
@@ -1215,7 +1213,6 @@ void HudGaugeTargetBox::renderTargetAsteroid(object *target_objp)
 		vm_vec_copy_scale(&obj_pos,&orient_vec,factor);
 
 		renderTargetSetup(&camera_eye, &camera_orient, 0.5f);
-		model_clear_instance(Asteroid_info[asteroidp->asteroid_type].subtypes[pof].model_number);
 		
 		model_render_params render_info;
 

@@ -592,7 +592,6 @@ void techroom_ships_render(float frametime)
 
 	Glowpoint_use_depth_buffer = false;
 
-	model_clear_instance(Techroom_modelnum);
 	render_info.set_detail_level_lock(0);
 
 	int model_instance = -1;

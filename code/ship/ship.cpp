@@ -2702,9 +2702,7 @@ static void parse_ship_values(ship_info* sip, const bool is_template, const bool
 			}
 
 			// add it if we aren't over the limit
-			if (sip->replacement_textures.size() < MAX_MODEL_TEXTURES)
-				sip->replacement_textures.push_back(tr);
-			else
+			if (!add_replacement_texture(sip->replacement_textures, tr))
 				mprintf(("Too many replacement textures specified for ship '%s'!\n", sip->name));
 		}
 	}
@@ -6839,7 +6837,7 @@ void ship::apply_replacement_textures(const SCP_vector<texture_replace> &replace
 		{
 			texture_map *tmap = &pm->maps[j];
 
-			int tnum = tmap->FindTexture(tr.old_texture);
+			int tnum = tmap->FindOriginalTexture(tr.old_texture);
 			if (tnum > -1)
 				pmi->texture_replace->reference(j * TM_NUM_TYPES + tnum, tr.new_texture_id);
 		}
@@ -8001,10 +7999,6 @@ void ship_render_player_ship(object* objp, const vec3d* cam_offset, const matrix
 
 	gr_reset_clip();
 
-	//Deal with the model
-	if(renderCockpitModel)
-		model_clear_instance(sip->cockpit_model_num);
-
 	gr_post_process_save_zbuffer();
 
 	gr_set_proj_matrix(Proj_fov, gr_screen.clip_aspect, Min_draw_distance_cockpit, Max_draw_distance);
@@ -8205,12 +8199,12 @@ static void ship_add_cockpit_display(cockpit_display_info *display, int cockpit_
 
 	for ( i = 0; i < pm->n_textures; i++ )
 	{
-		tm_num = pm->maps[i].FindTexture(display->filename);
+		tm_num = pm->maps[i].FindOriginalTexture(display->filename);
 		if ( tm_num >= 0 ) {
 			glow_target = i*TM_NUM_TYPES+TM_GLOW_TYPE;
 
-			diffuse_handle = pm->maps[i].textures[TM_BASE_TYPE].GetTexture();
-			glow_handle = pm->maps[i].textures[TM_GLOW_TYPE].GetTexture();
+			diffuse_handle = pm->maps[i].textures[TM_BASE_TYPE].GetOriginalTexture();
+			glow_handle = pm->maps[i].textures[TM_GLOW_TYPE].GetOriginalTexture();
 			break;
 		}
 	}
@@ -21780,7 +21774,6 @@ void ship_render(object* obj, model_draw_list* scene)
 	auto pmi = model_get_instance(shipp->model_instance_num);
 	auto pm = model_get(pmi->model_num);
 
-	model_clear_instance(sip->model_num);
 	model_instance_clear_arcs(pm, pmi);
 
 	// Only render electrical arcs if within 500m of the eye (for a 10m piece)
