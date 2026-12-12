@@ -105,6 +105,62 @@ struct external_weapon_state
 	bool spin_up_requested = false;	// set each frame the bank tries to fire; consumed by update_external_weapon_spin()
 };
 
+// Per-bank firing point state for the FiringPattern feature: which point fires next, and in what
+// order.  next() consumes points at fire time; peek() lets the HUD preview upcoming points without
+// disturbing the state.  shot_index is the position within the current volley (0 to shot_count-1).
+//
+// The shuffling is deterministic: it is driven by static_rand(), which is seeded identically on every
+// machine in a multiplayer game, so given the same seed and the same sequence of calls every machine
+// and platform produces the same firing point order.  The banks start in sync, but they do not
+// necessarily stay that way.  Any of these desyncs a bank until its next reset:
+// - a dropped fire packet
+// - a secondary volley that the server clamped for ammo (clients don't clamp it; see ship_fire_secondary)
+// - a secondary volley in which every projectile failed to launch, since the server advances the state
+//   but sends no packet
+// - a dynamic linking slot count or pattern change, which reaches only the server and the player who
+//   made it
+// - a player joining mid-mission, whose state for every existing ship starts from scratch
+class FirepointState
+{
+	SCP_vector<int> m_indices;			// firing point order, shuffled; used by the RANDOM_* patterns
+	int m_cursor = 0;					// next-to-fire position; used by the CYCLE_* and RANDOM_EXHAUSTIVE patterns
+	unsigned int m_seed = 0;			// see seed()
+	unsigned int m_shuffle_count = 0;	// combined with the seed so that each successive shuffle is different
+
+	void ensure(int num_points);
+	void shuffle(SCP_vector<int>::iterator first, SCP_vector<int>::iterator last);
+
+public:
+	void clear();
+
+	// sets the seed for all subsequent shuffles; call before reset()
+	void seed(unsigned int seed);
+
+	void reset(int num_points);
+
+	// the number of firing points this state was last reset for
+	int num_points() const;
+
+	// return to the start of the cycle without changing the firing point order
+	void restart() { m_cursor = 0; }
+
+	// returns the model firing point index for this shot and advances the state
+	int next(FiringPattern pattern, int shot_index, int num_points);
+
+	// returns the model firing point index that next(pattern, shot_index, ...) would return, without advancing
+	int peek(FiringPattern pattern, int shot_index, int num_points) const;
+
+	// per-volley upkeep (reshuffling for the RANDOM_* patterns); call once after a volley is fired
+	void post_fire(FiringPattern pattern, int shot_count, int num_points);
+};
+
+// How many firing points fire in a volley, and how many projectiles each of those points fires
+struct FirepointCounts
+{
+	int shot_count;
+	int multishot_count;
+};
+
 class ship_weapon {
 public:
 	int num_primary_banks;					// Number of primary banks (same as model)
@@ -135,7 +191,6 @@ public:
 	int primary_bank_ammo[MAX_SHIP_PRIMARY_BANKS];			// Number of missiles left in primary bank
 	int primary_bank_start_ammo[MAX_SHIP_PRIMARY_BANKS];	// Number of missiles starting in primary bank
 	int primary_bank_capacity[MAX_SHIP_PRIMARY_BANKS];		// Max number of projectiles in bank
-	int primary_next_slot[MAX_SHIP_PRIMARY_BANKS];			// Next slot to fire in the bank
 	int primary_bank_rearm_time[MAX_SHIP_PRIMARY_BANKS];	// timestamp which indicates when bank can get new projectile
 	// end ballistic primary support
 
@@ -149,7 +204,6 @@ public:
 	int secondary_bank_ammo[MAX_SHIP_SECONDARY_BANKS];			// Number of missiles left in secondary bank
 	int secondary_bank_start_ammo[MAX_SHIP_SECONDARY_BANKS];	// Number of missiles starting in secondary bank -- Every time the secondary bank changes, this must change too!
 	int secondary_bank_capacity[MAX_SHIP_SECONDARY_BANKS];		// Max number of missiles in bank
-	int secondary_next_slot[MAX_SHIP_SECONDARY_BANKS];			// Next slot to fire in the bank
 	int secondary_bank_rearm_time[MAX_SHIP_SECONDARY_BANKS];	// timestamp which indicates when bank can get new missile
 
 	int tertiary_bank_ammo;			// Number of shots left tertiary bank
@@ -175,9 +229,8 @@ public:
 	int	burst_counter[MAX_SHIP_PRIMARY_BANKS + MAX_SHIP_SECONDARY_BANKS];
 	int	burst_seed[MAX_SHIP_PRIMARY_BANKS + MAX_SHIP_SECONDARY_BANKS];    // A random seed, recalculated only when the weapon's burst resets
 
-	SCP_vector<int> primary_firepoint_indices[MAX_SHIP_PRIMARY_BANKS];	// A list of firepoint indices which is shuffled for random fire ordering
-	int primary_firepoint_next_to_fire_index[MAX_SHIP_PRIMARY_BANKS];	// For cycle firing modes, keeps track of which firepoint we're on
-																		// For randomized ones, keeps track of where we are in primary_firepoint_indices
+	FirepointState primary_firepoint_state[MAX_SHIP_PRIMARY_BANKS];		// per-bank firing point cycling state for the FiringPattern feature
+	FirepointState secondary_firepoint_state[MAX_SHIP_SECONDARY_BANKS];
 
 	size_t primary_bank_substitution_pattern_index[MAX_SHIP_PRIMARY_BANKS];
 	size_t secondary_bank_substitution_pattern_index[MAX_SHIP_SECONDARY_BANKS];
@@ -1860,6 +1913,28 @@ extern void ship_actually_depart(int shipnum, int method = SHIP_DEPARTED_WARP);
 extern bool in_autoaim_fov(ship *shipp, int bank_to_fire, object *obj);
 extern int ship_stop_fire_primary(object * obj);
 extern int ship_fire_primary(object * objp, int force = 0, bool rollback_shot = false);
+
+// the firing pattern currently in effect for this bank: the ship's dynamic pattern if dynamic linking is active, otherwise the weapon's pattern
+FiringPattern ship_get_firing_pattern(const ship_info *sip, const ship_weapon *swp, const weapon_info *wip, bool is_primary, int bank);
+
+// how many firing points fire per volley (shot_count) and how many projectiles each fires (multishot_count)
+FirepointCounts ship_get_firepoint_counts(const ship_info *sip, const ship_weapon *swp, const weapon_info *wip, FiringPattern pattern, bool is_primary, int bank, int num_points, float multishot_curve_mult = 1.0f);
+
+// the same for a secondary bank, including the dual fire doubling if it applies to this bank
+FirepointCounts ship_get_secondary_firepoint_counts(const ship *shipp, int bank, int num_points);
+
+// limits a secondary volley to the projectiles the ship can afford in ammo and energy, but at least one
+FirepointCounts ship_clamp_secondary_volley(const ship *shipp, int bank, FirepointCounts counts);
+
+// whether this firing point of a secondary bank holds a missile; when the bank has fewer missiles than
+// points, the missiles are in the points that will fire next.  For the RANDOM_* patterns those points
+// are reshuffled after each volley, so the drawn missiles can move to different points.
+bool ship_secondary_point_loaded(const ship *shipp, int bank, int point, int num_points);
+
+// copy src's bank count, weapons and bank state onto dst, keeping at most max_banks banks
+void ship_copy_primary_banks(ship_weapon *dst, const ship_weapon *src, int max_banks);
+void ship_copy_secondary_banks(ship_weapon *dst, const ship_weapon *src, int max_banks);
+
 extern vec3d ship_get_external_model_fp_offset(external_weapon_state *ext, const weapon_info *wip, const polymodel *weapon_model, const w_bank *ship_bank, int slot, bool advance_counter, int sub_shot = 0);
 extern void ship_get_weapon_model_slot_transform(const w_bank *bank, int slot, float reload_slide_back, vec3d *outpnt, matrix *outorient);
 extern int ship_get_external_weapon_model_instance(ship_weapon *swp, int bank, int display_model_num);
