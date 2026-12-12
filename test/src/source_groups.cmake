@@ -34,6 +34,7 @@ add_file_folder("Globalincs"
     globalincs/test_flagset.cpp
     globalincs/test_polymorphic.cpp
     globalincs/test_safe_strings.cpp
+    globalincs/test_utility.cpp
     globalincs/test_version.cpp
 )
 
@@ -55,6 +56,10 @@ add_file_folder("IffDefs"
     iff_defs/test_iff_accessibility.cpp
 )
 
+add_file_folder("Io"
+    io/test_mouse.cpp
+)
+
 add_file_folder("Math"
     math/test_vecmat.cpp
 )
@@ -67,6 +72,10 @@ add_file_folder("missioneditor"
     missioneditor/test_object_bounds.cpp
 )
 
+add_file_folder("missionui"
+    missionui/test_chatbox.cpp
+)
+
 add_file_folder("mod"
     mod/test_mod_table.cpp
 )
@@ -76,7 +85,9 @@ add_file_folder("model"
 )
 
 add_file_folder("network"
+    network/test_multi_lua.cpp
     network/test_multiutil.cpp
+    network/test_psnet2.cpp
 )
 
 add_file_folder("Options"

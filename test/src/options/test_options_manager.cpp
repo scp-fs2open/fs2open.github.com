@@ -549,9 +549,8 @@ class TextureFilterSetting : public OptionsManagerOverride {
 	static void parseDefault(const char* value)
 	{
 		SCP_string text = SCP_string(value) + "\n";
-		reset_parse(text.data());
+		PauseParseGuard guard(text.data(), "TextureFilter default");
 		OptionsManager::instance()->getOptionByKey("Graphics.TextureFilter")->parseDefaultSetting();
-		reset_parse(nullptr);
 	}
 	void SetUp() override { _saved_ingame = Using_in_game_options; }
 	void TearDown() override
