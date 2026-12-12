@@ -368,13 +368,10 @@ void orient_editor::OnOK()
 		}
 	}
 
-	// do post-move cleanup
-	if (change_pos) {
-		for (auto ptr = GET_FIRST(&obj_used_list); ptr != END_OF_LIST(&obj_used_list); ptr = GET_NEXT(ptr)) {
-			if (ptr->flags[Object::Object_Flags::Marked]) {
-				object_moved(ptr);
-			}
-		}
+	// do post-move cleanup. A rotation also moves the docked partners. Start with the current
+	// object, so that it keeps the values of the dialog. See marked_objects_moved().
+	if (change_pos || change_orient || m_point_to || origin_objp) {
+		marked_objects_moved(cur_object_index);
 	}
 
 	theApp.record_window_data(&Object_wnd_data, this);

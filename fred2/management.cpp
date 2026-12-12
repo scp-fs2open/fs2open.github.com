@@ -470,7 +470,7 @@ bool fred_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps)
 
 	gr_reset_clip();
 	g3_start_frame(0);
-	g3_set_view_matrix(&eye_pos, &eye_orient, 0.5f);
+	g3_set_view_matrix(&eye_pos, &eye_orient, EDITOR_DEFAULT_FOV);
 	
 	Fred_main_wnd -> init_tools();
 
@@ -2410,6 +2410,25 @@ void object_moved(object *objp)
 		// move all docked objects docked to me
 		dock_move_docked_objects(objp);
 	}
+}
+
+int marked_objects_moved(int first_objnum)
+{
+	object* first = nullptr;
+	if (first_objnum >= 0 && first_objnum < MAX_OBJECTS && Objects[first_objnum].type != OBJ_NONE &&
+		Objects[first_objnum].flags[Object::Object_Flags::Marked]) {
+		first = &Objects[first_objnum];
+		object_moved(first);
+	}
+
+	int count = (first != nullptr) ? 1 : 0;
+	for (auto* objp : list_range(&obj_used_list)) {
+		if (objp != first && objp->flags[Object::Object_Flags::Marked]) {
+			object_moved(objp);
+			count++;
+		}
+	}
+	return count;
 }
 
 // determine if all the ships in a given wing are all marked or not.

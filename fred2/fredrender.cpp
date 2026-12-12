@@ -79,7 +79,6 @@ static char THIS_FILE[] = __FILE__;
 #define FRED_COLOUR_WHITE			0xffffff
 #define FRED_COLOUR_YELLOW_GREEN	0xc8ff00
 
-const float FRED_DEFAULT_HTL_FOV = 0.485f;
 const float FRED_BRIEFING_HTL_FOV = 0.325f;
 const float FRED_DEAFULT_HTL_DRAW_DIST = 300000.0f;
 
@@ -844,7 +843,8 @@ void fred_disable_htl() {
 }
 
 void fred_enable_htl() {
-	gr_set_proj_matrix((4.0f / 9.0f) * PI * (Briefing_dialog ? Briefing_window_FOV : FRED_DEFAULT_HTL_FOV), gr_screen.aspect*(float) gr_screen.clip_width / (float) gr_screen.clip_height, 1.0f, FRED_DEAFULT_HTL_DRAW_DIST);
+	// g3_set_view_matrix() sets Proj_fov from its zoom, so the projection always uses the field of view of the g3 view
+	gr_set_proj_matrix(Proj_fov, gr_screen.aspect*(float) gr_screen.clip_width / (float) gr_screen.clip_height, 1.0f, FRED_DEAFULT_HTL_DRAW_DIST);
 	gr_set_view_matrix(&Eye_position, &Eye_matrix);
 }
 
@@ -1039,13 +1039,7 @@ void game_do_frame() {
 				objp = GET_NEXT(objp);
 			}
 
-			objp = GET_FIRST(&obj_used_list);
-			while (objp != END_OF_LIST(&obj_used_list)) {
-				if (objp->flags[Object::Object_Flags::Marked])
-					object_moved(objp);
-
-				objp = GET_NEXT(objp);
-			}
+			marked_objects_moved(cur_object_index);
 
 			set_modified();
 		}
@@ -1222,15 +1216,7 @@ void level_controlled() {
 			objp = GET_NEXT(objp);
 		}
 
-		objp = GET_FIRST(&obj_used_list);
-		while (objp != END_OF_LIST(&obj_used_list)) {
-			if (objp->flags[Object::Object_Flags::Marked]) {
-				object_moved(objp);
-				count++;
-			}
-
-			objp = GET_NEXT(objp);
-		}
+		count = marked_objects_moved(cur_object_index);
 
 		if (count) {
 			if (count > 1)
@@ -1712,7 +1698,7 @@ void render_frame() {
 	font::set_font(font::FONT1);
 	light_reset();
 
-	g3_set_view_matrix(&eye_pos, &eye_orient, (Briefing_dialog ? Briefing_window_FOV : FRED_DEFAULT_HTL_FOV));
+	g3_set_view_matrix(&eye_pos, &eye_orient, (Briefing_dialog ? Briefing_window_FOV : EDITOR_DEFAULT_FOV));
 	Viewer_pos = eye_pos;  // for starfield code
 
 	fred_enable_htl();
@@ -1824,7 +1810,7 @@ void render_frame() {
 		gr_set_clip(0, 0, True_rw, True_rh);
 
 	g3_start_frame(0);	 // ** Accounted for
-	g3_set_view_matrix(&eye_pos, &eye_orient, (Briefing_dialog ? Briefing_window_FOV : FRED_DEFAULT_HTL_FOV));
+	g3_set_view_matrix(&eye_pos, &eye_orient, (Briefing_dialog ? Briefing_window_FOV : EDITOR_DEFAULT_FOV));
 }
 
 void render_models(void) {
@@ -2318,15 +2304,7 @@ void verticalize_controlled() {
 			objp = GET_NEXT(objp);
 		}
 
-		objp = GET_FIRST(&obj_used_list);
-		while (objp != END_OF_LIST(&obj_used_list)) {
-			if (objp->flags[Object::Object_Flags::Marked]) {
-				object_moved(objp);
-				count++;
-			}
-
-			objp = GET_NEXT(objp);
-		}
+		count = marked_objects_moved(cur_object_index);
 
 		if (count) {
 			if (count > 1)
