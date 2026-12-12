@@ -689,7 +689,6 @@ void clear_texture_replacements();
 subsys_status *parse_get_subsys_status(p_object *pobjp, const char *subsys_name);
 
 // wookieejedi
-void remove_subsys_status(p_object *pobjp, int index);
 void prune_subsys_status(p_object *pobjp);
 
 // MjnMixael

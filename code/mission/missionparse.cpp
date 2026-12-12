@@ -4341,6 +4341,7 @@ void swap_parse_object(p_object *p_obj, int new_ship_class)
 	ship_info *new_ship_info = &Ship_info[new_ship_class];
 	ship_info *old_ship_info = &Ship_info[p_obj->ship_class];
 	subsys_status *ship_subsystems = parse_get_subsys_status(p_obj, NOX("Pilot"));
+	bool class_changed = (p_obj->ship_class != new_ship_class);
 
 	// Class
 	// First things first. Change the class of the p_object
@@ -4379,7 +4380,8 @@ void swap_parse_object(p_object *p_obj, int new_ship_class)
 	
 	// without a Pilot entry the ship gets the new class's default weapons when it is created
 	if (ship_subsystems == nullptr) {
-		prune_subsys_status(p_obj);
+		if (class_changed)
+			prune_subsys_status(p_obj);
 		return;
 	}
 
@@ -4430,7 +4432,8 @@ void swap_parse_object(p_object *p_obj, int new_ship_class)
 
 	// Subsystems
 	// Any subsystems from the mission file that the new class doesn't have are no longer relevant
-	prune_subsys_status(p_obj);
+	if (class_changed)
+		prune_subsys_status(p_obj);
 }
 
 // Goober5000 - this needs to search the vector instead of using the registry, because it can be used during parsing before the registry is populated
@@ -8981,16 +8984,13 @@ int insert_subsys_status(p_object *pobjp)
 }
 
 // wookieejedi
-void remove_subsys_status(p_object *pobjp, int index)
+static void remove_subsys_status(p_object *pobjp, int index)
 {
 	Assertion((index >= pobjp->subsys_index) && (index < pobjp->subsys_index + pobjp->subsys_count),
 		"Subsystem index %d does not belong to parse object %s!", index, pobjp->name);
 
 	// shift the elements downward, which keeps each parse object's subsystems contiguous
-	for (int i = index; i < Subsys_index - 1; i++)
-	{
-		memcpy(&Subsys_status[i], &Subsys_status[i+1], sizeof(subsys_status));
-	}
+	memmove(&Subsys_status[index], &Subsys_status[index + 1], sizeof(subsys_status) * (Subsys_index - 1 - index));
 
 	Subsys_index--;
 
@@ -9005,6 +9005,16 @@ void remove_subsys_status(p_object *pobjp, int index)
 		if (pobj.subsys_index > index)
 			pobj.subsys_index--;
 	}
+}
+
+// the mission file can fill more banks than the same-named turret has on the new class
+static void trim_subsys_banks(int *banks, const int *tabled_banks, int max_banks)
+{
+	if (banks[0] == SUBSYS_STATUS_NO_CHANGE)
+		return;
+
+	auto num_tabled = std::count_if(tabled_banks, tabled_banks + max_banks, [](int weapon) { return weapon >= 0; });
+	std::fill(banks + num_tabled, banks + max_banks, -1);
 }
 
 // wookieejedi - When a parse object's ship class is changed, such as by the loadout screen, any subsystems
@@ -9031,6 +9041,8 @@ void prune_subsys_status(p_object *pobjp)
 		{
 			if (!subsystem_stricmp(sip->subsystems[j].subobj_name, Subsys_status[index].name))
 			{
+				trim_subsys_banks(Subsys_status[index].primary_banks, sip->subsystems[j].primary_banks, MAX_SHIP_PRIMARY_BANKS);
+				trim_subsys_banks(Subsys_status[index].secondary_banks, sip->subsystems[j].secondary_banks, MAX_SHIP_SECONDARY_BANKS);
 				found = true;
 				break;
 			}
