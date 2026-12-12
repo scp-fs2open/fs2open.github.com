@@ -931,7 +931,10 @@ void copy_to_eoln(char *outstr, const char *more_terminators, const char *instr,
 	int	count = 0;
 	char	ch;
 	char	terminators[128];
+	const char *instr_start = instr;
+	char *outstr_start = outstr;
 
+	Assertion(max > 0, "copy_to_eoln requires room for at least the terminator");
 	Assert((more_terminators == NULL) || (strlen(more_terminators) < 125));
 
 	terminators[0] = EOLN;
@@ -939,15 +942,19 @@ void copy_to_eoln(char *outstr, const char *more_terminators, const char *instr,
 	if (more_terminators != NULL)
 		strcat_s(terminators, more_terminators);
 
-	while (((ch = *instr++) != 0) && (strchr(terminators, ch) == NULL)  && (count < max)) {
+	while (((ch = *instr++) != 0) && (strchr(terminators, ch) == nullptr)  && (count < max - 1)) {
 		*outstr++ = ch;
 		count++;
 	}
 
-	if (count >= max)
-		error_display(0, "Token too long: [%s].  Length = " SIZE_T_ARG ".  Max is %i.\n", next_tokens(), strlen(next_tokens()), max);
-
 	*outstr = 0;
+
+	// the loop stopped at the limit only if ch is a character that wasn't copied
+	if (count >= max - 1 && ch != 0 && strchr(terminators, ch) == nullptr)
+	{
+		error_display(0, "Token too long: [%s].  Length = " SIZE_T_ARG ".  Max is %i.\n", next_tokens(), strlen(next_tokens()), max - 1);
+		outstr_start[unicode::truncation_length(instr_start, count)] = 0;
+	}
 }
 
 //	Ditto for SCP_string.
@@ -1303,10 +1310,20 @@ int get_string(char *str, int max)
 	auto len = strcspn(Mp + 1, "\"");
 
 	if (max >= 0 && len >= (size_t)max)
+	{
 		error_display(0, "String too long.  Length = " SIZE_T_ARG ".  Max is %i.\n", len, max);
 
-	strncpy(str, Mp + 1, len);
-	str[len] = 0;
+		if (max > 0)
+		{
+			SCP_string quoted(Mp + 1, len);
+			SCP_truncate_copy(str, quoted, static_cast<size_t>(max - 1));
+		}
+	}
+	else
+	{
+		strncpy(str, Mp + 1, len);
+		str[len] = 0;
+	}
 
 	Mp += len + 2;
 	return (int)len;
@@ -1412,7 +1429,7 @@ void stuff_string(char *outstr, int type, int len, const char *terminators)
 		if ( strlen(read_str) > (uint)final_len )
 			error_display(0, "Token too long: [%s].  Length = " SIZE_T_ARG ".  Max is %i.\n", read_str, strlen(read_str), final_len);
 
-		strncpy(outstr, read_str, final_len);
+		SCP_truncate_copy(outstr, read_str, final_len);
 	}
 
 	diag_printf("Stuffed string = [%.30s]\n", outstr);
@@ -3329,11 +3346,8 @@ size_t stuff_string_list(char slp[][NAME_LENGTH], size_t max_strings)
 
 	for (size_t i = 0; i < list.size(); ++i)
 	{
-		if (list[i].size() >= NAME_LENGTH)
-		{
-			Warning(LOCATION, "'%s' is too long and will be truncated.  Max length is %d.", list[i].c_str(), NAME_LENGTH - 1);
-			list[i].resize(NAME_LENGTH - 1);
-		}
+		if (SCP_truncate(list[i], NAME_LENGTH - 1))
+			Warning(LOCATION, "String exceeds the maximum length of %d.  It has been truncated to '%s'.", NAME_LENGTH - 1, list[i].c_str());
 
 		strcpy_s(slp[i], list[i].c_str());
 	}
@@ -4677,24 +4691,6 @@ void consolidate_double_characters(SCP_string &str, char ch)
 
 	if (src != dest)
 		str.resize(dest - str.begin());
-}
-
-char *three_dot_truncate(char *buffer, const char *source, size_t buffer_size)
-{
-	Assertion(buffer && source, "Arguments must not be null!");
-
-	// this would be silly
-	if (buffer_size < 6)
-	{
-		*buffer = '\0';
-		return buffer;
-	}
-
-	strncpy(buffer, source, buffer_size);
-	if (buffer[buffer_size - 1] != '\0')
-		strcpy(&buffer[buffer_size - 6], "[...]");
-
-	return buffer;
 }
 
 // Goober5000
