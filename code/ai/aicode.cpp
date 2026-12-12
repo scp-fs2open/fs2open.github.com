@@ -811,13 +811,13 @@ void parse_ai_class()
 	
 	if (optional_string("$Primary select delay:")) {
 		for (auto& entry : aicp->primary_select_delay)  {
-			entry = ::util::ParsedRandomFloatRange::parseRandomRange(0.001f);
+			entry = ::util::ParsedRandomFloatRange::parseRandomRange();
 		}
 	}
 
 	if (optional_string("$Primary select delay on target change:")) {
 		for (auto& entry : aicp->primary_select_delay_on_change) {
-			entry = ::util::ParsedRandomFloatRange::parseRandomRange(0.001f);
+			entry = ::util::ParsedRandomFloatRange::parseRandomRange();
 		}
 	}
 
@@ -6069,7 +6069,6 @@ SCP_unordered_map<int, float> ai_get_primary_weapon_values(object *objp, ship *s
 	for (int i = 0; i < swp->num_primary_banks; i++) {
 		int wip_i = swp->primary_bank_weapons[i];
 		if (wip_i < 0) {
-			weapon_values.emplace(i, 0.0f);
 			continue;
 		}
 		wip = &Weapon_info[wip_i];
@@ -6101,7 +6100,7 @@ SCP_unordered_map<int, float> ai_get_primary_weapon_values(object *objp, ship *s
 		if (sinfop->flags[Ship::Info_Flags::Dyn_primary_linking]) {
 			shot_count = wip->cycle_multishot;
 			point_count = std::min(num_slots, swp->primary_bank_slot_count[i] );
-		} else if (wip->b_info.beam_shots) {
+		} else if (is_beam && wip->b_info.beam_shots) {
 			shot_count = wip->shots;
 			point_count = std::min(wip->b_info.beam_shots, num_slots);
 		} else if (firing_pattern != FiringPattern::STANDARD) {
@@ -6112,142 +6111,146 @@ SCP_unordered_map<int, float> ai_get_primary_weapon_values(object *objp, ship *s
 			point_count = num_slots;
 		}
 
+		float effective_dps;
+		float oneshot_value = 0.0f;
+		ai_info *aip = &Ai_info[shipp->ai_index];
+
 		bool no_energy = shipp->weapon_energy < point_count * shot_count * wip->energy_consumed * flFrametime;
 		if (no_energy || (wip->wi_flags[Weapon::Info_Flags::Ballistic] && shipp->weapons.primary_bank_ammo[i] <= 0)) {
-			weapon_values.emplace(i, 0.0f);
-			continue;
-		}
-
-		if (target_shipp != nullptr) {
-			if (relevant_shields_left < 0.0f) {
-				vec3d ship_local_pos = objp->pos;
-				vm_vec_sub2(&ship_local_pos, &other_objp->pos);
-				vm_vec_rotate(&ship_local_pos, &ship_local_pos, &other_objp->orient);
-				int relevant_quadrant = get_quadrant(&ship_local_pos, other_objp);
-				if (relevant_quadrant >= 0 && relevant_quadrant < sz2i(other_objp->shield_quadrant.size())) {
-					relevant_shields_left = shield_get_quad(other_objp, relevant_quadrant) - ship_shield_hitpoint_threshold(other_objp, false);
-				}
-			}
-			relevant_ship_type_idx = Ship_info[target_shipp->ship_info_index].class_type;
-			relevant_ship_class_idx = target_shipp->ship_info_index;
-			if (relevant_shields_left > 0.0f && !wip->wi_flags[Weapon::Info_Flags::Pierce_shields]) {
-				damage_scale = weapon_get_damage_scale(wip, nullptr, other_objp);
-				dph *= damage_scale;
-				relevant_armor_type_idx = target_shipp->shield_armor_type_idx;
-				if (relevant_armor_type_idx >= 0) {
-					dph = Armor_types[relevant_armor_type_idx].GetDamage(dph, wip->damage_type_idx, 1.0, is_beam);
-				}
-				if (!is_beam || Beams_use_damage_factors) {
-					dph *= wip->shield_factor;
-				}
-			} else if (target_subsys != nullptr) {
-				if (!is_beam || Beams_use_damage_factors) {
-					if (target_subsys->flags[Ship::Subsystem_Flags::Damage_as_hull]) {
-						dph *= wip->armor_factor;
-					} else {
-						dph *= wip->subsystem_factor;
+			effective_dps = 0.f;
+		} else {
+			if (target_shipp != nullptr) {
+				if (relevant_shields_left < 0.0f) {
+					vec3d ship_local_pos = objp->pos;
+					vm_vec_sub2(&ship_local_pos, &other_objp->pos);
+					vm_vec_rotate(&ship_local_pos, &ship_local_pos, &other_objp->orient);
+					int relevant_quadrant = get_quadrant(&ship_local_pos, other_objp);
+					if (relevant_quadrant >= 0 && relevant_quadrant < sz2i(other_objp->shield_quadrant.size())) {
+						relevant_shields_left = shield_get_quad(other_objp, relevant_quadrant) - ship_shield_hitpoint_threshold(other_objp, false);
 					}
 				}
-				relevant_armor_type_idx = target_subsys->armor_type_idx;
-				if (relevant_armor_type_idx >= 0) {
-					dph = Armor_types[relevant_armor_type_idx].GetDamage(dph, wip->damage_type_idx, 1.0, is_beam);
-				}
-			} else {
-				if (damage_scale == -1.0f) {
+				relevant_ship_type_idx = Ship_info[target_shipp->ship_info_index].class_type;
+				relevant_ship_class_idx = target_shipp->ship_info_index;
+				if (relevant_shields_left > 0.0f && !wip->wi_flags[Weapon::Info_Flags::Pierce_shields]) {
 					damage_scale = weapon_get_damage_scale(wip, nullptr, other_objp);
-				}
-				dph *= damage_scale;
-				relevant_armor_type_idx = target_shipp->armor_type_idx;
-				if (relevant_armor_type_idx >= 0) {
-					dph = Armor_types[relevant_armor_type_idx].GetDamage(dph, wip->damage_type_idx, 1.0, is_beam);
-				}
-				if (!is_beam || Beams_use_damage_factors) {
-					if (wip->wi_flags[Weapon::Info_Flags::Puncture]) {
-							dph /= 4;
+					dph *= damage_scale;
+					relevant_armor_type_idx = target_shipp->shield_armor_type_idx;
+					if (relevant_armor_type_idx >= 0) {
+						dph = Armor_types[relevant_armor_type_idx].GetDamage(dph, wip->damage_type_idx, 1.0, is_beam);
+					}
+					if (!is_beam || Beams_use_damage_factors) {
+						dph *= wip->shield_factor;
+					}
+				} else if (target_subsys != nullptr) {
+					if (!is_beam || Beams_use_damage_factors) {
+						if (target_subsys->flags[Ship::Subsystem_Flags::Damage_as_hull]) {
+							dph *= wip->armor_factor;
+						} else {
+							dph *= wip->subsystem_factor;
 						}
-						dph *= wip->armor_factor;
-				}
-			}
-			if (has_shockwave) {
-				shockwave_damage = sci->damage;
-				if (Weapon_shockwaves_respect_huge || sci->speed <= 0.0f) {
+					}
+					relevant_armor_type_idx = target_subsys->armor_type_idx;
+					if (relevant_armor_type_idx >= 0) {
+						dph = Armor_types[relevant_armor_type_idx].GetDamage(dph, wip->damage_type_idx, 1.0, is_beam);
+					}
+				} else {
 					if (damage_scale == -1.0f) {
 						damage_scale = weapon_get_damage_scale(wip, nullptr, other_objp);
 					}
-					shockwave_damage *= damage_scale;
+					dph *= damage_scale;
+					relevant_armor_type_idx = target_shipp->armor_type_idx;
+					if (relevant_armor_type_idx >= 0) {
+						dph = Armor_types[relevant_armor_type_idx].GetDamage(dph, wip->damage_type_idx, 1.0, is_beam);
+					}
+					if (!is_beam || Beams_use_damage_factors) {
+						if (wip->wi_flags[Weapon::Info_Flags::Puncture]) {
+								dph /= 4;
+							}
+							dph *= wip->armor_factor;
+					}
 				}
+				if (has_shockwave) {
+					shockwave_damage = sci->damage;
+					if (Weapon_shockwaves_respect_huge || sci->speed <= 0.0f) {
+						if (damage_scale == -1.0f) {
+							damage_scale = weapon_get_damage_scale(wip, nullptr, other_objp);
+						}
+						shockwave_damage *= damage_scale;
+					}
+					if (relevant_armor_type_idx >= 0) {
+						shockwave_damage = Armor_types[relevant_armor_type_idx].GetDamage(shockwave_damage, sci->damage_type_idx, 1.0, is_beam);
+					}
+				}
+			} else if ( other_objp->type == OBJ_WEAPON ) {
+				weapon *target_weapon = &Weapons[other_objp->instance];
+				relevant_armor_type_idx = Weapon_info[target_weapon->weapon_info_index].armor_type_idx;
+				relevant_weapon_class_idx = target_weapon->weapon_info_index;
 				if (relevant_armor_type_idx >= 0) {
-					shockwave_damage = Armor_types[relevant_armor_type_idx].GetDamage(shockwave_damage, sci->damage_type_idx, 1.0, is_beam);
+					dph = Armor_types[relevant_armor_type_idx].GetDamage(dph, wip->damage_type_idx, 1.0, is_beam);
 				}
-			}
-		} else if ( other_objp->type == OBJ_WEAPON ) {
-			weapon *target_weapon = &Weapons[other_objp->instance];
-			relevant_armor_type_idx = Weapon_info[target_weapon->weapon_info_index].armor_type_idx;
-			relevant_weapon_class_idx = target_weapon->weapon_info_index;
-			if (relevant_armor_type_idx >= 0) {
-				dph = Armor_types[relevant_armor_type_idx].GetDamage(dph, wip->damage_type_idx, 1.0, is_beam);
-			}
-			if (has_shockwave) {
-				if (relevant_armor_type_idx >= 0) {
-					shockwave_damage = Armor_types[relevant_armor_type_idx].GetDamage(sci->damage, sci->damage_type_idx, 1.0, is_beam);
+				if (has_shockwave) {
+					if (relevant_armor_type_idx >= 0) {
+						shockwave_damage = Armor_types[relevant_armor_type_idx].GetDamage(sci->damage, sci->damage_type_idx, 1.0, is_beam);
+					}
+					if (sci->speed <= 0.0f) {
+						shockwave_damage *= weapon_get_damage_scale(wip, nullptr, other_objp);
+					}
 				}
-				if (sci->speed <= 0.0f) {
+			} else {
+				if (has_shockwave && sci->speed <= 0.0f) {
 					shockwave_damage *= weapon_get_damage_scale(wip, nullptr, other_objp);
 				}
 			}
-		} else {
-			if (has_shockwave && sci->speed <= 0.0f) {
-				shockwave_damage *= weapon_get_damage_scale(wip, nullptr, other_objp);
+
+			dph += shockwave_damage;
+
+			if (dph <= 0.0f && !wip->wi_flags[Weapon::Info_Flags::Energy_suck] && !wip->wi_flags[Weapon::Info_Flags::Electronics] && !wip->wi_flags[Weapon::Info_Flags::Emp]) {
+				weapon_values.emplace(i, -1.f);
+				continue;
 			}
-		}
 
-		dph += shockwave_damage;
+			float relevant_hits_left;
+			if (relevant_shields_left > 0.0f && !wip->wi_flags[Weapon::Info_Flags::Pierce_shields]) {
+				relevant_hits_left = relevant_shields_left;
+			} else if (target_subsys) {
+				relevant_hits_left = target_subsys->current_hits;
+			} else {
+				relevant_hits_left = other_objp->hull_strength;
+			}
+			float burst_shots_actual = i2fl(wip->burst_shots + 1);
+			float burst_shots_float = i2fl(wip->burst_shots);
+			float effective_burst_shots;
+			if (wip->energy_consumed > 0.f || wip->wi_flags[Weapon::Info_Flags::Ballistic]) {
+				effective_burst_shots = std::min({
+					burst_shots_actual,
+					shipp->weapon_energy / (wip->energy_consumed * burst_shots_actual),
+					wip->wi_flags[Weapon::Info_Flags::Ballistic] ? swp->primary_bank_ammo[i] : burst_shots_actual,
+				});
+			} else {
+				effective_burst_shots = burst_shots_actual;
+			}
+			if (dph * effective_burst_shots >= relevant_hits_left) {
+				oneshot_value = dph * aip->primary_selection_oneshot_modifier;
+			}
 
-		ai_info *aip = &Ai_info[shipp->ai_index];
-		float effective_dps;
+			float fire_rate;
+			if (wip->burst_shots > 1 && wip->burst_flags[Weapon::Burst_Flags::Random_length]) {
+				float average_burst_shots = burst_shots_float / 2.f;
+				fire_rate = ((average_burst_shots + 1.f) / (wip->fire_wait + (wip->burst_delay * average_burst_shots)));
+			}
+			else if (wip->burst_shots > 1) {
+				fire_rate = (burst_shots_float + 1.f) / (wip->fire_wait + (wip->burst_delay * burst_shots_float));
+			}
+			else {
+				fire_rate = 1.f / wip->fire_wait;
+			}
+			// if fire can't be sustained indefinitely given energy consumption, take the average between max fire rate and fire rate when we're drained and have to wait for each shot
+			if (fire_rate * wip->energy_consumed > (shipp->max_weapon_regen_per_second * sinfop->max_weapon_reserve)) {
+				fire_rate = (fire_rate + ((shipp->max_weapon_regen_per_second * sinfop->max_weapon_reserve) / wip->energy_consumed)) / 2.0f;
+			}
 
-		float oneshot_value = 0.0f;
-		float relevant_hits_left;
-		if (relevant_shields_left > 0.0f && !wip->wi_flags[Weapon::Info_Flags::Pierce_shields]) {
-			relevant_hits_left = relevant_shields_left;
-		} else if (target_subsys) {
-			relevant_hits_left = target_subsys->current_hits;
-		} else {
-			relevant_hits_left = other_objp->hull_strength;
+			effective_dps = (dph * i2fl(shot_count) * i2fl(point_count)) * fire_rate;
 		}
-		float burst_shots_actual = i2fl(wip->burst_shots + 1);
-		float burst_shots_float = i2fl(wip->burst_shots);
-		float effective_burst_shots;
-		if (wip->energy_consumed > 0.f || wip->wi_flags[Weapon::Info_Flags::Ballistic]) {
-			effective_burst_shots = std::min({
-				burst_shots_actual,
-				shipp->weapon_energy / (wip->energy_consumed * burst_shots_actual),
-				wip->wi_flags[Weapon::Info_Flags::Ballistic] ? swp->primary_bank_ammo[i] : burst_shots_actual,
-			});
-		} else {
-			effective_burst_shots = burst_shots_actual;
-		}
-		if (dph * effective_burst_shots >= relevant_hits_left) {
-			oneshot_value = dph * aip->primary_selection_oneshot_modifier;
-		}
-
-		float fire_rate;
-		if (wip->burst_shots > 1 && wip->burst_flags[Weapon::Burst_Flags::Random_length]) {
-			float average_burst_shots = burst_shots_float / 2.f;
-			fire_rate = ((average_burst_shots + 1.f) / (wip->fire_wait + (wip->burst_delay * average_burst_shots)));
-		}
-		else if (wip->burst_shots > 1) {
-			fire_rate = (burst_shots_float + 1.f) / (wip->fire_wait + (wip->burst_delay * burst_shots_float));
-		}
-		else {
-			fire_rate = 1.f / wip->fire_wait;
-		}
-		// if fire can't be sustained indefinitely given energy consumption, take the average between max fire rate and fire rate when we're drained and have to wait for each shot
-		if (fire_rate * wip->energy_consumed > (shipp->max_weapon_regen_per_second * sinfop->max_weapon_reserve)) {
-			fire_rate = (fire_rate + ((shipp->max_weapon_regen_per_second * sinfop->max_weapon_reserve) / wip->energy_consumed)) / 2.0f;
-		}
-		
-		effective_dps = (dph * i2fl(shot_count) * i2fl(point_count)) * fire_rate;
 		
 		float weapon_value = std::max(effective_dps, oneshot_value) * aip->primary_selection_random_factor.next();
 
@@ -6331,7 +6334,10 @@ void set_primary_weapon_linkage(object *objp)
 	sip = &Ship_info[shipp->ship_info_index];
 	aip	= &Ai_info[shipp->ai_index];
 	swp = &shipp->weapons;
-	object *target_objp = &Objects[aip->target_objnum];
+	object *target_objp = nullptr;
+	if (aip->target_objnum >= 0) {
+		target_objp = &Objects[aip->target_objnum];
+	}
 	ship *target_shipp = nullptr;
 	if (target_objp != nullptr && target_objp->type == OBJ_SHIP) {
 		target_shipp = &Ships[target_objp->instance];
@@ -6342,6 +6348,29 @@ void set_primary_weapon_linkage(object *objp)
 	//bail if it's been included in a good-primary-time
 	if (shipp->flags[Ship::Ship_Flags::Force_primary_unlinking]) {
 		return;
+	}
+
+	if (Ai_info[shipp->ai_index].ai_profile_flags[AI::Profile_Flags::Configurable_primary_weapon_selection]) {
+		float relevant_shields_left = -1.0f;
+		if (target_shipp != nullptr) {
+			vec3d ship_local_pos = objp->pos;
+			vm_vec_sub2(&ship_local_pos, &target_objp->pos);
+			vm_vec_rotate(&ship_local_pos, &ship_local_pos, &target_objp->orient);
+			int relevant_quadrant = get_quadrant(&ship_local_pos, target_objp);
+			if (relevant_quadrant >= 0 && relevant_quadrant < sz2i(target_objp->shield_quadrant.size())) {
+				relevant_shields_left = std::max(shield_get_quad(target_objp, relevant_quadrant) - ship_shield_hitpoint_threshold(target_objp, false), 0.0f);
+			}
+		}
+		SCP_unordered_map<int, float> weapon_values = ai_get_primary_weapon_values(objp, shipp, sip, swp, target_objp, target_shipp, relevant_shields_left);
+		// if any of the weapons we'd be linking with are totally illegitimate against this target, bail
+		for (auto pair : weapon_values) {
+			if (pair.first != swp->current_primary_bank
+				&& pair.second < 0.0f
+				&& swp->primary_bank_weapons[pair.first] >= 0
+				&& !Weapon_info[swp->primary_bank_weapons[pair.first]].wi_flags[Weapon::Info_Flags::Nolink]) {
+				return;
+			}
+		}
 	}
 
 	// AL: ensure target is a ship!
@@ -6384,26 +6413,6 @@ void set_primary_weapon_linkage(object *objp)
 			int r = static_rand((Missiontime >> 17) ^ OBJ_INDEX(objp));
 			if ( (r&3) != 0)
 				return;
-		}
-	}
-
-	if (Ai_info[shipp->ai_index].ai_profile_flags[AI::Profile_Flags::Configurable_primary_weapon_selection]) {
-		float relevant_shields_left = -1.0f;
-		if (target_shipp != nullptr) {
-			vec3d ship_local_pos = objp->pos;
-			vm_vec_sub2(&ship_local_pos, &target_objp->pos);
-			vm_vec_rotate(&ship_local_pos, &ship_local_pos, &target_objp->orient);
-			int relevant_quadrant = get_quadrant(&ship_local_pos, target_objp);
-			if (relevant_quadrant >= 0 && relevant_quadrant < sz2i(target_objp->shield_quadrant.size())) {
-				relevant_shields_left = std::max(shield_get_quad(target_objp, relevant_quadrant) - ship_shield_hitpoint_threshold(target_objp, false), 0.0f);
-			}
-		}
-		SCP_unordered_map<int, float> weapon_values = ai_get_primary_weapon_values(objp, shipp, sip, swp, target_objp, target_shipp, relevant_shields_left);
-		// if any of the weapons we'd be linking with are totally illegitimate against this target, bail
-		for (auto pair : weapon_values) {
-			if (pair.first != swp->current_primary_bank && pair.second <= 0.0f && !Weapon_info[swp->primary_bank_weapons[0]].wi_flags[Weapon::Info_Flags::Nolink]) {
-				return;
-			}
 		}
 	}
 
@@ -6669,7 +6678,7 @@ int ai_fire_primary_weapon(object *objp)
 		}
 		ai_select_primary_weapon_configurable(objp, enemy_objp, flags, relevant_shields_left);
 		ship_primary_changed(shipp);	// AL: maybe send multiplayer information when AI ship changes primaries
-		aip->primary_select_timestamp = timestamp(fl2i(aip->primary_select_delay.next() * i2fl(MILLISECONDS_PER_SECOND)));	//	Maybe change primary weapon in a while (five seconds by default).
+		aip->primary_select_timestamp = timestamp(std::max(fl2i(aip->primary_select_delay.next() * i2fl(MILLISECONDS_PER_SECOND)), 0));	//	Maybe change primary weapon in a while (five seconds by default).
 	}
 
 	// if the ship has no primary weapon selected, whether because it has no primary banks or because no bank contains a weapon, then there is nothing to fire
@@ -9974,7 +9983,7 @@ void ai_chase()
 				tswp = &temp_shipp->weapons;
 				// if this is a ballistic weapon has_valid_ballistic_trajectory will stop us from firing if we dont have a trajectory
 				// will allow in all other cases
-				if ( tswp->num_primary_banks > 0 && has_valid_ballistic_trajectory) {
+				if ( tswp->num_primary_banks > 0 && tswp->current_primary_bank >= 0 && has_valid_ballistic_trajectory) {
 					float	scale;
 					Assert(tswp->current_primary_bank < tswp->num_primary_banks);
 					weapon_info	*pwip = &Weapon_info[tswp->primary_bank_weapons[tswp->current_primary_bank]];
@@ -16180,11 +16189,7 @@ void init_ai_object(int objnum)
 	}
 
 	//Init stuff from AI class and AI profiles
-	init_aip_from_class_and_profile(aip, &Ai_classes[Ship_info[ship_type].ai_class], The_mission.ai_profile);
-
-	aip->primary_selection_random_factor.seed(hash_fnv1a(objp->signature ^ PrimarySelectionSeedType::FACTOR));
-	aip->primary_select_delay.seed(hash_fnv1a(objp->signature ^ PrimarySelectionSeedType::DELAY));
-	aip->primary_select_delay_on_change.seed(hash_fnv1a(objp->signature ^ PrimarySelectionSeedType::DELAY_ON_CHANGE));
+	init_aip_from_class_and_profile(aip, &Ai_classes[Ship_info[ship_type].ai_class], The_mission.ai_profile, objp->signature);
 
 	aip->wp_list_index = -1;
 	aip->wp_index = INVALID_WAYPOINT_POSITION;
@@ -16287,7 +16292,7 @@ void init_ai_system()
 //Unset per-difficulty-level values are marked with FLT_MIN or INT_MIN
 //Which flags are set is handled by using two flag ints: one with the flag values (TRUE/FALSE), one that
 //just says which flags are set.
-void init_aip_from_class_and_profile(ai_info *aip, ai_class *aicp, ai_profile_t *profile)
+void init_aip_from_class_and_profile(ai_info *aip, ai_class *aicp, ai_profile_t *profile, int obj_sig)
 {
 	// since we use it so much in this function, sanity check the value for Game_skill_level
 	if (Game_skill_level < 0 || Game_skill_level >= NUM_SKILL_LEVELS) {
@@ -16366,6 +16371,10 @@ void init_aip_from_class_and_profile(ai_info *aip, ai_class *aicp, ai_profile_t 
 
 	//Combine AI profile and AI class flags
     aip->ai_profile_flags = profile->flags | (aicp->ai_profile_flags & aicp->ai_profile_flags_set);
+
+	aip->primary_selection_random_factor.seed(hash_fnv1a(obj_sig ^ PrimarySelectionSeedType::FACTOR));
+	aip->primary_select_delay.seed(hash_fnv1a(obj_sig ^ PrimarySelectionSeedType::DELAY));
+	aip->primary_select_delay_on_change.seed(hash_fnv1a(obj_sig ^ PrimarySelectionSeedType::DELAY_ON_CHANGE));
 }
 
 void ai_do_default_behavior(object *obj)
