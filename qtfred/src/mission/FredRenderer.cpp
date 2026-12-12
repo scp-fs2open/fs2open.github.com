@@ -5,6 +5,8 @@
 
 #include <QTimer>
 
+#include <cmath>
+
 #include <globalincs/alphacolors.h>
 #include <mission/missiongrid.h>
 #include <globalincs/systemvars.h>
@@ -1000,6 +1002,16 @@ void FredRenderer::render_models(int cur_object_index) {
 	bool f = false;
 	enable_htl();
 
+	// Mirrors obj_render_queue_all()'s bind right before scene.render_all(). The model shaders
+	// read rtShadowSampleCount, the RTAO params and the per-cascade smoothness out of this block,
+	// but that bind lives in obj_render_queue_all() and we render through obj_render_all(), so
+	// nothing here binds it for the model pass. Without it the pass runs on the zero-filled
+	// fallback UBO -- a sample count of 0, which collapses traceShadowRayCone() to a single hard
+	// ray and makes shadows ignore the sun's angular size entirely.
+	if (Shadow_quality != ShadowQuality::Disabled) {
+		shadow_cascade_params_bind(Num_cockpit_shadow_cascades, Num_shadow_cascades);
+	}
+
 	auto render_function = [&](object* objp) {
 		this->render_one_model_htl(objp, cur_object_index);
 	};
@@ -1016,13 +1028,16 @@ void FredRenderer::render_frame(int cur_object_index,
 	qreal scale)
 {
 
-	// Make sure our OpenGL context is used for rendering
+	// Make sure our render target is the one being drawn into
 	gr_use_viewport(_targetView);
 	_devicePixelRatio = static_cast<float>(scale);
-	uint32_t width = _targetView->getSize().first * scale;
-	uint32_t height = _targetView->getSize().second * scale;
+
+	// The size in device pixels. The Vulkan swap chain uses the same value where the surface lets the client
+	// select the size (Wayland), so gr_screen and the swap chain agree. See os::Viewport::getPixelSize().
+	const auto pixelSize = _targetView->getPixelSize();
+
 	// Resize the rendering window in case the previous size was different
-	gr_screen_resize(width, height);
+	gr_screen_resize(static_cast<int>(pixelSize.first), static_cast<int>(pixelSize.second));
 
 	char buf[256];
 	int x, y, w, h, inst;
@@ -1051,6 +1066,10 @@ void FredRenderer::render_frame(int cur_object_index,
 	std::optional<ScenePostProcessing> postProcessing;
 	if (view().Graphics.enablePostProcessing) {
 		postProcessing.emplace();
+	} else {
+		// gr_scene_texture_begin() builds the ray-tracing data of the frame. Without it, raytraced shadows on
+		// Vulkan would go missing or use old positions.
+		gr_prepare_frame_ray_tracing();
 	}
 
 	// Force max star detail so the editor always shows the full Num_stars count
