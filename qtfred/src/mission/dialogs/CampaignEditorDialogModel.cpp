@@ -9,6 +9,7 @@
 #include "sound/audiostr.h"
 #include "cutscene/cutscenes.h"
 #include "menuui/mainhallmenu.h"
+#include "utils/string_utils.h"
 
 extern int Skip_packfile_search; // from cfilesystem.cpp
 
@@ -113,7 +114,7 @@ void CampaignEditorDialogModel::initializeData(const char* filename)
 			dest_mission.filename = source_mission.name;
 			dest_mission.level = source_mission.level;
 			dest_mission.position = source_mission.pos;
-			dest_mission.briefing_cutscene = source_mission.briefing_cutscene;
+			dest_mission.briefing_cutscene = coalesce(source_mission.briefing_cutscene.get(), "");
 			dest_mission.main_hall = source_mission.main_hall;
 			dest_mission.substitute_main_hall = source_mission.substitute_main_hall;
 			dest_mission.debrief_persona_index = source_mission.debrief_persona_index;
@@ -221,12 +222,9 @@ void CampaignEditorDialogModel::parseBranchesFromFormula(CampaignMissionData& mi
 			// set of metadata from the file to all of them.
 			for (auto& branch : mission.branches) {
 				if (branch.is_loop) {
-					branch.loop_description =
-						source_cmission->mission_branch_desc ? source_cmission->mission_branch_desc : "";
-					branch.loop_briefing_anim =
-						source_cmission->mission_branch_brief_anim ? source_cmission->mission_branch_brief_anim : "";
-					branch.loop_briefing_sound =
-						source_cmission->mission_branch_brief_sound ? source_cmission->mission_branch_brief_sound : "";
+					branch.loop_description = coalesce(source_cmission->mission_branch_desc.get(), "");
+					branch.loop_briefing_anim = coalesce(source_cmission->mission_branch_brief_anim.get(), "");
+					branch.loop_briefing_sound = coalesce(source_cmission->mission_branch_brief_sound.get(), "");
 				}
 			}
 		}
@@ -327,7 +325,7 @@ void CampaignEditorDialogModel::commitWorkingCopyToGlobal()
 		if (cutscene == "<None>") {
 			cutscene = "";
 		}
-		strcpy_s(dest_mission.briefing_cutscene, cutscene.c_str());
+		dest_mission.briefing_cutscene = util::unique_copy(cutscene.c_str(), true);
 
 		if (m_save_format == CampaignFormat::Retail) {
 			// It's unlikely that we could have any other value in this case but 1 or 0 but let's be explicit.
@@ -688,8 +686,7 @@ const SCP_string& CampaignEditorDialogModel::getCampaignDescription() const
 
 void CampaignEditorDialogModel::setCampaignDescription(const SCP_string& descr)
 {
-	SCP_string truncated_descr = descr.substr(0, MISSION_DESC_LENGTH - 1);
-	modify(m_campaign_descr, truncated_descr);
+	modify(m_campaign_descr, descr);
 }
 
 int CampaignEditorDialogModel::getCampaignType() const
@@ -1137,7 +1134,7 @@ void CampaignEditorDialogModel::setCurrentBranchLoopDescription(const SCP_string
 		return;
 	}
 
-	modify(branch.loop_description, descr.substr(0, MISSION_DESC_LENGTH - 1));
+	modify(branch.loop_description, descr);
 }
 
 SCP_string CampaignEditorDialogModel::getCurrentBranchLoopAnim() const

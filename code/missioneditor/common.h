@@ -28,7 +28,7 @@ extern char Voice_abbrev_debriefing[NAME_LENGTH];
 extern char Voice_abbrev_message[NAME_LENGTH];
 extern char Voice_abbrev_mission[NAME_LENGTH];
 extern bool Voice_no_replace_filenames;
-extern char Voice_script_entry_format[NOTES_LENGTH];
+extern SCP_string Voice_script_entry_format;
 extern int Voice_export_selection;
 extern bool Voice_group_messages;
 

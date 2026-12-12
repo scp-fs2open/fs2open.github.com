@@ -35,6 +35,7 @@
 #include "hud/hudsquadmsg.h"
 #include "globalincs/linklist.h"
 #include "globalincs/utility.h"
+#include "utils/string_utils.h"
 
 #include "ui/QtGraphicsOperations.h"
 
@@ -407,8 +408,8 @@ bool Editor::loadMission(const std::string& mission_name, int flags) {
 		time_to_mission_info_string(timeinfo, The_mission.created, DATE_TIME_LENGTH - 1);
 		strcpy_s(The_mission.modified, The_mission.created);
 
-		strcpy_s(The_mission.notes, "This is a FRED2_OPEN created mission.");
-		strcpy_s(The_mission.mission_desc, "Put mission description here");
+		The_mission.notes = util::unique_copy("This is a FRED2_OPEN created mission.", true);
+		The_mission.mission_desc = util::unique_copy("Put mission description here", true);
 
 		for (auto& viewport : _viewports) {
 			viewport->reset();
@@ -532,8 +533,8 @@ void Editor::clearMission(bool fast_reload) {
 	The_mission.author = userName;
 	time_to_mission_info_string(timeinfo, The_mission.created, DATE_TIME_LENGTH - 1);
 	strcpy_s(The_mission.modified, The_mission.created);
-	strcpy_s(The_mission.notes, "This is a FRED2_OPEN created mission.");
-	strcpy_s(The_mission.mission_desc, "Put mission description here");
+	The_mission.notes = util::unique_copy("This is a FRED2_OPEN created mission.", true);
+	The_mission.mission_desc = util::unique_copy("Put mission description here", true);
 	apply_default_custom_data(&The_mission);
 
 	// reset alternate name & callsign stuff

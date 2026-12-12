@@ -54,7 +54,7 @@
 #include "weapon/weapon.h"
 
 // campaign wasn't ended
-int Campaign_ending_via_supernova = 0;
+bool Campaign_ending_via_supernova = false;
 
 // stuff for selecting campaigns.  We need to keep both arrays around since we display the
 // list of campaigns by name, but must load campaigns by filename
@@ -532,11 +532,13 @@ int mission_campaign_load(const char* filename, const char* full_path, player* p
 			cmission& cm = Campaign.missions.emplace_back();
 			cm.name = vm_strdup(name);
 
-			cm.notes = nullptr;
+			cm.notes.reset();
 
-			cm.briefing_cutscene[0] = 0;
-			if ( optional_string("+Briefing Cutscene:") )
-				stuff_string( cm.briefing_cutscene, F_NAME, NAME_LENGTH );
+			cm.briefing_cutscene.reset();
+			if ( optional_string("+Briefing Cutscene:") ) {
+				stuff_string(temp, F_NAME, NAME_LENGTH);
+				cm.briefing_cutscene = util::unique_copy(temp, true);
+			}
 
 			cm.flags = 0;
 			if (optional_string("+Flags:"))
@@ -554,14 +556,14 @@ int mission_campaign_load(const char* filename, const char* full_path, player* p
 			// Goober5000 - new main hall stuff!
 			// Updated by CommanderDJ
 			if (optional_string("+Main Hall:")) {
-				stuff_string(temp, F_RAW, 32);
+				stuff_string(temp, F_RAW, NAME_LENGTH);
 				cm.main_hall = temp;
 			}
 
 			// Goober5000 - substitute main hall (like substitute music)
 			cm.substitute_main_hall = "";
 			if (optional_string("+Substitute Main Hall:")) {
-				stuff_string(temp, F_RAW, 32);
+				stuff_string(temp, F_RAW, NAME_LENGTH);
 				cm.substitute_main_hall = temp;
 
 				// if we're running FRED, keep the halls separate (so we can save the campaign file),
@@ -604,22 +606,22 @@ int mission_campaign_load(const char* filename, const char* full_path, player* p
 				cm.flags |= CMISSION_FLAG_HAS_FORK;
 			}
 
-			cm.mission_branch_desc = nullptr;
+			cm.mission_branch_desc.reset();
 			if ( optional_string("+Mission Loop Text:") || optional_string("+Mission Fork Text:") ) {
-				cm.mission_branch_desc = stuff_and_malloc_string(F_MULTITEXT, nullptr);
+				stuff_string(cm.mission_branch_desc, F_MULTITEXT, true, nullptr);
 			}
 
-			cm.mission_branch_brief_anim = nullptr;
+			cm.mission_branch_brief_anim.reset();
 			if ( optional_string("+Mission Loop Brief Anim:") || optional_string("+Mission Fork Brief Anim:") ) {
 				ignore_white_space();						// it might be on the next line
-				cm.mission_branch_brief_anim = stuff_and_malloc_string(F_FILESPEC, nullptr);
+				stuff_string(cm.mission_branch_brief_anim, F_FILESPEC, true, nullptr);
 				(void)optional_string("$end_multi_text");	// consume the unneeded ending token
 			}
 
-			cm.mission_branch_brief_sound = nullptr;
+			cm.mission_branch_brief_sound.reset();
 			if ( optional_string("+Mission Loop Brief Sound:") || optional_string("+Mission Fork Brief Sound:") ) {
 				ignore_white_space();						// it might be on the next line
-				cm.mission_branch_brief_sound = stuff_and_malloc_string(F_FILESPEC, nullptr);
+				stuff_string(cm.mission_branch_brief_sound, F_FILESPEC, true, nullptr);
 				(void)optional_string("$end_multi_text");	// consume the unneeded ending token
 			}
 
@@ -1187,26 +1189,12 @@ void mission_campaign_free_mission_strings(cmission &cm)
 		cm.name = nullptr;
 	}
 
-	if (cm.notes != nullptr) {
-		vm_free(cm.notes);
-		cm.notes = nullptr;
-	}
+	cm.notes.reset();
+	cm.briefing_cutscene.reset();
 
-	// the next three are strdup'd return values from parselo.cpp - taylor
-	if (cm.mission_branch_desc != nullptr) {
-		vm_free(cm.mission_branch_desc);
-		cm.mission_branch_desc = nullptr;
-	}
-
-	if (cm.mission_branch_brief_anim != nullptr) {
-		vm_free(cm.mission_branch_brief_anim);
-		cm.mission_branch_brief_anim = nullptr;
-	}
-
-	if (cm.mission_branch_brief_sound != nullptr) {
-		vm_free(cm.mission_branch_brief_sound);
-		cm.mission_branch_brief_sound = nullptr;
-	}
+	cm.mission_branch_desc.reset();
+	cm.mission_branch_brief_anim.reset();
+	cm.mission_branch_brief_sound.reset();
 }
 
 /**
@@ -1318,16 +1306,13 @@ SCP_string mission_campaign_get_name(const char* filename)
  */
 void read_mission_goal_list(int num)
 {
-	char *filename, notes[NOTES_LENGTH];
+	const char *filename;
 	int z;
 
 	Assertion(Campaign.missions.in_bounds(num), "mission number out of range!");
 	filename = Campaign.missions[num].name;
 
-	if (Campaign.missions[num].notes) {
-		vm_free(Campaign.missions[num].notes);
-		Campaign.missions[num].notes = nullptr;
-	}
+	Campaign.missions[num].notes.reset();
 	Campaign.missions[num].events.clear();
 	Campaign.missions[num].goals.clear();
 	Campaign.missions[num].variables.clear();
@@ -1341,9 +1326,7 @@ void read_mission_goal_list(int num)
 		// first, read the mission notes for this mission.  Used in campaign editor
 		if (skip_to_string("#Mission Info")) {
 			if (skip_to_string("$Notes:")) {
-				stuff_string(notes, F_NOTES, NOTES_LENGTH);
-				Campaign.missions[num].notes = (char *)vm_malloc(strlen(notes) + 1);
-				strcpy(Campaign.missions[num].notes, notes);
+				stuff_string(Campaign.missions[num].notes, F_NOTES, true);
 			}
 		}
 
@@ -1450,8 +1433,7 @@ void mission_campaign_maybe_play_movie(int type)
 	filename = NULL;
 	switch( type ) {
 	case CAMPAIGN_MOVIE_PRE_MISSION:
-		if ( strlen(Campaign.missions[mission_idx].briefing_cutscene) )
-			filename = Campaign.missions[mission_idx].briefing_cutscene;
+		filename = Campaign.missions[mission_idx].briefing_cutscene.get();
 		break;
 
 	default:
