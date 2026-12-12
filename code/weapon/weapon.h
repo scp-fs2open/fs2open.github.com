@@ -1137,6 +1137,9 @@ bool weapon_multilock_can_lock_on_target(object* shooter, object* target_objp, w
 // Return whether the weapon has a target it is currently homing on
 bool weapon_has_homing_object(weapon* wp);
 
+// Return the object the weapon was fired at or acquired, or nullptr if there is none or it no longer exists
+object* weapon_get_target(const weapon* wp);
+
 // Variant type for weapon stat values: numeric, boolean, or string
 using weapon_stat_value = std::variant<float, bool, SCP_string>;
 

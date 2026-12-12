@@ -5435,7 +5435,7 @@ void find_homing_object(object *weapon_objp, int num)
 				continue;
 
 			// Spawned weapons should never home in on their parent - even in multiplayer dogfights where they would pass the iff test below
-			if ((wp->weapon_flags[Weapon::Weapon_Flags::Spawned]) && (objp == &Objects[weapon_objp->parent]))
+			if ((wp->weapon_flags[Weapon::Weapon_Flags::Spawned]) && (weapon_objp->parent >= 0) && (objp == &Objects[weapon_objp->parent]))
 				continue; 
 
 			int homing_object_team = obj_team(objp);
@@ -5508,6 +5508,7 @@ void find_homing_object(object *weapon_objp, int num)
 					if (wip->auto_target_method == HomingAcquisitionType::CLOSEST && dist < best_dist) {
 						best_dist = dist;
 						wp->homing_object	= objp;
+						wp->target_num		= OBJ_INDEX(objp);
 						wp->target_sig		= objp->signature;
 						wp->homing_subsys	= target_engines;
 
@@ -5525,6 +5526,7 @@ void find_homing_object(object *weapon_objp, int num)
 		object* target = prospective_targets[Random::next((int)prospective_targets.size())];
 
 		wp->homing_object = target;
+		wp->target_num = OBJ_INDEX(target);
 		wp->target_sig = target->signature;
 		wp->homing_subsys = nullptr;
 
@@ -5635,6 +5637,23 @@ void find_homing_object_cmeasures(const SCP_vector<object*> &cmeasure_list)
 }
 
 /**
+ * Make weapon stop homing and forget its target.
+ */
+static void weapon_lose_target(object *weapon_objp)
+{
+	weapon *wp = &Weapons[weapon_objp->instance];
+	bool had_homing_object = weapon_has_homing_object(wp);
+
+	wp->homing_object = &obj_used_list;
+	wp->homing_subsys = nullptr;
+	wp->target_num = -1;
+	wp->target_sig = -1;
+
+	if (MULTIPLAYER_MASTER && had_homing_object)
+		send_homing_weapon_info(weapon_objp->instance);
+}
+
+/**
  * Find object with signature "sig" and make weapon home on it.
  */
 void find_homing_object_by_sig(object *weapon_objp, int sig)
@@ -5644,20 +5663,17 @@ void find_homing_object_by_sig(object *weapon_objp, int sig)
 
 	wp = &Weapons[weapon_objp->instance];
 
+	// the target need not be a ship, e.g. a bomb
+	auto target_objp = weapon_get_target(wp);
+	if (target_objp == nullptr || target_objp->signature != sig || target_objp->flags[Object::Object_Flags::Should_be_dead]) {
+		weapon_lose_target(weapon_objp);
+		return;
+	}
+
 	// save the old object so that multiplayer masters know whether to send a homing update packet
 	old_homing_objp = wp->homing_object;
 
-	for (auto sop: list_range(&Ship_obj_list)) {
-		auto objp = &Objects[sop->objnum];
-		if (objp->flags[Object::Object_Flags::Should_be_dead])
-			continue;
-
-		if (objp->signature == sig) {
-			wp->homing_object = objp;
-			wp->target_sig = objp->signature;
-			break;
-		}
-	}
+	wp->homing_object = target_objp;
 
 	// if the old homing object is different that the new one, send a packet to clients
 	if ( MULTIPLAYER_MASTER && (old_homing_objp != wp->homing_object) ) {
@@ -5665,30 +5681,15 @@ void find_homing_object_by_sig(object *weapon_objp, int sig)
 	}
 }
 
-bool aspect_should_lose_target(weapon* wp)
+static bool aspect_can_home_on_cmeasure(const object* objp)
 {
-	Assert(wp != NULL);
-	
-	if (wp->homing_object->signature != wp->target_sig) {
-		if (wp->homing_object->type == OBJ_WEAPON)
-		{
-			weapon_info* target_info = &Weapon_info[Weapons[wp->homing_object->instance].weapon_info_index];
+	if (objp->type != OBJ_WEAPON)
+		return false;
 
-			if (target_info->wi_flags[Weapon::Info_Flags::Cmeasure])
-			{
-				// Check if we can home on this countermeasure
-				bool home_on_cmeasure = The_mission.ai_profile()->flags[AI::Profile_Flags::Aspect_lock_countermeasure]
-					|| target_info->wi_flags[Weapon::Info_Flags::Cmeasure_aspect_home_on];
+	auto target_info = &Weapon_info[Weapons[objp->instance].weapon_info_index];
 
-				if (!home_on_cmeasure)
-				{
-					return true;
-				}
-			}
-		}
-	}
-
-	return false;
+	return target_info->wi_flags[Weapon::Info_Flags::Cmeasure]
+		&& (The_mission.ai_profile()->flags[AI::Profile_Flags::Aspect_lock_countermeasure] || target_info->wi_flags[Weapon::Info_Flags::Cmeasure_aspect_home_on]);
 }
 
 /**
@@ -5787,14 +5788,15 @@ void weapon_home(object *obj, int num, float frame_time)
 
 	// AL 4-8-98: If original target for aspect lock missile is lost, stop homing
 	// WCS - or javelin
-	if (wip->is_locked_homing()) {
-		if ( wp->target_sig > 0 ) {
-			if (aspect_should_lose_target(wp))
-			{ 
-				wp->homing_object = &obj_used_list;
-				return;
-			}
-		}
+	// If the target dies, its object slot is freed and may be reused by an unrelated object;
+	// a countermeasure that decoyed this weapon is the only other object it may home on
+	if (wip->is_locked_homing() && (hobjp->signature != wp->target_sig) && !aspect_can_home_on_cmeasure(hobjp)) {
+		// a countermeasure this weapon can't home on breaks its lock
+		if ((hobjp->type == OBJ_WEAPON) && Weapon_info[Weapons[hobjp->instance].weapon_info_index].wi_flags[Weapon::Info_Flags::Cmeasure])
+			weapon_lose_target(obj);
+		else
+			find_homing_object_by_sig(obj, wp->target_sig);
+		return;
 	}
 
   	// AL 4-13-98: Stop homing on a subsystem if parent ship has changed
@@ -5853,38 +5855,27 @@ void weapon_home(object *obj, int num, float frame_time)
 			return;
 	}
 
-	// TODO maybe add flag to allow WF_LOCKED_HOMING to lose target when target is dead
-
+	// a locked-homing weapon that reaches here is homing on its target or a decoy
 	switch (hobjp->type) {
 	case OBJ_NONE:
-		if (wip->is_locked_homing()) {
-			find_homing_object_by_sig(obj, wp->target_sig);
-		}
-		else {
-			find_homing_object(obj, num);
-		}
+		find_homing_object(obj, num);
 		return;
 		break;
 	case OBJ_SHIP:
 		if (hobjp->signature != wp->target_sig) {
-			if (wip->is_locked_homing()) {
-				find_homing_object_by_sig(obj, wp->target_sig);
-			}
-			else {
-				find_homing_object(obj, num);
-			}
+			find_homing_object(obj, num);
 			return;
 		}
 		break;
 	case OBJ_WEAPON:
 	{
+		if (wip->is_locked_homing())
+			break;
+
 		weapon_info* hobj_infop = &Weapon_info[Weapons[hobjp->instance].weapon_info_index];
 
-		bool home_on_cmeasure = The_mission.ai_profile()->flags[AI::Profile_Flags::Aspect_lock_countermeasure]
-			|| hobj_infop->wi_flags[Weapon::Info_Flags::Cmeasure_aspect_home_on];
-
 		// don't home on countermeasures or non-bombs, that's handled elsewhere
-		if (((hobj_infop->wi_flags[Weapon::Info_Flags::Cmeasure]) && !home_on_cmeasure))
+		if (((hobj_infop->wi_flags[Weapon::Info_Flags::Cmeasure]) && !aspect_can_home_on_cmeasure(hobjp)))
 		{
 			break;
 		}
@@ -5893,12 +5884,7 @@ void weapon_home(object *obj, int num, float frame_time)
 			break;
 		}
 
-		if (wip->is_locked_homing()) {
-			find_homing_object_by_sig(obj, wp->target_sig);
-		}
-		else {
-			find_homing_object(obj, num);
-		}
+		find_homing_object(obj, num);
 		break;
 	}
 	default:
@@ -5987,7 +5973,7 @@ void weapon_home(object *obj, int num, float frame_time)
 
 						if (pick_homing_point && !(wip->wi_flags[Weapon::Info_Flags::Non_subsys_homing])) {
 							// If *any* player is parent of homing missile, then use position where lock indicator is
-							if (Objects[obj->parent].flags[Object::Object_Flags::Player_ship]) {
+							if (obj->parent >= 0 && Objects[obj->parent].flags[Object::Object_Flags::Player_ship]) {
 								player* pp;
 
 								// determine the player
@@ -6275,9 +6261,9 @@ void weapon_process_pre( object *obj, float  frame_time)
 			{
 				weapon_detonate(obj);
 			}
-		} else if(wp->target_num > -1)
+		} else if (auto target_objp = weapon_get_target(wp))
 		{
-			if(vm_vec_dist_squared(&obj->pos, &Objects[wp->target_num].pos) <= det_radius_adjusted * det_radius_adjusted)
+			if(vm_vec_dist_squared(&obj->pos, &target_objp->pos) <= det_radius_adjusted * det_radius_adjusted)
 			{
 				weapon_detonate(obj);
 			}
@@ -6431,11 +6417,13 @@ void weapon_process_pre( object *obj, float  frame_time)
 						return;
 				}
 
-				// Set the triggering ship as the homing object and target. Both fields
+				// Set the triggering ship as the homing object and target. All three fields
 				// must be set: homing_object is used by weapon_has_homing_object(),
-				// and target_num is what weapon_set_tracking_info() actually receives.
+				// target_num is what weapon_set_tracking_info() actually receives,
+				// and weapon_home() drops a locked target whose signature doesn't match target_sig.
 				wp->homing_object = check_obj;
 				wp->target_num    = OBJ_INDEX(check_obj);
+				wp->target_sig    = check_obj->signature;
 
 				if (wip->mine_chase_duration > 0.0f) {
 					// Chase mode: become a guided missile for the configured duration.
@@ -6801,10 +6789,7 @@ void weapon_process_post(object * obj, float frame_time)
 
 			//get the position of the target, and estimate its position when it warps out
 			//so we have an idea of where it will be.
-			auto target_objp = wp->homing_object;
-			if (target_objp == nullptr && wp->target_num != -1) {
-				target_objp = &Objects[wp->target_num];
-			}
+			auto target_objp = weapon_has_homing_object(wp) ? wp->homing_object : weapon_get_target(wp);
 
 			if (target_objp != nullptr)
 			{
@@ -7294,6 +7279,7 @@ int weapon_create( const vec3d *pos, const matrix *porient, int weapon_type, int
 	wp->turret_subsys = NULL;
 	vm_vec_zero(&wp->homing_pos);
 	wp->weapon_flags.reset();
+	wp->target_num = -1;
 	wp->target_sig = -1;
 	wp->cmeasure_ignore_list = nullptr;
 	wp->det_range = wip->det_range;
@@ -7671,11 +7657,15 @@ void spawn_child_weapons(object *objp, int spawn_index_override)
 		}
 	}
 
-	ship* parent_shipp;
-	parent_shipp = &Ships[Objects[objp->parent].instance];
+	ship* parent_shipp = nullptr;
+	if (parent_num >= 0)
+		parent_shipp = &Ships[Objects[parent_num].instance];
 	starting_sig = 0;
 
-	if ( Game_mode & GM_MULTIPLAYER ) {	 	
+	// beams have no network signature, so there are no reserved slots for their children
+	bool use_reserved_sigs = (Game_mode & GM_MULTIPLAYER) && (objp->type == OBJ_WEAPON);
+
+	if ( use_reserved_sigs ) {
 		// get the next network signature and save it.  Set the next usable network signature to be
 		// the passed in objects signature + 1.  We "reserved" N of these slots when we created objp
 		// for it's spawned children.
@@ -7710,7 +7700,9 @@ void spawn_child_weapons(object *objp, int spawn_index_override)
 			spawn_count = wip->spawn_info[i].spawn_count;
 		}
 
-		spawn_count = fl2i(i2fl(spawn_count) * wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::SPAWN_COUNT_MULT, *wp, &wp->modular_curves_instance));
+		// beam curves have no spawn count multiplier
+		if (wp != nullptr)
+			spawn_count = fl2i(i2fl(spawn_count) * wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::SPAWN_COUNT_MULT, *wp, &wp->modular_curves_instance));
 
 		child_id = wip->spawn_info[i].spawn_wep_index;
 		if (child_id < 0)
@@ -7759,9 +7751,9 @@ void spawn_child_weapons(object *objp, int spawn_index_override)
 				memset(&fire_info, 0, sizeof(beam_fire_info));
 
 				fire_info.accuracy = 0.000001f;		// this will guarantee a hit
-				fire_info.shooter = &Objects[parent_num];
+				fire_info.shooter = (parent_num >= 0) ? &Objects[parent_num] : nullptr;
 				fire_info.turret = NULL;
-				if (child_wip->wi_flags[Weapon::Info_Flags::Inherit_parent_target] && weapon_has_homing_object(wp))
+				if (child_wip->wi_flags[Weapon::Info_Flags::Inherit_parent_target] && wp != nullptr && weapon_has_homing_object(wp))
 					fire_info.target = wp->homing_object;
 				else
 					fire_info.target =  nullptr;
@@ -7770,7 +7762,10 @@ void spawn_child_weapons(object *objp, int spawn_index_override)
 				fire_info.bfi_flags |= BFIF_FLOATING_BEAM | BFIF_TARGETING_COORDS;
 				fire_info.starting_pos = *opos;
 				fire_info.beam_info_index = child_id;
-				fire_info.team = static_cast<char>(obj_team(&Objects[parent_num]));
+				if (parent_num >= 0)
+					fire_info.team = static_cast<char>(obj_team(&Objects[parent_num]));
+				else
+					fire_info.team = (wp != nullptr) ? static_cast<char>(wp->team) : bp->team;
 				fire_info.fire_method = BFM_SPAWNED;
 				fire_info.burst_index = j;
 				// we would normally accumulate this per burst rotation, which we can't do
@@ -7781,16 +7776,17 @@ void spawn_child_weapons(object *objp, int spawn_index_override)
 				beam_fire(&fire_info);
 			} else {
 				vm_vector_2_matrix_norm(&orient, &tvec, &objp->orient.vec.uvec, &objp->orient.vec.rvec);
-				weapon_objnum = weapon_create(&pos, &orient, child_id, parent_num, -1, wp->weapon_flags[Weapon::Weapon_Flags::Locked_when_fired], true);
+				weapon_objnum = weapon_create(&pos, &orient, child_id, parent_num, -1, wp != nullptr && wp->weapon_flags[Weapon::Weapon_Flags::Locked_when_fired], true);
 
 				//if the child inherits parent target, do it only if the parent weapon was locked to begin with
-				if ((child_wip->wi_flags[Weapon::Info_Flags::Inherit_parent_target]) && (weapon_has_homing_object(wp)))
+				if ((child_wip->wi_flags[Weapon::Info_Flags::Inherit_parent_target]) && wp != nullptr && (weapon_has_homing_object(wp)))
 				{
 					//Deal with swarm weapons
 					if (wp->swarm_info_ptr != nullptr) {
 						weapon_set_tracking_info(weapon_objnum, parent_num, wp->swarm_info_ptr->homing_objnum, 1, wp->homing_subsys);
 					} else {
-						weapon_set_tracking_info(weapon_objnum, parent_num, wp->target_num, 1, wp->homing_subsys);
+						auto inherited_target = weapon_get_target(wp);
+						weapon_set_tracking_info(weapon_objnum, parent_num, inherited_target ? OBJ_INDEX(inherited_target) : -1, 1, wp->homing_subsys);
 					}
 				}
 
@@ -7807,7 +7803,10 @@ void spawn_child_weapons(object *objp, int spawn_index_override)
 					float child_factor = child_wip->lifetime_variation_factor_when_child;
 
 					Weapons[Objects[weapon_objnum].instance].lifeleft *= std::max(0.01f, rand_val*(child_factor*2.0f) + (1.0f - child_factor));
-					if (child_wip->wi_flags[Weapon::Info_Flags::Remote]) {
+					// set after weapon_create(), so the On Weapon Created hook sees the default team, and any team the hook sets is overwritten
+					if (parent_num < 0)
+						Weapons[Objects[weapon_objnum].instance].team = (wp != nullptr) ? wp->team : bp->team;
+					if (child_wip->wi_flags[Weapon::Info_Flags::Remote] && parent_shipp != nullptr) {
 						parent_shipp->weapons.detonate_weapon_time = timestamp((int)(DEFAULT_REMOTE_DETONATE_TRIGGER_WAIT * 1000));
 						parent_shipp->weapons.remote_detonaters_active++;
 					}
@@ -7821,7 +7820,7 @@ void spawn_child_weapons(object *objp, int spawn_index_override)
 	}
 
 	// in multiplayer, reset the next network signature to the one that was saved.
-	if ( Game_mode & GM_MULTIPLAYER ){ 
+	if ( use_reserved_sigs ){
 		multi_set_network_signature( starting_sig, MULTI_SIG_NON_PERMANENT );
 	} 
 }
@@ -8347,7 +8346,7 @@ void process_conditional_impact(
 		float damage_hits_fraction = entry.damage / entry.health;
 		for (const auto& ci : conditional_impact_it->second) {
 			if (((!armed_weapon) == ci.dinky)
-				&& (!ci.disable_if_player_parent || (&Objects[weapon_objp->parent] != Player_obj))
+				&& (!ci.disable_if_player_parent || weapon_objp->parent < 0 || (&Objects[weapon_objp->parent] != Player_obj))
 				&& ((entry.hit_type != HitType::HULL || !subsys_hit) || !ci.disable_on_subsys_passthrough)
 				&& health_fraction >= ci.min_health_threshold.next()
 				&& health_fraction <= ci.max_health_threshold.next()
@@ -10580,7 +10579,8 @@ bool weapon_secondary_world_pos_in_range(object* shooter, weapon_info* wip, vec3
 	return dist_to_target <= weapon_range;
 }
 
-bool weapon_multilock_can_lock_on_subsys(object* shooter, object* target, ship_subsys* target_subsys, weapon_info* wip, float* out_dot) {
+bool weapon_multilock_can_lock_on_subsys(object* shooter, object* target, ship_subsys* target_subsys, weapon_info* wip, float* out_dot)
+{
 	Assertion(shooter->type == OBJ_SHIP, "weapon_multilock_can_lock_on_subsys called with a non-ship shooter");
 	if (shooter->type != OBJ_SHIP)
 		return false;
@@ -10618,7 +10618,8 @@ bool weapon_multilock_can_lock_on_subsys(object* shooter, object* target, ship_s
 	return ship_subsystem_in_sight(target, target_subsys, &eye_pos, &gsubpos);
 }
 
-bool weapon_multilock_can_lock_on_target(object* shooter, object* target_objp, weapon_info* wip, float* out_dot, bool checkWeapons) {
+bool weapon_multilock_can_lock_on_target(object* shooter, object* target_objp, weapon_info* wip, float* out_dot, bool checkWeapons)
+{
 	Assertion(shooter->type == OBJ_SHIP, "weapon_multilock_can_lock_on_target called with a non-ship shooter");
 
 	if (target_objp->type != OBJ_SHIP && !checkWeapons) {
@@ -10668,19 +10669,32 @@ bool weapon_multilock_can_lock_on_target(object* shooter, object* target_objp, w
 	return weapon_target_satisfies_lock_restrictions(wip, target_objp);
 }
 
-bool weapon_has_homing_object(weapon* wp) {
+bool weapon_has_homing_object(weapon* wp)
+{
 	return wp->homing_object != &obj_used_list;
 }
 
-float weapon_get_lifetime_pct(const weapon& wp) {
+object* weapon_get_target(const weapon* wp)
+{
+	// a target that has died leaves a freed or reused slot behind, which won't have its signature
+	if (wp->target_num < 0 || Objects[wp->target_num].signature != wp->target_sig)
+		return nullptr;
+
+	return &Objects[wp->target_num];
+}
+
+float weapon_get_lifetime_pct(const weapon& wp)
+{
 	return f2fl(Missiontime - wp.creation_time) / Weapon_info[wp.weapon_info_index].lifetime;
 }
 
-float weapon_get_age(const weapon& wp) {
+float weapon_get_age(const weapon& wp)
+{
 	return f2fl(Missiontime - wp.creation_time);
 }
 
-float weapon_get_viewing_angle(const weapon& wp) {
+float weapon_get_viewing_angle(const weapon& wp)
+{
 	object* wep_objp = &Objects[wp.objnum];
 	weapon_info* wip = &Weapon_info[wp.weapon_info_index];
 	vec3d center;
@@ -10700,7 +10714,8 @@ float weapon_get_viewing_angle(const weapon& wp) {
 	return vm_vec_dot(&reye, &wep_objp->orient.vec.fvec);
 }
 
-float weapon_get_apparent_size(const weapon& wp) {
+float weapon_get_apparent_size(const weapon& wp)
+{
 	object* wep_objp = &Objects[wp.objnum];
 
 	float dist = vm_vec_dist(&Eye_position, &wep_objp->pos);
@@ -10712,15 +10727,16 @@ float weapon_get_apparent_size(const weapon& wp) {
 		gr_screen.max_w) / i2fl(gr_screen.max_w);
 }
 
-float weapon_get_target_dot(const weapon& wp) {
+float weapon_get_target_dot(const weapon& wp)
+{
 	const object* wep_objp = &Objects[wp.objnum];
 
 	vec3d target_pos;
 
 	if (wp.homing_object != &obj_used_list && (wp.homing_object->type != OBJ_NONE) && (!IS_VEC_NULL(&wp.homing_pos))) {
 		target_pos = wp.homing_pos;
-	} else if(wp.target_num > -1 && Objects[wp.target_num].type != OBJ_NONE && Objects[wp.target_num].signature == wp.target_sig)	{
-		target_pos = Objects[wp.target_num].pos;
+	} else if (auto target_objp = weapon_get_target(&wp)) {
+		target_pos = target_objp->pos;
 	} else {
 		return 1.f;
 	}

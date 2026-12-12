@@ -2053,6 +2053,10 @@ void player_generate_death_message(player *player_p)
 			{
 				sprintf(msg, XSTR( "%s was killed by a missile shockwave", 92), player_p->callsign);
 			}
+			else if (player_p->killer_parent_name[0] == '\0')
+			{
+				sprintf(msg, XSTR( "%s was killed by a shockwave", 1955), player_p->callsign);
+			}
 			else
 			{
 				sprintf(msg, XSTR( "%s was killed by a shockwave from %s exploding", 93), player_p->callsign, killer_display_name);
@@ -2064,6 +2068,10 @@ void player_generate_death_message(player *player_p)
 			if (shipp && Player_ship && (Player_ship->team == shipp->team))
 			{
 				sprintf(msg, XSTR( "%s was killed by friendly fire from %s", 1338), player_p->callsign, killer_display_name);
+			}
+			else if (player_p->killer_parent_name[0] == '\0')
+			{
+				sprintf(msg, XSTR( "%s was killed by a weapon from an unknown source", 1956), player_p->callsign);
 			}
 			else
 			{
