@@ -1984,6 +1984,7 @@ int num_enemies_attacking(int objnum)
 	ship_subsys	*ssp;
 	ship_obj		*so;
 	int			count;
+	bool		skip_big_ships = The_mission.ai_profile()->flags[AI::Profile_Flags::Max_attackers_applies_to_ai];
 
 	count = 0;
 
@@ -1994,6 +1995,10 @@ int num_enemies_attacking(int objnum)
 
 		Assert(objp->instance != -1);
 		sp = &Ships[objp->instance];
+
+		// the attacker limit gives big ships no slot, so neither they nor their turrets may fill the target here
+		if (skip_big_ships && Ship_info[sp->ship_info_index].is_big_or_huge())
+			continue;
 
 		if (Ai_info[sp->ai_index].target_objnum == objnum)
 			count++;
