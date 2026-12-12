@@ -17,6 +17,7 @@
 #include "ai/ailua.h"
 #include "asteroid/asteroid.h"
 #include "cfile/cfile.h"
+#include "cfile/cfilesystem.h"
 #include "gamesnd/eventmusic.h"
 #include "hud/hudsquadmsg.h"
 #include "iff_defs/iff_defs.h"
@@ -2443,6 +2444,34 @@ int Fred_mission_save::save_messages()
 	return err;
 }
 
+#ifdef _WIN32
+// MoveFileExA() cannot replace a read-only file. FRED2 refuses to save over a read-only mission before it calls
+// save_mission_file(). qtFRED does not, so clear the read-only attribute and write a log line. Returns true if the
+// attribute was set, so that set_read_only_attribute() can set it again after a failed save.
+static bool clear_read_only_attribute(const char* filename)
+{
+	SCP_string longname;
+	cf_create_default_path_string(longname, CF_TYPE_MISSIONS, filename);
+	const DWORD attrib = GetFileAttributesA(longname.c_str());
+	if (attrib == INVALID_FILE_ATTRIBUTES || !(attrib & FILE_ATTRIBUTE_READONLY)) {
+		return false;
+	}
+	mprintf(("Mission save: '%s' is read-only. The save clears the read-only attribute.\n", longname.c_str()));
+	SetFileAttributesA(longname.c_str(), attrib & ~FILE_ATTRIBUTE_READONLY);
+	return true;
+}
+
+static void set_read_only_attribute(const char* filename)
+{
+	SCP_string longname;
+	cf_create_default_path_string(longname, CF_TYPE_MISSIONS, filename);
+	const DWORD attrib = GetFileAttributesA(longname.c_str());
+	if (attrib != INVALID_FILE_ATTRIBUTES) {
+		SetFileAttributesA(longname.c_str(), attrib | FILE_ATTRIBUTE_READONLY);
+	}
+}
+#endif
+
 int Fred_mission_save::save_mission_file(const char* pathname)
 {
 	char savepath[MAX_PATH_LEN];
@@ -2474,9 +2503,9 @@ int Fred_mission_save::save_mission_file(const char* pathname)
 	save_mission_internal(savepath);
 
 	if (!err) {
+		char backup_name[MAX_PATH_LEN] = "";
+		bool backed_up = false;
 		if (save_config.create_bak_file) {
-			char backup_name[MAX_PATH_LEN];
-
 			strcpy_s(backup_name, pathname);
 
 			// drop extension
@@ -2486,13 +2515,44 @@ int Fred_mission_save::save_mission_file(const char* pathname)
 
 			strcat_s(backup_name, ".bak");
 #ifdef _WIN32
-			cf_attrib(pathname, 0, FILE_ATTRIBUTE_READONLY, CF_TYPE_MISSIONS);
+			// An older save of a read-only mission can leave a read-only backup.
+			clear_read_only_attribute(backup_name);
 #endif
-			cf_delete(backup_name, CF_TYPE_MISSIONS);
-			cf_rename(pathname, backup_name, CF_TYPE_MISSIONS);
-			cf_rename(savepath, pathname, CF_TYPE_MISSIONS);
-		} else {
-			cf_rename(savepath, pathname, CF_TYPE_MISSIONS);
+
+			// The rename replaces an old backup. It gives CF_RENAME_FAIL_EXIST if the mission file does not exist
+			// yet. That is correct for a new file. For all other failures, keep the old mission file, because it
+			// has no backup.
+			const int backup_result = cf_rename(pathname, backup_name, CF_TYPE_MISSIONS);
+			if (backup_result == CF_RENAME_SUCCESS) {
+				backed_up = true;
+			} else if (backup_result != CF_RENAME_FAIL_EXIST) {
+				mprintf(("Could not rename '%s' to '%s'. The mission is not saved.\n", pathname, backup_name));
+				err = -19;
+				return err;
+			}
+		}
+
+#ifdef _WIN32
+		// MoveFileExA() can rename a read-only file to the backup name (the test rename_moves_read_only_source
+		// examines this), and the backup keeps the attribute. Only an old mission file that stays in place stops
+		// the next rename, so clear the attribute only in that case.
+		const bool was_read_only = !backed_up && clear_read_only_attribute(pathname);
+#endif
+
+		// Replace the old mission file in one step. If the rename fails, the new content is only in the temporary
+		// file. Put the backup back under the mission name, and report an error.
+		if (cf_rename(savepath, pathname, CF_TYPE_MISSIONS) != CF_RENAME_SUCCESS) {
+			mprintf(("Could not rename '%s' to '%s'. The mission is not saved.\n", savepath, pathname));
+			if (backed_up && cf_rename(backup_name, pathname, CF_TYPE_MISSIONS) != CF_RENAME_SUCCESS) {
+				mprintf(("Could not rename the backup '%s' back to '%s'.\n", backup_name, pathname));
+			}
+#ifdef _WIN32
+			// The old mission file is not changed, so it keeps its read-only attribute.
+			if (was_read_only) {
+				set_read_only_attribute(pathname);
+			}
+#endif
+			err = -19;
 		}
 	}
 
@@ -2522,9 +2582,11 @@ int Fred_mission_save::save_template_file(const char* pathname)
 	save_mission_internal(savepath);
 
 	if (!err) {
-		// Templates don't get .bak backups; just overwrite directly
-		cf_delete(pathname, CF_TYPE_MISSIONS);
-		cf_rename(savepath, pathname, CF_TYPE_MISSIONS);
+		// Templates get no .bak backup. The rename replaces the old template in one step.
+		if (cf_rename(savepath, pathname, CF_TYPE_MISSIONS) != CF_RENAME_SUCCESS) {
+			mprintf(("Could not rename '%s' to '%s'. The template is not saved.\n", savepath, pathname));
+			err = -19;
+		}
 	}
 
 	return err;
