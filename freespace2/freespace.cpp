@@ -1004,6 +1004,18 @@ static void game_flash_draw()
 
 void game_level_close()
 {
+	// the campaign may have already selected the next mission, but scripts should see the one being closed
+	char next_mission_filename[MAX_FILENAME_LEN];
+	strcpy_s(next_mission_filename, Game_current_mission_filename);
+	if (Game_level_inited && Mission_filename[0] != '\0')
+	{
+		char closing_mission_filename[sizeof(Mission_filename)];
+		strcpy_s(closing_mission_filename, Mission_filename);
+		if (strlen(closing_mission_filename) >= MAX_FILENAME_LEN)
+			drop_extension(closing_mission_filename);
+		strcpy_s(Game_current_mission_filename, closing_mission_filename);
+	}
+
 	if (scripting::hooks::OnMissionAboutToEndHook->isActive())
 	{
 		scripting::hooks::OnMissionAboutToEndHook->run();
@@ -1092,6 +1104,9 @@ void game_level_close()
 	{
 		scripting::hooks::OnMissionEndHook->run();
 	}
+
+	strcpy_s(Game_current_mission_filename, next_mission_filename);
+	Game_level_inited = false;
 }
 
 time_t load_gl_init;
@@ -1107,6 +1122,8 @@ void game_level_init()
 {
 	game_busy( NOX("** starting game_level_init() **") );
 	load_gl_init = time(nullptr);
+
+	Game_level_inited = true;
 
 	// seed the random number generator in multiplayer
 	if ( Game_mode & GM_MULTIPLAYER ) {
@@ -1594,6 +1611,10 @@ void game_post_level_init()
 bool game_start_mission()
 {
 	mprintf(( "=================== STARTING LEVEL LOAD ==================\n" ));
+
+	// some paths (red alert replay, skipping a mission, a scripted campaign jump) get here without closing the previous level
+	if (Game_level_inited)
+		game_level_close();
 
 	int s1 __UNUSED = timer_get_milliseconds();
 
