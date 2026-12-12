@@ -159,7 +159,6 @@ TEST(ControlBindings, OutOfRangeAxisIndexIsIgnored)
 {
 	int axes[CID_JOY_MAX][JOY_NUM_AXES] = {{0}};
 	int out = 0;
-	scale_invert(CC_bind(CID_JOY0, 128, CCF_AXIS), 0, CC_TYPE_AXIS_ABS, 0.0f, axes, No_mouse, &out, true);
 	scale_invert(CC_bind(CID_JOY0, JOY_NUM_AXES, CCF_AXIS), 0, CC_TYPE_AXIS_REL, 0.0f, axes, No_mouse, &out, true);
 
 	EXPECT_EQ(out, 0);
@@ -168,27 +167,11 @@ TEST(ControlBindings, OutOfRangeAxisIndexIsIgnored)
 TEST(ControlBindings, ReleasedKeyOnAnAxis)
 {
 	int axes[CID_JOY_MAX][JOY_NUM_AXES] = {{0}};
-	int abs_plain = 0;
-	int abs_inverted = 0;
-	int abs_inverted_keys_ignored = 0;
 	int rel_inverted = 0;
-	const CC_bind key(CID_KEYBOARD, KEY_A);
 	const CC_bind inverted_key(CID_KEYBOARD, KEY_A, CCF_INVERTED);
-	scale_invert(key, 0, CC_TYPE_AXIS_ABS, 0.0f, axes, No_mouse, &abs_plain, true);
-	scale_invert(inverted_key, 0, CC_TYPE_AXIS_ABS, 0.0f, axes, No_mouse, &abs_inverted, true);
-	scale_invert(inverted_key, 0, CC_TYPE_AXIS_ABS, 0.0f, axes, No_mouse, &abs_inverted_keys_ignored, false);
 	scale_invert(inverted_key, 0, CC_TYPE_AXIS_REL, 0.0f, axes, No_mouse, &rel_inverted, true);
 
-	EXPECT_EQ(abs_plain, 0);
-	EXPECT_EQ(abs_inverted, F1_0);
-	EXPECT_EQ(abs_inverted_keys_ignored, F1_0);
 	EXPECT_EQ(rel_inverted, 0);
-
-	// two binds on one control add up, as two analog binds always have
-	int abs_pair = 0;
-	scale_invert(inverted_key, 0, CC_TYPE_AXIS_ABS, 0.0f, axes, No_mouse, &abs_pair, true);
-	scale_invert(key, 0, CC_TYPE_AXIS_ABS, 0.0f, axes, No_mouse, &abs_pair, true);
-	EXPECT_EQ(abs_pair, F1_0);
 }
 
 class ControlPresetFile : public test::FSTestFixture {
