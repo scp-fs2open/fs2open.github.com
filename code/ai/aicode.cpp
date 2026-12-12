@@ -6751,7 +6751,7 @@ int ai_fire_primary_weapon(object *objp)
 	float relevant_shields_left = -1.0f;
 	int candidate_timestamp = timestamp(std::max(fl2i(aip->primary_select_delay_on_change.next() * i2fl(MILLISECONDS_PER_SECOND)), 0));
 	// we don't want to bother checking for an early selection if the ai's going to do it sooner anyway
-	if (enemy_objp && (timestamp_until(aip->primary_select_timestamp) > timestamp_until(candidate_timestamp))) {
+	if (enemy_sip && (timestamp_until(aip->primary_select_timestamp) > timestamp_until(candidate_timestamp))) {
 		vec3d ship_local_pos = objp->pos;
 		vm_vec_sub2(&ship_local_pos, &enemy_objp->pos);
 		vm_vec_rotate(&ship_local_pos, &ship_local_pos, &enemy_objp->orient);
