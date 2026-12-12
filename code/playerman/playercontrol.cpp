@@ -69,6 +69,9 @@ FlightMode Player_flight_mode = FlightMode::ShipLocked;
 bool Perspective_locked = false;
 bool Slew_locked = false;
 
+// Whether head tracking drove the view last frame, so the view can be reset when it stops
+static bool Headtracking_was_enabled = false;
+
 static void parse_flight_mode_func()
 {
 	SCP_string mode;
@@ -305,6 +308,8 @@ void view_modify(angles *ma, angles *da, float max_p, float max_h)
 			}
 
 			vm_vec_unrotate(&leaning_position,&trans,&Eye_matrix);
+			// Set here too, since do_view_slew() returns early during target padlock
+			Headtracking_was_enabled = true;
 
 		} else {
 			// Do slew
@@ -505,10 +510,18 @@ void do_view_slew()
 	if (!(Viewer_mode & VM_PADLOCK_ANY)) {
 		if (headtracking::isEnabled()) {
 			// Can't do slewing if TrackIR is enabled
+			Headtracking_was_enabled = true;
 			Viewer_mode |= VM_CAMERA_LOCKED;
 			return;
 		}
-		
+
+		if (Headtracking_was_enabled) {
+			// The tracker stopped or was turned off; drop the last lean and recenter the view
+			Headtracking_was_enabled = false;
+			vm_vec_zero(&leaning_position);
+			Viewer_mode |= (VM_CENTERING | VM_CAMERA_LOCKED);
+		}
+
 		if (check_control_timef(VIEW_SLEW) && !Slew_locked) {
 			// Enable freelook mode
 			Viewer_mode &= ~VM_CAMERA_LOCKED;

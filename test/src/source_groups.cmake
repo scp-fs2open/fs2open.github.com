@@ -51,6 +51,12 @@ if (FSO_BUILD_WITH_VULKAN)
 	)
 endif()
 
+if (NOT WIN32)
+	add_file_folder("Headtracking"
+		headtracking/test_udp.cpp
+	)
+endif()
+
 add_file_folder("IffDefs"
     iff_defs/test_iff_accessibility.cpp
 )
