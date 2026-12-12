@@ -41,6 +41,7 @@
 #include "globalincs/pstypes.h"
 #include "def_files/def_files.h"
 #include "localization/localize.h"
+#include "osapi/dialogs.h"
 #include "osapi/osapi.h"
 #include "parse/parselo.h"
 
@@ -484,6 +485,25 @@ bool cf_packfile_sort_func(const cf_root_sort &r1, const cf_root_sort &r2)
 	return (r1.cf_type < r2.cf_type);
 }
 
+enum class CFilePackType { Unknown, Vp, Zip, Tar };
+
+static CFilePackType cf_pack_type(const SCP_string& filename)
+{
+	const auto extension = strrchr(filename.c_str(), '.');
+	if (extension) {
+		if (!stricmp(extension, ".vp") || !stricmp(extension, ".vpc")) {
+			return CFilePackType::Vp;
+		}
+		if (!stricmp(extension, ".zip")) {
+			return CFilePackType::Zip;
+		}
+		if (!stricmp(extension, ".tar")) {
+			return CFilePackType::Tar;
+		}
+	}
+	return CFilePackType::Unknown;
+}
+
 // Go through a root and look for pack files
 void cf_build_pack_list( cf_root *root )
 {
@@ -525,6 +545,9 @@ void cf_build_pack_list( cf_root *root )
 		}
 
 		for (auto &file : files) {
+			if (cf_pack_type(file.name) == CFilePackType::Unknown) {
+				continue;
+			}
 			cf_root_sort s_root;
 
 			fullpath = filespec + file.name;
@@ -1008,13 +1031,14 @@ static SCP_string cf_normalize_pack_path(SCP_string path)
 	return normalized;
 }
 
-static void cf_search_container_pack(int root_index, const SCP_string& archive_path, FILE* fp, bool zip)
+static size_t cf_search_container_pack(int root_index, const SCP_string& archive_path, FILE* fp, bool zip)
 {
 	SCP_vector<CFilePackEntry> entries;
-	if (!(zip ? cf_read_zip_index(fp, entries) : cf_read_tar_index(fp, entries))) {
+	size_t unsupported_members = 0;
+	if (!(zip ? cf_read_zip_index(fp, entries, unsupported_members) : cf_read_tar_index(fp, entries))) {
 		mprintf(("Skipping pack file '%s' because its %s index could not be read...\n", archive_path.c_str(),
 		         zip ? "ZIP" : "TAR"));
-		return;
+		return 0;
 	}
 
 	SCP_vector<_file_list_t> files;
@@ -1031,7 +1055,9 @@ static void cf_search_container_pack(int root_index, const SCP_string& archive_p
 			continue;
 		}
 
-		const auto path_type = cfile_get_path_type(directory);
+		const auto path_type = !stricmp(directory.c_str(), Pathtypes[CF_TYPE_DATA].path)
+		                           ? CF_TYPE_DATA
+		                           : cfile_get_path_type(directory);
 		if (path_type == CF_TYPE_INVALID) {
 			continue;
 		}
@@ -1058,6 +1084,7 @@ static void cf_search_container_pack(int root_index, const SCP_string& archive_p
 	mprintf(("Searching root pack '%s' ... ", archive_path.c_str()));
 	const auto count = cf_add_pack_files(root_index, files);
 	mprintf(("%i files\n", count));
+	return unsupported_members;
 }
 
 void cf_search_root_pack(int root_index)
@@ -1067,6 +1094,11 @@ void cf_search_root_pack(int root_index)
 
 	Assert( root != NULL );
 
+	const auto pack_type = cf_pack_type(root->path);
+	if (pack_type == CFilePackType::Unknown) {
+		return;
+	}
+
 	// Open data		
 	FILE *fp = fopen( root->path.c_str(), "rb" );
 	// Read the file header
@@ -1074,14 +1106,21 @@ void cf_search_root_pack(int root_index)
 		return;
 	}
 
-	const auto extension = strrchr(root->path.c_str(), '.');
-	if (extension && (!stricmp(extension, ".zip") || !stricmp(extension, ".tar"))) {
-		cf_search_container_pack(root_index, root->path, fp, !stricmp(extension, ".zip"));
+	if (pack_type != CFilePackType::Vp) {
+		const auto skipped = cf_search_container_pack(root_index, root->path, fp, pack_type == CFilePackType::Zip);
 		fclose(fp);
+		if (skipped != 0) {
+			ReleaseWarning(LOCATION,
+			               "ZIP pack '%s' skipped %zu unsupported member(s). ZIP members must use Store mode "
+			               "without encryption. Repack the archive with compression and encryption disabled.",
+			               root->path.c_str(), skipped);
+		}
 		return;
 	}
 
-	if ( filelength(fileno(fp)) < (int)(sizeof(VP_FILE_HEADER) + (sizeof(int) * 3)) ) {
+	if (cf_stdio_seek(fp, 0, SEEK_END) != 0 ||
+	    cf_stdio_tell(fp) < static_cast<int64_t>(sizeof(VP_FILE_HEADER) + sizeof(int) * 3) ||
+	    cf_stdio_seek(fp, 0, SEEK_SET) != 0) {
 		mprintf(( "Skipping VP file ('%s') of invalid size...\n", root->path.c_str() ));
 		fclose(fp);
 		return;
@@ -1095,16 +1134,25 @@ void cf_search_root_pack(int root_index)
 		fclose(fp);
 		return;
 	}
+	if (memcmp(VP_header.id, "VPVP", sizeof(VP_header.id)) != 0) {
+		mprintf(("Skipping VP file '%s' because its VPVP signature is missing.\n", root->path.c_str()));
+		fclose(fp);
+		return;
+	}
 
 	VP_header.version = INTEL_INT( VP_header.version ); //-V570
 	VP_header.index_offset = INTEL_INT( VP_header.index_offset ); //-V570
 	VP_header.num_files = INTEL_INT( VP_header.num_files ); //-V570
 
+	if (VP_header.index_offset < static_cast<int>(sizeof(VP_FILE_HEADER)) ||
+	    cf_stdio_seek(fp, VP_header.index_offset, SEEK_SET) != 0) {
+		mprintf(("Skipping VP file '%s' because its signed 32-bit index offset (%d) is invalid.\n",
+		         root->path.c_str(), VP_header.index_offset));
+		fclose(fp);
+		return;
+	}
+
 	mprintf(( "Searching root pack '%s' ... ", root->path.c_str() ));
-
-	// Read index info
-	fseek(fp, VP_header.index_offset, SEEK_SET);
-
 
 	SCP_string search_path;
 	SCP_string sub_path;
@@ -1113,6 +1161,7 @@ void cf_search_root_pack(int root_index)
 	SCP_vector<_file_list_t> files;
 
 	files.reserve(256);		// should be set to a good baseline of files per path
+	int invalid_entries = 0;
 
 	// Go through all the files
 	int i;
@@ -1128,6 +1177,11 @@ void cf_search_root_pack(int root_index)
 		find.size = INTEL_INT( find.size ); //-V570
 		find.write_time = INTEL_INT( find.write_time ); //-V570
 		find.filename[sizeof(find.filename)-1] = '\0';
+
+		if (find.size != 0 && (find.offset <= 0 || find.size < 0)) {
+			++invalid_entries;
+			continue;
+		}
 
 		if ( find.size == 0 )	{
 			if ( !stricmp(find.filename, "..")) {
@@ -1166,7 +1220,7 @@ void cf_search_root_pack(int root_index)
 
 			//mprintf(( "Current dir = '%s'\n", search_path.c_str() ));
 		} else {
-			if (path_type != CF_TYPE_INVALID && find.offset > 0 && find.size > 0) {
+			if (path_type != CF_TYPE_INVALID) {
 				char *ext = strrchr( find.filename, '.' );
 				if ( ext )	{
 					if ( is_ext_in_list( Pathtypes[path_type].extensions, ext ) )	{
@@ -1196,6 +1250,10 @@ void cf_search_root_pack(int root_index)
 	fclose(fp);
 
 	mprintf(( "%i files\n", num_files ));
+	if (invalid_entries != 0) {
+		mprintf(("VP pack '%s' skipped %d entries with invalid signed 32-bit offsets or sizes.\n",
+		         root->path.c_str(), invalid_entries));
+	}
 }
 
 void cf_search_memory_root(int root_index) {

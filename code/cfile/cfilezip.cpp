@@ -179,8 +179,9 @@ time_t zip_mtime(uint16_t date, uint16_t time)
 
 } // namespace
 
-bool cf_read_zip_index(FILE* fp, SCP_vector<CFilePackEntry>& entries)
+bool cf_read_zip_index(FILE* fp, SCP_vector<CFilePackEntry>& entries, size_t& unsupported_members)
 {
+	unsupported_members = 0;
 	if (cf_stdio_seek(fp, 0, SEEK_END) != 0) {
 		return false;
 	}
@@ -209,8 +210,7 @@ bool cf_read_zip_index(FILE* fp, SCP_vector<CFilePackEntry>& entries)
 		const auto flags = le16(header.data() + 8);
 		const auto attributes = le32(header.data() + 38);
 		const auto file_type = (attributes >> 16) & 0170000;
-		if (name_size == 0 || le16(header.data() + 10) != 0 || (flags & ~ZIP_STORE_FLAGS) != 0 ||
-		    (attributes & 0x18) != 0 || (file_type != 0 && file_type != 0100000)) {
+		if (name_size == 0 || (attributes & 0x18) != 0 || (file_type != 0 && file_type != 0100000)) {
 			continue;
 		}
 		SCP_string path(name_size, '\0');
@@ -218,6 +218,10 @@ bool cf_read_zip_index(FILE* fp, SCP_vector<CFilePackEntry>& entries)
 			return false;
 		}
 		if (path.back() == '/' || path.back() == '\\') {
+			continue;
+		}
+		if (le16(header.data() + 10) != 0 || (flags & ~ZIP_STORE_FLAGS) != 0) {
+			++unsupported_members;
 			continue;
 		}
 

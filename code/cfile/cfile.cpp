@@ -1829,7 +1829,7 @@ int cfile_get_path_type(const SCP_string& dir)
 
 		// don't allow unknown subdirs directly under data
 		if (Pathtype.index == CF_TYPE_DATA) {
-			if (!stricmp(buf.c_str(), Pathtype.path)) {
+			if (buf == Pathtype.path) {
 				best_match = CF_TYPE_DATA;
 			}
 

@@ -265,7 +265,7 @@ void LabUi::build_background_list()
 			auto res = cf_find_file_location((filename + ".fs2").c_str(), CF_TYPE_MISSIONS);
 
 			if (res.found) {
-				auto location = get_directory_or_vp(res.full_name.c_str());
+				auto location = get_mission_source_label(res.full_name, res.offset != 0);
 
 				directories[location].push_back(filename);
 			}

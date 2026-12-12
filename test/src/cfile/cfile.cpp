@@ -1,5 +1,9 @@
 
 #include <cfile/cfile.h>
+#define _CFILE_INTERNAL
+#include <cfile/cfilearchive.h>
+#undef _CFILE_INTERNAL
+#include <cfile/cfilepack.h>
 #include <cfile/cfilesystem.h>
 #include <cmdline/cmdline.h>
 #include <globalincs/systemvars.h>
@@ -9,6 +13,16 @@
 #include <osapi/dialogs.h>
 #include <sound/audiostr.h>
 #include <utils/finally.h>
+
+#include <climits>
+#include <fstream>
+#include <iterator>
+
+#ifdef _WIN32
+#include <io.h>
+#include <windows.h>
+#include <winioctl.h>
+#endif
 
 #include "util/FSTestFixture.h"
 
@@ -47,6 +61,36 @@ TEST_F(CFileInitTest, right_data_case) {
 	ASSERT_FALSE(cfile_init(cfile_dir.c_str()));
 
 	ASSERT_TRUE(cf_exists("ships.tbl", CF_TYPE_TABLES));
+}
+
+TEST_F(CFileInitTest, warns_once_for_unsupported_zip_members)
+{
+	const auto archive = SCP_string(TEST_DATA_PATH) + "/cfile/warns_once_for_unsupported_zip_members/mixed.zip";
+	auto fp = fopen(archive.c_str(), "rb");
+	ASSERT_NE(fp, nullptr);
+	auto close = util::finally([&] { fclose(fp); });
+	SCP_vector<CFilePackEntry> entries;
+	size_t unsupported_members;
+	ASSERT_TRUE(cf_read_zip_index(fp, entries, unsupported_members));
+	EXPECT_EQ(unsupported_members, 2u);
+
+	const auto warnings_before = Global_warning_count;
+	const auto saved_running_unittests = running_unittests;
+	const auto saved_noninteractive = Cmdline_noninteractive;
+	auto restore = util::finally([&] {
+		running_unittests = saved_running_unittests;
+		Cmdline_noninteractive = saved_noninteractive;
+	});
+	// Exercise the release warning while letting indexing continue without opening a dialog.
+	running_unittests = false;
+	Cmdline_noninteractive = true;
+	const SCP_string root = SCP_string(TEST_DATA_PATH) + DIR_SEPARATOR_STR "test";
+	ASSERT_EQ(cfile_init(root.c_str()), 0);
+
+	EXPECT_EQ(Global_warning_count, warnings_before + 1);
+	EXPECT_TRUE(cf_exists_full("stored.tbl", CF_TYPE_TABLES));
+	EXPECT_FALSE(cf_exists_full("deflated.tbl", CF_TYPE_TABLES));
+	EXPECT_FALSE(cf_exists_full("encrypted.tbl", CF_TYPE_TABLES));
 }
 
 class CFileTest : public test::FSTestFixture {
@@ -212,6 +256,11 @@ TEST_F(CFileTest, reads_zip_and_tar_packs)
 		ASSERT_EQ(cfseek(fp, -20, CF_SEEK_CUR), 0);
 		EXPECT_EQ(cftell(fp), 0);
 		EXPECT_EQ(cfgetc(fp), 'a');
+		ASSERT_EQ(cfseek(fp, INT_MAX, CF_SEEK_CUR), 0);
+		EXPECT_EQ(cftell(fp), 6);
+		EXPECT_TRUE(cfeof(fp));
+		ASSERT_EQ(cfseek(fp, -1, CF_SEEK_SET), 0);
+		EXPECT_EQ(cftell(fp), 0);
 	}
 
 	for (const auto name : {"zip-empty.tbl", "tar-empty.tbl"}) {
@@ -236,9 +285,18 @@ TEST_F(CFileTest, reads_zip_and_tar_packs)
 		EXPECT_TRUE(cfeof(fp));
 	}
 
-	EXPECT_FALSE(cf_exists("deflated.tbl", CF_TYPE_TABLES));
-	EXPECT_FALSE(cf_exists("tar-link.tbl", CF_TYPE_TABLES));
-	EXPECT_FALSE(cf_exists("outside.tbl", CF_TYPE_TABLES));
+	EXPECT_FALSE(cf_exists_full("tar-link.tbl", CF_TYPE_TABLES));
+	EXPECT_FALSE(cf_exists_full("outside.tbl", CF_TYPE_TABLES));
+	EXPECT_TRUE(cf_exists_full("case-test.cfg", CF_TYPE_DATA));
+
+	for (const char format : {'g', 'u'}) {
+		const auto name = SCP_string("formats/") + SCP_string(90, format) + "/path.tbl";
+		SCOPED_TRACE(name);
+		auto fp = cfopen(name.c_str(), "rb", CF_TYPE_TABLES);
+		ASSERT_NE(fp, nullptr);
+		auto close = util::finally([&] { cfclose(fp); });
+		EXPECT_EQ(cfgetc(fp), format);
+	}
 
 	SCP_vector<SCP_string> tables;
 	EXPECT_EQ(cf_get_file_list(tables, CF_TYPE_TABLES, "bundled/*.tbl", CF_SORT_NAME), 5);
@@ -248,6 +306,121 @@ TEST_F(CFileTest, reads_zip_and_tar_packs)
 	                                        "bundled" DIR_SEPARATOR_STR "zip-lz41",
 	                                        "bundled" DIR_SEPARATOR_STR "zip-pack"};
 	EXPECT_EQ(expected, tables);
+}
+
+namespace {
+
+SCP_vector<char> read_pack_fixture(const char* name)
+{
+	const auto path = SCP_string(TEST_DATA_PATH) + "/cfile/reads_zip_and_tar_packs/" + name;
+	std::ifstream input(path, std::ios::binary);
+	return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+}
+
+} // namespace
+
+TEST(CFileStandalone, rejects_truncated_and_corrupt_packs)
+{
+	for (const auto name : {"stores.ZIP", "plain.tar"}) {
+		SCOPED_TRACE(name);
+		auto bytes = read_pack_fixture(name);
+		ASSERT_FALSE(bytes.empty());
+		const bool zip = name[0] == 's';
+		const auto path = testing::TempDir() + "cfile-truncated-pack.tmp";
+		auto fp = fopen(path.c_str(), "w+b");
+		ASSERT_NE(fp, nullptr);
+		auto close = util::finally([&] {
+			fclose(fp);
+			remove(path.c_str());
+		});
+
+		const auto parse = [&] {
+			SCP_vector<CFilePackEntry> entries;
+			size_t unsupported_members;
+			return zip ? cf_read_zip_index(fp, entries, unsupported_members) : cf_read_tar_index(fp, entries);
+		};
+		for (size_t size = 0; size < bytes.size(); ++size) {
+			ASSERT_FALSE(parse()) << "accepted prefix of " << size << " bytes";
+			ASSERT_EQ(cf_stdio_seek(fp, 0, SEEK_END), 0);
+			ASSERT_NE(fputc(static_cast<unsigned char>(bytes[size]), fp), EOF);
+			ASSERT_EQ(fflush(fp), 0);
+		}
+		ASSERT_TRUE(parse());
+
+		ASSERT_EQ(cf_stdio_seek(fp, 0, SEEK_SET), 0);
+		ASSERT_NE(fputc(bytes.front() ^ 1, fp), EOF);
+		ASSERT_EQ(fflush(fp), 0);
+		EXPECT_FALSE(parse());
+	}
+}
+
+TEST(CFileStandalone, seek_clamps_position_already_past_end)
+{
+	CFILE file{};
+	file.size = 6;
+	file.raw_position = 9;
+	ASSERT_EQ(cfseek(&file, 1, CF_SEEK_CUR), 0);
+	EXPECT_EQ(cftell(&file), 6);
+	file.raw_position = 9;
+	ASSERT_EQ(cfseek(&file, -2, CF_SEEK_CUR), 0);
+	EXPECT_EQ(cftell(&file), 6);
+}
+
+TEST_F(CFileTest, reads_pack_members_beyond_4_gib)
+{
+	// The ZIP64 tail has absolute offsets for this position. The TAR starts with a 4 GiB padding member.
+	constexpr int64_t tail_offset = (INT64_C(1) << 32) + 512;
+	for (const bool zip : {true, false}) {
+		SCOPED_TRACE(zip ? "ZIP64" : "TAR");
+		const auto path = testing::TempDir() + (zip ? "cfile-large.zip" : "cfile-large.tar");
+		auto fp = fopen(path.c_str(), "w+b");
+		ASSERT_NE(fp, nullptr);
+		auto close = util::finally([&] {
+			fclose(fp);
+			remove(path.c_str());
+		});
+#ifdef _WIN32
+		const auto handle = reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(fp)));
+		DWORD bytes_returned = 0;
+		if (!DeviceIoControl(handle, FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &bytes_returned, nullptr)) {
+			GTEST_SKIP() << "The test filesystem does not support sparse files";
+		}
+#endif
+		if (!zip) {
+			const auto header = read_pack_fixture("large-tar-header.bin");
+			ASSERT_EQ(header.size(), 512u);
+			ASSERT_EQ(fwrite(header.data(), 1, header.size(), fp), header.size());
+		}
+		const auto tail = read_pack_fixture(zip ? "large-zip-tail.bin" : "plain.tar");
+		ASSERT_FALSE(tail.empty());
+		ASSERT_EQ(cf_stdio_seek(fp, tail_offset, SEEK_SET), 0);
+		ASSERT_EQ(fwrite(tail.data(), 1, tail.size(), fp), tail.size());
+		ASSERT_EQ(fflush(fp), 0);
+
+		SCP_vector<CFilePackEntry> entries;
+		size_t unsupported_members;
+		ASSERT_TRUE(zip ? cf_read_zip_index(fp, entries, unsupported_members) : cf_read_tar_index(fp, entries));
+		const auto expected = zip ? "data/tables/large.tbl" : "./data/tables/bundled/tar-pack.tbl";
+		const auto member = std::find_if(entries.begin(), entries.end(), [expected](const CFilePackEntry& entry) {
+			return entry.path == expected;
+		});
+		ASSERT_NE(member, entries.end());
+		ASSERT_GT(member->offset, UINT32_MAX);
+		ASSERT_EQ(member->size, 6u);
+
+		CFileLocation location(true);
+		location.full_name = path;
+		location.name_ext = "large.tbl";
+		location.offset = member->offset;
+		location.size = static_cast<size_t>(member->size);
+		auto file = cfopen_special(location, "rb", CF_TYPE_TABLES);
+		ASSERT_NE(file, nullptr);
+		auto close_member = util::finally([&] { cfclose(file); });
+		ASSERT_EQ(cfseek(file, -3, CF_SEEK_END), 0);
+		char data[4]{};
+		EXPECT_EQ(cfread(data, 1, 3, file), 3);
+		EXPECT_STREQ(data, "def");
+	}
 }
 
 TEST_F(CFileTest, subfolder_list)

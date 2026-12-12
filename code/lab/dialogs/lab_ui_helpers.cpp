@@ -56,16 +56,20 @@ SCP_string get_prop_table_text(const prop_info* pip)
 	return table_viewer::get_table_entry_text("props.tbl", "*-prp.tbm", pip->name.c_str(), "No props.tbl found.\r\n");
 }
 
-SCP_string get_directory_or_vp(const char* path)
+SCP_string get_mission_source_label(const SCP_string& path, bool packed)
 {
-	SCP_string result(path);
+	const auto separator = path.rfind(DIR_SEPARATOR_CHAR);
+	const auto name_start = separator == SCP_string::npos ? 0 : separator + 1;
+	if (packed) {
+		const auto extension = path.rfind('.');
+		return path.substr(name_start, extension - name_start);
+	}
 
 	// Is this a mission in a directory?
+	SCP_string result(path);
 	size_t found = result.find("data" DIR_SEPARATOR_STR "missions");
-
-	if (found == std::string::npos) // Guess not
-	{
-		found = result.find(".vp");
+	if (found == SCP_string::npos) {
+		return result.substr(name_start);
 	}
 
 	const auto directory_name_pos = result.rfind(DIR_SEPARATOR_CHAR, found - strlen(DIR_SEPARATOR_STR) - 1);

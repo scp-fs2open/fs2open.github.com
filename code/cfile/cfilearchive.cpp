@@ -162,8 +162,14 @@ int cfseek( CFILE *cfile, int offset, int where )
 	}
 
 	// Clamp the member-relative position before adding its absolute offset in the pack.
-	const auto goal = offset < 0 ? base - std::min(base, static_cast<size_t>(-static_cast<int64_t>(offset)))
-	                             : base + std::min(cfile->size - base, static_cast<size_t>(offset));
+	size_t goal;
+	if (offset < 0) {
+		const auto distance = static_cast<size_t>(-static_cast<int64_t>(offset));
+		goal = std::min(base - std::min(base, distance), cfile->size);
+	} else {
+		base = std::min(base, cfile->size);
+		goal = base + std::min(cfile->size - base, static_cast<size_t>(offset));
+	}
 
 	if (cfile->fp) {
 		const auto position = cfile->lib_offset + goal;

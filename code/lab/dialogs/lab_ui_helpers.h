@@ -16,6 +16,6 @@ SCP_string get_asteroid_table_text(const asteroid_info* aip);
 
 SCP_string get_prop_table_text(const prop_info* pip);
 
-SCP_string get_directory_or_vp(const char* path);
+SCP_string get_mission_source_label(const SCP_string& path, bool packed);
 
 bool graphics_options_changed();

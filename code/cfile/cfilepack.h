@@ -1,5 +1,4 @@
-#ifndef CFILE_CFILEPACK_H
-#define CFILE_CFILEPACK_H
+#pragma once
 
 #include "globalincs/vmallocator.h"
 
@@ -15,7 +14,7 @@ struct CFilePackEntry {
 	time_t mtime;
 };
 
-bool cf_read_zip_index(FILE* fp, SCP_vector<CFilePackEntry>& entries);
+bool cf_read_zip_index(FILE* fp, SCP_vector<CFilePackEntry>& entries, size_t& unsupported_members);
 bool cf_read_tar_index(FILE* fp, SCP_vector<CFilePackEntry>& entries);
 
 inline int cf_stdio_seek(FILE* fp, int64_t offset, int origin)
@@ -48,5 +47,3 @@ inline bool cf_pack_read_at(FILE* fp, uint64_t offset, void* data, size_t size)
 	return offset <= INT64_MAX && cf_stdio_seek(fp, static_cast<int64_t>(offset), SEEK_SET) == 0 &&
 	       fread(data, 1, size, fp) == size;
 }
-
-#endif
