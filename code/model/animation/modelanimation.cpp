@@ -292,12 +292,15 @@ namespace animation {
 		}
 		else if (instanceData.state == ModelAnimationState::PAUSED) {
 			// a completed animation already holds its final pose, so starting it forward again changes nothing
-			if (instanceData.instance_flags[Animation_Instance_Flags::Completed] && direction == ModelAnimationDirection::FWD)
+			if (instanceData.instance_flags[Animation_Instance_Flags::Completed] && direction == ModelAnimationDirection::FWD && !force)
 				return;
 
 			instanceData.instance_flags.remove(Animation_Instance_Flags::Completed);
 			instanceData.state = ModelAnimationState::RUNNING;
-			return;
+
+			// a forced start restarts the animation below; it must not be PAUSED when play() steps it
+			if (!force)
+				return;
 		}
 
 		float timeOffset = multiOverrideTime != nullptr ? *multiOverrideTime : 0.0f;
