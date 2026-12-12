@@ -67,6 +67,12 @@ void verticalize_object(matrix* orient) {
 	vm_fix_matrix(orient); // just in case something odd occurs.
 }
 
+// +Layer: lines are unquoted, so ; /* and !* would start a comment and a " would open a quote; the layer lists are quoted
+bool layer_name_is_saveable(const SCP_string& name) {
+	return name.find_first_of("\";") == SCP_string::npos && name.find("/*") == SCP_string::npos &&
+		name.find("!*") == SCP_string::npos;
+}
+
 }
 
 namespace fso::fred {
@@ -884,6 +890,12 @@ bool EditorViewport::isLayerVisible(size_t layerIndex) const {
 
 void EditorViewport::syncMissionLayerNames() const {
 	The_mission.fred_layers = _layerNames;
+	The_mission.fred_hidden_layers.clear();
+	for (size_t i = 0; i < _layerNames.size(); ++i) {
+		if (!_layerVisibility[i]) {
+			The_mission.fred_hidden_layers.push_back(_layerNames[i]);
+		}
+	}
 }
 
 void EditorViewport::setObjectLayerByIndex(int objectIndex, size_t layerIndex) {
@@ -925,6 +937,12 @@ bool EditorViewport::addLayer(const SCP_string& name, SCP_string* errorMessage) 
 		}
 		return false;
 	}
+	if (!layer_name_is_saveable(name)) {
+		if (errorMessage != nullptr) {
+			*errorMessage = "Layer names cannot contain quotation marks, semicolons, /* or !*.";
+		}
+		return false;
+	}
 	if (getLayerIndex(name) != static_cast<size_t>(-1)) {
 		if (errorMessage != nullptr) {
 			*errorMessage = "Layer names must be unique.";
@@ -935,6 +953,7 @@ bool EditorViewport::addLayer(const SCP_string& name, SCP_string* errorMessage) 
 	_layerNames.push_back(name);
 	_layerVisibility.push_back(true);
 	syncMissionLayerNames();
+	editor->missionChanged();
 	editor->notifyLayerStructureChanged();
 	editor->notifyLayerListChanged();
 	return true;
@@ -968,6 +987,7 @@ bool EditorViewport::deleteLayer(const SCP_string& name, SCP_string* errorMessag
 		setObjectLayerByIndex(objIdx, 0);
 	}
 	syncMissionLayerNames();
+	editor->missionChanged();
 	editor->notifyLayerStructureChanged();
 	editor->notifyLayerListChanged();
 	return true;
@@ -977,6 +997,12 @@ bool EditorViewport::renameLayer(const SCP_string& oldName, const SCP_string& ne
 	if (newName.empty()) {
 		if (errorMessage != nullptr) {
 			*errorMessage = "Layer name cannot be empty.";
+		}
+		return false;
+	}
+	if (!layer_name_is_saveable(newName)) {
+		if (errorMessage != nullptr) {
+			*errorMessage = "Layer names cannot contain quotation marks, semicolons, /* or !*.";
 		}
 		return false;
 	}
@@ -1018,6 +1044,7 @@ bool EditorViewport::renameLayer(const SCP_string& oldName, const SCP_string& ne
 	}
 
 	syncMissionLayerNames();
+	editor->missionChanged();
 	editor->notifyLayerStructureChanged();
 	editor->notifyLayerListChanged();
 	return true;
@@ -1041,6 +1068,8 @@ bool EditorViewport::setLayerVisibility(const SCP_string& name, bool visible, SC
 		}
 	}
 
+	// saved with the mission, but like the camera position a change of view does not mark the mission changed
+	syncMissionLayerNames();
 	needsUpdate();
 	editor->notifyLayerVisibilityChanged();
 	return true;
@@ -1063,7 +1092,9 @@ bool EditorViewport::getLayerVisibility(const SCP_string& name, bool* visible, S
 
 void EditorViewport::showAllLayers() {
 	std::fill(_layerVisibility.begin(), _layerVisibility.end(), true);
+	syncMissionLayerNames();
 	needsUpdate();
+	editor->notifyLayerVisibilityChanged();
 }
 
 int EditorViewport::getHiddenLayerCount() const {
@@ -1086,6 +1117,11 @@ void EditorViewport::reloadLayersFromMission() {
 	}
 
 	_layerVisibility.resize(_layerNames.size(), true);
+	for (size_t i = 0; i < _layerNames.size(); ++i) {
+		_layerVisibility[i] = std::none_of(The_mission.fred_hidden_layers.begin(),
+			The_mission.fred_hidden_layers.end(),
+			[&](const SCP_string& hidden) { return lcase_equal(hidden, _layerNames[i]); });
+	}
 	syncMissionLayerNames();
 	editor->notifyLayerListChanged();
 
