@@ -415,6 +415,12 @@ class Fred_mission_save {
 	int save_mission_info();
 
 	/**
+	 * @brief Writes one of qtFRED's layer lists ($Editor Layers:, $Hidden Editor Layers:) as a quoted list, or removes
+	 * an old line when the list is empty
+	 */
+	void save_layer_list(const char* tag, const SCP_vector<SCP_string>& names);
+
+	/**
 	 * @brief Saves debriefing to a file
 	 *
 	 * @details Returns the value of CFred_mission_save::err, which is:
