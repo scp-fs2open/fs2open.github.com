@@ -435,7 +435,7 @@ void multi_ship_record_increment_frame()
 	++Oo_info.number_of_frames;
 	++Oo_info.cur_frame_index;
 
-	// Because we are only tracking 30 frames (up to a quarter second on a 120 frame machine), we will have to wrap the index often
+	// Because we are only tracking MAX_FRAMES_RECORDED frames, we will have to wrap the index often
 	if (Oo_info.cur_frame_index == MAX_FRAMES_RECORDED) {
 		Oo_info.cur_frame_index = 0;
 	}
