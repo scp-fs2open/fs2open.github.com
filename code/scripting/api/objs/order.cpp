@@ -399,7 +399,7 @@ ADE_VIRTVAR(Target, l_Order, "object", "Target of the order. Value may also be a
 				objnum = wp->get_objnum();
 			} else if (ohp->aigp->target_name != nullptr) {
 				wpl = find_matching_waypoint_list(ohp->aigp->target_name);
-				if (wpl != nullptr && SCP_vector_inbounds(Waypoint_lists[ohp->aigp->wp_list_index].get_waypoints(), ohp->aigp->int_data)) {
+				if (wpl != nullptr && SCP_vector_inbounds(wpl->get_waypoints(), ohp->aigp->int_data)) {
 					objnum = wpl->get_waypoints()[ohp->aigp->int_data].get_objnum();
 				}
 			}
