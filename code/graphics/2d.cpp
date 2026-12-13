@@ -3918,6 +3918,9 @@ void gr_flip(bool execute_scripting)
 
 	model_process_cached_ui_render_instances();
 
+	// everything this frame has been rendered, so no queued draw can still be using these
+	bm_flush_deferred_releases();
+
 	// In VR, the HUD panel takes this for both eyes at once (see hud_vr_end())
 	if (!openxr_in_stereo_frame()) {
 		gr_imgui_draw_overlay();
