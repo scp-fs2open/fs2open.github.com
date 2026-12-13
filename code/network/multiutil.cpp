@@ -1320,13 +1320,30 @@ int multi_is_builtin_mission()
 	return 0;
 }
 
+// kick the player and return false if its SEXP lists don't match the server's
+bool server_verify_sexp_lists(short player_id, uint builtin_fingerprint, uint dynamic_fingerprint, bool client_dynamic_must_match)
+{
+	int player = find_player_index(player_id);
+	Assert(player >= 0);
+	if (player < 0) {
+		return false;
+	}
+
+	// SEXP packets name operators by number; dynamic SEXPs only matter in the cases dynamic_sexps_must_match names,
+	// on either side (a client's own Lua AI orders shift the order numbers it sends)
+	const bool builtin_differs = (builtin_fingerprint != sexp::builtin_operator_fingerprint());
+	const bool dynamic_differs = (client_dynamic_must_match || sexp::dynamic_sexps_must_match()) &&
+		(dynamic_fingerprint != sexp::dynamic_operator_fingerprint());
+	if (builtin_differs || dynamic_differs) {
+		multi_kick_player(player, 0, KICK_REASON_SEXP_MISMATCH);
+		return false;
+	}
+
+	return true;
+}
+
 // verify that the player has a valid mission file and do 1 of 3 things
-void server_verify_filesig(short player_id,
-	ushort sum_sig,
-	int length_sig,
-	uint builtin_fingerprint,
-	uint dynamic_fingerprint,
-	bool client_dynamic_must_match)
+void server_verify_filesig(short player_id, ushort sum_sig, int length_sig)
 {   	
 	net_player *pl;
    int player;
@@ -1339,16 +1356,6 @@ void server_verify_filesig(short player_id,
 		return;
 	}
 	pl = &Net_players[player];
-
-	// SEXP packets name operators by number; dynamic SEXPs only matter in the cases dynamic_sexps_must_match names,
-	// on either side (a client's own Lua AI orders shift the order numbers it sends)
-	const bool builtin_differs = (builtin_fingerprint != sexp::builtin_operator_fingerprint());
-	const bool dynamic_differs = (client_dynamic_must_match || sexp::dynamic_sexps_must_match()) &&
-		(dynamic_fingerprint != sexp::dynamic_operator_fingerprint());
-	if (builtin_differs || dynamic_differs) {
-		multi_kick_player(player, 0, KICK_REASON_SEXP_MISMATCH);
-		return;
-	}
 
 	// if the current mission is a builtin mission, check stuff out
 	is_builtin = multi_is_builtin_mission();

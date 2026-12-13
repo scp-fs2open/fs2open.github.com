@@ -4605,12 +4605,10 @@ void process_file_sig_packet(ubyte *data, header *hinfo)
 	GET_UINT(dynamic_fingerprint);
 	GET_DATA(dynamic_must_match);
 	PACKET_SET_SIZE();
-	server_verify_filesig(hinfo->id,
-		sum_sig,
-		length_sig,
-		builtin_fingerprint,
-		dynamic_fingerprint,
-		dynamic_must_match != 0);
+
+	if (server_verify_sexp_lists(hinfo->id, builtin_fingerprint, dynamic_fingerprint, dynamic_must_match != 0)) {
+		server_verify_filesig(hinfo->id, sum_sig, length_sig);
+	}
 }
 
 void send_file_sig_request(char *file_name)
