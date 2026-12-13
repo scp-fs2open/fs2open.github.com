@@ -1381,9 +1381,6 @@ ship_info::ship_info()
 	ask_help_shield_percent = DEFAULT_ASK_HELP_SHIELD_PERCENT;
 	ask_help_hull_percent = DEFAULT_ASK_HELP_HULL_PERCENT;
 
-	memset(&ct_info, 0, sizeof(trail_info) * MAX_SHIP_CONTRAILS);
-	ct_count = 0;
-
 	shield_color[0] = 255;
 	shield_color[1] = 255;
 	shield_color[2] = 255;
@@ -4538,17 +4535,11 @@ static void parse_ship_values(ship_info* sip, const bool is_template, const bool
 	while ( optional_string("$Trail:") ) {
 		// setting '+ClearAll' resets the trails
 		if ( optional_string("+ClearAll")) {
-			memset(&sip->ct_info, 0, sizeof(trail_info) * MAX_SHIP_CONTRAILS);
-			sip->ct_count = 0;
+			sip->ct_info.clear();
 		}
 
-		// this means you've reached the max # of contrails for a ship
-		if (sip->ct_count >= MAX_SHIP_CONTRAILS) {
-			Warning(LOCATION, "%s '%s' has more contrails than the max of %d", info_type_name, sip->name, MAX_SHIP_CONTRAILS);
-			break;
-		}
-
-		trail_info *ci = &sip->ct_info[sip->ct_count++];
+		sip->ct_info.emplace_back();
+		trail_info *ci = &sip->ct_info.back();
 		trail_info_init(ci);
 		
 		required_string("+Offset:");
@@ -6725,7 +6716,7 @@ void ship::clear()
 	emp_intensity = -1.0f;
 	emp_decr = 0.0f;
 
-	memset(trail_ptr, 0, MAX_SHIP_CONTRAILS * sizeof(trail *));
+	trail_ptr.clear();
 
 	tag_total = 0.0f;
 	tag_left = -1.0f;
@@ -6748,10 +6739,8 @@ void ship::clear()
 
 	current_viewpoint = -1;
 
-	for (int i = 0; i < MAX_SHIP_CONTRAILS; i++)
-		ABtrail_ptr[i] = NULL;
-	memset(&ab_info, 0, MAX_SHIP_CONTRAILS * sizeof(trail_info));
-	ab_count = 0;
+	ABtrail_ptr.clear();
+	ab_info.clear();
 
 	glow_point_bank_active.clear();
 
@@ -10989,8 +10978,9 @@ static void show_ship_subsys_count()
 static void ship_init_afterburners(ship *shipp)
 {
 	Assert( shipp );
+	Assert( shipp->ABtrail_ptr.empty() );
 
-	shipp->ab_count = 0;
+	shipp->ab_info.clear();
 
 	if (shipp->ship_info_index < 0) {
 		Int3();
@@ -11014,17 +11004,12 @@ static void ship_init_afterburners(ship *shipp)
 		thruster_bank *bank = &pm->thrusters[i];
 
 		for (int j = 0; j < bank->num_points; j++) {
-			// this means you've reached the max # of AB trails for a ship
-			if (shipp->ab_count >= MAX_SHIP_CONTRAILS) {
-				Int3();
-				break;
-			}
-
-			trail_info *ci = &shipp->ab_info[shipp->ab_count];
-
 			if (bank->points[j].norm.xyz.z > -0.5f) {
 				continue; // only make ab trails for thrusters that are pointing backwards
 			}
+
+			shipp->ab_info.emplace_back();
+			trail_info *ci = &shipp->ab_info.back();
 
 			ci->pt = bank->points[j].pnt; //offset
 
@@ -11044,9 +11029,7 @@ static void ship_init_afterburners(ship *shipp)
 			ci->texture.bitmap_id = sip->afterburner_trail.bitmap_id; // table loaded bitmap used on this ships burner trails
 			ci->texture_stretch = sip->afterburner_trail_tex_stretch;
 
-			nprintf(("AB TRAIL", "AB trail point #%d made for '%s'\n", shipp->ab_count, shipp->ship_name));
-
-			shipp->ab_count++;
+			nprintf(("AB TRAIL", "AB trail point #" SIZE_T_ARG " made for '%s'\n", shipp->ab_info.size() - 1, shipp->ship_name));
 		}
 	}
 }
