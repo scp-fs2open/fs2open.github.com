@@ -110,26 +110,21 @@ void ct_ship_process(ship *shipp)
 
 	Assert(shipp != NULL);
 	Assert(shipp->objnum >= 0);
-	
-	// if trails aren't enabled, return
-	if (!ct_display_contrails(shipp)) {
-		return;
-	}
 
 	int idx;		
 	object *objp;
 	objp = &Objects[shipp->objnum];
 
 	// if this is not a ship, we don't care
-	if((objp->type != OBJ_SHIP) || (Ship_info[Ships[objp->instance].ship_info_index].ct_count <= 0)){
+	if(objp->type != OBJ_SHIP){
 		return;
 	}
 
 	Assert(objp->instance >= 0);
 	shipp = &Ships[objp->instance];
 
-	// if the object is below the critical limit
-	if(ct_below_limit(objp)){
+	// if the ship has no trails, trails aren't enabled, or the object is below the critical limit
+	if((Ship_info[shipp->ship_info_index].ct_count <= 0) || !ct_display_contrails(shipp) || ct_below_limit(objp)){
 		// kill any active trails he has
 		for(idx=0; idx<MAX_SHIP_CONTRAILS; idx++){
 			if(shipp->trail_ptr[idx] != NULL){
@@ -138,7 +133,7 @@ void ct_ship_process(ship *shipp)
 			}
 		}
 
-		// don't create or update trails if we're not moving fast enough
+		// don't create or update trails
 		return;
 	}
 
@@ -183,11 +178,6 @@ int ct_has_contrails(ship *shipp)
 // update active contrails - moving existing ones, adding new ones where necessary
 void ct_update_contrails(ship *shipp)
 {
-	// if trails aren't enabled, return
-	if (!ct_display_contrails(shipp)) {
-		return;
-	}
-
 	vec3d v1;
 	int idx;
 	ship_info *sip;
@@ -225,11 +215,6 @@ void ct_create_contrails(ship *shipp)
 #ifdef MULTIPLAYER_BETA_BUILD
 	return;
 #else
-
-	// if trails aren't enabled, return
-	if (!ct_display_contrails(shipp)) {
-		return;
-	}
 
 	vec3d v1;
 	int idx;

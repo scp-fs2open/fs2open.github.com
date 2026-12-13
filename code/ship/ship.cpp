@@ -11718,6 +11718,9 @@ void change_ship_type(int n, int ship_type, int by_sexp)
 
 	decals::invalidateForShip(sp);
 
+	// the trail points belong to the old class
+	ct_ship_delete(sp);
+
 	// point to new ship data
 	ship_model_change(n, ship_type);
 	sp->ship_info_index = ship_type;
