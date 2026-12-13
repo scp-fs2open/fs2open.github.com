@@ -529,6 +529,7 @@ flag_def_list_new<Info_Flags> Ship_flags[] = {
 	{ "large ship deathroll",		Info_Flags::Large_ship_deathroll,	true, false },
 	{ "disable all generic impact debris",    Info_Flags::Disable_all_generic_impact_debris,    true, false },
 	{ "disable all generic explosion debris", Info_Flags::Disable_all_generic_explosion_debris, true, false },
+	{ "ship trails everywhere",		Info_Flags::Ship_trails_everywhere,	true, false },
     // to keep things clean, obsolete options go last
     { "ballistic primaries",		Info_Flags::Ballistic_primaries,	false, false }
 };
