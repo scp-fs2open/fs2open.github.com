@@ -16439,6 +16439,12 @@ void maybe_set_dynamic_chase(ai_info *aip, int hitter_objnum)
 {
 	Assert(Ship_info[Ships[aip->shipnum].ship_info_index].is_fighter_bomber());
 
+	// already attacking a subsystem of the ship that hit us, so carry on
+	if (The_mission.ai_profile()->flags[AI::Profile_Flags::Use_expanded_courage_logic] && aip->mode == AIM_CHASE &&
+		aip->target_objnum == hitter_objnum && aip->targeted_subsys != nullptr) {
+		return;
+	}
+
 	const bool expanded_courage = The_mission.ai_profile()->flags[AI::Profile_Flags::Use_expanded_courage_logic] && aip->target_objnum != hitter_objnum;
 	const bool hitter_is_fighter_bomber = Ship_info[Ships[Objects[hitter_objnum].instance].ship_info_index].is_fighter_bomber();
 	// a ship flying in formation can still be in chase mode from before its order, but it is not attacking anything
