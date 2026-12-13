@@ -354,13 +354,9 @@ bool interpolation_manager::history_reaches_playback() const
 {
 	const int playback = Multi_Timing_Info.get_playback_time(_source_player_index);
 
-	for (const auto& packet : _packets) {
-		if (packet.remote_missiontime <= playback) {
-			return true;
-		}
-	}
-
-	return false;
+	return std::any_of(_packets.begin(), _packets.end(), [playback](const auto& packet) {
+		return packet.remote_missiontime <= playback;
+	});
 }
 
 bool multi_interpolate_get_render_reference(int objnum, int& frame, int& time_after_frame)
