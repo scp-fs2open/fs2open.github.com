@@ -19385,7 +19385,7 @@ void sexp_reset_event(int node)
 		int event_num = mission_event_lookup(name);
 		if (event_num < 0)
 			Warning(LOCATION, "Could not find event '%s'", name);
-		// the running event's own bookkeeping comes after its actions, so its reset waits until then
+		// the running event's result is stored after its actions, so a reset now would be overwritten
 		else if (event_num == Event_index)
 			Event_pending_action = EventAction::Reset;
 		else
@@ -19408,7 +19408,7 @@ void sexp_fail_event(int node)
 			continue;
 		}
 
-		// the running event's own bookkeeping comes after its actions, so its failure waits until then
+		// the running event's result is stored after its actions, so a failure now would be overwritten
 		if (event_num == Event_index)
 		{
 			Event_pending_action = EventAction::Fail;

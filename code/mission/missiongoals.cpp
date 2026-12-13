@@ -1059,14 +1059,19 @@ void mission_process_event( int event )
 	Event_index = -1;
 	Mission_events[event].result = result;
 
-	// handle a self-fail before the bookkeeping below, so that an event which just came out true gets no score or completion sound
+	// handle a self-fail or self-reset before the bookkeeping below, so that an event which just came out true gets no score or completion sound
 	if (Event_pending_action == EventAction::Fail) {
 		mission_event_fail(event);
 		return;
 	}
+	// no return here, because a reset still needs the update packet at the end
+	if (Event_pending_action == EventAction::Reset) {
+		mission_event_reset(event);
+		result = 0;
+	}
 
-	// if the sexpression is known false, then no need to evaluate anymore, unless it reset itself
-	if ((sindex >= 0) && (Sexp_nodes[sindex].value == SEXP_KNOWN_FALSE) && (Event_pending_action != EventAction::Reset)) {
+	// if the sexpression is known false, then no need to evaluate anymore
+	if ((sindex >= 0) && (Sexp_nodes[sindex].value == SEXP_KNOWN_FALSE)) {
 		// (The update this sends would always fire on MULTIPLAYER_MASTER on retail because sindex and the formula were guaranteed to be different)
 		mission_event_set_known_false(event);
 		return;
@@ -1121,10 +1126,6 @@ void mission_process_event( int event )
 			Mission_events[event].timestamp = _timestamp( interval );
 			Mission_events[event].flags |= MEF_TIMESTAMP_HAS_INTERVAL;
 		}
-	}
-
-	if (Event_pending_action == EventAction::Reset) {
-		mission_event_reset(event);
 	}
 
 	// see if anything has changed	
