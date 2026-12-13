@@ -27,7 +27,7 @@
 int ct_below_limit(object *objp);
 
 // Goober0500
-bool ct_display_contrails();
+bool ct_display_contrails(const ship *shipp);
 
 // if an object has active contrails
 int ct_has_contrails(ship *shipp);
@@ -112,7 +112,7 @@ void ct_ship_process(ship *shipp)
 	Assert(shipp->objnum >= 0);
 	
 	// if trails aren't enabled, return
-	if (!ct_display_contrails()) {
+	if (!ct_display_contrails(shipp)) {
 		return;
 	}
 
@@ -184,7 +184,7 @@ int ct_has_contrails(ship *shipp)
 void ct_update_contrails(ship *shipp)
 {
 	// if trails aren't enabled, return
-	if (!ct_display_contrails()) {
+	if (!ct_display_contrails(shipp)) {
 		return;
 	}
 
@@ -227,7 +227,7 @@ void ct_create_contrails(ship *shipp)
 #else
 
 	// if trails aren't enabled, return
-	if (!ct_display_contrails()) {
+	if (!ct_display_contrails(shipp)) {
 		return;
 	}
 
@@ -432,8 +432,11 @@ int ct_has_ABtrails(ship *shipp)
 	return 0;
 }
 
-bool ct_display_contrails()
+bool ct_display_contrails(const ship *shipp)
 {
+	if (Ship_info[shipp->ship_info_index].flags[Ship::Info_Flags::Always_show_ship_trails])
+		return true;
+
 	bool display;
 
 	// normally display trails in a full nebula environment
