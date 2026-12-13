@@ -19385,7 +19385,7 @@ void sexp_reset_event(int node)
 		int event_num = mission_event_lookup(name);
 		if (event_num < 0)
 			Warning(LOCATION, "Could not find event '%s'", name);
-		// the running event's own bookkeeping comes after its actions, so its reset waits until then
+		// the running event's result is stored after its actions, so a reset now would be overwritten
 		else if (event_num == Event_index)
 			Event_pending_action = EventAction::Reset;
 		else
@@ -19419,7 +19419,7 @@ void sexp_fail_event(int node)
 			continue;
 		}
 
-		// the running event's own bookkeeping comes after its actions, so its failure waits until then
+		// the running event's result is stored after its actions, so a failure now would be overwritten
 		if (event_num == Event_index)
 		{
 			Event_pending_action = EventAction::Fail;
@@ -38947,8 +38947,7 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 
 	{ OP_RESET_EVENT, "Reset-Event (Action operator)\r\n"
 		"Clears all information associated with an event, resetting SEXP nodes and status flags so that it is as if the event had never been evaluated.  "
-		"An event that resets itself does so after its actions run, so no other event or directive sees it as true; it is "
-		"re-evaluated at every goal check, with no interval, while its condition stays true, and may run twice in a frame.  "
+		"An event that resets itself does so after its actions run, so no other event or directive sees it as true.  "
 		"Takes 1 or more arguments...\r\n"
 		"\tAll:\tName of the event"
 	},
