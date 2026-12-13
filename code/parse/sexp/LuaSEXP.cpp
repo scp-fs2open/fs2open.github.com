@@ -561,6 +561,7 @@ int LuaSEXP::execute(int node, int parent_node) {
 		}
 	}
 }
+
 bool lua_sexp_quote_text(const char* value, SCP_string& text) {
 	// longer text is cut short when the client parses it, and a leading @ would read the client's own variable
 	if ((strlen(value) >= TOKEN_LENGTH) || (value[0] == '@')) {

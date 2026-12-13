@@ -77,7 +77,9 @@ class player;
 // Version 61 - 4/17/2023 - Added compatibility for whackable asteroids (added force)
 // Version 62 - 5/26/2025 - Added some modular curve input data to turret firing packets; 5/31/2025 - Added another input
 // Version 63 - 8/4/2026 - Added target forward speed to turret and flak fired packets
-// Version 64 - 11/5/2026 - File signature packet carries checksums of the SEXP operator lists
+// Version 64 - 12/13/2026 - File signature packet: added checksums of the SEXP operator lists
+//                           SEXP packet: can carry a call to a Lua SEXP
+//                           Added a kick reason for SEXP lists that differ
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64

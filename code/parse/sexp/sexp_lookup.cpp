@@ -251,6 +251,7 @@ int add_dynamic_sexp(std::unique_ptr<DynamicSEXP>&& sexp, sexp_oper_type type)
 
 	return free_op_index;
 }
+
 static uint add_int_to_fingerprint(uint fingerprint, int value)
 {
 	auto little_endian = INTEL_INT(value);
