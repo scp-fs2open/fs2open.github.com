@@ -9436,7 +9436,7 @@ static void prop_packet_dropped(const char* name, ushort signature, const char* 
 	mprintf(("Prop packet: %s (network signature %d) is missing here: %s\n", name, signature, reason));
 }
 
-// steps every prop made from a packet goes through before it exists: false if it can't have this signature
+// makes a prop's signature free to use here, moving any asteroid that has it; false if another object keeps it
 static bool prop_packet_claim_signature(ushort signature, const char* name)
 {
 	prop_packet_step_signature_counter(signature);
@@ -9525,7 +9525,11 @@ static void process_prop_create(ubyte* data, int& offset, bool apply)
 	GET_VECTOR(orient.vec.uvec);
 	GET_VECTOR(orient.vec.fvec);
 
-	if (!apply || !prop_packet_signature_in_pool(signature) || !prop_packet_claim_signature(signature, name)) {
+	if (!apply || !prop_packet_signature_in_pool(signature)) {
+		return;
+	}
+
+	if (!prop_packet_claim_signature(signature, name)) {
 		return;
 	}
 
