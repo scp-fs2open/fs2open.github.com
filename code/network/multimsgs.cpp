@@ -9436,96 +9436,9 @@ static void prop_packet_dropped(const char* name, ushort signature, const char* 
 	mprintf(("Prop packet: %s (network signature %d) is missing here: %s\n", name, signature, reason));
 }
 
-void process_prop_info_packet(ubyte* data, header* hinfo)
+// steps every prop made from a packet goes through before it exists: false if it can't have this signature
+static bool prop_packet_claim_signature(ushort signature, const char* name)
 {
-	int offset = HEADER_LENGTH;
-	ubyte packet_type;
-	ushort signature = 0;
-	int parsed_index = -1;
-	short prop_class = -1;
-	char name[NAME_LENGTH] = "";
-	vec3d pos = ZERO_VECTOR;
-	matrix orient = IDENTITY_MATRIX;
-
-	GET_DATA(packet_type);
-
-	switch (packet_type) {
-	case PROP_INFO_SPAWN:
-		GET_INT(parsed_index);
-		GET_USHORT(signature);
-		GET_STRING(name);
-		break;
-
-	case PROP_INFO_CREATE:
-		GET_USHORT(signature);
-		GET_STRING(name);
-		GET_SHORT(prop_class);
-		GET_VECTOR(pos);
-		GET_VECTOR(orient.vec.rvec);
-		GET_VECTOR(orient.vec.uvec);
-		GET_VECTOR(orient.vec.fvec);
-		break;
-
-	case PROP_INFO_REMOVE:
-		GET_USHORT(signature);
-		break;
-
-	case PROP_INFO_EXITED:
-		GET_INT(parsed_index);
-		break;
-
-	default:
-		break;
-	}
-
-	PACKET_SET_SIZE();
-
-	// Parse_props belongs to another mission until this one is loaded
-	if (MULTIPLAYER_MASTER || !Multi_mission_loaded) {
-		return;
-	}
-
-	if (packet_type == PROP_INFO_EXITED) {
-		if (!SCP_vector_inbounds(Parse_props, parsed_index)) {
-			mprintf(("Prop packet: a prop that left before this player joined is not in this mission file (index %d)\n",
-				parsed_index));
-			return;
-		}
-
-		auto& p_prop = Parse_props[parsed_index];
-		auto status = parsed_prop_status(p_prop);
-		if (status == PropStatus::PRESENT) {
-			auto& entry = Prop_registry[p_prop.registry_index];
-			entry.objp()->flags.set(Object::Object_Flags::Should_be_dead);
-			prop_cleanup(entry.propnum);
-		} else if (status == PropStatus::NOT_YET_PRESENT) {
-			prop_registry_mark_exited(p_prop.registry_index);
-		}
-		mprintf(("Prop packet: %s left before this player joined\n", p_prop.name));
-		return;
-	}
-
-	// props only get signatures from this pool
-	if (signature < ASTEROID_SIG_MIN || signature >= ASTEROID_SIG_MAX) {
-		return;
-	}
-
-	if (packet_type == PROP_INFO_REMOVE) {
-		object* objp = multi_get_network_object(signature);
-		if (objp != nullptr && objp->type == OBJ_PROP && !objp->flags[Object::Object_Flags::Should_be_dead]) {
-			objp->flags.set(Object::Object_Flags::Should_be_dead);
-			// at once, as prop-vanish does, so a create of the same name in the same frame finds the name free
-			prop_cleanup(objp->instance);
-			mprintf(("Prop packet: removed the prop with network signature %d\n", signature));
-		}
-		return;
-	}
-
-	if (packet_type == PROP_INFO_SPAWN && !SCP_vector_inbounds(Parse_props, parsed_index)) {
-		prop_packet_dropped("(unknown mission prop)", signature, "this mission file has no such prop");
-		return;
-	}
-
 	prop_packet_step_signature_counter(signature);
 
 	// a client numbers its own asteroids, so one can hold the number the server gave this prop; it gets a new number
@@ -9545,37 +9458,172 @@ void process_prop_info_packet(ubyte* data, header* hinfo)
 		if (holder == nullptr || stricmp(holder->prop_name, name) != 0) {
 			prop_packet_dropped(name, signature, "another object has its network signature");
 		}
+		return false;
+	}
+
+	return true;
+}
+
+// props only get signatures from this pool
+static bool prop_packet_signature_in_pool(ushort signature)
+{
+	return signature >= ASTEROID_SIG_MIN && signature < ASTEROID_SIG_MAX;
+}
+
+static void process_prop_spawn(ubyte* data, int& offset, bool apply)
+{
+	int parsed_index;
+	ushort signature;
+	char name[NAME_LENGTH] = "";
+
+	GET_INT(parsed_index);
+	GET_USHORT(signature);
+	GET_STRING(name);
+
+	if (!apply || !prop_packet_signature_in_pool(signature)) {
 		return;
 	}
 
-	if (packet_type == PROP_INFO_SPAWN) {
-		if (parsed_prop_status(Parse_props[parsed_index]) != PropStatus::NOT_YET_PRESENT) {
-			prop_packet_dropped(name, signature, "it is not waiting for its spawn cue");
-			return;
-		}
-
-		// the server's name, since a name taken at spawn gets a generated one that depends on each machine's prop slots
-		int objnum = parse_create_prop(&Parse_props[parsed_index], name);
-		if (objnum < 0) {
-			prop_packet_dropped(name, signature, "the object table is full");
-			return;
-		}
-
-		Objects[objnum].net_signature = signature;
-		mprintf(("Prop packet: %s spawned (network signature %d)\n", name, signature));
-	} else if (packet_type == PROP_INFO_CREATE) {
-		if (prop_class < 0 || prop_class >= prop_info_size()) {
-			prop_packet_dropped(name, signature, "its prop class does not exist");
-			return;
-		}
-
-		int objnum = prop_create(&orient, &pos, prop_class, name);
-		if (objnum < 0) {
-			prop_packet_dropped(name, signature, "the object table is full");
-			return;
-		}
-
-		Objects[objnum].net_signature = signature;
-		mprintf(("Prop packet: created %s (network signature %d)\n", name, signature));
+	if (!SCP_vector_inbounds(Parse_props, parsed_index)) {
+		prop_packet_dropped("(unknown mission prop)", signature, "this mission file has no such prop");
+		return;
 	}
+
+	if (!prop_packet_claim_signature(signature, name)) {
+		return;
+	}
+
+	if (parsed_prop_status(Parse_props[parsed_index]) != PropStatus::NOT_YET_PRESENT) {
+		prop_packet_dropped(name, signature, "it is not waiting for its spawn cue");
+		return;
+	}
+
+	// the server's name, since a name taken at spawn gets a generated one that depends on each machine's prop slots
+	int objnum = parse_create_prop(&Parse_props[parsed_index], name);
+	if (objnum < 0) {
+		prop_packet_dropped(name, signature, "the object table is full");
+		return;
+	}
+
+	Objects[objnum].net_signature = signature;
+	mprintf(("Prop packet: %s spawned (network signature %d)\n", name, signature));
+}
+
+static void process_prop_create(ubyte* data, int& offset, bool apply)
+{
+	ushort signature;
+	char name[NAME_LENGTH] = "";
+	short prop_class;
+	vec3d pos;
+	matrix orient;
+
+	GET_USHORT(signature);
+	GET_STRING(name);
+	GET_SHORT(prop_class);
+	GET_VECTOR(pos);
+	GET_VECTOR(orient.vec.rvec);
+	GET_VECTOR(orient.vec.uvec);
+	GET_VECTOR(orient.vec.fvec);
+
+	if (!apply || !prop_packet_signature_in_pool(signature) || !prop_packet_claim_signature(signature, name)) {
+		return;
+	}
+
+	if (prop_class < 0 || prop_class >= prop_info_size()) {
+		prop_packet_dropped(name, signature, "its prop class does not exist");
+		return;
+	}
+
+	int objnum = prop_create(&orient, &pos, prop_class, name);
+	if (objnum < 0) {
+		prop_packet_dropped(name, signature, "the object table is full");
+		return;
+	}
+
+	Objects[objnum].net_signature = signature;
+	mprintf(("Prop packet: created %s (network signature %d)\n", name, signature));
+}
+
+static void process_prop_remove(ubyte* data, int& offset, bool apply)
+{
+	ushort signature;
+
+	GET_USHORT(signature);
+
+	if (!apply || !prop_packet_signature_in_pool(signature)) {
+		return;
+	}
+
+	object* objp = multi_get_network_object(signature);
+	if (objp != nullptr && objp->type == OBJ_PROP && !objp->flags[Object::Object_Flags::Should_be_dead]) {
+		objp->flags.set(Object::Object_Flags::Should_be_dead);
+		// at once, as prop-vanish does, so a create of the same name in the same frame finds the name free
+		prop_cleanup(objp->instance);
+		mprintf(("Prop packet: removed the prop with network signature %d\n", signature));
+	}
+}
+
+static void process_prop_exited(ubyte* data, int& offset, bool apply)
+{
+	int parsed_index;
+
+	GET_INT(parsed_index);
+
+	if (!apply) {
+		return;
+	}
+
+	if (!SCP_vector_inbounds(Parse_props, parsed_index)) {
+		mprintf(("Prop packet: a prop that left before this player joined is not in this mission file (index %d)\n",
+			parsed_index));
+		return;
+	}
+
+	auto& p_prop = Parse_props[parsed_index];
+	auto status = parsed_prop_status(p_prop);
+	if (status == PropStatus::PRESENT) {
+		auto& entry = Prop_registry[p_prop.registry_index];
+		entry.objp()->flags.set(Object::Object_Flags::Should_be_dead);
+		prop_cleanup(entry.propnum);
+	} else if (status == PropStatus::NOT_YET_PRESENT) {
+		prop_registry_mark_exited(p_prop.registry_index);
+	}
+	mprintf(("Prop packet: %s left before this player joined\n", p_prop.name));
+}
+
+void process_prop_info_packet(ubyte* data, header* hinfo)
+{
+	int offset = HEADER_LENGTH;
+	ubyte packet_type;
+
+	// Parse_props belongs to another mission until this one is loaded, but the packet still has to be read
+	const bool apply = !MULTIPLAYER_MASTER && Multi_mission_loaded;
+
+	GET_DATA(packet_type);
+
+	switch (packet_type) {
+	case PROP_INFO_SPAWN:
+		process_prop_spawn(data, offset, apply);
+		break;
+
+	case PROP_INFO_CREATE:
+		process_prop_create(data, offset, apply);
+		break;
+
+	case PROP_INFO_REMOVE:
+		process_prop_remove(data, offset, apply);
+		break;
+
+	case PROP_INFO_EXITED:
+		process_prop_exited(data, offset, apply);
+		break;
+
+	default:
+		mprintf(("Prop packet: unknown type %d\n", packet_type));
+		// stops multi_process_bigdata from reading the rest of the buffer as more packets
+		hinfo->bytes_processed = 10000;
+		return;
+	}
+
+	PACKET_SET_SIZE();
 }
