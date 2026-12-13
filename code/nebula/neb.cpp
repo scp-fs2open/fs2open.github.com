@@ -1096,7 +1096,7 @@ bool nebula_handle_alpha(float& alpha, const vec3d* pos, float distance_mult) {
 		bHasNebula = true;
 	}
 
-	if (The_mission.volumetrics)
+	if (The_mission.volumetrics && The_mission.volumetrics->get_enabled())
 	{
 		fAlphaMult *= The_mission.volumetrics->getAlphaToPos(*pos, distance_mult);
 		bHasNebula = true;
