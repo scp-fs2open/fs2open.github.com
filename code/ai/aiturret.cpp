@@ -2237,7 +2237,8 @@ void ai_turret_execute_behavior(const ship *shipp, ship_subsys *ss)
 	}
 
 	// AL 09/14/97: ensure ss->turret_enemy_objnum != -1 before setting lep
-	if ( (ss->turret_enemy_objnum >= 0 && ss->turret_enemy_objnum < MAX_OBJECTS) && (ss->turret_enemy_sig == Objects[ss->turret_enemy_objnum].signature) )
+	// (a dead player ship becomes a ghost that keeps its signature)
+	if ( (ss->turret_enemy_objnum >= 0 && ss->turret_enemy_objnum < MAX_OBJECTS) && (ss->turret_enemy_sig == Objects[ss->turret_enemy_objnum].signature) && (Objects[ss->turret_enemy_objnum].type != OBJ_GHOST) )
 	{
 		lep = &Objects[ss->turret_enemy_objnum];
 	}
