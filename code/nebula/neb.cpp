@@ -410,8 +410,6 @@ void neb2_level_init()
 	Nebula_sexp_used = false;
 }
 
-float nNf_near, nNf_density;
-
 void neb2_poof_setup()
 {
 	if (!any_bits_set(Neb2_poof_flags.get(), Poof_info.size()))
@@ -535,9 +533,6 @@ void neb2_post_level_init(bool fog_color_override)
 		Neb2_render_mode = NEB2_RENDER_NONE;
 		Neb2_awacs = -1.0f;
 	}
-
-	// set the mission fog near dist and density
-	neb2_get_adjusted_fog_values(&nNf_near, &nNf_density);
 
 	for (float& accum : Poof_accum)
 		accum = 0.0f;
@@ -1083,7 +1078,7 @@ float neb2_get_fog_visibility(const vec3d *pos, float distance_mult)
 	float pct;
 
 	// get the fog pct
-	pct = powf(nNf_density, (vm_vec_dist(&Eye_position, pos) - nNf_near) / distance_mult);
+	pct = powf(Neb2_fog_1000m_visibility, (vm_vec_dist(&Eye_position, pos) - Neb2_fog_near_distance) / (1000.0f * distance_mult));
 	
     CLAMP(pct, 0.0f, 1.0f);
 
