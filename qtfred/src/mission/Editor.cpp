@@ -409,6 +409,7 @@ bool Editor::loadMission(const std::string& mission_name, int flags) {
 
 		strcpy_s(The_mission.notes, "This is a FRED2_OPEN created mission.");
 		strcpy_s(The_mission.mission_desc, "Put mission description here");
+		The_mission.fred_hidden_layers.clear();
 
 		for (auto& viewport : _viewports) {
 			viewport->reset();
