@@ -12011,50 +12011,7 @@ void change_ship_type(int n, int ship_type, int by_sexp)
 	if (sip->afterburner_trail.bitmap_id < 0)
 		generic_bitmap_load(&sip->afterburner_trail);
 
-	sp->ab_count = 0;
-	if (sip->flags[Ship::Info_Flags::Afterburner])
-	{
-		for (int h = 0; h < pm->n_thrusters; h++)
-		{
-			for (int j = 0; j < pm->thrusters[h].num_points; j++)
-			{
-				// this means you've reached the max # of AB trails for a ship
-				Assert(sip->ct_count <= MAX_SHIP_CONTRAILS);
-	
-				trail_info *ci = &sp->ab_info[sp->ab_count];
-
-				// only make ab trails for thrusters that are pointing backwards
-				if (pm->thrusters[h].points[j].norm.xyz.z > -0.5)
-					continue;
-
-				ci->pt = pm->thrusters[h].points[j].pnt;	//offset
-				ci->w_start = pm->thrusters[h].points[j].radius * sip->afterburner_trail_width_factor;	// width * table loaded width factor
-	
-				ci->w_end = 0.05f;//end width
-	
-				ci->a_start = sip->afterburner_trail_alpha_factor;	// start alpha  * table loaded alpha factor
-	
-				ci->a_end = sip->afterburner_trail_alpha_end_factor;//end alpha
-
-				ci->a_decay_exponent = sip->afterburner_trail_alpha_decay_exponent;
-	
-				ci->max_life = sip->afterburner_trail_life;	// table loaded max life
-
-				ci->spread = sip->afterburner_trail_spread; // table loaded spread speed
-	
-				ci->spew_duration = 60;	//spew time???
-
-				ci->n_fade_out_sections = sip->afterburner_trail_faded_out_sections; // table loaded n sections to be faded out
-
-				ci->texture.bitmap_id = sip->afterburner_trail.bitmap_id; // table loaded bitmap used on this ships burner trails
-
-				ci->texture_stretch = sip->afterburner_trail_tex_stretch;
-				nprintf(("AB TRAIL", "AB trail point #%d made for '%s'\n", sp->ab_count, sp->ship_name));
-				sp->ab_count++;
-				Assert(MAX_SHIP_CONTRAILS > sp->ab_count);
-			}
-		}
-	}//end AB trails -Bobboau
+	ship_init_afterburners(sp);
 
 	// Goober5000 - check other class-specific flags too
 
