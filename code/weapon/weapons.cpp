@@ -5788,9 +5788,10 @@ void weapon_home(object *obj, int num, float frame_time)
 
 	// AL 4-8-98: If original target for aspect lock missile is lost, stop homing
 	// WCS - or javelin
-	// If the target dies, its object slot is freed and may be reused by an unrelated object;
+	// If the target dies, its object slot is freed and may be reused by an unrelated object,
+	// except that a dead player ship becomes a ghost that keeps its signature;
 	// a countermeasure that decoyed this weapon is the only other object it may home on
-	if (wip->is_locked_homing() && (hobjp->signature != wp->target_sig) && !aspect_can_home_on_cmeasure(hobjp)) {
+	if (wip->is_locked_homing() && (hobjp->signature != wp->target_sig || hobjp->type == OBJ_GHOST) && !aspect_can_home_on_cmeasure(hobjp)) {
 		// a countermeasure this weapon can't home on breaks its lock
 		if ((hobjp->type == OBJ_WEAPON) && Weapon_info[Weapons[hobjp->instance].weapon_info_index].wi_flags[Weapon::Info_Flags::Cmeasure])
 			weapon_lose_target(obj);
@@ -10676,8 +10677,9 @@ bool weapon_has_homing_object(weapon* wp)
 
 object* weapon_get_target(const weapon* wp)
 {
-	// a target that has died leaves a freed or reused slot behind, which won't have its signature
-	if (wp->target_num < 0 || Objects[wp->target_num].signature != wp->target_sig)
+	// a target that has died leaves a freed or reused slot behind, which won't have its signature,
+	// except that a dead player ship becomes a ghost that keeps its signature
+	if (wp->target_num < 0 || Objects[wp->target_num].signature != wp->target_sig || Objects[wp->target_num].type == OBJ_GHOST)
 		return nullptr;
 
 	return &Objects[wp->target_num];
