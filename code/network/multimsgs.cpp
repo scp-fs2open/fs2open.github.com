@@ -8607,6 +8607,10 @@ void send_event_update_packet(int event, ubyte update_flags, net_player* pl)
 		stamp_offset = stamp.value() - _timestamp().value();
 	}
 
+	if (Mission_events[event].satisfied_time.isValid()) {
+		update_flags |= EVENT_UPDATE_HAS_TIME;
+	}
+
 	// build the header and add the event
 	BUILD_HEADER(EVENT_UPDATE);
 	ADD_USHORT(u_event);
@@ -8630,12 +8634,44 @@ void send_event_state(net_player* pl)
 	for (int i = 0; i < (int)Mission_events.size(); i++) {
 		const auto& event = Mission_events[i];
 		if ((event.flags & (MEF_CURRENT | MEF_DIRECTIVE_SPECIAL | MEF_EVENT_IS_DONE)) || event.result || event.count) {
-			ubyte update_flags = EVENT_UPDATE_CATCH_UP;
-			if (event.satisfied_time.isValid()) {
-				update_flags |= EVENT_UPDATE_HAS_TIME;
-			}
-			send_event_update_packet(i, update_flags, pl);
+			send_event_update_packet(i, EVENT_UPDATE_CATCH_UP, pl);
 		}
+	}
+}
+
+// an event's state when this machine joined, which is old news: no sound, and no flash in the directive list
+static void event_update_catch_up(int event, int old_flags, int server_flags, ubyte update_flags)
+{
+	auto& ev = Mission_events[event];
+
+	// a joiner arriving after the server's own delay ran out shows the directive done, as the server does
+	if (!(old_flags & MEF_DIRECTIVE_SPECIAL) && (ev.flags & MEF_DIRECTIVE_SPECIAL) &&
+		(server_flags & MEF_DIRECTIVE_TEMP_TRUE)) {
+		ev.flags |= MEF_DIRECTIVE_TEMP_TRUE;
+	}
+
+	if ((update_flags & EVENT_UPDATE_HAS_TIME) || (ev.flags & MEF_EVENT_IS_DONE)) {
+		auto long_ago = TIMESTAMP(MAX(2, _timestamp().value() - (MIN_FAILED_TIME + Directive_wait_time)));
+		ev.satisfied_time = long_ago;
+		ev.born_on_date = long_ago;
+	}
+}
+
+// a change that just happened on the server
+static void event_update_change(int event, int old_flags)
+{
+	auto& ev = Mission_events[event];
+
+	if (ev.result && !ev.satisfied_time.isValid()) {
+		ev.satisfied_time = _timestamp();
+		if (!ev.objective_text.empty()) {
+			mission_event_set_completion_sound_timestamp();
+		}
+	}
+
+	// a failed directive stays listed for a while counted from this time, as the server's fail paths set it
+	if (!(old_flags & MEF_EVENT_IS_DONE) && (ev.flags & MEF_EVENT_IS_DONE) && !ev.result) {
+		ev.satisfied_time = _timestamp();
 	}
 }
 
@@ -8693,10 +8729,6 @@ void process_event_update_packet(ubyte *data, header *hinfo)
 	// went from non directive special to directive special
 	if(!(store_flags & MEF_DIRECTIVE_SPECIAL) && (Mission_events[u_event].flags & MEF_DIRECTIVE_SPECIAL)){
 		mission_event_set_directive_special(u_event);
-		// a joiner arriving after the server's own delay ran out shows the directive done, as the server does
-		if ((update_flags & EVENT_UPDATE_CATCH_UP) && (new_flags & MEF_DIRECTIVE_TEMP_TRUE)) {
-			Mission_events[u_event].flags |= MEF_DIRECTIVE_TEMP_TRUE;
-		}
 	}
 	// if we went directive special to non directive special (a reset leaves the shared timer alone, as on the server)
 	else if ((store_flags & MEF_DIRECTIVE_SPECIAL) && !(Mission_events[u_event].flags & MEF_DIRECTIVE_SPECIAL) &&
@@ -8704,28 +8736,11 @@ void process_event_update_packet(ubyte *data, header *hinfo)
 		mission_event_unset_directive_special(u_event);
 	}	
 
-	// a joiner learns of this event late, so its times are set far enough back to read as old news, with no sound
-	if ((update_flags & EVENT_UPDATE_CATCH_UP) &&
-		((update_flags & EVENT_UPDATE_HAS_TIME) || (Mission_events[u_event].flags & MEF_EVENT_IS_DONE))) {
-		auto long_ago = TIMESTAMP(MAX(2, _timestamp().value() - (MIN_FAILED_TIME + Directive_wait_time)));
-		Mission_events[u_event].satisfied_time = long_ago;
-		Mission_events[u_event].born_on_date = long_ago;
-		return;
+	if (update_flags & EVENT_UPDATE_CATCH_UP) {
+		event_update_catch_up(u_event, store_flags, new_flags, update_flags);
+	} else {
+		event_update_change(u_event, store_flags);
 	}
-
-	if (Mission_events[u_event].result && !Mission_events[u_event].satisfied_time.isValid()) {
-		Mission_events[u_event].satisfied_time = _timestamp();
-		if ( !Mission_events[u_event].objective_text.empty() ) {
-			mission_event_set_completion_sound_timestamp();
-		}
-	}
-
-	// a failed directive stays listed for a while counted from this time, as the server's fail paths set it
-	if (!(store_flags & MEF_EVENT_IS_DONE) && (Mission_events[u_event].flags & MEF_EVENT_IS_DONE) &&
-		!Mission_events[u_event].result) {
-		Mission_events[u_event].satisfied_time = _timestamp();
-	}
-
 }
 
 // Karajorma - Sends a packet to all clients telling them that a SEXP variable has changed its value
