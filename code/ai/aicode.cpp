@@ -6446,7 +6446,7 @@ void set_primary_weapon_linkage(object *objp)
 		return;
 	}
 
-	if (Ai_info[shipp->ai_index].ai_profile_flags[AI::Profile_Flags::Configurable_primary_weapon_selection]) {
+	if (target_objp != nullptr && Ai_info[shipp->ai_index].ai_profile_flags[AI::Profile_Flags::Configurable_primary_weapon_selection]) {
 		float relevant_shields_left = -1.0f;
 		if (target_shipp != nullptr) {
 			vec3d ship_local_pos = objp->pos;
@@ -6470,7 +6470,7 @@ void set_primary_weapon_linkage(object *objp)
 	}
 
 	// AL: ensure target is a ship!
-	if ( (aip->target_objnum != -1) && (target_shipp != nullptr) ) {
+	if ( (target_objp != nullptr) && (target_shipp != nullptr) ) {
 		// If trying to destroy a big ship (i.e., not disable/disarm), always unleash all weapons
 		if ( Ship_info[target_shipp->ship_info_index].is_big_ship() ) {
 			if ( aip->targeted_subsys == nullptr ) {
