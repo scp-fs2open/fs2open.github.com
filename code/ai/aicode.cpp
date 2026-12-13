@@ -16441,6 +16441,9 @@ void maybe_set_dynamic_chase(ai_info *aip, int hitter_objnum)
 
 	const bool expanded_courage = The_mission.ai_profile()->flags[AI::Profile_Flags::Use_expanded_courage_logic] && aip->target_objnum != hitter_objnum;
 	const bool hitter_is_fighter_bomber = Ship_info[Ships[Objects[hitter_objnum].instance].ship_info_index].is_fighter_bomber();
+	// a ship flying in formation can still be in chase mode from before its order, but it is not attacking anything
+	const bool attacking = ai_targets_for_pursuit(aip) &&
+						   !aip->ai_flags.any_of(AI::AI_Flags::Formation_object, AI::AI_Flags::Formation_wing);
 
 	if (expanded_courage) {
 		if (!hitter_is_fighter_bomber) {
@@ -16448,7 +16451,7 @@ void maybe_set_dynamic_chase(ai_info *aip, int hitter_objnum)
 			if (ai_dynamic_chase_target_is_threat(aip) && !ai_passes_courage_check(aip)) {
 				return;
 			}
-		} else if (ai_targets_for_pursuit(aip) && aip->target_objnum >= 0 && !timestamp_elapsed(aip->ok_to_target_timestamp)) {
+		} else if (attacking && aip->target_objnum >= 0 && !timestamp_elapsed(aip->ok_to_target_timestamp)) {
 			// hit by a fighter or bomber soon after being ordered to attack something else: check courage before carrying on with orders
 			if (ai_passes_courage_check(aip)) {
 				return;
@@ -16473,7 +16476,7 @@ void maybe_set_dynamic_chase(ai_info *aip, int hitter_objnum)
 	if (expanded_courage) {
 		// if we got here, we weren't brave enough to ignore the attacker, so override the delay on changing targets after an order
 		// (but only for ships that are already attacking something, so that e.g. ships ordered into formation stay there)
-		if (hitter_is_fighter_bomber && ai_targets_for_pursuit(aip)) {
+		if (hitter_is_fighter_bomber && attacking) {
 			aip->ok_to_target_timestamp = timestamp(0);
 		}
 
