@@ -416,9 +416,9 @@ void ssm_process()
 		Assertion(moveup->sinfo.ssm_index < Ssm_info.size(), "Invalid SSM index detected!");
 		si = &Ssm_info[moveup->sinfo.ssm_index];
 
-		// the target may have died or departed since the strike was called
+		// the target may have died or departed since the strike was called; a dead player ship becomes a ghost that keeps its signature
 		object *target_objp = nullptr;
-		if (moveup->sinfo.target_objnum >= 0 && Objects[moveup->sinfo.target_objnum].signature == moveup->sinfo.target_sig && !Objects[moveup->sinfo.target_objnum].flags[Object::Object_Flags::Should_be_dead])
+		if (moveup->sinfo.target_objnum >= 0 && Objects[moveup->sinfo.target_objnum].signature == moveup->sinfo.target_sig && Objects[moveup->sinfo.target_objnum].type != OBJ_GHOST && !Objects[moveup->sinfo.target_objnum].flags[Object::Object_Flags::Should_be_dead])
 			target_objp = &Objects[moveup->sinfo.target_objnum];
 
 		// check all the individual missiles
@@ -482,7 +482,7 @@ void ssm_process()
 							}
 						} else {
 							// fire the missile and flash the screen
-							weapon_objnum = weapon_create(&moveup->sinfo.start_pos[idx], &orient, si->weapon_info_index, -1, -1, true);
+							weapon_objnum = weapon_create(&moveup->sinfo.start_pos[idx], &orient, si->weapon_info_index, -1, -1, target_objp != nullptr);
 
 							if (weapon_objnum >= 0) {
 								// set after weapon_create(), so the On Weapon Created hook sees the default team, and any team the hook sets is overwritten
