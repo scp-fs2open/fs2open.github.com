@@ -5162,10 +5162,7 @@ void send_ai_info_update_packet( object *objp, char what, object * other_objp )
 		Assert( (aip->active_goal != AI_ACTIVE_GOAL_NONE) && (aip->active_goal != AI_ACTIVE_GOAL_DYNAMIC) );
 		aigp = &aip->goals[aip->active_goal];
 
-		const char *target_name = "";
-		if (aigp->target_name != nullptr) {
-			target_name = aigp->target_name;
-		}
+		const char *target_name = aigp->target_name ? aigp->target_name : "";
 
 		ADD_INT( static_cast<int>(aigp->ai_mode) );
 		ADD_INT( aigp->ai_submode );
@@ -5178,6 +5175,7 @@ void send_ai_info_update_packet( object *objp, char what, object * other_objp )
 		ADD_FLOAT( aigp->float_data );
 
 		shipnum = -1;
+		other_signature = 0;
 		if ( aigp->target_name != NULL )
 			shipnum = ship_name_lookup( aigp->target_name );
 
@@ -5186,12 +5184,10 @@ void send_ai_info_update_packet( object *objp, char what, object * other_objp )
 		if ( shipnum != -1 ) {
 			Assert( Ships[shipnum].objnum != -1 );
 			other_signature = Objects[Ships[shipnum].objnum].net_signature;
-		} else {
+		} else if (aigp->target_signature > 0) {
 			int target_objnum = obj_get_by_signature(aigp->target_signature);
 			if (target_objnum >= 0) {
 				other_signature = Objects[target_objnum].net_signature;
-			} else {
-				other_signature = 0;
 			}
 		}
 		
@@ -5227,7 +5223,7 @@ void process_ai_info_update_packet( ubyte *data, header *hinfo)
 	int int_mode, submode;
 	ubyte waypoints_reversed;
 	char target_name[NAME_LENGTH];
-	int priority, target_name_index, wp_list_index, int_data;
+	int priority, wp_list_index, int_data;
 	float float_data;
 	ushort net_signature, other_net_signature;
 	object *objp, *other_objp;
@@ -5279,7 +5275,6 @@ void process_ai_info_update_packet( ubyte *data, header *hinfo)
 		GET_DATA( waypoints_reversed );
 		GET_INT( priority );
 		GET_STRING( target_name );
-		GET_INT( target_name_index );
 		GET_INT( wp_list_index );
 		GET_INT( int_data );
 		GET_FLOAT( float_data );
@@ -5298,17 +5293,15 @@ void process_ai_info_update_packet( ubyte *data, header *hinfo)
 		aip = &Ai_info[Ships[objp->instance].ai_index];
 		aip->active_goal = 0;
 		aigp = &aip->goals[aip->active_goal];
-		ai_goal_reset(aigp);
+		ai_goal_reset(aigp, true, mode, submode);
 		aigp->ai_mode = mode;
 		aigp->ai_submode = submode;
 		if (waypoints_reversed) {
 			aigp->flags.set(AI::Goal_Flags::Waypoints_in_reverse);
 		}
 		aigp->priority = priority;
-		if (strlen(target_name) > 0) {
+		if (target_name[0] != '\0') {
 			aigp->target_name = ai_get_goal_target_name(target_name, &aigp->target_name_index);
-		} else {
-			aigp->target_name = nullptr;
 		}
 		aigp->wp_list_index = wp_list_index;
 		other_objp = multi_get_network_object(other_net_signature);

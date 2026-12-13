@@ -2158,8 +2158,6 @@ int multi_oo_unpack_data(net_player* pl, ubyte* data, int seq_num, int time_delt
 				target_objp = multi_get_network_object( target_signature );
 
 				ai_info* aiip = &Ai_info[shipp->ai_index];
-				ai_goal* aigp = &aiip->goals[0];
-
 				aiip->mode = umode;
 				aiip->submode = submode;		
 
@@ -2168,9 +2166,6 @@ int multi_oo_unpack_data(net_player* pl, ubyte* data, int seq_num, int time_delt
 					aiip->mode = -1; 
 					aiip->submode = -1;
 					aiip->target_objnum = -1;
-					if (aigp->ai_mode && aigp->ai_mode != AI_GOAL_CHASE_WING && aigp->ai_mode != AI_GOAL_GUARD_WING && aigp->ai_mode != AI_GOAL_CHASE_SHIP_CLASS && aigp->ai_mode != AI_GOAL_CHASE_SHIP_TYPE) {
-						aigp->target_name = nullptr;
-					}
 				// set their waypoints if in waypoint mode.
 				} else if (umode == AIM_WAYPOINTS) {
 					int wp_list_index = calc_waypoint_list_index(target_objp->instance);
@@ -2181,11 +2176,6 @@ int multi_oo_unpack_data(net_player* pl, ubyte* data, int seq_num, int time_delt
 					} else {
 						Ai_info[shipp->ai_index].wp_list_index = -1;
 						Ai_info[shipp->ai_index].wp_index = INVALID_WAYPOINT_POSITION;
-					}
-				} else {
-					Ai_info[shipp->ai_index].target_objnum = OBJ_INDEX(target_objp);
-					if (aigp->ai_mode && aigp->ai_mode != AI_GOAL_CHASE_WING && aigp->ai_mode != AI_GOAL_GUARD_WING && aigp->ai_mode != AI_GOAL_CHASE_SHIP_CLASS && aigp->ai_mode != AI_GOAL_CHASE_SHIP_TYPE) {
-						aigp->target_name = Ships[target_objp->instance].ship_name;
 					}
 				}
 			}
