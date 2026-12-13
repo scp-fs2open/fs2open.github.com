@@ -356,11 +356,23 @@ bool multi_interpolate_get_render_reference(int objnum, int& frame, int& time_af
 	// tracked does not create an empty entry for it
 	auto entry = Interp_info.find(objnum);
 
-	if (entry == Interp_info.end()) {
+	if (entry == Interp_info.end() || !entry->second.get_render_reference(frame, time_after_frame)) {
 		return false;
 	}
 
-	return entry->second.get_render_reference(frame, time_after_frame);
+	// Every packet from one source counts the same frames, so name the newest frame at or before this
+	// moment from any object: a ship that updates rarely would otherwise name a frame the server no longer has.
+	for (const auto& other : Interp_info) {
+		int other_frame, other_time;
+
+		if (other.second.get_source_player_index() == entry->second.get_source_player_index() &&
+			other.second.get_render_reference(other_frame, other_time) && other_time < time_after_frame) {
+			frame = other_frame;
+			time_after_frame = other_time;
+		}
+	}
+
+	return true;
 }
 
 // the contained vectors have been cleared during object shut down.

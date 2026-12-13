@@ -75,6 +75,7 @@ public:
 	// received: interpolation deliberately draws MULTI_INTERP_BUFFER_MS behind that, and the
 	// server rewinds every ship to whatever moment the pair resolves to.
 	bool get_render_reference(int& frame, int& time_after_frame) const;
+	int get_source_player_index() const { return _source_player_index; }
 	void reinterpolate_previous(TIMESTAMP stamp, int prev_packet_index, int next_packet_index,  vec3d& position, matrix& orientation, vec3d& velocity, vec3d& rotational_velocity);
 
 	int get_hull_comparison_frame() const { return _hull_comparison_frame; }
