@@ -211,6 +211,7 @@ namespace AI {
 									// d) a ship ordered to guard itself, or to guard a wing it leads (including one that becomes leader mid-mission), treats that goal as unachievable instead of holding it forever
 		Fix_autoaim,				// a) autoaim and auto convergence compute their lead from the firing ship rather than from the player's ship;
 									// b) the player autoaim FOV applies only to player ships, never to AI ones
+		Fix_spawn_after_firing_ship_dies,	// a spawning weapon still spawns its children after the ship that fired it has died; the children have no parent
 
 		NUM_VALUES
 	};

@@ -7665,11 +7665,15 @@ void spawn_child_weapons(object *objp, int spawn_index_override)
 
 	parent_num = objp->parent;
 
-	if (parent_num >= 0) {
-		if (Objects[parent_num].signature != objp->parent_sig) {
+	// the parent ship may have died since it fired this weapon; a dead player ship becomes a ghost that keeps its signature
+	if (parent_num >= 0 && (Objects[parent_num].signature != objp->parent_sig || Objects[parent_num].type != OBJ_SHIP)) {
+		if (!The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_spawn_after_firing_ship_dies]) {
 			mprintf(("Warning: Parent of spawn weapon does not exist.  Not spawning.\n"));
 			return;
 		}
+
+		// the children have no parent, and take the team of the weapon that spawned them
+		parent_num = -1;
 	}
 
 	ship* parent_shipp = nullptr;
