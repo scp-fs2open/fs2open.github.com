@@ -434,7 +434,7 @@ int ct_has_ABtrails(ship *shipp)
 
 bool ct_display_contrails(const ship *shipp)
 {
-	if (Ship_info[shipp->ship_info_index].flags[Ship::Info_Flags::Always_show_ship_trails])
+	if (Ship_info[shipp->ship_info_index].flags[Ship::Info_Flags::Ship_trails_everywhere])
 		return true;
 
 	bool display;

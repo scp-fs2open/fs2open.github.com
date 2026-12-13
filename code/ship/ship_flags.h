@@ -221,7 +221,7 @@ namespace Ship {
 		Large_ship_deathroll,			// Asteroth - big ships dont normally deathroll, this makes them do it!
 		Disable_all_generic_impact_debris,    // wookieejedi - Don't spawn debris on impact
 		Disable_all_generic_explosion_debris, // wookieejedi - Don't spawn debris on explosion
-		Always_show_ship_trails,		// show contrails regardless of the mission's nebula and ship trail settings
+		Ship_trails_everywhere,			// show contrails regardless of the mission's nebula and "Toggle Ship Trails" flags
 
 		NUM_VALUES
 	};
