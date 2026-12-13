@@ -8640,13 +8640,12 @@ void send_event_state(net_player* pl)
 }
 
 // an event's state when this machine joined, which is old news: no sound, and no flash in the directive list
-static void event_update_catch_up(int event, int old_flags, int server_flags, ubyte update_flags)
+static void event_update_catch_up(int event, int server_flags, ubyte update_flags)
 {
 	auto& ev = Mission_events[event];
 
 	// a joiner arriving after the server's own delay ran out shows the directive done, as the server does
-	if (!(old_flags & MEF_DIRECTIVE_SPECIAL) && (ev.flags & MEF_DIRECTIVE_SPECIAL) &&
-		(server_flags & MEF_DIRECTIVE_TEMP_TRUE)) {
+	if (server_flags & MEF_DIRECTIVE_TEMP_TRUE) {
 		ev.flags |= MEF_DIRECTIVE_TEMP_TRUE;
 	}
 
@@ -8700,12 +8699,12 @@ void process_event_update_packet(ubyte *data, header *hinfo)
 		return;
 	}
 
-	// a time from before this machine's game clock began can't be stored; the delay check then skips it, as before
 	if (update_flags & EVENT_UPDATE_STAMP_NEVER) {
 		Mission_events[u_event].timestamp = TIMESTAMP::never();
 	} else if (update_flags & EVENT_UPDATE_STAMP_IMMEDIATE) {
 		Mission_events[u_event].timestamp = TIMESTAMP::immediate();
 	} else if (update_flags & EVENT_UPDATE_STAMP) {
+		// a time from before this machine's game clock began can't be stored, and the delay checks skip an invalid one
 		int when = _timestamp().value() + stamp_offset;
 		Mission_events[u_event].timestamp = (when >= 2) ? TIMESTAMP(when) : TIMESTAMP::invalid();
 	} else {
@@ -8737,7 +8736,7 @@ void process_event_update_packet(ubyte *data, header *hinfo)
 	}	
 
 	if (update_flags & EVENT_UPDATE_CATCH_UP) {
-		event_update_catch_up(u_event, store_flags, new_flags, update_flags);
+		event_update_catch_up(u_event, new_flags, update_flags);
 	} else {
 		event_update_change(u_event, store_flags);
 	}

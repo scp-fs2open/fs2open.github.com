@@ -92,7 +92,8 @@ struct log_line_complete {
 extern void mission_log_init();
 
 // adds an entry to the mission log.  The name is a string identifier that is the object
-// of the event.  The multiplayer version of this takes the actual entry number to modify.
+// of the event.  The multiplayer version takes a whole entry from the server; a catch-up entry
+// is one made before this player joined.
 extern void mission_log_add_entry(LogType type, const char *pname, const char *sname, int index = -1, int flags = 0);
 extern void mission_log_add_entry_multi(log_entry&& entry, bool catch_up);
 

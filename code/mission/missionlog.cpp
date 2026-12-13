@@ -299,7 +299,7 @@ void mission_log_add_entry_multi(log_entry&& entry, bool catch_up)
 	Assert ( Game_mode & GM_MULTIPLAYER );
 	Assert ( !(Net_player->flags & NETINFO_FLAG_AM_MASTER) );
 
-	// replayed entries were made before any the joiner got live, so they go ahead of those
+	// replayed entries are older than any entry the joiner received live, so they go ahead of those
 	if (catch_up) {
 		Log_entries.insert(Log_entries.begin() + Log_catch_up_count, std::move(entry));
 		Log_catch_up_count++;
