@@ -41,7 +41,6 @@
 #include "globalincs/pstypes.h"
 #include "def_files/def_files.h"
 #include "localization/localize.h"
-#include "osapi/dialogs.h"
 #include "osapi/osapi.h"
 #include "parse/parselo.h"
 
@@ -1031,14 +1030,14 @@ static SCP_string cf_normalize_pack_path(SCP_string path)
 	return normalized;
 }
 
-static size_t cf_search_container_pack(int root_index, const SCP_string& archive_path, FILE* fp, bool zip)
+static void cf_search_container_pack(int root_index, const SCP_string& archive_path, FILE* fp, bool zip)
 {
 	SCP_vector<CFilePackEntry> entries;
 	size_t unsupported_members = 0;
 	if (!(zip ? cf_read_zip_index(fp, entries, unsupported_members) : cf_read_tar_index(fp, entries))) {
 		mprintf(("Skipping pack file '%s' because its %s index could not be read...\n", archive_path.c_str(),
 		         zip ? "ZIP" : "TAR"));
-		return 0;
+		return;
 	}
 
 	SCP_vector<_file_list_t> files;
@@ -1084,7 +1083,10 @@ static size_t cf_search_container_pack(int root_index, const SCP_string& archive
 	mprintf(("Searching root pack '%s' ... ", archive_path.c_str()));
 	const auto count = cf_add_pack_files(root_index, files);
 	mprintf(("%i files\n", count));
-	return unsupported_members;
+	if (unsupported_members != 0) {
+		mprintf(("ZIP pack '%s' skipped %zu unsupported member(s). Only unencrypted Store members are supported.\n",
+		         archive_path.c_str(), unsupported_members));
+	}
 }
 
 void cf_search_root_pack(int root_index)
@@ -1107,14 +1109,8 @@ void cf_search_root_pack(int root_index)
 	}
 
 	if (pack_type != CFilePackType::Vp) {
-		const auto skipped = cf_search_container_pack(root_index, root->path, fp, pack_type == CFilePackType::Zip);
+		cf_search_container_pack(root_index, root->path, fp, pack_type == CFilePackType::Zip);
 		fclose(fp);
-		if (skipped != 0) {
-			ReleaseWarning(LOCATION,
-			               "ZIP pack '%s' skipped %zu unsupported member(s). ZIP members must use Store mode "
-			               "without encryption. Repack the archive with compression and encryption disabled.",
-			               root->path.c_str(), skipped);
-		}
 		return;
 	}
 

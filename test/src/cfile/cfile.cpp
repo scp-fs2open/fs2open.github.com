@@ -63,36 +63,6 @@ TEST_F(CFileInitTest, right_data_case) {
 	ASSERT_TRUE(cf_exists("ships.tbl", CF_TYPE_TABLES));
 }
 
-TEST_F(CFileInitTest, warns_once_for_unsupported_zip_members)
-{
-	const auto archive = SCP_string(TEST_DATA_PATH) + "/cfile/warns_once_for_unsupported_zip_members/mixed.zip";
-	auto fp = fopen(archive.c_str(), "rb");
-	ASSERT_NE(fp, nullptr);
-	auto close = util::finally([&] { fclose(fp); });
-	SCP_vector<CFilePackEntry> entries;
-	size_t unsupported_members;
-	ASSERT_TRUE(cf_read_zip_index(fp, entries, unsupported_members));
-	EXPECT_EQ(unsupported_members, 2u);
-
-	const auto warnings_before = Global_warning_count;
-	const auto saved_running_unittests = running_unittests;
-	const auto saved_noninteractive = Cmdline_noninteractive;
-	auto restore = util::finally([&] {
-		running_unittests = saved_running_unittests;
-		Cmdline_noninteractive = saved_noninteractive;
-	});
-	// Exercise the release warning while letting indexing continue without opening a dialog.
-	running_unittests = false;
-	Cmdline_noninteractive = true;
-	const SCP_string root = SCP_string(TEST_DATA_PATH) + DIR_SEPARATOR_STR "test";
-	ASSERT_EQ(cfile_init(root.c_str()), 0);
-
-	EXPECT_EQ(Global_warning_count, warnings_before + 1);
-	EXPECT_TRUE(cf_exists_full("stored.tbl", CF_TYPE_TABLES));
-	EXPECT_FALSE(cf_exists_full("deflated.tbl", CF_TYPE_TABLES));
-	EXPECT_FALSE(cf_exists_full("encrypted.tbl", CF_TYPE_TABLES));
-}
-
 class CFileTest : public test::FSTestFixture {
  public:
 	CFileTest() : test::FSTestFixture(INIT_CFILE) {
@@ -285,6 +255,9 @@ TEST_F(CFileTest, reads_zip_and_tar_packs)
 		EXPECT_TRUE(cfeof(fp));
 	}
 
+	EXPECT_TRUE(cf_exists_full("stored.tbl", CF_TYPE_TABLES));
+	EXPECT_FALSE(cf_exists_full("deflated.tbl", CF_TYPE_TABLES));
+	EXPECT_FALSE(cf_exists_full("encrypted.tbl", CF_TYPE_TABLES));
 	EXPECT_FALSE(cf_exists_full("tar-link.tbl", CF_TYPE_TABLES));
 	EXPECT_FALSE(cf_exists_full("outside.tbl", CF_TYPE_TABLES));
 	EXPECT_TRUE(cf_exists_full("case-test.cfg", CF_TYPE_DATA));
