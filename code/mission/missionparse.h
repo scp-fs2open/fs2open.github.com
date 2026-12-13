@@ -63,13 +63,16 @@ extern bool check_for_24_3_data();
 extern bool check_for_25_1_data();
 extern bool check_for_26_3_data();
 
+// whether the mission needs $Editor Layers: and $Hidden Editor Layers:, i.e. a layer is hidden or holds no objects
+extern bool mission_needs_layer_lists();
+
 #define WING_PLAYER_BASE	0x80000  // used by Fred to tell ship_index in a wing points to a player
 
 // mission parse flags used for parse_mission() to tell what kind of information to get from the mission file
 #define MPF_ONLY_MISSION_INFO	(1 << 0)
 #define MPF_IMPORT_FSM			(1 << 1)
 #define MPF_FAST_RELOAD			(1 << 2)	// skip clearing some stuff so we can load the mission faster (usually since it's the same mission)
-#define MPF_IS_TEMPLATE			(1 << 3)	// loading a .fst mission template; post-load reset of name, author, timestamps, notes, description, and camera
+#define MPF_IS_TEMPLATE			(1 << 3)	// loading a .fst mission template; post-load reset of name, author, timestamps, notes, description, camera, and hidden layers
 
 // bitfield definitions for missions game types
 #define OLD_MAX_GAME_TYPES				4					// needed for compatibility
@@ -252,6 +255,7 @@ typedef struct mission {
 
 	SCP_vector<custom_string> custom_strings;
 	SCP_vector<SCP_string> fred_layers;
+	SCP_vector<SCP_string> fred_hidden_layers;
 
 	void Reset( );
 

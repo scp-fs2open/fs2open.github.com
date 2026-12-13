@@ -122,7 +122,10 @@ void gr_opengl_flip()
 
 	if (Cmdline_window_res) {
 		GL_state.PopFramebufferState();
+	}
 
+	// Without Back_framebuffer (the present targets could not be created), the frame is already in the window.
+	if (Cmdline_window_res && Back_framebuffer != 0) {
 		const float gamma = Cmdline_no_set_gamma ? 1.0f : Gr_gamma;
 		GLuint present_source = Back_framebuffer;
 
@@ -328,10 +331,12 @@ void gr_opengl_print_screen(const char *filename)
     _mkdir(os_get_config_path("screenshots").c_str());
 
 	GL_state.PushFramebufferState();
-	GL_state.BindFrameBuffer(opengl_screen_readback_framebuffer(), GL_FRAMEBUFFER);
+	// The readback framebuffer is 0 also with -window_res when its present targets could not be created
+	const GLuint source_fbo = opengl_screen_readback_framebuffer();
+	GL_state.BindFrameBuffer(source_fbo, GL_FRAMEBUFFER);
 
 	//Reading from the front buffer here seems to no longer work correctly; that just reads back all zeros
-	glReadBuffer(Cmdline_window_res ? GL_COLOR_ATTACHMENT0 : GL_FRONT);
+	glReadBuffer(source_fbo != 0 ? GL_COLOR_ATTACHMENT0 : GL_FRONT);
 
 	// Clamp float values to [0,1] when reading from the GL_RGBA16F back framebuffer.
 	// The default GL_FIXED_ONLY only clamps fixed-point FBOs, leaving float FBO reads
@@ -462,6 +467,42 @@ SCP_string gr_opengl_blob_screen()
 	}
 
 	return "data:image/png;base64," + result;
+}
+
+bool gr_opengl_read_render_target(ubyte* out_rgba, int width, int height)
+{
+	const GLuint render_target = opengl_get_rtt_framebuffer();
+	if (render_target == 0) {
+		return false;
+	}
+
+	// The caller sized its buffer from the bitmap it bound, so a disagreement means it is reading
+	// something other than what it thinks. Refuse rather than overrun or return a wrong-shaped image.
+	if (width != gr_screen.max_w || height != gr_screen.max_h) {
+		nprintf(("OpenGL", "gr_opengl_read_render_target: caller expected %dx%d but the bound target "
+		                   "is %dx%d\n", width, height, gr_screen.max_w, gr_screen.max_h));
+		return false;
+	}
+
+	GL_state.PushFramebufferState();
+	GL_state.BindFrameBuffer(render_target, GL_FRAMEBUFFER);
+	glReadBuffer(GL_COLOR_ATTACHMENT0);
+
+	// Row 0 first, which for a render target FSO composed into is the top row -- matching the
+	// top-down order gr_read_render_target() promises. Deliberately not the flip gr_blob_screen()
+	// applies: that one exists to make the PNG come out upright, and there is no PNG here.
+	glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, out_rgba);
+	glFlush();
+
+	GL_state.PopFramebufferState();
+
+	// Reported, not returned. glGetError drains one global queue, so an entry left by anything
+	// earlier in the frame is not evidence about this readback -- and callers use the return value
+	// to decide whether the frame's work has completed (gr_end_offscreen_frame()). Failing on
+	// somebody else's error would silently skip that.
+	opengl_check_for_errors("gr_opengl_read_render_target");
+
+	return true;
 }
 
 void gr_opengl_dump_envmap(const char* filename)
@@ -732,10 +773,12 @@ int  gr_opengl_save_screen()
 	GLboolean save_state = GL_state.DepthTest(GL_FALSE);
 
 	GL_state.PushFramebufferState();
-	GL_state.BindFrameBuffer(opengl_screen_readback_framebuffer(), GL_FRAMEBUFFER);
+	// The readback framebuffer is 0 also with -window_res when its present targets could not be created
+	const GLuint source_fbo = opengl_screen_readback_framebuffer();
+	GL_state.BindFrameBuffer(source_fbo, GL_FRAMEBUFFER);
 
 	//Reading from the front buffer here seems to no longer work correctly; that just reads back all zeros
-	glReadBuffer(Cmdline_window_res ? GL_COLOR_ATTACHMENT0 : GL_FRONT);
+	glReadBuffer(source_fbo != 0 ? GL_COLOR_ATTACHMENT0 : GL_FRONT);
 
 	if ( Use_PBOs ) {
 		GLubyte *pixels = NULL;
@@ -1074,6 +1117,7 @@ void gr_opengl_init_function_pointers()
 
 	gr_screen.gf_print_screen		= gr_opengl_print_screen;
 	gr_screen.gf_blob_screen		= gr_opengl_blob_screen;
+	gr_screen.gf_read_render_target	= gr_opengl_read_render_target;
 	gr_screen.gf_dump_envmap		= gr_opengl_dump_envmap;
 	gr_screen.gf_calculate_irrmap	= gr_opengl_calculate_irrmap;
 
@@ -1132,8 +1176,24 @@ void gr_opengl_init_function_pointers()
 	gr_screen.gf_post_process_restore_zbuffer	= gr_opengl_post_process_restore_zbuffer;
 
 	gr_screen.gf_scene_texture_begin = gr_opengl_scene_texture_begin;
+	// OpenGL has no ray tracing
+	gr_screen.gf_prepare_frame_ray_tracing = [] {};
 	gr_screen.gf_scene_texture_end = gr_opengl_scene_texture_end;
 	gr_screen.gf_copy_effect_texture = gr_opengl_copy_effect_texture;
+	gr_screen.gf_viewport_size_changed = []() {
+		// In the game, only the main window renders the scene. Other viewports, for example the
+		// -debug_window, go through gr_use_viewport() and thus gr_screen_resize() on each frame.
+		// If they grew the targets, the scale of the game's scene would drop below 1, and Back and
+		// GammaBlit (sized from the main window) would not agree with the scene targets. qtFRED
+		// renders the scene in each of its viewports, so there all viewports can grow the targets.
+		// FRED2 also calls gr_screen_resize() (from OnSize), but it never renders through the scene
+		// targets, so it must not grow them.
+		if (Qtfred_running) {
+			gr_opengl_resize_render_targets();
+		} else if (!Fred_running && (current_viewport == nullptr || current_viewport == os::getMainViewport())) {
+			gr_opengl_resize_render_targets();
+		}
+	};
 
 	gr_screen.gf_deferred_lighting_begin = gr_opengl_deferred_lighting_begin;
 	gr_screen.gf_deferred_lighting_msaa = gr_opengl_deferred_lighting_msaa;
@@ -1527,7 +1587,7 @@ bool gr_opengl_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps)
 	opengl_shader_init();
 
 	// post processing effects, after shaders are initialized
-	opengl_setup_scene_textures();
+	opengl_setup_scene_textures(gr_screen.max_w, gr_screen.max_h);
 	opengl_post_process_init();
 
 	// must be called after extensions are setup

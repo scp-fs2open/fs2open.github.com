@@ -1399,14 +1399,13 @@ bool bm_load_and_parse_eff(const char *filename, int dir_type, int *nframes, int
 	SCP_vector<char> file_text_raw(raw_len, '\0');
 	SCP_vector<char> file_text(Unicode_text_mode ? raw_len : raw_len * 2, '\0');
 
-	// pause anything that may happen to be parsing right now
-	pause_parse();
-
 	try
 	{
-		// now start parsing the EFF
+		// pause any current parsing and start parsing the EFF; parsing unpauses when the guard goes out of scope
+		PauseParseGuard guard(file_text.data(), filename);
+
+		// read the EFF into our own buffers so we don't disturb anything that may happen to be parsing right now
 		read_file_text(filename, dir_type, file_text.data(), file_text_raw.data());
-		reset_parse(file_text.data());
 
 		required_string("$Type:");
 		stuff_string(ext, F_NAME, sizeof(ext));
@@ -1423,12 +1422,8 @@ bool bm_load_and_parse_eff(const char *filename, int dir_type, int *nframes, int
 	catch (const parse::ParseException& e)
 	{
 		mprintf(("BMPMAN: Unable to parse '%s'!  Error message = %s.\n", filename, e.what()));
-		unpause_parse();
 		return false;
 	}
-
-	// done with EFF so unpause parsing so whatever can continue
-	unpause_parse();
 
 	if (!stricmp(NOX("dds"), ext)) {
 		c_type = BM_TYPE_DDS;
