@@ -1023,6 +1023,9 @@ static bool process_ingame_weapon_banks(ubyte* data, int& offset, short* banks, 
 		GET_SHORT(bank);
 		if (i < max_banks) {
 			banks[i] = bank;
+			// a mission that keeps the class's weapons leaves this marker in each set's first bank
+			bool keep_class_weapons = i == 0 && bank == SUBSYS_STATUS_NO_CHANGE;
+			ok = ok && ((bank >= -1 && bank < weapon_info_size()) || keep_class_weapons);
 		} else if (bank >= 0) {
 			ok = false;		// a weapon in a bank this build doesn't have
 		}
@@ -1046,15 +1049,8 @@ static bool process_ingame_parse_object(ubyte* data, int& offset)
 
 	// by index, not name: each new wave of a wing renames the server's parse object but not the joiner's
 	p_object* p_objp = Parse_objects.in_bounds(pobj_index) ? &Parse_objects[pobj_index] : nullptr;
-	bool bad = !banks_ok || p_objp == nullptr || p_objp->subsys_index < 0 || ship_class < 0 ||
-		ship_class >= ship_info_size() || !(hull > 0.0f) || !(shields >= 0.0f);
-	for (int i = 0; i < MAX_SHIP_PRIMARY_BANKS + MAX_SHIP_SECONDARY_BANKS; ++i) {
-		short bank = (i < MAX_SHIP_PRIMARY_BANKS) ? primary[i] : secondary[i - MAX_SHIP_PRIMARY_BANKS];
-		// a mission that keeps the class's weapons leaves this marker in each set's first bank
-		bool keep_class_weapons = (i == 0 || i == MAX_SHIP_PRIMARY_BANKS) && bank == SUBSYS_STATUS_NO_CHANGE;
-		bad = bad || ((bank < -1 || bank >= weapon_info_size()) && !keep_class_weapons);
-	}
-	if (bad) {
+	if (!banks_ok || p_objp == nullptr || p_objp->subsys_index < 0 || ship_class < 0 || ship_class >= ship_info_size() ||
+		!(hull > 0.0f) || !(shields >= 0.0f)) {
 		mprintf(("ABORTING in-game join since the server sent bad class data for parse object %d!\n", pobj_index));
 		return false;
 	}
