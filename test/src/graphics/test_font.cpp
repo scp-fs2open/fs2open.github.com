@@ -79,5 +79,12 @@ TEST_F(FontTest, force_fit)
 		ASSERT_EQ(strlen(str), 26);
 	}
 
+	{
+		SCP_string str = "abcdefghijklmnopqrstuvwxyz";
+		int w = font::force_fit_string(str, std::string::npos, 80);
+		ASSERT_LE(w, 80);
+		ASSERT_EQ(str.size(), 12);
+	}
+
 	font::close();
 }

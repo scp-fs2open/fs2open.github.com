@@ -829,8 +829,9 @@ int SexpTreeModel::identify_arg_type(int node) const
 int SexpTreeModel::query_node_argument_type(int node) const
 {
 	int parent_node = tree_nodes[node].parent;
-	if (parent_node < 0) {		// parent nodes are -1 for a top-level operator like 'when'
-		return OPF_NULL;
+	if (parent_node < 0) { // a top-level operator returns what the whole tree returns
+		const int root_type = (_interface != nullptr) ? _interface->getRootReturnType() : OPR_BOOL;
+		return (root_type == OPR_NULL) ? OPF_NULL : OPF_BOOL;
 	}
 
 	int argnum = find_argument_number(parent_node, node);
