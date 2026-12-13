@@ -1007,28 +1007,47 @@ int multi_ingame_handle_timeout(bool API_Access)
 
 #define INGAME_PACKET_SLOP		75				// slop value used for packets to ingame joiner
 
+// reads every bank that was sent, even past the number this build has, so that offset stays right
+static bool process_ingame_weapon_banks(ubyte* data, int& offset, short* banks, int max_banks)
+{
+	ubyte num_banks;
+	GET_DATA(num_banks);
+
+	for (int i = 0; i < max_banks; ++i) {
+		banks[i] = -1;
+	}
+
+	bool ok = num_banks > 0;
+	for (int i = 0; i < num_banks; ++i) {
+		short bank;
+		GET_SHORT(bank);
+		if (i < max_banks) {
+			banks[i] = bank;
+		} else if (bank >= 0) {
+			ok = false;		// a weapon in a bank this build doesn't have
+		}
+	}
+	return ok;
+}
+
 // the joiner's parse objects come from its own mission file, so a class swap the server made must be copied over
 static bool process_ingame_parse_object(ubyte* data, int& offset)
 {
-	char name[NAME_LENGTH] = "";
-	short ship_class;
+	short pobj_index, ship_class;
 	float hull, shields;
 	short primary[MAX_SHIP_PRIMARY_BANKS], secondary[MAX_SHIP_SECONDARY_BANKS];
 
-	GET_STRING(name);
+	GET_SHORT(pobj_index);
 	GET_SHORT(ship_class);
 	GET_FLOAT(hull);
 	GET_FLOAT(shields);
-	for (auto& b : primary) {
-		GET_SHORT(b);
-	}
-	for (auto& b : secondary) {
-		GET_SHORT(b);
-	}
+	bool banks_ok = process_ingame_weapon_banks(data, offset, primary, MAX_SHIP_PRIMARY_BANKS);
+	banks_ok = process_ingame_weapon_banks(data, offset, secondary, MAX_SHIP_SECONDARY_BANKS) && banks_ok;
 
-	p_object* p_objp = mission_parse_find_parse_object(name);
-	bool bad = p_objp == nullptr || p_objp->subsys_index < 0 || ship_class < 0 || ship_class >= ship_info_size() ||
-		!(hull > 0.0f) || !(shields >= 0.0f);
+	// by index, not name: each new wave of a wing renames the server's parse object but not the joiner's
+	p_object* p_objp = Parse_objects.in_bounds(pobj_index) ? &Parse_objects[pobj_index] : nullptr;
+	bool bad = !banks_ok || p_objp == nullptr || p_objp->subsys_index < 0 || ship_class < 0 ||
+		ship_class >= ship_info_size() || !(hull > 0.0f) || !(shields >= 0.0f);
 	for (int i = 0; i < MAX_SHIP_PRIMARY_BANKS + MAX_SHIP_SECONDARY_BANKS; ++i) {
 		short bank = (i < MAX_SHIP_PRIMARY_BANKS) ? primary[i] : secondary[i - MAX_SHIP_PRIMARY_BANKS];
 		// a mission that keeps the class's weapons leaves this marker in each set's first bank
@@ -1036,7 +1055,7 @@ static bool process_ingame_parse_object(ubyte* data, int& offset)
 		bad = bad || ((bank < -1 || bank >= weapon_info_size()) && !keep_class_weapons);
 	}
 	if (bad) {
-		mprintf(("ABORTING in-game join since the server sent bad class data for parse object %s!\n", name));
+		mprintf(("ABORTING in-game join since the server sent bad class data for parse object %d!\n", pobj_index));
 		return false;
 	}
 
@@ -1236,13 +1255,17 @@ static void send_ingame_parse_object(ubyte* data, int& packet_size, const p_obje
 {
 	const subsys_status* sssp = &Subsys_status[p_obj.subsys_index];
 
-	ADD_STRING(p_obj.name);
+	ADD_SHORT(static_cast<short>(POBJ_INDEX(&p_obj)));
 	ADD_SHORT(static_cast<short>(p_obj.ship_class));
 	ADD_FLOAT(p_obj.ship_max_hull_strength);
 	ADD_FLOAT(p_obj.ship_max_shield_strength);
+	ubyte num_primary_banks = MAX_SHIP_PRIMARY_BANKS;
+	ADD_DATA(num_primary_banks);
 	for (int bank : sssp->primary_banks) {
 		ADD_SHORT(static_cast<short>(bank));
 	}
+	ubyte num_secondary_banks = MAX_SHIP_SECONDARY_BANKS;
+	ADD_DATA(num_secondary_banks);
 	for (int bank : sssp->secondary_banks) {
 		ADD_SHORT(static_cast<short>(bank));
 	}
