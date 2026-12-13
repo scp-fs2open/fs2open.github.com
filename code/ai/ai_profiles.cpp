@@ -778,6 +778,8 @@ void parse_ai_profiles_tbl(const char *filename)
 
 				set_flag(profile, "$consistent dinky shockwaves:", AI::Profile_Flags::Consistent_dinky_shockwaves);
 
+				set_flag(profile, "$fix spawn weapon child creation after firing ship dies:", AI::Profile_Flags::Fix_spawn_after_firing_ship_dies);
+
 				// end of options ----------------------------------------
 
 				// if we've been through once already and are at the same place, force a move
@@ -1033,5 +1035,6 @@ void ai_profile_t::reset()
 		flags.set(AI::Profile_Flags::Fix_stranded_rearm_queue);
 		flags.set(AI::Profile_Flags::Fix_max_attackers);
 		flags.set(AI::Profile_Flags::Consistent_dinky_shockwaves);
+		flags.set(AI::Profile_Flags::Fix_spawn_after_firing_ship_dies);
 	}
 }

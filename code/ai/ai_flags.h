@@ -229,6 +229,7 @@ namespace AI {
 							// b) it holds the cap when no one can be evicted;
 							// c) it runs only for a ship that really joins the attack: not one already attacking, one that then declines to chase, or one whose target switch is refused
 		Consistent_dinky_shockwaves,	// any shot-down weapon (including area-effect weapons and beam kills) uses its dinky shockwave; huge ships take full damage only if the dinky damage is defaulted
+		Fix_spawn_after_firing_ship_dies,	// a spawning weapon still spawns its children after the ship that fired it has died; the children have no parent
 
 		// internal flags set by mission_apply_era_adjustments(); not parsed from tables, and only consulted when Consistent_dinky_shockwaves is off
 		Era_reduce_shot_down_area_effects,	// a shot-down weapon without a shockwave has its area damage multiplied like a shockwave would be
