@@ -388,7 +388,6 @@ void turret_swarm_set_up_info(int parent_objnum, ship_subsys *turret, const weap
     */
 
 	ship_weapon *swp = &turret->weapons;
-	int bank_fired = swp->current_secondary_bank;
 
 	// initialize tsi
 	tsi->weapon_class = WEAPON_INFO_INDEX(wip);
@@ -397,8 +396,13 @@ void turret_swarm_set_up_info(int parent_objnum, ship_subsys *turret, const weap
 	} else {
 		tsi->num_to_launch = wip->cs_num_fired;
 	}
-	if (turret->system_info->flags[Model::Subsystem_Flags::Turret_use_ammo] && !Weapon_info[swp->secondary_bank_weapons[bank_fired]].wi_flags[Weapon::Info_Flags::SecondaryNoAmmo]) {
-		swp->secondary_bank_ammo[bank_fired] -= tsi->num_to_launch;
+	// use the bank that the caller fired, not the turret's bank cursor, which can be -1
+	if (turret->system_info->flags[Model::Subsystem_Flags::Turret_use_ammo]) {
+		if (swp_pbank >= 0) {
+			swp->primary_bank_ammo[swp_pbank] -= tsi->num_to_launch;
+		} else if (swp_sbank >= 0 && !Weapon_info[swp->secondary_bank_weapons[swp_sbank]].wi_flags[Weapon::Info_Flags::SecondaryNoAmmo]) {
+			swp->secondary_bank_ammo[swp_sbank] -= tsi->num_to_launch;
+		}
 	}
 	tsi->parent_objnum = parent_objnum;
 	tsi->parent_sig    = parent_obj->signature;
