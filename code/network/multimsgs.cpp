@@ -2909,7 +2909,7 @@ void set_wing_membership(wing* wingp, const wing_membership& members)
 }
 
 // send a packet indicating a wing of ships should be created
-void send_wing_create_packet( wing *wingp, int num_created, int num_requested, ubyte skipped_positions, int pre_create_count, int pre_create_skipped )
+void send_wing_create_packet( wing *wingp, int num_created, int num_requested, int skipped_positions, int pre_create_count, int pre_create_skipped )
 {
 	int packet_size, index, ship_instance;
 	ubyte data[MAX_PACKET_SIZE];
@@ -2934,7 +2934,8 @@ void send_wing_create_packet( wing *wingp, int num_created, int num_requested, u
 	val = wingp->current_wave - 1;
 	ADD_INT(val);
 	ADD_INT(pre_create_skipped);
-	ADD_DATA(skipped_positions);
+	static_assert(MAX_SHIPS_PER_WING < 32, "skipped_positions has one bit for each ship in a wing");
+	ADD_INT(skipped_positions);
 	add_wing_membership(data, packet_size, wingp);
 	
 	multi_io_send_to_all_reliable(data, packet_size);	
@@ -2945,8 +2946,7 @@ void process_wing_create_packet( ubyte *data, header *hinfo )
 {
 	int offset, index, num_to_create;
 	ushort signature;
-	int total_arrived_count, current_wave, red_alert_skipped_ships;
-	ubyte skipped_positions;
+	int total_arrived_count, current_wave, red_alert_skipped_ships, skipped_positions;
 
 	offset = HEADER_LENGTH;
 	GET_INT(index);
@@ -2955,7 +2955,7 @@ void process_wing_create_packet( ubyte *data, header *hinfo )
 	GET_INT(total_arrived_count);
 	GET_INT(current_wave);
 	GET_INT(red_alert_skipped_ships);
-	GET_DATA(skipped_positions);
+	GET_INT(skipped_positions);
 	wing_membership members;
 	bool members_ok = get_wing_membership(data, offset, hinfo->bytes_available, members);
 

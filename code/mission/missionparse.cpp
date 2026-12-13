@@ -4595,7 +4595,6 @@ int parse_wing_create_ships( wing *wingp, int num_to_create, bool force_create, 
 	num_create_save = num_to_create;
 	int num_requested = num_to_create;
 	int skipped_positions = 0;
-	static_assert(MAX_SHIPS_PER_WING <= 8, "the wing create packet sends skipped positions as one byte");
 
 	wingnum = WING_INDEX(wingp);					// get the wing number
 
@@ -4861,7 +4860,7 @@ int parse_wing_create_ships( wing *wingp, int num_to_create, bool force_create, 
 		// if in multiplayer (and I am the host) and in the mission, send a wing create command to all
 		// other players
 		if ( MULTIPLAYER_MASTER ){
-			send_wing_create_packet( wingp, num_create_save, num_requested, static_cast<ubyte>(skipped_positions), pre_create_count, pre_create_skipped );
+			send_wing_create_packet( wingp, num_create_save, num_requested, skipped_positions, pre_create_count, pre_create_skipped );
 		}
 
 #ifndef NDEBUG
