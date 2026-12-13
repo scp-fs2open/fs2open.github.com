@@ -76,6 +76,9 @@ public:
 	// server rewinds every ship to whatever moment the pair resolves to.
 	bool get_render_reference(int& frame, int& time_after_frame) const;
 	int get_source_player_index() const { return _source_player_index; }
+	// True once some packet, real or synthetic, is as old as the playback clock; until then the object
+	// is drawn ahead of it.
+	bool history_reaches_playback() const;
 	void reinterpolate_previous(TIMESTAMP stamp, int prev_packet_index, int next_packet_index,  vec3d& position, matrix& orientation, vec3d& velocity, vec3d& rotational_velocity);
 
 	int get_hull_comparison_frame() const { return _hull_comparison_frame; }
@@ -185,8 +188,9 @@ void multi_interpolate_clear_all();
 
 void multi_interpolate_clear_helper(int objnum);
 
-// interpolation_manager::get_render_reference for a given object, without exposing Interp_info.
-// Returns false if we hold no usable history for it.
+// Names the moment objnum was last drawn at, from the newest packet any object of the same source
+// holds at or before it.
+// Returns false if objnum is drawn ahead of the playback clock, or no object holds a real packet that old.
 bool multi_interpolate_get_render_reference(int objnum, int& frame, int& time_after_frame);
 
 void interpolate_main_helper(int objnum, vec3d* pos, matrix* ori, physics_info* pip, vec3d* last_pos, matrix* last_orient, vec3d* gravity, bool player_ship);

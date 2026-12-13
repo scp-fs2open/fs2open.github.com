@@ -7858,7 +7858,7 @@ void send_non_homing_fired_packet(ship* shipp, int banks_or_number_of_missiles_f
 	int last_received_frame, elapsed;
 
 	if (!multi_interpolate_get_render_reference(OBJ_INDEX(ref_objp), last_received_frame, elapsed)) {
-		// no usable interpolation history for the reference object, so fall back to the old
+		// nothing names the moment the reference object was drawn at, so fall back to the old
 		// approximation rather than dropping the shot
 		last_received_frame = multi_client_lookup_frame_idx();
 		elapsed = Multi_Timing_Info.get_current_time() - multi_client_lookup_frame_timestamp();

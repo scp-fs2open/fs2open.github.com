@@ -350,29 +350,47 @@ bool interpolation_manager::get_render_reference(int& frame, int& time_after_fra
 	return false;
 }
 
+bool interpolation_manager::history_reaches_playback() const
+{
+	const int playback = Multi_Timing_Info.get_playback_time(_source_player_index);
+
+	for (const auto& packet : _packets) {
+		if (packet.remote_missiontime <= playback) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
 bool multi_interpolate_get_render_reference(int objnum, int& frame, int& time_after_frame)
 {
 	// deliberately find() rather than operator[], so a lookup for an object we never
 	// tracked does not create an empty entry for it
 	auto entry = Interp_info.find(objnum);
 
-	if (entry == Interp_info.end() || !entry->second.get_render_reference(frame, time_after_frame)) {
+	// a ship whose packets are all newer than the playback clock is drawn ahead of it, and the server
+	// may have no record of it that far back
+	if (entry == Interp_info.end() || !entry->second.history_reaches_playback()) {
 		return false;
 	}
 
 	// Every packet from one source counts the same frames, so name the newest frame at or before this
-	// moment from any object: a ship that updates rarely would otherwise name a frame the server no longer has.
+	// moment from any object: one ship alone may update rarely, or hold no real packet that old.
+	bool found = false;
+
 	for (const auto& other : Interp_info) {
 		int other_frame, other_time;
 
 		if (other.second.get_source_player_index() == entry->second.get_source_player_index() &&
-			other.second.get_render_reference(other_frame, other_time) && other_time < time_after_frame) {
+			other.second.get_render_reference(other_frame, other_time) && (!found || other_time < time_after_frame)) {
 			frame = other_frame;
 			time_after_frame = other_time;
+			found = true;
 		}
 	}
 
-	return true;
+	return found;
 }
 
 // the contained vectors have been cleared during object shut down.
