@@ -18,6 +18,7 @@ add_file_folder("Autopilot"
 )
 
 add_file_folder("Bmpman"
+    bmpman/test_bmpman_evict.cpp
     bmpman/test_eff.cpp
 )
 
@@ -67,8 +68,8 @@ add_file_folder("menuui"
     menuui/test_intel_parse.cpp
 )
 
-add_file_folder("bmpman"
-    bmpman/test_bmpman_evict.cpp
+add_file_folder("mission"
+    mission/test_campaign_store.cpp
 )
 
 add_file_folder("missioneditor"
