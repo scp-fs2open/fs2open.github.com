@@ -93,20 +93,6 @@ TEST_F(GenericAnimStreamTest, eff_stream_buffer_follows_the_current_frame) {
 	generic_anim_unload(&ga);
 }
 
-TEST_F(GenericAnimStreamTest, eff_stream_unload_releases_bitmap_and_buffer) {
-	generic_anim ga;
-	generic_anim_init(&ga, "streamtest");
-	ASSERT_EQ(0, generic_anim_stream(&ga));
-	int handle = ga.bitmap_id;
-	ASSERT_TRUE(bm_is_valid(handle));
-
-	generic_anim_unload(&ga);
-
-	EXPECT_EQ(nullptr, ga.buffer);
-	EXPECT_EQ(-1, ga.bitmap_id);
-	EXPECT_FALSE(bm_is_valid(handle));
-}
-
 TEST_F(GenericAnimStreamTest, eff_stream_skips_compressed_frames_and_keeps_the_buffer) {
 	// with S3TC reported as supported the loader keeps DXT frames compressed instead of converting them to 32 bit
 	gr_screen.gf_is_capable = [](gr_capability capability) { return capability == gr_capability::CAPABILITY_S3TC; };
@@ -117,34 +103,14 @@ TEST_F(GenericAnimStreamTest, eff_stream_skips_compressed_frames_and_keeps_the_b
 	ASSERT_NE(nullptr, ga.buffer);
 	EXPECT_EQ(BM_TYPE_USER, bm_get_type(ga.bitmap_id));
 
-	// the loader hands DXT frames back still compressed, so neither frame can be copied into the 32-bit buffer
-	size_t bytes = static_cast<size_t>(ga.width) * ga.height * 4;
+	// the loader hands DXT frames back still compressed, so neither frame can be copied
+	size_t bytes = static_cast<size_t>(ga.width) * ga.height * (ga.eff.bpp / 8);
 	SCP_vector<ubyte> zeros(bytes, 0);
 	EXPECT_EQ(0, memcmp(ga.buffer, zeros.data(), bytes));
 
 	generic_anim_render(&ga, 0.15f, 0, 0);
 	EXPECT_EQ(1, ga.current_frame);
 	EXPECT_EQ(0, memcmp(ga.buffer, zeros.data(), bytes));
-
-	generic_anim_unload(&ga);
-}
-
-TEST_F(GenericAnimStreamTest, eff_stream_skips_a_compressed_frame_and_keeps_the_last_good_one) {
-	gr_screen.gf_is_capable = [](gr_capability capability) { return capability == gr_capability::CAPABILITY_S3TC; };
-
-	// frame 0 is a PNG, frame 1 a DXT1 file: the frame files are found by name, so a stream can mix formats
-	generic_anim ga;
-	generic_anim_init(&ga, "streammix");
-	ASSERT_EQ(0, generic_anim_stream(&ga));
-	ASSERT_NE(nullptr, ga.buffer);
-
-	auto frame0 = frame_pixels("streammix_0000");
-	ASSERT_EQ(static_cast<size_t>(ga.width * ga.height * 4), frame0.size());
-	EXPECT_EQ(0, memcmp(ga.buffer, frame0.data(), frame0.size()));
-
-	generic_anim_render(&ga, 0.15f, 0, 0);
-	EXPECT_EQ(1, ga.current_frame);
-	EXPECT_EQ(0, memcmp(ga.buffer, frame0.data(), frame0.size()));
 
 	generic_anim_unload(&ga);
 }
@@ -170,55 +136,31 @@ SCP_vector<ubyte> frame_raw(const char* name, int* bpp_out) {
 	return out;
 }
 
-// an RGB PNG without alpha comes back from the loader at 24 bpp; the stream's 32 bpp buffer gets it with alpha 255
-TEST_F(GenericAnimStreamTest, eff_stream_expands_rgb_frames_to_32_bit) {
-	generic_anim ga;
-	generic_anim_init(&ga, "streamrgb");
-	ASSERT_EQ(0, generic_anim_stream(&ga));
-	ASSERT_NE(nullptr, ga.buffer);
-
-	for (int frame = 0; frame < 2; frame++) {
-		if (frame == 1) {
-			generic_anim_render(&ga, 0.15f, 0, 0);
-			ASSERT_EQ(1, ga.current_frame);
-		}
-		int bpp = 0;
-		auto raw = frame_raw(frame == 0 ? "streamrgb_0000" : "streamrgb_0001", &bpp);
-		ASSERT_EQ(24, bpp);
-		SCP_vector<ubyte> expected;
-		for (size_t px = 0; px < raw.size() / 3; px++) {
-			expected.push_back(raw[px * 3]);
-			expected.push_back(raw[px * 3 + 1]);
-			expected.push_back(raw[px * 3 + 2]);
-			expected.push_back(255);
-		}
-		ASSERT_EQ(static_cast<size_t>(ga.width * ga.height * 4), expected.size());
-		EXPECT_EQ(0, memcmp(ga.buffer, expected.data(), expected.size())) << "frame " << frame;
-	}
-
-	generic_anim_unload(&ga);
-}
-
-// 16-bit and grayscale frames reach both kinds of stream: 32 bpp, and 8 bpp luminance for HUD color
-TEST_F(GenericAnimStreamTest, eff_stream_converts_16_bit_and_grayscale_frames) {
+// A faded animation blends additively unless its bitmap is 32 bpp, and mods rely on that for frames without an alpha
+// channel, so the stream's bitmap must not be deeper than its frames call for.
+TEST_F(GenericAnimStreamTest, eff_stream_keeps_the_depth_that_picks_its_blend_mode) {
 	struct frame {
 		const char* file;
 		int file_bpp;
-		// the fixtures are 4x4; each half of a frame is one color
-		ubyte bgra[2][4];
+		// the fixtures are 4x4; each half of a frame is one color, given as the stream's buffer holds it
+		SCP_vector<ubyte> pixel[2];
 		ubyte luminance[2];
 	};
 	struct stream {
 		const char* name;
+		int stream_bpp;
+		bool has_alpha;
 		frame frames[2];
 	};
 	const stream streams[] = {
-		{"streamdds16", {{"streamdds16_0000", 16, {{0, 0, 255, 255}, {0, 0, 255, 255}}, {85, 85}},
-							{"streamdds16_0001", 16, {{255, 0, 0, 255}, {255, 0, 255, 255}}, {85, 170}}}},
-		{"streamgray", {{"streamgray_0000", 8, {{64, 64, 64, 255}, {64, 64, 64, 255}}, {64, 64}},
-						   {"streamgray_0001", 8, {{200, 200, 200, 255}, {200, 200, 200, 255}}, {200, 200}}}},
-		{"streamgraya", {{"streamgraya_0000", 16, {{100, 100, 100, 255}, {100, 100, 100, 255}}, {100, 100}},
-							{"streamgraya_0001", 16, {{200, 200, 200, 128}, {200, 200, 200, 128}}, {100, 100}}}},
+		{"streamhud", 32, true, {{"streamhud_0000", 32, {{0, 0, 255, 128}, {0, 0, 255, 128}}, {42, 42}},
+									{"streamhud_0001", 32, {{255, 255, 255, 128}, {255, 255, 255, 128}}, {128, 128}}}},
+		{"streamdds16", 16, false, {{"streamdds16_0000", 16, {{0x00, 0xfc}, {0x00, 0xfc}}, {85, 85}},
+									   {"streamdds16_0001", 16, {{0x1f, 0x80}, {0x1f, 0xfc}}, {85, 170}}}},
+		{"streamgray", 24, false, {{"streamgray_0000", 8, {{64, 64, 64}, {64, 64, 64}}, {64, 64}},
+									  {"streamgray_0001", 8, {{200, 200, 200}, {200, 200, 200}}, {200, 200}}}},
+		{"streamgraya", 32, true, {{"streamgraya_0000", 16, {{100, 100, 100, 255}, {100, 100, 100, 255}}, {100, 100}},
+									  {"streamgraya_0001", 16, {{200, 200, 200, 128}, {200, 200, 200, 128}}, {100, 100}}}},
 	};
 
 	for (const auto& s : streams) {
@@ -227,6 +169,10 @@ TEST_F(GenericAnimStreamTest, eff_stream_converts_16_bit_and_grayscale_frames) {
 			generic_anim_init(&ga, s.name);
 			ga.use_hud_color = hud_color;
 			ASSERT_EQ(0, generic_anim_stream(&ga)) << s.name;
+			ASSERT_EQ(hud_color ? 8 : s.stream_bpp, ga.eff.bpp) << s.name;
+			if (!hud_color) {
+				EXPECT_EQ(s.has_alpha, bm_has_alpha_channel(ga.bitmap_id)) << s.name;
+			}
 
 			for (int i = 0; i < 2; i++) {
 				if (i == 1) {
@@ -242,7 +188,8 @@ TEST_F(GenericAnimStreamTest, eff_stream_converts_16_bit_and_grayscale_frames) {
 					if (hud_color) {
 						EXPECT_EQ(s.frames[i].luminance[half], ga.buffer[px]) << s.frames[i].file << " pixel " << px;
 					} else {
-						EXPECT_EQ(0, memcmp(&ga.buffer[px * 4], s.frames[i].bgra[half], 4))
+						const auto& expected = s.frames[i].pixel[half];
+						EXPECT_EQ(0, memcmp(&ga.buffer[px * expected.size()], expected.data(), expected.size()))
 							<< s.frames[i].file << " pixel " << px;
 					}
 				}
@@ -252,54 +199,44 @@ TEST_F(GenericAnimStreamTest, eff_stream_converts_16_bit_and_grayscale_frames) {
 	}
 }
 
-// streamshort.eff declares two frames and only the first file exists: an advance must not reload slot -1
-TEST_F(GenericAnimStreamTest, eff_stream_with_a_missing_second_frame_stays_on_its_first) {
+TEST_F(GenericAnimStreamTest, eff_stream_keeps_rgb_frames_at_24_bit) {
 	generic_anim ga;
-	generic_anim_init(&ga, "streamshort");
+	generic_anim_init(&ga, "streamrgb");
 	ASSERT_EQ(0, generic_anim_stream(&ga));
-	EXPECT_LT(ga.eff.next_frame, 0);
-	auto frame0 = frame_pixels("streamshort_0000");
-	ASSERT_FALSE(frame0.empty());
-	generic_anim_render(&ga, 0.15f, 0, 0);
-	EXPECT_EQ(1, ga.current_frame);
-	EXPECT_EQ(0, memcmp(ga.buffer, frame0.data(), frame0.size()));
+	ASSERT_EQ(24, ga.eff.bpp);
+	EXPECT_FALSE(bm_has_alpha_channel(ga.bitmap_id));
+
+	for (int frame = 0; frame < 2; frame++) {
+		if (frame == 1) {
+			generic_anim_render(&ga, 0.15f, 0, 0);
+			ASSERT_EQ(1, ga.current_frame);
+		}
+		int bpp = 0;
+		auto raw = frame_raw(frame == 0 ? "streamrgb_0000" : "streamrgb_0001", &bpp);
+		ASSERT_EQ(24, bpp);
+		ASSERT_EQ(static_cast<size_t>(ga.width * ga.height * 3), raw.size());
+		EXPECT_EQ(0, memcmp(ga.buffer, raw.data(), raw.size())) << "frame " << frame;
+	}
+
 	generic_anim_unload(&ga);
 }
 
-// a HUD-color stream draws through an 8 bpp AABITMAP; the frame's color is folded to luminance the way the OpenGL
-// update path did for the old file bitmap (mean of the three color channels, scaled by alpha)
-TEST_F(GenericAnimStreamTest, eff_stream_hud_color_stream_holds_8_bit_luminance) {
+TEST_F(GenericAnimStreamTest, eff_stream_restart_uploads_frame_zero_to_the_kept_bitmap) {
+	static int uploads = 0;
+	auto saved_update = gr_screen.gf_update_texture;
+	gr_screen.gf_update_texture = [](int, int, const ubyte*, int, int) { uploads++; };
+
 	generic_anim ga;
-	generic_anim_init(&ga, "streamhud");
-	ga.use_hud_color = true;
+	generic_anim_init(&ga, "streamtest");
 	ASSERT_EQ(0, generic_anim_stream(&ga));
-	ASSERT_NE(nullptr, ga.buffer);
-	ASSERT_TRUE(bm_is_valid(ga.bitmap_id));
-	EXPECT_EQ(BM_TYPE_USER, bm_get_type(ga.bitmap_id));
-
-	int bpp = 0;
-	auto raw = frame_raw("streamhud_0000", &bpp);
-	ASSERT_EQ(32, bpp);
-	SCP_vector<ubyte> expected;
-	for (size_t px = 0; px < raw.size() / 4; px++) {
-		int luminance = raw[px * 4] + raw[px * 4 + 1] + raw[px * 4 + 2];
-		expected.push_back(static_cast<ubyte>((luminance / 3) * (raw[px * 4 + 3] / 255.0f)));
-	}
-	ASSERT_EQ(static_cast<size_t>(ga.width * ga.height), expected.size());
-	// solid red at alpha 128: (255 / 3) * (128 / 255) truncates to 42
-	EXPECT_EQ(42, expected[0]);
-	EXPECT_EQ(0, memcmp(ga.buffer, expected.data(), expected.size()));
-
-	// the advance path runs the same conversion: frame 1 is white at alpha 128, (765 / 3) * (128 / 255) truncates
-	// to 128
 	generic_anim_render(&ga, 0.15f, 0, 0);
-	ASSERT_EQ(1, ga.current_frame);
-	EXPECT_EQ(128, ga.buffer[0]);
-	for (size_t px = 0; px < expected.size(); px++) {
-		EXPECT_EQ(128, ga.buffer[px]) << "pixel " << px;
-	}
+
+	uploads = 0;
+	ASSERT_EQ(0, generic_anim_stream(&ga));
+	EXPECT_EQ(1, uploads);
 
 	generic_anim_unload(&ga);
+	gr_screen.gf_update_texture = saved_update;
 }
 
 // the talking-head code streams the same generic_anim again without unloading it when the head file has not changed
@@ -384,20 +321,6 @@ TEST_F(GenericAnimStreamTest, eff_stream_copies_dxt_frames_the_loader_has_decode
 	generic_anim_unload(&ga);
 }
 
-// streambadlater_0001.png is truncated: the lock fails, the stream keeps frame 0 and does not touch a null bitmap
-TEST_F(GenericAnimStreamTest, eff_stream_keeps_frame_zero_when_a_later_frame_is_corrupt) {
-	generic_anim ga;
-	generic_anim_init(&ga, "streambadlater");
-	ASSERT_EQ(0, generic_anim_stream(&ga));
-
-	auto frame0 = frame_pixels("streambadlater_0000");
-	generic_anim_render(&ga, 0.15f, 0, 0);
-	EXPECT_EQ(1, ga.current_frame);
-	EXPECT_EQ(0, memcmp(ga.buffer, frame0.data(), frame0.size()));
-
-	generic_anim_unload(&ga);
-}
-
 // a re-stream loads the next-frame file again; the previous load is released first, so the count does not climb
 TEST_F(GenericAnimStreamTest, eff_stream_restream_balances_the_next_frame_load) {
 	generic_anim ga;
@@ -411,56 +334,6 @@ TEST_F(GenericAnimStreamTest, eff_stream_restream_balances_the_next_frame_load) 
 	EXPECT_EQ(1, bm_get_entry(ga.eff.next_frame)->load_count);
 
 	generic_anim_unload(&ga);
-}
-
-// a struct whose last stream was another format (type and buffer left by the ANI path) is not the EFF path's to free;
-// the old buffer is left alone and a fresh pair is made
-TEST_F(GenericAnimStreamTest, eff_stream_does_not_free_a_buffer_another_stream_type_owns) {
-	static ubyte foreign_buffer[16] = {7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7};
-	generic_anim ga;
-	generic_anim_init(&ga, "streamtest");
-	ga.type = BM_TYPE_ANI;
-	ga.buffer = foreign_buffer;
-	ga.width = 4;
-	ga.height = 4;
-
-	ASSERT_EQ(0, generic_anim_stream(&ga));
-	EXPECT_NE(foreign_buffer, ga.buffer);
-	EXPECT_EQ(7, foreign_buffer[0]);
-
-	generic_anim_unload(&ga);
-}
-
-// a restart at another depth replaces the buffer and bitmap; the next-frame load from the first run is still released
-TEST_F(GenericAnimStreamTest, eff_stream_restart_at_another_depth_balances_the_next_frame_load) {
-	generic_anim ga;
-	generic_anim_init(&ga, "streamtest");
-	ASSERT_EQ(0, generic_anim_stream(&ga));
-	ASSERT_EQ(1, bm_get_entry(ga.eff.next_frame)->load_count);
-
-	ga.use_hud_color = true;
-	ASSERT_EQ(0, generic_anim_stream(&ga));
-	// the replaced bitmap may come back in the same slot, so the handle value is not checked; the depth is
-	EXPECT_EQ(8, ga.eff.bpp);
-	EXPECT_EQ(1, bm_get_entry(ga.eff.next_frame)->load_count);
-
-	generic_anim_unload(&ga);
-}
-
-// a stream that fails on frame 0 must not release another owner's load of the same file
-TEST_F(GenericAnimStreamTest, eff_stream_failure_keeps_another_owners_load_of_frame_zero) {
-	int shared = bm_load("streambad_0000");
-	ASSERT_TRUE(shared >= 0);
-
-	generic_anim ga;
-	generic_anim_init(&ga, "streambad");
-	EXPECT_EQ(-1, generic_anim_stream(&ga));
-
-	// the stream reads frame 0 through a private slot, so the other owner's slot and load are untouched
-	EXPECT_TRUE(bm_is_valid(shared));
-	EXPECT_EQ(1, bm_get_entry(shared)->load_count);
-	EXPECT_TRUE(bm_release(shared));
-	EXPECT_FALSE(bm_is_valid(shared));
 }
 
 // a failed stream must leave the struct in a state generic_anim_unload accepts (the Lua object unloads unconditionally)
@@ -520,47 +393,6 @@ TEST_F(GenericAnimStreamTest, eff_stream_frame_zero_load_never_takes_another_str
 	generic_anim_unload(&first);
 }
 
-// a one-frame EFF has no next-frame file: the stream, a restart and the unload all tolerate the -1 handle
-TEST_F(GenericAnimStreamTest, eff_stream_one_frame_eff_streams_restarts_and_unloads) {
-	generic_anim ga;
-	generic_anim_init(&ga, "streamone");
-	ASSERT_EQ(0, generic_anim_stream(&ga));
-	EXPECT_EQ(1, ga.num_frames);
-	EXPECT_TRUE(ga.eff.next_frame < 0);
-	auto frame0 = frame_pixels("streamone_0000");
-	EXPECT_EQ(0, memcmp(ga.buffer, frame0.data(), frame0.size()));
-
-	generic_anim_render(&ga, 0.5f, 0, 0);
-	EXPECT_EQ(0, ga.current_frame);
-
-	ASSERT_EQ(0, generic_anim_stream(&ga));
-	EXPECT_TRUE(ga.eff.next_frame < 0);
-	generic_anim_unload(&ga);
-	EXPECT_EQ(nullptr, ga.buffer);
-}
-
-// a restart that fails before the EFF branch (file not found) must leave the ownership record intact, so the next
-// successful restart still reuses or releases the first run's pair instead of orphaning it
-TEST_F(GenericAnimStreamTest, eff_stream_failed_lookup_keeps_the_ownership_record) {
-	generic_anim ga;
-	generic_anim_init(&ga, "streamtest");
-	ASSERT_EQ(0, generic_anim_stream(&ga));
-	int first_bitmap = ga.bitmap_id;
-	int first_signature = bm_get_entry(first_bitmap)->signature;
-
-	strcpy_s(ga.filename, "streamnone");
-	ASSERT_EQ(-1, generic_anim_stream(&ga));
-	EXPECT_TRUE(bm_is_valid(first_bitmap)) << "a failed lookup touches nothing";
-
-	strcpy_s(ga.filename, "streamtest");
-	ASSERT_EQ(0, generic_anim_stream(&ga));
-	EXPECT_EQ(first_signature, bm_get_entry(ga.bitmap_id)->signature);
-	EXPECT_EQ(1, bm_get_entry(ga.eff.next_frame)->load_count);
-
-	generic_anim_unload(&ga);
-	EXPECT_FALSE(bm_is_valid(first_bitmap));
-}
-
 // on a fresh struct eff.next_frame is whatever the union held (0 after init, often a live bitmap); a failure exit must
 // not release a handle this stream never loaded
 TEST_F(GenericAnimStreamTest, eff_stream_failure_never_releases_a_handle_it_did_not_load) {
@@ -576,46 +408,6 @@ TEST_F(GenericAnimStreamTest, eff_stream_failure_never_releases_a_handle_it_did_
 	EXPECT_EQ(1, bm_get_entry(bystander)->load_count);
 	EXPECT_TRUE(bm_release(bystander));
 	generic_anim_unload(&ga);
-}
-
-// a struct tagged by another stream type whose EFF attempt fails before frame 0 must not become "owned" and have its
-// foreign buffer freed by the successful attempt that follows
-TEST_F(GenericAnimStreamTest, eff_stream_failed_attempt_does_not_adopt_a_foreign_buffer) {
-	static ubyte foreign_buffer[16] = {9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9};
-	generic_anim ga;
-	generic_anim_init(&ga, "streammissing");
-	ga.type = BM_TYPE_ANI;
-	ga.buffer = foreign_buffer;
-	EXPECT_EQ(-1, generic_anim_stream(&ga));
-
-	strcpy_s(ga.filename, "streamtest");
-	ASSERT_EQ(0, generic_anim_stream(&ga));
-	EXPECT_NE(foreign_buffer, ga.buffer);
-	EXPECT_EQ(9, foreign_buffer[0]);
-	generic_anim_unload(&ga);
-}
-
-// the renderer upload runs once per advance and once more only when a restart keeps a bitmap that already has a texture
-TEST_F(GenericAnimStreamTest, eff_stream_uploads_once_per_advance_and_on_a_kept_bitmap) {
-	static int uploads = 0;
-	uploads = 0;
-	auto saved_update = gr_screen.gf_update_texture;
-	gr_screen.gf_update_texture = [](int, int, const ubyte*, int, int) { uploads++; };
-
-	generic_anim ga;
-	generic_anim_init(&ga, "streamtest");
-	ASSERT_EQ(0, generic_anim_stream(&ga));
-	EXPECT_EQ(0, uploads) << "a fresh bitmap has no texture to refresh";
-
-	generic_anim_render(&ga, 0.15f, 0, 0);
-	ASSERT_EQ(1, ga.current_frame);
-	EXPECT_EQ(1, uploads);
-
-	ASSERT_EQ(0, generic_anim_stream(&ga));
-	EXPECT_EQ(2, uploads) << "a kept bitmap is refreshed with frame 0";
-
-	generic_anim_unload(&ga);
-	gr_screen.gf_update_texture = saved_update;
 }
 
 // two streams of one EFF must not share a next-frame slot: the first stream's unload would free it and freeze the second

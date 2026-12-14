@@ -155,18 +155,29 @@ int generic_anim_load(generic_anim *ga)
 	return 0;
 }
 
-// Ends a failed EFF stream: releases the pair and next-frame load the stream owns and leaves the struct as an unloaded
-// one (num_frames 0, type NONE, as the APNG branch does), since generic_anim_unload would otherwise release handle -1.
+static void eff_stream_release(generic_anim* ga)
+{
+	if (bm_is_valid(ga->eff.next_frame)) {
+		bm_release(ga->eff.next_frame);
+	}
+	ga->eff.next_frame = -1;
+
+	// the bitmap reads from the buffer, so it goes first
+	if (bm_is_valid(ga->bitmap_id)) {
+		bm_release(ga->bitmap_id);
+	}
+	ga->bitmap_id = -1;
+
+	vm_free(ga->buffer);
+	ga->buffer = nullptr;
+}
+
+// Ends a failed EFF stream and leaves the struct as an unloaded one (num_frames 0, type NONE, as the APNG branch does),
+// since generic_anim_unload would otherwise release handle -1.
 static void eff_stream_drop(generic_anim* ga, bool owned)
 {
 	if (owned) {
-		if (bm_is_valid(ga->eff.next_frame)) {
-			bm_release(ga->eff.next_frame);
-		}
-		if (bm_is_valid(ga->bitmap_id)) {
-			bm_release(ga->bitmap_id);
-		}
-		vm_free(ga->buffer);
+		eff_stream_release(ga);
 	}
 	ga->buffer = nullptr;
 	ga->bitmap_id = -1;
@@ -175,63 +186,78 @@ static void eff_stream_drop(generic_anim* ga, bool owned)
 	ga->type = BM_TYPE_NONE;
 }
 
-// Loaders keep a frame at its file depth whatever was asked for, so it is converted to the stream's: 32 bpp, or 8 bpp
-// luminance for a HUD-color stream (the OpenGL update path's formula). False means nothing was copied: no lock, a
-// compressed payload (a DDS decoded on read is recorded as uncompressed), another size or an unknown depth.
-static bool eff_copy_frame(const generic_anim* ga, int handle, const bitmap* bmp, int bpp)
+static bitmap* eff_lock_frame(int handle)
+{
+	// renderers load PCX textures at 16 bpp, and a PCX never counts as having an alpha channel
+	return bm_lock(handle, (bm_get_type(handle) == BM_TYPE_PCX) ? 16 : 32, BMP_TEX_NONCOMP, true);
+}
+
+static bool eff_frame_is_gray_alpha(int handle, const bitmap* bmp)
+{
+	return bmp->bpp == 16 && bm_get_type(handle) == BM_TYPE_PNG;
+}
+
+// The depth picks the blend mode of a faded animation: only 32 bpp counts as having an alpha channel, and anything else
+// blends additively. So a frame keeps its own depth, and gray, which needs a wider one, only gets alpha if its file has it.
+static int eff_stream_depth(int handle, const bitmap* bmp)
+{
+	if (bmp->bpp == 8) {
+		return 24;
+	}
+
+	return eff_frame_is_gray_alpha(handle, bmp) ? 32 : bmp->bpp;
+}
+
+static void eff_copy_hud_frame(const generic_anim* ga, int handle, const bitmap* bmp)
+{
+	auto src = reinterpret_cast<const ubyte*>(bmp->data);
+	size_t pixels = static_cast<size_t>(ga->width) * ga->height;
+
+	if (bmp->bpp == 8) {
+		memcpy(ga->buffer, src, pixels);
+	} else if (bmp->bpp == 16) {
+		SCP_vector<ubyte> wide(pixels * 4);
+		if (eff_frame_is_gray_alpha(handle, bmp)) {
+			graphics::util::expand_RA8_to_RGBA(src, wide.data(), pixels);
+		} else {
+			graphics::util::convert_BGRA1555_REV_to_RGBA8888(reinterpret_cast<const uint16_t*>(src), wide.data(), pixels);
+		}
+		graphics::util::convert_RGBA8888_to_luminance(wide.data(), ga->buffer, pixels);
+	} else if (bmp->bpp == 24) {
+		graphics::util::convert_RGB_to_luminance(src, ga->buffer, pixels);
+	} else {
+		graphics::util::convert_RGBA8888_to_luminance(src, ga->buffer, pixels);
+	}
+}
+
+// False means nothing was copied: no lock, a compressed payload (a DDS decoded on read is recorded as uncompressed),
+// another size or another depth than the stream's.
+static bool eff_copy_frame(const generic_anim* ga, int handle, const bitmap* bmp)
 {
 	if (bmp == nullptr || bmp->data == 0 || bm_is_compressed(handle) || bmp->w != ga->width || bmp->h != ga->height) {
 		return false;
 	}
-	auto src = reinterpret_cast<const ubyte*>(bmp->data);
-	size_t pixels = static_cast<size_t>(ga->width) * ga->height;
-	if (bmp->bpp == bpp) {
-		memcpy(ga->buffer, src, pixels * (bpp / 8));
+
+	if (ga->use_hud_color) {
+		eff_copy_hud_frame(ga, handle, bmp);
 		return true;
 	}
 
-	// a 32 bpp frame is read where it is; any other is widened first, into the buffer or, for a HUD-color stream, aside
-	SCP_vector<ubyte> scratch;
-	const ubyte* bgra = src;
-	if (bmp->bpp != 32) {
-		ubyte* wide = ga->buffer;
-		if (bpp == 8) {
-			scratch.resize(pixels * 4);
-			wide = scratch.data();
-		}
-
-		switch (bmp->bpp) {
-		case 8:
-			graphics::util::expand_R8_to_RGBA(src, wide, pixels);
-			break;
-		case 16:
-			if (bm_get_type(handle) == BM_TYPE_PNG) {
-				// a 16 bpp PNG is gray plus alpha
-				for (size_t px = 0; px < pixels; px++) {
-					memset(&wide[px * 4], src[px * 2], 3);
-					wide[px * 4 + 3] = src[px * 2 + 1];
-				}
-			} else {
-				graphics::util::convert_BGRA1555_REV_to_RGBA8888(reinterpret_cast<const uint16_t*>(src), wide, pixels);
-				// the same red and blue swap turns RGBA back into BGRA
-				graphics::util::swizzle_bgra_to_rgba(wide, pixels);
-			}
-			break;
-		case 24:
-			graphics::util::expand_BGR_to_BGRA(src, wide, pixels);
-			break;
-		default:
-			return false;
-		}
-		bgra = wide;
+	if (eff_stream_depth(handle, bmp) != ga->eff.bpp) {
+		return false;
 	}
 
-	if (bpp == 8) {
-		for (size_t px = 0; px < pixels; px++) {
-			int luminance = (bgra[px * 4] + bgra[px * 4 + 1] + bgra[px * 4 + 2]) / 3;
-			ga->buffer[px] = static_cast<ubyte>(luminance * (bgra[px * 4 + 3] / 255.0f));
-		}
+	auto src = reinterpret_cast<const ubyte*>(bmp->data);
+	size_t pixels = static_cast<size_t>(ga->width) * ga->height;
+
+	if (bmp->bpp == 8) {
+		graphics::util::expand_R8_to_RGB(src, ga->buffer, pixels);
+	} else if (eff_frame_is_gray_alpha(handle, bmp)) {
+		graphics::util::expand_RA8_to_RGBA(src, ga->buffer, pixels);
+	} else {
+		memcpy(ga->buffer, src, pixels * (bmp->bpp / 8));
 	}
+
 	return true;
 }
 
@@ -247,17 +273,14 @@ int generic_anim_stream(generic_anim *ga, const bool cache)
 
 	auto res = cf_find_file_location_ext(ga->filename, BM_ANI_NUM_TYPES, bm_ani_ext_list, CF_TYPE_ANY);
 
-	// could not be found, or is invalid for some reason; a failed attempt must not change what the struct still owns
-	if ( !res.found ) {
-		ga->type = previous_type;
+	// could not be found, or is invalid for some reason
+	if ( !res.found )
 		return -1;
-	}
 
 	//make sure we can open it
 	img_cfp = cfopen_special(res, "rb", CF_TYPE_ANY);
 
 	if (img_cfp == NULL) {
-		ga->type = previous_type;
 		return -1;
 	}
 
@@ -323,9 +346,6 @@ int generic_anim_stream(generic_anim *ga, const bool cache)
 		ga->bitmap_id = bm_create(ga->png.anim->bpp, ga->width, ga->height, ga->buffer, 0);
 	}
 	else {
-		bpp = 32;
-		if(ga->use_hud_color)
-			bpp = 8;
 		bm_load_and_parse_eff(ga->filename, CF_TYPE_ANY, &ga->num_frames, &anim_fps, &ga->keyframe, 0);
 		char *p = strrchr( ga->filename, '.' );
 		if ( p )
@@ -350,41 +370,39 @@ int generic_anim_stream(generic_anim *ga, const bool cache)
 			eff_stream_drop(ga, owned);
 			return -1;
 		}
+		bitmap* first_bmp = eff_lock_frame(first_frame);
+		if (first_bmp == nullptr) {
+			// the failed lock has unloaded the private slot already; the release frees it
+			mprintf(("Cannot read first frame for eff streaming. eff Filename: %s\n", ga->filename));
+			bm_release(first_frame);
+			eff_stream_drop(ga, owned);
+			return -1;
+		}
 		// the stream draws from a user bitmap over its own buffer, like the ANI and APNG streams, so the current frame
 		// survives any renderer-side texture flush
-		int frame_w = 0, frame_h = 0;
-		bm_get_info(first_frame, &frame_w, &frame_h);
-		size_t frame_bytes = static_cast<size_t>(frame_w) * frame_h * (bpp / 8);
+		int frame_w = first_bmp->w, frame_h = first_bmp->h;
+		int stream_bpp = ga->use_hud_color ? 8 : eff_stream_depth(first_frame, first_bmp);
+		size_t frame_bytes = static_cast<size_t>(frame_w) * frame_h * (stream_bpp / 8);
 		bool reuse = owned && bm_is_valid(ga->bitmap_id) && (ga->width == frame_w) && (ga->height == frame_h)
-			&& (ga->eff.bpp == bpp);
+			&& (ga->eff.bpp == stream_bpp);
 		if (!reuse) {
 			if (owned) {
-				if (bm_is_valid(ga->bitmap_id)) {
-					bm_release(ga->bitmap_id);
-				}
-				vm_free(ga->buffer);
+				eff_stream_release(ga);
 			}
 			ga->width = frame_w;
 			ga->height = frame_h;
-			ga->eff.bpp = bpp;
+			ga->eff.bpp = stream_bpp;
 			ga->buffer = static_cast<ubyte*>(vm_malloc(frame_bytes));
-			ga->bitmap_id = bm_create(bpp, frame_w, frame_h, ga->buffer, (bpp==8)?BMP_AABITMAP:0);
+			ga->bitmap_id = bm_create(stream_bpp, frame_w, frame_h, ga->buffer, (stream_bpp==8)?BMP_AABITMAP:0);
 			if (ga->bitmap_id < 0) {
 				mprintf(("Cannot create the stream bitmap for eff streaming. eff Filename: %s\n", ga->filename));
+				bm_unlock(first_frame);
 				bm_release(first_frame);
 				eff_stream_drop(ga, true);
 				return -1;
 			}
 		}
-		bitmap* first_bmp = bm_lock(first_frame, bpp, (bpp==8)?BMP_AABITMAP:BMP_TEX_NONCOMP, true);
-		if (first_bmp == nullptr) {
-			// the failed lock has unloaded the private slot already; the release frees it
-			mprintf(("Cannot read first frame for eff streaming. eff Filename: %s\n", ga->filename));
-			bm_release(first_frame);
-			eff_stream_drop(ga, true);
-			return -1;
-		}
-		if (!eff_copy_frame(ga, first_frame, first_bmp, bpp)) {
+		if (!eff_copy_frame(ga, first_frame, first_bmp)) {
 			mprintf(("eff stream %s: first frame could not be copied, the stream starts blank\n", ga->filename));
 			memset(ga->buffer, 0, frame_bytes);
 		}
@@ -392,7 +410,7 @@ int generic_anim_stream(generic_anim *ga, const bool cache)
 		bm_release(first_frame);
 		if (reuse) {
 			// the kept bitmap still holds the previous run's last frame on the GPU
-			gr_update_texture(ga->bitmap_id, bpp, ga->buffer, ga->width, ga->height);
+			gr_update_texture(ga->bitmap_id, ga->eff.bpp, ga->buffer, ga->width, ga->height);
 		}
 		if (snprintf(frame_name, MAX_FILENAME_LEN, "%s_0001", ga->filename) >= MAX_FILENAME_LEN) {
 			// Make sure the string is null terminated
@@ -475,14 +493,7 @@ void generic_anim_unload(generic_anim *ga)
 				anim_free(ga->ani.animation);
 			}
 			if(ga->type == BM_TYPE_EFF) {
-				if(ga->eff.next_frame >= 0) 
-					bm_release(ga->eff.next_frame);
-				if(ga->bitmap_id >= 0)
-					bm_release(ga->bitmap_id);
-				if (ga->buffer != nullptr) {
-					vm_free(ga->buffer);
-					ga->buffer = nullptr;
-				}
+				eff_stream_release(ga);
 			}
 			if(ga->type == BM_TYPE_PNG) {
 				if(ga->bitmap_id >= 0)
@@ -512,9 +523,6 @@ void generic_render_eff_stream(generic_anim *ga)
 	// the second frame's file was missing when the stream started
 	if (ga->eff.next_frame < 0)
 		return;
-	ubyte bpp = 32;
-	if(ga->use_hud_color)
-		bpp = 8;
 	#ifdef TIMER
 		int start_time = timer_get_fixed_seconds();
 	#endif
@@ -530,16 +538,16 @@ void generic_render_eff_stream(generic_anim *ga)
 		}
 		if(bm_reload(ga->eff.next_frame, frame_name) == ga->eff.next_frame)
 		{
-			bitmap* next_frame_bmp = bm_lock(ga->eff.next_frame, bpp, (bpp==8)?BMP_AABITMAP:BMP_TEX_NONCOMP, true);
-			if (eff_copy_frame(ga, ga->eff.next_frame, next_frame_bmp, bpp)) {
-				gr_update_texture(ga->bitmap_id, bpp, ga->buffer, ga->width, ga->height);
+			bitmap* next_frame_bmp = eff_lock_frame(ga->eff.next_frame);
+			if (eff_copy_frame(ga, ga->eff.next_frame, next_frame_bmp)) {
+				gr_update_texture(ga->bitmap_id, ga->eff.bpp, ga->buffer, ga->width, ga->height);
 			} else {
 				bool unread = (next_frame_bmp == nullptr);
 				nprintf(("Warning",
 					"eff stream %s: frame %d %s (%dx%d at %d bpp%s, stream is %dx%d at %d bpp); frame kept\n",
 					ga->filename, ga->current_frame, unread ? "could not be read" : "could not be copied",
 					unread ? 0 : next_frame_bmp->w, unread ? 0 : next_frame_bmp->h, unread ? 0 : next_frame_bmp->bpp,
-					bm_is_compressed(ga->eff.next_frame) ? " compressed" : "", ga->width, ga->height, bpp));
+					bm_is_compressed(ga->eff.next_frame) ? " compressed" : "", ga->width, ga->height, ga->eff.bpp));
 			}
 			if (next_frame_bmp != nullptr) {
 				bm_unlock(ga->eff.next_frame);
