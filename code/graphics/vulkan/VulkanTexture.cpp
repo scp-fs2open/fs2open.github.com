@@ -726,7 +726,8 @@ bool VulkanTextureManager::uploadAnimationFrames(int handle, bitmap* bm, int com
 	// the same way: the standalone server never runs Vulkan, user bitmaps are
 	// never multi-frame, and the PNG and DDS loaders ignore lock flags.
 	auto lockBpp = bm->bpp;
-	auto lockFlags = (lockBpp == 8) ? BMP_AABITMAP : bm->flags;
+	// The others have to ask for a texture, or a 16-bit TGA or PCX sibling is packed in the screen's format.
+	auto lockFlags = (lockBpp == 8) ? BMP_AABITMAP : (bm->flags | BMP_TEX_OTHER);
 
 	// Set guard flag to make recursive bm_data calls no-ops
 	m_uploadingAnimation = true;

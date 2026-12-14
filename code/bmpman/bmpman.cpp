@@ -1502,7 +1502,6 @@ static int bm_load_image_data(int handle, int bpp, uint flags, bool nodebug)
 		}
 
 		// select proper format
-		// the renderers read every 16 bpp texture as A1R5G5B5, so a HUD one can't use the 4 bit per channel alpha format
 		if (flags & (BMP_AABITMAP | BMP_TEX_ANY))
 			BM_SELECT_TEX_FORMAT();
 		else
