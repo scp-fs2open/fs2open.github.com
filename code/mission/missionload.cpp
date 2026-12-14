@@ -118,6 +118,10 @@ bool mission_load(const char* filename_ext)
 
 	if (mission_is_ignored(filename)) {
 		mprintf(("MISSION LOAD: Tried to load an ignored mission!  Aborting...\n"));
+
+		// The_mission already holds this mission's info, so keep Mission_filename in step, as parse_main() does when it fails
+		strcat_s(filename, FS_MISSION_FILE_EXT);
+		strcpy_s(Mission_filename, filename);
 		return false;
 	}
 
