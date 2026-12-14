@@ -757,6 +757,18 @@ bool WingEditorDialogModel::wingIsFull() const
 	return wingIsValid() && getCurrentWing()->wave_count >= MAX_SHIPS_PER_WING;
 }
 
+SCP_string WingEditorDialogModel::newShipNameConflict() const
+{
+	if (!wingIsValid())
+		return "";
+
+	const auto* w = getCurrentWing();
+	char new_name[NAME_LENGTH];
+	wing_bash_ship_name(new_name, w->name, w->wave_count + 1);
+	const SCP_string conflict = check_name_conflict("ship", new_name);
+	return conflict.empty() ? "" : SCP_string("Could not add \"") + new_name + "\": " + conflict;
+}
+
 bool WingEditorDialogModel::addShipFromLeader()
 {
 	if (!wingIsValid() || wingIsFull())

@@ -516,6 +516,11 @@ void WingEditorDialog::on_addShipButton_clicked()
 		QMessageBox::information(this, "Add Ship", "Max ships per wing limit reached");
 		return;
 	}
+	const auto conflict = _model->newShipNameConflict();
+	if (!conflict.empty()) {
+		QMessageBox::information(this, "Add Ship", QString::fromStdString(conflict));
+		return;
+	}
 	if (!_model->addShipFromLeader()) {
 		QMessageBox::information(this, "Add Ship", "Could not create another ship");
 		return;

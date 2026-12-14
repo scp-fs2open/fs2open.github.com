@@ -1406,6 +1406,15 @@ void wing_editor::OnAddShip()
 		return;
 	}
 
+	char new_name[NAME_LENGTH];
+	wing_bash_ship_name(new_name, wingp->name, wingp->wave_count + 1);
+	SCP_string conflict = check_name_conflict("ship", new_name);
+	if (!conflict.empty()) {
+		conflict = SCP_string("Could not add \"") + new_name + "\": " + conflict;
+		MessageBox(conflict.c_str());
+		return;
+	}
+
 	// placed as Align places it, anchored on ship_index[0]
 	auto anchor_objp = &Objects[Ships[wingp->ship_index[0]].objnum];
 	int objnum = dup_object(&Objects[Ships[wingp->ship_index[wingp->special_ship]].objnum]);

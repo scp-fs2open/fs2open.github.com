@@ -82,6 +82,7 @@ class WingEditorDialogModel : public AbstractDialogModel {
 	void deleteCurrentWing();
 	void disbandCurrentWing();
 	bool wingIsFull() const;
+	SCP_string newShipNameConflict() const;
 	bool addShipFromLeader();
 	// Initial orders is handled by its own dialog, so no model function here
 	SCP_vector<std::pair<SCP_string, bool>> getWingFlags() const;
