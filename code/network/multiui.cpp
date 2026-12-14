@@ -70,6 +70,7 @@
 #include "menuui/mainhallmenu.h"
 #include "debugconsole/console.h"
 #include "network/multi_mdns.h"
+#include "globalincs/utility.h"
 
 #include <algorithm>
 
@@ -160,13 +161,8 @@ void multi_common_move_to_bottom()
 
 void multi_common_set_text(const char *str,int auto_scroll)
 {
-	// make sure it fits
-	// store the entire string as well
-	if(strlen(str) >= MULTI_COMMON_MAX_TEXT){
-		return ;
-	} else {
-		strcpy_s(Multi_common_all_text,str);
-	}
+	// store the entire string as well, truncated if it doesn't fit
+	strncpy_s(Multi_common_all_text, str, MULTI_COMMON_MAX_TEXT - 1);
 	
 	// split the whole thing up
 	multi_common_split_text();
@@ -4797,7 +4793,7 @@ void multi_create_list_set_item(int abs_index, int mode) {
 			ng->title[NAME_LENGTH] = '\0';
 
 			// set the information area text
-			Multi_netgame_common_description = The_mission.mission_desc;
+			Multi_netgame_common_description = coalesce(The_mission.mission_desc.get(), "");
 			multi_common_set_text(Multi_netgame_common_description.c_str());
 		}
 		// if we're on the standalone, send a request for the description
@@ -4862,8 +4858,8 @@ void multi_create_list_set_item(int abs_index, int mode) {
 
 			int rc = get_mission_info(first_mission, mp, true);
 
-			if (!rc && strlen(mp->mission_desc)) {
-				Multi_netgame_common_description += mp->mission_desc;
+			if (!rc && mp->mission_desc) {
+				Multi_netgame_common_description += mp->mission_desc.get();
 			} else {
 				Multi_netgame_common_description += "No description available.";
 			}
@@ -8716,10 +8712,9 @@ void multi_maybe_set_mission_loop()
 	// check for (1) mission loop available, (2) don't have to repeat last mission
 	if ( (Campaign.missions[cur].flags & CMISSION_FLAG_HAS_LOOP) && (Campaign.loop_mission != -1) && !require_repeat_mission ) {
 
-		char buffer[512];
-		debrief_assemble_optional_mission_popup_text(buffer, Campaign.missions[cur].mission_branch_desc);
+		auto text = debrief_assemble_optional_mission_popup_text(Campaign.missions[cur].mission_branch_desc.get());
 
-		int choice = popup(0 , 2, POPUP_NO, POPUP_YES, buffer);
+		int choice = popup(0 , 2, POPUP_NO, POPUP_YES, "%s", text.c_str());
 		if (choice == 1) {
 			Campaign.loop_enabled = 1;
 			Campaign.next_mission = Campaign.loop_mission;

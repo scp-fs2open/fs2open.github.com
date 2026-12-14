@@ -1259,19 +1259,20 @@ void debrief_kick_selected_player()
 
 
 // get optional mission popup text 
-void debrief_assemble_optional_mission_popup_text(char *buffer, char *mission_loop_desc)
+SCP_string debrief_assemble_optional_mission_popup_text(const char *mission_loop_desc)
 {
-	Assert(buffer != NULL);
-	// base message
+	SCP_string text;
 
-	if (mission_loop_desc == NULL) {
-		strcpy(buffer, XSTR("<No Mission Loop Description Available>", 1490));
+	// base message
+	if (mission_loop_desc == nullptr) {
+		text = XSTR("<No Mission Loop Description Available>", 1490);
 		mprintf(("No mission loop description available\n"));
 	} else {
-		strcpy(buffer, mission_loop_desc);
+		text = mission_loop_desc;
 	}
 
-	strcat(buffer, XSTR("\n\n\nDo you want to play the optional mission?", 1491));
+	text += XSTR("\n\n\nDo you want to play the optional mission?", 1491);
+	return text;
 }
 
 bool debrief_can_accept()
@@ -1340,10 +1341,9 @@ void debrief_accept(int ok_to_post_start_game_event, bool API_Access)
 
 				if ( (Campaign.missions[cur].flags & CMISSION_FLAG_HAS_LOOP) && (Campaign.loop_mission != -1) && !require_repeat_mission ) {
 					/*
-					char buffer[512];
-					debrief_assemble_optional_mission_popup_text(buffer, Campaign.missions[cur].mission_loop_desc);
+					auto text = debrief_assemble_optional_mission_popup_text(Campaign.missions[cur].mission_loop_desc.get());
 
-					int choice = popup(0 , 2, POPUP_NO, POPUP_YES, buffer);
+					int choice = popup(0 , 2, POPUP_NO, POPUP_YES, "%s", text.c_str());
 					if (choice == 1) {
 						Campaign.loop_enabled = 1;
 						Campaign.next_mission = Campaign.loop_mission;

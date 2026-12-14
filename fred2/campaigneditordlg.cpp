@@ -23,6 +23,7 @@
 #include "mission/missioncampaign.h"
 #include "mission/missiongoals.h"
 #include "missioneditor/common.h"
+#include "utils/string_utils.h"
 
 #ifdef _DEBUG
 #undef THIS_FILE
@@ -143,9 +144,7 @@ void campaign_editor::DoDataExchange(CDataExchange* pDX)
 	DDX_CBIndex(pDX, IDC_CAMPAIGN_TYPE, m_type);
 	DDX_Text(pDX, IDC_NUM_PLAYERS, m_num_players);
 	DDX_Text(pDX, IDC_DESC2, m_desc);
-	//DDV_MaxChars(pDX, m_desc, MISSION_DESC_LENGTH - 1);
 	DDX_Text(pDX, IDC_MISSION_LOOP_DESC, m_branch_desc);
-	DDV_MaxChars(pDX, m_branch_desc, MISSION_DESC_LENGTH - 1);
 	DDX_Text(pDX, IDC_LOOP_BRIEF_ANIM, m_branch_brief_anim);
 	DDX_Text(pDX, IDC_LOOP_BRIEF_SOUND, m_branch_brief_sound);
 	DDX_Check(pDX, IDC_CUSTOM_TECH_DB, m_custom_tech_db);
@@ -358,8 +357,8 @@ void campaign_editor::mission_selected(int num)
 
 	// clear out the text for the briefing cutscene, and put in new text if specified
 	bc_dialog->SetWindowText("");
-	if ( strlen(Campaign.missions[num].briefing_cutscene) )
-		bc_dialog->SetWindowText(Campaign.missions[num].briefing_cutscene);
+	if ( Campaign.missions[num].briefing_cutscene )
+		bc_dialog->SetWindowText(Campaign.missions[num].briefing_cutscene.get());
 
 	// new main hall stuff
 	bc_hall->SetWindowText(Campaign.missions[num].main_hall.c_str());
@@ -654,20 +653,20 @@ void campaign_editor::move_handler(int node1, int node2, bool insert_before)
 	}
 	Assert(index2 < sz2i(Links.size()));
 
-	temp = Links[index1];
+	temp = std::move(Links[index1]);
 
 	int offset = insert_before ? -1 : 0;
 
 	while (index1 < index2 + offset) {
-		Links[index1] = Links[index1 + 1];
+		Links[index1] = std::move(Links[index1 + 1]);
 		index1++;
 	}
 	while (index1 > index2 + offset + 1) {
-		Links[index1] = Links[index1 - 1];
+		Links[index1] = std::move(Links[index1 - 1]);
 		index1--;
 	}
 
-	Links[index1] = temp;
+	Links[index1] = std::move(temp);
 
 	// update Cur_campaign_link
 	Cur_campaign_link = index2;
@@ -704,6 +703,7 @@ void campaign_editor::OnEndEdit()
 void campaign_editor::OnChangeBriefingCutscene() 
 {
 	CEdit *bc_dialog;
+	char temp[NAME_LENGTH];
 
 	bc_dialog = (CEdit *) GetDlgItem(IDC_BRIEFING_CUTSCENE);
 
@@ -713,7 +713,8 @@ void campaign_editor::OnChangeBriefingCutscene()
 		// see if the contents of the edit box have changed.  Luckily, this returns 0 when the edit box is
 		// cleared.
 		if ( bc_dialog->GetModify() ) {
-			bc_dialog->GetWindowText( Campaign.missions[Cur_campaign_mission].briefing_cutscene, NAME_LENGTH );
+			bc_dialog->GetWindowText( temp, NAME_LENGTH );
+			Campaign.missions[Cur_campaign_mission].briefing_cutscene = util::unique_copy(temp, true);
 			Campaign_modified = 1;
 		}
 	}
@@ -733,43 +734,14 @@ void campaign_editor::OnSelchangeType()
 // update the loop mission text
 void campaign_editor::save_loop_desc_window()
 {
-	char buffer[MISSION_DESC_LENGTH];
-
 	// update only if active link and there is a mission has mission loop or fork
 	if ( (Cur_campaign_link >= 0) && (Links[Cur_campaign_link].is_mission_loop || Links[Cur_campaign_link].is_mission_fork) ) {
 		// handle special characters
 		lcl_fred_replace_stuff(m_branch_desc);
 
-		deconvert_multiline_string(buffer, m_branch_desc, MISSION_DESC_LENGTH - 1);
-		if (Links[Cur_campaign_link].mission_branch_txt) {
-			free(Links[Cur_campaign_link].mission_branch_txt);
-		}
-		if (Links[Cur_campaign_link].mission_branch_brief_anim) {
-			free(Links[Cur_campaign_link].mission_branch_brief_anim);
-		}
-		if (Links[Cur_campaign_link].mission_branch_brief_sound) {
-			free(Links[Cur_campaign_link].mission_branch_brief_sound);
-		}
-
-		if (strlen(buffer)) {
-			Links[Cur_campaign_link].mission_branch_txt = strdup(buffer);
-		} else {
-			Links[Cur_campaign_link].mission_branch_txt = NULL;
-		}
-
-		deconvert_multiline_string(buffer, m_branch_brief_anim, MAX_FILENAME_LEN - 1);
-		if(strlen(buffer)){
-			Links[Cur_campaign_link].mission_branch_brief_anim = strdup(buffer);
-		} else {
-			Links[Cur_campaign_link].mission_branch_brief_anim = NULL;
-		}
-
-		deconvert_multiline_string(buffer, m_branch_brief_sound, MAX_FILENAME_LEN - 1);
-		if(strlen(buffer)){
-			Links[Cur_campaign_link].mission_branch_brief_sound = strdup(buffer);
-		} else {
-			Links[Cur_campaign_link].mission_branch_brief_sound = NULL;
-		}
+		deconvert_multiline_string(Links[Cur_campaign_link].mission_branch_txt, m_branch_desc);
+		deconvert_multiline_string(Links[Cur_campaign_link].mission_branch_brief_anim, m_branch_brief_anim);
+		deconvert_multiline_string(Links[Cur_campaign_link].mission_branch_brief_sound, m_branch_brief_sound);
 	}
 }
 
@@ -791,21 +763,21 @@ void campaign_editor::update_loop_desc_window()
 
 	// set new text
 	if ((Cur_campaign_link >= 0) && Links[Cur_campaign_link].mission_branch_txt && enable_branch_desc_window) {
-		convert_multiline_string(m_branch_desc, Links[Cur_campaign_link].mission_branch_txt);		
+		convert_multiline_string(m_branch_desc, Links[Cur_campaign_link].mission_branch_txt.get());
 	} else {
 		m_branch_desc = _T("");
 	}
 
 	// set new text
 	if ((Cur_campaign_link >= 0) && Links[Cur_campaign_link].mission_branch_brief_anim && enable_branch_desc_window) {
-		convert_multiline_string(m_branch_brief_anim, Links[Cur_campaign_link].mission_branch_brief_anim);		
+		convert_multiline_string(m_branch_brief_anim, Links[Cur_campaign_link].mission_branch_brief_anim.get());
 	} else {
 		m_branch_brief_anim = _T("");
 	}
 
 	// set new text
 	if ((Cur_campaign_link >= 0) && Links[Cur_campaign_link].mission_branch_brief_sound && enable_branch_desc_window) {
-		convert_multiline_string(m_branch_brief_sound, Links[Cur_campaign_link].mission_branch_brief_sound);
+		convert_multiline_string(m_branch_brief_sound, Links[Cur_campaign_link].mission_branch_brief_sound.get());
 	} else {
 		m_branch_brief_sound = _T("");
 	}
@@ -825,40 +797,9 @@ void campaign_editor::OnToggleLoop()
 	UpdateData(TRUE);
 
 	if ( (Cur_campaign_link >= 0) && (Links[Cur_campaign_link].is_mission_loop || Links[Cur_campaign_link].is_mission_fork) ) {
-		if (Links[Cur_campaign_link].mission_branch_txt) {
-			free(Links[Cur_campaign_link].mission_branch_txt);
-		}
-
-		if (Links[Cur_campaign_link].mission_branch_brief_anim) {
-			free(Links[Cur_campaign_link].mission_branch_brief_anim);
-		}
-
-		if (Links[Cur_campaign_link].mission_branch_brief_sound) {
-			free(Links[Cur_campaign_link].mission_branch_brief_sound);
-		}
-
-		char buffer[MISSION_DESC_LENGTH];
-		
-		deconvert_multiline_string(buffer, m_branch_desc, MISSION_DESC_LENGTH - 1);
-		if (m_branch_desc && strlen(buffer)) {
-			Links[Cur_campaign_link].mission_branch_txt = strdup(buffer);
-		} else {
-			Links[Cur_campaign_link].mission_branch_txt = NULL;
-		}
-
-		deconvert_multiline_string(buffer, m_branch_brief_anim, MISSION_DESC_LENGTH - 1);
-		if (m_branch_brief_anim && strlen(buffer)) {
-			Links[Cur_campaign_link].mission_branch_brief_anim = strdup(buffer);
-		} else {
-			Links[Cur_campaign_link].mission_branch_brief_anim = NULL;
-		}
-
-		deconvert_multiline_string(buffer, m_branch_brief_sound, MISSION_DESC_LENGTH - 1);
-		if (m_branch_brief_sound && strlen(buffer)) {
-			Links[Cur_campaign_link].mission_branch_brief_sound = strdup(buffer);
-		} else {
-			Links[Cur_campaign_link].mission_branch_brief_sound = NULL;
-		}
+		deconvert_multiline_string(Links[Cur_campaign_link].mission_branch_txt, m_branch_desc);
+		deconvert_multiline_string(Links[Cur_campaign_link].mission_branch_brief_anim, m_branch_brief_anim);
+		deconvert_multiline_string(Links[Cur_campaign_link].mission_branch_brief_sound, m_branch_brief_sound);
 	}
 
 	// toggle to mission_loop setting
