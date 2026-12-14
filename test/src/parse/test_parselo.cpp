@@ -1,6 +1,7 @@
 
 #include <gtest/gtest.h>
 
+#include <localization/fhash.h>
 #include <parse/parselo.h>
 
 #include "util/FSTestFixture.h"
@@ -152,6 +153,26 @@ TEST_F(ParseloTest, utf8_with_bom) {
 	stuff_string(content, F_NAME);
 
 	ASSERT_STREQ(content.c_str(), "Hello World");
+}
+
+// the editors find an XSTR id by its exact text, so trimming must not lose the id
+TEST_F(ParseloTest, xstr_trim) {
+	fhash_init();
+	fhash_activate();
+
+	read_file_text("xstr_trim.tbl", CF_TYPE_TABLES);
+	reset_parse();
+
+	required_string("$Desc:");
+	std::unique_ptr<char[]> desc;
+	stuff_string(desc, F_MULTITEXT, true);
+	int id = fhash_string_exists(desc.get());
+
+	fhash_flush();
+	fhash_deactivate();
+
+	ASSERT_STREQ(desc.get(), "First line");
+	ASSERT_EQ(id, 506);
 }
 
 TEST(ParseloUtilTest, drop_trailing_whitespace_cstr) {
