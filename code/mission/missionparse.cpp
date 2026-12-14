@@ -9406,6 +9406,7 @@ bool mission_set_up_server_support_ship(const char* name, int ship_class, int te
 	}
 
 	char local_name[NAME_LENGTH] = "";
+
 	if (Arriving_support_ship == nullptr) {
 		// this client never got the call, so it never set a support ship up
 		support_ship_pobj_init(&Support_ship_pobj, ship_class);
@@ -9413,10 +9414,12 @@ bool mission_set_up_server_support_ship(const char* name, int ship_class, int te
 		The_mission.support_ships.tally++;
 	} else {
 		strcpy_s(local_name, Arriving_support_ship->name);
+
 		if (Arriving_support_ship->ship_class != ship_class) {
 			support_ship_pobj_init(Arriving_support_ship, ship_class);
 		}
 	}
+
 	p_object* pobj = Arriving_support_ship;
 
 	// a client that joined late counts support ships from 1 again, so its own name can differ from the server's
@@ -9430,6 +9433,7 @@ bool mission_set_up_server_support_ship(const char* name, int ship_class, int te
 		Ship_registry.push_back(entry);
 		Ship_registry_map[name] = static_cast<int>(Ship_registry.size() - 1);
 	}
+
 	strcpy_s(pobj->name, name);
 	pobj->team = team;
 	pobj->flags.set(Mission::Parse_Object_Flags::OF_No_shields, no_shields);

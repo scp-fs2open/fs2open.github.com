@@ -1336,6 +1336,7 @@ static p_object* ingame_later_wave_object(const char* ship_name, short pobj_inde
 	}
 
 	wing_bash_ship_name(p_objp, &Wings[wingnum], ordinal);
+
 	if (stricmp(p_objp->name, ship_name) != 0) {
 		return nullptr;
 	}
@@ -1489,9 +1490,11 @@ static bool process_ingame_ship(ubyte* data, int& offset)
 	// the server may have changed the class after the ship arrived;
 	// later packets index subsystems and weapon banks by the server's class
 	change_ship_type(ship_num, ship_class, 1);
+
 	if (support_ship) {
 		mission_parse_support_arrived(objnum);
 	}
+
 	if (later_wave) {
 		// the parse object's gauge slot may belong to an earlier wave's ship that is still alive, so the wing
 		// record gives this ship a free one
@@ -1584,6 +1587,7 @@ static bool process_ingame_support_tally(ubyte* data, int& offset, int bytes_ava
 	}
 
 	GET_INT(tally);
+
 	if (tally < 0) {
 		mprintf(("ABORTING in-game join on a negative support ship tally!\n"));
 		return false;
