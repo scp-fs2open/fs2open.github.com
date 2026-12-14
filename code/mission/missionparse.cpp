@@ -4467,6 +4467,9 @@ int find_wing_name(char *name)
 
 void parse_object_register_wave_ship(p_object* p_objp)
 {
+	if (p_objp == nullptr)
+		return;
+
 	if (ship_registry_exists(p_objp->name))
 		return;
 
@@ -9396,7 +9399,7 @@ void mission_bring_in_support_ship( object *requester_objp )
 
 bool mission_set_up_server_support_ship(const char* name, int ship_class, int team, bool no_shields)
 {
-	bool name_ok = *name != '\0' && strlen(name) < NAME_LENGTH;
+	bool name_ok = name != nullptr && *name != '\0' && strlen(name) < NAME_LENGTH;
 	if (!name_ok || ship_class < 0 || ship_class >= ship_info_size() || team < 0 ||
 		team >= static_cast<int>(Iff_info.size()) || !Ship_info[ship_class].flags[Ship::Info_Flags::Support]) {
 		return false;
