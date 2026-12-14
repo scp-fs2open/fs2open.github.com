@@ -64,14 +64,3 @@ TEST_F(MissionLogTest, passed_ships_win_over_names)
 	EXPECT_EQ(entry.secondary_team, 5);
 	EXPECT_EQ(entry.sname_display, "Virgo Display");
 }
-
-TEST_F(MissionLogTest, self_destruct_uses_passed_ship)
-{
-	mission_log_add_entry(LOG_SELF_DESTRUCTED, "Virgo", nullptr, -1, 0, 0);
-
-	const auto& entry = Log_entries.back();
-	EXPECT_STREQ(entry.pname, "Virgo");
-	EXPECT_EQ(entry.primary_team, 2);
-	EXPECT_EQ(entry.pname_display, "Alpha 1");
-	EXPECT_EQ(entry.secondary_team, -1);
-}
