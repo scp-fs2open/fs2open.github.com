@@ -273,8 +273,8 @@ CString VoiceActingManager::generate_filename(CString section, int number, int d
 	// append sender name if supposed to and I have been passed a message
 	// to get the sender from
 	if ( message != NULL && m_use_sender_in_filename ) {
-		size_t allow_to_copy = NAME_LENGTH - suffix.GetLength() - str.GetLength();
-		char sender[NAME_LENGTH];
+		int allow_to_copy = NAME_LENGTH - suffix.GetLength() - str.GetLength();
+		char sender[NAME_LENGTH] = "";
 		if ( message == INVALID_MESSAGE ) {
 			strcpy_s(sender, "Alpha 1");
 		} else {
@@ -282,7 +282,7 @@ CString VoiceActingManager::generate_filename(CString section, int number, int d
 		}
 
 		// truncate sender to that we don't overflow filename
-		sender[allow_to_copy] = '\0';
+		SCP_truncate(sender, static_cast<size_t>(std::max(allow_to_copy, 0)));
 		size_t j;
 		for( j = 0; sender[j] != '\0'; j++ ) {
 			// lower case letter

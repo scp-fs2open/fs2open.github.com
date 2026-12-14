@@ -132,12 +132,10 @@ void waypoint_list::set_name(const char *name)
 {
 	Assertion(name != nullptr, "Waypoint name cannot be null!");
 
-	auto len = strlen(name);
-	if (len >= NAME_LENGTH)
-		len = NAME_LENGTH - 5;	// leave room for a colon, three digits, and a null terminator for points that belong to this list
-
-	strncpy(this->m_name, name, len);
-	this->m_name[len] = '\0';
+	if (strlen(name) >= NAME_LENGTH)
+		SCP_truncate_copy(this->m_name, name, NAME_LENGTH - 5);	// leave room for a colon, three digits, and a null terminator for points that belong to this list
+	else
+		strcpy_s(this->m_name, name);
 }
 
 void waypoint_list::set_no_draw_lines(bool val)
@@ -457,9 +455,8 @@ void waypoint_stuff_name(char *dest, const char *waypoint_list_name, int waypoin
 		return;
 	}
 
-	auto name_len = std::min(strlen(waypoint_list_name), name_max_len);
-	strncpy(dest, waypoint_list_name, name_len);
-	sprintf(dest + name_len, ":%d", waypoint_num);
+	SCP_truncate_copy(dest, waypoint_list_name, name_max_len);
+	sprintf(dest + strlen(dest), ":%d", waypoint_num);
 }
 
 void waypoint_stuff_name(SCP_string &dest, const char *waypoint_list_name, int waypoint_num)

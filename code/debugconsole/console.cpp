@@ -434,9 +434,7 @@ void dc_putc(char c)
 		 * Increment the lastline counter, and finally
 		 * bail
 		 */
-		if (line_str->size() > DBCOLS) {
-			line_str->resize(DBCOLS);
-		}
+		SCP_truncate(*line_str, DBCOLS);
 		dc_buffer.push_back("");
 
 		if ((dc_buffer.size() > DROWS) && (dc_scroll_y < SCROLL_Y_MAX)) {
@@ -536,7 +534,7 @@ void debug_console(void (*_func)(void))
 
 		case KEY_BACKSP:
 			if (!dc_command_buf.empty()) {
-				dc_command_buf.erase(dc_command_buf.size() - 1);
+				SCP_truncate(dc_command_buf, dc_command_buf.size() - 1);
 			}
 			break;
 
