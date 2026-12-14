@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <iterator>
 #include <cstddef>
+#include <mutex>
 
 // Copy-Paste from http://www.cplusplus.com/faq/sequences/strings/split/#c-tokenizer
 struct split_struct {
@@ -206,8 +207,11 @@ struct LogResource {
 
     long currentTimestamp;
     SCP_list<LogResourceEntry> entries;
+    std::mutex entriesMutex;    // the game thread adds entries while web threads read them
 
     void addEntity(json_t* entity) {
+        std::lock_guard<std::mutex> lock(entriesMutex);
+
         LogResourceEntry entry;
         entry.timestamp = currentTimestamp;
         entry.entity = entity;
@@ -222,11 +226,13 @@ struct LogResource {
     }
 
     json_t* getEntriesAfter(long after) {
+        std::lock_guard<std::mutex> lock(entriesMutex);
+
         json_t *msgs = json_array();
 
         for (std::list<LogResourceEntry>::iterator iter = entries.begin(); iter != entries.end(); ++iter) {
             if (iter->timestamp >= after) {
-                // deep copy: the response is freed outside the data lock, and jansson refcounts are not atomic
+                // deep copy: the response is freed outside this lock, and jansson refcounts are not atomic
                 json_t *msg = json_deep_copy(iter->entity);
                 json_object_set_new(msg, "timestamp", json_integer(iter->timestamp));
                 json_array_append_new(msgs, msg);
