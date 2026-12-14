@@ -55,12 +55,20 @@ add_file_folder("IffDefs"
     iff_defs/test_iff_accessibility.cpp
 )
 
+add_file_folder("Io"
+    io/test_mouse.cpp
+)
+
 add_file_folder("Math"
     math/test_vecmat.cpp
 )
 
 add_file_folder("menuui"
     menuui/test_intel_parse.cpp
+)
+
+add_file_folder("mission"
+    mission/test_campaign_store.cpp
 )
 
 add_file_folder("missioneditor"

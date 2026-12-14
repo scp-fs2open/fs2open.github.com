@@ -409,6 +409,7 @@ bool Editor::loadMission(const std::string& mission_name, int flags) {
 
 		strcpy_s(The_mission.notes, "This is a FRED2_OPEN created mission.");
 		strcpy_s(The_mission.mission_desc, "Put mission description here");
+		The_mission.fred_hidden_layers.clear();
 
 		for (auto& viewport : _viewports) {
 			viewport->reset();
@@ -758,17 +759,7 @@ int Editor::create_ship(matrix* orient, vec3d* pos, int ship_type) {
 	}
 
 	Ai_info[shipp->ai_index].kamikaze_damage = (int) std::min(1000.0f, 200.0f + (temp_max_hull_strength / 4.0f));
-	auto replacements = sip->replacement_textures;
-	for (auto& tr : replacements) {
-		if (!stricmp(tr.new_texture, "invisible")) {
-			// invisible is a special case
-			tr.new_texture_id = REPLACE_WITH_INVISIBLE;
-		} else {
-			// try to load texture or anim as normal
-			tr.new_texture_id = bm_load_either(tr.new_texture);
-		}
-	}
-	shipp->apply_replacement_textures(replacements);
+	shipp->load_and_apply_replacement_textures(sip->replacement_textures);
 	missionChanged();
 
 	return obj;
@@ -1376,10 +1367,11 @@ int Editor::delete_ship_from_wing(int ship) {
 			}
 
 			Assert(i != -1);  // Error, object should be in wing.
+			// the last ship moves into the vacated slot below
 			if (Wings[wing].special_ship == i) {
 				Wings[wing].special_ship = 0;
-			} else if (Wings[wing].special_ship > i) {
-				Wings[wing].special_ship--;
+			} else if (Wings[wing].special_ship == end) {
+				Wings[wing].special_ship = i;
 			}
 
 			if (i != end) {
