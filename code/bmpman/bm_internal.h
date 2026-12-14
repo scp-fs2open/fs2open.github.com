@@ -113,6 +113,27 @@ inline bitmap_entry* bm_get_entry(int handle, bool separate_ani_frames = true) {
 	return &bm_get_slot(handle, separate_ani_frames)->entry;
 }
 
+// whether the bitmap's pixels can be read again from a file once they are freed
+inline bool bm_is_loaded_from_file(const bitmap_entry& entry)
+{
+	switch (entry.type) {
+	case BM_TYPE_NONE:
+	case BM_TYPE_USER:
+	case BM_TYPE_3D:
+	case BM_TYPE_RENDER_TARGET_STATIC:
+	case BM_TYPE_RENDER_TARGET_DYNAMIC:
+		return false;
+	default:
+		return true;
+	}
+}
+
+// whether a page-in has to keep the bitmap's texture
+inline bool bm_is_preloaded_or_locked(const bitmap_entry& entry)
+{
+	return entry.preloaded || entry.ref_count > 0;
+}
+
 template<typename T>
 T* bm_get_gr_info(int handle, bool separate_ani_frames = true) {
 	return static_cast<T*>(bm_get_slot(handle, separate_ani_frames)->gr_info);

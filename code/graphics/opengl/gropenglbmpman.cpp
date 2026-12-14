@@ -83,19 +83,16 @@ void gr_opengl_bm_page_in_start()
 				continue;
 			}
 
-			// only a texture loaded from a file can be loaded again with the same contents
-			texture->pending_page_out = texture->used && slot.entry.type != BM_TYPE_USER &&
-				slot.entry.type != BM_TYPE_3D && slot.entry.type != BM_TYPE_RENDER_TARGET_STATIC &&
-				slot.entry.type != BM_TYPE_RENDER_TARGET_DYNAMIC;
+			texture->pending_page_out = texture->used && bm_is_loaded_from_file(slot.entry);
 		}
 	}
 }
 
 static bool opengl_texture_wanted(int handle)
 {
-	const bitmap_entry* entry = bm_get_entry(handle);
+	auto texture = bm_get_gr_info<tcache_slot_opengl>(handle);
 
-	return !bm_get_gr_info<tcache_slot_opengl>(handle)->pending_page_out || entry->preloaded || entry->ref_count > 0;
+	return (texture->used && !texture->pending_page_out) || bm_is_preloaded_or_locked(*bm_get_entry(handle));
 }
 
 void gr_opengl_bm_page_in_prepare()
