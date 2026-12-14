@@ -9349,6 +9349,10 @@ void send_prop_spawn_packet(int parsed_index, ushort signature, const char* name
 
 void send_prop_create_packet(const object* objp, net_player* pl)
 {
+	if (objp == nullptr) {
+		return;
+	}
+
 	int packet_size;
 	ubyte data[MAX_PACKET_SIZE];
 	ubyte packet_type = PROP_INFO_CREATE;
