@@ -1956,8 +1956,8 @@ int opengl_make_render_target( int handle, int *w, int *h, int *bpp, int *mm_lvl
 			*h);
 		glBindRenderbuffer(GL_RENDERBUFFER, 0);
 
-		// GL_DEPTH24_STENCIL8 is 4 bytes/pixel
-		new_fbo->renderbuffer_bytes = static_cast<size_t>(*w) * static_cast<size_t>(*h) * 4;
+		// GL_DEPTH24_STENCIL8 is 4 bytes/pixel, GL_DEPTH32F_STENCIL8 is 8
+		new_fbo->renderbuffer_bytes = static_cast<size_t>(*w) * static_cast<size_t>(*h) * (Gr_reversed_depth_active ? 8 : 4);
 		GL_renderbuffer_bytes_used += new_fbo->renderbuffer_bytes;
 	}
 

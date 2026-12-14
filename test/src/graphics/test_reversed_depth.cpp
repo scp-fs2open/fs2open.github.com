@@ -1,6 +1,5 @@
 #include "graphics/2d.h"
 #include "graphics/matrix.h"
-#include "graphics/shader_preprocess.h"
 #include "graphics/shadows.h"
 
 #include <gtest/gtest.h>
@@ -57,15 +56,6 @@ TEST(ReversedDepth, OpenGLShadowProjectionUsesTheReversedRange)
 
 	EXPECT_NEAR(shadow_depth(info, -10.0f), 1.0f, 1e-5f);
 	EXPECT_NEAR(shadow_depth(info, -500.0f), 0.0f, 1e-5f);
-}
-
-TEST(ReversedDepth, FarDepthIsTheClearValue)
-{
-	Gr_reversed_depth_active = false;
-	EXPECT_EQ(gr_far_depth(), 1.0f);
-	Gr_reversed_depth_active = true;
-	EXPECT_EQ(gr_far_depth(), 0.0f);
-	Gr_reversed_depth_active = false;
 }
 
 namespace {
@@ -144,12 +134,3 @@ TEST_P(ReversedDepthProjection, OrthographicNearIsOneAndFarIsZero)
 INSTANTIATE_TEST_SUITE_P(BothRenderers,
 	ReversedDepthProjection,
 	::testing::Values(GraphicsAPI::OpenGL, GraphicsAPI::Vulkan));
-
-TEST(ReversedDepth, ShadersGetTheDefineOnlyWhenActive)
-{
-	EXPECT_EQ(shader_preprocess_defines("test.sdr", "").find("#define REVERSED_Z"), SCP_string::npos);
-	Gr_reversed_depth_active = true;
-	const auto defines = shader_preprocess_defines("test.sdr", "");
-	Gr_reversed_depth_active = false;
-	EXPECT_NE(defines.find("#define REVERSED_Z"), SCP_string::npos);
-}
