@@ -42958,7 +42958,10 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 
 	{ OP_NEBULA_FADE, "nebula-fade\r\n"
 		"\tFades the full nebula in or out over time, instead of switching it at once as mission-set-nebula does.  "
-		"The fog, the poofs and the background fade together.  If a fade is already running, the new one starts from where it is.  "
+		"The fog, the poofs and the background fade together, and lightning stops during the fade.  "
+		"Asking again for the same fade while it runs does nothing, and the opposite fade starts from wherever this one is.  "
+		"The sensor range changes as soon as a fade in starts, and when a fade out ends.\r\n"
+		"\tnebula-change-pattern and nebula-change-fog-color only work while the nebula is on, so to choose a pattern or color for a fade in, use them right after this.  "
 		"Like mission-set-nebula, this is not sent to clients in multiplayer.\r\n"
 		"Takes 2 or 3 arguments...\r\n"
 		"\t1:\tTrue to fade in, false to fade out\r\n"

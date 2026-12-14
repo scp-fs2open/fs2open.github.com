@@ -1651,7 +1651,7 @@ void stars_draw_bitmaps(int show_bitmaps)
 	if ( !show_bitmaps )
 		return;
 
-	// if we're in the nebula, don't render any backgrounds
+	// a nebula hides the backgrounds, but they show through while it fades
 	bool nebula_hides_bitmaps = The_mission.flags[Mission::Mission_Flags::Fullneb] &&
 		!The_mission.flags[Mission::Mission_Flags::Fullneb_background_bitmaps];
 	if (nebula_hides_bitmaps && !neb2_is_fading())
@@ -1699,10 +1699,8 @@ void stars_draw_bitmaps(int show_bitmaps)
 			}
 		}
 
-		if (nebula_hides_bitmaps) {
-			blending = true;
+		if (nebula_hides_bitmaps)
 			alpha *= 1.0f - neb2_get_fade_amount();
-		}
 
 		material material_params;
 		material_set_unlit(&material_params, bitmap_id, alpha, blending, false);

@@ -1740,7 +1740,7 @@ void model_render_glowpoint_bitmap(int point_num, const vec3d *pos, const matrix
 					//vec3d npnt;
 					//vm_vec_add(&npnt, &loc_offset, pos);
 
-					w *= 1.5;	//make it bigger in a nebula (but fullneb only)
+					w *= 1.0f + 0.5f * neb2_get_fade_amount();	//make it bigger in a nebula (but fullneb only)
 				}
 				
 				g3_transfer_vertex(&p, &world_pnt);
