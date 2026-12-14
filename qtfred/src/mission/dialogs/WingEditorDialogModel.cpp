@@ -291,24 +291,6 @@ int WingEditorDialogModel::getMinArrivalDistance() const
 	return 0;
 }
 
-std::pair<int, SCP_vector<SCP_string>> WingEditorDialogModel::getLeaderList() const
-{
-	std::pair<int, SCP_vector<SCP_string>> items;
-	if (!wingIsValid())
-		return items;
-
-	auto w = getCurrentWing();
-
-	items.first = w->special_ship;
-	for (int x = 0; x < w->wave_count; ++x) {
-		int si = w->ship_index[x];
-		if (si >= 0 && si < MAX_SHIPS) {
-			items.second.emplace_back(Ships[si].ship_name);
-		}
-	}
-	return items;
-}
-
 SCP_vector<std::pair<int, SCP_string>> WingEditorDialogModel::getHotkeyList()
 {
 	SCP_vector<std::pair<int, SCP_string>> items;
@@ -484,27 +466,6 @@ void WingEditorDialogModel::setWingDisplayName(const SCP_string& displayName)
 	set_modified();
 	_editor->missionChanged();
 	modelChanged();
-}
-
-int WingEditorDialogModel::getWingLeaderIndex() const
-{
-	if (!wingIsValid())
-		return -1;
-
-	const auto w = getCurrentWing();
-	int idx = w->special_ship;
-
-	return (idx >= 0 && idx < w->wave_count) ? idx : -1;
-}
-
-void WingEditorDialogModel::setWingLeaderIndex(int idx)
-{
-	if (!wingIsValid())
-		return;
-
-	auto* w = getCurrentWing();
-	
-	modify(w->special_ship, idx);
 }
 
 int WingEditorDialogModel::getNumberOfWaves() const

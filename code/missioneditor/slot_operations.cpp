@@ -165,8 +165,6 @@ void reassign_ship_slot(int from, int to, const FredShipSlotConfig& cfg, bool re
 		Ai_info[Ships[to].ai_index].shipnum = to;
 
 	// Wing membership: scan every wing and re-point any reference to the old slot.
-	// (wing.special_ship is wing-relative, NOT a Ships[] index, so it is intentionally
-	// not touched here.)
 	for (auto &w: Wings)
 	{
 		if (w.wave_count == 0)
