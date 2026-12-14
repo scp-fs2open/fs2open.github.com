@@ -4629,6 +4629,7 @@ int parse_wing_create_ships( wing *wingp, int num_to_create, bool force_create, 
 		// skip ships destroyed before mission in a similar way that red-alert-deleted ships are skipped
 		// (a client skips what the server skipped: its own red-alert data can differ from the server's)
 		bool skip_now = p_objp->destroy_before_mission_time >= 0;
+
 		if (skip_mask >= 0)
 			skip_now = (skip_mask & (1 << p_objp->pos_in_wing)) != 0;
 		if (skip_now)
@@ -4638,6 +4639,7 @@ int parse_wing_create_ships( wing *wingp, int num_to_create, bool force_create, 
 			ship_add_ship_type_count(p_objp->ship_class, -1);
 			wingp->red_alert_skipped_ships++;	// even though it isn't red-alert, this is needed for keeping indexes correct
 			skipped_positions |= (1 << p_objp->pos_in_wing);
+
 			if (skip_mask >= 0)
 				p_objp->flags.remove(Mission::Parse_Object_Flags::Red_alert_deleted);
 
