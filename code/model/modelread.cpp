@@ -2116,6 +2116,17 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 					}
 				}
 
+				if (in(p, props, "$min_model_detail")) {
+					p += 17;
+					while (*p == ' ' || *p == ':' || *p == '=') p++;
+					sm->min_model_detail = atoi(p);
+
+					if (sm->min_model_detail < 0 || sm->min_model_detail > MAX_DETAIL_VALUE) {
+						Warning(LOCATION, "In model %s, submodel %s, $min_model_detail must be between 0 and %d!", pm->filename, sm->name, MAX_DETAIL_VALUE);
+						CLAMP(sm->min_model_detail, 0, MAX_DETAIL_VALUE);
+					}
+				}
+
 				// KeldorKatarn, with modifications
 				{
 					bool has_fvec = false, has_uvec = false, has_rvec = false;
