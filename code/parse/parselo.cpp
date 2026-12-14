@@ -2476,7 +2476,8 @@ void read_raw_file_text(const char *filename, int mode, char *raw_text)
 	auto can_reallocate = raw_text == nullptr;
 	if (raw_text == nullptr) {
 		// allocate, or reallocate, memory for Parse_text and Parse_text_raw based on size we need now
-		allocate_parse_text((size_t) (file_len + 1));
+		// room for 7-bit decryption, and for each sharp s that process_raw_file_text() turns into "ss"
+		allocate_parse_text(2 * static_cast<size_t>(file_len) + 1);
 		// NOTE: this always has to be done *after* the allocate_mission_text() call!!
 		raw_text = Parse_text_raw;
 	}
