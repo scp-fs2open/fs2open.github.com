@@ -271,7 +271,7 @@ icon_fade_info	Fading_icons[MAX_FADING_ICONS];
 int				Num_fade_icons;
 
 // voice id's for briefing text
-int Brief_voices[MAX_BRIEF_STAGES];
+int Brief_voices[MAX_BRIEF_STAGES + 1];	// one more for the objectives slide, which has no voice
 
 cmd_brief *Cur_cmd_brief;
 cmd_brief Cmd_briefs[MAX_TVT_TEAMS];
@@ -2429,7 +2429,7 @@ void brief_restart_text_wipe()
 void brief_voice_init()
 {
 	int i;
-	for ( i = 0; i < MAX_BRIEF_STAGES; i++ ) {
+	for ( i = 0; i <= MAX_BRIEF_STAGES; i++ ) {
 		Brief_voices[i] = -1;
 	}
 }

@@ -235,7 +235,7 @@ class briefing
 {
 public:
 	int			num_stages;
-	brief_stage	stages[MAX_BRIEF_STAGES];
+	brief_stage	stages[MAX_BRIEF_STAGES + 1];	// one more, always blank, for the objectives slide
 	char		background[GR_NUM_RESOLUTIONS][MAX_FILENAME_LEN];
 	char		ship_select_background[GR_NUM_RESOLUTIONS][MAX_FILENAME_LEN];
 	char		weapon_select_background[GR_NUM_RESOLUTIONS][MAX_FILENAME_LEN];
