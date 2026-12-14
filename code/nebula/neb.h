@@ -196,6 +196,9 @@ void neb2_render_poofs();
 // get adjusted near and far fog values (allows mission-specific fog adjustments)
 void neb2_get_adjusted_fog_values(float *fnear, float *fdensity = nullptr);
 
+// how strongly to draw the stars and the background bitmaps while the whole nebula is fading, from 0 to 1
+float neb2_get_fade_background_alpha();
+
 // the distance the skybox is fogged at; during a fade this brings the skybox in or out at the pace of the fade
 float neb2_get_fog_skybox_clip_distance();
 

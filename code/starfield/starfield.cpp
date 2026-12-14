@@ -1700,7 +1700,7 @@ void stars_draw_bitmaps(int show_bitmaps)
 		}
 
 		if (nebula_hides_bitmaps)
-			alpha *= 1.0f - neb2_get_fade_amount();
+			alpha *= neb2_get_fade_background_alpha();
 
 		material material_params;
 		material_set_unlit(&material_params, bitmap_id, alpha, blending, false);
@@ -1943,7 +1943,7 @@ void stars_draw_stars()
 	path->beginFrame();
 
 	if (neb2_is_fading())
-		path->setAlpha(1.0f - neb2_get_fade_amount());
+		path->setAlpha(neb2_get_fade_background_alpha());
 
 	for (i = 0; i < tmp_num_stars; i++) {
 		sp = &Stars[i];

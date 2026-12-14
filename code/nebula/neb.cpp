@@ -693,9 +693,10 @@ void neb2_render_setup(camid cid)
 			&gr_screen.current_clear_color.green,
 			&gr_screen.current_clear_color.blue);
 
-		gr_screen.current_clear_color.red = static_cast<ubyte>(gr_screen.current_clear_color.red * Neb2_fade_amount);
-		gr_screen.current_clear_color.green = static_cast<ubyte>(gr_screen.current_clear_color.green * Neb2_fade_amount);
-		gr_screen.current_clear_color.blue = static_cast<ubyte>(gr_screen.current_clear_color.blue * Neb2_fade_amount);
+		float fog_strength = 1.0f - neb2_get_fade_background_alpha();
+		gr_screen.current_clear_color.red = static_cast<ubyte>(gr_screen.current_clear_color.red * fog_strength);
+		gr_screen.current_clear_color.green = static_cast<ubyte>(gr_screen.current_clear_color.green * fog_strength);
+		gr_screen.current_clear_color.blue = static_cast<ubyte>(gr_screen.current_clear_color.blue * fog_strength);
 
 		gr_clear();
 
@@ -1176,6 +1177,18 @@ float neb2_get_fog_skybox_clip_distance()
 	// the distance at which the faded fog leaves the skybox as visible as the nebula is faded
 	float faded_distance = Neb2_fog_near_distance + 1000.0f * logf(1.0f - Neb2_fade_amount) / logf(visibility);
 	return std::min(faded_distance, Neb2_fog_skybox_clip_distance);
+}
+
+float neb2_get_fade_background_alpha()
+{
+	float visible = 1.0f - Neb2_fade_amount;
+	if (visible <= 0.0f || !light_deferred_enabled())
+		return visible;
+
+	// the deferred fog pass may already hide some or all of what the fade should, so only the rest is left to do here
+	float sky_distance = std::min(neb2_get_fog_skybox_clip_distance(), Max_draw_distance);
+	float through_fog = powf(neb2_get_faded_visibility(), (sky_distance - Neb2_fog_near_distance) / 1000.0f);
+	return visible / std::clamp(through_fog, visible, 1.0f);
 }
 
 // This version of the function allows for global adjustment to fog values
