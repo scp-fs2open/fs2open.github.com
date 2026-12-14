@@ -77,11 +77,11 @@ class player;
 // Version 61 - 4/17/2023 - Added compatibility for whackable asteroids (added force)
 // Version 62 - 5/26/2025 - Added some modular curve input data to turret firing packets; 5/31/2025 - Added another input
 // Version 63 - 8/4/2026 - Added target forward speed to turret and flak fired packets
-// Version 64 - 11/24/2026 - Wing create packet carries the wing's count of skipped ships and which positions were
-// skipped, its ship count is the count before skips, and it carries the wing's members and leader, so clients create,
-// number and list the same ships as the server; the in-game join ship list carries each wing's members, leader,
-// arrived, destroyed, departed and vanished totals, current wave and gone mark and leaves out dying ships, and
-// post-sync data leaves them out too
+// Version 64 - 12/13/2026 - Wing create packet: added the skipped ships' count and positions, the wing's members and its
+//                             leader; the ship count is now the count before skips
+//                           In-game join ship list: added a record for each wing (members, leader, totals, wave, gone)
+//                             and left out dying ships
+//                           Post-sync data: left out dying ships
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64

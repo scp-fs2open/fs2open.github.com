@@ -1730,7 +1730,7 @@ void send_leave_game_packet(short player_id, int kicked_reason, net_player *targ
 }
 
 // process a notification that a player has left the game
-void process_leave_game_packet(ubyte* data, header* hinfo)
+void process_leave_game_packet(ubyte* data, header* hinfo, bool reliable)
 {
 	int offset;
 	short deader_id;
@@ -1746,6 +1746,18 @@ void process_leave_game_packet(ubyte* data, header* hinfo)
 	// get the address of the guy who is to leave
 	GET_SHORT(deader_id);
 	PACKET_SET_SIZE();
+
+	// the game only sends leave packets reliably, so an unreliable one is forged
+	if (!reliable) {
+		nprintf(("Network", "Ignoring unreliable leave game packet for player %d\n", deader_id));
+		return;
+	}
+
+	// only the master announces other players leaving, so a client may only report itself
+	if ((Net_player->flags & NETINFO_FLAG_AM_MASTER) && (deader_id != hinfo->id)) {
+		nprintf(("Network", "Ignoring leave game packet for player %d sent by player %d\n", deader_id, hinfo->id));
+		return;
+	}
 
 	// determine who is dropping and printf out a notification
 	player_num = find_player_index(deader_id);
@@ -2901,7 +2913,7 @@ void set_wing_membership(wing* wingp, const wing_membership& members)
 }
 
 // send a packet indicating a wing of ships should be created
-void send_wing_create_packet( wing *wingp, int num_created, int num_requested, ubyte skipped_positions, int pre_create_count, int pre_create_skipped )
+void send_wing_create_packet( wing *wingp, int num_created, int num_requested, int skipped_positions, int pre_create_count, int pre_create_skipped )
 {
 	int packet_size, index, ship_instance;
 	ubyte data[MAX_PACKET_SIZE];
@@ -2926,7 +2938,8 @@ void send_wing_create_packet( wing *wingp, int num_created, int num_requested, u
 	val = wingp->current_wave - 1;
 	ADD_INT(val);
 	ADD_INT(pre_create_skipped);
-	ADD_DATA(skipped_positions);
+	static_assert(MAX_SHIPS_PER_WING < 32, "skipped_positions has one bit for each ship in a wing, and a negative value means the client decides");
+	ADD_INT(skipped_positions);
 	add_wing_membership(data, packet_size, wingp);
 	
 	multi_io_send_to_all_reliable(data, packet_size);	
@@ -2937,8 +2950,7 @@ void process_wing_create_packet( ubyte *data, header *hinfo )
 {
 	int offset, index, num_to_create;
 	ushort signature;
-	int total_arrived_count, current_wave, red_alert_skipped_ships;
-	ubyte skipped_positions;
+	int total_arrived_count, current_wave, red_alert_skipped_ships, skipped_positions;
 
 	offset = HEADER_LENGTH;
 	GET_INT(index);
@@ -2947,7 +2959,7 @@ void process_wing_create_packet( ubyte *data, header *hinfo )
 	GET_INT(total_arrived_count);
 	GET_INT(current_wave);
 	GET_INT(red_alert_skipped_ships);
-	GET_DATA(skipped_positions);
+	GET_INT(skipped_positions);
 	wing_membership members;
 	bool members_ok = get_wing_membership(data, offset, hinfo->bytes_available, members);
 
@@ -6269,14 +6281,13 @@ static void post_sync_data_abort(header* hinfo)
 void process_post_sync_data_packet(ubyte *data, header *hinfo)
 {
 	ubyte val, ts_index;
-	char b;
 	ushort net_sig, ship_ets, sval;
 	ship *shipp;
 	object *objp;
 	int idx, j;
 	int offset = HEADER_LENGTH;
 	int ship_count;
-	short val_short, sinfo_index;
+	short sinfo_index;
 
 	// on the master, only the game host sends post-sync data (a standalone routes it on to everyone)
 	if (MULTIPLAYER_MASTER) {
@@ -6389,16 +6400,24 @@ void process_post_sync_data_packet(ubyte *data, header *hinfo)
 			return;
 		}
 
-		// read past a record for a ship this client doesn't have, using the record's own bank counts
+		// read the whole record first, so a ship this client doesn't have can simply be left out
+		char primary_bank, secondary_bank;
+		short primary_weapons[MAX_SHIP_PRIMARY_BANKS];
+		short secondary_weapons[MAX_SHIP_SECONDARY_BANKS], secondary_ammo[MAX_SHIP_SECONDARY_BANKS];
+		GET_DATA(primary_bank);
+		GET_DATA(secondary_bank);
+		for (j = 0; j < num_primary; j++) {
+			GET_SHORT(primary_weapons[j]);
+		}
+		for (j = 0; j < num_secondary; j++) {
+			GET_SHORT(secondary_weapons[j]);
+			GET_SHORT(secondary_ammo[j]);
+		}
+		GET_DATA(val);
+		GET_USHORT(ship_ets);
+
 		if (objp == nullptr || objp->type != OBJ_SHIP) {
 			nprintf(("Network", "Skipping post sync weapons for unknown ship %d\n", net_sig));
-			GET_DATA(b);
-			GET_DATA(b);
-			for (j = 0; j < num_primary + num_secondary * 2; j++) {
-				GET_SHORT(val_short);
-			}
-			GET_DATA(val);
-			GET_USHORT(ship_ets);
 			continue;
 		}
 
@@ -6409,39 +6428,24 @@ void process_post_sync_data_packet(ubyte *data, header *hinfo)
 
 		shipp->weapons.num_secondary_banks = static_cast<int>(num_secondary);
 
-		// get bank selection info
-		GET_DATA(b);
-		if ( b == -1 ){
-			b = 0;
-		}
-		shipp->weapons.current_primary_bank = (int)b;
-
-		GET_DATA(b);
-		if ( b == -1 ){
-			b = 0;
-		}
-		shipp->weapons.current_secondary_bank = (int)b;		
+		// bank selection info
+		shipp->weapons.current_primary_bank = (primary_bank == -1) ? 0 : primary_bank;
+		shipp->weapons.current_secondary_bank = (secondary_bank == -1) ? 0 : secondary_bank;
 
 		// primary weapon info
 		for (j = 0; j < shipp->weapons.num_primary_banks; j++) {
-			GET_SHORT(val_short);
-			shipp->weapons.primary_bank_weapons[j] = static_cast<int>(val_short);
+			shipp->weapons.primary_bank_weapons[j] = static_cast<int>(primary_weapons[j]);
 			shipp->weapons.primary_bank_start_ammo[j] = (int)std::lround(Ship_info[shipp->ship_info_index].primary_bank_ammo_capacity[j] / Weapon_info[shipp->weapons.primary_bank_weapons[j]].cargo_size);
 		}
 
 		// secondary weapon info
 		for (j = 0; j < shipp->weapons.num_secondary_banks; j++) {
-			GET_SHORT(val_short);
-			shipp->weapons.secondary_bank_weapons[j] = static_cast<int>(val_short);
-			GET_SHORT(val_short);
-			shipp->weapons.secondary_bank_ammo[j] = static_cast<int>(val_short);
+			shipp->weapons.secondary_bank_weapons[j] = static_cast<int>(secondary_weapons[j]);
+			shipp->weapons.secondary_bank_ammo[j] = static_cast<int>(secondary_ammo[j]);
 			shipp->weapons.secondary_bank_start_ammo[j] = (int)std::lround(Ship_info[shipp->ship_info_index].secondary_bank_ammo_capacity[j] / Weapon_info[shipp->weapons.secondary_bank_weapons[j]].cargo_size);
 		}
 
 		// other flags
-		val = 0x0;
-		GET_DATA(val);
-
 		if(val & (1<<0)){
 			shipp->flags.set(Ship::Ship_Flags::Primary_linked);				
 		}				
@@ -6456,8 +6460,6 @@ void process_post_sync_data_packet(ubyte *data, header *hinfo)
 			obj_set_flags( &Objects[shipp->objnum], Objects[shipp->objnum].flags + Object::Object_Flags::Could_be_player);
 		}
 
-		// get ship ets
-		GET_USHORT(ship_ets);
 		// shield, weapons, and engines ets in that order
 		set_recharge_rates(&Objects[shipp->objnum], ((ship_ets & 0x0f00) >> 8), ((ship_ets & 0x00f0) >> 4), (ship_ets & 0x000f));
 	}
@@ -9356,6 +9358,23 @@ void process_sexp_packet(ubyte *data, header *hinfo)
 	ubyte received_packet[MAX_PACKET_SIZE]; 
 
 	GET_USHORT(num_ubytes);
+
+	// only the server sends SEXP packets, so one arriving at the server did not come from the game
+	if (MULTIPLAYER_MASTER) {
+		nprintf(("Network", "Ignoring SEXP packet received by the server from player %d\n", hinfo->id));
+		offset += num_ubytes;
+		PACKET_SET_SIZE();
+		return;
+	}
+
+	// the server never sends a length outside these bounds, and GET_DATA_BLOCK asserts on zero
+	if ((num_ubytes < MIN_SEXP_PACKET_SIZE) || (num_ubytes > SEXP_MAX_PACKET_SIZE)) {
+		nprintf(("Network", "Ignoring SEXP packet with a length of %d\n", num_ubytes));
+		offset += num_ubytes;
+		PACKET_SET_SIZE();
+		return;
+	}
+
 	GET_DATA_BLOCK(received_packet, num_ubytes);
 
 	PACKET_SET_SIZE();

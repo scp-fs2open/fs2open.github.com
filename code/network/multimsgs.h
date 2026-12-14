@@ -106,7 +106,7 @@ void process_new_player_packet(ubyte* data, header* hinfo);
 void process_hud_message(ubyte* data, header* hinfo);
 
 // process a notification the a player has left the game
-void process_leave_game_packet(ubyte* data, header* hinfo);
+void process_leave_game_packet(ubyte* data, header* hinfo, bool reliable);
 
 // process information about an active game
 void process_game_active_packet(ubyte* data, header* hinfo);
@@ -318,7 +318,7 @@ bool get_wing_membership(ubyte* data, int& offset, int bytes_available, wing_mem
 void set_wing_membership(wing* wingp, const wing_membership& members);
 
 // send a packet indicating a wing of ships should be created
-void send_wing_create_packet( wing *wingp, int num_created, int num_requested, ubyte skipped_positions, int pre_create_count, int pre_create_skipped );
+void send_wing_create_packet( wing *wingp, int num_created, int num_requested, int skipped_positions, int pre_create_count, int pre_create_skipped );
 
 // send a packet indicating a ship should be created
 void send_ship_create_packet(object *objp, bool is_support = false );
