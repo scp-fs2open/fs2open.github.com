@@ -3187,17 +3187,6 @@ int bm_reload(int bitmap_handle, const char* filename) {
 	return bitmap_handle;
 }
 
-void BM_SELECT_ALPHA_TEX_FORMAT() {
-	Gr_current_red = &Gr_ta_red;
-	Gr_current_green = &Gr_ta_green;
-	Gr_current_blue = &Gr_ta_blue;
-	Gr_current_alpha = &Gr_ta_alpha;
-
-	// setup pointers
-	// should always assume that 16-bit is the default request
-	bm_set_components = bm_set_components_argb_16_tex;
-}
-
 void BM_SELECT_SCREEN_FORMAT() {
 	Gr_current_red = &Gr_red;
 	Gr_current_green = &Gr_green;
