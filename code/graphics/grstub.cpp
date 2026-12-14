@@ -422,7 +422,15 @@ void gr_stub_set_queried_hardware(bool raytraced_shadows, float max_anisotropy)
 
 bool gr_stub_is_capable(gr_capability capability)
 {
-	return capability == gr_capability::CAPABILITY_RAYTRACED_SHADOWS && Stub_queried_raytraced_shadows;
+	switch (capability) {
+	case gr_capability::CAPABILITY_RAYTRACED_SHADOWS:
+		return Stub_queried_raytraced_shadows;
+	case gr_capability::CAPABILITY_SHADOW_CONTACT_HARDENING:
+		// Vulkan and desktop OpenGL 3.3 always have it, so a launcher is offered it without asking the card
+		return Cmdline_get_options;
+	default:
+		return false;
+	}
 }
 bool gr_stub_get_property(gr_property p, void* dest)
 {
