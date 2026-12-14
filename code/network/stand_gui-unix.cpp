@@ -692,11 +692,13 @@ static void *webserverCallback(enum mg_event event, struct mg_connection *conn) 
         if (webserverApiRequest(conn, ri)) {
             return const_cast<char*>("");
         }
+
         // answer every non-API request here, so mongoose never reaches its OPTIONS, PUT or DELETE handling
         if (webuiFilesDisabled) {
             sendResponse(conn, std::string(), HTTP_404_NOT_FOUND);
             return const_cast<char*>("");
         }
+
         return nullptr;
     }
     default:
