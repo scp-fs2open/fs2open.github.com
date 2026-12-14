@@ -495,6 +495,13 @@ void multi_client_check_server()
 }
 
 
+// packets the server sends to a player joining a game in progress
+static bool is_ingame_joiner_packet(ubyte type)
+{
+	return type == INGAME_NAK || type == SHIPS_INGAME_PACKET || type == WINGS_INGAME_PACKET || type == INGAME_SHIP_UPDATE ||
+		type == CAMPAIGN_UPDATE_INGAME;
+}
+
 // -------------------------------------------------------------------------------------------------
 //	process_packet_normal() will determine what sort of packet it is, and send it to the appropriate spot.
 //	Prelimiary verification of the magic number and checksum are done here.  
@@ -506,6 +513,12 @@ void process_packet_normal(ubyte* data, header *header_info, bool reliable)
 	// is usually the culprit that needs to be analyzed.
 	if (Cmdline_dump_packet_type) {
 		mprintf(("Game packet type of %d received.\n", data[0]));
+	}
+
+	if (is_ingame_joiner_packet(data[0]) && !multi_packet_from_server(header_info)) {
+		nprintf(("Network", "Ignoring a join packet of type %d that did not come from the server\n", data[0]));
+		header_info->bytes_processed = 10000;
+		return;
 	}
 
 	switch ( data[0] ) {

@@ -17,6 +17,7 @@
 #include <utility>
 
 // prototypes instead of headers :)
+struct header;
 struct net_player;
 struct net_addr;
 class player;
@@ -46,6 +47,9 @@ extern void stuff_netplayer_info( net_player *nplayer, net_addr *addr, int ship_
 extern int find_player(net_addr* addr);
 extern int find_player_no_port(net_addr *addr);
 extern int find_player_index(short player_id);
+
+// true on a client when the server sent this packet
+bool multi_packet_from_server(const header* hinfo);
 extern int find_player_socket(PSNET_SOCKET_RELIABLE sock);	// note this is only valid to do on a server!
 extern int multi_find_player_by_object( const object *obj );
 extern int multi_find_player_by_signature( int signature );

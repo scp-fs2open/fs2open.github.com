@@ -505,6 +505,16 @@ int find_player_index(short player_id)
 	return -1;
 }
 
+bool multi_packet_from_server(const header* hinfo)
+{
+	if (Net_player == nullptr || MULTIPLAYER_MASTER) {
+		return false;
+	}
+
+	int sender = find_player_index(hinfo->id);
+	return (sender >= 0) && (Net_players[sender].flags & NETINFO_FLAG_AM_MASTER);
+}
+
 // note this is only valid to do on a server!
 int find_player_socket(PSNET_SOCKET_RELIABLE sock)
 {
