@@ -2997,8 +2997,7 @@ void process_wing_create_packet( ubyte *data, header *hinfo )
 		return;
 	}
 
-	int sender = find_player_index(hinfo->id);
-	if (MULTIPLAYER_MASTER || sender < 0 || !(Net_players[sender].flags & NETINFO_FLAG_AM_MASTER)) {
+	if (!multi_packet_from_server(hinfo)) {
 		nprintf(("Network", "Ignoring a wing create packet that did not come from the server\n"));
 		return;
 	}
