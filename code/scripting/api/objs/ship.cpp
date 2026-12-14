@@ -18,6 +18,7 @@
 #include "team.h"
 #include "team_colors.h"
 #include "texture.h"
+#include "texturemap.h"
 #include "vecmath.h"
 #include "weaponclass.h"
 #include "wing.h"
@@ -947,11 +948,10 @@ ADE_VIRTVAR(Persona, l_Ship, "persona", "The persona of the ship, if any", "pers
 		return ade_set_args(L, "o", l_Persona.Set(shipp->persona_index));
 }
 
-ADE_VIRTVAR(Textures, l_Ship, "modelinstancetextures", "Gets ship textures", "modelinstancetextures", "Ship textures, or invalid shiptextures handle if ship handle is invalid")
+ADE_VIRTVAR(Textures, l_Ship, "modelinstancetextures", "Gets ship textures.  Assigning another instance's Textures or TextureMaps makes this ship share those replacement textures; both must use the same model.", "modelinstancetextures", "Ship textures, or invalid shiptextures handle if ship handle is invalid")
 {
-	object_h *sh = nullptr;
 	object_h *dh = nullptr;
-	if(!ade_get_args(L, "o|o", l_Ship.GetPtr(&dh), l_Ship.GetPtr(&sh)))
+	if(!ade_get_args(L, "o", l_Ship.GetPtr(&dh)))
 		return ade_set_error(L, "o", l_ModelInstanceTextures.Set(modelinstance_h()));
 
 	if(!dh->isValid())
@@ -959,12 +959,35 @@ ADE_VIRTVAR(Textures, l_Ship, "modelinstancetextures", "Gets ship textures", "mo
 
 	polymodel_instance *dest = model_get_instance(Ships[dh->objp()->instance].model_instance_num);
 
-	if(ADE_SETTING_VAR && sh && sh->isValid()) {
-		dest->texture_replace = model_get_instance(Ships[sh->objp()->instance].model_instance_num)->texture_replace;
-		
+	if(ADE_SETTING_VAR)
+	{
+		auto src = get_texture_source_instance(L, 2);
+		if (src != nullptr)
+			model_instance_share_replacement_textures(L, dest, src);
 	}
 
 	return ade_set_args(L, "o", l_ModelInstanceTextures.Set(modelinstance_h(dest)));
+}
+
+ADE_VIRTVAR(TextureMaps, l_Ship, "modelinstancetexturemaps", "Gets the ship's materials.  Assigning another instance's Textures or TextureMaps makes this ship share those replacement textures; both must use the same model.", "modelinstancetexturemaps", "Array of the ship's materials, or invalid modelinstancetexturemaps handle if ship handle is invalid")
+{
+	object_h *dh = nullptr;
+	if(!ade_get_args(L, "o", l_Ship.GetPtr(&dh)))
+		return ade_set_error(L, "o", l_ModelInstanceTextureMaps.Set(modelinstance_h()));
+
+	if(!dh->isValid())
+		return ade_set_error(L, "o", l_ModelInstanceTextureMaps.Set(modelinstance_h()));
+
+	polymodel_instance *dest = model_get_instance(Ships[dh->objp()->instance].model_instance_num);
+
+	if(ADE_SETTING_VAR)
+	{
+		auto src = get_texture_source_instance(L, 2);
+		if (src != nullptr)
+			model_instance_share_replacement_textures(L, dest, src);
+	}
+
+	return ade_set_args(L, "o", l_ModelInstanceTextureMaps.Set(modelinstance_h(dest)));
 }
 
 ADE_VIRTVAR(FlagAffectedByGravity, l_Ship, "boolean", "Checks for the \"affected-by-gravity\" flag", "boolean", "True if flag is set, false if flag is not set and nil on error")
