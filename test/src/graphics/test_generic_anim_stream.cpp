@@ -23,10 +23,12 @@ class GenericAnimStreamTest : public test::FSTestFixture {
 		Is_standalone = 0;
 
 		saved_capable = gr_screen.gf_is_capable;
+		saved_update = gr_screen.gf_update_texture;
 	}
 
 	void TearDown() override {
 		gr_screen.gf_is_capable = saved_capable;
+		gr_screen.gf_update_texture = saved_update;
 		Is_standalone = saved_standalone;
 
 		test::FSTestFixture::TearDown();
@@ -55,6 +57,7 @@ class GenericAnimStreamTest : public test::FSTestFixture {
  private:
 	int saved_standalone = 0;
 	std::function<bool(gr_capability)> saved_capable;
+	std::function<void(int, int, const ubyte*, int, int)> saved_update;
 };
 
 TEST_F(GenericAnimStreamTest, eff_stream_owns_a_user_bitmap_holding_frame_zero) {
@@ -93,28 +96,6 @@ TEST_F(GenericAnimStreamTest, eff_stream_buffer_follows_the_current_frame) {
 	generic_anim_unload(&ga);
 }
 
-TEST_F(GenericAnimStreamTest, eff_stream_skips_compressed_frames_and_keeps_the_buffer) {
-	// with S3TC reported as supported the loader keeps DXT frames compressed instead of converting them to 32 bit
-	gr_screen.gf_is_capable = [](gr_capability capability) { return capability == gr_capability::CAPABILITY_S3TC; };
-
-	generic_anim ga;
-	generic_anim_init(&ga, "streamdxt");
-	ASSERT_EQ(0, generic_anim_stream(&ga));
-	ASSERT_NE(nullptr, ga.buffer);
-	EXPECT_EQ(BM_TYPE_USER, bm_get_type(ga.bitmap_id));
-
-	// the loader hands DXT frames back still compressed, so neither frame can be copied
-	size_t bytes = static_cast<size_t>(ga.width) * ga.height * (ga.eff.bpp / 8);
-	SCP_vector<ubyte> zeros(bytes, 0);
-	EXPECT_EQ(0, memcmp(ga.buffer, zeros.data(), bytes));
-
-	generic_anim_render(&ga, 0.15f, 0, 0);
-	EXPECT_EQ(1, ga.current_frame);
-	EXPECT_EQ(0, memcmp(ga.buffer, zeros.data(), bytes));
-
-	generic_anim_unload(&ga);
-}
-
 // locks a frame file at 32 bpp and returns its bytes as the loader delivered them; bpp_out receives the loader's depth,
 // which for PNG is the file's channel count times eight regardless of the depth asked for
 SCP_vector<ubyte> frame_raw(const char* name, int* bpp_out) {
@@ -136,9 +117,9 @@ SCP_vector<ubyte> frame_raw(const char* name, int* bpp_out) {
 	return out;
 }
 
-// A faded animation blends additively unless its bitmap is 32 bpp, and mods rely on that for frames without an alpha
-// channel, so the stream's bitmap must not be deeper than its frames call for.
-TEST_F(GenericAnimStreamTest, eff_stream_keeps_the_depth_that_picks_its_blend_mode) {
+// A faded animation blends by alpha only if its file is 32 bpp and additively otherwise, and mods rely on that. The depth
+// the loader returns can be another one: an indexed PNG with transparency is decoded to 32 bpp.
+TEST_F(GenericAnimStreamTest, eff_stream_keeps_the_blend_mode_of_its_files) {
 	struct frame {
 		const char* file;
 		int file_bpp;
@@ -155,11 +136,15 @@ TEST_F(GenericAnimStreamTest, eff_stream_keeps_the_depth_that_picks_its_blend_mo
 	const stream streams[] = {
 		{"streamhud", 32, true, {{"streamhud_0000", 32, {{0, 0, 255, 128}, {0, 0, 255, 128}}, {42, 42}},
 									{"streamhud_0001", 32, {{255, 255, 255, 128}, {255, 255, 255, 128}}, {128, 128}}}},
+		{"streamrgb", 24, false, {{"streamrgb_0000", 24, {{0, 0, 255}, {0, 0, 255}}, {85, 85}},
+									 {"streamrgb_0001", 24, {{255, 0, 0}, {255, 0, 0}}, {85, 85}}}},
 		{"streamdds16", 16, false, {{"streamdds16_0000", 16, {{0x00, 0xfc}, {0x00, 0xfc}}, {85, 85}},
 									   {"streamdds16_0001", 16, {{0x1f, 0x80}, {0x1f, 0xfc}}, {85, 170}}}},
-		{"streamgray", 24, false, {{"streamgray_0000", 8, {{64, 64, 64}, {64, 64, 64}}, {64, 64}},
-									  {"streamgray_0001", 8, {{200, 200, 200}, {200, 200, 200}}, {200, 200}}}},
-		{"streamgraya", 32, true, {{"streamgraya_0000", 16, {{100, 100, 100, 255}, {100, 100, 100, 255}}, {100, 100}},
+		{"streampal", 32, false, {{"streampal_0000", 32, {{0, 0, 255, 255}, {0, 255, 0, 0}}, {85, 0}},
+									 {"streampal_0001", 32, {{255, 0, 0, 255}, {0, 255, 0, 0}}, {85, 0}}}},
+		{"streamgray", 32, false, {{"streamgray_0000", 8, {{64, 64, 64, 255}, {64, 64, 64, 255}}, {64, 64}},
+									  {"streamgray_0001", 8, {{200, 200, 200, 255}, {200, 200, 200, 255}}, {200, 200}}}},
+		{"streamgraya", 32, false, {{"streamgraya_0000", 16, {{100, 100, 100, 255}, {100, 100, 100, 255}}, {100, 100}},
 									  {"streamgraya_0001", 16, {{200, 200, 200, 128}, {200, 200, 200, 128}}, {100, 100}}}},
 	};
 
@@ -199,31 +184,56 @@ TEST_F(GenericAnimStreamTest, eff_stream_keeps_the_depth_that_picks_its_blend_mo
 	}
 }
 
-TEST_F(GenericAnimStreamTest, eff_stream_keeps_rgb_frames_at_24_bit) {
-	generic_anim ga;
-	generic_anim_init(&ga, "streamrgb");
-	ASSERT_EQ(0, generic_anim_stream(&ga));
-	ASSERT_EQ(24, ga.eff.bpp);
-	EXPECT_FALSE(bm_has_alpha_channel(ga.bitmap_id));
+// with S3TC reported as supported the loader leaves DXT frames compressed, so the stream has to decode them itself
+TEST_F(GenericAnimStreamTest, eff_stream_draws_dxt_frames_with_and_without_s3tc) {
+	SCP_vector<ubyte> decoded[2];
 
-	for (int frame = 0; frame < 2; frame++) {
-		if (frame == 1) {
-			generic_anim_render(&ga, 0.15f, 0, 0);
-			ASSERT_EQ(1, ga.current_frame);
+	for (bool s3tc : {false, true}) {
+		gr_screen.gf_is_capable = [s3tc](gr_capability cap) { return s3tc && cap == gr_capability::CAPABILITY_S3TC; };
+
+		generic_anim ga;
+		generic_anim_init(&ga, "streamdxt");
+		ASSERT_EQ(0, generic_anim_stream(&ga));
+		ASSERT_EQ(32, ga.eff.bpp);
+
+		for (int frame = 0; frame < 2; frame++) {
+			if (frame == 1) {
+				generic_anim_render(&ga, 0.15f, 0, 0);
+				ASSERT_EQ(1, ga.current_frame);
+			}
+
+			SCP_vector<ubyte> pixels(ga.buffer, ga.buffer + static_cast<size_t>(ga.width) * ga.height * 4);
+			if (!s3tc) {
+				EXPECT_NE(0, pixels[0] + pixels[1] + pixels[2]) << "frame " << frame;
+				decoded[frame] = pixels;
+			} else {
+				EXPECT_EQ(decoded[frame], pixels) << "frame " << frame;
+			}
 		}
-		int bpp = 0;
-		auto raw = frame_raw(frame == 0 ? "streamrgb_0000" : "streamrgb_0001", &bpp);
-		ASSERT_EQ(24, bpp);
-		ASSERT_EQ(static_cast<size_t>(ga.width * ga.height * 3), raw.size());
-		EXPECT_EQ(0, memcmp(ga.buffer, raw.data(), raw.size())) << "frame " << frame;
-	}
 
-	generic_anim_unload(&ga);
+		generic_anim_unload(&ga);
+	}
+}
+
+// copying either frame would run past the buffer
+TEST_F(GenericAnimStreamTest, eff_stream_skips_a_frame_of_another_size_or_depth) {
+	for (const char* name : {"streamsize", "streamdepth"}) {
+		generic_anim ga;
+		generic_anim_init(&ga, name);
+		ASSERT_EQ(0, generic_anim_stream(&ga)) << name;
+
+		size_t bytes = static_cast<size_t>(ga.width) * ga.height * (ga.eff.bpp / 8);
+		SCP_vector<ubyte> before(ga.buffer, ga.buffer + bytes);
+		generic_anim_render(&ga, 0.15f, 0, 0);
+		ASSERT_EQ(1, ga.current_frame) << name;
+		EXPECT_EQ(0, memcmp(ga.buffer, before.data(), bytes)) << name;
+
+		generic_anim_unload(&ga);
+	}
 }
 
 TEST_F(GenericAnimStreamTest, eff_stream_restart_uploads_frame_zero_to_the_kept_bitmap) {
 	static int uploads = 0;
-	auto saved_update = gr_screen.gf_update_texture;
 	gr_screen.gf_update_texture = [](int, int, const ubyte*, int, int) { uploads++; };
 
 	generic_anim ga;
@@ -236,7 +246,6 @@ TEST_F(GenericAnimStreamTest, eff_stream_restart_uploads_frame_zero_to_the_kept_
 	EXPECT_EQ(1, uploads);
 
 	generic_anim_unload(&ga);
-	gr_screen.gf_update_texture = saved_update;
 }
 
 // the talking-head code streams the same generic_anim again without unloading it when the head file has not changed
@@ -278,47 +287,6 @@ TEST_F(GenericAnimStreamTest, eff_stream_fails_cleanly_when_frame_zero_is_corrup
 	ASSERT_TRUE(handle >= 0);
 	EXPECT_TRUE(bm_release(handle));
 	EXPECT_FALSE(bm_is_valid(handle));
-}
-
-// streamsize_0001.png is 4x4 where frame 0 is 8x8: a frame of another size is not copied into the 8x8 buffer
-TEST_F(GenericAnimStreamTest, eff_stream_skips_a_frame_of_another_size) {
-	generic_anim ga;
-	generic_anim_init(&ga, "streamsize");
-	ASSERT_EQ(0, generic_anim_stream(&ga));
-	ASSERT_EQ(8, ga.width);
-	ASSERT_EQ(8, ga.height);
-
-	auto frame0 = frame_pixels("streamsize_0000");
-	generic_anim_render(&ga, 0.15f, 0, 0);
-	EXPECT_EQ(1, ga.current_frame);
-	EXPECT_EQ(0, memcmp(ga.buffer, frame0.data(), frame0.size()));
-
-	generic_anim_unload(&ga);
-}
-
-// without S3TC the loader decodes DXT frames to 32 bpp on read; those are plain pixels and are copied like any other
-TEST_F(GenericAnimStreamTest, eff_stream_copies_dxt_frames_the_loader_has_decoded) {
-	gr_screen.gf_is_capable = [](gr_capability) { return false; };
-
-	generic_anim ga;
-	generic_anim_init(&ga, "streamdxt");
-	ASSERT_EQ(0, generic_anim_stream(&ga));
-	ASSERT_NE(nullptr, ga.buffer);
-
-	for (int frame = 0; frame < 2; frame++) {
-		if (frame == 1) {
-			generic_anim_render(&ga, 0.15f, 0, 0);
-			ASSERT_EQ(1, ga.current_frame);
-		}
-		int bpp = 0;
-		auto decoded = frame_raw(frame == 0 ? "streamdxt_0000" : "streamdxt_0001", &bpp);
-		ASSERT_EQ(32, bpp);
-		ASSERT_EQ(static_cast<size_t>(ga.width * ga.height * 4), decoded.size());
-		EXPECT_NE(0, decoded[0] + decoded[1] + decoded[2]) << "a decoded red block has color";
-		EXPECT_EQ(0, memcmp(ga.buffer, decoded.data(), decoded.size())) << "frame " << frame;
-	}
-
-	generic_anim_unload(&ga);
 }
 
 // a re-stream loads the next-frame file again; the previous load is released first, so the count does not climb
