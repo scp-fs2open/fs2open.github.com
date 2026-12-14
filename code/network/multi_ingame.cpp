@@ -154,18 +154,22 @@ static ParsedDock ingame_parsed_dock(object* first, p_object* first_parsed, obje
 	if (first_parsed == nullptr || second_parsed == nullptr) {
 		return ParsedDock::NONE;
 	}
+
 	char* first_name = dock_find_dockpoint_used_by_object(first_parsed, second_parsed);
 	char* second_name = dock_find_dockpoint_used_by_object(second_parsed, first_parsed);
 	if (first_name == nullptr || second_name == nullptr) {
 		return ParsedDock::NONE;
 	}
+
 	int first_dockpoint =
 		model_find_dock_name_index(Ship_info[Ships[first->instance].ship_info_index].model_num, first_name);
 	int second_dockpoint =
 		model_find_dock_name_index(Ship_info[Ships[second->instance].ship_info_index].model_num, second_name);
+
 	if (first_dockpoint < 0 || second_dockpoint < 0) {
 		return ParsedDock::NONE;
 	}
+
 	bool same = dock_find_dockpoint_used_by_object(first, second) == first_dockpoint &&
 				dock_find_dockpoint_used_by_object(second, first) == second_dockpoint;
 	return same ? ParsedDock::SAME : ParsedDock::DIFFERENT;
@@ -190,44 +194,53 @@ static void ingame_send_dock_changes(net_player* player)
 		if (!ingame_join_lists_ship(objp) || p_objp == nullptr) {
 			continue;
 		}
+
 		for (p_dock_instance* ptr = p_objp->dock_list; ptr != nullptr; ptr = ptr->next) {
 			object* other_objp = ingame_listed_ship(ptr->docked_objp->name);
 			if (other_objp == nullptr || OBJ_INDEX(other_objp) <= OBJ_INDEX(objp)) {
 				continue;
 			}
+
 			// a pair that is apart now is undocked whatever its dockpoints; one still docked only if they moved,
 			// which can't be told for a ship whose class changed
 			bool changed = ingame_class_changed(objp, p_objp) || ingame_class_changed(other_objp, ptr->docked_objp);
 			ParsedDock parsed =
 				changed ? ParsedDock::NONE : ingame_parsed_dock(objp, p_objp, other_objp, ptr->docked_objp);
+
 			// a mission-file dock at a dockpoint the model lacks was never made, on the server or the joiner
 			if (!changed && parsed == ParsedDock::NONE) {
 				continue;
 			}
+
 			bool moved = parsed == ParsedDock::DIFFERENT;
 			if (!dock_check_find_direct_docked_object(objp, other_objp) || moved) {
 				ingame_send_dock_update(player, objp, other_objp, AI_UPDATE_UNDOCK);
 			}
 		}
 	}
+
 	for (auto so : list_range(&Ship_obj_list)) {
 		object* objp = &Objects[so->objnum];
 		if (!ingame_join_lists_ship(objp)) {
 			continue;
 		}
+
 		p_object* p_objp = ingame_parse_object(objp);
 		if (ingame_class_changed(objp, p_objp)) {
 			continue;
 		}
+
 		for (dock_instance* ptr = objp->dock_list; ptr != nullptr; ptr = ptr->next) {
 			object* other_objp = ptr->docked_objp;
 			if (OBJ_INDEX(other_objp) <= OBJ_INDEX(objp) || !ingame_join_lists_ship(other_objp)) {
 				continue;
 			}
+
 			p_object* other_p_objp = ingame_parse_object(other_objp);
 			if (ingame_class_changed(other_objp, other_p_objp)) {
 				continue;
 			}
+
 			if (ingame_parsed_dock(objp, p_objp, other_objp, other_p_objp) != ParsedDock::SAME) {
 				ingame_send_dock_update(player, objp, other_objp, AI_UPDATE_DOCK);
 			}
@@ -241,6 +254,7 @@ static void ingame_send_support_call(net_player* player)
 	if (Arriving_support_ship == nullptr) {
 		return;
 	}
+
 	for (int i = 0; i < Num_arriving_repair_targets; i++) {
 		object* objp = ingame_listed_ship(Arriving_repair_targets[i]);
 		if (objp != nullptr) {

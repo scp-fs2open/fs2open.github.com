@@ -3110,6 +3110,7 @@ void process_ship_depart_packet( ubyte *data, header *hinfo )
 		if (Net_player->flags & NETINFO_FLAG_INGAME_JOIN) {
 			break;
 		}
+
 		// start warping him out
 		shipfx_warpout_start( objp );
 	}
@@ -5397,6 +5398,7 @@ void send_ai_info_update_packet(object* objp, char what, object* other_objp, net
 	}
 	
 	multi_rate_add(1, "aiu", packet_size);
+
 	if (p == nullptr) {
 		multi_io_send_to_all_reliable(data, packet_size);
 	} else {
