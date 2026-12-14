@@ -99,12 +99,14 @@ public:
 	{
 		hasName = true;
 		name.assign(newName);
+		SCP_truncate(name, MAX_GAMENAME_LEN);
 	}
 
 	void setPasswd(const char* newPasswd)
 	{
 		hasPasswd = true;
 		passwd.assign(newPasswd);
+		SCP_truncate(passwd, STD_PASSWD_LEN);
 	}
 
 	void execute() override {
