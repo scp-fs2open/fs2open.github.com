@@ -5797,6 +5797,8 @@ void send_mission_goal_info_packet(int goal_num, int new_status, int valid, bool
 
 void send_goal_state(net_player* pl)
 {
+	Assertion(pl != nullptr, "no player here would mean sending this to everyone");
+
 	// every goal: one that is valid and incomplete now may have started invalid
 	for (int i = 0; i < (int)Mission_goals.size(); i++) {
 		int valid = (Mission_goals[i].type & INVALID_GOAL) ? 0 : 1;
@@ -8641,6 +8643,8 @@ void send_event_update_packet(int event, ubyte update_flags, net_player* pl)
 
 void send_event_state(net_player* pl)
 {
+	Assertion(pl != nullptr, "no player here would mean sending this to everyone");
+
 	for (int i = 0; i < (int)Mission_events.size(); i++) {
 		const auto& event = Mission_events[i];
 		if ((event.flags & (MEF_CURRENT | MEF_DIRECTIVE_SPECIAL | MEF_EVENT_IS_DONE)) || event.result || event.count) {
