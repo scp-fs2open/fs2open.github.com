@@ -58,7 +58,8 @@ typedef struct ssm_firing_info {
 
 	int					count;			// The ssm_info count may be variable; this stores the actual number of projectiles for this strike.
 	size_t				ssm_index;		// index into ssm_info array
-	class object*		target;			// target for the strike
+	int					target_objnum;	// target for the strike
+	int					target_sig;		// signature of the target, to detect it dying before the strike finishes
 	int					ssm_team;		// team that fired the ssm.
 	float				duration;		// how far into the warp effect to fire
 } ssm_firing_info;

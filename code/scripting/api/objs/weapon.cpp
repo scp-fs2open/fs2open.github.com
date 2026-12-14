@@ -127,7 +127,8 @@ ADE_VIRTVAR(Target, l_Weapon, "object", "Target of weapon. Value may also be a d
 		}
 	}
 
-	return ade_set_object_with_breed(L, wp->target_num);
+	auto target = weapon_get_target(wp);
+	return ade_set_object_with_breed(L, target ? OBJ_INDEX(target) : -1);
 }
 
 ADE_VIRTVAR(ParentTurret, l_Weapon, "subsystem", "Turret which fired this weapon.", "subsystem", "Turret subsystem handle, or an invalid handle if the weapon not fired from a turret")
