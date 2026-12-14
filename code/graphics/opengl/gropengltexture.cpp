@@ -24,6 +24,7 @@
 #include "globalincs/systemvars.h"
 #include "graphics/2d.h"
 #include "graphics/grinternal.h"
+#include "graphics/util/pixel_swizzle.h"
 #include "math/vecmat.h"
 #include "ktxutils/ktxutils.h"
 #ifdef USE_OPENGL_ES
@@ -430,49 +431,26 @@ static int opengl_texture_set_level(int bitmap_handle, int bitmap_type, int bmap
 	}
 
 	case TCACHE_TYPE_AABITMAP: {
-		texmem  = (ubyte*)vm_malloc(tex_w * tex_h * byte_mult);
-		texmemp = texmem;
+		const ubyte* src = bmp_data;
+		int src_bpp = tSlot->bpp;
+		SCP_vector<ubyte> wide;
+		if (bm_is_gray_alpha(bitmap_handle)) {
+			wide.resize(static_cast<size_t>(bmap_w) * bmap_h * 4);
+			graphics::util::expand_RA8_to_RGBA(src, wide.data(), static_cast<size_t>(bmap_w) * bmap_h);
+			src = wide.data();
+			src_bpp = 32;
+		}
 
-		Assert(texmem != nullptr);
-
-		int luminance = 0;
-		for (auto i = 0; i < tex_h; i++) {
-			for (auto j = 0; j < tex_w; j++) {
-				if ((i < bmap_h) && (j < bmap_w)) {
-					if (byte_mult > 1) {
-						luminance = 0;
-
-						if (byte_mult > 3) {
-							for (auto k = 0; k < 3; k++) {
-								luminance += bmp_data[(i * bmap_w + j) * byte_mult + k];
-							}
-
-							*texmemp++ =
-							    (ubyte)((luminance / 3) * (bmp_data[(i * bmap_w + j) * byte_mult + 3] / 255.0f));
-						} else {
-							for (auto k = 0; k < byte_mult; k++) {
-								luminance += bmp_data[(i * bmap_w + j) * byte_mult + k];
-							}
-
-							*texmemp++ = (ubyte)(luminance / byte_mult);
-						}
-					} else {
-						*texmemp++ = bmp_data[i * bmap_w + j];
-					}
-				} else {
-					*texmemp++ = 0;
-				}
-			}
+		SCP_vector<ubyte> brightness(static_cast<size_t>(tex_w) * tex_h);
+		for (int row = 0; row < std::min(bmap_h, tex_h); row++) {
+			graphics::util::convert_to_luminance(src + static_cast<size_t>(row) * bmap_w * (src_bpp / 8), src_bpp,
+				&brightness[static_cast<size_t>(row) * tex_w], std::min(bmap_w, tex_w));
 		}
 
 		GLenum aa_format = GL_RED;
 
 		glTexSubImage3D(tSlot->texture_target, 0, 0, 0, tSlot->array_index, tex_w, tex_h, 1, aa_format,
-		                GL_UNSIGNED_BYTE, texmem);
-
-		if (texmem != nullptr) {
-			vm_free(texmem);
-		}
+		                GL_UNSIGNED_BYTE, brightness.data());
 
 		break;
 	}
@@ -1529,38 +1507,10 @@ void gr_opengl_update_texture(int bitmap_handle, int bpp, const ubyte* data, int
 		texFormat = GL_UNSIGNED_BYTE;
 		glFormat = GL_RED;
 		texmem = (ubyte *) vm_malloc (width*height*byte_mult);
-		ubyte* texmemp = texmem;
 
 		Assert( texmem != NULL );
 
-		int luminance = 0;
-		for (int i = 0; i < height; i++) {
-			for (int j = 0; j < width; j++) {
-				if ( (i < height) && (j < width) ) {
-					if ( true_byte_mult > 1 ) {
-						luminance = 0;
-
-						if ( true_byte_mult > 3 ) {
-							for (int k = 0; k < 3; k++) {
-								luminance += data[(i*width+j)*true_byte_mult+k];
-							}
-
-							*texmemp++ = (ubyte)((luminance / 3) * (data[(i*width+j)*true_byte_mult+3]/255.0f));
-						} else {
-							for (int k = 0; k < true_byte_mult; k++) {
-								luminance += data[(i*width+j)*true_byte_mult+k]; 
-							}
-
-							*texmemp++ = (ubyte)(luminance / true_byte_mult);
-						}
-					} else {
-						*texmemp++ = data[i*width+j];
-					}
-				} else {
-					*texmemp++ = 0;
-				}
-			}
-		}
+		graphics::util::convert_to_luminance(data, t->bpp, texmem, static_cast<size_t>(width) * height);
 	}
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 
