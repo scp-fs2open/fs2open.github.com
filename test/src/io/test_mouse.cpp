@@ -23,3 +23,14 @@ TEST(Mouse, SubPixelMotionAddsUp)
 
 	mouse_reset_deltas();
 }
+
+TEST(Mouse, SmallWheelMovementsAddUp)
+{
+	float pending = 0.0f;
+
+	EXPECT_EQ(0, mousewheel_take_steps(pending, 0.25f));
+	EXPECT_EQ(0, mousewheel_take_steps(pending, 0.5f));
+	EXPECT_EQ(1, mousewheel_take_steps(pending, 0.5f));
+	EXPECT_EQ(-2, mousewheel_take_steps(pending, -2.5f));
+	EXPECT_FLOAT_EQ(-0.25f, pending);
+}

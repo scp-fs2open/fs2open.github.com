@@ -406,6 +406,8 @@ void enumerateJoysticks(SCP_vector<JoystickPtr>& outVec)
 				SDL_ClearError();
 			}
 	}
+
+	SDL_free(sticks);
 }
 
 Joystick *getJoystickForID(SDL_JoystickID id)

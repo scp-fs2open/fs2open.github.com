@@ -261,7 +261,8 @@ bool mouse_wheel_handler(const SDL_Event& evt)
 		return false;
 	}
 
-	int wheel_value = fl2i(evt.wheel.y);
+	static float pending = 0.0f;
+	int wheel_value = mousewheel_take_steps(pending, evt.wheel.y);
 
 	if (evt.wheel.direction == SDL_MOUSEWHEEL_FLIPPED) {
 		wheel_value *= -1;

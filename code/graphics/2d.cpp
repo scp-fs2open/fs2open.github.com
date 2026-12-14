@@ -2647,6 +2647,14 @@ bool gr_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps, GraphicsAPI 
 		}
 	}
 
+	// launchers could save 0x0, since 26.2.0 told them that was the size of every display
+	if (width <= 0 || height <= 0) {
+		const auto desktop = resolution_default();
+		mprintf(("Ignoring a resolution of %dx%d and using the desktop's %ux%u\n", width, height, desktop.width, desktop.height));
+		width = static_cast<int>(desktop.width);
+		height = static_cast<int>(desktop.height);
+	}
+
 	if (Cmdline_center_res != NULL) {
 		int tmp_center_width = 0;
 		int tmp_center_height = 0;
@@ -4054,6 +4062,7 @@ SCP_vector<DisplayData> gr_enumerate_displays()
 	auto displays = SDL_GetDisplays(nullptr);
 
 	if ( !displays ) {
+		SDL_QuitSubSystem(SDL_INIT_VIDEO);
 		return data;
 	}
 
@@ -4064,7 +4073,7 @@ SCP_vector<DisplayData> gr_enumerate_displays()
 		display.index = i;
 
 		SDL_Rect bounds;
-		if ( !SDL_GetDisplayBounds(id, &bounds) ) {
+		if ( SDL_GetDisplayBounds(id, &bounds) ) {
 			display.x = bounds.x;
 			display.y = bounds.y;
 			display.width = bounds.w;
