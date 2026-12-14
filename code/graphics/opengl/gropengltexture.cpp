@@ -431,19 +431,8 @@ static int opengl_texture_set_level(int bitmap_handle, int bitmap_type, int bmap
 	}
 
 	case TCACHE_TYPE_AABITMAP: {
-		const ubyte* src = bmp_data;
-		int src_bpp = tSlot->bpp;
-		const size_t pixels = static_cast<size_t>(tex_w) * tex_h;
-		SCP_vector<ubyte> wide;
-		if (bm_is_gray_alpha(bitmap_handle)) {
-			wide.resize(pixels * 4);
-			graphics::util::expand_RA8_to_RGBA(src, wide.data(), pixels);
-			src = wide.data();
-			src_bpp = 32;
-		}
-
-		SCP_vector<ubyte> brightness(pixels);
-		graphics::util::convert_to_luminance(src, src_bpp, brightness.data(), pixels);
+		SCP_vector<ubyte> brightness(static_cast<size_t>(tex_w) * tex_h);
+		graphics::util::convert_to_luminance(bmp_data, tSlot->bpp, brightness.data(), brightness.size());
 
 		GLenum aa_format = GL_RED;
 

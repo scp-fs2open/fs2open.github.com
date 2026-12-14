@@ -197,7 +197,7 @@ static bitmap* eff_lock_frame(int handle, bool hud_color)
 // 16 and 24 bpp frames are copied as they are; gray and compressed ones can't be, so they are widened
 static int eff_stream_depth(int handle, const bitmap* bmp)
 {
-	if (!bm_is_compressed(handle) && (bmp->bpp == 24 || (bmp->bpp == 16 && !bm_is_gray_alpha(handle)))) {
+	if (!bm_is_compressed(handle) && (bmp->bpp == 24 || bmp->bpp == 16)) {
 		return bmp->bpp;
 	}
 
@@ -223,11 +223,6 @@ static bool eff_copy_frame(const generic_anim* ga, int handle, const bitmap* bmp
 			w != ga->width || h != ga->height) {
 			return false;
 		}
-		src = wide.data();
-		bpp = 32;
-	} else if (bm_is_gray_alpha(handle)) {
-		wide.resize(pixels * 4);
-		graphics::util::expand_RA8_to_RGBA(src, wide.data(), pixels);
 		src = wide.data();
 		bpp = 32;
 	}

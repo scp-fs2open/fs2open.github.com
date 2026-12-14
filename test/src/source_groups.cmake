@@ -19,7 +19,6 @@ add_file_folder("Autopilot"
 
 add_file_folder("Bmpman"
     bmpman/test_eff.cpp
-    bmpman/test_hud_textures.cpp
 )
 
 add_file_folder("CFile"

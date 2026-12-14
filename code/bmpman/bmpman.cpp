@@ -1050,13 +1050,6 @@ bool bm_has_alpha_channel(int handle) {
 	return (entry->bm.true_bpp == 32);
 }
 
-bool bm_is_gray_alpha(int handle) {
-	auto entry = bm_get_entry(handle);
-	auto type = (entry->type == BM_TYPE_EFF) ? entry->info.ani.eff.type : entry->type;
-
-	return (type == BM_TYPE_PNG) && (entry->bm.bpp == 16);
-}
-
 void bm_init() {
 	Assertion(!bm_inited, "bmpman cannot be initialized more than once!");
 

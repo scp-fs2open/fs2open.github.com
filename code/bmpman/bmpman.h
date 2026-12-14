@@ -674,11 +674,6 @@ int bm_get_num_mipmaps(int handle);
 bool bm_has_alpha_channel(int handle);
 
 /**
- * @brief Checks if a locked bitmap holds a gray and an alpha byte per pixel, which only PNGs do, instead of A1R5G5B5
- */
-bool bm_is_gray_alpha(int handle);
-
-/**
  * @brief (DEBUG) Prints all loaded bitmaps to an outwindow
  */
 void bm_print_bitmaps();
