@@ -5,6 +5,7 @@
 #include "cfile/cfile.h"
 #include "globalincs/pstypes.h"
 #include "graphics/2d.h"
+#include "graphics/util/pixel_swizzle.h"
 #include "pngutils/pngutils.h"
 #include "utils/base64.h"
 
@@ -137,7 +138,9 @@ static int png_read_header_data(int* w, int* h, int* bpp, png_voidp status, png_
 	if (bpp) {
 		// bit depth can also be 16 bit we tell libpng to reduce that to 8 bits so we also need to tell our caller about that
 		auto bits = std::min(8, (int)png_get_bit_depth(png_ptr, info_ptr));
-		*bpp = (png_get_channels(png_ptr, info_ptr) * bits);
+		auto channels = png_get_channels(png_ptr, info_ptr);
+		// gray and alpha is widened when it is read
+		*bpp = (channels == 2) ? 32 : (channels * bits);
 	}
 
 	png_destroy_read_struct(&png_ptr, &info_ptr, nullptr);
@@ -279,13 +282,22 @@ static int png_read_bitmap_data(ubyte *image_data, int *bpp, png_voidp status, p
 
 	row_pointers = png_get_rows(png_ptr, info_ptr);
 
+	unsigned int width = png_get_image_width(png_ptr, info_ptr);
+	unsigned int height = png_get_image_height(png_ptr, info_ptr);
+
+	// the only other 16 bpp layout in the engine is A1R5G5B5, so gray and alpha can't stay at two bytes per pixel
+	const bool gray_alpha = png_get_channels(png_ptr, info_ptr) == 2;
+
 	if(bpp)
-		*bpp = (ubyte)(len / png_get_image_width(png_ptr, info_ptr)) << 3;
+		*bpp = gray_alpha ? 32 : ((ubyte)(len / width) << 3);
 
 	//copy row data to image
-	unsigned int height = png_get_image_height(png_ptr, info_ptr);
 	for (i = 0; i < height; i++) {
-		memcpy(&image_data[i * len], row_pointers[i], len);
+		if (gray_alpha) {
+			graphics::util::expand_RA8_to_RGBA(row_pointers[i], &image_data[static_cast<size_t>(i) * width * 4], width);
+		} else {
+			memcpy(&image_data[i * len], row_pointers[i], len);
+		}
 	}
 
 	png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
