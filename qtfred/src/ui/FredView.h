@@ -243,6 +243,7 @@ class FredView: public QMainWindow, public IDialogProvider {
 	void initializeStatusBar();
 	void initializePopupMenus();
 	void populateMoveToLayerMenu(int targetObject, QMenu* targetMenu = nullptr);
+	int selectForContextMenu(const SCP_vector<int>& members);
 	void populateCreateShipSubmenu();
 	void populateCreatePropSubmenu();
 	void openLayerManagerDialog();

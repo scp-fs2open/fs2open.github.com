@@ -81,6 +81,7 @@
 #include "sound/ds.h"
 #include "starfield/nebula.h"
 #include "starfield/starfield.h"
+#include "utils/array_utils.h"
 #include "weapon/weapon.h"
 #include "tracing/Monitor.h"
 #include "missionparse.h"
@@ -428,7 +429,8 @@ flag_def_list_new<Mission::Mission_Flags> Parse_mission_flags[] = {
 	{"Full Nebula Background Bitmaps",            Mission::Mission_Flags::Fullneb_background_bitmaps, true, true},
 	{"Preload Subspace Tunnel",                   Mission::Mission_Flags::Preload_subspace,           true, false},
 	{"Large Ships Do Not Collide By Default",    Mission::Mission_Flags::Large_ships_no_collide_by_default, true, false},
-	{"Limit Support Rearm to Mission Pool",       Mission::Mission_Flags::Limited_support_rearm_pool, true, true}
+	{"Limit Support Rearm to Mission Pool",       Mission::Mission_Flags::Limited_support_rearm_pool, true, true},
+	{"Has Transient AI Profile",                  Mission::Mission_Flags::Has_transient_ai_profile,   false, false}
 };
 
 parse_object_flag_description<Mission::Mission_Flags> Parse_mission_flag_descriptions[] = {
@@ -464,6 +466,7 @@ parse_object_flag_description<Mission::Mission_Flags> Parse_mission_flag_descrip
 	{Mission::Mission_Flags::Preload_subspace,         "Preload the subspace tunnel for both the sexp and specs checkbox"},
 	{Mission::Mission_Flags::Large_ships_no_collide_by_default, "Automatically places all large ships in the configured collision group, preventing large ships from colliding with each other"},
 	{Mission::Mission_Flags::Limited_support_rearm_pool, "Support ships can only rearm from the mission weapon pool"},
+	{Mission::Mission_Flags::Has_transient_ai_profile,   "The mission is using a temporary copy of its AI profile"},
 };
 
 const size_t Num_parse_mission_flags = sizeof(Parse_mission_flags) / sizeof(flag_def_list_new<Mission::Mission_Flags>);
@@ -941,6 +944,7 @@ void parse_mission_info(mission *pm, bool basic = false)
 
 	if (optional_string("+Flags:")){
         stuff_flagset(&pm->flags);
+		mission_clear_inactive_flags(pm->flags);
 	}
 
 	// nebula mission stuff
@@ -1107,7 +1111,7 @@ void parse_mission_info(mission *pm, bool basic = false)
 	}
 
 	if (optional_string("+All Teams Attack")){
-		Mission_all_attack = 1;
+		pm->flags.set(Mission::Mission_Flags::All_attack);
 	}
 
 	//	Maybe delay the player's entry.
@@ -1196,7 +1200,7 @@ void parse_mission_info(mission *pm, bool basic = false)
 		index = ai_profile_lookup(temp);
 
 		if (index >= 0)
-			The_mission.ai_profile = &Ai_profiles[index];
+			pm->ai_profile_index = index;
 		else
 			WarningEx(LOCATION, "Mission: %s\nUnknown AI profile %s!", pm->name.c_str(), temp );
 	}
@@ -1234,6 +1238,20 @@ void parse_mission_info(mission *pm, bool basic = false)
 		if (optional_string("+Decay Time:")) {
 			stuff_float(&pm->sound_environment.decay);
 		}
+	}
+
+	if (optional_string("$Editor Layers:")) {
+		SCP_vector<SCP_string> layer_names;
+		stuff_string_list(layer_names);
+		for (const auto& layer_name : layer_names) {
+			if (!layer_name.empty() && !mission_has_layer_name(pm, layer_name)) {
+				pm->fred_layers.push_back(layer_name);
+			}
+		}
+	}
+
+	if (optional_string("$Hidden Editor Layers:")) {
+		stuff_string_list(pm->fred_hidden_layers);
 	}
 
 	float gravity_accel = 0.0f;
@@ -2039,7 +2057,7 @@ void parse_briefing(mission * /*pm*/, int flags)
 				bi->model_instance_num = -1;
 
 				// Goober5000 - import
-				if (flags & MPF_IMPORT_FSM)
+				if ((flags & MPF_IMPORT_FSM) && bi->ship_class >= 0)
 				{
 					// the Faustus is a largeship
 					if (!strnicmp(Ship_info[bi->ship_class].name, "GTSC Faustus", 12))
@@ -2533,7 +2551,7 @@ int parse_create_object_sub(p_object *p_objp, bool standalone_ship)
 	aip->ai_class = p_objp->ai_class;
 	shipp->weapons.ai_class = p_objp->ai_class;  // Fred uses this instead of above.
 	//Fixes a bug where the AI class attributes were not copied if the AI class was set in the mission.
-	if (The_mission.ai_profile->flags[AI::Profile_Flags::Fix_ai_class_bug])
+	if (The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_ai_class_bug])
 		ship_set_new_ai_class(shipp, p_objp->ai_class);
 
 	aip->mode = AIM_NONE;
@@ -5459,6 +5477,41 @@ void post_process_mission_props()
 	}
 }
 
+// Loads the bitmaps for a parse object's replacement textures.  The parse object holds a reference to each one for the
+// lifetime of the mission, so that every ship created from it (e.g. each wave of a wing) can share them.
+static void mission_load_replacement_textures(p_object &p_obj)
+{
+	for (auto &tr : p_obj.replacement_textures)
+	{
+		if (!stricmp(tr.new_texture, "invisible"))
+		{
+			// invisible is a special case
+			tr.new_texture_id = REPLACE_WITH_INVISIBLE;
+		}
+		else
+		{
+			// try to load texture or anim as normal
+			tr.new_texture_id = bm_load_either(tr.new_texture);
+		}
+
+		// not found?
+		if (tr.new_texture_id == -1)
+			mprintf(("Could not load replacement texture %s for ship %s\n", tr.new_texture, p_obj.name));
+	}
+}
+
+// Releases the references taken by mission_load_replacement_textures()
+static void mission_release_replacement_textures(p_object &p_obj)
+{
+	for (auto &tr : p_obj.replacement_textures)
+	{
+		// the check skips REPLACE_WITH_INVISIBLE
+		if (tr.new_texture_id >= 0)
+			bm_release_ref(tr.new_texture_id);
+		tr.new_texture_id = -1;
+	}
+}
+
 // Goober5000
 void post_process_ships_wings()
 {
@@ -5526,28 +5579,14 @@ void post_process_ships_wings()
 		}
 
 		// also load any replacement textures (do this outside the parse loop because we may have ship class replacements too)
-		for (SCP_vector<texture_replace>::iterator tr = p_obj.replacement_textures.begin(); tr != p_obj.replacement_textures.end(); ++tr)
+		mission_load_replacement_textures(p_obj);
+
+		// account for FRED
+		if (Fred_running)
 		{
-			// load the texture
-			if (!stricmp(tr->new_texture, "invisible"))
+			for (const auto &tr : p_obj.replacement_textures)
 			{
-				// invisible is a special case
-				tr->new_texture_id = REPLACE_WITH_INVISIBLE;
-			}
-			else
-			{
-				// try to load texture or anim as normal
-				tr->new_texture_id = bm_load_either(tr->new_texture);
-			}
-
-			// not found?
-			if (tr->new_texture_id < 0)
-				mprintf(("Could not load replacement texture %s for ship %s\n", tr->new_texture, p_obj.name));
-
-			// account for FRED
-			if (Fred_running)
-			{
-				Fred_texture_replacements.push_back(*tr);
+				Fred_texture_replacements.push_back(tr);
 				Fred_texture_replacements.back().new_texture_id = -1;
 			}
 		}
@@ -5809,6 +5848,9 @@ void parse_event(mission *pm)
 			skip_to_string("$Annotations End");
 		}
 	}
+
+	event->original_repeat_count = event->repeat_count;
+	event->original_trigger_count = event->trigger_count;
 }
 
 void parse_events(mission *pm)
@@ -7224,6 +7266,13 @@ int get_mission_info(const char *filename, mission *mission_p, bool basic, bool 
 
 void mission::Reset()
 {
+	// must happen before flags are cleared
+	if (flags[Mission::Mission_Flags::Has_transient_ai_profile])
+	{
+		Assertion(ai_profile_index == sz2i(Ai_profiles.size()) - 1, "The transient AI profile must be the last profile in the list!");
+		Ai_profiles.pop_back();
+	}
+
 	name.clear();
 	author.clear();
 	required_fso_version = LEGACY_MISSION_VERSION;
@@ -7266,7 +7315,7 @@ void mission::Reset()
 	substitute_event_music_name[ 0 ] = '\0';
 	substitute_briefing_music_name[ 0 ] = '\0';
 
-	ai_profile = &Ai_profiles[Default_ai_profile];
+	ai_profile_index = Default_ai_profile;
 	lighting_profile_name = lighting_profiles::default_name();
 
 	cutscenes.clear( );
@@ -7279,6 +7328,32 @@ void mission::Reset()
 	custom_strings.clear();
 	fred_layers.clear();
 	fred_layers.emplace_back("Default");
+	fred_hidden_layers.clear();
+}
+
+ai_profile_t *mission_get_transient_ai_profile()
+{
+	Assertion(!Fred_running, "Transient AI profiles should only be created in-game!");
+
+	if (!The_mission.flags[Mission::Mission_Flags::Has_transient_ai_profile])
+	{
+		Ai_profiles.emplace_back();
+		Ai_profiles.back() = Ai_profiles[The_mission.ai_profile_index];
+
+		The_mission.ai_profile_index = sz2i(Ai_profiles.size()) - 1;
+		The_mission.flags.set(Mission::Mission_Flags::Has_transient_ai_profile);
+	}
+
+	return &Ai_profiles[The_mission.ai_profile_index];
+}
+
+void mission_clear_inactive_flags(flagset<Mission::Mission_Flags> &flags)
+{
+	for (const auto &parse_mission_flag : Parse_mission_flags)
+	{
+		if (!parse_mission_flag.in_use)
+			flags.remove(parse_mission_flag.def);
+	}
 }
 
 void support_ship_info::reset()
@@ -7309,6 +7384,24 @@ void support_ship_info::reset()
 	}
 }
 
+// Releases the references to the replacement textures of every parse object (see mission_load_replacement_textures());
+// ships created from those objects hold their own.
+static void mission_release_replacement_textures()
+{
+	for (auto &p_obj : Parse_objects)
+		mission_release_replacement_textures(p_obj);
+
+	mission_release_replacement_textures(Support_ship_pobj);
+}
+
+void mission_parse_level_close()
+{
+	// The parse objects themselves are kept until the next mission is parsed, since the debriefing and red alert code
+	// still consult them, but nothing needs their replacement textures once the mission's ships are gone.  (This is
+	// also done in mission_init(), for the paths that never reach a level close, such as loading a mission in FRED.)
+	mission_release_replacement_textures();
+}
+
 /**
  * Initialize the mission and related data structures.
  */
@@ -7321,7 +7414,6 @@ void mission_init(mission *pm, bool quick_init)
 	*Player_start_shipname = 0;		// make the string 0 length for checking later
 	Entry_delay_time = 0;
 
-	Mission_all_attack = 0;
 	Num_teams = 1;				// assume 1
 
 	// sometimes we don't need to run through the entire initialization,
@@ -7369,6 +7461,7 @@ void mission_init(mission *pm, bool quick_init)
 	}
 	Total_initially_docked = 0;
 
+	mission_release_replacement_textures();
 	Parse_objects.clear();
 	list_init(&Ship_arrival_list);	// init list for arrival ships
 
@@ -7488,6 +7581,7 @@ void mission_parse_close()
 	}
 
 	// the destructor for each p_object will clear its dock list
+	mission_release_replacement_textures();
 	Parse_objects.clear();
 }
 
@@ -8888,12 +8982,8 @@ int insert_subsys_status(p_object *pobjp)
 
 	// we also have to adjust all the indexes in existing parse objects
 	// (each p_object's subsys_index points to subsystem 0 in its list)
-	for (SCP_vector<p_object>::iterator ii = Parse_objects.begin(); ii != Parse_objects.end(); ++ii)
-	{
-		// bump up base index to accommodate inserted subsystem
-		if (ii->subsys_index >= new_index)
-			ii->subsys_index++;
-	}
+	for (auto &pobj : Parse_objects)
+		array_adjust_index_for_insertion(pobj.subsys_index, new_index);
 
 	return new_index;
 }
@@ -9171,6 +9261,9 @@ void mission_bring_in_support_ship( object *requester_objp )
 	// object since I'm no longer working with a mission file.  These exceptions will be noted with
 	// comments
 
+	// the previous support ship's parse object may still hold replacement texture references
+	mission_release_replacement_textures(Support_ship_pobj);
+
 	Support_ship_pobj = p_object();		// get a fresh p_object with default fields
 	Arriving_support_ship = &Support_ship_pobj;
 	pobj = Arriving_support_ship;
@@ -9186,6 +9279,7 @@ void mission_bring_in_support_ship( object *requester_objp )
 	Assert(pobj->ship_max_hull_strength > 0.0f);	// Goober5000: div-0 check (not shield because we might not have one)
 	pobj->max_shield_recharge = sip->max_shield_recharge;
 	pobj->replacement_textures = sip->replacement_textures;	// initialize our set with the ship class set, which may be empty
+	mission_load_replacement_textures(*pobj);
 	pobj->score = sip->score;
 
 	// get average position of all ships
@@ -9722,5 +9816,44 @@ bool check_for_26_3_data()
 		}
 	}
 
+	// an older engine stops at the $Editor Layers: and $Hidden Editor Layers: lines
+	return mission_needs_layer_lists();
+}
+
+bool mission_needs_layer_lists()
+{
+	if (!The_mission.fred_hidden_layers.empty())
+		return true;
+
+	for (const auto &layer_name : The_mission.fred_layers)
+	{
+		if (lcase_equal(layer_name, "Default"))
+			continue;
+
+		bool used = std::any_of(Props.begin(), Props.end(), [&layer_name](const std::optional<prop> &p) {
+			return p.has_value() && lcase_equal(p->fred_layer, layer_name);
+		});
+		used = used || std::any_of(Waypoint_lists.begin(), Waypoint_lists.end(), [&layer_name](const waypoint_list &wl) {
+			return lcase_equal(wl.get_fred_layer(), layer_name);
+		});
+		used = used || std::any_of(Jump_nodes.begin(), Jump_nodes.end(), [&layer_name](const CJumpNode &jn) {
+			return lcase_equal(jn.GetFredLayer(), layer_name);
+		});
+		if (!used)
+		{
+			for (const auto &so : list_range(&Ship_obj_list))
+			{
+				if (lcase_equal(Ships[Objects[so->objnum].instance].fred_layer, layer_name))
+				{
+					used = true;
+					break;
+				}
+			}
+		}
+
+		// an empty layer comes back on reload only through $Editor Layers:
+		if (!used)
+			return true;
+	}
 	return false;
 }
