@@ -1090,7 +1090,7 @@ bool nebula_handle_alpha(float& alpha, const vec3d* pos, float distance_mult) {
 	bool bHasNebula = false;
 	float fAlphaMult = 1.0f;
 
-	if (The_mission.flags[Mission::Mission_Flags::Fullneb])
+	if (The_mission.flags[Mission::Mission_Flags::Fullneb] && Neb2_render_mode != NEB2_RENDER_NONE)
 	{
 		fAlphaMult *= neb2_get_fog_visibility(pos, distance_mult);
 		bHasNebula = true;
