@@ -1348,12 +1348,6 @@ static p_object* ingame_support_ship_object(const char* ship_name, ushort net_si
 // a ship made by ship-create has no parse object, so it is built the way that sexp builds it
 static int ingame_create_runtime_ship(const char* ship_name, short ship_class)
 {
-	// one made while this player was still loading in may already be here
-	auto entry = ship_registry_get(ship_name);
-	if (entry != nullptr && entry->status == ShipStatus::PRESENT) {
-		return entry->objnum;
-	}
-
 	matrix orient = vmd_identity_matrix;
 	vec3d pos = vmd_zero_vector;
 	int objnum = ship_create(&orient, &pos, ship_class, ship_name);

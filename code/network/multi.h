@@ -87,6 +87,7 @@ class player;
 //                           Ship depart packet: also sent when a warp-out ends, and a client that isn't warping that
 //                             ship out itself removes it then
 //                           Support ship create packet: added the ship's name, class, team and shield state
+//                           Sexp packet: ship-create sends the ship it made
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64

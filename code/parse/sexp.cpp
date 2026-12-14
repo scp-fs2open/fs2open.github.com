@@ -19982,10 +19982,30 @@ void multi_sexp_ship_create()
 		return;
 	}
 
-	// a second ship under another name would leave this player with two, and lookups by name would find the wrong one
-	if (ship_name_lookup(name) >= 0) {
-		nprintf(("Network", "ship-create: %s already exists here, so the server's copy is not built\n", name));
-		return;
+	int old_ship = ship_name_lookup(name);
+	if (old_ship >= 0) {
+		object* old_objp = &Objects[Ships[old_ship].objnum];
+		bool warping_out = Ships[old_ship].flags[Ship::Ship_Flags::Depart_warp];
+
+		// a second ship under another name would leave this player with two, and lookups by name would find the wrong one
+		if (old_objp == Player_obj || !(warping_out || ship_is_leaving(&Ships[old_ship]))) {
+			nprintf(("Network", "ship-create: %s already exists here, so the server's copy is not built\n", name));
+			return;
+		}
+
+		// the server has finished with the old ship, so this player's copy can't wait for the end of its death roll or warp
+		if (!old_objp->flags[Object::Object_Flags::Should_be_dead]) {
+			if (warping_out) {
+				ship_actually_depart(old_ship);
+			} else {
+				old_objp->flags.set(Object::Object_Flags::Should_be_dead);
+				ship_cleanup(old_ship, SHIP_DESTROYED);
+			}
+		}
+
+		// deleting a docked ship would leave its partners pointing at it
+		dock_undock_all(old_objp);
+		obj_delete(OBJ_INDEX(old_objp));
 	}
 
 	matrix orient;
