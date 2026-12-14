@@ -440,6 +440,21 @@ namespace os
 	 */
 	SDL_Window* getSDLMainWindow();
 
+	/**
+	 * @brief Asks for text input on the main window
+	 *
+	 * SDL has a single switch per window, so everything that takes typed text has its own request. Text input stays on
+	 * until the last one is turned off.
+	 *
+	 * @ingroup osapi
+	 */
+	class TextInputRequest {
+		bool m_active = false;
+
+	  public:
+		void set(bool active);
+	};
+
 	void closeAllViewports();
 
 	/**

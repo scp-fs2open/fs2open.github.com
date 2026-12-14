@@ -56,6 +56,7 @@ namespace
 	SCP_vector<std::unique_ptr<os::Viewport>> viewports;
 	os::Viewport* mainViewPort = nullptr;
 	SDL_Window* mainSDLWindow = nullptr;
+	int activeTextInputRequests = 0;
 
 	SCP_string getPreferencesPath()
 	{
@@ -690,6 +691,28 @@ namespace os
 	}
 	SDL_Window* getSDLMainWindow() {
 		return mainSDLWindow;
+	}
+	void TextInputRequest::set(bool active)
+	{
+		if (!active && !m_active) {
+			return;
+		}
+
+		if (active != m_active) {
+			m_active = active;
+			activeTextInputRequests += active ? 1 : -1;
+		}
+
+		if (mainSDLWindow == nullptr) {
+			return;
+		}
+
+		// started even if it should be on already, since ImGui and on-screen keyboards can turn it off themselves
+		if (active) {
+			SDL_StartTextInput(mainSDLWindow);
+		} else if (activeTextInputRequests == 0) {
+			SDL_StopTextInput(mainSDLWindow);
+		}
 	}
 	Viewport* getMainViewport() {
 		return mainViewPort;

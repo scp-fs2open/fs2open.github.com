@@ -143,7 +143,7 @@ void UI_WINDOW::create( int _x, int _y, int _w, int _h, int _flags, int _f_id )
 	f_id = font::FontManager::isFontNumberValid(_f_id) ? _f_id : font::FONT1;
 
 	first_gadget = NULL;
-	selected_gadget = NULL;
+	select_gadget(nullptr);
 	tooltip_handler = NULL;  // pointer to function to handle custom tooltips
 	ignore_gadgets = 0;
 	use_hack_to_get_around_stupid_problem_flag = 0;
@@ -182,10 +182,20 @@ void UI_WINDOW::release_bitmaps()
 	}
 }
 
+// Give a gadget the focus, or no gadget if it's null. Text input is only on while an input box has it.
+//
+void UI_WINDOW::select_gadget(UI_GADGET* gadget)
+{
+	selected_gadget = gadget;
+	text_input.set(gadget != nullptr && gadget->kind == UI_KIND_INPUTBOX);
+}
+
 void UI_WINDOW::destroy()
 {
 	UI_GADGET *cur;
 	int idx;
+
+	text_input.set(false);
 
 	// free up any bitmaps
 	release_bitmaps();
