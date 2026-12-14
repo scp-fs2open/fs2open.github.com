@@ -139,8 +139,10 @@ static int png_read_header_data(int* w, int* h, int* bpp, png_voidp status, png_
 		// bit depth can also be 16 bit we tell libpng to reduce that to 8 bits so we also need to tell our caller about that
 		auto bits = std::min(8, (int)png_get_bit_depth(png_ptr, info_ptr));
 		auto channels = png_get_channels(png_ptr, info_ptr);
-		// gray and alpha is widened when it is read
-		*bpp = (channels == 2) ? 32 : (channels * bits);
+		// gray with transparency is widened when it is read
+		const bool gray_alpha = (channels == 2) || (channels == 1 && png_get_valid(png_ptr, info_ptr, PNG_INFO_tRNS) != 0 &&
+			png_get_color_type(png_ptr, info_ptr) == PNG_COLOR_TYPE_GRAY);
+		*bpp = gray_alpha ? 32 : (channels * bits);
 	}
 
 	png_destroy_read_struct(&png_ptr, &info_ptr, nullptr);
@@ -229,11 +231,11 @@ int png_read_header(const SCP_string& b64, int* w, int* h, int* bpp, ubyte* /*pa
  *
  * @param [out] image_data     allocated storage for the bitmap
  * @param [in]  bpp
- * @param [in]  dest_size
+ * @param [in]  expand_gray    widen gray to 32 bpp, for an image that is drawn in its own colors
  *
  * @retval true if succesful, false otherwise
  */
-static int png_read_bitmap_data(ubyte *image_data, int *bpp, png_voidp status, png_error_ptr error, png_error_ptr warning, png_rw_ptr readFunc, std::function<void()> onClose)
+static int png_read_bitmap_data(ubyte *image_data, int *bpp, bool expand_gray, png_voidp status, png_error_ptr error, png_error_ptr warning, png_rw_ptr readFunc, std::function<void()> onClose)
 {
 	png_infop info_ptr;
 	png_structp png_ptr;
@@ -287,14 +289,17 @@ static int png_read_bitmap_data(ubyte *image_data, int *bpp, png_voidp status, p
 
 	// the only other 16 bpp layout in the engine is A1R5G5B5, so gray and alpha can't stay at two bytes per pixel
 	const bool gray_alpha = png_get_channels(png_ptr, info_ptr) == 2;
+	const bool gray = expand_gray && png_get_channels(png_ptr, info_ptr) == 1;
 
 	if(bpp)
-		*bpp = gray_alpha ? 32 : ((ubyte)(len / width) << 3);
+		*bpp = (gray_alpha || gray) ? 32 : ((ubyte)(len / width) << 3);
 
 	//copy row data to image
 	for (i = 0; i < height; i++) {
 		if (gray_alpha) {
 			graphics::util::expand_RA8_to_RGBA(row_pointers[i], &image_data[static_cast<size_t>(i) * width * 4], width);
+		} else if (gray) {
+			graphics::util::expand_R8_to_RGBA(row_pointers[i], &image_data[static_cast<size_t>(i) * width * 4], width);
 		} else {
 			memcpy(&image_data[i * len], row_pointers[i], len);
 		}
@@ -312,12 +317,12 @@ static int png_read_bitmap_data(ubyte *image_data, int *bpp, png_voidp status, p
  * @param [in]  real_filename  name of the png file to load
  * @param [out] image_data     allocated storage for the bitmap
  * @param [in]  bpp
- * @param [in]  dest_size
+ * @param [in]  expand_gray    widen gray to 32 bpp, for an image that is drawn in its own colors
  * @param [in]  cf_type
  *
  * @retval true if succesful, false otherwise
  */
-int png_read_bitmap(const char* real_filename, ubyte* image_data, int* bpp, int  /*dest_size*/, int cf_type)
+int png_read_bitmap(const char* real_filename, ubyte* image_data, int* bpp, bool expand_gray, int cf_type)
 {
 	char filename[MAX_FILENAME_LEN];
 
@@ -335,7 +340,7 @@ int png_read_bitmap(const char* real_filename, ubyte* image_data, int* bpp, int 
 	if (status.cfp == NULL)
 		return PNG_ERROR_READING;
 
-	return png_read_bitmap_data(image_data, bpp, &status, png_error_fn, png_warning_fn, png_scp_read_data, [&status]() {cfclose(status.cfp); });
+	return png_read_bitmap_data(image_data, bpp, expand_gray, &status, png_error_fn, png_warning_fn, png_scp_read_data, [&status]() {cfclose(status.cfp); });
 }
 
 int png_read_bitmap(const SCP_string& b64, ubyte* image_data, int* bpp)
@@ -345,7 +350,7 @@ int png_read_bitmap(const SCP_string& b64, ubyte* image_data, int* bpp)
 		size_t pos;
 	} buffer{ base64_decode(b64), 0 };
 
-	return png_read_bitmap_data(image_data, bpp, &buffer,
+	return png_read_bitmap_data(image_data, bpp, true, &buffer,
 		[](png_structp png_ptr, png_const_charp msg) {
 			mprintf(("PNG error while parsing base64 PNG: %s\n", msg));
 			longjmp(png_jmpbuf(png_ptr), 1);

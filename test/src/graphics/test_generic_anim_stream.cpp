@@ -96,8 +96,7 @@ TEST_F(GenericAnimStreamTest, eff_stream_buffer_follows_the_current_frame) {
 	generic_anim_unload(&ga);
 }
 
-// locks a frame file at 32 bpp and returns its bytes as the loader delivered them; bpp_out receives the loader's depth,
-// which for PNG is the file's channel count times eight regardless of the depth asked for
+// locks a frame file at 32 bpp and returns its bytes as the loader delivered them; bpp_out receives the loader's depth
 SCP_vector<ubyte> frame_raw(const char* name, int* bpp_out) {
 	int handle = bm_load_duplicate(name);
 	EXPECT_TRUE(handle >= 0) << name;
@@ -142,8 +141,8 @@ TEST_F(GenericAnimStreamTest, eff_stream_keeps_the_blend_mode_of_its_files) {
 									   {"streamdds16_0001", 16, {{0x1f, 0x80}, {0x1f, 0xfc}}, {85, 170}}}},
 		{"streampal", 32, false, {{"streampal_0000", 32, {{0, 0, 255, 255}, {0, 255, 0, 0}}, {85, 0}},
 									 {"streampal_0001", 32, {{255, 0, 0, 255}, {0, 255, 0, 0}}, {85, 0}}}},
-		{"streamgray", 32, false, {{"streamgray_0000", 8, {{64, 64, 64, 255}, {64, 64, 64, 255}}, {64, 64}},
-									  {"streamgray_0001", 8, {{200, 200, 200, 255}, {200, 200, 200, 255}}, {200, 200}}}},
+		{"streamgray", 32, false, {{"streamgray_0000", 32, {{64, 64, 64, 255}, {64, 64, 64, 255}}, {64, 64}},
+									  {"streamgray_0001", 32, {{200, 200, 200, 255}, {200, 200, 200, 255}}, {200, 200}}}},
 		{"streamgraya", 32, true, {{"streamgraya_0000", 32, {{100, 100, 100, 255}, {100, 100, 100, 255}}, {100, 100}},
 									  {"streamgraya_0001", 32, {{200, 200, 200, 128}, {200, 200, 200, 128}}, {100, 100}}}},
 	};
