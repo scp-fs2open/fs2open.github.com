@@ -77,7 +77,8 @@ class player;
 // Version 61 - 4/17/2023 - Added compatibility for whackable asteroids (added force)
 // Version 62 - 5/26/2025 - Added some modular curve input data to turret firing packets; 5/31/2025 - Added another input
 // Version 63 - 8/4/2026 - Added target forward speed to turret and flak fired packets
-// Version 64 - 12/13/2026 - Wing create packet: added the skipped ships' count and positions, the wing's members and its
+// Version 64 - 12/12/2026 - Added additional ai goal data to ai info update packets
+//              12/13/2026 - Wing create packet: added the skipped ships' count and positions, the wing's members and its
 //                             leader; the ship count is now the count before skips
 //                           In-game join ship list: added a record for each wing (members, leader, totals, wave, gone)
 //                             and left out dying ships and the arriving and departing flags
