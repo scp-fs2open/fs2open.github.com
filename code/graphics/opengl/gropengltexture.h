@@ -32,6 +32,7 @@ class tcache_slot_opengl : public gr_bitmap_info {
 	int mipmap_levels;
 	uint32_t array_index;
 	bool used;
+	bool pending_page_out;	// set when a mission starts loading, cleared when the texture is used
 
 	int fbo_id;
 
@@ -55,6 +56,7 @@ class tcache_slot_opengl : public gr_bitmap_info {
 		mipmap_levels = 0;
 		array_index = 0;
 		used = false;
+		pending_page_out = false;
 		fbo_id = -1;
 	}
 };

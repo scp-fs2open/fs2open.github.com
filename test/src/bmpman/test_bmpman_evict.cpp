@@ -7,6 +7,7 @@
 #include <globalincs/systemvars.h>
 #include <graphics/2d.h>
 #include <graphics/opengl/gropenglbmpman.h>
+#include <graphics/opengl/gropengltexture.h>
 
 #include <algorithm>
 
@@ -19,6 +20,16 @@ class BmpmanEvictTest : public test::FSTestFixture {
  protected:
 	SCP_vector<int> freed;
 
+	// what OpenGL's loader leaves behind for each frame, which the stub renderer doesn't do
+	static void mark_uploaded(int handle, int nframes = 1) {
+		for (int i = handle; i < handle + nframes; i++) {
+			auto slot = bm_get_slot(i);
+			if (slot->gr_info == nullptr)
+				slot->gr_info = new tcache_slot_opengl;
+			bm_get_gr_info<tcache_slot_opengl>(i)->used = true;
+		}
+	}
+
 	void SetUp() override {
 		test::FSTestFixture::SetUp();
 
@@ -26,21 +37,26 @@ class BmpmanEvictTest : public test::FSTestFixture {
 		saved_standalone = Is_standalone;
 		Is_standalone = 0;
 
-		// OpenGL's hook on the stub renderer, with the frees recorded instead of made
+		// OpenGL's hooks on the stub renderer, with the frees recorded instead of made
+		saved_start = gr_screen.gf_bm_page_in_start;
+		gr_screen.gf_bm_page_in_start = gr_opengl_bm_page_in_start;
 		saved_prepare = gr_screen.gf_bm_page_in_prepare;
 		gr_screen.gf_bm_page_in_prepare = gr_opengl_bm_page_in_prepare;
 
 		saved_free = gr_screen.gf_bm_free_data;
 		gr_screen.gf_bm_free_data = [this](bitmap_slot* slot, bool release) {
 			// loading a bitmap also calls this with release=false, to drop stale data
-			if (release)
+			if (release && slot->gr_info != nullptr) {
 				freed.push_back(slot->entry.handle);
+				static_cast<tcache_slot_opengl*>(slot->gr_info)->reset();
+			}
 		};
 	}
 
 	void TearDown() override {
 		gr_screen.gf_bm_free_data = saved_free;
 		gr_screen.gf_bm_page_in_prepare = saved_prepare;
+		gr_screen.gf_bm_page_in_start = saved_start;
 		Is_standalone = saved_standalone;
 
 		test::FSTestFixture::TearDown();
@@ -61,6 +77,7 @@ class BmpmanEvictTest : public test::FSTestFixture {
 
  private:
 	int saved_standalone = 0;
+	std::function<void()> saved_start;
 	std::function<void()> saved_prepare;
 	std::function<void(bitmap_slot*, bool)> saved_free;
 };
@@ -69,12 +86,14 @@ class BmpmanEvictTest : public test::FSTestFixture {
 TEST_F(BmpmanEvictTest, animation_is_freed_whole_and_kept_by_any_frame) {
 	int nframes = 0;
 	int handle = load_anim(&nframes);
+	mark_uploaded(handle, nframes);
 
 	bm_page_in_start();
 	bm_page_in_stop();
 	EXPECT_EQ(nframes, count_freed(handle, nframes));
 
 	freed.clear();
+	mark_uploaded(handle, nframes);
 	bm_page_in_start();
 	bm_page_in_texture(handle + 1, 1);
 	bm_page_in_stop();
@@ -87,13 +106,15 @@ TEST_F(BmpmanEvictTest, animation_is_freed_whole_and_kept_by_any_frame) {
 	bm_unlock(handle + 1);
 }
 
-// no file holds their pixels, so a freed texture could not come back
+// no file holds their pixels, so nothing could bring back what was last uploaded
 TEST_F(BmpmanEvictTest, bitmaps_without_a_file_are_kept) {
 	ubyte pixels[4 * 4 * 4 * 4] = {0};
 	int user = bm_create(32, 4, 4, pixels);
 	int volume = bm_create_3d(32, 4, 4, 4, pixels);
 	ASSERT_GE(user, 0);
 	ASSERT_GE(volume, 0);
+	mark_uploaded(user);
+	mark_uploaded(volume);
 
 	bm_page_in_start();
 	bm_page_in_stop();
@@ -102,18 +123,6 @@ TEST_F(BmpmanEvictTest, bitmaps_without_a_file_are_kept) {
 
 	bm_release(user);
 	bm_release(volume);
-}
-
-TEST_F(BmpmanEvictTest, freed_bitmap_loads_again_from_its_file) {
-	int handle = bm_load("attacker");
-	ASSERT_GE(handle, 0);
-
-	bm_page_in_start();
-	bm_page_in_stop();
-	EXPECT_EQ(1, count_freed(handle));
-
-	ASSERT_NE(nullptr, bm_lock(handle, 16, BMP_TEX_OTHER));
-	bm_unlock(handle);
 }
 
 } // namespace

@@ -75,47 +75,56 @@ void gr_opengl_bm_init(bitmap_slot* slot)
 void gr_opengl_bm_page_in_start()
 {
 	opengl_preload_init();
+
+	for (auto& block : bm_blocks) {
+		for (auto& slot : block) {
+			auto texture = static_cast<tcache_slot_opengl*>(slot.gr_info);
+			if (texture == nullptr) {
+				continue;
+			}
+
+			// only a texture loaded from a file can be loaded again with the same contents
+			texture->pending_page_out = texture->used && slot.entry.type != BM_TYPE_USER &&
+				slot.entry.type != BM_TYPE_3D && slot.entry.type != BM_TYPE_RENDER_TARGET_STATIC &&
+				slot.entry.type != BM_TYPE_RENDER_TARGET_DYNAMIC;
+		}
+	}
+}
+
+static bool opengl_texture_wanted(int handle)
+{
+	const bitmap_entry* entry = bm_get_entry(handle);
+
+	return !bm_get_gr_info<tcache_slot_opengl>(handle)->pending_page_out || entry->preloaded || entry->ref_count > 0;
 }
 
 void gr_opengl_bm_page_in_prepare()
 {
-	int num_freed = 0;
-
 	for (auto& block : bm_blocks) {
 		for (auto& slot : block) {
-			const bitmap_entry& entry = slot.entry;
-
-			// nothing can load the contents of these again
-			if (entry.type == BM_TYPE_NONE || entry.type == BM_TYPE_USER || entry.type == BM_TYPE_3D ||
-				entry.type == BM_TYPE_RENDER_TARGET_STATIC || entry.type == BM_TYPE_RENDER_TARGET_DYNAMIC) {
+			auto texture = static_cast<tcache_slot_opengl*>(slot.gr_info);
+			if (texture == nullptr || !texture->pending_page_out) {
 				continue;
 			}
 
 			int num_frames = 1;
-			if (bm_get_base_frame(entry.handle, &num_frames) != entry.handle) {
-				continue;
-			}
+			int first_frame = bm_get_base_frame(slot.entry.handle, &num_frames);
 
-			// one preloaded or locked frame keeps the whole animation, because its frames share a texture array
+			// one wanted frame keeps every frame that shares its texture array
 			bool wanted = false;
-			for (int i = 0; i < num_frames; i++) {
-				const bitmap_entry* frame = bm_get_entry(entry.handle + i);
-				wanted = wanted || frame->preloaded || frame->ref_count > 0;
+			for (int frame = first_frame; frame < first_frame + num_frames; frame++) {
+				wanted = wanted || opengl_texture_wanted(frame);
 			}
 
-			if (wanted) {
-				continue;
+			for (int frame = first_frame; frame < first_frame + num_frames; frame++) {
+				if (wanted) {
+					bm_get_gr_info<tcache_slot_opengl>(frame)->pending_page_out = false;
+				} else {
+					gr_bm_free_data(bm_get_slot(frame), true);
+				}
 			}
-
-			for (int i = 0; i < num_frames; i++) {
-				gr_bm_free_data(bm_get_slot(entry.handle + i), true);
-			}
-
-			num_freed++;
 		}
 	}
-
-	nprintf(("BmpInfo", "BMPMAN: Freed the textures of %d bitmaps the level does not preload.\n", num_freed));
 }
 
 extern bool opengl_texture_slot_valid(int n, int handle);

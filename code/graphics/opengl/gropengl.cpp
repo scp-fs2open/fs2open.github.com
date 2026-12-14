@@ -522,7 +522,6 @@ void gr_opengl_dump_envmap(const char* filename)
 		return;
 	}
 	auto env_tex = bm_get_gr_info<tcache_slot_opengl>(ENVMAP);
-	glBindTexture(env_tex->texture_target, env_tex->texture_id);
 
 	// Save the previous render target so we can reset it once we are done here
 	auto previous_target = gr_screen.rendering_to_texture;

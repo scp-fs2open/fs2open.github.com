@@ -1104,6 +1104,7 @@ int gr_opengl_tcache_set_internal(int bitmap_handle, int bitmap_type, float *u_s
 	}
 
 	auto t = bm_get_gr_info<tcache_slot_opengl>(bitmap_handle, true);
+	t->pending_page_out = false;
 
 	if (!bm_is_render_target(bitmap_handle) && t->bitmap_handle < 0)
 	{
