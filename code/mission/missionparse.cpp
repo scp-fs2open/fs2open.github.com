@@ -5848,6 +5848,9 @@ void parse_event(mission *pm)
 			skip_to_string("$Annotations End");
 		}
 	}
+
+	event->original_repeat_count = event->repeat_count;
+	event->original_trigger_count = event->trigger_count;
 }
 
 void parse_events(mission *pm)
