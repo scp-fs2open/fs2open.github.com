@@ -77,8 +77,7 @@ class player;
 // Version 61 - 4/17/2023 - Added compatibility for whackable asteroids (added force)
 // Version 62 - 5/26/2025 - Added some modular curve input data to turret firing packets; 5/31/2025 - Added another input
 // Version 63 - 8/4/2026 - Added target forward speed to turret and flak fired packets
-// Version 64 - 9/5/2026 - Player order packet always carries its index field, which holds the small craft flavor for "message all"
-//                         and the ordered ship's net signature for a ship order
+// Version 64 - 12/12/2026 - Added additional ai goal data to ai info update packets
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64
