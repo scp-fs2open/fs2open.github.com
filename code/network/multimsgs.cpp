@@ -2819,17 +2819,24 @@ void process_ship_create_packet( ubyte *data, header *hinfo )
 
 bool ship_is_leaving(const ship* shipp)
 {
+	if (shipp == nullptr) {
+		return false;
+	}
+
 	return Objects[shipp->objnum].flags[Object::Object_Flags::Should_be_dead] || shipp->flags[Ship::Ship_Flags::Dying];
 }
 
 void add_wing_membership(ubyte* data, int& packet_size, const wing* wingp)
 {
+	Assertion(wingp != nullptr, "a wing's members can't be sent without the wing");
+
 	ushort sigs[MAX_SHIPS_PER_WING];
 	ubyte count = 0;
 	ushort leader = 0;
 
 	// dying ships are left out, so the leader is the one ship_wing_cleanup will move special_ship to once they go
 	int leader_pos = wingp->special_ship;
+
 	for (int i = wingp->current_count - 1; i >= 0; i--) {
 		if (ship_is_leaving(&Ships[wingp->ship_index[i]]) && leader_pos > 0 && leader_pos >= i) {
 			leader_pos--;
@@ -2841,17 +2848,22 @@ void add_wing_membership(ubyte* data, int& packet_size, const wing* wingp)
 		if (ship_is_leaving(shipp)) {
 			continue;
 		}
+
 		sigs[count] = Objects[shipp->objnum].net_signature;
+
 		if (count == leader_pos) {
 			leader = sigs[count];
 		}
+
 		count++;
 	}
 
 	ADD_DATA(count);
+
 	for (int i = 0; i < count; i++) {
 		ADD_USHORT(sigs[i]);
 	}
+
 	ADD_USHORT(leader);
 }
 
@@ -2861,52 +2873,70 @@ bool get_wing_membership(ubyte* data, int& offset, int bytes_available, wing_mem
 	if (offset + static_cast<int>(sizeof(count)) > bytes_available) {
 		return false;
 	}
+
 	GET_DATA(count);
+
 	if (count > MAX_SHIPS_PER_WING || offset + (count + 1) * static_cast<int>(sizeof(ushort)) > bytes_available) {
 		return false;
 	}
+
 	members.count = count;
+
 	for (int i = 0; i < count; i++) {
 		GET_USHORT(members.sigs[i]);
 	}
+
 	GET_USHORT(members.leader);
 	return true;
 }
 
 void set_wing_membership(wing* wingp, const wing_membership& members)
 {
+	if (wingp == nullptr) {
+		return;
+	}
+
 	int wingnum = WING_INDEX(wingp);
 	int count = 0;
 	int leader = 0;
 	int old_ships[MAX_SHIPS_PER_WING];
 	std::copy(std::begin(wingp->ship_index), std::end(wingp->ship_index), std::begin(old_ships));
+
 	for (int i = 0; i < members.count; i++) {
 		object* objp = multi_get_network_object(members.sigs[i]);
 		if (objp == nullptr || objp->type != OBJ_SHIP || Ships[objp->instance].wingnum != wingnum) {
 			continue;
 		}
+
 		if (ship_is_leaving(&Ships[objp->instance])) {
 			continue;
 		}
+
 		if (std::find(wingp->ship_index, wingp->ship_index + count, objp->instance) != wingp->ship_index + count) {
 			continue;
 		}
+
 		if (members.sigs[i] == members.leader) {
 			leader = count;
 		}
+
 		wingp->ship_index[count++] = objp->instance;
 	}
+
 	for (int i = count; i < MAX_SHIPS_PER_WING; i++) {
 		wingp->ship_index[i] = -1;
 	}
+
 	for (int shipnum : old_ships) {
 		bool kept = std::find(wingp->ship_index, wingp->ship_index + count, shipnum) != wingp->ship_index + count;
 		if (shipnum >= 0 && !kept) {
 			nprintf(("Network", "Dropping %s from wing %s\n", Ships[shipnum].ship_name, wingp->name));
 		}
 	}
+
 	wingp->current_count = count;
 	wingp->special_ship = leader;
+
 	if (count > 0) {
 		wingp->special_ship_ship_info_index = Ships[wingp->ship_index[leader]].ship_info_index;
 	}
@@ -2989,6 +3019,7 @@ void process_wing_create_packet( ubyte *data, header *hinfo )
 
 	// the server is creating this wave, so clear a local Gone mark and cannot-arrive marks on the wing's ships
 	Wings[index].flags.remove(Ship::Wing_Flags::Gone);
+
 	for (auto& p_obj : Parse_objects) {
 		if (p_obj.wingnum == index) {
 			p_obj.flags.remove(Mission::Parse_Object_Flags::SF_Cannot_arrive);
@@ -6137,6 +6168,7 @@ void send_post_sync_data_packet(net_player *p, int std_request)
 	ship_count = 0;
 	for ( so = GET_FIRST(&Ship_obj_list); so != END_OF_LIST(&Ship_obj_list); so = GET_NEXT(so) ) {		
 		shipp = &Ships[Objects[so->objnum].instance];
+
 		// leaving ships are left out to match the in-game join list, whose joiner deletes ships it doesn't list;
 		// at mission start, when every client gets this packet, they are left out the same way
 		if (ship_is_leaving(shipp))
@@ -6156,6 +6188,7 @@ void send_post_sync_data_packet(net_player *p, int std_request)
 	// add ship class information (85 bytes max)	
 	for ( so = GET_FIRST(&Ship_obj_list); so != END_OF_LIST(&Ship_obj_list); so = GET_NEXT(so) ) {		
 		shipp = &Ships[Objects[so->objnum].instance];
+
 		// the same ships as counted above
 		if (ship_is_leaving(shipp))
 			continue;
@@ -6178,6 +6211,7 @@ void send_post_sync_data_packet(net_player *p, int std_request)
 	// add weapon state information for all starting ships (277 bytes max)
 	for ( so = GET_FIRST(&Ship_obj_list); so != END_OF_LIST(&Ship_obj_list); so = GET_NEXT(so) ) {
 		shipp = &Ships[Objects[so->objnum].instance];
+
 		// the same ships as counted above
 		if (ship_is_leaving(shipp))
 			continue;
@@ -6319,6 +6353,7 @@ void process_post_sync_data_packet(ubyte *data, header *hinfo)
 	// on the master, only the game host sends post-sync data (a standalone routes it on to everyone)
 	if (MULTIPLAYER_MASTER) {
 		int sender = find_player_index(hinfo->id);
+
 		// compare the pointer: the host flag can be set by an unchecked host-transfer packet
 		if (sender < 0 || &Net_players[sender] != Netgame.host) {
 			nprintf(("Network", "Ignoring post sync data that did not come from the game host\n"));
@@ -6352,16 +6387,20 @@ void process_post_sync_data_packet(ubyte *data, header *hinfo)
 		post_sync_data_abort(hinfo);
 		return;
 	}
+
 	// every signature is read; an in-game joiner deletes nothing, because its join list already decided which ships
 	// exist and a reused object slot can carry a live ship's signature
 	bool joining = (Net_player->flags & NETINFO_FLAG_INGAME_JOIN) != 0;
 	Multi_ts_num_deleted = 0;
+
 	for(idx=0;idx<num_listed;idx++){
 		// get the ship's objnum
 		GET_USHORT(sval);
+
 		if (joining) {
 			continue;
 		}
+
 		objp = NULL;
 		objp = multi_get_network_object(sval);
 		if (objp != nullptr && objp->type == OBJ_SHIP) {
@@ -6372,9 +6411,11 @@ void process_post_sync_data_packet(ubyte *data, header *hinfo)
 			// delete the ship
 			ship_add_exited_ship(&Ships[objp->instance], Ship::Exit_Flags::Player_deleted);
 			obj_delete(Multi_ts_deleted_objnums[Multi_ts_num_deleted]);
+
 			if (Ships[objp->instance].wingnum >= 0) {
 				ship_wing_cleanup(objp->instance, &Wings[Ships[objp->instance].wingnum]);
 			}
+
 			Multi_ts_num_deleted++;
 		} else {
 			nprintf(("Network","Couldn't find object by net signature for ship delete in post sync data packet\n"));
@@ -6420,6 +6461,7 @@ void process_post_sync_data_packet(ubyte *data, header *hinfo)
 		char num_primary, num_secondary;
 		GET_DATA(num_primary);
 		GET_DATA(num_secondary);
+
 		if (num_primary < 0 || num_primary > MAX_SHIP_PRIMARY_BANKS || num_secondary < 0 ||
 			num_secondary > MAX_SHIP_SECONDARY_BANKS) {
 			mprintf(("Post sync data has bad bank counts (%d, %d) for ship %d\n", num_primary, num_secondary, net_sig));
@@ -6433,13 +6475,16 @@ void process_post_sync_data_packet(ubyte *data, header *hinfo)
 		short secondary_weapons[MAX_SHIP_SECONDARY_BANKS], secondary_ammo[MAX_SHIP_SECONDARY_BANKS];
 		GET_DATA(primary_bank);
 		GET_DATA(secondary_bank);
+
 		for (j = 0; j < num_primary; j++) {
 			GET_SHORT(primary_weapons[j]);
 		}
+
 		for (j = 0; j < num_secondary; j++) {
 			GET_SHORT(secondary_weapons[j]);
 			GET_SHORT(secondary_ammo[j]);
 		}
+
 		GET_DATA(val);
 		GET_USHORT(ship_ets);
 

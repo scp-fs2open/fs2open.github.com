@@ -11443,6 +11443,7 @@ void ai_do_objects_repairing_stuff( object *repaired_objp, object *repair_objp, 
 
 	case REPAIR_INFO_ONWAY:
 		Assertion(repair_objp != nullptr || MULTIPLAYER_CLIENT, "Support ship on its way, but no support ship");
+
 		// an in-game joiner can lack a support ship that was called before its ship list went out
 		if (repair_objp == nullptr) {
 			nprintf(("Network",
@@ -11450,6 +11451,7 @@ void ai_do_objects_repairing_stuff( object *repaired_objp, object *repair_objp, 
 				Ships[repaired_objp->instance].ship_name));
 			break;
 		}
+
 		// need to set the signature so that clients in multiplayer games rearm correctly
 		aip->support_ship_signature = repair_objp->signature;
 		aip->support_ship_objnum = OBJ_INDEX(repair_objp);

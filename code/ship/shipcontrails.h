@@ -38,9 +38,6 @@ void ct_ship_delete(ship *shipp);
 // call each frame for processing a ship's contrails
 void ct_ship_process(ship *shipp);
 
-// determine if the ship has AB trails
-int ct_has_ABtrails(ship *shipp);
-
 // update active ABtrails - moving existing ones, adding new ones where necessary
 void ct_update_ABtrails(ship *shipp);
 
