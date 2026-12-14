@@ -584,14 +584,14 @@ int mission_campaign_load(const char* filename, const char* full_path, player* p
 			cm.mission_branch_desc.clear();
 			if ( optional_string("+Mission Loop Text:") || optional_string("+Mission Fork Text:") ) {
 				stuff_string(cm.mission_branch_desc, F_MULTITEXT);
-				drop_white_space(cm.mission_branch_desc);
+				drop_white_space_after_stuff(cm.mission_branch_desc);
 			}
 
 			cm.mission_branch_brief_anim.clear();
 			if ( optional_string("+Mission Loop Brief Anim:") || optional_string("+Mission Fork Brief Anim:") ) {
 				ignore_white_space();						// it might be on the next line
 				stuff_string(cm.mission_branch_brief_anim, F_FILESPEC);
-				drop_white_space(cm.mission_branch_brief_anim);
+				drop_white_space_after_stuff(cm.mission_branch_brief_anim);
 				(void)optional_string("$end_multi_text");	// consume the unneeded ending token
 			}
 
@@ -599,7 +599,7 @@ int mission_campaign_load(const char* filename, const char* full_path, player* p
 			if ( optional_string("+Mission Loop Brief Sound:") || optional_string("+Mission Fork Brief Sound:") ) {
 				ignore_white_space();						// it might be on the next line
 				stuff_string(cm.mission_branch_brief_sound, F_FILESPEC);
-				drop_white_space(cm.mission_branch_brief_sound);
+				drop_white_space_after_stuff(cm.mission_branch_brief_sound);
 				(void)optional_string("$end_multi_text");	// consume the unneeded ending token
 			}
 
@@ -1309,7 +1309,7 @@ void read_mission_goal_list(int num)
 		if (skip_to_string("#Mission Info")) {
 			if (skip_to_string("$Notes:")) {
 				stuff_string(Campaign.missions[num].notes, F_NOTES);
-				drop_white_space(Campaign.missions[num].notes);
+				drop_white_space_after_stuff(Campaign.missions[num].notes);
 			}
 		}
 

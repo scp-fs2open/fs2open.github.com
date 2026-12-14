@@ -899,11 +899,11 @@ void parse_mission_info(mission *pm, bool basic = false)
 
 	required_string("$Notes:");
 	stuff_string(pm->notes, F_NOTES);
-	drop_white_space(pm->notes);
+	drop_white_space_after_stuff(pm->notes);
 
 	if (optional_string("$Mission Desc:")) {
 		stuff_string(pm->mission_desc, F_MULTITEXT);
-		drop_white_space(pm->mission_desc);
+		drop_white_space_after_stuff(pm->mission_desc);
 	}
 
 	if ( optional_string("+Game Type:")) {
