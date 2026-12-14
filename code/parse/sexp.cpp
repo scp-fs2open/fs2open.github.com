@@ -15683,8 +15683,7 @@ void sexp_send_builtin_message(int n) {
 	}
 
 	if (shuffle) {
-		std::random_device rd;
-		std::shuffle(sender_names.begin(), sender_names.end(), std::mt19937(rd()));
+		util::replay_aware_shuffle(sender_names.begin(), sender_names.end());
 	}
 
 	auto subject = have_subject ? subject_entry->shipp() : nullptr;
