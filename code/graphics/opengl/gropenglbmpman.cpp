@@ -77,6 +77,47 @@ void gr_opengl_bm_page_in_start()
 	opengl_preload_init();
 }
 
+void gr_opengl_bm_page_in_prepare()
+{
+	int num_freed = 0;
+
+	for (auto& block : bm_blocks) {
+		for (auto& slot : block) {
+			const bitmap_entry& entry = slot.entry;
+
+			// nothing can load the contents of these again
+			if (entry.type == BM_TYPE_NONE || entry.type == BM_TYPE_USER || entry.type == BM_TYPE_3D ||
+				entry.type == BM_TYPE_RENDER_TARGET_STATIC || entry.type == BM_TYPE_RENDER_TARGET_DYNAMIC) {
+				continue;
+			}
+
+			int num_frames = 1;
+			if (bm_get_base_frame(entry.handle, &num_frames) != entry.handle) {
+				continue;
+			}
+
+			// one preloaded or locked frame keeps the whole animation, because its frames share a texture array
+			bool wanted = false;
+			for (int i = 0; i < num_frames; i++) {
+				const bitmap_entry* frame = bm_get_entry(entry.handle + i);
+				wanted = wanted || frame->preloaded || frame->ref_count > 0;
+			}
+
+			if (wanted) {
+				continue;
+			}
+
+			for (int i = 0; i < num_frames; i++) {
+				gr_bm_free_data(bm_get_slot(entry.handle + i), true);
+			}
+
+			num_freed++;
+		}
+	}
+
+	nprintf(("BmpInfo", "BMPMAN: Freed the textures of %d bitmaps the level does not preload.\n", num_freed));
+}
+
 extern bool opengl_texture_slot_valid(int n, int handle);
 
 
