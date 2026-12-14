@@ -666,6 +666,8 @@ static bool webserverApiRequest(mg_connection *conn, const mg_request_info *ri) 
                 result = r->handler(&context);
                 SDL_UnlockMutex(webapi_dataMutex);
 
+                json_decref(context.requestEntity);
+
                 break;
             }
         }
