@@ -19969,6 +19969,7 @@ void multi_sexp_ship_create()
 	if (MULTIPLAYER_MASTER) {
 		return;
 	}
+
 	if (!Current_sexp_network_packet.get_string(name) || !Current_sexp_network_packet.get_int(ship_class) ||
 		!Current_sexp_network_packet.get_float(pos.xyz.x) || !Current_sexp_network_packet.get_float(pos.xyz.y) ||
 		!Current_sexp_network_packet.get_float(pos.xyz.z) || !Current_sexp_network_packet.get_float(ang.p) ||
@@ -19976,9 +19977,11 @@ void multi_sexp_ship_create()
 		!Current_sexp_network_packet.get_int(team) || !Current_sexp_network_packet.get_ushort(net_signature)) {
 		return;
 	}
+
 	if (ship_class < 0 || ship_class >= ship_info_size() || team < 0 || team >= static_cast<int>(Iff_info.size())) {
 		return;
 	}
+
 	// a second ship under another name would leave this player with two, and lookups by name would find the wrong one
 	if (ship_name_lookup(name) >= 0) {
 		nprintf(("Network", "ship-create: %s already exists here, so the server's copy is not built\n", name));
@@ -19991,6 +19994,7 @@ void multi_sexp_ship_create()
 	if (objnum < 0) {
 		return;
 	}
+
 	Objects[objnum].net_signature = net_signature;
 	multi_rollback_ship_record_add_ship(objnum);
 	ship* shipp = &Ships[Objects[objnum].instance];
