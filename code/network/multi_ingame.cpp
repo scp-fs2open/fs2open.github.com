@@ -1155,6 +1155,7 @@ static bool process_ingame_ship(ubyte* data, int& offset)
 	if (!object_is_docked(p_objp) || p_objp->created_object == nullptr) {
 		parse_create_object(object_is_docked(p_objp) ? parse_object_find_dock_leader(p_objp) : p_objp);
 	}
+
 	if (p_objp->created_object == nullptr) {
 		mprintf(("ABORTING in-game join since ship %s was not created with its docked group!\n", ship_name));
 		return false;

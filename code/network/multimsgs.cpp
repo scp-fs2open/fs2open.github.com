@@ -2934,7 +2934,7 @@ void send_wing_create_packet( wing *wingp, int num_created, int num_requested, i
 	val = wingp->current_wave - 1;
 	ADD_INT(val);
 	ADD_INT(pre_create_skipped);
-	static_assert(MAX_SHIPS_PER_WING < 32, "skipped_positions has one bit for each ship in a wing");
+	static_assert(MAX_SHIPS_PER_WING < 32, "skipped_positions has one bit for each ship in a wing, and a negative value means the client decides");
 	ADD_INT(skipped_positions);
 	add_wing_membership(data, packet_size, wingp);
 	
@@ -6383,7 +6383,7 @@ void process_post_sync_data_packet(ubyte *data, header *hinfo)
 			return;
 		}
 
-		// read the whole record before looking at the ship, so a ship this client doesn't have is simply left out
+		// read the whole record first, so a ship this client doesn't have can simply be left out
 		char primary_bank, secondary_bank;
 		short primary_weapons[MAX_SHIP_PRIMARY_BANKS];
 		short secondary_weapons[MAX_SHIP_SECONDARY_BANKS], secondary_ammo[MAX_SHIP_SECONDARY_BANKS];
