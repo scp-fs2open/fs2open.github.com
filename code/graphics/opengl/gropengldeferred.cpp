@@ -559,7 +559,7 @@ void gr_opengl_deferred_lighting_finish()
 			data->fog_color.xyz.z = b / 255.f;
 			data->zNear           = Min_draw_distance;
 			data->zFar            = Max_draw_distance;
-			data->clip_inf_dist	  = Neb2_fog_skybox_clip_distance;
+			data->clip_inf_dist	  = neb2_get_fog_skybox_clip_distance();
 			data->clip_dist       = Neb2_fog_clip_distance;
 		});
 

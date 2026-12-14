@@ -943,6 +943,7 @@ enum : int {
 	OP_SET_SQUADRON_WINGS,	// Goober5000
 	OP_SET_LIGHTSHAFTS_OVERRIDE,	// Dustinspace217
 	OP_TURRET_PROTECT_SUBSYSTEM,	// Dustinspace217
+	OP_NEBULA_FADE,	// Dustinspace217
 	
 	// OP_CATEGORY_AI
 	// defined for AI goals

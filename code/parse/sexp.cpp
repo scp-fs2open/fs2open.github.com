@@ -778,6 +778,7 @@ SCP_vector<sexp_oper> Operators = {
 	{ "nebula-toggle-poof",				OP_NEBULA_TOGGLE_POOF,					2,	2,			SEXP_ACTION_OPERATOR,	},	// phreak
 	{ "nebula-set-poofs",				OP_NEBULA_SET_POOFS,					1,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// Goober5000
 	{ "nebula-fade-poof",				OP_NEBULA_FADE_POOF,					3,	3,			SEXP_ACTION_OPERATOR,	},	// MjnMixael
+	{ "nebula-fade",					OP_NEBULA_FADE,							2,	3,			SEXP_ACTION_OPERATOR,	},	// Dustinspace217
 	{ "nebula-fade-poofs",				OP_NEBULA_FADE_POOFS,					2,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// Goober5000
 	{ "nebula-set-range",				OP_NEBULA_SET_RANGE,					1,	1,			SEXP_ACTION_OPERATOR,	},	// Goober5000
 	{ "volumetrics-toggle", 			OP_VOLUMETRICS_TOGGLE, 					1,	1,			SEXP_ACTION_OPERATOR,	},	// Lafiel
@@ -5078,6 +5079,7 @@ int get_sexp()
 				break;
 
 			case OP_MISSION_SET_NEBULA:
+			case OP_NEBULA_FADE:
 				// set flag for WMC
 				Nebula_sexp_used = true;
 				break;
@@ -16747,6 +16749,20 @@ void sexp_mission_set_nebula(int n)
 		return;
 
 	stars_set_nebula(set_it > 0, static_cast<float>(range));
+}
+
+void sexp_nebula_fade(int node)
+{
+	bool is_nan, is_nan_forever;
+	int time, range;
+
+	bool fade_in = is_sexp_true(node);
+	int n = CDR(node);
+	eval_nums(n, is_nan, is_nan_forever, time, range);
+	if (is_nan || is_nan_forever)
+		return;
+
+	neb2_start_fade(fade_in, time, i2fl(range));
 }
 
 /* freespace.cpp does not have these availiable externally, and we must call
@@ -29665,6 +29681,11 @@ int eval_sexp(int cur_node, int referenced_node)
 				sexp_val = SEXP_TRUE;
 				break;
 
+			case OP_NEBULA_FADE:
+				sexp_nebula_fade(node);
+				sexp_val = SEXP_TRUE;
+				break;
+
 			case OP_MISSION_SET_SUBSPACE:
 				sexp_mission_set_subspace(node);
 				sexp_val = SEXP_TRUE;
@@ -32216,6 +32237,7 @@ int query_operator_return_type(int op)
 		case OP_NEBULA_TOGGLE_POOF:
 		case OP_NEBULA_SET_POOFS:
 		case OP_NEBULA_FADE_POOF:
+		case OP_NEBULA_FADE:
 		case OP_NEBULA_FADE_POOFS:
 		case OP_NEBULA_CHANGE_PATTERN:
 		case OP_NEBULA_CHANGE_FOG_COLOR:
@@ -35025,6 +35047,9 @@ int query_operator_argument_type(int op_index, int argnum)
 			else
 				return OPF_BOOL;
 
+		case OP_NEBULA_FADE:
+			return (argnum == 0) ? OPF_BOOL : OPF_POSITIVE;
+
 		case OP_NEBULA_FADE_POOFS:
 			if (argnum == 0)
 				return OPF_BOOL;
@@ -37386,6 +37411,7 @@ int get_category(int op_id)
 		case OP_NEBULA_TOGGLE_POOF:
 		case OP_NEBULA_SET_POOFS:
 		case OP_NEBULA_FADE_POOF:
+		case OP_NEBULA_FADE:
 		case OP_NEBULA_FADE_POOFS:
 		case OP_NEBULA_CHANGE_PATTERN:
 		case OP_NEBULA_CHANGE_FOG_COLOR:
@@ -38044,6 +38070,7 @@ int get_subcategory(int op_id)
 		case OP_NEBULA_TOGGLE_POOF:
 		case OP_NEBULA_SET_POOFS:
 		case OP_NEBULA_FADE_POOF:
+		case OP_NEBULA_FADE:
 		case OP_NEBULA_FADE_POOFS:
 		case OP_NEBULA_CHANGE_PATTERN:
 		case OP_NEBULA_CHANGE_FOG_COLOR:
@@ -42927,6 +42954,16 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 		"\t1:\tName of the nebula poof to fade\r\n"
 		"\t2:\tTime in milliseconds to fade\r\n"
 		"\t3:\tWhether to fade in or out.  True to fade in, false to fade out\r\n"
+	},
+
+	{ OP_NEBULA_FADE, "nebula-fade\r\n"
+		"\tFades the full nebula in or out over time, instead of switching it at once as mission-set-nebula does.  "
+		"The fog, the poofs and the background fade together.  If a fade is already running, the new one starts from where it is.  "
+		"Like mission-set-nebula, this is not sent to clients in multiplayer.\r\n"
+		"Takes 2 or 3 arguments...\r\n"
+		"\t1:\tTrue to fade in, false to fade out\r\n"
+		"\t2:\tTime in milliseconds to fade\r\n"
+		"\t3:\tNebula range for a fade in (optional; if the nebula was off, defaults to 3000).  See also nebula-set-range.\r\n"
 	},
 
 	{ OP_NEBULA_FADE_POOFS, "nebula-fade-poofs\r\n"

@@ -386,8 +386,94 @@ void neb2_get_fog_color(ubyte *r, ubyte *g, ubyte *b)
 	if (b) *b = Neb2_fog_color[2];
 }
 
+static bool Neb2_fading = false;
+static float Neb2_fade_amount = 1.0f;
+static float Neb2_fade_from = 1.0f;
+static float Neb2_fade_to = 1.0f;
+static TIMESTAMP Neb2_fade_start = TIMESTAMP::invalid();
+static int Neb2_fade_time = 0;
+
+void neb2_cancel_fade()
+{
+	Neb2_fading = false;
+	Neb2_fade_amount = 1.0f;
+}
+
+void neb2_start_fade(bool fade_in, int time, float range)
+{
+	bool nebula_on = The_mission.flags[Mission::Mission_Flags::Fullneb];
+	if (!fade_in && !nebula_on)
+		return;
+
+	float from = nebula_on ? Neb2_fade_amount : 0.0f;
+	if (fade_in) {
+		if (!nebula_on)
+			stars_set_nebula(true, range);
+		else if (range > 0.0f)
+			Neb2_awacs = range;
+	}
+
+	Neb2_fading = true;
+	Neb2_fade_amount = from;
+	Neb2_fade_from = from;
+	Neb2_fade_to = fade_in ? 1.0f : 0.0f;
+	Neb2_fade_start = _timestamp();
+	Neb2_fade_time = time;
+
+	if (time <= 0)
+		neb2_fade_frame();
+}
+
+void neb2_fade_frame()
+{
+	if (!Neb2_fading)
+		return;
+
+	float progress = 1.0f;
+	if (Neb2_fade_time > 0)
+		progress = std::min(i2fl(timestamp_since(Neb2_fade_start)) / i2fl(Neb2_fade_time), 1.0f);
+	Neb2_fade_amount = Neb2_fade_from + (Neb2_fade_to - Neb2_fade_from) * progress;
+
+	if (progress >= 1.0f) {
+		if (Neb2_fade_to > 0.0f) {
+			neb2_cancel_fade();
+			// it was last drawn when the fade began
+			stars_invalidate_environment_map();
+		} else {
+			stars_set_nebula(false, 0.0f);
+		}
+	}
+}
+
+bool neb2_is_fading()
+{
+	return Neb2_fading;
+}
+
+float neb2_get_fade_amount()
+{
+	return Neb2_fade_amount;
+}
+
+static void neb2_reset_poof_fade(poof_info& pinfo)
+{
+	pinfo.fade_duration = -1;
+	pinfo.fade_start = TIMESTAMP::invalid();
+	pinfo.fade_in = true;
+	pinfo.fade_multiplier = -1.0f;
+}
+
+static void neb2_reset_fades()
+{
+	neb2_cancel_fade();
+	for (poof_info& pinfo : Poof_info)
+		neb2_reset_poof_fade(pinfo);
+}
+
 void neb2_pre_level_init()
 {
+	neb2_reset_fades();
+
 	Neb2_awacs = -1.0f;
 
 	Neb2_fog_save_legacy_values = false;
@@ -546,6 +632,8 @@ void neb2_post_level_init(bool fog_color_override)
 // shutdown nebula stuff
 void neb2_level_close()
 {
+	neb2_reset_fades();
+
 	// standalone servers can bail here
 	if (Game_mode & GM_STANDALONE_SERVER) {
 		return;
@@ -598,6 +686,10 @@ void neb2_render_setup(camid cid)
 			&gr_screen.current_clear_color.red,
 			&gr_screen.current_clear_color.green,
 			&gr_screen.current_clear_color.blue);
+
+		gr_screen.current_clear_color.red = static_cast<ubyte>(gr_screen.current_clear_color.red * Neb2_fade_amount);
+		gr_screen.current_clear_color.green = static_cast<ubyte>(gr_screen.current_clear_color.green * Neb2_fade_amount);
+		gr_screen.current_clear_color.blue = static_cast<ubyte>(gr_screen.current_clear_color.blue * Neb2_fade_amount);
 
 		gr_clear();
 
@@ -813,10 +905,7 @@ void neb2_calc_poof_fades() {
 				}
 
 				// reset the values to default
-				pinfo->fade_duration = -1;
-				pinfo->fade_start = TIMESTAMP::invalid();
-				pinfo->fade_in = true;
-				pinfo->fade_multiplier = -1.0f;
+				neb2_reset_poof_fade(*pinfo);
 			}
 		}
 	}
@@ -1039,6 +1128,7 @@ void neb2_render_poofs()
 		if (pinfo->fade_duration > -1) {
 			alpha = alpha * pinfo->fade_multiplier;
 		}
+		alpha *= Neb2_fade_amount;
 
 		// optimization 2 - don't draw 0.0f or less poly's
 		// this amounts to big savings
@@ -1060,6 +1150,25 @@ void neb2_render_poofs()
 #endif
 }
 
+// Fog thickens exponentially, so the fade scales the exponent: scaling the visibility itself would hide almost all of
+// the change in the last moments of the fade. The square evens out the rest.
+static float neb2_get_fog_exponent_scale()
+{
+	return Neb2_fade_amount * Neb2_fade_amount;
+}
+
+float neb2_get_fog_skybox_clip_distance()
+{
+	if (!Neb2_fading || Neb2_fade_amount <= 0.0f || Neb2_fade_amount >= 1.0f || Neb2_fog_1000m_visibility <= 0.0f ||
+		Neb2_fog_1000m_visibility >= 1.0f)
+		return Neb2_fog_skybox_clip_distance;
+
+	// the distance at which the faded fog leaves the skybox as visible as the nebula is faded
+	float faded_distance = Neb2_fog_near_distance +
+		1000.0f * logf(1.0f - Neb2_fade_amount) / (neb2_get_fog_exponent_scale() * logf(Neb2_fog_1000m_visibility));
+	return std::min(faded_distance, Neb2_fog_skybox_clip_distance);
+}
+
 // This version of the function allows for global adjustment to fog values
 void neb2_get_adjusted_fog_values(float *fnear, float *fdensity)
 {
@@ -1068,7 +1177,7 @@ void neb2_get_adjusted_fog_values(float *fnear, float *fdensity)
 	*fnear = Neb2_fog_near_distance;
 
 	if (fdensity != nullptr)
-		*fdensity = powf(Neb2_fog_1000m_visibility, 1.f / 1000.f);
+		*fdensity = powf(Neb2_fog_1000m_visibility, neb2_get_fog_exponent_scale() / 1000.f);
 }
 
 // given a position, returns 0 - 1 the fog visibility of that position, 0 = completely obscured
@@ -1078,7 +1187,9 @@ float neb2_get_fog_visibility(const vec3d *pos, float distance_mult)
 	float pct;
 
 	// get the fog pct
-	pct = powf(Neb2_fog_1000m_visibility, (vm_vec_dist(&Eye_position, pos) - Neb2_fog_near_distance) / (1000.0f * distance_mult));
+	pct = powf(Neb2_fog_1000m_visibility,
+		neb2_get_fog_exponent_scale() * (vm_vec_dist(&Eye_position, pos) - Neb2_fog_near_distance) /
+			(1000.0f * distance_mult));
 	
     CLAMP(pct, 0.0f, 1.0f);
 
