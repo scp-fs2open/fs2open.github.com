@@ -41,7 +41,6 @@
 
 
 
-#define REVOLUTION_RATE	5.2f
 
 #define NUM_BUTTONS	16
 #define NUM_TABS		3
@@ -511,7 +510,7 @@ void techroom_ships_render(float frametime)
 		return;
 
 	// now render the trackball ship, which is unique to the ships tab
-	float rev_rate = REVOLUTION_RATE;
+	float rev_rate = DEFAULT_TECH_ROOM_REVOLUTION_TIME;
 	angles rot_angles, view_angles;
 	model_render_params render_info;
 
@@ -526,12 +525,9 @@ void techroom_ships_render(float frametime)
 			render_info.set_team_color(sip->default_team_name, "none", 0, 0);
 		}
 
-		// get correct revolution rate
-		if (sip->is_big_ship()) {
-			rev_rate *= 1.7f;
-		}
-		if (sip->is_huge_ship()) {
-			rev_rate *= 3.0f;
+		// get correct revolution rate for this object type
+		if (SCP_vector_inbounds(Ship_types, sip->class_type)) {
+			rev_rate = Ship_types[sip->class_type].tech_room_revolution_time;
 		}
 
 		closeup_pos = sip->closeup_pos;
