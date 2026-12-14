@@ -155,18 +155,22 @@ static ParsedDock ingame_parsed_dock(object* first, p_object* first_parsed, obje
 	if (first_parsed == nullptr || second_parsed == nullptr) {
 		return ParsedDock::NONE;
 	}
+
 	char* first_name = dock_find_dockpoint_used_by_object(first_parsed, second_parsed);
 	char* second_name = dock_find_dockpoint_used_by_object(second_parsed, first_parsed);
 	if (first_name == nullptr || second_name == nullptr) {
 		return ParsedDock::NONE;
 	}
+
 	int first_dockpoint =
 		model_find_dock_name_index(Ship_info[Ships[first->instance].ship_info_index].model_num, first_name);
 	int second_dockpoint =
 		model_find_dock_name_index(Ship_info[Ships[second->instance].ship_info_index].model_num, second_name);
+
 	if (first_dockpoint < 0 || second_dockpoint < 0) {
 		return ParsedDock::NONE;
 	}
+
 	bool same = dock_find_dockpoint_used_by_object(first, second) == first_dockpoint &&
 				dock_find_dockpoint_used_by_object(second, first) == second_dockpoint;
 	return same ? ParsedDock::SAME : ParsedDock::DIFFERENT;
@@ -191,44 +195,53 @@ static void ingame_send_dock_changes(net_player* player)
 		if (!ingame_join_lists_ship(objp) || p_objp == nullptr) {
 			continue;
 		}
+
 		for (p_dock_instance* ptr = p_objp->dock_list; ptr != nullptr; ptr = ptr->next) {
 			object* other_objp = ingame_listed_ship(ptr->docked_objp->name);
 			if (other_objp == nullptr || OBJ_INDEX(other_objp) <= OBJ_INDEX(objp)) {
 				continue;
 			}
+
 			// a pair that is apart now is undocked whatever its dockpoints; one still docked only if they moved,
 			// which can't be told for a ship whose class changed
 			bool changed = ingame_class_changed(objp, p_objp) || ingame_class_changed(other_objp, ptr->docked_objp);
 			ParsedDock parsed =
 				changed ? ParsedDock::NONE : ingame_parsed_dock(objp, p_objp, other_objp, ptr->docked_objp);
+
 			// a mission-file dock at a dockpoint the model lacks was never made, on the server or the joiner
 			if (!changed && parsed == ParsedDock::NONE) {
 				continue;
 			}
+
 			bool moved = parsed == ParsedDock::DIFFERENT;
 			if (!dock_check_find_direct_docked_object(objp, other_objp) || moved) {
 				ingame_send_dock_update(player, objp, other_objp, AI_UPDATE_UNDOCK);
 			}
 		}
 	}
+
 	for (auto so : list_range(&Ship_obj_list)) {
 		object* objp = &Objects[so->objnum];
 		if (!ingame_join_lists_ship(objp)) {
 			continue;
 		}
+
 		p_object* p_objp = ingame_parse_object(objp);
 		if (ingame_class_changed(objp, p_objp)) {
 			continue;
 		}
+
 		for (dock_instance* ptr = objp->dock_list; ptr != nullptr; ptr = ptr->next) {
 			object* other_objp = ptr->docked_objp;
 			if (OBJ_INDEX(other_objp) <= OBJ_INDEX(objp) || !ingame_join_lists_ship(other_objp)) {
 				continue;
 			}
+
 			p_object* other_p_objp = ingame_parse_object(other_objp);
 			if (ingame_class_changed(other_objp, other_p_objp)) {
 				continue;
 			}
+
 			if (ingame_parsed_dock(objp, p_objp, other_objp, other_p_objp) != ParsedDock::SAME) {
 				ingame_send_dock_update(player, objp, other_objp, AI_UPDATE_DOCK);
 			}
@@ -242,6 +255,7 @@ static void ingame_send_support_call(net_player* player)
 	if (Arriving_support_ship == nullptr) {
 		return;
 	}
+
 	for (int i = 0; i < Num_arriving_repair_targets; i++) {
 		object* objp = ingame_listed_ship(Arriving_repair_targets[i]);
 		if (objp != nullptr) {
@@ -1051,6 +1065,7 @@ void multi_ingame_join_calc_avail(bool API_Access)
 {
 	// the list is rebuilt every frame and ships can leave it, so keep the highlight on the same ship, not the same row
 	ushort selected_sig = 0;
+
 	if (Multi_ingame_ship_selected >= 0 && Multi_ingame_ship_selected < Multi_ingame_num_avail) {
 		selected_sig = Multi_ingame_ship_sigs[Multi_ingame_ship_selected];
 	}
@@ -1077,6 +1092,7 @@ void multi_ingame_join_calc_avail(bool API_Access)
 
 			// set the ship signature
 			Multi_ingame_ship_sigs[Multi_ingame_num_avail] = Objects[moveup->objnum].net_signature;
+
 			if (selected_sig != 0 && Multi_ingame_ship_sigs[Multi_ingame_num_avail] == selected_sig) {
 				Multi_ingame_ship_selected = Multi_ingame_num_avail;
 			}
@@ -1194,18 +1210,21 @@ static void ingame_delete_unlisted_ships()
 	if (Ingame_unlisted_deleted) {
 		return;
 	}
+
 	Ingame_unlisted_deleted = true;
 
 	for (int idx = 0; idx < MAX_SHIPS; idx++) {
 		if (Ships[idx].objnum < 0 || Ingame_ship_listed[idx]) {
 			continue;
 		}
+
 		nprintf(("Network", "Deleting %s, which the server did not list\n", Ships[idx].ship_name));
 		int entry_index = ship_registry_get_index(Ships[idx].ship_name);
 		p_object* p_objp = entry_index >= 0 ? Ship_registry[entry_index].p_objp_or_null() : nullptr;
 		if (p_objp != nullptr && p_objp->created_object == &Objects[Ships[idx].objnum]) {
 			p_objp->created_object = nullptr;
 		}
+
 		ingame_forget_ship(&Ships[idx]);
 		dock_undock_all(&Objects[Ships[idx].objnum]);
 		obj_delete(Ships[idx].objnum);
@@ -1221,9 +1240,11 @@ static void ingame_set_wing_gauge_slots(wing* wingp)
 		if (shipp->wing_status_wing_index >= 0) {
 			continue;
 		}
+
 		auto entry = ship_registry_get(shipp->ship_name);
 		p_object* p_objp = entry != nullptr ? entry->p_objp_or_null() : nullptr;
 		hud_wingman_status_set_index(wingp, shipp, p_objp);
+
 		if (p_objp != nullptr) {
 			p_objp->wing_status_wing_index = shipp->wing_status_wing_index;
 			p_objp->wing_status_wing_pos = shipp->wing_status_wing_pos;
@@ -1364,6 +1385,7 @@ static bool process_ingame_ship(ubyte* data, int& offset)
 
 	GET_INT( team );		
 	GET_SHORT( wing_data );
+
 	if (wing_data < -1 || wing_data >= Num_wings) {
 		mprintf(("ABORTING in-game join since the server put ship %s in bad wing %d!\n", ship_name, wing_data));
 		return false;
@@ -1372,10 +1394,12 @@ static bool process_ingame_ship(ubyte* data, int& offset)
 	if(wing_data >= 0){
 		int current_wave;
 		GET_INT(current_wave);
+
 		if (current_wave < 0 || current_wave > Wings[wing_data].num_waves) {
 			mprintf(("ABORTING in-game join on bad wave %d for wing %s!\n", current_wave, Wings[wing_data].name));
 			return false;
 		}
+
 		Wings[wing_data].current_wave = current_wave;
 	}
 
@@ -1420,6 +1444,7 @@ static bool process_ingame_ship(ubyte* data, int& offset)
 	bool sig_listed = existing != nullptr && existing->type == OBJ_SHIP && Ingame_ship_listed[existing->instance];
 	bool name_listed =
 		entry->status == ShipStatus::PRESENT && entry->shipnum >= 0 && Ingame_ship_listed[entry->shipnum];
+
 	if (sig_listed || name_listed) {
 		mprintf(("ABORTING in-game join on a repeated ship record for %s!\n", ship_name));
 		return false;
@@ -1445,6 +1470,7 @@ static bool process_ingame_ship(ubyte* data, int& offset)
 		mprintf(("ABORTING in-game join since ship %s was not created with its docked group!\n", ship_name));
 		return false;
 	}
+
 	objnum = OBJ_INDEX(p_objp->created_object);
 	ship_num = Objects[objnum].instance;
 	if (Ingame_ship_listed[ship_num]) {
@@ -1494,6 +1520,7 @@ static bool process_ingame_wing(ubyte* data, int& offset, int bytes_available)
 	GET_SHORT(wingnum);
 	bool members_ok = wingnum >= 0 && wingnum < Num_wings &&
 		get_wing_membership(data, offset, bytes_available, members);
+
 	if (!members_ok) {
 		mprintf(("ABORTING in-game join on a bad member list for wing %d!\n", wingnum));
 		return false;
@@ -1585,6 +1612,7 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 			for (int& shipnum : Wings[i].ship_index) {
 				shipnum = -1;
 			}
+
 			Wings[i].current_count = 0;
 		}
 
@@ -1592,6 +1620,7 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 		for (auto& p_obj : Parse_objects) {
 			p_obj.created_object = nullptr;
 		}
+
 		for (bool& listed : Ingame_ship_listed) {
 			listed = false;
 		}
@@ -1734,6 +1763,7 @@ static void send_ingame_ship(ubyte* data, int& packet_size, object* objp)
 	temp_size = static_cast<ubyte>(check);
 
 	ADD_DATA(temp_size);
+
 	for (auto& item : obj_flags_out){
 		ADD_DATA(item);
 	} 
@@ -1741,6 +1771,7 @@ static void send_ingame_ship(ubyte* data, int& packet_size, object* objp)
 	ADD_INT( shipp->team );
 	wing_data = (short)shipp->wingnum;
 	ADD_SHORT(wing_data);
+
 	if(wing_data >= 0){
 		ADD_INT(Wings[wing_data].current_wave);
 	}
@@ -1759,6 +1790,7 @@ static void send_ingame_wing(ubyte* data, int& packet_size, wing* wingp)
 	// the list leaves out dying members, and the server only counts them as destroyed once their death roll ends
 	int destroyed = wingp->total_destroyed;
 	int listed = wingp->current_count;
+
 	for (int j = 0; j < wingp->current_count; j++) {
 		if (ship_is_leaving(&Ships[wingp->ship_index[j]])) {
 			destroyed++;
@@ -1773,6 +1805,7 @@ static void send_ingame_wing(ubyte* data, int& packet_size, wing* wingp)
 		if (wingp->flags.any_of(Ship::Wing_Flags::Departing, Ship::Wing_Flags::Departure_ordered)) {
 			wave = wingp->num_waves;
 		}
+
 		is_gone = (wave >= wingp->num_waves) &&
 				  (destroyed + wingp->total_departed + wingp->total_vanished == wingp->total_arrived_count);
 	}
@@ -2302,6 +2335,7 @@ void process_ingame_ship_request_packet(ubyte *data, header *hinfo)
 		// try and find the object
 		objp = NULL;
 		objp = multi_get_network_object(sig_request);
+
 		// a ship that is dead, dying or departing is off the picker list, and the joiner may already have deleted it
 		if (objp == nullptr || !(objp->flags[Object::Object_Flags::Could_be_player]) ||
 			objp->flags[Object::Object_Flags::Should_be_dead] || Ships[objp->instance].is_dying_or_departing()) {
