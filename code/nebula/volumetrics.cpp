@@ -420,9 +420,6 @@ void volumetric_nebula::renderVolumeBitmap() {
 	size = pm->maxs - pm->mins;
 	size *= scaleFactor;
 
-	bb_min = pos - (size * 0.5f);
-	bb_max = pos + (size * 0.5f);
-
 	mc_info mc;
 
 	mc.model_num = modelnum;
@@ -639,6 +636,8 @@ float volumetric_nebula::getAlphaToPos(const vec3d& pnt, float distance_mult) co
 	float maxTmin = 0;
 	float minTmax = vm_vec_normalized_dir(&ray_direction, &pnt, &Eye_position);
 
+	const vec3d bb_min = pos - (size * 0.5f);
+	const vec3d bb_max = pos + (size * 0.5f);
 	vec3d t1 = (bb_min - Eye_position) / ray_direction;
 	vec3d t2 = (bb_max - Eye_position) / ray_direction;
 
