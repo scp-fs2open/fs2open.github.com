@@ -2815,11 +2815,17 @@ void process_ship_create_packet( ubyte *data, header *hinfo )
 
 bool ship_is_leaving(const ship* shipp)
 {
+	if (shipp == nullptr) {
+		return false;
+	}
+
 	return Objects[shipp->objnum].flags[Object::Object_Flags::Should_be_dead] || shipp->flags[Ship::Ship_Flags::Dying];
 }
 
 void add_wing_membership(ubyte* data, int& packet_size, const wing* wingp)
 {
+	Assertion(wingp != nullptr, "a wing's members can't be sent without the wing");
+
 	ushort sigs[MAX_SHIPS_PER_WING];
 	ubyte count = 0;
 	ushort leader = 0;
@@ -2871,6 +2877,10 @@ bool get_wing_membership(ubyte* data, int& offset, int bytes_available, wing_mem
 
 void set_wing_membership(wing* wingp, const wing_membership& members)
 {
+	if (wingp == nullptr) {
+		return;
+	}
+
 	int wingnum = WING_INDEX(wingp);
 	int count = 0;
 	int leader = 0;
