@@ -1325,6 +1325,7 @@ bool server_verify_sexp_lists(short player_id, uint builtin_fingerprint, uint dy
 {
 	int player = find_player_index(player_id);
 	Assert(player >= 0);
+
 	if (player < 0) {
 		return false;
 	}
@@ -1334,6 +1335,7 @@ bool server_verify_sexp_lists(short player_id, uint builtin_fingerprint, uint dy
 	const bool builtin_differs = (builtin_fingerprint != sexp::builtin_operator_fingerprint());
 	const bool dynamic_differs = (client_dynamic_must_match || sexp::dynamic_sexps_must_match()) &&
 		(dynamic_fingerprint != sexp::dynamic_operator_fingerprint());
+
 	if (builtin_differs || dynamic_differs) {
 		multi_kick_player(player, 0, KICK_REASON_SEXP_MISMATCH);
 		return false;

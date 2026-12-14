@@ -261,13 +261,16 @@ static uint add_int_to_fingerprint(uint fingerprint, int value)
 uint builtin_operator_fingerprint()
 {
 	uint fingerprint = 0;
+
 	for (auto& op : Operators) {
 		if (get_dynamic_sexp(op.value) != nullptr) {
 			continue;
 		}
+
 		fingerprint = cf_add_chksum_long(fingerprint, reinterpret_cast<ubyte*>(op.text.data()), op.text.size());
 		fingerprint = add_int_to_fingerprint(fingerprint, op.value);
 	}
+
 	return fingerprint;
 }
 
@@ -285,11 +288,13 @@ uint dynamic_operator_fingerprint()
 	constexpr int MAX_FINGERPRINT_ARGUMENTS = 64;
 
 	uint fingerprint = 0;
+
 	for (auto& op : Operators) {
 		auto dynamic_sexp = get_dynamic_sexp(op.value);
 		if (dynamic_sexp == nullptr) {
 			continue;
 		}
+
 		fingerprint = cf_add_chksum_long(fingerprint, reinterpret_cast<ubyte*>(op.text.data()), op.text.size());
 		fingerprint = add_int_to_fingerprint(fingerprint, op.value);
 		fingerprint = add_int_to_fingerprint(fingerprint, dynamic_sexp->getMinimumArguments());
@@ -301,9 +306,11 @@ uint dynamic_operator_fingerprint()
 		for (int argnum = 0; argnum < typed_arguments; ++argnum) {
 			fingerprint = add_int_to_fingerprint(fingerprint, dynamic_sexp->getArgumentType(argnum));
 		}
+
 		auto layout = dynamic_sexp->getArgumentLayout();
 		fingerprint = cf_add_chksum_long(fingerprint, reinterpret_cast<ubyte*>(layout.data()), layout.size());
 	}
+
 	return fingerprint;
 }
 
