@@ -5318,10 +5318,20 @@ void send_ai_info_update_packet( object *objp, char what, object * other_objp )
 		Assert( (aip->active_goal != AI_ACTIVE_GOAL_NONE) && (aip->active_goal != AI_ACTIVE_GOAL_DYNAMIC) );
 		aigp = &aip->goals[aip->active_goal];
 
+		const char *target_name = aigp->target_name ? aigp->target_name : "";
+
 		ADD_INT( static_cast<int>(aigp->ai_mode) );
 		ADD_INT( aigp->ai_submode );
+		ubyte waypoints_reversed = aigp->flags[AI::Goal_Flags::Waypoints_in_reverse];
+		ADD_DATA( waypoints_reversed );
+		ADD_INT( aigp->priority );
+		ADD_STRING( target_name );
+		ADD_INT( aigp->wp_list_index );
+		ADD_INT( aigp->int_data );
+		ADD_FLOAT( aigp->float_data );
 
 		shipnum = -1;
+		other_signature = 0;
 		if ( aigp->target_name != NULL )
 			shipnum = ship_name_lookup( aigp->target_name );
 
@@ -5330,8 +5340,12 @@ void send_ai_info_update_packet( object *objp, char what, object * other_objp )
 		if ( shipnum != -1 ) {
 			Assert( Ships[shipnum].objnum != -1 );
 			other_signature = Objects[Ships[shipnum].objnum].net_signature;
-		} else
-			other_signature = 0;
+		} else if (aigp->target_signature > 0) {
+			int target_objnum = obj_get_by_signature(aigp->target_signature);
+			if (target_objnum >= 0) {
+				other_signature = Objects[target_objnum].net_signature;
+			}
+		}
 		
 		ADD_USHORT( other_signature );
 
@@ -5363,6 +5377,10 @@ void process_ai_info_update_packet( ubyte *data, header *hinfo)
 	int offset = HEADER_LENGTH;
 	ai_goal_mode mode;
 	int int_mode, submode;
+	ubyte waypoints_reversed;
+	char target_name[NAME_LENGTH];
+	int priority, wp_list_index, int_data;
+	float float_data;
 	ushort net_signature, other_net_signature;
 	object *objp, *other_objp;
 	ai_info *aip;
@@ -5410,6 +5428,12 @@ void process_ai_info_update_packet( ubyte *data, header *hinfo)
 		GET_INT( int_mode );
 		mode = int_to_ai_goal_mode(int_mode);
 		GET_INT( submode );
+		GET_DATA( waypoints_reversed );
+		GET_INT( priority );
+		GET_STRING( target_name );
+		GET_INT( wp_list_index );
+		GET_INT( int_data );
+		GET_FLOAT( float_data );
 		GET_USHORT( other_net_signature );
 
 		if ( mode == AI_GOAL_DOCK || mode == AI_GOAL_REARM_REPAIR ) {
@@ -5425,8 +5449,22 @@ void process_ai_info_update_packet( ubyte *data, header *hinfo)
 		aip = &Ai_info[Ships[objp->instance].ai_index];
 		aip->active_goal = 0;
 		aigp = &aip->goals[aip->active_goal];
-		aigp->ai_mode = mode;
-		aigp->ai_submode = submode;
+		ai_goal_reset(aigp, true, mode, submode);
+		if (waypoints_reversed) {
+			aigp->flags.set(AI::Goal_Flags::Waypoints_in_reverse);
+		}
+		aigp->priority = priority;
+		if (target_name[0] != '\0') {
+			aigp->target_name = ai_get_goal_target_name(target_name, &aigp->target_name_index);
+		}
+		aigp->wp_list_index = wp_list_index;
+		other_objp = multi_get_network_object(other_net_signature);
+		if (other_objp != nullptr) {
+			aigp->target_instance = other_objp->instance;
+			aigp->target_signature = other_objp->signature;
+		}
+		aigp->int_data = int_data;
+		aigp->float_data = float_data;
 
 		// for docking, add the docker and dockee index to the active goal
 		if ( mode == AI_GOAL_DOCK || mode == AI_GOAL_REARM_REPAIR ) {
@@ -5437,13 +5475,7 @@ void process_ai_info_update_packet( ubyte *data, header *hinfo)
 		}
 
 		// get a shipname if we can.
-		other_objp = multi_get_network_object( other_net_signature );
 		if ( other_objp && (other_objp->type == OBJ_SHIP) ) {
-			// get a pointer to the shipname in question.  Use the ship_name value in the
-			// ship.  We are only using this for HUD display, so I think that using this
-			// method will be fine.
-			aigp->target_name = ai_get_goal_target_name(Ships[other_objp->instance].ship_name, &aigp->target_name_index);
-
 			// special case for destroy subsystem -- get the ai_info pointer to our target ship
 			// so that we can properly set up what subsystem this ship is attacking.
 			if ( (mode == AI_GOAL_DESTROY_SUBSYSTEM ) && (submode >= 0) )
