@@ -13486,9 +13486,11 @@ void multi_sexp_change_ai_class()
 	char subsystem[TOKEN_LENGTH];
 
 	Current_sexp_network_packet.get_ship(shipp); 
+
 	if (shipp == nullptr) {
 		return;
 	}
+
 	Current_sexp_network_packet.get_int(new_ai_class);
 
 	// subsystem?
@@ -17948,6 +17950,7 @@ void multi_sexp_deal_with_ship_flag()
 					hud_add_ship_to_escort(shipp->objnum, 1);
 				}			
 			}
+
 			// with no ship yet, assume friendly; hud_escort_cull_list drops it if it turns out hostile
 			if ((ship_flag == (int)Ship::Ship_Flags::Friendly_stealth_invis) && !set_it &&
 				(shipp->flags[Ship::Ship_Flags::Stealth]) &&
@@ -19649,6 +19652,7 @@ void multi_sexp_deal_with_subsys_flag(Ship::Subsystem_Flags ss_flag)
 
 	Current_sexp_network_packet.get_ship(shipp);
 	Current_sexp_network_packet.get_bool(setit);
+
 	if (shipp == nullptr) {
 		return;
 	}
@@ -21498,9 +21502,11 @@ void multi_sexp_set_ammo(bool for_turret, bool primary)
 	int rearm_limit = -1;
 
 	Current_sexp_network_packet.get_ship(shipp);
+
 	if (shipp == nullptr) {
 		return;
 	}
+
 	if (for_turret)
 		Current_sexp_network_packet.get_string(turret_name);
 	Current_sexp_network_packet.get_int(requested_bank);
@@ -21624,9 +21630,11 @@ void multi_sexp_set_weapon()
 	bool primary;
 
 	Current_sexp_network_packet.get_ship(shipp);
+
 	if (shipp == nullptr) {
 		return;
 	}
+
 	Current_sexp_network_packet.get_bool(primary);
 	Current_sexp_network_packet.get_int(requested_bank);
 	Current_sexp_network_packet.get_int(windex);
@@ -23890,9 +23898,11 @@ void multi_sexp_add_remove_escort()
 	int flag;
 
 	Current_sexp_network_packet.get_ship(shipp);
+
 	if (shipp == nullptr) {
 		return;
 	}
+
 	if (!(Current_sexp_network_packet.get_int(flag))) {
 		return;
 	}

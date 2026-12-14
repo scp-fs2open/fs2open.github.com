@@ -913,6 +913,7 @@ void multi_ingame_join_calc_avail(bool API_Access)
 {
 	// the list is rebuilt every frame and ships can leave it, so keep the highlight on the same ship, not the same row
 	ushort selected_sig = 0;
+
 	if (Multi_ingame_ship_selected >= 0 && Multi_ingame_ship_selected < Multi_ingame_num_avail) {
 		selected_sig = Multi_ingame_ship_sigs[Multi_ingame_ship_selected];
 	}
@@ -939,6 +940,7 @@ void multi_ingame_join_calc_avail(bool API_Access)
 
 			// set the ship signature
 			Multi_ingame_ship_sigs[Multi_ingame_num_avail] = Objects[moveup->objnum].net_signature;
+
 			if (selected_sig != 0 && Multi_ingame_ship_sigs[Multi_ingame_num_avail] == selected_sig) {
 				Multi_ingame_ship_selected = Multi_ingame_num_avail;
 			}
@@ -1956,6 +1958,7 @@ void process_ingame_ship_request_packet(ubyte *data, header *hinfo)
 		// try and find the object
 		objp = NULL;
 		objp = multi_get_network_object(sig_request);
+
 		// a ship that is dead, dying or departing is off the picker list, and the joiner may already have deleted it
 		if (objp == nullptr || !(objp->flags[Object::Object_Flags::Could_be_player]) ||
 			objp->flags[Object::Object_Flags::Should_be_dead] || Ships[objp->instance].is_dying_or_departing()) {
