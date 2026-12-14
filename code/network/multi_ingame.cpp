@@ -227,9 +227,6 @@ static void ingame_send_dock_changes(net_player* player)
 		}
 
 		p_object* p_objp = ingame_parse_object(objp);
-		if (ingame_class_changed(objp, p_objp)) {
-			continue;
-		}
 
 		for (dock_instance* ptr = objp->dock_list; ptr != nullptr; ptr = ptr->next) {
 			object* other_objp = ptr->docked_objp;
@@ -238,7 +235,11 @@ static void ingame_send_dock_changes(net_player* player)
 			}
 
 			p_object* other_p_objp = ingame_parse_object(other_objp);
-			if (ingame_class_changed(other_objp, other_p_objp)) {
+			bool changed = ingame_class_changed(objp, p_objp) || ingame_class_changed(other_objp, other_p_objp);
+
+			// the joiner has already docked a pair from the mission file, at dockpoints that can't be compared here
+			if (changed && p_objp != nullptr && other_p_objp != nullptr &&
+				dock_check_find_direct_docked_object(p_objp, other_p_objp)) {
 				continue;
 			}
 
