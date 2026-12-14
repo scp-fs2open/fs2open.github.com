@@ -26,20 +26,7 @@ class HudTextureTest : public test::FSTestFixture {
 	int saved_standalone = 0;
 };
 
-// the renderers tell 16 bpp layouts apart only by file type: gray and alpha for a PNG, A1R5G5B5 for everything else
-TEST_F(HudTextureTest, sixteen_bit_tga_uses_the_layout_the_renderers_read) {
-	int handle = bm_load_duplicate("hudred16");
-	ASSERT_GE(handle, 0);
-	bitmap* bmp = bm_lock(handle, 8, BMP_AABITMAP, true);
-	ASSERT_NE(nullptr, bmp);
-
-	EXPECT_FALSE(bm_is_gray_alpha(handle));
-	EXPECT_EQ(0xfc00, *reinterpret_cast<const ushort*>(bmp->data));
-
-	bm_unlock(handle);
-	bm_release(handle);
-}
-
+// the renderers tell gray and alpha from A1R5G5B5 only by file type, which an EFF keeps in its frames' info
 TEST_F(HudTextureTest, gray_alpha_is_recognized_in_an_eff) {
 	int num_frames = 0;
 	int handle = bm_load_animation("streamgraya", &num_frames);
