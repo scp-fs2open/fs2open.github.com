@@ -338,6 +338,7 @@ enum : int {
 	OP_EVENT_TRUE_MSECS_DELAY,
 	OP_EVENT_FALSE_MSECS_DELAY,
 	OP_RESET_EVENT,
+	OP_FAIL_EVENT,
 	OP_RESET_GOAL,
 
 	// OP_CATEGORY_OBJECTIVE
@@ -1546,7 +1547,7 @@ struct wing;
 // Goober5000 - stuff with caching
 // (included in the header file because Lua uses the first four)
 extern const ship_registry_entry *eval_ship(int node);
-extern const prop* eval_prop(int node);
+extern prop* eval_prop(int node);
 extern wing *eval_wing(int node);
 extern int sexp_get_variable_index(int node);
 extern int sexp_atoi(int node);

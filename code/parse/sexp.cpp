@@ -213,6 +213,7 @@ SCP_vector<sexp_oper> Operators = {
 	{ "is-previous-event-false",		OP_PREVIOUS_EVENT_FALSE,				2,	3,			SEXP_BOOLEAN_OPERATOR,	},
 	{ "is-previous-event-incomplete",	OP_PREVIOUS_EVENT_INCOMPLETE,			2,	3,			SEXP_BOOLEAN_OPERATOR,	},
 	{ "reset-event",					OP_RESET_EVENT,							1,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// Goober5000
+	{ "fail-event",						OP_FAIL_EVENT,							1,	INT_MAX,	SEXP_ACTION_OPERATOR,	},
 	{ "reset-goal",						OP_RESET_GOAL,							1,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// Goober5000
 
 	//Objectives Category
@@ -3432,15 +3433,16 @@ int check_sexp_syntax(int node, int desired_return_type, int recursive, int *bad
 
 				if (Fred_running) {
 					if (mode == sexp_mode::CAMPAIGN) {
-						for (i=0; i<Campaign.num_missions; i++)
+						for (i = 0; i < sz2i(Campaign.missions.size()); i++) {
 							if (!stricmp(CTEXT(node), Campaign.missions[i].name)) {
 								if ((i != Sexp_useful_number) && (Campaign.missions[i].level >= Campaign.missions[Sexp_useful_number].level))
 									return SEXP_CHECK_INVALID_LEVEL;
 
 								break;
 							}
+						}
 
-						if (i == Campaign.num_missions)
+						if (i == sz2i(Campaign.missions.size()))
 							return SEXP_CHECK_INVALID_MISSION_NAME;
 
 					} else {
@@ -3485,7 +3487,7 @@ int check_sexp_syntax(int node, int desired_return_type, int recursive, int *bad
 					}
 
 					// look for mission
-					count = count_items_with_string(Campaign.missions, i2sz(Campaign.num_missions), &cmission::name, CTEXT(z));
+					count = count_items_with_string(Campaign.missions, &cmission::name, CTEXT(z));
 
 					// only check for a missing mission -- it's ok if the same mission appears multiple times in the campaign
 					if (count == 0) {
@@ -6021,7 +6023,7 @@ const ship_registry_entry *eval_ship(int node)
  * Gets a prop from a sexp node.  Returns the prop entry, or nullptr if the prop is unknown.
  * May be overkill for props. Research required.
  */
-const prop *eval_prop(int node)
+prop* eval_prop(int node)
 {
 	if (node < 0)
 		return nullptr;
@@ -15853,7 +15855,7 @@ void sexp_next_mission(int n)
 		Error( LOCATION, "Mission name is NULL in campaign file for next-mission command!");
 	}
 
-	for (int i = 0; i < Campaign.num_missions; ++i) {
+	for (int i = 0; i < sz2i(Campaign.missions.size()); ++i) {
 		if ( !stricmp(Campaign.missions[i].name, mission_name) ) {
 			Campaign.next_mission = i;
 			return;
@@ -19381,30 +19383,42 @@ void sexp_reset_event(int node)
 	{
 		auto name = CTEXT(n);
 		int event_num = mission_event_lookup(name);
-		if (event_num >= 0)
-		{
-			auto eventp = &Mission_events[event_num];
-
-			eventp->result = 0;
-			eventp->timestamp = TIMESTAMP::invalid();
-
-			// clear the flags that are changed over the course of the event's lifetime,
-			// leaving alone the flags that define how the event is configured
-			eventp->flags &= ~MEF_CURRENT;
-			eventp->flags &= ~MEF_DIRECTIVE_SPECIAL;
-			eventp->flags &= ~MEF_DIRECTIVE_TEMP_TRUE;
-			eventp->flags &= ~MEF_TIMESTAMP_HAS_INTERVAL;
-			eventp->flags &= ~MEF_EVENT_IS_DONE;
-
-			eventp->count = 0;
-			eventp->satisfied_time = TIMESTAMP::invalid();
-			eventp->born_on_date = TIMESTAMP::invalid();
-			eventp->previous_result = 0;
-
-			flush_sexp_tree(eventp->formula);
-		}
-		else
+		if (event_num < 0)
 			Warning(LOCATION, "Could not find event '%s'", name);
+		// the running event's result is stored after its actions, so a reset now would be overwritten
+		else if (event_num == Event_index)
+			Event_pending_action = EventAction::Reset;
+		else
+			mission_event_reset(event_num);
+	}
+}
+
+/**
+ * Fails events that are not already done, as if their formulas had become known false.
+ */
+void sexp_fail_event(int node)
+{
+	for (int n = node; n >= 0; n = CDR(n))
+	{
+		auto name = CTEXT(n);
+		int event_num = mission_event_lookup(name);
+		if (event_num < 0)
+		{
+			Warning(LOCATION, "Could not find event '%s'", name);
+			continue;
+		}
+
+		// the running event's result is stored after its actions, so a failure now would be overwritten
+		if (event_num == Event_index)
+		{
+			Event_pending_action = EventAction::Fail;
+			continue;
+		}
+
+		if (Mission_events[event_num].flags & MEF_EVENT_IS_DONE)
+			continue;
+
+		mission_event_fail(event_num);
 	}
 }
 
@@ -22218,10 +22232,16 @@ void sexp_activate_deactivate_glow_maps(int n, bool activate)
 	for ( ; n != -1; n = CDR(n))
 	{
 		auto ship_entry = eval_ship(n);
-		if (!ship_entry || !ship_entry->has_shipp())
+		if (ship_entry != nullptr) {
+			if (ship_entry->has_shipp())
+				ship_entry->shipp()->flags.set(Ship::Ship_Flags::Glowmaps_disabled, !activate);
 			continue;
+		}
 
-		ship_entry->shipp()->flags.set(Ship::Ship_Flags::Glowmaps_disabled, !activate);
+		auto prop_entry = eval_prop(n);
+		if (prop_entry != nullptr) {
+			prop_entry->flags.set(Prop::Prop_Flags::Glowmaps_disabled, !activate);
+		}
 	}
 }
 
@@ -28672,6 +28692,11 @@ int eval_sexp(int cur_node, int referenced_node)
 				sexp_val = SEXP_TRUE;
 				break;
 
+			case OP_FAIL_EVENT:
+				sexp_fail_event(node);
+				sexp_val = SEXP_TRUE;
+				break;
+
 			case OP_RESET_GOAL:
 				sexp_reset_goal(node);
 				sexp_val = SEXP_TRUE;
@@ -32312,6 +32337,7 @@ int query_operator_return_type(int op)
 		case OP_FORCE_REARM:
 		case OP_ABORT_REARM:
 		case OP_RESET_EVENT:
+		case OP_FAIL_EVENT:
 		case OP_RESET_GOAL:
 			return OPR_NULL;
 
@@ -33854,6 +33880,7 @@ int query_operator_argument_type(int op_index, int argnum)
 				return OPF_POSITIVE;
 
 		case OP_RESET_EVENT:
+		case OP_FAIL_EVENT:
 			return OPF_EVENT_NAME;
 
 		case OP_RESET_GOAL:
@@ -34634,9 +34661,11 @@ int query_operator_argument_type(int op_index, int argnum)
 
 		case OP_DEACTIVATE_GLOW_POINTS:	//-Bobboau
 		case OP_ACTIVATE_GLOW_POINTS:	//-Bobboau
-		case OP_DEACTIVATE_GLOW_MAPS:	//-Bobboau
-		case OP_ACTIVATE_GLOW_MAPS:		//-Bobboau
 			return OPF_SHIP;	//a list of ships that are to be activated/deactivated
+
+		case OP_DEACTIVATE_GLOW_MAPS:
+		case OP_ACTIVATE_GLOW_MAPS:
+			return OPF_SHIP_PROP;
 
 		case OP_DEACTIVATE_GLOW_POINT_BANK:
 		case OP_ACTIVATE_GLOW_POINT_BANK:
@@ -37021,6 +37050,7 @@ int get_category(int op_id)
 		case OP_EVENT_TRUE_MSECS_DELAY:
 		case OP_EVENT_FALSE_MSECS_DELAY:
 		case OP_RESET_EVENT:
+		case OP_FAIL_EVENT:
 		case OP_RESET_GOAL:
 			return OP_CATEGORY_GOAL_EVENT;
 
@@ -38903,6 +38933,17 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 
 	{ OP_RESET_EVENT, "Reset-Event (Action operator)\r\n"
 		"Clears all information associated with an event, resetting SEXP nodes and status flags so that it is as if the event had never been evaluated.  "
+		"An event that resets itself does so after its actions run, so no other event or directive sees it as true.  "
+		"Takes 1 or more arguments...\r\n"
+		"\tAll:\tName of the event"
+	},
+
+	{ OP_FAIL_EVENT, "Fail-Event (Action operator)\r\n"
+		"Fails one or more events, as if their formulas had become known false.  A failed event is never evaluated again, "
+		"is-event-false becomes true for it, events chained after it will not fire, and it gives no score.  A failed directive "
+		"shows as failed if the player has reached it; otherwise it never appears.  An event that is already done is left "
+		"alone.  An event that fails itself still runs its actions and records its result in the event log, then reports "
+		"failed.  If an event both fails and resets itself, the last call wins.\r\n"
 		"Takes 1 or more arguments...\r\n"
 		"\tAll:\tName of the event"
 	},
@@ -41961,14 +42002,14 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 
 	// Bobboau
 	{ OP_DEACTIVATE_GLOW_MAPS, "deactivate-glow-maps\r\n"
-		"\tDeactivates the glow maps for a ship.  Takes 1 or more arguments...\r\n"
-		"\tAll: Name of ship on which to deactivate glow maps (ship must be in-mission)\r\n"
+		"\tDeactivates the glow maps for a ship or prop.  Takes 1 or more arguments...\r\n"
+		"\tAll: Name of ship or prop on which to deactivate glow maps (ship or prop must be in-mission)\r\n"
 	},
 
 	// Bobboau
 	{ OP_ACTIVATE_GLOW_MAPS, "activate-glow-maps\r\n"
-		"\tActivates the glow maps for a ship.  Takes 1 or more arguments...\r\n"
-		"\tAll: Name of ship on which to activate glow maps (ship must be in-mission)\r\n"
+		"\tActivates the glow maps for a ship or prop.  Takes 1 or more arguments...\r\n"
+		"\tAll: Name of ship or prop on which to activate glow maps (ship or prop must be in-mission)\r\n"
 	},
 
 	// Bobboau
