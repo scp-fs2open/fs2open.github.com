@@ -9436,7 +9436,7 @@ static void prop_packet_dropped(const char* name, ushort signature, const char* 
 	mprintf(("Prop packet: %s (network signature %d) is missing here: %s\n", name, signature, reason));
 }
 
-// makes a prop's signature free to use here, moving any asteroid that has it; false if another object keeps it
+// makes a prop's signature free to use here, renumbering any asteroid that has it; false if another object keeps it
 static bool prop_packet_claim_signature(ushort signature, const char* name)
 {
 	prop_packet_step_signature_counter(signature);
