@@ -2021,6 +2021,14 @@ int ai_big_maybe_enter_strafe_mode(const object *pl_objp, int weapon_objnum)
 			if ( !(sip->is_big_or_huge()) || (sip->flags[Ship::Info_Flags::Transport]) ) {
 				return 0;
 			}
+	}
+
+	// with expanded courage logic, only ships that pass a courage check respond to a big ship's fire by strafing it
+	if (The_mission.ai_profile()->flags[AI::Profile_Flags::Use_expanded_courage_logic] && !ai_passes_courage_check(aip)) {
+		return 0;
+	}
+
+	if ( OBJ_INDEX(parent_objp) != aip->target_objnum ) {
 			set_target_objnum(aip, OBJ_INDEX(parent_objp));
 	}
 
@@ -2051,8 +2059,12 @@ void ai_big_strafe_maybe_attack_turret(const object *ship_objp, const object *we
 
 	// Make decision to attack turret based on AI class.  The better AI ships will realize that
 	// it is better to take out the turrets first on a big ship.
-	if ( (frand()*100) > (aip->ai_courage-15) )
+	if (The_mission.ai_profile()->flags[AI::Profile_Flags::Use_expanded_courage_logic]) {
+		if (!ai_passes_courage_check(aip, -15.0f))
+			return;
+	} else if ( (frand()*100) > (aip->ai_courage-15) ) {
 		return;
+	}
 
 	// If ship is already attacking a subsystem, don't switch
 	if ( aip->targeted_subsys != NULL ) {

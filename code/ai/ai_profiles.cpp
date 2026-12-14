@@ -768,6 +768,8 @@ void parse_ai_profiles_tbl(const char *filename)
 
 				set_flag(profile, "$fix autoaim:", AI::Profile_Flags::Fix_autoaim);
 
+				set_flag(profile, "$use expanded courage logic:", AI::Profile_Flags::Use_expanded_courage_logic);
+
 				// end of options ----------------------------------------
 
 				// if we've been through once already and are at the same place, force a move

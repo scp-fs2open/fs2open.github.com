@@ -282,6 +282,8 @@ const char *Skill_level_names(int level, int translate)
 
 #define	DELAY_TARGET_TIME	(12*1000)		//	time in milliseconds until a ship can target a new enemy after an order.
 
+#define DYNAMIC_CHASE_TIME				20.0f		// how long a ship chases an attacker before resuming its orders and how long it is not hit before it rechecks threats
+
 pnode		Path_points[MAX_PATH_POINTS];
 pnode		*Ppfp;			//	Free pointer in path points.
 
@@ -1571,6 +1573,7 @@ int set_target_objnum(ai_info *aip, int objnum)
 		}
 
 		aip->target_objnum = objnum;
+		aip->last_hit_by_target_time = -1;
 		aip->target_time = 0.0f;
 		aip->time_enemy_near = 0.0f;				//SUSHI: Reset the "time near" counter whenever the target is changed
 		aip->last_hit_target_time = Missiontime;	//Also, the "last hit target" time should be reset when the target changes
@@ -15329,6 +15332,72 @@ int ai_need_new_target(object *pl_objp, int target_objnum)
 }
 
 /**
+ * @return true if the ship is on a dynamic chase and its target is a fighter or bomber that has hit it recently.
+ */
+static bool ai_dynamic_chase_target_is_threat(const ai_info *aip)
+{
+	if (aip->active_goal != AI_ACTIVE_GOAL_DYNAMIC || aip->mode != AIM_CHASE)
+		return false;
+
+	if (aip->target_objnum < 0)
+		return false;
+
+	const object *target_objp = &Objects[aip->target_objnum];
+	if (target_objp->type != OBJ_SHIP || target_objp->signature != aip->target_signature || target_objp->flags[Object::Object_Flags::Should_be_dead])
+		return false;
+
+	if (!Ship_info[Ships[target_objp->instance].ship_info_index].is_fighter_bomber())
+		return false;
+
+	if (aip->last_hit_by_target_time < 0 || f2fl(Missiontime - aip->last_hit_by_target_time) > DYNAMIC_CHASE_TIME)
+		return false;
+
+	return true;
+}
+
+/**
+ * Roll against the ship's courage, where a courage of 100 always passes and 0 never does.
+ */
+static bool ai_roll_courage(ai_info *aip)
+{
+	aip->courage_roll = frand() * 100.0f;
+	aip->courage_roll_timestamp = timestamp(DELAY_TARGET_TIME);
+
+	return aip->courage_roll < aip->ai_courage;
+}
+
+/**
+ * Check the last courage roll if it still stands, otherwise make a new one.
+ * @param courage_modifier added to the ship's courage for this check, e.g. -15 for something that takes more courage than usual
+ * @return true if the roll passes.
+ */
+bool ai_passes_courage_check(ai_info *aip, float courage_modifier)
+{
+	if (timestamp_elapsed(aip->courage_roll_timestamp))
+		ai_roll_courage(aip);
+
+	return aip->courage_roll < aip->ai_courage + courage_modifier;
+}
+
+/**
+ * Called when a dynamic chase is about to time out.  With expanded courage logic, a ship that does not have high enough courage to turn
+ * its back on an attacker that is still a threat will keep chasing it, and roll again the next time this comes up.
+ * @return true if the chase was extended, false if the ship should resume its orders.
+ */
+static bool ai_maybe_extend_dynamic_chase(ai_info *aip)
+{
+	if (!The_mission.ai_profile()->flags[AI::Profile_Flags::Use_expanded_courage_logic])
+		return false;
+
+	if (!ai_dynamic_chase_target_is_threat(aip) || ai_roll_courage(aip))
+		return false;
+
+	// count from the last hit, as if that hit had reset the timer
+	aip->resume_goal_time = aip->last_hit_by_target_time + fl2f(DYNAMIC_CHASE_TIME);
+	return true;
+}
+
+/**
  * If *objp is recovering from a collision with a big ship, handle it.
  * @return true if recovering.
  */
@@ -15620,7 +15689,7 @@ void ai_frame(int objnum)
 	}
 
 	//	If there is a goal to resume and enough time has elapsed, resume the goal.
-	if ((aip->resume_goal_time > 0) && (aip->resume_goal_time < Missiontime)) {
+	if ((aip->resume_goal_time > 0) && (aip->resume_goal_time < Missiontime) && !ai_maybe_extend_dynamic_chase(aip)) {
 		aip->active_goal = AI_ACTIVE_GOAL_NONE;
 		aip->resume_goal_time = -1;
 		target_objnum = find_enemy(objnum, 2000.0f, The_mission.ai_profile()->max_attackers[Game_skill_level], ai_targets_for_pursuit(aip));
@@ -15918,6 +15987,9 @@ void init_ai_object(int objnum)
 	aip->hitter_objnum = -1;
 	aip->hitter_signature = -1;
 	aip->resume_goal_time = -1;
+	aip->last_hit_by_target_time = -1;
+	aip->courage_roll_timestamp = timestamp(1);
+	aip->courage_roll = 100.0f;
 	aip->prev_accel = 0.0f;
 	aip->prev_dot_to_goal = 0.0f;
 
@@ -16367,6 +16439,32 @@ void maybe_set_dynamic_chase(ai_info *aip, int hitter_objnum)
 {
 	Assert(Ship_info[Ships[aip->shipnum].ship_info_index].is_fighter_bomber());
 
+	// already attacking a subsystem of the ship that hit us, so carry on
+	if (The_mission.ai_profile()->flags[AI::Profile_Flags::Use_expanded_courage_logic] && aip->mode == AIM_CHASE &&
+		aip->target_objnum == hitter_objnum && aip->targeted_subsys != nullptr) {
+		return;
+	}
+
+	const bool expanded_courage = The_mission.ai_profile()->flags[AI::Profile_Flags::Use_expanded_courage_logic] && aip->target_objnum != hitter_objnum;
+	const bool hitter_is_fighter_bomber = Ship_info[Ships[Objects[hitter_objnum].instance].ship_info_index].is_fighter_bomber();
+	// a ship flying in formation can still be in chase mode from before its order, but it is not attacking anything
+	const bool attacking = ai_targets_for_pursuit(aip) &&
+						   !aip->ai_flags.any_of(AI::AI_Flags::Formation_object, AI::AI_Flags::Formation_wing);
+
+	if (expanded_courage) {
+		if (!hitter_is_fighter_bomber) {
+			// hit by e.g. a capital ship's turret: if we're fighting off a fighter or bomber that is still a threat, check courage before switching to big ship
+			if (ai_dynamic_chase_target_is_threat(aip) && !ai_passes_courage_check(aip)) {
+				return;
+			}
+		} else if (attacking && aip->target_objnum >= 0 && !timestamp_elapsed(aip->ok_to_target_timestamp)) {
+			// hit by a fighter or bomber soon after being ordered to attack something else: check courage before carrying on with orders
+			if (ai_passes_courage_check(aip)) {
+				return;
+			}
+		}
+	}
+
 	// limit the number of ships attacking hitter_objnum (for now, only if hitter_objnum is player)
 	if ( ai_maybe_limit_attackers(hitter_objnum) == 1 ) {
 		return;
@@ -16381,9 +16479,25 @@ void maybe_set_dynamic_chase(ai_info *aip, int hitter_objnum)
 		return;
 	}
 
+	if (expanded_courage) {
+		// if we got here, we weren't brave enough to ignore the attacker, so override the delay on changing targets after an order
+		// (but only for ships that are already attacking something, so that e.g. ships ordered into formation stay there)
+		if (hitter_is_fighter_bomber && attacking) {
+			aip->ok_to_target_timestamp = timestamp(0);
+		}
+
+		// If we still can't change targets, then don't disturb what we're doing.  Otherwise we would restart
+		// the attack on our current target, which among other things would cancel a strafing retreat.
+		if (aip != Player_ai && !timestamp_elapsed(aip->ok_to_target_timestamp)) {
+			return;
+		}
+	}
+
 	if (aip->target_objnum != hitter_objnum)
 		aip->aspect_locked_time = 0.0f;
 	set_target_objnum(aip, hitter_objnum);
+	if (aip->target_objnum == hitter_objnum)
+		aip->last_hit_by_target_time = Missiontime;
 
 	if (The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_stale_ai_order_state]) {
 		// don't bash the mode we're returning to if this is a dynamic goal interrupting another one
@@ -16395,7 +16509,7 @@ void maybe_set_dynamic_chase(ai_info *aip, int hitter_objnum)
 		aip->previous_submode = aip->mode;	// retail typo, almost certainly meant to be previous_mode
 	}
 
-	aip->resume_goal_time = Missiontime + i2f(20);	//	Only chase up to 20 seconds.
+	aip->resume_goal_time = Missiontime + fl2f(DYNAMIC_CHASE_TIME); //	Only chase for a limited time.
 	aip->active_goal = AI_ACTIVE_GOAL_DYNAMIC;
 
 	set_targeted_subsys(aip, NULL, -1);		//	Say not attacking any particular subsystem.
@@ -16661,6 +16775,8 @@ void ai_ship_hit(object *objp_ship, object *hit_objp, const vec3d *hit_normal)
 	hitter_aip->last_objsig_hit = objp_ship->signature; 
 
 	aip->last_hit_time = Missiontime;
+	if (hitter_objnum == aip->target_objnum)
+		aip->last_hit_by_target_time = Missiontime;
 
 	if (aip->ai_flags.any_of(AI::AI_Flags::No_dynamic,AI::AI_Flags::Kamikaze)) //	If not allowed to pursue dynamic objectives, don't evade.  Dumb?  Maybe change. -- MK, 3/15/98
 		return;
