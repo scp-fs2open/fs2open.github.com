@@ -137,7 +137,7 @@ int shockwave_create(int parent_objnum, const vec3d* pos, const shockwave_create
 	sw = &Shockwaves[i];
 
 	sw->model_id = model_id;
-	sw->flags = (SW_USED | flag);
+	sw->flags = flag;
 	sw->speed = sci->speed;
 	sw->inner_radius = sci->inner_rad;
 	sw->outer_radius = sci->outer_rad;
@@ -187,6 +187,7 @@ int shockwave_create(int parent_objnum, const vec3d* pos, const shockwave_create
 		return -1;
 	}
 
+	sw->flags |= SW_USED;
 	sw->objnum = objnum;
 
 	list_append(&Shockwave_list, sw);
@@ -313,7 +314,7 @@ void shockwave_move(object *shockwave_objp, float frametime)
 	// which by default results in shockwave applying no damage.
 	// Provide optional fix to ensure shockwave is not killed until after this frame's damage pass has run.
 	bool sw_expired = sw->time_elapsed > sw->total_time;
-	bool sw_expire_fix = The_mission.ai_profile->flags[AI::Profile_Flags::Fix_shockwave_expire_before_do_damage];
+	bool sw_expire_fix = The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_shockwave_expire_before_do_damage];
 
 	if ( sw_expired && !sw_expire_fix ) {
         shockwave_objp->flags.set(Object::Object_Flags::Should_be_dead);
@@ -386,12 +387,12 @@ void shockwave_move(object *shockwave_objp, float frametime)
 				&& Objects[shockwave_objp->parent].type == OBJ_SHIP
 				&& Ships[Objects[shockwave_objp->parent].instance].team == shipp->team) {
 				if (&Objects[shockwave_objp->parent] == objp
-					&& The_mission.ai_profile->weapon_self_damage_cap[Game_skill_level] >= 0.f) {
+					&& The_mission.ai_profile()->weapon_self_damage_cap[Game_skill_level] >= 0.f) {
 					// if this is a ship shooting itself, we use the self damage cap
-					damage = MIN(damage, The_mission.ai_profile->weapon_self_damage_cap[Game_skill_level]);
-				} else if (The_mission.ai_profile->weapon_friendly_damage_cap[Game_skill_level] >= 0.f) {
+					damage = MIN(damage, The_mission.ai_profile()->weapon_self_damage_cap[Game_skill_level]);
+				} else if (The_mission.ai_profile()->weapon_friendly_damage_cap[Game_skill_level] >= 0.f) {
 					// otherwise we use the friendly damage cap
-					damage = MIN(damage, The_mission.ai_profile->weapon_friendly_damage_cap[Game_skill_level]);
+					damage = MIN(damage, The_mission.ai_profile()->weapon_friendly_damage_cap[Game_skill_level]);
 				}
 			}
 
@@ -415,8 +416,8 @@ void shockwave_move(object *shockwave_objp, float frametime)
 			if (shockwave_objp->parent >= 0 && sw->weapon_info_index >= 0 &&
 				Objects[shockwave_objp->parent].type == OBJ_SHIP &&
 				Ships[Objects[shockwave_objp->parent].instance].team == Weapons[objp->instance].team &&
-				The_mission.ai_profile->weapon_friendly_damage_cap[Game_skill_level] >= 0.f) {
-				damage = MIN(damage, The_mission.ai_profile->weapon_friendly_damage_cap[Game_skill_level]);
+				The_mission.ai_profile()->weapon_friendly_damage_cap[Game_skill_level] >= 0.f) {
+				damage = MIN(damage, The_mission.ai_profile()->weapon_friendly_damage_cap[Game_skill_level]);
 			}
 
 			objp->hull_strength -= damage;
@@ -691,14 +692,14 @@ void shockwave_level_close()
 	// unload default shockwave, and erase all others
 	auto it = Shockwave_info.begin();
 	if (it->bitmap_id >= 0)
-		bm_unload( it->bitmap_id );
+		bm_page_out( it->bitmap_id );
 	else if (it->model_id >= 0)
 		model_page_out_textures( it->model_id );
 	if (Default_2D_shockwave_index == 1) {
 		// 3D shockwaves and framebuffer shockwaves are both enabled and the default 2D shockwave is in the next slot of the vector
 		++it;
 		Assertion(it->bitmap_id >= 0, "Default 2D shockwave was loaded but is somehow missing its bitmap; get a coder!\n");
-		bm_unload(it->bitmap_id);
+		bm_page_out(it->bitmap_id);
 	}
 
 	for (++it; it != Shockwave_info.end(); ++it) {

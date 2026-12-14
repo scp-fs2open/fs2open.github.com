@@ -129,6 +129,11 @@ namespace os
 	 * @ingroup osapi
 	 */
 
+	// Declared in osapi/vulkan_surface.h, which is only included by the few files that actually
+	// deal with Vulkan -- osapi.h is included nearly everywhere and has no business pulling in the
+	// Vulkan headers.
+	class VulkanSurfaceProvider;
+
 	/**
 	 * @brief Flags for OpenGL context creation
 	 * @ingroup os_graphics_api
@@ -288,6 +293,17 @@ namespace os
 		virtual std::pair<uint32_t, uint32_t> getSize() = 0;
 
 		/**
+		 * @brief Gets the size of the renderable area of this viewport, in device pixels
+		 *
+		 * The default is getSize(). A viewport on a scaled display (for example qtFRED on Wayland with display
+		 * scaling) overrides this. The renderer sizes gr_screen and the swap chain from this one value, so they
+		 * agree.
+		 *
+		 * @return A (width, height) pair
+		 */
+		virtual std::pair<uint32_t, uint32_t> getPixelSize() { return getSize(); }
+
+		/**
 		 * @brief Swaps the buffers of this window
 		 */
 		virtual void swapBuffers() = 0;
@@ -300,6 +316,16 @@ namespace os
 		 * @param state The desired state
 		 */
 		virtual void setState(ViewportState state) = 0;
+
+		/**
+		 * @brief Gets the window state of the viewport
+		 *
+		 * @return The current state; Windowed for viewports that cannot change state
+		 */
+		virtual ViewportState getState() const
+		{
+			return ViewportState::Windowed;
+		}
 
 		/**
 		 * @brief Minimizes the viewport
@@ -362,6 +388,19 @@ namespace os
 		 * @return The created viewport, may be @c nullptr if the viewport can't be created
 		 */
 		virtual std::unique_ptr<Viewport> createViewport(const ViewPortProperties& props) = 0;
+
+		/**
+		 * @brief Gets the Vulkan support of this implementation
+		 *
+		 * Vulkan needs more from the windowing system than an OpenGL context does (loader, instance
+		 * extensions, surface creation), so it gets its own interface. Implementations that can't
+		 * present through Vulkan return @c nullptr here, which makes @ref gr_init fall back to
+		 * OpenGL instead of failing.
+		 *
+		 * @return The Vulkan support interface, or @c nullptr if this implementation has none. The
+		 * returned pointer is owned by the graphics operations and stays valid for their lifetime.
+		 */
+		virtual VulkanSurfaceProvider* getVulkanSupport() { return nullptr; }
 	};
 
 	/**

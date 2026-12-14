@@ -191,9 +191,9 @@ float neb2_get_lod_scale(int objnum);
 
 void neb2_get_fog_color(ubyte *r, ubyte *g, ubyte *b);
 
-// given a position, multiplies alpha by 0 - 1 based on the visibility of Fullneb2 / Volumetric Fogging if present in mission
+// given a position, multiplies alpha by 0 - 1 based on the visibility of Fullneb2 / Volumetric Fogging if shown in the mission
 // distance_mult will multiply the result, use for things that can be obscured but can 'shine through' the nebula more than normal
-// returns true if there is a nebula present that could have influence
+// returns true if a nebula is shown that could have influence
 bool nebula_handle_alpha(float& alpha, const vec3d* pos, float distance_mult);
 
 #endif

@@ -25,6 +25,7 @@
 #include "gamesnd/eventmusic.h"
 #include "globalincs/alphacolors.h"
 #include "globalincs/linklist.h"
+#include "graphics/post_processing.h"
 #include "hud/hud.h"
 #include "hud/hudescort.h"
 #include "hud/hudets.h"
@@ -80,6 +81,7 @@
 #include "sound/ds.h"
 #include "starfield/nebula.h"
 #include "starfield/starfield.h"
+#include "utils/array_utils.h"
 #include "weapon/weapon.h"
 #include "tracing/Monitor.h"
 #include "missionparse.h"
@@ -427,7 +429,8 @@ flag_def_list_new<Mission::Mission_Flags> Parse_mission_flags[] = {
 	{"Full Nebula Background Bitmaps",            Mission::Mission_Flags::Fullneb_background_bitmaps, true, true},
 	{"Preload Subspace Tunnel",                   Mission::Mission_Flags::Preload_subspace,           true, false},
 	{"Large Ships Do Not Collide By Default",    Mission::Mission_Flags::Large_ships_no_collide_by_default, true, false},
-	{"Limit Support Rearm to Mission Pool",       Mission::Mission_Flags::Limited_support_rearm_pool, true, true}
+	{"Limit Support Rearm to Mission Pool",       Mission::Mission_Flags::Limited_support_rearm_pool, true, true},
+	{"Has Transient AI Profile",                  Mission::Mission_Flags::Has_transient_ai_profile,   false, false}
 };
 
 parse_object_flag_description<Mission::Mission_Flags> Parse_mission_flag_descriptions[] = {
@@ -463,6 +466,7 @@ parse_object_flag_description<Mission::Mission_Flags> Parse_mission_flag_descrip
 	{Mission::Mission_Flags::Preload_subspace,         "Preload the subspace tunnel for both the sexp and specs checkbox"},
 	{Mission::Mission_Flags::Large_ships_no_collide_by_default, "Automatically places all large ships in the configured collision group, preventing large ships from colliding with each other"},
 	{Mission::Mission_Flags::Limited_support_rearm_pool, "Support ships can only rearm from the mission weapon pool"},
+	{Mission::Mission_Flags::Has_transient_ai_profile,   "The mission is using a temporary copy of its AI profile"},
 };
 
 const size_t Num_parse_mission_flags = sizeof(Parse_mission_flags) / sizeof(flag_def_list_new<Mission::Mission_Flags>);
@@ -940,6 +944,7 @@ void parse_mission_info(mission *pm, bool basic = false)
 
 	if (optional_string("+Flags:")){
         stuff_flagset(&pm->flags);
+		mission_clear_inactive_flags(pm->flags);
 	}
 
 	// nebula mission stuff
@@ -1106,7 +1111,7 @@ void parse_mission_info(mission *pm, bool basic = false)
 	}
 
 	if (optional_string("+All Teams Attack")){
-		Mission_all_attack = 1;
+		pm->flags.set(Mission::Mission_Flags::All_attack);
 	}
 
 	//	Maybe delay the player's entry.
@@ -1195,7 +1200,7 @@ void parse_mission_info(mission *pm, bool basic = false)
 		index = ai_profile_lookup(temp);
 
 		if (index >= 0)
-			The_mission.ai_profile = &Ai_profiles[index];
+			pm->ai_profile_index = index;
 		else
 			WarningEx(LOCATION, "Mission: %s\nUnknown AI profile %s!", pm->name.c_str(), temp );
 	}
@@ -1233,6 +1238,20 @@ void parse_mission_info(mission *pm, bool basic = false)
 		if (optional_string("+Decay Time:")) {
 			stuff_float(&pm->sound_environment.decay);
 		}
+	}
+
+	if (optional_string("$Editor Layers:")) {
+		SCP_vector<SCP_string> layer_names;
+		stuff_string_list(layer_names);
+		for (const auto& layer_name : layer_names) {
+			if (!layer_name.empty() && !mission_has_layer_name(pm, layer_name)) {
+				pm->fred_layers.push_back(layer_name);
+			}
+		}
+	}
+
+	if (optional_string("$Hidden Editor Layers:")) {
+		stuff_string_list(pm->fred_hidden_layers);
 	}
 
 	float gravity_accel = 0.0f;
@@ -2038,7 +2057,7 @@ void parse_briefing(mission * /*pm*/, int flags)
 				bi->model_instance_num = -1;
 
 				// Goober5000 - import
-				if (flags & MPF_IMPORT_FSM)
+				if ((flags & MPF_IMPORT_FSM) && bi->ship_class >= 0)
 				{
 					// the Faustus is a largeship
 					if (!strnicmp(Ship_info[bi->ship_class].name, "GTSC Faustus", 12))
@@ -2266,6 +2285,8 @@ void position_ship_for_knossos_warpin(object *objp)
 		vm_vec_sub(&offset, &knossos_objp->pos, &new_point);
 		vm_vec_add2(&objp->pos, &offset);
 	}
+
+	dock_move_docked_objects_to(objp);
 }
 
 /**
@@ -2530,7 +2551,7 @@ int parse_create_object_sub(p_object *p_objp, bool standalone_ship)
 	aip->ai_class = p_objp->ai_class;
 	shipp->weapons.ai_class = p_objp->ai_class;  // Fred uses this instead of above.
 	//Fixes a bug where the AI class attributes were not copied if the AI class was set in the mission.
-	if (The_mission.ai_profile->flags[AI::Profile_Flags::Fix_ai_class_bug])
+	if (The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_ai_class_bug])
 		ship_set_new_ai_class(shipp, p_objp->ai_class);
 
 	aip->mode = AIM_NONE;
@@ -4487,7 +4508,6 @@ int parse_wing_create_ships( wing *wingp, int num_to_create, bool force_create, 
 		// if wing is coming from docking bay, then be sure that ship we are arriving from actually exists
 		// (or will exist).
 		if ( wingp->arrival_location == ArrivalLocation::FROM_DOCK_BAY ) {
-			Assert( wingp->arrival_anchor.isValid() );
 			auto anchor_ship_entry = ship_registry_get(wingp->arrival_anchor);
 
 			// see if ship is yet to arrive.  If so, then return 0 so we can evaluate again later.
@@ -5369,7 +5389,7 @@ void post_process_parse_names()
 }
 
 // Goober5000
-void resolve_path_masks(bool path_user_is_ship, const char *path_user, anchor_t anchor, int *path_mask)
+void resolve_path_masks(bool path_user_is_ship, const char *path_user, bool is_arrival, anchor_t anchor, int *path_mask)
 {
 	path_restriction_t *prp;
 
@@ -5380,41 +5400,32 @@ void resolve_path_masks(bool path_user_is_ship, const char *path_user, anchor_t 
 		return;
 	}
 
+	auto anchor_ship_entry = ship_registry_get(anchor);
+	if (anchor_ship_entry == nullptr)
+	{
+		auto which = is_arrival ? "arrival" : "departure";
+		parse_warning_or_record("%s %s has %s paths, but its %s anchor is not a ship in this mission; paths ignored.",
+			path_user_is_ship ? "Ship" : "Wing", path_user, which, which);
+		*path_mask = 0;
+		return;
+	}
+
 	// get path restriction info
 	prp = &Path_restrictions[*path_mask];
 
-	// uninitialized; compute the mask from scratch
-	if (prp->cached_mask & (1 << MAX_SHIP_BAY_PATHS))
+	// Load the anchor ship model with subsystems and all; it'll need to be done for this mission anyway
+	auto anchor_sip = anchor_ship_entry->sip();
+	anchor_sip->model_num = model_load(anchor_sip->pof_file, anchor_sip);
+
+	// resolve names to indexes
+	*path_mask = 0;
+	for (int j = 0; j < prp->num_paths; j++)
 	{
-		int j, bay_path;
+		int bay_path = model_find_bay_path(anchor_sip->model_num, prp->path_names[j]);
+		if (bay_path < 0)
+			continue;
 
-		// get anchor ship
-		Assertion(anchor.isValid() && !(anchor.value() & ANCHOR_SPECIAL_ARRIVAL), "%s %s anchor %d is invalid or is a special arrival.  Get a coder!", path_user_is_ship ? "Ship" : "Wing", path_user, anchor.value());
-		auto anchor_ship_entry = ship_registry_get(anchor);
-		Assertion(anchor_ship_entry, "%s %s anchor %d could not be resolved to a ship.  Get a coder!", path_user_is_ship ? "Ship" : "Wing", path_user, anchor.value());
-
-		// Load the anchor ship model with subsystems and all; it'll need to be done for this mission anyway
-		auto anchor_sip = anchor_ship_entry->sip();
-		anchor_sip->model_num = model_load(anchor_sip->pof_file, anchor_sip);
-
-		// resolve names to indexes
-		*path_mask = 0;
-		for	(j = 0; j < prp->num_paths; j++)
-		{
-			bay_path = model_find_bay_path(anchor_sip->model_num, prp->path_names[j]);
-			if (bay_path < 0)
-				continue;
-
-			*path_mask |= (1 << bay_path);
-		}
-
-		// cache the result
-		prp->cached_mask = *path_mask;
-	}
-	// already computed; so reuse it
-	else
-	{
-		*path_mask = prp->cached_mask;
+		*path_mask |= (1 << bay_path);
 	}
 }
 
@@ -5431,8 +5442,8 @@ void post_process_path_stuff()
 	// take care of parse objects (ships)
 	for (SCP_vector<p_object>::iterator pobjp = Parse_objects.begin(); pobjp != Parse_objects.end(); ++pobjp)
 	{
-		resolve_path_masks(true, pobjp->name, pobjp->arrival_anchor, &pobjp->arrival_path_mask);
-		resolve_path_masks(true, pobjp->name, pobjp->departure_anchor, &pobjp->departure_path_mask);
+		resolve_path_masks(true, pobjp->name, true, pobjp->arrival_anchor, &pobjp->arrival_path_mask);
+		resolve_path_masks(true, pobjp->name, false, pobjp->departure_anchor, &pobjp->departure_path_mask);
 	}
 
 	// take care of wings
@@ -5440,8 +5451,8 @@ void post_process_path_stuff()
 	{
 		wingp = &Wings[i];
 
-		resolve_path_masks(false, wingp->name, wingp->arrival_anchor, &wingp->arrival_path_mask);
-		resolve_path_masks(false, wingp->name, wingp->departure_anchor, &wingp->departure_path_mask);
+		resolve_path_masks(false, wingp->name, true, wingp->arrival_anchor, &wingp->arrival_path_mask);
+		resolve_path_masks(false, wingp->name, false, wingp->departure_anchor, &wingp->departure_path_mask);
 	}
 }
 
@@ -5463,6 +5474,41 @@ void post_process_mission_props()
 				createdProp->fred_layer = propp.fred_layer;
 			}
 		}
+	}
+}
+
+// Loads the bitmaps for a parse object's replacement textures.  The parse object holds a reference to each one for the
+// lifetime of the mission, so that every ship created from it (e.g. each wave of a wing) can share them.
+static void mission_load_replacement_textures(p_object &p_obj)
+{
+	for (auto &tr : p_obj.replacement_textures)
+	{
+		if (!stricmp(tr.new_texture, "invisible"))
+		{
+			// invisible is a special case
+			tr.new_texture_id = REPLACE_WITH_INVISIBLE;
+		}
+		else
+		{
+			// try to load texture or anim as normal
+			tr.new_texture_id = bm_load_either(tr.new_texture);
+		}
+
+		// not found?
+		if (tr.new_texture_id == -1)
+			mprintf(("Could not load replacement texture %s for ship %s\n", tr.new_texture, p_obj.name));
+	}
+}
+
+// Releases the references taken by mission_load_replacement_textures()
+static void mission_release_replacement_textures(p_object &p_obj)
+{
+	for (auto &tr : p_obj.replacement_textures)
+	{
+		// the check skips REPLACE_WITH_INVISIBLE
+		if (tr.new_texture_id >= 0)
+			bm_release_ref(tr.new_texture_id);
+		tr.new_texture_id = -1;
 	}
 }
 
@@ -5533,28 +5579,14 @@ void post_process_ships_wings()
 		}
 
 		// also load any replacement textures (do this outside the parse loop because we may have ship class replacements too)
-		for (SCP_vector<texture_replace>::iterator tr = p_obj.replacement_textures.begin(); tr != p_obj.replacement_textures.end(); ++tr)
+		mission_load_replacement_textures(p_obj);
+
+		// account for FRED
+		if (Fred_running)
 		{
-			// load the texture
-			if (!stricmp(tr->new_texture, "invisible"))
+			for (const auto &tr : p_obj.replacement_textures)
 			{
-				// invisible is a special case
-				tr->new_texture_id = REPLACE_WITH_INVISIBLE;
-			}
-			else
-			{
-				// try to load texture or anim as normal
-				tr->new_texture_id = bm_load_either(tr->new_texture);
-			}
-
-			// not found?
-			if (tr->new_texture_id < 0)
-				mprintf(("Could not load replacement texture %s for ship %s\n", tr->new_texture, p_obj.name));
-
-			// account for FRED
-			if (Fred_running)
-			{
-				Fred_texture_replacements.push_back(*tr);
+				Fred_texture_replacements.push_back(tr);
 				Fred_texture_replacements.back().new_texture_id = -1;
 			}
 		}
@@ -5816,6 +5848,9 @@ void parse_event(mission *pm)
 			skip_to_string("$Annotations End");
 		}
 	}
+
+	event->original_repeat_count = event->repeat_count;
+	event->original_trigger_count = event->trigger_count;
 }
 
 void parse_events(mission *pm)
@@ -6180,6 +6215,14 @@ void parse_one_background(background_t *background)
 		sle.scale_y = sle.scale_x;
 		sle.div_x = 1;
 		sle.div_y = 1;
+
+		// apparent diameter in degrees, overriding both the sun's stars.tbl entry and the
+		// size that would otherwise be measured from its bitmap. Optional, so missions
+		// written before 26.3 simply don't have it
+		if (optional_string("+AngularSize:")) {
+			stuff_float(&sle.angular_size);
+			sle.angular_size = stars_check_angular_size(sle.angular_size, "+AngularSize:", sle.filename);
+		}
 
 		// add it
 		background->suns.push_back(sle);
@@ -7223,6 +7266,13 @@ int get_mission_info(const char *filename, mission *mission_p, bool basic, bool 
 
 void mission::Reset()
 {
+	// must happen before flags are cleared
+	if (flags[Mission::Mission_Flags::Has_transient_ai_profile])
+	{
+		Assertion(ai_profile_index == sz2i(Ai_profiles.size()) - 1, "The transient AI profile must be the last profile in the list!");
+		Ai_profiles.pop_back();
+	}
+
 	name.clear();
 	author.clear();
 	required_fso_version = LEGACY_MISSION_VERSION;
@@ -7265,7 +7315,7 @@ void mission::Reset()
 	substitute_event_music_name[ 0 ] = '\0';
 	substitute_briefing_music_name[ 0 ] = '\0';
 
-	ai_profile = &Ai_profiles[Default_ai_profile];
+	ai_profile_index = Default_ai_profile;
 	lighting_profile_name = lighting_profiles::default_name();
 
 	cutscenes.clear( );
@@ -7278,6 +7328,32 @@ void mission::Reset()
 	custom_strings.clear();
 	fred_layers.clear();
 	fred_layers.emplace_back("Default");
+	fred_hidden_layers.clear();
+}
+
+ai_profile_t *mission_get_transient_ai_profile()
+{
+	Assertion(!Fred_running, "Transient AI profiles should only be created in-game!");
+
+	if (!The_mission.flags[Mission::Mission_Flags::Has_transient_ai_profile])
+	{
+		Ai_profiles.emplace_back();
+		Ai_profiles.back() = Ai_profiles[The_mission.ai_profile_index];
+
+		The_mission.ai_profile_index = sz2i(Ai_profiles.size()) - 1;
+		The_mission.flags.set(Mission::Mission_Flags::Has_transient_ai_profile);
+	}
+
+	return &Ai_profiles[The_mission.ai_profile_index];
+}
+
+void mission_clear_inactive_flags(flagset<Mission::Mission_Flags> &flags)
+{
+	for (const auto &parse_mission_flag : Parse_mission_flags)
+	{
+		if (!parse_mission_flag.in_use)
+			flags.remove(parse_mission_flag.def);
+	}
 }
 
 void support_ship_info::reset()
@@ -7308,6 +7384,24 @@ void support_ship_info::reset()
 	}
 }
 
+// Releases the references to the replacement textures of every parse object (see mission_load_replacement_textures());
+// ships created from those objects hold their own.
+static void mission_release_replacement_textures()
+{
+	for (auto &p_obj : Parse_objects)
+		mission_release_replacement_textures(p_obj);
+
+	mission_release_replacement_textures(Support_ship_pobj);
+}
+
+void mission_parse_level_close()
+{
+	// The parse objects themselves are kept until the next mission is parsed, since the debriefing and red alert code
+	// still consult them, but nothing needs their replacement textures once the mission's ships are gone.  (This is
+	// also done in mission_init(), for the paths that never reach a level close, such as loading a mission in FRED.)
+	mission_release_replacement_textures();
+}
+
 /**
  * Initialize the mission and related data structures.
  */
@@ -7320,7 +7414,6 @@ void mission_init(mission *pm, bool quick_init)
 	*Player_start_shipname = 0;		// make the string 0 length for checking later
 	Entry_delay_time = 0;
 
-	Mission_all_attack = 0;
 	Num_teams = 1;				// assume 1
 
 	// sometimes we don't need to run through the entire initialization,
@@ -7368,6 +7461,7 @@ void mission_init(mission *pm, bool quick_init)
 	}
 	Total_initially_docked = 0;
 
+	mission_release_replacement_textures();
 	Parse_objects.clear();
 	list_init(&Ship_arrival_list);	// init list for arrival ships
 
@@ -7391,6 +7485,7 @@ void mission_init(mission *pm, bool quick_init)
 
 	// This could be set with a sexp, so we should reset it here
 	Motion_debris_override = false;
+	Lightshafts_override = false;
 
 	// reset background bitmaps and suns
 	stars_pre_level_init();
@@ -7486,6 +7581,7 @@ void mission_parse_close()
 	}
 
 	// the destructor for each p_object will clear its dock list
+	mission_release_replacement_textures();
 	Parse_objects.clear();
 }
 
@@ -7524,6 +7620,10 @@ void mission_set_wing_arrival_location( wing *wingp, int num_to_set )
 		leader_objp = &Objects[Ships[wingp->ship_index[index]].objnum];
 		anchor_objnum = mission_set_arrival_location(wingp->arrival_anchor, wingp->arrival_location, wingp->arrival_distance, OBJ_INDEX(leader_objp), wingp->arrival_path_mask, &pos, &orient);
 		if (anchor_objnum != -1) {
+			// the warp-in is sized based on the entire docked group, so they must all be in their proper positions
+			if (Game_mode & GM_IN_MISSION)
+				dock_move_docked_objects_to(leader_objp);
+
 			// modify the remaining ships created
 			index++;
 			wing_index = 1;
@@ -7536,6 +7636,8 @@ void mission_set_wing_arrival_location( wing *wingp, int num_to_set )
 				// Mike K wrote to give new positions to the wing members.
 				get_absolute_wing_pos( &objp->pos, leader_objp, WING_INDEX(wingp), wing_index++, false);
 				memcpy( &objp->orient, &orient, sizeof(matrix) );
+				if (Game_mode & GM_IN_MISSION)
+					dock_move_docked_objects_to(objp);
 
 				index++;
 			}
@@ -7560,6 +7662,13 @@ void mission_set_wing_arrival_location( wing *wingp, int num_to_set )
 			}
 		}
 	}
+}
+
+static void warn_if_bay_anchor_absent(const char *kind, const char *name, ArrivalLocation location, anchor_t anchor)
+{
+	auto anchor_entry = ship_registry_get(anchor);
+	if (location == ArrivalLocation::FROM_DOCK_BAY && anchor_entry != nullptr && anchor_entry->shipnum < 0)
+		Warning(LOCATION, "%s %s is present at mission start but arrives from the docking bay of %s, which is not present; it starts at its placed position instead.", kind, name, anchor_entry->name);
 }
 
 /**
@@ -7587,6 +7696,7 @@ void mission_parse_set_arrival_locations()
 
 		// call function to set arrival location for this ship.
 		mission_set_arrival_location( shipp->arrival_anchor, shipp->arrival_location, shipp->arrival_distance, so->objnum, shipp->arrival_path_mask, NULL, NULL);
+		warn_if_bay_anchor_absent("Ship", shipp->ship_name, shipp->arrival_location, shipp->arrival_anchor);
 	}
 
 	// do the wings
@@ -7597,6 +7707,7 @@ void mission_parse_set_arrival_locations()
 			continue;
 
 		mission_set_wing_arrival_location( &Wings[i], Wings[i].current_count );
+		warn_if_bay_anchor_absent("Wing", Wings[i].name, Wings[i].arrival_location, Wings[i].arrival_anchor);
 	}
 }
 
@@ -7999,9 +8110,9 @@ int mission_set_arrival_location(anchor_t anchor, ArrivalLocation location, int 
 	if ( location == ArrivalLocation::AT_LOCATION )
 		return -1;
 
-	Assert(anchor.isValid());
+	// an anchor that matches no ship arrives at its placed location
 	if (!anchor.isValid())
-		return -1;	// should never happen, but if it does, fail gracefully
+		return -1;
 
 	// this ship might possibly arrive at another location.  The location is based on the
 	// proximity of some ship (and some other special tokens)
@@ -8028,7 +8139,6 @@ int mission_set_arrival_location(anchor_t anchor, ArrivalLocation location, int 
 	// arrive at its placed location
 	if (shipnum < 0)
 	{
-		Assert ( location != ArrivalLocation::FROM_DOCK_BAY );		// bogus data somewhere!!!  get mwa
 		nprintf (("allender", "couldn't find ship for arrival anchor -- using location ship created at"));
 		return -1;
 	}
@@ -8212,7 +8322,6 @@ int mission_did_ship_arrive(p_object *objp, bool force_arrival)
 		// check to see if this ship is to arrive via a docking bay.  If so, and the ship to arrive from
 		// doesn't exist, don't create.
 		if ( objp->arrival_location == ArrivalLocation::FROM_DOCK_BAY ) {
-			Assert( objp->arrival_anchor.isValid() );
 			auto anchor_ship_entry = ship_registry_get(objp->arrival_anchor);
 
 			// see if ship is yet to arrive.  If so, then return -1 so we can evaluate again later.
@@ -8873,12 +8982,8 @@ int insert_subsys_status(p_object *pobjp)
 
 	// we also have to adjust all the indexes in existing parse objects
 	// (each p_object's subsys_index points to subsystem 0 in its list)
-	for (SCP_vector<p_object>::iterator ii = Parse_objects.begin(); ii != Parse_objects.end(); ++ii)
-	{
-		// bump up base index to accommodate inserted subsystem
-		if (ii->subsys_index >= new_index)
-			ii->subsys_index++;
-	}
+	for (auto &pobj : Parse_objects)
+		array_adjust_index_for_insertion(pobj.subsys_index, new_index);
 
 	return new_index;
 }
@@ -8921,7 +9026,6 @@ int add_path_restriction()
 
 	// parse it
 	path_restriction_t temp;
-	temp.cached_mask = (1 << MAX_SHIP_BAY_PATHS);	// uninitialized value (too high)
 	temp.num_paths = (int)stuff_string_list(temp.path_names, MAX_SHIP_BAY_PATHS);
 
 	// no restriction?
@@ -9157,6 +9261,9 @@ void mission_bring_in_support_ship( object *requester_objp )
 	// object since I'm no longer working with a mission file.  These exceptions will be noted with
 	// comments
 
+	// the previous support ship's parse object may still hold replacement texture references
+	mission_release_replacement_textures(Support_ship_pobj);
+
 	Support_ship_pobj = p_object();		// get a fresh p_object with default fields
 	Arriving_support_ship = &Support_ship_pobj;
 	pobj = Arriving_support_ship;
@@ -9172,6 +9279,7 @@ void mission_bring_in_support_ship( object *requester_objp )
 	Assert(pobj->ship_max_hull_strength > 0.0f);	// Goober5000: div-0 check (not shield because we might not have one)
 	pobj->max_shield_recharge = sip->max_shield_recharge;
 	pobj->replacement_textures = sip->replacement_textures;	// initialize our set with the ship class set, which may be empty
+	mission_load_replacement_textures(*pobj);
 	pobj->score = sip->score;
 
 	// get average position of all ships
@@ -9692,5 +9800,60 @@ bool check_for_25_1_data()
 			return true;
 	}
 
+	return false;
+}
+
+bool check_for_26_3_data()
+{
+	// a sun that carries its own apparent diameter (+AngularSize:) can't be represented
+	// in an older mission file
+	for (const auto &background : Backgrounds)
+	{
+		for (const auto &sun : background.suns)
+		{
+			if (sun.angular_size >= 0.0f)
+				return true;
+		}
+	}
+
+	// an older engine stops at the $Editor Layers: and $Hidden Editor Layers: lines
+	return mission_needs_layer_lists();
+}
+
+bool mission_needs_layer_lists()
+{
+	if (!The_mission.fred_hidden_layers.empty())
+		return true;
+
+	for (const auto &layer_name : The_mission.fred_layers)
+	{
+		if (lcase_equal(layer_name, "Default"))
+			continue;
+
+		bool used = std::any_of(Props.begin(), Props.end(), [&layer_name](const std::optional<prop> &p) {
+			return p.has_value() && lcase_equal(p->fred_layer, layer_name);
+		});
+		used = used || std::any_of(Waypoint_lists.begin(), Waypoint_lists.end(), [&layer_name](const waypoint_list &wl) {
+			return lcase_equal(wl.get_fred_layer(), layer_name);
+		});
+		used = used || std::any_of(Jump_nodes.begin(), Jump_nodes.end(), [&layer_name](const CJumpNode &jn) {
+			return lcase_equal(jn.GetFredLayer(), layer_name);
+		});
+		if (!used)
+		{
+			for (const auto &so : list_range(&Ship_obj_list))
+			{
+				if (lcase_equal(Ships[Objects[so->objnum].instance].fred_layer, layer_name))
+				{
+					used = true;
+					break;
+				}
+			}
+		}
+
+		// an empty layer comes back on reload only through $Editor Layers:
+		if (!used)
+			return true;
+	}
 	return false;
 }

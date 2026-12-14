@@ -510,6 +510,8 @@ object *debris_create_only(int parent_objnum, int parent_ship_class, int alt_typ
 	}
 
 	db = &Debris[n];
+	// in the event of a failed object creation, a slot will remain free but may retain a stale DoNotExpire
+	db->flags.reset();
 
 
 	// validate or deduce some parameters
@@ -616,25 +618,28 @@ object *debris_create_only(int parent_objnum, int parent_ship_class, int alt_typ
 		{
 			db->lifeleft = (( sip->debris_max_lifetime - sip->debris_min_lifetime ) * frand()) + sip->debris_min_lifetime;
 		}
-		else if(sip->debris_min_lifetime >= 0.0f)
+		else
 		{
-			if(db->lifeleft < sip->debris_min_lifetime)
-				db->lifeleft = sip->debris_min_lifetime;
-		}
-		else if(sip->debris_max_lifetime >= 0.0f)
-		{
-			if(db->lifeleft > sip->debris_max_lifetime)
+			// By default, make some pieces blow up shortly after explosion.
+			if (Random::next() < (Random::MAX_VALUE / 6))
+			{
+				db->lifeleft = 2.0f * (frand()) + 0.5f;
+
+				if (sip->debris_min_lifetime >= 0.0f && db->lifeleft < sip->debris_min_lifetime)
+					db->lifeleft = sip->debris_min_lifetime;
+				else if (sip->debris_max_lifetime >= 0.0f && db->lifeleft > sip->debris_max_lifetime)
+					db->lifeleft = sip->debris_max_lifetime;
+			}
+			else if (sip->debris_max_lifetime >= 0.0f)
+			{
+				// with only a max tabled, a piece that would stay forever gets the max as its lifetime
 				db->lifeleft = sip->debris_max_lifetime;
-		}
-		// By default, make some pieces blow up shortly after explosion.
-		else if (Random::next() < (Random::MAX_VALUE / 6)) 
-		{
-			db->lifeleft = 2.0f * (frand()) + 0.5f;
-		}
-		else 
-		{
-			db->flags.set(Debris_Flags::DoNotExpire);
-			db->lifeleft = -1.0f; // large hull pieces stay around forever
+			}
+			else
+			{
+				db->flags.set(Debris_Flags::DoNotExpire);
+				db->lifeleft = -1.0f; // large hull pieces stay around forever
+			}
 		}
 	} 
 	else 
@@ -648,7 +653,6 @@ object *debris_create_only(int parent_objnum, int parent_ship_class, int alt_typ
 	if (vaporize) {
 		db->lifeleft *= 3.0f;
 	}
-	db->flags.set(Debris_Flags::Used);
 	db->is_hull = hull_flag;
 	db->source_objnum = parent_objnum;
 	db->damage_type_idx = damage_type_idx;
@@ -687,6 +691,7 @@ object *debris_create_only(int parent_objnum, int parent_ship_class, int alt_typ
 		return nullptr;
 	}
 
+	db->flags.set(Debris_Flags::Used);
 	db->objnum = objnum;
 	obj = &Objects[objnum];
 
@@ -894,7 +899,7 @@ void debris_hit(object *debris_obj, object * /*other_obj*/, vec3d *hitpos, float
 		damage = 0.0f;
 	}
 
-	if (hitpos && force && The_mission.ai_profile->flags[AI::Profile_Flags::Whackable_debris]) {
+	if (hitpos && force && The_mission.ai_profile()->flags[AI::Profile_Flags::Whackable_debris]) {
 		vec3d rel_hit_pos = *hitpos - debris_obj->pos;
 		physics_calculate_and_apply_whack(force, &rel_hit_pos, &debris_obj->phys_info, &debris_obj->orient, &debris_obj->phys_info.I_body_inv);
 	}
@@ -1273,6 +1278,7 @@ void debris_render(object * obj, model_draw_list *scene)
 	}
 
 	model_render_params render_info;
+	render_info.set_object_number(OBJ_INDEX(obj));
 
 	if ( db->is_hull ) {
 		MONITOR_INC(NumHullDebrisRend, 1);

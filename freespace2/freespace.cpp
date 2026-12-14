@@ -63,6 +63,7 @@
 #include "gamesnd/eventmusic.h"
 #include "gamesnd/gamesnd.h"
 #include "graphics/debug_sphere.h"
+#include "graphics/2d.h"
 #include "graphics/font.h"
 #include "graphics/light.h"
 #include "graphics/matrix.h"
@@ -72,6 +73,7 @@
 #include "hud/hud.h"
 #include "hud/hudconfig.h"
 #include "hud/hudescort.h"
+#include "hud/hudvr.h"
 #include "hud/hudlock.h"
 #include "hud/hudmessage.h"
 #include "hud/hudparse.h"
@@ -209,6 +211,7 @@
 
 #include <SDL3/SDL_main.h>
 
+#include <algorithm>
 #include <cinttypes>
 #include <stdexcept>
 
@@ -369,7 +372,61 @@ fix FrametimeOverall = 0;
 	int	Show_framerate = 0;
 #endif
 
+static bool show_fps_default = (Show_framerate != 0);
+
+static void parse_show_fps_func()
+{
+	stuff_boolean(&show_fps_default);
+	// An enforced option is never loaded, so the table value has to reach the variable here
+	Show_framerate = show_fps_default ? 1 : 0;
+}
+
+// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
+static auto ShowFpsOption __UNUSED = options::OptionBuilder<bool>("HUD.ShowFPS",
+                     std::pair<const char*, int>{"Show FPS", -1},
+                     std::pair<const char*, int>{"Shows the frame rate on the HUD.", -1})
+                     .category(std::make_pair("Game", 1824))
+                     .default_func([]() { return show_fps_default; })
+                     .change_listener([](bool val, bool) {
+                         Show_framerate = val ? 1 : 0;
+                         return true;
+                     })
+                     .level(options::ExpertLevel::Beginner)
+                     .importance(46)
+                     .parser(parse_show_fps_func)
+                     .finish();
+
+static constexpr int MIN_FRAMERATE_CAP = 15;
+static constexpr int MAX_FRAMERATE_CAP = 120;
 int	Framerate_cap = 120;
+
+// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
+static auto FramerateCapOption = options::OptionBuilder<int>("Graphics.FramerateCap",
+                     std::pair<const char*, int>{"Frame Rate Limit", 1952},
+                     std::pair<const char*, int>{"Maximum frames per second. Vertical sync may lower the actual frame rate.", 1953})
+                     .category(std::make_pair("Graphics", 1825))
+                     .level(options::ExpertLevel::Advanced)
+                     .range(MIN_FRAMERATE_CAP, MAX_FRAMERATE_CAP)
+                     .default_func([]() { return Framerate_cap; })
+                     .deserializer([](const json_t* value) {
+                         int saved;
+                         json_error_t err;
+                         if (json_unpack_ex(const_cast<json_t*>(value), &err, 0, "i", &saved) != 0) {
+                             throw json_exception(err);
+                         }
+                         // Clamp saved out-of-range values
+                         return std::clamp(saved, MIN_FRAMERATE_CAP, MAX_FRAMERATE_CAP);
+                     })
+                     .display([](int value) { return Cmdline_NoFPSCap ? SCP_string(XSTR("Unlimited", 1954)) : std::to_string(value); })
+                     .parser([]() {
+                         int value;
+                         stuff_int(&value);
+                         Framerate_cap = std::clamp(value, MIN_FRAMERATE_CAP, MAX_FRAMERATE_CAP);
+                     })
+                     .bind_to(&Framerate_cap)
+                     .importance(72)
+                     .flags({options::OptionFlags::RangeTypeInteger})
+                     .finish();
 
 // for the model page in system
 extern void model_page_in_start();
@@ -897,7 +954,13 @@ static void game_flash_diminish(float frametime)
 	} else {
 		Big_expl_flash.cur_flash_intensity = 0.0f;
 	}
-	
+}
+
+/**
+ * Draws the full screen flash (damage, sun glare, big explosions) over what has been rendered so far.
+ */
+static void game_flash_draw()
+{
 	if ( Use_palette_flash )	{
 		int r,g,b;
 
@@ -937,12 +1000,31 @@ static void game_flash_diminish(float frametime)
 			}
 		}
 	}
-	
 }
 
 
 void game_level_close()
 {
+	// a script may load or unload a mission from one of the hooks below, which would close this level again
+	if (Game_level_state == GameLevelState::CLOSING)
+		return;
+	const bool level_was_inited = (Game_level_state == GameLevelState::INITED);
+	Game_level_state = GameLevelState::CLOSING;
+
+	// the campaign may have already selected the next mission, but scripts should see the one being closed
+	char next_mission_filename[MAX_FILENAME_LEN] = "";
+	char closing_mission_filename[MAX_FILENAME_LEN] = "";
+	if (level_was_inited && Mission_filename[0] != '\0' && strlen(Mission_filename) < MAX_FILENAME_LEN)
+	{
+		// the current filename may or may not have its extension, so leave it alone if it is already the right mission
+		if (strextcmp(Mission_filename, Game_current_mission_filename) != 0)
+		{
+			strcpy_s(next_mission_filename, Game_current_mission_filename);
+			strcpy_s(closing_mission_filename, Mission_filename);
+			strcpy_s(Game_current_mission_filename, closing_mission_filename);
+		}
+	}
+
 	if (scripting::hooks::OnMissionAboutToEndHook->isActive())
 	{
 		scripting::hooks::OnMissionAboutToEndHook->run();
@@ -985,6 +1067,7 @@ void game_level_close()
 		ct_level_close();
 		beam_level_close();
 		mission_brief_common_reset();		// close out parsed briefing/mission stuff
+		mission_parse_level_close();		// let go of the replacement textures the parse objects were holding
 		photo_mode_set_active(false);
 		cam_close();
 		subtitles_close();
@@ -1023,11 +1106,6 @@ void game_level_close()
 
 		if (Game_mode & GM_STANDALONE_SERVER) {
 			model_free_all();			// Free all existing models if standalone server
-
-			// clean out interp data as it's better to allocate as needed here instead
-			// of letting it use a bunch of memory
-			extern void model_deallocate_interp_data();
-			model_deallocate_interp_data();
 		}
 	}
 	else
@@ -1039,6 +1117,12 @@ void game_level_close()
 	{
 		scripting::hooks::OnMissionEndHook->run();
 	}
+
+	// put the next mission back, unless a script chose a different one in the meantime
+	if (closing_mission_filename[0] != '\0' && !strcmp(Game_current_mission_filename, closing_mission_filename))
+		strcpy_s(Game_current_mission_filename, next_mission_filename);
+
+	Game_level_state = GameLevelState::NOT_INITED;
 }
 
 time_t load_gl_init;
@@ -1054,6 +1138,8 @@ void game_level_init()
 {
 	game_busy( NOX("** starting game_level_init() **") );
 	load_gl_init = time(nullptr);
+
+	Game_level_state = GameLevelState::INITED;
 
 	// seed the random number generator in multiplayer
 	if ( Game_mode & GM_MULTIPLAYER ) {
@@ -1094,6 +1180,7 @@ void game_level_init()
 	Multi_ping_timestamp = UI_TIMESTAMP::invalid();
 
 	obj_init();						// Must be inited before the other systems
+	model_instance_free_all();
 
 	if ( !(Game_mode & GM_STANDALONE_SERVER) ) {
 		model_page_in_start();		// mark any existing models as unused but don't unload them yet
@@ -1483,6 +1570,7 @@ void game_post_level_init()
 {
 	TRACE_SCOPE(tracing::LoadPostMissionLoad);
 
+	gr_reset_temporal_history();
 	HUD_init();
 	hud_setup_escort_list();
 	mission_hotkey_set_defaults();	// set up the default hotkeys (from mission file)
@@ -1541,6 +1629,10 @@ void game_post_level_init()
 bool game_start_mission()
 {
 	mprintf(( "=================== STARTING LEVEL LOAD ==================\n" ));
+
+	// some paths (red alert replay, skipping a mission, a scripted campaign jump) get here without closing the previous level
+	if (Game_level_state == GameLevelState::INITED)
+		game_level_close();
 
 	int s1 __UNUSED = timer_get_milliseconds();
 
@@ -1953,12 +2045,23 @@ void game_init()
 
 	mod_table_init();		// load in all the mod dependent settings
 
+	auto* options_manager = options::OptionsManager::instance();
 	// Must be run after mod table is parsed so we know the value of Using_in_game_options
 	// Must be run before everything else inits so we can init those with the correct
 	// default values or user preferences
- 	if (Using_in_game_options) {
+	if (Using_in_game_options) {
 		default_settings_init(); // load in current preferred default options values, if any
-		options::OptionsManager::instance()->loadInitialValues();
+	}
+
+	// Apply the legacy player preference after mod defaults and before saved in-game options.
+	const auto max_fps = os_config_read_uint(nullptr, NOX("MaxFPS"), 0);
+	if (max_fps >= MIN_FRAMERATE_CAP && max_fps <= MAX_FRAMERATE_CAP &&
+		(!Using_in_game_options || !options_manager->isOptionEnforced(FramerateCapOption->getConfigKey()))) {
+		Framerate_cap = static_cast<int>(max_fps);
+	}
+
+	if (Using_in_game_options) {
+		options_manager->loadInitialValues();
 	}
 
 	// initialize localization module. Make sure this is done AFTER initialzing OS.
@@ -1987,6 +2090,11 @@ void game_init()
 		std_init_standalone();
 	}
 
+	if (Cmdline_NoFPSCap) {
+		options::OptionsManager::instance()->setOverride("Graphics.FramerateCap",
+			std::unique_ptr<json_t>(json_integer(Framerate_cap)), "-no_fps_capping");
+	}
+
 	// verify that he has a valid ships.tbl (will Game_ships_tbl_valid if so)
 	verify_ships_tbl();
 
@@ -2001,15 +2109,7 @@ void game_init()
 	Use_fullscreen_at_startup = os_config_read_uint( nullptr, NOX("ForceFullscreen"), 1 );
 #endif
 
-	// change FPS cap if told to do so (for those who can't use vsync or where vsync isn't enough)
-	uint max_fps = 0;
-	if ( (max_fps = os_config_read_uint(nullptr, NOX("MaxFPS"), 0)) != 0 ) {
-		if ( (max_fps > 15) && (max_fps < 120) ) {
-			Framerate_cap = (int)max_fps;
-		}
-	}
-
-	Asteroids_enabled = 1;		
+	Asteroids_enabled = 1;
 
 /////////////////////////////
 // SOUND INIT START
@@ -2038,6 +2138,8 @@ void game_init()
 		exit(1);
 		return;
 	}
+
+	hud_vr_init();
 
 	if (LoggingEnabled && Cmdline_debug_window) {
 		outwnd_debug_window_init();
@@ -2072,6 +2174,9 @@ void game_init()
 
 	font::init();					// loads up all fonts
 	font::checkFontOptions();
+
+	// Initialize the mod-defined ImGui font after the font tables have been loaded.
+	gr_init_imgui_font();
 	
 	// add title screen
 	game_title_screen_display();
@@ -2480,7 +2585,6 @@ void game_show_framerate()
 	modelstats_num_polys = 0;
 	modelstats_num_polys_drawn = 0;
 	modelstats_num_verts = 0;
-	modelstats_num_sortnorms = 0;
 #endif
 }
 
@@ -3028,7 +3132,7 @@ DCF(framerate_cap, "Sets the framerate cap")
 	if (dc_optional_string_either("help", "--help")) {
 		dc_printf("Usage: framerate_cap [n]\nwhere n is the frames per second to cap framerate at.\n");
 		dc_printf("If n is 0 or omitted, then the framerate cap is removed\n");
-		dc_printf("[n] must be from 1 to 120.\n");
+		dc_printf("[n] must be from 1 to %d.\n", MAX_FRAMERATE_CAP);
 		process = false;
 	}
 
@@ -3050,8 +3154,8 @@ DCF(framerate_cap, "Sets the framerate cap")
 		Framerate_cap = 0;
 	}
 
-	if ((Framerate_cap < 0) || (Framerate_cap > 120)) {
-		dc_printf( "Illegal value for framerate cap. (Must be from 1-120) \n");
+	if ((Framerate_cap < 0) || (Framerate_cap > MAX_FRAMERATE_CAP)) {
+		dc_printf("Illegal value for framerate cap. (Must be from 1-%d) \n", MAX_FRAMERATE_CAP);
 		Framerate_cap = 0;
 	}
 
@@ -3312,6 +3416,9 @@ camid game_render_frame_setup()
 	// This code is supposed to detect camera "cuts"... like going between
 	// different views.
 	bool camera_cut = false;
+	if (last_Viewer_mode != Viewer_mode) {
+		gr_reset_temporal_history();
+	}
 	if ( (last_Viewer_mode != Viewer_mode)
 		|| (last_Game_mode != Game_mode)
 		|| (fov_changed)
@@ -3644,6 +3751,7 @@ void game_render_frame( camid cid, const vec3d* offset, const matrix* rot_offset
 
 	gr_set_proj_matrix(Proj_fov, gr_screen.clip_aspect, Min_draw_distance, Max_draw_distance);
 	gr_set_view_matrix(&Eye_position, &Eye_matrix);
+	gr_capture_scene_camera();
 
 	if ( Game_subspace_effect )	{
 		stars_draw(0,0,0,1,0);
@@ -4023,30 +4131,36 @@ bool game_actually_playing()
 	return (state == GS_STATE_GAME_PLAY) || (state == GS_STATE_DEATH_DIED) || (state == GS_STATE_DEATH_BLEW_UP);
 }
 
-void game_render_hud(camid cid, const fov_t* fov_override = nullptr)
+void game_render_hud(camid cid)
 {
 	gr_reset_clip();
 
-	//Since we render things twice in VR mode, frametime needs to be halved for HUD, as the HUD uses the frametime to advance ANI's and crucially, the missile lock...
-	float frametime = openxr_enabled() ? flFrametime * 0.5f : flFrametime;
+	const bool vr_panel = hud_vr_drawing_panel();
 
 	if(cid.isValid()) {
 		g3_start_frame(0);		// 0 = turn zbuffering off
-		g3_set_view( cid.getCamera() );
 
-		if (fov_override)
-			g3_set_fov(*fov_override);
+		if (vr_panel) {
+			hud_vr_set_view();
+		} else {
+			g3_set_view( cid.getCamera() );
+		}
 
-		hud_render_preprocess(frametime);
+		hud_render_preprocess(flFrametime);
 
 		g3_end_frame();
 	}
 
 	// main HUD rendering function
-	hud_render_all(frametime);
+	hud_render_all(flFrametime);
 
 	// Diminish the palette effect
 	game_flash_diminish(flFrametime);
+
+	// It covers each eye's whole view, so it goes over the VR HUD panel instead of into it
+	if (!vr_panel) {
+		game_flash_draw();
+	}
 }
 
 //100% blackness
@@ -4209,6 +4323,13 @@ void game_do_full_frame(DEBUG_TIMER_SIG const vec3d* offset = nullptr, const mat
 
 	camid cid = game_render_frame_setup();
 
+	// The VR HUD panel hangs off the camera as set up here, before game_render_frame() adds the head tracking to it
+	vec3d hud_camera_pos = vmd_zero_vector;
+	matrix hud_camera_orient = vmd_identity_matrix;
+	if (openxr_in_stereo_frame() && cid.getCamera() != nullptr) {
+		cid.getCamera()->get_info(&hud_camera_pos, &hud_camera_orient);
+	}
+
 	game_render_frame(cid, offset, rot_offset, fov_override);
 
 	//Cutscene bars
@@ -4219,38 +4340,51 @@ void game_do_full_frame(DEBUG_TIMER_SIG const vec3d* offset = nullptr, const mat
 		cid.getCamera()->get_info(&Net_player->s_info.eye_pos, &Net_player->s_info.eye_orient);
 	}
 
-	Scripting_didnt_draw_hud = 1;
-	auto scripting_param_list = scripting::hook_param_list(
-		scripting::hook_param("Self", 'o', Viewer_obj),
-		scripting::hook_param("Player", 'o', Player_obj)
-	);
+	const auto vr_hud = hud_vr_begin_maybe(&hud_camera_pos, &hud_camera_orient);
 
-	if (scripting::hooks::OnHudDraw->isActive()) {
-		Scripting_didnt_draw_hud = scripting::hooks::OnHudDraw->isOverride(scripting::hooks::ObjectDrawConditions{ Viewer_obj }, scripting_param_list) ? 0 : 1;
-	}
+	if (vr_hud != VrHudPass::Reuse) {
+		Scripting_didnt_draw_hud = 1;
+		auto scripting_param_list = scripting::hook_param_list(
+			scripting::hook_param("Self", 'o', Viewer_obj),
+			scripting::hook_param("Player", 'o', Player_obj)
+		);
 
-	if (Scripting_didnt_draw_hud) {
-		GR_DEBUG_SCOPE("Render HUD");
-		TRACE_SCOPE(tracing::RenderHUD);
-
-		game_render_hud(cid, fov_override);
-	}
-	HUD_reset_clip();
-
-	if ((Game_detail_flags & DETAIL_FLAG_HUD) && (!(Game_mode & GM_MULTIPLAYER) || ((Game_mode & GM_MULTIPLAYER) && !(Net_player->flags & NETINFO_FLAG_OBSERVER)))) {
-		anim_render_all(0, flFrametime);
-	}
-
-	if (!(Viewer_mode & (VM_EXTERNAL | VM_DEAD_VIEW | VM_WARP_CHASE | VM_PADLOCK_ANY)))
-	{
-		TRACE_SCOPE(tracing::RenderHUDHook);
-
-		// see also hu.isOnHudDrawCalled()
 		if (scripting::hooks::OnHudDraw->isActive()) {
-			if (fov_override)
-				g3_set_fov(*fov_override);
+			Scripting_didnt_draw_hud = scripting::hooks::OnHudDraw->isOverride(scripting::hooks::ObjectDrawConditions{ Viewer_obj }, scripting_param_list) ? 0 : 1;
+		}
 
-			scripting::hooks::OnHudDraw->run(scripting::hooks::ObjectDrawConditions{ Viewer_obj }, std::move(scripting_param_list));
+		if (Scripting_didnt_draw_hud) {
+			GR_DEBUG_SCOPE("Render HUD");
+			TRACE_SCOPE(tracing::RenderHUD);
+
+			game_render_hud(cid);
+		}
+		HUD_reset_clip();
+
+		if ((Game_detail_flags & DETAIL_FLAG_HUD) && (!(Game_mode & GM_MULTIPLAYER) || ((Game_mode & GM_MULTIPLAYER) && !(Net_player->flags & NETINFO_FLAG_OBSERVER)))) {
+			anim_render_all(0, flFrametime);
+		}
+
+		if (!(Viewer_mode & (VM_EXTERNAL | VM_DEAD_VIEW | VM_WARP_CHASE | VM_PADLOCK_ANY)))
+		{
+			TRACE_SCOPE(tracing::RenderHUDHook);
+
+			// see also hu.isOnHudDrawCalled()
+			if (scripting::hooks::OnHudDraw->isActive()) {
+				scripting::hooks::OnHudDraw->run(scripting::hooks::ObjectDrawConditions{ Viewer_obj }, std::move(scripting_param_list));
+			}
+		}
+	}
+
+	if (vr_hud == VrHudPass::Panel) {
+		hud_vr_end();
+	}
+
+	if (vr_hud != VrHudPass::Direct) {
+		hud_vr_draw_panel(*fov_override);
+
+		if (Scripting_didnt_draw_hud) {
+			game_flash_draw();
 		}
 	}
 
@@ -5250,7 +5384,7 @@ void game_process_event( int current_state, int event )
 				shipfx_warpout_start( Player_obj );
 				Player->control_mode = PCM_WARPOUT_STAGE2;
 
-				if (!(The_mission.ai_profile->flags[AI::Profile_Flags::No_warp_camera])) {
+				if (!(The_mission.ai_profile()->flags[AI::Profile_Flags::No_warp_camera])) {
 					Player->saved_viewer_mode = Viewer_mode;
 					Viewer_mode |= VM_WARP_CHASE;
 					Warp_camera = warp_camera(Player_obj);
@@ -5952,7 +6086,7 @@ void game_enter_state( int old_state, int new_state )
 			const auto result = mission_load_up_campaign(pilot_just_committed);
 
 			// if there was a problem, pass an empty main hall which will set up appropriate defaults
-			if (result != 0) {
+			if (result != 0 || Campaign.missions.empty()) {
 				main_hall_init("");
 			}
 			// if we're coming from the end of a campaign, we want to load the first mainhall of the campaign
@@ -7201,7 +7335,7 @@ void game_shutdown(void)
 		Cmdline_mod = nullptr;
 	}
 
-	lcl_xstr_close();
+	lcl_close();
 
 	threading::shut_down_task_pool();
 }
@@ -7536,7 +7670,6 @@ void Time_model( int modelnum )
 
 		model_render_params render_info;
 		render_info.set_detail_level_lock(0);
-		model_set_detail_level(0);		// use highest detail level
 		model_render_immediate( &render_info, modelnum, &model_orient, &model_pos );	//|MR_NO_POLYS );
 
 		g3_end_frame();

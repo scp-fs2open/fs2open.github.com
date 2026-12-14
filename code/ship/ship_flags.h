@@ -36,6 +36,7 @@ namespace Ship {
         No_autorepair_if_disabled,  // Inversion of the above; allow a specific subsystem not to repair itself after being disabled if the ship has the "repair disabled subsystems" flag - MageKing17
 		Forced_target,				// The turrets current target is being forced by SEXP, and won't let it go until it dies or is cleared by SEXP
 		Forced_subsys_target,		// The turrets current subsystem target is being forced by SEXP, implies Forced_target
+		Turret_protected,			// turrets don't pick this subsystem to aim at, though they can still hit it
 
 		NUM_VALUES
 	};
@@ -220,6 +221,7 @@ namespace Ship {
 		Large_ship_deathroll,			// Asteroth - big ships dont normally deathroll, this makes them do it!
 		Disable_all_generic_impact_debris,    // wookieejedi - Don't spawn debris on impact
 		Disable_all_generic_explosion_debris, // wookieejedi - Don't spawn debris on explosion
+		Ship_trails_everywhere,			// show contrails regardless of the mission's nebula and "Toggle Ship Trails" flags
 
 		NUM_VALUES
 	};
