@@ -9462,6 +9462,7 @@ static bool prop_packet_claim_signature(ushort signature, const char* name)
 		if (holder == nullptr || stricmp(holder->prop_name, name) != 0) {
 			prop_packet_dropped(name, signature, "another object has its network signature");
 		}
+
 		return false;
 	}
 
@@ -9596,6 +9597,7 @@ static void process_prop_exited(ubyte* data, int& offset, bool apply)
 	} else if (status == PropStatus::NOT_YET_PRESENT) {
 		prop_registry_mark_exited(p_prop.registry_index);
 	}
+
 	mprintf(("Prop packet: %s left before this player joined\n", p_prop.name));
 }
 

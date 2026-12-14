@@ -19986,6 +19986,7 @@ void sexp_prop_create(int n)
 
 	// the flag is how the server finds this prop again for a player who joins later
 	prop_id_lookup(Objects[objnum].instance)->flags.set(Prop::Prop_Flags::Made_by_sexp);
+
 	if (MULTIPLAYER_MASTER)
 		send_prop_create_packet(&Objects[objnum]);
 }
@@ -20086,6 +20087,7 @@ void sexp_prop_vanish(int n)
 		auto prop_entry = eval_prop(n);
 		if (prop_entry != nullptr && prop_entry->status == PropStatus::PRESENT) {
 			prop_entry->objp()->flags.set(Object::Object_Flags::Should_be_dead);
+
 			if (MULTIPLAYER_MASTER)
 				send_prop_remove_packet(prop_entry->objp()->net_signature);
 			prop_cleanup(prop_entry->propnum);

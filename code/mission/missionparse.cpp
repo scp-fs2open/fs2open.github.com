@@ -5586,6 +5586,7 @@ void mission_eval_prop_cues()
 		int objnum = parse_create_prop(&p_prop);
 		if (objnum >= 0) {
 			mprintf(("Prop %s spawned on its cue\n", p_prop.name));
+
 			if (MULTIPLAYER_MASTER) {
 				send_prop_spawn_packet(static_cast<int>(&p_prop - Parse_props.data()),
 					Objects[objnum].net_signature,
@@ -5612,9 +5613,11 @@ void mission_eval_prop_cues()
 			}
 			if (timestamp_elapsed(propp.despawn_timestamp)) {
 				objp->flags.set(Object::Object_Flags::Should_be_dead);
+
 				if (MULTIPLAYER_MASTER) {
 					send_prop_remove_packet(objp->net_signature);
 				}
+
 				prop_cleanup(i);
 				mprintf(("Prop %s despawned on its cue\n", propp.prop_name));
 			}
@@ -9967,6 +9970,7 @@ bool check_for_26_3_data()
 		return propp.has_value() && (propp->spawn_cue != Locked_sexp_true || propp->spawn_delay != 0 ||
 									 propp->despawn_cue != Locked_sexp_false || propp->despawn_delay != 0);
 	});
+
 	if (has_prop_cues)
 		return true;
 
