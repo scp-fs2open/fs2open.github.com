@@ -1182,12 +1182,17 @@ float neb2_get_fog_skybox_clip_distance()
 float neb2_get_fade_background_alpha()
 {
 	float visible = 1.0f - Neb2_fade_amount;
-	if (visible <= 0.0f || !light_deferred_enabled())
+
+	// the environment map has no fog pass, and Vulkan has none without post-processing
+	if (visible <= 0.0f || !light_deferred_enabled() || !High_dynamic_range)
 		return visible;
 
 	// the deferred fog pass may already hide some or all of what the fade should, so only the rest is left to do here
+	float fog_near, fog_density;
+	neb2_get_adjusted_fog_values(&fog_near, &fog_density);
 	float sky_distance = std::min(neb2_get_fog_skybox_clip_distance(), Max_draw_distance);
-	float through_fog = powf(neb2_get_faded_visibility(), (sky_distance - Neb2_fog_near_distance) / 1000.0f);
+	float through_fog = powf(fog_density, sky_distance - fog_near);
+
 	return visible / std::clamp(through_fog, visible, 1.0f);
 }
 
