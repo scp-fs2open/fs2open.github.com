@@ -76,6 +76,16 @@ extern GLint GL_max_renderbuffer_size;
 void opengl_switch_arb(int unit, int state);
 void opengl_tcache_init();
 void opengl_free_texture_slot(bitmap_slot* slot);
+
+/**
+ * @brief Removes a texture cache slot's bytes from GL_texture_bytes_used
+ *
+ * Call this at each site that drops the texture data of a slot, immediately before the code that
+ * clears the slot. The function sets the size of the slot to 0, thus a second call for the same
+ * slot does nothing.
+ */
+void opengl_texture_release_bytes(tcache_slot_opengl* t);
+
 void opengl_tcache_flush();
 void opengl_tcache_shutdown();
 void opengl_tcache_frame();

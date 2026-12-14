@@ -121,6 +121,7 @@ void gr_opengl_bm_page_in_prepare()
 					gr_bm_free_data(bm_get_slot(frame), true);
 				} else {
 					// a frame that failed to upload can still hold the id of the texture the others free
+					opengl_texture_release_bytes(frame_texture);
 					frame_texture->reset();
 				}
 			}

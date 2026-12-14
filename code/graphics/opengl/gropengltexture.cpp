@@ -65,14 +65,7 @@ int opengl_create_texture (int bitmap_handle, int bitmap_type, tcache_slot_openg
 // itself stays alive until the last frame goes away.
 static size_t GL_texture_bytes_used = 0;
 
-/**
- * @brief Removes a texture cache slot's bytes from GL_texture_bytes_used
- *
- * Call this at each site that drops the texture data of a slot, immediately before the code that
- * clears the slot. The function sets the size of the slot to 0, thus a second call for the same
- * slot does nothing.
- */
-static void opengl_texture_release_bytes(tcache_slot_opengl* t)
+void opengl_texture_release_bytes(tcache_slot_opengl* t)
 {
 	GL_texture_bytes_used -= static_cast<size_t>(t->size);
 	t->size = 0;
