@@ -1397,7 +1397,8 @@ void wing_editor::OnWingFormationAlign()
 
 void wing_editor::OnAddShip()
 {
-	if (update_data())
+	// the ship editor too, so the copy gets the leader's latest values
+	if (update_dialog_boxes())
 		return;
 
 	auto wingp = &Wings[cur_wing];
@@ -1429,6 +1430,7 @@ void wing_editor::OnAddShip()
 	get_absolute_wing_pos(&Objects[objnum].pos, anchor_objp, cur_wing, wingp->wave_count, false);
 	Objects[objnum].orient = anchor_objp->orient;
 	add_ship_to_wing(Objects[objnum].instance, cur_wing);
+	mark_wing(cur_wing);
 
 	set_modified();
 	initialize_data(1);
