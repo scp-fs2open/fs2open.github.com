@@ -1230,14 +1230,169 @@ static void ingame_set_wing_gauge_slots(wing* wingp)
 	}
 }
 
+// creates one of the server's ships on the joiner; false if the record is bad
+static bool process_ingame_ship(ubyte* data, int& offset)
+{
+	int team;
+	ushort net_signature;
+	short wing_data;
+	char ship_name[255] = "";
+	p_object *p_objp;
+	int ship_num, objnum;
+	ubyte flag_size;
+
+	GET_STRING( ship_name );
+	GET_USHORT( net_signature );
+	GET_DATA( flag_size );
+
+	ubyte temp;
+	SCP_vector<ubyte> ship_flags, object_flags;
+
+	for (ubyte i = 0; i < flag_size; i++) {
+		GET_DATA(temp);
+		ship_flags.push_back(temp);
+	}
+
+	GET_DATA( flag_size );
+
+	for (ubyte i = 0; i < flag_size; i++) {
+		GET_DATA(temp);
+		object_flags.push_back(temp);
+	}
+
+	GET_INT( team );		
+	GET_SHORT( wing_data );
+	if (wing_data < -1 || wing_data >= Num_wings) {
+		mprintf(("ABORTING in-game join since the server put ship %s in bad wing %d!\n", ship_name, wing_data));
+		return false;
+	}
+
+	if(wing_data >= 0){
+		int current_wave;
+		GET_INT(current_wave);
+		if (current_wave < 0 || current_wave > Wings[wing_data].num_waves) {
+			mprintf(("ABORTING in-game join on bad wave %d for wing %s!\n", current_wave, Wings[wing_data].name));
+			return false;
+		}
+		Wings[wing_data].current_wave = current_wave;
+	}
+
+	// lookup ship in the registry
+	auto entry = ship_registry_get(ship_name);
+	p_objp = entry ? entry->p_objp_or_null() : nullptr;
+	if (p_objp == nullptr) {
+		mprintf(("ABORTING in-game join since FSO couldn't find ship %s in either arrival list or in mission!\n", ship_name));
+		return false;
+	}
+
+	// docked group members hold provisional signatures, so only an already-listed ship counts as a repeat
+	object* existing = multi_get_network_object(net_signature);
+	bool sig_listed = existing != nullptr && existing->type == OBJ_SHIP && Ingame_ship_listed[existing->instance];
+	bool name_listed =
+		entry->status == ShipStatus::PRESENT && entry->shipnum >= 0 && Ingame_ship_listed[entry->shipnum];
+	if (sig_listed || name_listed) {
+		mprintf(("ABORTING in-game join on a repeated ship record for %s!\n", ship_name));
+		return false;
+	}
+
+	// go ahead and create the parse object.  Set the network signature of this guy before
+	// creation
+
+	// multi_set_network_signature uncommented by Kazan on 11-04-2004
+	 multi_set_network_signature( net_signature, MULTI_SIG_SHIP );
+
+	// docked ships are created as a group from the dock leader; the group may already exist from an earlier record
+	if (!object_is_docked(p_objp) || p_objp->created_object == nullptr) {
+		parse_create_object(object_is_docked(p_objp) ? parse_object_find_dock_leader(p_objp) : p_objp);
+	}
+
+	if (p_objp->created_object == nullptr) {
+		mprintf(("ABORTING in-game join since ship %s was not created with its docked group!\n", ship_name));
+		return false;
+	}
+	objnum = OBJ_INDEX(p_objp->created_object);
+	ship_num = Objects[objnum].instance;
+	if (Ingame_ship_listed[ship_num]) {
+		mprintf(("ABORTING in-game join on a second record for ship %s!\n", ship_name));
+		return false;
+	}
+	Objects[objnum].flags.reset();
+	Objects[objnum].flags.set_from_vector(object_flags);
+	Objects[objnum].net_signature = net_signature;
+
+	// Cyborg17 also add this ship to the multi ship tracking and interpolation struct
+	multi_rollback_ship_record_add_ship(objnum);
+
+	// assign any common data
+	strcpy_s(Ships[ship_num].ship_name, ship_name);
+	Ships[ship_num].flags.reset();
+	Ships[ship_num].flags.set_from_vector(ship_flags);
+	Ships[ship_num].team = team;
+	Ships[ship_num].wingnum = (int)wing_data;				
+	Ingame_ship_listed[ship_num] = true;
+
+	return true;
+}
+
+// rebuilds one of the server's wings from the ships already created; false if the record is bad
+static bool process_ingame_wing(ubyte* data, int& offset, int bytes_available)
+{
+	short wingnum;
+	wing_membership members;
+	int arrived, destroyed, departed, vanished, wave;
+	ubyte gone;
+
+	GET_SHORT(wingnum);
+	bool members_ok = wingnum >= 0 && wingnum < Num_wings &&
+		get_wing_membership(data, offset, bytes_available, members);
+	if (!members_ok) {
+		mprintf(("ABORTING in-game join on a bad member list for wing %d!\n", wingnum));
+		return false;
+	}
+
+	// the five totals, the gone mark and the next record's type
+	if (offset + static_cast<int>(5 * sizeof(int) + 2 * sizeof(ubyte)) > bytes_available) {
+		mprintf(("ABORTING in-game join on a short record for wing %d!\n", wingnum));
+		return false;
+	}
+
+	GET_INT(arrived);
+	GET_INT(destroyed);
+	GET_INT(departed);
+	GET_INT(vanished);
+	GET_INT(wave);
+	GET_DATA(gone);
+
+	// no upper bound: a respawn puts a player ship back in its wing without counting a new arrival
+	if (arrived < 0 || destroyed < 0 || departed < 0 || vanished < 0) {
+		mprintf(("ABORTING in-game join on a negative total for wing %d!\n", wingnum));
+		return false;
+	}
+
+	if (wave < 0 || wave > Wings[wingnum].num_waves || gone > 1) {
+		mprintf(("ABORTING in-game join on bad wave %d or gone mark %d for wing %d!\n", wave, gone, wingnum));
+		return false;
+	}
+
+	obj_merge_created_list();
+	ingame_delete_unlisted_ships();
+	set_wing_membership(&Wings[wingnum], members);
+	Wings[wingnum].total_arrived_count = arrived;
+	Wings[wingnum].total_destroyed = destroyed;
+	Wings[wingnum].total_departed = departed;
+	Wings[wingnum].total_vanished = vanished;
+	Wings[wingnum].current_wave = wave;
+	Wings[wingnum].flags.set(Ship::Wing_Flags::Gone, gone == 1);
+	ingame_set_wing_gauge_slots(&Wings[wingnum]);
+
+	return true;
+}
+
 void process_ingame_ships_packet( ubyte *data, header *hinfo )
 {
-	int offset, team, j;
+	int offset, j;
 	ubyte p_type;
-	ushort net_signature;	
-	short wing_data;	
 	int team_val, slot_index, idx;
-	char ship_name[255] = "";
 	object *objp;
 
 	// go through the ship obj list and delete everything. YEAH
@@ -1277,158 +1432,21 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 	offset = HEADER_LENGTH;
 
 	// go
-	GET_DATA( p_type );	
-	while ( p_type == INGAME_SHIP_NEXT || p_type == INGAME_SHIP_WING ) {
-		if (p_type == INGAME_SHIP_WING) {
-			short wingnum;
-			wing_membership members;
-			int arrived, destroyed, departed, vanished, wave;
-			ubyte gone;
-			GET_SHORT(wingnum);
-			bool members_ok = wingnum >= 0 && wingnum < Num_wings &&
-				get_wing_membership(data, offset, hinfo->bytes_available, members);
-			if (!members_ok) {
-				mprintf(("ABORTING in-game join on a bad member list for wing %d!\n", wingnum));
-				ingame_ships_packet_abort(hinfo);
-				return;
-			}
-			if (offset + 5 * static_cast<int>(sizeof(int)) + static_cast<int>(sizeof(gone) + sizeof(p_type)) >
-				hinfo->bytes_available) {
-				mprintf(("ABORTING in-game join on a short record for wing %d!\n", wingnum));
-				ingame_ships_packet_abort(hinfo);
-				return;
-			}
-			GET_INT(arrived);
-			GET_INT(destroyed);
-			GET_INT(departed);
-			GET_INT(vanished);
-			GET_INT(wave);
-			GET_DATA(gone);
-			// no upper bound: a respawn puts a player ship back in its wing without counting a new arrival
-			if (arrived < 0 || destroyed < 0 || departed < 0 || vanished < 0) {
-				mprintf(("ABORTING in-game join on a negative total for wing %d!\n", wingnum));
-				ingame_ships_packet_abort(hinfo);
-				return;
-			}
-			if (wave < 0 || wave > Wings[wingnum].num_waves || gone > 1) {
-				mprintf(("ABORTING in-game join on bad wave %d or gone mark %d for wing %d!\n", wave, gone, wingnum));
-				ingame_ships_packet_abort(hinfo);
-				return;
-			}
-			obj_merge_created_list();
-			ingame_delete_unlisted_ships();
-			set_wing_membership(&Wings[wingnum], members);
-			Wings[wingnum].total_arrived_count = arrived;
-			Wings[wingnum].total_destroyed = destroyed;
-			Wings[wingnum].total_departed = departed;
-			Wings[wingnum].total_vanished = vanished;
-			Wings[wingnum].current_wave = wave;
-			Wings[wingnum].flags.set(Ship::Wing_Flags::Gone, gone == 1);
-			ingame_set_wing_gauge_slots(&Wings[wingnum]);
-			GET_DATA(p_type);
-			continue;
-		}
-
-		p_object *p_objp;
-		int ship_num, objnum;
-		ubyte flag_size;
-
-		GET_STRING( ship_name );
-		GET_USHORT( net_signature );
-		GET_DATA( flag_size );
-
-		ubyte temp;
-		SCP_vector<ubyte> ship_flags, object_flags;
-
-		for (ubyte i = 0; i < flag_size; i++) {
-			GET_DATA(temp);
-			ship_flags.push_back(temp);
-		}
-
-		GET_DATA( flag_size );
-
-		for (ubyte i = 0; i < flag_size; i++) {
-			GET_DATA(temp);
-			object_flags.push_back(temp);
-		}
-
-		GET_INT( team );		
-		GET_SHORT( wing_data );
-		if (wing_data < -1 || wing_data >= Num_wings) {
-			mprintf(("ABORTING in-game join since the server put ship %s in bad wing %d!\n", ship_name, wing_data));
-			ingame_ships_packet_abort(hinfo);
-			return;
-		}
-		if(wing_data >= 0){
-			int current_wave;
-			GET_INT(current_wave);
-			if (current_wave < 0 || current_wave > Wings[wing_data].num_waves) {
-				mprintf(("ABORTING in-game join on bad wave %d for wing %s!\n", current_wave, Wings[wing_data].name));
-				ingame_ships_packet_abort(hinfo);
-				return;
-			}
-			Wings[wing_data].current_wave = current_wave;
-		}
-
-		// lookup ship in the registry
-		auto entry = ship_registry_get(ship_name);
-		p_objp = entry ? entry->p_objp_or_null() : nullptr;
-		if (p_objp == nullptr) {
-			mprintf(("ABORTING in-game join since FSO couldn't find ship %s in either arrival list or in mission!\n", ship_name));
-			ingame_ships_packet_abort(hinfo);
-			return;
-		}
-
-		// docked group members hold provisional signatures, so only an already-listed ship counts as a repeat
-		object* existing = multi_get_network_object(net_signature);
-		bool sig_listed = existing != nullptr && existing->type == OBJ_SHIP && Ingame_ship_listed[existing->instance];
-		bool name_listed =
-			entry->status == ShipStatus::PRESENT && entry->shipnum >= 0 && Ingame_ship_listed[entry->shipnum];
-		if (sig_listed || name_listed) {
-			mprintf(("ABORTING in-game join on a repeated ship record for %s!\n", ship_name));
-			ingame_ships_packet_abort(hinfo);
-			return;
-		}
-
-		// go ahead and create the parse object.  Set the network signature of this guy before
-		// creation
-
-		// multi_set_network_signature uncommented by Kazan on 11-04-2004
-		 multi_set_network_signature( net_signature, MULTI_SIG_SHIP );
-
-		// docked ships are created as a group from the dock leader; the group may already exist from an earlier record
-		if (!object_is_docked(p_objp) || p_objp->created_object == nullptr) {
-			parse_create_object(object_is_docked(p_objp) ? parse_object_find_dock_leader(p_objp) : p_objp);
-		}
-		if (p_objp->created_object == nullptr) {
-			mprintf(("ABORTING in-game join since ship %s was not created with its docked group!\n", ship_name));
-			ingame_ships_packet_abort(hinfo);
-			return;
-		}
-		objnum = OBJ_INDEX(p_objp->created_object);
-		ship_num = Objects[objnum].instance;
-		if (Ingame_ship_listed[ship_num]) {
-			mprintf(("ABORTING in-game join on a second record for ship %s!\n", ship_name));
-			ingame_ships_packet_abort(hinfo);
-			return;
-		}
-		Objects[objnum].flags.reset();
-		Objects[objnum].flags.set_from_vector(object_flags);
-		Objects[objnum].net_signature = net_signature;
-
-		// Cyborg17 also add this ship to the multi ship tracking and interpolation struct
-		multi_rollback_ship_record_add_ship(objnum);
-
-		// assign any common data
-		strcpy_s(Ships[ship_num].ship_name, ship_name);
-		Ships[ship_num].flags.reset();
-		Ships[ship_num].flags.set_from_vector(ship_flags);
-		Ships[ship_num].team = team;
-		Ships[ship_num].wingnum = (int)wing_data;				
-		Ingame_ship_listed[ship_num] = true;
+	do {
+		bool ok = true;
 
 		GET_DATA( p_type );
-	}
+		if (p_type == INGAME_SHIP_NEXT) {
+			ok = process_ingame_ship(data, offset);
+		} else if (p_type == INGAME_SHIP_WING) {
+			ok = process_ingame_wing(data, offset, hinfo->bytes_available);
+		}
+
+		if (!ok) {
+			ingame_ships_packet_abort(hinfo);
+			return;
+		}
+	} while ( p_type == INGAME_SHIP_NEXT || p_type == INGAME_SHIP_WING );
 
 	PACKET_SET_SIZE();
 
@@ -1479,13 +1497,111 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 	}
 }
 
+static void send_ingame_ship(ubyte* data, int& packet_size, object* objp)
+{
+	const ship* shipp = &Ships[objp->instance];
+	short wing_data;
+	SCP_vector<ubyte> ship_flags_out, obj_flags_out;
+
+	//  add the ship name and other information such as net signature, ship and object(?) flags.
+	ADD_STRING( shipp->ship_name );
+	ADD_USHORT( objp->net_signature );
+	
+	// this flag describes a lookup table in our own memory; it should not be passed to other clients
+	auto flags_to_send = shipp->flags;
+	flags_to_send.remove(Ship::Ship_Flags::Subsystem_cache_valid);
+
+	// the joiner never runs a warp-in or a departure that began before the list, so such a ship is sent as present
+	flags_to_send.remove(Ship::Ship_Flags::Arriving_stage_1);
+	flags_to_send.remove(Ship::Ship_Flags::Arriving_stage_1_dock_follower);
+	flags_to_send.remove(Ship::Ship_Flags::Arriving_stage_2);
+	flags_to_send.remove(Ship::Ship_Flags::Arriving_stage_2_dock_follower);
+	flags_to_send.remove(Ship::Ship_Flags::Depart_warp);
+	flags_to_send.remove(Ship::Ship_Flags::Depart_dockbay);
+
+	auto check = flags_to_send.to_ubyte_vector(ship_flags_out);
+	Assertion(check <= 255, "Somehow FSO thinks there are too many ship flags, %d * 8 to be exact. Please report!", static_cast<int>(check));
+
+	auto temp_size = static_cast<ubyte>(check);
+	ADD_DATA(temp_size);
+
+	for (auto& item : ship_flags_out){
+		ADD_DATA(item);
+	} 
+
+	check = objp->flags.to_ubyte_vector(obj_flags_out);
+
+	Assertion(check <= 255, "Somehow FSO thinks there are too many object flags, %d * 8 to be exact. Please report!", static_cast<int>(check));
+
+	temp_size = static_cast<ubyte>(check);
+
+	ADD_DATA(temp_size);
+	for (auto& item : obj_flags_out){
+		ADD_DATA(item);
+	} 
+
+	ADD_INT( shipp->team );
+	wing_data = (short)shipp->wingnum;
+	ADD_SHORT(wing_data);
+	if(wing_data >= 0){
+		ADD_INT(Wings[wing_data].current_wave);
+	}
+}
+
+static void send_ingame_wing(ubyte* data, int& packet_size, wing* wingp)
+{
+	auto wingnum = static_cast<short>(WING_INDEX(wingp));
+	ADD_SHORT(wingnum);
+	add_wing_membership(data, packet_size, wingp);
+
+	// the list leaves out dying members, and the server only counts them as destroyed once their death roll ends
+	int destroyed = wingp->total_destroyed;
+	int listed = wingp->current_count;
+	for (int j = 0; j < wingp->current_count; j++) {
+		if (ship_is_leaving(&Ships[wingp->ship_index[j]])) {
+			destroyed++;
+			listed--;
+		}
+	}
+
+	// with every member dying the joiner has none to end the wing with, so send what wing_maybe_cleanup will leave
+	int wave = wingp->current_wave;
+	bool is_gone = wingp->flags[Ship::Wing_Flags::Gone];
+	if (!is_gone && (wingp->total_arrived_count != 0) && (wingp->current_count > 0) && (listed == 0)) {
+		if (wingp->flags.any_of(Ship::Wing_Flags::Departing, Ship::Wing_Flags::Departure_ordered)) {
+			wave = wingp->num_waves;
+		}
+		is_gone = (wave >= wingp->num_waves) &&
+				  (destroyed + wingp->total_departed + wingp->total_vanished == wingp->total_arrived_count);
+	}
+
+	ADD_INT(wingp->total_arrived_count);
+	ADD_INT(destroyed);
+	ADD_INT(wingp->total_departed);
+	ADD_INT(wingp->total_vanished);
+	ADD_INT(wave);
+	ubyte gone = is_gone ? 1 : 0;
+	ADD_DATA(gone);
+}
+
+// don't send anymore data if we are getting close to the maximum size of this packet.  Send it off and
+// keep going
+static void send_ingame_ships_if_full(net_player* player, ubyte* data, int& packet_size)
+{
+	if (packet_size > (MAX_PACKET_SIZE - INGAME_PACKET_SLOP)) {
+		ubyte p_type = INGAME_SHIP_LIST_EOP;
+		ADD_DATA(p_type);
+		multi_io_send_reliable(player, data, packet_size);
+		BUILD_HEADER(SHIPS_INGAME_PACKET);
+	}
+}
+
 void send_ingame_ships_packet(net_player *player)
 {
 	ubyte data[MAX_PACKET_SIZE];
 	ubyte p_type;
 	ship_obj *so;
 	int packet_size;
-	short wing_data;
 
 	BUILD_HEADER( SHIPS_INGAME_PACKET );
 
@@ -1493,8 +1609,6 @@ void send_ingame_ships_packet(net_player *player)
 	// in wings.  The joiner will take the list, create any ships which should be created, and delete all
 	// other ships after the list is sent.
 	for ( so = GET_FIRST(&Ship_obj_list); so != END_OF_LIST(&Ship_obj_list); so = GET_NEXT(so) ) {
-		ship *shipp = &Ships[Objects[so->objnum].instance];
-
 		if (!ingame_join_lists_ship(&Objects[so->objnum]))
 			continue;
 
@@ -1503,62 +1617,10 @@ void send_ingame_ships_packet(net_player *player)
 			// continue;
 		// }
 
-		SCP_vector<ubyte> ship_flags_out, obj_flags_out;
-
-		//  add the ship name and other information such as net signature, ship and object(?) flags.
 		p_type = INGAME_SHIP_NEXT;
 		ADD_DATA( p_type );
-		ADD_STRING( shipp->ship_name );
-		ADD_USHORT( Objects[so->objnum].net_signature );
-		
-		// this flag describes a lookup table in our own memory; it should not be passed to other clients
-		auto flags_to_send = shipp->flags;
-		flags_to_send.remove(Ship::Ship_Flags::Subsystem_cache_valid);
-
-		// the joiner never runs a warp-in or a departure that began before the list, so such a ship is sent as present
-		flags_to_send.remove(Ship::Ship_Flags::Arriving_stage_1);
-		flags_to_send.remove(Ship::Ship_Flags::Arriving_stage_1_dock_follower);
-		flags_to_send.remove(Ship::Ship_Flags::Arriving_stage_2);
-		flags_to_send.remove(Ship::Ship_Flags::Arriving_stage_2_dock_follower);
-		flags_to_send.remove(Ship::Ship_Flags::Depart_warp);
-		flags_to_send.remove(Ship::Ship_Flags::Depart_dockbay);
-
-		auto check = flags_to_send.to_ubyte_vector(ship_flags_out);
-		Assertion(check <= 255, "Somehow FSO thinks there are too many ship flags, %d * 8 to be exact. Please report!", static_cast<int>(check));
-
-		auto temp_size = static_cast<ubyte>(check);
-		ADD_DATA(temp_size);
-
-		for (auto& item : ship_flags_out){
-			ADD_DATA(item);
-		} 
-
-		check = Objects[so->objnum].flags.to_ubyte_vector(obj_flags_out);
-
-		Assertion(check <= 255, "Somehow FSO thinks there are too many object flags, %d * 8 to be exact. Please report!", static_cast<int>(check));
-
-		temp_size = static_cast<ubyte>(check);
-
-		ADD_DATA(temp_size);
-		for (auto& item : obj_flags_out){
-			ADD_DATA(item);
-		} 
-
-		ADD_INT( shipp->team );
-		wing_data = (short)shipp->wingnum;
-		ADD_SHORT(wing_data);
-		if(wing_data >= 0){
-			ADD_INT(Wings[wing_data].current_wave);
-		}
-
-		// don't send anymore data if we are getting close to the maximum size of this packet.  Send it off and
-		// keep going
-		if ( packet_size > (MAX_PACKET_SIZE - INGAME_PACKET_SLOP) ) {
-			p_type = INGAME_SHIP_LIST_EOP;
-			ADD_DATA( p_type );			
-			multi_io_send_reliable(player, data, packet_size);
-			BUILD_HEADER( SHIPS_INGAME_PACKET );
-		}
+		send_ingame_ship(data, packet_size, &Objects[so->objnum]);
+		send_ingame_ships_if_full(player, data, packet_size);
 	}
 
 	// each wing's record, after every ship record, so the joiner can rebuild the wing
@@ -1566,43 +1628,11 @@ void send_ingame_ships_packet(net_player *player)
 		if (Wings[i].current_wave == 0) {
 			continue;
 		}
-		if (packet_size > (MAX_PACKET_SIZE - INGAME_PACKET_SLOP)) {
-			p_type = INGAME_SHIP_LIST_EOP;
-			ADD_DATA(p_type);
-			multi_io_send_reliable(player, data, packet_size);
-			BUILD_HEADER(SHIPS_INGAME_PACKET);
-		}
+
 		p_type = INGAME_SHIP_WING;
 		ADD_DATA(p_type);
-		auto wingnum = static_cast<short>(i);
-		ADD_SHORT(wingnum);
-		add_wing_membership(data, packet_size, &Wings[i]);
-		// the list leaves out dying members, and the server only counts them as destroyed once their death roll ends
-		int destroyed = Wings[i].total_destroyed;
-		int listed = Wings[i].current_count;
-		for (int j = 0; j < Wings[i].current_count; j++) {
-			if (ship_is_leaving(&Ships[Wings[i].ship_index[j]])) {
-				destroyed++;
-				listed--;
-			}
-		}
-		// with every member dying the joiner has none to end the wing with, so send what wing_maybe_cleanup will leave
-		int wave = Wings[i].current_wave;
-		bool is_gone = Wings[i].flags[Ship::Wing_Flags::Gone];
-		if (!is_gone && (Wings[i].total_arrived_count != 0) && (Wings[i].current_count > 0) && (listed == 0)) {
-			if (Wings[i].flags.any_of(Ship::Wing_Flags::Departing, Ship::Wing_Flags::Departure_ordered)) {
-				wave = Wings[i].num_waves;
-			}
-			is_gone = (wave >= Wings[i].num_waves) &&
-					  (destroyed + Wings[i].total_departed + Wings[i].total_vanished == Wings[i].total_arrived_count);
-		}
-		ADD_INT(Wings[i].total_arrived_count);
-		ADD_INT(destroyed);
-		ADD_INT(Wings[i].total_departed);
-		ADD_INT(Wings[i].total_vanished);
-		ADD_INT(wave);
-		ubyte gone = is_gone ? 1 : 0;
-		ADD_DATA(gone);
+		send_ingame_wing(data, packet_size, &Wings[i]);
+		send_ingame_ships_if_full(player, data, packet_size);
 	}
 
 	// end of the ship list!!!
