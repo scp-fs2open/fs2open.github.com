@@ -1501,11 +1501,13 @@ int psnet_rel_free_send_buffers(PSNET_SOCKET_RELIABLE socketid)
 	}
 
 	int free_buffers = 0;
+
 	for (auto buffer : Reliable_sockets[socketid].sbuffers) {
 		if (buffer == nullptr) {
 			free_buffers++;
 		}
 	}
+
 	return free_buffers;
 }
 

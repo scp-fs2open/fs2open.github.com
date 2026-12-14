@@ -330,6 +330,7 @@ void mission_log_replay_frame()
 		if (si.log_replay_next < 0) {
 			continue;
 		}
+
 		// a player who left, or a new joiner already in that slot, gets nothing more of this replay
 		if (!MULTI_CONNECTED(np) || (np.flags & NETINFO_FLAG_INGAME_JOIN)) {
 			nprintf(("Network",
@@ -349,6 +350,7 @@ void mission_log_replay_frame()
 			bytes += send_mission_log_packet(&Log_entries[si.log_replay_next], true, &np);
 			si.log_replay_next++;
 		}
+
 		if (si.log_replay_next >= end) {
 			nprintf(("Network", "Log replay to player %d finished\n", NET_PLAYER_NUM(&np)));
 			si.log_replay_next = -1;

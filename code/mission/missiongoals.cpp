@@ -1065,6 +1065,7 @@ void mission_process_event( int event )
 		mission_event_fail(event);
 		return;
 	}
+
 	// no return here, because a reset still needs the update packet at the end
 	if (Event_pending_action == EventAction::Reset) {
 		mission_event_reset(event);

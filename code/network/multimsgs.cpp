@@ -3502,9 +3502,11 @@ int send_mission_log_packet(log_entry* entry, bool catch_up, net_player* pl)
 	// a display name travels only when it differs from the name, cut to what a string field can carry
 	SCP_string pname_display = entry->pname_display.substr(0, LOG_DISPLAY_NAME_LENGTH - 1);
 	SCP_string sname_display = entry->sname_display.substr(0, LOG_DISPLAY_NAME_LENGTH - 1);
+
 	if (pname_display != entry->pname) {
 		log_flags |= LOG_UPDATE_PDISPLAY;
 	}
+
 	if (sname_display != entry->sname) {
 		log_flags |= LOG_UPDATE_SDISPLAY;
 	}
@@ -3524,9 +3526,11 @@ int send_mission_log_packet(log_entry* entry, bool catch_up, net_player* pl)
 	ADD_SHORT(secondary_team);
 	ADD_STRING(entry->pname);
 	ADD_STRING(entry->sname);
+
 	if (log_flags & LOG_UPDATE_PDISPLAY) {
 		ADD_STRING(pname_display.c_str());
 	}
+
 	if (log_flags & LOG_UPDATE_SDISPLAY) {
 		ADD_STRING(sname_display.c_str());
 	}
@@ -3536,6 +3540,7 @@ int send_mission_log_packet(log_entry* entry, bool catch_up, net_player* pl)
 	} else {
 		multi_io_send_reliable(pl, data, packet_size);
 	}
+
 	return packet_size;
 }
 
@@ -3562,9 +3567,11 @@ void process_mission_log_packet( ubyte *data, header *hinfo )
 	GET_SHORT(secondary_team);
 	GET_STRING(pname);
 	GET_STRING(sname);
+
 	if (log_flags & LOG_UPDATE_PDISPLAY) {
 		GET_STRING(pname_display);
 	}
+
 	if (log_flags & LOG_UPDATE_SDISPLAY) {
 		GET_STRING(sname_display);
 	}
@@ -5817,11 +5824,13 @@ void process_mission_goal_info_packet( ubyte *data, header *hinfo )
 	// a joiner takes the goal as it stands now, without the message, music or hook of a change
 	if (catch_up) {
 		Mission_goals[goal_num].satisfied = new_status;
+
 		if (valid) {
 			Mission_goals[goal_num].type &= ~INVALID_GOAL;
 		} else {
 			Mission_goals[goal_num].type |= INVALID_GOAL;
 		}
+
 		return;
 	}
 
@@ -8618,6 +8627,7 @@ void send_event_update_packet(int event, ubyte update_flags, net_player* pl)
 	ADD_INT(Mission_events[event].flags);
 	ADD_INT(Mission_events[event].result);
 	ADD_INT(Mission_events[event].count);
+
 	if (update_flags & EVENT_UPDATE_STAMP) {
 		ADD_INT(stamp_offset);
 	}
@@ -8663,6 +8673,7 @@ static void event_update_change(int event, int old_flags)
 
 	if (ev.result && !ev.satisfied_time.isValid()) {
 		ev.satisfied_time = _timestamp();
+
 		if (!ev.objective_text.empty()) {
 			mission_event_set_completion_sound_timestamp();
 		}
@@ -8689,9 +8700,11 @@ void process_event_update_packet(ubyte *data, header *hinfo)
 	GET_INT(new_flags);
 	GET_INT(new_result);
 	GET_INT(new_count);
+
 	if (update_flags & EVENT_UPDATE_STAMP) {
 		GET_INT(stamp_offset);
 	}
+
 	PACKET_SET_SIZE();
 
 	if (u_event >= Mission_events.size()) {
@@ -8729,6 +8742,7 @@ void process_event_update_packet(ubyte *data, header *hinfo)
 	if(!(store_flags & MEF_DIRECTIVE_SPECIAL) && (Mission_events[u_event].flags & MEF_DIRECTIVE_SPECIAL)){
 		mission_event_set_directive_special(u_event);
 	}
+
 	// if we went directive special to non directive special (a reset leaves the shared timer alone, as on the server)
 	else if ((store_flags & MEF_DIRECTIVE_SPECIAL) && !(Mission_events[u_event].flags & MEF_DIRECTIVE_SPECIAL) &&
 			 !was_reset) {
