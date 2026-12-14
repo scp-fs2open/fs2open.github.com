@@ -668,7 +668,7 @@ void gr_opengl_deferred_lighting_finish()
 			// then volumetrics are only correct while the targets exactly match the viewport.
 			opengl_draw_full_screen_textured(0.0f, 0.0f, 1.0f, 1.0f);
 		}
-		GL_state.Texture.Enable(Scene_emissive_texture);
+		GL_state.Texture.Enable(1, GL_TEXTURE_2D, Scene_emissive_texture);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 
 		gr_end_view_matrix();
