@@ -111,7 +111,7 @@ void fish_flush(fish *f)
 	}
 
 	// Catch and release or something
-	if (f->anim.first_frame != -1) {
+	if (f->anim.num_frames > 0) {
 		generic_anim_unload(&f->anim);
 	}
 
@@ -171,7 +171,7 @@ void fishtank_stop()
 
 	// Release stuff		
 	for (fish& f : All_fish) {
-		if (f.anim.first_frame != -1) {
+		if (f.anim.num_frames > 0) {
 			generic_anim_unload(&f.anim);
 		}
 		f.swimming = false;
