@@ -539,8 +539,10 @@ void generic_render_eff_stream(generic_anim *ga)
 	if(ga->current_frame == ga->previous_frame)
 		return;
 	// the second frame's file was missing when the stream started
-	if (ga->eff.next_frame < 0)
+	if (ga->eff.next_frame < 0) {
 		return;
+	}
+
 	#ifdef TIMER
 		int start_time = timer_get_fixed_seconds();
 	#endif
