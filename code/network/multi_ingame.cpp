@@ -1157,6 +1157,7 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 						Net_players[j].m_player->callsign,
 						Net_players[j].m_player->objnum));
 				}
+
 				Net_players[j].m_player->objnum = -1;
 			}
 		}
