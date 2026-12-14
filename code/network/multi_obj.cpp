@@ -2157,15 +2157,15 @@ int multi_oo_unpack_data(net_player* pl, ubyte* data, int seq_num, int time_delt
 				// set this guy's target objnum, and other info
 				target_objp = multi_get_network_object( target_signature );
 
-				Ai_info[shipp->ai_index].mode = umode;
-				Ai_info[shipp->ai_index].submode = submode;		
+				ai_info* aiip = &Ai_info[shipp->ai_index];
+				aiip->mode = umode;
+				aiip->submode = submode;		
 
 				// if the info was bogus, set the target to an invalid object, this is a general failure state
 				if ( umode == 255 || target_objp == nullptr ){
-					Ai_info[shipp->ai_index].mode = -1; 
-					Ai_info[shipp->ai_index].submode = -1;
-					Ai_info[shipp->ai_index].target_objnum = -1;
-					Ai_info[shipp->ai_index].goals[0].target_name = nullptr;
+					aiip->mode = -1; 
+					aiip->submode = -1;
+					aiip->target_objnum = -1;
 				// set their waypoints if in waypoint mode.
 				} else if (umode == AIM_WAYPOINTS) {
 					int wp_list_index = calc_waypoint_list_index(target_objp->instance);
@@ -2178,8 +2178,7 @@ int multi_oo_unpack_data(net_player* pl, ubyte* data, int seq_num, int time_delt
 						Ai_info[shipp->ai_index].wp_index = INVALID_WAYPOINT_POSITION;
 					}
 				} else {
-					Ai_info[shipp->ai_index].target_objnum = OBJ_INDEX(target_objp);
-					Ai_info[shipp->ai_index].goals[0].target_name = Ships[target_objp->instance].ship_name;
+					aiip->target_objnum = OBJ_INDEX(target_objp);
 				}
 			}
 

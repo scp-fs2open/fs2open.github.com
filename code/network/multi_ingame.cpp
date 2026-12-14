@@ -2311,6 +2311,13 @@ void process_ingame_ship_request_packet(ubyte *data, header *hinfo)
 	// get the code
 	GET_INT(code);
 
+	// a request goes to the server, and everything else comes from it
+	if (code != INGAME_SR_REQUEST && !multi_packet_from_server(hinfo)) {
+		nprintf(("Network", "Ignoring an ingame ship request packet with code %d that did not come from the server\n", code));
+		hinfo->bytes_processed = 10000;
+		return;
+	}
+
 	switch(code){
 	// a request for a ship from an ingame joiner
 	case INGAME_SR_REQUEST:				
