@@ -5294,8 +5294,6 @@ void process_ai_info_update_packet( ubyte *data, header *hinfo)
 		aip->active_goal = 0;
 		aigp = &aip->goals[aip->active_goal];
 		ai_goal_reset(aigp, true, mode, submode);
-		aigp->ai_mode = mode;
-		aigp->ai_submode = submode;
 		if (waypoints_reversed) {
 			aigp->flags.set(AI::Goal_Flags::Waypoints_in_reverse);
 		}

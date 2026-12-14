@@ -2177,6 +2177,8 @@ int multi_oo_unpack_data(net_player* pl, ubyte* data, int seq_num, int time_delt
 						Ai_info[shipp->ai_index].wp_list_index = -1;
 						Ai_info[shipp->ai_index].wp_index = INVALID_WAYPOINT_POSITION;
 					}
+				} else {
+					aiip->target_objnum = OBJ_INDEX(target_objp);
 				}
 			}
 
