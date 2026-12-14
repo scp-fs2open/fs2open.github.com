@@ -29,7 +29,7 @@ CampaignEditorDialogModel::~CampaignEditorDialogModel()
 
 void CampaignEditorDialogModel::syncCampaignMissionList()
 {
-	// The shared sexp tree code (sexp_tree_opf.cpp) reads Campaign.num_missions and
+	// The shared sexp tree code (sexp_tree_opf.cpp) checks whether Campaign.missions is empty and reads
 	// Campaign.missions[].name to decide whether is-previous-event-* /
 	// is-previous-goal-* operators are usable. The OPF_GOAL_NAME / OPF_EVENT_NAME
 	// data-list paths additionally need each referenced mission's goals/events
@@ -40,19 +40,16 @@ void CampaignEditorDialogModel::syncCampaignMissionList()
 	const int new_count = static_cast<int>(m_missions.size());
 
 	// Free entries that fall outside the new range (e.g. user removed missions).
-	for (int i = new_count; i < Campaign.num_missions; i++) {
+	for (int i = new_count; i < sz2i(Campaign.missions.size()); i++) {
 		if (Campaign.missions[i].name) {
 			vm_free(Campaign.missions[i].name);
 			Campaign.missions[i].name = nullptr;
 		}
-		Campaign.missions[i].events.clear();
-		Campaign.missions[i].goals.clear();
-		Campaign.missions[i].flags = 0;
 	}
 
-	Campaign.num_missions = new_count;
+	Campaign.missions.resize(new_count);
 
-	for (int i = 0; i < new_count && i < MAX_CAMPAIGN_MISSIONS; i++) {
+	for (int i = 0; i < new_count; i++) {
 		const char* new_name = m_missions[i].filename.c_str();
 		const bool name_changed = (Campaign.missions[i].name == nullptr)
 			|| (strcmp(Campaign.missions[i].name, new_name) != 0);
@@ -109,9 +106,8 @@ void CampaignEditorDialogModel::initializeData(const char* filename)
 		m_custom_data = Campaign.custom_data;
 
 		// Copy mission data from the global Campaign struct
-		m_missions.reserve(Campaign.num_missions);
-		for (int i = 0; i < Campaign.num_missions; ++i) {
-			const auto& source_mission = Campaign.missions[i];
+		m_missions.reserve(Campaign.missions.size());
+		for (const auto& source_mission : Campaign.missions) {
 			auto& dest_mission = m_missions.emplace_back();
 
 			dest_mission.filename = source_mission.name;
@@ -173,7 +169,7 @@ void CampaignEditorDialogModel::initializeData(const char* filename)
 	m_current_mission_index = -1;
 	m_current_branch_index = -1;
 
-	// Keep Campaign.num_missions in sync so the sexp tree's OPF_MISSION_NAME gate
+	// Keep Campaign.missions in sync so the sexp tree's OPF_MISSION_NAME gate
 	// (used by is-previous-event-*/is-previous-goal-*) sees the loaded campaign.
 	syncCampaignMissionList();
 
@@ -213,9 +209,9 @@ void CampaignEditorDialogModel::parseBranchesFromFormula(CampaignMissionData& mi
 	// If this was a loop, find the original cmission to copy the descriptive text.
 	if (is_loop) {
 		const cmission* source_cmission = nullptr;
-		for (int i = 0; i < Campaign.num_missions; ++i) {
-			if (mission.filename == Campaign.missions[i].name) {
-				source_cmission = &Campaign.missions[i];
+		for (const auto& candidate : Campaign.missions) {
+			if (mission.filename == candidate.name) {
+				source_cmission = &candidate;
 				break;
 			}
 		}
@@ -312,7 +308,7 @@ void CampaignEditorDialogModel::commitWorkingCopyToGlobal()
 	Campaign.type = m_campaign_type;
 	Campaign.num_players = m_num_players;
 	Campaign.flags = m_flags;
-	Campaign.num_missions = static_cast<int>(m_missions.size());
+	Campaign.missions.resize(m_missions.size());
 	Campaign.custom_data = m_custom_data;
 
 	// Copy ship and weapon permissions
@@ -320,7 +316,7 @@ void CampaignEditorDialogModel::commitWorkingCopyToGlobal()
 	Campaign.weapons_allowed = m_weapons_allowed;
 
 	// Copy mission data
-	for (int i = 0; i < Campaign.num_missions; ++i) {
+	for (int i = 0; i < sz2i(Campaign.missions.size()); ++i) {
 		const auto& source_mission = m_missions[i];
 		auto& dest_mission = Campaign.missions[i];
 
@@ -355,68 +351,9 @@ void CampaignEditorDialogModel::commitWorkingCopyToGlobal()
 		dest_mission.substitute_main_hall = sub_hall;
 		dest_mission.debrief_persona_index = source_mission.debrief_persona_index;
 
-		// Convert the CampaignBranchData back into the cmission formula structure
+		// Branches are not copied here; saveCampaign() passes them to the writer as campaign_links.
 		dest_mission.formula = -1;
 		dest_mission.mission_loop_formula = -1;
-
-		// We need to build a 'cond' SEXP for normal branches...
-		int* normal_branch_ptr = &dest_mission.formula;
-		bool normal_branches_exist = false;
-
-		// ...and another 'cond' SEXP for loop branches
-		int* loop_branch_ptr = &dest_mission.mission_loop_formula;
-		bool loop_branches_exist = false;
-
-		for (const auto& branch : source_mission.branches) {
-			// First, save the branch's SEXP tree to get the final formula index
-			int final_sexp_formula = m_tree_ops.saveSexp(branch.sexp_formula);
-
-			// Create the next-mission part of the branch
-			int action_sexp;
-			if (!branch.next_mission_name.empty()) {
-				action_sexp = alloc_sexp("next-mission",
-					SEXP_ATOM,
-					SEXP_ATOM_OPERATOR,
-					-1,
-					alloc_sexp(branch.next_mission_name.c_str(), SEXP_ATOM, SEXP_ATOM_STRING, -1, -1));
-			} else {
-				action_sexp = alloc_sexp("end-of-campaign", SEXP_ATOM, SEXP_ATOM_OPERATOR, -1, -1);
-			}
-
-			// Create the full arm of the cond
-			int cond_arm = alloc_sexp("",
-				SEXP_LIST,
-				-1,
-				alloc_sexp("", SEXP_LIST, -1, final_sexp_formula, alloc_sexp("", SEXP_LIST, -1, action_sexp, -1)),
-				-1);
-
-			// Add the arm to the correct SEXP list
-			if (branch.is_loop) {
-				if (!loop_branches_exist) {
-					// This is the first loop branch; create the parent 'cond' operator
-					*loop_branch_ptr = alloc_sexp("cond", SEXP_ATOM, SEXP_ATOM_OPERATOR, -1, -1);
-					loop_branch_ptr = &Sexp_nodes[*loop_branch_ptr].rest; // Point to the first argument slot
-					loop_branches_exist = true;
-
-					// Set the single loop properties on the cmission from the first loop branch we find
-					dest_mission.flags |= CMISSION_FLAG_HAS_LOOP;
-					dest_mission.mission_branch_desc = branch.loop_description.empty() ? nullptr : strdup(branch.loop_description.c_str());
-					dest_mission.mission_branch_brief_anim = branch.loop_briefing_anim.empty() ? nullptr : strdup(branch.loop_briefing_anim.c_str());
-					dest_mission.mission_branch_brief_sound = branch.loop_briefing_sound.empty() ? nullptr : strdup(branch.loop_briefing_sound.c_str());
-				}
-				*loop_branch_ptr = cond_arm;
-				loop_branch_ptr = &Sexp_nodes[*loop_branch_ptr].rest;
-			} else {
-				if (!normal_branches_exist) {
-					// This is the first normal branch; create the parent 'cond' operator
-					*normal_branch_ptr = alloc_sexp("cond", SEXP_ATOM, SEXP_ATOM_OPERATOR, -1, -1);
-					normal_branch_ptr = &Sexp_nodes[*normal_branch_ptr].rest; // Point to the first argument slot
-					normal_branches_exist = true;
-				}
-				*normal_branch_ptr = cond_arm;
-				normal_branch_ptr = &Sexp_nodes[*normal_branch_ptr].rest;
-			}
-		}
 	}
 }
 
@@ -485,8 +422,8 @@ void CampaignEditorDialogModel::loadCampaignFromFile(const SCP_string& filename)
 	// Immediately clear the global struct again now that we have our safe working copy.
 	clearCampaignGlobal();
 
-	// clearCampaignGlobal() also zeroed Campaign.num_missions, but the sexp tree's
-	// OPF_MISSION_NAME gate needs that count to be non-zero for is-previous-event-* /
+	// clearCampaignGlobal() also emptied Campaign.missions, but the sexp tree's
+	// OPF_MISSION_NAME gate needs it to be non-empty for is-previous-event-* /
 	// is-previous-goal-* to be usable. Restore it from the WIP list.
 	syncCampaignMissionList();
 }
@@ -575,6 +512,12 @@ void CampaignEditorDialogModel::saveCampaign(const SCP_string& filename)
 
 	bool failure = save.save_campaign_file(target_filename.c_str(), links);
 
+	for (const auto& link : links) {
+		if (link.sexp >= 0) {
+			free_sexp2(link.sexp);
+		}
+	}
+
 	if (failure) {
 		_viewport->dialogProvider->showButtonDialog(DialogType::Error,
 			"Save Error",
@@ -583,11 +526,12 @@ void CampaignEditorDialogModel::saveCampaign(const SCP_string& filename)
 	}else{
 		// On success, update our internal state.
 		modify(m_campaign_filename, target_filename);
+		_modified = false;
 
 		// Clean up the global struct now that the save is complete.
 		clearCampaignGlobal();
 
-		// clearCampaignGlobal() zeroed Campaign.num_missions, but the dialog is still
+		// clearCampaignGlobal() emptied Campaign.missions, but the dialog is still
 		// open and the sexp tree relies on that count for is-previous-event-*/
 		// is-previous-goal-* operator availability.
 		syncCampaignMissionList();
