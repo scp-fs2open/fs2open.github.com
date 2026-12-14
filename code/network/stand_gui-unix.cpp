@@ -226,9 +226,10 @@ struct LogResource {
 
         for (std::list<LogResourceEntry>::iterator iter = entries.begin(); iter != entries.end(); ++iter) {
             if (iter->timestamp >= after) {
-                json_t *msg = json_copy(iter->entity);
+                // deep copy: the response is freed outside the data lock, and jansson refcounts are not atomic
+                json_t *msg = json_deep_copy(iter->entity);
                 json_object_set_new(msg, "timestamp", json_integer(iter->timestamp));
-                json_array_append(msgs, msg);
+                json_array_append_new(msgs, msg);
             }
         }
 
@@ -436,7 +437,7 @@ json_t* missionGoalsGet(ResourceContext * /*context*/) {
         };
         json_object_set_new(goalEntity, "status", json_string(statusString));
 
-        json_array_append(goals, goalEntity);
+        json_array_append_new(goals, goalEntity);
     }
 
     return goals;
@@ -455,19 +456,19 @@ json_t* playerGet(ResourceContext * /*context*/) {
 
         json_t *obj = json_object();
 
-        json_object_set(obj, "id", json_integer(p.player_id));
-        json_object_set(obj, "address", json_string(address));
-        json_object_set(obj, "ping", json_integer(p.s_info.ping.ping_avg));
-        json_object_set(obj, "host", (MULTI_HOST(p)) ? json_true() : json_false());
-        json_object_set(obj, "observer", (MULTI_OBSERVER(p)) ? json_true() : json_false());
-        json_object_set(obj, "callsign", json_string(p.m_player->callsign));
+        json_object_set_new(obj, "id", json_integer(p.player_id));
+        json_object_set_new(obj, "address", json_string(address));
+        json_object_set_new(obj, "ping", json_integer(p.s_info.ping.ping_avg));
+        json_object_set_new(obj, "host", (MULTI_HOST(p)) ? json_true() : json_false());
+        json_object_set_new(obj, "observer", (MULTI_OBSERVER(p)) ? json_true() : json_false());
+        json_object_set_new(obj, "callsign", json_string(p.m_player->callsign));
         if (p.p_info.ship_class >= 0 && p.p_info.ship_class < ship_info_size()) {
-            json_object_set(obj, "ship", json_string(Ship_info[p.p_info.ship_class].name));
+            json_object_set_new(obj, "ship", json_string(Ship_info[p.p_info.ship_class].name));
         } else {
-            json_object_set(obj, "ship", json_string(""));
+            json_object_set_new(obj, "ship", json_string(""));
         }
 
-        json_array_append(playerList, obj);
+        json_array_append_new(playerList, obj);
     }
 
     return playerList;
