@@ -114,10 +114,14 @@ void gr_opengl_bm_page_in_prepare()
 			}
 
 			for (int frame = first_frame; frame < first_frame + num_frames; frame++) {
+				auto frame_texture = bm_get_gr_info<tcache_slot_opengl>(frame);
 				if (wanted) {
-					bm_get_gr_info<tcache_slot_opengl>(frame)->pending_page_out = false;
-				} else {
+					frame_texture->pending_page_out = false;
+				} else if (frame_texture->used) {
 					gr_bm_free_data(bm_get_slot(frame), true);
+				} else {
+					// a frame that failed to upload can still hold the id of the texture the others free
+					frame_texture->reset();
 				}
 			}
 		}

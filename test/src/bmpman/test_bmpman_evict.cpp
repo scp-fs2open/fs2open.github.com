@@ -112,10 +112,13 @@ TEST_F(BmpmanEvictTest, animation_is_freed_whole_and_kept_by_any_frame) {
 	bm_unlock(handle + 1);
 
 	// a frame that never uploaded does not keep the others
-	bm_get_gr_info<tcache_slot_opengl>(handle + 1)->used = false;
+	auto failed_frame = bm_get_gr_info<tcache_slot_opengl>(handle + 1);
+	failed_frame->used = false;
+	failed_frame->texture_id = 1;
 	bm_page_in_start();
 	bm_page_in_stop();
-	EXPECT_EQ(nframes, count_freed(handle, nframes));
+	EXPECT_EQ(nframes - 1, count_freed(handle, nframes));
+	EXPECT_EQ(0u, failed_frame->texture_id);
 }
 
 // no file holds their pixels, so nothing could bring back what was last uploaded

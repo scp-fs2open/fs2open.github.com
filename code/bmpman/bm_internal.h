@@ -128,7 +128,7 @@ inline bool bm_is_loaded_from_file(const bitmap_entry& entry)
 	}
 }
 
-// whether a page-in has to keep the bitmap's texture
+// whether the mission being loaded marked the bitmap, or something holds a lock on it
 inline bool bm_is_preloaded_or_locked(const bitmap_entry& entry)
 {
 	return entry.preloaded || entry.ref_count > 0;
