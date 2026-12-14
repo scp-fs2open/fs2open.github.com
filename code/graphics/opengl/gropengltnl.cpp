@@ -1077,6 +1077,20 @@ void opengl_tnl_set_model_material(model_material *material_info)
 	}
 }
 
+// The size that effect-f.sdr and effect-distort-f.sdr divide gl_FragCoord by. They sample the scene depth and
+// the scene color, which have the size of the scene targets. The scene targets only grow, so they can be larger
+// than the viewport (qtFRED). Outside a scene frame, the viewport size stays as before.
+static void opengl_effect_screen_size(float& width, float& height)
+{
+	if (Scene_framebuffer_in_frame) {
+		width = i2fl(Scene_texture_width);
+		height = i2fl(Scene_texture_height);
+	} else {
+		width = i2fl(gr_screen.max_w);
+		height = i2fl(gr_screen.max_h);
+	}
+}
+
 void opengl_tnl_set_material_particle(particle_material * material_info)
 {
 	opengl_tnl_set_material(material_info, true);
@@ -1085,8 +1099,7 @@ void opengl_tnl_set_material_particle(particle_material * material_info)
 
 	opengl_set_generic_uniform_data<graphics::generic_data::effect_data>(
 		[&](graphics::generic_data::effect_data* data) {
-			data->window_width  = (float)gr_screen.max_w;
-			data->window_height = (float)gr_screen.max_h;
+			opengl_effect_screen_size(data->window_width, data->window_height);
 			data->nearZ         = Min_draw_distance;
 			data->farZ          = Max_draw_distance;
 			data->srgb          = High_dynamic_range ? 1 : 0;
@@ -1139,8 +1152,7 @@ void opengl_tnl_set_material_distortion(distortion_material* material_info)
 
 	opengl_set_generic_uniform_data<graphics::generic_data::effect_distort_data>(
 		[&](graphics::generic_data::effect_distort_data* data) {
-			data->window_width  = (float)gr_screen.max_w;
-			data->window_height = (float)gr_screen.max_h;
+			opengl_effect_screen_size(data->window_width, data->window_height);
 
 			if (material_info->get_thruster_rendering()) {
 				data->use_offset = 1.0f;
