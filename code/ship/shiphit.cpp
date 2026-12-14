@@ -1146,6 +1146,20 @@ std::pair<std::optional<ConditionData>, float> do_subobj_hit_stuff(object *ship_
 	return std::make_pair(subsys_impact, damage);
 }
 
+// Record the parent of a weapon or shockwave that is no longer in the mission, such as a ship whose death shockwave outlived it
+static void shiphit_record_exited_killer_parent(const object *killer_objp, player *p)
+{
+	int exited_index = (killer_objp->parent >= 0) ? ship_find_exited_ship_by_signature(killer_objp->parent_sig) : -1;
+
+	if (exited_index >= 0) {
+		p->killer_species = Ship_info[Ships_exited[exited_index].ship_class].species;
+		strcpy_s(p->killer_parent_name, Ships_exited[exited_index].ship_name);
+	} else {
+		p->killer_species = -1;
+		strcpy_s(p->killer_parent_name, "");
+	}
+}
+
 // Store who/what killed the player, so we can tell the player how he died
 static void shiphit_record_player_killer(const object *killer_objp, player *p)
 {
@@ -1154,7 +1168,7 @@ static void shiphit_record_player_killer(const object *killer_objp, player *p)
 	case OBJ_WEAPON:
 		p->killer_objtype=OBJ_WEAPON;
 		p->killer_weapon_index=Weapons[killer_objp->instance].weapon_info_index;
-		if (killer_objp->parent >= 0 && killer_objp->parent < MAX_OBJECTS) {
+		if (killer_objp->parent >= 0 && killer_objp->parent < MAX_OBJECTS && Objects[killer_objp->parent].signature == killer_objp->parent_sig && Objects[killer_objp->parent].type == OBJ_SHIP) {
 			p->killer_species = Ship_info[Ships[Objects[killer_objp->parent].instance].ship_info_index].species;
 
 			if ( &Objects[killer_objp->parent] == Player_obj ) {
@@ -1180,8 +1194,7 @@ static void shiphit_record_player_killer(const object *killer_objp, player *p)
 				strcpy_s(p->killer_parent_name, Ships[Objects[killer_objp->parent].instance].ship_name);
 			}
 		} else {
-			p->killer_species = -1;
-			strcpy_s(p->killer_parent_name, "");
+			shiphit_record_exited_killer_parent(killer_objp, p);
 		}
 
 		break;
@@ -1189,23 +1202,27 @@ static void shiphit_record_player_killer(const object *killer_objp, player *p)
 	case OBJ_SHOCKWAVE:
 		p->killer_objtype=OBJ_SHOCKWAVE;
 		p->killer_weapon_index = shockwave_get_weapon_index(killer_objp->instance);
-		p->killer_species = Ship_info[Ships[Objects[killer_objp->parent].instance].ship_info_index].species;
+		if (killer_objp->parent >= 0 && killer_objp->parent < MAX_OBJECTS && Objects[killer_objp->parent].signature == killer_objp->parent_sig && Objects[killer_objp->parent].type == OBJ_SHIP) {
+			p->killer_species = Ship_info[Ships[Objects[killer_objp->parent].instance].ship_info_index].species;
 
-		if ( &Objects[killer_objp->parent] == Player_obj ) {
-			p->flags |= PLAYER_FLAGS_KILLED_SELF_SHOCKWAVE;
-		}
+			if ( &Objects[killer_objp->parent] == Player_obj ) {
+				p->flags |= PLAYER_FLAGS_KILLED_SELF_SHOCKWAVE;
+			}
 
-		if ( (Game_mode & GM_MULTIPLAYER) && ( Objects[killer_objp->parent].flags[Object::Object_Flags::Player_ship]) ) {
-			int pnum;
+			if ( (Game_mode & GM_MULTIPLAYER) && ( Objects[killer_objp->parent].flags[Object::Object_Flags::Player_ship]) ) {
+				int pnum;
 
-			pnum = multi_find_player_by_object( &Objects[killer_objp->parent] );
-			if ( pnum != -1 ) {
-				strcpy_s(p->killer_parent_name, Net_players[pnum].m_player->callsign);
+				pnum = multi_find_player_by_object( &Objects[killer_objp->parent] );
+				if ( pnum != -1 ) {
+					strcpy_s(p->killer_parent_name, Net_players[pnum].m_player->callsign);
+				} else {
+					nprintf(("Network", "Couldn't find player object of shockwave for killer of %s\n", p->callsign));
+				}
 			} else {
-				nprintf(("Network", "Couldn't find player object of shockwave for killer of %s\n", p->callsign));
+				strcpy_s(p->killer_parent_name, Ships[Objects[killer_objp->parent].instance].ship_name);
 			}
 		} else {
-			strcpy_s(p->killer_parent_name, Ships[Objects[killer_objp->parent].instance].ship_name);
+			shiphit_record_exited_killer_parent(killer_objp, p);
 		}
 		break;
 
@@ -1388,9 +1405,13 @@ static void ship_hit_music(object *ship_objp, object *other_obj)
 
 		case OBJ_WEAPON:
 			// parent of weapon is object num of ship that fired it
-			parent = &Objects[other_obj->parent];
-			if (parent->signature == other_obj->parent_sig)
-				attacker_team = Ships[parent->instance].team;
+			if (other_obj->parent >= 0) {
+				parent = &Objects[other_obj->parent];
+				if (parent->signature == other_obj->parent_sig)
+					attacker_team = Ships[parent->instance].team;
+			} else {
+				attacker_team = Weapons[other_obj->instance].team;
+			}
 			break;
 
 		default:
@@ -1671,7 +1692,11 @@ static void player_died_start(const object *killer_objp)
 		switch (killer_objp->type) {
 		case OBJ_WEAPON:
 		case OBJ_SHOCKWAVE:
-			other_objp = &Objects[killer_objp->parent];
+			if (killer_objp->parent < 0 || Objects[killer_objp->parent].signature != killer_objp->parent_sig) {
+				other_objp = killer_objp;
+			} else {
+				other_objp = &Objects[killer_objp->parent];
+			}
 			break;
 		case OBJ_SHIP:
 		case OBJ_DEBRIS:
@@ -3151,7 +3176,7 @@ void ship_apply_local_damage(object *ship_objp, object *other_obj, const vec3d *
 		//	don't do damage.
 		//	Ie, player can always do damage.  AI can only damage team if that ship is targeted.
 		if (wp->target_num != OBJ_INDEX(ship_objp)) {
-			if ((ship_p->team == wp->team) && !(Objects[other_obj->parent].flags[Object::Object_Flags::Player_ship]) ) {
+			if ((ship_p->team == wp->team) && (other_obj->parent < 0 || !(Objects[other_obj->parent].flags[Object::Object_Flags::Player_ship]))) {
 				// need to play the impact effect(s) for the weapon if we have one, since we won't get the chance to do it later
 				// we won't account for subsystems; that's a lot of extra logic for little benefit in this edge case
 				std::array<std::optional<ConditionData>, NumHitTypes> impact_data = {};
@@ -3204,7 +3229,8 @@ void ship_apply_local_damage(object *ship_objp, object *other_obj, const vec3d *
 		Assert(wip != NULL);
 
 		if (wip->wi_flags[Weapon::Info_Flags::Tag]) {
-			ship_apply_tag(ship_p, wip->tag_level, wip->tag_time, ship_objp, hitpos, wip->SSM_index, wp->team);
+			int tag_team = (other_obj->type == OBJ_BEAM) ? Beams[other_obj->instance].team : wp->team;
+			ship_apply_tag(ship_p, wip->tag_level, wip->tag_time, ship_objp, hitpos, wip->SSM_index, tag_team);
 		}
 	}
 
