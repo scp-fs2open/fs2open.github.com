@@ -5232,8 +5232,6 @@ int stuff_sexp_variable_list()
 			error_display(1, "Reading sexp variable list.  Reached the end of the file before the closing ')'.\n");
 			throw parse::ParseException("Syntax error");
 		}
-		Assert(count < MAX_SEXP_VARIABLES);
-
 		// get index - for debug
 		index = -1;
 		stuff_int(&index);

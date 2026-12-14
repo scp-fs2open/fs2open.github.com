@@ -227,7 +227,7 @@ void parse_nebula_table(const char* filename)
 			return;
 
 		// poofs (see also check_for_string above)
-		while (required_string_one_of(3, "#end", "+Poof:", "$Name:")) {
+		while (required_string_one_of(3, "#end", "+Poof:", "$Name:") > 0) {
 			bool create_if_not_found = true;
 			poof_info pooft;
 			poof_info* poofp;
