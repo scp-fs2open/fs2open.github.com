@@ -181,6 +181,24 @@ void convert_RGBA8888_to_luminance(const uint8_t* RESTRICT src, uint8_t* RESTRIC
 	}
 }
 
+void convert_to_luminance(const uint8_t* RESTRICT src, int bpp, uint8_t* RESTRICT dst, size_t count)
+{
+	if (bpp == 8) {
+		memcpy(dst, src, count);
+	} else if (bpp == 16) {
+		auto src16 = reinterpret_cast<const uint16_t*>(src);
+		for (size_t i = 0; i < count; ++i) {
+			uint8_t rgba[4];
+			convert_BGRA1555_REV_to_RGBA8888(src16 + i, rgba, 1);
+			convert_RGBA8888_to_luminance(rgba, dst + i, 1);
+		}
+	} else if (bpp == 24) {
+		convert_RGB_to_luminance(src, dst, count);
+	} else {
+		convert_RGBA8888_to_luminance(src, dst, count);
+	}
+}
+
 float half_to_float(uint16_t h)
 {
 	const auto sign = static_cast<uint32_t>(h & 0x8000u) << 16;

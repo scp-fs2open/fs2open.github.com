@@ -180,9 +180,6 @@ static void eff_stream_drop(generic_anim* ga, bool owned)
 	if (owned) {
 		eff_stream_release(ga);
 	}
-	ga->buffer = nullptr;
-	ga->bitmap_id = -1;
-	ga->eff.next_frame = -1;
 	ga->num_frames = 0;
 	ga->type = BM_TYPE_NONE;
 }
@@ -210,21 +207,6 @@ static int eff_stream_depth(int handle, const bitmap* bmp)
 	}
 
 	return 32;
-}
-
-static void eff_fold_to_luminance(const ubyte* src, int bpp, ubyte* dst, size_t pixels)
-{
-	if (bpp == 8) {
-		memcpy(dst, src, pixels);
-	} else if (bpp == 16) {
-		SCP_vector<ubyte> wide(pixels * 4);
-		graphics::util::convert_BGRA1555_REV_to_RGBA8888(reinterpret_cast<const uint16_t*>(src), wide.data(), pixels);
-		graphics::util::convert_RGBA8888_to_luminance(wide.data(), dst, pixels);
-	} else if (bpp == 24) {
-		graphics::util::convert_RGB_to_luminance(src, dst, pixels);
-	} else {
-		graphics::util::convert_RGBA8888_to_luminance(src, dst, pixels);
-	}
 }
 
 // False means nothing was copied: no lock, a compressed frame that can't be decoded, another size or another depth than
@@ -256,7 +238,7 @@ static bool eff_copy_frame(const generic_anim* ga, int handle, const bitmap* bmp
 	}
 
 	if (ga->use_hud_color) {
-		eff_fold_to_luminance(src, bpp, ga->buffer, pixels);
+		graphics::util::convert_to_luminance(src, bpp, ga->buffer, pixels);
 		return true;
 	}
 

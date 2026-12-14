@@ -68,6 +68,9 @@ void convert_RGB_to_luminance(const uint8_t* RESTRICT src, uint8_t* RESTRICT dst
 // RGBA8888 → 8-bit luminance, scaled by alpha
 void convert_RGBA8888_to_luminance(const uint8_t* RESTRICT src, uint8_t* RESTRICT dst, size_t count);
 
+// 8 (copied), 16 (A1R5G5B5), 24 or 32 bpp → 8-bit luminance, scaled by alpha where there is one
+void convert_to_luminance(const uint8_t* RESTRICT src, int bpp, uint8_t* RESTRICT dst, size_t count);
+
 } // namespace graphics::util
 
 #endif
