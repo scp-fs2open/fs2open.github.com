@@ -2815,9 +2815,7 @@ void process_ship_create_packet( ubyte *data, header *hinfo )
 
 bool ship_is_leaving(const ship* shipp)
 {
-	if (shipp == nullptr) {
-		return false;
-	}
+	Assertion(shipp != nullptr, "only a ship can be leaving");
 
 	return Objects[shipp->objnum].flags[Object::Object_Flags::Should_be_dead] || shipp->flags[Ship::Ship_Flags::Dying];
 }
@@ -2888,9 +2886,7 @@ bool get_wing_membership(ubyte* data, int& offset, int bytes_available, wing_mem
 
 void set_wing_membership(wing* wingp, const wing_membership& members)
 {
-	if (wingp == nullptr) {
-		return;
-	}
+	Assertion(wingp != nullptr, "a wing's members can't be set without the wing");
 
 	int wingnum = WING_INDEX(wingp);
 	int count = 0;
