@@ -144,12 +144,7 @@ enum class ParsedDock {
 	DIFFERENT
 };
 
-// the joiner docked this ship as the mission file's class, whose dockpoints can differ, so they aren't compared
-static bool ingame_class_changed(const object* objp, const p_object* p_objp)
-{
-	return p_objp != nullptr && Ships[objp->instance].ship_info_index != p_objp->ship_class;
-}
-
+// the joiner has each ship's class by now, and changing it moved its docks to the dockpoints of the same name
 static ParsedDock ingame_parsed_dock(object* first, p_object* first_parsed, object* second, p_object* second_parsed)
 {
 	if (first_parsed == nullptr || second_parsed == nullptr) {
@@ -202,14 +197,10 @@ static void ingame_send_dock_changes(net_player* player)
 				continue;
 			}
 
-			// a pair that is apart now is undocked whatever its dockpoints; one still docked only if they moved,
-			// which can't be told for a ship whose class changed
-			bool changed = ingame_class_changed(objp, p_objp) || ingame_class_changed(other_objp, ptr->docked_objp);
-			ParsedDock parsed =
-				changed ? ParsedDock::NONE : ingame_parsed_dock(objp, p_objp, other_objp, ptr->docked_objp);
+			ParsedDock parsed = ingame_parsed_dock(objp, p_objp, other_objp, ptr->docked_objp);
 
-			// a mission-file dock at a dockpoint the model lacks was never made, on the server or the joiner
-			if (!changed && parsed == ParsedDock::NONE) {
+			// a mission-file dock at a dockpoint the model lacks doesn't exist on the server or the joiner
+			if (parsed == ParsedDock::NONE) {
 				continue;
 			}
 
@@ -235,13 +226,6 @@ static void ingame_send_dock_changes(net_player* player)
 			}
 
 			p_object* other_p_objp = ingame_parse_object(other_objp);
-			bool changed = ingame_class_changed(objp, p_objp) || ingame_class_changed(other_objp, other_p_objp);
-
-			// the joiner has already docked a pair from the mission file, at dockpoints that can't be compared here
-			if (changed && p_objp != nullptr && other_p_objp != nullptr &&
-				dock_check_find_direct_docked_object(p_objp, other_p_objp)) {
-				continue;
-			}
 
 			if (ingame_parsed_dock(objp, p_objp, other_objp, other_p_objp) != ParsedDock::SAME) {
 				ingame_send_dock_update(player, objp, other_objp, AI_UPDATE_DOCK);
