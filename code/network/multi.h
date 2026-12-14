@@ -80,7 +80,8 @@ class player;
 // Version 64 - 12/9/2026 - Event updates carry a flag byte in place of the formula, and the event's timestamp, and go
 //                          to in-game joiners; reset-event sends them; clients clear reset times and time failed
 //                          events. Goal updates gain a catch-up byte and go to in-game joiners; reset-goal sends them.
-//                          Log entries carry teams, timer padding and display names, and are replayed to joiners
+//                          Log entries carry a flag byte, teams, timer padding and display names, and are replayed
+//                          to joiners
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64
