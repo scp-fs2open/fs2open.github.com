@@ -80,7 +80,7 @@ class player;
 // Version 64 - 12/13/2026 - Wing create packet: added the skipped ships' count and positions, the wing's members and its
 //                             leader; the ship count is now the count before skips
 //                           In-game join ship list: added a record for each wing (members, leader, totals, wave, gone)
-//                             and left out dying ships
+//                             and left out dying ships and the arriving and departing flags
 //                           Post-sync data: left out dying ships
 //                           Ship depart packet: also sent when a warp-out ends, and a client that isn't warping that
 //                             ship out itself removes it then
