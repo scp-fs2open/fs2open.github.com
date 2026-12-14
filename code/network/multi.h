@@ -77,8 +77,16 @@ class player;
 // Version 61 - 4/17/2023 - Added compatibility for whackable asteroids (added force)
 // Version 62 - 5/26/2025 - Added some modular curve input data to turret firing packets; 5/31/2025 - Added another input
 // Version 63 - 8/4/2026 - Added target forward speed to turret and flak fired packets
-// Version 64 - 11/22/2026 - In-game join ship list names each ship's parse object, or the class of a ship made during
-// the mission; the support ship create packet carries the ship's name, class and team
+// Version 64 - 12/13/2026 - Wing create packet: added the skipped ships' count and positions, the wing's members and its
+//                             leader; the ship count is now the count before skips
+//                           In-game join ship list: added a record for each wing (members, leader, totals, wave, gone)
+//                             and left out dying ships and the arriving and departing flags; ship records carry the
+//                             ship's class and parse object index;
+//                             added records for parse objects whose class was swapped and for the support ship tally
+//                           Post-sync data: left out dying ships
+//                           Ship depart packet: also sent when a warp-out ends, and a client that isn't warping that
+//                             ship out itself removes it then
+//                           Support ship create packet: added the ship's name, class, team and shield state
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64
@@ -400,6 +408,7 @@ typedef struct header {
 	ubyte		addr[sizeof(in6_addr)];														// obtained from network-layer header
 	uint16_t	port;															// obtained from network-layer header
 	short		id;															// will be stuffed with player_id (short)
+	int		bytes_available = 0;									// bytes from this packet to the buffer's end
 } header;
 
 // NETPLAYER INFORMATION THE SERVER AND THE INDIVIDUAL CLIENT MUST HAVE

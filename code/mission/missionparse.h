@@ -63,13 +63,16 @@ extern bool check_for_24_3_data();
 extern bool check_for_25_1_data();
 extern bool check_for_26_3_data();
 
+// whether the mission needs $Editor Layers: and $Hidden Editor Layers:, i.e. a layer is hidden or holds no objects
+extern bool mission_needs_layer_lists();
+
 #define WING_PLAYER_BASE	0x80000  // used by Fred to tell ship_index in a wing points to a player
 
 // mission parse flags used for parse_mission() to tell what kind of information to get from the mission file
 #define MPF_ONLY_MISSION_INFO	(1 << 0)
 #define MPF_IMPORT_FSM			(1 << 1)
 #define MPF_FAST_RELOAD			(1 << 2)	// skip clearing some stuff so we can load the mission faster (usually since it's the same mission)
-#define MPF_IS_TEMPLATE			(1 << 3)	// loading a .fst mission template; post-load reset of name, author, timestamps, notes, description, and camera
+#define MPF_IS_TEMPLATE			(1 << 3)	// loading a .fst mission template; post-load reset of name, author, timestamps, notes, description, camera, and hidden layers
 
 // bitfield definitions for missions game types
 #define OLD_MAX_GAME_TYPES				4					// needed for compatibility
@@ -241,7 +244,8 @@ typedef struct mission {
 	char substitute_briefing_music_name[NAME_LENGTH];
 
 	// Goober5000
-	ai_profile_t *ai_profile;
+	int ai_profile_index;
+	const ai_profile_t *ai_profile() const { return &Ai_profiles[ai_profile_index]; }
 
 	SCP_string lighting_profile_name;
 
@@ -251,6 +255,7 @@ typedef struct mission {
 
 	SCP_vector<custom_string> custom_strings;
 	SCP_vector<SCP_string> fred_layers;
+	SCP_vector<SCP_string> fred_hidden_layers;
 
 	void Reset( );
 
@@ -541,6 +546,8 @@ extern SCP_vector<p_object> Parse_objects;
 #define POBJ_INDEX(pobjp) (static_cast<int>((pobjp)-Parse_objects.data()))
 
 extern p_object Support_ship_pobj, *Arriving_support_ship;
+extern char Arriving_repair_targets[MAX_AI_GOALS][NAME_LENGTH];
+extern int Num_arriving_repair_targets;
 extern p_object Ship_arrival_list;
 
 // one line of a team loadout: a ship or weapon class (given literally or via a sexp variable)
@@ -603,6 +610,13 @@ extern char Neb2_texture_name[MAX_FILENAME_LEN];
 
 
 void mission_init(mission *pm, bool quick_init = false);
+
+// returns a copy of the mission's AI profile that can be modified for the rest of the mission
+ai_profile_t *mission_get_transient_ai_profile();
+
+// removes flags that are inactive or meaningful only at runtime
+void mission_clear_inactive_flags(flagset<Mission::Mission_Flags> &flags);
+
 bool parse_main(const char *mission_name, int flags = 0);
 p_object *mission_parse_get_arrival_ship(ushort net_signature);
 p_object *mission_parse_get_arrival_ship(const char *name);
@@ -613,14 +627,19 @@ void resolve_parse_flags(const flagset<Mission::Parse_Object_Flags> &parse_flags
 
 void mission_parse_close();
 
+// Frees the mission parsing resources that are only needed while a mission is being played; called from game_level_close()
+void mission_parse_level_close();
+
 // used in fred management.cpp when creating a new mission
 void apply_default_custom_data(mission* pm);
 
 bool mission_maybe_make_ship_arrive(p_object *p_objp, bool force_arrival = false);
 bool mission_maybe_make_wing_arrive(int wingnum, bool force_arrival = false);
 
+p_object *parse_object_find_dock_leader(p_object *pobjp);
+
 // used in squadmate messaging stuff to create wings from reinforcements.
-int parse_wing_create_ships(wing *wingp, int num_to_create, bool force_create = false, bool force_arrival = false, int specific_instance = -1 );
+int parse_wing_create_ships(wing *wingp, int num_to_create, bool force_create = false, bool force_arrival = false, int specific_instance = -1, int skip_mask = -1 );
 
 // a later wave reuses a parse object under the new ship's name, which needs its own registry entry
 void parse_object_register_wave_ship(p_object* p_objp);
@@ -643,8 +662,8 @@ void mission_parse_eval_stuff();
 
 // code to bring in a repair ship.
 void mission_bring_in_support_ship( object *requester_objp );
-// a joining player builds a support ship already in the mission from its class alone
-void support_ship_pobj_init(p_object* pobj, int ship_class);
+// a client takes the name, class, team and shields of a support ship the server made; false if they aren't usable
+bool mission_set_up_server_support_ship(const char* name, int ship_class, int team, bool no_shields);
 int mission_is_support_ship_arriving( void );
 void mission_add_to_arriving_support( object *requester_objp );
 int mission_is_repair_scheduled( object *objp );
