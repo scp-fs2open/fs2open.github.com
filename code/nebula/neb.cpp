@@ -1183,8 +1183,9 @@ float neb2_get_fade_background_alpha()
 {
 	float visible = 1.0f - Neb2_fade_amount;
 
-	// the environment map has no fog pass, and Vulkan has none without post-processing
-	if (visible <= 0.0f || !light_deferred_enabled() || !High_dynamic_range)
+	// the environment map has no fog pass, and without post-processing only OpenGL has one
+	bool has_fog_pass = High_dynamic_range || (!Gr_post_processing_enabled && gr_screen.mode == GraphicsAPI::OpenGL);
+	if (visible <= 0.0f || !light_deferred_enabled() || !has_fog_pass)
 		return visible;
 
 	// the deferred fog pass may already hide some or all of what the fade should, so only the rest is left to do here
