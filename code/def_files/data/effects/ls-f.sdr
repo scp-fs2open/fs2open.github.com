@@ -43,8 +43,8 @@ void main()
 	vec4 sum = vec4(0.0);
 	vec4 mask = texture(cockpit, fragTexCoord.st);
 #if defined(REVERSED_Z) && defined(VULKAN)
-	// Vulkan binds no cockpit depth here; its placeholder texture is white, which reads as the near plane
-	bool cockpit_covers = false;
+	// with no cockpit drawn, Vulkan binds a white placeholder here, which reads as the near plane
+	bool cockpit_covers = mask.r > 0.0 && mask.r < 1.0;
 #elif defined(REVERSED_Z)
 	bool cockpit_covers = mask.r > 0.0;
 #else

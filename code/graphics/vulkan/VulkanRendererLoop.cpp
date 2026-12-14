@@ -1011,7 +1011,7 @@ void VulkanRenderer::beginScreenLayer(tcache_slot_vulkan* ts)
 
 	std::array<vk::ClearValue, 2> clearValues;
 	clearValues[0].color.setFloat32({0.0f, 0.0f, 0.0f, 0.0f});
-	clearValues[1].depthStencil = vk::ClearDepthStencilValue(1.0f, 0);
+	clearValues[1].depthStencil = vk::ClearDepthStencilValue(gr_far_depth(), 0);
 
 	PassBeginDesc pass;
 	pass.renderPass = ts->renderPass;
