@@ -177,6 +177,12 @@ ADE_FUNC(getType, l_Order, NULL, "Gets the type of the order.", "enumeration", "
 		case AI_GOAL_CHASE_SHIP_TYPE:
 			eh_idx = LE_ORDER_ATTACK_SHIP_TYPE;
 			break;
+		case AI_GOAL_DESTROY_TURRET_TYPE:
+			eh_idx = LE_ORDER_DESTROY_TURRET_TYPE;
+			break;
+		case AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP:
+			eh_idx = LE_ORDER_DESTROY_TURRET_TYPE_ON_SHIP;
+			break;
 		case AI_GOAL_LUA:
 			eh_idx = LE_ORDER_LUA;
 			break;
@@ -233,6 +239,7 @@ ADE_VIRTVAR(Target, l_Order, "object", "Target of the order. Value may also be a
 				case AI_GOAL_STAY_NEAR_SHIP:
 				case AI_GOAL_FLY_TO_SHIP:
 				case AI_GOAL_STAY_STILL:
+				case AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP:
 					if ((newh->objp()->type == OBJ_SHIP) && stricmp(Ships[newh->objp()->instance].ship_name, ohp->aigp->target_name)) {
 						ohp->aigp->target_name = ai_get_goal_target_name(Ships[newh->objp()->instance].ship_name, &ohp->aigp->target_name_index);
 						ohp->aigp->time = (ohp->odx == 0) ? Missiontime : 0;
@@ -364,7 +371,8 @@ ADE_VIRTVAR(Target, l_Order, "object", "Target of the order. Value may also be a
 		case AI_GOAL_STAY_STILL:
 		case AI_GOAL_REARM_REPAIR:
 		case AI_GOAL_DOCK:
-		case AI_GOAL_UNDOCK: {
+		case AI_GOAL_UNDOCK:
+		case AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP: {
 			auto target_entry = ship_registry_get(ohp->aigp->target_name);
 			if (target_entry && target_entry->has_shipp()) {
 				shipnum = target_entry->shipnum;
@@ -389,9 +397,9 @@ ADE_VIRTVAR(Target, l_Order, "object", "Target of the order. Value may also be a
 			waypoint_list* wpl;
 			if ( (ohp->odx == 0) && (aip->wp_index != INVALID_WAYPOINT_POSITION) && ((wpl = find_waypoint_list_at_index(aip->wp_list_index)) != nullptr) && ((wp = find_waypoint_at_index(wpl, aip->wp_index)) != nullptr) ) {
 				objnum = wp->get_objnum();
-			} else {
+			} else if (ohp->aigp->target_name != nullptr) {
 				wpl = find_matching_waypoint_list(ohp->aigp->target_name);
-				if (wpl != nullptr) {
+				if (wpl != nullptr && SCP_vector_inbounds(wpl->get_waypoints(), ohp->aigp->int_data)) {
 					objnum = wpl->get_waypoints()[ohp->aigp->int_data].get_objnum();
 				}
 			}
@@ -400,7 +408,7 @@ ADE_VIRTVAR(Target, l_Order, "object", "Target of the order. Value may also be a
 		case AI_GOAL_CHASE_WING:
 		case AI_GOAL_GUARD_WING:
 			wingnum = wing_name_lookup(ohp->aigp->target_name);
-			if (Wings[wingnum].current_count > 0){
+			if (wingnum >= 0 && Wings[wingnum].current_count > 0){
 				shipnum = Wings[wingnum].ship_index[0];
 				objnum = Ships[shipnum].objnum;
 			}
@@ -577,7 +585,7 @@ ADE_FUNC(__len, l_ShipOrders, NULL, "Number of ship orders", "number", "Number o
 ADE_INDEXER(l_ShipOrders, "number Index", "Array of ship orders", "order", "Order, or invalid order handle on failure")
 {
 	object_h *objh = NULL;
-	int i;
+	int i = 0;
 
 	if (!ade_get_args(L, "oi", l_ShipOrders.GetPtr(&objh), &i))
 		return ade_set_error(L, "o", l_Order.Set(order_h()));
