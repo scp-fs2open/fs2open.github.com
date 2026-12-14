@@ -65,6 +65,7 @@ class NewPlayerIdTest : public ::testing::Test {
 	void SetUp() override
 	{
 		_saved_id_num = Multi_id_num;
+
 		for (int i = 0; i < MAX_PLAYERS; ++i) {
 			_saved_flags[i] = Net_players[i].flags;
 			_saved_ids[i] = Net_players[i].player_id;
@@ -75,6 +76,7 @@ class NewPlayerIdTest : public ::testing::Test {
 	void TearDown() override
 	{
 		Multi_id_num = _saved_id_num;
+
 		for (int i = 0; i < MAX_PLAYERS; ++i) {
 			Net_players[i].flags = _saved_flags[i];
 			Net_players[i].player_id = _saved_ids[i];

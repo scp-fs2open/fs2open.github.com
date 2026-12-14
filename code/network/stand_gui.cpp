@@ -547,11 +547,13 @@ INT_PTR CALLBACK connect_proc(HWND hwndDlg,UINT uMsg,WPARAM wParam,LPARAM lParam
 			loc = SendMessage(ctrl, LB_INSERTSTRING, (WPARAM)loc, lParam);
 			if (loc >= 0) {
 				SendMessage(ctrl, LB_SETITEMDATA, (WPARAM)loc, (LPARAM)player_id);
+
 				if (was_selected) {
 					SendMessage(ctrl, LB_SETCURSEL, (WPARAM)loc, (LPARAM)0);
 				}
 			}
 		}
+
 		return TRUE;
 	}
 
