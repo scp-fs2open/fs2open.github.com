@@ -415,7 +415,8 @@ int generic_anim_stream(generic_anim *ga, const bool cache)
 			}
 		}
 		if (!ga->use_hud_color) {
-			// a faded animation blends by alpha or additively depending on its file's depth, which mods rely on
+			// a faded animation blends by alpha or additively depending on its file's depth, which mods rely on;
+			// an 8 bpp HUD buffer would be read at that depth, so it keeps its own
 			bm_get_entry(ga->bitmap_id)->bm.true_bpp = bm_get_entry(first_frame)->bm.true_bpp;
 		}
 

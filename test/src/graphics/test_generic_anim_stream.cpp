@@ -215,7 +215,7 @@ TEST_F(GenericAnimStreamTest, eff_stream_draws_dxt_frames_with_and_without_s3tc)
 	}
 }
 
-// copying either frame would run past the buffer
+// copying either frame would read or write out of bounds
 TEST_F(GenericAnimStreamTest, eff_stream_skips_a_frame_of_another_size_or_depth) {
 	for (const char* name : {"streamsize", "streamdepth"}) {
 		generic_anim ga;
