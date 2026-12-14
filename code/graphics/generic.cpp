@@ -957,6 +957,7 @@ void generic_anim_bitmap_set(generic_anim* ga, float frametime, const generic_ex
 void generic_anim_reset(generic_anim *ga) {
 	ga->anim_time = 0.0f;
 	ga->current_frame = 0;
+	ga->done_playing = 0;
 	if (ga->type == BM_TYPE_PNG) {
 		ga->png.previous_frame_time = 0.0f;
 		ga->png.anim->goto_start();
