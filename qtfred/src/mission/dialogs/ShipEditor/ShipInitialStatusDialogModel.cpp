@@ -1,6 +1,7 @@
 #include "ShipInitialStatusDialogModel.h"
 
 #include "mission/object.h"
+#include "missioneditor/common.h"
 
 #include <globalincs/linklist.h>
 #include <localization/localize.h>

@@ -2392,45 +2392,6 @@ const char *get_order_name(ai_goal_mode order)
 	return "???";
 }
 
-void object_moved(object *objp)
-{
-	if (objp->type == OBJ_WAYPOINT)
-	{
-		waypoint *wpt = find_waypoint_with_instance(objp->instance);
-		Assert(wpt != NULL);
-		wpt->set_pos(&objp->pos);
-	}
-
-	if ((objp->type == OBJ_SHIP) || (objp->type == OBJ_START)) // do we have a ship?
-	{
-		// reset the already-handled flag (inefficient, but it's FRED, so who cares)
-        for (int i = 0; i < MAX_OBJECTS; i++)
-            Objects[i].flags.remove(Object::Object_Flags::Docked_already_handled);
-
-		// move all docked objects docked to me
-		dock_move_docked_objects(objp);
-	}
-}
-
-int marked_objects_moved(int first_objnum)
-{
-	object* first = nullptr;
-	if (first_objnum >= 0 && first_objnum < MAX_OBJECTS && Objects[first_objnum].type != OBJ_NONE &&
-		Objects[first_objnum].flags[Object::Object_Flags::Marked]) {
-		first = &Objects[first_objnum];
-		object_moved(first);
-	}
-
-	int count = (first != nullptr) ? 1 : 0;
-	for (auto* objp : list_range(&obj_used_list)) {
-		if (objp != first && objp->flags[Object::Object_Flags::Marked]) {
-			object_moved(objp);
-			count++;
-		}
-	}
-	return count;
-}
-
 // determine if all the ships in a given wing are all marked or not.
 int query_whole_wing_marked(int wing)
 {
