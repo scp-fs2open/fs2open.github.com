@@ -577,8 +577,6 @@ extern const size_t Num_wing_flag_descriptions;
 #define MAX_SHIP_DAMAGE_ARCS	5   // How many damage or emp "arcs" can be active at once
 #define NUM_SUB_EXPL_HANDLES	2	// How many different big ship sub explosion sounds can be played.
 
-#define MAX_SHIP_CONTRAILS		24
-
 typedef struct ship_spark {
 	vec3d pos;			// position of spark in the submodel's RF
 	int submodel_num;	// which submodel is making the spark
@@ -829,7 +827,7 @@ public:
 	float emp_decr;									// how much to decrement EMP effect per second for this ship
 
 	// contrail stuff
-	trail *trail_ptr[MAX_SHIP_CONTRAILS];	
+	SCP_vector<trail*> trail_ptr;
 
 	// tag stuff
 	float tag_total;									// total tag time
@@ -860,9 +858,8 @@ public:
 	// that had this same functionality
 	int current_viewpoint;
 
-	trail *ABtrail_ptr[MAX_SHIP_CONTRAILS];		//after burner trails -Bobboau
-	trail_info ab_info[MAX_SHIP_CONTRAILS];
-	int ab_count;
+	SCP_vector<trail*> ABtrail_ptr;		//after burner trails -Bobboau
+	SCP_vector<trail_info> ab_info;
 
 	// glow points
 	std::deque<bool> glow_point_bank_active;
@@ -965,7 +962,11 @@ public:
 	const char* get_display_name() const;
 	bool has_display_name() const;
 
+	// Applies replacement textures whose bitmaps have already been loaded (new_texture_id is set); the model instance takes its own references
 	void apply_replacement_textures(const SCP_vector<texture_replace> &replacements);
+
+	// Applies replacement textures given by filename only (e.g. a ship class's table entry), loading the bitmaps for the model instance
+	void load_and_apply_replacement_textures(const SCP_vector<texture_replace> &replacements) const;
 };
 
 struct ai_target_priority {
@@ -1503,8 +1504,7 @@ public:
 	float ask_help_hull_percent;
 
 	// contrail info
-	trail_info ct_info[MAX_SHIP_CONTRAILS];	
-	int ct_count;
+	SCP_vector<trail_info> ct_info;
 
 	// rgb shield color
 	ubyte shield_color[3];
