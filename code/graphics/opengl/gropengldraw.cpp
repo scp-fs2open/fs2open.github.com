@@ -20,6 +20,7 @@
 #include "gropengltexture.h"
 #include "gropengltnl.h"
 
+#include "bmpman/bmpman.h"
 #include "cmdline/cmdline.h"
 #include "graphics/light.h"
 #include "graphics/matrix.h"
@@ -58,6 +59,19 @@ GLuint Back_depth_texture;
 GLuint GammaBlit_framebuffer;
 GLuint GammaBlit_texture;
 
+static GLuint Readback_framebuffer;
+static GLuint Readback_texture;
+
+// The sizes that the present targets have: the back buffer in pixels, and the screen in gr_screen units for the
+// readback. 0 when they do not exist.
+static int Present_back_width = 0;
+static int Present_back_height = 0;
+static int Present_screen_width = 0;
+static int Present_screen_height = 0;
+
+// Set when the render targets were set up at gr_init(). Before that, and with -no_fbo, a resize has nothing to do.
+static bool Render_targets_set_up = false;
+
 GLuint Distortion_framebuffer = 0;
 GLuint Distortion_texture[2];
 int Distortion_switch = 0;
@@ -69,6 +83,33 @@ int Scene_texture_height;
 
 GLfloat Scene_texture_u_scale = 1.0f;
 GLfloat Scene_texture_v_scale = 1.0f;
+
+// Render targets are torn down and rebuilt mid-session by gr_opengl_resize_render_targets(), not
+// just at shutdown, so deletion has to go through the state cache: the driver is free to hand a
+// freed name straight back out, and a cache entry still holding that name would make a later
+// Enable() of the recycled texture a no-op.
+void opengl_delete_render_texture(GLuint& tex)
+{
+	if ( !tex ) {
+		return;
+	}
+
+	GL_state.Texture.Delete(tex);
+	glDeleteTextures(1, &tex);
+	tex = 0;
+}
+
+// Callers must have bound something else first (the resize path binds 0); the framebuffer cache
+// has no equivalent of Texture.Delete() to unbind through.
+void opengl_delete_render_framebuffer(GLuint& fbo)
+{
+	if ( !fbo ) {
+		return;
+	}
+
+	glDeleteFramebuffers(1, &fbo);
+	fbo = 0;
+}
 
 inline GLenum opengl_primitive_type(primitive_type prim_type)
 {
@@ -97,8 +138,219 @@ void gr_opengl_sphere(material* material_def, float  /*rad*/)
 	opengl_draw_sphere();
 }
 
+// Deletes all that opengl_setup_scene_textures() can generate. Names that are 0 are skipped, thus
+// this is safe also after a setup that stopped partway.
+static void opengl_delete_scene_render_targets()
+{
+	// Everything opengl_setup_scene_textures() generated, in the same order. Note that
+	// GammaBlit_texture is 0 when the gamma pass is aliasing Scene_ldr_texture, so the shared
+	// texture is only released once.
+	opengl_delete_render_texture(Scene_color_texture);
+	opengl_delete_render_texture(Scene_ldr_texture);
+	opengl_delete_render_texture(Scene_position_texture);
+	opengl_delete_render_texture(Scene_normal_texture);
+	opengl_delete_render_texture(Scene_specular_texture);
+	opengl_delete_render_texture(Scene_emissive_texture);
+	opengl_delete_render_texture(Scene_composite_texture);
+	opengl_delete_render_texture(Scene_luminance_texture);
+	opengl_delete_render_texture(Cockpit_depth_texture);
+	opengl_delete_render_texture(Scene_depth_texture);
+	opengl_delete_render_framebuffer(Scene_framebuffer);
+
+	opengl_delete_render_texture(Scene_color_texture_ms);
+	opengl_delete_render_texture(Scene_position_texture_ms);
+	opengl_delete_render_texture(Scene_normal_texture_ms);
+	opengl_delete_render_texture(Scene_specular_texture_ms);
+	opengl_delete_render_texture(Scene_emissive_texture_ms);
+	opengl_delete_render_texture(Scene_depth_texture_ms);
+	opengl_delete_render_framebuffer(Scene_framebuffer_ms);
+
+	opengl_delete_render_texture(Distortion_texture[0]);
+	opengl_delete_render_texture(Distortion_texture[1]);
+	opengl_delete_render_framebuffer(Distortion_framebuffer);
+}
+
+// Deletes the targets that the frame goes through to the screen: the back buffer of -window_res, the gamma
+// blit, and the screen readback. flip() uses them also when the scene targets failed, so a failed scene setup
+// keeps them. See opengl_setup_present_render_targets().
+static void opengl_delete_present_render_targets()
+{
+	opengl_delete_render_texture(Back_texture);
+	opengl_delete_render_texture(Back_depth_texture);
+	opengl_delete_render_framebuffer(Back_framebuffer);
+
+	opengl_delete_render_texture(GammaBlit_texture);
+	opengl_delete_render_framebuffer(GammaBlit_framebuffer);
+
+	opengl_delete_render_texture(Readback_texture);
+	opengl_delete_render_framebuffer(Readback_framebuffer);
+
+	Present_back_width = 0;
+	Present_back_height = 0;
+	Present_screen_width = 0;
+	Present_screen_height = 0;
+}
+
+// A failed setup must not keep the scene targets that it allocated before the failure: with
+// Scene_texture_initialized at 0, opengl_scene_texture_shutdown() does not free them. The present targets
+// are not part of the scene setup, see opengl_setup_present_render_targets().
+static void opengl_scene_texture_setup_failed()
+{
+	GL_state.BindFrameBuffer(0);
+	opengl_delete_scene_render_targets();
+
+	Gr_post_processing_enabled = false;
+	Gr_enable_soft_particles = false;
+}
+
+// Creates the targets that the frame goes through to the screen with -window_res: the back buffer, the gamma blit
+// and the screen readback. They have the exact size of the screen, because the gamma pass and the readback use the
+// full textures. They do not need the scene targets, thus this also runs when the scene setup failed. Then the gamma
+// blit gets its own texture.
+static void opengl_setup_present_render_targets()
+{
+	if (!Cmdline_window_res || Cmdline_no_fbo) {
+		return;
+	}
+
+	// With the HUD at output resolution, the backbuffer is that large and the scene is stretched into it
+	Gr_composition_scale = gr_wanted_composition_scale(false);
+	const int back_w = opengl_screen_pixel_width();
+	const int back_h = opengl_screen_pixel_height();
+
+	//Gen Framebuffer
+	glGenFramebuffers(1, &Back_framebuffer);
+	GL_state.BindFrameBuffer(Back_framebuffer);
+	opengl_set_object_label(GL_FRAMEBUFFER, Back_framebuffer, "Backbuffer");
+
+	// setup main render texture
+
+	// setup high dynamic range color texture
+	glGenTextures(1, &Back_texture);
+
+	GL_state.Texture.SetActiveUnit(0);
+	GL_state.Texture.SetTarget(GL_TEXTURE_2D);
+	GL_state.Texture.Enable(Back_texture);
+
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, back_w, back_h, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, nullptr);
+
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, Back_texture, 0);
+	opengl_set_object_label(GL_TEXTURE, Back_texture, "Backbuffer texture");
+
+	glGenTextures(1, &Back_depth_texture);
+
+	GL_state.Texture.SetActiveUnit(0);
+	GL_state.Texture.SetTarget(GL_TEXTURE_2D);
+	GL_state.Texture.Enable(Back_depth_texture);
+
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_NONE);
+
+	glTexImage2D(GL_TEXTURE_2D,
+		0,
+		GL_DEPTH24_STENCIL8,
+		back_w,
+		back_h,
+		0,
+		GL_DEPTH_STENCIL,
+		GL_UNSIGNED_INT_24_8,
+		nullptr);
+	opengl_set_object_label(GL_TEXTURE, Back_depth_texture, "Backbuffer depth texture");
+
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, Back_depth_texture, 0);
+	gr_zbuffer_set(GR_ZBUFF_FULL);
+	glClear(GL_DEPTH_BUFFER_BIT);
+
+	// Intermediate target for the gamma-correction pass. The gamma pass samples Back_texture and writes
+	// here (an offscreen FBO->FBO draw, same as every other post-process pass); the result is then
+	// presented to the window via glBlitFramebuffer. Some drivers show flicker when a shader draw that
+	// samples a just-rendered texture targets the window-system default framebuffer directly, so the
+	// final presentation step always goes through a blit instead.
+	glGenFramebuffers(1, &GammaBlit_framebuffer);
+	GL_state.BindFrameBuffer(GammaBlit_framebuffer);
+	opengl_set_object_label(GL_FRAMEBUFFER, GammaBlit_framebuffer, "Gamma blit framebuffer");
+
+	if (Scene_texture_initialized && Scene_ldr_texture != 0 && Scene_texture_width == back_w && Scene_texture_height == back_h) {
+		// Scene_ldr_texture is dead scratch by flip time: its consumers (tonemap, AA, the final
+		// post pass) all write before reading within gr_opengl_post_process_end(), which completes
+		// before the flip. Reuse it as the gamma pass target instead of allocating another
+		// screen-sized texture. GammaBlit_texture stays 0 so shutdown won't delete it.
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, Scene_ldr_texture, 0);
+	} else {
+		// Scene textures are clamped to GL_max_renderbuffer_size and may not cover the screen;
+		// fall back to a dedicated texture in that case.
+		glGenTextures(1, &GammaBlit_texture);
+
+		GL_state.Texture.SetActiveUnit(0);
+		GL_state.Texture.SetTarget(GL_TEXTURE_2D);
+		GL_state.Texture.Enable(GammaBlit_texture);
+
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, back_w, back_h, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, nullptr);
+
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, GammaBlit_texture, 0);
+		opengl_set_object_label(GL_TEXTURE, GammaBlit_texture, "Gamma blit texture");
+	}
+
+	if (back_w != gr_screen.max_w || back_h != gr_screen.max_h) {
+		// Screen readbacks (screenshots, popup backgrounds) are expected at gr_screen size
+		glGenFramebuffers(1, &Readback_framebuffer);
+		GL_state.BindFrameBuffer(Readback_framebuffer);
+		opengl_set_object_label(GL_FRAMEBUFFER, Readback_framebuffer, "Screen readback framebuffer");
+
+		glGenTextures(1, &Readback_texture);
+
+		GL_state.Texture.SetActiveUnit(0);
+		GL_state.Texture.SetTarget(GL_TEXTURE_2D);
+		GL_state.Texture.Enable(Readback_texture);
+
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, gr_screen.max_w, gr_screen.max_h, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, nullptr);
+
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, Readback_texture, 0);
+		opengl_set_object_label(GL_TEXTURE, Readback_texture, "Screen readback texture");
+	}
+
+	Present_back_width = back_w;
+	Present_back_height = back_h;
+	Present_screen_width = gr_screen.max_w;
+	Present_screen_height = gr_screen.max_h;
+
+	GL_state.BindFrameBuffer(0);
+}
+
+// True when -window_res is on and the present targets do not have the size of the screen now
+static bool opengl_present_render_targets_need_rebuild()
+{
+	if (!Cmdline_window_res) {
+		return false;
+	}
+	const float scale = gr_wanted_composition_scale(false);
+	const int back_w = static_cast<int>(std::lround(gr_screen.max_w * scale));
+	const int back_h = static_cast<int>(std::lround(gr_screen.max_h * scale));
+	return back_w != Present_back_width || back_h != Present_back_height ||
+	       gr_screen.max_w != Present_screen_width || gr_screen.max_h != Present_screen_height;
+}
+
 extern int opengl_check_framebuffer();
-void opengl_setup_scene_textures()
+// Creates the scene targets. On failure, Scene_texture_initialized stays 0.
+static void opengl_setup_scene_render_targets(int width, int height)
 {
 	Scene_texture_initialized = 0;
 
@@ -113,10 +365,10 @@ void opengl_setup_scene_textures()
 		return;
 	}
 
-	// clamp size, if needed
-	Scene_texture_width = gr_screen.max_w;
-	Scene_texture_height = gr_screen.max_h;
+	Scene_texture_width = width;
+	Scene_texture_height = height;
 
+	// clamp size, if needed
 	if ( Scene_texture_width > GL_max_renderbuffer_size ) {
 		Scene_texture_width = GL_max_renderbuffer_size;
 	}
@@ -124,6 +376,13 @@ void opengl_setup_scene_textures()
 	if ( Scene_texture_height > GL_max_renderbuffer_size) {
 		Scene_texture_height = GL_max_renderbuffer_size;
 	}
+
+	mprintf(("  Scene textures: %dx%d (screen %dx%d, max renderbuffer %d)\n",
+		Scene_texture_width,
+		Scene_texture_height,
+		gr_screen.max_w,
+		gr_screen.max_h,
+		GL_max_renderbuffer_size));
 
 	// create framebuffer
 	glGenFramebuffers(1, &Scene_framebuffer);
@@ -332,36 +591,7 @@ void opengl_setup_scene_textures()
 	glReadBuffer(GL_COLOR_ATTACHMENT0);
 
 	if ( opengl_check_framebuffer() ) {
-		GL_state.BindFrameBuffer(0);
-		glDeleteFramebuffers(1, &Scene_framebuffer);
-		Scene_framebuffer = 0;
-
-		glDeleteTextures(1, &Scene_color_texture);
-		Scene_color_texture = 0;
-
-		glDeleteTextures(1, &Scene_position_texture);
-		Scene_position_texture = 0;
-
-		glDeleteTextures(1, &Scene_normal_texture);
-		Scene_normal_texture = 0;
-
-		glDeleteTextures(1, &Scene_specular_texture);
-		Scene_specular_texture = 0;
-
-		glDeleteTextures(1, &Scene_emissive_texture);
-		Scene_emissive_texture = 0;
-
-		glDeleteTextures(1, &Scene_depth_texture);
-		Scene_depth_texture = 0;
-
-		glDeleteTextures(1, &Scene_luminance_texture);
-		Scene_luminance_texture = 0;
-
-		//glDeleteTextures(1, &Scene_fxaa_output_texture);
-		//Scene_fxaa_output_texture = 0;
-
-		Gr_post_processing_enabled = false;
-		Gr_enable_soft_particles = false;
+		opengl_scene_texture_setup_failed();
 		return;
 	}
 
@@ -528,99 +758,6 @@ void opengl_setup_scene_textures()
 		GL_state.Texture.SetTarget(GL_TEXTURE_2D);
 	}
 
-	if (Cmdline_window_res) {
-		//Gen Framebuffer
-		glGenFramebuffers(1, &Back_framebuffer);
-		GL_state.BindFrameBuffer(Back_framebuffer);
-		opengl_set_object_label(GL_FRAMEBUFFER, Back_framebuffer, "Backbuffer");
-
-		// setup main render texture
-
-		// setup high dynamic range color texture
-		glGenTextures(1, &Back_texture);
-
-		GL_state.Texture.SetActiveUnit(0);
-		GL_state.Texture.SetTarget(GL_TEXTURE_2D);
-		GL_state.Texture.Enable(Back_texture);
-
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
-
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, gr_screen.max_w, gr_screen.max_h, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, NULL);
-
-		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, Back_texture, 0);
-		opengl_set_object_label(GL_TEXTURE, Back_texture, "Backbuffer texture");
-
-		glGenTextures(1, &Back_depth_texture);
-
-		GL_state.Texture.SetActiveUnit(0);
-		GL_state.Texture.SetTarget(GL_TEXTURE_2D);
-		GL_state.Texture.Enable(Back_depth_texture);
-
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_NONE);
-
-		glTexImage2D(GL_TEXTURE_2D,
-			0,
-			GL_DEPTH24_STENCIL8,
-			gr_screen.max_w,
-			gr_screen.max_h,
-			0,
-			GL_DEPTH_STENCIL,
-			GL_UNSIGNED_INT_24_8,
-			nullptr);
-		opengl_set_object_label(GL_TEXTURE, Back_depth_texture, "Backbuffer depth texture");
-
-		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, Back_depth_texture, 0);
-		gr_zbuffer_set(GR_ZBUFF_FULL);
-		glClear(GL_DEPTH_BUFFER_BIT);
-
-		// Intermediate target for the gamma-correction pass. The gamma pass samples Back_texture and writes
-		// here (an offscreen FBO->FBO draw, same as every other post-process pass); the result is then
-		// presented to the window via glBlitFramebuffer. Some drivers show flicker when a shader draw that
-		// samples a just-rendered texture targets the window-system default framebuffer directly, so the
-		// final presentation step always goes through a blit instead.
-		glGenFramebuffers(1, &GammaBlit_framebuffer);
-		GL_state.BindFrameBuffer(GammaBlit_framebuffer);
-		opengl_set_object_label(GL_FRAMEBUFFER, GammaBlit_framebuffer, "Gamma blit framebuffer");
-
-		if (Scene_ldr_texture != 0 && Scene_texture_width == gr_screen.max_w && Scene_texture_height == gr_screen.max_h) {
-			// Scene_ldr_texture is dead scratch by flip time: its consumers (tonemap, AA, the final
-			// post pass) all write before reading within gr_opengl_post_process_end(), which completes
-			// before the flip. Reuse it as the gamma pass target instead of allocating another
-			// screen-sized texture. GammaBlit_texture stays 0 so shutdown won't delete it.
-			glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, Scene_ldr_texture, 0);
-		} else {
-			// Scene textures are clamped to GL_max_renderbuffer_size and may not cover the screen;
-			// fall back to a dedicated texture in that case.
-			glGenTextures(1, &GammaBlit_texture);
-
-			GL_state.Texture.SetActiveUnit(0);
-			GL_state.Texture.SetTarget(GL_TEXTURE_2D);
-			GL_state.Texture.Enable(GammaBlit_texture);
-
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
-
-			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, gr_screen.max_w, gr_screen.max_h, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, nullptr);
-
-			glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, GammaBlit_texture, 0);
-			opengl_set_object_label(GL_TEXTURE, GammaBlit_texture, "Gamma blit texture");
-		}
-
-		GL_state.BindFrameBuffer(Back_framebuffer);
-	}
-
 	//Setup thruster distortion framebuffer
     if (Gr_framebuffer_effects.any_set())
     {
@@ -656,22 +793,12 @@ void opengl_setup_scene_textures()
 
 
 	if ( opengl_check_framebuffer() ) {
-		GL_state.BindFrameBuffer(0);
-		glDeleteFramebuffers(1, &Distortion_framebuffer);
-		Distortion_framebuffer = 0;
-
-		glDeleteTextures(2, Distortion_texture);
-		Distortion_texture[0] = 0;
-		Distortion_texture[1] = 0;
+		opengl_scene_texture_setup_failed();
 		return;
 	}
 
 	if ( opengl_check_for_errors("post_init_framebuffer()") ) {
-		Scene_color_texture = 0;
-		Scene_depth_texture = 0;
-
-		Gr_post_processing_enabled = false;
-		Gr_enable_soft_particles = false;
+		opengl_scene_texture_setup_failed();
 		return;
 	}
 
@@ -681,83 +808,167 @@ void opengl_setup_scene_textures()
 	Scene_framebuffer_in_frame = false;
 }
 
+void opengl_setup_scene_textures(int width, int height)
+{
+	opengl_setup_scene_render_targets(width, height);
+	// Also after a failed scene setup: the frame goes through the present targets with -window_res
+	opengl_setup_present_render_targets();
+	Render_targets_set_up = !Cmdline_no_fbo;
+}
+
 void opengl_scene_texture_shutdown()
 {
+	Render_targets_set_up = false;
+
+	// The present targets do not need the scene targets, so delete them also when the scene targets are not
+	// initialized
+	opengl_delete_present_render_targets();
+
 	if ( !Scene_texture_initialized ) {
 		return;
 	}
 
-	if ( Scene_color_texture ) {
-		glDeleteTextures(1, &Scene_color_texture);
-		Scene_color_texture = 0;
-	}
-
-	if ( Scene_position_texture ) {
-		glDeleteTextures(1, &Scene_position_texture);
-		Scene_position_texture = 0;
-	}
-
-	if ( Scene_normal_texture ) {
-		glDeleteTextures(1, &Scene_normal_texture);
-		Scene_normal_texture = 0;
-	}
-
-	if ( Scene_specular_texture ) {
-		glDeleteTextures(1, &Scene_specular_texture);
-		Scene_specular_texture = 0;
-	}
-
-	if (Scene_emissive_texture) {
-		glDeleteTextures(1, &Scene_emissive_texture);
-		Scene_emissive_texture = 0;
-	}
-
-	if ( Scene_depth_texture ) {
-		glDeleteTextures(1, &Scene_depth_texture);
-		Scene_depth_texture = 0;
-	}
-
-	if ( Scene_framebuffer ) {
-		glDeleteFramebuffers(1, &Scene_framebuffer);
-		Scene_framebuffer = 0;
-	}
-
-	if (Back_texture) {
-		glDeleteTextures(1, &Back_texture);
-		Back_texture = 0;
-	}
-
-	if (Back_depth_texture) {
-		glDeleteTextures(1, &Back_depth_texture);
-		Back_depth_texture = 0;
-	}
-
-	if (Back_framebuffer) {
-		glDeleteFramebuffers(1, &Back_framebuffer);
-		Back_framebuffer = 0;
-	}
-
-	if (GammaBlit_texture) {
-		glDeleteTextures(1, &GammaBlit_texture);
-		GammaBlit_texture = 0;
-	}
-
-	if (GammaBlit_framebuffer) {
-		glDeleteFramebuffers(1, &GammaBlit_framebuffer);
-		GammaBlit_framebuffer = 0;
-	}
-
-	glDeleteTextures(2, Distortion_texture);
-	Distortion_texture[0] = 0;
-	Distortion_texture[1] = 0;
-
-	if ( Distortion_framebuffer ) {
-		glDeleteFramebuffers(1, &Distortion_framebuffer);
-		Distortion_framebuffer = 0;
-	}
+	opengl_delete_scene_render_targets();
 
 	Scene_texture_initialized = 0;
 	Scene_framebuffer_in_frame = false;
+}
+
+// Reads and clears all GL errors. Returns true if there was an error. Unlike opengl_check_for_errors(), this also
+// works in Release builds.
+static bool opengl_drain_gl_errors()
+{
+	bool error = false;
+	while (glGetError() != GL_NO_ERROR) {
+		error = true;
+	}
+	return error;
+}
+
+void gr_opengl_resize_render_targets()
+{
+	// Nothing allocated yet (still inside gr_init()), or FBOs are unavailable entirely.
+	if ( !Render_targets_set_up ) {
+		return;
+	}
+
+	// Grow only. Shrinking back would mean reallocating every G-buffer again the moment the window
+	// grew back, and the shrunk state is already handled correctly: Scene_texture_u_scale and
+	// _v_scale confine rendering to the sub-rectangle actually in use. The hardware limit is
+	// applied here rather than left to opengl_setup_scene_textures(), so that a viewport larger
+	// than anything the GPU can allocate compares equal below and stops asking.
+	const int new_width = MIN(MAX(gr_screen.max_w, Scene_texture_width), GL_max_renderbuffer_size);
+	const int new_height = MIN(MAX(gr_screen.max_h, Scene_texture_height), GL_max_renderbuffer_size);
+
+	// After a failed grow, the scene targets do not exist, and they are not tried again.
+	const bool grow_scene = Scene_texture_initialized &&
+	                        (new_width != Scene_texture_width || new_height != Scene_texture_height);
+
+	// The present targets of -window_res have the exact size of the screen, so they change also when the scene
+	// targets do not grow. A rebuild of the scene targets also rebuilds them, because the gamma blit can use
+	// Scene_ldr_texture.
+	const bool rebuild_present = grow_scene || opengl_present_render_targets_need_rebuild();
+
+	// The overwhelmingly common case: qtFred calls gr_screen_resize() every frame, almost always at
+	// a size the current targets already cover -- or, past the hardware limit, at one they never
+	// will. The game does not resize its main window (osapi.cpp handles SDL resize events only
+	// under Fred_running), but each gr_use_viewport() call, for example for -debug_window, also
+	// comes here.
+	if ( !grow_scene && !rebuild_present ) {
+		return;
+	}
+
+	// Tearing down the framebuffer we are currently rendering into would corrupt the frame rather
+	// than fail cleanly, so refuse rather than trying to recover. Callers resize between frames.
+	// Scene_framebuffer_in_frame covers the post-processing passes too: they only ever run inside
+	// gr_scene_texture_begin()/end(), so it is set for the whole of Post_in_frame as well.
+	if ( Scene_framebuffer_in_frame ) {
+		Assertion(false, "Tried to resize the render targets to %dx%d while a scene was being "
+			"rendered into them! The resize has been skipped; the frame will be stretched.",
+			new_width, new_height);
+		return;
+	}
+
+	// gr_setup_frame() binds Back_framebuffer after each flip, and a resize after that (for example from
+	// gr_use_viewport()) deletes it. Thus bind the new Back_framebuffer again at the end, or the frame goes to the
+	// window.
+	const bool back_was_bound = Cmdline_window_res && Back_framebuffer != 0 &&
+	                            GL_state.CurrentDrawFramebuffer() == Back_framebuffer;
+
+	// Leave the framebuffer cache pointing at a name that cannot be deleted out from under it.
+	GL_state.BindFrameBufferBoth(0, 0);
+
+	// The checks below examine the GL error state. An error from before the resize must not look like a failure.
+	opengl_drain_gl_errors();
+
+	opengl_delete_present_render_targets();
+
+	bool scene_failed = false;
+	if (grow_scene) {
+		mprintf(("Growing render targets from %dx%d to %dx%d to cover the new %dx%d viewport.\n",
+			Scene_texture_width, Scene_texture_height, new_width, new_height,
+			gr_screen.max_w, gr_screen.max_h));
+
+		// Only the size-dependent resources are touched. The post-processing table, the compiled
+		// shaders and the SMAA lookup textures are all resolution-independent and stay alive, which is
+		// what keeps this cheap enough to run off a window drag. The post-processing targets are
+		// rebuilt after the scene textures because they are sized to match them.
+		opengl_delete_scene_render_targets();
+		Scene_texture_initialized = 0;
+		opengl_setup_scene_render_targets(new_width, new_height);
+
+		// opengl_check_for_errors() in the setup gives 0 in Release builds. Thus examine the errors here also, so
+		// that a failed allocation outside the examined framebuffers is not missed. Drain the errors also after a
+		// failed setup: a setup that stops at opengl_check_framebuffer() leaves its error in the queue, and the
+		// check of the present targets below must not see it.
+		const bool scene_gl_error = opengl_drain_gl_errors();
+		if (Scene_texture_initialized && scene_gl_error) {
+			opengl_scene_texture_setup_failed();
+			Scene_texture_initialized = 0;
+		}
+		scene_failed = !Scene_texture_initialized;
+	}
+
+	// Also after a failed scene rebuild. Then the gamma blit gets its own texture.
+	opengl_setup_present_render_targets();
+	if (opengl_drain_gl_errors()) {
+		// Without Back_framebuffer, the frame goes to the window, the same as without -window_res
+		mprintf(("Could not create the %dx%d present targets. The frame goes to the window directly.\n",
+			opengl_screen_pixel_width(), opengl_screen_pixel_height()));
+		opengl_delete_present_render_targets();
+
+		// The last flip set the draw buffer of the window to GL_NONE. The frame now draws into the window, so
+		// set it back.
+		GL_state.BindFrameBuffer(0);
+		glDrawBuffer(GL_BACK);
+
+		// Do not try again on each frame. A different screen size tries again.
+		Present_back_width = opengl_screen_pixel_width();
+		Present_back_height = opengl_screen_pixel_height();
+		Present_screen_width = gr_screen.max_w;
+		Present_screen_height = gr_screen.max_h;
+	}
+
+	if (scene_failed) {
+		// Reallocating larger is exactly when running out of video memory is most likely. Rebuilding the
+		// post-processing targets on top of scene textures that don't exist would only make it worse, so stop
+		// here; the renderer keeps drawing without the offscreen pipeline. The bloom and SMAA targets, and the
+		// post-processing framebuffers, are of no use now.
+		opengl_post_process_shutdown_after_failed_resize();
+
+		// Shown one time only: without the scene targets, grow_scene is false from now on. The options can
+		// still show post-processing as on, so tell the user.
+		ReleaseWarning(LOCATION, "Could not allocate %dx%d render targets for the larger viewport. "
+			"Post-processing and soft particles are off for the rest of this session.",
+			new_width, new_height);
+	} else if (grow_scene) {
+		opengl_post_resize_render_targets();
+	}
+
+	if (back_was_bound && Back_framebuffer != 0) {
+		GL_state.BindFrameBuffer(Back_framebuffer);
+		glViewport(0, 0, opengl_screen_pixel_width(), opengl_screen_pixel_height());
+	}
 }
 
 size_t opengl_get_scene_render_target_bytes()
@@ -804,14 +1015,17 @@ size_t opengl_get_scene_render_target_bytes()
 	add_texture(Scene_emissive_texture_ms, scene_w, scene_h, RGBA16F_BYTES, samples);
 	add_texture(Scene_depth_texture_ms, scene_w, scene_h, DEPTH24_STENCIL8_BYTES, samples);
 
-	// The back buffer and gamma blit textures use the size of the screen, not the (clamped) size
-	// of the scene textures.
-	const auto screen_w = static_cast<size_t>(gr_screen.max_w);
-	const auto screen_h = static_cast<size_t>(gr_screen.max_h);
+	// The back buffer and gamma blit textures use the size of the screen at their creation, not the
+	// (clamped) size of the scene textures.
+	const auto screen_w = static_cast<size_t>(Present_screen_width);
+	const auto screen_h = static_cast<size_t>(Present_screen_height);
+	const auto back_w = static_cast<size_t>(Present_back_width);
+	const auto back_h = static_cast<size_t>(Present_back_height);
 
-	add_texture(Back_texture, screen_w, screen_h, RGBA16F_BYTES);
-	add_texture(Back_depth_texture, screen_w, screen_h, DEPTH24_STENCIL8_BYTES);
-	add_texture(GammaBlit_texture, screen_w, screen_h, RGBA8_BYTES);
+	add_texture(Back_texture, back_w, back_h, RGBA16F_BYTES);
+	add_texture(Back_depth_texture, back_w, back_h, DEPTH24_STENCIL8_BYTES);
+	add_texture(GammaBlit_texture, back_w, back_h, RGBA8_BYTES);
+	add_texture(Readback_texture, screen_w, screen_h, RGBA8_BYTES);
 
 	// The two distortion textures always have the size 32x32.
 	add_texture(Distortion_texture[0], 32, 32, RGBA8_BYTES);
@@ -846,19 +1060,34 @@ void gr_opengl_scene_texture_begin()
 	glClear(GL_DEPTH_BUFFER_BIT);
 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, Scene_depth_texture, 0);
 
-	if (GL_rendering_to_texture)
-	{
-		Scene_texture_u_scale = i2fl(gr_screen.max_w) / i2fl(Scene_texture_width);
-		Scene_texture_v_scale = i2fl(gr_screen.max_h) / i2fl(Scene_texture_height);
+	// This is the part of the scene textures that this frame renders into. Calculate it on each
+	// frame, also when the target is the screen. The resize only makes the targets larger, so
+	// after the viewport becomes smaller, the frame uses only a part of each target. qtFRED also
+	// starts with targets that are larger than its viewport. Every pass that samples these
+	// textures must stay in this part. Use opengl_draw_full_screen_scene_texture() for that.
+	Scene_texture_u_scale = i2fl(gr_screen.max_w) / i2fl(Scene_texture_width);
+	Scene_texture_v_scale = i2fl(gr_screen.max_h) / i2fl(Scene_texture_height);
 
-		CLAMP(Scene_texture_u_scale, 0.0f, 1.0f);
-		CLAMP(Scene_texture_v_scale, 0.0f, 1.0f);
+	// A value above 1.0 means that the viewport is larger than the targets. This occurs only when
+	// GL_max_renderbuffer_size limited the targets. Render the part that fits, and let the blit
+	// stretch it. Write the message one time, not on each frame.
+	if (Scene_texture_u_scale > 1.0f || Scene_texture_v_scale > 1.0f) {
+		static bool reported_undersized_scene_texture = false;
+
+		if (!reported_undersized_scene_texture) {
+			reported_undersized_scene_texture = true;
+			nprintf(("OpenGL",
+				"Viewport (%dx%d) is larger than the scene texture backing it (%dx%d); "
+				"the post-processed image will be stretched to fit.\n",
+				gr_screen.max_w,
+				gr_screen.max_h,
+				Scene_texture_width,
+				Scene_texture_height));
+		}
 	}
-	else
-	{
-		Scene_texture_u_scale = 1.0f;
-		Scene_texture_v_scale = 1.0f;
-	}
+
+	CLAMP(Scene_texture_u_scale, 0.0f, 1.0f);
+	CLAMP(Scene_texture_v_scale, 0.0f, 1.0f);
 
 	if (!light_deferred_enabled()) {
 		glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
@@ -924,6 +1153,7 @@ void gr_opengl_scene_texture_end()
 		GLboolean cull = GL_state.CullFace(GL_FALSE);
 
 		GL_state.PopFramebufferState();
+		opengl_maybe_set_full_screen_viewport();
 
 		GL_state.Texture.Enable(0, GL_TEXTURE_2D, Scene_color_texture);
 
@@ -1306,6 +1536,116 @@ void opengl_draw_full_screen_textured(GLfloat u1, GLfloat v1, GLfloat u2, GLfloa
 	opengl_render_primitives_immediate(PRIM_TYPE_TRIS, &vert_def, 3, glVertices, sizeof(glVertices));
 }
 
+static GLuint Screen_layer_framebuffer = 0;
+static GLint Screen_layer_saved_viewport[4];
+
+bool gr_opengl_screen_layer_begin(int bitmap)
+{
+	const GLuint framebuffer = opengl_get_render_target_framebuffer(bitmap);
+	if (framebuffer == 0) {
+		return false;
+	}
+
+	GL_state.PushFramebufferState();
+	GL_state.BindFrameBuffer(framebuffer);
+	Screen_layer_framebuffer = framebuffer;
+
+	int tex_w, tex_h;
+	bm_get_info(bitmap, &tex_w, &tex_h);
+	glGetIntegerv(GL_VIEWPORT, Screen_layer_saved_viewport);
+	glViewport(0, 0, tex_w, tex_h);
+
+	const GLboolean scissor = GL_state.ScissorTest(GL_FALSE);
+	const bvec4 color_mask = GL_state.ColorMask(true, true, true, true);
+	const GLboolean depth_mask = GL_state.DepthMask(GL_TRUE);
+	// NanoVG strokes test against the stencil, so it has to start out at zero as well. Every stencil user sets its own
+	// mask, like gr_opengl_stencil_clear() relies on too.
+	GL_state.StencilMask(0xFF);
+	glClearStencil(0);
+	glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+	GL_state.DepthMask(depth_mask);
+	GL_state.ColorMask(color_mask.x, color_mask.y, color_mask.z, color_mask.w);
+	GL_state.ScissorTest(scissor);
+
+	GL_state.SetCoverageAlpha(true);
+
+	return true;
+}
+
+void gr_opengl_screen_layer_end()
+{
+	GL_state.SetCoverageAlpha(false);
+	Screen_layer_framebuffer = 0;
+	GL_state.PopFramebufferState();
+
+	glViewport(Screen_layer_saved_viewport[0], Screen_layer_saved_viewport[1], Screen_layer_saved_viewport[2],
+		Screen_layer_saved_viewport[3]);
+}
+
+bool opengl_screen_layer_active()
+{
+	return Screen_layer_framebuffer != 0;
+}
+
+GLuint opengl_get_screen_framebuffer()
+{
+	if (Screen_layer_framebuffer != 0) {
+		return Screen_layer_framebuffer;
+	}
+	return Cmdline_window_res ? Back_framebuffer : 0;
+}
+
+GLint opengl_screen_to_pixels(int value)
+{
+	// Only the screen (or screen layer) has more pixels than gr_screen units, the scene texture and render targets never do
+	const float scale = (GL_rendering_to_texture || Scene_framebuffer_in_frame) ? 1.0f : Gr_composition_scale;
+	return static_cast<GLint>(std::lround(value * scale));
+}
+
+void opengl_maybe_set_full_screen_viewport()
+{
+	// The scene ran at gr_screen size, but a backbuffer at output resolution is larger than that
+	if (!fl_equal(Gr_composition_scale, 1.0f) && !GL_rendering_to_texture) {
+		glViewport(0, 0, opengl_screen_pixel_width(), opengl_screen_pixel_height());
+	}
+}
+
+int opengl_screen_pixel_width()
+{
+	return static_cast<int>(std::lround(gr_screen.max_w * Gr_composition_scale));
+}
+
+int opengl_screen_pixel_height()
+{
+	return static_cast<int>(std::lround(gr_screen.max_h * Gr_composition_scale));
+}
+
+GLuint opengl_screen_readback_framebuffer()
+{
+	if (!Cmdline_window_res || Back_framebuffer == 0) {
+		return 0;
+	}
+	if (Readback_framebuffer == 0) {
+		return Back_framebuffer;
+	}
+
+	GL_state.PushFramebufferState();
+	GL_state.BindFrameBufferBoth(Back_framebuffer, Readback_framebuffer);
+	const GLboolean scissor = GL_state.ScissorTest(GL_FALSE);
+	glBlitFramebuffer(0, 0, opengl_screen_pixel_width(), opengl_screen_pixel_height(), 0, 0, gr_screen.max_w, gr_screen.max_h,
+		GL_COLOR_BUFFER_BIT, GL_LINEAR);
+	GL_state.ScissorTest(scissor);
+	GL_state.PopFramebufferState();
+
+	return Readback_framebuffer;
+}
+
+void opengl_draw_full_screen_scene_texture()
+{
+	opengl_draw_full_screen_textured(0.0f, 0.0f, Scene_texture_u_scale, Scene_texture_v_scale);
+}
+
 void gr_opengl_render_decals(decal_material* material_info,
 							 primitive_type prim_type,
 							 vertex_layout* layout,
@@ -1360,9 +1700,13 @@ void gr_opengl_calculate_irrmap()
 	auto previous_target = gr_screen.rendering_to_texture;
 	int irr_shader = gr_opengl_maybe_create_shader(SDR_TYPE_IRRADIANCE_MAP_GEN, 0);
 	opengl_shader_set_current(irr_shader);
-	auto env_tex = bm_get_gr_info<tcache_slot_opengl>(ENVMAP);
-	glBindTexture(env_tex->texture_target, env_tex->texture_id);
-	GL_state.Texture.Enable(0, GL_TEXTURE_CUBE_MAP, env_tex->texture_id);
+	// a mission's envmap may not be uploaded yet; this uploads it as a cubemap like the lighting pass does
+	float u_scale, v_scale;
+	uint32_t array_index;
+	if (!gr_opengl_tcache_set(ENVMAP, TCACHE_TYPE_CUBEMAP, &u_scale, &v_scale, &array_index, 0)) {
+		// still draw, from no texture, so the irradiance map is black rather than left from an earlier mission
+		GL_state.Texture.Enable(0, GL_TEXTURE_CUBE_MAP, 0);
+	}
 	Current_shader->program->Uniforms.setTextureUniform("envmap", 0);
 
 	for (int i = 0; i < 6; i++) {

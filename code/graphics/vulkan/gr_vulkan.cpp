@@ -5,6 +5,7 @@
 #include "VulkanTexture.h"
 #include "VulkanShader.h"
 #include "VulkanDescriptorManager.h"
+#include "VulkanDeletionQueue.h"
 #include "VulkanPipeline.h"
 #include "VulkanQuery.h"
 #include "VulkanState.h"
@@ -27,6 +28,7 @@
 #include "graphics/post_processing.h"
 #include "graphics/grinternal.h"
 #include "graphics/shadows.h"
+#include "graphics/vulkan/VulkanUpscaler.h"
 #include "lighting/lighting.h"
 #include "pngutils/pngutils.h"
 
@@ -42,7 +44,7 @@ std::unique_ptr<VulkanRenderer> renderer_instance;
 
 // Sync object for tracking frame completion
 struct VulkanSyncObject {
-	uint64_t frameNumber;
+	FrameSyncPoint point;
 };
 
 // ========== Renderer-level functions ==========
@@ -51,6 +53,22 @@ void vulkan_setup_frame()
 {
 	auto* renderer = getRendererInstance();
 	renderer->setupFrame();
+}
+
+void vulkan_viewport_size_changed()
+{
+	auto* renderer = getRendererInstance();
+	if (renderer != nullptr) {
+		renderer->syncToSurfaceExtent();
+	}
+}
+
+void vulkan_release_viewport(os::Viewport* view)
+{
+	auto* renderer = getRendererInstance();
+	if (renderer != nullptr && view != nullptr) {
+		renderer->releaseViewport(view);
+	}
 }
 
 void vulkan_flip()
@@ -72,32 +90,6 @@ void vulkan_model_unloaded(int pm_id)
 			getDescriptorManager()->setCurrentShadowTlas(rt->getTlasForShaderBinding());
 			getDrawManager()->invalidateGlobalSet();
 		}
-	}
-}
-
-void vulkan_build_shadow_tlas()
-{
-	if (auto* rt = getRaytracingManager()) {
-		// vkCmdBuildAccelerationStructuresKHR (and the memory barrier that follows
-		// it in buildTlas()) must be recorded outside any render pass instance.
-		// This is called once per frame, before the shadow map render pass begins,
-		// while the previous render pass (G-buffer/scene) is typically still
-		// active -- end it here. vulkan_shadow_map_start()'s first_pass branch
-		// skips its own endRenderPass() call when it finds none active.
-		auto* stateTracker = getStateTracker();
-		if (stateTracker->getCurrentRenderPass()) {
-			stateTracker->getCommandBuffer().endRenderPass();
-			stateTracker->setRenderPass(vk::RenderPass());
-		}
-
-		rt->buildTlas();
-		// Refresh the Global set's live TLAS fallback so every writeSet(Global)
-		// this frame picks up the freshly built TLAS automatically -- see
-		// DescriptorFallbacks::shadowTlas.
-		getDescriptorManager()->setCurrentShadowTlas(rt->getTlasForShaderBinding());
-		// The memoized per-frame Global set (VulkanDrawManager) must rebuild so the
-		// new TLAS reaches subsequent draws' Set 0 instead of a cached stale one.
-		getDrawManager()->invalidateGlobalSet();
 	}
 }
 
@@ -162,6 +154,12 @@ bool vulkan_is_capable(gr_capability capability)
 		return false;
 	case gr_capability::CAPABILITY_RAYTRACED_SHADOWS:
 		return getRendererInstance()->supportsRaytracedShadows();
+	case gr_capability::CAPABILITY_SHADOW_CONTACT_HARDENING:
+		// Vulkan samplers are independent of images, so a second (non-compare) sampler on
+		// the same shadow map view is always available -- no capability gap here.
+		return true;
+	case gr_capability::CAPABILITY_FSR:
+		return vulkan_upscaler_available();
 	}
 	return false;
 }
@@ -252,7 +250,14 @@ void vulkan_imgui_render_draw_data()
 {
 	auto* renderer = getRendererInstance();
 	if (renderer) {
-		ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), renderer->getVkCurrentCommandBuffer());
+		// The composition image (or the screen layer) is larger than ImGui's display while it is above gr_screen size
+		auto* drawData = ImGui::GetDrawData();
+		const auto extent = renderer->isScreenLayerActive() ? renderer->getScreenLayerExtent() : renderer->getCompositionExtent();
+		if (drawData && drawData->DisplaySize.x > 0.0f && drawData->DisplaySize.y > 0.0f) {
+			drawData->FramebufferScale = ImVec2(static_cast<float>(extent.width) / drawData->DisplaySize.x,
+				static_cast<float>(extent.height) / drawData->DisplaySize.y);
+		}
+		ImGui_ImplVulkan_RenderDrawData(drawData, renderer->getVkCurrentCommandBuffer());
 
 		// ImGui just bound its own pipeline/descriptor set directly on the command buffer,
 		// inside the same (already-active) render pass FSO's own draws share -- it can't begin
@@ -271,7 +276,7 @@ gr_sync vulkan_sync_fence()
 {
 	auto* renderer = getRendererInstance();
 	auto* sync = new VulkanSyncObject();
-	sync->frameNumber = renderer->getCurrentFrameNumber();
+	sync->point = renderer->captureSyncPoint();
 	return static_cast<gr_sync>(sync);
 }
 
@@ -288,7 +293,7 @@ bool vulkan_sync_wait(gr_sync sync, uint64_t timeoutns)
 	// timeout or when the fence was taken during the still-recording frame --
 	// callers (e.g. UniformBufferManager's segment fences) depend on this to
 	// know whether the GPU is done with a resource.
-	return renderer->waitForFrame(syncObj->frameNumber, timeoutns);
+	return renderer->waitForSyncPoint(syncObj->point, timeoutns);
 }
 
 void vulkan_sync_delete(gr_sync sync)
@@ -314,6 +319,24 @@ int vulkan_save_screen()
 	uint32_t w, h;
 	if (!renderer_instance->readbackFramebuffer(&pixels, &w, &h)) {
 		return -1;
+	}
+
+	// While FSR upscales, the frame is larger than gr_screen, but restoring draws it 1:1 in gr_screen pixels
+	const auto screen_w = static_cast<uint32_t>(gr_screen.max_w);
+	const auto screen_h = static_cast<uint32_t>(gr_screen.max_h);
+	if (w != screen_w || h != screen_h) {
+		auto* scaled = static_cast<ubyte*>(vm_malloc(static_cast<int>(screen_w * screen_h * 4)));
+		for (uint32_t y = 0; y < screen_h; ++y) {
+			const uint32_t src_y = std::min((2 * y + 1) * h / (2 * screen_h), h - 1);
+			for (uint32_t x = 0; x < screen_w; ++x) {
+				const uint32_t src_x = std::min((2 * x + 1) * w / (2 * screen_w), w - 1);
+				memcpy(&scaled[(y * screen_w + x) * 4], &pixels[(src_y * w + src_x) * 4], 4);
+			}
+		}
+		vm_free(pixels);
+		pixels = scaled;
+		w = screen_w;
+		h = screen_h;
 	}
 
 	int bmpId = bm_create(32, static_cast<int>(w), static_cast<int>(h), pixels, 0);
@@ -385,6 +408,71 @@ void vulkan_print_screen(const char* filename)
 	vm_free(pixels);
 }
 
+void vulkan_end_offscreen_frame()
+{
+	// Everything frame-scoped that setupFrame()/flip() would recycle. An off-screen renderer never
+	// reaches either, so without this the descriptor pool chain grows a chunk every few frames, the
+	// deletion queue's retirement clock never ticks, and the bump allocator climbs until it doubles
+	// -- and a mid-frame doubling used to hand draws stale uniforms (the qtFRED briefing icon
+	// flicker). Minutes with the briefing editor open reached multiple GB.
+	//
+	// Safe only because gr_end_offscreen_frame()'s contract is that the frame's GPU work has
+	// already completed: the readback that produced the image host-waits on a fence, and queue
+	// submissions execute in order, so every submission up to that point has retired.
+	if (auto* renderer = getRendererInstance()) {
+		// Advances the sync frame counter and rewinds the bump allocator. The counter matters as
+		// much as the memory: sync objects are stamped with it, and UniformBufferManager's segment
+		// fences can only ever resolve if it moves.
+		renderer->endOffscreenFrame();
+
+		// The same recycle as setupFrame(): reset the descriptor pools of the slot and drop the draw
+		// manager's cached sets with them. Without the second part, the next draw bound freed sets.
+		renderer->resetFrameSlotDescriptors();
+	}
+
+	if (auto* deletionQueue = getDeletionQueue()) {
+		deletionQueue->processDestructions();
+	}
+}
+
+bool vulkan_read_render_target(ubyte* out_rgba, int width, int height)
+{
+	auto* texManager = getTextureManager();
+	const int rtHandle = texManager ? texManager->getCurrentRenderTarget() : -1;
+	if (rtHandle < 0) {
+		return false;
+	}
+
+	auto* ts = texManager->getTextureSlot(rtHandle);
+	if (ts == nullptr) {
+		return false;
+	}
+
+	ubyte* pixels = nullptr;
+	uint32_t w = 0;
+	uint32_t h = 0;
+	if (!renderer_instance->readbackRenderTarget(ts, &pixels, &w, &h)) {
+		return false;
+	}
+
+	// The caller sized its buffer from the bitmap it bound, so a disagreement means it is reading
+	// something other than what it thinks. Refuse rather than overrun.
+	const bool sizeMatches = w == static_cast<uint32_t>(width) && h == static_cast<uint32_t>(height);
+	if (!sizeMatches) {
+		nprintf(("vulkan", "vulkan_read_render_target: caller expected %dx%d but the bound target is "
+		                   "%ux%u\n", width, height, w, h));
+	} else {
+		// R8G8B8A8_UNORM, already RGBA order with real alpha, and row 0 is the top row -- which is
+		// the top-down order gr_read_render_target() promises. Deliberately not the flip
+		// vulkan_blob_screen() applies below: that one exists only to make its PNG match OpenGL's.
+		memcpy(out_rgba, pixels, static_cast<size_t>(w) * h * 4);
+	}
+
+	vm_free(pixels);
+
+	return sizeMatches;
+}
+
 SCP_string vulkan_blob_screen()
 {
 	ubyte* pixels = nullptr;
@@ -445,7 +533,26 @@ std::unique_ptr<os::Viewport> stub_create_viewport(const os::ViewPortProperties&
 {
 	return {};
 }
-void stub_use_viewport(os::Viewport* /*view*/) {}
+void vulkan_use_viewport(os::Viewport* view)
+{
+	auto* renderer = getRendererInstance();
+	if (renderer == nullptr || view == nullptr) {
+		return;
+	}
+
+	if (!renderer->useViewport(view)) {
+		return;
+	}
+
+	// Match gr_opengl_use_viewport(): the engine's idea of the screen follows whichever surface is
+	// being drawn to now. The swap chain extent is used rather than the viewport's own getSize(),
+	// because that reports logical pixels and the surface was sized in device pixels -- scaling one
+	// into the other by hand is what leaves gr_screen disagreeing with what is being presented.
+	const auto extent = renderer->getSwapChainExtent();
+	if (extent.width > 0 && extent.height > 0) {
+		gr_screen_resize(static_cast<int>(extent.width), static_cast<int>(extent.height));
+	}
+}
 
 // ========== Function pointer table ==========
 // Implementations are defined in their respective files:
@@ -455,6 +562,7 @@ void init_function_pointers()
 {
 	// function pointers...
 	gr_screen.gf_setup_frame = vulkan_setup_frame;
+	gr_screen.gf_viewport_size_changed = vulkan_viewport_size_changed;
 	gr_screen.gf_set_clip = vulkan_set_clip;
 	gr_screen.gf_reset_clip = vulkan_reset_clip;
 
@@ -462,6 +570,8 @@ void init_function_pointers()
 
 	gr_screen.gf_print_screen = vulkan_print_screen;
 	gr_screen.gf_blob_screen = vulkan_blob_screen;
+	gr_screen.gf_read_render_target = vulkan_read_render_target;
+	gr_screen.gf_end_offscreen_frame = vulkan_end_offscreen_frame;
 
 	gr_screen.gf_zbuffer_get = vulkan_zbuffer_get;
 	gr_screen.gf_zbuffer_set = vulkan_zbuffer_set;
@@ -483,6 +593,7 @@ void init_function_pointers()
 	gr_screen.gf_bm_create = vulkan_bm_create;
 	gr_screen.gf_bm_init = vulkan_bm_init;
 	gr_screen.gf_bm_page_in_start = vulkan_bm_page_in_start;
+	gr_screen.gf_bm_page_in_prepare = vulkan_bm_page_in_prepare;
 	gr_screen.gf_bm_data = vulkan_bm_data;
 	gr_screen.gf_bm_make_render_target = vulkan_bm_make_render_target;
 	gr_screen.gf_bm_set_render_target = vulkan_bm_set_render_target;
@@ -503,7 +614,6 @@ void init_function_pointers()
 
 	gr_screen.gf_model_loaded = vulkan_model_loaded;
 	gr_screen.gf_model_unloaded = vulkan_model_unloaded;
-	gr_screen.gf_build_shadow_tlas = vulkan_build_shadow_tlas;
 
 	gr_screen.gf_update_transform_buffer = vulkan_update_transform_buffer;
 	gr_screen.gf_update_buffer_data = vulkan_update_buffer_data;
@@ -520,6 +630,7 @@ void init_function_pointers()
 	gr_screen.gf_post_process_restore_zbuffer = vulkan_post_process_restore_zbuffer;
 
 	gr_screen.gf_scene_texture_begin = vulkan_scene_texture_begin;
+	gr_screen.gf_prepare_frame_ray_tracing = vulkan_prepare_frame_ray_tracing;
 	gr_screen.gf_scene_texture_end = vulkan_scene_texture_end;
 	gr_screen.gf_copy_effect_texture = vulkan_copy_effect_texture;
 
@@ -581,7 +692,8 @@ void init_function_pointers()
 	gr_screen.gf_delete_query_object = vulkan_delete_query_object;
 
 	gr_screen.gf_create_viewport = stub_create_viewport;
-	gr_screen.gf_use_viewport = stub_use_viewport;
+	gr_screen.gf_use_viewport = vulkan_use_viewport;
+	gr_screen.gf_release_viewport = vulkan_release_viewport;
 
 	gr_screen.gf_bind_uniform_buffer = vulkan_bind_uniform_buffer;
 
@@ -590,6 +702,9 @@ void init_function_pointers()
 	gr_screen.gf_sync_delete = vulkan_sync_delete;
 
 	gr_screen.gf_set_viewport = vulkan_set_viewport;
+
+	gr_screen.gf_screen_layer_begin = vulkan_screen_layer_begin;
+	gr_screen.gf_screen_layer_end = vulkan_screen_layer_end;
 
 	gr_screen.gf_openxr_get_extensions = vulkan_openxr_get_extensions;
 	gr_screen.gf_openxr_test_capabilities = vulkan_openxr_test_capabilities;
@@ -600,6 +715,30 @@ void init_function_pointers()
 }
 
 } // anonymous namespace
+
+bool vulkan_frame_tlas_pending()
+{
+	auto* rt = getRaytracingManager();
+	return rt != nullptr && rt->isEnabled() && shadows_rt_scene_needed() && !rt->isTlasBuiltThisFrame();
+}
+
+void vulkan_build_frame_tlas()
+{
+	auto* rt = getRaytracingManager();
+	if (rt == nullptr) {
+		return;
+	}
+
+	// vkCmdBuildAccelerationStructuresKHR and the barrier after it must be recorded outside a
+	// render pass instance. The caller makes sure that no render pass is open.
+	rt->buildTlas();
+	// Refresh the live TLAS value of the Global set, so that each writeSet(Global) in this
+	// frame gets the new TLAS. See DescriptorFallbacks::shadowTlas.
+	getDescriptorManager()->setCurrentShadowTlas(rt->getTlasForShaderBinding());
+	// The memoized Global set of VulkanDrawManager must rebuild, so that the next draws get
+	// the new TLAS and not a stale cached set.
+	getDrawManager()->invalidateGlobalSet();
+}
 
 void initialize_function_pointers() {
 	init_function_pointers();

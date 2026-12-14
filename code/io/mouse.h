@@ -107,6 +107,12 @@ int mouse_down(int btn, bool must_be_wheel = false);
 
 void mouse_reset_deltas();
 void mouse_get_delta(int* dx = nullptr, int* dy = nullptr, int* dz = nullptr);
+
+/**
+ * @brief Same as mouse_get_delta(), but keeps the fractions of a pixel
+ */
+void mouse_get_delta_float(float* dx = nullptr, float* dy = nullptr, float* dz = nullptr);
+
 void mouse_get_wheel_delta(int* dx = nullptr, int* dy = nullptr);
 
 void mouse_event(float x, float y, float dx, float dy);

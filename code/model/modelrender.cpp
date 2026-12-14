@@ -44,7 +44,6 @@
 extern int Model_texturing;
 extern int Model_polys;
 extern int tiling;
-extern float model_radius;
 
 extern bool Scene_framebuffer_in_frame;
 color Wireframe_color;
@@ -88,7 +87,7 @@ size_t model_hash_subsystem_name_list_for_cache(const SCP_vector<SCP_string>& su
 
 // Returns TriStateBool::TRUE_ if a new instance was created, TriStateBool::FALSE_ if an existing instance was returned,
 // or TriStateBool::UNKNOWN_ if there was an error (and model_instance_out will be set to -1 in this case)
-TriStateBool model_get_cached_ui_render_instance(int model_num, int* model_instance_out, size_t instance_data_hash)
+static TriStateBool model_get_cached_ui_render_instance(int model_num, int* model_instance_out, size_t instance_data_hash = 0)
 {
 	Assertion(model_instance_out != nullptr, "model_instance_out must not be null!");
 	if (model_instance_out == nullptr) {
@@ -118,6 +117,29 @@ TriStateBool model_get_cached_ui_render_instance(int model_num, int* model_insta
 	entry.last_used_framecount = Framecount;
 	*model_instance_out = entry.model_instance;
 	return created_new ? TriStateBool::TRUE_ : TriStateBool::FALSE_;
+}
+
+TriStateBool model_get_cached_ui_render_instance_for_class(model_render_params& render_info, int model_num, ship_info* sip, int* model_instance_out, size_t instance_data_hash)
+{
+	// key the instance by ship class as well, since classes sharing a model may differ in replacement textures
+	if (sip != nullptr)
+		boost::hash_combine(instance_data_hash, static_cast<size_t>(sip - Ship_info.data()));
+
+	auto cache_result = model_get_cached_ui_render_instance(model_num, model_instance_out, instance_data_hash);
+	if (cache_result == TriStateBool::UNKNOWN_)
+		return cache_result;
+
+	// only set up the instance when it was freshly created; the cached instance persists across frames, so re-running
+	// this every frame would re-apply initial animations on top of the already-animated pose
+	if (sip != nullptr && cache_result == TriStateBool::TRUE_)
+		model_set_up_techroom_instance(sip, *model_instance_out);
+
+	// the instance carries the ship class's replacement textures, if any; a bare model has none, and the caller may
+	// have set some of its own
+	if (sip != nullptr)
+		render_info.set_replacement_textures(model_get_instance(*model_instance_out)->texture_replace);
+
+	return cache_result;
 }
 
 void model_process_cached_ui_render_instances()
@@ -330,27 +352,6 @@ void model_render_params::set_replacement_textures(std::shared_ptr<const model_t
 	Replacement_textures = std::move(textures);
 }
 
-void model_render_params::set_replacement_textures(int modelnum, const SCP_vector<texture_replace>& replacement_textures)
-{
-	auto textures = std::make_shared<model_texture_replace>();
-
-	polymodel* pm = model_get(modelnum);
-
-	for (const auto& tr : replacement_textures) 
-	{
-		for (int i = 0; i < pm->n_textures; ++i) 
-		{
-			texture_map *tmap = &pm->maps[i];
-
-			int tnum = tmap->FindTexture(tr.old_texture);
-			if (tnum > -1)
-				(*textures)[i * TM_NUM_TYPES + tnum] = bm_load(tr.new_texture);
-		}
-	}
-
-	Replacement_textures = std::move(textures);
-}
-
 void model_render_params::set_insignia_bitmap(int bitmap)
 {
 	Insignia_bitmap = bitmap;
@@ -455,6 +456,7 @@ void model_batch_buffer::reset()
 	Submodel_matrices.clear();
 
 	Current_offset = 0;
+	Prev_stride = 0;
 }
 
 void model_batch_buffer::set_num_models(int n_models)
@@ -464,15 +466,26 @@ void model_batch_buffer::set_num_models(int n_models)
 	vm_matrix4_set_identity(&init_mat);
 
 	Current_offset = Submodel_matrices.size();
+	Prev_stride = Gr_motion_vectors_active ? n_models : 0;
 
-	for ( int i = 0; i < n_models; ++i ) {
-		Submodel_matrices.push_back(init_mat);
-	}
+	Submodel_matrices.insert(Submodel_matrices.end(), n_models + Prev_stride, init_mat);
 }
 
 void model_batch_buffer::set_model_transform(const matrix4 &transform, int model_id)
 {
 	Submodel_matrices[Current_offset + model_id] = transform;
+}
+
+void model_batch_buffer::set_prev_model_transform(const matrix4 &transform, int model_id)
+{
+	if (Prev_stride > 0) {
+		Submodel_matrices[Current_offset + Prev_stride + model_id] = transform;
+	}
+}
+
+int model_batch_buffer::get_prev_stride() const
+{
+	return Prev_stride;
 }
 
 void model_batch_buffer::add_matrix(const matrix4 &mat)
@@ -543,6 +556,8 @@ void model_draw_list::add_buffer_draw(const model_material *render_material, con
 
 	if (tmap_flags & TMAP_FLAG_BATCH_TRANSFORMS && buffer->flags & VB_FLAG_MODEL_ID) {
 		vm_matrix4_set_identity(&draw_data.transform);
+		vm_matrix4_set_identity(&draw_data.prev_transform);
+		draw_data.prev_transform_stride = _batchBuffer.get_prev_stride();
 
 		draw_data.scale.xyz.x = 1.0f;
 		draw_data.scale.xyz.y = 1.0f;
@@ -553,6 +568,7 @@ void model_draw_list::add_buffer_draw(const model_material *render_material, con
 		draw_data.render_material.set_batching(true);
 	} else {
 		draw_data.transform = get_transform();
+		draw_data.prev_transform = _prev_transforms.get_transform();
 		draw_data.scale = _scale;
 		draw_data.transform_buffer_offset = INVALID_SIZE;
 		draw_data.render_material.set_batching(false);
@@ -803,7 +819,9 @@ void model_draw_list::build_uniform_buffer() {
 												   queued_draw.render_material,
 												   queued_draw.transform,
 												   queued_draw.scale,
-												   queued_draw.transform_buffer_offset);
+												   queued_draw.transform_buffer_offset,
+												   queued_draw.prev_transform,
+												   queued_draw.prev_transform_stride);
 		queued_draw.uniform_buffer_offset = _dataBuffer.getCurrentAlignerOffset();
 	}
 
@@ -911,19 +929,19 @@ float model_render_determine_depth(int obj_num, int model_num, const matrix* ori
 	if ( detail_level_locked < 0 ) {
 		switch (Detail.detail_distance) {
 		case 0:		// lowest
-			depth /= The_mission.ai_profile->detail_distance_mult[0];
+			depth /= The_mission.ai_profile()->detail_distance_mult[0];
 			break;
 		case 1:		// lower than normal
-			depth /= The_mission.ai_profile->detail_distance_mult[1];
+			depth /= The_mission.ai_profile()->detail_distance_mult[1];
 			break;
 		case 2:		// default
-			depth /= The_mission.ai_profile->detail_distance_mult[2];
+			depth /= The_mission.ai_profile()->detail_distance_mult[2];
 			break;
 		case 3:		// above normal
-			depth /= The_mission.ai_profile->detail_distance_mult[3];
+			depth /= The_mission.ai_profile()->detail_distance_mult[3];
 			break;
 		case 4:		// even more normal
-			depth /= The_mission.ai_profile->detail_distance_mult[4];
+			depth /= The_mission.ai_profile()->detail_distance_mult[4];
 			break;
 		}
 
@@ -1281,7 +1299,15 @@ void model_render_children_buffers(model_draw_list* scene, model_material *rende
 		vm_vec_add2(&submodel_offset, &smi->canonical_offset);
 	}
 
-	scene->push_transform(&submodel_offset, &submodel_orient);
+	matrix prev_submodel_orient = submodel_orient;
+	vec3d prev_submodel_offset = submodel_offset;
+
+	if ( smi != nullptr ) {
+		prev_submodel_orient = smi->canonical_prev_orient;
+		vm_vec_add(&prev_submodel_offset, &sm->offset, &smi->canonical_prev_offset);
+	}
+
+	scene->push_transform(&submodel_offset, &submodel_orient, &prev_submodel_offset, &prev_submodel_orient);
 	
 	if ( (model_flags & MR_SHOW_OUTLINE || model_flags & MR_SHOW_OUTLINE_HTL || model_flags & MR_SHOW_OUTLINE_PRESET) && 
 		sm->outline_buffer != nullptr ) {
@@ -1502,6 +1528,14 @@ void submodel_render_immediate(const model_render_params *render_info, const pol
 	gr_reset_lighting();
 }
 
+// Anything not drawn at its object's own position, like the player's hull in the cockpit, doesn't move with it.
+static void push_object_transform(model_draw_list* scene, int objnum, const vec3d* pos, const matrix* orient)
+{
+	const object* objp = objnum >= 0 ? &Objects[objnum] : nullptr;
+	const bool at_object_pos = objp != nullptr && pos == &objp->pos;
+	scene->push_transform(pos, orient, at_object_pos ? &objp->last_pos : pos, at_object_pos ? &objp->last_orient : orient);
+}
+
 void submodel_render_queue(const model_render_params *render_info, model_draw_list *scene, const polymodel *pm, const polymodel_instance *pmi, int submodel_num, const matrix *orient, const vec3d *pos)
 {
 	Assert(!pmi || pm->id == pmi->model_num);
@@ -1549,7 +1583,8 @@ void submodel_render_queue(const model_render_params *render_info, model_draw_li
 	bool is_outlines_only_htl = (flags & MR_NO_POLYS) && (flags & MR_SHOW_OUTLINE_HTL);
 
 	//set to true since D3d and OGL need the api matrices set
-	scene->push_transform(pos, orient);
+	push_object_transform(scene, render_info->get_object_number(), pos, orient);
+	rendering_material.set_velocity_output(true);
 
 	
 	vec3d auto_back = ZERO_VECTOR;
@@ -1761,7 +1796,7 @@ void model_render_glowpoint_bitmap(int point_num, const vec3d *pos, const matrix
 			vm_vec_sub(&tempv,&View_position,&loc_offset);
 			vm_vec_normalize(&tempv);
 
-			if ( The_mission.flags[Mission::Mission_Flags::Fullneb] ) {
+			if ( The_mission.flags[Mission::Mission_Flags::Fullneb] && bank->glow_neb_bitmap >= 0 ) {
 				batching_add_quad(bank->glow_neb_bitmap, verts);
 			} else {
 				batching_add_quad(bank->glow_bitmap, verts);
@@ -2774,7 +2809,12 @@ void model_render_queue(const model_render_params* interp, model_draw_list* scen
 		depth = model_render_determine_depth(objnum, model_num, orient, pos, interp->get_detail_level_lock());
 	}
 
-	scene->push_transform(pos, orient);
+	push_object_transform(scene, objnum, pos, orient);
+
+	// The skybox moves with the camera, so its pixels are better served by camera reprojection at the far plane.
+	rendering_material.set_velocity_output(model_num != Nmodel_num);
+	// Detailed star textures on the skybox alias under a negative bias
+	rendering_material.set_texture_lod_bias(!(model_flags & MR_SKYBOX));
 
 	int detail_level = model_render_determine_detail(depth, model_num, interp->get_detail_level_lock());
 
@@ -2783,16 +2823,6 @@ void model_render_queue(const model_render_params* interp, model_draw_list* scen
 		Lab_object_detail_level = detail_level;
 	}
 
-// #ifndef NDEBUG
-// 	if ( Interp_detail_level == 0 )	{
-// 		MONITOR_INC( NumHiModelsRend, 1 );
-// 	} else if ( Interp_detail_level == pm->n_detail_levels-1 ) {
-// 		MONITOR_INC( NumLowModelsRend, 1 );
-// 	}  else {
-// 		MONITOR_INC( NumMedModelsRend, 1 );
-// 	}
-// #endif
-	
 	vec3d auto_back = ZERO_VECTOR;
 	bool set_autocen = model_render_determine_autocenter(&auto_back, pm, detail_level, model_flags);
 	
@@ -2899,8 +2929,6 @@ void model_render_queue(const model_render_params* interp, model_draw_list* scen
 
 		i = pm->submodel[i].next_sibling;
 	}
-
-	model_radius = pm->submodel[pm->detail[detail_level]].rad;
 
 	//*************************** draw the hull of the ship *********************************************
 	vec3d view_pos = scene->get_view_position();
@@ -3105,7 +3133,7 @@ void modelinstance_replace_active_texture(polymodel_instance* pmi, const char* o
 			pmi->texture_replace = std::make_shared<model_texture_replace>();
 		}
 
-		(*pmi->texture_replace)[final_index] = texture;
+		pmi->texture_replace->adopt(final_index, texture);
 	} else
 		Warning(LOCATION, "Invalid texture '%s' used for replacement texture", old_name);
 }
@@ -3142,7 +3170,6 @@ bool render_tech_model(tech_render_type model_type, int x1, int y1, int x2, int 
 
 			// Make sure model is loaded
 			model_num = model_load(sip, true);
-			render_info.set_replacement_textures(model_num, sip->replacement_textures);
 
 			break;
 
@@ -3230,29 +3257,26 @@ bool render_tech_model(tech_render_type model_type, int x1, int y1, int x2, int 
 	if (model_type == TECH_SHIP) {
 		auto sip = &Ship_info[class_idx];
 		const auto subsystem_hash = model_hash_subsystem_name_list_for_cache(destroyed_subsystems);
-		const auto cache_result = model_get_cached_ui_render_instance(model_num, &model_instance, subsystem_hash);
-		if (cache_result == TriStateBool::TRUE_) {
-			model_set_up_techroom_instance(sip, model_instance);
-			if (!destroyed_subsystems.empty()) {
-				auto pm = model_get(model_num);
-				auto pmi = model_get_instance(model_instance);
-				flagset<Ship::Subsystem_Flags> empty;
+		const auto cache_result = model_get_cached_ui_render_instance_for_class(render_info, model_num, sip, &model_instance, subsystem_hash);
+		if (cache_result == TriStateBool::TRUE_ && !destroyed_subsystems.empty()) {
+			auto pm = model_get(model_num);
+			auto pmi = model_get_instance(model_instance);
+			flagset<Ship::Subsystem_Flags> empty;
 
-				for (int idx = 0; idx < sip->n_subsystems; ++idx) {
-					auto& subsystem = sip->subsystems[idx];
+			for (int idx = 0; idx < sip->n_subsystems; ++idx) {
+				auto& subsystem = sip->subsystems[idx];
 
-					if (subsystem.subobj_num < 0 || subsystem.subobj_num >= pm->n_models ||
-						subsystem.model_num != model_num) {
-						continue;
-					}
+				if (subsystem.subobj_num < 0 || subsystem.subobj_num >= pm->n_models ||
+					subsystem.model_num != model_num) {
+					continue;
+				}
 
-					for (auto& destroyed_name : destroyed_subsystems) {
-						if (!stricmp(subsystem.subobj_name, destroyed_name.c_str()) ||
-							!stricmp(subsystem.name, destroyed_name.c_str())) {
-							pmi->submodel[subsystem.subobj_num].blown_off = true;
-							model_replicate_submodel_instance(pm, pmi, subsystem.subobj_num, empty);
-							break;
-						}
+				for (auto& destroyed_name : destroyed_subsystems) {
+					if (!stricmp(subsystem.subobj_name, destroyed_name.c_str()) ||
+						!stricmp(subsystem.name, destroyed_name.c_str())) {
+						pmi->submodel[subsystem.subobj_num].blown_off = true;
+						model_replicate_submodel_instance(pm, pmi, subsystem.subobj_num, empty);
+						break;
 					}
 				}
 			}

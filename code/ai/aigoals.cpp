@@ -29,6 +29,7 @@
 #include "ship/ship.h"
 #include "ship/awacs.h"
 #include "weapon/weapon.h"
+#include "iff_defs/iff_defs.h"
 
 // Just a reference to this struct being for looking up a ship's team in TVT
 struct ship_registry_entry;
@@ -72,8 +73,8 @@ constexpr int MIN_GOAL_PRIORITY = 1;
 // ai_add_goal_sub_sexp(), the goal clearing is integrated into the logic of the relevant sexp operators
 [[nodiscard]] bool causes_goal_clearing(ai_goal_mode ai_mode)
 {
-	return ((ai_mode == AI_GOAL_STAY_STILL && !The_mission.ai_profile->flags[AI::Profile_Flags::Do_not_clear_goals_when_running_stay_still])
-	     || (ai_mode == AI_GOAL_FORM_ON_WING && !The_mission.ai_profile->flags[AI::Profile_Flags::Do_not_clear_goals_when_running_form_on_wing])
+	return ((ai_mode == AI_GOAL_STAY_STILL && !The_mission.ai_profile()->flags[AI::Profile_Flags::Do_not_clear_goals_when_running_stay_still])
+	     || (ai_mode == AI_GOAL_FORM_ON_WING && !The_mission.ai_profile()->flags[AI::Profile_Flags::Do_not_clear_goals_when_running_form_on_wing])
 	     || (ai_mode == AI_GOAL_PLAY_DEAD));
 }
 
@@ -87,35 +88,37 @@ char	Ai_dock_names[MAX_AI_DOCK_NAMES][NAME_LENGTH];
 // Used in objecttypes.tbl to define custom ship types
 ai_goal_list Ai_goal_names[] =
 {
-	{ "Attack ship",			AI_GOAL_CHASE,					0 },
-	{ "Dock",					AI_GOAL_DOCK,					0 },
-	{ "Waypoints",				AI_GOAL_WAYPOINTS,				0 },
-	{ "Waypoints once",			AI_GOAL_WAYPOINTS_ONCE,			0 },
-	{ "Depart",					AI_GOAL_WARP,					0 },
-	{ "Attack subsys",			AI_GOAL_DESTROY_SUBSYSTEM,		0 },
-	{ "Form on wing",			AI_GOAL_FORM_ON_WING,			0 },
-	{ "Undock",					AI_GOAL_UNDOCK,					0 },
-	{ "Attack wing",			AI_GOAL_CHASE_WING,				0 },
-	{ "Guard ship",				AI_GOAL_GUARD,					0 },
-	{ "Disable ship",			AI_GOAL_DISABLE_SHIP,			0 },
-	{ "Disable ship (tactical)",AI_GOAL_DISABLE_SHIP_TACTICAL,	0 },
-	{ "Disarm ship",			AI_GOAL_DISARM_SHIP,			0 },
-	{ "Disarm ship (tactical)",	AI_GOAL_DISARM_SHIP_TACTICAL,	0 },
-	{ "Attack any",				AI_GOAL_CHASE_ANY,				0 },
-	{ "Ignore ship",			AI_GOAL_IGNORE,					0 },
-	{ "Ignore ship (new)",		AI_GOAL_IGNORE_NEW,				0 },
-	{ "Guard wing",				AI_GOAL_GUARD_WING,				0 },
-	{ "Evade ship",				AI_GOAL_EVADE_SHIP,				0 },
-	{ "Stay near ship",			AI_GOAL_STAY_NEAR_SHIP,			0 },
-	{ "Keep safe dist",			AI_GOAL_KEEP_SAFE_DISTANCE,		0 },
-	{ "Rearm ship",				AI_GOAL_REARM_REPAIR,			0 },
-	{ "Stay still",				AI_GOAL_STAY_STILL,				0 },
-	{ "Play dead",				AI_GOAL_PLAY_DEAD,				0 },
-	{ "Play dead (persistent)",	AI_GOAL_PLAY_DEAD_PERSISTENT,	0 },
-	{ "Attack weapon",			AI_GOAL_CHASE_WEAPON,			0 },
-	{ "Fly to ship",			AI_GOAL_FLY_TO_SHIP,			0 },
-	{ "Attack ship class",		AI_GOAL_CHASE_SHIP_CLASS,		0 },
-	{ "Attack ship type",		AI_GOAL_CHASE_SHIP_TYPE,		0 },
+	{ "Attack ship",			   	AI_GOAL_CHASE,					   0 },
+	{ "Dock",					   	AI_GOAL_DOCK,					   0 },
+	{ "Waypoints",				   	AI_GOAL_WAYPOINTS,				   0 },
+	{ "Waypoints once",			   	AI_GOAL_WAYPOINTS_ONCE,			   0 },
+	{ "Depart",					   	AI_GOAL_WARP,					   0 },
+	{ "Attack subsys",			   	AI_GOAL_DESTROY_SUBSYSTEM,		   0 },
+	{ "Form on wing",			   	AI_GOAL_FORM_ON_WING,			   0 },
+	{ "Undock",					   	AI_GOAL_UNDOCK,					   0 },
+	{ "Attack wing",			   	AI_GOAL_CHASE_WING,				   0 },
+	{ "Guard ship",				   	AI_GOAL_GUARD,					   0 },
+	{ "Disable ship",			   	AI_GOAL_DISABLE_SHIP,			   0 },
+	{ "Disable ship (tactical)",   	AI_GOAL_DISABLE_SHIP_TACTICAL,	   0 },
+	{ "Disarm ship",			   	AI_GOAL_DISARM_SHIP,			       0 },
+	{ "Disarm ship (tactical)",	   	AI_GOAL_DISARM_SHIP_TACTICAL,	   0 },
+	{ "Attack any",				   	AI_GOAL_CHASE_ANY,				   0 },
+	{ "Ignore ship",			   	AI_GOAL_IGNORE,					   0 },
+	{ "Ignore ship (new)",		   	AI_GOAL_IGNORE_NEW,				   0 },
+	{ "Guard wing",				   	AI_GOAL_GUARD_WING,				   0 },
+	{ "Evade ship",				   	AI_GOAL_EVADE_SHIP,				   0 },
+	{ "Stay near ship",			   	AI_GOAL_STAY_NEAR_SHIP,			   0 },
+	{ "Keep safe dist",			   	AI_GOAL_KEEP_SAFE_DISTANCE,		   0 },
+	{ "Rearm ship",				   	AI_GOAL_REARM_REPAIR,			   0 },
+	{ "Stay still",				   	AI_GOAL_STAY_STILL,				   0 },
+	{ "Play dead",				   	AI_GOAL_PLAY_DEAD,				   0 },
+	{ "Play dead (persistent)",	   	AI_GOAL_PLAY_DEAD_PERSISTENT,	   0 },
+	{ "Attack weapon",			   	AI_GOAL_CHASE_WEAPON,			   0 },
+	{ "Fly to ship",			   	AI_GOAL_FLY_TO_SHIP,			       0 },
+	{ "Attack ship class",		   	AI_GOAL_CHASE_SHIP_CLASS,		   0 },
+	{ "Attack ship type",		   	AI_GOAL_CHASE_SHIP_TYPE,		       0 },
+	{ "Attack turret type",        	AI_GOAL_DESTROY_TURRET_TYPE,        0 },
+	{ "Attack turret type on ship",	AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP,0 },
 };
 
 int Num_ai_goals = sizeof(Ai_goal_names) / sizeof(ai_goal_list);
@@ -131,6 +134,8 @@ const char *Ai_goal_text(ai_goal_mode goal, int submode)
 	case AI_GOAL_CHASE_WING:
 	case AI_GOAL_CHASE_SHIP_CLASS:
 	case AI_GOAL_CHASE_SHIP_TYPE:
+	case AI_GOAL_DESTROY_TURRET_TYPE:
+	case AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP:
 		return XSTR( "attack ", 474);
 	case AI_GOAL_DOCK:
 		return XSTR( "dock ", 475);
@@ -213,7 +218,7 @@ void ai_maybe_add_form_goal(wing* wingp)
 	}
 
 	// we may simply not want the mission to do this
-	if (The_mission.ai_profile->flags[AI::Profile_Flags::Dont_form_on_wing_at_mission_start]) {
+	if (The_mission.ai_profile()->flags[AI::Profile_Flags::Dont_form_on_wing_at_mission_start]) {
 		return;
 	}
 
@@ -573,7 +578,7 @@ void ai_goal_purge_invalid_goals( ai_goal *aigp, ai_goal *goal_list, ai_info *ai
 			// ignore goals should get rid of any kind of attack goal
 			case AI_GOAL_IGNORE:
 			case AI_GOAL_IGNORE_NEW:
-				if (ai_goal_is_disable_or_disarm(purge_ai_mode) || ai_goal_is_specific_chase(purge_ai_mode) || (purge_ai_mode == AI_GOAL_DESTROY_SUBSYSTEM))
+				if (ai_goal_is_disable_or_disarm(purge_ai_mode) || ai_goal_is_specific_chase(purge_ai_mode) || (purge_ai_mode == AI_GOAL_DESTROY_SUBSYSTEM) || (purge_ai_mode == AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP))
 					purge_goal->flags.set(AI::Goal_Flags::Purge);
 				break;
 
@@ -795,14 +800,14 @@ void ai_add_goal_sub_player(ai_goal_type type, ai_goal_mode mode, int submode, c
 		aigp->flags.set(AI::Goal_Flags::Clear_all_goals_first);
 
 	// also set up the override, since it's no longer done automatically in ai_mission_goal_achievable
-	if (mode == AI_GOAL_FORM_ON_WING && !The_mission.ai_profile->flags[AI::Profile_Flags::Do_not_set_override_when_assigning_form_on_wing])
+	if (mode == AI_GOAL_FORM_ON_WING && !The_mission.ai_profile()->flags[AI::Profile_Flags::Do_not_set_override_when_assigning_form_on_wing])
 		aigp->flags.set(AI::Goal_Flags::Want_override);
 
 	// generally, players want ships to form-on-wing only until they need to do something else
-	if (mode == AI_GOAL_FORM_ON_WING && The_mission.ai_profile->flags[AI::Profile_Flags::Purge_player_issued_form_on_wing_after_subsequent_order])
+	if (mode == AI_GOAL_FORM_ON_WING && The_mission.ai_profile()->flags[AI::Profile_Flags::Purge_player_issued_form_on_wing_after_subsequent_order])
 		aigp->flags.set(AI::Goal_Flags::Purge_when_new_goal_added);
 
-	if (The_mission.ai_profile->flags[AI::Profile_Flags::Player_orders_afterburn_hard])
+	if (The_mission.ai_profile()->flags[AI::Profile_Flags::Player_orders_afterburn_hard])
 		aigp->flags.set(AI::Goal_Flags::Afterburn_hard);
 
 
@@ -894,7 +899,7 @@ void ai_add_goal_sub_scripting(ai_goal_type type, ai_goal_mode mode, int submode
 		aigp->flags.set(AI::Goal_Flags::Clear_all_goals_first);
 
 	// also set up the override, since it's no longer done automatically in ai_mission_goal_achievable
-	if (mode == AI_GOAL_FORM_ON_WING && !The_mission.ai_profile->flags[AI::Profile_Flags::Do_not_set_override_when_assigning_form_on_wing])
+	if (mode == AI_GOAL_FORM_ON_WING && !The_mission.ai_profile()->flags[AI::Profile_Flags::Do_not_set_override_when_assigning_form_on_wing])
 		aigp->flags.set(AI::Goal_Flags::Want_override);
 
 	aigp->priority = priority;
@@ -1082,6 +1087,25 @@ void ai_add_goal_sub_sexp( int sexp, ai_goal_type type, ai_info *aip, ai_goal *a
 		aigp->ai_submode = -SUBSYSTEM_TURRET;
 		aigp->priority = eval_num(CDDR(node), priority_is_nan, priority_is_nan_forever);
 		break;
+		
+	case OP_AI_DESTROY_TURRET_TYPE:
+		aigp->ai_mode = AI_GOAL_DESTROY_TURRET_TYPE;
+		aigp->int_data = weapon_info_lookup( CTEXT(CDR(node)));
+		if (aigp->int_data < 0) {
+			Warning(LOCATION, "Weapon type %s (for 'AI destroy turret type' goal) not found!\n", CTEXT(CDR(node)));
+		}
+		aigp->priority = eval_num(CDDR(node), priority_is_nan, priority_is_nan_forever);
+		break;
+		
+	case OP_AI_DESTROY_TURRET_TYPE_ON_SHIP:
+		aigp->ai_mode = AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP;
+		aigp->int_data = weapon_info_lookup( CTEXT(CDR(node)));
+		if (aigp->int_data < 0) {
+			Warning(LOCATION, "Weapon type %s (for 'AI destroy turret type on ship' goal) not found!\n", CTEXT(CDR(node)));
+		}
+		aigp->target_name = ai_get_goal_target_name( CTEXT(CDDR(node)), &aigp->target_name_index );
+		aigp->priority = eval_num(CDDDR(node), priority_is_nan, priority_is_nan_forever);
+		break;
 
 	case OP_AI_WARP_OUT:
 		aigp->ai_mode = AI_GOAL_WARP;
@@ -1135,7 +1159,7 @@ void ai_add_goal_sub_sexp( int sexp, ai_goal_type type, ai_info *aip, ai_goal *a
 		aigp->priority = eval_num(n, priority_is_nan, priority_is_nan_forever);
 		n = CDR(n);
 
-		bool clear_goals = !The_mission.ai_profile->flags[AI::Profile_Flags::Do_not_clear_goals_when_running_stay_still];
+		bool clear_goals = !The_mission.ai_profile()->flags[AI::Profile_Flags::Do_not_clear_goals_when_running_stay_still];
 		if (n >= 0)
 		{
 			clear_goals = is_sexp_true(n);
@@ -1217,9 +1241,9 @@ void ai_add_goal_sub_sexp( int sexp, ai_goal_type type, ai_info *aip, ai_goal *a
 			n = CDR(n);
 		}
 		else
-			aigp->priority = The_mission.ai_profile->default_form_on_wing_priority;
+			aigp->priority = The_mission.ai_profile()->default_form_on_wing_priority;
 
-		bool clear_goals = !The_mission.ai_profile->flags[AI::Profile_Flags::Do_not_clear_goals_when_running_form_on_wing];
+		bool clear_goals = !The_mission.ai_profile()->flags[AI::Profile_Flags::Do_not_clear_goals_when_running_form_on_wing];
 		if (n >= 0)
 		{
 			clear_goals = is_sexp_true(n);
@@ -1228,7 +1252,7 @@ void ai_add_goal_sub_sexp( int sexp, ai_goal_type type, ai_info *aip, ai_goal *a
 		if (clear_goals)
 			aigp->flags.set(AI::Goal_Flags::Clear_all_goals_first);
 
-		bool set_override = !The_mission.ai_profile->flags[AI::Profile_Flags::Do_not_set_override_when_assigning_form_on_wing];
+		bool set_override = !The_mission.ai_profile()->flags[AI::Profile_Flags::Do_not_set_override_when_assigning_form_on_wing];
 		if (n >= 0)
 		{
 			set_override = is_sexp_true(n);
@@ -1350,7 +1374,8 @@ void ai_add_goal_sub_sexp( int sexp, ai_goal_type type, ai_info *aip, ai_goal *a
 	if (op == OP_AI_GUARD || 
 		op == OP_AI_GUARD_WING || 
 		op == OP_AI_WAYPOINTS || 
-		op == OP_AI_WAYPOINTS_ONCE) {
+		op == OP_AI_WAYPOINTS_ONCE ||
+		op == OP_AI_DESTROY_TURRET_TYPE) {
 		if (is_sexp_true(CDDDR(node)))
 			aigp->flags.set(AI::Goal_Flags::Afterburn_hard);
 	}
@@ -1363,7 +1388,8 @@ void ai_add_goal_sub_sexp( int sexp, ai_goal_type type, ai_info *aip, ai_goal *a
 		op == OP_AI_DISARM_SHIP || 
 		op == OP_AI_DISARM_SHIP_TACTICAL || 
 		op == OP_AI_STAY_NEAR_SHIP ||
-		op == OP_AI_FLY_TO_SHIP) {
+		op == OP_AI_FLY_TO_SHIP ||
+		op == OP_AI_DESTROY_TURRET_TYPE_ON_SHIP) {
 		if (is_sexp_true(CDDDDR(node)))
 			aigp->flags.set(AI::Goal_Flags::Afterburn_hard);
 	}	
@@ -1564,7 +1590,7 @@ int ai_remove_goal_sexp_sub( int sexp, ai_goal* aigp, bool &remove_more )
 		goalmode = (op == OP_AI_IGNORE) ? AI_GOAL_IGNORE : AI_GOAL_IGNORE_NEW;
 		break;
 	case OP_AI_FORM_ON_WING:
-		priority = eval_priority_et_seq(CDDR(node), The_mission.ai_profile->default_form_on_wing_priority);
+		priority = eval_priority_et_seq(CDDR(node), The_mission.ai_profile()->default_form_on_wing_priority);
 		goalmode = AI_GOAL_FORM_ON_WING;
 		break;
 	case OP_AI_FLY_TO_SHIP:
@@ -1574,6 +1600,14 @@ int ai_remove_goal_sexp_sub( int sexp, ai_goal* aigp, bool &remove_more )
 	case OP_AI_REARM_REPAIR:
 		priority = eval_priority_et_seq(CDDR(node));
 		goalmode = AI_GOAL_REARM_REPAIR;
+		break;
+	case OP_AI_DESTROY_TURRET_TYPE:
+		priority = eval_priority_et_seq(CDDR(node));
+		goalmode = AI_GOAL_DESTROY_TURRET_TYPE;
+		break;
+	case OP_AI_DESTROY_TURRET_TYPE_ON_SHIP:
+		priority = eval_priority_et_seq(CDDDR(node));
+		goalmode = AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP;
 		break;
 	default:
 		const ai_mode_lua* luaAIMode = ai_lua_find_mode(op);
@@ -1804,7 +1838,7 @@ ai_achievability ai_mission_goal_achievable( int objnum, ai_goal *aigp )
 	auto target_ship_entry = aigp->target_name == nullptr ? nullptr : ship_registry_get(aigp->target_name);
 
 	// a ship can't guard itself, and the leader of a wing is the ship the rest of the wing guards
-	if (The_mission.ai_profile->flags[AI::Profile_Flags::Fix_stale_ai_order_state])
+	if (The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_stale_ai_order_state])
 	{
 		if (aigp->ai_mode == AI_GOAL_GUARD && target_ship_entry && target_ship_entry->has_shipp() && target_ship_entry->shipp() == shipp)
 			return ai_achievability::NOT_ACHIEVABLE;
@@ -1865,9 +1899,12 @@ ai_achievability ai_mission_goal_achievable( int objnum, ai_goal *aigp )
 	if ( aigp->ai_mode == AI_GOAL_CHASE_SHIP_CLASS ) {
 		for (auto so: list_range(&Ship_obj_list)) {
 			auto class_objp = &Objects[so->objnum];
-			if (class_objp->flags[Object::Object_Flags::Should_be_dead])
+			if (class_objp->type != OBJ_SHIP || class_objp->flags[Object::Object_Flags::Should_be_dead])
 				continue;
-			if ((class_objp->type == OBJ_SHIP) && !strcmp(aigp->target_name, Ship_info[Ships[class_objp->instance].ship_info_index].name)) {
+			if (The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_filtered_chase_achievability] && (class_objp->flags[Object::Object_Flags::Protected] ||
+				!iff_matches_mask(obj_team(class_objp), iff_get_attackee_mask(obj_team(objp)))))
+				continue;
+			if (!strcmp(aigp->target_name, Ship_info[Ships[class_objp->instance].ship_info_index].name)) {
 				return ai_achievability::ACHIEVABLE;
 			}
 		}
@@ -1879,9 +1916,32 @@ ai_achievability ai_mission_goal_achievable( int objnum, ai_goal *aigp )
 			auto type_objp = &Objects[so->objnum];
 			if (type_objp->type != OBJ_SHIP || type_objp->flags[Object::Object_Flags::Should_be_dead])
 				continue;
+			if (The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_filtered_chase_achievability] && (type_objp->flags[Object::Object_Flags::Protected] ||
+				!iff_matches_mask(obj_team(type_objp), iff_get_attackee_mask(obj_team(objp)))))
+				continue;
 			int ship_info_idx = Ships[type_objp->instance].ship_info_index;
 			int class_type = Ship_info[ship_info_idx].class_type;
 			if (class_type >= 0 && !strcmp(aigp->target_name, Ship_types[class_type].name)) {
+				return ai_achievability::ACHIEVABLE;
+			}
+		}
+		return ai_achievability::NOT_KNOWN;
+	}
+	// similarly for attacking all turrets with a certain weapon class
+	if (aigp->ai_mode == AI_GOAL_DESTROY_TURRET_TYPE) {
+		if (!Weapon_info.in_bounds(aigp->int_data)) {
+			Warning(LOCATION, "Unknown weapon type index %i found for AI_GOAL_DESTROY_TURRET_TYPE.  Killing ai goal", aigp->int_data );
+			return ai_achievability::NOT_ACHIEVABLE;
+		}
+		for (auto so : list_range(&Ship_obj_list)) {
+			auto type_objp = &Objects[so->objnum];
+			if (type_objp->type != OBJ_SHIP || type_objp->flags[Object::Object_Flags::Should_be_dead])
+				continue;
+			if (The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_filtered_chase_achievability] && (type_objp->flags[Object::Object_Flags::Protected] ||
+				!iff_matches_mask(obj_team(type_objp), iff_get_attackee_mask(obj_team(objp)))))
+				continue;
+			ship *potential_target_shipp = &Ships[type_objp->instance];
+			if (ship_get_turret_type_aggregate_hits(potential_target_shipp, aigp->int_data) > 0.0f) {
 				return ai_achievability::ACHIEVABLE;
 			}
 		}
@@ -1960,6 +2020,22 @@ ai_achievability ai_mission_goal_achievable( int objnum, ai_goal *aigp )
 			} else {
 				// see MWA 3/20/97 comment above - instead of checking the mission log, check the current hits
 				status = (target_ship_entry->shipp()->subsys_info[SUBSYSTEM_TURRET].aggregate_current_hits <= 0.0f) ? 1 : 0;
+			}
+			break;
+		}
+		case AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP:
+		{
+			// shipnum could be -1 depending on if the ship hasn't arrived or died.  only look for subsystem
+			// destroyed when shipnum is valid
+
+			if (!Weapon_info.in_bounds(aigp->int_data)) {
+				Warning(LOCATION, "Unknown weapon type index %i found for AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP.  Killing ai goal", aigp->int_data );
+				return_val = ai_achievability::NOT_ACHIEVABLE;
+				status = 1;
+			} else if (!target_ship_entry || !target_ship_entry->has_shipp()) { // can't determine the status of this goal if ship not valid
+				status = 0;
+			} else {
+				status = (ship_get_turret_type_aggregate_hits(target_ship_entry->shipp(), aigp->int_data) <= 0.0f) ? 1 : 0;
 			}
 			break;
 		}
@@ -2096,19 +2172,6 @@ ai_achievability ai_mission_goal_achievable( int objnum, ai_goal *aigp )
 		if (status == SHIP_STATUS_UNKNOWN)
 		{
 			mprintf(("Potentially incorrect behaviour in AI goal for ship %s: Ship %s could not be found among currently active, departed, or yet-to-arrive ships.\nPlease check the mission file.\n", shipp->ship_name, aigp->target_name));
-		}
-	}
-
-	// Goober5000 - before doing anything else, check if this is a disarm goal for an arrived ship...
-	if ((status == SHIP_STATUS_ARRIVED) && (aigp->ai_mode == AI_GOAL_DISARM_SHIP || aigp->ai_mode == AI_GOAL_DISARM_SHIP_TACTICAL))
-	{
-		if (target_ship_entry && target_ship_entry->has_shipp()) {
-			// if the ship has no turrets, we can't disarm it!
-			if (target_ship_entry->shipp()->subsys_info[SUBSYSTEM_TURRET].type_count == 0)
-				return ai_achievability::NOT_ACHIEVABLE;
-		} else {
-			Assertion(false, "Target name %s is not an arrived ship!", aigp->target_name);
-			return ai_achievability::NOT_ACHIEVABLE;			// force this goal to be invalid
 		}
 	}
 
@@ -2263,6 +2326,7 @@ ai_achievability ai_mission_goal_achievable( int objnum, ai_goal *aigp )
 		case AI_GOAL_EVADE_SHIP:
 		case AI_GOAL_STAY_NEAR_SHIP:
 		case AI_GOAL_FLY_TO_SHIP:
+		case AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP:
 		{
 			if ( status == SHIP_STATUS_ARRIVED )
 				return ai_achievability::ACHIEVABLE;
@@ -2728,6 +2792,15 @@ void ai_process_mission_orders( int objnum, ai_info *aip )
 		break;
 	}
 
+	case AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP: {
+		Assert(current_goal_target_ship && current_goal_target_ship->has_objp());
+		Assertion(current_goal->int_data >= 0, "The target of AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP must refer to a valid weapon class!");
+		other_obj = current_goal_target_ship->objp();
+		ai_attack_object( objp, other_obj);
+		ai_set_attack_subsystem( objp, -SUBSYSTEM_TURRET, current_goal->int_data );
+		break;
+	}
+
 	case AI_GOAL_CHASE_WING:
 		wingnum = wing_name_lookup( current_goal->target_name );
 		Assertion( wingnum >= 0, "The target of AI_GOAL_CHASE_WING must refer to a valid wing!" );
@@ -2736,6 +2809,12 @@ void ai_process_mission_orders( int objnum, ai_info *aip )
 
 	case AI_GOAL_CHASE_ANY:
 		ai_attack_object( objp, nullptr);
+		break;
+
+	case AI_GOAL_DESTROY_TURRET_TYPE:
+		Assertion(current_goal->int_data >= 0, "The target of AI_GOAL_DESTROY_TURRET_TYPE must refer to a valid weapon class!");
+		ai_attack_object( objp, nullptr, -1, -1, current_goal->int_data);
+		ai_set_attack_subsystem( objp, -SUBSYSTEM_TURRET, current_goal->int_data );
 		break;
 
 	// chase-ship-class is chase-any but restricted to a subset of ships
@@ -2848,6 +2927,7 @@ void ai_update_goal_references(ai_goal *goals, sexp_ref_type type, const char *o
 					case AI_GOAL_DISABLE_SHIP_TACTICAL:
 					case AI_GOAL_DISARM_SHIP:
 					case AI_GOAL_DISARM_SHIP_TACTICAL:
+					case AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP:
 					case AI_GOAL_IGNORE:
 					case AI_GOAL_IGNORE_NEW:
 					case AI_GOAL_EVADE_SHIP:
@@ -2893,7 +2973,7 @@ void ai_update_goal_references(ai_goal *goals, sexp_ref_type type, const char *o
 		{
 			if (!stricmp(goals[i].target_name, old_name))
 			{
-				if (*new_name == '<')  // target was just deleted..
+				if (new_name == nullptr)  // target was just deleted..
 					goals[i].ai_mode = AI_GOAL_NONE;
 				else
 					goals[i].target_name = ai_get_goal_target_name(new_name, &dummy);
@@ -2928,6 +3008,7 @@ bool query_referenced_in_ai_goals(ai_goal *goals, sexp_ref_type type, const char
 					case AI_GOAL_IGNORE_NEW:
 					case AI_GOAL_EVADE_SHIP:
 					case AI_GOAL_STAY_NEAR_SHIP:
+					case AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP:
 						flag = 1;
 				}
 				break;
