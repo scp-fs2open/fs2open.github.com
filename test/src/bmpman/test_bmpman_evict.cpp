@@ -99,6 +99,12 @@ TEST_F(BmpmanEvictTest, animation_is_freed_whole_and_kept_by_any_frame) {
 	bm_page_in_stop();
 	EXPECT_EQ(0, count_freed(handle, nframes));
 
+	// used after the load started, as the loading screen is
+	bm_page_in_start();
+	bm_get_gr_info<tcache_slot_opengl>(handle + 1)->pending_page_out = false;
+	bm_page_in_stop();
+	EXPECT_EQ(0, count_freed(handle, nframes));
+
 	ASSERT_NE(nullptr, bm_lock(handle + 1, 16, BMP_TEX_OTHER));
 	bm_page_in_start();
 	bm_page_in_stop();
