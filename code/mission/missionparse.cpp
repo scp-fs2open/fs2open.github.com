@@ -5492,7 +5492,7 @@ void post_process_path_stuff()
 
 /**
  * Create a prop from its parsed prop, as parse_create_object does for a ship.
- * @return The object number, or -1 if the object table is full
+ * @return The object number, or -1 if the prop could not be created
  */
 int parse_create_prop(parsed_prop* p_propp, const char* name)
 {

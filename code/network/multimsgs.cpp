@@ -9358,6 +9358,10 @@ void send_prop_create_packet(const object* objp, net_player* pl)
 	ubyte packet_type = PROP_INFO_CREATE;
 	const prop* propp = prop_id_lookup(objp->instance);
 
+	if (propp == nullptr) {
+		return;
+	}
+
 	BUILD_HEADER(PROP_INFO);
 	ADD_DATA(packet_type);
 	ADD_USHORT(objp->net_signature);
@@ -9400,6 +9404,8 @@ void send_prop_exited_packet(int parsed_index, net_player* pl)
 
 void send_prop_state(net_player* pl)
 {
+	Assertion(pl != nullptr, "no player here would mean sending this to everyone");
+
 	// mission props go first, so a prop-create that reuses a mission prop's name finds that prop already gone
 	for (const auto& p_prop : Parse_props) {
 		int parsed_index = static_cast<int>(&p_prop - Parse_props.data());
