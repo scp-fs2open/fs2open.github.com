@@ -14,7 +14,8 @@
  * - one event per mission log entry, named after its type ("ShipDestroyed", "WingArrived", "GoalSatisfied", ...):
  *   "Mission", "MissionTime" (seconds), "Primary", "PrimaryTeam", "Secondary", "SecondaryTeam", "Index", "Hidden".
  *   The team fields are IFF names and are left out when the entry has no team.
- * - "MissionEnd": "Mission", "MissionTime"
+ * - "MissionEnd": "Mission", "MissionTime". Goals still incomplete are failed when the debriefing opens, so their
+ *   "GoalFailed" events come after it.
  *
  * Only the host writes it; multiplayer clients write nothing.
  */

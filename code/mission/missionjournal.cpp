@@ -1,6 +1,8 @@
 #include "mission/missionjournal.h"
 
+#include "cfile/cfile.h"
 #include "cmdline/cmdline.h"
+#include "globalincs/systemvars.h"
 #include "iff_defs/iff_defs.h"
 #include "libs/jansson.h"
 #include "mission/missionparse.h"
@@ -92,6 +94,12 @@ json_t* utf8_string(const char* text)
 	return json_string(buffer.c_str());
 }
 
+// the current filename may lack its extension, depending on how the mission was started
+const char* current_mission_filename()
+{
+	return cf_add_ext(Game_current_mission_filename, FS_MISSION_FILE_EXT);
+}
+
 json_t* new_event(const char* event, const char* timestamp)
 {
 	json_t* obj = json_object();
@@ -130,7 +138,7 @@ void mission_journal_mission_start()
 	}
 	Journal_mission_open = true;
 	json_t* obj = new_event("MissionStart", utc_time("%Y-%m-%dT%H:%M:%SZ").c_str());
-	json_object_set_new(obj, "Mission", utf8_string(Game_current_mission_filename));
+	json_object_set_new(obj, "Mission", utf8_string(current_mission_filename()));
 	json_object_set_new(obj, "Title", utf8_string(The_mission.name.c_str()));
 	write_line(json_dump_string_new(obj, JSON_COMPACT | JSON_PRESERVE_ORDER | JSON_REAL_PRECISION(7)));
 }
@@ -140,10 +148,13 @@ void mission_journal_log_entry(const log_entry& entry)
 	if (!journal_wanted()) {
 		return;
 	}
-	// entries can be logged while the mission loads, before the post-load start call
-	mission_journal_mission_start();
+	// entries can be logged while the mission loads, before the post-load start call, and also in the debriefing,
+	// where the mission that logs them has already ended
+	if (Game_level_state == GameLevelState::INITED) {
+		mission_journal_mission_start();
+	}
 	write_line(
-		mission_journal_format_entry(entry, Game_current_mission_filename, utc_time("%Y-%m-%dT%H:%M:%SZ").c_str()));
+		mission_journal_format_entry(entry, current_mission_filename(), utc_time("%Y-%m-%dT%H:%M:%SZ").c_str()));
 }
 
 void mission_journal_mission_end()
@@ -153,7 +164,7 @@ void mission_journal_mission_end()
 	}
 	Journal_mission_open = false;
 	json_t* obj = new_event("MissionEnd", utc_time("%Y-%m-%dT%H:%M:%SZ").c_str());
-	json_object_set_new(obj, "Mission", utf8_string(Game_current_mission_filename));
+	json_object_set_new(obj, "Mission", utf8_string(current_mission_filename()));
 	json_object_set_new(obj, "MissionTime", json_real(f2fl(Missiontime)));
 	write_line(json_dump_string_new(obj, JSON_COMPACT | JSON_PRESERVE_ORDER | JSON_REAL_PRECISION(7)));
 }
