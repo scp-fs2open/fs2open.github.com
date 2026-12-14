@@ -79,9 +79,6 @@ static char THIS_FILE[] = __FILE__;
 #define FRED_COLOUR_WHITE			0xffffff
 #define FRED_COLOUR_YELLOW_GREEN	0xc8ff00
 
-const float FRED_BRIEFING_HTL_FOV = 0.325f;
-const float FRED_DEAFULT_HTL_DRAW_DIST = 300000.0f;
-
 int Aa_gridlines = 0;
 int Control_mode = 0;
 int Editing_mode = 1;
@@ -844,7 +841,7 @@ void fred_disable_htl() {
 
 void fred_enable_htl() {
 	// g3_set_view_matrix() sets Proj_fov from its zoom, so the projection always uses the field of view of the g3 view
-	gr_set_proj_matrix(Proj_fov, gr_screen.aspect*(float) gr_screen.clip_width / (float) gr_screen.clip_height, 1.0f, FRED_DEAFULT_HTL_DRAW_DIST);
+	gr_set_proj_matrix(Proj_fov, gr_screen.aspect*(float) gr_screen.clip_width / (float) gr_screen.clip_height, 1.0f, EDITOR_DEFAULT_DRAW_DIST);
 	gr_set_view_matrix(&Eye_position, &Eye_matrix);
 }
 

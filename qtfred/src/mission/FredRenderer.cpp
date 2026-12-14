@@ -45,8 +45,6 @@
 namespace {
 const float CONVERT_DEGREES = 57.29578f; // conversion factor from radians to degrees
 
-const float FRED_DEAFULT_HTL_DRAW_DIST = 300000.0f;
-
 const int FRED_COLOUR_WHITE = 0xffffff;
 const int FRED_COLOUR_YELLOW_GREEN = 0xc8ff00;
 
@@ -56,7 +54,7 @@ void enable_htl() {
 					   gr_screen.aspect * static_cast<float>(gr_screen.clip_width)
 						   / static_cast<float>(gr_screen.clip_height),
 					   1.0f,
-					   FRED_DEAFULT_HTL_DRAW_DIST);
+					   EDITOR_DEFAULT_DRAW_DIST);
 	gr_set_view_matrix(&Eye_position, &Eye_matrix);
 }
 

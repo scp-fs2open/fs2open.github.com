@@ -13,6 +13,9 @@ constexpr float ORIENT_INPUT_THRESHOLD = 0.01f;
 // value. If they do not, the labels and the mouse picking do not align with the rendered objects.
 constexpr float EDITOR_DEFAULT_FOV = 0.485f;
 
+// Far plane of the projection matrix of the editor viewport
+constexpr float EDITOR_DEFAULT_DRAW_DIST = 300000.0f;
+
 // Normalize a degree value into the range [-180, 180]
 float normalize_degrees(float deg);
 
