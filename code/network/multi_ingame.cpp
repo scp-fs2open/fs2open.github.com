@@ -1018,9 +1018,11 @@ static bool process_ingame_weapon_banks(ubyte* data, int& offset, short* banks, 
 	}
 
 	bool ok = num_banks > 0;
+
 	for (int i = 0; i < num_banks; ++i) {
 		short bank;
 		GET_SHORT(bank);
+
 		if (i < max_banks) {
 			banks[i] = bank;
 			// a mission that keeps the class's weapons leaves this marker in each set's first bank
@@ -1030,6 +1032,7 @@ static bool process_ingame_weapon_banks(ubyte* data, int& offset, short* banks, 
 			ok = false;		// a weapon in a bank this build doesn't have
 		}
 	}
+
 	return ok;
 }
 
@@ -1056,18 +1059,23 @@ static bool process_ingame_parse_object(ubyte* data, int& offset)
 	}
 
 	p_objp->ship_class = ship_class;
+
 	if (p_objp->wingnum > -1 && p_objp->pos_in_wing == 0) {
 		Wings[p_objp->wingnum].special_ship_ship_info_index = ship_class;
 	}
+
 	p_objp->ship_max_hull_strength = hull;
 	p_objp->ship_max_shield_strength = shields;
 	subsys_status* sssp = &Subsys_status[p_objp->subsys_index];
+
 	for (int i = 0; i < MAX_SHIP_PRIMARY_BANKS; ++i) {
 		sssp->primary_banks[i] = primary[i];
 	}
+
 	for (int i = 0; i < MAX_SHIP_SECONDARY_BANKS; ++i) {
 		sssp->secondary_banks[i] = secondary[i];
 	}
+
 	return true;
 }
 
@@ -1105,6 +1113,7 @@ static bool process_ingame_ship(ubyte* data, int& offset)
 
 	GET_INT( team );		
 	GET_SHORT( wing_data );
+
 	if(wing_data >= 0){
 		GET_INT(Wings[wing_data].current_wave);			
 	}
@@ -1183,6 +1192,7 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 		bool ok = true;
 
 		GET_DATA( p_type );
+
 		if (p_type == INGAME_SHIP_PARSE_OBJECT) {
 			ok = process_ingame_parse_object(data, offset);
 		} else if (p_type == INGAME_SHIP_NEXT) {
@@ -1257,11 +1267,14 @@ static void send_ingame_parse_object(ubyte* data, int& packet_size, const p_obje
 	ADD_FLOAT(p_obj.ship_max_shield_strength);
 	ubyte num_primary_banks = MAX_SHIP_PRIMARY_BANKS;
 	ADD_DATA(num_primary_banks);
+
 	for (int bank : sssp->primary_banks) {
 		ADD_SHORT(static_cast<short>(bank));
 	}
+
 	ubyte num_secondary_banks = MAX_SHIP_SECONDARY_BANKS;
 	ADD_DATA(num_secondary_banks);
+
 	for (int bank : sssp->secondary_banks) {
 		ADD_SHORT(static_cast<short>(bank));
 	}
@@ -1299,6 +1312,7 @@ static void send_ingame_ship(ubyte* data, int& packet_size, object* objp)
 	temp_size = static_cast<ubyte>(check);
 
 	ADD_DATA(temp_size);
+
 	for (auto& item : obj_flags_out){
 		ADD_DATA(item);
 	} 
@@ -1306,6 +1320,7 @@ static void send_ingame_ship(ubyte* data, int& packet_size, object* objp)
 	ADD_INT( shipp->team );
 	wing_data = (short)shipp->wingnum;
 	ADD_SHORT(wing_data);
+
 	if(wing_data >= 0){
 		ADD_INT(Wings[wing_data].current_wave);
 	}
