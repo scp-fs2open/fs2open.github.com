@@ -11363,7 +11363,8 @@ void ai_do_objects_repairing_stuff( object *repaired_objp, object *repair_objp, 
 
 	case REPAIR_INFO_END:
 		// when only awaiting repair, and the repair is ended, then set support to -1.
-		if ( aip->ai_flags[AI::AI_Flags::Awaiting_repair] ){
+		// A ship that repaired itself has no undocking step to do it later.
+		if ( aip->ai_flags[AI::AI_Flags::Awaiting_repair] || (repair_objp == repaired_objp) ){
 			aip->support_ship_objnum = -1;
 		}
 		aip->ai_flags.remove(AI::AI_Flags::Being_repaired);
