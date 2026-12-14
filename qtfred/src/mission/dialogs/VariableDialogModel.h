@@ -9,7 +9,7 @@ namespace fso::fred::dialogs {
 struct VariableInfo {
 	SCP_string name = "<unnamed>";
 	SCP_string originalName;
-	bool is_string = true;
+	bool is_string = false;
 	int flags = 0;
 	int numberValue = 0;
 	SCP_string stringValue;
