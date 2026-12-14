@@ -938,6 +938,7 @@
   <tabstop>setSquadLogoButton</tabstop>
   <tabstop>deleteWingButton</tabstop>
   <tabstop>disbandWingButton</tabstop>
+  <tabstop>addShipButton</tabstop>
   <tabstop>initialOrdersButton</tabstop>
   <tabstop>wingFlagsButton</tabstop>
   <tabstop>hideCuesButton</tabstop>
