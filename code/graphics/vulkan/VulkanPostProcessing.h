@@ -726,6 +726,9 @@ private:
 	// A resize or a change of Ssao_samples clears it.
 	bool m_initFailed = false;
 	int m_initFailedSamples = 0;
+	// A frame counter for the animated noise, the same as Cortao_frame in OpenGL. The scene and the cockpit
+	// passes each count one step.
+	uint64_t m_noiseFrame = 0;
 
 	// Extent-independent resources
 	vk::RenderPass m_packedRenderPass;  // R32_SFLOAT, final layout eShaderReadOnlyOptimal

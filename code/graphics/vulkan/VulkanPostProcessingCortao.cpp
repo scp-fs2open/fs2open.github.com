@@ -487,7 +487,7 @@ vk::ImageView VulkanCortao::execute(vk::CommandBuffer cmd, bool temporalFilterAc
 	const uint32_t w = m_ctx->sceneExtent.width;
 	const uint32_t h = m_ctx->sceneExtent.height;
 	const uint32_t seed =
-		cortao_random_seed(ssao_animate_noise(temporalFilterActive), getRendererInstance()->getCurrentFrameNumber());
+		cortao_random_seed(ssao_animate_noise(temporalFilterActive), m_noiseFrame++);
 	const SsaoFilterMode filterMode = ssao_filter_mode(temporalFilterActive);
 	// The deferred light pass sets SDR_FLAG_ENV_MAP from the same check.
 	auto* texMgr = getTextureManager();
