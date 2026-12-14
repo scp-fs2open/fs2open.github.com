@@ -16490,7 +16490,7 @@ void ai_update_lethality(const object *pship_obj, const object *other_obj, float
 	int dont_count = FALSE;
 
 	int parent = other_obj->parent;
-	if (Objects[parent].type == OBJ_SHIP) {
+	if (parent >= 0 && Objects[parent].type == OBJ_SHIP) {
 		if (Objects[parent].signature == other_obj->parent_sig) {
 
 			// check damage done to enemy team
