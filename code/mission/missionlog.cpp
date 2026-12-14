@@ -310,6 +310,10 @@ void mission_log_add_entry_multi(log_entry&& entry, bool catch_up)
 
 void mission_log_replay_start(net_player* pl)
 {
+	if (pl == nullptr) {
+		return;
+	}
+
 	pl->s_info.log_replay_end = static_cast<int>(Log_entries.size());
 	pl->s_info.log_replay_next = Log_entries.empty() ? -1 : 0;
 	nprintf(("Network", "Log replay of %d entries to player %d\n", pl->s_info.log_replay_end, NET_PLAYER_NUM(pl)));
