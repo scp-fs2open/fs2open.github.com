@@ -31401,7 +31401,8 @@ void multi_sexp_eval()
 			// bad sexp in the packet
 			default: {
 				// a Lua SEXP the server ran with "$Run On Multiplayer Clients" set
-				auto dynamic_sexp = (op_num >= First_available_operator_id) ? sexp::get_dynamic_sexp(op_num) : nullptr;
+				const auto dynamic_sexp =
+					(op_num >= First_available_operator_id) ? sexp::get_dynamic_sexp(op_num) : nullptr;
 				if ((dynamic_sexp != nullptr) && dynamic_sexp->executeMulti()) {
 					break;
 				}

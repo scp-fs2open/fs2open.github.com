@@ -1321,9 +1321,12 @@ int multi_is_builtin_mission()
 }
 
 // kick the player and return false if its SEXP lists don't match the server's
-bool server_verify_sexp_lists(short player_id, uint builtin_fingerprint, uint dynamic_fingerprint, bool client_dynamic_must_match)
+bool server_verify_sexp_lists(const short player_id,
+	const uint builtin_fingerprint,
+	const uint dynamic_fingerprint,
+	const bool client_dynamic_must_match)
 {
-	int player = find_player_index(player_id);
+	const int player = find_player_index(player_id);
 	Assert(player >= 0);
 
 	if (player < 0) {

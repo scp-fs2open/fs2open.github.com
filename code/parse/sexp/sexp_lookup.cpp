@@ -252,7 +252,7 @@ int add_dynamic_sexp(std::unique_ptr<DynamicSEXP>&& sexp, sexp_oper_type type)
 	return free_op_index;
 }
 
-static uint add_int_to_fingerprint(uint fingerprint, int value)
+static uint add_int_to_fingerprint(const uint fingerprint, const int value)
 {
 	auto little_endian = INTEL_INT(value);
 	return cf_add_chksum_long(fingerprint, reinterpret_cast<ubyte*>(&little_endian), sizeof(little_endian));
@@ -277,7 +277,7 @@ uint builtin_operator_fingerprint()
 bool dynamic_sexps_must_match()
 {
 	return std::any_of(Operators.begin(), Operators.end(), [](const sexp_oper& op) {
-		auto dynamic_sexp = get_dynamic_sexp(op.value);
+		const auto dynamic_sexp = get_dynamic_sexp(op.value);
 		return (dynamic_sexp != nullptr) && (dynamic_sexp->runsOnClients() || ai_lua_has_mode(op.value));
 	});
 }
@@ -290,7 +290,7 @@ uint dynamic_operator_fingerprint()
 	uint fingerprint = 0;
 
 	for (auto& op : Operators) {
-		auto dynamic_sexp = get_dynamic_sexp(op.value);
+		const auto dynamic_sexp = get_dynamic_sexp(op.value);
 		if (dynamic_sexp == nullptr) {
 			continue;
 		}
