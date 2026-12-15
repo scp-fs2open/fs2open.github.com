@@ -6051,8 +6051,12 @@ void HudGaugeWeaponEnergy::render(float /*frametime*/, bool config)
 		}
 
 		//*****ENERGY GAUGE
-		if(!config && Weapon_info[Player_ship->weapons.current_primary_bank].energy_consumed > 0.0f)
-			setGaugeColor(HUD_C_BRIGHT, config);
+		if (!config) {
+			const auto& sw = Player_ship->weapons;
+			if (Weapon_info[sw.primary_bank_weapons[sw.current_primary_bank]].energy_consumed > 0.0f) {
+				setGaugeColor(HUD_C_BRIGHT, config);
+			}
+		}
 
 		//Draw name
 		renderString(currentx, currenty, XSTR("Energy", 1616), scale, config);
