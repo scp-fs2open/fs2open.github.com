@@ -2650,7 +2650,7 @@ bool gr_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps, GraphicsAPI 
 		}
 	}
 
-	// a launcher can have saved the 0x0 that -get_flags reported for every display
+	// older builds' -get_flags reported 0x0 for every display, and a launcher can have saved it
 	if (width <= 0 || height <= 0) {
 		const auto desktop = resolution_default();
 		const bool known = desktop.width > 0 && desktop.height > 0;
