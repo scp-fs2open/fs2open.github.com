@@ -134,9 +134,10 @@ void pilotfile::csg_read_info()
 	idx = cfread_int(cfp);
 
 	// check the idx is within bounds
-	Assertion ((idx < (int)ship_list.size()), "Campaign file contains an incorrect value for the last flown ship class. No data in ship_list for ship number %d.", idx); 
-	if (idx >= (int)ship_list.size())
+	if (idx < -1 || idx >= (int)ship_list.size()) {
+		Warning(LOCATION, "Campaign file contains an incorrect value for the last flown ship class. No data in ship_list for ship number %d.", idx);
 		idx = -1;
+	}
 
 	if (idx != -1)
 		p->last_ship_flown_si_index = ship_list[idx].index;

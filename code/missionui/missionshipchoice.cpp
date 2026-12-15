@@ -2363,7 +2363,6 @@ commit_pressed_status create_wings()
 						popup(PF_USE_AFFIRMATIVE_ICON, 1, POPUP_OK, XSTR("Player ship has no weapons", 461));
 						return commit_pressed_status::PLAYER_NO_WEAPONS;
 					}
-
 				} else {
 					// We should always update the parse object information, even if the ship is present at start,
 					// because the wing might have more than one wave or scripting functions might need accurate data

@@ -1962,7 +1962,6 @@ void stars_draw_stars()
 
 			if ( dist > Star_max_length ) {
  				ratio = Star_max_length / dist;
-				dist = Star_max_length;
 			} else {
 				ratio = 1.0f;
 			}
