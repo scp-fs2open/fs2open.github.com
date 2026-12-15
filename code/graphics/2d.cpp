@@ -755,7 +755,7 @@ static SCP_vector<ResolutionInfo> resolution_enumerator()
 	SCP_vector<ResolutionInfo> out;
 	const bool video_was_inited = SDL_WasInit(SDL_INIT_VIDEO) != 0;
 	if ( !video_was_inited && !SDL_InitSubSystem(SDL_INIT_VIDEO) ) {
-		mprintf(("resolution_default: could not initialize SDL video to query desktop mode: %s\n", SDL_GetError()));
+		mprintf(("resolution_enumerator: could not initialize SDL video to list display modes: %s\n", SDL_GetError()));
 		return {};
 	}
 

@@ -47,5 +47,11 @@ TEST(Mouse, WheelStepsAreUsedUpOnTheirOwnAxis)
 	EXPECT_EQ(1, mouse_down(MOUSE_WHEEL_RIGHT));
 	EXPECT_EQ(0, mouse_down(MOUSE_WHEEL_RIGHT));
 
+	mousewheel_motion(-1.0f, -1.0f, false);
+	EXPECT_EQ(1, mouse_down(MOUSE_WHEEL_DOWN));
+	EXPECT_EQ(0, mouse_down(MOUSE_WHEEL_DOWN));
+	EXPECT_EQ(1, mouse_down(MOUSE_WHEEL_LEFT));
+	EXPECT_EQ(0, mouse_down(MOUSE_WHEEL_LEFT));
+
 	mouse_flush();
 }
