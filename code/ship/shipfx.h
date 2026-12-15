@@ -78,6 +78,10 @@ extern void shipfx_warpout_start( object *objp );
 // During a ship warp out, this gets called each frame to move the ship
 extern void shipfx_warpout_frame( object *objp, float frametime );
 
+// Departs the ship (and anything docked to it) via warp with no effect.  The warp-out hooks fire but cannot override.
+// Returns false if the ship has already been removed from the mission.
+extern bool shipfx_warpout_instantly( object *objp );
+
 
 // =================================================
 //				WARP PARAMS
