@@ -488,6 +488,7 @@ void multi_pause_close(int end_mission, bool API_Access)
 		}
 
 		if (!API_Access) {
+			chatbox_close();
 			Multi_paused_window.destroy();
 		}	
 		game_flush();

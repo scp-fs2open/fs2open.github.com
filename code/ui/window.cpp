@@ -182,8 +182,7 @@ void UI_WINDOW::release_bitmaps()
 	}
 }
 
-// Give a gadget the focus, or no gadget if it's null. Text input is only on while an input box has it.
-//
+// The window asks for text input only while an input box has the focus
 void UI_WINDOW::select_gadget(UI_GADGET* gadget)
 {
 	selected_gadget = gadget;
@@ -195,7 +194,7 @@ void UI_WINDOW::destroy()
 	UI_GADGET *cur;
 	int idx;
 
-	text_input.set(false);
+	select_gadget(nullptr);
 
 	// free up any bitmaps
 	release_bitmaps();
