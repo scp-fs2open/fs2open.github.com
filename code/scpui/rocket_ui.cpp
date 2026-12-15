@@ -738,7 +738,7 @@ Rocket::Core::Context* getContext()
 	return input_context;
 }
 
-// libRocket sends no blur when a document closes or hides with a text field focused, so its request is set here
+// libRocket sends no blur when a document closes with a text field focused, so its request is set here
 static void update_text_input()
 {
 	if (system_interface == nullptr) {
@@ -776,6 +776,7 @@ void enableInput(Rocket::Core::Context* main_ctx)
 void disableInput()
 {
 	if (input_context == nullptr) {
+		update_text_input();
 		return;
 	}
 
