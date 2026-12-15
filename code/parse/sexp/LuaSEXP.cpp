@@ -720,8 +720,9 @@ void LuaSEXP::warnNotSent(const char* reason) const {
 	}
 
 	_warned_not_sent = true;
-	// the multi log, not a warning box: a box mid-match on a player host would stop the game for every player
+	// logs, not a warning box: a box mid-match on a player host would stop the game for every player
 	ml_printf("Lua SEXP %s was not sent to multiplayer clients: %s.", _name.c_str(), reason);
+	mprintf(("Lua SEXP %s was not sent to multiplayer clients: %s.\n", _name.c_str(), reason));
 }
 
 // One SEXP's data has to fit in one SEXP packet along with its header
@@ -799,6 +800,13 @@ bool LuaSEXP::executeMulti() {
 
 	if ((value_count < _min_args) || too_many) {
 		Warning(LOCATION, "The server sent %d arguments for Lua SEXP %s; not running it.", value_count, _name.c_str());
+		return true;
+	}
+
+	// the list check compares tables, not scripts, so this machine's script may not have set the action,
+	// and execute() would then end the game
+	if (!_action.isValid()) {
+		ml_printf("Lua SEXP %s has no action on this machine, so the server's call was not run.", _name.c_str());
 		return true;
 	}
 
