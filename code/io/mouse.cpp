@@ -94,7 +94,7 @@ static auto UseMouseOption __UNUSED = options::OptionBuilder<bool>("Input.UseMou
                      .finish();
 
 const std::shared_ptr<scripting::Hook<>> OnMouseWheelHook = scripting::Hook<>::Factory(
-	"On Mouse Wheel", "Called when the mouse wheel is moved in any direction.",
+	"On Mouse Wheel", "Called when the mouse wheel has moved at least one whole step in any direction.",
 	{
 		{"MouseWheelY", "number", "Positive if moved up, negative if moved down."},
 		{"MouseWheelX", "number", "Positive if moved right, negative if moved left."},
@@ -320,6 +320,7 @@ void mouse_flush()
 	mouse_reset_deltas();
 	Mouse_dx = Mouse_dy = Mouse_dz = 0;
 	Mouse_wheel_x = Mouse_wheel_y = 0;
+	Mouse_wheel_pending_x = Mouse_wheel_pending_y = 0.0f;
 	SDL_LockMutex( mouse_lock );
 	mouse_left_pressed = 0;
 	mouse_right_pressed = 0;
@@ -732,16 +733,16 @@ void mousewheel_decay(int btn) {
 		Mouse_wheel_y += 1;
 	}
 	if (btn & MOUSE_WHEEL_LEFT) {
-		Mouse_wheel_x -= 1;
-	}
-	if (btn & MOUSE_WHEEL_RIGHT) {
 		Mouse_wheel_x += 1;
 	}
+	if (btn & MOUSE_WHEEL_RIGHT) {
+		Mouse_wheel_x -= 1;
+	}
 
-	if (Mouse_wheel_x == 0) {
+	if (Mouse_wheel_y == 0) {
 		mouse_flags &= ~(MOUSE_WHEEL_UP | MOUSE_WHEEL_DOWN);
 	}
-	if (Mouse_wheel_y == 0) {
+	if (Mouse_wheel_x == 0) {
 		mouse_flags &= ~(MOUSE_WHEEL_RIGHT | MOUSE_WHEEL_LEFT);
 	}
 }

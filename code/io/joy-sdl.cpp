@@ -381,7 +381,7 @@ HatPosition convertSDLHat(int val)
 
 void enumerateJoysticks(SCP_vector<JoystickPtr>& outVec)
 {
-	int num;
+	int num = 0;
 
 	auto sticks = SDL_GetJoysticks(&num);
 

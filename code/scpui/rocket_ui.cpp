@@ -261,11 +261,15 @@ bool mouse_wheel_handler(const SDL_Event& evt)
 		return false;
 	}
 
-	static float pending = 0.0f;
-	int wheel_value = mousewheel_take_steps(pending, evt.wheel.y);
-
+	float wheel_y = evt.wheel.y;
 	if (evt.wheel.direction == SDL_MOUSEWHEEL_FLIPPED) {
-		wheel_value *= -1;
+		wheel_y = -wheel_y;
+	}
+
+	static float pending = 0.0f;
+	const int wheel_value = mousewheel_take_steps(pending, wheel_y);
+	if (wheel_value == 0) {
+		return true;
 	}
 
 	// libRocket expects a different direction than what SDL delivers

@@ -762,6 +762,9 @@ static SCP_vector<ResolutionInfo> resolution_enumerator()
 	auto modes = SDL_GetFullscreenDisplayModes(VideoDisplayOption->getValue(), nullptr);
 
 	if ( !modes ) {
+		if ( !video_was_inited ) {
+			SDL_QuitSubSystem(SDL_INIT_VIDEO);
+		}
 		return out;
 	}
 
@@ -2647,12 +2650,13 @@ bool gr_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps, GraphicsAPI 
 		}
 	}
 
-	// launchers could save 0x0, since 26.2.0 told them that was the size of every display
+	// a launcher can have saved the 0x0 that -get_flags reported for every display
 	if (width <= 0 || height <= 0) {
 		const auto desktop = resolution_default();
-		mprintf(("Ignoring a resolution of %dx%d and using the desktop's %ux%u\n", width, height, desktop.width, desktop.height));
-		width = static_cast<int>(desktop.width);
-		height = static_cast<int>(desktop.height);
+		const bool known = desktop.width > 0 && desktop.height > 0;
+		width = known ? static_cast<int>(desktop.width) : 1024;
+		height = known ? static_cast<int>(desktop.height) : 768;
+		mprintf(("Ignoring a resolution with no size and using %dx%d\n", width, height));
 	}
 
 	if (Cmdline_center_res != NULL) {
