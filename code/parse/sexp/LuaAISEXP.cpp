@@ -41,6 +41,11 @@ int LuaAISEXP::getArgumentType(int argnum) const {
 	}
 };
 
+// the target's type is not in LuaSEXP's layout, which only lists the table's parameters
+SCP_string LuaAISEXP::getArgumentLayout() const {
+	return std::to_string(_arg_type) + ' ' + LuaSEXP::getArgumentLayout();
+}
+
 int LuaAISEXP::execute(int /*node*/, int /*parent_node*/)
 {
 	Assertion(false, "Tried to execute AI Lua SEXP %s! AI-Goal SEXPs should never be run.", _name.c_str());
