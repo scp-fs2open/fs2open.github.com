@@ -18,6 +18,7 @@ add_file_folder("Autopilot"
 )
 
 add_file_folder("Bmpman"
+    bmpman/test_bmpman_evict.cpp
     bmpman/test_eff.cpp
 )
 
@@ -39,6 +40,7 @@ add_file_folder("Globalincs"
 
 add_file_folder("Graphics"
 	   graphics/test_font.cpp
+	   graphics/test_generic_anim_stream.cpp
 	   graphics/test_material.cpp
 	   graphics/test_post_processing.cpp
 	   graphics/test_shader_types.cpp
