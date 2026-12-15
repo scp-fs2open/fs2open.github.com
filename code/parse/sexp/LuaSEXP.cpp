@@ -7,6 +7,7 @@
 #include "mission/missiongoals.h"
 #include "mission/missionmessage.h"
 #include "network/multi.h"
+#include "network/multi_log.h"
 #include "network/multi_sexp.h"
 #include "object/waypoint.h"
 #include "parse/parselo.h"
@@ -719,7 +720,8 @@ void LuaSEXP::warnNotSent(const char* reason) const {
 	}
 
 	_warned_not_sent = true;
-	ReleaseWarning(LOCATION, "Lua SEXP %s was not sent to multiplayer clients: %s.", _name.c_str(), reason);
+	// the multi log, not a warning box: a box mid-match on a player host would stop the game for every player
+	ml_printf("Lua SEXP %s was not sent to multiplayer clients: %s.", _name.c_str(), reason);
 }
 
 // One SEXP's data has to fit in one SEXP packet along with its header
