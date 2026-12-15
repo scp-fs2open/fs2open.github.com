@@ -1079,7 +1079,6 @@ static bool process_ingame_parse_object(ubyte* data, int& offset)
 	return true;
 }
 
-// creates one of the server's ships on the joiner; false if the record is bad
 static bool process_ingame_ship(ubyte* data, int& offset)
 {
 	int team;
@@ -1221,7 +1220,6 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 			}
 
 			// get the team and slot.  Team and slot will be -1 when it isn't a part of player wing.
-			// So, if not -1, then change the ship type, etc.
 			objp = &Objects[Ships[idx].objnum];		
 			multi_ts_get_team_and_slot(Ships[idx].ship_name, &team_val, &slot_index);
 
