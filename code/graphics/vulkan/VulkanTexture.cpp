@@ -476,8 +476,7 @@ void VulkanTextureManager::pageInStart()
 	for (auto& block : bm_blocks) {
 		for (auto& slot : block) {
 			if (auto* ts = static_cast<tcache_slot_vulkan*>(slot.gr_info)) {
-				ts->pendingPageOut = ts->imageView && !ts->isRenderTarget &&
-					slot.entry.type != BM_TYPE_USER && slot.entry.type != BM_TYPE_3D;
+				ts->pendingPageOut = ts->imageView && bm_is_loaded_from_file(slot.entry);
 			}
 		}
 	}
@@ -488,7 +487,7 @@ void VulkanTextureManager::pageInPrepare() const
 	for (auto& block : bm_blocks) {
 		for (auto& slot : block) {
 			auto* ts = static_cast<tcache_slot_vulkan*>(slot.gr_info);
-			if (ts && (slot.entry.preloaded || slot.entry.ref_count > 0)) {
+			if (ts && bm_is_preloaded_or_locked(slot.entry)) {
 				keepTexture(*ts);
 			}
 		}

@@ -3421,15 +3421,7 @@ int bm_unload_fast(int handle, int clear_render_targets) {
 	be = bm_get_entry(handle);
 	bmp = &be->bm;
 
-	if (be->type == BM_TYPE_NONE) {
-		return -1;		// Already been released
-	}
-
-	if (be->type == BM_TYPE_USER || be->type == BM_TYPE_3D) {
-		return -1;
-	}
-
-	if (!clear_render_targets && ((be->type == BM_TYPE_RENDER_TARGET_STATIC) || (be->type == BM_TYPE_RENDER_TARGET_DYNAMIC))) {
+	if (!bm_is_loaded_from_file(*be) && !(clear_render_targets && bm_is_render_target(handle))) {
 		return -1;
 	}
 
