@@ -182,7 +182,6 @@ void UI_WINDOW::release_bitmaps()
 	}
 }
 
-// The window asks for text input only while an input box has the focus
 void UI_WINDOW::select_gadget(UI_GADGET* gadget)
 {
 	selected_gadget = gadget;
