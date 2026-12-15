@@ -235,7 +235,7 @@ int png_read_header(const SCP_string& b64, int* w, int* h, int* bpp, ubyte* /*pa
  *
  * @retval true if succesful, false otherwise
  */
-static int png_read_bitmap_data(ubyte *image_data, int *bpp, bool expand_gray, png_voidp status, png_error_ptr error, png_error_ptr warning, png_rw_ptr readFunc, std::function<void()> onClose)
+static int png_read_bitmap_data(ubyte *image_data, int *bpp, bool expand_gray, png_voidp status, png_error_ptr error, png_error_ptr warning, png_rw_ptr readFunc, const std::function<void()>& onClose)
 {
 	png_infop info_ptr;
 	png_structp png_ptr;
