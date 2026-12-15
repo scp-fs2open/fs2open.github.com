@@ -284,9 +284,6 @@ bool dynamic_sexps_must_match()
 
 uint dynamic_operator_fingerprint()
 {
-	// a varargs SEXP has no maximum, and its pattern repeats well within this many arguments
-	constexpr int MAX_FINGERPRINT_ARGUMENTS = 64;
-
 	uint fingerprint = 0;
 
 	for (auto& op : Operators) {
@@ -301,11 +298,6 @@ uint dynamic_operator_fingerprint()
 		fingerprint = add_int_to_fingerprint(fingerprint, dynamic_sexp->getMaximumArguments());
 		fingerprint = add_int_to_fingerprint(fingerprint, dynamic_sexp->getReturnType());
 		fingerprint = add_int_to_fingerprint(fingerprint, dynamic_sexp->runsOnClients() ? 1 : 0);
-
-		const int typed_arguments = std::min(dynamic_sexp->getMaximumArguments(), MAX_FINGERPRINT_ARGUMENTS);
-		for (int argnum = 0; argnum < typed_arguments; ++argnum) {
-			fingerprint = add_int_to_fingerprint(fingerprint, dynamic_sexp->getArgumentType(argnum));
-		}
 
 		auto layout = dynamic_sexp->getArgumentLayout();
 		fingerprint = cf_add_chksum_long(fingerprint, reinterpret_cast<ubyte*>(layout.data()), layout.size());

@@ -501,7 +501,7 @@ luacpp::LuaValueList LuaSEXP::getSEXPArgumentList(int node, int parent_node, SCP
 			// If we reach the end of the parameter list inside this for loop we just exit since all parameters are optional
 			for (auto i = 0; i < (int)_varargs_type_pattern.size() && node != -1; ++i) {
 				// i + 1 since lua arrays are 1-indexed
-				auto value = sexpToLua(node, argnum, parent_node);
+				const auto value = sexpToLua(node, argnum, parent_node);
 
 				if (arg_text != nullptr) {
 					arg_text->emplace_back();
@@ -536,7 +536,7 @@ int LuaSEXP::execute(int node, int parent_node) {
 	static int flagged_actions_running = 0;
 	const bool send_to_clients = _run_on_clients && MULTIPLAYER_MASTER && (flagged_actions_running == 0);
 	SCP_vector<SCP_string> arg_text;
-	LuaValueList luaParameters = getSEXPArgumentList(node, parent_node, send_to_clients ? &arg_text : nullptr);
+	const LuaValueList luaParameters = getSEXPArgumentList(node, parent_node, send_to_clients ? &arg_text : nullptr);
 
 	// sent before the action runs, so a Lua error here still leaves clients running the same call
 	const bool sent = send_to_clients && sendToClients(arg_text);
@@ -1153,16 +1153,14 @@ void LuaSEXP::parseTable() {
 		param_index++;
 	}
 
-	if (_run_on_clients) {
-		for (const auto* types : {&_argument_types, &_varargs_type_pattern}) {
-			for (const auto& type : *types) {
-				// the variable itself cannot be sent, only its value
-				if (_run_on_clients && (type.second == OPF_VARIABLE_NAME)) {
-					error_display(0,
-						"Lua SEXP %s has a variable name parameter, so it cannot run on multiplayer clients.",
-						_name.c_str());
-					_run_on_clients = false;
-				}
+	for (const auto* types : {&_argument_types, &_varargs_type_pattern}) {
+		for (const auto& type : *types) {
+			// the variable itself cannot be sent, only its value
+			if (_run_on_clients && (type.second == OPF_VARIABLE_NAME)) {
+				error_display(0,
+					"Lua SEXP %s has a variable name parameter, so it cannot run on multiplayer clients.",
+					_name.c_str());
+				_run_on_clients = false;
 			}
 		}
 	}
