@@ -6064,7 +6064,11 @@ void HudGaugeWeaponEnergy::render(float /*frametime*/, bool config)
 
 		//Draw gauge bar
 		setGaugeColor(HUD_C_NORMAL, config);
-		remaining = config ? i2fl(max_w) : i2fl(max_w * fl2i(Player_ship->weapon_energy/Ship_info[Player_ship->ship_info_index].max_weapon_reserve));
+		remaining = i2fl(max_w);
+		if (!config) {
+			const float reserve = Ship_info[Player_ship->ship_info_index].max_weapon_reserve;
+			remaining = reserve > 0.0f ? i2fl(fl2i(max_w * Player_ship->weapon_energy / reserve)) : 0.0f;
+		}
 		if(remaining > 0)
 		{
 			setGaugeColor(HUD_C_BRIGHT, config);
