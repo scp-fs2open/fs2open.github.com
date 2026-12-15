@@ -1008,7 +1008,7 @@ int multi_ingame_handle_timeout(bool API_Access)
 #define INGAME_PACKET_SLOP		75				// slop value used for packets to ingame joiner
 
 // reads every bank that was sent, even past the number this build has, so that offset stays right
-static bool process_ingame_weapon_banks(ubyte* data, int& offset, short* banks, int max_banks)
+static bool process_ingame_weapon_banks(ubyte* data, int& offset, short* banks, const int max_banks)
 {
 	ubyte num_banks;
 	GET_DATA(num_banks);
