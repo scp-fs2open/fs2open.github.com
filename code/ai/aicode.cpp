@@ -10080,6 +10080,15 @@ void ai_chase()
 
 				temp_shipp = &Ships[Pl_objp->instance];
 				tswp = &temp_shipp->weapons;
+
+				Weapon::Info_Flags flags = Weapon::Info_Flags::NUM_VALUES;
+				if ( aip->targeted_subsys != NULL ) {
+					flags = Weapon::Info_Flags::Puncture;
+				}
+				if (tswp->num_primary_banks > 0 && tswp->current_primary_bank < 0) {
+					ai_select_primary_weapon_configurable(Pl_objp, En_objp, flags, -1.f);
+				}
+
 				// if this is a ballistic weapon has_valid_ballistic_trajectory will stop us from firing if we dont have a trajectory
 				// will allow in all other cases
 				if ( tswp->num_primary_banks > 0 && tswp->current_primary_bank >= 0 && has_valid_ballistic_trajectory) {
