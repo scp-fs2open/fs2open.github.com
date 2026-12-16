@@ -24,11 +24,13 @@
 
 
 // Destroys weapon_obj after it was hit by other_obj; returns whether it was armed.
-// Clients skip weapon-on-weapon damage, so the server tells them the weapon is gone.
+// Clients skip weapon-on-weapon damage, so the server tells them a missile is gone,
+// once even when several shots hit it in the same frame.
 static bool weapon_weapon_hit(object* weapon_obj, object* other_obj)
 {
+	const bool was_dead = weapon_obj->flags[Object::Object_Flags::Should_be_dead];
 	const bool armed = weapon_hit(weapon_obj, other_obj, &weapon_obj->pos, -1);
-	if (MULTIPLAYER_MASTER) {
+	if (MULTIPLAYER_MASTER && !was_dead) {
 		send_missile_kill_packet(weapon_obj);
 	}
 	return armed;
