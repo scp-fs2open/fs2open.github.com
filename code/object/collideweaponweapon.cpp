@@ -12,6 +12,7 @@
 #include "freespace.h"
 #include "math/curve.h"
 #include "network/multi.h"
+#include "network/multimsgs.h"
 #include "object/objcollide.h"
 #include "object/object.h"
 #include "scripting/global_hooks.h"
@@ -21,6 +22,17 @@
 #include "stats/scoring.h"
 #include "weapon/weapon.h"
 
+
+// Destroys weapon_obj after it was hit by other_obj; returns whether it was armed.
+// Clients skip weapon-on-weapon damage, so the server tells them the weapon is gone.
+static bool weapon_weapon_hit(object* weapon_obj, object* other_obj)
+{
+	const bool armed = weapon_hit(weapon_obj, other_obj, &weapon_obj->pos, -1);
+	if (MULTIPLAYER_MASTER) {
+		send_missile_kill_packet(weapon_obj);
+	}
+	return armed;
+}
 
 /**
  * Checks weapon-weapon collisions.  
@@ -147,7 +159,7 @@ int collide_weapon_weapon( obj_pair * pair )
 							B->hull_strength,
 							i2fl(wipB->weapon_hitpoints),
 						};
-						bool a_armed = weapon_hit(A, B, &A->pos, -1);
+						bool a_armed = weapon_weapon_hit(A, B);
 						maybe_play_conditional_impacts(impact_data_b, A, B, a_armed, -1, &A->pos);
 						wpB->weapon_flags.set(Weapon::Weapon_Flags::Destroyed_by_weapon);
 						std::array<std::optional<ConditionData>, NumHitTypes> impact_data_a = {};
@@ -158,7 +170,7 @@ int collide_weapon_weapon( obj_pair * pair )
 							A->hull_strength,
 							i2fl(wipA->weapon_hitpoints),
 						};
-						bool b_armed = weapon_hit(B, A, &B->pos, -1);
+						bool b_armed = weapon_weapon_hit(B, A);
 						maybe_play_conditional_impacts(impact_data_a, B, A, b_armed, -1, &B->pos);
 					} else {
 						A->hull_strength -= bDamage;
@@ -183,7 +195,7 @@ int collide_weapon_weapon( obj_pair * pair )
 								B->hull_strength,
 								i2fl(wipB->weapon_hitpoints),
 							};
-							bool a_armed = weapon_hit(A, B, &A->pos, -1);
+							bool a_armed = weapon_weapon_hit(A, B);
 							maybe_play_conditional_impacts(impact_data_b, A, B, a_armed, -1, &A->pos);
 						}
 						if (B->hull_strength < 0.0f) {
@@ -196,7 +208,7 @@ int collide_weapon_weapon( obj_pair * pair )
 								A->hull_strength,
 								i2fl(wipA->weapon_hitpoints),
 							};
-							bool b_armed = weapon_hit(B, A, &B->pos, -1);
+							bool b_armed = weapon_weapon_hit(B, A);
 							maybe_play_conditional_impacts(impact_data_a, B, A, b_armed, -1, &B->pos);
 						}
 					}
@@ -211,7 +223,7 @@ int collide_weapon_weapon( obj_pair * pair )
 						A->hull_strength,
 						i2fl(wipA->weapon_hitpoints),
 					};
-					bool b_armed = weapon_hit(B, A, &B->pos, -1);
+					bool b_armed = weapon_weapon_hit(B, A);
 					maybe_play_conditional_impacts(impact_data_a, B, A, b_armed, -1, &B->pos);
 					if (A->hull_strength < 0.0f) {
 						wpA->weapon_flags.set(Weapon::Weapon_Flags::Destroyed_by_weapon);
@@ -223,7 +235,7 @@ int collide_weapon_weapon( obj_pair * pair )
 							B->hull_strength,
 							i2fl(wipB->weapon_hitpoints),
 						};
-						bool a_armed = weapon_hit(A, B, &A->pos, -1);
+						bool a_armed = weapon_weapon_hit(A, B);
 						maybe_play_conditional_impacts(impact_data_b, A, B, a_armed, -1, &A->pos);
 					}
 				}
@@ -238,7 +250,7 @@ int collide_weapon_weapon( obj_pair * pair )
 					B->hull_strength,
 					i2fl(wipB->weapon_hitpoints),
 				};
-				bool a_armed = weapon_hit(A, B, &A->pos, -1);
+				bool a_armed = weapon_weapon_hit(A, B);
 				maybe_play_conditional_impacts(impact_data_b, A, B, a_armed, -1, &A->pos);
 				if (B->hull_strength < 0.0f) {
 					wpB->weapon_flags.set(Weapon::Weapon_Flags::Destroyed_by_weapon);
@@ -250,7 +262,7 @@ int collide_weapon_weapon( obj_pair * pair )
 						A->hull_strength,
 						i2fl(wipA->weapon_hitpoints),
 					};
-					bool b_armed = weapon_hit(B, A, &B->pos, -1);
+					bool b_armed = weapon_weapon_hit(B, A);
 					maybe_play_conditional_impacts(impact_data_a, B, A, b_armed, -1, &B->pos);
 				}
 			}
