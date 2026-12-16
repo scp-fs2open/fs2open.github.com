@@ -149,7 +149,7 @@ class CampaignEditorDialogModel : public AbstractDialogModel {
 
 	// Sexp tree
 	void removeBranchByTreeId(int formula_id);
-	// Insert Operator on a branch root wraps it, so the branch has a new root node
+	// Points the current mission's branch whose condition starts at old_formula to new_formula
 	void changeBranchFormula(int old_formula, int new_formula);
 
 	// Campaign Graph

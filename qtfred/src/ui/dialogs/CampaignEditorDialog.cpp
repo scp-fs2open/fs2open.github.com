@@ -117,10 +117,9 @@ CampaignEditorDialog::CampaignEditorDialog(QWidget* parent, EditorViewport* view
 	ui->graphView->setModel(_model.get());
 
 	// Connect sexp tree signals
-	connect(ui->sxtBranches,
-		&sexp_tree_view::rootNodeFormulaChanged,
-		this,
-		[this](int old_formula, int new_formula) { _model->changeBranchFormula(old_formula, new_formula); });
+	connect(ui->sxtBranches, &sexp_tree_view::rootNodeFormulaChanged, this, [this](int old_formula, int new_formula) {
+		_model->changeBranchFormula(old_formula, new_formula);
+	});
 
 	connect(
 		ui->sxtBranches,

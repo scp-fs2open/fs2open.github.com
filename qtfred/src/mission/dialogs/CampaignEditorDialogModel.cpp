@@ -1279,6 +1279,8 @@ void CampaignEditorDialogModel::changeBranchFormula(int old_formula, int new_for
 			return;
 		}
 	}
+
+	Assertion(false, "Attempt to modify invalid branch!");
 }
 
 const SCP_vector<CampaignMissionData>& CampaignEditorDialogModel::getCampaignMissions() const
