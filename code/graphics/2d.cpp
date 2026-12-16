@@ -3843,6 +3843,8 @@ static void gr_imgui_apply_dpi_scale()
 	static ImGuiContext* styled_context = nullptr;
 	static ImGuiStyle base_style;
 	static float applied_scale = 1.0f;
+	static ImFont* bitmap_font = nullptr;
+	static ImFont* vector_font = nullptr;
 
 	// In VR, ImGui is shown in the HMD, where neither the desktop's scale nor the window stretch applies
 	float scale = 1.0f;
@@ -3862,6 +3864,17 @@ static void gr_imgui_apply_dpi_scale()
 		styled_context = ImGui::GetCurrentContext();
 		base_style = ImGui::GetStyle();
 		applied_scale = 1.0f;
+
+		// ImGui would pick its built-in font only once, by the first frame's scale, so keep both and follow the scale
+		bitmap_font = nullptr;
+		vector_font = nullptr;
+		ImFontAtlas* atlas = ImGui::GetIO().Fonts;
+		if (atlas->Fonts.empty()) {
+			bitmap_font = atlas->AddFontDefaultBitmap();
+			vector_font = atlas->AddFontDefaultVector();
+			// it lacks a non-breaking space, which would otherwise show as a question mark
+			vector_font->AddRemapChar(0xA0, ' ');
+		}
 	}
 	if (fl_equal(scale, applied_scale)) {
 		return;
@@ -3872,6 +3885,13 @@ static void gr_imgui_apply_dpi_scale()
 	style.ScaleAllSizes(scale);
 	style.FontScaleDpi = scale;
 	applied_scale = scale;
+
+	// a mod's own ImGui font stays the default
+	ImGuiIO& io = ImGui::GetIO();
+	if (vector_font != nullptr &&
+		(io.FontDefault == nullptr || io.FontDefault == bitmap_font || io.FontDefault == vector_font)) {
+		io.FontDefault = (scale > 1.0f) ? vector_font : bitmap_font;
+	}
 	mprintf(("ImGui scale set to %.2f\n", scale));
 }
 
