@@ -903,7 +903,7 @@ void sexp_tree_view::mouseReleaseEvent(QMouseEvent* e)
 		auto* dropTarget = itemAt(e->pos());
 		if (dropTarget && isRoot(dropTarget) && dropTarget != _dragSourceRoot) {
 			// OG rule: if moving up, insert_before=true; if moving down, insert_after
-			// (so we end up where we dropped). :contentReference[oaicite:1]{index=1}
+			// (so we end up where we dropped).
 			const int srcIdx = indexOfTopLevelItem(_dragSourceRoot);
 			const int dstIdx = indexOfTopLevelItem(dropTarget);
 			const bool insert_before = (srcIdx > dstIdx);

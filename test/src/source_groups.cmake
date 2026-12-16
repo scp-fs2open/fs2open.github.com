@@ -76,6 +76,7 @@ add_file_folder("mission"
 
 add_file_folder("missioneditor"
     missioneditor/test_object_bounds.cpp
+    missioneditor/test_sexp_tree_actions.cpp
 )
 
 add_file_folder("missionui"

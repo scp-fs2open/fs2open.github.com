@@ -149,6 +149,8 @@ class CampaignEditorDialogModel : public AbstractDialogModel {
 
 	// Sexp tree
 	void removeBranchByTreeId(int formula_id);
+	// Insert Operator on a branch root wraps it, so the branch has a new root node
+	void changeBranchFormula(int old_formula, int new_formula);
 
 	// Campaign Graph
 	const SCP_vector<CampaignMissionData>& getCampaignMissions() const;
