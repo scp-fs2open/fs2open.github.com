@@ -527,14 +527,14 @@ luacpp::LuaValueList LuaSEXP::getSEXPArgumentList(int node, int parent_node, SCP
 
 int LuaSEXP::execute(int node, int parent_node) {
 	if (!_action.isValid()) {
-		// the list check compares tables, not scripts, so a client's script may not have set the action;
-		// ending its game over the server's call would be worse than skipping the call
-		if (_run_on_clients && MULTIPLAYER_CLIENT) {
+		// the list check compares tables, not scripts, so a client's script may not have set an action the server's
+		// did, and the server's calls (or SEXPs run inside them) still arrive; skipping beats ending the client's game
+		if (MULTIPLAYER_CLIENT) {
 			if (!_warned_no_action) {
 				_warned_no_action = true;
-				ml_printf("Lua SEXP %s has no action on this machine, so the server's calls are not run.",
+				ml_printf("Lua SEXP %s has no action on this machine, so calls to it are skipped.",
 					_name.c_str());
-				mprintf(("Lua SEXP %s has no action on this machine, so the server's calls are not run.\n",
+				mprintf(("Lua SEXP %s has no action on this machine, so calls to it are skipped.\n",
 					_name.c_str()));
 			}
 			return SEXP_CANT_EVAL;
