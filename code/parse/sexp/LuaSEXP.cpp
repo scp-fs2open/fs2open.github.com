@@ -532,10 +532,8 @@ int LuaSEXP::execute(int node, int parent_node) {
 		if (MULTIPLAYER_CLIENT) {
 			if (!_warned_no_action) {
 				_warned_no_action = true;
-				ml_printf("Lua SEXP %s has no action on this machine, so calls to it are skipped.",
-					_name.c_str());
-				mprintf(("Lua SEXP %s has no action on this machine, so calls to it are skipped.\n",
-					_name.c_str()));
+				ml_printf("Lua SEXP %s has no action on this machine, so calls to it are skipped.", _name.c_str());
+				mprintf(("Lua SEXP %s has no action on this machine, so calls to it are skipped.\n", _name.c_str()));
 			}
 			return SEXP_CANT_EVAL;
 		}
