@@ -41,9 +41,8 @@ using namespace cutscene;
 
 struct PlaybackState {
 	bool playing = true;
-	// Skip keys whose press arrived during playback. Only their release skips the movie, so a
-	// key that was already held when the movie started (e.g. Enter in the tech room) cannot.
-	SCP_unordered_set<SDL_Keycode> skip_keys_pressed;
+	// Bits of the skip keys pressed during playback; a key already held when the movie started must not skip it.
+	int skip_keys_pressed = 0;
 
 	vec2d posTopLeft;
 	vec2d posBottomRight;
@@ -210,21 +209,30 @@ void movie_display_loop(Player* player, PlaybackState* state) {
 	// We will sleep at most half the time a frame would be displayed
 	auto sleepTime = static_cast<std::uint64_t>((1. / (4. * player->getMovieProperties().fps)) * 1000.);
 
-	auto is_skip_key = [](SDL_Keycode key) {
-		return key == SDLK_ESCAPE || key == SDLK_KP_ENTER || key == SDLK_RETURN || key == SDLK_SPACE;
+	auto skip_key_bit = [](SDL_Keycode key) {
+		switch (key) {
+		case SDLK_ESCAPE:
+			return 1 << 0;
+		case SDLK_KP_ENTER:
+			return 1 << 1;
+		case SDLK_RETURN:
+			return 1 << 2;
+		case SDLK_SPACE:
+			return 1 << 3;
+		default:
+			return 0;
+		}
 	};
-	// Only records presses and passes them on to the other key listeners. It is registered ahead
-	// of them so that none can consume a press before it is seen. Auto-repeat is not a press.
-	auto key_down_listener = [state, is_skip_key](const SDL_Event& event) {
-		if (is_skip_key(event.key.key) && !event.key.repeat) {
-			state->skip_keys_pressed.insert(event.key.key);
+	// Only records the press; the other key listeners still get it.
+	auto key_down_listener = [state, skip_key_bit](const SDL_Event& event) {
+		if (!event.key.repeat) {
+			state->skip_keys_pressed |= skip_key_bit(event.key.key);
 		}
 		return false;
 	};
-	// Consumes only the release that stops playback. Any other release is passed on, so the key
-	// state stays right for a key that was already held when the movie started.
-	auto key_up_listener = [state, is_skip_key](const SDL_Event& event) {
-		if (!is_skip_key(event.key.key) || state->skip_keys_pressed.erase(event.key.key) == 0) {
+	// Consumes only the release that stops playback.
+	auto key_up_listener = [state, skip_key_bit](const SDL_Event& event) {
+		if ((state->skip_keys_pressed & skip_key_bit(event.key.key)) == 0) {
 			return false;
 		}
 		state->playing = false;
