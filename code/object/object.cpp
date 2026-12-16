@@ -905,7 +905,7 @@ void obj_move_one_docked_object(object *objp, object *parent_objp)
 // from the packet alone. Firing them from the control flags as well gave an occasional extra
 // missile. Homing, swarm and corkscrew secondaries still come from the control flags, because the
 // client sends no packet for them.
-static bool server_fires_secondary_from_packet(const object* objp, const ship_weapon* swp)
+static bool server_fires_secondary_from_packet(const object* objp, ship_weapon* swp)
 {
 	if (!MULTIPLAYER_MASTER || objp == Player_obj) {
 		return false;
@@ -918,6 +918,13 @@ static bool server_fires_secondary_from_packet(const object* objp, const ship_we
 
 	const int weapon_idx = swp->secondary_bank_weapons[bank];
 	if (weapon_idx < 0 || weapon_idx >= weapon_info_size()) {
+		return false;
+	}
+
+	// An empty bank fires nothing, but the full call still switches to the next bank, as the
+	// client's own call does when it also finds the bank empty (the switch at the end of
+	// ship_fire_secondary).
+	if (!ship_secondary_has_ammo(swp, bank)) {
 		return false;
 	}
 
