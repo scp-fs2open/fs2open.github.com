@@ -2884,7 +2884,7 @@ void add_wing_membership(ubyte* data, int& packet_size, const wing* wingp)
 	ADD_USHORT(leader);
 }
 
-bool get_wing_membership(ubyte* data, int& offset, int bytes_available, wing_membership& members)
+bool get_wing_membership(ubyte* data, int& offset, const int bytes_available, wing_membership& members)
 {
 	ubyte count;
 	if (offset + static_cast<int>(sizeof(count)) > bytes_available) {
@@ -2932,6 +2932,7 @@ void set_wing_membership(wing* wingp, const wing_membership& members)
 			continue;
 		}
 
+		// a signature listed twice keeps its first place
 		if (std::find(wingp->ship_index, wingp->ship_index + count, objp->instance) != wingp->ship_index + count) {
 			continue;
 		}
@@ -2963,7 +2964,7 @@ void set_wing_membership(wing* wingp, const wing_membership& members)
 }
 
 // send a packet indicating a wing of ships should be created
-void send_wing_create_packet( wing *wingp, int num_created, int num_requested, int skipped_positions, int pre_create_count, int pre_create_skipped )
+void send_wing_create_packet( wing *wingp, const int num_created, const int num_requested, const int skipped_positions, const int pre_create_count, const int pre_create_skipped )
 {
 	int packet_size, index, ship_instance;
 	ubyte data[MAX_PACKET_SIZE];

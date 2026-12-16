@@ -4467,9 +4467,6 @@ int find_wing_name(char *name)
 
 void parse_object_register_wave_ship(p_object* p_objp)
 {
-	if (p_objp == nullptr)
-		return;
-
 	if (ship_registry_exists(p_objp->name))
 		return;
 
@@ -4492,7 +4489,7 @@ void parse_object_register_wave_ship(p_object* p_objp)
 * @param[in] skip_mask			Multiplayer clients: the wing positions the server skipped; -1 decides locally
 * @returns						Number of ships created
 */
-int parse_wing_create_ships( wing *wingp, int num_to_create, bool force_create, bool force_arrival, int specific_instance, int skip_mask )
+int parse_wing_create_ships( wing *wingp, int num_to_create, bool force_create, bool force_arrival, int specific_instance, const int skip_mask )
 {
 	int wingnum, objnum, num_create_save;
 	int time_to_arrive;
@@ -9303,7 +9300,7 @@ int get_warp_in_pos(vec3d *pos, object *objp, float x, float y, float z)
 	return pp_collide_any(&objp->pos, pos, objp->radius, objp, NULL, 1);
 }
 
-static void support_ship_pobj_init(p_object* pobj, int ship_class)
+static void support_ship_pobj_init(p_object* pobj, const int ship_class)
 {
 	// the previous support ship's parse object may still hold replacement texture references
 	mission_release_replacement_textures(*pobj);
@@ -9432,7 +9429,7 @@ void mission_bring_in_support_ship( object *requester_objp )
 	pobj->net_signature = multi_assign_network_signature(MULTI_SIG_SHIP);
 }
 
-bool mission_set_up_server_support_ship(const char* name, int ship_class, int team, bool no_shields)
+bool mission_set_up_server_support_ship(const char* name, const int ship_class, const int team, const bool no_shields)
 {
 	const bool name_ok = name != nullptr && *name != '\0' && strlen(name) < NAME_LENGTH;
 	if (!name_ok || ship_class < 0 || ship_class >= ship_info_size() || team < 0 ||

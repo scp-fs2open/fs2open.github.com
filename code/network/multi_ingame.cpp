@@ -171,7 +171,7 @@ static ParsedDock ingame_parsed_dock(object* first, p_object* first_parsed, obje
 	return same ? ParsedDock::SAME : ParsedDock::DIFFERENT;
 }
 
-static void ingame_send_dock_update(net_player* player, object* objp, object* other_objp, char what)
+static void ingame_send_dock_update(net_player* player, object* objp, object* other_objp, const char what)
 {
 	mprintf(("Join resend %s: %s and %s\n",
 		(what == AI_UPDATE_DOCK) ? "dock" : "undock",
@@ -1238,7 +1238,7 @@ static void ingame_set_wing_gauge_slots(wing* wingp)
 }
 
 // reads every bank that was sent, even past the number this build has, so that offset stays right
-static bool process_ingame_weapon_banks(ubyte* data, int& offset, short* banks, int max_banks)
+static bool process_ingame_weapon_banks(ubyte* data, int& offset, short* banks, const int max_banks)
 {
 	ubyte num_banks;
 	GET_DATA(num_banks);
@@ -1311,7 +1311,7 @@ static bool process_ingame_parse_object(ubyte* data, int& offset)
 
 // a later wave's ship: the server names the parse object, which gets the ship's name as a new wave gives it.
 // A docked one is refused, because its group can only be built once.
-static p_object* ingame_later_wave_object(const char* ship_name, short pobj_index, short wingnum)
+static p_object* ingame_later_wave_object(const char* ship_name, const short pobj_index, const short wingnum)
 {
 	p_object* p_objp = Parse_objects.in_bounds(pobj_index) ? &Parse_objects[pobj_index] : nullptr;
 	const char* number = strrchr(ship_name, ' ');
@@ -1331,7 +1331,7 @@ static p_object* ingame_later_wave_object(const char* ship_name, short pobj_inde
 }
 
 // a support ship has no parse object, so it is set up the way a client sets up one that arrives
-static p_object* ingame_support_ship_object(const char* ship_name, ushort net_signature, short ship_class, int team,
+static p_object* ingame_support_ship_object(const char* ship_name, const ushort net_signature, const short ship_class, const int team,
 	const SCP_vector<ubyte>& object_flags)
 {
 	flagset<Object::Object_Flags> listed_object_flags;
@@ -1345,7 +1345,7 @@ static p_object* ingame_support_ship_object(const char* ship_name, ushort net_si
 	return Arriving_support_ship;
 }
 
-// creates one of the server's ships on the joiner; false if the record is bad
+// false if the record is bad
 static bool process_ingame_ship(ubyte* data, int& offset)
 {
 	int team;
@@ -1505,8 +1505,8 @@ static bool process_ingame_ship(ubyte* data, int& offset)
 	return true;
 }
 
-// rebuilds one of the server's wings from the ships already created; false if the record is bad
-static bool process_ingame_wing(ubyte* data, int& offset, int bytes_available)
+// false if the record is bad
+static bool process_ingame_wing(ubyte* data, int& offset, const int bytes_available)
 {
 	short wingnum;
 	wing_membership members;
@@ -1561,7 +1561,7 @@ static bool process_ingame_wing(ubyte* data, int& offset, int bytes_available)
 }
 
 // support ships that left or died before the join were never built here, so the count comes from the server
-static bool process_ingame_support_tally(ubyte* data, int& offset, int bytes_available)
+static bool process_ingame_support_tally(ubyte* data, int& offset, const int bytes_available)
 {
 	int tally;
 
@@ -1832,7 +1832,7 @@ static void send_ingame_support_tally(ubyte* data, int& packet_size)
 static void send_ingame_ships_if_full(net_player* player, ubyte* data, int& packet_size)
 {
 	if (packet_size > (MAX_PACKET_SIZE - INGAME_PACKET_SLOP)) {
-		ubyte p_type = INGAME_SHIP_LIST_EOP;
+		const ubyte p_type = INGAME_SHIP_LIST_EOP;
 		ADD_DATA(p_type);
 		multi_io_send_reliable(player, data, packet_size);
 		BUILD_HEADER(SHIPS_INGAME_PACKET);
