@@ -10082,7 +10082,7 @@ void ai_chase()
 				tswp = &temp_shipp->weapons;
 
 				Weapon::Info_Flags flags = Weapon::Info_Flags::NUM_VALUES;
-				if ( aip->targeted_subsys != NULL ) {
+				if ( aip->targeted_subsys != nullptr ) {
 					flags = Weapon::Info_Flags::Puncture;
 				}
 				if (tswp->num_primary_banks > 0 && tswp->current_primary_bank < 0) {
