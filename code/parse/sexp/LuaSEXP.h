@@ -23,6 +23,7 @@ protected:
 
 	bool _run_on_clients = false; //!< In multiplayer, the server sends each call to the clients, which run it too
 	mutable bool _warned_not_sent = false;
+	bool _warned_no_action = false;
 
 	int _category;
 	int _subcategory;

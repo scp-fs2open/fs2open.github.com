@@ -527,7 +527,19 @@ luacpp::LuaValueList LuaSEXP::getSEXPArgumentList(int node, int parent_node, SCP
 
 int LuaSEXP::execute(int node, int parent_node) {
 	if (!_action.isValid()) {
-		
+		// the list check compares tables, not scripts, so a client's script may not have set the action;
+		// ending its game over the server's call would be worse than skipping the call
+		if (_run_on_clients && MULTIPLAYER_CLIENT) {
+			if (!_warned_no_action) {
+				_warned_no_action = true;
+				ml_printf("Lua SEXP %s has no action on this machine, so the server's calls are not run.",
+					_name.c_str());
+				mprintf(("Lua SEXP %s has no action on this machine, so the server's calls are not run.\n",
+					_name.c_str()));
+			}
+			return SEXP_CANT_EVAL;
+		}
+
 		Error(LOCATION,
 			  "Lua SEXP %s called without a valid action function! A script probably failed to set the action for some reason.", _name.c_str());
 		return SEXP_CANT_EVAL;
@@ -800,13 +812,6 @@ bool LuaSEXP::executeMulti() {
 
 	if ((value_count < _min_args) || too_many) {
 		Warning(LOCATION, "The server sent %d arguments for Lua SEXP %s; not running it.", value_count, _name.c_str());
-		return true;
-	}
-
-	// the list check compares tables, not scripts, so this machine's script may not have set the action,
-	// and execute() would then end the game
-	if (!_action.isValid()) {
-		ml_printf("Lua SEXP %s has no action on this machine, so the server's call was not run.", _name.c_str());
 		return true;
 	}
 
