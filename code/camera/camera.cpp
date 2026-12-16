@@ -1085,6 +1085,9 @@ bool camid::isValid() const
 }
 
 //*************************camera functions*************************
+static bool Camera_hud_draw_saved = false;
+static int Camera_hud_draw_value = 0;
+
 void cam_init()
 {
 	//Rest FOV override
@@ -1099,6 +1102,7 @@ void cam_close()
 		delete * ii;
 	}
 	Cameras.clear();
+	Camera_hud_draw_saved = false;
 }
 
 int cam_get_next_sig()
@@ -1189,9 +1193,6 @@ camid cam_lookup(const char* name)
 	return camid();
 }
 
-static bool Camera_hud_draw_saved = false;
-static int Camera_hud_draw_value = 0;
-
 bool cam_set_camera(camid cid)
 {
 	if(!cid.isValid())
@@ -1222,7 +1223,6 @@ void cam_reset_camera()
 {
 	Viewer_mode &= ~VM_FREECAMERA;
 
-	// Without a saved value there is nothing to restore; the HUD keeps its current state.
 	if (!Cutscene_camera_displays_hud && Camera_hud_draw_saved)
 	{
 		hud_set_draw(Camera_hud_draw_value);
