@@ -6769,7 +6769,7 @@ int ai_fire_primary_weapon(object *objp)
 	//plieblang - added check for size of Preferred_primaries to force reevaluation if good-primary-time has been used in the meantime
 	if ( (swp->current_primary_bank < 0) || (swp->current_primary_bank >= swp->num_primary_banks) || timestamp_elapsed(aip->primary_select_timestamp)) {
 		Weapon::Info_Flags flags = Weapon::Info_Flags::NUM_VALUES;
-		if ( aip->targeted_subsys != NULL ) {
+		if ( aip->targeted_subsys != nullptr ) {
 			flags = Weapon::Info_Flags::Puncture;
 		}
 		ai_select_primary_weapon_configurable(objp, enemy_objp, flags, relevant_shields_left);
