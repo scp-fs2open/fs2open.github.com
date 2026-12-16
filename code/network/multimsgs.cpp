@@ -7869,13 +7869,13 @@ void send_non_homing_fired_packet(ship* shipp, int banks_or_number_of_missiles_f
 			send_NEW_primary_fired_packet(shipp, banks_or_number_of_missiles_fired);
 			return;
 		}
-		// The server fires our dumbfire secondaries only from this packet (obj_player_fire_stuff), so
-		// send it without a reference ship; process_non_homing_fired_packet then fires the missile
-		// without rollback.
+		// The server no longer fires our dumbfire secondaries from the control flags
+		// (obj_player_fire_stuff), only from this packet, so send it without a reference ship;
+		// process_non_homing_fired_packet then fires the missile where the ship is now.
 		ref_objp = nullptr;
 	}
 
-	// We need the time elpased, so send the last frame we got from the server and how much time has happened since
+	// We need the time elapsed, so send the last frame we got from the server and how much time has happened since
 	// then.
 	int last_received_frame = multi_client_lookup_frame_idx();
 	auto time_elapsed =

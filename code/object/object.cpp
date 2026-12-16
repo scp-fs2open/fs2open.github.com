@@ -901,10 +901,10 @@ void obj_move_one_docked_object(object *objp, object *parent_objp)
 }
 
 // A remote player's client fires its own plain dumbfire secondaries and sends the server a
-// LINEAR_WEAPON_FIRED packet for each (process_non_homing_fired_packet), so the server fires those
-// from the packet alone. Firing them from the control flags as well gave an occasional extra
-// missile. Homing, swarm and corkscrew secondaries still come from the control flags, because the
-// client sends no packet for them.
+// LINEAR_WEAPON_FIRED packet for each volley it fires (process_non_homing_fired_packet), so the
+// server fires those from the packet alone. Firing them from the control flags as well gave an
+// occasional extra missile. Homing, swarm and corkscrew secondaries still come from the control
+// flags, because the client sends no packet for them.
 static bool server_fires_secondary_from_packet(const object* objp, ship_weapon* swp)
 {
 	if (!MULTIPLAYER_MASTER || objp == Player_obj) {
