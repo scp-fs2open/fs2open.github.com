@@ -56,7 +56,10 @@ InetGetFile::InetGetFile(const char *URL, const char *filename, int cf_type)
 
 	// create full path for file
 	SCP_string localfile;
-	cf_create_default_path_string(localfile, cf_type, filename);
+	if (!cf_create_default_path_string(localfile, cf_type, filename, static_cast<uint32_t>(CF_LOCATION_ALL), true)) {
+		m_HardError = INET_ERROR_BADPARMS;
+		return;
+	}
 
 	if ( strstr(URL, "http:") ) {
 		m_bUseHTTP = true;

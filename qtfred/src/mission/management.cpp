@@ -6,6 +6,7 @@
 #include "mission/GraphicsSettings.h"
 
 #include "cmdline/cmdline.h"
+#include "cfile/mod_bootstrap.h"
 
 #include <asteroid/asteroid.h>
 #include <cutscene/cutscenes.h>
@@ -69,9 +70,6 @@ initialize(const std::string& cfilepath, int argc, char* argv[], Editor* editor,
 
 	Random::seed(static_cast<unsigned int>(time(nullptr)));
 
-	listener(SubSystem::OS);
-	os_init(Osreg_class_name, Osreg_app_name);
-
 	listener(SubSystem::Timer);
 	timer_init();
 
@@ -81,6 +79,13 @@ initialize(const std::string& cfilepath, int argc, char* argv[], Editor* editor,
 		// Command line contained an option that terminates the program immediately
 		return false;
 	}
+	if (!mod_bootstrap_init_from_cmdline(cfilepath.c_str())) {
+		return false;
+	}
+
+	mod_bootstrap_log();
+	listener(SubSystem::OS);
+	os_init(Osreg_class_name, Osreg_app_name);
 
 	// -window_res presents each frame at one fixed window size, but the qtFRED viewports change their size. The
 	// engine does not set it when Fred_running is set (see gr_init()), and the OpenGL and Vulkan backends do not

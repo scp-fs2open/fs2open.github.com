@@ -4810,7 +4810,6 @@ void multi_pxo_ban_init()
 void multi_pxo_ban_process(bool api_access)
 {
 	SCP_string url_string;
-	SCP_string local_file;
 
 	// if they've been here long enough, maybe swap out the banner
 	if ((Multi_pxo_ban_mode == PXO_BAN_MODE_IDLE) && ui_timestamp_elapsed(Multi_pxo_ban_swap_stamp)) {
@@ -4836,11 +4835,8 @@ void multi_pxo_ban_process(bool api_access)
 			url_string += "?tag=" + Multi_fs_tracker_game_tag;
 		}
 
-		// local file
-		cf_create_default_path_string(local_file, CF_TYPE_MULTI_CACHE, PXO_BANNERS_CONFIG_FILE);
-
 		// try creating the file get object
-		Multi_pxo_ban_get = new InetGetFile(url_string.c_str(), local_file.c_str(), CF_TYPE_MULTI_CACHE);
+		Multi_pxo_ban_get = new InetGetFile(url_string.c_str(), PXO_BANNERS_CONFIG_FILE, CF_TYPE_MULTI_CACHE);
 
 		// bad
 		if (Multi_pxo_ban_get == NULL) {
@@ -4891,11 +4887,8 @@ void multi_pxo_ban_process(bool api_access)
 			break;
 		}
 
-		// otherwise try and download it				
-		cf_create_default_path_string(local_file, CF_TYPE_MULTI_CACHE, Multi_pxo_banner.ban_file.c_str());
-
 		// try creating the file get object
-		Multi_pxo_ban_get = new InetGetFile(Multi_pxo_banner.ban_file_url.c_str(), local_file.c_str(), CF_TYPE_MULTI_CACHE);
+		Multi_pxo_ban_get = new InetGetFile(Multi_pxo_banner.ban_file_url.c_str(), Multi_pxo_banner.ban_file.c_str(), CF_TYPE_MULTI_CACHE);
 
 		// bad
 		if (Multi_pxo_ban_get == NULL) {

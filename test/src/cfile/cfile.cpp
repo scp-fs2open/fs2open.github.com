@@ -1,14 +1,22 @@
 
 #include <cfile/cfile.h>
 #include <cfile/cfilesystem.h>
+#include <cfile/mod_bootstrap.h>
 #include <cmdline/cmdline.h>
 #include <globalincs/systemvars.h>
 #include <graphics/font.h>
+#include <hud/hudconfig.h>
 #include <gtest/gtest.h>
+#include <libs/jansson.h>
 #include <localization/localize.h>
+#include <mod_table/mod_table.h>
 #include <osapi/dialogs.h>
 #include <sound/audiostr.h>
 #include <utils/finally.h>
+
+#include <SDL3/SDL_timer.h>
+#include <filesystem>
+#include <fstream>
 
 #include "util/FSTestFixture.h"
 
@@ -47,6 +55,154 @@ TEST_F(CFileInitTest, right_data_case) {
 	ASSERT_FALSE(cfile_init(cfile_dir.c_str()));
 
 	ASSERT_TRUE(cf_exists("ships.tbl", CF_TYPE_TABLES));
+}
+
+TEST_F(CFileInitTest, bootstrap_preserves_root_order_and_marks_the_primary_by_id)
+{
+	namespace fs = std::filesystem;
+	const auto base = (fs::path(TEST_DATA_PATH) / "cfile").lexically_normal();
+	const auto first = base / "right_data_case";
+	const auto scratch = fs::temp_directory_path() / ("fso-bootstrap-" + std::to_string(SDL_GetTicksNS()));
+	const auto primary = scratch / "wrong_data_case";
+	const auto asset_table = primary / "Data" / "tables" / "ships.tbl";
+	const auto manifest = scratch / "bootstrap with spaces.json";
+	const auto original_directory = fs::current_path();
+	const auto original_portable = Cmdline_portable_mode;
+	const auto original_title = Mod_title;
+	ASSERT_TRUE(fs::create_directory(scratch));
+	auto cleanup = util::finally([&] {
+		Mod_title = original_title;
+		Cmdline_portable_mode = original_portable;
+		mod_bootstrap_init(nullptr);
+		std::error_code error;
+		fs::current_path(original_directory, error);
+		fs::remove_all(scratch, error);
+	});
+	fs::create_directories(asset_table.parent_path());
+	ASSERT_TRUE(fs::copy_file(base / "wrong_data_case" / "Data" / "tables" / "ships.tbl", asset_table));
+
+	Mod_title.clear();
+	EXPECT_EQ("cfile", get_primary_mod_id());
+	EXPECT_EQ("cfile::gauge", create_custom_gauge_id("gauge"));
+
+	const std::unique_ptr<json_t> json(json_pack("{s:i,s:s,s:s,s:[{s:s,s:{s:s,s:s}},{s:s,s:{s:s,s:s,s:s,s:s}},{s:s},{s:s,s:{s:s}}]}",
+		"version", 1, "mod_id", "test-mod", "workfolder", base.u8string().c_str(), "roots",
+		"path", first.u8string().c_str(), "metadata", "id", "dependency", "type", "dlc",
+		"path", primary.u8string().c_str(), "metadata", "id", "test-mod", "type", "tc", "version", "2.1.0", "title", "Test Mod",
+		"path", "list_files_in_vps_and_dirs",
+		"path", "override_default_file", "metadata", "id", "test-mod"));
+	ASSERT_NE(nullptr, json);
+	auto roots = json_object_get(json.get(), "roots");
+	ASSERT_EQ(0, json_object_set_new(json_array_get(roots, 0), "user_path", json_string("dependency-1.0")));
+	ASSERT_EQ(0, json_object_set_new(json_array_get(roots, 1), "user_path", json_string("test-mod-2.1.0/core")));
+	ASSERT_TRUE(std::ofstream(manifest, std::ios::binary) << json_dump_string(json.get(), 0));
+	ASSERT_NO_THROW(mod_bootstrap_init(manifest.u8string().c_str(), base.parent_path().string().c_str()));
+	ASSERT_NE(nullptr, mod_bootstrap_get());
+	EXPECT_EQ("test-mod", get_primary_mod_id());
+	EXPECT_EQ("test-mod::gauge", create_custom_gauge_id("gauge"));
+	Mod_title = "Display Title";
+	EXPECT_EQ("Display_Title::gauge", create_custom_gauge_id("gauge"));
+	const auto& bootstrap = *mod_bootstrap_get();
+	EXPECT_EQ(1, bootstrap.version);
+	EXPECT_EQ(base, fs::path(bootstrap.workfolder));
+	ASSERT_EQ(4U, bootstrap.roots.size());
+	EXPECT_FALSE(bootstrap.roots[0].primary);
+	EXPECT_TRUE(bootstrap.roots[1].primary);
+	EXPECT_FALSE(bootstrap.roots[2].primary);
+	EXPECT_TRUE(bootstrap.roots[3].primary);
+	ASSERT_TRUE(bootstrap.roots[0].metadata);
+	EXPECT_EQ("dlc", bootstrap.roots[0].metadata->type.value_or(""));
+	EXPECT_FALSE(bootstrap.roots[0].metadata->version);
+	EXPECT_FALSE(bootstrap.roots[0].metadata->title);
+	ASSERT_TRUE(bootstrap.roots[1].metadata);
+	EXPECT_EQ("test-mod", bootstrap.roots[1].metadata->id.value_or(""));
+	EXPECT_EQ("tc", bootstrap.roots[1].metadata->type.value_or(""));
+	EXPECT_EQ("2.1.0", bootstrap.roots[1].metadata->version.value_or(""));
+	EXPECT_EQ("Test Mod", bootstrap.roots[1].metadata->title.value_or(""));
+	EXPECT_FALSE(bootstrap.roots[2].metadata);
+	EXPECT_TRUE(mod_bootstrap_contains_path((first / "data" / "tables" / "ships.tbl").string()));
+	EXPECT_FALSE(mod_bootstrap_contains_path((base / "data" / "missions" / "mission.fs2").string()));
+	EXPECT_FALSE(mod_bootstrap_contains_path((base.parent_path() / "cfile-other" / "mission.fs2").string()));
+
+	ASSERT_EQ(0, json_object_del(json.get(), "workfolder"));
+	ASSERT_TRUE(std::ofstream(manifest, std::ios::binary) << json_dump_string(json.get(), 0));
+	ASSERT_NO_THROW(mod_bootstrap_init(manifest.u8string().c_str(), base.string().c_str()));
+	ASSERT_NE(nullptr, mod_bootstrap_get());
+	EXPECT_EQ(base, fs::path(mod_bootstrap_get()->workfolder));
+
+	Cmdline_portable_mode = true;
+	fs::current_path(scratch);
+	const auto user_root = scratch / "data" / "bootstrap-user";
+	const auto primary_tables = user_root / "test-mod-2.1.0" / "core" / "data" / "tables";
+	const auto dependency_tables = user_root / "dependency-1.0" / "data" / "tables";
+	fs::create_directories(primary_tables);
+	fs::create_directories(dependency_tables);
+	ASSERT_TRUE(std::ofstream(primary_tables / "profile.tbl") << "primary");
+	ASSERT_TRUE(std::ofstream(dependency_tables / "profile.tbl") << "dependency");
+	ASSERT_FALSE(cfile_init(""));
+
+	const auto winning_table = cf_find_file_location("ships.tbl", CF_TYPE_TABLES);
+	ASSERT_TRUE(winning_table.found);
+	EXPECT_EQ(first / "data" / "tables" / "ships.tbl", fs::path(winning_table.full_name));
+	const auto primary_table = cf_find_file_location("ships.tbl", CF_TYPE_TABLES, CF_LOCATION_TYPE_PRIMARY_MOD);
+	ASSERT_TRUE(primary_table.found);
+	EXPECT_TRUE(fs::equivalent(asset_table, fs::path(primary_table.full_name)));
+	const auto secondary_table = cf_find_file_location("ships.tbl", CF_TYPE_TABLES, CF_LOCATION_TYPE_SECONDARY_MODS);
+	EXPECT_EQ(winning_table.full_name, secondary_table.full_name);
+	EXPECT_TRUE(cf_find_file_location("controlconfigdefaults.tbl", CF_TYPE_TABLES, CF_LOCATION_TYPE_PRIMARY_MOD).found);
+	EXPECT_TRUE(cf_find_file_location("test.tbl", CF_TYPE_TABLES, CF_LOCATION_TYPE_SECONDARY_MODS).offset);
+	EXPECT_FALSE(cf_find_file_location("test.tbl", CF_TYPE_TABLES, CF_LOCATION_TYPE_PRIMARY_MOD).found);
+	const auto primary_profile = cf_find_file_location("profile.tbl", CF_TYPE_TABLES);
+	ASSERT_TRUE(primary_profile.found);
+	EXPECT_TRUE(fs::equivalent(primary_tables / "profile.tbl", fs::path(primary_profile.full_name)));
+	const auto dependency_profile = cf_find_file_location("profile.tbl", CF_TYPE_TABLES,
+		CF_LOCATION_ROOT_USER | CF_LOCATION_TYPE_SECONDARY_MODS);
+	ASSERT_TRUE(dependency_profile.found);
+	EXPECT_TRUE(fs::equivalent(dependency_tables / "profile.tbl", fs::path(dependency_profile.full_name)));
+
+	const auto output_name = "bootstrap-output-" + std::to_string(SDL_GetTicksNS()) + ".tbl";
+	SCP_string output;
+	ASSERT_TRUE(cf_create_default_path_string(output, CF_TYPE_TABLES, output_name.c_str(), static_cast<uint32_t>(CF_LOCATION_ALL), true));
+	EXPECT_EQ(fs::weakly_canonical(primary_tables / output_name), fs::weakly_canonical(fs::path(output)));
+	auto file = cfopen(output_name.c_str(), "wb", CF_TYPE_TABLES);
+	ASSERT_NE(nullptr, file);
+	cfclose(file);
+	EXPECT_TRUE(fs::exists(primary_tables / output_name));
+	EXPECT_EQ(1, cf_delete(output_name.c_str(), CF_TYPE_TABLES));
+	EXPECT_FALSE(fs::exists(primary_tables / output_name));
+
+	constexpr auto primary_assets = CF_LOCATION_ROOT_GAME | CF_LOCATION_TYPE_PRIMARY_MOD;
+	EXPECT_FALSE(cf_create_default_path_string(output, CF_TYPE_TABLES, output_name.c_str(), primary_assets, true));
+	file = cfopen("ships.tbl", "ab", CF_TYPE_TABLES, false, primary_assets);
+	EXPECT_EQ(nullptr, file);
+	if (file) {
+		cfclose(file);
+	}
+	EXPECT_EQ(0, cf_delete("ships.tbl", CF_TYPE_TABLES, primary_assets));
+	EXPECT_TRUE(fs::exists(asset_table));
+}
+
+TEST_F(CFileInitTest, bootstrap_falls_back_to_the_first_root_without_a_matching_id)
+{
+	namespace fs = std::filesystem;
+	const auto base = fs::path(TEST_DATA_PATH) / "cfile";
+	const auto manifest = fs::temp_directory_path() / ("fso-bootstrap-" + std::to_string(SDL_GetTicksNS()) + ".json");
+	auto cleanup = util::finally([&] {
+		mod_bootstrap_init(nullptr);
+		std::error_code error;
+		fs::remove(manifest, error);
+	});
+	const std::unique_ptr<json_t> json(json_pack("{s:i,s:s,s:[{s:s},{s:s,s:{s:s}}]}",
+		"version", 1, "mod_id", "mod", "roots", "path", "right_data_case", "path", "wrong_data_case",
+		"metadata", "id", "dependency"));
+	ASSERT_NE(nullptr, json);
+	ASSERT_TRUE(std::ofstream(manifest, std::ios::binary) << json_dump_string(json.get(), 0));
+	ASSERT_NO_THROW(mod_bootstrap_init(manifest.u8string().c_str(), base.string().c_str()));
+	ASSERT_NE(nullptr, mod_bootstrap_get());
+	const auto& roots = mod_bootstrap_get()->roots;
+	ASSERT_EQ(2U, roots.size());
+	EXPECT_TRUE(roots[0].primary);
+	EXPECT_FALSE(roots[1].primary);
 }
 
 class CFileTest : public test::FSTestFixture {
