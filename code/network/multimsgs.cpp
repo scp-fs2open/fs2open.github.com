@@ -526,7 +526,7 @@ void multi_io_send_to_all_reliable(const ubyte* data, int length, const net_play
 		}
 
 		// the ship list is a snapshot; broadcasts from then on keep it current
-		bool joining = (Net_players[i].flags & NETINFO_FLAG_INGAME_JOIN) != 0;
+		const bool joining = (Net_players[i].flags & NETINFO_FLAG_INGAME_JOIN) != 0;
 		if (joining && !(Net_players[i].s_info.ingame_join_flags & INGAME_JOIN_FLAG_SENDING_SHIPS)) {
 			continue;
 		}
@@ -2771,8 +2771,9 @@ void send_ship_create_packet( object *objp, bool is_support )
 		ship* shipp = &Ships[objp->instance];
 		ADD_STRING( shipp->ship_name );
 		ADD_SHORT( static_cast<short>(shipp->ship_info_index) );
-		ADD_INT( shipp->team );
-		ubyte no_shields = objp->flags[Object::Object_Flags::No_shields] ? 1 : 0;
+		const ubyte team = static_cast<ubyte>(shipp->team);
+		ADD_DATA( team );
+		const ubyte no_shields = objp->flags[Object::Object_Flags::No_shields] ? 1 : 0;
 		ADD_DATA( no_shields );
 	}
 
@@ -2790,7 +2791,7 @@ void process_ship_create_packet( ubyte *data, header *hinfo )
 	ubyte is_support;
 	char support_name[NAME_LENGTH] = "";
 	short support_class = -1;
-	int support_team = 0;
+	ubyte support_team = 0;
 	ubyte support_no_shields = 0;
 
 	offset = HEADER_LENGTH;
@@ -2800,7 +2801,7 @@ void process_ship_create_packet( ubyte *data, header *hinfo )
 		GET_VECTOR( pos );
 		GET_STRING( support_name );
 		GET_SHORT( support_class );
-		GET_INT( support_team );
+		GET_DATA( support_team );
 		GET_DATA( support_no_shields );
 	}
 
@@ -2892,14 +2893,19 @@ bool get_wing_membership(ubyte* data, int& offset, int bytes_available, wing_mem
 
 	GET_DATA(count);
 
-	if (count > MAX_SHIPS_PER_WING || offset + (count + 1) * static_cast<int>(sizeof(ushort)) > bytes_available) {
+	if (offset + (count + 1) * static_cast<int>(sizeof(ushort)) > bytes_available) {
 		return false;
 	}
 
-	members.count = count;
+	// read every entry so the rest of the packet stays in step; a server never sends more than a wing holds
+	members.count = std::min(static_cast<int>(count), MAX_SHIPS_PER_WING);
 
 	for (int i = 0; i < count; i++) {
-		GET_USHORT(members.sigs[i]);
+		ushort sig;
+		GET_USHORT(sig);
+		if (i < members.count) {
+			members.sigs[i] = sig;
+		}
 	}
 
 	GET_USHORT(members.leader);
@@ -2910,7 +2916,7 @@ void set_wing_membership(wing* wingp, const wing_membership& members)
 {
 	Assertion(wingp != nullptr, "a wing's members can't be set without the wing");
 
-	int wingnum = WING_INDEX(wingp);
+	const int wingnum = WING_INDEX(wingp);
 	int count = 0;
 	int leader = 0;
 	int old_ships[MAX_SHIPS_PER_WING];
@@ -2942,7 +2948,7 @@ void set_wing_membership(wing* wingp, const wing_membership& members)
 	}
 
 	for (int shipnum : old_ships) {
-		bool kept = std::find(wingp->ship_index, wingp->ship_index + count, shipnum) != wingp->ship_index + count;
+		const bool kept = std::find(wingp->ship_index, wingp->ship_index + count, shipnum) != wingp->ship_index + count;
 		if (shipnum >= 0 && !kept) {
 			nprintf(("Network", "Dropping %s from wing %s\n", Ships[shipnum].ship_name, wingp->name));
 		}
@@ -3005,7 +3011,7 @@ void process_wing_create_packet( ubyte *data, header *hinfo )
 	GET_INT(red_alert_skipped_ships);
 	GET_INT(skipped_positions);
 	wing_membership members;
-	bool members_ok = get_wing_membership(data, offset, hinfo->bytes_available, members);
+	const bool members_ok = get_wing_membership(data, offset, hinfo->bytes_available, members);
 
 	PACKET_SET_SIZE();
 
@@ -3118,14 +3124,15 @@ void process_ship_depart_packet( ubyte *data, header *hinfo )
 			break;
 
 		// assume standard warp out
-		default: 
-		// an in-game joiner without a ship has no running clock or ship positions for the effect
-		if (Net_player->flags & NETINFO_FLAG_INGAME_JOIN) {
-			break;
-		}
+		default:
+			// an in-game joiner without a ship has no running clock or ship positions for the effect
+			if (Net_player->flags & NETINFO_FLAG_INGAME_JOIN) {
+				break;
+			}
 
-		// start warping him out
-		shipfx_warpout_start( objp );
+			// start warping him out
+			shipfx_warpout_start( objp );
+			break;
 	}
 }
 
@@ -4900,7 +4907,7 @@ void process_subsystem_destroyed_packet( ubyte *data, header *hinfo )
 		vm_vec_add2( &world_hit_pos, &objp->pos );
 
 		// an in-game joiner runs no simulation until it has a ship, so the explosion would sit frozen until then
-		bool joining = (Net_player->flags & NETINFO_FLAG_INGAME_JOIN) != 0;
+		const bool joining = (Net_player->flags & NETINFO_FLAG_INGAME_JOIN) != 0;
 		do_subobj_destroyed_stuff(shipp, subsysp, &world_hit_pos, joining);
 		if ( objp == Player_obj ) {
 			hud_gauge_popup_start(HUD_DAMAGE_GAUGE, 5000);
@@ -6378,8 +6385,8 @@ void send_post_sync_data_packet(net_player *p, int std_request)
 // machine (a client at mission start, or the standalone reading the host's data) with the mission load error
 static void post_sync_data_abort(header* hinfo)
 {
-	bool joining = (Net_player->flags & NETINFO_FLAG_INGAME_JOIN) != 0;
-	int err_code = joining ? MULTI_END_ERROR_INGAME_BOGUS : MULTI_END_ERROR_LOAD_FAIL;
+	const bool joining = (Net_player->flags & NETINFO_FLAG_INGAME_JOIN) != 0;
+	const int err_code = joining ? MULTI_END_ERROR_INGAME_BOGUS : MULTI_END_ERROR_LOAD_FAIL;
 	multi_quit_game(PROMPT_NONE, MULTI_END_NOTIFY_NONE, err_code);
 
 	// stops multi_process_bigdata from reading the rest of the buffer as more packets
@@ -6399,7 +6406,7 @@ void process_post_sync_data_packet(ubyte *data, header *hinfo)
 
 	// on the master, only the game host sends post-sync data (a standalone routes it on to everyone)
 	if (MULTIPLAYER_MASTER) {
-		int sender = find_player_index(hinfo->id);
+		const int sender = find_player_index(hinfo->id);
 
 		// compare the pointer: the host flag can be set by an unchecked host-transfer packet
 		if (sender < 0 || &Net_players[sender] != Netgame.host) {
@@ -6428,7 +6435,7 @@ void process_post_sync_data_packet(ubyte *data, header *hinfo)
 
 	// add all deleted ships
 	GET_DATA(val);
-	int num_listed = (int)val;
+	const int num_listed = (int)val;
 	if (num_listed > MULTI_TS_MAX_TVT_TEAMS * MULTI_TS_NUM_SHIP_SLOTS) {
 		mprintf(("Post sync data lists %d deleted ships, more than there are slots\n", num_listed));
 		post_sync_data_abort(hinfo);
@@ -6437,7 +6444,7 @@ void process_post_sync_data_packet(ubyte *data, header *hinfo)
 
 	// every signature is read; an in-game joiner deletes nothing, because its join list already decided which ships
 	// exist and a reused object slot can carry a live ship's signature
-	bool joining = (Net_player->flags & NETINFO_FLAG_INGAME_JOIN) != 0;
+	const bool joining = (Net_player->flags & NETINFO_FLAG_INGAME_JOIN) != 0;
 	Multi_ts_num_deleted = 0;
 
 	for(idx=0;idx<num_listed;idx++){

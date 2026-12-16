@@ -1315,7 +1315,7 @@ static p_object* ingame_later_wave_object(const char* ship_name, short pobj_inde
 {
 	p_object* p_objp = Parse_objects.in_bounds(pobj_index) ? &Parse_objects[pobj_index] : nullptr;
 	const char* number = strrchr(ship_name, ' ');
-	int ordinal = (number != nullptr) ? atoi(number + 1) : 0;
+	const int ordinal = (number != nullptr) ? atoi(number + 1) : 0;
 	if (p_objp == nullptr || wingnum < 0 || p_objp->wingnum != wingnum || ordinal <= 0 || object_is_docked(p_objp)) {
 		return nullptr;
 	}
@@ -1336,7 +1336,7 @@ static p_object* ingame_support_ship_object(const char* ship_name, ushort net_si
 {
 	flagset<Object::Object_Flags> listed_object_flags;
 	listed_object_flags.set_from_vector(object_flags);
-	bool no_shields = listed_object_flags[Object::Object_Flags::No_shields];
+	const bool no_shields = listed_object_flags[Object::Object_Flags::No_shields];
 	if (Arriving_support_ship != nullptr || !mission_set_up_server_support_ship(ship_name, ship_class, team, no_shields)) {
 		return nullptr;
 	}
@@ -1435,8 +1435,8 @@ static bool process_ingame_ship(ubyte* data, int& offset)
 
 	// docked group members hold provisional signatures, so only an already-listed ship counts as a repeat
 	object* existing = multi_get_network_object(net_signature);
-	bool sig_listed = existing != nullptr && existing->type == OBJ_SHIP && Ingame_ship_listed[existing->instance];
-	bool name_listed =
+	const bool sig_listed = existing != nullptr && existing->type == OBJ_SHIP && Ingame_ship_listed[existing->instance];
+	const bool name_listed =
 		entry->status == ShipStatus::PRESENT && entry->shipnum >= 0 && Ingame_ship_listed[entry->shipnum];
 
 	if (sig_listed || name_listed) {
@@ -1514,7 +1514,7 @@ static bool process_ingame_wing(ubyte* data, int& offset, int bytes_available)
 	ubyte gone;
 
 	GET_SHORT(wingnum);
-	bool members_ok = wingnum >= 0 && wingnum < Num_wings &&
+	const bool members_ok = wingnum >= 0 && wingnum < Num_wings &&
 		get_wing_membership(data, offset, bytes_available, members);
 
 	if (!members_ok) {

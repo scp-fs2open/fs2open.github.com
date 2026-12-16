@@ -9434,7 +9434,7 @@ void mission_bring_in_support_ship( object *requester_objp )
 
 bool mission_set_up_server_support_ship(const char* name, int ship_class, int team, bool no_shields)
 {
-	bool name_ok = name != nullptr && *name != '\0' && strlen(name) < NAME_LENGTH;
+	const bool name_ok = name != nullptr && *name != '\0' && strlen(name) < NAME_LENGTH;
 	if (!name_ok || ship_class < 0 || ship_class >= ship_info_size() || team < 0 ||
 		team >= static_cast<int>(Iff_info.size())) {
 		return false;
@@ -9458,7 +9458,7 @@ bool mission_set_up_server_support_ship(const char* name, int ship_class, int te
 	p_object* pobj = Arriving_support_ship;
 
 	// a client that joined late counts support ships from 1 again, so its own name can differ from the server's
-	int local_entry = (*local_name != '\0') ? ship_registry_get_index(local_name) : -1;
+	const int local_entry = (*local_name != '\0') ? ship_registry_get_index(local_name) : -1;
 	if (local_entry >= 0 && stricmp(local_name, name) != 0 && !ship_registry_exists(name)) {
 		ship_registry_rename(local_entry, name, true);
 	} else if (!ship_registry_exists(name)) {
