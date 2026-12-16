@@ -1222,7 +1222,8 @@ void cam_reset_camera()
 {
 	Viewer_mode &= ~VM_FREECAMERA;
 
-	if (!Cutscene_camera_displays_hud) 
+	// Without a saved value there is nothing to restore; the HUD keeps its current state.
+	if (!Cutscene_camera_displays_hud && Camera_hud_draw_saved)
 	{
 		hud_set_draw(Camera_hud_draw_value);
 		Camera_hud_draw_saved = false;
