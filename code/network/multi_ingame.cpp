@@ -157,16 +157,16 @@ static ParsedDock ingame_parsed_dock(object* first, p_object* first_parsed, obje
 		return ParsedDock::NONE;
 	}
 
-	int first_dockpoint =
+	const int first_dockpoint =
 		model_find_dock_name_index(Ship_info[Ships[first->instance].ship_info_index].model_num, first_name);
-	int second_dockpoint =
+	const int second_dockpoint =
 		model_find_dock_name_index(Ship_info[Ships[second->instance].ship_info_index].model_num, second_name);
 
 	if (first_dockpoint < 0 || second_dockpoint < 0) {
 		return ParsedDock::NONE;
 	}
 
-	bool same = dock_find_dockpoint_used_by_object(first, second) == first_dockpoint &&
+	const bool same = dock_find_dockpoint_used_by_object(first, second) == first_dockpoint &&
 				dock_find_dockpoint_used_by_object(second, first) == second_dockpoint;
 	return same ? ParsedDock::SAME : ParsedDock::DIFFERENT;
 }
@@ -197,14 +197,14 @@ static void ingame_send_dock_changes(net_player* player)
 				continue;
 			}
 
-			ParsedDock parsed = ingame_parsed_dock(objp, p_objp, other_objp, ptr->docked_objp);
+			const ParsedDock parsed = ingame_parsed_dock(objp, p_objp, other_objp, ptr->docked_objp);
 
 			// a mission-file dock at a dockpoint the model lacks doesn't exist on the server or the joiner
 			if (parsed == ParsedDock::NONE) {
 				continue;
 			}
 
-			bool moved = parsed == ParsedDock::DIFFERENT;
+			const bool moved = parsed == ParsedDock::DIFFERENT;
 			if (!dock_check_find_direct_docked_object(objp, other_objp) || moved) {
 				ingame_send_dock_update(player, objp, other_objp, AI_UPDATE_UNDOCK);
 			}
@@ -1176,7 +1176,7 @@ static void ingame_ships_packet_abort(header* hinfo)
 static void ingame_forget_ship(ship* shipp)
 {
 	// ship_create marks the entry present again if the list recreates this ship
-	int entry_index = ship_registry_get_index(shipp->ship_name);
+	const int entry_index = ship_registry_get_index(shipp->ship_name);
 	if (entry_index >= 0) {
 		Ship_registry[entry_index].status = ShipStatus::EXITED;
 		Ship_registry[entry_index].objnum = -1;
@@ -1204,7 +1204,7 @@ static void ingame_delete_unlisted_ships()
 		}
 
 		nprintf(("Network", "Deleting %s, which the server did not list\n", Ships[idx].ship_name));
-		int entry_index = ship_registry_get_index(Ships[idx].ship_name);
+		const int entry_index = ship_registry_get_index(Ships[idx].ship_name);
 		p_object* p_objp = entry_index >= 0 ? Ship_registry[entry_index].p_objp_or_null() : nullptr;
 		if (p_objp != nullptr && p_objp->created_object == &Objects[Ships[idx].objnum]) {
 			p_objp->created_object = nullptr;
@@ -1256,7 +1256,7 @@ static bool process_ingame_weapon_banks(ubyte* data, int& offset, short* banks, 
 		if (i < max_banks) {
 			banks[i] = bank;
 			// a mission that keeps the class's weapons leaves this marker in each set's first bank
-			bool keep_class_weapons = i == 0 && bank == SUBSYS_STATUS_NO_CHANGE;
+			const bool keep_class_weapons = i == 0 && bank == SUBSYS_STATUS_NO_CHANGE;
 			ok = ok && ((bank >= -1 && bank < weapon_info_size()) || keep_class_weapons);
 		} else if (bank >= 0) {
 			ok = false;		// a weapon in a bank this build doesn't have
@@ -1709,14 +1709,14 @@ static void send_ingame_parse_object(ubyte* data, int& packet_size, const p_obje
 	ADD_SHORT(static_cast<short>(p_obj.ship_class));
 	ADD_FLOAT(p_obj.ship_max_hull_strength);
 	ADD_FLOAT(p_obj.ship_max_shield_strength);
-	ubyte num_primary_banks = MAX_SHIP_PRIMARY_BANKS;
+	const ubyte num_primary_banks = MAX_SHIP_PRIMARY_BANKS;
 	ADD_DATA(num_primary_banks);
 
 	for (int bank : sssp->primary_banks) {
 		ADD_SHORT(static_cast<short>(bank));
 	}
 
-	ubyte num_secondary_banks = MAX_SHIP_SECONDARY_BANKS;
+	const ubyte num_secondary_banks = MAX_SHIP_SECONDARY_BANKS;
 	ADD_DATA(num_secondary_banks);
 
 	for (int bank : sssp->secondary_banks) {
@@ -1784,7 +1784,7 @@ static void send_ingame_ship(ubyte* data, int& packet_size, object* objp)
 
 static void send_ingame_wing(ubyte* data, int& packet_size, wing* wingp)
 {
-	auto wingnum = static_cast<short>(WING_INDEX(wingp));
+	const auto wingnum = static_cast<short>(WING_INDEX(wingp));
 	ADD_SHORT(wingnum);
 	add_wing_membership(data, packet_size, wingp);
 
@@ -1816,14 +1816,14 @@ static void send_ingame_wing(ubyte* data, int& packet_size, wing* wingp)
 	ADD_INT(wingp->total_departed);
 	ADD_INT(wingp->total_vanished);
 	ADD_INT(wave);
-	ubyte gone = is_gone ? 1 : 0;
+	const ubyte gone = is_gone ? 1 : 0;
 	ADD_DATA(gone);
 }
 
 static void send_ingame_support_tally(ubyte* data, int& packet_size)
 {
 	// a support ship still on its way is counted by the joiner itself, when the call is resent or the ship arrives
-	int tally = The_mission.support_ships.tally - ((Arriving_support_ship != nullptr) ? 1 : 0);
+	const int tally = The_mission.support_ships.tally - ((Arriving_support_ship != nullptr) ? 1 : 0);
 	ADD_INT(tally);
 }
 

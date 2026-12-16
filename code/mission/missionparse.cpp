@@ -4501,7 +4501,7 @@ int parse_wing_create_ships( wing *wingp, int num_to_create, bool force_create, 
 
 	// we need to send this in multiplayer
 	pre_create_count = wingp->total_arrived_count;
-	int pre_create_skipped = wingp->red_alert_skipped_ships;
+	const int pre_create_skipped = wingp->red_alert_skipped_ships;
 
 	// force_create is used to force creation of the wing -- used for multiplayer
 	if ( !force_create ) {
@@ -4610,7 +4610,7 @@ int parse_wing_create_ships( wing *wingp, int num_to_create, bool force_create, 
 	// finally we can create the wing.
 
 	num_create_save = num_to_create;
-	int num_requested = num_to_create;
+	const int num_requested = num_to_create;
 	int skipped_positions = 0;
 
 	wingnum = WING_INDEX(wingp);					// get the wing number
