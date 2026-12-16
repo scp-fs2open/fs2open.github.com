@@ -753,6 +753,16 @@ struct collision_thread_data {
 };
 
 std::unique_ptr<collision_thread_data[]> collision_thread_data_buffer;
+
+// Hits are applied only after the workers finish: applying one moves ships and changes their
+// velocity, which the workers read while checking other pairs. Pairs the workers cannot check
+// wait here too, since their check applies the hit as well.
+struct deferred_collision {
+	obj_pair pair;
+	int (*check_collision)(obj_pair* pair);
+};
+static SCP_vector<deferred_collision> Deferred_collisions;
+static SCP_vector<collision_thread_data::collision_queue_result> Threaded_results;
 std::atomic_bool collision_processing_done = false;
 
 void spin_up_mp_collision() {
@@ -806,17 +816,7 @@ void post_process_threaded_collisions() {
 					thread.queue_results.swap(thread.queue_send);
 				}
 				for (auto& collision : *thread.queue_send) {
-					uint key = (OBJ_INDEX(collision.objs.a) << collision_cache_bitshift) + OBJ_INDEX(collision.objs.b);
-					collider_pair *collision_info = &Collision_cached_pairs[key];
-
-					if (collision.collision_data.has_value())
-						collision.process_collision(&collision.objs, collision.collision_data);
-
-					if (collision.never_recheck) {
-						collision_info->next_check_time = -1;
-					} else {
-						collision_info->next_check_time = collision.objs.next_check_time;
-					}
+					Threaded_results.push_back(std::move(collision));
 				}
 				processed += thread.queue_send->size();
 				thread.queue_send->clear();
@@ -830,6 +830,34 @@ void post_process_threaded_collisions() {
 	}
 
 	spin_down_mp_collision();
+
+	// main-thread pairs first, as when they ran during the sweep
+	for (auto& deferred : Deferred_collisions) {
+		uint key = (OBJ_INDEX(deferred.pair.a) << collision_cache_bitshift) + OBJ_INDEX(deferred.pair.b);
+		collider_pair *collision_info = &Collision_cached_pairs[key];
+
+		if (deferred.check_collision(&deferred.pair)) {
+			collision_info->next_check_time = -1;
+		} else {
+			collision_info->next_check_time = deferred.pair.next_check_time;
+		}
+	}
+	Deferred_collisions.clear();
+
+	for (auto& collision : Threaded_results) {
+		uint key = (OBJ_INDEX(collision.objs.a) << collision_cache_bitshift) + OBJ_INDEX(collision.objs.b);
+		collider_pair *collision_info = &Collision_cached_pairs[key];
+
+		if (collision.collision_data.has_value())
+			collision.process_collision(&collision.objs, collision.collision_data);
+
+		if (collision.never_recheck) {
+			collision_info->next_check_time = -1;
+		} else {
+			collision_info->next_check_time = collision.objs.next_check_time;
+		}
+	}
+	Threaded_results.clear();
 }
 
 void obj_collide_pair(object *A, object *B)
@@ -1131,6 +1159,9 @@ void obj_collide_pair(object *A, object *B)
 
 	if (threading::is_threading() && support_mp) {
 		queue_mp_collision(ctype, new_pair);
+	}
+	else if (threading::is_threading()) {
+		Deferred_collisions.push_back({new_pair, check_collision});
 	}
 	else {
 		if (check_collision(&new_pair)) {
