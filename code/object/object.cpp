@@ -900,6 +900,31 @@ void obj_move_one_docked_object(object *objp, object *parent_objp)
 	call_doa(objp, parent_objp);
 }
 
+// A remote player's client fires its own plain dumbfire secondaries and sends the server a
+// LINEAR_WEAPON_FIRED packet for each (process_non_homing_fired_packet), so the server fires those
+// from the packet alone. Firing them from the control flags as well gave an occasional extra
+// missile. Homing, swarm and corkscrew secondaries still come from the control flags, because the
+// client sends no packet for them.
+static bool server_fires_secondary_from_packet(const object* objp, const ship_weapon* swp)
+{
+	if (!MULTIPLAYER_MASTER || objp == Player_obj) {
+		return false;
+	}
+
+	const int bank = swp->current_secondary_bank;
+	if (bank < 0 || bank >= swp->num_secondary_banks) {
+		return false;
+	}
+
+	const int weapon_idx = swp->secondary_bank_weapons[bank];
+	if (weapon_idx < 0 || weapon_idx >= weapon_info_size()) {
+		return false;
+	}
+
+	const auto& wip = Weapon_info[weapon_idx];
+	return !wip.is_homing() && !wip.wi_flags[Weapon::Info_Flags::Swarm] && !wip.wi_flags[Weapon::Info_Flags::Corkscrew];
+}
+
 /**
  * Deals with firing player things like lasers, missiles, etc.
  *
@@ -958,7 +983,10 @@ void obj_player_fire_stuff( object *objp, control_info ci )
 		// Cyborg17 - except clients now fire dumbfires for rollback on the server
 		|| !(Weapon_info[swp->secondary_bank_weapons[shipp->weapons.current_secondary_bank]].is_homing())) {
 		if (ci.fire_secondary_count) {
-   			if ( !ship_start_secondary_fire(objp) ) {
+			if (server_fires_secondary_from_packet(objp, swp)) {
+				// the press can still be a detonate request, which only the control flags carry
+				ship_fire_secondary(objp, /* allow_swarm */ 0, /* rollback_shot */ false, /* detonate_only */ true);
+			} else if (!ship_start_secondary_fire(objp)) {
 				ship_fire_secondary( objp );
 			}
 

@@ -13727,7 +13727,8 @@ bool ship_secondary_bank_can_dual_fire(const ship *shipp, int bank)
 //	code comes aruond and fires it.
 // allow_swarm -> default value is 0... since swarm missiles are fired over several frames,
 //                need to avoid firing when normally called
-int ship_fire_secondary( object *obj, int allow_swarm, bool rollback_shot )
+// detonate_only -> only detonate remote weapons already in flight; never fire a new one
+int ship_fire_secondary( object *obj, int allow_swarm, bool rollback_shot, bool detonate_only )
 {
 	int			n, weapon_idx, j, bank, bank_adjusted, num_fired;
 	ushort		starting_sig = 0;
@@ -13843,6 +13844,12 @@ int ship_fire_secondary( object *obj, int allow_swarm, bool rollback_shot )
 				swp->next_secondary_fire_stamp[bank] = timestamp(MAX((int) flFrametime*3000, 250));
 			}
 		}
+		return 0;
+	}
+
+	// detonate_only: the server fires a remote player's plain dumbfire from its fire packet, so a
+	// press read from the control flags may only detonate (see obj_player_fire_stuff)
+	if (detonate_only) {
 		return 0;
 	}
 

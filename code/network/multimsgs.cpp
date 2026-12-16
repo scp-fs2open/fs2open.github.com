@@ -7867,8 +7867,44 @@ void send_non_homing_fired_packet(ship* shipp, int banks_or_number_of_missiles_f
 		mprintf(("Unable to get accurate reference object for non-homing packet, because %s\n", (ref_objp == nullptr) ? "it was null." : "it was not a ship!"));
 		if (!secondary) {
 			send_NEW_primary_fired_packet(shipp, banks_or_number_of_missiles_fired);
+			return;
 		}
-		return;
+		// The server fires our dumbfire secondaries only from this packet (obj_player_fire_stuff), so
+		// send it without a reference ship; process_non_homing_fired_packet then fires the missile
+		// without rollback.
+		ref_objp = nullptr;
+	}
+
+	// We need the time elpased, so send the last frame we got from the server and how much time has happened since
+	// then.
+	int last_received_frame = multi_client_lookup_frame_idx();
+	auto time_elapsed =
+		static_cast<ushort>(Multi_Timing_Info.get_current_time() - multi_client_lookup_frame_timestamp());
+
+	ushort ref_sig = 0;
+	float distance = 0.0f;
+	vec3d ref_to_ship_vec = vmd_zero_vector;
+	angles adjustment_angles = vmd_zero_angles, player_ship_angles = vmd_zero_angles;
+
+	if (ref_objp != nullptr) {
+		ref_sig = ref_objp->net_signature;
+
+		// Save the transposed matrix so that we can optimize and use it twice.
+		matrix ref_ori;
+		vm_copy_transpose(&ref_ori, &ref_objp->orient);
+
+		vec3d temp;
+
+		// Find the vector between the two objects and normalize.
+		distance = vm_vec_normalized_dir(&temp, &objp->pos, &ref_objp->pos);
+
+		// unrotate via transposed matrix. This is an "unrotate", because the matrix has already been transposed.
+		// This finalized the relative position we will send to the server.
+		vm_vec_rotate(&ref_to_ship_vec, &temp, &ref_ori);
+
+		// Save on bandwidth by changing to angles.
+		vm_extract_angles_matrix_alternate(&adjustment_angles, &ref_ori);
+		vm_extract_angles_matrix_alternate(&player_ship_angles, &objp->orient);
 	}
 
 	BUILD_HEADER(LINEAR_WEAPON_FIRED);
@@ -7880,37 +7916,11 @@ void send_non_homing_fired_packet(ship* shipp, int banks_or_number_of_missiles_f
 	// Add the shooting object.
 	ADD_USHORT(objp->net_signature);
 	ADD_DATA(flags);
-	ADD_USHORT(ref_objp->net_signature);
-
-	// We need the time elpased, so send the last frame we got from the server and how much time has happened since then.
-	int last_received_frame = multi_client_lookup_frame_idx();
-	auto time_elapsed = static_cast<ushort>(Multi_Timing_Info.get_current_time() - multi_client_lookup_frame_timestamp());
-
+	ADD_USHORT(ref_sig);
 	ADD_INT(last_received_frame);
 	ADD_USHORT(time_elapsed);
-
-	// Save the transposed matrix so that we can optimize and use it twice.
-	matrix ref_ori;
-	vm_copy_transpose(&ref_ori, &ref_objp->orient);
-
-	vec3d ref_to_ship_vec, temp;
-
-	// Find the vector between the two objects and normalize.
-	float distance = vm_vec_normalized_dir(&temp, &objp->pos, &ref_objp->pos);
-
 	ADD_FLOAT(distance);
-
-	// unrotate via transposed matrix. This is an "unrotate", because the matrix has already been transposed.  
-	// This finalized the relative position we will send to the server. 
-	vm_vec_rotate(&ref_to_ship_vec, &temp, &ref_ori );
 	ADD_VECTOR(ref_to_ship_vec);
-
-	angles adjustment_angles, player_ship_angles;
-
-	// Save on bandwidth by changing to angles.
-	vm_extract_angles_matrix_alternate(&adjustment_angles, &ref_ori);
-	vm_extract_angles_matrix_alternate(&player_ship_angles, &objp->orient);
-	
 	ADD_FLOAT(adjustment_angles.b);
 	ADD_FLOAT(adjustment_angles.h);
 	ADD_FLOAT(adjustment_angles.p);
