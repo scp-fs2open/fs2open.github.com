@@ -549,7 +549,13 @@ void event_music_do_frame()
 		if (Event_Music_battle_started == 0) {
 			// some paths, such as respawning or re-enabling the music, clear the battle state
 			if (Event_music_battle_forced)
+			{
 				event_music_battle_start();
+
+				// event_music_battle_start doesn't set the flag if Battle 1 is already playing
+				if (Current_pattern == SONG_BTTL_1 && Patterns[SONG_BTTL_1].next_pattern != SONG_DEAD_1)
+					Event_Music_battle_started = 1;
+			}
 
 			if (Current_pattern == SONG_NRML_1 || Current_pattern == SONG_NRML_2 || Current_pattern == SONG_NRML_3 ) {
 				if (timestamp_elapsed(Check_for_battle_music)) {
@@ -1740,11 +1746,25 @@ void event_music_force_battle(bool force)
 			SNDPATTERN *pat = &Patterns[Current_pattern];
 			int queued = pat->next_pattern;
 
-			if (queued == SONG_NRML_1 || queued == SONG_NRML_2 || queued == SONG_NRML_3 || queued == SONG_VICT_2)
-			{
-				if (queued == SONG_VICT_2)
-					Victory2_music_played = false;
+			bool cancel = false;
 
+			if (queued == SONG_NRML_1 || queued == SONG_NRML_2 || queued == SONG_NRML_3)
+				cancel = true;
+			else if (queued == SONG_VICT_2)
+			{
+				Victory2_music_played = false;
+				cancel = true;
+			}
+			// goals were met with no hostiles present, so Victory 2 is chained after Victory 1
+			else if (queued == SONG_VICT_1 && Patterns[SONG_VICT_1].next_pattern == SONG_VICT_2)
+			{
+				Patterns[SONG_VICT_1].next_pattern = Patterns[SONG_VICT_1].default_next_pattern;
+				Victory2_music_played = false;
+				cancel = true;
+			}
+
+			if (cancel)
+			{
 				pat->next_pattern = pat->default_next_pattern;
 				pat->force_pattern = FALSE;
 				Event_Music_battle_started = 0;
@@ -1752,6 +1772,10 @@ void event_music_force_battle(bool force)
 		}
 
 		event_music_battle_start();
+
+		// event_music_battle_start doesn't set the flag if Battle 1 is already playing
+		if (Current_pattern == SONG_BTTL_1 && Patterns[SONG_BTTL_1].next_pattern != SONG_DEAD_1)
+			Event_Music_battle_started = 1;
 
 		// if the music hasn't started playing yet (e.g. at mission start), start it on Battle 1 instead of after a measure of normal music
 		if (Event_music_level_inited && !Event_music_begun && Event_Music_battle_started && Current_pattern >= 0 && Current_pattern != SONG_BTTL_1 && Patterns[SONG_BTTL_1].handle >= 0)
