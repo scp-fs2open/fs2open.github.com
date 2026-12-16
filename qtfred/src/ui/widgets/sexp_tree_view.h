@@ -361,6 +361,10 @@ class sexp_tree_view: public QTreeWidget, public ISexpTreeUI {
 	//! Filters the operator list widget as the user types, matching case-insensitively.
 	void filterOperatorPopup(const QString& text);
 
+	//! Appends operators found via SexpHelpIndex (name/description full-text + typo-tolerant
+	//! search) to _opList, skipping names already in 'found_list' or not valid at this node.
+	void addDescriptionMatchesToOperatorPopup(const QString& text, SCP_set<QString>& found_list);
+
 	//! Computes the list of valid operator names for a given node position. Queries
 	//! _model.find_argument_number(), _model.query_node_argument_type(), _model._opf.get_listing_opf(),
 	//! and _model._opf.query_default_argument_available().
