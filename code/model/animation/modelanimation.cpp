@@ -958,6 +958,46 @@ namespace animation {
 		return (int)(duration * 1000.0f);
 	}
 
+	int ModelAnimationSet::AnimationList::getRemainingTime() const {
+		if (pmi_id < 0)
+			return 0;
+
+		float remaining = 0.0f;
+
+		for (const auto& anim : animations) {
+			auto instanceIt = anim->m_instances.find(pmi_id);
+			if (instanceIt == anim->m_instances.end())
+				continue;
+
+			const auto& instanceData = instanceIt->second;
+			if (instanceData.state == ModelAnimationState::UNTRIGGERED || instanceData.state == ModelAnimationState::PAUSED)
+				continue;
+
+			// a looping animation never ends, and an auto-reversing one peaks after one pass, so assume a full pass
+			float localRemaining;
+			if (anim->m_flags.any_of(Animation_Flags::Loop, Animation_Flags::Auto_Reverse, Animation_Flags::Seamless_with_startup))
+				localRemaining = instanceData.duration;
+			else if (instanceData.canonicalDirection == ModelAnimationDirection::FWD)
+				localRemaining = instanceData.duration - instanceData.time;
+			else
+				localRemaining = instanceData.time;
+
+			// speed is read once, here; a speed of 0 or below, or one changed later, isn't reflected in the wait
+			if (instanceData.speed > 0.0f)
+				localRemaining /= instanceData.speed;
+
+			remaining = MAX(remaining, localRemaining);
+		}
+
+		// TODO: on a multiplayer client, start() only asks the server to start a multi-compatible animation, so the
+		// animation is still untriggered, or in the state left by an earlier start, and the wait is wrong; the client
+		// should refresh its wait when the server's start packet arrives
+
+		// a tiny speed can make the wait overflow the int; cap it at a value a float holds exactly, well below the
+		// largest delay timestamp() accepts without wrapping it to the present
+		return fl2i(MIN(remaining * 1000.0f, i2fl(1 << 29)));
+	}
+
 	void ModelAnimationSet::AnimationList::setFlag(Animation_Instance_Flags flag, bool set) const {
 		if (pmi_id < 0)
 			return;
