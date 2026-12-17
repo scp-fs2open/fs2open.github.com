@@ -181,7 +181,8 @@ void draw_frame_budget_bar(const frame_overlay_snapshot& snapshot) {
 	ImDrawList* draw_list = ImGui::GetWindowDrawList();
 	const ImVec2 origin = ImGui::GetCursorScreenPos();
 	const float width = ImGui::GetContentRegionAvail().x;
-	const float height = 22.0f * ImGui::GetStyle().FontScaleDpi;
+	const float dpi = ImGui::GetStyle().FontScaleDpi;
+	const float height = 22.0f * dpi;
 
 	draw_list->AddRectFilled(origin, ImVec2(origin.x + width, origin.y + height), IM_COL32(35, 35, 35, 255), 3.0f);
 
@@ -202,7 +203,7 @@ void draw_frame_budget_bar(const frame_overlay_snapshot& snapshot) {
 		ImGui::ColorButton(segments[i].name,
 			ImGui::ColorConvertU32ToFloat4(segments[i].color),
 			ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoBorder,
-			ImVec2(12 * ImGui::GetStyle().FontScaleDpi, 12 * ImGui::GetStyle().FontScaleDpi));
+			ImVec2(12 * dpi, 12 * dpi));
 		ImGui::SameLine();
 		ImGui::Text("%s: %.2f ms (%.1f%%)", segments[i].name, segments[i].ms, segments[i].pct);
 	}
@@ -418,7 +419,8 @@ void profiler_overlay_frame() {
 
 	const float dpi = ImGui::GetStyle().FontScaleDpi;
 	ImGui::SetNextWindowPos(ImVec2(20 * dpi, 20 * dpi), ImGuiCond_FirstUseEver);
-	ImGui::SetNextWindowSize(ImVec2(380 * dpi, 480 * dpi), ImGuiCond_FirstUseEver);
+	const float first_height = std::min(480 * dpi, ImGui::GetMainViewport()->WorkSize.y - 40 * dpi);
+	ImGui::SetNextWindowSize(ImVec2(380 * dpi, first_height), ImGuiCond_FirstUseEver);
 	ImGui::Begin("Frame Profiler", nullptr, ImGuiWindowFlags_NoFocusOnAppearing);
 
 	if (History_ms.elements().empty()) {

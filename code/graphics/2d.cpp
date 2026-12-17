@@ -519,7 +519,7 @@ static bool fullscreen_on_display(os::Viewport* viewport, SDL_Window* window, SD
 	}
 
 	// The renderer cannot be resized mid-session, so a display without a mode of the window's size needs a restart
-	// Window size, not pixel size: SDL lists display modes in window units (pixels everywhere but macOS)
+	// Window size, not pixel size: SDL lists display modes in window units
 	int width, height;
 	SDL_DisplayMode target;
 	if (!SDL_GetWindowSize(window, &width, &height) ||
