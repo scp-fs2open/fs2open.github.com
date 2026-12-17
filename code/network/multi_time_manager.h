@@ -8,9 +8,9 @@
 #include <array>
 
 
-// How far behind a source's newest packet the playback clock sits.  It must exceed an object's update interval and
-// stay under (PACKET_INFO_LIMIT - 1) times it, or the object falls back to dead reckoning; it is sized against
-// Multi_oo_target_update_times, the fastest table.
+// How far behind a source's newest packet the playback clock sits.  It must exceed an object's update interval, or the
+// object dead reckons, and stay under (PACKET_INFO_LIMIT - 1) times it, or the object holds at its oldest packet; it is
+// sized against Multi_oo_target_update_times, the fastest table.
 constexpr int MULTI_INTERP_BUFFER_MS = 150;
 
 // How long a window of packets to gather before re-aiming the servo, in milliseconds.

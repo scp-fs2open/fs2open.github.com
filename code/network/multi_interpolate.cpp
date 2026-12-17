@@ -80,9 +80,11 @@ void interpolation_manager::interpolate_main(vec3d* pos, matrix* ori, physics_in
 
 		const int playback_last = Multi_Timing_Info.get_playback_last_time(_source_player_index);
 
-		// Behind the oldest packet (just after a spawn or respawn): hold there until playback reaches it.  Dead
-		// reckoning ahead of it would snap back to it with every new packet.
-		if (!_packets.empty() && playback_last < _packets.back().remote_missiontime) {
+		// Behind the oldest packet (after a spawn, or after the clock falls behind the history): hold there until
+		// playback reaches it.  Dead reckoning ahead of it would snap back to it with every new packet.  Same clock as
+		// reassess_packet_index, so a frame is never both short of the oldest packet and past the newest.
+		if (!_packets.empty() &&
+			Multi_Timing_Info.get_playback_time_precise(_source_player_index) < _packets.back().remote_missiontime) {
 			const physics_snapshot& oldest = _packets.back().snapshot;
 			physics_apply_snapshot_manual(*pos, *ori, pip->vel, pip->desired_vel, pip->rotvel, pip->desired_rotvel, oldest);
 
