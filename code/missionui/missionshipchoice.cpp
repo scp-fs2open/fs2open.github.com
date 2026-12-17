@@ -756,7 +756,8 @@ int do_mouse_over_wing_slot(int block, int slot)
 				return 0;
 			}
 
-			if ( !ss_carried_icon_moved() ) {
+			// let go over the slot it came from: a click that moved a little, so select it like a click
+			if ( !ss_carried_icon_moved() || Carried_ss_icon.from_slot == Hot_ss_slot ) {
 				ss_reset_carried_icon();
 				return 0;
 			}
