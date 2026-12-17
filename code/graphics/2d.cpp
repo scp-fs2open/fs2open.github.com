@@ -3886,11 +3886,13 @@ static void gr_imgui_apply_dpi_scale()
 	style.FontScaleDpi = scale;
 	applied_scale = scale;
 
-	// a mod's own ImGui font stays the default
+	// a mod's own ImGui font stays the default; the size test is the one ImFontAtlas::AddFontDefault() uses
 	ImGuiIO& io = ImGui::GetIO();
 	if (vector_font != nullptr &&
 		(io.FontDefault == nullptr || io.FontDefault == bitmap_font || io.FontDefault == vector_font)) {
-		io.FontDefault = (scale > 1.0f) ? vector_font : bitmap_font;
+		const float font_size =
+			((style.FontSizeBase > 0.0f) ? style.FontSizeBase : 13.0f) * style.FontScaleMain * style.FontScaleDpi;
+		io.FontDefault = (font_size >= 15.0f) ? vector_font : bitmap_font;
 	}
 	mprintf(("ImGui scale set to %.2f\n", scale));
 }

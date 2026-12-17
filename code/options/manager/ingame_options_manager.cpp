@@ -89,7 +89,7 @@ void OptConfigurator::offer_restart_popup()
 		ImGui::Text("%s", persist_options.c_str());
 		ImGui::Separator();
 		ImGui::NewLine();
-		if (ImGui::Button(XSTR("OK", 925), ImVec2(120, 0))) {
+		if (ImGui::Button(XSTR("OK", 925), ImVec2(120 * ImGui::GetStyle().FontScaleDpi, 0))) {
 			ImGui::CloseCurrentPopup();
 			persist_options = "";
 			show_persist_popup = false;
@@ -115,14 +115,14 @@ void OptConfigurator::offer_save_options_popup()
 	if (ImGui::BeginPopupModal(XSTR("Save Changes?", 1823), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
 		ImGui::Text("%s", dialog_text.c_str());
 		ImGui::NewLine();
-		if (ImGui::Button(XSTR("Yes", 1394), ImVec2(120, 0))) {
+		if (ImGui::Button(XSTR("Yes", 1394), ImVec2(120 * ImGui::GetStyle().FontScaleDpi, 0))) {
 			ImGui::CloseCurrentPopup();
 			show_save_options_popup = false;
 			options_changed = false;
 			maybe_persist_changes();
 		}
 		ImGui::SameLine();
-		if (ImGui::Button(XSTR("No", 1395), ImVec2(120, 0))) {
+		if (ImGui::Button(XSTR("No", 1395), ImVec2(120 * ImGui::GetStyle().FontScaleDpi, 0))) {
 			ImGui::CloseCurrentPopup();
 			show_save_options_popup = false;
 			options_changed = false;
@@ -130,7 +130,7 @@ void OptConfigurator::offer_save_options_popup()
 			notify_close();
 		}
 		ImGui::SameLine();
-		if (ImGui::Button(XSTR("Cancel", 1516), ImVec2(120, 0))) {
+		if (ImGui::Button(XSTR("Cancel", 1516), ImVec2(120 * ImGui::GetStyle().FontScaleDpi, 0))) {
 			ImGui::CloseCurrentPopup();
 			show_save_options_popup = false;
 		}
