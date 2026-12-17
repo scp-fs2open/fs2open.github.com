@@ -758,7 +758,7 @@ void multi_oo_fire_rollback_shots(int frame_idx)
 		rollback_shot.shooterp->orient = rollback_shot.orient;
 
 		if (rollback_shot.secondary_shot) {
-			ship_fire_secondary(rollback_shot.shooterp, 1, true);
+			ship_fire_secondary_from_packet(rollback_shot.shooterp, true);
 		}
 		else {
 			ship_fire_primary(rollback_shot.shooterp, 1, true);

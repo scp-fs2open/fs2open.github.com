@@ -7993,8 +7993,7 @@ void process_non_homing_fired_packet(ubyte* data, header* hinfo)
 		}
 
 		if (secondary) {
-			// allow_swarm skips the cooldown, as the rollback shot does, so bunched packets don't drop a shot
-			ship_fire_secondary(objp, 1, false);
+			ship_fire_secondary_from_packet(objp, false);
 		}
 		else {
 			ship_fire_primary(objp, 1);
@@ -8047,7 +8046,7 @@ void process_non_homing_fired_packet(ubyte* data, header* hinfo)
 	else {
 		nprintf(("Network", "Rollback was not performed because the frame sent by the client is either too old or invalid.. Using the old system.\n"));
 		if (secondary) {
-			ship_fire_secondary(objp, 1, false);
+			ship_fire_secondary_from_packet(objp, false);
 		}
 		else {
 			ship_fire_primary(objp, 1);
