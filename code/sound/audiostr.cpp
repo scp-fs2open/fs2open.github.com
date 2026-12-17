@@ -110,7 +110,6 @@ public:
 	void Stop_and_Rewind ();
 	bool Seek (double seconds);
 	double Get_Position ();
-	void unqueueProcessed ();
 	void Fade_and_Destroy ();
 	void Fade_and_Stop();
 	void Resume_After_Device_Loss();
@@ -129,6 +128,7 @@ public:
 
 protected:
 	bool prepareOpened(const char *filename);
+	void clearQueue ();
 	void Cue ();
 	bool WriteWaveData (uint cbSize, uint *num_bytes_written, int service = 1);
 	uint GetMaxWriteSize ();
@@ -565,6 +565,13 @@ bool AudioStream::ServiceBuffer (void)
 		return true;
 	}
 
+	// removing the timer does not wait for a tick already waiting on the lock
+	if ( !m_fPlaying ) {
+		SDL_UnlockMutex( write_lock );
+
+		return true;
+	}
+
 	if ( m_bFade == true ) {
 		if ( m_lCutoffVolume == 0.0f ) {
 			vol = Get_Volume();
@@ -718,6 +725,8 @@ void AudioStream::Cue (void)
 // Play
 void AudioStream::Play (float volume, int looping)
 {
+	SDL_LockMutex(write_lock);
+
 	if (m_buffer_ids[0] != 0) {
 		// If playing, stop
 		if (m_fPlaying) {
@@ -725,14 +734,16 @@ void AudioStream::Play (float volume, int looping)
 				Stop_and_Rewind();
 		}
 
+		const int fill_looping = m_bLooping;
+
 		// loop flag must be set before Cue()!
 		if ( looping )
 			m_bLooping = 1;
 		else
 			m_bLooping = 0;
 
-		// a fill made before the loop flag was set may have stopped at the end of the file; refill from the same point
-		if ( m_bLooping && m_fCued && m_bReadingDone )
+		// a fill made with the other loop setting either stopped at the end of the file or wrapped past it
+		if ( m_fCued && (fill_looping != m_bLooping) )
 			Seek(Get_Position());
 
 		// Cue for playback if necessary
@@ -753,6 +764,8 @@ void AudioStream::Play (float volume, int looping)
 		m_fPlaying = true;
 		m_bIsPaused = false;
 	}
+
+	SDL_UnlockMutex(write_lock);
 }
 
 // Timer callback for Timer object created by ::Play method.
@@ -824,6 +837,8 @@ void AudioStream::Resume_After_Device_Loss()
 // Stop
 void AudioStream::Stop(int paused)
 {
+	SDL_LockMutex(write_lock);
+
 	if (m_fPlaying) {
 		if (paused) {
 			OpenAL_ErrorPrint( alSourcePause(m_source_id) );
@@ -837,6 +852,8 @@ void AudioStream::Stop(int paused)
 		// Delete Timer object
 		m_timer.destructor();
 	}
+
+	SDL_UnlockMutex(write_lock);
 }
 
 // Stop_and_Rewind
@@ -844,10 +861,12 @@ void AudioStream::Stop_and_Rewind (void)
 {
 	SDL_LockMutex(write_lock);
 
-	if (m_fPlaying) {
-		// Stop playback
-		OpenAL_ErrorPrint( alSourceStop(m_source_id) );
+	if (status != ASF_USED) {
+		SDL_UnlockMutex(write_lock);
+		return;
+	}
 
+	if (m_fPlaying) {
 		// Delete Timer object
 		m_timer.destructor();
 
@@ -855,10 +874,7 @@ void AudioStream::Stop_and_Rewind (void)
 	}
 	m_bIsPaused = false;
 
-	// Detach all buffers; a paused or never-played source leaves its queued buffers unprocessed, so unqueuing misses them
-	OpenAL_ErrorPrint( alSourceStop(m_source_id) );
-	OpenAL_ErrorPrint( alSourcei(m_source_id, AL_BUFFER, 0) );
-	unqueueProcessed();
+	clearQueue();
 
 	m_fCued = false;	// this will cause wave file to start from beginning
 	m_bReadingDone = false;
@@ -868,9 +884,13 @@ void AudioStream::Stop_and_Rewind (void)
 	SDL_UnlockMutex(write_lock);
 }
 
-// a paused source that lost its device stays paused with no voice, and refuses the AL_BUFFER detach
-void AudioStream::unqueueProcessed()
+// Detaches every queued buffer. Unqueuing alone misses a paused or never-played source's buffers, which are not marked
+// processed; detaching is refused for a paused source that lost its device, whose buffers are all marked processed.
+void AudioStream::clearQueue()
 {
+	OpenAL_ErrorPrint( alSourceStop(m_source_id) );
+	OpenAL_ErrorPrint( alSourcei(m_source_id, AL_BUFFER, 0) );
+
 	ALint buffers_processed = 0;
 	OpenAL_ErrorPrint( alGetSourcei(m_source_id, AL_BUFFERS_PROCESSED, &buffers_processed) );
 
@@ -890,10 +910,7 @@ bool AudioStream::Seek(double seconds)
 		return false;
 	}
 
-	// detaching rather than unqueuing: a source that was never played does not mark its queued buffers processed
-	OpenAL_ErrorPrint( alSourceStop(m_source_id) );
-	OpenAL_ErrorPrint( alSourcei(m_source_id, AL_BUFFER, 0) );
-	unqueueProcessed();
+	clearQueue();
 
 	m_bReadingDone = false;
 	m_fade_timer_id = 0;

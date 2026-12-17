@@ -229,7 +229,7 @@ ADE_FUNC(setPanning, l_Sound, "number", "Sets the panning of this sound. Argumen
 
 
 ADE_FUNC(setPosition, l_Sound, "number value, boolean percent = true",
-		 "Sets the absolute position of the sound. If boolean argument is true then the value is given as a percentage.<br>"
+		 "Sets the absolute position of the sound. If boolean argument is true then the value is a fraction of the sound from 0 to 1, otherwise it is in seconds.<br>"
 			 "This operation fails if there is no backing soundentry!",
 		 "boolean", "true if successful, false otherwise")
 {
@@ -242,7 +242,7 @@ ADE_FUNC(setPosition, l_Sound, "number value, boolean percent = true",
 	if (!sh->isValidWithEntry())
 		return ADE_RETURN_FALSE;
 
-	if (!(val >= 0.0f))
+	if (!(val >= 0.0f) || (percent && val > 1.0f))
 		return ADE_RETURN_FALSE;
 
 	snd_set_pos(sh->getSignature(), val, percent);

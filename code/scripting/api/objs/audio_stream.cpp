@@ -171,7 +171,7 @@ ADE_FUNC(seek,
 	"true on success; false if the stream is invalid, the time is outside the stream, or the audio could not be queued")
 {
 	int streamHandle = -1;
-	float seconds    = -1.0f;
+	float seconds = -1.0f;
 	if (!ade_get_args(L, "of", l_AudioStream.Get(&streamHandle), &seconds)) {
 		return ADE_RETURN_FALSE;
 	}
@@ -180,7 +180,8 @@ ADE_FUNC(seek,
 		return ADE_RETURN_FALSE;
 	}
 
-	if (!(seconds >= 0.0f && seconds <= audiostream_get_duration(streamHandle))) {
+	// getDuration hands scripts the duration as a float, so compare against the same value
+	if (!(seconds >= 0.0f && seconds <= static_cast<float>(audiostream_get_duration(streamHandle)))) {
 		return ADE_RETURN_FALSE;
 	}
 
