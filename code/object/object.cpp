@@ -911,24 +911,14 @@ static bool server_fires_secondary_from_packet(const object* objp, ship_weapon* 
 	}
 
 	const int bank = swp->current_secondary_bank;
-	if (bank < 0 || bank >= swp->num_secondary_banks) {
-		return false;
-	}
-
-	const int weapon_idx = swp->secondary_bank_weapons[bank];
-	if (weapon_idx < 0 || weapon_idx >= weapon_info_size()) {
+	if (!ship_secondary_is_plain_dumbfire(swp, bank)) {
 		return false;
 	}
 
 	// An empty bank fires nothing, but the full call still switches to the next bank, as the
 	// client's own call does when it also finds the bank empty (the switch at the end of
 	// ship_fire_secondary).
-	if (!ship_secondary_has_ammo(swp, bank)) {
-		return false;
-	}
-
-	const auto& wip = Weapon_info[weapon_idx];
-	return !wip.is_homing() && !wip.wi_flags[Weapon::Info_Flags::Swarm] && !wip.wi_flags[Weapon::Info_Flags::Corkscrew];
+	return ship_secondary_has_ammo(swp, bank);
 }
 
 /**

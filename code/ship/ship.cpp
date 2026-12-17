@@ -14350,6 +14350,21 @@ done_secondary:
 	return num_fired;
 }
 
+bool ship_secondary_is_plain_dumbfire(const ship_weapon* swp, int bank)
+{
+	if (bank < 0 || bank >= swp->num_secondary_banks) {
+		return false;
+	}
+
+	const int weapon_idx = swp->secondary_bank_weapons[bank];
+	if (weapon_idx < 0 || weapon_idx >= weapon_info_size()) {
+		return false;
+	}
+
+	const auto& wip = Weapon_info[weapon_idx];
+	return !wip.is_homing() && !wip.wi_flags[Weapon::Info_Flags::Swarm] && !wip.wi_flags[Weapon::Info_Flags::Corkscrew];
+}
+
 // allow_swarm would also skip the cooldown, but fires from a swarm or corkscrew volley's bank while one is in flight
 int ship_fire_secondary_from_packet(object* objp, bool rollback_shot, int bank)
 {
@@ -14358,9 +14373,13 @@ int ship_fire_secondary_from_packet(object* objp, bool rollback_shot, int bank)
 	if (bank >= 0 && bank < swp->num_secondary_banks) {
 		swp->current_secondary_bank = bank;
 	}
-	if (swp->current_secondary_bank >= 0) {
-		swp->next_secondary_fire_stamp[swp->current_secondary_bank] = timestamp(0);
+
+	// the control flags fire everything else; a bank out of step (an older client sends none) must not fire it twice
+	if (!ship_secondary_is_plain_dumbfire(swp, swp->current_secondary_bank)) {
+		return 0;
 	}
+
+	swp->next_secondary_fire_stamp[swp->current_secondary_bank] = timestamp(0);
 	return ship_fire_secondary(objp, 0, rollback_shot);
 }
 

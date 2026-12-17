@@ -1703,8 +1703,13 @@ int multi_oo_unpack_client_data(net_player* pl, ubyte* data, bool keep_data)
 
 			// the server fires homing secondaries from these flags, so it must be on the client's bank
 			const int secondary_bank = (in_flags & OOC_SECONDARY_BANK_MASK) >> OOC_SECONDARY_BANK_SHIFT;
-			if (secondary_bank < shipp->weapons.num_secondary_banks) {
-				shipp->weapons.current_secondary_bank = secondary_bank;
+			auto& swp = shipp->weapons;
+			if (secondary_bank < swp.num_secondary_banks && secondary_bank != swp.current_secondary_bank) {
+				swp.current_secondary_bank = secondary_bank;
+				// as after a bank cycle: a press carried over from the old bank must not fire the new one
+				if (timestamp_elapsed(swp.next_secondary_fire_stamp[secondary_bank])) {
+					swp.next_secondary_fire_stamp[secondary_bank] = timestamp(BANK_SWITCH_DELAY);
+				}
 			}
 		}
 

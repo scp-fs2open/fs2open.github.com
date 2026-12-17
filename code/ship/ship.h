@@ -1861,6 +1861,8 @@ extern void ship_get_weapon_model_slot_transform(const w_bank *bank, int slot, f
 extern int ship_get_external_weapon_model_instance(ship_weapon *swp, int bank, int display_model_num);
 extern int ship_fire_secondary(object * objp, int allow_swarm = 0, bool rollback_shot = false, bool detonate_only = false );
 extern int ship_fire_secondary_from_packet(object* objp, bool rollback_shot, int bank);
+// true when the bank holds a secondary that isn't homing, swarm or corkscrew: the ones a client fires and reports itself
+extern bool ship_secondary_is_plain_dumbfire(const ship_weapon* swp, int bank);
 extern bool ship_secondary_bank_can_dual_fire(const ship *shipp, int bank);
 bool ship_start_secondary_fire(object* objp);
 bool ship_stop_secondary_fire(object* objp);
