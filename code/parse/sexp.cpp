@@ -20146,8 +20146,8 @@ void multi_sexp_destroy_instantly(bool with_debris)
 		ushort debris_signature = 0;
 		bool make_debris = with_debris && Current_sexp_network_packet.get_ushort(debris_signature);
 
-		// a joiner still picking a ship is not in the mission, so its debris could not be numbered like the server's
-		if (Net_player->flags & NETINFO_FLAG_INGAME_JOIN) {
+		// shipfx_blow_up_hull only numbers the pieces like the server's once this client is in the mission
+		if (!(Game_mode & GM_IN_MISSION)) {
 			make_debris = false;
 		}
 
