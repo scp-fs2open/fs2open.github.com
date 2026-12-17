@@ -7869,9 +7869,6 @@ void send_non_homing_fired_packet(ship* shipp, int banks_or_number_of_missiles_f
 			send_NEW_primary_fired_packet(shipp, banks_or_number_of_missiles_fired);
 			return;
 		}
-		// The server no longer fires our dumbfire secondaries from the control flags
-		// (obj_player_fire_stuff), only from this packet, so send it without a reference ship;
-		// process_non_homing_fired_packet then fires the missile where the ship is now.
 		ref_objp = nullptr;
 	}
 
@@ -7996,9 +7993,8 @@ void process_non_homing_fired_packet(ubyte* data, header* hinfo)
 		}
 
 		if (secondary) {
-			// if this is a rollback shot from a dumbfire secondary, we have to mark this as a 
-			// rollback shot so the client doesn't get an extra shot.
-			ship_fire_secondary(objp, 0, true);
+			// allow_swarm skips the cooldown, as the rollback shot does, so bunched packets don't drop a shot
+			ship_fire_secondary(objp, 1, false);
 		}
 		else {
 			ship_fire_primary(objp, 1);
@@ -8051,9 +8047,7 @@ void process_non_homing_fired_packet(ubyte* data, header* hinfo)
 	else {
 		nprintf(("Network", "Rollback was not performed because the frame sent by the client is either too old or invalid.. Using the old system.\n"));
 		if (secondary) {
-			// if this is a rollback shot from a dumbfire secondary, we have to mark this as a 
-			// rollback shot so the client doesn't get an extra missile for free.
-			ship_fire_secondary(objp, 0, true);
+			ship_fire_secondary(objp, 1, false);
 		}
 		else {
 			ship_fire_primary(objp, 1);

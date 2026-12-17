@@ -13847,8 +13847,6 @@ int ship_fire_secondary( object *obj, int allow_swarm, bool rollback_shot, bool 
 		return 0;
 	}
 
-	// detonate_only: the server fires a remote player's plain dumbfire from its fire packet, so a
-	// press read from the control flags may only detonate (see obj_player_fire_stuff)
 	if (detonate_only) {
 		return 0;
 	}
