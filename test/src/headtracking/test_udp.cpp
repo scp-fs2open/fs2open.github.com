@@ -173,7 +173,7 @@ TEST(HeadTrackingUDP, ignoresInvalidValues)
 	EXPECT_FLOAT_EQ(status.yaw, -2.0f);
 }
 
-TEST(HeadTrackingUDP, goesInactiveAndDropsStaleBacklog)
+TEST(HeadTrackingUDP, dropsStaleBacklogWithoutGoingInactive)
 {
 	UDPProvider provider(0, false);
 	Sender sender(provider.boundPort());
@@ -186,17 +186,35 @@ TEST(HeadTrackingUDP, goesInactiveAndDropsStaleBacklog)
 	sender.sendPose(0.0, 0.0, 0.0, 20.0, 0.0, 0.0);
 	settle();
 
-	// The backlog is discarded rather than reported as a live tracker
-	EXPECT_FALSE(provider.isActive());
+	// The backlog is discarded, but the unread time doesn't count as the tracker stopping,
+	// so the provider stays active with the pose from before the gap
+	EXPECT_TRUE(provider.isActive());
 	HeadTrackingStatus status;
 	ASSERT_TRUE(provider.query(&status));
 	EXPECT_FLOAT_EQ(status.yaw, -10.0f / 180.0f);
 
 	// Packets that keep arriving are used again
 	sender.sendPose(0.0, 0.0, 0.0, 30.0, 0.0, 0.0);
-	ASSERT_TRUE(waitForActive(provider));
+	settle();
 	ASSERT_TRUE(provider.query(&status));
 	EXPECT_FLOAT_EQ(status.yaw, -30.0f / 180.0f);
+}
+
+TEST(HeadTrackingUDP, goesInactiveWhenPacketsStop)
+{
+	UDPProvider provider(0, false);
+	Sender sender(provider.boundPort());
+
+	sender.sendPose(0.0, 0.0, 0.0, 10.0, 0.0, 0.0);
+	ASSERT_TRUE(waitForActive(provider));
+
+	// Keep polling, as the game does every frame, with no new packets
+	const auto start = std::chrono::steady_clock::now();
+	while (provider.isActive()) {
+		ASSERT_LT(std::chrono::steady_clock::now() - start, std::chrono::milliseconds(2000));
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	}
+	EXPECT_GE(std::chrono::steady_clock::now() - start, std::chrono::milliseconds(900));
 }
 
 TEST(HeadTrackingUDP, failsWhenPortIsTaken)

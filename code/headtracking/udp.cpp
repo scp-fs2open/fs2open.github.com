@@ -42,31 +42,31 @@ namespace
 		Roll,   // degrees
 	};
 
+	// A short range around opentrack's default, since the options menus can't take typed numbers
+	const int MIN_PORT = DEFAULT_PORT - 5;
+	const int MAX_PORT = DEFAULT_PORT + 5;
+
 	int validPort(int val)
 	{
-		// Ignore hand-edited values outside the list
-		return (val >= DEFAULT_PORT - 5 && val <= DEFAULT_PORT + 5) ? val : DEFAULT_PORT;
+		// Ignore hand-edited values outside the range
+		return (val >= MIN_PORT && val <= MAX_PORT) ? val : DEFAULT_PORT;
 	}
 
 	// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
 	const auto PortOption = options::OptionBuilder<int>("Input.HeadTrackingUDPPort",
-		std::pair<const char*, int>{"Head Tracking UDP Port", 1964},
-		std::pair<const char*, int>{"Local port that opentrack's \"UDP over network\" output sends head tracking data to", 1965})
+		std::pair<const char*, int>{"Head Tracking UDP Port", 1960},
+		std::pair<const char*, int>{"Local port that opentrack's \"UDP over network\" output sends head tracking data to", 1961})
 		.category(std::make_pair("Input", 1827))
 		.level(options::ExpertLevel::Advanced)
-		// A short list around opentrack's default, since the options menus can't take typed numbers
-		.values({
-			{4237, {"4237", -1}},
-			{4238, {"4238", -1}},
-			{4239, {"4239", -1}},
-			{4240, {"4240", -1}},
-			{4241, {"4241", -1}},
-			{4242, {"4242", -1}},
-			{4243, {"4243", -1}},
-			{4244, {"4244", -1}},
-			{4245, {"4245", -1}},
-			{4246, {"4246", -1}},
-			{4247, {"4247", -1}},
+		// Just below the Head Tracking option, so the two stay together
+		.importance(50)
+		.enumerator([]() {
+			SCP_vector<int> ports;
+			for (int port = MIN_PORT; port <= MAX_PORT; ++port)
+			{
+				ports.push_back(port);
+			}
+			return ports;
 		})
 		.default_val(DEFAULT_PORT)
 		.change_listener([](int, bool initial) {
@@ -78,16 +78,14 @@ namespace
 		})
 		.finish();
 
-	// The wire format is little-endian; decoding byte by byte works on any host.
+	// The wire format is little-endian
 	double decodeLittleEndianDouble(const unsigned char* bytes)
 	{
-		uint64_t bits = 0;
-		for (int i = 7; i >= 0; --i)
-		{
-			bits = (bits << 8) | bytes[i];
-		}
+		uint64_t bits;
 		double value;
 		static_assert(sizeof(value) == sizeof(bits), "double must be 64 bits");
+		std::memcpy(&bits, bytes, sizeof(bits));
+		bits = INTEL_LONG(bits);
 		std::memcpy(&value, &bits, sizeof(value));
 		return value;
 	}
@@ -164,12 +162,15 @@ namespace headtracking::udp
 	{
 		// Drain every queued datagram so only the newest pose is used; otherwise packets that
 		// arrive faster than the frame rate would pile up in the socket buffer and add latency.
-		// Packets queued while nobody read the socket (menus, pause) arrived at an unknown time,
-		// so after a long gap they're discarded rather than treated as a live tracker.
+		// Packets queued while nobody read the socket (menus, pause, external views) arrived at an
+		// unknown time, so after a long gap they're discarded rather than used as the current pose.
 		const auto now = std::chrono::steady_clock::now();
 		if ((now - mLastDrain) > ACTIVE_TIMEOUT)
 		{
 			mDiscardBacklog = true;
+			// The tracker can't be judged stopped while nobody was reading, so the unread time
+			// doesn't count toward the timeout
+			mLastPacket += now - mLastDrain;
 		}
 		mLastDrain = now;
 

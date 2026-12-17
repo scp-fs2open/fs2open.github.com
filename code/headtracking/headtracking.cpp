@@ -2,7 +2,7 @@
 #include "headtracking/headtracking.h"
 #include "headtracking/headtracking_internal.h"
 
-#ifdef WIN32
+#ifdef _WIN32
 #include "headtracking/trackir.h"
 #include "headtracking/freetrack.h"
 #else
@@ -44,7 +44,7 @@ namespace headtracking
 		const int ModeLocal = 1;   // On; network providers only accept data from this computer
 		const int ModeNetwork = 2; // On; network providers also accept data from other devices
 
-#ifdef WIN32
+#ifdef _WIN32
 		// The Windows providers have no network setting
 		const int MaxMode = ModeLocal;
 #else
@@ -64,7 +64,7 @@ namespace headtracking
 		{
 			mprintf(("Initializing head tracking...\n"));
 
-#ifdef WIN32
+#ifdef _WIN32
 			auto tir = initProvider<trackir::TrackIRProvider>();
 			if (tir)
 			{
@@ -93,9 +93,9 @@ namespace headtracking
 
 		// coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
 		const auto HeadTrackingOption = options::OptionBuilder<int>("Input.HeadTracking",
-			std::pair<const char*, int>{"Head Tracking", 1961},
-#ifdef WIN32
-			std::pair<const char*, int>{"Use a head tracker (TrackIR or FreeTrack) to move the cockpit view", 1962})
+			std::pair<const char*, int>{"Head Tracking", 1955},
+#ifdef _WIN32
+			std::pair<const char*, int>{"Use a head tracker (TrackIR or FreeTrack) to move the cockpit view", 1956})
 			.values({
 				{ModeOff, {"Off", 1286}},
 				{ModeLocal, {"On", 1285}},
@@ -103,22 +103,24 @@ namespace headtracking
 			// An int option, so it must not become a checkbox that saves true/false
 			.flags({options::OptionFlags::ForceMultiValueSelection})
 #else
-			std::pair<const char*, int>{"Use opentrack UDP head tracking to move the cockpit view. Network also accepts trackers on other devices, such as a phone.", 1963})
+			std::pair<const char*, int>{"Use opentrack UDP head tracking to move the cockpit view. Network also accepts trackers on other devices, such as a phone.", 1957})
 			.values({
 				{ModeOff, {"Off", 1286}},
-				{ModeLocal, {"This Computer Only", 1966}},
-				{ModeNetwork, {"Network", 1967}},
+				{ModeLocal, {"This Computer Only", 1958}},
+				{ModeNetwork, {"Network", 1959}},
 			})
 #endif
 			.category(std::make_pair("Input", 1827))
 			.level(options::ExpertLevel::Beginner)
+			// Just above the port option, so the two stay together
+			.importance(51)
 			.default_val(ModeLocal)
 			.change_listener([](int val, bool initial) {
 				if (initial || !initRequested) {
 					// init() reads the saved value itself, so it also works with in-game options disabled
 					return true;
 				}
-#ifdef WIN32
+#ifdef _WIN32
 				// Re-creating the TrackIR provider mid-session would reload its DLL without unregistering,
 				// so the change takes effect after a restart
 				SCP_UNUSED(val);
@@ -134,8 +136,7 @@ namespace headtracking
 					currentProvider.reset();
 				} else {
 					// Start, or restart so a network provider picks up the new address
-					currentProvider.reset();
-					startProvider();
+					internal::restartProvider();
 				}
 				return true;
 #endif
