@@ -78,37 +78,19 @@ void interpolation_manager::interpolate_main(vec3d* pos, matrix* ori, physics_in
 
 		float sim_time = flFrametime;
 
-		const int playback_last = Multi_Timing_Info.get_playback_last_time(_source_player_index);
-
-		// Behind the oldest packet (after a spawn, or after the clock falls behind the history): hold there until
-		// playback reaches it.  Dead reckoning ahead of it would snap back to it with every new packet.  Same clock as
-		// reassess_packet_index, so a frame it misses is either held here or truly past the newest packet.
-		if (!_packets.empty() &&
-			Multi_Timing_Info.get_playback_time_precise(_source_player_index) < _packets.back().remote_missiontime) {
-			// the oldest packet moves on as packets arrive, and collisions need that step
-			*last_pos = *pos;
-			*last_orient = *ori;
-
-			const physics_snapshot& oldest = _packets.back().snapshot;
-			physics_apply_snapshot_manual(*pos,
-				*ori,
-				pip->vel,
-				pip->desired_vel,
-				pip->rotvel,
-				pip->desired_rotvel,
-				oldest);
-			pip->speed = vm_vec_mag(&pip->vel);
-			pip->fspeed = vm_vec_dot(&ori->vec.fvec, &pip->vel);
-
-			return;
-		}
-
 		// we need to push this ship up to the limit of where we were on the remote instance, if we haven't already.
 		// then we need to adjust our timing since some of the sim time is used up getting to that last packet.
 		if (!_packets_expended && !_packets.empty()) {
-			physics_apply_snapshot_manual(*pos, *ori, pip->vel, pip->desired_vel, pip->rotvel, pip->desired_rotvel, _packets.front().snapshot);
+			// No bracket means playback ran past the newest packet or is behind the oldest; dead reckon from the end
+			// it fell off, since starting from the newest in the second case would jump the ship a buffer ahead.
+			const int playback_last = Multi_Timing_Info.get_playback_last_time(_source_player_index);
 
-			sim_time -= (static_cast<float>(_packets.front().remote_missiontime) - static_cast<float>(playback_last)) / TIMESTAMP_FREQUENCY;
+			const packet_info& reference = (playback_last >= _packets.back().remote_missiontime)
+				? _packets.front() : _packets.back();
+
+			physics_apply_snapshot_manual(*pos, *ori, pip->vel, pip->desired_vel, pip->rotvel, pip->desired_rotvel, reference.snapshot);
+
+			sim_time -= (static_cast<float>(reference.remote_missiontime) - static_cast<float>(playback_last)) / TIMESTAMP_FREQUENCY;
 			_packets_expended = true;
 		}
 
