@@ -85,11 +85,12 @@ void interpolation_manager::interpolate_main(vec3d* pos, matrix* ori, physics_in
 		// reassess_packet_index, so a frame it misses is either held here or truly past the newest packet.
 		if (!_packets.empty() &&
 			Multi_Timing_Info.get_playback_time_precise(_source_player_index) < _packets.back().remote_missiontime) {
-			const physics_snapshot& oldest = _packets.back().snapshot;
-			physics_apply_snapshot_manual(*pos, *ori, pip->vel, pip->desired_vel, pip->rotvel, pip->desired_rotvel, oldest);
-
+			// the oldest packet moves on as packets arrive, and collisions need that step
 			*last_pos = *pos;
 			*last_orient = *ori;
+
+			const physics_snapshot& oldest = _packets.back().snapshot;
+			physics_apply_snapshot_manual(*pos, *ori, pip->vel, pip->desired_vel, pip->rotvel, pip->desired_rotvel, oldest);
 			pip->speed = vm_vec_mag(&pip->vel);
 			pip->fspeed = vm_vec_dot(&ori->vec.fvec, &pip->vel);
 
