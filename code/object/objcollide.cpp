@@ -821,6 +821,12 @@ void post_process_threaded_collisions() {
 					thread.queue_results.swap(thread.queue_send);
 				}
 				for (auto& collision : *thread.queue_send) {
+					// a hit's cache entry waits until the hit is applied: -1 lets collide_remove_weapons() delete the weapon
+					if (collision.collision_data.has_value()) {
+						Threaded_hits.push_back(std::move(collision));
+						continue;
+					}
+
 					uint key = (OBJ_INDEX(collision.objs.a) << collision_cache_bitshift) + OBJ_INDEX(collision.objs.b);
 					collider_pair *collision_info = &Collision_cached_pairs[key];
 
@@ -829,9 +835,6 @@ void post_process_threaded_collisions() {
 					} else {
 						collision_info->next_check_time = collision.objs.next_check_time;
 					}
-
-					if (collision.collision_data.has_value())
-						Threaded_hits.push_back(std::move(collision));
 				}
 				processed += thread.queue_send->size();
 				thread.queue_send->clear();
@@ -862,10 +865,10 @@ void post_process_threaded_collisions() {
 
 	for (auto& collision : Threaded_hits) {
 		uint key = (OBJ_INDEX(collision.objs.a) << collision_cache_bitshift) + OBJ_INDEX(collision.objs.b);
-		const collider_pair& collision_info = Collision_cached_pairs[key];
+		collider_pair* collision_info = &Collision_cached_pairs[key];
 
-		if (collision.objs.a->signature != collision_info.signature_a ||
-			collision.objs.b->signature != collision_info.signature_b ||
+		if (collision.objs.a->signature != collision_info->signature_a ||
+			collision.objs.b->signature != collision_info->signature_b ||
 			!collision.objs.a->flags[Object::Object_Flags::Collides] ||
 			!collision.objs.b->flags[Object::Object_Flags::Collides]) {
 			nprintf(("Collision", "Skipping a threaded collision hit: an object was deleted or stopped colliding\n"));
@@ -873,6 +876,12 @@ void post_process_threaded_collisions() {
 		}
 
 		collision.process_collision(&collision.objs, collision.collision_data);
+
+		if (collision.never_recheck) {
+			collision_info->next_check_time = -1;
+		} else {
+			collision_info->next_check_time = collision.objs.next_check_time;
+		}
 	}
 	Threaded_hits.clear();
 }
@@ -1075,7 +1084,7 @@ void obj_collide_pair(object* A, object* B, bool apply_now)
 		return;
 	}
 
-	// Swap them if needed
+    // Swap them if needed
     if ( swapped ) {
         std::swap(A,B);
     }
@@ -1215,8 +1224,8 @@ void obj_find_overlap_colliders(SCP_vector<int> &overlap_list_out, SCP_vector<in
                 }
 
                 if ( collide ) {
-					obj_collide_pair(&Objects[in_index], &Objects[overlappers[j]], false);
-				}
+                    obj_collide_pair(&Objects[in_index], &Objects[overlappers[j]], false);
+                }
             } else {
                 overlappers[j] = overlappers.back();
                 overlappers.pop_back();
