@@ -2771,7 +2771,7 @@ void send_ship_create_packet( object *objp, bool is_support )
 		ship* shipp = &Ships[objp->instance];
 		ADD_STRING( shipp->ship_name );
 		ADD_SHORT( static_cast<short>(shipp->ship_info_index) );
-		const ubyte team = static_cast<ubyte>(shipp->team);
+		const auto team = static_cast<ubyte>(shipp->team);
 		ADD_DATA( team );
 		const ubyte no_shields = objp->flags[Object::Object_Flags::No_shields] ? 1 : 0;
 		ADD_DATA( no_shields );
