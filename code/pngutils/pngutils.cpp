@@ -139,7 +139,7 @@ static int png_read_header_data(int* w, int* h, int* bpp, png_voidp status, png_
 		// bit depth can also be 16 bit we tell libpng to reduce that to 8 bits so we also need to tell our caller about that
 		auto bits = std::min(8, (int)png_get_bit_depth(png_ptr, info_ptr));
 		const auto channels = png_get_channels(png_ptr, info_ptr);
-		// gray with transparency is widened when it is read
+		// gray with transparency is widened to 32 bits when it is read in its own colors
 		const bool gray_alpha = (channels == 2) || (channels == 1 && png_get_valid(png_ptr, info_ptr, PNG_INFO_tRNS) != 0 &&
 			png_get_color_type(png_ptr, info_ptr) == PNG_COLOR_TYPE_GRAY);
 		*bpp = gray_alpha ? 32 : (channels * bits);
