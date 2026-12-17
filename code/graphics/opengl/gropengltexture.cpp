@@ -424,6 +424,13 @@ static int opengl_texture_set_level(int bitmap_handle, int bitmap_type, int bmap
 	}
 
 	case TCACHE_TYPE_AABITMAP: {
+		Assertion(tex_w == bmap_w && tex_h == bmap_h,
+			"AABITMAP %s is %dx%d but its texture is %dx%d; the luminance conversion can't pad rows.",
+			bm_get_filename(bitmap_handle),
+			bmap_w,
+			bmap_h,
+			tex_w,
+			tex_h);
 		SCP_vector<ubyte> brightness(static_cast<size_t>(tex_w) * tex_h);
 		graphics::util::convert_to_luminance(bmp_data, tSlot->bpp, brightness.data(), brightness.size());
 
@@ -1472,7 +1479,7 @@ void gr_opengl_update_texture(int bitmap_handle, int bpp, const ubyte* data, int
 
 	int byte_mult = (bpp >> 3);
 	int true_byte_mult = (t->bpp >> 3);
-	ubyte* texmem = NULL;
+	SCP_vector<ubyte> texmem;
 	// GL_BGRA_EXT is *much* faster with some hardware/drivers
 	if (true_byte_mult == 4) {
 		texFormat = GL_UNSIGNED_INT_8_8_8_8_REV;
@@ -1487,11 +1494,8 @@ void gr_opengl_update_texture(int bitmap_handle, int bpp, const ubyte* data, int
 	if (byte_mult == 1) {
 		texFormat = GL_UNSIGNED_BYTE;
 		glFormat = GL_RED;
-		texmem = (ubyte *) vm_malloc (width*height*byte_mult);
-
-		Assert( texmem != NULL );
-
-		graphics::util::convert_to_luminance(data, t->bpp, texmem, static_cast<size_t>(width) * height);
+		texmem.resize(static_cast<size_t>(width) * height);
+		graphics::util::convert_to_luminance(data, t->bpp, texmem.data(), texmem.size());
 	}
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 
@@ -1499,10 +1503,8 @@ void gr_opengl_update_texture(int bitmap_handle, int bpp, const ubyte* data, int
 	GL_state.Texture.SetTarget(t->texture_target);
 	GL_state.Texture.Enable(t->texture_id);
 
-	glTexSubImage3D(t->texture_target, 0, 0, 0, t->array_index, width, height, 1, glFormat, texFormat, (texmem)?texmem:data);
-
-	if (texmem != NULL)
-		vm_free(texmem);
+	const void* pixels = texmem.empty() ? static_cast<const void*>(data) : texmem.data();
+	glTexSubImage3D(t->texture_target, 0, 0, 0, t->array_index, width, height, 1, glFormat, texFormat, pixels);
 }
 
 // -----------------------------------------------------------------------------
