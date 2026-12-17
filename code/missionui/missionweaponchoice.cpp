@@ -2217,7 +2217,8 @@ int drop_icon_on_slot(int bank_num)
 		return 0;
 	}
 
-	if ( !wl_carried_icon_moved() ) {
+	// let go over the bank it came from: a click that moved a little, so select it like a click
+	if ( !wl_carried_icon_moved() || Carried_wl_icon.from_bank == bank_num ) {
 		wl_reset_carried_icon();
 		return 0;
 	}
@@ -2291,8 +2292,9 @@ int do_mouse_over_ship_weapon(int index)
 		}
 	} else {
 		int was_carried = wl_icon_being_carried();
+		const bool back_on_own_bank = was_carried && Carried_wl_icon.from_bank == index;
 		maybe_drop_icon_on_slot(index);
-		if ( was_carried && !wl_icon_being_carried() ) {
+		if ( was_carried && !back_on_own_bank && !wl_icon_being_carried() ) {
 			mouse_get_pos_unscaled( &mx, &my );
 			if ( Carried_wl_icon.from_x != mx || Carried_wl_icon.from_y != my) {
 				dropped_on_slot = 1;
