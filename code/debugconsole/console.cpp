@@ -518,7 +518,8 @@ void debug_console(void (*_func)(void))
 	}
 
 	auto textListener = os::events::addEventListener(SDL_EVENT_TEXT_INPUT, 10000, &handle_textInputEvent);
-	SDL_StartTextInput(os::getSDLMainWindow());
+	os::TextInputRequest text_input;
+	text_input.set(true);
 
 	dc_draw(TRUE);
 
@@ -620,7 +621,7 @@ void debug_console(void (*_func)(void))
 		dc_draw(TRUE);
 	}
 
-	SDL_StopTextInput(os::getSDLMainWindow());
+	text_input.set(false);
 	os::events::removeEventListener(textListener);
 
 	while( key_inkey() ) {

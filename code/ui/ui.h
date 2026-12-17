@@ -16,6 +16,7 @@
 #include "graphics/font.h"
 
 #include "io/cursor.h"
+#include "osapi/osapi.h"
 
 #define UI_KIND_BUTTON				1
 #define UI_KIND_KEYTRAP				2
@@ -729,6 +730,7 @@ protected:
 
 	UI_GADGET *first_gadget;
 	UI_GADGET *selected_gadget;
+	os::TextInputRequest text_input;
 	UI_GADGET *mouse_captured_gadget;
 
 	int mask_bmap_id;						// bitmap id of the mask bitmap to define hotspots
@@ -744,6 +746,7 @@ protected:
 	void capture_mouse(UI_GADGET *gadget = NULL);
 	void release_bitmaps();		// called internally when window destroys gadgets
 	void check_focus_switch_keys();
+	void select_gadget(UI_GADGET* gadget);
 	void do_dump_check();
 	void draw_xstrs();			// draw xstrs
 	void draw_one_xstr(UI_XSTR *xstr, int frame);

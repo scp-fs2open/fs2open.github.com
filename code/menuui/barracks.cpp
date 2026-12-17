@@ -537,6 +537,9 @@ void barracks_set_callsign_enter_mode(bool set_callsign_enter_mode)
 	// enable/disable hotkeys
 	barracks_set_hotkeys(!set_callsign_enter_mode);
 	// disable/enable inputbox
+	if (!set_callsign_enter_mode) {
+		Inputbox.clear_focus();
+	}
 	Inputbox.enable(set_callsign_enter_mode);
 	// hide/unhide inputbox
 	Inputbox.hide(!set_callsign_enter_mode);
