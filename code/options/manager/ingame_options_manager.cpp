@@ -86,11 +86,10 @@ void OptConfigurator::offer_restart_popup()
 	ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
 
 	if (ImGui::BeginPopupModal(XSTR("Restart Required", 1821), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-		const float dpi = ImGui::GetStyle().FontScaleDpi;
 		ImGui::Text("%s", persist_options.c_str());
 		ImGui::Separator();
 		ImGui::NewLine();
-		if (ImGui::Button(XSTR("OK", 925), ImVec2(120 * dpi, 0))) {
+		if (ImGui::Button(XSTR("OK", 925), ImVec2(120 * ImGui::GetStyle().FontScaleDpi, 0))) {
 			ImGui::CloseCurrentPopup();
 			persist_options = "";
 			show_persist_popup = false;
