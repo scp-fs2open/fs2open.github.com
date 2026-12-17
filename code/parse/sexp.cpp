@@ -22570,8 +22570,10 @@ void sexp_beam_fire(int node, bool at_coords)
 	}
 
 	// optionally force firing
-	if (n >= 0 && is_sexp_true(n)) {
-		fire_info.bfi_flags |= BFIF_FORCE_FIRING;
+	if (n >= 0) {
+		if (is_sexp_true(n)) {
+			fire_info.bfi_flags |= BFIF_FORCE_FIRING;
+		}
 		n = CDR(n);
 	}
 
