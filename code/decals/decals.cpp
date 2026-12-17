@@ -361,7 +361,9 @@ void pageInDecal(const creation_info& info) {
 }
 
 bool decalSystemActive() {
-	return Decal_system_active && Decal_option_active && gr_is_capable(gr_capability::CAPABILITY_INSTANCED_RENDERING);
+	// the deferred check is repeated here because parse_decals_table only runs when a mod has a decal table
+	return Decal_system_active && Decal_option_active && gr_is_capable(gr_capability::CAPABILITY_INSTANCED_RENDERING) &&
+		   gr_is_capable(gr_capability::CAPABILITY_DEFERRED_LIGHTING);
 }
 
 void initializeMission() {

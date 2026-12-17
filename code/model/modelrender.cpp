@@ -2987,7 +2987,7 @@ void model_render_queue(const model_render_params* interp, model_draw_list* scen
 	// MARKED!
 	if ( !( model_flags & MR_NO_TEXTURING ) && !( model_flags & MR_NO_INSIGNIA) ) {
 		int bitmap_num = interp->get_insignia_bitmap();
-		if ( Render_insignias_as_decals && objnum >= 0 && (pm->num_ins > 0) && (bitmap_num >= 0) ) {
+		if ( Render_insignias_as_decals && decals::decalSystemActive() && objnum >= 0 && (pm->num_ins > 0) && (bitmap_num >= 0) ) {
 			for (int ins_idx = 0; ins_idx < pm->num_ins; ins_idx++) {
 				const insignia& ins = pm->ins[ins_idx];
 				// skip insignias not on our detail level

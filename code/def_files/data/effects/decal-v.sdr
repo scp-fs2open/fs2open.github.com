@@ -73,7 +73,7 @@ void main() {
     modelMatrix[2][3] = 0.0;
 
     invModelMatrix = inverse(modelMatrix);
-    // getDecalTransform scales the z axis by -scale.z, so undo both to point along the surface normal
+    // getDecalTransform stores the z axis as -scale.z * fvec; normalize and negate to get the surface normal
     decalDirection = -normalize(mat3(viewMatrix) * modelMatrix[2].xyz);
 	gl_Position = projMatrix * viewMatrix * modelMatrix * vertPosition;
 }
