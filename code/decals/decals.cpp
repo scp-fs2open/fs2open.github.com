@@ -220,11 +220,10 @@ bool Decal::isValid() const  {
 		auto shipp = &Ships[objp->instance];
 		auto model_instance = model_get_instance(shipp->model_instance_num);
 
-		Assertion(submodel >= 0 && submodel < object_get_model(objp)->n_models,
+		// submodel -1 places the decal in the object's frame (insignias and particle decals use it)
+		Assertion(submodel >= -1 && submodel < object_get_model(objp)->n_models,
 				  "Invalid submodel number detected!");
-		auto smi = &model_instance->submodel[submodel];
-
-		if (smi->blown_off) {
+		if (submodel >= 0 && model_instance->submodel[submodel].blown_off) {
 			return false;
 		}
 	} else {
