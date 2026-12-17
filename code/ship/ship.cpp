@@ -14351,9 +14351,13 @@ done_secondary:
 }
 
 // allow_swarm would also skip the cooldown, but fires from a swarm or corkscrew volley's bank while one is in flight
-int ship_fire_secondary_from_packet(object* objp, bool rollback_shot)
+int ship_fire_secondary_from_packet(object* objp, bool rollback_shot, int bank)
 {
 	ship_weapon* swp = &Ships[objp->instance].weapons;
+	// the bank the client fired from, which the server may not have switched to yet
+	if (bank >= 0 && bank < swp->num_secondary_banks) {
+		swp->current_secondary_bank = bank;
+	}
 	if (swp->current_secondary_bank >= 0) {
 		swp->next_secondary_fire_stamp[swp->current_secondary_bank] = timestamp(0);
 	}
