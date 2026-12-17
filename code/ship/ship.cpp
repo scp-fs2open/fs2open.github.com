@@ -14374,13 +14374,24 @@ int ship_fire_secondary_from_packet(object* objp, bool rollback_shot, int bank)
 		swp->current_secondary_bank = bank;
 	}
 
-	// the control flags fire everything else; a bank out of step (an older client sends none) must not fire it twice
-	if (!ship_secondary_is_plain_dumbfire(swp, swp->current_secondary_bank)) {
+	// homing, swarm and corkscrew banks fire from the control flags; a bank out of step (an older client sends none)
+	// would fire them twice
+	const int fired_bank = swp->current_secondary_bank;
+	if (!ship_secondary_is_plain_dumbfire(swp, fired_bank)) {
 		return 0;
 	}
 
-	swp->next_secondary_fire_stamp[swp->current_secondary_bank] = timestamp(0);
-	return ship_fire_secondary(objp, 0, rollback_shot);
+	swp->next_secondary_fire_stamp[fired_bank] = timestamp(0);
+	const int num_fired = ship_fire_secondary(objp, 0, rollback_shot);
+
+	// emptying a bank delays the next one by a second, but the control flags may have switched to it first with only
+	// a cycle's quarter second
+	const int next_bank = swp->current_secondary_bank;
+	if (next_bank >= 0 && next_bank != fired_bank && !ship_secondary_has_ammo(swp, fired_bank) &&
+		timestamp_until(swp->next_secondary_fire_stamp[next_bank]) < 1000) {
+		swp->next_secondary_fire_stamp[next_bank] = timestamp(1000);
+	}
+	return num_fired;
 }
 
 // Goober5000
