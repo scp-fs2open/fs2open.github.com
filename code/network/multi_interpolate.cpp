@@ -90,7 +90,13 @@ void interpolation_manager::interpolate_main(vec3d* pos, matrix* ori, physics_in
 			*last_orient = *ori;
 
 			const physics_snapshot& oldest = _packets.back().snapshot;
-			physics_apply_snapshot_manual(*pos, *ori, pip->vel, pip->desired_vel, pip->rotvel, pip->desired_rotvel, oldest);
+			physics_apply_snapshot_manual(*pos,
+				*ori,
+				pip->vel,
+				pip->desired_vel,
+				pip->rotvel,
+				pip->desired_rotvel,
+				oldest);
 			pip->speed = vm_vec_mag(&pip->vel);
 			pip->fspeed = vm_vec_dot(&ori->vec.fvec, &pip->vel);
 
