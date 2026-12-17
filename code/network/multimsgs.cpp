@@ -7850,16 +7850,11 @@ void send_non_homing_fired_packet(ship* shipp, int banks_or_number_of_missiles_f
 	ADD_DATA(flags);
 	ADD_USHORT(ref_objp->net_signature);
 
-	// The server rewinds every ship to whatever moment this pair resolves to, so it has to name
-	// the moment we actually *drew* ref_objp at.  Interpolation places that MULTI_INTERP_BUFFER_MS
-	// behind the newest packet we hold, so asking for "newest frame received, plus time since it
-	// arrived" aims the rollback at where the target had not got to yet -- which misses, worst on
-	// fast crossing targets where the error is mostly cross-track.
+	// the moment ref_objp was drawn at, which interpolation puts MULTI_INTERP_BUFFER_MS behind the newest packet
 	int last_received_frame, elapsed;
 
 	if (!multi_interpolate_get_render_reference(OBJ_INDEX(ref_objp), last_received_frame, elapsed)) {
-		// nothing names the moment the reference object was drawn at, so fall back to the old
-		// approximation rather than dropping the shot
+		// no usable history: name the newest frame received rather than drop the shot
 		last_received_frame = multi_client_lookup_frame_idx();
 		elapsed = Multi_Timing_Info.get_current_time() - multi_client_lookup_frame_timestamp();
 	}
@@ -7985,10 +7980,8 @@ void process_non_homing_fired_packet(ubyte* data, header* hinfo)
 		int time_after_frame = multi_ship_record_find_time_after_frame(client_frame, frame, static_cast<int>(time_elapsed));
 		Assertion(time_after_frame >= 0, "Primary fire packet processor found an invalid time_after_frame of %d", time_after_frame);
 
-		// interpolate to the moment the client actually saw, not just the frame before it
-		vec3d new_tar_pos;
-		matrix new_tar_ori;
-		multi_ship_record_lookup_interpolated(objp_ref, frame, time_after_frame, &new_tar_pos, &new_tar_ori);
+		vec3d new_tar_pos = multi_ship_record_lookup_position(objp_ref, frame);
+		matrix new_tar_ori = multi_ship_record_lookup_orientation(objp_ref, frame);
 		// find out where the angle to the new primary fire should be, by
 		// rotating the vector
 

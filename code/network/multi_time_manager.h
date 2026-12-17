@@ -8,35 +8,20 @@
 #include <array>
 
 
-// How far behind a source's newest packet the playback clock should sit, in milliseconds.
-// This is the main tuning knob for interpolation.  It buys smoothness at the cost of
-// showing remote ships slightly in the past, so:
-//   - it must exceed a source's per-object update interval, or playback runs past the
-//     newest packet before the next one lands and the object falls back to dead reckoning
-//   - it must stay under (PACKET_INFO_LIMIT - 1) * that interval, or playback falls off
-//     the back of the packet history and the object dead reckons for the opposite reason
-// See the Multi_oo_*_update_times tables in multi_obj.cpp for the intervals in play.
-// Sized against Multi_oo_target_update_times (66/50/30/20ms by update level) rather than
-// the slower tables: your target updates fastest, and it is the one ship where showing the
-// past costs you shots.  Anything slower than this -- distant or rear-arc ships -- falls
-// back to dead reckoning, which is the right answer for a ship you hear from twice a second
-// anyway.
+// How far behind a source's newest packet the playback clock sits.  It must exceed an object's update interval and
+// stay under (PACKET_INFO_LIMIT - 1) times it, or the object falls back to dead reckoning; it is sized against
+// Multi_oo_target_update_times, the fastest table.
 constexpr int MULTI_INTERP_BUFFER_MS = 150;
 
 // How long a window of packets to gather before re-aiming the servo, in milliseconds.
 constexpr int MULTI_CLOCK_WINDOW_MS = 1000;
 
-// Early windows are short and end in a snap rather than a slew.  Skew readings taken while
-// both machines are still settling out of mission load are not representative -- measured
-// ~50ms against a steady state of ~195ms -- so a single early estimate is worth little, and
-// correcting it at slew rate costs seconds of dead reckoning at the start of every mission.
-// Snapping repeatedly over the first couple of seconds rides the estimate down instead.
+// Early windows are short and snap rather than slew: skew measured while both machines settle out of mission load
+// is far from its steady value, and slewing onto it costs seconds of dead reckoning.
 constexpr int MULTI_CLOCK_ACQUIRE_WINDOW_MS = 250;
 constexpr int MULTI_CLOCK_ACQUIRE_WINDOWS = 8;
 
-// A correction larger than this means the source's clock genuinely jumped (mission
-// restart, in-game join, a huge stall) rather than drifted.  Snap instead of slewing;
-// slewing across a gap this size would take painfully long and look worse.
+// A correction larger than this means the source's clock jumped (restart, in-game join, a long stall): snap to it.
 constexpr int MULTI_CLOCK_SNAP_THRESHOLD_MS = 1000;
 
 
@@ -57,18 +42,9 @@ private:
 
 	std::array<int, MAX_PLAYERS> _most_recent_frame;
 
-	// Every machine starts its mission clock independently, at the end of its own
-	// game_level_init(), and nothing ever reconciles them.  On top of that offset sits
-	// the network delay of each individual packet.  So a timestamp that arrived from
-	// another machine cannot be compared against _current_time directly.
-	//
-	// This tracks, per source, the offset that converts our local clock into one that
-	// *is* comparable with that source's packet timestamps, deliberately biased to sit
-	// MULTI_INTERP_BUFFER_MS behind that source's newest packet.  Interpolation reads
-	// the result through get_playback_time().
-	//
-	// It has to be per-source: a client only ever hears from the server, but the server
-	// hears from every client, and no two of those clocks agree.
+	// Each machine starts its mission clock on its own, so a received timestamp cannot be compared with _current_time.
+	// Per source (the server hears from every client), the offset that puts the local clock on that source's clock,
+	// MULTI_INTERP_BUFFER_MS behind its newest packet.
 	struct source_clock {
 		bool acquired;			// have we heard from this source at all?
 		int windows_closed;		// short snapping windows give way to long slewing ones
@@ -105,17 +81,14 @@ public:
 
 	int get_current_time() { return _current_time; }
 
-	int get_last_time() { return _last_time; }
-
 	// Record that a packet stamped remote_time arrived from player_index.  Feeds the servo.
 	void note_packet_time(int player_index, int remote_time);
 
 	// Forget player_index's clock, for when a new player takes that Net_players slot.
 	void reset_source_clock(int player_index);
 
-	// Local time expressed on player_index's clock, biased to sit MULTI_INTERP_BUFFER_MS
-	// behind that source's newest packet.  This -- not get_current_time() -- is what any
-	// comparison against a received timestamp should use.
+	// Local time on player_index's clock, MULTI_INTERP_BUFFER_MS behind its newest packet.  Compare received
+	// timestamps against this, not get_current_time().
 	int get_playback_time(int player_index) const;
 
 	// Same, for the previous frame.
@@ -131,11 +104,6 @@ public:
 	// Convert a local _current_time-relative value into player_index's clock, so it can
 	// be compared against timestamps received from that source.
 	int local_time_to_remote(int player_index, int local_time) const;
-
-	bool source_clock_acquired(int player_index) const
-	{
-		return valid_source(player_index) && _source_clocks[player_index].acquired;
-	}
 
 	// push local time forward or back on clients based on received server times
 	// this will likely only ever be used for in-game joining, which is not ready.

@@ -103,8 +103,7 @@ void multiplayer_timing_info::in_game_set_skip_time(float mission_time)
         _skipped_time = static_cast<int>(mission_time * MILLISECONDS_PER_SECOND);
         _in_game_time_set = true;
 
-        // _current_time is about to move by a large step that has nothing to do with
-        // elapsed time, so every offset measured against the old one is meaningless.
+        // _current_time is about to jump, so offsets measured against it are meaningless
         reset_source_clocks();
     }
 }
@@ -145,10 +144,7 @@ void multiplayer_timing_info::note_packet_time(int player_index, int remote_time
 
     auto& sc = _source_clocks[player_index];
 
-    // How far our clock reads ahead of the timestamp this packet was stamped with.
-    // This is (clock offset + that packet's network delay), and the delay is always
-    // positive, so the *minimum* skew over a window is the cleanest estimate of the
-    // offset alone -- it is the packet that got here fastest.
+    // skew = clock offset + this packet's network delay, so the window's minimum is the best estimate of the offset.
     // remote_time is unchecked network data, so keep the offset arithmetic below inside an int.
     constexpr std::int64_t MAX_SKEW = INT_MAX / 4;
     std::int64_t wide_skew = static_cast<std::int64_t>(_current_time) - remote_time;
@@ -156,10 +152,7 @@ void multiplayer_timing_info::note_packet_time(int player_index, int remote_time
     const auto skew = static_cast<int>(wide_skew);
 
     if (!sc.acquired) {
-        // Nothing is drawing off this clock yet, so take the estimate immediately
-        // instead of slewing in from a meaningless zero.  It is only a rough estimate
-        // though -- one packet, measured while the mission is still starting up -- so
-        // the short windows that follow keep snapping until it settles.
+        // nothing draws off this clock yet, so take the first estimate instead of slewing in from zero
         sc.acquired = true;
         sc.windows_closed = 0;
         sc.offset = -skew - MULTI_INTERP_BUFFER_MS;
@@ -193,9 +186,6 @@ void multiplayer_timing_info::update_source_clocks()
                 sc.target_offset = -sc.window_min_skew - MULTI_INTERP_BUFFER_MS;
             }
 
-            // While still acquiring, take each estimate outright rather than slewing onto
-            // it.  Slewing costs seconds of dead reckoning, and the early samples are poor
-            // enough that one snap onto the first of them lands well short.
             const bool still_acquiring = (sc.windows_closed < MULTI_CLOCK_ACQUIRE_WINDOWS);
 
             if (still_acquiring) {
@@ -216,8 +206,6 @@ void multiplayer_timing_info::update_source_clocks()
             continue;
         }
 
-        // A correction this large is a real discontinuity in the source's clock, not
-        // drift.  Slewing across it would take many seconds of visibly wrong motion.
         if ((diff >= MULTI_CLOCK_SNAP_THRESHOLD_MS) || (diff <= -MULTI_CLOCK_SNAP_THRESHOLD_MS)) {
             sc.offset = sc.target_offset;
             sc.precise_offset = sc.offset;
@@ -228,10 +216,7 @@ void multiplayer_timing_info::update_source_clocks()
             continue;
         }
 
-        // Cap the correction at a quarter of the frame.  Playback time is
-        // (_current_time + offset), so an offset moving faster than the frame itself
-        // would run playback backwards and drag every interpolated ship back with it.
-        // At a quarter, playback always advances, between 0.75x and 1.25x real time.
+        // at most a quarter of the frame, so playback always moves forward (0.75x to 1.25x real time)
         const int max_step = MAX(1, frame_delta / 4);
 
         if (diff > max_step) {
@@ -243,8 +228,7 @@ void multiplayer_timing_info::update_source_clocks()
         }
     }
 
-    // The integer offset slews in whole milliseconds; ships drawn from it would change speed by a millisecond's worth
-    // each step.  The fractional offset follows it at the same quarter-frame rate without the steps.
+    // follows the integer offset at the same rate without its whole-millisecond steps, which would show as speed changes
     const double max_precise_step = MAX(1.0, _frame_ms / 4.0);
     for (auto& sc : _source_clocks) {
         if (sc.acquired) {
@@ -288,8 +272,6 @@ int multiplayer_timing_info::remote_time_to_local(int player_index, int remote_t
         return remote_time;
     }
 
-    // playback == _current_time + offset, so the local time matching remote_time
-    // is remote_time - offset.
     return remote_time - _source_clocks[player_index].offset;
 }
 

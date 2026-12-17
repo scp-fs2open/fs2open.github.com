@@ -6,12 +6,7 @@
 
 struct physics_info;
 
-// How much packet history to keep per object.  This has to span MULTI_INTERP_BUFFER_MS
-// worth of updates or the playback clock falls off the back of the history and the object
-// drops to dead reckoning -- worst for the *fastest* updating objects, since they cover
-// the least wall time per packet.  The tightest rate in the Multi_oo_*_update_times tables
-// is 20ms (LAN players and targets), and 11 intervals of that is 220ms, comfortably over
-// the 150ms buffer.
+// must span MULTI_INTERP_BUFFER_MS at the fastest update rate (20 ms), or playback falls off the back of the history
 constexpr size_t PACKET_INFO_LIMIT = 12;
 
 typedef struct packet_info {
@@ -69,11 +64,8 @@ public:
 	void add_packet(int objnum, int frame, int time_delta, vec3d* position, vec3d* velocity, vec3d* rotational_velocity, vec3d* desired_velocity, vec3d* desired_rotational_velocity, angles* angles, int player_index);
 	void interpolate_main(vec3d* pos, matrix* ori, physics_info* pip, vec3d* last_pos, matrix* last_orient, vec3d* gravity, bool player_ship);
 
-	// Describes the moment this object was last drawn at, as the (server frame, ms after that
-	// frame) pair that multi_ship_record_find_frame() consumes on the server.  Returns false
-	// if there is no usable history.  Fire packets must use this rather than the newest packet
-	// received: interpolation deliberately draws MULTI_INTERP_BUFFER_MS behind that, and the
-	// server rewinds every ship to whatever moment the pair resolves to.
+	// The moment this object was last drawn at, as the (server frame, ms after it) pair multi_ship_record_find_frame()
+	// takes.  False if there is no usable history.
 	bool get_render_reference(int& frame, int& time_after_frame) const;
 	int get_source_player_index() const { return _source_player_index; }
 	// True once some packet, real or synthetic, is as old as the playback clock; until then the object
