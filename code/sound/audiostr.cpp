@@ -734,7 +734,7 @@ void AudioStream::Play (float volume, int looping)
 				Stop_and_Rewind();
 		}
 
-		const int fill_looping = m_bLooping;
+		const bool fill_looping = m_bLooping;
 
 		// loop flag must be set before Cue()!
 		if ( looping )
