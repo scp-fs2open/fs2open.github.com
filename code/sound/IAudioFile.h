@@ -62,6 +62,16 @@ class IAudioFile {
 	virtual bool Cue() = 0;
 
 	/**
+	 * @brief Moves the read position to the given time
+	 *
+	 * Future calls to Read return audio starting at the given time.
+	 *
+	 * @param seconds The time from the start of the stream
+	 * @return @c true if successful, @c false otherwise
+	 */
+	virtual bool Seek(double seconds) = 0;
+
+	/**
 	 * @brief Read audio data into a buffer
 	 *
 	 * Reads up to cbSize bytes of audio data into the buffer. cbSize must be a multiple of the size of one sample

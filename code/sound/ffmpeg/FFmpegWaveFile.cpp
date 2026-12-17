@@ -329,9 +329,36 @@ bool FFmpegWaveFile::Cue()
 {
 	auto err = av_seek_frame(m_ctx->ctx(), m_audioStreamIndex, 0, AVSEEK_FLAG_BYTE);
 
+	m_seekTarget    = -1.0;
+	m_samplesToSkip = 0;
+
 	if (err >= 0) {
 		avcodec_flush_buffers(m_audioCodecCtx);
 		avformat_flush(m_ctx->ctx());
+		// the resampler may still hold samples from the old position
+		setAdjustedAudioProperties(m_audioProps);
+	}
+
+	return err >= 0;
+}
+
+bool FFmpegWaveFile::Seek(double seconds)
+{
+	auto timestamp = av_rescale_q(static_cast<int64_t>(seconds * AV_TIME_BASE), av_make_q(1, AV_TIME_BASE),
+		m_audioStream->time_base);
+	if (m_audioStream->start_time != AV_NOPTS_VALUE) {
+		timestamp += m_audioStream->start_time;
+	}
+
+	auto err = av_seek_frame(m_ctx->ctx(), m_audioStreamIndex, timestamp, AVSEEK_FLAG_BACKWARD);
+
+	if (err >= 0) {
+		avcodec_flush_buffers(m_audioCodecCtx);
+		avformat_flush(m_ctx->ctx());
+		setAdjustedAudioProperties(m_audioProps);
+		// the seek lands on a packet boundary before the target, up to a second early for Ogg; Read drops the rest
+		m_seekTarget    = seconds;
+		m_samplesToSkip = 0;
 	}
 
 	return err >= 0;
@@ -378,17 +405,43 @@ size_t FFmpegWaveFile::getBufferedData(uint8_t* buffer, size_t buffer_size)
 	return 0;
 }
 
+size_t FFmpegWaveFile::skipSeekSamples(uint8_t* data, size_t bytes)
+{
+	if (m_samplesToSkip <= 0) {
+		return bytes;
+	}
+
+	const auto sample_size = static_cast<size_t>(av_get_bytes_per_sample(m_audioProps.format) * getNumChannels());
+	const auto drop        = std::min(bytes, static_cast<size_t>(m_samplesToSkip) * sample_size);
+	memmove(data, data + drop, bytes - drop);
+	m_samplesToSkip -= static_cast<int64_t>(drop / sample_size);
+
+	return bytes - drop;
+}
+
 int FFmpegWaveFile::Read(uint8_t* pbDest, size_t cbSize)
 {
 	size_t buffer_pos = 0;
-	buffer_pos += getBufferedData(pbDest, cbSize);
+	buffer_pos += skipSeekSamples(pbDest, getBufferedData(pbDest, cbSize));
 	if (buffer_pos == cbSize) {
 		return static_cast<int>(buffer_pos);
 	}
 
 	while (m_frameReader->readFrame(m_decodeFrame)) {
 		// Got a new frame
-		auto advance = handleDecodedFrame(m_decodeFrame, pbDest + buffer_pos, cbSize - buffer_pos);
+		if (m_seekTarget >= 0.0) {
+			const auto timestamp = m_decodeFrame->best_effort_timestamp;
+			if (timestamp != AV_NOPTS_VALUE) {
+				const auto start = (m_audioStream->start_time != AV_NOPTS_VALUE) ? m_audioStream->start_time : 0;
+				const auto frame_time = static_cast<double>(timestamp - start) * av_q2d(m_audioStream->time_base);
+				m_samplesToSkip =
+					std::max<int64_t>(0, std::llround((m_seekTarget - frame_time) * m_audioProps.sample_rate));
+			}
+			m_seekTarget = -1.0;
+		}
+
+		auto advance =
+			skipSeekSamples(pbDest + buffer_pos, handleDecodedFrame(m_decodeFrame, pbDest + buffer_pos, cbSize - buffer_pos));
 
 		buffer_pos += advance;
 		Assertion(buffer_pos <= cbSize,
@@ -400,7 +453,7 @@ int FFmpegWaveFile::Read(uint8_t* pbDest, size_t cbSize)
 	}
 
 	// If we are here then the audio stream is finished, write any buffered data
-	buffer_pos += getBufferedData(pbDest + buffer_pos, cbSize - buffer_pos);
+	buffer_pos += skipSeekSamples(pbDest + buffer_pos, getBufferedData(pbDest + buffer_pos, cbSize - buffer_pos));
 
 	if (buffer_pos == 0) {
 		// End of stream has been reached

@@ -162,5 +162,50 @@ ADE_FUNC(getDuration, l_AudioStream, nullptr, "Gets the duration of the stream",
 	return ade_set_args(L, "f", (float)audiostream_get_duration(streamHandle));
 }
 
+ADE_FUNC(seek,
+	l_AudioStream,
+	"number seconds",
+	"Moves playback to the given time from the start of the stream. A playing stream keeps playing from there and a "
+	"paused one resumes from there. Playback starts at the nearest point the decoder can seek to at or before the "
+	"given time.",
+	"boolean",
+	"true on success, false if the stream is invalid or the time is outside the stream")
+{
+	int streamHandle = -1;
+	float seconds    = -1.0f;
+	if (!ade_get_args(L, "of", l_AudioStream.Get(&streamHandle), &seconds)) {
+		return ADE_RETURN_FALSE;
+	}
+
+	if (streamHandle < 0) {
+		return ADE_RETURN_FALSE;
+	}
+
+	if (seconds < 0.0f || seconds > audiostream_get_duration(streamHandle)) {
+		return ADE_RETURN_FALSE;
+	}
+
+	return ade_set_args(L, "b", audiostream_seek(streamHandle, seconds));
+}
+
+ADE_FUNC(getPosition, l_AudioStream, nullptr, "Gets the playback position of the stream", "number", "the position in float seconds from the start of the stream, or nil if invalid")
+{
+	int streamHandle = -1;
+	if (!ade_get_args(L, "o", l_AudioStream.Get(&streamHandle))) {
+		return ADE_RETURN_NIL;
+	}
+
+	if (streamHandle < 0) {
+		return ADE_RETURN_NIL;
+	}
+
+	const auto position = audiostream_get_position(streamHandle);
+	if (position < 0.0) {
+		return ADE_RETURN_NIL;
+	}
+
+	return ade_set_args(L, "f", (float)position);
+}
+
 } // namespace api
 } // namespace scripting

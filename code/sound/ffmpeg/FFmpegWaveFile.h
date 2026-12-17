@@ -44,7 +44,12 @@ class FFmpegWaveFile : public IAudioFile {
 
 	std::unique_ptr<FFmpegAudioReader> m_frameReader;
 
+	double m_seekTarget      = -1.0;
+	int64_t m_samplesToSkip  = 0;
+
 	size_t getBufferedData(uint8_t* buffer, size_t buffer_size);
+
+	size_t skipSeekSamples(uint8_t* data, size_t bytes);
 
   public:
 	FFmpegWaveFile();
@@ -83,6 +88,8 @@ class FFmpegWaveFile : public IAudioFile {
 	 * @return @c true if succesfull, @c false otherwise
 	 */
 	bool Cue() override;
+
+	bool Seek(double seconds) override;
 
 	/**
 	 * @brief Read audio data into a buffer
