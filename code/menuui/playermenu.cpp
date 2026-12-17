@@ -573,6 +573,7 @@ void player_select_set_input_mode(int n)
 		Player_select_input_box.enable();
 		Player_select_input_box.unhide();
 	} else {
+		Player_select_input_box.clear_focus();
 		Player_select_input_box.hide();
 		Player_select_input_box.disable();
 	}
