@@ -1377,14 +1377,14 @@ void snd_set_pos(sound_handle snd_handle, float val, int as_pct)
 
 	// set position as an absolute from 0 to 1
 	if(as_pct){
-		if ((val < 0.0f) || (val > 1.0f))
+		if (!((val >= 0.0f) && (val <= 1.0f)))
 			return;
 		ds_set_position(ds_get_channel(snd_handle), static_cast<uint32_t>((static_cast<float>(snd.size) * val)));
 	} 
 	// set the position as an absolute # of seconds from the beginning of the sound
 	else {
 		float bps;
-		if ((val < 0.0f) || (val > static_cast<float>(Sounds[id_handle.value()].duration) / 1000.0f))
+		if (!((val >= 0.0f) && (val <= static_cast<float>(Sounds[id_handle.value()].duration) / 1000.0f)))
 			return;
 		bps = static_cast<float>(snd.avg_bytes_per_sec);							// data rate
 		ds_set_position(ds_get_channel(snd_handle), static_cast<uint32_t>(bps * val));

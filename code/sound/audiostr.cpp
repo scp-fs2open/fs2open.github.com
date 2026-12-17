@@ -110,6 +110,7 @@ public:
 	void Stop_and_Rewind ();
 	bool Seek (double seconds);
 	double Get_Position ();
+	void unqueueProcessed ();
 	void Fade_and_Destroy ();
 	void Fade_and_Stop();
 	void Resume_After_Device_Loss();
@@ -730,9 +731,9 @@ void AudioStream::Play (float volume, int looping)
 		else
 			m_bLooping = 0;
 
-		// a seek before the first play may have filled to the end of the file without looping
-		if ( m_bLooping && m_fCued )
-			m_bReadingDone = false;
+		// a fill made before the loop flag was set may have stopped at the end of the file; refill from the same point
+		if ( m_bLooping && m_fCued && m_bReadingDone )
+			Seek(Get_Position());
 
 		// Cue for playback if necessary
 		if ( !m_fCued )
@@ -841,6 +842,8 @@ void AudioStream::Stop(int paused)
 // Stop_and_Rewind
 void AudioStream::Stop_and_Rewind (void)
 {
+	SDL_LockMutex(write_lock);
+
 	if (m_fPlaying) {
 		// Stop playback
 		OpenAL_ErrorPrint( alSourceStop(m_source_id) );
@@ -849,17 +852,33 @@ void AudioStream::Stop_and_Rewind (void)
 		m_timer.destructor();
 
 		m_fPlaying = false;
-		m_bIsPaused = false;
 	}
+	m_bIsPaused = false;
 
 	// Detach all buffers; a paused or never-played source leaves its queued buffers unprocessed, so unqueuing misses them
 	OpenAL_ErrorPrint( alSourceStop(m_source_id) );
 	OpenAL_ErrorPrint( alSourcei(m_source_id, AL_BUFFER, 0) );
+	unqueueProcessed();
 
 	m_fCued = false;	// this will cause wave file to start from beginning
 	m_bReadingDone = false;
 	m_read_samples = 0;
 	m_played_samples = 0;
+
+	SDL_UnlockMutex(write_lock);
+}
+
+// a paused source that lost its device stays paused with no voice, and refuses the AL_BUFFER detach
+void AudioStream::unqueueProcessed()
+{
+	ALint buffers_processed = 0;
+	OpenAL_ErrorPrint( alGetSourcei(m_source_id, AL_BUFFERS_PROCESSED, &buffers_processed) );
+
+	while (buffers_processed) {
+		ALuint buffer_id = 0;
+		OpenAL_ErrorPrint( alSourceUnqueueBuffers(m_source_id, 1, &buffer_id) );
+		buffers_processed--;
+	}
 }
 
 bool AudioStream::Seek(double seconds)
@@ -874,8 +893,12 @@ bool AudioStream::Seek(double seconds)
 	// detaching rather than unqueuing: a source that was never played does not mark its queued buffers processed
 	OpenAL_ErrorPrint( alSourceStop(m_source_id) );
 	OpenAL_ErrorPrint( alSourcei(m_source_id, AL_BUFFER, 0) );
+	unqueueProcessed();
 
 	m_bReadingDone = false;
+	m_fade_timer_id = 0;
+	m_finished_id = 0;
+	m_bPastLimit = false;
 
 	const auto target_samples = static_cast<uint64_t>(seconds * m_fileProps.sample_rate);
 	m_read_samples = target_samples;
@@ -907,7 +930,7 @@ double AudioStream::Get_Position()
 	OpenAL_ErrorPrint( alGetSourcei(m_source_id, AL_SOURCE_STATE, &state) );
 
 	// a finished stream plays from the start next, even before the service thread has rewound it
-	if (m_fPlaying && m_bReadingDone && (state == AL_STOPPED)) {
+	if (m_fPlaying && m_bReadingDone && (state == AL_STOPPED) && ds_device_connected()) {
 		SDL_UnlockMutex(write_lock);
 		return 0.0;
 	}

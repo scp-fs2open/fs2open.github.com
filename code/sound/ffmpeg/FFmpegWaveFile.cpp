@@ -382,6 +382,9 @@ size_t FFmpegWaveFile::handleDecodedFrame(AVFrame* av_frame, uint8_t* out_buffer
 	int dest_num_samples = static_cast<int>(buffer_size / sample_size);
 	auto written = swr_convert(m_resampleCtx, &out_buffer, dest_num_samples, (const uint8_t**)av_frame->extended_data,
 							   av_frame->nb_samples);
+	if (written < 0) {
+		return 0;
+	}
 
 	return (size_t)(written * sample_size);
 }
@@ -395,6 +398,9 @@ size_t FFmpegWaveFile::getBufferedData(uint8_t* buffer, size_t buffer_size)
 		const auto sample_size = (av_get_bytes_per_sample(m_audioProps.format) * getNumChannels());
 		int dest_num_samples   = static_cast<int>(buffer_size / sample_size);
 		auto written           = swr_convert(m_resampleCtx, &buffer, dest_num_samples, nullptr, 0);
+		if (written < 0) {
+			return 0;
+		}
 
 		auto advance = (size_t)(written * sample_size);
 		Assertion(advance <= buffer_size,
