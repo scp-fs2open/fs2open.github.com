@@ -291,7 +291,7 @@ static int png_read_bitmap_data(ubyte *image_data, int *bpp, bool expand_gray, p
 	// the engine's only 16 bpp layout is A1R5G5B5, so gray and alpha can't stay at two bytes per pixel
 	const bool gray_alpha = png_get_channels(png_ptr, info_ptr) == 2;
 	const bool gray = expand_gray && png_get_channels(png_ptr, info_ptr) == 1;
-	// the same coverage OpenGL computes from the widened pixels, so Vulkan's 8 bpp path draws it too
+	// gray times alpha, what convert_to_luminance gives at 32 bpp, so both renderers draw it through their 8 bpp path
 	const bool gray_alpha_coverage = gray_alpha && !expand_gray;
 
 	if(bpp)

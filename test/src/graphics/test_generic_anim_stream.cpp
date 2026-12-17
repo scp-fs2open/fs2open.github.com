@@ -183,6 +183,30 @@ TEST_F(GenericAnimStreamTest, eff_stream_keeps_the_blend_mode_of_its_files) {
 	}
 }
 
+// Vulkan draws HUD images through a one-byte path, so a gray PNG locked for the HUD has to come back as 8 bpp, with
+// transparency folded into the gray value the way OpenGL folds it from 32 bpp
+TEST_F(GenericAnimStreamTest, gray_png_locked_for_the_hud_is_8_bpp_coverage) {
+	const struct {
+		const char* file;
+		ubyte coverage;
+	} frames[] = {
+		{"streamgray_0000", 64}, {"streamgray_0001", 200}, {"streamgraya_0000", 100}, {"streamgraya_0001", 100}};
+
+	for (const auto& fr : frames) {
+		const int handle = bm_load_duplicate(fr.file);
+		ASSERT_GE(handle, 0) << fr.file;
+		bitmap* bmp = bm_lock(handle, 8, BMP_AABITMAP);
+		ASSERT_NE(nullptr, bmp) << fr.file;
+		EXPECT_EQ(8, bmp->bpp) << fr.file;
+		const auto bytes = reinterpret_cast<const ubyte*>(bmp->data);
+		for (int px = 0; px < bmp->w * bmp->h; px++) {
+			EXPECT_EQ(fr.coverage, bytes[px]) << fr.file << " pixel " << px;
+		}
+		bm_unlock(handle);
+		bm_release(handle);
+	}
+}
+
 // with S3TC reported as supported the loader leaves DXT frames compressed, so the stream has to decode them itself
 TEST_F(GenericAnimStreamTest, eff_stream_draws_dxt_frames_with_and_without_s3tc) {
 	SCP_vector<ubyte> decoded[2];
