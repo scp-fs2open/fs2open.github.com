@@ -2504,7 +2504,6 @@ void process_netplayer_update_packet( ubyte *data, header *hinfo )
 	}
 }
 
-// reserves the network signatures the ship's hull debris will take, so every machine numbers the pieces the same way
 ushort multi_reserve_debris_signatures(const object* objp)
 {
 	ushort debris_signature = 0;
@@ -2524,7 +2523,6 @@ void send_ship_kill_packet( const object *objp, const object *other_objp, float 
 {
 	int packet_size;
 	ubyte data[MAX_PACKET_SIZE], was_player, extra_death_info, vaporized;
-	ushort debris_signature;
 	ubyte sd;
 
 	// only sendable from the master
@@ -2543,7 +2541,7 @@ void send_ship_kill_packet( const object *objp, const object *other_objp, float 
 	}
 
 	// find out the next network signature that will be used for the debris pieces.
-	debris_signature = vaporized ? 0 : multi_reserve_debris_signatures(objp);
+	const ushort debris_signature = vaporized ? 0 : multi_reserve_debris_signatures(objp);
 
 	BUILD_HEADER(SHIP_KILL);
 	ADD_USHORT(objp->net_signature);

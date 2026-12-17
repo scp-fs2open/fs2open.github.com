@@ -296,7 +296,8 @@ void send_netgame_descript_packet(net_addr *addr, int code);
 // the object is behind the player, etc.
 void send_object_update_packet(int force_all = 0);
 
-// reserve the network signatures a ship's hull debris will take; returns the first
+// reserves the network signatures a ship's hull debris will take, so every machine numbers the pieces the same way;
+// returns the first
 ushort multi_reserve_debris_signatures(const object* objp);
 
 // send a packet indicating a ship has been killed
