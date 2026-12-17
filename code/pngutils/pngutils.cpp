@@ -138,7 +138,7 @@ static int png_read_header_data(int* w, int* h, int* bpp, png_voidp status, png_
 	if (bpp) {
 		// bit depth can also be 16 bit we tell libpng to reduce that to 8 bits so we also need to tell our caller about that
 		auto bits = std::min(8, (int)png_get_bit_depth(png_ptr, info_ptr));
-		auto channels = png_get_channels(png_ptr, info_ptr);
+		const auto channels = png_get_channels(png_ptr, info_ptr);
 		// gray with transparency is widened when it is read
 		const bool gray_alpha = (channels == 2) || (channels == 1 && png_get_valid(png_ptr, info_ptr, PNG_INFO_tRNS) != 0 &&
 			png_get_color_type(png_ptr, info_ptr) == PNG_COLOR_TYPE_GRAY);
@@ -231,7 +231,8 @@ int png_read_header(const SCP_string& b64, int* w, int* h, int* bpp, ubyte* /*pa
  *
  * @param [out] image_data     allocated storage for the bitmap
  * @param [in]  bpp
- * @param [in]  expand_gray    widen gray to 32 bpp, for an image that is drawn in its own colors
+ * @param [in]  expand_gray    widen gray to 32 bpp, for an image that is drawn in its own colors; when false, gray with
+ *                             alpha comes back as 8 bpp coverage
  *
  * @retval true if succesful, false otherwise
  */
@@ -284,19 +285,27 @@ static int png_read_bitmap_data(ubyte *image_data, int *bpp, bool expand_gray, p
 
 	row_pointers = png_get_rows(png_ptr, info_ptr);
 
-	unsigned int width = png_get_image_width(png_ptr, info_ptr);
-	unsigned int height = png_get_image_height(png_ptr, info_ptr);
+	const unsigned int width = png_get_image_width(png_ptr, info_ptr);
+	const unsigned int height = png_get_image_height(png_ptr, info_ptr);
 
-	// the only other 16 bpp layout in the engine is A1R5G5B5, so gray and alpha can't stay at two bytes per pixel
+	// the engine's only 16 bpp layout is A1R5G5B5, so gray and alpha can't stay at two bytes per pixel
 	const bool gray_alpha = png_get_channels(png_ptr, info_ptr) == 2;
 	const bool gray = expand_gray && png_get_channels(png_ptr, info_ptr) == 1;
+	// the same coverage OpenGL computes from the widened pixels, so Vulkan's 8 bpp path draws it too
+	const bool gray_alpha_coverage = gray_alpha && !expand_gray;
 
 	if(bpp)
-		*bpp = (gray_alpha || gray) ? 32 : ((ubyte)(len / width) << 3);
+		*bpp = gray_alpha_coverage ? 8 : ((gray_alpha || gray) ? 32 : ((ubyte)(len / width) << 3));
+
+	SCP_vector<ubyte> rgba_row(gray_alpha_coverage ? static_cast<size_t>(width) * 4 : 0);
 
 	//copy row data to image
 	for (i = 0; i < height; i++) {
-		if (gray_alpha) {
+		if (gray_alpha_coverage) {
+			graphics::util::expand_RA8_to_RGBA(row_pointers[i], rgba_row.data(), width);
+			ubyte* const out_row = &image_data[static_cast<size_t>(i) * width];
+			graphics::util::convert_RGBA8888_to_luminance(rgba_row.data(), out_row, width);
+		} else if (gray_alpha) {
 			graphics::util::expand_RA8_to_RGBA(row_pointers[i], &image_data[static_cast<size_t>(i) * width * 4], width);
 		} else if (gray) {
 			graphics::util::expand_R8_to_RGBA(row_pointers[i], &image_data[static_cast<size_t>(i) * width * 4], width);
@@ -317,7 +326,8 @@ static int png_read_bitmap_data(ubyte *image_data, int *bpp, bool expand_gray, p
  * @param [in]  real_filename  name of the png file to load
  * @param [out] image_data     allocated storage for the bitmap
  * @param [in]  bpp
- * @param [in]  expand_gray    widen gray to 32 bpp, for an image that is drawn in its own colors
+ * @param [in]  expand_gray    widen gray to 32 bpp, for an image that is drawn in its own colors; when false, gray with
+ *                             alpha comes back as 8 bpp coverage
  * @param [in]  cf_type
  *
  * @retval true if succesful, false otherwise
