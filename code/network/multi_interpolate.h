@@ -6,13 +6,16 @@
 
 struct physics_info;
 
-constexpr size_t PACKET_INFO_LIMIT = 4; // we should never need more than 4 packets to do interpolation.  Overwrite the oldest ones if we do.
+// must span MULTI_INTERP_BUFFER_MS at the fastest update rate (20 ms), or playback falls off the back of the history
+constexpr size_t PACKET_INFO_LIMIT = 12;
 
 typedef struct packet_info {
 
-	int frame;							// this allows us to directly compare one packet to another.  
+	int frame;							// this allows us to directly compare one packet to another.
 	int remote_missiontime;				// the remote timestamp that matches this packet.
 	physics_snapshot snapshot;			// the received physics info translated into the physics snapshot type for easy interpolation
+	bool synthetic;						// true if replace_packet() built this, in which case `frame` is a made-up number
+										// and must never be sent back to the server as a rollback reference
 
 	packet_info(int frame_in = 0, int time_in = 0, const vec3d* position_in = &vmd_zero_vector, const vec3d* velocity_in = &vmd_zero_vector, 
 		const vec3d* rotational_velocity_in = &vmd_zero_vector, const vec3d* desired_velocity_in = &vmd_zero_vector, const vec3d* desired_rotational_velocity_in = &vmd_zero_vector,
@@ -20,6 +23,7 @@ typedef struct packet_info {
 	{	
 		frame = frame_in;
 		remote_missiontime = time_in;
+		synthetic = false;
 		snapshot.position = *position_in;
 		snapshot.velocity = *velocity_in;
 		snapshot.rotational_velocity = *rotational_velocity_in;
@@ -59,6 +63,14 @@ public:
 	// adds a new packet, whilst also manually sorting the relevant entries
 	void add_packet(int objnum, int frame, int time_delta, vec3d* position, vec3d* velocity, vec3d* rotational_velocity, vec3d* desired_velocity, vec3d* desired_rotational_velocity, angles* angles, int player_index);
 	void interpolate_main(vec3d* pos, matrix* ori, physics_info* pip, vec3d* last_pos, matrix* last_orient, vec3d* gravity, bool player_ship);
+
+	// The moment this object was last drawn at, as the (server frame, ms after it) pair multi_ship_record_find_frame()
+	// takes.  False if there is no usable history.
+	bool get_render_reference(int& frame, int& time_after_frame) const;
+	int get_source_player_index() const { return _source_player_index; }
+	// True once some packet, real or synthetic, is as old as the playback clock; until then the object
+	// is drawn ahead of it.
+	bool history_reaches_playback() const;
 	void reinterpolate_previous(TIMESTAMP stamp, int prev_packet_index, int next_packet_index,  vec3d& position, matrix& orientation, vec3d& velocity, vec3d& rotational_velocity);
 
 	int get_hull_comparison_frame() const { return _hull_comparison_frame; }
@@ -167,6 +179,11 @@ public:
 void multi_interpolate_clear_all();
 
 void multi_interpolate_clear_helper(int objnum);
+
+// Names the moment objnum was last drawn at, from the newest packet any object of the same source
+// holds at or before it.
+// Returns false if objnum is drawn ahead of the playback clock, or no object holds a real packet that old.
+bool multi_interpolate_get_render_reference(int objnum, int& frame, int& time_after_frame);
 
 void interpolate_main_helper(int objnum, vec3d* pos, matrix* ori, physics_info* pip, vec3d* last_pos, matrix* last_orient, vec3d* gravity, bool player_ship);
 
