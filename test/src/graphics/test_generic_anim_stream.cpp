@@ -207,6 +207,14 @@ TEST_F(GenericAnimStreamTest, gray_png_locked_for_the_hud_is_8_bpp_coverage) {
 	}
 }
 
+// a gray PNG with a transparent color is decoded with an alpha channel, so it has to blend by alpha like one
+TEST_F(GenericAnimStreamTest, gray_png_with_a_transparent_color_blends_by_alpha) {
+	const int handle = bm_load_duplicate("graytrns");
+	ASSERT_GE(handle, 0);
+	EXPECT_TRUE(bm_has_alpha_channel(handle));
+	bm_release(handle);
+}
+
 // with S3TC reported as supported the loader leaves DXT frames compressed, so the stream has to decode them itself
 TEST_F(GenericAnimStreamTest, eff_stream_draws_dxt_frames_with_and_without_s3tc) {
 	SCP_vector<ubyte> decoded[2];
