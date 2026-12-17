@@ -89,6 +89,14 @@ class FFmpegWaveFile : public IAudioFile {
 	 */
 	bool Cue() override;
 
+	/**
+	 * @brief Moves the read position to the given time
+	 *
+	 * Seeks to the packet at or before the time, then drops decoded samples up to it.
+	 *
+	 * @param seconds The time from the start of the stream
+	 * @return @c true if successful, @c false otherwise
+	 */
 	bool Seek(double seconds) override;
 
 	/**

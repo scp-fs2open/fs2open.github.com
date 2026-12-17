@@ -352,9 +352,9 @@ bool FFmpegWaveFile::Seek(double seconds)
 
 	auto err = av_seek_frame(m_ctx->ctx(), m_audioStreamIndex, timestamp, AVSEEK_FLAG_BACKWARD);
 
+	// no avformat_flush here: for WAV it resets the timestamps the discard below needs
 	if (err >= 0) {
 		avcodec_flush_buffers(m_audioCodecCtx);
-		avformat_flush(m_ctx->ctx());
 		setAdjustedAudioProperties(m_audioProps);
 		// the seek lands on a packet boundary before the target, up to a second early for Ogg; Read drops the rest
 		m_seekTarget    = seconds;

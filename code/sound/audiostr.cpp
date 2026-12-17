@@ -161,9 +161,9 @@ protected:
 	float	m_lDefaultVolume;
 
 	size_t m_total_uncompressed_bytes_read;
-	size_t m_read_samples;
-	size_t m_played_samples;
-	size_t m_loop_samples;
+	uint64_t m_read_samples;
+	uint64_t m_played_samples;
+	uint64_t m_loop_samples;
 	size_t m_max_uncompressed_bytes_to_read;
 
 	SDL_Mutex* write_lock;
@@ -730,6 +730,10 @@ void AudioStream::Play (float volume, int looping)
 		else
 			m_bLooping = 0;
 
+		// a seek before the first play may have filled to the end of the file without looping
+		if ( m_bLooping && m_fCued )
+			m_bReadingDone = false;
+
 		// Cue for playback if necessary
 		if ( !m_fCued )
 			Cue ();
@@ -848,18 +852,14 @@ void AudioStream::Stop_and_Rewind (void)
 		m_bIsPaused = false;
 	}
 
-	// Unqueue all buffers
-	ALint buffers_processed = 0;
-	OpenAL_ErrorPrint( alGetSourcei(m_source_id, AL_BUFFERS_PROCESSED, &buffers_processed) );
-
-	while (buffers_processed) {
-		ALuint buffer_id = 0;
-		OpenAL_ErrorPrint( alSourceUnqueueBuffers(m_source_id, 1, &buffer_id) );
-		buffers_processed--;
-	}
+	// Detach all buffers; a paused or never-played source leaves its queued buffers unprocessed, so unqueuing misses them
+	OpenAL_ErrorPrint( alSourceStop(m_source_id) );
+	OpenAL_ErrorPrint( alSourcei(m_source_id, AL_BUFFER, 0) );
 
 	m_fCued = false;	// this will cause wave file to start from beginning
 	m_bReadingDone = false;
+	m_read_samples = 0;
+	m_played_samples = 0;
 }
 
 bool AudioStream::Seek(double seconds)
@@ -871,31 +871,19 @@ bool AudioStream::Seek(double seconds)
 		return false;
 	}
 
-	// stopping marks every queued buffer processed, so all of them can be refilled from the new position
+	// detaching rather than unqueuing: a source that was never played does not mark its queued buffers processed
 	OpenAL_ErrorPrint( alSourceStop(m_source_id) );
-
-	ALint buffers_processed = 0;
-	OpenAL_ErrorPrint( alGetSourcei(m_source_id, AL_BUFFERS_PROCESSED, &buffers_processed) );
-
-	while (buffers_processed) {
-		ALuint buffer_id = 0;
-		OpenAL_ErrorPrint( alSourceUnqueueBuffers(m_source_id, 1, &buffer_id) );
-		buffers_processed--;
-	}
+	OpenAL_ErrorPrint( alSourcei(m_source_id, AL_BUFFER, 0) );
 
 	m_bReadingDone = false;
-	m_bPastLimit = false;
 
-	const auto target_samples = static_cast<size_t>(seconds * m_fileProps.sample_rate);
+	const auto target_samples = static_cast<uint64_t>(seconds * m_fileProps.sample_rate);
 	m_read_samples = target_samples;
 	m_played_samples = target_samples;
 
 	uint num_bytes_written;
-	WriteWaveData(m_cbBufSize, &num_bytes_written, 0);
+	const bool filled = WriteWaveData(m_cbBufSize, &num_bytes_written, 0);
 	m_fCued = true;
-
-	// matches Cue, which counts from the end of the first fill
-	m_total_uncompressed_bytes_read = target_samples * m_fileProps.bytes_per_sample * m_fileProps.num_channels;
 
 	// a paused stream stays stopped with its buffers queued, and unpausing plays them
 	if (m_fPlaying) {
@@ -903,18 +891,32 @@ bool AudioStream::Seek(double seconds)
 	}
 
 	SDL_UnlockMutex(write_lock);
-	return true;
+	return filled;
 }
 
 double AudioStream::Get_Position()
 {
 	SDL_LockMutex(write_lock);
 
+	if (status != ASF_USED) {
+		SDL_UnlockMutex(write_lock);
+		return -1.0;
+	}
+
+	ALint state = AL_STOPPED;
+	OpenAL_ErrorPrint( alGetSourcei(m_source_id, AL_SOURCE_STATE, &state) );
+
+	// a finished stream plays from the start next, even before the service thread has rewound it
+	if (m_fPlaying && m_bReadingDone && (state == AL_STOPPED)) {
+		SDL_UnlockMutex(write_lock);
+		return 0.0;
+	}
+
 	// the offset counts from the oldest buffer still queued, which m_played_samples does not include yet
 	ALint offset = 0;
 	OpenAL_ErrorPrint( alGetSourcei(m_source_id, AL_SAMPLE_OFFSET, &offset) );
 
-	auto samples = m_played_samples + static_cast<size_t>(offset);
+	auto samples = m_played_samples + static_cast<uint64_t>(offset);
 	if (m_loop_samples > 0) {
 		samples %= m_loop_samples;
 	}

@@ -165,9 +165,8 @@ ADE_FUNC(getDuration, l_AudioStream, nullptr, "Gets the duration of the stream",
 ADE_FUNC(seek,
 	l_AudioStream,
 	"number seconds",
-	"Moves playback to the given time from the start of the stream. A playing stream keeps playing from there and a "
-	"paused one resumes from there. Playback starts at the nearest point the decoder can seek to at or before the "
-	"given time.",
+	"Moves playback to the given time from the start of the stream. A playing stream keeps playing from there; a paused "
+	"or stopped stream starts from there when it is unpaused or played.",
 	"boolean",
 	"true on success, false if the stream is invalid or the time is outside the stream")
 {
@@ -181,14 +180,14 @@ ADE_FUNC(seek,
 		return ADE_RETURN_FALSE;
 	}
 
-	if (seconds < 0.0f || seconds > audiostream_get_duration(streamHandle)) {
+	if (!(seconds >= 0.0f && seconds <= audiostream_get_duration(streamHandle))) {
 		return ADE_RETURN_FALSE;
 	}
 
 	return ade_set_args(L, "b", audiostream_seek(streamHandle, seconds));
 }
 
-ADE_FUNC(getPosition, l_AudioStream, nullptr, "Gets the playback position of the stream", "number", "the position in float seconds from the start of the stream, or nil if invalid")
+ADE_FUNC(getPosition, l_AudioStream, nullptr, "Gets the playback position of the stream", "number", "the position in float seconds from the start of the stream (0 once it has stopped or finished), or nil if invalid")
 {
 	int streamHandle = -1;
 	if (!ade_get_args(L, "o", l_AudioStream.Get(&streamHandle))) {
