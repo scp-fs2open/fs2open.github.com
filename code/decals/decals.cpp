@@ -523,7 +523,7 @@ void renderAll() {
 }
 
 void addDecal(creation_info& info, const object* host, int submodel, const vec3d& local_pos, const matrix& local_orient) {
-	if (!Decal_system_active || !Decal_option_active) {
+	if (!decalSystemActive()) {
 		return;
 	}
 	// Silently ignore invalid definition handle since weapons use the default values if the decal option is not present
