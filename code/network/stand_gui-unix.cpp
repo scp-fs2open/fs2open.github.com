@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <iterator>
 #include <cstddef>
+#include <mutex>
 
 // Copy-Paste from http://www.cplusplus.com/faq/sequences/strings/split/#c-tokenizer
 struct split_struct {
@@ -99,12 +100,14 @@ public:
 	{
 		hasName = true;
 		name.assign(newName);
+		SCP_truncate(name, MAX_GAMENAME_LEN);
 	}
 
 	void setPasswd(const char* newPasswd)
 	{
 		hasPasswd = true;
 		passwd.assign(newPasswd);
+		SCP_truncate(passwd, STD_PASSWD_LEN);
 	}
 
 	void execute() override {
@@ -204,8 +207,11 @@ struct LogResource {
 
     long currentTimestamp;
     SCP_list<LogResourceEntry> entries;
+    std::mutex entriesMutex;    // the game thread adds entries while web threads read them
 
     void addEntity(json_t* entity) {
+        std::lock_guard<std::mutex> lock(entriesMutex);
+
         LogResourceEntry entry;
         entry.timestamp = currentTimestamp;
         entry.entity = entity;
@@ -220,13 +226,16 @@ struct LogResource {
     }
 
     json_t* getEntriesAfter(long after) {
+        std::lock_guard<std::mutex> lock(entriesMutex);
+
         json_t *msgs = json_array();
 
         for (std::list<LogResourceEntry>::iterator iter = entries.begin(); iter != entries.end(); ++iter) {
             if (iter->timestamp >= after) {
-                json_t *msg = json_copy(iter->entity);
+                // deep copy: the response is freed outside this lock, and jansson refcounts are not atomic
+                json_t *msg = json_deep_copy(iter->entity);
                 json_object_set_new(msg, "timestamp", json_integer(iter->timestamp));
-                json_array_append(msgs, msg);
+                json_array_append_new(msgs, msg);
             }
         }
 
@@ -271,6 +280,8 @@ static void sendResponse(mg_connection *conn, std::string const& data, HttpStatu
     if (data.length() > 0) {
         headerStream << "Content-Length: " << data.length() << "\r\n";
         headerStream << "Content-Type: application/json\r\n\r\n";
+    } else {
+        headerStream << "Content-Length: 0\r\n\r\n";
     }
 
     std::string resultString;
@@ -432,7 +443,7 @@ json_t* missionGoalsGet(ResourceContext * /*context*/) {
         };
         json_object_set_new(goalEntity, "status", json_string(statusString));
 
-        json_array_append(goals, goalEntity);
+        json_array_append_new(goals, goalEntity);
     }
 
     return goals;
@@ -451,19 +462,19 @@ json_t* playerGet(ResourceContext * /*context*/) {
 
         json_t *obj = json_object();
 
-        json_object_set(obj, "id", json_integer(p.player_id));
-        json_object_set(obj, "address", json_string(address));
-        json_object_set(obj, "ping", json_integer(p.s_info.ping.ping_avg));
-        json_object_set(obj, "host", (MULTI_HOST(p)) ? json_true() : json_false());
-        json_object_set(obj, "observer", (MULTI_OBSERVER(p)) ? json_true() : json_false());
-        json_object_set(obj, "callsign", json_string(p.m_player->callsign));
+        json_object_set_new(obj, "id", json_integer(p.player_id));
+        json_object_set_new(obj, "address", json_string(address));
+        json_object_set_new(obj, "ping", json_integer(p.s_info.ping.ping_avg));
+        json_object_set_new(obj, "host", (MULTI_HOST(p)) ? json_true() : json_false());
+        json_object_set_new(obj, "observer", (MULTI_OBSERVER(p)) ? json_true() : json_false());
+        json_object_set_new(obj, "callsign", json_string(p.m_player->callsign));
         if (p.p_info.ship_class >= 0 && p.p_info.ship_class < ship_info_size()) {
-            json_object_set(obj, "ship", json_string(Ship_info[p.p_info.ship_class].name));
+            json_object_set_new(obj, "ship", json_string(Ship_info[p.p_info.ship_class].name));
         } else {
-            json_object_set(obj, "ship", json_string(""));
+            json_object_set_new(obj, "ship", json_string(""));
         }
 
-        json_array_append(playerList, obj);
+        json_array_append_new(playerList, obj);
     }
 
     return playerList;
@@ -662,6 +673,8 @@ static bool webserverApiRequest(mg_connection *conn, const mg_request_info *ri) 
                 result = r->handler(&context);
                 SDL_UnlockMutex(webapi_dataMutex);
 
+                json_decref(context.requestEntity);
+
                 break;
             }
         }
@@ -675,6 +688,8 @@ static bool webserverApiRequest(mg_connection *conn, const mg_request_info *ri) 
     return false;
 }
 
+static bool webuiFilesDisabled = true;
+
 static void *webserverCallback(enum mg_event event, struct mg_connection *conn) {
     const struct mg_request_info *ri = mg_get_request_info(conn);
 
@@ -685,8 +700,17 @@ static void *webserverCallback(enum mg_event event, struct mg_connection *conn) 
         break;
     }
     case MG_NEW_REQUEST: {
-        bool requestHandled = webserverApiRequest(conn, ri);
-        return requestHandled ? const_cast<char*>("") : NULL;
+        if (webserverApiRequest(conn, ri)) {
+            return const_cast<char*>("");
+        }
+
+        // answer every non-API request here, so mongoose never reaches its OPTIONS, PUT or DELETE handling
+        if (webuiFilesDisabled) {
+            sendResponse(conn, std::string(), HTTP_404_NOT_FOUND);
+            return const_cast<char*>("");
+        }
+
+        return nullptr;
     }
     default:
         break;
@@ -700,6 +724,7 @@ void webapi_shutdown() {
     if (webserverContext) {
         mprintf(("Webapi shutting down\n"));
         mg_stop(webserverContext);
+        webserverContext = nullptr;
     }
 }
 
@@ -717,13 +742,21 @@ void std_configLoaded(multi_global_options *options) {
     char buffer[16];
     sprintf(buffer, "%d", options->webapiPort);
 
+    webuiFilesDisabled = options->webuiRootDirectory.empty();
+    // mongoose maps requests onto the root before our callback; nothing exists under /dev/null/, even for "*"
+    const char *documentRoot = webuiFilesDisabled ? "/dev/null/" : options->webuiRootDirectory.c_str();
+
+    // "$" never gives match_prefix the positive result CGI and SSI need, so no file is run as either
     const char *mgOptions[] = {
         "listening_ports", buffer,
-        "document_root", options->webuiRootDirectory.c_str(),
+        "document_root", documentRoot,
         "num_threads", "4",
+        "enable_directory_listing", "no",
+        "cgi_pattern", "$",
+        "ssi_pattern", "$",
         NULL };
 
-    mprintf(("Webapi starting on port: %d with document root at: %s\n", options->webapiPort, options->webuiRootDirectory.c_str()));
+    mprintf(("Webapi starting on port: %d with document root at: %s\n", options->webapiPort, documentRoot));
 
     webserverContext = mg_start(&webserverCallback, NULL, mgOptions);
 }

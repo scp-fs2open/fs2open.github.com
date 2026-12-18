@@ -3695,7 +3695,7 @@ ADE_FUNC(setName,
 	if (!ade_get_args(L, "s", &name))
 		return ADE_RETURN_FALSE;
 
-	if (strlen(name) > MAX_GAMENAME_LEN + 1) {
+	if (strlen(name) > MAX_GAMENAME_LEN) {
 		return ADE_RETURN_FALSE;
 	}
 
@@ -3727,7 +3727,7 @@ ADE_FUNC(setGameType,
 		if (!ade_get_args(L, "*s", &password)) {
 			return ADE_RETURN_FALSE;
 		}
-		if ((password == nullptr) || (strlen(password) > MAX_PASSWD_LEN + 1)) {
+		if ((password == nullptr) || (strlen(password) > MAX_PASSWD_LEN)) {
 			return ADE_RETURN_FALSE;
 		}
 		strcpy_s(Multi_sg_netgame->passwd, password);
