@@ -66,6 +66,16 @@ TEST_F(FFmpegSeekTest, wav_seek_reads_the_same_samples_as_a_straight_read)
 	expectSeekMatchesStraightRead("seek.wav");
 }
 
+// decoding alone, so a failure here is not mistaken for one in seeking
+TEST_F(FFmpegSeekTest, ogg_reads_the_whole_file)
+{
+	sound::ffmpeg::FFmpegWaveFile file;
+	ASSERT_TRUE(file.Open("seek.ogg"));
+	const auto props = file.getFileProperties();
+	const auto frame = static_cast<size_t>(props.bytes_per_sample * props.num_channels);
+	EXPECT_GT(read(file, SIZE_MAX).size(), frame * props.sample_rate);
+}
+
 TEST_F(FFmpegSeekTest, ogg_seek_reads_the_same_samples_as_a_straight_read)
 {
 	expectSeekMatchesStraightRead("seek.ogg");
