@@ -2690,7 +2690,7 @@ bool VulkanTextureManager::createFallbackShadowTexture()
 		return false;
 	}
 
-	// Clear to the far plane so a shader that does sample this reads "nothing occluding".
+	// Clear to 1, which the LessOrEqual sampler below always reads as "nothing occluding", reversed depth or not.
 	// The clear also gets the image out of eUndefined, which the descriptor's declared
 	// eShaderReadOnlyOptimal layout requires.
 	transitionImageLayout(m_fallbackShadowTexture, SHADOW_DEPTH_FORMAT,

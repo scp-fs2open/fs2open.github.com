@@ -44,6 +44,7 @@ add_file_folder("Graphics"
 	   graphics/test_generic_anim_stream.cpp
 	   graphics/test_material.cpp
 	   graphics/test_post_processing.cpp
+	   graphics/test_reversed_depth.cpp
 	   graphics/test_shader_types.cpp
 )
 
