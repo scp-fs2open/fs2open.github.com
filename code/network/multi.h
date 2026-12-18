@@ -83,6 +83,8 @@ class player;
 //                          events. Goal updates gain a catch-up byte and go to in-game joiners; reset-goal sends them.
 //                          Log entries carry a flag byte, teams, timer padding and display names, and are replayed
 //                          to joiners
+//              12/16/2026 - Added the first debris signature after each ship in destroy-instantly-with-debris sexp
+//                          packets
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64
