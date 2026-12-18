@@ -118,7 +118,12 @@ vec3 getPixelNormal(vec3 frag_position, vec2 tex_coord, inout float alpha, out v
 #else
 	// Use some fancy screen-space derivates to determine the normal of the current pixel by looking at the surrounding pixels
 	vec3 pos_dx = dFdx(frag_position);
+#ifdef VULKAN
+	// Vulkan counts framebuffer y top-down even with the flipped viewport, so dFdy has the opposite sign to OpenGL's
+	vec3 pos_dy = -dFdy(frag_position);
+#else
 	vec3 pos_dy = dFdy(frag_position);
+#endif
 
 	vec3 normal = normalize(cross(pos_dx, pos_dy));
 
