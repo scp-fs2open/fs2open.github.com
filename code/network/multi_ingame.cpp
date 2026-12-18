@@ -1358,7 +1358,7 @@ static p_object* ingame_later_wave_object(const char* ship_name, const short pob
 
 // a support ship has no parse object, so it is set up the way a client sets up one that arrives
 static p_object* ingame_support_ship_object(const char* ship_name, const ushort net_signature, const short ship_class, const int team,
-	const SCP_vector<ubyte>& object_flags)
+	const SCP_vector<ubyte>& object_flags, const vec3d& pos, const matrix& orient)
 {
 	flagset<Object::Object_Flags> listed_object_flags;
 	listed_object_flags.set_from_vector(object_flags);
@@ -1367,6 +1367,8 @@ static p_object* ingame_support_ship_object(const char* ship_name, const ushort 
 		return nullptr;
 	}
 
+	Arriving_support_ship->pos = pos;
+	Arriving_support_ship->orient = orient;
 	Arriving_support_ship->net_signature = net_signature;
 	return Arriving_support_ship;
 }
@@ -1437,7 +1439,8 @@ static bool process_ingame_ship(ubyte* data, int& offset)
 
 	GET_SHORT(pobj_index);
 
-	// a ship at rest gets no position updates, and one with no parse object has no mission-file place to start from
+	// a ship at rest gets position updates only while a player looks at or targets it, and one with no parse object
+	// has no mission-file place to start from
 	vec3d runtime_pos = vmd_zero_vector;
 	matrix runtime_orient = vmd_identity_matrix;
 	if (pobj_index < 0) {
@@ -1467,7 +1470,8 @@ static bool process_ingame_ship(ubyte* data, int& offset)
 		p_objp = ingame_later_wave_object(ship_name, pobj_index, wing_data);
 		later_wave = p_objp != nullptr;
 	} else if (listed_flags[Ship::Ship_Flags::Warped_support]) {
-		p_objp = ingame_support_ship_object(ship_name, net_signature, ship_class, team, object_flags);
+		p_objp = ingame_support_ship_object(ship_name, net_signature, ship_class, team, object_flags, runtime_pos,
+			runtime_orient);
 		support_ship = p_objp != nullptr;
 	} else if (net_signature != 0 && strlen(ship_name) < NAME_LENGTH) {
 		runtime_ship = true;
