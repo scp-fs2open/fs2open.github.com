@@ -1267,7 +1267,7 @@ static bool process_ingame_weapon_banks(ubyte* data, int& offset, short* banks, 
 		if (i < max_banks) {
 			banks[i] = bank;
 			// a mission that keeps the class's weapons leaves this marker in each set's first bank
-			const bool keep_class_weapons = i == 0 && bank == SUBSYS_STATUS_NO_CHANGE;
+			bool keep_class_weapons = i == 0 && bank == SUBSYS_STATUS_NO_CHANGE;
 			ok = ok && ((bank >= -1 && bank < weapon_info_size()) || keep_class_weapons);
 		} else if (bank >= 0) {
 			ok = false;		// a weapon in a bank this build doesn't have
@@ -1676,7 +1676,6 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 			}
 
 			// get the team and slot.  Team and slot will be -1 when it isn't a part of player wing.
-			// So, if not -1, then change the ship type, etc.
 			objp = &Objects[Ships[idx].objnum];		
 			multi_ts_get_team_and_slot(Ships[idx].ship_name, &team_val, &slot_index);
 
@@ -1720,14 +1719,14 @@ static void send_ingame_parse_object(ubyte* data, int& packet_size, const p_obje
 	ADD_SHORT(static_cast<short>(p_obj.ship_class));
 	ADD_FLOAT(p_obj.ship_max_hull_strength);
 	ADD_FLOAT(p_obj.ship_max_shield_strength);
-	const ubyte num_primary_banks = MAX_SHIP_PRIMARY_BANKS;
+	ubyte num_primary_banks = MAX_SHIP_PRIMARY_BANKS;
 	ADD_DATA(num_primary_banks);
 
 	for (int bank : sssp->primary_banks) {
 		ADD_SHORT(static_cast<short>(bank));
 	}
 
-	const ubyte num_secondary_banks = MAX_SHIP_SECONDARY_BANKS;
+	ubyte num_secondary_banks = MAX_SHIP_SECONDARY_BANKS;
 	ADD_DATA(num_secondary_banks);
 
 	for (int bank : sssp->secondary_banks) {
@@ -1843,7 +1842,7 @@ static void send_ingame_support_tally(ubyte* data, int& packet_size)
 static void send_ingame_ships_if_full(net_player* player, ubyte* data, int& packet_size)
 {
 	if (packet_size > (MAX_PACKET_SIZE - INGAME_PACKET_SLOP)) {
-		const ubyte p_type = INGAME_SHIP_LIST_EOP;
+		ubyte p_type = INGAME_SHIP_LIST_EOP;
 		ADD_DATA(p_type);
 		multi_io_send_reliable(player, data, packet_size);
 		BUILD_HEADER(SHIPS_INGAME_PACKET);

@@ -755,6 +755,21 @@ struct collision_thread_data {
 std::unique_ptr<collision_thread_data[]> collision_thread_data_buffer;
 std::atomic_bool collision_processing_done = false;
 
+// Workers read ships' positions and velocities while they check pairs, and applying a hit can
+// change both. So threaded hits are buffered here and applied after every worker has finished,
+// and pairs the workers cannot check (most of their checks apply the hit) are collided then too.
+struct deferred_pair {
+	object* a;
+	object* b;
+	int signature_a;
+	int signature_b;
+};
+SCP_vector<deferred_pair> Deferred_pairs;
+SCP_vector<collision_thread_data::collision_queue_result> Threaded_hits;
+
+// apply_now is false during the sweep, which defers pairs the workers cannot check (see above)
+void obj_collide_pair(object* A, object* B, bool apply_now);
+
 void spin_up_mp_collision() {
 	collision_processing_done.store(false);
 	threading::spin_up_threaded_task(threading::WorkerThreadTask::COLLISION);
@@ -806,11 +821,14 @@ void post_process_threaded_collisions() {
 					thread.queue_results.swap(thread.queue_send);
 				}
 				for (auto& collision : *thread.queue_send) {
+					// a hit's cache entry waits until the hit is applied: -1 lets collide_remove_weapons() delete the weapon
+					if (collision.collision_data.has_value()) {
+						Threaded_hits.push_back(std::move(collision));
+						continue;
+					}
+
 					uint key = (OBJ_INDEX(collision.objs.a) << collision_cache_bitshift) + OBJ_INDEX(collision.objs.b);
 					collider_pair *collision_info = &Collision_cached_pairs[key];
-
-					if (collision.collision_data.has_value())
-						collision.process_collision(&collision.objs, collision.collision_data);
 
 					if (collision.never_recheck) {
 						collision_info->next_check_time = -1;
@@ -830,9 +848,45 @@ void post_process_threaded_collisions() {
 	}
 
 	spin_down_mp_collision();
+
+	// pairs the workers cannot check come first, then the threaded hits. A hit can delete
+	// an object (collide_remove_weapons(), or Lua or SEXPs in a collision hook), so check that
+	// both objects are still the ones that were queued.
+	for (const auto& deferred : Deferred_pairs) {
+		if (deferred.a->signature != deferred.signature_a || deferred.b->signature != deferred.signature_b) {
+			nprintf(("Collision", "Skipping a deferred collision pair: an object was deleted\n"));
+			continue;
+		}
+
+		// obj_collide_pair checks Collides and the other early-outs again on the current state
+		obj_collide_pair(deferred.a, deferred.b, true);
+	}
+	Deferred_pairs.clear();
+
+	for (auto& collision : Threaded_hits) {
+		uint key = (OBJ_INDEX(collision.objs.a) << collision_cache_bitshift) + OBJ_INDEX(collision.objs.b);
+		collider_pair* collision_info = &Collision_cached_pairs[key];
+
+		if (collision.objs.a->signature != collision_info->signature_a ||
+			collision.objs.b->signature != collision_info->signature_b ||
+			!collision.objs.a->flags[Object::Object_Flags::Collides] ||
+			!collision.objs.b->flags[Object::Object_Flags::Collides]) {
+			nprintf(("Collision", "Skipping a threaded collision hit: an object was deleted or stopped colliding\n"));
+			continue;
+		}
+
+		collision.process_collision(&collision.objs, collision.collision_data);
+
+		if (collision.never_recheck) {
+			collision_info->next_check_time = -1;
+		} else {
+			collision_info->next_check_time = collision.objs.next_check_time;
+		}
+	}
+	Threaded_hits.clear();
 }
 
-void obj_collide_pair(object *A, object *B)
+void obj_collide_pair(object* A, object* B, bool apply_now)
 {
     TRACE_SCOPE(tracing::CollidePair);
 
@@ -1025,6 +1079,11 @@ void obj_collide_pair(object *A, object *B)
 
     if ( !check_collision ) return;
 
+	if (threading::is_threading() && !support_mp && !apply_now) {
+		Deferred_pairs.push_back({A, B, A->signature, B->signature});
+		return;
+	}
+
     // Swap them if needed
     if ( swapped ) {
         std::swap(A,B);
@@ -1165,7 +1224,7 @@ void obj_find_overlap_colliders(SCP_vector<int> &overlap_list_out, SCP_vector<in
                 }
 
                 if ( collide ) {
-                    obj_collide_pair(&Objects[in_index], &Objects[overlappers[j]]);
+                    obj_collide_pair(&Objects[in_index], &Objects[overlappers[j]], false);
                 }
             } else {
                 overlappers[j] = overlappers.back();
