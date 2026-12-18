@@ -96,6 +96,10 @@ void multi_ship_record_add_rollback_wep(int wep_objnum);
 // Manage rollback for a frame
 void multi_ship_record_do_rollback();
 
+// Returns the indexes of the recorded frames stamped within the two limits, inclusive
+SCP_vector<int>
+multi_ship_record_frames_between(const TIMESTAMP* timestamps, TIMESTAMP lower_time_limit, TIMESTAMP upper_time_limit);
+
 // Tell the ship record code that it needs to request corrected data
 void multi_ship_record_signal_update(int objnum, TIMESTAMP lower_time_limit, TIMESTAMP higher_time_limit, int prev_packet_index, int current_packet_index);
 
