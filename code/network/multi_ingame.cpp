@@ -1184,7 +1184,8 @@ int multi_ingame_handle_timeout(bool API_Access)
 // these are also defined in multimsgs.h, but the implementations are in the module for the sake of convenience
 //
 
-#define INGAME_PACKET_SLOP		128				// room for the largest single record, a ship record with its position
+// room for the largest single record, a ship record with its position
+constexpr int INGAME_PACKET_SLOP = 128;
 
 static void ingame_ships_packet_abort(header* hinfo)
 {
