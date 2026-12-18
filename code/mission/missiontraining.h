@@ -14,6 +14,9 @@
 
 class TIMESTAMP;
 
+#define MIN_SATISFIED_TIME		(5 * MILLISECONDS_PER_SECOND)
+#define MIN_FAILED_TIME			(7 * MILLISECONDS_PER_SECOND)
+
 extern int Max_directives;
 extern int Training_message_method;
 extern int Training_num_lines;
