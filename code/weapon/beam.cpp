@@ -4242,14 +4242,24 @@ void beam_handle_collisions(beam *b)
 
 							if (trgt->hull_strength < 0) {
 								Weapons[trgt->instance].weapon_flags.set(Weapon::Weapon_Flags::Destroyed_by_weapon);
+								const bool was_dead = trgt->flags[Object::Object_Flags::Should_be_dead];
 								bool armed = weapon_hit(trgt, nullptr, &trgt->pos);
 								maybe_play_conditional_impacts({}, trgt, nullptr, armed, -1, &trgt->pos);
+								// clients skip beam damage to weapons, so the server tells them a missile is gone
+								// (once, if nothing killed it earlier this frame)
+								if (MULTIPLAYER_MASTER && !was_dead) {
+									send_missile_kill_packet(trgt);
+								}
 							}
 						} else {
 							if (!(Game_mode & GM_MULTIPLAYER) || MULTIPLAYER_MASTER) {
 								Weapons[trgt->instance].weapon_flags.set(Weapon::Weapon_Flags::Destroyed_by_weapon);
+								const bool was_dead = trgt->flags[Object::Object_Flags::Should_be_dead];
 								bool armed = weapon_hit(trgt, nullptr, &trgt->pos);
 								maybe_play_conditional_impacts({}, trgt, nullptr, armed, -1, &trgt->pos);
+								if (MULTIPLAYER_MASTER && !was_dead) {
+									send_missile_kill_packet(trgt);
+								}
 							}
 						}
 						
@@ -4261,8 +4271,12 @@ void beam_handle_collisions(beam *b)
 
 					if (!(Game_mode & GM_MULTIPLAYER) || MULTIPLAYER_MASTER) {
 						Weapons[Objects[target].instance].weapon_flags.set(Weapon::Weapon_Flags::Destroyed_by_weapon);
+						const bool was_dead = Objects[target].flags[Object::Object_Flags::Should_be_dead];
 						bool armed = weapon_hit(&Objects[target], nullptr, &Objects[target].pos);
 						maybe_play_conditional_impacts({}, &Objects[target], nullptr, armed, -1, &Objects[target].pos);
+						if (MULTIPLAYER_MASTER && !was_dead) {
+							send_missile_kill_packet(&Objects[target]);
+						}
 					}
 				}
 				break;
