@@ -771,8 +771,9 @@ void hud_wingman_status_set_index(int squad_wing_index, wing *wingp, ship *shipp
 	// this wing is shown on the squadron display
 	shipp->wing_status_wing_index = i2ch(squad_wing_index);
 
-	// for the first wave, if we have a parse object, just use the parse object position
-	if (wingp->current_wave == 1 && pobjp != nullptr)
+	// for the first wave, if we have a parse object, just use the parse object position (a ship that holds a slot
+	// already may have been moved off it when its wing joined the display, so it goes through the check below)
+	if (held_pos < 0 && wingp->current_wave == 1 && pobjp != nullptr)
 	{
 		shipp->wing_status_wing_pos = i2ch(pobjp->pos_in_wing);
 	}
