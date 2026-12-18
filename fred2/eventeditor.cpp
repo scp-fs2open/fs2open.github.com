@@ -637,11 +637,8 @@ void event_editor::OnButtonOk()
 	// invalidate all sexp references to deleted events.
 	for (const auto &event: Mission_events) {
 		if (!event.result) {
-			SCP_string buf = "<" + event.name + ">";
-
 			// force it to not be too long
-			if (SCP_truncate(buf, NAME_LENGTH - 1))
-				buf.back() = '>';
+			SCP_string buf = "<" + SCP_truncate_copy(event.name, NAME_LENGTH - 3) + ">";
 
 			names.emplace_back(event.name, buf);
 		}
