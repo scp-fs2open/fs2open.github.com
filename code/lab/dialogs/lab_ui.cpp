@@ -1259,8 +1259,9 @@ void LabUi::build_weapon_options(ship* shipp) const {
 
 				// Mode dropdown
 				ImGui::TextUnformatted("Turret Aiming:");
-				ImGui::SameLine(150.0f); // Start combo box at 150px
-				ImGui::SetNextItemWidth(200.0f);
+				const float dpi = ImGui::GetStyle().FontScaleDpi;
+				ImGui::SameLine(150.0f * dpi);
+				ImGui::SetNextItemWidth(200.0f * dpi);
 				ImGui::Combo("##AimingMode", &mode, aiming_options, multipart ? 3 : 2);
 
 				auto modeToAimType = [multipart](int this_mode) -> LabTurretAimType {

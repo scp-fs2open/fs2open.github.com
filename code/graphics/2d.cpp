@@ -519,7 +519,7 @@ static bool fullscreen_on_display(os::Viewport* viewport, SDL_Window* window, SD
 	}
 
 	// The renderer cannot be resized mid-session, so a display without a mode of the window's size needs a restart
-	// Scaled size, not pixels: SDL lists display modes in scaled units
+	// Window size, not pixel size: SDL lists display modes in window units
 	int width, height;
 	SDL_DisplayMode target;
 	if (!SDL_GetWindowSize(window, &width, &height) ||
@@ -3837,6 +3837,66 @@ void gr_init_imgui_font()
 
 static bool Imgui_frame_active = false;
 
+// ImGui draws in render pixels and does not know the desktop's scale, so scale it to match the rest of the desktop
+static void gr_imgui_apply_dpi_scale()
+{
+	static ImGuiContext* styled_context = nullptr;
+	static ImGuiStyle base_style;
+	static float applied_scale = 1.0f;
+	static ImFont* bitmap_font = nullptr;
+	static ImFont* vector_font = nullptr;
+
+	// In VR, ImGui is shown in the HMD, where neither the desktop's scale nor the window stretch applies
+	float scale = 1.0f;
+	if (!openxr_enabled()) {
+		float stretch_x = 1.0f;
+		float stretch_y = 1.0f;
+		gr_window_to_render_pos(stretch_x, stretch_y);
+		scale = SDL_GetWindowDisplayScale(os::getSDLMainWindow()) * stretch_x;
+	}
+	// Below 1 the text would be too small, and blurred when the frame is stretched to the window
+	if (!std::isfinite(scale) || scale < 1.0f) {
+		scale = 1.0f;
+	}
+
+	// A new ImGui context starts from its own unscaled style
+	if (styled_context != ImGui::GetCurrentContext()) {
+		styled_context = ImGui::GetCurrentContext();
+		base_style = ImGui::GetStyle();
+		applied_scale = 1.0f;
+
+		// ImGui would pick its built-in font only once, by the first frame's scale, so keep both and follow the scale
+		bitmap_font = nullptr;
+		vector_font = nullptr;
+		ImFontAtlas* atlas = ImGui::GetIO().Fonts;
+		if (atlas->Fonts.empty()) {
+			bitmap_font = atlas->AddFontDefaultBitmap();
+			vector_font = atlas->AddFontDefaultVector();
+			// it lacks a non-breaking space, which would otherwise show as a question mark
+			vector_font->AddRemapChar(0xA0, ' ');
+		}
+	}
+	if (fl_equal(scale, applied_scale)) {
+		return;
+	}
+
+	ImGuiStyle& style = ImGui::GetStyle();
+	style = base_style;
+	style.ScaleAllSizes(scale);
+	style.FontScaleDpi = scale;
+	applied_scale = scale;
+
+	// a mod's own ImGui font stays the default; the size test is the one ImFontAtlas::AddFontDefault() uses
+	ImGuiIO& io = ImGui::GetIO();
+	if (vector_font != nullptr &&
+		(io.FontDefault == nullptr || io.FontDefault == bitmap_font || io.FontDefault == vector_font)) {
+		const float font_size =
+			((style.FontSizeBase > 0.0f) ? style.FontSizeBase : 13.0f) * style.FontScaleMain * style.FontScaleDpi;
+		io.FontDefault = (font_size >= 15.0f) ? vector_font : bitmap_font;
+	}
+	mprintf(("ImGui scale set to %.2f\n", scale));
+}
+
 void gr_imgui_begin_frame()
 {
 	if (Imgui_frame_active) {
@@ -3868,6 +3928,8 @@ void gr_imgui_begin_frame()
 	// mouse while ImGui has it. So ImGui draws its cursor itself then.
 	ImGuiIO& io = ImGui::GetIO();
 	io.MouseDrawCursor = openxr_enabled() && io.WantCaptureMouse;
+
+	gr_imgui_apply_dpi_scale();
 
 	ImGui::NewFrame();
 	Imgui_frame_active = true;

@@ -250,7 +250,7 @@ void OptUi::show_log_filters_window()
 // so nesting them directly in one function trips MSVC's /WX-promoted C4456).
 void OptUi::show_log_filter_list()
 {
-	with_Child("##LogFilterList", ImVec2(0, 150), true)
+	with_Child("##LogFilterList", ImVec2(0, 150 * ImGui::GetStyle().FontScaleDpi), true)
 	{
 		for (auto& filter : outwnd_get_filters()) {
 			bool enabled = filter.enabled;
@@ -268,7 +268,10 @@ void OptUi::show_log_output()
 	SetNextItemWidth(-1.0f);
 	InputTextWithHint("##LogSearch", XSTR("Search log...", -1), log_search, sizeof(log_search));
 
-	with_Child("##LogOutput", ImVec2(0, 300), true, ImGuiWindowFlags_HorizontalScrollbar)
+	with_Child("##LogOutput",
+		ImVec2(0, 300 * ImGui::GetStyle().FontScaleDpi),
+		true,
+		ImGuiWindowFlags_HorizontalScrollbar)
 	{
 		auto& history = outwnd_get_log_history();
 
@@ -310,7 +313,8 @@ void OptUi::build_hdr_calibration_window()
 {
 	with_Window(XSTR("HDR Calibration", -1), &show_hdr_calibration)
 	{
-		ImGui::SetWindowSize(ImVec2(560, 0), ImGuiCond_FirstUseEver);
+		const float dpi = ImGui::GetStyle().FontScaleDpi;
+		ImGui::SetWindowSize(ImVec2(560 * dpi, 0), ImGuiCond_FirstUseEver);
 
 		// Output status
 		if (Gr_hdr_output_active) {
@@ -359,7 +363,7 @@ void OptUi::build_hdr_calibration_window()
 
 		auto* dl = ImGui::GetWindowDrawList();
 		const float paperwhite = (Gr_hdr_paperwhite_nits > 1.0f) ? Gr_hdr_paperwhite_nits : 1.0f;
-		const float pw = 40.0f, ph = 56.0f, gap = 4.0f;
+		const float pw = 40.0f * dpi, ph = 56.0f * dpi, gap = 4.0f * dpi;
 
 		// Paper-white-relative grayscale ramp. Each patch is encoded sRGB so that the
 		// HDR encode pass reproduces the requested nit level (clamped to paper white).
@@ -378,7 +382,7 @@ void OptUi::build_hdr_calibration_window()
 			ImVec2 b(a.x + pw, a.y + ph);
 			dl->AddRectFilled(a, b, IM_COL32(c, c, c, 255));
 		}
-		ImGui::Dummy(ImVec2(n * (pw + gap), ph + 6));
+		ImGui::Dummy(ImVec2(n * (pw + gap), ph + 6 * dpi));
 
 		// Primary color patches (full intensity == paper white) to sanity-check the
 		// BT.709 -> BT.2020 mapping when HDR is active.
@@ -390,7 +394,7 @@ void OptUi::build_hdr_calibration_window()
 			ImVec2 b(a.x + pw, a.y + ph);
 			dl->AddRectFilled(a, b, prim[i]);
 		}
-		ImGui::Dummy(ImVec2(4 * (pw + gap), ph + 6));
+		ImGui::Dummy(ImVec2(4 * (pw + gap), ph + 6 * dpi));
 
 		ImGui::TextWrapped("%s",
 			XSTR("Note: these patches cannot exceed paper white, so tune Peak Luminance in-game by "
