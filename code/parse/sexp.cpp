@@ -19414,7 +19414,18 @@ void sexp_reset_event(int node)
 		else if (event_num == Event_index)
 			Event_pending_action = EventAction::Reset;
 		else
+		{
+			auto eventp = &Mission_events[event_num];
+			int old_flags = eventp->flags;
+			int old_result = eventp->result;
+			int old_count = eventp->count;
 			mission_event_reset(event_num);
+
+			// an event already in its reset state has nothing new to tell clients
+			if (MULTIPLAYER_MASTER &&
+				(old_flags != eventp->flags || old_result != eventp->result || old_count != eventp->count))
+				send_event_update_packet(event_num, EVENT_UPDATE_RESET);
+		}
 	}
 }
 
@@ -19459,6 +19470,9 @@ void sexp_reset_goal(int node)
 		if (goal_num >= 0)
 		{
 			auto goalp = &Mission_goals[goal_num];
+
+			if (MULTIPLAYER_MASTER && goalp->satisfied != GOAL_INCOMPLETE)
+				send_mission_goal_info_packet(goal_num, GOAL_INCOMPLETE, -1);
 
 			goalp->satisfied = GOAL_INCOMPLETE;
 			flush_sexp_tree(goalp->formula);

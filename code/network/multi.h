@@ -88,6 +88,11 @@ class player;
 //                           Ship depart packet: also sent when a warp-out ends, and a client that isn't warping that
 //                             ship out itself removes it then
 //                           Support ship create packet: added the ship's name, class, team and shield state
+//              12/14/2026 - Event updates carry a flag byte in place of the formula, and the event's timestamp, and go
+//                          to in-game joiners; reset-event sends them; clients clear reset times and time failed
+//                          events. Goal updates gain a catch-up byte and go to in-game joiners; reset-goal sends them.
+//                          Log entries carry a flag byte, teams, timer padding and display names, and are replayed
+//                          to joiners
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64
@@ -418,6 +423,8 @@ typedef struct net_player_server_info {
 	int				wing_index_backup;								// in case of fail on the last packet
 	int				wing_index;											// index of the next wing data item to be sent
 	int				ingame_join_flags;								// status flags for an ingame joiner
+	int				log_replay_next = -1;							// next mission log entry an ingame joiner still needs (-1 if none)
+	int				log_replay_end = 0;								// the log's size when that joiner's replay started
 	int				invul_timestamp;									// invulnerability flag timestamp (for respawning after dying)
 	button_info		last_buttons[BUTTON_INFO_SAVE_COUNT];		// button info for sending critical control packets to the server
 	int				last_buttons_id[BUTTON_INFO_SAVE_COUNT];	//
