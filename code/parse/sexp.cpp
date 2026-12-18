@@ -21303,8 +21303,9 @@ void sexp_set_ets_values(int node)
 	// apply ETS settings to specified ships
 	for ( ; node != -1; node = CDR(node)) {
 		auto ship_entry = eval_ship(node);
+		// break, not return: the callback is open and must be ended
 		if (!ship_entry || !ship_entry->has_shipp())
-			return;
+			break;
 
 		if (validate_ship_ets_indxes(ship_entry->shipnum, ets_idx)) {
 			ship_entry->shipp()->engine_recharge_index = ets_idx[ENGINES];
@@ -21672,15 +21673,6 @@ void sexp_set_weapon(int node, bool primary)
 	else
 		ship_entry->shipp()->weapons.secondary_bank_weapons[requested_bank] = windex;
 
-	if (MULTIPLAYER_MASTER)
-	{
-		Current_sexp_network_packet.start_callback();
-		Current_sexp_network_packet.send_ship(ship_entry->shipp());
-		Current_sexp_network_packet.send_bool(primary);
-		Current_sexp_network_packet.send_int(requested_bank);
-		Current_sexp_network_packet.send_int(windex);
-	}
-
 	// Check to see if the optional ammo and rearm_limit settings were supplied
 	if (node >= 0) {
 		requested_ammo = eval_num(node, is_nan, is_nan_forever);
@@ -21706,6 +21698,12 @@ void sexp_set_weapon(int node, bool primary)
 	// Now pass this info on to clients.
 	if (MULTIPLAYER_MASTER)
 	{
+		// started only here, so that a NaN return above cannot leave a callback open in the packet
+		Current_sexp_network_packet.start_callback();
+		Current_sexp_network_packet.send_ship(ship_entry->shipp());
+		Current_sexp_network_packet.send_bool(primary);
+		Current_sexp_network_packet.send_int(requested_bank);
+		Current_sexp_network_packet.send_int(windex);
 		Current_sexp_network_packet.send_int(requested_ammo);
 		Current_sexp_network_packet.send_int(rearm_limit);
 		Current_sexp_network_packet.end_callback();

@@ -81,8 +81,8 @@ void sexp_network_packet::ensure_space_remains(size_t data_size)
         type[i] = packet_data_type::NOT_DATA;
     }
 
-    // if we have an existing argument count we need to update where to put it too
-    if (current_argument_count) {
+    // the open callback's count field moved with the data
+    if (callback_started) {
         argument_count_index = argument_count_index - sub_packet_size;
     }
 
@@ -142,6 +142,8 @@ void sexp_network_packet::set_data(ubyte * received_packet, int num_ubytes)
 {
     offset = 0;
     op_num = -1;
+    // a packet always starts with a new operator, so a bad count from the last one must not carry over
+    current_argument_count = 0;
 
 	const auto r_data_size = std::min(SEXP_MAX_PACKET_SIZE, num_ubytes);
 	memcpy(data, received_packet, static_cast<size_t>(r_data_size));
