@@ -7507,9 +7507,11 @@ void multi_sync_close(bool API_Access)
 		break;
 	case MULTI_SYNC_POST_BRIEFING:
 		multi_sync_post_close(API_Access);
+		chatbox_lose_focus();
 		break;
 	case MULTI_SYNC_INGAME:
 		multi_ingame_sync_close();
+		chatbox_lose_focus();
 		break;
 	}
 	
