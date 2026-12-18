@@ -249,16 +249,8 @@ TEST_F(TextureMaterialTest, an_outer_parse_resumes_after_a_mat_file) {
 	EXPECT_NO_THROW(read_file_text("mat_glow.mat", CF_TYPE_MAPS));
 #endif
 	char outer[] = "$Outer: 1\n";
-	reset_parse(outer);
-	pause_parse();
-	const texture_material* mat = nullptr;
-	try {
-		mat = texture_material_find("mat_intensity_only", CF_TYPE_MAPS);
-	} catch (...) {
-		unpause_parse();
-		throw;
-	}
-	unpause_parse();
+	PauseParseGuard outer_guard(outer, "outer");
+	const texture_material* mat = texture_material_find("mat_intensity_only", CF_TYPE_MAPS);
 	EXPECT_NE(mat, nullptr);
 	EXPECT_EQ(Mp, outer);
 }

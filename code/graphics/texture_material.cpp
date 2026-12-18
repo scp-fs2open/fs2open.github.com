@@ -54,10 +54,8 @@ std::optional<float> parse_glow_value(const char* filename, const char* key, SCP
 	return value;
 }
 
-void parse_texture_material(const char* filename, char* text, texture_material& mat, SCP_vector<SCP_string>& warnings)
+void parse_texture_material(const char* filename, texture_material& mat, SCP_vector<SCP_string>& warnings)
 {
-	reset_parse(text);
-
 	int unknown = 0;
 	// each pass consumes at least one character, so the file length bounds the loop
 	for (int pass = 0; !check_for_eof(); pass++) {
@@ -108,18 +106,14 @@ bool read_texture_material(const char* filename, int dir_type, texture_material&
 	// our own warnings wait until the outer parse is restored, since a debug build can exit from the warning dialog
 	SCP_vector<SCP_string> warnings;
 	bool ok = true;
-	pause_parse();
 	try {
+		PauseParseGuard guard(text.data(), filename);
 		read_file_text(filename, dir_type, text.data(), text_raw.data());
-		parse_texture_material(filename, text.data(), mat, warnings);
+		parse_texture_material(filename, mat, warnings);
 	} catch (const parse::ParseException& e) {
 		mprintf(("TEXTURE MATERIAL: Unable to parse '%s'!  Error message = %s.\n", filename, e.what()));
 		ok = false;
-	} catch (...) {
-		unpause_parse();
-		throw;
 	}
-	unpause_parse();
 
 	for (const auto& warning : warnings)
 		mat_warning(warning);
