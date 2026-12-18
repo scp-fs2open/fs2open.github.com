@@ -15519,7 +15519,12 @@ void sexp_abort_rearm(int node)
 
 		ai_info* aip = &Ai_info[Ships[objp->instance].ai_index];
 
-		// Begin the repair
+		// no support ship is assigned, but a request may still be waiting
+		if (aip->support_ship_objnum < 0) {
+			ai_abort_rearm_request(objp);
+			continue;
+		}
+
 		ai_do_objects_repairing_stuff(objp, &Objects[aip->support_ship_objnum], REPAIR_INFO_ABORT);
 	}
 }
