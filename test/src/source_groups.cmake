@@ -73,6 +73,7 @@ add_file_folder("menuui"
 add_file_folder("mission"
     mission/test_briefing_move_list.cpp
     mission/test_campaign_store.cpp
+    mission/test_missionlog.cpp
 )
 
 add_file_folder("missioneditor"
