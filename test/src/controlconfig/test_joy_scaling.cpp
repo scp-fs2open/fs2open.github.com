@@ -11,9 +11,12 @@ void scale_invert(const CC_bind& bind,
 	int action,
 	CC_type type,
 	float frame_time,
-	int (&axis_in)[CID_JOY_MAX + 1][JOY_NUM_AXES],
+	const int (&axis_in)[CID_JOY_MAX][JOY_NUM_AXES],
+	const float (&mouse_in)[JOY_NUM_AXES],
 	int* axis_out,
 	bool buttons_live);
+
+static const float No_mouse[JOY_NUM_AXES] = {0.0f};
 
 class JoyScalingTest : public ::testing::Test {
   protected:
@@ -133,16 +136,16 @@ TEST_F(JoyScalingTest, ActionsOutsideTheRangeUseTheGlobalSettings)
 
 TEST_F(JoyScalingTest, BoundAxisUsesItsActionSettings)
 {
-	int axis_in[CID_JOY_MAX + 1][JOY_NUM_AXES] = {};
+	int axis_in[CID_JOY_MAX][JOY_NUM_AXES] = {};
 	int axis_out[Action::NUM_VALUES] = {};
 	axis_in[CID_JOY1][JOY_X_AXIS] = JOY_AXIS_CENTER + 5000;
 	const CC_bind bind(CID_JOY1, JOY_X_AXIS);
 
-	scale_invert(bind, Action::BANK, CC_TYPE_AXIS_REL, 0.016f, axis_in, axis_out, true);
+	scale_invert(bind, Action::BANK, CC_TYPE_AXIS_REL, 0.016f, axis_in, No_mouse, axis_out, true);
 	ASSERT_EQ(axis_out[Action::BANK], 0);
 
 	Joy_axis_dead_zone_size[Action::BANK] = 5;
-	scale_invert(bind, Action::BANK, CC_TYPE_AXIS_REL, 0.016f, axis_in, axis_out, true);
+	scale_invert(bind, Action::BANK, CC_TYPE_AXIS_REL, 0.016f, axis_in, No_mouse, axis_out, true);
 	ASSERT_GT(axis_out[Action::BANK], 0);
 }
 

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include "VulkanBarrier.h"
 #include "VulkanBuffer.h"
+#include "VulkanConstants.h"
 #include "VulkanDeletionQueue.h"
 #include "VulkanRenderer.h"
 #include "gr_vulkan.h"
@@ -255,6 +256,9 @@ bool VulkanTextureManager::init(vk::Device device, vk::PhysicalDevice physicalDe
 	                           m_fallback3DView, ImageViewType::Volume3D, 1, false, vk::ImageType::e3D)) {
 		return false;
 	}
+	if (!createFallbackShadowTexture()) {
+		return false;
+	}
 
 	// Check BCx and ETC2 Support
 	auto features = m_physicalDevice.getFeatures();
@@ -298,6 +302,9 @@ bool VulkanTextureManager::init(vk::Device device, vk::PhysicalDevice physicalDe
 	mprintf(("VulkanTextureManager: ETC2 Texture Support = %s\n", supportsETC2 ? "YES" : "NO"));
 	mprintf(("VulkanTextureManager: BCn Texture Support = %s\n", supportsBC ? "YES" : "NO"));
 
+	// reserved up front so returning a fence to the list never allocates in the middle of retiring an upload
+	m_freeUploadFences.reserve(MAX_PENDING_UPLOADS);
+
 	m_initialized = true;
 	return true;
 }
@@ -311,6 +318,10 @@ void VulkanTextureManager::shutdown()
 	// it before destroying the command pool or allocator during shutdown.
 	m_graphicsQueue.waitIdle();
 	processPendingCommandBuffers();
+	for (auto fence : m_freeUploadFences) {
+		m_device.destroyFence(fence);
+	}
+	m_freeUploadFences.clear();
 
 	// Destroy fallback 3D texture
 	if (m_fallback3DView) {
@@ -361,11 +372,26 @@ void VulkanTextureManager::shutdown()
 	if (m_fallback2DArrayAllocation.isValid()) {
 		m_memoryManager->freeAllocation(m_fallback2DArrayAllocation);
 	}
+	if (m_fallbackShadowView) {
+		m_device.destroyImageView(m_fallbackShadowView);
+		m_fallbackShadowView = nullptr;
+	}
+	if (m_fallbackShadowTexture) {
+		m_device.destroyImage(m_fallbackShadowTexture);
+		m_fallbackShadowTexture = nullptr;
+	}
+	if (m_fallbackShadowAllocation.isValid()) {
+		m_memoryManager->freeAllocation(m_fallbackShadowAllocation);
+	}
 
 	// Destroy samplers
 	if (m_defaultSampler) {
 		m_device.destroySampler(m_defaultSampler);
 		m_defaultSampler = nullptr;
+	}
+	if (m_shadowCompareSampler) {
+		m_device.destroySampler(m_shadowCompareSampler);
+		m_shadowCompareSampler = nullptr;
 	}
 
 	for (auto& pair : m_samplerCache) {
@@ -450,8 +476,7 @@ void VulkanTextureManager::pageInStart()
 	for (auto& block : bm_blocks) {
 		for (auto& slot : block) {
 			if (auto* ts = static_cast<tcache_slot_vulkan*>(slot.gr_info)) {
-				ts->pendingPageOut = ts->imageView && !ts->isRenderTarget &&
-					slot.entry.type != BM_TYPE_USER && slot.entry.type != BM_TYPE_3D;
+				ts->pendingPageOut = ts->imageView && bm_is_loaded_from_file(slot.entry);
 			}
 		}
 	}
@@ -462,7 +487,7 @@ void VulkanTextureManager::pageInPrepare() const
 	for (auto& block : bm_blocks) {
 		for (auto& slot : block) {
 			auto* ts = static_cast<tcache_slot_vulkan*>(slot.gr_info);
-			if (ts && (slot.entry.preloaded || slot.entry.ref_count > 0)) {
+			if (ts && bm_is_preloaded_or_locked(slot.entry)) {
 				keepTexture(*ts);
 			}
 		}
@@ -2265,6 +2290,12 @@ vk::DescriptorImageInfo VulkanTextureManager::getFallbackTextureInfo3D()
 	                               vk::ImageLayout::eShaderReadOnlyOptimal};
 }
 
+vk::DescriptorImageInfo VulkanTextureManager::getFallbackShadowMapInfo()
+{
+	return {m_shadowCompareSampler, m_fallbackShadowView,
+	                               vk::ImageLayout::eShaderReadOnlyOptimal};
+}
+
 tcache_slot_vulkan* VulkanTextureManager::getTextureSlot(int handle)
 {
 	(void)this;
@@ -2637,6 +2668,74 @@ vk::ImageView VulkanTextureManager::createImageView(vk::Image image, vk::Format 
 	}
 }
 
+bool VulkanTextureManager::createFallbackShadowTexture()
+{
+	// One layer is enough: sampling clamps the array coordinate to [0, layerCount - 1],
+	// so a cascade index past the end is well defined. The real cascade count is not
+	// known this early anyway -- it follows Shadow_quality, which the renderer applies later.
+	if (!createImage(1, 1, 1, SHADOW_DEPTH_FORMAT, vk::ImageTiling::eOptimal,
+	                 vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eSampled,
+	                 MemoryUsage::GpuOnly, m_fallbackShadowTexture, m_fallbackShadowAllocation)) {
+		nprintf(("vulkan", "Failed to create fallback shadow map image!\n"));
+		return false;
+	}
+
+	m_fallbackShadowView = createImageView(m_fallbackShadowTexture, SHADOW_DEPTH_FORMAT,
+	                                       vk::ImageAspectFlagBits::eDepth, 1, ImageViewType::Array2D);
+	if (!m_fallbackShadowView) {
+		nprintf(("vulkan", "Failed to create fallback shadow map view!\n"));
+		m_device.destroyImage(m_fallbackShadowTexture);
+		m_fallbackShadowTexture = nullptr;
+		m_memoryManager->freeAllocation(m_fallbackShadowAllocation);
+		return false;
+	}
+
+	// Clear to the far plane so a shader that does sample this reads "nothing occluding".
+	// The clear also gets the image out of eUndefined, which the descriptor's declared
+	// eShaderReadOnlyOptimal layout requires.
+	transitionImageLayout(m_fallbackShadowTexture, SHADOW_DEPTH_FORMAT,
+	                      vk::ImageLayout::eUndefined, vk::ImageLayout::eTransferDstOptimal);
+
+	{
+		vk::ImageSubresourceRange range;
+		range.aspectMask = vk::ImageAspectFlagBits::eDepth;
+		range.baseMipLevel = 0;
+		range.levelCount = 1;
+		range.baseArrayLayer = 0;
+		range.layerCount = 1;
+
+		vk::CommandBuffer cmd = beginSingleTimeCommands();
+		cmd.clearDepthStencilImage(m_fallbackShadowTexture, vk::ImageLayout::eTransferDstOptimal,
+		                           vk::ClearDepthStencilValue(1.0f, 0), range);
+		endSingleTimeCommands(cmd);
+	}
+
+	transitionImageLayout(m_fallbackShadowTexture, SHADOW_DEPTH_FORMAT,
+	                      vk::ImageLayout::eTransferDstOptimal, vk::ImageLayout::eShaderReadOnlyOptimal);
+
+	// The renderer's own compare sampler belongs to VulkanShadowMap, which never
+	// initializes while shadows are off. So this fallback needs its own.
+	vk::SamplerCreateInfo samplerInfo;
+	samplerInfo.magFilter = vk::Filter::eNearest;
+	samplerInfo.minFilter = vk::Filter::eNearest;
+	samplerInfo.mipmapMode = vk::SamplerMipmapMode::eNearest;
+	samplerInfo.addressModeU = vk::SamplerAddressMode::eClampToEdge;
+	samplerInfo.addressModeV = vk::SamplerAddressMode::eClampToEdge;
+	samplerInfo.addressModeW = vk::SamplerAddressMode::eClampToEdge;
+	samplerInfo.compareEnable = VK_TRUE;
+	samplerInfo.compareOp = vk::CompareOp::eLessOrEqual;
+	samplerInfo.borderColor = vk::BorderColor::eFloatOpaqueWhite;
+
+	try {
+		m_shadowCompareSampler = m_device.createSampler(samplerInfo);
+	} catch (const vk::SystemError& e) {
+		nprintf(("vulkan", "Failed to create fallback shadow compare sampler: %s\n", e.what()));
+		return false;
+	}
+
+	return true;
+}
+
 bool VulkanTextureManager::createFallbackTexture(vk::Image& outImage, VulkanAllocation& outAlloc,
                                                   vk::ImageView& outView, ImageViewType viewType,
                                                   uint32_t arrayLayers, bool cubemap,
@@ -2778,12 +2877,11 @@ bool VulkanTextureManager::createStagingBuffer(size_t size, vk::Buffer& outBuffe
 {
 	processPendingCommandBuffers();
 	constexpr size_t maxPendingUploadBytes = 64 * 1024 * 1024;
-	constexpr size_t maxPendingUploads = 64;
 	// A single large upload may exceed this limit, but never accumulate more
 	// uploads behind it. Waiting on an upload fence does not submit or retire
 	// the render command buffer currently being recorded.
 	while (!m_pendingCommandBuffers.empty() &&
-	       (m_pendingCommandBuffers.size() >= maxPendingUploads || m_pendingUploadBytes >= maxPendingUploadBytes ||
+	       (m_pendingCommandBuffers.size() >= MAX_PENDING_UPLOADS || m_pendingUploadBytes >= maxPendingUploadBytes ||
 	        size > maxPendingUploadBytes - m_pendingUploadBytes)) {
 		nprintf(("vulkan", "Texture upload budget: waiting with %zu uploads and %zu staging bytes pending\n",
 			m_pendingCommandBuffers.size(), m_pendingUploadBytes));
@@ -2956,7 +3054,15 @@ void VulkanTextureManager::submitUploadAsync(vk::CommandBuffer cmd, vk::Buffer s
 	submitInfo.commandBufferCount = 1;
 	submitInfo.pCommandBuffers = &cmd;
 
-	auto fence = m_device.createFence(vk::FenceCreateInfo{});
+	vk::Fence fence;
+	if (m_freeUploadFences.empty()) {
+		fence = m_device.createFence(vk::FenceCreateInfo{});
+	} else {
+		// fences in the free list are signaled and must be reset before submit
+		m_device.resetFences(m_freeUploadFences.back());
+		fence = m_freeUploadFences.back();
+		m_freeUploadFences.pop_back();
+	}
 	try {
 		m_graphicsQueue.submit(submitInfo, fence);
 	} catch (...) {
@@ -2965,24 +3071,23 @@ void VulkanTextureManager::submitUploadAsync(vk::CommandBuffer cmd, vk::Buffer s
 	}
 	m_pendingCommandBuffers.push_back({cmd, stagingBuffer, stagingAllocation, fence});
 	m_pendingUploadBytes += static_cast<size_t>(stagingAllocation.size);
+	Assertion(m_pendingCommandBuffers.size() <= MAX_PENDING_UPLOADS,
+		"%zu texture uploads are pending; an upload skipped the budget wait in createStagingBuffer",
+		m_pendingCommandBuffers.size());
 }
 
 void VulkanTextureManager::processPendingCommandBuffers()
 {
-	size_t completed = 0;
-	for (auto& pending : m_pendingCommandBuffers) {
-		if (m_device.getFenceStatus(pending.fence) != vk::Result::eSuccess) {
-			break;
-		}
+	// each upload leaves the list as soon as it is released, so a throw from a later fence cannot release it twice
+	while (!m_pendingCommandBuffers.empty() &&
+	       m_device.getFenceStatus(m_pendingCommandBuffers.front().fence) == vk::Result::eSuccess) {
+		auto& pending = m_pendingCommandBuffers.front();
 		m_pendingUploadBytes -= static_cast<size_t>(pending.stagingAllocation.size);
 		m_device.destroyBuffer(pending.stagingBuffer);
 		m_memoryManager->freeAllocation(pending.stagingAllocation);
 		m_device.freeCommandBuffers(m_commandPool, pending.cb);
-		m_device.destroyFence(pending.fence);
-		++completed;
-	}
-	if (completed != 0) {
-		m_pendingCommandBuffers.erase(m_pendingCommandBuffers.begin(), m_pendingCommandBuffers.begin() + completed);
+		m_freeUploadFences.push_back(pending.fence);
+		m_pendingCommandBuffers.erase(m_pendingCommandBuffers.begin());
 	}
 	Assert(m_pendingCommandBuffers.empty() == (m_pendingUploadBytes == 0));
 }

@@ -271,7 +271,7 @@ icon_fade_info	Fading_icons[MAX_FADING_ICONS];
 int				Num_fade_icons;
 
 // voice id's for briefing text
-int Brief_voices[MAX_BRIEF_STAGES];
+int Brief_voices[MAX_BRIEF_STAGES + 1];	// one more for the objectives slide, which has no voice
 
 cmd_brief *Cur_cmd_brief;
 cmd_brief Cmd_briefs[MAX_TVT_TEAMS];
@@ -523,6 +523,20 @@ void brief_set_icon_color(int team)
 	gr_set_color_fast(iff_get_color_by_team(team, -1, 0));
 }
 
+static void brief_text_color_from_iff(color* clr, const char* iff_name, int r, int g, int b, int alpha)
+{
+	int team = iff_lookup(iff_name);
+	if (team >= 0) {
+		auto icon_clr = iff_get_color_by_team(team, -1, 0);
+		if (icon_clr != iff_get_color(Iff_info[team].color_index, 0)) {
+			gr_init_alphacolor(clr, icon_clr->red, icon_clr->green, icon_clr->blue, iff_get_alpha_value(false));
+			return;
+		}
+	}
+
+	gr_init_alphacolor(clr, r, g, b, alpha);
+}
+
 // --------------------------------------------------------------------------------------
 //	brief_move_icon_reset()
 //
@@ -538,17 +552,17 @@ void brief_move_icon_reset()
 
 
 /**
- * Does one time initialization of the briefing and debriefing structures.
- * Namely setting all malloc'ble pointers to NULL.  Called once at game startup.
+ * Initializes the briefing and debriefing structures.
+ * Namely setting all malloc'ble pointers to NULL.  Called at game startup and at each level load.
  */
 void mission_brief_common_init()
 {
 	int i,j;
 
 	// setup brief text colors
-	gr_init_alphacolor( &Brief_color_green, 50, 100, 50, 255 );
-	gr_init_alphacolor( &Brief_color_red, 140, 20, 20, 255 );
-	gr_init_alphacolor( &Brief_color_legacy_neutral, 255, 0, 0, iff_get_alpha_value(false));
+	brief_text_color_from_iff(&Brief_color_friendly, "Friendly", 50, 100, 50, 255);
+	brief_text_color_from_iff(&Brief_color_hostile, "Hostile", 140, 20, 20, 255);
+	brief_text_color_from_iff(&Brief_color_neutral, "Neutral", 255, 0, 0, iff_get_alpha_value(false));
 
 	// extra catch to reset everything that's already loaded - taylor
 	mission_brief_common_reset();
@@ -1916,7 +1930,8 @@ int brief_set_move_list(int new_stage, int current_stage, float time)
 		for ( j = 0; j < newb->num_icons; j++ ) {
 			if ( ( cb->icons[i].id != 0 ) && ( cb->icons[i].id == newb->icons[j].id ) ) {
 				is_gone=0;
-				if ( vm_vec_cmp(&cb->icons[i].pos, &newb->icons[j].pos) ) {
+				// with no time to move in, the icon is drawn at its new position; a mover would divide by zero
+				if ( (time > 0.0f) && vm_vec_cmp(&cb->icons[i].pos, &newb->icons[j].pos) ) {
 
 					k = brief_get_free_move_icon();				
 					if ( k == -1 ) {
@@ -2414,7 +2429,7 @@ void brief_restart_text_wipe()
 void brief_voice_init()
 {
 	int i;
-	for ( i = 0; i < MAX_BRIEF_STAGES; i++ ) {
+	for ( i = 0; i <= MAX_BRIEF_STAGES; i++ ) {
 		Brief_voices[i] = -1;
 	}
 }
