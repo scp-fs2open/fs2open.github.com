@@ -75,6 +75,58 @@ void gr_opengl_bm_init(bitmap_slot* slot)
 void gr_opengl_bm_page_in_start()
 {
 	opengl_preload_init();
+
+	for (auto& block : bm_blocks) {
+		for (auto& slot : block) {
+			auto texture = static_cast<tcache_slot_opengl*>(slot.gr_info);
+			if (texture == nullptr) {
+				continue;
+			}
+
+			texture->pending_page_out = texture->used && bm_is_loaded_from_file(slot.entry);
+		}
+	}
+}
+
+static bool opengl_texture_wanted(int handle)
+{
+	auto texture = bm_get_gr_info<tcache_slot_opengl>(handle);
+
+	return (texture->used && !texture->pending_page_out) || bm_is_preloaded_or_locked(*bm_get_entry(handle));
+}
+
+void gr_opengl_bm_page_in_prepare()
+{
+	for (auto& block : bm_blocks) {
+		for (auto& slot : block) {
+			auto texture = static_cast<tcache_slot_opengl*>(slot.gr_info);
+			if (texture == nullptr || !texture->pending_page_out) {
+				continue;
+			}
+
+			int num_frames = 1;
+			int first_frame = bm_get_base_frame(slot.entry.handle, &num_frames);
+
+			// one wanted frame keeps every frame that shares its texture array
+			bool wanted = false;
+			for (int frame = first_frame; frame < first_frame + num_frames; frame++) {
+				wanted = wanted || opengl_texture_wanted(frame);
+			}
+
+			for (int frame = first_frame; frame < first_frame + num_frames; frame++) {
+				auto frame_texture = bm_get_gr_info<tcache_slot_opengl>(frame);
+				if (wanted) {
+					frame_texture->pending_page_out = false;
+				} else if (frame_texture->used) {
+					gr_bm_free_data(bm_get_slot(frame), true);
+				} else {
+					// a frame that failed to upload can still hold the id of the texture the others free
+					opengl_texture_release_bytes(frame_texture);
+					frame_texture->reset();
+				}
+			}
+		}
+	}
 }
 
 extern bool opengl_texture_slot_valid(int n, int handle);
