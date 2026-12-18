@@ -1206,7 +1206,7 @@ static void ingame_delete_unlisted_ship(int shipnum)
 {
 	nprintf(("Network", "Deleting %s, which the server did not list\n", Ships[shipnum].ship_name));
 	const int entry_index = ship_registry_get_index(Ships[shipnum].ship_name);
-	p_object* p_objp = entry_index >= 0 ? Ship_registry[entry_index].p_objp_or_null() : nullptr;
+	p_object* const p_objp = entry_index >= 0 ? Ship_registry[entry_index].p_objp_or_null() : nullptr;
 	if (p_objp != nullptr && p_objp->created_object == &Objects[Ships[shipnum].objnum]) {
 		p_objp->created_object = nullptr;
 	}
@@ -1241,8 +1241,8 @@ static void ingame_set_wing_gauge_slots(wing* wingp)
 {
 	for (int i = 0; i < wingp->current_count; i++) {
 		ship* shipp = &Ships[wingp->ship_index[i]];
-		auto entry = ship_registry_get(shipp->ship_name);
-		p_object* p_objp = entry != nullptr ? entry->p_objp_or_null() : nullptr;
+		const auto entry = ship_registry_get(shipp->ship_name);
+		p_object* const p_objp = entry != nullptr ? entry->p_objp_or_null() : nullptr;
 		hud_wingman_status_set_index(wingp, shipp, p_objp);
 
 		if (p_objp != nullptr) {
@@ -1478,7 +1478,7 @@ static bool process_ingame_ship(ubyte* data, int& offset)
 	}
 
 	// docked group members hold provisional signatures, so only an already-listed ship counts as a repeat
-	object* existing = multi_get_network_object(net_signature);
+	object* const existing = multi_get_network_object(net_signature);
 	const bool sig_listed = existing != nullptr && existing->type == OBJ_SHIP && Ingame_ship_listed[existing->instance];
 	const bool name_listed = entry != nullptr && entry->status == ShipStatus::PRESENT && entry->shipnum >= 0 &&
 		Ingame_ship_listed[entry->shipnum];
@@ -1560,7 +1560,7 @@ static bool process_ingame_ship(ubyte* data, int& offset)
 	Ships[ship_num].flags.reset();
 	Ships[ship_num].flags.set_from_vector(ship_flags);
 	Ships[ship_num].team = team;
-	Ships[ship_num].wingnum = (int)wing_data;				
+	Ships[ship_num].wingnum = (int)wing_data;
 	Ingame_ship_listed[ship_num] = true;
 
 	return true;
@@ -1584,7 +1584,7 @@ static bool process_ingame_wing(ubyte* data, int& offset, const int bytes_availa
 		get_wing_membership(data, offset, bytes_available, members);
 
 	if (!members_ok) {
-		mprintf(("ABORTING in-game join on a bad member list for wing %d!\n", wingnum));
+		mprintf(("ABORTING in-game join on a bad wing number or member list for wing %d!\n", wingnum));
 		return false;
 	}
 
