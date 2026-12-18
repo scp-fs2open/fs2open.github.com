@@ -82,18 +82,21 @@ class player;
 //                             leader; the ship count is now the count before skips
 //                           In-game join ship list: added a record for each wing (members, leader, totals, wave, gone)
 //                             and left out dying ships and the arriving and departing flags; ship records carry the
-//                             ship's class and parse object index;
-//                             added records for parse objects whose class was swapped and for the support ship tally
+//                             parse object index; added a record for the support ship tally
 //                           Post-sync data: left out dying ships
 //                           Ship depart packet: also sent when a warp-out ends, and a client that isn't warping that
 //                             ship out itself removes it then
 //                           Support ship create packet: added the ship's name, class, team and shield state
 //                           Sexp packet: ship-create sends the ship it made
+//              12/14/2026 - In-game join ships packet carries each ship's class, which the joiner applies before the ship's flags,
+//                            and every parse object a class swap changed
 //              12/14/2026 - Event updates carry a flag byte in place of the formula, and the event's timestamp, and go
 //                          to in-game joiners; reset-event sends them; clients clear reset times and time failed
 //                          events. Goal updates gain a catch-up byte and go to in-game joiners; reset-goal sends them.
 //                          Log entries carry a flag byte, teams, timer padding and display names, and are replayed
 //                          to joiners
+//              12/16/2026 - Added the first debris signature after each ship in destroy-instantly-with-debris sexp
+//                          packets
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64

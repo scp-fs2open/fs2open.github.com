@@ -1249,7 +1249,7 @@ static void ingame_set_wing_gauge_slots(wing* wingp)
 }
 
 // reads every bank that was sent, even past the number this build has, so that offset stays right
-static bool process_ingame_weapon_banks(ubyte* data, int& offset, short* banks, int max_banks)
+static bool process_ingame_weapon_banks(ubyte* data, int& offset, short* banks, const int max_banks)
 {
 	ubyte num_banks;
 	GET_DATA(num_banks);
@@ -1703,7 +1703,6 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 			}
 
 			// get the team and slot.  Team and slot will be -1 when it isn't a part of player wing.
-			// So, if not -1, then change the ship type, etc.
 			objp = &Objects[Ships[idx].objnum];		
 			multi_ts_get_team_and_slot(Ships[idx].ship_name, &team_val, &slot_index);
 
