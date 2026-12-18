@@ -6349,7 +6349,6 @@ void send_post_sync_data_packet(net_player *p, int std_request)
 	for ( so = GET_FIRST(&Ship_obj_list); so != END_OF_LIST(&Ship_obj_list); so = GET_NEXT(so) ) {		
 		shipp = &Ships[Objects[so->objnum].instance];
 
-		// the same ships as counted above
 		if (ship_is_leaving(shipp))
 			continue;
 
@@ -6372,7 +6371,6 @@ void send_post_sync_data_packet(net_player *p, int std_request)
 	for ( so = GET_FIRST(&Ship_obj_list); so != END_OF_LIST(&Ship_obj_list); so = GET_NEXT(so) ) {
 		shipp = &Ships[Objects[so->objnum].instance];
 
-		// the same ships as counted above
 		if (ship_is_leaving(shipp))
 			continue;
 
@@ -6617,7 +6615,6 @@ void process_post_sync_data_packet(ubyte *data, header *hinfo)
 		// attempt to get the object
 		objp = multi_get_network_object(net_sig);
 
-		// get number of primary and secondary banks
 		char num_primary, num_secondary;
 		GET_DATA(num_primary);
 		GET_DATA(num_secondary);
@@ -6660,7 +6657,6 @@ void process_post_sync_data_packet(ubyte *data, header *hinfo)
 
 		shipp->weapons.num_secondary_banks = static_cast<int>(num_secondary);
 
-		// bank selection info
 		shipp->weapons.current_primary_bank = (primary_bank == -1) ? 0 : primary_bank;
 		shipp->weapons.current_secondary_bank = (secondary_bank == -1) ? 0 : secondary_bank;
 
