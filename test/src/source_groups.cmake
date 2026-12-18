@@ -18,6 +18,7 @@ add_file_folder("Autopilot"
 )
 
 add_file_folder("Bmpman"
+    bmpman/test_bmpman_evict.cpp
     bmpman/test_eff.cpp
 )
 
@@ -25,8 +26,9 @@ add_file_folder("CFile"
     cfile/cfile.cpp
 )
 
-add_file_folder("Controlconfig"
+add_file_folder("ControlConfig"
     controlconfig/autoshield.cpp
+    controlconfig/test_abs_axis.cpp
     controlconfig/test_bindings.cpp
 )
 
@@ -40,6 +42,7 @@ add_file_folder("Globalincs"
 
 add_file_folder("Graphics"
 	   graphics/test_font.cpp
+	   graphics/test_generic_anim_stream.cpp
 	   graphics/test_material.cpp
 	   graphics/test_post_processing.cpp
 	   graphics/test_shader_types.cpp
@@ -66,6 +69,10 @@ add_file_folder("Math"
 
 add_file_folder("menuui"
     menuui/test_intel_parse.cpp
+)
+
+add_file_folder("mission"
+    mission/test_campaign_store.cpp
 )
 
 add_file_folder("missioneditor"
