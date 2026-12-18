@@ -68,6 +68,10 @@ struct Decal {
 	vec3d scale;
 	matrix orientation = vmd_identity_matrix;
 
+	// widest angle, in radians, between a surface's normal and the decal's direction at which the decal still draws
+	float angle_cutoff = PI / 4.0f;
+	float angle_fade_start = PI / 6.0f;
+
 	Decal();
 
 	void markForDeletion();
