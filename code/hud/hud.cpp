@@ -3608,6 +3608,7 @@ void hud_gauge_popup_start(int gauge_index, int time)
 		return;
 	}
 
+	// a joiner has no ship until it picks one
 	if (Player_ship == nullptr) {
 		return;
 	}
@@ -3641,6 +3642,7 @@ void hud_gauge_start_flash(int gauge_index)
 
 	size_t num_gauges, i; 
 
+	// a joiner has no ship until it picks one
 	if (Player_ship == nullptr) {
 		return;
 	}

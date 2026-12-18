@@ -17929,9 +17929,8 @@ void multi_sexp_deal_with_ship_flag()
 	while (Current_sexp_network_packet.get_bool(ship_arrived)) 
 	{
 		if (ship_arrived) {
-			Current_sexp_network_packet.get_ship(shipp);
 			// a ship this client has already deleted (an in-game joiner's copy of a dying ship); the rest still apply
-			if (shipp == nullptr) {
+			if (!Current_sexp_network_packet.get_ship(shipp)) {
 				continue;
 			}
 

@@ -8613,7 +8613,7 @@ void ship_actually_depart(int shipnum, int method)
 
 	// in a couple of cases we'll need to send a packet to update clients 
 	// a client that never started this warp-out has no timer to end it; a player's ship sends no warp depart packet
-	bool warp_end =
+	const bool warp_end =
 		(method == SHIP_DEPARTED_WARP) && !Objects[Ships[shipnum].objnum].flags[Object::Object_Flags::Player_ship];
 
 	if (MULTIPLAYER_MASTER && ((method == SHIP_DEPARTED_BAY) || (method == SHIP_VANISHED) || warp_end)) {

@@ -158,21 +158,21 @@ static ParsedDock ingame_parsed_dock(object* first, p_object* first_parsed, obje
 		return ParsedDock::NONE;
 	}
 
-	int first_dockpoint =
+	const int first_dockpoint =
 		model_find_dock_name_index(Ship_info[Ships[first->instance].ship_info_index].model_num, first_name);
-	int second_dockpoint =
+	const int second_dockpoint =
 		model_find_dock_name_index(Ship_info[Ships[second->instance].ship_info_index].model_num, second_name);
 
 	if (first_dockpoint < 0 || second_dockpoint < 0) {
 		return ParsedDock::NONE;
 	}
 
-	bool same = dock_find_dockpoint_used_by_object(first, second) == first_dockpoint &&
+	const bool same = dock_find_dockpoint_used_by_object(first, second) == first_dockpoint &&
 				dock_find_dockpoint_used_by_object(second, first) == second_dockpoint;
 	return same ? ParsedDock::SAME : ParsedDock::DIFFERENT;
 }
 
-static void ingame_send_dock_update(net_player* player, object* objp, object* other_objp, char what)
+static void ingame_send_dock_update(net_player* player, object* objp, object* other_objp, const char what)
 {
 	mprintf(("Join resend %s: %s and %s\n",
 		(what == AI_UPDATE_DOCK) ? "dock" : "undock",
@@ -198,14 +198,14 @@ static void ingame_send_dock_changes(net_player* player)
 				continue;
 			}
 
-			ParsedDock parsed = ingame_parsed_dock(objp, p_objp, other_objp, ptr->docked_objp);
+			const ParsedDock parsed = ingame_parsed_dock(objp, p_objp, other_objp, ptr->docked_objp);
 
 			// a mission-file dock at a dockpoint the model lacks doesn't exist on the server or the joiner
 			if (parsed == ParsedDock::NONE) {
 				continue;
 			}
 
-			bool moved = parsed == ParsedDock::DIFFERENT;
+			const bool moved = parsed == ParsedDock::DIFFERENT;
 			if (!dock_check_find_direct_docked_object(objp, other_objp) || moved) {
 				ingame_send_dock_update(player, objp, other_objp, AI_UPDATE_UNDOCK);
 			}
@@ -1187,7 +1187,7 @@ static void ingame_ships_packet_abort(header* hinfo)
 static void ingame_forget_ship(ship* shipp)
 {
 	// ship_create marks the entry present again if the list recreates this ship
-	int entry_index = ship_registry_get_index(shipp->ship_name);
+	const int entry_index = ship_registry_get_index(shipp->ship_name);
 	if (entry_index >= 0) {
 		Ship_registry[entry_index].status = ShipStatus::EXITED;
 		Ship_registry[entry_index].objnum = -1;
@@ -1215,7 +1215,7 @@ static void ingame_delete_unlisted_ships()
 		}
 
 		nprintf(("Network", "Deleting %s, which the server did not list\n", Ships[idx].ship_name));
-		int entry_index = ship_registry_get_index(Ships[idx].ship_name);
+		const int entry_index = ship_registry_get_index(Ships[idx].ship_name);
 		p_object* p_objp = entry_index >= 0 ? Ship_registry[entry_index].p_objp_or_null() : nullptr;
 		if (p_objp != nullptr && p_objp->created_object == &Objects[Ships[idx].objnum]) {
 			p_objp->created_object = nullptr;
@@ -1322,11 +1322,11 @@ static bool process_ingame_parse_object(ubyte* data, int& offset)
 
 // a later wave's ship: the server names the parse object, which gets the ship's name as a new wave gives it.
 // A docked one is refused, because its group can only be built once.
-static p_object* ingame_later_wave_object(const char* ship_name, short pobj_index, short wingnum)
+static p_object* ingame_later_wave_object(const char* ship_name, const short pobj_index, const short wingnum)
 {
 	p_object* p_objp = Parse_objects.in_bounds(pobj_index) ? &Parse_objects[pobj_index] : nullptr;
 	const char* number = strrchr(ship_name, ' ');
-	int ordinal = (number != nullptr) ? atoi(number + 1) : 0;
+	const int ordinal = (number != nullptr) ? atoi(number + 1) : 0;
 	if (p_objp == nullptr || wingnum < 0 || p_objp->wingnum != wingnum || ordinal <= 0 || object_is_docked(p_objp)) {
 		return nullptr;
 	}
@@ -1342,12 +1342,12 @@ static p_object* ingame_later_wave_object(const char* ship_name, short pobj_inde
 }
 
 // a support ship has no parse object, so it is set up the way a client sets up one that arrives
-static p_object* ingame_support_ship_object(const char* ship_name, ushort net_signature, short ship_class, int team,
+static p_object* ingame_support_ship_object(const char* ship_name, const ushort net_signature, const short ship_class, const int team,
 	const SCP_vector<ubyte>& object_flags)
 {
 	flagset<Object::Object_Flags> listed_object_flags;
 	listed_object_flags.set_from_vector(object_flags);
-	bool no_shields = listed_object_flags[Object::Object_Flags::No_shields];
+	const bool no_shields = listed_object_flags[Object::Object_Flags::No_shields];
 	if (Arriving_support_ship != nullptr || !mission_set_up_server_support_ship(ship_name, ship_class, team, no_shields)) {
 		return nullptr;
 	}
@@ -1370,7 +1370,7 @@ static int ingame_create_runtime_ship(const char* ship_name, short ship_class)
 	return objnum;
 }
 
-// creates one of the server's ships on the joiner; false if the record is bad
+// false if the record is bad
 static bool process_ingame_ship(ubyte* data, int& offset)
 {
 	int team;
@@ -1463,8 +1463,8 @@ static bool process_ingame_ship(ubyte* data, int& offset)
 
 	// docked group members hold provisional signatures, so only an already-listed ship counts as a repeat
 	object* existing = multi_get_network_object(net_signature);
-	bool sig_listed = existing != nullptr && existing->type == OBJ_SHIP && Ingame_ship_listed[existing->instance];
-	bool name_listed = entry != nullptr && entry->status == ShipStatus::PRESENT && entry->shipnum >= 0 &&
+	const bool sig_listed = existing != nullptr && existing->type == OBJ_SHIP && Ingame_ship_listed[existing->instance];
+	const bool name_listed = entry != nullptr && entry->status == ShipStatus::PRESENT && entry->shipnum >= 0 &&
 		Ingame_ship_listed[entry->shipnum];
 
 	if (sig_listed || name_listed) {
@@ -1477,7 +1477,7 @@ static bool process_ingame_ship(ubyte* data, int& offset)
 		return false;
 	}
 
-	// go ahead and create the parse object.  Set the network signature of this guy before
+	// go ahead and create the ship.  Set the network signature of this guy before
 	// creation
 
 	// multi_set_network_signature uncommented by Kazan on 11-04-2004
@@ -1543,8 +1543,8 @@ static bool process_ingame_ship(ubyte* data, int& offset)
 	return true;
 }
 
-// rebuilds one of the server's wings from the ships already created; false if the record is bad
-static bool process_ingame_wing(ubyte* data, int& offset, int bytes_available)
+// false if the record is bad
+static bool process_ingame_wing(ubyte* data, int& offset, const int bytes_available)
 {
 	short wingnum;
 	wing_membership members;
@@ -1552,7 +1552,7 @@ static bool process_ingame_wing(ubyte* data, int& offset, int bytes_available)
 	ubyte gone;
 
 	GET_SHORT(wingnum);
-	bool members_ok = wingnum >= 0 && wingnum < Num_wings &&
+	const bool members_ok = wingnum >= 0 && wingnum < Num_wings &&
 		get_wing_membership(data, offset, bytes_available, members);
 
 	if (!members_ok) {
@@ -1599,7 +1599,7 @@ static bool process_ingame_wing(ubyte* data, int& offset, int bytes_available)
 }
 
 // support ships that left or died before the join were never built here, so the count comes from the server
-static bool process_ingame_support_tally(ubyte* data, int& offset, int bytes_available)
+static bool process_ingame_support_tally(ubyte* data, int& offset, const int bytes_available)
 {
 	int tally;
 
@@ -1821,7 +1821,7 @@ static void send_ingame_ship(ubyte* data, int& packet_size, object* objp)
 
 static void send_ingame_wing(ubyte* data, int& packet_size, wing* wingp)
 {
-	auto wingnum = static_cast<short>(WING_INDEX(wingp));
+	const auto wingnum = static_cast<short>(WING_INDEX(wingp));
 	ADD_SHORT(wingnum);
 	add_wing_membership(data, packet_size, wingp);
 
@@ -1853,14 +1853,14 @@ static void send_ingame_wing(ubyte* data, int& packet_size, wing* wingp)
 	ADD_INT(wingp->total_departed);
 	ADD_INT(wingp->total_vanished);
 	ADD_INT(wave);
-	ubyte gone = is_gone ? 1 : 0;
+	const ubyte gone = is_gone ? 1 : 0;
 	ADD_DATA(gone);
 }
 
 static void send_ingame_support_tally(ubyte* data, int& packet_size)
 {
 	// a support ship still on its way is counted by the joiner itself, when the call is resent or the ship arrives
-	int tally = The_mission.support_ships.tally - ((Arriving_support_ship != nullptr) ? 1 : 0);
+	const int tally = The_mission.support_ships.tally - ((Arriving_support_ship != nullptr) ? 1 : 0);
 	ADD_INT(tally);
 }
 

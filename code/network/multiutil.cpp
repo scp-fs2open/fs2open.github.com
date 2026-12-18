@@ -511,7 +511,7 @@ bool multi_packet_from_server(const header* hinfo)
 		return false;
 	}
 
-	int sender = find_player_index(hinfo->id);
+	const int sender = find_player_index(hinfo->id);
 	return (sender >= 0) && (Net_players[sender].flags & NETINFO_FLAG_AM_MASTER);
 }
 
