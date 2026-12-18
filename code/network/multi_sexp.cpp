@@ -142,6 +142,8 @@ void sexp_network_packet::set_data(ubyte * received_packet, int num_ubytes)
 {
     offset = 0;
     op_num = -1;
+    // a packet always starts with a new operator, so a bad count from the last one must not carry over
+    current_argument_count = 0;
 
 	const auto r_data_size = std::min(SEXP_MAX_PACKET_SIZE, num_ubytes);
 	memcpy(data, received_packet, static_cast<size_t>(r_data_size));

@@ -21303,8 +21303,9 @@ void sexp_set_ets_values(int node)
 	// apply ETS settings to specified ships
 	for ( ; node != -1; node = CDR(node)) {
 		auto ship_entry = eval_ship(node);
+		// break, not return: the callback is open and must be ended
 		if (!ship_entry || !ship_entry->has_shipp())
-			return;
+			break;
 
 		if (validate_ship_ets_indxes(ship_entry->shipnum, ets_idx)) {
 			ship_entry->shipp()->engine_recharge_index = ets_idx[ENGINES];
