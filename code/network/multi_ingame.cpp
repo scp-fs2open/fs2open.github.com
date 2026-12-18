@@ -1245,7 +1245,8 @@ static void ingame_set_wing_gauge_slots(wing* wingp)
 		p_object* const p_objp = entry != nullptr ? entry->p_objp_or_null() : nullptr;
 		hud_wingman_status_set_index(wingp, shipp, p_objp);
 
-		if (p_objp != nullptr) {
+		// the parse object's wing index also picks the ship's loadout slot, so one it already has is kept
+		if (p_objp != nullptr && p_objp->wing_status_wing_index < 0) {
 			p_objp->wing_status_wing_index = shipp->wing_status_wing_index;
 			p_objp->wing_status_wing_pos = shipp->wing_status_wing_pos;
 		}
