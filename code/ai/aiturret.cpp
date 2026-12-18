@@ -1969,6 +1969,7 @@ bool turret_fire_weapon(int weapon_num,
 					turret->turret_last_fired = _timestamp();
 
 					wp->target_num = turret->turret_enemy_objnum;
+					wp->target_sig = (turret->turret_enemy_objnum >= 0) ? Objects[turret->turret_enemy_objnum].signature : -1;
 					// AL 1-6-97: Store pointer to turret subsystem
 					wp->turret_subsys = turret;	
 
@@ -2105,7 +2106,8 @@ void turret_swarm_fire_from_turret(turret_swarm_info *tsi)
 	// do other cool stuff if weapon is created.
 	if (weapon_objnum > -1) {
 		Weapons[Objects[weapon_objnum].instance].turret_subsys = tsi->turret;
-		Weapons[Objects[weapon_objnum].instance].target_num = tsi->turret->turret_enemy_objnum;
+		Weapons[Objects[weapon_objnum].instance].target_num = tsi->target_objnum;
+		Weapons[Objects[weapon_objnum].instance].target_sig = (tsi->target_objnum >= 0) ? Objects[tsi->target_objnum].signature : -1;
 
 		Ships[Objects[tsi->parent_objnum].instance].last_fired_turret = tsi->turret;
 		tsi->turret->last_fired_weapon_info_index = tsi->weapon_class;
