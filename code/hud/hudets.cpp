@@ -267,6 +267,11 @@ void ets_update_max_speed(object* ship_objp)
 	Assertion(ship_objp != nullptr, "Invalid object pointer passed!");
 	Assertion(ship_objp->type == OBJ_SHIP, "Object needs to be a ship object!");
 
+	// Unpowered ships have no functioning ETS to change their speed.
+	if (Ship_info[Ships[ship_objp->instance].ship_info_index].power_output == 0.0f) {
+		return;
+	}
+
 	// calculate the top speed of the ship based on the energy flow to engines
 	// (note: this doesn't need the power factor; see comments in ets_get_max_speed())
 	float x = Energy_levels[Ships[ship_objp->instance].engine_recharge_index];
@@ -401,6 +406,11 @@ void set_recharge_rates(object* obj, int shields, int weapons, int engines) {
 // engines to their default levels (regardless of whether the ship has power or an ETS)
 void set_default_recharge_rates(object* obj)
 {
+	Assertion(obj->type == OBJ_SHIP, "Can't set ets values on a non-ship");
+	if (obj->type != OBJ_SHIP) {
+		return;
+	}
+
 	int ship_properties = ets_properties(obj);
 
 	// the default charge rate depends on what systems are on each ship
