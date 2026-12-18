@@ -1068,15 +1068,12 @@ static void ingame_delete_unlisted_ships()
 }
 
 // a ship gets its gauge slot from its parse object, which has none if the joiner never created that wing (it arrived
-// after the mission started), so those ships get a slot here
+// after the mission started) and holds the previous wave's slot for a later wave, so every ship is placed here in the
+// wing's order
 static void ingame_set_wing_gauge_slots(wing* wingp)
 {
 	for (int i = 0; i < wingp->current_count; i++) {
 		ship* shipp = &Ships[wingp->ship_index[i]];
-		if (shipp->wing_status_wing_index >= 0) {
-			continue;
-		}
-
 		auto entry = ship_registry_get(shipp->ship_name);
 		p_object* p_objp = entry != nullptr ? entry->p_objp_or_null() : nullptr;
 		hud_wingman_status_set_index(wingp, shipp, p_objp);

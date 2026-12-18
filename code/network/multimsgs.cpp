@@ -2965,7 +2965,7 @@ void send_wing_create_packet( wing *wingp, int num_created, int num_requested, i
 	val = wingp->current_wave - 1;
 	ADD_INT(val);
 	ADD_INT(pre_create_skipped);
-	static_assert(MAX_SHIPS_PER_WING < 32, "skipped_positions has one bit for each ship in a wing, and a negative value means the client decides");
+	static_assert(MAX_SHIPS_PER_WING < 32, "skipped_positions has one bit for each ship in a wing");
 	ADD_INT(skipped_positions);
 	add_wing_membership(data, packet_size, wingp);
 	
