@@ -533,11 +533,18 @@ int create_object_on_grid(int waypoint_instance, bool prop)
 
 void fix_prop_name(int prop)
 {
+	auto propp = prop_id_lookup(prop);
+	int entry_index = prop_registry_get_index(propp->prop_name);
+
 	int i = 1;
 
 	do {
-		sprintf(prop_id_lookup(prop)->prop_name, "U.R.A. Dummy %d", i++);
+		sprintf(propp->prop_name, "U.R.A. Dummy %d", i++);
 	} while (query_prop_name_duplicate(prop));
+
+	// keep the prop registry in sync
+	if (entry_index >= 0 && Prop_registry[entry_index].propnum == prop)
+		prop_registry_rename(entry_index, propp->prop_name, true);
 }
 
 void fix_ship_name(int ship)
@@ -1929,6 +1936,12 @@ int internal_integrity_check()
 				Int3();
 		}
 
+	for (const auto& propp : Props)
+		if (propp.has_value()) {
+			verify_sexp_tree(propp->spawn_cue);
+			verify_sexp_tree(propp->despawn_cue);
+		}
+
 	return 0;
 }
 
@@ -2088,6 +2101,14 @@ int reference_handler(const char *name, sexp_ref_type type, int obj)
 
 			case sexp_src::WING_DEPARTURE:
 				sprintf(text, "the departure cue of wing \"%s\"", Wings[n].name);
+				break;
+
+			case sexp_src::PROP_SPAWN:
+				sprintf(text, "the spawn cue of prop \"%s\"", Props[n]->prop_name);
+				break;
+
+			case sexp_src::PROP_DESPAWN:
+				sprintf(text, "the despawn cue of prop \"%s\"", Props[n]->prop_name);
 				break;
 
 			case sexp_src::EVENT:
@@ -2287,6 +2308,17 @@ int sexp_reference_handler(int node, sexp_src source, int source_index, char *ms
 			Wing_editor_dialog.select_sexp_node = node;
 			unmark_all();
 			mark_wing(n);
+			break;
+
+		case sexp_src::PROP_SPAWN:
+		case sexp_src::PROP_DESPAWN:
+			Prop_editor_dialog.SetWindowPos(&Fred_main_wnd->wndTop, 0, 0, 0, 0,
+				SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE);
+			Prop_editor_dialog.ShowWindow(SW_RESTORE);
+
+			Prop_editor_dialog.select_sexp_node = node;
+			unmark_all();
+			mark_object(Props[n]->objnum);
 			break;
 
 		case sexp_src::EVENT:

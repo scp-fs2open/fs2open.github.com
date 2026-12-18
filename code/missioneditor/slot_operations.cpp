@@ -333,6 +333,11 @@ static void reassign_prop_slot(int from, int to, const FredPropSlotConfig& /*cfg
 	// Object back-reference.
 	Objects[Props[to]->objnum].instance = to;
 
+	// Prop_registry caches the propnum on its entries, as Ship_registry does the shipnum.
+	int reg = prop_registry_get_index(Props[to]->prop_name);
+	if (reg >= 0)
+		Prop_registry[reg].propnum = to;
+
 	// Keep obj_used_list prop order in sync with Props[] index order, so UI
 	// lists that walk it (like the Scene Browser) reflect the new order.  The
 	// re-sort is a total rebuild, so a caller making a batch of reassignments
