@@ -111,7 +111,7 @@ void fish_flush(fish *f)
 	}
 
 	// Catch and release or something
-	if (f->anim.first_frame != -1) {
+	if (f->anim.num_frames > 0) {
 		generic_anim_unload(&f->anim);
 	}
 
@@ -171,7 +171,7 @@ void fishtank_stop()
 
 	// Release stuff		
 	for (fish& f : All_fish) {
-		if (f.anim.first_frame != -1) {
+		if (f.anim.num_frames > 0) {
 			generic_anim_unload(&f.anim);
 		}
 		f.swimming = false;
@@ -260,6 +260,7 @@ void fishtank_process()
 		if (f.onscreen && !onscreen) {
 			// Small chance to yeet the fish instead of flushing it. I didn't come up with this language. Don't ask me.
 			if (frand_range(0.0f, 1.0f) < 0.3f) {
+				fish_flush(&f);
 				it = All_fish.erase(it);
 			} else {
 				fish_flush(&f); // Flush the fish and keep it in the pool. How does that make sense?
