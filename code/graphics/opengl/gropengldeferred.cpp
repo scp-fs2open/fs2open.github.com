@@ -559,7 +559,7 @@ void gr_opengl_deferred_lighting_finish()
 			data->fog_color.xyz.z = b / 255.f;
 			data->zNear           = Min_draw_distance;
 			data->zFar            = Max_draw_distance;
-			data->clip_inf_dist	  = Neb2_fog_skybox_clip_distance;
+			data->clip_inf_dist	  = neb2_get_fog_skybox_clip_distance();
 			data->clip_dist       = Neb2_fog_clip_distance;
 		});
 
@@ -668,7 +668,8 @@ void gr_opengl_deferred_lighting_finish()
 			// then volumetrics are only correct while the targets exactly match the viewport.
 			opengl_draw_full_screen_textured(0.0f, 0.0f, 1.0f, 1.0f);
 		}
-		GL_state.Texture.Enable(Scene_emissive_texture);
+		// Enable() would return early, since unit 1 still holds the emissive texture, and leave a 3D unit active
+		GL_state.Texture.SetActiveUnit(1);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 
 		gr_end_view_matrix();
