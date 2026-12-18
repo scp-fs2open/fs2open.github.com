@@ -635,6 +635,8 @@ if (FSO_BUILD_WITH_VULKAN)
 		graphics/vulkan/VulkanPostProcessingSMAA.cpp
 		graphics/vulkan/VulkanPostProcessingMotion.cpp
 		graphics/vulkan/VulkanPostProcessingShadow.cpp
+		graphics/vulkan/VulkanPresentTarget.cpp
+		graphics/vulkan/VulkanPresentTarget.h
 		graphics/vulkan/VulkanQuery.cpp
 		graphics/vulkan/VulkanQuery.h
 		graphics/vulkan/VulkanRaytracing.cpp
@@ -721,6 +723,8 @@ add_file_folder("Hud"
 	hud/hudtarget.h
 	hud/hudtargetbox.cpp
 	hud/hudtargetbox.h
+	hud/hudvr.cpp
+	hud/hudvr.h
 	hud/hudwingmanstatus.cpp
 	hud/hudwingmanstatus.h
 )
@@ -940,6 +944,8 @@ add_file_folder("MissionEditor"
 	missioneditor/sexp_tree_opf.h
 	missioneditor/sexp_tree_actions.cpp
 	missioneditor/sexp_tree_actions.h
+	missioneditor/slot_operations.cpp
+	missioneditor/slot_operations.h
 )
 
 # MissionUI files
@@ -1178,6 +1184,7 @@ add_file_folder("OsApi"
 	osapi/osregistry.cpp
 	osapi/outwnd.h
 	osapi/outwnd.cpp
+	osapi/vulkan_surface.h
 )
 
 # Parse files
@@ -1834,6 +1841,7 @@ add_file_folder("Ui"
 )
 
 add_file_folder("Utils"
+	utils/array_utils.h
 	utils/base64.cpp
 	utils/base64.h
 	utils/encoding.cpp

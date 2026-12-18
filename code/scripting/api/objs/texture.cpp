@@ -3,16 +3,14 @@
 
 #include "texture.h"
 #include "bmpman/bmpman.h"
-#define BMPMAN_INTERNAL
-#include "bmpman/bm_internal.h"
 
 namespace scripting {
 namespace api {
 
 texture_h::texture_h() = default;
-texture_h::texture_h(int bm, bool refcount, int parent_bm) : handle(bm), parent_handle(parent_bm) {
+texture_h::texture_h(int bm, bool refcount) : handle(bm) {
 	if (refcount && isValid())
-		bm_get_entry(parent_bm != -1 ? parent_bm : bm)->load_count++;
+		bm_add_ref(bm);
 }
 texture_h::~texture_h()
 {
@@ -31,7 +29,8 @@ texture_h::~texture_h()
 	//Otherwise it is possible (and has been observed in practice) that the parent texture get's deleted before all dependent objects,
 	//causing this release of the dependent object to clear unrelated textures that were assigned the previously freed spots.
 	//So instead, both lock and later unlock the parent texture rather than this child texture. -Lafiel
-	bm_release(parent_handle != -1 ? parent_handle : handle);
+	//(bm_add_ref() and bm_release_ref() take care of that: both count on the first frame of an animation.)
+	bm_release_ref(handle);
 }
 bool texture_h::isValid() const { return bm_is_valid(handle) != 0; }
 
@@ -41,7 +40,6 @@ texture_h::texture_h(texture_h&& other) noexcept {
 texture_h& texture_h::operator=(texture_h&& other) noexcept {
 	if (this != &other) {
 		std::swap(handle, other.handle);
-		std::swap(parent_handle, other.parent_handle);
 	}
 	return *this;
 }
@@ -53,8 +51,8 @@ ADE_OBJ(l_Texture, texture_h, "texture", "Texture handle");
 
 ADE_FUNC(__eq, l_Texture, "texture, texture", "Checks if two texture handles refer to the same texture", "boolean", "True if textures are equal")
 {
-	texture_h* th;
-	texture_h* th2;
+	texture_h* th = nullptr;
+	texture_h* th2 = nullptr;
 
 	if (!ade_get_args(L, "oo", l_Texture.GetPtr(&th), l_Texture.GetPtr(&th2)))
 		return ADE_RETURN_NIL;
@@ -72,7 +70,7 @@ ADE_INDEXER(l_Texture, "number",
 			"texture",
 			"Texture handle, or invalid texture handle if index is invalid")
 {
-	texture_h* th;
+	texture_h* th = nullptr;
 	int frame=-1;
 	int newframe=-1;	//WMC - Ignore for now
 	if (!ade_get_args(L, "oi|i", l_Texture.GetPtr(&th), &frame, &newframe))
@@ -98,12 +96,12 @@ ADE_INDEXER(l_Texture, "number",
 	//Get actual texture handle
 	frame = first + frame;
 
-	return ade_set_args(L, "o", l_Texture.Set(texture_h(frame, true, first)));
+	return ade_set_args(L, "o", l_Texture.Set(texture_h(frame)));
 }
 
 ADE_FUNC(unload, l_Texture, NULL, "Unloads a texture from memory", NULL, NULL)
 {
-	texture_h* th;
+	texture_h* th = nullptr;
 
 	if (!ade_get_args(L, "o", l_Texture.GetPtr(&th)))
 		return ADE_RETURN_NIL;
@@ -111,7 +109,7 @@ ADE_FUNC(unload, l_Texture, NULL, "Unloads a texture from memory", NULL, NULL)
 	if (!th->isValid())
 		return ADE_RETURN_NIL;
 
-	bm_release(th->handle);
+	bm_release_ref(th->handle);
 
 	//WMC - invalidate this handle
 	th->handle = -1;
@@ -121,7 +119,7 @@ ADE_FUNC(unload, l_Texture, NULL, "Unloads a texture from memory", NULL, NULL)
 
 ADE_FUNC(destroyRenderTarget, l_Texture, nullptr, "Destroys a texture's render target. Call this when done drawing to a texture, as it frees up resources.", nullptr, nullptr)
 {
-	texture_h* th;
+	texture_h* th = nullptr;
 
 	if (!ade_get_args(L, "o", l_Texture.GetPtr(&th)))
 		return ADE_RETURN_NIL;
@@ -141,7 +139,7 @@ ADE_FUNC(destroyRenderTarget, l_Texture, nullptr, "Destroys a texture's render t
 
 ADE_FUNC(getFilename, l_Texture, NULL, "Returns filename for texture", "string", "Filename, or empty string if handle is invalid")
 {
-	texture_h* th;
+	texture_h* th = nullptr;
 	if (!ade_get_args(L, "o", l_Texture.GetPtr(&th)))
 		return ade_set_error(L, "s", "");
 
@@ -153,7 +151,7 @@ ADE_FUNC(getFilename, l_Texture, NULL, "Returns filename for texture", "string",
 
 ADE_FUNC(getWidth, l_Texture, NULL, "Gets texture width", "number", "Texture width, or 0 if handle is invalid")
 {
-	texture_h* th;
+	texture_h* th = nullptr;
 	if (!ade_get_args(L, "o", l_Texture.GetPtr(&th)))
 		return ade_set_error(L, "i", 0);
 
@@ -170,7 +168,7 @@ ADE_FUNC(getWidth, l_Texture, NULL, "Gets texture width", "number", "Texture wid
 
 ADE_FUNC(getHeight, l_Texture, NULL, "Gets texture height", "number", "Texture height, or 0 if handle is invalid")
 {
-	texture_h* th;
+	texture_h* th = nullptr;
 	if (!ade_get_args(L, "o", l_Texture.GetPtr(&th)))
 		return ade_set_error(L, "i", 0);
 
@@ -187,7 +185,7 @@ ADE_FUNC(getHeight, l_Texture, NULL, "Gets texture height", "number", "Texture h
 
 ADE_FUNC(getFPS, l_Texture, NULL,"Gets frames-per-second of texture", "number", "Texture FPS, or 0 if handle is invalid")
 {
-	texture_h* th;
+	texture_h* th = nullptr;
 	if (!ade_get_args(L, "o", l_Texture.GetPtr(&th)))
 		return ade_set_error(L, "i", 0);
 
@@ -204,7 +202,7 @@ ADE_FUNC(getFPS, l_Texture, NULL,"Gets frames-per-second of texture", "number", 
 
 ADE_FUNC(getFramesLeft, l_Texture, NULL, "Gets number of frames left, from handle's position in animation", "number", "Frames left, or 0 if handle is invalid")
 {
-	texture_h* th;
+	texture_h* th = nullptr;
 	if (!ade_get_args(L, "o", l_Texture.GetPtr(&th)))
 		return ADE_RETURN_NIL;
 
@@ -226,9 +224,9 @@ ADE_FUNC(getFrame, l_Texture, "number ElapsedTimeSeconds, [boolean Loop]",
          "of a single playback",
          "number", "Frame number")
 {
-	texture_h* th;
+	texture_h* th = nullptr;
 	int frame = 0;
-	float elapsed_time;
+	float elapsed_time = 0.0f;
 	bool loop = false;
 
 	if (!ade_get_args(L, "of|b", l_Texture.GetPtr(&th), &elapsed_time, &loop))

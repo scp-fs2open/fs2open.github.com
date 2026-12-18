@@ -60,13 +60,16 @@ extern bool check_for_24_3_data();
 extern bool check_for_25_1_data();
 extern bool check_for_26_3_data();
 
+// whether the mission needs $Editor Layers: and $Hidden Editor Layers:, i.e. a layer is hidden or holds no objects
+extern bool mission_needs_layer_lists();
+
 #define WING_PLAYER_BASE	0x80000  // used by Fred to tell ship_index in a wing points to a player
 
 // mission parse flags used for parse_mission() to tell what kind of information to get from the mission file
 #define MPF_ONLY_MISSION_INFO	(1 << 0)
 #define MPF_IMPORT_FSM			(1 << 1)
 #define MPF_FAST_RELOAD			(1 << 2)	// skip clearing some stuff so we can load the mission faster (usually since it's the same mission)
-#define MPF_IS_TEMPLATE			(1 << 3)	// loading a .fst mission template; post-load reset of name, author, timestamps, notes, description, and camera
+#define MPF_IS_TEMPLATE			(1 << 3)	// loading a .fst mission template; post-load reset of name, author, timestamps, notes, description, camera, and hidden layers
 
 // bitfield definitions for missions game types
 #define OLD_MAX_GAME_TYPES				4					// needed for compatibility
@@ -238,7 +241,8 @@ typedef struct mission {
 	char substitute_briefing_music_name[NAME_LENGTH];
 
 	// Goober5000
-	ai_profile_t *ai_profile;
+	int ai_profile_index;
+	const ai_profile_t *ai_profile() const { return &Ai_profiles[ai_profile_index]; }
 
 	SCP_string lighting_profile_name;
 
@@ -248,6 +252,7 @@ typedef struct mission {
 
 	SCP_vector<custom_string> custom_strings;
 	SCP_vector<SCP_string> fred_layers;
+	SCP_vector<SCP_string> fred_hidden_layers;
 
 	void Reset( );
 
@@ -414,21 +419,9 @@ struct alt_class {
 		variable_index = -1;
 		default_to_this_class = false;
 	}
-	alt_class(const alt_class& a) {
-		ship_class = a.ship_class;
-		variable_index = a.variable_index;
-		default_to_this_class = a.default_to_this_class;
-	}
 	bool operator==(const alt_class& a) const
 	{
 		return (ship_class == a.ship_class && variable_index == a.variable_index && default_to_this_class == a.default_to_this_class);
-	}
-	alt_class& operator=(const alt_class& a)
-	{
-		ship_class = a.ship_class;
-		variable_index = a.variable_index;
-		default_to_this_class = a.default_to_this_class;
-		return *this;
 	}
 };
 
@@ -610,6 +603,13 @@ extern char Neb2_texture_name[MAX_FILENAME_LEN];
 
 
 void mission_init(mission *pm, bool quick_init = false);
+
+// returns a copy of the mission's AI profile that can be modified for the rest of the mission
+ai_profile_t *mission_get_transient_ai_profile();
+
+// removes flags that are inactive or meaningful only at runtime
+void mission_clear_inactive_flags(flagset<Mission::Mission_Flags> &flags);
+
 bool parse_main(const char *mission_name, int flags = 0);
 p_object *mission_parse_get_arrival_ship(ushort net_signature);
 p_object *mission_parse_get_arrival_ship(const char *name);
@@ -619,6 +619,9 @@ int parse_create_object(p_object *objp, bool standalone_ship = false);
 void resolve_parse_flags(const flagset<Mission::Parse_Object_Flags> &parse_flags, ship &s, bool no_ship_max_shield);
 
 void mission_parse_close();
+
+// Frees the mission parsing resources that are only needed while a mission is being played; called from game_level_close()
+void mission_parse_level_close();
 
 // used in fred management.cpp when creating a new mission
 void apply_default_custom_data(mission* pm);
@@ -635,6 +638,7 @@ int mission_parse_get_multi_mission_info(const char *filename);
 
 // called externally from multiplayer code
 int mission_do_departure(object *objp, bool goal_is_to_warp = false);
+bool mission_do_instant_departure(object *objp);
 
 // called externally from freespace.cpp
 void mission_parse_fixup_players(void);

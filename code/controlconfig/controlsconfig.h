@@ -315,6 +315,8 @@ enum IoActionId : int {
 	PHOTO_MODE_PARAM_DECREASE,
 	PHOTO_MODE_PARAM_INCREASE,
 
+	VR_RECENTER,
+
 	/*!
 	 * This must always be below the last defined item
 	 */
@@ -342,6 +344,47 @@ enum {
 	NUM_VALUES
 };
 }
+
+/*!
+ * @brief Current value of an absolute axis action, combined from all of its inputs
+ *
+ * @details Joystick axes report positions and mouse axes report deltas, so they can't simply be summed.  Instead, the
+ * input that moved last wins: a joystick sets the value outright, and the mouse nudges it from wherever it is.  A
+ * joystick that has lost control must move past TAKEOVER_THRESHOLD to regain it, so that an idle lever's jitter
+ * doesn't fight the other inputs.  A joystick's first reading only takes control if no input has set the value since
+ * the last reset.
+ */
+struct abs_axis_state
+{
+	static constexpr int NUM_POSITION_SOURCES = 2;	// first and second binding
+	static constexpr int TAKEOVER_THRESHOLD = F1_0 / 80;	// 1.25%, matching the analog throttle's keyboard override, which is 1.5% of its 120% throttle range
+
+	int value;		// 0 to F1_0
+	bool value_set;		// whether any input has set the value since the last reset
+	int active;		// position source in control, or -1
+	int anchor[NUM_POSITION_SOURCES];
+	bool anchored[NUM_POSITION_SOURCES];
+
+	abs_axis_state();
+
+	void reset();
+
+	/*!
+	 * @brief Makes every joystick report again, keeping the value and the input in control.  For when the bindings change.
+	 */
+	void clear_anchors();
+
+	/*!
+	 * @param[in] source    0 for the first binding, 1 for the second
+	 * @param[in] pos       position from 0 to F1_0, already inverted if necessary
+	 */
+	void update_position(int source, int pos);
+
+	/*!
+	 * @param[in] delta     change in value, already scaled and inverted if necessary
+	 */
+	void update_delta(float delta);
+};
 
 /*!
  * Where the preset is located in memory
@@ -494,10 +537,12 @@ public:
 	 *
 	 * @param[in] A     The bind to take
 	 * @param[in] order 0 is primary, 1 is secondary, -1 is overwrite existing bind (if any)
+	 * @param[in] same_device_ok    Axis controls: keep a key or button on the same controller in the other slot,
+	 *                              when both are keys or buttons that don't conflict (two keys, opposite directions)
 	 *
-	 * @note Should there be a binding to the same controller as the given binding, it is cleared
+	 * @note Otherwise a binding to the same controller as the given binding in the other slot is cleared
 	 */
-	void take(CC_bind A, int order);
+	void take(CC_bind A, int order, bool same_device_ok = false);
 
 	/*!
 	 * Clears both bindings
@@ -634,7 +679,7 @@ public:
 	/*!
 	 * Assigns the contents of the given CCI to this CCI
 	 */
-	CCI& operator=(const CCI&);
+	CCI& operator=(const CCI&) = default;
 
 	/*!
 	 * @brief Takes the bindings of the given CCB, but leaves all other members alone
@@ -983,13 +1028,20 @@ int check_control(int id, int key = -1);
  *
  * @param[in]   frametime   Frametime used to scale the mouse axes
  * @param[out]  axis_v      Output array of all control axes, must have size of JOY_NUM_AXIS_ACTIONS
+ * @param[in]   update_abs_axes     Whether the inputs should change the absolute controls, or only report them
  *
  * @details
  * * Clamps output to stay within +/-JOY_AXIS_RANGE.
- * * Should multiple axes be bound to a control, their values are blended with a simple sum.  This is to save a bit of
- *   processing for speed.
+ * * Should multiple axes be bound to a relative control, their values are blended with a simple sum.  This is to save a
+ *   bit of processing for speed.
+ * * Absolute controls are combined by ::abs_axis_state instead, and a held key or button bound to one overrides it.
  */
-void control_get_axes_readings(int *axis_v, float frame_time);
+void control_get_axes_readings(int *axis_v, float frame_time, bool update_abs_axes = true);
+
+/**
+ * @brief Resets the state of the absolute axis actions.  Called at mission start.
+ */
+void control_reset_axes();
 
 /**
  * @brief Marks the given control (by IoActionId) as used
