@@ -92,6 +92,7 @@
 
 LOCAL	int	Ingame_ships_deleted = 0;
 LOCAL	bool	Ingame_ship_listed[MAX_SHIPS];
+LOCAL	bool	Ingame_ship_runtime[MAX_SHIPS];
 LOCAL	bool	Ingame_unlisted_deleted = false;
 //LOCAL	int	Ingame_ships_to_delete[MAX_SHIPS];
 
@@ -202,7 +203,9 @@ static void ingame_send_dock_changes(net_player* player)
 
 		for (p_dock_instance* ptr = p_objp->dock_list; ptr != nullptr; ptr = ptr->next) {
 			object* other_objp = ingame_listed_ship(ptr->docked_objp->name);
-			if (other_objp == nullptr || OBJ_INDEX(other_objp) <= OBJ_INDEX(objp)) {
+			// a ship ship-create made under the docked ship's name was never docked to this one on the joiner
+			if (other_objp == nullptr || OBJ_INDEX(other_objp) <= OBJ_INDEX(objp) ||
+				ingame_parse_object(other_objp) != ptr->docked_objp) {
 				continue;
 			}
 
@@ -1207,6 +1210,20 @@ static void ingame_forget_ship(ship* shipp)
 	}
 }
 
+static void ingame_delete_unlisted_ship(int shipnum)
+{
+	nprintf(("Network", "Deleting %s, which the server did not list\n", Ships[shipnum].ship_name));
+	const int entry_index = ship_registry_get_index(Ships[shipnum].ship_name);
+	p_object* p_objp = entry_index >= 0 ? Ship_registry[entry_index].p_objp_or_null() : nullptr;
+	if (p_objp != nullptr && p_objp->created_object == &Objects[Ships[shipnum].objnum]) {
+		p_objp->created_object = nullptr;
+	}
+
+	ingame_forget_ship(&Ships[shipnum]);
+	dock_undock_all(&Objects[Ships[shipnum].objnum]);
+	obj_delete(Ships[shipnum].objnum);
+}
+
 // creating a docked group from its leader also brings back members the server doesn't list (destroyed, departed or
 // dying), so every ship without a record of its own is deleted
 static void ingame_delete_unlisted_ships()
@@ -1222,16 +1239,7 @@ static void ingame_delete_unlisted_ships()
 			continue;
 		}
 
-		nprintf(("Network", "Deleting %s, which the server did not list\n", Ships[idx].ship_name));
-		const int entry_index = ship_registry_get_index(Ships[idx].ship_name);
-		p_object* p_objp = entry_index >= 0 ? Ship_registry[entry_index].p_objp_or_null() : nullptr;
-		if (p_objp != nullptr && p_objp->created_object == &Objects[Ships[idx].objnum]) {
-			p_objp->created_object = nullptr;
-		}
-
-		ingame_forget_ship(&Ships[idx]);
-		dock_undock_all(&Objects[Ships[idx].objnum]);
-		obj_delete(Ships[idx].objnum);
+		ingame_delete_unlisted_ship(idx);
 	}
 }
 
@@ -1493,6 +1501,13 @@ static bool process_ingame_ship(ubyte* data, int& offset)
 	 multi_set_network_signature( net_signature, MULTI_SIG_SHIP );
 
 	if (runtime_ship) {
+		// a docked group created earlier in the list may have brought back the gone ship that had this name, which would
+		// push the new one onto a default name
+		const int old_ship = ship_name_lookup(ship_name);
+		if (old_ship >= 0 && !Ingame_ship_listed[old_ship]) {
+			ingame_delete_unlisted_ship(old_ship);
+		}
+
 		objnum = ingame_create_runtime_ship(ship_name, ship_class);
 
 		if (objnum < 0) {
@@ -1548,6 +1563,7 @@ static bool process_ingame_ship(ubyte* data, int& offset)
 	Ships[ship_num].team = team;
 	Ships[ship_num].wingnum = (int)wing_data;				
 	Ingame_ship_listed[ship_num] = true;
+	Ingame_ship_runtime[ship_num] = runtime_ship;
 
 	return true;
 }
@@ -1669,6 +1685,10 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 			listed = false;
 		}
 
+		for (bool& runtime : Ingame_ship_runtime) {
+			runtime = false;
+		}
+
 		Ingame_ships_deleted = 1;
 	}
 
@@ -1707,7 +1727,8 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 
 		// fixup player ship stuff
 		for(idx=0; idx<MAX_SHIPS; idx++){
-			if(Ships[idx].objnum < 0){	
+			// a ship ship-create made under the name of a player wing's ship is not in that wing's loadout
+			if(Ships[idx].objnum < 0 || Ingame_ship_runtime[idx]){
 				continue;
 			}
 
@@ -1824,8 +1845,8 @@ static void send_ingame_ship(ubyte* data, int& packet_size, object* objp)
 	}
 
 	// a later wave reuses a parse object the joiner can't pick for itself; -1 for a ship made during the mission
-	auto entry = ship_registry_get(shipp->ship_name);
-	ADD_SHORT(static_cast<short>(entry != nullptr && ingame_parse_object(objp) != nullptr ? entry->pobj_num : -1));
+	const p_object* p_objp = ingame_parse_object(objp);
+	ADD_SHORT(static_cast<short>(p_objp != nullptr ? POBJ_INDEX(p_objp) : -1));
 }
 
 static void send_ingame_wing(ubyte* data, int& packet_size, wing* wingp)
