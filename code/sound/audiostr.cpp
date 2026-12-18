@@ -171,8 +171,8 @@ protected:
 
 	// bytes in each queued buffer, oldest first, so a stopped source's played buffers can still be counted
 	uint m_queued_bytes[MAX_STREAM_BUFFERS];
-	uint m_queued_first;
-	uint m_queued_count;
+	size_t m_queued_first;
+	size_t m_queued_count;
 
 	SDL_Mutex* write_lock;
 
@@ -483,8 +483,11 @@ bool AudioStream::WriteWaveData (uint size, uint *num_bytes_written, int service
 		while (buffers_processed) {
 			ALuint buffer_id = 0;
 			OpenAL_ErrorPrint( alSourceUnqueueBuffers(m_source_id, 1, &buffer_id) );
+			if (buffer_id == 0) {
+				break;
+			}
 
-			if ( (buffer_id != 0) && (m_queued_count > 0) ) {
+			if (m_queued_count > 0) {
 				m_played_samples += m_queued_bytes[m_queued_first] / frame_size;
 				m_queued_first = (m_queued_first + 1) % MAX_STREAM_BUFFERS;
 				m_queued_count--;
@@ -506,8 +509,11 @@ bool AudioStream::WriteWaveData (uint size, uint *num_bytes_written, int service
 			} else if (num_bytes_read > 0) {
 				m_read_samples += num_bytes_read / frame_size;
 				OpenAL_ErrorPrint( alBufferData(buffer_id, alFormat, uncompressed_wave_data, num_bytes_read, m_fileProps.sample_rate) );
-				OpenAL_ErrorPrint( alSourceQueueBuffers(m_source_id, 1, &buffer_id) );
-				m_queued_bytes[(m_queued_first + m_queued_count++) % MAX_STREAM_BUFFERS] = static_cast<uint>(num_bytes_read);
+				bool queued = true;
+				OpenAL_ErrorCheck( alSourceQueueBuffers(m_source_id, 1, &buffer_id), queued = false );
+				if (queued) {
+					m_queued_bytes[(m_queued_first + m_queued_count++) % MAX_STREAM_BUFFERS] = static_cast<uint>(num_bytes_read);
+				}
 
 				*num_bytes_written += num_bytes_read;
 			}
@@ -899,7 +905,6 @@ void AudioStream::clearQueue()
 	m_queued_count = 0;
 }
 
-// what Cue and Seek both reset: a pending fade, and the cutoff's fade and finish timers
 void AudioStream::resetCueState()
 {
 	m_bFade = false;
@@ -932,7 +937,8 @@ bool AudioStream::Seek(double seconds)
 	m_fCued = true;
 
 	// like Cue, the count starts after the first fill; a cutoff set earlier applies again from the new position
-	m_total_uncompressed_bytes_read = target_samples * m_fileProps.bytes_per_sample * m_fileProps.num_channels;
+	m_total_uncompressed_bytes_read =
+		static_cast<size_t>(target_samples * m_fileProps.bytes_per_sample * m_fileProps.num_channels);
 	m_max_uncompressed_bytes_to_read = m_sample_cutoff_bytes;
 
 	// a paused stream stays stopped with its buffers queued, and unpausing plays them
@@ -963,12 +969,12 @@ double AudioStream::Get_Position() const
 	}
 
 	auto samples = m_played_samples;
-	if (m_fPlaying && (state == AL_STOPPED)) {
+	if (m_fPlaying && (state == AL_STOPPED) && ds_device_connected()) {
 		// an underrun: the source reports offset 0, so count the buffers it played but the service thread hasn't unqueued
 		ALint processed = 0;
 		OpenAL_ErrorPrint( alGetSourcei(m_source_id, AL_BUFFERS_PROCESSED, &processed) );
 		const auto frame_size = static_cast<uint64_t>(m_fileProps.bytes_per_sample * m_fileProps.num_channels);
-		for (uint i = 0; (i < m_queued_count) && (i < static_cast<uint>(processed)); i++) {
+		for (size_t i = 0; (i < m_queued_count) && (i < static_cast<size_t>(processed)); i++) {
 			samples += m_queued_bytes[(m_queued_first + i) % MAX_STREAM_BUFFERS] / frame_size;
 		}
 	} else {

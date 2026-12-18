@@ -1307,14 +1307,6 @@ void snd_update_listener(vec3d *pos, vec3d *vel, matrix *orient)
 }
 
 // this could probably be optimized a bit
-// OpenAL rejects an offset equal to the buffer size, so the end of the sound means its last frame
-static uint32_t snd_last_frame_clamp(const sound_info& snd, uint32_t offset)
-{
-	const auto frame = static_cast<uint32_t>((snd.bits / 8) * snd.n_channels);
-	const auto size = static_cast<uint32_t>(snd.size);
-	return ((frame > 0) && (size >= frame) && (offset > size - frame)) ? (size - frame) : offset;
-}
-
 bool snd_rewind(sound_handle snd_handle, float seconds)
 {			
 	float current_time,desired_time;
@@ -1389,8 +1381,7 @@ bool snd_set_pos(sound_handle snd_handle, float val, int as_pct)
 	if(as_pct){
 		if (!((val >= 0.0f) && (val <= 1.0f)))
 			return false;
-		ds_set_position(ds_get_channel(snd_handle),
-			snd_last_frame_clamp(snd, static_cast<uint32_t>(static_cast<float>(snd.size) * val)));
+		ds_set_position(ds_get_channel(snd_handle), static_cast<uint32_t>((static_cast<float>(snd.size) * val)));
 	} 
 	// set the position as an absolute # of seconds from the beginning of the sound
 	else {
@@ -1398,7 +1389,7 @@ bool snd_set_pos(sound_handle snd_handle, float val, int as_pct)
 		if (!((val >= 0.0f) && (val <= static_cast<float>(Sounds[id_handle.value()].duration) / 1000.0f)))
 			return false;
 		bps = static_cast<float>(snd.avg_bytes_per_sec);							// data rate
-		ds_set_position(ds_get_channel(snd_handle), snd_last_frame_clamp(snd, static_cast<uint32_t>(bps * val)));
+		ds_set_position(ds_get_channel(snd_handle), static_cast<uint32_t>(bps * val));
 	}
 	return true;
 }

@@ -440,13 +440,11 @@ int FFmpegWaveFile::Read(uint8_t* pbDest, size_t cbSize)
 	while (m_frameReader->readFrame(m_decodeFrame)) {
 		// Got a new frame
 		if (m_seekTarget >= 0) {
-			const auto timestamp = (m_decodeFrame->best_effort_timestamp != AV_NOPTS_VALUE)
-									   ? m_decodeFrame->best_effort_timestamp
-									   : m_decodeFrame->pts;
+			const auto timestamp = m_decodeFrame->best_effort_timestamp;
 			// a frame with no time can't place the target, so the next frame that has one does
 			if (timestamp != AV_NOPTS_VALUE) {
 				const auto start = (m_audioStream->start_time != AV_NOPTS_VALUE) ? m_audioStream->start_time : 0;
-				// whole samples on both sides: a target halfway between two samples rounds the same way in every build
+				// whole samples, so the landing doesn't depend on floating-point rounding
 				const auto frame_sample =
 					av_rescale_q(timestamp - start, m_audioStream->time_base, av_make_q(1, m_audioProps.sample_rate));
 				m_samplesToSkip = std::max<int64_t>(0, m_seekTarget - frame_sample);

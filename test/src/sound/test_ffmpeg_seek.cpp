@@ -26,11 +26,11 @@ class FFmpegSeekTest : public test::FSTestFixture {
 		SCP_vector<uint8_t> out;
 		uint8_t buffer[4096];
 		for (int i = 0; i < 10000 && out.size() < max_bytes; ++i) {
-			const int read = file.Read(buffer, sizeof(buffer));
-			if (read < 0) {
+			const int got = file.Read(buffer, sizeof(buffer));
+			if (got < 0) {
 				break;
 			}
-			out.insert(out.end(), buffer, buffer + read);
+			out.insert(out.end(), buffer, buffer + got);
 		}
 		if (out.size() > max_bytes) {
 			out.resize(max_bytes);
