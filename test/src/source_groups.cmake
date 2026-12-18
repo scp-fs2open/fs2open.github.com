@@ -148,6 +148,10 @@ add_file_folder("Ship"
     ship/test_bank_allows_weapon.cpp
 )
 
+add_file_folder("Sound"
+    sound/test_ffmpeg_seek.cpp
+)
+
 add_file_folder("Starfield"
     starfield/test_sun_disc.cpp
 )

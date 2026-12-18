@@ -44,7 +44,7 @@ class FFmpegWaveFile : public IAudioFile {
 
 	std::unique_ptr<FFmpegAudioReader> m_frameReader;
 
-	double m_seekTarget      = -1.0;
+	int64_t m_seekTarget     = -1;	// in output samples
 	int64_t m_samplesToSkip  = 0;
 
 	size_t getBufferedData(uint8_t* buffer, size_t buffer_size);
@@ -123,6 +123,7 @@ class FFmpegWaveFile : public IAudioFile {
 	int getTotalSamples() const;
 
 	int getNumChannels() const;
+	size_t getFrameSize() const;
 
 	/**
 	 * @brief Changes the audio format the read functions return

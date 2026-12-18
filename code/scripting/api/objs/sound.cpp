@@ -245,9 +245,7 @@ ADE_FUNC(setPosition, l_Sound, "number value, boolean percent = true",
 	if (!(val >= 0.0f) || (percent && val > 1.0f))
 		return ADE_RETURN_FALSE;
 
-	snd_set_pos(sh->getSignature(), val, percent);
-
-	return ADE_RETURN_TRUE;
+	return ade_set_args(L, "b", snd_set_pos(sh->getSignature(), val, percent));
 }
 
 ADE_FUNC(rewind, l_Sound, "number", "Rewinds the sound by the given number of seconds<br>"
@@ -264,9 +262,7 @@ ADE_FUNC(rewind, l_Sound, "number", "Rewinds the sound by the given number of se
 	if (!(val > 0.0f))
 		return ADE_RETURN_FALSE;
 
-	snd_rewind(sh->getSignature(), val);
-
-	return ADE_RETURN_TRUE;
+	return ade_set_args(L, "b", snd_rewind(sh->getSignature(), val));
 }
 
 ADE_FUNC(skip, l_Sound, "number", "Skips the given number of seconds of the sound<br>"
@@ -283,9 +279,7 @@ ADE_FUNC(skip, l_Sound, "number", "Skips the given number of seconds of the soun
 	if (!(val > 0.0f))
 		return ADE_RETURN_FALSE;
 
-	snd_ffwd(sh->getSignature(), val);
-
-	return ADE_RETURN_TRUE;
+	return ade_set_args(L, "b", snd_ffwd(sh->getSignature(), val));
 }
 
 ADE_FUNC(isPlaying, l_Sound, NULL, "Checks if this handle is currently playing", "boolean", "true if playing, false if otherwise")

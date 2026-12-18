@@ -1307,7 +1307,15 @@ void snd_update_listener(vec3d *pos, vec3d *vel, matrix *orient)
 }
 
 // this could probably be optimized a bit
-void snd_rewind(sound_handle snd_handle, float seconds)
+// OpenAL rejects an offset equal to the buffer size, so the end of the sound means its last frame
+static uint32_t snd_last_frame_clamp(const sound_info& snd, uint32_t offset)
+{
+	const auto frame = static_cast<uint32_t>((snd.bits / 8) * snd.n_channels);
+	const auto size = static_cast<uint32_t>(snd.size);
+	return ((frame > 0) && (size >= frame) && (offset > size - frame)) ? (size - frame) : offset;
+}
+
+bool snd_rewind(sound_handle snd_handle, float seconds)
 {			
 	float current_time,desired_time;
 	float bps;
@@ -1315,7 +1323,7 @@ void snd_rewind(sound_handle snd_handle, float seconds)
 	sound_info *snd;
 
 	if(!snd_is_playing(snd_handle))
-		return;
+		return false;
 
 	auto channel = ds_get_channel(snd_handle);
 	snd = &Sounds[snd_get_sound_id(snd_handle).value()].info;
@@ -1326,16 +1334,17 @@ void snd_rewind(sound_handle snd_handle, float seconds)
 
 	// don't rewind if it'll put us before the beginning of the sound
 	if(current_time - seconds < 0.0f)
-		return;
+		return false;
 
 	desired_time = current_time - seconds;											// where we want to be
 	desired_offset = (uint32_t)(desired_time * bps);								// the target
 			
 	ds_set_position(channel, desired_offset);
+	return true;
 }
 
 // this could probably be optimized a bit
-void snd_ffwd(sound_handle snd_handle, float seconds)
+bool snd_ffwd(sound_handle snd_handle, float seconds)
 {
 	float current_time,desired_time;
 	float bps;
@@ -1343,7 +1352,7 @@ void snd_ffwd(sound_handle snd_handle, float seconds)
 	sound_info *snd;
 
 	if(!snd_is_playing(snd_handle))
-		return;
+		return false;
 
 	auto channel = ds_get_channel(snd_handle);
 	auto& loaded = Sounds[snd_get_sound_id(snd_handle).value()];
@@ -1355,19 +1364,20 @@ void snd_ffwd(sound_handle snd_handle, float seconds)
 
 	// don't rewind if it'll put us past the end of the sound
 	if(current_time + seconds > (float)loaded.duration / 1000.0f)
-		return;
+		return false;
 
 	desired_time = current_time + seconds;											// where we want to be
 	desired_offset = (uint32_t)(desired_time * bps);								// the target
 			
 	ds_set_position(channel,desired_offset);
+	return true;
 }
 
 // this could probably be optimized a bit
-void snd_set_pos(sound_handle snd_handle, float val, int as_pct)
+bool snd_set_pos(sound_handle snd_handle, float val, int as_pct)
 {
 	if(!snd_is_playing(snd_handle))
-		return;
+		return false;
 
 	auto id_handle = snd_get_sound_id(snd_handle);
 
@@ -1378,17 +1388,19 @@ void snd_set_pos(sound_handle snd_handle, float val, int as_pct)
 	// set position as an absolute from 0 to 1
 	if(as_pct){
 		if (!((val >= 0.0f) && (val <= 1.0f)))
-			return;
-		ds_set_position(ds_get_channel(snd_handle), static_cast<uint32_t>((static_cast<float>(snd.size) * val)));
+			return false;
+		ds_set_position(ds_get_channel(snd_handle),
+			snd_last_frame_clamp(snd, static_cast<uint32_t>(static_cast<float>(snd.size) * val)));
 	} 
 	// set the position as an absolute # of seconds from the beginning of the sound
 	else {
 		float bps;
 		if (!((val >= 0.0f) && (val <= static_cast<float>(Sounds[id_handle.value()].duration) / 1000.0f)))
-			return;
+			return false;
 		bps = static_cast<float>(snd.avg_bytes_per_sec);							// data rate
-		ds_set_position(ds_get_channel(snd_handle), static_cast<uint32_t>(bps * val));
+		ds_set_position(ds_get_channel(snd_handle), snd_last_frame_clamp(snd, static_cast<uint32_t>(bps * val)));
 	}
+	return true;
 }
 
 // Return the number of sounds currently playing

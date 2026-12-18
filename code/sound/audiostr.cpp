@@ -103,25 +103,25 @@ public:
 	bool CreateMem (const uint8_t* snddata, size_t snd_len);
 	bool Destroy ();
 	void Play (float volume, int looping);
-	bool Is_Playing(){ return m_fPlaying; }
-	bool Is_Paused(){ return m_bIsPaused; }
-	bool Is_Past_Limit() { return m_bPastLimit; }
+	bool Is_Playing() const { return m_fPlaying; }
+	bool Is_Paused() const { return m_bIsPaused; }
+	bool Is_Past_Limit() const { return m_bPastLimit; }
 	void Stop (int paused = 0);
 	void Stop_and_Rewind ();
 	bool Seek (double seconds);
-	double Get_Position ();
+	double Get_Position () const;
 	void Fade_and_Destroy ();
 	void Fade_and_Stop();
 	void Resume_After_Device_Loss();
 	void	Set_Volume(float vol);
-	float	Get_Volume();
-	double  Get_Duration();
+	float	Get_Volume() const;
+	double  Get_Duration() const;
 	void	Init_Data();
 	void	Set_Sample_Cutoff(uint sample_cutoff);
 	void	Set_Default_Volume(float vol) { m_lDefaultVolume = vol; }
-	float	Get_Default_Volume() { return m_lDefaultVolume; }
-	uint	Get_Samples_Committed();
-	int	Is_looping() { return m_bLooping; }
+	float	Get_Default_Volume() const { return m_lDefaultVolume; }
+	uint	Get_Samples_Committed() const;
+	int	Is_looping() const { return m_bLooping; }
 	int	status;
 	int	type;
 	bool paused_via_sexp_or_script;
@@ -129,12 +129,13 @@ public:
 protected:
 	bool prepareOpened(const char *filename);
 	void clearQueue ();
+	void resetCueState ();
 	void Cue ();
 	bool WriteWaveData (uint cbSize, uint *num_bytes_written, int service = 1);
-	uint GetMaxWriteSize ();
+	uint GetMaxWriteSize () const;
 	bool ServiceBuffer ();
 	static bool TimerCallback (ptr_u dwUser);
-	bool PlaybackDone();
+	bool PlaybackDone() const;
 
 	ALuint m_source_id;	// name of openAL source
 	ALuint m_buffer_ids[MAX_STREAM_BUFFERS];	// names of buffers
@@ -166,6 +167,12 @@ protected:
 	uint64_t m_played_samples;
 	uint64_t m_loop_samples;
 	size_t m_max_uncompressed_bytes_to_read;
+	size_t m_sample_cutoff_bytes;		// the last cutoff set, so a seek can rearm it after it fired
+
+	// bytes in each queued buffer, oldest first, so a stopped source's played buffers can still be counted
+	uint m_queued_bytes[MAX_STREAM_BUFFERS];
+	uint m_queued_first;
+	uint m_queued_count;
 
 	SDL_Mutex* write_lock;
 
@@ -285,6 +292,9 @@ void AudioStream::Init_Data ()
 	m_read_samples = 0;
 	m_played_samples = 0;
 	m_loop_samples = 0;
+	m_sample_cutoff_bytes = std::numeric_limits<size_t>::max();
+	m_queued_first = 0;
+	m_queued_count = 0;
 }
 
 
@@ -383,20 +393,13 @@ bool AudioStream::CreateMem (const uint8_t* snddata, size_t snd_len)
 bool AudioStream::Destroy (void)
 {
 	bool fRtn = true;
-	ALint buffers_processed = 0;
 
 	SDL_LockMutex(write_lock);
 
 	// Stop playback
 	Stop ();
 
-	OpenAL_ErrorPrint( alGetSourcei(m_source_id, AL_BUFFERS_PROCESSED, &buffers_processed) );
-
-	while (buffers_processed) {
-		ALuint buffer_id = 0;
-		OpenAL_ErrorPrint( alSourceUnqueueBuffers(m_source_id, 1, &buffer_id) );
-		buffers_processed--;
-	}
+	clearQueue();
 
 	// Release sound sources and buffers
 	OpenAL_ErrorPrint( alDeleteSources(1, &m_source_id) );
@@ -468,6 +471,7 @@ bool AudioStream::WriteWaveData (uint size, uint *num_bytes_written, int service
 				m_read_samples += num_bytes_read / frame_size;
 				OpenAL_ErrorCheck( alBufferData(buffer_id, alFormat, uncompressed_wave_data, num_bytes_read, m_fileProps.sample_rate), { fRtn = false; goto ErrorExit; } );
 				OpenAL_ErrorCheck( alSourceQueueBuffers(m_source_id, 1, &buffer_id), { fRtn = false; goto ErrorExit; } );
+				m_queued_bytes[(m_queued_first + m_queued_count++) % MAX_STREAM_BUFFERS] = static_cast<uint>(num_bytes_read);
 
 				*num_bytes_written += num_bytes_read;
 			}
@@ -480,9 +484,11 @@ bool AudioStream::WriteWaveData (uint size, uint *num_bytes_written, int service
 			ALuint buffer_id = 0;
 			OpenAL_ErrorPrint( alSourceUnqueueBuffers(m_source_id, 1, &buffer_id) );
 
-			ALint played_bytes = 0;
-			OpenAL_ErrorPrint( alGetBufferi(buffer_id, AL_SIZE, &played_bytes) );
-			m_played_samples += played_bytes / frame_size;
+			if ( (buffer_id != 0) && (m_queued_count > 0) ) {
+				m_played_samples += m_queued_bytes[m_queued_first] / frame_size;
+				m_queued_first = (m_queued_first + 1) % MAX_STREAM_BUFFERS;
+				m_queued_count--;
+			}
 
 			num_bytes_read = m_pwavefile->Read(uncompressed_wave_data, m_cbBufSize);
 
@@ -501,6 +507,7 @@ bool AudioStream::WriteWaveData (uint size, uint *num_bytes_written, int service
 				m_read_samples += num_bytes_read / frame_size;
 				OpenAL_ErrorPrint( alBufferData(buffer_id, alFormat, uncompressed_wave_data, num_bytes_read, m_fileProps.sample_rate) );
 				OpenAL_ErrorPrint( alSourceQueueBuffers(m_source_id, 1, &buffer_id) );
+				m_queued_bytes[(m_queued_first + m_queued_count++) % MAX_STREAM_BUFFERS] = static_cast<uint>(num_bytes_read);
 
 				*num_bytes_written += num_bytes_read;
 			}
@@ -523,7 +530,7 @@ ErrorExit:
 //
 // Helper function to calculate max size of sound buffer write operation, i.e. how much
 // free space there is in buffer.
-uint AudioStream::GetMaxWriteSize (void)
+uint AudioStream::GetMaxWriteSize (void) const
 {
 	uint dwMaxSize = m_cbBufSize;
 	ALint n, q;
@@ -684,14 +691,8 @@ void AudioStream::Cue (void)
 	uint num_bytes_written;
 
 	if (!m_fCued) {
-		m_bFade = false;
-		m_fade_timer_id = 0;
-		m_finished_id = 0;
-		m_bPastLimit = false;
+		resetCueState();
 		m_lVolume = 1.0f;
-		m_lCutoffVolume = 0.0f;
-
-		m_bDestroy_when_faded = false;
 
 		// Reset buffer ptr
 		m_cbBufOffset = 0;
@@ -701,15 +702,7 @@ void AudioStream::Cue (void)
 		m_read_samples = 0;
 		m_played_samples = 0;
 
-		// Unqueue all buffers
-		ALint buffers_processed = 0;
-		OpenAL_ErrorPrint( alGetSourcei(m_source_id, AL_BUFFERS_PROCESSED, &buffers_processed) );
-
-		while (buffers_processed) {
-			ALuint buffer_id = 0;
-			OpenAL_ErrorPrint( alSourceUnqueueBuffers(m_source_id, 1, &buffer_id) );
-			buffers_processed--;
-		}
+		clearQueue();
 
 		// Fill buffer with wave data
 		WriteWaveData (m_cbBufSize, &num_bytes_written, 0);
@@ -719,6 +712,7 @@ void AudioStream::Cue (void)
 		// Init some of our data
 		m_total_uncompressed_bytes_read = 0;
 		m_max_uncompressed_bytes_to_read = std::numeric_limits<uint>::max();
+		m_sample_cutoff_bytes = m_max_uncompressed_bytes_to_read;
 	}
 }
 
@@ -783,9 +777,10 @@ void AudioStream::Set_Sample_Cutoff(unsigned int sample_cutoff)
 		return;
 
 	m_max_uncompressed_bytes_to_read = (sample_cutoff * m_fileProps.bytes_per_sample);
+	m_sample_cutoff_bytes = m_max_uncompressed_bytes_to_read;
 }
 
-uint AudioStream::Get_Samples_Committed(void)
+uint AudioStream::Get_Samples_Committed(void) const
 {
 	if ( m_pwavefile == NULL )
 		return 0;
@@ -899,6 +894,20 @@ void AudioStream::clearQueue()
 		OpenAL_ErrorPrint( alSourceUnqueueBuffers(m_source_id, 1, &buffer_id) );
 		buffers_processed--;
 	}
+
+	m_queued_first = 0;
+	m_queued_count = 0;
+}
+
+// what Cue and Seek both reset: a pending fade, and the cutoff's fade and finish timers
+void AudioStream::resetCueState()
+{
+	m_bFade = false;
+	m_fade_timer_id = 0;
+	m_finished_id = 0;
+	m_bPastLimit = false;
+	m_lCutoffVolume = 0.0f;
+	m_bDestroy_when_faded = false;
 }
 
 bool AudioStream::Seek(double seconds)
@@ -911,11 +920,8 @@ bool AudioStream::Seek(double seconds)
 	}
 
 	clearQueue();
-
+	resetCueState();
 	m_bReadingDone = false;
-	m_fade_timer_id = 0;
-	m_finished_id = 0;
-	m_bPastLimit = false;
 
 	const auto target_samples = static_cast<uint64_t>(seconds * m_fileProps.sample_rate);
 	m_read_samples = target_samples;
@@ -924,6 +930,10 @@ bool AudioStream::Seek(double seconds)
 	uint num_bytes_written;
 	const bool filled = WriteWaveData(m_cbBufSize, &num_bytes_written, 0);
 	m_fCued = true;
+
+	// like Cue, the count starts after the first fill; a cutoff set earlier applies again from the new position
+	m_total_uncompressed_bytes_read = target_samples * m_fileProps.bytes_per_sample * m_fileProps.num_channels;
+	m_max_uncompressed_bytes_to_read = m_sample_cutoff_bytes;
 
 	// a paused stream stays stopped with its buffers queued, and unpausing plays them
 	if (m_fPlaying) {
@@ -934,7 +944,7 @@ bool AudioStream::Seek(double seconds)
 	return filled;
 }
 
-double AudioStream::Get_Position()
+double AudioStream::Get_Position() const
 {
 	SDL_LockMutex(write_lock);
 
@@ -952,11 +962,22 @@ double AudioStream::Get_Position()
 		return 0.0;
 	}
 
-	// the offset counts from the oldest buffer still queued, which m_played_samples does not include yet
-	ALint offset = 0;
-	OpenAL_ErrorPrint( alGetSourcei(m_source_id, AL_SAMPLE_OFFSET, &offset) );
+	auto samples = m_played_samples;
+	if (m_fPlaying && (state == AL_STOPPED)) {
+		// an underrun: the source reports offset 0, so count the buffers it played but the service thread hasn't unqueued
+		ALint processed = 0;
+		OpenAL_ErrorPrint( alGetSourcei(m_source_id, AL_BUFFERS_PROCESSED, &processed) );
+		const auto frame_size = static_cast<uint64_t>(m_fileProps.bytes_per_sample * m_fileProps.num_channels);
+		for (uint i = 0; (i < m_queued_count) && (i < static_cast<uint>(processed)); i++) {
+			samples += m_queued_bytes[(m_queued_first + i) % MAX_STREAM_BUFFERS] / frame_size;
+		}
+	} else {
+		// the offset counts from the oldest buffer still queued, which m_played_samples does not include yet
+		ALint offset = 0;
+		OpenAL_ErrorPrint( alGetSourcei(m_source_id, AL_SAMPLE_OFFSET, &offset) );
+		samples += static_cast<uint64_t>(offset);
+	}
 
-	auto samples = m_played_samples + static_cast<uint64_t>(offset);
 	if (m_loop_samples > 0) {
 		samples %= m_loop_samples;
 	}
@@ -977,17 +998,17 @@ void AudioStream::Set_Volume(float vol)
 
 
 // Set_Volume
-float AudioStream::Get_Volume()
+float AudioStream::Get_Volume() const
 {
 	return m_lVolume;
 }
 
-double AudioStream::Get_Duration()
+double AudioStream::Get_Duration() const
 {
 	return m_fileProps.duration;
 }
 
-bool AudioStream::PlaybackDone()
+bool AudioStream::PlaybackDone() const
 {
 	ALint state = 0;
 	OpenAL_ErrorPrint( alGetSourcei(m_source_id, AL_SOURCE_STATE, &state) );

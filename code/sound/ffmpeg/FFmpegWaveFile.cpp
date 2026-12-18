@@ -329,7 +329,7 @@ bool FFmpegWaveFile::Cue()
 {
 	auto err = av_seek_frame(m_ctx->ctx(), m_audioStreamIndex, 0, AVSEEK_FLAG_BYTE);
 
-	m_seekTarget    = -1.0;
+	m_seekTarget    = -1;
 	m_samplesToSkip = 0;
 
 	if (err >= 0) {
@@ -344,8 +344,12 @@ bool FFmpegWaveFile::Cue()
 
 bool FFmpegWaveFile::Seek(double seconds)
 {
-	auto timestamp = av_rescale_q(static_cast<int64_t>(seconds * AV_TIME_BASE), av_make_q(1, AV_TIME_BASE),
-		m_audioStream->time_base);
+	const auto target = static_cast<int64_t>(seconds * m_audioProps.sample_rate);
+	// rounded down, so the seek never lands past the target and the discard in Read can reach it
+	auto timestamp = av_rescale_q_rnd(target,
+		av_make_q(1, m_audioProps.sample_rate),
+		m_audioStream->time_base,
+		static_cast<AVRounding>(AV_ROUND_DOWN | AV_ROUND_PASS_MINMAX));
 	if (m_audioStream->start_time != AV_NOPTS_VALUE) {
 		timestamp += m_audioStream->start_time;
 	}
@@ -357,7 +361,7 @@ bool FFmpegWaveFile::Seek(double seconds)
 		avcodec_flush_buffers(m_audioCodecCtx);
 		setAdjustedAudioProperties(m_audioProps);
 		// the seek lands on a packet boundary before the target, up to a second early for Ogg; Read drops the rest
-		m_seekTarget    = seconds;
+		m_seekTarget    = target;
 		m_samplesToSkip = 0;
 	}
 
@@ -377,7 +381,7 @@ void FFmpegWaveFile::setAdjustedAudioProperties(const AudioProperties& props)
 
 size_t FFmpegWaveFile::handleDecodedFrame(AVFrame* av_frame, uint8_t* out_buffer, size_t buffer_size)
 {
-	const auto sample_size = (av_get_bytes_per_sample(m_audioProps.format) * getNumChannels());
+	const auto sample_size = getFrameSize();
 
 	int dest_num_samples = static_cast<int>(buffer_size / sample_size);
 	auto written = swr_convert(m_resampleCtx, &out_buffer, dest_num_samples, (const uint8_t**)av_frame->extended_data,
@@ -395,7 +399,7 @@ size_t FFmpegWaveFile::getBufferedData(uint8_t* buffer, size_t buffer_size)
 	auto buffered = swr_get_out_samples(m_resampleCtx, 0);
 
 	if (buffered > 0) {
-		const auto sample_size = (av_get_bytes_per_sample(m_audioProps.format) * getNumChannels());
+		const auto sample_size = getFrameSize();
 		int dest_num_samples   = static_cast<int>(buffer_size / sample_size);
 		auto written           = swr_convert(m_resampleCtx, &buffer, dest_num_samples, nullptr, 0);
 		if (written < 0) {
@@ -417,7 +421,7 @@ size_t FFmpegWaveFile::skipSeekSamples(uint8_t* data, size_t bytes)
 		return bytes;
 	}
 
-	const auto sample_size = static_cast<size_t>(av_get_bytes_per_sample(m_audioProps.format) * getNumChannels());
+	const auto sample_size = getFrameSize();
 	const auto drop        = std::min(bytes, static_cast<size_t>(m_samplesToSkip) * sample_size);
 	memmove(data, data + drop, bytes - drop);
 	m_samplesToSkip -= static_cast<int64_t>(drop / sample_size);
@@ -435,15 +439,19 @@ int FFmpegWaveFile::Read(uint8_t* pbDest, size_t cbSize)
 
 	while (m_frameReader->readFrame(m_decodeFrame)) {
 		// Got a new frame
-		if (m_seekTarget >= 0.0) {
-			const auto timestamp = m_decodeFrame->best_effort_timestamp;
+		if (m_seekTarget >= 0) {
+			const auto timestamp = (m_decodeFrame->best_effort_timestamp != AV_NOPTS_VALUE)
+									   ? m_decodeFrame->best_effort_timestamp
+									   : m_decodeFrame->pts;
+			// a frame with no time can't place the target, so the next frame that has one does
 			if (timestamp != AV_NOPTS_VALUE) {
 				const auto start = (m_audioStream->start_time != AV_NOPTS_VALUE) ? m_audioStream->start_time : 0;
-				const auto frame_time = static_cast<double>(timestamp - start) * av_q2d(m_audioStream->time_base);
-				m_samplesToSkip =
-					std::max<int64_t>(0, std::llround((m_seekTarget - frame_time) * m_audioProps.sample_rate));
+				// whole samples on both sides: a target halfway between two samples rounds the same way in every build
+				const auto frame_sample =
+					av_rescale_q(timestamp - start, m_audioStream->time_base, av_make_q(1, m_audioProps.sample_rate));
+				m_samplesToSkip = std::max<int64_t>(0, m_seekTarget - frame_sample);
+				m_seekTarget    = -1;
 			}
-			m_seekTarget = -1.0;
 		}
 
 		auto advance =
@@ -478,6 +486,11 @@ int FFmpegWaveFile::getTotalSamples() const
 	auto samples = 1 + ((samples_r.num - 1) / samples_r.den);
 
 	return samples;
+}
+
+size_t FFmpegWaveFile::getFrameSize() const
+{
+	return static_cast<size_t>(av_get_bytes_per_sample(m_audioProps.format) * getNumChannels());
 }
 
 int FFmpegWaveFile::getNumChannels() const

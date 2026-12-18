@@ -180,15 +180,17 @@ ADE_FUNC(seek,
 		return ADE_RETURN_FALSE;
 	}
 
-	// getDuration hands scripts the duration as a float, so compare against the same value
-	if (!(seconds >= 0.0f && seconds <= static_cast<float>(audiostream_get_duration(streamHandle)))) {
+	// getDuration hands scripts the duration as a float, so compare against the same value; a file that reports no
+	// duration (0) can still seek
+	const auto duration = static_cast<float>(audiostream_get_duration(streamHandle));
+	if (!(seconds >= 0.0f && (duration <= 0.0f || seconds <= duration))) {
 		return ADE_RETURN_FALSE;
 	}
 
 	return ade_set_args(L, "b", audiostream_seek(streamHandle, seconds));
 }
 
-ADE_FUNC(getPosition, l_AudioStream, nullptr, "Gets the playback position of the stream", "number", "the position in float seconds from the start of the stream (0 once it has stopped or finished), or nil if invalid")
+ADE_FUNC(getPosition, l_AudioStream, nullptr, "Gets the playback position of the stream", "number", "the position in float seconds from the start of the stream (0 after stop() or once it has played to its end), or nil if invalid")
 {
 	int streamHandle = -1;
 	if (!ade_get_args(L, "o", l_AudioStream.Get(&streamHandle))) {
