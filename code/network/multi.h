@@ -88,6 +88,8 @@ class player;
 //                             ship out itself removes it then
 //                           Support ship create packet: added the ship's name, class, team and shield state
 //                           Sexp packet: ship-create sends the ship it made
+//                           In-game join ship list: a ship with no parse object (made by ship-create, even under a
+//                             gone mission ship's name) is sent with parse object -1 and its position and orientation
 //              12/14/2026 - In-game join ships packet carries each ship's class, which the joiner applies before the ship's flags,
 //                            and every parse object a class swap changed
 //              12/14/2026 - Event updates carry a flag byte in place of the formula, and the event's timestamp, and go

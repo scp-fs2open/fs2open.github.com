@@ -19966,13 +19966,9 @@ void sexp_ship_create(int n)
 		multi_rollback_ship_record_add_ship(objnum);
 		Current_sexp_network_packet.start_callback();
 		Current_sexp_network_packet.send_string(shipp->ship_name);
-		Current_sexp_network_packet.send_int(new_ship_class);
-		Current_sexp_network_packet.send_float(new_ship_pos.xyz.x);
-		Current_sexp_network_packet.send_float(new_ship_pos.xyz.y);
-		Current_sexp_network_packet.send_float(new_ship_pos.xyz.z);
-		Current_sexp_network_packet.send_float(angle_count > 0 ? new_ship_ang.p : 0.0f);
-		Current_sexp_network_packet.send_float(angle_count > 0 ? new_ship_ang.b : 0.0f);
-		Current_sexp_network_packet.send_float(angle_count > 0 ? new_ship_ang.h : 0.0f);
+		Current_sexp_network_packet.send_short(static_cast<short>(new_ship_class));
+		Current_sexp_network_packet.send_vec3d(&new_ship_pos);
+		Current_sexp_network_packet.send_matrix(&new_ship_ori);
 		Current_sexp_network_packet.send_int(shipp->team);
 		Current_sexp_network_packet.send_ushort(Objects[objnum].net_signature);
 		Current_sexp_network_packet.end_callback();
@@ -19991,19 +19987,14 @@ void sexp_ship_create(int n)
 void multi_sexp_ship_create()
 {
 	char name[NAME_LENGTH];
-	int ship_class, team;
+	short ship_class;
+	int team;
 	vec3d pos;
-	angles ang;
+	matrix orient;
 	ushort net_signature;
 
-	if (MULTIPLAYER_MASTER) {
-		return;
-	}
-
-	if (!Current_sexp_network_packet.get_string(name) || !Current_sexp_network_packet.get_int(ship_class) ||
-		!Current_sexp_network_packet.get_float(pos.xyz.x) || !Current_sexp_network_packet.get_float(pos.xyz.y) ||
-		!Current_sexp_network_packet.get_float(pos.xyz.z) || !Current_sexp_network_packet.get_float(ang.p) ||
-		!Current_sexp_network_packet.get_float(ang.b) || !Current_sexp_network_packet.get_float(ang.h) ||
+	if (!Current_sexp_network_packet.get_string(name) || !Current_sexp_network_packet.get_short(ship_class) ||
+		!Current_sexp_network_packet.get_vec3d(&pos) || !Current_sexp_network_packet.get_matrix(&orient) ||
 		!Current_sexp_network_packet.get_int(team) || !Current_sexp_network_packet.get_ushort(net_signature)) {
 		return;
 	}
@@ -20012,18 +20003,20 @@ void multi_sexp_ship_create()
 		return;
 	}
 
-	int old_ship = ship_name_lookup(name);
+	const int old_ship = ship_name_lookup(name);
 	if (old_ship >= 0) {
-		object* old_objp = &Objects[Ships[old_ship].objnum];
-		bool warping_out = Ships[old_ship].flags[Ship::Ship_Flags::Depart_warp];
+		object* const old_objp = &Objects[Ships[old_ship].objnum];
+		const bool warping_out = Ships[old_ship].flags[Ship::Ship_Flags::Depart_warp];
 
-		// a second ship under another name would leave this player with two, and lookups by name would find the wrong one
+		// a second ship under another name would leave this player with two, and lookups by name would find the
+		// wrong one
 		if (old_objp == Player_obj || !(warping_out || ship_is_leaving(&Ships[old_ship]))) {
 			nprintf(("Network", "ship-create: %s already exists here, so the server's copy is not built\n", name));
 			return;
 		}
 
-		// the server has finished with the old ship, so this player's copy can't wait for the end of its death roll or warp
+		// the server has finished with the old ship, so this player's copy can't wait for the end of its death roll
+		// or warp
 		if (!old_objp->flags[Object::Object_Flags::Should_be_dead]) {
 			if (warping_out) {
 				ship_actually_depart(old_ship);
@@ -20038,24 +20031,21 @@ void multi_sexp_ship_create()
 		obj_delete(OBJ_INDEX(old_objp));
 	}
 
-	matrix orient;
-	vm_angles_2_matrix(&orient, &ang);
-	int objnum = ship_create(&orient, &pos, ship_class, name);
+	const int objnum = ship_create(&orient, &pos, ship_class, name);
 	if (objnum < 0) {
 		return;
 	}
 
 	Objects[objnum].net_signature = net_signature;
 	multi_rollback_ship_record_add_ship(objnum);
-	ship* shipp = &Ships[Objects[objnum].instance];
+	ship* const shipp = &Ships[Objects[objnum].instance];
 	shipp->team = team;
 	ship_finish_runtime_create(objnum);
 
 	if (scripting::hooks::OnShipArrive->isActive()) {
-		scripting::hooks::OnShipArrive->run(scripting::hooks::ShipArriveConditions{ shipp, ArrivalLocation::AT_LOCATION, nullptr },
-			scripting::hook_param_list(
-				scripting::hook_param("Ship", 'o', &Objects[objnum])
-			));
+		scripting::hooks::OnShipArrive->run(
+			scripting::hooks::ShipArriveConditions{shipp, ArrivalLocation::AT_LOCATION, nullptr},
+			scripting::hook_param_list(scripting::hook_param("Ship", 'o', &Objects[objnum])));
 	}
 }
 

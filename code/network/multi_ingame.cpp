@@ -92,7 +92,6 @@
 
 LOCAL	int	Ingame_ships_deleted = 0;
 LOCAL	bool	Ingame_ship_listed[MAX_SHIPS];
-LOCAL	bool	Ingame_ship_runtime[MAX_SHIPS];
 LOCAL	bool	Ingame_unlisted_deleted = false;
 //LOCAL	int	Ingame_ships_to_delete[MAX_SHIPS];
 
@@ -1185,7 +1184,7 @@ int multi_ingame_handle_timeout(bool API_Access)
 // these are also defined in multimsgs.h, but the implementations are in the module for the sake of convenience
 //
 
-#define INGAME_PACKET_SLOP		75				// slop value used for packets to ingame joiner
+#define INGAME_PACKET_SLOP		128				// room for the largest single record, a ship record with its position
 
 static void ingame_ships_packet_abort(header* hinfo)
 {
@@ -1373,11 +1372,9 @@ static p_object* ingame_support_ship_object(const char* ship_name, const ushort 
 }
 
 // a ship made by ship-create has no parse object, so it is built the way that sexp builds it
-static int ingame_create_runtime_ship(const char* ship_name, short ship_class)
+static int ingame_create_runtime_ship(const char* ship_name, short ship_class, matrix* orient, vec3d* pos)
 {
-	matrix orient = vmd_identity_matrix;
-	vec3d pos = vmd_zero_vector;
-	int objnum = ship_create(&orient, &pos, ship_class, ship_name);
+	const int objnum = ship_create(orient, pos, ship_class, ship_name);
 
 	if (objnum >= 0) {
 		ship_finish_runtime_create(objnum);
@@ -1440,6 +1437,14 @@ static bool process_ingame_ship(ubyte* data, int& offset)
 
 	GET_SHORT(pobj_index);
 
+	// a ship at rest gets no position updates, and one with no parse object has no mission-file place to start from
+	vec3d runtime_pos = vmd_zero_vector;
+	matrix runtime_orient = vmd_identity_matrix;
+	if (pobj_index < 0) {
+		GET_VECTOR(runtime_pos);
+		GET_ORIENT(runtime_orient);
+	}
+
 	if (team < 0 || team >= static_cast<int>(Iff_info.size())) {
 		mprintf(("ABORTING in-game join since ship %s has team %d, outside the IFF list!\n", ship_name, team));
 		return false;
@@ -1467,7 +1472,8 @@ static bool process_ingame_ship(ubyte* data, int& offset)
 	} else if (net_signature != 0 && strlen(ship_name) < NAME_LENGTH) {
 		runtime_ship = true;
 	} else {
-		// ships made by a script have no signature and aren't sent to any client, so the joiner goes on without this one
+		// ships made by a script have no signature and aren't sent to any client, so the joiner goes on without
+		// this one
 		nprintf(("Network", "Ingame join: skipping %s, which no other player has either\n", ship_name));
 		return true;
 	}
@@ -1501,14 +1507,14 @@ static bool process_ingame_ship(ubyte* data, int& offset)
 	 multi_set_network_signature( net_signature, MULTI_SIG_SHIP );
 
 	if (runtime_ship) {
-		// a docked group created earlier in the list may have brought back the gone ship that had this name, which would
-		// push the new one onto a default name
+		// a docked group created earlier in the list may have brought back the gone ship that had this name, which
+		// would push the new one onto a default name
 		const int old_ship = ship_name_lookup(ship_name);
 		if (old_ship >= 0 && !Ingame_ship_listed[old_ship]) {
 			ingame_delete_unlisted_ship(old_ship);
 		}
 
-		objnum = ingame_create_runtime_ship(ship_name, ship_class);
+		objnum = ingame_create_runtime_ship(ship_name, ship_class, &runtime_orient, &runtime_pos);
 
 		if (objnum < 0) {
 			mprintf(("ABORTING in-game join since FSO couldn't create ship %s!\n", ship_name));
@@ -1563,7 +1569,6 @@ static bool process_ingame_ship(ubyte* data, int& offset)
 	Ships[ship_num].team = team;
 	Ships[ship_num].wingnum = (int)wing_data;				
 	Ingame_ship_listed[ship_num] = true;
-	Ingame_ship_runtime[ship_num] = runtime_ship;
 
 	return true;
 }
@@ -1685,10 +1690,6 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 			listed = false;
 		}
 
-		for (bool& runtime : Ingame_ship_runtime) {
-			runtime = false;
-		}
-
 		Ingame_ships_deleted = 1;
 	}
 
@@ -1727,8 +1728,8 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 
 		// fixup player ship stuff
 		for(idx=0; idx<MAX_SHIPS; idx++){
-			// a ship ship-create made under the name of a player wing's ship is not in that wing's loadout
-			if(Ships[idx].objnum < 0 || Ingame_ship_runtime[idx]){
+			// only wing ships have loadout slots; a ship ship-create made under a wing ship's name is in no wing
+			if(Ships[idx].objnum < 0 || Ships[idx].wingnum < 0){
 				continue;
 			}
 
@@ -1847,6 +1848,11 @@ static void send_ingame_ship(ubyte* data, int& packet_size, object* objp)
 	// a later wave reuses a parse object the joiner can't pick for itself; -1 for a ship made during the mission
 	const p_object* p_objp = ingame_parse_object(objp);
 	ADD_SHORT(static_cast<short>(p_objp != nullptr ? POBJ_INDEX(p_objp) : -1));
+
+	if (p_objp == nullptr) {
+		ADD_VECTOR(objp->pos);
+		ADD_ORIENT(objp->orient);
+	}
 }
 
 static void send_ingame_wing(ubyte* data, int& packet_size, wing* wingp)
