@@ -279,10 +279,10 @@ ADE_FUNC(reset, l_streaminganim, nullptr, "Reset a streaming animation back to i
 	if(!ade_get_args(L, "o", l_streaminganim.GetPtr(&sah)))
 		return ADE_RETURN_NIL;
 
-	sah->ga.png.anim->goto_start();
-	sah->ga.current_frame = 0;
-	sah->ga.anim_time = 0.0f;
-	sah->ga.png.previous_frame_time = 0.0f;
+	if (!sah->isValid())
+		return ADE_RETURN_NIL;
+
+	generic_anim_reset(&sah->ga);
 
 	return ADE_RETURN_TRUE;
 }
