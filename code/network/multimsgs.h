@@ -467,6 +467,9 @@ void send_player_settings_packet(net_player *p = NULL);
 
 void send_deny_packet(net_addr *addr, int code);
 
+// leaves the game on bad mission-start data (an in-game join list or post-sync data)
+void multi_bad_mission_data_abort(header* hinfo);
+
 void send_post_sync_data_packet(net_player *p = NULL, int std_request = 1);
 
 void send_wss_slots_data_packet(int team_num, int final, net_player *p = NULL, int std_request = 1);

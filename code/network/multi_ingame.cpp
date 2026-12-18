@@ -1024,14 +1024,6 @@ int multi_ingame_handle_timeout(bool API_Access)
 
 #define INGAME_PACKET_SLOP		75				// slop value used for packets to ingame joiner
 
-static void ingame_ships_packet_abort(header* hinfo)
-{
-	multi_quit_game(PROMPT_NONE, MULTI_END_NOTIFY_NONE, MULTI_END_ERROR_INGAME_BOGUS);
-
-	// stops multi_process_bigdata from reading the rest of the buffer as more packets
-	hinfo->bytes_processed = 10000;
-}
-
 static void ingame_forget_ship(ship* shipp)
 {
 	// ship_create marks the entry present again if the list recreates this ship
@@ -1297,6 +1289,11 @@ static bool process_ingame_wing(ubyte* data, int& offset, int bytes_available)
 	int arrived, destroyed, departed, vanished, wave;
 	ubyte gone;
 
+	if (offset + static_cast<int>(sizeof(short)) > bytes_available) {
+		mprintf(("ABORTING in-game join on a short wing record!\n"));
+		return false;
+	}
+
 	GET_SHORT(wingnum);
 	bool members_ok = wingnum >= 0 && wingnum < Num_wings &&
 		get_wing_membership(data, offset, bytes_available, members);
@@ -1404,7 +1401,7 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 		}
 
 		if (!ok) {
-			ingame_ships_packet_abort(hinfo);
+			multi_bad_mission_data_abort(hinfo);
 			return;
 		}
 	} while ( p_type == INGAME_SHIP_NEXT || p_type == INGAME_SHIP_WING || p_type == INGAME_SHIP_PARSE_OBJECT );

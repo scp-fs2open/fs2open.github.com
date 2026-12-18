@@ -764,38 +764,44 @@ void hud_wingman_status_set_index(int squad_wing_index, wing *wingp, ship *shipp
 	if ( squad_wing_index < 0 )
 		return;
 
+	// a class change comes back here, and the first free slot can be a dead wingmate's, so a held slot is kept
+	const bool keeps_slot = shipp->wing_status_wing_index == squad_wing_index && shipp->wing_status_wing_pos >= 0;
+
 	// this wing is shown on the squadron display
 	shipp->wing_status_wing_index = i2ch(squad_wing_index);
 
-	// for the first wave, if we have a parse object, just use the parse object position
-	if (wingp->current_wave == 1 && pobjp != nullptr)
+	if (!keeps_slot)
 	{
-		shipp->wing_status_wing_pos = i2ch(pobjp->pos_in_wing);
-	}
-	// otherwise, find the first position not taken
-	else
-	{
-		int i, pos, wing_bitfield = 0;
-
-		// fill in all the positions currently used by this wing
-		for (int shipnum : wingp->ship_index)
+		// for the first wave, if we have a parse object, just use the parse object position
+		if (wingp->current_wave == 1 && pobjp != nullptr)
 		{
-			// shipp is already in the list, and the slot it holds now is the one being replaced, so it is not taken
-			if (shipnum < 0 || &Ships[shipnum] == shipp)
-				continue;
-
-			pos = Ships[shipnum].wing_status_wing_pos;
-			if (pos >= 0)
-				wing_bitfield |= (1<<pos);
+			shipp->wing_status_wing_pos = i2ch(pobjp->pos_in_wing);
 		}
-
-		// now assign the first available slot
-		for (i = 0; i < MAX_SHIPS_PER_WING; i++)
+		// otherwise, find the first position not taken
+		else
 		{
-			if (!(wing_bitfield & (1<<i)))
+			int i, pos, wing_bitfield = 0;
+
+			// fill in all the positions currently used by this wing
+			for (int shipnum : wingp->ship_index)
 			{
-				shipp->wing_status_wing_pos = i2ch(i);
-				break;
+				// shipp is already in the list, and the slot it holds now is the one being replaced, so it is not taken
+				if (shipnum < 0 || &Ships[shipnum] == shipp)
+					continue;
+
+				pos = Ships[shipnum].wing_status_wing_pos;
+				if (pos >= 0)
+					wing_bitfield |= (1<<pos);
+			}
+
+			// now assign the first available slot
+			for (i = 0; i < MAX_SHIPS_PER_WING; i++)
+			{
+				if (!(wing_bitfield & (1<<i)))
+				{
+					shipp->wing_status_wing_pos = i2ch(i);
+					break;
+				}
 			}
 		}
 	}
