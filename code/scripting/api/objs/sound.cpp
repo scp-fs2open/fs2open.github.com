@@ -242,9 +242,6 @@ ADE_FUNC(setPosition, l_Sound, "number value, boolean percent = true",
 	if (!sh->isValidWithEntry())
 		return ADE_RETURN_FALSE;
 
-	if (!(val >= 0.0f) || (percent && val > 1.0f))
-		return ADE_RETURN_FALSE;
-
 	return ade_set_args(L, "b", snd_set_pos(sh->getSignature(), val, percent));
 }
 

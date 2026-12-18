@@ -1494,7 +1494,7 @@ void main_hall_mouse_release_region(int region)
 			float pos = (float) ((Main_hall_door_anim.at(region).keyframe) ? Main_hall_door_anim.at(region).keyframe :
 								 Main_hall_door_anim.at(region).num_frames - Main_hall_door_anim.at(region).current_frame)
 							/ (float) Main_hall_door_anim.at(region).num_frames;
-			// a door the cursor only brushed plays its whole closing sound, as it always has
+			// a door the cursor only brushed plays its whole closing sound
 			if (pos < 1.0f) {
 				snd_set_pos(sound_pair->second, pos, 1);
 			}
