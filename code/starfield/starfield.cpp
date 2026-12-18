@@ -2132,9 +2132,9 @@ void stars_draw(int show_stars, int show_suns, int show_nebulas, int show_subspa
 
 	// generated (FS1-style) background nebula -- a skybox-level backdrop that sits in front of
 	// the background pof and behind the stars.  Gate it like stars_draw_background() above (render
-	// whenever the background does, including into the env map for reflections) but never under neb2.
+	// whenever the background does, including into the env map for reflections) but not under neb2, except while it fades.
 	if (show_nebulas && (Game_detail_flags & DETAIL_FLAG_NEBULAS) && (show_stars || !show_subspace) &&
-		!(The_mission.flags[Mission::Mission_Flags::Fullneb])) {
+		(!(The_mission.flags[Mission::Mission_Flags::Fullneb]) || neb2_is_fading())) {
 		nebula_render();
 	}
 

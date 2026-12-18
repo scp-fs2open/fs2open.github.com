@@ -23,6 +23,7 @@
 #include "math/vecmat.h"
 #include "mission/missionparse.h"
 #include "mod_table/mod_table.h"
+#include "nebula/neb.h"
 #include "parse/parselo.h"
 #include "pcxutils/pcxutils.h"
 #include "render/3d.h"
@@ -934,6 +935,12 @@ void nebula_render()
 	material_set_unlit(&mat, Nebula_baked_mesh ? -1 : Nebula_bitmap, 1.0f, true, false);
 	// the ramp's dark end is black, so adding leaves the stars and any skybox where the nebula is faint
 	mat.set_blend_mode(ALPHA_BLEND_ADDITIVE);
+
+	// the same fade stars_draw_bitmaps gives the background images, so the nebula doesn't pop in or out
+	if (The_mission.flags[Mission::Mission_Flags::Fullneb] && neb2_is_fading()) {
+		const float fade = neb2_get_fade_background_alpha();
+		mat.set_color(fade, fade, fade, 1.0f);
+	}
 
 	if (Nebula_baked_mesh)
 		nebula_update_mesh_colors();
