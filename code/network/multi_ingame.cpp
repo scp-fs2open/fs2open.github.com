@@ -117,8 +117,7 @@ void multi_ingame_join_button_pressed(int n);
 // INGAME JOIN SERVER FUNCTIONS
 //
 
-// what has happened in the mission so far. Call it right after clearing NETINFO_FLAG_INGAME_JOIN: broadcasts reach the
-// player from then on, so nothing is missed in between.
+// what has happened in the mission so far; the log replay stops where broadcasts began reaching the player
 static void multi_ingame_send_mission_state(net_player* pl)
 {
 	send_event_state(pl);
@@ -201,6 +200,7 @@ void multi_handle_ingame_joiners()
 			// send the packet and mark it down
 			send_ingame_ships_packet(&Net_players[idx]);
 			Net_players[idx].s_info.ingame_join_flags |= INGAME_JOIN_FLAG_SENDING_SHIPS;
+			mission_log_replay_mark(&Net_players[idx]);
 		}
 
 		// once he has finished receiving the ship data, start sending him wing data and mark this down

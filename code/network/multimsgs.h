@@ -549,8 +549,8 @@ void process_event_update_packet(ubyte *data, header *hinfo);
 
 /**
  * @brief Sends one player every event that is no longer in its starting state.
- * @note Call it when the server starts including an in-game joiner in its broadcasts, so no change is missed. This
- * relies on broadcasts skipping a player until NETINFO_FLAG_INGAME_JOIN is cleared.
+ * @note Call it once an in-game joiner receives broadcasts, so no change is missed. It sends whole states, so a change
+ * the player also got as a broadcast is only sent twice.
  */
 void send_event_state(net_player* pl);
 
