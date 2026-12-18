@@ -3908,6 +3908,8 @@ void game_simulation_frame()
 	// process AWACS stuff - do this first thing
 	awacs_process();
 
+	neb2_fade_frame();
+
 	//Do autopilot stuff
 	NavSystem_Do();
 
