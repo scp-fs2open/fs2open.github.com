@@ -536,7 +536,7 @@ ErrorExit:
 //
 // Helper function to calculate max size of sound buffer write operation, i.e. how much
 // free space there is in buffer.
-uint AudioStream::GetMaxWriteSize (void) const
+uint AudioStream::GetMaxWriteSize () const
 {
 	uint dwMaxSize = m_cbBufSize;
 	ALint n, q;
@@ -786,7 +786,7 @@ void AudioStream::Set_Sample_Cutoff(unsigned int sample_cutoff)
 	m_sample_cutoff_bytes = m_max_uncompressed_bytes_to_read;
 }
 
-uint AudioStream::Get_Samples_Committed(void) const
+uint AudioStream::Get_Samples_Committed() const
 {
 	if ( m_pwavefile == NULL )
 		return 0;
