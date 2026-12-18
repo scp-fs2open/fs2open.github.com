@@ -2969,7 +2969,7 @@ void send_wing_create_packet( wing *wingp, int num_created, int num_requested, i
 	val = wingp->current_wave - 1;
 	ADD_INT(val);
 	ADD_INT(pre_create_skipped);
-	static_assert(MAX_SHIPS_PER_WING < 32, "skipped_positions has one bit for each ship in a wing, and a negative value means the client decides");
+	static_assert(MAX_SHIPS_PER_WING < 32, "skipped_positions has one bit for each ship in a wing");
 	ADD_INT(skipped_positions);
 	add_wing_membership(data, packet_size, wingp);
 	
@@ -3010,6 +3010,10 @@ void process_wing_create_packet( ubyte *data, header *hinfo )
 	// do a sanity check on the wing to be sure that we are actually working on a valid wing
 	if ( (index < 0) || (index >= Num_wings) || (Wings[index].num_waves == -1) ) {
 		nprintf(("Network", "Invalid index %d for wing create packet\n", index));
+		return;
+	}
+	if (skipped_positions < 0 || skipped_positions >= (1 << MAX_SHIPS_PER_WING)) {
+		nprintf(("Network", "Invalid skipped positions %d for wing %s\n", skipped_positions, Wings[index].name));
 		return;
 	}
 	if ( (num_to_create <= 0) || (num_to_create > Wings[index].wave_count) ) {
@@ -6457,9 +6461,9 @@ void send_post_sync_data_packet(net_player *p, int std_request)
 	}
 }
 
-// bad post-sync data leaves the game: an in-game joiner with the same error as a bad join ship list, any other
-// machine (a client at mission start, or the standalone reading the host's data) with the mission load error
-static void post_sync_data_abort(header* hinfo)
+// bad mission-start data leaves the game: an in-game joiner with the bad join error, any other machine (a client at
+// mission start, or the standalone reading the host's data) with the mission load error
+void multi_bad_mission_data_abort(header* hinfo)
 {
 	bool joining = (Net_player->flags & NETINFO_FLAG_INGAME_JOIN) != 0;
 	int err_code = joining ? MULTI_END_ERROR_INGAME_BOGUS : MULTI_END_ERROR_LOAD_FAIL;
@@ -6511,10 +6515,10 @@ void process_post_sync_data_packet(ubyte *data, header *hinfo)
 
 	// add all deleted ships
 	GET_DATA(val);
-	int num_listed = (int)val;
+	int num_listed = static_cast<int>(val);
 	if (num_listed > MULTI_TS_MAX_TVT_TEAMS * MULTI_TS_NUM_SHIP_SLOTS) {
 		mprintf(("Post sync data lists %d deleted ships, more than there are slots\n", num_listed));
-		post_sync_data_abort(hinfo);
+		multi_bad_mission_data_abort(hinfo);
 		return;
 	}
 
@@ -6595,7 +6599,7 @@ void process_post_sync_data_packet(ubyte *data, header *hinfo)
 		if (num_primary < 0 || num_primary > MAX_SHIP_PRIMARY_BANKS || num_secondary < 0 ||
 			num_secondary > MAX_SHIP_SECONDARY_BANKS) {
 			mprintf(("Post sync data has bad bank counts (%d, %d) for ship %d\n", num_primary, num_secondary, net_sig));
-			post_sync_data_abort(hinfo);
+			multi_bad_mission_data_abort(hinfo);
 			return;
 		}
 
