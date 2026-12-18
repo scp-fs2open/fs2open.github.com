@@ -135,7 +135,15 @@ static object* ingame_listed_ship(const char* name)
 static p_object* ingame_parse_object(const object* objp)
 {
 	auto entry = ship_registry_get(Ships[objp->instance].ship_name);
-	return entry != nullptr ? entry->p_objp_or_null() : nullptr;
+	p_object* p_objp = entry != nullptr ? entry->p_objp_or_null() : nullptr;
+
+	// ship-create reuses the registry entry of a gone ship with the same name, but not its parse object; only wing
+	// ships are exempt, since each wave gives the parse object a new signature while older waves can still be alive
+	if (p_objp != nullptr && Ships[objp->instance].wingnum < 0 && objp->net_signature != p_objp->net_signature) {
+		return nullptr;
+	}
+
+	return p_objp;
 }
 
 // NONE: no mission-file dock to compare (no such pair, or this model lacks its dockpoint)
@@ -1431,7 +1439,8 @@ static bool process_ingame_ship(ubyte* data, int& offset)
 
 	// lookup ship in the registry
 	auto entry = ship_registry_get(ship_name);
-	p_objp = entry ? entry->p_objp_or_null() : nullptr;
+	// no parse object from the server means ship-create made this ship, even under the name of a gone mission ship
+	p_objp = (entry != nullptr && pobj_index >= 0) ? entry->p_objp_or_null() : nullptr;
 	flagset<Ship::Ship_Flags> listed_flags;
 	listed_flags.set_from_vector(ship_flags);
 	bool later_wave = false;
@@ -1816,7 +1825,7 @@ static void send_ingame_ship(ubyte* data, int& packet_size, object* objp)
 
 	// a later wave reuses a parse object the joiner can't pick for itself; -1 for a ship made during the mission
 	auto entry = ship_registry_get(shipp->ship_name);
-	ADD_SHORT(static_cast<short>(entry != nullptr ? entry->pobj_num : -1));
+	ADD_SHORT(static_cast<short>(entry != nullptr && ingame_parse_object(objp) != nullptr ? entry->pobj_num : -1));
 }
 
 static void send_ingame_wing(ubyte* data, int& packet_size, wing* wingp)
