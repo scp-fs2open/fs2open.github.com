@@ -1096,6 +1096,78 @@ static void ingame_set_wing_gauge_slots(wing* wingp)
 	}
 }
 
+// reads every bank that was sent, even past the number this build has, so that offset stays right
+static bool process_ingame_weapon_banks(ubyte* data, int& offset, short* banks, const int max_banks)
+{
+	ubyte num_banks;
+	GET_DATA(num_banks);
+
+	for (int i = 0; i < max_banks; ++i) {
+		banks[i] = -1;
+	}
+
+	bool ok = num_banks > 0;
+
+	for (int i = 0; i < num_banks; ++i) {
+		short bank;
+		GET_SHORT(bank);
+
+		if (i < max_banks) {
+			banks[i] = bank;
+			// a mission that keeps the class's weapons leaves this marker in each set's first bank
+			bool keep_class_weapons = i == 0 && bank == SUBSYS_STATUS_NO_CHANGE;
+			ok = ok && ((bank >= -1 && bank < weapon_info_size()) || keep_class_weapons);
+		} else if (bank >= 0) {
+			ok = false;		// a weapon in a bank this build doesn't have
+		}
+	}
+
+	return ok;
+}
+
+// the joiner's parse objects come from its own mission file, so a class swap the server made must be copied over
+static bool process_ingame_parse_object(ubyte* data, int& offset)
+{
+	short pobj_index, ship_class;
+	float hull, shields;
+	short primary[MAX_SHIP_PRIMARY_BANKS], secondary[MAX_SHIP_SECONDARY_BANKS];
+
+	GET_SHORT(pobj_index);
+	GET_SHORT(ship_class);
+	GET_FLOAT(hull);
+	GET_FLOAT(shields);
+	bool banks_ok = process_ingame_weapon_banks(data, offset, primary, MAX_SHIP_PRIMARY_BANKS);
+	banks_ok = process_ingame_weapon_banks(data, offset, secondary, MAX_SHIP_SECONDARY_BANKS) && banks_ok;
+
+	// by index, not name: each new wave of a wing renames the server's parse object but not the joiner's
+	p_object* p_objp = Parse_objects.in_bounds(pobj_index) ? &Parse_objects[pobj_index] : nullptr;
+	if (!banks_ok || p_objp == nullptr || p_objp->subsys_index < 0 || ship_class < 0 || ship_class >= ship_info_size() ||
+		!(hull > 0.0f) || !(shields >= 0.0f)) {
+		mprintf(("ABORTING in-game join since the server sent bad class data for parse object %d!\n", pobj_index));
+		return false;
+	}
+
+	p_objp->ship_class = ship_class;
+
+	if (p_objp->wingnum > -1 && p_objp->pos_in_wing == 0) {
+		Wings[p_objp->wingnum].special_ship_ship_info_index = ship_class;
+	}
+
+	p_objp->ship_max_hull_strength = hull;
+	p_objp->ship_max_shield_strength = shields;
+	subsys_status* sssp = &Subsys_status[p_objp->subsys_index];
+
+	for (int i = 0; i < MAX_SHIP_PRIMARY_BANKS; ++i) {
+		sssp->primary_banks[i] = primary[i];
+	}
+
+	for (int i = 0; i < MAX_SHIP_SECONDARY_BANKS; ++i) {
+		sssp->secondary_banks[i] = secondary[i];
+	}
+
+	return true;
+}
+
 // creates one of the server's ships on the joiner; false if the record is bad
 static bool process_ingame_ship(ubyte* data, int& offset)
 {
@@ -1105,10 +1177,12 @@ static bool process_ingame_ship(ubyte* data, int& offset)
 	char ship_name[255] = "";
 	p_object *p_objp;
 	int ship_num, objnum;
+	short ship_class;
 	ubyte flag_size;
 
 	GET_STRING( ship_name );
 	GET_USHORT( net_signature );
+	GET_SHORT( ship_class );
 	GET_DATA( flag_size );
 
 	ubyte temp;
@@ -1165,6 +1239,11 @@ static bool process_ingame_ship(ubyte* data, int& offset)
 		return false;
 	}
 
+	if (ship_class < 0 || ship_class >= ship_info_size()) {
+		mprintf(("ABORTING in-game join since the server sent class %d for ship %s!\n", ship_class, ship_name));
+		return false;
+	}
+
 	// go ahead and create the parse object.  Set the network signature of this guy before
 	// creation
 
@@ -1187,6 +1266,10 @@ static bool process_ingame_ship(ubyte* data, int& offset)
 		mprintf(("ABORTING in-game join on a second record for ship %s!\n", ship_name));
 		return false;
 	}
+
+	// the server may have changed the class after the ship arrived;
+	// later packets index subsystems and weapon banks by the server's class
+	change_ship_type(ship_num, ship_class, 1);
 
 	Objects[objnum].flags.reset();
 	Objects[objnum].flags.set_from_vector(object_flags);
@@ -1312,7 +1395,9 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 
 		GET_DATA( p_type );
 
-		if (p_type == INGAME_SHIP_NEXT) {
+		if (p_type == INGAME_SHIP_PARSE_OBJECT) {
+			ok = process_ingame_parse_object(data, offset);
+		} else if (p_type == INGAME_SHIP_NEXT) {
 			ok = process_ingame_ship(data, offset);
 		} else if (p_type == INGAME_SHIP_WING) {
 			ok = process_ingame_wing(data, offset, hinfo->bytes_available);
@@ -1322,7 +1407,7 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 			ingame_ships_packet_abort(hinfo);
 			return;
 		}
-	} while ( p_type == INGAME_SHIP_NEXT || p_type == INGAME_SHIP_WING );
+	} while ( p_type == INGAME_SHIP_NEXT || p_type == INGAME_SHIP_WING || p_type == INGAME_SHIP_PARSE_OBJECT );
 
 	PACKET_SET_SIZE();
 
@@ -1339,14 +1424,15 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 			}
 
 			// get the team and slot.  Team and slot will be -1 when it isn't a part of player wing.
-			// So, if not -1, then change the ship type, etc.
 			objp = &Objects[Ships[idx].objnum];		
 			multi_ts_get_team_and_slot(Ships[idx].ship_name, &team_val, &slot_index);
 
 			if ( (team_val != -1) && (slot_index != -1) ) {
-				// change the ship type and the weapons
-				change_ship_type(objp->instance, Wss_slots_teams[team_val][slot_index].ship_class);
-				wl_bash_ship_weapons(&Ships[idx].weapons, &Wss_slots_teams[team_val][slot_index]);
+				// the ship already has the server's class;
+				// the loadout's weapons fit only if it is still the loadout's class
+				if (Ships[idx].ship_info_index == Wss_slots_teams[team_val][slot_index].ship_class) {
+					wl_bash_ship_weapons(&Ships[idx].weapons, &Wss_slots_teams[team_val][slot_index]);
+				}
 	
 				// Be sure to mark this ship as as a could_be_player
 				obj_set_flags( objp, objp->flags + Object::Object_Flags::Could_be_player );
@@ -1373,6 +1459,29 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 	}
 }
 
+static void send_ingame_parse_object(ubyte* data, int& packet_size, const p_object& p_obj)
+{
+	const subsys_status* sssp = &Subsys_status[p_obj.subsys_index];
+
+	ADD_SHORT(static_cast<short>(POBJ_INDEX(&p_obj)));
+	ADD_SHORT(static_cast<short>(p_obj.ship_class));
+	ADD_FLOAT(p_obj.ship_max_hull_strength);
+	ADD_FLOAT(p_obj.ship_max_shield_strength);
+	ubyte num_primary_banks = MAX_SHIP_PRIMARY_BANKS;
+	ADD_DATA(num_primary_banks);
+
+	for (int bank : sssp->primary_banks) {
+		ADD_SHORT(static_cast<short>(bank));
+	}
+
+	ubyte num_secondary_banks = MAX_SHIP_SECONDARY_BANKS;
+	ADD_DATA(num_secondary_banks);
+
+	for (int bank : sssp->secondary_banks) {
+		ADD_SHORT(static_cast<short>(bank));
+	}
+}
+
 static void send_ingame_ship(ubyte* data, int& packet_size, object* objp)
 {
 	const ship* shipp = &Ships[objp->instance];
@@ -1382,6 +1491,7 @@ static void send_ingame_ship(ubyte* data, int& packet_size, object* objp)
 	//  add the ship name and other information such as net signature, ship and object(?) flags.
 	ADD_STRING( shipp->ship_name );
 	ADD_USHORT( objp->net_signature );
+	ADD_SHORT( static_cast<short>(shipp->ship_info_index) );
 	
 	// this flag describes a lookup table in our own memory; it should not be passed to other clients
 	auto flags_to_send = shipp->flags;
@@ -1476,6 +1586,19 @@ void send_ingame_ships_packet(net_player *player)
 	int packet_size;
 
 	BUILD_HEADER( SHIPS_INGAME_PACKET );
+
+	// sent first so the joiner builds arrived ships from the same data; later waves use these too, so all are sent
+	for (const auto& p_obj : Parse_objects) {
+		if (!p_obj.flags[Mission::Parse_Object_Flags::Class_swapped] || p_obj.subsys_index < 0 ||
+			p_obj.subsys_count < 1) {
+			continue;
+		}
+
+		p_type = INGAME_SHIP_PARSE_OBJECT;
+		ADD_DATA(p_type);
+		send_ingame_parse_object(data, packet_size, p_obj);
+		send_ingame_ships_if_full(player, data, packet_size);
+	}
 
 	// essentially, we are going to send a list of ship names to the joiner for ships that are not
 	// in wings.  The joiner will take the list, create any ships which should be created, and delete all
@@ -1917,7 +2040,7 @@ void process_ingame_ship_request_packet(ubyte *data, header *hinfo)
 	int code;
 	object *objp;
 	int offset = HEADER_LENGTH;
-	int team, slot_index, i;
+	int i;
 	uint respawn_count;
 	ubyte val, num_secondary_banks, num_primary_banks;
 	p_object *pobj;
@@ -2033,14 +2156,6 @@ void process_ingame_ship_request_packet(ubyte *data, header *hinfo)
 		Player_obj->flags.set(Object::Object_Flags::Player_ship);
 		Player_obj->flags.set(Object::Object_Flags::Physics);
 		multi_assign_player_ship( MY_NET_PLAYER_NUM, objp, Ships[objp->instance].ship_info_index );
-
-		// must change the ship type and weapons.  An ingame joiner know about the default class
-		// and weapons for a ship, but these could have changed.
-		multi_ts_get_team_and_slot(Player_ship->ship_name, &team, &slot_index);
-		Assert( team != -1 );
-		Assert( slot_index != -1 );
-		change_ship_type(objp->instance, Wss_slots_teams[team][slot_index].ship_class);
-		wl_bash_ship_weapons(&Player_ship->weapons,&Wss_slots_teams[team][slot_index]);
 
 		// get the parse object for it and assign the respawn count
 		pobj = mission_parse_get_arrival_ship( objp->net_signature );
