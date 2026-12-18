@@ -1456,7 +1456,7 @@ int ErrorChecker::checkInitialOrders(ai_goal* goals, int ship, int wing) {
 
 		switch (goals[i].ai_mode) {
 		case AI_GOAL_DESTROY_SUBSYSTEM:
-			Assert(flag == 2 && inst >= 0); // NOLINT(readability-simplify-boolean-expr)
+			Assert(flag == 2 && inst >= 0);
 			if (ship_find_subsys(&Ships[inst], goals[i].docker.name) < 0) {
 				potential("Initial orders error for ship \"%s\"\n\nUnknown subsystem type", source);
 				continue;
@@ -1466,7 +1466,7 @@ int ErrorChecker::checkInitialOrders(ai_goal* goals, int ship, int wing) {
 		case AI_GOAL_DOCK: {
 			int dock1 = -1, dock2 = -1, model1, model2;
 
-			Assert(flag == 2 && inst >= 0); // NOLINT(readability-simplify-boolean-expr)
+			Assert(flag == 2 && inst >= 0);
 			if (!ship_docking_valid(ship, inst)) {
 				error("Initial orders error for ship \"%s\"\n\nDocking illegal between given ship types", source);
 				continue;

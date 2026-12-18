@@ -40,6 +40,7 @@
 #include "hud/hudets.h"
 #include "hud/hudshield.h"
 #include "mission/missionhotkey.h"
+#include "mission/missionlog.h"
 #include "globalincs/alphacolors.h"
 #include "io/timer.h"
 #include "playerman/player.h"
@@ -110,6 +111,15 @@ void multi_ingame_join_button_pressed(int n);
 // --------------------------------------------------------------------------------------------------
 // INGAME JOIN SERVER FUNCTIONS
 //
+
+// what has happened in the mission so far. Call it right after clearing NETINFO_FLAG_INGAME_JOIN: broadcasts reach the
+// player from then on, so nothing is missed in between.
+static void multi_ingame_send_mission_state(net_player* pl)
+{
+	send_event_state(pl);
+	send_goal_state(pl);
+	mission_log_replay_start(pl);
+}
 
 // called on the server to process ingame joiners and move them through the motions of ingame joining
 void multi_handle_ingame_joiners()
@@ -224,6 +234,7 @@ void multi_handle_ingame_joiners()
 				multi_obs_create_observer(&Net_players[idx]);
 				Net_players[idx].flags &= ~(NETINFO_FLAG_INGAME_JOIN);
 				send_prop_state(&Net_players[idx]);
+				multi_ingame_send_mission_state(&Net_players[idx]);
 				Netgame.flags &= ~(NG_FLAG_INGAME_JOINING_CRITICAL | NG_FLAG_INGAME_JOINING);
 			}
 		
@@ -1679,6 +1690,7 @@ void process_ingame_ship_request_packet(ubyte *data, header *hinfo)
 		Net_players[player_num].state = NETPLAYER_STATE_IN_MISSION;                   // since he'll do this anyway...
 		Net_players[player_num].flags &= ~(NETINFO_FLAG_INGAME_JOIN);
 		send_prop_state(&Net_players[player_num]);
+		multi_ingame_send_mission_state(&Net_players[player_num]);
 		multi_assign_player_ship( player_num, objp, Ships[objp->instance].ship_info_index );
 
 		// update his ets and link status stuff
