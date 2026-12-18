@@ -752,6 +752,51 @@ void WingEditorDialogModel::disbandCurrentWing()
 	reloadFromCurWing();
 }
 
+bool WingEditorDialogModel::wingIsFull() const
+{
+	return wingIsValid() && getCurrentWing()->wave_count >= MAX_SHIPS_PER_WING;
+}
+
+SCP_string WingEditorDialogModel::newShipNameConflict() const
+{
+	if (!wingIsValid())
+		return "";
+
+	const auto* w = getCurrentWing();
+	char new_name[NAME_LENGTH];
+	wing_bash_ship_name(new_name, w->name, w->wave_count + 1);
+	const SCP_string conflict = check_name_conflict("ship", new_name);
+	return conflict.empty() ? "" : SCP_string("Could not add \"") + new_name + "\": " + conflict;
+}
+
+bool WingEditorDialogModel::addShipFromLeader()
+{
+	if (!wingIsValid() || wingIsFull())
+		return false;
+
+	auto* w = getCurrentWing();
+
+	// placed as Align Formation places it, anchored on ship_index[0]
+	auto* anchor_objp = &Objects[Ships[w->ship_index[0]].objnum];
+	const int objnum = _editor->dup_object(&Objects[Ships[w->ship_index[w->special_ship]].objnum]);
+	if (objnum < 0)
+		return false;
+	obj_merge_created_list();
+	// dup_object leaves this for duplicate_marked_objects to clear, which would otherwise grab the copy later
+	Objects[objnum].flags.remove(Object::Object_Flags::Temp_marked);
+
+	get_absolute_wing_pos(&Objects[objnum].pos, anchor_objp, _currentWingIndex, w->wave_count, false);
+	Objects[objnum].orient = anchor_objp->orient;
+	_editor->add_ship_to_wing(Objects[objnum].instance, _currentWingIndex);
+	_editor->mark_wing(_currentWingIndex);
+
+	set_modified();
+	_editor->missionChanged();
+	_editor->updateAllViewports();
+	modelChanged();
+	return true;
+}
+
 SCP_vector<std::pair<SCP_string, bool>> WingEditorDialogModel::getWingFlags() const
 {
 	SCP_vector<std::pair<SCP_string, bool>> flags;

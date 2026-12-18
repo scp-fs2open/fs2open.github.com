@@ -228,6 +228,14 @@ class Editor : public QObject {
 	int rename_ship(int ship, const char* name, bool update_display_name = true);
 
 	/**
+	 * @brief Make a wingless ship the last member of a wing, renaming it to match.
+	 *
+	 * @param[in] ship Index of the ship
+	 * @param[in] wing Index of the wing, which must not be full
+	 */
+	void add_ship_to_wing(int ship, int wing);
+
+	/**
 	 * @brief Delete a whole wing, leaving ships intact but wingless.
 	 *
 	 * @param[in] wing_num Index of the wing

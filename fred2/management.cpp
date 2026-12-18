@@ -1888,6 +1888,26 @@ int rename_ship(int ship, const char *name, bool update_display_name)
 	return 0;
 }
 
+void add_ship_to_wing(int ship, int wing)
+{
+	auto& w = Wings[wing];
+	char new_name[NAME_LENGTH];
+	wing_bash_ship_name(new_name, w.name, w.wave_count + 1);
+	rename_ship(ship, new_name);
+	// bash it again for the display name
+	wing_bash_ship_name(&Ships[ship], &w, w.wave_count + 1, true);
+
+	w.ship_index[w.wave_count] = ship;
+	Ships[ship].wingnum = wing;
+	wing_objects[wing][w.wave_count] = Ships[ship].objnum;
+	w.wave_count++;
+
+	const auto max_threshold = MAX_SHIPS_PER_WING - w.wave_count;
+	if (w.threshold > max_threshold) {
+		w.threshold = max_threshold;
+	}
+}
+
 int invalidate_references(const char *name, sexp_ref_type type)
 {
 	char new_name[512];
