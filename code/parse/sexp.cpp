@@ -21672,15 +21672,6 @@ void sexp_set_weapon(int node, bool primary)
 	else
 		ship_entry->shipp()->weapons.secondary_bank_weapons[requested_bank] = windex;
 
-	if (MULTIPLAYER_MASTER)
-	{
-		Current_sexp_network_packet.start_callback();
-		Current_sexp_network_packet.send_ship(ship_entry->shipp());
-		Current_sexp_network_packet.send_bool(primary);
-		Current_sexp_network_packet.send_int(requested_bank);
-		Current_sexp_network_packet.send_int(windex);
-	}
-
 	// Check to see if the optional ammo and rearm_limit settings were supplied
 	if (node >= 0) {
 		requested_ammo = eval_num(node, is_nan, is_nan_forever);
@@ -21706,6 +21697,12 @@ void sexp_set_weapon(int node, bool primary)
 	// Now pass this info on to clients.
 	if (MULTIPLAYER_MASTER)
 	{
+		// started only here, so that a NaN return above cannot leave a callback open in the packet
+		Current_sexp_network_packet.start_callback();
+		Current_sexp_network_packet.send_ship(ship_entry->shipp());
+		Current_sexp_network_packet.send_bool(primary);
+		Current_sexp_network_packet.send_int(requested_bank);
+		Current_sexp_network_packet.send_int(windex);
 		Current_sexp_network_packet.send_int(requested_ammo);
 		Current_sexp_network_packet.send_int(rearm_limit);
 		Current_sexp_network_packet.end_callback();

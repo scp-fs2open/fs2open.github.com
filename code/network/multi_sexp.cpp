@@ -81,7 +81,7 @@ void sexp_network_packet::ensure_space_remains(size_t data_size)
         type[i] = packet_data_type::NOT_DATA;
     }
 
-    // a started callback's count field moved with the data, even before its first argument is written
+    // the open callback's count field moved with the data
     if (callback_started) {
         argument_count_index = argument_count_index - sub_packet_size;
     }
