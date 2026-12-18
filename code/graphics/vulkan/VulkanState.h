@@ -77,6 +77,10 @@ class VulkanStateTracker {
 	void setScreenScale(float x, float y);
 	vk::Rect2D screenToFramebuffer(const vk::Rect2D& rect) const;
 
+	// Blend alpha as coverage for the current pass (see createColorBlendAttachment()); reset by every pass begin
+	void setCoverageAlpha(bool enable) { m_coverageAlpha = enable; }
+	bool getCoverageAlpha() const { return m_coverageAlpha; }
+
 	// FSR's subpixel jitter and texture LOD bias, applied only in the scene's own passes. Jittering the viewport rather
 	// than the projection also moves CPU-projected backgrounds, and leaves the matrices motion vectors and the HUD use.
 	void setUpscalerSceneState(float jitterX, float jitterY, float lodBias);
@@ -149,13 +153,16 @@ class VulkanStateTracker {
 	 * @brief Bind descriptor set
 	 *
 	 * @param dynamicOffsets Offsets for the set layout's eUniformBufferDynamic
-	 *        bindings, ordered by binding number. Must point to at least
-	 *        VulkanDescriptorManager::getDynamicOffsetCount(setIndex) entries
-	 *        (DescriptorWriter::dynamicOffsets() produces exactly that); may be
-	 *        null only for a set that declares none.
+	 *        bindings, ordered by binding number. Must hold at least
+	 *        VulkanDescriptorManager::getDynamicOffsetCount(setIndex) entries --
+	 *        asserted here rather than trusted, which is why this is a view and not
+	 *        a bare pointer. DescriptorWriter::dynamicOffsets() and the
+	 *        *_DYNAMIC_OFFSET_COUNT-sized arrays at the call sites both convert
+	 *        implicitly. May be empty only for a set that declares none.
 	 */
-	void
-	bindDescriptorSet(DescriptorSetIndex setIndex, vk::DescriptorSet set, const uint32_t* dynamicOffsets);
+	void bindDescriptorSet(DescriptorSetIndex setIndex,
+		vk::DescriptorSet set,
+		ArrayView<uint32_t> dynamicOffsets = {});
 
 	// ========== Buffer Binding ==========
 
@@ -341,6 +348,7 @@ class VulkanStateTracker {
 
 	float m_screenScaleX = 1.0f;
 	float m_screenScaleY = 1.0f;
+	bool m_coverageAlpha = false;
 	bool m_viewportInScreenUnits = false;
 
 	float m_upscalerJitterX = 0.0f;

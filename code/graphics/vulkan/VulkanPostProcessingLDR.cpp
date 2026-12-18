@@ -9,6 +9,7 @@
 #include "graphics/post_processing.h"
 #include "graphics/grinternal.h"
 #include "graphics/2d.h"
+#include "graphics/openxr.h"
 #include "io/timer.h"
 #include "lighting/lighting_profiles.h"
 #include "lighting/lighting.h"
@@ -311,13 +312,15 @@ void VulkanLDR::executeTonemap(vk::CommandBuffer cmd)
 		tmData.hdr_peak_nits = Gr_hdr_peak_nits;
 	}
 
-	// HDR scene → Scene_ldr via tonemapping shader
+	// HDR scene → Scene_ldr via tonemapping shader. OpenXR runtimes take float swapchains as linear and encode them
+	// themselves, as in OpenGL.
 	m_ctx->drawFullscreenTriangle(cmd, m_ldrRenderPass,
 		m_sceneLdrFB, m_ctx->outputExtent,
 		SDR_TYPE_POST_PROCESS_TONEMAPPING,
 		m_sceneColor->view, m_ctx->linearSampler,
 		&tmData, sizeof(tmData),
-		ALPHA_BLEND_NONE);
+		ALPHA_BLEND_NONE,
+		openxr_enabled() ? SDR_FLAG_TONEMAPPING_LINEAR_OUT : 0);
 
 	// While HDR is active, Scene_ldr carries extended-range values (the
 	// HdrScene tonemapper only clamps to headroom, not [0,1]), which breaks
@@ -347,7 +350,8 @@ vk::ImageView VulkanLDR::getAADetectionView() const
 
 void VulkanLDR::executeFXAA(vk::CommandBuffer cmd)
 {
-	if (!m_initialized || !gr_is_fxaa_mode(Gr_aa_mode)) {
+	// the preset this frame started with; a change made during the frame waits for the next setupFrame
+	if (!m_initialized || !gr_is_fxaa_mode(Gr_aa_mode_last_frame)) {
 		return;
 	}
 
@@ -504,20 +508,18 @@ bool VulkanLDR::executePostEffects(vk::CommandBuffer cmd)
 	return true;
 }
 
-void VulkanLDR::executeLightshafts(vk::CommandBuffer cmd)
+bool VulkanLDR::lightshaftsActive(vec2d* sunPos) const
 {
 	if (!m_initialized || !graphics::Post_processing_manager) {
-		return;
+		return false;
 	}
 
 	if (Game_subspace_effect || !gr_sunglare_enabled() || !gr_lightshafts_enabled()) {
-		return;
+		return false;
 	}
 
 	// Find a global light with glare facing the camera
 	int n_lights = light_get_global_count();
-	float sun_x = 0.0f, sun_y = 0.0f;
-	bool found = false;
 
 	for (int idx = 0; idx < n_lights; idx++) {
 		vec3d light_dir;
@@ -529,17 +531,24 @@ void VulkanLDR::executeLightshafts(vk::CommandBuffer cmd)
 
 		float dot = vm_vec_dot(&light_dir, &Eye_matrix.vec.fvec);
 		if (dot > 0.7f) {
-			sun_x = asinf_safe(vm_vec_dot(&light_dir, &Eye_matrix.vec.rvec)) / PI * 1.5f + 0.5f;
-			sun_y = asinf_safe(vm_vec_dot(&light_dir, &Eye_matrix.vec.uvec)) / PI * 1.5f * gr_screen.clip_aspect + 0.5f;
-			// The formula above is OpenGL's, whose texture V grows upward. The Vulkan fullscreen triangle in
-			// post-v.sdr has V = 0 at the top of the screen, so flip to the space ls-f.sdr's fragTexCoord is in.
-			sun_y = 1.0f - sun_y;
-			found = true;
-			break;
+			if (sunPos) {
+				sunPos->x = asinf_safe(vm_vec_dot(&light_dir, &Eye_matrix.vec.rvec)) / PI * 1.5f + 0.5f;
+				sunPos->y = asinf_safe(vm_vec_dot(&light_dir, &Eye_matrix.vec.uvec)) / PI * 1.5f * gr_screen.clip_aspect + 0.5f;
+				// The formula above is OpenGL's, whose texture V grows upward. The Vulkan fullscreen triangle in
+				// post-v.sdr has V = 0 at the top of the screen, so flip to the space ls-f.sdr's fragTexCoord is in.
+				sunPos->y = 1.0f - sunPos->y;
+			}
+			return true;
 		}
 	}
 
-	if (!found) {
+	return false;
+}
+
+void VulkanLDR::executeLightshafts(vk::CommandBuffer cmd, vk::ImageView cockpitDepth)
+{
+	vec2d sun_pos{};
+	if (!lightshaftsActive(&sun_pos)) {
 		return;
 	}
 
@@ -582,8 +591,7 @@ void VulkanLDR::executeLightshafts(vk::CommandBuffer cmd)
 	auto& ls_params = graphics::Post_processing_manager->getLightshaftParams();
 
 	graphics::generic_data::lightshaft_data lsData;
-	lsData.sun_pos.x = sun_x;
-	lsData.sun_pos.y = sun_y;
+	lsData.sun_pos = sun_pos;
 	lsData.density = ls_params.density;
 	lsData.weight = ls_params.weight;
 	lsData.falloff = ls_params.falloff;
@@ -591,13 +599,19 @@ void VulkanLDR::executeLightshafts(vk::CommandBuffer cmd)
 	lsData.cp_intensity = Sun_spot * ls_params.cpweight * ls_params.intensity;
 	lsData.pad[0] = 0.0f;
 
-	// Additive blend lightshafts onto Scene_ldr
-	m_ctx->drawFullscreenTriangle(cmd, m_ldrLoadRenderPass,
+	// Additive blend lightshafts onto Scene_ldr. With no cockpit, the cockpit slot keeps the
+	// white fallback, which ls-f.sdr reads as nothing to mask.
+	const vk::ImageView views[] = {m_sceneDepth->view, cockpitDepth};
+	// Linear filtering of depth formats is an optional format feature
+	vk::Sampler nearestSampler = getTextureManager()->getSampler(
+		vk::Filter::eNearest, vk::Filter::eNearest,
+		vk::SamplerAddressMode::eClampToEdge, false, 0.0f, false);
+	m_ctx->drawFullscreenTriangleMulti(cmd, m_ldrLoadRenderPass,
 		m_sceneLdrFB, m_ctx->outputExtent,
 		SDR_TYPE_POST_PROCESS_LIGHTSHAFTS,
-		m_sceneDepth->view, m_ctx->linearSampler,
+		views, cockpitDepth ? 2 : 1,
 		&lsData, sizeof(lsData),
-		ALPHA_BLEND_ADDITIVE);
+		nearestSampler, 1, ALPHA_BLEND_ADDITIVE);
 }
 
 } // namespace graphics::vulkan

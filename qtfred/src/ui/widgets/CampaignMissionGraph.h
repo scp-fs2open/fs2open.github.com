@@ -115,6 +115,7 @@ class CampaignMissionGraph final : public QGraphicsView {
 	Q_OBJECT
   public:
 	explicit CampaignMissionGraph(QWidget* parent = nullptr);
+	~CampaignMissionGraph() override;
 
 	bool eventFilter(QObject* watched, QEvent* event) override;
 
@@ -173,6 +174,8 @@ class CampaignMissionGraph final : public QGraphicsView {
 	void mouseReleaseEvent(QMouseEvent* e) override;
 	// Context menu
 	void contextMenuEvent(QContextMenuEvent* e) override;
+	// Deferred fit
+	void showEvent(QShowEvent* e) override;
 
   private slots:
 	void onNodeMoved(int missionIndex, QPointF sceneTopLeft);
@@ -220,6 +223,8 @@ class CampaignMissionGraph final : public QGraphicsView {
 	qreal m_currentScale{1.0};
 	const qreal kMinScale{0.2};
 	const qreal kMaxScale{3.0};
+	bool m_fitPending{false};
+	qreal m_pendingFitMargin{0.0};
 
 	bool m_updatingSceneRect{false};
 	bool m_spawnPending{false};
@@ -233,6 +238,9 @@ class CampaignMissionGraph final : public QGraphicsView {
 namespace detail {
 
 using fso::fred::dialogs::CampaignSpecialMode;
+
+// widest border a card paints, used to pad its bounds around the ports (a stroke needs half; the rest is slack)
+constexpr qreal kMaxBorderWidth = 2.0;
 
 /**
  * One mission node item.
@@ -251,7 +259,17 @@ class MissionNodeItem final : public QGraphicsObject {
 		QGraphicsItem* parent = nullptr);
 
 	QRectF boundingRect() const override;
+	QPainterPath shape() const override;
 	void paint(QPainter* p, const QStyleOptionGraphicsItem* opt, QWidget* w) override;
+
+	QRectF cardRect() const;
+
+	// qgraphicsitem_cast matches on this; without it any scene item would cast to a mission card
+	static constexpr int Type = UserType + 1;
+	int type() const override
+	{
+		return Type;
+	}
 
 	int missionIndex() const
 	{
@@ -335,6 +353,8 @@ class EdgeItem final : public QObject, public QGraphicsPathItem {
 	int targetIndex() const { return m_targetIndex; }
 	void setTargetIndex(int idx) { m_targetIndex = idx; }
 
+	QRectF boundingRect() const override;
+
   protected:
 	void paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget* widget) override;
 
@@ -375,9 +395,25 @@ class EndSinkItem final : public QGraphicsObject {
 
 	QRectF boundingRect() const override
 	{
-		// Expand upward by port radius so the top port isn't clipped
-		QRectF pill(QPointF(0, 0), m_style.endSinkSize);
-		return pill.adjusted(-1.0, -m_style.portRadius, +1.0, +1.0);
+		// Expand upward by port radius plus the port's pen so the top port isn't clipped
+		return pillRect().adjusted(-kBorderWidth, -(m_style.portRadius + kBorderWidth), kBorderWidth, kBorderWidth);
+	}
+
+	QRectF pillRect() const
+	{
+		return {QPointF(0, 0), m_style.endSinkSize};
+	}
+
+	// the pill and its port, winding fill as for the cards; the rest of the strip above is only for repainting
+	QPainterPath shape() const override
+	{
+		const QRectF pill = pillRect();
+		QPainterPath path;
+		path.setFillRule(Qt::WindingFill);
+		path.addRect(pill);
+		const qreal r = m_style.portRadius + kBorderWidth / 2;
+		path.addEllipse(QPointF(pill.center().x(), pill.top()), r, r);
+		return path;
 	}
 
 	void paint(QPainter* p, const QStyleOptionGraphicsItem*, QWidget*) override
@@ -385,17 +421,17 @@ class EndSinkItem final : public QGraphicsObject {
 		p->setRenderHint(QPainter::Antialiasing, true);
 
 		// draw relative to the pill rect (not the expanded boundingRect)
-		const QRectF pill(QPointF(0, 0), m_style.endSinkSize);
+		const QRectF pill = pillRect();
 
 		// Inbound port, centered on the pill's top edge
-		QPen portPen(m_style.endSinkBorder, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+		QPen portPen(m_style.endSinkBorder, kBorderWidth, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
 		p->setPen(portPen);
 		p->setBrush(m_style.inboundPortColor);
 		const QPointF portCenter(pill.center().x(), pill.top());
 		p->drawEllipse(portCenter, m_style.portRadius, m_style.portRadius);
 
 		// Pill on top
-		QPen border(m_style.endSinkBorder, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+		QPen border(m_style.endSinkBorder, kBorderWidth, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
 		p->setPen(border);
 		p->setBrush(m_style.endSinkFill);
 		p->drawRoundedRect(pill, m_style.endSinkRadius, m_style.endSinkRadius);
@@ -412,12 +448,14 @@ class EndSinkItem final : public QGraphicsObject {
 	QPointF inboundAnchorScenePos() const
 	{
 		// Anchor on the pill's top-center
-		const QRectF pill(QPointF(0, 0), m_style.endSinkSize);
+		const QRectF pill = pillRect();
 		return mapToScene(QPointF(pill.center().x(), pill.top()));
 	}
 
 
   private:
+	static constexpr qreal kBorderWidth = 1.5;
+
 	CampaignGraphStyle m_style;
 };
 

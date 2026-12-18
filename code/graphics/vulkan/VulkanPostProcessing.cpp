@@ -14,6 +14,7 @@
 #include "graphics/grinternal.h"
 #include "graphics/shadows.h"
 #include "graphics/2d.h"
+#include "graphics/openxr.h"
 #include "graphics/matrix.h"
 #include "lighting/lighting_profiles.h"
 #include "lighting/lighting.h"
@@ -50,6 +51,8 @@ bool VulkanPostProcessor::init(vk::Device device, vk::PhysicalDevice physDevice,
 	if (m_initialized) {
 		return true;
 	}
+
+	Gr_aa_mode_last_frame = Gr_aa_mode;
 
 	m_ctx.device = device;
 	m_ctx.memoryManager = memMgr;
@@ -495,6 +498,20 @@ bool VulkanPostProcessor::createSceneTargets(vk::Extent2D extent)
 	m_sceneDepthBackup.width = extent.width;
 	m_sceneDepthBackup.height = extent.height;
 
+	// Cockpit depth (copy of the depth the cockpit drew, sampled by lightshafts)
+	if (!createImage(extent.width, extent.height, m_ctx.depthFormat,
+	                 vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eSampled,
+	                 vk::ImageAspectFlagBits::eDepth,
+	                 m_cockpitDepth.image, m_cockpitDepth.view, m_cockpitDepth.allocation)) {
+		nprintf(("vulkan", "VulkanPostProcessor: Failed to create cockpit depth image!\n"));
+		return false;
+	}
+	m_cockpitDepth.format = m_ctx.depthFormat;
+	m_cockpitDepth.width = extent.width;
+	m_cockpitDepth.height = extent.height;
+	m_cockpitDepthValid = false;
+	m_cockpitDepthWritten = false;
+
 	return true;
 }
 
@@ -513,6 +530,9 @@ void VulkanPostProcessor::destroySceneTargets()
 	m_ctx.destroyTarget(m_sceneDepth);
 	m_ctx.destroyTarget(m_sceneDepthCopy);
 	m_ctx.destroyTarget(m_sceneDepthBackup);
+	m_ctx.destroyTarget(m_cockpitDepth);
+	m_cockpitDepthValid = false;
+	m_cockpitDepthWritten = false;
 }
 
 bool VulkanPostProcessor::createSceneFramebuffer()
@@ -675,9 +695,9 @@ void VulkanPostProcessor::setPostProcessInput(const RenderTarget& input)
 	}
 }
 
-void VulkanPostProcessor::prepareUpscaler()
+void VulkanPostProcessor::updateUpscalerResources()
 {
-	if (m_upscaler.versionChanged()) {
+	if (m_upscaler.settingsChanged()) {
 		m_ctx.device.waitIdle();
 		m_upscaler.destroyTargets();
 		// Bloom and tonemapping must not keep the destroyed output, even if the new version then fails
@@ -685,13 +705,24 @@ void VulkanPostProcessor::prepareUpscaler()
 		m_upscalerActive = false;
 	}
 
-	const bool active = m_velocityActive && VulkanUpscaler::wanted() && m_upscaler.createResources();
+	if (VulkanUpscaler::wanted() && VulkanMotionVectors::wanted()) {
+		m_upscaler.createResources();
+	}
+}
+
+void VulkanPostProcessor::prepareUpscaler()
+{
+	const bool active = m_velocityActive && VulkanUpscaler::wanted() && m_upscaler.hasResources();
 
 	if (active != m_upscalerActive) {
 		m_ctx.device.waitIdle();
 		m_upscalerActive = active;
 		setPostProcessInput(postProcessInput());
 		gr_reset_temporal_history();
+	} else if (active) {
+		// In VR, each eye has an output of its own
+		m_bloom.setSceneColor(m_upscaler.output());
+		m_ldr.setSceneColor(m_upscaler.output());
 	}
 
 	float imageOffsetX = 0.0f;
@@ -833,8 +864,20 @@ void VulkanPostProcessor::saveSceneDepth(vk::CommandBuffer cmd) const
 		imageAspectFromFormat(m_ctx.depthFormat));
 }
 
-void VulkanPostProcessor::restoreSceneDepth(vk::CommandBuffer cmd) const
+void VulkanPostProcessor::restoreSceneDepth(vk::CommandBuffer cmd)
 {
+	if (m_ldr.lightshaftsActive()) {
+		// Once written, the old layout makes the copy wait for an earlier light-shaft pass still sampling it
+		const auto cockpitOldLayout = m_cockpitDepthWritten ? vk::ImageLayout::eShaderReadOnlyOptimal : vk::ImageLayout::eUndefined;
+		copyImageToImage(cmd,
+			m_sceneDepth.image, vk::ImageLayout::eDepthStencilAttachmentOptimal, vk::ImageLayout::eDepthStencilAttachmentOptimal,
+			m_cockpitDepth.image, cockpitOldLayout, vk::ImageLayout::eShaderReadOnlyOptimal,
+			m_ctx.sceneExtent,
+			imageAspectFromFormat(m_ctx.depthFormat));
+		m_cockpitDepthWritten = true;
+		m_cockpitDepthValid = true;
+	}
+
 	// The backup was left in eTransferSrcOptimal by saveSceneDepth() and stays there --
 	// the next save transitions it from eUndefined anyway.
 	copyImageToImage(cmd,
@@ -874,7 +917,8 @@ void VulkanPostProcessor::blitToSwapChain(vk::CommandBuffer cmd)
 	// Build pipeline config for tonemapping (fullscreen, no depth, no blending)
 	PipelineConfig config;
 	config.shaderType = SDR_TYPE_POST_PROCESS_TONEMAPPING;
-	config.shaderFlags = useLdr ? SDR_FLAG_TONEMAPPING_LINEAR_OUT : 0;
+	// With LDR targets this is only a copy. Without, it's the actual tonemapping, linear in VR like in executeTonemap().
+	config.shaderFlags = (useLdr || openxr_enabled()) ? SDR_FLAG_TONEMAPPING_LINEAR_OUT : 0;
 	config.vertexLayoutHash = 0;  // Empty vertex layout
 	config.primitiveType = PRIM_TYPE_TRIS;
 	config.depthMode = ZBUFFER_TYPE_NONE;

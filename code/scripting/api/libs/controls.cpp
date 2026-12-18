@@ -174,11 +174,11 @@ ADE_FUNC(flushMouse,
 
 static int AxisActionInverted_sub(int AxisAction, int ordinal, lua_State* L)
 {
-	bool b;
+	bool b = false;
 	if (!ade_get_args(L, "*|b", &b))
 		return ade_set_error(L, "b", false);
 
-	if ((AxisAction < JOY_HEADING_AXIS) || (AxisAction > JOY_REL_THROTTLE_AXIS))
+	if ((AxisAction < JOY_AXIS_BEGIN) || (AxisAction >= JOY_AXIS_END))
 		return ade_set_error(L, "b", false);	// invalid IoActionId
 
 	CC_bind *bind;
@@ -266,7 +266,7 @@ ADE_VIRTVAR(RelativeThrottleAxisSecondaryInverted, l_Mouse, "boolean inverted", 
 	return AxisActionInverted_sub(JOY_REL_THROTTLE_AXIS, 1, L);
 }
 
-ADE_FUNC(AxisInverted, l_Mouse, "number cid, number axis, boolean inverted", "Gets or sets the given Joystick or Mouse axis inversion state.  Mouse cid = -1, Joystick cid = [0, 3]", "boolean", "True/false")
+ADE_FUNC(AxisInverted, l_Mouse, "number cid, number axis, boolean inverted", "Gets or sets the given Joystick or Mouse axis inversion state.  Mouse cid = -1, Joystick cid = [0, 3].  Setting applies to every binding of the axis; getting returns the state of the first binding found", "boolean", "True/false")
 {
 	int joy = CID_NONE;
 	int axis = -1;
@@ -276,37 +276,34 @@ ADE_FUNC(AxisInverted, l_Mouse, "number cid, number axis, boolean inverted", "Ge
 	if (n == 0)
 		return ade_set_error(L, "b", false);	// no arguments passed
 
-	if ((joy < CID_JOY0) || (CID_JOY_MAX <= joy) || (joy != CID_MOUSE))
+	if (((joy < CID_JOY0) || (CID_JOY_MAX <= joy)) && (joy != CID_MOUSE))
 		return ade_set_error(L, "b", false);	// Invalid cid
 
-	if ((axis < 0) || (axis > JOY_NUM_AXES))
+	if ((axis < 0) || (axis >= ((joy == CID_MOUSE) ? MOUSE_NUM_AXES : static_cast<int>(JOY_NUM_AXES))))
 		return ade_set_error(L, "b", false);	// invalid axis
 
-	// Find the binding that has the given joy.
+	// Find the bindings that have the given joy.
 	// This is a bit obtuse since inversion is on the config side instead of on the joystick side
 	CC_bind *A = nullptr;
-	for (int i = JOY_HEADING_AXIS; i <= JOY_REL_THROTTLE_AXIS; ++i)
+	for (int i = JOY_AXIS_BEGIN; i < JOY_AXIS_END; ++i)
 	{
-		CC_bind B(static_cast<CID>(joy), static_cast<short>(axis), CCF_AXIS);
-		A = Control_config[i].find(B);
-		if (A != nullptr)
-			break;
+		for (auto bind : { &Control_config[i].first, &Control_config[i].second })
+		{
+			// match on the axis itself, regardless of any other flags (such as INVERTED or RELATIVE)
+			if ((bind->get_cid() != joy) || (bind->get_btn() != axis) || !(bind->get_flags() & CCF_AXIS))
+				continue;
 
-		// the binding we're looking for could be inverted
-		CC_bind C(static_cast<CID>(joy), static_cast<short>(axis), CCF_AXIS | CCF_INVERTED);
-		A = Control_config[i].find(C);
-		if (A != nullptr)
-			break;
+			if (n > 2)
+				bind->invert(inverted);
+
+			if (A == nullptr)
+				A = bind;
+		}
 	}
 
 	// TODO Should this be an error or silent false?
 	if (A == nullptr)
 		return ade_set_error(L, "b", false);	// Axis not bound
-
-	if (n > 2)
-	{
-		A->invert(inverted);
-	}
 
 	if (A->is_inverted())
 		return ADE_RETURN_TRUE;
@@ -349,7 +346,7 @@ ADE_VIRTVAR(FlightCursorMode, l_Mouse, "enumeration /* FLIGHTMODE_* */", "Flight
 
 ADE_VIRTVAR(FlightCursorExtent, l_Mouse, "number angle", "How far from the center the cursor can go.", "number", "Flight cursor extent in radians")
 {
-	float extent_angle;
+	float extent_angle = 0.0f;
 
 	if (ADE_SETTING_VAR && ade_get_args(L, "*f", &extent_angle))
 	{
@@ -361,7 +358,7 @@ ADE_VIRTVAR(FlightCursorExtent, l_Mouse, "number angle", "How far from the cente
 
 ADE_VIRTVAR(FlightCursorDeadzone, l_Mouse, "number angle", "How far from the center the cursor needs to go before registering.", "number", "Flight cursor deadzone in radians")
 {
-	float deadzone_angle;
+	float deadzone_angle = 0.0f;
 
 	if (ADE_SETTING_VAR && ade_get_args(L, "*f", &deadzone_angle))
 	{
@@ -373,7 +370,7 @@ ADE_VIRTVAR(FlightCursorDeadzone, l_Mouse, "number angle", "How far from the cen
 
 ADE_VIRTVAR(FlightCursorPitch, l_Mouse, "number", "Flight cursor pitch value", "number", "Flight cursor pitch value")
 {
-	float val_pitch;
+	float val_pitch = 0.0f;
 
 	if (ADE_SETTING_VAR && ade_get_args(L, "*f", &val_pitch)) {
 		Player_flight_cursor.p = val_pitch;
@@ -384,7 +381,7 @@ ADE_VIRTVAR(FlightCursorPitch, l_Mouse, "number", "Flight cursor pitch value", "
 
 ADE_VIRTVAR(FlightCursorHeading, l_Mouse, "number", "Flight cursor heading value", "number", "Flight cursor heading value")
 {
-	float val_heading;
+	float val_heading = 0.0f;
 
 	if (ADE_SETTING_VAR && ade_get_args(L, "*f", &val_heading)) {
 		Player_flight_cursor.h = val_heading;
@@ -404,7 +401,7 @@ ADE_FUNC(resetFlightCursor, l_Mouse, nullptr, "Resets flight cursor position to 
 
 ADE_VIRTVAR(FlightCursorSensitivity, l_Mouse, "number", "Flight cursor movement sensitivity multiplier", "number", "Flight cursor sensitivity multiplier")
 {
-	float val_sens;
+	float val_sens = 0.0f;
 
 	if (ADE_SETTING_VAR && ade_get_args(L, "*f", &val_sens)) {
 		Player_flight_cursor_sensitivity = val_sens;
@@ -463,7 +460,7 @@ ADE_FUNC(forceMousePosition, l_Mouse, "number x, number y", "function to force m
 	if(!Gr_inited)
 		return ADE_RETURN_FALSE;
 
-	int x, y;
+	int x = 0, y = 0;
 	if (!(ade_get_args(L, "ii", &x, &y)))
 		return ADE_RETURN_FALSE;
 
