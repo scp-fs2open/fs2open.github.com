@@ -122,6 +122,15 @@ void mouse_event(float x, float y, float dx, float dy);
  */
 void mousewheel_motion(float x, float y, bool reversed);
 
+/**
+ * @brief Adds up wheel movement, which SDL can report in fractions of a step
+ *
+ * @param[in,out] pending Movement that hasn't made a whole step yet
+ * @param[in] amount The new movement
+ * @return The whole steps reached, which are taken out of @a pending
+ */
+int mousewheel_take_steps(float& pending, float amount);
+
 extern void mouse_force_pos(float x, float y);
 
 /**
