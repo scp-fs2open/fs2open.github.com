@@ -19406,7 +19406,18 @@ void sexp_reset_event(int node)
 		else if (event_num == Event_index)
 			Event_pending_action = EventAction::Reset;
 		else
+		{
+			auto eventp = &Mission_events[event_num];
+			int old_flags = eventp->flags;
+			int old_result = eventp->result;
+			int old_count = eventp->count;
 			mission_event_reset(event_num);
+
+			// an event already in its reset state has nothing new to tell clients
+			if (MULTIPLAYER_MASTER &&
+				(old_flags != eventp->flags || old_result != eventp->result || old_count != eventp->count))
+				send_event_update_packet(event_num, EVENT_UPDATE_RESET);
+		}
 	}
 }
 
@@ -19451,6 +19462,9 @@ void sexp_reset_goal(int node)
 		if (goal_num >= 0)
 		{
 			auto goalp = &Mission_goals[goal_num];
+
+			if (MULTIPLAYER_MASTER && goalp->satisfied != GOAL_INCOMPLETE)
+				send_mission_goal_info_packet(goal_num, GOAL_INCOMPLETE, -1);
 
 			goalp->satisfied = GOAL_INCOMPLETE;
 			flush_sexp_tree(goalp->formula);
@@ -20122,8 +20136,12 @@ void sexp_destroy_instantly(int n, bool with_debris)
 		if (!get_player_from_ship_node(n))
 		{
 			// multiplayer callback
-			if (MULTIPLAYER_MASTER)
+			if (MULTIPLAYER_MASTER) {
 				Current_sexp_network_packet.send_ship(ship_entry->shipp());
+				if (with_debris) {
+					Current_sexp_network_packet.send_ushort(multi_reserve_debris_signatures(ship_entry->objp()));
+				}
+			}
 
 			ship_destroy_instantly(ship_entry->objp(), with_debris);
 		}
@@ -20133,13 +20151,25 @@ void sexp_destroy_instantly(int n, bool with_debris)
 		Current_sexp_network_packet.end_callback();
 }
 
-void multi_sexp_destroy_instantly()
+void multi_sexp_destroy_instantly(bool with_debris)
 {
 	ship *shipp;
 
 	// destroy ships
-	while (Current_sexp_network_packet.get_ship(shipp))
-		ship_destroy_instantly(&Objects[shipp->objnum]);
+	while (Current_sexp_network_packet.get_ship(shipp)) {
+		ushort debris_signature = 0;
+		bool make_debris = with_debris && Current_sexp_network_packet.get_ushort(debris_signature);
+
+		// shipfx_blow_up_hull only numbers the pieces like the server's once this client is in the mission
+		if (!(Game_mode & GM_IN_MISSION)) {
+			make_debris = false;
+		}
+
+		if (make_debris) {
+			shipp->debris_net_sig = debris_signature;
+		}
+		ship_destroy_instantly(&Objects[shipp->objnum], make_debris);
+	}
 }
 
 static void dock_check_player_ship_helper(object *objp, dock_function_info *infop)
@@ -31475,7 +31505,8 @@ void multi_sexp_eval()
 				break;
 				
 			case OP_DESTROY_INSTANTLY:
-				multi_sexp_destroy_instantly();
+			case OP_DESTROY_INSTANTLY_WITH_DEBRIS:
+				multi_sexp_destroy_instantly(op_num == OP_DESTROY_INSTANTLY_WITH_DEBRIS);
 				break;
 
 			case OP_DEPART_INSTANTLY:
@@ -31492,6 +31523,10 @@ void multi_sexp_eval()
 
 			case OP_END_MISSION:
 				multi_sexp_end_mission();
+				break;
+
+			case OP_SET_GRAVITY_ACCEL:
+				multi_sexp_set_gravity_accel();
 				break;
 
 			// bad sexp in the packet
