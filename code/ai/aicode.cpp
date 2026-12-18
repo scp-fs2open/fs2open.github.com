@@ -12164,11 +12164,11 @@ void ai_dock()
 			ai_dock_do_animations(goal_shipp, AIS_UNDOCK_0, AIS_UNDOCK_1, dockee_index);
 
 			// calculate time until animations elapse
-			int time = sip->animations.getAll(model_get_instance(shipp->model_instance_num), animation::ModelAnimationTriggerType::Docked, docker_index).getTime();
+			int time = sip->animations.getAll(model_get_instance(shipp->model_instance_num), animation::ModelAnimationTriggerType::Docked, docker_index).getRemainingTime();
 
 			if (goal_shipp != nullptr) {
 				ship_info* goal_sip = &Ship_info[goal_shipp->ship_info_index];
-				int time2 = goal_sip->animations.getAll(model_get_instance(goal_shipp->model_instance_num), animation::ModelAnimationTriggerType::Docked, dockee_index).getTime();
+				int time2 = goal_sip->animations.getAll(model_get_instance(goal_shipp->model_instance_num), animation::ModelAnimationTriggerType::Docked, dockee_index).getRemainingTime();
 				time = MAX(time, time2);
 			}
 			aip->mode_time = timestamp(time);
@@ -12418,7 +12418,7 @@ void ai_process_subobjects(int objnum)
 				// (previously in ship_evaluate_ai (previously in ship_process_post))
 				// Cyborg -- Unfortunately Ai info is not reliable and should just not be accessed here.
 				// It will have no real effect on gameplay, since the server decides when turrets fire
-				if (!MULTIPLAYER_CLIENT && (aip->ai_flags.any_of(AI::AI_Flags::Being_repaired,AI::AI_Flags::Awaiting_repair))) // NOLINT(readability-simplify-boolean-expr)
+				if (!MULTIPLAYER_CLIENT && (aip->ai_flags.any_of(AI::AI_Flags::Being_repaired,AI::AI_Flags::Awaiting_repair)))
 				{
 					if (aip->support_ship_objnum >= 0)
 					{
@@ -13911,14 +13911,14 @@ void ai_manage_bay_doors(object *pl_objp, ai_info *aip, bool done)
 		const auto animList = Ship_info[parent_ship->ship_info_index].animations.getDockBayDoors(model_get_instance(parent_ship->model_instance_num), shipp->bay_doors_launched_from);
 		if (animList.start(animation::ModelAnimationDirection::FWD)) {
 			parent_ship->bay_doors_status = MA_POS_SET;
-			parent_ship->bay_doors_anim_done_time = animList.getTime();
+			parent_ship->bay_doors_anim_done_time = timestamp(animList.getRemainingTime());
 		} else {
 			parent_ship->bay_doors_status = MA_POS_READY;
 		}
 	}
 
-	// if we are already open, and no longer need to be, then close the doors
-	if ( (parent_ship->bay_doors_status == MA_POS_READY) && (parent_ship->bay_doors_wanting_open <= 0) ) {
+	// if we are open or opening, and no longer need to be, then close the doors
+	if ( (parent_ship->bay_doors_status != MA_POS_NOT_SET) && (parent_ship->bay_doors_wanting_open <= 0) ) {
 		Ship_info[parent_ship->ship_info_index].animations.getDockBayDoors(model_get_instance(parent_ship->model_instance_num), shipp->bay_doors_launched_from).start(animation::ModelAnimationDirection::RWD);
 		parent_ship->bay_doors_status = MA_POS_NOT_SET;
 	}
