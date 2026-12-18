@@ -82,11 +82,15 @@ class player;
 //                             Lua ones must match
 //                           SEXP packet: can carry a call to a Lua SEXP
 //                           Added a kick reason for SEXP lists that differ
+//              12/14/2026 - In-game join ships packet carries each ship's class, which the joiner applies before the ship's flags,
+//                            and every parse object a class swap changed
 //              12/14/2026 - Event updates carry a flag byte in place of the formula, and the event's timestamp, and go
 //                          to in-game joiners; reset-event sends them; clients clear reset times and time failed
 //                          events. Goal updates gain a catch-up byte and go to in-game joiners; reset-goal sends them.
 //                          Log entries carry a flag byte, teams, timer padding and display names, and are replayed
 //                          to joiners
+//              12/16/2026 - Added the first debris signature after each ship in destroy-instantly-with-debris sexp
+//                          packets
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64
