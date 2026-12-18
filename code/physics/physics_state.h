@@ -40,22 +40,6 @@ void physics_interpolate_snapshots(physics_snapshot& result, const physics_snaps
  * @param[out] 	orient Destination of the snapshot's orientation values
  * @param[out] 	velocity Destination of the snapshot's velocity values
  * @param[out] 	desired_velocity Destination of the snapshot's desired velocity
- * @param[in]	source Physics object that we are copying the values from
- * 
- * @details Apply a physics state to manually specified vectors and matrices.
- * 		This overload does not include rotational velocity or desired rotational velocity.
- * 
- * @author J Fernandez
- */
-void physics_apply_snapshot_manual(vec3d& position, matrix& orient, vec3d& velocity, vec3d& desired_velocity, const physics_snapshot& source);
-
-/**
- * @brief Apply the contents of a physics state to manually specified variables
- *
- * @param[out] 	position Destination of the snapshot's position values
- * @param[out] 	orient Destination of the snapshot's orientation values
- * @param[out] 	velocity Destination of the snapshot's velocity values
- * @param[out] 	desired_velocity Destination of the snapshot's desired velocity
  * @param[out] 	rotational_velocity Destination of the snapshot's rotational velocity
  * @param[out] 	desired_rotaional_velocity Destination of the snapshot's desired rotational velocity
  * @param[in]	source Physics object that we are copying the values from
