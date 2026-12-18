@@ -2893,7 +2893,7 @@ void set_wing_membership(wing* wingp, const wing_membership& members)
 {
 	Assertion(wingp != nullptr, "a wing's members can't be set without the wing");
 
-	int wingnum = WING_INDEX(wingp);
+	const int wingnum = WING_INDEX(wingp);
 	int count = 0;
 	int leader = 0;
 	int old_ships[MAX_SHIPS_PER_WING];
@@ -2925,7 +2925,7 @@ void set_wing_membership(wing* wingp, const wing_membership& members)
 	}
 
 	for (int shipnum : old_ships) {
-		bool kept = std::find(wingp->ship_index, wingp->ship_index + count, shipnum) != wingp->ship_index + count;
+		const bool kept = std::find(wingp->ship_index, wingp->ship_index + count, shipnum) != wingp->ship_index + count;
 		if (shipnum >= 0 && !kept) {
 			nprintf(("Network", "Dropping %s from wing %s\n", Ships[shipnum].ship_name, wingp->name));
 		}
@@ -2998,7 +2998,7 @@ void process_wing_create_packet( ubyte *data, header *hinfo )
 		return;
 	}
 
-	int sender = find_player_index(hinfo->id);
+	const int sender = find_player_index(hinfo->id);
 	if (MULTIPLAYER_MASTER || sender < 0 || !(Net_players[sender].flags & NETINFO_FLAG_AM_MASTER)) {
 		nprintf(("Network", "Ignoring a wing create packet that did not come from the server\n"));
 		return;
@@ -6278,7 +6278,6 @@ void send_post_sync_data_packet(net_player *p, int std_request)
 	for ( so = GET_FIRST(&Ship_obj_list); so != END_OF_LIST(&Ship_obj_list); so = GET_NEXT(so) ) {		
 		shipp = &Ships[Objects[so->objnum].instance];
 
-		// the same ships as counted above
 		if (ship_is_leaving(shipp))
 			continue;
 
@@ -6301,7 +6300,6 @@ void send_post_sync_data_packet(net_player *p, int std_request)
 	for ( so = GET_FIRST(&Ship_obj_list); so != END_OF_LIST(&Ship_obj_list); so = GET_NEXT(so) ) {
 		shipp = &Ships[Objects[so->objnum].instance];
 
-		// the same ships as counted above
 		if (ship_is_leaving(shipp))
 			continue;
 
@@ -6420,8 +6418,8 @@ void send_post_sync_data_packet(net_player *p, int std_request)
 // mission start, or the standalone reading the host's data) with the mission load error
 void multi_bad_mission_data_abort(header* hinfo)
 {
-	bool joining = (Net_player->flags & NETINFO_FLAG_INGAME_JOIN) != 0;
-	int err_code = joining ? MULTI_END_ERROR_INGAME_BOGUS : MULTI_END_ERROR_LOAD_FAIL;
+	const bool joining = (Net_player->flags & NETINFO_FLAG_INGAME_JOIN) != 0;
+	const int err_code = joining ? MULTI_END_ERROR_INGAME_BOGUS : MULTI_END_ERROR_LOAD_FAIL;
 	multi_quit_game(PROMPT_NONE, MULTI_END_NOTIFY_NONE, err_code);
 
 	// stops multi_process_bigdata from reading the rest of the buffer as more packets
@@ -6441,7 +6439,7 @@ void process_post_sync_data_packet(ubyte *data, header *hinfo)
 
 	// on the master, only the game host sends post-sync data (a standalone routes it on to everyone)
 	if (MULTIPLAYER_MASTER) {
-		int sender = find_player_index(hinfo->id);
+		const int sender = find_player_index(hinfo->id);
 
 		// compare the pointer: the host flag can be set by an unchecked host-transfer packet
 		if (sender < 0 || &Net_players[sender] != Netgame.host) {
@@ -6470,7 +6468,7 @@ void process_post_sync_data_packet(ubyte *data, header *hinfo)
 
 	// add all deleted ships
 	GET_DATA(val);
-	int num_listed = static_cast<int>(val);
+	const int num_listed = static_cast<int>(val);
 	if (num_listed > MULTI_TS_MAX_TVT_TEAMS * MULTI_TS_NUM_SHIP_SLOTS) {
 		mprintf(("Post sync data lists %d deleted ships, more than there are slots\n", num_listed));
 		multi_bad_mission_data_abort(hinfo);
@@ -6479,7 +6477,7 @@ void process_post_sync_data_packet(ubyte *data, header *hinfo)
 
 	// every signature is read; an in-game joiner deletes nothing, because its join list already decided which ships
 	// exist and a reused object slot can carry a live ship's signature
-	bool joining = (Net_player->flags & NETINFO_FLAG_INGAME_JOIN) != 0;
+	const bool joining = (Net_player->flags & NETINFO_FLAG_INGAME_JOIN) != 0;
 	Multi_ts_num_deleted = 0;
 
 	for(idx=0;idx<num_listed;idx++){
@@ -6546,7 +6544,6 @@ void process_post_sync_data_packet(ubyte *data, header *hinfo)
 		// attempt to get the object
 		objp = multi_get_network_object(net_sig);
 
-		// get number of primary and secondary banks
 		char num_primary, num_secondary;
 		GET_DATA(num_primary);
 		GET_DATA(num_secondary);
@@ -6589,7 +6586,6 @@ void process_post_sync_data_packet(ubyte *data, header *hinfo)
 
 		shipp->weapons.num_secondary_banks = static_cast<int>(num_secondary);
 
-		// bank selection info
 		shipp->weapons.current_primary_bank = (primary_bank == -1) ? 0 : primary_bank;
 		shipp->weapons.current_secondary_bank = (secondary_bank == -1) ? 0 : secondary_bank;
 
