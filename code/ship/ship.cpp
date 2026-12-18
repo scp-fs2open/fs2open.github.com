@@ -13727,7 +13727,8 @@ bool ship_secondary_bank_can_dual_fire(const ship *shipp, int bank)
 //	code comes aruond and fires it.
 // allow_swarm -> default value is 0... since swarm missiles are fired over several frames,
 //                need to avoid firing when normally called
-int ship_fire_secondary( object *obj, int allow_swarm, bool rollback_shot )
+// detonate_only -> only detonate remote weapons already in flight; never fire a new one
+int ship_fire_secondary( object *obj, int allow_swarm, bool rollback_shot, bool detonate_only )
 {
 	int			n, weapon_idx, j, bank, bank_adjusted, num_fired;
 	ushort		starting_sig = 0;
@@ -13843,6 +13844,10 @@ int ship_fire_secondary( object *obj, int allow_swarm, bool rollback_shot )
 				swp->next_secondary_fire_stamp[bank] = timestamp(MAX((int) flFrametime*3000, 250));
 			}
 		}
+		return 0;
+	}
+
+	if (detonate_only) {
 		return 0;
 	}
 
@@ -14342,6 +14347,50 @@ done_secondary:
 		}
 	}
 
+	return num_fired;
+}
+
+bool ship_secondary_is_plain_dumbfire(const ship_weapon* swp, int bank)
+{
+	if (bank < 0 || bank >= swp->num_secondary_banks) {
+		return false;
+	}
+
+	const int weapon_idx = swp->secondary_bank_weapons[bank];
+	if (weapon_idx < 0 || weapon_idx >= weapon_info_size()) {
+		return false;
+	}
+
+	const auto& wip = Weapon_info[weapon_idx];
+	return !wip.is_homing() && !wip.wi_flags[Weapon::Info_Flags::Swarm] && !wip.wi_flags[Weapon::Info_Flags::Corkscrew];
+}
+
+// allow_swarm would also skip the cooldown, but fires from a swarm or corkscrew volley's bank while one is in flight
+int ship_fire_secondary_from_packet(object* objp, bool rollback_shot, int bank)
+{
+	ship_weapon* swp = &Ships[objp->instance].weapons;
+	// the bank the client fired from, which the server may not have switched to yet
+	if (bank >= 0 && bank < swp->num_secondary_banks) {
+		swp->current_secondary_bank = bank;
+	}
+
+	// homing, swarm and corkscrew banks fire from the control flags; a bank out of step (an older client sends none)
+	// would fire them twice
+	const int fired_bank = swp->current_secondary_bank;
+	if (!ship_secondary_is_plain_dumbfire(swp, fired_bank)) {
+		return 0;
+	}
+
+	swp->next_secondary_fire_stamp[fired_bank] = timestamp(0);
+	const int num_fired = ship_fire_secondary(objp, 0, rollback_shot);
+
+	// emptying a bank delays the next one by a second, but the control flags may have switched to it first with only
+	// a cycle's quarter second
+	const int next_bank = swp->current_secondary_bank;
+	if (next_bank >= 0 && next_bank != fired_bank && !ship_secondary_has_ammo(swp, fired_bank) &&
+		timestamp_until(swp->next_secondary_fire_stamp[next_bank]) < 1000) {
+		swp->next_secondary_fire_stamp[next_bank] = timestamp(1000);
+	}
 	return num_fired;
 }
 

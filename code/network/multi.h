@@ -87,6 +87,7 @@ class player;
 //                          to joiners
 //              12/16/2026 - Added the first debris signature after each ship in destroy-instantly-with-debris sexp
 //                          packets
+//              12/17/2026 - Added the secondary bank to client control flags and non-homing fired packets
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64
