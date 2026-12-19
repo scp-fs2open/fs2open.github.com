@@ -185,6 +185,7 @@ EscapeKeyBehaviorInOptions Escape_key_behavior_in_options;
 bool Target_bomb_or_bomber_use_distance;
 TargetBomborBomberBehaviorOptions Target_bomb_or_bomber_behavior;
 bool Fix_asteroid_bounding_box_check;
+bool Fix_weapon_homing_defaults;
 bool Disable_intro_movie;
 bool Show_locked_status_scramble_missions;
 bool Disable_expensive_turret_target_check;
@@ -1519,6 +1520,10 @@ void parse_mod_table(const char *filename)
 				stuff_boolean(&Fix_asteroid_bounding_box_check);
 			}
 
+			if (optional_string("$Fix weapon homing defaults across table entries:")) {
+				stuff_boolean(&Fix_weapon_homing_defaults);
+			}
+
 			if (optional_string("$Disable intro cutscene:")) {
 				stuff_boolean(&Disable_intro_movie);
 			}
@@ -1768,6 +1773,11 @@ static void mod_table_log_settings()
 		mprintf(("Game Settings Table: Using fixed asteroid/debris field bounding box checks\n"));
 	else
 		mprintf(("Game Settings Table: Using retail asteroid/debris field bounding box checks\n"));
+
+	if (Fix_weapon_homing_defaults)
+		mprintf(("Game Settings Table: Homing defaults follow the weapon's final table entries\n"));
+	else
+		mprintf(("Game Settings Table: Homing defaults come from the weapon's first table entry (retail behavior)\n"));
 
 	if (Disable_expensive_turret_target_check)
 		mprintf(("Game Settings Table: Expensive turret target check is disabled\n"));
@@ -2041,6 +2051,7 @@ void mod_table_reset()
 	Target_bomb_or_bomber_use_distance = false;
 	Target_bomb_or_bomber_behavior = TargetBomborBomberBehaviorOptions::BOMBS_AND_BOMBERS;
 	Fix_asteroid_bounding_box_check = false;
+	Fix_weapon_homing_defaults = false;
 	Disable_intro_movie = false;
 	Show_locked_status_scramble_missions = false;
 	Disable_expensive_turret_target_check = false;
@@ -2088,5 +2099,8 @@ void mod_table_set_version_flags()
 	}
 	if (mod_supports_version(26, 2, 0)) {
 		Fix_collision_moment_of_inertia = true;
+	}
+	if (mod_supports_version(27, 0, 0)) {
+		Fix_weapon_homing_defaults = true;
 	}
 }
