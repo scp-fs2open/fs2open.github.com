@@ -859,8 +859,9 @@ void snd_update_3d_pos(sound_handle soundnum, game_snd* gs, vec3d* new_pos, floa
 			return;
 		}
 
-		float min_range = (float) (fl2i( (gs->min) * range_factor));
-		float max_range = (float) ((int)std::lround((gs->max) * range_factor));
+		// keep the radius snd_play_3d added to the range
+		const float min_range = i2fl(fl2i((gs->min + radius) * range_factor));
+		const float max_range = i2fl(fl2ir((gs->max + radius) * range_factor));
 
 		ds3d_update_buffer(channel, min_range, max_range, new_pos, NULL);
 	}
