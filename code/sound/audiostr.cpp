@@ -924,8 +924,13 @@ bool AudioStream::Seek(double seconds)
 		return false;
 	}
 
+	// a cutoff fade has already lowered the volume step by step, and the seek cancels the fade
+	const bool was_fading = m_bFade;
 	clearQueue();
 	resetCueState();
+	if (was_fading) {
+		Set_Volume(m_lDefaultVolume);
+	}
 	m_bReadingDone = false;
 
 	const auto target_samples = static_cast<uint64_t>(seconds * m_fileProps.sample_rate);

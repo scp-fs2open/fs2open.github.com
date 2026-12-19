@@ -1321,7 +1321,7 @@ bool snd_rewind(sound_handle snd_handle, float seconds)
 	snd = &Sounds[snd_get_sound_id(snd_handle).value()].info;
 
 	current_offset = ds_get_play_position(channel);	// current offset into the sound
-	bps = (float)snd->avg_bytes_per_sec;							// data rate
+	bps = i2fl(snd->avg_bytes_per_sec);							// data rate
 	current_time = (float)current_offset/bps;										// how many seconds we're into the sound
 
 	// don't rewind if it'll put us before the beginning of the sound
@@ -1351,11 +1351,11 @@ bool snd_ffwd(sound_handle snd_handle, float seconds)
 	snd = &loaded.info;
 
 	current_offset = ds_get_play_position(channel);	// current offset into the sound
-	bps = (float)snd->avg_bytes_per_sec;							// data rate
+	bps = i2fl(snd->avg_bytes_per_sec);							// data rate
 	current_time = (float)current_offset/bps;										// how many seconds we're into the sound
 
 	// don't rewind if it'll put us past the end of the sound
-	if(current_time + seconds > (float)loaded.duration / 1000.0f)
+	if(current_time + seconds > i2fl(loaded.duration) / 1000.0f)
 		return false;
 
 	desired_time = current_time + seconds;											// where we want to be
@@ -1386,9 +1386,9 @@ bool snd_set_pos(sound_handle snd_handle, float val, int as_pct)
 	// set the position as an absolute # of seconds from the beginning of the sound
 	else {
 		float bps;
-		if (!((val >= 0.0f) && (val <= static_cast<float>(Sounds[id_handle.value()].duration) / 1000.0f)))
+		if (!((val >= 0.0f) && (val <= i2fl(Sounds[id_handle.value()].duration) / 1000.0f)))
 			return false;
-		bps = static_cast<float>(snd.avg_bytes_per_sec);							// data rate
+		bps = i2fl(snd.avg_bytes_per_sec);							// data rate
 		ds_set_position(ds_get_channel(snd_handle), static_cast<uint32_t>(bps * val));
 	}
 	return true;

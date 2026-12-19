@@ -572,11 +572,6 @@ void debrief_voice_play()
 		return;
 	}
 
-	// a paused voice isn't playing, so this would start the next stage over it
-	if (Debriefing_paused) {
-		return;
-	}
-
 	// no more stages?  We are done then.
 	if (Stage_voice >= Num_debrief_stages){
 		return;
@@ -644,7 +639,7 @@ void debrief_unpause()
 	if (!Debriefing_paused)
 		return;
 
-	Debriefing_paused = 0;
+	Debriefing_paused = 1;
 
 	if (Briefing_music_handle >= 0) {
 		audiostream_unpause(Briefing_music_handle);
