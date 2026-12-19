@@ -107,7 +107,6 @@ lua_screen gr_lua_screen;
 
 color_gun Gr_red, Gr_green, Gr_blue, Gr_alpha;
 color_gun Gr_t_red, Gr_t_green, Gr_t_blue, Gr_t_alpha;
-color_gun Gr_ta_red, Gr_ta_green, Gr_ta_blue, Gr_ta_alpha;
 color_gun *Gr_current_red, *Gr_current_green, *Gr_current_blue, *Gr_current_alpha;
 
 static SCP_string Pending_screenshot_filename;
@@ -2294,27 +2293,6 @@ static void init_colors()
 	Gr_t_alpha.mask  = 0x8000;
 	Gr_t_alpha.scale = 255;
 	Gr_t_alpha.shift = 15;
-
-	// alpha-texture format
-	Gr_ta_red.bits  = 4;
-	Gr_ta_red.mask  = 0x0f00;
-	Gr_ta_red.shift = 8;
-	Gr_ta_red.scale = 17;
-
-	Gr_ta_green.bits  = 4;
-	Gr_ta_green.mask  = 0x00f0;
-	Gr_ta_green.shift = 4;
-	Gr_ta_green.scale = 17;
-
-	Gr_ta_blue.bits  = 4;
-	Gr_ta_blue.mask  = 0x000f;
-	Gr_ta_blue.shift = 0;
-	Gr_ta_blue.scale = 17;
-
-	Gr_ta_alpha.bits  = 4;
-	Gr_ta_alpha.mask  = 0xf000;
-	Gr_ta_alpha.shift = 12;
-	Gr_ta_alpha.scale = 17;
 }
 
 static void gr_init_function_pointers(GraphicsAPI mode) {
