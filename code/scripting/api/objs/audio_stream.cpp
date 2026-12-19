@@ -206,7 +206,7 @@ ADE_FUNC(getPosition, l_AudioStream, nullptr, "Gets the playback position of the
 		return ADE_RETURN_NIL;
 	}
 
-	return ade_set_args(L, "f", (float)position);
+	return ade_set_args(L, "f", static_cast<float>(position));
 }
 
 } // namespace api

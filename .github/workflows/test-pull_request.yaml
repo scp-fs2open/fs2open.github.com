@@ -173,10 +173,11 @@ jobs:
       - name: Temporary - backtrace of the Ogg seek test
         if: matrix.arch == 'arm64'
         continue-on-error: true
+        timeout-minutes: 10
         working-directory: ./build
         env:
           SDL_VIDEODRIVER: dummy
-        run: lldb --batch -o run -o bt -o 'register read' -o 'disassemble --pc --count 16' -k 'bt all' -k quit -- ./bin/unittests --gtest_filter='FFmpegSeekTest.ogg_seek*'
+        run: lldb --batch -o run -k 'bt all' -k 'register read' -k 'disassemble --pc --count 16' -k quit -- ./bin/unittests --gtest_filter='FFmpegSeekTest.ogg_seek*'
       - name: Run Tests
         working-directory: ./build
         env:
