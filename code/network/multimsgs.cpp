@@ -1263,7 +1263,11 @@ void send_accept_player_data( net_player *npp, int is_ingame )
 
 		// add his object's net sig
 		if ( is_ingame ) {
-			ADD_USHORT( Objects[Net_players[i].m_player->objnum].net_signature );
+			// a player with no live ship sends 0, which no ship's signature matches on the joiner
+			const int player_objnum = Net_players[i].m_player->objnum;
+			const ushort player_sig =
+				((player_objnum >= 0) && (Objects[player_objnum].type == OBJ_SHIP)) ? Objects[player_objnum].net_signature : 0;
+			ADD_USHORT( player_sig );
 		}
 
 		if ( (packet_size + PLAYER_DATA_SLOP) > MAX_PACKET_SIZE ) {
