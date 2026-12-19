@@ -1263,10 +1263,13 @@ void send_accept_player_data( net_player *npp, int is_ingame )
 
 		// add his object's net sig
 		if ( is_ingame ) {
-			// a player with no live ship sends 0, which no ship's signature matches on the joiner
-			const int player_objnum = Net_players[i].m_player->objnum;
-			const ushort player_sig =
-				((player_objnum >= 0) && (Objects[player_objnum].type == OBJ_SHIP)) ? Objects[player_objnum].net_signature : 0;
+			// a player with no live ship sends 0, which no ship's signature matches on the joiner; a dead player's objnum
+			// can point at a slot another ship has taken since
+			const net_player* const pl = &Net_players[i];
+			const int player_objnum = pl->m_player->objnum;
+			const bool has_live_ship = !NETPLAYER_IS_DEAD(pl) && (player_objnum >= 0)
+				&& (Objects[player_objnum].type == OBJ_SHIP);
+			const ushort player_sig = has_live_ship ? Objects[player_objnum].net_signature : 0;
 			ADD_USHORT( player_sig );
 		}
 
@@ -2904,7 +2907,7 @@ void set_wing_membership(wing* wingp, const wing_membership& members)
 	std::copy(std::begin(wingp->ship_index), std::end(wingp->ship_index), std::begin(old_ships));
 
 	for (int i = 0; i < members.count; i++) {
-		object* objp = multi_get_network_object(members.sigs[i]);
+		object* const objp = multi_get_network_object(members.sigs[i]);
 		if (objp == nullptr || objp->type != OBJ_SHIP || Ships[objp->instance].wingnum != wingnum) {
 			continue;
 		}
@@ -2992,7 +2995,7 @@ void process_wing_create_packet( ubyte *data, header *hinfo )
 	GET_INT(red_alert_skipped_ships);
 	GET_INT(skipped_positions);
 	wing_membership members;
-	bool members_ok = get_wing_membership(data, offset, hinfo->bytes_available, members);
+	const bool members_ok = get_wing_membership(data, offset, hinfo->bytes_available, members);
 
 	PACKET_SET_SIZE();
 
