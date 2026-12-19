@@ -78,6 +78,11 @@ class player;
 // Version 62 - 5/26/2025 - Added some modular curve input data to turret firing packets; 5/31/2025 - Added another input
 // Version 63 - 8/4/2026 - Added target forward speed to turret and flak fired packets
 // Version 64 - 12/12/2026 - Added additional ai goal data to ai info update packets
+//              12/13/2026 - Wing create packet: added the skipped ships' count and positions, the wing's members and its
+//                             leader; the ship count is now the count before skips
+//                           In-game join ship list: added a record for each wing (members, leader, totals, wave, gone)
+//                             and left out dying ships
+//                           Post-sync data: left out dying ships
 //              12/14/2026 - In-game join ships packet carries each ship's class, which the joiner applies before the ship's flags,
 //                            and every parse object a class swap changed
 //              12/14/2026 - Event updates carry a flag byte in place of the formula, and the event's timestamp, and go
@@ -408,6 +413,7 @@ typedef struct header {
 	ubyte		addr[sizeof(in6_addr)];														// obtained from network-layer header
 	uint16_t	port;															// obtained from network-layer header
 	short		id;															// will be stuffed with player_id (short)
+	int		bytes_available = 0;									// bytes from this packet to the buffer's end
 } header;
 
 // NETPLAYER INFORMATION THE SERVER AND THE INDIVIDUAL CLIENT MUST HAVE
