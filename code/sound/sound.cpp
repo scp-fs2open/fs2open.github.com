@@ -1465,7 +1465,6 @@ int snd_time_remaining(sound_handle handle)
 	}
 
 	int current_offset, max_offset;
-	int bits_per_sample = 0, frequency = 0;
 
 	auto sdx = snd_get_sound_id(handle);
 
@@ -1474,27 +1473,17 @@ int snd_time_remaining(sound_handle handle)
 		return 0;
 	}
 
-	snd_get_format(sdx, &bits_per_sample, &frequency);
-
-	if ( (bits_per_sample <= 0) || (frequency <= 0) )
+	// the loaded buffer's data rate, which counts every channel
+	const int bytes_per_sec = Sounds[sdx.value()].info.avg_bytes_per_sec;
+	if (bytes_per_sec <= 0)
 		return 0;
-
-	// handle ADPCM properly.  It's always 16bit for OpenAL but should be 8 or 16
-	// for Windows.  We can't leave it as 4 here (the ADPCM rate) because that is the
-	// compressed bps and the math is against the uncompressed bps.
-	if ( bits_per_sample == 4 ) {
-		bits_per_sample = 16;
-	}
-
-	Assert( bits_per_sample >= 8 );
 
 	current_offset = ds_get_play_position(channel);
 	max_offset = ds_get_channel_size(channel);
 
 	if ( current_offset < max_offset ) {
-		int bytes_remaining = max_offset - current_offset;
-		int samples_remaining = bytes_remaining / (bits_per_sample/8);
-		time_remaining = (int)std::lround(1000.0f * samples_remaining/frequency);
+		const int bytes_remaining = max_offset - current_offset;
+		time_remaining = static_cast<int>(std::lround(1000.0f * i2fl(bytes_remaining) / i2fl(bytes_per_sec)));
 	}
 
 //	mprintf(("time_remaining: %d\n", time_remaining));	
