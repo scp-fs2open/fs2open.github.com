@@ -309,12 +309,15 @@ void gameseq_push_state( int new_state )
 	Assert( state_reentry == 1 );		// Get John! (Invalid state sequencing!)
 	Assert( state_in_event_processer == 1 );		// can only call from game_process_event
 
-	gs_current_stack++;
-	Assert(gs_current_stack < GS_STACK_SIZE);
+	Assert(gs_current_stack + 1 < GS_STACK_SIZE);
 
 	state_processing_event_post++;
 	state_reentry++;
+
+	// leave the old state while it is still on top of the stack
 	game_leave_state(old_state,new_state);
+
+	gs_current_stack++;
 
 	gs[gs_current_stack].current_state = new_state;
 	gs[gs_current_stack].previous_state = old_state;
