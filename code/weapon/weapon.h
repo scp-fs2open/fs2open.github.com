@@ -578,9 +578,11 @@ struct weapon_info
 
 	float shield_impact_effect_radius;    // shield surface effect radius
 	float shield_impact_explosion_radius; // shield-specific particle effect radius
+	bool shield_impact_explosion_radius_specified; // if not, it is worked out from the impact effect
 
 	particle::ParticleEffectHandle impact_weapon_expl_effect; // Impact particle effect
 	particle::ParticleEffectHandle dinky_impact_weapon_expl_effect; // Dinky impact particle effect
+	bool dinky_impact_effect_specified;                             // if not, the impact effect is used
 	particle::ParticleEffectHandle flash_impact_weapon_expl_effect;
 
 	particle::ParticleEffectHandle piercing_impact_effect;
