@@ -836,6 +836,14 @@ void ai_profiles_init()
 	if (temp >= 0)
 		Default_ai_profile = temp;
 
+	// validate and process flags that depend on each other
+	for (auto &profile : Ai_profiles) {
+		// the AI-ship attacker limit is built on the fixed limiter, so it never runs the retail eviction
+		if (profile.flags[AI::Profile_Flags::Max_attackers_applies_to_ai]) {
+			profile.flags.set(AI::Profile_Flags::Fix_max_attackers);
+		}
+	}
+
 	Ai_profiles_initted = 1;
 }
 
