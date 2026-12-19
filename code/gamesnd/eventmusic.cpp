@@ -552,8 +552,9 @@ void event_music_do_frame()
 			{
 				event_music_battle_start();
 
-				// event_music_battle_start doesn't set the flag if Battle 1 is already playing
-				if (Current_pattern == SONG_BTTL_1 && Patterns[SONG_BTTL_1].next_pattern != SONG_DEAD_1)
+				// event_music_battle_start doesn't set the flag if Battle 1 is already playing; but if another track is queued
+				// after it, leave the flag clear so that the frame hook points that track at Battle 1
+				if (Current_pattern == SONG_BTTL_1 && Patterns[SONG_BTTL_1].next_pattern == Patterns[SONG_BTTL_1].default_next_pattern)
 					Event_Music_battle_started = 1;
 			}
 
@@ -1773,8 +1774,9 @@ void event_music_force_battle(bool force)
 
 		event_music_battle_start();
 
-		// event_music_battle_start doesn't set the flag if Battle 1 is already playing
-		if (Current_pattern == SONG_BTTL_1 && Patterns[SONG_BTTL_1].next_pattern != SONG_DEAD_1)
+		// event_music_battle_start doesn't set the flag if Battle 1 is already playing; but if another track is queued
+		// after it, leave the flag clear so that the frame hook points that track at Battle 1
+		if (Current_pattern == SONG_BTTL_1 && Patterns[SONG_BTTL_1].next_pattern == Patterns[SONG_BTTL_1].default_next_pattern)
 			Event_Music_battle_started = 1;
 
 		// if the music hasn't started playing yet (e.g. at mission start), start it on Battle 1 instead of after a measure of normal music
