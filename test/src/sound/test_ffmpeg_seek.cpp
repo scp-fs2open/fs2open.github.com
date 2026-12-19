@@ -54,6 +54,7 @@ class FFmpegSeekTest : public test::FSTestFixture {
 			SCOPED_TRACE(target);
 			ASSERT_TRUE(sought.Seek(target));
 			const auto offset = static_cast<size_t>(target * props.sample_rate) * frame;
+			ASSERT_LE(offset, all.size());
 			const auto got = read(sought, 8192);
 			ASSERT_EQ(got.size(), std::min<size_t>(8192, all.size() - offset));
 			EXPECT_TRUE(std::equal(got.begin(), got.end(), all.begin() + offset));

@@ -976,7 +976,8 @@ double AudioStream::Get_Position() const
 
 	auto samples = m_played_samples;
 	if (m_fPlaying && (state == AL_STOPPED) && ds_device_connected()) {
-		// an underrun: the source reports offset 0, so count the buffers it played but the service thread hasn't unqueued
+		// an underrun: the source reports offset 0, so count the buffers it played but the service thread
+		// hasn't unqueued
 		ALint processed = 0;
 		OpenAL_ErrorPrint( alGetSourcei(m_source_id, AL_BUFFERS_PROCESSED, &processed) );
 		const auto frame_size = static_cast<uint64_t>(m_fileProps.bytes_per_sample * m_fileProps.num_channels);

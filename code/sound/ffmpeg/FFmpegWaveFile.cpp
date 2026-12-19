@@ -354,7 +354,7 @@ bool FFmpegWaveFile::Seek(double seconds)
 		timestamp += m_audioStream->start_time;
 	}
 
-	auto err = av_seek_frame(m_ctx->ctx(), m_audioStreamIndex, timestamp, AVSEEK_FLAG_BACKWARD);
+	const auto err = av_seek_frame(m_ctx->ctx(), m_audioStreamIndex, timestamp, AVSEEK_FLAG_BACKWARD);
 
 	// no avformat_flush here: for WAV it resets the timestamps the discard below needs
 	if (err >= 0) {
@@ -452,8 +452,8 @@ int FFmpegWaveFile::Read(uint8_t* pbDest, size_t cbSize)
 			}
 		}
 
-		auto advance =
-			skipSeekSamples(pbDest + buffer_pos, handleDecodedFrame(m_decodeFrame, pbDest + buffer_pos, cbSize - buffer_pos));
+		const auto converted = handleDecodedFrame(m_decodeFrame, pbDest + buffer_pos, cbSize - buffer_pos);
+		const auto advance = skipSeekSamples(pbDest + buffer_pos, converted);
 
 		buffer_pos += advance;
 		Assertion(buffer_pos <= cbSize,
