@@ -11,6 +11,11 @@
 #include <QMessageBox>
 #include <QDebug>
 #include <QKeyEvent>
+#include <QAbstractButton>
+#include <QAbstractSpinBox>
+#include <QApplication>
+#include <QComboBox>
+#include <QLineEdit>
 #include <QProcess>
 #include <QSignalBlocker>
 #include <QSettings>
@@ -87,6 +92,23 @@
 SCP_string cmdline_build_string();
 
 namespace {
+
+// Tab is the Next Object shortcut, but in a text field, combo box or button Tab and Shift+Tab move between fields
+bool acceptTabInField(QKeyEvent* keyEvent)
+{
+	const bool tab = keyEvent->key() == Qt::Key_Tab && keyEvent->modifiers() == Qt::NoModifier;
+	const bool backtab = keyEvent->key() == Qt::Key_Backtab && keyEvent->modifiers() == Qt::ShiftModifier;
+	if (!tab && !backtab) {
+		return false;
+	}
+	auto* focused = QApplication::focusWidget();
+	if (qobject_cast<QLineEdit*>(focused) == nullptr && qobject_cast<QAbstractSpinBox*>(focused) == nullptr &&
+		qobject_cast<QComboBox*>(focused) == nullptr && qobject_cast<QAbstractButton*>(focused) == nullptr) {
+		return false;
+	}
+	keyEvent->accept();
+	return true;
+}
 
 template<typename T>
 void copyActionSettings(QAction* action, T* target) {
@@ -266,6 +288,7 @@ void FredView::setEditor(Editor* editor, EditorViewport* viewport) {
 
 	initializeContextToolbar();
 	_transformBar = new TransformToolBar(ui->transformToolBar, fred, _viewport, ui->centralWidget);
+	ui->transformToolBar->installEventFilter(this);
 
 	// Restore the camera speeds from the last session.
 	{
@@ -325,6 +348,7 @@ void FredView::setEditor(Editor* editor, EditorViewport* viewport) {
 	// Scene Browser dock panel
 	_browserPanel = new SceneBrowserPanel(this, _viewport);
 	addDockWidget(Qt::LeftDockWidgetArea, _browserPanel);
+	_browserPanel->installEventFilter(this);
 	enforceSideDockAreas();
 
 	// Keep the Scene Browser toggle action in sync with the dock's visibility
@@ -356,6 +380,8 @@ void FredView::setEditor(Editor* editor, EditorViewport* viewport) {
 	addToolBar(Qt::TopToolBarArea, ui->toolBar);
 	addToolBarBreak(Qt::TopToolBarArea);
 	addToolBar(Qt::TopToolBarArea, ui->contextToolBar);
+	ui->toolBar->installEventFilter(this);
+	ui->contextToolBar->installEventFilter(this);
 	ui->toolBar->setVisible(true);
 	ui->contextToolBar->setVisible(true);
 
@@ -1291,9 +1317,10 @@ void FredView::ensureViewportFocus() {
 			return;
 		}
 
-		// Do not take the focus from a transform bar box while the user types a value. The toolbar is not a
-		// dock widget. Enter, Escape, or a click in the viewport gives the focus back.
-		if (_transformBar != nullptr && _transformBar->isTransformBox(focusedWidget)) {
+		// Do not take the focus from a transform bar box while the user types a value, or from a transform bar
+		// control reached with Tab. The toolbar is not a dock widget. Enter, Escape, or a click in the viewport gives
+		// the focus back.
+		if (_transformBar != nullptr && _transformBar->keepsFocus(focusedWidget)) {
 			return;
 		}
 
@@ -1874,6 +1901,9 @@ bool FredView::event(QEvent* event) {
 			event->accept();
 			return true;
 		}
+		if (acceptTabInField(keyEvent)) {
+			return true;
+		}
 		return QMainWindow::event(event);
 	}
 	case QEvent::WindowActivate:
@@ -1885,6 +1915,14 @@ bool FredView::event(QEvent* event) {
 	default:
 		return QMainWindow::event(event);
 	}
+}
+bool FredView::eventFilter(QObject* watched, QEvent* event)
+{
+	// a floating panel or toolbar is its own window, so its key events never reach FredView::event
+	if (event->type() == QEvent::ShortcutOverride && acceptTabInField(static_cast<QKeyEvent*>(event))) {
+		return true;
+	}
+	return QMainWindow::eventFilter(watched, event);
 }
 void FredView::changeEvent(QEvent* event) {
 	QMainWindow::changeEvent(event);

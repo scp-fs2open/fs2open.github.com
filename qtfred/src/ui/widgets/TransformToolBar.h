@@ -22,9 +22,10 @@ class EditorViewport;
  * The bottom toolbar of the main window: the camera speeds, the IFF and the Local mode of the marked objects, the
  * X/Y/Z (or H/P/B) boxes of the current object, its radius, and its layer.
  *
- * A box keeps the focus while the user types. Enter applies the typed value to the edited axis only. Escape and all
- * other focus changes discard it. A step with the mouse wheel, the arrow buttons, or the Up and Down keys applies at
- * once.
+ * A box keeps the focus while the user types. Enter applies the typed value to the edited axis only, and Tab or
+ * Shift+Tab applies it and moves to the next or previous control. Escape and all other focus changes discard it. A
+ * step with the mouse wheel, the arrow buttons, or the Up and Down keys applies at once. The other controls keep the
+ * focus only when the user reached them with Tab or Shift+Tab.
  */
 class TransformToolBar : public QObject {
 	Q_OBJECT
@@ -41,6 +42,8 @@ class TransformToolBar : public QObject {
 
 	// Returns true if the object is one of the three boxes. The viewport must not take the focus from such a box.
 	bool isTransformBox(const QObject* object) const;
+	// Returns true if the object must keep the focus: a box, or a control that the user reached with Tab
+	bool keepsFocus(const QObject* object) const;
 
 	// Writes the Local preference of each mode to the settings
 	void saveSettings() const;
@@ -89,6 +92,7 @@ class TransformToolBar : public QObject {
 	QComboBox* _layerCombo = nullptr;
 
 	Edit _edit;
+	const QObject* _tabFocused = nullptr;  // the control the user reached with Tab or Shift+Tab, if it has the focus
 	bool _layersChanged = true;  // rebuild the layer list only when the layers change
 	bool _iffPopulated = false;  // the IFF list fills later, because the tables load after the toolbar
 	bool _localMove = false;     // the Local preference in move mode

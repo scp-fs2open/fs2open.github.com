@@ -114,6 +114,11 @@ bool TransformToolBar::isTransformBox(const QObject* object) const
 	return boxAxis(object) >= 0;
 }
 
+bool TransformToolBar::keepsFocus(const QObject* object) const
+{
+	return isTransformBox(object) || (object != nullptr && object == _tabFocused);
+}
+
 int TransformToolBar::boxAxis(const QObject* object) const
 {
 	if (object == nullptr) {
@@ -277,6 +282,11 @@ void TransformToolBar::addWidgets()
 	});
 
 	addFixedSpacer(12);
+
+	for (QWidget* control : {static_cast<QWidget*>(_moveSpeedCombo), static_cast<QWidget*>(_rotSpeedCombo),
+			 static_cast<QWidget*>(_iffCombo), static_cast<QWidget*>(_localButton), static_cast<QWidget*>(_layerCombo)}) {
+		control->installEventFilter(this);
+	}
 }
 
 void TransformToolBar::update()
@@ -444,6 +454,21 @@ void TransformToolBar::updateLayer(bool valid, int numMarked)
 
 bool TransformToolBar::eventFilter(QObject* watched, QEvent* event)
 {
+	// A control reached with Tab or Shift+Tab keeps the focus, so the toolbar can be walked with the keyboard. A
+	// control focused with the mouse gives it back to the viewport, or a camera key would change its value. A popup
+	// (a combo box list) leaves the record alone.
+	if (event->type() == QEvent::FocusIn || event->type() == QEvent::FocusOut) {
+		const auto reason = static_cast<QFocusEvent*>(event)->reason();
+		if (reason != Qt::PopupFocusReason) {
+			const bool byKeyboard = reason == Qt::TabFocusReason || reason == Qt::BacktabFocusReason;
+			if (event->type() == QEvent::FocusIn) {
+				_tabFocused = byKeyboard ? watched : nullptr;
+			} else if (watched == _tabFocused) {
+				_tabFocused = nullptr;
+			}
+		}
+	}
+
 	const int axis = boxAxis(watched);
 	if (axis < 0) {
 		return QObject::eventFilter(watched, event);
@@ -474,6 +499,12 @@ bool TransformToolBar::eventFilter(QObject* watched, QEvent* event)
 		// Enter applies the value. Escape discards it. Both give the focus back to the viewport, so that the
 		// keyboard controls work again. All other focus changes discard the value.
 		const int key = static_cast<QKeyEvent*>(event)->key();
+		if (key == Qt::Key_Tab || key == Qt::Key_Backtab) {
+			// Tab applies a changed value like Enter, then moves to the next control
+			box->interpretText();
+			applyValue(axis, box->value());
+			break;
+		}
 		if (key == Qt::Key_Return || key == Qt::Key_Enter) {
 			box->interpretText();
 			applyValue(axis, box->value());
