@@ -213,6 +213,7 @@
 #include <algorithm>
 #include <cinttypes>
 #include <stdexcept>
+#include <jansson.h>
 
 #include "imgui.h"
 #include "implot.h"
@@ -357,6 +358,75 @@ int Show_area_effect = 0;
 object	*Last_view_target = nullptr;
 
 int dogfight_blown = 0;
+static uint64_t Sim_run_wall_start_us = 0;
+// why the run ended, for -sim_result; null until sim_run_end() is called, and "quit" if the game quits without it
+static const char* Sim_run_termination = nullptr;
+// the mission the run played, taken when it loads (a campaign red alert names the next mission before the run ends)
+static SCP_string Sim_run_mission;
+static bool Sim_run_clock_started = false;
+// the -sim_result outcome, taken when the run's end is decided, before anything later can change it
+static json_t* Sim_run_outcome = nullptr;
+static bool Sim_run_result_write_failed = false;
+
+extern uint Cmdline_rng_seed;
+
+// The wide mission clock and this threshold both use whole microseconds.
+static uint64_t sim_time_limit_microseconds()
+{
+	return static_cast<uint64_t>(static_cast<double>(Cmdline_max_sim_time) * MICROSECONDS_PER_SECOND);
+}
+
+// The -sim_result outcome as it stands now; wall_seconds is added when it is written.
+static json_t* sim_run_snapshot(const char* termination)
+{
+	const char* mission_name = Sim_run_mission.empty() ? Game_current_mission_filename : Sim_run_mission.c_str();
+	if (*mission_name == '\0' && Cmdline_start_mission != nullptr) {
+		mission_name = Cmdline_start_mission;
+	}
+	const auto mission_time_us = Sim_run_clock_started ? timestamp_get_mission_time_in_microseconds() : 0;
+	json_t* result = json_pack("{s:i,s:s,s:i,s:f,s:f,s:f,s:f,s:f,s:b,s:s}",
+		"schema", 1,
+		"mission", mission_name,
+		"seed", static_cast<int>(Cmdline_rng_seed),
+		"fixed_dt", Cmdline_fixed_dt,
+		"fixed_dt_effective", f2fl(fl2f(Cmdline_fixed_dt)),
+		"max_sim_time", Cmdline_max_sim_time,
+		"max_sim_time_effective", sim_time_limit_microseconds() / static_cast<double>(MICROSECONDS_PER_SECOND),
+		"simulated_seconds", mission_time_us / static_cast<double>(MICROSECONDS_PER_SECOND),
+		"time_limit_reached", !strcmp(termination, "time_limit") ? 1 : 0,
+		"termination", termination);
+	if (result == nullptr) {
+		return nullptr;
+	}
+
+	// the outcome: goal states as the debriefing would show them (goals are kept until the next mission loads)
+	json_t* goals = json_array();
+	for (const auto& goal : Mission_goals) {
+		if (goal.type & INVALID_GOAL) {
+			continue;
+		}
+		const int type = goal.type & GOAL_TYPE_MASK;
+		json_array_append_new(goals, json_pack("{s:s,s:s,s:s}",
+			"name", goal.name.c_str(),
+			"type", type == PRIMARY_GOAL ? "primary" : type == SECONDARY_GOAL ? "secondary" : "bonus",
+			"status", goal.satisfied == GOAL_COMPLETE ? "complete" : goal.satisfied == GOAL_FAILED ? "failed" : "incomplete"));
+	}
+	json_object_set_new(result, "goals", goals);
+	return result;
+}
+
+// End an unattended run, keeping the first reason given and the outcome at that moment.
+static void sim_run_end(const char* termination)
+{
+	if (Sim_run_termination == nullptr) {
+		Sim_run_termination = termination;
+		if (Cmdline_sim_result != nullptr) {
+			Sim_run_outcome = sim_run_snapshot(termination);
+		}
+	}
+	// A state change (such as entering debrief) can discard the earlier quit event.
+	gameseq_post_event(GS_EVENT_QUIT_GAME);
+}
 
 int	frame_int = -1;
 float frametimes[FRAME_FILTER];
@@ -1123,7 +1193,6 @@ void game_level_close()
 time_t load_gl_init;
 uint load_post_level_init;
 extern bool Cmdline_reuse_rng_seed;
-extern uint Cmdline_rng_seed;
 /**
  * Intializes game stuff.  
  *
@@ -1662,7 +1731,12 @@ bool game_start_mission()
 			else {
 				popup(PF_BODY_BIG | PF_USE_AFFIRMATIVE_ICON, 1, POPUP_OK, XSTR("Attempt to load the mission failed", 169));
 			}
-			gameseq_post_event(GS_EVENT_MAIN_MENU);
+
+			if (Cmdline_headless) {
+				sim_run_end("load_failed");
+			} else {
+				gameseq_post_event(GS_EVENT_MAIN_MENU);
+			}
 		} else {
 			multi_quit_game(PROMPT_NONE, MULTI_END_NOTIFY_NONE, MULTI_END_ERROR_LOAD_FAIL);
 		}
@@ -1674,6 +1748,10 @@ bool game_start_mission()
 		game_level_close();
 
 		return false;
+	}
+
+	if (Cmdline_headless) {
+		Sim_run_mission = Game_current_mission_filename;
 	}
 
 	// Since we just freed up memory, now is probably a good time to run the Lua garbage collector.
@@ -1992,6 +2070,7 @@ void game_init()
 
 	// Initialize the timer before the os
 	timer_init();
+	timer_set_simulation_clock_enabled(Cmdline_headless);
 
 	if (LoggingEnabled) {
 		outwnd_init();
@@ -2108,11 +2187,11 @@ void game_init()
 // SOUND INIT START
 /////////////////////////////
 
-	if ( !Is_standalone ) {
+	if ( !Is_standalone && !Cmdline_headless ) {
 		snd_init();
 	}
 
-	if(!fsspeech_init()) {
+	if (!Cmdline_headless && !fsspeech_init()) {
 		mprintf(("Failed to init speech\n"));
 	}
 
@@ -2121,7 +2200,7 @@ void game_init()
 /////////////////////////////
 
 	std::unique_ptr<SDLGraphicsOperations> sdlGraphicsOperations;
-	if (!Is_standalone) {
+	if (!Is_standalone && !Cmdline_headless) {
 		// Standalone mode doesn't require graphics operations
 		sdlGraphicsOperations.reset(new SDLGraphicsOperations());
 	}
@@ -2136,6 +2215,11 @@ void game_init()
 
 	if (LoggingEnabled && Cmdline_debug_window) {
 		outwnd_debug_window_init();
+	}
+
+	// The frame profiler is an overlay and relies on rendered frame boundaries.
+	if (Cmdline_headless) {
+		Cmdline_frame_profile = false;
 	}
 
 	// This needs to happen after graphics initialization
@@ -2246,7 +2330,7 @@ void game_init()
 	log_string(LOGFILE_EVENT_LOG,"FS2_Open Mission Log - Opened \n\n", 1);
 
 	// standalone's don't use the joystick and it seems to sometimes cause them to not get shutdown properly
-	if(!Is_standalone){
+	if(!Is_standalone && !Cmdline_headless){
 		io::joystick::init();
 	}
 
@@ -2310,7 +2394,7 @@ void game_init()
 	pilot_load_pic_list();	
 	pilot_load_squad_pic_list();
 
-	if (!Is_standalone) {
+	if (!Is_standalone && !Cmdline_headless) {
 		// Load the default cursor and enable it
 		io::mouse::Cursor* cursor = io::mouse::CursorManager::get()->loadCursor("cursor", true);
 		if (cursor) {
@@ -2355,7 +2439,7 @@ void game_init()
 	// convert old pilot files (if they need it)
 	convert_pilot_files();
 
-	if ( !Is_standalone ) {
+	if ( !Is_standalone && !Cmdline_headless ) {
 #ifdef WITH_FFMPEG
 		libs::ffmpeg::initialize();
 #endif
@@ -3856,22 +3940,19 @@ void game_simulation_frame()
 {
 	TRACE_SCOPE(tracing::Simulation);
 
-	//Do camera stuff
-	//This is for the warpout cam
-	if ( Player->control_mode != PCM_NORMAL )
-		Warp_camera.do_frame(flFrametime);
+	if (!Cmdline_headless) {
+		// Camera and photo-mode interpolation are presentation-only.
+		if (Player->control_mode != PCM_NORMAL)
+			Warp_camera.do_frame(flFrametime);
 
-	//Do ingame cutscenes stuff
-	if(!Time_compression_locked)
-	{
-		cam_do_frame(flFrametime);
-	}
-	else
-	{
-		cam_do_frame(flRealframetime);
-	}
+		if (!Time_compression_locked) {
+			cam_do_frame(flFrametime);
+		} else {
+			cam_do_frame(flRealframetime);
+		}
 
-	photo_mode_do_frame(flRealframetime);
+		photo_mode_do_frame(flRealframetime);
+	}
 
 	// blow ships up in multiplayer dogfight
 	if( MULTIPLAYER_MASTER && (Net_player != nullptr) && (Netgame.type_flags & NG_TYPE_DOGFIGHT) && (f2fl(Missiontime) >= 2.0f) && !dogfight_blown){
@@ -4483,7 +4564,7 @@ void game_frame(bool paused)
 		}
 
 		//	Note: These are done even before the player enters, else buffers can overflow.
-		if (! (Game_mode & GM_STANDALONE_SERVER)){
+		if (! (Game_mode & GM_STANDALONE_SERVER) && !Cmdline_headless){
 			radar_frame_init();
 		}
 
@@ -4524,9 +4605,18 @@ void game_frame(bool paused)
 			return;
 		}
 
+		if (Cmdline_headless && !Pre_player_entry && !(Game_mode & GM_STANDALONE_SERVER)) {
+			// gr_flip normally dispatches these callbacks after simulation. Mods
+			// commonly run authoritative game logic (AI, economy, objectives) from
+			// OnFrame, so preserve that work while omitting presentation in headless runs.
+			// Match the visible path: callbacks observe the incremented frame counter.
+			game_get_framerate();
+			gr_process_frame_callbacks();
+		}
+
 	}
 
-	if (!Pre_player_entry) {
+	if (!Pre_player_entry && !Cmdline_headless) {
 		if (! (Game_mode & GM_STANDALONE_SERVER)) {
 			DEBUG_GET_TIME( clear_time1 )
 			if (!openxr_enabled()) {
@@ -4597,6 +4687,7 @@ void game_time_level_init()
 
 	Missiontime = 0;
 	timestamp_start_mission();
+	Sim_run_clock_started = true;
 }
 
 void game_time_level_close()
@@ -4677,6 +4768,42 @@ void game_set_frametime(int state)
 	fix thistime;
 	float frame_cap_diff;
 	bool do_pre_player_skip = false;
+	if (Cmdline_headless && state == GS_STATE_GAME_PLAY) {
+		// Keep the engine's normal authoritative frame/update path, but make its
+		// clock independent of wall time. Gameplay timestamps advance once after
+		// each simulation frame in game_do_frame().
+		timer_start_frame();
+
+		const fix real_frametime = Pre_player_entry ? (F1_0 / 4) : fl2f(Cmdline_fixed_dt);
+
+		if (Game_time_compression != Desired_time_compression) {
+			if (Time_compression_change_rate == 0) {
+				Game_time_compression = Desired_time_compression;
+			} else {
+				const bool ascending = Desired_time_compression > Game_time_compression;
+				Game_time_compression += fixmul(Time_compression_change_rate, real_frametime);
+				if ((ascending && Game_time_compression > Desired_time_compression)
+					|| (!ascending && Game_time_compression < Desired_time_compression)) {
+					Game_time_compression = Desired_time_compression;
+				}
+			}
+		}
+
+		Frametime = fixmul(real_frametime, Game_time_compression);
+		if (Frametime <= 0) {
+			Frametime = 1;
+		}
+		flRealframetime = f2fl(real_frametime);
+		flFrametime = f2fl(Frametime);
+		Last_time = timer_get_fixed_seconds();
+		Last_frame_timestamp = _timestamp();
+
+		if (FrametimeOverall > (INT_MAX - Frametime)) {
+			FrametimeOverall = 0;
+		}
+		FrametimeOverall += Frametime;
+		return;
+	}
 
 	// sync all timestamps across the entire frame
 	timer_start_frame();
@@ -4825,6 +4952,20 @@ void game_do_frame(bool set_frametime)
 	last_single_step = game_single_step;
 
 	game_frame();
+
+	if (Cmdline_headless) {
+		timer_advance_simulation_clock(Frametime);
+
+		// nobody can answer the death popup, so the player's death ends the run; a supernova opens
+		// that popup without the player ship blowing up
+		if (((Game_mode & GM_DEAD_BLEW_UP) || popupdead_is_active()) && !(Game_mode & GM_MULTIPLAYER)) {
+			sim_run_end("player_died");
+		}
+	}
+
+	if (Cmdline_max_sim_time > 0.0f && timestamp_get_mission_time_in_microseconds() >= sim_time_limit_microseconds()) {
+		sim_run_end("time_limit");
+	}
 }
 
 void multi_maybe_do_frame()
@@ -5418,6 +5559,9 @@ void game_process_event( int current_state, int event )
 				// always enter the main menu -- do the automatic network startup stuff elsewhere
 				// so that we still have valid checks for networking modes, etc.
 				gameseq_set_state(GS_STATE_MAIN_MENU);
+			} else if (Cmdline_headless) {
+				ReleaseWarning(LOCATION, "Headless run could not select a valid pilot; ending the run.");
+				sim_run_end("start_failed");
 			} else {
 				gameseq_set_state(GS_STATE_INITIAL_PLAYER_SELECT);
 			}
@@ -5761,6 +5905,12 @@ void game_leave_state( int old_state, int new_state )
 				if (Cmdline_benchmark_mode) {
 					gameseq_post_event( GS_EVENT_QUIT_GAME );
 				}
+
+				// Only the debriefing ends a headless run on its own. Any other way out of the mission
+				// (end-mission to the main hall, a red alert, the end of a campaign) ends it here.
+				if (Cmdline_headless && !(Game_mode & GM_MULTIPLAYER) && new_state != GS_STATE_DEBRIEF && new_state != GS_STATE_QUIT_GAME) {
+					sim_run_end("left_mission");
+				}
 			}
 			io::mouse::CursorManager::get()->showCursor(true);
 			break;
@@ -5849,6 +5999,11 @@ void game_leave_state( int old_state, int new_state )
 					if ( !(Game_mode & GM_MULTIPLAYER) ) {
 						popupdead_close();			// it's usually closed by this point, but not always (e.g. if end-mission is called)
 						freespace_stop_mission();
+
+						// as when leaving gameplay: an end-mission or red alert during the death roll ends a headless run
+						if (Cmdline_headless && new_state != GS_STATE_DEBRIEF && new_state != GS_STATE_QUIT_GAME) {
+							sim_run_end("left_mission");
+						}
 					} else {
 						// early end while respawning or blowing up in a multiplayer game
 						// if we are not respawing as an observer or as a player, our new state will not
@@ -6120,7 +6275,12 @@ void game_enter_state( int old_state, int new_state )
 		case GS_STATE_START_GAME:
 			main_hall_stop_music(true);
 			main_hall_stop_ambient();
-			
+
+			// a headless run that has already ended (e.g. at a campaign red alert) does not load the next mission
+			if (Cmdline_headless && Sim_run_termination != nullptr) {
+				break;
+			}
+
 			if (Game_mode & GM_NORMAL) {
 				// this should put us into a new state on failure!
 				if (!game_start_mission())
@@ -6131,9 +6291,10 @@ void game_enter_state( int old_state, int new_state )
 			mission_campaign_maybe_play_movie(CAMPAIGN_MOVIE_PRE_MISSION);
 
 			// determine where to go next
-			if (mission_has_fiction()) {
+			// a headless run has nobody to read the fiction or command briefing
+			if (!Cmdline_headless && mission_has_fiction()) {
 				gameseq_post_event(GS_EVENT_FICTION_VIEWER);
-			} else if (mission_has_cmd_brief()) {
+			} else if (!Cmdline_headless && mission_has_cmd_brief()) {
 				gameseq_post_event(GS_EVENT_CMD_BRIEF);
 			} else if (red_alert_mission()) {
 				gameseq_post_event(GS_EVENT_RED_ALERT);
@@ -6276,13 +6437,13 @@ void game_enter_state( int old_state, int new_state )
 			// Goober5000 - people may not have realized that pausing causes this state to be re-entered
 			if ((old_state != GS_STATE_GAME_PAUSED) && (old_state != GS_STATE_MULTI_PAUSED) && (old_state != GS_STATE_MAIN_MENU))
 			{
-				if ( !Is_standalone )
+				if ( !Is_standalone && !Cmdline_headless )
 					radar_mission_init();
 
 				//Set the current hud
 				set_current_hud();
 
-				if ( !Is_standalone ) {
+				if ( !Is_standalone && !Cmdline_headless ) {
 					ship_init_cockpit_displays(Player_ship);
 				}
 			}
@@ -6734,11 +6895,26 @@ void game_do_state(int state)
 		
 		case GS_STATE_BRIEFING:
 			game_set_frametime(GS_STATE_BRIEFING);
+			if (Cmdline_headless && !(Game_mode & GM_MULTIPLAYER)) {
+				// Same as the engine does for missions flagged no-briefing: take the default loadout and enter.
+				const auto commit_status = commit_pressed(true);
+				if (commit_status != commit_pressed_status::SUCCESS) {
+					ReleaseWarning(LOCATION, "Headless run could not commit the default loadout (status %d); ending the run.",
+						static_cast<int>(commit_status));
+					sim_run_end("start_failed");
+				}
+				break;
+			}
 			brief_do_frame(flFrametime);
 			break;
 
 		case GS_STATE_DEBRIEF:
 			game_set_frametime(GS_STATE_DEBRIEF);
+			if (Cmdline_headless && !(Game_mode & GM_MULTIPLAYER)) {
+				// The mission is over and nobody will dismiss the debriefing; the run ends with its result.
+				sim_run_end("mission_exit");
+				break;
+			}
 			debrief_do_frame(flFrametime);
 			break;
 
@@ -6817,6 +6993,11 @@ void game_do_state(int state)
 
 		case GS_STATE_RED_ALERT:
 			game_set_frametime(GS_STATE_RED_ALERT);
+			if (Cmdline_headless && !(Game_mode & GM_MULTIPLAYER)) {
+				// What the screen's Continue button does in single player: enter the mission.
+				gameseq_post_event(GS_EVENT_ENTER_GAME);
+				break;
+			}
 			red_alert_do_frame(flFrametime);
 			break;
 
@@ -7148,7 +7329,7 @@ int game_main(int argc, char *argv[])
 		return 1;
 	}
 
-	if (!Is_standalone && !headtracking::init())
+	if (!Is_standalone && !Cmdline_headless && !headtracking::init())
 	{
 		mprintf(("Headtracking is not enabled...\n"));
 	}
@@ -7159,7 +7340,7 @@ int game_main(int argc, char *argv[])
 	if (Cmdline_spew_pof_info) {
 		game_spew_pof_info();
 		game_shutdown();
-		return 0;
+		return Sim_run_result_write_failed ? 1 : 0;
 	}
 
 	// maybe spew VP CRCs, and exit
@@ -7167,7 +7348,7 @@ int game_main(int argc, char *argv[])
 		extern void cfile_spew_pack_file_crcs();
 		cfile_spew_pack_file_crcs();
 		game_shutdown();
-		return 0;
+		return Sim_run_result_write_failed ? 1 : 0;
 	}
 
 	// This needs to be done after the dynamic SEXP init so that our documentation contains the dynamic sexps
@@ -7181,11 +7362,12 @@ int game_main(int argc, char *argv[])
 		scripting::hooks::OnIntroAboutToPlay->run();
 	}
 
-	if (!Is_standalone && !skip_intro && !player_select_auto_select_requested()) {
+	if (!Is_standalone && !Cmdline_headless && !skip_intro && !player_select_auto_select_requested()) {
 		movie::play("intro.mve");
 	}
 
 	game_start_time();
+	Sim_run_wall_start_us = timer_get_microseconds();
 
 	if (Is_standalone) {
 		gameseq_post_event(GS_EVENT_STANDALONE_MAIN);
@@ -7210,7 +7392,7 @@ int game_main(int argc, char *argv[])
 
 	game_shutdown();
 
-	return 0;
+	return Sim_run_result_write_failed ? 1 : 0;
 }
 
 // game_shutdown()
@@ -7219,6 +7401,25 @@ int game_main(int argc, char *argv[])
 //
 void game_shutdown(void)
 {
+	if (Cmdline_sim_result != nullptr) {
+		const auto wall_time = Sim_run_wall_start_us > 0
+			? (timer_get_microseconds() - Sim_run_wall_start_us) / static_cast<double>(MICROSECONDS_PER_SECOND)
+			: 0.0;
+		json_t* result = Sim_run_outcome != nullptr ? Sim_run_outcome
+			: sim_run_snapshot(Sim_run_termination != nullptr ? Sim_run_termination : "quit");
+		Sim_run_outcome = nullptr;
+		if (result == nullptr) {
+			Sim_run_result_write_failed = true;
+		} else {
+			Sim_run_result_write_failed = json_object_set_new(result, "wall_seconds", json_real(wall_time)) != 0
+				|| json_dump_file(result, Cmdline_sim_result, JSON_INDENT(2) | JSON_SORT_KEYS) != 0;
+			json_decref(result);
+		}
+		if (Sim_run_result_write_failed) {
+			ReleaseWarning(LOCATION, "Failed to write simulation result to '%s'.", Cmdline_sim_result);
+		}
+	}
+
 	events::EngineShutdown();
 
 	headtracking::shutdown();
@@ -7232,7 +7433,7 @@ void game_shutdown(void)
 #endif
 
 	// don't ever flip a page on the standalone!
-	if(!(Game_mode & GM_STANDALONE_SERVER)){
+	if(!(Game_mode & GM_STANDALONE_SERVER) && !Cmdline_headless){
 		gr_reset_clip();
 		gr_clear();
 		gr_flip();
@@ -8045,7 +8246,7 @@ void game_title_screen_display()
 {
 	// anything that shares code between standalone and normal cannot make
 	// gr_* calls in standalone mode because all gr_ calls are NULL pointers
-	if (Is_standalone) {
+	if (Is_standalone || Cmdline_headless) {
 		return;
 	}
 	
@@ -8124,7 +8325,7 @@ void game_title_screen_close()
 {
 	// anything that shares code between standalone and normal cannot make
 	// gr_* calls in standalone mode because all gr_ calls are NULL pointers
-	if (Is_standalone) {
+	if (Is_standalone || Cmdline_headless) {
 		return;
 	}
 
