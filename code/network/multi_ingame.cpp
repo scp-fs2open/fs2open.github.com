@@ -1436,7 +1436,7 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
                 // if this is a player ship, make sure we find out who's it is and set their objnum accordingly
 				for( j = 0; j < MAX_PLAYERS; j++){
 					// a matched player's objnum is now an object index, which can equal another ship's signature
-					if (MULTI_CONNECTED(Net_players[j]) && !has_ship[j]
+					if (MULTI_CONNECTED(Net_players[j]) && (&Net_players[j] != Net_player) && !has_ship[j]
 						&& (Net_players[j].m_player->objnum == Objects[Ships[idx].objnum].net_signature)) {
 						multi_assign_player_ship( j, objp, Ships[idx].ship_info_index );
 						has_ship[j] = true;
@@ -1448,7 +1448,7 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 			}
 		}
 
-		// players the list gave no ship (dying or dead, observers, the standalone) still hold a signature
+		// players the list gave no ship (dying or dead, observers, the standalone) still hold the server's value
 		for (j = 0; j < MAX_PLAYERS; j++) {
 			if (MULTI_CONNECTED(Net_players[j]) && (&Net_players[j] != Net_player) && !has_ship[j]) {
 				Net_players[j].m_player->objnum = -1;

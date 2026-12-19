@@ -1263,13 +1263,10 @@ void send_accept_player_data( net_player *npp, int is_ingame )
 
 		// add his object's net sig
 		if ( is_ingame ) {
-			// a player with no live ship sends 0, which no ship's signature matches on the joiner; a dead player's objnum
-			// can point at a slot another ship has taken since
-			const net_player* const pl = &Net_players[i];
-			const int player_objnum = pl->m_player->objnum;
-			const bool has_live_ship = !NETPLAYER_IS_DEAD(pl) && (player_objnum >= 0)
-				&& (Objects[player_objnum].type == OBJ_SHIP);
-			const ushort player_sig = has_live_ship ? Objects[player_objnum].net_signature : 0;
+			// a dead player's freed slot keeps the signature the respawned ship will reuse until the slot is reused, so
+			// only a player with no object at all sends 0
+			const int player_objnum = Net_players[i].m_player->objnum;
+			const ushort player_sig = (player_objnum >= 0) ? Objects[player_objnum].net_signature : 0;
 			ADD_USHORT( player_sig );
 		}
 
