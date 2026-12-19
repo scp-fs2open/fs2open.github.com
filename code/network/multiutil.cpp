@@ -505,6 +505,16 @@ int find_player_index(short player_id)
 	return -1;
 }
 
+bool multi_packet_from_server(const header* hinfo)
+{
+	if (Net_player == nullptr || MULTIPLAYER_MASTER) {
+		return false;
+	}
+
+	const int sender = find_player_index(hinfo->id);
+	return (sender >= 0) && (Net_players[sender].flags & NETINFO_FLAG_AM_MASTER);
+}
+
 // note this is only valid to do on a server!
 int find_player_socket(PSNET_SOCKET_RELIABLE sock)
 {
@@ -550,7 +560,7 @@ int multi_find_player_by_signature( int signature )
 
 	for(idx=0;idx<MAX_PLAYERS;idx++){
 		// compare against each player's object signature
-		if(MULTI_CONNECTED(Net_players[idx]) && (Objects[Net_players[idx].m_player->objnum].signature == signature)){
+		if(MULTI_CONNECTED(Net_players[idx]) && (Net_players[idx].m_player->objnum >= 0) && (Objects[Net_players[idx].m_player->objnum].signature == signature)){
 			// found the player
 			return idx;
 		}
@@ -567,7 +577,7 @@ int multi_find_player_by_net_signature(ushort net_signature)
 
 	for(idx=0;idx<MAX_PLAYERS;idx++){
 		// compare against each player's object signature
-		if(MULTI_CONNECTED(Net_players[idx]) && (Objects[Net_players[idx].m_player->objnum].net_signature == net_signature)){
+		if(MULTI_CONNECTED(Net_players[idx]) && (Net_players[idx].m_player->objnum >= 0) && (Objects[Net_players[idx].m_player->objnum].net_signature == net_signature)){
 			// found the player
 			return idx;
 		}
@@ -2124,7 +2134,7 @@ void multi_warpout_all_players()
 		object *objp;
 
 		// only warpout player _ships_ which are not mine
-		if(MULTI_CONNECTED(Net_players[idx]) && (Net_player != &Net_players[idx]) && (Objects[Net_players[idx].m_player->objnum].type == OBJ_SHIP)){
+		if(MULTI_CONNECTED(Net_players[idx]) && (Net_player != &Net_players[idx]) && (Net_players[idx].m_player->objnum >= 0) && (Objects[Net_players[idx].m_player->objnum].type == OBJ_SHIP)){
 
 			objp = &Objects[Net_players[idx].m_player->objnum];
 			obj_set_flags( objp, objp->flags - Object::Object_Flags::Collides);
@@ -2405,6 +2415,7 @@ void multi_process_valid_join_request(join_request *jr, net_addr *who_from, int 
 		// set some extra flags for him as appropriate
 		if(MULTI_IN_MISSION){
 			Net_players[net_player_num].flags |= NETINFO_FLAG_INGAME_JOIN;			
+			Net_players[net_player_num].s_info.ingame_join_flags = 0;
 		}
 
 		Net_players[net_player_num].flags |= NETINFO_FLAG_CONNECTED;		

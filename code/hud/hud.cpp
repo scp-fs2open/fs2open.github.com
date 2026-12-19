@@ -3608,6 +3608,11 @@ void hud_gauge_popup_start(int gauge_index, int time)
 		return;
 	}
 
+	// a joiner has no ship until it picks one
+	if (Player_ship == nullptr) {
+		return;
+	}
+
 	size_t num_gauges, i;
 
 	if(!Ship_info[Player_ship->ship_info_index].hud_gauges.empty()) {
@@ -3636,6 +3641,11 @@ void hud_gauge_start_flash(int gauge_index)
 	Assert(gauge_index >=0 && gauge_index < NUM_HUD_GAUGES);
 
 	size_t num_gauges, i; 
+
+	// a joiner has no ship until it picks one
+	if (Player_ship == nullptr) {
+		return;
+	}
 
 	HUD_gauge_flash_duration[gauge_index] = timestamp(HUD_GAUGE_FLASH_DURATION);
 	HUD_gauge_flash_next[gauge_index] = 1;

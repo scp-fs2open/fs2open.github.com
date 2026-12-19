@@ -1693,7 +1693,6 @@ void multi_ts_get_team_and_slot(char* ship_name, int* team_index, int* slot_inde
 	const ship_registry_entry* ship_regp = ship_registry_get(ship_name);
 
 	// For a player usable ship, there has to be a parse object, a team and a position within a wing.
-	Assert(ship_regp != nullptr && ship_regp->has_p_objp()); 
 	if (ship_regp == nullptr || !ship_regp->has_p_objp()) {
 		return;
 	}
