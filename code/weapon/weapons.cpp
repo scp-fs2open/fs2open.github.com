@@ -2284,6 +2284,7 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 		stuff_string(wip->anim_filename, F_NAME, MAX_FILENAME_LEN);
 	}
 
+	const auto old_impact_effect = wip->impact_weapon_expl_effect;
 	if (optional_string("$Impact Effect:")) {
 		wip->impact_weapon_expl_effect = particle::util::parseEffect(wip->name);
 	} else {
@@ -2381,6 +2382,8 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 		// Do not add features here!
 
 		if (optional_string("$Dinky Impact Explosion:")) {
+			// a dinky line in this entry replaces the inherited effect, even when it loads nothing
+			wip->dinky_impact_weapon_expl_effect = particle::ParticleEffectHandle::invalid();
 			stuff_string(fname, F_NAME, NAME_LENGTH);
 
 			int bitmapID = -1;
@@ -2439,7 +2442,8 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 						bitmapID)); //Bitmap
 			}
 		}
-		else if (first_time) {
+		else if (wip->dinky_impact_weapon_expl_effect == old_impact_effect) {
+			// treat a dinky that still matches the old impact effect as unset, so it follows the new one
 			wip->dinky_impact_weapon_expl_effect = wip->impact_weapon_expl_effect;
 		}
 
