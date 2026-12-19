@@ -73,4 +73,10 @@ void dock_dock_objects(p_object *objp1, char *dockpoint1, p_object *objp2, char 
 // free the entire dock list without undocking anything; should only be used on object cleanup
 void dock_free_dock_list(p_object *objp);
 
+// find any parse object in this group that is the dock leader
+void parse_object_find_dock_leader_helper(p_object *pobjp, p_dock_function_info *infop);
+
+// the group's dock leader, or this parse object when none is marked
+p_object *parse_object_find_dock_leader(p_object *pobjp);
+
 #endif	// _PARSE_OBJECT_DOCK_H

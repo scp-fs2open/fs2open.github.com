@@ -8612,7 +8612,11 @@ void ship_actually_depart(int shipnum, int method)
 	dock_evaluate_all_docked_objects(&Objects[Ships[shipnum].objnum], &dfi, ship_actually_depart_helper);
 
 	// in a couple of cases we'll need to send a packet to update clients 
-	if (MULTIPLAYER_MASTER && ((method == SHIP_DEPARTED_BAY) || (method == SHIP_VANISHED)) ) {
+	// a client that never started this warp-out has no timer to end it; a player's ship sends no warp depart packet
+	const bool warp_end =
+		(method == SHIP_DEPARTED_WARP) && !Objects[Ships[shipnum].objnum].flags[Object::Object_Flags::Player_ship];
+
+	if (MULTIPLAYER_MASTER && ((method == SHIP_DEPARTED_BAY) || (method == SHIP_VANISHED) || warp_end)) {
 		send_ship_depart_packet(&Objects[Ships[shipnum].objnum], method); 
 	}
 }
@@ -9923,7 +9927,9 @@ static void ship_check_player_distance()
 		if (MULTIPLAYER_MASTER) {
 			// warn all players
 			for (idx=0; idx<MAX_PLAYERS; idx++) {
-				if (MULTI_CONNECTED(Net_players[idx]) && !MULTI_STANDALONE(Net_players[idx]) && !MULTI_OBSERVER(Net_players[idx]) && (Objects[Net_players[idx].m_player->objnum].type == OBJ_SHIP) ) {
+				if (MULTI_CONNECTED(Net_players[idx]) && !MULTI_STANDALONE(Net_players[idx])
+					&& !MULTI_OBSERVER(Net_players[idx]) && (Net_players[idx].m_player->objnum >= 0)
+					&& (Objects[Net_players[idx].m_player->objnum].type == OBJ_SHIP) ) {
 					// if bad, blow him up
 					ship_check_player_distance_sub(Net_players[idx].m_player, idx);
 				}
@@ -11042,6 +11048,26 @@ static void ship_init_afterburners(ship *shipp)
 	}
 }
 
+void ship_finish_runtime_create(int objnum)
+{
+	// do some initialization that is usually handled by parse_create_object_sub
+	ship *shipp = &Ships[Objects[objnum].instance];
+	ship_info *sip = &Ship_info[shipp->ship_info_index];
+
+	ship_set_warp_effects(&Objects[objnum]);
+
+	// if this name has a hash, create a default display name
+	if (get_pointer_to_first_hash_symbol(shipp->ship_name)) {
+		shipp->display_name = shipp->ship_name;
+		end_string_at_first_hash_symbol(shipp->display_name);
+		shipp->flags.set(Ship::Ship_Flags::Has_display_name);
+	}
+
+	if (sip->flags[Ship::Info_Flags::Intrinsic_no_shields]) {
+		Objects[objnum].flags.set(Object::Object_Flags::No_shields);
+	}
+}
+
 /**
  * Returns object index of ship.
  * @return -1 means failed.
@@ -12107,7 +12133,7 @@ void change_ship_type(int n, int ship_type, int by_sexp)
 		}
 	}
 
-	if (!Fred_running) {
+	if (!Fred_running && sp->wingnum >= 0) {
 		// wookieejedi - set up wingman status index
 		// note, p_objp is allowed to be nullptr in hud_wingman_status_set_index 
 		// specifically for the situation when there is no parse object, 
