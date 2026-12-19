@@ -4705,6 +4705,7 @@ int parse_wing_create_ships( wing *wingp, int num_to_create, bool force_create, 
 				wingp->current_count,
 				wingp->current_wave));
 			Int3();					// this is bogus -- we should always allow all ships to be created
+			num_create_save -= num_to_create;
 			num_to_create = 0;
 			break;
 		}
