@@ -344,6 +344,12 @@ bool FFmpegWaveFile::Cue()
 
 bool FFmpegWaveFile::Seek(double seconds)
 {
+#if FSO_FFMPEG_OGG_SEEK_DISABLED
+	if (strcmp(m_ctx->ctx()->iformat->name, "ogg") == 0) {
+		return false;
+	}
+#endif
+
 	const auto target = static_cast<int64_t>(seconds * m_audioProps.sample_rate);
 	// rounded down, so the seek never lands past the target and the discard in Read can reach it
 	auto timestamp = av_rescale_q_rnd(target,

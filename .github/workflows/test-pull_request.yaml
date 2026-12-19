@@ -136,6 +136,7 @@ jobs:
 
   build_mac:
     strategy:
+      fail-fast: false
       matrix:
         configuration: [Debug, Release]
         compiler: [clang]
@@ -170,14 +171,6 @@ jobs:
       - name: Compile
         working-directory: ./build
         run: ninja all
-      - name: Temporary - backtrace of the Ogg seek test
-        if: matrix.arch == 'arm64'
-        continue-on-error: true
-        timeout-minutes: 10
-        working-directory: ./build
-        env:
-          SDL_VIDEODRIVER: dummy
-        run: lldb --batch -o run -k 'bt all' -k 'register read' -k 'disassemble --pc --count 16' -k quit -- ./bin/unittests --gtest_filter='FFmpegSeekTest.ogg_seek*'
       - name: Run Tests
         working-directory: ./build
         env:
