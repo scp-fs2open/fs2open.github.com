@@ -441,6 +441,7 @@ struct weapon_info
 	float	acceleration_time;					// how many seconds to reach max speed (secondaries only)
 	float	vel_inherit_amount;					// how much of the parent ship's velocity is inherited (0.0..1.0)
 	float	free_flight_time;
+	bool	free_flight_time_specified;
 	float	free_flight_speed_factor;
 	float gravity_const;						// multiplier applied to gravity, if any in the mission
 	float mass;									// mass of the weapon
