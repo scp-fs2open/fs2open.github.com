@@ -1264,7 +1264,11 @@ void send_accept_player_data( net_player *npp, int is_ingame )
 
 		// add his object's net sig
 		if ( is_ingame ) {
-			ADD_USHORT( Objects[Net_players[i].m_player->objnum].net_signature );
+			// a dead player's freed slot keeps the signature the respawned ship will reuse until the slot is reused, so
+			// only a player with no object at all sends 0
+			const int player_objnum = Net_players[i].m_player->objnum;
+			const ushort player_sig = (player_objnum >= 0) ? Objects[player_objnum].net_signature : 0;
+			ADD_USHORT( player_sig );
 		}
 
 		if ( (packet_size + PLAYER_DATA_SLOP) > MAX_PACKET_SIZE ) {
@@ -2928,7 +2932,7 @@ void set_wing_membership(wing* wingp, const wing_membership& members)
 	std::copy(std::begin(wingp->ship_index), std::end(wingp->ship_index), std::begin(old_ships));
 
 	for (int i = 0; i < members.count; i++) {
-		object* objp = multi_get_network_object(members.sigs[i]);
+		object* const objp = multi_get_network_object(members.sigs[i]);
 		if (objp == nullptr || objp->type != OBJ_SHIP || Ships[objp->instance].wingnum != wingnum) {
 			continue;
 		}
