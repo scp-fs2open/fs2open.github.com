@@ -1412,6 +1412,7 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 		ingame_delete_unlisted_ships();
 
 		// fixup player ship stuff
+		bool has_ship[MAX_PLAYERS] = {};
 		for(idx=0; idx<MAX_SHIPS; idx++){
 			if(Ships[idx].objnum < 0){	
 				continue;
@@ -1436,11 +1437,19 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 				for( j = 0; j < MAX_PLAYERS; j++){
 					if(MULTI_CONNECTED(Net_players[j]) && (Net_players[j].m_player->objnum == Objects[Ships[idx].objnum].net_signature)) {
 						multi_assign_player_ship( j, objp, Ships[idx].ship_info_index );
+						has_ship[j] = true;
                         objp->flags.set(Object::Object_Flags::Player_ship);
 						objp->flags.remove(Object::Object_Flags::Could_be_player);
 						break;
 					}
 				}
+			}
+		}
+
+		// a player whose ship was dying at the snapshot isn't in the list, so their objnum still holds a signature
+		for (j = 0; j < MAX_PLAYERS; j++) {
+			if (MULTI_CONNECTED(Net_players[j]) && (&Net_players[j] != Net_player) && !has_ship[j]) {
+				Net_players[j].m_player->objnum = -1;
 			}
 		}
 
