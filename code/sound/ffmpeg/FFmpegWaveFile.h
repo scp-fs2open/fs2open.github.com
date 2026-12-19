@@ -7,6 +7,14 @@
 #include "sound/audiostr.h"
 #include "sound/openal.h"
 
+// the macOS prebuilt FFmpeg 3.4 (both slices) reads past its index in the Ogg timestamp seek, so Ogg seeking is off
+// there until that prebuilt is rebuilt
+#if defined(__APPLE__) && LIBAVFORMAT_VERSION_MAJOR < 58
+#define FSO_FFMPEG_OGG_SEEK_DISABLED 1
+#else
+#define FSO_FFMPEG_OGG_SEEK_DISABLED 0
+#endif
+
 namespace sound {
 namespace ffmpeg {
 
@@ -44,7 +52,12 @@ class FFmpegWaveFile : public IAudioFile {
 
 	std::unique_ptr<FFmpegAudioReader> m_frameReader;
 
+	int64_t m_seekTarget     = -1;	// in output samples
+	int64_t m_samplesToSkip  = 0;
+
 	size_t getBufferedData(uint8_t* buffer, size_t buffer_size);
+
+	size_t skipSeekSamples(uint8_t* data, size_t bytes);
 
   public:
 	FFmpegWaveFile();
@@ -85,6 +98,16 @@ class FFmpegWaveFile : public IAudioFile {
 	bool Cue() override;
 
 	/**
+	 * @brief Moves the read position to the given time
+	 *
+	 * Seeks to the packet at or before the time, then drops decoded samples up to it.
+	 *
+	 * @param seconds The time from the start of the stream
+	 * @return @c true if successful, @c false otherwise
+	 */
+	bool Seek(double seconds) override;
+
+	/**
 	 * @brief Read audio data into a buffer
 	 *
 	 * Reads up to cbSize bytes of audio data into the buffer. cbSize must be a multiple of the size of one sample
@@ -108,6 +131,7 @@ class FFmpegWaveFile : public IAudioFile {
 	int getTotalSamples() const;
 
 	int getNumChannels() const;
+	size_t getFrameSize() const;
 
 	/**
 	 * @brief Changes the audio format the read functions return
