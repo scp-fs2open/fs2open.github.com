@@ -40,8 +40,6 @@ class TransformToolBar : public QObject {
 	// The layer list changed. The layer combo box rebuilds its list at the next update.
 	void markLayersChanged();
 
-	// Returns true if the object is one of the three boxes. The viewport must not take the focus from such a box.
-	bool isTransformBox(const QObject* object) const;
 	// Returns true if the object must keep the focus: a box, or a control that the user reached with Tab
 	bool keepsFocus(const QObject* object) const;
 
@@ -69,9 +67,12 @@ class TransformToolBar : public QObject {
 	void updateRadius(bool valid, int numMarked);
 	void updateLayer(bool valid, int numMarked);
 
+	bool isTransformBox(const QObject* object) const;
 	// Returns 0, 1, or 2 for a box, and -1 for all other objects
 	int boxAxis(const QObject* object) const;
 	bool editIsCurrent() const;
+	// Returns true if value differs from the start value by more than the boxes show
+	bool valueChanged(double value) const;
 	// A step changed the value of a box from "before". Apply it at once.
 	void applyStep(int axis, double before);
 	void applyValue(int axis, double value);

@@ -251,7 +251,6 @@ void TransformToolBar::addWidgets()
 		box->setFixedHeight(rowHeight);
 		box->setKeyboardTracking(false);
 		_toolbar->addWidget(box);
-		box->installEventFilter(this);
 	}
 	_axisLabels[0]->setText(tr("X"));
 	_axisLabels[1]->setText(tr("Y"));
@@ -283,8 +282,7 @@ void TransformToolBar::addWidgets()
 
 	addFixedSpacer(12);
 
-	for (QWidget* control : {static_cast<QWidget*>(_moveSpeedCombo), static_cast<QWidget*>(_rotSpeedCombo),
-			 static_cast<QWidget*>(_iffCombo), static_cast<QWidget*>(_localButton), static_cast<QWidget*>(_layerCombo)}) {
+	for (auto* control : _toolbar->findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly)) {
 		control->installEventFilter(this);
 	}
 }
@@ -497,12 +495,18 @@ bool TransformToolBar::eventFilter(QObject* watched, QEvent* event)
 	}
 	case QEvent::KeyPress: {
 		// Enter applies the value. Escape discards it. Both give the focus back to the viewport, so that the
-		// keyboard controls work again. All other focus changes discard the value.
-		const int key = static_cast<QKeyEvent*>(event)->key();
-		if (key == Qt::Key_Tab || key == Qt::Key_Backtab) {
-			// Tab applies a changed value like Enter, then moves to the next control
+		// keyboard controls work again. Tab and Shift+Tab apply a changed value and move on. All other focus changes
+		// discard the value.
+		const auto* keyEvent = static_cast<QKeyEvent*>(event);
+		const int key = keyEvent->key();
+		const bool tab = (key == Qt::Key_Tab && keyEvent->modifiers() == Qt::NoModifier) ||
+			(key == Qt::Key_Backtab && keyEvent->modifiers() == Qt::ShiftModifier);
+		if (tab) {
+			// unlike Enter, an unchanged value must not align the other marked objects on the way through
 			box->interpretText();
-			applyValue(axis, box->value());
+			if (valueChanged(box->value())) {
+				applyValue(axis, box->value());
+			}
 			break;
 		}
 		if (key == Qt::Key_Return || key == Qt::Key_Enter) {
@@ -518,6 +522,12 @@ bool TransformToolBar::eventFilter(QObject* watched, QEvent* event)
 		break;
 	}
 	return QObject::eventFilter(watched, event);
+}
+
+bool TransformToolBar::valueChanged(double value) const
+{
+	const double scale = std::pow(10.0, BOX_DECIMALS);
+	return std::abs(value - _edit.startValue) >= 0.5 / scale;
 }
 
 bool TransformToolBar::editIsCurrent() const
@@ -571,9 +581,7 @@ void TransformToolBar::applyValue(int axis, double value)
 	const bool alignAll   = isMulti && !relative;
 
 	// If the user did not change the value, do not write the rounded value back to the object
-	const double scale     = std::pow(10.0, BOX_DECIMALS);
-	const bool   unchanged = std::abs(value - _edit.startValue) < 0.5 / scale;
-	if (unchanged && !alignAll) return;
+	if (!valueChanged(value) && !alignAll) return;
 
 	auto angleOf = [axis](angles& a) -> float& { return (axis == 0) ? a.h : (axis == 1) ? a.p : a.b; };
 

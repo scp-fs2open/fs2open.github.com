@@ -101,7 +101,7 @@ bool acceptTabInField(QKeyEvent* keyEvent)
 	if (!tab && !backtab) {
 		return false;
 	}
-	auto* focused = QApplication::focusWidget();
+	auto* const focused = QApplication::focusWidget();
 	if (qobject_cast<QLineEdit*>(focused) == nullptr && qobject_cast<QAbstractSpinBox*>(focused) == nullptr &&
 		qobject_cast<QComboBox*>(focused) == nullptr && qobject_cast<QAbstractButton*>(focused) == nullptr) {
 		return false;
@@ -288,7 +288,6 @@ void FredView::setEditor(Editor* editor, EditorViewport* viewport) {
 
 	initializeContextToolbar();
 	_transformBar = new TransformToolBar(ui->transformToolBar, fred, _viewport, ui->centralWidget);
-	ui->transformToolBar->installEventFilter(this);
 
 	// Restore the camera speeds from the last session.
 	{
@@ -380,8 +379,6 @@ void FredView::setEditor(Editor* editor, EditorViewport* viewport) {
 	addToolBar(Qt::TopToolBarArea, ui->toolBar);
 	addToolBarBreak(Qt::TopToolBarArea);
 	addToolBar(Qt::TopToolBarArea, ui->contextToolBar);
-	ui->toolBar->installEventFilter(this);
-	ui->contextToolBar->installEventFilter(this);
 	ui->toolBar->setVisible(true);
 	ui->contextToolBar->setVisible(true);
 
@@ -1318,8 +1315,8 @@ void FredView::ensureViewportFocus() {
 		}
 
 		// Do not take the focus from a transform bar box while the user types a value, or from a transform bar
-		// control reached with Tab. The toolbar is not a dock widget. Enter, Escape, or a click in the viewport gives
-		// the focus back.
+		// control reached with Tab. The toolbar is not a dock widget. A click in the viewport gives the focus back,
+		// and so do Enter and Escape in a box.
 		if (_transformBar != nullptr && _transformBar->keepsFocus(focusedWidget)) {
 			return;
 		}
@@ -1918,7 +1915,7 @@ bool FredView::event(QEvent* event) {
 }
 bool FredView::eventFilter(QObject* watched, QEvent* event)
 {
-	// a floating panel or toolbar is its own window, so its key events never reach FredView::event
+	// a floating panel is its own window, so its key events never reach FredView::event
 	if (event->type() == QEvent::ShortcutOverride && acceptTabInField(static_cast<QKeyEvent*>(event))) {
 		return true;
 	}
