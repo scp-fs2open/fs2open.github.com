@@ -1087,7 +1087,7 @@ static void ingame_delete_unlisted_ships()
 static void ingame_set_wing_gauge_slots(wing* wingp)
 {
 	for (int i = 0; i < wingp->current_count; i++) {
-		ship* shipp = &Ships[wingp->ship_index[i]];
+		ship* const shipp = &Ships[wingp->ship_index[i]];
 		const auto entry = ship_registry_get(shipp->ship_name);
 		p_object* const p_objp = entry != nullptr ? entry->p_objp_or_null() : nullptr;
 		hud_wingman_status_set_index(wingp, shipp, p_objp);
@@ -1427,6 +1427,7 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 		ingame_delete_unlisted_ships();
 
 		// fixup player ship stuff
+		bool has_ship[MAX_PLAYERS] = {};
 		for(idx=0; idx<MAX_SHIPS; idx++){
 			if(Ships[idx].objnum < 0){	
 				continue;
@@ -1449,13 +1450,23 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 
                 // if this is a player ship, make sure we find out who's it is and set their objnum accordingly
 				for( j = 0; j < MAX_PLAYERS; j++){
-					if(MULTI_CONNECTED(Net_players[j]) && (Net_players[j].m_player->objnum == Objects[Ships[idx].objnum].net_signature)) {
+					// a matched player's objnum is now an object index, which can equal another ship's signature
+					if (MULTI_CONNECTED(Net_players[j]) && (&Net_players[j] != Net_player) && !has_ship[j]
+						&& (Net_players[j].m_player->objnum == Objects[Ships[idx].objnum].net_signature)) {
 						multi_assign_player_ship( j, objp, Ships[idx].ship_info_index );
+						has_ship[j] = true;
                         objp->flags.set(Object::Object_Flags::Player_ship);
 						objp->flags.remove(Object::Object_Flags::Could_be_player);
 						break;
 					}
 				}
+			}
+		}
+
+		// players the list gave no ship (dying or dead, observers, the standalone) still hold the server's value
+		for (j = 0; j < MAX_PLAYERS; j++) {
+			if (MULTI_CONNECTED(Net_players[j]) && (&Net_players[j] != Net_player) && !has_ship[j]) {
+				Net_players[j].m_player->objnum = -1;
 			}
 		}
 
@@ -1571,7 +1582,7 @@ static void send_ingame_wing(ubyte* data, int& packet_size, wing* wingp)
 	ADD_INT(wingp->total_departed);
 	ADD_INT(wingp->total_vanished);
 	ADD_INT(wave);
-	ubyte gone = is_gone ? 1 : 0;
+	const ubyte gone = is_gone ? 1 : 0;
 	ADD_DATA(gone);
 }
 
@@ -1613,7 +1624,7 @@ void send_ingame_ships_packet(net_player *player)
 	// in wings.  The joiner will take the list, create any ships which should be created, and delete all
 	// other ships after the list is sent.
 	for ( so = GET_FIRST(&Ship_obj_list); so != END_OF_LIST(&Ship_obj_list); so = GET_NEXT(so) ) {
-		ship *shipp = &Ships[Objects[so->objnum].instance];
+		ship* const shipp = &Ships[Objects[so->objnum].instance];
 
 		// a ship being deleted or dying is left out: the joiner can't recreate a death roll in progress
 		if (ship_is_leaving(shipp))
