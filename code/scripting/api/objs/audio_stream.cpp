@@ -168,7 +168,8 @@ ADE_FUNC(seek,
 	"Moves playback to the given time from the start of the stream. A playing stream keeps playing from there; a paused "
 	"or stopped stream starts from there when it is unpaused or played.",
 	"boolean",
-	"true on success; false if the stream is invalid, the time is outside the stream, or the audio could not be queued")
+	"true on success; false if the stream is invalid, the time is outside the stream, the audio could not be queued, or "
+	"seeking this file is not supported on this build")
 {
 	int streamHandle = -1;
 	float seconds = -1.0f;

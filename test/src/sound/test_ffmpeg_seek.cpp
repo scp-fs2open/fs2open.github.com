@@ -83,7 +83,7 @@ TEST_F(FFmpegSeekTest, ogg_seek_reads_the_same_samples_as_a_straight_read)
 	sound::ffmpeg::FFmpegWaveFile file;
 	ASSERT_TRUE(file.Open("seek.ogg"));
 	EXPECT_FALSE(file.Seek(1.25));
-	GTEST_SKIP() << "Ogg seeking is off with the macOS arm64 prebuilt FFmpeg";
+	GTEST_SKIP() << "Ogg seeking is off with the macOS prebuilt FFmpeg 3.4";
 #else
 	expectSeekMatchesStraightRead("seek.ogg");
 #endif

@@ -136,7 +136,6 @@ jobs:
 
   build_mac:
     strategy:
-      fail-fast: false
       matrix:
         configuration: [Debug, Release]
         compiler: [clang]
