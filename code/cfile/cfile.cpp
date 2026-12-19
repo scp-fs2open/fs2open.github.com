@@ -524,51 +524,33 @@ int cf_exists_full_ext(const char *filename, int dir_type, const int num_ext, co
 	return cf_find_file_location_ext(filename, num_ext, ext_list, dir_type).found;
 }
 
-#ifdef _WIN32
-void cf_attrib(const char *filename, int set, int clear, int dir_type)
-{
-	SCP_string longname;
-
-	Assert( CF_TYPE_SPECIFIED(dir_type) );
-
-	cf_create_default_path_string(longname, dir_type, filename);
-
-	FILE *fp = fopen(longname.c_str(), "rb");
-	if (fp) {
-		fclose(fp);
-
-		DWORD z = GetFileAttributes(longname.c_str());
-		SetFileAttributes(longname.c_str(), z | (set & ~clear));
-	}
-
-}
-#endif
-
 int cf_rename(const char *old_name, const char *name, int dir_type)
 {
 	Assert( CF_TYPE_SPECIFIED(dir_type) );
 
-	int ret_code;
 	SCP_string old_longname;
 	SCP_string new_longname;
 	
 	cf_create_default_path_string(old_longname, dir_type, old_name);
 	cf_create_default_path_string(new_longname, dir_type, name);
 
-	ret_code = rename(old_longname.c_str(), new_longname.c_str());
+#ifdef _WIN32
+	// rename() on Windows fails when the new name exists. POSIX rename() replaces the file.
+	if (MoveFileExA(old_longname.c_str(), new_longname.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+		return CF_RENAME_SUCCESS;
+	}
+	const auto error = GetLastError();
+	return (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) ? CF_RENAME_FAIL_EXIST
+	                                                                        : CF_RENAME_FAIL_ACCESS;
+#else
+	const int ret_code = rename(old_longname.c_str(), new_longname.c_str());
 	if(ret_code != 0){
-		switch(errno){
-		case EACCES :
-			return CF_RENAME_FAIL_ACCESS;
-		case ENOENT :
-		default:
-			return CF_RENAME_FAIL_EXIST;
-		}
+		// Only a missing old name is CF_RENAME_FAIL_EXIST, the same as on Windows.
+		return (errno == ENOENT) ? CF_RENAME_FAIL_EXIST : CF_RENAME_FAIL_ACCESS;
 	}
 
 	return CF_RENAME_SUCCESS;
-	
-
+#endif
 }
 
 
