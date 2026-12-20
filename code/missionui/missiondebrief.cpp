@@ -609,7 +609,7 @@ void debrief_voice_play()
 // stop playback of the voice for a particular briefing stage
 void debrief_voice_stop()
 {
-	if ((Stage_voice < 0) || (Stage_voice > Num_debrief_stages) || (Debrief_voices[Stage_voice] < 0))
+	if ((Stage_voice < 0) || (Stage_voice >= Num_debrief_stages) || (Debrief_voices[Stage_voice] < 0))
 		return;
 
 	audiostream_stop(Debrief_voices[Stage_voice], 1, 0);  // stream is automatically rewound
@@ -631,7 +631,7 @@ void debrief_pause()
 		audiostream_pause(Briefing_music_handle);
 	}
 
-	if ((Stage_voice < 0) || (Stage_voice > Num_debrief_stages) || (Debrief_voices[Stage_voice] < 0))
+	if ((Stage_voice < 0) || (Stage_voice >= Num_debrief_stages) || (Debrief_voices[Stage_voice] < 0))
 		return;
 
 	audiostream_pause(Debrief_voices[Stage_voice]);
@@ -650,7 +650,7 @@ void debrief_unpause()
 		audiostream_unpause(Briefing_music_handle);
 	}
 
-	if ((Stage_voice < 0) || (Stage_voice > Num_debrief_stages) || (Debrief_voices[Stage_voice] < 0))
+	if ((Stage_voice < 0) || (Stage_voice >= Num_debrief_stages) || (Debrief_voices[Stage_voice] < 0))
 		return;
 
 	audiostream_unpause(Debrief_voices[Stage_voice]);
