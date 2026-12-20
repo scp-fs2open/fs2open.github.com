@@ -5,6 +5,7 @@
 #include "cfile/cfile.h"
 #include "globalincs/pstypes.h"
 #include "graphics/2d.h"
+#include "graphics/util/pixel_swizzle.h"
 #include "pngutils/pngutils.h"
 #include "utils/base64.h"
 
@@ -133,11 +134,15 @@ static int png_read_header_data(int* w, int* h, int* bpp, png_voidp status, png_
 
 	if (w) *w = png_get_image_width(png_ptr, info_ptr);
 	if (h) *h = png_get_image_height(png_ptr, info_ptr);
-	// this turns out to be near useless, but meh
+	// this becomes the bitmap's true_bpp, which decides whether it blends by alpha (32) or additively
 	if (bpp) {
 		// bit depth can also be 16 bit we tell libpng to reduce that to 8 bits so we also need to tell our caller about that
 		auto bits = std::min(8, (int)png_get_bit_depth(png_ptr, info_ptr));
-		*bpp = (png_get_channels(png_ptr, info_ptr) * bits);
+		const auto channels = png_get_channels(png_ptr, info_ptr);
+		// gray with transparency is widened to 32 bits when it is read in its own colors
+		const bool gray_alpha = (channels == 2) || (channels == 1 && png_get_valid(png_ptr, info_ptr, PNG_INFO_tRNS) != 0 &&
+			png_get_color_type(png_ptr, info_ptr) == PNG_COLOR_TYPE_GRAY);
+		*bpp = gray_alpha ? 32 : (channels * bits);
 	}
 
 	png_destroy_read_struct(&png_ptr, &info_ptr, nullptr);
@@ -226,11 +231,12 @@ int png_read_header(const SCP_string& b64, int* w, int* h, int* bpp, ubyte* /*pa
  *
  * @param [out] image_data     allocated storage for the bitmap
  * @param [in]  bpp
- * @param [in]  dest_size
+ * @param [in]  expand_gray    widen gray to 32 bpp, for an image that is drawn in its own colors; when false, gray with
+ *                             alpha comes back as 8 bpp coverage
  *
  * @retval true if succesful, false otherwise
  */
-static int png_read_bitmap_data(ubyte *image_data, int *bpp, png_voidp status, png_error_ptr error, png_error_ptr warning, png_rw_ptr readFunc, std::function<void()> onClose)
+static int png_read_bitmap_data(ubyte *image_data, int *bpp, bool expand_gray, png_voidp status, png_error_ptr error, png_error_ptr warning, png_rw_ptr readFunc, const std::function<void()>& onClose)
 {
 	png_infop info_ptr;
 	png_structp png_ptr;
@@ -279,13 +285,33 @@ static int png_read_bitmap_data(ubyte *image_data, int *bpp, png_voidp status, p
 
 	row_pointers = png_get_rows(png_ptr, info_ptr);
 
+	const unsigned int width = png_get_image_width(png_ptr, info_ptr);
+	const unsigned int height = png_get_image_height(png_ptr, info_ptr);
+
+	// the engine's only 16 bpp layout is A1R5G5B5, so gray and alpha can't stay at two bytes per pixel
+	const bool gray_alpha = png_get_channels(png_ptr, info_ptr) == 2;
+	const bool gray = expand_gray && png_get_channels(png_ptr, info_ptr) == 1;
+	// gray times alpha, what convert_to_luminance gives at 32 bpp, so both renderers draw it through their 8 bpp path
+	const bool gray_alpha_coverage = gray_alpha && !expand_gray;
+
 	if(bpp)
-		*bpp = (ubyte)(len / png_get_image_width(png_ptr, info_ptr)) << 3;
+		*bpp = gray_alpha_coverage ? 8 : ((gray_alpha || gray) ? 32 : ((ubyte)(len / width) << 3));
+
+	SCP_vector<ubyte> rgba_row(gray_alpha_coverage ? static_cast<size_t>(width) * 4 : 0);
 
 	//copy row data to image
-	unsigned int height = png_get_image_height(png_ptr, info_ptr);
 	for (i = 0; i < height; i++) {
-		memcpy(&image_data[i * len], row_pointers[i], len);
+		if (gray_alpha_coverage) {
+			graphics::util::expand_RA8_to_RGBA(row_pointers[i], rgba_row.data(), width);
+			ubyte* const out_row = &image_data[static_cast<size_t>(i) * width];
+			graphics::util::convert_RGBA8888_to_luminance(rgba_row.data(), out_row, width);
+		} else if (gray_alpha) {
+			graphics::util::expand_RA8_to_RGBA(row_pointers[i], &image_data[static_cast<size_t>(i) * width * 4], width);
+		} else if (gray) {
+			graphics::util::expand_R8_to_RGBA(row_pointers[i], &image_data[static_cast<size_t>(i) * width * 4], width);
+		} else {
+			memcpy(&image_data[i * len], row_pointers[i], len);
+		}
 	}
 
 	png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
@@ -300,12 +326,13 @@ static int png_read_bitmap_data(ubyte *image_data, int *bpp, png_voidp status, p
  * @param [in]  real_filename  name of the png file to load
  * @param [out] image_data     allocated storage for the bitmap
  * @param [in]  bpp
- * @param [in]  dest_size
+ * @param [in]  expand_gray    widen gray to 32 bpp, for an image that is drawn in its own colors; when false, gray with
+ *                             alpha comes back as 8 bpp coverage
  * @param [in]  cf_type
  *
  * @retval true if succesful, false otherwise
  */
-int png_read_bitmap(const char* real_filename, ubyte* image_data, int* bpp, int  /*dest_size*/, int cf_type)
+int png_read_bitmap(const char* real_filename, ubyte* image_data, int* bpp, bool expand_gray, int cf_type)
 {
 	char filename[MAX_FILENAME_LEN];
 
@@ -323,7 +350,7 @@ int png_read_bitmap(const char* real_filename, ubyte* image_data, int* bpp, int 
 	if (status.cfp == NULL)
 		return PNG_ERROR_READING;
 
-	return png_read_bitmap_data(image_data, bpp, &status, png_error_fn, png_warning_fn, png_scp_read_data, [&status]() {cfclose(status.cfp); });
+	return png_read_bitmap_data(image_data, bpp, expand_gray, &status, png_error_fn, png_warning_fn, png_scp_read_data, [&status]() {cfclose(status.cfp); });
 }
 
 int png_read_bitmap(const SCP_string& b64, ubyte* image_data, int* bpp)
@@ -333,7 +360,7 @@ int png_read_bitmap(const SCP_string& b64, ubyte* image_data, int* bpp)
 		size_t pos;
 	} buffer{ base64_decode(b64), 0 };
 
-	return png_read_bitmap_data(image_data, bpp, &buffer,
+	return png_read_bitmap_data(image_data, bpp, true, &buffer,
 		[](png_structp png_ptr, png_const_charp msg) {
 			mprintf(("PNG error while parsing base64 PNG: %s\n", msg));
 			longjmp(png_jmpbuf(png_ptr), 1);
