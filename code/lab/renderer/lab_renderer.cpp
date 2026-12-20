@@ -1,5 +1,6 @@
 #include "freespace.h"
 #include "asteroid/asteroid.h"
+#include "ddsutils/ddsutils.h"
 #include "globalincs/vmallocator.h"
 #include "graphics/2d.h"
 #include "graphics/light.h"
@@ -594,10 +595,18 @@ void LabRenderer::useBackground(const SCP_string& mission_name) {
 
 			if (strlen(envmap_name)) {
 				// Load the mission map so we can use it later
-				ENVMAP = bm_load(The_mission.envmap_name);
+				ENVMAP = bm_load(envmap_name);
 				// Load may fail, if so, don't exit early. Proceed to make render target.
-				if (ENVMAP > 1) {
+				// DX10 (BC7) files keep no cube flag, so they cannot be checked here
+				if (ENVMAP >= 0 && (bm_is_cubemap(ENVMAP) || bm_is_compressed(ENVMAP) == DDS_BC7)) {
 					return;
+				}
+				if (ENVMAP >= 0) {
+					Warning(LOCATION,
+						"Environment map '%s' is not a cubemap; using the generated environment map instead.",
+						envmap_name);
+					bm_release(ENVMAP);
+					ENVMAP = -1;
 				}
 			}
 
