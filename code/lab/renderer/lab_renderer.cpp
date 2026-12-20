@@ -387,6 +387,15 @@ void LabRenderer::useBackground(const SCP_string& mission_name) {
 	SCP_string ltp_name;
 	currentMissionBackground = mission_name;
 
+	// nothing else resets ENVMAP between lab backgrounds, so the last background's map would stay in use
+	if (labEnvmap >= 0) {
+		if (ENVMAP == labEnvmap) {
+			ENVMAP = -1;
+		}
+		bm_release(labEnvmap);
+		labEnvmap = -1;
+	}
+
 	stars_pre_level_init(true);
 	nebula_close();
 	Nebula_index = -1;
@@ -599,6 +608,7 @@ void LabRenderer::useBackground(const SCP_string& mission_name) {
 				// Load may fail, if so, don't exit early. Proceed to make render target.
 				// DX10 (BC7) files keep no cube flag, so they cannot be checked here
 				if (ENVMAP >= 0 && (bm_is_cubemap(ENVMAP) || bm_is_compressed(ENVMAP) == DDS_BC7)) {
+					labEnvmap = ENVMAP;
 					return;
 				}
 				if (ENVMAP >= 0) {

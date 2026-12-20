@@ -1148,7 +1148,7 @@ int Fred_mission_save::save_bitmaps()
 
 	if (Nebula_mission_switch >= 0 && (Nebula_index >= 0 || !Nebula_unknown_pattern.empty()) &&
 		!The_mission.flags[Mission::Mission_Flags::Fullneb]) {
-		fso_comment_push(";;FSO 26.1.0;;");
+		fso_comment_push(";;FSO 26.3.0;;");
 		// bypass_comment() edits only the raw text, so the parsed text can still hold a line the raw text lost
 		if (strstr(raw_ptr, "$FS1 Nebula:") != nullptr && optional_string_fred("$FS1 Nebula:")) {
 			parse_comments(2);
@@ -1158,7 +1158,7 @@ int Fred_mission_save::save_bitmaps()
 		}
 		fso_comment_pop();
 	} else {
-		bypass_comment(";;FSO 26.1.0;; $FS1 Nebula:", "#Asteroid Fields");
+		bypass_comment(";;FSO 26.3.0;; $FS1 Nebula:", "#Asteroid Fields");
 	}
 
 	fso_comment_pop(true);

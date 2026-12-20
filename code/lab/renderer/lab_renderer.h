@@ -119,6 +119,8 @@ public:
 
 	SCP_string currentMissionBackground;
 
+	int labEnvmap = -1;
+
 
 	static void setAAMode(AntiAliasMode mode) {
 		Gr_aa_mode = mode;
