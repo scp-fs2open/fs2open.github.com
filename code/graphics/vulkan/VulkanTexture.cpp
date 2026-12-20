@@ -1116,7 +1116,17 @@ bool VulkanTextureManager::upload3DTexture(int handle, bitmap* bm, int texDepth)
 
 	// Copy data to staging buffer
 	void* mapped = m_memoryManager->mapMemory(stagingAllocation);
-	Assert(mapped);
+	if (!mapped) {
+		nprintf(("vulkan", "Failed to map staging buffer for 3D texture!\n"));
+		m_device.destroyBuffer(stagingBuffer);
+		m_memoryManager->freeAllocation(stagingAllocation);
+		m_device.destroyImageView(ts->imageView);
+		ts->imageView = nullptr;
+		m_device.destroyImage(ts->image);
+		ts->image = nullptr;
+		m_memoryManager->freeAllocation(ts->allocation);
+		return false;
+	}
 	memcpy(mapped, reinterpret_cast<const void*>(bm->data), dataSize);
 	m_memoryManager->flushMemory(stagingAllocation, 0, dataSize);
 	m_memoryManager->unmapMemory(stagingAllocation);
@@ -1428,7 +1438,16 @@ bool VulkanTextureManager::uploadTexture2D(int handle, bitmap* bm, int compType)
 
 	// Copy data to staging buffer
 	void* mapped = m_memoryManager->mapMemory(stagingAllocation);
-	Assert(mapped);
+	if (!mapped) {
+		m_device.destroyBuffer(stagingBuffer);
+		m_memoryManager->freeAllocation(stagingAllocation);
+		m_device.destroyImageView(ts->imageView);
+		ts->imageView = nullptr;
+		m_device.destroyImage(ts->image);
+		ts->image = nullptr;
+		m_memoryManager->freeAllocation(ts->allocation);
+		return false;
+	}
 	if (isCompressed) {
 		// Compressed data: copy raw block data directly (includes all mip levels)
 		memcpy(mapped, reinterpret_cast<const void*>(bm->data), dataSize);
@@ -1923,7 +1942,12 @@ void VulkanTextureManager::update_texture(int bitmap_handle, int bpp, const ubyt
 
 	// Copy data to staging buffer
 	void* mapped = m_memoryManager->mapMemory(stagingAllocation);
-	Assert(mapped);
+	if (!mapped) {
+		nprintf(("vulkan", "VulkanTextureManager::update_texture: Failed to map staging buffer\n"));
+		m_device.destroyBuffer(stagingBuffer);
+		m_memoryManager->freeAllocation(stagingAllocation);
+		return;
+	}
 	if (bpp == 24) {
 		graphics::util::expand_BGR_to_BGRA(data, static_cast<uint8_t*>(mapped), w * h);
 	} else {
@@ -2874,6 +2898,15 @@ bool VulkanTextureManager::createFallbackTexture(vk::Image& outImage, VulkanAllo
 	}
 
 	void* mapped = m_memoryManager->mapMemory(stagingAlloc);
+	if (!mapped) {
+		nprintf(("vulkan", "Failed to map fallback staging buffer!\n"));
+		m_device.destroyBuffer(stagingBuffer);
+		m_memoryManager->freeAllocation(stagingAlloc);
+		m_device.destroyImageView(outView);
+		m_device.destroyImage(outImage);
+		m_memoryManager->freeAllocation(outAlloc);
+		return false;
+	}
 	memcpy(mapped, whitePixels.data(), static_cast<size_t>(bufferSize));
 	m_memoryManager->unmapMemory(stagingAlloc);
 
@@ -2960,6 +2993,17 @@ bool VulkanTextureManager::createStaticTexture2D(uint32_t width, uint32_t height
 	}
 
 	void* mapped = m_memoryManager->mapMemory(stagingAlloc);
+	if (!mapped) {
+		nprintf(("vulkan", "Failed to map staging buffer for static texture '%s'!\n", debugName));
+		m_device.destroyBuffer(stagingBuffer);
+		m_memoryManager->freeAllocation(stagingAlloc);
+		m_device.destroyImageView(outView);
+		outView = nullptr;
+		m_device.destroyImage(outImage);
+		outImage = nullptr;
+		m_memoryManager->freeAllocation(outAlloc);
+		return false;
+	}
 	memcpy(mapped, pixelData, dataSize);
 	m_memoryManager->unmapMemory(stagingAlloc);
 
