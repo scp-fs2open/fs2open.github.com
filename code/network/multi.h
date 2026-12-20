@@ -87,6 +87,8 @@ class player;
 //                          to joiners
 //              12/16/2026 - Added the first debris signature after each ship in destroy-instantly-with-debris sexp
 //                          packets
+//              12/20/2026 - Spawned children take fixed signature slots after their parent's own signature, laid out per
+//                          detonation and per interval batch, and seed their spread from the slot
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64

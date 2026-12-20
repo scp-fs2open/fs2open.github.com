@@ -4386,6 +4386,78 @@ void translate_spawn_types()
     }
 }
 
+// a weapon that spawns itself, directly or through its children, would otherwise need endless signatures
+constexpr int MAX_SPAWN_SIGNATURE_DEPTH = 3;
+// past this, a long-lived weapon's later batches reuse the first batches' signatures, as every batch did before
+constexpr int MAX_SPAWN_BATCH_CAPACITY = 32;
+
+// the signature in slot `slot` after a parent's own, wrapped as multi_set_network_signature() wraps it
+static ushort spawn_slot_signature(ushort parent_signature, int slot)
+{
+	int signature = parent_signature + 1 + slot;
+	if (signature > NPERM_SIG_MAX) {
+		signature += NPERM_SIG_MIN - (NPERM_SIG_MAX + 1);
+	}
+	return static_cast<ushort>(signature);
+}
+
+static int compute_spawn_signature_span(int weapon_index, int depth, SCP_vector<int>& spans)
+{
+	auto& wi = Weapon_info[weapon_index];
+	if (!wi.wi_flags[Weapon::Info_Flags::Spawn] || depth > MAX_SPAWN_SIGNATURE_DEPTH) {
+		return 0;
+	}
+	if (spans[weapon_index] >= 0) {
+		return spans[weapon_index];
+	}
+
+	int detonation_slots = 0;
+	int interval_slots = 0;
+	for (int i = 0; i < wi.num_spawn_weapons_defined; i++) {
+		auto& spawn = wi.spawn_info[i];
+		const int child = spawn.spawn_wep_index;
+		spawn.spawn_slot_width = 1 + ((child >= 0) ? compute_spawn_signature_span(child, depth + 1, spans) : 0);
+		const int batch_slots = std::max(0, static_cast<int>(spawn.spawn_count)) * spawn.spawn_slot_width;
+
+		if (spawn.spawn_interval >= MINIMUM_SPAWN_INTERVAL) {
+			// the first batch spawns as soon as the weapon exists
+			spawn.spawn_batch_capacity =
+				std::clamp(fl2i(wi.lifetime / spawn.spawn_interval) + 1, 1, MAX_SPAWN_BATCH_CAPACITY);
+			spawn.spawn_slot_offset = interval_slots;
+			interval_slots += batch_slots * spawn.spawn_batch_capacity;
+		} else {
+			spawn.spawn_batch_capacity = 1;
+			spawn.spawn_slot_offset = detonation_slots;
+			detonation_slots += batch_slots;
+		}
+	}
+
+	wi.spawn_detonation_slots = detonation_slots;
+	wi.spawn_detonation_capacity = wi.spawn_children_on_pierce ? MAX_SPAWN_BATCH_CAPACITY : 1;
+	const int detonation_region = detonation_slots * wi.spawn_detonation_capacity;
+	for (int i = 0; i < wi.num_spawn_weapons_defined; i++) {
+		if (wi.spawn_info[i].spawn_interval >= MINIMUM_SPAWN_INTERVAL) {
+			wi.spawn_info[i].spawn_slot_offset += detonation_region;
+		}
+	}
+
+	wi.spawn_signature_span = detonation_region + interval_slots;
+	spans[weapon_index] = wi.spawn_signature_span;
+	return wi.spawn_signature_span;
+}
+
+/**
+ * Lay out the network signatures each spawning weapon reserves for its children, so that every machine gives a child
+ * the same signature from its parent's alone, whatever was rolled or spawned before it.
+ */
+static void compute_spawn_signature_spans()
+{
+	SCP_vector<int> spans(weapon_info_size(), -1);
+	for (int i = 0; i < weapon_info_size(); i++) {
+		compute_spawn_signature_span(i, 0, spans);
+	}
+}
+
 static char Default_cmeasure_name[NAME_LENGTH] = "";
 
 void parse_weaponstbl(const char *filename)
@@ -5107,6 +5179,7 @@ void weapon_do_post_parse()
 
 	// translate all spawn type weapons to referrnce the appropriate spawned weapon entry
 	translate_spawn_types();
+	compute_spawn_signature_spans();
 }
 
 // Called after ship_init() to resolve proximity ship type/class names into indices.
@@ -7322,16 +7395,12 @@ int weapon_create( const vec3d *pos, const matrix *porient, int weapon_type, int
 	// assign the network signature.  The starting sig is sent to all clients, so this call should
 	// result in the same net signature numbers getting assigned to every player in the game
 	if ( Game_mode & GM_MULTIPLAYER ) {
-		if(wip->subtype == WP_MISSILE){
-			Objects[objnum].net_signature = multi_assign_network_signature( MULTI_SIG_NON_PERMANENT );
+		Objects[objnum].net_signature = multi_assign_network_signature(MULTI_SIG_NON_PERMANENT);
 
-			// for weapons that respawn, add the number of respawnable weapons to the net signature pool
-			// to reserve N signatures for the spawned weapons
-			if ( wip->wi_flags[Weapon::Info_Flags::Spawn] ){
-                multi_set_network_signature( (ushort)(Objects[objnum].net_signature + wip->maximum_children_spawned), MULTI_SIG_NON_PERMANENT );
-			} 
-		} else {
-			Objects[objnum].net_signature = multi_assign_network_signature( MULTI_SIG_NON_PERMANENT );
+		// reserve the signatures after this one for the spawned children, so that no other weapon takes them
+		if (wip->wi_flags[Weapon::Info_Flags::Spawn]) {
+			multi_set_network_signature(spawn_slot_signature(Objects[objnum].net_signature, wip->spawn_signature_span),
+				MULTI_SIG_NON_PERMANENT);
 		}
 		// for multiplayer clients, when creating lasers, add some more life to the lasers.  This helps
 		// to overcome some problems associated with lasers dying on client machine before they get message
@@ -7526,6 +7595,11 @@ int weapon_create( const vec3d *pos, const matrix *porient, int weapon_type, int
 
 	wp->pick_big_attack_point_timestamp = timestamp(1);
 
+	wp->detonation_spawns = 0;
+	for (int& batches : wp->spawn_batches) {
+		batches = 0;
+	}
+
 	if (wip->wi_flags[Weapon::Info_Flags::Spawn]) {
 		for (int i = 0; i < wip->num_spawn_weapons_defined; i++) {
 			if (wip->spawn_info[i].spawn_interval >= MINIMUM_SPAWN_INTERVAL) {
@@ -7662,6 +7736,17 @@ void spawn_child_weapons(object *objp, int spawn_index_override)
 		return;
 	}
 
+	// counted before anything below can stop the spawn, so that every machine numbers the batches alike
+	int spawn_batch = 0;
+	if (wp != nullptr) {
+		if (spawn_index_override == -1) {
+			spawn_batch = wp->detonation_spawns++ % wip->spawn_detonation_capacity;
+		} else {
+			spawn_batch =
+				wp->spawn_batches[spawn_index_override]++ % wip->spawn_info[spawn_index_override].spawn_batch_capacity;
+		}
+	}
+
 	parent_num = objp->parent;
 
 	if (parent_num >= 0) {
@@ -7675,12 +7760,9 @@ void spawn_child_weapons(object *objp, int spawn_index_override)
 	parent_shipp = &Ships[Objects[objp->parent].instance];
 	starting_sig = 0;
 
-	if ( Game_mode & GM_MULTIPLAYER ) {	 	
-		// get the next network signature and save it.  Set the next usable network signature to be
-		// the passed in objects signature + 1.  We "reserved" N of these slots when we created objp
-		// for it's spawned children.
-		starting_sig = multi_get_next_network_signature( MULTI_SIG_NON_PERMANENT );
-		multi_set_network_signature( objp->net_signature, MULTI_SIG_NON_PERMANENT );
+	if ( Game_mode & GM_MULTIPLAYER ) {
+		// each child takes its slot in the range reserved when objp was created; the counter is put back after
+		starting_sig = multi_get_next_network_signature(MULTI_SIG_NON_PERMANENT);
 	} 
 
 	opos = &objp->pos;
@@ -7718,12 +7800,26 @@ void spawn_child_weapons(object *objp, int spawn_index_override)
 
 		child_wip = &Weapon_info[child_id];
 
+		const auto& spawn = wip->spawn_info[i];
+		const int batch_slots =
+			detonate_spawn ? wip->spawn_detonation_slots : spawn.spawn_count * spawn.spawn_slot_width;
+		const int first_slot = spawn.spawn_slot_offset + spawn_batch * batch_slots;
+
 		for (int j = 0; j < spawn_count; j++)
 		{
 			int		weapon_objnum;
 			vec3d	tvec, pos;
 			matrix	orient;
 
+			// a count curve above 1 makes more children than slots; the extras share their batch's slots
+			const int child_slot =
+				first_slot + (j % std::max(1, static_cast<int>(spawn.spawn_count))) * spawn.spawn_slot_width;
+			// static_rand_cone reads three values from its seed, so neighboring children's seeds are three apart
+			const int child_seed = objp->net_signature + 3 * (child_slot + 1);
+			if (Game_mode & GM_MULTIPLAYER) {
+				multi_set_network_signature(spawn_slot_signature(objp->net_signature, child_slot),
+					MULTI_SIG_NON_PERMANENT);
+			}
 
 			// Compute spawn direction.
 			if (wip->spawn_info[i].spawn_aimed && wp != nullptr && weapon_has_homing_object(wp)) {
@@ -7741,9 +7837,13 @@ void spawn_child_weapons(object *objp, int spawn_index_override)
 				// network signatures so all machines produce the same spread.
 				if (Game_mode & GM_MULTIPLAYER) {
 					if (wip->spawn_info[i].spawn_min_angle <= 0)
-						static_rand_cone(objp->net_signature + j, &tvec, fvec, wip->spawn_info[i].spawn_angle);
+						static_rand_cone(child_seed, &tvec, fvec, wip->spawn_info[i].spawn_angle);
 					else
-						static_rand_cone(objp->net_signature + j, &tvec, fvec, wip->spawn_info[i].spawn_min_angle, wip->spawn_info[i].spawn_angle);
+						static_rand_cone(child_seed,
+							&tvec,
+							fvec,
+							wip->spawn_info[i].spawn_min_angle,
+							wip->spawn_info[i].spawn_angle);
 				} else {
 					if (wip->spawn_info[i].spawn_min_angle <= 0)
 						vm_vec_random_cone(&tvec, fvec, wip->spawn_info[i].spawn_angle);
@@ -7801,7 +7901,7 @@ void spawn_child_weapons(object *objp, int spawn_index_override)
 					if ( Game_mode & GM_NORMAL ){
 						rand_val = frand();
 					} else {
-						rand_val = static_randf(objp->net_signature + j);
+						rand_val = static_randf(child_seed);
 					}
 
 					float child_factor = child_wip->lifetime_variation_factor_when_child;
@@ -9899,6 +9999,9 @@ void weapon_info::reset()
 
 	this->num_spawn_weapons_defined = 0;
 	this->maximum_children_spawned = 0;
+	this->spawn_signature_span = 0;
+	this->spawn_detonation_slots = 0;
+	this->spawn_detonation_capacity = 1;
 	for (i = 0; i < MAX_SPAWN_TYPES_PER_WEAPON; i++)
 	{
 		this->spawn_info[i].spawn_wep_index = -1;
@@ -9910,6 +10013,9 @@ void weapon_info::reset()
 		this->spawn_info[i].spawn_chance = 1.f;
 		this->spawn_info[i].spawn_aimed = false;
 		this->spawn_info[i].spawn_aim_lead = 0.0f;
+		this->spawn_info[i].spawn_slot_offset = 0;
+		this->spawn_info[i].spawn_slot_width = 1;
+		this->spawn_info[i].spawn_batch_capacity = 1;
 	}
 
 	this->lifetime_variation_factor_when_child = 0.2f;

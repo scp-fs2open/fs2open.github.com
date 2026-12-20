@@ -169,6 +169,8 @@ typedef struct weapon {
 								// currently only gets set when weapon_info->acceleration_time is used
 
 	TIMESTAMP last_spawn_time[MAX_SPAWN_TYPES_PER_WEAPON];		// used for continuous child spawn
+	int spawn_batches[MAX_SPAWN_TYPES_PER_WEAPON];			// interval batches spawned so far, for their signature slots
+	int detonation_spawns;										// detonation spawns so far (more than one when children spawn on pierce)
 
 	mc_info* collisionInfo; // The last collision of this weapon or NULL if it had none
 
@@ -279,6 +281,9 @@ typedef struct spawn_weapon_info
 	particle::ParticleEffectHandle spawn_effect; // Effect for continuous spawnings
 	bool    spawn_aimed;						//  If true, aim child toward the parent's homing_object instead of a random cone; default false
 	float   spawn_aim_lead;					//  Seconds of constant-velocity lead extrapolation for aimed spawns; 0.0 = no lead; default 0.0
+	int		spawn_slot_offset;					//  Multi: first signature slot of this entry's children, counted from parent + 1
+	int		spawn_slot_width;					//  Multi: signature slots per child: 1, plus the child's own spawn_signature_span
+	int		spawn_batch_capacity;				//  Multi: interval batches with their own slots before they reuse the first
 } spawn_weapon_info;
 
 // use this to extend a beam to "infinity"
@@ -510,6 +515,9 @@ struct weapon_info
     // spawn weapons
     int num_spawn_weapons_defined;
     int maximum_children_spawned;		// An upper bound for the total number of spawned children, used by multi
+	int spawn_signature_span;			// Network signatures reserved after this weapon's own for its children and theirs
+	int spawn_detonation_slots;		// Signature slots used by one detonation spawn
+	int spawn_detonation_capacity;		// Detonation spawns with their own slots before they reuse the first
     spawn_weapon_info spawn_info[MAX_SPAWN_TYPES_PER_WEAPON];
 
 	float lifetime_variation_factor_when_child;
