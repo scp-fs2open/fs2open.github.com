@@ -32,6 +32,7 @@
 #include <graphics/light.h>
 #include <mod_table/mod_table.h>
 #include <cfile/cfile.h>
+#include <missioneditor/common.h>
 
 #include <functional>
 #include <optional>
@@ -44,21 +45,16 @@
 namespace {
 const float CONVERT_DEGREES = 57.29578f; // conversion factor from radians to degrees
 
-const float FRED_DEFAULT_HTL_FOV = 0.485f;
-const float FRED_DEAFULT_HTL_DRAW_DIST = 300000.0f;
-
 const int FRED_COLOUR_WHITE = 0xffffff;
 const int FRED_COLOUR_YELLOW_GREEN = 0xc8ff00;
 
-// The field of view of the HTL projection. The shadow cascades must fit this projection.
-const float FRED_HTL_PROJ_FOV = (4.0f / 9.0f) * PI * FRED_DEFAULT_HTL_FOV;
-
 void enable_htl() {
-	gr_set_proj_matrix(FRED_HTL_PROJ_FOV,
+	// g3_set_view_matrix() sets Proj_fov from its zoom, so the projection always uses the field of view of the g3 view
+	gr_set_proj_matrix(Proj_fov,
 					   gr_screen.aspect * static_cast<float>(gr_screen.clip_width)
 						   / static_cast<float>(gr_screen.clip_height),
 					   1.0f,
-					   FRED_DEAFULT_HTL_DRAW_DIST);
+					   EDITOR_DEFAULT_DRAW_DIST);
 	gr_set_view_matrix(&Eye_position, &Eye_matrix);
 }
 
@@ -95,10 +91,10 @@ struct ScenePostProcessing {
  */
 void render_shadows(const std::function<bool(object*)>& filter) {
 	// Use the projection of the model pass, so that the cascades fit the frustum that the user looks
-	// through. Proj_fov and the draw distances of the game are different from it.
+	// through. enable_htl() also uses Proj_fov, but not the draw distances of the game.
 	enable_htl();
 
-	shadows_render_all(FRED_HTL_PROJ_FOV, &Eye_matrix, &Eye_position, nullptr, nullptr, nullptr, filter);
+	shadows_render_all(Proj_fov, &Eye_matrix, &Eye_position, nullptr, nullptr, nullptr, filter);
 
 	disable_htl();
 }
@@ -1057,7 +1053,7 @@ void FredRenderer::render_frame(int cur_object_index,
 	font::set_font(font::FONT1);
 	light_reset();
 
-	g3_set_view_matrix(&_viewport->camera.eye_pos, &_viewport->camera.eye_orient, 0.5f);
+	g3_set_view_matrix(&_viewport->camera.eye_pos, &_viewport->camera.eye_orient, EDITOR_DEFAULT_FOV);
 
 	// Optionally run the 3D world through the game's HDR post-processing pipeline (bloom,
 	// tonemapping) instead of drawing straight to the default framebuffer.
@@ -1227,7 +1223,7 @@ void FredRenderer::render_frame(int cur_object_index,
 	gr_reset_clip();
 
 	g3_start_frame(0); // ** Accounted for
-	g3_set_view_matrix(&_viewport->camera.eye_pos, &_viewport->camera.eye_orient, 0.5f);
+	g3_set_view_matrix(&_viewport->camera.eye_pos, &_viewport->camera.eye_orient, EDITOR_DEFAULT_FOV);
 }
 void FredRenderer::resize(int width, int height) {
 	// Make sure the following call targets the right view port

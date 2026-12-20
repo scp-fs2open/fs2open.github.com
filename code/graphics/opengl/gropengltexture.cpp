@@ -24,6 +24,7 @@
 #include "globalincs/systemvars.h"
 #include "graphics/2d.h"
 #include "graphics/grinternal.h"
+#include "graphics/util/pixel_swizzle.h"
 #include "math/vecmat.h"
 #include "ktxutils/ktxutils.h"
 #ifdef USE_OPENGL_ES
@@ -423,49 +424,20 @@ static int opengl_texture_set_level(int bitmap_handle, int bitmap_type, int bmap
 	}
 
 	case TCACHE_TYPE_AABITMAP: {
-		texmem  = (ubyte*)vm_malloc(tex_w * tex_h * byte_mult);
-		texmemp = texmem;
-
-		Assert(texmem != nullptr);
-
-		int luminance = 0;
-		for (auto i = 0; i < tex_h; i++) {
-			for (auto j = 0; j < tex_w; j++) {
-				if ((i < bmap_h) && (j < bmap_w)) {
-					if (byte_mult > 1) {
-						luminance = 0;
-
-						if (byte_mult > 3) {
-							for (auto k = 0; k < 3; k++) {
-								luminance += bmp_data[(i * bmap_w + j) * byte_mult + k];
-							}
-
-							*texmemp++ =
-							    (ubyte)((luminance / 3) * (bmp_data[(i * bmap_w + j) * byte_mult + 3] / 255.0f));
-						} else {
-							for (auto k = 0; k < byte_mult; k++) {
-								luminance += bmp_data[(i * bmap_w + j) * byte_mult + k];
-							}
-
-							*texmemp++ = (ubyte)(luminance / byte_mult);
-						}
-					} else {
-						*texmemp++ = bmp_data[i * bmap_w + j];
-					}
-				} else {
-					*texmemp++ = 0;
-				}
-			}
-		}
+		Assertion(tex_w == bmap_w && tex_h == bmap_h,
+			"AABITMAP %s is %dx%d but its texture is %dx%d; the luminance conversion can't pad rows.",
+			bm_get_filename(bitmap_handle),
+			bmap_w,
+			bmap_h,
+			tex_w,
+			tex_h);
+		SCP_vector<ubyte> brightness(static_cast<size_t>(tex_w) * tex_h);
+		graphics::util::convert_to_luminance(bmp_data, tSlot->bpp, brightness.data(), brightness.size());
 
 		GLenum aa_format = GL_RED;
 
 		glTexSubImage3D(tSlot->texture_target, 0, 0, 0, tSlot->array_index, tex_w, tex_h, 1, aa_format,
-		                GL_UNSIGNED_BYTE, texmem);
-
-		if (texmem != nullptr) {
-			vm_free(texmem);
-		}
+		                GL_UNSIGNED_BYTE, brightness.data());
 
 		break;
 	}
@@ -1507,7 +1479,7 @@ void gr_opengl_update_texture(int bitmap_handle, int bpp, const ubyte* data, int
 
 	int byte_mult = (bpp >> 3);
 	int true_byte_mult = (t->bpp >> 3);
-	ubyte* texmem = NULL;
+	SCP_vector<ubyte> texmem;
 	// GL_BGRA_EXT is *much* faster with some hardware/drivers
 	if (true_byte_mult == 4) {
 		texFormat = GL_UNSIGNED_INT_8_8_8_8_REV;
@@ -1522,39 +1494,8 @@ void gr_opengl_update_texture(int bitmap_handle, int bpp, const ubyte* data, int
 	if (byte_mult == 1) {
 		texFormat = GL_UNSIGNED_BYTE;
 		glFormat = GL_RED;
-		texmem = (ubyte *) vm_malloc (width*height*byte_mult);
-		ubyte* texmemp = texmem;
-
-		Assert( texmem != NULL );
-
-		int luminance = 0;
-		for (int i = 0; i < height; i++) {
-			for (int j = 0; j < width; j++) {
-				if ( (i < height) && (j < width) ) {
-					if ( true_byte_mult > 1 ) {
-						luminance = 0;
-
-						if ( true_byte_mult > 3 ) {
-							for (int k = 0; k < 3; k++) {
-								luminance += data[(i*width+j)*true_byte_mult+k];
-							}
-
-							*texmemp++ = (ubyte)((luminance / 3) * (data[(i*width+j)*true_byte_mult+3]/255.0f));
-						} else {
-							for (int k = 0; k < true_byte_mult; k++) {
-								luminance += data[(i*width+j)*true_byte_mult+k]; 
-							}
-
-							*texmemp++ = (ubyte)(luminance / true_byte_mult);
-						}
-					} else {
-						*texmemp++ = data[i*width+j];
-					}
-				} else {
-					*texmemp++ = 0;
-				}
-			}
-		}
+		texmem.resize(static_cast<size_t>(width) * height);
+		graphics::util::convert_to_luminance(data, t->bpp, texmem.data(), texmem.size());
 	}
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 
@@ -1562,10 +1503,8 @@ void gr_opengl_update_texture(int bitmap_handle, int bpp, const ubyte* data, int
 	GL_state.Texture.SetTarget(t->texture_target);
 	GL_state.Texture.Enable(t->texture_id);
 
-	glTexSubImage3D(t->texture_target, 0, 0, 0, t->array_index, width, height, 1, glFormat, texFormat, (texmem)?texmem:data);
-
-	if (texmem != NULL)
-		vm_free(texmem);
+	const void* pixels = texmem.empty() ? static_cast<const void*>(data) : texmem.data();
+	glTexSubImage3D(t->texture_target, 0, 0, 0, t->array_index, width, height, 1, glFormat, texFormat, pixels);
 }
 
 // -----------------------------------------------------------------------------
