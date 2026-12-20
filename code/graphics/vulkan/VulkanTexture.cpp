@@ -2801,11 +2801,22 @@ bool VulkanTextureManager::createFallbackShadowTexture()
 		return false;
 	}
 
+	const auto destroyShadowImage = [this]() {
+		m_device.destroyImageView(m_fallbackShadowView);
+		m_fallbackShadowView = nullptr;
+		m_device.destroyImage(m_fallbackShadowTexture);
+		m_fallbackShadowTexture = nullptr;
+		m_memoryManager->freeAllocation(m_fallbackShadowAllocation);
+	};
+
 	// Clear to the far plane so a shader that does sample this reads "nothing occluding".
 	// The clear also gets the image out of eUndefined, which the descriptor's declared
 	// eShaderReadOnlyOptimal layout requires.
-	transitionImageLayout(m_fallbackShadowTexture, SHADOW_DEPTH_FORMAT,
-	                      vk::ImageLayout::eUndefined, vk::ImageLayout::eTransferDstOptimal);
+	if (!transitionImageLayout(m_fallbackShadowTexture, SHADOW_DEPTH_FORMAT,
+	                           vk::ImageLayout::eUndefined, vk::ImageLayout::eTransferDstOptimal)) {
+		destroyShadowImage();
+		return false;
+	}
 
 	{
 		vk::ImageSubresourceRange range;
@@ -2816,13 +2827,34 @@ bool VulkanTextureManager::createFallbackShadowTexture()
 		range.layerCount = 1;
 
 		vk::CommandBuffer cmd = beginSingleTimeCommands();
+		if (!cmd) {
+			destroyShadowImage();
+			return false;
+		}
 		cmd.clearDepthStencilImage(m_fallbackShadowTexture, vk::ImageLayout::eTransferDstOptimal,
 		                           vk::ClearDepthStencilValue(1.0f, 0), range);
-		endSingleTimeCommands(cmd);
+		const auto result = endSingleTimeCommands(cmd);
+		if (result == SingleTimeResult::Unconfirmed) {
+			// the clear may still be running, so the image can't be destroyed yet
+			auto* deletionQueue = getDeletionQueue();
+			deletionQueue->queueImageView(m_fallbackShadowView);
+			m_fallbackShadowView = nullptr;
+			deletionQueue->queueImage(m_fallbackShadowTexture, m_fallbackShadowAllocation);
+			m_fallbackShadowTexture = nullptr;
+			m_fallbackShadowAllocation = VulkanAllocation{};
+			return false;
+		}
+		if (result == SingleTimeResult::Failed) {
+			destroyShadowImage();
+			return false;
+		}
 	}
 
-	transitionImageLayout(m_fallbackShadowTexture, SHADOW_DEPTH_FORMAT,
-	                      vk::ImageLayout::eTransferDstOptimal, vk::ImageLayout::eShaderReadOnlyOptimal);
+	if (!transitionImageLayout(m_fallbackShadowTexture, SHADOW_DEPTH_FORMAT,
+	                           vk::ImageLayout::eTransferDstOptimal, vk::ImageLayout::eShaderReadOnlyOptimal)) {
+		destroyShadowImage();
+		return false;
+	}
 
 	// The renderer's own compare sampler belongs to VulkanShadowMap, which never
 	// initializes while shadows are off. So this fallback needs its own.
