@@ -211,6 +211,12 @@ namespace AI {
 									// d) a ship ordered to guard itself, or to guard a wing it leads (including one that becomes leader mid-mission), treats that goal as unachievable instead of holding it forever
 		Fix_autoaim,				// a) autoaim and auto convergence compute their lead from the firing ship rather than from the player's ship;
 									// b) the player autoaim FOV applies only to player ships, never to AI ones
+		Use_expanded_courage_logic,	// fighters and bombers roll against their courage to decide between their orders and an attacker:
+									// a) when hit by a fighter/bomber while the target is still locked in by an order, carry on if brave enough, otherwise turn on the attacker;
+									// b) when hit by a larger ship while fighting off a fighter/bomber, go after the larger ship only if brave enough or the fighter/bomber is no longer a threat;
+									// c) when the time limit for chasing an attacker runs out, resume orders only if brave enough or the attacker is no longer a threat;
+									// d) when hit, or about to be hit, by a big ship's fire while attacking a big ship, enter strafe mode only if brave enough;
+									// e) the existing roll to attack a turret that fired on a strafing ship (courage minus 15) uses the same roll as the above
 
 		NUM_VALUES
 	};
