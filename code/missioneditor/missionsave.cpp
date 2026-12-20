@@ -1565,11 +1565,13 @@ int Fred_mission_save::save_common_object_data(object* objp, ship* shipp)
 	// the game reads primary ammo only for ballistic banks, so only those can call for this line
 	z = 0;
 	j = wp->num_primary_banks;
-	while (j-- && (j >= 0))
+	while (j-- && (j >= 0)) {
 		if ((wp->primary_bank_weapons[j] >= 0) &&
 			Weapon_info[wp->primary_bank_weapons[j]].wi_flags[Weapon::Info_Flags::Ballistic] &&
-			(wp->primary_bank_ammo[j] != 100))
+			(wp->primary_bank_ammo[j] != 100)) {
 			z = 1;
+		}
+	}
 
 	if (z) {
 		fso_comment_push(";;FSO 3.6.0;;");
@@ -4921,11 +4923,13 @@ void Fred_mission_save::save_turret_info(ship_subsys* ptr, int ship)
 	// the game reads primary ammo only for ballistic banks, so only those can call for this line
 	z = 0;
 	i = wp->num_primary_banks;
-	while (i--)
+	while (i--) {
 		if ((wp->primary_bank_weapons[i] >= 0) &&
 			Weapon_info[wp->primary_bank_weapons[i]].wi_flags[Weapon::Info_Flags::Ballistic] &&
-			(wp->primary_bank_ammo[i] != 100))
+			(wp->primary_bank_ammo[i] != 100)) {
 			z = 1;
+		}
+	}
 
 	if (z) {
 		fso_comment_push(";;FSO 3.6.0;;");
