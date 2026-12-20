@@ -946,6 +946,7 @@ enum : int {
 	OP_TURRET_PROTECT_SUBSYSTEM,	// Dustinspace217
 	OP_NEBULA_FADE,	// Dustinspace217
 	OP_DEPART_INSTANTLY,	// Goober5000
+	OP_FORCE_BATTLE_MUSIC,	// Goober5000
 	
 	// OP_CATEGORY_AI
 	// defined for AI goals
