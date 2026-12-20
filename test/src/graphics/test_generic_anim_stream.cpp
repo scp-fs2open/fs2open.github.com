@@ -96,8 +96,7 @@ TEST_F(GenericAnimStreamTest, eff_stream_buffer_follows_the_current_frame) {
 	generic_anim_unload(&ga);
 }
 
-// locks a frame file at 32 bpp and returns its bytes as the loader delivered them; bpp_out receives the loader's depth,
-// which for PNG is the file's channel count times eight regardless of the depth asked for
+// locks a frame file at 32 bpp and returns its bytes as the loader delivered them; bpp_out receives the loader's depth
 SCP_vector<ubyte> frame_raw(const char* name, int* bpp_out) {
 	int handle = bm_load_duplicate(name);
 	EXPECT_TRUE(handle >= 0) << name;
@@ -142,10 +141,10 @@ TEST_F(GenericAnimStreamTest, eff_stream_keeps_the_blend_mode_of_its_files) {
 									   {"streamdds16_0001", 16, {{0x1f, 0x80}, {0x1f, 0xfc}}, {85, 170}}}},
 		{"streampal", 32, false, {{"streampal_0000", 32, {{0, 0, 255, 255}, {0, 255, 0, 0}}, {85, 0}},
 									 {"streampal_0001", 32, {{255, 0, 0, 255}, {0, 255, 0, 0}}, {85, 0}}}},
-		{"streamgray", 32, false, {{"streamgray_0000", 8, {{64, 64, 64, 255}, {64, 64, 64, 255}}, {64, 64}},
-									  {"streamgray_0001", 8, {{200, 200, 200, 255}, {200, 200, 200, 255}}, {200, 200}}}},
-		{"streamgraya", 32, false, {{"streamgraya_0000", 16, {{100, 100, 100, 255}, {100, 100, 100, 255}}, {100, 100}},
-									  {"streamgraya_0001", 16, {{200, 200, 200, 128}, {200, 200, 200, 128}}, {100, 100}}}},
+		{"streamgray", 32, false, {{"streamgray_0000", 32, {{64, 64, 64, 255}, {64, 64, 64, 255}}, {64, 64}},
+									  {"streamgray_0001", 32, {{200, 200, 200, 255}, {200, 200, 200, 255}}, {200, 200}}}},
+		{"streamgraya", 32, true, {{"streamgraya_0000", 32, {{100, 100, 100, 255}, {100, 100, 100, 255}}, {100, 100}},
+									  {"streamgraya_0001", 32, {{200, 200, 200, 128}, {200, 200, 200, 128}}, {100, 100}}}},
 	};
 
 	for (const auto& s : streams) {
@@ -182,6 +181,38 @@ TEST_F(GenericAnimStreamTest, eff_stream_keeps_the_blend_mode_of_its_files) {
 			generic_anim_unload(&ga);
 		}
 	}
+}
+
+// Vulkan draws HUD images through a one-byte path, so a gray PNG locked for the HUD has to come back as 8 bpp, with
+// transparency folded into the gray value the way OpenGL folds it from 32 bpp
+TEST_F(GenericAnimStreamTest, gray_png_locked_for_the_hud_is_8_bpp_coverage) {
+	const struct {
+		const char* file;
+		ubyte coverage;
+	} frames[] = {
+		{"streamgray_0000", 64}, {"streamgray_0001", 200}, {"streamgraya_0000", 100}, {"streamgraya_0001", 100}};
+
+	for (const auto& fr : frames) {
+		const int handle = bm_load_duplicate(fr.file);
+		ASSERT_GE(handle, 0) << fr.file;
+		bitmap* bmp = bm_lock(handle, 8, BMP_AABITMAP);
+		ASSERT_NE(nullptr, bmp) << fr.file;
+		EXPECT_EQ(8, bmp->bpp) << fr.file;
+		const auto bytes = reinterpret_cast<const ubyte*>(bmp->data);
+		for (int px = 0; px < bmp->w * bmp->h; px++) {
+			EXPECT_EQ(fr.coverage, bytes[px]) << fr.file << " pixel " << px;
+		}
+		bm_unlock(handle);
+		bm_release(handle);
+	}
+}
+
+// a gray PNG with a transparent color is decoded with an alpha channel, so it has to blend by alpha like one
+TEST_F(GenericAnimStreamTest, gray_png_with_a_transparent_color_blends_by_alpha) {
+	const int handle = bm_load_duplicate("graytrns");
+	ASSERT_GE(handle, 0);
+	EXPECT_TRUE(bm_has_alpha_channel(handle));
+	bm_release(handle);
 }
 
 // with S3TC reported as supported the loader leaves DXT frames compressed, so the stream has to decode them itself
