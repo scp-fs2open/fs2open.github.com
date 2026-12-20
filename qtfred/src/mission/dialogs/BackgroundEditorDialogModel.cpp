@@ -352,7 +352,7 @@ void BackgroundEditorDialogModel::addMissionBitmapByName(const SCP_string& name)
 		return;
 
 	starfield_list_entry sle{};
-	std::strncpy(sle.filename, name.c_str(), MAX_FILENAME_LEN - 1);
+	SCP_truncate_copy(sle.filename, name);
 	sle.ang.p = 0.0f;
 	sle.ang.b = 0.0f;
 	sle.ang.h = 0.0f;
@@ -613,7 +613,7 @@ void BackgroundEditorDialogModel::addMissionSunByName(const SCP_string& name)
 		return; // must exist in sun table
 
 	starfield_list_entry sle{};
-	std::strncpy(sle.filename, name.c_str(), MAX_FILENAME_LEN - 1);
+	SCP_truncate_copy(sle.filename, name);
 	sle.ang.p = sle.ang.b = sle.ang.h = 0.0f;
 	sle.scale_x = 1.0f;
 	sle.scale_y = 1.0f;
@@ -1199,8 +1199,7 @@ void BackgroundEditorDialogModel::setSkyboxModelName(const SCP_string& name)
 {
 	// empty string = no skybox
 	if (std::strncmp(The_mission.skybox_model, name.c_str(), NAME_LENGTH) != 0) {
-		std::memset(The_mission.skybox_model, 0, sizeof(The_mission.skybox_model));
-		std::strncpy(The_mission.skybox_model, name.c_str(), NAME_LENGTH - 1);
+		SCP_truncate_copy(The_mission.skybox_model, name);
 	}
 
 	set_modified();

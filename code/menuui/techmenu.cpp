@@ -481,8 +481,7 @@ void tech_common_render()
 			gr_set_color_fast(&Color_text_normal);
 		}
 
-		memset( buf, 0, sizeof(buf) );
-		strncpy(buf, Current_list->at(z).name, sizeof(buf) - 1);
+		SCP_truncate_copy(buf, Current_list->at(z).name);
 
 		font::force_fit_string(buf, 255, Tech_list_coords[gr_screen.res][SHIP_W_COORD]);
 		gr_string(Tech_list_coords[gr_screen.res][SHIP_X_COORD], Tech_list_coords[gr_screen.res][SHIP_Y_COORD] + y, buf, GR_RESIZE_MENU);

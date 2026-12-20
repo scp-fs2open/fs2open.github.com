@@ -16,8 +16,7 @@ streaminganim_h::streaminganim_h(const char* real_filename) {
 	char filename[MAX_FILENAME_LEN];
 
 	// make sure no one passed an extension
-	memset(filename, 0, MAX_FILENAME_LEN);
-	strncpy(filename, real_filename, MAX_FILENAME_LEN - 1);
+	SCP_truncate_copy(filename, real_filename);
 	char* p = strrchr(filename, '.');
 	if (p) {
 		mprintf(("Someone passed an extension to streaminganim_h for file '%s'\n", real_filename));

@@ -244,9 +244,7 @@ ADE_VIRTVAR(Filename, l_Model, "string", "Model filename", "string", "Model file
 		return ade_set_error(L, "s", "");
 
 	if(ADE_SETTING_VAR) {
-		auto len = sizeof(pm->filename);
-		strncpy(pm->filename, s, len);
-		pm->filename[len - 1] = 0;
+		SCP_truncate_copy(pm->filename, s);
 	}
 
 	return ade_set_args(L, "s", pm->filename);

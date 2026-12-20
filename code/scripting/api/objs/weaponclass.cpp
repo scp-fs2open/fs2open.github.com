@@ -168,9 +168,7 @@ ADE_VIRTVAR(TechAnimationFilename, l_Weaponclass, "string", "Weapon class animat
 		return ade_set_error(L, "s", "");
 
 	if(ADE_SETTING_VAR && s != nullptr) {
-		auto len = sizeof(Weapon_info[idx].tech_anim_filename);
-		strncpy(Weapon_info[idx].tech_anim_filename, s, len);
-		Weapon_info[idx].tech_anim_filename[len - 1] = 0;
+		SCP_truncate_copy(Weapon_info[idx].tech_anim_filename, s);
 	}
 
 	return ade_set_args(L, "s", Weapon_info[idx].tech_anim_filename);

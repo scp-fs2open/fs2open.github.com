@@ -1101,12 +1101,7 @@ void briefing_editor_dlg::OnMakeIcon()
 	else
 		return;
 
-	auto len = strlen(name);
-	if (len >= MAX_LABEL_LEN - 1)
-		len = MAX_LABEL_LEN - 1;
-
-	strncpy(biconp->label, name, len);
-	biconp->label[len] = 0;
+	SCP_truncate_copy(biconp->label, name);
 	biconp->closeup_label[0] = 0;
 //	iconp->text[0] = 0;
 	biconp->type = 0;

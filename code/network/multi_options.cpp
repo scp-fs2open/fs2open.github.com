@@ -228,7 +228,7 @@ void multi_options_read_config()
 					Multi_options_g.protocol = NET_TCP;
 					NEXT_TOKEN();
 					if (tok != NULL) {
-						strncpy(Multi_fs_tracker_channel, tok, MAX_PATH-1);
+						SCP_truncate_copy(Multi_fs_tracker_channel, tok);
 					}
 				} else
 				// set the standalone server's permanent name

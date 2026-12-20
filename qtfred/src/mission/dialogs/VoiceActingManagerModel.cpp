@@ -705,16 +705,14 @@ void VoiceActingManagerModel::getValidSender(char* sender,
 	Assert(sender != nullptr);
 	Assert(message != nullptr);
 
-	memset(sender, 0, sender_size);
-	strncpy(sender, getMessageSender(message), sender_size - 1);
+	SCP_truncate_copy(sender, getMessageSender(message), sender_size - 1);
 
 	if (!strcmp("#Command", sender)) {
 		if (is_command)
 			*is_command = true;
 
 		if (The_mission.flags[Mission::Mission_Flags::Override_hashcommand]) {
-			memset(sender, 0, sender_size);
-			strncpy(sender, The_mission.command_sender, sender_size - 1);
+			SCP_truncate_copy(sender, The_mission.command_sender, sender_size - 1);
 		}
 	} else {
 		if (is_command)
@@ -742,8 +740,7 @@ void VoiceActingManagerModel::getValidSender(char* sender,
 				   (shipp->flags[Ship::Ship_Flags::Hide_ship_name])) {
 			hud_stuff_ship_class(sender, shipp);
 		} else {
-			memset(sender, 0, sender_size);
-			strncpy(sender, shipp->get_display_name(), sender_size - 1);
+			SCP_truncate_copy(sender, shipp->get_display_name(), sender_size - 1);
 		}
 	}
 }

@@ -171,8 +171,7 @@ bool JumpNodeEditorDialogModel::setName(const SCP_string& v) {
 	}
 
 	char old_name[NAME_LENGTH];
-	std::strncpy(old_name, jnp->GetName(), NAME_LENGTH - 1);
-	old_name[NAME_LENGTH - 1] = '\0';
+	SCP_truncate_copy(old_name, jnp->GetName());
 
 	jnp->SetName(trimmed.c_str());
 

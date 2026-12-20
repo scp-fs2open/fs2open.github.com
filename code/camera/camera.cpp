@@ -791,7 +791,7 @@ subtitle::subtitle(int in_x_pos, int in_y_pos, const char* in_text, const char* 
 		image_id = bm_load(in_imageanim);
 
 		if (image_id >= 0)
-			strncpy(imageanim, in_imageanim, sizeof(imageanim) - 1);
+			SCP_truncate_copy(imageanim, in_imageanim);
 	}
 
 	//Setup pos

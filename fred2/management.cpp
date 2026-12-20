@@ -169,12 +169,7 @@ void string_copy(char *dest, const CString &src, size_t max_len, bool modify)
 		if (strcmp(src, dest))
 			set_modified();
 
-	auto len = strlen(src);
-	if (len > max_len)
-		len = unicode::truncation_length(src, max_len);
-
-	strncpy(dest, src, len);
-	dest[len] = 0;
+	SCP_truncate_copy(dest, static_cast<LPCTSTR>(src), max_len);
 }
 
 void string_copy(SCP_string &dest, const CString &src, bool modify)

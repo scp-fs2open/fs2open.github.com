@@ -104,7 +104,7 @@ bool mission_load(const char* filename_ext)
 	char filename[MAX_PATH_LEN], *ext;
 
 	if ( (filename_ext != NULL) && (Game_current_mission_filename != filename_ext) )
-		strncpy(Game_current_mission_filename, filename_ext, MAX_FILENAME_LEN-1);
+		SCP_truncate_copy(Game_current_mission_filename, filename_ext);
 
 	mprintf(("MISSION LOAD: '%s'\n", filename_ext));
 	events::GameMissionLoad(filename_ext);
