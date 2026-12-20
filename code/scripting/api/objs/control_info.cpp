@@ -353,7 +353,7 @@ ADE_FUNC(useButtonControl, l_Control_Info, "number, string", "Adds the defined b
 
 	if(index != -1) {
 		// Process the number
-		if (index > (4 * 32))
+		if (index < 0 || index >= CCFG_MAX)
 			return ADE_RETURN_NIL;
 
 		int a, b;
