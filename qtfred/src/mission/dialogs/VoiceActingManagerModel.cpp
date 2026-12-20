@@ -318,8 +318,11 @@ int VoiceActingManagerModel::generateFilenames()
 		}
 	}
 
-	if (num_modified > 0)
+	if (num_modified > 0) {
 		set_modified();
+		// these write mission data directly, not through apply()
+		_editor->missionChanged();
+	}
 	return num_modified;
 }
 
@@ -507,8 +510,10 @@ int VoiceActingManagerModel::copyMessagePersonasToShips()
 		}
 	}
 
-	if (modified > 0)
+	if (modified > 0) {
 		set_modified();
+		_editor->missionChanged();
+	}
 
 	return modified;
 }
@@ -545,8 +550,10 @@ int VoiceActingManagerModel::copyShipPersonasToMessages()
 		}
 	}
 
-	if (modified > 0)
+	if (modified > 0) {
 		set_modified();
+		_editor->missionChanged();
+	}
 	return modified;
 }
 
@@ -577,8 +584,10 @@ int VoiceActingManagerModel::clearPersonasFromNonSenders()
 		}
 	}
 
-	if (modified > 0)
+	if (modified > 0) {
 		set_modified();
+		_editor->missionChanged();
+	}
 	return modified;
 }
 
@@ -608,8 +617,10 @@ int VoiceActingManagerModel::setHeadAnisUsingMessagesTbl()
 		}
 	}
 
-	if (modified > 0)
+	if (modified > 0) {
 		set_modified();
+		_editor->missionChanged();
+	}
 	return modified;
 }
 

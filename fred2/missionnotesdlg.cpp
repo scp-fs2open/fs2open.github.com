@@ -695,7 +695,9 @@ void CMissionNotesDlg::OnCustomWingNames()
 	UpdateData(TRUE);
 
 	CustomWingNames dlg;
-	dlg.DoModal();
+	if (dlg.DoModal() == IDOK) {
+		set_modified();
+	}
 
 	UpdateData(FALSE);	
 }
@@ -705,7 +707,9 @@ void CMissionNotesDlg::OnSoundEnvironment()
 	UpdateData(TRUE);
 
 	SoundEnvironment dlg;
-	dlg.DoModal();
+	if (dlg.DoModal() == IDOK) {
+		set_modified();
+	}
 
 	UpdateData(FALSE);
 }
@@ -715,7 +719,9 @@ void CMissionNotesDlg::OnCustomData()
 	UpdateData(TRUE);
 
 	CustomDataDlg dlg(&The_mission.custom_data, this);
-	dlg.DoModal();
+	if (dlg.DoModal() == IDOK) {
+		set_modified();
+	}
 
 	UpdateData(FALSE);
 }
@@ -726,7 +732,9 @@ void CMissionNotesDlg::OnCustomStrings()
 	UpdateData(TRUE);
 
 	CustomStringsDlg dlg;
-	dlg.DoModal();
+	if (dlg.DoModal() == IDOK) {
+		set_modified();
+	}
 
 	UpdateData(FALSE);
 }
