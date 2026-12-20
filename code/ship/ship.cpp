@@ -9104,6 +9104,14 @@ static void ship_dying_frame(object *objp, int ship_num)
 			objp->hull_strength -= hits_left * (1000.0f * flFrametime) / time_left;
 		}
 
+		// the sound is started at a fixed point, so it has to be moved along with the dying ship
+		if (shipp->death_roll_snd.isValid()) {
+			auto snd_id = ship_get_sound(objp, GameSounds::DEATH_ROLL);
+			if (snd_id.isValid()) {
+				snd_update_3d_pos(shipp->death_roll_snd, gamesnd_get_game_sound(snd_id), &objp->pos, objp->radius);
+			}
+		}
+
 		// special case of VAPORIZE
 		if (shipp->flags[Ship_Flags::Vaporize]) {
 			if (timestamp_elapsed(shipp->final_death_time)) {

@@ -723,9 +723,16 @@ bool VulkanTextureManager::uploadAnimationFrames(int handle, bitmap* bm, int com
 	// bm_convert_format. ANI and APNG decode every frame in the triggering lock,
 	// so their sibling locks load nothing. Other 8bpp sources are safe to treat
 	// the same way: the standalone server never runs Vulkan, user bitmaps are
-	// never multi-frame, and the PNG and DDS loaders ignore lock flags.
+	// never multi-frame, the DDS loader ignores lock flags, and a gray PNG needs
+	// this one to stay at 8bpp.
 	auto lockBpp = bm->bpp;
-	auto lockFlags = (lockBpp == 8) ? BMP_AABITMAP : bm->flags;
+	// The others have to ask for a texture, or a 16-bit TGA or PCX sibling is packed in the screen's format.
+	auto lockFlags = bm->flags;
+	if (lockBpp == 8) {
+		lockFlags = BMP_AABITMAP;
+	} else if (!isCompressed) {
+		lockFlags |= BMP_TEX_OTHER;
+	}
 
 	// Set guard flag to make recursive bm_data calls no-ops
 	m_uploadingAnimation = true;
@@ -758,7 +765,11 @@ bool VulkanTextureManager::uploadAnimationFrames(int handle, bitmap* bm, int com
 		}
 
 		// Copy frame data to staging buffer
-		if (!isCompressed && frameBm->bpp == 24) {
+		if (!isCompressed && layout.dstBytesPerPixel == 1) {
+			// an indexed PNG shares an array with gray ones, but it loads at 24 or 32bpp
+			graphics::util::convert_to_luminance(reinterpret_cast<const uint8_t*>(frameBm->data), frameBm->bpp, dst,
+				static_cast<size_t>(width) * height);
+		} else if (!isCompressed && frameBm->bpp == 24) {
 			graphics::util::expand_BGR_to_BGRA(reinterpret_cast<const uint8_t*>(frameBm->data), dst,
 				static_cast<size_t>(width) * height);
 		} else {
