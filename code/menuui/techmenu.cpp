@@ -1443,6 +1443,9 @@ void techroom_do_frame(float frametime)
 		}
 	
 		if (List_buttons[i].pressed()) {
+			//unload the current animation, we load another one for the new current entry
+			techroom_unload_animation();
+
 			Cur_entry = i + List_offset;
 			gamesnd_play_iface(InterfaceSounds::USER_SELECT);
 			techroom_select_new_entry();

@@ -1740,7 +1740,7 @@ void model_render_glowpoint_bitmap(int point_num, const vec3d *pos, const matrix
 					//vec3d npnt;
 					//vm_vec_add(&npnt, &loc_offset, pos);
 
-					w *= 1.5;	//make it bigger in a nebula (but fullneb only)
+					w *= 1.0f + 0.5f * neb2_get_fade_amount();	//make it bigger in a nebula (but fullneb only)
 				}
 				
 				g3_transfer_vertex(&p, &world_pnt);
@@ -2987,7 +2987,8 @@ void model_render_queue(const model_render_params* interp, model_draw_list* scen
 	// MARKED!
 	if ( !( model_flags & MR_NO_TEXTURING ) && !( model_flags & MR_NO_INSIGNIA) ) {
 		int bitmap_num = interp->get_insignia_bitmap();
-		if ( Render_insignias_as_decals && objnum >= 0 && (pm->num_ins > 0) && (bitmap_num >= 0) ) {
+		if ( Render_insignias_as_decals && objnum >= 0 && (pm->num_ins > 0) && (bitmap_num >= 0) &&
+			 decals::decalSystemActive() ) {
 			for (int ins_idx = 0; ins_idx < pm->num_ins; ins_idx++) {
 				const insignia& ins = pm->ins[ins_idx];
 				// skip insignias not on our detail level
