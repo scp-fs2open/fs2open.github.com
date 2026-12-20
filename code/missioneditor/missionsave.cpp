@@ -1562,6 +1562,30 @@ int Fred_mission_save::save_common_object_data(object* objp, ship* shipp)
 		fout(")");
 	}
 
+	// the editor keeps primary ammo as a percentage only for ballistic banks; the rest hold 0 and are never read
+	z = 0;
+	j = wp->num_primary_banks;
+	while (j-- && (j >= 0))
+		if ((wp->primary_bank_weapons[j] >= 0) &&
+			Weapon_info[wp->primary_bank_weapons[j]].wi_flags[Weapon::Info_Flags::Ballistic] &&
+			(wp->primary_bank_ammo[j] != 100))
+			z = 1;
+
+	if (z) {
+		fso_comment_push(";;FSO 3.6.0;;");
+		if (optional_string_fred("+Pbank Ammo:", "$Name:", "+Subsystem:"))
+			parse_comments();
+		else
+			fout_version("\n+Pbank Ammo:");
+
+		fout(" ( ");
+		for (j = 0; j < wp->num_primary_banks; j++)
+			fout("%d ", wp->primary_bank_ammo[j]);
+
+		fout(")");
+		fso_comment_pop();
+	}
+
 	z = 0;
 	j = wp->num_secondary_banks;
 	while (j-- && (j >= 0))
@@ -4891,6 +4915,30 @@ void Fred_mission_save::save_turret_info(ship_subsys* ptr, int ship)
 			}
 		}
 		fout(")");
+	}
+
+	// the editor keeps primary ammo as a percentage only for ballistic banks; the rest hold 0 and are never read
+	z = 0;
+	i = wp->num_primary_banks;
+	while (i--)
+		if ((wp->primary_bank_weapons[i] >= 0) &&
+			Weapon_info[wp->primary_bank_weapons[i]].wi_flags[Weapon::Info_Flags::Ballistic] &&
+			(wp->primary_bank_ammo[i] != 100))
+			z = 1;
+
+	if (z) {
+		fso_comment_push(";;FSO 3.6.0;;");
+		if (optional_string_fred("+Pbank Ammo:", "$Name:", "+Subsystem:"))
+			parse_comments();
+		else
+			fout_version("\n+Pbank Ammo:");
+
+		fout(" ( ");
+		for (i = 0; i < wp->num_primary_banks; i++)
+			fout("%d ", wp->primary_bank_ammo[i]);
+
+		fout(")");
+		fso_comment_pop();
 	}
 
 	z = 0;
