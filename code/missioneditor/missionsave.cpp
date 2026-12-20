@@ -1562,7 +1562,7 @@ int Fred_mission_save::save_common_object_data(object* objp, ship* shipp)
 		fout(")");
 	}
 
-	// the editor keeps primary ammo as a percentage only for ballistic banks; the rest hold 0 and are never read
+	// the game reads primary ammo only for ballistic banks, so only those can call for this line
 	z = 0;
 	j = wp->num_primary_banks;
 	while (j-- && (j >= 0))
@@ -1635,7 +1635,8 @@ int Fred_mission_save::save_common_object_data(object* objp, ship* shipp)
 	while (ptr != END_OF_LIST(&shipp->subsys_list) && ptr) {
 		// Crashing here!
 		if ((ptr->current_hits) || (ptr->system_info && ptr->system_info->type == SUBSYSTEM_TURRET) ||
-			(ptr->subsys_cargo_name > 0)) {
+			(ptr->subsys_cargo_name > 0) ||
+			((save_config.save_format != MissionFormat::RETAIL) && (ptr->subsys_cargo_title[0] != '\0'))) {
 			if (optional_string_fred("+Subsystem:", "$Name:"))
 				parse_comments();
 			else
@@ -4917,7 +4918,7 @@ void Fred_mission_save::save_turret_info(ship_subsys* ptr, int ship)
 		fout(")");
 	}
 
-	// the editor keeps primary ammo as a percentage only for ballistic banks; the rest hold 0 and are never read
+	// the game reads primary ammo only for ballistic banks, so only those can call for this line
 	z = 0;
 	i = wp->num_primary_banks;
 	while (i--)
