@@ -2445,17 +2445,13 @@ int Fred_mission_save::save_messages()
 
 int Fred_mission_save::save_mission_file(const char* pathname)
 {
-	char savepath[MAX_PATH_LEN];
+	SCP_string savepath;
 
-	strcpy_s(savepath, "");
 	auto p = strrchr(pathname, DIR_SEPARATOR_CHAR);
 	if (p) {
-		auto len = p - pathname;
-		strncpy(savepath, pathname, len);
-		savepath[len] = '\0';
-		strcat_s(savepath, DIR_SEPARATOR_STR);
+		savepath.assign(pathname, p - pathname + 1);
 	}
-	strcat_s(savepath, "saving.xxx");
+	savepath += "saving.xxx";
 
 	// only display this warning once, and only when the user explicitly saves, as opposed to autosave
 	static bool Displayed_retail_background_warning = false;
@@ -2471,7 +2467,7 @@ int Fred_mission_save::save_mission_file(const char* pathname)
 		}
 	}
 
-	save_mission_internal(savepath);
+	save_mission_internal(savepath.c_str());
 
 	if (!err) {
 		if (save_config.create_bak_file) {
@@ -2490,9 +2486,9 @@ int Fred_mission_save::save_mission_file(const char* pathname)
 #endif
 			cf_delete(backup_name, CF_TYPE_MISSIONS);
 			cf_rename(pathname, backup_name, CF_TYPE_MISSIONS);
-			cf_rename(savepath, pathname, CF_TYPE_MISSIONS);
+			cf_rename(savepath.c_str(), pathname, CF_TYPE_MISSIONS);
 		} else {
-			cf_rename(savepath, pathname, CF_TYPE_MISSIONS);
+			cf_rename(savepath.c_str(), pathname, CF_TYPE_MISSIONS);
 		}
 	}
 
@@ -2507,24 +2503,20 @@ int Fred_mission_save::save_autosave_file(const char* pathname)
 
 int Fred_mission_save::save_template_file(const char* pathname)
 {
-	char savepath[MAX_PATH_LEN];
+	SCP_string savepath;
 
-	strcpy_s(savepath, "");
 	auto p = strrchr(pathname, DIR_SEPARATOR_CHAR);
 	if (p) {
-		auto len = p - pathname;
-		strncpy(savepath, pathname, len);
-		savepath[len] = '\0';
-		strcat_s(savepath, DIR_SEPARATOR_STR);
+		savepath.assign(pathname, p - pathname + 1);
 	}
-	strcat_s(savepath, "saving.xxx");
+	savepath += "saving.xxx";
 
-	save_mission_internal(savepath);
+	save_mission_internal(savepath.c_str());
 
 	if (!err) {
 		// Templates don't get .bak backups; just overwrite directly
 		cf_delete(pathname, CF_TYPE_MISSIONS);
-		cf_rename(savepath, pathname, CF_TYPE_MISSIONS);
+		cf_rename(savepath.c_str(), pathname, CF_TYPE_MISSIONS);
 	}
 
 	return err;

@@ -142,7 +142,7 @@ void ChttpGet::GetFile(const char *URL, const char *localfile)
 			break;
 		}
 	}
-	if((dirstart==NULL) || (filestart==NULL))
+	if((dirstart==nullptr) || (filestart==nullptr) || (dirstart - pURL > static_cast<ptrdiff_t>(sizeof(m_szHost))))
 	{
 		m_State = HTTP_STATE_URL_PARSING_ERROR;
 		m_Aborted = true;

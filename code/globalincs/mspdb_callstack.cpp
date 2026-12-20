@@ -64,7 +64,7 @@ BOOL SCP_mspdbcs_ResolveSymbol( HANDLE hProcess, UINT_PTR dwAddress, SCP_mspdbcs
 		else
 			pszLastModule++; /* move off the backslash */
 
-		strncpy_s( siSymbol.szModule, pszLastModule, _TRUNCATE );
+		SCP_truncate_copy( siSymbol.szModule, pszLastModule );
 	}
 
 	__try
@@ -119,7 +119,7 @@ BOOL SCP_mspdbcs_ResolveSymbol( HANDLE hProcess, UINT_PTR dwAddress, SCP_mspdbcs
 		siSymbol.dwOffset = dwAddress - mi.BaseOfImage;
 	}
 
-	strncpy_s( siSymbol.szSymbol, pszSymbol, _TRUNCATE );
+	SCP_truncate_copy( siSymbol.szSymbol, pszSymbol );
 
 	return retVal;
 }
