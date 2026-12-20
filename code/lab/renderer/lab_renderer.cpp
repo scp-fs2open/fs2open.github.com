@@ -376,6 +376,24 @@ void LabRenderer::renderHud(float) {
 	}
 }
 
+LabRenderer::~LabRenderer()
+{
+	releaseLabEnvmap();
+}
+
+// the lab loaded this map itself, and nothing on the lab's background-change or close path releases it or clears ENVMAP
+void LabRenderer::releaseLabEnvmap()
+{
+	if (labEnvmap < 0) {
+		return;
+	}
+	if (ENVMAP == labEnvmap) {
+		ENVMAP = -1;
+	}
+	bm_release(labEnvmap);
+	labEnvmap = -1;
+}
+
 void LabRenderer::useBackground(const SCP_string& mission_name) {
 	matrix skybox_orientation;
 	char skybox_model[MAX_FILENAME_LEN];
@@ -387,14 +405,7 @@ void LabRenderer::useBackground(const SCP_string& mission_name) {
 	SCP_string ltp_name;
 	currentMissionBackground = mission_name;
 
-	// nothing else resets ENVMAP between lab backgrounds, so the last background's map would stay in use
-	if (labEnvmap >= 0) {
-		if (ENVMAP == labEnvmap) {
-			ENVMAP = -1;
-		}
-		bm_release(labEnvmap);
-		labEnvmap = -1;
-	}
+	releaseLabEnvmap();
 
 	stars_pre_level_init(true);
 	nebula_close();

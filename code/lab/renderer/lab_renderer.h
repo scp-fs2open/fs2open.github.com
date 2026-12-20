@@ -111,6 +111,8 @@ public:
 
 	void onFrame(float frametime);
 
+	~LabRenderer();
+
 	static void close() {
 		Viewer_mode &= ~VM_FREECAMERA;
 	}
@@ -118,8 +120,6 @@ public:
 	void useBackground(const SCP_string& mission_name);
 
 	SCP_string currentMissionBackground;
-
-	int labEnvmap = -1;
 
 
 	static void setAAMode(AntiAliasMode mode) {
@@ -300,6 +300,7 @@ public:
 
 private:
 	flagset<LabRenderFlag> renderFlags;
+	int labEnvmap = -1;
 	int bloomLevel;
 	float exposureLevel;
 	TextureQuality textureQuality;
@@ -312,5 +313,6 @@ private:
 
 	void renderHud(float);
 	void renderModel(float frametime);
+	void releaseLabEnvmap();
 
 };
