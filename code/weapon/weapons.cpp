@@ -405,7 +405,7 @@ void parse_wi_flags(weapon_info *weaponp)
     // have to do this slightly out of order in order to handle spawn properly
     // skip OVER flags, check for +override and reset num_spawn_weapons_defined
     // otherwise if done afterward, new and old spawn weapons can get mixed up
-    pause_parse();
+    PauseParseGuard guard(Mp, Current_filename);	// bookmark the current position for lookahead; rewinds on unpause
     SCP_vector<SCP_string> flags;
     stuff_string_list(flags);
     if (optional_string("+override")) {
@@ -440,7 +440,7 @@ void parse_wi_flags(weapon_info *weaponp)
     	weaponp->wi_flags = cleared_wi_flags;
     	weaponp->num_spawn_weapons_defined = 0;
     }
-    unpause_parse();
+    guard.unpause();	// rewind so the flag list can be parsed for real
 
 	// To make sure +override doesn't overwrite previously parsed values we parse the flags into a separate flagset
     SCP_vector<SCP_string> unparsed;
@@ -8431,7 +8431,7 @@ void weapon_do_area_effect(object *wobjp, const shockwave_create_info *sci, cons
 		case OBJ_SHIP: {
 			// If we're doing an AoE Electronics blast, do the electronics stuff (unless it also has the regular "electronics"
 			// flag and this is the ship the missile directly impacted; then leave it for the regular code below) -MageKing17
-			if ( (wip->wi_flags[Weapon::Info_Flags::Aoe_Electronics]) && !((objp->flags[Object::Object_Flags::Invulnerable]) || ((objp == impacted_obj) && (wip->wi_flags[Weapon::Info_Flags::Electronics]))) ) { // NOLINT(readability-simplify-boolean-expr)
+			if ( (wip->wi_flags[Weapon::Info_Flags::Aoe_Electronics]) && !((objp->flags[Object::Object_Flags::Invulnerable]) || ((objp == impacted_obj) && (wip->wi_flags[Weapon::Info_Flags::Electronics]))) ) {
 				weapon_do_electronics_effect(objp, pos, Weapons[wobjp->instance].weapon_info_index);
 			}
 
@@ -8850,7 +8850,7 @@ bool weapon_hit( object* weapon_obj, object* impacted_obj, const vec3d* hitpos, 
 	bool armed_weapon = weapon_armed(&Weapons[num], hit_target);
 
 	// if this is the player ship, and is a laser hit, skip it. wait for player "pain" to take care of it
-	if ((impacted_obj != Player_obj) || (wip->subtype != WP_LASER) || !MULTIPLAYER_CLIENT) { // NOLINT(readability-simplify-boolean-expr)
+	if ((impacted_obj != Player_obj) || (wip->subtype != WP_LASER) || !MULTIPLAYER_CLIENT) {
 		weapon_hit_do_sound(impacted_obj, wip, hitpos, armed_weapon, quadrant);
 	}
 

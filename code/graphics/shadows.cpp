@@ -16,9 +16,8 @@
 #include "cmdline/cmdline.h"
 #include "debris/debris.h"
 #include "graphics/matrix.h"
-#include "graphics/rtao.h"
+#include "graphics/ssao.h"
 #include "lighting/lighting.h"
-#include "lighting/lighting_profiles.h"
 #include "math/vecmat.h"
 #include "mod_table/mod_table.h"
 #include "model/model.h"
@@ -397,7 +396,7 @@ static float shadow_clamp_smoothness(float smoothness)
 
 void shadows_remove_unsupported_options()
 {
-	rtao_remove_unsupported_options();
+	ssao_remove_unsupported_options();
 
 	if (!shadow_contact_hardening_supported()) {
 		// No raw-depth sampler support (pre-3.3 OpenGL): the option is inert, so drop it.
@@ -431,7 +430,7 @@ bool shadows_use_raytracing()
 
 bool shadows_rt_scene_needed()
 {
-	return rtao_enabled() || (shadows_use_raytracing() && Shadow_quality != ShadowQuality::Disabled);
+	return shadows_use_raytracing() && Shadow_quality != ShadowQuality::Disabled;
 }
 
 bool shadows_use_raytraced_local_lights()
@@ -1005,7 +1004,8 @@ static void render_viewer_shadow(object* objp, const matrix* light_matrix,
 }
 
 void shadows_render_all(fov_t fov, matrix *eye_orient, vec3d *eye_pos,
-                        const vec3d* cam_offset, const matrix* rot_offset, const fov_t* fov_override)
+                        const vec3d* cam_offset, const matrix* rot_offset, const fov_t* fov_override,
+                        const std::function<bool(object*)>& filter)
 {
 	if (gr_screen.mode == GraphicsAPI::Stub) {
 		return;
@@ -1015,7 +1015,7 @@ void shadows_render_all(fov_t fov, matrix *eye_orient, vec3d *eye_pos,
 	TRACE_SCOPE(tracing::BuildShadowMap);
 
 	// The deferred pass reads this matrix in each frame, also when no shadow map renders (for
-	// example, RTAO in a mission with no sun). Thus write it before the early returns below.
+	// example, in a mission with no sun). Thus write it before the early returns below.
 	Shadow_view_matrix_render = gr_view_matrix;
 
 	if ( Static_light.empty() ) {
@@ -1050,6 +1050,9 @@ void shadows_render_all(fov_t fov, matrix *eye_orient, vec3d *eye_pos,
 		if ( objp->flags[Object::Object_Flags::Should_be_dead] )
 			continue;
 
+		if ( filter && !filter(objp) )
+			continue;
+
 		bool cull = true;
 		for (const auto& Shadow_frustum : Shadow_frustums) {
 			if ( shadows_obj_in_frustum(objp, &light_matrix, &Shadow_frustum.min, &Shadow_frustum.max) ) {
@@ -1060,6 +1063,9 @@ void shadows_render_all(fov_t fov, matrix *eye_orient, vec3d *eye_pos,
 		if ( cull ) continue;
 
 		switch (objp->type) {
+		// Only FRED has OBJ_START objects: player-start ships. Their instance is a ship index, the
+		// same as for OBJ_SHIP.
+		case OBJ_START:
 		case OBJ_SHIP: {
 			if (objp == Viewer_obj) {
 				continue;
@@ -1341,10 +1347,6 @@ void shadows_fill_deferred_global_data(graphics::deferred_global_data& data) {
 	data.rayCullMask = ray.cull_mask;
 	data.rayBiasMin = Rt_shadow_bias_min;
 	data.rayBiasMax = Rt_shadow_bias_max;
-
-	data.rtaoSampleCount = Rtao_samples;
-	data.rtaoRadius = lighting_profiles::current_rtao_radius();
-	data.rtaoStrength = lighting_profiles::current_rtao_strength();
 }
 
 bool shadows_cockpit_casts_shadow(const ship_info* sip) {
