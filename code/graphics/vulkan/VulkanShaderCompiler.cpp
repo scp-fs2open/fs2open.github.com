@@ -366,8 +366,7 @@ SCP_vector<uint32_t> VulkanShaderCompiler::compile(const SCP_string& filename,
 				const bool closed = cfclose(cacheFile) == 0;
 				bool saved = false;
 				if (written && closed) {
-					// rename() on Windows fails if the target exists
-					cf_delete(cacheFilename.c_str(), CF_TYPE_CACHE);
+					// The rename replaces an old cache file in one step.
 					saved = cf_rename(tmpFilename.c_str(), cacheFilename.c_str(), CF_TYPE_CACHE) == CF_RENAME_SUCCESS;
 				}
 				if (!saved) {
