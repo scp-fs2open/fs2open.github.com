@@ -63,11 +63,13 @@
 #include "network/multiteamselect.h"
 #include "network/multiui.h"
 #include "network/multi_kick.h"
+#include "network/multi_lua.h"
 #include "network/multi_data.h"
 #include "network/multi_voice.h"
 #include "network/multi_team.h"
 #include "network/multi_respawn.h"
 #include "network/multi_ingame.h"
+#include "network/multi_obj.h"
 #include "network/multi_observer.h"
 #include "network/multi_pinfo.h"
 #include "network/multi_endgame.h"
@@ -893,6 +895,8 @@ void delete_player(int player_num,int kicked_reason)
 	ml_printf(NOX("Deleting player %s"), Net_players[player_num].m_player->callsign);
 	
 	psnet_rel_close_socket(Net_players[player_num].reliable_socket);					// close out the reliable socket
+
+	multi_lua_forget_player(Net_players[player_num].player_id);
 
 	// if this guy was ingame joining, the remove my netgame flag so others may join
 	if ( Net_players[player_num].flags & NETINFO_FLAG_INGAME_JOIN ) {
@@ -2554,6 +2558,9 @@ void multi_process_valid_join_request(join_request *jr, net_addr *who_from, int 
 
 	// notify datarate
 	multi_rate_reset(net_player_num);
+
+	// otherwise a player joining mid-mission inherits what was sent to the slot's last player and misses updates
+	multi_oo_reset_player_records(net_player_num);
 }
 
 // if a player is trying to join a restricted game, evaluate the keypress (accept or not, etc)

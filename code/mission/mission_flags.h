@@ -38,7 +38,8 @@ namespace Mission {
 		Preload_subspace,			// Preload the subspace tunnel for both the sexp and specs checkbox (for scripts) - MjnMixael
 		Large_ships_no_collide_by_default,	// Automatically puts all large ships in a shared collision group
 		Limited_support_rearm_pool, // Support ships can only rearm weapons while mission-level pool is available - MjnMixael
-		
+		Has_transient_ai_profile,	// Runtime only: ai_profile_index refers to a per-mission copy that is removed on reset - Goober5000
+
 		NUM_VALUES
 	};
 
@@ -117,6 +118,7 @@ namespace Mission {
 		SF_No_targeting_limits,			// MjnMixael - Ship is always targetable regardless of AWACS or targeting range limits
 		SF_No_scanned_cargo,			// MjnMixael - cargo is never revealed, only shows scanned/not scanned (requires unified scanning)
 		SF_From_player_wing,			// set for ships that are members of any player starting wing
+		Class_swapped, // class replaced after parsing (loadout, red alert or a sexp); may differ from the mission file
 
 		NUM_VALUES
 	};

@@ -15,9 +15,10 @@ VulkanRenderer* getRendererInstance();
 // for this frame occurred yet.
 bool vulkan_frame_tlas_pending();
 
-// Builds the ray-tracing TLAS for this frame. vulkan_scene_texture_begin() calls this once per
-// frame, before the scene render pass starts. Call it only when no render pass is open, because
-// acceleration-structure builds are not permitted inside a render pass.
+// Builds the ray-tracing TLAS for this frame. vulkan_scene_texture_begin() or
+// vulkan_prepare_frame_ray_tracing() calls this once per frame, before the scene render pass
+// starts. Call it only when no render pass is open, because acceleration-structure builds are not
+// permitted inside a render pass.
 void vulkan_build_frame_tlas();
 
 void cleanup();
