@@ -114,6 +114,11 @@ bool TransformToolBar::isTransformBox(const QObject* object) const
 	return boxAxis(object) >= 0;
 }
 
+bool TransformToolBar::keepsFocus(const QObject* object) const
+{
+	return isTransformBox(object) || (object != nullptr && object == _tabFocused);
+}
+
 int TransformToolBar::boxAxis(const QObject* object) const
 {
 	if (object == nullptr) {
@@ -246,7 +251,6 @@ void TransformToolBar::addWidgets()
 		box->setFixedHeight(rowHeight);
 		box->setKeyboardTracking(false);
 		_toolbar->addWidget(box);
-		box->installEventFilter(this);
 	}
 	_axisLabels[0]->setText(tr("X"));
 	_axisLabels[1]->setText(tr("Y"));
@@ -277,6 +281,10 @@ void TransformToolBar::addWidgets()
 	});
 
 	addFixedSpacer(12);
+
+	for (auto* control : _toolbar->findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly)) {
+		control->installEventFilter(this);
+	}
 }
 
 void TransformToolBar::update()
@@ -444,6 +452,21 @@ void TransformToolBar::updateLayer(bool valid, int numMarked)
 
 bool TransformToolBar::eventFilter(QObject* watched, QEvent* event)
 {
+	// A control reached with Tab or Shift+Tab keeps the focus, so the toolbar can be walked with the keyboard. A
+	// control focused with the mouse gives it back to the viewport, or a camera key would change its value. A popup
+	// (a combo box list) leaves the record alone.
+	if (event->type() == QEvent::FocusIn || event->type() == QEvent::FocusOut) {
+		const auto reason = static_cast<QFocusEvent*>(event)->reason();
+		if (reason != Qt::PopupFocusReason) {
+			const bool byKeyboard = reason == Qt::TabFocusReason || reason == Qt::BacktabFocusReason;
+			if (event->type() == QEvent::FocusIn) {
+				_tabFocused = byKeyboard ? watched : nullptr;
+			} else if (watched == _tabFocused) {
+				_tabFocused = nullptr;
+			}
+		}
+	}
+
 	const int axis = boxAxis(watched);
 	if (axis < 0) {
 		return QObject::eventFilter(watched, event);
@@ -472,8 +495,20 @@ bool TransformToolBar::eventFilter(QObject* watched, QEvent* event)
 	}
 	case QEvent::KeyPress: {
 		// Enter applies the value. Escape discards it. Both give the focus back to the viewport, so that the
-		// keyboard controls work again. All other focus changes discard the value.
-		const int key = static_cast<QKeyEvent*>(event)->key();
+		// keyboard controls work again. Tab and Shift+Tab apply a changed value and move on. All other focus changes
+		// discard the value.
+		const auto* keyEvent = static_cast<QKeyEvent*>(event);
+		const int key = keyEvent->key();
+		const bool tab = (key == Qt::Key_Tab && keyEvent->modifiers() == Qt::NoModifier) ||
+			(key == Qt::Key_Backtab && keyEvent->modifiers() == Qt::ShiftModifier);
+		if (tab) {
+			// unlike Enter, an unchanged value must not align the other marked objects on the way through
+			box->interpretText();
+			if (valueChanged(box->value())) {
+				applyValue(axis, box->value());
+			}
+			break;
+		}
 		if (key == Qt::Key_Return || key == Qt::Key_Enter) {
 			box->interpretText();
 			applyValue(axis, box->value());
@@ -487,6 +522,12 @@ bool TransformToolBar::eventFilter(QObject* watched, QEvent* event)
 		break;
 	}
 	return QObject::eventFilter(watched, event);
+}
+
+bool TransformToolBar::valueChanged(double value) const
+{
+	const double scale = std::pow(10.0, BOX_DECIMALS);
+	return std::abs(value - _edit.startValue) >= 0.5 / scale;
 }
 
 bool TransformToolBar::editIsCurrent() const
@@ -540,9 +581,7 @@ void TransformToolBar::applyValue(int axis, double value)
 	const bool alignAll   = isMulti && !relative;
 
 	// If the user did not change the value, do not write the rounded value back to the object
-	const double scale     = std::pow(10.0, BOX_DECIMALS);
-	const bool   unchanged = std::abs(value - _edit.startValue) < 0.5 / scale;
-	if (unchanged && !alignAll) return;
+	if (!valueChanged(value) && !alignAll) return;
 
 	auto angleOf = [axis](angles& a) -> float& { return (axis == 0) ? a.h : (axis == 1) ? a.p : a.b; };
 
