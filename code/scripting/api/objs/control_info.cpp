@@ -384,7 +384,7 @@ ADE_FUNC(getButtonControlName, l_Control_Info, "number", "Gives the name of the 
 	if(!ade_get_args(L, "i", &index))
 		return ade_set_error(L, "s", "");
 
-	if((index < 0) || (index > num_plr_commands))
+	if((index < 0) || (index >= num_plr_commands))
 		return ade_set_error(L, "s", "");
 
 	return ade_set_args(L, "s", plr_commands[index].name);
