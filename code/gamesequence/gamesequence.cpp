@@ -16,6 +16,7 @@
 
 #include "gamesequence/gamesequence.h"
 #include "globalincs/pstypes.h"
+#include "mod_table/mod_table.h"
 #include "scripting/scripting.h"
 
 
@@ -314,10 +315,20 @@ void gameseq_push_state( int new_state )
 	state_processing_event_post++;
 	state_reentry++;
 
-	// leave the old state while it is still on top of the stack
-	game_leave_state(old_state,new_state);
-
-	gs_current_stack++;
+	if (Fix_gameseq_push_state)
+	{
+		// leave the old state while it is still on top of the stack
+		game_leave_state(old_state,new_state);
+		gs_current_stack++;
+	}
+	else
+	{
+		// retail left the old state with the new slot on top; clear the slot so nothing matches whatever was last pushed there,
+		// and so any events posted while leaving are discarded by the queue reset below
+		gs_current_stack++;
+		gs[gs_current_stack].current_state = GS_STATE_INVALID;
+		game_leave_state(old_state,new_state);
+	}
 
 	gs[gs_current_stack].current_state = new_state;
 	gs[gs_current_stack].previous_state = old_state;
