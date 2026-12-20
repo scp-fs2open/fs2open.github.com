@@ -3678,8 +3678,8 @@ void multi_create_game_do(bool API_Access)
 			netgame_info *ng; 
 			ng = &Netgame;
 
-			char almissionname[256]; // needed, for the strncpy below
-			strncpy(almissionname, Cmdline_almission,MAX_FILENAME_LEN); //DTP; copying name from cmd_almission line
+			char almissionname[MAX_FILENAME_LEN];
+			SCP_truncate_copy(almissionname, Cmdline_almission); //DTP; copying name from cmd_almission line
 
 			Netgame.options.respawn = 99; //override anything //for debugging, i often forget this.
 			ng->respawn = Netgame.options.respawn;

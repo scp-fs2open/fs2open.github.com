@@ -595,7 +595,7 @@ int AddChatUser(const char *nickname)
 	{
 		Firstuser = (Chat_user *)vm_malloc(sizeof(Chat_user));
 		Assert(Firstuser);
-		strncpy(Firstuser->nick_name, nickname, sizeof(Firstuser->nick_name)-1);
+		SCP_truncate_copy(Firstuser->nick_name, nickname);
 		Firstuser->next = NULL;
 		AddChatCommandToQueue(CC_USER_JOINING,nickname,strlen(nickname)+1);
 		return 1;
@@ -609,7 +609,7 @@ int AddChatUser(const char *nickname)
 		Curruser->next = (Chat_user *)vm_malloc(sizeof(Chat_user));
 		Curruser = Curruser->next;
 		Assert(Curruser);
-		strncpy(Curruser->nick_name, nickname, sizeof(Curruser->nick_name)-1);
+		SCP_truncate_copy(Curruser->nick_name, nickname);
 		Curruser->next = NULL;
 		AddChatCommandToQueue(CC_USER_JOINING,nickname,strlen(nickname)+1);
 		return 1;

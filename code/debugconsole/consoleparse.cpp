@@ -386,6 +386,7 @@ bool dc_maybe_stuff_string(char *out_str, size_t maxlen)
 
 	// Copy string into out_str
 	strncpy(out_str, Cp, count);
+	out_str[count] = '\0';
 	
 	// Advance the parser pointer past what we copied
 	Cp = c_ptr;
@@ -1200,6 +1201,7 @@ void dc_stuff_string(char *out_str, size_t maxlen = MAX_TOKEN_LENGTH)
 
 	// Copy string into out_str
 	strncpy(out_str, Cp, count);
+	out_str[count] = '\0';
 	
 	// Advance the parser pointer past what we copied
 	Cp = c_ptr;
@@ -1267,6 +1269,7 @@ void dc_stuff_string_white(char *out_str, size_t maxlen)
 
 	// Copy string into out_str
 	strncpy(out_str, Cp, count);
+	out_str[count] = '\0';
 	
 	// Advance the parser pointer past what we copied
 	Cp = c_ptr;
