@@ -963,7 +963,7 @@ void multi_ingame_join_calc_avail(bool API_Access)
 		}
 	}
 
-	// the chosen ship left the list; another ship in its row must not be accepted as the player's choice
+	// the chosen ship left the list; clear it so the picker reselects with its select sound
 	if (selected_sig != 0 && !selected_found) {
 		Multi_ingame_ship_selected = -1;
 	}
