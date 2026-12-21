@@ -107,9 +107,8 @@ void parse_cheat_table(const char* filename) {
 			stuff_string(code, F_RAW);
 
 			//We are limited to the buffer size used for the traditional cheats. We can still use short cheats, though.
-			if (code.length() > CHEAT_BUFFER_LEN) {
-				Warning(LOCATION, "Cheat code %s is too long. It will be cut off to maximum length (%i characters).", code.c_str(), CHEAT_BUFFER_LEN);
-				code = code.substr(0, CHEAT_BUFFER_LEN);
+			if (SCP_truncate(code, CHEAT_BUFFER_LEN)) {
+				Warning(LOCATION, "Cheat code exceeds the maximum length of %d.  It has been truncated to '%s'.", CHEAT_BUFFER_LEN, code.c_str());
 			}
 
 			if (optional_string("+Message:")) {

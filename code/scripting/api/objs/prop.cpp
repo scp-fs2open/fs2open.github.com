@@ -33,9 +33,7 @@ ADE_VIRTVAR(Name,
 	prop* propp = prop_id_lookup(objh->objp()->instance);
 
 	if (ADE_SETTING_VAR && s != nullptr) {
-		auto len = sizeof(propp->prop_name);
-		strncpy(propp->prop_name, s, len);
-		propp->prop_name[len - 1] = 0;
+		SCP_truncate_copy(propp->prop_name, s);
 	}
 
 	return ade_set_args(L, "s", propp->prop_name);
