@@ -4584,20 +4584,30 @@ static int compute_spawn_signature_span(int weapon_index, SpawnLayoutContext& ct
 
 	int64_t capacities[MAX_SPAWN_TYPES_PER_WEAPON] = {};
 	int unbounded_entries = 0;
+	int64_t bounded_need = 0;
 	for (int i = 0; i < wi.num_spawn_weapons_defined; i++)
 	{
 		const auto& spawn = wi.spawn_info[i];
 		if ((spawn.spawn_interval >= MINIMUM_SPAWN_INTERVAL) && (spawn.spawn_batch_slots > 0))
 		{
 			capacities[i] = spawn_ring_capacity(wi, spawn, ctx, capped);
-			unbounded_entries += (capacities[i] == SPAWN_LIFE_UNBOUNDED) ? 1 : 0;
+			if (capacities[i] == SPAWN_LIFE_UNBOUNDED)
+			{
+				unbounded_entries++;
+			}
+			else
+			{
+				bounded_need += capacities[i] * spawn.spawn_batch_slots;
+			}
 		}
 	}
 
-	// rings that no lifetime bounds share what the bounded rings leave, so table order cannot starve an entry
+	// when the rings need more than is left, each gets a share in proportion to its need, and rings that no lifetime
+	// bounds split what the bounded ones leave, so table order cannot starve an entry
+	const int64_t left_for_bounded = std::max<int64_t>(0, MAX_SPAWN_SIGNATURE_SPAN - span);
 	for (const bool bounded : {true, false})
 	{
-		const int64_t shared_room = std::max<int64_t>(0, MAX_SPAWN_SIGNATURE_SPAN - span) / std::max(1, unbounded_entries);
+		const int64_t left = std::max<int64_t>(0, MAX_SPAWN_SIGNATURE_SPAN - span);
 		for (int i = 0; i < wi.num_spawn_weapons_defined; i++)
 		{
 			if ((capacities[i] == 0) || ((capacities[i] != SPAWN_LIFE_UNBOUNDED) != bounded))
@@ -4605,7 +4615,12 @@ static int compute_spawn_signature_span(int weapon_index, SpawnLayoutContext& ct
 				continue;
 			}
 			auto& spawn = wi.spawn_info[i];
-			const int64_t entry_room = bounded ? (MAX_SPAWN_SIGNATURE_SPAN - span) : shared_room;
+			int64_t entry_room = left / std::max(1, unbounded_entries);
+			if (bounded)
+			{
+				const int64_t need = capacities[i] * spawn.spawn_batch_slots;
+				entry_room = (bounded_need > left_for_bounded) ? left_for_bounded * need / bounded_need : need;
+			}
 			const int64_t room = std::max<int64_t>(1, entry_room / spawn.spawn_batch_slots);
 			int64_t capacity = capacities[i];
 			if ((capacity == SPAWN_LIFE_UNBOUNDED) || (capacity > room))

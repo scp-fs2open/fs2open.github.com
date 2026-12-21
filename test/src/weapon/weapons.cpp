@@ -404,6 +404,28 @@ TEST_F(SpawnSignatureLayoutTest, unbounded_rings_share_what_bounded_rings_leave_
 	EXPECT_TRUE(wi.spawn_signatures_capped);
 }
 
+TEST_F(SpawnSignatureLayoutTest, bounded_rings_too_big_for_the_budget_share_it_in_proportion)
+{
+	const int parent = add_weapon(60.0f);
+	const int missile = add_weapon(30.0f);
+	for (int i = 0; i < 4; i++)
+	{
+		add_spawn(parent, missile, 1, 0.1f);
+	}
+
+	compute_spawn_signature_spans();
+
+	// each ring needs (30000 + 2000) / 100 + 1 = 321 slots, 1284 in all; each gets a quarter of 1024
+	const auto& wi = Weapon_info[parent];
+	for (int i = 0; i < 4; i++)
+	{
+		EXPECT_EQ(wi.spawn_info[i].spawn_batch_capacity, 256);
+		EXPECT_EQ(wi.spawn_info[i].spawn_slot_offset, 256 * i);
+	}
+	EXPECT_EQ(wi.spawn_signature_span, 1024);
+	EXPECT_TRUE(wi.spawn_signatures_capped);
+}
+
 TEST_F(SpawnSignatureLayoutTest, a_weapon_that_spawns_itself_gets_a_finite_layout)
 {
 	const int self = add_weapon(5.0f);
