@@ -26,7 +26,8 @@ add_file_folder("CFile"
     cfile/cfile.cpp
 )
 
-add_file_folder("Controlconfig"
+add_file_folder("ControlConfig"
+    controlconfig/test_abs_axis.cpp
     controlconfig/test_bindings.cpp
 )
 
@@ -70,6 +71,7 @@ add_file_folder("menuui"
 )
 
 add_file_folder("mission"
+    mission/test_briefing_move_list.cpp
     mission/test_campaign_store.cpp
 )
 
@@ -91,6 +93,7 @@ add_file_folder("model"
 
 add_file_folder("network"
     network/test_multi_lua.cpp
+    network/test_multi_obj.cpp
     network/test_multiutil.cpp
     network/test_psnet2.cpp
 )
@@ -164,6 +167,7 @@ add_file_folder("Tracing"
 add_file_folder("Utils"
     utils/HeapAllocatorTest.cpp
     utils/test_encoding.cpp
+    utils/test_unicode.cpp
 )
 
 add_file_folder("Weapon"

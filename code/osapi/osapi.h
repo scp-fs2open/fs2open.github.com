@@ -440,6 +440,25 @@ namespace os
 	 */
 	SDL_Window* getSDLMainWindow();
 
+	/**
+	 * @brief Asks for text input on the main window
+	 *
+	 * SDL has a single switch per window, so each part of the game that takes typed text has its own request. SDL is
+	 * stopped when the last request turns off.
+	 *
+	 * @ingroup osapi
+	 */
+	class TextInputRequest {
+		bool m_active = false;
+
+	  public:
+		TextInputRequest() = default;
+		TextInputRequest(const TextInputRequest&) = delete;
+		TextInputRequest& operator=(const TextInputRequest&) = delete;
+
+		void set(bool active);
+	};
+
 	void closeAllViewports();
 
 	/**
