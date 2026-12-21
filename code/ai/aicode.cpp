@@ -2254,6 +2254,7 @@ typedef struct eval_nearest_objnum {
 	int	enemy_wing;
 	float	range;
 	int	max_attackers;
+	bool	searcher_takes_slot;
 	bool	for_pursuit;
 	int	nearest_objnum;
 	float	nearest_dist;
@@ -2354,15 +2355,12 @@ void evaluate_object_as_nearest_objnum(eval_nearest_objnum *eno)
 
 				num_attacking = num_enemies_attacking(OBJ_INDEX(eno->trial_objp));
                 
-                if (!sip->is_big_or_huge() && num_attacking < eno->max_attackers) {
+                // a searcher that takes no slot may pick a full target, so it is still penalized there
+                if (!sip->is_big_or_huge() && (!eno->searcher_takes_slot || num_attacking < eno->max_attackers)) {
                     dist *= (float)(num_attacking + 2) / 2.0f;				//	prevents lots of ships from attacking same target
                 }
-				
-				// under the AI-ship limit a big searcher takes no slot, so a target full of fighters doesn't turn it away
-				bool searcher_takes_slot = !(The_mission.ai_profile()->flags[AI::Profile_Flags::Max_attackers_applies_to_ai] &&
-					Ship_info[Ships[Objects[eno->objnum].instance].ship_info_index].is_big_or_huge());
 
-                if ((sip->is_big_or_huge()) || !searcher_takes_slot || (num_attacking < eno->max_attackers)) {
+                if ((sip->is_big_or_huge()) || !eno->searcher_takes_slot || (num_attacking < eno->max_attackers)) {
 
 					if (eno->trial_objp->flags[Object::Object_Flags::Player_ship]){
 						dist *= 1.0f + (NUM_SKILL_LEVELS - Game_skill_level - 1)/NUM_SKILL_LEVELS;	//	Favor attacking non-players based on skill level.
@@ -2407,6 +2405,9 @@ int get_nearest_objnum(int objnum, int enemy_team_mask, int enemy_wing, float ra
 	eno.enemy_turret_wip_index = turret_wip_index;
 	eno.enemy_wing = enemy_wing;
 	eno.max_attackers = max_attackers;
+	// under the AI-ship limit a big searcher takes no slot, so a target full of fighters doesn't turn it away
+	eno.searcher_takes_slot = !(The_mission.ai_profile()->flags[AI::Profile_Flags::Max_attackers_applies_to_ai] &&
+		Ship_info[Ships[Objects[objnum].instance].ship_info_index].is_big_or_huge());
 	eno.for_pursuit = for_pursuit;
 	eno.objnum = objnum;
 	eno.range = range;
