@@ -24551,7 +24551,8 @@ void add_nav_waypoint(object_ship_wing_point_team *oswpt, const char *nav, const
 {	
 	bool add_for_this_player = true; 
 
-	if (oswpt)
+	// a player joining a game in progress has no ship until it picks one, so no nav is hidden from it
+	if (oswpt && (Player_ship != nullptr))
 	{
 		// we can't assume this nav should be visible to the player any more
 		add_for_this_player = false;
@@ -26694,10 +26695,7 @@ void sexp_reset_fov()
 
 void multi_sexp_reset_fov()
 {
-	camera *cam = Main_camera.getCamera();
-	if (cam == nullptr)
-		return;
-
+	// no camera check: a joiner on the ship picker has none yet, and a reset it skipped would keep the zoom
 	Sexp_fov = 0.0;
 }
 

@@ -511,7 +511,7 @@ bool multi_packet_from_server(const header* hinfo)
 		return false;
 	}
 
-	// a player's flags can be set by an unchecked packet, so compare with the server this client was accepted by
+	// compare the pointer: a player's flags can be set by an unchecked new-player packet
 	const int sender = find_player_index(hinfo->id);
 	return (sender >= 0) && (&Net_players[sender] == Netgame.server);
 }
