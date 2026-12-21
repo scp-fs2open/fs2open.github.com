@@ -394,13 +394,38 @@ TEST_F(SpawnSignatureLayoutTest, unbounded_rings_share_what_bounded_rings_leave_
 	compute_spawn_signature_spans();
 
 	const auto& wi = Weapon_info[parent];
-	// the bolt lives (1000 + 2000) / 500 + 1 = 7 batches of 2; the mines split the remaining 1010 slots
+	// the bolt lives (1000 + 2000) / 500 + 1 = 7 batches of 2; the mines split the rest: 1 + (1024 - 6 - 12) / 2 / 2
+	EXPECT_EQ(wi.spawn_info[0].spawn_batch_capacity, 252);
+	EXPECT_EQ(wi.spawn_info[0].spawn_slot_offset, 0);
 	EXPECT_EQ(wi.spawn_info[1].spawn_batch_capacity, 7);
-	EXPECT_EQ(wi.spawn_info[1].spawn_slot_offset, 0);
-	EXPECT_EQ(wi.spawn_info[0].spawn_batch_capacity, 505 / 2);
-	EXPECT_EQ(wi.spawn_info[0].spawn_slot_offset, 14);
-	EXPECT_EQ(wi.spawn_info[2].spawn_batch_capacity, 505 / 2);
-	EXPECT_EQ(wi.spawn_info[2].spawn_slot_offset, 14 + 2 * (505 / 2));
+	EXPECT_EQ(wi.spawn_info[1].spawn_slot_offset, 504);
+	EXPECT_EQ(wi.spawn_info[2].spawn_batch_capacity, 252);
+	EXPECT_EQ(wi.spawn_info[2].spawn_slot_offset, 518);
+	EXPECT_TRUE(wi.spawn_signatures_capped);
+}
+
+TEST_F(SpawnSignatureLayoutTest, a_large_batch_and_a_small_ring_keep_inside_the_budget)
+{
+	const int parent = add_weapon(200.0f);
+	const int bomblet = add_weapon(1.0f);
+	const int spark = add_weapon(198.0f);
+	const int dart = add_weapon(0.0f);
+	add_spawn(parent, bomblet, 300, 5.0f);
+	add_spawn(parent, spark, 1, 0.1f);
+	add_spawn(parent, dart, 1, 2.0f);
+
+	compute_spawn_signature_spans();
+
+	const auto& wi = Weapon_info[parent];
+	// the bomblets need one batch of 300, the darts (0 + 2000) / 2000 + 1 = 2 of 1, and the sparks get the rest
+	EXPECT_EQ(wi.spawn_info[0].spawn_batch_capacity, 1);
+	EXPECT_EQ(wi.spawn_info[2].spawn_batch_capacity, 2);
+	EXPECT_EQ(wi.spawn_info[1].spawn_batch_capacity, 1024 - 300 - 2);
+	for (int i = 0; i < 3; i++)
+	{
+		const auto& spawn = wi.spawn_info[i];
+		EXPECT_LE(spawn.spawn_slot_offset + spawn.spawn_batch_capacity * spawn.spawn_batch_slots, 1024);
+	}
 	EXPECT_TRUE(wi.spawn_signatures_capped);
 }
 

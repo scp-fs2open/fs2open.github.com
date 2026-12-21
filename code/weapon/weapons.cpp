@@ -4582,64 +4582,75 @@ static int compute_spawn_signature_span(int weapon_index, SpawnLayoutContext& ct
 	wi.spawn_detonation_slots = static_cast<int>(std::min<int64_t>(detonation_slots, MAX_SPAWN_SIGNATURE_SPAN));
 	int64_t span = detonation_slots * (1 + wi.spawn_pierce_regions);
 
+	// every ring first gets one batch; the rest is shared equally, a ring needing less than its share taking only what it
+	// needs, so neither table order nor one large ring can starve another
 	int64_t capacities[MAX_SPAWN_TYPES_PER_WEAPON] = {};
-	int unbounded_entries = 0;
-	int64_t bounded_need = 0;
+	int64_t extra_slots[MAX_SPAWN_TYPES_PER_WEAPON] = {};
+	int64_t left = MAX_SPAWN_SIGNATURE_SPAN - span;
+	int wanting = 0;
 	for (int i = 0; i < wi.num_spawn_weapons_defined; i++)
 	{
 		const auto& spawn = wi.spawn_info[i];
 		if ((spawn.spawn_interval >= MINIMUM_SPAWN_INTERVAL) && (spawn.spawn_batch_slots > 0))
 		{
 			capacities[i] = spawn_ring_capacity(wi, spawn, ctx, capped);
-			if (capacities[i] == SPAWN_LIFE_UNBOUNDED)
+			left -= spawn.spawn_batch_slots;
+			extra_slots[i] = (capacities[i] == SPAWN_LIFE_UNBOUNDED) ? SPAWN_LIFE_UNBOUNDED
+																	   : (capacities[i] - 1) * spawn.spawn_batch_slots;
+			wanting += (extra_slots[i] != 0) ? 1 : 0;
+		}
+	}
+	left = std::max<int64_t>(0, left);
+
+	int64_t granted[MAX_SPAWN_TYPES_PER_WEAPON] = {};
+	bool settled[MAX_SPAWN_TYPES_PER_WEAPON] = {};
+	for (int pass = 0; (pass <= MAX_SPAWN_TYPES_PER_WEAPON) && (wanting > 0); pass++)
+	{
+		const int64_t share = left / wanting;
+		bool any_settled = false;
+		for (int i = 0; i < wi.num_spawn_weapons_defined; i++)
+		{
+			const bool fits = (extra_slots[i] != SPAWN_LIFE_UNBOUNDED) && (extra_slots[i] <= share);
+			if ((extra_slots[i] != 0) && !settled[i] && fits)
 			{
-				unbounded_entries++;
+				granted[i] = extra_slots[i];
+				settled[i] = true;
+				left -= granted[i];
+				wanting--;
+				any_settled = true;
 			}
-			else
+		}
+		for (int i = 0; !any_settled && (i < wi.num_spawn_weapons_defined); i++)
+		{
+			if ((extra_slots[i] != 0) && !settled[i])
 			{
-				bounded_need += capacities[i] * spawn.spawn_batch_slots;
+				granted[i] = share;
+				settled[i] = true;
+				wanting--;
 			}
 		}
 	}
 
-	// when the rings need more than is left, each gets a share in proportion to its need, and rings that no lifetime
-	// bounds split what the bounded ones leave, so table order cannot starve an entry
-	const int64_t left_for_bounded = std::max<int64_t>(0, MAX_SPAWN_SIGNATURE_SPAN - span);
-	for (const bool bounded : {true, false})
+	for (int i = 0; i < wi.num_spawn_weapons_defined; i++)
 	{
-		const int64_t left = std::max<int64_t>(0, MAX_SPAWN_SIGNATURE_SPAN - span);
-		for (int i = 0; i < wi.num_spawn_weapons_defined; i++)
+		if (capacities[i] == 0)
 		{
-			if ((capacities[i] == 0) || ((capacities[i] != SPAWN_LIFE_UNBOUNDED) != bounded))
-			{
-				continue;
-			}
-			auto& spawn = wi.spawn_info[i];
-			int64_t entry_room = left / std::max(1, unbounded_entries);
-			if (bounded)
-			{
-				const int64_t need = capacities[i] * spawn.spawn_batch_slots;
-				entry_room = (bounded_need > left_for_bounded) ? left_for_bounded * need / bounded_need : need;
-			}
-			const int64_t room = std::max<int64_t>(1, entry_room / spawn.spawn_batch_slots);
-			int64_t capacity = capacities[i];
-			if ((capacity == SPAWN_LIFE_UNBOUNDED) || (capacity > room))
-			{
-				capped = true;
-				capacity = room;
-			}
-			spawn.spawn_batch_capacity = static_cast<int>(capacity);
-			spawn.spawn_slot_offset = static_cast<int>(std::min<int64_t>(span, MAX_SPAWN_SIGNATURE_SPAN));
-			span += capacity * spawn.spawn_batch_slots;
+			continue;
 		}
+		auto& spawn = wi.spawn_info[i];
+		const int64_t capacity = 1 + granted[i] / spawn.spawn_batch_slots;
+		capped |= (capacities[i] == SPAWN_LIFE_UNBOUNDED) || (capacity < capacities[i]);
+		spawn.spawn_batch_capacity = static_cast<int>(capacity);
+		spawn.spawn_slot_offset = static_cast<int>(std::min<int64_t>(span, MAX_SPAWN_SIGNATURE_SPAN));
+		span += capacity * spawn.spawn_batch_slots;
 	}
 
 	capped |= span > MAX_SPAWN_SIGNATURE_SPAN;
 	wi.spawn_signatures_capped |= capped;
 	if (wi.spawn_signatures_capped)
 	{
-		mprintf(("Weapon '%s' has more spawned children than %d network signatures can keep apart in multiplayer.\n",
-			wi.name, MAX_SPAWN_SIGNATURE_SPAN));
+		mprintf(("Weapon '%s' can give two live spawned children the same network signature in multiplayer.\n",
+			wi.name));
 	}
 	wi.spawn_signature_span = static_cast<int>(std::min<int64_t>(span, MAX_SPAWN_SIGNATURE_SPAN));
 	ctx.span_states[weapon_index] = SpawnLayoutState::Done;
@@ -8040,7 +8051,8 @@ void spawn_child_weapons(object *objp, int spawn_index_override, bool on_pierce)
 			const int64_t child_slot = weapon_spawn_child_slot(*wip, i, spawn_batch, j % slot_count);
 			const int64_t seed_slot = child_slot + (seed_lap + j / slot_count) * wip->spawn_signature_span;
 			// static_rand_cone reads up to three values from its seed, so neighboring children's seeds are three apart
-			const int child_seed = objp->net_signature + 3 * static_cast<int>(seed_slot % 0x10000 + 1);
+			// three seeds per child, taken from past the parent's own range so the next weapon's children use other seeds
+			const int child_seed = 3 * (objp->net_signature + 1 + static_cast<int>(seed_slot % 0x10000));
 			if ((Game_mode & GM_MULTIPLAYER) && (wip->spawn_signature_span > 0))
 			{
 				const int wrapped_slot = static_cast<int>(child_slot % wip->spawn_signature_span);
@@ -8973,7 +8985,7 @@ bool weapon_hit( object* weapon_obj, object* impacted_obj, const vec3d* hitpos, 
 		}
 	}
 
-	const bool pierced = wip->pierce_objects && impacted_obj && impacted_obj->type != OBJ_WEAPON;
+	const bool pierced = wip->pierce_objects && (impacted_obj != nullptr) && (impacted_obj->type != OBJ_WEAPON);
 
 	// a weapon can be hit again before it is removed (two collisions in one frame, or a detonate and a kill packet on a
 	// client), and its children must not spawn twice under the same signatures
