@@ -803,6 +803,8 @@ add_file_folder("Lab\\\\Dialogs"
 	lab/dialogs/lab_ui.h
 	lab/dialogs/lab_material_editor.cpp
 	lab/dialogs/lab_material_editor.h
+	lab/dialogs/lab_scalar_curve_editor.cpp
+	lab/dialogs/lab_scalar_curve_editor.h
 	lab/dialogs/lab_ui.cpp
 	lab/dialogs/lab_ui_helpers.h
 	lab/dialogs/lab_ui_helpers.cpp
@@ -1007,6 +1009,8 @@ add_file_folder("Model"
 	model/modelmaterial.h
 	model/modelreplace.cpp
 	model/modelsinc.h
+	model/scalar_curve.cpp
+	model/scalar_curve.h
 	model/model_flags.h
 )
 

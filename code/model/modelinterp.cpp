@@ -1929,9 +1929,9 @@ int model_create_color_bitmap(const vec3d &rgb)
 	auto data = std::make_unique<ubyte[]>(dim * dim * 4);
 
 	// the 32 bpp format of bmpman has the byte order blue, green, red, alpha
-	const ubyte r = (ubyte)fl2i(rgb.xyz.x * 255.0f + 0.5f);
-	const ubyte g = (ubyte)fl2i(rgb.xyz.y * 255.0f + 0.5f);
-	const ubyte b = (ubyte)fl2i(rgb.xyz.z * 255.0f + 0.5f);
+	const auto r = static_cast<ubyte>(fl2i(rgb.xyz.x * 255.0f + 0.5f));
+	const auto g = static_cast<ubyte>(fl2i(rgb.xyz.y * 255.0f + 0.5f));
+	const auto b = static_cast<ubyte>(fl2i(rgb.xyz.z * 255.0f + 0.5f));
 	for (int i = 0; i < dim * dim; i++) {
 		data[i * 4 + 0] = b;
 		data[i * 4 + 1] = g;
