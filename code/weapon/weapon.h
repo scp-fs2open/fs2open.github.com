@@ -170,7 +170,7 @@ typedef struct weapon {
 
 	TIMESTAMP last_spawn_time[MAX_SPAWN_TYPES_PER_WEAPON];		// used for continuous child spawn
 	int spawn_batches[MAX_SPAWN_TYPES_PER_WEAPON];			// interval batches spawned so far, for their signature slots
-	int detonation_spawns;										// detonation spawns so far (more than one when children spawn on pierce)
+	int pierce_spawns;											// detonations on pierce so far, for their signature slots
 
 	mc_info* collisionInfo; // The last collision of this weapon or NULL if it had none
 
@@ -514,10 +514,9 @@ struct weapon_info
 
     // spawn weapons
     int num_spawn_weapons_defined;
-    int maximum_children_spawned;		// An upper bound for the total number of spawned children, used by multi
 	int spawn_signature_span;			// Network signatures reserved after this weapon's own for its children and theirs
 	int spawn_detonation_slots;		// Signature slots used by one detonation spawn
-	int spawn_detonation_capacity;		// Detonation spawns with their own slots before they reuse the first
+	int spawn_pierce_regions;			// Signature regions for detonations on pierce, after the final detonation's
     spawn_weapon_info spawn_info[MAX_SPAWN_TYPES_PER_WEAPON];
 
 	float lifetime_variation_factor_when_child;
@@ -1075,7 +1074,7 @@ std::tuple<bool, int> get_weapon_substitution_tuple(int weapon_info_index, ship_
 bool weapon_armed(weapon *wp, bool hit_target);
 void maybe_play_conditional_impacts(const std::array<std::optional<ConditionData>, NumHitTypes>& impact_data, const object* weapon_objp, const object* impacted_objp, bool armed_weapon, int submodel, const vec3d* hitpos, const vec3d* local_hitpos = nullptr, const vec3d* hit_normal = nullptr);
 bool weapon_hit( object* weapon_obj, object* impacted_obj, const vec3d* hitpos, int quadrant = -1 );
-void spawn_child_weapons( object *objp, int spawn_index_override = -1);
+void spawn_child_weapons( object *objp, int spawn_index_override = -1, bool on_pierce = false);
 
 // call to detonate a weapon. essentially calls weapon_hit() with other_obj as NULL, and sends a packet in multiplayer
 void weapon_detonate(object *objp);
