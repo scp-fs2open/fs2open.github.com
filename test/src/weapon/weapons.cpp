@@ -127,15 +127,63 @@ TEST_F(SpawnSignatureLayoutTest, interval_ring_comes_from_the_shorter_life)
 
 TEST_F(SpawnSignatureLayoutTest, a_mine_parent_uses_its_childrens_life)
 {
-	const int parent = add_weapon(1.0f);
+	// the same short-lived parent without the mine flag would stop after (120 + 2000) / 500 + 1 = 5 batches
+	const int parent = add_weapon(0.1f);
 	Weapon_info[parent].wi_flags.set(Weapon::Info_Flags::Mine);
 	const int child = add_weapon(1.0f);
 	add_spawn(parent, child, 1, 0.5f);
+	const int short_parent = add_weapon(0.1f);
+	add_spawn(short_parent, child, 1, 0.5f);
 
 	compute_spawn_signature_spans();
 
 	EXPECT_EQ(Weapon_info[parent].spawn_info[0].spawn_batch_capacity, 7);
+	EXPECT_EQ(Weapon_info[short_parent].spawn_info[0].spawn_batch_capacity, 5);
 	EXPECT_FALSE(Weapon_info[parent].spawn_signatures_capped);
+}
+
+TEST_F(SpawnSignatureLayoutTest, a_child_lives_longer_by_its_variation_factor_and_a_homing_lock)
+{
+	const int parent = add_weapon(60.0f);
+	const int child = add_weapon(5.0f);
+	add_spawn(parent, child, 1, 0.5f);
+	const int homing_parent = add_weapon(60.0f);
+	const int homing_child = add_weapon(5.0f);
+	Weapon_info[homing_child].wi_flags.set(Weapon::Info_Flags::Homing_aspect);
+	add_spawn(homing_parent, homing_child, 1, 0.5f);
+
+	compute_spawn_signature_spans();
+
+	// 5 s * 1.2 = 6000 ms -> 17 batches (15 without the factor); a homing lock adds another 1.2: 7200 ms -> 19
+	EXPECT_EQ(Weapon_info[parent].spawn_info[0].spawn_batch_capacity, 17);
+	EXPECT_EQ(Weapon_info[homing_parent].spawn_info[0].spawn_batch_capacity, 19);
+}
+
+TEST_F(SpawnSignatureLayoutTest, a_childs_own_children_extend_the_ring)
+{
+	const int parent = add_weapon(60.0f);
+	const int child = add_weapon(1.0f);
+	const int grandchild = add_weapon(2.0f);
+	add_spawn(parent, child, 1, 0.5f);
+	add_spawn(child, grandchild, 2);
+
+	compute_spawn_signature_spans();
+
+	// child 1200 ms + grandchild 2400 ms = 3600 ms; (3600 + 2000) / 500 + 1 = 12
+	EXPECT_EQ(Weapon_info[parent].spawn_info[0].spawn_batch_capacity, 12);
+	EXPECT_EQ(Weapon_info[parent].spawn_info[0].spawn_slot_width, 3);
+}
+
+TEST_F(SpawnSignatureLayoutTest, a_local_ssm_child_uses_the_parents_life)
+{
+	const int parent = add_weapon(2.0f);
+	const int child = add_weapon(1.0f);
+	Weapon_info[child].wi_flags.set(Weapon::Info_Flags::Local_ssm);
+	add_spawn(parent, child, 1, 0.5f);
+
+	compute_spawn_signature_spans();
+
+	EXPECT_EQ(Weapon_info[parent].spawn_info[0].spawn_batch_capacity, 9);
 }
 
 TEST_F(SpawnSignatureLayoutTest, children_that_never_age_use_the_parents_life)
@@ -210,6 +258,33 @@ TEST_F(SpawnSignatureLayoutTest, a_reservation_past_the_limit_is_capped)
 
 	EXPECT_TRUE(Weapon_info[parent].spawn_signatures_capped);
 	EXPECT_EQ(Weapon_info[parent].spawn_signature_span, 1024);
+}
+
+TEST_F(SpawnSignatureLayoutTest, detonation_entries_that_overflow_only_together_are_capped)
+{
+	const int parent = add_weapon(5.0f);
+	const int child = add_weapon(1.0f);
+	add_spawn(parent, child, 600);
+	add_spawn(parent, child, 600);
+
+	compute_spawn_signature_spans();
+
+	EXPECT_TRUE(Weapon_info[parent].spawn_signatures_capped);
+	EXPECT_EQ(Weapon_info[parent].spawn_signature_span, 1024);
+}
+
+TEST_F(SpawnSignatureLayoutTest, a_capped_child_caps_its_parent)
+{
+	const int parent = add_weapon(5.0f);
+	const int child = add_weapon(1.0f);
+	const int grandchild = add_weapon(1.0f);
+	add_spawn(parent, child, 1);
+	add_spawn(child, grandchild, 2000);
+
+	compute_spawn_signature_spans();
+
+	EXPECT_TRUE(Weapon_info[child].spawn_signatures_capped);
+	EXPECT_TRUE(Weapon_info[parent].spawn_signatures_capped);
 }
 
 TEST_F(SpawnSignatureLayoutTest, a_weapon_that_spawns_itself_gets_a_finite_layout)

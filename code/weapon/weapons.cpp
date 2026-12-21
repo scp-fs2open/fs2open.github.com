@@ -4410,94 +4410,162 @@ enum class SpawnLayoutState
 	Done
 };
 
-// The longest time, in milliseconds, from a weapon's creation to the death of the last of its descendants, if it is
-// spawned as a child; SPAWN_LIFE_UNBOUNDED when nothing bounds it. Recursion depth is bounded by the number of classes.
-static int64_t spawned_weapon_longest_life(int weapon_index, SCP_vector<SpawnLayoutState>& states, SCP_vector<int64_t>& lives)
+struct SpawnLayoutContext
 {
-	if (states[weapon_index] == SpawnLayoutState::Done)
-	{
-		return lives[weapon_index];
-	}
-	if (states[weapon_index] == SpawnLayoutState::InProgress)
+	SCP_vector<SpawnLayoutState> span_states;
+	SCP_vector<SpawnLayoutState> life_states;
+	SCP_vector<int64_t> lives;
+};
+
+// Mines and local SSMs stop aging, and a life curve's peak is not known here. A spawned weapon can live
+// 1 + lifetime_variation_factor_when_child longer, and a locked homing one longer again.
+static int64_t spawned_weapon_own_life(const weapon_info& wi)
+{
+	if (wi.is_mine() || wi.wi_flags[Weapon::Info_Flags::Local_ssm] ||
+		wi.weapon_launch_curves.has_curve(weapon_info::WeaponLaunchCurveOutputs::LIFE_MULT))
 	{
 		return SPAWN_LIFE_UNBOUNDED;
 	}
-	states[weapon_index] = SpawnLayoutState::InProgress;
-
-	const auto& wi = Weapon_info[weapon_index];
-	int64_t life = SPAWN_LIFE_UNBOUNDED;
-	// mines never age and local SSMs stop aging while they warp
-	if (!wi.is_mine() && !wi.wi_flags[Weapon::Info_Flags::Local_ssm])
+	float life = std::max(wi.lifetime, wi.life_max) * (1.0f + std::abs(wi.lifetime_variation_factor_when_child));
+	if (wi.is_locked_homing())
 	{
-		life = static_cast<int64_t>(std::max(wi.lifetime, wi.life_max) * (1.0f + wi.lifetime_variation_factor_when_child) *
-			MILLISECONDS_PER_SECOND);
-		int64_t longest_descendant = 0;
-		for (int i = 0; (life != SPAWN_LIFE_UNBOUNDED) && wi.wi_flags[Weapon::Info_Flags::Spawn] && (i < wi.num_spawn_weapons_defined); i++)
+		life *= LOCKED_HOMING_EXTENDED_LIFE_FACTOR;
+	}
+	return static_cast<int64_t>(life * MILLISECONDS_PER_SECOND);
+}
+
+// +Delay adds one spawn rate curve per delayed entry, which never rises above 1; any other curve can raise the rate
+static bool spawn_rate_can_rise(const weapon_info& wi)
+{
+	size_t delay_curves = 0;
+	for (int i = 0; i < wi.num_spawn_weapons_defined; i++)
+	{
+		const auto& spawn = wi.spawn_info[i];
+		if ((spawn.spawn_interval >= MINIMUM_SPAWN_INTERVAL) && (spawn.spawn_interval_delay > 0.0f))
 		{
-			for (int child = wi.spawn_info[i].spawn_wep_index, k = 0; (child >= 0) && (k < weapon_info_size()); child = Weapon_info[child].failure_sub, k++)
-			{
-				const int64_t child_life = spawned_weapon_longest_life(child, states, lives);
-				if (child_life == SPAWN_LIFE_UNBOUNDED)
-				{
-					life = SPAWN_LIFE_UNBOUNDED;
-					break;
-				}
-				longest_descendant = std::max(longest_descendant, child_life);
-			}
-		}
-		if (life != SPAWN_LIFE_UNBOUNDED)
-		{
-			life += longest_descendant;
+			delay_curves++;
 		}
 	}
+	return wi.weapon_curves.curve_count(weapon_info::WeaponCurveOutputs::SPAWN_RATE_MULT) > delay_curves;
+}
 
-	lives[weapon_index] = life;
-	states[weapon_index] = SpawnLayoutState::Done;
+// Milliseconds from a spawned weapon's creation to the death of the last of its descendants, or SPAWN_LIFE_UNBOUNDED.
+// Recursion depth is bounded by the number of classes, since each is visited once.
+static int64_t spawned_weapon_longest_life(int weapon_index, SpawnLayoutContext& ctx)
+{
+	if (ctx.life_states[weapon_index] != SpawnLayoutState::Unvisited)
+	{
+		const bool done = ctx.life_states[weapon_index] == SpawnLayoutState::Done;
+		return done ? ctx.lives[weapon_index] : SPAWN_LIFE_UNBOUNDED;
+	}
+	ctx.life_states[weapon_index] = SpawnLayoutState::InProgress;
+
+	const auto& wi = Weapon_info[weapon_index];
+	int64_t life = spawned_weapon_own_life(wi);
+	int64_t longest_descendant = 0;
+	const int entries = wi.wi_flags[Weapon::Info_Flags::Spawn] ? wi.num_spawn_weapons_defined : 0;
+	for (int i = 0; (life != SPAWN_LIFE_UNBOUNDED) && (i < entries); i++)
+	{
+		for (int child = wi.spawn_info[i].spawn_wep_index, k = 0; (child >= 0) && (k < weapon_info_size());
+			 child = Weapon_info[child].failure_sub, k++)
+		{
+			const int64_t child_life = spawned_weapon_longest_life(child, ctx);
+			if (child_life == SPAWN_LIFE_UNBOUNDED)
+			{
+				life = SPAWN_LIFE_UNBOUNDED;
+				break;
+			}
+			longest_descendant = std::max(longest_descendant, child_life);
+		}
+	}
+	if (life != SPAWN_LIFE_UNBOUNDED)
+	{
+		life += longest_descendant;
+	}
+
+	ctx.lives[weapon_index] = life;
+	ctx.life_states[weapon_index] = SpawnLayoutState::Done;
 	return life;
 }
 
-static int compute_spawn_signature_span(int weapon_index, SCP_vector<SpawnLayoutState>& states, SCP_vector<SpawnLayoutState>& life_states, SCP_vector<int64_t>& lives);
+static int compute_spawn_signature_span(int weapon_index, SpawnLayoutContext& ctx);
 
-// a child's slot also holds what the child reserves for its own children, and failure substitution can swap in another weapon
-static int spawn_child_width(int child, SCP_vector<SpawnLayoutState>& states, SCP_vector<SpawnLayoutState>& life_states, SCP_vector<int64_t>& lives)
+// a child's slot also holds what the child reserves for its own children, and failure substitution can swap in another
+// weapon; a child short of signatures leaves its parent short too
+static int spawn_child_width(int child, SpawnLayoutContext& ctx, bool& capped)
 {
 	int widest = 0;
 	for (int k = 0; (child >= 0) && (k < weapon_info_size()); k++)
 	{
-		widest = std::max(widest, compute_spawn_signature_span(child, states, life_states, lives));
+		widest = std::max(widest, compute_spawn_signature_span(child, ctx));
+		capped |= Weapon_info[child].spawn_signatures_capped;
 		child = Weapon_info[child].failure_sub;
 	}
 	return 1 + widest;
 }
 
+// batches k and k + capacity share slots, which is safe once batch k's children and their descendants are dead, or
+// once the parent can no longer reach batch k + capacity
+static int64_t spawn_ring_capacity(const weapon_info& wi, const spawn_weapon_info& spawn, SpawnLayoutContext& ctx)
+{
+	if (spawn_rate_can_rise(wi))
+	{
+		return SPAWN_LIFE_UNBOUNDED;
+	}
+	int64_t children_life = 0;
+	for (int child = spawn.spawn_wep_index, k = 0; (child >= 0) && (k < weapon_info_size());
+		 child = Weapon_info[child].failure_sub, k++)
+	{
+		const int64_t life = spawned_weapon_longest_life(child, ctx);
+		children_life = ((life == SPAWN_LIFE_UNBOUNDED) || (children_life == SPAWN_LIFE_UNBOUNDED))
+			? SPAWN_LIFE_UNBOUNDED
+			: std::max(children_life, life);
+	}
+	const int64_t interval_ms = std::max<int64_t>(1, fl2i(spawn.spawn_interval * MILLISECONDS_PER_SECOND));
+	int64_t capacity = SPAWN_LIFE_UNBOUNDED;
+	for (const int64_t life : {children_life, spawned_weapon_own_life(wi)})
+	{
+		if (life != SPAWN_LIFE_UNBOUNDED)
+		{
+			const int64_t batches = (life + SPAWN_CLIENT_GRACE_MS) / interval_ms + 1;
+			capacity = (capacity == SPAWN_LIFE_UNBOUNDED) ? batches : std::min(capacity, batches);
+		}
+	}
+	return capacity;
+}
+
 // Recursion depth is bounded by the number of weapon classes: each class is laid out once, and a class already in
 // progress (a spawn cycle) counts as reserving nothing inside itself.
-static int compute_spawn_signature_span(int weapon_index, SCP_vector<SpawnLayoutState>& states, SCP_vector<SpawnLayoutState>& life_states, SCP_vector<int64_t>& lives)
+static int compute_spawn_signature_span(int weapon_index, SpawnLayoutContext& ctx)
 {
 	auto& wi = Weapon_info[weapon_index];
 	if (!wi.wi_flags[Weapon::Info_Flags::Spawn])
 	{
 		return 0;
 	}
-	if (states[weapon_index] == SpawnLayoutState::InProgress)
+	if (ctx.span_states[weapon_index] == SpawnLayoutState::InProgress)
 	{
-		mprintf(("Weapon '%s' spawns itself through its children, so its children's network signatures can overlap in multiplayer.\n", wi.name));
+		mprintf(("Weapon '%s' spawns itself, so its children's network signatures can overlap in multiplayer.\n",
+			wi.name));
+		wi.spawn_signatures_capped = true;
 		return 0;
 	}
-	if (states[weapon_index] == SpawnLayoutState::Done)
+	if (ctx.span_states[weapon_index] == SpawnLayoutState::Done)
 	{
 		return wi.spawn_signature_span;
 	}
-	states[weapon_index] = SpawnLayoutState::InProgress;
-
-	int64_t detonation_slots = 0;
+	ctx.span_states[weapon_index] = SpawnLayoutState::InProgress;
 	wi.spawn_signatures_capped = false;
+
+	bool capped = false;
+	int64_t detonation_slots = 0;
 	for (int i = 0; i < wi.num_spawn_weapons_defined; i++)
 	{
 		auto& spawn = wi.spawn_info[i];
-		spawn.spawn_slot_width = spawn_child_width(spawn.spawn_wep_index, states, life_states, lives);
-		const int64_t batch_slots = static_cast<int64_t>(std::max(0, static_cast<int>(spawn.spawn_count))) * spawn.spawn_slot_width;
-		wi.spawn_signatures_capped |= batch_slots > MAX_SPAWN_SIGNATURE_SPAN;
+		spawn.spawn_slot_width = spawn_child_width(spawn.spawn_wep_index, ctx, capped);
+		const int64_t count = std::max(0, static_cast<int>(spawn.spawn_count));
+		const int64_t batch_slots = count * spawn.spawn_slot_width;
+		capped |= batch_slots > MAX_SPAWN_SIGNATURE_SPAN;
 		spawn.spawn_batch_slots = static_cast<int>(std::min<int64_t>(batch_slots, MAX_SPAWN_SIGNATURE_SPAN));
 		spawn.spawn_batch_capacity = 1;
 		if (spawn.spawn_interval < MINIMUM_SPAWN_INTERVAL)
@@ -4511,14 +4579,7 @@ static int compute_spawn_signature_span(int weapon_index, SCP_vector<SpawnLayout
 	wi.spawn_pierce_regions = (wi.pierce_objects && wi.spawn_children_on_pierce) ? MAX_SPAWN_PIERCE_REGIONS : 0;
 	wi.spawn_detonation_slots = static_cast<int>(std::min<int64_t>(detonation_slots, MAX_SPAWN_SIGNATURE_SPAN));
 	int64_t span = detonation_slots * (1 + wi.spawn_pierce_regions);
-	wi.spawn_signatures_capped |= span > MAX_SPAWN_SIGNATURE_SPAN;
 
-	// a parent that never ages keeps spawning; one spawned as a child can live 1 + lifetime_variation_factor_when_child longer
-	const int64_t parent_life = (wi.is_mine() || wi.wi_flags[Weapon::Info_Flags::Local_ssm]) ? SPAWN_LIFE_UNBOUNDED
-		: static_cast<int64_t>(std::max(wi.lifetime, wi.life_max) * (1.0f + wi.lifetime_variation_factor_when_child) * MILLISECONDS_PER_SECOND);
-
-	// batches k and k + capacity share slots, which is safe once batch k's children and their descendants are dead, or
-	// once the parent can no longer reach batch k + capacity
 	for (int i = 0; i < wi.num_spawn_weapons_defined; i++)
 	{
 		auto& spawn = wi.spawn_info[i];
@@ -4526,26 +4587,11 @@ static int compute_spawn_signature_span(int weapon_index, SCP_vector<SpawnLayout
 		{
 			continue;
 		}
-		const int64_t interval_ms = std::max<int64_t>(1, fl2i(spawn.spawn_interval * MILLISECONDS_PER_SECOND));
-		int64_t children_life = 0;
-		for (int child = spawn.spawn_wep_index, k = 0; (child >= 0) && (k < weapon_info_size()); child = Weapon_info[child].failure_sub, k++)
-		{
-			const int64_t life = spawned_weapon_longest_life(child, life_states, lives);
-			children_life = (life == SPAWN_LIFE_UNBOUNDED || children_life == SPAWN_LIFE_UNBOUNDED) ? SPAWN_LIFE_UNBOUNDED : std::max(children_life, life);
-		}
 		const int64_t room = std::max<int64_t>(1, (MAX_SPAWN_SIGNATURE_SPAN - span) / spawn.spawn_batch_slots);
-		int64_t capacity = -1;
-		for (const int64_t life : {children_life, parent_life})
+		int64_t capacity = spawn_ring_capacity(wi, spawn, ctx);
+		if ((capacity == SPAWN_LIFE_UNBOUNDED) || (capacity > room))
 		{
-			if (life != SPAWN_LIFE_UNBOUNDED)
-			{
-				const int64_t batches = (life + SPAWN_CLIENT_GRACE_MS) / interval_ms + 1;
-				capacity = (capacity < 0) ? batches : std::min(capacity, batches);
-			}
-		}
-		if ((capacity < 0) || (capacity > room))
-		{
-			wi.spawn_signatures_capped = true;
+			capped = true;
 			capacity = room;
 		}
 		spawn.spawn_batch_capacity = static_cast<int>(capacity);
@@ -4553,12 +4599,15 @@ static int compute_spawn_signature_span(int weapon_index, SCP_vector<SpawnLayout
 		span += capacity * spawn.spawn_batch_slots;
 	}
 
+	capped |= span > MAX_SPAWN_SIGNATURE_SPAN;
+	wi.spawn_signatures_capped |= capped;
 	if (wi.spawn_signatures_capped)
 	{
-		mprintf(("Weapon '%s' has more spawned children than its %d network signatures can keep apart in multiplayer.\n", wi.name, MAX_SPAWN_SIGNATURE_SPAN));
+		mprintf(("Weapon '%s' has more spawned children than %d network signatures can keep apart in multiplayer.\n",
+			wi.name, MAX_SPAWN_SIGNATURE_SPAN));
 	}
 	wi.spawn_signature_span = static_cast<int>(std::min<int64_t>(span, MAX_SPAWN_SIGNATURE_SPAN));
-	states[weapon_index] = SpawnLayoutState::Done;
+	ctx.span_states[weapon_index] = SpawnLayoutState::Done;
 	return wi.spawn_signature_span;
 }
 
@@ -4568,12 +4617,13 @@ static int compute_spawn_signature_span(int weapon_index, SCP_vector<SpawnLayout
  */
 void compute_spawn_signature_spans()
 {
-	SCP_vector<SpawnLayoutState> states(weapon_info_size(), SpawnLayoutState::Unvisited);
-	SCP_vector<SpawnLayoutState> life_states(weapon_info_size(), SpawnLayoutState::Unvisited);
-	SCP_vector<int64_t> lives(weapon_info_size(), SPAWN_LIFE_UNBOUNDED);
+	SpawnLayoutContext ctx;
+	ctx.span_states.assign(weapon_info_size(), SpawnLayoutState::Unvisited);
+	ctx.life_states.assign(weapon_info_size(), SpawnLayoutState::Unvisited);
+	ctx.lives.assign(weapon_info_size(), SPAWN_LIFE_UNBOUNDED);
 	for (int i = 0; i < weapon_info_size(); i++)
 	{
-		compute_spawn_signature_span(i, states, life_states, lives);
+		compute_spawn_signature_span(i, ctx);
 	}
 }
 
@@ -7519,7 +7569,8 @@ int weapon_create( const vec3d *pos, const matrix *porient, int weapon_type, int
 		// reserve the signatures after this one for the spawned children, so that no other weapon takes them
 		if (wip->wi_flags[Weapon::Info_Flags::Spawn])
 		{
-			multi_set_network_signature(multi_non_permanent_signature_after(Objects[objnum].net_signature, 1 + wip->spawn_signature_span), MULTI_SIG_NON_PERMANENT);
+			const auto past_children = multi_non_permanent_signature_after(Objects[objnum].net_signature, 1 + wip->spawn_signature_span);
+			multi_set_network_signature(past_children, MULTI_SIG_NON_PERMANENT);
 		}
 		// for multiplayer clients, when creating lasers, add some more life to the lasers.  This helps
 		// to overcome some problems associated with lasers dying on client machine before they get message
@@ -7866,7 +7917,8 @@ void spawn_child_weapons(object *objp, int spawn_index_override, bool on_pierce)
 	{
 		if (!detonate_spawn)
 		{
-			spawn_batch = wp->spawn_batches[spawn_index_override]++ % wip->spawn_info[spawn_index_override].spawn_batch_capacity;
+			const int ring = wip->spawn_info[spawn_index_override].spawn_batch_capacity;
+			spawn_batch = wp->spawn_batches[spawn_index_override]++ % ring;
 		}
 		else if (on_pierce && (wip->spawn_pierce_regions > 0))
 		{
@@ -7939,14 +7991,16 @@ void spawn_child_weapons(object *objp, int spawn_index_override, bool on_pierce)
 			vec3d	tvec, pos;
 			matrix	orient;
 
-			// a count curve above 1 makes more children than slots: the extras share their batch's signatures but not its seeds
-			const int64_t child_slot = first_slot + (j % std::max(1, static_cast<int>(spawn.spawn_count))) * spawn.spawn_slot_width;
+			// a count curve above 1 makes more children than slots: the extras share their batch's signatures, not its seeds
+			const int slot_count = std::max(1, static_cast<int>(spawn.spawn_count));
+			const int64_t child_slot = first_slot + (j % slot_count) * spawn.spawn_slot_width;
 			const int64_t seed_slot = first_slot + static_cast<int64_t>(j) * spawn.spawn_slot_width;
 			// static_rand_cone reads up to three values from its seed, so neighboring children's seeds are three apart
 			const int child_seed = objp->net_signature + 3 * static_cast<int>(seed_slot % 0x10000 + 1);
 			if ((Game_mode & GM_MULTIPLAYER) && (wip->spawn_signature_span > 0))
 			{
-				multi_set_network_signature(multi_non_permanent_signature_after(objp->net_signature, 1 + static_cast<int>(child_slot % wip->spawn_signature_span)), MULTI_SIG_NON_PERMANENT);
+				const int wrapped_slot = static_cast<int>(child_slot % wip->spawn_signature_span);
+				multi_set_network_signature(multi_non_permanent_signature_after(objp->net_signature, 1 + wrapped_slot), MULTI_SIG_NON_PERMANENT);
 			}
 
 			// Compute spawn direction.

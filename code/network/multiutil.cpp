@@ -243,7 +243,8 @@ void multi_set_network_signature( ushort signature, int what_kind )
 
 ushort multi_non_permanent_signature_after( ushort signature, int offset )
 {
-	Assertion(offset >= 0 && offset <= NPERM_SIG_MAX - NPERM_SIG_MIN, "Invalid non-permanent signature offset %d.", offset);
+	Assertion(offset >= 0 && offset <= NPERM_SIG_MAX - NPERM_SIG_MIN,
+		"Invalid non-permanent signature offset %d.", offset);
 	int next = signature + offset;
 	if (next > NPERM_SIG_MAX)
 	{

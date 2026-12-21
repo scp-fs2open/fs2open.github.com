@@ -625,6 +625,10 @@ public:
 		return !curves[static_cast<std::underlying_type_t<output_enum>>(output)].empty();
 	}
 
+	size_t curve_count(output_enum output) const {
+		return curves[static_cast<std::underlying_type_t<output_enum>>(output)].size();
+	}
+
 	float get_output(output_enum output, const input_type& input, const modular_curves_entry_instance* instance = nullptr) const {
 		float result = 1.f;
 
