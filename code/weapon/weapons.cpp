@@ -4445,10 +4445,9 @@ static int compute_spawn_signature_span(int weapon_index, SCP_vector<SpawnLayout
 	}
 	states[weapon_index] = SpawnLayoutState::InProgress;
 
-	// every child is laid out before this weapon's own fields are written, so a cycle cannot overwrite them
 	int widths[MAX_SPAWN_TYPES_PER_WEAPON];
 	for (int i = 0; i < wi.num_spawn_weapons_defined; i++) {
-		widths[i] = std::min(spawn_child_width(wi.spawn_info[i].spawn_wep_index, states), MAX_SPAWN_SIGNATURE_SPAN + 1);
+		widths[i] = spawn_child_width(wi.spawn_info[i].spawn_wep_index, states);
 	}
 
 	int64_t detonation_slots = 0;
@@ -4459,12 +4458,17 @@ static int compute_spawn_signature_span(int weapon_index, SCP_vector<SpawnLayout
 		const int64_t batch_slots = static_cast<int64_t>(std::max(0, static_cast<int>(spawn.spawn_count))) * widths[i];
 
 		if (spawn.spawn_interval >= MINIMUM_SPAWN_INTERVAL) {
-			// the first batch spawns as soon as the delay ends, and a client keeps a missile up to 2 seconds past its
-			// life while it waits for the server
-			const float longest_life =
-				std::max(wi.lifetime, wi.life_max) - std::max(spawn.spawn_interval_delay, 0.0f) + 2.0f;
-			spawn.spawn_batch_capacity =
-				std::clamp(fl2i(longest_life / spawn.spawn_interval) + 1, 1, MAX_SPAWN_BATCH_CAPACITY);
+			// the first batch spawns as soon as the weapon exists, whatever its +Delay, and a client keeps a missile up to
+			// 2 seconds past its life while it waits for the server
+			const float longest_life = std::max(wi.lifetime, wi.life_max) + 2.0f;
+			const int batches = fl2i(longest_life / spawn.spawn_interval) + 1;
+			if (batches > MAX_SPAWN_BATCH_CAPACITY) {
+				Warning(LOCATION,
+					"Weapon '%s' can spawn %d interval batches; multiplayer gives %d of them their own network signatures, "
+					"and later batches reuse the first ones'.\n",
+					wi.name, batches, MAX_SPAWN_BATCH_CAPACITY);
+			}
+			spawn.spawn_batch_capacity = std::clamp(batches, 1, MAX_SPAWN_BATCH_CAPACITY);
 			spawn.spawn_slot_offset = static_cast<int>(std::min<int64_t>(interval_slots, MAX_SPAWN_SIGNATURE_SPAN));
 			interval_slots += batch_slots * spawn.spawn_batch_capacity;
 		} else {
@@ -4488,7 +4492,7 @@ static int compute_spawn_signature_span(int weapon_index, SCP_vector<SpawnLayout
 	const int64_t span = detonation_region + interval_slots;
 	if (span > MAX_SPAWN_SIGNATURE_SPAN) {
 		Warning(LOCATION,
-			"Weapon %s would reserve %lld network signatures for its spawned children; multiplayer reserves %d, so "
+			"Weapon '%s' would reserve %lld network signatures for its spawned children; multiplayer reserves %d, so "
 			"some of its children will share signatures.\n",
 			wi.name,
 			static_cast<long long>(span),
