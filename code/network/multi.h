@@ -85,6 +85,8 @@ class player;
 //                           Post-sync data: left out dying ships
 //                           Ship depart packet: also sent when a warp-out ends, and a client that isn't warping that
 //                             ship out itself removes it then
+//                           In-game join: AI info (dock and undock) and repair info packets for what differs from the
+//                             mission file follow the joiner's ship list
 //              12/14/2026 - In-game join ships packet carries each ship's class, which the joiner applies before the ship's flags,
 //                            and every parse object a class swap changed
 //              12/14/2026 - Event updates carry a flag byte in place of the formula, and the event's timestamp, and go

@@ -127,7 +127,7 @@ static bool ingame_join_lists_ship(const object* objp)
 static object* ingame_listed_ship(const char* name)
 {
 	auto entry = ship_registry_get(name);
-	object* objp = (entry != nullptr && entry->status == ShipStatus::PRESENT) ? entry->objp_or_null() : nullptr;
+	object* const objp = (entry != nullptr && entry->status == ShipStatus::PRESENT) ? entry->objp_or_null() : nullptr;
 	return (objp != nullptr && ingame_join_lists_ship(objp)) ? objp : nullptr;
 }
 
@@ -150,23 +150,23 @@ static ParsedDock ingame_parsed_dock(object* first, p_object* first_parsed, obje
 		return ParsedDock::NONE;
 	}
 
-	char* first_name = dock_find_dockpoint_used_by_object(first_parsed, second_parsed);
-	char* second_name = dock_find_dockpoint_used_by_object(second_parsed, first_parsed);
+	const char* const first_name = dock_find_dockpoint_used_by_object(first_parsed, second_parsed);
+	const char* const second_name = dock_find_dockpoint_used_by_object(second_parsed, first_parsed);
 	if (first_name == nullptr || second_name == nullptr) {
 		return ParsedDock::NONE;
 	}
 
-	int first_dockpoint =
+	const int first_dockpoint =
 		model_find_dock_name_index(Ship_info[Ships[first->instance].ship_info_index].model_num, first_name);
-	int second_dockpoint =
+	const int second_dockpoint =
 		model_find_dock_name_index(Ship_info[Ships[second->instance].ship_info_index].model_num, second_name);
 
 	if (first_dockpoint < 0 || second_dockpoint < 0) {
 		return ParsedDock::NONE;
 	}
 
-	bool same = dock_find_dockpoint_used_by_object(first, second) == first_dockpoint &&
-				dock_find_dockpoint_used_by_object(second, first) == second_dockpoint;
+	const bool same = dock_find_dockpoint_used_by_object(first, second) == first_dockpoint &&
+					  dock_find_dockpoint_used_by_object(second, first) == second_dockpoint;
 	return same ? ParsedDock::SAME : ParsedDock::DIFFERENT;
 }
 
@@ -184,49 +184,40 @@ static void ingame_send_dock_update(net_player* player, object* objp, object* ot
 static void ingame_send_dock_changes(net_player* player)
 {
 	for (auto so : list_range(&Ship_obj_list)) {
-		object* objp = &Objects[so->objnum];
-		p_object* p_objp = ingame_parse_object(objp);
+		object* const objp = &Objects[so->objnum];
+		p_object* const p_objp = ingame_parse_object(objp);
 		if (!ingame_join_lists_ship(objp) || p_objp == nullptr) {
 			continue;
 		}
 
 		for (p_dock_instance* ptr = p_objp->dock_list; ptr != nullptr; ptr = ptr->next) {
-			object* other_objp = ingame_listed_ship(ptr->docked_objp->name);
+			object* const other_objp = ingame_listed_ship(ptr->docked_objp->name);
 			if (other_objp == nullptr || OBJ_INDEX(other_objp) <= OBJ_INDEX(objp)) {
 				continue;
 			}
 
-			// a pair that is apart now is undocked whatever its dockpoints; one still docked only if they moved
-			ParsedDock parsed = ingame_parsed_dock(objp, p_objp, other_objp, ptr->docked_objp);
-
-			// the joiner has no dock at a dockpoint its ship's current model lacks: it was never made, or the class
-			// change undid it
-			if (parsed == ParsedDock::NONE) {
-				continue;
-			}
-
-			bool moved = parsed == ParsedDock::DIFFERENT;
-			if (!dock_check_find_direct_docked_object(objp, other_objp) || moved) {
+			// NONE needs no undock: the joiner never made that dock, or its own class change undid it
+			if (ingame_parsed_dock(objp, p_objp, other_objp, ptr->docked_objp) == ParsedDock::DIFFERENT) {
 				ingame_send_dock_update(player, objp, other_objp, AI_UPDATE_UNDOCK);
 			}
 		}
 	}
 
 	for (auto so : list_range(&Ship_obj_list)) {
-		object* objp = &Objects[so->objnum];
+		object* const objp = &Objects[so->objnum];
 		if (!ingame_join_lists_ship(objp)) {
 			continue;
 		}
 
-		p_object* p_objp = ingame_parse_object(objp);
+		p_object* const p_objp = ingame_parse_object(objp);
 
 		for (dock_instance* ptr = objp->dock_list; ptr != nullptr; ptr = ptr->next) {
-			object* other_objp = ptr->docked_objp;
+			object* const other_objp = ptr->docked_objp;
 			if (OBJ_INDEX(other_objp) <= OBJ_INDEX(objp) || !ingame_join_lists_ship(other_objp)) {
 				continue;
 			}
 
-			p_object* other_p_objp = ingame_parse_object(other_objp);
+			p_object* const other_p_objp = ingame_parse_object(other_objp);
 
 			if (ingame_parsed_dock(objp, p_objp, other_objp, other_p_objp) != ParsedDock::SAME) {
 				ingame_send_dock_update(player, objp, other_objp, AI_UPDATE_DOCK);
@@ -243,7 +234,7 @@ static void ingame_send_support_call(net_player* player)
 	}
 
 	for (int i = 0; i < Num_arriving_repair_targets; i++) {
-		object* objp = ingame_listed_ship(Arriving_repair_targets[i]);
+		object* const objp = ingame_listed_ship(Arriving_repair_targets[i]);
 		if (objp != nullptr) {
 			mprintf(("Join resend support call: %s\n", Ships[objp->instance].ship_name));
 			send_repair_info_packet(objp, nullptr, REPAIR_INFO_QUEUE, player);
