@@ -357,7 +357,7 @@ TEST_F(SpawnSignatureLayoutTest, a_negative_variation_factor_counts_by_its_size)
 	EXPECT_EQ(Weapon_info[parent].spawn_info[0].spawn_batch_capacity, 17);
 }
 
-TEST_F(SpawnSignatureLayoutTest, only_spawn_rate_curves_beyond_delay_ones_count_as_unbounded)
+TEST_F(SpawnSignatureLayoutTest, a_rate_curve_beyond_the_delay_ones_is_sized_from_lifetimes_and_capped)
 {
 	Curves.emplace_back(Curve("SpawnSignatureLayoutTestRate"));
 	const int curve = static_cast<int>(Curves.size()) - 1;
@@ -376,7 +376,32 @@ TEST_F(SpawnSignatureLayoutTest, only_spawn_rate_curves_beyond_delay_ones_count_
 
 	EXPECT_EQ(Weapon_info[delayed].spawn_info[0].spawn_batch_capacity, 7);
 	EXPECT_FALSE(Weapon_info[delayed].spawn_signatures_capped);
+	EXPECT_EQ(Weapon_info[sped_up].spawn_info[0].spawn_batch_capacity, 7);
 	EXPECT_TRUE(Weapon_info[sped_up].spawn_signatures_capped);
+}
+
+TEST_F(SpawnSignatureLayoutTest, unbounded_rings_share_what_bounded_rings_leave_whatever_the_table_order)
+{
+	const int parent = add_weapon(1.0f);
+	Weapon_info[parent].wi_flags.set(Weapon::Info_Flags::Mine);
+	const int mine = add_weapon(1.0f);
+	Weapon_info[mine].wi_flags.set(Weapon::Info_Flags::Mine);
+	const int bolt = add_weapon(1.0f);
+	add_spawn(parent, mine, 2, 0.5f);
+	add_spawn(parent, bolt, 2, 0.5f);
+	add_spawn(parent, mine, 2, 0.5f);
+
+	compute_spawn_signature_spans();
+
+	const auto& wi = Weapon_info[parent];
+	// the bolt lives (1000 + 2000) / 500 + 1 = 7 batches of 2; the mines split the remaining 1010 slots
+	EXPECT_EQ(wi.spawn_info[1].spawn_batch_capacity, 7);
+	EXPECT_EQ(wi.spawn_info[1].spawn_slot_offset, 0);
+	EXPECT_EQ(wi.spawn_info[0].spawn_batch_capacity, 505 / 2);
+	EXPECT_EQ(wi.spawn_info[0].spawn_slot_offset, 14);
+	EXPECT_EQ(wi.spawn_info[2].spawn_batch_capacity, 505 / 2);
+	EXPECT_EQ(wi.spawn_info[2].spawn_slot_offset, 14 + 2 * (505 / 2));
+	EXPECT_TRUE(wi.spawn_signatures_capped);
 }
 
 TEST_F(SpawnSignatureLayoutTest, a_weapon_that_spawns_itself_gets_a_finite_layout)
