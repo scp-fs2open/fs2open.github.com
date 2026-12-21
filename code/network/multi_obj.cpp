@@ -900,9 +900,7 @@ void multi_ship_record_signal_update(int objnum, TIMESTAMP lower_time_limit, TIM
 	}
 }
 
-SCP_vector<int> multi_ship_record_frames_between(const TIMESTAMP* timestamps,
-	const TIMESTAMP lower_time_limit,
-	const TIMESTAMP upper_time_limit)
+SCP_vector<int> multi_ship_record_frames_between(const TIMESTAMP (&timestamps)[MAX_FRAMES_RECORDED], TIMESTAMP lower_time_limit, TIMESTAMP upper_time_limit)
 {
 	SCP_vector<int> frames;
 
