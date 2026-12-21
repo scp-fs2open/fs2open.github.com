@@ -90,12 +90,12 @@ class SpawnSignatureLayoutTest : public ::testing::Test {
 		return static_cast<int>(Weapon_info.size()) - 1;
 	}
 
-	static void add_spawn(int parent, int child, int count, float interval = -1.0f)
+	static void add_spawn(int spawner, int spawned, int count, float interval = -1.0f)
 	{
-		auto& wi = Weapon_info[parent];
+		auto& wi = Weapon_info[spawner];
 		wi.wi_flags.set(Weapon::Info_Flags::Spawn);
 		auto& spawn = wi.spawn_info[wi.num_spawn_weapons_defined++];
-		spawn.spawn_wep_index = static_cast<short>(child);
+		spawn.spawn_wep_index = static_cast<short>(spawned);
 		spawn.spawn_count = static_cast<short>(count);
 		spawn.spawn_interval = interval;
 	}
