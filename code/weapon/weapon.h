@@ -1079,8 +1079,14 @@ void maybe_play_conditional_impacts(const std::array<std::optional<ConditionData
 bool weapon_hit( object* weapon_obj, object* impacted_obj, const vec3d* hitpos, int quadrant = -1 );
 void spawn_child_weapons( object *objp, int spawn_index_override = -1, bool on_pierce = false);
 
-// lays out the network signatures each spawning weapon class reserves for its children; called after all weapon tables load
+/**
+ * Lay out the network signatures each spawning weapon class reserves for its children, after all weapon tables load,
+ * so that every machine gives a child the same signature from its parent's alone, whatever was rolled or spawned before it.
+ */
 void compute_spawn_signature_spans();
+
+// the signature slot, counted from the parent's signature + 1, of child `child` in detonation region or interval batch `region`
+int64_t weapon_spawn_child_slot(const weapon_info& wi, int entry, int region, int child);
 
 // call to detonate a weapon. essentially calls weapon_hit() with other_obj as NULL, and sends a packet in multiplayer
 void weapon_detonate(object *objp);

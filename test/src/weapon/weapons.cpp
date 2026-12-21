@@ -73,8 +73,14 @@ TEST(WeaponInfoCloneTest, copies_members) {
 // The signature layout has to come out the same on every machine, and later spawn features will change it.
 class SpawnSignatureLayoutTest : public ::testing::Test {
  protected:
-	void SetUp() override { Weapon_info.clear(); }
-	void TearDown() override { Weapon_info.clear(); }
+	void SetUp() override
+	{
+		Weapon_info.clear();
+	}
+	void TearDown() override
+	{
+		Weapon_info.clear();
+	}
 
 	static int add_weapon(float lifetime)
 	{
@@ -245,6 +251,42 @@ TEST_F(SpawnSignatureLayoutTest, pierce_spawns_get_their_own_regions_after_the_f
 
 	EXPECT_EQ(Weapon_info[parent].spawn_pierce_regions, 4);
 	EXPECT_EQ(Weapon_info[parent].spawn_signature_span, 5 * (1 + 4));
+}
+
+TEST_F(SpawnSignatureLayoutTest, piercing_alone_gets_no_pierce_regions)
+{
+	const int parent = add_weapon(5.0f);
+	Weapon_info[parent].pierce_objects = true;
+	const int child = add_weapon(1.0f);
+	add_spawn(parent, child, 5);
+
+	compute_spawn_signature_spans();
+
+	EXPECT_EQ(Weapon_info[parent].spawn_pierce_regions, 0);
+	EXPECT_EQ(Weapon_info[parent].spawn_signature_span, 5);
+}
+
+TEST_F(SpawnSignatureLayoutTest, a_childs_slot_follows_its_entry_region_and_index)
+{
+	// two detonation entries (3 + 2 slots per region), piercing, and an interval entry of 2 children
+	const int parent = add_weapon(60.0f);
+	Weapon_info[parent].pierce_objects = true;
+	Weapon_info[parent].spawn_children_on_pierce = true;
+	const int child = add_weapon(1.0f);
+	add_spawn(parent, child, 3);
+	add_spawn(parent, child, 2);
+	add_spawn(parent, child, 2, 0.5f);
+
+	compute_spawn_signature_spans();
+
+	const auto& wi = Weapon_info[parent];
+	EXPECT_EQ(weapon_spawn_child_slot(wi, 0, 0, 2), 2);
+	EXPECT_EQ(weapon_spawn_child_slot(wi, 1, 0, 0), 3);
+	// pierce region 1 starts after the final detonation's 5 slots
+	EXPECT_EQ(weapon_spawn_child_slot(wi, 1, 1, 1), 3 + 5 + 1);
+	// the interval ring starts after the 5 detonation regions of 5 slots
+	EXPECT_EQ(weapon_spawn_child_slot(wi, 2, 0, 0), 25);
+	EXPECT_EQ(weapon_spawn_child_slot(wi, 2, 3, 1), 25 + 3 * 2 + 1);
 }
 
 TEST_F(SpawnSignatureLayoutTest, a_reservation_past_the_limit_is_capped)

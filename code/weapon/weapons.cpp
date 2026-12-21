@@ -4603,10 +4603,6 @@ static int compute_spawn_signature_span(int weapon_index, SpawnLayoutContext& ct
 	return wi.spawn_signature_span;
 }
 
-/**
- * Lay out the network signatures each spawning weapon reserves for its children, so that every machine gives a child
- * the same signature from its parent's alone, whatever was rolled or spawned before it.
- */
 void compute_spawn_signature_spans()
 {
 	SpawnLayoutContext ctx;
@@ -4617,6 +4613,14 @@ void compute_spawn_signature_spans()
 	{
 		compute_spawn_signature_span(i, ctx);
 	}
+}
+
+int64_t weapon_spawn_child_slot(const weapon_info& wi, int entry, int region, int child)
+{
+	const auto& spawn = wi.spawn_info[entry];
+	const bool interval = spawn.spawn_interval >= MINIMUM_SPAWN_INTERVAL;
+	const int64_t region_slots = interval ? spawn.spawn_batch_slots : wi.spawn_detonation_slots;
+	return spawn.spawn_slot_offset + region * region_slots + static_cast<int64_t>(child) * spawn.spawn_slot_width;
 }
 
 static char Default_cmeasure_name[NAME_LENGTH] = "";
@@ -7904,18 +7908,21 @@ void spawn_child_weapons(object *objp, int spawn_index_override, bool on_pierce)
 	// as opposed to continuous spawn
 	const bool detonate_spawn = spawn_index_override == -1;
 
-	// counted before anything below can stop the spawn, so that every machine numbers the batches alike
+	// counted before anything below can stop the spawn, so that every machine numbers the batches alike; the seeds
+	// follow the unwrapped count, so a batch that reuses a ring slot still flies in new directions
 	int spawn_batch = 0;
+	int seed_batch = 0;
 	if (wp != nullptr)
 	{
 		if (!detonate_spawn)
 		{
-			const int ring = wip->spawn_info[spawn_index_override].spawn_batch_capacity;
-			spawn_batch = wp->spawn_batches[spawn_index_override]++ % ring;
+			seed_batch = wp->spawn_batches[spawn_index_override]++;
+			spawn_batch = seed_batch % wip->spawn_info[spawn_index_override].spawn_batch_capacity;
 		}
 		else if (on_pierce && (wip->spawn_pierce_regions > 0))
 		{
-			spawn_batch = 1 + wp->pierce_spawns++ % wip->spawn_pierce_regions;
+			seed_batch = 1 + wp->pierce_spawns++;
+			spawn_batch = 1 + (seed_batch - 1) % wip->spawn_pierce_regions;
 		}
 	}
 
@@ -7975,8 +7982,8 @@ void spawn_child_weapons(object *objp, int spawn_index_override, bool on_pierce)
 		child_wip = &Weapon_info[child_id];
 
 		const auto& spawn = wip->spawn_info[i];
-		const int64_t batch_slots = detonate_spawn ? wip->spawn_detonation_slots : spawn.spawn_batch_slots;
-		const int64_t first_slot = spawn.spawn_slot_offset + spawn_batch * batch_slots;
+		// a count curve above 1 makes more children than slots: the extras share signatures, not seeds
+		const int slot_count = std::max(1, static_cast<int>(spawn.spawn_count));
 
 		for (int j = 0; j < spawn_count; j++)
 		{
@@ -7984,10 +7991,8 @@ void spawn_child_weapons(object *objp, int spawn_index_override, bool on_pierce)
 			vec3d	tvec, pos;
 			matrix	orient;
 
-			// a count curve above 1 makes more children than slots: the extras share signatures, not seeds
-			const int slot_count = std::max(1, static_cast<int>(spawn.spawn_count));
-			const int64_t child_slot = first_slot + (j % slot_count) * spawn.spawn_slot_width;
-			const int64_t seed_slot = first_slot + static_cast<int64_t>(j) * spawn.spawn_slot_width;
+			const int64_t child_slot = weapon_spawn_child_slot(*wip, i, spawn_batch, j % slot_count);
+			const int64_t seed_slot = weapon_spawn_child_slot(*wip, i, seed_batch, j);
 			// static_rand_cone reads up to three values from its seed, so neighboring children's seeds are three apart
 			const int child_seed = objp->net_signature + 3 * static_cast<int>(seed_slot % 0x10000 + 1);
 			if ((Game_mode & GM_MULTIPLAYER) && (wip->spawn_signature_span > 0))
