@@ -4464,8 +4464,9 @@ static int compute_spawn_signature_span(int weapon_index, SCP_vector<SpawnLayout
 			const int batches = fl2i(longest_life / spawn.spawn_interval) + 1;
 			if (batches > MAX_SPAWN_BATCH_CAPACITY) {
 				Warning(LOCATION,
-					"Weapon '%s' can spawn %d interval batches; multiplayer gives %d of them their own network signatures, "
-					"and later batches reuse the first ones'.\n",
+					"Weapon '%s' can spawn %d interval batches, but multiplayer gives only %d of them their own network "
+					"signatures, so later children can share signatures with earlier ones still alive. If this weapon is "
+					"used in multiplayer, please report it to the SCP coders so MAX_SPAWN_BATCH_CAPACITY can be raised.\n",
 					wi.name, batches, MAX_SPAWN_BATCH_CAPACITY);
 			}
 			spawn.spawn_batch_capacity = std::clamp(batches, 1, MAX_SPAWN_BATCH_CAPACITY);
@@ -4492,8 +4493,9 @@ static int compute_spawn_signature_span(int weapon_index, SCP_vector<SpawnLayout
 	const int64_t span = detonation_region + interval_slots;
 	if (span > MAX_SPAWN_SIGNATURE_SPAN) {
 		Warning(LOCATION,
-			"Weapon '%s' would reserve %lld network signatures for its spawned children; multiplayer reserves %d, so "
-			"some of its children will share signatures.\n",
+			"Weapon '%s' would reserve %lld network signatures for its spawned children, but multiplayer reserves at "
+			"most %d, so some of its children will share signatures. If this weapon is used in multiplayer, please "
+			"report it to the SCP coders so MAX_SPAWN_SIGNATURE_SPAN can be raised.\n",
 			wi.name,
 			static_cast<long long>(span),
 			MAX_SPAWN_SIGNATURE_SPAN);
