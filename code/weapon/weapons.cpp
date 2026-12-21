@@ -541,7 +541,7 @@ void parse_wi_flags(weapon_info *weaponp)
     }
 }
 
-void parse_shockwave_info(shockwave_create_info *sci, const char *pre_char)
+void parse_shockwave_info(shockwave_create_info *sci, const char *pre_char, bool *only_affects_target_set = nullptr)
 {
 	SCP_string buf;
 
@@ -621,6 +621,9 @@ void parse_shockwave_info(shockwave_create_info *sci, const char *pre_char)
 	sprintf(buf, "%sShockwave Only Affects Target:", pre_char);
 	if(optional_string(buf.c_str())) {
 		stuff_boolean(&sci->only_affects_target);
+		if (only_affects_target_set != nullptr) {
+			*only_affects_target_set = true;
+		}
 	}
 
 	sprintf(buf, "%sShockwave Model:", pre_char);
@@ -1512,13 +1515,18 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 		stuff_float(&wip->untargeted_flak_range_penalty);
 	}
 
-	parse_shockwave_info(&wip->shockwave, "$");
+	bool sw_only_affects_target_set = false;
+	parse_shockwave_info(&wip->shockwave, "$", &sw_only_affects_target_set);
 
 	//Retain compatibility
 	if(first_time)
 	{
 		wip->dinky_shockwave = wip->shockwave;
 		wip->dinky_shockwave.damage *= Dinky_shockwave_default_multiplier;
+	}
+	else if (sw_only_affects_target_set)
+	{
+		wip->dinky_shockwave.only_affects_target = wip->shockwave.only_affects_target;
 	}
 
 	if(optional_string("$Dinky shockwave:"))

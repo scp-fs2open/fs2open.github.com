@@ -3311,7 +3311,8 @@ void ship_apply_global_damage(object *ship_objp, object *other_obj, const vec3d 
 
 		// world_hitpos use force_center for shockwave
 		// Goober5000 check for NULL
-		if (other_obj && (other_obj->type == OBJ_SHOCKWAVE) && (Ship_info[Ships[ship_objp->instance].ship_info_index].is_huge_ship()))
+		// if shockwaves damage subsystems by radius, use the blast center for every ship so the subsystem range is measured from the blast
+		if (other_obj && (other_obj->type == OBJ_SHOCKWAVE) && (Ship_info[Ships[ship_objp->instance].ship_info_index].is_huge_ship() || Shockwaves_damage_subsystems_by_radius))
 			world_hitpos = *force_center;
 
 		int wip_index = -1;
