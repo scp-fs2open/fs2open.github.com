@@ -37,7 +37,7 @@ TEST(SexpNetworkPacket, a_discarded_entry_costs_only_that_entry)
 	EXPECT_EQ(packet.get_next_operator(), unknown_op);
 	packet.sexp_discard_operator();
 	packet.finished_callback();
-	ASSERT_EQ(packet.sexp_bytes_left, 7);
+	ASSERT_EQ(packet.sexp_bytes_left, MIN_SEXP_PACKET_SIZE);
 
 	EXPECT_EQ(packet.get_next_operator(), next_op);
 	packet.finished_callback();
