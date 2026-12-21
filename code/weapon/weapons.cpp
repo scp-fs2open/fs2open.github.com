@@ -6651,9 +6651,13 @@ void weapon_process_post(object * obj, float frame_time)
 	// do continuous spawns
 	if (wip->wi_flags[Weapon::Info_Flags::Spawn]) {
 		for (int i = 0; i < wip->num_spawn_weapons_defined; i++) {
-			bool spawn = wp->last_spawn_time[i].isNever();
-			float rate_mult = wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::SPAWN_RATE_MULT, *wp, &wp->modular_curves_instance);
+			bool spawn = false;
+			const float rate_mult = wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::SPAWN_RATE_MULT,
+				*wp,
+				&wp->modular_curves_instance);
+			// a rate of 0 (such as +Delay before it elapses) holds off the first batch too
 			if (rate_mult > 0.f) {
+				spawn = wp->last_spawn_time[i].isNever();
 				int required_elapsed = fl2i((wip->spawn_info[i].spawn_interval / rate_mult) * MILLISECONDS_PER_SECOND);
 				spawn |= timestamp_elapsed(timestamp_delta(wp->last_spawn_time[i], required_elapsed));
 			}
