@@ -289,6 +289,20 @@ TEST_F(SpawnSignatureLayoutTest, a_childs_slot_follows_its_entry_region_and_inde
 	EXPECT_EQ(weapon_spawn_child_slot(wi, 2, 3, 1), 25 + 3 * 2 + 1);
 }
 
+TEST_F(SpawnSignatureLayoutTest, a_wide_child_spaces_out_its_siblings_slots)
+{
+	const int parent = add_weapon(5.0f);
+	const int child = add_weapon(2.0f);
+	const int grandchild = add_weapon(1.0f);
+	add_spawn(parent, child, 2);
+	add_spawn(child, grandchild, 2);
+
+	compute_spawn_signature_spans();
+
+	// each child holds itself and its own 2 children
+	EXPECT_EQ(weapon_spawn_child_slot(Weapon_info[parent], 0, 0, 1), 3);
+}
+
 TEST_F(SpawnSignatureLayoutTest, a_reservation_past_the_limit_is_capped)
 {
 	const int parent = add_weapon(5.0f);

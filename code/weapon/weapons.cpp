@@ -7992,7 +7992,8 @@ void spawn_child_weapons(object *objp, int spawn_index_override, bool on_pierce)
 			matrix	orient;
 
 			const int64_t child_slot = weapon_spawn_child_slot(*wip, i, spawn_batch, j % slot_count);
-			const int64_t seed_slot = weapon_spawn_child_slot(*wip, i, seed_batch, j);
+			const int64_t seed_slot = weapon_spawn_child_slot(*wip, i, seed_batch, j % slot_count) +
+				static_cast<int64_t>(j / slot_count) * wip->spawn_signature_span;
 			// static_rand_cone reads up to three values from its seed, so neighboring children's seeds are three apart
 			const int child_seed = objp->net_signature + 3 * static_cast<int>(seed_slot % 0x10000 + 1);
 			if ((Game_mode & GM_MULTIPLAYER) && (wip->spawn_signature_span > 0))
