@@ -837,7 +837,7 @@ void chatbox_add_line(const char *msg, int pid, int add_id)
 			i_chat.player_id = pid;
 			i_chat.indent = true;
 			i_chat.callsign[0] = '\0';
-			bool space_follows = (idx + 1 < n_lines) && (rest_str[idx + 1] != rest_str[idx] + rest_chars[idx]);
+			const bool space_follows = (idx + 1 < n_lines) && (rest_str[idx + 1] != rest_str[idx] + rest_chars[idx]);
 			chatbox_set_line_text(i_chat, rest_str[idx], rest_chars[idx], space_follows);
 
 			chat_box_add_chat_to_list(i_chat);

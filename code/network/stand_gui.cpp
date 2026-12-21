@@ -1369,9 +1369,9 @@ void std_gs_send_godstuff_message()
 	// get the text in the edit control
 	memset(txt,0,256);
 	// EM_GETLINE reads the most characters to copy from the buffer's first WORD, and does not add a terminator
-	WORD max_chars = static_cast<WORD>(CHATBOX_MAX_LEN - 1);
+	const WORD max_chars = static_cast<WORD>(CHATBOX_MAX_LEN - 1);
 	memcpy(txt, &max_chars, sizeof(max_chars));
-	auto copied = SendMessage(Godstuff_broadcast_text,EM_GETLINE,(WPARAM)0,(LPARAM)&txt[0]);
+	const auto copied = SendMessage(Godstuff_broadcast_text,EM_GETLINE,(WPARAM)0,(LPARAM)&txt[0]);
 	txt[copied] = '\0';
 	
 	// if the string is not zero length
