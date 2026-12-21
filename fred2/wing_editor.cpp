@@ -607,7 +607,7 @@ int wing_editor::update_data(int redraw)
 		}
 
 		strcpy_s(old_name, Wings[cur_wing].name);
-		string_copy(Wings[cur_wing].name, m_wing_name, NAME_LENGTH, 1);
+		string_copy(Wings[cur_wing].name, m_wing_name, NAME_LENGTH - 1, 1);
 
 		lcl_fred_replace_stuff(m_wing_display_name);
 

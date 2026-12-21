@@ -459,7 +459,7 @@ int prop_create(const matrix* orient, const vec3d* pos, int prop_type, const cha
 		// if generated name will be longer than allowable name, truncate the class section of the name by the overflow
 		int char_overflow = static_cast<int>(strlen(base_name) + strlen(suffix)) - (NAME_LENGTH - 1);
 		if (char_overflow > 0) {
-			propp->prop_name[strlen(base_name) - static_cast<size_t>(char_overflow)] = '\0';
+			SCP_truncate(propp->prop_name, strlen(base_name) - static_cast<size_t>(char_overflow));
 		}
 
 		// complete building the name by adding suffix number

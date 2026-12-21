@@ -2041,11 +2041,7 @@ SexpTreeModel::HelpTextResult SexpTreeModel::compute_help_text(int node_index, c
 
 					loc2 = strpbrk(loc, "\r\n");
 					if (loc2 != nullptr) {
-						size_t size = loc2 - loc;
-						strncpy(buffer, loc, size);
-						if (size < sizeof(buffer)) {
-							buffer[size] = '\0';
-						}
+						SCP_truncate_copy(buffer, SCP_string(loc, loc2 - loc));
 						display_number = false;
 					} else {
 						strcpy_s(buffer, loc);
@@ -2212,9 +2208,7 @@ SexpTreeModel::LabelEditResult SexpTreeModel::validate_label_edit(int node_index
 	}
 
 	// Truncate to TOKEN_LENGTH
-	if (result.resolved_text.size() >= TOKEN_LENGTH) {
-		result.resolved_text.resize(TOKEN_LENGTH - 1);
-	}
+	SCP_truncate(result.resolved_text, TOKEN_LENGTH - 1);
 
 	return result;
 }

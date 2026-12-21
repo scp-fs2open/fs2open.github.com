@@ -286,8 +286,7 @@ void multi_df_debrief_do(bool API_Access)
 		chatbox_render();
 
 		// draw the mission title
-		strncpy(buf, The_mission.name.c_str(), max_buf_len);
-		buf[max_buf_len] = '\0';
+		SCP_truncate_copy(buf, The_mission.name, max_buf_len);
 		font::force_fit_string(buf, max_buf_len, Kill_matrix_title_coords[gr_screen.res][2]);
 		gr_set_color_fast(&Color_bright_white);
 		gr_string(Kill_matrix_title_coords[gr_screen.res][0],
