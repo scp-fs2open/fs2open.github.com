@@ -9,7 +9,7 @@ namespace {
 void add_entry(SCP_vector<ubyte>& packet, const int op, const SCP_vector<ubyte>& args)
 {
 	const int op_wire = INTEL_INT(op);
-	const short count_wire = INTEL_SHORT(static_cast<short>(args.size()));
+	const auto count_wire = INTEL_SHORT(static_cast<short>(args.size()));
 	const auto op_bytes = reinterpret_cast<const ubyte*>(&op_wire);
 	const auto count_bytes = reinterpret_cast<const ubyte*>(&count_wire);
 
