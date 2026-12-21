@@ -7765,6 +7765,7 @@ int weapon_create( const vec3d *pos, const matrix *porient, int weapon_type, int
  * Spawn child weapons from object *objp.
  * Spawns all non-continuous spawn weapons when the overrides are -1 (on detonation)
  * When they are provided it is for continuous spawn weapons 
+ * on_pierce says a detonation spawn comes from a pierce rather than the weapon's final detonation
  */
 void spawn_child_weapons(object* objp, int spawn_index_override, bool on_pierce)
 {
@@ -8895,7 +8896,7 @@ void weapon_detonate(object *objp)
 	Assert((objp->type == OBJ_WEAPON) && (objp->instance >= 0));
 	if((objp->type != OBJ_WEAPON) || (objp->instance < 0)){
 		return;
-	}
+	}	
 
 	// send a detonate packet in multiplayer
 	if(MULTIPLAYER_MASTER){

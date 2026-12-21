@@ -3523,7 +3523,7 @@ void stuff_loadout_list(SCP_vector<loadout_row> &list, ParseLookupType lookup_ty
 			Num_unknown_loadout_classes++;
 		}
 		else if ((Game_mode & GM_MULTIPLAYER) && (lookup_type == ParseLookupType::MISSION_LOADOUT_WEAPON_LIST) && (Weapon_info[buf->index].spawn_signature_span > 300)){
-			Warning(LOCATION, "Weapon '%s' has more than 300 possible spawned weapons over its lifetime! This can cause issues for Multiplayer.", Weapon_info[buf->index].name);
+			Warning(LOCATION, "Weapon '%s' reserves more than 300 network signatures for its spawned weapons! This can cause issues for Multiplayer.", Weapon_info[buf->index].name);
 		}
 
 		if (!skip_this_entry) {
