@@ -8814,7 +8814,10 @@ bool weapon_hit( object* weapon_obj, object* impacted_obj, const vec3d* hitpos, 
 
 	const bool pierced = wip->pierce_objects && impacted_obj && impacted_obj->type != OBJ_WEAPON;
 
-	if (!wip->pierce_objects || wip->spawn_children_on_pierce || !impacted_obj) {
+	// a weapon can be hit again before it is removed (two collisions in one frame, or a detonate and a kill packet on a
+	// client), and its children must not spawn twice under the same signatures
+	if ((!wip->pierce_objects || wip->spawn_children_on_pierce || !impacted_obj) &&
+		!weapon_obj->flags[Object::Object_Flags::Should_be_dead]) {
 		// spawn weapons - note the change from FS 1 multiplayer.
 		if (wip->wi_flags[Weapon::Info_Flags::Spawn]) {
 			if (!((wip->wi_flags[Weapon::Info_Flags::Dont_spawn_if_shot]) && (Weapons[num].weapon_flags[Weapon::Weapon_Flags::Destroyed_by_weapon]))) {			// prevent spawning of children if shot down and the dont spawn if shot flag is set (DahBlount)
@@ -8887,11 +8890,6 @@ void weapon_detonate(object *objp)
 	}
 	Assert((objp->type == OBJ_WEAPON) && (objp->instance >= 0));
 	if((objp->type != OBJ_WEAPON) || (objp->instance < 0)){
-		return;
-	}
-
-	// a client can get both a detonate and a kill packet for one weapon; it must not explode or spawn twice
-	if (objp->flags[Object::Object_Flags::Should_be_dead]) {
 		return;
 	}
 
