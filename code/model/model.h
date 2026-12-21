@@ -191,61 +191,29 @@ inline const SCP_string& model_texture_longest_suffix() {
 #define MAX_REPLACEMENT_TEXTURES MAX_MODEL_TEXTURES * TM_NUM_TYPES
 
 // A scalar that changes with time. A texture slot uses it to scale its contribution when the model is drawn.
-// The value of most types is in the range 0 to 1. A Quake pattern can give a value up to 25/12.
+// The pattern is a lightstyle as in Quake: each letter is one step, from 'a' (0) to 'z' (25/12), and 'm' is 1.
+// The pattern plays fps letters each second. Then it repeats, or, if loop is false, it holds its last letter.
+// An empty pattern gives the constant value 1.
 struct texture_scalar {
-	enum class Type { None, Sine, Cosine, RampUp, RampDown, Blink, Quake };
+	static constexpr float DEFAULT_FPS = 60.0f;
 
-	Type type = Type::None;
-	float period = 1.0f;		// in seconds; used by Sine, Cosine, RampUp and RampDown
-	float start = 0.0f;			// RampUp and RampDown: the low end of the ramp
-	float end = 1.0f;			// RampUp and RampDown: the high end of the ramp
-	bool repeats = true;		// RampUp and RampDown: if false, the ramp plays once and then holds its last value
-	float on_period = 1.0f;		// in seconds; used by Blink
-	float off_period = 1.0f;	// in seconds; used by Blink
-	SCP_string pattern;			// Quake: the letters of a lightstyle, from 'a' (dark) to 'z' (bright); 'm' is normal
-	float speed = 1.0f;			// Quake: the pattern runs at 10 letters each second, multiplied by this value
+	SCP_string pattern;			// only the letters a to z
+	float fps = DEFAULT_FPS;	// letters each second; the parser of the .mat file rejects zero or less
+	bool loop = true;			// if false, the pattern plays one time
+
+	bool IsActive() const { return !pattern.empty(); }
 
 	// elapsed_ms is in milliseconds
-	// The parser of the .mat file rejects a period of zero or less, and an empty pattern
 	float Evaluate(int elapsed_ms) const
 	{
-		switch (type) {
-		case Type::Sine:
-			return 0.5f + 0.5f * sinf(Phase(elapsed_ms, period) * PI2);
-		case Type::Cosine:
-			return 0.5f - 0.5f * cosf(Phase(elapsed_ms, period) * PI2);
-		case Type::RampUp:
-			return start + (end - start) * RampPhase(elapsed_ms);
-		case Type::RampDown:
-			return end + (start - end) * RampPhase(elapsed_ms);
-		case Type::Blink: {
-			float cycle = (on_period + off_period) * 1000.0f;
-			float t = fmodf((float)elapsed_ms, cycle);
-			return (t < on_period * 1000.0f) ? 1.0f : 0.0f;
-		}
-		case Type::Quake: {
-			if (pattern.empty())
-				return 1.0f;
-			auto index = static_cast<size_t>(std::max(0.0f, elapsed_ms * 0.001f * 10.0f * speed)) % pattern.size();
-			return (pattern[index] - 'a') / 12.0f;
-		}
-		default:
+		if (pattern.empty())
 			return 1.0f;
-		}
+		auto index = static_cast<size_t>(std::max(0.0, elapsed_ms * 0.001 * fps));
+		index = loop ? index % pattern.size() : std::min(index, pattern.size() - 1);
+		return LetterValue(pattern[index]);
 	}
 
-private:
-	// the phase of a ramp; a ramp that does not repeat stops at 1
-	float RampPhase(int elapsed_ms) const
-	{
-		return repeats ? Phase(elapsed_ms, period) : std::min(elapsed_ms / (period * 1000.0f), 1.0f);
-	}
-
-	// the part of the current period that is gone, in the range 0 to 1
-	static float Phase(int elapsed_ms, float period_seconds)
-	{
-		return fmodf(elapsed_ms / (period_seconds * 1000.0f), 1.0f);
-	}
+	static float LetterValue(char letter) { return (letter - 'a') / 12.0f; }
 };
 
 // Settings of the glow map of a texture. The defaults are the values that the model shader used before materials.
