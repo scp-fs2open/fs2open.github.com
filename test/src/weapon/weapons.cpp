@@ -404,6 +404,26 @@ TEST_F(SpawnSignatureLayoutTest, unbounded_rings_share_what_bounded_rings_leave_
 	EXPECT_TRUE(wi.spawn_signatures_capped);
 }
 
+TEST_F(SpawnSignatureLayoutTest, an_over_budget_ring_and_an_unbounded_ring_split_the_budget)
+{
+	const int parent = add_weapon(1.0f);
+	Weapon_info[parent].wi_flags.set(Weapon::Info_Flags::Mine);
+	const int streak = add_weapon(197.9f);
+	const int mine = add_weapon(1.0f);
+	Weapon_info[mine].wi_flags.set(Weapon::Info_Flags::Mine);
+	add_spawn(parent, streak, 1, 0.1f);
+	add_spawn(parent, mine, 1, 0.1f);
+
+	compute_spawn_signature_spans();
+
+	// the streak needs (197900 + 2000) / 100 + 1 = 2000 batches and the mines have no limit, so they split 1024
+	const auto& wi = Weapon_info[parent];
+	EXPECT_EQ(wi.spawn_info[0].spawn_batch_capacity, 512);
+	EXPECT_EQ(wi.spawn_info[1].spawn_batch_capacity, 512);
+	EXPECT_EQ(wi.spawn_signature_span, 1024);
+	EXPECT_TRUE(wi.spawn_signatures_capped);
+}
+
 TEST_F(SpawnSignatureLayoutTest, a_large_batch_and_a_small_ring_keep_inside_the_budget)
 {
 	const int parent = add_weapon(200.0f);

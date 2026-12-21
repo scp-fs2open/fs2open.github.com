@@ -65,8 +65,7 @@ TEST_F(FindPlayerByCallsignTest, finds_listen_server_host)
 	EXPECT_EQ(found.second, -1);
 }
 
-// ships faster than 128 m/s (common in mods) must reach clients at their real speed
-TEST(NonPermanentSignatureAfter, wraps_like_the_signature_counter)
+TEST(NonPermanentSignatureAfter, wraps_like_multi_set_network_signature)
 {
 	EXPECT_EQ(multi_non_permanent_signature_after(NPERM_SIG_MIN, 5), NPERM_SIG_MIN + 5);
 	EXPECT_EQ(multi_non_permanent_signature_after(NPERM_SIG_MAX, 0), NPERM_SIG_MAX);
@@ -74,6 +73,7 @@ TEST(NonPermanentSignatureAfter, wraps_like_the_signature_counter)
 	EXPECT_EQ(multi_non_permanent_signature_after(NPERM_SIG_MAX - 1, 3), NPERM_SIG_MIN + 1);
 }
 
+// ships faster than 128 m/s (common in mods) must reach clients at their real speed
 TEST(VelocityPacking, fast_ship_round_trips)
 {
 	matrix orient = vmd_identity_matrix;

@@ -4582,8 +4582,8 @@ static int compute_spawn_signature_span(int weapon_index, SpawnLayoutContext& ct
 	wi.spawn_detonation_slots = static_cast<int>(std::min<int64_t>(detonation_slots, MAX_SPAWN_SIGNATURE_SPAN));
 	int64_t span = detonation_slots * (1 + wi.spawn_pierce_regions);
 
-	// every ring first gets one batch; the rest is shared equally, a ring needing less than its share taking only what it
-	// needs, so neither table order nor one large ring can starve another
+	// every ring first gets one batch; the rest is shared equally, a ring needing less than its share taking only
+	// what it needs, so neither table order nor one large ring can starve another
 	int64_t capacities[MAX_SPAWN_TYPES_PER_WEAPON] = {};
 	int64_t extra_slots[MAX_SPAWN_TYPES_PER_WEAPON] = {};
 	int64_t left = MAX_SPAWN_SIGNATURE_SPAN - span;
@@ -8051,7 +8051,7 @@ void spawn_child_weapons(object *objp, int spawn_index_override, bool on_pierce)
 			const int64_t child_slot = weapon_spawn_child_slot(*wip, i, spawn_batch, j % slot_count);
 			const int64_t seed_slot = child_slot + (seed_lap + j / slot_count) * wip->spawn_signature_span;
 			// static_rand_cone reads up to three values from its seed, so neighboring children's seeds are three apart
-			// three seeds per child, taken from past the parent's own range so the next weapon's children use other seeds
+			// three seeds per child, past the parent's range, so on the first lap they differ from the next weapon's
 			const int child_seed = 3 * (objp->net_signature + 1 + static_cast<int>(seed_slot % 0x10000));
 			if ((Game_mode & GM_MULTIPLAYER) && (wip->spawn_signature_span > 0))
 			{
