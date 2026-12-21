@@ -729,6 +729,10 @@ void chat_box_add_chat_to_list(brief_chat& chat)
 {
 	if (Brief_chat.size() >= MAX_BRIEF_CHAT_LINES) {
 		Brief_chat.erase(Brief_chat.begin());
+		// a player scrolled up to read keeps the same lines in view
+		if (Brief_start_display_index > 0) {
+			Brief_start_display_index--;
+		}
 	}
 
 	Brief_chat.push_back(chat);
@@ -736,7 +740,7 @@ void chat_box_add_chat_to_list(brief_chat& chat)
 
 // int Test_color = 0;
 
-// lines a message may start with a line break, so one message cannot push the whole scrollback out
+// most lines of one message that may follow a line break, so one message cannot push out the scrollback
 static constexpr int CHATBOX_MAX_LINE_BREAKS = 8;
 
 // the scripting API joins the lines of a message back together, so keep the space the wrap removed
@@ -821,7 +825,10 @@ void chatbox_add_line(const char *msg, int pid, int add_id)
 		int line_breaks = 0;
 		const char* prev_end = rest;
 		for(int idx=0;idx<n_lines;idx++){
-			if (std::find(prev_end, rest_str[idx], '\n') != rest_str[idx] && ++line_breaks > CHATBOX_MAX_LINE_BREAKS) {
+			if (std::find(prev_end, rest_str[idx], '\n') != rest_str[idx]) {
+				++line_breaks;
+			}
+			if (line_breaks > CHATBOX_MAX_LINE_BREAKS) {
 				break;
 			}
 			prev_end = rest_str[idx] + rest_chars[idx];
@@ -850,10 +857,6 @@ void chatbox_add_line(const char *msg, int pid, int add_id)
 			Brief_start_display_index = (static_cast<int>(Brief_chat.size()) - Chatbox_max_lines);
 		}
 	}
-	// if we have enough lines of text to require scrolling, scroll down by one.
-	else { 
-		chatbox_scroll_down();
-	}	
 }
 
 void chatbox_render_chat_lines()

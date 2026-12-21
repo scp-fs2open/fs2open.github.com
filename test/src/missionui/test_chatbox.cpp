@@ -98,9 +98,9 @@ TEST_F(ChatboxAddLineTest, short_message_is_one_line)
 
 TEST_F(ChatboxAddLineTest, message_needing_many_lines_keeps_all_of_them)
 {
-	// longer than four lines at the length limit
+	// more wrapped lines than the cap allows for line breaks
 	SCP_string msg;
-	for (int i = 0; i < 150; ++i) {
+	for (int i = 0; i < 400; ++i) {
 		msg += "word";
 		msg += std::to_string(i);
 		msg += ' ';
@@ -109,7 +109,7 @@ TEST_F(ChatboxAddLineTest, message_needing_many_lines_keeps_all_of_them)
 
 	chatbox_add_line(msg.c_str(), 0, 0);
 
-	EXPECT_GT(Brief_chat.size(), static_cast<size_t>(4));
+	EXPECT_GT(Brief_chat.size(), static_cast<size_t>(9));
 	EXPECT_EQ(joined(), msg);
 }
 
