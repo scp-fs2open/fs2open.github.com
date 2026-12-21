@@ -746,13 +746,12 @@ void sexp_network_packet::finished_callback()
     }
 }
 
-bool sexp_network_packet::sexp_discard_operator()
+void sexp_network_packet::sexp_discard_operator()
 {
     int i;
     ubyte dummy;
-    ubyte terminator;
 
-    // read in a number of bytes equal to the count
+    // read in a number of bytes equal to the count; finished_callback() reads and checks the terminator
     for (i = 0; i<current_argument_count; i++) {
         GET_DATA(dummy);
         sexp_bytes_left--;
@@ -760,23 +759,9 @@ bool sexp_network_packet::sexp_discard_operator()
 
     // clear count for the next op
     current_argument_count = 0;
-
-    GET_DATA(terminator);
-    sexp_bytes_left--;
-    op_num = -1;
-
-    // the operation terminated correctly, probably a new SEXP that this version doesn't support. 
-    if (terminator == CALLBACK_TERMINATOR)
-        return true;
-
-    // packet is probably corrupt
-    else
-        return false;
 }
 
 void sexp_network_packet::discard_remaining_callback_data()
 {
-    if (!sexp_discard_operator()) {
-        Warning(LOCATION, "Attempt to discard remaining data failed! Callback lacks proper termination. Entire packet may be corrupt. Discarding remaining packet");
-    }
+    sexp_discard_operator();
 }
