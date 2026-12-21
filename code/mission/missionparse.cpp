@@ -4467,6 +4467,9 @@ int find_wing_name(char *name)
 
 void parse_object_register_wave_ship(p_object* p_objp)
 {
+	if (p_objp == nullptr)
+		return;
+
 	if (ship_registry_exists(p_objp->name))
 		return;
 

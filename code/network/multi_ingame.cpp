@@ -1345,7 +1345,7 @@ static p_object* ingame_support_ship_object(const char* ship_name, const ushort 
 	return Arriving_support_ship;
 }
 
-// false if the record is bad
+// creates one of the server's ships on the joiner; false if the record is bad
 static bool process_ingame_ship(ubyte* data, int& offset)
 {
 	int team;
@@ -1505,7 +1505,7 @@ static bool process_ingame_ship(ubyte* data, int& offset)
 	return true;
 }
 
-// false if the record is bad
+// rebuilds one of the server's wings from the ships already created; false if the record is bad
 static bool process_ingame_wing(ubyte* data, int& offset, const int bytes_available)
 {
 	short wingnum;
