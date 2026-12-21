@@ -48,6 +48,7 @@ BEGIN_MESSAGE_MAP(sexp_tree_view, CTreeCtrl)
 	ON_WM_CHAR()
 	ON_NOTIFY_REFLECT(TVN_KEYDOWN, OnKeyDown)
 	ON_NOTIFY_REFLECT(TVN_DELETEITEM, OnDeleteItem)
+	ON_WM_DESTROY()
 	//}}AFX_MSG_MAP
 END_MESSAGE_MAP()
 
@@ -183,7 +184,14 @@ BOOL sexp_tree_view::DeleteAllItems()
 	return result;
 }
 
-// the control sends this for every deleted item, children included, so no node keeps a freed handle
+// the window still holds its items here, and clearing them first spares a node search per item
+void sexp_tree_view::OnDestroy()
+{
+	DeleteAllItems();
+	CTreeCtrl::OnDestroy();
+}
+
+// the control sends this for every deleted item, so no node keeps a freed handle
 void sexp_tree_view::OnDeleteItem(NMHDR* pNMHDR, LRESULT* pResult)
 {
 	*pResult = 0;
@@ -267,6 +275,10 @@ void sexp_tree_view::update_item(HTREEITEM h)
 {
 	item_handle = h;
 	item_index = -1;
+	// nodes that aren't on screen have a null handle, so a null item must not match them
+	if (h == nullptr) {
+		return;
+	}
 
 	for (int i = 0; i < static_cast<int>(tree_nodes.size()); ++i) {
 		if (tree_nodes[i].handle == h) {
@@ -1717,6 +1729,9 @@ HTREEITEM sexp_tree_view::handle(int node) const
 // Returns the tree_nodes[] index for the node matching handle h, or -1 if not found.
 int sexp_tree_view::get_node(HTREEITEM h) const
 {
+	if (h == nullptr) {
+		return -1;
+	}
 	for (int i = 0; i < static_cast<int>(tree_nodes.size()); i++) {
 		if (tree_nodes[i].handle == h)
 			return i;
@@ -1734,6 +1749,10 @@ const char *sexp_tree_view::help(int code)
 int sexp_tree_view::get_type(HTREEITEM h) const
 {
 	uint i;
+
+	if (h == nullptr) {
+		return -1;
+	}
 
 	// get index into sexp_tree_view 
 	for (i=0; i<tree_nodes.size(); i++)
@@ -1774,7 +1793,7 @@ void sexp_tree_view::update_help(HTREEITEM h)
 
 	// Find node index from handle
 	int node_index = -1;
-	for (int i = 0; i < static_cast<int>(tree_nodes.size()); i++) {
+	for (int i = 0; (h != nullptr) && (i < static_cast<int>(tree_nodes.size())); i++) {
 		if (tree_nodes[i].handle == h) {
 			node_index = i;
 			break;

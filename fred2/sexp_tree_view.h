@@ -133,6 +133,7 @@ protected:
 	afx_msg void OnChar(UINT nChar, UINT nRepCnt, UINT nFlags);
 	afx_msg void OnKeyDown(NMHDR* pNMHDR, LRESULT* pResult);
 	afx_msg void OnDeleteItem(NMHDR* pNMHDR, LRESULT* pResult);
+	afx_msg void OnDestroy();
 	//}}AFX_MSG
 
 	virtual void NodeCut();
