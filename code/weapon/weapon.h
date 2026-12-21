@@ -284,6 +284,7 @@ typedef struct spawn_weapon_info
 	int		spawn_slot_offset;					//  Multi: first signature slot of this entry's children, counted from parent + 1
 	int		spawn_slot_width;					//  Multi: signature slots per child: 1, plus the child's own spawn_signature_span
 	int		spawn_batch_capacity;				//  Multi: interval batches with their own slots before they reuse the first
+	int		spawn_batch_slots;					//  Multi: signature slots one batch of this entry uses
 } spawn_weapon_info;
 
 // use this to extend a beam to "infinity"
@@ -517,6 +518,7 @@ struct weapon_info
 	int spawn_signature_span;			// Network signatures reserved after this weapon's own for its children and theirs
 	int spawn_detonation_slots;		// Signature slots used by one detonation spawn
 	int spawn_pierce_regions;			// Signature regions for detonations on pierce, after the final detonation's
+	bool spawn_signatures_capped;		// Its children need more signatures than multiplayer reserves, so some can share one
     spawn_weapon_info spawn_info[MAX_SPAWN_TYPES_PER_WEAPON];
 
 	float lifetime_variation_factor_when_child;
@@ -1075,6 +1077,9 @@ bool weapon_armed(weapon *wp, bool hit_target);
 void maybe_play_conditional_impacts(const std::array<std::optional<ConditionData>, NumHitTypes>& impact_data, const object* weapon_objp, const object* impacted_objp, bool armed_weapon, int submodel, const vec3d* hitpos, const vec3d* local_hitpos = nullptr, const vec3d* hit_normal = nullptr);
 bool weapon_hit( object* weapon_obj, object* impacted_obj, const vec3d* hitpos, int quadrant = -1 );
 void spawn_child_weapons( object *objp, int spawn_index_override = -1, bool on_pierce = false);
+
+// lays out the network signatures each spawning weapon class reserves for its children; called after all weapon tables load
+void compute_spawn_signature_spans();
 
 // call to detonate a weapon. essentially calls weapon_hit() with other_obj as NULL, and sends a packet in multiplayer
 void weapon_detonate(object *objp);
