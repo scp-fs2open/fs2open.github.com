@@ -4420,9 +4420,11 @@ static int compute_spawn_signature_span(int weapon_index, int depth, SCP_vector<
 		const int batch_slots = std::max(0, static_cast<int>(spawn.spawn_count)) * spawn.spawn_slot_width;
 
 		if (spawn.spawn_interval >= MINIMUM_SPAWN_INTERVAL) {
-			// the first batch spawns as soon as the weapon exists
+			// the first batch spawns as soon as the weapon exists, and a client keeps a missile up to 2 seconds past its
+			// life while it waits for the server
+			const float longest_life = std::max(wi.lifetime, wi.life_max) + 2.0f;
 			spawn.spawn_batch_capacity =
-				std::clamp(fl2i(wi.lifetime / spawn.spawn_interval) + 1, 1, MAX_SPAWN_BATCH_CAPACITY);
+				std::clamp(fl2i(longest_life / spawn.spawn_interval) + 1, 1, MAX_SPAWN_BATCH_CAPACITY);
 			spawn.spawn_slot_offset = interval_slots;
 			interval_slots += batch_slots * spawn.spawn_batch_capacity;
 		} else {
