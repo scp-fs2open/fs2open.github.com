@@ -26655,13 +26655,6 @@ void multi_sexp_set_fov()
 {
 	float new_fov;
 
-	camera *cam = Main_camera.getCamera();
-	// a player joining a game in progress has no ship to set up a view from until it picks one
-	if ((cam == nullptr) && (Player_obj != nullptr)) {
-		game_render_frame_setup();
-		cam = Main_camera.getCamera();
-	}
-
 	Current_sexp_network_packet.get_float(new_fov);
 	Sexp_fov = fl_radians(new_fov);
 }

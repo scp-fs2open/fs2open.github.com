@@ -1374,6 +1374,8 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 		Player_obj = NULL;
 		Player_ship = NULL;
 		Player_ai = NULL;
+		// broadcasts arrive from here on, and a recreated ship can take the freed slot this still names
+		Net_player->m_player->objnum = -1;
 
 		// delete all ships
 		for(idx=0; idx<MAX_SHIPS; idx++){
