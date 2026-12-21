@@ -94,6 +94,7 @@ add_file_folder("model"
 add_file_folder("network"
     network/test_multi_lua.cpp
     network/test_multi_obj.cpp
+    network/test_multi_sexp.cpp
     network/test_multiutil.cpp
     network/test_psnet2.cpp
 )
