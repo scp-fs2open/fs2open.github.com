@@ -2467,11 +2467,14 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 			wip->piercing_impact_secondary_effect = ParticleEffectHandle::invalid();
 			stuff_string(fname, F_NAME, NAME_LENGTH);
 
-			effectIndex = bm_load_animation(fname);
-
-			if (effectIndex < 0)
+			if (VALID_FNAME(fname))
 			{
-				Warning(LOCATION, "Failed to load effect '%s' for weapon %s!", fname, wip->name);
+				effectIndex = bm_load_animation(fname);
+
+				if (effectIndex < 0)
+				{
+					Warning(LOCATION, "Failed to load effect '%s' for weapon %s!", fname, wip->name);
+				}
 			}
 		}
 
@@ -3394,8 +3397,6 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 
 			if (optional_string("+Beam Piercing Effect:"))
 			{
-				// a piercing line in this entry replaces the inherited effect, even when it loads nothing
-				wip->piercing_impact_effect = particle::ParticleEffectHandle::invalid();
 				stuff_string(fname, F_NAME, NAME_LENGTH);
 
 				if (VALID_FNAME(fname))
