@@ -1382,9 +1382,8 @@ void snd_set_pos(sound_handle snd_handle, float val, int as_pct)
 	} 
 	// set the position as an absolute # of seconds from the beginning of the sound
 	else {
-		float bps;
 		Assert(val <= static_cast<float>(snd.duration) / 1000.0f);
-		bps = static_cast<float>(snd.avg_bytes_per_sec);							// data rate
+		const float bps = static_cast<float>(snd.avg_bytes_per_sec);							// data rate
 		ds_set_position(ds_get_channel(snd_handle), static_cast<uint32_t>(bps * val));
 	}
 }
