@@ -47,6 +47,7 @@ BEGIN_MESSAGE_MAP(sexp_tree_view, CTreeCtrl)
 	ON_WM_LBUTTONDOWN()
 	ON_WM_CHAR()
 	ON_NOTIFY_REFLECT(TVN_KEYDOWN, OnKeyDown)
+	ON_NOTIFY_REFLECT(TVN_DELETEITEM, OnDeleteItem)
 	//}}AFX_MSG_MAP
 END_MESSAGE_MAP()
 
@@ -175,7 +176,29 @@ void sexp_tree_view::reset_handles()
 BOOL sexp_tree_view::DeleteAllItems()
 {
 	reset_handles();
-	return CTreeCtrl::DeleteAllItems();
+	// every handle is already null, so the per-item notifications have nothing to search for
+	m_deleting_all = true;
+	const BOOL result = CTreeCtrl::DeleteAllItems();
+	m_deleting_all = false;
+	return result;
+}
+
+// the control sends this for every deleted item, children included, so no node keeps a freed handle
+void sexp_tree_view::OnDeleteItem(NMHDR* pNMHDR, LRESULT* pResult)
+{
+	*pResult = 0;
+	if (m_deleting_all) {
+		return;
+	}
+
+	// item data belongs to the dialogs, so the node is found by its handle
+	const HTREEITEM deleted = reinterpret_cast<NMTREEVIEW*>(pNMHDR)->itemOld.hItem;
+	for (auto& node : tree_nodes) {
+		if (node.handle == deleted) {
+			node.handle = nullptr;
+			break;
+		}
+	}
 }
 
 // initializes and creates a tree from a given sexp startpoint.

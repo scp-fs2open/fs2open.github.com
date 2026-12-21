@@ -95,6 +95,7 @@ public:
 	CEdit *help_box;
 	CEdit *mini_help_box;
 	CPoint m_pt;
+	bool m_deleting_all = false;
 	OperatorComboBox m_operator_box;
 
 	void start_operator_edit(HTREEITEM h);
@@ -131,6 +132,7 @@ protected:
 	afx_msg void OnLButtonDown(UINT nFlags, CPoint point);
 	afx_msg void OnChar(UINT nChar, UINT nRepCnt, UINT nFlags);
 	afx_msg void OnKeyDown(NMHDR* pNMHDR, LRESULT* pResult);
+	afx_msg void OnDeleteItem(NMHDR* pNMHDR, LRESULT* pResult);
 	//}}AFX_MSG
 
 	virtual void NodeCut();
