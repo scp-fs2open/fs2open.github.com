@@ -84,6 +84,7 @@ void game_busy_callback(int  /*count*/) {
 
 int main(int argc, char* argv[]) {
 	signal( SIGSEGV, handler );
+	memory::install_new_handler();
 
 #ifdef _MSC_VER
 	// Report leaks when the CRT shuts down, i.e. after static destructors have run.
