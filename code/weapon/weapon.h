@@ -519,6 +519,7 @@ struct weapon_info
 	int spawn_detonation_slots;		// Signature slots used by one detonation spawn
 	int spawn_pierce_regions;			// Signature regions for detonations on pierce, after the final detonation's
 	bool spawn_signatures_capped;		// Its children need more signatures than multiplayer reserves, so some can share one
+	int spawn_delay_curves;				// Spawn rate curves added by +Delay, which never raise the rate
     spawn_weapon_info spawn_info[MAX_SPAWN_TYPES_PER_WEAPON];
 
 	float lifetime_variation_factor_when_child;

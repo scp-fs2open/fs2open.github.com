@@ -2889,6 +2889,7 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 				new_curve.keyframes.emplace_back(curve_keyframe{ vec2d { delay, 1.f}, CurveInterpFunction::Constant, 0.0f, 1.0f });
 				Curves.emplace_back(std::move(new_curve));
 				wip->weapon_curves.add_curve("Age", weapon_info::WeaponCurveOutputs::SPAWN_RATE_MULT, modular_curves_entry{(static_cast<int>(Curves.size()) - 1)});
+				wip->spawn_delay_curves++;
 			}
 
 			if (temp_interval >= MINIMUM_SPAWN_INTERVAL) {
@@ -4417,11 +4418,11 @@ struct SpawnLayoutContext
 	SCP_vector<int64_t> lives;
 };
 
-// Mines and local SSMs stop aging, and a life curve's peak is not known here. A spawned weapon can live
-// 1 + lifetime_variation_factor_when_child longer, and a locked homing one longer again.
+// Mines and local SSMs stop aging, and the peaks of a life curve or a difficulty's countermeasure scale are not known
+// here. A spawned weapon can live 1 + lifetime_variation_factor_when_child longer, and a locked homing one longer again.
 static int64_t spawned_weapon_own_life(const weapon_info& wi)
 {
-	if (wi.is_mine() || wi.wi_flags[Weapon::Info_Flags::Local_ssm] ||
+	if (wi.is_mine() || wi.wi_flags[Weapon::Info_Flags::Local_ssm] || wi.wi_flags[Weapon::Info_Flags::Cmeasure] ||
 		wi.weapon_launch_curves.has_curve(weapon_info::WeaponLaunchCurveOutputs::LIFE_MULT))
 	{
 		return SPAWN_LIFE_UNBOUNDED;
@@ -4434,23 +4435,14 @@ static int64_t spawned_weapon_own_life(const weapon_info& wi)
 	return static_cast<int64_t>(life * MILLISECONDS_PER_SECOND);
 }
 
-// +Delay adds one spawn rate curve per delayed entry, which never rises above 1; any other curve can raise the rate
+// the spawn rate curves +Delay adds never rise above 1; any other curve can raise the rate
 static bool spawn_rate_can_rise(const weapon_info& wi)
 {
-	size_t delay_curves = 0;
-	for (int i = 0; i < wi.num_spawn_weapons_defined; i++)
-	{
-		const auto& spawn = wi.spawn_info[i];
-		if ((spawn.spawn_interval >= MINIMUM_SPAWN_INTERVAL) && (spawn.spawn_interval_delay > 0.0f))
-		{
-			delay_curves++;
-		}
-	}
-	return wi.weapon_curves.curve_count(weapon_info::WeaponCurveOutputs::SPAWN_RATE_MULT) > delay_curves;
+	const auto rate_curves = wi.weapon_curves.curve_count(weapon_info::WeaponCurveOutputs::SPAWN_RATE_MULT);
+	return rate_curves > static_cast<size_t>(wi.spawn_delay_curves);
 }
 
-// Milliseconds from a spawned weapon's creation to the death of the last of its descendants, or SPAWN_LIFE_UNBOUNDED.
-// Recursion depth is bounded by the number of classes, since each is visited once.
+// in milliseconds, or SPAWN_LIFE_UNBOUNDED; recursion depth is bounded by the number of classes, each visited once
 static int64_t spawned_weapon_longest_life(int weapon_index, SpawnLayoutContext& ctx)
 {
 	if (ctx.life_states[weapon_index] != SpawnLayoutState::Unvisited)
@@ -7569,7 +7561,8 @@ int weapon_create( const vec3d *pos, const matrix *porient, int weapon_type, int
 		// reserve the signatures after this one for the spawned children, so that no other weapon takes them
 		if (wip->wi_flags[Weapon::Info_Flags::Spawn])
 		{
-			const auto past_children = multi_non_permanent_signature_after(Objects[objnum].net_signature, 1 + wip->spawn_signature_span);
+			const auto past_children =
+				multi_non_permanent_signature_after(Objects[objnum].net_signature, 1 + wip->spawn_signature_span);
 			multi_set_network_signature(past_children, MULTI_SIG_NON_PERMANENT);
 		}
 		// for multiplayer clients, when creating lasers, add some more life to the lasers.  This helps
@@ -7991,7 +7984,7 @@ void spawn_child_weapons(object *objp, int spawn_index_override, bool on_pierce)
 			vec3d	tvec, pos;
 			matrix	orient;
 
-			// a count curve above 1 makes more children than slots: the extras share their batch's signatures, not its seeds
+			// a count curve above 1 makes more children than slots: the extras share signatures, not seeds
 			const int slot_count = std::max(1, static_cast<int>(spawn.spawn_count));
 			const int64_t child_slot = first_slot + (j % slot_count) * spawn.spawn_slot_width;
 			const int64_t seed_slot = first_slot + static_cast<int64_t>(j) * spawn.spawn_slot_width;
@@ -8000,7 +7993,8 @@ void spawn_child_weapons(object *objp, int spawn_index_override, bool on_pierce)
 			if ((Game_mode & GM_MULTIPLAYER) && (wip->spawn_signature_span > 0))
 			{
 				const int wrapped_slot = static_cast<int>(child_slot % wip->spawn_signature_span);
-				multi_set_network_signature(multi_non_permanent_signature_after(objp->net_signature, 1 + wrapped_slot), MULTI_SIG_NON_PERMANENT);
+				const auto child_signature = multi_non_permanent_signature_after(objp->net_signature, 1 + wrapped_slot);
+				multi_set_network_signature(child_signature, MULTI_SIG_NON_PERMANENT);
 			}
 
 			// Compute spawn direction.
@@ -10185,6 +10179,7 @@ void weapon_info::reset()
 	this->spawn_detonation_slots = 0;
 	this->spawn_pierce_regions = 0;
 	this->spawn_signatures_capped = false;
+	this->spawn_delay_curves = 0;
 	for (i = 0; i < MAX_SPAWN_TYPES_PER_WEAPON; i++)
 	{
 		this->spawn_info[i].spawn_wep_index = -1;

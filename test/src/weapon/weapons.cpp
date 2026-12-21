@@ -4,6 +4,7 @@
 #include "util/FSTestFixture.h"
 #include "util/test_util.h"
 
+#include "math/curve.h"
 #include "weapon/weapon.h"
 
 class WeaponsParseTest : public test::FSTestFixture {
@@ -275,16 +276,51 @@ TEST_F(SpawnSignatureLayoutTest, detonation_entries_that_overflow_only_together_
 
 TEST_F(SpawnSignatureLayoutTest, a_capped_child_caps_its_parent)
 {
+	// the child spawns itself, so it is short of signatures with a span of 3; the parent alone would fit easily
 	const int parent = add_weapon(5.0f);
 	const int child = add_weapon(1.0f);
-	const int grandchild = add_weapon(1.0f);
 	add_spawn(parent, child, 1);
-	add_spawn(child, grandchild, 2000);
+	add_spawn(child, child, 3);
 
 	compute_spawn_signature_spans();
 
 	EXPECT_TRUE(Weapon_info[child].spawn_signatures_capped);
+	EXPECT_EQ(Weapon_info[parent].spawn_signature_span, 4);
 	EXPECT_TRUE(Weapon_info[parent].spawn_signatures_capped);
+}
+
+TEST_F(SpawnSignatureLayoutTest, a_negative_variation_factor_counts_by_its_size)
+{
+	const int parent = add_weapon(60.0f);
+	const int child = add_weapon(5.0f);
+	Weapon_info[child].lifetime_variation_factor_when_child = -0.2f;
+	add_spawn(parent, child, 1, 0.5f);
+
+	compute_spawn_signature_spans();
+
+	EXPECT_EQ(Weapon_info[parent].spawn_info[0].spawn_batch_capacity, 17);
+}
+
+TEST_F(SpawnSignatureLayoutTest, only_spawn_rate_curves_beyond_delay_ones_count_as_unbounded)
+{
+	Curves.emplace_back(Curve("SpawnSignatureLayoutTestRate"));
+	const int curve = static_cast<int>(Curves.size()) - 1;
+
+	const int delayed = add_weapon(60.0f);
+	const int sped_up = add_weapon(60.0f);
+	const int child = add_weapon(1.0f);
+	add_spawn(delayed, child, 1, 0.5f);
+	add_spawn(sped_up, child, 1, 0.5f);
+	Weapon_info[delayed].weapon_curves.add_curve("Age", weapon_info::WeaponCurveOutputs::SPAWN_RATE_MULT, modular_curves_entry{curve});
+	Weapon_info[delayed].spawn_delay_curves = 1;
+	Weapon_info[sped_up].weapon_curves.add_curve("Age", weapon_info::WeaponCurveOutputs::SPAWN_RATE_MULT, modular_curves_entry{curve});
+
+	compute_spawn_signature_spans();
+	Curves.pop_back();
+
+	EXPECT_EQ(Weapon_info[delayed].spawn_info[0].spawn_batch_capacity, 7);
+	EXPECT_FALSE(Weapon_info[delayed].spawn_signatures_capped);
+	EXPECT_TRUE(Weapon_info[sped_up].spawn_signatures_capped);
 }
 
 TEST_F(SpawnSignatureLayoutTest, a_weapon_that_spawns_itself_gets_a_finite_layout)
@@ -295,4 +331,5 @@ TEST_F(SpawnSignatureLayoutTest, a_weapon_that_spawns_itself_gets_a_finite_layou
 	compute_spawn_signature_spans();
 
 	EXPECT_EQ(Weapon_info[self].spawn_signature_span, 3);
+	EXPECT_TRUE(Weapon_info[self].spawn_signatures_capped);
 }
