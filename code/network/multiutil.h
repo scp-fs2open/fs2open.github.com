@@ -47,10 +47,10 @@ extern void stuff_netplayer_info( net_player *nplayer, net_addr *addr, int ship_
 extern int find_player(net_addr* addr);
 extern int find_player_no_port(net_addr *addr);
 extern int find_player_index(short player_id);
+extern int find_player_socket(PSNET_SOCKET_RELIABLE sock);	// note this is only valid to do on a server!
 
 // true on a client when the server sent this packet
-bool multi_packet_from_server(const header* hinfo);
-extern int find_player_socket(PSNET_SOCKET_RELIABLE sock);	// note this is only valid to do on a server!
+extern bool multi_packet_from_server(const header* hinfo);
 extern int multi_find_player_by_object( const object *obj );
 extern int multi_find_player_by_signature( int signature );
 extern std::pair<int, int> multi_find_player_by_callsign(const char *callsign, bool requires_ship = false);

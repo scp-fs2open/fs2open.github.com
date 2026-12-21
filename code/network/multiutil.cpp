@@ -511,8 +511,9 @@ bool multi_packet_from_server(const header* hinfo)
 		return false;
 	}
 
-	int sender = find_player_index(hinfo->id);
-	return (sender >= 0) && (Net_players[sender].flags & NETINFO_FLAG_AM_MASTER);
+	// a player's flags can be set by an unchecked packet, so compare with the server this client was accepted by
+	const int sender = find_player_index(hinfo->id);
+	return (sender >= 0) && (&Net_players[sender] == Netgame.server);
 }
 
 // note this is only valid to do on a server!

@@ -932,6 +932,7 @@ void multi_ingame_join_calc_avail(bool API_Access)
 	// recalculate this # every frame
 	Multi_ingame_num_avail = 0;
 	Ingame_ship_choices.clear();
+	bool selected_found = false;
 
 	for (auto moveup: list_range(&Ship_obj_list)) {
 		// the picker holds MAX_PLAYERS ships; nothing else bounds how many it lists
@@ -954,11 +955,17 @@ void multi_ingame_join_calc_avail(bool API_Access)
 
 			if (selected_sig != 0 && Multi_ingame_ship_sigs[Multi_ingame_num_avail] == selected_sig) {
 				Multi_ingame_ship_selected = Multi_ingame_num_avail;
+				selected_found = true;
 			}
 			
 			// inc the # available
 			Multi_ingame_num_avail++;
 		}
+	}
+
+	// the chosen ship left the list; another ship in its row must not be accepted as the player's choice
+	if (selected_sig != 0 && !selected_found) {
+		Multi_ingame_ship_selected = -1;
 	}
 }
 
