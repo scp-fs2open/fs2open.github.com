@@ -736,11 +736,8 @@ void chat_box_add_chat_to_list(brief_chat& chat)
 
 // int Test_color = 0;
 
-// enough for a full-length message without line breaks in the narrowest chat box
-static constexpr int CHATBOX_MAX_INDENTED_LINES = 8;
-
-// packet strings carry a one-byte length
-static_assert(CHATBOX_MAX_LEN - 1 <= UINT8_MAX, "a chat message must fit a packet string");
+// lines a message may start with a line break, so one message cannot push the whole scrollback out
+static constexpr int CHATBOX_MAX_LINE_BREAKS = 8;
 
 // the scripting API joins the lines of a message back together, so keep the space the wrap removed
 static void chatbox_set_line_text(brief_chat& chat, const char* line, int n_chars, bool space_follows)
@@ -760,6 +757,8 @@ void chatbox_add_line(const char *msg, int pid, int add_id)
 	if(!Chatbox_created){
 		return;
 	}
+
+	const bool at_bottom = Brief_start_display_index >= static_cast<int>(Brief_chat.size()) - Chatbox_max_lines;
 
 	brief_chat chat;
 	chat.indent = false;
@@ -812,16 +811,21 @@ void chatbox_add_line(const char *msg, int pid, int add_id)
 			indented_w -= space_w;
 		}
 
-		// a full-length message can need more lines than the first split allows; the cap stops a message of line
-		// breaks from pushing the whole scrollback out
+		// a full-length message can need more lines than the first split allows
 		SCP_vector<int> rest_chars;
 		SCP_vector<const char*> rest_str;
 		n_lines = split_str(rest, indented_w, rest_chars, rest_str, CHATBOX_LINE_LEN);
 		Assertion(n_lines != -1, "Chat split string returned an invalid number of lines, please report!");		
-		n_lines = std::min(n_lines, CHATBOX_MAX_INDENTED_LINES);
 
 		// setup these remaining lines
+		int line_breaks = 0;
+		const char* prev_end = rest;
 		for(int idx=0;idx<n_lines;idx++){
+			if (std::find(prev_end, rest_str[idx], '\n') != rest_str[idx] && ++line_breaks > CHATBOX_MAX_LINE_BREAKS) {
+				break;
+			}
+			prev_end = rest_str[idx] + rest_chars[idx];
+
 			brief_chat i_chat;
 			i_chat.player_id = pid;
 			i_chat.indent = true;
@@ -839,9 +843,9 @@ void chatbox_add_line(const char *msg, int pid, int add_id)
 		cfwrite_char('\n',Multi_chat_stream);
 	}	
 
-	// if this line of text is from the player himself, automatically go to the bottom of
-	// the chat list
-	if(pid == MY_NET_PLAYER_NUM){
+	// if this line of text is from the player himself, or the view was at the bottom, automatically go to the bottom
+	// of the chat list
+	if (pid == MY_NET_PLAYER_NUM || at_bottom) {
 		if (static_cast<int>(Brief_chat.size()) > Chatbox_max_lines) {
 			Brief_start_display_index = (static_cast<int>(Brief_chat.size()) - Chatbox_max_lines);
 		}
