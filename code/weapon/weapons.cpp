@@ -2454,7 +2454,9 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 		}
 	}
 
+	bool piercing_line_in_entry = false;
 	if (optional_string("$Piercing Impact Effect:")) {
+		piercing_line_in_entry = true;
 		wip->piercing_impact_effect = particle::util::parseEffect(wip->name);
 		// The secondary effect is only needed if the old effect got parsed
 		wip->piercing_impact_secondary_effect = particle::ParticleEffectHandle::invalid();
@@ -2476,6 +2478,7 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 
 		if (optional_string("$Piercing Impact Explosion:"))
 		{
+			piercing_line_in_entry = true;
 			// a piercing line in this entry replaces the inherited effects, even when it loads nothing
 			wip->piercing_impact_effect = ParticleEffectHandle::invalid();
 			wip->piercing_impact_secondary_effect = ParticleEffectHandle::invalid();
@@ -3328,6 +3331,7 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 			bool defaultEffect = false;
 
 			if (optional_string("+Beam Flash Effect:")) {
+				wip->flash_impact_weapon_expl_effect = particle::ParticleEffectHandle::invalid();
 				stuff_string(fname, F_NAME, NAME_LENGTH);
 
 				if (VALID_FNAME(fname))
@@ -3406,6 +3410,9 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 
 			if (optional_string("+Beam Piercing Effect:"))
 			{
+				// the general piercing lines above may already have set the effect in this same entry
+				if (!piercing_line_in_entry)
+					wip->piercing_impact_effect = particle::ParticleEffectHandle::invalid();
 				stuff_string(fname, F_NAME, NAME_LENGTH);
 
 				if (VALID_FNAME(fname))
