@@ -666,7 +666,7 @@ const SCP_string& CampaignEditorDialogModel::getCampaignFilename() const
 
 void CampaignEditorDialogModel::setCampaignFilename(const SCP_string& filename)
 {
-	SCP_string truncated_filename = filename.substr(0, MAX_FILENAME_LEN - 1);
+	SCP_string truncated_filename = SCP_truncate_copy(filename, MAX_FILENAME_LEN - 1);
 	modify(m_campaign_filename, truncated_filename);
 }
 
@@ -677,7 +677,7 @@ const SCP_string& CampaignEditorDialogModel::getCampaignName() const
 
 void CampaignEditorDialogModel::setCampaignName(const SCP_string& name)
 {
-	SCP_string truncated_name = name.substr(0, NAME_LENGTH - 1);
+	SCP_string truncated_name = SCP_truncate_copy(name, NAME_LENGTH - 1);
 	modify(m_campaign_name, truncated_name);
 }
 
@@ -688,7 +688,7 @@ const SCP_string& CampaignEditorDialogModel::getCampaignDescription() const
 
 void CampaignEditorDialogModel::setCampaignDescription(const SCP_string& descr)
 {
-	SCP_string truncated_descr = descr.substr(0, MISSION_DESC_LENGTH - 1);
+	SCP_string truncated_descr = SCP_truncate_copy(descr, MISSION_DESC_LENGTH - 1);
 	modify(m_campaign_descr, truncated_descr);
 }
 
@@ -1041,7 +1041,7 @@ void CampaignEditorDialogModel::setCurrentMissionBriefingCutscene(const SCP_stri
 	}
 
 	auto& mission = m_missions[m_current_mission_index];
-	modify(mission.briefing_cutscene, cutscene.substr(0, NAME_LENGTH - 1));
+	modify(mission.briefing_cutscene, SCP_truncate_copy(cutscene, NAME_LENGTH - 1));
 }
 
 SCP_string CampaignEditorDialogModel::getCurrentMissionMainhall() const
@@ -1137,7 +1137,7 @@ void CampaignEditorDialogModel::setCurrentBranchLoopDescription(const SCP_string
 		return;
 	}
 
-	modify(branch.loop_description, descr.substr(0, MISSION_DESC_LENGTH - 1));
+	modify(branch.loop_description, SCP_truncate_copy(descr, MISSION_DESC_LENGTH - 1));
 }
 
 SCP_string CampaignEditorDialogModel::getCurrentBranchLoopAnim() const
@@ -1173,7 +1173,7 @@ void CampaignEditorDialogModel::setCurrentBranchLoopAnim(const SCP_string& anim)
 		return;
 	}
 
-	modify(branch.loop_briefing_anim, anim.substr(0, NAME_LENGTH - 1));
+	modify(branch.loop_briefing_anim, SCP_truncate_copy(anim, NAME_LENGTH - 1));
 }
 
 SCP_string CampaignEditorDialogModel::getCurrentBranchLoopVoice() const
@@ -1209,7 +1209,7 @@ void CampaignEditorDialogModel::setCurrentBranchLoopVoice(const SCP_string& voic
 		return;
 	}
 
-	modify(branch.loop_briefing_sound, voice.substr(0, NAME_LENGTH - 1));
+	modify(branch.loop_briefing_sound, SCP_truncate_copy(voice, NAME_LENGTH - 1));
 }
 
 void CampaignEditorDialogModel::testCurrentBranchLoopVoice()

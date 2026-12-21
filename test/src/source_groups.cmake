@@ -71,6 +71,7 @@ add_file_folder("menuui"
 )
 
 add_file_folder("mission"
+    mission/test_briefing_move_list.cpp
     mission/test_campaign_store.cpp
 )
 
@@ -166,6 +167,7 @@ add_file_folder("Tracing"
 add_file_folder("Utils"
     utils/HeapAllocatorTest.cpp
     utils/test_encoding.cpp
+    utils/test_unicode.cpp
 )
 
 add_file_folder("Weapon"
