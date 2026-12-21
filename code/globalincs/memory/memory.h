@@ -1,5 +1,5 @@
-
-#pragma once
+#ifndef _GLOBALINCS_MEMORY_MEMORY_H
+#define _GLOBALINCS_MEMORY_MEMORY_H
 
 #include <cstddef>
 #include <cstdlib>
@@ -60,3 +60,5 @@ struct VmFreeDeleter
 // allocation and deallocation must always be performed using matching operations.
 template<typename T>
 using SCP_vm_unique_ptr = std::unique_ptr<T, VmFreeDeleter<T>>;
+
+#endif
