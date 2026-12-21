@@ -618,6 +618,11 @@ void parse_shockwave_info(shockwave_create_info *sci, const char *pre_char)
 		stuff_boolean(&sci->rot_parent_relative);
 	}
 
+	sprintf(buf, "%sShockwave Only Affects Target:", pre_char);
+	if(optional_string(buf.c_str())) {
+		stuff_boolean(&sci->only_affects_target);
+	}
+
 	sprintf(buf, "%sShockwave Model:", pre_char);
 	if(optional_string(buf.c_str())) {
 		stuff_string(sci->pof_name, F_NAME, MAX_FILENAME_LEN);
@@ -8186,7 +8191,12 @@ void weapon_do_area_effect(object *wobjp, const shockwave_create_info *sci, cons
 		if ( (objp->type != OBJ_SHIP) && (objp->type != OBJ_ASTEROID) && (objp->type != OBJ_WEAPON) ) {
 			continue;
 		}
-	
+
+		// only affect the object the weapon impacted, if requested
+		if (sci->only_affects_target && objp != impacted_obj) {
+			continue;
+		}
+
 		if (objp->type == OBJ_WEAPON) {
 			// only apply to missiles with hitpoints
 			weapon_info* wip2 = &Weapon_info[Weapons[objp->instance].weapon_info_index];
@@ -8654,7 +8664,7 @@ bool weapon_hit( object* weapon_obj, object* impacted_obj, const vec3d* hitpos, 
 	if (sci->inner_rad != 0.0f || sci->outer_rad != 0.0f)
 	{
 		if(sci->speed > 0.0f) {
-			shockwave_create(OBJ_INDEX(weapon_obj), hitpos, sci, sw_flag, -1);
+			shockwave_create(OBJ_INDEX(weapon_obj), hitpos, sci, sw_flag, -1, impacted_obj);
 		}
 		else {
 			weapon_do_area_effect(weapon_obj, sci, hitpos, impacted_obj);

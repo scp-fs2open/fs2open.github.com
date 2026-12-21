@@ -102,6 +102,7 @@ SCP_string Inherited_shockwave_damage_type_suffix;
 SCP_string Inherited_dinky_shockwave_damage_type_suffix;
 SCP_string Default_shockwave_damage_type;
 SCP_string Default_dinky_shockwave_damage_type;
+bool Shockwaves_damage_subsystems_by_radius;
 color Arc_color_damage_p1;
 color Arc_color_damage_p2;
 color Arc_color_damage_s1;
@@ -1366,6 +1367,10 @@ void parse_mod_table(const char *filename)
 				stuff_string(Default_dinky_shockwave_damage_type, F_NAME);
 			}
 
+			if (optional_string("$Shockwaves Damage Subsystems By Radius:")) {
+				stuff_boolean(&Shockwaves_damage_subsystems_by_radius);
+			}
+
 			if (optional_string("$Use Engine Wash Intensity:")) {
 				stuff_boolean(&Use_engine_wash_intensity);
 			}
@@ -1944,6 +1949,7 @@ void mod_table_reset()
 	Inherited_dinky_shockwave_damage_type_suffix = "";
 	Default_shockwave_damage_type = "";
 	Default_dinky_shockwave_damage_type = "";
+	Shockwaves_damage_subsystems_by_radius = false;
 	gr_init_color(&Arc_color_damage_p1, 64, 64, 255);
 	gr_init_color(&Arc_color_damage_p2, 128, 128, 255);
 	gr_init_color(&Arc_color_damage_s1, 200, 200, 255);

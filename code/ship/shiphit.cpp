@@ -493,12 +493,19 @@ static float subsys_get_range(const object *other_obj, const ship_subsys *subsys
 
 	Assert(subsys);	// Goober5000
 
-	if ((other_obj) && (other_obj->type == OBJ_SHOCKWAVE)) {	// Goober5000 - check for NULL when via sexp
+	bool is_shockwave = (other_obj) && (other_obj->type == OBJ_SHOCKWAVE);	// Goober5000 - check for NULL when via sexp
+
+	if (is_shockwave && !Shockwaves_damage_subsystems_by_radius) {
 		range = shockwave_get_max_radius(other_obj->instance) * 0.75f;	//	Shockwaves were too lethal to subsystems.
 	} else if ( subsys->system_info->type == SUBSYSTEM_TURRET ) {
 		range = subsys->system_info->radius*3;
 	} else {
 		range = subsys->system_info->radius*2;
+	}
+
+	// check if shockwave should affect subsystem if any part of the shockwave's range hits it
+	if (is_shockwave && Shockwaves_damage_subsystems_by_radius) {
+		range += shockwave_get_max_radius(other_obj->instance);
 	}
 
 	return range;
