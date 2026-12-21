@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "FRED.h"
+#include "FREDDoc.h"
 #include "volumetricsdlg.h"
 
 #include "nebula/volumetrics.h"
@@ -124,6 +125,7 @@ BOOL volumetrics_dlg::OnInitDialog()
 		m_emissiveIntensity = volumetrics.emissiveIntensity;
 		m_emissiveFalloff = volumetrics.emissiveFalloff;
 		if (volumetrics.noiseActive) {
+			m_noise = TRUE;
 			m_noisecolor = { static_cast<int>(std::get<0>(volumetrics.noiseColor) * 255.0f),
 							 static_cast<int>(std::get<1>(volumetrics.noiseColor) * 255.0f),
 							 static_cast<int>(std::get<2>(volumetrics.noiseColor) * 255.0f) };
@@ -143,37 +145,48 @@ void volumetrics_dlg::OnClose()
 {
 	UpdateData(TRUE);
 	if (!m_enabled) {
-		The_mission.volumetrics.reset();
+		if (The_mission.volumetrics) {
+			The_mission.volumetrics.reset();
+			set_modified();
+		}
 
 		CDialog::OnOK();
 		CDialog::OnClose();
 		return;
 	}
 
-	volumetric_nebula& volumetrics = The_mission.volumetrics ? *The_mission.volumetrics : The_mission.volumetrics.emplace();
+	if (!The_mission.volumetrics) {
+		The_mission.volumetrics.emplace();
+		set_modified();
+	}
+	volumetric_nebula& volumetrics = *The_mission.volumetrics;
 
-	volumetrics.hullPof = CT2CA(m_volumetrics_hull);
-	volumetrics.pos = m_position;
-	volumetrics.nebulaColor = {static_cast<float>(m_color[0]) / 255.0f, static_cast<float>(m_color[1]) / 255.0f, static_cast<float>(m_color[2]) / 255.0f};
-	volumetrics.alphaLim = m_opacity;
-	volumetrics.opacityDistance = m_opacityDistance;
-	volumetrics.steps = m_steps;
-	volumetrics.resolution = m_resolution;
-	volumetrics.oversampling = m_oversampling;
-	volumetrics.smoothing = m_smoothing;
-	volumetrics.henyeyGreensteinCoeff = m_henyeyGreenstein;
-	volumetrics.globalLightDistanceFactor = m_sunFalloffFactor;
-	volumetrics.globalLightSteps= m_sunSteps;
-	volumetrics.emissiveSpread = m_emissiveSpread;
-	volumetrics.emissiveIntensity = m_emissiveIntensity;
-	volumetrics.emissiveFalloff = m_emissiveFalloff;
+	MODIFY(volumetrics.hullPof, SCP_string(CT2CA(m_volumetrics_hull)));
+	MODIFY(volumetrics.pos, m_position);
+	MODIFY(volumetrics.nebulaColor,
+		(std::make_tuple(static_cast<float>(m_color[0]) / 255.0f, static_cast<float>(m_color[1]) / 255.0f,
+			static_cast<float>(m_color[2]) / 255.0f)));
+	MODIFY(volumetrics.alphaLim, m_opacity);
+	MODIFY(volumetrics.opacityDistance, m_opacityDistance);
+	MODIFY(volumetrics.steps, m_steps);
+	MODIFY(volumetrics.resolution, m_resolution);
+	MODIFY(volumetrics.oversampling, m_oversampling);
+	MODIFY(volumetrics.smoothing, m_smoothing);
+	MODIFY(volumetrics.henyeyGreensteinCoeff, m_henyeyGreenstein);
+	MODIFY(volumetrics.globalLightDistanceFactor, m_sunFalloffFactor);
+	MODIFY(volumetrics.globalLightSteps, m_sunSteps);
+	MODIFY(volumetrics.emissiveSpread, m_emissiveSpread);
+	MODIFY(volumetrics.emissiveIntensity, m_emissiveIntensity);
+	MODIFY(volumetrics.emissiveFalloff, m_emissiveFalloff);
 
-	volumetrics.noiseActive = m_noise;
+	MODIFY(volumetrics.noiseActive, m_noise != FALSE);
 	if (m_noise) {
-		volumetrics.noiseColor = {static_cast<float>(m_noisecolor[0]) / 255.0f, static_cast<float>(m_noisecolor[1]) / 255.0f, static_cast<float>(m_noisecolor[2]) / 255.0f};
-		volumetrics.noiseScale = {m_noiseScaleBase, m_noiseScaleSub};
-		volumetrics.noiseColorIntensity = m_noiseIntensity;
-		volumetrics.noiseResolution = m_noiseResolution;
+		MODIFY(volumetrics.noiseColor,
+			(std::make_tuple(static_cast<float>(m_noisecolor[0]) / 255.0f, static_cast<float>(m_noisecolor[1]) / 255.0f,
+				static_cast<float>(m_noisecolor[2]) / 255.0f)));
+		MODIFY(volumetrics.noiseScale, (std::make_tuple(m_noiseScaleBase, m_noiseScaleSub)));
+		MODIFY(volumetrics.noiseColorIntensity, m_noiseIntensity);
+		MODIFY(volumetrics.noiseResolution, m_noiseResolution);
 	}
 
 	CDialog::OnOK();

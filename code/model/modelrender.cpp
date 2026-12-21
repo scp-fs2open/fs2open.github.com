@@ -1463,6 +1463,11 @@ bool model_render_check_detail_box(const vec3d *view_pos, const polymodel *pm, i
 
 	bsp_info *model = &pm->submodel[submodel_num];
 
+	// hide this submodel entirely if the "Model Detail" setting is too low
+	if ( !(flags & MR_FULL_DETAIL) && Detail.detail_distance < model->min_model_detail ) {
+		return false;
+	}
+
 	float box_scale = model_render_determine_box_scale();
 	if (model->flags[Model::Submodel_flags::Do_not_scale_detail_distances]) {
 		box_scale = 1.0f;
