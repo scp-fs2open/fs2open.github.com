@@ -1322,7 +1322,9 @@ void snd_rewind(sound_handle snd_handle, float seconds)
 	snd = &Sounds[snd_get_sound_id(snd_handle).value()].info;
 
 	current_offset = ds_get_play_position(channel);	// current offset into the sound
-	bps = (float)snd->sample_rate * (float)snd->bits;							// data rate
+	bps = i2fl(snd->avg_bytes_per_sec);							// data rate, every channel counted
+	if (bps <= 0.0f)
+		return;
 	current_time = (float)current_offset/bps;										// how many seconds we're into the sound
 
 	// don't rewind if it'll put us before the beginning of the sound
@@ -1350,11 +1352,13 @@ void snd_ffwd(sound_handle snd_handle, float seconds)
 	snd = &Sounds[snd_get_sound_id(snd_handle).value()].info;
 
 	current_offset = ds_get_play_position(channel);	// current offset into the sound
-	bps = (float)snd->sample_rate * (float)snd->bits;							// data rate
+	bps = i2fl(snd->avg_bytes_per_sec);							// data rate, every channel counted
+	if (bps <= 0.0f)
+		return;
 	current_time = (float)current_offset/bps;										// how many seconds we're into the sound
 
 	// don't rewind if it'll put us past the end of the sound
-	if(current_time + seconds > (float)snd->duration)
+	if(current_time + seconds > i2fl(snd->duration) / 1000.0f)
 		return;
 
 	desired_time = current_time + seconds;											// where we want to be
@@ -1384,7 +1388,7 @@ void snd_set_pos(sound_handle snd_handle, float val, int as_pct)
 	else {
 		float bps;
 		Assert(val <= static_cast<float>(snd.duration) / 1000.0f);
-		bps = static_cast<float>(snd.sample_rate) * static_cast<float>(snd.bits);							// data rate			
+		bps = static_cast<float>(snd.avg_bytes_per_sec);							// data rate, every channel counted
 		ds_set_position(ds_get_channel(snd_handle), static_cast<uint32_t>(bps * val));
 	}
 }
@@ -1483,7 +1487,7 @@ int snd_time_remaining(sound_handle handle)
 
 	if ( current_offset < max_offset ) {
 		const int bytes_remaining = max_offset - current_offset;
-		time_remaining = static_cast<int>(std::lround(1000.0f * i2fl(bytes_remaining) / i2fl(bytes_per_sec)));
+		time_remaining = fl2ir(1000.0f * i2fl(bytes_remaining) / i2fl(bytes_per_sec));
 	}
 
 //	mprintf(("time_remaining: %d\n", time_remaining));	
