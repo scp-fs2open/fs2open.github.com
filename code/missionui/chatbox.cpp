@@ -23,6 +23,7 @@
 #include "parse/parselo.h"
 #include "playerman/player.h"
 #include "ui/ui.h"
+#include "utils/unicode.h"
 
 
 
@@ -409,10 +410,7 @@ void chatbox_send_msg(char* msg)
 	int target = chatbox_get_msg_target_type(msg);
 
 	// tack on the null terminator in the boundary case
-	size_t x = strlen(msg);
-	if (x >= CHATBOX_MAX_LEN) {
-		msg[CHATBOX_MAX_LEN - 1] = '\0';
-	}
+	SCP_truncate(msg, CHATBOX_MAX_LEN - 1);
 
 	// if I'm the server, then broadcast the packet
 	chatbox_recall_add(msg);
@@ -463,7 +461,7 @@ void chatbox_autosplit_line()
 		if (target != MULTI_MSG_ALL) {
 			// we need to add the target the message is going to before we add the rest of the string
 			char temp[CHATBOX_MAX_LEN];
-			size_t target_length = chatbox_get_msg_target_length(msg);
+			size_t target_length = std::min(chatbox_get_msg_target_length(msg), sizeof(temp) - 2);
 			strncpy(temp, msg, target_length);
  			temp[target_length] = ' '; 
  			temp[target_length+1] = '\0'; 
@@ -741,7 +739,9 @@ void chat_box_add_chat_to_list(brief_chat& chat)
 // the scripting API joins the lines of a message back together, so keep the space the wrap removed
 static void chatbox_set_line_text(brief_chat& chat, const char* line, int n_chars, bool space_follows)
 {
-	auto len = std::min(static_cast<size_t>(n_chars), sizeof(chat.text) - 2);
+	auto len = static_cast<size_t>(n_chars);
+	if (len > sizeof(chat.text) - 2)
+		len = unicode::truncation_length(line, sizeof(chat.text) - 2);
 	memcpy(chat.text, line, len);
 	if (space_follows) {
 		chat.text[len++] = ' ';
