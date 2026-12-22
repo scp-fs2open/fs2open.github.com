@@ -1461,6 +1461,7 @@ void multi_pause_do_frame()
 	// process object update stuff (for clients and server both)
 	if(MULTIPLAYER_MASTER){
 		multi_oo_process();
+		multi_server_apply_ship_keys();
 	}
 
 	// if on the standalone, do any gui stuff

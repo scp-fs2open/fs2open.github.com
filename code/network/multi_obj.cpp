@@ -2645,6 +2645,8 @@ void multi_init_oo_and_ship_tracker()
 	if (!(Game_mode & GM_MULTIPLAYER)) {
 		return;
 	}
+	multi_server_clear_ship_keys();
+
 	// setup initial object update info	
 	// Part 1: Get the non-repeating parts of the struct set.
 
@@ -2652,7 +2654,6 @@ void multi_init_oo_and_ship_tracker()
 	Oo_info.most_recent_updated_net_signature = 0;
 	Oo_info.most_recent_frame = 0;
 	Oo_info.number_of_frames = 0;
-	multi_server_clear_ship_keys();
 	Oo_info.cur_frame_index = 0;
 
 	for (int i = 0; i < MAX_FRAMES_RECORDED; i++) { // NOLINT

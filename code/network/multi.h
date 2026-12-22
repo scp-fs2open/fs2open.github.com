@@ -433,7 +433,7 @@ typedef struct net_player_server_info {
 	int				last_buttons_id[BUTTON_INFO_SAVE_COUNT];	//
 	fix				last_buttons_time[BUTTON_INFO_SAVE_COUNT];//
 	int				num_last_buttons;									//
-	int				last_button_packet;								// id of the last SHIP_STATUS_CHANGE received from this player
+	int				last_button_packet;								// id of the last SHIP_STATUS_CHANGE processed for this player
 	ushort			client_update_id;									// id of the last CLIENT_UPDATE with ship info sent to this player
 	UI_TIMESTAMP	last_full_update_time;							// time when server last updated this player position/orientation
 	int				xfer_handle;										// handle to the file xfer handle (-1 if no file xfer is taking place)

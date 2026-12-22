@@ -1252,6 +1252,7 @@ static int Last_client_update = -1;
 // one key packet from a client, kept on the server until this frame's shots are fired
 struct received_ship_keys {
 	int player_num;
+	int ship_signature;
 	int button_packet;
 	button_info bi;
 	ubyte start_banks;
@@ -1298,21 +1299,30 @@ static void select_weapon_banks(ship* shipp, ubyte banks)
 
 void multi_server_receive_ship_keys(int player_num, int button_packet, const button_info& bi, ubyte start_banks, ubyte end_banks)
 {
-	Received_ship_keys.push_back({player_num, button_packet, bi, start_banks, end_banks});
+	const int shipnum = multi_get_player_ship(player_num);
+	const int signature = (shipnum >= 0) ? Objects[Ships[shipnum].objnum].signature : -1;
+	Received_ship_keys.push_back({player_num, signature, button_packet, bi, start_banks, end_banks});
 }
 
 void multi_server_apply_ship_keys()
 {
-	for (auto& keys : Received_ship_keys) {
+	// a switch can run a script hook that processes network packets again
+	SCP_vector<received_ship_keys> received;
+	received.swap(Received_ship_keys);
+
+	for (auto& keys : received) {
 		auto& pl = Net_players[keys.player_num];
 		pl.s_info.last_button_packet = keys.button_packet;
 
-		// a press can arrive after the mission has ended and his ship is gone
+		// he can have left or respawned since the keys arrived
 		const int shipnum = multi_get_player_ship(keys.player_num);
-		if (shipnum < 0 || MULTI_OBSERVER(pl) || NETPLAYER_IS_DEAD((&pl)) || Ships[shipnum].flags[Ship::Ship_Flags::Dying]) {
+		if (shipnum < 0 || Objects[Ships[shipnum].objnum].signature != keys.ship_signature) {
 			continue;
 		}
 		auto shipp = &Ships[shipnum];
+		if (NETPLAYER_IS_DEAD((&pl)) || shipp->flags[Ship::Ship_Flags::Dying]) {
+			continue;
+		}
 
 		// cycling is relative, and a control update may already have brought the client's new bank
 		select_weapon_banks(shipp, keys.start_banks);
@@ -1326,7 +1336,6 @@ void multi_server_apply_ship_keys()
 		// the next client update confirms this packet, so it has to show what a transfer took
 		ship_move_ets_transfer_buffers(shipp, &Objects[shipp->objnum], 0.0f);
 	}
-	Received_ship_keys.clear();
 }
 
 void multi_server_clear_ship_keys()

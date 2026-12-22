@@ -4377,7 +4377,7 @@ void process_ship_weapon_change( ubyte *data, header *hinfo )
 // 1.) <client> - button_function_critical queues each weapon, shield and ETS key, and applies it to the client's own ship
 // 2.) <client> - Sends the frame's queued keys in one reliable packet, with its own id and the weapon banks selected before
 //                and after the keys
-// 3.) <server> - Applies the keys
+// 3.) <server> - Applies the keys after the shots of the frame they arrived in
 // 4.) <server> - Each client update carries the id of the last key packet applied, so the client knows which of its keys the
 //                shields and energy in that update include
 
