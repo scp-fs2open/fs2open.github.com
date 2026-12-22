@@ -13501,8 +13501,8 @@ int ship_fire_primary(object * obj, int force, bool rollback_shot, int bank_mask
 	
 	// if multiplayer and we're client-side firing, send the packet
 	if(Game_mode & GM_MULTIPLAYER){
-		// if I'm a Host send a primary fired packet packet if it's brand new
-		if(MULTIPLAYER_MASTER && !rollback_shot) {
+		// if I'm a Host tell everyone but the shooter; a rollback shot is new to them too
+		if (MULTIPLAYER_MASTER) {
 			send_NEW_primary_fired_packet(shipp, banks_fired);
 		// or if I'm a client, and it is my ship send it for rollback on the server.
 		} else if (MULTIPLAYER_CLIENT && (shipp == Player_ship)) {
