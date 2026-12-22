@@ -931,7 +931,10 @@ void copy_to_eoln(char *outstr, const char *more_terminators, const char *instr,
 	int	count = 0;
 	char	ch;
 	char	terminators[128];
+	const char *instr_start = instr;
+	char *outstr_start = outstr;
 
+	Assertion(max > 0, "copy_to_eoln requires room for at least the terminator");
 	Assert((more_terminators == NULL) || (strlen(more_terminators) < 125));
 
 	terminators[0] = EOLN;
@@ -939,15 +942,19 @@ void copy_to_eoln(char *outstr, const char *more_terminators, const char *instr,
 	if (more_terminators != NULL)
 		strcat_s(terminators, more_terminators);
 
-	while (((ch = *instr++) != 0) && (strchr(terminators, ch) == NULL)  && (count < max)) {
+	while (((ch = *instr++) != 0) && (strchr(terminators, ch) == nullptr)  && (count < max - 1)) {
 		*outstr++ = ch;
 		count++;
 	}
 
-	if (count >= max)
-		error_display(0, "Token too long: [%s].  Length = " SIZE_T_ARG ".  Max is %i.\n", next_tokens(), strlen(next_tokens()), max);
-
 	*outstr = 0;
+
+	// the loop stopped at the limit only if ch is a character that wasn't copied
+	if (count >= max - 1 && ch != 0 && strchr(terminators, ch) == nullptr)
+	{
+		error_display(0, "Token too long: [%s].  Length = " SIZE_T_ARG ".  Max is %i.\n", next_tokens(), strlen(next_tokens()), max - 1);
+		outstr_start[unicode::truncation_length(instr_start, count)] = 0;
+	}
 }
 
 //	Ditto for SCP_string.
@@ -1303,10 +1310,20 @@ int get_string(char *str, int max)
 	auto len = strcspn(Mp + 1, "\"");
 
 	if (max >= 0 && len >= (size_t)max)
+	{
 		error_display(0, "String too long.  Length = " SIZE_T_ARG ".  Max is %i.\n", len, max);
 
-	strncpy(str, Mp + 1, len);
-	str[len] = 0;
+		if (max > 0)
+		{
+			SCP_string quoted(Mp + 1, len);
+			SCP_truncate_copy(str, quoted, static_cast<size_t>(max - 1));
+		}
+	}
+	else
+	{
+		strncpy(str, Mp + 1, len);
+		str[len] = 0;
+	}
 
 	Mp += len + 2;
 	return (int)len;
@@ -1412,7 +1429,7 @@ void stuff_string(char *outstr, int type, int len, const char *terminators)
 		if ( strlen(read_str) > (uint)final_len )
 			error_display(0, "Token too long: [%s].  Length = " SIZE_T_ARG ".  Max is %i.\n", read_str, strlen(read_str), final_len);
 
-		strncpy(outstr, read_str, final_len);
+		SCP_truncate_copy(outstr, read_str, final_len);
 	}
 
 	diag_printf("Stuffed string = [%.30s]\n", outstr);
@@ -1594,8 +1611,8 @@ void stuff_string(std::unique_ptr<char[]> &outstr, int type, bool null_if_empty,
 	outstr = util::unique_copy(tmp_result.c_str(), null_if_empty);
 }
 
-// Like stuff_and_malloc_string but for SCP_vm_unique_ptr<char>
-void stuff_string(SCP_vm_unique_ptr<char> &outstr, int type, bool null_if_empty, const char *terminators)
+// Like stuff_and_malloc_string but for SCP_vm_unique_ptr<char[]>
+void stuff_string(SCP_vm_unique_ptr<char[]> &outstr, int type, bool null_if_empty, const char *terminators)
 {
 	SCP_string tmp_result;
 	stuff_string(tmp_result, type, terminators);
@@ -2378,6 +2395,11 @@ void stop_parse()
 void allocate_parse_text(size_t size)
 {
 	Assert( size > 0 );
+
+	// while parsing is paused, the shared buffers are referenced by the bookmark
+	// stack (and Parse_text may not even point at them), so clearing or
+	// reallocating them would corrupt the paused parse
+	Assertion( Bookmarks.empty(), "allocate_parse_text() must not be called while parsing is paused!" );
 
 	// Make sure that there is space for the terminating null character
 	size += 1;
@@ -3324,11 +3346,8 @@ size_t stuff_string_list(char slp[][NAME_LENGTH], size_t max_strings)
 
 	for (size_t i = 0; i < list.size(); ++i)
 	{
-		if (list[i].size() >= NAME_LENGTH)
-		{
-			Warning(LOCATION, "'%s' is too long and will be truncated.  Max length is %d.", list[i].c_str(), NAME_LENGTH - 1);
-			list[i].resize(NAME_LENGTH - 1);
-		}
+		if (SCP_truncate(list[i], NAME_LENGTH - 1))
+			Warning(LOCATION, "String exceeds the maximum length of %d.  It has been truncated to '%s'.", NAME_LENGTH - 1, list[i].c_str());
 
 		strcpy_s(slp[i], list[i].c_str());
 	}
@@ -3714,29 +3733,54 @@ void find_and_stuff_or_add(const char *id, int *addr, int f_type, char *strlist[
 	}
 }
 
-// pause current parsing so that some else can be parsed without interfering
-// with the currently parsing file
-void pause_parse()
+PauseParseGuard::PauseParseGuard(char *text, const char *filename)
 {
-	Bookmark Mark;
+	// text may be null when nothing is being parsed, but a filename is always needed for error reporting
+	Assertion(filename != nullptr, "PauseParseGuard filename must not be null!");
 
+	// pause current parsing so that the supplied text can be parsed without interfering with the currently parsing file
+	Bookmark Mark;
 	Mark.filename = Current_filename;
+	Mark.Parse_text = Parse_text;
 	Mark.Mp = Mp;
 	Mark.Warning_count = Warning_count;
 	Mark.Error_count = Error_count;
-
 	Bookmarks.push_back(std::move(Mark));
+	m_depth = Bookmarks.size();
+
+	// point the parser at the new text.  Parse_text must track the start of the buffer containing Mp so that get_line_num() walks the right buffer.
+	// If text is the parser's current position (the lookahead idiom), the position is still within the current buffer, so the buffer start is
+	// unchanged; otherwise the supplied text becomes the new buffer.
+	if (text != Mp)
+		Parse_text = text;
+	Mp = text;
+	Warning_count = 0;
+	Error_count = 0;
+
+	// install the new filename, truncating if necessary; skip the copy when the caller passes Current_filename itself to bookmark the current position
+	if (filename != Current_filename)
+		snprintf(Current_filename, sizeof(Current_filename), "%s", filename);
 }
 
-// unpause parsing to continue with previously parsing file
-void unpause_parse()
+PauseParseGuard::~PauseParseGuard()
 {
-	Assert( !Bookmarks.empty() );
+	unpause();
+}
+
+// unpause parsing to continue with the previously parsing file
+void PauseParseGuard::unpause()
+{
+	if (!m_active)
+		return;
+	m_active = false;
+
+	Assertion(Bookmarks.size() == m_depth, "Bookmark stack mismatch: expected depth " SIZE_T_ARG " but found " SIZE_T_ARG ".  Something between pausing and unpausing left the stack unbalanced.", m_depth, Bookmarks.size());
 	if (Bookmarks.empty())
 		return;
 
-	Bookmark Mark = Bookmarks.back();
+	const Bookmark &Mark = Bookmarks.back();
 
+	Parse_text = Mark.Parse_text;
 	Mp = Mark.Mp;
 	Warning_count = Mark.Warning_count;
 	Error_count = Mark.Error_count;
@@ -3746,13 +3790,10 @@ void unpause_parse()
 	Bookmarks.pop_back();
 }
 
-void reset_parse(char *text)
+// restart parsing at the beginning of the parse text; to parse some other text, use PauseParseGuard
+void reset_parse()
 {
-	if (text != NULL) {
-		Mp = text;
-	} else {
-		Mp = Parse_text;
-	}
+	Mp = Parse_text;
 
 	Warning_count = 0;
 	Error_count = 0;
@@ -4650,24 +4691,6 @@ void consolidate_double_characters(SCP_string &str, char ch)
 
 	if (src != dest)
 		str.resize(dest - str.begin());
-}
-
-char *three_dot_truncate(char *buffer, const char *source, size_t buffer_size)
-{
-	Assertion(buffer && source, "Arguments must not be null!");
-
-	// this would be silly
-	if (buffer_size < 6)
-	{
-		*buffer = '\0';
-		return buffer;
-	}
-
-	strncpy(buffer, source, buffer_size);
-	if (buffer[buffer_size - 1] != '\0')
-		strcpy(&buffer[buffer_size - 6], "[...]");
-
-	return buffer;
 }
 
 // Goober5000

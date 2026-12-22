@@ -3,11 +3,20 @@
 #include "mission/missionmessage.h"
 #include "ship/anchor_t.h"
 
+class object;
+
 // Default AWACS range applied when the nebula intensity is unset or invalid
 constexpr float DEFAULT_NEBULA_RANGE = 3000.0f;
 
 // Smallest meaningful change in an orientation input field (degrees)
 constexpr float ORIENT_INPUT_THRESHOLD = 0.01f;
+
+// Field of view (zoom) of the editor viewport. The projection matrix and the g3 view matrix must use the same
+// value. If they do not, the labels and the mouse picking do not align with the rendered objects.
+constexpr float EDITOR_DEFAULT_FOV = 0.485f;
+
+// Far plane of the projection matrix of the editor viewport
+constexpr float EDITOR_DEFAULT_DRAW_DIST = 300000.0f;
 
 // Normalize a degree value into the range [-180, 180]
 float normalize_degrees(float deg);
@@ -77,6 +86,18 @@ SCP_string check_name_conflict(const char *entity_type, const char *name, int ex
 // system is still up, since models own GPU buffers and cursors own bitmaps.
 void editor_free_engine_data();
 
+// Call after an object moved. A waypoint updates its waypoint data. A ship or a player start moves the objects
+// docked to it, so that they keep their dock positions.
+void object_moved(object* objp);
+
+// Calls object_moved() for each marked object, so that their docked partners move with them.
+// If first_objnum is a marked object, it goes first. Give the current object here: if a docked
+// partner of it is also marked, the object_moved() call of that partner then puts the current
+// object back at the same place. With another order, the partner keeps the new value and the
+// current object moves to the dock position of the partner.
+// Returns the number of marked objects.
+int marked_objects_moved(int first_objnum = -1);
+
 // Bounding-box midpoint of all (or only marked) objects and the farthest distance from it; false if there are none.
 bool get_object_bounds(bool marked_only, vec3d* center, float* radius);
 
@@ -84,86 +105,10 @@ bool get_object_bounds(bool marked_only, vec3d* center, float* radius);
 // FRED_LOAD_PENDING flag is still set.  Returns -1 if the mission isn't in the campaign.
 int load_and_find_campaign_mission(const char *mission_filename);
 
-struct FredShipSlotConfig
-{
-	char (*fred_alt_names)[NAME_LENGTH + 1] = nullptr;
-	char (*fred_callsigns)[NAME_LENGTH + 1] = nullptr;
+enum class sexp_ref_type;
 
-	int *cur_ship = nullptr;
-};
+// Update AI goal references in every Ai_info entry and every wing.
+void ai_update_goal_references(sexp_ref_type type, const char *old_name, const char *new_name);
 
-// Move the ship currently in Ships[from] into Ships[to], updating every
-// back-reference (Objects, Ai_info, Wings, Player_start_shipnum, Ship_registry,
-// and editor-side fields supplied via cfg).  Leaves Ships[from] empty.
-// Preconditions: from != to, Ships[from].objnum >= 0, Ships[to].objnum < 0.
-// No caller may hold a ship* to either slot across this call.
-// Fields in cfg whose pointers are nullptr are skipped.
-void reassign_ship_slot(int from, int to, const FredShipSlotConfig& cfg, bool resort_obj_list = true);
-
-// Swap the contents of two slots.  Both must be valid (Ships[a].objnum >= 0
-// and Ships[b].objnum >= 0).  Implemented as three calls to reassign_ship_slot
-// via a temporary empty slot.
-void swap_ship_slots(int a, int b, const FredShipSlotConfig& cfg);
-
-// Move the item at position from_pos in slots to position to_pos, shifting the
-// items in between by one position.
-void rotate_ship_slots(const SCP_vector<int>& slots, int from_pos, int to_pos, const FredShipSlotConfig& cfg);
-
-struct FredWingSlotConfig
-{
-	int (*wing_objects)[MAX_SHIPS_PER_WING] = nullptr;
-	int *cur_wing = nullptr;
-};
-
-// Move the wing currently in Wings[from] into Wings[to], updating every
-// back-reference (Ships[i].wingnum, Starting/Squadron/TVT_wings caches, and
-// editor-side fields supplied via cfg).  Leaves Wings[from] empty.
-// Preconditions: from != to, Wings[from].wave_count > 0, Wings[to].wave_count == 0.
-// No caller may hold a wing* to either slot across this call.
-// Fields in cfg whose pointers are nullptr are skipped.
-void reassign_wing_slot(int from, int to, const FredWingSlotConfig& cfg, bool update_wing_indexes = true);
-
-// Swap the contents of two slots.  Both must be valid (Wings[a].wave_count > 0
-// and Wings[b].wave_count > 0).  Implemented as three calls to
-// reassign_wing_slot via a temporary empty slot.
-void swap_wing_slots(int a, int b, const FredWingSlotConfig& cfg);
-
-// Move the item at position from_pos in slots to position to_pos, shifting the
-// items in between by one position.
-void rotate_wing_slots(const SCP_vector<int>& slots, int from_pos, int to_pos, const FredWingSlotConfig& cfg);
-
-// Restore the obj_used_list invariant for the OBJ_SHIP/OBJ_START subset:
-// among ship-type entries, list order matches Ships[] index order.
-void resort_ships_in_obj_used_list();
-
-// Same, for the OBJ_PROP subset: among prop entries, obj_used_list order matches
-// Props[] index order.  UI lists that walk obj_used_list, like the Scene Browser,
-// depend on this to show props in their reordered Props[] order.
-void resort_props_in_obj_used_list();
-
-// Props and waypoint paths live in SCP_vectors rather than the fixed
-// Ships[]/Wings[] arrays, and their only index-based back-reference is the
-// owning object's instance (everything else refers to them by name).  So unlike
-// the ship/wing slot helpers above, these reorder the elements directly and just
-// re-point the OBJ_PROP / OBJ_WAYPOINT object instances.
-
-// Move the prop at display position from_pos to to_pos within `slots` (the
-// occupied Props[] indices, in display order), shifting the props in between by
-// one and preserving their relative order.  Props[] may contain empty nullopt
-// holes; those stay put while the occupants are permuted among their slots.
-// Also resorts obj_used_list so Scene Browser matches.
-void rotate_prop_slots(const SCP_vector<int>& slots, int from_pos, int to_pos);
-
-// Move the waypoint list at index from_pos to to_pos within Waypoint_lists,
-// shifting the lists in between by one and preserving their relative order.
-// Waypoint_lists is kept compact, so positions are plain indices.
-void rotate_waypoint_lists(int from_pos, int to_pos);
-
-// Move the jump node at display position from_pos to to_pos within `slots` (the
-// live Jump_nodes[] indices, in display order), shifting the nodes in between by
-// one and preserving their relative order.  Unlike ships/props there is no
-// object-instance back-reference to re-point: a jump node links to its object via
-// CJumpNode::m_objnum, which travels with the node, and is looked up by
-// objnum/name, and the Scene Browser and mission save both iterate Jump_nodes
-// directly so permuting the occupants among their slots is all that is needed.
-void rotate_jump_nodes(const SCP_vector<int>& slots, int from_pos, int to_pos);
+// Clear AI goals targeting a deleted entity in every Ai_info entry and every wing.
+void ai_remove_goal_references(sexp_ref_type type, const char *name);

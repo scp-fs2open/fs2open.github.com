@@ -209,6 +209,16 @@ namespace AI {
 									// b) a dynamic chase saves previous_mode/previous_submode; it and strafe entry leave them alone during an ongoing dynamic goal (evading a weapon still overwrites them, which is harmless since the evade resume re-processes orders);
 									// c) resuming guard duty discards any subsystem target and path left over from the interruption;
 									// d) a ship ordered to guard itself, or to guard a wing it leads (including one that becomes leader mid-mission), treats that goal as unachievable instead of holding it forever
+		Fix_autoaim,				// a) autoaim and auto convergence compute their lead from the firing ship rather than from the player's ship;
+									// b) the player autoaim FOV applies only to player ships, never to AI ones
+		Max_attackers_applies_to_ai,	// a) Max Player Attackers also limits attackers on AI ships, except big and huge ones, and implies Fix_max_attackers;
+										// b) the limit never evicts a ship whose goal attacks that target by name, since the goal would send it straight back;
+										// c) big and huge attackers take no slot, whether in the limiter's count or in the search for a target (nor do their turrets), and are never evicted;
+										//    so a big ship searching for a target isn't turned away from a full one, and a big guard neither evicts anyone nor is refused;
+										// d) orders that pick their own target (chase any, chase ship class or type, destroy turret type, and a fighter attacking after its engines are blown) honor Max Player Attackers rather than a hardcoded 4; with a low cap such an order can find every candidate full, and is then processed again each frame as in retail
+		Fix_max_attackers,	// a) the attacker limit evicts the farthest attacker rather than the closest, and judges whether that ship resumes guarding by its own position and target;
+							// b) it holds the cap when no one can be evicted;
+							// c) it runs only for a ship that really joins the attack: not one already attacking, one that then declines to chase, or one whose target switch is refused
 
 		NUM_VALUES
 	};

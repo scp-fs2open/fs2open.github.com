@@ -436,6 +436,7 @@ bool Editor::loadMission(const std::string& mission_name, int flags) {
 
 		strcpy_s(The_mission.notes, "This is a FRED2_OPEN created mission.");
 		strcpy_s(The_mission.mission_desc, "Put mission description here");
+		The_mission.fred_hidden_layers.clear();
 
 		for (auto& viewport : _viewports) {
 			viewport->reset();
@@ -785,17 +786,7 @@ int Editor::create_ship(matrix* orient, vec3d* pos, int ship_type) {
 	}
 
 	Ai_info[shipp->ai_index].kamikaze_damage = (int) std::min(1000.0f, 200.0f + (temp_max_hull_strength / 4.0f));
-	auto replacements = sip->replacement_textures;
-	for (auto& tr : replacements) {
-		if (!stricmp(tr.new_texture, "invisible")) {
-			// invisible is a special case
-			tr.new_texture_id = REPLACE_WITH_INVISIBLE;
-		} else {
-			// try to load texture or anim as normal
-			tr.new_texture_id = bm_load_either(tr.new_texture);
-		}
-	}
-	shipp->apply_replacement_textures(replacements);
+	shipp->load_and_apply_replacement_textures(sip->replacement_textures);
 	missionChanged();
 
 	return obj;
@@ -1046,7 +1037,7 @@ int Editor::common_object_delete(int obj) {
 			return 1;
 		}
 
-		Assertion((i >= 0) && (i < MAX_SHIPS), "Invalid ship index %d in player-start delete path", i); // NOLINT(readability-simplify-boolean-expr)
+		Assertion((i >= 0) && (i < MAX_SHIPS), "Invalid ship index %d in player-start delete path", i);
 		sprintf(msg, "Player %d", i + 1);
 		name = msg;
 		r = reference_handler(name, sexp_ref_type::PLAYER, obj);
@@ -1403,10 +1394,11 @@ int Editor::delete_ship_from_wing(int ship) {
 			}
 
 			Assert(i != -1);  // Error, object should be in wing.
+			// the last ship moves into the vacated slot below
 			if (Wings[wing].special_ship == i) {
 				Wings[wing].special_ship = 0;
-			} else if (Wings[wing].special_ship > i) {
-				Wings[wing].special_ship--;
+			} else if (Wings[wing].special_ship == end) {
+				Wings[wing].special_ship = i;
 			}
 
 			if (i != end) {
@@ -1444,7 +1436,7 @@ int Editor::invalidate_references(const char* name, sexp_ref_type type) {
 
 	sprintf(new_name, "<%s>", name);
 	update_sexp_references(name, new_name);
-	ai_update_goal_references(type, name, new_name);
+	::ai_remove_goal_references(type, name);
 	update_texture_replacements(name, new_name);
 	i = find_item_with_string(Reinforcements, &reinforcements::name, name);
 	if (i >= 0)
@@ -1453,19 +1445,7 @@ int Editor::invalidate_references(const char* name, sexp_ref_type type) {
 	return 0;
 }
 void Editor::ai_update_goal_references(sexp_ref_type type, const char* old_name, const char* new_name) {
-	int i;
-
-	for (i = 0; i < MAX_AI_INFO; i++) {  // loop through all Ai_info entries
-		if (Ai_info[i].shipnum != -1) {  // skip if unused
-			::ai_update_goal_references(Ai_info[i].goals, type, old_name, new_name);
-		}
-	}
-
-	for (i = 0; i < MAX_WINGS; i++) {
-		if (Wings[i].wave_count) {
-			::ai_update_goal_references(Wings[i].ai_goals, type, old_name, new_name);
-		}
-	}
+	::ai_update_goal_references(type, old_name, new_name);
 }
 void Editor::update_texture_replacements(const char* old_name, const char* new_name) {
 	for (SCP_vector<texture_replace>::iterator ii = Fred_texture_replacements.begin();
@@ -1732,71 +1712,50 @@ void Editor::cancel_select_subsystem() {
 }
 void Editor::select_next_object()
 {
-	object* ptr;
-
-	if (EMPTY(&obj_used_list))
-		return;
-
-	if (query_valid_object(currentObject)) {
-		ptr = Objects[currentObject].next;
-		if (ptr == END_OF_LIST(&obj_used_list))
-			ptr = GET_NEXT(ptr);
-	} else {
-		ptr = GET_FIRST(&obj_used_list);
-	}
-
-	if (getNumMarked() > 1) {
-		// Cycle current object through marked objects only
-		while (!Objects[OBJ_INDEX(ptr)].flags[Object::Object_Flags::Marked]) {
-			ptr = GET_NEXT(ptr);
-			if (ptr == END_OF_LIST(&obj_used_list))
-				ptr = GET_NEXT(ptr);
-		}
-		setupCurrentObjectIndices(OBJ_INDEX(ptr));
-	} else {
-		if (getNumMarked())
-			unmarkObject(currentObject);
-		markObject(OBJ_INDEX(ptr));
-	}
+	select_adjacent_object(true);
 }
 void Editor::select_previous_object()
 {
-	int arr[MAX_OBJECTS], i = 0, n = 0;
-	object* ptr;
-
+	select_adjacent_object(false);
+}
+void Editor::select_adjacent_object(bool forward)
+{
 	if (EMPTY(&obj_used_list))
 		return;
 
-	ptr = GET_FIRST(&obj_used_list);
-	while (ptr != END_OF_LIST(&obj_used_list)) {
-		if (currentObject == OBJ_INDEX(ptr))
-			i = n;
-		arr[n++] = OBJ_INDEX(ptr);
-		ptr = GET_NEXT(ptr);
-	}
+	// Step through the circular object list, and jump over the list head
+	auto step = [forward](object* ptr) {
+		ptr = forward ? GET_NEXT(ptr) : GET_PREV(ptr);
+		if (ptr == END_OF_LIST(&obj_used_list))
+			ptr = forward ? GET_NEXT(ptr) : GET_PREV(ptr);
+		return ptr;
+	};
 
-	Assert(n);
-	if (query_valid_object(currentObject)) {
-		i--;
-		if (i < 0)
-			i = n - 1;
-	} else {
-		i = n - 1;
-	}
+	object* ptr;
+	if (query_valid_object(currentObject))
+		ptr = step(&Objects[currentObject]);
+	else
+		ptr = forward ? GET_FIRST(&obj_used_list) : GET_LAST(&obj_used_list);
 
 	if (getNumMarked() > 1) {
 		// Cycle current object through marked objects only
-		while (!Objects[arr[i]].flags[Object::Object_Flags::Marked]) {
-			i--;
-			if (i < 0)
-				i = n - 1;
-		}
-		setupCurrentObjectIndices(arr[i]);
-	} else {
-		if (getNumMarked())
-			unmarkObject(currentObject);
-		markObject(arr[i]);
+		while (!ptr->flags[Object::Object_Flags::Marked])
+			ptr = step(ptr);
+		setupCurrentObjectIndices(OBJ_INDEX(ptr));
+		return;
 	}
+
+	// Skip the locked objects. Like a click in the viewport, this command does not select them.
+	const object* start = ptr;
+	while (ptr->flags[Object::Object_Flags::Locked_from_editing]) {
+		ptr = step(ptr);
+		if (ptr == start)
+			return;  // all objects are locked
+	}
+
+	if (getNumMarked())
+		unmarkObject(currentObject);
+	markObject(OBJ_INDEX(ptr));
 }
 int Editor::get_visible_sub_system_count(ship * shipp) {
 	int count = 0;

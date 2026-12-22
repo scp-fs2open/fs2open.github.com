@@ -77,6 +77,7 @@
 #include "scripting/scripting.h"
 #include "scripting/global_hooks.h"
 #include "utils/Random.h"
+#include "utils/unicode.h"
 #include "prop/prop.h"
 
 #include <direct.h>
@@ -170,7 +171,7 @@ void string_copy(char *dest, const CString &src, size_t max_len, bool modify)
 
 	auto len = strlen(src);
 	if (len > max_len)
-		len = max_len;
+		len = unicode::truncation_length(src, max_len);
 
 	strncpy(dest, src, len);
 	dest[len] = 0;
@@ -204,11 +205,9 @@ void convert_multiline_string(CString &dest, const char *src)
 // Converts a windows format multiline CString back into a normal multiline string.
 void deconvert_multiline_string(char *dest, const CString &str, size_t max_len)
 {
-	// leave room for the null terminator
-	memset(dest, 0, max_len + 1);
-	strncpy(dest, (LPCTSTR) str, max_len);
-
-	replace_all(dest, "\r\n", "\n", max_len);
+	SCP_string temp = (LPCTSTR) str;
+	replace_all(temp, "\r\n", "\n");
+	SCP_truncate_copy(dest, temp, max_len);
 }
 
 // ditto for SCP_string
@@ -470,7 +469,7 @@ bool fred_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps)
 
 	gr_reset_clip();
 	g3_start_frame(0);
-	g3_set_view_matrix(&eye_pos, &eye_orient, 0.5f);
+	g3_set_view_matrix(&eye_pos, &eye_orient, EDITOR_DEFAULT_FOV);
 	
 	Fred_main_wnd -> init_tools();
 
@@ -662,17 +661,7 @@ int create_ship(matrix *orient, vec3d *pos, int ship_type)
 	}
 
 	Ai_info[shipp->ai_index].kamikaze_damage = (int) std::min(1000.0f, 200.0f + (temp_max_hull_strength / 4.0f));
-	auto replacements = sip->replacement_textures;
-	for (auto& tr : replacements) {
-		if (!stricmp(tr.new_texture, "invisible")) {
-			// invisible is a special case
-			tr.new_texture_id = REPLACE_WITH_INVISIBLE;
-		} else {
-			// try to load texture or anim as normal
-			tr.new_texture_id = bm_load_either(tr.new_texture);
-		}
-	}
-	shipp->apply_replacement_textures(replacements);
+	shipp->load_and_apply_replacement_textures(sip->replacement_textures);
 	return obj;
 }
 
@@ -1488,10 +1477,11 @@ int delete_ship_from_wing(int ship)
 			}
 
 			Assert(i != -1);  // Error, object should be in wing.
+			// the last ship moves into the vacated slot below
 			if (Wings[wing].special_ship == i){
 				Wings[wing].special_ship = 0;
-			} else if (Wings[wing].special_ship > i) {
-				Wings[wing].special_ship--;
+			} else if (Wings[wing].special_ship == end) {
+				Wings[wing].special_ship = i;
 			}
 
 			if (i != end) {
@@ -1903,7 +1893,7 @@ int invalidate_references(const char *name, sexp_ref_type type)
 
 	sprintf(new_name, "<%s>", name);
 	update_sexp_references(name, new_name);
-	ai_update_goal_references(type, name, new_name);
+	ai_remove_goal_references(type, name);
 	update_texture_replacements(name, new_name);
 	int i = find_item_with_string(Reinforcements, &reinforcements::name, name);
 	if (i >= 0)
@@ -2011,19 +2001,6 @@ int get_ship_from_obj(object *objp)
 
 	Int3();
 	return 0;
-}
-
-void ai_update_goal_references(sexp_ref_type type, const char *old_name, const char *new_name)
-{
-	int i;
-
-	for (i=0; i<MAX_AI_INFO; i++)  // loop through all Ai_info entries
-		if (Ai_info[i].shipnum != -1)  // skip if unused
-			ai_update_goal_references(Ai_info[i].goals, type, old_name, new_name);
-
-	for (i=0; i<MAX_WINGS; i++)
-		if (Wings[i].wave_count)
-			ai_update_goal_references(Wings[i].ai_goals, type, old_name, new_name);
 }
 
 std::pair<int, sexp_src> query_referenced_in_ai_goals(sexp_ref_type type, const char *name)
@@ -2412,26 +2389,6 @@ const char *get_order_name(ai_goal_mode order)
 			return Ai_goal_list[i].name;
 
 	return "???";
-}
-
-void object_moved(object *objp)
-{
-	if (objp->type == OBJ_WAYPOINT)
-	{
-		waypoint *wpt = find_waypoint_with_instance(objp->instance);
-		Assert(wpt != NULL);
-		wpt->set_pos(&objp->pos);
-	}
-
-	if ((objp->type == OBJ_SHIP) || (objp->type == OBJ_START)) // do we have a ship?
-	{
-		// reset the already-handled flag (inefficient, but it's FRED, so who cares)
-        for (int i = 0; i < MAX_OBJECTS; i++)
-            Objects[i].flags.remove(Object::Object_Flags::Docked_already_handled);
-
-		// move all docked objects docked to me
-		dock_move_docked_objects(objp);
-	}
 }
 
 // determine if all the ships in a given wing are all marked or not.
