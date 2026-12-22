@@ -286,7 +286,7 @@ void send_netgame_update_packet(net_player *pl = nullptr, const bool interval = 
 // sends information about netplayers in the game. if called on the server, broadcasts information about _all_ players
 void send_netplayer_update_packet( net_player *pl = NULL );
 
-void send_ship_status_packet(net_player *pl, button_info *bi, int id);
+void send_ship_status_packet(button_info *bi, int id, ubyte start_banks, ubyte end_banks);
 void send_player_order_packet(int type, int index, int command);
 
 // send a request or a reply for mission description, if code == 0, request, if code == 1, reply

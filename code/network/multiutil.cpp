@@ -1237,22 +1237,16 @@ void multi_apply_ship_status(net_player *p,button_info *bi,int locally)
 
 static button_info Multi_ship_status_bi;
 
-// Keys that change only the player's own shields and energy, so a client can apply them before the server does.
-static const int Client_ship_keys[] = {
-	INCREASE_WEAPON,
-	DECREASE_WEAPON,
-	INCREASE_SHIELD,
-	DECREASE_SHIELD,
-	INCREASE_ENGINE,
-	DECREASE_ENGINE,
-	ETS_EQUALIZE,
-	SHIELD_EQUALIZE,
-	SHIELD_XFER_TOP,
-	SHIELD_XFER_BOTTOM,
-	SHIELD_XFER_LEFT,
-	SHIELD_XFER_RIGHT,
-	XFER_SHIELD,
-	XFER_LASER,
+static ubyte Multi_ship_status_start_banks = 0;
+
+// Keys that depend on, or change, which weapon banks are selected
+static const int Weapon_bank_keys[] = {
+	CYCLE_PRIMARY_WEAPON_SEQUENCE,
+	CYCLE_PRIMARY_WEAPON_PATTERN,
+	CYCLE_NEXT_PRIMARY,
+	CYCLE_PREV_PRIMARY,
+	CYCLE_SECONDARY,
+	CYCLE_NUM_MISSLES,
 };
 
 // what one of this client's key presses did to its ship, kept until the server has applied it too
@@ -1265,10 +1259,57 @@ struct unconfirmed_ship_key {
 static SCP_vector<unconfirmed_ship_key> Unconfirmed_ship_keys;
 static int Last_client_update = -1;
 
-void multi_strip_ship_keys(button_info *bi)
+// bits 0 and 1 hold the primary bank, 2 the primary link, 3 and 4 the secondary bank, 5 dual fire
+static ubyte pack_weapon_banks(const ship* shipp)
 {
-	for (int key : Client_ship_keys) {
-		button_info_unset(bi, key);
+	const auto& swp = shipp->weapons;
+	int banks = (std::max(swp.current_primary_bank, 0) & 3) | ((std::max(swp.current_secondary_bank, 0) & 3) << 3);
+	if (shipp->flags[Ship::Ship_Flags::Primary_linked]) {
+		banks |= 1 << 2;
+	}
+	if (shipp->flags[Ship::Ship_Flags::Secondary_dual_fire]) {
+		banks |= 1 << 5;
+	}
+	return static_cast<ubyte>(banks);
+}
+
+static void select_weapon_banks(ship* shipp, ubyte banks)
+{
+	auto& swp = shipp->weapons;
+	const int primary_bank = banks & 3;
+	const bool linked = (banks & (1 << 2)) != 0;
+	const int secondary_bank = (banks >> 3) & 3;
+
+	if (primary_bank < swp.num_primary_banks
+		&& (primary_bank != swp.current_primary_bank || linked != shipp->flags[Ship::Ship_Flags::Primary_linked])) {
+		swp.current_primary_bank = primary_bank;
+		shipp->flags.set(Ship::Ship_Flags::Primary_linked, linked);
+		ship_primary_changed(shipp);
+	}
+
+	if (secondary_bank < swp.num_secondary_banks && secondary_bank != swp.current_secondary_bank) {
+		swp.current_secondary_bank = secondary_bank;
+		ship_secondary_changed(shipp);
+	}
+	shipp->flags.set(Ship::Ship_Flags::Secondary_dual_fire, (banks & (1 << 5)) != 0);
+}
+
+void multi_server_apply_ship_keys(net_player* pl, ship* shipp, button_info* bi, ubyte start_banks, ubyte end_banks)
+{
+	const bool bank_keys = std::any_of(std::begin(Weapon_bank_keys), std::end(Weapon_bank_keys),
+		[bi](int key) { return button_info_query(bi, key) != 0; });
+
+	// cycling is relative, and this ship may already show the client's new bank, or have left a bank it just emptied
+	if (bank_keys) {
+		select_weapon_banks(shipp, start_banks);
+	}
+
+	multi_apply_ship_status(pl, bi, 0);
+
+	// the two machines can count ammo differently, and cycling skips empty banks
+	if (bank_keys) {
+		select_weapon_banks(shipp, end_banks);
+		multi_server_update_player_weapons(pl, shipp);
 	}
 }
 
@@ -1277,6 +1318,12 @@ void multi_client_clear_ship_keys()
 	button_info_clear(&Multi_ship_status_bi);
 	Unconfirmed_ship_keys.clear();
 	Last_client_update = -1;
+}
+
+static bool has_queued_keys()
+{
+	const auto& status = Multi_ship_status_bi.status;
+	return std::any_of(std::begin(status), std::end(status), [](int field) { return field != 0; });
 }
 
 void multi_client_press_critical_key(int key)
@@ -1289,13 +1336,13 @@ void multi_client_press_critical_key(int key)
 	if (button_info_query(&Multi_ship_status_bi, key)) {
 		multi_maybe_send_ship_status();
 	}
-	button_info_set(&Multi_ship_status_bi, key);
-
-	if (std::find(std::begin(Client_ship_keys), std::end(Client_ship_keys), key) == std::end(Client_ship_keys)) {
-		return;
-	}
 
 	auto shipp = &Ships[Player_obj->instance];
+	if (!has_queued_keys()) {
+		Multi_ship_status_start_banks = pack_weapon_banks(shipp);
+	}
+	button_info_set(&Multi_ship_status_bi, key);
+
 	const auto old_shields = Player_obj->shield_quadrant;
 	const float old_weapon_energy = shipp->weapon_energy;
 
@@ -1359,9 +1406,11 @@ void multi_client_reapply_ship_keys(ushort server_ets)
 
 void multi_maybe_send_ship_status()
 {
-	const auto& status = Multi_ship_status_bi.status;
-	if (std::any_of(std::begin(status), std::end(status), [](int field) { return field != 0; })) {
-		send_ship_status_packet(Net_player, &Multi_ship_status_bi, Multi_button_info_id++);
+	if (has_queued_keys()) {
+		// the ship can be gone by the end of the frame, and then the server ignores the banks too
+		const bool has_ship = (Player_obj != nullptr) && (Player_obj->type == OBJ_SHIP);
+		const ubyte end_banks = has_ship ? pack_weapon_banks(&Ships[Player_obj->instance]) : Multi_ship_status_start_banks;
+		send_ship_status_packet(&Multi_ship_status_bi, Multi_button_info_id++, Multi_ship_status_start_banks, end_banks);
 		button_info_clear(&Multi_ship_status_bi);
 	}
 }

@@ -3219,6 +3219,7 @@ void process_secondary_fired_packet(ubyte* data, header* hinfo, int from_player)
 	}
 
 	// set the dual fire properties of the ship
+	const bool own_dual_fire = shipp->flags[Ship::Ship_Flags::Secondary_dual_fire];
     shipp->flags.set(Ship::Ship_Flags::Secondary_dual_fire, (sinfo & SFPF_DUAL_FIRE) != 0);
 
 	// determine whether current target is locked
@@ -3233,6 +3234,7 @@ void process_secondary_fired_packet(ubyte* data, header* hinfo, int from_player)
 	// find out the current bank
 	current_bank = (ubyte)(sinfo & 0x3);
 	Assert( (current_bank < MAX_SHIP_SECONDARY_BANKS) );
+	const int own_bank = shipp->weapons.current_secondary_bank;
 	shipp->weapons.current_secondary_bank = current_bank;
 
 	// make it so we can fire this ship's secondary bank immediately!!!
@@ -3265,6 +3267,15 @@ void process_secondary_fired_packet(ubyte* data, header* hinfo, int from_player)
 	}
 
 	ship_fire_secondary( objp, allow_swarm );
+
+	// this client may have cycled since the server fired; staying put lets an emptied bank move on to the next one
+	if (from_player) {
+		shipp->flags.set(Ship::Ship_Flags::Secondary_dual_fire, own_dual_fire);
+		if (own_bank != current_bank) {
+			shipp->weapons.current_secondary_bank = own_bank;
+			ship_secondary_changed(shipp);
+		}
+	}
 
 	// restore targeted object and targeted subsystem
 	aip->target_objnum = target_objnum_save;
@@ -4357,23 +4368,19 @@ void process_ship_weapon_change( ubyte *data, header *hinfo )
 }
 	
 // ship status change procedure
-// 1.) <client> - button_function_critical queues each key, and applies shield and ETS keys to the client's own ship at once
-// 2.) <client> - Sends the frame's queued keys in one reliable packet with its own id
-// 3.) <server> - Applies the keys, and sends back the ones that aren't shield or ETS keys
-// 4.) <client> - Applies the keys that come back
-// 5.) <server> - Each client update carries the id of the last key packet applied, so the client knows which of its shield
-//                and ETS keys the values in that update include
+// 1.) <client> - button_function_critical queues each weapon, shield and ETS key, and applies it to the client's own ship
+// 2.) <client> - Sends the frame's queued keys in one reliable packet, with its own id and the weapon banks selected before
+//                and after the keys
+// 3.) <server> - Applies the keys
+// 4.) <server> - Each client update carries the id of the last key packet applied, so the client knows which of its keys the
+//                shields and energy in that update include
 
-void send_ship_status_packet(net_player *pl, button_info *bi, int id)
+void send_ship_status_packet(button_info *bi, int id, ubyte start_banks, ubyte end_banks)
 {
 	int idx, temp;
 	ubyte data[MAX_PACKET_SIZE];
 	int packet_size = 0;
 	uint8_t num_fields = 0;
-
-	if(pl == NULL){
-		return;
-	}
 
 	BUILD_HEADER(SHIP_STATUS_CHANGE);
 	ADD_INT(id);
@@ -4391,8 +4398,11 @@ void send_ship_status_packet(net_player *pl, button_info *bi, int id)
 		ADD_INT(temp);
 	}
 	
-	// both ways: a lost press would leave the two machines with different settings
-	multi_io_send_reliable(pl, data, packet_size);
+	ADD_DATA(start_banks);
+	ADD_DATA(end_banks);
+
+	// a lost press would leave the two machines with different settings
+	multi_io_send_reliable(Net_player, data, packet_size);
 }
 
 void process_ship_status_packet(ubyte *data, header *hinfo)
@@ -4422,6 +4432,10 @@ void process_ship_status_packet(ubyte *data, header *hinfo)
 		}
 	}
 
+	ubyte start_banks, end_banks;
+	GET_DATA(start_banks);
+	GET_DATA(end_banks);
+
 	PACKET_SET_SIZE();
 
    // this will be handled differently client and server side. Duh.
@@ -4441,30 +4455,18 @@ void process_ship_status_packet(ubyte *data, header *hinfo)
 			// mark that he's pressed this button
 			// add_net_button_info(&Net_players[player_num], &bi, unique_id);
 
-			// send a return packet for the keys he is waiting on
-			button_info echo = bi;
-			multi_strip_ship_keys(&echo);
-			if (std::any_of(std::begin(echo.status), std::end(echo.status), [](int field) { return field != 0; })) {
-				send_ship_status_packet(&Net_players[player_num], &echo, unique_id);
-			}
-			
 			// a press can arrive after the mission has ended and his ship is gone
 			const int shipnum = multi_get_player_ship(player_num);
 			if (shipnum >= 0) {
 				// apply the button presses to his ship as normal
-				multi_apply_ship_status(&Net_players[player_num], &bi, 0);
+				multi_server_apply_ship_keys(&Net_players[player_num], &Ships[shipnum], &bi, start_banks, end_banks);
 
 				// the next client update confirms this packet, so it has to show what a transfer took
 				ship_move_ets_transfer_buffers(&Ships[shipnum], &Objects[Ships[shipnum].objnum], 0.0f);
 			}
 		} 
 		// else ignore it as a repeat from the same guy
-	} else {                                                         // CLIENT SIDE
-		// this is the return from the server, so we should now apply them locally, unless our ship is gone by now
-		if ((Player_obj != nullptr) && (Player_obj->type == OBJ_SHIP)) {
-			multi_apply_ship_status(Net_player, &bi, 1);
-		}
-	}	
+	}
 }
 
 // MWA 4/28/9 -- redid this function since message all fighers was really broken

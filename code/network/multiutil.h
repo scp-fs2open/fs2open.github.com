@@ -96,12 +96,12 @@ void add_net_button_info(net_player *p, button_info *bi, int unique_id);
 void multi_maybe_send_ship_status();
 
 /**
- * @brief Queues a key for the server, and applies a shield or ETS key to this client's own ship at once
+ * @brief Queues a weapon, shield or ETS key for the server, and applies it to this client's own ship at once
  */
 void multi_client_press_critical_key(int key);
 
 /**
- * @brief Forgets this client's unsent keys and its unconfirmed shield and ETS keys
+ * @brief Forgets this client's unsent and unconfirmed keys
  */
 void multi_client_clear_ship_keys();
 
@@ -118,9 +118,11 @@ bool multi_client_confirm_ship_keys(ushort update_id, int button_packet);
 void multi_client_reapply_ship_keys(ushort server_ets);
 
 /**
- * @brief Removes the keys that clients apply themselves
+ * @brief Applies a client's keys to its ship on the server
+ * @param[in] start_banks The weapon banks the client had selected before the first key, packed by the client
+ * @param[in] end_banks The weapon banks the client had selected after the last key
  */
-void multi_strip_ship_keys(button_info *bi);
+void multi_server_apply_ship_keys(net_player* pl, ship* shipp, button_info* bi, ubyte start_banks, ubyte end_banks);
 
 // will be used server side _and_ client side. 
 void multi_apply_ship_status(net_player *p,button_info *bi, int locally);
