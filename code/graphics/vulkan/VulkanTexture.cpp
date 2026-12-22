@@ -1982,16 +1982,15 @@ ubyte* VulkanTextureManager::get_bitmap_from_texture(int bitmap_num, int* width_
 	*width_out = 0;
 	*height_out = 0;
 
+	// Make sure that the texture is on the GPU. At model load time, bm_data
+	// did not run yet, so ts->image is null. The slot can also be null:
+	// bm_free_data(release=true) deletes it when bm_release frees the bitmap,
+	// and a later bm_load into the same bitmap slot does not create it again.
+	// bm_data (through vulkan_preload) creates a missing slot. This is the same
+	// as gr_opengl_tcache_set, which the OpenGL readback calls to make sure
+	// that the texture is resident.
 	auto* ts = getTextureSlot(bitmap_num);
-	if (!ts) {
-		return nullptr;
-	}
-
-	// Ensure the texture is uploaded to the GPU.  At model load time the
-	// Vulkan slot exists (vulkan_bm_create) but bm_data hasn't been called
-	// yet, so ts->image is null.  This mirrors gr_opengl_tcache_set which
-	// the OpenGL readback calls to guarantee the texture is resident.
-	if (!ts->image) {
+	if (!ts || !ts->image) {
 		vulkan_preload(bitmap_num, 0);
 
 		// Re-fetch slot after preload (bm_data may have replaced the image)
