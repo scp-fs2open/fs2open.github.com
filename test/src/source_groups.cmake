@@ -139,6 +139,7 @@ add_file_folder("Scripting\\\\API"
     scripting/api/bitops.cpp
     scripting/api/enums.cpp
     scripting/api/hookvars.cpp
+    scripting/api/modelinstance.cpp
     scripting/api/shipclass.cpp
 )
 

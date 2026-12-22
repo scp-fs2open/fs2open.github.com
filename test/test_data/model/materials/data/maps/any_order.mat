@@ -1,0 +1,11 @@
+$Reflect:
+	+Color: ( 0.0, 0.0, 1.0 )
+	+Gloss: 0.4
+$Height:
+	+Color: ( 0.5, 0.5, 0.5 )
+$Normal: other_normal
+$Glow:
+	+Color: ( 0.0, 1.0, 0.0 )
+	+Intensity: 2.0
+$Diffuse:
+	+Color: ( 1.0, 0.0, 0.0 )

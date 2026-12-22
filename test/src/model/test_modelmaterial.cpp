@@ -1,9 +1,22 @@
 #include <gtest/gtest.h>
 
 #include "bmpman/bmpman.h"
+#include "cmdline/cmdline.h"
+#include "io/timer.h"
 #include "model/modelmaterial.h"
 #include "osapi/dialogs.h"
 #include "util/FSTestFixture.h"
+
+namespace {
+
+// Timestamps change only at the start of a frame
+void advanceTime(float seconds)
+{
+	timestamp_adjust_seconds(seconds, TIMER_DIRECTION::FORWARD);
+	timer_start_frame();
+}
+
+} // namespace
 
 class ModelMaterialTest : public test::FSTestFixture {
  public:
@@ -27,6 +40,47 @@ class ModelMaterialNormalColorTest : public test::FSTestFixture {
 	{
 		pushModDir("model");
 		pushModDir("material_normal_color");
+	}
+};
+
+class ModelMaterialUnknownTextTest : public test::FSTestFixture {
+ public:
+	ModelMaterialUnknownTextTest() : test::FSTestFixture(INIT_CFILE)
+	{
+		pushModDir("model");
+		pushModDir("material_unknown_text");
+	}
+};
+
+class ModelMaterialDuplicateSlotTest : public test::FSTestFixture {
+ public:
+	ModelMaterialDuplicateSlotTest() : test::FSTestFixture(INIT_CFILE)
+	{
+		pushModDir("model");
+		pushModDir("material_duplicate_slot");
+	}
+};
+
+// Turns off the optional maps, as the command line does, and restores the settings after the test
+class ModelMaterialDisabledMapsTest : public ModelMaterialTest {
+	const int m_glow = Cmdline_glow;
+	const int m_spec = Cmdline_spec;
+	const int m_normal = Cmdline_normal;
+	const int m_height = Cmdline_height;
+
+ protected:
+	void SetUp() override
+	{
+		ModelMaterialTest::SetUp();
+		Cmdline_glow = Cmdline_spec = Cmdline_normal = Cmdline_height = 0;
+	}
+	void TearDown() override
+	{
+		Cmdline_glow = m_glow;
+		Cmdline_spec = m_spec;
+		Cmdline_normal = m_normal;
+		Cmdline_height = m_height;
+		ModelMaterialTest::TearDown();
 	}
 };
 
@@ -105,4 +159,79 @@ TEST_F(ModelMaterialTest, replacement_names_of_a_material)
 TEST_F(ModelMaterialNormalColorTest, normal_slot_rejects_color)
 {
 	EXPECT_ANY_THROW(texture_material_init());
+}
+
+TEST_F(ModelMaterialUnknownTextTest, unknown_text_is_an_error)
+{
+	EXPECT_ANY_THROW(texture_material_init());
+}
+
+TEST_F(ModelMaterialDuplicateSlotTest, duplicate_slot_is_an_error)
+{
+	EXPECT_ANY_THROW(texture_material_init());
+}
+
+TEST_F(ModelMaterialTest, slots_can_have_any_order)
+{
+	auto def = texture_material_find_real("any_order");
+	ASSERT_NE(def, nullptr);
+
+	EXPECT_FLOAT_EQ(def->maps[TM_SPEC_GLOSS_TYPE].gloss, 0.4f);
+	EXPECT_TRUE(def->maps[TM_HEIGHT_TYPE].has_color);
+	EXPECT_EQ(def->maps[TM_NORMAL_TYPE].file, "other_normal");
+	EXPECT_TRUE(def->maps[TM_GLOW_TYPE].has_color);
+	EXPECT_FLOAT_EQ(def->maps[TM_GLOW_TYPE].glow.intensity, 2.0f);
+	EXPECT_TRUE(def->maps[TM_BASE_TYPE].has_color);
+	EXPECT_TRUE(def->maps[TM_MISC_TYPE].empty());
+}
+
+TEST_F(ModelMaterialDisabledMapsTest, replacement_ignores_disabled_maps)
+{
+	model_texture_replace replace;
+	texture_material_apply_replacement(replace, 0, TM_BASE_TYPE, "any_order", -1);
+
+	EXPECT_GE(replace[TM_BASE_TYPE], 0);
+	EXPECT_EQ(replace[TM_GLOW_TYPE], REPLACE_WITH_NO_MAP);
+	EXPECT_EQ(replace[TM_SPEC_GLOSS_TYPE], REPLACE_WITH_NO_MAP);
+	EXPECT_EQ(replace[TM_HEIGHT_TYPE], REPLACE_WITH_NO_MAP);
+
+	// these files do not exist, so check the setting itself
+	EXPECT_FALSE(texture_material_slot_enabled(TM_SPECULAR_TYPE));
+	EXPECT_FALSE(texture_material_slot_enabled(TM_NORMAL_TYPE));
+	EXPECT_TRUE(texture_material_slot_enabled(TM_AMBIENT_TYPE));
+
+	// the same slots have a map when the settings are on
+	Cmdline_glow = Cmdline_spec = Cmdline_height = 1;
+	texture_material_apply_replacement(replace, 0, TM_BASE_TYPE, "any_order", -1);
+	EXPECT_GE(replace[TM_GLOW_TYPE], 0);
+	EXPECT_GE(replace[TM_SPEC_GLOSS_TYPE], 0);
+	EXPECT_GE(replace[TM_HEIGHT_TYPE], 0);
+}
+
+TEST_F(ModelMaterialTest, replacement_starts_animation)
+{
+	// the time zero is not a valid start time
+	advanceTime(10.0f);
+
+	const int object_time = 60000;
+	model_texture_replace replace;
+	EXPECT_EQ(replace.GetAnimationTime(0, object_time), object_time);
+
+	// a material starts the animation of its own texture only
+	texture_material_apply_replacement(replace, 1, TM_BASE_TYPE, "hull_red", -1);
+	EXPECT_LT(replace.GetAnimationTime(1, object_time), 1000);
+	EXPECT_EQ(replace.GetAnimationTime(0, object_time), object_time);
+
+	advanceTime(5.0f);
+	EXPECT_GE(replace.GetAnimationTime(1, object_time), 5000);
+	EXPECT_LT(replace.GetAnimationTime(1, object_time), 6000);
+
+	// a second application starts it again
+	texture_material_apply_replacement(replace, 1, TM_BASE_TYPE, "hull_red", -1);
+	EXPECT_LT(replace.GetAnimationTime(1, object_time), 1000);
+
+	// a plain texture goes back to the clock of the object
+	const int plain = model_create_color_bitmap(vmd_zero_vector);
+	texture_material_apply_replacement(replace, 1, TM_BASE_TYPE, "hull", plain);
+	EXPECT_EQ(replace.GetAnimationTime(1, object_time), object_time);
 }

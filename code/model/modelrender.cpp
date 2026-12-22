@@ -1201,6 +1201,9 @@ void model_render_buffers(model_draw_list* scene, model_material *rendering_mate
 			}
 		}
 
+		// a trigger can start the material animation of this texture at a different time
+		const int animation_time = (replacement_textures != nullptr) ? replacement_textures->GetAnimationTime(tmap_num, elapsed_time) : elapsed_time;
+
 		// a .mat file can scale the contribution of each map over time; a forced texture is not scaled
 		for (int type = 0; type < TM_NUM_TYPES; type++) {
 			bool replaced = replacement_textures != nullptr && (*replacement_textures)[rt_begin_index + type] >= 0;
@@ -1208,9 +1211,9 @@ void model_render_buffers(model_draw_list* scene, model_material *rendering_mate
 			if (texture_maps[type] < 0 || forced_texture != -2)
 				map_scalars[type] = 1.0f;
 			else if (replaced)
-				map_scalars[type] = replacement_textures->scalars[rt_begin_index + type].Evaluate(elapsed_time);
+				map_scalars[type] = replacement_textures->scalars[rt_begin_index + type].Evaluate(animation_time);
 			else
-				map_scalars[type] = tmap->textures[type].GetScalar().Evaluate(elapsed_time);
+				map_scalars[type] = tmap->textures[type].GetScalar().Evaluate(animation_time);
 		}
 
 		// the glow settings follow the glow map in the same way
@@ -3141,11 +3144,11 @@ void model_render_set_wireframe_color(const color* clr)
 	Wireframe_color = *clr;
 }
 
-void modelinstance_replace_active_texture(polymodel_instance* pmi, const char* old_name, const char* new_name)
+bool modelinstance_replace_active_texture(polymodel_instance* pmi, const char* old_name, const char* new_name)
 {
 	Assert(pmi != nullptr);
 	if (pmi == nullptr)
-		return;
+		return false;
 	polymodel* pm = model_get(pmi->model_num);
 
 	int final_index = -1;
@@ -3178,8 +3181,35 @@ void modelinstance_replace_active_texture(polymodel_instance* pmi, const char* o
 		// the replacement holds its own reference, so the reference from loading is no longer needed
 		if (texture >= 0)
 			bm_release_ref(texture);
-	} else
-		Warning(LOCATION, "Invalid texture '%s' used for replacement texture", old_name);
+
+		return true;
+	}
+
+	return false;
+}
+
+bool modelinstance_trigger_material_animation(polymodel_instance* pmi, const char* texture_name)
+{
+	Assert(pmi != nullptr);
+	if (pmi == nullptr)
+		return false;
+	polymodel* pm = model_get(pmi->model_num);
+
+	bool found = false;
+	for (int i = 0; i < pm->n_textures; i++)
+	{
+		if (pm->maps[i].FindTexture(texture_name) < 0)
+			continue;
+
+		// without replacements, this object holds only the start time
+		if (pmi->texture_replace == nullptr)
+			pmi->texture_replace = std::make_shared<model_texture_replace>();
+
+		pmi->texture_replace->animation_start[i] = _timestamp();
+		found = true;
+	}
+
+	return found;
 }
 
 // renders a model as if in the tech room or briefing UI

@@ -628,6 +628,8 @@ SCP_vector<sexp_oper> Operators = {
 	{ "change-team-color",				OP_CHANGE_TEAM_COLOR,					3,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// The E
 	{ "replace-texture",				OP_REPLACE_TEXTURE,						3,  INT_MAX,	SEXP_ACTION_OPERATOR,   },  // Lafiel
 	{ "replace-skybox-texture",				OP_REPLACE_TEXTURE_SKYBOX,						2, 2,	SEXP_ACTION_OPERATOR,   },  // Lafiel
+	{ "trigger-material-animation",		OP_TRIGGER_MATERIAL_ANIMATION,			2,	INT_MAX,	SEXP_ACTION_OPERATOR,	},
+	{ "trigger-skybox-material-anim",	OP_TRIGGER_MATERIAL_ANIMATION_SKYBOX,	1,	1,			SEXP_ACTION_OPERATOR,	},
 	{ "set-alpha-multiplier",			OP_SET_ALPHA_MULT,						2,	INT_MAX,	SEXP_ACTION_OPERATOR,   }, //Lafiel
 	{ "trigger-ship-animation",			OP_TRIGGER_ANIMATION_NEW,				3,	7,			SEXP_ACTION_OPERATOR,	}, //Lafiel
 	{ "stop-looping-animation",			OP_STOP_LOOPING_ANIMATION,				3,  3,			SEXP_ACTION_OPERATOR,   }, //Lafiel
@@ -22055,6 +22057,51 @@ void ship_copy_damage(const ship_registry_entry *target, const ship_registry_ent
 	}
 }
 
+static void trigger_material_animation(int model_instance_num, const char *texture_name)
+{
+	if (!modelinstance_trigger_material_animation(model_get_instance(model_instance_num), texture_name))
+		Warning(LOCATION, "The model has no texture '%s', so its material animation cannot start.", texture_name);
+}
+
+void sexp_trigger_material_animation(int n)
+{
+	auto texture_name = CTEXT(n);
+
+	for (n = CDR(n); n != -1; n = CDR(n))
+	{
+		object_ship_wing_point_team oswpt;
+		eval_object_ship_wing_point_team(&oswpt, n);
+
+		if (oswpt.type == OSWPT_TYPE_SHIP)
+		{
+			auto ship_entry = oswpt.ship_entry();
+			if (ship_entry->has_shipp())
+				trigger_material_animation(ship_entry->shipp()->model_instance_num, texture_name);
+		}
+		else if (oswpt.type == OSWPT_TYPE_WING)
+		{
+			auto wp = oswpt.wingp();
+			for (int i = 0; i < wp->current_count; ++i)
+			{
+				if (wp->ship_index[i] >= 0)
+					trigger_material_animation(Ships[wp->ship_index[i]].model_instance_num, texture_name);
+			}
+		}
+		// the animation of a ship that is not present starts when the ship arrives
+	}
+}
+
+void sexp_trigger_material_animation_skybox(int n)
+{
+	if (Nmodel_instance_num < 0)
+	{
+		mprintf(("Tried to trigger a material animation, but there is no skybox model\n"));
+		return;
+	}
+
+	trigger_material_animation(Nmodel_instance_num, CTEXT(n));
+}
+
 static void sexp_add_replacement_texture(p_object *p_objp, const texture_replace &replace)
 {
 	if (!add_replacement_texture(p_objp->replacement_textures, replace))
@@ -22081,7 +22128,8 @@ void sexp_replace_texture(int n, bool skybox)
 			return;
 		}
 		polymodel_instance* skybox_pmi = model_get_instance(Nmodel_instance_num);
-		modelinstance_replace_active_texture(skybox_pmi, old_name, new_name);
+		if (!modelinstance_replace_active_texture(skybox_pmi, old_name, new_name))
+			Warning(LOCATION, "Invalid texture '%s' used for replacement texture", old_name);
 		stars_invalidate_environment_map();
 		return;
 	}
@@ -31099,6 +31147,16 @@ int eval_sexp(int cur_node, int referenced_node)
 				sexp_replace_texture(node, op_num == OP_REPLACE_TEXTURE_SKYBOX);
 				break;
 
+			case OP_TRIGGER_MATERIAL_ANIMATION:
+				sexp_val = SEXP_TRUE;
+				sexp_trigger_material_animation(node);
+				break;
+
+			case OP_TRIGGER_MATERIAL_ANIMATION_SKYBOX:
+				sexp_val = SEXP_TRUE;
+				sexp_trigger_material_animation_skybox(node);
+				break;
+
 			case OP_SET_ALPHA_MULT:
 				sexp_val = SEXP_TRUE;
 				sexp_set_alphamult(node);
@@ -32461,6 +32519,8 @@ int query_operator_return_type(int op)
 		case OP_TURRET_SET_INACCURACY:
 		case OP_REPLACE_TEXTURE:
 		case OP_REPLACE_TEXTURE_SKYBOX:
+		case OP_TRIGGER_MATERIAL_ANIMATION:
+		case OP_TRIGGER_MATERIAL_ANIMATION_SKYBOX:
 		case OP_SET_ALPHA_MULT:
 		case OP_TRIGGER_ANIMATION_NEW:
 		case OP_UPDATE_MOVEABLE:
@@ -35390,7 +35450,14 @@ int query_operator_argument_type(int op_index, int argnum)
 				return OPF_SHIP_WING;
 
 		case OP_REPLACE_TEXTURE_SKYBOX:
+		case OP_TRIGGER_MATERIAL_ANIMATION_SKYBOX:
 			return OPF_STRING;
+
+		case OP_TRIGGER_MATERIAL_ANIMATION:
+			if (argnum == 0)
+				return OPF_STRING;
+			else
+				return OPF_SHIP_WING;
       
 		case OP_SET_ALPHA_MULT:
 			if (argnum == 0)
@@ -37719,6 +37786,8 @@ int get_category(int op_id)
 		case OP_TURRET_SET_INACCURACY:
 		case OP_REPLACE_TEXTURE:
 		case OP_REPLACE_TEXTURE_SKYBOX:
+		case OP_TRIGGER_MATERIAL_ANIMATION:
+		case OP_TRIGGER_MATERIAL_ANIMATION_SKYBOX:
 		case OP_SET_ALPHA_MULT:
 		case OP_DESTROY_INSTANTLY_WITH_DEBRIS:
 		case OP_TRIGGER_ANIMATION_NEW:
@@ -38063,6 +38132,8 @@ int get_subcategory(int op_id)
 		case OP_CHANGE_TEAM_COLOR:
 		case OP_REPLACE_TEXTURE:
 		case OP_REPLACE_TEXTURE_SKYBOX:
+		case OP_TRIGGER_MATERIAL_ANIMATION:
+		case OP_TRIGGER_MATERIAL_ANIMATION_SKYBOX:
 		case OP_SET_ALPHA_MULT:
 		case OP_TRIGGER_ANIMATION_NEW:
 		case OP_UPDATE_MOVEABLE:
@@ -43415,6 +43486,20 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 		"Takes 2 arguments...\r\n"
 		"\t1: Name of the texture to be replaced.\r\n"
 		"\t2: Name of the texture to be changed to.\r\n"
+	},
+
+	{ OP_TRIGGER_MATERIAL_ANIMATION, "trigger-material-animation\r\n"
+		"\tStarts the material animation of a ship texture from the beginning.  The +Scalar lines of a .mat file define this animation.  "
+		"The frames of animated image files do not change.  A ship that is not in the mission starts the animation when it arrives.\r\n"
+		"Takes 2 or more arguments...\r\n"
+		"\t1: Name of the texture in the ship model.  If replace-texture changed the texture, use the original name.\r\n"
+		"\tRest: Name of the ship or wing.\r\n"
+	},
+
+	{ OP_TRIGGER_MATERIAL_ANIMATION_SKYBOX, "trigger-skybox-material-anim\r\n"
+		"\tStarts the material animation of a skybox texture from the beginning.  See trigger-material-animation.\r\n"
+		"Takes 1 argument...\r\n"
+		"\t1: Name of the texture in the skybox model.  If replace-skybox-texture changed the texture, use the original name.\r\n"
 	},
 
 	{ OP_SET_ALPHA_MULT, "set-alpha-multiplier\r\n"

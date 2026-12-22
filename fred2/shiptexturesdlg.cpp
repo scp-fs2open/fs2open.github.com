@@ -231,6 +231,7 @@ BOOL CShipTexturesDlg::OnInitDialog()
 		if (!stricmp(Ships[self_ship].ship_name, ii->ship_name) && !(ii->from_table))
 		{
 			// look for corresponding old texture
+			bool found = false;
 			for (i=0; i<texture_count; i++)
 			{
 				// if match
@@ -240,7 +241,27 @@ BOOL CShipTexturesDlg::OnInitDialog()
 					strcpy_s(new_texture_name[i], ii->new_texture);
 
 					// we found one, so no more to check
+					found = true;
 					break;
+				}
+			}
+
+			// The entry can also have the file name of a map of a .mat file.  The list has the material name
+			// instead, and more than one material can use the file.
+			for (j=0; j<pm->n_textures && !found; j++)
+			{
+				int slot = pm->maps[j].FindTexture(ii->old_texture);
+				if (slot < 0)
+					continue;
+
+				SCP_string replace_name = texture_material_get_replace_name(pm->maps[j], slot);
+				for (i=0; i<texture_count; i++)
+				{
+					if (!stricmp(old_texture_name[i], replace_name.c_str()))
+					{
+						strcpy_s(new_texture_name[i], ii->new_texture);
+						break;
+					}
 				}
 			}
 		}

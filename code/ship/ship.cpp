@@ -19299,7 +19299,8 @@ void ship_page_out_textures(int ship_index, bool release)
 void ship_replace_active_texture(int ship_index, const char* old_name, const char* new_name)
 {
 	polymodel_instance* pmi = model_get_instance(Ships[ship_index].model_instance_num);
-	modelinstance_replace_active_texture(pmi, old_name, new_name);
+	if (!modelinstance_replace_active_texture(pmi, old_name, new_name))
+		Warning(LOCATION, "Invalid texture '%s' used for replacement texture", old_name);
 }
 
 // function to return true if support ships are allowed in the mission for the given object.

@@ -249,6 +249,18 @@ public:
 	// true for each slot that a replacement material wrote; a later plain replacement of the texture clears these slots
 	std::array<bool, MAX_REPLACEMENT_TEXTURES> from_material {};
 
+	// The start time of the material animation (the scalar patterns) of each model texture, indexed as polymodel::maps.
+	// It applies to the maps of the model and to the replacement maps. If it is not valid, the animation uses the
+	// clock of the object.
+	std::array<TIMESTAMP, MAX_MODEL_TEXTURES> animation_start {};
+
+	// Get the elapsed time of the material animation in milliseconds. object_time is the elapsed time of the object.
+	int GetAnimationTime(int tmap_index, int object_time) const
+	{
+		const auto start = animation_start[tmap_index];
+		return start.isFinite() ? timestamp_since(start) : object_time;
+	}
+
 	model_texture_replace();
 	~model_texture_replace();
 
@@ -1638,7 +1650,13 @@ void model_page_out_textures(int model_num, bool release = false);
 // given a model, without respect to usage state of the polymodel
 void model_page_out_textures(polymodel* pm, bool release = false);
 
-void modelinstance_replace_active_texture(polymodel_instance* pmi, const char* old_name, const char* new_name);
+// Replace a texture of a model instance. new_name can be an image, a material from a .mat file, or "invisible".
+// The animation of a new material starts immediately. Returns false if the model has no texture with old_name.
+bool modelinstance_replace_active_texture(polymodel_instance* pmi, const char* old_name, const char* new_name);
+
+// Start the material animation of a texture again from its first letter. texture_name is the name of the texture in the
+// model, also if a replacement is active. Returns false if the model has no texture with this name.
+bool modelinstance_trigger_material_animation(polymodel_instance* pmi, const char* texture_name);
 
 void model_do_intrinsic_motions(object *objp);
 

@@ -2,6 +2,8 @@
 
 #include "bmpman/bmpman.h"
 #include "cfile/cfile.h"
+#include "cmdline/cmdline.h"
+#include "io/timer.h"
 #include "parse/parselo.h"
 
 #include <algorithm>
@@ -13,7 +15,7 @@ struct mat_keyword {
 	const char* keyword;
 };
 
-// One entry for each texture slot. The parser reads the keywords in this order.
+// One entry for each texture slot. A file can have the slots in any order.
 const mat_keyword Mat_keywords[] = {
 	{ TM_BASE_TYPE,       "$Diffuse:" },
 	{ TM_GLOW_TYPE,       "$Glow:" },
@@ -77,10 +79,28 @@ void parse_texture_material(const char* filename)
 		}
 		std::transform(def.name.begin(), def.name.end(), def.name.begin(), [](unsigned char c) { return (char)tolower(c); });
 
-		for (const auto& kw : Mat_keywords) {
-			if (!optional_string(kw.keyword)) {
+		bool slot_found[TM_NUM_TYPES] = {};
+
+		while (!check_for_eof()) {
+			const mat_keyword* found = nullptr;
+			for (const auto& entry : Mat_keywords) {
+				if (optional_string(entry.keyword)) {
+					found = &entry;
+					break;
+				}
+			}
+			if (found == nullptr) {
+				// this is also the path for an option that is in the wrong slot or in the wrong order
+				error_display(1, "Unexpected text '%.32s' in '%s'. The line is ignored.", next_tokens(), filename);
+				advance_to_eoln(nullptr);
 				continue;
 			}
+			const auto& kw = *found;
+
+			if (slot_found[kw.type]) {
+				error_display(1, "'%s' has more than one %s slot. The last valid slot applies.", filename, kw.keyword);
+			}
+			slot_found[kw.type] = true;
 
 			texture_material_slot slot;
 
@@ -121,24 +141,6 @@ void parse_texture_material(const char* filename)
 
 				if (slot.scalar.IsActive() && kw.type == TM_HEIGHT_TYPE) {
 					Warning(LOCATION, "+Scalar of %s in '%s' has no effect. The model shader does not use a height map.", kw.keyword, filename);
-				}
-			}
-
-			// the old syntax had more scalar types; skip its lines, so that the slots after this one still parse
-			if (optional_string("+ScalarType:")) {
-				error_display(1, "+ScalarType of %s in '%s' is no longer supported. Use +Scalar with a pattern and +FPS. The scalar is ignored.", kw.keyword, filename);
-				advance_to_eoln(nullptr);
-
-				const char* const old_keys[] = { "+Period:", "+Start:", "+End:", "+Repeats:", "+OnPeriod:", "+OffPeriod:", "+Pattern:", "+Speed:" };
-				bool found = true;
-				while (found) {
-					found = false;
-					for (const char* key : old_keys) {
-						if (optional_string(key)) {
-							advance_to_eoln(nullptr);
-							found = true;
-						}
-					}
 				}
 			}
 
@@ -302,6 +304,28 @@ const texture_material_def* texture_material_find_real(const char* name)
 	return (def != nullptr && !def->pseudo) ? def : nullptr;
 }
 
+bool texture_material_slot_enabled(int type)
+{
+	// FRED shows all maps in its texture replacement dialog
+	if (Fred_running) {
+		return true;
+	}
+
+	switch (type) {
+	case TM_GLOW_TYPE:
+		return Cmdline_glow != 0;
+	case TM_SPECULAR_TYPE:
+	case TM_SPEC_GLOSS_TYPE:
+		return Cmdline_spec != 0;
+	case TM_NORMAL_TYPE:
+		return Cmdline_normal != 0;
+	case TM_HEIGHT_TYPE:
+		return Cmdline_height != 0;
+	default:
+		return true;
+	}
+}
+
 void texture_material_apply_replacement(model_texture_replace& dest, int tmap_index, int slot, const char* new_name, int new_id)
 {
 	const int base_index = tmap_index * TM_NUM_TYPES;
@@ -312,6 +336,7 @@ void texture_material_apply_replacement(model_texture_replace& dest, int tmap_in
 		if (slot == TM_BASE_TYPE) {
 			for (int i = base_index; i < base_index + TM_NUM_TYPES; i++) {
 				if (dest.from_material[i]) {
+					dest.animation_start[tmap_index] = TIMESTAMP::invalid();
 					dest.clear(i);
 					dest.scalars[i] = texture_scalar();
 					dest.glow_params[i] = texture_glow_params();
@@ -331,6 +356,9 @@ void texture_material_apply_replacement(model_texture_replace& dest, int tmap_in
 	for (int type = 0; type < TM_NUM_TYPES; type++) {
 		texture_material_apply_slot(dest, tmap_index, type, *def);
 	}
+
+	// the application of a material is a trigger, so its animation starts now
+	dest.animation_start[tmap_index] = _timestamp();
 }
 
 void texture_material_apply_slot(model_texture_replace& dest, int tmap_index, int type, const texture_material_def& def, SCP_vector<int>* owned_color_bitmaps)
@@ -341,7 +369,10 @@ void texture_material_apply_slot(model_texture_replace& dest, int tmap_index, in
 	// someone else owns a color bitmap, so the replacement takes its own reference on it
 	bool borrowed = false;
 
-	if (map.has_color) {
+	if (!texture_material_slot_enabled(type)) {
+		// the model loader does not load this map either
+		handle = REPLACE_WITH_NO_MAP;
+	} else if (map.has_color) {
 		if (owned_color_bitmaps != nullptr) {
 			handle = model_create_color_bitmap(map.color, map.ColorAlpha(type));
 			if (handle >= 0) {
