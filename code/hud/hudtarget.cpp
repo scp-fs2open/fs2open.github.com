@@ -3932,7 +3932,9 @@ int hud_get_best_primary_bank(float *range)
 	farthest_weapon_range = 0.0f;
 	best_bank = -1;
 
-	if ( Player_ship->flags[Ship::Ship_Flags::Primary_linked] ) {
+	if ( swp->current_primary_bank < 0 ) {
+		num_to_test = 0;
+	} else if ( Player_ship->flags[Ship::Ship_Flags::Primary_linked] ) {
 		num_to_test = swp->num_primary_banks;
 	} else {
 		num_to_test = MIN(1, swp->num_primary_banks);
@@ -4270,7 +4272,7 @@ void HudGaugeLeadIndicator::renderLeadCurrentTarget(bool config)
 	//overwritten if using non-default leadIndicatorBehaviors, this is desired.
 	float prange;
 	int bank_to_fire = hud_get_best_primary_bank(&prange);
-	auto wip = &Weapon_info[swp->primary_bank_weapons[bank_to_fire]];
+	auto wip = (bank_to_fire >= 0) ? &Weapon_info[swp->primary_bank_weapons[bank_to_fire]] : nullptr;
 	bool no_primary_indicator = false;
 
 	int frame_offset = -1;
@@ -6051,7 +6053,8 @@ void HudGaugeWeaponEnergy::render(float /*frametime*/, bool config)
 		}
 
 		//*****ENERGY GAUGE
-		if (!config) {
+		if (!config)
+		{
 			const auto& sw = Player_ship->weapons;
 			const bool linked = Player_ship->flags[Ship::Ship_Flags::Primary_linked];
 			bool uses_energy = false;
@@ -6184,15 +6187,15 @@ void HudGaugeWeaponEnergy::render(float /*frametime*/, bool config)
 					// go through all ballistic primaries and add up their ammunition totals and max capacities
 					for (i = 0; i < sw->num_primary_banks; i++) {
 
-						// skip all pure-energy weapons
-						if (!(Weapon_info[sw->primary_bank_weapons[i]].wi_flags[Weapon::Info_Flags::Ballistic])) {
+						// skip empty banks and all pure-energy weapons
+						if (sw->primary_bank_weapons[i] < 0 || !(Weapon_info[sw->primary_bank_weapons[i]].wi_flags[Weapon::Info_Flags::Ballistic])) {
 							continue;
 						}
 
 						ballistic_ammo += sw->primary_bank_ammo[i];
 						max_ballistic_ammo += sw->primary_bank_start_ammo[i];
 					}
-				} else {
+				} else if (sw->current_primary_bank >= 0) {
 					ballistic_ammo = sw->primary_bank_ammo[sw->current_primary_bank];
 					max_ballistic_ammo = sw->primary_bank_start_ammo[sw->current_primary_bank];
 				}
@@ -6262,6 +6265,9 @@ void HudGaugeWeaponEnergy::render(float /*frametime*/, bool config)
 					SCP_string weapon_name;
 
 					if (!config) {
+						if (sw->primary_bank_weapons[i] < 0) {
+							continue;
+						}
 						wip = &Weapon_info[sw->primary_bank_weapons[i]];
 					} else {
 						// In config mode let's get the first 3 player allowed primaries
@@ -6292,7 +6298,7 @@ void HudGaugeWeaponEnergy::render(float /*frametime*/, bool config)
 
 					renderString(x + fl2i(Armed_name_offsets[0] * scale) - w, y + fl2i(Armed_name_offsets[1] + Armed_name_h * scale) * i, weapon_name.c_str(), scale, config);
 				}
-			} else {
+			} else if (sw->current_primary_bank >= 0 && sw->primary_bank_weapons[sw->current_primary_bank] >= 0) {
 				// just show the current armed bank
 				weapon_info* wip = nullptr;
 				SCP_string weapon_name;
