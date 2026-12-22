@@ -33,7 +33,8 @@ void SCP_mspdbcs_Initialise( );
 void SCP_mspdbcs_Cleanup( );
 
 static bool SCP_mspdbcs_initialised = false;
-static CRITICAL_SECTION SCP_mspdbcs_cs;
+/* Needs no setup, so a stack dump is safe before SCP_mspdbcs_Initialise, after it fails, and after SCP_mspdbcs_Cleanup */
+static SRWLOCK SCP_mspdbcs_lock = SRWLOCK_INIT;
 
 BOOL SCP_mspdbcs_ResolveSymbol( HANDLE hProcess, UINT_PTR dwAddress, SCP_mspdbcs_SDumpStackSymbolInfo& siSymbol )
 {
@@ -298,13 +299,13 @@ HRESULT SCP_DumpStack( SCP_IDumpHandler* pIDH )
 	info.pIDS = pIDH;
 	
 	/* Calls to dbghelp.dll must be synchronised :( */
-	EnterCriticalSection( &SCP_mspdbcs_cs );
+	AcquireSRWLockExclusive( &SCP_mspdbcs_lock );
 
 	/* This will fail if SymInitialize hasn't been called, so 
 	 *  this protects against uninitialised state */
 	if ( !SCP_mspdbcs_initialised )
 	{
-		LeaveCriticalSection( &SCP_mspdbcs_cs );
+		ReleaseSRWLockExclusive( &SCP_mspdbcs_lock );
 		mprintf( ("Symbols not initialised\n") );
 		return E_UNEXPECTED;
 	}
@@ -312,7 +313,7 @@ HRESULT SCP_DumpStack( SCP_IDumpHandler* pIDH )
 	HANDLE workerThread = CreateThread( NULL, 0, SCP_mspdbcs_DumpStackThread,
 										&info, 0, &dwID );
 
-	LeaveCriticalSection( &SCP_mspdbcs_cs );
+	ReleaseSRWLockExclusive( &SCP_mspdbcs_lock );
 
 	if ( workerThread == NULL )
 		return HRESULT_FROM_WIN32( GetLastError( ) ); /* Bugger */
@@ -335,7 +336,6 @@ void SCP_mspdbcs_Initialise( )
 	}
 	else
 	{
-		InitializeCriticalSection( &SCP_mspdbcs_cs );
 		SCP_mspdbcs_initialised = true;
 	}
 #endif
@@ -344,15 +344,13 @@ void SCP_mspdbcs_Initialise( )
 void SCP_mspdbcs_Cleanup( )
 {
 #ifdef PDB_DEBUGGING
-	/* We enter the critical section to synchronise the check of
+	/* We take the lock to synchronise the check of
 	 *  SCP_mspdbcs_initialised. Failure to do that could cause
 	 *  SymCleanup to be called before SCP_dump_stack is finished
 	 */
-	EnterCriticalSection( &SCP_mspdbcs_cs );
+	AcquireSRWLockExclusive( &SCP_mspdbcs_lock );
 	SCP_mspdbcs_initialised = false; /* stop problems at end of execution */
-	LeaveCriticalSection( &SCP_mspdbcs_cs );
-
-	DeleteCriticalSection( &SCP_mspdbcs_cs );
+	ReleaseSRWLockExclusive( &SCP_mspdbcs_lock );
 
 	HANDLE hPseudoProcess = GetCurrentProcess( );
 	SymCleanup( hPseudoProcess );
