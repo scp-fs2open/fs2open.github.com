@@ -2309,6 +2309,8 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 
 		// $Impact Effect was not found, parse the old values
 		if (optional_string("$Impact Explosion:")) {
+			// an impact line in this entry replaces the inherited effect, even when it loads nothing
+			wip->impact_weapon_expl_effect = particle::ParticleEffectHandle::invalid();
 			stuff_string(fname, F_NAME, NAME_LENGTH);
 
 			if (VALID_FNAME(fname))
@@ -2366,22 +2368,7 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 
 	if ( optional_string("$Shield Impact Explosion Radius:") ) {
 		stuff_float(&wip->shield_impact_explosion_radius);
-	} else if (first_time) {
-		using namespace particle;
-
-		if (wip->impact_weapon_expl_effect.isValid()) {
-			// Initialize with value of the previously created single particle effect
-			wip->shield_impact_explosion_radius = 0.0f;
-			const auto& particle_effect = ParticleManager::get()->getEffect(wip->impact_weapon_expl_effect);
-			for (const auto& particle_def : particle_effect) {
-				wip->shield_impact_explosion_radius += particle_def.m_radius.avg();
-			}
-			wip->shield_impact_explosion_radius /= static_cast<float>(particle_effect.size());
-		}
-		else {
-			// Default value
-			wip->shield_impact_explosion_radius = 1.0f;
-		}
+		wip->shield_impact_explosion_radius_specified = true;
 	}
 
 	if (optional_string("$Shield Impact Effect Radius:")) {
@@ -2390,11 +2377,15 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 
 	if (optional_string("$Dinky Impact Effect:")) {
 		wip->dinky_impact_weapon_expl_effect = particle::util::parseEffect(wip->name);
+		wip->dinky_impact_effect_specified = true;
 	} else {
 		// This is for compatibility with old tables
 		// Do not add features here!
 
 		if (optional_string("$Dinky Impact Explosion:")) {
+			// a dinky line in this entry replaces the inherited effect, even when it loads nothing
+			wip->dinky_impact_weapon_expl_effect = particle::ParticleEffectHandle::invalid();
+			wip->dinky_impact_effect_specified = true;
 			stuff_string(fname, F_NAME, NAME_LENGTH);
 
 			int bitmapID = -1;
@@ -2453,9 +2444,6 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 						bitmapID)); //Bitmap
 			}
 		}
-		else if (first_time) {
-			wip->dinky_impact_weapon_expl_effect = wip->impact_weapon_expl_effect;
-		}
 
 		// Slight variation from original, as the original size is not known anymore the whole effect is copied
 		// If the radius was stull specified it needs to be parsed to not mess up something else
@@ -2466,13 +2454,12 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 		}
 	}
 
+	bool piercing_line_in_entry = false;
 	if (optional_string("$Piercing Impact Effect:")) {
+		piercing_line_in_entry = true;
 		wip->piercing_impact_effect = particle::util::parseEffect(wip->name);
-		if (first_time)
-		{
-			// The secondary effect is only needed if the old effect got parsed
-			wip->piercing_impact_secondary_effect = particle::ParticleEffectHandle::invalid();
-		}
+		// The secondary effect is only needed if the old effect got parsed
+		wip->piercing_impact_secondary_effect = particle::ParticleEffectHandle::invalid();
 	}
 	else
 	{
@@ -2491,13 +2478,20 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 
 		if (optional_string("$Piercing Impact Explosion:"))
 		{
+			piercing_line_in_entry = true;
+			// a piercing line in this entry replaces the inherited effects, even when it loads nothing
+			wip->piercing_impact_effect = ParticleEffectHandle::invalid();
+			wip->piercing_impact_secondary_effect = ParticleEffectHandle::invalid();
 			stuff_string(fname, F_NAME, NAME_LENGTH);
 
-			effectIndex = bm_load_animation(fname);
-
-			if (effectIndex < 0)
+			if (VALID_FNAME(fname))
 			{
-				Warning(LOCATION, "Failed to load effect '%s' for weapon %s!", fname, wip->name);
+				effectIndex = bm_load_animation(fname);
+
+				if (effectIndex < 0)
+				{
+					Warning(LOCATION, "Failed to load effect '%s' for weapon %s!", fname, wip->name);
+				}
 			}
 		}
 
@@ -3337,6 +3331,7 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 			bool defaultEffect = false;
 
 			if (optional_string("+Beam Flash Effect:")) {
+				wip->flash_impact_weapon_expl_effect = particle::ParticleEffectHandle::invalid();
 				stuff_string(fname, F_NAME, NAME_LENGTH);
 
 				if (VALID_FNAME(fname))
@@ -3415,6 +3410,9 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 
 			if (optional_string("+Beam Piercing Effect:"))
 			{
+				// the general piercing lines above may already have set the effect in this same entry
+				if (!piercing_line_in_entry)
+					wip->piercing_impact_effect = particle::ParticleEffectHandle::invalid();
 				stuff_string(fname, F_NAME, NAME_LENGTH);
 
 				if (VALID_FNAME(fname))
@@ -5102,6 +5100,23 @@ void weapon_do_post_parse()
 		// catch a fall back cmeasure index, just in case
 		if ( (first_cmeasure_index < 0) && (wip->wi_flags[Weapon::Info_Flags::Cmeasure]) )
 			first_cmeasure_index = i;
+
+		// these follow the final impact effect, whichever table entry set it
+		if (!wip->dinky_impact_effect_specified)
+			wip->dinky_impact_weapon_expl_effect = wip->impact_weapon_expl_effect;
+		if (!wip->shield_impact_explosion_radius_specified) {
+			if (wip->impact_weapon_expl_effect.isValid()) {
+				wip->shield_impact_explosion_radius = 0.0f;
+				const auto& particle_effect =
+					particle::ParticleManager::get()->getEffect(wip->impact_weapon_expl_effect);
+				for (const auto& particle_def : particle_effect) {
+					wip->shield_impact_explosion_radius += particle_def.m_radius.avg();
+				}
+				wip->shield_impact_explosion_radius /= static_cast<float>(particle_effect.size());
+			} else {
+				wip->shield_impact_explosion_radius = 1.0f;
+			}
+		}
 	}
 
 	// catch cmeasure fallback
@@ -10002,9 +10017,11 @@ void weapon_info::reset()
 
 	this->shield_impact_effect_radius = -1.0f;
 	this->shield_impact_explosion_radius = 1.0f;
+	this->shield_impact_explosion_radius_specified = false;
 
 	this->impact_weapon_expl_effect = particle::ParticleEffectHandle::invalid();
 	this->dinky_impact_weapon_expl_effect = particle::ParticleEffectHandle::invalid();
+	this->dinky_impact_effect_specified = false;
 	this->flash_impact_weapon_expl_effect = particle::ParticleEffectHandle::invalid();
 
 	this->piercing_impact_effect = particle::ParticleEffectHandle::invalid();
