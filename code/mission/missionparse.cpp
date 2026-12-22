@@ -214,7 +214,7 @@ constexpr int DEFAULT_LARGE_SHIP_NO_COLLIDE_COLLISION_GROUP = 0;
 extern int debrief_find_persona_index();
 
 // for mission_init
-extern SCP_vector<SCP_vm_unique_ptr<char>> Goal_target_names;
+extern SCP_vector<SCP_vm_unique_ptr<char[]>> Goal_target_names;
 
 static bool mission_has_layer_name(const mission* pm, const SCP_string& layerName) {
 	return std::any_of(pm->fred_layers.begin(), pm->fred_layers.end(), [&layerName](const SCP_string& existingLayer) {
@@ -1238,6 +1238,20 @@ void parse_mission_info(mission *pm, bool basic = false)
 		if (optional_string("+Decay Time:")) {
 			stuff_float(&pm->sound_environment.decay);
 		}
+	}
+
+	if (optional_string("$Editor Layers:")) {
+		SCP_vector<SCP_string> layer_names;
+		stuff_string_list(layer_names);
+		for (const auto& layer_name : layer_names) {
+			if (!layer_name.empty() && !mission_has_layer_name(pm, layer_name)) {
+				pm->fred_layers.push_back(layer_name);
+			}
+		}
+	}
+
+	if (optional_string("$Hidden Editor Layers:")) {
+		stuff_string_list(pm->fred_hidden_layers);
 	}
 
 	float gravity_accel = 0.0f;
@@ -4346,6 +4360,7 @@ void swap_parse_object(p_object *p_obj, int new_ship_class)
 	// Class
 	// First things first. Change the class of the p_object
 	p_obj->ship_class = new_ship_class;
+	p_obj->flags.set(Mission::Parse_Object_Flags::Class_swapped);
 
 	if (p_obj->wingnum > -1 && p_obj->pos_in_wing == 0) {
 		Wings[p_obj->wingnum].special_ship_ship_info_index = new_ship_class;
@@ -5834,6 +5849,9 @@ void parse_event(mission *pm)
 			skip_to_string("$Annotations End");
 		}
 	}
+
+	event->original_repeat_count = event->repeat_count;
+	event->original_trigger_count = event->trigger_count;
 }
 
 void parse_events(mission *pm)
@@ -7311,6 +7329,7 @@ void mission::Reset()
 	custom_strings.clear();
 	fred_layers.clear();
 	fred_layers.emplace_back("Default");
+	fred_hidden_layers.clear();
 }
 
 ai_profile_t *mission_get_transient_ai_profile()
@@ -8668,6 +8687,10 @@ int mission_do_departure(object *objp, bool goal_is_to_warp)
 			scripting::hook_param_list(scripting::hook_param("Self", 'o', objp), scripting::hook_param("Ship", 'o', objp)));
 	}
 
+		// a script may have removed the ship
+		if (objp->flags[Object::Object_Flags::Should_be_dead] || shipp->flags[Ship::Ship_Flags::Dying])
+			return 0;
+
 		// abort rearm, because if we entered this function we're either going to depart via hyperspace, depart via bay,
 		// or revert to our default behavior
 		ai_abort_rearm_request(objp);
@@ -8778,6 +8801,37 @@ try_to_warp:
 
 		return 0;
 	}
+}
+
+/**
+ * Makes object objp (and anything docked to it) depart via warp immediately, with no warp effect.
+ * Returns false if the object doesn't need to depart since it was already removed.
+ */
+bool mission_do_instant_departure(object *objp)
+{
+	Assert(objp->type == OBJ_SHIP);
+	ship *shipp = &Ships[objp->instance];
+	ai_info *aip = &Ai_info[shipp->ai_index];
+
+	mprintf(("Instantly departing %s\n", shipp->ship_name));
+
+	// as with normal departures, this hook runs only on the server and not for player ships;
+	// a ship already partway through departing has already run it
+	if (!MULTIPLAYER_CLIENT && aip->mode != AIM_WARP_OUT && !shipp->is_departing() && !objp->flags[Object::Object_Flags::Player_ship] && OnDepartureStartedHook->isActive())	// NOLINT(readability-simplify-boolean-expr)
+	{
+		OnDepartureStartedHook->run(scripting::hooks::ShipDepartConditions{ shipp },
+			scripting::hook_param_list(scripting::hook_param("Self", 'o', objp), scripting::hook_param("Ship", 'o', objp)));
+
+		// a script may have removed the ship
+		if (objp->flags[Object::Object_Flags::Should_be_dead] || shipp->flags[Ship::Ship_Flags::Dying])
+			return false;
+	}
+
+	if (!shipfx_warpout_instantly(objp))
+		return false;
+
+	MONITOR_INC(NumShipDepartures, 1);
+	return true;
 }
 
 /**
@@ -9798,5 +9852,44 @@ bool check_for_26_3_data()
 		}
 	}
 
+	// an older engine stops at the $Editor Layers: and $Hidden Editor Layers: lines
+	return mission_needs_layer_lists();
+}
+
+bool mission_needs_layer_lists()
+{
+	if (!The_mission.fred_hidden_layers.empty())
+		return true;
+
+	for (const auto &layer_name : The_mission.fred_layers)
+	{
+		if (lcase_equal(layer_name, "Default"))
+			continue;
+
+		bool used = std::any_of(Props.begin(), Props.end(), [&layer_name](const std::optional<prop> &p) {
+			return p.has_value() && lcase_equal(p->fred_layer, layer_name);
+		});
+		used = used || std::any_of(Waypoint_lists.begin(), Waypoint_lists.end(), [&layer_name](const waypoint_list &wl) {
+			return lcase_equal(wl.get_fred_layer(), layer_name);
+		});
+		used = used || std::any_of(Jump_nodes.begin(), Jump_nodes.end(), [&layer_name](const CJumpNode &jn) {
+			return lcase_equal(jn.GetFredLayer(), layer_name);
+		});
+		if (!used)
+		{
+			for (const auto &so : list_range(&Ship_obj_list))
+			{
+				if (lcase_equal(Ships[Objects[so->objnum].instance].fred_layer, layer_name))
+				{
+					used = true;
+					break;
+				}
+			}
+		}
+
+		// an empty layer comes back on reload only through $Editor Layers:
+		if (!used)
+			return true;
+	}
 	return false;
 }
