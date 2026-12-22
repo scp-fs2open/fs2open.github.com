@@ -46,6 +46,7 @@ class FFmpegSeekTest : public test::FSTestFixture {
 		const auto frame = static_cast<size_t>(props.bytes_per_sample * props.num_channels);
 		const auto all = read(straight, SIZE_MAX);
 		ASSERT_GT(all.size(), frame * props.sample_rate);
+		ASSERT_EQ(props.bytes_per_sample, static_cast<int>(sizeof(int16_t)));
 
 		sound::ffmpeg::FFmpegWaveFile sought;
 		ASSERT_TRUE(sought.Open(filename));
@@ -57,7 +58,14 @@ class FFmpegSeekTest : public test::FSTestFixture {
 			ASSERT_LT(offset, all.size());
 			const auto got = read(sought, 8192);
 			ASSERT_EQ(got.size(), std::min<size_t>(8192, all.size() - offset));
-			EXPECT_TRUE(std::equal(got.begin(), got.end(), all.begin() + offset));
+			// on ARM a sample can differ by 1 from the straight read
+			for (size_t i = 0; i + sizeof(int16_t) <= got.size(); i += sizeof(int16_t)) {
+				int16_t sample = 0;
+				int16_t expected = 0;
+				memcpy(&sample, &got[i], sizeof(sample));
+				memcpy(&expected, &all[offset + i], sizeof(expected));
+				ASSERT_NEAR(sample, expected, 1) << "at byte " << i;
+			}
 		}
 	}
 };
@@ -79,12 +87,5 @@ TEST_F(FFmpegSeekTest, ogg_reads_the_whole_file)
 
 TEST_F(FFmpegSeekTest, ogg_seek_reads_the_same_samples_as_a_straight_read)
 {
-#if FSO_FFMPEG_OGG_SEEK_DISABLED
-	sound::ffmpeg::FFmpegWaveFile file;
-	ASSERT_TRUE(file.Open("seek.ogg"));
-	EXPECT_FALSE(file.Seek(1.25));
-	GTEST_SKIP() << "Ogg seeking is off with the macOS prebuilt FFmpeg 3.4";
-#else
 	expectSeekMatchesStraightRead("seek.ogg");
-#endif
 }

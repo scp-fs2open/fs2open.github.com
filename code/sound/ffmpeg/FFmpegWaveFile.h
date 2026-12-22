@@ -7,14 +7,6 @@
 #include "sound/audiostr.h"
 #include "sound/openal.h"
 
-// the macOS prebuilt FFmpeg 3.4 (both slices) reads past its index in the Ogg timestamp seek, so Ogg seeking is off
-// there until that prebuilt is rebuilt
-#if defined(__APPLE__) && LIBAVFORMAT_VERSION_MAJOR < 58
-#define FSO_FFMPEG_OGG_SEEK_DISABLED 1
-#else
-#define FSO_FFMPEG_OGG_SEEK_DISABLED 0
-#endif
-
 namespace sound {
 namespace ffmpeg {
 
