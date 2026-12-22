@@ -3240,7 +3240,6 @@ void process_secondary_fired_packet(ubyte* data, header* hinfo, int from_player)
 		aip->current_target_is_locked = 0;
 	}
 
-	// find out the current bank
 	const int fired_bank = sinfo & 0x3;
 	Assert( (fired_bank < MAX_SHIP_SECONDARY_BANKS) );
 
@@ -4453,6 +4452,8 @@ void process_ship_status_packet(ubyte *data, header *hinfo)
 			return;
 		}
 
+		Net_players[player_num].s_info.last_button_packet = unique_id;
+
 		// don't process critical button information for observers
 		// its a new button_info for this guy. apply it
 		if(!MULTI_OBSERVER(Net_players[player_num]) && !lookup_ship_status(&Net_players[player_num],unique_id)){        
@@ -4470,9 +4471,6 @@ void process_ship_status_packet(ubyte *data, header *hinfo)
 			}
 		} 
 		// else ignore it as a repeat from the same guy
-
-		// a missile fired just above left before these keys, and its packet has to say so
-		Net_players[player_num].s_info.last_button_packet = unique_id;
 	}
 }
 

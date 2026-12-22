@@ -22031,7 +22031,7 @@ bool ship_lock_present(ship *shipp)
 	return std::any_of(shipp->missile_locks.begin(), shipp->missile_locks.end(), [](lock_info lock) { return lock.locked; });
 }
 
-bool ship_start_secondary_fire(object* objp)
+bool ship_start_secondary_fire(object* objp, int from_bank)
 {
 	Assert( objp != nullptr);
 
@@ -22048,7 +22048,7 @@ bool ship_start_secondary_fire(object* objp)
 	ship_info *sip = &Ship_info[shipp->ship_info_index];
 	ship_weapon* swp = &shipp->weapons;
 
-	int bank = swp->current_secondary_bank;
+	int bank = (from_bank >= 0) ? from_bank : swp->current_secondary_bank;
 
 	if ( bank < 0 || bank >= sip->num_secondary_banks ) {
 		return false;

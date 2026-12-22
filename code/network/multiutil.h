@@ -124,7 +124,7 @@ void multi_client_reapply_ship_keys(ushort server_ets);
 
 /**
  * @brief Applies a client's keys to its ship on the server
- * @param[in] start_banks The weapon banks the client had selected before the first key, and whether it has a missile to fire
+ * @param[in] start_banks The weapon banks the client had selected before the first key
  * @param[in] end_banks The weapon banks the client had selected after the last key
  */
 void multi_server_apply_ship_keys(net_player* pl, ship* shipp, button_info* bi, ubyte start_banks, ubyte end_banks);

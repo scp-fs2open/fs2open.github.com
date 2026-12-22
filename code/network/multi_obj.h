@@ -32,6 +32,9 @@ class TIMESTAMP;
 #define OOC_PRIMARY_BANK			(1<<3)
 #define OOC_PRIMARY_LINKED			(1<<4)
 #define OOC_AFTERBURNER_ON			(1<<5)
+// bits 6 and 7 hold the current secondary bank; an older client always sends bank 0
+#define OOC_SECONDARY_BANK_SHIFT	6
+#define OOC_SECONDARY_BANK_MASK		(3<<OOC_SECONDARY_BANK_SHIFT)
 // two spots now left for more OOC flags
 
 // Cyborg17, Server will be tracking only the last 0.5-1.0 second of frames

@@ -322,7 +322,7 @@ void obj_get_average_ship_pos(vec3d *pos);
 
 // function to deal with firing player things like lasers, missiles, etc.
 // separated out because of multiplayer issues.
-void obj_player_fire_stuff( object *objp, control_info ci );
+void obj_player_fire_stuff( object *objp, control_info ci, int secondary_bank = -1 );
 
 // Call this if you want to change an object flag so that the
 // object code knows what's going on.  For instance if you turn
