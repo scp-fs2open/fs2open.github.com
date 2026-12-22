@@ -93,8 +93,8 @@ class player;
 //                          or spawn delay reserves a different number, and can land on the other side of the
 //                          300-child limit for multiplayer loadout weapons
 //              12/20/2026 - Chat messages can be 250 characters; older builds stop on more than 124
-//              12/22/2026 - Primary fire packets carry the banks that fired and the link state, and object updates carry
-//                          the third primary bank
+//              12/22/2026 - Primary fire packets carry the banks that fired and the link state, one byte more in the
+//                          server's, which older clients misread; object updates carry the third primary bank
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64

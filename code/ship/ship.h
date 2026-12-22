@@ -1857,8 +1857,9 @@ extern bool in_autoaim_fov(ship *shipp, int bank_to_fire, object *obj);
 extern int ship_stop_fire_primary(object * obj);
 // bank_mask has a bit for each primary bank that may fire
 extern int ship_fire_primary(object * objp, int force = 0, bool rollback_shot = false, int bank_mask = -1);
-// Fires a primary on the server for a client that says it already fired one, whatever the server's cooldown.
-// banks_fired has a bit for each bank the client fired, or is 0 if it didn't say, which fires what the server has selected.
+// Fires a primary that another machine says a ship already fired, whatever the cooldown here.
+// banks_fired has a bit for each bank it fired, or is 0 if it didn't say, which fires what is selected here.
+// linked is whether its primaries were linked.
 extern int ship_fire_primary_from_packet(object* objp, bool rollback_shot, int banks_fired, bool linked);
 extern vec3d ship_get_external_model_fp_offset(external_weapon_state *ext, const weapon_info *wip, const polymodel *weapon_model, const w_bank *ship_bank, int slot, bool advance_counter, int sub_shot = 0);
 extern void ship_get_weapon_model_slot_transform(const w_bank *bank, int slot, float reload_slide_back, vec3d *outpnt, matrix *outorient);

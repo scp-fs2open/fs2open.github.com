@@ -14397,12 +14397,13 @@ int ship_fire_primary_from_packet(object* objp, bool rollback_shot, int banks_fi
 
 	shipp->flags.set(Ship_Flags::Primary_linked, linked);
 	for (int bank = 0; bank < swp->num_primary_banks; bank++) {
-		if (banks_fired & (1 << bank)) {
+		if ((banks_fired & (1 << bank)) && swp->primary_bank_weapons[bank] >= 0) {
 			if (!linked) {
 				swp->current_primary_bank = bank;
 			}
-			// the client kept to its own cooldown, and a shot dropped here is never sent again
+			// the shot was fired within the shooter's own cooldown and spin-up, and one dropped here is never sent again
 			swp->next_primary_fire_stamp[bank] = timestamp(0);
+			swp->primary_bank_external_weapon[bank].rotate_rate = Weapon_info[swp->primary_bank_weapons[bank]].weapon_submodel_rotate_vel;
 		}
 	}
 
