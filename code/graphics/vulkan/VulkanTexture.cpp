@@ -475,6 +475,9 @@ void VulkanTextureManager::keepTexture(tcache_slot_vulkan& texture)
 
 void VulkanTextureManager::pageInStart()
 {
+	// a map that stays loaded between missions, like the default cubemap, keeps its signature
+	m_failedCubemapSignature = 0;
+
 	for (auto& block : bm_blocks) {
 		for (auto& slot : block) {
 			if (auto* ts = static_cast<tcache_slot_vulkan*>(slot.gr_info)) {

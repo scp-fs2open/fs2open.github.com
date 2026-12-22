@@ -149,7 +149,7 @@ bool vulkan_bm_data(int handle, bitmap* bm)
 
 void vulkan_bm_page_in_start()
 {
-	VulkanTextureManager::pageInStart();
+	getTextureManager()->pageInStart();
 }
 
 void vulkan_bm_page_in_prepare()
