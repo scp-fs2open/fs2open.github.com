@@ -1611,8 +1611,8 @@ void stuff_string(std::unique_ptr<char[]> &outstr, int type, bool null_if_empty,
 	outstr = util::unique_copy(tmp_result.c_str(), null_if_empty);
 }
 
-// Like stuff_and_malloc_string but for SCP_vm_unique_ptr<char>
-void stuff_string(SCP_vm_unique_ptr<char> &outstr, int type, bool null_if_empty, const char *terminators)
+// Like stuff_and_malloc_string but for SCP_vm_unique_ptr<char[]>
+void stuff_string(SCP_vm_unique_ptr<char[]> &outstr, int type, bool null_if_empty, const char *terminators)
 {
 	SCP_string tmp_result;
 	stuff_string(tmp_result, type, terminators);
