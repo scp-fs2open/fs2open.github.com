@@ -472,7 +472,7 @@ void chatbox_autosplit_line()
 			// display any remainder of text on the next line
 			Chat_inputbox.set_text(remainder);
 		}
-	} else if((Chat_inputbox.pressed() && (msg[0] != '\0')) || (strlen(msg) >= CHATBOX_MAX_LEN)) { 
+	} else if (Chat_inputbox.pressed() && (msg[0] != '\0')) {
 		chatbox_send_msg(msg);
 		// display any remainder of text on the next line
 		Chat_inputbox.set_text(remainder);		
@@ -522,7 +522,7 @@ int chatbox_create(int mode_flags)
 	Chat_window.set_mask_bmap(Chatbox_mask);	
 
    // create the chat text enter input area	
-	Chat_inputbox.create( &Chat_window, Chatbox_inputbox_x, Chatbox_textenter_y, Chatbox_inputbox_w, CHATBOX_MAX_LEN, "", UI_INPUTBOX_FLAG_INVIS | UI_INPUTBOX_FLAG_ESC_CLR | UI_INPUTBOX_FLAG_KEYTHRU | UI_INPUTBOX_FLAG_EAT_USED, Chatbox_w, Color_netplayer[MY_NET_PLAYER_NUM]);	
+	Chat_inputbox.create( &Chat_window, Chatbox_inputbox_x, Chatbox_textenter_y, Chatbox_inputbox_w, CHATBOX_MAX_LEN - 1, "", UI_INPUTBOX_FLAG_INVIS | UI_INPUTBOX_FLAG_ESC_CLR | UI_INPUTBOX_FLAG_KEYTHRU | UI_INPUTBOX_FLAG_EAT_USED, Chatbox_w, Color_netplayer[MY_NET_PLAYER_NUM]);	
 	Chat_inputbox.set_focus();
 	Chat_inputbox.set_invalid_chars(CHATBOX_INVALID_CHARS);
 
@@ -729,12 +729,19 @@ void chat_box_add_chat_to_list(brief_chat& chat)
 {
 	if (Brief_chat.size() >= MAX_BRIEF_CHAT_LINES) {
 		Brief_chat.erase(Brief_chat.begin());
+		// a player scrolled up to read keeps the same lines in view
+		if (Brief_start_display_index > 0) {
+			Brief_start_display_index--;
+		}
 	}
 
 	Brief_chat.push_back(chat);
 }
 
 // int Test_color = 0;
+
+// most lines of one message that may follow a line break, so one message cannot push out the scrollback
+static constexpr int CHATBOX_MAX_LINE_BREAKS = 8;
 
 // the scripting API joins the lines of a message back together, so keep the space the wrap removed
 static void chatbox_set_line_text(brief_chat& chat, const char* line, int n_chars, bool space_follows)
@@ -754,6 +761,8 @@ void chatbox_add_line(const char *msg, int pid, int add_id)
 	if(!Chatbox_created){
 		return;
 	}
+
+	const bool at_bottom = Brief_start_display_index >= static_cast<int>(Brief_chat.size()) - Chatbox_max_lines;
 
 	brief_chat chat;
 	chat.indent = false;
@@ -806,17 +815,30 @@ void chatbox_add_line(const char *msg, int pid, int add_id)
 			indented_w -= space_w;
 		}
 
-		n_lines = split_str(rest, indented_w, n_chars, p_str, 3, CHATBOX_LINE_LEN);
+		// a full-length message can need more lines than the first split allows
+		SCP_vector<int> rest_chars;
+		SCP_vector<const char*> rest_str;
+		n_lines = split_str(rest, indented_w, rest_chars, rest_str, CHATBOX_LINE_LEN);
 		Assertion(n_lines != -1, "Chat split string returned an invalid number of lines, please report!");		
 
 		// setup these remaining lines
+		int line_breaks = 0;
+		const char* prev_end = rest;
 		for(int idx=0;idx<n_lines;idx++){
+			if (std::find(prev_end, rest_str[idx], '\n') != rest_str[idx]) {
+				++line_breaks;
+			}
+			if (line_breaks > CHATBOX_MAX_LINE_BREAKS) {
+				break;
+			}
+			prev_end = rest_str[idx] + rest_chars[idx];
+
 			brief_chat i_chat;
 			i_chat.player_id = pid;
 			i_chat.indent = true;
 			i_chat.callsign[0] = '\0';
-			bool space_follows = (idx + 1 < n_lines) && (p_str[idx + 1] != p_str[idx] + n_chars[idx]);
-			chatbox_set_line_text(i_chat, p_str[idx], n_chars[idx], space_follows);
+			const bool space_follows = (idx + 1 < n_lines) && (rest_str[idx + 1] != rest_str[idx] + rest_chars[idx]);
+			chatbox_set_line_text(i_chat, rest_str[idx], rest_chars[idx], space_follows);
 
 			chat_box_add_chat_to_list(i_chat);
 		}
@@ -828,17 +850,13 @@ void chatbox_add_line(const char *msg, int pid, int add_id)
 		cfwrite_char('\n',Multi_chat_stream);
 	}	
 
-	// if this line of text is from the player himself, automatically go to the bottom of
-	// the chat list
-	if(pid == MY_NET_PLAYER_NUM){
+	// if this line of text is from the player himself, or the view was at the bottom, automatically go to the bottom
+	// of the chat list
+	if (pid == MY_NET_PLAYER_NUM || at_bottom) {
 		if (static_cast<int>(Brief_chat.size()) > Chatbox_max_lines) {
 			Brief_start_display_index = (static_cast<int>(Brief_chat.size()) - Chatbox_max_lines);
 		}
 	}
-	// if we have enough lines of text to require scrolling, scroll down by one.
-	else { 
-		chatbox_scroll_down();
-	}	
 }
 
 void chatbox_render_chat_lines()
