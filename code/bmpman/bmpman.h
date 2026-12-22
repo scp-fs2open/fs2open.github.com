@@ -601,11 +601,6 @@ void BM_SELECT_SCREEN_FORMAT();
 void BM_SELECT_TEX_FORMAT();
 
 /**
- * @brief Sets bm_set_components and bm_get_components to reference texture format functions (with alpha)
- */
-void BM_SELECT_ALPHA_TEX_FORMAT();
-
-/**
  * @brief Functional pointer that references any of the bm_set_components functions.
  *
  * @details The bm_set_components functions packs the RGBA values into the ubyte array referenced by pixel, whose
@@ -651,7 +646,7 @@ void bm_set_components_argb_32_tex(ubyte *pixel, ubyte *r, ubyte *g, ubyte *b, u
 /**
  * @brief Gets the RGBA components of a pixel according to the selected mode
  *
- * @see BM_SELECT_SCREEN_FORMAT() BM_SELECT_TEX_FORMAT() BM_SELECT_ALPHA_TEX_FORMAT()
+ * @see BM_SELECT_SCREEN_FORMAT() BM_SELECT_TEX_FORMAT()
  */
 void bm_get_components(ubyte *pixel, ubyte *r, ubyte *g, ubyte *b, ubyte *a);
 

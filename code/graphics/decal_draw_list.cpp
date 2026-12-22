@@ -59,7 +59,7 @@ void decal_draw_list::globalInit() {
 	init_buffers();
 
 	gr_maybe_create_shader(SDR_TYPE_DECAL, 0);
-	gr_maybe_create_shader(SDR_TYPE_DECAL, SDR_FLAG_DECAL_USE_NORMAL_MAP);
+	gr_maybe_create_shader(SDR_TYPE_DECAL, SDR_FLAG_DECAL_USE_SCENE_NORMALS);
 }
 void decal_draw_list::globalShutdown() {
 	gr_delete_buffer(box_vertex_buffer);

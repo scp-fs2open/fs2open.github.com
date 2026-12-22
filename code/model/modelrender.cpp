@@ -1472,6 +1472,11 @@ bool model_render_check_detail_box(const vec3d *view_pos, const polymodel *pm, i
 
 	bsp_info *model = &pm->submodel[submodel_num];
 
+	// hide this submodel entirely if the "Model Detail" setting is too low
+	if ( !(flags & MR_FULL_DETAIL) && Detail.detail_distance < model->min_model_detail ) {
+		return false;
+	}
+
 	float box_scale = model_render_determine_box_scale();
 	if (model->flags[Model::Submodel_flags::Do_not_scale_detail_distances]) {
 		box_scale = 1.0f;
@@ -2996,7 +3001,8 @@ void model_render_queue(const model_render_params* interp, model_draw_list* scen
 	// MARKED!
 	if ( !( model_flags & MR_NO_TEXTURING ) && !( model_flags & MR_NO_INSIGNIA) ) {
 		int bitmap_num = interp->get_insignia_bitmap();
-		if ( Render_insignias_as_decals && objnum >= 0 && (pm->num_ins > 0) && (bitmap_num >= 0) ) {
+		if ( Render_insignias_as_decals && objnum >= 0 && (pm->num_ins > 0) && (bitmap_num >= 0) &&
+			 decals::decalSystemActive() ) {
 			for (int ins_idx = 0; ins_idx < pm->num_ins; ins_idx++) {
 				const insignia& ins = pm->ins[ins_idx];
 				// skip insignias not on our detail level

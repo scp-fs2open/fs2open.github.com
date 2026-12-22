@@ -950,8 +950,8 @@ uint decal_material::get_shader_flags() const {
 	uint flags = 0;
 
 	if (get_texture_map(TM_NORMAL_TYPE) == -1) {
-		// If we don't write to the normal map then we can use the existing normal map for better normal accuracy
-		flags |= SDR_FLAG_DECAL_USE_NORMAL_MAP;
+		// If we don't write to the normal map then we can read the scene's normal buffer for better normal accuracy
+		flags |= SDR_FLAG_DECAL_USE_SCENE_NORMALS;
 	}
 
 	return flags;
