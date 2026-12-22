@@ -58,9 +58,7 @@ ADE_VIRTVAR(Name, l_Weaponclass, "string", "Weapon class name. This is the possi
 		return ade_set_error(L, "s", "");
 
 	if(ADE_SETTING_VAR && s != nullptr) {
-		auto len = sizeof(Weapon_info[idx].name);
-		strncpy(Weapon_info[idx].name, s, len);
-		Weapon_info[idx].name[len - 1] = 0;
+		SCP_truncate_copy(Weapon_info[idx].name, s);
 	}
 
 	return ade_set_args(L, "s", Weapon_info[idx].name);
@@ -100,9 +98,7 @@ ADE_VIRTVAR(TurretName, l_Weaponclass, "string", "The name displayed for a turre
 		return ade_set_error(L, "s", "");
 
 	if(ADE_SETTING_VAR && s != nullptr) {
-		auto len = sizeof(Weapon_info[idx].altSubsysName);
-		strncpy(Weapon_info[idx].altSubsysName, s, len);
-		Weapon_info[idx].altSubsysName[len - 1] = 0;
+		SCP_truncate_copy(Weapon_info[idx].altSubsysName, s);
 	}
 
 	return ade_set_args(L, "s", Weapon_info[idx].altSubsysName);
@@ -119,9 +115,7 @@ ADE_VIRTVAR(Title, l_Weaponclass, "string", "Weapon class title", "string", "Wea
 		return ade_set_error(L, "s", "");
 
 	if(ADE_SETTING_VAR && s != nullptr) {
-		auto len = sizeof(Weapon_info[idx].title);
-		strncpy(Weapon_info[idx].title, s, len);
-		Weapon_info[idx].title[len - 1] = 0;
+		SCP_truncate_copy(Weapon_info[idx].title, s);
 	}
 
 	return ade_set_args(L, "s", Weapon_info[idx].title);
@@ -157,9 +151,7 @@ ADE_VIRTVAR(TechTitle, l_Weaponclass, "string", "Weapon class tech title", "stri
 		return ade_set_error(L, "s", "");
 
 	if(ADE_SETTING_VAR && s != nullptr) {
-		auto len = sizeof(Weapon_info[idx].tech_title);
-		strncpy(Weapon_info[idx].tech_title, s, len);
-		Weapon_info[idx].tech_title[len - 1] = 0;
+		SCP_truncate_copy(Weapon_info[idx].tech_title, s);
 	}
 
 	return ade_set_args(L, "s", Weapon_info[idx].tech_title);

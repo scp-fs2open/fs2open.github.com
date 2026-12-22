@@ -935,7 +935,7 @@ bool script_state::ParseCondition(const char *filename)
 		sat.global_conditions = parsed_conditions;
 		for (const SCP_string& local_condition : conditions) {
 			bool found = false;
-			SCP_vm_unique_ptr<char> parse{ vm_strdup(local_condition.c_str()) };
+			SCP_vm_unique_ptr<char[]> parse{ vm_strdup(local_condition.c_str()) };
 			PauseParseGuard guard(parse.get(), buf.c_str());	// coverity[escape:FALSE] - this is okay because the pointer escape only lasts until the guard restores the old state
 			for (const auto& potential_condition : currHook->_conditions) {
 				SCP_string bufCond;
