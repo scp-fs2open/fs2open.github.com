@@ -31,6 +31,12 @@ add_file_folder("ControlConfig"
     controlconfig/test_bindings.cpp
 )
 
+if (FSO_BUILD_WITH_FFMPEG)
+    add_file_folder("Cutscene"
+        cutscene/test_subtitle_decoder.cpp
+    )
+endif()
+
 add_file_folder("Globalincs"
     globalincs/test_flagset.cpp
     globalincs/test_polymorphic.cpp
