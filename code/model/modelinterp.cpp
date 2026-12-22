@@ -1967,6 +1967,12 @@ bool model_get_bitmap_color(int handle, vec3d *rgb, float *alpha)
 	return true;
 }
 
+bool model_is_transparent_color(int handle)
+{
+	float alpha;
+	return model_get_bitmap_color(handle, nullptr, &alpha) && alpha < 0.95f;
+}
+
 void model_release_color_bitmap(int handle)
 {
 	if (handle < 0) {
@@ -1986,8 +1992,15 @@ int model_get_shared_color_bitmap(const vec3d &rgb, float alpha)
 	static SCP_unordered_map<uint32_t, int> shared;
 
 	auto it = shared.find(key);
-	if (it != shared.end() && bm_is_valid(it->second) && Color_texture_data.count(it->second) > 0) {
-		return it->second;
+	if (it != shared.end() && bm_is_valid(it->second)) {
+		// after bm_unload_all, a bitmap of a different color can have this handle, so compare the pixel
+		auto data = Color_texture_data.find(it->second);
+		if (data != Color_texture_data.end()) {
+			const ubyte* pixel = data->second.get();
+			if (pixel[3] == channel(alpha) && pixel[2] == channel(rgb.xyz.x) && pixel[1] == channel(rgb.xyz.y) && pixel[0] == channel(rgb.xyz.z)) {
+				return it->second;
+			}
+		}
 	}
 
 	int handle = model_create_color_bitmap(rgb, alpha);

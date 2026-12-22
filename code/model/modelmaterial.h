@@ -8,14 +8,21 @@ struct texture_material_slot {
 	SCP_string file;               // file name without extension; empty if the slot has no file
 	bool has_color = false;        // true if the slot is a single color
 	vec3d color = vmd_zero_vector; // red, green and blue in the range 0 to 1
+	float alpha = 1.0f;            // opacity of a color in the diffuse slot, 0 to 1
 	float gloss = 0.6f;            // gloss of a color in the reflectance slot, 0 to 1; the default of the model shader
 	texture_scalar scalar;         // optional change over time
 	texture_glow_params glow;      // only the glow slot uses it
 
 	bool empty() const { return file.empty() && !has_color; }
 
-	// the alpha of the color bitmap; the shader reads the gloss from the alpha of a reflectance map
-	float ColorAlpha(int type) const { return type == TM_SPEC_GLOSS_TYPE ? gloss : 1.0f; }
+	// the alpha of the color bitmap; the shader reads the gloss from the alpha of a reflectance map, and it uses the
+	// alpha of the other maps only for the diffuse map
+	float ColorAlpha(int type) const
+	{
+		if (type == TM_SPEC_GLOSS_TYPE)
+			return gloss;
+		return type == TM_BASE_TYPE ? alpha : 1.0f;
+	}
 };
 
 // Return true if a slot can hold a single color. The shader does not read normal maps and utility maps as colors.
