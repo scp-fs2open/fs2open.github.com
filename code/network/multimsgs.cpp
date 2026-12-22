@@ -8650,7 +8650,7 @@ void send_event_update_packet(int event, ubyte update_flags, net_player* pl)
 		update_flags |= EVENT_UPDATE_STAMP_IMMEDIATE;
 	} else if (stamp.isValid()) {
 		update_flags |= EVENT_UPDATE_STAMP;
-		stamp_offset = stamp.value() - _timestamp().value();
+		stamp_offset = static_cast<int>(stamp.value() - _timestamp().value());
 	}
 
 	if (Mission_events[event].satisfied_time.isValid()) {
@@ -8699,7 +8699,7 @@ static void event_update_catch_up(int event, int server_flags, ubyte update_flag
 	}
 
 	if ((update_flags & EVENT_UPDATE_HAS_TIME) || (ev.flags & MEF_EVENT_IS_DONE)) {
-		auto long_ago = TIMESTAMP(MAX(2, _timestamp().value() - (MIN_FAILED_TIME + Directive_wait_time)));
+		auto long_ago = TIMESTAMP(std::max<std::int64_t>(2, _timestamp().value() - (MIN_FAILED_TIME + Directive_wait_time)));
 		ev.satisfied_time = long_ago;
 		ev.born_on_date = long_ago;
 	}
@@ -8757,7 +8757,7 @@ void process_event_update_packet(ubyte *data, header *hinfo)
 		Mission_events[u_event].timestamp = TIMESTAMP::immediate();
 	} else if (update_flags & EVENT_UPDATE_STAMP) {
 		// a time from before this machine's game clock began can't be stored, and the delay checks skip an invalid one
-		int when = _timestamp().value() + stamp_offset;
+		const std::int64_t when = _timestamp().value() + stamp_offset;
 		Mission_events[u_event].timestamp = (when >= 2) ? TIMESTAMP(when) : TIMESTAMP::invalid();
 	} else {
 		Mission_events[u_event].timestamp = TIMESTAMP::invalid();
