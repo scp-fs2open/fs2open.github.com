@@ -2,6 +2,11 @@ name: Check a pull request
 
 on: [pull_request]
 
+# a new push to a PR cancels the run for its previous commit
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   build_linux:
     strategy:
