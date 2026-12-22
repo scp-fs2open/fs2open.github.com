@@ -1144,9 +1144,9 @@ int bm_is_valid(int handle) {
 	return entry->handle == handle;
 }
 
-uint bm_get_signature(int handle) {
-	Assertion(bm_is_valid(handle), "Invalid bitmap handle %d passed to bm_get_signature()!", handle);
-	return bm_get_entry(handle)->signature;
+const void* bm_get_user_data(int handle) {
+	const auto entry = bm_is_valid(handle) ? bm_get_entry(handle) : nullptr;
+	return (entry != nullptr && entry->type == BM_TYPE_USER) ? entry->info.user.data : nullptr;
 }
 
 

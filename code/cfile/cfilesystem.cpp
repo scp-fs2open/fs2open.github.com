@@ -58,6 +58,7 @@ typedef struct cf_root {
 	SCP_string	path;	// Contains something like c:\projects\freespace or c:\projects\freespace\freespace.vp
 	int		roottype;						// CF_ROOTTYPE_PATH  = Path, CF_ROOTTYPE_PACK =Pack file, CF_ROOTTYPE_MEMORY=In memory
 	uint32_t location_flags;
+	SCP_string mod;							// The mod that this root belongs to, as given on the command line. Empty for the roots without a mod.
 
 #ifdef SCP_UNIX
 	// map of existing case sensitive paths
@@ -545,6 +546,7 @@ void cf_build_pack_list( cf_root *root )
 		auto new_root = cf_create_root();
 
 		new_root->location_flags = root->location_flags;
+		new_root->mod = root->mod;
 
 		// mwa -- 4/2/98 put in the next 2 lines because the path name needs to be there
 		// to find the files.
@@ -598,6 +600,7 @@ static void cf_add_mod_roots(const char* rootDirectory, uint32_t basic_location)
 			cf_root* root = cf_create_root();
 
 			root->path = std::move(rootPath);
+			root->mod = cur_pos;
 			if (primary) {
 				root->location_flags = basic_location | CF_LOCATION_TYPE_PRIMARY_MOD;
 			} else {
@@ -700,6 +703,7 @@ void cf_build_root_list(const char *cdrom_dir)
 			last->path += DIR_SEPARATOR_CHAR;
 		}
 		last->path += "_override";
+		last->mod = "_override";
 		last->path += DIR_SEPARATOR_CHAR; 
 
 		last->roottype = CF_ROOTTYPE_PATH;
@@ -1682,6 +1686,34 @@ CFileLocationExt cf_find_file_location_ext(const char *filename, const int ext_n
 	}
 
 	return CFileLocationExt();
+}
+
+bool cf_is_replaced_by_other_mod(const char* filename, int pathtype, const SCP_vector<const char*>& ext_list)
+{
+	const SCP_string name = filename;
+	const auto base_length = MIN(name.rfind('.'), name.size());
+
+	// the files are in the order of their priority, so only the files before the given file can replace it
+	SCP_vector<int> replacement_roots;
+	for (uint i = 0; i < Num_files; i++) {
+		const cf_file* f = cf_get_file(i);
+
+		if (f->pathtype_index != pathtype || !f->sub_path.empty() || strnicmp(f->name_ext.c_str(), name.c_str(), base_length) != 0) {
+			continue;
+		}
+
+		if (!stricmp(f->name_ext.c_str(), name.c_str())) {
+			const auto& mod = cf_get_root(f->root_index)->mod;
+			return std::any_of(replacement_roots.begin(), replacement_roots.end(), [&mod](int root) { return cf_get_root(root)->mod != mod; });
+		}
+
+		const char* ext = f->name_ext.c_str() + base_length;
+		if (std::any_of(ext_list.begin(), ext_list.end(), [ext](const char* e) { return !stricmp(ext, e); })) {
+			replacement_roots.push_back(f->root_index);
+		}
+	}
+
+	return false;
 }
 
 SCP_string cf_localize_filename(const char *filename, int pathtype, int num_ext, const char **ext_list)

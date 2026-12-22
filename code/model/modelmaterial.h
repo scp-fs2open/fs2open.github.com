@@ -37,6 +37,7 @@ bool texture_material_slot_enabled(int type);
 
 // A texture material definition, read from a .mat file in the maps directory.
 // The name of the .mat file (without extension) is the texture name that a model refers to.
+// The engine ignores a .mat file if a different mod with a higher priority has an image with the same name.
 // The definition holds only file names. The engine loads the images when a model uses them.
 struct texture_material_def {
 	SCP_string name;                  // lowercase name of the material, without extension
