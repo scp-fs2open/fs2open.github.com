@@ -17945,9 +17945,9 @@ void multi_sexp_deal_with_ship_flag()
 	{
 		if (ship_arrived) {
 			Current_sexp_network_packet.get_ship(shipp);
+			// a ship this client has already deleted (an in-game joiner's copy of a dying ship); the rest still apply
 			if (shipp == nullptr) {
-				WarningEx(LOCATION, "Null ship pointer in multi_sexp_deal_with_ship_flag(), tell a coder.\n");
-				return;
+				continue;
 			}
 
 			// save flags for state change comparisons
