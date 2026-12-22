@@ -4397,12 +4397,8 @@ void send_ship_status_packet(net_player *pl, button_info *bi, int id)
 		ADD_INT(temp);
 	}
 	
-   // server should send reliably (response packet)
-	if(MULTIPLAYER_MASTER){		
-		multi_io_send_reliable(pl, data, packet_size);
-	} else {
-		multi_io_send(pl, data, packet_size);
-	}
+	// both ways: a lost press would leave the two machines with different settings
+	multi_io_send_reliable(pl, data, packet_size);
 }
 
 void process_ship_status_packet(ubyte *data, header *hinfo)
@@ -4443,17 +4439,29 @@ void process_ship_status_packet(ubyte *data, header *hinfo)
 			return;
 		}
 
+		Net_players[player_num].s_info.last_button_packet = unique_id;
+
 		// don't process critical button information for observers
 		// its a new button_info for this guy. apply and ack
 		if(!MULTI_OBSERVER(Net_players[player_num]) && !lookup_ship_status(&Net_players[player_num],unique_id)){        
 			// mark that he's pressed this button
 			// add_net_button_info(&Net_players[player_num], &bi, unique_id);
 
-			// send a return packet
-			send_ship_status_packet(&Net_players[player_num], &bi,unique_id);
+			// send a return packet for the keys he is waiting on
+			button_info echo = bi;
+			multi_strip_ship_keys(&echo);
+			if (std::any_of(std::begin(echo.status), std::end(echo.status), [](int field) { return field != 0; })) {
+				send_ship_status_packet(&Net_players[player_num], &echo, unique_id);
+			}
 			
 			// apply the button presses to his ship as normal
-			multi_apply_ship_status(&Net_players[player_num], &bi, 0);         
+			multi_apply_ship_status(&Net_players[player_num], &bi, 0);
+
+			// the next client update confirms this packet, so it has to show what a transfer took
+			const int shipnum = multi_get_player_ship(player_num);
+			if (shipnum >= 0) {
+				ship_move_ets_transfer_buffers(&Ships[shipnum], &Objects[Ships[shipnum].objnum], 0.0f);
+			}
 		} 
 		// else ignore it as a repeat from the same guy
 	} else {                                                         // CLIENT SIDE
@@ -7371,6 +7379,12 @@ void send_client_update_packet(net_player *pl)
 		// add his energy level for guns
 		ADD_FLOAT(shipp->weapon_energy);
 
+		// the last of his key packets that the shields and energy above include
+		ADD_INT(pl->s_info.last_button_packet);
+
+		const auto ship_ets = static_cast<ushort>((shipp->shield_recharge_index << 8) | (shipp->weapon_recharge_index << 4) | shipp->engine_recharge_index);
+		ADD_USHORT(ship_ets);
+
 		// add his secondary bank ammo
 		val = static_cast<ubyte>(shipp->weapons.num_secondary_banks);
 		ADD_DATA(val);
@@ -7426,7 +7440,8 @@ void process_client_update_packet(ubyte *data, header *hinfo)
 		ship_subsys *subsysp;
 		object *objp;
 		int i;
-		ushort n_subsystems;
+		ushort n_subsystems, ship_ets;
+		int button_packet;
 		short s_val;
 
 		// hull strength and shield mesh information are floats (as a percentage).  Pass the integer
@@ -7451,6 +7466,9 @@ void process_client_update_packet(ubyte *data, header *hinfo)
 
 		// add his energy level for guns
 		GET_FLOAT(weapon_energy);
+
+		GET_INT(button_packet);
+		GET_USHORT(ship_ets);
 		
 		// add his secondary bank ammo
 		GET_DATA(ammo_count);
@@ -7477,10 +7495,16 @@ void process_client_update_packet(ubyte *data, header *hinfo)
 			fl_val = hull_percent * shipp->ship_max_hull_strength / 100.0f;
 			objp->hull_strength = fl_val;
 
-			float max_quad = shield_get_max_quad(objp);
-			for ( i = 0; i < n_quadrants; i++ ) {
-				fl_val = (shield_percent[i] * max_quad / 100.0f);
-				objp->shield_quadrant[i] = fl_val;
+			// updates can arrive out of order, and an older one would undo a key that was already confirmed
+			if (multi_client_confirm_ship_keys(button_packet)) {
+				float max_quad = shield_get_max_quad(objp);
+				for ( i = 0; i < n_quadrants; i++ ) {
+					fl_val = (shield_percent[i] * max_quad / 100.0f);
+					objp->shield_quadrant[i] = fl_val;
+				}
+
+				shipp->weapon_energy = weapon_energy;
+				multi_client_reapply_ship_keys(ship_ets);
 			}
 
 			// for sanity, be sure that the number of susbystems that I read in matches the player.  If not,
@@ -7505,7 +7529,6 @@ void process_client_update_packet(ubyte *data, header *hinfo)
 			}
 			ship_recalc_subsys_strength( shipp );
 
-			shipp->weapon_energy = weapon_energy;
 			for(i=0; i<ammo_count; i++){
 				shipp->weapons.secondary_bank_ammo[i] = ammo[i];
 			}

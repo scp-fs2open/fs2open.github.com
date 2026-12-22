@@ -1805,6 +1805,11 @@ extern int ship_create(matrix* orient, vec3d* pos, int ship_type, const char* sh
 extern void change_ship_type(int n, int ship_type, int by_sexp = 0);
 extern void ship_process_pre( object * objp, float frametime );
 extern void ship_process_post( object * objp, float frametime );
+
+/**
+ * @brief Moves queued shield/weapon energy transfers into the banks: what a bank gives up leaves at once, what it gains arrives over time
+ */
+extern void ship_move_ets_transfer_buffers(ship *shipp, object *obj, float frametime);
 extern void ship_render( object * obj, model_draw_list * scene );
 // whether this ship class shows a cockpit at all: it has a cockpit model and the player hasn't turned cockpits off
 extern bool ship_cockpit_enabled(const ship_info* sip);

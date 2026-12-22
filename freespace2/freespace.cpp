@@ -5172,9 +5172,7 @@ void game_process_event( int current_state, int event )
 				gameseq_set_state(GS_STATE_GAME_PLAY, 1);
 			}
 
-			// clear multiplayer button info
-			extern button_info Multi_ship_status_bi;
-			memset(&Multi_ship_status_bi, 0, sizeof(button_info));
+			multi_client_clear_ship_keys();
 
 			// Make hv.Player available in "On Gameplay Start" hook -zookeeper
 			scripting::hooks::OnGameplayStart->run(scripting::hook_param_list(
@@ -6384,9 +6382,7 @@ void game_enter_state( int old_state, int new_state )
 			sound_env_set(&Game_sound_env);
 			joy_ff_mission_init(Ship_info[Player_ship->ship_info_index].rotation_time);
 
-			// clear multiplayer button info
-			extern button_info Multi_ship_status_bi;
-			memset(&Multi_ship_status_bi, 0, sizeof(button_info));
+			multi_client_clear_ship_keys();
 			
 			io::mouse::CursorManager::get()->showCursor(false, true);
 

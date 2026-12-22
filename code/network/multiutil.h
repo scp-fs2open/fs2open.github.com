@@ -95,6 +95,34 @@ void add_net_button_info(net_player *p, button_info *bi, int unique_id);
 // called client-side every frame
 void multi_maybe_send_ship_status();
 
+/**
+ * @brief Applies a shield or ETS key to this client's own ship at once and queues it for the server
+ * @return false if the key has to wait for the server instead
+ */
+bool multi_client_press_ship_key(int key);
+
+/**
+ * @brief Forgets this client's unsent keys and its unconfirmed shield and ETS keys
+ */
+void multi_client_clear_ship_keys();
+
+/**
+ * @brief Drops the unconfirmed keys the server has now applied
+ * @return false if this update is older than one already used, so its shields and energy are out of date
+ */
+bool multi_client_confirm_ship_keys(int button_packet);
+
+/**
+ * @brief Puts the keys the server hasn't applied yet back on top of the shields and energy it just sent
+ * @param[in] server_ets The ship's ETS settings on the server, packed as in net_player_server_info::ship_ets
+ */
+void multi_client_reapply_ship_keys(ushort server_ets);
+
+/**
+ * @brief Removes the keys that clients apply themselves
+ */
+void multi_strip_ship_keys(button_info *bi);
+
 // will be used server side _and_ client side. 
 void multi_apply_ship_status(net_player *p,button_info *bi, int locally);
 

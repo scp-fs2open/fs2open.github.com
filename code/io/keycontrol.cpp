@@ -1801,11 +1801,11 @@ int button_function_critical(int n, net_player *p = NULL)
 
 	Assert(n >= 0);
    
-	// multiplayer clients should leave critical button bits alone and pass them to the server instead
+	// multiplayer clients should leave most critical button bits alone and pass them to the server instead
 	if (MULTIPLAYER_CLIENT) {
-		// if this flag is set, we should apply the button itself (came from the server)
+		// if this flag is set, we should apply the button itself
 		if (!Multi_button_info_ok){
-			return 0;
+			return multi_client_press_ship_key(n) ? 1 : 0;
 		}
 	}
 

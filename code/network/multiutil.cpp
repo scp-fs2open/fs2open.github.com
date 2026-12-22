@@ -29,6 +29,7 @@
 #include "hud/hudmessage.h"
 #include "freespace.h"
 #include "io/key.h"
+#include "io/keycontrol.h"
 #include "io/timer.h"
 #include "ship/ship.h"
 #include "globalincs/alphacolors.h"
@@ -40,6 +41,7 @@
 #include "network/stand_gui.h"
 #include "ship/shipfx.h"
 #include "object/object.h"
+#include "object/objectshield.h"
 #include "playerman/managepilot.h"
 #include "missionui/missiondebrief.h"
 #include "observer/observer.h"
@@ -54,6 +56,7 @@
 #include "missionui/chatbox.h"
 #include "osapi/osregistry.h"
 #include "hud/hudescort.h"
+#include "hud/hudets.h"
 #include "network/multi.h"
 #include "cmdline/cmdline.h"
 #include "cfile/cfile.h"
@@ -1232,45 +1235,141 @@ void multi_apply_ship_status(net_player *p,button_info *bi,int locally)
 	Multi_button_info_ok=0;
 }
 
-// send 10x a second MAX
-#define MULTI_SHIP_STATUS_TIME			350
-int Multi_ship_status_stamp = -1;
 button_info Multi_ship_status_bi;
+
+// Keys that change only the player's own shields and energy, so a client can apply them before the server does.
+static const int Client_ship_keys[] = {
+	INCREASE_WEAPON,
+	DECREASE_WEAPON,
+	INCREASE_SHIELD,
+	DECREASE_SHIELD,
+	INCREASE_ENGINE,
+	DECREASE_ENGINE,
+	ETS_EQUALIZE,
+	SHIELD_EQUALIZE,
+	SHIELD_XFER_TOP,
+	SHIELD_XFER_BOTTOM,
+	SHIELD_XFER_LEFT,
+	SHIELD_XFER_RIGHT,
+	XFER_SHIELD,
+	XFER_LASER,
+};
+
+// what one of this client's key presses did to its ship, kept until the server has applied it too
+struct unconfirmed_ship_key {
+	int button_packet;
+	SCP_vector<float> shield_change;
+	float weapon_energy_change;
+};
+
+static SCP_vector<unconfirmed_ship_key> Unconfirmed_ship_keys;
+static int Last_confirmed_button_packet = 0;
+static ushort Last_server_ets = 0;
+
+void multi_strip_ship_keys(button_info *bi)
+{
+	for (int key : Client_ship_keys) {
+		button_info_unset(bi, key);
+	}
+}
+
+void multi_client_clear_ship_keys()
+{
+	button_info_clear(&Multi_ship_status_bi);
+	Unconfirmed_ship_keys.clear();
+	Last_confirmed_button_packet = 0;
+}
+
+bool multi_client_press_ship_key(int key)
+{
+	if (std::find(std::begin(Client_ship_keys), std::end(Client_ship_keys), key) == std::end(Client_ship_keys)) {
+		return false;
+	}
+
+	if ((Net_player->flags & NETINFO_FLAG_OBSERVER) || (Player_obj == nullptr) || (Player_obj->type != OBJ_SHIP)) {
+		return false;
+	}
+
+	auto shipp = &Ships[Player_obj->instance];
+	const auto old_shields = Player_obj->shield_quadrant;
+	const float old_weapon_energy = shipp->weapon_energy;
+
+	button_info bi;
+	button_info_clear(&bi);
+	button_info_set(&bi, key);
+	multi_apply_ship_status(Net_player, &bi, 1);
+
+	// a transfer only queues its energy, so take the spent half now to know what this press cost
+	ship_move_ets_transfer_buffers(shipp, Player_obj, 0.0f);
+
+	unconfirmed_ship_key press;
+	press.button_packet = Multi_button_info_id;
+	press.weapon_energy_change = shipp->weapon_energy - old_weapon_energy;
+	for (size_t i = 0; i < old_shields.size(); i++) {
+		press.shield_change.push_back(Player_obj->shield_quadrant[i] - old_shields[i]);
+	}
+	Unconfirmed_ship_keys.push_back(std::move(press));
+
+	button_info_set(&Multi_ship_status_bi, key);
+	return true;
+}
+
+bool multi_client_confirm_ship_keys(int button_packet)
+{
+	if (button_packet < Last_confirmed_button_packet) {
+		return false;
+	}
+	Last_confirmed_button_packet = button_packet;
+
+	Unconfirmed_ship_keys.erase(std::remove_if(Unconfirmed_ship_keys.begin(), Unconfirmed_ship_keys.end(),
+		[button_packet](const unconfirmed_ship_key& press) { return press.button_packet <= button_packet; }),
+		Unconfirmed_ship_keys.end());
+	return true;
+}
+
+void multi_client_reapply_ship_keys(ushort server_ets)
+{
+	auto shipp = &Ships[Player_obj->instance];
+	auto& shields = Player_obj->shield_quadrant;
+	const float max_quad = shield_get_max_quad(Player_obj);
+	const float max_weapon_energy = Ship_info[shipp->ship_info_index].max_weapon_reserve;
+
+	for (const auto& press : Unconfirmed_ship_keys) {
+		for (size_t i = 0; i < std::min(shields.size(), press.shield_change.size()); i++) {
+			shields[i] = std::clamp(shields[i] + press.shield_change[i], 0.0f, max_quad);
+		}
+		shipp->weapon_energy = std::clamp(shipp->weapon_energy + press.weapon_energy_change, 0.0f, max_weapon_energy);
+	}
+
+	// Only a change on the server counts, so a script that sets the ETS on this client alone keeps its setting.
+	if (Unconfirmed_ship_keys.empty() && (server_ets != Last_server_ets)) {
+		Last_server_ets = server_ets;
+		set_recharge_rates(Player_obj, (server_ets & 0x0f00) >> 8, (server_ets & 0x00f0) >> 4, server_ets & 0x000f);
+	}
+}
 
 void multi_maybe_send_ship_status()
 {
-	int idx;
 	button_info *bi = &Player->bi;
 
 	// strip out noncritical button presses
 	button_strip_noncritical_keys(bi);
 
-	// xor all fields into the accum button info
-	for(idx=0; idx<NUM_BUTTON_FIELDS; idx++){		
-		Multi_ship_status_bi.status[idx] |= bi->status[idx];		
+	// one of these still set was blocked by the mission or a script, so the server must not apply it either
+	multi_strip_ship_keys(bi);
+
+	bool should_send = false;
+	for (int idx = 0; idx < NUM_BUTTON_FIELDS; idx++) {
+		Multi_ship_status_bi.status[idx] |= bi->status[idx];
+		should_send = should_send || (Multi_ship_status_bi.status[idx] != 0);
 	}
 
-	// check timestamp
-	if((Multi_ship_status_stamp < 0) || timestamp_elapsed_safe(Multi_ship_status_stamp, MULTI_SHIP_STATUS_TIME*2)){
-		int should_send = 0;
-		for(idx=0; idx<NUM_BUTTON_FIELDS; idx++){			
-			// we have at least something to send
-			if(Multi_ship_status_bi.status[idx] != 0){
-				should_send = 1;			
-			}		
-		}
+	// a popup stops new input from replacing these, and they must not be sent again every frame
+	button_info_clear(bi);
 
-		// do we have something to send
-		if(should_send){
-			// add_net_button_info(Net_player, &Multi_ship_status_bi, Multi_button_info_id);
-			send_ship_status_packet(Net_player, &Multi_ship_status_bi, Multi_button_info_id++);
-		}
-
-		// zero it out
-		memset(&Multi_ship_status_bi, 0, sizeof(button_info));
-
-		// reset timestamp
-		Multi_ship_status_stamp = timestamp(MULTI_SHIP_STATUS_TIME);
+	if (should_send) {
+		send_ship_status_packet(Net_player, &Multi_ship_status_bi, Multi_button_info_id++);
+		button_info_clear(&Multi_ship_status_bi);
 	}
 }
 

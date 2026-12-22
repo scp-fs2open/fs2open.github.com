@@ -471,9 +471,7 @@ void multi_respawn_player(net_player *pl, char cur_primary_bank, char cur_second
 
 	// if this is me, clear accum button info
 	if(pl == Net_player){
-		// clear multiplayer button info			
-		extern button_info Multi_ship_status_bi;
-		memset(&Multi_ship_status_bi, 0, sizeof(button_info));
+		multi_client_clear_ship_keys();
 	}
 
 	// notify other players of the respawn

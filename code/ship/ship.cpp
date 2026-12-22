@@ -9464,7 +9464,7 @@ static void ship_dying_frame(object *objp, int ship_num)
 }
 
 // Trickle buffered energy from weapon<->shield transfers into the main banks
-static void ship_move_ets_transfer_buffers(ship *shipp, object *obj, float frametime)
+void ship_move_ets_transfer_buffers(ship *shipp, object *obj, float frametime)
 {
 	float delta;
 	ship_info *sip;
