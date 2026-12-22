@@ -769,6 +769,10 @@ void parse_ai_profiles_tbl(const char *filename)
 				set_flag(profile, "$fix autoaim:", AI::Profile_Flags::Fix_autoaim);
 				set_flag(profile, "$fix stranded rearm queue:", AI::Profile_Flags::Fix_stranded_rearm_queue);
 
+				set_flag(profile, "$max player attackers applies to AI ships:", AI::Profile_Flags::Max_attackers_applies_to_ai);
+
+				set_flag(profile, "$fix max attackers:", AI::Profile_Flags::Fix_max_attackers);
+
 				// end of options ----------------------------------------
 
 				// if we've been through once already and are at the same place, force a move
@@ -832,6 +836,14 @@ void ai_profiles_init()
 	temp = ai_profile_lookup(Default_profile_name);
 	if (temp >= 0)
 		Default_ai_profile = temp;
+
+	// validate and process flags that depend on each other
+	for (auto &profile : Ai_profiles) {
+		// the AI-ship attacker limit is built on the fixed limiter, so it never runs the retail eviction
+		if (profile.flags[AI::Profile_Flags::Max_attackers_applies_to_ai]) {
+			profile.flags.set(AI::Profile_Flags::Fix_max_attackers);
+		}
+	}
 
 	Ai_profiles_initted = 1;
 }
@@ -1011,5 +1023,6 @@ void ai_profile_t::reset()
 		flags.set(AI::Profile_Flags::Fix_filtered_chase_achievability);
 		flags.set(AI::Profile_Flags::Fix_autoaim);
 		flags.set(AI::Profile_Flags::Fix_stranded_rearm_queue);
+		flags.set(AI::Profile_Flags::Fix_max_attackers);
 	}
 }

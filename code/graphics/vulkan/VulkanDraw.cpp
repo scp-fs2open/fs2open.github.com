@@ -1145,6 +1145,11 @@ PipelineConfig VulkanDrawManager::buildPipelineConfig(material* mat, primitive_t
 	return config;
 }
 
+static float getMaterialTextureLodBias(const material& mat, const VulkanStateTracker& stateTracker)
+{
+	return mat.get_texture_lod_bias() ? stateTracker.getMaterialLodBias() : 0.0f;
+}
+
 bool VulkanDrawManager::bindMaterialTextures(material* mat, DescriptorWriter* writer) const
 {
 	auto* texManager = getTextureManager();
@@ -1153,7 +1158,7 @@ bool VulkanDrawManager::bindMaterialTextures(material* mat, DescriptorWriter* wr
 	vk::SamplerAddressMode addressMode = convertTextureAddressing(m_textureAddressing);
 	vk::Sampler sampler = texManager->getSampler(
 		vk::Filter::eLinear, vk::Filter::eLinear, addressMode, true, 0.0f, true,
-		mat->get_texture_lod_bias() ? getStateTracker()->getMaterialLodBias() : 0.0f, true);
+		getMaterialTextureLodBias(*mat, *getStateTracker()), true);
 	// OpenGL skips applying texture addressing for AABITMAP, INTERFACE, and CUBEMAP
 	// types - they always stay clamped. We need a clamp sampler for those cases.
 	vk::Sampler clampSampler = texManager->getSampler(
@@ -1474,14 +1479,23 @@ bool VulkanDrawManager::applyMaterial(material* mat, primitive_type prim_type, v
 		// Set 1: Material (previous-set memoized — see m_cachedMaterial).
 		// Snapshot every input; reuse the cached set only on an exact match.
 		MaterialSetInputs matInputs;
-		matInputs.texHandles[0] = mat->get_texture_map(TM_BASE_TYPE);
-		matInputs.texHandles[1] = mat->get_texture_map(TM_GLOW_TYPE);
-		matInputs.texHandles[2] = mat->get_specular_map();
-		matInputs.texHandles[3] = mat->get_texture_map(TM_NORMAL_TYPE);
-		matInputs.texHandles[4] = mat->get_texture_map(TM_HEIGHT_TYPE);
-		matInputs.texHandles[5] = mat->get_texture_map(TM_AMBIENT_TYPE);
-		matInputs.texHandles[6] = mat->get_texture_map(TM_MISC_TYPE);
+		if (const auto* movie = dynamic_cast<const movie_material*>(mat)) {
+			matInputs.isMovie = true;
+			matInputs.texHandles[0] = movie->getYtex();
+			matInputs.texHandles[1] = movie->getUtex();
+			matInputs.texHandles[2] = movie->getVtex();
+		} else {
+			matInputs.texHandles[0] = mat->get_texture_map(TM_BASE_TYPE);
+			matInputs.texHandles[1] = mat->get_texture_map(TM_GLOW_TYPE);
+			matInputs.texHandles[2] = mat->get_specular_map();
+			matInputs.texHandles[3] = mat->get_texture_map(TM_NORMAL_TYPE);
+			matInputs.texHandles[4] = mat->get_texture_map(TM_HEIGHT_TYPE);
+			matInputs.texHandles[5] = mat->get_texture_map(TM_AMBIENT_TYPE);
+			matInputs.texHandles[6] = mat->get_texture_map(TM_MISC_TYPE);
+			matInputs.textureType = mat->get_texture_type();
+		}
 		matInputs.textureAddressing = m_textureAddressing;
+		matInputs.textureLodBias = getMaterialTextureLodBias(*mat, *stateTracker);
 		{
 			auto& tf = g_transformBuffers[descManager->getCurrentFrame()];
 			if (tf.buffer && tf.lastUploadSize > 0) {

@@ -41,6 +41,7 @@ ShipGoalsDialog::ShipGoalsDialog(QWidget* parent, EditorViewport* viewport, bool
 		subsys[i]    = new QComboBox(this);
 		docks[i]     = new QComboBox(this);
 		priority[i]  = new QSpinBox(this);
+		priority[i]->setMaximum(MAX_EDITOR_GOAL_PRIORITY);
 
 		objects[i]->setMinimumWidth(wideComboMinWidth(objects[i]));
 		subsys[i]->setMinimumWidth(wideComboMinWidth(subsys[i]));

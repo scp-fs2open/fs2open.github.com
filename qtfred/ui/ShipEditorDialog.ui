@@ -300,6 +300,12 @@
              <property name="buttonSymbols">
               <enum>QAbstractSpinBox::NoButtons</enum>
              </property>
+             <property name="minimum">
+              <number>-16777215</number>
+             </property>
+             <property name="maximum">
+              <number>16777215</number>
+             </property>
             </widget>
            </item>
            <item row="4" column="0">
@@ -316,6 +322,9 @@
              </property>
              <property name="buttonSymbols">
               <enum>QAbstractSpinBox::NoButtons</enum>
+             </property>
+             <property name="maximum">
+              <number>100</number>
              </property>
             </widget>
            </item>
@@ -651,6 +660,9 @@
                 <property name="toolTip">
                  <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Time to wait after cue conditions met&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
                 </property>
+                <property name="maximum">
+                 <number>16777215</number>
+                </property>
                </widget>
               </item>
               <item>
@@ -806,6 +818,9 @@
                <widget class="QSpinBox" name="departureDelaySpinBox">
                 <property name="toolTip">
                  <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Time to wait after cue conditions met&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+                </property>
+                <property name="maximum">
+                 <number>16777215</number>
                 </property>
                </widget>
               </item>

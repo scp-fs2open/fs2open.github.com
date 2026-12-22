@@ -153,6 +153,52 @@ void expand_R8_to_RGB(const uint8_t* RESTRICT src, uint8_t* RESTRICT dst, size_t
 	}
 }
 
+void expand_RA8_to_RGBA(const uint8_t* RESTRICT src, uint8_t* RESTRICT dst, size_t count)
+{
+	for (size_t i = 0; i < count; ++i) {
+		const uint8_t gray = src[i * 2 + 0];
+		dst[i * 4 + 0] = gray;
+		dst[i * 4 + 1] = gray;
+		dst[i * 4 + 2] = gray;
+		dst[i * 4 + 3] = src[i * 2 + 1];
+	}
+}
+
+void convert_RGB_to_luminance(const uint8_t* RESTRICT src, uint8_t* RESTRICT dst, size_t count)
+{
+	for (size_t i = 0; i < count; ++i) {
+		dst[i] = static_cast<uint8_t>((src[0] + src[1] + src[2]) / 3);
+		src += 3;
+	}
+}
+
+void convert_RGBA8888_to_luminance(const uint8_t* RESTRICT src, uint8_t* RESTRICT dst, size_t count)
+{
+	for (size_t i = 0; i < count; ++i) {
+		const int luminance = (src[0] + src[1] + src[2]) / 3;
+		dst[i] = static_cast<uint8_t>(luminance * (src[3] / 255.0f));
+		src += 4;
+	}
+}
+
+void convert_to_luminance(const uint8_t* RESTRICT src, int bpp, uint8_t* RESTRICT dst, size_t count)
+{
+	if (bpp == 8) {
+		memcpy(dst, src, count);
+	} else if (bpp == 16) {
+		auto src16 = reinterpret_cast<const uint16_t*>(src);
+		for (size_t i = 0; i < count; ++i) {
+			uint8_t rgba[4];
+			convert_BGRA1555_REV_to_RGBA8888(src16 + i, rgba, 1);
+			convert_RGBA8888_to_luminance(rgba, dst + i, 1);
+		}
+	} else if (bpp == 24) {
+		convert_RGB_to_luminance(src, dst, count);
+	} else {
+		convert_RGBA8888_to_luminance(src, dst, count);
+	}
+}
+
 float half_to_float(uint16_t h)
 {
 	const auto sign = static_cast<uint32_t>(h & 0x8000u) << 16;
