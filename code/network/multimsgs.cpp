@@ -7878,6 +7878,14 @@ static void fire_primary_banks(object* objp, ubyte flags)
 // Sends a primary fire shot from any ship on the server.
 void send_NEW_primary_fired_packet(ship *shipp, int banks_fired)
 {
+	// each fighter beam already went out in a packet of its own
+	const auto& swp = shipp->weapons;
+	for (int bank = 0; bank < swp.num_primary_banks; bank++) {
+		if (swp.primary_bank_weapons[bank] >= 0 && Weapon_info[swp.primary_bank_weapons[bank]].wi_flags[Weapon::Info_Flags::Beam]) {
+			banks_fired &= ~(1 << bank);
+		}
+	}
+
 	// in case nothing got fired, we don't have to do anything.
 	if(banks_fired <= 0){
 		return;
