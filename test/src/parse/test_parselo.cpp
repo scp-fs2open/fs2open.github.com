@@ -3,6 +3,9 @@
 
 #include <parse/parselo.h>
 
+#include "mod_table/mod_table.h"
+#include "osapi/dialogs.h"
+
 #include "util/FSTestFixture.h"
 
 class ParseloTest : public test::FSTestFixture {
@@ -154,6 +157,74 @@ TEST_F(ParseloTest, utf8_with_bom) {
 	ASSERT_STREQ(content.c_str(), "Hello World");
 }
 
+// Debug test builds turn Warning() into an exception, Release builds only count it
+template <typename Func>
+static bool warned(Func func)
+{
+	int warnings = Global_warning_count;
+	try {
+		func();
+	} catch (const os::dialogs::WarningException&) {
+		return true;
+	}
+	return Global_warning_count != warnings;
+}
+
+TEST_F(ParseloTest, copy_to_eoln_limit) {
+	bool saved_unicode_mode = Unicode_text_mode;
+	Unicode_text_mode = true;
+
+	char out[8];
+	constexpr int buf_size = static_cast<int>(sizeof(out));
+
+	// a line of exactly max - 1 characters fits
+	{
+		char fits[] = "abcdefg\nrest";
+		PauseParseGuard guard(fits, "fits");
+		EXPECT_FALSE(warned([&] { copy_to_eoln(out, nullptr, Mp, buf_size); }));
+		EXPECT_STREQ(out, "abcdefg");
+	}
+
+	// \xC3\xA9 is a two-byte character that straddles the limit
+	{
+		char too_long[] = "abcdef\xC3\xA9\n";
+		PauseParseGuard guard(too_long, "too_long");
+		EXPECT_TRUE(warned([&] { copy_to_eoln(out, nullptr, Mp, buf_size); }));
+#ifdef NDEBUG
+		EXPECT_STREQ(out, "abcdef");
+#endif
+	}
+
+	Unicode_text_mode = saved_unicode_mode;
+}
+
+TEST_F(ParseloTest, get_string_limit) {
+	bool saved_unicode_mode = Unicode_text_mode;
+	Unicode_text_mode = true;
+
+	char out[8];
+	constexpr int buf_size = static_cast<int>(sizeof(out));
+
+	{
+		char fits[] = "\"abcdefg\"";
+		PauseParseGuard guard(fits, "fits");
+		EXPECT_FALSE(warned([&] { EXPECT_EQ(get_string(out, buf_size), 7); }));
+		EXPECT_STREQ(out, "abcdefg");
+	}
+
+	// \xC3\xA9 is a two-byte character that straddles the limit
+	{
+		char too_long[] = "\"abcdef\xC3\xA9\"";
+		PauseParseGuard guard(too_long, "too_long");
+		EXPECT_TRUE(warned([&] { get_string(out, buf_size); }));
+#ifdef NDEBUG
+		EXPECT_STREQ(out, "abcdef");
+#endif
+	}
+
+	Unicode_text_mode = saved_unicode_mode;
+}
+
 TEST(ParseloUtilTest, drop_trailing_whitespace_cstr) {
 	char test_str[256];
 
@@ -266,6 +337,27 @@ TEST(ParseloUtilTest, drop_whitespace) {
 	ASSERT_EQ(test_str, "");
 }
 
+TEST(ParseloUtilTest, truncate_utf8_boundary) {
+	bool saved_unicode_mode = Unicode_text_mode;
+
+	// \xC3\xA9 is a two-byte character, so cutting at 3 would split it
+	SCP_string test_str;
+
+	Unicode_text_mode = true;
+
+	test_str = "ab\xC3\xA9" "cd";
+	EXPECT_TRUE(SCP_truncate(test_str, 3));
+	EXPECT_EQ(test_str, "ab");
+
+	Unicode_text_mode = false;
+
+	test_str = "ab\xC3\xA9" "cd";
+	EXPECT_TRUE(SCP_truncate(test_str, 3));
+	EXPECT_EQ(test_str, "ab\xC3");
+
+	Unicode_text_mode = saved_unicode_mode;
+}
+
 TEST_F(ParseloTest, string_list_missing_paren_at_eof) {
 	read_file_text("string_list.tbl", CF_TYPE_TABLES);
 	reset_parse();
@@ -316,3 +408,4 @@ TEST_F(ParseloTest, closed_bool_list_at_eof) {
 	EXPECT_TRUE(bools[0]);
 	EXPECT_FALSE(bools[1]);
 }
+

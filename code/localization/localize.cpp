@@ -21,6 +21,7 @@
 #include "playerman/player.h"
 #include "mod_table/mod_table.h"
 #include "options/Option.h"
+#include "utils/unicode.h"
 
 #include <optional>
 
@@ -853,8 +854,7 @@ void lcl_replace_stuff(char *text, size_t max_len, bool force)
 	lcl_replace_stuff(temp_text);
 
 	// fill up the original string
-	size_t len = temp_text.copy(text, max_len);
-	text[len] = 0;
+	SCP_truncate_copy(text, temp_text, max_len);
 }
 
 // Goober5000 - replace stuff in the string, e.g. $callsign with player's callsign
@@ -892,8 +892,7 @@ void lcl_fred_replace_stuff(char *text, size_t max_len)
 	lcl_fred_replace_stuff(temp_text);
 
 	// fill up the original string
-	size_t len = temp_text.copy(text, max_len);
-	text[len] = 0;
+	SCP_truncate_copy(text, temp_text, max_len);
 }
 
 void lcl_fred_replace_stuff(SCP_string &text)
@@ -1082,7 +1081,7 @@ bool lcl_ext_localize_sub(const char *in, char *text_str, char *out, size_t max_
 	auto str_len = strlen(xstr_str);
 	strncpy(out, xstr_str, max_len);
 	if (str_len > max_len)
-		out[max_len] = '\0';
+		out[unicode::truncation_length(xstr_str, max_len)] = '\0';
 	else
 		out[str_len] = '\0';
 

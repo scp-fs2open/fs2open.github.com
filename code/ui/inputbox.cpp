@@ -105,24 +105,26 @@ void UI_INPUTBOX::create(UI_WINDOW *wnd, int _x, int _y, int _w, int _text_len, 
 	// input boxes no longer use background
 	_flags |= UI_INPUTBOX_FLAG_NO_BACK;
 	
+	init_cursor();
+
+	if ( _text_len > 0 ) {
+		SCP_truncate_copy(text, _text, static_cast<size_t>(_text_len));
+	} else {
+		text[0] = 0;
+	}
+
 	// if its in "password" mode, allocate a second string
 	// and copy it
 	if (_flags & UI_INPUTBOX_FLAG_PASSWD) {
 		passwd_text = (char *) vm_malloc(_text_len + 1);
-		memset(passwd_text, INPUTBOX_PASSWD_CHAR, strlen(_text));
-		passwd_text[strlen(_text)] = 0;
+		memset(passwd_text, INPUTBOX_PASSWD_CHAR, strlen(text));
+		passwd_text[strlen(text)] = 0;
 
 	} else {
 		passwd_text = NULL;
 	}
 
-	init_cursor();
-
-	if ( _text_len > 0 ) {
-		strncpy( text, _text, _text_len );
-	}
-	text[_text_len] = 0;
-	position = (int)strlen(_text);
+	position = (int)strlen(text);
 	oldposition = position;
 	length = _text_len;
 	pressed_down = 0;
@@ -508,8 +510,7 @@ bool UI_INPUTBOX::is_valid()
 
 void UI_INPUTBOX::get_text(char *out, size_t max_out_len)
 {
-	strncpy(out, text, max_out_len);
-	out[max_out_len-1] = 0;
+	SCP_truncate_copy(out, text, max_out_len - 1);
 }
 
 void UI_INPUTBOX::get_text(SCP_string &out)
@@ -525,14 +526,14 @@ void UI_INPUTBOX::set_text(const char *in)
 	if (in_length > length)
 		Assert(0);	// tried to force text into an input box that won't fit into allocated memory
 
-	strncpy(text, in, length);
-	
+	SCP_truncate_copy(text, in, static_cast<size_t>(length));
+
 	if (flags & UI_INPUTBOX_FLAG_PASSWD) {
 		memset(passwd_text, INPUTBOX_PASSWD_CHAR, strlen(text));
 		passwd_text[strlen(text)] = 0;
 	}
 
-	position = in_length;  // fixes the zero-length-I-don't-think-so bug
+	position = (int)strlen(text);  // fixes the zero-length-I-don't-think-so bug
 }
 
 void UI_INPUTBOX::append_text(const char *in)
@@ -558,9 +559,8 @@ void UI_INPUTBOX::append_text(const char *in)
 		return;
 	}
 
-	// strcat_s() will zero the string if it's too long, which isn't what we want
-	// SDL_strlcat() is safe while still preserving the dest string on error
-	SDL_strlcat(text, in, length+1);
+	// strcat_s() would zero the string if it's too long, so keep what fits instead
+	SCP_truncate_copy(text + textlen, in, static_cast<size_t>(length) - textlen);
 
 	// new size
 	textlen = strlen(text);

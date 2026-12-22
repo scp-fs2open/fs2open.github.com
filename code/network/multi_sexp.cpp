@@ -81,8 +81,8 @@ void sexp_network_packet::ensure_space_remains(size_t data_size)
         type[i] = packet_data_type::NOT_DATA;
     }
 
-    // if we have an existing argument count we need to update where to put it too
-    if (current_argument_count) {
+    // the open callback's count field moved with the data
+    if (callback_started) {
         argument_count_index = argument_count_index - sub_packet_size;
     }
 
@@ -142,6 +142,8 @@ void sexp_network_packet::set_data(ubyte * received_packet, int num_ubytes)
 {
     offset = 0;
     op_num = -1;
+    // a packet always starts with a new operator, so a bad count from the last one must not carry over
+    current_argument_count = 0;
 
 	const auto r_data_size = std::min(SEXP_MAX_PACKET_SIZE, num_ubytes);
 	memcpy(data, received_packet, static_cast<size_t>(r_data_size));
@@ -744,13 +746,12 @@ void sexp_network_packet::finished_callback()
     }
 }
 
-bool sexp_network_packet::sexp_discard_operator()
+void sexp_network_packet::sexp_discard_operator()
 {
     int i;
     ubyte dummy;
-    ubyte terminator;
 
-    // read in a number of bytes equal to the count
+    // read in a number of bytes equal to the count; finished_callback() reads and checks the terminator
     for (i = 0; i<current_argument_count; i++) {
         GET_DATA(dummy);
         sexp_bytes_left--;
@@ -758,23 +759,9 @@ bool sexp_network_packet::sexp_discard_operator()
 
     // clear count for the next op
     current_argument_count = 0;
-
-    GET_DATA(terminator);
-    sexp_bytes_left--;
-    op_num = -1;
-
-    // the operation terminated correctly, probably a new SEXP that this version doesn't support. 
-    if (terminator == CALLBACK_TERMINATOR)
-        return true;
-
-    // packet is probably corrupt
-    else
-        return false;
 }
 
 void sexp_network_packet::discard_remaining_callback_data()
 {
-    if (!sexp_discard_operator()) {
-        Warning(LOCATION, "Attempt to discard remaining data failed! Callback lacks proper termination. Entire packet may be corrupt. Discarding remaining packet");
-    }
+    sexp_discard_operator();
 }

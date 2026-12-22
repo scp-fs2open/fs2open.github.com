@@ -577,6 +577,9 @@ class VulkanDrawManager {
 	struct MaterialSetInputs {
 		int texHandles[7] = {-1, -1, -1, -1, -1, -1, -1};
 		int textureAddressing = -1;
+		int textureType = -1;
+		float textureLodBias = 0.0f;
+		bool isMovie = false;
 		vk::Buffer transformBuffer = nullptr;
 		size_t transformOffset = 0;
 		size_t transformSize = 0;
@@ -602,7 +605,8 @@ class VulkanDrawManager {
 				if (uboHandle[i] != o.uboHandle[i] || uboOffset[i] != o.uboOffset[i] ||
 				    uboSize[i] != o.uboSize[i] || uboValid[i] != o.uboValid[i]) return false;
 			}
-			return textureAddressing == o.textureAddressing && transformBuffer == o.transformBuffer &&
+			return textureAddressing == o.textureAddressing && textureType == o.textureType &&
+			       textureLodBias == o.textureLodBias && isMovie == o.isMovie && transformBuffer == o.transformBuffer &&
 			       transformOffset == o.transformOffset && transformSize == o.transformSize &&
 			       imgEq(depthInfo, o.depthInfo) && imgEq(sceneColorInfo, o.sceneColorInfo) &&
 			       imgEq(distMapInfo, o.distMapInfo);
