@@ -1,3 +1,9 @@
+#ifdef GL_ES
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+#endif
+
 // Physically-based lens flare (Lee & Eisemann 2013 matrix method).
 // Each ghost is the image of the iris (aperture texture) clipped by the image
 // of the circular entrance pupil, evaluated per color channel for chromatic
