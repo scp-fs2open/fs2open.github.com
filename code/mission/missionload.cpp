@@ -118,6 +118,10 @@ bool mission_load(const char* filename_ext)
 
 	if (mission_is_ignored(filename)) {
 		mprintf(("MISSION LOAD: Tried to load an ignored mission!  Aborting...\n"));
+
+		// The_mission already holds this mission's info, so keep Mission_filename in step, as parse_main() does when it fails
+		strcat_s(filename, FS_MISSION_FILE_EXT);
+		strcpy_s(Mission_filename, filename);
 		return false;
 	}
 
@@ -140,6 +144,7 @@ bool mission_load(const char* filename_ext)
 	ml_update_recent_missions(filename_ext);  // update recently played missions list (save the csg later)
 
 	control_reset_hook();
+	control_reset_axes();
 
 	init_hud();
 

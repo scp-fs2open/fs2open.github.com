@@ -1381,9 +1381,6 @@ ship_info::ship_info()
 	ask_help_shield_percent = DEFAULT_ASK_HELP_SHIELD_PERCENT;
 	ask_help_hull_percent = DEFAULT_ASK_HELP_HULL_PERCENT;
 
-	memset(&ct_info, 0, sizeof(trail_info) * MAX_SHIP_CONTRAILS);
-	ct_count = 0;
-
 	shield_color[0] = 255;
 	shield_color[1] = 255;
 	shield_color[2] = 255;
@@ -4538,17 +4535,11 @@ static void parse_ship_values(ship_info* sip, const bool is_template, const bool
 	while ( optional_string("$Trail:") ) {
 		// setting '+ClearAll' resets the trails
 		if ( optional_string("+ClearAll")) {
-			memset(&sip->ct_info, 0, sizeof(trail_info) * MAX_SHIP_CONTRAILS);
-			sip->ct_count = 0;
+			sip->ct_info.clear();
 		}
 
-		// this means you've reached the max # of contrails for a ship
-		if (sip->ct_count >= MAX_SHIP_CONTRAILS) {
-			Warning(LOCATION, "%s '%s' has more contrails than the max of %d", info_type_name, sip->name, MAX_SHIP_CONTRAILS);
-			break;
-		}
-
-		trail_info *ci = &sip->ct_info[sip->ct_count++];
+		sip->ct_info.emplace_back();
+		trail_info *ci = &sip->ct_info.back();
 		trail_info_init(ci);
 		
 		required_string("+Offset:");
@@ -6725,7 +6716,7 @@ void ship::clear()
 	emp_intensity = -1.0f;
 	emp_decr = 0.0f;
 
-	memset(trail_ptr, 0, MAX_SHIP_CONTRAILS * sizeof(trail *));
+	trail_ptr.clear();
 
 	tag_total = 0.0f;
 	tag_left = -1.0f;
@@ -6748,10 +6739,8 @@ void ship::clear()
 
 	current_viewpoint = -1;
 
-	for (int i = 0; i < MAX_SHIP_CONTRAILS; i++)
-		ABtrail_ptr[i] = NULL;
-	memset(&ab_info, 0, MAX_SHIP_CONTRAILS * sizeof(trail_info));
-	ab_count = 0;
+	ABtrail_ptr.clear();
+	ab_info.clear();
 
 	glow_point_bank_active.clear();
 
@@ -9115,6 +9104,14 @@ static void ship_dying_frame(object *objp, int ship_num)
 			objp->hull_strength -= hits_left * (1000.0f * flFrametime) / time_left;
 		}
 
+		// the sound is started at a fixed point, so it has to be moved along with the dying ship
+		if (shipp->death_roll_snd.isValid()) {
+			auto snd_id = ship_get_sound(objp, GameSounds::DEATH_ROLL);
+			if (snd_id.isValid()) {
+				snd_update_3d_pos(shipp->death_roll_snd, gamesnd_get_game_sound(snd_id), &objp->pos, objp->radius);
+			}
+		}
+
 		// special case of VAPORIZE
 		if (shipp->flags[Ship_Flags::Vaporize]) {
 			if (timestamp_elapsed(shipp->final_death_time)) {
@@ -10989,8 +10986,9 @@ static void show_ship_subsys_count()
 static void ship_init_afterburners(ship *shipp)
 {
 	Assert( shipp );
+	Assert( shipp->ABtrail_ptr.empty() );
 
-	shipp->ab_count = 0;
+	shipp->ab_info.clear();
 
 	if (shipp->ship_info_index < 0) {
 		Int3();
@@ -11014,17 +11012,12 @@ static void ship_init_afterburners(ship *shipp)
 		thruster_bank *bank = &pm->thrusters[i];
 
 		for (int j = 0; j < bank->num_points; j++) {
-			// this means you've reached the max # of AB trails for a ship
-			if (shipp->ab_count >= MAX_SHIP_CONTRAILS) {
-				Int3();
-				break;
-			}
-
-			trail_info *ci = &shipp->ab_info[shipp->ab_count];
-
 			if (bank->points[j].norm.xyz.z > -0.5f) {
 				continue; // only make ab trails for thrusters that are pointing backwards
 			}
+
+			shipp->ab_info.emplace_back();
+			trail_info *ci = &shipp->ab_info.back();
 
 			ci->pt = bank->points[j].pnt; //offset
 
@@ -11044,9 +11037,7 @@ static void ship_init_afterburners(ship *shipp)
 			ci->texture.bitmap_id = sip->afterburner_trail.bitmap_id; // table loaded bitmap used on this ships burner trails
 			ci->texture_stretch = sip->afterburner_trail_tex_stretch;
 
-			nprintf(("AB TRAIL", "AB trail point #%d made for '%s'\n", shipp->ab_count, shipp->ship_name));
-
-			shipp->ab_count++;
+			nprintf(("AB TRAIL", "AB trail point #" SIZE_T_ARG " made for '%s'\n", shipp->ab_info.size() - 1, shipp->ship_name));
 		}
 	}
 }
@@ -11188,7 +11179,7 @@ int ship_create(matrix* orient, vec3d* pos, int ship_type, const char* ship_name
 		// if generated name will be longer than allowable name, truncate the class section of the name by the overflow
 		int char_overflow = static_cast<int>(strlen(base_name) + strlen(suffix)) - (NAME_LENGTH - 1);
 		if (char_overflow > 0) {
-			shipp->ship_name[strlen(base_name) - static_cast<size_t>(char_overflow)] = '\0';
+			SCP_truncate(shipp->ship_name, strlen(base_name) - static_cast<size_t>(char_overflow));
 		}
 
 		// complete building the name by adding suffix number
@@ -11718,6 +11709,9 @@ void change_ship_type(int n, int ship_type, int by_sexp)
 
 	decals::invalidateForShip(sp);
 
+	// the trail points belong to the old class
+	ct_ship_delete(sp);
+
 	// point to new ship data
 	ship_model_change(n, ship_type);
 	sp->ship_info_index = ship_type;
@@ -12011,50 +12005,7 @@ void change_ship_type(int n, int ship_type, int by_sexp)
 	if (sip->afterburner_trail.bitmap_id < 0)
 		generic_bitmap_load(&sip->afterburner_trail);
 
-	sp->ab_count = 0;
-	if (sip->flags[Ship::Info_Flags::Afterburner])
-	{
-		for (int h = 0; h < pm->n_thrusters; h++)
-		{
-			for (int j = 0; j < pm->thrusters[h].num_points; j++)
-			{
-				// this means you've reached the max # of AB trails for a ship
-				Assert(sip->ct_count <= MAX_SHIP_CONTRAILS);
-	
-				trail_info *ci = &sp->ab_info[sp->ab_count];
-
-				// only make ab trails for thrusters that are pointing backwards
-				if (pm->thrusters[h].points[j].norm.xyz.z > -0.5)
-					continue;
-
-				ci->pt = pm->thrusters[h].points[j].pnt;	//offset
-				ci->w_start = pm->thrusters[h].points[j].radius * sip->afterburner_trail_width_factor;	// width * table loaded width factor
-	
-				ci->w_end = 0.05f;//end width
-	
-				ci->a_start = sip->afterburner_trail_alpha_factor;	// start alpha  * table loaded alpha factor
-	
-				ci->a_end = sip->afterburner_trail_alpha_end_factor;//end alpha
-
-				ci->a_decay_exponent = sip->afterburner_trail_alpha_decay_exponent;
-	
-				ci->max_life = sip->afterburner_trail_life;	// table loaded max life
-
-				ci->spread = sip->afterburner_trail_spread; // table loaded spread speed
-	
-				ci->spew_duration = 60;	//spew time???
-
-				ci->n_fade_out_sections = sip->afterburner_trail_faded_out_sections; // table loaded n sections to be faded out
-
-				ci->texture.bitmap_id = sip->afterburner_trail.bitmap_id; // table loaded bitmap used on this ships burner trails
-
-				ci->texture_stretch = sip->afterburner_trail_tex_stretch;
-				nprintf(("AB TRAIL", "AB trail point #%d made for '%s'\n", sp->ab_count, sp->ship_name));
-				sp->ab_count++;
-				Assert(MAX_SHIP_CONTRAILS > sp->ab_count);
-			}
-		}
-	}//end AB trails -Bobboau
+	ship_init_afterburners(sp);
 
 	// Goober5000 - check other class-specific flags too
 
@@ -14806,8 +14757,7 @@ void wing_bash_ship_name(char *ship_name, const char *wing_name, int ordinal)
 	if (strlen(wing_name) > max_name_len)
 	{
 		Warning(LOCATION, "Wing name %s is too long; truncating name for ship", wing_name);
-		strncpy(ship_name, wing_name, max_name_len);
-		ship_name[max_name_len] = '\0';
+		SCP_truncate_copy(ship_name, wing_name, max_name_len);
 	}
 	else
 		strcpy(ship_name, wing_name);
@@ -17440,7 +17390,7 @@ bool ship_subsys_has_instance_name(const ship_subsys *ss)
 		return false;
 }
 
-void ship_subsys_set_name(ship_subsys* ss, const char* n_name) { strncpy(ss->sub_name, n_name, NAME_LENGTH - 1); }
+void ship_subsys_set_name(ship_subsys* ss, const char* n_name) { SCP_truncate_copy(ss->sub_name, n_name); }
 
 //from aiturret.cpp. Less include...problems...this way.
 extern flagset<Weapon::Info_Flags> turret_weapon_aggregate_flags(const ship_weapon *swp);
@@ -17777,7 +17727,7 @@ SCP_string ship_return_orders(ship* sp)
 	}
 
 	case AI_GOAL_DESTROY_TURRET_TYPE:
-		if (Weapon_info.in_bounds(aigp->int_data) && (!MULTIPLAYER_CLIENT)) { // NOLINT(readability-simplify-boolean-expr): clang doesn't know this is a define
+		if (Weapon_info.in_bounds(aigp->int_data)) {
 			outbuf += Weapon_info[aigp->int_data].get_display_name();
 		} else {
 			outbuf += XSTR("turrets", -1);
@@ -18555,7 +18505,7 @@ void ship_primary_changed(ship *sp)
 			if (swp->primary_animation_position[i] == MA_POS_NOT_SET) {
 				auto animList = Ship_info[sp->ship_info_index].animations.getAll(model_get_instance(sp->model_instance_num), animation::ModelAnimationTriggerType::PrimaryBank, i);
 				if ( animList.start(animation::ModelAnimationDirection::FWD) ) {
-					swp->primary_animation_done_time[i] = animList.getTime();
+					swp->primary_animation_done_time[i] = timestamp(animList.getRemainingTime());
 					swp->primary_animation_position[i] = MA_POS_SET;
 				} else {
 					swp->primary_animation_position[i] = MA_POS_READY;
@@ -18585,7 +18535,7 @@ void ship_primary_changed(ship *sp)
 				if (swp->primary_animation_position[i] == MA_POS_NOT_SET) {
 					auto animList = Ship_info[sp->ship_info_index].animations.getAll(model_get_instance(sp->model_instance_num), animation::ModelAnimationTriggerType::PrimaryBank, i);
 					if (animList.start(animation::ModelAnimationDirection::FWD)) {
-						swp->primary_animation_done_time[i] = animList.getTime();
+						swp->primary_animation_done_time[i] = timestamp(animList.getRemainingTime());
 						swp->primary_animation_position[i] = MA_POS_SET;
 					} else {
 						swp->primary_animation_position[i] = MA_POS_READY;
@@ -18647,7 +18597,7 @@ void ship_secondary_changed(ship *sp)
 				if (swp->secondary_animation_position[i] == MA_POS_NOT_SET) {
 					auto animList = Ship_info[sp->ship_info_index].animations.getAll(model_get_instance(sp->model_instance_num), animation::ModelAnimationTriggerType::SecondaryBank, i);
 					if (animList.start(animation::ModelAnimationDirection::FWD)) {
-						swp->secondary_animation_done_time[i] = animList.getTime();
+						swp->secondary_animation_done_time[i] = timestamp(animList.getRemainingTime());
 						swp->secondary_animation_position[i] = MA_POS_SET;
 					} else {
 						swp->secondary_animation_position[i] = MA_POS_READY;
@@ -20435,7 +20385,7 @@ int damage_type_add(const char *name)
 
 	DamageTypeStruct dts;
 
-	strncpy(dts.name, name, NAME_LENGTH-1);
+	SCP_truncate_copy(dts.name, name);
 
 	if(strlen(name) > NAME_LENGTH - 1)
 	{
@@ -20740,7 +20690,6 @@ float ArmorType::GetDamage(float damage_applied, int in_damage_type_idx, float d
 						// Nuke: idiotproof this, no segfault 4 u
 						if ( (storage_idx < 0) || (storage_idx >= AT_NUM_STORAGE_LOCATIONS) ) {
 							Warning(LOCATION, "+Value: for +Store: calculation out of range. Should be between 0 and %i. Read: %i, Skipping calculation.", AT_NUM_STORAGE_LOCATIONS, storage_idx);
-							storage_idx = 0;
 						} else {
 							storage[storage_idx] = damage_applied;
 						}
@@ -20754,7 +20703,6 @@ float ArmorType::GetDamage(float damage_applied, int in_damage_type_idx, float d
 						// Nuke: idiotproof this, no segfault 4 u
 						if ( (storage_idx < 0) || (storage_idx >= AT_NUM_STORAGE_LOCATIONS) ) {
 							Warning(LOCATION, "+Value: for +Load: calculation out of range. Should be between 0 and %i. Read: %i, Skipping calculation.", AT_NUM_STORAGE_LOCATIONS, storage_idx);
-							storage_idx = 0;
 						} else {
 							damage_applied = storage[storage_idx];
 						}
@@ -20870,7 +20818,7 @@ ArmorType::ArmorType(const char* in_name)
 		Warning(LOCATION, "Armor name %s is " SIZE_T_ARG " characters too long, and will be truncated", in_name, len - NAME_LENGTH);
 	}
 	
-	strncpy(Name, in_name, NAME_LENGTH-1);
+	SCP_truncate_copy(Name, in_name);
 }
 
 void ArmorType::ParseData()

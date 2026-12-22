@@ -946,7 +946,7 @@ void mission_campaign_store_goals_and_events()
 		if (goal.name.empty())
 			sprintf(stored_goal.name, NOX("Goal #" SIZE_T_ARG), &goal - &Mission_goals[0] + 1);
 		else
-			strncpy_s(stored_goal.name, goal.name.c_str(), NAME_LENGTH - 1);
+			SCP_truncate_copy(stored_goal.name, goal.name);
 
 		Assert ( goal.satisfied != GOAL_INCOMPLETE );		// should be true or false at this point!!!
 		stored_goal.status = (char)goal.satisfied;
@@ -965,7 +965,7 @@ void mission_campaign_store_goals_and_events()
 			sprintf(stored_event.name, NOX("Event #" SIZE_T_ARG), &event - &Mission_events[0] + 1);
 			nprintf(("Warning", "Mission event in mission %s must have a +Name field! using %s for campaign save file\n", mission_obj->name, stored_event.name));
 		} else
-			strncpy_s(stored_event.name, event.name.c_str(), NAME_LENGTH - 1);
+			SCP_truncate_copy(stored_event.name, event.name);
 
 		// Old method:
 		// getting status for the events is a little different.  If the formula value for the event entry
@@ -986,12 +986,14 @@ void mission_campaign_store_goals_and_events()
 
 void mission_campaign_store_variables(int persistence_type, bool store_red_alert)
 {
-	if (!(Game_mode & GM_CAMPAIGN_MODE) || (Campaign.current_mission < 0))
+	// the campaign may have already moved on, so find the mission that is actually loaded
+	int cur = mission_campaign_find_mission(Mission_filename);
+	if (!(Game_mode & GM_CAMPAIGN_MODE) || (cur < 0))
 		return;
 
-	int cur = Campaign.current_mission;
 	auto mission_obj = &Campaign.missions[cur];
 
+	// NOTE: this function runs once per persistence type, so anything stored here by one call would be cleared by the next
 	mission_obj->variables.clear();
 
 	int num_sexp_variables = sexp_variable_count();
@@ -1042,7 +1044,9 @@ void mission_campaign_store_variables(int persistence_type, bool store_red_alert
 // jg18 - adapted from mission_campaign_store_variables()
 void mission_campaign_store_containers(ContainerType persistence_type, bool store_red_alert)
 {
-	if (!(Game_mode & GM_CAMPAIGN_MODE) || (Campaign.current_mission < 0))
+	// the campaign may have already moved on, so find the mission that is actually loaded
+	int cur = mission_campaign_find_mission(Mission_filename);
+	if (!(Game_mode & GM_CAMPAIGN_MODE) || (cur < 0))
 		return;
 
 	for (const auto &container : get_all_sexp_containers()) {
@@ -1401,32 +1405,22 @@ void read_mission_goal_list(int num)
 
 /**
  * Return index into Campaign's list of missions of the mission with the given
- * filename.  
+ * filename.
  *
- * This function tried to be a little smart about filename looking for the .fsm
- * extension since filenames are stored with the extension in the campaign file.
+ * Filenames are normally stored with the extension in the campaign file, but
+ * the comparison ignores it, so either name may have it or not.
  *
  * @return index of mission in campaign structure.  -1 if mission name not found.
  */
 int mission_campaign_find_mission( const char *name )
 {
-	int i;
-	char realname[_MAX_PATH];
-
-	if (name == NULL)
+	if (name == nullptr)
 		return -1;
 
-	// look for an extension on the file.  If no extension, add default ".fsm" onto the
-	// end of the filename
-	strcpy_s(realname, name );
-	if ( strchr(name, '.') == NULL ){
-		sprintf(realname, NOX("%s%s"), name, FS_MISSION_FILE_EXT );
-	}
-
-	for (i = 0; i < sz2i(Campaign.missions.size()); i++) {
-		if ( !stricmp(realname, Campaign.missions[i].name) ){
+	for (int i = 0; i < sz2i(Campaign.missions.size()); i++) {
+		auto entry_name = Campaign.missions[i].name;
+		if (entry_name != nullptr && !strextcmp(name, entry_name))
 			return i;
-		}
 	}
 
 	return -1;

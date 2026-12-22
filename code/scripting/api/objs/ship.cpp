@@ -360,9 +360,7 @@ ADE_VIRTVAR(Name, l_Ship, "string", "Ship name. This is the actual name of the s
 		int ship_entry_index = ship_registry_get_index(shipp->ship_name);
 		Assertion(ship_entry_index >= 0, "Ship %s must be in the ship registry!", shipp->ship_name);
 
-		auto len = sizeof(shipp->ship_name);
-		strncpy(shipp->ship_name, s, len);
-		shipp->ship_name[len - 1] = 0;
+		SCP_truncate_copy(shipp->ship_name, s);
 
 		// need to update the ship registry too
 		if (ship_entry_index >= 0)

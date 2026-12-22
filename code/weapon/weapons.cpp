@@ -153,8 +153,6 @@ special_flag_def_list_new<Weapon::Info_Flags, weapon_info*, flagset<Weapon::Info
 				weaponp->spawn_info[weaponp->num_spawn_weapons_defined].spawn_count = (short)atoi(spawn.substr(start_num + 1).c_str());
 			}
 
-			weaponp->maximum_children_spawned += weaponp->spawn_info[weaponp->num_spawn_weapons_defined].spawn_count;
-
 			Spawn_names.push_back(spawn.substr(0, start_num));
 			weaponp->num_spawn_weapons_defined++;
 		}
@@ -429,10 +427,26 @@ void parse_wi_flags(weapon_info *weaponp)
     }
     guard.unpause();	// rewind so the flag list can be parsed for real
 
+	const int earlier_spawns = weaponp->num_spawn_weapons_defined;
+
 	// To make sure +override doesn't overwrite previously parsed values we parse the flags into a separate flagset
     SCP_vector<SCP_string> unparsed;
 	flagset<Weapon::Info_Flags> parsed_flags;
     parse_string_flag_list_special(parsed_flags, Weapon_Info_Flags, &unparsed, weaponp, parsed_flags);
+
+	// without +override a spawn flag adds to the earlier entries' spawns, so repeating one spawns that child twice
+	for (int i = earlier_spawns; i < weaponp->num_spawn_weapons_defined; i++) {
+		const SCP_string& child = Spawn_names[weaponp->spawn_info[i].spawn_wep_index];
+		for (int j = 0; j < earlier_spawns; j++) {
+			if (!stricmp(child.c_str(), Spawn_names[weaponp->spawn_info[j].spawn_wep_index].c_str())) {
+				Warning(LOCATION,
+					"Weapon %s adds a spawn of %s that an earlier table entry already has, so it spawns both. "
+					"Use +override to replace the earlier spawn.\n",
+					weaponp->name, child.c_str());
+				break;
+			}
+		}
+	}
 
 	optional_string("+override"); // already parsed above
 
@@ -2860,10 +2874,10 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 
 		if (spawn_weap < MAX_SPAWN_TYPES_PER_WEAPON)
 		{
-			// Get delay out of the way before handling interval so we can do adjusted lifetime 
 			float delay = 0.f;
 			if (optional_string("+Delay:")) {
 				stuff_float(&delay);
+				wip->spawn_info[spawn_weap].spawn_interval_delay = delay;
 
 				// since curves are used for spawn rate now, we just parse the value into a curve of spawn rate over absolute age
 				// this will behave correctly even if it's being used together with other spawn rate curves
@@ -2877,13 +2891,8 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 				wip->weapon_curves.add_curve("Age", weapon_info::WeaponCurveOutputs::SPAWN_RATE_MULT, modular_curves_entry{(static_cast<int>(Curves.size()) - 1)});
 			}
 
-			float adjusted_lifetime = wip->lifetime - delay;
-
 			if (temp_interval >= MINIMUM_SPAWN_INTERVAL) {
 				wip->spawn_info[spawn_weap].spawn_interval = temp_interval;
-				wip->maximum_children_spawned +=
-					(int)(wip->spawn_info[spawn_weap].spawn_count *
-						(adjusted_lifetime / wip->spawn_info[spawn_weap].spawn_interval));
 			}
 			else if (temp_interval > 0.f) {
 				// only warn if they tried to put it in between 0 and minimum, to make it clear that it won't be used despite being positive
@@ -4383,6 +4392,20 @@ void translate_spawn_types()
 				}
             }
         }
+
+		weapon_info& wi = Weapon_info[i];
+
+		// a later table entry can change the lifetime or reset or add to the spawn list, so count from the final ones
+		wi.maximum_children_spawned = 0;
+		for (j = 0; j < wi.num_spawn_weapons_defined; j++) {
+			const spawn_weapon_info& spawn = wi.spawn_info[j];
+			wi.maximum_children_spawned += spawn.spawn_count;
+
+			if (spawn.spawn_interval >= MINIMUM_SPAWN_INTERVAL) {
+				const float spawn_time = MAX(wi.lifetime - MAX(spawn.spawn_interval_delay, 0.0f), 0.0f);
+				wi.maximum_children_spawned += (int)(spawn.spawn_count * (spawn_time / spawn.spawn_interval));
+			}
+		}
     }
 }
 
@@ -8191,7 +8214,7 @@ void weapon_do_area_effect(object *wobjp, const shockwave_create_info *sci, cons
 		case OBJ_SHIP: {
 			// If we're doing an AoE Electronics blast, do the electronics stuff (unless it also has the regular "electronics"
 			// flag and this is the ship the missile directly impacted; then leave it for the regular code below) -MageKing17
-			if ( (wip->wi_flags[Weapon::Info_Flags::Aoe_Electronics]) && !((objp->flags[Object::Object_Flags::Invulnerable]) || ((objp == impacted_obj) && (wip->wi_flags[Weapon::Info_Flags::Electronics]))) ) { // NOLINT(readability-simplify-boolean-expr)
+			if ( (wip->wi_flags[Weapon::Info_Flags::Aoe_Electronics]) && !((objp->flags[Object::Object_Flags::Invulnerable]) || ((objp == impacted_obj) && (wip->wi_flags[Weapon::Info_Flags::Electronics]))) ) {
 				weapon_do_electronics_effect(objp, pos, Weapons[wobjp->instance].weapon_info_index);
 			}
 
@@ -8610,7 +8633,7 @@ bool weapon_hit( object* weapon_obj, object* impacted_obj, const vec3d* hitpos, 
 	bool armed_weapon = weapon_armed(&Weapons[num], hit_target);
 
 	// if this is the player ship, and is a laser hit, skip it. wait for player "pain" to take care of it
-	if ((impacted_obj != Player_obj) || (wip->subtype != WP_LASER) || !MULTIPLAYER_CLIENT) { // NOLINT(readability-simplify-boolean-expr)
+	if ((impacted_obj != Player_obj) || (wip->subtype != WP_LASER) || !MULTIPLAYER_CLIENT) {
 		weapon_hit_do_sound(impacted_obj, wip, hitpos, armed_weapon, quadrant);
 	}
 

@@ -4,13 +4,81 @@
 #include "parse/sexp.h"
 #include "parse/sexp_container.h"
 
+#include <algorithm>
+
 // Sexp tree action logic — action execution that bridges model and UI.
+
+// built on first use, since FRED's global ship and wing editors can register before this file's statics exist
+static SCP_vector<SexpTreeActions*>& open_tree_actions()
+{
+	static SCP_vector<SexpTreeActions*> open_trees;
+	return open_trees;
+}
 
 // Construct with references to the shared model (tree node data) and the
 // UI callback interface (widget updates). Both must outlive this object.
 SexpTreeActions::SexpTreeActions(SexpTreeModel& model, ISexpTreeUI& ui)
 	: _model(model), _ui(ui)
 {
+	open_tree_actions().push_back(this);
+}
+
+SexpTreeActions::~SexpTreeActions()
+{
+	auto& open_trees = open_tree_actions();
+	open_trees.erase(std::remove(open_trees.begin(), open_trees.end(), this), open_trees.end());
+}
+
+void SexpTreeActions::refresh_variable_in_open_trees(const SCP_unordered_map<SCP_string, int>& renamed)
+{
+	for (auto* actions : open_tree_actions()) {
+		auto& model = actions->_model;
+
+		// only the text and value type change; validating a node here would see siblings that still hold an old name
+		for (auto& node : model.tree_nodes) {
+			if (!(node.type & SEXPT_VARIABLE)) {
+				continue;
+			}
+
+			char name[SEXP_TREE_NODE_TEXT_SIZE];
+			get_variable_name_from_sexp_tree_node_text(node.text, name);
+			const auto it = renamed.find(name);
+			if (it == renamed.cend()) {
+				continue;
+			}
+
+			const sexp_variable& variable = Sexp_variables[it->second];
+			snprintf(node.text, sizeof(node.text), "%s(%s)", variable.variable_name, variable.text);
+			node.type &= ~(SEXPT_NUMBER | SEXPT_STRING);
+			node.type |= (variable.type & SEXP_VARIABLE_NUMBER) ? SEXPT_NUMBER : SEXPT_STRING;
+			// a node outside the category or item the editor shows has no widget item
+			if (node.handle != nullptr) {
+				actions->_ui.ui_set_item_text(node.handle, node.text);
+			}
+			if (model.modified != nullptr) {
+				*model.modified = 1;
+			}
+		}
+	}
+}
+
+int SexpTreeActions::count_variable_in_open_trees(const char* variable_name)
+{
+	int count = 0;
+	for (const auto* actions : open_tree_actions()) {
+		for (const auto& node : actions->_model.tree_nodes) {
+			if (!(node.type & SEXPT_VARIABLE)) {
+				continue;
+			}
+
+			char name[SEXP_TREE_NODE_TEXT_SIZE];
+			get_variable_name_from_sexp_tree_node_text(node.text, name);
+			if (!strcmp(name, variable_name)) {
+				count++;
+			}
+		}
+	}
+	return count;
 }
 
 void SexpTreeActions::set_node_flags(int node_index, int flags)
