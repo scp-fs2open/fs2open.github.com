@@ -12,11 +12,13 @@ void out_of_memory() {
 }
 
 namespace {
-void new_handler()
+void report_failed_new()
 {
 	// Error() allocates, and with this handler still installed a failure in there would call it again without end
 	std::set_new_handler(nullptr);
 	out_of_memory();
+	// after Debug the game keeps running, and a later failure has to be reported too
+	install_new_handler();
 	// a handler that returns makes operator new try the allocation again
 	throw std::bad_alloc();
 }
@@ -24,6 +26,6 @@ void new_handler()
 
 void install_new_handler()
 {
-	std::set_new_handler(new_handler);
+	std::set_new_handler(report_failed_new);
 }
 }
