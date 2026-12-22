@@ -546,6 +546,7 @@ void profile::reset()
 
 	glow_map_intensity = 1.5f;
 	glow_map_hdr_multiplier.reset();
+
 	// The CORTAO recommendations: a screen radius of 0.1 to 0.25 of the screen height
 	ssao_max_radius = 1.0e6f;
 	ssao_screen_radius = 0.2f;
