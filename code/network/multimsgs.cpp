@@ -4460,10 +4460,10 @@ void process_ship_status_packet(ubyte *data, header *hinfo)
 		} 
 		// else ignore it as a repeat from the same guy
 	} else {                                                         // CLIENT SIDE
-		// this is the return from the server, so we should now apply them locally
-	//	if(lookup_ship_status(Net_player,unique_id,1)){
-		multi_apply_ship_status(Net_player, &bi, 1);
-	//	}
+		// this is the return from the server, so we should now apply them locally, unless the mission has ended since
+		if ((Player_obj != nullptr) && (Player_obj->type == OBJ_SHIP)) {
+			multi_apply_ship_status(Net_player, &bi, 1);
+		}
 	}	
 }
 
