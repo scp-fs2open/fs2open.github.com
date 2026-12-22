@@ -77,6 +77,7 @@
 #include "scripting/scripting.h"
 #include "scripting/global_hooks.h"
 #include "utils/Random.h"
+#include "utils/unicode.h"
 #include "prop/prop.h"
 
 #include <direct.h>
@@ -170,7 +171,7 @@ void string_copy(char *dest, const CString &src, size_t max_len, bool modify)
 
 	auto len = strlen(src);
 	if (len > max_len)
-		len = max_len;
+		len = unicode::truncation_length(src, max_len);
 
 	strncpy(dest, src, len);
 	dest[len] = 0;
@@ -204,11 +205,9 @@ void convert_multiline_string(CString &dest, const char *src)
 // Converts a windows format multiline CString back into a normal multiline string.
 void deconvert_multiline_string(char *dest, const CString &str, size_t max_len)
 {
-	// leave room for the null terminator
-	memset(dest, 0, max_len + 1);
-	strncpy(dest, (LPCTSTR) str, max_len);
-
-	replace_all(dest, "\r\n", "\n", max_len);
+	SCP_string temp = (LPCTSTR) str;
+	replace_all(temp, "\r\n", "\n");
+	SCP_truncate_copy(dest, temp, max_len);
 }
 
 // ditto for SCP_string
@@ -470,7 +469,7 @@ bool fred_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps)
 
 	gr_reset_clip();
 	g3_start_frame(0);
-	g3_set_view_matrix(&eye_pos, &eye_orient, 0.5f);
+	g3_set_view_matrix(&eye_pos, &eye_orient, EDITOR_DEFAULT_FOV);
 	
 	Fred_main_wnd -> init_tools();
 
@@ -2422,26 +2421,6 @@ const char *get_order_name(ai_goal_mode order)
 			return Ai_goal_list[i].name;
 
 	return "???";
-}
-
-void object_moved(object *objp)
-{
-	if (objp->type == OBJ_WAYPOINT)
-	{
-		waypoint *wpt = find_waypoint_with_instance(objp->instance);
-		Assert(wpt != NULL);
-		wpt->set_pos(&objp->pos);
-	}
-
-	if ((objp->type == OBJ_SHIP) || (objp->type == OBJ_START)) // do we have a ship?
-	{
-		// reset the already-handled flag (inefficient, but it's FRED, so who cares)
-        for (int i = 0; i < MAX_OBJECTS; i++)
-            Objects[i].flags.remove(Object::Object_Flags::Docked_already_handled);
-
-		// move all docked objects docked to me
-		dock_move_docked_objects(objp);
-	}
 }
 
 // determine if all the ships in a given wing are all marked or not.

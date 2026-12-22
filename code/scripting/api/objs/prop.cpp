@@ -34,8 +34,7 @@ ADE_VIRTVAR(Name,
 
 	if (ADE_SETTING_VAR && s != nullptr) {
 		char new_name[NAME_LENGTH];
-		strncpy(new_name, s, NAME_LENGTH);
-		new_name[NAME_LENGTH - 1] = 0;
+		SCP_truncate_copy(new_name, s);
 
 		int propnum = objh->objp()->instance;
 		int prop_entry_index = prop_registry_get_index_of(propnum);

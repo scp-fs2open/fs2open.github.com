@@ -532,6 +532,7 @@ SCP_vector<sexp_oper> Operators = {
 	{ "self-destruct",					OP_SELF_DESTRUCT,						1,	INT_MAX,	SEXP_ACTION_OPERATOR,	},
 	{ "destroy-instantly",				OP_DESTROY_INSTANTLY,					1,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// Admiral MS
 	{ "destroy-instantly-with-debris",	OP_DESTROY_INSTANTLY_WITH_DEBRIS,		1,	INT_MAX,	SEXP_ACTION_OPERATOR,   },	// Asteroth
+	{ "depart-instantly",				OP_DEPART_INSTANTLY,					2,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// Goober5000
 	{ "destroy-subsys-instantly",		OP_DESTROY_SUBSYS_INSTANTLY,			2,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// Admiral MS
 	{ "sabotage-subsystem",				OP_SABOTAGE_SUBSYSTEM,					3,	3,			SEXP_ACTION_OPERATOR,	},
 	{ "repair-subsystem",				OP_REPAIR_SUBSYSTEM,					3,	5,			SEXP_ACTION_OPERATOR,	},
@@ -779,6 +780,7 @@ SCP_vector<sexp_oper> Operators = {
 	{ "nebula-toggle-poof",				OP_NEBULA_TOGGLE_POOF,					2,	2,			SEXP_ACTION_OPERATOR,	},	// phreak
 	{ "nebula-set-poofs",				OP_NEBULA_SET_POOFS,					1,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// Goober5000
 	{ "nebula-fade-poof",				OP_NEBULA_FADE_POOF,					3,	3,			SEXP_ACTION_OPERATOR,	},	// MjnMixael
+	{ "nebula-fade",					OP_NEBULA_FADE,							2,	3,			SEXP_ACTION_OPERATOR,	},	// Dustinspace217
 	{ "nebula-fade-poofs",				OP_NEBULA_FADE_POOFS,					2,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// Goober5000
 	{ "nebula-set-range",				OP_NEBULA_SET_RANGE,					1,	1,			SEXP_ACTION_OPERATOR,	},	// Goober5000
 	{ "volumetrics-toggle", 			OP_VOLUMETRICS_TOGGLE, 					1,	1,			SEXP_ACTION_OPERATOR,	},	// Lafiel
@@ -4755,6 +4757,20 @@ static int alloc_sexp_variable_node(int sexp_var_index, bool quoted)
 	return node;
 }
 
+// for limiting strings that may be very long; useful for dialog boxes
+static char *three_dot_truncate(char *buffer, const char *source, size_t buffer_size)
+{
+	Assertion(buffer && source && buffer_size >= 6, "Invalid arguments!");
+
+	if (SCP_truncate_copy(buffer, source, buffer_size - 1))
+	{
+		SCP_truncate(buffer, buffer_size - 6);
+		strcat(buffer, "[...]");
+	}
+
+	return buffer;
+}
+
 /**
  * Returns the first sexp index of data this function allocates. (start of this sexp)
  *
@@ -4817,11 +4833,12 @@ int get_sexp()
 					SCP_string long_token(startp + 1, len);
 					error_display(0, "Token is too long. Needs to be %d characters or shorter:\n%s", TOKEN_LENGTH - 1, long_token.c_str());
 					// here we can just truncate; we don't need to return
-					len = TOKEN_LENGTH - 1;
+					SCP_truncate_copy(token, long_token);
+				} else {
+					strncpy(token, startp + 1, len);
+					token[len] = 0;
 				}
 
-				strncpy(token, startp + 1, len);
-				token[len] = 0;
 				node = alloc_sexp(token, SEXP_ATOM, SEXP_ATOM_STRING, -1, -1);
 			}
 		}
@@ -5079,6 +5096,7 @@ int get_sexp()
 				break;
 
 			case OP_MISSION_SET_NEBULA:
+			case OP_NEBULA_FADE:
 				// set flag for WMC
 				Nebula_sexp_used = true;
 				break;
@@ -8872,19 +8890,19 @@ int sexp_directive_value(int n)
 
 int sexp_determine_team(const char *subj)
 {
-	char team_name[NAME_LENGTH];
-
 	// quick check
 	if (strnicmp(subj, "<any ", 5) != 0)
 		return -1;
 
+	auto len = strlen(subj + 5);
+	if (len == 0)
+		return -1;
+
 	// grab IFF (rest of string except for closing angle bracket)
-	auto len = strlen(subj + 5) - 1;
-	strncpy(team_name, subj + 5, len);
-	team_name[len] = '\0';
+	SCP_string team_name(subj + 5, len - 1);
 
 	// find it
-	return iff_lookup(team_name);
+	return iff_lookup(team_name.c_str());
 }
 
 /**
@@ -16745,6 +16763,20 @@ void sexp_mission_set_nebula(int n)
 	stars_set_nebula(set_it > 0, static_cast<float>(range));
 }
 
+void sexp_nebula_fade(int node)
+{
+	bool is_nan, is_nan_forever;
+	int time, range;
+
+	bool fade_in = is_sexp_true(node);
+	int n = CDR(node);
+	eval_nums(n, is_nan, is_nan_forever, time, range);
+	if (is_nan || is_nan_forever)
+		return;
+
+	neb2_start_fade(fade_in, time, i2fl(range));
+}
+
 /* freespace.cpp does not have these availiable externally, and we must call
 them so that the main simulation loop does not have to constantly check for
 Game_subspace_effect so that it could turn on the subspace sounds.
@@ -19384,7 +19416,18 @@ void sexp_reset_event(int node)
 		else if (event_num == Event_index)
 			Event_pending_action = EventAction::Reset;
 		else
+		{
+			auto eventp = &Mission_events[event_num];
+			int old_flags = eventp->flags;
+			int old_result = eventp->result;
+			int old_count = eventp->count;
 			mission_event_reset(event_num);
+
+			// an event already in its reset state has nothing new to tell clients
+			if (MULTIPLAYER_MASTER &&
+				(old_flags != eventp->flags || old_result != eventp->result || old_count != eventp->count))
+				send_event_update_packet(event_num, EVENT_UPDATE_RESET);
+		}
 	}
 }
 
@@ -19429,6 +19472,9 @@ void sexp_reset_goal(int node)
 		if (goal_num >= 0)
 		{
 			auto goalp = &Mission_goals[goal_num];
+
+			if (MULTIPLAYER_MASTER && goalp->satisfied != GOAL_INCOMPLETE)
+				send_mission_goal_info_packet(goal_num, GOAL_INCOMPLETE, -1);
 
 			goalp->satisfied = GOAL_INCOMPLETE;
 			flush_sexp_tree(goalp->formula);
@@ -20101,8 +20147,12 @@ void sexp_destroy_instantly(int n, bool with_debris)
 		if (!get_player_from_ship_node(n))
 		{
 			// multiplayer callback
-			if (MULTIPLAYER_MASTER)
+			if (MULTIPLAYER_MASTER) {
 				Current_sexp_network_packet.send_ship(ship_entry->shipp());
+				if (with_debris) {
+					Current_sexp_network_packet.send_ushort(multi_reserve_debris_signatures(ship_entry->objp()));
+				}
+			}
 
 			ship_destroy_instantly(ship_entry->objp(), with_debris);
 		}
@@ -20112,13 +20162,88 @@ void sexp_destroy_instantly(int n, bool with_debris)
 		Current_sexp_network_packet.end_callback();
 }
 
-void multi_sexp_destroy_instantly()
+void multi_sexp_destroy_instantly(bool with_debris)
 {
 	ship *shipp;
 
 	// destroy ships
+	while (Current_sexp_network_packet.get_ship(shipp)) {
+		ushort debris_signature = 0;
+		bool make_debris = with_debris && Current_sexp_network_packet.get_ushort(debris_signature);
+
+		// shipfx_blow_up_hull only numbers the pieces like the server's once this client is in the mission
+		if (!(Game_mode & GM_IN_MISSION)) {
+			make_debris = false;
+		}
+
+		if (make_debris) {
+			shipp->debris_net_sig = debris_signature;
+		}
+		ship_destroy_instantly(&Objects[shipp->objnum], make_debris);
+	}
+}
+
+static void dock_check_player_ship_helper(object *objp, dock_function_info *infop)
+{
+	if (objp->flags[Object::Object_Flags::Player_ship])
+	{
+		infop->maintained_variables.bool_value = true;
+		infop->early_return_condition = true;
+	}
+}
+
+// Goober5000
+void sexp_depart_instantly(int n)
+{
+	bool skip_checks = is_sexp_true(n);
+	n = CDR(n);
+
+	if (MULTIPLAYER_MASTER)
+		Current_sexp_network_packet.start_callback();
+
+	for ( ; n >= 0; n = CDR(n) )
+	{
+		auto ship_entry = eval_ship(n);
+		if (!ship_entry || ship_entry->status != ShipStatus::PRESENT)
+			continue;
+
+		auto shipp = ship_entry->shipp();
+		auto objp = ship_entry->objp();
+
+		if (shipp->flags[Ship::Ship_Flags::Dying])
+			continue;
+
+		if (Game_mode & GM_MULTIPLAYER)
+		{
+			// the netcode has no way for a single player to leave the mission early, and the whole dock group departs together
+			dock_function_info dfi;
+			dock_evaluate_all_docked_objects(objp, &dfi, dock_check_player_ship_helper);
+			if (dfi.maintained_variables.bool_value)
+				continue;
+
+			// clients finish warp effects on their own and may have already removed this ship
+			if (shipp->flags[Ship::Ship_Flags::Depart_warp])
+				continue;
+		}
+
+		if (!skip_checks && !ship_can_warp_full_check(shipp))
+			continue;
+
+		// send only ships that actually departed, since a hook script may have removed one some other way
+		if (mission_do_instant_departure(objp) && MULTIPLAYER_MASTER)
+			Current_sexp_network_packet.send_ship(shipp);
+	}
+
+	if (MULTIPLAYER_MASTER)
+		Current_sexp_network_packet.end_callback();
+}
+
+void multi_sexp_depart_instantly()
+{
+	ship *shipp;
+
 	while (Current_sexp_network_packet.get_ship(shipp))
-		ship_destroy_instantly(&Objects[shipp->objnum]);
+		mission_do_instant_departure(&Objects[shipp->objnum]);
 }
 
 void sexp_shields_off(int n, bool shields_off ) //-Sesquipedalian
@@ -21190,7 +21315,7 @@ void sexp_set_ets_values(int node)
 	for ( ; node != -1; node = CDR(node)) {
 		auto ship_entry = eval_ship(node);
 		if (!ship_entry || !ship_entry->has_shipp())
-			return;
+			continue;
 
 		if (validate_ship_ets_indxes(ship_entry->shipnum, ets_idx)) {
 			ship_entry->shipp()->engine_recharge_index = ets_idx[ENGINES];
@@ -21552,21 +21677,6 @@ void sexp_set_weapon(int node, bool primary)
 			return;
 	}
 
-	// Change the weapon
-	if (primary)
-		ship_entry->shipp()->weapons.primary_bank_weapons[requested_bank] = windex;
-	else
-		ship_entry->shipp()->weapons.secondary_bank_weapons[requested_bank] = windex;
-
-	if (MULTIPLAYER_MASTER)
-	{
-		Current_sexp_network_packet.start_callback();
-		Current_sexp_network_packet.send_ship(ship_entry->shipp());
-		Current_sexp_network_packet.send_bool(primary);
-		Current_sexp_network_packet.send_int(requested_bank);
-		Current_sexp_network_packet.send_int(windex);
-	}
-
 	// Check to see if the optional ammo and rearm_limit settings were supplied
 	if (node >= 0) {
 		requested_ammo = eval_num(node, is_nan, is_nan_forever);
@@ -21586,12 +21696,24 @@ void sexp_set_weapon(int node, bool primary)
 		}
 	}
 
+	// Change the weapon
+	if (primary)
+		ship_entry->shipp()->weapons.primary_bank_weapons[requested_bank] = windex;
+	else
+		ship_entry->shipp()->weapons.secondary_bank_weapons[requested_bank] = windex;
+
 	// Set the ammo -- No matter what - Cyborg17
 	sexp_set_ammo_sub(&ship_entry->shipp()->weapons, requested_bank, requested_ammo, rearm_limit, primary);
 
 	// Now pass this info on to clients.
 	if (MULTIPLAYER_MASTER)
 	{
+		// started only here, so that a NaN return above cannot leave a callback open in the packet
+		Current_sexp_network_packet.start_callback();
+		Current_sexp_network_packet.send_ship(ship_entry->shipp());
+		Current_sexp_network_packet.send_bool(primary);
+		Current_sexp_network_packet.send_int(requested_bank);
+		Current_sexp_network_packet.send_int(windex);
 		Current_sexp_network_packet.send_int(requested_ammo);
 		Current_sexp_network_packet.send_int(rearm_limit);
 		Current_sexp_network_packet.end_callback();
@@ -22486,8 +22608,10 @@ void sexp_beam_fire(int node, bool at_coords)
 	}
 
 	// optionally force firing
-	if (n >= 0 && is_sexp_true(n)) {
-		fire_info.bfi_flags |= BFIF_FORCE_FIRING;
+	if (n >= 0) {
+		if (is_sexp_true(n)) {
+			fire_info.bfi_flags |= BFIF_FORCE_FIRING;
+		}
 		n = CDR(n);
 	}
 
@@ -25495,7 +25619,7 @@ void sexp_string_concatenate(int n)
 	if (strlen(new_text) >= TOKEN_LENGTH)
 	{
 		Warning(LOCATION, "string-concatenate: Concatenated string '%s' has " SIZE_T_ARG " characters, but the maximum is %d.  The string will be truncated.", new_text, strlen(new_text), TOKEN_LENGTH - 1);
-		new_text[TOKEN_LENGTH] = 0;
+		SCP_truncate(new_text, TOKEN_LENGTH - 1);
 	}
 
 	// assign to variable
@@ -25536,11 +25660,8 @@ void sexp_string_concatenate_block(int n)
 	}
 
 	// check length
-	if (new_text.length() >= TOKEN_LENGTH)
-	{
-		Warning(LOCATION, "string-concatenate-block: Concatenated string '%s' has " SIZE_T_ARG " characters, but the maximum is %d.  The string will be truncated.", new_text.c_str(), new_text.length(), TOKEN_LENGTH - 1);
-		new_text.resize(TOKEN_LENGTH - 1);
-	}
+	if (SCP_truncate(new_text, TOKEN_LENGTH - 1))
+		Warning(LOCATION, "string-concatenate-block: Concatenated string exceeds the maximum length of %d.  It has been truncated to '%s'.", TOKEN_LENGTH - 1, new_text.c_str());
 
 	// assign to variable
 	sexp_modify_variable(new_text.c_str(), sexp_variable_index);
@@ -25690,21 +25811,9 @@ void sexp_string_set_substring(int node)
 
 	new_text.replace(substring_begin_byte, substring_end_byte - substring_begin_byte, new_substring);
 
-	if (new_text.size() >= TOKEN_LENGTH) {
-		Warning(LOCATION, "string-set-substring: Concatenated string is too long and will be truncated.");
-
-		new_text.resize(TOKEN_LENGTH - 1);
-
-		// This might have broken the UTF-8 sequence so that needs to be fixed in Unicode mode
-		if (Unicode_text_mode) {
-			auto invalid = utf8::find_invalid(new_text.begin(), new_text.end());
-
-			if (invalid != new_text.end()) {
-				// Found an invalid sequence. End the string right before that to make sure the string is still valid
-				new_text.erase(invalid, new_text.end());
-			}
-		}
-	}
+	// check length
+	if (SCP_truncate(new_text, TOKEN_LENGTH - 1))
+		Warning(LOCATION, "string-set-substring: New string exceeds the maximum length of %d.  It has been truncated to '%s'.", TOKEN_LENGTH - 1, new_text.c_str());
 
 	// assign to variable
 	sexp_modify_variable(new_text.c_str(), sexp_variable_index);
@@ -29354,6 +29463,11 @@ int eval_sexp(int cur_node, int referenced_node)
 				sexp_val = SEXP_TRUE;
 				break;
 
+			case OP_DEPART_INSTANTLY:
+				sexp_depart_instantly(node);
+				sexp_val = SEXP_TRUE;
+				break;
+
 			//-Sesquipedalian
 			case OP_SHIELDS_ON: 
 			case OP_SHIELDS_OFF:
@@ -29701,6 +29815,11 @@ int eval_sexp(int cur_node, int referenced_node)
 			//-WMC
 			case OP_MISSION_SET_NEBULA:
 				sexp_mission_set_nebula(node);
+				sexp_val = SEXP_TRUE;
+				break;
+
+			case OP_NEBULA_FADE:
+				sexp_nebula_fade(node);
 				sexp_val = SEXP_TRUE;
 				break;
 
@@ -31404,7 +31523,12 @@ void multi_sexp_eval()
 				break;
 				
 			case OP_DESTROY_INSTANTLY:
-				multi_sexp_destroy_instantly();
+			case OP_DESTROY_INSTANTLY_WITH_DEBRIS:
+				multi_sexp_destroy_instantly(op_num == OP_DESTROY_INSTANTLY_WITH_DEBRIS);
+				break;
+
+			case OP_DEPART_INSTANTLY:
+				multi_sexp_depart_instantly();
 				break;
 
 			case OP_DESTROY_SUBSYS_INSTANTLY:
@@ -31419,17 +31543,15 @@ void multi_sexp_eval()
 				multi_sexp_end_mission();
 				break;
 
+			case OP_SET_GRAVITY_ACCEL:
+				multi_sexp_set_gravity_accel();
+				break;
+
 			// bad sexp in the packet
 			default: 
 				// probably just a version error where the host supports a SEXP but a client does not
-				if (Current_sexp_network_packet.sexp_discard_operator()) {
-					Warning(LOCATION, "Received invalid SEXP operator number from host. Operator number %d is not supported by this version.", op_num); 
-				}
-				// a more major problem
-				else {
-					Warning(LOCATION, "Received invalid SEXP packet from host. Function involving operator %d lacks termination. Entire packet may be corrupt. Discarding remaining packet", op_num); 
-					return; 
-				}			
+				Current_sexp_network_packet.sexp_discard_operator();
+				Warning(LOCATION, "Received invalid SEXP operator number from host. Operator number %d is not supported by this version.", op_num);
 		}
 
 		Current_sexp_network_packet.finished_callback();
@@ -32049,6 +32171,7 @@ int query_operator_return_type(int op)
 		case OP_PROP_VANISH:
 		case OP_DESTROY_INSTANTLY:
 		case OP_DESTROY_INSTANTLY_WITH_DEBRIS:
+		case OP_DEPART_INSTANTLY:
 		case OP_SHIELDS_ON:
 		case OP_SHIELDS_OFF:
 		case OP_SHIP_STEALTHY:
@@ -32255,6 +32378,7 @@ int query_operator_return_type(int op)
 		case OP_NEBULA_TOGGLE_POOF:
 		case OP_NEBULA_SET_POOFS:
 		case OP_NEBULA_FADE_POOF:
+		case OP_NEBULA_FADE:
 		case OP_NEBULA_FADE_POOFS:
 		case OP_NEBULA_CHANGE_PATTERN:
 		case OP_NEBULA_CHANGE_FOG_COLOR:
@@ -34046,6 +34170,7 @@ int query_operator_argument_type(int op_index, int argnum)
 			return OPF_SHIP;
 
 		case OP_SET_SUBSPACE_DRIVE:
+		case OP_DEPART_INSTANTLY:
 			if (argnum == 0)
 				return OPF_BOOL;
 			else
@@ -35065,6 +35190,9 @@ int query_operator_argument_type(int op_index, int argnum)
 				return OPF_POSITIVE;
 			else
 				return OPF_BOOL;
+
+		case OP_NEBULA_FADE:
+			return (argnum == 0) ? OPF_BOOL : OPF_POSITIVE;
 
 		case OP_NEBULA_FADE_POOFS:
 			if (argnum == 0)
@@ -36217,7 +36345,6 @@ void add_block_variable(const char *text, const char *var_name, int type, int in
 
 	strcpy_s(Block_variables[index].text, text);
 	strcpy_s(Block_variables[index].variable_name, var_name);
-	Block_variables[index].type &= ~SEXP_VARIABLE_NOT_USED;
 	Block_variables[index].type = (type | SEXP_VARIABLE_SET);
 
 }
@@ -36244,7 +36371,6 @@ int sexp_add_variable(const char *text, const char *var_name, int type, int inde
 	if (index >= 0) {
 		strcpy_s(Sexp_variables[index].text, text);
 		strcpy_s(Sexp_variables[index].variable_name, var_name);
-		Sexp_variables[index].type &= ~SEXP_VARIABLE_NOT_USED;
 		Sexp_variables[index].type = (type | SEXP_VARIABLE_SET);
 	}
 
@@ -36289,8 +36415,7 @@ void sexp_modify_variable(const char *text, int index, bool sexp_callback)
 			Warning(LOCATION, "String too long.  Only " SIZE_T_ARG " characters will be assigned to %s.\n\nOriginal string:\n%s", maxCopyLen, Sexp_variables[index].variable_name, temp_text.c_str());
 
 		// copy to original buffer
-		auto len = temp_text.copy(Sexp_variables[index].text, maxCopyLen);
-		Sexp_variables[index].text[len] = 0;
+		SCP_truncate_copy(Sexp_variables[index].text, temp_text, maxCopyLen);
 	}
 	else
 	{
@@ -36298,8 +36423,7 @@ void sexp_modify_variable(const char *text, int index, bool sexp_callback)
 			Warning(LOCATION, "String too long.  Only " SIZE_T_ARG " characters will be assigned to %s.\n\nOriginal string:\n%s", maxCopyLen, Sexp_variables[index].variable_name, text);
 
 		// no variables, so no substitution
-		strncpy(Sexp_variables[index].text, text, maxCopyLen);
-		Sexp_variables[index].text[maxCopyLen] = 0;
+		SCP_truncate_copy(Sexp_variables[index].text, text, maxCopyLen);
 	}
 	Sexp_variables[index].type |= SEXP_VARIABLE_MODIFIED;
 
@@ -37439,6 +37563,7 @@ int get_category(int op_id)
 		case OP_NEBULA_TOGGLE_POOF:
 		case OP_NEBULA_SET_POOFS:
 		case OP_NEBULA_FADE_POOF:
+		case OP_NEBULA_FADE:
 		case OP_NEBULA_FADE_POOFS:
 		case OP_NEBULA_CHANGE_PATTERN:
 		case OP_NEBULA_CHANGE_FOG_COLOR:
@@ -37650,6 +37775,7 @@ int get_category(int op_id)
 		case OP_CONFIG_FIELD_TARGETS:
 		case OP_SET_WING_FORMATION:
 		case OP_SET_MOTION_DEBRIS:
+		case OP_DEPART_INSTANTLY:
 			return OP_CATEGORY_CHANGE;
 
 		case OP_AI_CHASE:
@@ -37856,6 +37982,7 @@ int get_subcategory(int op_id)
 		case OP_SELF_DESTRUCT:
 		case OP_DESTROY_INSTANTLY:
 		case OP_DESTROY_INSTANTLY_WITH_DEBRIS:
+		case OP_DEPART_INSTANTLY:
 		case OP_DESTROY_SUBSYS_INSTANTLY:
 		case OP_SABOTAGE_SUBSYSTEM:
 		case OP_REPAIR_SUBSYSTEM:
@@ -38097,6 +38224,7 @@ int get_subcategory(int op_id)
 		case OP_NEBULA_TOGGLE_POOF:
 		case OP_NEBULA_SET_POOFS:
 		case OP_NEBULA_FADE_POOF:
+		case OP_NEBULA_FADE:
 		case OP_NEBULA_FADE_POOFS:
 		case OP_NEBULA_CHANGE_PATTERN:
 		case OP_NEBULA_CHANGE_FOG_COLOR:
@@ -41882,6 +42010,13 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 		"\tNon-player ship only!\r\n"
 		"\tAll: List of ship names to destroy.\r\n" },
 
+	{ OP_DEPART_INSTANTLY, "depart-instantly\r\n"
+		"\tMakes the named ships depart via warp without a warp effect, along with anything docked to them.  That is, the ships are instantly gone from the mission, but unlike ship-vanish, the departure is logged as usual.  "
+		"Ships always depart via warp, even if their departure location is a docking bay.  If the player ship departs, the mission ends as it would after a normal warpout.  In multiplayer, player ships and anything docked to them are skipped.\r\n"
+		"\tTakes 2 or more arguments...\r\n"
+		"\t1: Whether to skip the usual checks for whether a ship can warp out (subsystem health thresholds, subspace drive flags, etc.)  If this is set to false, a ship that fails a check will not depart.\r\n"
+		"\tRest: List of ship names to depart.\r\n" },
+
 	{ OP_SHIP_CREATE, "ship-create\r\n"
 		"\tCreates a new ship\r\n"
 		"\tTakes 5 to 10 arguments...\r\n"
@@ -42991,6 +43126,19 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 		"\t1:\tName of the nebula poof to fade\r\n"
 		"\t2:\tTime in milliseconds to fade\r\n"
 		"\t3:\tWhether to fade in or out.  True to fade in, false to fade out\r\n"
+	},
+
+	{ OP_NEBULA_FADE, "nebula-fade\r\n"
+		"\tFades the full nebula in or out over time, instead of switching it at once as mission-set-nebula does.  "
+		"The fog, the poofs and the background fade together, and lightning stops during the fade.  "
+		"Asking again for the same fade while it runs does nothing, and the opposite fade starts from wherever this one is.  "
+		"The sensor range changes as soon as a fade in starts, and when a fade out ends.\r\n"
+		"\tnebula-change-pattern and nebula-change-fog-color only work while the nebula is on, so to choose a pattern or color for a fade in, use them right after this.  "
+		"Like mission-set-nebula, this is not sent to clients in multiplayer.\r\n"
+		"Takes 2 or 3 arguments...\r\n"
+		"\t1:\tTrue to fade in, false to fade out\r\n"
+		"\t2:\tTime in milliseconds to fade\r\n"
+		"\t3:\tNebula range for a fade in (optional; if the nebula was off, defaults to 3000).  See also nebula-set-range.\r\n"
 	},
 
 	{ OP_NEBULA_FADE_POOFS, "nebula-fade-poofs\r\n"

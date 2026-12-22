@@ -22,6 +22,7 @@ extern int ascii_table[SIZE_OF_ASCII_TABLE];
 
 // O/S level hooks...
 void key_init();
+void key_close();
 void key_level_init();
 void key_lost_focus();
 void key_got_focus();
