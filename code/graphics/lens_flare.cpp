@@ -202,6 +202,7 @@ lens_settings lens_flare_resolve_settings(int lens_idx, const lens_overrides& ov
 		s.intensity = lens->intensity;
 		s.starburst = lens->starburst;
 		s.starburst_scale = lens->starburst_scale;
+		s.keep_sun_bitmap = lens->keep_sun_bitmap;
 		s.max_ghosts = lens->max_ghosts;
 	}
 
@@ -215,6 +216,8 @@ lens_settings lens_flare_resolve_settings(int lens_idx, const lens_overrides& ov
 		s.starburst = *overrides.starburst;
 	if (overrides.starburst_scale)
 		s.starburst_scale = *overrides.starburst_scale;
+	if (overrides.keep_sun_bitmap)
+		s.keep_sun_bitmap = *overrides.keep_sun_bitmap;
 	if (overrides.max_ghosts)
 		s.max_ghosts = *overrides.max_ghosts;
 	if (overrides.ghost_brightness)
@@ -510,12 +513,14 @@ void emit_starburst(generic_data::lens_flare_instance_data& inst, const lens_sys
 	}
 }
 
+} // namespace
+
 // The brightness of the drawn starburst relative to the calibrated default, from 0 to 1.
 // source_intensity includes the occlusion. The product is clamped one time, so a strong
 // starburst setting can compensate for a dim sun.
-float starburst_coverage(const lens_system& lens, const lens_settings& set, float source_intensity)
+float lens_flare_starburst_coverage(const lens_system& lens, const lens_settings& set, float source_intensity)
 {
-	if (!set.starburst || set.starburst_scale <= 0.0f) {
+	if (set.keep_sun_bitmap || !set.starburst || set.starburst_scale <= 0.0f) {
 		return 0.0f;
 	}
 	const float tabled_intensity = (lens.intensity > 0.0f) ? lens.intensity : LENS_DEFAULT_INTENSITY;
@@ -523,6 +528,8 @@ float starburst_coverage(const lens_system& lens, const lens_settings& set, floa
 	const float intensity = MAX(set.intensity, 0.0f) / tabled_intensity;
 	return std::clamp(brightness * intensity * MAX(source_intensity, 0.0f), 0.0f, 1.0f);
 }
+
+namespace {
 
 // The streak uses halfext as a half-length and a half-thickness
 void emit_streak(generic_data::lens_flare_instance_data& inst, const lens_system& lens, const lens_settings& set,
@@ -718,7 +725,7 @@ void lens_flare_frame_update()
 		draw.output_scale = out_scale;
 		Frame_draws.push_back(draw);
 
-		Sun_starburst_coverage[src.index] = starburst_coverage(lens, settings, src.intensity);
+		Sun_starburst_coverage[src.index] = lens_flare_starburst_coverage(lens, settings, src.intensity);
 	}
 
 	if (!Frame_draws.empty() && lens_idx != Logged_lens) {

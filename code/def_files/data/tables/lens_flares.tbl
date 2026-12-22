@@ -36,6 +36,7 @@
 ;       +Density: +Radius: +Softness:
 ;     $Starburst: YES
 ;     +Starburst Scale: 1.0          size of the starburst
+;     +Keep Sun Bitmap: NO           see below
 ;     $Intensity: 0.2                brightness of the ghosts
 ;     $Max Ghosts: 40                the brightest ones are drawn, maximum 62
 ;     $Lens Stack Start:             the prescription, from front to back
@@ -96,6 +97,11 @@
 ;   calibrates the ghosts only: the starburst of each lens has the brightness of
 ;   the default $Intensity: (0.2). A change of the intensity in the lab scales
 ;   the starburst by the same factor as the ghosts.
+; - +Keep Sun Bitmap: decides what happens to the sun bitmap and its glow from
+;   stars.tbl. With NO, they fade out where the starburst is drawn, so the
+;   starburst replaces them. With YES, they stay at full strength and the
+;   starburst is added to them. The sun is then brighter. The sprites of a $Flare:
+;   block are replaced in both cases.
 ; - $Anamorphic Squeeze: stretches every ghost and the starburst horizontally,
 ;   for the oval-ghost anamorphic look; 1.0 (the default, and what every lens
 ;   below uses) is a spherical lens and costs nothing. 2.0 matches a classic 2x

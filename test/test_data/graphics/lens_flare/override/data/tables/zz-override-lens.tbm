@@ -10,6 +10,7 @@
 $Name: angenieux_100mm
 +override
 $Anamorphic Squeeze: 2.0
++Keep Sun Bitmap: YES
 $Intensity: 0.75
 
 ; Overriding the prescription replaces it outright: this two-element lens must

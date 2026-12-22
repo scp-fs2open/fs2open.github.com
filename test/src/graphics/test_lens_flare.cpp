@@ -642,6 +642,7 @@ TEST_F(LensFlareApertureTbmTest, ParsesEveryApertureField)
 	// the fields that follow the aperture block must still be reachable -- a
 	// mis-ordered optional_string would swallow the rest of the entry
 	EXPECT_FALSE(ls->starburst);
+	EXPECT_TRUE(ls->keep_sun_bitmap);
 	EXPECT_FLOAT_EQ(ls->intensity, 0.25f);
 	EXPECT_EQ(ls->max_ghosts, 7);
 	EXPECT_FLOAT_EQ(ls->entrance_radius, 20.0f);
@@ -690,6 +691,7 @@ TEST_F(LensFlareTableTest, EveryOverrideReachesTheEffectiveSettings)
 	ov.intensity = tabled.intensity + 1.0f;
 	ov.starburst = !tabled.starburst;
 	ov.starburst_scale = tabled.starburst_scale + 1.5f;
+	ov.keep_sun_bitmap = !tabled.keep_sun_bitmap;
 	ov.max_ghosts = 5;
 	ov.ghost_brightness = 123.0f;
 	ov.starburst_brightness = 4.5f;
@@ -701,6 +703,7 @@ TEST_F(LensFlareTableTest, EveryOverrideReachesTheEffectiveSettings)
 	EXPECT_FLOAT_EQ(eff.intensity, tabled.intensity + 1.0f);
 	EXPECT_EQ(eff.starburst, !tabled.starburst);
 	EXPECT_FLOAT_EQ(eff.starburst_scale, tabled.starburst_scale + 1.5f);
+	EXPECT_EQ(eff.keep_sun_bitmap, !tabled.keep_sun_bitmap);
 	EXPECT_EQ(eff.max_ghosts, 5);
 	EXPECT_FLOAT_EQ(eff.ghost_brightness, 123.0f);
 	EXPECT_FLOAT_EQ(eff.starburst_brightness, 4.5f);
@@ -722,9 +725,29 @@ TEST_F(LensFlareTableTest, EveryOverrideReachesTheEffectiveSettings)
 	EXPECT_FLOAT_EQ(after.intensity, tabled.intensity);
 	EXPECT_EQ(after.starburst, tabled.starburst);
 	EXPECT_FLOAT_EQ(after.starburst_scale, tabled.starburst_scale);
+	EXPECT_EQ(after.keep_sun_bitmap, tabled.keep_sun_bitmap);
 	EXPECT_EQ(after.max_ghosts, tabled.max_ghosts);
 	EXPECT_FLOAT_EQ(after.ghost_brightness, tabled.ghost_brightness);
 	EXPECT_FLOAT_EQ(after.starburst_brightness, tabled.starburst_brightness);
+}
+
+// The sun renderer multiplies the sun bitmap and its glow by 1 minus the coverage.
+TEST_F(LensFlareTableTest, KeepSunBitmapStopsTheStarburstFromReplacingTheSun)
+{
+	const int idx = lens_flare_lookup("tessar_50mm");
+	ASSERT_GE(idx, 0);
+	const lens_system& lens = *lens_flare_get_system(idx);
+
+	lens_overrides ov;
+	EXPECT_FALSE(ov.any());
+	EXPECT_FLOAT_EQ(lens_flare_starburst_coverage(lens, lens_flare_resolve_settings(idx, ov), 1.0f), 1.0f);
+
+	ov.keep_sun_bitmap = true;
+	EXPECT_TRUE(ov.any());
+	EXPECT_NE(ov, lens_overrides());
+	const lens_settings kept = lens_flare_resolve_settings(idx, ov);
+	EXPECT_FLOAT_EQ(lens_flare_starburst_coverage(lens, kept, 1.0f), 0.0f);
+	EXPECT_TRUE(kept.starburst) << "the option must not remove the starburst";
 }
 
 // The mounted lens stays until a level change, and a lab lens has priority over it.
@@ -802,6 +825,7 @@ TEST_F(LensFlareOverrideTbmTest, OverrideKeepsEverythingItDoesNotMention)
 
 	// what the tbm set
 	EXPECT_FLOAT_EQ(ls->anamorphic.squeeze, 2.0f);
+	EXPECT_TRUE(ls->keep_sun_bitmap);
 	EXPECT_FLOAT_EQ(ls->intensity, 0.75f);
 
 	// what it did not: these are the shipped table's values, and the twelve-surface

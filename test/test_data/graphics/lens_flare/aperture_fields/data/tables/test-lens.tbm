@@ -39,6 +39,7 @@ $Aperture Dust: 0.71
 +Softness: 0.074
 $Starburst: NO
 +Starburst Scale: 0.9
++Keep Sun Bitmap: YES
 $Intensity: 0.25
 $Max Ghosts: 7
 $Lens Stack Start:

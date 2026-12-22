@@ -170,6 +170,7 @@ struct lens_system {
 	float intensity = LENS_DEFAULT_INTENSITY;
 	bool starburst = true;
 	float starburst_scale = 1.0f;
+	bool keep_sun_bitmap = false; // draw the sun bitmap and its glow at full strength, also with a starburst
 	int max_ghosts = 40;
 
 	// Filled by lens_flare_precompute(). The ghosts are in order of brightness, so
@@ -191,6 +192,7 @@ struct lens_overrides {
 	std::optional<float> intensity;
 	std::optional<bool> starburst;
 	std::optional<float> starburst_scale;
+	std::optional<bool> keep_sun_bitmap;
 	std::optional<int> max_ghosts;
 	// These two calibrate the energy model, so no lens tables them.
 	std::optional<float> ghost_brightness;
@@ -198,15 +200,16 @@ struct lens_overrides {
 
 	bool any() const
 	{
-		return aperture || anamorphic || intensity || starburst || starburst_scale || max_ghosts ||
-			   ghost_brightness || starburst_brightness;
+		return aperture || anamorphic || intensity || starburst || starburst_scale || keep_sun_bitmap ||
+			   max_ghosts || ghost_brightness || starburst_brightness;
 	}
 	void clear() { *this = lens_overrides(); }
 
 	bool operator==(const lens_overrides& o) const
 	{
 		return aperture == o.aperture && anamorphic == o.anamorphic && intensity == o.intensity &&
-			   starburst == o.starburst && starburst_scale == o.starburst_scale && max_ghosts == o.max_ghosts &&
+			   starburst == o.starburst && starburst_scale == o.starburst_scale &&
+			   keep_sun_bitmap == o.keep_sun_bitmap && max_ghosts == o.max_ghosts &&
 			   ghost_brightness == o.ghost_brightness && starburst_brightness == o.starburst_brightness;
 	}
 	bool operator!=(const lens_overrides& o) const { return !(*this == o); }
@@ -219,6 +222,7 @@ struct lens_settings {
 	float intensity = LENS_DEFAULT_INTENSITY;
 	bool starburst = true;
 	float starburst_scale = 1.0f;
+	bool keep_sun_bitmap = false;
 	int max_ghosts = 40;
 	float ghost_brightness = 64.0f;
 	float starburst_brightness = 1.6f;
@@ -313,8 +317,8 @@ void lens_flare_clear_lab_lens();
 std::optional<int> lens_flare_get_lab_lens();
 
 // How much of the sprite sun and its glow the drawn starburst replaces, from 0 to 1. It is 0
-// when the flare pass draws no starburst for this sun. The sun renderer multiplies the sprites by
-// 1 minus this value, so that the two do not add up.
+// when the flare pass draws no starburst for this sun, or when the settings keep the sun bitmap. The
+// sun renderer multiplies the sprites by 1 minus this value, so that the two do not add up.
 float lens_flare_sun_starburst_coverage(int sun_n);
 
 // True when the flare pass can flare this sun in the current scene render. Only then the
@@ -359,6 +363,10 @@ const lens_flare_viewport& lens_flare_get_frame_viewport();
 
 // The lens that "$Default Lens:" names, or "" without a default.
 const char* lens_flare_default_name();
+
+// The coverage of lens_flare_sun_starburst_coverage() for a sun with this intensity. The intensity
+// includes the occlusion.
+float lens_flare_starburst_coverage(const lens_system& lens, const lens_settings& set, float source_intensity);
 
 // Find the ghosts of a lens. Returns false (without ghosts) if the prescription is unusable.
 bool lens_flare_precompute(lens_system& lens);
