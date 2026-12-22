@@ -2874,21 +2874,8 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 
 		if (spawn_weap < MAX_SPAWN_TYPES_PER_WEAPON)
 		{
-			float delay = 0.f;
 			if (optional_string("+Delay:")) {
-				stuff_float(&delay);
-				wip->spawn_info[spawn_weap].spawn_interval_delay = delay;
-
-				// since curves are used for spawn rate now, we just parse the value into a curve of spawn rate over absolute age
-				// this will behave correctly even if it's being used together with other spawn rate curves
-				SCP_string curve_name = wip->name;
-				curve_name += "SpawnDelayCurve" + std::to_string(spawn_weap);
-
-				Curve new_curve = Curve(curve_name);
-				new_curve.keyframes.emplace_back(curve_keyframe{ vec2d { 0.f, 0.f}, CurveInterpFunction::Constant, 0.0f, 1.0f });
-				new_curve.keyframes.emplace_back(curve_keyframe{ vec2d { delay, 1.f}, CurveInterpFunction::Constant, 0.0f, 1.0f });
-				Curves.emplace_back(std::move(new_curve));
-				wip->weapon_curves.add_curve("Age", weapon_info::WeaponCurveOutputs::SPAWN_RATE_MULT, modular_curves_entry{(static_cast<int>(Curves.size()) - 1)});
+				stuff_float(&wip->spawn_info[spawn_weap].spawn_interval_delay);
 			}
 
 			if (temp_interval >= MINIMUM_SPAWN_INTERVAL) {
@@ -6651,11 +6638,15 @@ void weapon_process_post(object * obj, float frame_time)
 	// do continuous spawns
 	if (wip->wi_flags[Weapon::Info_Flags::Spawn]) {
 		for (int i = 0; i < wip->num_spawn_weapons_defined; i++) {
+			if (weapon_get_age(*wp) < wip->spawn_info[i].spawn_interval_delay) {
+				continue;
+			}
+
 			bool spawn = false;
 			const float rate_mult = wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::SPAWN_RATE_MULT,
 				*wp,
 				&wp->modular_curves_instance);
-			// a rate of 0 (such as +Delay before it elapses) holds off the first batch too
+			// a rate of 0 holds off the first batch too
 			if (rate_mult > 0.f) {
 				spawn = wp->last_spawn_time[i].isNever();
 				int required_elapsed = fl2i((wip->spawn_info[i].spawn_interval / rate_mult) * MILLISECONDS_PER_SECOND);
