@@ -103,6 +103,18 @@ void parse_texture_material(const char* filename)
 				stuff_parenthesized_vec3d(&color);
 			}
 
+			// a color has no alpha channel, so the gloss of a reflectance color is a separate value
+			if (kw.type == TM_SPEC_GLOSS_TYPE && optional_string("+Gloss:")) {
+				stuff_float(&slot.gloss);
+				if (!has_color_value) {
+					Warning(LOCATION, "+Gloss of %s in '%s' has no effect without a +Color value.", kw.keyword, filename);
+				}
+				if (slot.gloss < 0.0f || slot.gloss > 1.0f) {
+					Warning(LOCATION, "+Gloss of %s in '%s' must be in the range 0 to 1. The value is clamped.", kw.keyword, filename);
+					CLAMP(slot.gloss, 0.0f, 1.0f);
+				}
+			}
+
 			// an optional scalar changes the slot with time
 			if (optional_string("+Scalar:")) {
 				parse_scalar(slot.scalar, kw.keyword, filename);
@@ -146,6 +158,11 @@ void parse_texture_material(const char* filename)
 						slot.glow.srgb_multiplier = 0.0f;
 					}
 				}
+			}
+
+			if (has_color_value && !texture_material_slot_allows_color(kw.type)) {
+				error_display(1, "%s in '%s' cannot have a +Color value. Use a file name. The slot is ignored.", kw.keyword, filename);
+				continue;
 			}
 
 			if (has_color_value && !slot.file.empty()) {
@@ -291,57 +308,94 @@ void texture_material_apply_replacement(model_texture_replace& dest, int tmap_in
 
 	const texture_material_def* def = (new_id == REPLACE_WITH_INVISIBLE || slot != TM_BASE_TYPE) ? nullptr : texture_material_find_real(new_name);
 	if (def == nullptr) {
+		// a plain texture replaces the whole look of an earlier replacement material, not only its diffuse map
+		if (slot == TM_BASE_TYPE) {
+			for (int i = base_index; i < base_index + TM_NUM_TYPES; i++) {
+				if (dest.from_material[i]) {
+					dest.clear(i);
+					dest.scalars[i] = texture_scalar();
+					dest.glow_params[i] = texture_glow_params();
+					dest.from_material[i] = false;
+				}
+			}
+		}
+
 		// the caller keeps its own reference on new_id
 		dest.reference(base_index + slot, new_id);
 		dest.scalars[base_index + slot] = texture_scalar();
 		dest.glow_params[base_index + slot] = texture_glow_params();
+		dest.from_material[base_index + slot] = false;
 		return;
 	}
 
-	texture_material_apply_def(dest, tmap_index, *def, nullptr);
+	for (int type = 0; type < TM_NUM_TYPES; type++) {
+		texture_material_apply_slot(dest, tmap_index, type, *def);
+	}
 }
 
-void texture_material_apply_def(model_texture_replace& dest, int tmap_index, const texture_material_def& def, SCP_vector<int>* owned_color_bitmaps)
+void texture_material_apply_slot(model_texture_replace& dest, int tmap_index, int type, const texture_material_def& def, SCP_vector<int>* owned_color_bitmaps)
 {
-	const int base_index = tmap_index * TM_NUM_TYPES;
+	const int index = tmap_index * TM_NUM_TYPES + type;
+	const auto& map = def.maps[type];
+	int handle;
+	// someone else owns a color bitmap, so the replacement takes its own reference on it
+	bool borrowed = false;
 
-	for (int type = 0; type < TM_NUM_TYPES; type++) {
-		const auto& map = def.maps[type];
-		int handle;
-		// someone else owns a color bitmap, so the replacement takes its own reference on it
-		bool borrowed = false;
-
-		if (map.has_color) {
-			if (owned_color_bitmaps != nullptr) {
-				handle = model_create_color_bitmap(map.color);
-				if (handle >= 0) {
-					owned_color_bitmaps->push_back(handle);
-				}
-			} else {
-				handle = model_get_shared_color_bitmap(map.color);
+	if (map.has_color) {
+		if (owned_color_bitmaps != nullptr) {
+			handle = model_create_color_bitmap(map.color, map.ColorAlpha(type));
+			if (handle >= 0) {
+				owned_color_bitmaps->push_back(handle);
 			}
-			borrowed = true;
-		} else if (!map.file.empty()) {
-			handle = bm_load_either(map.file.c_str());
 		} else {
-			// the new material does not define this map, so the old one must not show through
-			handle = (type == TM_BASE_TYPE) ? REPLACE_WITH_INVISIBLE : REPLACE_WITH_NO_MAP;
+			handle = model_get_shared_color_bitmap(map.color, map.ColorAlpha(type));
 		}
-
-		if (handle < 0 && handle != REPLACE_WITH_INVISIBLE && handle != REPLACE_WITH_NO_MAP) {
-			mprintf(("Could not load map %d of replacement material %s\n", type, def.name.c_str()));
-			handle = (type == TM_BASE_TYPE) ? -1 : REPLACE_WITH_NO_MAP;
-		}
-
-		if (borrowed && handle >= 0) {
-			dest.reference(base_index + type, handle);
-		} else {
-			// the replacement takes the reference from loading; adopt() also keeps the sentinels as they are
-			dest.adopt(base_index + type, handle);
-		}
-		dest.scalars[base_index + type] = map.scalar;
-		dest.glow_params[base_index + type] = map.glow;
+		borrowed = true;
+	} else if (!map.file.empty()) {
+		handle = bm_load_either(map.file.c_str());
+	} else {
+		// the new material does not define this map, so the old one must not show through
+		handle = (type == TM_BASE_TYPE) ? REPLACE_WITH_INVISIBLE : REPLACE_WITH_NO_MAP;
 	}
+
+	if (handle < 0 && handle != REPLACE_WITH_INVISIBLE && handle != REPLACE_WITH_NO_MAP) {
+		mprintf(("Could not load map %d of replacement material %s\n", type, def.name.c_str()));
+		handle = (type == TM_BASE_TYPE) ? -1 : REPLACE_WITH_NO_MAP;
+	}
+
+	if (borrowed && handle >= 0) {
+		dest.reference(index, handle);
+	} else {
+		// the replacement takes the reference from loading; adopt() also keeps the sentinels as they are
+		dest.adopt(index, handle);
+	}
+	dest.scalars[index] = map.scalar;
+	dest.glow_params[index] = map.glow;
+	dest.from_material[index] = true;
+}
+
+SCP_string texture_material_get_replace_name(const texture_map& tmap, int type)
+{
+	const int handle = tmap.textures[type].GetOriginalTexture();
+	if (!bm_is_valid(handle)) {
+		return "";
+	}
+
+	SCP_string name;
+	if (texture_material_find_real(tmap.mat_name.c_str()) != nullptr) {
+		name = tmap.mat_name;
+		if (type != TM_BASE_TYPE) {
+			name += MODEL_TEXTURE_SUFFIXES.at(type);
+		}
+	} else {
+		name = bm_get_filename(handle);
+		name.resize(std::min(name.find('.'), name.size()));
+	}
+
+	std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return (char)tolower(c); });
+
+	// a texture_replace entry cannot hold a longer name
+	return name.size() < MAX_FILENAME_LEN ? name : SCP_string();
 }
 
 texture_material_def texture_material_make_default(const char* name)

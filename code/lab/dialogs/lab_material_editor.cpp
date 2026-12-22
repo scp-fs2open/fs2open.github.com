@@ -29,6 +29,9 @@ const char* const Source_names[] = { "None", "File", "Color" };
 
 // The edit state of one slot. The text buffer holds the file name while the user types.
 struct slot_edit {
+	// what the user selected; a slot with the source File can have no file name yet
+	slot_source source = slot_source::None;
+	bool touched = false;	// true if the user changed the slot; the other slots stay as the object has them
 	char file_buffer[NAME_LENGTH] = "";
 	scalar_curve_state curve;
 };
@@ -37,7 +40,8 @@ struct slot_edit {
 struct material_edit {
 	bool initialized = false;
 	bool modified = false;
-	texture_material_def original;               // the material that the model loaded with
+	bool replaced = false;                       // true if the object replaced a map before the first edit
+	texture_material_def original;               // the material that the object shows without edits
 	texture_material_def current;                // the material with the edits of the user
 	slot_edit slots[TM_NUM_TYPES];
 
@@ -46,13 +50,15 @@ struct material_edit {
 	int saved_handles[TM_NUM_TYPES];
 	texture_scalar saved_scalars[TM_NUM_TYPES];
 	texture_glow_params saved_glow[TM_NUM_TYPES];
+	bool saved_from_material[TM_NUM_TYPES];
 
 	// bitmaps that the current material made for its color slots
 	SCP_vector<int> owned_color_bitmaps;
 };
 
-// the state belongs to one model instance of the lab
+// the state belongs to one model instance of the lab; the engine uses the ids of deleted instances again
 int Edited_instance = -1;
+int Edited_model = -1;
 SCP_vector<material_edit> Edits;
 
 void release_owned_bitmaps(material_edit& edit)
@@ -83,7 +89,37 @@ slot_source get_source(const texture_material_slot& slot)
 	return slot.file.empty() ? slot_source::None : slot_source::File;
 }
 
-void init_edit(material_edit& edit, polymodel* pm, int tmap_index)
+// Start the edit state again from the original material
+void restore_original(material_edit& edit)
+{
+	edit.current = edit.original;
+	for (int type = 0; type < TM_NUM_TYPES; type++) {
+		auto& state = edit.slots[type];
+		const auto& slot = edit.current.maps[type];
+		state = slot_edit();
+		state.source = get_source(slot);
+		strcpy_s(state.file_buffer, slot.file.c_str());
+	}
+}
+
+// Read the slot of a material back from the replacement table of the object
+texture_material_slot read_replaced_slot(const model_texture_replace& replace, int index)
+{
+	texture_material_slot slot;
+	slot.scalar = replace.scalars[index];
+	slot.glow = replace.glow_params[index];
+
+	const int handle = replace[index];
+	if (model_get_bitmap_color(handle, &slot.color, &slot.gloss)) {
+		slot.has_color = true;
+	} else if (bm_is_valid(handle)) {
+		slot.file = bm_get_filename(handle);
+		slot.file.resize(std::min(slot.file.rfind('.'), slot.file.size()));
+	}
+	return slot;
+}
+
+void init_edit(material_edit& edit, const polymodel* pm, const polymodel_instance* pmi, int tmap_index)
 {
 	const auto& tmap = pm->maps[tmap_index];
 
@@ -98,13 +134,16 @@ void init_edit(material_edit& edit, polymodel* pm, int tmap_index)
 		if (!slot.has_color && tmap.textures[type].GetOriginalTexture() < 0) {
 			slot.file.clear();
 		}
+
+		// the object can already replace this map, for example from ships.tbl
+		const int index = tmap_index * TM_NUM_TYPES + type;
+		if (pmi->texture_replace != nullptr && (*pmi->texture_replace)[index] != -1) {
+			slot = read_replaced_slot(*pmi->texture_replace, index);
+			edit.replaced = true;
+		}
 	}
 
-	edit.current = edit.original;
-	for (int type = 0; type < TM_NUM_TYPES; type++) {
-		strcpy_s(edit.slots[type].file_buffer, edit.current.maps[type].file.c_str());
-		edit.slots[type].curve = scalar_curve_state();
-	}
+	restore_original(edit);
 	edit.initialized = true;
 }
 
@@ -125,6 +164,7 @@ void apply_edit(material_edit& edit, polymodel_instance* pmi, int tmap_index)
 			edit.saved_handles[type] = handle;
 			edit.saved_scalars[type] = replace.scalars[tmap_index * TM_NUM_TYPES + type];
 			edit.saved_glow[type] = replace.glow_params[tmap_index * TM_NUM_TYPES + type];
+			edit.saved_from_material[type] = replace.from_material[tmap_index * TM_NUM_TYPES + type];
 		}
 		edit.modified = true;
 	}
@@ -133,7 +173,11 @@ void apply_edit(material_edit& edit, polymodel_instance* pmi, int tmap_index)
 	SCP_vector<int> old_bitmaps = std::move(edit.owned_color_bitmaps);
 	edit.owned_color_bitmaps.clear();
 
-	texture_material_apply_def(replace, tmap_index, edit.current, &edit.owned_color_bitmaps);
+	// a slot that the user did not change keeps the map that the object has
+	for (int type = 0; type < TM_NUM_TYPES; type++) {
+		if (edit.slots[type].touched)
+			texture_material_apply_slot(replace, tmap_index, type, edit.current, &edit.owned_color_bitmaps);
+	}
 
 	for (int handle : old_bitmaps) {
 		model_release_color_bitmap(handle);
@@ -150,6 +194,7 @@ void reset_edit(material_edit& edit, polymodel_instance* pmi, int tmap_index)
 			edit.saved_handles[type] = -1;
 			replace.scalars[tmap_index * TM_NUM_TYPES + type] = edit.saved_scalars[type];
 			replace.glow_params[tmap_index * TM_NUM_TYPES + type] = edit.saved_glow[type];
+			replace.from_material[tmap_index * TM_NUM_TYPES + type] = edit.saved_from_material[type];
 		}
 	}
 
@@ -157,11 +202,7 @@ void reset_edit(material_edit& edit, polymodel_instance* pmi, int tmap_index)
 	release_saved_handles(edit);
 	release_owned_bitmaps(edit);
 	edit.modified = false;
-	edit.current = edit.original;
-	for (int type = 0; type < TM_NUM_TYPES; type++) {
-		strcpy_s(edit.slots[type].file_buffer, edit.current.maps[type].file.c_str());
-		edit.slots[type].curve = scalar_curve_state();
-	}
+	restore_original(edit);
 }
 
 // Show the controls of one slot. Returns true if the user changed the slot.
@@ -170,9 +211,12 @@ bool build_slot_editor(texture_material_slot& slot, slot_edit& state, const char
 	bool changed = false;
 	ImGui::PushID(id_prefix);
 
-	int source = static_cast<int>(get_source(slot));
-	if (ImGui::Combo("Source", &source, Source_names, IM_ARRAYSIZE(Source_names))) {
-		switch (static_cast<slot_source>(source)) {
+	// Color is the last source, so a slot that cannot have a color leaves it out
+	const int num_sources = texture_material_slot_allows_color(type) ? IM_ARRAYSIZE(Source_names) : IM_ARRAYSIZE(Source_names) - 1;
+	int source = static_cast<int>(state.source);
+	if (ImGui::Combo("Source", &source, Source_names, num_sources)) {
+		state.source = static_cast<slot_source>(source);
+		switch (state.source) {
 		case slot_source::None:
 			slot.file.clear();
 			slot.has_color = false;
@@ -197,7 +241,10 @@ bool build_slot_editor(texture_material_slot& slot, slot_edit& state, const char
 			slot.color.xyz.z = rgb[2];
 			changed = true;
 		}
-	} else if (!slot.file.empty() || get_source(slot) == slot_source::File) {
+		if (type == TM_SPEC_GLOSS_TYPE && ImGui::SliderFloat("Gloss", &slot.gloss, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp)) {
+			changed = true;
+		}
+	} else if (state.source == slot_source::File) {
 		// the file is loaded when the user leaves the field, not after every key
 		ImGui::InputText("File", state.file_buffer, IM_ARRAYSIZE(state.file_buffer));
 		if (ImGui::IsItemDeactivatedAfterEdit()) {
@@ -232,6 +279,7 @@ bool build_slot_editor(texture_material_slot& slot, slot_edit& state, const char
 	}
 
 	ImGui::PopID();
+	state.touched |= changed;
 	return changed;
 }
 
@@ -245,6 +293,7 @@ void lab_material_editor_reset()
 	}
 	Edits.clear();
 	Edited_instance = -1;
+	Edited_model = -1;
 }
 
 void lab_material_editor_build(polymodel* pm, polymodel_instance* pmi)
@@ -253,13 +302,10 @@ void lab_material_editor_build(polymodel* pm, polymodel_instance* pmi)
 		return;
 
 	// a different model instance has different edits
-	if (Edited_instance != pmi->id) {
+	if (Edited_instance != pmi->id || Edited_model != pm->id || Edits.size() != static_cast<size_t>(pm->n_textures)) {
 		lab_material_editor_reset();
 		Edited_instance = pmi->id;
-	}
-	if (Edits.size() != static_cast<size_t>(pm->n_textures)) {
-		lab_material_editor_reset();
-		Edited_instance = pmi->id;
+		Edited_model = pm->id;
 		Edits.resize(pm->n_textures);
 	}
 
@@ -270,7 +316,7 @@ void lab_material_editor_build(polymodel* pm, polymodel_instance* pmi)
 		for (int i = 0; i < pm->n_textures; i++) {
 			auto& edit = Edits[i];
 			if (!edit.initialized)
-				init_edit(edit, pm, i);
+				init_edit(edit, pm, pmi, i);
 
 			SCP_string label;
 			sprintf(label, "%s%s###material%d", pm->maps[i].name.c_str(), edit.modified ? " (edited)" : "", i);
@@ -279,6 +325,8 @@ void lab_material_editor_build(polymodel* pm, polymodel_instance* pmi)
 			{
 				const char* kind = edit.original.pseudo ? "built from the texture files" : (texture_material_find_real(pm->maps[i].name.c_str()) != nullptr ? "defined by a .mat file" : "default");
 				ImGui::Text("Material '%s', %s", pm->maps[i].name.c_str(), kind);
+				if (edit.replaced)
+					ImGui::TextWrapped("This object replaces one or more maps. The slots show the replacements.");
 
 				bool changed = false;
 				for (const auto& entry : Slot_labels) {

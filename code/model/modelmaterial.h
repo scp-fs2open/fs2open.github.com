@@ -8,11 +8,21 @@ struct texture_material_slot {
 	SCP_string file;               // file name without extension; empty if the slot has no file
 	bool has_color = false;        // true if the slot is a single color
 	vec3d color = vmd_zero_vector; // red, green and blue in the range 0 to 1
+	float gloss = 0.6f;            // gloss of a color in the reflectance slot, 0 to 1; the default of the model shader
 	texture_scalar scalar;         // optional change over time
 	texture_glow_params glow;      // only the glow slot uses it
 
 	bool empty() const { return file.empty() && !has_color; }
+
+	// the alpha of the color bitmap; the shader reads the gloss from the alpha of a reflectance map
+	float ColorAlpha(int type) const { return type == TM_SPEC_GLOSS_TYPE ? gloss : 1.0f; }
 };
+
+// Return true if a slot can hold a single color. The shader does not read normal maps and utility maps as colors.
+inline bool texture_material_slot_allows_color(int type)
+{
+	return type != TM_NORMAL_TYPE && type != TM_MISC_TYPE;
+}
 
 // A texture material definition, read from a .mat file in the maps directory.
 // The name of the .mat file (without extension) is the texture name that a model refers to.
@@ -47,12 +57,17 @@ const texture_material_def* texture_material_find_real(const char* name);
 //   new_id      the bitmap that the caller loaded for new_name, REPLACE_WITH_INVISIBLE, or -1
 // If the old name matched the diffuse slot and new_name is a material from a .mat file, the new material replaces all
 // maps of the model texture: a map that the material does not define is removed, and a color or scalar of the
-// material applies. In every other case only the matched slot changes, to new_id.
+// material applies. In every other case the matched slot changes to new_id. If that is the diffuse slot, the slots
+// that an earlier replacement material wrote go back to the maps of the model.
 void texture_material_apply_replacement(model_texture_replace& dest, int tmap_index, int slot, const char* new_name, int new_id);
 
-// Put every map of a material into a model_texture_replace, as texture_material_apply_replacement does for a real
-// material. The material does not have to be in the table of materials.
+// Put one map of a material into a model_texture_replace. type is the slot (a TM_* value).
 // If owned_color_bitmaps is not null, a color slot gets its own bitmap, and the handle is added to the list.
 // The caller must release these with model_release_color_bitmap. The replacement holds its own reference on each
 // color bitmap. Otherwise the colors share bitmaps.
-void texture_material_apply_def(model_texture_replace& dest, int tmap_index, const texture_material_def& def, SCP_vector<int>* owned_color_bitmaps = nullptr);
+void texture_material_apply_slot(model_texture_replace& dest, int tmap_index, int type, const texture_material_def& def, SCP_vector<int>* owned_color_bitmaps = nullptr);
+
+// Get the name that a texture replacement uses for one map of a model texture, in lowercase and without extension.
+// For a texture that a .mat file defines, this is the material name, with a suffix for each map other than the diffuse
+// map. For any other texture it is the file name of the map. Returns an empty string if the slot has no map.
+SCP_string texture_material_get_replace_name(const texture_map& tmap, int type);

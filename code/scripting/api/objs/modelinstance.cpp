@@ -64,6 +64,7 @@ ADE_INDEXER(l_ModelInstanceTextures, "number/string IndexOrTextureFilename", "Ge
 			pmi->texture_replace->reference(final_index, tdx != nullptr ? tdx->handle : -1);
 			pmi->texture_replace->scalars[final_index] = texture_scalar();
 			pmi->texture_replace->glow_params[final_index] = texture_glow_params();
+			pmi->texture_replace->from_material[final_index] = false;
 		}
 	}
 

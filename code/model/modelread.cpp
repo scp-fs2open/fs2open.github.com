@@ -3370,9 +3370,10 @@ void model_load_texture(polymodel *pm, int i, const char *file)
 	}
 
 	// load a slot of a .mat file: a single color becomes an in-memory texture, a file name loads an image
-	auto load_slot = [&](const texture_material_slot &slot, texture_info *ti) {
+	auto load_slot = [&](int type, texture_info *ti) {
+		const auto &slot = mat->maps[type];
 		if (slot.has_color)
-			ti->LoadColor(slot.color, pm->filename);
+			ti->LoadColor(slot.color, slot.ColorAlpha(type), pm->filename);
 		else if (!slot.file.empty())
 			ti->LoadTexture(slot.file.c_str(), pm->filename);
 
@@ -3383,7 +3384,7 @@ void model_load_texture(polymodel *pm, int i, const char *file)
 	// load one optional map from the material
 	auto load_map = [&](int type, texture_info *ti) {
 		ti->clear();
-		load_slot(mat->maps[type], ti);
+		load_slot(type, ti);
 	};
 
 	//WMC - IMPORTANT!!
@@ -3410,7 +3411,7 @@ void model_load_texture(polymodel *pm, int i, const char *file)
 			tmap->is_ambient = true;
 		}
 
-		load_slot(mat->maps[TM_BASE_TYPE], tbase);
+		load_slot(TM_BASE_TYPE, tbase);
 		
 		if ( tbase->GetTexture() < 0 ) {
 			Warning(LOCATION, "Couldn't open texture '%s'\nreferenced by model '%s'\n", tmp_name, pm->filename);

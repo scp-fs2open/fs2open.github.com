@@ -105,6 +105,7 @@ add_file_folder("mod"
 )
 
 add_file_folder("model"
+    model/test_modelmaterial.cpp
     model/test_modelread.cpp
     model/test_scalar_curve.cpp
 )
