@@ -1,4 +1,5 @@
 
+#include "executor/global_executors.h"
 #include "scripting/ScriptingTestFixture.h"
 
 class ScriptingAsyncTest : public test::scripting::ScriptingTestFixture {
@@ -64,4 +65,14 @@ TEST_F(ScriptingAsyncRunTest, runWithResolvedAwait)
 TEST_F(ScriptingAsyncRunTest, runWithErroredAwait)
 {
 	this->EvalTestScript();
+}
+
+// assumes no earlier test left the game state stack running; a test that starts it has to tear it down
+TEST_F(ScriptingAsyncRunTest, runOnFrameExecutorWithoutGameState)
+{
+	this->EvalTestScript();
+
+	executor::OnFrameExecutor->process();
+
+	ASSERT_TRUE(_state->EvalString("assert(function_was_run and asyncPromise:isResolved())"));
 }
