@@ -96,10 +96,9 @@ void add_net_button_info(net_player *p, button_info *bi, int unique_id);
 void multi_maybe_send_ship_status();
 
 /**
- * @brief Applies a shield or ETS key to this client's own ship at once and queues it for the server
- * @return false if the key has to wait for the server instead
+ * @brief Queues a key for the server, and applies a shield or ETS key to this client's own ship at once
  */
-bool multi_client_press_ship_key(int key);
+void multi_client_press_critical_key(int key);
 
 /**
  * @brief Forgets this client's unsent keys and its unconfirmed shield and ETS keys
@@ -108,9 +107,9 @@ void multi_client_clear_ship_keys();
 
 /**
  * @brief Drops the unconfirmed keys the server has now applied
- * @return false if this update is older than one already used, so its shields and energy are out of date
+ * @return false if a newer update was already used, so the shields and energy in this one are out of date
  */
-bool multi_client_confirm_ship_keys(int button_packet);
+bool multi_client_confirm_ship_keys(ushort update_id, int button_packet);
 
 /**
  * @brief Puts the keys the server hasn't applied yet back on top of the shields and energy it just sent

@@ -4356,20 +4356,14 @@ void process_ship_weapon_change( ubyte *data, header *hinfo )
 	}
 }
 	
-	// ship status change procedure
-// 1.) <client> - Client runs through the normal button_function procedure. Any remaining control bits are implied as being
-//                server critical.
-// 2.) <client> - Client puts this button_info item into his last_buttons array and sends a bunch of SHIP_STATUS packets 
-//                for added redundancy.
-// 3.) <server> - Receives the packet. Checks to see if the net_player on his side already has this one defined. If so, it
-//                ignores as a repeat packet. Otherwise it puts it in the last_buttons array for the net_player
-// 4.) <server> - Server applies the command on his side (with multi_apply_ship_status(...) and sends the ack (also a SHIP_STATUS) 
-//                back to the client. Also sends multiple times for redundancy
-// 5.) <client> - Receives the packet back. Does a lookup into his last_buttons array. If he finds the match, apply the functions
-//                and remove the item from the list. If no match is found it means that either he has received an ack, has acted
-//                on it and removed it, or that it has been "timed out" and replaced by a newer button_info.
+// ship status change procedure
+// 1.) <client> - button_function_critical queues each key, and applies shield and ETS keys to the client's own ship at once
+// 2.) <client> - Sends the frame's queued keys in one reliable packet with its own id
+// 3.) <server> - Applies the keys, and sends back the ones that aren't shield or ETS keys
+// 4.) <client> - Applies the keys that come back
+// 5.) <server> - Each client update carries the id of the last key packet applied, so the client knows which of its shield
+//                and ETS keys the values in that update include
 
-#define SHIP_STATUS_REPEAT 2
 void send_ship_status_packet(net_player *pl, button_info *bi, int id)
 {
 	int idx, temp;
@@ -7379,6 +7373,9 @@ void send_client_update_packet(net_player *pl)
 		// add his energy level for guns
 		ADD_FLOAT(shipp->weapon_energy);
 
+		pl->s_info.client_update_id++;
+		ADD_USHORT(pl->s_info.client_update_id);
+
 		// the last of his key packets that the shields and energy above include
 		ADD_INT(pl->s_info.last_button_packet);
 
@@ -7440,7 +7437,7 @@ void process_client_update_packet(ubyte *data, header *hinfo)
 		ship_subsys *subsysp;
 		object *objp;
 		int i;
-		ushort n_subsystems, ship_ets;
+		ushort n_subsystems, update_id, ship_ets;
 		int button_packet;
 		short s_val;
 
@@ -7467,6 +7464,7 @@ void process_client_update_packet(ubyte *data, header *hinfo)
 		// add his energy level for guns
 		GET_FLOAT(weapon_energy);
 
+		GET_USHORT(update_id);
 		GET_INT(button_packet);
 		GET_USHORT(ship_ets);
 		
@@ -7487,7 +7485,7 @@ void process_client_update_packet(ubyte *data, header *hinfo)
 		// assign the above information to my ship, assuming that I can find it!  Ingame joiners might get this
 		// packet because of delay between reliable packet acknowledging my ingame ship and the start of these
 		// UDP client update packets.  Only read this info if I have a ship.
-		if ( !(Net_player->flags & NETINFO_FLAG_INGAME_JOIN) && (Player_ship != NULL) && (Player_obj != NULL) && (Net_player != NULL)) {			
+		if ( !(Net_player->flags & NETINFO_FLAG_INGAME_JOIN) && (Player_ship != NULL) && (Player_obj != NULL) && (Player_obj->type == OBJ_SHIP) && (Net_player != NULL)) {
 			shipp = Player_ship;
 			objp = Player_obj;
 			sip = &Ship_info[shipp->ship_info_index];
@@ -7495,8 +7493,8 @@ void process_client_update_packet(ubyte *data, header *hinfo)
 			fl_val = hull_percent * shipp->ship_max_hull_strength / 100.0f;
 			objp->hull_strength = fl_val;
 
-			// updates can arrive out of order, and an older one would undo a key that was already confirmed
-			if (multi_client_confirm_ship_keys(button_packet)) {
+			// updates can arrive out of order, and an older one would bring back old settings for a moment
+			if (multi_client_confirm_ship_keys(update_id, button_packet)) {
 				float max_quad = shield_get_max_quad(objp);
 				for ( i = 0; i < n_quadrants; i++ ) {
 					fl_val = (shield_percent[i] * max_quad / 100.0f);

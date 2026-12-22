@@ -6382,8 +6382,6 @@ void game_enter_state( int old_state, int new_state )
 			sound_env_set(&Game_sound_env);
 			joy_ff_mission_init(Ship_info[Player_ship->ship_info_index].rotation_time);
 
-			multi_client_clear_ship_keys();
-			
 			io::mouse::CursorManager::get()->showCursor(false, true);
 
 			tracing::async::begin(tracing::MainFrame, tracing::MainFrameScope);

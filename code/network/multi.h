@@ -92,8 +92,8 @@ class player;
 //                          or spawn delay reserves a different number, and can land on the other side of the
 //                          300-child limit for multiplayer loadout weapons
 //              12/20/2026 - Chat messages can be 250 characters; older builds stop on more than 124
-//              12/22/2026 - Client updates carry the id of the last key packet the server applied, and the ship's ETS
-//                          settings; clients apply their own shield and ETS keys, which the server no longer echoes
+//              12/22/2026 - Client updates carry their own id, the id of the last key packet the server applied, and the
+//                          ship's ETS settings; clients apply their own shield and ETS keys, which the server no longer echoes
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64
@@ -431,6 +431,7 @@ typedef struct net_player_server_info {
 	fix				last_buttons_time[BUTTON_INFO_SAVE_COUNT];//
 	int				num_last_buttons;									//
 	int				last_button_packet;								// id of the last SHIP_STATUS_CHANGE received from this player
+	ushort			client_update_id;									// id of the last CLIENT_UPDATE with ship info sent to this player
 	UI_TIMESTAMP	last_full_update_time;							// time when server last updated this player position/orientation
 	int				xfer_handle;										// handle to the file xfer handle (-1 if no file xfer is taking place)
 	UI_TIMESTAMP	kick_timestamp;									// timestamp with which we'll disconnect a player if he hasn't reponded to a kick packet
@@ -486,6 +487,7 @@ typedef struct net_player_server_info {
 		memset(&last_buttons_time, 0, sizeof(last_buttons_time));
 		num_last_buttons = 0;
 		last_button_packet = 0;
+		client_update_id = 0;
 		xfer_handle = -1;
 		kick_reason = 0;
 		reliable_connect_time = -1;
@@ -568,6 +570,9 @@ typedef struct net_player {
 		last_heard_time = 0;
 
 		memset(&p_info, 0, sizeof(net_player_info));
+
+		// a client counts its key packets from the start each time it joins
+		s_info.last_button_packet = 0;
 
 		sv_bytes_sent = 0;
 		sv_last_pl = 0;
