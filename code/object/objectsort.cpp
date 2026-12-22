@@ -252,7 +252,7 @@ void obj_render_all(const std::function<void(object*)>& render_function, bool *d
 	gr_zbuffer_set( GR_ZBUFF_FULL );	
 
 	bool full_neb = is_full_nebula();
-	bool c_viewer = (!Viewer_mode || (Viewer_mode & VM_PADLOCK_ANY) || (Viewer_mode & VM_OTHER_SHIP) || (Viewer_mode & VM_TRACK));
+	bool c_viewer = viewer_mode_is_cockpit();
 
 	// now draw them
 	// only render models in this loop in order to minimize state changes

@@ -361,6 +361,51 @@ struct fxaa_data {
 	float pad[2];
 };
 
+// Keep in sync with the literal array size in lensflare-v.sdr / lensflare-f.sdr!
+constexpr int MAX_LENS_FLARE_INSTANCES = 64;
+
+// The kind of an instance, in center.w. Keep in sync with lensflare-v.sdr / lensflare-f.sdr!
+constexpr float LENS_QUAD_GHOST = 0.0f;
+constexpr float LENS_QUAD_STARBURST = 1.0f;
+constexpr float LENS_QUAD_STREAK = 2.0f;
+
+// One quad of the lens flare pass. The meaning of the fields depends on the kind:
+//
+//                center            halfext           apscale/apoff     color
+//   GHOST      centre along      half-extent       aperture-plane    intensity
+//              the flare axis                      parametrization
+//   STARBURST  x = sun image     x = half-extent   unused            intensity
+//   STREAK     x = sun image     x = half-length   unused            tint
+//                                y = half-thickness
+//
+// For a ghost, xyz are the values for red, green and blue. All lengths are in mm on the sensor.
+struct lens_flare_instance_data {
+	vec4 center;   // w = LENS_QUAD_*
+	vec4 halfext;
+	vec4 apscale;
+	vec4 apoff;
+	vec4 color;
+};
+
+struct lens_flare_data {
+	vec2d axis;      // unit flare axis in sensor space (sun -> screen center line)
+	vec2d ndc_scale; // sensor units -> NDC (x, y incl. aspect)
+
+	vec4 tint;       // rgb = sun color * visibility * lens intensity
+
+	// The shaders do not read this. It makes a captured frame readable.
+	int n_instances;
+	float squeeze; // anamorphic horizontal stretch of every footprint, 1.0 = spherical
+	float pad[2];
+
+	lens_flare_instance_data instances[MAX_LENS_FLARE_INSTANCES];
+};
+
+// lensflare-v.sdr and lensflare-f.sdr have a copy of this layout, which the compiler cannot check
+static_assert(sizeof(lens_flare_data) == 48 + 80 * MAX_LENS_FLARE_INSTANCES,
+	"lens_flare_data no longer matches its std140 layout -- update the genericData block in "
+	"lensflare-v.sdr and lensflare-f.sdr to match, then fix this size");
+
 struct fog_data {
 	vec3d fog_color;
 	float fog_start;

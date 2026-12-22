@@ -91,6 +91,12 @@ extern GameLevelState Game_level_state;
 
 extern int Viewer_mode;
 
+// Whether the camera is inside the ship of the viewer. The renderer then draws that ship as a cockpit.
+inline bool viewer_mode_is_cockpit()
+{
+	return !Viewer_mode || (Viewer_mode & (VM_PADLOCK_ANY | VM_OTHER_SHIP | VM_TRACK));
+}
+
 extern int Game_restoring;		// If set, this means we are restoring data from disk
 
 // The detail level.  Anything below zero draws simple models earlier than it
