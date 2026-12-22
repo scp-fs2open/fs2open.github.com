@@ -4420,10 +4420,10 @@ struct SpawnLayoutContext
 
 // Mines and local SSMs stop aging, and the peaks of a life curve or a difficulty's countermeasure scale are not known
 // here. A spawned weapon can live 1 + lifetime_variation_factor_when_child longer, and a locked homing one longer again.
-static int64_t spawned_weapon_own_life(const weapon_info& wi)
+static int64_t spawned_weapon_own_life(const weapon_info& wi, bool ignore_life_curve = false)
 {
 	if (wi.is_mine() || wi.wi_flags[Weapon::Info_Flags::Local_ssm] || wi.wi_flags[Weapon::Info_Flags::Cmeasure] ||
-		wi.weapon_launch_curves.has_curve(weapon_info::WeaponLaunchCurveOutputs::LIFE_MULT))
+		(!ignore_life_curve && wi.weapon_launch_curves.has_curve(weapon_info::WeaponLaunchCurveOutputs::LIFE_MULT)))
 	{
 		return SPAWN_LIFE_UNBOUNDED;
 	}
@@ -4433,13 +4433,6 @@ static int64_t spawned_weapon_own_life(const weapon_info& wi)
 		life *= LOCKED_HOMING_EXTENDED_LIFE_FACTOR;
 	}
 	return static_cast<int64_t>(life * MILLISECONDS_PER_SECOND);
-}
-
-// the spawn rate curves +Delay adds never rise above 1; any other curve can raise the rate
-static bool spawn_rate_can_rise(const weapon_info& wi)
-{
-	const auto rate_curves = wi.weapon_curves.curve_count(weapon_info::WeaponCurveOutputs::SPAWN_RATE_MULT);
-	return rate_curves > static_cast<size_t>(wi.spawn_delay_curves);
 }
 
 // failure substitution can swap in another weapon, which can have its own substitute
@@ -4490,27 +4483,14 @@ static int64_t spawned_weapon_longest_life(int weapon_index, SpawnLayoutContext&
 	return life;
 }
 
-static int compute_spawn_signature_span(int weapon_index, SpawnLayoutContext& ctx);
-
-// a child's slot also holds what the child reserves for its own children; a child short of signatures leaves its
-// parent short too
-static int spawn_child_width(int child, SpawnLayoutContext& ctx, bool& capped)
-{
-	int widest = 0;
-	for (const int candidate : spawn_child_candidates(child))
-	{
-		widest = std::max(widest, compute_spawn_signature_span(candidate, ctx));
-		capped |= Weapon_info[candidate].spawn_signatures_capped;
-	}
-	return 1 + widest;
-}
-
 // batches k and k + capacity share slots, which is safe once batch k's children and their descendants are dead, or
 // once the parent can no longer reach batch k + capacity; a rate curve that can rise is sized as if it stayed at 1
 static int64_t spawn_ring_capacity(const weapon_info& wi, const spawn_weapon_info& spawn, SpawnLayoutContext& ctx,
 	bool& capped)
 {
-	capped |= spawn_rate_can_rise(wi);
+	// the spawn rate curves +Delay adds never rise above 1; any other curve can raise the rate
+	const auto rate_curves = wi.weapon_curves.curve_count(weapon_info::WeaponCurveOutputs::SPAWN_RATE_MULT);
+	capped |= rate_curves > static_cast<size_t>(wi.spawn_delay_curves);
 	int64_t children_life = 0;
 	for (const int child : spawn_child_candidates(spawn.spawn_wep_index))
 	{
@@ -4519,9 +4499,16 @@ static int64_t spawn_ring_capacity(const weapon_info& wi, const spawn_weapon_inf
 			? SPAWN_LIFE_UNBOUNDED
 			: std::max(children_life, life);
 	}
+	int64_t parent_life = spawned_weapon_own_life(wi);
+	if ((children_life == SPAWN_LIFE_UNBOUNDED) && (parent_life == SPAWN_LIFE_UNBOUNDED))
+	{
+		// a life curve on the parent is also sized as if it stayed at 1, so this ring leaves the others their share
+		parent_life = spawned_weapon_own_life(wi, true);
+		capped = true;
+	}
 	const int64_t interval_ms = std::max<int64_t>(1, fl2i(spawn.spawn_interval * MILLISECONDS_PER_SECOND));
 	int64_t capacity = SPAWN_LIFE_UNBOUNDED;
-	for (const int64_t life : {children_life, spawned_weapon_own_life(wi)})
+	for (const int64_t life : {children_life, parent_life})
 	{
 		if (life != SPAWN_LIFE_UNBOUNDED)
 		{
@@ -4560,11 +4547,23 @@ static int compute_spawn_signature_span(int weapon_index, SpawnLayoutContext& ct
 	wi.spawn_signatures_capped = false;
 
 	bool capped = false;
+	// a child's slot also holds what the child reserves for its own children; a child short of signatures leaves its
+	// parent short too
+	const auto child_width = [&](int child) {
+		int widest = 0;
+		for (const int candidate : spawn_child_candidates(child))
+		{
+			widest = std::max(widest, compute_spawn_signature_span(candidate, ctx));
+			capped |= Weapon_info[candidate].spawn_signatures_capped;
+		}
+		return 1 + widest;
+	};
+
 	int64_t detonation_slots = 0;
 	for (int i = 0; i < wi.num_spawn_weapons_defined; i++)
 	{
 		auto& spawn = wi.spawn_info[i];
-		spawn.spawn_slot_width = spawn_child_width(spawn.spawn_wep_index, ctx, capped);
+		spawn.spawn_slot_width = child_width(spawn.spawn_wep_index);
 		const int64_t count = std::max(0, static_cast<int>(spawn.spawn_count));
 		const int64_t batch_slots = count * spawn.spawn_slot_width;
 		capped |= batch_slots > MAX_SPAWN_SIGNATURE_SPAN;

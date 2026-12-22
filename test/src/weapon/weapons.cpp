@@ -380,6 +380,25 @@ TEST_F(SpawnSignatureLayoutTest, a_rate_curve_beyond_the_delay_ones_is_sized_fro
 	EXPECT_TRUE(Weapon_info[sped_up].spawn_signatures_capped);
 }
 
+TEST_F(SpawnSignatureLayoutTest, a_parent_with_a_life_curve_is_sized_from_its_lifetime_only_when_its_children_have_no_limit)
+{
+	const int parent = add_weapon(10.0f);
+	Weapon_info[parent].weapon_launch_curves.add_curve("Distance to Target", weapon_info::WeaponLaunchCurveOutputs::LIFE_MULT, modular_curves_entry{0});
+	const int mine = add_weapon(1.0f);
+	Weapon_info[mine].wi_flags.set(Weapon::Info_Flags::Mine);
+	const int streak = add_weapon(20.0f);
+	add_spawn(parent, mine, 1, 0.5f);
+	add_spawn(parent, streak, 1, 0.5f);
+
+	compute_spawn_signature_spans();
+
+	const auto& wi = Weapon_info[parent];
+	// the mines take the parent's 10 s * 1.2: (12000 + 2000) / 500 + 1 = 29; the streaks keep their own 20 s * 1.2
+	EXPECT_EQ(wi.spawn_info[0].spawn_batch_capacity, 29);
+	EXPECT_EQ(wi.spawn_info[1].spawn_batch_capacity, 53);
+	EXPECT_TRUE(wi.spawn_signatures_capped);
+}
+
 TEST_F(SpawnSignatureLayoutTest, unbounded_rings_share_what_bounded_rings_leave_whatever_the_table_order)
 {
 	const int parent = add_weapon(1.0f);
@@ -449,7 +468,7 @@ TEST_F(SpawnSignatureLayoutTest, a_large_batch_and_a_small_ring_keep_inside_the_
 	EXPECT_TRUE(wi.spawn_signatures_capped);
 }
 
-TEST_F(SpawnSignatureLayoutTest, bounded_rings_too_big_for_the_budget_share_it_in_proportion)
+TEST_F(SpawnSignatureLayoutTest, bounded_rings_too_big_for_the_budget_share_it_equally)
 {
 	const int parent = add_weapon(60.0f);
 	const int missile = add_weapon(30.0f);
