@@ -21671,37 +21671,58 @@ void ship_render_set_animated_effect(model_render_params *render_info, ship *shi
 	}
 }
 
+// Look for a warping ship, whether for me or for anybody I'm docked with. Returns nullptr if there is none, or
+// if it does not affect how the ship is drawn.
+static ship* ship_get_warping_ship(object* objp)
+{
+	dock_function_info dfi;
+	dock_evaluate_all_docked_objects(objp, &dfi, ship_find_warping_ship_helper);
+	if ( !dfi.maintained_variables.bool_value )
+		return nullptr;
+
+	ship* warp_shipp = &Ships[dfi.maintained_variables.objp_value->instance];
+
+	// This is a hack to make ships using the hyperspace warpin type to
+	// render even in stage 1, which is used for collision detection
+	// purposes -zookeeper
+	if ( Warp_params[warp_shipp->warpin_params_index].warp_type == WT_HYPERSPACE )
+		return nullptr;
+
+	return warp_shipp;
+}
+
+static bool ship_thrusters_are_on(ship* shipp)
+{
+	return !(shipp->flags[Ship_Flags::Disabled]) && !ship_subsys_disrupted(shipp, SUBSYSTEM_ENGINE)
+		&& !(shipp->flags[Ship_Flags::No_thrusters]);
+}
+
+bool ship_thruster_glow_is_drawn(object* objp)
+{
+	ship* shipp = &Ships[objp->instance];
+
+	if ( shipp->flags[Ship_Flags::Cloaked] || shipp->large_ship_blowup_index >= 0 || !ship_thrusters_are_on(shipp) )
+		return false;
+
+	// model_queue_render_thrusters() draws nothing without one of these
+	if ( shipp->thruster_glow_bitmap < 0 && shipp->thruster_secondary_glow_bitmap < 0 && shipp->thruster_tertiary_glow_bitmap < 0 )
+		return false;
+
+	const ship* warp_shipp = ship_get_warping_ship(objp);
+	return warp_shipp == nullptr || !warp_shipp->flags[Ship_Flags::Arriving_stage_1];
+}
+
 void ship_render(object* obj, model_draw_list* scene)
 {
 	int num = obj->instance;
 	ship *shipp = &Ships[num];
 	ship_info *sip = &Ship_info[Ships[num].ship_info_index];
-	ship *warp_shipp = nullptr;
-	bool is_first_stage_arrival = false;
-	bool show_thrusters = (!shipp->flags[Ship_Flags::No_thrusters]);
-	dock_function_info dfi;
 
 	MONITOR_INC( NumShipsRend, 1 );
 
-	// look for a warping ship, whether for me or for anybody I'm docked with
-	dock_evaluate_all_docked_objects(obj, &dfi, ship_find_warping_ship_helper);
+	ship *warp_shipp = ship_get_warping_ship(obj);
 
-	// if any docked objects are set to stage 1 arrival then set bool
-	if ( dfi.maintained_variables.bool_value ) {
-		warp_shipp = &Ships[dfi.maintained_variables.objp_value->instance];
-
-		is_first_stage_arrival = warp_shipp->flags[Ship_Flags::Arriving_stage_1];
-
-		// This is a hack to make ships using the hyperspace warpin type to
-		// render even in stage 1, which is used for collision detection
-		// purposes -zookeeper
-		if ( Warp_params[warp_shipp->warpin_params_index].warp_type == WT_HYPERSPACE ) {
-			warp_shipp = nullptr;
-			is_first_stage_arrival = false;
-		}
-	}
-
-	if ( is_first_stage_arrival ) {
+	if ( warp_shipp != nullptr && warp_shipp->flags[Ship_Flags::Arriving_stage_1] ) {
 		//WMC - Draw animated warp effect (ie BSG thingy)
 		//WMC - based on Bobb's secondary thruster stuff
 		//which was in turn based on the beam code.
@@ -21762,7 +21783,7 @@ void ship_render(object* obj, model_draw_list* scene)
 	ship_render_batch_thrusters(obj);
 
 	
-	if ( !(shipp->flags[Ship_Flags::Disabled]) && !ship_subsys_disrupted(shipp, SUBSYSTEM_ENGINE) && show_thrusters) {
+	if ( ship_thrusters_are_on(shipp) ) {
 		mst_info mst;
 
 		ship_set_thruster_info(&mst, obj, shipp, sip);

@@ -1806,6 +1806,9 @@ extern void change_ship_type(int n, int ship_type, int by_sexp = 0);
 extern void ship_process_pre( object * objp, float frametime );
 extern void ship_process_post( object * objp, float frametime );
 extern void ship_render( object * obj, model_draw_list * scene );
+
+// Whether ship_render() draws engine glows for this ship. This does not examine the engine banks.
+extern bool ship_thruster_glow_is_drawn(object* objp);
 // whether this ship class shows a cockpit at all: it has a cockpit model and the player hasn't turned cockpits off
 extern bool ship_cockpit_enabled(const ship_info* sip);
 // whether the cockpit model is rendered for this ship class when it is the viewer

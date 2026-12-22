@@ -151,11 +151,17 @@ struct film_image {
 };
 
 // Project a source onto the film gate. Returns false when the source is not on the sensor side.
+//
+// theta assumes a source at infinity. This is an approximation for a nozzle or a muzzle.
 bool project_source(const flare_source& src, const film_gate& gate, float efl, film_image* out)
 {
 	vertex vex;
 	memset(&vex, 0, sizeof(vertex));
-	g3_rotate_faraway_vertex(&vex, &src.pos);
+	if (src.at_infinity) {
+		g3_rotate_faraway_vertex(&vex, &src.pos);
+	} else {
+		g3_rotate_vertex(&vex, &src.pos);
+	}
 
 	if (vex.codes & CC_BEHIND) {
 		return false;
@@ -433,6 +439,7 @@ void lens_flare_reset_for_level()
 {
 	Mission_lens = Default_lens;
 	lens_flare_clear_lab_lens();
+	lens_flare_lab_thruster_flare().reset();
 	Overrides.clear();
 	Tuning = lens_flare_tuning();
 	Logged_lens = -2;
@@ -556,7 +563,7 @@ void emit_streak(generic_data::lens_flare_instance_data& inst, const lens_system
 // Write the quads of one source into a uniform block and return their number. `sdist` is the
 // distance of its image from the sensor centre in mm, `theta` its paraxial field angle.
 static int pack_source_instances(const lens_system& lens, const lens_settings& set, float theta, float sdist,
-	generic_data::lens_flare_data* out)
+	bool with_ghosts, generic_data::lens_flare_data* out)
 {
 	// The starburst and the streak reserve their slots, so the ghosts cannot use them
 	const bool wants_starburst = set.starburst;
@@ -568,11 +575,13 @@ static int pack_source_instances(const lens_system& lens, const lens_settings& s
 		MIN(generic_data::MAX_LENS_FLARE_INSTANCES - reserved, MAX(set.max_ghosts, 0));
 
 	int count = 0;
-	for (const auto& ghost : lens.ghosts) {
-		if (count >= ghost_budget) {
-			break;
+	if (with_ghosts) {
+		for (const auto& ghost : lens.ghosts) {
+			if (count >= ghost_budget) {
+				break;
+			}
+			emit_ghost(out->instances[count++], lens, set, ghost, theta);
 		}
-		emit_ghost(out->instances[count++], lens, set, ghost, theta);
 	}
 	if (wants_starburst) {
 		emit_starburst(out->instances[count++], lens, set, sdist);
@@ -596,6 +605,52 @@ void lens_flare_clear_frame()
 {
 	Frame_draws.clear();
 	Sun_starburst_coverage.clear();
+}
+
+bool lens_flare_point_visible(const vec3d& world_pos)
+{
+	vec3d to_source;
+	vm_vec_sub(&to_source, &world_pos, &Eye_position);
+	const float dist = vm_vec_normalize_safe(&to_source, true);
+
+	// The source is on the hull of its own ship. Stop the ray just before it, so that the ray
+	// does not hit that hull at the source itself.
+	constexpr float SURFACE_OFFSET = 0.1f;
+	if (dist <= 2.0f * SURFACE_OFFSET) {
+		return true;
+	}
+	return !shipfx_eye_in_shadow_dir(&Eye_position, occlusion_exclude(), &to_source, dist - SURFACE_OFFSET);
+}
+
+void lens_flare_commit_candidates(SCP_vector<flare_source>& out, SCP_vector<flare_source>& candidates, int budget)
+{
+	// project_source() rejects a source behind the camera, so it must not use a slot or a raycast
+	candidates.erase(std::remove_if(candidates.begin(), candidates.end(),
+						 [](const flare_source& src) {
+							 vec3d to_src = src.pos;
+							 if (!src.at_infinity) {
+								 vm_vec_sub2(&to_src, &Eye_position);
+							 }
+							 return vm_vec_dot(&to_src, &Eye_matrix.vec.fvec) <= 0.0f;
+						 }),
+		candidates.end());
+
+	if (budget <= 0 || candidates.empty()) {
+		return;
+	}
+
+	// Rank only the part of the list that the raycast limit below can reach
+	const size_t max_tests = std::min(candidates.size(), static_cast<size_t>(budget) * LENS_FLARE_RAYCASTS_PER_SLOT);
+	std::partial_sort(candidates.begin(), candidates.begin() + max_tests, candidates.end(),
+		[](const flare_source& a, const flare_source& b) { return a.intensity > b.intensity; });
+
+	int committed = 0;
+	for (size_t i = 0; i < max_tests && committed < budget; i++) {
+		if (lens_flare_point_visible(candidates[i].pos)) {
+			out.push_back(candidates[i]);
+			committed++;
+		}
+	}
 }
 
 namespace {
@@ -630,13 +685,21 @@ void gather_sun_sources(SCP_vector<flare_source>& out, float dt, bool snap)
 
 		flare_source src;
 		src.pos = sun_pos;
+		src.at_infinity = true;
 		src.color = sun_light->color;
 		src.intensity = sun_light->intensity * total_vis;
 		src.visibility = total_vis;
+		src.kind = flare_source_kind::sun;
 		src.index = sun_n;
 		out.push_back(src);
 	}
 }
+
+// Each source costs a uniform block of some kilobytes and a draw call. LENS_FLARE_UBO_SLOTS in
+// VulkanPostProcessingLensFlare.cpp must hold these and the suns, for each scene render of a frame.
+constexpr int MAX_THRUSTER_SOURCES = 32;
+
+constexpr int MAX_BEAM_SOURCES = 8;
 
 } // namespace
 
@@ -679,6 +742,8 @@ void lens_flare_frame_update()
 	static SCP_vector<flare_source> sources;
 	sources.clear();
 	gather_sun_sources(sources, dt, snap);
+	lens_flare_gather_thruster_sources(sources, MAX_THRUSTER_SOURCES);
+	lens_flare_gather_beam_sources(sources, MAX_BEAM_SOURCES);
 	if (sources.empty()) {
 		return;
 	}
@@ -711,12 +776,13 @@ void lens_flare_frame_update()
 		out->tint.xyzw.z = src.color.xyz.z * tint_scale;
 		out->tint.xyzw.w = 0.0f;
 
-		int count = pack_source_instances(lens, settings, image.theta, image.dist_mm, out);
+		int count = pack_source_instances(lens, settings, image.theta, image.dist_mm, src.draw_ghosts, out);
 		if (count == 0) {
 			continue;
 		}
 
 		lens_flare_draw draw;
+		draw.kind = src.kind;
 		draw.source_index = src.index;
 		draw.instances = count;
 		draw.data = out;
@@ -725,7 +791,9 @@ void lens_flare_frame_update()
 		draw.output_scale = out_scale;
 		Frame_draws.push_back(draw);
 
-		Sun_starburst_coverage[src.index] = lens_flare_starburst_coverage(lens, settings, src.intensity);
+		if (src.kind == flare_source_kind::sun) {
+			Sun_starburst_coverage[src.index] = lens_flare_starburst_coverage(lens, settings, src.intensity);
+		}
 	}
 
 	if (!Frame_draws.empty() && lens_idx != Logged_lens) {

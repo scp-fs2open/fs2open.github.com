@@ -19,7 +19,8 @@ namespace graphics::vulkan {
 // ===== Physically-based lens flare pass =====
 
 namespace {
-// One slot for each flare source of each scene render in a frame.
+// One slot for each flare source of each scene render in a frame. The limits of the sources are
+// MAX_THRUSTER_SOURCES and MAX_BEAM_SOURCES in lens_flare.cpp.
 constexpr uint32_t LENS_FLARE_UBO_SLOTS = 128;
 } // namespace
 

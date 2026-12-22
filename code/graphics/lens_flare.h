@@ -281,6 +281,10 @@ struct lens_flare_tuning {
 	// The maximum brightness of the flare in HDR output, as a multiple of paper white. It
 	// does not change SDR output.
 	float hdr_headroom = 2.5f;
+
+	// Whether a thruster flare draws ghosts. Off by default, because a frame can have dozens
+	// of nozzles, and their ghosts are expensive and look like noise.
+	bool thruster_ghosts = false;
 };
 
 lens_flare_tuning& lens_flare_get_tuning();
@@ -325,6 +329,12 @@ float lens_flare_sun_starburst_coverage(int sun_n);
 // legacy $Flare: sprites are not drawn.
 bool lens_flare_pass_covers_sun(int sun_n);
 
+enum class flare_source_kind {
+	sun,
+	thruster,
+	beam,
+};
+
 // The part of the render target that the scene occupies, as fractions of its size, with the
 // origin at the top left. It is not the full target when the scene has a clip rectangle.
 struct lens_flare_viewport {
@@ -341,7 +351,8 @@ struct lens_flare_draw {
 	const generic_data::lens_flare_data* data = nullptr;
 
 	// Diagnostics for the lab
-	int source_index = -1;     // sun index
+	flare_source_kind kind = flare_source_kind::sun;
+	int source_index = -1;     // sun index, or objnum of the ship or the beam
 	float visibility = 0.0f;   // the fade that is already part of the tint
 	float off_axis_deg = 0.0f; // paraxial field angle of the source
 	float output_scale = 1.0f; // SDR/HDR multiplier of this frame
@@ -354,10 +365,32 @@ void lens_flare_frame_update();
 // Publish an empty frame, for a scene render without a flare pass, for example an environment map.
 void lens_flare_clear_frame();
 
-// The draws from the last lens_flare_frame_update(). The render backends draw exactly these,
-// into lens_flare_get_frame_viewport().
+// The draws from the last lens_flare_frame_update(): suns, then thrusters, then beams. The
+// render backends draw exactly these, into lens_flare_get_frame_viewport().
 const SCP_vector<lens_flare_draw>& lens_flare_get_frame_draws();
 const lens_flare_viewport& lens_flare_get_frame_viewport();
+
+// ---- thruster flares ----
+
+// "$Thruster Flare:" of a species in species_defs.tbl. Each lit nozzle is one source.
+struct thruster_flare_info {
+	// The block in the table sets this. Without it, the engines of a species do not flare.
+	bool enabled = false;
+
+	// Brightness of a nozzle of radius r at a distance of 32r. It scales with the apparent size.
+	// The values are large because a nozzle at combat range looks much smaller than that. The
+	// afterburner value replaces the normal value.
+	float intensity = 6.0f;
+	float afterburner_intensity = 15.0f;
+
+	vec3d color = {{{1.0f, 1.0f, 1.0f}}}; // linear rgb
+};
+
+// The lab override of the settings of all species. lens_flare_reset_for_level() clears it.
+std::optional<thruster_flare_info>& lens_flare_lab_thruster_flare();
+
+// The settings in force for a species. An unknown species gets the defaults, thus "off".
+thruster_flare_info lens_flare_thruster_settings(int species_idx);
 
 // ---- internals exposed for unit testing ----
 
