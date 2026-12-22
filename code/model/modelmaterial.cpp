@@ -29,6 +29,11 @@ const mat_keyword Mat_keywords[] = {
 
 SCP_unordered_map<SCP_string, texture_material_def> Texture_materials;
 
+bool is_valid_pattern(const SCP_string& pattern)
+{
+	return !pattern.empty() && std::all_of(pattern.begin(), pattern.end(), [](char c) { return c >= 'a' && c <= 'z'; });
+}
+
 // Read the pattern of a +Scalar line and the optional +FPS, +Loop and +Autostart lines. If one is not valid, the scalar stays inactive.
 void parse_scalar(texture_scalar& scalar, const char* keyword, const char* filename)
 {
@@ -47,8 +52,7 @@ void parse_scalar(texture_scalar& scalar, const char* keyword, const char* filen
 	}
 
 	bool valid = true;
-	bool letters = std::all_of(result.pattern.begin(), result.pattern.end(), [](char c) { return c >= 'a' && c <= 'z'; });
-	if (result.pattern.empty() || !letters) {
+	if (!is_valid_pattern(result.pattern)) {
 		error_display(1, "+Scalar of %s in '%s' needs a pattern of the letters a to z. The scalar is ignored.", keyword, filename);
 		valid = false;
 	}
@@ -358,8 +362,8 @@ void texture_material_apply_replacement(model_texture_replace& dest, int tmap_in
 		if (slot == TM_BASE_TYPE) {
 			for (int i = base_index; i < base_index + TM_NUM_TYPES; i++) {
 				if (dest.from_material[i]) {
-					dest.animation_start[tmap_index] = TIMESTAMP::invalid();
-					dest.animation_triggered[tmap_index] = false;
+					dest.animation_start[i] = TIMESTAMP::invalid();
+					dest.animation_triggered[i] = false;
 					dest.clear(i);
 					dest.scalars[i] = texture_scalar();
 					dest.glow_params[i] = texture_glow_params();
@@ -378,11 +382,11 @@ void texture_material_apply_replacement(model_texture_replace& dest, int tmap_in
 
 	for (int type = 0; type < TM_NUM_TYPES; type++) {
 		texture_material_apply_slot(dest, tmap_index, type, *def);
-	}
 
-	// the animation starts now, but the patterns without autostart wait for a trigger
-	dest.animation_start[tmap_index] = _timestamp();
-	dest.animation_triggered[tmap_index] = false;
+		// the animation starts now, but the patterns without autostart wait for a trigger
+		dest.animation_start[base_index + type] = _timestamp();
+		dest.animation_triggered[base_index + type] = false;
+	}
 }
 
 void texture_material_apply_slot(model_texture_replace& dest, int tmap_index, int type, const texture_material_def& def, SCP_vector<int>* owned_color_bitmaps)
@@ -427,6 +431,176 @@ void texture_material_apply_slot(model_texture_replace& dest, int tmap_index, in
 	dest.scalars[index] = map.scalar;
 	dest.glow_params[index] = map.glow;
 	dest.from_material[index] = true;
+}
+
+int texture_material_slot_lookup(const char* name)
+{
+	const auto names = texture_material_slot_names();
+	for (size_t i = 0; i < names.size(); i++) {
+		if (!stricmp(names[i].c_str(), name)) {
+			return Mat_keywords[i].type;
+		}
+	}
+	return -1;
+}
+
+SCP_vector<SCP_string> texture_material_slot_names()
+{
+	SCP_vector<SCP_string> names;
+	for (const auto& entry : Mat_keywords) {
+		// remove the "$" and the ":"
+		const SCP_string keyword = entry.keyword;
+		names.push_back(keyword.substr(1, keyword.size() - 2));
+	}
+	return names;
+}
+
+bool texture_material_change_is_valid(const texture_material_change& change, SCP_string& error)
+{
+	const auto& value = change.value;
+
+	if (change.slot < 0 || change.slot >= TM_NUM_TYPES) {
+		error = "The slot does not exist.";
+		return false;
+	}
+
+	switch (change.kind) {
+	case texture_material_change::Kind::Color:
+		if (!texture_material_slot_allows_color(change.slot)) {
+			error = "This slot cannot have a color. Use an image.";
+			return false;
+		}
+		break;
+	case texture_material_change::Kind::Scalar:
+		if (!value.scalar.pattern.empty() && !is_valid_pattern(value.scalar.pattern)) {
+			error = "The pattern must contain only the letters a to z.";
+			return false;
+		}
+		if (!(value.scalar.fps > 0.0f)) {
+			error = "The FPS value must be greater than zero.";
+			return false;
+		}
+		break;
+	default:
+		break;
+	}
+
+	return true;
+}
+
+// Copy the map and the settings of the model to an empty slot, so that a change does not affect the model
+static void copy_model_slot(model_texture_replace& dest, int index, const texture_info& source)
+{
+	// a slot that already has a replacement keeps it
+	if (dest[index] != -1 || dest.from_material[index]) {
+		return;
+	}
+
+	const int handle = source.GetTexture();
+	vec3d rgb;
+	float alpha;
+	if (model_get_bitmap_color(handle, &rgb, &alpha)) {
+		// the model frees the pixel data of its color, so this slot needs its own bitmap
+		dest.adopt(index, model_create_color_bitmap(rgb, alpha));
+	} else if (handle >= 0) {
+		dest.reference(index, handle);
+	}
+
+	dest.scalars[index] = source.GetScalar();
+	dest.glow_params[index] = source.GetGlowParams();
+}
+
+bool modelinstance_change_material(polymodel_instance* pmi, const texture_material_change& change, SCP_string& error)
+{
+	using Kind = texture_material_change::Kind;
+
+	if (!texture_material_change_is_valid(change, error)) {
+		return false;
+	}
+
+	auto pm = model_get(pmi->model_num);
+	SCP_vector<int> tmaps;
+	for (int i = 0; i < pm->n_textures; i++) {
+		if (pm->maps[i].FindTexture(change.texture.c_str()) >= 0) {
+			tmaps.push_back(i);
+		}
+	}
+	if (tmaps.empty()) {
+		error = "The model has no texture with this name.";
+		return false;
+	}
+
+	const int slot = (change.kind == Kind::Glow) ? TM_GLOW_TYPE : change.slot;
+	const bool enabled = texture_material_slot_enabled(slot);
+
+	// load the image before any change, so that a missing file changes nothing
+	int image = (slot == TM_BASE_TYPE) ? REPLACE_WITH_INVISIBLE : REPLACE_WITH_NO_MAP;
+	if (change.kind == Kind::Map && enabled && !change.value.file.empty()) {
+		image = bm_load_either(change.value.file.c_str());
+		if (image < 0) {
+			error = "The engine cannot load the image '" + change.value.file + "'.";
+			return false;
+		}
+	}
+
+	if (pmi->texture_replace == nullptr) {
+		pmi->texture_replace = std::make_shared<model_texture_replace>();
+	}
+	auto& dest = *pmi->texture_replace;
+
+	for (int tmap_index : tmaps) {
+		const int index = tmap_index * TM_NUM_TYPES + slot;
+		copy_model_slot(dest, index, pm->maps[tmap_index].textures[slot]);
+
+		switch (change.kind) {
+		case Kind::Map:
+			if (image >= 0) {
+				dest.reference(index, image);
+			} else {
+				dest.adopt(index, image);
+			}
+			break;
+		case Kind::Color:
+			if (enabled) {
+				vec3d rgb = change.value.color;
+				CLAMP(rgb.xyz.x, 0.0f, 1.0f);
+				CLAMP(rgb.xyz.y, 0.0f, 1.0f);
+				CLAMP(rgb.xyz.z, 0.0f, 1.0f);
+				float alpha = change.value.ColorAlpha(slot);
+				CLAMP(alpha, 0.0f, 1.0f);
+				// The replacement table owns this bitmap. A shared one would stay in memory, and a script can use many colors.
+				dest.adopt(index, model_create_color_bitmap(rgb, alpha));
+			} else {
+				dest.adopt(index, image);
+			}
+			break;
+		case Kind::Scalar:
+			dest.scalars[index] = change.value.scalar.IsActive() ? change.value.scalar : texture_scalar();
+			dest.animation_start[index] = _timestamp();
+			dest.animation_triggered[index] = false;
+			break;
+		case Kind::Glow:
+			dest.glow_params[index].intensity = std::max(change.value.glow.intensity, 0.0f);
+			dest.glow_params[index].srgb_multiplier = std::max(change.value.glow.srgb_multiplier, 0.0f);
+			break;
+		}
+
+		// a later plain replacement of the texture removes the change
+		dest.from_material[index] = true;
+	}
+
+	if (image >= 0) {
+		bm_release_ref(image);
+	}
+	return true;
+}
+
+void texture_material_add_change(SCP_vector<texture_material_change>& changes, const texture_material_change& change)
+{
+	changes.erase(std::remove_if(changes.begin(), changes.end(), [&](const texture_material_change& old) {
+		return old.kind == change.kind && old.slot == change.slot && old.num_replacements == change.num_replacements && !stricmp(old.texture.c_str(), change.texture.c_str());
+	}), changes.end());
+	changes.push_back(change);
 }
 
 SCP_string texture_material_get_replace_name(const texture_map& tmap, int type)

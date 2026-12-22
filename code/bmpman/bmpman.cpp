@@ -84,7 +84,7 @@ SCP_vector<std::array<bitmap_slot, BM_BLOCK_SIZE>> bm_blocks;
 static bool bm_inited = false;
 
 // references given up by bm_release_ref_deferred(), released by bm_flush_deferred_releases()
-static SCP_vector<int> bm_deferred_releases;
+static SCP_vector<std::pair<int, void (*)(int)>> bm_deferred_releases;
 
 // Some objects with static storage duration (e.g. model_texture_replace held by a global shared_ptr) release bitmaps
 // in their destructors.  If the program exits without bm_close(), bm_blocks and bm_deferred_releases may be destroyed
@@ -3141,17 +3141,19 @@ int bm_release_ref(int handle) {
 	return bm_release(first_frame);
 }
 
-void bm_release_ref_deferred(int handle) {
+void bm_release_ref_deferred(int handle, void (*on_freed)(int)) {
 	// as with bm_release_ref(), once bmpman has closed there is nothing left to release
 	if (!bm_inited || handle < 0)
 		return;
 
-	bm_deferred_releases.push_back(handle);
+	bm_deferred_releases.emplace_back(handle, on_freed);
 }
 
 void bm_flush_deferred_releases() {
-	for (int handle : bm_deferred_releases)
-		bm_release_ref(handle);
+	for (const auto& [handle, on_freed] : bm_deferred_releases) {
+		if (bm_release_ref(handle) && on_freed != nullptr)
+			on_freed(handle);
+	}
 
 	bm_deferred_releases.clear();
 }

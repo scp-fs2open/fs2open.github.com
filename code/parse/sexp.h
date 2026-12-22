@@ -151,6 +151,8 @@ enum sexp_opf_t : int {
 	OPF_MISSION_CUSTOM_STRING,      // MjnMixael - The custom strings as defined in FRED
 	OPF_MESSAGE_TYPE,      // naomimyselfandi - A message type (Attack Target et al.)
 
+	OPF_MATERIAL_SLOT,				// The E - The slots of a .mat file, without "$" and ":"
+
 	//Must always be at the end of the list
 	First_available_opf_id
 };
@@ -948,6 +950,10 @@ enum : int {
 	OP_DEPART_INSTANTLY,	// Goober5000
 	OP_TRIGGER_MATERIAL_ANIMATION,	// The E
 	OP_TRIGGER_MATERIAL_ANIMATION_SKYBOX,	// The E
+	OP_SET_SHIP_MATERIAL_MAP,	// The E
+	OP_SET_SHIP_MATERIAL_COLOR,	// The E
+	OP_SET_SHIP_MATERIAL_SCALAR,	// The E
+	OP_SET_SHIP_MATERIAL_GLOW,	// The E
 	
 	// OP_CATEGORY_AI
 	// defined for AI goals
@@ -1316,6 +1322,7 @@ enum sexp_error_check
 	SEXP_CHECK_MUST_BE_INTEGER,
 	SEXP_CHECK_INVALID_CUSTOM_STRING,
 	SEXP_CHECK_INVALID_MESSAGE_TYPE,
+	SEXP_CHECK_INVALID_MATERIAL_SLOT,
 	SEXP_CHECK_VARIABLE_TYPE_MISMATCH,
 	SEXP_CHECK_POTENTIAL_ISSUE,
 };

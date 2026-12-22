@@ -2609,6 +2609,7 @@ int parse_create_object_sub(p_object *p_objp, bool standalone_ship)
 	// dialogs edit)
 	if (!Fred_running) {
 		shipp->replacement_textures = p_objp->replacement_textures;
+		shipp->material_changes = p_objp->material_changes;
 	}
 	ship_apply_replacement_textures(shipp, shipp->ship_info_index);
 

@@ -44,6 +44,42 @@ struct texture_material_def {
 	texture_material_slot maps[TM_NUM_TYPES];
 };
 
+// A change of one property of the material of one model instance. It does not change the .mat file or any other object.
+struct texture_material_change {
+	enum class Kind {
+		Map,    // use the image value.file; an empty name removes the map
+		Color,  // use value.color, with value.alpha in the diffuse slot or value.gloss in the reflectance slot
+		Scalar, // use value.scalar; an empty pattern removes the pattern
+		Glow    // use value.glow; the slot is always the glow slot
+	};
+
+	SCP_string texture;             // name of the texture in the model
+	Kind kind = Kind::Map;
+	int slot = TM_BASE_TYPE;
+	texture_material_slot value;
+
+	// For a ship that is not in the mission yet: the number of texture replacements that the ship had before this
+	// change. It keeps the order of the replacements and the changes.
+	size_t num_replacements = 0;
+};
+
+// Get the slot (a TM_* value) from the name that a .mat file uses, without "$" and ":". Returns -1 for an unknown name.
+int texture_material_slot_lookup(const char* name);
+
+// Get the names of all slots, in the order of the documentation.
+SCP_vector<SCP_string> texture_material_slot_names();
+
+// Return true if a change has valid values. If not, error gets the reason.
+bool texture_material_change_is_valid(const texture_material_change& change, SCP_string& error);
+
+// Change the material that a model instance shows. The first change of a slot copies the map and the settings of the model
+// to the replacement table of the instance, and then only the copy changes. A new pattern starts immediately, if it has
+// autostart. Returns false if the instance did not change, and error gets the reason.
+bool modelinstance_change_material(polymodel_instance* pmi, const texture_material_change& change, SCP_string& error);
+
+// Add a change to the list of a ship that is not in the mission yet. It replaces an earlier change of the same property.
+void texture_material_add_change(SCP_vector<texture_material_change>& changes, const texture_material_change& change);
+
 // Scan the maps directory. Parse the .mat files, then build a pseudomaterial for each texture that no .mat file
 // defines or references. Both kinds go into the same table. Safe to call more than once.
 void texture_material_init();

@@ -16,6 +16,7 @@
 #include "mission/missionmessage.h"
 #include "missioneditor/common.h"
 #include "model/model.h"
+#include "model/modelmaterial.h"
 #include "sound/ds.h"
 #include "hud/hud.h"
 #include "graphics/software/FontManager.h"
@@ -1392,6 +1393,16 @@ sexp_list_item *SexpTreeOPF::get_listing_opf_language()
 	return head.next;
 }
 
+sexp_list_item *SexpTreeOPF::get_listing_opf_material_slots()
+{
+	sexp_list_item head;
+
+	for (const auto &name : texture_material_slot_names())
+		head.add_data(name.c_str());
+
+	return head.next;
+}
+
 sexp_list_item *SexpTreeOPF::get_listing_opf_functional_when_eval_type()
 {
 	sexp_list_item head;
@@ -2424,6 +2435,10 @@ sexp_list_item *SexpTreeOPF::get_listing_opf(int opf, int parent_node, int arg_i
 			list = get_listing_opf_language();
 			break;
 
+		case OPF_MATERIAL_SLOT:
+			list = get_listing_opf_material_slots();
+			break;
+
 		case OPF_FUNCTIONAL_WHEN_EVAL_TYPE:
 			list = get_listing_opf_functional_when_eval_type();
 			break;
@@ -2631,6 +2646,7 @@ int SexpTreeOPF::query_default_argument_available(int op, int i) const
 		case OPF_FIREBALL:
 		case OPF_SPECIES:
 		case OPF_LANGUAGE:
+		case OPF_MATERIAL_SLOT:
 		case OPF_FUNCTIONAL_WHEN_EVAL_TYPE:
 		case OPF_ANIMATION_NAME:
 		case OPF_CONTAINER_VALUE:

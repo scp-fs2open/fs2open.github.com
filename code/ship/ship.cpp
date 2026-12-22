@@ -6666,6 +6666,7 @@ void ship::clear()
 	base_texture_anim_timestamp = _timestamp();
 
 	replacement_textures.clear();
+	material_changes.clear();
 
 	total_damage_received = 0.0f;
 	memset(&damage_ship, 0, MAX_DAMAGE_SLOTS * sizeof(float));
@@ -6799,11 +6800,26 @@ void ship_apply_replacement_textures(ship* shipp, int ship_class)
 		}
 	}
 
-	modelinstance_apply_replacement_textures(model_get_instance(shipp->model_instance_num),
+	auto pmi = model_get_instance(shipp->model_instance_num);
+
+	// After a class change, the new model can have different textures. Skip the changes that it cannot use, as for the
+	// replacements.
+	auto changes = shipp->material_changes;
+	if (ship_class != shipp->ship_info_index) {
+		const auto pm = model_get(pmi->model_num);
+		changes.erase(std::remove_if(changes.begin(), changes.end(), [pm](const texture_material_change& change) {
+			return std::none_of(pm->maps, pm->maps + pm->n_textures, [&change](const texture_map& map) {
+				return map.FindOriginalTexture(change.texture.c_str()) >= 0;
+			});
+		}), changes.end());
+	}
+
+	modelinstance_apply_replacement_textures(pmi,
 		sip.replacement_textures,
 		Fred_running ? editor_list : shipp->replacement_textures,
 		sip.name,
-		shipp->ship_name);
+		shipp->ship_name,
+		&changes);
 }
 
 void ship_weapon::clear() 

@@ -219,21 +219,21 @@ TEST_F(ModelMaterialTest, replacement_starts_animation)
 
 	// a material starts the animation of its own texture only
 	texture_material_apply_replacement(replace, 1, TM_BASE_TYPE, "hull_red", -1);
-	EXPECT_LT(replace.GetAnimationTime(1, object_time), 1000);
+	EXPECT_LT(replace.GetAnimationTime(TM_NUM_TYPES, object_time), 1000);
 	EXPECT_EQ(replace.GetAnimationTime(0, object_time), object_time);
 
 	advanceTime(5.0f);
-	EXPECT_GE(replace.GetAnimationTime(1, object_time), 5000);
-	EXPECT_LT(replace.GetAnimationTime(1, object_time), 6000);
+	EXPECT_GE(replace.GetAnimationTime(TM_NUM_TYPES, object_time), 5000);
+	EXPECT_LT(replace.GetAnimationTime(TM_NUM_TYPES, object_time), 6000);
 
 	// a second application starts it again
 	texture_material_apply_replacement(replace, 1, TM_BASE_TYPE, "hull_red", -1);
-	EXPECT_LT(replace.GetAnimationTime(1, object_time), 1000);
+	EXPECT_LT(replace.GetAnimationTime(TM_NUM_TYPES, object_time), 1000);
 
 	// a plain texture goes back to the clock of the object
 	const int plain = model_create_color_bitmap(vmd_zero_vector);
 	texture_material_apply_replacement(replace, 1, TM_BASE_TYPE, "hull", plain);
-	EXPECT_EQ(replace.GetAnimationTime(1, object_time), object_time);
+	EXPECT_EQ(replace.GetAnimationTime(TM_NUM_TYPES, object_time), object_time);
 }
 
 TEST_F(ModelMaterialTest, diffuse_color_can_be_transparent)
@@ -262,4 +262,35 @@ TEST_F(ModelMaterialTest, diffuse_color_can_be_transparent)
 	slot.alpha = 0.4f;
 	EXPECT_FLOAT_EQ(slot.ColorAlpha(TM_GLOW_TYPE), 1.0f);
 	EXPECT_FLOAT_EQ(slot.ColorAlpha(TM_SPEC_GLOSS_TYPE), slot.gloss);
+}
+
+TEST(ModelMaterialSlotTest, slot_names)
+{
+	EXPECT_EQ(texture_material_slot_names().size(), static_cast<size_t>(TM_NUM_TYPES));
+	EXPECT_EQ(texture_material_slot_lookup("Diffuse"), TM_BASE_TYPE);
+	EXPECT_EQ(texture_material_slot_lookup("reflect"), TM_SPEC_GLOSS_TYPE);
+	EXPECT_EQ(texture_material_slot_lookup("AO"), TM_AMBIENT_TYPE);
+	EXPECT_EQ(texture_material_slot_lookup("$Glow:"), -1);
+	EXPECT_EQ(texture_material_slot_lookup(""), -1);
+}
+
+TEST(ModelMaterialSlotTest, new_change_replaces_old_change)
+{
+	texture_material_change change;
+	change.texture = "hull";
+	change.kind = texture_material_change::Kind::Color;
+	SCP_vector<texture_material_change> changes;
+	texture_material_add_change(changes, change);
+
+	// a sexp that repeats must not make the list longer
+	change.value.alpha = 0.5f;
+	texture_material_add_change(changes, change);
+	ASSERT_EQ(changes.size(), 1u);
+	EXPECT_FLOAT_EQ(changes[0].value.alpha, 0.5f);
+
+	change.slot = TM_GLOW_TYPE;
+	texture_material_add_change(changes, change);
+	change.num_replacements = 1;
+	texture_material_add_change(changes, change);
+	EXPECT_EQ(changes.size(), 3u);
 }

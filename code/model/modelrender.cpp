@@ -1220,13 +1220,13 @@ void model_render_buffers(model_draw_list* scene, model_material *rendering_mate
 			}
 		}
 
-		// a trigger can start the material animation of this texture at a different time
-		const int animation_time = (replacement_textures != nullptr) ? replacement_textures->GetAnimationTime(tmap_num, elapsed_time) : elapsed_time;
-		const bool animation_triggered = replacement_textures != nullptr && replacement_textures->animation_triggered[tmap_num];
-
 		// a .mat file can scale the contribution of each map over time; a forced texture is not scaled
 		for (int type = 0; type < TM_NUM_TYPES; type++) {
 			bool replaced = replacement_textures != nullptr && (*replacement_textures)[rt_begin_index + type] >= 0;
+
+			// a trigger or a new material can start the pattern of this map at a different time
+			const int animation_time = (replacement_textures != nullptr) ? replacement_textures->GetAnimationTime(rt_begin_index + type, elapsed_time) : elapsed_time;
+			const bool animation_triggered = replacement_textures != nullptr && replacement_textures->animation_triggered[rt_begin_index + type];
 
 			if (texture_maps[type] < 0 || forced_texture != -2)
 				map_scalars[type] = 1.0f;
@@ -3227,8 +3227,11 @@ bool modelinstance_trigger_material_animation(polymodel_instance* pmi, const cha
 		if (pmi->texture_replace == nullptr)
 			pmi->texture_replace = std::make_shared<model_texture_replace>();
 
-		pmi->texture_replace->animation_start[i] = _timestamp();
-		pmi->texture_replace->animation_triggered[i] = true;
+		for (int index = i * TM_NUM_TYPES; index < (i + 1) * TM_NUM_TYPES; index++)
+		{
+			pmi->texture_replace->animation_start[index] = _timestamp();
+			pmi->texture_replace->animation_triggered[index] = true;
+		}
 		found = true;
 	}
 
@@ -3269,16 +3272,39 @@ void modelinstance_apply_replacement_textures(polymodel_instance* pmi,
 	const SCP_vector<texture_replace>& class_list,
 	const SCP_vector<texture_replace>& own_list,
 	const char* class_name,
-	const char* object_name)
+	const char* object_name,
+	const SCP_vector<texture_material_change>* own_changes)
 {
 	Assertion(pmi != nullptr, "No model instance for the replacement textures of %s", object_name);
 	pmi->texture_replace = nullptr;
 
 	const polymodel* pm = model_get(pmi->model_num);
 
+	// apply the changes that the mission made when the object had this number of own replacements
+	size_t next_change = 0;
+	auto apply_changes = [&](size_t num_replacements) {
+		for (; own_changes != nullptr && next_change < own_changes->size(); next_change++) {
+			const auto& change = (*own_changes)[next_change];
+			if (change.num_replacements > num_replacements) {
+				break;
+			}
+
+			SCP_string error;
+			if (!modelinstance_change_material(pmi, change, error)) {
+				Warning(LOCATION, "Cannot change the material of texture '%s' on '%s'. %s", change.texture.c_str(), object_name, error.c_str());
+			}
+		}
+	};
+	size_t num_applied = 0;
+
 	// the object's own list goes second, so its entries override the class's
 	for (const auto* list : {&class_list, &own_list}) {
 		for (const auto& tr : *list) {
+			if (list == &own_list) {
+				apply_changes(num_applied);
+				num_applied++;
+			}
+
 			// a texture already found missing this mission is skipped without searching every file type again
 			if (Missing_replacement_textures.count(tr.new_texture) > 0) {
 				continue;
@@ -3316,6 +3342,7 @@ void modelinstance_apply_replacement_textures(polymodel_instance* pmi,
 			}
 		}
 	}
+	apply_changes(num_applied);
 }
 
 void modelinstance_page_in_replacement_textures(const polymodel_instance* pmi)

@@ -252,19 +252,18 @@ public:
 	// true for each slot that a replacement material wrote; a later plain replacement of the texture clears these slots
 	std::array<bool, MAX_REPLACEMENT_TEXTURES> from_material {};
 
-	// The start time of the material animation (the scalar patterns) of each model texture, indexed as polymodel::maps.
-	// It applies to the maps of the model and to the replacement maps. If it is not valid, the animation uses the
-	// clock of the object.
-	std::array<TIMESTAMP, MAX_MODEL_TEXTURES> animation_start {};
+	// The start time of the scalar pattern of each slot. It applies to the maps of the model and to the replacement
+	// maps. If it is not valid, the pattern uses the clock of the object.
+	std::array<TIMESTAMP, MAX_REPLACEMENT_TEXTURES> animation_start {};
 
-	// true for each model texture whose animation a script or a sexp triggered; the application of a material is no
-	// trigger, so a pattern without autostart then holds its first letter
-	std::array<bool, MAX_MODEL_TEXTURES> animation_triggered {};
+	// true for each slot whose pattern a script or a sexp triggered; the application of a material is no trigger, so a
+	// pattern without autostart then holds its first letter
+	std::array<bool, MAX_REPLACEMENT_TEXTURES> animation_triggered {};
 
-	// Get the elapsed time of the material animation in milliseconds. object_time is the elapsed time of the object.
-	int GetAnimationTime(int tmap_index, int object_time) const
+	// Get the elapsed time of the pattern of a slot in milliseconds. object_time is the elapsed time of the object.
+	int GetAnimationTime(int index, int object_time) const
 	{
-		const auto start = animation_start[tmap_index];
+		const auto start = animation_start[index];
 		return start.isFinite() ? timestamp_since(start) : object_time;
 	}
 
@@ -1666,6 +1665,7 @@ bool modelinstance_replace_active_texture(polymodel_instance* pmi, const char* o
 bool modelinstance_trigger_material_animation(polymodel_instance* pmi, const char* texture_name);
 
 struct texture_replace;
+struct texture_material_change;
 
 /**
  * @brief Loads the bitmap or animation for a replacement texture
@@ -1691,12 +1691,16 @@ void model_log_missing_replacement_texture(const texture_replace& tr, const char
  *  stays visible). The instance owns the loaded bitmaps. Ships and props both use this, at creation and on a class
  *  change. It discards replacements set any other way (for example by a sexp or the scripting API). Paging in is left
  *  to modelinstance_page_in_replacement_textures(), which level paging calls on each object's final instance.
+ *
+ * @param own_changes Optional changes to the materials of the object. texture_material_change::num_replacements gives the
+ *  position of each change in own_list, so that the changes and the replacements apply in the order of the mission.
  */
 void modelinstance_apply_replacement_textures(polymodel_instance* pmi,
 	const SCP_vector<texture_replace>& class_list,
 	const SCP_vector<texture_replace>& own_list,
 	const char* class_name,
-	const char* object_name);
+	const char* object_name,
+	const SCP_vector<texture_material_change>* own_changes = nullptr);
 
 /**
  * @brief Marks an instance's replacement textures to be loaded with the level

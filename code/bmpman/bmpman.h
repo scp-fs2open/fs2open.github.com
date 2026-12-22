@@ -351,8 +351,9 @@ int bm_release_ref(int handle);
  *   are flushed once per frame after rendering, at level close, and in bm_close().
  *
  * @param handle  The bitmap handle.  For animations, any frame may be passed.
+ * @param on_freed  Optional.  Called with the handle if the deferred release frees the bitmap.
  */
-void bm_release_ref_deferred(int handle);
+void bm_release_ref_deferred(int handle, void (*on_freed)(int handle) = nullptr);
 
 /**
  * @brief Releases every reference passed to bm_release_ref_deferred() since the last flush
