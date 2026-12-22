@@ -6018,8 +6018,8 @@ void HudGaugeWeaponEnergy::render(float /*frametime*/, bool config)
 	{
 		for (int bx = 0; bx < Player_ship->weapons.num_primary_banks; ++bx)
 		{
-			const int weapon = Player_ship->weapons.primary_bank_weapons[bx];
-			if (weapon >= 0 && Weapon_info[weapon].wi_flags[Weapon::Info_Flags::Ballistic])
+			const int wi_index = Player_ship->weapons.primary_bank_weapons[bx];
+			if (wi_index >= 0 && Weapon_info[wi_index].wi_flags[Weapon::Info_Flags::Ballistic])
 			{
 				use_new_gauge = true;
 				break;
@@ -6057,10 +6057,10 @@ void HudGaugeWeaponEnergy::render(float /*frametime*/, bool config)
 			bool uses_energy = false;
 			for (int bx = 0; bx < sw.num_primary_banks; bx++)
 			{
-				const int weapon = sw.primary_bank_weapons[bx];
-				if (weapon < 0 || Weapon_info[weapon].energy_consumed <= 0.0f)
+				const int wi_index = sw.primary_bank_weapons[bx];
+				if (wi_index < 0 || Weapon_info[wi_index].energy_consumed <= 0.0f)
 					continue;
-				if (linked ? !Weapon_info[weapon].wi_flags[Weapon::Info_Flags::Nolink] : bx == sw.current_primary_bank)
+				if (linked ? !Weapon_info[wi_index].wi_flags[Weapon::Info_Flags::Nolink] : bx == sw.current_primary_bank)
 					uses_energy = true;
 			}
 			setGaugeColor(uses_energy ? HUD_C_BRIGHT : HUD_C_NORMAL, config);
@@ -6098,8 +6098,8 @@ void HudGaugeWeaponEnergy::render(float /*frametime*/, bool config)
 		{
 			if (!config){
 				//Skip empty banks and all pure-energy weapons
-				const int weapon = Player_ship->weapons.primary_bank_weapons[bx];
-				if (weapon < 0 || !Weapon_info[weapon].wi_flags[Weapon::Info_Flags::Ballistic])
+				const int wi_index = Player_ship->weapons.primary_bank_weapons[bx];
+				if (wi_index < 0 || !Weapon_info[wi_index].wi_flags[Weapon::Info_Flags::Ballistic])
 					continue;
 			}
 
