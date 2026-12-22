@@ -96,6 +96,7 @@ class player;
 //                          and lifetime, so a weapon whose later table entry uses +override or changes its lifetime
 //                          or spawn delay reserves a different number, and can land on the other side of the
 //                          300-child limit for multiplayer loadout weapons
+//              12/20/2026 - Chat messages can be 250 characters; older builds stop on more than 124
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64
