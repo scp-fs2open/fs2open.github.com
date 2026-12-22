@@ -49,7 +49,6 @@ void mission_log_init()
 	for (auto& np : Net_players) {
 		np.s_info.log_replay_next = -1;
 		np.s_info.log_replay_end = 0;
-		np.s_info.log_replay_mark = -1;
 	}
 }
 
@@ -309,26 +308,14 @@ void mission_log_add_entry_multi(log_entry&& entry, bool catch_up)
 	}
 }
 
-void mission_log_replay_mark(net_player* pl)
-{
-	if (pl == nullptr) {
-		return;
-	}
-
-	pl->s_info.log_replay_mark = static_cast<int>(Log_entries.size());
-}
-
 void mission_log_replay_start(net_player* pl)
 {
 	if (pl == nullptr) {
 		return;
 	}
 
-	// entries made after broadcasts began reaching the player arrived live, so the replay stops there
-	const auto size = static_cast<int>(Log_entries.size());
-	pl->s_info.log_replay_end = (pl->s_info.log_replay_mark >= 0) ? std::min(pl->s_info.log_replay_mark, size) : size;
-	pl->s_info.log_replay_mark = -1;
-	pl->s_info.log_replay_next = (pl->s_info.log_replay_end > 0) ? 0 : -1;
+	pl->s_info.log_replay_end = static_cast<int>(Log_entries.size());
+	pl->s_info.log_replay_next = Log_entries.empty() ? -1 : 0;
 	nprintf(("Network", "Log replay of %d entries to player %d\n", pl->s_info.log_replay_end, NET_PLAYER_NUM(pl)));
 }
 

@@ -439,8 +439,8 @@ void multi_io_send_to_all(const ubyte *data, int length, const net_player *ignor
 			continue;
 		}
 
-		// an in-game joiner runs no simulation until it has a ship, so it gets no unreliable broadcasts until then
-		if (Net_players[i].flags & NETINFO_FLAG_INGAME_JOIN) {
+		// ingame joiners not waiting to select a ship doesn't get any packets
+		if ( (Net_players[i].flags & NETINFO_FLAG_INGAME_JOIN) && !(Net_players[i].flags & INGAME_JOIN_FLAG_PICK_SHIP) ){
 			continue;
 		}
 
@@ -527,9 +527,8 @@ void multi_io_send_to_all_reliable(const ubyte* data, int length, const net_play
 			continue;
 		}
 
-		// the ship list is a snapshot; broadcasts from then on keep it current
-		const bool joining = (Net_players[i].flags & NETINFO_FLAG_INGAME_JOIN) != 0;
-		if (joining && !(Net_players[i].s_info.ingame_join_flags & INGAME_JOIN_FLAG_SENDING_SHIPS)) {
+		// ingame joiners not waiting to select a ship doesn't get any packets
+		if ( (Net_players[i].flags & NETINFO_FLAG_INGAME_JOIN) && !(Net_players[i].flags & INGAME_JOIN_FLAG_PICK_SHIP) ){
 			continue;
 		}
 
@@ -2692,8 +2691,6 @@ void process_ship_kill_packet( ubyte *data, header *hinfo )
 	if ( !(Net_player->flags & NETINFO_FLAG_INGAME_JOIN) ) {
 		ship_hit_kill( sobjp, oobjp, nullptr, percent_killed, sd != 0 );
 	} else {
-		// deleting a docked ship would leave its partners pointing at it
-		dock_undock_all(sobjp);
         sobjp->flags.set(Object::Object_Flags::Should_be_dead);
 		ship_cleanup(sobjp->instance, SHIP_DESTROYED);
 		obj_delete( OBJ_INDEX(sobjp) );
@@ -2811,9 +2808,8 @@ void process_ship_create_packet( ubyte *data, header *hinfo )
 			nprintf(("Network", "Ship with sig %d not found on ship arrival list -- not creating!!\n", signature));
 		}
 	} else {
-		// a joiner whose ship list went out after the support ship was called never got that call
+		Assert( Arriving_support_ship );
 		if(Arriving_support_ship == NULL){
-			nprintf(("Network", "Skipping a support ship create that this client has no record of\n"));
 			return;
 		}
 		Arriving_support_ship->pos = pos;
@@ -3006,7 +3002,8 @@ void process_wing_create_packet( ubyte *data, header *hinfo )
 		return;
 	}
 
-	if (!multi_packet_from_server(hinfo)) {
+	const int sender = find_player_index(hinfo->id);
+	if (MULTIPLAYER_MASTER || sender < 0 || !(Net_players[sender].flags & NETINFO_FLAG_AM_MASTER)) {
 		nprintf(("Network", "Ignoring a wing create packet that did not come from the server\n"));
 		return;
 	}
@@ -3353,11 +3350,6 @@ void process_secondary_fired_packet(ubyte* data, header* hinfo, int from_player)
 		GET_SHORT( t_subsys );
 
 		PACKET_SET_SIZE();
-
-		// an in-game joiner runs no simulation until it has a ship, so the missile would sit frozen until then
-		if (Net_player->flags & NETINFO_FLAG_INGAME_JOIN) {
-			return;
-		}
 
 		// find the object (based on network signatures) for the object that fired
 		objp = multi_get_network_object( net_signature );
@@ -3822,12 +3814,6 @@ void process_mission_message_packet( ubyte *data, header *hinfo )
 	// filter out some builtin ones in TvT
 	if((builtin_type >= 0) && (Netgame.type_flags & NG_TYPE_TEAM) && (Net_player != NULL) && (Net_player->p_info.team != multi_team_filter)) {
 		mprintf(("Builtin message of type %d filtered out in process_mission_message_packet()\n", id));
-		return;
-	}
-
-	// a message sent before an in-game joiner has a ship is skipped, as one sent before it joined would be
-	if (Player_ship == nullptr) {
-		nprintf(("Network", "Skipping mission message %d while this client has no ship\n", id));
 		return;
 	}
 
@@ -4929,9 +4915,7 @@ void process_subsystem_destroyed_packet( ubyte *data, header *hinfo )
 		vm_vec_unrotate( &world_hit_pos, &local_hit_pos, &objp->orient );
 		vm_vec_add2( &world_hit_pos, &objp->pos );
 
-		// an in-game joiner runs no simulation until it has a ship, so the explosion would sit frozen until then
-		const bool joining = (Net_player->flags & NETINFO_FLAG_INGAME_JOIN) != 0;
-		do_subobj_destroyed_stuff(shipp, subsysp, &world_hit_pos, joining);
+		do_subobj_destroyed_stuff( shipp, subsysp, &world_hit_pos );
 		if ( objp == Player_obj ) {
 			hud_gauge_popup_start(HUD_DAMAGE_GAUGE, 5000);
 		}
@@ -5279,8 +5263,8 @@ void process_repair_info_packet(ubyte *data, header *hinfo)
 		return;
 	}
 
-	// a client can lack this ship, such as an in-game joiner whose ship list left it out as dying
 	if ( repaired_objp == NULL ) {
+		Int3();				// Sandeep says this is bad bad bad.  No ship to repair.
 		return;
 	}
 
@@ -6543,7 +6527,7 @@ void process_post_sync_data_packet(ubyte *data, header *hinfo)
 		// attempt to get the object
 		objp = multi_get_network_object(net_sig);
 
-		// an in-game joiner may not have this ship
+		// an in-game joiner lacks player-wing ships that arrived after its ship list went out
 		if (objp == nullptr || objp->type != OBJ_SHIP) {
 			nprintf(("Network", "Skipping post sync ship class for unknown ship %d\n", net_sig));
 			continue;
@@ -8744,11 +8728,6 @@ void process_beam_fired_packet(ubyte *data, header *hinfo)
 	}
 
 	PACKET_SET_SIZE();
-
-	// an in-game joiner runs no simulation until it has a ship, so the beam would sit frozen until then
-	if (Net_player->flags & NETINFO_FLAG_INGAME_JOIN) {
-		return;
-	}
 
 	fire_info.beam_info_index = u_beam_info;
 	fire_info.shooter = multi_get_network_object(shooter_sig);

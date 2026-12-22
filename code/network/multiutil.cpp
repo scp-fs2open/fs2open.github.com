@@ -505,17 +505,6 @@ int find_player_index(short player_id)
 	return -1;
 }
 
-bool multi_packet_from_server(const header* hinfo)
-{
-	if (Net_player == nullptr || MULTIPLAYER_MASTER) {
-		return false;
-	}
-
-	// compare the pointer: a player's flags can be set by an unchecked new-player packet
-	const int sender = find_player_index(hinfo->id);
-	return (sender >= 0) && (&Net_players[sender] == Netgame.server);
-}
-
 // note this is only valid to do on a server!
 int find_player_socket(PSNET_SOCKET_RELIABLE sock)
 {
@@ -2416,7 +2405,6 @@ void multi_process_valid_join_request(join_request *jr, net_addr *who_from, int 
 		// set some extra flags for him as appropriate
 		if(MULTI_IN_MISSION){
 			Net_players[net_player_num].flags |= NETINFO_FLAG_INGAME_JOIN;			
-			Net_players[net_player_num].s_info.ingame_join_flags = 0;
 		}
 
 		Net_players[net_player_num].flags |= NETINFO_FLAG_CONNECTED;		

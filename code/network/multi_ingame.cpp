@@ -117,7 +117,8 @@ void multi_ingame_join_button_pressed(int n);
 // INGAME JOIN SERVER FUNCTIONS
 //
 
-// what has happened in the mission so far; the log replay stops where broadcasts began reaching the player
+// what has happened in the mission so far. Call it right after clearing NETINFO_FLAG_INGAME_JOIN: broadcasts reach the
+// player from then on, so nothing is missed in between.
 static void multi_ingame_send_mission_state(net_player* pl)
 {
 	send_event_state(pl);
@@ -200,7 +201,6 @@ void multi_handle_ingame_joiners()
 			// send the packet and mark it down
 			send_ingame_ships_packet(&Net_players[idx]);
 			Net_players[idx].s_info.ingame_join_flags |= INGAME_JOIN_FLAG_SENDING_SHIPS;
-			mission_log_replay_mark(&Net_players[idx]);
 		}
 
 		// once he has finished receiving the ship data, start sending him wing data and mark this down
@@ -922,23 +922,11 @@ void multi_ingame_join_display_ship(object *objp,int y_start)
 // create the list of available ships the player can choose
 void multi_ingame_join_calc_avail(bool API_Access)
 {
-	// the list is rebuilt every frame and ships can leave it, so keep the highlight on the same ship, not the same row
-	ushort selected_sig = 0;
-
-	if (Multi_ingame_ship_selected >= 0 && Multi_ingame_ship_selected < Multi_ingame_num_avail) {
-		selected_sig = Multi_ingame_ship_sigs[Multi_ingame_ship_selected];
-	}
-
 	// recalculate this # every frame
 	Multi_ingame_num_avail = 0;
 	Ingame_ship_choices.clear();
-	bool selected_found = false;
 
 	for (auto moveup: list_range(&Ship_obj_list)) {
-		// the picker holds MAX_PLAYERS ships; nothing else bounds how many it lists
-		if (Multi_ingame_num_avail >= MAX_PLAYERS)
-			break;
-
 		if (Objects[moveup->objnum].flags[Object::Object_Flags::Should_be_dead])
 			continue;
 
@@ -952,20 +940,10 @@ void multi_ingame_join_calc_avail(bool API_Access)
 
 			// set the ship signature
 			Multi_ingame_ship_sigs[Multi_ingame_num_avail] = Objects[moveup->objnum].net_signature;
-
-			if (selected_sig != 0 && Multi_ingame_ship_sigs[Multi_ingame_num_avail] == selected_sig) {
-				Multi_ingame_ship_selected = Multi_ingame_num_avail;
-				selected_found = true;
-			}
 			
 			// inc the # available
 			Multi_ingame_num_avail++;
 		}
-	}
-
-	// the chosen ship left the list; clear it so the picker reselects with its select sound
-	if (selected_sig != 0 && !selected_found) {
-		Multi_ingame_ship_selected = -1;
 	}
 }
 
@@ -1374,8 +1352,6 @@ void process_ingame_ships_packet( ubyte *data, header *hinfo )
 		Player_obj = NULL;
 		Player_ship = NULL;
 		Player_ai = NULL;
-		// broadcasts arrive from here on, and a recreated ship can take the freed slot this still names
-		Net_player->m_player->objnum = -1;
 
 		// delete all ships
 		for(idx=0; idx<MAX_SHIPS; idx++){
@@ -2081,13 +2057,6 @@ void process_ingame_ship_request_packet(ubyte *data, header *hinfo)
 	// get the code
 	GET_INT(code);
 
-	// a request goes to the server, and everything else comes from it
-	if (code != INGAME_SR_REQUEST && !multi_packet_from_server(hinfo)) {
-		nprintf(("Network", "Ignoring an ingame ship request packet with code %d that did not come from the server\n", code));
-		hinfo->bytes_processed = 10000;
-		return;
-	}
-
 	switch(code){
 	// a request for a ship from an ingame joiner
 	case INGAME_SR_REQUEST:				
@@ -2113,10 +2082,7 @@ void process_ingame_ship_request_packet(ubyte *data, header *hinfo)
 		// try and find the object
 		objp = NULL;
 		objp = multi_get_network_object(sig_request);
-
-		// a ship that is dead, dying or departing is off the picker list, and the joiner may already have deleted it
-		if (objp == nullptr || !(objp->flags[Object::Object_Flags::Could_be_player]) ||
-			objp->flags[Object::Object_Flags::Should_be_dead] || Ships[objp->instance].is_dying_or_departing()) {
+		if(objp == NULL || !(objp->flags[Object::Object_Flags::Could_be_player])){
 			send_ingame_ship_request_packet(INGAME_SR_DENY,0,&Net_players[player_num]);
 			break;
 		}		

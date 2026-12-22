@@ -1217,8 +1217,7 @@ void red_alert_start_mission()
 	if ( (Game_mode & GM_MULTIPLAYER) ||
 		 ((Player_obj->type == OBJ_SHIP) && !Player_ship->flags[Ship::Ship_Flags::Dying] && (Player_obj->hull_strength > 0)) )
 	{
-		// a player joining a game in progress has no ship until it picks one
-		if ((Player_obj != nullptr) && (Player_obj->type == OBJ_SHIP))
+		if (Player_obj->type == OBJ_SHIP)
 		{
 			// make sure we don't die
 			Player_ship->ship_guardian_threshold = SHIP_GUARDIAN_THRESHOLD_DEFAULT;

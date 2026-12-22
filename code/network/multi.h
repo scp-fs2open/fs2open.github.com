@@ -96,8 +96,6 @@ class player;
 //                          and lifetime, so a weapon whose later table entry uses +override or changes its lifetime
 //                          or spawn delay reserves a different number, and can land on the other side of the
 //                          300-child limit for multiplayer loadout weapons
-//              12/21/2026 - Reliable broadcasts reach in-game joiners from the ship list on; joiners without a ship
-//                          skip missiles, beams and subsystem explosions
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64
@@ -429,8 +427,7 @@ typedef struct net_player_server_info {
 	int				wing_index;											// index of the next wing data item to be sent
 	int				ingame_join_flags;								// status flags for an ingame joiner
 	int				log_replay_next = -1;							// next mission log entry an ingame joiner still needs (-1 if none)
-	int				log_replay_end = 0;								// where that joiner's replay stops
-	int				log_replay_mark = -1;							// the log's size when broadcasts began reaching that joiner (-1 if unset or used)
+	int				log_replay_end = 0;								// the log's size when that joiner's replay started
 	int				invul_timestamp;									// invulnerability flag timestamp (for respawning after dying)
 	button_info		last_buttons[BUTTON_INFO_SAVE_COUNT];		// button info for sending critical control packets to the server
 	int				last_buttons_id[BUTTON_INFO_SAVE_COUNT];	//

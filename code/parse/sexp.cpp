@@ -13504,11 +13504,6 @@ void multi_sexp_change_ai_class()
 	char subsystem[TOKEN_LENGTH];
 
 	Current_sexp_network_packet.get_ship(shipp); 
-
-	if (shipp == nullptr) {
-		return;
-	}
-
 	Current_sexp_network_packet.get_int(new_ai_class);
 
 	// subsystem?
@@ -17945,9 +17940,9 @@ void multi_sexp_deal_with_ship_flag()
 	{
 		if (ship_arrived) {
 			Current_sexp_network_packet.get_ship(shipp);
-			// a ship this client has already deleted (an in-game joiner's copy of a dying ship); the rest still apply
 			if (shipp == nullptr) {
-				continue;
+				WarningEx(LOCATION, "Null ship pointer in multi_sexp_deal_with_ship_flag(), tell a coder.\n");
+				return;
 			}
 
 			// save flags for state change comparisons
@@ -17982,18 +17977,14 @@ void multi_sexp_deal_with_ship_flag()
 					hud_add_ship_to_escort(shipp->objnum, 1);
 				}			
 			}
-
-			// with no ship yet, assume friendly; hud_escort_cull_list drops it if it turns out hostile
-			if ((ship_flag == (int)Ship::Ship_Flags::Friendly_stealth_invis) && !set_it &&
-				(shipp->flags[Ship::Ship_Flags::Stealth]) &&
-				(Player_ship == nullptr || shipp->team == Player_ship->team)) {
+			if ((ship_flag == (int)Ship::Ship_Flags::Friendly_stealth_invis) && !set_it && (shipp->flags[Ship::Ship_Flags::Stealth]) && (shipp->team == Player_ship->team)) {
 				if (shipp->flags[Ship::Ship_Flags::Escort]) {
 					hud_add_ship_to_escort(shipp->objnum, 1);
 				}			
 			}
 			if (ship_flag == (int)Ship::Ship_Flags::Hidden_from_sensors) {
 				if (set_it) {
-					if (Player_ai != nullptr && Player_ai->target_objnum == shipp->objnum) {
+					if (Player_ai->target_objnum == shipp->objnum) {
 						hud_cease_targeting(); 
 					}
 				}
@@ -19698,10 +19689,6 @@ void multi_sexp_deal_with_subsys_flag(Ship::Subsystem_Flags ss_flag)
 
 	Current_sexp_network_packet.get_ship(shipp);
 	Current_sexp_network_packet.get_bool(setit);
-
-	if (shipp == nullptr) {
-		return;
-	}
  
 	while (Current_sexp_network_packet.get_string(ss_name)) 
 	{
@@ -21627,11 +21614,6 @@ void multi_sexp_set_ammo(bool for_turret, bool primary)
 	int rearm_limit = -1;
 
 	Current_sexp_network_packet.get_ship(shipp);
-
-	if (shipp == nullptr) {
-		return;
-	}
-
 	if (for_turret)
 		Current_sexp_network_packet.get_string(turret_name);
 	Current_sexp_network_packet.get_int(requested_bank);
@@ -21755,11 +21737,6 @@ void multi_sexp_set_weapon()
 	bool primary;
 
 	Current_sexp_network_packet.get_ship(shipp);
-
-	if (shipp == nullptr) {
-		return;
-	}
-
 	Current_sexp_network_packet.get_bool(primary);
 	Current_sexp_network_packet.get_int(requested_bank);
 	Current_sexp_network_packet.get_int(windex);
@@ -21992,7 +21969,8 @@ void multi_sexp_change_ship_class()
 	Current_sexp_network_packet.get_int(class_num);
 	while (Current_sexp_network_packet.get_bool(ship_arrived)) {
 		if (ship_arrived) {
-			if (Current_sexp_network_packet.get_ship(ship_num) && (class_num >= 0)) {
+			Current_sexp_network_packet.get_ship(ship_num);
+			if ((class_num >= 0) && (ship_num >= 0)) {
 				change_ship_type(ship_num, class_num, 1);
 				if (&Ships[ship_num] == Player_ship) {
 					// update HUD and RTT cockpit gauges if applicable
@@ -24025,11 +24003,6 @@ void multi_sexp_add_remove_escort()
 	int flag;
 
 	Current_sexp_network_packet.get_ship(shipp);
-
-	if (shipp == nullptr) {
-		return;
-	}
-
 	if (!(Current_sexp_network_packet.get_int(flag))) {
 		return;
 	}
@@ -24551,8 +24524,7 @@ void add_nav_waypoint(object_ship_wing_point_team *oswpt, const char *nav, const
 {	
 	bool add_for_this_player = true; 
 
-	// a player joining a game in progress has no ship until it picks one, so no nav is hidden from it
-	if (oswpt && (Player_ship != nullptr))
+	if (oswpt)
 	{
 		// we can't assume this nav should be visible to the player any more
 		add_for_this_player = false;
@@ -26655,6 +26627,12 @@ void multi_sexp_set_fov()
 {
 	float new_fov;
 
+	camera *cam = Main_camera.getCamera();
+	if (cam == nullptr) {
+		game_render_frame_setup();
+		cam = Main_camera.getCamera();
+	}
+
 	Current_sexp_network_packet.get_float(new_fov);
 	Sexp_fov = fl_radians(new_fov);
 }
@@ -26688,7 +26666,10 @@ void sexp_reset_fov()
 
 void multi_sexp_reset_fov()
 {
-	// no camera check: a joiner on the ship picker has none yet, and a reset it skipped would keep the zoom
+	camera *cam = Main_camera.getCamera();
+	if (cam == nullptr)
+		return;
+
 	Sexp_fov = 0.0;
 }
 

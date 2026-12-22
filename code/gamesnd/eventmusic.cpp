@@ -1609,11 +1609,6 @@ int hostile_ships_present()
 	ship		*shipp;
 	ship_obj *so;
 
-	// a player joining a game in progress has no ship to be hostile to until the server gives it one
-	if (Player_ship == nullptr) {
-		return 0;
-	}
-
 	for ( so = GET_FIRST(&Ship_obj_list); so != END_OF_LIST(&Ship_obj_list); so = GET_NEXT(so) )
 	{
 		if (Objects[so->objnum].flags[Object::Object_Flags::Should_be_dead])
