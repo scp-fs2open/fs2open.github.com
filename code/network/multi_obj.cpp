@@ -1686,6 +1686,8 @@ int multi_oo_unpack_client_data(net_player* pl, ubyte* data, bool keep_data, ush
 			}
 			else {
 				shipp->flags.remove(Ship::Ship_Flags::Trigger_down);
+				// each shot fired from a packet sets this, and it keeps a looping firing sound playing
+				shipp->weapons.flags.remove(Ship::Weapon_Flags::Primary_trigger_down);
 			}
 
 			shipp->weapons.current_primary_bank = multi_oo_primary_bank((in_flags & OOC_PRIMARY_BANK) != 0, oo_flags, shipp->weapons);
@@ -2271,7 +2273,10 @@ int multi_oo_unpack_data(net_player* pl, ubyte* data, int seq_num, int time_delt
 		shipp->flags.remove(Ship::Ship_Flags::Trigger_down);
 		if(oo_flags & OO_TRIGGER_DOWN){
 			shipp->flags.set(Ship::Ship_Flags::Trigger_down);
-		}		
+		} else if (pobjp->flags[Object::Object_Flags::Player_ship]) {
+			// AI ships never report their trigger, so this would cut their looping firing sounds short
+			shipp->weapons.flags.remove(Ship::Weapon_Flags::Primary_trigger_down);
+		}
 	}
 	
 	// if we're the multiplayer server, set eye position and orient
