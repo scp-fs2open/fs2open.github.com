@@ -7485,7 +7485,14 @@ void process_client_update_packet(ubyte *data, header *hinfo)
 		// assign the above information to my ship, assuming that I can find it!  Ingame joiners might get this
 		// packet because of delay between reliable packet acknowledging my ingame ship and the start of these
 		// UDP client update packets.  Only read this info if I have a ship.
-		if ( !(Net_player->flags & NETINFO_FLAG_INGAME_JOIN) && (Player_ship != NULL) && (Player_obj != NULL) && (Player_obj->type == OBJ_SHIP) && (Net_player != NULL)) {
+		bool use_update = !(Net_player->flags & NETINFO_FLAG_INGAME_JOIN) && (Player_ship != nullptr) && (Player_obj != nullptr) && (Player_obj->type == OBJ_SHIP);
+
+		// updates can arrive out of order, and an older one would bring back old settings for a moment
+		if (use_update) {
+			use_update = multi_client_confirm_ship_keys(update_id, button_packet);
+		}
+
+		if (use_update) {
 			shipp = Player_ship;
 			objp = Player_obj;
 			sip = &Ship_info[shipp->ship_info_index];
@@ -7493,17 +7500,14 @@ void process_client_update_packet(ubyte *data, header *hinfo)
 			fl_val = hull_percent * shipp->ship_max_hull_strength / 100.0f;
 			objp->hull_strength = fl_val;
 
-			// updates can arrive out of order, and an older one would bring back old settings for a moment
-			if (multi_client_confirm_ship_keys(update_id, button_packet)) {
-				float max_quad = shield_get_max_quad(objp);
-				for ( i = 0; i < n_quadrants; i++ ) {
-					fl_val = (shield_percent[i] * max_quad / 100.0f);
-					objp->shield_quadrant[i] = fl_val;
-				}
-
-				shipp->weapon_energy = weapon_energy;
-				multi_client_reapply_ship_keys(ship_ets);
+			float max_quad = shield_get_max_quad(objp);
+			for ( i = 0; i < n_quadrants; i++ ) {
+				fl_val = (shield_percent[i] * max_quad / 100.0f);
+				objp->shield_quadrant[i] = fl_val;
 			}
+
+			shipp->weapon_energy = weapon_energy;
+			multi_client_reapply_ship_keys(ship_ets);
 
 			// for sanity, be sure that the number of susbystems that I read in matches the player.  If not,
 			// then don't read these in.

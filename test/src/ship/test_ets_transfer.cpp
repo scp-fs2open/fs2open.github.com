@@ -1,12 +1,21 @@
 #include "object/object.h"
+#include "particle/ParticleManager.h"
 #include "ship/ship.h"
+#include "util/FSTestFixture.h"
 
 #include <gtest/gtest.h>
 
-class EtsTransferTest : public ::testing::Test {
+class EtsTransferTest : public test::FSTestFixture {
+  public:
+	EtsTransferTest() : test::FSTestFixture(INIT_CFILE | INIT_GRAPHICS) {}
+
   protected:
 	void SetUp() override
 	{
+		test::FSTestFixture::SetUp();
+		// ship classes create their default particle effects on construction
+		particle::ParticleManager::init();
+
 		Ship_info.emplace_back();
 		Ship_info.back().max_weapon_reserve = 100.0f;
 		Ship_info.back().shield_weap_speed = 1.0f;
@@ -29,6 +38,9 @@ class EtsTransferTest : public ::testing::Test {
 	{
 		_shipp->clear();
 		Ship_info.pop_back();
+
+		particle::ParticleManager::shutdown();
+		test::FSTestFixture::TearDown();
 	}
 
 	ship* _shipp = nullptr;

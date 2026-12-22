@@ -107,7 +107,7 @@ void multi_client_clear_ship_keys();
 
 /**
  * @brief Drops the unconfirmed keys the server has now applied
- * @return false if a newer update was already used, so the shields and energy in this one are out of date
+ * @return false if a newer update was already used, so this one is out of date
  */
 bool multi_client_confirm_ship_keys(ushort update_id, int button_packet);
 
