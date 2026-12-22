@@ -160,7 +160,8 @@ jobs:
       - name: ccache
         uses: hendrikmuhs/ccache-action@v1.2.23
         with:
-          key: ${{ runner.os }}-${{ matrix.configuration }}-${{ matrix.compiler }}-${{ matrix.arch }}
+          # This key must match the key of the Mac job in cache-master.yaml
+          key: ${{ runner.os }}-${{ matrix.configuration }}-${{ matrix.arch }}
           save: false # Caches are created by a separate job and only restored for PRs
       - name: Configure ccache
         run: ccache --set-config=sloppiness=pch_defines,time_macros
