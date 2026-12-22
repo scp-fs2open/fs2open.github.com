@@ -3421,7 +3421,7 @@ void model_load_texture(polymodel *pm, int i, const char *file)
 
 	// glow maps ---------------------------------------------------------------
 	texture_info *tglow = &tmap->textures[TM_GLOW_TYPE];
-	if ( (!Cmdline_glow && !Fred_running) || (tbase->GetTexture() < 0))
+	if ( !texture_material_slot_enabled(TM_GLOW_TYPE) || (tbase->GetTexture() < 0))
 	{
 		tglow->clear();
 	}
@@ -3434,7 +3434,7 @@ void model_load_texture(polymodel *pm, int i, const char *file)
 	// specular maps -----------------------------------------------------------
 	texture_info *tspec = &tmap->textures[TM_SPECULAR_TYPE];
 	texture_info *tspecgloss = &tmap->textures[TM_SPEC_GLOSS_TYPE];
-	if ( (!Cmdline_spec && !Fred_running) || (tbase->GetTexture() < 0))
+	if ( !texture_material_slot_enabled(TM_SPECULAR_TYPE) || (tbase->GetTexture() < 0))
 	{
 		tspec->clear();
 		tspecgloss->clear();
@@ -3452,7 +3452,7 @@ void model_load_texture(polymodel *pm, int i, const char *file)
 
 	// bump maps ---------------------------------------------------------------
 	texture_info *tnorm = &tmap->textures[TM_NORMAL_TYPE];
-	if ( (!Cmdline_normal && !Fred_running) || (tbase->GetTexture() < 0) ) {
+	if ( !texture_material_slot_enabled(TM_NORMAL_TYPE) || (tbase->GetTexture() < 0) ) {
 		tnorm->clear();
 	} else {
 		load_map(TM_NORMAL_TYPE, tnorm);
@@ -3460,7 +3460,7 @@ void model_load_texture(polymodel *pm, int i, const char *file)
 
 	// try to get a height map too
 	texture_info *theight = &tmap->textures[TM_HEIGHT_TYPE];
-	if ((!Cmdline_height && !Fred_running) || (tbase->GetTexture() < 0)) {
+	if (!texture_material_slot_enabled(TM_HEIGHT_TYPE) || (tbase->GetTexture() < 0)) {
 		theight->clear();
 	} else {
 		load_map(TM_HEIGHT_TYPE, theight);

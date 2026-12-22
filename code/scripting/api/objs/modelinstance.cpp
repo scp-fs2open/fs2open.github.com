@@ -2,8 +2,10 @@
 //
 
 #include "model.h"
+#include "model/modelmaterial.h"
 #include "modelinstance.h"
 #include "object.h"
+#include "starfield/starfield.h"
 #include "vecmath.h"
 #include "texture.h"
 #include "texturemap.h"
@@ -31,7 +33,7 @@ ADE_FUNC(__len, l_ModelInstanceTextures, nullptr, "Number of texture slots on th
 	return ade_set_args(L, "i", pm->n_textures*TM_NUM_TYPES);
 }
 
-ADE_INDEXER(l_ModelInstanceTextures, "number/string IndexOrTextureFilename", "Gets or sets a texture slot.  A number is a 1-based index into the flat array (see the \"modelinstancetextures\" handle description for the layout).  A string is matched first against the filenames of this instance's replacement textures, then against the filename of every slot on every material of the model, and then against the textures loaded from the model file.  Set a slot to nil or an invalid texture handle to clear its replacement.  Assign the invisible texture (see gr.loadTexture) to make the slot draw nothing; reading such a slot returns the invisible texture.", "texture", "Texture, or invalid texture handle if the handle is invalid or the index/name does not match")
+ADE_INDEXER(l_ModelInstanceTextures, "number/string IndexOrTextureFilename", "Gets or sets a texture slot.  A number is a 1-based index into the flat array (see the \"modelinstancetextures\" handle description for the layout).  A string is matched first against the filenames of this instance's replacement textures, then against the filename of every slot on every material of the model, and then against the textures loaded from the model file.  Set a slot to nil or an invalid texture handle to clear its replacement.  Setting a base map also clears the other maps that an earlier replacement material set for that material.  Assign the invisible texture (see gr.loadTexture) to make the slot draw nothing; reading such a slot returns the invisible texture.", "texture", "Texture, or invalid texture handle if the handle is invalid or the index/name does not match")
 {
 	modelinstance_h *mih = nullptr;
 	const char* s = nullptr;
@@ -61,12 +63,14 @@ ADE_INDEXER(l_ModelInstanceTextures, "number/string IndexOrTextureFilename", "Ge
 
 		// nil or an invalid texture handle clears the replacement
 		if (tdx != nullptr || lua_isnil(L, 3)) {
-			pmi->texture_replace->reference(final_index, tdx != nullptr ? tdx->handle : -1);
-			pmi->texture_replace->scalars[final_index] = texture_scalar();
-			pmi->texture_replace->glow_params[final_index] = texture_glow_params();
-			pmi->texture_replace->from_material[final_index] = false;
+			// a new base map also removes the other maps of an earlier replacement material
+			texture_material_apply_replacement(*pmi->texture_replace, final_index / TM_NUM_TYPES, final_index % TM_NUM_TYPES, nullptr, tdx != nullptr ? tdx->handle : -1);
 		}
 	}
+
+	// a replacement material removed this map, so the slot draws nothing
+	if (pmi->texture_replace != nullptr && (*pmi->texture_replace)[final_index] == REPLACE_WITH_NO_MAP)
+		return ade_set_args(L, "o", l_Texture.Set(texture_h(REPLACE_WITH_INVISIBLE)));
 
 	if (pmi->texture_replace != nullptr && ((*pmi->texture_replace)[final_index] >= 0 || (*pmi->texture_replace)[final_index] == REPLACE_WITH_INVISIBLE))
 		return ade_set_args(L, "o", l_Texture.Set(texture_h((*pmi->texture_replace)[final_index])));
@@ -276,6 +280,40 @@ ADE_VIRTVAR(Textures, l_ModelInstance, "modelinstancetextures", "Gets model inst
 	}
 
 	return ade_set_args(L, "o", l_ModelInstanceTextures.Set(modelinstance_h(dh->Get())));
+}
+
+ADE_FUNC(replaceTexture, l_ModelInstance, "string OldTexture, string NewTexture", "Replaces a texture of this model instance, as the replace-texture SEXP does.  OldTexture is the name of the texture in the model.  NewTexture is the name of an image, the name of a material from a .mat file, or \"invisible\".  A material replaces all maps of the texture, and its animation starts immediately.  If the engine cannot find NewTexture, the replacement is cleared.", "boolean", "true if the model has a texture with the name OldTexture, false otherwise or if the handle is invalid")
+{
+	modelinstance_h *mih = nullptr;
+	const char *old_name = nullptr;
+	const char *new_name = nullptr;
+	if (!ade_get_args(L, "oss", l_ModelInstance.GetPtr(&mih), &old_name, &new_name))
+		return ADE_RETURN_FALSE;
+
+	if (!mih->isValid())
+		return ADE_RETURN_FALSE;
+
+	if (!modelinstance_replace_active_texture(mih->Get(), old_name, new_name))
+		return ADE_RETURN_FALSE;
+
+	// the environment map shows the skybox
+	if (mih->GetID() == Nmodel_instance_num)
+		stars_invalidate_environment_map();
+
+	return ADE_RETURN_TRUE;
+}
+
+ADE_FUNC(triggerMaterialAnimation, l_ModelInstance, "string Texture", "Starts the material animation of a texture from the beginning.  The +Scalar lines of a .mat file define this animation.  The frames of animated image files do not change.  Texture is the name of the texture in the model, also if a replacement is active.", "boolean", "true if the model has a texture with this name, false otherwise or if the handle is invalid")
+{
+	modelinstance_h *mih = nullptr;
+	const char *name = nullptr;
+	if (!ade_get_args(L, "os", l_ModelInstance.GetPtr(&mih), &name))
+		return ADE_RETURN_FALSE;
+
+	if (!mih->isValid())
+		return ADE_RETURN_FALSE;
+
+	return ade_set_args(L, "b", modelinstance_trigger_material_animation(mih->Get(), name));
 }
 
 ADE_VIRTVAR(TextureMaps, l_ModelInstance, "modelinstancetexturemaps", "Gets the model instance's materials.  Assigning another instance's Textures or TextureMaps makes this instance share those replacement textures; both must use the same model.", "modelinstancetexturemaps", "Array of the model instance's materials, or invalid modelinstancetexturemaps handle if modelinstance handle is invalid")

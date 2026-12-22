@@ -24,6 +24,10 @@ inline bool texture_material_slot_allows_color(int type)
 	return type != TM_NORMAL_TYPE && type != TM_MISC_TYPE;
 }
 
+// Return true if the engine uses the maps of this slot. The command line and the graphics code can turn off glow,
+// specular, reflectance, normal and height maps. FRED uses all maps.
+bool texture_material_slot_enabled(int type);
+
 // A texture material definition, read from a .mat file in the maps directory.
 // The name of the .mat file (without extension) is the texture name that a model refers to.
 // The definition holds only file names. The engine loads the images when a model uses them.
@@ -57,7 +61,7 @@ const texture_material_def* texture_material_find_real(const char* name);
 //   new_id      the bitmap that the caller loaded for new_name, REPLACE_WITH_INVISIBLE, or -1
 // If the old name matched the diffuse slot and new_name is a material from a .mat file, the new material replaces all
 // maps of the model texture: a map that the material does not define is removed, and a color or scalar of the
-// material applies. In every other case the matched slot changes to new_id. If that is the diffuse slot, the slots
+// material applies, and its animation starts immediately. In every other case the matched slot changes to new_id. If that is the diffuse slot, the slots
 // that an earlier replacement material wrote go back to the maps of the model.
 void texture_material_apply_replacement(model_texture_replace& dest, int tmap_index, int slot, const char* new_name, int new_id);
 
