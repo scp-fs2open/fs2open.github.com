@@ -8,7 +8,7 @@ static SCP_string subtitle_text(const char* line)
 	SCP_string ass = line;
 	AVSubtitleRect rect{};
 	rect.type = SUBTITLE_ASS;
-	rect.ass = &ass[0];
+	rect.ass = ass.data();
 	AVSubtitleRect* rects[] = {&rect};
 
 	AVSubtitle subtitle{};
