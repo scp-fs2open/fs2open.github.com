@@ -93,6 +93,8 @@ class player;
 //                          or spawn delay reserves a different number, and can land on the other side of the
 //                          300-child limit for multiplayer loadout weapons
 //              12/20/2026 - Chat messages can be 250 characters; older builds stop on more than 124
+//              12/22/2026 - Primary fire packets carry the banks that fired and the link state, and object updates carry
+//                          the third primary bank
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64
@@ -220,7 +222,7 @@ class player;
 #define OPTIONS_UPDATE				0x28		// options (netgame or local) update packet
 #define CLIENT_UPDATE				0x29		// sent from server to client periodically to update important info (pause status, etc)
 #define CD_VERIFY						0x2A		// cd verification update
-#define PRIMARY_FIRED_NEW			0x2B		// For ships on the server, and client-side firing on LINEAR_WEAPON_FIRED fail
+#define PRIMARY_FIRED_NEW			0x2B		// For ships on the server; older clients also send it when they have no reference ship
 #define COUNTERMEASURE_NEW			0x2C		// for client-side firing
 #define EVENT_UPDATE					0x2D		// event change
 #define LINEAR_WEAPON_FIRED			0x2E		//  Cyborg17 - for firing of non-homing weapons from the player on a client to send to the server

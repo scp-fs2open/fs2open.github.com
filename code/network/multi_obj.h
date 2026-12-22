@@ -88,7 +88,7 @@ int multi_ship_record_find_time_after_frame(int client_frame, int frame, int tim
 
 // This stores the information we got from the client to create later.
 void multi_ship_record_add_rollback_shot(object* pobjp, vec3d* pos, matrix* orient, int frame, bool secondary,
-	int secondary_bank);
+	int secondary_bank, int primary_banks, bool primary_linked);
 
 // Lookup whether rollback mode is on
 bool multi_ship_record_get_rollback_wep_mode();

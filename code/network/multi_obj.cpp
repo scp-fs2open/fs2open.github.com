@@ -103,6 +103,8 @@ struct rollback_unsimulated_shots {
 	matrix orient;			// the relative orientation from the non-homing packet.
 	bool secondary_shot;	// is this a dumbfire missile shot?
 	int secondary_bank;		// the bank the client fired it from, or -1 if the packet didn't say
+	int primary_banks;		// a bit for each primary bank the client fired, or 0 if the packet didn't say
+	bool primary_linked;	// whether the client's primaries were linked
 };
 
 // our main struct for keeping track of all interpolation and oo packet info.
@@ -184,6 +186,7 @@ float multi_oo_calc_pos_time_difference(int player_id, int net_sig_idx);
 #define OO_PRIMARY_LINKED			(1<<9)		// if this is set, banks are linked
 #define OO_TRIGGER_DOWN				(1<<10)		// if this is set, trigger is DOWN
 #define OO_SUPPORT_SHIP				(1<<11)		// Send extra info for the support ship.
+#define OO_PRIMARY_BANK_3			(1<<12)		// set with OO_PRIMARY_BANK when the third bank is the current one
 
 #define OO_SBUSYS_ROTATION_CUTOFF	0.1f		// if the squared difference between the old and new angles is less than this, don't send.
 
@@ -612,7 +615,7 @@ void multi_oo_remove_colliders()
 
 // This stores the information we got from the client to create later.
 void multi_ship_record_add_rollback_shot(object* pobjp, vec3d* pos, matrix* orient, int frame, bool secondary,
-	int secondary_bank)
+	int secondary_bank, int primary_banks, bool primary_linked)
 {
 	Oo_info.rollback_mode = true;
 
@@ -622,6 +625,8 @@ void multi_ship_record_add_rollback_shot(object* pobjp, vec3d* pos, matrix* orie
 	new_shot.orient = *orient;
 	new_shot.secondary_shot = secondary;
 	new_shot.secondary_bank = secondary_bank;
+	new_shot.primary_banks = primary_banks;
+	new_shot.primary_linked = primary_linked;
 
 	Oo_info.rollback_shots_to_be_fired[frame].push_back(new_shot);	
 }
@@ -764,7 +769,7 @@ void multi_oo_fire_rollback_shots(int frame_idx)
 			ship_fire_secondary_from_packet(rollback_shot.shooterp, true, rollback_shot.secondary_bank);
 		}
 		else {
-			ship_fire_primary(rollback_shot.shooterp, 1, true);
+			ship_fire_primary_from_packet(rollback_shot.shooterp, true, rollback_shot.primary_banks, rollback_shot.primary_linked);
 		}
 	}
 
@@ -1301,6 +1306,10 @@ int multi_oo_pack_data(net_player *pl, object *objp, ushort oo_flags, ubyte *dat
 	// if we're a client (and therefore sending control info), pack client-specific info
 	if((Net_player != NULL) && !(Net_player->flags & NETINFO_FLAG_AM_MASTER)){
 		packet_size += multi_oo_pack_client_data(data + packet_size + header_bytes, shipp);		
+		// the client's own flags byte is full
+		if (Player_ship != nullptr && Player_ship->weapons.current_primary_bank == 2) {
+			oo_flags |= OO_PRIMARY_BANK_3;
+		}
 	}		
 		
 	// position - Now includes, position, orientation, velocity, rotational velocity, desired velocity and desired rotational velocity.
@@ -1617,8 +1626,17 @@ int multi_oo_pack_data(net_player *pl, object *objp, ushort oo_flags, ubyte *dat
 	return packet_size;	
 }
 
+// the primary bank an update names; older builds send the third bank as the second
+static int multi_oo_primary_bank(bool past_first, ushort oo_flags, const ship_weapon& swp)
+{
+	if (!past_first) {
+		return 0;
+	}
+	return ((oo_flags & OO_PRIMARY_BANK_3) && swp.num_primary_banks > 2) ? 2 : 1;
+}
+
 // unpack information for a client, return bytes processed
-int multi_oo_unpack_client_data(net_player* pl, ubyte* data, bool keep_data)
+int multi_oo_unpack_client_data(net_player* pl, ubyte* data, bool keep_data, ushort oo_flags)
 {
 	if (pl == nullptr)
 		Error(LOCATION, "Invalid net_player pointer passed to multi_oo_unpack_client\n");
@@ -1670,12 +1688,7 @@ int multi_oo_unpack_client_data(net_player* pl, ubyte* data, bool keep_data)
 				shipp->flags.remove(Ship::Ship_Flags::Trigger_down);
 			}
 
-			if (in_flags & OOC_PRIMARY_BANK) {
-				shipp->weapons.current_primary_bank = 1;
-			}
-			else {
-				shipp->weapons.current_primary_bank = 0;
-			}
+			shipp->weapons.current_primary_bank = multi_oo_primary_bank((in_flags & OOC_PRIMARY_BANK) != 0, oo_flags, shipp->weapons);
 
 			// linked or not								
 			shipp->flags.remove(Ship::Ship_Flags::Primary_linked);
@@ -1880,7 +1893,7 @@ int multi_oo_unpack_data(net_player* pl, ubyte* data, int seq_num, int time_delt
 
 	// if this is from a player, read his button info
 	if(MULTIPLAYER_MASTER){
-		int r0 = multi_oo_unpack_client_data(pl, data + offset, seq_num > Interp_info[objnum].get_client_info_comparison_frame());
+		int r0 = multi_oo_unpack_client_data(pl, data + offset, seq_num > Interp_info[objnum].get_client_info_comparison_frame(), oo_flags);
 		offset += r0;
 
 		// update comparison frame
@@ -2246,11 +2259,7 @@ int multi_oo_unpack_data(net_player* pl, ubyte* data, int seq_num, int time_delt
 	// primary info (only clients care about this)
 	if( !MULTIPLAYER_MASTER && (shipp != nullptr) ){
 		// what bank
-		if(oo_flags & OO_PRIMARY_BANK){
-			shipp->weapons.current_primary_bank = 1;
-		} else {
-			shipp->weapons.current_primary_bank = 0;
-		}
+		shipp->weapons.current_primary_bank = multi_oo_primary_bank((oo_flags & OO_PRIMARY_BANK) != 0, oo_flags, shipp->weapons);
 
 		// linked or not
         shipp->flags.remove(Ship::Ship_Flags::Primary_linked);
@@ -2421,9 +2430,12 @@ int multi_oo_maybe_update(net_player *pl, object *obj, ubyte *data)
 	// if its a small ship, add weapon link info
 	// Cyborg17 - these don't take any extra space because they are part of the flags variable, so it's ok to send them with every packet.
 	if((sip != nullptr) && (sip->is_fighter_bomber())){
-		// primary bank 0 or 1
+		// primary bank 0, 1 or 2
 		if(shipp->weapons.current_primary_bank > 0){
 			oo_flags |= OO_PRIMARY_BANK;
+		}
+		if (shipp->weapons.current_primary_bank == 2) {
+			oo_flags |= OO_PRIMARY_BANK_3;
 		}
 
 		// linked or not
