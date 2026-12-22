@@ -738,6 +738,28 @@ Rocket::Core::Context* getContext()
 	return input_context;
 }
 
+// libRocket sends no blur when a document closes with a text field focused, so its request is set here
+static void update_text_input()
+{
+	if (system_interface == nullptr) {
+		return;
+	}
+
+	auto focus = input_context != nullptr ? input_context->GetFocusElement() : nullptr;
+	bool text_field = false;
+	if (focus != nullptr) {
+		const auto& tag = focus->GetTagName();
+		const auto type = focus->GetAttribute<String>("type", "text");
+		text_field = tag == "textarea" || (tag == "input" && (type == "text" || type == "password"));
+	}
+
+	if (text_field) {
+		system_interface->ActivateKeyboard();
+	} else {
+		system_interface->DeactivateKeyboard();
+	}
+}
+
 void enableInput(Rocket::Core::Context* main_ctx)
 {
 	Assertion(main_ctx != nullptr, "Invalid context pointer detected!");
@@ -749,15 +771,18 @@ void enableInput(Rocket::Core::Context* main_ctx)
 
 	input_context = main_ctx;
 	input_context->AddReference();
+	update_text_input();
 }
 void disableInput()
 {
 	if (input_context == nullptr) {
+		update_text_input();
 		return;
 	}
 
 	input_context->RemoveReference();
 	input_context = nullptr;
+	update_text_input();
 }
 
 } // namespace scpui
