@@ -186,7 +186,7 @@ float multi_oo_calc_pos_time_difference(int player_id, int net_sig_idx);
 #define OO_PRIMARY_LINKED			(1<<9)		// if this is set, banks are linked
 #define OO_TRIGGER_DOWN				(1<<10)		// if this is set, trigger is DOWN
 #define OO_SUPPORT_SHIP				(1<<11)		// Send extra info for the support ship.
-#define OO_PRIMARY_BANK_3			(1<<12)		// set with OO_PRIMARY_BANK when the third bank is the current one
+constexpr int OO_PRIMARY_BANK_3 = 1 << 12;	// set with OO_PRIMARY_BANK when the third bank is the current one
 
 #define OO_SBUSYS_ROTATION_CUTOFF	0.1f		// if the squared difference between the old and new angles is less than this, don't send.
 
