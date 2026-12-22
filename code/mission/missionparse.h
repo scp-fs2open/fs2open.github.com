@@ -524,6 +524,7 @@ public:
 
 	// Goober5000
 	SCP_vector<texture_replace> replacement_textures;
+	SCP_vector<int> replacement_material_bitmaps;	// the image files of the materials in replacement_textures
 	SCP_vector<texture_material_change> material_changes;	// changes from sexps before the ship arrives
 
 	SCP_vector<alt_class> alt_classes;	

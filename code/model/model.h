@@ -211,7 +211,8 @@ struct texture_scalar {
 			return 1.0f;
 		if (!autostart && !triggered)
 			return LetterValue(pattern.front());
-		auto index = static_cast<size_t>(std::max(0.0, elapsed_ms * 0.001 * fps));
+		// the limit keeps the conversion to an integer valid for a very large FPS value
+		auto index = static_cast<size_t>(std::min(std::max(0.0, elapsed_ms * 0.001 * fps), 1.0e9));
 		index = loop ? index % pattern.size() : std::min(index, pattern.size() - 1);
 		return LetterValue(pattern[index]);
 	}
@@ -287,6 +288,9 @@ public:
 
 	// Removes any replacement in this slot.
 	void clear(int index);
+
+	// Makes a table with the same content. The new table takes its own reference on each bitmap.
+	std::shared_ptr<model_texture_replace> copy() const;
 };
 
 // Create a 2x2 bitmap of one color in memory; rgb and alpha are in the range 0 to 1. The engine keeps the pixel data.
@@ -1664,6 +1668,10 @@ void model_page_out_textures(polymodel* pm, bool release = false);
 // Replace a texture of a model instance. new_name can be an image, a material from a .mat file, or "invisible".
 // The animation of a new material starts immediately, except the patterns without autostart. Returns false if the model has no texture with old_name.
 bool modelinstance_replace_active_texture(polymodel_instance* pmi, const char* old_name, const char* new_name);
+
+// Get the replacement table of a model instance for a change that must affect only this instance. Creates a table if
+// there is none. Copies the table if a different instance uses it too, for example after a script shared the textures.
+model_texture_replace& modelinstance_get_own_replacements(polymodel_instance* pmi);
 
 // Start the material animation of a texture from its first letter, also the patterns without autostart. texture_name is the name of the texture in the
 // model, also if a replacement is active. Returns false if the model has no texture with this name.

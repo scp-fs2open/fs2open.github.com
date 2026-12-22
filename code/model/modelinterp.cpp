@@ -1921,7 +1921,22 @@ int texture_info::LoadTexture(const char *filename, const char *dbg_name)
 	return texture;
 }
 // bmpman does not own the data of a bitmap that the engine creates in memory, so the engine keeps it here
-static SCP_unordered_map<int, std::unique_ptr<ubyte[]>> Color_texture_data;
+struct color_texture {
+	std::unique_ptr<ubyte[]> data;
+	uint signature = 0; // the bitmap that uses the data; a different bitmap can get the same handle later
+};
+static SCP_unordered_map<int, color_texture> Color_texture_data;
+
+// Get the pixels of a color bitmap, or nullptr if the handle is not a color bitmap now. Other code, for example a script,
+// can free a color bitmap, and then its data stays in the map until a new color uses the handle.
+static const ubyte* get_color_texture_data(int handle)
+{
+	auto it = Color_texture_data.find(handle);
+	if (it == Color_texture_data.end() || !bm_is_valid(handle) || bm_get_signature(handle) != it->second.signature) {
+		return nullptr;
+	}
+	return it->second.data.get();
+}
 
 int model_create_color_bitmap(const vec3d &rgb, float alpha)
 {
@@ -1942,7 +1957,7 @@ int model_create_color_bitmap(const vec3d &rgb, float alpha)
 
 	int handle = bm_create(32, dim, dim, data.get());
 	if (handle >= 0) {
-		Color_texture_data[handle] = std::move(data);
+		Color_texture_data[handle] = { std::move(data), bm_get_signature(handle) };
 	}
 
 	return handle;
@@ -1950,12 +1965,11 @@ int model_create_color_bitmap(const vec3d &rgb, float alpha)
 
 bool model_get_bitmap_color(int handle, vec3d *rgb, float *alpha)
 {
-	auto it = Color_texture_data.find(handle);
-	if (it == Color_texture_data.end() || !bm_is_valid(handle)) {
+	const ubyte* data = get_color_texture_data(handle);
+	if (data == nullptr) {
 		return false;
 	}
 
-	const auto& data = it->second;
 	if (rgb != nullptr) {
 		rgb->xyz.x = data[2] / 255.0f;
 		rgb->xyz.y = data[1] / 255.0f;
@@ -1992,11 +2006,10 @@ int model_get_shared_color_bitmap(const vec3d &rgb, float alpha)
 	static SCP_unordered_map<uint32_t, int> shared;
 
 	auto it = shared.find(key);
-	if (it != shared.end() && bm_is_valid(it->second)) {
+	if (it != shared.end()) {
 		// after bm_unload_all, a bitmap of a different color can have this handle, so compare the pixel
-		auto data = Color_texture_data.find(it->second);
-		if (data != Color_texture_data.end()) {
-			const ubyte* pixel = data->second.get();
+		const ubyte* pixel = get_color_texture_data(it->second);
+		if (pixel != nullptr) {
 			if (pixel[3] == channel(alpha) && pixel[2] == channel(rgb.xyz.x) && pixel[1] == channel(rgb.xyz.y) && pixel[0] == channel(rgb.xyz.z)) {
 				return it->second;
 			}
@@ -2253,6 +2266,33 @@ void model_texture_replace::reference(int index, int handle)
 void model_texture_replace::clear(int index)
 {
 	adopt(index, -1);
+}
+
+std::shared_ptr<model_texture_replace> model_texture_replace::copy() const
+{
+	auto result = std::make_shared<model_texture_replace>();
+	for (int i = 0; i < MAX_REPLACEMENT_TEXTURES; i++) {
+		if (m_handles[i] >= 0)
+			result->reference(i, m_handles[i]);
+		else
+			result->adopt(i, m_handles[i]);
+	}
+	result->scalars = scalars;
+	result->glow_params = glow_params;
+	result->from_material = from_material;
+	result->animation_start = animation_start;
+	result->animation_triggered = animation_triggered;
+	return result;
+}
+
+model_texture_replace& modelinstance_get_own_replacements(polymodel_instance* pmi)
+{
+	if (pmi->texture_replace == nullptr)
+		pmi->texture_replace = std::make_shared<model_texture_replace>();
+	else if (pmi->texture_replace.use_count() > 1)
+		pmi->texture_replace = pmi->texture_replace->copy();
+
+	return *pmi->texture_replace;
 }
 
 bsp_polygon_data::bsp_polygon_data(ubyte* _bsp_data, int _bsp_data_size)

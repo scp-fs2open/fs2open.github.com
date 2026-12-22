@@ -63,6 +63,13 @@ struct texture_material_change {
 	size_t num_replacements = 0;
 };
 
+// Return true if a scalar pattern has one or more letters, and all of them are in the range a to z (lowercase).
+bool texture_material_pattern_is_valid(const SCP_string& pattern);
+
+// Load the image files of a material before it is applied, so that the application does not read the disk. The caller
+// must release each handle with bm_release_ref.
+SCP_vector<int> texture_material_load_files(const texture_material_def& def);
+
 // Get the slot (a TM_* value) from the name that a .mat file uses, without "$" and ":". Returns -1 for an unknown name.
 int texture_material_slot_lookup(const char* name);
 

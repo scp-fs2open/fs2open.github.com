@@ -1,6 +1,7 @@
 #include "bmpman/bmpman.h"
 #include "io/timer.h"
 #include "mission/missionparse.h"
+#include "missioneditor/sexp_tree_model.h"
 #include "model/modelmaterial.h"
 #include "parse/sexp.h"
 #include "scripting/ade_args.h"
@@ -335,6 +336,13 @@ TEST_F(ModelInstanceTexturesTest, invalid_change_changes_nothing)
 	eval("assert(not instance:setMaterialScalar('hull', 'Glow', 'a1'))");
 	eval("assert(not instance:setMaterialScalar('hull', 'Glow', 'az', 0))");
 
+	// values that are not finite
+	eval("assert(not instance:setMaterialGlow('hull', 0/0))");
+	eval("assert(not instance:setMaterialGlow('hull', 1, 1/0))");
+	eval("assert(not instance:setMaterialColor('hull', 'Glow', 0/0, 0, 0))");
+	eval("assert(not instance:setMaterialColor('hull', 'Diffuse', 1, 0, 0, 1/0))");
+	eval("assert(not instance:setMaterialScalar('hull', 'Glow', 'az', 1/0))");
+
 	// a standalone server loads a placeholder for each image, and the tests run in this mode
 	const auto standalone = Is_standalone;
 	Is_standalone = 0;
@@ -425,4 +433,80 @@ TEST_F(ModelInstanceTexturesTest, sexps_change_material_of_later_ship)
 	EXPECT_EQ(slotColor(TM_BASE_TYPE), (Color{ 1.0f, 0.0f, 0.0f, 1.0f }));
 	EXPECT_EQ((*model_get_instance(_instance)->texture_replace)[TM_GLOW_TYPE], REPLACE_WITH_NO_MAP);
 	EXPECT_EQ(slotColor(TM_SPEC_GLOSS_TYPE), (Color{ 0.0f, 0.0f, 1.0f, 1.0f }));
+}
+
+TEST_F(ModelInstanceTexturesTest, change_does_not_affect_shared_table)
+{
+	using Color = std::array<float, 4>;
+	eval("assert(instance:setMaterialColor('hull', 'Glow', 1, 0, 0))");
+	eval("assert(instance:setMaterialMap('hull', 'Reflect', 'invisible'))");
+	const int other = model_create_instance(-1, 0);
+	auto& shared = model_get_instance(other)->texture_replace;
+	shared = model_get_instance(_instance)->texture_replace;
+	const auto old_start = shared->animation_start[TM_BASE_TYPE];
+
+	eval("assert(instance:setMaterialGlow('hull', 2.5))");
+	const auto& own = model_get_instance(_instance)->texture_replace;
+	ASSERT_NE(own, shared);
+	EXPECT_FLOAT_EQ(own->glow_params[TM_GLOW_TYPE].intensity, 2.5f);
+	EXPECT_FLOAT_EQ(shared->glow_params[TM_GLOW_TYPE].intensity, 1.5f);
+
+	// the copy has the earlier changes, and it stays valid without the shared table
+	shared = own;
+	eval("assert(instance:triggerMaterialAnimation('hull'))");
+	ASSERT_NE(own, shared);
+	EXPECT_TRUE(own->animation_triggered[TM_BASE_TYPE]);
+	EXPECT_FALSE(shared->animation_triggered[TM_BASE_TYPE]);
+	EXPECT_EQ(shared->animation_start[TM_BASE_TYPE].value(), old_start.value());
+	model_delete_instance(other);
+	EXPECT_EQ(slotColor(TM_GLOW_TYPE), (Color{ 1.0f, 0.0f, 0.0f, 1.0f }));
+	EXPECT_EQ((*own)[TM_SPEC_GLOSS_TYPE], REPLACE_WITH_NO_MAP);
+
+	// an instance with a table of its own keeps it
+	const auto* table = own.get();
+	eval("assert(instance:setMaterialGlow('hull', 1))");
+	EXPECT_EQ(own.get(), table);
+}
+
+TEST_F(ModelInstanceTexturesTest, editor_checks_pattern_and_fps)
+{
+	auto check = [](const char* pattern, const char* fps) {
+		SCP_string text = SCP_string("( set-ship-material-scalar \"hull\" \"Glow\" \"") + pattern + "\" " + fps + " ( true ) ( true ) \"Alpha 1\" )";
+		// the parser changes the text
+		SCP_vector<char> buffer(text.begin(), text.end());
+		buffer.push_back('\0');
+		Mp = buffer.data();
+		const int node = get_sexp_main();
+		const int result = check_sexp_syntax(node, OPR_NULL);
+		free_sexp2(node);
+		return result;
+	};
+
+	EXPECT_EQ(check("a1", "10"), SEXP_CHECK_INVALID_MATERIAL_PATTERN);
+	EXPECT_EQ(check("az", "0"), SEXP_CHECK_INVALID_MATERIAL_FPS);
+	EXPECT_EQ(check("az", "-1"), SEXP_CHECK_NEGATIVE_NUM);
+
+	// the ship does not exist, so this is the first error of a valid pattern
+	const int valid = check("AZ", "10");
+	EXPECT_NE(valid, SEXP_CHECK_INVALID_MATERIAL_PATTERN);
+	EXPECT_NE(valid, SEXP_CHECK_INVALID_MATERIAL_FPS);
+	EXPECT_EQ(check("<none>", "10"), valid);
+}
+
+TEST_F(ModelInstanceTexturesTest, editor_defaults_are_usable)
+{
+	SexpTreeModel tree;
+	const SexpTreeOPF opf(tree);
+	auto value = [&](const char* op, int arg) {
+		sexp_list_item item;
+		opf.get_default_value(&item, get_operator_index(op), arg);
+		return item.text;
+	};
+
+	EXPECT_EQ(value("set-ship-material-color", 2), "255");
+	EXPECT_EQ(value("set-ship-material-color", 5), "255");
+	EXPECT_EQ(value("set-ship-material-scalar", 2), SEXP_NONE_STRING);
+	EXPECT_EQ(value("set-ship-material-scalar", 3), "60");
+	EXPECT_EQ(value("set-ship-material-glow", 1), "150");
+	EXPECT_EQ(value("set-ship-material-glow", 2), "300");
 }

@@ -7,6 +7,7 @@
 #include "parse/parselo.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace {
 
@@ -29,11 +30,6 @@ const mat_keyword Mat_keywords[] = {
 
 SCP_unordered_map<SCP_string, texture_material_def> Texture_materials;
 
-bool is_valid_pattern(const SCP_string& pattern)
-{
-	return !pattern.empty() && std::all_of(pattern.begin(), pattern.end(), [](char c) { return c >= 'a' && c <= 'z'; });
-}
-
 // Read the pattern of a +Scalar line and the optional +FPS, +Loop and +Autostart lines. If one is not valid, the scalar stays inactive.
 void parse_scalar(texture_scalar& scalar, const char* keyword, const char* filename)
 {
@@ -52,7 +48,7 @@ void parse_scalar(texture_scalar& scalar, const char* keyword, const char* filen
 	}
 
 	bool valid = true;
-	if (!is_valid_pattern(result.pattern)) {
+	if (!texture_material_pattern_is_valid(result.pattern)) {
 		error_display(1, "+Scalar of %s in '%s' needs a pattern of the letters a to z. The scalar is ignored.", keyword, filename);
 		valid = false;
 	}
@@ -222,6 +218,13 @@ void parse_texture_material(const char* filename)
 			def.maps[kw.type] = std::move(slot);
 		}
 
+		// A file without a valid slot must not remove the maps of the texture. It can also be a file of a different
+		// program that uses the same extension.
+		if (std::all_of(std::begin(def.maps), std::end(def.maps), [](const texture_material_slot& slot) { return slot.empty(); })) {
+			mprintf(("TEXTURE MATERIAL: '%s' has no valid slot and is ignored.\n", filename));
+			return;
+		}
+
 		Texture_materials.insert_or_assign(def.name, std::move(def));
 	} catch (const parse::ParseException& e) {
 		mprintf(("TEXTURE MATERIAL: Unable to parse '%s'! Error message = %s.\n", filename, e.what()));
@@ -249,12 +252,31 @@ static texture_material_def make_material(const char* name, const SCP_unordered_
 	return def;
 }
 
+// The image files in the maps directory, in lowercase and without extension
+static SCP_unordered_set<SCP_string> Image_files;
+
+// A filter for cf_get_file_list. It puts the images into Image_files, and it rejects every file, so that cfile does not
+// make a list of its own. Only the filter gets the extension of the file.
+static int collect_image_file(const char* filename)
+{
+	SCP_string name = filename;
+	const auto dot = name.rfind('.');
+	if (dot == SCP_string::npos) {
+		return 0;
+	}
+
+	auto has_extension = [&](const char* ext) { return !stricmp(name.c_str() + dot, ext); };
+	if (std::any_of(bm_ext_list, bm_ext_list + BM_NUM_TYPES, has_extension) || std::any_of(bm_ani_ext_list, bm_ani_ext_list + BM_ANI_NUM_TYPES, has_extension)) {
+		name.resize(dot);
+		SCP_tolower(name);
+		Image_files.insert(std::move(name));
+	}
+	return 0;
+}
+
 // Build a pseudomaterial for each texture file that the real materials do not cover
 static void build_pseudo_materials()
 {
-	// the extensions of CF_TYPE_MAPS, see cfile.cpp; .mat files are not images
-	static const char* const filters[] = { "*.pcx", "*.ani", "*.eff", "*.tga", "*.jpg", "*.png", "*.dds", "*.ktx" };
-
 	// the real materials exclude the files that they name from this pass
 	SCP_unordered_set<SCP_string> referenced;
 	for (const auto& entry : Texture_materials) {
@@ -265,16 +287,11 @@ static void build_pseudo_materials()
 		}
 	}
 
-	SCP_unordered_set<SCP_string> files;
-	for (const char* filter : filters) {
-		SCP_vector<SCP_string> list;
-		cf_get_file_list(list, CF_TYPE_MAPS, filter, CF_SORT_NONE);
-
-		for (auto& name : list) {
-			std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return (char)tolower(c); });
-			files.insert(std::move(name));
-		}
-	}
+	Image_files.clear();
+	SCP_vector<SCP_string> unused;
+	Get_file_list_filter = collect_image_file; // cf_get_file_list resets this
+	cf_get_file_list(unused, CF_TYPE_MAPS, "*", CF_SORT_NONE);
+	const SCP_unordered_set<SCP_string> files = std::move(Image_files);
 
 	size_t count = 0;
 	for (const auto& name : files) {
@@ -433,6 +450,26 @@ void texture_material_apply_slot(model_texture_replace& dest, int tmap_index, in
 	dest.from_material[index] = true;
 }
 
+SCP_vector<int> texture_material_load_files(const texture_material_def& def)
+{
+	SCP_vector<int> handles;
+	for (int type = 0; type < TM_NUM_TYPES; type++) {
+		if (def.maps[type].file.empty() || !texture_material_slot_enabled(type)) {
+			continue;
+		}
+		const int handle = bm_load_either(def.maps[type].file.c_str());
+		if (handle >= 0) {
+			handles.push_back(handle);
+		}
+	}
+	return handles;
+}
+
+bool texture_material_pattern_is_valid(const SCP_string& pattern)
+{
+	return !pattern.empty() && std::all_of(pattern.begin(), pattern.end(), [](char c) { return c >= 'a' && c <= 'z'; });
+}
+
 int texture_material_slot_lookup(const char* name)
 {
 	const auto names = texture_material_slot_names();
@@ -470,14 +507,24 @@ bool texture_material_change_is_valid(const texture_material_change& change, SCP
 			error = "This slot cannot have a color. Use an image.";
 			return false;
 		}
+		if (!std::isfinite(value.color.xyz.x) || !std::isfinite(value.color.xyz.y) || !std::isfinite(value.color.xyz.z) || !std::isfinite(value.ColorAlpha(change.slot))) {
+			error = "The color must have finite values.";
+			return false;
+		}
 		break;
 	case texture_material_change::Kind::Scalar:
-		if (!value.scalar.pattern.empty() && !is_valid_pattern(value.scalar.pattern)) {
+		if (!value.scalar.pattern.empty() && !texture_material_pattern_is_valid(value.scalar.pattern)) {
 			error = "The pattern must contain only the letters a to z.";
 			return false;
 		}
-		if (!(value.scalar.fps > 0.0f)) {
-			error = "The FPS value must be greater than zero.";
+		if (!std::isfinite(value.scalar.fps) || value.scalar.fps <= 0.0f) {
+			error = "The FPS value must be finite and greater than zero.";
+			return false;
+		}
+		break;
+	case texture_material_change::Kind::Glow:
+		if (!std::isfinite(value.glow.intensity) || !std::isfinite(value.glow.srgb_multiplier)) {
+			error = "The glow settings must have finite values.";
 			return false;
 		}
 		break;
@@ -543,10 +590,7 @@ bool modelinstance_change_material(polymodel_instance* pmi, const texture_materi
 		}
 	}
 
-	if (pmi->texture_replace == nullptr) {
-		pmi->texture_replace = std::make_shared<model_texture_replace>();
-	}
-	auto& dest = *pmi->texture_replace;
+	auto& dest = modelinstance_get_own_replacements(pmi);
 
 	for (int tmap_index : tmaps) {
 		const int index = tmap_index * TM_NUM_TYPES + slot;

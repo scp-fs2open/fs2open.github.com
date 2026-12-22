@@ -3020,6 +3020,19 @@ int SexpTreeOPF::get_default_value(sexp_list_item* item, int op, int i) const
 				else
 					item->set_data("<any data>", (SEXPT_STRING | SEXPT_VALID));
 			}
+			else if (Operators[op].value == OP_SET_SHIP_MATERIAL_COLOR)
+			{
+				// an opaque white color, because an alpha of zero hides the ship
+				item->set_data("255", (SEXPT_NUMBER | SEXPT_VALID));
+			}
+			else if (Operators[op].value == OP_SET_SHIP_MATERIAL_SCALAR)
+			{
+				item->set_data("60", (SEXPT_NUMBER | SEXPT_VALID));
+			}
+			else if (Operators[op].value == OP_SET_SHIP_MATERIAL_GLOW)
+			{
+				item->set_data((i == 1) ? "150" : "300", (SEXPT_NUMBER | SEXPT_VALID));
+			}
 			else if (Operators[op].value == OP_JETTISON_CARGO_NEW)
 			{
 				item->set_data("25", (SEXPT_NUMBER | SEXPT_VALID));
@@ -3034,6 +3047,15 @@ int SexpTreeOPF::get_default_value(sexp_list_item* item, int op, int i) const
 			}
 
 			return 0;
+
+		case OPF_STRING:
+			// the generic default text is not a valid pattern
+			if (Operators[op].value == OP_SET_SHIP_MATERIAL_SCALAR && i == 2)
+			{
+				item->set_data(SEXP_NONE_STRING);
+				return 0;
+			}
+			break;
 
 		// Goober5000 - special cases that used to be numbers but are now hybrids
 		case OPF_GAME_SND:

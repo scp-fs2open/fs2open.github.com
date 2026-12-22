@@ -3210,13 +3210,11 @@ bool modelinstance_trigger_material_animation(polymodel_instance* pmi, const cha
 			continue;
 
 		// without replacements, this object holds only the start time
-		if (pmi->texture_replace == nullptr)
-			pmi->texture_replace = std::make_shared<model_texture_replace>();
-
+		auto& replace = modelinstance_get_own_replacements(pmi);
 		for (int index = i * TM_NUM_TYPES; index < (i + 1) * TM_NUM_TYPES; index++)
 		{
-			pmi->texture_replace->animation_start[index] = _timestamp();
-			pmi->texture_replace->animation_triggered[index] = true;
+			replace.animation_start[index] = _timestamp();
+			replace.animation_triggered[index] = true;
 		}
 		found = true;
 	}

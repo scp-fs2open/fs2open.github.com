@@ -2647,6 +2647,11 @@ int check_sexp_syntax(int node, int desired_return_type, int recursive, int *bad
 				break;
 
 			case OPF_POSITIVE:
+				// the text of a variable is its name, so check only a literal number
+				if (op_const == OP_SET_SHIP_MATERIAL_SCALAR && node_subtype == SEXP_ATOM_NUMBER && !(Sexp_nodes[node].type & SEXP_FLAG_VARIABLE) && atoi(Sexp_nodes[node].text) == 0) {
+					return SEXP_CHECK_INVALID_MATERIAL_FPS;
+				}
+
 				if (node_return_type == OPR_NUMBER){
 					// for numeric literals, check whether the number is negative
 					if (node_subtype == SEXP_ATOM_NUMBER){
@@ -3843,6 +3848,14 @@ int check_sexp_syntax(int node, int desired_return_type, int recursive, int *bad
 			case OPF_MESSAGE_OR_STRING:
 				if (node_subtype != SEXP_ATOM_STRING)
 					return SEXP_CHECK_TYPE_MISMATCH;
+
+				// the pattern can come from a variable, and then its value is not known yet
+				if (op_const == OP_SET_SHIP_MATERIAL_SCALAR && argnum == 2 && !(Sexp_nodes[node].type & SEXP_FLAG_VARIABLE) && stricmp(CTEXT(node), SEXP_NONE_STRING) != 0) {
+					SCP_string pattern = CTEXT(node);
+					SCP_tolower(pattern);
+					if (!texture_material_pattern_is_valid(pattern))
+						return SEXP_CHECK_INVALID_MATERIAL_PATTERN;
+				}
 				break;
 
 			case OPF_SKILL_LEVEL:
@@ -4691,13 +4704,9 @@ void preload_turret_change_weapon(const char *text)
 	weapon_mark_as_used(idx);
 }
 
-void preload_texture(const char* text)
+void preload_image(const char* text)
 {
 	if (!stricmp(text, "invisible"))
-		return;
-
-	// a material loads its maps when it is applied
-	if (texture_material_find_real(text) != nullptr)
 		return;
 
 	int texture = bm_load_either(text);
@@ -4708,6 +4717,20 @@ void preload_texture(const char* text)
 	}
 
 	bm_page_in_texture(texture);
+}
+
+// Preload an image, or all images of a material from a .mat file
+void preload_texture(const char* text)
+{
+	auto def = stricmp(text, "invisible") ? texture_material_find_real(text) : nullptr;
+	if (def == nullptr)
+	{
+		preload_image(text);
+		return;
+	}
+
+	for (int texture : texture_material_load_files(*def))
+		bm_page_in_texture(texture);
 }
 
 // Goober5000
@@ -5233,9 +5256,9 @@ int get_sexp()
 				break;
 
 			case OP_SET_SHIP_MATERIAL_MAP:
-				//Texture name is argument 3
+				//Image name is argument 3; it cannot be a material
 				n = CDDDR(start);
-				do_preload_for_arguments(preload_texture, n, arg_handler);
+				do_preload_for_arguments(preload_image, n, arg_handler);
 				break;
 		}
 	}
@@ -36427,6 +36450,12 @@ const char *sexp_error_message(int num)
 
 		case SEXP_CHECK_INVALID_MATERIAL_SLOT:
 			return "Invalid material slot";
+
+		case SEXP_CHECK_INVALID_MATERIAL_PATTERN:
+			return "Invalid material pattern (it must contain only the letters a to z)";
+
+		case SEXP_CHECK_INVALID_MATERIAL_FPS:
+			return "The number of letters each second must be greater than zero";
 
 		case SEXP_CHECK_INVALID_MESSAGE_TYPE:
 			return "Invalid message type";

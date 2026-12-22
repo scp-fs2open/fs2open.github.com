@@ -1144,6 +1144,11 @@ int bm_is_valid(int handle) {
 	return entry->handle == handle;
 }
 
+uint bm_get_signature(int handle) {
+	Assertion(bm_is_valid(handle), "Invalid bitmap handle %d passed to bm_get_signature()!", handle);
+	return bm_get_entry(handle)->signature;
+}
+
 
 // Load an image and validate it while retrieving information for later use
 // Input:	type		= current BM_TYPE_*
