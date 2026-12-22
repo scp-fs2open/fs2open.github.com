@@ -2874,6 +2874,8 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 
 		if (spawn_weap < MAX_SPAWN_TYPES_PER_WEAPON)
 		{
+			// restating the interval clears a delay set by an earlier table
+			wip->spawn_info[spawn_weap].spawn_interval_delay = -1.f;
 			if (optional_string("+Delay:")) {
 				stuff_float(&wip->spawn_info[spawn_weap].spawn_interval_delay);
 			}
@@ -6643,9 +6645,7 @@ void weapon_process_post(object * obj, float frame_time)
 			}
 
 			bool spawn = false;
-			const float rate_mult = wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::SPAWN_RATE_MULT,
-				*wp,
-				&wp->modular_curves_instance);
+			const float rate_mult = wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::SPAWN_RATE_MULT, *wp, &wp->modular_curves_instance);
 			// a rate of 0 holds off the first batch too
 			if (rate_mult > 0.f) {
 				spawn = wp->last_spawn_time[i].isNever();
