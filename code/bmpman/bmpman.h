@@ -457,6 +457,15 @@ void bm_unlock(int handle);
 int bm_is_valid(int handle);
 
 /**
+ * @brief Gets the signature of the bitmap that currently uses a handle
+ *
+ * bmpman can give the handle of a freed bitmap to a new bitmap, but the new bitmap has a different signature.
+ *
+ * @param handle The handle, which must be valid
+ */
+uint bm_get_signature(int handle);
+
+/**
  * @brief Gets info on the bitmap indexed by handle.
  *
  * @param[out] w      If non-null, gets the width

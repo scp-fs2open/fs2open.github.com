@@ -294,3 +294,53 @@ TEST(ModelMaterialSlotTest, new_change_replaces_old_change)
 	texture_material_add_change(changes, change);
 	EXPECT_EQ(changes.size(), 3u);
 }
+
+TEST_F(ModelMaterialTest, material_without_slot_keeps_texture)
+{
+	// panel.mat is empty, so the image files define the material
+	EXPECT_EQ(texture_material_find_real("panel"), nullptr);
+	auto def = texture_material_find("panel");
+	ASSERT_NE(def, nullptr);
+	EXPECT_EQ(def->maps[TM_BASE_TYPE].file, "panel");
+	EXPECT_EQ(def->maps[TM_GLOW_TYPE].file, "panel-glow");
+	EXPECT_TRUE(def->maps[TM_NORMAL_TYPE].empty());
+
+	// a map file has no material of its own, and a file that a .mat file names has none
+	EXPECT_EQ(texture_material_find("panel-glow"), nullptr);
+	EXPECT_EQ(texture_material_find("painted-diffuse"), nullptr);
+	// a .mat file is not an image
+	EXPECT_EQ(texture_material_find("glass-glow"), nullptr);
+	EXPECT_FALSE(texture_material_find("glass")->pseudo);
+}
+
+TEST_F(ModelMaterialTest, preload_loads_images_of_material)
+{
+	auto def = texture_material_find_real("painted");
+	ASSERT_NE(def, nullptr);
+	auto handles = texture_material_load_files(*def);
+	ASSERT_EQ(handles.size(), 1u);
+
+	// the application uses the bitmap that is already in memory
+	{
+		model_texture_replace replace;
+		texture_material_apply_replacement(replace, 0, TM_BASE_TYPE, "painted", -1);
+		EXPECT_EQ(replace[TM_BASE_TYPE], handles[0]);
+	}
+	EXPECT_TRUE(bm_is_valid(handles[0]));
+	EXPECT_TRUE(bm_release_ref(handles[0]));
+}
+
+TEST_F(ModelMaterialTest, new_bitmap_does_not_get_old_color)
+{
+	const int handle = model_create_color_bitmap(vmd_x_vector, 0.2f);
+	ASSERT_TRUE(model_is_transparent_color(handle));
+
+	// a script frees the last reference, and then a different bitmap gets the handle
+	ASSERT_TRUE(bm_release_ref(handle));
+	EXPECT_FALSE(model_get_bitmap_color(handle));
+	ubyte pixels[16] = {};
+	ASSERT_EQ(bm_create(32, 2, 2, pixels), handle);
+	EXPECT_FALSE(model_get_bitmap_color(handle));
+	EXPECT_FALSE(model_is_transparent_color(handle));
+	bm_release_ref(handle);
+}

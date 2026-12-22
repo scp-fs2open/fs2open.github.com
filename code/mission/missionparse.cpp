@@ -5543,6 +5543,14 @@ static void mission_hold_class_replacement_textures(int ship_class)
 		const int texture = model_load_replacement_texture(tr.new_texture);
 		if (texture >= 0)
 			Held_class_textures.push_back(texture);
+
+		// a .mat file can define the new texture; hold its maps too
+		const auto def = texture_material_find_real(tr.new_texture);
+		if (def != nullptr)
+		{
+			const auto handles = texture_material_load_files(*def);
+			Held_class_textures.insert(Held_class_textures.end(), handles.begin(), handles.end());
+		}
 	}
 }
 
@@ -5554,8 +5562,16 @@ static void mission_load_replacement_textures(p_object &p_obj)
 	{
 		tr.new_texture_id = model_load_replacement_texture(tr.new_texture);
 
-		// (a material that a .mat file defines loads its maps when it is applied)
-		if (tr.new_texture_id == -1 && texture_material_find_real(tr.new_texture) == nullptr)
+		// a .mat file can define the new texture; load its maps too, so that the arrival of the ship does not read them
+		auto def = texture_material_find_real(tr.new_texture);
+		if (def != nullptr)
+		{
+			auto handles = texture_material_load_files(*def);
+			p_obj.replacement_material_bitmaps.insert(p_obj.replacement_material_bitmaps.end(), handles.begin(), handles.end());
+		}
+
+		// not found?
+		if (tr.new_texture_id == -1 && def == nullptr)
 			model_log_missing_replacement_texture(tr, Ship_info[p_obj.ship_class].name, p_obj.name);
 	}
 }
@@ -5570,6 +5586,10 @@ static void mission_release_replacement_textures(p_object &p_obj)
 			bm_release_ref(tr.new_texture_id);
 		tr.new_texture_id = -1;
 	}
+
+	for (int handle : p_obj.replacement_material_bitmaps)
+		bm_release_ref(handle);
+	p_obj.replacement_material_bitmaps.clear();
 }
 
 // Goober5000
