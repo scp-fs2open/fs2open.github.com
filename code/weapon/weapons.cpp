@@ -1705,9 +1705,11 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 			if (optional_string("+Seeker Strength:"))
 			{
 				//heat default seeker strength is 3
-				stuff_float(&wip->seeker_strength);
-				if (wip->seeker_strength > 0)
+				float strength;
+				stuff_float(&strength);
+				if (strength > 0)
 				{
+					wip->seeker_strength = strength;
 					wip->wi_flags.set(Weapon::Info_Flags::Custom_seeker_str);
 				}
 				else
@@ -1775,9 +1777,11 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 			if (optional_string("+Seeker Strength:"))
 			{
 				//aspect default seeker strength is 2
-				stuff_float(&wip->seeker_strength);
-				if (wip->seeker_strength > 0)
+				float strength;
+				stuff_float(&strength);
+				if (strength > 0)
 				{
+					wip->seeker_strength = strength;
 					wip->wi_flags.set(Weapon::Info_Flags::Custom_seeker_str);
 				}
 				else
