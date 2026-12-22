@@ -95,7 +95,7 @@ const texture_material* texture_material_find(const char* texture_filename, int 
 	name += ".mat";
 
 	// another mod's settings weren't made for this texture
-	const auto location = cf_find_file_location(name.c_str(), dir_type, CF_LOCATION_ALL, &texture);
+	const auto location = cf_find_file_location(name.c_str(), dir_type, static_cast<uint32_t>(CF_LOCATION_ALL), &texture);
 	if (!location.found)
 		return nullptr;
 
