@@ -21332,7 +21332,7 @@ void sexp_set_ets_values(int node)
 	for ( ; node != -1; node = CDR(node)) {
 		auto ship_entry = eval_ship(node);
 		if (!ship_entry || !ship_entry->has_shipp())
-			return;
+			continue;
 
 		if (validate_ship_ets_indxes(ship_entry->shipnum, ets_idx)) {
 			ship_entry->shipp()->engine_recharge_index = ets_idx[ENGINES];
@@ -21699,21 +21699,6 @@ void sexp_set_weapon(int node, bool primary)
 			return;
 	}
 
-	// Change the weapon
-	if (primary)
-		ship_entry->shipp()->weapons.primary_bank_weapons[requested_bank] = windex;
-	else
-		ship_entry->shipp()->weapons.secondary_bank_weapons[requested_bank] = windex;
-
-	if (MULTIPLAYER_MASTER)
-	{
-		Current_sexp_network_packet.start_callback();
-		Current_sexp_network_packet.send_ship(ship_entry->shipp());
-		Current_sexp_network_packet.send_bool(primary);
-		Current_sexp_network_packet.send_int(requested_bank);
-		Current_sexp_network_packet.send_int(windex);
-	}
-
 	// Check to see if the optional ammo and rearm_limit settings were supplied
 	if (node >= 0) {
 		requested_ammo = eval_num(node, is_nan, is_nan_forever);
@@ -21733,12 +21718,24 @@ void sexp_set_weapon(int node, bool primary)
 		}
 	}
 
+	// Change the weapon
+	if (primary)
+		ship_entry->shipp()->weapons.primary_bank_weapons[requested_bank] = windex;
+	else
+		ship_entry->shipp()->weapons.secondary_bank_weapons[requested_bank] = windex;
+
 	// Set the ammo -- No matter what - Cyborg17
 	sexp_set_ammo_sub(&ship_entry->shipp()->weapons, requested_bank, requested_ammo, rearm_limit, primary);
 
 	// Now pass this info on to clients.
 	if (MULTIPLAYER_MASTER)
 	{
+		// started only here, so that a NaN return above cannot leave a callback open in the packet
+		Current_sexp_network_packet.start_callback();
+		Current_sexp_network_packet.send_ship(ship_entry->shipp());
+		Current_sexp_network_packet.send_bool(primary);
+		Current_sexp_network_packet.send_int(requested_bank);
+		Current_sexp_network_packet.send_int(windex);
 		Current_sexp_network_packet.send_int(requested_ammo);
 		Current_sexp_network_packet.send_int(rearm_limit);
 		Current_sexp_network_packet.end_callback();
@@ -31551,14 +31548,8 @@ void multi_sexp_eval()
 			// bad sexp in the packet
 			default: 
 				// probably just a version error where the host supports a SEXP but a client does not
-				if (Current_sexp_network_packet.sexp_discard_operator()) {
-					Warning(LOCATION, "Received invalid SEXP operator number from host. Operator number %d is not supported by this version.", op_num); 
-				}
-				// a more major problem
-				else {
-					Warning(LOCATION, "Received invalid SEXP packet from host. Function involving operator %d lacks termination. Entire packet may be corrupt. Discarding remaining packet", op_num); 
-					return; 
-				}			
+				Current_sexp_network_packet.sexp_discard_operator();
+				Warning(LOCATION, "Received invalid SEXP operator number from host. Operator number %d is not supported by this version.", op_num);
 		}
 
 		Current_sexp_network_packet.finished_callback();
