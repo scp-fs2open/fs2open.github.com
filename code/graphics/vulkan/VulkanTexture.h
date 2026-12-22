@@ -5,6 +5,7 @@
 
 #define BMPMAN_INTERNAL
 #include "bmpman/bm_internal.h"
+#include "io/timer.h"
 
 #include <array>
 #include <vulkan/vulkan.hpp>
@@ -438,6 +439,8 @@ private:
 	vk::Device m_device;
 	vk::PhysicalDevice m_physicalDevice;
 	uint m_failedCubemapSignature = 0;
+	int m_cubemapTriesLeft = 0;
+	UI_TIMESTAMP m_cubemapRetryTime;
 	VulkanMemoryManager* m_memoryManager = nullptr;
 	vk::CommandPool m_commandPool;
 	vk::Queue m_graphicsQueue;

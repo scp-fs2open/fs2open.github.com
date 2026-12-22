@@ -2431,9 +2431,12 @@ bool VulkanTextureManager::ensureCubemapUploaded(int handle)
 	if (ts != nullptr && ts->imageView && ts->isCubemap) {
 		return true;
 	}
-	// one warning and no per-frame retry for a map that cannot be used; handles are reused, signatures are not
-	const uint signature = bm_get_entry(handle)->signature;
-	if (signature == m_failedCubemapSignature) {
+	// a failure can be temporary (out of memory), so try again, but not every frame
+	constexpr int MAX_TRIES = 10;
+	constexpr int RETRY_DELAY_MS = 1000;
+	if (bm_get_entry(handle)->signature != m_failedCubemapSignature) {
+		m_cubemapTriesLeft = MAX_TRIES;
+	} else if (m_cubemapTriesLeft == 0 || !ui_timestamp_elapsed(m_cubemapRetryTime)) {
 		return false;
 	}
 
@@ -2455,12 +2458,21 @@ bool VulkanTextureManager::ensureCubemapUploaded(int handle)
 				releaseCpuBitmapData(handle);
 			}
 		}
+	} else {
+		m_cubemapTriesLeft = 1; // not a cubemap, so trying again can't help
 	}
 
 	if (!uploaded) {
-		m_failedCubemapSignature = signature;
-		Warning(LOCATION, "Environment map '%s' could not be uploaded as a cubemap; reflections are off.",
-			bm_get_filename(handle));
+		// bm_lock() can give the bitmap a new signature, so keep the one it has now
+		m_failedCubemapSignature = bm_get_entry(handle)->signature;
+		m_cubemapRetryTime = ui_timestamp(RETRY_DELAY_MS);
+		--m_cubemapTriesLeft;
+		if (m_cubemapTriesLeft == 0) {
+			Warning(LOCATION, "Environment map '%s' could not be uploaded as a cubemap; reflections are off.",
+				bm_get_filename(handle));
+		} else {
+			mprintf(("VulkanTexture: environment map '%s' could not be uploaded, trying again\n", bm_get_filename(handle)));
+		}
 	}
 	return uploaded;
 }
