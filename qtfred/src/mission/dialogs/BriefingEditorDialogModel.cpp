@@ -8,6 +8,7 @@
 #include "ship/ship.h"
 #include "object/object.h"
 #include "mission/missiongrid.h"
+#include "utils/array_utils.h"
 
 #include <QMessageBox>
 
@@ -106,6 +107,9 @@ bool BriefingEditorDialogModel::apply()
 	Mission_music[SCORE_BRIEFING] = _briefingMusicIndex - 1;
 	strcpy_s(The_mission.substitute_briefing_music_name, _subBriefingMusic.c_str());
 
+	if (query_modified()) {
+		_editor->missionChanged();
+	}
 	return true;
 }
 
@@ -1244,14 +1248,6 @@ void BriefingEditorDialogModel::makeIcon(const SCP_string& label, int typeIndex,
 
 	// Small scoped helpers
 	auto clamp = [](int v, int lo, int hi) { return (v < lo) ? lo : (v > hi ? hi : v); };
-	auto copy_cstr = [&](char* dst, size_t cap, const SCP_string& src) {
-		if (cap == 0)
-			return;
-		const size_t n = std::min(cap - 1, src.size());
-		if (n)
-			std::memcpy(dst, src.data(), n);
-		dst[n] = '\0';
-	};
 	auto next_icon_id = [&]() {
 		int maxId = -1;
 		for (int st = 0; st < briefing.num_stages; ++st) {
@@ -1278,8 +1274,8 @@ void BriefingEditorDialogModel::makeIcon(const SCP_string& label, int typeIndex,
 	ic.ship_class = safeClass;
 
 	// Labels
-	copy_cstr(ic.label, MAX_LABEL_LEN, label);
-	copy_cstr(ic.closeup_label, MAX_LABEL_LEN, SCP_string()); // empty by default
+	SCP_truncate_copy(ic.label, label);
+	SCP_truncate_copy(ic.closeup_label, ""); // empty by default
 
 	// Defaults
 	ic.pos = vmd_zero_vector; // renderer can move it after creation
@@ -1306,25 +1302,14 @@ void BriefingEditorDialogModel::deleteCurrentIcon()
 	if (del < 0 || del >= s.num_icons)
 		return;
 
-	// Remove any lines that reference the icon being deleted
-	for (int i = s.num_lines - 1; i >= 0; --i) {
-		const int a = s.lines[i].start_icon;
-		const int b = s.lines[i].end_icon;
-		if (a == del || b == del) {
-			for (int k = i; k + 1 < s.num_lines; ++k) {
-				s.lines[k] = s.lines[k + 1];
-			}
-			--s.num_lines;
-		}
-	}
-
-	// Reindex remaining line endpoints
+	// Remove any lines that reference the icon being deleted, and reindex the rest
+	int kept = 0;
 	for (int i = 0; i < s.num_lines; ++i) {
-		if (s.lines[i].start_icon > del)
-			--s.lines[i].start_icon;
-		if (s.lines[i].end_icon > del)
-			--s.lines[i].end_icon;
+		auto& line = s.lines[i];
+		if (array_adjust_index_for_removal(line.start_icon, del) && array_adjust_index_for_removal(line.end_icon, del))
+			s.lines[kept++] = line;
 	}
+	s.num_lines = kept;
 
 	// Shift icons down to fill the gap
 	for (int i = del; i + 1 < s.num_icons; ++i) {
@@ -1447,7 +1432,6 @@ SCP_vector<std::pair<int, SCP_string>> BriefingEditorDialogModel::getIffList()
 
 briefing* BriefingEditorDialogModel::getWipBriefingPtr(int team)
 {
-	// NOLINTNEXTLINE(readability-simplify-boolean-expr)
 	Assertion(team >= 0 && team < MAX_TVT_TEAMS, "Invalid team index %d", team);
 	return &_wipBriefings[team];
 }

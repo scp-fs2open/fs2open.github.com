@@ -36,7 +36,6 @@ void MissionSpecDialogModel::initializeData() {
 	_m_mission_notes = The_mission.notes;
 	_m_mission_desc = The_mission.mission_desc;
 
-	_m_full_war = Mission_all_attack;
 	_m_disallow_support = (The_mission.support_ships.max_support_ships == 0);
 
 	_m_flags = The_mission.flags;
@@ -167,18 +166,22 @@ bool MissionSpecDialogModel::apply() {
 
 	The_mission.name = _m_mission_title;
 	The_mission.author = _m_designer_name;
-	strncpy(The_mission.loading_screen[GR_640], _m_loading_640.c_str(), NAME_LENGTH-1);
-	strncpy(The_mission.loading_screen[GR_1024], _m_loading_1024.c_str(), NAME_LENGTH-1);
-	strncpy(The_mission.notes, _m_mission_notes.c_str(), NOTES_LENGTH);
-	strncpy(The_mission.mission_desc, _m_mission_desc.c_str(), MISSION_DESC_LENGTH);
+	SCP_truncate(_m_loading_640, MAX_FILENAME_LEN - 1);
+	SCP_truncate(_m_loading_1024, MAX_FILENAME_LEN - 1);
+	strcpy_s(The_mission.loading_screen[GR_640], _m_loading_640.c_str());
+	strcpy_s(The_mission.loading_screen[GR_1024], _m_loading_1024.c_str());
+	SCP_truncate(_m_mission_notes, NOTES_LENGTH - 1);
+	SCP_truncate(_m_mission_desc, MISSION_DESC_LENGTH - 1);
+	strcpy_s(The_mission.notes, _m_mission_notes.c_str());
+	strcpy_s(The_mission.mission_desc, _m_mission_desc.c_str());
 
 	// copy squad stuff
 	if (_m_squad_name == NO_SQUAD) {
 		strcpy_s(The_mission.squad_name, "");
 		strcpy_s(The_mission.squad_filename, "");
 	} else {
-		strncpy(The_mission.squad_name, _m_squad_name.c_str(), NAME_LENGTH);
-		strncpy(The_mission.squad_filename, _m_squad_filename.c_str(), MAX_FILENAME_LEN);
+		SCP_truncate_copy(The_mission.squad_name, _m_squad_name);
+		SCP_truncate_copy(The_mission.squad_filename, _m_squad_filename);
 	}
 
 	The_mission.ai_profile_index = _m_ai_profile;
@@ -191,8 +194,6 @@ bool MissionSpecDialogModel::apply() {
 		strcpy_s(The_mission.command_sender, _m_command_sender.substr(1).c_str());
 	else
 		strcpy_s(The_mission.command_sender, _m_command_sender.c_str());
-
-	Mission_all_attack = (int)_m_full_war;
 
 	// update the Num_teams variable accoriding to mission types
 	Num_teams = 1;
@@ -227,6 +228,9 @@ bool MissionSpecDialogModel::apply() {
 		scripting::hooks::FredOnMissionSpecsSave->run();
 	}
 
+	if (query_modified()) {
+		_editor->missionChanged();
+	}
 	return true;
 }
 
@@ -508,15 +512,6 @@ SCP_vector<std::pair<SCP_string, SCP_string>> MissionSpecDialogModel::getMission
 	return descriptions;
 }
 
-void MissionSpecDialogModel::setMissionFullWar(bool enabled) {
-	if (_m_full_war != enabled) {
-		_m_full_war = enabled;
-		_m_flags.set(Mission::Mission_Flags::All_attack, enabled);
-		set_modified();
-		modelChanged();
-	}
-}
-
 void MissionSpecDialogModel::setAIProfileIndex(int m_ai_profile) {
 	modify(_m_ai_profile, m_ai_profile);
 }
@@ -526,7 +521,7 @@ int MissionSpecDialogModel::getAIProfileIndex() const {
 }
 
 void MissionSpecDialogModel::setMissionDescText(const SCP_string& m_mission_desc) {
-	modify(_m_mission_desc, m_mission_desc.substr(0, MIN(static_cast<size_t>(MISSION_DESC_LENGTH), m_mission_desc.length())));
+	modify(_m_mission_desc, SCP_truncate_copy(m_mission_desc, MISSION_DESC_LENGTH - 1));
 }
 
 SCP_string MissionSpecDialogModel::getMissionDescText() {
@@ -534,7 +529,7 @@ SCP_string MissionSpecDialogModel::getMissionDescText() {
 }
 
 void MissionSpecDialogModel::setDesignerNoteText(const SCP_string& m_mission_notes) {
-	modify(_m_mission_notes, m_mission_notes.substr(0, MIN(static_cast<size_t>(NOTES_LENGTH), m_mission_notes.length())));
+	modify(_m_mission_notes, SCP_truncate_copy(m_mission_notes, NOTES_LENGTH - 1));
 }
 
 SCP_string MissionSpecDialogModel::getDesignerNoteText() {

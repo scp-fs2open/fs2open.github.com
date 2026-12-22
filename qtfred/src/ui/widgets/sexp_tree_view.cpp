@@ -3,6 +3,7 @@
 #include "mission/Editor.h"
 #include "mission/EditorViewport.h"
 #include "mission/object.h"
+#include "missioneditor/sexp_annotation_model.h"
 
 #include <ui/util/menu.h>
 #include <ui/util/SignalBlockers.h>
@@ -393,7 +394,7 @@ void sexp_tree_view::ui_expand_branch(void* handle)
 void sexp_tree_view::clear_tree(const char* op) {
 	_model.clear_tree_data(nullptr);
 	if (op) {
-		clear();  // QTreeWidget::clear()
+		clear();
 		if (strlen(op)) {
 			_model.set_node(_model.allocate_node(-1), (SEXPT_OPERATOR | SEXPT_VALID), op);
 			build_tree();
@@ -411,12 +412,18 @@ void sexp_tree_view::reset_handles() {
 	}
 }
 
+void sexp_tree_view::clear()
+{
+	reset_handles();
+	QTreeWidget::clear();
+}
+
 // Loads sexp data from the game's Sexp_nodes[] array into the model via _model.load_tree_data(),
 // then clears the Qt widget and rebuilds the visual tree. The index parameter is the starting
 // sexp node index; deflt is the default expression text if index is -1.
 void sexp_tree_view::load_tree(int index, const char* deflt) {
 	_model.load_tree_data(index, deflt);
-	clear();  // QTreeWidget::clear() - clear visual tree
+	clear();
 	build_tree();
 }
 
@@ -1472,8 +1479,7 @@ QStringList sexp_tree_view::validOperatorsForNode(int nodeIndex) const
 	const int parent = tree_nodes[nodeIndex].parent;
 	const int argIndex = (parent >= 0) ? _model.find_argument_number(parent, nodeIndex) : 0;
 
-	// Original behavior: compute the OPF type expected at this node
-	const int opf = _model.query_node_argument_type(nodeIndex); // handles top-level = OPF_NULL, etc.
+	const int opf = _model.query_node_argument_type(nodeIndex);
 	if (opf < 0)
 		return out;
 
@@ -1502,22 +1508,13 @@ QStringList sexp_tree_view::validOperatorsForNode(int nodeIndex) const
 	return out;
 }
 
-// Decides how to edit a node: roots get inline text edit, operator/data positions with valid
-// operator choices get the operator quick-search popup, and pure data nodes get inline edit.
+// Decides how to edit a node: a root label gets inline text edit, operator/data positions
+// with valid operator choices get the operator quick-search popup, and pure data nodes get inline edit.
 // Relies on validOperatorsForNode() -> _model._opf.get_listing_opf() to determine if operators are available.
 void sexp_tree_view::openNodeEditor(QTreeWidgetItem* item)
 {
 	if (!item || !_interface)
 		return;
-
-	// if this is the root and it's not editable, bail.
-	if (!_interface->getFlags()[TreeFlags::RootEditable] && !item->parent())
-		return;
-
-	if (item && !item->parent()) { // root only
-		beginItemEdit(item);       // sets _currently_editing + calls editItem
-		return;
-	}
 
 	// If an operator popup is already up, ignore
 	if (_opPopupActive && _opPopup && _opPopup->isVisible())
@@ -1531,8 +1528,13 @@ void sexp_tree_view::openNodeEditor(QTreeWidgetItem* item)
 			break;
 		}
 	}
-	if (nodeIdx < 0)
+	// an item with no tree node is a root label (an event or goal name); in cue trees the root is an operator
+	if (nodeIdx < 0) {
+		if (_interface->getFlags()[TreeFlags::RootEditable]) {
+			beginItemEdit(item);
+		}
 		return;
+	}
 
 	// operator chooser vs inline data edit
 	const QStringList ops = validOperatorsForNode(nodeIdx); // uses get_listing_opf(...)
@@ -1726,7 +1728,8 @@ void sexp_tree_view::endOperatorQuickSearch(bool confirm)
 	if (confirm && !chosenOp.isEmpty() && node >= 0 && node < static_cast<int>(tree_nodes.size())) {
 		setCurrentItemIndex(node);
 		const int op_num = get_operator_index(chosenOp.toUtf8().constData());
-		if (op_num >= 0) {
+		// typed text can name an operator of the wrong type; only the listed operators fit here
+		if (op_num >= 0 && _opAll.contains(chosenOp)) {
 			_actions.add_or_replace_operator(op_num, /*replace_flag*/ 1);
 			Q_EMIT modified();
 			if (tree_nodes[node].handle)
@@ -2048,9 +2051,14 @@ void sexp_tree_view::applyVisuals(QTreeWidgetItem* it)
 	const auto color = it->data(0, BgColorRole).value<QColor>();
 	it->setToolTip(0, note);
 
-	// Background color for the entire row
 	if (color.isValid()) {
 		it->setBackground(0, QBrush(color));
+		// The text color of the theme can be unreadable on the annotation color
+		it->setForeground(0, QBrush(annotation_text_is_dark(color.red(), color.green(), color.blue()) ? Qt::black : Qt::white));
+	} else {
+		// Give the row the colors of the theme again
+		it->setData(0, Qt::BackgroundRole, QVariant());
+		it->setData(0, Qt::ForegroundRole, QVariant());
 	}
 }
 

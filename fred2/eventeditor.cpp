@@ -349,28 +349,33 @@ BOOL event_editor::OnInitDialog()
 	box = (CComboBox *) GetDlgItem(IDC_AVI_FILENAME);
 	box->ResetContent();
 	box->AddString("<None>");
-	for (i=0; i<Num_messages; i++) {
-		if (Messages[i].avi_info.name) {
-			maybe_add_head(box, Messages[i].avi_info.name);
-		}
-	}
 
 	if (!Disable_hc_message_ani) {
+		maybe_add_head(box, "Head-TP1");
 		maybe_add_head(box, "Head-TP2");
-		maybe_add_head(box, "Head-VC2");
+		maybe_add_head(box, "Head-TP3");
 		maybe_add_head(box, "Head-TP4");
 		maybe_add_head(box, "Head-TP5");
 		maybe_add_head(box, "Head-TP6");
 		maybe_add_head(box, "Head-TP7");
 		maybe_add_head(box, "Head-TP8");
+		maybe_add_head(box, "Head-VP1");
 		maybe_add_head(box, "Head-VP2");
-		maybe_add_head(box, "Head-VP2");
+		maybe_add_head(box, "Head-CM1");
 		maybe_add_head(box, "Head-CM2");
 		maybe_add_head(box, "Head-CM3");
 		maybe_add_head(box, "Head-CM4");
 		maybe_add_head(box, "Head-CM5");
+		maybe_add_head(box, "Head-VC");
+		maybe_add_head(box, "Head-VC2");
 		maybe_add_head(box, "Head-BSH");
 		
+	}
+
+	for (i=0; i<Num_messages; i++) {
+		if (Messages[i].avi_info.name) {
+			maybe_add_head(box, Messages[i].avi_info.name);
+		}
 	}
 
 	for (auto &thisHead : Custom_head_anis) {
@@ -632,11 +637,8 @@ void event_editor::OnButtonOk()
 	// invalidate all sexp references to deleted events.
 	for (const auto &event: Mission_events) {
 		if (!event.result) {
-			SCP_string buf = "<" + event.name + ">";
-
 			// force it to not be too long
-			if (SCP_truncate(buf, NAME_LENGTH - 1))
-				buf.back() = '>';
+			SCP_string buf = "<" + SCP_truncate_copy(event.name, NAME_LENGTH - 3) + ">";
 
 			names.emplace_back(event.name, buf);
 		}
@@ -857,6 +859,8 @@ void event_editor::OnButtonCancel()
 	audiostream_close_file(m_wave_id, 0);
 	m_wave_id = -1;
 
+	// copy the fields on screen into the editor's own lists first, or an edit to the selected event goes unnoticed
+	save();
 	if (query_modified()) {
 		int z = MessageBox("Do you want to keep your changes?", "Close", MB_ICONQUESTION | MB_YESNOCANCEL);
 		if (z == IDCANCEL){
@@ -869,6 +873,17 @@ void event_editor::OnButtonCancel()
 		}
 	}
 
+	close_discarding_changes();
+}
+
+void event_editor::close_discarding_changes()
+{
+	audiostream_close_file(m_wave_id, 0);
+	m_wave_id = -1;
+	// the media names were copied for this editor and only OK hands them to the mission
+	for (auto& msg : m_messages) {
+		message_free_media_names(msg);
+	}
 	theApp.record_window_data(&Events_wnd_data, this);
 	delete Event_editor_dlg;
 	Event_editor_dlg = NULL;
@@ -1992,9 +2007,7 @@ void event_sexp_tree::OnCustomDraw(NMHDR* pNMHDR, LRESULT* pResult)
 				{
 					if (ea->r != 255 || ea->g != 255 || ea->b != 255)
 					{
-						// contrast color calculation taken from here:
-						// https://stackoverflow.com/questions/3942878/how-to-decide-font-color-in-white-or-black-depending-on-background-color
-						if ((ea->r*0.299 + ea->g*0.587 + ea->b*0.114) > 149)
+						if (annotation_text_is_dark(ea->r, ea->g, ea->b))
 							pcd->clrText = RGB(0, 0, 0);
 						else
 							pcd->clrText = RGB(255, 255, 255);

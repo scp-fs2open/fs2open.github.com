@@ -119,22 +119,6 @@ void trail_calc_facing_pts( vec3d *top, vec3d *bot, vec3d *fvec, vec3d *pos, flo
 	vm_vec_scale_add( bot, pos, &uvec, -w * 0.5f );
 }
 
-// trail is on ship
-int trail_is_on_ship(trail *trailp, ship *shipp)
-{
-	if(trailp == NULL)
-		return 0;
-
-	for(int idx=0; idx<MAX_SHIP_CONTRAILS; idx++){
-		if(shipp->trail_ptr[idx] == trailp){
-			return 1;
-		}
-	}
-
-	// nope
-	return 0;
-}
-
 void trail_render( trail * trailp )
 {
 	int sections[NUM_TRAIL_SECTIONS];

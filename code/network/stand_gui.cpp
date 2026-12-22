@@ -326,7 +326,7 @@ void std_connect_kick_player()
 // update the ping for this particular player
 void std_connect_update_ping(net_player *p)
 {
-	char str[40],ping[10],sml_ping[10],lookup[50];
+	char str[100],ping[10],lookup[50];
 
 	// as long as his ping is not -1, do an update
 	if(p->s_info.ping.ping_avg > -1){	
@@ -340,13 +340,11 @@ void std_connect_update_ping(net_player *p)
 		// chop it off at pings greater than 1 second
 		if(p->s_info.ping.ping_avg > 1000){
 			strcat_s(str,XSTR("> 1 sec",914));
-			strcpy_s(sml_ping,XSTR("> 1 sec",914));
 		}
 		else {
-			sprintf(ping,"%d",p->s_info.ping.ping_avg); 
+			sprintf(ping,"%d",p->s_info.ping.ping_avg);
 			strcat_s(str,ping);
 			strcat_s(str,XSTR(" ms",915));
-			strcpy_s(sml_ping,ping); strcat_s(sml_ping,XSTR(" ms",915));
 		}
 
 		// set the string
@@ -439,8 +437,9 @@ void std_connect_handle_passwd_change()
 int std_connect_lindex_to_npindex(int index)
 {
 	HWND ctrl;			
-	char list_text[40];	
-	char addr_text[40];
+	// a line on this list holds an IPv6 address of up to 45 characters and a ping
+	char list_text[100];
+	char addr_text[INET6_ADDRSTRLEN];
 	int ret,idx;
 
 	// get the control handle
@@ -1369,8 +1368,11 @@ void std_gs_send_godstuff_message()
 
 	// get the text in the edit control
 	memset(txt,0,256);
-	txt[0]=120;	
-	SendMessage(Godstuff_broadcast_text,EM_GETLINE,(WPARAM)0,(LPARAM)&txt[0]);
+	// EM_GETLINE reads the most characters to copy from the buffer's first WORD, and does not add a terminator
+	const WORD max_chars = static_cast<WORD>(CHATBOX_MAX_LEN - 1);
+	memcpy(txt, &max_chars, sizeof(max_chars));
+	const auto copied = SendMessage(Godstuff_broadcast_text,EM_GETLINE,(WPARAM)0,(LPARAM)&txt[0]);
+	txt[copied] = '\0';
 	
 	// if the string is not zero length
 	if( txt[0] != '\0' ){		
@@ -1422,7 +1424,7 @@ void std_gs_init_godstuff_controls()
 
 	// initialize the messaging edit control
 	Godstuff_broadcast_text = GetDlgItem(Page_handles[GODSTUFF_PAGE], (int)(uintptr_t)MAKEINTRESOURCE(IDC_GODSTUFF_BROADCAST));
-	SendMessage(Godstuff_broadcast_text, EM_SETLIMITTEXT, (WPARAM)CHATBOX_MAX_LEN, (LPARAM)0);
+	SendMessage(Godstuff_broadcast_text, EM_SETLIMITTEXT, (WPARAM)(CHATBOX_MAX_LEN - 1), (LPARAM)0);
 	SendMessage(Godstuff_broadcast_text, EM_FMTLINES, (WPARAM)TRUE, (LPARAM)0);
 
 	// create the player chatter list box

@@ -174,7 +174,7 @@ int CMissionNotesDlg::query_modified()
 	if (Current_soundtrack_num != m_event_music - 1){
 		return 1;
 	}
-	if (Mission_all_attack != m_full_war){
+	if (The_mission.flags[Mission::Mission_Flags::All_attack] != (m_full_war != 0)){
 		return 1;
 	}
 
@@ -232,6 +232,8 @@ void CMissionNotesDlg::OnOK()
 
 	// set flags for scramble
     The_mission.flags.set(Mission::Mission_Flags::Scramble, m_scramble != 0);
+
+	The_mission.flags.set(Mission::Mission_Flags::All_attack, m_full_war != 0);
 
 	// set the flags for no promotion
     The_mission.flags.set(Mission::Mission_Flags::No_promotion, m_no_promotion != 0);
@@ -308,8 +310,8 @@ void CMissionNotesDlg::OnOK()
 
 	string_copy(The_mission.name, m_mission_title, true);
 	string_copy(The_mission.author, m_designer_name, true);
-	string_copy(The_mission.loading_screen[GR_640], m_loading_640, NAME_LENGTH - 1, 1);
-	string_copy(The_mission.loading_screen[GR_1024], m_loading_1024, NAME_LENGTH - 1, 1);
+	string_copy(The_mission.loading_screen[GR_640], m_loading_640, MAX_FILENAME_LEN - 1, 1);
+	string_copy(The_mission.loading_screen[GR_1024], m_loading_1024, MAX_FILENAME_LEN - 1, 1);
 	deconvert_multiline_string(The_mission.notes, m_mission_notes, NOTES_LENGTH - 1);
 	deconvert_multiline_string(The_mission.mission_desc, m_mission_desc, MISSION_DESC_LENGTH - 1);
 
@@ -333,7 +335,6 @@ void CMissionNotesDlg::OnOK()
 	else
 		strcpy_s(The_mission.command_sender, m_command_sender);
 
-	MODIFY(Mission_all_attack, m_full_war);
 	if (query_modified()){
 		set_modified();
 	}
@@ -384,7 +385,7 @@ BOOL CMissionNotesDlg::OnInitDialog()
 	convert_multiline_string(m_mission_desc, The_mission.mission_desc);
 	m_red_alert = (The_mission.flags[Mission::Mission_Flags::Red_alert]) ? 1 : 0;
 	m_scramble = (The_mission.flags[Mission::Mission_Flags::Scramble]) ? 1 : 0;
-	m_full_war = Mission_all_attack;
+	m_full_war = (The_mission.flags[Mission::Mission_Flags::All_attack]) ? 1 : 0;
 	m_no_promotion = (The_mission.flags[Mission::Mission_Flags::No_promotion]) ? 1 : 0;
 	m_no_builtin_msgs = (The_mission.flags[Mission::Mission_Flags::No_builtin_msgs]) ? 1 : 0;
 	m_no_builtin_command_msgs = (The_mission.flags[Mission::Mission_Flags::No_builtin_command]) ? 1 : 0;
@@ -694,7 +695,9 @@ void CMissionNotesDlg::OnCustomWingNames()
 	UpdateData(TRUE);
 
 	CustomWingNames dlg;
-	dlg.DoModal();
+	if (dlg.DoModal() == IDOK) {
+		set_modified();
+	}
 
 	UpdateData(FALSE);	
 }
@@ -704,7 +707,9 @@ void CMissionNotesDlg::OnSoundEnvironment()
 	UpdateData(TRUE);
 
 	SoundEnvironment dlg;
-	dlg.DoModal();
+	if (dlg.DoModal() == IDOK) {
+		set_modified();
+	}
 
 	UpdateData(FALSE);
 }
@@ -714,7 +719,9 @@ void CMissionNotesDlg::OnCustomData()
 	UpdateData(TRUE);
 
 	CustomDataDlg dlg(&The_mission.custom_data, this);
-	dlg.DoModal();
+	if (dlg.DoModal() == IDOK) {
+		set_modified();
+	}
 
 	UpdateData(FALSE);
 }
@@ -725,7 +732,9 @@ void CMissionNotesDlg::OnCustomStrings()
 	UpdateData(TRUE);
 
 	CustomStringsDlg dlg;
-	dlg.DoModal();
+	if (dlg.DoModal() == IDOK) {
+		set_modified();
+	}
 
 	UpdateData(FALSE);
 }

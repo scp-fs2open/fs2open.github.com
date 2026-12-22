@@ -31,6 +31,7 @@
 #include "cfile/cfilesystem.h"
 #include "osapi/osapi.h"
 #include "parse/encrypt.h"
+#include "utils/unicode.h"
 #include "cfilesystem.h"
 
 #include <algorithm>
@@ -637,7 +638,7 @@ void cf_create_directory(int dir_type, uint32_t location_flags)
 //
 
 CFILE* _cfopen(const char* source, int line, const char* file_path, const char* mode, int dir_type,
-               bool /* localize */, uint32_t location_flags)
+               bool localize, uint32_t location_flags)
 {
 	/* Bobboau, what is this doing here? 31 is way too short... - Goober5000
 	if( strlen(file_path) > 31 )
@@ -723,7 +724,14 @@ CFILE* _cfopen(const char* source, int line, const char* file_path, const char* 
 	//================================================
 	// Search for file on disk, on cdrom, or in a packfile
 
-	auto find_res = cf_find_file_location(file_path, dir_type, location_flags);
+	CFileLocation find_res;
+
+	// the localized copy has to satisfy location_flags too, or the original is opened
+	if (localize)
+		find_res = cf_find_file_location(cf_localize_filename(file_path, dir_type).c_str(), dir_type, location_flags);
+
+	if (!find_res.found)
+		find_res = cf_find_file_location(file_path, dir_type, location_flags);
 
 	if ( find_res.found ) {
 		// Fount it, now create a cfile out of it
@@ -1100,6 +1108,8 @@ char cfread_char(CFILE* file, char deflt)
 void cfread_string(char *buf, int n, CFILE *file)
 {
 	char c;
+	char *start = buf;
+	int buf_size = n;
 
 	do {
 		c = cfread_char(file);
@@ -1108,6 +1118,10 @@ void cfread_string(char *buf, int n, CFILE *file)
 			n--;
 		}
 	} while (c != 0 );
+
+	// the string didn't fit, so terminate it in the last slot
+	if (buf_size > 0 && n == 0 && start[buf_size - 1] != '\0')
+		start[unicode::truncation_length(start, buf_size - 1)] = '\0';
 }
 
 namespace {
@@ -1187,7 +1201,7 @@ void cfread_string_len(char* buf, int buffer_size, CFILE* file)
 	bool read_ok = read_string_len_body(h, buf, count, file);
 	int kept = read_ok ? count : 0;
 	bool cut = (kept == buffer_size) && (memchr(buf, 0, buffer_size) == nullptr);
-	buf[std::min(kept, buffer_size - 1)] = 0;
+	buf[cut ? unicode::truncation_length(buf, static_cast<size_t>(buffer_size - 1)) : static_cast<size_t>(std::min(kept, buffer_size - 1))] = 0;
 	warn_string_len(h, read_ok, cut, buffer_size, file);
 }
 

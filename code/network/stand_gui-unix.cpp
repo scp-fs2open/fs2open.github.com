@@ -57,6 +57,7 @@ Container& split(Container& result, const typename Container::value_type& s,
 #include "osapi/osapi.h"
 #include "osapi/osregistry.h"
 
+#include "missionui/chatbox.h"
 #include "network/multi.h"
 #include "network/multiutil.h"
 #include "network/multimsgs.h"
@@ -552,8 +553,9 @@ json_t* chatGet(ResourceContext *context) {
 json_t* chatPost(ResourceContext *context) {
     const char* message = json_string_value(json_object_get(context->requestEntity, "message"));
     if (message) {
-        send_game_chat_packet(Net_player, const_cast<char*>(message), MULTI_MSG_ALL, NULL);
-        std_add_chat_text(const_cast<char*>(message), 0 /*MY_NET_PLAYER_NUM*/, 1);
+        const SCP_string text = SCP_truncate_copy(SCP_string(message), CHATBOX_MAX_LEN - 1);
+        send_game_chat_packet(Net_player, text.c_str(), MULTI_MSG_ALL, nullptr);
+        std_add_chat_text(text.c_str(), 0 /*MY_NET_PLAYER_NUM*/, 1);
     }
 
     return emptyResource(context);
@@ -648,12 +650,14 @@ static bool webserverApiRequest(mg_connection *conn, const mg_request_info *ri) 
                 }
 
                 char entityBuffer[1024];
-                memset(entityBuffer, 0, sizeof(entityBuffer));
 
-                /*int readBytes = */mg_read(conn, &entityBuffer, sizeof(entityBuffer));
+                int readBytes = mg_read(conn, &entityBuffer, sizeof(entityBuffer));
 
                 json_error_t parseError;
-                context.requestEntity = json_loads((const char*) &entityBuffer, JSON_DISABLE_EOF_CHECK, &parseError);
+                // a full buffer has no terminator, so parse only the bytes read
+                context.requestEntity = (readBytes > 0)
+                    ? json_loadb(entityBuffer, static_cast<size_t>(readBytes), JSON_DISABLE_EOF_CHECK, &parseError)
+                    : nullptr;
 
 
                 SDL_LockMutex(webapi_dataMutex);

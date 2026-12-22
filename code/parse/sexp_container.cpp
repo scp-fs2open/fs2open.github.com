@@ -731,8 +731,7 @@ bool sexp_container_replace_refs_with_values(char *text, size_t max_len)
 
 	if (replaced_anything) {
 		Assertion(max_len > 0, "Attempt to perform container text replacement with zero-length allowed string. Please report!");
-		strncpy(text, text_str.c_str(), max_len);
-		text[max_len] = 0;
+		SCP_truncate_copy(text, text_str, max_len);
 	}
 
 	return replaced_anything;

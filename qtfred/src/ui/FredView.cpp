@@ -11,6 +11,11 @@
 #include <QMessageBox>
 #include <QDebug>
 #include <QKeyEvent>
+#include <QAbstractButton>
+#include <QAbstractSpinBox>
+#include <QApplication>
+#include <QComboBox>
+#include <QLineEdit>
 #include <QProcess>
 #include <QSignalBlocker>
 #include <QSettings>
@@ -20,6 +25,7 @@
 #include <QEasingCurve>
 
 #include <project.h>
+#include <utils/finally.h>
 
 #include <qevent.h>
 #include <FredApplication.h>
@@ -77,6 +83,7 @@
 #include "missioneditor/missionsave.h"
 
 #include "widgets/ObjectComboBox.h"
+#include "widgets/TransformToolBar.h"
 #include "widgets/data_list_menu.h"
 
 #include "util.h"
@@ -86,6 +93,23 @@
 SCP_string cmdline_build_string();
 
 namespace {
+
+// Tab is the Next Object shortcut, but in a text field, combo box or button Tab and Shift+Tab move between fields
+bool acceptTabInField(QKeyEvent* keyEvent)
+{
+	const bool tab = keyEvent->key() == Qt::Key_Tab && keyEvent->modifiers() == Qt::NoModifier;
+	const bool backtab = keyEvent->key() == Qt::Key_Backtab && keyEvent->modifiers() == Qt::ShiftModifier;
+	if (!tab && !backtab) {
+		return false;
+	}
+	auto* const focused = QApplication::focusWidget();
+	if (qobject_cast<QLineEdit*>(focused) == nullptr && qobject_cast<QAbstractSpinBox*>(focused) == nullptr &&
+		qobject_cast<QComboBox*>(focused) == nullptr && qobject_cast<QAbstractButton*>(focused) == nullptr) {
+		return false;
+	}
+	keyEvent->accept();
+	return true;
+}
 
 template<typename T>
 void copyActionSettings(QAction* action, T* target) {
@@ -264,13 +288,11 @@ void FredView::setEditor(Editor* editor, EditorViewport* viewport) {
 	connect(_otherClassBox, &ObjectComboBox::classSelected, this, &FredView::onOtherKindSelected);
 
 	initializeContextToolbar();
-	initializeTransformBar();
+	_transformBar = new TransformToolBar(ui->transformToolBar, fred, _viewport, ui->centralWidget);
 
-	// Restore per-mode Local preferences and camera speeds from last session.
+	// Restore the camera speeds from the last session.
 	{
 		QSettings settings;
-		_tbLocalMove   = settings.value("FredView/transformLocalMove",   false).toBool();
-		_tbLocalRotate = settings.value("FredView/transformLocalRotate", false).toBool();
 		_viewport->camera.setPhysicsSpeed(settings.value("FredView/cameraSpeedMove", 1).toInt());
 		_viewport->camera.setPhysicsRot(settings.value("FredView/cameraSpeedRot",  25).toInt());
 		_lastSavedCameraSpeedMove = _viewport->camera.getPhysicsSpeed();
@@ -287,9 +309,14 @@ void FredView::setEditor(Editor* editor, EditorViewport* viewport) {
 		save.set_view_orient(_viewport->camera.view_orient);
 		save.set_fred_alt_names(Fred_alt_names);
 		save.set_fred_callsigns(Fred_callsigns);
-		save.save_autosave_file(savePath.toUtf8().constData());
+		// shown for one interval, so a later successful autosave clears it and a persistent failure shows it again
+		if (save.save_autosave_file(savePath.toUtf8().constData()) != 0) {
+			statusBar()->showMessage(
+				tr("Autosave failed at %1").arg(QDateTime::currentDateTime().toString(QStringLiteral("h:mm:ss AP"))),
+				_viewport->autosave_interval_seconds * 1000);
+		}
 	});
-	connect(fred, &Editor::layerListChanged, this, [this]() { _tbLayerComboDirty = true; });
+	connect(fred, &Editor::layerListChanged, _transformBar, &TransformToolBar::markLayersChanged);
 
 	// Sets the initial window title
 	on_mission_loaded("");
@@ -307,7 +334,7 @@ void FredView::setEditor(Editor* editor, EditorViewport* viewport) {
 	connect(this, &FredView::viewIdle, this, &FredView::onUpdateEditorActions);
 	connect(this, &FredView::viewIdle, this, &FredView::onUpdateWingActionStatus);
 	connect(this, &FredView::viewIdle, this, &FredView::onUpdateContextToolbar);
-	connect(this, &FredView::viewIdle, this, &FredView::onUpdateTransformBar);
+	connect(this, &FredView::viewIdle, _transformBar, &TransformToolBar::update);
 	connect(this,
 			&FredView::viewIdle,
 			this,
@@ -321,6 +348,7 @@ void FredView::setEditor(Editor* editor, EditorViewport* viewport) {
 	// Scene Browser dock panel
 	_browserPanel = new SceneBrowserPanel(this, _viewport);
 	addDockWidget(Qt::LeftDockWidgetArea, _browserPanel);
+	_browserPanel->installEventFilter(this);
 	enforceSideDockAreas();
 
 	// Keep the Scene Browser toggle action in sync with the dock's visibility
@@ -361,7 +389,9 @@ void FredView::setEditor(Editor* editor, EditorViewport* viewport) {
 }
 
 void FredView::loadMissionFile(const QString& pathName, int flags) {
-	if (!maybePromptToSaveMissionChanges(tr("loading another mission"))) {
+	SCP_vector<ClosedToolDialog> toolDialogs;
+	auto reopenToolDialogs = ::util::finally([&toolDialogs]() { reopenMissionToolDialogs(toolDialogs); });
+	if (!closeMissionToolDialogs(toolDialogs) || !maybePromptToSaveMissionChanges(tr("loading another mission"))) {
 		return;
 	}
 
@@ -496,7 +526,10 @@ bool FredView::saveMissionToCurrentPath() {
 	save.set_fred_alt_names(Fred_alt_names);
 	save.set_fred_callsigns(Fred_callsigns);
 
-	save.save_mission_file(saveName.replace('/', DIR_SEPARATOR_CHAR).toUtf8().constData());
+	if (save.save_mission_file(saveName.replace('/', DIR_SEPARATOR_CHAR).toUtf8().constData()) != 0) {
+		QMessageBox::critical(this, tr("Failed saving mission."), tr("An error occurred while saving the mission."));
+		return false;
+	}
 	_missionModified = false;
 	setLastSaved(QDateTime::currentDateTime());
 
@@ -522,11 +555,11 @@ bool FredView::saveMissionAs() {
 		return false;
 
 	const QString lastDir = fso::fred::util::getLastDir("missions/saveMission", CF_TYPE_MISSIONS);
-	saveName = QFileDialog::getSaveFileName(this, tr("Save mission"), lastDir, tr("FS2 missions (*.fs2)"));
-	if (saveName.isEmpty())
+	QString newName = QFileDialog::getSaveFileName(this, tr("Save mission"), lastDir, tr("FS2 missions (*.fs2)"));
+	if (newName.isEmpty())
 		return false;
 
-	fso::fred::util::saveLastDir("missions/saveMission", saveName);
+	fso::fred::util::saveLastDir("missions/saveMission", newName);
 
 	Fred_mission_save save;
 	save.set_save_format(_missionSaveFormat);
@@ -537,7 +570,11 @@ bool FredView::saveMissionAs() {
 	save.set_fred_alt_names(Fred_alt_names);
 	save.set_fred_callsigns(Fred_callsigns);
 
-	save.save_mission_file(saveName.replace('/', DIR_SEPARATOR_CHAR).toUtf8().constData());
+	if (save.save_mission_file(newName.replace('/', DIR_SEPARATOR_CHAR).toUtf8().constData()) != 0) {
+		QMessageBox::critical(this, tr("Failed saving mission."), tr("An error occurred while saving the mission."));
+		return false;
+	}
+	saveName = newName;
 	_missionModified = false;
 	setLastSaved(QDateTime::currentDateTime());
 
@@ -608,7 +645,8 @@ void FredView::saveAsTemplate() {
 	save.set_fred_callsigns(Fred_callsigns);
 	save.set_template_info(metaDialog.templateInfo());
 
-	save.save_template_file(templateName.replace('/', DIR_SEPARATOR_CHAR).toUtf8().constData());
+	if (save.save_template_file(templateName.replace('/', DIR_SEPARATOR_CHAR).toUtf8().constData()) != 0)
+		QMessageBox::critical(this, tr("Failed saving template."), tr("An error occurred while saving the template."));
 }
 
 void FredView::loadTemplate() {
@@ -648,6 +686,12 @@ void FredView::on_actionRevert_triggered(bool) {
 		QMessageBox::information(this, tr("Revert"), tr("Mission has not been saved yet."));
 		return;
 	}
+	// tools close before the question, so a tool's "keep your changes?" answer still counts if the revert is declined
+	SCP_vector<ClosedToolDialog> toolDialogs;
+	auto reopenToolDialogs = ::util::finally([&toolDialogs]() { reopenMissionToolDialogs(toolDialogs); });
+	if (!closeMissionToolDialogs(toolDialogs)) {
+		return;
+	}
 	auto result = QMessageBox::question(this,
 		tr("Revert to Last Save"),
 		tr("Discard all changes and reload from disk?"),
@@ -672,11 +716,11 @@ void FredView::on_actionFS2_Compatibility_triggered(bool) {
 }
 
 void FredView::on_actionFS1_Mission_triggered(bool) {
-	if (!maybePromptToSaveMissionChanges(tr("importing an FS1 mission"))) {
+	SCP_vector<ClosedToolDialog> toolDialogs;
+	auto reopenToolDialogs = ::util::finally([&toolDialogs]() { reopenMissionToolDialogs(toolDialogs); });
+	if (!closeMissionToolDialogs(toolDialogs) || !maybePromptToSaveMissionChanges(tr("importing an FS1 mission"))) {
 		return;
 	}
-	// Mark as unmodified so loadMissionFile won't prompt again after import
-	_missionModified = false;
 
 	QStringList srcPaths = QFileDialog::getOpenFileNames(this,
 		tr("Select FS1 mission(s) to import"),
@@ -696,6 +740,9 @@ void FredView::on_actionFS1_Mission_triggered(bool) {
 		return;
 
 	fso::fred::util::saveLastDir("missions/importFS1Dest", destDir);
+
+	// unmodified so loadMissionFile won't prompt again; not before the pickers, or cancelling one loses unsaved work
+	_missionModified = false;
 
 	QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
 
@@ -822,7 +869,8 @@ void FredView::on_mission_loaded(const std::string& filepath) {
 
 	if (_viewport != nullptr) {
 		_viewport->reloadLayersFromMission();
-		_tbLayerComboDirty = true;
+		if (_transformBar != nullptr)
+			_transformBar->markLayersChanged();
 	}
 
 	QString filename = "Untitled";
@@ -865,7 +913,9 @@ QSurface* FredView::getRenderSurface() {
 	return ui->centralWidget->getRenderSurface();
 }
 void FredView::newMission() {
-	if (!maybePromptToSaveMissionChanges(tr("creating a new mission"))) {
+	SCP_vector<ClosedToolDialog> toolDialogs;
+	auto reopenToolDialogs = ::util::finally([&toolDialogs]() { reopenMissionToolDialogs(toolDialogs); });
+	if (!closeMissionToolDialogs(toolDialogs) || !maybePromptToSaveMissionChanges(tr("creating a new mission"))) {
 		return;
 	}
 
@@ -959,6 +1009,10 @@ void FredView::syncViewOptions() {
 
 	connectActionToViewSetting(ui->actionLighting_from_Suns, &_viewport->view.Lighting_on);
 	connectActionToViewSetting(ui->actionRender_Full_Detail, &_viewport->view.FullDetail);
+	// The one Preferences > Graphics setting that is also a View menu toggle. Safe to write directly:
+	// nothing has to be pushed into the engine for it (render_frame() reads it each frame), and it
+	// cannot fight the Preferences copy -- see the note on GraphicsSettings.
+	connectActionToViewSetting(ui->actionEnable_Post_Processing, &_viewport->view.Graphics.enablePostProcessing);
 
 	connectActionToViewSetting(ui->actionShowDistances, &_viewport->view.Show_distances);
 
@@ -1180,7 +1234,8 @@ void FredView::onUpdateContextToolbar() {
 	const bool anythingSelected = valid || numMarked > 0;
 
 	if (effectiveIsShip) {
-		if (numMarked <= 1)
+		// a wing member is named by its wing, so it gets no Rename
+		if (numMarked <= 1 && !effectiveInWing)
 			addBtn(tr("Rename"),               &FredView::quickRenameCurrentObject);
 		addBtn(tr("Edit Ship"),            &FredView::on_actionShips_triggered);
 		if (effectiveInWing) {
@@ -1189,7 +1244,7 @@ void FredView::onUpdateContextToolbar() {
 			auto* selWingAct = new QAction(tr("Select Wing"), _contextToolBar);
 			int capturedWing = effectiveWingNum;
 			connect(selWingAct, &QAction::triggered, this, [this, capturedWing]() {
-				fred->mark_wing(capturedWing);
+				fred->mark_wing(capturedWing, Editor::LockedObjects::Skip);
 			});
 			_contextToolBar->addAction(selWingAct);
 		}
@@ -1220,412 +1275,22 @@ void FredView::quickRenameCurrentObject() {
 	if (!ok || newName.isEmpty() || newName == current) return;
 
 	if (Objects[obj].type == OBJ_SHIP || Objects[obj].type == OBJ_START) {
-		fred->rename_ship(Objects[obj].instance, newName.toUtf8().constData());
+		// the ship editor refuses these names as well, and a longer one does not fit the ship's name field
+		const SCP_string name = newName.toUtf8().constData();
+		SCP_string reason = check_name_conflict("ship", name.c_str(), Objects[obj].instance);
+		if (reason.empty() && name.size() >= NAME_LENGTH) {
+			reason = "This ship name is too long";
+		}
+		if (!reason.empty()) {
+			showButtonDialog(DialogType::Error, "Ship Name Error", reason, { DialogButton::Ok });
+			return;
+		}
+		fred->rename_ship(Objects[obj].instance, name.c_str());
 	}
 	// Waypoints, props, and jump nodes open their editor (name field is front-and-center)
 	// Wing rename goes through Edit Wing since wings have no standalone scene object
 }
 
-
-// ---------------------------------------------------------------------------
-// Transform bar  (bottom, above the status bar)
-// ---------------------------------------------------------------------------
-
-void FredView::initializeTransformBar() {
-	_transformToolBar = ui->transformToolBar;
-	_transformToolBar->setContextMenuPolicy(Qt::PreventContextMenu);
-	_transformToolBar->setVisible(true);
-
-	// Helper: add a fixed-width spacer widget to the toolbar.
-	auto addFixedSpacer = [this](int w) {
-		auto* sp = new QWidget(_transformToolBar);
-		sp->setFixedWidth(w);
-		_transformToolBar->addWidget(sp);
-	};
-
-	// ---- Left section: camera move and rotation speed selectors ---------------
-	addFixedSpacer(8);
-
-	auto* moveSpeedLabel = new QLabel(tr("Camera Move:"), _transformToolBar);
-	moveSpeedLabel->setContentsMargins(0, 0, 4, 0);
-	_transformToolBar->addWidget(moveSpeedLabel);
-
-	_transformMoveSpeedCombo = new QComboBox(_transformToolBar);
-	_transformMoveSpeedCombo->setFixedWidth(72);
-	_transformMoveSpeedCombo->setToolTip(tr("Camera movement speed (mirrors the Speed > Movement menu)"));
-	for (int v : {1, 2, 3, 5, 8, 10, 50, 100})
-		_transformMoveSpeedCombo->addItem(tr("x%1").arg(v), v);
-	_transformToolBar->addWidget(_transformMoveSpeedCombo);
-	connect(_transformMoveSpeedCombo, QOverload<int>::of(&QComboBox::activated), this, [this](int idx) {
-		if (!_viewport) return;
-		_viewport->camera.setPhysicsSpeed(_transformMoveSpeedCombo->itemData(idx).toInt());
-	});
-
-	addFixedSpacer(8);
-
-	auto* rotSpeedLabel = new QLabel(tr("Camera Rot:"), _transformToolBar);
-	rotSpeedLabel->setContentsMargins(0, 0, 4, 0);
-	_transformToolBar->addWidget(rotSpeedLabel);
-
-	_transformRotSpeedCombo = new QComboBox(_transformToolBar);
-	_transformRotSpeedCombo->setFixedWidth(72);
-	_transformRotSpeedCombo->setToolTip(tr("Camera rotation speed (mirrors the Speed > Rotation menu)"));
-	// Labels match the existing menu (physics_rot / ~2 ≈ displayed multiplier)
-	for (auto [label, val] : std::initializer_list<std::pair<const char*, int>>{
-			{"x1", 2}, {"x5", 10}, {"x12", 25}, {"x25", 50}, {"x50", 100}})
-		_transformRotSpeedCombo->addItem(tr(label), val);
-	_transformToolBar->addWidget(_transformRotSpeedCombo);
-	connect(_transformRotSpeedCombo, QOverload<int>::of(&QComboBox::activated), this, [this](int idx) {
-		if (!_viewport) return;
-		_viewport->camera.setPhysicsRot(_transformRotSpeedCombo->itemData(idx).toInt());
-	});
-
-	addFixedSpacer(8);
-
-	// ---- Single expanding spacer pushes everything to the right side -------
-	auto* leftSpacer = new QWidget(_transformToolBar);
-	leftSpacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-	_transformToolBar->addWidget(leftSpacer);
-
-	// ---- IFF / Team selector -----------------------------------------------
-	// IFF items are populated lazily in onUpdateTransformBar() once Iff_info is loaded.
-	auto* iffLabel = new QLabel(tr("IFF:"), _transformToolBar);
-	iffLabel->setContentsMargins(0, 0, 4, 0);
-	_transformToolBar->addWidget(iffLabel);
-
-	_transformIffCombo = new QComboBox(_transformToolBar);
-	_transformIffCombo->setFixedWidth(130);
-	_transformIffCombo->setToolTip(tr("IFF of the selected ship(s). Changes apply to all marked ships."));
-	_transformToolBar->addWidget(_transformIffCombo);
-	connect(_transformIffCombo, QOverload<int>::of(&QComboBox::activated), this, [this](int idx) {
-		if (idx < 0 || !_viewport) return;
-		for (object* p = GET_FIRST(&obj_used_list); p != END_OF_LIST(&obj_used_list); p = GET_NEXT(p)) {
-			if (!p->flags[Object::Object_Flags::Marked]) continue;
-			if (p->type == OBJ_SHIP || p->type == OBJ_START)
-				Ships[p->instance].team = idx;
-		}
-		fred->missionChanged();
-	});
-
-	addFixedSpacer(8);
-
-	// ---- Local-axes toggle ----
-	_transformLocalBtn = new QToolButton(_transformToolBar);
-	_transformLocalBtn->setCheckable(true);
-	_transformLocalBtn->setToolButtonStyle(Qt::ToolButtonIconOnly);
-	_transformLocalBtn->setFixedSize(28, 24);
-	_transformLocalBtn->setToolTip(tr("Local mode: in multi-selection, apply position/orientation as a delta to each object rather than setting all to the same absolute value. (X)"));
-	// FRED2 bound "Rotate Locally" to the X key; route it through the button so the per-mode local memory stays in sync.
-	_transformLocalBtn->setShortcut(QKeySequence(Qt::Key_X));
-	bindThemeIcon(_transformLocalBtn, QStringLiteral("rotlocal"));
-	_transformToolBar->addWidget(_transformLocalBtn);
-	connect(_transformLocalBtn, &QToolButton::toggled, this, [this](bool checked) {
-		if (!_viewport) return;
-		// Local ON  = each object rotates/moves individually -> Group_rotate = false
-		// Local OFF = formation (group orbits leader)        -> Group_rotate = true
-		_viewport->Group_rotate = !checked;
-		if (_viewport->Editing_mode == CursorMode::Moving)
-			_tbLocalMove = checked;
-		else if (_viewport->Editing_mode == CursorMode::Rotating)
-			_tbLocalRotate = checked;
-	});
-
-	addFixedSpacer(8);
-
-	// ---- Spin boxes (position or orientation) ------------------------------
-	_transformLabel = new QLabel(tr("Pos"), _transformToolBar);
-	_transformLabel->setContentsMargins(0, 0, 4, 0);
-	_transformLabel->setMinimumWidth(24);
-	_transformToolBar->addWidget(_transformLabel);
-
-	auto makeSpinBox = [this](QLabel*& lbl, const QString& axisName, QDoubleSpinBox*& sb) {
-		lbl = new QLabel(axisName, _transformToolBar);
-		lbl->setContentsMargins(4, 0, 2, 0);
-		_transformToolBar->addWidget(lbl);
-		sb = new QDoubleSpinBox(_transformToolBar);
-		sb->setDecimals(1);
-		sb->setRange(-99999.9, 99999.9);
-		sb->setFixedWidth(90);
-		sb->setKeyboardTracking(false);
-		_transformToolBar->addWidget(sb);
-		connect(sb, &QDoubleSpinBox::editingFinished, this, &FredView::onTransformEditingFinished);
-	};
-
-	makeSpinBox(_transformLabelA, tr("X"), _transformA);
-	makeSpinBox(_transformLabelB, tr("Y"), _transformB);
-	makeSpinBox(_transformLabelC, tr("Z"), _transformC);
-
-	// ---- Object radius (read-only) -----------------------------------------
-	addFixedSpacer(8);
-
-	auto* radiusStaticLabel = new QLabel(tr("Radius:"), _transformToolBar);
-	radiusStaticLabel->setContentsMargins(0, 0, 4, 0);
-	_transformToolBar->addWidget(radiusStaticLabel);
-
-	_transformRadiusLabel = new QLabel(tr("--"), _transformToolBar);
-	_transformRadiusLabel->setFixedWidth(64);
-	_transformRadiusLabel->setToolTip(tr("Bounding radius of the selected object"));
-	_transformToolBar->addWidget(_transformRadiusLabel);
-
-	addFixedSpacer(8);
-
-	// ---- Layer selector ----------------------------------------------------
-	auto* layerLabel = new QLabel(tr("Layer:"), _transformToolBar);
-	layerLabel->setContentsMargins(0, 0, 4, 0);
-	_transformToolBar->addWidget(layerLabel);
-
-	_transformLayerCombo = new QComboBox(_transformToolBar);
-	_transformLayerCombo->setFixedWidth(130);
-	_transformLayerCombo->setToolTip(tr("Layer of the selected object(s). Choosing a layer moves all marked objects to it."));
-	_transformToolBar->addWidget(_transformLayerCombo);
-	connect(_transformLayerCombo, QOverload<int>::of(&QComboBox::activated), this, [this](int idx) {
-		if (idx < 0 || !_viewport) return;
-		SCP_string layerName = _transformLayerCombo->itemText(idx).toUtf8().constData();
-		_viewport->moveMarkedObjectsToLayer(layerName, nullptr);
-		fred->missionChanged();
-	});
-
-	addFixedSpacer(12);
-
-	// addToolBar is intentionally NOT called here... added after restoreState() in setEditor().
-}
-
-void FredView::onUpdateTransformBar() {
-	const int  curObj     = fred->currentObject;
-	const int  numMarked  = fred->getNumMarked();
-	const bool valid      = query_valid_object(curObj);
-	const bool rotateMode = _viewport->Editing_mode == CursorMode::Rotating;
-	const bool selectMode = _viewport->Editing_mode == CursorMode::Selecting;
-	const int  rawType    = valid ? Objects[curObj].type : -1;
-	const bool isShip     = valid && (rawType == OBJ_SHIP || rawType == OBJ_START);
-
-	// ---- Spin box labels and ranges ----------------------------------------
-	if (rotateMode) {
-		_transformLabel->setText(tr("Ori"));
-		_transformLabelA->setText(tr("H"));
-		_transformLabelB->setText(tr("P"));
-		_transformLabelC->setText(tr("B"));
-		_transformA->setRange(-360.0, 360.0);
-		_transformB->setRange(-360.0, 360.0);
-		_transformC->setRange(-360.0, 360.0);
-	} else {
-		_transformLabel->setText(tr("Pos"));
-		_transformLabelA->setText(tr("X"));
-		_transformLabelB->setText(tr("Y"));
-		_transformLabelC->setText(tr("Z"));
-		_transformA->setRange(-99999.9, 99999.9);
-		_transformB->setRange(-99999.9, 99999.9);
-		_transformC->setRange(-99999.9, 99999.9);
-	}
-
-	const bool editable = valid && !selectMode;
-	_transformA->setEnabled(editable);
-	_transformB->setEnabled(editable);
-	_transformC->setEnabled(editable);
-
-	// ---- Local-axes toggle: per-mode preference + inverted Group_rotate mapping ----
-	// When the cursor mode changes, restore the last Local setting for that mode.
-	const int curModeInt = static_cast<int>(_viewport->Editing_mode);
-	if (curModeInt != _tbCachedCursorMode) {
-		_tbCachedCursorMode = curModeInt;
-		if (_viewport->Editing_mode == CursorMode::Moving)
-			_viewport->Group_rotate = !_tbLocalMove;
-		else if (_viewport->Editing_mode == CursorMode::Rotating)
-			_viewport->Group_rotate = !_tbLocalRotate;
-		// Select mode: leave Group_rotate unchanged
-	}
-	// Local ON = individual axes = Group_rotate false, so button reflects !Group_rotate
-	{
-		QSignalBlocker bl(_transformLocalBtn);
-		_transformLocalBtn->setChecked(!_viewport->Group_rotate);
-	}
-	_transformLocalBtn->setEnabled(editable);
-
-	// ---- IFF combo: populate lazily once Iff_info is loaded by the game tables --
-	if (!_tbIffPopulated && !Iff_info.empty()) {
-		_tbIffPopulated = true;
-		QSignalBlocker bl(_transformIffCombo);
-		for (const auto& iff : Iff_info)
-			_transformIffCombo->addItem(QString::fromUtf8(iff.iff_name));
-	}
-
-	// Find common IFF among marked ships; -1 means mixed or no ship selected.
-	int  iffIndex    = -1;
-	bool anyShip     = isShip;
-	if (numMarked > 1) {
-		anyShip = false;
-		int firstIff = -2;
-		bool allSame = true;
-		for (object* p = GET_FIRST(&obj_used_list); p != END_OF_LIST(&obj_used_list); p = GET_NEXT(p)) {
-			if (!p->flags[Object::Object_Flags::Marked]) continue;
-			if (p->type != OBJ_SHIP && p->type != OBJ_START) continue;
-			anyShip = true;
-			int team = Ships[p->instance].team;
-			if (firstIff == -2) { firstIff = team; }
-			else if (team != firstIff) { allSame = false; }
-		}
-		if (anyShip && allSame && firstIff >= 0) iffIndex = firstIff;
-	} else if (isShip) {
-		iffIndex = Ships[Objects[curObj].instance].team;
-	}
-	_transformIffCombo->setEnabled(anyShip);
-	{
-		QSignalBlocker bl(_transformIffCombo);
-		_transformIffCombo->setCurrentIndex(iffIndex);  // -1 = blank for mixed
-	}
-
-	// ---- Radius display: object radius for single, selection bounding radius for multi --
-	if (valid && numMarked <= 1) {
-		_transformRadiusLabel->setText(QString::number(static_cast<double>(Objects[curObj].radius), 'f', 1));
-	} else if (numMarked > 1 && obj_used_list.next != nullptr) {
-		vec3d center;
-		float radius;
-		if (get_object_bounds(true, &center, &radius)) {
-			_transformRadiusLabel->setText(QString::number(static_cast<double>(radius), 'f', 1));
-		} else {
-			_transformRadiusLabel->setText(tr("--"));
-		}
-	} else {
-		_transformRadiusLabel->setText(tr("--"));
-	}
-
-	// ---- Layer combo -------------------------------------------------------
-	// Rebuild contents only when layer structure has changed.
-	if (_tbLayerComboDirty) {
-		const auto layerNames = _viewport->getLayerNames();
-		QSignalBlocker bl(_transformLayerCombo);
-		_transformLayerCombo->clear();
-		for (const auto& n : layerNames)
-			_transformLayerCombo->addItem(QString::fromUtf8(n.c_str()));
-		_tbLayerComboDirty = false;
-	}
-
-	const bool anySelected = valid || numMarked > 0;
-	_transformLayerCombo->setEnabled(anySelected);
-
-	// Find common layer index; -1 = blank for mixed layers.
-	int layerIdx = -1;
-	if (anySelected) {
-		if (numMarked <= 1 && valid) {
-			QString ln = QString::fromUtf8(_viewport->getObjectLayerName(curObj).c_str());
-			layerIdx = _transformLayerCombo->findText(ln);
-		} else if (numMarked > 1) {
-			int firstLyr = -2;
-			bool allSame = true;
-			for (object* p = GET_FIRST(&obj_used_list); p != END_OF_LIST(&obj_used_list); p = GET_NEXT(p)) {
-				if (!p->flags[Object::Object_Flags::Marked]) continue;
-				int objIdx = static_cast<int>(p - Objects);
-				int idx = _transformLayerCombo->findText(
-					QString::fromUtf8(_viewport->getObjectLayerName(objIdx).c_str()));
-				if (firstLyr == -2) { firstLyr = idx; }
-				else if (idx != firstLyr) { allSame = false; break; }
-			}
-			if (allSame && firstLyr >= 0) layerIdx = firstLyr;
-		}
-	}
-	{
-		QSignalBlocker bl(_transformLayerCombo);
-		_transformLayerCombo->setCurrentIndex(layerIdx);
-	}
-
-	// ---- Spin box values (single selection only) ---------------------------
-	if (!valid) return;
-
-	auto setIfUnfocused = [](QDoubleSpinBox* sb, double val) {
-		if (!sb->hasFocus()) sb->setValue(val);
-	};
-
-	if (rotateMode) {
-		angles ang{};
-		vm_extract_angles_matrix(&ang, &Objects[curObj].orient);
-		setIfUnfocused(_transformA, fl_degrees(ang.h));
-		setIfUnfocused(_transformB, fl_degrees(ang.p));
-		setIfUnfocused(_transformC, fl_degrees(ang.b));
-	} else {
-		const vec3d& pos = Objects[curObj].pos;
-		setIfUnfocused(_transformA, pos.xyz.x);
-		setIfUnfocused(_transformB, pos.xyz.y);
-		setIfUnfocused(_transformC, pos.xyz.z);
-	}
-}
-
-void FredView::onTransformEditingFinished() {
-	const int  curObj      = fred->currentObject;
-	if (!query_valid_object(curObj)) return;
-
-	const bool rotateMode  = _viewport->Editing_mode == CursorMode::Rotating;
-	const bool localMode   = !_viewport->Group_rotate;  // Local ON = individual = !Group_rotate
-	const int  numMarked   = fred->getNumMarked();
-	const bool isMulti     = numMarked > 1;
-
-	if (rotateMode) {
-		if (isMulti && localMode) {
-			// Local delta: compute angle delta from curObj, apply to every marked object.
-			angles oldAng{};
-			vm_extract_angles_matrix(&oldAng, &Objects[curObj].orient);
-			const float dh = fl_radians(static_cast<float>(_transformA->value())) - oldAng.h;
-			const float dp = fl_radians(static_cast<float>(_transformB->value())) - oldAng.p;
-			const float db = fl_radians(static_cast<float>(_transformC->value())) - oldAng.b;
-			for (object* p = GET_FIRST(&obj_used_list); p != END_OF_LIST(&obj_used_list); p = GET_NEXT(p)) {
-				if (!p->flags[Object::Object_Flags::Marked]) continue;
-				angles a{};
-				vm_extract_angles_matrix(&a, &p->orient);
-				a.h += dh; a.p += dp; a.b += db;
-				vm_angles_2_matrix(&p->orient, &a);
-			}
-		} else if (isMulti) {
-			// Global multi: align every marked object to the same absolute orientation.
-			angles ang{};
-			ang.h = fl_radians(static_cast<float>(_transformA->value()));
-			ang.p = fl_radians(static_cast<float>(_transformB->value()));
-			ang.b = fl_radians(static_cast<float>(_transformC->value()));
-			matrix m{};
-			vm_angles_2_matrix(&m, &ang);
-			for (object* p = GET_FIRST(&obj_used_list); p != END_OF_LIST(&obj_used_list); p = GET_NEXT(p)) {
-				if (!p->flags[Object::Object_Flags::Marked]) continue;
-				p->orient = m;
-			}
-		} else {
-			// Single object.
-			angles ang{};
-			ang.h = fl_radians(static_cast<float>(_transformA->value()));
-			ang.p = fl_radians(static_cast<float>(_transformB->value()));
-			ang.b = fl_radians(static_cast<float>(_transformC->value()));
-			vm_angles_2_matrix(&Objects[curObj].orient, &ang);
-		}
-	} else {
-		if (isMulti && localMode) {
-			// Local delta: shift every marked object by the same offset relative to curObj.
-			const float dx = static_cast<float>(_transformA->value()) - Objects[curObj].pos.xyz.x;
-			const float dy = static_cast<float>(_transformB->value()) - Objects[curObj].pos.xyz.y;
-			const float dz = static_cast<float>(_transformC->value()) - Objects[curObj].pos.xyz.z;
-			for (object* p = GET_FIRST(&obj_used_list); p != END_OF_LIST(&obj_used_list); p = GET_NEXT(p)) {
-				if (!p->flags[Object::Object_Flags::Marked]) continue;
-				p->pos.xyz.x += dx;
-				p->pos.xyz.y += dy;
-				p->pos.xyz.z += dz;
-			}
-		} else if (isMulti) {
-			// Global multi: move every marked object to the same absolute position.
-			const auto nx = static_cast<float>(_transformA->value());
-			const auto ny = static_cast<float>(_transformB->value());
-			const auto nz = static_cast<float>(_transformC->value());
-			for (object* p = GET_FIRST(&obj_used_list); p != END_OF_LIST(&obj_used_list); p = GET_NEXT(p)) {
-				if (!p->flags[Object::Object_Flags::Marked]) continue;
-				p->pos.xyz.x = nx;
-				p->pos.xyz.y = ny;
-				p->pos.xyz.z = nz;
-			}
-		} else {
-			// Single object.
-			Objects[curObj].pos.xyz.x = static_cast<float>(_transformA->value());
-			Objects[curObj].pos.xyz.y = static_cast<float>(_transformB->value());
-			Objects[curObj].pos.xyz.z = static_cast<float>(_transformC->value());
-		}
-	}
-
-	fred->missionChanged();
-}
 
 void FredView::updateUI() {
 	if (!_viewport) {
@@ -1674,6 +1339,13 @@ void FredView::ensureViewportFocus() {
 			return;
 		}
 
+		// Do not take the focus from a transform bar box while the user types a value, or from a transform bar
+		// control reached with Tab. The toolbar is not a dock widget. A click in the viewport gives the focus back,
+		// and so do Enter and Escape in a box.
+		if (_transformBar != nullptr && _transformBar->keepsFocus(focusedWidget)) {
+			return;
+		}
+
 		// Don't steal focus from dock widget children — the user is intentionally
 		// interacting with a panel (search bar, buttons, checkboxes, etc.).
 		QWidget* w = focusedWidget;
@@ -1705,6 +1377,43 @@ void FredView::enforceSideDockAreas()
 
 bool FredView::isMissionModified() const {
 	return _missionModified;
+}
+
+void FredView::registerMissionToolDialog(QWidget* dialog, std::function<QWidget*()> reopen)
+{
+	_missionToolDialogs.erase(std::remove_if(_missionToolDialogs.begin(),
+								  _missionToolDialogs.end(),
+								  [](const MissionToolDialog& tool) { return tool.dialog.isNull(); }),
+		_missionToolDialogs.end());
+	_missionToolDialogs.push_back({dialog, std::move(reopen)});
+}
+
+// tool models copy the mission when built, so open tools are rebuilt around a load instead of kept
+bool FredView::closeMissionToolDialogs(SCP_vector<ClosedToolDialog>& closed)
+{
+	const auto open = _missionToolDialogs;
+	for (const auto& tool : open) {
+		if (tool.dialog.isNull()) {
+			continue;
+		}
+		const auto geometry = tool.dialog->saveGeometry();
+		if (!tool.dialog->close()) {
+			return false;
+		}
+		closed.push_back({tool.reopen, geometry});
+		// delete now, not at the next event loop pass, or the reopen would find this instance still alive
+		delete tool.dialog.data();
+	}
+	return true;
+}
+
+void FredView::reopenMissionToolDialogs(const SCP_vector<ClosedToolDialog>& closed)
+{
+	for (const auto& tool : closed) {
+		if (auto* dialog = tool.reopen()) {
+			dialog->restoreGeometry(tool.geometry);
+		}
+	}
 }
 
 bool FredView::maybePromptToSaveMissionChanges(const QString& actionDescription) {
@@ -1841,25 +1550,40 @@ void FredView::showContextMenu(const QPoint& globalPos) {
 		_viewPopup->exec(globalPos);
 	}
 }
+
+// keeps a multi-selection that includes the clicked wing or path, so Move to Layer applies to all of it
+int FredView::selectForContextMenu(const SCP_vector<int>& members)
+{
+	bool inSelection = std::any_of(members.begin(), members.end(), [](int objNum) {
+		return Objects[objNum].flags[Object::Object_Flags::Marked];
+	});
+	if (!inSelection) {
+		fred->unmark_all();
+	}
+	for (int objNum : members) {
+		fred->markObject(objNum);
+	}
+	if (members.empty()) {
+		return -1;
+	}
+	fred->selectObject(members.front());
+	return members.front();
+}
+
 void FredView::showWingContextMenu(int wingIndex, const QPoint& globalPos)
 {
 	if (wingIndex < 0 || wingIndex >= MAX_WINGS) return;
 
-	// Find first valid wing member for layer population and current-object
-	int firstObjNum = -1;
-	fred->unmark_all();
+	SCP_vector<int> members;
 	for (int si = 0; si < Wings[wingIndex].wave_count; si++) {
 		int shipIdx = Wings[wingIndex].ship_index[si];
 		if (shipIdx < 0) continue;
 		int objNum = Ships[shipIdx].objnum;
 		if (objNum >= 0 && Objects[objNum].type != OBJ_NONE) {
-			fred->markObject(objNum);
-			if (firstObjNum < 0)
-				firstObjNum = objNum;
+			members.push_back(objNum);
 		}
 	}
-	if (firstObjNum >= 0)
-		fred->selectObject(firstObjNum);
+	int firstObjNum = selectForContextMenu(members);
 
 	QString wingName = QString::fromUtf8(Wings[wingIndex].name);
 
@@ -1899,19 +1623,15 @@ void FredView::showWaypointPathContextMenu(int pathIndex, const QPoint& globalPo
 	auto& wl = Waypoint_lists[pathIndex];
 	if (wl.get_waypoints().empty()) return;
 
-	// Select all waypoints in the path
-	int firstObjNum = -1;
-	fred->unmark_all();
+	SCP_vector<int> members;
 	for (const auto& wp : wl.get_waypoints()) {
 		int objNum = wp.get_objnum();
 		if (objNum >= 0 && Objects[objNum].type != OBJ_NONE) {
-			fred->markObject(objNum);
-			if (firstObjNum < 0)
-				firstObjNum = objNum;
+			members.push_back(objNum);
 		}
 	}
-	if (firstObjNum >= 0)
-		fred->selectObject(firstObjNum);
+	int firstObjNum = selectForContextMenu(members);
+	bool othersMarked = fred->getNumMarked() > static_cast<int>(members.size());
 
 	QString pathName = QString::fromUtf8(wl.get_name());
 
@@ -1937,7 +1657,7 @@ void FredView::showWaypointPathContextMenu(int pathIndex, const QPoint& globalPo
 
 	menu.addSeparator();
 
-	auto* deleteAction = menu.addAction(tr("Delete %1").arg(pathName));
+	auto* deleteAction = menu.addAction(othersMarked ? tr("Delete Selected") : tr("Delete %1").arg(pathName));
 	connect(deleteAction, &QAction::triggered, this, [this]() {
 		fred->delete_marked();
 	});
@@ -2050,7 +1770,7 @@ void FredView::initializePopupMenus() {
 		if (query_valid_object(obj) && (Objects[obj].type == OBJ_SHIP || Objects[obj].type == OBJ_START)) {
 			int wing = Ships[Objects[obj].instance].wingnum;
 			if (wing >= 0) {
-				fred->mark_wing(wing);
+				fred->mark_wing(wing, Editor::LockedObjects::Skip);
 			}
 		}
 	});
@@ -2240,6 +1960,9 @@ bool FredView::event(QEvent* event) {
 			event->accept();
 			return true;
 		}
+		if (acceptTabInField(keyEvent)) {
+			return true;
+		}
 		return QMainWindow::event(event);
 	}
 	case QEvent::WindowActivate:
@@ -2251,6 +1974,14 @@ bool FredView::event(QEvent* event) {
 	default:
 		return QMainWindow::event(event);
 	}
+}
+bool FredView::eventFilter(QObject* watched, QEvent* event)
+{
+	// a floating panel is its own window, so its key events never reach FredView::event
+	if (event->type() == QEvent::ShortcutOverride && acceptTabInField(static_cast<QKeyEvent*>(event))) {
+		return true;
+	}
+	return QMainWindow::eventFilter(watched, event);
 }
 void FredView::changeEvent(QEvent* event) {
 	QMainWindow::changeEvent(event);
@@ -2264,14 +1995,18 @@ void FredView::closeEvent(QCloseEvent* event) {
 	QSettings settings;
 	settings.setValue("FredView/mainWindowState",      saveState());
 	settings.setValue("FredView/geometry",             saveGeometry());
-	settings.setValue("FredView/transformLocalMove",   _tbLocalMove);
-	settings.setValue("FredView/transformLocalRotate", _tbLocalRotate);
+	if (_transformBar != nullptr)
+		_transformBar->saveSettings();
 	// Camera speeds are persisted on change in onUpdateViewSpeeds(), so no need to save them here.
 
-	if (!maybePromptToSaveMissionChanges(tr("closing QtFRED"))) {
+	// tools close first so their unapplied edits are offered before the save question, as on New/Open
+	SCP_vector<ClosedToolDialog> toolDialogs;
+	auto reopenToolDialogs = ::util::finally([&toolDialogs]() { reopenMissionToolDialogs(toolDialogs); });
+	if (!closeMissionToolDialogs(toolDialogs) || !maybePromptToSaveMissionChanges(tr("closing QtFRED"))) {
 		event->ignore();
 		return;
 	}
+	reopenToolDialogs.disable();
 	disconnect();
 	QMainWindow::closeEvent(event);
 
@@ -2311,26 +2046,6 @@ void FredView::onUpdateViewSpeeds() {
 	ui->actionRotx12->setChecked(_viewport->camera.getPhysicsRot() == 25);
 	ui->actionRotx25->setChecked(_viewport->camera.getPhysicsRot() == 50);
 	ui->actionRotx50->setChecked(_viewport->camera.getPhysicsRot() == 100);
-
-	// Keep the bottom-bar combos in sync (covers changes made via keyboard shortcuts or menu).
-	if (_transformMoveSpeedCombo) {
-		QSignalBlocker bl(_transformMoveSpeedCombo);
-		for (int i = 0; i < _transformMoveSpeedCombo->count(); ++i) {
-			if (_transformMoveSpeedCombo->itemData(i).toInt() == _viewport->camera.getPhysicsSpeed()) {
-				_transformMoveSpeedCombo->setCurrentIndex(i);
-				break;
-			}
-		}
-	}
-	if (_transformRotSpeedCombo) {
-		QSignalBlocker bl(_transformRotSpeedCombo);
-		for (int i = 0; i < _transformRotSpeedCombo->count(); ++i) {
-			if (_transformRotSpeedCombo->itemData(i).toInt() == _viewport->camera.getPhysicsRot()) {
-				_transformRotSpeedCombo->setCurrentIndex(i);
-				break;
-			}
-		}
-	}
 
 	// Persist immediately when a speed changes (via toolbar, menu, or keyboard) so the choice
 	// survives even an unclean exit. Only writes on an actual change to avoid per-idle churn.
@@ -2476,10 +2191,14 @@ namespace {
 // Opens a single instance of a dialog parented to `parent`, wired for
 // delete-on-close.  If an instance is already open, it is raised and focused
 // rather than creating a second one.  Returns the newly-created dialog, or
-// nullptr if an existing instance was reused (so callers can do extra one-time
-// setup only on first open).
+// nullptr if an existing instance was reused.  First-open setup belongs in
+// `setup`, which also runs when the dialog is reopened after a mission load.
 template <typename DialogT>
-DialogT* showSingleInstanceDialog(FredView* parent, EditorViewport* viewport) {
+DialogT* showSingleInstanceDialog(FredView* parent,
+	EditorViewport* viewport,
+	bool showsMissionData = true,
+	const std::function<void(DialogT*)>& setup = {})
+{
 	if (auto* existing = parent->findChild<DialogT*>(QString(), Qt::FindDirectChildrenOnly)) {
 		existing->raise();
 		existing->activateWindow();
@@ -2487,6 +2206,14 @@ DialogT* showSingleInstanceDialog(FredView* parent, EditorViewport* viewport) {
 	}
 	auto* dialog = new DialogT(parent, viewport);
 	dialog->setAttribute(Qt::WA_DeleteOnClose);
+	if (setup) {
+		setup(dialog);
+	}
+	if (showsMissionData) {
+		parent->registerMissionToolDialog(dialog, [parent, viewport, setup]() -> QWidget* {
+			return showSingleInstanceDialog<DialogT>(parent, viewport, true, setup);
+		});
+	}
 	dialog->show();
 	return dialog;
 }
@@ -2527,9 +2254,12 @@ void FredView::onOtherKindSelected(int other_kind) {
 	_viewport->cur_other_kind = static_cast<OtherKind>(other_kind);
 }
 void FredView::on_actionAsteroid_Field_triggered(bool) {
-	if (auto* asteroidFieldEditor = showSingleInstanceDialog<dialogs::AsteroidEditorDialog>(this, _viewport)) {
-		connect(asteroidFieldEditor, &QDialog::finished, this, [this]() { fred->updateAllViewports(); });
-	}
+	showSingleInstanceDialog<dialogs::AsteroidEditorDialog>(this,
+		_viewport,
+		true,
+		[this](dialogs::AsteroidEditorDialog* asteroidFieldEditor) {
+			connect(asteroidFieldEditor, &QDialog::finished, this, [this]() { fred->updateAllViewports(); });
+		});
 }
 void FredView::on_actionVolumetric_Nebula_triggered(bool)
 {
@@ -2594,7 +2324,7 @@ void FredView::on_actionProps_triggered(bool)
 }
 void FredView::on_actionCampaign_triggered(bool) {
 	//TODO: Save if Changes
-	showSingleInstanceDialog<dialogs::CampaignEditorDialog>(this, _viewport);
+	showSingleInstanceDialog<dialogs::CampaignEditorDialog>(this, _viewport, false);
 }
 void FredView::on_actionObject_Orientation_triggered(bool) {
 	orientEditorTriggered();
@@ -2937,7 +2667,7 @@ void FredView::onGroupSelected(int group) {
 	auto objp = GET_FIRST(&obj_used_list);
 	while (objp != END_OF_LIST(&obj_used_list)) {
 		if (objp->type == OBJ_SHIP) {
-			if (Ships[objp->instance].group & group) {
+			if ((Ships[objp->instance].group & group) && !objp->flags[Object::Object_Flags::Locked_from_editing]) {
 				fred->markObject(OBJ_INDEX(objp));
 			}
 		}
@@ -2999,7 +2729,7 @@ void FredView::on_actionPrev_Object_triggered(bool) {
 }
 void FredView::on_actionMark_Wing_triggered(bool) {
 	if (fred->cur_wing != -1) {
-		fred->mark_wing(fred->cur_wing);
+		fred->mark_wing(fred->cur_wing, Editor::LockedObjects::Skip);
 	}
 }
 void FredView::on_actionError_Checker_triggered(bool) {
@@ -3088,7 +2818,7 @@ void FredView::on_actionHelp_Topics_triggered(bool) {
 }
 
 void FredView::on_actionAbout_triggered(bool) {
-	showSingleInstanceDialog<dialogs::AboutDialog>(this, _viewport);
+	showSingleInstanceDialog<dialogs::AboutDialog>(this, _viewport, false);
 }
 void FredView::on_actionMission_Statistics_triggered(bool) {
 	showSingleInstanceDialog<dialogs::MissionStatsDialog>(this, _viewport);
@@ -3115,7 +2845,7 @@ void FredView::on_actionMission_Goals_triggered(bool) {
 
 void FredView::on_actionMusic_Player_triggered(bool)
 {
-	showSingleInstanceDialog<dialogs::MusicPlayerDialog>(this, _viewport);
+	showSingleInstanceDialog<dialogs::MusicPlayerDialog>(this, _viewport, false);
 }
 
 void FredView::on_actionCalculate_Relative_Coordinates_triggered(bool) {

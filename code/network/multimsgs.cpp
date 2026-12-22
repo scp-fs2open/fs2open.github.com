@@ -27,6 +27,8 @@
 #include "mission/missiongoals.h"
 #include "mission/missionlog.h"
 #include "mission/missionmessage.h"
+#include "mission/missiontraining.h"
+#include "mod_table/mod_table.h"
 #include "network/stand_gui.h"
 #include "gamesnd/gamesnd.h"
 #include "ship/shiphit.h"
@@ -1728,7 +1730,7 @@ void send_leave_game_packet(short player_id, int kicked_reason, net_player *targ
 }
 
 // process a notification that a player has left the game
-void process_leave_game_packet(ubyte* data, header* hinfo)
+void process_leave_game_packet(ubyte* data, header* hinfo, bool reliable)
 {
 	int offset;
 	short deader_id;
@@ -1744,6 +1746,18 @@ void process_leave_game_packet(ubyte* data, header* hinfo)
 	// get the address of the guy who is to leave
 	GET_SHORT(deader_id);
 	PACKET_SET_SIZE();
+
+	// the game only sends leave packets reliably, so an unreliable one is forged
+	if (!reliable) {
+		nprintf(("Network", "Ignoring unreliable leave game packet for player %d\n", deader_id));
+		return;
+	}
+
+	// only the master announces other players leaving, so a client may only report itself
+	if ((Net_player->flags & NETINFO_FLAG_AM_MASTER) && (deader_id != hinfo->id)) {
+		nprintf(("Network", "Ignoring leave game packet for player %d sent by player %d\n", deader_id, hinfo->id));
+		return;
+	}
 
 	// determine who is dropping and printf out a notification
 	player_num = find_player_index(deader_id);
@@ -1820,20 +1834,8 @@ void process_leave_game_packet(ubyte* data, header* hinfo)
 		delete_player(player_num);
 	} else {
 		*/
+	// delete_player already takes the player off the standalone's lists
 	delete_player(player_num);	
-
-	// OSAPI GUI stuff (if standalone)
-	if (Game_mode & GM_STANDALONE_SERVER) {
-      // returns true if we should reset the standalone
-		if (std_remove_player(&Net_players[player_num])) {
-			nprintf(("Network", "Should reset!!\n"));
-			return;
-		}
-
-		// update these gui vals
-		std_connect_set_host_connect_status();
-		std_connect_set_connect_count();
-	}
 }
 
 //*********************************************************************************************************
@@ -2504,16 +2506,26 @@ void process_netplayer_update_packet( ubyte *data, header *hinfo )
 	}
 }
 
+ushort multi_reserve_debris_signatures(const object* objp)
+{
+	ushort debris_signature = 0;
+	const polymodel* pm = model_get(Ship_info[Ships[objp->instance].ship_info_index].model_num);
+	if (pm != nullptr) {
+		debris_signature = multi_get_next_network_signature(MULTI_SIG_DEBRIS);
+		multi_set_network_signature(static_cast<ushort>(debris_signature + pm->num_debris_objects), MULTI_SIG_DEBRIS);
+		Ships[objp->instance].debris_net_sig = debris_signature;
+	}
+	return debris_signature;
+}
+
 #define EXTRA_DEATH_VAPORIZED		(1<<0)
 #define EXTRA_DEATH_WASHED			(1<<1)
 // send a packet indicating a ship has been killed
 void send_ship_kill_packet( const object *objp, const object *other_objp, float percent_killed, int self_destruct )
 {
-	int packet_size, model;
+	int packet_size;
 	ubyte data[MAX_PACKET_SIZE], was_player, extra_death_info, vaporized;
-	ushort debris_signature;
 	ubyte sd;
-	polymodel * pm;
 
 	// only sendable from the master
 	Assert ( Net_player->flags & NETINFO_FLAG_AM_MASTER );
@@ -2531,14 +2543,7 @@ void send_ship_kill_packet( const object *objp, const object *other_objp, float 
 	}
 
 	// find out the next network signature that will be used for the debris pieces.
-	model = Ship_info[Ships[objp->instance].ship_info_index].model_num;
-	pm = model_get(model);
-	debris_signature = 0;
-	if ( pm && !vaporized ) {
-		debris_signature = multi_get_next_network_signature( MULTI_SIG_DEBRIS );
-		multi_set_network_signature( (ushort)(debris_signature + pm->num_debris_objects), MULTI_SIG_DEBRIS );
-		Ships[objp->instance].debris_net_sig = debris_signature;
-	}
+	const ushort debris_signature = vaporized ? 0 : multi_reserve_debris_signatures(objp);
 
 	BUILD_HEADER(SHIP_KILL);
 	ADD_USHORT(objp->net_signature);
@@ -3485,14 +3490,29 @@ void process_turret_fired_packet( ubyte *data, header *hinfo )
 }
 
 // send a mission log item packet
-void send_mission_log_packet( log_entry* entry )
+int send_mission_log_packet(log_entry* entry, bool catch_up, net_player* pl)
 {
 	int packet_size;
 	ubyte data[MAX_PACKET_SIZE];
 	ubyte type;
+	ubyte log_flags = catch_up ? LOG_UPDATE_CATCH_UP : 0;
 	int sindex;
+	auto primary_team = static_cast<short>(entry->primary_team);
+	auto secondary_team = static_cast<short>(entry->secondary_team);
 
 	Assert ( MULTIPLAYER_MASTER );
+
+	// a display name travels only when it differs from the name, cut to what a string field can carry
+	SCP_string pname_display = SCP_truncate_copy(entry->pname_display, LOG_DISPLAY_NAME_LENGTH - 1);
+	SCP_string sname_display = SCP_truncate_copy(entry->sname_display, LOG_DISPLAY_NAME_LENGTH - 1);
+
+	if (pname_display != entry->pname) {
+		log_flags |= LOG_UPDATE_PDISPLAY;
+	}
+
+	if (sname_display != entry->sname) {
+		log_flags |= LOG_UPDATE_SDISPLAY;
+	}
 
 	// get the data from the log
 	type = (ubyte)entry->type;			// do the type casting thing to save on packet space
@@ -3500,38 +3520,76 @@ void send_mission_log_packet( log_entry* entry )
 
 	BUILD_HEADER(MISSION_LOG_ENTRY);
 	ADD_DATA(type);
+	ADD_DATA(log_flags);
 	ADD_INT(entry->flags);
 	ADD_INT(sindex);
 	ADD_INT(entry->timestamp); // NOTE: this is a long so careful with swapping in 64-bit platforms - taylor
+	ADD_INT(entry->timer_padding);
+	ADD_SHORT(primary_team);
+	ADD_SHORT(secondary_team);
 	ADD_STRING(entry->pname);
 	ADD_STRING(entry->sname);
 
-	// broadcast the packet to all players	
-	multi_io_send_to_all_reliable(data, packet_size);
+	if (log_flags & LOG_UPDATE_PDISPLAY) {
+		ADD_STRING(pname_display.c_str());
+	}
+
+	if (log_flags & LOG_UPDATE_SDISPLAY) {
+		ADD_STRING(sname_display.c_str());
+	}
+
+	if (pl == nullptr) {
+		multi_io_send_to_all_reliable(data, packet_size);
+	} else {
+		multi_io_send_reliable(pl, data, packet_size);
+	}
+
+	return packet_size;
 }
 
 // process a mission log item packet
 void process_mission_log_packet( ubyte *data, header *hinfo )
 {
-	int offset, flags;
-	int sindex;
-	ubyte type;
+	int offset;
+	ubyte type, log_flags;
+	short primary_team, secondary_team;
 	char pname[NAME_LENGTH], sname[NAME_LENGTH];
-	fix timestamp;
+	char pname_display[LOG_DISPLAY_NAME_LENGTH], sname_display[LOG_DISPLAY_NAME_LENGTH];
+	log_entry entry;
 
 	Assert ( MULTIPLAYER_CLIENT );
 
 	offset = HEADER_LENGTH;
 	GET_DATA(type);
-	GET_INT(flags);
-	GET_INT(sindex);
-	GET_INT(timestamp); // NOTE: this is a long so careful with swapping in 64-bit platforms - taylor
+	GET_DATA(log_flags);
+	GET_INT(entry.flags);
+	GET_INT(entry.index);
+	GET_INT(entry.timestamp); // NOTE: this is a long so careful with swapping in 64-bit platforms - taylor
+	GET_INT(entry.timer_padding);
+	GET_SHORT(primary_team);
+	GET_SHORT(secondary_team);
 	GET_STRING(pname);
 	GET_STRING(sname);
 
+	if (log_flags & LOG_UPDATE_PDISPLAY) {
+		GET_STRING(pname_display);
+	}
+
+	if (log_flags & LOG_UPDATE_SDISPLAY) {
+		GET_STRING(sname_display);
+	}
+
 	PACKET_SET_SIZE();
 
-	mission_log_add_entry_multi( static_cast<LogType>(type), pname, sname, sindex, timestamp, flags );
+	entry.type = static_cast<LogType>(type);
+	entry.primary_team = primary_team;
+	entry.secondary_team = secondary_team;
+	strcpy_s(entry.pname, pname);
+	strcpy_s(entry.sname, sname);
+	entry.pname_display = (log_flags & LOG_UPDATE_PDISPLAY) ? pname_display : pname;
+	entry.sname_display = (log_flags & LOG_UPDATE_SDISPLAY) ? sname_display : sname;
+
+	mission_log_add_entry_multi(std::move(entry), (log_flags & LOG_UPDATE_CATCH_UP) != 0);
 }
 
 // send a mission message packet
@@ -5162,10 +5220,20 @@ void send_ai_info_update_packet( object *objp, char what, object * other_objp )
 		Assert( (aip->active_goal != AI_ACTIVE_GOAL_NONE) && (aip->active_goal != AI_ACTIVE_GOAL_DYNAMIC) );
 		aigp = &aip->goals[aip->active_goal];
 
+		const char *target_name = aigp->target_name ? aigp->target_name : "";
+
 		ADD_INT( static_cast<int>(aigp->ai_mode) );
 		ADD_INT( aigp->ai_submode );
+		ubyte waypoints_reversed = aigp->flags[AI::Goal_Flags::Waypoints_in_reverse];
+		ADD_DATA( waypoints_reversed );
+		ADD_INT( aigp->priority );
+		ADD_STRING( target_name );
+		ADD_INT( aigp->wp_list_index );
+		ADD_INT( aigp->int_data );
+		ADD_FLOAT( aigp->float_data );
 
 		shipnum = -1;
+		other_signature = 0;
 		if ( aigp->target_name != NULL )
 			shipnum = ship_name_lookup( aigp->target_name );
 
@@ -5174,8 +5242,12 @@ void send_ai_info_update_packet( object *objp, char what, object * other_objp )
 		if ( shipnum != -1 ) {
 			Assert( Ships[shipnum].objnum != -1 );
 			other_signature = Objects[Ships[shipnum].objnum].net_signature;
-		} else
-			other_signature = 0;
+		} else if (aigp->target_signature > 0) {
+			int target_objnum = obj_get_by_signature(aigp->target_signature);
+			if (target_objnum >= 0) {
+				other_signature = Objects[target_objnum].net_signature;
+			}
+		}
 		
 		ADD_USHORT( other_signature );
 
@@ -5207,6 +5279,10 @@ void process_ai_info_update_packet( ubyte *data, header *hinfo)
 	int offset = HEADER_LENGTH;
 	ai_goal_mode mode;
 	int int_mode, submode;
+	ubyte waypoints_reversed;
+	char target_name[NAME_LENGTH];
+	int priority, wp_list_index, int_data;
+	float float_data;
 	ushort net_signature, other_net_signature;
 	object *objp, *other_objp;
 	ai_info *aip;
@@ -5254,6 +5330,12 @@ void process_ai_info_update_packet( ubyte *data, header *hinfo)
 		GET_INT( int_mode );
 		mode = int_to_ai_goal_mode(int_mode);
 		GET_INT( submode );
+		GET_DATA( waypoints_reversed );
+		GET_INT( priority );
+		GET_STRING( target_name );
+		GET_INT( wp_list_index );
+		GET_INT( int_data );
+		GET_FLOAT( float_data );
 		GET_USHORT( other_net_signature );
 
 		if ( mode == AI_GOAL_DOCK || mode == AI_GOAL_REARM_REPAIR ) {
@@ -5269,8 +5351,22 @@ void process_ai_info_update_packet( ubyte *data, header *hinfo)
 		aip = &Ai_info[Ships[objp->instance].ai_index];
 		aip->active_goal = 0;
 		aigp = &aip->goals[aip->active_goal];
-		aigp->ai_mode = mode;
-		aigp->ai_submode = submode;
+		ai_goal_reset(aigp, true, mode, submode);
+		if (waypoints_reversed) {
+			aigp->flags.set(AI::Goal_Flags::Waypoints_in_reverse);
+		}
+		aigp->priority = priority;
+		if (target_name[0] != '\0') {
+			aigp->target_name = ai_get_goal_target_name(target_name, &aigp->target_name_index);
+		}
+		aigp->wp_list_index = wp_list_index;
+		other_objp = multi_get_network_object(other_net_signature);
+		if (other_objp != nullptr) {
+			aigp->target_instance = other_objp->instance;
+			aigp->target_signature = other_objp->signature;
+		}
+		aigp->int_data = int_data;
+		aigp->float_data = float_data;
 
 		// for docking, add the docker and dockee index to the active goal
 		if ( mode == AI_GOAL_DOCK || mode == AI_GOAL_REARM_REPAIR ) {
@@ -5281,13 +5377,7 @@ void process_ai_info_update_packet( ubyte *data, header *hinfo)
 		}
 
 		// get a shipname if we can.
-		other_objp = multi_get_network_object( other_net_signature );
 		if ( other_objp && (other_objp->type == OBJ_SHIP) ) {
-			// get a pointer to the shipname in question.  Use the ship_name value in the
-			// ship.  We are only using this for HUD display, so I think that using this
-			// method will be fine.
-			aigp->target_name = ai_get_goal_target_name(Ships[other_objp->instance].ship_name, &aigp->target_name_index);
-
 			// special case for destroy subsystem -- get the ai_info pointer to our target ship
 			// so that we can properly set up what subsystem this ship is attacking.
 			if ( (mode == AI_GOAL_DESTROY_SUBSYSTEM ) && (submode >= 0) )
@@ -5718,31 +5808,74 @@ void process_firing_info_packet( ubyte *data, header *hinfo )
 
 // packet to deal with changing status of mission goals.  used to be sent every so often from server
 // to clients, but with addition of reliable sockets, send when complete, invalid, etc.
-// goal_num is the index into mission_goals.  new_status means failed, success, etc.  -1 if not used.
-// valid means goal is changing to invalid(0) or valid(1).  only applies if new_status == -1
-void send_mission_goal_info_packet( int goal_num, int new_status, int valid )
+// goal_num is the index into mission_goals.  new_status is failed, complete or incomplete (reset-goal), else -1.
+// valid means goal is changing to invalid(0) or valid(1); used when new_status == -1, and in a joiner's catch-up
+void send_mission_goal_info_packet(int goal_num, int new_status, int valid, bool catch_up, net_player* pl)
 {
 	ubyte data[MAX_PACKET_SIZE];
 	int packet_size;
+	ubyte catch_up_byte = catch_up ? 1 : 0;
 
 	BUILD_HEADER(MISSION_GOAL_INFO);
 
 	ADD_INT(goal_num);
 	ADD_INT(new_status);
 	ADD_INT(valid);
-	
-	multi_io_send_to_all_reliable(data, packet_size);
+	ADD_DATA(catch_up_byte);
+
+	if (pl == nullptr) {
+		multi_io_send_to_all_reliable(data, packet_size);
+	} else {
+		multi_io_send_reliable(pl, data, packet_size);
+	}
+}
+
+void send_goal_state(net_player* pl)
+{
+	Assertion(pl != nullptr, "no player here would mean sending this to everyone");
+
+	// every goal: one that is valid and incomplete now may have started invalid
+	for (int i = 0; i < (int)Mission_goals.size(); i++) {
+		int valid = (Mission_goals[i].type & INVALID_GOAL) ? 0 : 1;
+		send_mission_goal_info_packet(i, Mission_goals[i].satisfied, valid, true, pl);
+	}
 }
 
 void process_mission_goal_info_packet( ubyte *data, header *hinfo )
 {
 	int offset, goal_num, new_status, valid;
+	ubyte catch_up;
 
 	offset = HEADER_LENGTH;
 	GET_INT(goal_num);
 	GET_INT(new_status);
 	GET_INT(valid);
+	GET_DATA(catch_up);
 	PACKET_SET_SIZE();
+
+	if ((goal_num < 0) || (goal_num >= (int)Mission_goals.size())) {
+		nprintf(("Network", "Ignoring an update for goal %d, which this mission doesn't have\n", goal_num));
+		return;
+	}
+
+	// a joiner takes the goal as it stands now, without the message, music or hook of a change
+	if (catch_up) {
+		Mission_goals[goal_num].satisfied = new_status;
+
+		if (valid) {
+			Mission_goals[goal_num].type &= ~INVALID_GOAL;
+		} else {
+			Mission_goals[goal_num].type |= INVALID_GOAL;
+		}
+
+		return;
+	}
+
+	// reset-goal announces nothing on the server either
+	if (new_status == GOAL_INCOMPLETE) {
+		Mission_goals[goal_num].satisfied = GOAL_INCOMPLETE;
+		return;
+	}
 
 	// if new_status != -1, then this is a change in goal status (i.e. goal failed, or is successful)
 	if ( new_status != -1 ){
@@ -8502,22 +8635,93 @@ void process_sw_query_packet(ubyte *data, header *hinfo)
 	}
 }
 
-void send_event_update_packet(int event)
+void send_event_update_packet(int event, ubyte update_flags, net_player* pl)
 {
 	ubyte data[MAX_PACKET_SIZE];
 	ushort u_event = (ushort)event;
 	int packet_size = 0;
+	int stamp_offset = 0;
+
+	// a client's own clock differs, so a timestamp travels as an offset from now; immediate and never are not times
+	auto stamp = Mission_events[event].timestamp;
+	if (stamp.isNever()) {
+		update_flags |= EVENT_UPDATE_STAMP_NEVER;
+	} else if (stamp.isImmediate()) {
+		update_flags |= EVENT_UPDATE_STAMP_IMMEDIATE;
+	} else if (stamp.isValid()) {
+		update_flags |= EVENT_UPDATE_STAMP;
+		stamp_offset = stamp.value() - _timestamp().value();
+	}
+
+	if (Mission_events[event].satisfied_time.isValid()) {
+		update_flags |= EVENT_UPDATE_HAS_TIME;
+	}
 
 	// build the header and add the event
 	BUILD_HEADER(EVENT_UPDATE);
 	ADD_USHORT(u_event);
+	ADD_DATA(update_flags);
 	ADD_INT(Mission_events[event].flags);
-	ADD_INT(Mission_events[event].formula);
 	ADD_INT(Mission_events[event].result);
 	ADD_INT(Mission_events[event].count);
 
-	// send to all players	
-	multi_io_send_to_all_reliable(data, packet_size);
+	if (update_flags & EVENT_UPDATE_STAMP) {
+		ADD_INT(stamp_offset);
+	}
+
+	if (pl == nullptr) {
+		multi_io_send_to_all_reliable(data, packet_size);
+	} else {
+		multi_io_send_reliable(pl, data, packet_size);
+	}
+}
+
+void send_event_state(net_player* pl)
+{
+	Assertion(pl != nullptr, "no player here would mean sending this to everyone");
+
+	for (int i = 0; i < (int)Mission_events.size(); i++) {
+		const auto& event = Mission_events[i];
+		if ((event.flags & (MEF_CURRENT | MEF_DIRECTIVE_SPECIAL | MEF_EVENT_IS_DONE)) || event.result || event.count) {
+			send_event_update_packet(i, EVENT_UPDATE_CATCH_UP, pl);
+		}
+	}
+}
+
+// an event's state when this machine joined, which is old news: no sound, and no flash in the directive list
+static void event_update_catch_up(int event, int server_flags, ubyte update_flags)
+{
+	auto& ev = Mission_events[event];
+
+	// a joiner arriving after the server's own delay ran out shows the directive done, as the server does
+	if (server_flags & MEF_DIRECTIVE_TEMP_TRUE) {
+		ev.flags |= MEF_DIRECTIVE_TEMP_TRUE;
+	}
+
+	if ((update_flags & EVENT_UPDATE_HAS_TIME) || (ev.flags & MEF_EVENT_IS_DONE)) {
+		auto long_ago = TIMESTAMP(MAX(2, _timestamp().value() - (MIN_FAILED_TIME + Directive_wait_time)));
+		ev.satisfied_time = long_ago;
+		ev.born_on_date = long_ago;
+	}
+}
+
+// a change that just happened on the server
+static void event_update_change(int event, int old_flags)
+{
+	auto& ev = Mission_events[event];
+
+	if (ev.result && !ev.satisfied_time.isValid()) {
+		ev.satisfied_time = _timestamp();
+
+		if (!ev.objective_text.empty()) {
+			mission_event_set_completion_sound_timestamp();
+		}
+	}
+
+	// a failed directive stays listed for a while counted from this time, as the server's fail paths set it
+	if (!(old_flags & MEF_EVENT_IS_DONE) && (ev.flags & MEF_EVENT_IS_DONE) && !ev.result) {
+		ev.satisfied_time = _timestamp();
+	}
 }
 
 void process_event_update_packet(ubyte *data, header *hinfo)
@@ -8525,32 +8729,70 @@ void process_event_update_packet(ubyte *data, header *hinfo)
 	int offset = HEADER_LENGTH;
 	int store_flags;
 	ushort u_event;
-	
+	ubyte update_flags;
+	int new_flags, new_result, new_count;
+	int stamp_offset = 0;
+
 	// get the data
 	GET_USHORT(u_event);
-	store_flags = Mission_events[u_event].flags;
-	GET_INT(Mission_events[u_event].flags);
-	GET_INT(Mission_events[u_event].formula);
-	GET_INT(Mission_events[u_event].result);
-	GET_INT(Mission_events[u_event].count);
+	GET_DATA(update_flags);
+	GET_INT(new_flags);
+	GET_INT(new_result);
+	GET_INT(new_count);
+
+	if (update_flags & EVENT_UPDATE_STAMP) {
+		GET_INT(stamp_offset);
+	}
+
 	PACKET_SET_SIZE();
+
+	if (u_event >= Mission_events.size()) {
+		nprintf(("Network", "Ignoring an update for event %d, which this mission doesn't have\n", u_event));
+		return;
+	}
+
+	if (update_flags & EVENT_UPDATE_STAMP_NEVER) {
+		Mission_events[u_event].timestamp = TIMESTAMP::never();
+	} else if (update_flags & EVENT_UPDATE_STAMP_IMMEDIATE) {
+		Mission_events[u_event].timestamp = TIMESTAMP::immediate();
+	} else if (update_flags & EVENT_UPDATE_STAMP) {
+		// a time from before this machine's game clock began can't be stored, and the delay checks skip an invalid one
+		int when = _timestamp().value() + stamp_offset;
+		Mission_events[u_event].timestamp = (when >= 2) ? TIMESTAMP(when) : TIMESTAMP::invalid();
+	} else {
+		Mission_events[u_event].timestamp = TIMESTAMP::invalid();
+	}
+
+	// each machine sets the temporarily-true bit from its own directive timer, so the client keeps its own
+	store_flags = Mission_events[u_event].flags;
+	Mission_events[u_event].flags = (new_flags & ~MEF_DIRECTIVE_TEMP_TRUE) | (store_flags & MEF_DIRECTIVE_TEMP_TRUE);
+	Mission_events[u_event].result = new_result;
+	Mission_events[u_event].count = new_count;
+
+	// a reset also clears the temporarily-true bit and the times, so a later completion plays its sound again
+	bool was_reset = (update_flags & EVENT_UPDATE_RESET) != 0;
+	if (was_reset) {
+		Mission_events[u_event].flags &= ~MEF_DIRECTIVE_TEMP_TRUE;
+		Mission_events[u_event].satisfied_time = TIMESTAMP::invalid();
+		Mission_events[u_event].born_on_date = TIMESTAMP::invalid();
+	}
 
 	// went from non directive special to directive special
 	if(!(store_flags & MEF_DIRECTIVE_SPECIAL) && (Mission_events[u_event].flags & MEF_DIRECTIVE_SPECIAL)){
 		mission_event_set_directive_special(u_event);
 	}
-	// if we went directive special to non directive special
-	else if((store_flags & MEF_DIRECTIVE_SPECIAL) && !(Mission_events[u_event].flags & MEF_DIRECTIVE_SPECIAL)){
+
+	// if we went directive special to non directive special (a reset leaves the shared timer alone, as on the server)
+	else if ((store_flags & MEF_DIRECTIVE_SPECIAL) && !(Mission_events[u_event].flags & MEF_DIRECTIVE_SPECIAL) &&
+			 !was_reset) {
 		mission_event_unset_directive_special(u_event);
 	}	
 
-	if (Mission_events[u_event].result && !Mission_events[u_event].satisfied_time.isValid()) {
-		Mission_events[u_event].satisfied_time = _timestamp();
-		if ( !Mission_events[u_event].objective_text.empty() ) {
-			mission_event_set_completion_sound_timestamp();
-		}
+	if (update_flags & EVENT_UPDATE_CATCH_UP) {
+		event_update_catch_up(u_event, new_flags, update_flags);
+	} else {
+		event_update_change(u_event, store_flags);
 	}
-
 }
 
 // Karajorma - Sends a packet to all clients telling them that a SEXP variable has changed its value
@@ -9160,6 +9402,23 @@ void process_sexp_packet(ubyte *data, header *hinfo)
 	ubyte received_packet[MAX_PACKET_SIZE]; 
 
 	GET_USHORT(num_ubytes);
+
+	// only the server sends SEXP packets, so one arriving at the server did not come from the game
+	if (MULTIPLAYER_MASTER) {
+		nprintf(("Network", "Ignoring SEXP packet received by the server from player %d\n", hinfo->id));
+		offset += num_ubytes;
+		PACKET_SET_SIZE();
+		return;
+	}
+
+	// the server never sends a length outside these bounds, and GET_DATA_BLOCK asserts on zero
+	if ((num_ubytes < MIN_SEXP_PACKET_SIZE) || (num_ubytes > SEXP_MAX_PACKET_SIZE)) {
+		nprintf(("Network", "Ignoring SEXP packet with a length of %d\n", num_ubytes));
+		offset += num_ubytes;
+		PACKET_SET_SIZE();
+		return;
+	}
+
 	GET_DATA_BLOCK(received_packet, num_ubytes);
 
 	PACKET_SET_SIZE();

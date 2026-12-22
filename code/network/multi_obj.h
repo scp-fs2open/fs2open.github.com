@@ -99,6 +99,9 @@ void multi_ship_record_do_rollback();
 // Tell the ship record code that it needs to request corrected data
 void multi_ship_record_signal_update(int objnum, TIMESTAMP lower_time_limit, TIMESTAMP higher_time_limit, int prev_packet_index, int current_packet_index);
 
+// Returns the indexes of the recorded frames stamped within the two limits, inclusive
+SCP_vector<int> multi_ship_record_frames_between(const TIMESTAMP (&timestamps)[MAX_FRAMES_RECORDED], TIMESTAMP lower_time_limit, TIMESTAMP upper_time_limit);
+
 // ---------------------------------------------------------------------------------------------------
 // Client side frame tracking, for now used only to help lookup info from packets to improve client accuracy.
 // 
@@ -114,6 +117,9 @@ int multi_client_lookup_frame_timestamp();
 
 // reset all the necessary info for respawning player.
 void multi_oo_respawn_reset_info(object* objp);
+
+// forget what has been sent to the player in this Net_players slot, so a new player there is sent everything
+void multi_oo_reset_player_records(int player_index);
 
 // ---------------------------------------------------------------------------------------------------
 // OBJECT UPDATE FUNCTIONS

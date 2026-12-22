@@ -14,6 +14,7 @@
 
 #include "cfile/cfile.h"
 #include "io/mouse.h"
+#include "localization/localize.h"
 #include "mod_table/mod_table.h"
 #include "osapi/osapi.h"
 #include "scpui/IncludeNodeHandler.h"
@@ -134,22 +135,40 @@ int get_modifier_state()
 	return mods;
 }
 
-void load_fonts()
+// the fonts with this extension, including those that only exist in the current language's subfolder
+SCP_vector<SCP_string> list_fonts(const char* ext)
 {
 	SCP_vector<SCP_string> files;
-	cf_get_file_list(files, CF_TYPE_FONT, "*.ttf");
+	const SCP_string filter = SCP_string("*") + ext;
+	cf_get_file_list(files, CF_TYPE_FONT, filter.c_str());
 
-	for (auto& name : files) {
-		// The file extension gets removed by CFile
-		FontDatabase::LoadFontFace((name + ".ttf").c_str());
+	const int lang = lcl_get_current_lang_index();
+	if (Lcl_languages.in_bounds(lang) && Lcl_languages[lang].lang_ext[0] != '\0')
+	{
+		SCP_vector<SCP_string> localized;
+		cf_get_file_list(localized, CF_TYPE_FONT, (SCP_string(Lcl_languages[lang].lang_ext) + DIR_SEPARATOR_STR + filter).c_str());
+
+		for (const auto& name : localized)
+		{
+			// a listing of a subfolder includes the subfolder in each name
+			auto bare = name.substr(name.rfind(DIR_SEPARATOR_CHAR) + 1);
+			if (!SCP_vector_contains_lcase(files, bare))
+				files.push_back(std::move(bare));
+		}
 	}
 
-	files.clear();
-	cf_get_file_list(files, CF_TYPE_FONT, "*.otf");
+	return files;
+}
 
-	for (auto& name : files) {
-		// The file extension gets removed by CFile
-		FontDatabase::LoadFontFace((name + ".otf").c_str());
+void load_fonts()
+{
+	for (auto ext : { ".ttf", ".otf" })
+	{
+		for (const auto& name : list_fonts(ext))
+		{
+			// The file extension gets removed by CFile
+			FontDatabase::LoadFontFace((name + ext).c_str());
+		}
 	}
 }
 
@@ -719,6 +738,28 @@ Rocket::Core::Context* getContext()
 	return input_context;
 }
 
+// libRocket sends no blur when a document closes with a text field focused, so its request is set here
+static void update_text_input()
+{
+	if (system_interface == nullptr) {
+		return;
+	}
+
+	auto focus = input_context != nullptr ? input_context->GetFocusElement() : nullptr;
+	bool text_field = false;
+	if (focus != nullptr) {
+		const auto& tag = focus->GetTagName();
+		const auto type = focus->GetAttribute<String>("type", "text");
+		text_field = tag == "textarea" || (tag == "input" && (type == "text" || type == "password"));
+	}
+
+	if (text_field) {
+		system_interface->ActivateKeyboard();
+	} else {
+		system_interface->DeactivateKeyboard();
+	}
+}
+
 void enableInput(Rocket::Core::Context* main_ctx)
 {
 	Assertion(main_ctx != nullptr, "Invalid context pointer detected!");
@@ -730,15 +771,18 @@ void enableInput(Rocket::Core::Context* main_ctx)
 
 	input_context = main_ctx;
 	input_context->AddReference();
+	update_text_input();
 }
 void disableInput()
 {
 	if (input_context == nullptr) {
+		update_text_input();
 		return;
 	}
 
 	input_context->RemoveReference();
 	input_context = nullptr;
+	update_text_input();
 }
 
 } // namespace scpui

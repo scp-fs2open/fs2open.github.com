@@ -1,8 +1,9 @@
-
-#pragma once
+#ifndef _GLOBALINCS_MEMORY_MEMORY_H
+#define _GLOBALINCS_MEMORY_MEMORY_H
 
 #include <cstddef>
 #include <cstdlib>
+#include <type_traits>
 
 namespace memory
 {
@@ -49,7 +50,7 @@ inline void *vm_realloc(void *ptr, size_t size)
 template <typename T>
 struct VmFreeDeleter
 {
-	void operator()(T* const p) const
+	void operator()(std::remove_extent_t<T>* const p) const
 	{
 		vm_free(p);
 	}
@@ -59,3 +60,5 @@ struct VmFreeDeleter
 // allocation and deallocation must always be performed using matching operations.
 template<typename T>
 using SCP_vm_unique_ptr = std::unique_ptr<T, VmFreeDeleter<T>>;
+
+#endif

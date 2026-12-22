@@ -403,8 +403,8 @@ typedef struct voice_map {
 	int	persona_index;
 } voice_map;
 
-voice_map Debrief_promotion_voice_mapping[NUM_VOLITION_CAMPAIGNS][MAX_CAMPAIGN_MISSIONS] = {
-	{		// FreeSpace2 campaign 
+voice_map Debrief_promotion_voice_mapping[NUM_VOLITION_CAMPAIGNS][35] = {
+	{		// FreeSpace2 campaign
 		{ "SM1-01.fs2",			1 },
 		{ "SM1-02.fs2",			1 },
 		{ "SM1-03.fs2",			1 },
@@ -437,7 +437,7 @@ voice_map Debrief_promotion_voice_mapping[NUM_VOLITION_CAMPAIGNS][MAX_CAMPAIGN_M
 		{ "SM3-08.fs2",			9 },
 		{ "SM3-09.fs2",			9 },
 		{ "SM3-10.fs2",			9 },			// no debriefing for 3-10
-		
+
 		{ "loop1-1.fs2",			4 },
 		{ "loop1-2.fs2",			4 },
 		{ "loop1-3.fs2",			5 },
@@ -572,6 +572,11 @@ void debrief_voice_play()
 		return;
 	}
 
+	// a paused voice isn't playing, so this would start the next stage over it
+	if (Debriefing_paused) {
+		return;
+	}
+
 	// no more stages?  We are done then.
 	if (Stage_voice >= Num_debrief_stages){
 		return;
@@ -604,7 +609,7 @@ void debrief_voice_play()
 // stop playback of the voice for a particular briefing stage
 void debrief_voice_stop()
 {
-	if ((Stage_voice < 0) || (Stage_voice > Num_debrief_stages) || (Debrief_voices[Stage_voice] < 0))
+	if ((Stage_voice < 0) || (Stage_voice >= Num_debrief_stages) || (Debrief_voices[Stage_voice] < 0))
 		return;
 
 	audiostream_stop(Debrief_voices[Stage_voice], 1, 0);  // stream is automatically rewound
@@ -626,7 +631,7 @@ void debrief_pause()
 		audiostream_pause(Briefing_music_handle);
 	}
 
-	if ((Stage_voice < 0) || (Stage_voice > Num_debrief_stages) || (Debrief_voices[Stage_voice] < 0))
+	if ((Stage_voice < 0) || (Stage_voice >= Num_debrief_stages) || (Debrief_voices[Stage_voice] < 0))
 		return;
 
 	audiostream_pause(Debrief_voices[Stage_voice]);
@@ -639,13 +644,13 @@ void debrief_unpause()
 	if (!Debriefing_paused)
 		return;
 
-	Debriefing_paused = 1;
+	Debriefing_paused = 0;
 
 	if (Briefing_music_handle >= 0) {
 		audiostream_unpause(Briefing_music_handle);
 	}
 
-	if ((Stage_voice < 0) || (Stage_voice > Num_debrief_stages) || (Debrief_voices[Stage_voice] < 0))
+	if ((Stage_voice < 0) || (Stage_voice >= Num_debrief_stages) || (Debrief_voices[Stage_voice] < 0))
 		return;
 
 	audiostream_unpause(Debrief_voices[Stage_voice]);
@@ -885,7 +890,7 @@ int debrief_find_persona_index()
 {
 	int i, j;
 
-	if ((Campaign.current_mission >= 0) && (Campaign.missions[Campaign.current_mission].name))
+	if (Campaign.missions.in_bounds(Campaign.current_mission) && (Campaign.missions[Campaign.current_mission].name))
 	{
 		// Goober5000 - first see if the campaign supplied a persona index
 		// (0 means use the Volition default)
@@ -925,7 +930,8 @@ void debrief_choose_voice(char *voice_dest, size_t buf_size, char *voice_base, i
 		if (snprintf(voice_dest, buf_size, NOX("%d_%s"), persona_index, voice_base) < static_cast<int>(buf_size))
 		{
 			// if it exists, we're done
-			if (cf_exists_full_ext(voice_dest, CF_TYPE_VOICE_DEBRIEFINGS, NUM_AUDIO_EXT, audio_ext_list))
+			const auto localized = cf_localize_filename(voice_dest, CF_TYPE_VOICE_DEBRIEFINGS, NUM_AUDIO_EXT, audio_ext_list);
+			if (cf_exists_full_ext(localized.c_str(), CF_TYPE_VOICE_DEBRIEFINGS, NUM_AUDIO_EXT, audio_ext_list))
 				return;
 		}
 
@@ -2459,8 +2465,7 @@ void debrief_do_frame(float frametime)
 
 	// draw the title of the mission
 	gr_set_color_fast(&Color_bright_white);
-	strncpy(buf, The_mission.name.c_str(), max_buf_len);
-	buf[max_buf_len] = '\0';
+	SCP_truncate_copy(buf, The_mission.name, max_buf_len);
 	font::force_fit_string(buf, max_buf_len, Debrief_title_coords[gr_screen.res][2]);
 	gr_string(Debrief_title_coords[gr_screen.res][0], Debrief_title_coords[gr_screen.res][1], buf, GR_RESIZE_MENU);	
 

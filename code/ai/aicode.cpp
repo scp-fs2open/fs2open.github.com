@@ -209,7 +209,6 @@ int	Num_ai_classes;
 
 int	AI_FrameCount = 0;
 int	AI_watch_object = 0; // Debugging, object to spew debug info for.
-int	Mission_all_attack = 0;					//	!0 means all teams attack all teams.
 
 //	Constant for flag,				Name of flag
 ai_flag_name Ai_flag_names[] = {
@@ -1546,12 +1545,18 @@ vec3d ai_get_acc_limit(vec3d* vel_limit, const object* objp) {
 }
 
 
+// shared with the attacker limit, which must not evict anyone for a ship whose switch would be refused
+static bool ai_can_switch_target(const ai_info* aip)
+{
+	return (aip == Player_ai) || timestamp_elapsed(aip->ok_to_target_timestamp);
+}
+
 //	Set aip->target_objnum to objnum
 //	Update aip->previous_target_objnum.
 //	If new target (objnum) is different than old target, reset target_time.
 int set_target_objnum(ai_info *aip, int objnum)
 {
-	if ((aip != Player_ai) && (!timestamp_elapsed(aip->ok_to_target_timestamp))) {
+	if (!ai_can_switch_target(aip)) {
 		return aip->target_objnum;
 	}
 
@@ -1979,6 +1984,7 @@ int num_enemies_attacking(int objnum)
 	ship_subsys	*ssp;
 	ship_obj		*so;
 	int			count;
+	bool		skip_big_ships = The_mission.ai_profile()->flags[AI::Profile_Flags::Max_attackers_applies_to_ai];
 
 	count = 0;
 
@@ -1989,6 +1995,10 @@ int num_enemies_attacking(int objnum)
 
 		Assert(objp->instance != -1);
 		sp = &Ships[objp->instance];
+
+		// the attacker limit gives big ships no slot, so neither they nor their turrets may fill the target here
+		if (skip_big_ships && Ship_info[sp->ship_info_index].is_big_or_huge())
+			continue;
 
 		if (Ai_info[sp->ai_index].target_objnum == objnum)
 			count++;
@@ -2240,9 +2250,11 @@ typedef struct eval_nearest_objnum {
 	int	enemy_team_mask;
 	int enemy_ship_info_index;
 	int enemy_class_type;
+	int enemy_turret_wip_index;
 	int	enemy_wing;
 	float	range;
 	int	max_attackers;
+	bool	searcher_takes_slot;
 	bool	for_pursuit;
 	int	nearest_objnum;
 	float	nearest_dist;
@@ -2277,6 +2289,10 @@ void evaluate_object_as_nearest_objnum(eval_nearest_objnum *eno)
 			if ((eno->enemy_class_type >= 0) && (Ship_info[shipp->ship_info_index].class_type != eno->enemy_class_type))
 				return;
 
+			// If only supposed to attack turrets carrying a certain weapon, don't attack ships without any such live turrets.
+			if ((eno->enemy_turret_wip_index >= 0) && (ship_get_turret_type_aggregate_hits(shipp, eno->enemy_turret_wip_index) <= 0.0f))
+				return;
+
 			//	Don't keep firing at a ship that is in its death throes.
 			if (shipp->flags[Ship::Ship_Flags::Dying])
 				return;
@@ -2300,8 +2316,8 @@ void evaluate_object_as_nearest_objnum(eval_nearest_objnum *eno)
 				int	num_attacking;
 
 				// If pursuing, don't pick a target that this ship's type refuses to pursue, or it will park in AIM_NONE holding a target it never attacks.
-				// Only for unconstrained searches: an explicit chase-ship-class/type order should still produce a target even if ai_chase() doesn't chase it.
-				if (eno->for_pursuit && eno->enemy_ship_info_index < 0 && eno->enemy_class_type < 0
+				// Only for unconstrained searches: an explicit chase-ship-class/type or destroy-turret-type order should still produce a target even if ai_chase() doesn't chase it.
+				if (eno->for_pursuit && eno->enemy_ship_info_index < 0 && eno->enemy_class_type < 0 && eno->enemy_turret_wip_index < 0
 					&& ai_declines_pursuit(&Objects[eno->objnum], eno->trial_objp))
 					return;
 
@@ -2339,11 +2355,12 @@ void evaluate_object_as_nearest_objnum(eval_nearest_objnum *eno)
 
 				num_attacking = num_enemies_attacking(OBJ_INDEX(eno->trial_objp));
                 
-                if (!sip->is_big_or_huge() && num_attacking < eno->max_attackers) {
+                // a searcher that takes no slot may pick a full target, so it is still penalized there
+                if (!sip->is_big_or_huge() && (!eno->searcher_takes_slot || num_attacking < eno->max_attackers)) {
                     dist *= (float)(num_attacking + 2) / 2.0f;				//	prevents lots of ships from attacking same target
                 }
-				
-                if ((sip->is_big_or_huge()) || (num_attacking < eno->max_attackers)) {	
+
+                if ((sip->is_big_or_huge()) || !eno->searcher_takes_slot || (num_attacking < eno->max_attackers)) {
 
 					if (eno->trial_objp->flags[Object::Object_Flags::Player_ship]){
 						dist *= 1.0f + (NUM_SKILL_LEVELS - Game_skill_level - 1)/NUM_SKILL_LEVELS;	//	Favor attacking non-players based on skill level.
@@ -2374,7 +2391,7 @@ void evaluate_object_as_nearest_objnum(eval_nearest_objnum *eno)
  * @param ship_info_index	If >=0, the enemy object must be of the specified ship class
  * @param class_type		If >=0, the enemy object must be of the specified ship type
  */
-int get_nearest_objnum(int objnum, int enemy_team_mask, int enemy_wing, float range, int max_attackers, bool for_pursuit, int ship_info_index, int class_type)
+int get_nearest_objnum(int objnum, int enemy_team_mask, int enemy_wing, float range, int max_attackers, bool for_pursuit, int ship_info_index, int class_type, int turret_wip_index)
 {
 	object	*danger_weapon_objp;
 	ai_info	*aip;
@@ -2385,8 +2402,12 @@ int get_nearest_objnum(int objnum, int enemy_team_mask, int enemy_wing, float ra
 	eno.enemy_team_mask = enemy_team_mask;
 	eno.enemy_ship_info_index = ship_info_index;
 	eno.enemy_class_type = class_type;
+	eno.enemy_turret_wip_index = turret_wip_index;
 	eno.enemy_wing = enemy_wing;
 	eno.max_attackers = max_attackers;
+	// under the AI-ship limit a big searcher takes no slot, so a target full of fighters doesn't turn it away
+	eno.searcher_takes_slot = !(The_mission.ai_profile()->flags[AI::Profile_Flags::Max_attackers_applies_to_ai] &&
+		Ship_info[Ships[Objects[objnum].instance].ship_info_index].is_big_or_huge());
 	eno.for_pursuit = for_pursuit;
 	eno.objnum = objnum;
 	eno.range = range;
@@ -2430,7 +2451,7 @@ int get_nearest_objnum(int objnum, int enemy_team_mask, int enemy_wing, float ra
 
 	//	If no wing member can be pursued, hold one anyway rather than leave the wing, as an explicit order to attack an unpursued ship does
 	if ((eno.nearest_objnum == -1) && (enemy_wing != -1) && for_pursuit && The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_ai_target_recovery]) {
-		int held_objnum = get_nearest_objnum(objnum, enemy_team_mask, enemy_wing, range, max_attackers, false, ship_info_index, class_type);
+		int held_objnum = get_nearest_objnum(objnum, enemy_team_mask, enemy_wing, range, max_attackers, false, ship_info_index, class_type, turret_wip_index);
 		if (held_objnum >= 0 && Objects[held_objnum].type == OBJ_SHIP && Ships[Objects[held_objnum].instance].wingnum == enemy_wing)
 			return held_objnum;
 	}
@@ -2438,7 +2459,7 @@ int get_nearest_objnum(int objnum, int enemy_team_mask, int enemy_wing, float ra
 	//	If only looking for target in certain wing and couldn't find anything in
 	//	that wing, look for any object.
 	if ((eno.nearest_objnum == -1) && (enemy_wing != -1)) {
-		return get_nearest_objnum(objnum, enemy_team_mask, -1, range, max_attackers, for_pursuit, ship_info_index, class_type);
+		return get_nearest_objnum(objnum, enemy_team_mask, -1, range, max_attackers, for_pursuit, ship_info_index, class_type, turret_wip_index);
 	}
 
 	return eno.nearest_objnum;
@@ -2549,7 +2570,7 @@ int get_enemy_timestamp()
  * @param ship_info_index  If specified, restrict the search to enemies with this ship class
  * @param class_type     If specified, restrict the search to enemies with this ship type
  */
-int find_enemy(int objnum, float range, int max_attackers, bool for_pursuit, int ship_info_index, int class_type)
+int find_enemy(int objnum, float range, int max_attackers, bool for_pursuit, int ship_info_index, int class_type, int turret_wip_index)
 {
 	int enemy_team_mask;
 
@@ -2577,10 +2598,12 @@ int find_enemy(int objnum, float range, int max_attackers, bool for_pursuit, int
 				if (target_shipp && iff_matches_mask(target_shipp->team, enemy_team_mask)) {
 					if (ship_info_index < 0 || ship_info_index == target_shipp->ship_info_index) {
 						if (class_type < 0 || class_type == Ship_info[target_shipp->ship_info_index].class_type) {
-							if (!(target_objp->flags[Object::Object_Flags::Protected])) {
-								// same as get_nearest_objnum: only skip an unpursued target for unconstrained searches
-								if (!for_pursuit || ship_info_index >= 0 || class_type >= 0 || !ai_declines_pursuit(objp, target_objp)) {
-									return target_objnum;
+							if (turret_wip_index < 0 || (ship_get_turret_type_aggregate_hits(target_shipp, turret_wip_index) > 0.0f)) {
+								if (!(target_objp->flags[Object::Object_Flags::Protected])) {
+									// same as get_nearest_objnum: only skip an unpursued target for unconstrained searches
+									if (!for_pursuit || ship_info_index >= 0 || class_type >= 0 || turret_wip_index >= 0 || !ai_declines_pursuit(objp, target_objp)) {
+										return target_objnum;
+									}
 								}
 							}
 						}
@@ -2592,7 +2615,7 @@ int find_enemy(int objnum, float range, int max_attackers, bool for_pursuit, int
 			}
 		}
 
-		return get_nearest_objnum(objnum, enemy_team_mask, aip->enemy_wing, range, max_attackers, for_pursuit, ship_info_index, class_type);
+		return get_nearest_objnum(objnum, enemy_team_mask, aip->enemy_wing, range, max_attackers, for_pursuit, ship_info_index, class_type, turret_wip_index);
 	} else {
 		aip->target_objnum = -1;
 		aip->target_signature = -1;
@@ -2633,7 +2656,7 @@ void force_avoid_player_check(object *objp, ai_info *aip)
  * If attacked == NULL, then attack any enemy object.
  * Attack point *rel_pos on object.  This is for supporting attacking subsystems.
  */
-void ai_attack_object(object* attacker, object* attacked, int ship_info_index, int class_type)
+void ai_attack_object(object* attacker, object* attacked, int ship_info_index, int class_type, int turret_wip_index)
 {
 	int temp;
 	ai_info* aip;
@@ -2665,8 +2688,12 @@ void ai_attack_object(object* attacker, object* attacked, int ship_info_index, i
 	//	This is how "engage enemy" gets processed
 	if (attacked == nullptr) {
 		aip->choose_enemy_timestamp = timestamp(0);
+		// retail hardcoded the attacker limit here instead of using the profile value
+		int max_attackers = The_mission.ai_profile()->flags[AI::Profile_Flags::Max_attackers_applies_to_ai]
+			? The_mission.ai_profile()->max_attackers[Game_skill_level]
+			: 4;
 		// nebula safe
-		set_target_objnum(aip, find_enemy(OBJ_INDEX(attacker), 99999.9f, 4, true, ship_info_index, class_type));
+		set_target_objnum(aip, find_enemy(OBJ_INDEX(attacker), 99999.9f, max_attackers, true, ship_info_index, class_type, turret_wip_index));
 	} else {
 		// check if we can see attacked in nebula
 		if (aip->target_objnum != OBJ_INDEX(attacked)) {
@@ -5185,7 +5212,7 @@ void avoid_ship()
 //	Maybe it's time to resume the previous AI mode in aip->previous_mode.
 //	Each type of previous_mode has its own criteria on when to resume.
 //	Return true if previous mode was resumed.
-int maybe_resume_previous_mode(object *objp, ai_info *aip)
+int maybe_resume_previous_mode(object *objp, ai_info *aip, object *enemy_objp)
 {
 	//	Only (maybe) resume previous goal if current goal is dynamic.
 	if (aip->active_goal != AI_ACTIVE_GOAL_DYNAMIC)
@@ -5213,8 +5240,8 @@ int maybe_resume_previous_mode(object *objp, ai_info *aip)
 			//	then stop chasing and resume guarding.
 			if (dist > ai_guard_threshold(guard_objp, (MAX_GUARD_DIST + guard_objp->radius) * 6, &Ships[aip->shipnum]))
 				{
-				if ((En_objp != NULL) && (En_objp->type == OBJ_SHIP)) {
-					if (vm_vec_dist_quick(&guard_objp->pos, &En_objp->pos) >
+				if ((enemy_objp != nullptr) && (enemy_objp->type == OBJ_SHIP)) {
+					if (vm_vec_dist_quick(&guard_objp->pos, &enemy_objp->pos) >
 						ai_guard_threshold(guard_objp,
 							(MAX_GUARD_DIST + guard_objp->radius) * 6,
 							&Ships[aip->shipnum])) {
@@ -5391,7 +5418,7 @@ void evade_weapon()
 		weapon_objp = unlocked_weapon_objp;
 	else {
 		if (aip->mode == AIM_EVADE_WEAPON)
-			maybe_resume_previous_mode(Pl_objp, aip);
+			maybe_resume_previous_mode(Pl_objp, aip, En_objp);
 		return;
 	}
 
@@ -5399,7 +5426,7 @@ void evade_weapon()
 
 	if (weapon_objp->type != OBJ_WEAPON) {
 		if (aip->mode == AIM_EVADE_WEAPON)
-			maybe_resume_previous_mode(Pl_objp, aip);
+			maybe_resume_previous_mode(Pl_objp, aip, En_objp);
 		return;
 	}
 	
@@ -5630,7 +5657,7 @@ void evade_ship()
 		}
 	} else {
 evade_ship_l1: ;
-		if (aip->ai_evasion > Random::next()*Random::INV_F_MAX_VALUE*100.0f) {
+		if (aip->ai_evasion > frand() * 100.0f) {
 			int	temp;
 			float	scale;
 			float	psrandval;	//	some value close to zero to choose whether to turn right or left.
@@ -8263,7 +8290,7 @@ void ai_chase_ga(ai_info *aip, ship_info *sip)
 //	Make object *objp attack subsystem with ID = subnum.
 //	Return true if found a subsystem to attack, else return false.
 //	Note, can fail if subsystem exists, but has no hits.
-int ai_set_attack_subsystem(object *objp, int subnum)
+int ai_set_attack_subsystem(object *objp, int subnum, int wip_index)
 {
 	int temp;
 	ship			*shipp, *attacker_shipp;
@@ -8293,8 +8320,8 @@ int ai_set_attack_subsystem(object *objp, int subnum)
 	if (subnum >= 0)
 		ssp = ship_get_indexed_subsys(shipp, subnum);
 	else
-		ssp = ship_find_first_subsys(shipp, -subnum, &objp->pos);
-	if (ssp == NULL)
+		ssp = ship_find_first_subsys(shipp, -subnum, &objp->pos, wip_index);
+	if (ssp == nullptr)
 		return 0;
 
 	set_targeted_subsys(aip, ssp, aip->target_objnum);
@@ -10321,8 +10348,9 @@ float dock_orient_and_approach(object *docker_objp, int docker_index, object *do
 
 /**
  * Given an object number, return the number of ships attacking it.
+ * skip_big_ships is for the attacker limit, which is about fighters crowding a target: a big ship takes no slot
  */
-int num_ships_attacking(int target_objnum)
+int num_ships_attacking(int target_objnum, bool skip_big_ships)
 {
 	object	*attacking_objp;
 	ai_info	*attacking_aip;
@@ -10336,6 +10364,9 @@ int num_ships_attacking(int target_objnum)
 		if (attacking_objp->flags[Object::Object_Flags::Should_be_dead])
 			continue;
 		if (attacking_objp->instance < 0)
+			continue;
+
+		if (skip_big_ships && Ship_info[Ships[attacking_objp->instance].ship_info_index].is_big_or_huge())
 			continue;
 
 		attacking_aip = &Ai_info[Ships[attacking_objp->instance].ai_index];
@@ -10360,17 +10391,34 @@ int num_ships_attacking(int target_objnum)
 	return count;
 }
 
+// a ship whose goal attacks this one by name comes straight back: ai_attack_object() clears the ignore an eviction sets
+static bool ai_goal_names_target(const ai_info* aip, const ship* target_shipp)
+{
+	// the list is sorted, so this is the goal in force, or the one a dynamic chase returns to
+	const ai_goal* aigp = &aip->goals[0];
+	ai_goal_mode mode = aigp->ai_mode;
+
+	return !aigp->flags[AI::Goal_Flags::Goal_on_hold] && (aigp->target_name != nullptr) &&
+		   (mode == AI_GOAL_CHASE || mode == AI_GOAL_DESTROY_SUBSYSTEM || mode == AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP ||
+			   ai_goal_is_disable_or_disarm(mode)) &&
+		   (stricmp(aigp->target_name, target_shipp->ship_name) == 0);
+}
+
 //	For all objects attacking object #objnum, remove the one that is farthest away.
+//	Retail inverted the comparison and removed the closest attacker instead; the fixed limit corrects this.
 //	Do this by resuming previous behavior, if any.  If not, set target_objnum to -1.
-void remove_farthest_attacker(int objnum)
+//	Returns true if an attacker was removed.
+bool remove_farthest_attacker(int objnum)
 {
 	object	*objp, *objp2, *farthest_objp;
 	ship_obj	*so;
 	float		farthest_dist;
+	bool		fix_selection = The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_max_attackers];
+	bool		ai_ships_limit = The_mission.ai_profile()->flags[AI::Profile_Flags::Max_attackers_applies_to_ai];
 
 	objp2 = &Objects[objnum];
 
-	farthest_dist = 9999999.9f;
+	farthest_dist = fix_selection ? -1.0f : 9999999.9f;
 	farthest_objp = NULL;
 
 	for ( so = GET_FIRST(&Ship_obj_list); so != END_OF_LIST(&Ship_obj_list); so = GET_NEXT(so) ) {
@@ -10385,11 +10433,19 @@ void remove_farthest_attacker(int objnum)
 				aip2 = &Ai_info[Ships[objp->instance].ai_index];
 
 				if ((aip2->mode == AIM_CHASE) && (aip2->target_objnum == objnum)) {
+					// a big ship takes no slot under the AI-ship limit, so removing one would make no room
+					if (ai_ships_limit && Ship_info[Ships[objp->instance].ship_info_index].is_big_or_huge())
+						continue;
+
+					// a ship whose goal names this target would come straight back, so it is not evicted
+					if (ai_ships_limit && ai_goal_names_target(aip2, &Ships[objp2->instance]))
+						continue;
+
 					if (iff_x_attacks_y(Ships[objp->instance].team, Ships[objp2->instance].team)) {
 						float	dist;
 
 						dist = vm_vec_dist_quick(&objp->pos, &objp2->pos);
-						if (dist < farthest_dist) {
+						if (fix_selection ? (dist > farthest_dist) : (dist < farthest_dist)) {
 							farthest_dist = dist;
 							farthest_objp = objp;
 						}
@@ -10407,8 +10463,16 @@ void remove_farthest_attacker(int objnum)
 
 		aip = &Ai_info[Ships[farthest_objp->instance].ai_index];
 
-		if (!maybe_resume_previous_mode(Pl_objp, aip))
-		{
+		nprintf(("AI",
+			"%s stops attacking %s to keep under the attacker limit\n",
+			Ships[farthest_objp->instance].ship_name,
+			Ships[objp2->instance].ship_name));
+
+		// retail passed whichever ship the AI frame last ran and its enemy
+		object* enemy_objp = objp2;
+		bool resumed = fix_selection ? maybe_resume_previous_mode(farthest_objp, aip, enemy_objp)
+									 : maybe_resume_previous_mode(Pl_objp, aip, En_objp);
+		if (!resumed) {
 			//	If already ignoring something under player's orders, don't ignore current target.
 			if ((aip->ignore_objnum == UNUSED_OBJNUM) || (aip->ai_flags[AI::AI_Flags::Temporary_ignore]))
 			{
@@ -10420,27 +10484,43 @@ void remove_farthest_attacker(int objnum)
 			aip->target_objnum = -1;
 			ai_do_default_behavior(farthest_objp);
 		}
+		return true;
 	}
+
+	return false;
 }
 
-// Maybe limit the number of attackers on attack_objnum.  For now, only limit attackers
-// in attacked_objnum is the player
+// Maybe limit the number of attackers on attack_objnum.  By default, only limit attackers
+// if attacked_objnum is the player
 // input:	attacked_objnum	=>		object index for ship we want to limit attacks on
 //
-//	exit:			1	=>	num attackers exceeds maximum, abort
-//					0	=>	removed the farthest attacker
+//	exit:			1	=>	num attackers exceeds maximum, or (fixed limit) is at it with nobody to remove: abort
+//					0	=>	at the maximum; the farthest attacker was removed (retail: the closest, or nobody)
 //					-1	=>	nothing was done
 int ai_maybe_limit_attackers(int attacked_objnum)
 {
 	int rval=-1;
+	object *attacked_objp = &Objects[attacked_objnum];
 
-	if ( Objects[attacked_objnum].flags[Object::Object_Flags::Player_ship]) {
+	bool limit_attackers = attacked_objp->flags[Object::Object_Flags::Player_ship];
+
+	// optionally limit attackers on AI ships too, exempting big and huge ships as find_enemy() does
+	if (!limit_attackers && (attacked_objp->type == OBJ_SHIP)
+		&& The_mission.ai_profile()->flags[AI::Profile_Flags::Max_attackers_applies_to_ai])
+	{
+		limit_attackers = !Ship_info[Ships[attacked_objp->instance].ship_info_index].is_big_or_huge();
+	}
+
+	if (limit_attackers) {
+		bool fixed_limit = The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_max_attackers];
 		int num_attacking;
-		num_attacking = num_ships_attacking(attacked_objnum);
+		num_attacking = num_ships_attacking(attacked_objnum,
+			The_mission.ai_profile()->flags[AI::Profile_Flags::Max_attackers_applies_to_ai]);
 
 		if (num_attacking == The_mission.ai_profile()->max_attackers[Game_skill_level]) {
-			remove_farthest_attacker(attacked_objnum);
-			rval=0;
+			bool removed = remove_farthest_attacker(attacked_objnum);
+			// nobody could be removed, so a new attacker would go over the cap
+			rval = (removed || !fixed_limit) ? 0 : 1;
 		} else if (num_attacking > The_mission.ai_profile()->max_attackers[Game_skill_level]) {
 			rval=1;
 		}
@@ -10473,6 +10553,12 @@ void guard_object_was_hit(object *guard_objp, object *hitter_objp)
 
 	hitter_objnum = OBJ_INDEX(hitter_objp);
 
+	bool fixed_limit = The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_max_attackers];
+
+	// a big guard takes no slot under the AI-ship limit, so it neither evicts anyone nor is refused
+	bool guard_takes_slot = !(The_mission.ai_profile()->flags[AI::Profile_Flags::Max_attackers_applies_to_ai] &&
+		Ship_info[Ships[guard_objp->instance].ship_info_index].is_big_or_huge());
+
 	if ( hitter_objp->type == OBJ_SHIP ) {
 		//	If the hitter object is the ignore object, don't attack it.
 		if (is_ignore_object(aip, OBJ_INDEX(hitter_objp)))
@@ -10491,8 +10577,9 @@ void guard_object_was_hit(object *guard_objp, object *hitter_objp)
 		if (ai_declines_pursuit(guard_objp, hitter_objp))
 			return;
 
-		// limit the number of ships attacking hitter_objnum (for now, only if hitter_objnum is player)
-		if ( ai_maybe_limit_attackers(hitter_objnum) == 1 ) {
+		// limit the number of ships attacking hitter_objnum (by default, only if hitter_objnum is player)
+		// with the fixed limit, the chase branches below apply it, so a guard that backs out evicts no one
+		if (!fixed_limit && ai_maybe_limit_attackers(hitter_objnum) == 1) {
 			return;
 		}
 
@@ -10518,7 +10605,7 @@ void guard_object_was_hit(object *guard_objp, object *hitter_objp)
 				return;
 			}
 
-			// limit the number of ships attacking hitter_objnum (for now, only if hitter_objnum is player)
+			// limit the number of ships attacking hitter_objnum (by default, only if hitter_objnum is player)
 			if ( ai_maybe_limit_attackers(hitter_objnum) == 1 ) {
 				return;
 			}
@@ -10540,8 +10627,8 @@ void guard_object_was_hit(object *guard_objp, object *hitter_objp)
 	} else if (aip->previous_mode == AIM_GUARD) {
 		if (aip->target_objnum == -1) {
 
-			if ( hitter_objp->type == OBJ_SHIP ) {
-				// limit the number of ships attacking hitter_objnum (for now, only if hitter_objnum is player)
+			if ( (hitter_objp->type == OBJ_SHIP) && guard_takes_slot ) {
+				// limit the number of ships attacking hitter_objnum (by default, only if hitter_objnum is player)
 				if ( ai_maybe_limit_attackers(hitter_objnum) == 1 ) {
 					return;
 				}
@@ -10575,9 +10662,11 @@ void guard_object_was_hit(object *guard_objp, object *hitter_objp)
 
 				if (num_attacking_new < num_attacking_cur) {
 
-					if ( hitter_objp->type == OBJ_SHIP ) {
-						// limit the number of ships attacking hitter_objnum (for now, only if hitter_objnum is player)
-						if ( ai_maybe_limit_attackers(hitter_objnum) == 1 ) {
+					if ( (hitter_objp->type == OBJ_SHIP) && guard_takes_slot ) {
+						// limit the number of ships attacking hitter_objnum (by default, only if hitter_objnum is player)
+						// fixed limit: if the switch below will be refused, evicting would leave the slot empty
+						if ((!fixed_limit || ai_can_switch_target(aip)) &&
+							ai_maybe_limit_attackers(hitter_objnum) == 1) {
 							return;
 						}
 					}
@@ -12149,11 +12238,11 @@ void ai_dock()
 			ai_dock_do_animations(goal_shipp, AIS_UNDOCK_0, AIS_UNDOCK_1, dockee_index);
 
 			// calculate time until animations elapse
-			int time = sip->animations.getAll(model_get_instance(shipp->model_instance_num), animation::ModelAnimationTriggerType::Docked, docker_index).getTime();
+			int time = sip->animations.getAll(model_get_instance(shipp->model_instance_num), animation::ModelAnimationTriggerType::Docked, docker_index).getRemainingTime();
 
 			if (goal_shipp != nullptr) {
 				ship_info* goal_sip = &Ship_info[goal_shipp->ship_info_index];
-				int time2 = goal_sip->animations.getAll(model_get_instance(goal_shipp->model_instance_num), animation::ModelAnimationTriggerType::Docked, dockee_index).getTime();
+				int time2 = goal_sip->animations.getAll(model_get_instance(goal_shipp->model_instance_num), animation::ModelAnimationTriggerType::Docked, dockee_index).getRemainingTime();
 				time = MAX(time, time2);
 			}
 			aip->mode_time = timestamp(time);
@@ -12403,7 +12492,7 @@ void ai_process_subobjects(int objnum)
 				// (previously in ship_evaluate_ai (previously in ship_process_post))
 				// Cyborg -- Unfortunately Ai info is not reliable and should just not be accessed here.
 				// It will have no real effect on gameplay, since the server decides when turrets fire
-				if (!MULTIPLAYER_CLIENT && (aip->ai_flags.any_of(AI::AI_Flags::Being_repaired,AI::AI_Flags::Awaiting_repair))) // NOLINT(readability-simplify-boolean-expr)
+				if (!MULTIPLAYER_CLIENT && (aip->ai_flags.any_of(AI::AI_Flags::Being_repaired,AI::AI_Flags::Awaiting_repair)))
 				{
 					if (aip->support_ship_objnum >= 0)
 					{
@@ -13896,14 +13985,14 @@ void ai_manage_bay_doors(object *pl_objp, ai_info *aip, bool done)
 		const auto animList = Ship_info[parent_ship->ship_info_index].animations.getDockBayDoors(model_get_instance(parent_ship->model_instance_num), shipp->bay_doors_launched_from);
 		if (animList.start(animation::ModelAnimationDirection::FWD)) {
 			parent_ship->bay_doors_status = MA_POS_SET;
-			parent_ship->bay_doors_anim_done_time = animList.getTime();
+			parent_ship->bay_doors_anim_done_time = timestamp(animList.getRemainingTime());
 		} else {
 			parent_ship->bay_doors_status = MA_POS_READY;
 		}
 	}
 
-	// if we are already open, and no longer need to be, then close the doors
-	if ( (parent_ship->bay_doors_status == MA_POS_READY) && (parent_ship->bay_doors_wanting_open <= 0) ) {
+	// if we are open or opening, and no longer need to be, then close the doors
+	if ( (parent_ship->bay_doors_status != MA_POS_NOT_SET) && (parent_ship->bay_doors_wanting_open <= 0) ) {
 		Ship_info[parent_ship->ship_info_index].animations.getDockBayDoors(model_get_instance(parent_ship->model_instance_num), shipp->bay_doors_launched_from).start(animation::ModelAnimationDirection::RWD);
 		parent_ship->bay_doors_status = MA_POS_NOT_SET;
 	}
@@ -15627,32 +15716,39 @@ void ai_frame(int objnum)
 
 	// check if targeted subsystem has been destroyed, if so, move onto another subsystem
 	// if trying to disable or disarm the target
-	if ((En_objp != NULL) && ( aip->targeted_subsys != NULL )) {
+	if ((En_objp != nullptr) && ( aip->targeted_subsys != nullptr )) {
 		Assert(En_objp->type == OBJ_SHIP);
 		if ( aip->targeted_subsys->current_hits <= 0.0f ) {
 			int subsys_type;
+			int turret_wip_index = -1;
 
 			if ( aip->goals[0].ai_mode == AI_GOAL_DISABLE_SHIP || aip->goals[0].ai_mode == AI_GOAL_DISABLE_SHIP_TACTICAL ) {
 				subsys_type = SUBSYSTEM_ENGINE;
 			} else if ( aip->goals[0].ai_mode == AI_GOAL_DISARM_SHIP || aip->goals[0].ai_mode == AI_GOAL_DISARM_SHIP_TACTICAL ) {
 				subsys_type = SUBSYSTEM_TURRET;
+			} else if (aip->goals[0].ai_mode == AI_GOAL_DESTROY_TURRET_TYPE || aip->goals[0].ai_mode == AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP) {
+				subsys_type = SUBSYSTEM_TURRET;
+				turret_wip_index = aip->goals[0].int_data;
 			} else {
 				subsys_type = -1;
 			}
 
 			if ( subsys_type != -1 ) {
 				ship_subsys *new_subsys;
-				new_subsys = ship_return_next_subsys(&Ships[En_objp->instance], subsys_type, &Pl_objp->pos);
-				if ( new_subsys != NULL ) {
+				new_subsys = ship_return_next_subsys(&Ships[En_objp->instance], subsys_type, &Pl_objp->pos, turret_wip_index);
+				if ( new_subsys != nullptr ) {
 					set_targeted_subsys(aip, new_subsys, aip->target_objnum);
 				} else {
 					// AL 12-16-97: no more subsystems to attack... reset targeting info
 					aip->target_objnum = -1;
-					set_targeted_subsys(aip, NULL, -1);
+					set_targeted_subsys(aip, nullptr, -1);
+					if (aip->goals[0].ai_mode == AI_GOAL_DESTROY_TURRET_TYPE) {
+						aip->active_goal = -1;
+					}
 				}
 			} else {
 				// targeted subsys is destroyed, so stop attacking it
-				set_targeted_subsys(aip, NULL, -1);
+				set_targeted_subsys(aip, nullptr, -1);
 			}
 		}
 	}
@@ -15672,8 +15768,8 @@ void ai_frame(int objnum)
 	}
 
 	ai_process_subobjects(objnum);
-	maybe_resume_previous_mode(Pl_objp, aip);
-	
+	maybe_resume_previous_mode(Pl_objp, aip, En_objp);
+
 	if (Pl_objp->phys_info.flags & PF_AFTERBURNER_ON ) {
 		if (Missiontime > aip->afterburner_stop_time) {
 			afterburners_stop(Pl_objp);
@@ -15740,7 +15836,7 @@ static void ai_control_info_apply(ai_info *aip)
 	if (aip->ai_override_flags[AI::Maneuver_Override_Flags::Lateral_never_expire] || !timestamp_elapsed(aip->ai_override_lat_timestamp))
 		lateral_maneuver = true;
 
-	if (aip->ai_override_flags[AI::Maneuver_Override_Flags::Rotational_never_expire] || timestamp_elapsed(aip->ai_override_rot_timestamp))
+	if (aip->ai_override_flags[AI::Maneuver_Override_Flags::Rotational_never_expire] || !timestamp_elapsed(aip->ai_override_rot_timestamp))
 		rotational_maneuver = true;
 
 	if (lateral_maneuver || rotational_maneuver) {
@@ -16004,6 +16100,8 @@ void init_ai_object(int objnum)
 	// set lethality to enemy team
 	aip->lethality = 0.0f;
 	aip->ai_override_flags.reset();
+	aip->ai_override_lat_timestamp = 0;
+	aip->ai_override_rot_timestamp = 0;
 	memset(&aip->ai_override_ci,0,sizeof(control_info));
 
 	aip->form_obj_slotnum = -1;
@@ -16351,8 +16449,10 @@ void maybe_set_dynamic_chase(ai_info *aip, int hitter_objnum)
 {
 	Assert(Ship_info[Ships[aip->shipnum].ship_info_index].is_fighter_bomber());
 
-	// limit the number of ships attacking hitter_objnum (for now, only if hitter_objnum is player)
-	if ( ai_maybe_limit_attackers(hitter_objnum) == 1 ) {
+	bool fixed_limit = The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_max_attackers];
+
+	// limit the number of ships attacking hitter_objnum (by default, only if hitter_objnum is player)
+	if (!fixed_limit && ai_maybe_limit_attackers(hitter_objnum) == 1) {
 		return;
 	}
 
@@ -16362,6 +16462,15 @@ void maybe_set_dynamic_chase(ai_info *aip, int hitter_objnum)
 	}
 
 	if (ai_declines_pursuit(&Objects[Ships[aip->shipnum].objnum], &Objects[hitter_objnum])) {
+		return;
+	}
+
+	// with the fixed limit, apply it only once the ship will join: not to a ship already counted as an attacker,
+	// and not when the switch below will be refused, since nobody would replace the evicted ship
+	bool already_attacking = (aip->mode == AIM_CHASE) && (aip->target_objnum == hitter_objnum);
+	bool will_target = (aip->target_objnum == hitter_objnum) || ai_can_switch_target(aip);
+	if (fixed_limit && !already_attacking && will_target &&
+		ai_maybe_limit_attackers(hitter_objnum) == 1) {
 		return;
 	}
 
