@@ -16,6 +16,7 @@
 #include "globalincs/systemvars.h"
 #include "ktxutils/ktxutils.h"
 #include "ktxutils/etcdec.h"
+#include "starfield/starfield.h"
 
 namespace graphics::vulkan {
 
@@ -2462,7 +2463,10 @@ bool VulkanTextureManager::ensureCubemapUploaded(int handle)
 		m_cubemapTriesLeft = 1; // not a cubemap, so trying again can't help
 	}
 
-	if (!uploaded) {
+	if (uploaded) {
+		// the irradiance map is drawn once, which an earlier failed try skipped
+		stars_invalidate_environment_map();
+	} else {
 		// bm_lock() can give the bitmap a new signature, so keep the one it has now
 		m_failedCubemapSignature = bm_get_entry(handle)->signature;
 		m_cubemapRetryTime = ui_timestamp(RETRY_DELAY_MS);
