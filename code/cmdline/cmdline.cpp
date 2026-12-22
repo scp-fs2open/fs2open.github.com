@@ -1742,21 +1742,15 @@ bool SetCmdlineParams()
 	// get the name of the network game
 	if ( gamename_arg.found() ) {
 		Cmdline_game_name = gamename_arg.str();
-
-		// be sure that this string fits in our limits
-		if ( strlen(Cmdline_game_name) >= MAX_GAMENAME_LEN ) {
-			Cmdline_game_name[MAX_GAMENAME_LEN-1] = '\0';
-		}
 	}
 
 	// get the password for a pssword game
 	if ( gamepassword_arg.found() ) {
 		Cmdline_game_password = gamepassword_arg.str();
 
-		// be sure that this string fits in our limits
+		// it is cut to fit when the game is created, after Unicode mode is known
 		if ( strlen(Cmdline_game_password) >= MAX_PASSWD_LEN ) {
 			ReleaseWarning(LOCATION, "Multi game password is longer than max of %d characters and will be trimmed to fit!", MAX_PASSWD_LEN-1);
-			Cmdline_game_password[MAX_PASSWD_LEN-1] = '\0';
 		}
 	}
 

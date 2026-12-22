@@ -2492,6 +2492,12 @@ void brief_voice_unload_all()
  */
 void brief_voice_play(int stage_num)
 {
+	// the text signals a stage's start once, so hold it until the game is back in the foreground
+	if ( Briefing_paused ) {
+		Play_brief_voice = 1;
+		return;
+	}
+
 	if (!Voice_started_time) {
 		Voice_started_time = timer_get_milliseconds();
 		Voice_ended_time = 0;

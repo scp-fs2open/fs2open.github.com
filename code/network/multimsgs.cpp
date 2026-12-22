@@ -3503,8 +3503,8 @@ int send_mission_log_packet(log_entry* entry, bool catch_up, net_player* pl)
 	Assert ( MULTIPLAYER_MASTER );
 
 	// a display name travels only when it differs from the name, cut to what a string field can carry
-	SCP_string pname_display = entry->pname_display.substr(0, LOG_DISPLAY_NAME_LENGTH - 1);
-	SCP_string sname_display = entry->sname_display.substr(0, LOG_DISPLAY_NAME_LENGTH - 1);
+	SCP_string pname_display = SCP_truncate_copy(entry->pname_display, LOG_DISPLAY_NAME_LENGTH - 1);
+	SCP_string sname_display = SCP_truncate_copy(entry->sname_display, LOG_DISPLAY_NAME_LENGTH - 1);
 
 	if (pname_display != entry->pname) {
 		log_flags |= LOG_UPDATE_PDISPLAY;

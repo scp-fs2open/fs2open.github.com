@@ -9104,6 +9104,14 @@ static void ship_dying_frame(object *objp, int ship_num)
 			objp->hull_strength -= hits_left * (1000.0f * flFrametime) / time_left;
 		}
 
+		// the sound is started at a fixed point, so it has to be moved along with the dying ship
+		if (shipp->death_roll_snd.isValid()) {
+			auto snd_id = ship_get_sound(objp, GameSounds::DEATH_ROLL);
+			if (snd_id.isValid()) {
+				snd_update_3d_pos(shipp->death_roll_snd, gamesnd_get_game_sound(snd_id), &objp->pos, objp->radius);
+			}
+		}
+
 		// special case of VAPORIZE
 		if (shipp->flags[Ship_Flags::Vaporize]) {
 			if (timestamp_elapsed(shipp->final_death_time)) {
@@ -11171,7 +11179,7 @@ int ship_create(matrix* orient, vec3d* pos, int ship_type, const char* ship_name
 		// if generated name will be longer than allowable name, truncate the class section of the name by the overflow
 		int char_overflow = static_cast<int>(strlen(base_name) + strlen(suffix)) - (NAME_LENGTH - 1);
 		if (char_overflow > 0) {
-			shipp->ship_name[strlen(base_name) - static_cast<size_t>(char_overflow)] = '\0';
+			SCP_truncate(shipp->ship_name, strlen(base_name) - static_cast<size_t>(char_overflow));
 		}
 
 		// complete building the name by adding suffix number
@@ -14798,8 +14806,7 @@ void wing_bash_ship_name(char *ship_name, const char *wing_name, int ordinal)
 	if (strlen(wing_name) > max_name_len)
 	{
 		Warning(LOCATION, "Wing name %s is too long; truncating name for ship", wing_name);
-		strncpy(ship_name, wing_name, max_name_len);
-		ship_name[max_name_len] = '\0';
+		SCP_truncate_copy(ship_name, wing_name, max_name_len);
 	}
 	else
 		strcpy(ship_name, wing_name);
@@ -17432,7 +17439,7 @@ bool ship_subsys_has_instance_name(const ship_subsys *ss)
 		return false;
 }
 
-void ship_subsys_set_name(ship_subsys* ss, const char* n_name) { strncpy(ss->sub_name, n_name, NAME_LENGTH - 1); }
+void ship_subsys_set_name(ship_subsys* ss, const char* n_name) { SCP_truncate_copy(ss->sub_name, n_name); }
 
 //from aiturret.cpp. Less include...problems...this way.
 extern flagset<Weapon::Info_Flags> turret_weapon_aggregate_flags(const ship_weapon *swp);
@@ -20427,7 +20434,7 @@ int damage_type_add(const char *name)
 
 	DamageTypeStruct dts;
 
-	strncpy(dts.name, name, NAME_LENGTH-1);
+	SCP_truncate_copy(dts.name, name);
 
 	if(strlen(name) > NAME_LENGTH - 1)
 	{
@@ -20860,7 +20867,7 @@ ArmorType::ArmorType(const char* in_name)
 		Warning(LOCATION, "Armor name %s is " SIZE_T_ARG " characters too long, and will be truncated", in_name, len - NAME_LENGTH);
 	}
 	
-	strncpy(Name, in_name, NAME_LENGTH-1);
+	SCP_truncate_copy(Name, in_name);
 }
 
 void ArmorType::ParseData()
