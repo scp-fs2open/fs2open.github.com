@@ -488,9 +488,12 @@ class LensFlareDefaultLensTest : public test::FSTestFixture {
 	}
 };
 
-// lens_flare_switch_to() is the one place that resolves a camera-lens name. The two
-// cases that matter are the ones a declared default separates: an empty name must
-// take the default, while LENS_NAME_NONE is "no flares" and must not.
+// lens_flare_switch_to() is the one place that resolves a camera-lens name, for
+// the mission field, the set-camera-lens sexp and both editors alike. The two
+// cases that matter are the ones a declared default separates: an empty name is
+// "this mission says nothing" and must take the default, while LENS_NAME_NONE is
+// "no flares" and must not. Collapsing those two is what silently overrode a
+// mission that had deliberately asked for no flares.
 TEST_F(LensFlareDefaultLensTest, NameVocabularyDistinguishesDefaultFromNone)
 {
 	const int declared = lens_flare_lookup("default_test_lens");
@@ -750,7 +753,9 @@ TEST_F(LensFlareTableTest, KeepSunBitmapStopsTheStarburstFromReplacingTheSun)
 	EXPECT_TRUE(kept.starburst) << "the option must not remove the starburst";
 }
 
-// The mounted lens stays until a level change, and a lab lens has priority over it.
+// The mounted lens is the mission's, so it has to survive nothing but a level
+// change: mounting is what parse_mission_info() does with "$Camera Lens:", and
+// the reset before it is what stops the previous mission's camera from leaking.
 TEST_F(LensFlareTableTest, MountingAndOverridingTheCameraLens)
 {
 	const int tessar = lens_flare_lookup("tessar_50mm");
@@ -838,7 +843,7 @@ TEST_F(LensFlareOverrideTbmTest, OverrideKeepsEverythingItDoesNotMention)
 	EXPECT_GT(ls->surfaces.size(), 8u) << "the override dropped the prescription it never touched";
 	EXPECT_FALSE(ls->ghosts.empty());
 
-	// an override is still a tabled value, so it is what lens_overrides
+	// an override is still a tabled value, so it is what a mission's own overrides
 	// are laid over and what dropping them goes back to
 	EXPECT_EQ(lens_flare_effective_settings(idx).aperture, ls->aperture);
 }

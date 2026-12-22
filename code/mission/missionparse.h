@@ -18,6 +18,7 @@
 #include "ai/ai_profiles.h"
 #include "globalincs/version.h"
 #include "graphics/2d.h"
+#include "graphics/lens_flare.h"
 #include "io/keycontrol.h"
 #include "model/model.h"
 #include "model/animation/modelanimation.h"
@@ -248,6 +249,13 @@ typedef struct mission {
 	const ai_profile_t *ai_profile() const { return &Ai_profiles[ai_profile_index]; }
 
 	SCP_string lighting_profile_name;
+
+	// The "$Camera Lens:" of the file, without changes, see lens_flare_switch_to(). Empty is the
+	// default lens, and LENS_NAME_NONE is no lens. The two must stay different.
+	SCP_string camera_lens_name;
+
+	// Changes to the look of the mounted lens, whichever lens that is
+	graphics::lens_overrides camera_lens_overrides;
 
 	SCP_vector<mission_cutscene> cutscenes;
 

@@ -2,6 +2,7 @@
 
 #include "globalincs/pstypes.h"
 
+#include <array>
 #include <complex>
 #include <memory>
 #include <optional>
@@ -13,7 +14,7 @@
 // image of the aperture. The table load reduces each ghost to a few paraxial ray-transfer
 // matrices, so the render backends draw only one textured quad for each ghost.
 //
-// One lens is mounted as the camera lens. Without a lens, nothing changes.
+// A mission mounts one lens as the camera lens. Without a lens, nothing changes.
 
 namespace graphics {
 
@@ -184,8 +185,8 @@ struct lens_system {
 // starburst and the streak. lens_flare.cpp does a static_assert of this value.
 constexpr int MAX_LENS_FLARE_GHOSTS = 62;
 
-// Changes to the look of the camera, from the lab. An unset field keeps the value of the
-// mounted lens.
+// Changes to the look of the camera, from a mission, the lab, the set-lens-* sexps or an
+// editor. An unset field keeps the value of the mounted lens.
 struct lens_overrides {
 	std::optional<lens_aperture> aperture;
 	std::optional<lens_anamorphic> anamorphic;
@@ -198,11 +199,13 @@ struct lens_overrides {
 	std::optional<float> ghost_brightness;
 	std::optional<float> starburst_brightness;
 
-	bool any() const
+	// True when a field of the "$Lens Flare Strength:" block is set
+	bool any_strength() const
 	{
-		return aperture || anamorphic || intensity || starburst || starburst_scale || keep_sun_bitmap ||
-			   max_ghosts || ghost_brightness || starburst_brightness;
+		return intensity || starburst || starburst_scale || keep_sun_bitmap || max_ghosts || ghost_brightness ||
+			   starburst_brightness;
 	}
+	bool any() const { return aperture || anamorphic || any_strength(); }
 	void clear() { *this = lens_overrides(); }
 
 	bool operator==(const lens_overrides& o) const
@@ -215,6 +218,19 @@ struct lens_overrides {
 	bool operator!=(const lens_overrides& o) const { return !(*this == o); }
 };
 
+// One float field of the "$Lens Aperture:" or "$Lens Anamorphic:" block of a mission file.
+template <typename Owner>
+struct lens_mission_field {
+	const char* token;
+	float& (*ref)(Owner&);
+};
+
+// The mission parser and the mission save both use these lists, in this order. Thus a field
+// cannot be in one and not in the other. The blade count and the streak tint are not single
+// floats, so they are not in the lists.
+extern const std::array<lens_mission_field<lens_aperture>, 19> Lens_aperture_mission_fields;
+extern const std::array<lens_mission_field<lens_anamorphic>, 4> Lens_anamorphic_mission_fields;
+
 // The look of the camera: the tabled values of a lens with the overrides applied.
 struct lens_settings {
 	lens_aperture aperture;
@@ -226,6 +242,15 @@ struct lens_settings {
 	int max_ghosts = 40;
 	float ghost_brightness = 64.0f;
 	float starburst_brightness = 1.6f;
+};
+
+// The factors of set-lens-flare-strength. They are factors and not overrides, so they stay
+// correct when set-camera-lens mounts a different lens. 1 is no change.
+struct lens_strength_factors {
+	float intensity = 1.0f;
+	float ghost_brightness = 1.0f;
+	float starburst_brightness = 1.0f;
+	float starburst_scale = 1.0f;
 };
 
 // Parse lens_flares.tbl and *-lens.tbm (or the embedded default) and precompute the ghosts.
@@ -242,6 +267,9 @@ const lens_system* lens_flare_get_system(int lens_idx);
 // The overrides in force. Call lens_flare_overrides_changed() after each edit.
 lens_overrides& lens_flare_overrides();
 
+// The factors in force. A change needs no call to lens_flare_overrides_changed().
+lens_strength_factors& lens_flare_strength_factors();
+
 // Only a different iris has a cost: a 512^2 mask and its 2D FFT. This function schedules that
 // rebuild, and the per-frame update limits how frequently it occurs.
 void lens_flare_overrides_changed();
@@ -249,10 +277,11 @@ void lens_flare_overrides_changed();
 // Whether a scheduled iris rebuild did not occur yet.
 bool lens_flare_aperture_edit_pending();
 
-// The values of a lens with the overrides in force. An invalid index gives the defaults.
+// The values of a lens with the overrides in force, multiplied by the strength factors. An
+// invalid index gives the defaults (with the factors).
 lens_settings lens_flare_effective_settings(int lens_idx);
 
-// The same, but with the given overrides.
+// The same, but with the given overrides and without the strength factors.
 lens_settings lens_flare_resolve_settings(int lens_idx, const lens_overrides& overrides);
 
 // The iris and starburst textures for a lens, from a cache of one iris. Returns nullptr for an
@@ -271,8 +300,8 @@ unsigned int lens_flare_get_texture_generation();
 // current. `cached_generation` is the generation of that copy, 0 = none. A non-null return updates it.
 const lens_flare_textures* lens_flare_textures_if_changed(int lens_idx, unsigned int& cached_generation);
 
-// Go back to $Default Lens: and remove all changes that the lab made. Called from
-// stars_pre_level_init().
+// Go back to $Default Lens: and remove all changes that a mission or the lab made. Called from
+// stars_pre_level_init(), before the "$Camera Lens:" of the mission is parsed.
 void lens_flare_reset_for_level();
 
 // Settings that no lens and no mission has. Only the lab changes them, and
@@ -287,16 +316,16 @@ lens_flare_tuning& lens_flare_get_tuning();
 
 // ---- the camera lens ----
 //
-// There is one lens for all light sources. It comes from "$Default Lens:", and the lab can
-// change it.
+// There is one lens for all light sources. It comes from the "$Camera Lens:" of the mission or
+// from "$Default Lens:". The set-camera-lens sexp and the lab can change it.
 
-// The names that are used instead of a lens name
+// The names that are used instead of a lens name, in missions, sexps and editors
 #define LENS_NAME_NONE    "<none>"
 #define LENS_NAME_DEFAULT "<default>"
 
 // Mount a lens:
 //
-//   "" or nullptr   the table default
+//   "" or nullptr   the table default (a mission without "$Camera Lens:")
 //   <default>       the table default
 //   <none>          no lens, also when the table has a default
 //   a lens name     that lens

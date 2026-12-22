@@ -13,6 +13,7 @@
 #include <cassert>
 #include <cstdarg>
 #include <csetjmp>
+#include <type_traits>
 
 
 #include "ai/aigoals.h"
@@ -35,6 +36,7 @@
 #include "io/timer.h"
 #include "jumpnode/jumpnode.h"
 #include "lighting/lighting.h"
+#include "graphics/lens_flare.h"
 #include "lighting/lighting_profiles.h"
 #include "localization/localize.h"
 #include "math/bitarray.h"
@@ -870,6 +872,68 @@ void parse_custom_bitmap(const char *expected_string_640, const char *expected_s
 	}
 }
 
+// How this mission changes the camera lens (see graphics/lens_flare.h).
+//
+// "$Lens Aperture:" and "$Lens Anamorphic:" replace the full iris and the full anamorphic look. A
+// field that such a block does not give gets its default, and not the value of the mounted lens. In
+// "$Lens Flare Strength:", each field is independent.
+static void parse_camera_lens_overrides(graphics::lens_overrides &overrides)
+{
+	if (optional_string("$Lens Aperture:")) {
+		graphics::lens_aperture &ap = overrides.aperture.emplace();
+
+		if (optional_string("+Blades:")) {
+			stuff_int(&ap.blades);
+			if (ap.blades > graphics::MAX_LENS_APERTURE_BLADES) {
+				error_display(0, "+Blades: %d of $Lens Aperture: is more than the maximum of %d", ap.blades,
+					graphics::MAX_LENS_APERTURE_BLADES);
+				ap.blades = graphics::MAX_LENS_APERTURE_BLADES;
+			}
+		}
+		for (const auto &field : graphics::Lens_aperture_mission_fields) {
+			if (optional_string(field.token))
+				stuff_float(&field.ref(ap));
+		}
+	}
+
+	if (optional_string("$Lens Anamorphic:")) {
+		graphics::lens_anamorphic &an = overrides.anamorphic.emplace();
+
+		for (const auto &field : graphics::Lens_anamorphic_mission_fields) {
+			if (optional_string(field.token))
+				stuff_float(&field.ref(an));
+		}
+		if (optional_string("+Streak Tint:")) {
+			float rgb[3];
+			if (stuff_float_list(rgb, 3) == 3)
+				std::copy(std::begin(rgb), std::end(rgb), std::begin(an.streak.tint));
+			else
+				error_display(0, "+Streak Tint: of $Lens Anamorphic: needs ( r, g, b )");
+		}
+	}
+
+	if (optional_string("$Lens Flare Strength:")) {
+		const auto stuff_override = [](const char *token, auto &dest) {
+			if (!optional_string(token))
+				return;
+			using value_type = typename std::remove_reference_t<decltype(dest)>::value_type;
+			if constexpr (std::is_same_v<value_type, bool>)
+				stuff_boolean(&dest.emplace());
+			else if constexpr (std::is_same_v<value_type, int>)
+				stuff_int(&dest.emplace());
+			else
+				stuff_float(&dest.emplace());
+		};
+		stuff_override("+Intensity:", overrides.intensity);
+		stuff_override("+Ghost Brightness:", overrides.ghost_brightness);
+		stuff_override("+Starburst Brightness:", overrides.starburst_brightness);
+		stuff_override("+Starburst:", overrides.starburst);
+		stuff_override("+Starburst Scale:", overrides.starburst_scale);
+		stuff_override("+Keep Sun Bitmap:", overrides.keep_sun_bitmap);
+		stuff_override("+Max Ghosts:", overrides.max_ghosts);
+	}
+}
+
 void parse_mission_info(mission *pm, bool basic = false)
 {
 	char game_string[NAME_LENGTH];
@@ -1214,6 +1278,14 @@ void parse_mission_info(mission *pm, bool basic = false)
 	else
 		The_mission.lighting_profile_name = lighting_profiles::default_name();
 	lighting_profiles::switch_to(The_mission.lighting_profile_name);
+
+	// This only stores the values. A scan with get_mission_info() must not change the camera, so
+	// mount_mission_camera_lens() mounts the lens later.
+	pm->camera_lens_name.clear();
+	if (optional_string("$Camera Lens:"))
+		stuff_string(pm->camera_lens_name, F_NAME);
+
+	parse_camera_lens_overrides(pm->camera_lens_overrides);
 
 	if (optional_string("$Sound Environment:")) {
 		char preset[65] = { '\0' };
@@ -6794,6 +6866,15 @@ void apply_default_custom_data(mission* pm)
 	}
 }
 
+// Mount the camera lens of a mission that is loaded, with its overrides.
+static void mount_mission_camera_lens(const mission *pm)
+{
+	graphics::lens_flare_switch_to(pm->camera_lens_name.c_str());
+
+	graphics::lens_flare_overrides() = pm->camera_lens_overrides;
+	graphics::lens_flare_overrides_changed();
+}
+
 bool parse_mission(mission *pm, int flags)
 {
 	int saved_warning_count = Global_warning_count;
@@ -6819,6 +6900,8 @@ bool parse_mission(mission *pm, int flags)
 
 	if (flags & MPF_ONLY_MISSION_INFO)
 		return true;
+
+	mount_mission_camera_lens(pm);
 
 	parse_plot_info(pm);
 	parse_variables();
@@ -7318,6 +7401,10 @@ void mission::Reset()
 
 	ai_profile_index = Default_ai_profile;
 	lighting_profile_name = lighting_profiles::default_name();
+	// empty = this mission names no lens, so the tabled default applies
+	camera_lens_name.clear();
+	// all unset = this mission restyles nothing, so the mounted lens stands as tabled
+	camera_lens_overrides.clear();
 
 	cutscenes.clear( );
 
@@ -9851,6 +9938,10 @@ bool check_for_26_3_data()
 				return true;
 		}
 	}
+
+	// the camera lens for physically-based flares, and the overrides of its settings
+	if (!The_mission.camera_lens_name.empty() || The_mission.camera_lens_overrides.any())
+		return true;
 
 	// an older engine stops at the $Editor Layers: and $Hidden Editor Layers: lines
 	return mission_needs_layer_lists();

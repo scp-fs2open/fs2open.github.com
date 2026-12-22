@@ -1,18 +1,19 @@
-; Default physically-based lens systems for the camera.
+; Default physically-based lens systems for the "$Camera Lens:" option in a
+; mission's info section (and the set-camera-lens sexp).
 ;
-; ONE of these is the camera lens, and every sun in the background flares
-; through it -- one camera, one lens, so the flares of two suns can never
-; disagree about the glass they came through. "$Default Lens:" below selects
-; the lens. The shipped table leaves it unset, so retail content is unaffected
-; until a mod opts in.
+; A mission mounts ONE of these as its camera lens, and every sun in its
+; background flares through it -- one camera, one lens, so the flares of two
+; suns can never disagree about the glass they came through. Missions that name
+; no lens fall back to "$Default Lens:" below, which the shipped table leaves
+; unset, so retail content is unaffected until a mod opts in.
 ;
 ; Syntax. The options must be in this order. A lens needs a $Name:, and without
 ; +override also a lens stack. All other options are optional. A value on the
 ; line of an option is its default.
 ;
 ;   #Lens Systems
-;   $Default Lens: <name>            the camera lens. <none> clears the default of
-;                                    an earlier table.
+;   $Default Lens: <name>            the lens of a mission that names none. <none>
+;                                    clears the default of an earlier table.
 ;   $Name: <name>                    starts a lens. The options below belong to it.
 ;     +override                      see below
 ;     $Entrance Pupil Radius: 10.0   mm
@@ -95,8 +96,8 @@
 ;   artistic; the shipped values were calibrated visually in the F3 lab
 ;   (Render options -> Lens flare options) against retail suns. $Intensity:
 ;   calibrates the ghosts only: the starburst of each lens has the brightness of
-;   the default $Intensity: (0.2). A change of the intensity in the lab scales
-;   the starburst by the same factor as the ghosts.
+;   the default $Intensity: (0.2). A sexp or a mission that changes the intensity
+;   scales the starburst by the same factor as the ghosts.
 ; - +Keep Sun Bitmap: decides what happens to the sun bitmap and its glow from
 ;   stars.tbl. With NO, they fade out where the starburst is drawn, so the
 ;   starburst replaces them. With YES, they stay at full strength and the
@@ -209,7 +210,7 @@
 
 #Lens Systems
 
-; The camera lens of all missions. Left unset here;
+; The lens missions get when they don't name one themselves. Left unset here;
 ; a mod that wants its whole campaign shot on the same glass sets it in a
 ; *-lens.tbm, e.g.
 ;

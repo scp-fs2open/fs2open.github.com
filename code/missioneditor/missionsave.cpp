@@ -3178,6 +3178,117 @@ int Fred_mission_save::save_mission_info()
 		bypass_comment(";;FSO 23.1.0;; $Lighting Profile:");
 	}
 
+	// the-e's camera lens for physically-based flares. Write the token without changes, see mission::camera_lens_name.
+	if (!The_mission.camera_lens_name.empty()) {
+		fso_comment_push(";;FSO 26.3.0;;");
+		if (optional_string_fred("$Camera Lens:")) {
+			parse_comments(2);
+			fout(" %s", The_mission.camera_lens_name.c_str());
+		} else {
+			fout_version("\n\n$Camera Lens: %s", The_mission.camera_lens_name.c_str());
+		}
+		fso_comment_pop();
+	} else {
+		bypass_comment(";;FSO 26.3.0;; $Camera Lens:");
+	}
+
+	// the-e's changes to the look of the camera lens. The iris and the anamorphic look are always replaced
+	// completely, so a field with its default value is not necessary in the file.
+	const graphics::lens_overrides& lens = The_mission.camera_lens_overrides;
+
+	const auto fout_lens_field = [this](const char* token, const SCP_string& value) {
+		if (optional_string_fred(token)) {
+			parse_comments(1);
+			fout(" %s", value.c_str());
+		} else {
+			fout_version("\n%s %s", token, value.c_str());
+		}
+	};
+	const auto float_str = [](float val) {
+		SCP_string str;
+		sprintf(str, "%f", val);
+		return str;
+	};
+
+	if (lens.aperture) {
+		graphics::lens_aperture ap = *lens.aperture;
+		graphics::lens_aperture def;
+
+		fso_comment_push(";;FSO 26.3.0;;");
+		if (optional_string_fred("$Lens Aperture:")) {
+			parse_comments(2);
+		} else {
+			fout_version("\n\n$Lens Aperture:");
+		}
+
+		if (ap.blades != def.blades)
+			fout_lens_field("+Blades:", std::to_string(ap.blades));
+		for (const auto& field : graphics::Lens_aperture_mission_fields) {
+			if (field.ref(ap) != field.ref(def))
+				fout_lens_field(field.token, float_str(field.ref(ap)));
+		}
+
+		fso_comment_pop();
+	} else {
+		bypass_comment(";;FSO 26.3.0;; $Lens Aperture:");
+	}
+
+	if (lens.anamorphic) {
+		graphics::lens_anamorphic an = *lens.anamorphic;
+		graphics::lens_anamorphic def;
+
+		fso_comment_push(";;FSO 26.3.0;;");
+		if (optional_string_fred("$Lens Anamorphic:")) {
+			parse_comments(2);
+		} else {
+			fout_version("\n\n$Lens Anamorphic:");
+		}
+
+		for (const auto& field : graphics::Lens_anamorphic_mission_fields) {
+			if (field.ref(an) != field.ref(def))
+				fout_lens_field(field.token, float_str(field.ref(an)));
+		}
+		const auto& tint = an.streak.tint;
+		if (!std::equal(std::begin(tint), std::end(tint), std::begin(def.streak.tint))) {
+			SCP_string str;
+			sprintf(str, "( %f, %f, %f )", tint[0], tint[1], tint[2]);
+			fout_lens_field("+Streak Tint:", str);
+		}
+
+		fso_comment_pop();
+	} else {
+		bypass_comment(";;FSO 26.3.0;; $Lens Anamorphic:");
+	}
+
+	if (lens.any_strength()) {
+		fso_comment_push(";;FSO 26.3.0;;");
+		if (optional_string_fred("$Lens Flare Strength:")) {
+			parse_comments(2);
+		} else {
+			fout_version("\n\n$Lens Flare Strength:");
+		}
+
+		// Here an override with the default value is still an override of the lens
+		if (lens.intensity)
+			fout_lens_field("+Intensity:", float_str(*lens.intensity));
+		if (lens.ghost_brightness)
+			fout_lens_field("+Ghost Brightness:", float_str(*lens.ghost_brightness));
+		if (lens.starburst_brightness)
+			fout_lens_field("+Starburst Brightness:", float_str(*lens.starburst_brightness));
+		if (lens.starburst)
+			fout_lens_field("+Starburst:", *lens.starburst ? "YES" : "NO");
+		if (lens.starburst_scale)
+			fout_lens_field("+Starburst Scale:", float_str(*lens.starburst_scale));
+		if (lens.keep_sun_bitmap)
+			fout_lens_field("+Keep Sun Bitmap:", *lens.keep_sun_bitmap ? "YES" : "NO");
+		if (lens.max_ghosts)
+			fout_lens_field("+Max Ghosts:", std::to_string(*lens.max_ghosts));
+
+		fso_comment_pop();
+	} else {
+		bypass_comment(";;FSO 26.3.0;; $Lens Flare Strength:");
+	}
+
 	// sound environment (EFX/EAX) - taylor
 	sound_env* m_env = &The_mission.sound_environment;
 	if ((m_env->id >= 0) && (m_env->id < static_cast<int>(EFX_presets.size()))) {

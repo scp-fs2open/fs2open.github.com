@@ -12,6 +12,7 @@
 #include "resource.h"
 
 #include "../code/nebula/neb.h"
+#include "missioneditor/common.h"
 
 /////////////////////////////////////////////////////////////////////////////
 // bg_bitmap_dlg dialog
@@ -101,7 +102,12 @@ public:
 	CString m_neb_fog_skybox_clip;
 	CString m_neb_fog_clip;
 	int m_light_profile_index;
+	int m_camera_lens_index;
 	//}}AFX_DATA
+
+	// The entries of the camera lens combo, and the entry that was selected when the dialog opened
+	SCP_vector<camera_lens_option> m_camera_lens_options;
+	int m_initial_camera_lens_index;
 
 // Overrides
 	// ClassWizard generated virtual function overrides

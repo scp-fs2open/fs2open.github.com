@@ -896,7 +896,7 @@ void stars_clear_instances()
 // call on game startup
 void stars_init()
 {
-	// a mission needs the lens systems
+	// lens systems must be known before a mission's $Camera Lens: names one
 	graphics::lens_flare_init();
 
 	// parse stars.tbl
@@ -936,7 +936,7 @@ void stars_pre_level_init(bool clear_backgrounds)
 
 	stars_clear_instances();
 
-	// Mount the default lens again, and remove the changes of the lab
+	// The mission parse mounts the lens of the new mission after this
 	graphics::lens_flare_reset_for_level();
 
 	stars_set_background_model(nullptr, nullptr);

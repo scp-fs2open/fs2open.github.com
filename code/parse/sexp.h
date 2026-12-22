@@ -150,6 +150,7 @@ enum sexp_opf_t : int {
 	OPF_CHILD_LUA_ENUM,			    // MjnMixael - Used to let Lua Enums reference Enums
 	OPF_MISSION_CUSTOM_STRING,      // MjnMixael - The custom strings as defined in FRED
 	OPF_MESSAGE_TYPE,      // naomimyselfandi - A message type (Attack Target et al.)
+	OPF_LENS_SYSTEM,       // the-e - a lens system from lens_flares.tbl, or <none>/<default>
 
 	//Must always be at the end of the list
 	First_available_opf_id
@@ -946,7 +947,13 @@ enum : int {
 	OP_TURRET_PROTECT_SUBSYSTEM,	// Dustinspace217
 	OP_NEBULA_FADE,	// Dustinspace217
 	OP_DEPART_INSTANTLY,	// Goober5000
-	
+	OP_SET_CAMERA_LENS,		// the-e
+	OP_SET_LENS_APERTURE,	// the-e
+	OP_SET_LENS_GRATING,	// the-e
+	OP_SET_LENS_SCRATCHES,	// the-e
+	OP_SET_LENS_DUST,		// the-e
+	OP_SET_LENS_FLARE_STRENGTH,	// the-e
+
 	// OP_CATEGORY_AI
 	// defined for AI goals
 	

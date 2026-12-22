@@ -77,6 +77,7 @@ add_file_folder("mission"
 )
 
 add_file_folder("missioneditor"
+    missioneditor/test_camera_lens_save.cpp
     missioneditor/test_object_bounds.cpp
 )
 
@@ -111,6 +112,7 @@ add_file_folder("OSAPI"
 add_file_folder("Parse"
     parse/test_parselo.cpp
     parse/test_replace.cpp
+    parse/test_sexp_lens.cpp
 )
 
 add_file_folder("Pilotfile"
