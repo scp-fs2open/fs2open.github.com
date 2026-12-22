@@ -14376,6 +14376,11 @@ bool ship_secondary_is_plain_dumbfire(const ship_weapon* swp, int bank)
 // allow_swarm would also skip the cooldown, but fires from a swarm or corkscrew volley's bank while one is in flight
 int ship_fire_secondary_from_packet(object* objp, bool rollback_shot, int bank)
 {
+	// a rollback shot fires later in the frame than its packet was read, so the ship may be gone
+	if (objp->type != OBJ_SHIP) {
+		return 0;
+	}
+
 	ship_weapon* swp = &Ships[objp->instance].weapons;
 	// the bank the client fired from, which the server may not have switched to yet
 	if (bank >= 0 && bank < swp->num_secondary_banks) {

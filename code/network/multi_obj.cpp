@@ -1686,7 +1686,9 @@ int multi_oo_unpack_client_data(net_player* pl, ubyte* data, bool keep_data)
 			// the server fires homing secondaries from these flags, so it must be on the client's bank
 			const int secondary_bank = (in_flags & OOC_SECONDARY_BANK_MASK) >> OOC_SECONDARY_BANK_SHIFT;
 			auto& swp = shipp->weapons;
-			if (secondary_bank < swp.num_secondary_banks && secondary_bank != swp.current_secondary_bank) {
+			// but after its last missile here, the server is already on the next bank and the flags are one round trip old
+			if (secondary_bank < swp.num_secondary_banks && secondary_bank != swp.current_secondary_bank
+				&& ship_secondary_has_ammo(&swp, secondary_bank)) {
 				swp.current_secondary_bank = secondary_bank;
 				// as after a bank cycle: a press carried over from the old bank must not fire the new one
 				if (timestamp_elapsed(swp.next_secondary_fire_stamp[secondary_bank])) {
