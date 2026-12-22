@@ -13735,7 +13735,8 @@ bool ship_secondary_bank_can_dual_fire(const ship *shipp, int bank)
 //	code comes aruond and fires it.
 // allow_swarm -> default value is 0... since swarm missiles are fired over several frames,
 //                need to avoid firing when normally called
-int ship_fire_secondary( object *obj, int allow_swarm, bool rollback_shot )
+// from_bank -> fire from this bank, which doesn't have to be the selected one; -1 uses the selected one
+int ship_fire_secondary( object *obj, int allow_swarm, bool rollback_shot, int from_bank )
 {
 	int			n, weapon_idx, j, bank, bank_adjusted, num_fired;
 	ushort		starting_sig = 0;
@@ -13800,8 +13801,10 @@ int ship_fire_secondary( object *obj, int allow_swarm, bool rollback_shot )
 
 	num_fired = 0;		// tracks how many missiles actually fired
 
+	if (from_bank >= 0) {
+		bank = from_bank;
 	// niffiwan: allow swarm/corkscrew bank to keep firing if current bank changes
-	if (shipp->swarm_missile_bank != -1 && allow_swarm) {
+	} else if (shipp->swarm_missile_bank != -1 && allow_swarm) {
 		bank = shipp->swarm_missile_bank;
 	} else if (shipp->corkscrew_missile_bank != -1 && allow_swarm) {
 		bank = shipp->corkscrew_missile_bank;
@@ -13840,7 +13843,7 @@ int ship_fire_secondary( object *obj, int allow_swarm, bool rollback_shot )
 		// in multiplayer, master sends a secondary fired packet with starting signature of -1 -- indicates
 		// to client code to set the detonate timer to 0.
 		if ( MULTIPLAYER_MASTER ) {
-			send_secondary_fired_packet( shipp, 0, tinfo, 1, allow_swarm );
+			send_secondary_fired_packet( shipp, bank, 0, tinfo, 1, allow_swarm );
 		}
 	
 		//	For all banks, if ok to fire a weapon, make it wait a bit.
@@ -14251,7 +14254,7 @@ done_secondary:
 		// Cyborg17 - If this is a rollback shot, the server will let the player know within the packet.
 		if ( MULTIPLAYER_MASTER ) {			
 			Assert(starting_sig != 0);
-			send_secondary_fired_packet( shipp, starting_sig, tinfo, num_fired, allow_swarm );
+			send_secondary_fired_packet( shipp, bank, starting_sig, tinfo, num_fired, allow_swarm );
 		}
 
 		// Handle Player only stuff, including stats and client secondary packets

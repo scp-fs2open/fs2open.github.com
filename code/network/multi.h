@@ -93,8 +93,10 @@ class player;
 //                          300-child limit for multiplayer loadout weapons
 //              12/20/2026 - Chat messages can be 250 characters; older builds stop on more than 124
 //              12/22/2026 - Client updates carry their own id, the id of the last key packet the server applied, and the
-//                          ship's ETS settings; key packets carry the weapon banks selected before and after them; clients
-//                          apply their own weapon, shield and ETS keys, which the server no longer echoes
+//                          ship's ETS settings; key packets carry the weapon banks selected before and after them, and a
+//                          missile press that is still unsent; clients apply their own weapon, shield and ETS keys, which
+//                          the server no longer echoes; secondary fired packets carry the selected bank next to the bank
+//                          that fired, and tell the shooter the last key packet the server had applied
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64

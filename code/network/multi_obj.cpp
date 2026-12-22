@@ -2223,7 +2223,8 @@ int multi_oo_unpack_data(net_player* pl, ubyte* data, int seq_num, int time_delt
 	}
 
 	// primary info (only clients care about this)
-	if( !MULTIPLAYER_MASTER && (shipp != nullptr) ){
+	// a player's own ship only gets here when a mission moves it, and the server's banks for it are older than his own
+	if( !MULTIPLAYER_MASTER && (shipp != nullptr) && (pobjp != Player_obj) ){
 		// what bank
 		if(oo_flags & OO_PRIMARY_BANK){
 			shipp->weapons.current_primary_bank = 1;

@@ -106,6 +106,11 @@ void multi_client_press_critical_key(int key);
 void multi_client_clear_ship_keys();
 
 /**
+ * @brief Tells whether this client pressed keys that the server had not applied yet at the given key packet
+ */
+bool multi_client_has_newer_ship_keys(int button_packet);
+
+/**
  * @brief Drops the unconfirmed keys the server has now applied
  * @return false if a newer update was already used, so this one is out of date
  */
@@ -119,7 +124,7 @@ void multi_client_reapply_ship_keys(ushort server_ets);
 
 /**
  * @brief Applies a client's keys to its ship on the server
- * @param[in] start_banks The weapon banks the client had selected before the first key, packed by the client
+ * @param[in] start_banks The weapon banks the client had selected before the first key, and whether it has a missile to fire
  * @param[in] end_banks The weapon banks the client had selected after the last key
  */
 void multi_server_apply_ship_keys(net_player* pl, ship* shipp, button_info* bi, ubyte start_banks, ubyte end_banks);

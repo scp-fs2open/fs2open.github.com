@@ -3047,12 +3047,14 @@ void process_cargo_hidden_packet( ubyte *data, header *hinfo )
 #define SFPF_ALLOW_SWARM		(1<<7)
 #define SFPF_DUAL_FIRE			(1<<6)
 #define SFPF_TARGET_LOCKED		(1<<5)
+// bits 0 and 1 hold the bank that fired, bits 2 and 3 the selected bank
+const int SFPF_SELECTED_BANK_SHIFT = 2;
 
 // send a packet indicating a secondary weapon was fired
-void send_secondary_fired_packet( ship *shipp, ushort starting_sig, tracking_info &tinfo, int num_fired, int allow_swarm )
+void send_secondary_fired_packet( ship *shipp, int bank, ushort starting_sig, tracking_info &tinfo, int num_fired, int allow_swarm )
 {
 	int packet_size, net_player_num;
-	ubyte data[MAX_PACKET_SIZE], sinfo, current_bank;
+	ubyte data[MAX_PACKET_SIZE], sinfo;
 	object *objp;
 	ushort target_net_signature;
 	int s_index;
@@ -3068,8 +3070,10 @@ void send_secondary_fired_packet( ship *shipp, ushort starting_sig, tracking_inf
 		}
 	}
 
-	current_bank = (ubyte)shipp->weapons.current_secondary_bank;
-	Assert( (current_bank < MAX_SHIP_SECONDARY_BANKS) );
+	// a swarm or corkscrew volley keeps firing from its own bank after the ship selects another
+	const int selected_bank = shipp->weapons.current_secondary_bank;
+	Assert( (bank >= 0) && (bank < MAX_SHIP_SECONDARY_BANKS) );
+	Assert( (selected_bank >= 0) && (selected_bank < MAX_SHIP_SECONDARY_BANKS) );
 
 	// build up the header portion
 	BUILD_HEADER( SECONDARY_FIRED_AI );
@@ -3078,7 +3082,7 @@ void send_secondary_fired_packet( ship *shipp, ushort starting_sig, tracking_inf
 	ADD_USHORT( starting_sig );
 	
 	// add a couple of bits for swarm missiles and dual fire secondary weapons
-	sinfo = current_bank;
+	sinfo = static_cast<ubyte>(bank | (selected_bank << SFPF_SELECTED_BANK_SHIFT));
 
 	if ( allow_swarm ){
 		sinfo |= SFPF_ALLOW_SWARM;
@@ -3143,7 +3147,7 @@ void send_secondary_fired_packet( ship *shipp, ushort starting_sig, tracking_inf
 	}
 
 	// if this is a dumbfire weapon then skip it since it's client fired
-	if ( !Weapon_info[shipp->weapons.secondary_bank_weapons[current_bank]].is_homing() ) {
+	if ( !Weapon_info[shipp->weapons.secondary_bank_weapons[bank]].is_homing() ) {
 		return;
 	}
 
@@ -3151,6 +3155,7 @@ void send_secondary_fired_packet( ship *shipp, ushort starting_sig, tracking_inf
 	BUILD_HEADER( SECONDARY_FIRED_PLR );
 	ADD_USHORT(starting_sig);
 	ADD_DATA( sinfo );
+	ADD_INT( Net_players[net_player_num].s_info.last_button_packet );
 
 	// add the targeting information so that the player's weapons will always home on the correct
 	// ship
@@ -3165,7 +3170,8 @@ void process_secondary_fired_packet(ubyte* data, header* hinfo, int from_player)
 {
 	int offset, allow_swarm, target_objnum_save;
 	ushort net_signature, starting_sig, target_net_signature;
-	ubyte sinfo, current_bank;
+	ubyte sinfo;
+	bool newer_keys = false;
 	object* objp, *target_objp;
 	ship *shipp;
 	short t_subsys;
@@ -3199,8 +3205,11 @@ void process_secondary_fired_packet(ubyte* data, header* hinfo, int from_player)
 		shipp = &Ships[objp->instance];
 
 	} else {
+		int button_packet;
 		GET_USHORT( starting_sig );
 		GET_DATA( sinfo );
+		GET_INT( button_packet );
+		newer_keys = multi_client_has_newer_ship_keys( button_packet );
 
 		GET_USHORT( target_net_signature );
 		GET_SHORT( t_subsys );
@@ -3232,13 +3241,16 @@ void process_secondary_fired_packet(ubyte* data, header* hinfo, int from_player)
 	}
 
 	// find out the current bank
-	current_bank = (ubyte)(sinfo & 0x3);
-	Assert( (current_bank < MAX_SHIP_SECONDARY_BANKS) );
-	const int own_bank = shipp->weapons.current_secondary_bank;
-	shipp->weapons.current_secondary_bank = current_bank;
+	const int fired_bank = sinfo & 0x3;
+	Assert( (fired_bank < MAX_SHIP_SECONDARY_BANKS) );
+
+	// the player may have selected another bank since the server fired
+	if (!newer_keys) {
+		shipp->weapons.current_secondary_bank = (sinfo >> SFPF_SELECTED_BANK_SHIFT) & 0x3;
+	}
 
 	// make it so we can fire this ship's secondary bank immediately!!!
-	shipp->weapons.next_secondary_fire_stamp[shipp->weapons.current_secondary_bank] = timestamp(0);
+	shipp->weapons.next_secondary_fire_stamp[fired_bank] = timestamp(0);
 	shipp->weapons.detonate_weapon_time = timestamp(5000);		// be sure that we don't detonate a remote weapon before it is time.
 
 	// set this ship's target and subsystem information.  We will save and restore target and
@@ -3266,15 +3278,10 @@ void process_secondary_fired_packet(ubyte* data, header* hinfo, int from_player)
 		shipp->weapons.detonate_weapon_time = timestamp(0);		// signature of -1 say detonate remote weapon
 	}
 
-	ship_fire_secondary( objp, allow_swarm );
+	ship_fire_secondary( objp, allow_swarm, false, fired_bank );
 
-	// this client may have cycled since the server fired; staying put lets an emptied bank move on to the next one
-	if (from_player) {
+	if (newer_keys) {
 		shipp->flags.set(Ship::Ship_Flags::Secondary_dual_fire, own_dual_fire);
-		if (own_bank != current_bank) {
-			shipp->weapons.current_secondary_bank = own_bank;
-			ship_secondary_changed(shipp);
-		}
 	}
 
 	// restore targeted object and targeted subsystem
@@ -4438,7 +4445,6 @@ void process_ship_status_packet(ubyte *data, header *hinfo)
 
 	PACKET_SET_SIZE();
 
-   // this will be handled differently client and server side. Duh.
 	if(Net_player->flags & NETINFO_FLAG_AM_MASTER){                  // SERVER SIDE
 		// find which net-player has sent us butotn information		
 		player_num = find_player_index(hinfo->id);
@@ -4447,10 +4453,8 @@ void process_ship_status_packet(ubyte *data, header *hinfo)
 			return;
 		}
 
-		Net_players[player_num].s_info.last_button_packet = unique_id;
-
 		// don't process critical button information for observers
-		// its a new button_info for this guy. apply and ack
+		// its a new button_info for this guy. apply it
 		if(!MULTI_OBSERVER(Net_players[player_num]) && !lookup_ship_status(&Net_players[player_num],unique_id)){        
 			// mark that he's pressed this button
 			// add_net_button_info(&Net_players[player_num], &bi, unique_id);
@@ -4466,6 +4470,9 @@ void process_ship_status_packet(ubyte *data, header *hinfo)
 			}
 		} 
 		// else ignore it as a repeat from the same guy
+
+		// a missile fired just above left before these keys, and its packet has to say so
+		Net_players[player_num].s_info.last_button_packet = unique_id;
 	}
 }
 

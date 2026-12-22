@@ -1239,16 +1239,6 @@ static button_info Multi_ship_status_bi;
 
 static ubyte Multi_ship_status_start_banks = 0;
 
-// Keys that depend on, or change, which weapon banks are selected
-static const int Weapon_bank_keys[] = {
-	CYCLE_PRIMARY_WEAPON_SEQUENCE,
-	CYCLE_PRIMARY_WEAPON_PATTERN,
-	CYCLE_NEXT_PRIMARY,
-	CYCLE_PREV_PRIMARY,
-	CYCLE_SECONDARY,
-	CYCLE_NUM_MISSLES,
-};
-
 // what one of this client's key presses did to its ship, kept until the server has applied it too
 struct unconfirmed_ship_key {
 	int button_packet;
@@ -1258,6 +1248,9 @@ struct unconfirmed_ship_key {
 
 static SCP_vector<unconfirmed_ship_key> Unconfirmed_ship_keys;
 static int Last_client_update = -1;
+
+// a missile press the server hasn't been told about, in the byte for the banks selected before the keys
+const ubyte UNSENT_MISSILE_PRESS = 1 << 6;
 
 // bits 0 and 1 hold the primary bank, 2 the primary link, 3 and 4 the secondary bank, 5 dual fire
 static ubyte pack_weapon_banks(const ship* shipp)
@@ -1287,7 +1280,9 @@ static void select_weapon_banks(ship* shipp, ubyte banks)
 		ship_primary_changed(shipp);
 	}
 
-	if (secondary_bank < swp.num_secondary_banks && secondary_bank != swp.current_secondary_bank) {
+	// when the server has emptied a bank and moved on, the client may not know yet
+	if (secondary_bank < swp.num_secondary_banks && secondary_bank != swp.current_secondary_bank
+		&& ship_secondary_has_ammo(&swp, secondary_bank)) {
 		swp.current_secondary_bank = secondary_bank;
 		ship_secondary_changed(shipp);
 	}
@@ -1296,21 +1291,31 @@ static void select_weapon_banks(ship* shipp, ubyte banks)
 
 void multi_server_apply_ship_keys(net_player* pl, ship* shipp, button_info* bi, ubyte start_banks, ubyte end_banks)
 {
-	const bool bank_keys = std::any_of(std::begin(Weapon_bank_keys), std::end(Weapon_bank_keys),
-		[bi](int key) { return button_info_query(bi, key) != 0; });
+	if (NETPLAYER_IS_DEAD(pl) || shipp->flags[Ship::Ship_Flags::Dying]) {
+		return;
+	}
 
-	// cycling is relative, and this ship may already show the client's new bank, or have left a bank it just emptied
-	if (bank_keys) {
-		select_weapon_banks(shipp, start_banks);
+	// cycling is relative, and a control update may already have brought the client's new bank
+	select_weapon_banks(shipp, start_banks);
+
+	// homing missiles normally fire after the frame's packets are read, which would be after the switch; the client sends
+	// its other missiles itself
+	control_info ci = pl->m_player->ci;
+	if (start_banks & UNSENT_MISSILE_PRESS) {
+		ci.fire_secondary_count = 1;
+	}
+	const auto& swp = shipp->weapons;
+	const int bank = swp.current_secondary_bank;
+	if (ci.fire_secondary_count > 0 && bank >= 0 && bank < swp.num_secondary_banks && swp.secondary_bank_weapons[bank] >= 0
+		&& Weapon_info[swp.secondary_bank_weapons[bank]].is_homing()) {
+		obj_player_fire_stuff(&Objects[shipp->objnum], ci);
 	}
 
 	multi_apply_ship_status(pl, bi, 0);
 
 	// the two machines can count ammo differently, and cycling skips empty banks
-	if (bank_keys) {
-		select_weapon_banks(shipp, end_banks);
-		multi_server_update_player_weapons(pl, shipp);
-	}
+	select_weapon_banks(shipp, end_banks);
+	multi_server_update_player_weapons(pl, shipp);
 }
 
 void multi_client_clear_ship_keys()
@@ -1324,6 +1329,11 @@ static bool has_queued_keys()
 {
 	const auto& status = Multi_ship_status_bi.status;
 	return std::any_of(std::begin(status), std::end(status), [](int field) { return field != 0; });
+}
+
+bool multi_client_has_newer_ship_keys(int button_packet)
+{
+	return has_queued_keys() || (Multi_button_info_id - 1 > button_packet);
 }
 
 void multi_client_press_critical_key(int key)
@@ -1407,9 +1417,17 @@ void multi_client_reapply_ship_keys(ushort server_ets)
 void multi_maybe_send_ship_status()
 {
 	if (has_queued_keys()) {
-		// the ship can be gone by the end of the frame, and then the server ignores the banks too
+		// the ship can be gone by the end of the frame, and then its last known banks have to do
 		const bool has_ship = (Player_obj != nullptr) && (Player_obj->type == OBJ_SHIP);
 		const ubyte end_banks = has_ship ? pack_weapon_banks(&Ships[Player_obj->instance]) : Multi_ship_status_start_banks;
+
+		// control updates are less frequent than frames, and a missile must leave the old bank before the server switches
+		auto& unsent_buttons = Net_player->s_info.accum_buttons;
+		if (unsent_buttons & OOC_FIRE_CONTROL_PRESSED) {
+			unsent_buttons &= ~OOC_FIRE_CONTROL_PRESSED;
+			Multi_ship_status_start_banks |= UNSENT_MISSILE_PRESS;
+		}
+
 		send_ship_status_packet(&Multi_ship_status_bi, Multi_button_info_id++, Multi_ship_status_start_banks, end_banks);
 		button_info_clear(&Multi_ship_status_bi);
 	}
