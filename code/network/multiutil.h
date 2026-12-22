@@ -123,11 +123,23 @@ bool multi_client_confirm_ship_keys(ushort update_id, int button_packet);
 void multi_client_reapply_ship_keys(ushort server_ets);
 
 /**
- * @brief Applies a client's keys to its ship on the server
+ * @brief Keeps a client's key packet until multi_server_apply_ship_keys()
  * @param[in] start_banks The weapon banks the client had selected before the first key
  * @param[in] end_banks The weapon banks the client had selected after the last key
  */
-void multi_server_apply_ship_keys(net_player* pl, ship* shipp, button_info* bi, ubyte start_banks, ubyte end_banks);
+void multi_server_receive_ship_keys(int player_num, int button_packet, const button_info& bi, ubyte start_banks, ubyte end_banks);
+
+/**
+ * @brief Applies the received key packets to the clients' ships
+ *
+ * Has to run after the clients' shots of this frame, since a switch clears missile locks and can change how many fire.
+ */
+void multi_server_apply_ship_keys();
+
+/**
+ * @brief Forgets the received key packets
+ */
+void multi_server_clear_ship_keys();
 
 // will be used server side _and_ client side. 
 void multi_apply_ship_status(net_player *p,button_info *bi, int locally);

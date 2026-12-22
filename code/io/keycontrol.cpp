@@ -1689,7 +1689,7 @@ int button_function_critical(int n, net_player *p = NULL)
 
 	Assert(n >= 0);
    
-	// multiplayer clients queue critical buttons for the server, which then calls this again to apply them here too
+	// multiplayer clients queue critical buttons for the server, and apply them here through a second call with this flag set
 	if (MULTIPLAYER_CLIENT) {
 		if (!Multi_button_info_ok){
 			multi_client_press_critical_key(n);

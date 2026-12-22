@@ -905,8 +905,7 @@ void obj_move_one_docked_object(object *objp, object *parent_objp)
  *
  * Separated out because of multiplayer issues.
 */
-// secondary_bank -> the bank a missile press was meant for; -1 is the selected one
-void obj_player_fire_stuff( object *objp, control_info ci, int secondary_bank )
+void obj_player_fire_stuff( object *objp, control_info ci )
 {
 	ship *shipp;
 
@@ -959,9 +958,8 @@ void obj_player_fire_stuff( object *objp, control_info ci, int secondary_bank )
 		// Cyborg17 - except clients now fire dumbfires for rollback on the server
 		|| !(Weapon_info[swp->secondary_bank_weapons[shipp->weapons.current_secondary_bank]].is_homing())) {
 		if (ci.fire_secondary_count) {
-			// a client can have switched banks by the time its press gets here
-			if ( !ship_start_secondary_fire(objp, secondary_bank) ) {
-				ship_fire_secondary( objp, 0, false, secondary_bank );
+   			if ( !ship_start_secondary_fire(objp) ) {
+				ship_fire_secondary( objp );
 			}
 
 			// kill the secondary count

@@ -4452,23 +4452,12 @@ void process_ship_status_packet(ubyte *data, header *hinfo)
 			return;
 		}
 
-		Net_players[player_num].s_info.last_button_packet = unique_id;
-
-		// don't process critical button information for observers
-		// its a new button_info for this guy. apply it
-		if(!MULTI_OBSERVER(Net_players[player_num]) && !lookup_ship_status(&Net_players[player_num],unique_id)){        
+		// its a new button_info for this guy
+		if(!lookup_ship_status(&Net_players[player_num],unique_id)){
 			// mark that he's pressed this button
 			// add_net_button_info(&Net_players[player_num], &bi, unique_id);
 
-			// a press can arrive after the mission has ended and his ship is gone
-			const int shipnum = multi_get_player_ship(player_num);
-			if (shipnum >= 0) {
-				// apply the button presses to his ship as normal
-				multi_server_apply_ship_keys(&Net_players[player_num], &Ships[shipnum], &bi, start_banks, end_banks);
-
-				// the next client update confirms this packet, so it has to show what a transfer took
-				ship_move_ets_transfer_buffers(&Ships[shipnum], &Objects[Ships[shipnum].objnum], 0.0f);
-			}
+			multi_server_receive_ship_keys(player_num, unique_id, bi, start_banks, end_banks);
 		} 
 		// else ignore it as a repeat from the same guy
 	}

@@ -1249,6 +1249,16 @@ struct unconfirmed_ship_key {
 static SCP_vector<unconfirmed_ship_key> Unconfirmed_ship_keys;
 static int Last_client_update = -1;
 
+// one key packet from a client, kept on the server until this frame's shots are fired
+struct received_ship_keys {
+	int player_num;
+	int button_packet;
+	button_info bi;
+	ubyte start_banks;
+	ubyte end_banks;
+};
+static SCP_vector<received_ship_keys> Received_ship_keys;
+
 // bits 0 and 1 hold the primary bank, 2 the primary link, 3 and 4 the secondary bank, 5 dual fire
 static ubyte pack_weapon_banks(const ship* shipp)
 {
@@ -1286,20 +1296,42 @@ static void select_weapon_banks(ship* shipp, ubyte banks)
 	shipp->flags.set(Ship::Ship_Flags::Secondary_dual_fire, (banks & (1 << 5)) != 0);
 }
 
-void multi_server_apply_ship_keys(net_player* pl, ship* shipp, button_info* bi, ubyte start_banks, ubyte end_banks)
+void multi_server_receive_ship_keys(int player_num, int button_packet, const button_info& bi, ubyte start_banks, ubyte end_banks)
 {
-	if (NETPLAYER_IS_DEAD(pl) || shipp->flags[Ship::Ship_Flags::Dying]) {
-		return;
+	Received_ship_keys.push_back({player_num, button_packet, bi, start_banks, end_banks});
+}
+
+void multi_server_apply_ship_keys()
+{
+	for (auto& keys : Received_ship_keys) {
+		auto& pl = Net_players[keys.player_num];
+		pl.s_info.last_button_packet = keys.button_packet;
+
+		// a press can arrive after the mission has ended and his ship is gone
+		const int shipnum = multi_get_player_ship(keys.player_num);
+		if (shipnum < 0 || MULTI_OBSERVER(pl) || NETPLAYER_IS_DEAD((&pl)) || Ships[shipnum].flags[Ship::Ship_Flags::Dying]) {
+			continue;
+		}
+		auto shipp = &Ships[shipnum];
+
+		// cycling is relative, and a control update may already have brought the client's new bank
+		select_weapon_banks(shipp, keys.start_banks);
+
+		multi_apply_ship_status(&pl, &keys.bi, 0);
+
+		// the two machines can count ammo differently, and cycling skips empty banks
+		select_weapon_banks(shipp, keys.end_banks);
+		multi_server_update_player_weapons(&pl, shipp);
+
+		// the next client update confirms this packet, so it has to show what a transfer took
+		ship_move_ets_transfer_buffers(shipp, &Objects[shipp->objnum], 0.0f);
 	}
+	Received_ship_keys.clear();
+}
 
-	// cycling is relative, and a control update may already have brought the client's new bank
-	select_weapon_banks(shipp, start_banks);
-
-	multi_apply_ship_status(pl, bi, 0);
-
-	// the two machines can count ammo differently, and cycling skips empty banks
-	select_weapon_banks(shipp, end_banks);
-	multi_server_update_player_weapons(pl, shipp);
+void multi_server_clear_ship_keys()
+{
+	Received_ship_keys.clear();
 }
 
 void multi_client_clear_ship_keys()
@@ -1329,11 +1361,6 @@ void multi_client_press_critical_key(int key)
 	// a packet holds each key once, and one voice command can press the same key several times
 	if (button_info_query(&Multi_ship_status_bi, key)) {
 		multi_maybe_send_ship_status();
-	}
-
-	// a missile press waits for the next control update, which would name the bank and locks from after this key
-	if (Net_player->s_info.accum_buttons & OOC_FIRE_CONTROL_PRESSED) {
-		multi_oo_send_control_info();
 	}
 
 	auto shipp = &Ships[Player_obj->instance];

@@ -94,9 +94,9 @@ class player;
 //              12/20/2026 - Chat messages can be 250 characters; older builds stop on more than 124
 //              12/22/2026 - Client updates carry their own id, the id of the last key packet the server applied, and the
 //                          ship's ETS settings; key packets carry the weapon banks selected before and after them; clients
-//                          apply their own weapon, shield and ETS keys, which the server no longer echoes; client control
-//                          flags carry the secondary bank; secondary fired packets carry the selected bank next to the
-//                          bank that fired, and tell the shooter the last key packet the server had applied
+//                          apply their own weapon, shield and ETS keys, which the server no longer echoes; secondary fired
+//                          packets carry the selected bank next to the bank that fired, and tell the shooter the last
+//                          key packet the server had applied
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64
@@ -434,7 +434,6 @@ typedef struct net_player_server_info {
 	fix				last_buttons_time[BUTTON_INFO_SAVE_COUNT];//
 	int				num_last_buttons;									//
 	int				last_button_packet;								// id of the last SHIP_STATUS_CHANGE received from this player
-	int				fire_secondary_bank;							// bank this player had selected at the last missile press
 	ushort			client_update_id;									// id of the last CLIENT_UPDATE with ship info sent to this player
 	UI_TIMESTAMP	last_full_update_time;							// time when server last updated this player position/orientation
 	int				xfer_handle;										// handle to the file xfer handle (-1 if no file xfer is taking place)
@@ -491,7 +490,6 @@ typedef struct net_player_server_info {
 		memset(&last_buttons_time, 0, sizeof(last_buttons_time));
 		num_last_buttons = 0;
 		last_button_packet = 0;
-		fire_secondary_bank = 0;
 		client_update_id = 0;
 		xfer_handle = -1;
 		kick_reason = 0;

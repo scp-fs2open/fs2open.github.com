@@ -1301,6 +1301,8 @@ void multi_do_frame()
 			// the game is done moving the objects.  I think that I can enforce this.				
 			multi_oo_process();
 
+			multi_server_apply_ship_keys();
+
 			// send updates for turret tracking.
 			Multi_Turret_Manager.send_queued_packets();			
 

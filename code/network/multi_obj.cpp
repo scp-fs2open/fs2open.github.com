@@ -1156,11 +1156,6 @@ int multi_oo_pack_client_data(ubyte *data, ship* shipp)
 		if(Player_ship->flags[Ship::Ship_Flags::Primary_linked]){
 			out_flags |= OOC_PRIMARY_LINKED;
 		}
-
-		const int secondary_bank = Player_ship->weapons.current_secondary_bank;
-		if (secondary_bank > 0 && secondary_bank < MAX_SHIP_SECONDARY_BANKS) {
-			out_flags |= static_cast<ubyte>(secondary_bank << OOC_SECONDARY_BANK_SHIFT);
-		}
 	}
 
 	// copy the final flags in
@@ -1653,7 +1648,6 @@ int multi_oo_unpack_client_data(net_player* pl, ubyte* data, bool keep_data)
 		pl->m_player->ci.fire_secondary_count = 0;
 		if (in_flags & OOC_FIRE_CONTROL_PRESSED) {
 			pl->m_player->ci.fire_secondary_count = 1;
-			pl->s_info.fire_secondary_bank = (in_flags & OOC_SECONDARY_BANK_MASK) >> OOC_SECONDARY_BANK_SHIFT;
 		}
 
 		// countermeasure fired		
@@ -2602,7 +2596,7 @@ void multi_oo_process()
 			// do firing stuff for this player
 			if((Net_players[idx].m_player != nullptr) && (Net_players[idx].m_player->objnum >= 0) && !(Net_players[idx].flags & NETINFO_FLAG_LIMBO) && !(Net_players[idx].flags & NETINFO_FLAG_RESPAWNING)){
 				if((Objects[Net_players[idx].m_player->objnum].flags[Object::Object_Flags::Player_ship]) && !(Objects[Net_players[idx].m_player->objnum].flags[Object::Object_Flags::Should_be_dead])){
-					obj_player_fire_stuff( &Objects[Net_players[idx].m_player->objnum], Net_players[idx].m_player->ci, Net_players[idx].s_info.fire_secondary_bank );
+					obj_player_fire_stuff( &Objects[Net_players[idx].m_player->objnum], Net_players[idx].m_player->ci );
 				}
 			}
 		}
@@ -2658,6 +2652,7 @@ void multi_init_oo_and_ship_tracker()
 	Oo_info.most_recent_updated_net_signature = 0;
 	Oo_info.most_recent_frame = 0;
 	Oo_info.number_of_frames = 0;
+	multi_server_clear_ship_keys();
 	Oo_info.cur_frame_index = 0;
 
 	for (int i = 0; i < MAX_FRAMES_RECORDED; i++) { // NOLINT
