@@ -235,3 +235,31 @@ TEST_F(ModelMaterialTest, replacement_starts_animation)
 	texture_material_apply_replacement(replace, 1, TM_BASE_TYPE, "hull", plain);
 	EXPECT_EQ(replace.GetAnimationTime(1, object_time), object_time);
 }
+
+TEST_F(ModelMaterialTest, diffuse_color_can_be_transparent)
+{
+	auto def = texture_material_find_real("glass");
+	ASSERT_NE(def, nullptr);
+	EXPECT_FLOAT_EQ(def->maps[TM_BASE_TYPE].color.xyz.z, 0.8f);
+	EXPECT_FLOAT_EQ(def->maps[TM_BASE_TYPE].alpha, 0.4f);
+
+	model_texture_replace replace;
+	texture_material_apply_replacement(replace, 0, TM_BASE_TYPE, "glass", -1);
+	float alpha;
+	ASSERT_TRUE(model_get_bitmap_color(replace[TM_BASE_TYPE], nullptr, &alpha));
+	EXPECT_FLOAT_EQ(alpha, 0.4f);
+	EXPECT_TRUE(model_is_transparent_color(replace[TM_BASE_TYPE]));
+	// the renderer uses alpha blending only for a bitmap with an alpha channel
+	EXPECT_TRUE(bm_has_alpha_channel(replace[TM_BASE_TYPE]));
+
+	// a color with three values is opaque
+	texture_material_apply_replacement(replace, 0, TM_BASE_TYPE, "hull_red", -1);
+	EXPECT_FALSE(model_is_transparent_color(replace[TM_BASE_TYPE]));
+	EXPECT_FALSE(model_is_transparent_color(-1));
+
+	// the alpha does not change the other slots
+	texture_material_slot slot;
+	slot.alpha = 0.4f;
+	EXPECT_FLOAT_EQ(slot.ColorAlpha(TM_GLOW_TYPE), 1.0f);
+	EXPECT_FLOAT_EQ(slot.ColorAlpha(TM_SPEC_GLOSS_TYPE), slot.gloss);
+}

@@ -298,6 +298,10 @@ int model_create_color_bitmap(const vec3d &rgb, float alpha = 1.0f);
 // rgb and alpha can be nullptr.
 bool model_get_bitmap_color(int handle, vec3d *rgb = nullptr, float *alpha = nullptr);
 
+// Return true if a bitmap from model_create_color_bitmap is transparent as a diffuse map. The opaque pass of the model
+// shader discards an alpha below 0.95, so such a color needs blending. Returns false for any other bitmap.
+bool model_is_transparent_color(int handle);
+
 // Release a bitmap that model_create_color_bitmap made, and free its pixel data. Nothing may use the handle afterward.
 void model_release_color_bitmap(int handle);
 

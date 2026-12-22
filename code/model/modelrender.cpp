@@ -1229,12 +1229,19 @@ void model_render_buffers(model_draw_list* scene, model_material *rendering_mate
 
 		bool use_blending = false;
 
+		// A color has the same alpha everywhere, so the normal buffer draws all of it with blending. The buffer with the
+		// transparent triangles comes from the textures of the model, so a replacement color cannot depend on it.
+		const bool transparent_color = model_is_transparent_color(texture_maps[TM_BASE_TYPE]);
+		if (transparent_color && (buffer->flags & VB_FLAG_TRANS)) {
+			continue;
+		}
+
 		// trying to get transparent textures-Bobboau
 		if (tmap->is_transparent) {
 			// for special shockwave/warp map usage
 			alpha = (interp->get_warp_alpha() != -1.0f) ? interp->get_warp_alpha() : 0.8f;
 			use_blending = true;
-		} else if ( buffer->flags & VB_FLAG_TRANS ) {
+		} else if ( transparent_color || (buffer->flags & VB_FLAG_TRANS) ) {
 			use_blending = true;
 		}
 

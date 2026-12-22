@@ -110,8 +110,13 @@ texture_material_slot read_replaced_slot(const model_texture_replace& replace, i
 	slot.glow = replace.glow_params[index];
 
 	const int handle = replace[index];
-	if (model_get_bitmap_color(handle, &slot.color, &slot.gloss)) {
+	float alpha;
+	if (model_get_bitmap_color(handle, &slot.color, &alpha)) {
 		slot.has_color = true;
+		if (index % TM_NUM_TYPES == TM_SPEC_GLOSS_TYPE)
+			slot.gloss = alpha;
+		else
+			slot.alpha = alpha;
 	} else if (bm_is_valid(handle)) {
 		slot.file = bm_get_filename(handle);
 		slot.file.resize(std::min(slot.file.rfind('.'), slot.file.size()));
@@ -234,11 +239,14 @@ bool build_slot_editor(texture_material_slot& slot, slot_edit& state, const char
 	}
 
 	if (slot.has_color) {
-		float rgb[3] = { slot.color.xyz.x, slot.color.xyz.y, slot.color.xyz.z };
-		if (ImGui::ColorEdit3("Color", rgb)) {
-			slot.color.xyz.x = rgb[0];
-			slot.color.xyz.y = rgb[1];
-			slot.color.xyz.z = rgb[2];
+		// only the diffuse color can be transparent
+		const ImGuiColorEditFlags flags = (type == TM_BASE_TYPE) ? ImGuiColorEditFlags_AlphaPreviewHalf : ImGuiColorEditFlags_NoAlpha;
+		float rgba[4] = { slot.color.xyz.x, slot.color.xyz.y, slot.color.xyz.z, slot.alpha };
+		if (ImGui::ColorEdit4("Color", rgba, flags)) {
+			slot.color.xyz.x = rgba[0];
+			slot.color.xyz.y = rgba[1];
+			slot.color.xyz.z = rgba[2];
+			slot.alpha = rgba[3];
 			changed = true;
 		}
 		if (type == TM_SPEC_GLOSS_TYPE && ImGui::SliderFloat("Gloss", &slot.gloss, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp)) {

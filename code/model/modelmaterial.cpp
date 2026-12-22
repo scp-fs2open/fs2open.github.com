@@ -62,6 +62,22 @@ void parse_scalar(texture_scalar& scalar, const char* keyword, const char* filen
 	}
 }
 
+// Read a color with three or four values in parentheses. Returns true if the color has the fourth value, the alpha.
+bool stuff_color(vec3d* color, float* alpha)
+{
+	required_string("(");
+	stuff_vec3d(color);
+
+	ignore_white_space();
+	const bool has_alpha = (*Mp != ')');
+	if (has_alpha) {
+		stuff_float(alpha);
+	}
+
+	required_string(")");
+	return has_alpha;
+}
+
 void parse_texture_material(const char* filename)
 {
 	try {
@@ -123,7 +139,9 @@ void parse_texture_material(const char* filename)
 			vec3d color = vmd_zero_vector;
 			if (optional_string("+Color:")) {
 				has_color_value = true;
-				stuff_parenthesized_vec3d(&color);
+				if (stuff_color(&color, &slot.alpha) && kw.type != TM_BASE_TYPE) {
+					Warning(LOCATION, "The alpha value of %s +Color in '%s' has no effect. Only $Diffuse can be transparent.%s", kw.keyword, filename, kw.type == TM_SPEC_GLOSS_TYPE ? " Use +Gloss for the gloss." : "");
+				}
 			}
 
 			// a color has no alpha channel, so the gloss of a reflectance color is a separate value
@@ -176,11 +194,12 @@ void parse_texture_material(const char* filename)
 			}
 
 			if (has_color_value) {
-				if (color.xyz.x < 0.0f || color.xyz.x > 1.0f || color.xyz.y < 0.0f || color.xyz.y > 1.0f || color.xyz.z < 0.0f || color.xyz.z > 1.0f) {
+				if (color.xyz.x < 0.0f || color.xyz.x > 1.0f || color.xyz.y < 0.0f || color.xyz.y > 1.0f || color.xyz.z < 0.0f || color.xyz.z > 1.0f || slot.alpha < 0.0f || slot.alpha > 1.0f) {
 					Warning(LOCATION, "%s +Color in '%s' must be in the range 0 to 1. The value is clamped.", kw.keyword, filename);
 					CLAMP(color.xyz.x, 0.0f, 1.0f);
 					CLAMP(color.xyz.y, 0.0f, 1.0f);
 					CLAMP(color.xyz.z, 0.0f, 1.0f);
+					CLAMP(slot.alpha, 0.0f, 1.0f);
 				}
 
 				slot.has_color = true;

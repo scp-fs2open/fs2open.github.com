@@ -1,0 +1,5 @@
+$Diffuse:
+	+Color: ( 0.2, 0.4, 0.8, 0.4 )
+$Reflect:
+	+Color: ( 0.5, 0.5, 0.5 )
+	+Gloss: 0.9

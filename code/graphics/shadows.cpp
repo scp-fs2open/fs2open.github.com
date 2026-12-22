@@ -1495,6 +1495,7 @@ void shadow_render_list::add_model_draws(shadow_render_list* list,
 			int base_tex = pm->maps[tmap_num].textures[TM_BASE_TYPE].GetTexture();
 
 			bool skip = false;
+			int visible_tex = base_tex;
 			if (pmi != nullptr && pmi->texture_replace != nullptr) {
 				int replace = (*pmi->texture_replace)[tmap_num * TM_NUM_TYPES + TM_BASE_TYPE];
 				if (replace == REPLACE_WITH_INVISIBLE) {
@@ -1503,12 +1504,14 @@ void shadow_render_list::add_model_draws(shadow_render_list* list,
 					skip = true;
 				} else if (replace >= 0) {
 					base_tex = 0;
+					visible_tex = replace;
 				}
 			} else if (base_tex < 0) {
 				skip = true;
 			}
 
-			if (skip) {
+			// a transparent color casts no shadow, the same as a transparent texture
+			if (skip || model_is_transparent_color(visible_tex)) {
 				continue;
 			}
 
