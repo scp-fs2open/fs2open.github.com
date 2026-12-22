@@ -9,8 +9,7 @@
 
 
 // How far behind a source's newest packet the playback clock sits.  It must exceed an object's update interval and
-// stay under (PACKET_INFO_LIMIT - 1) times it, or the object falls back to dead reckoning; it is sized against
-// Multi_oo_target_update_times, the fastest table.
+// stay under (PACKET_INFO_LIMIT - 1) times it, or the object falls back to dead reckoning.
 constexpr int MULTI_INTERP_BUFFER_MS = 150;
 
 // How long a window of packets to gather before re-aiming the servo, in milliseconds.
@@ -66,6 +65,9 @@ private:
 	void update_source_clocks();
 
 	static bool valid_source(int player_index) { return (player_index >= 0) && (player_index < MAX_PLAYERS); }
+
+	// 0 until we have heard from the source
+	int source_offset(int player_index) const;
 
 public:
 	multiplayer_timing_info();

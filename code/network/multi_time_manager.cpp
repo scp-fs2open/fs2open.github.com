@@ -248,38 +248,27 @@ double multiplayer_timing_info::get_playback_time_precise(int player_index) cons
     return _current_time_precise + _source_clocks[player_index].precise_offset;
 }
 
+int multiplayer_timing_info::source_offset(int player_index) const
+{
+    return (valid_source(player_index) && _source_clocks[player_index].acquired) ? _source_clocks[player_index].offset : 0;
+}
+
 int multiplayer_timing_info::get_playback_time(int player_index) const
 {
-    if (!valid_source(player_index) || !_source_clocks[player_index].acquired) {
-        return _current_time;
-    }
-
-    return _current_time + _source_clocks[player_index].offset;
+    return _current_time + source_offset(player_index);
 }
 
 int multiplayer_timing_info::get_playback_last_time(int player_index) const
 {
-    if (!valid_source(player_index) || !_source_clocks[player_index].acquired) {
-        return _last_time;
-    }
-
-    return _last_time + _source_clocks[player_index].offset;
+    return _last_time + source_offset(player_index);
 }
 
 int multiplayer_timing_info::remote_time_to_local(int player_index, int remote_time) const
 {
-    if (!valid_source(player_index) || !_source_clocks[player_index].acquired) {
-        return remote_time;
-    }
-
-    return remote_time - _source_clocks[player_index].offset;
+    return remote_time - source_offset(player_index);
 }
 
 int multiplayer_timing_info::local_time_to_remote(int player_index, int local_time) const
 {
-    if (!valid_source(player_index) || !_source_clocks[player_index].acquired) {
-        return local_time;
-    }
-
-    return local_time + _source_clocks[player_index].offset;
+    return local_time + source_offset(player_index);
 }

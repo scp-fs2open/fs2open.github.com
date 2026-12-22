@@ -6,8 +6,9 @@
 
 struct physics_info;
 
-// must span MULTI_INTERP_BUFFER_MS at the fastest update rate (20 ms), or playback falls off the back of the history
-constexpr size_t PACKET_INFO_LIMIT = 12;
+// must span MULTI_INTERP_BUFFER_MS, or playback falls off the back of the history; clients send their own ship to the
+// server every frame, so this covers a client running at up to about 150 fps
+constexpr size_t PACKET_INFO_LIMIT = 24;
 
 typedef struct packet_info {
 
