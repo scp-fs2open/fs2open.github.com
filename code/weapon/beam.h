@@ -226,6 +226,18 @@ typedef struct beam {
 extern std::array<beam, MAX_BEAMS> Beams;				// all beams
 extern int Beam_count;
 
+// A beam's muzzle as a light source, see beam_get_muzzle_glow().
+struct beam_muzzle_glow {
+	vec3d pos;
+	vec3d color;     // linear rgb of the muzzle light, 0..1
+	float intensity; // intensity of the muzzle light, scaled by the warmup/warmdown ramp
+	float radius;    // world radius of the drawn muzzle glow, without the ramp
+};
+
+// Get what the muzzle of a beam emits in this frame. Returns false when it emits nothing. This does not
+// follow the lighting detail setting, because a lens flare is not a light in the scene.
+bool beam_get_muzzle_glow(const beam *bm, beam_muzzle_glow *out);
+
 #define BEAM_INDEX(beam)			(static_cast<int>((beam)-Beams.data()))
 
 // ------------------------------------------------------------------------------------------------

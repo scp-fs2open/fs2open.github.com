@@ -151,6 +151,37 @@ void parse_thrust_glows(species_info *species, bool no_create)
 		generic_anim_init(&species->thruster_info.glow.afterburn, NULL);
 }
 
+// The optional $Thruster Flare: block, see graphics::thruster_flare_info
+void parse_thrust_flare(species_info *species)
+{
+	if (!optional_string("$Thruster Flare:"))
+		return;
+
+	auto &flare = species->thruster_flare;
+	flare.enabled = true;
+
+	if (optional_string("+Intensity:"))
+		stuff_float(&flare.intensity);
+
+	if (optional_string("+Afterburner Intensity:"))
+		stuff_float(&flare.afterburner_intensity);
+
+	if (optional_string("+Color:") || optional_string("+Colour:"))
+	{
+		int rgb[3] = {255, 255, 255};
+		if (stuff_int_list(rgb, 3, ParseLookupType::RAW_INTEGER_TYPE) != 3)
+			error_display(0, "Species '%s': +Color: of $Thruster Flare: needs ( r, g, b )", species->species_name);
+		for (int i = 0; i < 3; i++)
+			flare.color.a1d[i] = i2fl(rgb[i]) / 255.0f;
+	}
+
+	// Negative values would remove light from the frame
+	flare.intensity = MAX(flare.intensity, 0.0f);
+	flare.afterburner_intensity = MAX(flare.afterburner_intensity, 0.0f);
+	for (float & i : flare.color.a1d)
+		i = MAX(i, 0.0f);
+}
+
 void parse_species_tbl(const char *filename)
 {
 	char species_name[NAME_LENGTH];
@@ -304,6 +335,9 @@ void parse_species_tbl(const char *filename)
 
 			// Thruster Glow Anims
 			parse_thrust_glows(species, no_create);
+
+			// Thruster lens flares
+			parse_thrust_flare(species);
 
 
 			// Goober5000 - AWACS multiplier
