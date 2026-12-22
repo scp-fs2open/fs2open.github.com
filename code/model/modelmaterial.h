@@ -61,7 +61,7 @@ const texture_material_def* texture_material_find_real(const char* name);
 //   new_id      the bitmap that the caller loaded for new_name, REPLACE_WITH_INVISIBLE, or -1
 // If the old name matched the diffuse slot and new_name is a material from a .mat file, the new material replaces all
 // maps of the model texture: a map that the material does not define is removed, and a color or scalar of the
-// material applies, and its animation starts immediately. In every other case the matched slot changes to new_id. If that is the diffuse slot, the slots
+// material applies, and its animation starts immediately, except the patterns without autostart. In every other case the matched slot changes to new_id. If that is the diffuse slot, the slots
 // that an earlier replacement material wrote go back to the maps of the model.
 void texture_material_apply_replacement(model_texture_replace& dest, int tmap_index, int slot, const char* new_name, int new_id);
 

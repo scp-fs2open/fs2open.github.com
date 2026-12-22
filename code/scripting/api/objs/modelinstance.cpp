@@ -282,7 +282,7 @@ ADE_VIRTVAR(Textures, l_ModelInstance, "modelinstancetextures", "Gets model inst
 	return ade_set_args(L, "o", l_ModelInstanceTextures.Set(modelinstance_h(dh->Get())));
 }
 
-ADE_FUNC(replaceTexture, l_ModelInstance, "string OldTexture, string NewTexture", "Replaces a texture of this model instance, as the replace-texture SEXP does.  OldTexture is the name of the texture in the model.  NewTexture is the name of an image, the name of a material from a .mat file, or \"invisible\".  A material replaces all maps of the texture, and its animation starts immediately.  If the engine cannot find NewTexture, the replacement is cleared.", "boolean", "true if the model has a texture with the name OldTexture, false otherwise or if the handle is invalid")
+ADE_FUNC(replaceTexture, l_ModelInstance, "string OldTexture, string NewTexture", "Replaces a texture of this model instance, as the replace-texture SEXP does.  OldTexture is the name of the texture in the model.  NewTexture is the name of an image, the name of a material from a .mat file, or \"invisible\".  A material replaces all maps of the texture, and its animation starts immediately, except the patterns that have +Autostart: no.  If the engine cannot find NewTexture, the replacement is cleared.", "boolean", "true if the model has a texture with the name OldTexture, false otherwise or if the handle is invalid")
 {
 	modelinstance_h *mih = nullptr;
 	const char *old_name = nullptr;
@@ -303,7 +303,7 @@ ADE_FUNC(replaceTexture, l_ModelInstance, "string OldTexture, string NewTexture"
 	return ADE_RETURN_TRUE;
 }
 
-ADE_FUNC(triggerMaterialAnimation, l_ModelInstance, "string Texture", "Starts the material animation of a texture from the beginning.  The +Scalar lines of a .mat file define this animation.  The frames of animated image files do not change.  Texture is the name of the texture in the model, also if a replacement is active.", "boolean", "true if the model has a texture with this name, false otherwise or if the handle is invalid")
+ADE_FUNC(triggerMaterialAnimation, l_ModelInstance, "string Texture", "Starts the material animation of a texture from the beginning.  The +Scalar lines of a .mat file define this animation.  This also starts the patterns that have +Autostart: no.  The frames of animated image files do not change.  Texture is the name of the texture in the model, also if a replacement is active.", "boolean", "true if the model has a texture with this name, false otherwise or if the handle is invalid")
 {
 	modelinstance_h *mih = nullptr;
 	const char *name = nullptr;

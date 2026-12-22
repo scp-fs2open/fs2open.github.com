@@ -1203,6 +1203,7 @@ void model_render_buffers(model_draw_list* scene, model_material *rendering_mate
 
 		// a trigger can start the material animation of this texture at a different time
 		const int animation_time = (replacement_textures != nullptr) ? replacement_textures->GetAnimationTime(tmap_num, elapsed_time) : elapsed_time;
+		const bool animation_triggered = replacement_textures != nullptr && replacement_textures->animation_triggered[tmap_num];
 
 		// a .mat file can scale the contribution of each map over time; a forced texture is not scaled
 		for (int type = 0; type < TM_NUM_TYPES; type++) {
@@ -1211,9 +1212,9 @@ void model_render_buffers(model_draw_list* scene, model_material *rendering_mate
 			if (texture_maps[type] < 0 || forced_texture != -2)
 				map_scalars[type] = 1.0f;
 			else if (replaced)
-				map_scalars[type] = replacement_textures->scalars[rt_begin_index + type].Evaluate(animation_time);
+				map_scalars[type] = replacement_textures->scalars[rt_begin_index + type].Evaluate(animation_time, animation_triggered);
 			else
-				map_scalars[type] = tmap->textures[type].GetScalar().Evaluate(animation_time);
+				map_scalars[type] = tmap->textures[type].GetScalar().Evaluate(animation_time, animation_triggered);
 		}
 
 		// the glow settings follow the glow map in the same way
@@ -3206,6 +3207,7 @@ bool modelinstance_trigger_material_animation(polymodel_instance* pmi, const cha
 			pmi->texture_replace = std::make_shared<model_texture_replace>();
 
 		pmi->texture_replace->animation_start[i] = _timestamp();
+		pmi->texture_replace->animation_triggered[i] = true;
 		found = true;
 	}
 

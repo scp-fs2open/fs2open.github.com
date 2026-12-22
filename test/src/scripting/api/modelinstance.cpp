@@ -102,6 +102,13 @@ class ModelInstanceTexturesTest : public test::scripting::ScriptingTestFixture {
 		return replace != nullptr ? replace->GetAnimationTime(0, OBJECT_TIME) : OBJECT_TIME;
 	}
 
+	// Get the scalar of the replaced diffuse map, as the renderer does
+	float baseScalar() const
+	{
+		const auto& replace = *model_get_instance(_instance)->texture_replace;
+		return replace.scalars[TM_BASE_TYPE].Evaluate(animationTime(), replace.animation_triggered[0]);
+	}
+
 	static constexpr int OBJECT_TIME = 60000;
 
 	void eval(const char* code)
@@ -217,4 +224,28 @@ TEST_F(ModelInstanceTexturesTest, ship_sexp_triggers_animation)
 	run_sexp("( trigger-material-animation !hull! !Alpha 1! )");
 	EXPECT_LT(animationTime(), 1000);
 	EXPECT_FALSE(model_get_instance(_instance)->texture_replace->scalars[TM_BASE_TYPE].loop);
+}
+
+TEST_F(ModelInstanceTexturesTest, material_without_autostart_waits_for_trigger)
+{
+	// the pattern goes from 'a' to 'm' in 1.2 seconds, and then it holds 'm'
+	eval("assert(instance:replaceTexture('hull', 'pulse_wait'))");
+	EXPECT_FALSE(model_get_instance(_instance)->texture_replace->scalars[TM_BASE_TYPE].autostart);
+	EXPECT_FLOAT_EQ(baseScalar(), 0.0f);
+	advanceTime(5.0f);
+	EXPECT_FLOAT_EQ(baseScalar(), 0.0f);
+
+	eval("assert(instance:triggerMaterialAnimation('hull'))");
+	advanceTime(5.0f);
+	EXPECT_FLOAT_EQ(baseScalar(), 1.0f);
+
+	// a new application of the material waits again
+	eval("assert(instance:replaceTexture('hull', 'pulse_wait'))");
+	advanceTime(5.0f);
+	EXPECT_FLOAT_EQ(baseScalar(), 0.0f);
+
+	// a material with autostart does not wait
+	eval("assert(instance:replaceTexture('hull', 'pulse'))");
+	advanceTime(5.0f);
+	EXPECT_FLOAT_EQ(baseScalar(), 1.0f);
 }

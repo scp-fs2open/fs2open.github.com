@@ -200,14 +200,17 @@ struct texture_scalar {
 	SCP_string pattern;			// only the letters a to z
 	float fps = DEFAULT_FPS;	// letters each second; the parser of the .mat file rejects zero or less
 	bool loop = true;			// if false, the pattern plays one time
+	bool autostart = true;		// if false, the pattern holds its first letter until a script or a sexp triggers it
 
 	bool IsActive() const { return !pattern.empty(); }
 
-	// elapsed_ms is in milliseconds
-	float Evaluate(int elapsed_ms) const
+	// elapsed_ms is in milliseconds; triggered is true if a script or a sexp started the animation
+	float Evaluate(int elapsed_ms, bool triggered = false) const
 	{
 		if (pattern.empty())
 			return 1.0f;
+		if (!autostart && !triggered)
+			return LetterValue(pattern.front());
 		auto index = static_cast<size_t>(std::max(0.0, elapsed_ms * 0.001 * fps));
 		index = loop ? index % pattern.size() : std::min(index, pattern.size() - 1);
 		return LetterValue(pattern[index]);
@@ -253,6 +256,10 @@ public:
 	// It applies to the maps of the model and to the replacement maps. If it is not valid, the animation uses the
 	// clock of the object.
 	std::array<TIMESTAMP, MAX_MODEL_TEXTURES> animation_start {};
+
+	// true for each model texture whose animation a script or a sexp triggered; the application of a material is no
+	// trigger, so a pattern without autostart then holds its first letter
+	std::array<bool, MAX_MODEL_TEXTURES> animation_triggered {};
 
 	// Get the elapsed time of the material animation in milliseconds. object_time is the elapsed time of the object.
 	int GetAnimationTime(int tmap_index, int object_time) const
@@ -1651,10 +1658,10 @@ void model_page_out_textures(int model_num, bool release = false);
 void model_page_out_textures(polymodel* pm, bool release = false);
 
 // Replace a texture of a model instance. new_name can be an image, a material from a .mat file, or "invisible".
-// The animation of a new material starts immediately. Returns false if the model has no texture with old_name.
+// The animation of a new material starts immediately, except the patterns without autostart. Returns false if the model has no texture with old_name.
 bool modelinstance_replace_active_texture(polymodel_instance* pmi, const char* old_name, const char* new_name);
 
-// Start the material animation of a texture again from its first letter. texture_name is the name of the texture in the
+// Start the material animation of a texture from its first letter, also the patterns without autostart. texture_name is the name of the texture in the
 // model, also if a replacement is active. Returns false if the model has no texture with this name.
 bool modelinstance_trigger_material_animation(polymodel_instance* pmi, const char* texture_name);
 

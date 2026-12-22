@@ -140,6 +140,16 @@ TEST(ScalarCurveTest, SnippetRoundTrip)
 	EXPECT_TRUE(once.loop);
 	EXPECT_FALSE(from_snippet("+Scalar: abc\n+Loop: maybe", once, error));
 
+	// a scalar that waits for a trigger
+	read.autostart = false;
+	EXPECT_EQ(to_snippet(read), "+Scalar: abc\n+FPS: 10\n+Loop: no\n+Autostart: no");
+	texture_scalar waiting;
+	ASSERT_TRUE(from_snippet(to_snippet(read).c_str(), waiting, error)) << error;
+	EXPECT_FALSE(waiting.autostart);
+	ASSERT_TRUE(from_snippet("+Scalar: abc", waiting, error)) << error;
+	EXPECT_TRUE(waiting.autostart);
+	EXPECT_FALSE(from_snippet("+Scalar: abc\n+Autostart: maybe", waiting, error));
+
 	// a text that is not valid does not change the scalar
 	EXPECT_FALSE(from_snippet("+Scalar: ab1c", read, error));
 	EXPECT_FALSE(error.empty());
@@ -164,6 +174,25 @@ TEST(ScalarCurveTest, NormalizeKeepsCurveValid)
 	EXPECT_FLOAT_EQ(curve.points[0].value, 0.0f);
 	EXPECT_FLOAT_EQ(curve.points[1].time, 3.0f);
 	EXPECT_FLOAT_EQ(curve.points[1].value, MAX_VALUE);
+}
+
+TEST(ScalarCurveTest, NoAutostartHoldsFirstValue)
+{
+	texture_scalar scalar;
+	scalar.pattern = "maz";
+	scalar.fps = 10.0f;
+	scalar.autostart = false;
+
+	for (bool loop : { true, false }) {
+		scalar.loop = loop;
+		EXPECT_FLOAT_EQ(scalar.Evaluate(0), 1.0f);
+		EXPECT_FLOAT_EQ(scalar.Evaluate(150), 1.0f);
+		EXPECT_FLOAT_EQ(scalar.Evaluate(100000), 1.0f);
+
+		// a trigger starts the pattern
+		EXPECT_FLOAT_EQ(scalar.Evaluate(150, true), 0.0f);
+		EXPECT_FLOAT_EQ(scalar.Evaluate(250, true), MAX_VALUE);
+	}
 }
 
 TEST(ScalarCurveTest, NoLoopHoldsLastValue)

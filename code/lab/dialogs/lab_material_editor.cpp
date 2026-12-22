@@ -341,6 +341,12 @@ void lab_material_editor_build(polymodel* pm, polymodel_instance* pmi)
 					apply_edit(edit, pmi, i);
 				}
 
+				// the same trigger as in scripts and sexps
+				if (ImGui::Button("Trigger animation")) {
+					modelinstance_trigger_material_animation(pmi, pm->maps[i].name.c_str());
+				}
+				ImGui::SameLine();
+
 				ImGui::BeginDisabled(!edit.modified);
 				if (ImGui::Button("Reset material")) {
 					reset_edit(edit, pmi, i);

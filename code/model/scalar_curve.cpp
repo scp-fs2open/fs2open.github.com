@@ -274,6 +274,8 @@ SCP_string to_snippet(const texture_scalar& scalar)
 
 	if (!scalar.loop)
 		text += "\n+Loop: no";
+	if (!scalar.autostart)
+		text += "\n+Autostart: no";
 
 	return text;
 }
@@ -342,6 +344,15 @@ bool from_snippet(const char* text, texture_scalar& scalar, SCP_string& error)
 		trim(loop_text);
 		if (loop_text.empty() || !parse_boolean(loop_text.c_str(), &result.loop)) {
 			error = "+Loop must be yes or no.";
+			return false;
+		}
+	}
+
+	SCP_string autostart_text;
+	if (find_value("+Autostart:", autostart_text)) {
+		trim(autostart_text);
+		if (autostart_text.empty() || !parse_boolean(autostart_text.c_str(), &result.autostart)) {
+			error = "+Autostart must be yes or no.";
 			return false;
 		}
 	}

@@ -22087,7 +22087,7 @@ void sexp_trigger_material_animation(int n)
 					trigger_material_animation(Ships[wp->ship_index[i]].model_instance_num, texture_name);
 			}
 		}
-		// the animation of a ship that is not present starts when the ship arrives
+		// a ship that is not present has no model instance, so there is no animation to start
 	}
 }
 
@@ -43490,7 +43490,7 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 
 	{ OP_TRIGGER_MATERIAL_ANIMATION, "trigger-material-animation\r\n"
 		"\tStarts the material animation of a ship texture from the beginning.  The +Scalar lines of a .mat file define this animation.  "
-		"The frames of animated image files do not change.  A ship that is not in the mission starts the animation when it arrives.\r\n"
+		"The frames of animated image files do not change.  The trigger also starts the patterns that have +Autostart: no.  It has no effect on a ship that is not in the mission.\r\n"
 		"Takes 2 or more arguments...\r\n"
 		"\t1: Name of the texture in the ship model.  If replace-texture changed the texture, use the original name.\r\n"
 		"\tRest: Name of the ship or wing.\r\n"
