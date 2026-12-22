@@ -20,6 +20,7 @@
 #include "graphics/2d.h"
 #include "io/keycontrol.h"
 #include "model/model.h"
+#include "model/modelmaterial.h"
 #include "model/animation/modelanimation.h"
 #include "object/object.h"
 #include "parse/sexp.h"
@@ -523,6 +524,7 @@ public:
 
 	// Goober5000
 	SCP_vector<texture_replace> replacement_textures;
+	SCP_vector<texture_material_change> material_changes;	// changes from sexps before the ship arrives
 
 	SCP_vector<alt_class> alt_classes;	
 	SCP_map<std::pair<int, int>, int> alt_iff_color;

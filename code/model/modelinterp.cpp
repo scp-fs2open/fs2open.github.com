@@ -2203,13 +2203,19 @@ model_texture_replace::model_texture_replace()
 	m_handles.fill(-1);
 }
 
+// Release the reference on a replacement at the end of the frame, because queued draws can use the bitmap. If nothing
+// else uses a color bitmap, also free its pixel data. The data must stay until the bitmap is freed.
+static void release_replacement(int handle)
+{
+	bm_release_ref_deferred(handle, [](int freed) { Color_texture_data.erase(freed); });
+}
+
 model_texture_replace::~model_texture_replace()
 {
 	// the array can be dropped mid-frame (a class change, or a script sharing another instance's array), after
 	// draws using its handles have been queued
 	for (int tex : m_handles)
-		if (tex >= 0)
-			bm_release_ref_deferred(tex);
+		release_replacement(tex);
 }
 
 static bool valid_replacement_index(int index)
@@ -2226,8 +2232,7 @@ void model_texture_replace::adopt(int index, int handle)
 	int& slot = m_handles[index];
 
 	// draws already queued this frame may have captured the old handle
-	if (slot >= 0)
-		bm_release_ref_deferred(slot);
+	release_replacement(slot);
 
 	slot = handle;
 }

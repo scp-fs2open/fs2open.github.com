@@ -252,19 +252,18 @@ public:
 	// true for each slot that a replacement material wrote; a later plain replacement of the texture clears these slots
 	std::array<bool, MAX_REPLACEMENT_TEXTURES> from_material {};
 
-	// The start time of the material animation (the scalar patterns) of each model texture, indexed as polymodel::maps.
-	// It applies to the maps of the model and to the replacement maps. If it is not valid, the animation uses the
-	// clock of the object.
-	std::array<TIMESTAMP, MAX_MODEL_TEXTURES> animation_start {};
+	// The start time of the scalar pattern of each slot. It applies to the maps of the model and to the replacement
+	// maps. If it is not valid, the pattern uses the clock of the object.
+	std::array<TIMESTAMP, MAX_REPLACEMENT_TEXTURES> animation_start {};
 
-	// true for each model texture whose animation a script or a sexp triggered; the application of a material is no
-	// trigger, so a pattern without autostart then holds its first letter
-	std::array<bool, MAX_MODEL_TEXTURES> animation_triggered {};
+	// true for each slot whose pattern a script or a sexp triggered; the application of a material is no trigger, so a
+	// pattern without autostart then holds its first letter
+	std::array<bool, MAX_REPLACEMENT_TEXTURES> animation_triggered {};
 
-	// Get the elapsed time of the material animation in milliseconds. object_time is the elapsed time of the object.
-	int GetAnimationTime(int tmap_index, int object_time) const
+	// Get the elapsed time of the pattern of a slot in milliseconds. object_time is the elapsed time of the object.
+	int GetAnimationTime(int index, int object_time) const
 	{
-		const auto start = animation_start[tmap_index];
+		const auto start = animation_start[index];
 		return start.isFinite() ? timestamp_since(start) : object_time;
 	}
 
@@ -1431,6 +1430,7 @@ extern bool model_instance_exists(int model_instance_num);
 // Loads the given replacement textures (e.g. a ship class's table entry, which has filenames only) for a model instance,
 // discarding any replacement textures the instance already had.  The instance owns the loaded bitmaps.
 struct texture_replace;
+struct texture_material_change;
 extern void model_instance_load_replacement_textures(polymodel_instance *pmi, const SCP_vector<texture_replace> &replacements);
 
 void model_replicate_submodel_instance(polymodel *pm, polymodel_instance *pmi, int submodel_num, flagset<Ship::Subsystem_Flags>& flags);

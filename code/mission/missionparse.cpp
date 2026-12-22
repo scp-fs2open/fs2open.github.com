@@ -2596,7 +2596,7 @@ int parse_create_object_sub(p_object *p_objp, bool standalone_ship)
 	shipp->base_texture_anim_timestamp = _timestamp();
 
 	// handle the replacement textures
-	shipp->apply_replacement_textures(p_objp->replacement_textures);
+	shipp->apply_replacement_textures(p_objp->replacement_textures, p_objp->material_changes);
 
 	// Copy across the alt classes (if any) for FRED
 	if (Fred_running) {

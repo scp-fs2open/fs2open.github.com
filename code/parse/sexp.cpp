@@ -630,6 +630,10 @@ SCP_vector<sexp_oper> Operators = {
 	{ "replace-skybox-texture",				OP_REPLACE_TEXTURE_SKYBOX,						2, 2,	SEXP_ACTION_OPERATOR,   },  // Lafiel
 	{ "trigger-material-animation",		OP_TRIGGER_MATERIAL_ANIMATION,			2,	INT_MAX,	SEXP_ACTION_OPERATOR,	},
 	{ "trigger-skybox-material-anim",	OP_TRIGGER_MATERIAL_ANIMATION_SKYBOX,	1,	1,			SEXP_ACTION_OPERATOR,	},
+	{ "set-ship-material-map",			OP_SET_SHIP_MATERIAL_MAP,				4,	INT_MAX,	SEXP_ACTION_OPERATOR,	},
+	{ "set-ship-material-color",		OP_SET_SHIP_MATERIAL_COLOR,				7,	INT_MAX,	SEXP_ACTION_OPERATOR,	},
+	{ "set-ship-material-scalar",		OP_SET_SHIP_MATERIAL_SCALAR,			7,	INT_MAX,	SEXP_ACTION_OPERATOR,	},
+	{ "set-ship-material-glow",			OP_SET_SHIP_MATERIAL_GLOW,				4,	INT_MAX,	SEXP_ACTION_OPERATOR,	},
 	{ "set-alpha-multiplier",			OP_SET_ALPHA_MULT,						2,	INT_MAX,	SEXP_ACTION_OPERATOR,   }, //Lafiel
 	{ "trigger-ship-animation",			OP_TRIGGER_ANIMATION_NEW,				3,	7,			SEXP_ACTION_OPERATOR,	}, //Lafiel
 	{ "stop-looping-animation",			OP_STOP_LOOPING_ANIMATION,				3,  3,			SEXP_ACTION_OPERATOR,   }, //Lafiel
@@ -4342,6 +4346,16 @@ int check_sexp_syntax(int node, int desired_return_type, int recursive, int *bad
 				}
 				break;
 
+			case OPF_MATERIAL_SLOT:
+				if (node_subtype != SEXP_ATOM_STRING) {
+					return SEXP_CHECK_TYPE_MISMATCH;
+				}
+
+				if (texture_material_slot_lookup(CTEXT(node)) < 0) {
+					return SEXP_CHECK_INVALID_MATERIAL_SLOT;
+				}
+				break;
+
 			case OPF_MESSAGE_TYPE:
 				if (node_subtype != SEXP_ATOM_STRING) {
 					return SEXP_CHECK_TYPE_MISMATCH;
@@ -4680,6 +4694,10 @@ void preload_turret_change_weapon(const char *text)
 void preload_texture(const char* text)
 {
 	if (!stricmp(text, "invisible"))
+		return;
+
+	// a material loads its maps when it is applied
+	if (texture_material_find_real(text) != nullptr)
 		return;
 
 	int texture = bm_load_either(text);
@@ -5211,6 +5229,12 @@ int get_sexp()
 			case OP_REPLACE_TEXTURE_SKYBOX:
 				//Texture name is argument 2
 				n = CDDR(start);
+				do_preload_for_arguments(preload_texture, n, arg_handler);
+				break;
+
+			case OP_SET_SHIP_MATERIAL_MAP:
+				//Texture name is argument 3
+				n = CDDDR(start);
 				do_preload_for_arguments(preload_texture, n, arg_handler);
 				break;
 		}
@@ -22091,6 +22115,138 @@ void sexp_trigger_material_animation(int n)
 	}
 }
 
+// Read the ships and wings of a list, and change the material of each of them
+static void change_ship_materials(int n, texture_material_change &change)
+{
+	SCP_string error;
+	if (!texture_material_change_is_valid(change, error))
+	{
+		Warning(LOCATION, "Cannot change the material of texture '%s'. %s", change.texture.c_str(), error.c_str());
+		return;
+	}
+
+	auto change_ship = [&](int shipnum) {
+		if (!modelinstance_change_material(model_get_instance(Ships[shipnum].model_instance_num), change, error))
+			Warning(LOCATION, "Cannot change the material of texture '%s' on ship '%s'. %s", change.texture.c_str(), Ships[shipnum].ship_name, error.c_str());
+	};
+	// the ship gets the change when it arrives
+	auto change_parse_object = [&](p_object *pobjp) {
+		change.num_replacements = pobjp->replacement_textures.size();
+		texture_material_add_change(pobjp->material_changes, change);
+	};
+
+	for (; n != -1; n = CDR(n))
+	{
+		object_ship_wing_point_team oswpt;
+		eval_object_ship_wing_point_team(&oswpt, n);
+
+		switch (oswpt.type)
+		{
+			case OSWPT_TYPE_SHIP:
+				if (oswpt.ship_entry()->has_shipp())
+					change_ship(oswpt.ship_entry()->shipnum);
+				break;
+
+			case OSWPT_TYPE_PARSE_OBJECT:
+				change_parse_object(oswpt.ship_entry()->p_objp());
+				break;
+
+			case OSWPT_TYPE_WING:
+			{
+				auto wp = oswpt.wingp();
+				for (int i = 0; i < wp->current_count; ++i)
+				{
+					if (wp->ship_index[i] >= 0)
+						change_ship(wp->ship_index[i]);
+				}
+				break;
+			}
+
+			case OSWPT_TYPE_WING_NOT_PRESENT:
+				for (p_object *p_objp = GET_FIRST(&Ship_arrival_list); p_objp != END_OF_LIST(&Ship_arrival_list); p_objp = GET_NEXT(p_objp))
+				{
+					if (p_objp->wingnum == oswpt.wingnum)
+						change_parse_object(p_objp);
+				}
+				break;
+
+			default:
+				break;
+		}
+	}
+}
+
+void sexp_set_ship_material(int n, int op_num)
+{
+	using Kind = texture_material_change::Kind;
+	texture_material_change change;
+	bool is_nan = false, is_nan_forever = false;
+
+	change.texture = CTEXT(n);
+	n = CDR(n);
+
+	if (op_num == OP_SET_SHIP_MATERIAL_GLOW)
+	{
+		change.kind = Kind::Glow;
+		change.slot = TM_GLOW_TYPE;
+	}
+	else
+	{
+		change.slot = texture_material_slot_lookup(CTEXT(n));
+		n = CDR(n);
+	}
+
+	switch (op_num)
+	{
+		case OP_SET_SHIP_MATERIAL_MAP:
+			change.kind = Kind::Map;
+			if (stricmp(CTEXT(n), "invisible") != 0)
+				change.value.file = CTEXT(n);
+			n = CDR(n);
+			break;
+
+		case OP_SET_SHIP_MATERIAL_COLOR:
+		{
+			int r, g, b, a;
+			eval_nums(n, is_nan, is_nan_forever, r, g, b, a);
+			change.kind = Kind::Color;
+			change.value.color = vm_vec_new(r / 255.0f, g / 255.0f, b / 255.0f);
+			change.value.alpha = change.value.gloss = a / 255.0f;
+			break;
+		}
+
+		case OP_SET_SHIP_MATERIAL_SCALAR:
+			change.kind = Kind::Scalar;
+			if (stricmp(CTEXT(n), SEXP_NONE_STRING) != 0)
+			{
+				change.value.scalar.pattern = CTEXT(n);
+				SCP_tolower(change.value.scalar.pattern);
+			}
+			n = CDR(n);
+			eval_nums(n, is_nan, is_nan_forever, change.value.scalar.fps);
+			change.value.scalar.loop = is_sexp_true(n);
+			n = CDR(n);
+			change.value.scalar.autostart = is_sexp_true(n);
+			n = CDR(n);
+			break;
+
+		case OP_SET_SHIP_MATERIAL_GLOW:
+			eval_nums(n, is_nan, is_nan_forever, change.value.glow.intensity, change.value.glow.srgb_multiplier);
+			change.value.glow.intensity /= 100.0f;
+			change.value.glow.srgb_multiplier /= 100.0f;
+			break;
+
+		default:
+			UNREACHABLE("Unhandled operator %d in sexp_set_ship_material", op_num);
+			return;
+	}
+
+	if (is_nan || is_nan_forever)
+		return;
+
+	change_ship_materials(n, change);
+}
+
 void sexp_trigger_material_animation_skybox(int n)
 {
 	if (Nmodel_instance_num < 0)
@@ -31157,6 +31313,14 @@ int eval_sexp(int cur_node, int referenced_node)
 				sexp_trigger_material_animation_skybox(node);
 				break;
 
+			case OP_SET_SHIP_MATERIAL_MAP:
+			case OP_SET_SHIP_MATERIAL_COLOR:
+			case OP_SET_SHIP_MATERIAL_SCALAR:
+			case OP_SET_SHIP_MATERIAL_GLOW:
+				sexp_val = SEXP_TRUE;
+				sexp_set_ship_material(node, op_num);
+				break;
+
 			case OP_SET_ALPHA_MULT:
 				sexp_val = SEXP_TRUE;
 				sexp_set_alphamult(node);
@@ -32521,6 +32685,10 @@ int query_operator_return_type(int op)
 		case OP_REPLACE_TEXTURE_SKYBOX:
 		case OP_TRIGGER_MATERIAL_ANIMATION:
 		case OP_TRIGGER_MATERIAL_ANIMATION_SKYBOX:
+		case OP_SET_SHIP_MATERIAL_MAP:
+		case OP_SET_SHIP_MATERIAL_COLOR:
+		case OP_SET_SHIP_MATERIAL_SCALAR:
+		case OP_SET_SHIP_MATERIAL_GLOW:
 		case OP_SET_ALPHA_MULT:
 		case OP_TRIGGER_ANIMATION_NEW:
 		case OP_UPDATE_MOVEABLE:
@@ -35453,6 +35621,44 @@ int query_operator_argument_type(int op_index, int argnum)
 		case OP_TRIGGER_MATERIAL_ANIMATION_SKYBOX:
 			return OPF_STRING;
 
+		case OP_SET_SHIP_MATERIAL_MAP:
+			if (argnum == 0 || argnum == 2)
+				return OPF_STRING;
+			else if (argnum == 1)
+				return OPF_MATERIAL_SLOT;
+			else
+				return OPF_SHIP_WING;
+
+		case OP_SET_SHIP_MATERIAL_COLOR:
+			if (argnum == 0)
+				return OPF_STRING;
+			else if (argnum == 1)
+				return OPF_MATERIAL_SLOT;
+			else if (argnum <= 5)
+				return OPF_POSITIVE;
+			else
+				return OPF_SHIP_WING;
+
+		case OP_SET_SHIP_MATERIAL_SCALAR:
+			if (argnum == 0 || argnum == 2)
+				return OPF_STRING;
+			else if (argnum == 1)
+				return OPF_MATERIAL_SLOT;
+			else if (argnum == 3)
+				return OPF_POSITIVE;
+			else if (argnum == 4 || argnum == 5)
+				return OPF_BOOL;
+			else
+				return OPF_SHIP_WING;
+
+		case OP_SET_SHIP_MATERIAL_GLOW:
+			if (argnum == 0)
+				return OPF_STRING;
+			else if (argnum == 1 || argnum == 2)
+				return OPF_POSITIVE;
+			else
+				return OPF_SHIP_WING;
+
 		case OP_TRIGGER_MATERIAL_ANIMATION:
 			if (argnum == 0)
 				return OPF_STRING;
@@ -36218,6 +36424,9 @@ const char *sexp_error_message(int num)
 
 		case SEXP_CHECK_INVALID_CUSTOM_STRING:
 			return "Invalid custom string name";
+
+		case SEXP_CHECK_INVALID_MATERIAL_SLOT:
+			return "Invalid material slot";
 
 		case SEXP_CHECK_INVALID_MESSAGE_TYPE:
 			return "Invalid message type";
@@ -37788,6 +37997,10 @@ int get_category(int op_id)
 		case OP_REPLACE_TEXTURE_SKYBOX:
 		case OP_TRIGGER_MATERIAL_ANIMATION:
 		case OP_TRIGGER_MATERIAL_ANIMATION_SKYBOX:
+		case OP_SET_SHIP_MATERIAL_MAP:
+		case OP_SET_SHIP_MATERIAL_COLOR:
+		case OP_SET_SHIP_MATERIAL_SCALAR:
+		case OP_SET_SHIP_MATERIAL_GLOW:
 		case OP_SET_ALPHA_MULT:
 		case OP_DESTROY_INSTANTLY_WITH_DEBRIS:
 		case OP_TRIGGER_ANIMATION_NEW:
@@ -38134,6 +38347,10 @@ int get_subcategory(int op_id)
 		case OP_REPLACE_TEXTURE_SKYBOX:
 		case OP_TRIGGER_MATERIAL_ANIMATION:
 		case OP_TRIGGER_MATERIAL_ANIMATION_SKYBOX:
+		case OP_SET_SHIP_MATERIAL_MAP:
+		case OP_SET_SHIP_MATERIAL_COLOR:
+		case OP_SET_SHIP_MATERIAL_SCALAR:
+		case OP_SET_SHIP_MATERIAL_GLOW:
 		case OP_SET_ALPHA_MULT:
 		case OP_TRIGGER_ANIMATION_NEW:
 		case OP_UPDATE_MOVEABLE:
@@ -43500,6 +43717,49 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 		"\tStarts the material animation of a skybox texture from the beginning.  See trigger-material-animation.\r\n"
 		"Takes 1 argument...\r\n"
 		"\t1: Name of the texture in the skybox model.  If replace-skybox-texture changed the texture, use the original name.\r\n"
+	},
+
+	{ OP_SET_SHIP_MATERIAL_MAP, "set-ship-material-map\r\n"
+		"\tChanges one map of a ship's material to a different image.  The change affects only the listed ships, not the ship class.  "
+		"The other maps and settings do not change.  To remove all changes, use replace-texture with the original texture name as the new texture.\r\n"
+		"Takes 4 or more arguments...\r\n"
+		"\t1: Name of the texture in the ship model.  If replace-texture changed the texture, use the original name.\r\n"
+		"\t2: Slot of the material.\r\n"
+		"\t3: Name of the image.  Use \"invisible\" to remove the map.\r\n"
+		"\tRest: Name of the ship or wing (ship/wing does not need to be in-mission).\r\n"
+	},
+
+	{ OP_SET_SHIP_MATERIAL_COLOR, "set-ship-material-color\r\n"
+		"\tChanges one map of a ship's material to a single color.  The change affects only the listed ships, not the ship class.\r\n"
+		"Takes 7 or more arguments...\r\n"
+		"\t1: Name of the texture in the ship model.\r\n"
+		"\t2: Slot of the material.  Normal and Misc cannot have a color.\r\n"
+		"\t3: Red (0 to 255).\r\n"
+		"\t4: Green (0 to 255).\r\n"
+		"\t5: Blue (0 to 255).\r\n"
+		"\t6: Opacity for the Diffuse slot, or gloss for the Reflect slot (0 to 255).  The other slots ignore this value.\r\n"
+		"\tRest: Name of the ship or wing (ship/wing does not need to be in-mission).\r\n"
+	},
+
+	{ OP_SET_SHIP_MATERIAL_SCALAR, "set-ship-material-scalar\r\n"
+		"\tChanges the scalar pattern of one map of a ship's material.  The change affects only the listed ships, not the ship class.\r\n"
+		"Takes 7 or more arguments...\r\n"
+		"\t1: Name of the texture in the ship model.\r\n"
+		"\t2: Slot of the material.\r\n"
+		"\t3: Pattern of the letters a to z (31 letters or less).  Use \"<none>\" to remove the pattern.\r\n"
+		"\t4: Number of letters each second.\r\n"
+		"\t5: True if the pattern repeats, false if it plays one time.\r\n"
+		"\t6: True if the pattern starts immediately, false if it waits for trigger-material-animation.\r\n"
+		"\tRest: Name of the ship or wing (ship/wing does not need to be in-mission).\r\n"
+	},
+
+	{ OP_SET_SHIP_MATERIAL_GLOW, "set-ship-material-glow\r\n"
+		"\tChanges the brightness of the glow map of a ship's material.  The change affects only the listed ships, not the ship class.\r\n"
+		"Takes 4 or more arguments...\r\n"
+		"\t1: Name of the texture in the ship model.\r\n"
+		"\t2: Intensity in percent.  The default of the engine is 150.\r\n"
+		"\t3: sRGB multiplier in percent.  The default of the engine is 300.\r\n"
+		"\tRest: Name of the ship or wing (ship/wing does not need to be in-mission).\r\n"
 	},
 
 	{ OP_SET_ALPHA_MULT, "set-alpha-multiplier\r\n"

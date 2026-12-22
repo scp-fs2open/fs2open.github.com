@@ -3100,16 +3100,18 @@ int bm_release_ref(int handle) {
 	return bm_release(first_frame);
 }
 
-static SCP_vector<int> bm_deferred_releases;
+static SCP_vector<std::pair<int, void (*)(int)>> bm_deferred_releases;
 
-void bm_release_ref_deferred(int handle) {
+void bm_release_ref_deferred(int handle, void (*on_freed)(int)) {
 	if (handle >= 0)
-		bm_deferred_releases.push_back(handle);
+		bm_deferred_releases.emplace_back(handle, on_freed);
 }
 
 void bm_flush_deferred_releases() {
-	for (int handle : bm_deferred_releases)
-		bm_release_ref(handle);
+	for (const auto& [handle, on_freed] : bm_deferred_releases) {
+		if (bm_release_ref(handle) && on_freed != nullptr)
+			on_freed(handle);
+	}
 
 	bm_deferred_releases.clear();
 }

@@ -6809,20 +6809,37 @@ const char* ship::get_display_name() const {
 	}
 }
 
-void ship::apply_replacement_textures(const SCP_vector<texture_replace> &replacements)
+void ship::apply_replacement_textures(const SCP_vector<texture_replace> &replacements, const SCP_vector<texture_material_change> &changes)
 {
-	if (replacements.empty())
+	if (replacements.empty() && changes.empty())
 		return;
 
 	polymodel_instance* pmi = model_get_instance(model_instance_num);
 
-	pmi->texture_replace = std::make_shared<model_texture_replace>();
+	// without replacements, the ship keeps those of its class
+	if (!replacements.empty())
+		pmi->texture_replace = std::make_shared<model_texture_replace>();
+
+	// apply the changes that the mission made when the ship had this number of replacements
+	auto change = changes.begin();
+	auto apply_changes = [&](size_t num_replacements) {
+		for (; change != changes.end() && change->num_replacements <= num_replacements; ++change)
+		{
+			SCP_string error;
+			if (!modelinstance_change_material(pmi, *change, error))
+				Warning(LOCATION, "Cannot change the material of texture '%s' on ship '%s'. %s", change->texture.c_str(), ship_name, error.c_str());
+		}
+	};
+	size_t num_applied = 0;
 
 	auto pm = model_get(Ship_info[ship_info_index].model_num);
 
 	// now fill them in
 	for (const auto& tr : replacements)
 	{
+		apply_changes(num_applied);
+		num_applied++;
+
 		// look for textures
 		for (auto j = 0; j < pm->n_textures; j++)
 		{
@@ -6833,6 +6850,7 @@ void ship::apply_replacement_textures(const SCP_vector<texture_replace> &replace
 				texture_material_apply_replacement(*pmi->texture_replace, j, tnum, tr.new_texture, tr.new_texture_id);
 		}
 	}
+	apply_changes(num_applied);
 }
 
 void ship::load_and_apply_replacement_textures(const SCP_vector<texture_replace> &replacements) const
