@@ -214,7 +214,7 @@ constexpr int DEFAULT_LARGE_SHIP_NO_COLLIDE_COLLISION_GROUP = 0;
 extern int debrief_find_persona_index();
 
 // for mission_init
-extern SCP_vector<SCP_vm_unique_ptr<char>> Goal_target_names;
+extern SCP_vector<SCP_vm_unique_ptr<char[]>> Goal_target_names;
 
 static bool mission_has_layer_name(const mission* pm, const SCP_string& layerName) {
 	return std::any_of(pm->fred_layers.begin(), pm->fred_layers.end(), [&layerName](const SCP_string& existingLayer) {

@@ -4757,6 +4757,20 @@ static int alloc_sexp_variable_node(int sexp_var_index, bool quoted)
 	return node;
 }
 
+// for limiting strings that may be very long; useful for dialog boxes
+static char *three_dot_truncate(char *buffer, const char *source, size_t buffer_size)
+{
+	Assertion(buffer && source && buffer_size >= 6, "Invalid arguments!");
+
+	if (SCP_truncate_copy(buffer, source, buffer_size - 1))
+	{
+		SCP_truncate(buffer, buffer_size - 6);
+		strcat(buffer, "[...]");
+	}
+
+	return buffer;
+}
+
 /**
  * Returns the first sexp index of data this function allocates. (start of this sexp)
  *
@@ -4819,11 +4833,12 @@ int get_sexp()
 					SCP_string long_token(startp + 1, len);
 					error_display(0, "Token is too long. Needs to be %d characters or shorter:\n%s", TOKEN_LENGTH - 1, long_token.c_str());
 					// here we can just truncate; we don't need to return
-					len = TOKEN_LENGTH - 1;
+					SCP_truncate_copy(token, long_token);
+				} else {
+					strncpy(token, startp + 1, len);
+					token[len] = 0;
 				}
 
-				strncpy(token, startp + 1, len);
-				token[len] = 0;
 				node = alloc_sexp(token, SEXP_ATOM, SEXP_ATOM_STRING, -1, -1);
 			}
 		}
@@ -8875,19 +8890,19 @@ int sexp_directive_value(int n)
 
 int sexp_determine_team(const char *subj)
 {
-	char team_name[NAME_LENGTH];
-
 	// quick check
 	if (strnicmp(subj, "<any ", 5) != 0)
 		return -1;
 
+	auto len = strlen(subj + 5);
+	if (len == 0)
+		return -1;
+
 	// grab IFF (rest of string except for closing angle bracket)
-	auto len = strlen(subj + 5) - 1;
-	strncpy(team_name, subj + 5, len);
-	team_name[len] = '\0';
+	SCP_string team_name(subj + 5, len - 1);
 
 	// find it
-	return iff_lookup(team_name);
+	return iff_lookup(team_name.c_str());
 }
 
 /**
@@ -21309,7 +21324,7 @@ void sexp_set_ets_values(int node)
 	for ( ; node != -1; node = CDR(node)) {
 		auto ship_entry = eval_ship(node);
 		if (!ship_entry || !ship_entry->has_shipp())
-			return;
+			continue;
 
 		if (validate_ship_ets_indxes(ship_entry->shipnum, ets_idx)) {
 			ship_entry->shipp()->engine_recharge_index = ets_idx[ENGINES];
@@ -21671,21 +21686,6 @@ void sexp_set_weapon(int node, bool primary)
 			return;
 	}
 
-	// Change the weapon
-	if (primary)
-		ship_entry->shipp()->weapons.primary_bank_weapons[requested_bank] = windex;
-	else
-		ship_entry->shipp()->weapons.secondary_bank_weapons[requested_bank] = windex;
-
-	if (MULTIPLAYER_MASTER)
-	{
-		Current_sexp_network_packet.start_callback();
-		Current_sexp_network_packet.send_ship(ship_entry->shipp());
-		Current_sexp_network_packet.send_bool(primary);
-		Current_sexp_network_packet.send_int(requested_bank);
-		Current_sexp_network_packet.send_int(windex);
-	}
-
 	// Check to see if the optional ammo and rearm_limit settings were supplied
 	if (node >= 0) {
 		requested_ammo = eval_num(node, is_nan, is_nan_forever);
@@ -21705,12 +21705,24 @@ void sexp_set_weapon(int node, bool primary)
 		}
 	}
 
+	// Change the weapon
+	if (primary)
+		ship_entry->shipp()->weapons.primary_bank_weapons[requested_bank] = windex;
+	else
+		ship_entry->shipp()->weapons.secondary_bank_weapons[requested_bank] = windex;
+
 	// Set the ammo -- No matter what - Cyborg17
 	sexp_set_ammo_sub(&ship_entry->shipp()->weapons, requested_bank, requested_ammo, rearm_limit, primary);
 
 	// Now pass this info on to clients.
 	if (MULTIPLAYER_MASTER)
 	{
+		// started only here, so that a NaN return above cannot leave a callback open in the packet
+		Current_sexp_network_packet.start_callback();
+		Current_sexp_network_packet.send_ship(ship_entry->shipp());
+		Current_sexp_network_packet.send_bool(primary);
+		Current_sexp_network_packet.send_int(requested_bank);
+		Current_sexp_network_packet.send_int(windex);
 		Current_sexp_network_packet.send_int(requested_ammo);
 		Current_sexp_network_packet.send_int(rearm_limit);
 		Current_sexp_network_packet.end_callback();
@@ -25616,7 +25628,7 @@ void sexp_string_concatenate(int n)
 	if (strlen(new_text) >= TOKEN_LENGTH)
 	{
 		Warning(LOCATION, "string-concatenate: Concatenated string '%s' has " SIZE_T_ARG " characters, but the maximum is %d.  The string will be truncated.", new_text, strlen(new_text), TOKEN_LENGTH - 1);
-		new_text[TOKEN_LENGTH] = 0;
+		SCP_truncate(new_text, TOKEN_LENGTH - 1);
 	}
 
 	// assign to variable
@@ -25657,11 +25669,8 @@ void sexp_string_concatenate_block(int n)
 	}
 
 	// check length
-	if (new_text.length() >= TOKEN_LENGTH)
-	{
-		Warning(LOCATION, "string-concatenate-block: Concatenated string '%s' has " SIZE_T_ARG " characters, but the maximum is %d.  The string will be truncated.", new_text.c_str(), new_text.length(), TOKEN_LENGTH - 1);
-		new_text.resize(TOKEN_LENGTH - 1);
-	}
+	if (SCP_truncate(new_text, TOKEN_LENGTH - 1))
+		Warning(LOCATION, "string-concatenate-block: Concatenated string exceeds the maximum length of %d.  It has been truncated to '%s'.", TOKEN_LENGTH - 1, new_text.c_str());
 
 	// assign to variable
 	sexp_modify_variable(new_text.c_str(), sexp_variable_index);
@@ -25811,21 +25820,9 @@ void sexp_string_set_substring(int node)
 
 	new_text.replace(substring_begin_byte, substring_end_byte - substring_begin_byte, new_substring);
 
-	if (new_text.size() >= TOKEN_LENGTH) {
-		Warning(LOCATION, "string-set-substring: Concatenated string is too long and will be truncated.");
-
-		new_text.resize(TOKEN_LENGTH - 1);
-
-		// This might have broken the UTF-8 sequence so that needs to be fixed in Unicode mode
-		if (Unicode_text_mode) {
-			auto invalid = utf8::find_invalid(new_text.begin(), new_text.end());
-
-			if (invalid != new_text.end()) {
-				// Found an invalid sequence. End the string right before that to make sure the string is still valid
-				new_text.erase(invalid, new_text.end());
-			}
-		}
-	}
+	// check length
+	if (SCP_truncate(new_text, TOKEN_LENGTH - 1))
+		Warning(LOCATION, "string-set-substring: New string exceeds the maximum length of %d.  It has been truncated to '%s'.", TOKEN_LENGTH - 1, new_text.c_str());
 
 	// assign to variable
 	sexp_modify_variable(new_text.c_str(), sexp_variable_index);
@@ -31562,14 +31559,8 @@ void multi_sexp_eval()
 			// bad sexp in the packet
 			default: 
 				// probably just a version error where the host supports a SEXP but a client does not
-				if (Current_sexp_network_packet.sexp_discard_operator()) {
-					Warning(LOCATION, "Received invalid SEXP operator number from host. Operator number %d is not supported by this version.", op_num); 
-				}
-				// a more major problem
-				else {
-					Warning(LOCATION, "Received invalid SEXP packet from host. Function involving operator %d lacks termination. Entire packet may be corrupt. Discarding remaining packet", op_num); 
-					return; 
-				}			
+				Current_sexp_network_packet.sexp_discard_operator();
+				Warning(LOCATION, "Received invalid SEXP operator number from host. Operator number %d is not supported by this version.", op_num);
 		}
 
 		Current_sexp_network_packet.finished_callback();
@@ -36433,8 +36424,7 @@ void sexp_modify_variable(const char *text, int index, bool sexp_callback)
 			Warning(LOCATION, "String too long.  Only " SIZE_T_ARG " characters will be assigned to %s.\n\nOriginal string:\n%s", maxCopyLen, Sexp_variables[index].variable_name, temp_text.c_str());
 
 		// copy to original buffer
-		auto len = temp_text.copy(Sexp_variables[index].text, maxCopyLen);
-		Sexp_variables[index].text[len] = 0;
+		SCP_truncate_copy(Sexp_variables[index].text, temp_text, maxCopyLen);
 	}
 	else
 	{
@@ -36442,8 +36432,7 @@ void sexp_modify_variable(const char *text, int index, bool sexp_callback)
 			Warning(LOCATION, "String too long.  Only " SIZE_T_ARG " characters will be assigned to %s.\n\nOriginal string:\n%s", maxCopyLen, Sexp_variables[index].variable_name, text);
 
 		// no variables, so no substitution
-		strncpy(Sexp_variables[index].text, text, maxCopyLen);
-		Sexp_variables[index].text[maxCopyLen] = 0;
+		SCP_truncate_copy(Sexp_variables[index].text, text, maxCopyLen);
 	}
 	Sexp_variables[index].type |= SEXP_VARIABLE_MODIFIED;
 

@@ -32,14 +32,14 @@ std::unique_ptr<char[]> unique_copy(const char *str, bool null_if_empty)
 	return copy;
 }
 
-SCP_vm_unique_ptr<char> vm_unique_copy(const char *str, bool null_if_empty)
+SCP_vm_unique_ptr<char[]> vm_unique_copy(const char *str, bool null_if_empty)
 {
 	size_t len;
 
 	if (str == nullptr || (len = strlen(str), null_if_empty && len == 0))
 		return {};
 
-	return SCP_vm_unique_ptr<char>(vm_strdup(str));
+	return SCP_vm_unique_ptr<char[]>(vm_strdup(str));
 }
 
 }
