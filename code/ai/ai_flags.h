@@ -219,6 +219,11 @@ namespace AI {
 		Fix_max_attackers,	// a) the attacker limit evicts the farthest attacker rather than the closest, and judges whether that ship resumes guarding by its own position and target;
 							// b) it holds the cap when no one can be evicted;
 							// c) it runs only for a ship that really joins the attack: not one already attacking, one that then declines to chase, or one whose target switch is refused
+		Consistent_dinky_shockwaves,	// any shot-down weapon (including area-effect weapons and beam kills) uses its dinky shockwave; huge ships take full damage only if the dinky damage is defaulted
+
+		// internal flags set by mission_apply_era_adjustments(); not parsed from tables, and only consulted when Consistent_dinky_shockwaves is off
+		Era_reduce_shot_down_area_effects,	// a shot-down weapon without a shockwave has its area damage multiplied like a shockwave would be
+		Era_beam_kills_count_as_shot_down,	// a weapon destroyed by a beam uses its dinky shockwave
 
 		NUM_VALUES
 	};

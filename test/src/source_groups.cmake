@@ -70,9 +70,10 @@ add_file_folder("menuui"
     menuui/test_intel_parse.cpp
 )
 
-add_file_folder("mission"
+add_file_folder("Mission"
     mission/test_briefing_move_list.cpp
     mission/test_campaign_store.cpp
+    mission/test_missionparse.cpp
 )
 
 add_file_folder("missioneditor"
