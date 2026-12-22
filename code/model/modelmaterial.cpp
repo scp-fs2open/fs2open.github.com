@@ -29,7 +29,7 @@ const mat_keyword Mat_keywords[] = {
 
 SCP_unordered_map<SCP_string, texture_material_def> Texture_materials;
 
-// Read the pattern of a +Scalar line and the optional +FPS and +Loop lines. If one is not valid, the scalar stays inactive.
+// Read the pattern of a +Scalar line and the optional +FPS, +Loop and +Autostart lines. If one is not valid, the scalar stays inactive.
 void parse_scalar(texture_scalar& scalar, const char* keyword, const char* filename)
 {
 	texture_scalar result;
@@ -41,6 +41,9 @@ void parse_scalar(texture_scalar& scalar, const char* keyword, const char* filen
 	}
 	if (optional_string("+Loop:")) {
 		stuff_boolean(&result.loop);
+	}
+	if (optional_string("+Autostart:")) {
+		stuff_boolean(&result.autostart);
 	}
 
 	bool valid = true;
@@ -337,6 +340,7 @@ void texture_material_apply_replacement(model_texture_replace& dest, int tmap_in
 			for (int i = base_index; i < base_index + TM_NUM_TYPES; i++) {
 				if (dest.from_material[i]) {
 					dest.animation_start[tmap_index] = TIMESTAMP::invalid();
+					dest.animation_triggered[tmap_index] = false;
 					dest.clear(i);
 					dest.scalars[i] = texture_scalar();
 					dest.glow_params[i] = texture_glow_params();
@@ -357,8 +361,9 @@ void texture_material_apply_replacement(model_texture_replace& dest, int tmap_in
 		texture_material_apply_slot(dest, tmap_index, type, *def);
 	}
 
-	// the application of a material is a trigger, so its animation starts now
+	// the animation starts now, but the patterns without autostart wait for a trigger
 	dest.animation_start[tmap_index] = _timestamp();
+	dest.animation_triggered[tmap_index] = false;
 }
 
 void texture_material_apply_slot(model_texture_replace& dest, int tmap_index, int type, const texture_material_def& def, SCP_vector<int>* owned_color_bitmaps)

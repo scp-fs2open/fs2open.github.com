@@ -275,6 +275,11 @@ bool build_scalar_curve_editor(const char* id, texture_scalar& scalar, scalar_cu
 		ImGui::SameLine();
 		ImGui::TextDisabled(curve.loop ? "(the pattern repeats)" : "(the pattern plays one time and holds its last value)");
 
+		if (ImGui::Checkbox("Autostart", &scalar.autostart))
+			changed = true;
+		ImGui::SameLine();
+		ImGui::TextDisabled(scalar.autostart ? "(the pattern starts with the object or the material)" : "(the pattern holds its first value until a trigger starts it)");
+
 		ImGui::Combo("##preset", &state.preset, [](void*, int index) { return scalar_curve::preset_name(static_cast<scalar_curve::Preset>(index)); }, nullptr, scalar_curve::NUM_PRESETS);
 		ImGui::SameLine();
 		if (ImGui::Button("Apply preset")) {
@@ -311,7 +316,7 @@ bool build_scalar_curve_editor(const char* id, texture_scalar& scalar, scalar_cu
 	if (!state.snippet_active)
 		state.snippet = scalar_curve::to_snippet(scalar);
 
-	ImGui::InputTextMultiline("##snippet", state.snippet.data(), state.snippet.capacity() + 1, ImVec2(-1, ImGui::GetTextLineHeight() * 4), ImGuiInputTextFlags_CallbackResize, snippet_resize_callback, &state.snippet);
+	ImGui::InputTextMultiline("##snippet", state.snippet.data(), state.snippet.capacity() + 1, ImVec2(-1, ImGui::GetTextLineHeight() * 5), ImGuiInputTextFlags_CallbackResize, snippet_resize_callback, &state.snippet);
 	state.snippet_active = ImGui::IsItemActive();
 	if (ImGui::IsItemDeactivatedAfterEdit())
 		changed |= apply_snippet(state, scalar, state.snippet.c_str());
