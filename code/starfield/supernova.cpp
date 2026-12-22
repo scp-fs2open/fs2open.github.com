@@ -323,8 +323,9 @@ void supernova_get_eye(vec3d *eye_pos, matrix *eye_orient)
 	vm_vec_sub(&sun_vec, &sun_temp, &Player_obj->pos);
 	vm_vec_normalize(&sun_vec);
 
-	// always set the camera pos
+	// always set the camera pos, beside the line from the sun to the ship, so it can turn from one to the other
 	vec3d move;
+	vm_vec_copy_scale(&move, &sun_vec, -1.0f);
 	matrix whee;
 	vm_vector_2_matrix(&whee, &move, NULL, NULL);
 	vm_vec_scale_add(&Supernova_camera_pos, &Player_obj->pos, &whee.vec.rvec, sn_cam_distance);
@@ -343,8 +344,6 @@ void supernova_get_eye(vec3d *eye_pos, matrix *eye_orient)
 		// get a vector somewhere between the supernova shockwave and the player ship
 		at = Player_obj->pos;
 		vm_vec_scale_add2(&at, &sun_vec, sn_distance);
-		vm_vec_sub(&move, &Player_obj->pos, &at);
-		vm_vec_normalize(&move);
 
 		// linearly move towards the player pos
 		float pct = ((SUPERNOVA_HIT_TIME - Supernova_time_left) / SUPERNOVA_CAMERA_MOVE_DURATION);
