@@ -181,6 +181,9 @@ void parse_lens_table_core()
 		if (optional_string("+Starburst Scale:")) {
 			stuff_float(&ls.starburst_scale);
 		}
+		if (optional_string("+Keep Sun Bitmap:")) {
+			stuff_boolean(&ls.keep_sun_bitmap);
+		}
 		if (optional_string("$Intensity:")) {
 			stuff_float(&ls.intensity);
 		}

@@ -137,6 +137,8 @@ void LabUi::build_lens_flare_options()
 		if (settings.starburst) {
 			edited(SliderFloat("Starburst scale", &settings.starburst_scale, 0.0f, 4.0f, "%.2fx"),
 				overrides.starburst_scale, settings.starburst_scale);
+			edited(Checkbox("Keep sun bitmap", &settings.keep_sun_bitmap), overrides.keep_sun_bitmap,
+				settings.keep_sun_bitmap);
 		}
 		edited(SliderInt("Max ghosts", &settings.max_ghosts, 0, graphics::MAX_LENS_FLARE_GHOSTS),
 			overrides.max_ghosts, settings.max_ghosts);
