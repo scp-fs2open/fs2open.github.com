@@ -1921,21 +1921,18 @@ int texture_info::LoadTexture(const char *filename, const char *dbg_name)
 	return texture;
 }
 // bmpman does not own the data of a bitmap that the engine creates in memory, so the engine keeps it here
-struct color_texture {
-	std::unique_ptr<ubyte[]> data;
-	uint signature = 0; // the bitmap that uses the data; a different bitmap can get the same handle later
-};
-static SCP_unordered_map<int, color_texture> Color_texture_data;
+static SCP_unordered_map<int, std::unique_ptr<ubyte[]>> Color_texture_data;
 
 // Get the pixels of a color bitmap, or nullptr if the handle is not a color bitmap now. Other code, for example a script,
-// can free a color bitmap, and then its data stays in the map until a new color uses the handle.
+// can free a color bitmap, and then its data stays in the map until a new color uses the handle. A different bitmap can
+// get the handle, so compare the data pointer. The signature is not sufficient, because each lock of a bitmap changes it.
 static const ubyte* get_color_texture_data(int handle)
 {
 	auto it = Color_texture_data.find(handle);
-	if (it == Color_texture_data.end() || !bm_is_valid(handle) || bm_get_signature(handle) != it->second.signature) {
+	if (it == Color_texture_data.end() || bm_get_user_data(handle) != it->second.get()) {
 		return nullptr;
 	}
-	return it->second.data.get();
+	return it->second.get();
 }
 
 int model_create_color_bitmap(const vec3d &rgb, float alpha)
@@ -1957,7 +1954,7 @@ int model_create_color_bitmap(const vec3d &rgb, float alpha)
 
 	int handle = bm_create(32, dim, dim, data.get());
 	if (handle >= 0) {
-		Color_texture_data[handle] = { std::move(data), bm_get_signature(handle) };
+		Color_texture_data[handle] = std::move(data);
 	}
 
 	return handle;

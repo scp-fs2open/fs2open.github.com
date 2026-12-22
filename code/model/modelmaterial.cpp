@@ -49,11 +49,11 @@ void parse_scalar(texture_scalar& scalar, const char* keyword, const char* filen
 
 	bool valid = true;
 	if (!texture_material_pattern_is_valid(result.pattern)) {
-		error_display(1, "+Scalar of %s in '%s' needs a pattern of the letters a to z. The scalar is ignored.", keyword, filename);
+		error_display(0, "+Scalar of %s in '%s' needs a pattern of the letters a to z. The scalar is ignored.", keyword, filename);
 		valid = false;
 	}
 	if (result.fps <= 0.0f) {
-		error_display(1, "+FPS of %s in '%s' must be greater than zero. The scalar is ignored.", keyword, filename);
+		error_display(0, "+FPS of %s in '%s' must be greater than zero. The scalar is ignored.", keyword, filename);
 		valid = false;
 	}
 
@@ -85,6 +85,17 @@ void parse_texture_material(const char* filename)
 			return;
 		}
 
+		// the settings are not for the image of a different mod
+		static const SCP_vector<const char*> image_extensions = [] {
+			SCP_vector<const char*> list(bm_ext_list, bm_ext_list + BM_NUM_TYPES);
+			list.insert(list.end(), bm_ani_ext_list, bm_ani_ext_list + BM_ANI_NUM_TYPES);
+			return list;
+		}();
+		if (cf_is_replaced_by_other_mod(filename, CF_TYPE_MAPS, image_extensions)) {
+			mprintf(("TEXTURE MATERIAL: '%s' is ignored, because a mod with a higher priority has an image with the same name.\n", filename));
+			return;
+		}
+
 		read_file_text(filename, CF_TYPE_MAPS);
 		reset_parse();
 
@@ -110,14 +121,14 @@ void parse_texture_material(const char* filename)
 			}
 			if (found == nullptr) {
 				// this is also the path for an option that is in the wrong slot or in the wrong order
-				error_display(1, "Unexpected text '%.32s' in '%s'. The line is ignored.", next_tokens(), filename);
+				error_display(0, "Unexpected text '%.32s' in '%s'. The line is ignored.", next_tokens(), filename);
 				advance_to_eoln(nullptr);
 				continue;
 			}
 			const auto& kw = *found;
 
 			if (slot_found[kw.type]) {
-				error_display(1, "'%s' has more than one %s slot. The last valid slot applies.", filename, kw.keyword);
+				error_display(0, "'%s' has more than one %s slot. The last valid slot applies.", filename, kw.keyword);
 			}
 			slot_found[kw.type] = true;
 
@@ -184,12 +195,12 @@ void parse_texture_material(const char* filename)
 			}
 
 			if (has_color_value && !texture_material_slot_allows_color(kw.type)) {
-				error_display(1, "%s in '%s' cannot have a +Color value. Use a file name. The slot is ignored.", kw.keyword, filename);
+				error_display(0, "%s in '%s' cannot have a +Color value. Use a file name. The slot is ignored.", kw.keyword, filename);
 				continue;
 			}
 
 			if (has_color_value && !slot.file.empty()) {
-				error_display(1, "%s in '%s' has both a file name and a +Color value. Use only one. The slot is ignored.", kw.keyword, filename);
+				error_display(0, "%s in '%s' has both a file name and a +Color value. Use only one. The slot is ignored.", kw.keyword, filename);
 				continue;
 			}
 
@@ -205,7 +216,7 @@ void parse_texture_material(const char* filename)
 				slot.has_color = true;
 				slot.color = color;
 			} else if (slot.file.empty()) {
-				error_display(1, "%s in '%s' has no file name and no +Color value. The slot is ignored.", kw.keyword, filename);
+				error_display(0, "%s in '%s' has no file name and no +Color value. The slot is ignored.", kw.keyword, filename);
 				continue;
 			}
 

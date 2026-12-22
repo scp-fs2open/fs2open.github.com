@@ -457,13 +457,15 @@ void bm_unlock(int handle);
 int bm_is_valid(int handle);
 
 /**
- * @brief Gets the signature of the bitmap that currently uses a handle
+ * @brief Gets the pixel data that the caller of bm_create() supplied for a bitmap
  *
- * bmpman can give the handle of a freed bitmap to a new bitmap, but the new bitmap has a different signature.
+ * bmpman does not own this data. The pointer stays the same while the bitmap exists.
  *
- * @param handle The handle, which must be valid
+ * @param handle The handle, which can be invalid
+ *
+ * @returns The data, or nullptr if the handle is not valid or the bitmap is not from bm_create()
  */
-uint bm_get_signature(int handle);
+const void* bm_get_user_data(int handle);
 
 /**
  * @brief Gets info on the bitmap indexed by handle.

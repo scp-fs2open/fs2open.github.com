@@ -6,6 +6,7 @@
 #include "model/modelmaterial.h"
 #include "osapi/dialogs.h"
 #include "util/FSTestFixture.h"
+#include "util/test_util.h"
 
 namespace {
 
@@ -40,6 +41,17 @@ class ModelMaterialNormalColorTest : public test::FSTestFixture {
 	{
 		pushModDir("model");
 		pushModDir("material_normal_color");
+	}
+};
+
+class ModelMaterialOtherModTest : public test::FSTestFixture {
+ public:
+	ModelMaterialOtherModTest() : test::FSTestFixture(INIT_CFILE)
+	{
+		// the first mod has the highest priority
+		pushModDir("model");
+		pushModDir("material_other_mod");
+		pushModDir("lower_mod");
 	}
 };
 
@@ -158,17 +170,58 @@ TEST_F(ModelMaterialTest, replacement_names_of_a_material)
 
 TEST_F(ModelMaterialNormalColorTest, normal_slot_rejects_color)
 {
-	EXPECT_ANY_THROW(texture_material_init());
+	DEBUG_TEST();
+
+	EXPECT_THROW(texture_material_init(), os::dialogs::WarningException);
 }
 
-TEST_F(ModelMaterialUnknownTextTest, unknown_text_is_an_error)
+TEST_F(ModelMaterialOtherModTest, image_of_a_higher_mod_replaces_the_material)
 {
-	EXPECT_ANY_THROW(texture_material_init());
+	texture_material_init();
+
+	// the higher mod has only an image, so the texture gets a pseudomaterial
+	EXPECT_EQ(texture_material_find_real("new_image"), nullptr);
+	EXPECT_NE(texture_material_find("new_image"), nullptr);
+
+	// the higher mod has only a material
+	EXPECT_NE(texture_material_find_real("new_material"), nullptr);
+
+	// the image and the material are in the same mod: loose files, or a loose image and a material in a VP file
+	EXPECT_NE(texture_material_find_real("same_mod"), nullptr);
+	EXPECT_NE(texture_material_find_real("same_mod_vp"), nullptr);
+
+	// no mod has an image with this name
+	EXPECT_NE(texture_material_find_real("no_image"), nullptr);
 }
 
-TEST_F(ModelMaterialDuplicateSlotTest, duplicate_slot_is_an_error)
+TEST_F(ModelMaterialUnknownTextTest, unknown_text_gives_a_warning)
 {
-	EXPECT_ANY_THROW(texture_material_init());
+	DEBUG_TEST();
+
+	EXPECT_THROW(texture_material_init(), os::dialogs::WarningException);
+}
+
+TEST_F(ModelMaterialUnknownTextTest, unknown_text_keeps_the_valid_slots)
+{
+	// without the unit test mode, a warning goes to the log and the parser continues
+	const bool saved_unittests = running_unittests;
+	const bool saved_noninteractive = Cmdline_noninteractive;
+	running_unittests = false;
+	Cmdline_noninteractive = true;
+	EXPECT_NO_THROW(texture_material_init());
+	running_unittests = saved_unittests;
+	Cmdline_noninteractive = saved_noninteractive;
+
+	auto def = texture_material_find_real("bad");
+	ASSERT_NE(def, nullptr);
+	EXPECT_TRUE(def->maps[TM_BASE_TYPE].has_color);
+}
+
+TEST_F(ModelMaterialDuplicateSlotTest, duplicate_slot_gives_a_warning)
+{
+	DEBUG_TEST();
+
+	EXPECT_THROW(texture_material_init(), os::dialogs::WarningException);
 }
 
 TEST_F(ModelMaterialTest, slots_can_have_any_order)
@@ -343,4 +396,17 @@ TEST_F(ModelMaterialTest, new_bitmap_does_not_get_old_color)
 	EXPECT_FALSE(model_get_bitmap_color(handle));
 	EXPECT_FALSE(model_is_transparent_color(handle));
 	bm_release_ref(handle);
+}
+
+TEST_F(ModelMaterialTest, lock_keeps_the_color)
+{
+	const int handle = model_create_color_bitmap(vmd_x_vector, 0.2f);
+	ASSERT_TRUE(model_is_transparent_color(handle));
+
+	// the renderer locks the bitmap to upload it, and the lock changes the signature of the bitmap
+	ASSERT_NE(bm_lock(handle, 32, BMP_TEX_XPARENT), nullptr);
+	bm_unlock(handle);
+
+	EXPECT_TRUE(model_is_transparent_color(handle));
+	model_release_color_bitmap(handle);
 }
