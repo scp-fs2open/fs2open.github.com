@@ -1923,7 +1923,7 @@ int texture_info::LoadTexture(const char *filename, const char *dbg_name)
 // bmpman does not own the data of a bitmap that the engine creates in memory, so the engine keeps it here
 static SCP_unordered_map<int, std::unique_ptr<ubyte[]>> Color_texture_data;
 
-int model_create_color_bitmap(const vec3d &rgb)
+int model_create_color_bitmap(const vec3d &rgb, float alpha)
 {
 	constexpr int dim = 2;
 	auto data = std::make_unique<ubyte[]>(dim * dim * 4);
@@ -1932,11 +1932,12 @@ int model_create_color_bitmap(const vec3d &rgb)
 	const auto r = static_cast<ubyte>(fl2i(rgb.xyz.x * 255.0f + 0.5f));
 	const auto g = static_cast<ubyte>(fl2i(rgb.xyz.y * 255.0f + 0.5f));
 	const auto b = static_cast<ubyte>(fl2i(rgb.xyz.z * 255.0f + 0.5f));
+	const auto a = static_cast<ubyte>(fl2i(alpha * 255.0f + 0.5f));
 	for (int i = 0; i < dim * dim; i++) {
 		data[i * 4 + 0] = b;
 		data[i * 4 + 1] = g;
 		data[i * 4 + 2] = r;
-		data[i * 4 + 3] = 255;
+		data[i * 4 + 3] = a;
 	}
 
 	int handle = bm_create(32, dim, dim, data.get());
@@ -1945,6 +1946,25 @@ int model_create_color_bitmap(const vec3d &rgb)
 	}
 
 	return handle;
+}
+
+bool model_get_bitmap_color(int handle, vec3d *rgb, float *alpha)
+{
+	auto it = Color_texture_data.find(handle);
+	if (it == Color_texture_data.end() || !bm_is_valid(handle)) {
+		return false;
+	}
+
+	const auto& data = it->second;
+	if (rgb != nullptr) {
+		rgb->xyz.x = data[2] / 255.0f;
+		rgb->xyz.y = data[1] / 255.0f;
+		rgb->xyz.z = data[0] / 255.0f;
+	}
+	if (alpha != nullptr) {
+		*alpha = data[3] / 255.0f;
+	}
+	return true;
 }
 
 void model_release_color_bitmap(int handle)
@@ -1958,10 +1978,11 @@ void model_release_color_bitmap(int handle)
 		Color_texture_data.erase(handle);
 }
 
-int model_get_shared_color_bitmap(const vec3d &rgb)
+int model_get_shared_color_bitmap(const vec3d &rgb, float alpha)
 {
 	// the key is the color as it is stored in the bitmap
-	const uint32_t key = ((uint32_t)fl2i(rgb.xyz.x * 255.0f + 0.5f) << 16) | ((uint32_t)fl2i(rgb.xyz.y * 255.0f + 0.5f) << 8) | (uint32_t)fl2i(rgb.xyz.z * 255.0f + 0.5f);
+	auto channel = [](float value) { return static_cast<uint32_t>(fl2i(value * 255.0f + 0.5f)); };
+	const uint32_t key = (channel(alpha) << 24) | (channel(rgb.xyz.x) << 16) | (channel(rgb.xyz.y) << 8) | channel(rgb.xyz.z);
 	static SCP_unordered_map<uint32_t, int> shared;
 
 	auto it = shared.find(key);
@@ -1969,16 +1990,16 @@ int model_get_shared_color_bitmap(const vec3d &rgb)
 		return it->second;
 	}
 
-	int handle = model_create_color_bitmap(rgb);
+	int handle = model_create_color_bitmap(rgb, alpha);
 	if (handle >= 0) {
 		shared[key] = handle;
 	}
 	return handle;
 }
 
-int texture_info::LoadColor(const vec3d &rgb, const char *dbg_name)
+int texture_info::LoadColor(const vec3d &rgb, float alpha, const char *dbg_name)
 {
-	this->original_texture = model_create_color_bitmap(rgb);
+	this->original_texture = model_create_color_bitmap(rgb, alpha);
 	if (this->original_texture < 0) {
 		mprintf(("For \"%s\" I couldn't create a color texture\n", dbg_name));
 	}
@@ -2088,6 +2109,11 @@ int texture_map::FindTexture(const char* fname) const
 	if(fname == NULL || !strlen(fname))
 		return -1;
 
+	// the material name stands for the diffuse map, also if another map of the material has a file of this name
+	if (!this->mat_name.empty() && !stricmp(this->mat_name.c_str(), fname)) {
+		return TM_BASE_TYPE;
+	}
+
 	char buf[NAME_LENGTH];
 	for(int i = 0; i < TM_NUM_TYPES; i++)
 	{
@@ -2097,9 +2123,13 @@ int texture_map::FindTexture(const char* fname) const
 		}
 	}
 
-	// no map has this file name, so the name may be the .mat name; that stands for the diffuse map
-	if (!this->mat_name.empty() && !stricmp(this->mat_name.c_str(), fname)) {
-		return TM_BASE_TYPE;
+	// a .mat file can give its maps any file name, so the material name with a suffix also stands for a map
+	if (!this->mat_name.empty()) {
+		for (const auto& suffix : MODEL_TEXTURE_SUFFIXES) {
+			if (this->textures[suffix.first].GetTexture() >= 0 && !stricmp((this->mat_name + suffix.second).c_str(), fname)) {
+				return suffix.first;
+			}
+		}
 	}
 	return -1;
 }

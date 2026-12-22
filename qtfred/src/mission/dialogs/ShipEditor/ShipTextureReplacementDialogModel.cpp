@@ -2,6 +2,7 @@
 
 #include "mission/object.h"
 #include "model/model.h"
+#include "model/modelmaterial.h"
 
 #include <algorithm>
 
@@ -48,8 +49,6 @@ ShipTextureReplacementDialogModel::ShipTextureReplacementDialogModel(QObject* pa
 void ShipTextureReplacementDialogModel::initializeData(bool multi)
 {
 	_multi = multi;
-	char texture_file[MAX_FILENAME_LEN];
-	char* p = nullptr;
 	int duplicate;
 	polymodel* pm = model_get(Ship_info[Ships[_editor->cur_ship].ship_info_index].model_num);
 	_defaultTextures.clear();
@@ -65,25 +64,18 @@ void ShipTextureReplacementDialogModel::initializeData(bool multi)
 
 	// look for textures to populate the list
 	for (int i = 0; i < pm->n_textures; i++) {
-		// get texture file name
-		bm_get_filename(pm->maps[i].textures[0].GetOriginalTexture(), texture_file);
+		// get the name that a replacement uses for this texture, without extension and in lowercase
+		const SCP_string texture_name = texture_material_get_replace_name(pm->maps[i], TM_BASE_TYPE);
 
 		// skip blank textures
-		if (!strlen(texture_file))
+		if (texture_name.empty())
 			continue;
-
-		// get rid of file extension
-		p = strchr(texture_file, '.');
-		if (p)
-		{
-			*p = 0;
-		}
 
 		// check for duplicate textures in list
 		duplicate = -1;
 		for (size_t k = 0; k < _defaultTextures.size(); k++)
 		{
-			if (!stricmp(_defaultTextures[k].c_str(), texture_file))
+			if (lcase_equal(_defaultTextures[k], texture_name))
 			{
 				duplicate = static_cast<int>(k);
 				break;
@@ -93,11 +85,8 @@ void ShipTextureReplacementDialogModel::initializeData(bool multi)
 		if (duplicate >= 0)
 			continue;
 
-		// make old texture lowercase
-		strlwr(texture_file);
-
 		// add it to the field
-		_defaultTextures[i] = texture_file;
+		_defaultTextures[i] = texture_name;
 		_currentTextures[i].insert(std::pair<SCP_string, SCP_string>("main", ""));
 		//Get all Available SubTypes
 		initSubTypes(pm, i);
@@ -130,6 +119,11 @@ void ShipTextureReplacementDialogModel::initializeData(bool multi)
 					matchIdx = i;
 					break;
 				}
+			}
+			// The entry can also have the file name of the diffuse map of a .mat file.
+			for (size_t i = 0; i < _defaultTextures.size() && matchIdx == _defaultTextures.size(); i++) {
+				if (!_defaultTextures[i].empty() && pm->maps[i].FindTexture(oldName.c_str()) == TM_BASE_TYPE)
+					matchIdx = i;
 			}
 			if (matchIdx < _defaultTextures.size()) {
 				_currentTextures[matchIdx]["main"] = tr.new_texture;
@@ -186,6 +180,15 @@ void ShipTextureReplacementDialogModel::initSubTypes(polymodel* model, int mapNu
 		_currentTextures[mapNum].insert({type, ""});
 		_replaceMap[mapNum].insert({type, false});
 		_inheritMap[mapNum].insert({type, true});
+	}
+
+	// the maps of a .mat file can have any file name, so the slots tell which types there are
+	if (texture_material_find_real(model->maps[mapNum].mat_name.c_str()) != nullptr) {
+		for (const auto& [tmType, suffix] : MODEL_TEXTURE_SUFFIXES) {
+			if (!texture_material_get_replace_name(model->maps[mapNum], tmType).empty())
+				_subTypesAvailable[mapNum][suffix.substr(1)] = true;
+		}
+		return;
 	}
 
 	char subMap[MAX_FILENAME_LEN];
@@ -245,7 +248,8 @@ bool ShipTextureReplacementDialogModel::apply()
 			if ((!_currentTextures[i]["main"].empty()) && (_currentTextures[i]["main"] != _defaultTextures[i])) {
 				_mainChanged = true;
 				SCP_string name = _currentTextures[i]["main"];
-				if (testTexture(name)) {
+				// a material that a .mat file defines does not need an image of the same name
+				if (testTexture(name) || texture_material_find_real(name.c_str()) != nullptr) {
 					if (!_multi) {
 						texture_replace tr;
 						strcpy_s(tr.old_texture, _defaultTextures[i].c_str());
@@ -310,6 +314,17 @@ bool ShipTextureReplacementDialogModel::apply()
 			return id;
 		};
 
+		// Put a texture or a material into one slot of a model texture, as the game does.
+		auto apply_replacement = [&load_tex](model_texture_replace& dest, int groupIdx, int slot, const SCP_string& name) {
+			int id = load_tex(name);
+			if (id == -1 && (slot != TM_BASE_TYPE || texture_material_find_real(name.c_str()) == nullptr))
+				return;
+			texture_material_apply_replacement(dest, groupIdx, slot, name.c_str(), id);
+			// the slot has its own reference now (the check skips REPLACE_WITH_INVISIBLE)
+			if (id >= 0)
+				bm_release_ref(id);
+		};
+
 		auto apply_to_ship = [&](int ship_index) {
 			auto& shipp = Ships[ship_index];
 			auto* pmi = model_get_instance(shipp.model_instance_num);
@@ -326,15 +341,18 @@ bool ShipTextureReplacementDialogModel::apply()
 				// Apply to every texture group that uses this base texture; two parts can share
 				// a base bitmap and ship::apply_replacement_textures updates them all.
 				for (int groupIdx = 0; groupIdx < pm->n_textures; groupIdx++) {
-					if (pm->maps[groupIdx].FindOriginalTexture(_defaultTextures[i].c_str()) < 0)
+					const int mainSlot = pm->maps[groupIdx].FindOriginalTexture(_defaultTextures[i].c_str());
+					if (mainSlot < 0)
 						continue;
 
-					// Main (base) slot.
+					// Main slot.
 					if (!mainName.empty() && !lcase_equal(mainName, _defaultTextures[i])) {
-						int id = load_tex(mainName);
-						if (id != -1)
-							pmi->texture_replace->adopt(groupIdx * TM_NUM_TYPES + TM_BASE_TYPE, id);
+						apply_replacement(*pmi->texture_replace, groupIdx, mainSlot, mainName);
 					}
+
+					// the name is only another map of this texture, so its sub-types do not apply here
+					if (mainSlot != TM_BASE_TYPE)
+						continue;
 
 					// Sub-type slots.
 					for (const auto& [tmType, suffix] : MODEL_TEXTURE_SUFFIXES) {
@@ -354,9 +372,7 @@ bool ShipTextureReplacementDialogModel::apply()
 							fullName = (typeName != "invisible") ? typeName + suffix : typeName;
 						}
 
-						int id = load_tex(fullName);
-						if (id != -1)
-							pmi->texture_replace->adopt(groupIdx * TM_NUM_TYPES + tmType, id);
+						apply_replacement(*pmi->texture_replace, groupIdx, tmType, fullName);
 					}
 				}
 			}
@@ -368,19 +384,12 @@ bool ShipTextureReplacementDialogModel::apply()
 					continue;
 				if (stricmp(tr.ship_name, shipp.ship_name) != 0)
 					continue;
-				// FRED entries never carry a loaded bitmap, so load it here
-				int id = load_tex(tr.new_texture);
-				if (id == -1)
-					continue;
-				// one bitmap may go into several slots, so each slot takes its own reference
+				// FRED entries never carry a loaded bitmap, so apply_replacement loads it
 				for (int j = 0; j < pm->n_textures; j++) {
 					int tnum = pm->maps[j].FindOriginalTexture(tr.old_texture);
 					if (tnum >= 0)
-						pmi->texture_replace->reference(j * TM_NUM_TYPES + tnum, id);
+						apply_replacement(*pmi->texture_replace, j, tnum, tr.new_texture);
 				}
-				// and the reference from loading is no longer needed (the check skips REPLACE_WITH_INVISIBLE)
-				if (id >= 0)
-					bm_release_ref(id);
 			}
 		};
 

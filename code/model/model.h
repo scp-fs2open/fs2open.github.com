@@ -230,10 +230,11 @@ struct texture_glow_params {
 #define REPLACE_WITH_NO_MAP		-48
 
 // Per-instance texture replacements, indexed by (texture_map index * TM_NUM_TYPES + TM_*_TYPE).  Each entry is a bitmap
-// handle, -1 for no replacement, or REPLACE_WITH_INVISIBLE.  The array owns one load-count reference on every bitmap
+// handle, -1 for no replacement, REPLACE_WITH_INVISIBLE, or REPLACE_WITH_NO_MAP.  The array owns one load-count reference on every bitmap
 // handle it holds and releases them all when it is destroyed, so entries can only be written through adopt(),
-// reference(), or clear().  The sentinels REPLACE_WITH_INVISIBLE and REPLACE_WITH_NO_MAP go through adopt().  The exception is render targets, which bm_release() will not free unless explicitly asked;
-// the cockpit display code stores those here, and they are left alone when the array is destroyed, as before.
+// reference(), or clear().  The sentinels REPLACE_WITH_INVISIBLE and REPLACE_WITH_NO_MAP go through adopt().  The exception
+// is render targets, which bm_release() will not free unless explicitly asked; the cockpit display code stores those
+// here, and they are left alone when the array is destroyed, as before.
 class model_texture_replace
 {
 	std::array<int, MAX_REPLACEMENT_TEXTURES> m_handles;
@@ -244,6 +245,9 @@ public:
 
 	// the glow settings of each replacement map; only the glow slot of a texture uses them
 	std::array<texture_glow_params, MAX_REPLACEMENT_TEXTURES> glow_params;
+
+	// true for each slot that a replacement material wrote; a later plain replacement of the texture clears these slots
+	std::array<bool, MAX_REPLACEMENT_TEXTURES> from_material {};
 
 	model_texture_replace();
 	~model_texture_replace();
@@ -267,9 +271,13 @@ public:
 	void clear(int index);
 };
 
-// Create a 2x2 bitmap of one color in memory; rgb is in the range 0 to 1. The engine keeps the pixel data.
+// Create a 2x2 bitmap of one color in memory; rgb and alpha are in the range 0 to 1. The engine keeps the pixel data.
 // Returns the bitmap handle, or -1 on failure. texture_info::PageOut(true) frees the data of a bitmap that it holds.
-int model_create_color_bitmap(const vec3d &rgb);
+int model_create_color_bitmap(const vec3d &rgb, float alpha = 1.0f);
+
+// Get the color of a bitmap that model_create_color_bitmap made. Returns false for any other bitmap.
+// rgb and alpha can be nullptr.
+bool model_get_bitmap_color(int handle, vec3d *rgb = nullptr, float *alpha = nullptr);
 
 // Release a bitmap that model_create_color_bitmap made, and free its pixel data. Nothing may use the handle afterward.
 void model_release_color_bitmap(int handle);
@@ -277,7 +285,7 @@ void model_release_color_bitmap(int handle);
 // Like model_create_color_bitmap, but equal colors share one bitmap that lives until the engine shuts down.
 // The engine keeps one reference on the bitmap. A model_texture_replace that holds it must take its own reference.
 // Use it for replacement textures, which no texture_info owns.
-int model_get_shared_color_bitmap(const vec3d &rgb);
+int model_get_shared_color_bitmap(const vec3d &rgb, float alpha = 1.0f);
 
 // Data specific to a particular instance of a model.
 struct polymodel_instance
@@ -896,8 +904,8 @@ public:
 
 	int LoadTexture(const char *filename, const char *dbg_name = "<UNKNOWN>");
 
-	// create a 2x2 texture of one color in memory; rgb is in the range 0 to 1
-	int LoadColor(const vec3d &rgb, const char *dbg_name = "<UNKNOWN>");
+	// create a 2x2 texture of one color in memory; rgb and alpha are in the range 0 to 1
+	int LoadColor(const vec3d &rgb, float alpha = 1.0f, const char *dbg_name = "<UNKNOWN>");
 
 	void PageIn();
 	void PageOut(bool release);
@@ -934,7 +942,12 @@ public:
 	SCP_string mat_name;
 
 	int FindTexture(int bm_handle) const;
+
+	// Find the slot that a texture name refers to, or -1. The name can be the material name (the diffuse slot), the
+	// file name of a map, or the material name with a map suffix, for example "hull-glow".
 	int FindTexture(const char* name) const;
+
+	// Like FindTexture, but for the textures that the model file loaded. It ignores later changes of the model.
 	int FindOriginalTexture(const char* name) const;
 
 	void PageIn();

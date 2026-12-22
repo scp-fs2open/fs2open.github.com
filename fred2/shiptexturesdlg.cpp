@@ -5,6 +5,7 @@
 #include "fred.h"
 #include "ShipTexturesDlg.h"
 #include "model/model.h"
+#include "model/modelmaterial.h"
 #include "bmpman/bmpman.h"
 
 #ifdef _DEBUG
@@ -88,8 +89,8 @@ void CShipTexturesDlg::OnOK()
 					temp_bmp = bm_load_animation(new_texture_name[i],  &temp_frames, &temp_fps, nullptr, nullptr, nullptr, true);
 				}
 
-				// check if loaded
-				if (temp_bmp < 0)
+				// check if loaded; a material that a .mat file defines does not need an image of the same name
+				if (temp_bmp < 0 && texture_material_find_real(new_texture_name[i]) == nullptr)
 				{
 					not_found++;
 					missing_files += "   ";
@@ -164,7 +165,6 @@ void CShipTexturesDlg::OnOK()
 BOOL CShipTexturesDlg::OnInitDialog() 
 {	
 	int i, j, k, z, duplicate;
-	char *p = NULL;
 	char texture_file[MAX_FILENAME_LEN];
 	CComboBox *box;
 
@@ -188,20 +188,12 @@ BOOL CShipTexturesDlg::OnInitDialog()
 	{
 		for(j = 0; j < TM_NUM_TYPES; j++)
 		{
-			// get texture file name
-			bm_get_filename(pm->maps[i].textures[j].GetOriginalTexture(), texture_file);
+			// get the name that a replacement uses for this map, without extension and in lowercase
+			strcpy_s(texture_file, texture_material_get_replace_name(pm->maps[i], j).c_str());
 
 			// skip blank textures
 			if (!strlen(texture_file))
 				continue;
-
-			// get rid of file extension
-			p = strchr( texture_file, '.' );
-			if ( p )
-			{
-				//mprintf(( "ignoring extension on file '%s'\n", texture_file ));
-				*p = 0;
-			}
 
 			// check for duplicate textures in list
 			duplicate = -1;
@@ -216,9 +208,6 @@ BOOL CShipTexturesDlg::OnInitDialog()
 
 			if (duplicate >= 0)
 				continue;
-
-			// make old texture lowercase
-			strlwr(texture_file);
 
 			// add it to the field
 			strcpy_s(old_texture_name[texture_count], texture_file);
