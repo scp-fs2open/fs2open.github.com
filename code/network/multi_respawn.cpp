@@ -469,7 +469,10 @@ void multi_respawn_player(net_player *pl, char cur_primary_bank, char cur_second
 	pl->m_player->ci.forward_cruise_percent = (float)pobjp->initial_velocity;
 	CLAMP(pl->m_player->ci.forward_cruise_percent, 0.0f, 100.0f);
 
-	// if this is me, clear accum button info
+	// a press from before the death must not fire from the new ship
+	pl->s_info.missile_presses_received = -1;
+
+	// if this is me, clear the keys waiting to be sent
 	if(pl == Net_player){
 		multi_client_clear_ship_keys();
 	}

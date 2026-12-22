@@ -96,7 +96,8 @@ class player;
 //                          ship's ETS settings; key packets carry the weapon banks selected before and after them; clients
 //                          apply their own weapon, shield and ETS keys, which the server no longer echoes; secondary fired
 //                          packets carry the selected bank next to the bank that fired, and tell the shooter the last
-//                          key packet the server had applied
+//                          key packet the server had applied; control updates count missile presses instead of
+//                          flagging them
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64
@@ -468,10 +469,9 @@ typedef struct net_player_server_info {
 	int				rate_stamp;							// rate limiting timestamp
 	int				rate_bytes;							// bytes sent this "second"
 
-	// firing info (1<<0) for primary fire, (1<<1) for secondary fired, (1<<2) for countermeasure fired, (1<<3) for afterburner on
-	// basically, we set these bits if necessary between control info sends from the client. once sent, these values are
-	// cleared until the next send time
-	ubyte				accum_buttons;				
+	ubyte				missile_presses_sent;						// counts up each frame this client presses fire secondary, sent in every control update
+	int				missile_presses_received;					// the last such count the server got from this player, -1 for none yet
+	bool				missile_press_fired;							// the server has tried to fire this player's last press
 	
 	// buffered packet info
 	ubyte					unreliable_buffer[MAX_PACKET_SIZE];	// buffer used to buffer unreliable packets before sending as a single UDP packet
@@ -509,7 +509,9 @@ typedef struct net_player_server_info {
 		rate_stamp = 0;
 		rate_bytes = 0;
 
-		accum_buttons = 0;
+		missile_presses_sent = 0;
+		missile_presses_received = -1;
+		missile_press_fired = true;
 
 		memset(&unreliable_buffer, 0, sizeof(unreliable_buffer));
 		unreliable_buffer_size = 0;
@@ -574,8 +576,11 @@ typedef struct net_player {
 
 		memset(&p_info, 0, sizeof(net_player_info));
 
-		// a client counts its key packets from the start each time it joins
+		// a client counts its key packets and missile presses from the start each time it joins
 		s_info.last_button_packet = 0;
+		s_info.missile_presses_sent = 0;
+		s_info.missile_presses_received = -1;
+		s_info.missile_press_fired = true;
 
 		sv_bytes_sent = 0;
 		sv_last_pl = 0;

@@ -8296,9 +8296,9 @@ void send_NEW_countermeasure_fired_packet(object *objp, int cmeasure_count, int 
 	if(MULTIPLAYER_MASTER){			
 		multi_io_send_to_all(data, packet_size, ignore);
 	} 
-	// otherwise send to the server
+	// otherwise send to the server, which fires the one that counts
 	else {
-		multi_io_send(Net_player, data, packet_size);
+		multi_io_send_reliable(Net_player, data, packet_size);
 	}
 }
 

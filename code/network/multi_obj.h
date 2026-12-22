@@ -26,13 +26,12 @@ struct weapon;
 class TIMESTAMP;
 
 // client button info flags
-#define OOC_FIRE_CONTROL_PRESSED	(1<<0)
 #define OOC_TARGET_SEEK_LOCK		(1<<1)
 #define OOC_TRIGGER_DOWN			(1<<2)
 #define OOC_PRIMARY_BANK			(1<<3)
 #define OOC_PRIMARY_LINKED			(1<<4)
 #define OOC_AFTERBURNER_ON			(1<<5)
-// two spots now left for more OOC flags
+// bits 0, 6 and 7 are free
 
 // Cyborg17, Server will be tracking only the last 0.5-1.0 second of frames
 #define MAX_FRAMES_RECORDED		30
@@ -115,7 +114,7 @@ int multi_client_lookup_frame_idx();
 // Quick lookup for the most recently received timestamp.
 int multi_client_lookup_frame_timestamp();
 
-// reset all the necessary info for respawning player.
+// reset all the necessary info for a player who respawns or takes over a ship in the mission.
 void multi_oo_respawn_reset_info(object* objp);
 
 // forget what has been sent to the player in this Net_players slot, so a new player there is sent everything

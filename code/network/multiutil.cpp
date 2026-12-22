@@ -809,7 +809,6 @@ void multi_create_player( int net_player_num, player *pl, const char* name, net_
 	Net_players[net_player_num].s_info.player_collision_timestamp = TIMESTAMP::immediate();
 	Net_players[net_player_num].s_info.tracker_security_last = -1;
 	Net_players[net_player_num].s_info.target_objnum = -1;
-	Net_players[net_player_num].s_info.accum_buttons = 0;
 
 	// zero out this players ping times data
 	multi_ping_reset(&Net_players[net_player_num].s_info.ping);
