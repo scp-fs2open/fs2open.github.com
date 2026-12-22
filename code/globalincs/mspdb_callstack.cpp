@@ -306,22 +306,26 @@ HRESULT SCP_DumpStack( SCP_IDumpHandler* pIDH )
 	if ( !SCP_mspdbcs_initialised )
 	{
 		ReleaseSRWLockExclusive( &SCP_mspdbcs_lock );
+		CloseHandle( hThread );
 		mprintf( ("Symbols not initialised\n") );
 		return E_UNEXPECTED;
 	}
 
 	HANDLE workerThread = CreateThread( NULL, 0, SCP_mspdbcs_DumpStackThread,
 										&info, 0, &dwID );
+	const HRESULT result = ( workerThread != NULL ) ? S_OK : HRESULT_FROM_WIN32( GetLastError( ) );
 
+	if ( workerThread != NULL )
+	{
+		while ( WaitForSingleObject( workerThread, 0 ) != WAIT_OBJECT_0 );
+		CloseHandle( workerThread );
+	}
+
+	/* the worker thread makes the dbghelp calls, so the lock is held until it is done */
 	ReleaseSRWLockExclusive( &SCP_mspdbcs_lock );
 
-	if ( workerThread == NULL )
-		return HRESULT_FROM_WIN32( GetLastError( ) ); /* Bugger */
-
-	while ( WaitForSingleObject( workerThread, 0 ) != WAIT_OBJECT_0 );
-
-	CloseHandle( workerThread );
-	return S_OK;
+	CloseHandle( hThread );
+	return result;
 }
 
 #endif // PDB_DEBUGGING
