@@ -14391,13 +14391,21 @@ int ship_fire_primary_from_packet(object* objp, bool rollback_shot, int banks_fi
 	ship_weapon* swp = &shipp->weapons;
 
 	banks_fired &= (1 << swp->num_primary_banks) - 1;
+	for (int bank = 0; bank < swp->num_primary_banks; bank++) {
+		if (swp->primary_bank_weapons[bank] < 0) {
+			banks_fired &= ~(1 << bank);
+		}
+	}
 	if (banks_fired == 0) {
 		return 0;
 	}
 
+	const int old_bank = swp->current_primary_bank;
+	const bool old_linked = shipp->flags[Ship_Flags::Primary_linked];
+
 	shipp->flags.set(Ship_Flags::Primary_linked, linked);
 	for (int bank = 0; bank < swp->num_primary_banks; bank++) {
-		if ((banks_fired & (1 << bank)) && swp->primary_bank_weapons[bank] >= 0) {
+		if (banks_fired & (1 << bank)) {
 			if (!linked) {
 				swp->current_primary_bank = bank;
 			}
@@ -14407,7 +14415,14 @@ int ship_fire_primary_from_packet(object* objp, bool rollback_shot, int banks_fi
 		}
 	}
 
-	return ship_fire_primary(objp, 1, rollback_shot, banks_fired);
+	const int num_fired = ship_fire_primary(objp, 1, rollback_shot, banks_fired);
+
+	// object updates tell a client what is selected, except on big ships, whose looped firing sounds would follow this shot
+	if (!MULTIPLAYER_MASTER) {
+		swp->current_primary_bank = old_bank;
+		shipp->flags.set(Ship_Flags::Primary_linked, old_linked);
+	}
+	return num_fired;
 }
 
 // allow_swarm would also skip the cooldown, but fires from a swarm or corkscrew volley's bank while one is in flight
