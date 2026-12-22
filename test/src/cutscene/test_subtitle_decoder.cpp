@@ -1,37 +1,37 @@
 #include <gtest/gtest.h>
 
 #include <cutscene/ffmpeg/SubtitleDecoder.h>
-#include <libs/ffmpeg/FFmpeg.h>
 
-#include <cstring>
-
-// FFmpeg puts a different number of fields in front of the text depending on its version
-TEST(SubtitleDecoder, srt_text_keeps_its_commas)
+// The line FFmpeg returns has one field fewer in front of the text since 5.0.
+static SCP_string subtitle_text(const char* line)
 {
-	libs::ffmpeg::initialize();
+	SCP_string ass = line;
+	AVSubtitleRect rect{};
+	rect.type = SUBTITLE_ASS;
+	rect.ass = &ass[0];
+	AVSubtitleRect* rects[] = {&rect};
 
-	auto format_ctx = avformat_alloc_context();
+	AVSubtitle subtitle{};
+	subtitle.format = 1;
+	subtitle.num_rects = 1;
+	subtitle.rects = rects;
+	subtitle.pts = 0;
+
+	AVStream stream{};
+	stream.time_base = av_make_q(1, 1000);
 	cutscene::ffmpeg::DecoderStatus status;
-	status.subtitleStream = avformat_new_stream(format_ctx, nullptr);
-	status.subtitleStream->time_base = av_make_q(1, 1000);
-	status.subtitleCodec = avcodec_find_decoder(AV_CODEC_ID_SUBRIP);
-	ASSERT_NE(status.subtitleCodec, nullptr);
-	status.subtitleCodecCtx = avcodec_alloc_context3(status.subtitleCodec);
-	ASSERT_EQ(avcodec_open2(status.subtitleCodecCtx, status.subtitleCodec, nullptr), 0);
+	status.subtitleStream = &stream;
 
-	const char* text = "Well, pilot, two commas\nand a second line";
-	auto packet = av_packet_alloc();
-	ASSERT_EQ(av_new_packet(packet, static_cast<int>(strlen(text))), 0);
-	memcpy(packet->data, text, strlen(text));
-	packet->pts = 1000;
-	packet->duration = 2000;
-
+	AVPacket packet{};
 	cutscene::ffmpeg::SubtitleDecoder decoder(&status);
-	decoder.decodePacket(packet);
+	decoder.pushSubtitleFrame(&packet, &subtitle);
 	const auto frame = decoder.getFrame();
-	ASSERT_NE(frame, nullptr);
-	EXPECT_EQ(frame->text.substr(0, strlen(text)), text);
+	return (frame != nullptr) ? frame->text : SCP_string();
+}
 
-	av_packet_free(&packet);
-	avformat_free_context(format_ctx);
+TEST(SubtitleDecoder, text_keeps_its_commas_in_both_ffmpeg_line_formats)
+{
+	EXPECT_EQ(subtitle_text("0,0,Default,,0,0,0,,Well, pilot,\\Ntwo lines"), "Well, pilot,\ntwo lines");
+	EXPECT_EQ(subtitle_text("Dialogue: 0,0:00:01.00,0:00:04.00,Default,,0,0,0,,Well, pilot,\\Ntwo lines"),
+		"Well, pilot,\ntwo lines");
 }
