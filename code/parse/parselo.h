@@ -381,7 +381,7 @@ extern void read_file_bytes(const char *filename, int mode, char *raw_bytes = nu
 extern void read_file_text(const char *filename, int mode = CF_TYPE_ANY, char *processed_text = NULL, char *raw_text = NULL);
 extern void read_file_text_from_default(const default_file& file, char *processed_text = NULL, char *raw_text = NULL);
 extern void read_raw_file_text(const char *filename, int mode = CF_TYPE_ANY, char *raw_text = NULL);
-extern void read_raw_file_text(CFILE *mf, const char *filename, char *raw_text = NULL);	// closes the file
+extern void read_raw_file_text(CFILE *mf, const char *filename, char *raw_text = nullptr);	// closes the file
 extern void process_raw_file_text(char *processed_text = NULL, char *raw_text = NULL);
 extern void coerce_to_utf8(SCP_string &buffer, const char *src);
 extern void debug_show_mission_text();

@@ -250,7 +250,7 @@ static void bm_free_data_fast(int handle);
  * @returns -1 if it could not be found,
  * @returns index into ext_list[] if it was found as a file, fills img_cfg if available
  */
-static int bm_load_sub_slow(const char *real_filename, const int num_ext, const char **ext_list, CFILE **img_cfp = NULL, int dir_type = CF_TYPE_ANY, const texture_material **material = nullptr);
+static int bm_load_sub_slow(const char *real_filename, const int num_ext, const char **ext_list, CFILE **img_cfp = nullptr, int dir_type = CF_TYPE_ANY, const texture_material **material = nullptr);
 
 /**
  * Given a raw filename, try and find a bitmap that's already loaded
