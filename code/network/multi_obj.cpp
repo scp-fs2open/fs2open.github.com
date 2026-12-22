@@ -2271,11 +2271,11 @@ int multi_oo_unpack_data(net_player* pl, ubyte* data, int seq_num, int time_delt
 
 		// trigger down or not - server doesn't care about this. he'll get it from clients anyway		
 		shipp->flags.remove(Ship::Ship_Flags::Trigger_down);
-		if(oo_flags & OO_TRIGGER_DOWN){
-			shipp->flags.set(Ship::Ship_Flags::Trigger_down);
-		} else if (pobjp->flags[Object::Object_Flags::Player_ship]) {
-			// AI ships never report their trigger, so this would cut their looping firing sounds short
+		if (!(oo_flags & OO_TRIGGER_DOWN)) {
+			// each shot fired from a packet sets this, and it keeps a looping firing sound playing
 			shipp->weapons.flags.remove(Ship::Weapon_Flags::Primary_trigger_down);
+		} else if (pobjp->flags[Object::Object_Flags::Player_ship]) {
+			shipp->flags.set(Ship::Ship_Flags::Trigger_down);
 		}
 	}
 	
@@ -2447,12 +2447,12 @@ int multi_oo_maybe_update(net_player *pl, object *obj, ubyte *data)
 		if(shipp->flags[Ship::Ship_Flags::Primary_linked]){
 			oo_flags |= OO_PRIMARY_LINKED;
 		}
+	}
 
-		// trigger down or not
-		if(shipp->flags[Ship::Ship_Flags::Trigger_down]){
-			oo_flags |= OO_TRIGGER_DOWN;
-		}
-	}	
+	// trigger down or not; AI ships only set the weapon flag
+	if (shipp->flags[Ship::Ship_Flags::Trigger_down] || shipp->weapons.flags[Ship::Weapon_Flags::Primary_trigger_down]) {
+		oo_flags |= OO_TRIGGER_DOWN;
+	}
 		
 	// maybe update hull
 	if (last_sent.hull != obj->hull_strength) {
