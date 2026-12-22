@@ -2,6 +2,8 @@
 
 #include <optional>
 
+struct CFileLocation;
+
 struct texture_glow_settings {
 	std::optional<float> intensity;
 	std::optional<float> hdr_multiplier;
@@ -14,14 +16,16 @@ struct texture_material {
 /**
  * @brief Finds and parses the .mat file that belongs to a texture
  *
- * Each name is read once per session, so edits to a .mat file take effect after a restart.
+ * Only a .mat file from the same mod as the texture is used.
+ * Each file is read once per session, so edits to a .mat file take effect after a restart.
  *
  * @param texture_filename The texture's filename; any extension is ignored
  * @param dir_type The CF_TYPE_ the texture was requested from
+ * @param texture Where the texture was found
  *
- * @returns The parsed settings, valid until texture_material_reset(), or nullptr if the texture has no usable .mat file
+ * @returns The parsed settings, valid until texture_material_reset(), or nullptr if the texture has no .mat file
  */
-const texture_material* texture_material_find(const char* texture_filename, int dir_type);
+const texture_material* texture_material_find(const char* texture_filename, int dir_type, const CFileLocation& texture);
 
 /**
  * @brief Forgets every .mat file read so far

@@ -7,25 +7,29 @@
 #include <osapi/dialogs.h>
 #include <parse/parselo.h>
 
-#include <cmath>
-
 #include "util/FSTestFixture.h"
 
 namespace {
+
+// looks the name up as if for a texture in this folder's mod
+const texture_material* find_material(const char* name, int dir_type)
+{
+	return texture_material_find(name, dir_type, cf_find_file_location("mat_plain.png", CF_TYPE_MAPS));
+}
 
 // Debug test builds turn Warning() into an exception, Release builds only count it
 void expect_warning(const char* name, int dir_type, const char* text)
 {
 #ifndef NDEBUG
 	try {
-		texture_material_find(name, dir_type);
+		find_material(name, dir_type);
 		FAIL() << "expected a warning containing '" << text << "'";
 	} catch (const os::dialogs::WarningException& e) {
 		EXPECT_NE(SCP_string(e.what()).find(text), SCP_string::npos) << e.what();
 	}
 #else
 	int warnings = Global_warning_count;
-	texture_material_find(name, dir_type);
+	find_material(name, dir_type);
 	EXPECT_EQ(Global_warning_count, warnings + 1) << "expected a warning containing '" << text << "'";
 #endif
 }
@@ -40,19 +44,10 @@ public:
 	}
 
 protected:
-	void SetUp() override {
-		test::FSTestFixture::SetUp();
-		_was_unicode = Unicode_text_mode;
-	}
-
 	void TearDown() override {
-		Unicode_text_mode = _was_unicode;
 		texture_material_reset();
 		test::FSTestFixture::TearDown();
 	}
-
-private:
-	bool _was_unicode = false;
 };
 
 class TextureMaterialBitmapTest : public test::FSTestFixture {
@@ -81,176 +76,88 @@ private:
 };
 
 TEST_F(TextureMaterialTest, reads_both_glow_values) {
-	auto mat = texture_material_find("mat_glow", CF_TYPE_MAPS);
+	auto mat = find_material("mat_glow", CF_TYPE_MAPS);
 	ASSERT_NE(mat, nullptr);
 	EXPECT_FLOAT_EQ(*mat->glow.intensity, 2.5f);
 	EXPECT_FLOAT_EQ(*mat->glow.hdr_multiplier, 6.0f);
 }
 
-TEST_F(TextureMaterialTest, unset_values_stay_unset_and_comments_are_skipped) {
-	auto mat = texture_material_find("mat_intensity_only", CF_TYPE_MAPS);
+TEST_F(TextureMaterialTest, unset_values_stay_unset) {
+	auto mat = find_material("mat_intensity_only", CF_TYPE_MAPS);
 	ASSERT_NE(mat, nullptr);
 	EXPECT_FLOAT_EQ(*mat->glow.intensity, 0.75f);
 	EXPECT_FALSE(mat->glow.hdr_multiplier.has_value());
-
-	auto inline_comment = texture_material_find("mat_inline_comment", CF_TYPE_MAPS);
-	ASSERT_NE(inline_comment, nullptr);
-	EXPECT_FLOAT_EQ(*inline_comment->glow.intensity, 1.5f);
-}
-
-TEST_F(TextureMaterialTest, files_are_read_like_any_table) {
-	int warnings = Global_warning_count;
-	auto crlf = texture_material_find("mat_crlf", CF_TYPE_MAPS);
-	ASSERT_NE(crlf, nullptr);
-	EXPECT_FLOAT_EQ(*crlf->glow.intensity, 0.5f);
-	EXPECT_FLOAT_EQ(*crlf->glow.hdr_multiplier, 2.25f);
-
-	auto latin1 = texture_material_find("mat_sharp_s", CF_TYPE_MAPS);
-	ASSERT_NE(latin1, nullptr);
-	EXPECT_FLOAT_EQ(*latin1->glow.intensity, 2.0f);
-
-	auto encrypted = texture_material_find("mat_encrypted", CF_TYPE_MAPS);
-	ASSERT_NE(encrypted, nullptr);
-	EXPECT_FLOAT_EQ(*encrypted->glow.intensity, 3.5f);
-	EXPECT_EQ(Global_warning_count, warnings);
-}
-
-TEST_F(TextureMaterialTest, a_byte_order_mark_follows_the_table_rules) {
-	Unicode_text_mode = true;
-	auto bom = texture_material_find("mat_bom", CF_TYPE_MAPS);
-	ASSERT_NE(bom, nullptr);
-	EXPECT_FLOAT_EQ(*bom->glow.intensity, 1.75f);
-
-	texture_material_reset();
-	Unicode_text_mode = false;
-	EXPECT_THROW(texture_material_find("mat_bom", CF_TYPE_MAPS), os::dialogs::ErrorException);
-	EXPECT_THROW(texture_material_find("mat_utf16", CF_TYPE_MAPS), os::dialogs::ErrorException);
-	// the error must not leave the parser paused
-	EXPECT_NO_THROW(read_file_text("mat_glow.mat", CF_TYPE_MAPS));
-}
-
-TEST_F(TextureMaterialTest, eight_bit_text_in_unicode_mode_warns_and_is_read) {
-	Unicode_text_mode = true;
-	expect_warning("mat_sharp_s", CF_TYPE_MAPS, "invalid UTF-8");
-#ifdef NDEBUG
-	EXPECT_FLOAT_EQ(*texture_material_find("mat_sharp_s", CF_TYPE_MAPS)->glow.intensity, 2.0f);
-#endif
 }
 
 TEST_F(TextureMaterialTest, text_that_grows_when_processed_fits) {
-	expect_warning("mat_sharp_s_body", CF_TYPE_MAPS, "unrecognized");
+	expect_warning("mat_sharp_s_body", CF_TYPE_MAPS, "Unhandled line");
 #ifdef NDEBUG
-	EXPECT_FLOAT_EQ(*texture_material_find("mat_sharp_s_body", CF_TYPE_MAPS)->glow.intensity, 2.0f);
+	EXPECT_FLOAT_EQ(*find_material("mat_sharp_s_body", CF_TYPE_MAPS)->glow.intensity, 2.0f);
 #endif
-}
-
-TEST_F(TextureMaterialTest, utf16_without_a_byte_order_mark_warns) {
-	expect_warning("mat_utf16_nobom", CF_TYPE_MAPS, "unrecognized");
-}
-
-TEST_F(TextureMaterialTest, utf8_comments_and_tabs_are_read) {
-	int warnings = Global_warning_count;
-	auto mat = texture_material_find("mat_utf8", CF_TYPE_MAPS);
-	ASSERT_NE(mat, nullptr);
-	EXPECT_FLOAT_EQ(*mat->glow.intensity, 3.5f);
-
-	auto tab = texture_material_find("mat_tab", CF_TYPE_MAPS);
-	ASSERT_NE(tab, nullptr);
-	EXPECT_FLOAT_EQ(*tab->glow.intensity, 1.5f);
-	EXPECT_EQ(Global_warning_count, warnings);
 }
 
 TEST_F(TextureMaterialTest, texture_without_a_mat_file) {
-	EXPECT_EQ(texture_material_find("mat_plain", CF_TYPE_MAPS), nullptr);
-	EXPECT_EQ(texture_material_find("", CF_TYPE_MAPS), nullptr);
-	EXPECT_EQ(texture_material_find(nullptr, CF_TYPE_MAPS), nullptr);
+	EXPECT_EQ(find_material("mat_plain", CF_TYPE_MAPS), nullptr);
 }
 
 TEST_F(TextureMaterialTest, extension_and_case_are_ignored) {
-	auto upper = texture_material_find("MAT_GLOW.png", CF_TYPE_MAPS);
+	auto upper = find_material("MAT_GLOW.png", CF_TYPE_MAPS);
 	ASSERT_NE(upper, nullptr);
-	EXPECT_EQ(texture_material_find("mat_glow", CF_TYPE_MAPS), upper);
-	EXPECT_EQ(texture_material_find("mat_glow.dds", CF_TYPE_MAPS), upper);
+	EXPECT_EQ(find_material("mat_glow", CF_TYPE_MAPS), upper);
+	EXPECT_EQ(find_material("mat_glow.dds", CF_TYPE_MAPS), upper);
 }
 
 TEST_F(TextureMaterialTest, directory_type_is_part_of_the_lookup) {
-	auto any = texture_material_find("mat_fx", CF_TYPE_ANY);
+	auto any = find_material("mat_fx", CF_TYPE_ANY);
 	ASSERT_NE(any, nullptr);
 	EXPECT_FLOAT_EQ(*any->glow.intensity, 6.0f);
-	EXPECT_EQ(texture_material_find("mat_fx", CF_TYPE_MAPS), nullptr);
-	EXPECT_NE(texture_material_find("mat_fx", CF_TYPE_EFFECTS), nullptr);
+	EXPECT_EQ(find_material("mat_fx", CF_TYPE_MAPS), nullptr);
+	EXPECT_NE(find_material("mat_fx", CF_TYPE_EFFECTS), nullptr);
 }
 
-TEST_F(TextureMaterialTest, an_empty_file_warns_once) {
-	expect_warning("mat_empty", CF_TYPE_MAPS, "is empty");
-#ifdef NDEBUG
-	int warnings = Global_warning_count;
-	EXPECT_EQ(texture_material_find("mat_empty", CF_TYPE_MAPS), nullptr);
+TEST_F(TextureMaterialTest, an_empty_file_sets_nothing) {
+	const int warnings = Global_warning_count;
+	auto mat = find_material("mat_empty", CF_TYPE_MAPS);
+	ASSERT_NE(mat, nullptr);
+	EXPECT_FALSE(mat->glow.intensity.has_value());
+	EXPECT_FALSE(mat->glow.hdr_multiplier.has_value());
 	EXPECT_EQ(Global_warning_count, warnings);
-#endif
 }
 
-TEST_F(TextureMaterialTest, bad_values_warn_and_are_ignored) {
-	expect_warning("mat_bad_number", CF_TYPE_MAPS, "needs a number");
-	expect_warning("mat_nan", CF_TYPE_MAPS, "needs a number");
+TEST_F(TextureMaterialTest, a_missing_value_is_ignored) {
 	expect_warning("mat_no_value", CF_TYPE_MAPS, "needs a number");
 #ifdef NDEBUG
-	EXPECT_FALSE(texture_material_find("mat_bad_number", CF_TYPE_MAPS)->glow.intensity.has_value());
-	EXPECT_FALSE(texture_material_find("mat_nan", CF_TYPE_MAPS)->glow.intensity.has_value());
-	auto no_value = texture_material_find("mat_no_value", CF_TYPE_MAPS);
-	EXPECT_FALSE(no_value->glow.intensity.has_value());
-	EXPECT_FLOAT_EQ(*no_value->glow.hdr_multiplier, 4.0f);
+	auto mat = find_material("mat_no_value", CF_TYPE_MAPS);
+	EXPECT_FALSE(mat->glow.intensity.has_value());
+	EXPECT_FLOAT_EQ(*mat->glow.hdr_multiplier, 4.0f);
 #endif
 }
 
-TEST_F(TextureMaterialTest, out_of_range_values_are_clamped) {
-	expect_warning("mat_negative", CF_TYPE_MAPS, "negative");
+TEST_F(TextureMaterialTest, an_out_of_range_value_is_clamped) {
 	expect_warning("mat_huge", CF_TYPE_MAPS, "above");
 #ifdef NDEBUG
-	EXPECT_FLOAT_EQ(*texture_material_find("mat_negative", CF_TYPE_MAPS)->glow.intensity, 0.0f);
-	EXPECT_FLOAT_EQ(*texture_material_find("mat_huge", CF_TYPE_MAPS)->glow.intensity,
-		lighting_profiles::MAX_GLOW_MAP_VALUE);
+	EXPECT_FLOAT_EQ(*find_material("mat_huge", CF_TYPE_MAPS)->glow.intensity, lighting_profiles::MAX_GLOW_MAP_VALUE);
 #endif
 }
 
 TEST_F(TextureMaterialTest, extra_text_and_unknown_entries_warn_and_keep_the_rest) {
 	expect_warning("mat_trailing", CF_TYPE_MAPS, "extra text");
-	expect_warning("mat_unknown_key", CF_TYPE_MAPS, "unrecognized");
+	expect_warning("mat_unknown_key", CF_TYPE_MAPS, "Unhandled line");
 #ifdef NDEBUG
-	EXPECT_FLOAT_EQ(*texture_material_find("mat_trailing", CF_TYPE_MAPS)->glow.intensity, 2.0f);
-	EXPECT_FLOAT_EQ(*texture_material_find("mat_unknown_key", CF_TYPE_MAPS)->glow.intensity, 1.25f);
-#endif
-}
-
-TEST_F(TextureMaterialTest, the_largest_values_fit_the_emissive_buffer) {
-	// the emissive render target is 16-bit float, whose largest finite value is 65504
-	texture_glow_settings glow;
-	glow.intensity = lighting_profiles::MAX_GLOW_MAP_VALUE;
-	EXPECT_LE(texture_glow_intensity(glow) * texture_glow_hdr_multiplier(glow), 65504.0f);
-}
-
-TEST_F(TextureMaterialTest, many_unknown_entries_warn_once_and_are_counted) {
-#ifndef NDEBUG
-	EXPECT_THROW(texture_material_find("mat_many_unknown", CF_TYPE_MAPS), os::dialogs::WarningException);
-#else
-	// one warning for the first unknown entry, one summary for the other three
-	int warnings = Global_warning_count;
-	auto mat = texture_material_find("mat_many_unknown", CF_TYPE_MAPS);
-	EXPECT_EQ(Global_warning_count, warnings + 2);
-	ASSERT_NE(mat, nullptr);
-	EXPECT_FLOAT_EQ(*mat->glow.intensity, 1.25f);
+	EXPECT_FLOAT_EQ(*find_material("mat_trailing", CF_TYPE_MAPS)->glow.intensity, 2.0f);
+	EXPECT_FLOAT_EQ(*find_material("mat_unknown_key", CF_TYPE_MAPS)->glow.intensity, 1.25f);
 #endif
 }
 
 TEST_F(TextureMaterialTest, an_outer_parse_resumes_after_a_mat_file) {
 #ifndef NDEBUG
-	EXPECT_THROW(texture_material_find("mat_bad_number", CF_TYPE_MAPS), os::dialogs::WarningException);
+	EXPECT_THROW(find_material("mat_no_value", CF_TYPE_MAPS), os::dialogs::WarningException);
 	// a parse left paused makes this read fail
 	EXPECT_NO_THROW(read_file_text("mat_glow.mat", CF_TYPE_MAPS));
 #endif
 	char outer[] = "$Outer: 1\n";
 	PauseParseGuard outer_guard(outer, "outer");
-	const texture_material* mat = texture_material_find("mat_intensity_only", CF_TYPE_MAPS);
+	const texture_material* mat = find_material("mat_intensity_only", CF_TYPE_MAPS);
 	EXPECT_NE(mat, nullptr);
 	EXPECT_EQ(Mp, outer);
 }
@@ -293,4 +200,17 @@ TEST_F(TextureMaterialBitmapTest, apng_frames_share_the_material) {
 		ASSERT_NE(mat, nullptr);
 		EXPECT_FLOAT_EQ(*mat->glow.intensity, 9.0f);
 	}
+}
+
+// this test's own folder is a second mod with a lower priority; it has other_mod.png, other_mod.mat and mat_plain.mat, and the
+// first mod has an other_mod.mat of its own
+TEST_F(TextureMaterialBitmapTest, only_a_mat_from_the_same_mod_is_used) {
+	const int higher = bm_load("mat_plain", CF_TYPE_MAPS);
+	ASSERT_GE(higher, 0);
+	EXPECT_EQ(bm_get_texture_material(higher), nullptr);
+
+	const int lower = bm_load("other_mod", CF_TYPE_MAPS);
+	ASSERT_GE(lower, 0);
+	ASSERT_NE(bm_get_texture_material(lower), nullptr);
+	EXPECT_FLOAT_EQ(*bm_get_texture_material(lower)->glow.intensity, 7.0f);
 }

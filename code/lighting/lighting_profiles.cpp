@@ -99,28 +99,22 @@ float current_exposure()
 	return _current.exposure;
 }
 
-namespace {
-std::optional<float> checked_glow_value(float value, const char* key, const SCP_string& profile_name)
+std::optional<float> check_glow_map_value(float value, const char* key)
 {
 	if (!std::isfinite(value)) {
-		Warning(LOCATION, "%s in lighting profile %s needs a number.  Ignoring it.", key, profile_name.c_str());
+		error_display(0, "%s needs a number.  Ignoring it.", key);
 		return std::nullopt;
 	}
 	if (value < 0.0f) {
-		Warning(LOCATION, "%s in lighting profile %s is negative; using 0.", key, profile_name.c_str());
+		error_display(0, "%s is negative; using 0.", key);
 		return 0.0f;
 	}
 	if (value > MAX_GLOW_MAP_VALUE) {
-		Warning(LOCATION,
-			"%s in lighting profile %s is above %d; using that.",
-			key,
-			profile_name.c_str(),
-			static_cast<int>(MAX_GLOW_MAP_VALUE));
+		error_display(0, "%s is above %d; using that.", key, fl2i(MAX_GLOW_MAP_VALUE));
 		return MAX_GLOW_MAP_VALUE;
 	}
 	return value;
 }
-} // namespace
 
 float current_glow_map_intensity()
 {
@@ -514,12 +508,12 @@ void profile::parse(const char* filename, const SCP_string& profile_name, const 
 		float glow_value;
 		if (parse_optional_float_into("$Glow Map Intensity:", &glow_value)) {
 			parsed = true;
-			if (auto checked = checked_glow_value(glow_value, "$Glow Map Intensity:", profile_name))
+			if (const auto checked = check_glow_map_value(glow_value, "$Glow Map Intensity:"))
 				glow_map_intensity = *checked;
 		}
 		if (parse_optional_float_into("$Glow Map HDR Multiplier:", &glow_value)) {
 			parsed = true;
-			if (auto checked = checked_glow_value(glow_value, "$Glow Map HDR Multiplier:", profile_name))
+			if (const auto checked = check_glow_map_value(glow_value, "$Glow Map HDR Multiplier:"))
 				glow_map_hdr_multiplier = *checked;
 		}
 

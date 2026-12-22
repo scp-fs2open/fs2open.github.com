@@ -109,8 +109,19 @@ const piecewise_power_curve_values& current_piecewise_values();
 piecewise_power_curve_intermediates current_piecewise_intermediates();
 piecewise_power_curve_intermediates calc_intermediates(piecewise_power_curve_values input);
 float current_exposure();
-// keeps glow within the 16-bit float emissive buffer: 100 x a default HDR multiplier of 200 is 20,000, under 65,504
+// caps the values a mod sets; an HDR multiplier derived from the intensity can be twice as high
 constexpr float MAX_GLOW_MAP_VALUE = 100.0f;
+static_assert(MAX_GLOW_MAP_VALUE * (2.0f * MAX_GLOW_MAP_VALUE) < 65504.0f, "The brightest glow must fit the 16-bit float emissive buffer!");
+
+/**
+ * @brief Checks a glow value that was just parsed, with a warning if it can't be used as written
+ *
+ * @param value The parsed value
+ * @param key The option it was given for
+ *
+ * @returns The value within 0 and MAX_GLOW_MAP_VALUE, or nullopt if it isn't a number
+ */
+std::optional<float> check_glow_map_value(float value, const char* key);
 
 float current_glow_map_intensity();
 float current_glow_map_hdr_multiplier(float intensity);

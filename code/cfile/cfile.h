@@ -394,9 +394,10 @@ struct CFileLocation {
 // Output: pack_filename - Absolute path and filename of this file.   Could be a packfile or the actual file.
 //         size        - File size
 //         offset      - Offset into pack file.  0 if not a packfile.
+//         same_mod_as - If set, only finds files from the same mod as this one; a mod's loose files and packfiles count as one mod.
 // Returns: If not found returns 0.
 CFileLocation cf_find_file_location(const char* filespec, int pathtype,
-                                    uint32_t location_flags = CF_LOCATION_ALL);
+                                    uint32_t location_flags = CF_LOCATION_ALL, const CFileLocation* same_mod_as = nullptr);
 
 struct CFileLocationExt : public CFileLocation {
 	int extension_index = -1;

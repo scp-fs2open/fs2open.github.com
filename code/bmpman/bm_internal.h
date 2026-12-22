@@ -11,9 +11,9 @@
 
 #include "bmpman/bmpman.h"
 
-struct texture_material;
-
 #include <array>
+
+struct texture_material;
 
 /**
  * @brief Container class for graphics API specific bitmap data

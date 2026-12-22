@@ -4,98 +4,68 @@
 #include "lighting/lighting_profiles.h"
 #include "parse/parselo.h"
 
-#include <cmath>
-
 namespace {
 
-// Misses are stored as nullopt so each name is read once; node-based, so bitmap entries can keep pointers into it
-SCP_unordered_map<SCP_string, std::optional<texture_material>, SCP_string_lcase_hash, SCP_string_lcase_equal_to>
-	Texture_materials;
+// Keyed by where the file is; node-based, so bitmap entries can keep pointers into it
+SCP_unordered_map<SCP_string, texture_material> Texture_materials;
 
 constexpr int MAX_MAT_FILE_LEN = 1024 * 1024;
 
-void mat_warning(const SCP_string& text)
+void parse_glow_value(std::optional<float>& target, const char* key)
 {
-	Warning(LOCATION, "%s", text.c_str());
-}
-
-bool at_line_end()
-{
-	ignore_gray_space();
-	return *Mp == '\0' || *Mp == EOLN || *Mp == CARRIAGE_RETURN || *Mp == ';';
-}
-
-std::optional<float> parse_glow_value(const char* filename, const char* key, SCP_vector<SCP_string>& warnings)
-{
-	ignore_gray_space();
-	const char* start = Mp;
-	while (*Mp != '\0' && !is_white_space(*Mp) && *Mp != ';')
-		Mp++;
-	const SCP_string text(start, Mp - start);
-
-	char* end = nullptr;
-	const float value = strtof(text.c_str(), &end);
-	if (text.empty() || *end != '\0' || !std::isfinite(value)) {
-		warnings.push_back(SCP_string(filename) + ": " + key + " needs a number, not '" + text + "'.  Ignoring it.");
-		return std::nullopt;
-	}
-	if (!at_line_end())
-		warnings.push_back(SCP_string(filename) + ": extra text after " + key + " " + text + ".  Ignoring the extra text.");
-
-	if (value < 0.0f) {
-		warnings.push_back(SCP_string(filename) + ": " + key + " is negative; using 0.");
-		return 0.0f;
-	}
-	if (value > lighting_profiles::MAX_GLOW_MAP_VALUE) {
-		warnings.push_back(SCP_string(filename) + ": " + key + " is above " +
-					std::to_string(static_cast<int>(lighting_profiles::MAX_GLOW_MAP_VALUE)) + "; using that.");
-		return lighting_profiles::MAX_GLOW_MAP_VALUE;
-	}
-	return value;
-}
-
-void parse_texture_material(const char* filename, texture_material& mat, SCP_vector<SCP_string>& warnings)
-{
-	int unknown = 0;
-	// each pass consumes at least one character, so the file length bounds the loop
-	for (int pass = 0; !check_for_eof(); pass++) {
-		if (pass > MAX_MAT_FILE_LEN) {
-			warnings.push_back(SCP_string(filename) + ": stopped reading after " + std::to_string(pass) + " entries.");
-			break;
-		}
-
-		if (*Mp == ';') {
-			advance_to_eoln(nullptr);
-			continue;
-		}
-
-		if (optional_string("$Glow Map Intensity:")) {
-			mat.glow.intensity = parse_glow_value(filename, "$Glow Map Intensity:", warnings);
-		} else if (optional_string("$Glow Map HDR Multiplier:")) {
-			mat.glow.hdr_multiplier = parse_glow_value(filename, "$Glow Map HDR Multiplier:", warnings);
-		} else if (unknown++ == 0) {
-			warnings.push_back(SCP_string(filename) + ": unrecognized entry [" + next_tokens() + "].  Ignoring it.");
-		}
+	float value;
+	if (stuff_float(&value, true) != 2)
+	{
+		error_display(0, "%s needs a number.  Ignoring it.", key);
 		advance_to_eoln(nullptr);
+		return;
 	}
+	target = lighting_profiles::check_glow_map_value(value, key);
 
-	if (unknown > 1)
-		warnings.push_back(SCP_string(filename) + ": " + std::to_string(unknown - 1) + " more unrecognized entries ignored.");
+	SCP_string extra;
+	stuff_string(extra, F_RAW);
+	if (!extra.empty())
+		error_display(0, "Ignoring extra text after %s\n\t%s", key, extra.c_str());
+}
+
+void parse_texture_material(texture_material& mat)
+{
+	while (!check_for_eof())
+	{
+		if (optional_string("$Glow Map Intensity:"))
+		{
+			parse_glow_value(mat.glow.intensity, "$Glow Map Intensity:");
+		}
+		else if (optional_string("$Glow Map HDR Multiplier:"))
+		{
+			parse_glow_value(mat.glow.hdr_multiplier, "$Glow Map HDR Multiplier:");
+		}
+		else
+		{
+			SCP_string line;
+			stuff_string(line, F_RAW);
+			error_display(0, "Unhandled line in texture material\n\t%s", line.c_str());
+		}
+	}
 }
 
 // Read like an .eff file, so .mat files follow the same encoding rules
-bool read_texture_material(const char* filename, int dir_type, texture_material& mat)
+void read_texture_material(CFILE* cfp, const char* filename, texture_material& mat)
 {
-	CFILE* cfp = cfopen(filename, "rb", dir_type);
-	if (cfp == nullptr)
-		return false;
 	const int file_len = cfilelength(cfp);
-	cfclose(cfp);
 
-	if (file_len <= 0 || file_len > MAX_MAT_FILE_LEN) {
-		mat_warning(SCP_string(filename) + " is empty or larger than " + std::to_string(MAX_MAT_FILE_LEN) +
-					" bytes.  Ignoring it.");
-		return false;
+	// an empty file sets nothing, but the parser would reject it
+	if (file_len <= 0)
+	{
+		cfclose(cfp);
+		return;
+	}
+
+	if (file_len > MAX_MAT_FILE_LEN)
+	{
+		cfclose(cfp);
+		Warning(LOCATION, "%s is larger than %d bytes.  Ignoring it.", filename, MAX_MAT_FILE_LEN);
+		return;
 	}
 
 	// encrypted text unpacks 7 bytes into 8, and processing can turn one character into two
@@ -103,53 +73,46 @@ bool read_texture_material(const char* filename, int dir_type, texture_material&
 	SCP_vector<char> text_raw(raw_len, '\0');
 	SCP_vector<char> text(raw_len * 2, '\0');
 
-	// our own warnings wait until the outer parse is restored, since a debug build can exit from the warning dialog
-	SCP_vector<SCP_string> warnings;
-	bool ok = true;
-	try {
+	try
+	{
 		PauseParseGuard guard(text.data(), filename);
-		read_file_text(filename, dir_type, text.data(), text_raw.data());
-		parse_texture_material(filename, mat, warnings);
-	} catch (const parse::ParseException& e) {
-		mprintf(("TEXTURE MATERIAL: Unable to parse '%s'!  Error message = %s.\n", filename, e.what()));
-		ok = false;
+		read_raw_file_text(cfp, filename, text_raw.data());
+		process_raw_file_text(text.data(), text_raw.data());
+		parse_texture_material(mat);
 	}
-
-	for (const auto& warning : warnings)
-		mat_warning(warning);
-
-	return ok;
+	catch (const parse::ParseException& e)
+	{
+		mprintf(("TEXTURE MATERIAL: Unable to parse '%s'!  Error message = %s.\n", filename, e.what()));
+	}
 }
 
 } // namespace
 
-const texture_material* texture_material_find(const char* texture_filename, int dir_type)
+const texture_material* texture_material_find(const char* texture_filename, int dir_type, const CFileLocation& texture)
 {
-	if (texture_filename == nullptr || *texture_filename == '\0')
-		return nullptr;
-
 	SCP_string name = texture_filename;
-	const auto dot = name.rfind('.');
-	if (dot != SCP_string::npos)
-		name.erase(dot);
+	drop_extension(name);
 	name += ".mat";
 
-	const auto key = name + '|' + std::to_string(dir_type);
+	// another mod's settings weren't made for this texture
+	const auto location = cf_find_file_location(name.c_str(), dir_type, CF_LOCATION_ALL, &texture);
+	if (!location.found)
+		return nullptr;
+
+	const auto key = location.full_name + '|' + std::to_string(location.offset);
 	const auto found = Texture_materials.find(key);
 	if (found != Texture_materials.end())
-		return found->second ? &*found->second : nullptr;
+		return &found->second;
 
-	auto& entry = Texture_materials[key];
-	if (!cf_exists_full(name.c_str(), dir_type))
+	CFILE* cfp = cfopen_special(location, "rb", dir_type);
+	if (cfp == nullptr)
 		return nullptr;
 
 	texture_material mat;
-	if (!read_texture_material(name.c_str(), dir_type, mat))
-		return nullptr;
+	read_texture_material(cfp, name.c_str(), mat);
 
-	mprintf(("TEXTURE MATERIAL: Using '%s'\n", name.c_str()));
-	entry = mat;
-	return &*entry;
+	mprintf(("TEXTURE MATERIAL: Using '%s' from '%s'\n", name.c_str(), location.full_name.c_str()));
+	return &Texture_materials.emplace(key, mat).first->second;
 }
 
 void texture_material_reset()
