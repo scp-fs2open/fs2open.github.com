@@ -8034,7 +8034,12 @@ void send_non_homing_fired_packet(ship* shipp, int banks_or_number_of_missiles_f
 	ADD_FLOAT(player_ship_angles.h);
 	ADD_FLOAT(player_ship_angles.p);
 
-	multi_io_send(Net_player, data, packet_size);
+	// a lost gun shot is one of many, but a lost missile is worth sending again
+	if (secondary) {
+		multi_io_send_reliable(Net_player, data, packet_size);
+	} else {
+		multi_io_send(Net_player, data, packet_size);
+	}
 }
 
 void process_non_homing_fired_packet(ubyte* data, header* hinfo)
