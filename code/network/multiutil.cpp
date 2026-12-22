@@ -1235,7 +1235,7 @@ void multi_apply_ship_status(net_player *p,button_info *bi,int locally)
 	Multi_button_info_ok=0;
 }
 
-button_info Multi_ship_status_bi;
+static button_info Multi_ship_status_bi;
 
 // Keys that change only the player's own shields and energy, so a client can apply them before the server does.
 static const int Client_ship_keys[] = {

@@ -401,33 +401,11 @@ int Dead_key_set[] = {
 	VR_RECENTER
 };
 
-int Critical_key_set[] = {	
-	CYCLE_NEXT_PRIMARY,		
-	CYCLE_PREV_PRIMARY,				
-	CYCLE_SECONDARY,			
-	CYCLE_NUM_MISSLES,			
-	INCREASE_WEAPON,			
-	DECREASE_WEAPON,	
-	INCREASE_SHIELD,			
-	DECREASE_SHIELD,			
-	INCREASE_ENGINE,			
-	DECREASE_ENGINE,			
-	ETS_EQUALIZE,
-	SHIELD_EQUALIZE,			
-	SHIELD_XFER_TOP,			
-	SHIELD_XFER_BOTTOM,			
-	SHIELD_XFER_LEFT,			
-	SHIELD_XFER_RIGHT,			
-	XFER_SHIELD,			
-	XFER_LASER,			
-};
-
 int Ignored_keys[CCFG_MAX];
 
 // set sizes of the key sets automatically
 int Normal_key_set_size = sizeof(Normal_key_set) / sizeof(int);
 int Dead_key_set_size = sizeof(Dead_key_set) / sizeof(int);
-int Critical_key_set_size = sizeof(Critical_key_set) / sizeof(int);
 
 // --------------------------------------------------------------
 // routine to process keys used only for debugging

@@ -4448,12 +4448,13 @@ void process_ship_status_packet(ubyte *data, header *hinfo)
 				send_ship_status_packet(&Net_players[player_num], &echo, unique_id);
 			}
 			
-			// apply the button presses to his ship as normal
-			multi_apply_ship_status(&Net_players[player_num], &bi, 0);
-
-			// the next client update confirms this packet, so it has to show what a transfer took
+			// a press can arrive after the mission has ended and his ship is gone
 			const int shipnum = multi_get_player_ship(player_num);
 			if (shipnum >= 0) {
+				// apply the button presses to his ship as normal
+				multi_apply_ship_status(&Net_players[player_num], &bi, 0);
+
+				// the next client update confirms this packet, so it has to show what a transfer took
 				ship_move_ets_transfer_buffers(&Ships[shipnum], &Objects[Ships[shipnum].objnum], 0.0f);
 			}
 		} 

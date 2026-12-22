@@ -230,7 +230,7 @@ class player;
 #define SECONDARY_FIRED_PLR		0xA1		// fired a secondary weapon (player ship)
 #define COUNTERMEASURE_FIRED		0xA2		// countermeasure was fired
 #define FIRE_TURRET_WEAPON			0xA3		// a turret weapon was fired
-#define SHIP_STATUS_CHANGE       0xA4     // any of the relevant ship status buttons have been hit (need ack from server)
+#define SHIP_STATUS_CHANGE       0xA4     // any of the relevant ship status buttons have been hit
 #define PLAYER_ORDER_PACKET      0xA5     // ship and wing commands sent from client to server
 #define AI_INFO_UPDATE				0xA6		// update ai information for the given ship
 #define CAMPAIGN_UPDATE				0xA7		// one of several campaign informational packets
