@@ -28,6 +28,7 @@ namespace {
 
 lens_flare_tuning Tuning;
 lens_overrides Overrides;
+lens_strength_factors Strength_factors;
 
 // The lowest usable hdr_headroom. It prevents a division by zero.
 constexpr float MIN_HDR_HEADROOM = 0.01f;
@@ -69,6 +70,7 @@ UI_TIMESTAMP Sun_visibility_stamp;
 // The default can be named before the lens is defined, so it stays a name until all tables are read
 SCP_string Default_lens_name;
 int Default_lens = -1;
+int Mission_lens = -1;
 std::optional<int> Lab_lens;
 
 // The draws point into Frame_data
@@ -187,7 +189,48 @@ bool project_source(const flare_source& src, const film_gate& gate, float efl, f
 
 } // namespace
 
+const std::array<lens_mission_field<lens_aperture>, 19> Lens_aperture_mission_fields = {{
+	{"+Rotation:", [](lens_aperture& ap) -> float& { return ap.rotation; }},
+	{"+Curvature:", [](lens_aperture& ap) -> float& { return ap.curvature; }},
+	{"+Softness:", [](lens_aperture& ap) -> float& { return ap.softness; }},
+	{"+Grating Strength:", [](lens_aperture& ap) -> float& { return ap.grating.strength; }},
+	{"+Grating Density:", [](lens_aperture& ap) -> float& { return ap.grating.density; }},
+	{"+Grating Length:", [](lens_aperture& ap) -> float& { return ap.grating.length; }},
+	{"+Grating Width:", [](lens_aperture& ap) -> float& { return ap.grating.width; }},
+	{"+Grating Softness:", [](lens_aperture& ap) -> float& { return ap.grating.softness; }},
+	{"+Scratches Strength:", [](lens_aperture& ap) -> float& { return ap.scratches.strength; }},
+	{"+Scratches Density:", [](lens_aperture& ap) -> float& { return ap.scratches.density; }},
+	{"+Scratches Length:", [](lens_aperture& ap) -> float& { return ap.scratches.length; }},
+	{"+Scratches Width:", [](lens_aperture& ap) -> float& { return ap.scratches.width; }},
+	{"+Scratches Rotation:", [](lens_aperture& ap) -> float& { return ap.scratches.rotation; }},
+	{"+Scratches Rotation Variation:", [](lens_aperture& ap) -> float& { return ap.scratches.rotation_variation; }},
+	{"+Scratches Softness:", [](lens_aperture& ap) -> float& { return ap.scratches.softness; }},
+	{"+Dust Strength:", [](lens_aperture& ap) -> float& { return ap.dust.strength; }},
+	{"+Dust Density:", [](lens_aperture& ap) -> float& { return ap.dust.density; }},
+	{"+Dust Radius:", [](lens_aperture& ap) -> float& { return ap.dust.radius; }},
+	{"+Dust Softness:", [](lens_aperture& ap) -> float& { return ap.dust.softness; }},
+}};
+
+const std::array<lens_mission_field<lens_anamorphic>, 4> Lens_anamorphic_mission_fields = {{
+	{"+Squeeze:", [](lens_anamorphic& an) -> float& { return an.squeeze; }},
+	{"+Streak Strength:", [](lens_anamorphic& an) -> float& { return an.streak.strength; }},
+	{"+Streak Length:", [](lens_anamorphic& an) -> float& { return an.streak.length; }},
+	{"+Streak Thickness:", [](lens_anamorphic& an) -> float& { return an.streak.thickness; }},
+}};
+
 lens_overrides& lens_flare_overrides() { return Overrides; }
+
+lens_strength_factors& lens_flare_strength_factors() { return Strength_factors; }
+
+lens_settings lens_flare_effective_settings(int lens_idx)
+{
+	lens_settings s = lens_flare_resolve_settings(lens_idx, Overrides);
+	s.intensity *= Strength_factors.intensity;
+	s.ghost_brightness *= Strength_factors.ghost_brightness;
+	s.starburst_brightness *= Strength_factors.starburst_brightness;
+	s.starburst_scale *= Strength_factors.starburst_scale;
+	return s;
+}
 
 lens_settings lens_flare_resolve_settings(int lens_idx, const lens_overrides& overrides)
 {
@@ -285,6 +328,7 @@ void lens_flare_init()
 			Warning(LOCATION, "$Default Lens: names '%s', which no lens table defines.", Default_lens_name.c_str());
 		}
 	}
+	Mission_lens = Default_lens;
 
 	mprintf(("Lens flares: %d lens system(s) loaded, default lens '%s'\n", sz2i(Lens_systems.size()),
 		lens_flare_default_name()));
@@ -325,10 +369,39 @@ const char* lens_flare_default_name()
 	return SCP_vector_inbounds(Lens_systems, Default_lens) ? Lens_systems[Default_lens].name.c_str() : "";
 }
 
+bool lens_flare_switch_to(const char* lens_name, bool warn)
+{
+	if (lens_name == nullptr || *lens_name == '\0' || !stricmp(lens_name, LENS_NAME_DEFAULT)) {
+		Mission_lens = Default_lens;
+		return true;
+	}
+	if (!stricmp(lens_name, LENS_NAME_NONE)) {
+		Mission_lens = -1;
+		return true;
+	}
+
+	Mission_lens = lens_flare_lookup(lens_name);
+	if (Mission_lens >= 0) {
+		return true;
+	}
+
+	Mission_lens = Default_lens;
+	if (warn) {
+		Warning(LOCATION, "No lens system named '%s' is defined in lens_flares.tbl; using the default lens.",
+			lens_name);
+	}
+	return false;
+}
+
 int lens_flare_active_lens()
 {
-	int lens_idx = Lab_lens.value_or(Default_lens);
+	int lens_idx = Lab_lens.value_or(Mission_lens);
 	return SCP_vector_inbounds(Lens_systems, lens_idx) ? lens_idx : -1;
+}
+
+const char* lens_flare_mission_lens_name()
+{
+	return SCP_vector_inbounds(Lens_systems, Mission_lens) ? Lens_systems[Mission_lens].name.c_str() : "";
 }
 
 void lens_flare_set_lab_lens(int lens_idx)
@@ -401,8 +474,10 @@ void lens_flare_prime_textures()
 
 void lens_flare_reset_for_level()
 {
+	Mission_lens = Default_lens;
 	lens_flare_clear_lab_lens();
 	Overrides.clear();
+	Strength_factors = lens_strength_factors();
 	Tuning = lens_flare_tuning();
 	Logged_lens = -2;
 
@@ -424,8 +499,8 @@ bool lens_flare_aperture_edit_pending() { return Aperture_dirty; }
 namespace {
 
 // Each emit_* function writes one kind of quad. See lens_flare_instance_data for the meaning of
-// the fields. Read the prescription from the lens, and everything that lens_overrides can
-// replace from the settings.
+// the fields. Read the prescription from the lens, and everything that a mission can override
+// from the settings.
 
 void instance_init(generic_data::lens_flare_instance_data& inst, float kind)
 {
@@ -466,8 +541,8 @@ void emit_starburst(generic_data::lens_flare_instance_data& inst, const lens_sys
 	const float halfext = MAX(set.starburst_scale, 0.0f) * lens.sensor_width * 0.12f;
 
 	// The tabled $Intensity: calibrates the ghosts for the glass and the coating of the lens. The
-	// starburst depends on neither, so remove that calibration here. An override of the
-	// intensity still scales the starburst.
+	// starburst depends on neither, so remove that calibration here. An intensity from a sexp or
+	// a mission still scales the starburst.
 	const float calibration = (lens.intensity > 0.0f) ? LENS_DEFAULT_INTENSITY / lens.intensity : 1.0f;
 
 	for (int k = 0; k < 3; k++) {
@@ -612,7 +687,7 @@ void lens_flare_frame_update(bool draw_suns)
 	}
 	const lens_system& lens = Lens_systems[lens_idx];
 
-	const lens_settings settings = lens_flare_resolve_settings(lens_idx, Overrides);
+	const lens_settings settings = lens_flare_effective_settings(lens_idx);
 
 	film_gate gate;
 	gate.clip_w = i2fl(gr_screen.clip_width);

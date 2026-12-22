@@ -414,7 +414,7 @@ TEST_F(LensFlareTableTest, LensChangeWithTheSameIrisKeepsTheTextures)
 	EXPECT_NE(lens_flare_get_texture_generation(), tabled);
 }
 
-// The table of this test declares a $Default Lens:, and the shipped table does not.
+// The table of this fixture declares a $Default Lens:, and the shipped table does not.
 class LensFlareDefaultLensTest : public test::FSTestFixture {
   public:
 	LensFlareDefaultLensTest() : test::FSTestFixture(INIT_CFILE)
@@ -437,11 +437,41 @@ class LensFlareDefaultLensTest : public test::FSTestFixture {
 	}
 };
 
-TEST_F(LensFlareDefaultLensTest, TheDefaultLensIsMounted)
+// An empty name takes the declared default. LENS_NAME_NONE is "no flares", and does not take it.
+TEST_F(LensFlareDefaultLensTest, NameVocabularyDistinguishesDefaultFromNone)
 {
 	const int declared = lens_flare_lookup("default_test_lens");
 	ASSERT_GE(declared, 0) << "the modular *-lens.tbm was not picked up at all";
-	EXPECT_STREQ(lens_flare_default_name(), "default_test_lens");
+	ASSERT_STREQ(lens_flare_default_name(), "default_test_lens");
+
+	// no opinion -> the declared default
+	lens_flare_switch_to("");
+	EXPECT_EQ(lens_flare_active_lens(), declared);
+	lens_flare_switch_to(nullptr);
+	EXPECT_EQ(lens_flare_active_lens(), declared);
+
+	// ...and the default asked for by name is the same thing
+	lens_flare_switch_to(LENS_NAME_DEFAULT);
+	EXPECT_EQ(lens_flare_active_lens(), declared);
+
+	// <none> is the one answer that survives a declared default
+	lens_flare_switch_to(LENS_NAME_NONE);
+	EXPECT_EQ(lens_flare_active_lens(), -1) << "<none> must not fall back to $Default Lens:";
+
+	// the sentinels are case-insensitive, like every other name here
+	lens_flare_switch_to("<NONE>");
+	EXPECT_EQ(lens_flare_active_lens(), -1);
+	lens_flare_switch_to("<Default>");
+	EXPECT_EQ(lens_flare_active_lens(), declared);
+
+	// (An unknown name also falls back to the default, but it warns on the way and
+	// the test harness turns Warning() into a thrown exception, so that path can't
+	// be exercised from here.)
+
+	// leaving the mission re-arms the default, not "no lens"
+	lens_flare_switch_to(LENS_NAME_NONE);
+	ASSERT_EQ(lens_flare_active_lens(), -1);
+	lens_flare_reset_for_level();
 	EXPECT_EQ(lens_flare_active_lens(), declared);
 }
 
@@ -568,6 +598,9 @@ TEST_F(LensFlareTableTest, EveryOverrideReachesTheResolvedSettings)
 {
 	const int idx = lens_flare_lookup("tessar_50mm");
 	ASSERT_GE(idx, 0);
+	lens_flare_switch_to("tessar_50mm");
+	ASSERT_EQ(lens_flare_active_lens(), idx);
+
 	const lens_system* lens = lens_flare_get_system(idx);
 	ASSERT_NE(lens, nullptr);
 	const lens_settings tabled = lens_flare_resolve_settings(idx, lens_flare_overrides());
@@ -635,23 +668,38 @@ TEST_F(LensFlareTableTest, EveryOverrideReachesTheResolvedSettings)
 	EXPECT_FLOAT_EQ(after.starburst_brightness, tabled.starburst_brightness);
 }
 
-TEST_F(LensFlareTableTest, ALabLensHasPriorityUntilTheNextLevel)
+// The mounted lens stays until a level change, and a lab lens has priority over it.
+TEST_F(LensFlareTableTest, MountingAndOverridingTheCameraLens)
 {
+	const int tessar = lens_flare_lookup("tessar_50mm");
 	const int angenieux = lens_flare_lookup("angenieux_100mm");
+	ASSERT_GE(tessar, 0);
 	ASSERT_GE(angenieux, 0);
 
 	// The shipped table declares no default
 	EXPECT_STREQ(lens_flare_default_name(), "");
+	lens_flare_switch_to("");
 	EXPECT_EQ(lens_flare_active_lens(), -1);
+	lens_flare_switch_to(LENS_NAME_NONE);
+	EXPECT_EQ(lens_flare_active_lens(), -1);
+
+	lens_flare_switch_to("tessar_50mm");
+	EXPECT_EQ(lens_flare_active_lens(), tessar);
+	EXPECT_STREQ(lens_flare_mission_lens_name(), "tessar_50mm");
 
 	lens_flare_set_lab_lens(angenieux);
 	EXPECT_EQ(lens_flare_active_lens(), angenieux);
+	EXPECT_STREQ(lens_flare_mission_lens_name(), "tessar_50mm");
+	lens_flare_set_lab_lens(-1);
+	EXPECT_EQ(lens_flare_active_lens(), -1) << "a -1 override means 'no flares', not 'no override'";
 	lens_flare_clear_lab_lens();
-	EXPECT_EQ(lens_flare_active_lens(), -1);
+	EXPECT_EQ(lens_flare_active_lens(), tessar);
 
+	// leaving the mission unmounts the lens and drops the lab override
 	lens_flare_set_lab_lens(angenieux);
 	lens_flare_reset_for_level();
 	EXPECT_EQ(lens_flare_active_lens(), -1);
+	EXPECT_STREQ(lens_flare_mission_lens_name(), "");
 }
 
 // ---- +override in a *-lens.tbm ----

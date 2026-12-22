@@ -4,6 +4,8 @@
 
 #include "AbstractDialogModel.h"
 
+#include "graphics/lens_flare.h"
+#include "missioneditor/common.h"
 #include "starfield/starfield.h"
 #include <globalincs/linklist.h>
 
@@ -182,7 +184,25 @@ class BackgroundEditorDialogModel : public AbstractDialogModel {
 	static SCP_string getLightingProfileName();
 	void setLightingProfileName(const SCP_string& name);
 
+	const SCP_vector<camera_lens_option>& getCameraLensOptions() const;
+	int getCameraLensIndex() const;
+	void setCameraLensIndex(int index);
+
+	// The look of the mounted lens with the overrides of the mission, thus the values that are in force
+	static graphics::lens_settings getLensSettings();
+	static const graphics::lens_overrides& getLensOverrides();
+	void setLensOverrides(const graphics::lens_overrides& overrides);
+	void resetLensSettings();
+
+	// Without a mounted lens, the overrides have no visible effect
+	static bool getLensMounted();
+
   private:
+	void applyLensOverridesToViewport();
+
+	SCP_vector<camera_lens_option> _cameraLensOptions;
+	int _cameraLensIndex = 0;
+
 	void initializeData();
 	void refreshBackgroundPreview();
 	static background_t& getActiveBackground();

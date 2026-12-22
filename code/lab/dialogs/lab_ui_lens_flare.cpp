@@ -57,7 +57,7 @@ void LabUi::build_lens_aperture_options(graphics::lens_aperture& ap)
 		TextDisabled("Grating/scratches/dust add off-axis energy, which the");
 		TextDisabled("starburst normalizes against -- expect the core to dim");
 		TextDisabled("as they come up. Changes are undone on table reload and");
-		TextDisabled("whenever the background changes.");
+		TextDisabled("whenever the background changes (same as set-lens-* sexps).");
 	}
 
 	if (changed) {
@@ -68,6 +68,8 @@ void LabUi::build_lens_aperture_options(graphics::lens_aperture& ap)
 
 void LabUi::build_lens_flare_options()
 {
+	// The settings do not include the factors of set-lens-flare-strength. The controls write the values
+	// back as overrides, and the factors would then apply two times.
 	const int active_lens = graphics::lens_flare_active_lens();
 	auto& overrides = graphics::lens_flare_overrides();
 	graphics::lens_settings settings = graphics::lens_flare_resolve_settings(active_lens, overrides);
@@ -99,20 +101,20 @@ void LabUi::build_lens_flare_options()
 	Separator();
 	const auto lab_lens = graphics::lens_flare_get_lab_lens();
 
-	const char* default_lens_name = graphics::lens_flare_default_name();
-	SCP_string default_label = "Default (";
-	default_label += (*default_lens_name != '\0') ? default_lens_name : "none";
-	default_label += ")";
+	const char* mission_lens_name = graphics::lens_flare_mission_lens_name();
+	SCP_string mission_label = "Mission default (";
+	mission_label += (*mission_lens_name != '\0') ? mission_lens_name : "none";
+	mission_label += ")";
 
 	const auto* active_system = graphics::lens_flare_get_system(active_lens);
-	const char* preview = default_label.c_str();
+	const char* preview = mission_label.c_str();
 	if (lab_lens) {
 		preview = (active_system != nullptr) ? active_system->name.c_str() : "None";
 	}
 
 	with_Combo("Camera lens", preview)
 	{
-		if (Selectable(default_label.c_str(), !lab_lens)) {
+		if (Selectable(mission_label.c_str(), !lab_lens)) {
 			graphics::lens_flare_clear_lab_lens();
 		}
 		if (Selectable("None", lab_lens && *lab_lens < 0)) {

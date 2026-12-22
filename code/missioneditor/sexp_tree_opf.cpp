@@ -18,6 +18,7 @@
 #include "model/model.h"
 #include "sound/ds.h"
 #include "hud/hud.h"
+#include "graphics/lens_flare.h"
 #include "graphics/software/FontManager.h"
 #include "hud/hudsquadmsg.h"
 #include "controlconfig/controlsconfig.h"
@@ -1160,6 +1161,18 @@ sexp_list_item *SexpTreeOPF::get_listing_opf_post_effect()
 		head.add_data(ppe_name.c_str());
 	}
 	head.add_data("lightshafts");
+
+	return head.next;
+}
+
+sexp_list_item *SexpTreeOPF::get_listing_opf_lens_system()
+{
+	sexp_list_item head;
+
+	int selected;
+	for (const auto& option : get_camera_lens_options("", &selected)) {
+		head.add_data(option.token.empty() ? LENS_NAME_DEFAULT : option.token.c_str());
+	}
 
 	return head.next;
 }
@@ -2340,6 +2353,10 @@ sexp_list_item *SexpTreeOPF::get_listing_opf(int opf, int parent_node, int arg_i
 			list = get_listing_opf_post_effect();
 			break;
 
+		case OPF_LENS_SYSTEM:
+			list = get_listing_opf_lens_system();
+			break;
+
 		case OPF_FONT:
 			list = get_listing_opf_font();
 			break;
@@ -2606,6 +2623,7 @@ int SexpTreeOPF::query_default_argument_available(int op, int i) const
 		case OPF_TURRET_TARGET_ORDER:
 		case OPF_TURRET_TYPE:
 		case OPF_POST_EFFECT:
+		case OPF_LENS_SYSTEM:
 		case OPF_TARGET_PRIORITIES:
 		case OPF_ARMOR_TYPE:
 		case OPF_DAMAGE_TYPE:
@@ -3229,6 +3247,10 @@ int SexpTreeOPF::get_default_value(sexp_list_item* item, int op, int i) const
 
 		case OPF_POST_EFFECT:
 			str = "<Effect Name>";
+			break;
+
+		case OPF_LENS_SYSTEM:
+			str = LENS_NAME_DEFAULT;
 			break;
 
 		case OPF_CUSTOM_HUD_GAUGE:
