@@ -144,8 +144,8 @@ void multi_client_reapply_ship_keys(ushort server_ets);
 
 /**
  * @brief Keeps a client's key packet until multi_server_apply_ship_keys()
- * @param[in] start_banks The weapon banks the client had selected before the first key
- * @param[in] end_banks The weapon banks the client had selected after the last key
+ * @param[in] start_banks The weapon banks the client had selected before the key
+ * @param[in] end_banks The weapon banks the client had selected after the key
  */
 void multi_server_receive_ship_keys(int player_num, int button_packet, const button_info& bi, ubyte start_banks, ubyte end_banks);
 

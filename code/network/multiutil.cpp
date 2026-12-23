@@ -1276,10 +1276,12 @@ static ubyte pack_weapon_banks(const ship* shipp)
 {
 	const auto& swp = shipp->weapons;
 	int banks = (std::max(swp.current_primary_bank, 0) & 3) | ((std::max(swp.current_secondary_bank, 0) & 3) << 3);
-	if (shipp->flags[Ship::Ship_Flags::Primary_linked]) {
+	if (shipp->flags[Ship::Ship_Flags::Primary_linked])
+	{
 		banks |= 1 << 2;
 	}
-	if (shipp->flags[Ship::Ship_Flags::Secondary_dual_fire]) {
+	if (shipp->flags[Ship::Ship_Flags::Secondary_dual_fire])
+	{
 		banks |= 1 << 5;
 	}
 	return static_cast<ubyte>(banks);
@@ -1302,7 +1304,8 @@ static void select_weapon_banks(ship* shipp, ubyte banks)
 
 	// when the server has emptied a bank and moved on, the client may not know yet
 	if (secondary_bank < swp.num_secondary_banks && secondary_bank != swp.current_secondary_bank
-		&& ship_secondary_has_ammo(&swp, secondary_bank)) {
+		&& ship_secondary_has_ammo(&swp, secondary_bank))
+	{
 		swp.current_secondary_bank = secondary_bank;
 		ship_secondary_changed(shipp);
 	}
@@ -1322,17 +1325,20 @@ void multi_server_apply_ship_keys()
 	SCP_vector<received_ship_keys> received;
 	received.swap(Received_ship_keys);
 
-	for (auto& keys : received) {
+	for (auto& keys : received)
+	{
 		auto& pl = Net_players[keys.player_num];
 		pl.s_info.last_button_packet = keys.button_packet;
 
 		// he can have left or respawned since the keys arrived
 		const int shipnum = multi_get_player_ship(keys.player_num);
-		if (shipnum < 0 || Objects[Ships[shipnum].objnum].signature != keys.ship_signature) {
+		if (shipnum < 0 || Objects[Ships[shipnum].objnum].signature != keys.ship_signature)
+		{
 			continue;
 		}
 		auto shipp = &Ships[shipnum];
-		if (NETPLAYER_IS_DEAD((&pl)) || shipp->flags[Ship::Ship_Flags::Dying]) {
+		if (NETPLAYER_IS_DEAD((&pl)) || shipp->flags[Ship::Ship_Flags::Dying])
+		{
 			continue;
 		}
 
@@ -1390,7 +1396,8 @@ bool multi_client_has_newer_ship_keys(int button_packet)
 
 void multi_client_press_critical_key(int key)
 {
-	if ((Net_player->flags & NETINFO_FLAG_OBSERVER) || (Player_obj == nullptr) || (Player_obj->type != OBJ_SHIP)) {
+	if ((Net_player->flags & NETINFO_FLAG_OBSERVER) || (Player_obj == nullptr) || (Player_obj->type != OBJ_SHIP))
+	{
 		return;
 	}
 
@@ -1415,7 +1422,8 @@ void multi_client_press_critical_key(int key)
 	unconfirmed_ship_key press;
 	press.button_packet = Multi_button_info_id;
 	press.weapon_energy_change = shipp->weapon_energy - old_weapon_energy;
-	for (size_t i = 0; i < old_shields.size(); i++) {
+	for (size_t i = 0; i < old_shields.size(); i++)
+	{
 		press.shield_change.push_back(Player_obj->shield_quadrant[i] - old_shields[i]);
 	}
 	Unconfirmed_ship_keys.push_back(std::move(press));
@@ -1424,7 +1432,8 @@ void multi_client_press_critical_key(int key)
 bool multi_client_confirm_ship_keys(ushort update_id, int button_packet)
 {
 	// the ids wrap around
-	if ((Last_client_update >= 0) && (static_cast<short>(update_id - Last_client_update) <= 0)) {
+	if ((Last_client_update >= 0) && (static_cast<short>(update_id - Last_client_update) <= 0))
+	{
 		return false;
 	}
 	Last_client_update = update_id;
@@ -1442,8 +1451,10 @@ void multi_client_reapply_ship_keys(ushort server_ets)
 	const float max_quad = shield_get_max_quad(Player_obj);
 	const float max_weapon_energy = Ship_info[shipp->ship_info_index].max_weapon_reserve;
 
-	for (const auto& press : Unconfirmed_ship_keys) {
-		for (size_t i = 0; i < std::min(shields.size(), press.shield_change.size()); i++) {
+	for (const auto& press : Unconfirmed_ship_keys)
+	{
+		for (size_t i = 0; i < std::min(shields.size(), press.shield_change.size()); i++)
+		{
 			shields[i] = std::clamp(shields[i] + press.shield_change[i], 0.0f, max_quad);
 		}
 		shipp->weapon_energy = std::clamp(shipp->weapon_energy + press.weapon_energy_change, 0.0f, max_weapon_energy);
@@ -1455,14 +1466,16 @@ void multi_client_reapply_ship_keys(ushort server_ets)
 
 	// With a press still on its way, the server's settings are older than this client's. Setting them again when nothing
 	// changed would undo a top speed that a script has set.
-	if (Unconfirmed_ship_keys.empty() && !same_ets) {
+	if (Unconfirmed_ship_keys.empty() && !same_ets)
+	{
 		set_recharge_rates(Player_obj, shields_index, weapons_index, engines_index);
 	}
 }
 
 void multi_maybe_send_ship_status()
 {
-	if (has_queued_keys()) {
+	if (has_queued_keys())
+	{
 		// the ship can be gone by the end of the frame, and then its last known banks have to do
 		const bool has_ship = (Player_obj != nullptr) && (Player_obj->type == OBJ_SHIP);
 		const ubyte end_banks = has_ship ? pack_weapon_banks(&Ships[Player_obj->instance]) : Multi_ship_status_start_banks;
