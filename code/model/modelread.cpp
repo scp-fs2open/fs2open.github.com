@@ -38,6 +38,7 @@
 #include "parse/parselo.h"
 #include "prop/prop.h"
 #include "render/3dinternal.h"
+#include "render/batching.h"
 #include "ship/ship.h"
 #include "starfield/starfield.h"
 #include "graphics/shadows.h"
@@ -282,6 +283,10 @@ void model_unload(int modelnum, int force)
 
 	// so that the textures can be released
 	pm->used_this_mission = 0;
+
+	// sprites queued but never drawn (e.g. glow points of a scripted tech model render) would otherwise be drawn with
+	// whatever bitmap later takes over the released glow bitmap's slot
+	batching_clear_all();
 
 	// we want to call bm_release() from here rather than just bm_unload() in order
 	// to get the slots back so we set "release" to true.
