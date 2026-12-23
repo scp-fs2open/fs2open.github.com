@@ -21,6 +21,7 @@ namespace Cutscene
 		Viewable = 0,
 		Always_viewable,
 		Never_viewable,
+		Default_viewable,	// whether Viewable is set when no savefile has unlocked it
 
 		NUM_VALUES
 	};
@@ -49,6 +50,8 @@ void cutscenes_screen_close();
 void cutscenes_screen_do_frame();
 
 void cutscene_mark_viewable(const char* filename);
+
+void cutscene_reset_to_default();
 
 int get_cutscene_index_by_name(const char* name);
 
