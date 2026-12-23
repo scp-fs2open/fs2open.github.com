@@ -4470,7 +4470,7 @@ static int64_t spawned_weapon_longest_life(int weapon_index, SpawnLayoutContext&
 }
 
 // batches k and k + capacity share slots, which is safe once batch k's children and their descendants are dead, or
-// once the parent can no longer reach batch k + capacity; a rate curve that can rise is sized as if it stayed at 1
+// once the parent can no longer reach batch k + capacity; a rate curve is sized as if it stayed at 1
 static int64_t spawn_ring_capacity(const weapon_info& wi, const spawn_weapon_info& spawn, SpawnLayoutContext& ctx,
 	bool& capped)
 {
