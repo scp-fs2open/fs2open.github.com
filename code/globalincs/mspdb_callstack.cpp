@@ -35,6 +35,7 @@ void SCP_mspdbcs_Cleanup( );
 static bool SCP_mspdbcs_initialised = false;
 /* Needs no setup, so a stack dump is safe before SCP_mspdbcs_Initialise, after it fails, and after SCP_mspdbcs_Cleanup */
 static SRWLOCK SCP_mspdbcs_lock = SRWLOCK_INIT;
+static thread_local bool SCP_mspdbcs_on_worker_thread = false;
 
 BOOL SCP_mspdbcs_ResolveSymbol( HANDLE hProcess, UINT_PTR dwAddress, SCP_mspdbcs_SDumpStackSymbolInfo& siSymbol )
 {
@@ -175,6 +176,8 @@ DWORD WINAPI SCP_mspdbcs_DumpStackThread( LPVOID pv )
 	SCP_mspdbcs_SDumpStackThreadInfo* pdsti = 
 		reinterpret_cast< SCP_mspdbcs_SDumpStackThreadInfo* >( pv );
 
+	SCP_mspdbcs_on_worker_thread = true;
+
 	/* We're going to walk the stack here */
 	
 	/* Suspend the running thread */
@@ -280,6 +283,10 @@ HRESULT SCP_DumpStack( SCP_IDumpHandler* pIDH )
 	if ( !pIDH )
 		return E_POINTER;
 
+	/* An error inside the stack walk: the thread waiting for this one holds the lock, so taking it would hang */
+	if ( SCP_mspdbcs_on_worker_thread )
+		return E_UNEXPECTED;
+
 	/* Retrieve pseudo handles to the current thread and process */
 	HANDLE hPseudoThread = GetCurrentThread( );	
 	HANDLE hPseudoProcess = GetCurrentProcess( );
@@ -317,7 +324,7 @@ HRESULT SCP_DumpStack( SCP_IDumpHandler* pIDH )
 
 	if ( workerThread != NULL )
 	{
-		while ( WaitForSingleObject( workerThread, 0 ) != WAIT_OBJECT_0 );
+		WaitForSingleObject( workerThread, INFINITE );
 		CloseHandle( workerThread );
 	}
 
