@@ -8574,7 +8574,11 @@ void multi_sexp_set_energy_pct()
 	int op_num = Current_sexp_network_packet.get_operator();
 
 	Current_sexp_network_packet.get_float(new_pct);
-	while (Current_sexp_network_packet.get_ship(shipp)) {
+	while (Current_sexp_network_packet.has_more_data()) {
+		if (!Current_sexp_network_packet.get_ship(shipp)) {
+			continue;
+		}
+
 		sip = &Ship_info[shipp->ship_info_index]; 
 
 		switch (op_num) {
@@ -9448,8 +9452,11 @@ void multi_sexp_set_object_speed()
 	Current_sexp_network_packet.get_int(axis);
 	Current_sexp_network_packet.get_bool(subjective);
 
-	while (Current_sexp_network_packet.get_object(objp))
-		sexp_set_object_speed(objp, speed, axis, subjective);
+	while (Current_sexp_network_packet.has_more_data()) {
+		if (Current_sexp_network_packet.get_object(objp)) {
+			sexp_set_object_speed(objp, speed, axis, subjective);
+		}
+	}
 }
 
 int sexp_get_object_speed(object *objp, int axis, bool subjective)
@@ -17944,7 +17951,7 @@ void multi_sexp_deal_with_ship_flag()
 	while (Current_sexp_network_packet.get_bool(ship_arrived)) 
 	{
 		if (ship_arrived) {
-			// a ship this client has already deleted (an in-game joiner's copy of a dying ship); the rest still apply
+			// this client doesn't have the ship, for example because it was dying when the client joined; the rest still apply
 			if (!Current_sexp_network_packet.get_ship(shipp)) {
 				continue;
 			}
@@ -18479,8 +18486,6 @@ void multi_sexp_alter_ship_flag()
 					ship *shipp;
 					if (Current_sexp_network_packet.get_ship(shipp))
 						oswptp.reset(new object_ship_wing_point_team(shipp));
-					else
-						Warning(LOCATION, "OSWPT had an invalid ship in multi_sexp_alter_ship_flag(), skipping");
 					break;
 				}
 
@@ -18809,9 +18814,9 @@ void multi_sexp_set_persona()
 		return; 
 	}
 
-	while (Current_sexp_network_packet.get_ship(shipp)) {
+	while (Current_sexp_network_packet.has_more_data()) {
 		Assert(persona_index != -1);
-		if (shipp != nullptr) {
+		if (Current_sexp_network_packet.get_ship(shipp)) {
 			shipp->persona_index = persona_index;
 		}
 	}
@@ -20249,9 +20254,14 @@ void multi_sexp_destroy_instantly(bool with_debris)
 	ship *shipp;
 
 	// destroy ships
-	while (Current_sexp_network_packet.get_ship(shipp)) {
+	while (Current_sexp_network_packet.has_more_data()) {
+		const bool has_ship = Current_sexp_network_packet.get_ship(shipp);
 		ushort debris_signature = 0;
 		bool make_debris = with_debris && Current_sexp_network_packet.get_ushort(debris_signature);
+
+		if (!has_ship) {
+			continue;
+		}
 
 		// shipfx_blow_up_hull only numbers the pieces like the server's once this client is in the mission
 		if (!(Game_mode & GM_IN_MISSION)) {
@@ -20324,8 +20334,11 @@ void multi_sexp_depart_instantly()
 {
 	ship *shipp;
 
-	while (Current_sexp_network_packet.get_ship(shipp))
-		mission_do_instant_departure(&Objects[shipp->objnum]);
+	while (Current_sexp_network_packet.has_more_data()) {
+		if (Current_sexp_network_packet.get_ship(shipp)) {
+			mission_do_instant_departure(&Objects[shipp->objnum]);
+		}
+	}
 }
 
 void sexp_shields_off(int n, bool shields_off ) //-Sesquipedalian
@@ -21418,12 +21431,15 @@ void multi_sexp_set_ets_values()
 	int sindex;
 	int ets_idx[num_retail_ets_gauges];
 
-	while (Current_sexp_network_packet.get_ship(sindex)) {
+	while (Current_sexp_network_packet.has_more_data()) {
+		const bool has_ship = Current_sexp_network_packet.get_ship(sindex);
 		Current_sexp_network_packet.get_int(ets_idx[ENGINES]);
 		Current_sexp_network_packet.get_int(ets_idx[SHIELDS]);
 		Current_sexp_network_packet.get_int(ets_idx[WEAPONS]);
 
-		set_recharge_rates(&Objects[Ships[sindex].objnum], ets_idx[SHIELDS], ets_idx[WEAPONS], ets_idx[ENGINES]);
+		if (has_ship) {
+			set_recharge_rates(&Objects[Ships[sindex].objnum], ets_idx[SHIELDS], ets_idx[WEAPONS], ets_idx[ENGINES]);
+		}
 	}
 }
 
@@ -26685,10 +26701,13 @@ void multi_sexp_set_camera_target()
 	if (cam == nullptr)
 		return;
 
-	Current_sexp_network_packet.get_object(objp);
+	const bool has_object = Current_sexp_network_packet.get_object(objp);
 	Current_sexp_network_packet.get_int(submodel);
 	
-	cam->set_object_target(objp, submodel);
+	// without the object, keep the camera's current target
+	if (has_object) {
+		cam->set_object_target(objp, submodel);
+	}
 }
 
 void sexp_set_fov(int n)
@@ -28261,8 +28280,12 @@ void multi_sexp_change_team_color()
 	Current_sexp_network_packet.get_string(new_color);
 	Current_sexp_network_packet.get_int(fade_time);
 
-	while (Current_sexp_network_packet.get_ship(shipp))
+	while (Current_sexp_network_packet.has_more_data())
 	{
+		if (!Current_sexp_network_packet.get_ship(shipp)) {
+			continue;
+		}
+
 		if (fade_time == 0) {
 			shipp->team_name = new_color;
 		} else {
