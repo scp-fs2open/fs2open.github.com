@@ -6208,13 +6208,7 @@ void send_post_sync_data_packet(net_player *p, int std_request)
 		ADD_DATA(val);
 
 		// add a ship ets value
-		ship_ets = 0x0000;
-		// shield ets		
-		ship_ets |= ((ushort)shipp->shield_recharge_index << 8);
-		// weapon ets
-		ship_ets |= ((ushort)shipp->weapon_recharge_index << 4);
-		// engine ets
-		ship_ets |= ((ushort)shipp->engine_recharge_index);
+		ship_ets = multi_pack_ets(shipp);
 		ADD_USHORT(ship_ets);
 
 	}
@@ -6400,7 +6394,8 @@ void process_post_sync_data_packet(ubyte *data, header *hinfo)
 		// get ship ets
 		GET_USHORT(ship_ets);
 		// shield, weapons, and engines ets in that order
-		set_recharge_rates(&Objects[shipp->objnum], ((ship_ets & 0x0f00) >> 8), ((ship_ets & 0x00f0) >> 4), (ship_ets & 0x000f));
+		const auto [shields_index, weapons_index, engines_index] = multi_unpack_ets(ship_ets);
+		set_recharge_rates(&Objects[shipp->objnum], shields_index, weapons_index, engines_index);
 	}
 	PACKET_SET_SIZE();
 
@@ -7376,8 +7371,7 @@ void send_client_update_packet(net_player *pl)
 		// the last of his key packets that the shields and energy above include
 		ADD_INT(pl->s_info.last_button_packet);
 
-		const auto ship_ets = static_cast<ushort>((shipp->shield_recharge_index << 8) | (shipp->weapon_recharge_index << 4) | shipp->engine_recharge_index);
-		ADD_USHORT(ship_ets);
+		ADD_USHORT(multi_pack_ets(shipp));
 
 		// add his secondary bank ammo
 		val = static_cast<ubyte>(shipp->weapons.num_secondary_banks);

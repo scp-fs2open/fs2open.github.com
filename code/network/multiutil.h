@@ -14,6 +14,7 @@
 
 #include "network/psnet2.h"
 
+#include <array>
 #include <utility>
 
 // prototypes instead of headers :)
@@ -108,6 +109,23 @@ void multi_client_press_critical_key(int key);
 void multi_client_clear_ship_keys();
 
 /**
+ * @brief Clears the keys and the last update used, for a new session
+ *
+ * The server's update ids go on through respawns and missions, so only a new session may forget the last one.
+ */
+void multi_client_init_ship_keys();
+
+/**
+ * @brief Packs a ship's ETS settings into the format of net_player_server_info::ship_ets
+ */
+ushort multi_pack_ets(const ship* shipp);
+
+/**
+ * @brief Unpacks ETS settings into the shield, weapon and engine index
+ */
+std::array<int, 3> multi_unpack_ets(ushort ets);
+
+/**
  * @brief Tells whether this client pressed keys that the server had not applied yet at the given key packet
  */
 bool multi_client_has_newer_ship_keys(int button_packet);
@@ -120,7 +138,7 @@ bool multi_client_confirm_ship_keys(ushort update_id, int button_packet);
 
 /**
  * @brief Puts the keys the server hasn't applied yet back on top of the shields and energy it just sent
- * @param[in] server_ets The ship's ETS settings on the server, packed as in net_player_server_info::ship_ets
+ * @param[in] server_ets The ship's ETS settings on the server, from multi_pack_ets()
  */
 void multi_client_reapply_ship_keys(ushort server_ets);
 

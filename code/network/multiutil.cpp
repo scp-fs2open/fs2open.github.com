@@ -1293,7 +1293,8 @@ static void select_weapon_banks(ship* shipp, ubyte banks)
 	const int secondary_bank = (banks >> 3) & 3;
 
 	if (primary_bank < swp.num_primary_banks
-		&& (primary_bank != swp.current_primary_bank || linked != shipp->flags[Ship::Ship_Flags::Primary_linked])) {
+		&& (primary_bank != swp.current_primary_bank || linked != shipp->flags[Ship::Ship_Flags::Primary_linked]))
+	{
 		swp.current_primary_bank = primary_bank;
 		shipp->flags.set(Ship::Ship_Flags::Primary_linked, linked);
 		ship_primary_changed(shipp);
@@ -1358,7 +1359,22 @@ void multi_client_clear_ship_keys()
 {
 	button_info_clear(&Multi_ship_status_bi);
 	Unconfirmed_ship_keys.clear();
+}
+
+void multi_client_init_ship_keys()
+{
+	multi_client_clear_ship_keys();
 	Last_client_update = -1;
+}
+
+ushort multi_pack_ets(const ship* shipp)
+{
+	return static_cast<ushort>((shipp->shield_recharge_index << 8) | (shipp->weapon_recharge_index << 4) | shipp->engine_recharge_index);
+}
+
+std::array<int, 3> multi_unpack_ets(ushort ets)
+{
+	return {(ets & 0x0f00) >> 8, (ets & 0x00f0) >> 4, ets & 0x000f};
 }
 
 static bool has_queued_keys()
@@ -1378,15 +1394,11 @@ void multi_client_press_critical_key(int key)
 		return;
 	}
 
-	// a packet holds each key once, and one voice command can press the same key several times
-	if (button_info_query(&Multi_ship_status_bi, key)) {
-		multi_maybe_send_ship_status();
-	}
+	// a packet keeps neither the order of its keys nor how often each was pressed, so it only carries one
+	multi_maybe_send_ship_status();
 
 	auto shipp = &Ships[Player_obj->instance];
-	if (!has_queued_keys()) {
-		Multi_ship_status_start_banks = pack_weapon_banks(shipp);
-	}
+	Multi_ship_status_start_banks = pack_weapon_banks(shipp);
 	button_info_set(&Multi_ship_status_bi, key);
 
 	const auto old_shields = Player_obj->shield_quadrant;
@@ -1437,9 +1449,7 @@ void multi_client_reapply_ship_keys(ushort server_ets)
 		shipp->weapon_energy = std::clamp(shipp->weapon_energy + press.weapon_energy_change, 0.0f, max_weapon_energy);
 	}
 
-	const int shields_index = (server_ets & 0x0f00) >> 8;
-	const int weapons_index = (server_ets & 0x00f0) >> 4;
-	const int engines_index = server_ets & 0x000f;
+	const auto [shields_index, weapons_index, engines_index] = multi_unpack_ets(server_ets);
 	const bool same_ets = (shipp->shield_recharge_index == shields_index) && (shipp->weapon_recharge_index == weapons_index)
 		&& (shipp->engine_recharge_index == engines_index);
 
@@ -2907,13 +2917,7 @@ void multi_server_update_player_weapons(net_player *pl,ship *shipp)
 	}
 
 	// ets values
-	pl->s_info.ship_ets = 0x0000;
-	// shield ets		
-	pl->s_info.ship_ets |= ((ushort)shipp->shield_recharge_index << 8);
-	// weapon ets
-	pl->s_info.ship_ets |= ((ushort)shipp->weapon_recharge_index << 4);
-	// engine ets
-	pl->s_info.ship_ets |= ((ushort)shipp->engine_recharge_index);
+	pl->s_info.ship_ets = multi_pack_ets(shipp);
 
 	Assert( pl->s_info.ship_ets != 0 );
 }

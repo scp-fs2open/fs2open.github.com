@@ -584,12 +584,15 @@ typedef struct net_player {
 		// a client counts its key packets and missile presses from the start each time it joins
 		s_info.last_button_packet = 0;
 		s_info.missile_presses_sent = 0;
-		s_info.missile_presses_received = -1;
 		s_info.missile_press_fired = true;
+		forget_missile_press();
 
 		sv_bytes_sent = 0;
 		sv_last_pl = 0;
 	}
+
+	// a press from before a death or an earlier mission must not fire
+	void forget_missile_press();
 
 	net_player() { init(); }
 } net_player;
@@ -922,7 +925,7 @@ extern netgame_info Netgame;											// netgame information
 extern int Multi_mission_loaded;										// flag, so that we don't load the mission more than once client side
 extern ushort Multi_ingame_join_sig;									// signature for the player obj for use when joining ingame
 extern int Multi_button_info_ok;										// flag saying it is ok to apply critical button info on a client machine
-extern int Multi_button_info_id;										// identifier of the stored button info to be applying
+extern int Multi_button_info_id;										// identifier of the next key packet to send
 
 // low level networking vars
 #define HEADER_LENGTH	1											// 1 byte (packet type)

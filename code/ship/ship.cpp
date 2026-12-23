@@ -13803,8 +13803,8 @@ int ship_fire_secondary( object *obj, int allow_swarm, bool rollback_shot, int f
 
 	if (from_bank >= 0) {
 		bank = from_bank;
-	// niffiwan: allow swarm/corkscrew bank to keep firing if current bank changes
 	} else if (shipp->swarm_missile_bank != -1 && allow_swarm) {
+		// niffiwan: allow swarm/corkscrew bank to keep firing if current bank changes
 		bank = shipp->swarm_missile_bank;
 	} else if (shipp->corkscrew_missile_bank != -1 && allow_swarm) {
 		bank = shipp->corkscrew_missile_bank;

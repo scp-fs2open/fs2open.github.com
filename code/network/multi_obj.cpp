@@ -2750,11 +2750,7 @@ void multi_init_oo_and_ship_tracker()
 	for(int i=0; i<MAX_PLAYERS; i++){ // NOLINT
 		Net_players[i].s_info.rate_stamp = timestamp( (int)(1000.0f / (float)OO_gran) );
 
-		// a press from the last mission must not fire in this one
-		Net_players[i].s_info.missile_presses_received = -1;
-		if (Net_players[i].m_player != nullptr) {
-			Net_players[i].m_player->ci.fire_secondary_count = 0;
-		}
+		Net_players[i].forget_missile_press();
 	}
 }
 
