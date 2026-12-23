@@ -140,6 +140,11 @@ extern int Shadow_cascade_count;
 constexpr uint8_t TLAS_MASK_ALL = 0xFF;
 // Reserved for the viewer ship's own hull, so shadow rays can exclude it (see traceShadowRay()).
 constexpr uint8_t TLAS_MASK_VIEWER_HULL = 0x80;
+// The cockpit model. The shadow rays include it. The rays of the main camera exclude it, because the cockpit has its
+// own camera.
+constexpr uint8_t TLAS_MASK_COCKPIT = 0x40;
+constexpr uint8_t CAMERA_RAY_CULL_MASK = static_cast<uint8_t>(~(TLAS_MASK_VIEWER_HULL | TLAS_MASK_COCKPIT));
+static_assert((TLAS_MASK_VIEWER_HULL & TLAS_MASK_COCKPIT) == 0);
 constexpr uint8_t SHADOW_RAY_CULL_MASK_EXCLUDE_VIEWER_HULL = static_cast<uint8_t>(~TLAS_MASK_VIEWER_HULL);
 
 // Per-cascade PCSS penumbra scale: world-space blocker/receiver depth separation, scaled

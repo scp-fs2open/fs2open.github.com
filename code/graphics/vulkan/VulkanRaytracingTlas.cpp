@@ -545,6 +545,7 @@ void VulkanRaytracingManager::gatherCockpitShadowCasterInstance()
 	SceneObject object;
 	object.pm = cockpit_pm;
 	object.pmi = cockpit_pmi;
+	object.mask = TLAS_MASK_COCKPIT;
 	object.skipDetailBoxCheck = true;
 	object.params.set_detail_level_lock(0);
 	uint64_t model_flags = MR_NORMAL | MR_NO_FOGGING | MR_NO_INSIGNIA;

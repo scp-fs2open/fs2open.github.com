@@ -557,10 +557,19 @@ private:
  *
  * A compute shader traces one ray for each pixel of the main scene. The final blit then shows the surface data of
  * the hits and not the scene. A pixel with no hit is dark blue.
+ *
+ * It can also show the G-buffer, or the difference between the two. The difference mode writes the number of different
+ * pixels to the log. Magenta shows a surface that only the raster path has. Cyan shows a surface that only the rays
+ * have. Yellow shows a different depth.
  */
 class VulkanRtDebug {
 public:
-	void init(PostProcessContext& ctx) { m_ctx = &ctx; }
+	void init(PostProcessContext& ctx, const RenderTarget& sceneColor, const VulkanDeferredGBuffer& gbuffer)
+	{
+		m_ctx = &ctx;
+		m_sceneColor = &sceneColor;
+		m_gbuffer = &gbuffer;
+	}
 	void shutdown();
 
 	/**
@@ -575,13 +584,28 @@ public:
 private:
 	bool createLayouts();
 	bool resizeOutput();
+	bool createCounters();
+	void collectCounters(uint32_t frame);
+	void logCounters();
+
+	// Two sets of the 5 pixel classes, then 3 limits for each of the 7 channels
+	static constexpr uint32_t COUNTER_COUNT = 5 * 2 + 7 * 3;
 
 	PostProcessContext* m_ctx = nullptr;
+	const RenderTarget* m_sceneColor = nullptr;
+	const VulkanDeferredGBuffer* m_gbuffer = nullptr;
 	RenderTarget m_output;
 	vk::UniqueDescriptorSetLayout m_setLayout;
 	vk::UniquePipelineLayout m_pipelineLayout;
 	bool m_failed = false;
 	uint64_t m_outputFrame = UINT64_MAX;
+
+	// One region for each frame in flight
+	vk::Buffer m_counterBuffer;
+	VulkanAllocation m_counterAllocation;
+	uint8_t* m_counterMapped = nullptr;
+	std::array<uint64_t, COUNTER_COUNT> m_totals = {};
+	uint32_t m_totalFrames = 0;
 };
 
 /**

@@ -1,7 +1,9 @@
 #define RT_RECORDS_BINDING 3
 #include "rt-scene.sdr"
+#include "z-compress.sdr"
 
-// Shows the surface data of camera rays. The C++ side is VulkanPostProcessingRtDebug.cpp.
+// Shows the surface data of camera rays, of the G-buffer, or the difference between them. The C++ side is
+// VulkanPostProcessingRtDebug.cpp.
 layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D outputImage;
@@ -10,38 +12,213 @@ layout(set = 1, binding = 1, std140) uniform RtDebugData {
 	vec4 rayForward;
 	vec4 rayRight;
 	vec4 rayUp;
+	vec4 viewRight;
+	vec4 viewUp;
+	vec4 viewForward;
+	vec4 viewport; // x, y, width, height
 	uvec2 outputSize;
-	int mode;
+	int source;
+	int channel;
 	float pixelAngle;
+	uint cullMask;
 };
 layout(set = 1, binding = 2) uniform accelerationStructureEXT sceneTlas;
+layout(set = 1, binding = 4, std430) buffer RtDebugCounters {
+	uint counters[];
+};
+layout(set = 1, binding = 5) uniform sampler2D gbuffer[5];
 
-// The first-person view does not show the hull of the viewer. See TLAS_MASK_VIEWER_HULL.
-#define CULL_MASK 0x7Fu
+#define GBUF_COLOR 0
+#define GBUF_POSITION 1
+#define GBUF_NORMAL 2
+#define GBUF_SPECULAR 3
+#define GBUF_EMISSIVE 4
+
+// These values must match VulkanPostProcessingRtDebug.cpp
+#define SOURCE_TRACED 0
+#define SOURCE_GBUFFER 1
+#define SOURCE_DIFFERENCE 2
+
+#define CLASS_EMPTY 0
+#define CLASS_RASTER_ONLY 1
+#define CLASS_TRACED_ONLY 2
+#define CLASS_DEPTH 3
+#define CLASS_MATCH 4
+#define CLASS_COUNT 5
+
+#define CHANNEL_COUNT 7
+#define LIMIT_COUNT 3
+#define FIRST_CHANNEL_COUNTER (CLASS_COUNT * 2)
+
+struct Surface {
+	bool valid;
+	float depth;
+	vec3 normal;
+	vec3 albedo;
+	vec3 specular;
+	vec3 emissive;
+	vec3 factors; // gloss, ambient occlusion, fresnel
+};
+
+float gbufferDepth(ivec2 pixel)
+{
+	float z = texelFetch(gbuffer[GBUF_POSITION], clamp(pixel, ivec2(0), ivec2(outputSize) - 1), 0).z;
+	return z == 0.0 ? 0.0 : -uncompress_depth_value(z);
+}
+
+Surface fetchRaster(ivec2 pixel)
+{
+	vec4 normal = texelFetch(gbuffer[GBUF_NORMAL], pixel, 0);
+	vec4 specular = texelFetch(gbuffer[GBUF_SPECULAR], pixel, 0);
+
+	Surface surface;
+	surface.depth = gbufferDepth(pixel);
+	surface.valid = surface.depth > 0.0;
+	// The view space looks along -z
+	surface.normal = normal.x * viewRight.xyz + normal.y * viewUp.xyz - normal.z * viewForward.xyz;
+	surface.albedo = texelFetch(gbuffer[GBUF_COLOR], pixel, 0).rgb;
+	surface.specular = specular.rgb;
+	surface.emissive = texelFetch(gbuffer[GBUF_EMISSIVE], pixel, 0).rgb;
+	surface.factors = vec3(normal.w, texelFetch(gbuffer[GBUF_POSITION], pixel, 0).w, specular.a);
+	return surface;
+}
+
+Surface trace(vec3 direction)
+{
+	Surface surface;
+	surface.valid = false;
+	RtHit hit;
+	if (rtTraceClosest(sceneTlas, cullMask, rayOrigin.xyz, direction, 0.05, 1e6, pixelAngle, hit)) {
+		RtSurface traced = rtGetSurface(hit, direction, pixelAngle);
+		surface.valid = true;
+		surface.depth = hit.t * dot(direction, viewForward.xyz);
+		surface.normal = traced.normal;
+		surface.albedo = traced.albedo;
+		surface.specular = traced.specular;
+		surface.emissive = traced.emissive;
+		surface.factors = vec3(traced.gloss, traced.ambientOcclusion, traced.fresnel);
+	}
+	return surface;
+}
+
+// 1/depth is linear in screen space on a plane, so a second difference shows an edge of the raster image
+bool isEdge(ivec2 pixel)
+{
+	const ivec2 offsets[4] = ivec2[4](ivec2(1, 0), ivec2(0, 1), ivec2(1, 1), ivec2(1, -1));
+	float center = gbufferDepth(pixel);
+	for (int i = 0; i < 4; ++i) {
+		float a = gbufferDepth(pixel + offsets[i]);
+		float b = gbufferDepth(pixel - offsets[i]);
+		if ((a > 0.0) != (center > 0.0) || (b > 0.0) != (center > 0.0)) {
+			return true;
+		}
+		if (center > 0.0 && abs(center / a + center / b - 2.0) > 0.005) {
+			return true;
+		}
+	}
+	return false;
+}
+
+float maxComponent(vec3 v)
+{
+	return max(v.x, max(v.y, v.z));
+}
+
+void countError(int index, float error, vec3 limits)
+{
+	for (int i = 0; i < LIMIT_COUNT; ++i) {
+		// A NaN is an error too
+		if (!(error <= limits[i])) {
+			atomicAdd(counters[FIRST_CHANNEL_COUNTER + index * LIMIT_COUNT + i], 1u);
+		}
+	}
+}
+
+int compareSurfaces(ivec2 pixel, Surface raster, Surface traced)
+{
+	int result = CLASS_EMPTY;
+	if (raster.valid && traced.valid) {
+		// The G-buffer has a compressed half float for the depth. The conversion can round to zero, so permit two steps.
+		float stored = texelFetch(gbuffer[GBUF_POSITION], pixel, 0).z;
+		float precisionLimit = 2.0 * abs(raster.depth + uncompress_depth_value(stored * (1.0 + 1.0 / 1024.0)));
+		bool same = abs(raster.depth - traced.depth) <= 0.02 + precisionLimit;
+		result = same ? CLASS_MATCH : CLASS_DEPTH;
+	} else if (raster.valid) {
+		result = CLASS_RASTER_ONLY;
+	} else if (traced.valid) {
+		result = CLASS_TRACED_ONLY;
+	}
+
+	bool edge = isEdge(pixel);
+	atomicAdd(counters[result + (edge ? CLASS_COUNT : 0)], 1u);
+	if (result == CLASS_MATCH && !edge) {
+		vec3 factors = abs(raster.factors - traced.factors);
+		float cosine = clamp(dot(normalize(raster.normal), traced.normal), -1.0, 1.0);
+		countError(0, maxComponent(abs(linear_to_srgb(raster.albedo) - linear_to_srgb(traced.albedo))), vec3(0.02, 0.05, 0.15));
+		countError(1, degrees(acos(cosine)), vec3(2.0, 8.0, 25.0));
+		// The target has 8 bits for a linear value
+		countError(2, maxComponent(abs(raster.specular - traced.specular)), vec3(0.01, 0.03, 0.1));
+		countError(3, maxComponent(abs(linear_to_srgb(raster.emissive) - linear_to_srgb(traced.emissive))), vec3(0.02, 0.05, 0.15));
+		countError(4, factors.x, vec3(0.02, 0.05, 0.15));
+		countError(5, factors.y, vec3(0.02, 0.05, 0.15));
+		countError(6, factors.z, vec3(0.02, 0.05, 0.15));
+	}
+	return result;
+}
+
+vec3 selectChannel(Surface surface)
+{
+	switch (channel) {
+	case 1:
+		return linear_to_srgb(surface.albedo);
+	case 2:
+		return surface.normal * 0.5 + 0.5;
+	case 3:
+		return linear_to_srgb(surface.specular);
+	case 4:
+		return linear_to_srgb(surface.emissive);
+	default:
+		return surface.factors;
+	}
+}
 
 void main()
 {
-	uvec2 pixel = gl_GlobalInvocationID.xy;
-	if (any(greaterThanEqual(pixel, outputSize))) {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(pixel, ivec2(outputSize)))) {
 		return;
 	}
 
-	vec2 ndc = (vec2(pixel) + 0.5) / vec2(outputSize) * 2.0 - 1.0;
-	vec3 direction = normalize(rayForward.xyz + ndc.x * rayRight.xyz - ndc.y * rayUp.xyz);
-
+	// The raster viewport has a negative height, so y points up
+	vec2 ndc = (vec2(pixel) + 0.5 - viewport.xy) / viewport.zw * 2.0 - 1.0;
 	vec3 color = vec3(0.0, 0.0, 0.2);
-	RtHit hit;
-	if (rtTraceClosest(sceneTlas, CULL_MASK, rayOrigin.xyz, direction, 0.05, 1e6, pixelAngle, hit)) {
-		RtSurface surface = rtGetSurface(hit, direction, pixelAngle);
-		if (mode == 1) {
-			color = linear_to_srgb(surface.albedo);
-		} else if (mode == 2) {
-			color = surface.normal * 0.5 + 0.5;
-		} else if (mode == 3) {
-			color = linear_to_srgb(surface.specular);
+	if (all(lessThan(abs(ndc), vec2(1.0)))) {
+		vec3 direction = normalize(rayForward.xyz + ndc.x * rayRight.xyz + ndc.y * rayUp.xyz);
+		if (source == SOURCE_DIFFERENCE) {
+			Surface raster = fetchRaster(pixel);
+			Surface traced = trace(direction);
+			switch (compareSurfaces(pixel, raster, traced)) {
+			case CLASS_RASTER_ONLY:
+				color = vec3(1.0, 0.0, 1.0);
+				break;
+			case CLASS_TRACED_ONLY:
+				color = vec3(0.0, 1.0, 1.0);
+				break;
+			case CLASS_DEPTH:
+				color = vec3(1.0, 1.0, 0.0);
+				break;
+			case CLASS_MATCH:
+				color = abs(selectChannel(raster) - selectChannel(traced)) * 4.0;
+				break;
+			default:
+				break;
+			}
 		} else {
-			color = linear_to_srgb(surface.emissive);
+			Surface surface = source == SOURCE_GBUFFER ? fetchRaster(pixel) : trace(direction);
+			if (surface.valid) {
+				color = selectChannel(surface);
+			}
 		}
 	}
-	imageStore(outputImage, ivec2(pixel), vec4(color, 1.0));
+	imageStore(outputImage, pixel, vec4(color, 1.0));
 }

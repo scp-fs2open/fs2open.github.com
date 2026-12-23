@@ -357,7 +357,7 @@ bool VulkanPostProcessor::init(vk::Device device, vk::PhysicalDevice physDevice,
 	m_motionVectors.init(m_ctx);
 	m_upscaler.init(m_ctx);
 	m_bindlessDebug.init(m_ctx);
-	m_rtDebug.init(m_ctx);
+	m_rtDebug.init(m_ctx, m_sceneColor, m_deferred);
 
 	// Initialize MSAA resources if MSAA is enabled and G-buffer is ready
 	if (m_deferred.isInitialized() && Cmdline_msaa_enabled > 0) {

@@ -537,7 +537,7 @@ cmdline_parm frame_profile_arg("-profile_frame_time", NULL, AT_NONE); //Cmdline_
 cmdline_parm debug_window_arg("-debug_window", NULL, AT_NONE);	// Cmdline_debug_window
 cmdline_parm graphics_debug_output_arg("-gr_debug", nullptr, AT_NONE); // Cmdline_graphics_debug_output
 cmdline_parm gr_bindless_debug_arg("-gr_bindless_debug", nullptr, AT_NONE);	// Cmdline_gr_bindless_debug (Vulkan only)
-cmdline_parm gr_rt_debug_arg("-gr_rt_debug", "Shows ray tracing hit data: 1 albedo, 2 normal, 3 specular, 4 emissive", AT_INT); // Cmdline_gr_rt_debug (Vulkan only)
+cmdline_parm gr_rt_debug_arg("-gr_rt_debug", "Shows ray tracing hit data: 1 albedo, 2 normal, 3 specular, 4 emissive, 5 factors. Add 10 for the G-buffer, 20 for the difference", AT_INT); // Cmdline_gr_rt_debug (Vulkan only)
 cmdline_parm gr_sync_validation_arg("-gr_sync_validation", nullptr, AT_NONE); // Cmdline_gr_sync_validation (implies -gr_debug)
 cmdline_parm log_to_stdout_arg("-stdout_log", nullptr, AT_NONE); // Cmdline_log_to_stdout
 cmdline_parm slow_frames_ok_arg("-slow_frames_ok", nullptr, AT_NONE);	// Cmdline_slow_frames_ok
