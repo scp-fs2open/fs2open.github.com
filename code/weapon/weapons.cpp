@@ -2309,6 +2309,8 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 
 		// $Impact Effect was not found, parse the old values
 		if (optional_string("$Impact Explosion:")) {
+			// an impact line in this entry replaces the inherited effect, even when it loads nothing
+			wip->impact_weapon_expl_effect = particle::ParticleEffectHandle::invalid();
 			stuff_string(fname, F_NAME, NAME_LENGTH);
 
 			if (VALID_FNAME(fname))
@@ -2366,22 +2368,7 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 
 	if ( optional_string("$Shield Impact Explosion Radius:") ) {
 		stuff_float(&wip->shield_impact_explosion_radius);
-	} else if (first_time) {
-		using namespace particle;
-
-		if (wip->impact_weapon_expl_effect.isValid()) {
-			// Initialize with value of the previously created single particle effect
-			wip->shield_impact_explosion_radius = 0.0f;
-			const auto& particle_effect = ParticleManager::get()->getEffect(wip->impact_weapon_expl_effect);
-			for (const auto& particle_def : particle_effect) {
-				wip->shield_impact_explosion_radius += particle_def.m_radius.avg();
-			}
-			wip->shield_impact_explosion_radius /= static_cast<float>(particle_effect.size());
-		}
-		else {
-			// Default value
-			wip->shield_impact_explosion_radius = 1.0f;
-		}
+		wip->shield_impact_explosion_radius_specified = true;
 	}
 
 	if (optional_string("$Shield Impact Effect Radius:")) {
@@ -2390,11 +2377,15 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 
 	if (optional_string("$Dinky Impact Effect:")) {
 		wip->dinky_impact_weapon_expl_effect = particle::util::parseEffect(wip->name);
+		wip->dinky_impact_effect_specified = true;
 	} else {
 		// This is for compatibility with old tables
 		// Do not add features here!
 
 		if (optional_string("$Dinky Impact Explosion:")) {
+			// a dinky line in this entry replaces the inherited effect, even when it loads nothing
+			wip->dinky_impact_weapon_expl_effect = particle::ParticleEffectHandle::invalid();
+			wip->dinky_impact_effect_specified = true;
 			stuff_string(fname, F_NAME, NAME_LENGTH);
 
 			int bitmapID = -1;
@@ -2453,9 +2444,6 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 						bitmapID)); //Bitmap
 			}
 		}
-		else if (first_time) {
-			wip->dinky_impact_weapon_expl_effect = wip->impact_weapon_expl_effect;
-		}
 
 		// Slight variation from original, as the original size is not known anymore the whole effect is copied
 		// If the radius was stull specified it needs to be parsed to not mess up something else
@@ -2466,13 +2454,12 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 		}
 	}
 
+	bool piercing_line_in_entry = false;
 	if (optional_string("$Piercing Impact Effect:")) {
+		piercing_line_in_entry = true;
 		wip->piercing_impact_effect = particle::util::parseEffect(wip->name);
-		if (first_time)
-		{
-			// The secondary effect is only needed if the old effect got parsed
-			wip->piercing_impact_secondary_effect = particle::ParticleEffectHandle::invalid();
-		}
+		// The secondary effect is only needed if the old effect got parsed
+		wip->piercing_impact_secondary_effect = particle::ParticleEffectHandle::invalid();
 	}
 	else
 	{
@@ -2491,13 +2478,20 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 
 		if (optional_string("$Piercing Impact Explosion:"))
 		{
+			piercing_line_in_entry = true;
+			// a piercing line in this entry replaces the inherited effects, even when it loads nothing
+			wip->piercing_impact_effect = ParticleEffectHandle::invalid();
+			wip->piercing_impact_secondary_effect = ParticleEffectHandle::invalid();
 			stuff_string(fname, F_NAME, NAME_LENGTH);
 
-			effectIndex = bm_load_animation(fname);
-
-			if (effectIndex < 0)
+			if (VALID_FNAME(fname))
 			{
-				Warning(LOCATION, "Failed to load effect '%s' for weapon %s!", fname, wip->name);
+				effectIndex = bm_load_animation(fname);
+
+				if (effectIndex < 0)
+				{
+					Warning(LOCATION, "Failed to load effect '%s' for weapon %s!", fname, wip->name);
+				}
 			}
 		}
 
@@ -2874,22 +2868,10 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 
 		if (spawn_weap < MAX_SPAWN_TYPES_PER_WEAPON)
 		{
-			float delay = 0.f;
+			// restating the interval clears a delay set by an earlier table
+			wip->spawn_info[spawn_weap].spawn_interval_delay = -1.f;
 			if (optional_string("+Delay:")) {
-				stuff_float(&delay);
-				wip->spawn_info[spawn_weap].spawn_interval_delay = delay;
-
-				// since curves are used for spawn rate now, we just parse the value into a curve of spawn rate over absolute age
-				// this will behave correctly even if it's being used together with other spawn rate curves
-				SCP_string curve_name = wip->name;
-				curve_name += "SpawnDelayCurve" + std::to_string(spawn_weap);
-
-				Curve new_curve = Curve(curve_name);
-				new_curve.keyframes.emplace_back(curve_keyframe{ vec2d { 0.f, 0.f}, CurveInterpFunction::Constant, 0.0f, 1.0f });
-				new_curve.keyframes.emplace_back(curve_keyframe{ vec2d { delay, 1.f}, CurveInterpFunction::Constant, 0.0f, 1.0f });
-				Curves.emplace_back(std::move(new_curve));
-				wip->weapon_curves.add_curve("Age", weapon_info::WeaponCurveOutputs::SPAWN_RATE_MULT, modular_curves_entry{(static_cast<int>(Curves.size()) - 1)});
-				wip->spawn_delay_curves++;
+				stuff_float(&wip->spawn_info[spawn_weap].spawn_interval_delay);
 			}
 
 			if (temp_interval >= MINIMUM_SPAWN_INTERVAL) {
@@ -3338,6 +3320,7 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 			bool defaultEffect = false;
 
 			if (optional_string("+Beam Flash Effect:")) {
+				wip->flash_impact_weapon_expl_effect = particle::ParticleEffectHandle::invalid();
 				stuff_string(fname, F_NAME, NAME_LENGTH);
 
 				if (VALID_FNAME(fname))
@@ -3416,6 +3399,9 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 
 			if (optional_string("+Beam Piercing Effect:"))
 			{
+				// the general piercing lines above may already have set the effect in this same entry
+				if (!piercing_line_in_entry)
+					wip->piercing_impact_effect = particle::ParticleEffectHandle::invalid();
 				stuff_string(fname, F_NAME, NAME_LENGTH);
 
 				if (VALID_FNAME(fname))
@@ -4488,9 +4474,7 @@ static int64_t spawned_weapon_longest_life(int weapon_index, SpawnLayoutContext&
 static int64_t spawn_ring_capacity(const weapon_info& wi, const spawn_weapon_info& spawn, SpawnLayoutContext& ctx,
 	bool& capped)
 {
-	// the spawn rate curves +Delay adds never rise above 1; any other curve can raise the rate
-	const auto rate_curves = wi.weapon_curves.curve_count(weapon_info::WeaponCurveOutputs::SPAWN_RATE_MULT);
-	capped |= rate_curves > static_cast<size_t>(wi.spawn_delay_curves);
+	capped |= wi.weapon_curves.has_curve(weapon_info::WeaponCurveOutputs::SPAWN_RATE_MULT);
 	int64_t children_life = 0;
 	for (const int child : spawn_child_candidates(spawn.spawn_wep_index))
 	{
@@ -5369,6 +5353,23 @@ void weapon_do_post_parse()
 		// catch a fall back cmeasure index, just in case
 		if ( (first_cmeasure_index < 0) && (wip->wi_flags[Weapon::Info_Flags::Cmeasure]) )
 			first_cmeasure_index = i;
+
+		// these follow the final impact effect, whichever table entry set it
+		if (!wip->dinky_impact_effect_specified)
+			wip->dinky_impact_weapon_expl_effect = wip->impact_weapon_expl_effect;
+		if (!wip->shield_impact_explosion_radius_specified) {
+			if (wip->impact_weapon_expl_effect.isValid()) {
+				wip->shield_impact_explosion_radius = 0.0f;
+				const auto& particle_effect =
+					particle::ParticleManager::get()->getEffect(wip->impact_weapon_expl_effect);
+				for (const auto& particle_def : particle_effect) {
+					wip->shield_impact_explosion_radius += particle_def.m_radius.avg();
+				}
+				wip->shield_impact_explosion_radius /= static_cast<float>(particle_effect.size());
+			} else {
+				wip->shield_impact_explosion_radius = 1.0f;
+			}
+		}
 	}
 
 	// catch cmeasure fallback
@@ -6919,9 +6920,15 @@ void weapon_process_post(object * obj, float frame_time)
 	// do continuous spawns
 	if (wip->wi_flags[Weapon::Info_Flags::Spawn]) {
 		for (int i = 0; i < wip->num_spawn_weapons_defined; i++) {
-			bool spawn = wp->last_spawn_time[i].isNever();
-			float rate_mult = wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::SPAWN_RATE_MULT, *wp, &wp->modular_curves_instance);
+			if (weapon_get_age(*wp) < wip->spawn_info[i].spawn_interval_delay) {
+				continue;
+			}
+
+			bool spawn = false;
+			const float rate_mult = wip->weapon_curves.get_output(weapon_info::WeaponCurveOutputs::SPAWN_RATE_MULT, *wp, &wp->modular_curves_instance);
+			// a rate of 0 holds off the first batch too
 			if (rate_mult > 0.f) {
+				spawn = wp->last_spawn_time[i].isNever();
 				int required_elapsed = fl2i((wip->spawn_info[i].spawn_interval / rate_mult) * MILLISECONDS_PER_SECOND);
 				spawn |= timestamp_elapsed(timestamp_delta(wp->last_spawn_time[i], required_elapsed));
 			}
@@ -10241,7 +10248,6 @@ void weapon_info::reset()
 	this->spawn_detonation_slots = 0;
 	this->spawn_pierce_regions = 0;
 	this->spawn_signatures_capped = false;
-	this->spawn_delay_curves = 0;
 	for (i = 0; i < MAX_SPAWN_TYPES_PER_WEAPON; i++)
 	{
 		this->spawn_info[i].spawn_wep_index = -1;
@@ -10326,9 +10332,11 @@ void weapon_info::reset()
 
 	this->shield_impact_effect_radius = -1.0f;
 	this->shield_impact_explosion_radius = 1.0f;
+	this->shield_impact_explosion_radius_specified = false;
 
 	this->impact_weapon_expl_effect = particle::ParticleEffectHandle::invalid();
 	this->dinky_impact_weapon_expl_effect = particle::ParticleEffectHandle::invalid();
+	this->dinky_impact_effect_specified = false;
 	this->flash_impact_weapon_expl_effect = particle::ParticleEffectHandle::invalid();
 
 	this->piercing_impact_effect = particle::ParticleEffectHandle::invalid();

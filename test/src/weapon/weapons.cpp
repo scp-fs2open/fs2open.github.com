@@ -357,25 +357,19 @@ TEST_F(SpawnSignatureLayoutTest, a_negative_variation_factor_counts_by_its_size)
 	EXPECT_EQ(Weapon_info[parent].spawn_info[0].spawn_batch_capacity, 17);
 }
 
-TEST_F(SpawnSignatureLayoutTest, a_rate_curve_beyond_the_delay_ones_is_sized_from_lifetimes_and_capped)
+TEST_F(SpawnSignatureLayoutTest, a_rate_curve_is_sized_from_lifetimes_and_capped)
 {
 	Curves.emplace_back(Curve("SpawnSignatureLayoutTestRate"));
 	const int curve = static_cast<int>(Curves.size()) - 1;
 
-	const int delayed = add_weapon(60.0f);
 	const int sped_up = add_weapon(60.0f);
 	const int child = add_weapon(1.0f);
-	add_spawn(delayed, child, 1, 0.5f);
 	add_spawn(sped_up, child, 1, 0.5f);
-	Weapon_info[delayed].weapon_curves.add_curve("Age", weapon_info::WeaponCurveOutputs::SPAWN_RATE_MULT, modular_curves_entry{curve});
-	Weapon_info[delayed].spawn_delay_curves = 1;
 	Weapon_info[sped_up].weapon_curves.add_curve("Age", weapon_info::WeaponCurveOutputs::SPAWN_RATE_MULT, modular_curves_entry{curve});
 
 	compute_spawn_signature_spans();
 	Curves.pop_back();
 
-	EXPECT_EQ(Weapon_info[delayed].spawn_info[0].spawn_batch_capacity, 7);
-	EXPECT_FALSE(Weapon_info[delayed].spawn_signatures_capped);
 	EXPECT_EQ(Weapon_info[sped_up].spawn_info[0].spawn_batch_capacity, 7);
 	EXPECT_TRUE(Weapon_info[sped_up].spawn_signatures_capped);
 }

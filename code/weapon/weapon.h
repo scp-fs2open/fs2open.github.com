@@ -519,7 +519,6 @@ struct weapon_info
 	int spawn_detonation_slots;		// Signature slots used by one detonation spawn
 	int spawn_pierce_regions;			// Signature regions for detonations on pierce, after the final detonation's
 	bool spawn_signatures_capped;		// Its children need more signatures than multiplayer reserves, so some can share one
-	int spawn_delay_curves;				// Spawn rate curves added by +Delay, which never raise the rate
     spawn_weapon_info spawn_info[MAX_SPAWN_TYPES_PER_WEAPON];
 
 	float lifetime_variation_factor_when_child;
@@ -588,9 +587,11 @@ struct weapon_info
 
 	float shield_impact_effect_radius;    // shield surface effect radius
 	float shield_impact_explosion_radius; // shield-specific particle effect radius
+	bool shield_impact_explosion_radius_specified; // if not, it is worked out from the impact effect
 
 	particle::ParticleEffectHandle impact_weapon_expl_effect; // Impact particle effect
 	particle::ParticleEffectHandle dinky_impact_weapon_expl_effect; // Dinky impact particle effect
+	bool dinky_impact_effect_specified;                             // if not, the impact effect is used
 	particle::ParticleEffectHandle flash_impact_weapon_expl_effect;
 
 	particle::ParticleEffectHandle piercing_impact_effect;
