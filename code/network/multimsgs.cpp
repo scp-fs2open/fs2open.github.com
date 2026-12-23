@@ -528,7 +528,7 @@ void multi_io_send_to_all_reliable(const ubyte* data, int length, const net_play
 		}
 
 		// the ship list is a snapshot; broadcasts from then on keep it current
-		bool joining = (Net_players[i].flags & NETINFO_FLAG_INGAME_JOIN) != 0;
+		const bool joining = (Net_players[i].flags & NETINFO_FLAG_INGAME_JOIN) != 0;
 		if (joining && !(Net_players[i].s_info.ingame_join_flags & INGAME_JOIN_FLAG_SENDING_SHIPS)) {
 			continue;
 		}
@@ -4948,7 +4948,7 @@ void process_subsystem_destroyed_packet( ubyte *data, header *hinfo )
 		vm_vec_add2( &world_hit_pos, &objp->pos );
 
 		// an in-game joiner runs no simulation until it has a ship, so the explosion would sit frozen until then
-		bool joining = (Net_player->flags & NETINFO_FLAG_INGAME_JOIN) != 0;
+		const bool joining = (Net_player->flags & NETINFO_FLAG_INGAME_JOIN) != 0;
 		do_subobj_destroyed_stuff(shipp, subsysp, &world_hit_pos, joining);
 		if ( objp == Player_obj ) {
 			hud_gauge_popup_start(HUD_DAMAGE_GAUGE, 5000);

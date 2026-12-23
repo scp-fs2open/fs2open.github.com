@@ -87,6 +87,7 @@ class player;
 //                             ship out itself removes it then
 //                           In-game join: AI info (dock and undock) and repair info packets for what differs from the
 //                             mission file follow the joiner's ship list
+//              12/14/2026 - New IDs for controls after the new lateral and vertical thrust axes
 //              12/14/2026 - In-game join ships packet carries each ship's class, which the joiner applies before the ship's flags,
 //                            and every parse object a class swap changed
 //              12/14/2026 - Event updates carry a flag byte in place of the formula, and the event's timestamp, and go
@@ -100,6 +101,13 @@ class player;
 //                          and lifetime, so a weapon whose later table entry uses +override or changes its lifetime
 //                          or spawn delay reserves a different number, and can land on the other side of the
 //                          300-child limit for multiplayer loadout weapons
+//              12/20/2026 - Chat messages can be 250 characters; older builds stop on more than 124
+//              12/20/2026 - Spawned children take fixed signature slots after their parent's own signature (the final
+//                          detonation, pierce detonations and each interval batch have their own), seed their spread
+//                          from the slot, and the 300-child loadout limit counts those slots, whatever the spawn delay;
+//                          a weapon already marked dead spawns no second set of children
+//              12/21/2026 - Reliable broadcasts reach in-game joiners from the ship list on; joiners without a ship
+//                          skip missiles, beams and subsystem explosions
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64
