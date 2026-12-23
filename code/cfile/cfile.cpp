@@ -31,6 +31,7 @@
 #include "cfile/cfilesystem.h"
 #include "osapi/osapi.h"
 #include "parse/encrypt.h"
+#include "utils/unicode.h"
 #include "cfilesystem.h"
 
 #include <algorithm>
@@ -1107,6 +1108,8 @@ char cfread_char(CFILE* file, char deflt)
 void cfread_string(char *buf, int n, CFILE *file)
 {
 	char c;
+	char *start = buf;
+	int buf_size = n;
 
 	do {
 		c = cfread_char(file);
@@ -1115,6 +1118,10 @@ void cfread_string(char *buf, int n, CFILE *file)
 			n--;
 		}
 	} while (c != 0 );
+
+	// the string didn't fit, so terminate it in the last slot
+	if (buf_size > 0 && n == 0 && start[buf_size - 1] != '\0')
+		start[unicode::truncation_length(start, buf_size - 1)] = '\0';
 }
 
 namespace {
@@ -1194,7 +1201,7 @@ void cfread_string_len(char* buf, int buffer_size, CFILE* file)
 	bool read_ok = read_string_len_body(h, buf, count, file);
 	int kept = read_ok ? count : 0;
 	bool cut = (kept == buffer_size) && (memchr(buf, 0, buffer_size) == nullptr);
-	buf[std::min(kept, buffer_size - 1)] = 0;
+	buf[cut ? unicode::truncation_length(buf, static_cast<size_t>(buffer_size - 1)) : static_cast<size_t>(std::min(kept, buffer_size - 1))] = 0;
 	warn_string_len(h, read_ok, cut, buffer_size, file);
 }
 

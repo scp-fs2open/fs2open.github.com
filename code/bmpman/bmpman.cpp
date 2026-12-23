@@ -535,6 +535,8 @@ DCF(bmpslots, "Writes bitmap slot info to fs2_open.log") {
 // Definition of all functions, in alphabetical order
 void bm_close() {
 	if (bm_inited) {
+		bm_flush_deferred_releases();
+
 		for (auto& block : bm_blocks) {
 			for (auto& slot : block) {
 				bm_free_data(&slot);            // clears flags, bbp, data, etc
@@ -1495,9 +1497,7 @@ static int bm_load_image_data(int handle, int bpp, uint flags, bool nodebug)
 		}
 
 		// select proper format
-		if (flags & BMP_AABITMAP)
-			BM_SELECT_ALPHA_TEX_FORMAT();
-		else if (flags & BMP_TEX_ANY)
+		if (flags & (BMP_AABITMAP | BMP_TEX_ANY))
 			BM_SELECT_TEX_FORMAT();
 		else
 			BM_SELECT_SCREEN_FORMAT();
@@ -2235,7 +2235,8 @@ void bm_lock_ani(int /*handle*/, bitmap_slot *bs, bitmap* /*bmp*/, int bpp, uint
 
 		// Skip a frame
 		if ((i < nframes - 1) && can_drop_frames) {
-			frame_data = anim_get_next_raw_buffer(the_anim_instance, 0, flags & BMP_AABITMAP ? 1 : 0, bm->bpp);
+			// we can just ignore the return since we're skipping the frame.
+			anim_get_next_raw_buffer(the_anim_instance, 0, flags & BMP_AABITMAP ? 1 : 0, bm->bpp);
 		}
 	}
 
@@ -2450,7 +2451,7 @@ void bm_lock_pcx(int handle, bitmap_slot *bs, bitmap *bmp, int bpp, uint flags) 
 	bm_convert_format(bmp, flags);
 }
 
-void bm_lock_png(int handle, bitmap_slot *bs, bitmap *bmp, int /*bpp*/, uint /*flags*/) {
+void bm_lock_png(int handle, bitmap_slot *bs, bitmap *bmp, int /*bpp*/, uint flags) {
 	ubyte *data = NULL;
 	//assume 32 bit - libpng should expand everything
 	int d_size;
@@ -2483,7 +2484,7 @@ void bm_lock_png(int handle, bitmap_slot *bs, bitmap *bmp, int /*bpp*/, uint /*f
 	EFF_FILENAME_CHECK;
 
 	//bmp->bpp gets set correctly in here after reading into memory
-	png_error = png_read_bitmap(filename, data, &bmp->bpp, d_size, be->dir_type);
+	png_error = png_read_bitmap(filename, data, &bmp->bpp, !(flags & BMP_AABITMAP), be->dir_type);
 
 	if (png_error != PNG_ERROR_NONE) {
 		bm_free_pixel_data(bs);
@@ -3097,6 +3098,20 @@ int bm_release_ref(int handle) {
 	return bm_release(first_frame);
 }
 
+static SCP_vector<int> bm_deferred_releases;
+
+void bm_release_ref_deferred(int handle) {
+	if (handle >= 0)
+		bm_deferred_releases.push_back(handle);
+}
+
+void bm_flush_deferred_releases() {
+	for (int handle : bm_deferred_releases)
+		bm_release_ref(handle);
+
+	bm_deferred_releases.clear();
+}
+
 bool bm_release_rendertarget(int handle) {
 	Assert(handle >= 0);
 
@@ -3179,17 +3194,6 @@ int bm_reload(int bitmap_handle, const char* filename) {
 		strcpy_s(entry->filename, filename);
 	}
 	return bitmap_handle;
-}
-
-void BM_SELECT_ALPHA_TEX_FORMAT() {
-	Gr_current_red = &Gr_ta_red;
-	Gr_current_green = &Gr_ta_green;
-	Gr_current_blue = &Gr_ta_blue;
-	Gr_current_alpha = &Gr_ta_alpha;
-
-	// setup pointers
-	// should always assume that 16-bit is the default request
-	bm_set_components = bm_set_components_argb_16_tex;
 }
 
 void BM_SELECT_SCREEN_FORMAT() {
@@ -3434,15 +3438,7 @@ int bm_unload_fast(int handle, int clear_render_targets) {
 	be = bm_get_entry(handle);
 	bmp = &be->bm;
 
-	if (be->type == BM_TYPE_NONE) {
-		return -1;		// Already been released
-	}
-
-	if (be->type == BM_TYPE_USER || be->type == BM_TYPE_3D) {
-		return -1;
-	}
-
-	if (!clear_render_targets && ((be->type == BM_TYPE_RENDER_TARGET_STATIC) || (be->type == BM_TYPE_RENDER_TARGET_DYNAMIC))) {
+	if (!bm_is_loaded_from_file(*be) && !(clear_render_targets && bm_is_render_target(handle))) {
 		return -1;
 	}
 

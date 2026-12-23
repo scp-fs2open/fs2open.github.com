@@ -319,7 +319,7 @@ void view_modify(angles *ma, angles *da, float max_p, float max_h)
 		t = (check_control_timef(YAW_RIGHT) - check_control_timef(YAW_LEFT));
 		u = (check_control_timef(PITCH_FORWARD) - check_control_timef(PITCH_BACK));
 
-		control_get_axes_readings(axis, flRealframetime);
+		control_get_axes_readings(axis, flRealframetime, false);
 
 		// Does the same thing as t and u but for the joystick input 
 		h = f2fl(axis[Action::HEADING]);
@@ -640,13 +640,15 @@ void player_control_reset_ci( control_info *ci )
 	ci->forward_cruise_percent = oldspeed;
 }
 
+// reset at mission start, so that the analog throttle applies on the first frame
+static float analog_throttle_last = 9e9f;
+static int override_analog_throttle = 0;
+
 void read_keyboard_controls( control_info * ci, float frame_time, physics_info *pi )
 {
 	float kh=0.0f, scaled, newspeed, delta, oldspeed;
 	int axis[Action::NUM_VALUES];
 	static int afterburner_last = 0;
-	static float analog_throttle_last = 9e9f;
-	static int override_analog_throttle = 0; 
 	static float savedspeed = ci->forward_cruise_percent;	//Backslash
 	int centering_speed = 7; // the scale speed in which the camera will smoothly center when the player presses Center View
 
@@ -843,11 +845,7 @@ void read_keyboard_controls( control_info * ci, float frame_time, physics_info *
 
 		// code to read joystick axis for pitch/heading.  Code to read joystick buttons
 		// for bank.
-		if ( !(Game_mode & GM_DEAD) )	{
-			control_get_axes_readings(axis, frame_time);
-		} else {
-			axis[0] = axis[1] = axis[2] = axis[3] = axis[4] = 0;
-		}
+		control_get_axes_readings(axis, frame_time);
 
 		if (Viewer_mode & VM_CAMERA_LOCKED) {
 			// Player has control of the ship
@@ -871,6 +869,9 @@ void read_keyboard_controls( control_info * ci, float frame_time, physics_info *
 
 		// Set bank
 		ci->bank -= f2fl( axis[Action::BANK] ) * 1.5f;
+
+		ci->sideways += f2fl( axis[Action::LATERAL_THRUST] );
+		ci->vertical -= f2fl( axis[Action::VERTICAL_THRUST] );
 
 		if (!Control_config[JOY_ABS_THROTTLE_AXIS].empty()) {
 			scaled = (float) axis[Action::ABS_THROTTLE] * 1.2f / (float) F1_0 - 0.1f;  // convert to -0.1 - 1.1 range
@@ -1456,6 +1457,8 @@ void player_level_init()
 {
 	toggle_glide = 0;
 	press_glide = 0;
+	analog_throttle_last = 9e9f;
+	override_analog_throttle = 0;
 	memset(&(Player->ci), 0, sizeof(control_info) );		// set the controls to 0
 
 	Viewer_slew_angles.p = 0.0f;	Viewer_slew_angles.b = 0.0f;	Viewer_slew_angles.h = 0.0f;
