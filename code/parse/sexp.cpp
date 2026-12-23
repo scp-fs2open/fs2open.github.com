@@ -17952,7 +17952,7 @@ void multi_sexp_deal_with_ship_flag()
 	{
 		if (ship_arrived) {
 			Current_sexp_network_packet.get_ship(shipp);
-			// a ship that was dying when this client joined, so it doesn't have it; the rest still apply
+			// this client doesn't have the ship, for example because it was dying when the client joined; the rest still apply
 			if (shipp == nullptr) {
 				continue;
 			}
@@ -26631,10 +26631,13 @@ void multi_sexp_set_camera_target()
 	if (cam == nullptr)
 		return;
 
-	Current_sexp_network_packet.get_object(objp);
+	const bool has_object = Current_sexp_network_packet.get_object(objp);
 	Current_sexp_network_packet.get_int(submodel);
 	
-	cam->set_object_target(objp, submodel);
+	// without the object, keep the camera's current target
+	if (has_object) {
+		cam->set_object_target(objp, submodel);
+	}
 }
 
 void sexp_set_fov(int n)
