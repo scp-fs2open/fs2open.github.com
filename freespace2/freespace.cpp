@@ -8327,6 +8327,7 @@ int main(int argc, char *argv[])
 							   "Copyright 1999 Volition, Inc. & Copyright 2002-2026 The Source Code Project.");
 
 	crashdump::installCrashHandler();
+	memory::install_new_handler();
 
 #ifdef WIN32
 #ifndef __MINGW32__
