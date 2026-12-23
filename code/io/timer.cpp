@@ -63,7 +63,9 @@ void timer_init()
 {
 	if ( !Timer_inited )	{
 		Timer_perf_counter_freq = SDL_GetPerformanceFrequency();
-		Timer_base_value = SDL_GetPerformanceCounter();
+		// Start one tick earlier. The timestamp code uses a counter value of 0 as "not set", and the first read of the
+		// counter can occur in the same tick as this one.
+		Timer_base_value = SDL_GetPerformanceCounter() - 1;
 		Timer_to_nanoseconds = (long double) NANOSECONDS_PER_SECOND / (long double) Timer_perf_counter_freq;
 		Timer_to_microseconds = (long double) MICROSECONDS_PER_SECOND / (long double) Timer_perf_counter_freq;
 		Timer_inited = true;
