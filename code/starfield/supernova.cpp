@@ -118,10 +118,10 @@ void supernova_start(int seconds)
 	}
 
 	if (stars_get_num_suns() == 0) {
-		Warning(LOCATION, "A supernova cannot start because this mission has no sun.");
+		Warning(LOCATION, "A supernova cannot start because the current background has no sun.");
 		return;
 	}
-	supernova_get_sun_dir();
+	supernova_get_sun_dir();	// remembers the direction in case the sun is removed later
 
 	Supernova_time_total = (float)seconds;
 	Supernova_time_left = (float)seconds;
