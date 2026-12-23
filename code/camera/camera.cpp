@@ -204,7 +204,7 @@ void camera::reset()
 void camera::set_name(const char *in_name)
 {
 	if(in_name != NULL)
-		strncpy(name, in_name, NAME_LENGTH-1);
+		SCP_truncate_copy(name, in_name);
 }
 
 void camera::set_fov(fov_t in_fov, float in_fov_time, float in_fov_acceleration_time, float in_fov_deceleration_time)
@@ -1085,6 +1085,9 @@ bool camid::isValid() const
 }
 
 //*************************camera functions*************************
+static bool Camera_hud_draw_saved = false;
+static int Camera_hud_draw_value = 0;
+
 void cam_init()
 {
 	//Rest FOV override
@@ -1099,6 +1102,7 @@ void cam_close()
 		delete * ii;
 	}
 	Cameras.clear();
+	Camera_hud_draw_saved = false;
 }
 
 int cam_get_next_sig()
@@ -1120,7 +1124,7 @@ camid cam_create(const char *n_name, vec3d *n_pos, matrix *n_ori, object *n_obje
 	if(n_name == NULL)
 		sprintf(buf, "Camera %d", cid.getSignature());
 	else
-		strncpy(buf, n_name, NAME_LENGTH-1);
+		SCP_truncate_copy(buf, n_name);
 
 	//Find a free slot
 	cam = new camera(buf, sig);
@@ -1189,9 +1193,6 @@ camid cam_lookup(const char* name)
 	return camid();
 }
 
-static bool Camera_hud_draw_saved = false;
-static int Camera_hud_draw_value = 0;
-
 bool cam_set_camera(camid cid)
 {
 	if(!cid.isValid())
@@ -1222,7 +1223,7 @@ void cam_reset_camera()
 {
 	Viewer_mode &= ~VM_FREECAMERA;
 
-	if (!Cutscene_camera_displays_hud) 
+	if (!Cutscene_camera_displays_hud && Camera_hud_draw_saved)
 	{
 		hud_set_draw(Camera_hud_draw_value);
 		Camera_hud_draw_saved = false;

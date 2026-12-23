@@ -1258,7 +1258,7 @@ void opengl_tnl_set_material_decal(decal_material* material_info) {
 	GL_state.Texture.Enable(3, GL_TEXTURE_2D, Scene_depth_texture);
 	Current_shader->program->Uniforms.setTextureUniform("gDepthBuffer", 3);
 
-	if (Current_shader->flags & SDR_FLAG_DECAL_USE_NORMAL_MAP) {
+	if (Current_shader->flags & SDR_FLAG_DECAL_USE_SCENE_NORMALS) {
 		GL_state.Texture.Enable(4, GL_TEXTURE_2D, Scene_normal_texture);
 		Current_shader->program->Uniforms.setTextureUniform("gNormalBuffer", 4);
 	}

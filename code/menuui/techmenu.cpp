@@ -37,6 +37,7 @@
 #include "sound/fsspeech.h"
 #include "ui/ui.h"
 #include "ui/uidefs.h"
+#include "utils/unicode.h"
 #include "weapon/weapon.h"
 
 
@@ -426,7 +427,7 @@ void techroom_render_desc(int xo, int yo, int ho)
 
 		len = Text_line_size[z];
 		if (len > MAX_TEXT_LINE_LEN){
-			len = MAX_TEXT_LINE_LEN;
+			len = static_cast<int>(unicode::truncation_length(Text_lines[z], MAX_TEXT_LINE_LEN));
 		}
 
 		strncpy(line, Text_lines[z], len);
@@ -1443,6 +1444,9 @@ void techroom_do_frame(float frametime)
 		}
 	
 		if (List_buttons[i].pressed()) {
+			//unload the current animation, we load another one for the new current entry
+			techroom_unload_animation();
+
 			Cur_entry = i + List_offset;
 			gamesnd_play_iface(InterfaceSounds::USER_SELECT);
 			techroom_select_new_entry();

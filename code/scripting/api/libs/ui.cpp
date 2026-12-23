@@ -2805,9 +2805,7 @@ ADE_FUNC(saveToPreset,
 	SCP_string name = filename;
 
 	// trim filename length to leave room for adding the extension
-	if (name.size() > MAX_FILENAME_LEN - 4) {
-		name.resize(MAX_FILENAME_LEN - 4);
-	}
+	SCP_truncate(name, MAX_FILENAME_LEN - 4);
 
 	// add extension
 	name += ".hcf";
@@ -3036,21 +3034,16 @@ ADE_FUNC(getChat,
 	int i = 1;
 	for (auto& line : Multi_pxo_chat) {
 		
-		char callsign[CALLSIGN_LEN];
-		char text[MAX_CHAT_LINE_LEN];
+		SCP_string callsign;
+		SCP_string text;
 
 		char* spacePos = std::strchr(line.text, ' ');
 
 		if (spacePos != nullptr) {
-			// Calculate the length of the callsign
-			int len = static_cast<int>(spacePos - line.text);
-
-			// Copy the callsign
-			std::strncpy(callsign, line.text, len);
-			callsign[len] = '\0';
-
-			// Copy the text
-			std::strcpy(text, spacePos + 1); // Copy from the character after spacePos
+			callsign.assign(line.text, spacePos - line.text);
+			text = spacePos + 1;
+		} else {
+			text = line.text;
 		}
 
 		int mode;
@@ -3074,8 +3067,8 @@ ADE_FUNC(getChat,
 
 		auto item = luacpp::LuaTable::create(L);
 
-		item.addValue("Callsign", luacpp::LuaValue::createValue(Script_system.GetLuaSession(), callsign));
-		item.addValue("Message", luacpp::LuaValue::createValue(Script_system.GetLuaSession(), text));
+		item.addValue("Callsign", luacpp::LuaValue::createValue(Script_system.GetLuaSession(), callsign.c_str()));
+		item.addValue("Message", luacpp::LuaValue::createValue(Script_system.GetLuaSession(), text.c_str()));
 		item.addValue("Mode", luacpp::LuaValue::createValue(Script_system.GetLuaSession(), mode));
 
 		chats.addValue(i++, item);
@@ -3410,7 +3403,7 @@ ADE_FUNC(getChat,
 ADE_FUNC(sendChat,
 	l_UserInterface_MultiGeneral,
 	"string",
-	"Sends a string to the current game's IRC chat. Limited to 125 characters. Anything after that is dropped.",
+	"Sends a string to the current game's IRC chat. Limited to 250 bytes (fewer characters for non-ASCII text). Anything after that is dropped.",
 	nullptr,
 	nullptr)
 {
@@ -3419,8 +3412,7 @@ ADE_FUNC(sendChat,
 		return ADE_RETURN_NIL;
 
 	char temp[CHATBOX_MAX_LEN];
-	strncpy(temp, msg, CHATBOX_MAX_LEN);
-	temp[CHATBOX_MAX_LEN - 1] = '\0';
+	SCP_truncate_copy(temp, msg);
 
 	chatbox_send_msg(temp);
 
@@ -3695,7 +3687,7 @@ ADE_FUNC(setName,
 	if (!ade_get_args(L, "s", &name))
 		return ADE_RETURN_FALSE;
 
-	if (strlen(name) > MAX_GAMENAME_LEN + 1) {
+	if (strlen(name) > MAX_GAMENAME_LEN) {
 		return ADE_RETURN_FALSE;
 	}
 
@@ -3723,28 +3715,28 @@ ADE_FUNC(setGameType,
 		Multi_sg_netgame->mode = NG_MODE_OPEN;
 		break;
 	case LE_MULTI_GAME_TYPE_PASSWORD:
-		Multi_sg_netgame->mode = NG_MODE_PASSWORD;
 		if (!ade_get_args(L, "*s", &password)) {
 			return ADE_RETURN_FALSE;
 		}
-		if ((password == nullptr) || (strlen(password) > MAX_PASSWD_LEN + 1)) {
+		if ((password == nullptr) || (strlen(password) > MAX_PASSWD_LEN)) {
 			return ADE_RETURN_FALSE;
 		}
 		strcpy_s(Multi_sg_netgame->passwd, password);
+		Multi_sg_netgame->mode = NG_MODE_PASSWORD;
 		break;
 	case LE_MULTI_GAME_TYPE_RANK_ABOVE:
-		Multi_sg_netgame->mode = NG_MODE_RANK_ABOVE;
 		if (!ade_get_args(L, "*i", &rank_idx)) {
 			return ADE_RETURN_FALSE;
 		}
 		Multi_sg_netgame->rank_base = verify_rank(rank_idx);
+		Multi_sg_netgame->mode = NG_MODE_RANK_ABOVE;
 		break;
 	case LE_MULTI_GAME_TYPE_RANK_BELOW:
-		Multi_sg_netgame->mode = NG_MODE_RANK_BELOW;
 		if (!ade_get_args(L, "*i", &rank_idx)) {
 			return ADE_RETURN_FALSE;
 		}
 		Multi_sg_netgame->rank_base = verify_rank(rank_idx);
+		Multi_sg_netgame->mode = NG_MODE_RANK_BELOW;
 		break;
 	default:
 		return ADE_RETURN_FALSE;

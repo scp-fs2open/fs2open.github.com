@@ -3,6 +3,7 @@
 #include "model/model.h"
 #include "model/modelinterp.h"
 
+#include "bmpman/bmpman.h"
 #include "cfile/cfile.h"
 
 #include <functional>
@@ -48,7 +49,7 @@ public:
 	class polymodel_holder {
 		polymodel* _pm;
 		model_read_deferred_tasks _deferred;
-		SCP_set<int> keepTextures{}, keepGlowbanks{}, keepSM{};
+		SCP_set<int> keepSM{};
 		bool needs_emplace = false;
 		bool _loaded = false;
 		friend class VirtualPOFBuildCache;
@@ -71,15 +72,13 @@ public:
 				return;
 			for (int sm : keepSM)
 				_pm->submodel[sm].bsp_data = nullptr;
-			model_page_out_textures(_pm, true, keepTextures, keepGlowbanks);
+			model_page_out_textures(_pm, true);
 			model_free(_pm);
 		}
 
 		inline const model_read_deferred_tasks& deferred() const { return _deferred; }
 		inline const polymodel* pm() const { return _pm; }
 		inline bool loaded() const { return _loaded; }
-		inline void keepTexture(int texture) { keepTextures.emplace(texture); }
-		inline void keepGlowbank(int gb) { keepGlowbanks.emplace(gb); }
 		inline void keepBSPData(int sm) { keepSM.emplace(sm); }
 	};
 
@@ -257,6 +256,15 @@ int reallocate_and_copy_array(std::shared_ptr<T[]>& array, int& size, size_t to_
 		array[i] = std::move(oldArray[i]);
 
 	return size_before;
+}
+
+// A copied glow point bank takes its own references, so that it can be released independently of the bank it was copied from
+static void glow_point_bank_add_references(const glow_point_bank& bank)
+{
+	if (bank.glow_bitmap >= 0)
+		bm_add_ref(bank.glow_bitmap);
+	if (bank.glow_neb_bitmap >= 0)
+		bm_add_ref(bank.glow_neb_bitmap);
 }
 
 #define REPLACE_IF_EQ(data) { auto iter = replace.find(data); if (iter != replace.end()) (data) = iter->second; }
@@ -477,7 +485,7 @@ void VirtualPOFOperationAddSubmodel::process(polymodel* pm, model_read_deferred_
 			//Actually copy textures
 			for (const auto& usedTexture : textureIDReplace) {
 				pm->maps[usedTexture.second] = appendingPM->maps[usedTexture.first];
-				appendingPMholder->keepTexture(usedTexture.first);
+				pm->maps[usedTexture.second].AddReferences();
 			}
 
 			if (copyTurrets) {
@@ -502,12 +510,12 @@ void VirtualPOFOperationAddSubmodel::process(polymodel* pm, model_read_deferred_
 					if (std::find(to_copy_submodels.begin(), to_copy_submodels.end(), gpb->submodel_parent) == to_copy_submodels.end())
 						continue;
 
-					appendingPMholder->keepGlowbank(i);
 					glowpointbanks.emplace_back(std::move(gpb));
 				}
 				int insertFrom = reallocate_and_copy_array(pm->glow_point_banks, pm->n_glow_point_banks, glowpointbanks.size());
 				for (const glow_point_bank* gpb : glowpointbanks) {
 					pm->glow_point_banks[insertFrom] = object_copy_including_array_member(*gpb, &glow_point_bank::num_points, &glow_point_bank::points);
+					glow_point_bank_add_references(pm->glow_point_banks[insertFrom]);
 					change_submodel_numbers(pm->glow_point_banks[insertFrom], replaceSubobjNo);
 					insertFrom++;
 				}
@@ -699,8 +707,7 @@ void VirtualPOFOperationAddGlowpoint::process(polymodel* pm, model_read_deferred
 	int newGPNumber = reallocate_and_copy_array(pm->glow_point_banks, pm->n_glow_point_banks, 1);
 	pm->glow_point_banks[newGPNumber] = object_copy_including_array_member(appendingPM->pm()->glow_point_banks[sourceId], &glow_point_bank::num_points, &glow_point_bank::points);
 	pm->glow_point_banks[newGPNumber].submodel_parent = dest_subobj_no;
-
-	appendingPM->keepGlowbank(sourceId);
+	glow_point_bank_add_references(pm->glow_point_banks[newGPNumber]);
 
 	if (moveGlowpoint) {
 		const vec3d& offset = *moveGlowpoint;

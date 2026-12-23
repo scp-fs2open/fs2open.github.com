@@ -153,6 +153,8 @@ class sexp_tree_view: public QTreeWidget, public ISexpTreeUI {
 
 	//! Nulls out all tree_nodes[].handle pointers. Used before a visual rebuild.
 	void reset_handles();
+	// clearing the widget frees every item, so the model's handles are nulled with it
+	void clear();
 
 	//! Loads sexp data from the game's Sexp_nodes[] into the model via _model.load_tree_data(),
 	//! then clears and rebuilds the visual tree.
