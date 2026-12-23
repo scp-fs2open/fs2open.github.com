@@ -241,6 +241,18 @@ void multi_set_network_signature( ushort signature, int what_kind )
 	} 			
 }
 
+ushort multi_non_permanent_signature_after( ushort signature, int offset )
+{
+	Assertion(offset >= 0 && offset <= NPERM_SIG_MAX - NPERM_SIG_MIN,
+		"Invalid non-permanent signature offset %d.", offset);
+	int next = signature + offset;
+	if (next > NPERM_SIG_MAX)
+	{
+		next += NPERM_SIG_MIN - (NPERM_SIG_MAX + 1);
+	}
+	return static_cast<ushort>(next);
+}
+
 // multi_get_network_object() takes a net_signature and tries to locate the object in the object list
 // with that network signature.  Returns nullptr if the object cannot be found
 object *multi_get_network_object( ushort net_signature )
@@ -511,8 +523,9 @@ bool multi_packet_from_server(const header* hinfo)
 		return false;
 	}
 
+	// compare the pointer: a player's flags can be set by an unchecked new-player packet
 	const int sender = find_player_index(hinfo->id);
-	return (sender >= 0) && (Net_players[sender].flags & NETINFO_FLAG_AM_MASTER);
+	return (sender >= 0) && (&Net_players[sender] == Netgame.server);
 }
 
 // note this is only valid to do on a server!

@@ -70,10 +70,11 @@ void lab_close(bool reset) {
 		Lab_settings_saved = false;
 	}
 
+	// going to the options menu suspends the lab rather than leaving it
 	if (reset) {
 		LMGR.reset();
+		gameseq_post_event(GS_EVENT_PREVIOUS_STATE);
 	}
-	gameseq_post_event(GS_EVENT_PREVIOUS_STATE);
 }
 
 void lab_do_frame(float frametime) {
