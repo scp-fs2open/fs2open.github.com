@@ -38,7 +38,7 @@ class FFmpegSeekTest : public test::FSTestFixture {
 		return out;
 	}
 
-	static void expectSeekMatchesStraightRead(const char* filename)
+	static void expectSeekMatchesStraightRead(const char* filename, const int tolerance)
 	{
 		sound::ffmpeg::FFmpegWaveFile straight;
 		ASSERT_TRUE(straight.Open(filename));
@@ -58,13 +58,12 @@ class FFmpegSeekTest : public test::FSTestFixture {
 			ASSERT_LT(offset, all.size());
 			const auto got = read(sought, 8192);
 			ASSERT_EQ(got.size(), std::min<size_t>(8192, all.size() - offset));
-			// on ARM a sample can differ by 1 from the straight read
 			for (size_t i = 0; i + sizeof(int16_t) <= got.size(); i += sizeof(int16_t)) {
 				int16_t sample = 0;
 				int16_t expected = 0;
 				memcpy(&sample, &got[i], sizeof(sample));
 				memcpy(&expected, &all[offset + i], sizeof(expected));
-				ASSERT_NEAR(sample, expected, 1) << "at byte " << i;
+				ASSERT_NEAR(sample, expected, tolerance) << "at byte " << i;
 			}
 		}
 	}
@@ -72,7 +71,7 @@ class FFmpegSeekTest : public test::FSTestFixture {
 
 TEST_F(FFmpegSeekTest, wav_seek_reads_the_same_samples_as_a_straight_read)
 {
-	expectSeekMatchesStraightRead("seek.wav");
+	expectSeekMatchesStraightRead("seek.wav", 0);
 }
 
 // decoding alone, so a failure here is not mistaken for one in seeking
@@ -87,5 +86,6 @@ TEST_F(FFmpegSeekTest, ogg_reads_the_whole_file)
 
 TEST_F(FFmpegSeekTest, ogg_seek_reads_the_same_samples_as_a_straight_read)
 {
-	expectSeekMatchesStraightRead("seek.ogg");
+	// on ARM a decoded sample can differ by 1 from the straight read
+	expectSeekMatchesStraightRead("seek.ogg", 1);
 }
