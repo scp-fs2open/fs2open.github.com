@@ -1698,7 +1698,7 @@ bool cf_is_replaced_by_other_mod(const char* filename, int pathtype, const SCP_v
 	for (uint i = 0; i < Num_files; i++) {
 		const cf_file* f = cf_get_file(i);
 
-		if (f->pathtype_index != pathtype || !f->sub_path.empty() || strnicmp(f->name_ext.c_str(), name.c_str(), base_length) != 0) {
+		if (f->pathtype_index != pathtype || !sub_path_match(SCP_string(), f->sub_path) || strnicmp(f->name_ext.c_str(), name.c_str(), base_length) != 0) {
 			continue;
 		}
 

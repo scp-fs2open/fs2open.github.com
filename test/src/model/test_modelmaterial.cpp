@@ -183,6 +183,10 @@ TEST_F(ModelMaterialOtherModTest, image_of_a_higher_mod_replaces_the_material)
 	EXPECT_EQ(texture_material_find_real("new_image"), nullptr);
 	EXPECT_NE(texture_material_find("new_image"), nullptr);
 
+	// the image of the higher mod is in a subfolder of data/maps
+	EXPECT_EQ(texture_material_find_real("new_sub_image"), nullptr);
+	EXPECT_NE(texture_material_find("new_sub_image"), nullptr);
+
 	// the higher mod has only a material
 	EXPECT_NE(texture_material_find_real("new_material"), nullptr);
 
