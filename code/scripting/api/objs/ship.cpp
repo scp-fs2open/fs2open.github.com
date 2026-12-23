@@ -6,6 +6,7 @@
 #include "cockpit_display.h"
 #include "enums.h"
 #include "message.h"
+#include "model.h"
 #include "modelinstance.h"
 #include "object.h"
 #include "order.h"
@@ -124,6 +125,32 @@ ADE_FUNC(getSubsystemList,
 
 		return luacpp::LuaValueList{ luacpp::LuaValue::createValue(LInner, l_Subsystem.Set(ship_subsys_h(&Objects[shipp->objnum], ss))) };
 	}));
+}
+
+ADE_FUNC(getSubsystemForSubmodel,
+	l_Ship,
+	"submodel submodel",
+	"Gets the subsystem that a submodel of this ship belongs to.  For turrets, both the base submodel and gun (barrel) submodel return the turret subsystem.",
+	"subsystem",
+	"The subsystem, or an invalid subsystem handle if the submodel has no subsystem, if the ship or submodel handle is invalid, or if the submodel is not part of this ship's model")
+{
+	object_h* objh = nullptr;
+	submodel_h* smh = nullptr;
+	if (!ade_get_args(L, "oo", l_Ship.GetPtr(&objh), l_Submodel.GetPtr(&smh)))
+		return ade_set_error(L, "o", l_Subsystem.Set(ship_subsys_h()));
+
+	if (!objh->isValid() || !smh->isValid())
+		return ade_set_error(L, "o", l_Subsystem.Set(ship_subsys_h()));
+
+	ship* shipp = &Ships[objh->objp()->instance];
+	if (smh->GetModelID() != Ship_info[shipp->ship_info_index].model_num)
+		return ade_set_error(L, "o", l_Subsystem.Set(ship_subsys_h()));
+
+	ship_subsys* ss = ship_get_subsys_for_submodel(shipp, smh->GetSubmodelIndex());
+	if (ss == nullptr)
+		return ade_set_args(L, "o", l_Subsystem.Set(ship_subsys_h()));
+
+	return ade_set_args(L, "o", l_Subsystem.Set(ship_subsys_h(objh->objp(), ss)));
 }
 
 ADE_FUNC(setFlag, l_Ship, "boolean set_it, string flag_name", "Sets or clears one or more flags - this function can accept an arbitrary number of flag arguments.  The flag names can be any string that the alter-ship-flag SEXP operator supports.", nullptr, "Returns nothing")

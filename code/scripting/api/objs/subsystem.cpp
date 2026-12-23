@@ -150,6 +150,21 @@ ADE_VIRTVAR(Submodel, l_Subsystem, "submodel", "The submodel corresponding to th
 	return ade_set_args(L, "o", l_Submodel.Set(submodel_h(sso->ss->system_info->model_num, sso->ss->system_info->subobj_num)));
 }
 
+ADE_VIRTVAR(GunSubmodel, l_Subsystem, "submodel", "The submodel that this turret's firing points are attached to (the gun, or barrel).  For a single-part turret this is the same as Submodel.", "submodel", "Submodel handle, or invalid submodel handle if this subsystem is not a turret, or if the subsystem handle is invalid")
+{
+	ship_subsys_h *sso = nullptr;
+	if (!ade_get_args(L, "o", l_Subsystem.GetPtr(&sso)))
+		return ade_set_error(L, "o", l_Submodel.Set(submodel_h()));
+
+	if (!sso->isValid())
+		return ade_set_error(L, "o", l_Submodel.Set(submodel_h()));
+
+	if (ADE_SETTING_VAR)
+		LuaError(L, "Setting the GunSubmodel is not allowed!");
+
+	return ade_set_args(L, "o", l_Submodel.Set(submodel_h(sso->ss->system_info->model_num, sso->ss->system_info->turret_gun_sobj)));
+}
+
 ADE_VIRTVAR(SubmodelInstance, l_Subsystem, "submodel_instance", "The submodel instance corresponding to this subsystem, if one exists", "submodel_instance", "Submodel instance handle, or invalid submodel instance handle if this subsystem does not have a submodel instance, or if the subsystem handle is invalid")
 {
 	ship_subsys_h *sso = nullptr;
