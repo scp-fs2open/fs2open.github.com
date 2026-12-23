@@ -492,7 +492,7 @@ luacpp::LuaValueList LuaSEXP::getSEXPArgumentList(int node,
 			++argnum;
 		}
 		else if (_varargs_type_pattern.empty()) {
-			// more arguments than parameters, which only a table with no maximum allows
+			// more arguments than the table has parameters for, and no repeat pattern to put them in
 			break;
 		}
 		else {
