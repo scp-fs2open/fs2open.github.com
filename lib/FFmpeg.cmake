@@ -34,12 +34,12 @@ IF(PLATFORM_WINDOWS)
         add_target_copy_files("${dll_name}")
     endmacro(add_av_lib)
 
-    add_av_lib(avcodec avcodec-57)
-    add_av_lib(avformat avformat-57)
-    add_av_lib(avutil avutil-55)
-    add_av_lib(swscale swscale-4)
+    add_av_lib(avcodec avcodec-60)
+    add_av_lib(avformat avformat-60)
+    add_av_lib(avutil avutil-58)
+    add_av_lib(swscale swscale-7)
 
-    add_av_lib(swresample swresample-2)
+    add_av_lib(swresample swresample-4)
 
     add_library(ffmpeg INTERFACE)
     target_link_libraries(ffmpeg INTERFACE avcodec)
