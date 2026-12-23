@@ -46,10 +46,13 @@ uint builtin_operator_fingerprint();
 uint dynamic_operator_fingerprint();
 
 /**
- * @brief Whether multiplayer clients need the server's dynamic SEXPs: one of them runs on clients, or it is a Lua AI
- * SEXP, whose number is sent as an AI goal mode and whose player order position is sent with squad orders
+ * @brief Whether this machine's dynamic SEXPs require the server and the client to have the same list
+ *
+ * A Lua AI SEXP does on either side: its number is sent as an AI goal mode, and its player order position is sent with
+ * squad orders. A SEXP that runs on clients does only on the server, since only the server sends those calls.
+ * @param on_server true for the server's own list, false for a client's
  */
-bool dynamic_sexps_must_match();
+bool dynamic_sexps_must_match(bool on_server);
 
 /**
  * @brief Given a category name, return the category index

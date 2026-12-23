@@ -1,0 +1,2 @@
+; SEXP startup reads this table, so it has to exist
+#End

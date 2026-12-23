@@ -1333,10 +1333,10 @@ bool server_verify_sexp_lists(const short player_id,
 		return false;
 	}
 
-	// SEXP packets name operators by number; dynamic SEXPs only matter in the cases dynamic_sexps_must_match names,
-	// on either side (a client's own Lua AI orders shift the order numbers it sends)
+	// SEXP packets name operators by number; dynamic SEXPs only matter in the cases dynamic_sexps_must_match names
+	// (a client's own Lua AI orders shift the order numbers it sends)
 	const bool builtin_differs = (builtin_fingerprint != sexp::builtin_operator_fingerprint());
-	const bool dynamic_differs = (client_dynamic_must_match || sexp::dynamic_sexps_must_match()) &&
+	const bool dynamic_differs = (client_dynamic_must_match || sexp::dynamic_sexps_must_match(true)) &&
 		(dynamic_fingerprint != sexp::dynamic_operator_fingerprint());
 
 	if (builtin_differs || dynamic_differs) {

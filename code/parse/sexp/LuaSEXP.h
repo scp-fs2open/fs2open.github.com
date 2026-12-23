@@ -7,10 +7,14 @@
 
 #include "parse/sexp.h"
 
+#include <variant>
+
 namespace sexp {
 
 class LuaSEXP : public DynamicSEXP {
 protected:
+	using network_argument = std::variant<std::monostate, bool, int, SCP_string>; //!< monostate if it cannot be sent
+
 	luacpp::LuaFunction _action;
 
 	int _min_args;
@@ -30,8 +34,8 @@ protected:
 
 	std::pair<SCP_string, int> getArgumentInternalType(int argnum) const;
 	luacpp::LuaValue sexpToLua(int node, int argnum, int parent_node) const;
-	bool argumentToText(int node, int argnum, const luacpp::LuaValue& value, SCP_string& text) const;
-	bool sendToClients(const SCP_vector<SCP_string>& arg_text) const;
+	network_argument getNetworkArgument(int node, int argnum, const luacpp::LuaValue& value) const;
+	bool sendToClients(const SCP_vector<network_argument>& network_args) const;
 	void warnNotSent(const char* reason) const;
 
 	// just a helper for parseTable
@@ -77,24 +81,8 @@ protected:
 
 	luacpp::LuaValueList getSEXPArgumentList(int node,
 		int parent_node = -1,
-		SCP_vector<SCP_string>* arg_text = nullptr) const;
+		SCP_vector<network_argument>* network_args = nullptr) const;
 };
-
-/**
- * @brief Writes one text argument the way a client's run_sexp reads it back
- * @return false if the text cannot be sent: it has a quote mark, starts with @, or is TOKEN_LENGTH or longer
- */
-bool lua_sexp_quote_text(const char* value, SCP_string& text);
-
-/**
- * @brief Whether argument text a multiplayer server sent for a Lua SEXP holds only plain values
- *
- * Plain values are quoted text in which every ! is doubled (shorter than TOKEN_LENGTH, not starting with @), whole
- * numbers of up to 10 digits, and ( true ) or ( false ), each followed by a space or the end of the text. Anything
- * else could carry other SEXPs into the client.
- * @param[out] value_count if not null, set to the number of values when the text is plain
- */
-bool lua_sexp_arguments_are_plain(const SCP_string& text, int* value_count = nullptr);
 
 }
 

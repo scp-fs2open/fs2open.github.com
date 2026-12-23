@@ -4638,7 +4638,7 @@ void send_file_sig_packet(ushort sum_sig,int length_sig)
 	ADD_UINT(builtin_fingerprint);
 	const uint dynamic_fingerprint = sexp::dynamic_operator_fingerprint();
 	ADD_UINT(dynamic_fingerprint);
-	const ubyte dynamic_must_match = sexp::dynamic_sexps_must_match() ? 1 : 0;
+	const ubyte dynamic_must_match = sexp::dynamic_sexps_must_match(false) ? 1 : 0;
 	ADD_DATA(dynamic_must_match);
 		
 	multi_io_send_reliable(Net_player, data, packet_size);

@@ -273,11 +273,11 @@ uint builtin_operator_fingerprint()
 	return fingerprint;
 }
 
-bool dynamic_sexps_must_match()
+bool dynamic_sexps_must_match(const bool on_server)
 {
-	return std::any_of(Operators.begin(), Operators.end(), [](const sexp_oper& op) {
+	return std::any_of(Operators.begin(), Operators.end(), [on_server](const sexp_oper& op) {
 		const auto dynamic_sexp = get_dynamic_sexp(op.value);
-		return (dynamic_sexp != nullptr) && (dynamic_sexp->runsOnClients() || ai_lua_has_mode(op.value));
+		return (dynamic_sexp != nullptr) && ((on_server && dynamic_sexp->runsOnClients()) || ai_lua_has_mode(op.value));
 	});
 }
 
