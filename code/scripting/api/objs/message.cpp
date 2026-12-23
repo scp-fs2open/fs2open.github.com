@@ -114,8 +114,8 @@ ADE_VIRTVAR(Message, l_Message, "string", "The unaltered text of the message, se
 
 	if (ADE_SETTING_VAR && newText != nullptr)
 	{
-		if (strlen(newText) > MESSAGE_LENGTH)
-			LuaError(L, "New message text is too long, maximum is %d!", MESSAGE_LENGTH);
+		if (strlen(newText) >= MESSAGE_LENGTH)
+			LuaError(L, "New message text is too long, maximum is %d!", MESSAGE_LENGTH - 1);
 		else
 			strcpy_s(Messages[idx].message, newText);
 	}
