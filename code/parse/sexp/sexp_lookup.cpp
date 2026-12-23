@@ -363,12 +363,6 @@ void dynamic_sexp_init()
 		global.subcategory_to_category.emplace(item.id, category);
 	}
 
-	// registration order differs between platforms and compilers, and multiplayer needs the same numbers everywhere
-	std::sort(global.pending_sexps.begin(),
-		global.pending_sexps.end(),
-		[](const std::unique_ptr<DynamicSEXP>& left, const std::unique_ptr<DynamicSEXP>& right) {
-			return left->getName() < right->getName();
-		});
 	// Add pending sexps now when it is safe to do so
 	for (auto&& pending : global.pending_sexps) {
 		add_dynamic_sexp(std::move(pending));

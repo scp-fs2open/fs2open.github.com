@@ -491,6 +491,10 @@ luacpp::LuaValueList LuaSEXP::getSEXPArgumentList(int node,
 			node = CDR(node);
 			++argnum;
 		}
+		else if (_varargs_type_pattern.empty()) {
+			// more arguments than parameters, which only a table with no maximum allows
+			break;
+		}
 		else {
 			// The varargs part is handled in chunks so that scripts can use the data more easily
 			// Every repeat pattern instance is put into its own table
@@ -521,6 +525,7 @@ luacpp::LuaValueList LuaSEXP::getSEXPArgumentList(int node,
 
 int LuaSEXP::execute(int node, int parent_node) {
 	if (!_action.isValid()) {
+		
 		Error(LOCATION,
 			  "Lua SEXP %s called without a valid action function! A script probably failed to set the action for some reason.", _name.c_str());
 		return SEXP_CANT_EVAL;
@@ -566,7 +571,9 @@ int LuaSEXP::execute(int node, int parent_node) {
 }
 
 LuaSEXP::network_argument LuaSEXP::getNetworkArgument(int node, int argnum, const luacpp::LuaValue& value) const {
-	switch (getArgumentInternalType(argnum).second) {
+	const int type = getArgumentInternalType(argnum).second;
+
+	switch (type) {
 	case OPF_NUMBER: {
 		// numbers and booleans come from the value the server's Lua got, so they are not evaluated again
 		const auto number = value.getValue<float>();
@@ -574,12 +581,9 @@ LuaSEXP::network_argument LuaSEXP::getNetworkArgument(int node, int argnum, cons
 			return {};
 		}
 
-		// casting a float outside the int range is undefined; INT_MAX and INT_MIN become the same floats again
+		// an int near INT_MAX rounds up to this float, which is too big to cast back; INT_MAX becomes it again
 		if (number >= 2147483648.0f) {
 			return INT_MAX;
-		}
-		if (number < -2147483648.0f) {
-			return INT_MIN;
 		}
 
 		return static_cast<int>(number);
@@ -592,8 +596,8 @@ LuaSEXP::network_argument LuaSEXP::getNetworkArgument(int node, int argnum, cons
 			return {};
 		}
 
-		// a number (a sound given by its table index) has to stay a number on the client
-		if (Sexp_nodes[node].subtype == SEXP_ATOM_NUMBER) {
+		// a sound given by its table index has to stay a number; for the other types Lua got the text
+		if ((type == OPF_GAME_SND) && (Sexp_nodes[node].subtype == SEXP_ATOM_NUMBER)) {
 			return sexp_atoi(node);
 		}
 
@@ -630,11 +634,18 @@ void LuaSEXP::warnNotSent(const char* reason) const {
 static constexpr size_t LUA_SEXP_MAX_ARGUMENT_BYTES = SEXP_MAX_PACKET_SIZE / 2;
 
 bool LuaSEXP::sendToClients(const SCP_vector<network_argument>& network_args) const {
+	// e.g. an On Death hook that runs while destroy-instantly is still writing its ships
+	if (Current_sexp_network_packet.callback_is_open()) {
+		warnNotSent("it was run from a script hook while another SEXP was being sent");
+		return false;
+	}
+
 	size_t bytes = 0;
 
 	for (const auto& arg : network_args) {
 		if (std::holds_alternative<std::monostate>(arg)) {
-			warnNotSent("an argument is a nested SEXP, container data, not a number, or text of 32 characters or more");
+			warnNotSent("a number argument is not a number, or another argument is a nested SEXP, container data, or text "
+						"of 32 bytes or more");
 			return false;
 		}
 
@@ -729,8 +740,7 @@ static int receive_argument_node() {
 }
 
 bool LuaSEXP::executeMulti() {
-	// only the server's own SEXPs reach clients; one a player sends to the server is not run there
-	if (!_run_on_clients || MULTIPLAYER_MASTER) {
+	if (!_run_on_clients) {
 		return false;
 	}
 
@@ -753,11 +763,8 @@ bool LuaSEXP::executeMulti() {
 		return false;
 	}
 
-	// nothing else checks the count here, and with no repeat pattern getSEXPArgumentList never ends on extras
-	const bool too_many = (arg_count > _max_args) ||
-		(_varargs_type_pattern.empty() && (arg_count > static_cast<int>(_argument_types.size())));
-
-	if ((arg_count < _min_args) || too_many) {
+	// nothing else checks the count here
+	if ((arg_count < _min_args) || (arg_count > _max_args)) {
 		Warning(LOCATION, "The server sent %d arguments for Lua SEXP %s; not running it.", arg_count, _name.c_str());
 		return true;
 	}
@@ -961,6 +968,14 @@ void LuaSEXP::parseTable() {
 			type = get_parameter_type("string");
 		}
 
+		// the variable itself cannot be sent, only its value
+		if (_run_on_clients && (type.second == OPF_VARIABLE_NAME)) {
+			error_display(0,
+				"Lua SEXP %s has a variable name parameter, so it cannot run on multiplayer clients.",
+				_name.c_str());
+			_run_on_clients = false;
+		}
+
 		if ((strcmp(type.first.c_str(), "enum")) == 0) {
 			
 			required_string("+Enum Name:");
@@ -1121,18 +1136,6 @@ void LuaSEXP::parseTable() {
 			}
 		}
 		param_index++;
-	}
-
-	for (const auto* types : {&_argument_types, &_varargs_type_pattern}) {
-		for (const auto& type : *types) {
-			// the variable itself cannot be sent, only its value
-			if (_run_on_clients && (type.second == OPF_VARIABLE_NAME)) {
-				error_display(0,
-					"Lua SEXP %s has a variable name parameter, so it cannot run on multiplayer clients.",
-					_name.c_str());
-				_run_on_clients = false;
-			}
-		}
 	}
 
 	_help_text = help_text.str();

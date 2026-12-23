@@ -79,8 +79,8 @@ class player;
 // Version 63 - 8/4/2026 - Added target forward speed to turret and flak fired packets
 // Version 64 - 12/12/2026 - Added additional ai goal data to ai info update packets
 //              12/13/2026 - SEXP packet: can carry a call to a Lua SEXP
-//              12/13/2026 - The server refuses a client whose SEXP list differs, with a new kick reason. The file signature
-//                          packet carries checksums of the SEXP lists and whether the Lua ones must match
+//              12/13/2026 - The server refuses a client whose built-in SEXP list differs, or whose Lua SEXP list does where
+//                          that matters, with a new kick reason. The file signature packet carries the checksums
 //              12/14/2026 - In-game join ships packet carries each ship's class, which the joiner applies before the ship's flags,
 //                            and every parse object a class swap changed
 //              12/14/2026 - Event updates carry a flag byte in place of the formula, and the event's timestamp, and go
