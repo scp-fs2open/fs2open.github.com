@@ -2356,7 +2356,7 @@ void multi_start_game_init(bool API_Access)
 	// if starting a netgame, set the name of the game and any other options that are appropriate
 	if ( Cmdline_start_netgame ) {
 		if ( Cmdline_game_name != NULL ) {
-			strcpy_s( Multi_sg_netgame->name, Cmdline_game_name );
+			SCP_truncate_copy(Multi_sg_netgame->name, Cmdline_game_name, MAX_GAMENAME_LEN - 1);
 			if (!API_Access) {
 				Multi_sg_game_name.set_text(Multi_sg_netgame->name);
 			}
@@ -2370,7 +2370,7 @@ void multi_start_game_init(bool API_Access)
 			Multi_sg_netgame->mode = NG_MODE_RESTRICTED;
 		} else if ( Cmdline_game_password != NULL ) {
 			Multi_sg_netgame->mode = NG_MODE_PASSWORD;
-			strcpy_s(Multi_sg_netgame->passwd, Cmdline_game_password);
+			SCP_truncate_copy(Multi_sg_netgame->passwd, Cmdline_game_password, MAX_PASSWD_LEN - 1);
 			if (!API_Access) {
 				Multi_sg_game_passwd.set_text(Multi_sg_netgame->passwd);
 			}
@@ -4793,8 +4793,7 @@ void multi_create_list_set_item(int abs_index, int mode) {
 			ng->max_players = mission_parse_get_multi_mission_info(ng->mission_name);
 
 			Assert(ng->max_players > 0);
-			strncpy(ng->title, The_mission.name.c_str(), NAME_LENGTH);
-			ng->title[NAME_LENGTH] = '\0';
+			SCP_truncate_copy(ng->title, The_mission.name);
 
 			// set the information area text
 			Multi_netgame_common_description = The_mission.mission_desc;

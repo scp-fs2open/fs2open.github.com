@@ -70,9 +70,8 @@ void parse_sexp_table(const char* filename) {
 
 					}
 
-					if (item.length() >= NAME_LENGTH) {
-						error_display(0, "Enum item '%s' is longer than %i characters. Truncating!\n", item.c_str(), NAME_LENGTH);
-						item.resize(NAME_LENGTH - 1);
+					if (SCP_truncate(item, NAME_LENGTH - 1)) {
+						error_display(0, "Enum item exceeds the maximum length of %d.  It has been truncated to '%s'.\n", NAME_LENGTH - 1, item.c_str());
 					}
 
 					bool skip = false;
