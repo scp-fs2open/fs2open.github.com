@@ -124,6 +124,7 @@ extern const size_t Num_object_flag_descriptions;
 
 struct dock_instance;
 class model_draw_list;
+class model_render_params;
 class polymodel;
 struct polymodel_instance;
 
@@ -431,6 +432,8 @@ void physics_apply_pstate_to_object(object* objp, const physics_snapshot& source
  * @author Mike Nelson
  */
 int obj_raw_pof_create(const char* pof_filename, const matrix* orient, const vec3d* pos);
+// Sets the render parameters of the object for model_render_queue(). This does not change the object.
+void raw_pof_set_render_params(model_render_params* render_info, const object* objp);
 
 /**
  * @brief Occupancy snapshot of the object/ship/weapon pools, for the profiler overlay's memory panel

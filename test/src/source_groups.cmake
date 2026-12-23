@@ -107,6 +107,7 @@ add_file_folder("mod"
 
 add_file_folder("model"
     model/test_modelread.cpp
+    model/test_modelrender_material.cpp
 )
 
 add_file_folder("network"

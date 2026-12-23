@@ -1816,6 +1816,10 @@ void ship_apply_replacement_textures(ship* shipp, int ship_class);
 extern void ship_process_pre( object * objp, float frametime );
 extern void ship_process_post( object * objp, float frametime );
 extern void ship_render( object * obj, model_draw_list * scene );
+// Sets the parameters that the ship and its attached weapon models have in common. This does not change the ship.
+void ship_set_material_params(model_render_params* render_info, const ship* shipp);
+// Sets the parameters that apply only to the model of the ship. This does not change the ship.
+void ship_set_hull_params(model_render_params* render_info, const object* objp);
 // whether this ship class shows a cockpit at all: it has a cockpit model and the player hasn't turned cockpits off
 extern bool ship_cockpit_enabled(const ship_info* sip);
 // whether the cockpit model is rendered for this ship class when it is the viewer
