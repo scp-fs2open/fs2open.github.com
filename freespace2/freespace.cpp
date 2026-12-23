@@ -1075,6 +1075,7 @@ void game_level_close()
 		hud_escort_clear_all();
 		common_select_level_close();	// usually already done on the state change, but not under a scripted UI
 		model_instance_free_all();
+		bm_flush_deferred_releases();
 		batch_render_close();
 
 		// be sure to not only reset the time but the lock as well
@@ -8320,6 +8321,7 @@ int main(int argc, char *argv[])
 							   "Copyright 1999 Volition, Inc. & Copyright 2002-2026 The Source Code Project.");
 
 	crashdump::installCrashHandler();
+	memory::install_new_handler();
 
 #ifdef WIN32
 #ifndef __MINGW32__

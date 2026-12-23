@@ -41,6 +41,8 @@ class ship_subsys;
 extern ushort multi_assign_network_signature( int what_kind );
 extern ushort multi_get_next_network_signature( int what_kind );
 extern void multi_set_network_signature( ushort signature, int what_kind );
+// wraps exactly as multi_set_network_signature() does, so a computed signature lands where the counter would have
+extern ushort multi_non_permanent_signature_after( ushort signature, int offset );
 
 extern void stuff_netplayer_info( net_player *nplayer, net_addr *addr, int ship_class, player *pplayer );
 extern int find_player(net_addr* addr);
