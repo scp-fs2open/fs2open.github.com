@@ -357,6 +357,7 @@ bool VulkanPostProcessor::init(vk::Device device, vk::PhysicalDevice physDevice,
 	m_motionVectors.init(m_ctx);
 	m_upscaler.init(m_ctx);
 	m_bindlessDebug.init(m_ctx);
+	m_rtDebug.init(m_ctx);
 
 	// Initialize MSAA resources if MSAA is enabled and G-buffer is ready
 	if (m_deferred.isInitialized() && Cmdline_msaa_enabled > 0) {
@@ -377,6 +378,7 @@ void VulkanPostProcessor::shutdown()
 	if (m_ctx.device) {
 		m_ctx.device.waitIdle();
 
+		m_rtDebug.shutdown();
 		m_bindlessDebug.shutdown();
 		m_upscaler.destroyTargets();
 		m_motionVectors.shutdown();
@@ -970,6 +972,8 @@ void VulkanPostProcessor::blitToSwapChain(vk::CommandBuffer cmd)
 		                            : postProcessInput().view;
 		if (m_bindlessDebug.outputView()) {
 			texArrayInfos[0].imageView = m_bindlessDebug.outputView();
+		} else if (m_rtDebug.outputView()) {
+			texArrayInfos[0].imageView = m_rtDebug.outputView();
 		}
 		writer.setImageArray(MaterialBinding::TextureArray, texArrayInfos);
 	}

@@ -553,6 +553,38 @@ private:
 };
 
 /**
+ * @brief Debug view of the ray tracing hit data (-gr_rt_debug)
+ *
+ * A compute shader traces one ray for each pixel of the main scene. The final blit then shows the surface data of
+ * the hits and not the scene. A pixel with no hit is dark blue.
+ */
+class VulkanRtDebug {
+public:
+	void init(PostProcessContext& ctx) { m_ctx = &ctx; }
+	void shutdown();
+
+	/**
+	 * @brief Trace the current view
+	 * @param cmd Active command buffer (must be outside a render pass)
+	 */
+	void execute(vk::CommandBuffer cmd);
+
+	// The view to show, or a null view if execute() drew nothing in the current frame
+	vk::ImageView outputView() const;
+
+private:
+	bool createLayouts();
+	bool resizeOutput();
+
+	PostProcessContext* m_ctx = nullptr;
+	RenderTarget m_output;
+	vk::UniqueDescriptorSetLayout m_setLayout;
+	vk::UniquePipelineLayout m_pipelineLayout;
+	bool m_failed = false;
+	uint64_t m_outputFrame = UINT64_MAX;
+};
+
+/**
  * @brief FSR: temporal reconstruction of the HDR scene, ahead of bloom and tonemapping
  *
  * Owns AMD's context and the image FSR writes. Resources are created on first use.
@@ -1224,6 +1256,7 @@ public:
 	void executeUpscaler(vk::CommandBuffer cmd);
 
 	void executeBindlessDebug(vk::CommandBuffer cmd) { m_bindlessDebug.execute(cmd); }
+	void executeRtDebug(vk::CommandBuffer cmd) { m_rtDebug.execute(cmd); }
 
 	uint32_t sceneColorAttachmentCount() const
 	{
@@ -1547,6 +1580,7 @@ private:
 	VulkanFog m_fog;
 	VulkanMotionVectors m_motionVectors;
 	VulkanBindlessDebug m_bindlessDebug;
+	VulkanRtDebug m_rtDebug;
 	bool createVelocitySceneResources();
 	bool m_velocityActive = false;
 	vk::RenderPass m_velocitySceneRenderPass;

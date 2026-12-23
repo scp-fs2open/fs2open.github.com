@@ -372,8 +372,23 @@ struct model_material_context {
  * @return false if this part of the model is not visible. The material then has no useful content.
  */
 bool model_render_resolve_material(model_material* material, const model_render_params* interp, const polymodel* pm, int tmap_num, const model_material_context& context);
+/**
+ * @brief Applies the render parameters that a full model and a single submodel (debris) use in the same way.
+ *
+ * These are the clip plane, the team color, the animated effect and the lighting switch.
+ */
+void model_render_init_submodel_material(model_material* material, const model_render_params* interp);
+
+/**
+ * @brief Applies the render parameters of a full model that are the same for all its texture maps.
+ *
+ * Like model_render_resolve_material(), this draws nothing.
+ */
+void model_render_init_model_material(model_material* material, const model_render_params* interp);
+
 // Returns the time in milliseconds since the texture animations of the object started
 int model_render_determine_elapsed_time(int objnum, uint64_t flags);
+float model_render_determine_light_factor(const model_render_params* interp, const vec3d* pos, uint64_t flags);
 void model_render_buffers(model_draw_list* scene, model_material* rendering_material, const model_render_params* interp, const vertex_buffer* buffer, const polymodel* pm, int mn, int detail_level, uint tmap_flags);
 bool model_render_check_detail_box(const vec3d* view_pos, const polymodel* pm, int submodel_num, uint64_t flags);
 void model_render_arc(const vec3d* v1, const vec3d* v2, const SCP_vector<vec3d> *persistent_arc_points, const color* primary, const color* secondary, float arc_width, ubyte depth_limit);

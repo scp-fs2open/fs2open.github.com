@@ -1,0 +1,304 @@
+// Surface data for ray tracing hits. Only Vulkan compute shaders can use this file. It uses descriptor set 0
+// (bindless.sdr). The including shader declares the TLAS and the record buffer:
+//   #define RT_RECORDS_BINDING <binding in set 1>
+#include "bindless.sdr"
+#include "gamma.sdr"
+#include "lighting.sdr"
+
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+
+// These flags and RtGeometryRecord must match VulkanRaytracingScene.h
+#define RT_LARGE_INDEX (1u << 0)
+#define RT_REJECT (1u << 1)
+#define RT_ALPHA_TEST (1u << 2)
+#define RT_LIT (1u << 3)
+#define RT_CULL_BACK_FACE (1u << 4)
+#define RT_SPEC_GLOSS (1u << 5)
+#define RT_TEAM_COLOR (1u << 6)
+#define RT_TEAM_GLOW (1u << 7)
+#define RT_CLAMP (1u << 8)
+#define RT_DESATURATE (1u << 9)
+#define RT_FIRST_TEXTURE_BIT 16
+
+#define RT_TEX_BASE 0
+#define RT_TEX_GLOW 1
+#define RT_TEX_SPECULAR 2
+#define RT_TEX_NORMAL 3
+#define RT_TEX_AMBIENT 4
+#define RT_TEX_MISC 5
+
+struct RtGeometryRecord {
+	uvec2 vertexAddress;
+	uvec2 indexAddress;
+	uint flags;
+	uint vertexLayout;
+	uint color;
+	uint textures[6];
+	float teamBase[3];
+	float teamStripe[3];
+	uint pad;
+};
+
+layout(set = 1, binding = RT_RECORDS_BINDING, std430) readonly buffer RtRecords {
+	RtGeometryRecord rtRecords[];
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer RtUintData {
+	uint v[];
+};
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer RtFloatData {
+	float v[];
+};
+
+struct RtHit {
+	uint record;
+	uint primitive;
+	vec2 barycentrics;
+	float t;
+	mat3 objectToWorld;
+};
+
+struct RtSurface {
+	vec3 geometricNormal; // of the triangle, on the side of the ray origin
+	vec3 normal;
+	vec3 albedo; // linear
+	vec3 specular;
+	float gloss;
+	float fresnel;
+	vec3 emissive;
+	float ambientOcclusion;
+};
+
+struct RtTriangle {
+	vec2 uv;
+	vec3 normal;
+	vec4 tangent;
+	vec3 geometricNormal;
+	float uvPerWorld; // square root of the texture space area divided by the object space area
+};
+
+uvec3 rtFetchIndices(uint record, uint primitive)
+{
+	RtUintData data = RtUintData(rtRecords[record].indexAddress);
+	uint first = primitive * 3u;
+	if ((rtRecords[record].flags & RT_LARGE_INDEX) != 0u) {
+		return uvec3(data.v[first], data.v[first + 1u], data.v[first + 2u]);
+	}
+	uvec3 result;
+	for (uint i = 0u; i < 3u; ++i) {
+		uint index = first + i;
+		result[i] = (data.v[index >> 1u] >> ((index & 1u) * 16u)) & 0xFFFFu;
+	}
+	return result;
+}
+
+RtTriangle rtFetchTriangle(uint record, uint primitive, vec2 barycentrics)
+{
+	uvec3 indices = rtFetchIndices(record, primitive);
+	RtFloatData data = RtFloatData(rtRecords[record].vertexAddress);
+	uint vertexLayout = rtRecords[record].vertexLayout;
+	uint stride = vertexLayout & 63u;
+	uint uvOffset = (vertexLayout >> 6u) & 63u;
+	uint normalOffset = (vertexLayout >> 12u) & 63u;
+	uint tangentOffset = (vertexLayout >> 18u) & 63u;
+	uint positionOffset = (vertexLayout >> 24u) & 63u;
+
+	vec3 weights = vec3(1.0 - barycentrics.x - barycentrics.y, barycentrics);
+	vec2 uvs[3];
+	vec3 positions[3];
+	RtTriangle tri;
+	tri.uv = vec2(0.0);
+	tri.normal = vec3(0.0);
+	tri.tangent = vec4(0.0);
+	for (int i = 0; i < 3; ++i) {
+		uint base = indices[i] * stride;
+		uint n = base + normalOffset;
+		uint t = base + tangentOffset;
+		uint p = base + positionOffset;
+		uvs[i] = vec2(data.v[base + uvOffset], data.v[base + uvOffset + 1u]);
+		positions[i] = vec3(data.v[p], data.v[p + 1u], data.v[p + 2u]);
+		tri.uv += weights[i] * uvs[i];
+		tri.normal += weights[i] * vec3(data.v[n], data.v[n + 1u], data.v[n + 2u]);
+		tri.tangent += weights[i] * vec4(data.v[t], data.v[t + 1u], data.v[t + 2u], data.v[t + 3u]);
+	}
+
+	vec3 areaNormal = cross(positions[1] - positions[0], positions[2] - positions[0]);
+	vec2 uvEdge1 = uvs[1] - uvs[0];
+	vec2 uvEdge2 = uvs[2] - uvs[0];
+	float area = max(length(areaNormal), 1e-12);
+	tri.geometricNormal = areaNormal / area;
+	tri.uvPerWorld = sqrt(abs(uvEdge1.x * uvEdge2.y - uvEdge1.y * uvEdge2.x) / area);
+	return tri;
+}
+
+bool rtHasTexture(uint flags, int texture)
+{
+	return (flags & (1u << (RT_FIRST_TEXTURE_BIT + texture))) != 0u;
+}
+
+// uvWidth is the width of the ray cone in texture space
+vec4 rtSampleTexture(uint record, int texture, vec2 uv, float uvWidth)
+{
+	uint reference = rtRecords[record].textures[texture];
+	uint slot = reference & 0xFFFFu;
+	ivec2 size = bindlessSize(slot);
+	float lod = max(0.0, log2(max(uvWidth * sqrt(float(size.x) * float(size.y)), 1e-6)));
+	int samplerIndex = (rtRecords[record].flags & RT_CLAMP) != 0u ? BINDLESS_CLAMP : BINDLESS_REPEAT;
+	return bindlessSample(slot, reference >> 16u, samplerIndex, uv, lod);
+}
+
+// The width of the ray cone in texture space. The instances have no scale, so object space distances are valid.
+float rtConeUvWidth(RtTriangle tri, vec3 objectDirection, float t, float coneAngle)
+{
+	float cosine = max(abs(dot(tri.geometricNormal, objectDirection)), 0.05);
+	return coneAngle * t * tri.uvPerWorld / cosine;
+}
+
+// Finds the closest surface that the raster path draws as opaque. The direction must be a unit vector. The BLAS
+// geometry is opaque for the shadow rays, so these rays must use gl_RayFlagsNoOpaqueEXT.
+bool rtTraceClosest(accelerationStructureEXT tlas, uint cullMask, vec3 origin, vec3 direction, float tMin, float tMax,
+	float coneAngle, out RtHit hit)
+{
+	rayQueryEXT rq;
+	rayQueryInitializeEXT(rq, tlas, gl_RayFlagsNoOpaqueEXT, cullMask, origin, tMin, direction, tMax);
+	while (rayQueryProceedEXT(rq)) {
+		uint record = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false)) +
+			uint(rayQueryGetIntersectionGeometryIndexEXT(rq, false));
+		uint flags = rtRecords[record].flags;
+		if ((flags & RT_REJECT) != 0u) {
+			continue;
+		}
+		// The instances disable the back face culling of the ray flags
+		if ((flags & RT_CULL_BACK_FACE) != 0u && !rayQueryGetIntersectionFrontFaceEXT(rq, false)) {
+			continue;
+		}
+		if ((flags & RT_ALPHA_TEST) != 0u) {
+			RtTriangle tri = rtFetchTriangle(record, uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, false)),
+				rayQueryGetIntersectionBarycentricsEXT(rq, false));
+			float uvWidth = rtConeUvWidth(tri, rayQueryGetIntersectionObjectRayDirectionEXT(rq, false),
+				rayQueryGetIntersectionTEXT(rq, false), coneAngle);
+			// The same limit as in main-f.sdr
+			if (rtSampleTexture(record, RT_TEX_BASE, tri.uv, uvWidth).a < 0.95) {
+				continue;
+			}
+		}
+		rayQueryConfirmIntersectionEXT(rq);
+	}
+
+	if (rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT) {
+		return false;
+	}
+	hit.record = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, true)) +
+		uint(rayQueryGetIntersectionGeometryIndexEXT(rq, true));
+	hit.primitive = uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, true));
+	hit.barycentrics = rayQueryGetIntersectionBarycentricsEXT(rq, true);
+	hit.t = rayQueryGetIntersectionTEXT(rq, true);
+	hit.objectToWorld = mat3(rayQueryGetIntersectionObjectToWorldEXT(rq, true));
+	return true;
+}
+
+// Calculates the material of a hit in the same way as the deferred path of main-f.sdr. Does not include the
+// animated ship effects and the anti-glint limit for the gloss, which needs screen space derivatives.
+RtSurface rtGetSurface(RtHit hit, vec3 direction, float coneAngle)
+{
+	RtTriangle tri = rtFetchTriangle(hit.record, hit.primitive, hit.barycentrics);
+	uint record = hit.record;
+	uint flags = rtRecords[record].flags;
+	float uvWidth = rtConeUvWidth(tri, transpose(hit.objectToWorld) * direction, hit.t, coneAngle);
+
+	RtSurface surface;
+	surface.geometricNormal = hit.objectToWorld * tri.geometricNormal;
+	if (dot(surface.geometricNormal, direction) > 0.0) {
+		surface.geometricNormal = -surface.geometricNormal;
+	}
+
+	vec3 unitNormal = normalize(hit.objectToWorld * tri.normal);
+	surface.normal = unitNormal;
+	if (rtHasTexture(flags, RT_TEX_NORMAL)) {
+		vec3 n;
+		n.xy = rtSampleTexture(record, RT_TEX_NORMAL, tri.uv, uvWidth).ag * 2.0 - 1.0;
+		n.z = clamp(sqrt(max(1.0 - dot(n.xy, n.xy), 0.0)), 0.0001, 1.0);
+		vec3 t = normalize(hit.objectToWorld * tri.tangent.xyz);
+		// main-v.sdr calculates this in view space, which is a mirror image of the world space
+		vec3 b = -cross(unitNormal, t) * tri.tangent.w;
+		vec3 mapped = mat3(t, b, unitNormal) * n;
+		float len = length(mapped);
+		surface.normal = len > 0.0 ? mapped / len : unitNormal;
+	}
+
+	vec4 color = unpackUnorm4x8(rtRecords[record].color);
+	vec3 base = color.rgb;
+	if (rtHasTexture(flags, RT_TEX_BASE)) {
+		base = srgb_to_linear(rtSampleTexture(record, RT_TEX_BASE, tri.uv, uvWidth).rgb);
+		if ((flags & (RT_LIT | RT_DESATURATE)) == 0u) {
+			base *= color.rgb;
+		}
+	}
+
+	vec2 occlusion = vec2(1.0);
+	if (rtHasTexture(flags, RT_TEX_AMBIENT)) {
+		occlusion = rtSampleTexture(record, RT_TEX_AMBIENT, tri.uv, uvWidth).xy;
+	}
+
+	vec3 specular = base * SPEC_FACTOR_NO_SPEC_MAP;
+	surface.gloss = 0.6; // defaultGloss in convert_model_material()
+	surface.fresnel = 0.0;
+	if (rtHasTexture(flags, RT_TEX_SPECULAR)) {
+		vec4 texel = rtSampleTexture(record, RT_TEX_SPECULAR, tri.uv, uvWidth);
+		if ((flags & RT_SPEC_GLOSS) != 0u) {
+			surface.gloss = texel.a;
+			surface.fresnel = 1.0;
+			texel.rgb = max(texel.rgb, vec3(0.03));
+		}
+		specular = srgb_to_linear(texel.rgb);
+	}
+
+	base *= occlusion.y;
+	specular *= occlusion.y;
+
+	vec4 teamMask = vec4(0.0);
+	vec3 teamGlow = vec3(0.0);
+	if ((flags & RT_TEAM_COLOR) != 0u && rtHasTexture(flags, RT_TEX_MISC)) {
+		vec3 teamBase = vec3(rtRecords[record].teamBase[0], rtRecords[record].teamBase[1], rtRecords[record].teamBase[2]);
+		vec3 teamStripe =
+			vec3(rtRecords[record].teamStripe[0], rtRecords[record].teamStripe[1], rtRecords[record].teamStripe[2]);
+		teamMask = rtSampleTexture(record, RT_TEX_MISC, tri.uv, uvWidth);
+		vec3 teamColor = teamBase * teamMask.x + teamStripe * teamMask.y - 0.5 * (teamMask.x + teamMask.y);
+		teamGlow = teamBase * teamMask.b + teamStripe * teamMask.a;
+		base = srgb_to_linear(max(linear_to_srgb(base) + teamColor, vec3(0.0)));
+		specular = srgb_to_linear(max(linear_to_srgb(specular) + teamColor, vec3(0.03)));
+	}
+
+	surface.emissive = vec3(0.0);
+	if (rtHasTexture(flags, RT_TEX_GLOW)) {
+		vec3 glow = rtSampleTexture(record, RT_TEX_GLOW, tri.uv, uvWidth).rgb;
+		if ((flags & RT_TEAM_GLOW) != 0u) {
+			float luminance = dot(glow, vec3(0.299, 0.587, 0.114));
+			glow = mix(max(teamGlow, vec3(0.0)), glow, clamp(luminance - teamMask.b - teamMask.a, 0.0, 1.0));
+		}
+		surface.emissive = srgb_to_linear(glow) * GLOW_MAP_SRGB_MULTIPLIER * GLOW_MAP_INTENSITY;
+	}
+
+	if ((flags & RT_DESATURATE) != 0u && rtHasTexture(flags, RT_TEX_BASE)) {
+		base = color.rgb * dot(vec3(1.0), base) * 0.3333333;
+	}
+
+	if ((flags & RT_LIT) == 0u) {
+		if (rtHasTexture(flags, RT_TEX_SPECULAR)) {
+			float facing = clamp(dot(-direction, surface.normal), 0.0, 1.0);
+			base += pow(1.0 - facing, 5.0 * clamp(surface.gloss, 0.01, 1.0)) * specular;
+			surface.gloss = 0.0;
+		}
+		surface.emissive += base;
+		base = vec3(0.0);
+		specular = vec3(0.0);
+		occlusion.x = 0.0;
+	}
+
+	surface.albedo = base;
+	surface.specular = specular;
+	surface.ambientOcclusion = occlusion.x;
+	return surface;
+}

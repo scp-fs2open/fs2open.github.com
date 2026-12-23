@@ -1050,6 +1050,44 @@ static int resolve_texture(const model_render_params* interp, const texture_info
 	return model_interp_get_texture(&model_texture, elapsed_time);
 }
 
+void model_render_init_submodel_material(model_material* material, const model_render_params* interp)
+{
+	if (interp->is_clip_plane_set()) {
+		material->set_clip_plane(interp->get_clip_plane_normal(), interp->get_clip_plane_pos());
+	}
+
+	if (interp->is_team_color_set()) {
+		material->set_team_color(interp->get_team_color());
+	}
+
+	if (interp->get_animated_effect_num() >= 0) {
+		material->set_animated_effect(interp->get_animated_effect_num(), interp->get_animated_effect_timer());
+	}
+
+	material->set_lighting(!(interp->get_model_flags() & MR_NO_LIGHTING));
+}
+
+void model_render_init_model_material(model_material* material, const model_render_params* interp)
+{
+	const uint64_t model_flags = interp->get_model_flags();
+
+	model_render_init_submodel_material(material, interp);
+
+	material->set_texture_addressing((model_flags & MR_FORCE_CLAMP) ? TMAP_ADDRESS_CLAMP : TMAP_ADDRESS_WRAP);
+
+	if (model_flags & MR_DESATURATED) {
+		material->set_desaturation(true);
+	}
+
+	if (interp->is_alpha_mult_set()) {
+		material->set_alpha_mult(interp->get_alpha_mult());
+	}
+
+	material->set_color(interp->get_color());
+
+	material->set_cull_mode(!(model_flags & (MR_NO_CULL | MR_ALL_XPARENT)) && interp->get_warp_bitmap() < 0);
+}
+
 bool model_render_resolve_material(model_material* material, const model_render_params* interp, const polymodel* pm,
 	int tmap_num, const model_material_context& context)
 {
@@ -1530,14 +1568,8 @@ void submodel_render_queue(const model_render_params *render_info, model_draw_li
 
 	if ( !( Game_detail_flags & DETAIL_FLAG_MODELS ) )	return;
 	
-	if ( render_info->is_clip_plane_set() ) {
-		rendering_material.set_clip_plane(render_info->get_clip_plane_normal(), render_info->get_clip_plane_pos());
-	}
+	model_render_init_submodel_material(&rendering_material, render_info);
 
-	if ( render_info->is_team_color_set() ) {
-		rendering_material.set_team_color(render_info->get_team_color());
-	}
-		
 	uint64_t flags = render_info->get_model_flags();
 
 	// Set the flags we will pass to the tmapper
@@ -1561,7 +1593,6 @@ void submodel_render_queue(const model_render_params *render_info, model_draw_li
 
 	if ( render_info->get_animated_effect_num() >= 0 ) {
 		tmap_flags |= TMAP_ANIMATED_SHADER;
-		rendering_material.set_animated_effect(render_info->get_animated_effect_num(), render_info->get_animated_effect_timer());
 	}
 
 	bool is_outlines_only_htl = (flags & MR_NO_POLYS) && (flags & MR_SHOW_OUTLINE_HTL);
@@ -1593,9 +1624,6 @@ void submodel_render_queue(const model_render_params *render_info, model_draw_li
 	
 	if ( !( flags & MR_NO_LIGHTING ) ) {
 		scene->set_light_filter(pos, pm->submodel[submodel_num].rad);
-		rendering_material.set_lighting(true);
-	} else {
-		rendering_material.set_lighting(false);
 	}
 
 	// fixes disappearing HUD in OGL - taylor
@@ -2696,19 +2724,7 @@ void model_render_queue(const model_render_params* interp, model_draw_list* scen
 
 	rendering_material.set_light_factor(light_factor);
 
-	if ( interp->is_clip_plane_set() ) {
-		rendering_material.set_clip_plane(interp->get_clip_plane_normal(), interp->get_clip_plane_pos());
-	}
-
-	if ( interp->is_team_color_set() ) {
-		rendering_material.set_team_color(interp->get_team_color());
-	}
-		
-	if ( model_flags & MR_FORCE_CLAMP ) {
-		rendering_material.set_texture_addressing(TMAP_ADDRESS_CLAMP);
-	} else {
-		rendering_material.set_texture_addressing(TMAP_ADDRESS_WRAP);
-	}
+	model_render_init_model_material(&rendering_material, interp);
 
 	model_render_set_glow_points(pm, objnum);
 
@@ -2767,14 +2783,6 @@ void model_render_queue(const model_render_params* interp, model_draw_list* scen
 		}
 	}
 
-	if ( model_flags & MR_DESATURATED ) {
-		rendering_material.set_desaturation(true);
-	}
-
-	if ( interp->get_animated_effect_num() >= 0 ) {
-		rendering_material.set_animated_effect(interp->get_animated_effect_num(), interp->get_animated_effect_timer());
-	}
-
 	bool is_outlines_only = (model_flags & MR_NO_POLYS) && ((model_flags & MR_SHOW_OUTLINE_PRESET) || (model_flags & MR_SHOW_OUTLINE));
 	bool is_outlines_only_htl = (model_flags & MR_NO_POLYS) && (model_flags & MR_SHOW_OUTLINE_HTL);
 
@@ -2824,10 +2832,6 @@ void model_render_queue(const model_render_params* interp, model_draw_list* scen
 		rendering_material.set_fog();
 	}
 
-	if (interp->is_alpha_mult_set()) {
-		rendering_material.set_alpha_mult(interp->get_alpha_mult());
-	}
-
 	if ( is_outlines_only_htl ) {
 		rendering_material.set_fill_mode(GR_FILL_MODE_WIRE);
 
@@ -2836,9 +2840,6 @@ void model_render_queue(const model_render_params* interp, model_draw_list* scen
 		rendering_material.set_fill_mode(GR_FILL_MODE_SOLID);
 	}
 
-	color clr = interp->get_color();
-	rendering_material.set_color(clr);
-		
 	if ( model_flags & MR_EDGE_ALPHA ) {
 		rendering_material.set_center_alpha(-1);
 	} else if ( model_flags & MR_CENTER_ALPHA ) {
@@ -2849,18 +2850,6 @@ void model_render_queue(const model_render_params* interp, model_draw_list* scen
 
 	if ( interp->uses_thick_outlines() ) {
 		rendering_material.set_outline_thickness(interp->get_outline_thickness());
-	}
-
-	if ( ( model_flags & MR_NO_CULL ) || ( model_flags & MR_ALL_XPARENT ) || ( interp->get_warp_bitmap() >= 0 ) ) {
-		rendering_material.set_cull_mode(false);
-	} else {
-		rendering_material.set_cull_mode(true);
-	}
-
-	if ( !(model_flags & MR_NO_LIGHTING) ) {
-		rendering_material.set_lighting(true);
-	} else {
-		rendering_material.set_lighting(false);
 	}
 
 	Assertion(!(model_flags & MR_STENCIL_READ && model_flags & MR_STENCIL_WRITE),

@@ -234,6 +234,8 @@ add_file_folder("Default files\\\\data\\\\effects"
 	def_files/data/effects/batched-v.sdr
 	def_files/data/effects/bindless.sdr
 	def_files/data/effects/bindless-debug-c.sdr
+	def_files/data/effects/rt-debug-c.sdr
+	def_files/data/effects/rt-scene.sdr
 	def_files/data/effects/bloom-comp-f.sdr
 	def_files/data/effects/blur-f.sdr
 	def_files/data/effects/brightpass-f.sdr
@@ -653,6 +655,7 @@ if (FSO_BUILD_WITH_VULKAN)
 		graphics/vulkan/VulkanPostProcessingDistortion.cpp
 		graphics/vulkan/VulkanPostProcessingFog.cpp
 		graphics/vulkan/VulkanPostProcessingGBuffer.cpp
+		graphics/vulkan/VulkanPostProcessingRtDebug.cpp
 		graphics/vulkan/VulkanPostProcessingLDR.cpp
 		graphics/vulkan/VulkanPostProcessingLighting.cpp
 		graphics/vulkan/VulkanPostProcessingMSAA.cpp
@@ -666,6 +669,8 @@ if (FSO_BUILD_WITH_VULKAN)
 		graphics/vulkan/VulkanRaytracing.cpp
 		graphics/vulkan/VulkanRaytracing.h
 		graphics/vulkan/VulkanRaytracingBlas.cpp
+		graphics/vulkan/VulkanRaytracingScene.cpp
+		graphics/vulkan/VulkanRaytracingScene.h
 		graphics/vulkan/VulkanRaytracingTlas.cpp
 		graphics/vulkan/VulkanRenderer.cpp
 		graphics/vulkan/VulkanRenderer.h

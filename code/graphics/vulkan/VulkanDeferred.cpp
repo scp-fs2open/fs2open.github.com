@@ -555,6 +555,8 @@ void vulkan_deferred_lighting_finish()
 	// Depth → eDepthStencilAttachmentOptimal
 	cmd.endRenderPass();
 
+	pp->executeRtDebug(cmd);
+
 	// 2. Copy emissive → composite (the emissive data becomes the base for light accumulation)
 	// Emissive → eShaderReadOnlyOptimal (done), composite → eColorAttachmentOptimal (for light accum)
 	copyImageToImage(cmd,

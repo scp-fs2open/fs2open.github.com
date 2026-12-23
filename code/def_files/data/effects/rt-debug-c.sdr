@@ -1,0 +1,47 @@
+#define RT_RECORDS_BINDING 3
+#include "rt-scene.sdr"
+
+// Shows the surface data of camera rays. The C++ side is VulkanPostProcessingRtDebug.cpp.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D outputImage;
+layout(set = 1, binding = 1, std140) uniform RtDebugData {
+	vec4 rayOrigin;
+	vec4 rayForward;
+	vec4 rayRight;
+	vec4 rayUp;
+	uvec2 outputSize;
+	int mode;
+	float pixelAngle;
+};
+layout(set = 1, binding = 2) uniform accelerationStructureEXT sceneTlas;
+
+// The first-person view does not show the hull of the viewer. See TLAS_MASK_VIEWER_HULL.
+#define CULL_MASK 0x7Fu
+
+void main()
+{
+	uvec2 pixel = gl_GlobalInvocationID.xy;
+	if (any(greaterThanEqual(pixel, outputSize))) {
+		return;
+	}
+
+	vec2 ndc = (vec2(pixel) + 0.5) / vec2(outputSize) * 2.0 - 1.0;
+	vec3 direction = normalize(rayForward.xyz + ndc.x * rayRight.xyz - ndc.y * rayUp.xyz);
+
+	vec3 color = vec3(0.0, 0.0, 0.2);
+	RtHit hit;
+	if (rtTraceClosest(sceneTlas, CULL_MASK, rayOrigin.xyz, direction, 0.05, 1e6, pixelAngle, hit)) {
+		RtSurface surface = rtGetSurface(hit, direction, pixelAngle);
+		if (mode == 1) {
+			color = linear_to_srgb(surface.albedo);
+		} else if (mode == 2) {
+			color = surface.normal * 0.5 + 0.5;
+		} else if (mode == 3) {
+			color = linear_to_srgb(surface.specular);
+		} else {
+			color = linear_to_srgb(surface.emissive);
+		}
+	}
+	imageStore(outputImage, ivec2(pixel), vec4(color, 1.0));
+}

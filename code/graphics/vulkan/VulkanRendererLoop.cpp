@@ -327,6 +327,11 @@ void VulkanRenderer::discardFrame()
 	m_currentCommandBuffers.clear();
 	m_frameInProgress = false;
 
+	if (m_raytracingManager && m_raytracingManager->onFrameDiscarded()) {
+		m_descriptorManager->setCurrentShadowTlas(m_raytracingManager->getTlasForShaderBinding());
+		m_drawManager->invalidateGlobalSet();
+	}
+
 	// This frame never submitted, so it does not own the image any more.
 	if (m_current->currentImage < m_current->imageRenderFrame.size()) {
 		m_current->imageRenderFrame[m_current->currentImage] = nullptr;

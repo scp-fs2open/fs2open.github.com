@@ -134,6 +134,9 @@ static ShaderTypeInfo SHADER_TYPES[] = {
 	// Vulkan-only
 	{ SDR_TYPE_BINDLESS_DEBUG, nullptr, nullptr, nullptr,
 		{}, "Bindless texture debug view", false, "bindless-debug-c.sdr" },
+
+	{ SDR_TYPE_RT_DEBUG, nullptr, nullptr, nullptr,
+		{}, "Ray tracing hit data debug view", false, "rt-debug-c.sdr" },
 };
 // clang-format on
 
@@ -256,6 +259,8 @@ bool shader_variant_requires_raytracing(shader_type type, unsigned int flags)
 		return (flags & MODEL_SDR_FLAG_RT_SHADOWS) != 0;
 	case SDR_TYPE_DEFERRED_LIGHTING:
 		return (flags & SDR_FLAG_DEFERRED_RT_SHADOWS) != 0;
+	case SDR_TYPE_RT_DEBUG:
+		return true;
 	default:
 		return false;
 	}
