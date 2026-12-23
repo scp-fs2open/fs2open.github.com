@@ -291,6 +291,51 @@ bool build_slot_editor(texture_material_slot& slot, slot_edit& state, const char
 	return changed;
 }
 
+// Show the controls of one material. This is a separate function because a with_TreeNode block inside a different one
+// hides the guard variable of the macro, and MSVC reports that as a warning.
+void build_material_editor(polymodel* pm, polymodel_instance* pmi, int tmap_index)
+{
+	auto& edit = Edits[tmap_index];
+	if (!edit.initialized)
+		init_edit(edit, pm, pmi, tmap_index);
+
+	SCP_string label;
+	sprintf(label, "%s%s###material%d", pm->maps[tmap_index].name.c_str(), edit.modified ? " (edited)" : "", tmap_index);
+
+	with_TreeNode(label.c_str())
+	{
+		const char* kind = edit.original.pseudo ? "built from the texture files" : (texture_material_find_real(pm->maps[tmap_index].name.c_str()) != nullptr ? "defined by a .mat file" : "default");
+		ImGui::Text("Material '%s', %s", pm->maps[tmap_index].name.c_str(), kind);
+		if (edit.replaced)
+			ImGui::TextWrapped("This object replaces one or more maps. The slots show the replacements.");
+
+		bool changed = false;
+		for (const auto& entry : Slot_labels) {
+			SCP_string slot_id;
+			sprintf(slot_id, "slot%d", entry.type);
+
+			ImGui::SeparatorText(entry.label);
+			changed |= build_slot_editor(edit.current.maps[entry.type], edit.slots[entry.type], slot_id.c_str(), entry.type);
+		}
+
+		if (changed) {
+			apply_edit(edit, pmi, tmap_index);
+		}
+
+		// the same trigger as in scripts and sexps
+		if (ImGui::Button("Trigger animation")) {
+			modelinstance_trigger_material_animation(pmi, pm->maps[tmap_index].name.c_str());
+		}
+		ImGui::SameLine();
+
+		ImGui::BeginDisabled(!edit.modified);
+		if (ImGui::Button("Reset material")) {
+			reset_edit(edit, pmi, tmap_index);
+		}
+		ImGui::EndDisabled();
+	}
+}
+
 } // namespace
 
 void lab_material_editor_reset()
@@ -322,45 +367,7 @@ void lab_material_editor_build(polymodel* pm, polymodel_instance* pmi)
 		ImGui::TextWrapped("Changes here only affect the object that the lab shows. They are lost when the object changes.");
 
 		for (int i = 0; i < pm->n_textures; i++) {
-			auto& edit = Edits[i];
-			if (!edit.initialized)
-				init_edit(edit, pm, pmi, i);
-
-			SCP_string label;
-			sprintf(label, "%s%s###material%d", pm->maps[i].name.c_str(), edit.modified ? " (edited)" : "", i);
-
-			with_TreeNode(label.c_str())
-			{
-				const char* kind = edit.original.pseudo ? "built from the texture files" : (texture_material_find_real(pm->maps[i].name.c_str()) != nullptr ? "defined by a .mat file" : "default");
-				ImGui::Text("Material '%s', %s", pm->maps[i].name.c_str(), kind);
-				if (edit.replaced)
-					ImGui::TextWrapped("This object replaces one or more maps. The slots show the replacements.");
-
-				bool changed = false;
-				for (const auto& entry : Slot_labels) {
-					SCP_string slot_id;
-					sprintf(slot_id, "slot%d", entry.type);
-
-					ImGui::SeparatorText(entry.label);
-					changed |= build_slot_editor(edit.current.maps[entry.type], edit.slots[entry.type], slot_id.c_str(), entry.type);
-				}
-
-				if (changed) {
-					apply_edit(edit, pmi, i);
-				}
-
-				// the same trigger as in scripts and sexps
-				if (ImGui::Button("Trigger animation")) {
-					modelinstance_trigger_material_animation(pmi, pm->maps[i].name.c_str());
-				}
-				ImGui::SameLine();
-
-				ImGui::BeginDisabled(!edit.modified);
-				if (ImGui::Button("Reset material")) {
-					reset_edit(edit, pmi, i);
-				}
-				ImGui::EndDisabled();
-			}
+			build_material_editor(pm, pmi, i);
 		}
 	}
 }
