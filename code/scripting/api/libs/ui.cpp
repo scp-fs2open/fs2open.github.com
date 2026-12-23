@@ -3723,7 +3723,6 @@ ADE_FUNC(setGameType,
 		Multi_sg_netgame->mode = NG_MODE_OPEN;
 		break;
 	case LE_MULTI_GAME_TYPE_PASSWORD:
-		Multi_sg_netgame->mode = NG_MODE_PASSWORD;
 		if (!ade_get_args(L, "*s", &password)) {
 			return ADE_RETURN_FALSE;
 		}
@@ -3731,20 +3730,21 @@ ADE_FUNC(setGameType,
 			return ADE_RETURN_FALSE;
 		}
 		strcpy_s(Multi_sg_netgame->passwd, password);
+		Multi_sg_netgame->mode = NG_MODE_PASSWORD;
 		break;
 	case LE_MULTI_GAME_TYPE_RANK_ABOVE:
-		Multi_sg_netgame->mode = NG_MODE_RANK_ABOVE;
 		if (!ade_get_args(L, "*i", &rank_idx)) {
 			return ADE_RETURN_FALSE;
 		}
 		Multi_sg_netgame->rank_base = verify_rank(rank_idx);
+		Multi_sg_netgame->mode = NG_MODE_RANK_ABOVE;
 		break;
 	case LE_MULTI_GAME_TYPE_RANK_BELOW:
-		Multi_sg_netgame->mode = NG_MODE_RANK_BELOW;
 		if (!ade_get_args(L, "*i", &rank_idx)) {
 			return ADE_RETURN_FALSE;
 		}
 		Multi_sg_netgame->rank_base = verify_rank(rank_idx);
+		Multi_sg_netgame->mode = NG_MODE_RANK_BELOW;
 		break;
 	default:
 		return ADE_RETURN_FALSE;

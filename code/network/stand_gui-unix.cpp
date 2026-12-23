@@ -777,7 +777,7 @@ void std_debug_multilog_add_line(const char *str) {
 
     for (SCP_vector<SCP_string>::const_iterator iter = debugMessages.begin(); iter != debugMessages.end(); ++iter) {
         json_t *msg = json_object();
-        json_object_set_new(msg, "message", json_string(str));
+        json_object_set_new(msg, "message", json_string(iter->c_str()));
         webapi_debugLog.addEntity(msg);
     }
 }
