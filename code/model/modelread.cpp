@@ -38,6 +38,7 @@
 #include "parse/parselo.h"
 #include "prop/prop.h"
 #include "render/3dinternal.h"
+#include "render/batching.h"
 #include "ship/ship.h"
 #include "starfield/starfield.h"
 #include "graphics/shadows.h"
@@ -282,6 +283,10 @@ void model_unload(int modelnum, int force)
 
 	// so that the textures can be released
 	pm->used_this_mission = 0;
+
+	// sprites queued but never drawn (e.g. glow points of a scripted tech model render) would otherwise be drawn with
+	// whatever bitmap later takes over the released glow bitmap's slot
+	batching_clear_all();
 
 	// we want to call bm_release() from here rather than just bm_unload() in order
 	// to get the slots back so we set "release" to true.
@@ -2113,6 +2118,17 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 					if (in(p, props, "$do_not_scale_distances")) {
 						p += 23;
 						sm->flags.set(Model::Submodel_flags::Do_not_scale_detail_distances);
+					}
+				}
+
+				if (in(p, props, "$min_model_detail")) {
+					p += 17;
+					while (*p == ' ' || *p == ':' || *p == '=') p++;
+					sm->min_model_detail = atoi(p);
+
+					if (sm->min_model_detail < 0 || sm->min_model_detail > MAX_DETAIL_VALUE) {
+						Warning(LOCATION, "In model %s, submodel %s, $min_model_detail must be between 0 and %d!", pm->filename, sm->name, MAX_DETAIL_VALUE);
+						CLAMP(sm->min_model_detail, 0, MAX_DETAIL_VALUE);
 					}
 				}
 

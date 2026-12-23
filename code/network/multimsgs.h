@@ -14,6 +14,7 @@
 #define MULTI_MSGS_H
 
 #include "globalincs/pstypes.h"
+#include "utils/unicode.h"
 
 #include <cstdint>
 
@@ -47,7 +48,7 @@ struct tracking_info;
 #define ADD_LONG(d) do { static_assert(sizeof(d) == sizeof(std::int64_t), "Size of long is not right!"); Assert((static_cast<size_t>(packet_size) + sizeof(d)) < MAX_PACKET_SIZE); std::int64_t swap = INTEL_LONG(d); memcpy(data+packet_size, &swap, sizeof(d) ); packet_size += sizeof(d); } while (false)
 #define ADD_ULONG(d) do { static_assert(sizeof(d) == sizeof(std::uint64_t), "Size of unsigned long is not right!"); Assert((static_cast<size_t>(packet_size) + sizeof(d)) < MAX_PACKET_SIZE); std::uint64_t swap = INTEL_LONG(d); memcpy(data+packet_size, &swap, sizeof(d) ); packet_size += sizeof(d); } while (false)
 #define ADD_FLOAT(d) do { Assert((static_cast<size_t>(packet_size) + sizeof(d)) < MAX_PACKET_SIZE); float swap = INTEL_FLOAT(&d); memcpy(data+packet_size, &swap, sizeof(d) ); packet_size += sizeof(d); } while (false)
-#define ADD_STRING(s) do { Assert((static_cast<size_t>(packet_size) + strlen(s) + sizeof(uint8_t)) < MAX_PACKET_SIZE); Assert(strlen(s) <= UINT8_MAX); uint8_t len = static_cast<uint8_t>(strlen(s)); ADD_DATA(len); memcpy(data+packet_size, s, len); packet_size += len; } while (false)
+#define ADD_STRING(s) do { Assert((static_cast<size_t>(packet_size) + strlen(s) + sizeof(uint8_t)) < MAX_PACKET_SIZE); Assert(strlen(s) <= UINT8_MAX); const auto s_len = strlen(s); uint8_t len = static_cast<uint8_t>((s_len > UINT8_MAX) ? unicode::truncation_length(s, UINT8_MAX) : s_len); ADD_DATA(len); memcpy(data+packet_size, s, len); packet_size += len; } while (false)
 #define ADD_STRING_16(s) do { Assert((static_cast<size_t>(packet_size) + strlen(s) + sizeof(uint16_t)) < MAX_PACKET_SIZE); uint16_t len = static_cast<uint16_t>(strlen(s)); ADD_USHORT(len); memcpy(data+packet_size, s, static_cast<size_t>(len)); packet_size += len; } while (false)
 #define ADD_STRING_32(s) do { Assert((static_cast<size_t>(packet_size) + strlen(s) + sizeof(int32_t)) < MAX_PACKET_SIZE); int32_t len = static_cast<int32_t>(strlen(s)); ADD_INT(len); memcpy(data+packet_size, s, static_cast<size_t>(len)); packet_size += len; } while (false)
 #define ADD_ORIENT(d) { Assert((packet_size + 17) < MAX_PACKET_SIZE); ubyte dt[17]; multi_pack_orient_matrix(dt,&d); memcpy(data+packet_size,dt,17); packet_size += 17; }
@@ -62,9 +63,9 @@ struct tracking_info;
 #define GET_LONG(d) do { std::int64_t swap; memcpy(&swap, data+offset, sizeof(d) ); d = INTEL_LONG(swap); offset += sizeof(d); } while(false)
 #define GET_ULONG(d) do { std::uint64_t swap; memcpy(&swap, data+offset, sizeof(d) ); d = INTEL_LONG(swap); offset += sizeof(d); } while(false)
 #define GET_FLOAT(d) do { float swap; memcpy(&swap, data+offset, sizeof(d) ); d = INTEL_FLOAT(&swap); offset += sizeof(d); } while(false)
-#define GET_STRING(s) do { static_assert(std::is_array<decltype(s)>::value, "GET_STRING() must point to an array!"); uint8_t len; memcpy(&len, data+offset, sizeof(len)); offset += sizeof(len); const auto s_len = std::min(static_cast<size_t>(len), sizeof(s)-1); memcpy(s, data+offset, s_len); offset += len; s[s_len] = '\0'; } while (false)
-#define GET_STRING_16(s) do { static_assert(std::is_array<decltype(s)>::value, "GET_STRING_16() must point to an array!"); uint16_t len; GET_USHORT(len); const auto s_len = std::min(static_cast<size_t>(len), sizeof(s)-1); memcpy(s, data+offset, s_len); offset += len; s[s_len] = '\0'; } while (false)
-#define GET_STRING_32(s) do { static_assert(std::is_array<decltype(s)>::value, "GET_STRING_32() must point to an array!"); int32_t len; GET_INT(len); const auto s_len = std::min(static_cast<size_t>(len), sizeof(s)-1); memcpy(s, data+offset, s_len); offset += len; s[s_len] = '\0'; } while (false)
+#define GET_STRING(s) do { static_assert(std::is_array<decltype(s)>::value, "GET_STRING() must point to an array!"); uint8_t len; memcpy(&len, data+offset, sizeof(len)); offset += sizeof(len); const auto s_len = (static_cast<size_t>(len) > sizeof(s)-1) ? unicode::truncation_length(reinterpret_cast<const char*>(data+offset), sizeof(s)-1) : static_cast<size_t>(len); memcpy(s, data+offset, s_len); offset += len; s[s_len] = '\0'; } while (false)
+#define GET_STRING_16(s) do { static_assert(std::is_array<decltype(s)>::value, "GET_STRING_16() must point to an array!"); uint16_t len; GET_USHORT(len); const auto s_len = (static_cast<size_t>(len) > sizeof(s)-1) ? unicode::truncation_length(reinterpret_cast<const char*>(data+offset), sizeof(s)-1) : static_cast<size_t>(len); memcpy(s, data+offset, s_len); offset += len; s[s_len] = '\0'; } while (false)
+#define GET_STRING_32(s) do { static_assert(std::is_array<decltype(s)>::value, "GET_STRING_32() must point to an array!"); int32_t len; GET_INT(len); const auto s_len = (static_cast<size_t>(len) > sizeof(s)-1) ? unicode::truncation_length(reinterpret_cast<const char*>(data+offset), sizeof(s)-1) : static_cast<size_t>(len); memcpy(s, data+offset, s_len); offset += len; s[s_len] = '\0'; } while (false)
 #define GET_ORIENT(d) { ubyte dt[17]; memcpy(dt,data+offset,17); offset+=17; multi_unpack_orient_matrix(dt,&d); }
 #define GET_VECTOR(d) do { vec3d tmpvec = ZERO_VECTOR; GET_DATA(tmpvec); d.xyz.x = INTEL_FLOAT(&tmpvec.xyz.x); d.xyz.y = INTEL_FLOAT(&tmpvec.xyz.y); d.xyz.z = INTEL_FLOAT(&tmpvec.xyz.z); } while(false)
 
@@ -296,6 +297,10 @@ void send_netgame_descript_packet(net_addr *addr, int code);
 // the object is behind the player, etc.
 void send_object_update_packet(int force_all = 0);
 
+// reserves the network signatures a ship's hull debris will take, so every machine numbers the pieces the same way;
+// returns the first
+ushort multi_reserve_debris_signatures(const object* objp);
+
 // send a packet indicating a ship has been killed
 void send_ship_kill_packet( const object *ship_obj, const object *other_objp, float percent_killed, int self_destruct );
 
@@ -313,8 +318,12 @@ void send_ship_create_packet(object *objp, bool is_support = false );
 // packet indicating a ship is departing
 void send_ship_depart_packet( object *objp, int method = -1 );
 
-// send a mission log item packet
-void send_mission_log_packet( log_entry* entry );
+// send a mission log item packet; returns the packet's size
+#define LOG_UPDATE_CATCH_UP		(1<<0)		// replayed to an in-game joiner
+#define LOG_UPDATE_PDISPLAY		(1<<1)		// a primary display name follows
+#define LOG_UPDATE_SDISPLAY		(1<<2)		// a secondary display name follows
+
+int send_mission_log_packet(log_entry* entry, bool catch_up = false, net_player* pl = nullptr);
 
 // send a mission message packet
 void send_mission_message_packet(int id, const char *who_from, int priority, int timing, int source, int builtin_type, int multi_target, int multi_team_filter, int delay = 0, int event_num_to_cancel = -1);
@@ -436,7 +445,11 @@ void send_cargo_hidden_packet(ship *shipp);
 
 void send_subsystem_cargo_hidden_packet(ship *shipp, int index);
 
-void send_mission_goal_info_packet(int goal_num, int new_status, int valid);
+void send_mission_goal_info_packet(int goal_num,
+	int new_status,
+	int valid,
+	bool catch_up = false,
+	net_player* pl = nullptr);
 
 void send_player_settings_packet(net_player *p = NULL);
 
@@ -516,8 +529,28 @@ void send_sw_query_packet(ubyte code, char *txt);
 void process_sw_query_packet(ubyte *data, header *hinfo);
 
 // event update packet
-void send_event_update_packet(int event);
+#define EVENT_UPDATE_RESET		(1<<0)		// the server reset the event
+#define EVENT_UPDATE_CATCH_UP	(1<<1)		// part of the event state sent to an in-game joiner
+#define EVENT_UPDATE_HAS_TIME	(1<<2)		// the server has a satisfied time for the event
+#define EVENT_UPDATE_STAMP		(1<<3)		// the event's timestamp follows, in ms from now
+#define EVENT_UPDATE_STAMP_IMMEDIATE	(1<<4)	// the event's timestamp is immediate
+#define EVENT_UPDATE_STAMP_NEVER	(1<<5)		// the event's timestamp is never
+
+void send_event_update_packet(int event, ubyte update_flags = 0, net_player* pl = nullptr);
 void process_event_update_packet(ubyte *data, header *hinfo);
+
+/**
+ * @brief Sends one player every event that is no longer in its starting state.
+ * @note Call it when the server starts including an in-game joiner in its broadcasts, so no change is missed. This
+ * relies on broadcasts skipping a player until NETINFO_FLAG_INGAME_JOIN is cleared.
+ */
+void send_event_state(net_player* pl);
+
+/**
+ * @brief Sends one player the status and validity of every mission goal.
+ * @note Called with send_event_state, for the same reason.
+ */
+void send_goal_state(net_player* pl);
 
 // variable update packet
 void send_variable_update_packet(int variable_index, char *value);

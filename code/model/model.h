@@ -213,7 +213,8 @@ public:
 	auto begin() const { return m_handles.begin(); }
 	auto end() const { return m_handles.end(); }
 
-	// Stores a handle whose load-count reference (e.g. from bm_load) the array takes over from the caller.
+	// Stores a handle whose load-count reference (e.g. from bm_load) the array takes over from the caller.  The reference
+	// on any handle it replaces is released at the end of the frame, since queued draws may still be using it.
 	void adopt(int index, int handle);
 
 	// Stores a handle that someone else owns; the array takes its own load-count reference on it.  REPLACE_WITH_INVISIBLE is
@@ -541,6 +542,7 @@ public:
 	vec3d	render_sphere_offset;
 	int		use_render_box;			// 0==do nothing, 1==only render this object if you are inside the box, -1==only if you're outside
 	int		use_render_sphere;		// 0==do nothing, 1==only render this object if you are inside the sphere, -1==only if you're outside
+	int		min_model_detail = 0;	// only render this object if the 'Model Detail' setting is at least this high (0 to MAX_DETAIL_VALUE)
 
 	char	lod_name[MAX_NAME_LEN];	//FUBAR:  Name to be used for LOD naming comparison to preserve compatibility with older tables.  Only used on LOD0 
 
@@ -836,6 +838,10 @@ public:
 	void PageIn();
 	void PageOut(bool release);
 
+	// Takes this object's own load-count references on the textures it refers to, so that a copy of another
+	// texture_info can be released independently of the original.
+	void AddReferences() const;
+
 	// Resets the texture to the original one, releasing any reference taken by SetTexture(..., true).
 	int ResetTexture();
 
@@ -861,6 +867,7 @@ public:
 
 	void PageIn();
 	void PageOut(bool release);
+	void AddReferences() const;
 
 	void Clear();
 	void ResetToOriginal();
@@ -1544,7 +1551,7 @@ void model_page_in_textures(int modelnum, int ship_info_index = -1);
 // given a model, unload all of its textures
 void model_page_out_textures(int model_num, bool release = false);
 // given a model, without respect to usage state of the polymodel
-void model_page_out_textures(polymodel* pm, bool release = false, const SCP_set<int>& skipTextures = {}, const SCP_set<int>& skipGlowBanks = {});
+void model_page_out_textures(polymodel* pm, bool release = false);
 
 void modelinstance_replace_active_texture(polymodel_instance* pmi, const char* old_name, const char* new_name);
 
