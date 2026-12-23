@@ -23,6 +23,7 @@ extern const std::shared_ptr<scripting::Hook<>> OnMouseWheelHook;
 
 // call once to init the mouse
 void mouse_init();
+void mouse_close();
 
 extern void mouse_mark_button( uint flags, int set );
 

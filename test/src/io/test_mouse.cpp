@@ -32,7 +32,7 @@ TEST(Mouse, SmallWheelMovementsAddUp)
 	EXPECT_EQ(0, mousewheel_take_steps(pending, 0.5f));
 	EXPECT_EQ(1, mousewheel_take_steps(pending, 0.5f));
 	EXPECT_EQ(-2, mousewheel_take_steps(pending, -2.5f));
-	EXPECT_FLOAT_EQ(-0.25f, pending);
+	EXPECT_FLOAT_EQ(-0.5f, pending);
 }
 
 // A wheel step on one axis must not keep a binding on the other axis firing
@@ -54,4 +54,5 @@ TEST(Mouse, WheelStepsAreUsedUpOnTheirOwnAxis)
 	EXPECT_EQ(0, mouse_down(MOUSE_WHEEL_LEFT));
 
 	mouse_flush();
+	mouse_close();
 }

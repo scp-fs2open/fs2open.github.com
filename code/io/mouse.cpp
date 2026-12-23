@@ -671,6 +671,11 @@ void mouse_set_pos(int xpos, int ypos)
 
 int mousewheel_take_steps(float& pending, float amount)
 {
+	// otherwise a scroll the other way would first have to cancel the leftover
+	if ((pending > 0.0f && amount < 0.0f) || (pending < 0.0f && amount > 0.0f)) {
+		pending = 0.0f;
+	}
+
 	pending += amount;
 	const int steps = fl2i(pending);
 	pending -= i2fl(steps);
