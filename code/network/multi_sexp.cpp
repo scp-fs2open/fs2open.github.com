@@ -8,6 +8,7 @@
 #include "parse/sexp.h"
 #include "network/multi.h"
 #include "network/multi_log.h"
+#include "network/multiui.h"
 #include "network/multiutil.h"
 
 static const std::uint8_t CALLBACK_TERMINATOR = 255;
@@ -477,7 +478,13 @@ bool sexp_network_packet::get_ship(int & value)
         return true;
     }
 
-    Warning(LOCATION, "Current_sexp_network_packet.get_ship called for net signature %d even though it is not a ship", netsig);
+    // a client that joined in progress never got the ships that were dying when it joined, and the sync mode still says
+    // it did until the next mission
+    if (MULTIPLAYER_CLIENT && (Multi_sync_mode == MULTI_SYNC_INGAME)) {
+        mprintf(("SEXP packet names net signature %d, which is not a ship here\n", netsig));
+    } else {
+        Warning(LOCATION, "Current_sexp_network_packet.get_ship called for net signature %d even though it is not a ship", netsig);
+    }
     return false;
 }
 
