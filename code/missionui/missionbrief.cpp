@@ -50,7 +50,6 @@
 #include "playerman/player.h"
 #include "popup/popup.h"
 #include "render/3d.h"
-#include "render/batching.h"
 #include "ship/ship.h"
 #include "sound/audiostr.h"
 #include "sound/fsspeech.h"
@@ -1086,7 +1085,7 @@ void brief_render_closeup(int ship_class, float frametime)
 	//setup lights
 	common_setup_room_lights();
 
-	Glowpoint_use_depth_buffer = false;
+	Glowpoint_override = true;
 
 	model_clear_instance( Closeup_icon->modelnum );
 
@@ -1130,9 +1129,7 @@ void brief_render_closeup(int ship_class, float frametime)
 
 	model_render_immediate( &render_info, Closeup_icon->modelnum, Closeup_icon->model_instance_num, &Closeup_orient, &Closeup_pos );
 
-	Glowpoint_use_depth_buffer = true;
-
-	batching_render_all();
+	Glowpoint_override = false;
 
     The_mission.flags.set(Mission::Mission_Flags::Fullneb, neb_restore);
 

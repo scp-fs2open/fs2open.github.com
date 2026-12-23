@@ -1098,8 +1098,7 @@ void HudGaugeTargetBox::renderTargetWeapon(object *target_objp)
 			render_info.set_color(gauge_color);
 		}
 
-		if (!Glowpoint_override)
-			Glowpoint_override = true;
+		Glowpoint_override = true;
 
 		if (missile_view == TRUE) {
 			// set glowmap flag here since model_render (etc) require an objnum to handle glowmaps
