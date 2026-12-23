@@ -1075,6 +1075,7 @@ void game_level_close()
 		hud_escort_clear_all();
 		common_select_level_close();	// usually already done on the state change, but not under a scripted UI
 		model_instance_free_all();
+		bm_flush_deferred_releases();
 		batch_render_close();
 
 		// be sure to not only reset the time but the lock as well
