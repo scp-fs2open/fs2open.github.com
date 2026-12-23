@@ -6,6 +6,7 @@
 
 namespace {
 
+// only the name and the control ID are used, not the last value
 flag_def_list plr_commands[] = {
 	{	"TARGET_NEXT",							TARGET_NEXT,							0	},
 	{	"TARGET_PREV",							TARGET_PREV,							0	},
@@ -384,10 +385,13 @@ ADE_FUNC(getButtonControlName, l_Control_Info, "number", "Gives the name of the 
 	if(!ade_get_args(L, "i", &index))
 		return ade_set_error(L, "s", "");
 
-	if((index < 0) || (index >= num_plr_commands))
-		return ade_set_error(L, "s", "");
+	for (const auto& command : plr_commands) {
+		if (command.def == index) {
+			return ade_set_args(L, "s", command.name);
+		}
+	}
 
-	return ade_set_args(L, "s", plr_commands[index].name);
+	return ade_set_error(L, "s", "");
 }
 
 ADE_FUNC(getButtonControlNumber, l_Control_Info, "string", "Gives the number of the command corresponding with the given string", "number", "Number of the command")

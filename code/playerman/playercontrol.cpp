@@ -845,11 +845,7 @@ void read_keyboard_controls( control_info * ci, float frame_time, physics_info *
 
 		// code to read joystick axis for pitch/heading.  Code to read joystick buttons
 		// for bank.
-		if ( !(Game_mode & GM_DEAD) )	{
-			control_get_axes_readings(axis, frame_time);
-		} else {
-			axis[0] = axis[1] = axis[2] = axis[3] = axis[4] = 0;
-		}
+		control_get_axes_readings(axis, frame_time);
 
 		if (Viewer_mode & VM_CAMERA_LOCKED) {
 			// Player has control of the ship
