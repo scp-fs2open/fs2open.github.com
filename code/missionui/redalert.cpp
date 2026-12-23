@@ -49,6 +49,8 @@
 
 static TIMESTAMP Red_alert_new_mission_timestamp;		// timestamp used to give user a little warning for red alerts
 static int Red_alert_voice_started;
+static bool Red_alert_paused = false;
+static bool Red_alert_voice_pending = false;	// the text finished while paused, so the voice starts on unpause
 
 SCP_vector<red_alert_ship_status> Red_alert_ship_status;
 SCP_vector<red_alert_wing_status> Red_alert_wing_status;
@@ -170,6 +172,12 @@ void red_alert_voice_play()
 		return;
 	}
 
+	// a voice due to start would otherwise start while the game is in the background; the text signals the start once
+	if ( Red_alert_paused ) {
+		Red_alert_voice_pending = true;
+		return;
+	}
+
 	if ( Red_alert_voice < 0 ) {
 		// play simulated speech?
 		if (fsspeech_play_from(FSSPEECH_FROM_BRIEFING)) {
@@ -206,6 +214,8 @@ void red_alert_voice_stop()
 // pausing and unpausing of red alert voice
 void red_alert_voice_pause()
 {
+	Red_alert_paused = true;
+
 	if ( !Red_alert_voice_started )
 		return;
 
@@ -218,6 +228,14 @@ void red_alert_voice_pause()
 
 void red_alert_voice_unpause()
 {
+	Red_alert_paused = false;
+
+	if ( Red_alert_voice_pending ) {
+		Red_alert_voice_pending = false;
+		red_alert_voice_play();
+		return;
+	}
+
 	if ( !Red_alert_voice_started )
 		return;
 
@@ -357,6 +375,8 @@ void red_alert_init()
 	Text_delay = ui_timestamp(200);
 
 	Red_alert_voice_started = 0;
+	Red_alert_paused = false;
+	Red_alert_voice_pending = false;
 	Red_alert_inited = 1;
 }
 
@@ -381,6 +401,7 @@ void red_alert_close()
 	}
 
 	Red_alert_inited = 0;
+	Red_alert_voice_pending = false;
 
 	fsspeech_stop();
 }
@@ -1196,7 +1217,8 @@ void red_alert_start_mission()
 	if ( (Game_mode & GM_MULTIPLAYER) ||
 		 ((Player_obj->type == OBJ_SHIP) && !Player_ship->flags[Ship::Ship_Flags::Dying] && (Player_obj->hull_strength > 0)) )
 	{
-		if (Player_obj->type == OBJ_SHIP)
+		// a player joining a game in progress has no ship until it picks one
+		if ((Player_obj != nullptr) && (Player_obj->type == OBJ_SHIP))
 		{
 			// make sure we don't die
 			Player_ship->ship_guardian_threshold = SHIP_GUARDIAN_THRESHOLD_DEFAULT;

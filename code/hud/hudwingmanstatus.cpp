@@ -590,10 +590,10 @@ void HudGaugeWingmanStatus::renderDots(int wing_index, int screen_index, int num
 
 	if (use_full_wingnames) {
 		// wookieejedi - use full wing name with unaltered capitalization
-		strncpy_s(wingstr, wing_name, NAME_LENGTH-1);
+		SCP_truncate_copy(wingstr, wing_name);
 	} else {
 		// Goober5000 - get the lowercase abbreviation
-		strncpy_s(wingstr, wing_name, 3);
+		SCP_truncate_copy(wingstr, wing_name, 3);
 		SCP_tolower(wingstr);
 	}
 

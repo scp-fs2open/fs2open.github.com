@@ -93,6 +93,7 @@ gr_capability_def gr_capabilities[] = {
 	GR_CAPABILITY_ENTRY(RAYTRACED_SHADOWS),
 	GR_CAPABILITY_ENTRY(SHADOW_CONTACT_HARDENING),
 	GR_CAPABILITY_ENTRY(FSR),
+	GR_CAPABILITY_ENTRY(SCREEN_SPACE_AO),
 };
 
 const size_t gr_capabilities_num = sizeof(gr_capabilities) / sizeof(gr_capabilities[0]);
@@ -3895,6 +3896,9 @@ void gr_flip(bool execute_scripting)
 	}
 
 	model_process_cached_ui_render_instances();
+
+	// everything this frame has been rendered, so no queued draw can still be using these
+	bm_flush_deferred_releases();
 
 	// In VR, the HUD panel takes this for both eyes at once (see hud_vr_end())
 	if (!openxr_in_stereo_frame()) {

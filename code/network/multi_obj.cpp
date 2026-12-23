@@ -865,7 +865,8 @@ void multi_ship_record_rank_seq_num(object* objp, int seq_num)
 		Oo_info.rollback_reference_timestamp = Multi_Timing_Info.get_current_time();
 
 	} // if this packet is from the same frame, the closer ship makes for a slightly more accurate reference point
-	else if (seq_num == Oo_info.most_recent_frame) {
+	// a joiner whose ship isn't confirmed yet has no position to measure from, so it keeps the current reference
+	else if ((seq_num == Oo_info.most_recent_frame) && (Player->objnum >= 0)) {
 		object* temp_reference_object = multi_get_network_object(Oo_info.most_recent_updated_net_signature);
 		// check the distance
 		if ( (temp_reference_object == nullptr) || vm_vec_dist_squared(&temp_reference_object->pos, &Objects[Player->objnum].pos) > vm_vec_dist_squared(&objp->pos, &Objects[Player->objnum].pos) ) {
@@ -885,50 +886,32 @@ void multi_ship_record_signal_update(int objnum, TIMESTAMP lower_time_limit, TIM
 
 	Assertion(objnum > -1 && Objects[objnum].type == OBJ_SHIP, "multi_ship_record_signal_update got an invalid object, info: %s%d. Please report to a SCP coder!", (objnum < 0) ? "Object number " : "Object type ", (objnum < 0) ? objnum : Objects[objnum].type);
 
-	int prev_index = -1;
-	int post_index = -1;
+	auto& info = Oo_info.frame_info[Objects[objnum].net_signature];
+
+	const auto frames = multi_ship_record_frames_between(Oo_info.timestamps, lower_time_limit, upper_time_limit);
+
+	for (const int frame : frames) {
+		Interp_info[objnum].reinterpolate_previous(Oo_info.timestamps[frame],
+			prev_packet_index,
+			current_packet_index,
+			info.positions[frame],
+			info.orientations[frame],
+			info.velocities[frame],
+			info.rotational_velocities[frame]);
+	}
+}
+
+SCP_vector<int> multi_ship_record_frames_between(const TIMESTAMP (&timestamps)[MAX_FRAMES_RECORDED], TIMESTAMP lower_time_limit, TIMESTAMP upper_time_limit)
+{
+	SCP_vector<int> frames;
 
 	for (int i = 0; i < MAX_FRAMES_RECORDED; i++) {
-		// just continue if we have an invalid timestmap.
-		if (!Oo_info.timestamps[i].isValid()) {
-			continue;
-		}
-
-		if (prev_index < 0 && timestamp_compare(lower_time_limit, Oo_info.timestamps[i]) < 1){
-			prev_index = i;
-		} else if (prev_index > -1 && timestamp_in_between(Oo_info.timestamps[i], Oo_info.timestamps[prev_index], lower_time_limit)){
-			prev_index = i;
-		}
-
-		if (post_index < 0 && timestamp_compare(Oo_info.timestamps[i], upper_time_limit) < 1) {
-			post_index = i;
-		} else if (post_index > -1 && timestamp_in_between(Oo_info.timestamps[i], upper_time_limit, Oo_info.timestamps[post_index])){
-			post_index = i;
+		if (timestamp_in_between(timestamps[i], lower_time_limit, upper_time_limit)) {
+			frames.push_back(i);
 		}
 	}
 
-	if ((prev_index < 0) || (prev_index == post_index)) {
-		return;
-	} else if (post_index < 0) {
-		mprintf(("Getting prev_index %d and post_index %d, which is not valid, while trying to update the ship record.\n", prev_index, post_index));
-		return;
-	}
-
-	auto info = &Oo_info.frame_info[Objects[objnum].net_signature];
-
-	// now that we have valid values, we need to fix the affected values in the record.
-	do {
-		Interp_info[objnum].reinterpolate_previous(
-			Oo_info.timestamps[prev_index], prev_packet_index, current_packet_index,  
-			info->positions[prev_index], info->orientations[prev_index], info->velocities[prev_index], info->rotational_velocities[prev_index]
-			);
-		++prev_index;
-
-		if (prev_index == MAX_FRAMES_RECORDED) {
-			prev_index = 0;
-		}
-
-	} while (prev_index != post_index);
+	return frames;
 }
 
 // Quick lookup for the most recently received ship
