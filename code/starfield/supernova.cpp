@@ -38,6 +38,8 @@ static TIMESTAMP Supernova_particle_timestamp;
 
 static particle::ParticleEffectHandle Supernova_particle_effect;
 
+static vec3d Supernova_sun_dir;
+
 auto Supernova_status = SUPERNOVA_STAGE::NONE;
 
 // --------------------------------------------------------------------------------------------------------------------------
@@ -92,6 +94,16 @@ void supernova_level_init()
 	Supernova_status = SUPERNOVA_STAGE::NONE;
 }
 
+// get the direction from the player to the exploding sun
+static const vec3d &supernova_get_sun_dir()
+{
+	// change-background can remove the sun during a supernova, so then keep the last direction
+	if (stars_get_num_suns() > 0) {
+		stars_get_sun_pos(0, &Supernova_sun_dir);
+	}
+	return Supernova_sun_dir;
+}
+
 // start a supernova
 void supernova_start(int seconds)
 {
@@ -104,6 +116,12 @@ void supernova_start(int seconds)
 	if(Game_mode & GM_MULTIPLAYER) {
 		return;
 	}
+
+	if (stars_get_num_suns() == 0) {
+		Warning(LOCATION, "A supernova cannot start because this mission has no sun.");
+		return;
+	}
+	supernova_get_sun_dir();
 
 	Supernova_time_total = (float)seconds;
 	Supernova_time_left = (float)seconds;
@@ -137,7 +155,7 @@ void supernova_do_particles()
 {
 	int idx;
 	vec3d a, b;
-	vec3d norm, sun_temp;
+	vec3d norm;
 
 	// no player ship
 	if((Player_obj == NULL) || (Player_ship == NULL)) {
@@ -149,10 +167,7 @@ void supernova_do_particles()
 		Supernova_particle_timestamp = _timestamp(sn_particles);
 
 		// get particle norm
-		stars_get_sun_pos(0, &sun_temp);
-		vm_vec_add2(&sun_temp, &Player_obj->pos);
-		vm_vec_sub(&norm, &Player_obj->pos, &sun_temp);
-		vm_vec_normalize(&norm);
+		vm_vec_copy_scale(&norm, &supernova_get_sun_dir(), -1.0f);
 
 		matrix orient;
 		vm_vector_2_matrix_norm(&orient, &norm);
@@ -314,14 +329,10 @@ void supernova_get_eye(vec3d *eye_pos, matrix *eye_orient)
 	static matrix Supernova_camera_orient;
 
 	vec3d at;
-	vec3d sun_temp, sun_vec;
 	vec3d view;
 
 	// set the controls for the heart of the sun
-	stars_get_sun_pos(0, &sun_temp);
-	vm_vec_add2(&sun_temp, &Player_obj->pos);
-	vm_vec_sub(&sun_vec, &sun_temp, &Player_obj->pos);
-	vm_vec_normalize(&sun_vec);
+	const vec3d &sun_vec = supernova_get_sun_dir();
 
 	// always set the camera pos, beside the line from the sun to the ship, so it can turn from one to the other
 	vec3d move;
