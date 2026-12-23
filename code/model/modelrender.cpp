@@ -3298,6 +3298,7 @@ bool render_tech_model(tech_render_type model_type, int x1, int y1, int x2, int 
 
 	bool s_save = Shadow_override;
 	Shadow_override = true;
+	Glowpoint_use_depth_buffer = false;
 
 	if (model_type == TECH_SHIP) {
 		model_render_immediate(&render_info, model_num, model_instance, orient, &vmd_zero_vector);
@@ -3305,7 +3306,10 @@ bool render_tech_model(tech_render_type model_type, int x1, int y1, int x2, int 
 		model_render_immediate(&render_info, model_num, orient, &vmd_zero_vector);
 	}
 
+	Glowpoint_use_depth_buffer = true;
 	Shadow_override = s_save;
+
+	batching_render_all();
 
 	// OK we're done
 	gr_end_view_matrix();
