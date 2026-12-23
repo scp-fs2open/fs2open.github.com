@@ -92,6 +92,10 @@ class player;
 //                          or spawn delay reserves a different number, and can land on the other side of the
 //                          300-child limit for multiplayer loadout weapons
 //              12/20/2026 - Chat messages can be 250 characters; older builds stop on more than 124
+//              12/20/2026 - Spawned children take fixed signature slots after their parent's own signature (the final
+//                          detonation, pierce detonations and each interval batch have their own), seed their spread
+//                          from the slot, and the 300-child loadout limit counts those slots, whatever the spawn delay;
+//                          a weapon already marked dead spawns no second set of children
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64
