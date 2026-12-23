@@ -40,8 +40,8 @@ DynamicSEXP* get_dynamic_sexp(int operator_const);
 uint builtin_operator_fingerprint();
 
 /**
- * @brief A checksum of the dynamic SEXPs: each one's name, number, argument counts, argument types, return type and
- * whether it runs on multiplayer clients
+ * @brief A checksum of the dynamic SEXPs: each one's name, number, argument counts, argument types, return type,
+ * whether it runs on multiplayer clients and, for an AI SEXP, whether it has a player order
  */
 uint dynamic_operator_fingerprint();
 
