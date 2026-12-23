@@ -452,6 +452,7 @@ void opengl_compile_shader_actual(shader_type sdr, const uint &flags, opengl_sha
 	const ShaderTypeInfo *sdr_info = shader_get_type_info(sdr);
 
 	Assert(sdr_info != nullptr);
+	Assertion(sdr_info->comp == nullptr, "The OpenGL renderer does not support compute shaders!");
 	nprintf(("shaders","Compiling new shader:\n"));
 	nprintf(("shaders","	%s\n", sdr_info->description));
 

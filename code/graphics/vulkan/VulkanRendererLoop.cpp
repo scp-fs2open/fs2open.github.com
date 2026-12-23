@@ -720,6 +720,7 @@ void VulkanRenderer::endSceneRendering()
 	m_postProcessor->executeSMAA(m_currentCommandBuffer);
 	m_postProcessor->executeLightshafts(m_currentCommandBuffer);
 	m_postProcessor->executePostEffects(m_currentCommandBuffer);
+	m_postProcessor->executeBindlessDebug(m_currentCommandBuffer);
 
 	// Begin the resumed swap chain render pass (loadOp=eLoad to preserve pre-scene content).
 	// Non-flipped viewport for the post-processing blit (HDR texture is already in

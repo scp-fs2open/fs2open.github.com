@@ -1,0 +1,41 @@
+#include "bindless.sdr"
+
+// A grid of textures from the bindless table. The constants must match VulkanPostProcessingBindlessDebug.cpp.
+#define GRID_COLUMNS 10u
+#define GRID_ROWS 6u
+#define TILE_SIZE 180u
+#define TILE_BORDER 2u
+#define EMPTY_TILE 0xFFFFFFFFu
+
+// The tile size is not a multiple of 8, so some workgroups cover more than one tile. Thus the texture
+// index can change in a subgroup, and the shader needs non-uniform indexing.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D outputImage;
+layout(set = 1, binding = 1, std140) uniform TileData {
+	uvec4 tiles[32]; // each tile has two values: the slot and the layer
+};
+
+void main()
+{
+	uvec2 pixel = gl_GlobalInvocationID.xy;
+	uvec2 tile = pixel / TILE_SIZE;
+	uvec2 local = pixel % TILE_SIZE;
+	if (tile.x >= GRID_COLUMNS || tile.y >= GRID_ROWS) {
+		return;
+	}
+
+	uint index = tile.y * GRID_COLUMNS + tile.x;
+	uvec4 pair = tiles[index / 2u];
+	uvec2 entry = (index % 2u == 0u) ? pair.xy : pair.zw;
+
+	vec3 color = vec3(0.0);
+	bool border = any(lessThan(local, uvec2(TILE_BORDER)));
+	if (entry.x != EMPTY_TILE && !border) {
+		vec2 uv = (vec2(local) + 0.5) / float(TILE_SIZE);
+		ivec2 size = bindlessSize(entry.x);
+		float lod = max(0.0, log2(float(max(size.x, size.y)) / float(TILE_SIZE)));
+		color = bindlessSample(entry.x, entry.y, BINDLESS_CLAMP, uv, lod).rgb;
+	}
+	imageStore(outputImage, ivec2(pixel), vec4(color, 1.0));
+}

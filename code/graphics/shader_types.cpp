@@ -130,6 +130,10 @@ static ShaderTypeInfo SHADER_TYPES[] = {
 
 	{ SDR_TYPE_CORTAO_FILTER, "post-v.sdr", "cortao-filter-f.sdr", nullptr,
 		{ VATTRIB_POSITION, VATTRIB_TEXCOORD }, "CORTAO filter pass", false },
+
+	// Vulkan-only
+	{ SDR_TYPE_BINDLESS_DEBUG, nullptr, nullptr, nullptr,
+		{}, "Bindless texture debug view", false, "bindless-debug-c.sdr" },
 };
 // clang-format on
 

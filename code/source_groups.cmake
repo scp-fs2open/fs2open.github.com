@@ -232,6 +232,8 @@ add_file_folder("Default files\\\\data"
 add_file_folder("Default files\\\\data\\\\effects"
 	def_files/data/effects/batched-f.sdr
 	def_files/data/effects/batched-v.sdr
+	def_files/data/effects/bindless.sdr
+	def_files/data/effects/bindless-debug-c.sdr
 	def_files/data/effects/bloom-comp-f.sdr
 	def_files/data/effects/blur-f.sdr
 	def_files/data/effects/brightpass-f.sdr
@@ -617,6 +619,10 @@ if (FSO_BUILD_WITH_VULKAN)
 		graphics/vulkan/gr_vulkan.h
 		graphics/vulkan/VulkanBarrier.cpp
 		graphics/vulkan/VulkanBarrier.h
+		graphics/vulkan/VulkanBindless.cpp
+		graphics/vulkan/VulkanBindless.h
+		graphics/vulkan/VulkanBindlessSlots.cpp
+		graphics/vulkan/VulkanBindlessSlots.h
 		graphics/vulkan/VulkanBuffer.cpp
 		graphics/vulkan/VulkanBuffer.h
 		graphics/vulkan/VulkanConvert.cpp
@@ -640,6 +646,7 @@ if (FSO_BUILD_WITH_VULKAN)
 		graphics/vulkan/VulkanPipeline.h
 		graphics/vulkan/VulkanPostProcessing.cpp
 		graphics/vulkan/VulkanPostProcessing.h
+		graphics/vulkan/VulkanPostProcessingBindlessDebug.cpp
 		graphics/vulkan/VulkanPostProcessingBloom.cpp
 		graphics/vulkan/VulkanPostProcessingCommon.cpp
 		graphics/vulkan/VulkanPostProcessingCortao.cpp

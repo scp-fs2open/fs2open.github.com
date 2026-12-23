@@ -16,13 +16,14 @@ class VulkanShaderCompiler;
 /**
  * @brief Holds SPIR-V shader modules for a single shader program (or variant)
  *
- * Corresponds to an OpenGL shader program (vertex + fragment).
+ * Corresponds to an OpenGL shader program (vertex + fragment), or holds one compute shader.
  * With runtime compilation, each unique (type, flags) pair produces a distinct
  * VulkanShaderModule — matching OpenGL's compile-time variant system.
  */
 struct VulkanShaderModule {
 	vk::UniqueShaderModule vertexModule;
 	vk::UniqueShaderModule fragmentModule;
+	vk::UniqueShaderModule computeModule;
 
 	shader_type type = SDR_TYPE_NONE;
 	unsigned int flags = 0;  // SDR_FLAG_* bitmask for this variant
@@ -126,6 +127,13 @@ private:
 	 * @return Index of new shader, or -1 on failure
 	 */
 	int loadShader(shader_type type, unsigned int flags);
+
+	/**
+	 * @brief Compile the modules of a shader from its type and flags, and set its valid flag
+	 */
+	void buildModules(VulkanShaderModule& shader, const ShaderTypeInfo& typeInfo);
+	vk::UniqueShaderModule buildModule(const char* filename, vk::ShaderStageFlagBits stage,
+		shader_type type, unsigned int flags);
 
 	vk::Device m_device;
 

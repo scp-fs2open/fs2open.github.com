@@ -173,6 +173,10 @@ void tcache_slot_vulkan::reset()
 	vScale = 1.0f;
 }
 
+// The stages that can sample a texture. Compute shaders use the bindless texture table.
+static constexpr vk::PipelineStageFlags2 SAMPLING_STAGES =
+	vk::PipelineStageFlagBits2::eFragmentShader | vk::PipelineStageFlagBits2::eComputeShader;
+
 // VulkanTextureManager implementation
 
 VulkanTextureManager::VulkanTextureManager() = default;
@@ -451,6 +455,22 @@ void VulkanTextureManager::pageInStart()
 			}
 		}
 	}
+}
+
+SCP_vector<int> VulkanTextureManager::getResident2DTextures()
+{
+	SCP_vector<int> handles;
+	for (const auto& block : bm_blocks) {
+		for (const auto& slot : block) {
+			const auto* ts = static_cast<const tcache_slot_vulkan*>(slot.gr_info);
+			// All frames of an animation share one image, so take only the middle frame
+			if (ts && ts->imageView && ts->bitmapHandle >= 0 && !ts->isCubemap && !ts->is3D &&
+				ts->arrayIndex == ts->arrayLayers / 2) {
+				handles.push_back(ts->bitmapHandle);
+			}
+		}
+	}
+	return handles;
 }
 
 void VulkanTextureManager::pageInPrepare() const
@@ -1580,12 +1600,13 @@ int VulkanTextureManager::bm_make_render_target(int handle, int* width, int* hei
 	// fragment-shader sample in a later pass. That leaves a read-after-write (and, on
 	// re-render, write-after-read) hazard that manifests as flickering/garbage. Add
 	// both-direction external dependencies against the shader-read use to close it.
+	// Compute shaders read these targets through the bindless texture table.
 	std::array<vk::SubpassDependency, 2> dependencies{};
 	// Pass start: a prior fragment-shader sample of this target must complete before we
 	// overwrite the color attachment (write-after-read; also covers loadOp=eLoad reads).
 	dependencies[0].srcSubpass = VK_SUBPASS_EXTERNAL;
 	dependencies[0].dstSubpass = 0;
-	dependencies[0].srcStageMask = vk::PipelineStageFlagBits::eFragmentShader;
+	dependencies[0].srcStageMask = vk::PipelineStageFlagBits::eFragmentShader | vk::PipelineStageFlagBits::eComputeShader;
 	dependencies[0].srcAccessMask = vk::AccessFlagBits::eShaderRead;
 	dependencies[0].dstStageMask = vk::PipelineStageFlagBits::eColorAttachmentOutput;
 	dependencies[0].dstAccessMask =
@@ -1596,7 +1617,7 @@ int VulkanTextureManager::bm_make_render_target(int handle, int* width, int* hei
 	dependencies[1].dstSubpass = VK_SUBPASS_EXTERNAL;
 	dependencies[1].srcStageMask = vk::PipelineStageFlagBits::eColorAttachmentOutput;
 	dependencies[1].srcAccessMask = vk::AccessFlagBits::eColorAttachmentWrite;
-	dependencies[1].dstStageMask = vk::PipelineStageFlagBits::eFragmentShader;
+	dependencies[1].dstStageMask = vk::PipelineStageFlagBits::eFragmentShader | vk::PipelineStageFlagBits::eComputeShader;
 	dependencies[1].dstAccessMask = vk::AccessFlagBits::eShaderRead;
 
 	vk::RenderPassCreateInfo renderPassInfo;
@@ -2039,7 +2060,7 @@ ubyte* VulkanTextureManager::get_bitmap_from_texture(int bitmap_num, int* width_
 		barrier.layerCount = 1;
 		barrier.oldLayout = oldLayout;
 		barrier.newLayout = vk::ImageLayout::eTransferSrcOptimal;
-		barrier.srcStage = vk::PipelineStageFlagBits2::eFragmentShader;
+		barrier.srcStage = SAMPLING_STAGES;
 		barrier.srcAccess = vk::AccessFlagBits2::eShaderSampledRead;
 		barrier.dstStage = vk::PipelineStageFlagBits2::eCopy;
 		barrier.dstAccess = vk::AccessFlagBits2::eTransferRead;
@@ -2076,7 +2097,7 @@ ubyte* VulkanTextureManager::get_bitmap_from_texture(int bitmap_num, int* width_
 		barrier.newLayout = oldLayout;
 		barrier.srcStage = vk::PipelineStageFlagBits2::eCopy;
 		barrier.srcAccess = vk::AccessFlagBits2::eTransferRead;
-		barrier.dstStage = vk::PipelineStageFlagBits2::eFragmentShader;
+		barrier.dstStage = SAMPLING_STAGES;
 		barrier.dstAccess = vk::AccessFlagBits2::eShaderSampledRead;
 
 		cmdImageBarrier(cmd, barrier);
@@ -2443,13 +2464,13 @@ void VulkanTextureManager::transitionImageLayout(vk::Image image, vk::Format for
 		barrier.srcAccess = vk::AccessFlagBits2::eTransferWrite;
 		barrier.dstAccess = vk::AccessFlagBits2::eShaderSampledRead;
 		barrier.srcStage = vk::PipelineStageFlagBits2::eTransfer;
-		barrier.dstStage = vk::PipelineStageFlagBits2::eFragmentShader;
+		barrier.dstStage = SAMPLING_STAGES;
 	} else if (oldLayout == vk::ImageLayout::eUndefined &&
 	           newLayout == vk::ImageLayout::eShaderReadOnlyOptimal) {
 		barrier.srcAccess = {};
 		barrier.dstAccess = vk::AccessFlagBits2::eShaderSampledRead;
 		barrier.srcStage = vk::PipelineStageFlagBits2::eTopOfPipe;
-		barrier.dstStage = vk::PipelineStageFlagBits2::eFragmentShader;
+		barrier.dstStage = SAMPLING_STAGES;
 	} else if (oldLayout == vk::ImageLayout::eUndefined &&
 	           newLayout == vk::ImageLayout::eColorAttachmentOptimal) {
 		barrier.srcAccess = {};
@@ -2568,7 +2589,7 @@ void vulkan_generate_mipmap_chain(vk::CommandBuffer cmd, vk::Image image,
 		barrier.newLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
 		barrier.srcStage = vk::PipelineStageFlagBits2::eBlit;
 		barrier.srcAccess = vk::AccessFlagBits2::eTransferRead;
-		barrier.dstStage = vk::PipelineStageFlagBits2::eFragmentShader;
+		barrier.dstStage = SAMPLING_STAGES;
 		barrier.dstAccess = vk::AccessFlagBits2::eShaderSampledRead;
 
 		cmdImageBarrier(cmd, barrier);
@@ -3030,7 +3051,7 @@ void VulkanTextureManager::recordUploadCommands(vk::CommandBuffer cmd, vk::Image
 			barrier.newLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
 			barrier.srcStage = vk::PipelineStageFlagBits2::eCopy;
 			barrier.srcAccess = vk::AccessFlagBits2::eTransferWrite;
-			barrier.dstStage = vk::PipelineStageFlagBits2::eFragmentShader;
+			barrier.dstStage = SAMPLING_STAGES;
 			barrier.dstAccess = vk::AccessFlagBits2::eShaderSampledRead;
 
 			cmdImageBarrier(cmd, barrier);

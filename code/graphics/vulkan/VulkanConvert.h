@@ -4,6 +4,7 @@
 #include "graphics/2d.h"
 #include "graphics/material.h"
 
+#include <type_traits>
 #include <vulkan/vulkan.hpp>
 
 
@@ -112,6 +113,19 @@ vk::PipelineRasterizationStateCreateInfo createRasterizationState(
 	bool frontFaceCW = true,
 	bool depthBiasEnabled = false,
 	bool depthClampEnabled = false);
+
+// Non-dispatchable Vulkan handles (e.g. VkRenderPass) are pointers on 64-bit
+// platforms but plain uint64_t on 32-bit ones (VK_USE_64_BIT_PTR_DEFINES), so
+// the pointer/integer branch can't be collapsed into a single reinterpret_cast.
+template <typename T>
+inline uint64_t handleToU64(T handle)
+{
+	if constexpr (std::is_pointer_v<T>) {
+		return reinterpret_cast<uint64_t>(handle);
+	} else {
+		return static_cast<uint64_t>(handle);
+	}
+}
 
 } // namespace graphics::vulkan
 

@@ -505,11 +505,11 @@ void VulkanRaytracingManager::buildTlas()
 	cmd.buildAccelerationStructuresKHR(1, &buildInfo, &pRange);
 
 	// Acceleration structure write -> future shader reads (the fragment shaders
-	// that ray-query against the TLAS via GlobalBinding::Tlas).
+	// that ray-query against the TLAS via GlobalBinding::Tlas, and compute shaders).
 	cmdMemoryBarrier(cmd,
 		vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR,
 		vk::AccessFlagBits2::eAccelerationStructureWriteKHR,
-		vk::PipelineStageFlagBits2::eFragmentShader,
+		vk::PipelineStageFlagBits2::eFragmentShader | vk::PipelineStageFlagBits2::eComputeShader,
 		vk::AccessFlagBits2::eAccelerationStructureReadKHR);
 }
 
