@@ -1098,10 +1098,10 @@ void HudGaugeTargetBox::renderTargetWeapon(object *target_objp)
 			render_info.set_color(gauge_color);
 		}
 
-		if (missile_view == TRUE) {
-			if (!Glowpoint_override)
-				Glowpoint_override = true;
+		if (!Glowpoint_override)
+			Glowpoint_override = true;
 
+		if (missile_view == TRUE) {
 			// set glowmap flag here since model_render (etc) require an objnum to handle glowmaps
 			// if we did pass the objnum, we'd also have thrusters drawn in the targetbox
 			if (homing_shipp->flags[Ship::Ship_Flags::Glowmaps_disabled]) {
@@ -1128,9 +1128,7 @@ void HudGaugeTargetBox::renderTargetWeapon(object *target_objp)
 			}
 		}
 
-		if (missile_view == TRUE) {
-			Glowpoint_override = false;
-		}
+		Glowpoint_override = false;
 
 		if ( Monitor_mask >= 0 ) {
 			gr_stencil_set(GR_STENCIL_NONE);
