@@ -346,9 +346,6 @@ void ShipGoalsDialogModel::updateItem(int item)
 
 	case 0:
 	case (-1 & TYPE_MASK):
-		if (_multiEdit)
-			return;
-
 		sprintf(error_message, "Order #%d doesn't have a valid target.  Order will be removed", item + 1);
 		_viewport->dialogProvider->showButtonDialog(DialogType::Information,
 			"Order Error",
@@ -782,6 +779,11 @@ int ShipGoalsDialogModel::getBehavior(int index) const
 
 void ShipGoalsDialogModel::setObject(int index, int objNum)
 {
+	// the old subsystem and bays belong to the old target
+	if (_object[index] != objNum) {
+		_subsys[index].clear();
+		_dock2[index] = -1;
+	}
 	modify(_object[index], objNum);
 }
 

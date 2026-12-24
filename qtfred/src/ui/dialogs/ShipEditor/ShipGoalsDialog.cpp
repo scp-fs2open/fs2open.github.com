@@ -153,11 +153,6 @@ void ShipGoalsDialog::updateUi()
 			subsys[i]->setEnabled(false);
 			docks[i]->setEnabled(false);
 			priority[i]->setEnabled(false);
-			SCP_string blank;
-			if (!_model->getSubsys(i).empty()) {
-				_model->setSubsys(i, blank);
-			}
-			_model->setDock(i, -1);
 		} else if ((mode == AI_GOAL_CHASE_ANY) || (mode == AI_GOAL_UNDOCK) || (mode == AI_GOAL_KEEP_SAFE_DISTANCE) ||
 				   (mode == AI_GOAL_PLAY_DEAD) || (mode == AI_GOAL_PLAY_DEAD_PERSISTENT) || (mode == AI_GOAL_WARP)) {
 			priority[i]->setEnabled(true);
@@ -374,7 +369,7 @@ void ShipGoalsDialog::updateUi()
 				for (j = 0; unsigned(j) < docklist.size(); j++) {
 					docks[i]->addItem(docklist[j].c_str(), QVariant(QString(docklist[j].c_str())));
 				}
-				if (dockvalue < 0 && docks[i]->count() > 0) {
+				if (subsysvalue.empty() && docks[i]->count() > 0) {
 					dockvalue = 0;
 					_model->setDock(i, dockvalue);
 				}
