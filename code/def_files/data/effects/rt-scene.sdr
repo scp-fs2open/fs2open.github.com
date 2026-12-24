@@ -80,7 +80,14 @@ struct RtTriangle {
 	vec3 normal;
 	vec4 tangent;
 	vec3 geometricNormal;
-	float uvPerWorld; // square root of the texture space area divided by the object space area
+	vec3 uGradient; // the change of the texture coordinates in object space
+	vec3 vGradient;
+};
+
+// The two axes of a ray cone on a surface, in texture space
+struct RtFootprint {
+	vec2 major;
+	vec2 minor;
 };
 
 uvec3 rtFetchIndices(uint record, uint primitive)
@@ -130,12 +137,17 @@ RtTriangle rtFetchTriangle(uint record, uint primitive, vec2 barycentrics)
 		tri.tangent += weights[i] * vec4(data.v[t], data.v[t + 1u], data.v[t + 2u], data.v[t + 3u]);
 	}
 
-	vec3 areaNormal = cross(positions[1] - positions[0], positions[2] - positions[0]);
+	vec3 edge1 = positions[1] - positions[0];
+	vec3 edge2 = positions[2] - positions[0];
 	vec2 uvEdge1 = uvs[1] - uvs[0];
 	vec2 uvEdge2 = uvs[2] - uvs[0];
+	vec3 areaNormal = cross(edge1, edge2);
 	float area = max(length(areaNormal), 1e-12);
 	tri.geometricNormal = areaNormal / area;
-	tri.uvPerWorld = sqrt(abs(uvEdge1.x * uvEdge2.y - uvEdge1.y * uvEdge2.x) / area);
+	vec3 gradient1 = cross(edge2, tri.geometricNormal) / area;
+	vec3 gradient2 = cross(tri.geometricNormal, edge1) / area;
+	tri.uGradient = uvEdge1.x * gradient1 + uvEdge2.x * gradient2;
+	tri.vGradient = uvEdge1.y * gradient1 + uvEdge2.y * gradient2;
 	return tri;
 }
 
@@ -144,22 +156,34 @@ bool rtHasTexture(uint flags, int texture)
 	return (flags & (1u << (RT_FIRST_TEXTURE_BIT + texture))) != 0u;
 }
 
-// uvWidth is the width of the ray cone in texture space
-vec4 rtSampleTexture(uint record, int texture, vec2 uv, float uvWidth)
+vec4 rtSampleTexture(uint record, int texture, vec2 uv, RtFootprint footprint)
 {
 	uint reference = rtRecords[record].textures[texture];
-	uint slot = reference & 0xFFFFu;
-	ivec2 size = bindlessSize(slot);
-	float lod = max(0.0, log2(max(uvWidth * sqrt(float(size.x) * float(size.y)), 1e-6)));
 	int samplerIndex = (rtRecords[record].flags & RT_CLAMP) != 0u ? BINDLESS_CLAMP : BINDLESS_REPEAT;
-	return bindlessSample(slot, reference >> 16u, samplerIndex, uv, lod);
+	return bindlessSampleGrad(reference & 0xFFFFu, reference >> 16u, samplerIndex, uv, footprint.major, footprint.minor);
 }
 
-// The width of the ray cone in texture space. The instances have no scale, so object space distances are valid.
-float rtConeUvWidth(RtTriangle tri, vec3 objectDirection, float t, float coneAngle)
+// The instances have no scale, so object space distances are valid
+RtFootprint rtGetFootprint(RtTriangle tri, vec3 objectDirection, float t, float coneAngle)
 {
-	float cosine = max(abs(dot(tri.geometricNormal, objectDirection)), 0.05);
-	return coneAngle * t * tri.uvPerWorld / cosine;
+	float width = coneAngle * t;
+	float cosine = dot(tri.geometricNormal, objectDirection);
+	vec3 along = objectDirection - cosine * tri.geometricNormal;
+	float len = length(along);
+	if (len > 1e-4) {
+		along /= len;
+	} else {
+		// The footprint is a circle, so all directions are correct
+		vec3 other = abs(tri.geometricNormal.x) < 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+		along = normalize(cross(tri.geometricNormal, other));
+	}
+	vec3 across = cross(tri.geometricNormal, along) * width;
+	along *= width / max(abs(cosine), 0.01);
+
+	RtFootprint footprint;
+	footprint.major = vec2(dot(along, tri.uGradient), dot(along, tri.vGradient));
+	footprint.minor = vec2(dot(across, tri.uGradient), dot(across, tri.vGradient));
+	return footprint;
 }
 
 // Finds the closest surface that the raster path draws as opaque. The direction must be a unit vector. The BLAS
@@ -183,10 +207,10 @@ bool rtTraceClosest(accelerationStructureEXT tlas, uint cullMask, vec3 origin, v
 		if ((flags & RT_ALPHA_TEST) != 0u) {
 			RtTriangle tri = rtFetchTriangle(record, uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, false)),
 				rayQueryGetIntersectionBarycentricsEXT(rq, false));
-			float uvWidth = rtConeUvWidth(tri, rayQueryGetIntersectionObjectRayDirectionEXT(rq, false),
+			RtFootprint footprint = rtGetFootprint(tri, rayQueryGetIntersectionObjectRayDirectionEXT(rq, false),
 				rayQueryGetIntersectionTEXT(rq, false), coneAngle);
 			// The same limit as in main-f.sdr
-			if (rtSampleTexture(record, RT_TEX_BASE, tri.uv, uvWidth).a < 0.95) {
+			if (rtSampleTexture(record, RT_TEX_BASE, tri.uv, footprint).a < 0.95) {
 				continue;
 			}
 		}
@@ -214,7 +238,7 @@ RtSurface rtGetSurface(RtHit hit, vec3 direction, float coneAngle)
 	RtTriangle tri = rtFetchTriangle(hit.record, hit.primitive, hit.barycentrics);
 	uint record = hit.record;
 	uint flags = rtRecords[record].flags;
-	float uvWidth = rtConeUvWidth(tri, transpose(hit.objectToWorld) * direction, hit.t, coneAngle);
+	RtFootprint footprint = rtGetFootprint(tri, transpose(hit.objectToWorld) * direction, hit.t, coneAngle);
 
 	RtSurface surface;
 	surface.position = hit.objectToWorld * tri.position + hit.objectPosition;
@@ -229,7 +253,7 @@ RtSurface rtGetSurface(RtHit hit, vec3 direction, float coneAngle)
 	surface.normal = unitNormal;
 	if (rtHasTexture(flags, RT_TEX_NORMAL)) {
 		vec3 n;
-		n.xy = rtSampleTexture(record, RT_TEX_NORMAL, tri.uv, uvWidth).ag * 2.0 - 1.0;
+		n.xy = rtSampleTexture(record, RT_TEX_NORMAL, tri.uv, footprint).ag * 2.0 - 1.0;
 		n.z = clamp(sqrt(max(1.0 - dot(n.xy, n.xy), 0.0)), 0.0001, 1.0);
 		vec3 t = normalize(hit.objectToWorld * tri.tangent.xyz);
 		// main-v.sdr calculates this in view space, which is a mirror image of the world space
@@ -242,7 +266,7 @@ RtSurface rtGetSurface(RtHit hit, vec3 direction, float coneAngle)
 	vec4 color = unpackUnorm4x8(rtRecords[record].color);
 	vec3 base = color.rgb;
 	if (rtHasTexture(flags, RT_TEX_BASE)) {
-		base = srgb_to_linear(rtSampleTexture(record, RT_TEX_BASE, tri.uv, uvWidth).rgb);
+		base = srgb_to_linear(rtSampleTexture(record, RT_TEX_BASE, tri.uv, footprint).rgb);
 		if ((flags & (RT_LIT | RT_DESATURATE)) == 0u) {
 			base *= color.rgb;
 		}
@@ -250,14 +274,14 @@ RtSurface rtGetSurface(RtHit hit, vec3 direction, float coneAngle)
 
 	vec2 occlusion = vec2(1.0);
 	if (rtHasTexture(flags, RT_TEX_AMBIENT)) {
-		occlusion = rtSampleTexture(record, RT_TEX_AMBIENT, tri.uv, uvWidth).xy;
+		occlusion = rtSampleTexture(record, RT_TEX_AMBIENT, tri.uv, footprint).xy;
 	}
 
 	vec3 specular = base * SPEC_FACTOR_NO_SPEC_MAP;
 	surface.gloss = 0.6; // defaultGloss in convert_model_material()
 	surface.fresnel = 0.0;
 	if (rtHasTexture(flags, RT_TEX_SPECULAR)) {
-		vec4 texel = rtSampleTexture(record, RT_TEX_SPECULAR, tri.uv, uvWidth);
+		vec4 texel = rtSampleTexture(record, RT_TEX_SPECULAR, tri.uv, footprint);
 		if ((flags & RT_SPEC_GLOSS) != 0u) {
 			surface.gloss = texel.a;
 			surface.fresnel = 1.0;
@@ -275,7 +299,7 @@ RtSurface rtGetSurface(RtHit hit, vec3 direction, float coneAngle)
 		vec3 teamBase = vec3(rtRecords[record].teamBase[0], rtRecords[record].teamBase[1], rtRecords[record].teamBase[2]);
 		vec3 teamStripe =
 			vec3(rtRecords[record].teamStripe[0], rtRecords[record].teamStripe[1], rtRecords[record].teamStripe[2]);
-		teamMask = rtSampleTexture(record, RT_TEX_MISC, tri.uv, uvWidth);
+		teamMask = rtSampleTexture(record, RT_TEX_MISC, tri.uv, footprint);
 		vec3 teamColor = teamBase * teamMask.x + teamStripe * teamMask.y - 0.5 * (teamMask.x + teamMask.y);
 		teamGlow = teamBase * teamMask.b + teamStripe * teamMask.a;
 		base = srgb_to_linear(max(linear_to_srgb(base) + teamColor, vec3(0.0)));
@@ -284,7 +308,7 @@ RtSurface rtGetSurface(RtHit hit, vec3 direction, float coneAngle)
 
 	surface.emissive = vec3(0.0);
 	if (rtHasTexture(flags, RT_TEX_GLOW)) {
-		vec3 glow = rtSampleTexture(record, RT_TEX_GLOW, tri.uv, uvWidth).rgb;
+		vec3 glow = rtSampleTexture(record, RT_TEX_GLOW, tri.uv, footprint).rgb;
 		if ((flags & RT_TEAM_GLOW) != 0u) {
 			float luminance = dot(glow, vec3(0.299, 0.587, 0.114));
 			glow = mix(max(teamGlow, vec3(0.0)), glow, clamp(luminance - teamMask.b - teamMask.a, 0.0, 1.0));

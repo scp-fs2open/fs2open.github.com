@@ -143,7 +143,9 @@ RtCamera getRtCamera(const vk::Viewport& viewport)
 
 float getRtPixelAngle(const vk::Viewport& viewport)
 {
-	return 2.0f / std::abs(gr_projection_matrix.a1d[5] * viewport.height);
+	// The raster path uses sharper textures if the upscaler is active
+	const float lodScale = std::exp2(getStateTracker()->getMaterialLodBias());
+	return 2.0f * lodScale / std::abs(gr_projection_matrix.a1d[5] * viewport.height);
 }
 
 uint32_t getCameraRayCullMask()

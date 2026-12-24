@@ -19,6 +19,14 @@ vec4 bindlessSample(uint slot, uint layer, int samplerIndex, vec2 uv, float lod)
 		vec3(uv, float(layer)), lod);
 }
 
+// The gradients are the axes of the pixel footprint in texture space. The sampler setting limits the anisotropy.
+vec4 bindlessSampleGrad(uint slot, uint layer, int samplerIndex, vec2 uv, vec2 gradientX, vec2 gradientY)
+{
+	return textureGrad(
+		nonuniformEXT(sampler2DArray(bindlessTextures[nonuniformEXT(slot)], bindlessSamplers[samplerIndex])),
+		vec3(uv, float(layer)), gradientX, gradientY);
+}
+
 ivec2 bindlessSize(uint slot)
 {
 	return textureSize(bindlessTextures[nonuniformEXT(slot)], 0).xy;

@@ -68,7 +68,7 @@ bool VulkanBindlessTable::init(vk::Device device, VulkanTextureManager* textureM
 	m_fallbackView = textureManager->getFallbackTextureInfo2DArray().imageView;
 
 	const auto sampler = [textureManager](vk::SamplerAddressMode mode) {
-		return textureManager->getSampler(vk::Filter::eLinear, vk::Filter::eLinear, mode, false, 0.0f, true);
+		return textureManager->getSampler(vk::Filter::eLinear, vk::Filter::eLinear, mode, true, 0.0f, true, 0.0f, true);
 	};
 	const std::array<vk::Sampler, NUM_SAMPLERS> samplers = {
 		sampler(vk::SamplerAddressMode::eRepeat),

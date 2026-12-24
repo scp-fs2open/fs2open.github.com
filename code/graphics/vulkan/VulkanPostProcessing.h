@@ -583,7 +583,7 @@ struct RtCamera {
 };
 RtCamera getRtCamera(const vk::Viewport& viewport);
 
-// The cone angle of a pixel in radians
+// The cone angle of a pixel in radians. Includes the texture bias of the upscaler.
 float getRtPixelAngle(const vk::Viewport& viewport);
 
 // The objects that the camera of the main scene can see
