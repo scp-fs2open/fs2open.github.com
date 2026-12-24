@@ -1,7 +1,7 @@
 #pragma once
 
-// Path tracing for the main scene. Only the Vulkan backend has it. It needs hardware ray tracing. The F3 lab,
-// -gr_path_trace, -gr_path_trace_direct and -gr_path_trace_gi start it.
+// Path tracing for the main scene. Only the Vulkan backend has it. It needs hardware ray tracing. The Graphics.PathTracing
+// option, the F3 lab, -gr_path_trace, -gr_path_trace_direct and -gr_path_trace_gi start it.
 
 enum class PathTracingMode {
 	Off,
@@ -47,7 +47,8 @@ constexpr int PATH_TRACING_MAX_SAMPLES = 64;
 constexpr int PATH_TRACING_MAX_LIGHT_RAYS = 16;
 constexpr float PATH_TRACING_MAX_AMBIENT = 10.0f;
 
-// Session settings. Only the command line and the F3 lab change them.
+// The Graphics.PathTracing option sets the mode. The command line sets all settings for the session. The F3
+// lab restores the settings when it closes.
 extern path_tracing_settings Path_tracing_settings;
 
 // The number of samples in the current image. The renderer sets this value.
@@ -56,7 +57,10 @@ extern int Path_tracing_sample_count;
 // Whether the renderer can run the path tracer. See CAPABILITY_PATH_TRACING.
 bool path_tracing_supported();
 
-// Whether the renderer uses this mode now. No mode supports VR.
+// Removes the option if the renderer cannot run the path tracer
+void path_tracing_remove_unsupported_options();
+
+// Whether the renderer uses this mode now. No mode supports VR or the editors.
 bool path_tracing_active(PathTracingMode mode);
 
 // Whether the current mode uses the denoiser. The denoiser needs motion vectors.

@@ -193,7 +193,7 @@ public:
 		Ssao_settings = settings;
 	}
 
-	// Session-only change of the reference path tracer. See Path_tracing_settings in path_tracing.h.
+	// The lab restores these settings when it closes. See Path_tracing_settings in path_tracing.h.
 	static void setPathTracingSettings(const path_tracing_settings& settings) {
 		Path_tracing_settings = settings;
 	}

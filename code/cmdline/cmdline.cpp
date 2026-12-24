@@ -2508,6 +2508,11 @@ bool SetCmdlineParams()
 		Path_tracing_settings.light_rays = std::clamp(gr_path_trace_gi_arg.get_int(), 1, PATH_TRACING_MAX_LIGHT_RAYS);
 	}
 
+	if (Path_tracing_settings.mode != PathTracingMode::Off) {
+		options::OptionsManager::instance()->setOverride("Graphics.PathTracing",
+			std::unique_ptr<json_t>(json_integer(static_cast<int>(Path_tracing_settings.mode))), "-gr_path_trace");
+	}
+
 	if (gr_path_trace_no_denoise_arg.found()) {
 		Path_tracing_settings.denoise = false;
 	}

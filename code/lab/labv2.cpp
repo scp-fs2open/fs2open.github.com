@@ -2,6 +2,7 @@
 #include "lab/labv2_internal.h"
 #include "lab/manager/lab_manager.h"
 #include "gamesequence/gamesequence.h"
+#include "graphics/path_tracing.h"
 #include "graphics/shadows.h"
 #include "graphics/ssao.h"
 #include "starfield/starfield.h"
@@ -31,6 +32,7 @@ struct LabSavedSettings {
 	int ssao_samples;
 	ssao_settings ssao;
 	bool shadow_contact_hardening_enabled;
+	path_tracing_settings path_tracing;
 };
 
 bool Lab_settings_saved = false;
@@ -50,7 +52,8 @@ void lab_init() {
 		Sun_angular_size_override,
 		Ssao_samples,
 		Ssao_settings,
-		Shadow_contact_hardening_enabled};
+		Shadow_contact_hardening_enabled,
+		Path_tracing_settings};
 	Lab_settings_saved = true;
 }
 
@@ -67,6 +70,7 @@ void lab_close(bool reset) {
 		Ssao_samples = Lab_saved_settings.ssao_samples;
 		Ssao_settings = Lab_saved_settings.ssao;
 		Shadow_contact_hardening_enabled = Lab_saved_settings.shadow_contact_hardening_enabled;
+		Path_tracing_settings = Lab_saved_settings.path_tracing;
 		Lab_settings_saved = false;
 	}
 
