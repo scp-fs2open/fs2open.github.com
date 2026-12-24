@@ -10400,7 +10400,9 @@ int num_ships_attacking(int target_objnum, bool skip_big_ships)
 
 		if (iff_x_attacks_y(Ships[attacking_objp->instance].team, target_team))
 		{
-			if (attacking_aip->target_objnum == target_objnum)
+			// a ship that is busy with a missile comes back to its old target
+			if (attacking_aip->target_objnum == target_objnum ||
+				(attacking_aip->intercept_missile_signature != -1 && attacking_aip->intercept_old_target_objnum == target_objnum))
 			{
 				if ( ((Game_mode & GM_MULTIPLAYER) && (attacking_objp->flags[Object::Object_Flags::Player_ship]))
 					|| (attacking_aip->mode == AIM_CHASE) )
@@ -13732,7 +13734,8 @@ static bool ai_can_fire_primaries(const ship *shipp)
 	const ship_weapon *swp = &shipp->weapons;
 	const int bank = swp->current_primary_bank;
 	if (shipp->flags[Ship::Ship_Flags::Primaries_locked] || swp->num_primary_banks <= 0 || bank < 0 ||
-		swp->primary_bank_weapons[bank] < 0) {
+		swp->primary_bank_weapons[bank] < 0 || ship_subsystems_blown(shipp, SUBSYSTEM_WEAPONS) ||
+		ship_subsys_disrupted(shipp, SUBSYSTEM_WEAPONS)) {
 		return false;
 	}
 	return !Weapon_info[swp->primary_bank_weapons[bank]].wi_flags[Weapon::Info_Flags::Ballistic] ||
@@ -13799,19 +13802,18 @@ static bool ai_can_intercept_in_time(const object *objp, const ai_info *aip, con
 
 int ai_need_new_target(object *pl_objp, int target_objnum);
 
-// Taking on a missile, and going back afterwards, doesn't count as the dynamic targeting that orders hold off
-static int ai_set_intercept_target(ai_info *aip, int objnum)
+// An attack order blocks target changes for a while, but taking on a missile and going back are let through
+static void ai_set_intercept_target(ai_info *aip, int objnum)
 {
 	const int hold_off = aip->ok_to_target_timestamp;
 	aip->ok_to_target_timestamp = timestamp(0);
-	const int new_objnum = set_target_objnum(aip, objnum);
+	set_target_objnum(aip, objnum);
 	aip->ok_to_target_timestamp = hold_off;
 
 	aip->aspect_locked_time = 0.0f;
 	// Aim at the new target now, not at the last one until the next update
 	aip->next_predict_pos_time = 0;
 	aip->next_aim_pos_time = 0;
-	return new_objnum;
 }
 
 // Gives a ship its old target back once the missile it was shooting at is gone.  Repeating the ship's order instead
@@ -13835,11 +13837,6 @@ static void ai_maybe_end_intercept(object *objp, ai_info *aip)
 	const bool old_target_left = old_objnum != -1 &&
 		Objects[old_objnum].signature == aip->intercept_old_target_signature && !ai_need_new_target(objp, old_objnum);
 	ai_set_intercept_target(aip, old_target_left ? old_objnum : -1);
-
-	// weapon_hit() ends the dynamic goal of every ship that targets the weapon
-	if (aip->active_goal == AI_ACTIVE_GOAL_NONE && aip->resume_goal_time != -1) {
-		aip->active_goal = AI_ACTIVE_GOAL_DYNAMIC;
-	}
 }
 
 // Lets a fighter in a dogfight shoot at a missile that homes on it or on a wingman, as often as its AI class says
