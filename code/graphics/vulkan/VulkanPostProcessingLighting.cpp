@@ -352,6 +352,7 @@ static graphics::deferred_light_data* prepare_light_uniforms(light& l, uint8_t* 
 
 	float intensity =
 		(Lighting_mode == lighting_mode::COCKPIT) ? lp->cockpit_light_intensity_modifier.handle(l.intensity) : l.intensity;
+	intensity *= light_get_deferred_boost(l.type);
 
 	vec3d diffuse;
 	diffuse.xyz.x = l.r * intensity;
