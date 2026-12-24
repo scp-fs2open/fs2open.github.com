@@ -189,8 +189,6 @@ static bool target_info_default = false;
 static void parse_target_info_func()
 {
 	stuff_boolean(&target_info_default);
-	// An enforced option is never loaded, so the table value has to reach the variable here
-	Extra_target_info = target_info_default;
 }
 
 static auto TargetInfoOption __UNUSED = options::OptionBuilder<bool>("HUD.TargetInfo",

@@ -325,6 +325,8 @@ void OptionsManager::loadInitialValues()
 
 	for (const auto& opt : _options) { // Iterate forward to collect
 		if (isOptionEnforced(opt->getConfigKey())) {
+			// The table has set the default to the enforced value
+			opt->loadDefault();
 			optionsToRemove.push_back(opt);
 		} else {
 			opt->loadInitial();
