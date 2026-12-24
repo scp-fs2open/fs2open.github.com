@@ -146,6 +146,12 @@ static ShaderTypeInfo SHADER_TYPES[] = {
 
 	{ SDR_TYPE_DIRECT_LIGHT, nullptr, nullptr, nullptr,
 		{}, "Traced direct light", false, "direct-light-c.sdr" },
+
+	{ SDR_TYPE_DENOISE_TEMPORAL, nullptr, nullptr, nullptr,
+		{}, "Denoiser history", false, "denoise-temporal-c.sdr" },
+
+	{ SDR_TYPE_DENOISE_FILTER, nullptr, nullptr, nullptr,
+		{}, "Denoiser filter", false, "denoise-filter-c.sdr" },
 };
 // clang-format on
 

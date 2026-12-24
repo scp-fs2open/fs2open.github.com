@@ -1,0 +1,94 @@
+// The inputs of the denoiser passes. The C++ side is VulkanPostProcessingDenoiser.cpp.
+//
+// The denoiser has a history for the diffuse and the specular light (Schied et al. 2017, Spatiotemporal
+// Variance-Guided Filtering). It does not filter the light, but the ratio of the light to an estimate without noise. Thus
+// the filter does not remove the detail of the textures and normal maps. See estimateLight() in direct-light-c.sdr.
+#include "z-compress.sdr"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, std140) uniform DenoiseData {
+	mat4 viewToPreviousClip;
+	vec4 rayForward;
+	vec4 rayRight;
+	vec4 rayUp;
+	vec4 viewport; // x, y, width, height, with the jitter of this frame
+	vec4 viewForward; // a unit vector
+	vec4 previousViewport; // offset and size, as fractions of the image
+	vec2 jitter; // of this frame, in pixels
+	vec2 previousJitter;
+	ivec2 outputSize;
+	float pixelAngle;
+	uint useHistory;
+};
+layout(set = 0, binding = 1) uniform sampler2D gbuffer[4]; // color, position, normal, specular
+layout(set = 0, binding = 2) uniform sampler2D drawnMotion;
+layout(set = 0, binding = 3) uniform sampler2D rasterComposite;
+// The light ratio of the pass before. Alpha is the hit distance for the first pass (only specular), and then the variance.
+layout(set = 0, binding = 4, rgba16f) uniform readonly image2D inputDiffuse;
+layout(set = 0, binding = 5, rgba16f) uniform readonly image2D inputSpecular;
+layout(set = 0, binding = 6, rgba16f) uniform writeonly image2D outputDiffuse;
+layout(set = 0, binding = 7, rgba16f) uniform writeonly image2D outputSpecular;
+layout(set = 0, binding = 8, rgba16f) uniform readonly image2D previousDiffuse;
+layout(set = 0, binding = 9, rgba16f) uniform readonly image2D previousSpecular;
+layout(set = 0, binding = 10, rgba16f) uniform writeonly image2D historyDiffuse;
+layout(set = 0, binding = 11, rgba16f) uniform writeonly image2D historySpecular;
+// The mean brightness and the mean square of the brightness: diffuse in xy, specular in zw
+layout(set = 0, binding = 12, rgba16f) uniform readonly image2D previousMoments;
+layout(set = 0, binding = 13, rgba16f) uniform writeonly image2D historyMoments;
+// The normal in the world (octahedral), the view depth, and the frame counts of packLengths(). A depth of 0 is no surface.
+layout(set = 0, binding = 14, rgba16f) uniform readonly image2D previousGeometry;
+layout(set = 0, binding = 15, rgba16f) uniform image2D historyGeometry;
+layout(set = 0, binding = 16, rgba16f) uniform writeonly image2D outputImage;
+// Alpha is the change since the last frame that new, moved or removed lights cause
+layout(set = 0, binding = 17, rgba16f) uniform readonly image2D diffuseEstimate;
+layout(set = 0, binding = 18, rgba16f) uniform readonly image2D specularEstimate;
+
+layout(push_constant) uniform DenoisePass {
+	int stepSize; // of the filter, in pixels. 0 for the last pass, which adds the light to the image.
+};
+
+// A half float can hold all pairs of two counts up to this value
+#define MAX_HISTORY 31.0
+
+float luminance(vec3 color)
+{
+	return dot(color, vec3(0.2126, 0.7152, 0.0722));
+}
+
+vec2 packNormal(vec3 n)
+{
+	n /= abs(n.x) + abs(n.y) + abs(n.z);
+	vec2 signs = vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+	return n.z >= 0.0 ? n.xy : (1.0 - abs(n.yx)) * signs;
+}
+
+vec3 unpackNormal(vec2 p)
+{
+	vec3 n = vec3(p, 1.0 - abs(p.x) - abs(p.y));
+	float t = max(-n.z, 0.0);
+	n.xy += vec2(n.x >= 0.0 ? -t : t, n.y >= 0.0 ? -t : t);
+	return normalize(n);
+}
+
+float packLengths(vec2 lengths)
+{
+	return floor(lengths.x) + floor(lengths.y) * 32.0;
+}
+
+vec2 unpackLengths(float value)
+{
+	return vec2(mod(value, 32.0), floor(value / 32.0));
+}
+
+// The world direction of a pixel. Its length along the view axis is 1.
+vec3 viewRay(ivec2 pixel)
+{
+	vec2 ndc = (vec2(pixel) + 0.5 - viewport.xy) / viewport.zw * 2.0 - 1.0;
+	return rayForward.xyz + ndc.x * rayRight.xyz + ndc.y * rayUp.xyz;
+}
+
+float getRoughness(ivec2 pixel)
+{
+	return clamp(1.0 - texelFetch(gbuffer[2], pixel, 0).w, 0.0, 1.0);
+}

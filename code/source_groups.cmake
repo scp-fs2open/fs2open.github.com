@@ -238,6 +238,9 @@ add_file_folder("Default files\\\\data\\\\effects"
 	def_files/data/effects/path-tracing.sdr
 	def_files/data/effects/path-tracing-c.sdr
 	def_files/data/effects/path-tracing-pass.sdr
+	def_files/data/effects/denoise-filter-c.sdr
+	def_files/data/effects/denoise-temporal-c.sdr
+	def_files/data/effects/denoise.sdr
 	def_files/data/effects/direct-light-c.sdr
 	def_files/data/effects/rt-debug-c.sdr
 	def_files/data/effects/rt-debug.sdr
@@ -663,6 +666,7 @@ if (FSO_BUILD_WITH_VULKAN)
 		graphics/vulkan/VulkanPostProcessingDistortion.cpp
 		graphics/vulkan/VulkanPostProcessingFog.cpp
 		graphics/vulkan/VulkanPostProcessingGBuffer.cpp
+		graphics/vulkan/VulkanPostProcessingDenoiser.cpp
 		graphics/vulkan/VulkanPostProcessingPathTracing.cpp
 		graphics/vulkan/VulkanPostProcessingRtDebug.cpp
 		graphics/vulkan/VulkanPostProcessingLDR.cpp

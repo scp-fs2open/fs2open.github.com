@@ -729,16 +729,22 @@ void LabUi::build_path_tracing_controls()
 
 	path_tracing_settings settings = Path_tracing_settings;
 	int mode = static_cast<int>(settings.mode);
-	bool changed = Combo("Path Tracing", &mode, "Off\0Reference path tracer\0Traced direct light\0");
+	bool changed = Combo("Path Tracing", &mode, "Off\0Reference path tracer\0Traced direct light\0Global illumination\0");
 	settings.mode = static_cast<PathTracingMode>(mode);
-	if (settings.mode == PathTracingMode::DirectLight) {
-		TextUnformatted("The image has noise, because there is no denoiser.");
-		changed |= SliderInt("Shadow Rays per Pixel", &settings.light_rays, 1, PATH_TRACING_MAX_LIGHT_RAYS);
+	const bool global = settings.mode == PathTracingMode::GlobalIllumination;
+	if (settings.mode == PathTracingMode::DirectLight || global) {
+		changed |= SliderInt("Paths per Pixel", &settings.light_rays, 1, PATH_TRACING_MAX_LIGHT_RAYS);
+		changed |= Checkbox("Denoiser", &settings.denoise);
+	}
+	if (global) {
+		changed |= SliderInt("Bounces", &settings.gi_bounces, 1, PATH_TRACING_MAX_GI_BOUNCES);
 	} else if (settings.mode == PathTracingMode::Reference) {
 		Text("Samples: %d", Path_tracing_sample_count);
 		TextUnformatted("The image becomes better while the scene, the subsystems and the camera do not move.");
 		changed |= SliderInt("Path Tracer Samples per Frame", &settings.samples, 1, 16);
 		changed |= SliderInt("Path Tracer Bounces", &settings.bounces, 0, 16);
+	}
+	if (settings.mode == PathTracingMode::Reference || global) {
 		changed |= SliderFloat("Path Tracer Ambient Light", &settings.ambient, 0.0f, 2.0f);
 		changed |= Checkbox("Path Tracer Environment Light", &settings.environment);
 		changed |= Checkbox("Path Tracer Glow Map Light", &settings.glow_maps);

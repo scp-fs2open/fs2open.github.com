@@ -3,14 +3,6 @@
 // The reference path tracer
 #define FIRST_ROULETTE_BOUNCE 3u
 
-vec3 environmentLight(vec3 direction)
-{
-	if (test == TEST_FURNACE) {
-		return vec3(1.0);
-	}
-	return useEnvironment != 0u ? srgb_to_linear(textureLod(environmentMap, direction, 0.0).rgb) : vec3(0.0);
-}
-
 // The light of all lights that reaches a surface directly
 vec3 directLight(RtSurface surface, PtMaterial material, vec3 view, mat3 basis, vec3 localView, vec3 origin,
 	uvec2 seed, inout uint dimension)
@@ -55,12 +47,7 @@ vec3 tracePath(RtSurface surface, vec3 direction, uvec2 seed)
 	vec3 diffuseThroughput; // only the diffuse part of the last reflection
 	uint dimension = 0u;
 	for (uint bounce = 0u;; ++bounce) {
-		PtMaterial material;
-		material.normal = normalize(surface.normal);
-		material.diffuse = surface.albedo;
-		material.specular = surface.specular;
-		material.roughness = clamp(1.0 - surface.gloss, 0.0, 1.0);
-		material.fresnel = surface.fresnel;
+		PtMaterial material = getMaterial(surface);
 		if (test == TEST_FURNACE) {
 			material.normal = surface.geometricNormal;
 			material.diffuse = vec3(1.0);

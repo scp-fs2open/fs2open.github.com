@@ -3246,7 +3246,8 @@ void stars_setup_environment_mapping(camid cid) {
 	matrix cam_orient;
 	cid.getCamera()->get_info(&cam_pos, &cam_orient);
 
-	const bool with_suns = !path_tracing_active(PathTracingMode::Reference);
+	const bool with_suns = !path_tracing_active(PathTracingMode::Reference) &&
+		!path_tracing_active(PathTracingMode::GlobalIllumination);
 	if (with_suns != Env_cubemap_has_suns) {
 		Env_cubemap_has_suns = with_suns;
 		stars_invalidate_environment_map();

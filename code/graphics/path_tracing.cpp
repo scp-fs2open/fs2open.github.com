@@ -20,3 +20,10 @@ bool path_tracing_active()
 {
 	return Path_tracing_settings.mode != PathTracingMode::Off && path_tracing_active(Path_tracing_settings.mode);
 }
+
+bool path_tracing_denoiser_active()
+{
+	const auto& settings = Path_tracing_settings;
+	return settings.denoise && settings.test == PathTracingTest::None &&
+		(path_tracing_active(PathTracingMode::DirectLight) || path_tracing_active(PathTracingMode::GlobalIllumination));
+}

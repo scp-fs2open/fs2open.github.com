@@ -1,12 +1,13 @@
 #pragma once
 
 // Path tracing for the main scene. Only the Vulkan backend has it. It needs hardware ray tracing. The F3 lab,
-// -gr_path_trace and -gr_path_trace_direct start it.
+// -gr_path_trace, -gr_path_trace_direct and -gr_path_trace_gi start it.
 
 enum class PathTracingMode {
 	Off,
 	Reference,   // Traces complete paths, and adds more samples to the image while the scene does not change
-	DirectLight, // Replaces the raster lights in a moving scene. The image has noise, because there is no denoiser.
+	DirectLight, // Replaces the raster lights in a moving scene
+	GlobalIllumination, // As DirectLight, and also replaces the ambient light, the environment light and SSAO
 };
 
 // Changes a mode for a check of its result. The values must match path-tracing-pass.sdr.
@@ -18,18 +19,22 @@ enum class PathTracingTest {
 	Uniform,     // Uniform directions for the bounces. The correct result is that of None.
 	Environment, // Shows the environment map behind the scene
 
-	// Only for PathTracingMode::DirectLight. The image shows the mean of all frames without the ambient light.
+	// Only for DirectLight and GlobalIllumination. The image shows the mean of all frames without the raster light.
 	Accumulate,
 	AllLights, // One ray for each light. The correct result is that of Accumulate.
 };
 
 struct path_tracing_settings {
 	PathTracingMode mode = PathTracingMode::Off;
-	int light_rays = 1; // Shadow rays for each pixel in PathTracingMode::DirectLight
+	int light_rays = 1; // Paths for each pixel in DirectLight and GlobalIllumination
+	int gi_bounces = 1; // for GlobalIllumination
+	bool denoise = true; // for DirectLight and GlobalIllumination
 
-	// The next settings are for PathTracingMode::Reference
+	// The next two settings are for PathTracingMode::Reference
 	int bounces = 4; // 0 shows only the direct light
 	int samples = 1; // for each pixel and frame
+
+	// The next settings are for Reference and GlobalIllumination
 	float ambient = 1.0f; // Multiplies the ambient light of the mission. 0 gives the physical result. Needs a bounce.
 	bool environment = true;
 	bool glow_maps = true; // The light of glow maps on other surfaces
@@ -37,6 +42,7 @@ struct path_tracing_settings {
 };
 
 constexpr int PATH_TRACING_MAX_BOUNCES = 64;
+constexpr int PATH_TRACING_MAX_GI_BOUNCES = 8;
 constexpr int PATH_TRACING_MAX_SAMPLES = 64;
 constexpr int PATH_TRACING_MAX_LIGHT_RAYS = 16;
 constexpr float PATH_TRACING_MAX_AMBIENT = 10.0f;
@@ -52,6 +58,9 @@ bool path_tracing_supported();
 
 // Whether the renderer uses this mode now. No mode supports VR.
 bool path_tracing_active(PathTracingMode mode);
+
+// Whether the current mode uses the denoiser. The denoiser needs motion vectors.
+bool path_tracing_denoiser_active();
 
 // Whether the renderer uses a mode that is not Off
 bool path_tracing_active();

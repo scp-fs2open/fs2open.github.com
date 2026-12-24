@@ -85,11 +85,24 @@ temporal_view& current_temporal_view()
 }
 }
 
+static uint32_t Temporal_reset_count = 0;
+static uint32_t Scene_camera_count = 0;
 static const velocity_camera* Current_velocity_camera = &Temporal_views[0].scene;
 static float Scene_viewport_rect[4] = {0.0f, 0.0f, 1.0f, 1.0f};
 
+uint32_t gr_get_temporal_reset_count()
+{
+	return Temporal_reset_count;
+}
+
+uint32_t gr_get_scene_camera_count()
+{
+	return Scene_camera_count;
+}
+
 void gr_reset_temporal_history()
 {
+	++Temporal_reset_count;
 	for (auto& view : Temporal_views) {
 		view.reset_requested = true;
 	}
@@ -106,6 +119,7 @@ bool gr_consume_temporal_reset()
 void gr_capture_scene_camera(const vec3d& view_position)
 {
 	auto& view = current_temporal_view();
+	++Scene_camera_count;
 	view.scene.capture();
 	view.scene_relative.capture(view_position);
 	view.cockpit_last_view_proj = view.cockpit.view_proj;
@@ -141,6 +155,13 @@ void gr_begin_cockpit_camera(const matrix* ship_orient, const matrix* ship_last_
 void gr_end_cockpit_camera()
 {
 	Current_velocity_camera = &current_temporal_view().scene;
+}
+
+void gr_get_velocity_camera(matrix4* view_proj, matrix4* previous_view_proj, float viewport_rect[4])
+{
+	*view_proj = Current_velocity_camera->view_proj;
+	*previous_view_proj = Current_velocity_camera->previous_view_proj;
+	memcpy(viewport_rect, Scene_viewport_rect, sizeof(Scene_viewport_rect));
 }
 
 void gr_get_scene_reprojection(matrix4* reprojection, float viewport_rect[4])

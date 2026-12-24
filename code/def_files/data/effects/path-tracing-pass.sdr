@@ -31,6 +31,8 @@ layout(set = 1, binding = 1, std140) uniform PathTracingData {
 	uint useGlowMaps;
 	float shadowBiasMin;
 	float shadowBiasMax;
+	uint denoise;
+	uint previousLightCount; // The light list also contains the lights of the last frame, after the current lights
 };
 layout(set = 1, binding = 2) uniform accelerationStructureEXT sceneTlas;
 layout(set = 1, binding = 5) uniform sampler2D emissiveBuffer;
@@ -71,6 +73,25 @@ void addFixedPoint(int index, float value, float scale)
 	if (previous + increment < previous) {
 		atomicAdd(counters[index + 1], 1u);
 	}
+}
+
+vec3 environmentLight(vec3 direction)
+{
+	if (test == TEST_FURNACE) {
+		return vec3(1.0);
+	}
+	return useEnvironment != 0u ? srgb_to_linear(textureLod(environmentMap, direction, 0.0).rgb) : vec3(0.0);
+}
+
+PtMaterial getMaterial(RtSurface surface)
+{
+	PtMaterial material;
+	material.normal = normalize(surface.normal);
+	material.diffuse = surface.albedo;
+	material.specular = surface.specular;
+	material.roughness = clamp(1.0 - surface.gloss, 0.0, 1.0);
+	material.fresnel = surface.fresnel;
+	return material;
 }
 
 bool cameraRay(ivec2 pixel, out vec3 direction)

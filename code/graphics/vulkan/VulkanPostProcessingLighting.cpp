@@ -399,7 +399,7 @@ void VulkanDeferredLighting::addRtLight(const light& l, const graphics::deferred
 	}
 }
 
-void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoView, bool onlyAmbient)
+void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoView, RasterLight rasterLight)
 {
 	TRACE_SCOPE(tracing::ApplyLights);
 
@@ -467,7 +467,7 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoVie
 		l.type = Light_Type::Ambient;
 		l.intensity = 1.f;
 		l.source_radius = 0.f;
-		if (lightTest.active) {
+		if (lightTest.active || rasterLight == RasterLight::None) {
 			l.r = l.g = l.b = 0.0f;
 		}
 	}
@@ -535,7 +535,7 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoVie
 	// Pack global header
 	auto lp = ltp::current();
 	// Determine if environment maps are available
-	bool envMapAvailable = (ENVMAP > 0) && !lightTest.active;
+	bool envMapAvailable = (ENVMAP > 0) && !lightTest.active && rasterLight != RasterLight::None;
 	tcache_slot_vulkan* envMapSlot = nullptr;
 	tcache_slot_vulkan* irrMapSlot = nullptr;
 	if (envMapAvailable) {
@@ -917,7 +917,7 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoVie
 		for (size_t i = 0; i < full_frame_lights.size(); ++i) {
 			GR_DEBUG_SCOPE("Deferred apply single dir light");
 
-			const bool draw = !onlyAmbient || full_frame_lights[i].type == Light_Type::Ambient;
+			const bool draw = rasterLight == RasterLight::All || full_frame_lights[i].type == Light_Type::Ambient;
 			if (draw && bindLightDescriptors(lightIdx)) {
 				cmd.draw(3, 1, 0, 0);
 			}
@@ -928,7 +928,7 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoVie
 	cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, volumePipeline);
 
 	// Draw sphere lights (point + cone)
-	if (!onlyAmbient && !sphere_lights.empty()) {
+	if (rasterLight == RasterLight::All && !sphere_lights.empty()) {
 		cmd.bindVertexBuffers(0, m_sphereMesh.vbo, vk::DeviceSize(0));
 		cmd.bindIndexBuffer(m_sphereMesh.ibo, 0, vk::IndexType::eUint16);
 		for (size_t i = 0; i < sphere_lights.size(); ++i) {
@@ -940,7 +940,7 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoVie
 	}
 
 	// Draw cylinder lights (tube)
-	if (!onlyAmbient && !cylinder_lights.empty()) {
+	if (rasterLight == RasterLight::All && !cylinder_lights.empty()) {
 		cmd.bindVertexBuffers(0, m_cylinderMesh.vbo, vk::DeviceSize(0));
 		cmd.bindIndexBuffer(m_cylinderMesh.ibo, 0, vk::IndexType::eUint16);
 		for (size_t i = 0; i < cylinder_lights.size(); ++i) {

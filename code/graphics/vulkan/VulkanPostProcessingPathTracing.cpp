@@ -57,6 +57,8 @@ struct PathTracingData {
 	uint32_t useGlowMaps;
 	float shadowBiasMin;
 	float shadowBiasMax;
+	uint32_t denoise;
+	uint32_t previousLightCount;
 };
 static_assert(sizeof(PathTracingData) <= PostProcessContext::SCRATCH_UBO_SLOT_SIZE);
 
@@ -79,6 +81,7 @@ void VulkanPathTracing::shutdown()
 		return;
 	}
 
+	m_denoiser.shutdown();
 	m_ctx->destroyTarget(m_accumulation);
 	m_ctx->destroyTarget(m_output);
 	if (m_counterMapped != nullptr) {
@@ -108,7 +111,7 @@ bool VulkanPathTracing::createLayouts()
 		return true;
 	}
 
-	const std::array<vk::DescriptorType, 11> types = {
+	const std::array<vk::DescriptorType, 15> types = {
 		vk::DescriptorType::eStorageImage,
 		vk::DescriptorType::eUniformBuffer,
 		vk::DescriptorType::eAccelerationStructureKHR,
@@ -120,6 +123,10 @@ bool VulkanPathTracing::createLayouts()
 		vk::DescriptorType::eStorageImage,
 		vk::DescriptorType::eStorageBuffer,
 		vk::DescriptorType::eCombinedImageSampler,
+		vk::DescriptorType::eStorageImage,
+		vk::DescriptorType::eStorageImage,
+		vk::DescriptorType::eStorageImage,
+		vk::DescriptorType::eStorageImage,
 	};
 	std::array<vk::DescriptorSetLayoutBinding, types.size()> bindings;
 	for (uint32_t i = 0; i < bindings.size(); ++i) {
@@ -265,7 +272,8 @@ void VulkanPathTracing::updateKey(const RtCamera& camera, const SCP_vector<RtLig
 
 	const std::array<uint32_t, 3> environmentValues = {environment ? 1u : 0u, static_cast<uint32_t>(ENVMAP),
 		Environment_map_generation};
-	const std::array<int, 6> settingValues = {static_cast<int>(settings.mode), settings.light_rays, settings.bounces,
+	const std::array<int, 7> settingValues = {static_cast<int>(settings.mode), settings.light_rays, settings.bounces,
+		settings.gi_bounces,
 		settings.environment ? 1 : 0, settings.glow_maps ? 1 : 0, static_cast<int>(settings.test)};
 
 	const decltype(m_key) key = {hash_fnv1a(cameraValues.data(), sizeof(cameraValues)),
@@ -295,34 +303,40 @@ void VulkanPathTracing::updateKey(const RtCamera& camera, const SCP_vector<RtLig
 	m_notFinite = 0;
 }
 
-bool VulkanPathTracing::prepare(vk::CommandBuffer cmd)
+RasterLight VulkanPathTracing::prepare(vk::CommandBuffer cmd)
 {
 	m_passSet = nullptr;
+	m_denoise = false;
 
 	// The cockpit has its own camera, so trace only for the main scene
 	if (!path_tracing_active() || m_failed || Lighting_mode != lighting_mode::NORMAL) {
-		return false;
+		return RasterLight::All;
 	}
-	const bool direct = Path_tracing_settings.mode == PathTracingMode::DirectLight;
+	const bool direct = Path_tracing_settings.mode != PathTracingMode::Reference;
 	// The light test needs the raster lights
 	if (direct && getLightTest().active) {
-		return false;
+		return RasterLight::All;
 	}
 	if (!getRaytracingManager()->getHitRecords().buffer) {
-		return false;
+		return RasterLight::All;
 	}
 	if (!createLayouts() || !resizeTargets(cmd) || !createCounters()) {
 		m_failed = true;
-		return false;
+		return RasterLight::All;
 	}
 
 	m_pipeline = getPipelineManager()->getComputePipeline(direct ? SDR_TYPE_DIRECT_LIGHT : SDR_TYPE_PATH_TRACING, 0,
 		m_pipelineLayout.get());
 	if (!m_pipeline) {
-		return false;
+		return RasterLight::All;
 	}
 	m_passSet = getDescriptorManager()->allocateFrameSet(m_setLayout.get());
-	return direct && m_passSet;
+	if (!direct || !m_passSet) {
+		return RasterLight::All;
+	}
+	// Without the denoiser, the image has noise
+	m_denoise = path_tracing_denoiser_active() && m_denoiser.prepare(cmd);
+	return Path_tracing_settings.mode == PathTracingMode::DirectLight ? RasterLight::Ambient : RasterLight::None;
 }
 
 void VulkanPathTracing::execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>& lights)
@@ -335,7 +349,9 @@ void VulkanPathTracing::execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>
 	const auto* table = getBindlessTable();
 	const auto* raytracing = getRaytracingManager();
 	const vk::DescriptorBufferInfo records = raytracing->getHitRecords();
-	const bool direct = settings.mode == PathTracingMode::DirectLight;
+	const bool direct = settings.mode != PathTracingMode::Reference;
+	const bool global = settings.mode == PathTracingMode::GlobalIllumination;
+	const bool bounces = !direct || global;
 	const bool accumulate = !direct || settings.test != PathTracingTest::None;
 
 	GR_DEBUG_SCOPE("Path tracing");
@@ -343,7 +359,7 @@ void VulkanPathTracing::execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>
 	auto* texMgr = getTextureManager();
 	vk::DescriptorImageInfo environmentInfo = getDescriptorManager()->getFallbacks().textureCube;
 	bool environment = false;
-	if (!direct && settings.environment && ENVMAP > 0 && texMgr->ensureCubemapUploaded(ENVMAP)) {
+	if (bounces && settings.environment && ENVMAP > 0 && texMgr->ensureCubemapUploaded(ENVMAP)) {
 		const auto* slot = texMgr->getTextureSlot(ENVMAP);
 		if (slot && slot->imageView && slot->isCubemap) {
 			environmentInfo.imageView = slot->imageView;
@@ -356,7 +372,7 @@ void VulkanPathTracing::execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>
 		direct ? getStateTracker()->getJitteredViewport() : getStateTracker()->getPixelViewport();
 	const RtCamera camera = getRtCamera(viewport);
 	vec3d ambient = vmd_zero_vector;
-	if (!direct && settings.test != PathTracingTest::Furnace) {
+	if (bounces && settings.test != PathTracingTest::Furnace) {
 		gr_get_ambient_light(&ambient);
 		ambient *= settings.ambient;
 	}
@@ -384,14 +400,36 @@ void VulkanPathTracing::execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>
 		data.firstSample = m_randomIndex;
 		m_randomIndex += data.sampleCount;
 	}
-	data.maxBounces = settings.test == PathTracingTest::Direct
-						  ? 0
-						  : static_cast<uint32_t>(std::clamp(settings.bounces, 0, PATH_TRACING_MAX_BOUNCES));
+	int maxBounces = 0;
+	if (global) {
+		maxBounces = std::clamp(settings.gi_bounces, 1, PATH_TRACING_MAX_GI_BOUNCES);
+	} else if (!direct && settings.test != PathTracingTest::Direct) {
+		maxBounces = std::clamp(settings.bounces, 0, PATH_TRACING_MAX_BOUNCES);
+	}
+	data.maxBounces = static_cast<uint32_t>(maxBounces);
 	data.test = static_cast<uint32_t>(settings.test);
 	data.useEnvironment = environment ? 1 : 0;
 	data.useGlowMaps = settings.glow_maps ? 1 : 0;
 	data.shadowBiasMin = Rt_shadow_bias_min;
 	data.shadowBiasMax = Rt_shadow_bias_max;
+	data.denoise = m_denoise ? 1 : 0;
+
+	// The denoiser compares the lights of this frame and of the last frame
+	SCP_vector<RtLight> allLights = lights;
+	data.previousLightCount = 0;
+	if (m_denoise) {
+		vec3d originChange;
+		vm_vec_sub(&originChange, &m_previousOrigin, &Shadow_rt_tlas_origin);
+		for (RtLight light : m_previousLights) {
+			if (light.type != LT_DIRECTIONAL) {
+				vm_vec_add2(&light.position, &originChange);
+			}
+			allLights.push_back(light);
+		}
+		data.previousLightCount = static_cast<uint32_t>(m_previousLights.size());
+		m_previousLights = lights;
+		m_previousOrigin = Shadow_rt_tlas_origin;
+	}
 
 	auto* descriptorMgr = getDescriptorManager();
 	const uint32_t frame = descriptorMgr->getCurrentFrame();
@@ -405,6 +443,12 @@ void VulkanPathTracing::execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>
 
 	const vk::DescriptorImageInfo accumulationInfo(nullptr, m_accumulation.view, vk::ImageLayout::eGeneral);
 	const vk::DescriptorImageInfo outputInfo(nullptr, m_output.view, vk::ImageLayout::eGeneral);
+	// Without the denoiser, the shader does not use these images, but the descriptors must be valid
+	std::array<vk::DescriptorImageInfo, VulkanDenoiser::TRACE_IMAGE_COUNT> denoiserInfos;
+	for (uint32_t i = 0; i < denoiserInfos.size(); ++i) {
+		denoiserInfos[i] = vk::DescriptorImageInfo(nullptr, m_denoise ? m_denoiser.traceImage(i) : m_output.view,
+			vk::ImageLayout::eGeneral);
+	}
 	const auto sampled = [this](vk::ImageView view) {
 		return vk::DescriptorImageInfo(m_ctx->linearSampler, view, vk::ImageLayout::eShaderReadOnlyOptimal);
 	};
@@ -415,11 +459,11 @@ void VulkanPathTracing::execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>
 	const vk::DescriptorBufferInfo uniformInfo(m_ctx->scratchRing.buffer(),
 		m_ctx->scratchRing.alloc(frame, &data, sizeof(data)), sizeof(data));
 	const vk::DescriptorBufferInfo counterInfo(m_counterBuffer, frame * COUNTER_REGION_SIZE, COUNTER_REGION_SIZE);
-	const vk::DescriptorBufferInfo lightInfo = uploadRtLights(m_lightBuffer, lights);
+	const vk::DescriptorBufferInfo lightInfo = uploadRtLights(m_lightBuffer, allLights);
 	const vk::AccelerationStructureKHR tlas = raytracing->getTlasForShaderBinding();
 	const vk::WriteDescriptorSetAccelerationStructureKHR tlasInfo(1, &tlas);
 
-	const std::array<vk::WriteDescriptorSet, 11> writes = {{
+	const std::array<vk::WriteDescriptorSet, 15> writes = {{
 		{m_passSet, 0, 0, 1, vk::DescriptorType::eStorageImage, &accumulationInfo},
 		{m_passSet, 1, 0, 1, vk::DescriptorType::eUniformBuffer, nullptr, &uniformInfo},
 		{m_passSet, 2, 0, 1, vk::DescriptorType::eAccelerationStructureKHR, nullptr, nullptr, nullptr, &tlasInfo},
@@ -431,6 +475,10 @@ void VulkanPathTracing::execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>
 		{m_passSet, 8, 0, 1, vk::DescriptorType::eStorageImage, &outputInfo},
 		{m_passSet, 9, 0, 1, vk::DescriptorType::eStorageBuffer, nullptr, &counterInfo},
 		{m_passSet, 10, 0, GBUFFER_TEXTURES, vk::DescriptorType::eCombinedImageSampler, gbufferInfos.data()},
+		{m_passSet, 11, 0, 1, vk::DescriptorType::eStorageImage, &denoiserInfos[0]},
+		{m_passSet, 12, 0, 1, vk::DescriptorType::eStorageImage, &denoiserInfos[1]},
+		{m_passSet, 13, 0, 1, vk::DescriptorType::eStorageImage, &denoiserInfos[2]},
+		{m_passSet, 14, 0, 1, vk::DescriptorType::eStorageImage, &denoiserInfos[3]},
 	}};
 	m_ctx->device.updateDescriptorSets(writes, nullptr);
 
@@ -450,6 +498,10 @@ void VulkanPathTracing::execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>
 		sets, nullptr);
 	cmd.dispatch((m_output.width + WORKGROUP_SIZE - 1) / WORKGROUP_SIZE,
 		(m_output.height + WORKGROUP_SIZE - 1) / WORKGROUP_SIZE, 1);
+
+	if (m_denoise) {
+		m_denoiser.execute(cmd, camera, data.pixelAngle, m_output.view);
+	}
 
 	// For the copy, for collectCounters(), and for the next passes that change the layout of the G-buffer images
 	cmdMemoryBarrier(cmd,

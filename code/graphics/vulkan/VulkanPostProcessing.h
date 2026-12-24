@@ -483,7 +483,7 @@ private:
 };
 
 /**
- * @brief Per-pixel screen motion for FSR
+ * @brief Per-pixel screen motion for FSR and the denoiser
  *
  * Holds the total motion of each pixel since last frame, in image UV units, unjittered, pointing at where the
  * pixel was. Resources are created on first use, because most configurations never need them.
@@ -662,6 +662,89 @@ private:
 	std::array<int, 4> m_lightCounts = {}; // for each Light_Type
 };
 
+// The light that the raster path draws. The path tracer adds the other light.
+enum class RasterLight {
+	All,
+	Ambient, // Only the ambient light, the environment light and SSAO
+	None,    // Only the emissive light
+};
+
+/**
+ * @brief Removes the noise of the traced light of the main scene
+ *
+ * The path tracer writes an estimate without noise to traceImage(2) and traceImage(3), and the ratio of the traced light
+ * to it to traceImage(0) and traceImage(1). The first image of each pair is diffuse, and the second one is specular. The
+ * first pass adds the ratio of earlier frames. The next passes filter it, and the last pass writes the complete image. The shaders are
+ * denoise-temporal-c.sdr and denoise-filter-c.sdr. The denoiser needs the motion that the geometry draws.
+ */
+class VulkanDenoiser {
+public:
+	void init(PostProcessContext& ctx, const RenderTarget& sceneColor, const VulkanDeferredGBuffer& gbuffer,
+		const RenderTarget& drawnMotion)
+	{
+		m_ctx = &ctx;
+		m_sceneColor = &sceneColor;
+		m_gbuffer = &gbuffer;
+		m_drawnMotion = &drawnMotion;
+	}
+	void shutdown();
+
+	/**
+	 * @brief Get all resources for the current view
+	 * @return false if the denoiser cannot run in this frame
+	 */
+	bool prepare(vk::CommandBuffer cmd);
+
+	/**
+	 * @brief Filter the noisy light and add it to the composite image
+	 * @param cmd Active command buffer (must be outside a render pass)
+	 * @param camera The camera of the path tracer
+	 * @param pixelAngle The cone angle of a pixel in radians
+	 * @param output Gets the result. A storage image in the general layout.
+	 */
+	void execute(vk::CommandBuffer cmd, const RtCamera& camera, float pixelAngle, vk::ImageView output);
+
+	// Valid after prepare(). Storage images in the general layout.
+	static constexpr uint32_t TRACE_IMAGE_COUNT = 4;
+	vk::ImageView traceImage(uint32_t index) const { return m_images[index].view; }
+
+private:
+	bool createLayouts();
+	bool resizeImages(vk::CommandBuffer cmd);
+
+	// Indices of m_images. Light has two images: diffuse and specular. A history has the images of two frames.
+	static constexpr uint32_t NOISY = 0;
+	static constexpr uint32_t ESTIMATE = 2;
+	static constexpr uint32_t FILTER_A = 4;
+	static constexpr uint32_t FILTER_B = 6;
+	static constexpr uint32_t HISTORY_LIGHT = 8;
+	static constexpr uint32_t HISTORY_MOMENTS = 12;
+	static constexpr uint32_t HISTORY_GEOMETRY = 14;
+	static constexpr uint32_t IMAGE_COUNT = 16;
+	static constexpr uint32_t PASS_COUNT = 7;
+
+	PostProcessContext* m_ctx = nullptr;
+	const RenderTarget* m_sceneColor = nullptr;
+	const VulkanDeferredGBuffer* m_gbuffer = nullptr;
+	const RenderTarget* m_drawnMotion = nullptr;
+	std::array<RenderTarget, IMAGE_COUNT> m_images;
+	vk::UniqueDescriptorSetLayout m_setLayout;
+	vk::UniquePipelineLayout m_pipelineLayout;
+	bool m_failed = false;
+
+	// From prepare()
+	vk::Pipeline m_temporalPipeline;
+	vk::Pipeline m_filterPipeline;
+	std::array<vk::DescriptorSet, PASS_COUNT> m_sets;
+
+	uint32_t m_current = 0; // The history images that this frame writes
+	bool m_historyValid = false;
+	uint32_t m_lastScene = 0;
+	uint32_t m_lastResets = 0;
+	std::array<float, 4> m_lastViewport = {};
+	std::array<float, 2> m_previousJitter = {};
+};
+
 /**
  * @brief The modes of graphics/path_tracing.h
  *
@@ -671,24 +754,27 @@ private:
  * starts a new image. The log shows the cause.
  *
  * The direct light mode adds the light of the light list to the composite image. The surfaces come from the G-buffer.
- * The raster path still draws the ambient light and the environment light.
+ * The raster path still draws the ambient light and the environment light. The global illumination mode also replaces
+ * these, and the paths then have bounces.
  */
 class VulkanPathTracing {
 public:
-	void init(PostProcessContext& ctx, const RenderTarget& sceneColor, const VulkanDeferredGBuffer& gbuffer)
+	void init(PostProcessContext& ctx, const RenderTarget& sceneColor, const VulkanDeferredGBuffer& gbuffer,
+		const RenderTarget& drawnMotion)
 	{
 		m_ctx = &ctx;
 		m_sceneColor = &sceneColor;
 		m_gbuffer = &gbuffer;
+		m_denoiser.init(ctx, sceneColor, gbuffer, drawnMotion);
 	}
 	void shutdown();
 
 	/**
 	 * @brief Get all resources for the current view. Call this before the raster lights.
 	 * @param cmd Active command buffer (must be outside a render pass)
-	 * @return true if execute() adds the direct light, so that the raster path must not draw it
+	 * @return The light that the raster path must draw. execute() adds the other light.
 	 */
-	bool prepare(vk::CommandBuffer cmd);
+	RasterLight prepare(vk::CommandBuffer cmd);
 
 	/**
 	 * @brief Trace the current view and copy the result to the composite image. Does nothing if prepare() failed.
@@ -709,6 +795,9 @@ private:
 	PostProcessContext* m_ctx = nullptr;
 	const RenderTarget* m_sceneColor = nullptr;
 	const VulkanDeferredGBuffer* m_gbuffer = nullptr;
+	VulkanDenoiser m_denoiser;
+	SCP_vector<RtLight> m_previousLights; // of the last frame with the denoiser
+	vec3d m_previousOrigin = vmd_zero_vector; // of m_previousLights in the world
 	RenderTarget m_accumulation;
 	RenderTarget m_output;
 	vk::UniqueDescriptorSetLayout m_setLayout;
@@ -719,6 +808,7 @@ private:
 	// From prepare(). The set is null if execute() must do nothing.
 	vk::Pipeline m_pipeline;
 	vk::DescriptorSet m_passSet;
+	bool m_denoise = false;
 
 	uint32_t m_randomIndex = 0;         // The direct light mode uses different random numbers in each frame
 	uint32_t m_samples = 0;             // in the accumulation image
@@ -813,9 +903,9 @@ public:
 	 * @brief Accumulate all scene lights into the G-buffer composite
 	 * @param cmd Active command buffer (must be outside a render pass)
 	 * @param ssaoView The CORTAO occlusion for the ambient light, or a null view for no SSAO
-	 * @param onlyAmbient Draw only the ambient light and the environment light. rtLights() still gets all other lights.
+	 * @param rasterLight The light to draw. rtLights() gets all lights of the scene in each case.
 	 */
-	void render(vk::CommandBuffer cmd, vk::ImageView ssaoView, bool onlyAmbient);
+	void render(vk::CommandBuffer cmd, vk::ImageView ssaoView, RasterLight rasterLight);
 
 	// The lights of the last render() call. Empty if the frame has no ray tracing hit data.
 	const SCP_vector<RtLight>& rtLights() const { return m_rtLights; }
@@ -1396,7 +1486,8 @@ public:
 
 	void executeMotionVectors(vk::CommandBuffer cmd)
 	{
-		if (m_velocityActive) {
+		// Only FSR uses this result. The denoiser reads the drawn motion.
+		if (m_upscalerActive) {
 			copySceneDepth(cmd);
 			m_motionVectors.execute(cmd, m_sceneDepthCopy.view);
 		}
@@ -1591,8 +1682,10 @@ public:
 	 */
 	void renderDeferredLights(vk::CommandBuffer cmd)
 	{
-		const bool tracedLights = m_pathTracing.prepare(cmd);
-		m_lighting.render(cmd, m_cortao.execute(cmd, m_upscalerActive), tracedLights);
+		const RasterLight rasterLight = m_pathTracing.prepare(cmd);
+		const vk::ImageView ssao =
+			rasterLight == RasterLight::None ? vk::ImageView() : m_cortao.execute(cmd, m_upscalerActive);
+		m_lighting.render(cmd, ssao, rasterLight);
 	}
 
 	// ========== Shadow Map ==========
