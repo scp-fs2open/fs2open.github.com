@@ -284,6 +284,7 @@ enum shader_type {
 	SDR_TYPE_BINDLESS_DEBUG,
 	SDR_TYPE_RT_DEBUG,
 	SDR_TYPE_LIGHT_TEST,
+	SDR_TYPE_PATH_TRACING,
 
 	NUM_SHADER_TYPES
 };
@@ -446,7 +447,9 @@ enum class gr_capability {
 	CAPABILITY_FSR,
 	// The CORTAO screen-space ambient occlusion passes (graphics/ssao.h). OpenGL needs GLSL 4.20:
 	// 4.00 for fma() and bitCount(), and 4.20 for the scalar swizzles in CORTAOFilterPass.h.
-	CAPABILITY_SCREEN_SPACE_AO
+	CAPABILITY_SCREEN_SPACE_AO,
+	// The reference path tracer (graphics/path_tracing.h). Vulkan only. Needs ray queries and the bindless table.
+	CAPABILITY_PATH_TRACING
 };
 
 struct gr_capability_def {

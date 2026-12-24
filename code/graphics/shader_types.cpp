@@ -140,6 +140,9 @@ static ShaderTypeInfo SHADER_TYPES[] = {
 
 	{ SDR_TYPE_LIGHT_TEST, nullptr, nullptr, nullptr,
 		{}, "Path tracer light test", false, "light-test-c.sdr" },
+
+	{ SDR_TYPE_PATH_TRACING, nullptr, nullptr, nullptr,
+		{}, "Path tracer", false, "path-tracing-c.sdr" },
 };
 // clang-format on
 
@@ -264,6 +267,7 @@ bool shader_variant_requires_raytracing(shader_type type, unsigned int flags)
 		return (flags & SDR_FLAG_DEFERRED_RT_SHADOWS) != 0;
 	case SDR_TYPE_RT_DEBUG:
 	case SDR_TYPE_LIGHT_TEST:
+	case SDR_TYPE_PATH_TRACING:
 		return true;
 	default:
 		return false;

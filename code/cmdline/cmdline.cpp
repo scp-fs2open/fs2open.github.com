@@ -17,6 +17,7 @@
 #include "globalincs/version.h"
 #include "graphics/2d.h"
 #include "graphics/openxr.h"
+#include "graphics/path_tracing.h"
 #include "graphics/shadows.h"
 #include "hud/hudconfig.h"
 #include "io/joy.h"
@@ -538,6 +539,9 @@ cmdline_parm debug_window_arg("-debug_window", NULL, AT_NONE);	// Cmdline_debug_
 cmdline_parm graphics_debug_output_arg("-gr_debug", nullptr, AT_NONE); // Cmdline_graphics_debug_output
 cmdline_parm gr_bindless_debug_arg("-gr_bindless_debug", nullptr, AT_NONE);	// Cmdline_gr_bindless_debug (Vulkan only)
 cmdline_parm gr_rt_debug_arg("-gr_rt_debug", "Shows ray tracing hit data: 1 albedo, 2 normal, 3 specular, 4 emissive, 5 factors. Add 10 for the G-buffer, 20 for the difference. 31 to 36 light test, 41 to 46 with shadows, 51 BRDF test", AT_INT); // Cmdline_gr_rt_debug (Vulkan only)
+cmdline_parm gr_path_trace_arg("-gr_path_trace", "Starts the reference path tracer with this number of samples for each frame", AT_INT); // Path_tracing_settings (Vulkan only)
+cmdline_parm gr_path_trace_bounces_arg("-gr_path_trace_bounces", "The maximum number of bounces of the path tracer", AT_INT); // Path_tracing_settings.bounces
+cmdline_parm gr_path_trace_test_arg("-gr_path_trace_test", "Path tracer test: 1 furnace, 2 direct light, 3 uniform sampling, 4 environment map", AT_INT); // Path_tracing_settings.test
 cmdline_parm gr_sync_validation_arg("-gr_sync_validation", nullptr, AT_NONE); // Cmdline_gr_sync_validation (implies -gr_debug)
 cmdline_parm log_to_stdout_arg("-stdout_log", nullptr, AT_NONE); // Cmdline_log_to_stdout
 cmdline_parm slow_frames_ok_arg("-slow_frames_ok", nullptr, AT_NONE);	// Cmdline_slow_frames_ok
@@ -2483,6 +2487,20 @@ bool SetCmdlineParams()
 
 	if (gr_rt_debug_arg.found()) {
 		Cmdline_gr_rt_debug = gr_rt_debug_arg.get_int();
+	}
+
+	if (gr_path_trace_arg.found()) {
+		Path_tracing_settings.enabled = true;
+		Path_tracing_settings.samples = std::clamp(gr_path_trace_arg.get_int(), 1, PATH_TRACING_MAX_SAMPLES);
+	}
+
+	if (gr_path_trace_bounces_arg.found()) {
+		Path_tracing_settings.bounces = std::clamp(gr_path_trace_bounces_arg.get_int(), 0, PATH_TRACING_MAX_BOUNCES);
+	}
+
+	if (gr_path_trace_test_arg.found()) {
+		Path_tracing_settings.test = static_cast<PathTracingTest>(
+			std::clamp(gr_path_trace_test_arg.get_int(), 0, static_cast<int>(PathTracingTest::Environment)));
 	}
 
 	if (gr_sync_validation_arg.found()) {

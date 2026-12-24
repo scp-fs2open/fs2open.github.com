@@ -58,9 +58,12 @@ struct RtHit {
 	vec2 barycentrics;
 	float t;
 	mat3 objectToWorld;
+	vec3 objectPosition; // of the object space origin
 };
 
 struct RtSurface {
+	vec3 position; // from the triangle, which is more accurate than the ray distance
+	float positionError; // a safe distance to this surface for the origin of a new ray
 	vec3 geometricNormal; // of the triangle, on the side of the ray origin
 	vec3 normal;
 	vec3 albedo; // linear
@@ -72,6 +75,7 @@ struct RtSurface {
 };
 
 struct RtTriangle {
+	vec3 position;
 	vec2 uv;
 	vec3 normal;
 	vec4 tangent;
@@ -109,6 +113,7 @@ RtTriangle rtFetchTriangle(uint record, uint primitive, vec2 barycentrics)
 	vec2 uvs[3];
 	vec3 positions[3];
 	RtTriangle tri;
+	tri.position = vec3(0.0);
 	tri.uv = vec2(0.0);
 	tri.normal = vec3(0.0);
 	tri.tangent = vec4(0.0);
@@ -119,6 +124,7 @@ RtTriangle rtFetchTriangle(uint record, uint primitive, vec2 barycentrics)
 		uint p = base + positionOffset;
 		uvs[i] = vec2(data.v[base + uvOffset], data.v[base + uvOffset + 1u]);
 		positions[i] = vec3(data.v[p], data.v[p + 1u], data.v[p + 2u]);
+		tri.position += weights[i] * positions[i];
 		tri.uv += weights[i] * uvs[i];
 		tri.normal += weights[i] * vec3(data.v[n], data.v[n + 1u], data.v[n + 2u]);
 		tri.tangent += weights[i] * vec4(data.v[t], data.v[t + 1u], data.v[t + 2u], data.v[t + 3u]);
@@ -195,7 +201,9 @@ bool rtTraceClosest(accelerationStructureEXT tlas, uint cullMask, vec3 origin, v
 	hit.primitive = uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, true));
 	hit.barycentrics = rayQueryGetIntersectionBarycentricsEXT(rq, true);
 	hit.t = rayQueryGetIntersectionTEXT(rq, true);
-	hit.objectToWorld = mat3(rayQueryGetIntersectionObjectToWorldEXT(rq, true));
+	mat4x3 transform = rayQueryGetIntersectionObjectToWorldEXT(rq, true);
+	hit.objectToWorld = mat3(transform);
+	hit.objectPosition = transform[3];
 	return true;
 }
 
@@ -209,6 +217,9 @@ RtSurface rtGetSurface(RtHit hit, vec3 direction, float coneAngle)
 	float uvWidth = rtConeUvWidth(tri, transpose(hit.objectToWorld) * direction, hit.t, coneAngle);
 
 	RtSurface surface;
+	surface.position = hit.objectToWorld * tri.position + hit.objectPosition;
+	vec3 magnitude = max(abs(tri.position), max(abs(hit.objectPosition), abs(surface.position)));
+	surface.positionError = 0.0001 + 0.00001 * max(magnitude.x, max(magnitude.y, magnitude.z));
 	surface.geometricNormal = hit.objectToWorld * tri.geometricNormal;
 	if (dot(surface.geometricNormal, direction) > 0.0) {
 		surface.geometricNormal = -surface.geometricNormal;

@@ -245,4 +245,8 @@ void stars_set_dynamic_environment(bool dynamic);
  */
 void stars_invalidate_environment_map();
 
+// Changes when the engine draws a new environment map
+extern unsigned int Environment_map_generation;
+
+
 #endif

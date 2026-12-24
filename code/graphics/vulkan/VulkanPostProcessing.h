@@ -558,7 +558,7 @@ private:
 };
 
 /**
- * @brief How the light test (-gr_rt_debug 31 to 46) changes the raster lights
+ * @brief How the light test (-gr_rt_debug 31 to 46) and PathTracingTest::Direct change the raster lights
  *
  * The test compares the light of the path tracer with the raster light. It removes the ambient and environment light.
  */
@@ -568,6 +568,29 @@ struct LightTest {
 	int onlyType = -1;    // Light_Type, or -1 for all lights
 };
 LightTest getLightTest();
+
+/**
+ * @brief The camera of the current view for ray tracing
+ *
+ * The ray direction of a pixel is forward + ndc.x * right + ndc.y * up. The origin is relative to the TLAS origin.
+ */
+struct RtCamera {
+	vec4 origin;
+	vec4 forward;
+	vec4 right;
+	vec4 up;
+	vec4 viewport; // x, y, width, height
+};
+RtCamera getRtCamera(const vk::Viewport& viewport);
+
+// The cone angle of a pixel in radians
+float getRtPixelAngle(const vk::Viewport& viewport);
+
+// The objects that the camera of the main scene can see
+uint32_t getCameraRayCullMask();
+
+// Copies the lights to a buffer of the current frame. Creates the buffer if necessary. It contains at least one light.
+vk::DescriptorBufferInfo uploadRtLights(gr_buffer_handle& buffer, const SCP_vector<RtLight>& lights);
 
 /**
  * @brief Debug view of the ray tracing hit data (-gr_rt_debug)
@@ -612,7 +635,6 @@ private:
 	bool createCounters();
 	void collectCounters(uint32_t frame);
 	void logCounters();
-	vk::DescriptorBufferInfo uploadLights(const SCP_vector<RtLight>* lights);
 	void logSurfaceCounters();
 	void logLightCounters();
 	void logBrdfCounters();
@@ -638,6 +660,61 @@ private:
 
 	gr_buffer_handle m_lightBuffer;
 	std::array<int, 4> m_lightCounts = {}; // for each Light_Type
+};
+
+/**
+ * @brief The reference path tracer (graphics/path_tracing.h)
+ *
+ * Replaces the light in the composite image of the main scene. It traces the camera rays and all bounces. The emissive
+ * image stays, because it contains the background and all surfaces that rays cannot hit.
+ *
+ * Each frame adds samples to an accumulation image. A change of the camera, the lights, the objects or the settings
+ * starts a new image. The log shows the cause.
+ */
+class VulkanPathTracing {
+public:
+	void init(PostProcessContext& ctx, const VulkanDeferredGBuffer& gbuffer)
+	{
+		m_ctx = &ctx;
+		m_gbuffer = &gbuffer;
+	}
+	void shutdown();
+
+	/**
+	 * @brief Trace the current view and copy the result to the composite image
+	 * @param cmd Active command buffer (must be outside a render pass)
+	 * @param lights The lights of the scene
+	 */
+	void execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>& lights);
+
+private:
+	bool createLayouts();
+	bool resizeTargets(vk::CommandBuffer cmd);
+	bool createCounters();
+	void collectCounters(uint32_t frame);
+	void updateKey(const RtCamera& camera, const SCP_vector<RtLight>& lights, bool environment);
+
+	static constexpr uint32_t COUNTER_COUNT = 10;
+
+	PostProcessContext* m_ctx = nullptr;
+	const VulkanDeferredGBuffer* m_gbuffer = nullptr;
+	RenderTarget m_accumulation;
+	RenderTarget m_output;
+	vk::UniqueDescriptorSetLayout m_setLayout;
+	vk::UniquePipelineLayout m_pipelineLayout;
+	gr_buffer_handle m_lightBuffer;
+	bool m_failed = false;
+
+	uint32_t m_samples = 0;             // in the accumulation image
+	uint32_t m_frames = 0;              // that added samples to the image
+	std::array<uint32_t, 6> m_key = {}; // One hash for each part of the scene. See updateKey().
+
+	// One region for each frame in flight
+	vk::Buffer m_counterBuffer;
+	VulkanAllocation m_counterAllocation;
+	uint8_t* m_counterMapped = nullptr;
+	std::array<uint32_t, MAX_FRAMES_IN_FLIGHT> m_frameSamples = {}; // The value of m_samples for each region
+	uint32_t m_notFinite = 0;
 };
 
 /**
@@ -1320,6 +1397,7 @@ public:
 	void executeBindlessDebug(vk::CommandBuffer cmd) { m_bindlessDebug.execute(cmd); }
 	void executeRtDebug(vk::CommandBuffer cmd) { m_rtDebug.execute(cmd, nullptr); }
 	void executeLightTest(vk::CommandBuffer cmd) { m_rtDebug.execute(cmd, &m_lighting.rtLights()); }
+	void executePathTracing(vk::CommandBuffer cmd) { m_pathTracing.execute(cmd, m_lighting.rtLights()); }
 
 	uint32_t sceneColorAttachmentCount() const
 	{
@@ -1644,6 +1722,7 @@ private:
 	VulkanMotionVectors m_motionVectors;
 	VulkanBindlessDebug m_bindlessDebug;
 	VulkanRtDebug m_rtDebug;
+	VulkanPathTracing m_pathTracing;
 	bool createVelocitySceneResources();
 	bool m_velocityActive = false;
 	vk::RenderPass m_velocitySceneRenderPass;

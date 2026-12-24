@@ -15,6 +15,7 @@ layout(local_size_x = 8, local_size_y = 8) in;
 #define COUNTER_PIXELS 0
 #define COUNTER_LIT 1
 #define COUNTER_LIMITS 2
+#define BRDF_OF_PATHS 2
 #define FIRST_BRDF_COUNTER 16
 #define BRDF_MATERIALS 3
 #define BRDF_BANDS 16
@@ -109,7 +110,8 @@ shared uint tileSampled[64];
 shared uint tileUniform[64];
 
 // Reflects constant white light. The roughness increases to the right, and the view angle becomes flat to the bottom.
-// Three bands show a plastic, a metal and a material without Fresnel data.
+// Three bands show a plastic, a metal and a material without Fresnel data. Channel 1 tests the BRDF of the raster path,
+// and channel 2 tests the BRDF of the path tracer.
 vec3 testBrdf(ivec2 pixel, ivec2 size)
 {
 	vec3 random = ptRandom(uvec3(pixel, frameIndex));
@@ -125,18 +127,21 @@ vec3 testBrdf(ivec2 pixel, ivec2 size)
 	float viewCosine = max(1.0 - fract(coordinate.y * float(BRDF_MATERIALS)), 0.01);
 	vec3 view = vec3(sqrt(1.0 - viewCosine * viewCosine), 0.0, viewCosine);
 
+	bool paths = channel == BRDF_OF_PATHS;
+	float a2 = paths ? ptAlphaSquared(material.roughness) : ptEngineAlphaSquared(material.roughness);
 	float sampled = 0.0;
 	float uniformSum = 0.0;
 	uint seed = frameIndex * uint(BRDF_SAMPLES);
 	for (int i = 0; i < BRDF_SAMPLES; ++i) {
 		random = ptRandom(uvec3(pixel + ivec2(size.x, 0), seed + uint(i)));
-		vec3 direction = ptSampleBrdf(material, view, random);
-		float pdf = ptBrdfPdf(material, view, direction);
+		vec3 direction = ptSampleBrdf(material, view, random, a2);
+		float pdf = ptBrdfPdf(material, view, direction, a2);
 		if (pdf > 0.0) {
-			sampled += ptEvalBrdf(material, view, direction).x / pdf;
+			sampled += (paths ? ptEvalPathBrdf(material, view, direction) : ptEvalBrdf(material, view, direction)).x / pdf;
 		}
 		direction = ptUniformSample(random.yz);
-		uniformSum += ptEvalBrdf(material, view, direction).x * 2.0 * PI;
+		uniformSum +=
+			(paths ? ptEvalPathBrdf(material, view, direction) : ptEvalBrdf(material, view, direction)).x * 2.0 * PI;
 	}
 	sampled /= float(BRDF_SAMPLES);
 	uniformSum /= float(BRDF_SAMPLES);

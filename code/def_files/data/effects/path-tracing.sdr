@@ -114,11 +114,26 @@ mat3 ptBasis(vec3 normal)
 	return mat3(tangent, cross(normal, tangent), normal);
 }
 
-// ComputeGGX() adds 0.0001 to a denominator, which makes the peak of a smooth surface wider. Sample that wider peak.
-float ptSamplingAlphaSquared(float roughness)
+// ComputeGGX() adds 0.0001 to a denominator, which makes the peak of a smooth surface wider. This is the square of alpha
+// for that wider peak.
+float ptEngineAlphaSquared(float roughness)
 {
 	float alpha = roughness * roughness;
 	return min(alpha * alpha + 0.0001, 1.0);
+}
+
+// The minimum keeps the peak of a mirror finite
+float ptAlphaSquared(float roughness)
+{
+	float alpha = max(roughness * roughness, 0.002);
+	return alpha * alpha;
+}
+
+// GGX distribution of a unit half vector. This form is accurate for a small alpha.
+float ptGgxDistribution(vec3 h, float a2)
+{
+	float denominator = a2 * h.z * h.z + dot(h.xy, h.xy);
+	return a2 / (PI * denominator * denominator);
 }
 
 float ptSpecularProbability(PtMaterial material, float viewCosine)
@@ -166,33 +181,104 @@ vec3 ptGgxNormal(vec3 view, float alpha, vec2 random)
 	return normalize(vec3(alpha * normal.xy, max(normal.z, 1e-6)));
 }
 
-float ptBrdfPdf(PtMaterial material, vec3 view, vec3 direction)
+// The next functions use local space: the normal is the z axis, and the view vector has a positive z
+
+float ptBrdfPdf(PtMaterial material, vec3 view, vec3 light, float a2)
 {
-	mat3 basis = ptBasis(material.normal);
-	vec3 v = ptLocalView(view * basis);
-	vec3 l = direction * basis;
-	if (l.z <= 0.0) {
+	if (light.z <= 0.0) {
 		return 0.0;
 	}
-	vec3 h = normalize(v + l);
-	float a2 = ptSamplingAlphaSquared(material.roughness);
-	float denominator = h.z * h.z * (a2 - 1.0) + 1.0;
-	float distribution = a2 / (PI * denominator * denominator);
-	float masking = 2.0 * v.z / (v.z + sqrt(a2 + (1.0 - a2) * v.z * v.z));
-	float specular = distribution * masking / (4.0 * v.z);
-	return mix(l.z / PI, specular, ptSpecularProbability(material, v.z));
+	float masking = 2.0 * view.z / (view.z + sqrt(a2 + (1.0 - a2) * view.z * view.z));
+	float specular = ptGgxDistribution(normalize(view + light), a2) * masking / (4.0 * view.z);
+	return mix(light.z / PI, specular, ptSpecularProbability(material, view.z));
 }
 
 // The result can be below the surface. ptBrdfPdf() is then 0.
-vec3 ptSampleBrdf(PtMaterial material, vec3 view, vec3 random)
+vec3 ptSampleBrdf(PtMaterial material, vec3 view, vec3 random, float a2)
 {
-	mat3 basis = ptBasis(material.normal);
-	vec3 v = ptLocalView(view * basis);
-	if (random.z < ptSpecularProbability(material, v.z)) {
-		vec3 h = ptGgxNormal(v, sqrt(ptSamplingAlphaSquared(material.roughness)), random.xy);
-		return basis * reflect(-v, h);
+	if (random.z < ptSpecularProbability(material, view.z)) {
+		return reflect(-view, ptGgxNormal(view, sqrt(a2), random.xy));
 	}
-	return basis * ptCosineSample(random.xy);
+	return ptCosineSample(random.xy);
+}
+
+// The BRDF of ComputeGGX() without the two constants that prevent a division by zero, multiplied by the cosine. These
+// constants make smooth metals almost black.
+vec3 ptEvalPathBrdf(PtMaterial material, vec3 view, vec3 light)
+{
+	if (light.z <= 0.0) {
+		return vec3(0.0);
+	}
+	vec3 h = normalize(view + light);
+	vec3 schlick = material.specular + (1.0 - material.specular) * pow(1.0 - clamp(dot(h, view), 0.0, 1.0), 5.0);
+	vec3 fresnel = mix(material.specular, schlick, material.fresnel);
+	float k = (material.roughness + 1.0) * (material.roughness + 1.0) / 8.0;
+	// The cosines of the geometry term and of the denominator cancel
+	float visibility = 0.25 / ((view.z * (1.0 - k) + k) * (light.z * (1.0 - k) + k));
+	vec3 specular = fresnel * ptGgxDistribution(h, ptAlphaSquared(material.roughness)) * visibility;
+	vec3 diffuse = (1.0 - fresnel) * (1.0 - material.specular) * material.diffuse / PI;
+	return (specular + diffuse) * light.z;
+}
+
+// ===== Lights that have a size =====
+
+vec2 ptDisc(vec2 random)
+{
+	float angle = 2.0 * PI * random.y;
+	return sqrt(random.x) * vec2(cos(angle), sin(angle));
+}
+
+// Selects a random point of the light. The mean brightness is that of the raster light without a size, at the closest
+// point of the light.
+PtLightSample ptSampleLight(RtLight light, vec3 position, vec2 random)
+{
+	PtLightSample result;
+	result.intensity = 0.0;
+	if (light.type == LT_DIRECTIONAL) {
+		// The source radius is the tangent of the angular radius
+		result.direction =
+			normalize(light.position + ptBasis(light.position) * vec3(light.sourceRadius * ptDisc(random), 0.0));
+		result.distance = 1e6;
+		result.intensity = 1.0;
+		return result;
+	}
+
+	vec3 toLight = light.position - position;
+	vec3 toSample = toLight;
+	if (light.type == LT_TUBE) {
+		float len = max(length(light.axis), 1e-6);
+		vec3 axis = light.axis / len;
+		float closest = -dot(toLight, axis);
+		float height = max(length(toLight + axis * closest), 1e-4);
+		// Equal angles, as for a light that becomes weaker with the square of the distance
+		float angle = mix(atan(-closest, height), atan(len - closest, height), random.x);
+		toSample = toLight + axis * clamp(closest + height * tan(angle), 0.0, len);
+		toLight += axis * clamp(closest, 0.0, len);
+		random.x = fract(random.x * 4096.0);
+	}
+
+	float centerDistance = length(toLight);
+	if (centerDistance >= light.radius) {
+		return result;
+	}
+	float falloff = 1.0 - sqrt(centerDistance / light.radius);
+	if (light.type == LT_CONE) {
+		float cosine = dot(-toLight / max(centerDistance, 1e-6), light.axis);
+		if ((light.flags & RT_LIGHT_DUAL_CONE) != 0u) {
+			cosine = abs(cosine);
+		}
+		if (cosine < light.coneAngle) {
+			return result;
+		}
+		falloff *= smoothstep(light.coneAngle, light.coneInnerAngle, cosine);
+	}
+
+	vec3 direction = toSample / max(length(toSample), 1e-6);
+	toSample += ptBasis(direction) * vec3(light.sourceRadius * ptDisc(random), 0.0);
+	result.distance = length(toSample);
+	result.direction = toSample / max(result.distance, 1e-6);
+	result.intensity = falloff * falloff;
+	return result;
 }
 
 // ===== Random numbers =====

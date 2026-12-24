@@ -568,6 +568,7 @@ void vulkan_deferred_lighting_finish()
 	// After this, composite is in eShaderReadOnlyOptimal
 	pp->renderDeferredLights(cmd);
 	pp->executeLightTest(cmd);
+	pp->executePathTracing(cmd);
 
 	// 4. Fog rendering (between light accumulation and forward rendering)
 	// Matches OpenGL flow in opengl_deferred_lighting_finish()

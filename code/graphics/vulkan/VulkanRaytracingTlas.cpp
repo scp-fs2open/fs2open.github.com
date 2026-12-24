@@ -18,11 +18,13 @@
 #include "asteroid/asteroid.h"
 #include "debris/debris.h"
 #include "globalincs/systemvars.h"
+#include "graphics/path_tracing.h"
 #include "graphics/shadows.h"
 #include "mod_table/mod_table.h"
 #include "model/model.h"
 #include "model/modelrender.h"
 #include "object/object.h"
+#include "parse/encrypt.h"
 #include "prop/prop.h"
 #include "render/3d.h"
 #include "ship/ship.h"
@@ -71,7 +73,17 @@ static bool submodelPassesDetailBox(const polymodel* pm, int submodel_num, const
 
 bool VulkanRaytracingManager::isHitDataWanted()
 {
-	return VulkanRtDebug::isModeValid() && getBindlessTable() != nullptr;
+	return (VulkanRtDebug::isModeValid() || path_tracing_active()) && getBindlessTable() != nullptr;
+}
+
+uint32_t VulkanRaytracingManager::getInstanceHash() const
+{
+	return hash_fnv1a(m_instances.data(), m_instances.size() * sizeof(m_instances[0]));
+}
+
+uint32_t VulkanRaytracingManager::getRecordHash() const
+{
+	return hash_fnv1a(m_records.data(), m_records.size() * sizeof(m_records[0]));
 }
 
 vk::DescriptorBufferInfo VulkanRaytracingManager::getHitRecords() const

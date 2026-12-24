@@ -389,6 +389,10 @@ static std::pair<vk::AccessFlags2, vk::PipelineStageFlags2> transferLayoutInfo(v
 		               : (vk::AccessFlagBits2::eDepthStencilAttachmentRead | vk::AccessFlagBits2::eDepthStencilAttachmentWrite),
 		        leaving ? vk::PipelineStageFlagBits2::eLateFragmentTests
 		                : vk::PipelineStageFlagBits2::eEarlyFragmentTests};
+	case vk::ImageLayout::eGeneral: // storage image
+		return {leaving ? vk::AccessFlags2(vk::AccessFlagBits2::eShaderStorageWrite)
+		               : (vk::AccessFlagBits2::eShaderStorageRead | vk::AccessFlagBits2::eShaderStorageWrite),
+		        vk::PipelineStageFlagBits2::eComputeShader};
 	case vk::ImageLayout::ePresentSrcKHR:
 		return {leaving ? vk::AccessFlags2{} : vk::AccessFlags2{}, vk::PipelineStageFlagBits2::eBottomOfPipe};
 	case vk::ImageLayout::eTransferSrcOptimal:

@@ -1731,6 +1731,8 @@ bool gr_opengl_is_capable(gr_capability capability)
 #else
 		return GLSL_version >= 420;
 #endif
+	case gr_capability::CAPABILITY_PATH_TRACING:
+		return false;
 	}
 
 

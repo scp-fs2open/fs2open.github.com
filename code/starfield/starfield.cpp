@@ -18,6 +18,7 @@
 #include "ddsutils/ddsutils.h"
 #include "debugconsole/console.h"
 #include "graphics/matrix.h"
+#include "graphics/path_tracing.h"
 #include "graphics/paths/PathRenderer.h"
 #include "hud/hud.h"
 #include "hud/hudtarget.h"
@@ -198,6 +199,8 @@ static int Default_env_map = -1;
 static int Mission_env_map = -1;
 static bool Env_cubemap_drawn = false;
 static bool Irr_cubemap_drawn = false;
+static bool Env_cubemap_has_suns = true;
+unsigned int Environment_map_generation = 0;
 
 int get_motion_debris_by_name(const SCP_string &name)
 {
@@ -2152,7 +2155,10 @@ void stars_draw(int show_stars, int show_suns, int  /*show_nebulas*/, int show_s
 
 	//if we're not drawing them, quit here
 	if (show_suns) {
-		stars_draw_sun( show_suns );
+		// The path tracer has a light for each sun, so a sun in the environment map would give its light two times
+		if (!env || Env_cubemap_has_suns) {
+			stars_draw_sun( show_suns );
+		}
 		stars_draw_bitmaps( show_suns );
 	}
 
@@ -3240,6 +3246,12 @@ void stars_setup_environment_mapping(camid cid) {
 	matrix cam_orient;
 	cid.getCamera()->get_info(&cam_pos, &cam_orient);
 
+	const bool with_suns = !path_tracing_active();
+	if (with_suns != Env_cubemap_has_suns) {
+		Env_cubemap_has_suns = with_suns;
+		stars_invalidate_environment_map();
+	}
+
 	bool renderEnv = true;
 
 	// prefer the mission specified envmap over the static-generated envmap, but
@@ -3291,6 +3303,7 @@ void stars_setup_environment_mapping(camid cid) {
 		TRACE_SCOPE(tracing::EnvironmentMapping);
 
 		ENVMAP = gr_screen.envmap_render_target;
+		++Environment_map_generation;
 
 		for (int i = 0; i < 6; i++) {
 			memset(&new_orient, 0, sizeof(matrix));

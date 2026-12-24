@@ -7,7 +7,9 @@
 #include "graphics/2d.h"
 #include "graphics/debug_sphere.h"
 #include "graphics/matrix.h"
+#include "graphics/openxr.h"
 #include "graphics/shadows.h"
+#include "graphics/path_tracing.h"
 #include "graphics/ssao.h"
 #include "lab/labv2_internal.h"
 #include "lighting/lighting_profiles.h"
@@ -718,6 +720,28 @@ void LabUi::build_ssao_controls(bool orthographic)
 	}
 }
 
+void LabUi::build_path_tracing_controls()
+{
+	// The path tracer does not support VR
+	if (!path_tracing_supported() || openxr_enabled()) {
+		return;
+	}
+
+	path_tracing_settings settings = Path_tracing_settings;
+	bool changed = Checkbox("Reference Path Tracer", &settings.enabled);
+	if (settings.enabled) {
+		Text("Samples: %d", Path_tracing_sample_count);
+		TextUnformatted("The image becomes better while the scene, the subsystems and the camera do not move.");
+		changed |= SliderInt("Path Tracer Samples per Frame", &settings.samples, 1, 16);
+		changed |= SliderInt("Path Tracer Bounces", &settings.bounces, 0, 16);
+		changed |= Checkbox("Path Tracer Environment Light", &settings.environment);
+		changed |= Checkbox("Path Tracer Glow Map Light", &settings.glow_maps);
+	}
+	if (changed) {
+		LabRenderer::setPathTracingSettings(settings);
+	}
+}
+
 namespace ltp = lighting_profiles;
 using namespace ltp;
 
@@ -825,6 +849,8 @@ void LabUi::show_render_options()
 			build_shadow_penumbra_sliders();
 
 			build_ssao_controls(use_orthographic_projection);
+
+			build_path_tracing_controls();
 
 			build_tone_mapper_combobox();
 

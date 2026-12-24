@@ -12,6 +12,7 @@
 
 #include "cmdline/cmdline.h"
 #include "graphics/matrix.h"
+#include "graphics/path_tracing.h"
 #include "graphics/shadows.h"
 #include "lighting/lighting.h"
 #include "render/3d.h"
@@ -26,7 +27,7 @@ constexpr int SOURCE_DIFFERENCE = 2;
 constexpr int SOURCE_LIGHT = 3;
 constexpr int SOURCE_LIGHT_SHADOWED = 4;
 constexpr int SOURCE_BRDF = 5;
-constexpr std::array<int, 6> LAST_CHANNEL = {5, 5, 5, 6, 6, 1}; // for each source
+constexpr std::array<int, 6> LAST_CHANNEL = {5, 5, 5, 6, 6, 2}; // for each source
 constexpr int FIRST_LIGHT_TYPE_CHANNEL = 3;
 constexpr uint32_t CLASS_COUNT = 5;
 constexpr uint32_t LIMIT_COUNT = 3;
@@ -105,13 +106,63 @@ LightTest getLightTest()
 {
 	LightTest test;
 	// The cockpit has its own light pass, which the test does not see
-	if (isLightSource(debugSource()) && VulkanRaytracingManager::isHitDataWanted() &&
-		Lighting_mode == lighting_mode::NORMAL) {
+	if (!VulkanRaytracingManager::isHitDataWanted() || Lighting_mode != lighting_mode::NORMAL) {
+		return test;
+	}
+	if (isLightSource(debugSource())) {
 		test.active = true;
 		test.shadows = debugSource() == SOURCE_LIGHT_SHADOWED;
 		test.onlyType = std::max(debugChannel() - FIRST_LIGHT_TYPE_CHANNEL, -1);
+	} else if (path_tracing_active() && Path_tracing_settings.test == PathTracingTest::Direct) {
+		test.active = true;
+		test.shadows = true;
 	}
 	return test;
+}
+
+RtCamera getRtCamera(const vk::Viewport& viewport)
+{
+	// The view space looks along -z. Elements 8 and 9 are not zero for an asymmetric (VR) frustum.
+	const auto& proj = gr_projection_matrix.a1d;
+	vec3d origin, forward, right, up;
+	vm_vec_sub(&origin, &Eye_position, &Shadow_rt_tlas_origin);
+	vm_vec_copy_scale(&right, &Eye_matrix.vec.rvec, 1.0f / proj[0]);
+	vm_vec_copy_scale(&up, &Eye_matrix.vec.uvec, 1.0f / proj[5]);
+	forward = Eye_matrix.vec.fvec;
+	vm_vec_scale_add2(&forward, &right, proj[8]);
+	vm_vec_scale_add2(&forward, &up, proj[9]);
+
+	RtCamera camera;
+	camera.origin = toVec4(origin);
+	camera.forward = toVec4(forward);
+	camera.right = toVec4(right);
+	camera.up = toVec4(up);
+	camera.viewport.xyzw = {viewport.x, viewport.y, viewport.width, viewport.height};
+	return camera;
+}
+
+float getRtPixelAngle(const vk::Viewport& viewport)
+{
+	return 2.0f / std::abs(gr_projection_matrix.a1d[5] * viewport.height);
+}
+
+uint32_t getCameraRayCullMask()
+{
+	// ship_render() draws the ship of the viewer only in this mode
+	return CAMERA_RAY_CULL_MASK | ((Viewer_mode & VM_TOPDOWN) != 0 ? TLAS_MASK_VIEWER_HULL : 0u);
+}
+
+vk::DescriptorBufferInfo uploadRtLights(gr_buffer_handle& buffer, const SCP_vector<RtLight>& lights)
+{
+	const RtLight none;
+	const size_t bytes = std::max<size_t>(lights.size(), 1) * sizeof(RtLight);
+
+	auto* bufferMgr = getBufferManager();
+	if (!buffer.isValid()) {
+		buffer = bufferMgr->createBuffer(BufferType::Uniform, BufferUsageHint::Dynamic);
+	}
+	bufferMgr->updateBufferData(buffer, bytes, lights.empty() ? &none : lights.data());
+	return {bufferMgr->getVkBuffer(buffer), bufferMgr->getFrameBaseOffset(buffer), bytes};
 }
 
 vk::ImageView VulkanRtDebug::outputView() const
@@ -337,28 +388,6 @@ void VulkanRtDebug::logSurfaceCounters()
 	}
 }
 
-vk::DescriptorBufferInfo VulkanRtDebug::uploadLights(const SCP_vector<RtLight>* lights)
-{
-	// The shader always needs a buffer
-	const RtLight none;
-	const bool empty = lights == nullptr || lights->empty();
-	const size_t bytes = empty ? sizeof(RtLight) : lights->size() * sizeof(RtLight);
-
-	auto* bufferMgr = getBufferManager();
-	if (!m_lightBuffer.isValid()) {
-		m_lightBuffer = bufferMgr->createBuffer(BufferType::Uniform, BufferUsageHint::Dynamic);
-	}
-	bufferMgr->updateBufferData(m_lightBuffer, bytes, empty ? &none : lights->data());
-
-	m_lightCounts = {};
-	if (!empty) {
-		for (const auto& l : *lights) {
-			++m_lightCounts[l.type];
-		}
-	}
-	return {bufferMgr->getVkBuffer(m_lightBuffer), bufferMgr->getFrameBaseOffset(m_lightBuffer), bytes};
-}
-
 void VulkanRtDebug::execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>* lights)
 {
 	// The cockpit has its own camera, so trace only for the main scene
@@ -398,34 +427,24 @@ void VulkanRtDebug::execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>* li
 
 	GR_DEBUG_SCOPE("Ray tracing debug");
 
-	// The view space looks along -z. Elements 8 and 9 are not zero for an asymmetric (VR) frustum.
-	const auto& proj = gr_projection_matrix.a1d;
-	vec3d origin, forward, right, up;
-	vm_vec_sub(&origin, &Eye_position, &Shadow_rt_tlas_origin);
-	vm_vec_copy_scale(&right, &Eye_matrix.vec.rvec, 1.0f / proj[0]);
-	vm_vec_copy_scale(&up, &Eye_matrix.vec.uvec, 1.0f / proj[5]);
-	forward = Eye_matrix.vec.fvec;
-	vm_vec_scale_add2(&forward, &right, proj[8]);
-	vm_vec_scale_add2(&forward, &up, proj[9]);
-
 	const vk::Viewport viewport = getStateTracker()->getJitteredViewport();
+	const RtCamera camera = getRtCamera(viewport);
 
 	RtDebugData data;
-	data.origin = toVec4(origin);
-	data.forward = toVec4(forward);
-	data.right = toVec4(right);
-	data.up = toVec4(up);
+	data.origin = camera.origin;
+	data.forward = camera.forward;
+	data.right = camera.right;
+	data.up = camera.up;
 	data.view_right = toVec4(Eye_matrix.vec.rvec);
 	data.view_up = toVec4(Eye_matrix.vec.uvec);
 	data.view_forward = toVec4(Eye_matrix.vec.fvec);
-	data.viewport.xyzw = {viewport.x, viewport.y, viewport.width, viewport.height};
+	data.viewport = camera.viewport;
 	data.width = m_output.width;
 	data.height = m_output.height;
 	data.source = source;
 	data.channel = channel;
-	data.pixelAngle = 2.0f / std::abs(proj[5] * viewport.height);
-	// ship_render() draws the ship of the viewer only in this mode
-	data.cullMask = CAMERA_RAY_CULL_MASK | ((Viewer_mode & VM_TOPDOWN) != 0 ? TLAS_MASK_VIEWER_HULL : 0u);
+	data.pixelAngle = getRtPixelAngle(viewport);
+	data.cullMask = getCameraRayCullMask();
 	data.lightCount = lights ? static_cast<uint32_t>(lights->size()) : 0;
 	data.shadowCullMask = SHADOW_RAY_CULL_MASK_EXCLUDE_VIEWER_HULL; // the mask of the main scene
 	data.shadowBiasMin = Rt_shadow_bias_min;
@@ -457,7 +476,12 @@ void VulkanRtDebug::execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>* li
 	if (lights) {
 		gbufferInfos[COMPOSITE_TEXTURE].imageView = m_gbuffer->compositeView();
 	}
-	const vk::DescriptorBufferInfo lightInfo = uploadLights(lights);
+	static const SCP_vector<RtLight> no_lights;
+	const vk::DescriptorBufferInfo lightInfo = uploadRtLights(m_lightBuffer, lights ? *lights : no_lights);
+	m_lightCounts = {};
+	for (const auto& l : lights ? *lights : no_lights) {
+		++m_lightCounts[l.type];
+	}
 	const vk::AccelerationStructureKHR tlas = raytracing->getTlasForShaderBinding();
 	const vk::WriteDescriptorSetAccelerationStructureKHR tlasInfo(1, &tlas);
 

@@ -236,6 +236,7 @@ add_file_folder("Default files\\\\data\\\\effects"
 	def_files/data/effects/bindless-debug-c.sdr
 	def_files/data/effects/light-test-c.sdr
 	def_files/data/effects/path-tracing.sdr
+	def_files/data/effects/path-tracing-c.sdr
 	def_files/data/effects/rt-debug-c.sdr
 	def_files/data/effects/rt-debug.sdr
 	def_files/data/effects/rt-scene.sdr
@@ -508,6 +509,8 @@ add_file_folder("Graphics"
 	graphics/render_queue.h
 	graphics/shadows.cpp
 	graphics/shadows.h
+	graphics/path_tracing.cpp
+	graphics/path_tracing.h
 	graphics/ssao.cpp
 	graphics/ssao.h
 	graphics/tmapper.h
@@ -658,6 +661,7 @@ if (FSO_BUILD_WITH_VULKAN)
 		graphics/vulkan/VulkanPostProcessingDistortion.cpp
 		graphics/vulkan/VulkanPostProcessingFog.cpp
 		graphics/vulkan/VulkanPostProcessingGBuffer.cpp
+		graphics/vulkan/VulkanPostProcessingPathTracing.cpp
 		graphics/vulkan/VulkanPostProcessingRtDebug.cpp
 		graphics/vulkan/VulkanPostProcessingLDR.cpp
 		graphics/vulkan/VulkanPostProcessingLighting.cpp

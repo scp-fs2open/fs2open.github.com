@@ -121,6 +121,12 @@ public:
 	static bool isHitDataWanted();
 
 	/**
+	 * @brief Hashes of the objects and of the materials in the TLAS of the current frame. They need the hit data.
+	 */
+	uint32_t getInstanceHash() const;
+	uint32_t getRecordHash() const;
+
+	/**
 	 * @brief The geometry records for the TLAS of the current frame.
 	 * @return A null buffer if this frame has no TLAS with records
 	 */
