@@ -397,6 +397,8 @@ typedef struct ai_info {
 	int		nearest_locked_object;			//	Nearest locked object.
 	float		nearest_locked_distance;		//	Distance to nearest locked object.
 	int		intercept_missile_signature;	//	Signature of the missile this ship is trying to shoot down, or -1
+	int		intercept_old_target_objnum;	//	The target to go back to once that missile is gone
+	int		intercept_old_target_signature;
 
 	float		current_target_distance;		// Distance of current target from player
 	int		current_target_is_locked;		// Flag to indicate whether the current target is locked for missile fire
