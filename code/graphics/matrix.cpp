@@ -74,6 +74,7 @@ struct temporal_view {
 	vec3d cockpit_sway = vmd_zero_vector;
 	vec3d cockpit_last_sway = vmd_zero_vector;
 	bool reset_requested = true;
+	uint32_t scene_count = 0;
 };
 
 // In VR, each eye's previous frame is its own, not the other eye's
@@ -86,7 +87,6 @@ temporal_view& current_temporal_view()
 }
 
 static uint32_t Temporal_reset_count = 0;
-static uint32_t Scene_camera_count = 0;
 static const velocity_camera* Current_velocity_camera = &Temporal_views[0].scene;
 static float Scene_viewport_rect[4] = {0.0f, 0.0f, 1.0f, 1.0f};
 
@@ -97,7 +97,7 @@ uint32_t gr_get_temporal_reset_count()
 
 uint32_t gr_get_scene_camera_count()
 {
-	return Scene_camera_count;
+	return current_temporal_view().scene_count;
 }
 
 void gr_reset_temporal_history()
@@ -119,7 +119,7 @@ bool gr_consume_temporal_reset()
 void gr_capture_scene_camera(const vec3d& view_position)
 {
 	auto& view = current_temporal_view();
-	++Scene_camera_count;
+	++view.scene_count;
 	view.scene.capture();
 	view.scene_relative.capture(view_position);
 	view.cockpit_last_view_proj = view.cockpit.view_proj;

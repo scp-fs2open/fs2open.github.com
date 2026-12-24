@@ -120,20 +120,39 @@ LightTest getLightTest()
 	return test;
 }
 
+const matrix4& getRtViewMatrix()
+{
+	return Lighting_mode == lighting_mode::COCKPIT ? Shadow_view_matrix_render : gr_view_matrix;
+}
+
+matrix getRtViewOrientation()
+{
+	if (Lighting_mode != lighting_mode::COCKPIT) {
+		return Eye_matrix;
+	}
+	// The rows of the matrix are the axes of the view, which looks along -z
+	const auto& view = getRtViewMatrix().a1d;
+	matrix orient;
+	orient.vec.rvec = vm_vec_new(view[0], view[4], view[8]);
+	orient.vec.uvec = vm_vec_new(view[1], view[5], view[9]);
+	orient.vec.fvec = vm_vec_new(-view[2], -view[6], -view[10]);
+	return orient;
+}
+
 RtCamera getRtCamera(const vk::Viewport& viewport)
 {
 	// The view space looks along -z. Elements 8 and 9 are not zero for an asymmetric (VR) frustum.
 	const auto& proj = gr_projection_matrix.a1d;
-	vec3d origin, forward, right, up;
-	vm_vec_sub(&origin, &Eye_position, &Shadow_rt_tlas_origin);
-	vm_vec_copy_scale(&right, &Eye_matrix.vec.rvec, 1.0f / proj[0]);
-	vm_vec_copy_scale(&up, &Eye_matrix.vec.uvec, 1.0f / proj[5]);
-	forward = Eye_matrix.vec.fvec;
+	const matrix orient = getRtViewOrientation();
+	vec3d forward, right, up;
+	vm_vec_copy_scale(&right, &orient.vec.rvec, 1.0f / proj[0]);
+	vm_vec_copy_scale(&up, &orient.vec.uvec, 1.0f / proj[5]);
+	forward = orient.vec.fvec;
 	vm_vec_scale_add2(&forward, &right, proj[8]);
 	vm_vec_scale_add2(&forward, &up, proj[9]);
 
 	RtCamera camera;
-	camera.origin = toVec4(origin);
+	camera.origin = toVec4(shadow_ray_params_deferred().view_origin);
 	camera.forward = toVec4(forward);
 	camera.right = toVec4(right);
 	camera.up = toVec4(up);
@@ -150,6 +169,9 @@ float getRtPixelAngle(const vk::Viewport& viewport)
 
 uint32_t getCameraRayCullMask()
 {
+	if (Lighting_mode == lighting_mode::COCKPIT) {
+		return shadow_ray_params_deferred().cull_mask;
+	}
 	// ship_render() draws the ship of the viewer only in this mode
 	return CAMERA_RAY_CULL_MASK | ((Viewer_mode & VM_TOPDOWN) != 0 ? TLAS_MASK_VIEWER_HULL : 0u);
 }

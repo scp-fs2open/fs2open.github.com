@@ -51,9 +51,14 @@ void VulkanDenoiser::shutdown()
 	for (auto& image : m_images) {
 		m_ctx->destroyTarget(image);
 	}
+	for (auto& history : m_histories) {
+		for (auto& image : history.images) {
+			m_ctx->destroyTarget(image);
+		}
+		history = History();
+	}
 	m_pipelineLayout.reset();
 	m_setLayout.reset();
-	m_historyValid = false;
 	m_failed = false;
 }
 
@@ -95,15 +100,14 @@ bool VulkanDenoiser::createLayouts()
 	return true;
 }
 
-bool VulkanDenoiser::resizeImages(vk::CommandBuffer cmd)
+bool VulkanDenoiser::resizeImages(vk::CommandBuffer cmd, RenderTarget* images, size_t count)
 {
 	const vk::Extent2D extent = m_ctx->sceneExtent;
-	if (m_images.back().view && m_images.back().width == extent.width && m_images.back().height == extent.height) {
-		return true;
-	}
-
-	m_historyValid = false;
-	for (auto& image : m_images) {
+	for (size_t i = 0; i < count; ++i) {
+		auto& image = images[i];
+		if (image.view && image.width == extent.width && image.height == extent.height) {
+			continue;
+		}
 		if (image.view) {
 			getDeletionQueue()->queueImageView(image.view);
 			getDeletionQueue()->queueImage(image.image, image.allocation);
@@ -134,7 +138,12 @@ bool VulkanDenoiser::prepare(vk::CommandBuffer cmd)
 	if (m_failed || !m_gbuffer->velocityActive()) {
 		return false;
 	}
-	if (!createLayouts() || !resizeImages(cmd)) {
+	auto& history = m_histories[getPathTracingView()];
+	if (history.images[0].width != m_ctx->sceneExtent.width || history.images[0].height != m_ctx->sceneExtent.height) {
+		history.valid = false;
+	}
+	if (!createLayouts() || !resizeImages(cmd, m_images.data(), m_images.size()) ||
+			!resizeImages(cmd, history.images.data(), history.images.size())) {
 		m_failed = true;
 		return false;
 	}
@@ -157,12 +166,13 @@ void VulkanDenoiser::execute(vk::CommandBuffer cmd, const RtCamera& camera, floa
 	GR_DEBUG_SCOPE("Denoiser");
 	TRACE_SCOPE(tracing::Denoiser);
 
+	auto& history = m_histories[getPathTracingView()];
 	DenoiseData data;
 	data.rayForward = camera.forward;
 	data.rayRight = camera.right;
 	data.rayUp = camera.up;
 	data.viewport = camera.viewport;
-	const vec3d& forward = Eye_matrix.vec.fvec;
+	const vec3d forward = getRtViewOrientation().vec.fvec;
 	data.viewForward = {{{forward.xyz.x, forward.xyz.y, forward.xyz.z, 0.0f}}};
 	data.width = static_cast<int>(m_ctx->sceneExtent.width);
 	data.height = static_cast<int>(m_ctx->sceneExtent.height);
@@ -171,29 +181,30 @@ void VulkanDenoiser::execute(vk::CommandBuffer cmd, const RtCamera& camera, floa
 	const vk::Viewport viewport = getStateTracker()->getPixelViewport();
 	data.jitter[0] = camera.viewport.xyzw.x - viewport.x;
 	data.jitter[1] = camera.viewport.xyzw.y - viewport.y;
-	memcpy(data.previousJitter, m_previousJitter.data(), sizeof(data.previousJitter));
-	memcpy(m_previousJitter.data(), data.jitter, sizeof(data.jitter));
+	memcpy(data.previousJitter, history.previousJitter.data(), sizeof(data.previousJitter));
+	memcpy(history.previousJitter.data(), data.jitter, sizeof(data.jitter));
 
 	matrix4 viewProj, previousViewProj, inverseView;
 	gr_get_velocity_camera(&viewProj, &previousViewProj, data.previousViewport);
-	const bool invertible = vm_inverse_matrix4(&inverseView, &gr_view_matrix);
+	const bool invertible = vm_inverse_matrix4(&inverseView, &getRtViewMatrix());
 	if (invertible) {
 		vm_matrix4_x_matrix4(&data.viewToPreviousClip, &previousViewProj, &inverseView);
 	} else {
 		vm_matrix4_set_identity(&data.viewToPreviousClip);
 	}
 
-	// The history must be that of the scene before this one, with the same camera path and the same viewport
+	// The history must be that of the scene before this one for this eye, with the same camera path and the same viewport
 	const uint32_t scene = gr_get_scene_camera_count();
 	const uint32_t resets = gr_get_temporal_reset_count();
-	const bool useHistory = m_historyValid && invertible && scene == m_lastScene + 1 && resets == m_lastResets &&
-		memcmp(m_lastViewport.data(), data.previousViewport, sizeof(data.previousViewport)) == 0;
+	const bool useHistory = history.valid && invertible && scene == history.lastScene + 1 &&
+		resets == history.lastResets &&
+		memcmp(history.lastViewport.data(), data.previousViewport, sizeof(data.previousViewport)) == 0;
 	data.useHistory = useHistory ? 1 : 0;
-	m_historyValid = true;
-	m_lastScene = scene;
-	m_lastResets = resets;
-	memcpy(m_lastViewport.data(), data.previousViewport, sizeof(data.previousViewport));
-	m_current = 1 - m_current;
+	history.valid = true;
+	history.lastScene = scene;
+	history.lastResets = resets;
+	memcpy(history.lastViewport.data(), data.previousViewport, sizeof(data.previousViewport));
+	history.current = 1 - history.current;
 
 	// Later draws of the scene continue to use the motion as an attachment
 	ImageBarrier2 motionBarrier;
@@ -217,8 +228,8 @@ void VulkanDenoiser::execute(vk::CommandBuffer cmd, const RtCamera& camera, floa
 	const vk::DescriptorImageInfo motionInfo = sampled(m_drawnMotion->view);
 	const vk::DescriptorImageInfo compositeInfo = sampled(m_gbuffer->compositeView());
 
-	const uint32_t current = m_current;
-	const uint32_t previous = 1 - m_current;
+	const uint32_t current = history.current;
+	const uint32_t previous = 1 - history.current;
 	for (uint32_t pass = 0; pass < PASS_COUNT; ++pass) {
 		// Pass 0 reads the noisy light. Each pass writes the image that the next pass reads.
 		const uint32_t target = pass % 2 == 0 ? FILTER_A : FILTER_B;
@@ -231,14 +242,14 @@ void VulkanDenoiser::execute(vk::CommandBuffer cmd, const RtCamera& camera, floa
 			m_images[source + 1].view,
 			m_images[target].view,
 			m_images[target + 1].view,
-			m_images[HISTORY_LIGHT + (previous * 2)].view,
-			m_images[HISTORY_LIGHT + (previous * 2) + 1].view,
-			m_images[HISTORY_LIGHT + (current * 2)].view,
-			m_images[HISTORY_LIGHT + (current * 2) + 1].view,
-			m_images[HISTORY_MOMENTS + previous].view,
-			m_images[HISTORY_MOMENTS + current].view,
-			m_images[HISTORY_GEOMETRY + previous].view,
-			m_images[HISTORY_GEOMETRY + current].view,
+			history.images[HISTORY_LIGHT + (previous * 2)].view,
+			history.images[HISTORY_LIGHT + (previous * 2) + 1].view,
+			history.images[HISTORY_LIGHT + (current * 2)].view,
+			history.images[HISTORY_LIGHT + (current * 2) + 1].view,
+			history.images[HISTORY_MOMENTS + previous].view,
+			history.images[HISTORY_MOMENTS + current].view,
+			history.images[HISTORY_GEOMETRY + previous].view,
+			history.images[HISTORY_GEOMETRY + current].view,
 			output,
 			m_images[ESTIMATE].view,
 			m_images[ESTIMATE + 1].view,

@@ -37,7 +37,8 @@ void gr_get_velocity_uniforms(graphics::velocity_camera_data* out);
 // The camera moved discontinuously, so temporal effects must not reuse earlier frames.
 void gr_reset_temporal_history();
 bool gr_consume_temporal_reset();
-// These counts let a temporal effect find a reset, or a scene without the effect, since its last use
+// These counts let a temporal effect find a reset, or a scene without the effect, since its last use. In VR, each eye has
+// its own scene count.
 uint32_t gr_get_temporal_reset_count();
 uint32_t gr_get_scene_camera_count();
 

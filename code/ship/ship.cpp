@@ -7826,6 +7826,14 @@ vec3d ship_cockpit_render_offset(const ship_info* sip, const object* objp) {
 	return offset;
 }
 
+vec3d ship_cockpit_world_offset(const ship_info* sip, const object* objp) {
+	vec3d eye_pos, offset;
+	matrix eye_orient;
+	object_get_eye(&eye_pos, &eye_orient, objp, true, true, false);
+	vm_vec_unrotate(&offset, &sip->cockpit_offset, &objp->orient);
+	return eye_pos + offset;
+}
+
 bool ship_render_player_ship_casts_shadow_on_cockpit() {
 	if (Viewer_obj == nullptr)
 		return false;
@@ -7976,17 +7984,15 @@ void ship_render_player_ship(object* objp, const vec3d* cam_offset, const matrix
 		cockpit_shadow_rendering_active = true;
 	}
 
-	// Hull and cockpit render in different internal frames, so each needs its own RT shadow
-	// ray state. Both frames are anchored at leaning_position; the hull frame's origin is the
-	// ship position minus eye_offset.
-	shadow_ray_params cockpit_ray = shadow_ray_params_cockpit(objp);
-	shadow_ray_params hull_ray = cockpit_ray;
-	vm_vec_sub2(&hull_ray.view_origin, &eye_offset);
+	// The camera is at leaning_position, and the hull is at eye_offset. This gives the position of the camera relative to
+	// the ship. The TLAS has the cockpit model at ship_cockpit_world_offset(), which agrees with this position.
+	shadow_ray_params hull_ray{shadow_rt_relative(objp->pos) + leaning_position - eye_offset};
+	Shadow_cockpit_ray = hull_ray;
 	if (ship_render_player_ship_casts_shadow_on_cockpit()) {
-		cockpit_ray.cull_mask = TLAS_MASK_ALL;
+		Shadow_cockpit_ray.cull_mask = TLAS_MASK_ALL;
 	}
 	const shadow_ray_params* hull_ray_ptr = cockpit_shadow_rendering_active ? &hull_ray : nullptr;
-	const shadow_ray_params* cockpit_ray_ptr = cockpit_shadow_rendering_active ? &cockpit_ray : nullptr;
+	const shadow_ray_params* cockpit_ray_ptr = cockpit_shadow_rendering_active ? &Shadow_cockpit_ray : nullptr;
 
 	if (light_deferredcockpit_enabled()) {
 		gr_deferred_lighting_begin(true);

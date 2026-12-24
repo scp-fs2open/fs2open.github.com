@@ -12,7 +12,7 @@ int Path_tracing_sample_count = 0;
 // coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
 static auto PathTracingOption = options::OptionBuilder<PathTracingMode>("Graphics.PathTracing",
 	std::pair<const char*, int>{"Path Tracing", -1},
-	std::pair<const char*, int>{"Traces the light of the main scene with hardware raytracing. This needs a fast graphics "
+	std::pair<const char*, int>{"Traces the light of the scene and the cockpit with hardware raytracing. This needs a fast graphics "
 		"card.", -1})
 	.enumerator([]() -> SCP_vector<PathTracingMode> {
 		if (path_tracing_supported()) {
@@ -48,7 +48,12 @@ bool path_tracing_supported()
 
 bool path_tracing_active(PathTracingMode mode)
 {
-	return Path_tracing_settings.mode == mode && !openxr_enabled() && !Fred_running && path_tracing_supported();
+	if (Path_tracing_settings.mode != mode || Fred_running || !path_tracing_supported()) {
+		return false;
+	}
+	// The reference and the tests add the samples of many frames, but the head always moves
+	return !openxr_enabled() ||
+		(mode != PathTracingMode::Reference && Path_tracing_settings.test == PathTracingTest::None);
 }
 
 bool path_tracing_active()

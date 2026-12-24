@@ -202,9 +202,7 @@ void shadow_cascade_params_shutdown();
 // view_origin: the camera position in TLAS-relative space (see Shadow_rt_tlas_origin and
 // shadow_cascade_static_data::shadow_ray_view_origin, uniform_structs.h). Ordinary passes
 // use shadow_rt_relative(Eye_position); the cockpit pass renders in its own frame and
-// must add the viewer ship's position (see ship_render_player_ship()). A pass with draws in
-// more than one internal frame -- e.g. ship_render_player_ship()'s hull vs. cockpit draws --
-// must rebind before each one. Only the RT shadow shaders read it, so the rasterized
+// uses Shadow_cockpit_ray. Only the RT shadow shaders read it, so the rasterized
 // shadow-map passes just pass vmd_zero_vector.
 // allow_viewer_self_shadow: lets the viewer ship's own hull (TLAS_MASK_VIEWER_HULL,
 // shadows.h) cast shadows in this pass. True only for the cockpit's own shading.
@@ -217,14 +215,18 @@ struct shadow_ray_params {
 	uint8_t cull_mask = SHADOW_RAY_CULL_MASK_EXCLUDE_VIEWER_HULL;
 };
 
-// Ray view origin of the cockpit frame (view anchored at leaning_position, models offset in
-// that same frame and never combined with objp->pos), so it adds the viewer's position back.
-shadow_ray_params shadow_ray_params_cockpit(const object* viewer);
+// The ray state of the cockpit pass. ship_render_player_ship() sets it. The hull and the cockpit model use the same
+// origin, because the TLAS has the cockpit model at the same place relative to the hull as the image.
+extern shadow_ray_params Shadow_cockpit_ray;
+
+// The ray origin and cull mask of the current deferred lighting pass: the cockpit pass or the
+// main scene pass.
+shadow_ray_params shadow_ray_params_deferred();
 
 // Ordinary bind: the ray view origin is the current camera, the viewer hull casts no shadow.
 void shadow_cascade_params_bind(int cascade_offset, int cascade_count);
-// Bind with explicit ray state. A pass that draws in more than one internal frame (the hull
-// vs. the cockpit in ship_render_player_ship()) must rebind before each draw.
+// Bind with explicit ray state. A pass with draws that need different ray states (the hull
+// and the cockpit in ship_render_player_ship()) must rebind before each draw.
 void shadow_cascade_params_bind(int cascade_offset, int cascade_count, const shadow_ray_params& ray);
 
 // Binds the cascade range and ray state for the current Lighting_mode. For the deferred

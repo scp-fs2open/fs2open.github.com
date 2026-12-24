@@ -599,9 +599,9 @@ void vulkan_deferred_lighting_finish()
 
 	if (!fogRendered) {
 		// No fog — copy composite → scene color (existing behavior)
-		// Skip src post-barrier (composite not used again in this path)
+		// The cockpit pass resumes the G-buffer in the same frame. transitionForResume() expects this layout.
 		copyImageToImage(cmd,
-			pp->deferred().compositeImage(), vk::ImageLayout::eShaderReadOnlyOptimal, vk::ImageLayout::eTransferSrcOptimal,
+			pp->deferred().compositeImage(), vk::ImageLayout::eShaderReadOnlyOptimal, vk::ImageLayout::eShaderReadOnlyOptimal,
 			pp->getSceneColorImage(), vk::ImageLayout::eShaderReadOnlyOptimal, vk::ImageLayout::eColorAttachmentOptimal,
 			pp->getSceneExtent());
 	}

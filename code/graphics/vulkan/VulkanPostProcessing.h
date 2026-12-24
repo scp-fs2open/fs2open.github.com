@@ -583,10 +583,18 @@ struct RtCamera {
 };
 RtCamera getRtCamera(const vk::Viewport& viewport);
 
+// The view of the surfaces in the G-buffer. The cockpit pass sets the matrices of the main scene again before its lights.
+const matrix4& getRtViewMatrix();
+matrix getRtViewOrientation();
+
+// The main scene and the cockpit of each eye are separate views, because each has its own camera and history
+constexpr uint32_t PATH_TRACING_VIEWS = 2 * static_cast<uint32_t>(lighting_mode::MAX_LIGHTING_MODES);
+uint32_t getPathTracingView();
+
 // The cone angle of a pixel in radians. Includes the texture bias of the upscaler.
 float getRtPixelAngle(const vk::Viewport& viewport);
 
-// The objects that the camera of the main scene can see
+// The objects that the camera of the current view can see
 uint32_t getCameraRayCullMask();
 
 // Copies data for a shader storage buffer to a buffer of the current frame. Creates the buffer if necessary. Without data,
@@ -694,7 +702,7 @@ public:
 	void shutdown();
 
 	/**
-	 * @brief Get all resources for the current view
+	 * @brief Get all resources for the current view. See getPathTracingView().
 	 * @return false if the denoiser cannot run in this frame
 	 */
 	bool prepare(vk::CommandBuffer cmd);
@@ -713,26 +721,39 @@ public:
 	vk::ImageView traceImage(uint32_t index) const { return m_images[index].view; }
 
 private:
-	bool createLayouts();
-	bool resizeImages(vk::CommandBuffer cmd);
-
-	// Indices of m_images. Light has two images: diffuse and specular. A history has the images of two frames.
+	// Indices of m_images, which all views share. Light has two images: diffuse and specular.
 	static constexpr uint32_t NOISY = 0;
 	static constexpr uint32_t ESTIMATE = 2;
 	static constexpr uint32_t FILTER_A = 4;
 	static constexpr uint32_t FILTER_B = 6;
-	static constexpr uint32_t HISTORY_LIGHT = 8;
-	static constexpr uint32_t HISTORY_MOMENTS = 12;
-	static constexpr uint32_t HISTORY_GEOMETRY = 14;
-	static constexpr uint32_t FILTER_GUIDE = 16;
-	static constexpr uint32_t IMAGE_COUNT = 17;
+	static constexpr uint32_t FILTER_GUIDE = 8;
+	static constexpr uint32_t IMAGE_COUNT = 9;
+	// Indices of History::images. Each part has the images of two frames.
+	static constexpr uint32_t HISTORY_LIGHT = 0;
+	static constexpr uint32_t HISTORY_MOMENTS = 4;
+	static constexpr uint32_t HISTORY_GEOMETRY = 6;
+	static constexpr uint32_t HISTORY_IMAGE_COUNT = 8;
 	static constexpr uint32_t PASS_COUNT = 7;
+
+	struct History {
+		std::array<RenderTarget, HISTORY_IMAGE_COUNT> images; // Created at the first use of the view
+		uint32_t current = 0; // The images that this frame writes
+		bool valid = false;
+		uint32_t lastScene = 0;
+		uint32_t lastResets = 0;
+		std::array<float, 4> lastViewport = {};
+		std::array<float, 2> previousJitter = {};
+	};
+
+	bool createLayouts();
+	bool resizeImages(vk::CommandBuffer cmd, RenderTarget* images, size_t count);
 
 	PostProcessContext* m_ctx = nullptr;
 	const RenderTarget* m_sceneColor = nullptr;
 	const VulkanDeferredGBuffer* m_gbuffer = nullptr;
 	const RenderTarget* m_drawnMotion = nullptr;
 	std::array<RenderTarget, IMAGE_COUNT> m_images;
+	std::array<History, PATH_TRACING_VIEWS> m_histories;
 	vk::UniqueDescriptorSetLayout m_setLayout;
 	vk::UniquePipelineLayout m_pipelineLayout;
 	bool m_failed = false;
@@ -741,13 +762,6 @@ private:
 	vk::Pipeline m_temporalPipeline;
 	vk::Pipeline m_filterPipeline;
 	std::array<vk::DescriptorSet, PASS_COUNT> m_sets;
-
-	uint32_t m_current = 0; // The history images that this frame writes
-	bool m_historyValid = false;
-	uint32_t m_lastScene = 0;
-	uint32_t m_lastResets = 0;
-	std::array<float, 4> m_lastViewport = {};
-	std::array<float, 2> m_previousJitter = {};
 };
 
 /**
@@ -761,6 +775,8 @@ private:
  * The direct light mode adds the light of the light list to the composite image. The surfaces come from the G-buffer.
  * The raster path still draws the ambient light and the environment light. The global illumination mode also replaces
  * these, and the paths then have bounces.
+ *
+ * The cockpit pass has its own camera and G-buffer, so it is a separate view. It has no reference path tracer.
  */
 class VulkanPathTracing {
 public:
@@ -790,20 +806,30 @@ public:
 
 private:
 	bool createLayouts();
-	bool resizeTargets(vk::CommandBuffer cmd);
+	bool createTarget(vk::CommandBuffer cmd, RenderTarget& target, vk::Format format);
+	bool resizeTargets(vk::CommandBuffer cmd, bool accumulate);
 	bool createCounters();
-	void collectCounters(uint32_t frame);
+	void collectCounters(uint32_t region);
 	void updateKey(const RtCamera& camera, const SCP_vector<RtLight>& lights, const vec3d& ambient, bool environment);
 
 	static constexpr uint32_t COUNTER_COUNT = 10;
+
+	struct View {
+		SCP_vector<RtLight> previousLights; // of the last frame with the denoiser
+		vec3d previousOrigin = vmd_zero_vector; // of previousLights in the world
+
+		RenderTarget accumulation;        // The main scene always has this image. Other views have it only during a test.
+		uint32_t samples = 0;             // in the accumulation image
+		uint32_t frames = 0;              // that added samples to the image
+		std::array<uint32_t, 7> key = {}; // One hash for each part of the scene. See updateKey().
+		uint32_t notFinite = 0;
+	};
 
 	PostProcessContext* m_ctx = nullptr;
 	const RenderTarget* m_sceneColor = nullptr;
 	const VulkanDeferredGBuffer* m_gbuffer = nullptr;
 	VulkanDenoiser m_denoiser;
-	SCP_vector<RtLight> m_previousLights; // of the last frame with the denoiser
-	vec3d m_previousOrigin = vmd_zero_vector; // of m_previousLights in the world
-	RenderTarget m_accumulation;
+	std::array<View, PATH_TRACING_VIEWS> m_views; // See getPathTracingView()
 	RenderTarget m_output;
 	vk::UniqueDescriptorSetLayout m_setLayout;
 	vk::UniquePipelineLayout m_pipelineLayout;
@@ -816,17 +842,15 @@ private:
 	vk::DescriptorSet m_passSet;
 	bool m_denoise = false;
 
-	uint32_t m_randomIndex = 0;         // The direct light mode uses different random numbers in each frame
-	uint32_t m_samples = 0;             // in the accumulation image
-	uint32_t m_frames = 0;              // that added samples to the image
-	std::array<uint32_t, 7> m_key = {}; // One hash for each part of the scene. See updateKey().
+	uint32_t m_randomIndex = 0; // The direct light mode uses different random numbers in each view and frame
 
-	// One region for each frame in flight
+	// One region for each frame in flight and each lighting mode. The two eyes use the same region.
+	static constexpr uint32_t COUNTER_REGIONS =
+		MAX_FRAMES_IN_FLIGHT * static_cast<uint32_t>(lighting_mode::MAX_LIGHTING_MODES);
 	vk::Buffer m_counterBuffer;
 	VulkanAllocation m_counterAllocation;
 	uint8_t* m_counterMapped = nullptr;
-	std::array<uint32_t, MAX_FRAMES_IN_FLIGHT> m_frameSamples = {}; // The value of m_samples for each region
-	uint32_t m_notFinite = 0;
+	std::array<uint32_t, COUNTER_REGIONS> m_frameSamples = {}; // The value of View::samples for each region
 };
 
 /**

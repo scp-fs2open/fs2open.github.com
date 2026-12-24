@@ -1,11 +1,12 @@
 #pragma once
 
-// Path tracing for the main scene. Only the Vulkan backend has it. It needs hardware ray tracing. The Graphics.PathTracing
+// Path tracing for the main scene and the cockpit. Only the Vulkan backend has it. It needs hardware ray tracing. The Graphics.PathTracing
 // option, the F3 lab, -gr_path_trace, -gr_path_trace_direct and -gr_path_trace_gi start it.
 
 enum class PathTracingMode {
 	Off,
-	Reference,   // Traces complete paths, and adds more samples to the image while the scene does not change
+	Reference,   // Traces complete paths, and adds more samples to the image while the scene does not change. Not for the
+	             // cockpit.
 	DirectLight, // Replaces the raster lights in a moving scene
 	GlobalIllumination, // As DirectLight, and also replaces the ambient light, the environment light and SSAO
 };
@@ -60,7 +61,7 @@ bool path_tracing_supported();
 // Removes the option if the renderer cannot run the path tracer
 void path_tracing_remove_unsupported_options();
 
-// Whether the renderer uses this mode now. No mode supports VR or the editors.
+// Whether the renderer uses this mode now. No mode supports the editors. VR has no reference mode and no tests.
 bool path_tracing_active(PathTracingMode mode);
 
 // Whether the current mode uses the denoiser. The denoiser needs motion vectors.

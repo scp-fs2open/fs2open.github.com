@@ -542,11 +542,7 @@ void VulkanRaytracingManager::gatherCockpitShadowCasterInstance()
 	polymodel_instance* cockpit_pmi =
 		shipp->cockpit_model_instance < 0 ? nullptr : model_get_instance(shipp->cockpit_model_instance);
 
-	// ship_cockpit_render_offset() is camera-relative when drawing; the TLAS is anchored at the
-	// true ship position, so add it onto objp->pos (rebased first, to keep the sum precise).
-	vec3d cockpit_render_offset = ship_cockpit_render_offset(sip, objp);
-	vec3d cockpit_world_pos = shadow_rt_relative(objp->pos);
-	vm_vec_add2(&cockpit_world_pos, &cockpit_render_offset);
+	const vec3d cockpit_world_pos = shadow_rt_relative(objp->pos) + ship_cockpit_world_offset(sip, objp);
 
 	// The same parameters as in ship_render_player_ship()
 	SceneObject object;

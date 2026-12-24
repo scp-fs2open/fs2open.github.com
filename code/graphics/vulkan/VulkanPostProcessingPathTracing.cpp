@@ -15,6 +15,7 @@
 #include "bmpman/bmpman.h"
 #include "graphics/light.h"
 #include "graphics/matrix.h"
+#include "graphics/openxr.h"
 #include "graphics/path_tracing.h"
 #include "graphics/shadows.h"
 #include "lighting/lighting.h"
@@ -89,6 +90,12 @@ uint32_t countDirectionalLights(const SCP_vector<RtLight>& lights)
 
 } // namespace
 
+uint32_t getPathTracingView()
+{
+	return (static_cast<uint32_t>(openxr_get_current_eye()) * static_cast<uint32_t>(lighting_mode::MAX_LIGHTING_MODES)) +
+		static_cast<uint32_t>(Lighting_mode);
+}
+
 void VulkanPathTracing::shutdown()
 {
 	if (!m_ctx) {
@@ -96,7 +103,10 @@ void VulkanPathTracing::shutdown()
 	}
 
 	m_denoiser.shutdown();
-	m_ctx->destroyTarget(m_accumulation);
+	for (auto& view : m_views) {
+		m_ctx->destroyTarget(view.accumulation);
+		view = View();
+	}
 	m_ctx->destroyTarget(m_output);
 	if (m_counterMapped != nullptr) {
 		m_ctx->memoryManager->unmapMemory(m_counterAllocation);
@@ -117,7 +127,6 @@ void VulkanPathTracing::shutdown()
 	}
 	m_pipelineLayout.reset();
 	m_setLayout.reset();
-	m_samples = 0;
 	m_failed = false;
 }
 
@@ -173,39 +182,52 @@ bool VulkanPathTracing::createLayouts()
 	return true;
 }
 
-bool VulkanPathTracing::resizeTargets(vk::CommandBuffer cmd)
+bool VulkanPathTracing::createTarget(vk::CommandBuffer cmd, RenderTarget& target, vk::Format format)
 {
 	const vk::Extent2D extent = m_ctx->sceneExtent;
-	if (m_output.view && m_output.width == extent.width && m_output.height == extent.height) {
+	if (target.view && target.width == extent.width && target.height == extent.height) {
 		return true;
 	}
 
-	m_samples = 0;
-	const auto create = [&](RenderTarget& target, vk::Format format) {
-		if (target.view) {
-			getDeletionQueue()->queueImageView(target.view);
-			getDeletionQueue()->queueImage(target.image, target.allocation);
-			target = RenderTarget();
+	if (target.view) {
+		getDeletionQueue()->queueImageView(target.view);
+		getDeletionQueue()->queueImage(target.image, target.allocation);
+		target = RenderTarget();
+	}
+	target.format = format;
+	target.width = extent.width;
+	target.height = extent.height;
+	if (!m_ctx->createImage(extent.width, extent.height, format,
+			vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eTransferSrc, vk::ImageAspectFlagBits::eColor,
+			target.image, target.view, target.allocation)) {
+		return false;
+	}
+	// The images always have this layout, except during the copy
+	ImageBarrier2 barrier;
+	barrier.image = target.image;
+	barrier.oldLayout = vk::ImageLayout::eUndefined;
+	barrier.newLayout = vk::ImageLayout::eGeneral;
+	barrier.dstStage = vk::PipelineStageFlagBits2::eComputeShader;
+	barrier.dstAccess = vk::AccessFlagBits2::eShaderStorageRead | vk::AccessFlagBits2::eShaderStorageWrite;
+	cmdImageBarrier(cmd, barrier);
+	return true;
+}
+
+bool VulkanPathTracing::resizeTargets(vk::CommandBuffer cmd, bool accumulate)
+{
+	const vk::Extent2D extent = m_ctx->sceneExtent;
+	const uint32_t current = getPathTracingView();
+	for (uint32_t i = 0; i < m_views.size(); ++i) {
+		auto& view = m_views[i];
+		if (view.accumulation.width != extent.width || view.accumulation.height != extent.height) {
+			view.samples = 0;
 		}
-		target.format = format;
-		target.width = extent.width;
-		target.height = extent.height;
-		if (!m_ctx->createImage(extent.width, extent.height, format,
-				vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eTransferSrc, vk::ImageAspectFlagBits::eColor,
-				target.image, target.view, target.allocation)) {
+		const bool wanted = i == 0 || (i == current && accumulate);
+		if (wanted && !createTarget(cmd, view.accumulation, vk::Format::eR32G32B32A32Sfloat)) {
 			return false;
 		}
-		// The images always have this layout, except during the copy
-		ImageBarrier2 barrier;
-		barrier.image = target.image;
-		barrier.oldLayout = vk::ImageLayout::eUndefined;
-		barrier.newLayout = vk::ImageLayout::eGeneral;
-		barrier.dstStage = vk::PipelineStageFlagBits2::eComputeShader;
-		barrier.dstAccess = vk::AccessFlagBits2::eShaderStorageRead | vk::AccessFlagBits2::eShaderStorageWrite;
-		cmdImageBarrier(cmd, barrier);
-		return true;
-	};
-	return create(m_accumulation, vk::Format::eR32G32B32A32Sfloat) && create(m_output, vk::Format::eR16G16B16A16Sfloat);
+	}
+	return createTarget(cmd, m_output, vk::Format::eR16G16B16A16Sfloat);
 }
 
 bool VulkanPathTracing::createCounters()
@@ -215,7 +237,7 @@ bool VulkanPathTracing::createCounters()
 	}
 
 	vk::BufferCreateInfo bufferInfo;
-	bufferInfo.size = COUNTER_REGION_SIZE * MAX_FRAMES_IN_FLIGHT;
+	bufferInfo.size = COUNTER_REGION_SIZE * COUNTER_REGIONS;
 	bufferInfo.usage = vk::BufferUsageFlagBits::eStorageBuffer;
 	try {
 		m_counterBuffer = m_ctx->device.createBuffer(bufferInfo);
@@ -237,19 +259,20 @@ bool VulkanPathTracing::createCounters()
 
 // Reads the counters that this frame slot wrote before, and sets them to zero. The renderer waits for the fence of the
 // slot at the start of the frame, so the GPU does not use the region now.
-void VulkanPathTracing::collectCounters(uint32_t frame)
+void VulkanPathTracing::collectCounters(uint32_t region)
 {
-	const vk::DeviceSize offset = frame * COUNTER_REGION_SIZE;
+	auto& view = m_views[getPathTracingView()];
+	const vk::DeviceSize offset = region * COUNTER_REGION_SIZE;
 	std::array<uint32_t, COUNTER_COUNT> values;
 	m_ctx->memoryManager->invalidateMemory(m_counterAllocation, offset, COUNTER_REGION_SIZE);
 	memcpy(values.data(), m_counterMapped + offset, sizeof(values));
 	memset(m_counterMapped + offset, 0, sizeof(values));
 	m_ctx->memoryManager->flushMemory(m_counterAllocation, offset, COUNTER_REGION_SIZE);
 
-	const uint32_t samples = m_frameSamples[frame];
-	m_frameSamples[frame] = 0;
-	const bool firstNotFinite = m_notFinite == 0 && values[1] != 0;
-	m_notFinite += values[1];
+	const uint32_t samples = m_frameSamples[region];
+	m_frameSamples[region] = 0;
+	const bool firstNotFinite = view.notFinite == 0 && values[1] != 0;
+	view.notFinite += values[1];
 	if (values[0] == 0 || !(isPowerOfTwo(samples) || firstNotFinite)) {
 		return;
 	}
@@ -258,12 +281,12 @@ void VulkanPathTracing::collectCounters(uint32_t frame)
 	const auto sum = [&values](size_t index) {
 		return static_cast<double>(values[index]) + static_cast<double>(values[index + 1]) * 4294967296.0;
 	};
-	mprintf(("Path tracing: %u samples, %u surface pixels, mean light %.5f, difference of the half images %.5f, "
+	mprintf(("Path tracing%s: %u samples, %u surface pixels, mean light %.5f, difference of the half images %.5f, "
 			 "%u samples not finite\n",
-		samples, values[0],
+		Lighting_mode == lighting_mode::COCKPIT ? " (cockpit)" : "", samples, values[0],
 		sum(2) / LIGHT_FIXED_POINT / surfaces,
 		std::sqrt(sum(4) / DIFFERENCE_FIXED_POINT / surfaces),
-		m_notFinite));
+		view.notFinite));
 
 	if (Path_tracing_settings.mode != PathTracingMode::Reference) {
 		return;
@@ -281,6 +304,7 @@ void VulkanPathTracing::updateKey(const RtCamera& camera, const SCP_vector<RtLig
 {
 	const auto* raytracing = getRaytracingManager();
 	const auto& settings = Path_tracing_settings;
+	auto& view = m_views[getPathTracingView()];
 
 	// The scene data is relative to the camera, so also use the camera position in the world
 	std::array<float, sizeof(RtCamera) / sizeof(float) + 3> cameraValues;
@@ -293,31 +317,31 @@ void VulkanPathTracing::updateKey(const RtCamera& camera, const SCP_vector<RtLig
 		settings.gi_bounces,
 		settings.environment ? 1 : 0, settings.glow_maps ? 1 : 0, static_cast<int>(settings.test)};
 
-	const decltype(m_key) key = {hash_fnv1a(cameraValues.data(), sizeof(cameraValues)),
+	const decltype(view.key) key = {hash_fnv1a(cameraValues.data(), sizeof(cameraValues)),
 		hashValues(lights),
 		raytracing->getInstanceHash(),
 		raytracing->getRecordHash(),
 		hash_fnv1a(environmentValues.data(), sizeof(environmentValues)),
 		hash_fnv1a(&ambient, sizeof(ambient)),
 		hash_fnv1a(settingValues.data(), sizeof(settingValues))};
-	if (key == m_key) {
+	if (key == view.key) {
 		return;
 	}
 
-	if (m_frames >= MIN_LOGGED_FRAMES) {
+	if (view.frames >= MIN_LOGGED_FRAMES) {
 		SCP_string reasons;
 		for (size_t i = 0; i < key.size(); ++i) {
-			if (key[i] != m_key[i]) {
+			if (key[i] != view.key[i]) {
 				reasons += reasons.empty() ? "" : ", ";
 				reasons += KEY_NAMES[i];
 			}
 		}
-		mprintf(("Path tracing: New image after %u samples. Changed: %s\n", m_samples, reasons.c_str()));
+		mprintf(("Path tracing: New image after %u samples. Changed: %s\n", view.samples, reasons.c_str()));
 	}
-	m_key = key;
-	m_samples = 0;
-	m_frames = 0;
-	m_notFinite = 0;
+	view.key = key;
+	view.samples = 0;
+	view.frames = 0;
+	view.notFinite = 0;
 }
 
 RasterLight VulkanPathTracing::prepare(vk::CommandBuffer cmd)
@@ -325,11 +349,15 @@ RasterLight VulkanPathTracing::prepare(vk::CommandBuffer cmd)
 	m_passSet = nullptr;
 	m_denoise = false;
 
-	// The cockpit has its own camera, so trace only for the main scene
-	if (!path_tracing_active() || m_failed || Lighting_mode != lighting_mode::NORMAL) {
+	if (!path_tracing_active() || m_failed) {
 		return RasterLight::All;
 	}
 	const bool direct = Path_tracing_settings.mode != PathTracingMode::Reference;
+	// The rays of the reference start at the camera, so in the cockpit pass they would trace the main scene again. A mod can
+	// stop the shadows of the cockpit, and rays then cannot hit the cockpit.
+	if (Lighting_mode == lighting_mode::COCKPIT && (!direct || Shadow_disable_overrides.disable_cockpit)) {
+		return RasterLight::All;
+	}
 	// The light test needs the raster lights
 	if (direct && getLightTest().active) {
 		return RasterLight::All;
@@ -337,7 +365,8 @@ RasterLight VulkanPathTracing::prepare(vk::CommandBuffer cmd)
 	if (!getRaytracingManager()->getHitRecords().buffer) {
 		return RasterLight::All;
 	}
-	if (!createLayouts() || !resizeTargets(cmd) || !createCounters()) {
+	const bool accumulate = !direct || Path_tracing_settings.test != PathTracingTest::None;
+	if (!createLayouts() || !resizeTargets(cmd, accumulate) || !createCounters()) {
 		m_failed = true;
 		return RasterLight::All;
 	}
@@ -363,6 +392,7 @@ void VulkanPathTracing::execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>
 	}
 
 	const auto& settings = Path_tracing_settings;
+	auto& view = m_views[getPathTracingView()];
 	const auto* table = getBindlessTable();
 	const auto* raytracing = getRaytracingManager();
 	const vk::DescriptorBufferInfo records = raytracing->getHitRecords();
@@ -400,20 +430,20 @@ void VulkanPathTracing::execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>
 	PathTracingData data = {};
 	data.camera = camera;
 	data.ambientLight = {{{ambient.xyz.x, ambient.xyz.y, ambient.xyz.z, 0.0f}}};
-	const vec3d& forward = Eye_matrix.vec.fvec;
+	const vec3d forward = getRtViewOrientation().vec.fvec;
 	data.viewForward = {{{forward.xyz.x, forward.xyz.y, forward.xyz.z, 0.0f}}};
 	data.width = m_output.width;
 	data.height = m_output.height;
 	data.pixelAngle = getRtPixelAngle(viewport);
 	data.cullMask = getCameraRayCullMask();
-	data.shadowCullMask = SHADOW_RAY_CULL_MASK_EXCLUDE_VIEWER_HULL; // the mask of the main scene
+	data.shadowCullMask = shadow_ray_params_deferred().cull_mask;
 	data.lightCount = static_cast<uint32_t>(lights.size());
 	data.directionalCount = countDirectionalLights(lights);
 	data.sampleCount = static_cast<uint32_t>(direct ? std::clamp(settings.light_rays, 1, PATH_TRACING_MAX_LIGHT_RAYS)
 													: std::clamp(settings.samples, 1, PATH_TRACING_MAX_SAMPLES));
 	if (accumulate) {
-		data.firstSample = m_samples;
-		data.sampleCount = std::min(data.sampleCount, MAX_ACCUMULATED_SAMPLES - m_samples);
+		data.firstSample = view.samples;
+		data.sampleCount = std::min(data.sampleCount, MAX_ACCUMULATED_SAMPLES - view.samples);
 	} else {
 		data.firstSample = m_randomIndex;
 		m_randomIndex += data.sampleCount;
@@ -437,17 +467,17 @@ void VulkanPathTracing::execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>
 	data.previousLightCount = 0;
 	if (m_denoise) {
 		vec3d originChange;
-		vm_vec_sub(&originChange, &m_previousOrigin, &Shadow_rt_tlas_origin);
-		for (RtLight light : m_previousLights) {
+		vm_vec_sub(&originChange, &view.previousOrigin, &Shadow_rt_tlas_origin);
+		for (RtLight light : view.previousLights) {
 			if (light.type != LT_DIRECTIONAL) {
 				vm_vec_add2(&light.position, &originChange);
 			}
 			allLights.push_back(light);
 		}
-		data.previousLightCount = static_cast<uint32_t>(m_previousLights.size());
-		data.previousDirectionalCount = countDirectionalLights(m_previousLights);
-		m_previousLights = lights;
-		m_previousOrigin = Shadow_rt_tlas_origin;
+		data.previousLightCount = static_cast<uint32_t>(view.previousLights.size());
+		data.previousDirectionalCount = countDirectionalLights(view.previousLights);
+		view.previousLights = lights;
+		view.previousOrigin = Shadow_rt_tlas_origin;
 	}
 
 	// The reference reads all lights, so that it is also a check of the grid
@@ -462,15 +492,24 @@ void VulkanPathTracing::execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>
 
 	auto* descriptorMgr = getDescriptorManager();
 	const uint32_t frame = descriptorMgr->getCurrentFrame();
-	collectCounters(frame);
-	if (accumulate) {
-		m_samples += data.sampleCount;
-		++m_frames;
-		m_frameSamples[frame] = data.sampleCount > 0 && m_frames >= MIN_LOGGED_FRAMES ? m_samples : 0;
+	const uint32_t counterRegion =
+		(frame * static_cast<uint32_t>(lighting_mode::MAX_LIGHTING_MODES)) + static_cast<uint32_t>(Lighting_mode);
+	if (openxr_get_current_eye() == 0) { // Both eyes write the region before the GPU runs
+		collectCounters(counterRegion);
 	}
-	Path_tracing_sample_count = static_cast<int>(m_samples);
+	if (accumulate) {
+		view.samples += data.sampleCount;
+		++view.frames;
+		m_frameSamples[counterRegion] =
+			data.sampleCount > 0 && view.frames >= MIN_LOGGED_FRAMES ? view.samples : 0;
+	}
+	if (Lighting_mode == lighting_mode::NORMAL) {
+		Path_tracing_sample_count = static_cast<int>(view.samples);
+	}
 
-	const vk::DescriptorImageInfo accumulationInfo(nullptr, m_accumulation.view, vk::ImageLayout::eGeneral);
+	// Without accumulation, the shader does not use the image, but the descriptor must be valid
+	const vk::DescriptorImageInfo accumulationInfo(nullptr,
+		accumulate ? view.accumulation.view : m_views[0].accumulation.view, vk::ImageLayout::eGeneral);
 	const vk::DescriptorImageInfo outputInfo(nullptr, m_output.view, vk::ImageLayout::eGeneral);
 	// Without the denoiser, the shader does not use these images, but the descriptors must be valid
 	std::array<vk::DescriptorImageInfo, VulkanDenoiser::TRACE_IMAGE_COUNT> denoiserInfos;
@@ -478,8 +517,8 @@ void VulkanPathTracing::execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>
 		denoiserInfos[i] = vk::DescriptorImageInfo(nullptr, m_denoise ? m_denoiser.traceImage(i) : m_output.view,
 			vk::ImageLayout::eGeneral);
 	}
-	const auto sampled = [this](vk::ImageView view) {
-		return vk::DescriptorImageInfo(m_ctx->linearSampler, view, vk::ImageLayout::eShaderReadOnlyOptimal);
+	const auto sampled = [this](vk::ImageView image) {
+		return vk::DescriptorImageInfo(m_ctx->linearSampler, image, vk::ImageLayout::eShaderReadOnlyOptimal);
 	};
 	const std::array<vk::DescriptorImageInfo, GBUFFER_TEXTURES> gbufferInfos = {sampled(m_sceneColor->view),
 		sampled(m_gbuffer->positionView()), sampled(m_gbuffer->normalView()), sampled(m_gbuffer->specularView())};
@@ -487,7 +526,7 @@ void VulkanPathTracing::execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>
 	const vk::DescriptorImageInfo compositeInfo = sampled(m_gbuffer->compositeView());
 	const vk::DescriptorBufferInfo uniformInfo(m_ctx->scratchRing.buffer(),
 		m_ctx->scratchRing.alloc(frame, &data, sizeof(data)), sizeof(data));
-	const vk::DescriptorBufferInfo counterInfo(m_counterBuffer, frame * COUNTER_REGION_SIZE, COUNTER_REGION_SIZE);
+	const vk::DescriptorBufferInfo counterInfo(m_counterBuffer, counterRegion * COUNTER_REGION_SIZE, COUNTER_REGION_SIZE);
 	const vk::DescriptorBufferInfo lightInfo = uploadRtLights(m_lightBuffer, allLights);
 	const vk::DescriptorBufferInfo gridInfo =
 		uploadStorageData(m_gridBuffer, grid.data.data(), grid.data.size() * sizeof(uint32_t));
@@ -515,10 +554,10 @@ void VulkanPathTracing::execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>
 	m_ctx->device.updateDescriptorSets(writes, nullptr);
 
 	// The G-buffer pass and the light pass ended before this function. The dependency of the light pass ends at the
-	// fragment stage. The frame before this one wrote the accumulation image.
+	// fragment stage. The frame before this one wrote the accumulation image. The view before this one copied m_output.
 	cmdMemoryBarrier(cmd,
 		vk::PipelineStageFlagBits2::eColorAttachmentOutput | vk::PipelineStageFlagBits2::eFragmentShader |
-			vk::PipelineStageFlagBits2::eComputeShader,
+			vk::PipelineStageFlagBits2::eComputeShader | vk::PipelineStageFlagBits2::eAllTransfer,
 		vk::AccessFlagBits2::eColorAttachmentWrite | vk::AccessFlagBits2::eShaderStorageWrite,
 		vk::PipelineStageFlagBits2::eComputeShader,
 		vk::AccessFlagBits2::eShaderSampledRead | vk::AccessFlagBits2::eShaderStorageRead |
