@@ -1,0 +1,95 @@
+// The inputs of the path tracing passes. The C++ side is VulkanPostProcessingPathTracing.cpp.
+#define RT_RECORDS_BINDING 3
+#include "rt-scene.sdr"
+#define RT_LIGHTS_BINDING 4
+#include "path-tracing.sdr"
+#define RT_SHADOWS
+#include "shadows.sdr"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+// The sum of the samples. Alpha is the brightness of the even samples.
+layout(set = 1, binding = 0, rgba32f) uniform image2D accumulation;
+layout(set = 1, binding = 1, std140) uniform PathTracingData {
+	vec4 rayOrigin; // relative to the TLAS origin
+	vec4 rayForward;
+	vec4 rayRight;
+	vec4 rayUp;
+	vec4 viewport; // x, y, width, height
+	vec4 ambientLight; // rgb
+	vec4 viewForward; // a unit vector
+	uvec2 outputSize;
+	float pixelAngle;
+	uint cullMask;
+	uint shadowCullMask;
+	uint lightCount;
+	uint firstSample;
+	uint sampleCount;
+	uint maxBounces;
+	uint test;
+	uint useEnvironment;
+	uint useGlowMaps;
+	float shadowBiasMin;
+	float shadowBiasMax;
+};
+layout(set = 1, binding = 2) uniform accelerationStructureEXT sceneTlas;
+layout(set = 1, binding = 5) uniform sampler2D emissiveBuffer;
+layout(set = 1, binding = 6) uniform sampler2D rasterComposite;
+layout(set = 1, binding = 7) uniform samplerCube environmentMap;
+layout(set = 1, binding = 8, rgba16f) uniform writeonly image2D outputImage;
+layout(set = 1, binding = 9, std430) buffer PathTracingCounters {
+	uint counters[];
+};
+layout(set = 1, binding = 10) uniform sampler2D gbuffer[4]; // color, position, normal, specular
+
+// These values must match PathTracingTest in path_tracing.h
+#define TEST_NONE 0u
+#define TEST_FURNACE 1u
+#define TEST_DIRECT 2u
+#define TEST_UNIFORM 3u
+#define TEST_ENVIRONMENT 4u
+#define TEST_ACCUMULATE 5u
+#define TEST_ALL_LIGHTS 6u
+
+// These values must match VulkanPostProcessingPathTracing.cpp
+#define COUNTER_SURFACES 0
+#define COUNTER_NOT_FINITE 1
+#define COUNTER_LIGHT 2 // 64 bits, fixed point
+#define COUNTER_DIFFERENCE 4 // 64 bits, fixed point
+#define COUNTER_LIT 6
+#define COUNTER_LIMITS 7
+
+float luminance(vec3 color)
+{
+	return dot(color, vec3(0.2126, 0.7152, 0.0722));
+}
+
+void addFixedPoint(int index, float value, float scale)
+{
+	uint increment = uint(min(value * scale, 4.0e9));
+	uint previous = atomicAdd(counters[index], increment);
+	if (previous + increment < previous) {
+		atomicAdd(counters[index + 1], 1u);
+	}
+}
+
+bool cameraRay(ivec2 pixel, out vec3 direction)
+{
+	// The raster viewport has a negative height, so y points up
+	vec2 ndc = (vec2(pixel) + 0.5 - viewport.xy) / viewport.zw * 2.0 - 1.0;
+	direction = normalize(rayForward.xyz + ndc.x * rayRight.xyz + ndc.y * rayUp.xyz);
+	return all(lessThan(abs(ndc), vec2(1.0)));
+}
+
+// Adds a pixel of the accumulation image to the counters
+void countLight(vec4 sum, float samples)
+{
+	atomicAdd(counters[COUNTER_SURFACES], 1u);
+	addFixedPoint(COUNTER_LIGHT, luminance(sum.rgb / samples), 1024.0);
+
+	// The even and the odd samples are two independent images
+	if (mod(samples, 2.0) == 0.0) {
+		float difference = (2.0 * sum.a - luminance(sum.rgb)) * 2.0 / samples;
+		addFixedPoint(COUNTER_DIFFERENCE, min(difference * difference, 1.0), 1048576.0);
+	}
+}

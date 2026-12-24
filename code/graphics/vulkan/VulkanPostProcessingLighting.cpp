@@ -401,7 +401,7 @@ void VulkanDeferredLighting::addRtLight(const light& l, const graphics::deferred
 	}
 }
 
-void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoView)
+void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoView, bool onlyAmbient)
 {
 	TRACE_SCOPE(tracing::ApplyLights);
 
@@ -926,7 +926,8 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoVie
 		for (size_t i = 0; i < full_frame_lights.size(); ++i) {
 			GR_DEBUG_SCOPE("Deferred apply single dir light");
 
-			if (bindLightDescriptors(lightIdx)) {
+			const bool draw = !onlyAmbient || full_frame_lights[i].type == Light_Type::Ambient;
+			if (draw && bindLightDescriptors(lightIdx)) {
 				cmd.draw(3, 1, 0, 0);
 			}
 			++lightIdx;
@@ -936,7 +937,7 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoVie
 	cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, volumePipeline);
 
 	// Draw sphere lights (point + cone)
-	if (!sphere_lights.empty()) {
+	if (!onlyAmbient && !sphere_lights.empty()) {
 		cmd.bindVertexBuffers(0, m_sphereMesh.vbo, vk::DeviceSize(0));
 		cmd.bindIndexBuffer(m_sphereMesh.ibo, 0, vk::IndexType::eUint16);
 		for (size_t i = 0; i < sphere_lights.size(); ++i) {
@@ -948,7 +949,7 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoVie
 	}
 
 	// Draw cylinder lights (tube)
-	if (!cylinder_lights.empty()) {
+	if (!onlyAmbient && !cylinder_lights.empty()) {
 		cmd.bindVertexBuffers(0, m_cylinderMesh.vbo, vk::DeviceSize(0));
 		cmd.bindIndexBuffer(m_cylinderMesh.ibo, 0, vk::IndexType::eUint16);
 		for (size_t i = 0; i < cylinder_lights.size(); ++i) {

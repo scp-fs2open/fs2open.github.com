@@ -1,0 +1,138 @@
+#include "path-tracing-pass.sdr"
+#include "z-compress.sdr"
+
+// The direct light of the main scene. It replaces the raster lights. The raster image gives the surfaces, and the
+// composite image already contains the ambient light and the environment light.
+
+struct Reservoir {
+	vec3 light; // that the selected light gives without a shadow
+	vec3 direction;
+	float distance;
+	float weight;
+	float weightSum;
+};
+
+// Finds the surface of the G-buffer. A short ray gives an accurate position, because the G-buffer has only half floats.
+bool fetchSurface(ivec2 pixel, vec3 direction, out RtSurface surface)
+{
+	vec4 stored = texelFetch(gbuffer[1], pixel, 0);
+	if (stored.z == 0.0) {
+		return false;
+	}
+	float depth = -uncompress_depth_value(stored.z);
+	float forward = dot(direction, viewForward.xyz);
+	float distance = depth / forward;
+	// Two steps of the half float
+	float range = (0.02 + 2.0 * abs(depth + uncompress_depth_value(stored.z * (1.0 + 1.0 / 1024.0)))) / forward;
+
+	vec4 normal = texelFetch(gbuffer[2], pixel, 0);
+	vec4 specular = texelFetch(gbuffer[3], pixel, 0);
+	// The view space looks along -z
+	vec3 worldNormal =
+		normal.x * normalize(rayRight.xyz) + normal.y * normalize(rayUp.xyz) - normal.z * viewForward.xyz;
+	surface.normal = worldNormal / max(length(worldNormal), 1e-6);
+	surface.gloss = normal.w;
+	surface.albedo = texelFetch(gbuffer[0], pixel, 0).rgb;
+	surface.specular = specular.rgb;
+	surface.fresnel = specular.a;
+
+	RtHit hit;
+	if (rtTraceClosest(sceneTlas, cullMask, rayOrigin.xyz, direction, max(distance - range, 0.0), distance + range,
+			pixelAngle, hit)) {
+		rtSetPosition(hit, rtFetchTriangle(hit.record, hit.primitive, hit.barycentrics), direction, surface);
+	} else {
+		// The rays do not have this surface, or the pixel is a mixture of surfaces. Use the offset of the raster path.
+		surface.position = rayOrigin.xyz + direction * distance;
+		surface.geometricNormal = surface.normal;
+		surface.positionError = computeRtShadowBias(distance, shadowBiasMin, shadowBiasMax);
+	}
+	return true;
+}
+
+float traceShadow(RtSurface surface, vec3 direction, float distance)
+{
+	return traceVisibilityRay(sceneTlas, surface.position + surface.geometricNormal * surface.positionError, direction,
+		distance - surface.positionError, shadowCullMask);
+}
+
+// Selects one light for each ray. The probability of a light is in proportion to its brightness without a shadow, so
+// only the shadows, the colors and the light size cause noise.
+vec3 directLight(RtSurface surface, vec3 view, uint pixelSeed, uint index)
+{
+	PtMaterial material;
+	material.normal = surface.normal;
+	material.diffuse = surface.albedo;
+	material.specular = surface.specular;
+	material.roughness = clamp(1.0 - surface.gloss, 0.0, 1.0);
+	material.fresnel = surface.fresnel;
+	mat3 basis = ptBasis(material.normal);
+	vec3 localView = ptLocalView(view * basis);
+
+	Reservoir selected;
+	selected.weightSum = 0.0;
+	vec3 sum = vec3(0.0);
+	for (uint i = 0u; i < lightCount; ++i) {
+		vec3 random = ptRandom(uvec3(pixelSeed, index, i));
+		PtLightSample lightSample = ptSampleLight(rtLights[i], surface.position, random.xy);
+		if (lightSample.intensity <= 0.0 || dot(lightSample.direction, surface.geometricNormal) <= 0.0) {
+			continue;
+		}
+		vec3 light = ptEvalPathBrdf(material, localView, lightSample.direction * basis) * rtLights[i].color *
+			lightSample.intensity;
+		float weight = luminance(light);
+		if (weight <= 0.0) {
+			continue;
+		}
+		if (test == TEST_ALL_LIGHTS) {
+			sum += light * traceShadow(surface, lightSample.direction, lightSample.distance);
+			continue;
+		}
+		selected.weightSum += weight;
+		if (random.z * selected.weightSum < weight) {
+			selected.light = light;
+			selected.direction = lightSample.direction;
+			selected.distance = lightSample.distance;
+			selected.weight = weight;
+		}
+	}
+	if (selected.weightSum > 0.0) {
+		sum = selected.light * (selected.weightSum / selected.weight) *
+			traceShadow(surface, selected.direction, selected.distance);
+	}
+	return sum;
+}
+
+void main()
+{
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(pixel, ivec2(outputSize)))) {
+		return;
+	}
+
+	vec4 color = texelFetch(rasterComposite, pixel, 0);
+	vec3 direction;
+	RtSurface surface;
+	if (cameraRay(pixel, direction) && fetchSurface(pixel, direction, surface)) {
+		bool accumulate = test != TEST_NONE;
+		vec4 sum = accumulate && firstSample != 0u ? imageLoad(accumulation, pixel) : vec4(0.0);
+		uint pixelSeed = uint(pixel.x) | (uint(pixel.y) << 16u);
+		for (uint i = 0u; i < sampleCount; ++i) {
+			uint index = firstSample + i;
+			vec3 light = directLight(surface, -direction, pixelSeed, index);
+			if (any(isnan(light)) || any(isinf(light))) {
+				atomicAdd(counters[COUNTER_NOT_FINITE], 1u);
+				light = vec3(0.0);
+			}
+			sum += vec4(light, (index & 1u) == 0u ? luminance(light) : 0.0);
+		}
+		if (accumulate) {
+			imageStore(accumulation, pixel, sum);
+			float samples = float(max(firstSample + sampleCount, 1u));
+			countLight(sum, samples);
+			color.rgb = sum.rgb / samples;
+		} else {
+			color.rgb += sum.rgb / float(sampleCount);
+		}
+	}
+	imageStore(outputImage, pixel, vec4(min(color.rgb, vec3(65000.0)), color.a));
+}

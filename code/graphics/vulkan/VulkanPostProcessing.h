@@ -663,25 +663,35 @@ private:
 };
 
 /**
- * @brief The reference path tracer (graphics/path_tracing.h)
+ * @brief The modes of graphics/path_tracing.h
  *
- * Replaces the light in the composite image of the main scene. It traces the camera rays and all bounces. The emissive
- * image stays, because it contains the background and all surfaces that rays cannot hit.
- *
+ * The reference path tracer replaces the light in the composite image of the main scene. It traces the camera rays and
+ * all bounces. The emissive image stays, because it contains the background and all surfaces that rays cannot hit.
  * Each frame adds samples to an accumulation image. A change of the camera, the lights, the objects or the settings
  * starts a new image. The log shows the cause.
+ *
+ * The direct light mode adds the light of the light list to the composite image. The surfaces come from the G-buffer.
+ * The raster path still draws the ambient light and the environment light.
  */
 class VulkanPathTracing {
 public:
-	void init(PostProcessContext& ctx, const VulkanDeferredGBuffer& gbuffer)
+	void init(PostProcessContext& ctx, const RenderTarget& sceneColor, const VulkanDeferredGBuffer& gbuffer)
 	{
 		m_ctx = &ctx;
+		m_sceneColor = &sceneColor;
 		m_gbuffer = &gbuffer;
 	}
 	void shutdown();
 
 	/**
-	 * @brief Trace the current view and copy the result to the composite image
+	 * @brief Get all resources for the current view. Call this before the raster lights.
+	 * @param cmd Active command buffer (must be outside a render pass)
+	 * @return true if execute() adds the direct light, so that the raster path must not draw it
+	 */
+	bool prepare(vk::CommandBuffer cmd);
+
+	/**
+	 * @brief Trace the current view and copy the result to the composite image. Does nothing if prepare() failed.
 	 * @param cmd Active command buffer (must be outside a render pass)
 	 * @param lights The lights of the scene
 	 */
@@ -697,6 +707,7 @@ private:
 	static constexpr uint32_t COUNTER_COUNT = 10;
 
 	PostProcessContext* m_ctx = nullptr;
+	const RenderTarget* m_sceneColor = nullptr;
 	const VulkanDeferredGBuffer* m_gbuffer = nullptr;
 	RenderTarget m_accumulation;
 	RenderTarget m_output;
@@ -705,6 +716,11 @@ private:
 	gr_buffer_handle m_lightBuffer;
 	bool m_failed = false;
 
+	// From prepare(). The set is null if execute() must do nothing.
+	vk::Pipeline m_pipeline;
+	vk::DescriptorSet m_passSet;
+
+	uint32_t m_randomIndex = 0;         // The direct light mode uses different random numbers in each frame
 	uint32_t m_samples = 0;             // in the accumulation image
 	uint32_t m_frames = 0;              // that added samples to the image
 	std::array<uint32_t, 7> m_key = {}; // One hash for each part of the scene. See updateKey().
@@ -797,8 +813,9 @@ public:
 	 * @brief Accumulate all scene lights into the G-buffer composite
 	 * @param cmd Active command buffer (must be outside a render pass)
 	 * @param ssaoView The CORTAO occlusion for the ambient light, or a null view for no SSAO
+	 * @param onlyAmbient Draw only the ambient light and the environment light. rtLights() still gets all other lights.
 	 */
-	void render(vk::CommandBuffer cmd, vk::ImageView ssaoView);
+	void render(vk::CommandBuffer cmd, vk::ImageView ssaoView, bool onlyAmbient);
 
 	// The lights of the last render() call. Empty if the frame has no ray tracing hit data.
 	const SCP_vector<RtLight>& rtLights() const { return m_rtLights; }
@@ -1572,7 +1589,11 @@ public:
 	 *
 	 * @param cmd Active command buffer (must be outside a render pass)
 	 */
-	void renderDeferredLights(vk::CommandBuffer cmd) { m_lighting.render(cmd, m_cortao.execute(cmd, m_upscalerActive)); }
+	void renderDeferredLights(vk::CommandBuffer cmd)
+	{
+		const bool tracedLights = m_pathTracing.prepare(cmd);
+		m_lighting.render(cmd, m_cortao.execute(cmd, m_upscalerActive), tracedLights);
+	}
 
 	// ========== Shadow Map ==========
 

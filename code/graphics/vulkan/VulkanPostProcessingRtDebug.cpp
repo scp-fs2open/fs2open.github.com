@@ -113,7 +113,7 @@ LightTest getLightTest()
 		test.active = true;
 		test.shadows = debugSource() == SOURCE_LIGHT_SHADOWED;
 		test.onlyType = std::max(debugChannel() - FIRST_LIGHT_TYPE_CHANNEL, -1);
-	} else if (path_tracing_active() && Path_tracing_settings.test == PathTracingTest::Direct) {
+	} else if (path_tracing_active(PathTracingMode::Reference) && Path_tracing_settings.test == PathTracingTest::Direct) {
 		test.active = true;
 		test.shadows = true;
 	}

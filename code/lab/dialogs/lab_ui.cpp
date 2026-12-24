@@ -728,8 +728,13 @@ void LabUi::build_path_tracing_controls()
 	}
 
 	path_tracing_settings settings = Path_tracing_settings;
-	bool changed = Checkbox("Reference Path Tracer", &settings.enabled);
-	if (settings.enabled) {
+	int mode = static_cast<int>(settings.mode);
+	bool changed = Combo("Path Tracing", &mode, "Off\0Reference path tracer\0Traced direct light\0");
+	settings.mode = static_cast<PathTracingMode>(mode);
+	if (settings.mode == PathTracingMode::DirectLight) {
+		TextUnformatted("The image has noise, because there is no denoiser.");
+		changed |= SliderInt("Shadow Rays per Pixel", &settings.light_rays, 1, PATH_TRACING_MAX_LIGHT_RAYS);
+	} else if (settings.mode == PathTracingMode::Reference) {
 		Text("Samples: %d", Path_tracing_sample_count);
 		TextUnformatted("The image becomes better while the scene, the subsystems and the camera do not move.");
 		changed |= SliderInt("Path Tracer Samples per Frame", &settings.samples, 1, 16);

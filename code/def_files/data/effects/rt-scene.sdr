@@ -231,6 +231,18 @@ bool rtTraceClosest(accelerationStructureEXT tlas, uint cullMask, vec3 origin, v
 	return true;
 }
 
+// Calculates position, positionError and geometricNormal
+void rtSetPosition(RtHit hit, RtTriangle tri, vec3 direction, inout RtSurface surface)
+{
+	surface.position = hit.objectToWorld * tri.position + hit.objectPosition;
+	vec3 magnitude = max(abs(tri.position), max(abs(hit.objectPosition), abs(surface.position)));
+	surface.positionError = 0.0001 + 0.00001 * max(magnitude.x, max(magnitude.y, magnitude.z));
+	surface.geometricNormal = hit.objectToWorld * tri.geometricNormal;
+	if (dot(surface.geometricNormal, direction) > 0.0) {
+		surface.geometricNormal = -surface.geometricNormal;
+	}
+}
+
 // Calculates the material of a hit in the same way as the deferred path of main-f.sdr. Does not include the
 // animated ship effects and the anti-glint limit for the gloss, which needs screen space derivatives.
 RtSurface rtGetSurface(RtHit hit, vec3 direction, float coneAngle)
@@ -241,13 +253,7 @@ RtSurface rtGetSurface(RtHit hit, vec3 direction, float coneAngle)
 	RtFootprint footprint = rtGetFootprint(tri, transpose(hit.objectToWorld) * direction, hit.t, coneAngle);
 
 	RtSurface surface;
-	surface.position = hit.objectToWorld * tri.position + hit.objectPosition;
-	vec3 magnitude = max(abs(tri.position), max(abs(hit.objectPosition), abs(surface.position)));
-	surface.positionError = 0.0001 + 0.00001 * max(magnitude.x, max(magnitude.y, magnitude.z));
-	surface.geometricNormal = hit.objectToWorld * tri.geometricNormal;
-	if (dot(surface.geometricNormal, direction) > 0.0) {
-		surface.geometricNormal = -surface.geometricNormal;
-	}
+	rtSetPosition(hit, tri, direction, surface);
 
 	vec3 unitNormal = normalize(hit.objectToWorld * tri.normal);
 	surface.normal = unitNormal;

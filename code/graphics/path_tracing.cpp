@@ -11,7 +11,12 @@ bool path_tracing_supported()
 	return gr_is_capable(gr_capability::CAPABILITY_PATH_TRACING);
 }
 
+bool path_tracing_active(PathTracingMode mode)
+{
+	return Path_tracing_settings.mode == mode && !openxr_enabled() && path_tracing_supported();
+}
+
 bool path_tracing_active()
 {
-	return Path_tracing_settings.enabled && !openxr_enabled() && path_tracing_supported();
+	return Path_tracing_settings.mode != PathTracingMode::Off && path_tracing_active(Path_tracing_settings.mode);
 }
