@@ -2,7 +2,7 @@
 #include <QShortcut>
 #include "MissionCutscenesDialog.h"
 
-#include "ui/util/set_text.h"
+#include "ui/util/text_boxes.h"
 #include "ui/util/SignalBlockers.h"
 #include "mission/util.h"
 #include "ui_MissionCutscenesDialog.h"

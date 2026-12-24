@@ -4,7 +4,7 @@
 #include <globalincs/globals.h>
 #include <mission/util.h>
 
-#include <ui/util/set_text.h>
+#include <ui/util/text_boxes.h>
 #include <ui/util/SignalBlockers.h>
 
 namespace fso::fred::dialogs {

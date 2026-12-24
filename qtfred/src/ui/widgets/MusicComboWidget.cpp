@@ -1,13 +1,12 @@
 #include "ui/widgets/MusicComboWidget.h"
 #include "ui/Theme.h"
-#include "ui/util/set_text.h"
+#include "ui/util/text_boxes.h"
 
 #include <gamesnd/eventmusic.h>
 #include <sound/audiostr.h>
 
 #include <QComboBox>
 #include <QHBoxLayout>
-#include <QLineEdit>
 #include <QPushButton>
 #include <QStyle>
 
@@ -55,11 +54,7 @@ int MusicComboWidget::currentMusicIndex() const
 
 void MusicComboWidget::setNameEditable()
 {
-	_comboBox->setEditable(true);
-	_comboBox->setInsertPolicy(QComboBox::NoInsert);
-	// a completer would turn a new name into a listed one that starts the same way
-	_comboBox->setCompleter(nullptr);
-	_comboBox->lineEdit()->setMaxLength(NAME_LENGTH - 1);
+	util::allow_new_names(_comboBox, NAME_LENGTH - 1);
 
 	disconnect(_comboBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &MusicComboWidget::onComboChanged);
 	connect(_comboBox, &QComboBox::editTextChanged, this, [this](const QString& name) {

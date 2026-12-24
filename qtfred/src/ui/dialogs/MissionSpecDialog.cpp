@@ -10,13 +10,12 @@
 #include <ui/dialogs/MissionSpecs/SoundEnvironmentDialog.h>
 #include <ui/dialogs/MissionSpecs/SupportRearmDialog.h>
 #include <ui/util/default_dir.h>
-#include <ui/util/set_text.h>
+#include <ui/util/text_boxes.h>
 #include <ui/util/SignalBlockers.h>
 #include "mission/util.h"
 #include <QCloseEvent>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QLineEdit>
 #include <QMessageBox>
 
 namespace fso::fred::dialogs {
@@ -31,13 +30,8 @@ MissionSpecDialog::MissionSpecDialog(FredView* parent, EditorViewport* viewport)
 	ui->lowResScreen->setMaxLength(MAX_FILENAME_LEN - 1);
 	ui->highResScreen->setMaxLength(MAX_FILENAME_LEN - 1);
 
-	// a completer would turn a new name into a listed one that starts the same way
-	for (auto* combo : {ui->senderCombBox, ui->musicPackCombo}) {
-		combo->setEditable(true);
-		combo->setInsertPolicy(QComboBox::NoInsert);
-		combo->setCompleter(nullptr);
-		combo->lineEdit()->setMaxLength(NAME_LENGTH - 1);
-	}
+	util::allow_new_names(ui->senderCombBox, NAME_LENGTH - 1);
+	util::allow_new_names(ui->musicPackCombo, NAME_LENGTH - 1);
 
 	connect(_model.get(), &AbstractDialogModel::modelChanged, this, &MissionSpecDialog::updateUi);
 
@@ -260,15 +254,8 @@ void MissionSpecDialog::updateAIProfiles() {
 }
 
 void MissionSpecDialog::updateTextEditors() {
-	QTextCursor textCursor;
-	
-	textCursor = ui->missionDescEditor->textCursor();
-	ui->missionDescEditor->document()->setPlainText(_model->getMissionDescText().c_str());
-	ui->missionDescEditor->setTextCursor(textCursor);
-
-	textCursor = ui->designerNoteEditor->textCursor();
-	ui->designerNoteEditor->document()->setPlainText(_model->getDesignerNoteText().c_str());
-	ui->designerNoteEditor->setTextCursor(textCursor);
+	util::set_text_if_changed(ui->missionDescEditor, _model->getMissionDescText().c_str());
+	util::set_text_if_changed(ui->designerNoteEditor, _model->getDesignerNoteText().c_str());
 }
 
 void MissionSpecDialog::on_okAndCancelButtons_accepted()

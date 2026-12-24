@@ -4,7 +4,7 @@
 #include "FormWingDialog.h"
 
 #include "ui_FormWingDialog.h"
-#include "ui/util/set_text.h"
+#include "ui/util/text_boxes.h"
 
 namespace fso {
 namespace fred {

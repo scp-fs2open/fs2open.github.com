@@ -19,7 +19,7 @@ class MusicComboWidget : public QWidget {
 	explicit MusicComboWidget(QWidget* parent = nullptr);
 	~MusicComboWidget() override;
 
-	// Returns the Spooled_music index of the current selection, or -1 for "None".
+	// Returns the Spooled_music index of the current selection, or -1 for "None" or a name that isn't in the list.
 	int currentMusicIndex() const;
 
 	// Selects the entry matching the given Spooled_music index (-1 selects "None").

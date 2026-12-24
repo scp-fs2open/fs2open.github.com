@@ -140,6 +140,10 @@ void ShipGoalsDialogModel::updateItem(int item)
 	if (!_multiEdit || _priority[item] >= 0)
 		_goalp[item].priority = _priority[item];
 
+	// each ship keeps its own order until one target is picked for all of them
+	if (_multiEdit && _object[item] == MIXED_TARGETS)
+		return;
+
 	mode = getFirstModeFromComboBox(item);
 	switch (mode) {
 	case AI_GOAL_NONE:
@@ -691,7 +695,7 @@ void ShipGoalsDialogModel::initializeMulti()
 					}
 
 					if (data[i] != _object[i]) {
-						data[i] = -1;
+						data[i] = MIXED_TARGETS;
 						subsys[i] = -1;
 						dock2[i] = -1;
 					}
@@ -764,6 +768,9 @@ int ShipGoalsDialogModel::getGoalsSize() const
 
 void ShipGoalsDialogModel::setBehavior(int index, int behavior)
 {
+	// the old target may not fit the new order, so start from the first one in the list
+	if (_behavior[index] != behavior)
+		_object[index] = -1;
 	modify(_behavior[index], behavior);
 }
 

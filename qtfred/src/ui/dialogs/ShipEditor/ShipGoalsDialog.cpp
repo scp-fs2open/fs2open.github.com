@@ -313,6 +313,13 @@ void ShipGoalsDialog::updateUi()
 				break;
 			}
 
+			if (_model->getObject(i) == MIXED_TARGETS) {
+				objects[i]->setCurrentIndex(-1);
+				subsys[i]->setEnabled(false);
+				docks[i]->setEnabled(false);
+				continue;
+			}
+
 			// Commit the shown default target for new orders so they validate instead of erroring out.
 			if (_model->getObject(i) == -1 && objects[i]->count() > 0) {
 				_model->setObject(i, objects[i]->itemData(objects[i]->currentIndex()).value<int>());

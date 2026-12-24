@@ -142,7 +142,7 @@ void MissionCutscenesDialogModel::setCurrentCutsceneType(int type)
 void MissionCutscenesDialogModel::setCurrentCutsceneFilename(const char* filename)
 {
 	Assertion(isCurrentCutsceneValid(), "Current cutscene is not valid!");
-	strcpy_s(getCurrentCutscene().filename, NAME_LENGTH, filename);
+	SCP_truncate_copy(getCurrentCutscene().filename, filename);
 
 	set_modified();
 	modelChanged();

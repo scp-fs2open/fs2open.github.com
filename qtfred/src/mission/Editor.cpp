@@ -1294,8 +1294,8 @@ int Editor::reference_handler(const char* name, sexp_ref_type type, int obj) {
 
 	n = find_item_with_string(Reinforcements, &reinforcements::name, name);
 	if (n >= 0) {
-		sprintf(msg, "Ship \"%s\" is a reinforcement unit.\n"
-			"Do you want to delete it anyway?", name);
+		sprintf(msg, "%s is a reinforcement unit.\n"
+			"Do you want to delete it anyway?", type_name);
 
 		auto button = _lastActiveViewport->dialogProvider->showButtonDialog(DialogType::Warning,
 			"Warning",
