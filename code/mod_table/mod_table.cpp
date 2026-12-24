@@ -192,6 +192,7 @@ float Shield_percent_skips_damage;
 float Min_radius_for_persistent_debris;
 bool Zero_radius_explosions_skip_fireballs;
 bool Render_insignias_as_decals;
+bool Boost_deferred_local_lights;
 bool Link_special_point_subsystems_to_destroyed_submodels;
 bool Fix_density_moment_of_inertia;
 bool Fix_collision_moment_of_inertia;
@@ -985,6 +986,10 @@ void parse_mod_table(const char *filename)
 
 			if (optional_string("$Render insignias as decals:")) {
 				stuff_boolean(&Render_insignias_as_decals);
+			}
+
+			if (optional_string("$Boost deferred local lights:")) {
+				stuff_boolean(&Boost_deferred_local_lights);
 			}
 
 			optional_string("#NETWORK SETTINGS");
@@ -2058,6 +2063,7 @@ void mod_table_reset()
 	Min_radius_for_persistent_debris = 50.0f;
 	Zero_radius_explosions_skip_fireballs = false;
 	Render_insignias_as_decals = false;
+	Boost_deferred_local_lights = true;
 	Link_special_point_subsystems_to_destroyed_submodels = false;
 	Fix_density_moment_of_inertia = false;
 	Fix_collision_moment_of_inertia = false;
