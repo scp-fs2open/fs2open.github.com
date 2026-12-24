@@ -266,6 +266,10 @@ PtLightSample ptSampleLight(RtLight light, vec3 position, vec2 random)
 
 	vec3 toLight = light.position - position;
 	vec3 toSample = toLight;
+	float reach = light.radius + (light.type == LT_TUBE ? length(light.axis) : 0.0);
+	if (dot(toLight, toLight) >= reach * reach) {
+		return result;
+	}
 	if (light.type == LT_TUBE) {
 		float len = max(length(light.axis), 1e-6);
 		vec3 axis = light.axis / len;

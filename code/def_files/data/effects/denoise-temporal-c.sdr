@@ -163,14 +163,14 @@ void main()
 	vec4 moments = vec4(0.0);
 	vec3 oldDiffuse = vec3(0.0);
 	vec3 oldSpecular = vec3(0.0);
-	if (readHistory(position, normal, 0.9, depthRange, history)) {
+	float minNormal = mix(0.95, 0.9, roughness);
+	bool hasSpecular = readHistory(position, normal, minNormal, depthRange, history);
+	if (hasSpecular) {
 		lengths.x = history.lengths.x;
 		moments.xy = history.moments.xy;
 		oldDiffuse = history.diffuse;
 	}
 
-	float minNormal = mix(0.95, 0.9, roughness);
-	bool hasSpecular = readHistory(position, normal, minNormal, depthRange, history);
 	if (roughness < SMOOTH_ROUGHNESS) {
 		// A smooth surface can show a shadow, which stays on the surface, or a reflection, which moves as a point behind the
 		// surface. Use the history that agrees better with the light near this pixel.
@@ -206,7 +206,9 @@ void main()
 
 	// The history has the ratio for the old lights. A new light behind a hull would shine through it until the history
 	// has enough new frames.
-	vec2 change = vec2(imageLoad(diffuseEstimate, pixel).a, imageLoad(specularEstimate, pixel).a);
+	vec4 newDiffuse = imageLoad(diffuseEstimate, pixel);
+	vec4 newSpecular = imageLoad(specularEstimate, pixel);
+	vec2 change = vec2(newDiffuse.a, newSpecular.a);
 	lengths = min(lengths, 0.1 / max(change, vec2(1e-4)));
 	lengths = min(floor(lengths + 0.5) + 1.0, vec2(MAX_HISTORY));
 	vec2 blend = 1.0 / lengths;
@@ -245,6 +247,7 @@ void main()
 
 	imageStore(historyGeometry, pixel, vec4(packNormal(normal), depth, packLengths(lengths)));
 	imageStore(historyMoments, pixel, moments);
+	imageStore(filterGuide, pixel, vec4(roughness, luminance(newDiffuse.rgb), luminance(newSpecular.rgb), 0.0));
 	imageStore(outputDiffuse, pixel, vec4(diffuse, variance.x));
 	imageStore(outputSpecular, pixel, vec4(specular, variance.y));
 }

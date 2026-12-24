@@ -9,6 +9,7 @@
 
 #include "graphics/matrix.h"
 #include "render/3d.h"
+#include "tracing/tracing.h"
 
 namespace graphics::vulkan {
 
@@ -16,7 +17,7 @@ namespace {
 
 // These values must match denoise.sdr
 constexpr uint32_t WORKGROUP_SIZE = 8; // width and height
-constexpr uint32_t BINDING_COUNT = 19;
+constexpr uint32_t BINDING_COUNT = 20;
 constexpr uint32_t FIRST_IMAGE_BINDING = 4;
 constexpr uint32_t GBUFFER_TEXTURES = 4;
 
@@ -154,6 +155,7 @@ bool VulkanDenoiser::prepare(vk::CommandBuffer cmd)
 void VulkanDenoiser::execute(vk::CommandBuffer cmd, const RtCamera& camera, float pixelAngle, vk::ImageView output)
 {
 	GR_DEBUG_SCOPE("Denoiser");
+	TRACE_SCOPE(tracing::Denoiser);
 
 	DenoiseData data;
 	data.rayForward = camera.forward;
@@ -240,6 +242,7 @@ void VulkanDenoiser::execute(vk::CommandBuffer cmd, const RtCamera& camera, floa
 			output,
 			m_images[ESTIMATE].view,
 			m_images[ESTIMATE + 1].view,
+			m_images[FILTER_GUIDE].view,
 		};
 		std::array<vk::DescriptorImageInfo, views.size()> imageInfos;
 		std::array<vk::WriteDescriptorSet, BINDING_COUNT> writes;

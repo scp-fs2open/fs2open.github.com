@@ -43,6 +43,8 @@ layout(set = 0, binding = 16, rgba16f) uniform writeonly image2D outputImage;
 // Alpha is the change since the last frame that new, moved or removed lights cause
 layout(set = 0, binding = 17, rgba16f) uniform readonly image2D diffuseEstimate;
 layout(set = 0, binding = 18, rgba16f) uniform readonly image2D specularEstimate;
+// The other values that the filter needs of each pixel: the roughness, and the brightness of the two estimates
+layout(set = 0, binding = 19, rgba16f) uniform image2D filterGuide;
 
 layout(push_constant) uniform DenoisePass {
 	int stepSize; // of the filter, in pixels. 0 for the last pass, which adds the light to the image.

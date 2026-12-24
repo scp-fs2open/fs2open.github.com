@@ -720,7 +720,8 @@ private:
 	static constexpr uint32_t HISTORY_LIGHT = 8;
 	static constexpr uint32_t HISTORY_MOMENTS = 12;
 	static constexpr uint32_t HISTORY_GEOMETRY = 14;
-	static constexpr uint32_t IMAGE_COUNT = 16;
+	static constexpr uint32_t FILTER_GUIDE = 16;
+	static constexpr uint32_t IMAGE_COUNT = 17;
 	static constexpr uint32_t PASS_COUNT = 7;
 
 	PostProcessContext* m_ctx = nullptr;

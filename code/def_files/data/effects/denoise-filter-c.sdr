@@ -40,15 +40,15 @@ void main()
 	if (geometry.z > 0.0) {
 		vec3 normal = unpackNormal(geometry.xy);
 		vec3 position = viewRay(pixel) * geometry.z;
-		float roughness = getRoughness(pixel);
+		vec3 guide = imageLoad(filterGuide, pixel).xyz;
+		float roughness = guide.x;
 		float planeScale = 1.0 / (geometry.z * (0.002 + pixelAngle * float(stepSize)));
 		vec2 lightScale = 1.0 / (4.0 * sqrt(vec2(pixelVariance(pixel, false), pixelVariance(pixel, true))) + 1e-5);
 		vec2 brightness = vec2(luminance(diffuse.rgb), luminance(specular.rgb));
 		// A smooth surface has sharp reflections, so use only the pixels near this one
 		float specularRadius = max(40.0 * roughness, 0.01);
 		// A dark pixel can have a large ratio. It must not make a bright pixel brighter.
-		vec2 estimateScale = 1.0 / vec2(luminance(imageLoad(diffuseEstimate, pixel).rgb),
-			luminance(imageLoad(specularEstimate, pixel).rgb));
+		vec2 estimateScale = 1.0 / guide.yz;
 		float normalPower = mix(256.0, 64.0, roughness);
 
 		const float kernel[3] = float[3](0.375, 0.25, 0.0625);
@@ -69,15 +69,15 @@ void main()
 				float cosine = clamp(dot(normal, unpackNormal(otherGeometry.xy)), 0.0, 1.0);
 				float plane = abs(dot(normal, viewRay(texel) * otherGeometry.z - position)) * planeScale;
 				float weight = kernel[abs(x)] * kernel[abs(y)] * exp(-plane);
+				vec3 otherGuide = imageLoad(filterGuide, texel).xyz;
 				vec4 otherDiffuse = imageLoad(inputDiffuse, texel);
 				vec4 otherSpecular = imageLoad(inputSpecular, texel);
 				vec2 difference = abs(vec2(luminance(otherDiffuse.rgb), luminance(otherSpecular.rgb)) - brightness);
 				float radius = length(vec2(offset)) / specularRadius;
-				float roughnessDifference = abs(getRoughness(texel) - roughness);
+				float roughnessDifference = abs(otherGuide.x - roughness);
 				vec2 weights = weight * exp(-difference * lightScale) * vec2(pow(cosine, 64.0),
 					pow(cosine, normalPower) * exp(-0.5 * radius * radius - 10.0 * roughnessDifference));
-				weights *= min(vec2(luminance(imageLoad(diffuseEstimate, texel).rgb),
-					luminance(imageLoad(specularEstimate, texel).rgb)) * estimateScale, vec2(1.0));
+				weights *= min(otherGuide.yz * estimateScale, vec2(1.0));
 				diffuse += otherDiffuse * vec4(vec3(weights.x), weights.x * weights.x);
 				specular += otherSpecular * vec4(vec3(weights.y), weights.y * weights.y);
 				weightSum += weights;

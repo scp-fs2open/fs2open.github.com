@@ -12,6 +12,9 @@ layout(set = 1, binding = 14, rgba16f) uniform writeonly image2D specularEstimat
 // bounces, the composite image already contains the ambient light and the environment light. With bounces, the composite
 // image contains only the emissive light, and the paths find the other light.
 
+// The local lights that a bounce can use
+#define MAX_BOUNCE_LIGHTS 16u
+
 struct Reservoir {
 	vec3 diffuse; // The light without a shadow
 	vec3 specular;
@@ -73,15 +76,29 @@ float traceShadow(RtSurface surface, vec3 direction, float distance)
 
 // Selects one light for each ray. The probability of a light is in proportion to its brightness without a shadow, so
 // only the shadows, the colors and the light size cause noise.
-void directLight(RtSurface surface, PtMaterial material, mat3 basis, vec3 localView, uvec2 seed, inout uint dimension,
-	out vec3 diffuse, out vec3 specular)
+//
+// maxLocalLights limits the time in a scene with many lights. If there are more local lights, this function uses a random
+// part of them, and increases their weight. The mean result is the same.
+void directLight(RtSurface surface, PtMaterial material, mat3 basis, vec3 localView, uint maxLocalLights, uvec2 seed,
+	inout uint dimension, out vec3 diffuse, out vec3 specular)
 {
 	diffuse = vec3(0.0);
 	specular = vec3(0.0);
 	Reservoir selected;
 	selected.weightSum = 0.0;
-	for (uint i = 0u; i < lightCount; ++i) {
+	uint localLights = lightCount - directionalCount;
+	uint localSamples = min(localLights, maxLocalLights);
+	float interval = float(localLights) / float(max(localSamples, 1u));
+	for (uint n = 0u; n < directionalCount + localSamples; ++n) {
 		vec3 random = ptRandom(uvec3(seed, dimension++));
+		uint i = n;
+		float lightScale = 1.0;
+		if (localSamples < localLights && n >= directionalCount) {
+			// One light from each interval of the list
+			float offset = (float(n - directionalCount) + ptRandom(uvec3(seed, dimension++)).x) * interval;
+			i = directionalCount + min(uint(offset), localLights - 1u);
+			lightScale = interval;
+		}
 		PtLightSample lightSample = ptSampleLight(rtLights[i], surface.position, random.xy);
 		if (lightSample.intensity <= 0.0 || dot(lightSample.direction, surface.geometricNormal) <= 0.0) {
 			continue;
@@ -89,7 +106,7 @@ void directLight(RtSurface surface, PtMaterial material, mat3 basis, vec3 localV
 		vec3 lightDiffuse;
 		vec3 lightSpecular;
 		ptEvalPathBrdfParts(material, localView, lightSample.direction * basis, lightDiffuse, lightSpecular);
-		vec3 color = rtLights[i].color * lightSample.intensity;
+		vec3 color = rtLights[i].color * lightSample.intensity * lightScale;
 		float weight = luminance((lightDiffuse + lightSpecular) * color);
 		if (weight <= 0.0) {
 			continue;
@@ -160,7 +177,7 @@ Reflected traceLight(RtSurface surface, vec3 direction, uvec2 seed)
 	PtMaterial material = getMaterial(surface);
 	mat3 basis = ptBasis(material.normal);
 	vec3 localView = ptLocalView(-direction * basis);
-	directLight(surface, material, basis, localView, seed, dimension, result.diffuse, result.specular);
+	directLight(surface, material, basis, localView, lightCount, seed, dimension, result.diffuse, result.specular);
 
 	// The parts of the light from the first bounce that the surface reflects to the viewer
 	vec3 firstDiffuse = vec3(0.0);
@@ -213,7 +230,8 @@ Reflected traceLight(RtSurface surface, vec3 direction, uvec2 seed)
 		material = getMaterial(surface);
 		basis = ptBasis(material.normal);
 		localView = ptLocalView(-direction * basis);
-		directLight(surface, material, basis, localView, seed, dimension, diffuse, specular);
+		directLight(surface, material, basis, localView, test == TEST_ALL_LIGHTS ? lightCount : MAX_BOUNCE_LIGHTS, seed,
+			dimension, diffuse, specular);
 		vec3 light = throughput * (diffuse + specular + (useGlowMaps != 0u ? surface.emissive : vec3(0.0)));
 		result.diffuse += firstDiffuse * light;
 		result.specular += firstSpecular * light;

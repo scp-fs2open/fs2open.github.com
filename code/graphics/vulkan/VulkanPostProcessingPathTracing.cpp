@@ -20,6 +20,7 @@
 #include "parse/encrypt.h"
 #include "render/3d.h"
 #include "starfield/starfield.h"
+#include "tracing/tracing.h"
 
 namespace graphics::vulkan {
 
@@ -59,6 +60,8 @@ struct PathTracingData {
 	float shadowBiasMax;
 	uint32_t denoise;
 	uint32_t previousLightCount;
+	uint32_t directionalCount;
+	uint32_t padding[3];
 };
 static_assert(sizeof(PathTracingData) <= PostProcessContext::SCRATCH_UBO_SLOT_SIZE);
 
@@ -380,7 +383,7 @@ void VulkanPathTracing::execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>
 		updateKey(camera, lights, ambient, environment);
 	}
 
-	PathTracingData data;
+	PathTracingData data = {};
 	data.camera = camera;
 	data.ambientLight = {{{ambient.xyz.x, ambient.xyz.y, ambient.xyz.z, 0.0f}}};
 	const vec3d& forward = Eye_matrix.vec.fvec;
@@ -391,6 +394,8 @@ void VulkanPathTracing::execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>
 	data.cullMask = getCameraRayCullMask();
 	data.shadowCullMask = SHADOW_RAY_CULL_MASK_EXCLUDE_VIEWER_HULL; // the mask of the main scene
 	data.lightCount = static_cast<uint32_t>(lights.size());
+	data.directionalCount = static_cast<uint32_t>(std::count_if(lights.begin(), lights.end(),
+		[](const RtLight& light) { return light.type == LT_DIRECTIONAL; }));
 	data.sampleCount = static_cast<uint32_t>(direct ? std::clamp(settings.light_rays, 1, PATH_TRACING_MAX_LIGHT_RAYS)
 													: std::clamp(settings.samples, 1, PATH_TRACING_MAX_SAMPLES));
 	if (accumulate) {
@@ -496,8 +501,11 @@ void VulkanPathTracing::execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>
 	cmd.bindPipeline(vk::PipelineBindPoint::eCompute, m_pipeline);
 	cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, m_pipelineLayout.get(), VulkanBindlessTable::SET_INDEX,
 		sets, nullptr);
-	cmd.dispatch((m_output.width + WORKGROUP_SIZE - 1) / WORKGROUP_SIZE,
-		(m_output.height + WORKGROUP_SIZE - 1) / WORKGROUP_SIZE, 1);
+	{
+		TRACE_SCOPE(tracing::PathTracing);
+		cmd.dispatch((m_output.width + WORKGROUP_SIZE - 1) / WORKGROUP_SIZE,
+			(m_output.height + WORKGROUP_SIZE - 1) / WORKGROUP_SIZE, 1);
+	}
 
 	if (m_denoise) {
 		m_denoiser.execute(cmd, camera, data.pixelAngle, m_output.view);
