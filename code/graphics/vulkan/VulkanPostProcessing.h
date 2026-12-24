@@ -589,6 +589,10 @@ float getRtPixelAngle(const vk::Viewport& viewport);
 // The objects that the camera of the main scene can see
 uint32_t getCameraRayCullMask();
 
+// Copies data for a shader storage buffer to a buffer of the current frame. Creates the buffer if necessary. Without data,
+// the buffer contains zeros, because a descriptor must be valid.
+vk::DescriptorBufferInfo uploadStorageData(gr_buffer_handle& buffer, const void* data, size_t bytes);
+
 // Copies the lights to a buffer of the current frame. Creates the buffer if necessary. It contains at least one light.
 vk::DescriptorBufferInfo uploadRtLights(gr_buffer_handle& buffer, const SCP_vector<RtLight>& lights);
 
@@ -804,6 +808,7 @@ private:
 	vk::UniqueDescriptorSetLayout m_setLayout;
 	vk::UniquePipelineLayout m_pipelineLayout;
 	gr_buffer_handle m_lightBuffer;
+	gr_buffer_handle m_gridBuffer; // See LightGrid
 	bool m_failed = false;
 
 	// From prepare(). The set is null if execute() must do nothing.

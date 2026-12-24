@@ -7,6 +7,9 @@ layout(set = 1, binding = 11, rgba16f) uniform writeonly image2D noisyDiffuse;
 layout(set = 1, binding = 12, rgba16f) uniform writeonly image2D noisySpecular;
 layout(set = 1, binding = 13, rgba16f) uniform writeonly image2D diffuseEstimate;
 layout(set = 1, binding = 14, rgba16f) uniform writeonly image2D specularEstimate;
+layout(set = 1, binding = 15, std430) readonly buffer LightGridData {
+	uint gridData[];
+};
 
 // The traced light of the main scene. It replaces the raster lights. The raster image gives the surfaces. Without
 // bounces, the composite image already contains the ambient light and the environment light. With bounces, the composite
@@ -22,6 +25,14 @@ struct Reservoir {
 	float distance;
 	float weight;
 	float weightSum;
+};
+
+// The local lights that can reach a surface. The previous lights are those of the last frame.
+struct LightList {
+	uint first; // in gridData
+	uint count;
+	uint previousCount;
+	bool all; // The surface has no list, so use the complete light list
 };
 
 // The light that a surface reflects to the viewer
@@ -74,31 +85,69 @@ float traceShadow(RtSurface surface, vec3 direction, float distance)
 		distance - surface.positionError, shadowCullMask);
 }
 
+LightList findLights(vec3 position)
+{
+	LightList list = LightList(0u, 0u, 0u, false);
+	vec3 cell = floor((position - gridOrigin.xyz) / gridCellSize);
+	if (any(lessThan(cell, vec3(0.0))) || any(greaterThanEqual(cell, vec3(gridSize.xyz)))) {
+		if (gridLightsOutside != 0u) {
+			list.count = lightCount - directionalCount;
+			list.previousCount = previousLightCount - previousDirectionalCount;
+			list.all = true;
+		}
+		return list;
+	}
+	uvec3 c = uvec3(cell);
+	uint index = 2u * (c.x + gridSize.x * (c.y + gridSize.y * c.z));
+	list.first = gridData[index];
+	list.count = gridData[index + 1u] & 0xffffu;
+	list.previousCount = gridData[index + 1u] >> 16u;
+	return list;
+}
+
+// The index in rtLights of a light in the list. The directional lights are always the first lights.
+uint getLight(LightList list, uint n)
+{
+	if (n < directionalCount) {
+		return n;
+	}
+	return list.all ? n : gridData[list.first + n - directionalCount];
+}
+
+uint getPreviousLight(LightList list, uint n)
+{
+	if (list.all || n < previousDirectionalCount) {
+		return lightCount + n;
+	}
+	return gridData[list.first + list.count + n - previousDirectionalCount];
+}
+
 // Selects one light for each ray. The probability of a light is in proportion to its brightness without a shadow, so
 // only the shadows, the colors and the light size cause noise.
 //
 // maxLocalLights limits the time in a scene with many lights. If there are more local lights, this function uses a random
 // part of them, and increases their weight. The mean result is the same.
-void directLight(RtSurface surface, PtMaterial material, mat3 basis, vec3 localView, uint maxLocalLights, uvec2 seed,
-	inout uint dimension, out vec3 diffuse, out vec3 specular)
+void directLight(RtSurface surface, LightList list, PtMaterial material, mat3 basis, vec3 localView,
+	uint maxLocalLights, uvec2 seed, inout uint dimension, out vec3 diffuse, out vec3 specular)
 {
 	diffuse = vec3(0.0);
 	specular = vec3(0.0);
 	Reservoir selected;
 	selected.weightSum = 0.0;
-	uint localLights = lightCount - directionalCount;
+	uint localLights = list.count;
 	uint localSamples = min(localLights, maxLocalLights);
 	float interval = float(localLights) / float(max(localSamples, 1u));
 	for (uint n = 0u; n < directionalCount + localSamples; ++n) {
 		vec3 random = ptRandom(uvec3(seed, dimension++));
-		uint i = n;
+		uint position = n;
 		float lightScale = 1.0;
 		if (localSamples < localLights && n >= directionalCount) {
 			// One light from each interval of the list
 			float offset = (float(n - directionalCount) + ptRandom(uvec3(seed, dimension++)).x) * interval;
-			i = directionalCount + min(uint(offset), localLights - 1u);
+			position = directionalCount + min(uint(offset), localLights - 1u);
 			lightScale = interval;
 		}
+		uint i = getLight(list, position);
 		PtLightSample lightSample = ptSampleLight(rtLights[i], surface.position, random.xy);
 		if (lightSample.intensity <= 0.0 || dot(lightSample.direction, surface.geometricNormal) <= 0.0) {
 			continue;
@@ -136,7 +185,8 @@ void directLight(RtSurface surface, PtMaterial material, mat3 basis, vec3 localV
 
 // The light from the center of all lights without shadows, and a constant light for the bounces. This has no noise, and
 // it has all detail of the surface.
-void estimateLight(RtSurface surface, vec3 direction, uint first, uint count, out vec3 diffuse, out vec3 specular)
+void estimateLight(RtSurface surface, LightList list, vec3 direction, bool previous, out vec3 diffuse,
+	out vec3 specular)
 {
 	PtMaterial material = getMaterial(surface);
 	mat3 basis = ptBasis(material.normal);
@@ -145,7 +195,9 @@ void estimateLight(RtSurface surface, vec3 direction, uint first, uint count, ou
 	vec3 constant = ambientLight.rgb + 0.05;
 	diffuse = max(surface.albedo, vec3(0.01)) * constant;
 	specular = max(surface.specular, vec3(0.02)) * constant;
-	for (uint i = first; i < first + count; ++i) {
+	uint count = previous ? previousDirectionalCount + list.previousCount : directionalCount + list.count;
+	for (uint n = 0u; n < count; ++n) {
+		uint i = previous ? getPreviousLight(list, n) : getLight(list, n);
 		PtLightSample lightSample =
 			ptSampleLight(rtLights[i], surface.position, vec2(rtLights[i].type == LT_TUBE ? 0.5 : 0.0, 0.0));
 		if (lightSample.intensity <= 0.0 || dot(lightSample.direction, surface.geometricNormal) <= 0.0) {
@@ -168,7 +220,7 @@ float lightChange(vec3 estimate, vec3 previous)
 }
 
 // Traces one path from the surface of the G-buffer. The bounces are those of tracePath() in path-tracing-c.sdr.
-Reflected traceLight(RtSurface surface, vec3 direction, uvec2 seed)
+Reflected traceLight(RtSurface surface, LightList list, vec3 direction, uvec2 seed)
 {
 	Reflected result;
 	result.hitDistance = 0.0;
@@ -177,7 +229,7 @@ Reflected traceLight(RtSurface surface, vec3 direction, uvec2 seed)
 	PtMaterial material = getMaterial(surface);
 	mat3 basis = ptBasis(material.normal);
 	vec3 localView = ptLocalView(-direction * basis);
-	directLight(surface, material, basis, localView, lightCount, seed, dimension, result.diffuse, result.specular);
+	directLight(surface, list, material, basis, localView, lightCount, seed, dimension, result.diffuse, result.specular);
 
 	// The parts of the light from the first bounce that the surface reflects to the viewer
 	vec3 firstDiffuse = vec3(0.0);
@@ -230,8 +282,8 @@ Reflected traceLight(RtSurface surface, vec3 direction, uvec2 seed)
 		material = getMaterial(surface);
 		basis = ptBasis(material.normal);
 		localView = ptLocalView(-direction * basis);
-		directLight(surface, material, basis, localView, test == TEST_ALL_LIGHTS ? lightCount : MAX_BOUNCE_LIGHTS, seed,
-			dimension, diffuse, specular);
+		directLight(surface, findLights(surface.position), material, basis, localView,
+			test == TEST_ALL_LIGHTS ? lightCount : MAX_BOUNCE_LIGHTS, seed, dimension, diffuse, specular);
 		vec3 light = throughput * (diffuse + specular + (useGlowMaps != 0u ? surface.emissive : vec3(0.0)));
 		result.diffuse += firstDiffuse * light;
 		result.specular += firstSpecular * light;
@@ -251,6 +303,7 @@ void main()
 	RtSurface surface;
 	if (cameraRay(pixel, direction) && fetchSurface(pixel, direction, surface)) {
 		bool accumulate = test != TEST_NONE;
+		LightList list = findLights(surface.position);
 		vec4 sum = accumulate && firstSample != 0u ? imageLoad(accumulation, pixel) : vec4(0.0);
 		vec3 diffuseSum = vec3(0.0);
 		vec3 specularSum = vec3(0.0);
@@ -258,7 +311,7 @@ void main()
 		uint pixelSeed = uint(pixel.x) | (uint(pixel.y) << 16u);
 		for (uint i = 0u; i < sampleCount; ++i) {
 			uint index = firstSample + i;
-			Reflected reflected = traceLight(surface, direction, uvec2(pixelSeed, index));
+			Reflected reflected = traceLight(surface, list, direction, uvec2(pixelSeed, index));
 			vec3 light = reflected.diffuse + reflected.specular;
 			if (any(isnan(light)) || any(isinf(light))) {
 				atomicAdd(counters[COUNTER_NOT_FINITE], 1u);
@@ -276,8 +329,8 @@ void main()
 			vec3 specular;
 			vec3 previousDiffuse;
 			vec3 previousSpecular;
-			estimateLight(surface, direction, 0u, lightCount, diffuse, specular);
-			estimateLight(surface, direction, lightCount, previousLightCount, previousDiffuse, previousSpecular);
+			estimateLight(surface, list, direction, false, diffuse, specular);
+			estimateLight(surface, list, direction, true, previousDiffuse, previousSpecular);
 			imageStore(diffuseEstimate, pixel, vec4(diffuse, lightChange(diffuse, previousDiffuse)));
 			imageStore(specularEstimate, pixel, vec4(specular, lightChange(specular, previousSpecular)));
 			imageStore(noisyDiffuse, pixel, vec4(min(diffuseSum * scale / diffuse, vec3(65000.0)), 0.0));

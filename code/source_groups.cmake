@@ -649,6 +649,8 @@ if (FSO_BUILD_WITH_VULKAN)
 		graphics/vulkan/VulkanDraw.cpp
 		graphics/vulkan/VulkanDraw.h
 		graphics/vulkan/VulkanDrawAPI.cpp
+		graphics/vulkan/VulkanLightGrid.cpp
+		graphics/vulkan/VulkanLightGrid.h
 		graphics/vulkan/VulkanMemory.cpp
 		graphics/vulkan/VulkanMemory.h
 		graphics/vulkan/VulkanOpenXR.cpp

@@ -5,6 +5,7 @@
 #include "VulkanBuffer.h"
 #include "VulkanDeletionQueue.h"
 #include "VulkanDescriptorManager.h"
+#include "VulkanLightGrid.h"
 #include "VulkanPipeline.h"
 #include "VulkanRaytracing.h"
 #include "VulkanState.h"
@@ -61,7 +62,11 @@ struct PathTracingData {
 	uint32_t denoise;
 	uint32_t previousLightCount;
 	uint32_t directionalCount;
-	uint32_t padding[3];
+	uint32_t previousDirectionalCount;
+	uint32_t gridLightsOutside;
+	float gridCellSize;
+	vec4 gridOrigin;
+	std::array<uint32_t, 4> gridSize;
 };
 static_assert(sizeof(PathTracingData) <= PostProcessContext::SCRATCH_UBO_SLOT_SIZE);
 
@@ -74,6 +79,12 @@ uint32_t hashValues(const SCP_vector<T>& values)
 bool isPowerOfTwo(uint32_t value)
 {
 	return value != 0 && (value & (value - 1)) == 0;
+}
+
+uint32_t countDirectionalLights(const SCP_vector<RtLight>& lights)
+{
+	return static_cast<uint32_t>(std::count_if(lights.begin(), lights.end(),
+		[](const RtLight& light) { return light.type == LT_DIRECTIONAL; }));
 }
 
 } // namespace
@@ -98,9 +109,11 @@ void VulkanPathTracing::shutdown()
 	if (m_counterAllocation.isValid()) {
 		m_ctx->memoryManager->freeAllocation(m_counterAllocation);
 	}
-	if (m_lightBuffer.isValid()) {
-		getBufferManager()->deleteBuffer(m_lightBuffer);
-		m_lightBuffer = gr_buffer_handle::invalid();
+	for (auto* buffer : {&m_lightBuffer, &m_gridBuffer}) {
+		if (buffer->isValid()) {
+			getBufferManager()->deleteBuffer(*buffer);
+			*buffer = gr_buffer_handle::invalid();
+		}
 	}
 	m_pipelineLayout.reset();
 	m_setLayout.reset();
@@ -114,7 +127,7 @@ bool VulkanPathTracing::createLayouts()
 		return true;
 	}
 
-	const std::array<vk::DescriptorType, 15> types = {
+	const std::array<vk::DescriptorType, 16> types = {
 		vk::DescriptorType::eStorageImage,
 		vk::DescriptorType::eUniformBuffer,
 		vk::DescriptorType::eAccelerationStructureKHR,
@@ -130,6 +143,7 @@ bool VulkanPathTracing::createLayouts()
 		vk::DescriptorType::eStorageImage,
 		vk::DescriptorType::eStorageImage,
 		vk::DescriptorType::eStorageImage,
+		vk::DescriptorType::eStorageBuffer,
 	};
 	std::array<vk::DescriptorSetLayoutBinding, types.size()> bindings;
 	for (uint32_t i = 0; i < bindings.size(); ++i) {
@@ -394,8 +408,7 @@ void VulkanPathTracing::execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>
 	data.cullMask = getCameraRayCullMask();
 	data.shadowCullMask = SHADOW_RAY_CULL_MASK_EXCLUDE_VIEWER_HULL; // the mask of the main scene
 	data.lightCount = static_cast<uint32_t>(lights.size());
-	data.directionalCount = static_cast<uint32_t>(std::count_if(lights.begin(), lights.end(),
-		[](const RtLight& light) { return light.type == LT_DIRECTIONAL; }));
+	data.directionalCount = countDirectionalLights(lights);
 	data.sampleCount = static_cast<uint32_t>(direct ? std::clamp(settings.light_rays, 1, PATH_TRACING_MAX_LIGHT_RAYS)
 													: std::clamp(settings.samples, 1, PATH_TRACING_MAX_SAMPLES));
 	if (accumulate) {
@@ -432,9 +445,20 @@ void VulkanPathTracing::execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>
 			allLights.push_back(light);
 		}
 		data.previousLightCount = static_cast<uint32_t>(m_previousLights.size());
+		data.previousDirectionalCount = countDirectionalLights(m_previousLights);
 		m_previousLights = lights;
 		m_previousOrigin = Shadow_rt_tlas_origin;
 	}
+
+	// The reference reads all lights, so that it is also a check of the grid
+	LightGrid grid;
+	if (direct) {
+		grid = buildLightGrid(allLights, lights.size());
+	}
+	data.gridLightsOutside = grid.lightsOutside ? 1 : 0;
+	data.gridCellSize = grid.cellSize;
+	data.gridOrigin = {{{grid.origin.xyz.x, grid.origin.xyz.y, grid.origin.xyz.z, 0.0f}}};
+	std::copy(grid.size.begin(), grid.size.end(), data.gridSize.begin());
 
 	auto* descriptorMgr = getDescriptorManager();
 	const uint32_t frame = descriptorMgr->getCurrentFrame();
@@ -465,10 +489,12 @@ void VulkanPathTracing::execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>
 		m_ctx->scratchRing.alloc(frame, &data, sizeof(data)), sizeof(data));
 	const vk::DescriptorBufferInfo counterInfo(m_counterBuffer, frame * COUNTER_REGION_SIZE, COUNTER_REGION_SIZE);
 	const vk::DescriptorBufferInfo lightInfo = uploadRtLights(m_lightBuffer, allLights);
+	const vk::DescriptorBufferInfo gridInfo =
+		uploadStorageData(m_gridBuffer, grid.data.data(), grid.data.size() * sizeof(uint32_t));
 	const vk::AccelerationStructureKHR tlas = raytracing->getTlasForShaderBinding();
 	const vk::WriteDescriptorSetAccelerationStructureKHR tlasInfo(1, &tlas);
 
-	const std::array<vk::WriteDescriptorSet, 15> writes = {{
+	const std::array<vk::WriteDescriptorSet, 16> writes = {{
 		{m_passSet, 0, 0, 1, vk::DescriptorType::eStorageImage, &accumulationInfo},
 		{m_passSet, 1, 0, 1, vk::DescriptorType::eUniformBuffer, nullptr, &uniformInfo},
 		{m_passSet, 2, 0, 1, vk::DescriptorType::eAccelerationStructureKHR, nullptr, nullptr, nullptr, &tlasInfo},
@@ -484,6 +510,7 @@ void VulkanPathTracing::execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>
 		{m_passSet, 12, 0, 1, vk::DescriptorType::eStorageImage, &denoiserInfos[1]},
 		{m_passSet, 13, 0, 1, vk::DescriptorType::eStorageImage, &denoiserInfos[2]},
 		{m_passSet, 14, 0, 1, vk::DescriptorType::eStorageImage, &denoiserInfos[3]},
+		{m_passSet, 15, 0, 1, vk::DescriptorType::eStorageBuffer, nullptr, &gridInfo},
 	}};
 	m_ctx->device.updateDescriptorSets(writes, nullptr);
 

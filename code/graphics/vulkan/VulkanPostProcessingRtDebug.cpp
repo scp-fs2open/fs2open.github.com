@@ -154,17 +154,27 @@ uint32_t getCameraRayCullMask()
 	return CAMERA_RAY_CULL_MASK | ((Viewer_mode & VM_TOPDOWN) != 0 ? TLAS_MASK_VIEWER_HULL : 0u);
 }
 
-vk::DescriptorBufferInfo uploadRtLights(gr_buffer_handle& buffer, const SCP_vector<RtLight>& lights)
+vk::DescriptorBufferInfo uploadStorageData(gr_buffer_handle& buffer, const void* data, size_t bytes)
 {
-	const RtLight none;
-	const size_t bytes = std::max<size_t>(lights.size(), 1) * sizeof(RtLight);
+	const std::array<uint32_t, 4> none = {};
+	if (bytes == 0) {
+		data = none.data();
+		bytes = sizeof(none);
+	}
 
 	auto* bufferMgr = getBufferManager();
 	if (!buffer.isValid()) {
 		buffer = bufferMgr->createBuffer(BufferType::Uniform, BufferUsageHint::Dynamic);
 	}
-	bufferMgr->updateBufferData(buffer, bytes, lights.empty() ? &none : lights.data());
+	bufferMgr->updateBufferData(buffer, bytes, data);
 	return {bufferMgr->getVkBuffer(buffer), bufferMgr->getFrameBaseOffset(buffer), bytes};
+}
+
+vk::DescriptorBufferInfo uploadRtLights(gr_buffer_handle& buffer, const SCP_vector<RtLight>& lights)
+{
+	const RtLight none;
+	return lights.empty() ? uploadStorageData(buffer, &none, sizeof(none))
+						  : uploadStorageData(buffer, lights.data(), lights.size() * sizeof(RtLight));
 }
 
 vk::ImageView VulkanRtDebug::outputView() const
