@@ -109,6 +109,11 @@ extern void light_add_cone(const vec3d * pos, const vec3d * dir, float angle, fl
 extern void light_add_cone(const vec3d * pos, const vec3d * dir, float angle, float inner_angle, bool dual_cone, float r1, float r2, float intensity, float r, float g, float b, const float source_radius = 0.0f);
 
 
+// The factor that the deferred renderers apply to the intensity of a light.
+// Earlier versions drew each light volume two times, so mods adjusted their point, cone and tube lights to twice the
+// brightness. This factor keeps that brightness, unless game_settings.tbl sets "$Boost deferred local lights:" to NO.
+float light_get_deferred_boost(Light_Type type);
+
 extern void light_rotate_all();
 
 // Same as above only does RGB.
