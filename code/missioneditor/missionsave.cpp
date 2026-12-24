@@ -2446,19 +2446,18 @@ int Fred_mission_save::save_messages()
 // The old file moves aside first because Windows can't rename a file over an existing one
 static bool replace_mission_file(const char* savepath, const char* pathname, bool keep_backup)
 {
-	char old_name[MAX_PATH_LEN];
-	strcpy_s(old_name, pathname);
-
+	SCP_string old_path = pathname;
 	if (keep_backup) {
 		// drop extension
-		auto ext_ch = strrchr(old_name, '.');
-		if (ext_ch != nullptr)
-			*ext_ch = 0;
-
-		strcat_s(old_name, ".bak");
+		const auto ext_pos = old_path.rfind('.');
+		if (ext_pos != SCP_string::npos) {
+			old_path.erase(ext_pos);
+		}
+		old_path += ".bak";
 	} else {
-		strcat_s(old_name, ".old");
+		old_path += ".saving";
 	}
+	const char* old_name = old_path.c_str();
 
 #ifdef _WIN32
 	cf_attrib(pathname, 0, FILE_ATTRIBUTE_READONLY, CF_TYPE_MISSIONS);
