@@ -734,6 +734,7 @@ void LabUi::build_path_tracing_controls()
 		TextUnformatted("The image becomes better while the scene, the subsystems and the camera do not move.");
 		changed |= SliderInt("Path Tracer Samples per Frame", &settings.samples, 1, 16);
 		changed |= SliderInt("Path Tracer Bounces", &settings.bounces, 0, 16);
+		changed |= SliderFloat("Path Tracer Ambient Light", &settings.ambient, 0.0f, 2.0f);
 		changed |= Checkbox("Path Tracer Environment Light", &settings.environment);
 		changed |= Checkbox("Path Tracer Glow Map Light", &settings.glow_maps);
 	}

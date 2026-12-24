@@ -692,7 +692,7 @@ private:
 	bool resizeTargets(vk::CommandBuffer cmd);
 	bool createCounters();
 	void collectCounters(uint32_t frame);
-	void updateKey(const RtCamera& camera, const SCP_vector<RtLight>& lights, bool environment);
+	void updateKey(const RtCamera& camera, const SCP_vector<RtLight>& lights, const vec3d& ambient, bool environment);
 
 	static constexpr uint32_t COUNTER_COUNT = 10;
 
@@ -707,7 +707,7 @@ private:
 
 	uint32_t m_samples = 0;             // in the accumulation image
 	uint32_t m_frames = 0;              // that added samples to the image
-	std::array<uint32_t, 6> m_key = {}; // One hash for each part of the scene. See updateKey().
+	std::array<uint32_t, 7> m_key = {}; // One hash for each part of the scene. See updateKey().
 
 	// One region for each frame in flight
 	vk::Buffer m_counterBuffer;

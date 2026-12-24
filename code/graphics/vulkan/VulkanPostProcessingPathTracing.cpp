@@ -12,6 +12,7 @@
 #include "gr_vulkan.h"
 
 #include "bmpman/bmpman.h"
+#include "graphics/light.h"
 #include "graphics/matrix.h"
 #include "graphics/path_tracing.h"
 #include "graphics/shadows.h"
@@ -32,11 +33,13 @@ constexpr double DIFFERENCE_FIXED_POINT = 1048576.0;
 constexpr uint32_t MAX_ACCUMULATED_SAMPLES = 1 << 16;    // The precision of the sum limits this
 constexpr uint32_t MIN_LOGGED_FRAMES = 8; // Images with fewer frames are usual during a movement, so do not log them
 constexpr vk::DeviceSize COUNTER_REGION_SIZE = 256;      // the largest alignment that Vulkan permits
-constexpr std::array<const char*, 6> KEY_NAMES = {"camera", "lights", "objects", "materials", "environment", "settings"};
+constexpr std::array<const char*, 7> KEY_NAMES = {"camera", "lights", "objects", "materials", "environment", "ambient light",
+	"settings"};
 
 // Must match PathTracingData in path-tracing-c.sdr
 struct PathTracingData {
 	RtCamera camera;
+	vec4 ambientLight;
 	uint32_t width;
 	uint32_t height;
 	float pixelAngle;
@@ -241,7 +244,8 @@ void VulkanPathTracing::collectCounters(uint32_t frame)
 }
 
 // Starts a new image if a part of the scene is different from that of the last frame
-void VulkanPathTracing::updateKey(const RtCamera& camera, const SCP_vector<RtLight>& lights, bool environment)
+void VulkanPathTracing::updateKey(const RtCamera& camera, const SCP_vector<RtLight>& lights, const vec3d& ambient,
+	bool environment)
 {
 	const auto* raytracing = getRaytracingManager();
 	const auto& settings = Path_tracing_settings;
@@ -261,6 +265,7 @@ void VulkanPathTracing::updateKey(const RtCamera& camera, const SCP_vector<RtLig
 		raytracing->getInstanceHash(),
 		raytracing->getRecordHash(),
 		hash_fnv1a(environmentValues.data(), sizeof(environmentValues)),
+		hash_fnv1a(&ambient, sizeof(ambient)),
 		hash_fnv1a(settingValues.data(), sizeof(settingValues))};
 	if (key == m_key) {
 		return;
@@ -322,10 +327,16 @@ void VulkanPathTracing::execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>
 	// The jitter of the upscaler would start a new image in each frame
 	const vk::Viewport viewport = getStateTracker()->getPixelViewport();
 	const RtCamera camera = getRtCamera(viewport);
-	updateKey(camera, lights, environment);
+	vec3d ambient = vmd_zero_vector;
+	if (Path_tracing_settings.test != PathTracingTest::Furnace) {
+		gr_get_ambient_light(&ambient);
+		ambient *= Path_tracing_settings.ambient;
+	}
+	updateKey(camera, lights, ambient, environment);
 
 	PathTracingData data;
 	data.camera = camera;
+	data.ambientLight = {{{ambient.xyz.x, ambient.xyz.y, ambient.xyz.z, 0.0f}}};
 	data.width = m_output.width;
 	data.height = m_output.height;
 	data.pixelAngle = getRtPixelAngle(viewport);

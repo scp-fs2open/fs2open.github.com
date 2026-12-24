@@ -541,6 +541,7 @@ cmdline_parm gr_bindless_debug_arg("-gr_bindless_debug", nullptr, AT_NONE);	// C
 cmdline_parm gr_rt_debug_arg("-gr_rt_debug", "Shows ray tracing hit data: 1 albedo, 2 normal, 3 specular, 4 emissive, 5 factors. Add 10 for the G-buffer, 20 for the difference. 31 to 36 light test, 41 to 46 with shadows, 51 BRDF test", AT_INT); // Cmdline_gr_rt_debug (Vulkan only)
 cmdline_parm gr_path_trace_arg("-gr_path_trace", "Starts the reference path tracer with this number of samples for each frame", AT_INT); // Path_tracing_settings (Vulkan only)
 cmdline_parm gr_path_trace_bounces_arg("-gr_path_trace_bounces", "The maximum number of bounces of the path tracer", AT_INT); // Path_tracing_settings.bounces
+cmdline_parm gr_path_trace_ambient_arg("-gr_path_trace_ambient", "Multiplies the ambient light of the path tracer. 0 gives the physical result", AT_FLOAT); // Path_tracing_settings.ambient
 cmdline_parm gr_path_trace_test_arg("-gr_path_trace_test", "Path tracer test: 1 furnace, 2 direct light, 3 uniform sampling, 4 environment map", AT_INT); // Path_tracing_settings.test
 cmdline_parm gr_sync_validation_arg("-gr_sync_validation", nullptr, AT_NONE); // Cmdline_gr_sync_validation (implies -gr_debug)
 cmdline_parm log_to_stdout_arg("-stdout_log", nullptr, AT_NONE); // Cmdline_log_to_stdout
@@ -2496,6 +2497,10 @@ bool SetCmdlineParams()
 
 	if (gr_path_trace_bounces_arg.found()) {
 		Path_tracing_settings.bounces = std::clamp(gr_path_trace_bounces_arg.get_int(), 0, PATH_TRACING_MAX_BOUNCES);
+	}
+
+	if (gr_path_trace_ambient_arg.found()) {
+		Path_tracing_settings.ambient = std::clamp(gr_path_trace_ambient_arg.get_float(), 0.0f, PATH_TRACING_MAX_AMBIENT);
 	}
 
 	if (gr_path_trace_test_arg.found()) {

@@ -19,6 +19,7 @@ struct path_tracing_settings {
 	bool enabled = false;
 	int bounces = 4; // 0 shows only the direct light
 	int samples = 1; // for each pixel and frame
+	float ambient = 1.0f; // Multiplies the ambient light of the mission. 0 gives the physical result. Needs a bounce.
 	bool environment = true;
 	bool glow_maps = true; // The light of glow maps on other surfaces
 	PathTracingTest test = PathTracingTest::None;
@@ -26,6 +27,7 @@ struct path_tracing_settings {
 
 constexpr int PATH_TRACING_MAX_BOUNCES = 64;
 constexpr int PATH_TRACING_MAX_SAMPLES = 64;
+constexpr float PATH_TRACING_MAX_AMBIENT = 10.0f;
 
 // Session settings. Only the command line and the F3 lab change them.
 extern path_tracing_settings Path_tracing_settings;
