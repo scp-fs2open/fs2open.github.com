@@ -26615,7 +26615,7 @@ void sexp_set_camera_target(int node)
 	//*****Set
 	cam->set_object_target(objp, submodel);
 
-	// <none> or a ship that is gone clears the target
+	// no target (<none>, or a ship that isn't in the mission) clears it
 	const bool has_target = (objp != nullptr);
 
 	Current_sexp_network_packet.start_callback();
