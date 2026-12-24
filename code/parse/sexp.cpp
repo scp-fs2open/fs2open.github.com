@@ -26615,9 +26615,15 @@ void sexp_set_camera_target(int node)
 	//*****Set
 	cam->set_object_target(objp, submodel);
 
+	// <none> or a ship that is gone clears the target
+	const bool has_target = (objp != nullptr);
+
 	Current_sexp_network_packet.start_callback();
-	Current_sexp_network_packet.send_object(objp);
-	Current_sexp_network_packet.send_int(submodel);
+	Current_sexp_network_packet.send_bool(has_target);
+	if (has_target) {
+		Current_sexp_network_packet.send_object(objp);
+		Current_sexp_network_packet.send_int(submodel);
+	}
 	Current_sexp_network_packet.end_callback();
 }
 
@@ -26630,6 +26636,15 @@ void multi_sexp_set_camera_target()
 	camera *cam = sexp_get_set_camera();
 	if (cam == nullptr)
 		return;
+
+	bool has_target;
+	if (!Current_sexp_network_packet.get_bool(has_target)) {
+		return;
+	}
+	if (!has_target) {
+		cam->set_object_target(nullptr, -1);
+		return;
+	}
 
 	const bool has_object = Current_sexp_network_packet.get_object(objp);
 	Current_sexp_network_packet.get_int(submodel);

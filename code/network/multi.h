@@ -102,6 +102,7 @@ class player;
 //                          detonation, pierce detonations and each interval batch have their own), seed their spread
 //                          from the slot, and the 300-child loadout limit counts those slots, whatever the spawn delay;
 //                          a weapon already marked dead spawns no second set of children
+//              12/23/2026 - set-camera-target sexp packets start with a bool for whether there is a target
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64
