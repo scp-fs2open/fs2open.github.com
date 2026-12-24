@@ -857,7 +857,15 @@ void CampaignEditorDialogModel::removeMission(int mission_index)
 	// Check if this is the last mission being removed.
 	const bool was_last_mission = (m_missions.size() == 1);
 
+	const SCP_string removed_filename = m_missions[mission_index].filename;
 	m_missions.erase(m_missions.begin() + mission_index);
+
+	for (auto& mission : m_missions) {
+		auto& branches = mission.branches;
+		branches.erase(std::remove_if(branches.begin(), branches.end(),
+			[&removed_filename](const CampaignBranchData& branch) { return branch.next_mission_name == removed_filename; }),
+			branches.end());
+	}
 
 	// If the last mission was removed from a multiplayer campaign, reset the player count.
 	if (was_last_mission && m_campaign_type != CAMPAIGN_TYPE_SINGLE) {

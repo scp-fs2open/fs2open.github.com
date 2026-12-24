@@ -836,6 +836,10 @@ int EditorViewport::select_object(int cx, int cy) {
 		}
 	}
 
+	if (best < 0) {
+		return -1;
+	}
+
 	if ((Selection_lock && !Objects[best].flags[Object::Object_Flags::Marked]) || Objects[best].flags[Object::Object_Flags::Locked_from_editing]) {
 		return -1;
 	}

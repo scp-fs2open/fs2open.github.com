@@ -1218,6 +1218,15 @@ int Editor::reference_handler(const char* name, sexp_ref_type type, int obj) {
 
 			break;
 
+		case sexp_src::MISSION_CUTSCENE:
+			if (The_mission.cutscenes[n].filename[0] != '\0') {
+				sprintf(text, "mission cutscene \"%s\"", The_mission.cutscenes[n].filename);
+			} else {
+				sprintf(text, "mission cutscene #%d", n);
+			}
+
+			break;
+
 		case sexp_src::DEBRIEFING:
 			sprintf(text, "debriefing #%d", n);
 			break;

@@ -2474,6 +2474,9 @@ int Fred_mission_save::save_mission_file(const char* pathname)
 	save_mission_internal(savepath);
 
 	if (!err) {
+#ifdef _WIN32
+		cf_attrib(pathname, 0, FILE_ATTRIBUTE_READONLY, CF_TYPE_MISSIONS);
+#endif
 		if (save_config.create_bak_file) {
 			char backup_name[MAX_PATH_LEN];
 
@@ -2485,14 +2488,15 @@ int Fred_mission_save::save_mission_file(const char* pathname)
 				*ext_ch = 0;
 
 			strcat_s(backup_name, ".bak");
-#ifdef _WIN32
-			cf_attrib(pathname, 0, FILE_ATTRIBUTE_READONLY, CF_TYPE_MISSIONS);
-#endif
 			cf_delete(backup_name, CF_TYPE_MISSIONS);
 			cf_rename(pathname, backup_name, CF_TYPE_MISSIONS);
-			cf_rename(savepath, pathname, CF_TYPE_MISSIONS);
 		} else {
-			cf_rename(savepath, pathname, CF_TYPE_MISSIONS);
+			// Windows can't rename a file over an existing one
+			cf_delete(pathname, CF_TYPE_MISSIONS);
+		}
+
+		if (cf_rename(savepath, pathname, CF_TYPE_MISSIONS) != CF_RENAME_SUCCESS) {
+			err = -1;
 		}
 	}
 
@@ -2524,7 +2528,9 @@ int Fred_mission_save::save_template_file(const char* pathname)
 	if (!err) {
 		// Templates don't get .bak backups; just overwrite directly
 		cf_delete(pathname, CF_TYPE_MISSIONS);
-		cf_rename(savepath, pathname, CF_TYPE_MISSIONS);
+		if (cf_rename(savepath, pathname, CF_TYPE_MISSIONS) != CF_RENAME_SUCCESS) {
+			err = -1;
+		}
 	}
 
 	return err;
