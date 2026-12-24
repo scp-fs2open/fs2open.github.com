@@ -1705,21 +1705,18 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 			if (optional_string("+Seeker Strength:"))
 			{
 				//heat default seeker strength is 3
-				stuff_float(&wip->seeker_strength);
-				if (wip->seeker_strength > 0)
+				float strength;
+				stuff_float(&strength);
+				if (strength > 0)
 				{
+					wip->seeker_strength = strength;
 					wip->wi_flags.set(Weapon::Info_Flags::Custom_seeker_str);
 				}
 				else
 				{
-					Warning(LOCATION,"Seeker Strength for missile \'%s\' must be greater than zero\nResetting value to default.", wip->name);
-					wip->seeker_strength = 3.0f;
+					Warning(LOCATION, "Seeker Strength for missile '%s' must be greater than zero; the default will be used.", wip->name);
+					wip->wi_flags.remove(Weapon::Info_Flags::Custom_seeker_str);
 				}
-			}
-			else if (first_time)
-			{
-				if(!(wip->wi_flags[Weapon::Info_Flags::Custom_seeker_str]))
-					wip->seeker_strength = 3.0f;
 			}
 
 			if (optional_string("+Target Lead Scaler:"))
@@ -1780,21 +1777,18 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 			if (optional_string("+Seeker Strength:"))
 			{
 				//aspect default seeker strength is 2
-				stuff_float(&wip->seeker_strength);
-				if (wip->seeker_strength > 0)
+				float strength;
+				stuff_float(&strength);
+				if (strength > 0)
 				{
+					wip->seeker_strength = strength;
 					wip->wi_flags.set(Weapon::Info_Flags::Custom_seeker_str);
 				}
 				else
 				{
-					Warning(LOCATION,"Seeker Strength for missile \'%s\' must be greater than zero\nResetting value to default.", wip->name);
-					wip->seeker_strength = 2.0f;
+					Warning(LOCATION, "Seeker Strength for missile '%s' must be greater than zero; the default will be used.", wip->name);
+					wip->wi_flags.remove(Weapon::Info_Flags::Custom_seeker_str);
 				}
-			} 
-			else if (first_time)
-			{
-				if(!(wip->wi_flags[Weapon::Info_Flags::Custom_seeker_str]))
-					wip->seeker_strength = 2.0f;
 			}
 
 			if (optional_string("+Lock FOV:"))
@@ -1966,13 +1960,7 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 
 	if(optional_string("$Free Flight Time:")) {
 		stuff_float(&(wip->free_flight_time));
-	} else if(first_time && wip->is_homing()) {
-		if (subtype == WP_LASER) {
-			wip->free_flight_time = HOMING_DEFAULT_PRIMARY_FREE_FLIGHT_TIME;
-		}
-		else {
-			wip->free_flight_time = HOMING_DEFAULT_FREE_FLIGHT_TIME;
-		}
+		wip->free_flight_time_specified = true;
 	}
 
 	if (optional_string("$Free Flight Speed:")) {
@@ -4945,6 +4933,20 @@ void weapon_post_process_entries()
 		// if detonation range and lifetime range are the same, detonate on expiration
 		if (!fl_near_zero(wi.det_range, 0.01f) && fl_equal(wi.lifetime * wi.max_speed, wi.det_range, 0.01f)) {
 			wi.wi_flags.set(Weapon::Info_Flags::Detonate_on_expiration);
+		}
+
+		// a later table entry can make a weapon homing or change its homing type, so these follow the final one
+		if (!wi.wi_flags[Weapon::Info_Flags::Custom_seeker_str]) {
+			if (wi.wi_flags[Weapon::Info_Flags::Homing_heat]) {
+				wi.seeker_strength = 3.0f;
+			} else if (wi.is_locked_homing()) {
+				wi.seeker_strength = 2.0f;
+			}
+		}
+
+		if (!wi.free_flight_time_specified && wi.is_homing()) {
+			wi.free_flight_time = (wi.subtype == WP_LASER) ? HOMING_DEFAULT_PRIMARY_FREE_FLIGHT_TIME
+														   : HOMING_DEFAULT_FREE_FLIGHT_TIME;
 		}
 	}
 }
@@ -10173,6 +10175,7 @@ void weapon_info::reset()
 	this->acceleration_time = 0.0f;
 	this->vel_inherit_amount = 1.0f;
 	this->free_flight_time = 0.0f;
+	this->free_flight_time_specified = false;
 	this->free_flight_speed_factor = 0.25f;
 	this->gravity_const = 0.0f;
 	this->mass = 1.0f;
