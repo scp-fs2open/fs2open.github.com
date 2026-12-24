@@ -389,10 +389,7 @@ void VulkanDeferredLighting::addRtLight(const light& l, const graphics::deferred
 	if (l.type == Light_Type::Tube) {
 		vm_vec_sub(&out.axis, &l.vec, &l.vec2);
 	} else if (l.type == Light_Type::Cone) {
-		// The raster shader uses vec2 as a direction in view space, which looks along -z
-		vm_vec_copy_scale(&out.axis, &Eye_matrix.vec.rvec, l.vec2.xyz.x);
-		vm_vec_scale_add2(&out.axis, &Eye_matrix.vec.uvec, l.vec2.xyz.y);
-		vm_vec_scale_add2(&out.axis, &Eye_matrix.vec.fvec, -l.vec2.xyz.z);
+		out.axis = l.vec2;
 		out.coneAngle = data.coneAngle;
 		out.coneInnerAngle = data.coneInnerAngle;
 		if (data.dualCone != 0) {
@@ -783,16 +780,12 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoVie
 		return;
 	}
 
-	// The volumes have no face culling, so a light adds two times if the camera is outside its volume. The light test
-	// must have each light one time, so it draws only the faces that point away from the camera. The camera transform
-	// is a mirror, so these are the front faces for Vulkan.
-	vk::Pipeline volumePipeline = lightPipeline;
-	if (lightTest.active) {
-		lightConfig.cullEnabled = true;
-		volumePipeline = pipelineMgr->getPipeline(lightConfig, volLayout);
-		if (!volumePipeline) {
-			return;
-		}
+	// Draw only the faces of a light volume that point away from the camera. Without this, a light adds two times if the
+	// camera is outside its volume. The camera transform is a mirror, so these are the front faces for Vulkan.
+	lightConfig.cullEnabled = true;
+	vk::Pipeline volumePipeline = pipelineMgr->getPipeline(lightConfig, volLayout);
+	if (!volumePipeline) {
+		return;
 	}
 
 	vk::PipelineLayout pipelineLayout = pipelineMgr->getPipelineLayout();

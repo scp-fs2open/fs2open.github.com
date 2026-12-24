@@ -497,6 +497,13 @@ void gr_opengl_deferred_lighting_finish()
 			opengl_draw_full_screen_textured(0.0f, 0.0f, 1.0f, 1.0f);
 			++element_index;
 		}
+
+		// Draw only the faces that point away from the camera. Without this, a light adds two times if the camera is
+		// outside its volume. The camera transform is a mirror, and render targets use a flipped projection.
+		const GLboolean cull = GL_state.CullFace(GL_TRUE);
+		GL_state.FrontFaceValue(gr_screen.rendering_to_texture != -1 ? GL_CW : GL_CCW);
+		GL_state.CullFaceValue(GL_BACK);
+
 		if (!sphere_lights.empty()) {
 			opengl_bind_vertex_layout(vertex_declare, deferred_light_sphere_vbo, deferred_light_sphere_ibo);
 		}
@@ -541,6 +548,7 @@ void gr_opengl_deferred_lighting_finish()
 
 			++element_index;
 		}
+		GL_state.CullFace(cull);
 	}
 
 	gr_end_view_matrix();
