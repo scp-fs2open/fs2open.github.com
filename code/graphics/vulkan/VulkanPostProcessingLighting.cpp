@@ -680,7 +680,11 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoVie
 			ld->dualCone = (l.flags & LF_DUAL_CONE) ? 1 : 0;
 			ld->coneAngle = l.cone_angle;
 			ld->coneInnerAngle = l.cone_inner_angle;
-			ld->coneDir = l.vec2;
+			vec4 cone_dir;
+			cone_dir.xyzw = {l.vec2.xyz.x, l.vec2.xyz.y, l.vec2.xyz.z, 0.0f};
+			vec4 view_dir;
+			vm_vec_transform(&view_dir, &cone_dir, &gr_view_matrix);
+			ld->coneDir = {{{view_dir.xyzw.x, view_dir.xyzw.y, view_dir.xyzw.z}}};
 		}
 		ld->enable_shadows = sphereLightShadowed[sphereIdx] ? 1 : 0;
 		float rad = (Lighting_mode == lighting_mode::COCKPIT)

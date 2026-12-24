@@ -39,7 +39,7 @@ enum class Light_Type : int {
 typedef struct light {
 	Light_Type type;							// What type of light this is
 	vec3d	vec;							// location in world space of a point light or the direction of a directional light or the first point on the tube for a tube light
-	vec3d	vec2;							// second point on a tube light or direction of a cone light
+	vec3d	vec2;							// second point on a tube light or direction of a cone light in world space
 	vec3d	local_vec;						// rotated light vector
 	vec3d	local_vec2;						// rotated 2nd light vector for a tube light
 	float	intensity;						// How bright the light is.
