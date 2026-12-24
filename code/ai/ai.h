@@ -132,6 +132,8 @@ typedef struct ai_class {
 	int		ai_chance_to_use_missiles_on_plr[NUM_SKILL_LEVELS];
 	float	ai_max_aim_update_delay[NUM_SKILL_LEVELS];
 	float	ai_turret_max_aim_update_delay[NUM_SKILL_LEVELS];
+	float	ai_intercept_missile_chance[NUM_SKILL_LEVELS];			// missiles homing on the ship itself
+	float	ai_intercept_wingman_missile_chance[NUM_SKILL_LEVELS];	// missiles homing on a ship of the same wing
 	flagset<AI::Profile_Flags>		ai_profile_flags;		//Holds the state of flags that are set
 	flagset<AI::Profile_Flags>		ai_profile_flags_set;	//Holds which flags are set and which are just left alone
 
@@ -374,6 +376,8 @@ typedef struct ai_info {
 	int		ai_chance_to_use_missiles_on_plr;
 	float	ai_max_aim_update_delay;
 	float	ai_turret_max_aim_update_delay;
+	float	ai_intercept_missile_chance;
+	float	ai_intercept_wingman_missile_chance;
 	flagset<AI::Profile_Flags> ai_profile_flags;	//Holds AI_Profiles flags (possibly overriden by AI class) that actually apply to AI
 
 	ship_subsys*	targeted_subsys;			// Targeted subobject on current target.  NULL if none;
@@ -392,6 +396,7 @@ typedef struct ai_info {
 	vec3d	guard_vec;							//	vector to object being guarded, only used in AIS_GUARD_STATIC submode
 	int		nearest_locked_object;			//	Nearest locked object.
 	float		nearest_locked_distance;		//	Distance to nearest locked object.
+	int		intercept_missile_signature;	//	Signature of the missile this ship is trying to shoot down, or -1
 
 	float		current_target_distance;		// Distance of current target from player
 	int		current_target_is_locked;		// Flag to indicate whether the current target is locked for missile fire
