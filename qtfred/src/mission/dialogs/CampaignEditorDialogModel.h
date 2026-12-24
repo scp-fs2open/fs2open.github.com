@@ -205,7 +205,7 @@ class CampaignEditorDialogModel : public AbstractDialogModel {
 	CampaignFormat m_save_format = CampaignFormat::FSO;
 
 	void initializeData(const char* filename = nullptr);
-	void parseBranchesFromFormula(CampaignMissionData& mission, int formula_index, bool is_loop);
+	void parseBranchesFromFormula(CampaignMissionData& mission, int formula_index, bool is_loop, bool is_fork);
 	void loadAvailableMissions();
 	static void clearCampaignGlobal();
 	void commitWorkingCopyToGlobal();

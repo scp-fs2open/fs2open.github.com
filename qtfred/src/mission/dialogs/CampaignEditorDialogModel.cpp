@@ -125,9 +125,11 @@ void CampaignEditorDialogModel::initializeData(const char* filename)
 			}
 
 			// Parse the SEXP formulas to build the branch data for this mission.
-			parseBranchesFromFormula(dest_mission, source_mission.formula, false);
-			if (source_mission.flags & CMISSION_FLAG_HAS_LOOP) {
-				parseBranchesFromFormula(dest_mission, source_mission.mission_loop_formula, true);
+			parseBranchesFromFormula(dest_mission, source_mission.formula, false, false);
+			const bool has_loop = (source_mission.flags & CMISSION_FLAG_HAS_LOOP) != 0;
+			const bool has_fork = (source_mission.flags & CMISSION_FLAG_HAS_FORK) != 0;
+			if (has_loop || has_fork) {
+				parseBranchesFromFormula(dest_mission, source_mission.mission_loop_formula, has_loop, has_fork);
 			}
 
 			bool anyLoop = false, anyFork = false;
@@ -177,7 +179,7 @@ void CampaignEditorDialogModel::initializeData(const char* filename)
 	_modified = false;
 }
 
-void CampaignEditorDialogModel::parseBranchesFromFormula(CampaignMissionData& mission, int formula_index, bool is_loop)
+void CampaignEditorDialogModel::parseBranchesFromFormula(CampaignMissionData& mission, int formula_index, bool is_loop, bool is_fork)
 {
 	if (formula_index < 0 || stricmp(CTEXT(formula_index), "cond")) {
 		return;
@@ -188,6 +190,7 @@ void CampaignEditorDialogModel::parseBranchesFromFormula(CampaignMissionData& mi
 		auto& new_branch = mission.branches.emplace_back();
 		addBranchIdIfMissing(new_branch);
 		new_branch.is_loop = is_loop;
+		new_branch.is_fork = is_fork;
 
 		// The first part of the branch is the condition SEXP.
 		int condition_sexp = CAR(CAR(branch_sexp));
@@ -196,6 +199,14 @@ void CampaignEditorDialogModel::parseBranchesFromFormula(CampaignMissionData& mi
 		int action_sexp = CADR(CAR(branch_sexp));
 		if (!stricmp(CTEXT(action_sexp), "next-mission")) {
 			new_branch.next_mission_name = CTEXT(CDR(action_sexp));
+
+			// The game ignores case here, but this editor compares the names exactly
+			for (const auto& candidate : Campaign.missions) {
+				if (lcase_equal(new_branch.next_mission_name, candidate.name)) {
+					new_branch.next_mission_name = candidate.name;
+					break;
+				}
+			}
 		} else {
 			// This is an "end-of-campaign" branch, so the name is empty.
 			new_branch.next_mission_name = "";
@@ -206,8 +217,8 @@ void CampaignEditorDialogModel::parseBranchesFromFormula(CampaignMissionData& mi
 		new_branch.sexp_formula = m_tree_ops.loadSexp(condition_sexp);
 	}
 
-	// If this was a loop, find the original cmission to copy the descriptive text.
-	if (is_loop) {
+	// If this was a loop or fork, find the original cmission to copy the descriptive text.
+	if (is_loop || is_fork) {
 		const cmission* source_cmission = nullptr;
 		for (const auto& candidate : Campaign.missions) {
 			if (mission.filename == candidate.name) {
@@ -220,7 +231,7 @@ void CampaignEditorDialogModel::parseBranchesFromFormula(CampaignMissionData& mi
 			// All branches can have loop data. We apply the single
 			// set of metadata from the file to all of them.
 			for (auto& branch : mission.branches) {
-				if (branch.is_loop) {
+				if (branch.is_loop || branch.is_fork) {
 					branch.loop_description =
 						source_cmission->mission_branch_desc ? source_cmission->mission_branch_desc : "";
 					branch.loop_briefing_anim =

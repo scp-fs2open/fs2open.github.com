@@ -2443,6 +2443,32 @@ int Fred_mission_save::save_messages()
 	return err;
 }
 
+// The old file moves aside first because Windows can't rename a file over an existing one
+static bool replace_mission_file(const char* savepath, const char* pathname, bool keep_backup)
+{
+	char old_name[MAX_PATH_LEN];
+	strcpy_s(old_name, keep_backup ? pathname : savepath);
+
+	auto ext_ch = strrchr(old_name, '.');
+	if (ext_ch != nullptr)
+		*ext_ch = 0;
+
+	strcat_s(old_name, ".bak");
+
+	cf_delete(old_name, CF_TYPE_MISSIONS);
+	cf_rename(pathname, old_name, CF_TYPE_MISSIONS);
+
+	if (cf_rename(savepath, pathname, CF_TYPE_MISSIONS) != CF_RENAME_SUCCESS) {
+		cf_rename(old_name, pathname, CF_TYPE_MISSIONS);
+		return false;
+	}
+
+	if (!keep_backup) {
+		cf_delete(old_name, CF_TYPE_MISSIONS);
+	}
+	return true;
+}
+
 int Fred_mission_save::save_mission_file(const char* pathname)
 {
 	char savepath[MAX_PATH_LEN];
@@ -2477,25 +2503,7 @@ int Fred_mission_save::save_mission_file(const char* pathname)
 #ifdef _WIN32
 		cf_attrib(pathname, 0, FILE_ATTRIBUTE_READONLY, CF_TYPE_MISSIONS);
 #endif
-		if (save_config.create_bak_file) {
-			char backup_name[MAX_PATH_LEN];
-
-			strcpy_s(backup_name, pathname);
-
-			// drop extension
-			auto ext_ch = strrchr(backup_name, '.');
-			if (ext_ch != nullptr)
-				*ext_ch = 0;
-
-			strcat_s(backup_name, ".bak");
-			cf_delete(backup_name, CF_TYPE_MISSIONS);
-			cf_rename(pathname, backup_name, CF_TYPE_MISSIONS);
-		} else {
-			// Windows can't rename a file over an existing one
-			cf_delete(pathname, CF_TYPE_MISSIONS);
-		}
-
-		if (cf_rename(savepath, pathname, CF_TYPE_MISSIONS) != CF_RENAME_SUCCESS) {
+		if (!replace_mission_file(savepath, pathname, save_config.create_bak_file)) {
 			err = -1;
 		}
 	}
@@ -2526,9 +2534,8 @@ int Fred_mission_save::save_template_file(const char* pathname)
 	save_mission_internal(savepath);
 
 	if (!err) {
-		// Templates don't get .bak backups; just overwrite directly
-		cf_delete(pathname, CF_TYPE_MISSIONS);
-		if (cf_rename(savepath, pathname, CF_TYPE_MISSIONS) != CF_RENAME_SUCCESS) {
+		// Templates don't get .bak backups
+		if (!replace_mission_file(savepath, pathname, false)) {
 			err = -1;
 		}
 	}
