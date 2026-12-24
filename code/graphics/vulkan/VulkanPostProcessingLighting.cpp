@@ -723,6 +723,14 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoVie
 		return;
 	}
 
+	// Draw only the faces of a light volume that point away from the camera. Without this, a light adds two times if the
+	// camera is outside its volume. The camera transform is a mirror, so these are the front faces for Vulkan.
+	lightConfig.cullEnabled = true;
+	vk::Pipeline volumePipeline = pipelineMgr->getPipeline(lightConfig, volLayout);
+	if (!volumePipeline) {
+		return;
+	}
+
 	vk::PipelineLayout pipelineLayout = pipelineMgr->getPipelineLayout();
 
 	// Begin light accumulation render pass
@@ -864,6 +872,8 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoVie
 			++lightIdx;
 		}
 	}
+
+	cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, volumePipeline);
 
 	// Draw sphere lights (point + cone)
 	if (!sphere_lights.empty()) {
