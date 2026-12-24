@@ -4,6 +4,7 @@
 #include <globalincs/globals.h>
 #include <mission/util.h>
 
+#include <ui/util/set_text.h>
 #include <ui/util/SignalBlockers.h>
 
 namespace fso::fred::dialogs {
@@ -109,20 +110,20 @@ void CustomWingNamesDialog::updateUi() {
 	util::SignalBlockers blockers(this);
 
 	// Update starting wings
-	ui->startingWing_1->setText(_model->getStartingWing(0).c_str());
-	ui->startingWing_2->setText(_model->getStartingWing(1).c_str());
-	ui->startingWing_3->setText(_model->getStartingWing(2).c_str());
+	util::set_text_if_changed(ui->startingWing_1, _model->getStartingWing(0).c_str());
+	util::set_text_if_changed(ui->startingWing_2, _model->getStartingWing(1).c_str());
+	util::set_text_if_changed(ui->startingWing_3, _model->getStartingWing(2).c_str());
 
 	// Update squadron wings
-	ui->squadronWing_1->setText(_model->getSquadronWing(0).c_str());
-	ui->squadronWing_2->setText(_model->getSquadronWing(1).c_str());
-	ui->squadronWing_3->setText(_model->getSquadronWing(2).c_str());
-	ui->squadronWing_4->setText(_model->getSquadronWing(3).c_str());
-	ui->squadronWing_5->setText(_model->getSquadronWing(4).c_str());
+	util::set_text_if_changed(ui->squadronWing_1, _model->getSquadronWing(0).c_str());
+	util::set_text_if_changed(ui->squadronWing_2, _model->getSquadronWing(1).c_str());
+	util::set_text_if_changed(ui->squadronWing_3, _model->getSquadronWing(2).c_str());
+	util::set_text_if_changed(ui->squadronWing_4, _model->getSquadronWing(3).c_str());
+	util::set_text_if_changed(ui->squadronWing_5, _model->getSquadronWing(4).c_str());
 
 	// Update dogfight wings
-	ui->dogfightWing_1->setText(_model->getTvTWing(0).c_str());
-	ui->dogfightWing_2->setText(_model->getTvTWing(1).c_str());
+	util::set_text_if_changed(ui->dogfightWing_1, _model->getTvTWing(0).c_str());
+	util::set_text_if_changed(ui->dogfightWing_2, _model->getTvTWing(1).c_str());
 }
 
 void CustomWingNamesDialog::startingWingChanged(const QString & str, int index) {

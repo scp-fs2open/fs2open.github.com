@@ -82,6 +82,7 @@ ai_goal_list Ai_goal_list[] = {
 	{ "Attack",					AI_GOAL_CHASE_WING,			0 },	// duplicate needed because we can no longer use bitwise operators
 	{ "Attack any ship",		AI_GOAL_CHASE_ANY,			0 },
 	{ "Attack ship class",		AI_GOAL_CHASE_SHIP_CLASS,	0 },
+	{ "Attack ship type",		AI_GOAL_CHASE_SHIP_TYPE,	0 },
 	{ "Guard",					AI_GOAL_GUARD,				0 },
 	{ "Guard",					AI_GOAL_GUARD_WING,			0 },	// duplicate needed because we can no longer use bitwise operators
 	{ "Disable ship",			AI_GOAL_DISABLE_SHIP,		0 },
@@ -1296,9 +1297,11 @@ int Editor::reference_handler(const char* name, sexp_ref_type type, int obj) {
 		sprintf(msg, "Ship \"%s\" is a reinforcement unit.\n"
 			"Do you want to delete it anyway?", name);
 
-		_lastActiveViewport->dialogProvider->showButtonDialog(DialogType::Error, "Error", msg, { DialogButton::Ok });
-		r = 0; // TODO: Make this a Yes/No choice once we have a generic dialog interface
-		if (r == 0) {
+		auto button = _lastActiveViewport->dialogProvider->showButtonDialog(DialogType::Warning,
+			"Warning",
+			msg,
+			{ DialogButton::Yes, DialogButton::No });
+		if (button != DialogButton::Yes) {
 			if (obj >= 0) {
 				unmarkObject(obj);
 			}

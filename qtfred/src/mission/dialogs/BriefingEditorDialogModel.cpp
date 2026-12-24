@@ -105,7 +105,7 @@ bool BriefingEditorDialogModel::apply()
 	}
 
 	Mission_music[SCORE_BRIEFING] = _briefingMusicIndex - 1;
-	strcpy_s(The_mission.substitute_briefing_music_name, _subBriefingMusic.c_str());
+	SCP_truncate_copy(The_mission.substitute_briefing_music_name, _subBriefingMusic);
 
 	if (query_modified()) {
 		_editor->missionChanged();

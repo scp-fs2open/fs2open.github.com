@@ -2,6 +2,7 @@
 #include <QShortcut>
 #include "MissionCutscenesDialog.h"
 
+#include "ui/util/set_text.h"
 #include "ui/util/SignalBlockers.h"
 #include "mission/util.h"
 #include "ui_MissionCutscenesDialog.h"
@@ -93,7 +94,7 @@ void MissionCutscenesDialog::updateUi()
 
 	auto& cutscene = _model->getCurrentCutscene();
 
-	ui->cutsceneFilename->setText(QString::fromUtf8(cutscene.filename));
+	util::set_text_if_changed(ui->cutsceneFilename, QString::fromUtf8(cutscene.filename));
 	ui->cutsceneTypeCombo->setCurrentIndex(cutscene.type);
 
 	ui->cutsceneTypeCombo->setEnabled(true);

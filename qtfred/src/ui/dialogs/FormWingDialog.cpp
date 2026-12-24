@@ -4,6 +4,7 @@
 #include "FormWingDialog.h"
 
 #include "ui_FormWingDialog.h"
+#include "ui/util/set_text.h"
 
 namespace fso {
 namespace fred {
@@ -24,7 +25,7 @@ FormWingDialog::~FormWingDialog() {
 
 }
 void FormWingDialog::updateUI() {
-	ui->nameEdit->setText(QString::fromStdString(_model->getName()));
+	util::set_text_if_changed(ui->nameEdit, QString::fromStdString(_model->getName()));
 }
 void FormWingDialog::nameTextChanged(const QString& newText) {
 	_model->setName(newText.toStdString());

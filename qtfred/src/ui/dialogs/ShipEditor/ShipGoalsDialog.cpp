@@ -208,13 +208,23 @@ void ShipGoalsDialog::updateUi()
 			default:
 				break;
 			}
-			// for goals that deal with ship classes
+			// for goals that deal with ship classes and types
 			switch (mode) {
 			case AI_GOAL_CHASE_SHIP_CLASS:
 				int j;
 				for (j = 0; j < ship_info_size(); j++) {
 					objects[i]->addItem(Ship_info[j].name, QVariant(int(j | TYPE_SHIP_CLASS)));
 					if (_model->getObject(i) == (j | TYPE_SHIP_CLASS))
+						objects[i]->setCurrentIndex(j);
+				}
+				priority[i]->setEnabled(true);
+				priority[i]->setValue(_model->getPriority(i));
+
+				break;
+			case AI_GOAL_CHASE_SHIP_TYPE:
+				for (j = 0; j < static_cast<int>(Ship_types.size()); j++) {
+					objects[i]->addItem(Ship_types[j].name, QVariant(int(j | TYPE_SHIP_TYPE)));
+					if (_model->getObject(i) == (j | TYPE_SHIP_TYPE))
 						objects[i]->setCurrentIndex(j);
 				}
 				priority[i]->setEnabled(true);

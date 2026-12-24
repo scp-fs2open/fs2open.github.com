@@ -2,6 +2,7 @@
 #include <QShortcut>
 #include "MissionGoalsDialog.h"
 
+#include "ui/util/set_text.h"
 #include "ui/util/SignalBlockers.h"
 #include "mission/util.h"
 #include "ui_MissionGoalsDialog.h"
@@ -98,8 +99,8 @@ void MissionGoalsDialog::updateUi()
 
 	auto& goal = _model->getCurrentGoal();
 
-	ui->goalName->setText(QString::fromUtf8(goal.name.c_str()));
-	ui->goalDescription->setText(QString::fromUtf8(goal.message.c_str()));
+	util::set_text_if_changed(ui->goalName, QString::fromUtf8(goal.name.c_str()));
+	util::set_text_if_changed(ui->goalDescription, QString::fromUtf8(goal.message.c_str()));
 	ui->goalTypeCombo->setCurrentIndex(goal.type & GOAL_TYPE_MASK);
 	ui->objectiveInvalidCheck->setChecked((goal.type & INVALID_GOAL) != 0);
 	ui->noCompletionMusicCheck->setChecked((goal.type & MGF_NO_MUSIC) != 0);

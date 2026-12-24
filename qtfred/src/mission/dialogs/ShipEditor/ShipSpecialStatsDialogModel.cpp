@@ -150,7 +150,9 @@ bool ShipSpecialStatsDialogModel::apply()
 				}
 				Ships[shipp].special_exp_shockwave_speed = _shockSpeed;
 			}
-			if (_duration) {
+			if (!_deathRoll) {
+				Ships[shipp].special_exp_deathroll_time = 0;
+			} else if (_duration) {
 				if (_duration < 2) {
 					_duration = 2;
 					_viewport->dialogProvider->showButtonDialog(DialogType::Warning, "Invalid Entry", "Death roll time must be at least 2 milliseconds Setting this to 2 now",
