@@ -2447,14 +2447,23 @@ int Fred_mission_save::save_messages()
 static bool replace_mission_file(const char* savepath, const char* pathname, bool keep_backup)
 {
 	char old_name[MAX_PATH_LEN];
-	strcpy_s(old_name, keep_backup ? pathname : savepath);
+	strcpy_s(old_name, pathname);
 
-	auto ext_ch = strrchr(old_name, '.');
-	if (ext_ch != nullptr)
-		*ext_ch = 0;
+	if (keep_backup) {
+		// drop extension
+		auto ext_ch = strrchr(old_name, '.');
+		if (ext_ch != nullptr)
+			*ext_ch = 0;
 
-	strcat_s(old_name, ".bak");
+		strcat_s(old_name, ".bak");
+	} else {
+		strcat_s(old_name, ".old");
+	}
 
+#ifdef _WIN32
+	cf_attrib(pathname, 0, FILE_ATTRIBUTE_READONLY, CF_TYPE_MISSIONS);
+	cf_attrib(old_name, 0, FILE_ATTRIBUTE_READONLY, CF_TYPE_MISSIONS);
+#endif
 	cf_delete(old_name, CF_TYPE_MISSIONS);
 	cf_rename(pathname, old_name, CF_TYPE_MISSIONS);
 
@@ -2500,9 +2509,6 @@ int Fred_mission_save::save_mission_file(const char* pathname)
 	save_mission_internal(savepath);
 
 	if (!err) {
-#ifdef _WIN32
-		cf_attrib(pathname, 0, FILE_ATTRIBUTE_READONLY, CF_TYPE_MISSIONS);
-#endif
 		if (!replace_mission_file(savepath, pathname, save_config.create_bak_file)) {
 			err = -1;
 		}

@@ -573,6 +573,9 @@ void ShipGoalsDialogModel::initialize(ai_goal* goals)
 			break;
 
 		default:
+			if (_behavior[item] < 0) {
+				continue;
+			}
 			Error(LOCATION, "Unhandled AI_GOAL_X #define %d in ship goals dialog box", mode);
 		}
 
