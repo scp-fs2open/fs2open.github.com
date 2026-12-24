@@ -2457,22 +2457,22 @@ static bool replace_mission_file(const char* savepath, const char* pathname, boo
 	} else {
 		old_path += ".saving";
 	}
-	const char* old_name = old_path.c_str();
+	const char* aside = old_path.c_str();
 
 #ifdef _WIN32
 	cf_attrib(pathname, 0, FILE_ATTRIBUTE_READONLY, CF_TYPE_MISSIONS);
-	cf_attrib(old_name, 0, FILE_ATTRIBUTE_READONLY, CF_TYPE_MISSIONS);
+	cf_attrib(aside, 0, FILE_ATTRIBUTE_READONLY, CF_TYPE_MISSIONS);
 #endif
-	cf_delete(old_name, CF_TYPE_MISSIONS);
-	cf_rename(pathname, old_name, CF_TYPE_MISSIONS);
+	cf_delete(aside, CF_TYPE_MISSIONS);
+	cf_rename(pathname, aside, CF_TYPE_MISSIONS);
 
 	if (cf_rename(savepath, pathname, CF_TYPE_MISSIONS) != CF_RENAME_SUCCESS) {
-		cf_rename(old_name, pathname, CF_TYPE_MISSIONS);
+		cf_rename(aside, pathname, CF_TYPE_MISSIONS);
 		return false;
 	}
 
 	if (!keep_backup) {
-		cf_delete(old_name, CF_TYPE_MISSIONS);
+		cf_delete(aside, CF_TYPE_MISSIONS);
 	}
 	return true;
 }
