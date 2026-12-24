@@ -69,8 +69,7 @@ ShipGoalsDialog::ShipGoalsDialog(QWidget* parent, EditorViewport* viewport, bool
 			_model->setSubsys(i, datap);
 		});
 		connect(docks[i], QOverload<int>::of(&QComboBox::currentIndexChanged), [=](int index) {
-			int datap = docks[i]->itemData(index).value<int>();
-			_model->setDock(i, datap);
+			_model->setDock(i, index);
 		});
 		connect(priority[i], QOverload<int>::of(&QSpinBox::valueChanged), [=]() {
 			int datap = priority[i]->value();
@@ -264,7 +263,7 @@ void ShipGoalsDialog::updateUi()
 
 						Assert(inst >= 0 && inst < MAX_SHIPS);
 						// remove all marked ships from list
-						if ((_model->getGoal() != nullptr) && (ptr->flags[Object::Object_Flags::Marked])) {
+						if (ptr->flags[Object::Object_Flags::Marked]) {
 							inst = -1;
 						}
 
@@ -343,6 +342,7 @@ void ShipGoalsDialog::updateUi()
 				}
 				if (subsysvalue.empty()) {
 					subsys[i]->setCurrentIndex(0);
+					_model->setSubsys(i, subsys[i]->currentText().toStdString());
 				} else {
 					subsys[i]->setCurrentIndex(subsys[i]->findData(subsysvalue.c_str()));
 				}
@@ -359,7 +359,12 @@ void ShipGoalsDialog::updateUi()
 				for (j = 0; unsigned(j) < docklist.size(); j++) {
 					subsys[i]->addItem(docklist[j].c_str(), QVariant(QString(docklist[j].c_str())));
 				}
-				subsys[i]->setCurrentIndex(subsys[i]->findData(subsysvalue.c_str()));
+				if (subsysvalue.empty()) {
+					subsys[i]->setCurrentIndex(0);
+					_model->setSubsys(i, subsys[i]->currentText().toStdString());
+				} else {
+					subsys[i]->setCurrentIndex(subsys[i]->findData(subsysvalue.c_str()));
+				}
 
 				docklist = _viewport->editor->get_docking_list(
 					Ship_info[Ships[_model->getObject(i) & DATA_MASK].ship_info_index].model_num);
@@ -368,6 +373,10 @@ void ShipGoalsDialog::updateUi()
 				docks[i]->clear();
 				for (j = 0; unsigned(j) < docklist.size(); j++) {
 					docks[i]->addItem(docklist[j].c_str(), QVariant(QString(docklist[j].c_str())));
+				}
+				if (dockvalue < 0 && docks[i]->count() > 0) {
+					dockvalue = 0;
+					_model->setDock(i, dockvalue);
 				}
 				docks[i]->setCurrentIndex(dockvalue);
 				priority[i]->setEnabled(true);

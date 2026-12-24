@@ -489,6 +489,9 @@ void ShipGoalsDialogModel::initialize(ai_goal* goals)
 	for (item = 0; item < ED_MAX_GOALS; item++) {
 		flag = 1;
 		_priority[item] = 0;
+		_object[item] = -1;
+		_subsys[item].clear();
+		_dock2[item] = -1;
 		mode = AI_GOAL_NONE;
 
 		if (item < MAX_AI_GOALS) {
@@ -502,6 +505,8 @@ void ShipGoalsDialogModel::initialize(ai_goal* goals)
 
 		_behavior[item] = 0;
 		if (mode != AI_GOAL_NONE) {
+			// an order that isn't in the list is left blank and kept
+			_behavior[item] = -1;
 			i = static_cast<int>(_aiGoalComboData.size());
 			while (i-- > 0) {
 				const auto& set = _aiGoalComboData[i].second;
@@ -646,7 +651,7 @@ void ShipGoalsDialogModel::initialize(ai_goal* goals)
 		switch (mode) {
 		case AI_GOAL_DOCK:
 			_dock2[item] = -1;
-			if (_object[item]) {
+			if (_object[item] > 0) {
 				docks = fso::fred::Editor::get_docking_list(Ship_info[Ships[_object[item] & DATA_MASK].ship_info_index].model_num);
 				for (i = 0; unsigned(i) < docks.size(); i++) {
 					Assert(_goalp[item].dockee.name);
@@ -691,23 +696,16 @@ void ShipGoalsDialogModel::initializeMulti()
 				for (i = 0; i < ED_MAX_GOALS; i++) {
 					if (behavior[i] != _behavior[i]) {
 						behavior[i] = -1;
-						data[i] = -1;
 					}
 
-					if (data[i] != _object[i]) {
+					if (data[i] != _object[i] || subsys[i] != _subsys[i] || dock2[i] != _dock2[i]) {
 						data[i] = MIXED_TARGETS;
-						subsys[i] = -1;
+						subsys[i].clear();
 						dock2[i] = -1;
 					}
 
 					if (priority[i] != _priority[i]) {
 						priority[i] = -1;
-					}
-					if (subsys[i] != _subsys[i]) {
-						subsys[i] = -1;
-					}
-					if (dock2[i] != _dock2[i]) {
-						dock2[i] = -1;
 					}
 				}
 			}
@@ -769,8 +767,11 @@ int ShipGoalsDialogModel::getGoalsSize() const
 void ShipGoalsDialogModel::setBehavior(int index, int behavior)
 {
 	// the old target may not fit the new order, so start from the first one in the list
-	if (_behavior[index] != behavior)
+	if (_behavior[index] != behavior) {
 		_object[index] = -1;
+		_subsys[index].clear();
+		_dock2[index] = -1;
+	}
 	modify(_behavior[index], behavior);
 }
 

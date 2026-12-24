@@ -19,7 +19,7 @@ constexpr auto TYPE_SHIP_TYPE = 0x7000;
 constexpr auto TYPE_MASK = 0xf000;
 constexpr auto DATA_MASK = 0x0fff;
 constexpr auto MAX_VALID = 99;
-constexpr auto MIXED_TARGETS = 0; // the ships being edited have different targets
+constexpr auto MIXED_TARGETS = 0; // the ships being edited have different targets, subsystems or docking bays
 
 class ShipGoalsDialogModel : public AbstractDialogModel {
 	Q_OBJECT

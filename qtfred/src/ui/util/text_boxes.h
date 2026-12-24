@@ -4,6 +4,7 @@
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QRegularExpressionValidator>
+#include <algorithm>
 
 namespace fso::fred::util {
 
@@ -29,7 +30,12 @@ inline void set_text_if_changed(QComboBox* combo, const QString& text)
 inline void set_text_if_changed(QPlainTextEdit* edit, const QString& text)
 {
 	if (edit->toPlainText() != text) {
+		// the model can shorten the text while the user types
+		const int position = edit->textCursor().position();
 		edit->setPlainText(text);
+		QTextCursor cursor = edit->textCursor();
+		cursor.setPosition(std::min(position, edit->document()->characterCount() - 1));
+		edit->setTextCursor(cursor);
 	}
 }
 
