@@ -2444,9 +2444,9 @@ int Fred_mission_save::save_messages()
 }
 
 // The old file moves aside first because Windows can't rename a file over an existing one
-static bool replace_mission_file(const char* savepath, const char* pathname, bool keep_backup)
+static bool replace_mission_file(const char* savepath, const char* mission_path, bool keep_backup)
 {
-	SCP_string old_path = pathname;
+	SCP_string old_path = mission_path;
 	if (keep_backup) {
 		// drop extension
 		const auto ext_pos = old_path.rfind('.');
@@ -2460,14 +2460,14 @@ static bool replace_mission_file(const char* savepath, const char* pathname, boo
 	const char* aside = old_path.c_str();
 
 #ifdef _WIN32
-	cf_attrib(pathname, 0, FILE_ATTRIBUTE_READONLY, CF_TYPE_MISSIONS);
+	cf_attrib(mission_path, 0, FILE_ATTRIBUTE_READONLY, CF_TYPE_MISSIONS);
 	cf_attrib(aside, 0, FILE_ATTRIBUTE_READONLY, CF_TYPE_MISSIONS);
 #endif
 	cf_delete(aside, CF_TYPE_MISSIONS);
-	cf_rename(pathname, aside, CF_TYPE_MISSIONS);
+	cf_rename(mission_path, aside, CF_TYPE_MISSIONS);
 
-	if (cf_rename(savepath, pathname, CF_TYPE_MISSIONS) != CF_RENAME_SUCCESS) {
-		cf_rename(aside, pathname, CF_TYPE_MISSIONS);
+	if (cf_rename(savepath, mission_path, CF_TYPE_MISSIONS) != CF_RENAME_SUCCESS) {
+		cf_rename(aside, mission_path, CF_TYPE_MISSIONS);
 		return false;
 	}
 
