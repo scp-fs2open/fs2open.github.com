@@ -398,7 +398,11 @@ void gr_opengl_deferred_lighting_finish()
 				light_data->dualCone = (l.flags & LF_DUAL_CONE) ? 1 : 0;
 				light_data->coneAngle = l.cone_angle;
 				light_data->coneInnerAngle = l.cone_inner_angle;
-				light_data->coneDir = l.vec2;
+				vec4 cone_dir;
+				cone_dir.xyzw = {l.vec2.xyz.x, l.vec2.xyz.y, l.vec2.xyz.z, 0.0f};
+				vec4 view_dir;
+				vm_vec_transform(&view_dir, &cone_dir, &gr_view_matrix);
+				light_data->coneDir = {{{view_dir.xyzw.x, view_dir.xyzw.y, view_dir.xyzw.z}}};
 			}
 			float rad = (Lighting_mode == lighting_mode::COCKPIT)
 							? lp->cockpit_light_radius_modifier.handle(MAX(l.rada, l.radb))

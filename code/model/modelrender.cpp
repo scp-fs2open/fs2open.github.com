@@ -1883,7 +1883,6 @@ void model_render_glowpoint_add_light(int point_num, const vec3d *pos, const mat
 			vec3d cone_dir_rot;
 			vec3d cone_dir_model;
 			vec3d cone_dir_world;
-			vec3d cone_dir_screen;
 
 			if ( gpo->rotating ) {
 				vm_rot_point_around_line(&cone_dir_rot, &gpo->cone_direction, PI * timestamp() * 0.000033333f * gpo->rotation_speed, &vmd_zero_vector, &gpo->rotation_axis);
@@ -1897,10 +1896,8 @@ void model_render_glowpoint_add_light(int point_num, const vec3d *pos, const mat
 				cone_dir_model = cone_dir_rot;
 				
 			vm_vec_unrotate(&cone_dir_world, &cone_dir_model, orient);
-			vm_vec_rotate(&cone_dir_screen, &cone_dir_world, &Eye_matrix);
-			cone_dir_screen.xyz.z = -cone_dir_screen.xyz.z;
 			light_add_cone(
-				&world_pnt, &cone_dir_screen, gpo->cone_angle, gpo->cone_inner_angle, gpo->dualcone, 1.0f, light_radius, gpo->intensity,
+				&world_pnt, &cone_dir_world, gpo->cone_angle, gpo->cone_inner_angle, gpo->dualcone, 1.0f, light_radius, gpo->intensity,
 				lightcolor.xyz.x, lightcolor.xyz.y, lightcolor.xyz.z, gpt->radius);
 		} else {
 			light_add_point(&world_pnt, 1.0f, light_radius, gpo->intensity,	lightcolor.xyz.x, lightcolor.xyz.y, lightcolor.xyz.z, gpt->radius);
