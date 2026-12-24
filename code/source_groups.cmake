@@ -234,7 +234,10 @@ add_file_folder("Default files\\\\data\\\\effects"
 	def_files/data/effects/batched-v.sdr
 	def_files/data/effects/bindless.sdr
 	def_files/data/effects/bindless-debug-c.sdr
+	def_files/data/effects/light-test-c.sdr
+	def_files/data/effects/path-tracing.sdr
 	def_files/data/effects/rt-debug-c.sdr
+	def_files/data/effects/rt-debug.sdr
 	def_files/data/effects/rt-scene.sdr
 	def_files/data/effects/bloom-comp-f.sdr
 	def_files/data/effects/blur-f.sdr

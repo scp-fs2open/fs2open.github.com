@@ -20,20 +20,30 @@ namespace graphics::vulkan {
 
 namespace {
 
-// These values must match rt-debug-c.sdr
+// These values must match rt-debug-c.sdr and light-test-c.sdr
 constexpr uint32_t WORKGROUP_SIZE = 8; // width and height
 constexpr int SOURCE_DIFFERENCE = 2;
-constexpr int LAST_CHANNEL = 5;
+constexpr int SOURCE_LIGHT = 3;
+constexpr int SOURCE_LIGHT_SHADOWED = 4;
+constexpr int SOURCE_BRDF = 5;
+constexpr std::array<int, 6> LAST_CHANNEL = {5, 5, 5, 6, 6, 1}; // for each source
+constexpr int FIRST_LIGHT_TYPE_CHANNEL = 3;
 constexpr uint32_t CLASS_COUNT = 5;
 constexpr uint32_t LIMIT_COUNT = 3;
 constexpr std::array<const char*, 7> CHANNEL_NAMES = {
 	"albedo", "normal", "specular", "emissive", "gloss", "ambient occlusion", "fresnel"};
 
-constexpr uint32_t GBUFFER_TEXTURES = 5;
-constexpr uint32_t FRAMES_PER_LOG = 60;
-constexpr vk::DeviceSize COUNTER_REGION_SIZE = 256; // the largest minStorageBufferOffsetAlignment that Vulkan permits
+constexpr std::array<const char*, 3> BRDF_MATERIAL_NAMES = {"plastic", "metal", "no Fresnel"};
+constexpr uint32_t BRDF_BANDS = 16;
+constexpr uint32_t FIRST_BRDF_COUNTER = 16;
+constexpr double BRDF_FIXED_POINT = 4096.0;
 
-// Must match RtDebugData in rt-debug-c.sdr. The ray direction of a pixel is forward + ndc.x * right + ndc.y * up.
+constexpr uint32_t GBUFFER_TEXTURES = 6;
+constexpr uint32_t COMPOSITE_TEXTURE = 5;
+constexpr uint32_t FRAMES_PER_LOG = 60;
+constexpr vk::DeviceSize COUNTER_REGION_SIZE = 1024; // a multiple of 256, the largest alignment that Vulkan permits
+
+// Must match RtDebugData in rt-debug.sdr. The ray direction of a pixel is forward + ndc.x * right + ndc.y * up.
 struct RtDebugData {
 	vec4 origin; // relative to the TLAS origin
 	vec4 forward;
@@ -49,6 +59,11 @@ struct RtDebugData {
 	int channel;
 	float pixelAngle; // cone angle of a pixel in radians
 	uint32_t cullMask;
+	uint32_t lightCount;
+	uint32_t shadowCullMask;
+	float shadowBiasMin;
+	float shadowBiasMax;
+	uint32_t frameIndex;
 };
 static_assert(sizeof(RtDebugData) <= PostProcessContext::SCRATCH_UBO_SLOT_SIZE);
 
@@ -62,13 +77,41 @@ vec4 toVec4(const vec3d& v)
 	return out;
 }
 
+int debugSource()
+{
+	return Cmdline_gr_rt_debug / 10;
+}
+
+int debugChannel()
+{
+	return Cmdline_gr_rt_debug % 10;
+}
+
+bool isLightSource(int source)
+{
+	return source == SOURCE_LIGHT || source == SOURCE_LIGHT_SHADOWED;
+}
+
 } // namespace
 
 bool VulkanRtDebug::isModeValid()
 {
-	const int source = Cmdline_gr_rt_debug / 10;
-	const int channel = Cmdline_gr_rt_debug % 10;
-	return source <= SOURCE_DIFFERENCE && channel >= 1 && channel <= LAST_CHANNEL;
+	const int source = debugSource();
+	const int channel = debugChannel();
+	return source <= SOURCE_BRDF && channel >= 1 && channel <= LAST_CHANNEL[source];
+}
+
+LightTest getLightTest()
+{
+	LightTest test;
+	// The cockpit has its own light pass, which the test does not see
+	if (isLightSource(debugSource()) && VulkanRaytracingManager::isHitDataWanted() &&
+		Lighting_mode == lighting_mode::NORMAL) {
+		test.active = true;
+		test.shadows = debugSource() == SOURCE_LIGHT_SHADOWED;
+		test.onlyType = std::max(debugChannel() - FIRST_LIGHT_TYPE_CHANNEL, -1);
+	}
+	return test;
 }
 
 vk::ImageView VulkanRtDebug::outputView() const
@@ -93,6 +136,10 @@ void VulkanRtDebug::shutdown()
 	if (m_counterAllocation.isValid()) {
 		m_ctx->memoryManager->freeAllocation(m_counterAllocation);
 	}
+	if (m_lightBuffer.isValid()) {
+		getBufferManager()->deleteBuffer(m_lightBuffer);
+		m_lightBuffer = gr_buffer_handle::invalid();
+	}
 	m_totals = {};
 	m_totalFrames = 0;
 	m_pipelineLayout.reset();
@@ -107,13 +154,14 @@ bool VulkanRtDebug::createLayouts()
 		return true;
 	}
 
-	const std::array<vk::DescriptorType, 6> types = {
+	const std::array<vk::DescriptorType, 7> types = {
 		vk::DescriptorType::eStorageImage,
 		vk::DescriptorType::eUniformBuffer,
 		vk::DescriptorType::eAccelerationStructureKHR,
 		vk::DescriptorType::eStorageBuffer,
 		vk::DescriptorType::eStorageBuffer,
 		vk::DescriptorType::eCombinedImageSampler,
+		vk::DescriptorType::eStorageBuffer,
 	};
 	std::array<vk::DescriptorSetLayoutBinding, types.size()> bindings;
 	for (uint32_t i = 0; i < bindings.size(); ++i) {
@@ -122,7 +170,7 @@ bool VulkanRtDebug::createLayouts()
 		bindings[i].descriptorCount = 1;
 		bindings[i].stageFlags = vk::ShaderStageFlagBits::eCompute;
 	}
-	bindings.back().descriptorCount = GBUFFER_TEXTURES;
+	bindings[5].descriptorCount = GBUFFER_TEXTURES;
 
 	vk::DescriptorSetLayoutCreateInfo setInfo;
 	setInfo.bindingCount = static_cast<uint32_t>(bindings.size());
@@ -166,7 +214,8 @@ bool VulkanRtDebug::resizeOutput()
 
 bool VulkanRtDebug::createCounters()
 {
-	static_assert(COUNTER_COUNT == CLASS_COUNT * 2 + CHANNEL_NAMES.size() * LIMIT_COUNT);
+	static_assert(COUNTER_COUNT >= CLASS_COUNT * 2 + CHANNEL_NAMES.size() * LIMIT_COUNT);
+	static_assert(COUNTER_COUNT >= FIRST_BRDF_COUNTER + BRDF_MATERIAL_NAMES.size() * BRDF_BANDS * 3);
 	static_assert(COUNTER_COUNT * sizeof(uint32_t) <= COUNTER_REGION_SIZE);
 
 	if (m_counterMapped != nullptr) {
@@ -205,9 +254,14 @@ void VulkanRtDebug::collectCounters(uint32_t frame)
 	memset(m_counterMapped + offset, 0, sizeof(values));
 	m_ctx->memoryManager->flushMemory(m_counterAllocation, offset, COUNTER_REGION_SIZE);
 
+	const bool brdf = debugSource() == SOURCE_BRDF;
 	uint64_t pixels = 0;
 	for (uint32_t i = 0; i < COUNTER_COUNT; ++i) {
-		m_totals[i] += values[i];
+		if (brdf && i >= FIRST_BRDF_COUNTER && (i - FIRST_BRDF_COUNTER) % 3 == 2) {
+			m_totals[i] = std::max<uint64_t>(m_totals[i], values[i]);
+		} else {
+			m_totals[i] += values[i];
+		}
 		pixels += i < CLASS_COUNT * 2 ? values[i] : 0;
 	}
 	if (pixels > 0 && ++m_totalFrames == FRAMES_PER_LOG) {
@@ -218,6 +272,45 @@ void VulkanRtDebug::collectCounters(uint32_t frame)
 }
 
 void VulkanRtDebug::logCounters()
+{
+	if (isLightSource(debugSource())) {
+		logLightCounters();
+	} else if (debugSource() == SOURCE_BRDF) {
+		logBrdfCounters();
+	} else {
+		logSurfaceCounters();
+	}
+}
+
+void VulkanRtDebug::logLightCounters()
+{
+	const double percent = 100.0 / static_cast<double>(std::max<uint64_t>(m_totals[1], 1));
+	mprintf(("Light test, last frame: %d directional, %d point, %d tube, %d cone lights\n",
+		m_lightCounts[0], m_lightCounts[1], m_lightCounts[2], m_lightCounts[3]));
+	mprintf(("Light test: %.1f pixels for each frame, %.1f with light. Error above 1%%: %.4f%%, 3%%: %.4f%%, 10%%: %.4f%%\n",
+		static_cast<double>(m_totals[0]) / m_totalFrames,
+		static_cast<double>(m_totals[1]) / m_totalFrames,
+		static_cast<double>(m_totals[2]) * percent,
+		static_cast<double>(m_totals[3]) * percent,
+		static_cast<double>(m_totals[4]) * percent));
+}
+
+void VulkanRtDebug::logBrdfCounters()
+{
+	const auto tiles = static_cast<double>(m_totals[0]) / static_cast<double>(BRDF_MATERIAL_NAMES.size() * BRDF_BANDS);
+	for (uint32_t material = 0; material < BRDF_MATERIAL_NAMES.size(); ++material) {
+		for (uint32_t band = 0; band < BRDF_BANDS; ++band) {
+			const uint64_t* totals = &m_totals[FIRST_BRDF_COUNTER + (material * BRDF_BANDS + band) * 3];
+			mprintf(("BRDF test, %s, roughness %.3f: BRDF sampling %.4f, uniform sampling %.4f, largest tile %.4f\n",
+				BRDF_MATERIAL_NAMES[material], (band + 0.5f) / BRDF_BANDS,
+				static_cast<double>(totals[0]) / tiles / BRDF_FIXED_POINT,
+				static_cast<double>(totals[1]) / tiles / BRDF_FIXED_POINT,
+				static_cast<double>(totals[2]) / BRDF_FIXED_POINT));
+		}
+	}
+}
+
+void VulkanRtDebug::logSurfaceCounters()
 {
 	const auto logClasses = [this](const char* name, uint32_t first) {
 		mprintf(("Ray tracing comparison, %s pixels for each frame: %.1f empty, %.1f raster only, %.1f traced only, "
@@ -244,7 +337,29 @@ void VulkanRtDebug::logCounters()
 	}
 }
 
-void VulkanRtDebug::execute(vk::CommandBuffer cmd)
+vk::DescriptorBufferInfo VulkanRtDebug::uploadLights(const SCP_vector<RtLight>* lights)
+{
+	// The shader always needs a buffer
+	const RtLight none;
+	const bool empty = lights == nullptr || lights->empty();
+	const size_t bytes = empty ? sizeof(RtLight) : lights->size() * sizeof(RtLight);
+
+	auto* bufferMgr = getBufferManager();
+	if (!m_lightBuffer.isValid()) {
+		m_lightBuffer = bufferMgr->createBuffer(BufferType::Uniform, BufferUsageHint::Dynamic);
+	}
+	bufferMgr->updateBufferData(m_lightBuffer, bytes, empty ? &none : lights->data());
+
+	m_lightCounts = {};
+	if (!empty) {
+		for (const auto& l : *lights) {
+			++m_lightCounts[l.type];
+		}
+	}
+	return {bufferMgr->getVkBuffer(m_lightBuffer), bufferMgr->getFrameBaseOffset(m_lightBuffer), bytes};
+}
+
+void VulkanRtDebug::execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>* lights)
 {
 	// The cockpit has its own camera, so trace only for the main scene
 	if (Cmdline_gr_rt_debug <= 0 || m_failed || Lighting_mode != lighting_mode::NORMAL) {
@@ -255,6 +370,12 @@ void VulkanRtDebug::execute(vk::CommandBuffer cmd)
 	if (!isModeValid()) {
 		mprintf(("Vulkan: %d is not a valid ray tracing debug mode\n", Cmdline_gr_rt_debug));
 		m_failed = true;
+		return;
+	}
+
+	const int source = debugSource();
+	const int channel = debugChannel();
+	if ((source >= SOURCE_LIGHT) != (lights != nullptr)) {
 		return;
 	}
 
@@ -269,7 +390,8 @@ void VulkanRtDebug::execute(vk::CommandBuffer cmd)
 		return;
 	}
 
-	const vk::Pipeline pipeline = getPipelineManager()->getComputePipeline(SDR_TYPE_RT_DEBUG, 0, m_pipelineLayout.get());
+	const vk::Pipeline pipeline = getPipelineManager()->getComputePipeline(
+		lights ? SDR_TYPE_LIGHT_TEST : SDR_TYPE_RT_DEBUG, 0, m_pipelineLayout.get());
 	if (!pipeline) {
 		return;
 	}
@@ -299,11 +421,16 @@ void VulkanRtDebug::execute(vk::CommandBuffer cmd)
 	data.viewport.xyzw = {viewport.x, viewport.y, viewport.width, viewport.height};
 	data.width = m_output.width;
 	data.height = m_output.height;
-	data.source = Cmdline_gr_rt_debug / 10;
-	data.channel = Cmdline_gr_rt_debug % 10;
+	data.source = source;
+	data.channel = channel;
 	data.pixelAngle = 2.0f / std::abs(proj[5] * viewport.height);
 	// ship_render() draws the ship of the viewer only in this mode
 	data.cullMask = CAMERA_RAY_CULL_MASK | ((Viewer_mode & VM_TOPDOWN) != 0 ? TLAS_MASK_VIEWER_HULL : 0u);
+	data.lightCount = lights ? static_cast<uint32_t>(lights->size()) : 0;
+	data.shadowCullMask = SHADOW_RAY_CULL_MASK_EXCLUDE_VIEWER_HULL; // the mask of the main scene
+	data.shadowBiasMin = Rt_shadow_bias_min;
+	data.shadowBiasMax = Rt_shadow_bias_max;
+	data.frameIndex = static_cast<uint32_t>(getBufferManager()->getCurrentFrameNumber());
 
 	auto* descriptorMgr = getDescriptorManager();
 	const vk::DescriptorSet passSet = descriptorMgr->allocateFrameSet(m_setLayout.get());
@@ -327,16 +454,21 @@ void VulkanRtDebug::execute(vk::CommandBuffer cmd)
 	gbufferInfos[VulkanDeferredGBuffer::GBUF_ATT_NORMAL].imageView = m_gbuffer->normalView();
 	gbufferInfos[VulkanDeferredGBuffer::GBUF_ATT_SPECULAR].imageView = m_gbuffer->specularView();
 	gbufferInfos[VulkanDeferredGBuffer::GBUF_ATT_EMISSIVE].imageView = m_gbuffer->emissiveView();
+	if (lights) {
+		gbufferInfos[COMPOSITE_TEXTURE].imageView = m_gbuffer->compositeView();
+	}
+	const vk::DescriptorBufferInfo lightInfo = uploadLights(lights);
 	const vk::AccelerationStructureKHR tlas = raytracing->getTlasForShaderBinding();
 	const vk::WriteDescriptorSetAccelerationStructureKHR tlasInfo(1, &tlas);
 
-	const std::array<vk::WriteDescriptorSet, 6> writes = {{
+	const std::array<vk::WriteDescriptorSet, 7> writes = {{
 		{passSet, 0, 0, 1, vk::DescriptorType::eStorageImage, &imageInfo},
 		{passSet, 1, 0, 1, vk::DescriptorType::eUniformBuffer, nullptr, &uniformInfo},
 		{passSet, 2, 0, 1, vk::DescriptorType::eAccelerationStructureKHR, nullptr, nullptr, nullptr, &tlasInfo},
 		{passSet, 3, 0, 1, vk::DescriptorType::eStorageBuffer, nullptr, &records},
 		{passSet, 4, 0, 1, vk::DescriptorType::eStorageBuffer, nullptr, &counterInfo},
 		{passSet, 5, 0, GBUFFER_TEXTURES, vk::DescriptorType::eCombinedImageSampler, gbufferInfos.data()},
+		{passSet, 6, 0, 1, vk::DescriptorType::eStorageBuffer, nullptr, &lightInfo},
 	}};
 	m_ctx->device.updateDescriptorSets(writes, nullptr);
 
@@ -350,9 +482,9 @@ void VulkanRtDebug::execute(vk::CommandBuffer cmd)
 	barrier.dstAccess = vk::AccessFlagBits2::eShaderStorageWrite;
 	cmdImageBarrier(cmd, barrier);
 
-	// The G-buffer pass ended before this function
+	// The G-buffer pass ended before this function. The dependency of the light pass ends at the fragment stage.
 	cmdMemoryBarrier(cmd,
-		vk::PipelineStageFlagBits2::eColorAttachmentOutput, vk::AccessFlagBits2::eColorAttachmentWrite,
+		vk::PipelineStageFlagBits2::eColorAttachmentOutput | vk::PipelineStageFlagBits2::eFragmentShader, vk::AccessFlagBits2::eColorAttachmentWrite,
 		vk::PipelineStageFlagBits2::eComputeShader, vk::AccessFlagBits2::eShaderSampledRead);
 
 	const std::array<vk::DescriptorSet, 2> sets = {table->set(), passSet};

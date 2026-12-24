@@ -44,6 +44,28 @@ struct RtGeometryRecord {
 };
 static_assert(sizeof(RtGeometryRecord) == 80);
 
+/**
+ * @brief A light of the scene for the path tracer. The layout must match RtLight in path-tracing.sdr.
+ */
+struct RtLight {
+	enum Flags : uint32_t {
+		SHADOW = 1 << 0, // The raster path gives this light a shadow
+		DUAL_CONE = 1 << 1,
+	};
+
+	vec3d position = {}; // Relative to the TLAS origin. Directional: the unit vector to the light. Tube: one end.
+	float radius = 0.0f;
+	vec3d color = {};
+	int type = 0; // Light_Type
+	vec3d axis = {}; // Cone: the unit direction. Tube: the vector to the other end.
+	float sourceRadius = 0.0f;
+	float coneAngle = 0.0f; // cosines
+	float coneInnerAngle = 0.0f;
+	uint32_t flags = 0;
+	uint32_t pad = 0;
+};
+static_assert(sizeof(RtLight) == 64);
+
 // Packs the vertex stride and the attribute offsets into 6 bits each. The unit is 4 bytes.
 uint32_t packVertexLayout(size_t stride, size_t uv, size_t normal, size_t tangent, size_t position);
 

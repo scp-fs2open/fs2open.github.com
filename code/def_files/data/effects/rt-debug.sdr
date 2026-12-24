@@ -1,0 +1,126 @@
+// The inputs of the ray tracing debug shaders. The C++ side is VulkanPostProcessingRtDebug.cpp.
+#define RT_RECORDS_BINDING 3
+#include "rt-scene.sdr"
+#include "z-compress.sdr"
+
+layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D outputImage;
+layout(set = 1, binding = 1, std140) uniform RtDebugData {
+	vec4 rayOrigin;
+	vec4 rayForward;
+	vec4 rayRight;
+	vec4 rayUp;
+	vec4 viewRight;
+	vec4 viewUp;
+	vec4 viewForward;
+	vec4 viewport; // x, y, width, height
+	uvec2 outputSize;
+	int source;
+	int channel;
+	float pixelAngle;
+	uint cullMask;
+	uint lightCount;
+	uint shadowCullMask;
+	float shadowBiasMin;
+	float shadowBiasMax;
+	uint frameIndex;
+};
+layout(set = 1, binding = 2) uniform accelerationStructureEXT sceneTlas;
+layout(set = 1, binding = 4, std430) buffer RtDebugCounters {
+	uint counters[];
+};
+layout(set = 1, binding = 5) uniform sampler2D gbuffer[6];
+
+#define GBUF_COLOR 0
+#define GBUF_POSITION 1
+#define GBUF_NORMAL 2
+#define GBUF_SPECULAR 3
+#define GBUF_EMISSIVE 4
+#define GBUF_COMPOSITE 5
+
+struct Surface {
+	bool valid;
+	float depth;
+	vec3 normal;
+	vec3 albedo;
+	vec3 specular;
+	vec3 emissive;
+	vec3 factors; // gloss, ambient occlusion, fresnel
+};
+
+float gbufferDepth(ivec2 pixel)
+{
+	float z = texelFetch(gbuffer[GBUF_POSITION], clamp(pixel, ivec2(0), ivec2(outputSize) - 1), 0).z;
+	return z == 0.0 ? 0.0 : -uncompress_depth_value(z);
+}
+
+Surface fetchRaster(ivec2 pixel)
+{
+	vec4 normal = texelFetch(gbuffer[GBUF_NORMAL], pixel, 0);
+	vec4 specular = texelFetch(gbuffer[GBUF_SPECULAR], pixel, 0);
+
+	Surface surface;
+	surface.depth = gbufferDepth(pixel);
+	surface.valid = surface.depth > 0.0;
+	// The view space looks along -z
+	surface.normal = normal.x * viewRight.xyz + normal.y * viewUp.xyz - normal.z * viewForward.xyz;
+	surface.albedo = texelFetch(gbuffer[GBUF_COLOR], pixel, 0).rgb;
+	surface.specular = specular.rgb;
+	surface.emissive = texelFetch(gbuffer[GBUF_EMISSIVE], pixel, 0).rgb;
+	surface.factors = vec3(normal.w, texelFetch(gbuffer[GBUF_POSITION], pixel, 0).w, specular.a);
+	return surface;
+}
+
+Surface trace(vec3 direction)
+{
+	Surface surface;
+	surface.valid = false;
+	RtHit hit;
+	if (rtTraceClosest(sceneTlas, cullMask, rayOrigin.xyz, direction, 0.05, 1e6, pixelAngle, hit)) {
+		RtSurface traced = rtGetSurface(hit, direction, pixelAngle);
+		surface.valid = true;
+		surface.depth = hit.t * dot(direction, viewForward.xyz);
+		surface.normal = traced.normal;
+		surface.albedo = traced.albedo;
+		surface.specular = traced.specular;
+		surface.emissive = traced.emissive;
+		surface.factors = vec3(traced.gloss, traced.ambientOcclusion, traced.fresnel);
+	}
+	return surface;
+}
+
+// The ray direction of a pixel. Returns false if the pixel is not in the viewport.
+bool cameraRay(ivec2 pixel, out vec3 direction)
+{
+	// The raster viewport has a negative height, so y points up
+	vec2 ndc = (vec2(pixel) + 0.5 - viewport.xy) / viewport.zw * 2.0 - 1.0;
+	direction = normalize(rayForward.xyz + ndc.x * rayRight.xyz + ndc.y * rayUp.xyz);
+	return all(lessThan(abs(ndc), vec2(1.0)));
+}
+
+// The G-buffer has a compressed half float for the depth. The conversion can round to zero, so permit two steps.
+// Below 2^-14 (from 1570 m to approximately 1850 m), a half float is denormal and has a constant step.
+bool sameDepth(ivec2 pixel, Surface raster, Surface traced)
+{
+	float stored = texelFetch(gbuffer[GBUF_POSITION], pixel, 0).z;
+	float storedStep = max(abs(stored) / 1024.0, exp2(-24.0));
+	float precisionLimit = 2.0 * abs(raster.depth + uncompress_depth_value(stored + sign(stored) * storedStep));
+	return abs(raster.depth - traced.depth) <= 0.02 + precisionLimit;
+}
+
+// 1/depth is linear in screen space on a plane, so a second difference shows an edge of the raster image
+bool isEdge(ivec2 pixel)
+{
+	const ivec2 offsets[4] = ivec2[4](ivec2(1, 0), ivec2(0, 1), ivec2(1, 1), ivec2(1, -1));
+	float center = gbufferDepth(pixel);
+	for (int i = 0; i < 4; ++i) {
+		float a = gbufferDepth(pixel + offsets[i]);
+		float b = gbufferDepth(pixel - offsets[i]);
+		if ((a > 0.0) != (center > 0.0) || (b > 0.0) != (center > 0.0)) {
+			return true;
+		}
+		if (center > 0.0 && abs(center / a + center / b - 2.0) > 0.005) {
+			return true;
+		}
+	}
+	return false;
+}

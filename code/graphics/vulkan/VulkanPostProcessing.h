@@ -6,10 +6,15 @@
 #include "VulkanMemory.h"
 #include "VulkanConstants.h"
 #include "VulkanPerFrameUbo.h"
+#include "VulkanRaytracingScene.h"
 
 #include <array>
 #include <vulkan/vulkan.hpp>
 
+
+namespace graphics {
+struct deferred_light_data;
+}
 
 namespace graphics::vulkan {
 
@@ -553,6 +558,18 @@ private:
 };
 
 /**
+ * @brief How the light test (-gr_rt_debug 31 to 46) changes the raster lights
+ *
+ * The test compares the light of the path tracer with the raster light. It removes the ambient and environment light.
+ */
+struct LightTest {
+	bool active = false;
+	bool shadows = false; // One ray for each light, so the lights have no size
+	int onlyType = -1;    // Light_Type, or -1 for all lights
+};
+LightTest getLightTest();
+
+/**
  * @brief Debug view of the ray tracing hit data (-gr_rt_debug)
  *
  * A compute shader traces one ray for each pixel of the main scene. The final blit then shows the surface data of
@@ -561,6 +578,9 @@ private:
  * It can also show the G-buffer, or the difference between the two. The difference mode writes the number of different
  * pixels to the log. Magenta shows a surface that only the raster path has. Cyan shows a surface that only the rays
  * have. Yellow shows a different depth.
+ *
+ * The light test compares the light of the path tracer with the raster light. The BRDF test compares two ways to
+ * integrate the BRDF.
  */
 class VulkanRtDebug {
 public:
@@ -578,8 +598,10 @@ public:
 	/**
 	 * @brief Trace the current view
 	 * @param cmd Active command buffer (must be outside a render pass)
+	 * @param lights Null before the deferred lights. After them, the lights of the scene. Each debug mode runs in only
+	 * one of the two calls.
 	 */
-	void execute(vk::CommandBuffer cmd);
+	void execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>* lights);
 
 	// The view to show, or a null view if execute() drew nothing in the current frame
 	vk::ImageView outputView() const;
@@ -590,9 +612,13 @@ private:
 	bool createCounters();
 	void collectCounters(uint32_t frame);
 	void logCounters();
+	vk::DescriptorBufferInfo uploadLights(const SCP_vector<RtLight>* lights);
+	void logSurfaceCounters();
+	void logLightCounters();
+	void logBrdfCounters();
 
-	// Two sets of the 5 pixel classes, then 3 limits for each of the 7 channels
-	static constexpr uint32_t COUNTER_COUNT = 5 * 2 + 7 * 3;
+	// Sufficient for each mode. See VulkanPostProcessingRtDebug.cpp.
+	static constexpr uint32_t COUNTER_COUNT = 160;
 
 	PostProcessContext* m_ctx = nullptr;
 	const RenderTarget* m_sceneColor = nullptr;
@@ -609,6 +635,9 @@ private:
 	uint8_t* m_counterMapped = nullptr;
 	std::array<uint64_t, COUNTER_COUNT> m_totals = {};
 	uint32_t m_totalFrames = 0;
+
+	gr_buffer_handle m_lightBuffer;
+	std::array<int, 4> m_lightCounts = {}; // for each Light_Type
 };
 
 /**
@@ -694,8 +723,12 @@ public:
 	 */
 	void render(vk::CommandBuffer cmd, vk::ImageView ssaoView);
 
+	// The lights of the last render() call. Empty if the frame has no ray tracing hit data.
+	const SCP_vector<RtLight>& rtLights() const { return m_rtLights; }
+
 private:
 	bool createLightAccumFramebuffer();
+	void addRtLight(const light& l, const graphics::deferred_light_data& data);
 
 	// Light volume meshes (sphere + cylinder for positional lights)
 	struct LightVolumeMesh {
@@ -744,6 +777,8 @@ private:
 	const RenderTarget* m_sceneColor = nullptr;
 	const VulkanDeferredGBuffer* m_gbuffer = nullptr;
 	const VulkanShadowMap* m_shadow = nullptr;
+
+	SCP_vector<RtLight> m_rtLights;
 
 	LightVolumeMesh m_sphereMesh;
 	LightVolumeMesh m_cylinderMesh;
@@ -1283,7 +1318,8 @@ public:
 	void executeUpscaler(vk::CommandBuffer cmd);
 
 	void executeBindlessDebug(vk::CommandBuffer cmd) { m_bindlessDebug.execute(cmd); }
-	void executeRtDebug(vk::CommandBuffer cmd) { m_rtDebug.execute(cmd); }
+	void executeRtDebug(vk::CommandBuffer cmd) { m_rtDebug.execute(cmd, nullptr); }
+	void executeLightTest(vk::CommandBuffer cmd) { m_rtDebug.execute(cmd, &m_lighting.rtLights()); }
 
 	uint32_t sceneColorAttachmentCount() const
 	{

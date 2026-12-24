@@ -1,0 +1,218 @@
+// Light evaluation and BRDF sampling for path tracing. Include rt-scene.sdr first. The including shader defines:
+//   #define RT_LIGHTS_BINDING <binding in set 1>
+
+// These flags and RtLight must match VulkanRaytracingScene.h
+#define RT_LIGHT_SHADOW (1u << 0)
+#define RT_LIGHT_DUAL_CONE (1u << 1)
+
+struct RtLight {
+	vec3 position; // directional: the unit vector to the light, tube: one end
+	float radius;
+	vec3 color;
+	int type;
+	vec3 axis; // cone: the unit direction, tube: the vector to the other end
+	float sourceRadius;
+	float coneAngle;
+	float coneInnerAngle;
+	uint flags;
+	uint pad;
+};
+
+layout(set = 1, binding = RT_LIGHTS_BINDING, std430) readonly buffer RtLights {
+	RtLight rtLights[];
+};
+
+struct PtLightSample {
+	vec3 direction;
+	float distance;
+	float intensity; // the falloff, without the color of the light
+};
+
+vec3 ptExpandLightSize(vec3 toLight, vec3 reflection, float sourceRadius)
+{
+	vec3 centerToRay = max(dot(toLight, reflection), sourceRadius) * reflection - toLight;
+	float len = length(centerToRay);
+	return len > 0.0 ? toLight + centerToRay * clamp(sourceRadius / len, 0.0, 1.0) : toLight;
+}
+
+// Gives the same light as GetLightInfo() in deferred-f.sdr. That function uses one representative point for a light
+// that has a size.
+PtLightSample ptRasterLight(RtLight light, vec3 position, vec3 reflection, float alpha)
+{
+	PtLightSample result;
+	result.intensity = 0.0;
+	if (light.type == LT_DIRECTIONAL) {
+		result.direction = light.position;
+		result.distance = 1e6;
+		result.intensity = 1.0;
+		return result;
+	}
+
+	vec3 toLight = light.position - position;
+	if (light.type == LT_TUBE) {
+		// The point of the tube that is near the reflection ray
+		float beamLength = length(light.axis);
+		vec3 beam = -light.axis / max(beamLength, 1e-6);
+		vec3 c = cross(reflection, beam);
+		vec3 r = toLight - reflection * dot(toLight, reflection) - c * dot(toLight, c);
+		float along = dot(r, r) / dot(beam, r);
+		toLight -= beam * clamp(along, 0.0, beamLength);
+	}
+
+	float normalization = 1.0;
+	if (light.type != LT_CONE) {
+		toLight = ptExpandLightSize(toLight, reflection, light.sourceRadius);
+		float expanded = clamp(alpha + light.sourceRadius / (2.0 * max(length(toLight), 1e-6)), 0.0, 1.0);
+		normalization = expanded > 0.0 ? alpha / expanded : 1.0;
+		if (light.type == LT_POINT) {
+			normalization *= normalization;
+		}
+	}
+
+	result.distance = length(toLight);
+	result.direction = toLight / max(result.distance, 1e-6);
+	if (result.distance > light.radius) {
+		return result;
+	}
+	float falloff = 1.0 - clamp(sqrt(result.distance / light.radius), 0.0, 1.0);
+	if (light.type == LT_CONE) {
+		float cosine = dot(-result.direction, light.axis);
+		if ((light.flags & RT_LIGHT_DUAL_CONE) != 0u) {
+			cosine = abs(cosine);
+		}
+		if (cosine < light.coneAngle) {
+			return result;
+		}
+		falloff *= smoothstep(light.coneAngle, light.coneInnerAngle, cosine);
+	}
+	result.intensity = falloff * falloff * normalization;
+	return result;
+}
+
+// ===== BRDF =====
+
+struct PtMaterial {
+	vec3 normal;
+	vec3 diffuse;
+	vec3 specular;
+	float roughness;
+	float fresnel;
+};
+
+// The BRDF of the raster path multiplied by the cosine
+vec3 ptEvalBrdf(PtMaterial material, vec3 view, vec3 direction)
+{
+	float cosine = clamp(dot(material.normal, direction), 0.0, 1.0);
+	return computeLighting(material.specular, material.diffuse, direction, material.normal, normalize(direction + view),
+		view, material.roughness, material.fresnel, cosine);
+}
+
+mat3 ptBasis(vec3 normal)
+{
+	vec3 up = abs(normal.z) < 0.999 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+	vec3 tangent = normalize(cross(up, normal));
+	return mat3(tangent, cross(normal, tangent), normal);
+}
+
+// ComputeGGX() adds 0.0001 to a denominator, which makes the peak of a smooth surface wider. Sample that wider peak.
+float ptSamplingAlphaSquared(float roughness)
+{
+	float alpha = roughness * roughness;
+	return min(alpha * alpha + 0.0001, 1.0);
+}
+
+float ptSpecularProbability(PtMaterial material, float viewCosine)
+{
+	vec3 schlick = material.specular + (1.0 - material.specular) * pow(1.0 - viewCosine, 5.0);
+	float specular = dot(mix(material.specular, schlick, material.fresnel), vec3(0.3333));
+	float diffuse = dot(material.diffuse, vec3(0.3333)) * (1.0 - specular);
+	return clamp(specular / max(specular + diffuse, 1e-6), 0.1, 0.9);
+}
+
+// A normal map can turn the normal away from the viewer
+vec3 ptLocalView(vec3 localView)
+{
+	return normalize(vec3(localView.xy, max(localView.z, 0.001)));
+}
+
+vec3 ptCosineSample(vec2 random)
+{
+	float radius = sqrt(random.x);
+	float angle = 2.0 * PI * random.y;
+	return vec3(radius * cos(angle), radius * sin(angle), sqrt(max(1.0 - random.x, 0.0)));
+}
+
+vec3 ptUniformSample(vec2 random)
+{
+	float radius = sqrt(max(1.0 - random.x * random.x, 0.0));
+	float angle = 2.0 * PI * random.y;
+	return vec3(radius * cos(angle), radius * sin(angle), random.x);
+}
+
+// Visible GGX normals (Heitz 2018), for a view vector with a positive z
+vec3 ptGgxNormal(vec3 view, float alpha, vec2 random)
+{
+	vec3 stretched = normalize(vec3(alpha * view.xy, view.z));
+	float len = dot(stretched.xy, stretched.xy);
+	vec3 t1 = len > 0.0 ? vec3(-stretched.y, stretched.x, 0.0) / sqrt(len) : vec3(1.0, 0.0, 0.0);
+	vec3 t2 = cross(stretched, t1);
+	float radius = sqrt(random.x);
+	float angle = 2.0 * PI * random.y;
+	float a = radius * cos(angle);
+	float b = radius * sin(angle);
+	float s = 0.5 * (1.0 + stretched.z);
+	b = mix(sqrt(max(1.0 - a * a, 0.0)), b, s);
+	vec3 normal = a * t1 + b * t2 + sqrt(max(1.0 - a * a - b * b, 0.0)) * stretched;
+	return normalize(vec3(alpha * normal.xy, max(normal.z, 1e-6)));
+}
+
+float ptBrdfPdf(PtMaterial material, vec3 view, vec3 direction)
+{
+	mat3 basis = ptBasis(material.normal);
+	vec3 v = ptLocalView(view * basis);
+	vec3 l = direction * basis;
+	if (l.z <= 0.0) {
+		return 0.0;
+	}
+	vec3 h = normalize(v + l);
+	float a2 = ptSamplingAlphaSquared(material.roughness);
+	float denominator = h.z * h.z * (a2 - 1.0) + 1.0;
+	float distribution = a2 / (PI * denominator * denominator);
+	float masking = 2.0 * v.z / (v.z + sqrt(a2 + (1.0 - a2) * v.z * v.z));
+	float specular = distribution * masking / (4.0 * v.z);
+	return mix(l.z / PI, specular, ptSpecularProbability(material, v.z));
+}
+
+// The result can be below the surface. ptBrdfPdf() is then 0.
+vec3 ptSampleBrdf(PtMaterial material, vec3 view, vec3 random)
+{
+	mat3 basis = ptBasis(material.normal);
+	vec3 v = ptLocalView(view * basis);
+	if (random.z < ptSpecularProbability(material, v.z)) {
+		vec3 h = ptGgxNormal(v, sqrt(ptSamplingAlphaSquared(material.roughness)), random.xy);
+		return basis * reflect(-v, h);
+	}
+	return basis * ptCosineSample(random.xy);
+}
+
+// ===== Random numbers =====
+
+// PCG3D (Jarzynski and Olano 2020)
+uvec3 ptHash(uvec3 v)
+{
+	v = v * 1664525u + 1013904223u;
+	v.x += v.y * v.z;
+	v.y += v.z * v.x;
+	v.z += v.x * v.y;
+	v ^= v >> 16u;
+	v.x += v.y * v.z;
+	v.y += v.z * v.x;
+	v.z += v.x * v.y;
+	return v;
+}
+
+// Values from 0 to less than 1
+vec3 ptRandom(uvec3 seed)
+{
+	return vec3(ptHash(seed) >> 8u) * (1.0 / 16777216.0);
+}

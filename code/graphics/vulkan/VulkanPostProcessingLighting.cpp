@@ -8,6 +8,7 @@
 #include "VulkanTexture.h"
 #include "VulkanPipeline.h"
 #include "VulkanDescriptorManager.h"
+#include "VulkanRaytracing.h"
 #include "graphics/openxr.h"
 #include "graphics/util/uniform_structs.h"
 #include "graphics/util/primitives.h"
@@ -363,9 +364,48 @@ static graphics::deferred_light_data* prepare_light_uniforms(light& l, uint8_t* 
 	return light_data;
 }
 
+// Uses the values that the raster shader gets, so that the two paths have the same light
+void VulkanDeferredLighting::addRtLight(const light& l, const graphics::deferred_light_data& data)
+{
+	if (!VulkanRaytracingManager::isHitDataWanted()) {
+		return;
+	}
+
+	RtLight& out = m_rtLights.emplace_back();
+	out.type = data.lightType;
+	out.color = data.diffuseLightColor;
+	out.sourceRadius = data.sourceRadius;
+	if (data.enable_shadows != 0) {
+		out.flags |= RtLight::SHADOW;
+	}
+	if (l.type == Light_Type::Directional) {
+		vm_vec_copy_scale(&out.position, &l.vec, -1.0f);
+		vm_vec_normalize_safe(&out.position);
+		return;
+	}
+
+	out.radius = data.lightRadius;
+	vm_vec_sub(&out.position, l.type == Light_Type::Tube ? &l.vec2 : &l.vec, &Shadow_rt_tlas_origin);
+	if (l.type == Light_Type::Tube) {
+		vm_vec_sub(&out.axis, &l.vec, &l.vec2);
+	} else if (l.type == Light_Type::Cone) {
+		// The raster shader uses vec2 as a direction in view space, which looks along -z
+		vm_vec_copy_scale(&out.axis, &Eye_matrix.vec.rvec, l.vec2.xyz.x);
+		vm_vec_scale_add2(&out.axis, &Eye_matrix.vec.uvec, l.vec2.xyz.y);
+		vm_vec_scale_add2(&out.axis, &Eye_matrix.vec.fvec, -l.vec2.xyz.z);
+		out.coneAngle = data.coneAngle;
+		out.coneInnerAngle = data.coneInnerAngle;
+		if (data.dualCone != 0) {
+			out.flags |= RtLight::DUAL_CONE;
+		}
+	}
+}
+
 void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoView)
 {
 	TRACE_SCOPE(tracing::ApplyLights);
+
+	m_rtLights.clear();
 
 	if (!m_gbuffer->isInitialized()) {
 		return;
@@ -396,7 +436,11 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoVie
 	SCP_vector<light> full_frame_lights;
 	SCP_vector<light> sphere_lights;
 	SCP_vector<light> cylinder_lights;
+	const LightTest lightTest = getLightTest();
 	for (auto& l : Lights) {
+		if (lightTest.onlyType >= 0 && l.type != static_cast<Light_Type>(lightTest.onlyType)) {
+			continue;
+		}
 		switch (l.type) {
 		case Light_Type::Directional:
 			full_frame_lights.push_back(l);
@@ -425,6 +469,9 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoVie
 		l.type = Light_Type::Ambient;
 		l.intensity = 1.f;
 		l.source_radius = 0.f;
+		if (lightTest.active) {
+			l.r = l.g = l.b = 0.0f;
+		}
 	}
 
 	size_t total_lights = full_frame_lights.size() + sphere_lights.size() + cylinder_lights.size();
@@ -490,7 +537,7 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoVie
 	// Pack global header
 	auto lp = ltp::current();
 	// Determine if environment maps are available
-	bool envMapAvailable = (ENVMAP > 0);
+	bool envMapAvailable = (ENVMAP > 0) && !lightTest.active;
 	tcache_slot_vulkan* envMapSlot = nullptr;
 	tcache_slot_vulkan* irrMapSlot = nullptr;
 	if (envMapAvailable) {
@@ -524,6 +571,13 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoVie
 		}
 	}
 
+	const auto applyLightTest = [&lightTest](graphics::deferred_light_data& data) {
+		if (lightTest.active) {
+			data.enable_shadows = lightTest.shadows ? data.enable_shadows : 0;
+			data.sourceRadius = lightTest.shadows ? 0.0f : data.sourceRadius;
+		}
+	};
+
 	// Pack per-light data
 	size_t lightIdx = 0;
 	int shadowedDirectionalCount = 0;
@@ -554,6 +608,8 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoVie
 			ld->lightDir.xyz.x = view_dir.xyzw.x;
 			ld->lightDir.xyz.y = view_dir.xyzw.y;
 			ld->lightDir.xyz.z = view_dir.xyzw.z;
+			applyLightTest(*ld);
+			addRtLight(l, *ld);
 		}
 
 		// Matrix: env texture matrix for full-frame lights
@@ -634,6 +690,8 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoVie
 		ld->scale.xyz.x = rad * 1.05f;
 		ld->scale.xyz.y = rad * 1.05f;
 		ld->scale.xyz.z = rad * 1.05f;
+		applyLightTest(*ld);
+		addRtLight(l, *ld);
 
 		// Matrix: model-view + projection for light volume
 		auto* md = reinterpret_cast<graphics::matrix_uniforms*>(uboMapped + matrixDataOffset + (lightIdx * matrixDataSize));
@@ -661,6 +719,8 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoVie
 		ld->scale.xyz.x = rad * 1.05f;
 		ld->scale.xyz.y = rad * 1.05f;
 		ld->scale.xyz.z = length;
+		applyLightTest(*ld);
+		addRtLight(l, *ld);
 
 		// Matrix: oriented instance matrix for cylinder
 		auto* md = reinterpret_cast<graphics::matrix_uniforms*>(uboMapped + matrixDataOffset + (lightIdx * matrixDataSize));
@@ -717,6 +777,18 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoVie
 	vk::Pipeline lightPipeline = pipelineMgr->getPipeline(lightConfig, volLayout);
 	if (!lightPipeline) {
 		return;
+	}
+
+	// The volumes have no face culling, so a light adds two times if the camera is outside its volume. The light test
+	// must have each light one time, so it draws only the faces that point away from the camera. The camera transform
+	// is a mirror, so these are the front faces for Vulkan.
+	vk::Pipeline volumePipeline = lightPipeline;
+	if (lightTest.active) {
+		lightConfig.cullEnabled = true;
+		volumePipeline = pipelineMgr->getPipeline(lightConfig, volLayout);
+		if (!volumePipeline) {
+			return;
+		}
 	}
 
 	vk::PipelineLayout pipelineLayout = pipelineMgr->getPipelineLayout();
@@ -860,6 +932,8 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoVie
 			++lightIdx;
 		}
 	}
+
+	cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, volumePipeline);
 
 	// Draw sphere lights (point + cone)
 	if (!sphere_lights.empty()) {

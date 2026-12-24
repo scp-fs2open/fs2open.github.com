@@ -1,0 +1,188 @@
+#include "rt-debug.sdr"
+#define RT_LIGHTS_BINDING 6
+#include "path-tracing.sdr"
+#define RT_SHADOWS
+#include "shadows.sdr"
+
+// Tests the light evaluation and the BRDF sampling of the path tracer. The C++ side is VulkanPostProcessingRtDebug.cpp.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+// These values must match VulkanPostProcessingRtDebug.cpp
+#define SOURCE_LIGHT_SHADOWED 4
+#define SOURCE_BRDF 5
+#define SURFACE_TRACED 2
+
+#define COUNTER_PIXELS 0
+#define COUNTER_LIT 1
+#define COUNTER_LIMITS 2
+#define FIRST_BRDF_COUNTER 16
+#define BRDF_MATERIALS 3
+#define BRDF_BANDS 16
+#define BRDF_SAMPLES 64
+
+// ===== Comparison with the raster light =====
+
+vec3 evaluateLights(Surface surface, vec3 position, vec3 view, out int activeLights)
+{
+	PtMaterial material;
+	material.normal = normalize(surface.normal);
+	material.diffuse = surface.albedo;
+	material.specular = surface.specular;
+	material.roughness = clamp(1.0 - surface.factors.x, 0.0, 1.0);
+	material.fresnel = surface.factors.z;
+
+	vec3 reflection = reflect(-view, material.normal);
+	float bias = computeRtShadowBias(distance(position, rayOrigin.xyz), shadowBiasMin, shadowBiasMax);
+	vec3 sum = vec3(0.0);
+	activeLights = 0;
+	for (uint i = 0u; i < lightCount; ++i) {
+		RtLight light = rtLights[i];
+		PtLightSample lightSample =
+			ptRasterLight(light, position, reflection, material.roughness * material.roughness);
+		if (lightSample.intensity <= 0.0) {
+			continue;
+		}
+		vec3 result = ptEvalBrdf(material, view, lightSample.direction) * light.color * lightSample.intensity;
+		if (source == SOURCE_LIGHT_SHADOWED && (light.flags & RT_LIGHT_SHADOW) != 0u) {
+			result *= traceShadowRay(sceneTlas, position, material.normal, lightSample.direction,
+				min(lightSample.distance, RT_SHADOW_MAX_DISTANCE), bias, shadowCullMask);
+		}
+		sum += max(result, vec3(0.0));
+		++activeLights;
+	}
+	return sum;
+}
+
+vec3 compareLights(ivec2 pixel, vec3 direction)
+{
+	Surface surface = fetchRaster(pixel);
+	if (!surface.valid) {
+		return vec3(0.0, 0.0, 0.2);
+	}
+
+	// Use the position that the raster light uses. The view space looks along -z.
+	vec2 viewXY = texelFetch(gbuffer[GBUF_POSITION], pixel, 0).xy;
+	vec3 offset = viewXY.x * viewRight.xyz + viewXY.y * viewUp.xyz + surface.depth * viewForward.xyz;
+	if (channel == SURFACE_TRACED) {
+		Surface traced = trace(direction);
+		if (!traced.valid || !sameDepth(pixel, surface, traced)) {
+			return vec3(1.0, 1.0, 0.0);
+		}
+		surface = traced;
+		offset = direction * (traced.depth / dot(direction, viewForward.xyz));
+	}
+
+	int activeLights;
+	vec3 result = evaluateLights(surface, rayOrigin.xyz + offset, normalize(-offset), activeLights);
+	vec3 composite = texelFetch(gbuffer[GBUF_COMPOSITE], pixel, 0).rgb;
+	vec3 raster = composite - texelFetch(gbuffer[GBUF_EMISSIVE], pixel, 0).rgb;
+
+	// Each light that the raster path adds can lose one step of the half float target
+	vec3 precisionLimit = composite * 0.001 * float(activeLights + 1) + 0.00001;
+	vec3 error = max(abs(raster - result) - precisionLimit, vec3(0.0)) / max(max(raster, result), vec3(0.001));
+	float worst = max(error.x, max(error.y, error.z));
+
+	// The traced surface differs at the edges of the raster image
+	if (channel != SURFACE_TRACED || !isEdge(pixel)) {
+		atomicAdd(counters[COUNTER_PIXELS], 1u);
+		vec3 brightest = max(raster, result);
+		if (max(brightest.x, max(brightest.y, brightest.z)) > 0.001) {
+			atomicAdd(counters[COUNTER_LIT], 1u);
+		}
+		const vec3 limits = vec3(0.01, 0.03, 0.1);
+		for (int i = 0; i < 3; ++i) {
+			// A NaN is an error too
+			if (!(worst <= limits[i])) {
+				atomicAdd(counters[COUNTER_LIMITS + i], 1u);
+			}
+		}
+	}
+
+	// Red: the raster light is brighter. Blue: it is darker. Green: the light of the path tracer.
+	bool brighter = dot(raster - result, vec3(1.0)) > 0.0;
+	return vec3(brighter ? worst : 0.0, linear_to_srgb(max(result, vec3(0.0))).y * 0.5, brighter ? 0.0 : worst);
+}
+
+// ===== BRDF test =====
+
+shared uint tileSampled[64];
+shared uint tileUniform[64];
+
+// Reflects constant white light. The roughness increases to the right, and the view angle becomes flat to the bottom.
+// Three bands show a plastic, a metal and a material without Fresnel data.
+vec3 testBrdf(ivec2 pixel, ivec2 size)
+{
+	vec3 random = ptRandom(uvec3(pixel, frameIndex));
+	vec2 coordinate = (vec2(pixel) + random.xy) / vec2(size);
+	int preset = min(int(coordinate.y * float(BRDF_MATERIALS)), BRDF_MATERIALS - 1);
+
+	PtMaterial material;
+	material.normal = vec3(0.0, 0.0, 1.0);
+	material.diffuse = vec3(preset == 1 ? 0.0 : 1.0);
+	material.specular = vec3(preset == 1 ? 1.0 : (preset == 0 ? 0.04 : 0.1));
+	material.fresnel = preset == 2 ? 0.0 : 1.0;
+	material.roughness = coordinate.x;
+	float viewCosine = max(1.0 - fract(coordinate.y * float(BRDF_MATERIALS)), 0.01);
+	vec3 view = vec3(sqrt(1.0 - viewCosine * viewCosine), 0.0, viewCosine);
+
+	float sampled = 0.0;
+	float uniformSum = 0.0;
+	uint seed = frameIndex * uint(BRDF_SAMPLES);
+	for (int i = 0; i < BRDF_SAMPLES; ++i) {
+		random = ptRandom(uvec3(pixel + ivec2(size.x, 0), seed + uint(i)));
+		vec3 direction = ptSampleBrdf(material, view, random);
+		float pdf = ptBrdfPdf(material, view, direction);
+		if (pdf > 0.0) {
+			sampled += ptEvalBrdf(material, view, direction).x / pdf;
+		}
+		direction = ptUniformSample(random.yz);
+		uniformSum += ptEvalBrdf(material, view, direction).x * 2.0 * PI;
+	}
+	sampled /= float(BRDF_SAMPLES);
+	uniformSum /= float(BRDF_SAMPLES);
+
+	// Fixed point values, so that the invocations of a tile can add them
+	tileSampled[gl_LocalInvocationIndex] = uint(min(sampled, 1000.0) * 65536.0 + 0.5);
+	tileUniform[gl_LocalInvocationIndex] = uint(min(uniformSum, 1000.0) * 65536.0 + 0.5);
+	barrier();
+	memoryBarrierShared();
+	if (gl_LocalInvocationIndex == 0u) {
+		uint a = 0u;
+		uint b = 0u;
+		for (int i = 0; i < 64; ++i) {
+			a += tileSampled[i] / 64u;
+			b += tileUniform[i] / 64u;
+		}
+		int band = clamp((pixel.x * BRDF_BANDS) / size.x, 0, BRDF_BANDS - 1);
+		int index = FIRST_BRDF_COUNTER + (preset * BRDF_BANDS + band) * 3;
+		atomicAdd(counters[COUNTER_PIXELS], 1u);
+		atomicAdd(counters[index], a / 16u);
+		atomicAdd(counters[index + 1], b / 16u);
+		atomicMax(counters[index + 2], a / 16u);
+	}
+	return linear_to_srgb(vec3(sampled, uniformSum, sampled > 1.0 ? 1.0 : 0.0));
+}
+
+void main()
+{
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	vec3 color = vec3(0.0);
+	if (source == SOURCE_BRDF) {
+		// A fixed size limits the work of slow GPUs
+		const ivec2 size = ivec2(1024, 768);
+		if (all(lessThan(gl_WorkGroupID.xy, uvec2(size) / 8u))) {
+			color = testBrdf(pixel, size);
+		}
+	} else {
+		vec3 direction;
+		if (any(greaterThanEqual(pixel, ivec2(outputSize)))) {
+			return;
+		}
+		if (cameraRay(pixel, direction)) {
+			color = compareLights(pixel, direction);
+		}
+	}
+	if (all(lessThan(pixel, ivec2(outputSize)))) {
+		imageStore(outputImage, pixel, vec4(color, 1.0));
+	}
+}
