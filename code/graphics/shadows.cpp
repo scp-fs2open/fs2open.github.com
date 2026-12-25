@@ -37,6 +37,8 @@
 
 extern vec3d check_offsets[8];
 
+std::function<bool(object*, model_render_params*)> Ray_tracing_editor_params;
+
 matrix4 Shadow_view_matrix_light;
 matrix4 Shadow_view_matrix_render;
 

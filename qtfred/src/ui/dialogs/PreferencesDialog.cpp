@@ -215,6 +215,12 @@ void PreferencesDialog::initializeUi() {
 		ui->shadowMethodCombo->setEnabled(false);
 	}
 	populateFromEngineOption(ui->aaModeCombo, "Graphics.AAMode");
+
+	// Without path tracing hardware or on OpenGL, path_tracing_remove_unsupported_options() removes the option
+	populateFromEngineOption(ui->pathTracingCombo, "Graphics.PathTracing");
+	if (ui->pathTracingCombo->count() == 0) {
+		ui->pathTracingCombo->addItem(tr("Off"), static_cast<int>(PathTracingMode::Off));
+	}
 	populateFromEngineOption(ui->textureFilterCombo, "Graphics.TextureFilter");
 
 	// Anisotropy levels are hardware-dependent, so ask the engine for the same list its own
@@ -275,6 +281,7 @@ void PreferencesDialog::updateUi() {
 	ui->shadowContactHardening->setChecked(graphics.shadowContactHardening);
 	selectComboValue(ui->shadowMethodCombo, static_cast<int>(graphics.shadowMethod));
 	selectComboValue(ui->aaModeCombo, static_cast<int>(graphics.aaMode));
+	selectComboValue(ui->pathTracingCombo, static_cast<int>(graphics.pathTracing));
 	ui->gammaSpin->setValue(graphics.gamma);
 
 	// The user can leave these two settings unset. Then the engine selects the value. Show the
@@ -423,6 +430,16 @@ void PreferencesDialog::on_aaModeCombo_currentIndexChanged(int /*index*/) {
 	editGraphics(_model.get(), [=](GraphicsSettings& g) {
 		g.aaMode = mode;
 		g.aaModeChosen = true;
+	});
+}
+
+void PreferencesDialog::on_pathTracingCombo_currentIndexChanged(int /*index*/) {
+	const auto mode = static_cast<PathTracingMode>(
+		currentComboValue(ui->pathTracingCombo, static_cast<int>(_model->getGraphics().pathTracing)));
+	// updateUi() blocks the signals, so only the user comes here
+	editGraphics(_model.get(), [=](GraphicsSettings& g) {
+		g.pathTracing = mode;
+		g.pathTracingChosen = true;
 	});
 }
 

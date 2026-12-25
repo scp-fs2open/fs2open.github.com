@@ -391,7 +391,7 @@ void VulkanRaytracingManager::walkSubmodelTree(SceneObject& object, transform_st
 static int determineDetailLevel(const polymodel* pm, const object* objp, const model_render_params& params)
 {
 	const int lock = params.get_detail_level_lock();
-	const float depth = model_render_determine_depth(OBJ_INDEX(objp), pm->id, &objp->orient, &objp->pos, lock);
+	const float depth = model_render_determine_depth(params.get_object_number(), pm->id, &objp->orient, &objp->pos, lock);
 	return model_render_determine_detail(depth, pm->id, lock);
 }
 
@@ -410,6 +410,7 @@ void VulkanRaytracingManager::gatherShadowCasterInstances()
 		}
 
 		switch (objp->type) {
+		case OBJ_START: // Only in editors. The instance is a ship index, as for OBJ_SHIP.
 		case OBJ_SHIP: {
 			ship* shipp = &Ships[objp->instance];
 			if (shipp->flags[Ship::Ship_Flags::Cloaked]) {
@@ -431,8 +432,12 @@ void VulkanRaytracingManager::gatherShadowCasterInstances()
 			SceneObject object;
 			object.pm = pm;
 			object.pmi = pmi;
-			ship_set_material_params(&object.params, shipp);
-			ship_set_hull_params(&object.params, objp);
+			if (!Ray_tracing_editor_params) {
+				ship_set_material_params(&object.params, shipp);
+				ship_set_hull_params(&object.params, objp);
+			} else if (!Ray_tracing_editor_params(objp, &object.params)) {
+				continue;
+			}
 			if (objp == Viewer_obj) {
 				// Tag the viewer's own hull so shadow rays can exclude it (see shadows.h).
 				object.mask = TLAS_MASK_VIEWER_HULL;
@@ -506,7 +511,11 @@ void VulkanRaytracingManager::gatherShadowCasterInstances()
 			SceneObject object;
 			object.pm = pm;
 			object.pmi = pmi;
-			if (objp->type == OBJ_PROP) {
+			if (Ray_tracing_editor_params) {
+				if (!Ray_tracing_editor_params(objp, &object.params)) {
+					continue;
+				}
+			} else if (objp->type == OBJ_PROP) {
 				prop_set_render_params(&object.params, objp);
 			} else {
 				raw_pof_set_render_params(&object.params, objp);

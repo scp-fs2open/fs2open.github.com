@@ -275,6 +275,7 @@ void obj_queue_render(object* obj, model_draw_list* scene);
 
 //Sorts and renders all the ojbects
 void obj_render_all(const std::function<void(object*)>& render_function, bool* render_viewer_last );
+int obj_in_view_cone(object* objp);
 
 //move all objects for the current frame
 void obj_move_all(float frametime);		// moves all objects

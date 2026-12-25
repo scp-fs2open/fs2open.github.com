@@ -17,6 +17,7 @@
 
 #include <functional>
 
+class model_render_params;
 class ship_info;
 
 namespace graphics {
@@ -124,6 +125,12 @@ bool shadows_use_raytraced_local_lights();
 // The Vulkan backend builds the TLAS one time in each frame when this is true. See
 // vulkan_scene_texture_begin().
 bool shadows_rt_scene_needed();
+
+// Sets how the ray tracing scene shows a ship, a player start or a prop. An editor sets this before
+// gr_scene_texture_begin() or gr_prepare_frame_ray_tracing(), so that the rays hit the models that the editor draws. The
+// function sets the render parameters, or returns false if the editor does not draw the model. If this is empty, the
+// scene uses the parameters of the game.
+extern std::function<bool(object*, model_render_params*)> Ray_tracing_editor_params;
 
 extern matrix4 Shadow_view_matrix_light;
 extern matrix4 Shadow_view_matrix_render;

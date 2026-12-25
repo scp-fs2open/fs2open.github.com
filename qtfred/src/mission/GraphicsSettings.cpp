@@ -21,6 +21,7 @@ const char* KEY_SHADOW_QUALITY = "view_graphics_shadow_quality";
 const char* KEY_SHADOW_CONTACT_HARDENING = "view_graphics_shadow_contact_hardening";
 const char* KEY_SHADOW_METHOD = "view_graphics_shadow_method";
 const char* KEY_AA_MODE = "view_graphics_aa_mode";
+const char* KEY_PATH_TRACING = "view_graphics_path_tracing";
 const char* KEY_TEXTURE_FILTER = "view_graphics_texture_filter";
 const char* KEY_ANISOTROPY = "view_graphics_anisotropy";
 const char* KEY_GAMMA = "view_graphics_gamma";
@@ -55,7 +56,8 @@ bool GraphicsSettings::operator==(const GraphicsSettings& rhs) const
 	return backend == rhs.backend && enablePostProcessing == rhs.enablePostProcessing &&
 	       shadowQuality == rhs.shadowQuality && shadowQualityChosen == rhs.shadowQualityChosen &&
 	       shadowContactHardening == rhs.shadowContactHardening && shadowMethod == rhs.shadowMethod &&
-	       aaMode == rhs.aaMode && aaModeChosen == rhs.aaModeChosen && gamma == rhs.gamma &&
+	       aaMode == rhs.aaMode && aaModeChosen == rhs.aaModeChosen && pathTracing == rhs.pathTracing &&
+	       pathTracingChosen == rhs.pathTracingChosen && gamma == rhs.gamma &&
 	       textureFilter == rhs.textureFilter && anisotropy == rhs.anisotropy;
 }
 
@@ -93,6 +95,11 @@ GraphicsSettings GraphicsSettings::load()
 		readEnum(settings, KEY_SHADOW_METHOD, out.shadowMethod, ShadowRenderMethod::Raytraced);
 	out.aaModeChosen = settings.contains(KEY_AA_MODE);
 	out.aaMode = readEnum(settings, KEY_AA_MODE, Gr_aa_mode, AntiAliasMode::SMAA_Ultra);
+
+	// Any other value means "no choice"
+	const auto pathTracing = readEnum(settings, KEY_PATH_TRACING, PathTracingMode::Reference, PathTracingMode::GlobalIllumination);
+	out.pathTracingChosen = pathTracing != PathTracingMode::Reference;
+	out.pathTracing = out.pathTracingChosen ? pathTracing : Path_tracing_settings.mode;
 
 	// A hand-edited value must stay in the range of the dialog's spin box
 	if (settings.contains(KEY_GAMMA)) {
@@ -142,6 +149,10 @@ void GraphicsSettings::save() const
 		settings.setValue(KEY_AA_MODE, static_cast<int>(aaMode));
 	}
 
+	if (pathTracingChosen) {
+		settings.setValue(KEY_PATH_TRACING, static_cast<int>(pathTracing));
+	}
+
 	if (backend != GraphicsAPI::Default) {
 		settings.setValue(KEY_BACKEND, static_cast<int>(backend));
 	}
@@ -161,6 +172,11 @@ void GraphicsSettings::applyLive() const
 {
 	if (aaModeChosen) {
 		Gr_aa_mode = aaMode;
+	}
+
+	// path_tracing_active() examines the support of the GPU before the renderer uses this
+	if (pathTracingChosen) {
+		Path_tracing_settings.mode = pathTracing;
 	}
 
 	// qtFRED does not load the engine options, so nothing else writes this global. The shadow

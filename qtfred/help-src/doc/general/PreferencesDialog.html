@@ -63,7 +63,7 @@ they always have until you opt in. The same switch is available as
 because that pipeline applies it. Shadows and texture filtering also
 apply while post-processing is off.</p>
 
-<h3>Shadows &amp; anti-aliasing</h3>
+<h3>Shadows, path tracing &amp; anti-aliasing</h3>
 <ul>
     <li><strong>Shadow quality</strong> - detail level of the shadows cast by the
         mission's sun. Higher settings cost more performance. Shadows are off
@@ -83,6 +83,14 @@ apply while post-processing is off.</p>
         the control is greyed out otherwise. Applies immediately.</li>
     <li><strong>Anti-aliasing</strong> - post-process anti-aliasing mode (FXAA or
         SMAA, in increasing quality). Applies immediately.</li>
+    <li><strong>Path tracing</strong> - traces the light of the viewport with
+        hardware raytracing. <em>Direct Light</em> replaces the lights and their
+        shadows. <em>Global Illumination</em> also traces the light that surfaces
+        reflect. It needs the Vulkan backend and a fast GPU with hardware
+        raytracing. The control is greyed out without them. Path tracing shows only
+        while post-processing, <strong>Show Ship Models</strong> and
+        <strong>Lighting from Suns</strong> are on. After each change, the image
+        becomes clear in approximately 100 frames. Applies immediately.</li>
 </ul>
 
 <h3>Textures</h3>
