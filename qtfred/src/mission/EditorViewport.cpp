@@ -1200,6 +1200,15 @@ bool EditorViewport::isObjectShown(const object* objp) const {
 	return !objp->flags[Object::Object_Flags::Hidden] && isObjectVisibleInLayer(objp);
 }
 
+void EditorViewport::viewFiltersChanged() {
+	for (auto* objp : list_range(&obj_used_list)) {
+		if (objp->flags[Object::Object_Flags::Marked] && !isObjectShown(objp)) {
+			editor->unmarkObject(OBJ_INDEX(objp));
+		}
+	}
+	needsUpdate();
+}
+
 void EditorViewport::drag_rotate_save_backup() {
 	object* objp;
 

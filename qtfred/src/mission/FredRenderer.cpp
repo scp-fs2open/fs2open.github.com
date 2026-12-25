@@ -427,36 +427,7 @@ void FredRenderer::display_ship_info(int cur_object_index) {
 			Fred_outline = 0;
 		}
 
-		if ((objp->type == OBJ_WAYPOINT) && !view().Show_waypoints) {
-			render = 0;
-		}
-
-		if ((objp->type == OBJ_START) && !view().Show_starts) {
-			render = 0;
-		}
-
-		if ((objp->type == OBJ_SHIP) || (objp->type == OBJ_START)) {
-			if (!view().Show_ships) {
-				render = 0;
-			}
-
-			if (!view().Show_iff[Ships[objp->instance].team]) {
-				render = 0;
-			}
-		}
-
-		if ((objp->type == OBJ_PROP) && !view().Show_props) {
-			render = 0;
-		}
-
-		if ((objp->type == OBJ_JUMP_NODE) && !view().Show_jump_nodes) {
-			render = 0;
-		}
-
-		if (objp->flags[Object::Object_Flags::Hidden]) {
-			render = 0;
-		}
-		if (!_viewport->isObjectVisibleInLayer(objp)) {
+		if (!_viewport->isObjectShown(objp)) {
 			render = 0;
 		}
 
@@ -533,7 +504,7 @@ void FredRenderer::display_active_ship_subsystem(subsys_to_render& Render_subsys
 	if (cur_object_index != -1) {
 		if (Objects[cur_object_index].type == OBJ_SHIP) {
 			object* objp = &Objects[cur_object_index];
-			if (!_viewport->isObjectVisibleInLayer(objp)) {
+			if (!_viewport->isObjectShown(objp)) {
 				return;
 			}
 
@@ -1086,12 +1057,10 @@ void FredRenderer::render_frame(int cur_object_index,
 	gr_set_color(0, 160, 0);
 
 	enable_htl();
-	if (view().Show_jump_nodes) {
-		for (auto& jn : Jump_nodes) {
-			const object* jnObj = jn.GetSCPObject();
-			if (jnObj != nullptr && _viewport->isObjectVisibleInLayer(jnObj)) {
-				jn.Render(&jnObj->pos);
-			}
+	for (auto& jn : Jump_nodes) {
+		const object* jnObj = jn.GetSCPObject();
+		if (jnObj != nullptr && _viewport->isObjectShown(jnObj)) {
+			jn.Render(&jnObj->pos);
 		}
 	}
 	disable_htl();
@@ -1109,7 +1078,7 @@ void FredRenderer::render_frame(int cur_object_index,
 	display_active_ship_subsystem(Render_subsys, cur_object_index, false);
 	render_active_rect(box_marking, marking_box);
 
-	if (query_valid_object(_viewport->Cursor_over) && _viewport->isObjectVisibleInLayer(&Objects[_viewport->Cursor_over])) { // display a tool-tip like infobox
+	if (query_valid_object(_viewport->Cursor_over) && _viewport->isObjectShown(&Objects[_viewport->Cursor_over])) { // display a tool-tip like infobox
 		pos = Objects[_viewport->Cursor_over].pos;
 		inst = Objects[_viewport->Cursor_over].instance;
 		if ((Objects[_viewport->Cursor_over].type == OBJ_SHIP) || (Objects[_viewport->Cursor_over].type == OBJ_START)) {

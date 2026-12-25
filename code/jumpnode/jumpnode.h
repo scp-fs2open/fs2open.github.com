@@ -110,7 +110,6 @@ CJumpNode *jumpnode_get_by_objnum(int objnum);
 CJumpNode *jumpnode_get_by_objp(const object *objp);
 CJumpNode *jumpnode_get_which_in(const object *objp);
 
-void jumpnode_render_all();
 void jumpnode_level_close();
 void jumpnode_delete(object *objp);
 

@@ -518,21 +518,7 @@ void display_ship_info() {
 		else
 			Fred_outline = 0;
 
-		if ((objp->type == OBJ_WAYPOINT) && !Show_waypoints)
-			render = 0;
-
-		if ((objp->type == OBJ_START) && !Show_starts)
-			render = 0;
-
-		if ((objp->type == OBJ_SHIP) || (objp->type == OBJ_START)) {
-			if (!Show_ships)
-				render = 0;
-
-			if (!Show_iff[Ships[objp->instance].team])
-				render = 0;
-		}
-
-		if (objp->flags[Object::Object_Flags::Hidden])
+		if (!object_shown(objp))
 			render = 0;
 
 		g3_rotate_vertex(&v, &objp->pos);
@@ -1789,7 +1775,10 @@ void render_frame() {
 	gr_set_color(0, 160, 0);
 
 	fred_enable_htl();
-	jumpnode_render_all();
+	for (auto &jn : Jump_nodes) {
+		if (object_shown(jn.GetSCPObject()))
+			jn.Render(&jn.GetSCPObject()->pos);
+	}
 	fred_disable_htl();
 
 	sprintf(buf, "(%.1f,%.1f,%.1f)", eye_pos.xyz.x, eye_pos.xyz.y, eye_pos.xyz.z);
