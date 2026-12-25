@@ -18,6 +18,7 @@
 #include "mission/missioncampaign.h"
 #include "mission/missionparse.h"
 #include "utils/array_utils.h"
+#include "utils/string_utils.h"
 
 #ifdef _DEBUG
 #undef THIS_FILE
@@ -169,7 +170,7 @@ void campaign_tree_view::OnDraw(CDC* pDC)
 		Elements[i].box.top = y - By / 2;
 		Elements[i].box.bottom = Elements[i].box.top + By;
   
-		strcpy_s(str, Campaign.missions[i].name);
+		strcpy_s(str, Campaign.missions[i].name.get());
 		str[strlen(str) - 4] = 0;  // strip extension from filename
 		GetTextExtentPoint32(pDC->m_hDC, str, (int)strlen(str), &size);
 		if (size.cx > CELL_TEXT_WIDTH) {
@@ -279,7 +280,7 @@ void stuff_link_with_formula(int formula, int mission_num)
 				if ( !stricmp( CTEXT(node3), "next-mission") ) {
 					node3 = CDR(node3);
 					for (j=0; j<sz2i(Campaign.missions.size()); j++)
-						if (!stricmp(CTEXT(node3), Campaign.missions[j].name))
+						if (!stricmp(CTEXT(node3), Campaign.missions[j].name.get()))
 							break;
 
 					if (j < sz2i(Campaign.missions.size())) {  // mission is in campaign (you never know..)
@@ -955,7 +956,7 @@ BOOL campaign_tree_view::OnDrop(COleDataObject* pDataObject, DROPEFFECT dropEffe
 	Elements.emplace_back();
 	init_element(Elements.back());
 	cm = &Campaign.missions.emplace_back();
-	cm->name = strdup(pData);
+	cm->name = util::unique_copy(pData, false);
 	cm->formula = Locked_sexp_true;
 	cm->flags |= CMISSION_FLAG_FRED_LOAD_PENDING;
 	cm->notes.clear();
@@ -1050,7 +1051,7 @@ void campaign_tree_view::drop_mission(int m, CPoint point)
 	Elements.emplace_back();
 	init_element(Elements.back());
 	cm = &Campaign.missions.emplace_back();
-	cm->name = strdup(name);
+	cm->name = util::unique_copy(name, false);
 	cm->formula = Locked_sexp_true;
 	cm->flags |= CMISSION_FLAG_FRED_LOAD_PENDING;
 	cm->notes.clear();
@@ -1251,7 +1252,7 @@ void campaign_tree_view::remove_mission(int m)
 	CEdit *box;
 
 	Assert(Campaign.missions.in_bounds(m));
-	Campaign_tree_formp->m_filelist.AddString(Campaign.missions[m].name);
+	Campaign_tree_formp->m_filelist.AddString(Campaign.missions[m].name.get());
 
 	z = sz2i(Campaign.missions.size()) - 1;	// index of the slot that will be swapped into m's place
 	i = sz2i(Links.size());
@@ -1268,10 +1269,8 @@ void campaign_tree_view::remove_mission(int m)
 
 	Elements[m] = Elements[z];
 
-	// free the removed mission's strings before its slot is overwritten; the
-	// vacated last slot, whose name pointer now aliases slot m's name, is then popped
-	mission_campaign_free_mission_strings(Campaign.missions[m]);
-	Campaign.missions[m] = std::move(Campaign.missions[z]);
+	if (m != z)
+		Campaign.missions[m] = std::move(Campaign.missions[z]);
 	Elements.pop_back();
 	Campaign.missions.pop_back();
 	if (m == Cur_campaign_mission) {

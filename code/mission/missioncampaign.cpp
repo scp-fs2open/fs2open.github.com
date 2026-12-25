@@ -506,7 +506,7 @@ int mission_campaign_load(const char* filename, const char* full_path, player* p
 
 			const int this_mission_idx = sz2i(Campaign.missions.size());
 			cmission& cm = Campaign.missions.emplace_back();
-			cm.name = vm_strdup(name);
+			cm.name = util::unique_copy(name, false);
 
 			cm.notes.clear();
 
@@ -807,7 +807,7 @@ int mission_campaign_next_mission()
 		return -2;
 
 	Campaign.current_mission = Campaign.next_mission;
-	strcpy_s(Game_current_mission_filename, Campaign.missions[Campaign.current_mission].name);
+	strcpy_s(Game_current_mission_filename, Campaign.missions[Campaign.current_mission].name.get());
 
 	// check for end of loop.
 	if (Campaign.current_mission == Campaign.loop_reentry) {
@@ -852,7 +852,7 @@ int mission_campaign_previous_mission()
 	// reset the player stats to be the stats from this level
 	Player->stats = Campaign.missions[Campaign.current_mission].stats;
 
-	strcpy_s( Game_current_mission_filename, Campaign.missions[Campaign.current_mission].name );
+	strcpy_s( Game_current_mission_filename, Campaign.missions[Campaign.current_mission].name.get() );
 	Granted_ships.clear();
 	Granted_weapons.clear();
 
@@ -896,7 +896,7 @@ void mission_campaign_eval_next_mission()
 	if (Campaign.next_mission == -1) {
 		nprintf(("allender", "No next mission to proceed to.\n"));
 	} else {
-		nprintf(("allender", "Next mission is number %d [%s]\n", Campaign.next_mission, Campaign.missions[Campaign.next_mission].name));
+		nprintf(("allender", "Next mission is number %d [%s]\n", Campaign.next_mission, Campaign.missions[Campaign.next_mission].name.get()));
 	}
 
 }
@@ -943,7 +943,7 @@ void mission_campaign_store_goals_and_events()
 
 		if (event.name.empty()) {
 			sprintf(stored_event.name, NOX("Event #" SIZE_T_ARG), &event - &Mission_events[0] + 1);
-			nprintf(("Warning", "Mission event in mission %s must have a +Name field! using %s for campaign save file\n", mission_obj->name, stored_event.name));
+			nprintf(("Warning", "Mission event in mission %s must have a +Name field! using %s for campaign save file\n", mission_obj->name.get(), stored_event.name));
 		} else
 			SCP_truncate_copy(stored_event.name, event.name);
 
@@ -1147,7 +1147,7 @@ void mission_campaign_mission_over(bool do_next_mission)
 
 		// runs the new scripting conditional hook, "On Campaign Mission Accept" --wookieejedi
 		scripting::hooks::OnCampaignMissionAccept->run(
-			scripting::hook_param_list(scripting::hook_param("Mission", 's', mission_obj->name)
+			scripting::hook_param_list(scripting::hook_param("Mission", 's', mission_obj->name.get())
 		));
 		
 	} else {
@@ -1164,21 +1164,6 @@ void mission_campaign_mission_over(bool do_next_mission)
 		mission_campaign_next_mission();			// sets up whatever needs to be set to actually play next mission
 }
 
-void mission_campaign_free_mission_strings(cmission &cm)
-{
-	if (cm.name != nullptr) {
-		vm_free(cm.name);
-		cm.name = nullptr;
-	}
-
-	cm.notes.clear();
-	cm.briefing_cutscene.clear();
-
-	cm.mission_branch_desc.clear();
-	cm.mission_branch_brief_anim.clear();
-	cm.mission_branch_brief_sound.clear();
-}
-
 /**
  * Called when the game closes -- to get rid of memory errors for Bounds checker
  * also called at campaign init and campaign load
@@ -1187,11 +1172,7 @@ void mission_campaign_clear()
 {
 	Campaign.description.clear();
 
-	// be sure to remove all old malloced strings of Mission_names
-	// we must also free any goal stuff that was from a previous campaign
 	for (auto& cm : Campaign.missions) {
-		mission_campaign_free_mission_strings(cm);
-
 		if ( !Fred_running ){
 			sexp_unmark_persistent(cm.formula);		// free any sexpression nodes used by campaign.
 		}
@@ -1292,7 +1273,7 @@ void read_mission_goal_list(int num)
 	int z;
 
 	Assertion(Campaign.missions.in_bounds(num), "mission number out of range!");
-	filename = Campaign.missions[num].name;
+	filename = Campaign.missions[num].name.get();
 
 	Campaign.missions[num].notes.clear();
 	Campaign.missions[num].events.clear();
@@ -1380,7 +1361,7 @@ int mission_campaign_find_mission( const char *name )
 		return -1;
 
 	for (int i = 0; i < sz2i(Campaign.missions.size()); i++) {
-		auto entry_name = Campaign.missions[i].name;
+		auto entry_name = Campaign.missions[i].name.get();
 		if (entry_name != nullptr && !strextcmp(name, entry_name))
 			return i;
 	}
@@ -1731,7 +1712,7 @@ bool mission_campaign_jump_to_mission(const char* filename, bool no_skip, bool p
 
 	// search for our mission
 	for (i = 0; i < sz2i(Campaign.missions.size()); i++) {
-		if ((Campaign.missions[i].name != nullptr) && !stricmp(Campaign.missions[i].name, dest_filename)) {
+		if ((Campaign.missions[i].name != nullptr) && !stricmp(Campaign.missions[i].name.get(), dest_filename)) {
 			mission_num = i;
 			break;
 		} else if (!no_skip) {
@@ -1789,7 +1770,7 @@ SCP_vector<SCP_string> mission_campaign_get_valid_next_missions()
 		// Campaigns that haven't started yet can have both current_mission and prev_mission
 		// unset. In that case, next_mission is the only available entry point.
 		if (Campaign.missions.in_bounds(Campaign.next_mission)) {
-			valid_missions.emplace_back(Campaign.missions[Campaign.next_mission].name);
+			valid_missions.emplace_back(Campaign.missions[Campaign.next_mission].name.get());
 		}
 		return valid_missions;
 	}
@@ -1832,7 +1813,7 @@ SCP_vector<SCP_string> mission_campaign_get_valid_next_missions()
 			}
 
 			if (Campaign.missions.in_bounds(Campaign.next_mission) && Campaign.next_mission != branch_source_mission) {
-				const auto& mission_name = Campaign.missions[Campaign.next_mission].name;
+				const char *mission_name = Campaign.missions[Campaign.next_mission].name.get();
 				if (std::find(valid_missions.begin(), valid_missions.end(), mission_name) == valid_missions.end()) {
 					valid_missions.emplace_back(mission_name);
 				}

@@ -92,7 +92,7 @@ SCP_vector<SCP_string> campaign_editor::getMissionNames()
 	for (int i = 0; i < sz2i(Campaign.missions.size()); i++)
 	{
 		if ((i == Cur_campaign_mission) || (Campaign.missions[i].level < Campaign.missions[Cur_campaign_mission].level))
-			list.emplace_back(Campaign.missions[i].name);
+			list.emplace_back(Campaign.missions[i].name.get());
 	}
 
 	return list;
@@ -213,7 +213,7 @@ void campaign_editor::OnLoad()
 	// try to open the file from the same folder as the campaign
 	if (!m_current_campaign_path.IsEmpty()) {
 		auto full_mission_path = GetPathWithoutFile();
-		full_mission_path.Append(Campaign.missions[Cur_campaign_mission].name);
+		full_mission_path.Append(Campaign.missions[Cur_campaign_mission].name.get());
 
 		auto res = cf_find_file_location((LPCTSTR)full_mission_path, CF_TYPE_MISSIONS, false);
 		if (res.found) {
@@ -403,7 +403,7 @@ void campaign_editor::update()
 		} else {
 			mission a_mission;
 
-			get_mission_info(Campaign.missions[0].name, &a_mission);
+			get_mission_info(Campaign.missions[0].name.get(), &a_mission);
 			Campaign.num_players = a_mission.num_players;
 		}
 	}
@@ -459,7 +459,7 @@ void campaign_editor::load_tree(int save_first)
 			} else if ( (Links[i].to == -1) && (Links[i].from != -1) ) {
 				strcpy_s(text, "End of Campaign");
 			} else {
-				sprintf(text, "Branch to %s", Campaign.missions[Links[i].to].name);
+				sprintf(text, "Branch to %s", Campaign.missions[Links[i].to].name.get());
 			}
 
 			// insert item into tree

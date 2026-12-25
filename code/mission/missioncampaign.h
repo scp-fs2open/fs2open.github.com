@@ -88,7 +88,7 @@ typedef struct mevent {
 class cmission
 {
 public:
-	char				*name = nullptr;		// name of the mission
+	std::unique_ptr<char[]> name;				// name of the mission
 	SCP_string notes;							// mission notes for mission (used by Fred)
 	SCP_string briefing_cutscene;				// name of the cutscene to be played before this mission
 	int				formula = -1;				// sexpression used to determine mission branching.
@@ -188,10 +188,6 @@ extern void mission_campaign_mission_over( bool do_next_mission = true );
 
 // frees all memory at game close time
 extern void mission_campaign_clear( void );
-
-// frees and nulls a mission's strings (name, notes, briefing cutscene, and the
-// three mission-branch strings)
-extern void mission_campaign_free_mission_strings(cmission &cm);
 
 // used by Fred to get a mission's list of goals.
 void read_mission_goal_list(int num);

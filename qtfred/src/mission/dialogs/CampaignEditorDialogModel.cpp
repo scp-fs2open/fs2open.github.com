@@ -9,6 +9,7 @@
 #include "sound/audiostr.h"
 #include "cutscene/cutscenes.h"
 #include "menuui/mainhallmenu.h"
+#include "utils/string_utils.h"
 
 extern int Skip_packfile_search; // from cfilesystem.cpp
 
@@ -39,26 +40,15 @@ void CampaignEditorDialogModel::syncCampaignMissionList()
 	// changed since the last sync.
 	const int new_count = static_cast<int>(m_missions.size());
 
-	// Free entries that fall outside the new range (e.g. user removed missions).
-	for (int i = new_count; i < sz2i(Campaign.missions.size()); i++) {
-		if (Campaign.missions[i].name) {
-			vm_free(Campaign.missions[i].name);
-			Campaign.missions[i].name = nullptr;
-		}
-	}
-
 	Campaign.missions.resize(new_count);
 
 	for (int i = 0; i < new_count; i++) {
 		const char* new_name = m_missions[i].filename.c_str();
 		const bool name_changed = (Campaign.missions[i].name == nullptr)
-			|| (strcmp(Campaign.missions[i].name, new_name) != 0);
+			|| (strcmp(Campaign.missions[i].name.get(), new_name) != 0);
 
 		if (name_changed) {
-			if (Campaign.missions[i].name) {
-				vm_free(Campaign.missions[i].name);
-			}
-			Campaign.missions[i].name = vm_strdup(new_name);
+			Campaign.missions[i].name = util::unique_copy(new_name, false);
 			// New filename — invalidate any cached goal/event list and mark for lazy reload.
 			Campaign.missions[i].events.clear();
 			Campaign.missions[i].goals.clear();
@@ -110,7 +100,7 @@ void CampaignEditorDialogModel::initializeData(const char* filename)
 		for (const auto& source_mission : Campaign.missions) {
 			auto& dest_mission = m_missions.emplace_back();
 
-			dest_mission.filename = source_mission.name;
+			dest_mission.filename = coalesce(source_mission.name.get(), "");
 			dest_mission.level = source_mission.level;
 			dest_mission.position = source_mission.pos;
 			dest_mission.briefing_cutscene = source_mission.briefing_cutscene;
@@ -297,7 +287,7 @@ void CampaignEditorDialogModel::commitWorkingCopyToGlobal()
 		const auto& source_mission = m_missions[i];
 		auto& dest_mission = Campaign.missions[i];
 
-		dest_mission.name = strdup(source_mission.filename.c_str());
+		dest_mission.name = util::unique_copy(source_mission.filename.c_str(), false);
 		dest_mission.level = source_mission.level;
 		dest_mission.pos = source_mission.position;
 		SCP_string cutscene = source_mission.briefing_cutscene;
