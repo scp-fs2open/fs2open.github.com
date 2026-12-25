@@ -5,6 +5,7 @@
 #include "texture.h"
 
 #include "bmpman/bmpman.h"
+#include "model/modelmaterial.h"
 
 namespace scripting::api
 {
@@ -121,6 +122,10 @@ int texture_map_h::GetSlotTexture(int slot) const
 			int replacement = (*pmi->texture_replace)[map_index * TM_NUM_TYPES + slot];
 			if (replacement >= 0 || replacement == REPLACE_WITH_INVISIBLE)
 				return replacement;
+
+			// a replacement material removed this map, so the slot draws nothing
+			if (replacement == REPLACE_WITH_NO_MAP)
+				return REPLACE_WITH_INVISIBLE;
 		}
 	}
 
@@ -138,8 +143,9 @@ void texture_map_h::SetSlotTexture(int slot, int bm_handle) const
 		if (pmi->texture_replace == nullptr)
 			pmi->texture_replace = std::make_shared<model_texture_replace>();
 
-		// an invalid handle clears the replacement
-		pmi->texture_replace->reference(map_index * TM_NUM_TYPES + slot, bm_handle);
+		// an invalid handle clears the replacement; a new base map also removes the other maps of an earlier
+		// replacement material
+		texture_material_apply_replacement(*pmi->texture_replace, map_index, slot, nullptr, bm_handle);
 	}
 	else
 	{
@@ -203,7 +209,7 @@ static int texture_map_slot_virtvar(lua_State *L, int slot)
 	return texture_map_slot(L, tmh, slot, new_tex, 2);
 }
 
-ADE_VIRTVAR(BaseMap, l_TextureMap, "texture", "Base (diffuse) texture.  " TEXTURE_MAP_SET_DOC, "texture", "Base texture, or invalid texture handle if the handle is invalid")
+ADE_VIRTVAR(BaseMap, l_TextureMap, "texture", "Base (diffuse) texture.  " TEXTURE_MAP_SET_DOC "  At instance level, setting the base map also clears the other maps that an earlier replacement material set.", "texture", "Base texture, or invalid texture handle if the handle is invalid")
 {
 	return texture_map_slot_virtvar(L, TM_BASE_TYPE);
 }
@@ -345,7 +351,7 @@ ADE_FUNC(resetToOriginal, l_TextureMap, nullptr, "Model-level handles only: rest
 	return ADE_RETURN_TRUE;
 }
 
-ADE_FUNC(resetToModel, l_TextureMap, nullptr, "Instance-level handles only: clears the " SCP_TOKEN_TO_STR(TM_NUM_TYPES) " replacement textures of this material, so that the instance draws the model's textures again.  This clears replacements from every source, including the ship class table, the mission, and scripts.  Instances that share this instance's replacement textures are affected too: those assigned each other's Textures or TextureMaps, and debris from a ship's hull.", "boolean", "true if cleared, false if the handle is invalid or is a model-level handle")
+ADE_FUNC(resetToModel, l_TextureMap, nullptr, "Instance-level handles only: clears the " SCP_TOKEN_TO_STR(TM_NUM_TYPES) " replacement textures of this material, and the settings and animations that came with them, so that the instance draws the model's textures again.  This clears replacements from every source, including the ship class table, the mission, and scripts.  Instances that share this instance's replacement textures are affected too: those assigned each other's Textures or TextureMaps, and debris from a ship's hull.", "boolean", "true if cleared, false if the handle is invalid or is a model-level handle")
 {
 	texture_map_h *tmh = nullptr;
 	if (!ade_get_args(L, "o", l_TextureMap.GetPtr(&tmh)))
@@ -356,10 +362,7 @@ ADE_FUNC(resetToModel, l_TextureMap, nullptr, "Instance-level handles only: clea
 		return ADE_RETURN_FALSE;
 
 	if (pmi->texture_replace != nullptr)
-	{
-		for (int i = 0; i < TM_NUM_TYPES; i++)
-			pmi->texture_replace->clear(tmh->GetIndex() * TM_NUM_TYPES + i);
-	}
+		texture_material_clear_replacement(*pmi->texture_replace, tmh->GetIndex());
 
 	return ADE_RETURN_TRUE;
 }

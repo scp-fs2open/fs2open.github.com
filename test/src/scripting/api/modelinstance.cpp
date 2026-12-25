@@ -135,7 +135,7 @@ class ModelInstanceTexturesTest : public test::scripting::ScriptingTestFixture {
 
 } // namespace
 
-TEST_F(ModelInstanceTexturesTest, removed_map_reads_as_invalid)
+TEST_F(ModelInstanceTexturesTest, removed_map_reads_as_invisible)
 {
 	// without a replacement, the read gives the map of the model
 	eval("assert(instance.Textures[2]:isValid())");
@@ -143,7 +143,58 @@ TEST_F(ModelInstanceTexturesTest, removed_map_reads_as_invalid)
 	auto& replace = applyMaterial();
 	ASSERT_EQ(replace[TM_GLOW_TYPE], REPLACE_WITH_NO_MAP);
 	eval("assert(instance.Textures[1]:isValid())");
-	eval("assert(not instance.Textures[2]:isValid())");
+	eval("assert(instance.Textures[2]:isInvisible())");
+	eval("assert(instance.TextureMaps[1].GlowMap:isInvisible())");
+}
+
+TEST_F(ModelInstanceTexturesTest, texture_map_write_follows_material_rules)
+{
+	auto& replace = applyMaterial();
+	const int plain = model_create_color_bitmap(vmd_zero_vector);
+	ASSERT_GE(plain, 0);
+
+	auto L = _state->GetLuaSession();
+	::scripting::ade_set_args(L, "o", ::scripting::api::l_Texture.Set(::scripting::api::texture_h(plain)));
+	lua_setglobal(L, "plain");
+
+	// a new glow map keeps the other maps of the material
+	eval("instance.TextureMaps[1].GlowMap = plain");
+	EXPECT_EQ(replace[TM_GLOW_TYPE], plain);
+	EXPECT_FALSE(replace.from_material[TM_GLOW_TYPE]);
+	EXPECT_GE(replace[TM_SPEC_GLOSS_TYPE], 0);
+
+	// a new base map removes them
+	eval("instance.TextureMaps[1].BaseMap = plain");
+	EXPECT_EQ(replace[TM_BASE_TYPE], plain);
+	EXPECT_EQ(replace[TM_SPEC_GLOSS_TYPE], -1);
+}
+
+TEST_F(ModelInstanceTexturesTest, reset_to_model_removes_settings)
+{
+	eval("assert(instance:setMaterialGlow('hull', 2.5))");
+	eval("assert(instance:setMaterialScalar('hull', 'Glow', 'az', 1))");
+	eval("assert(instance:triggerMaterialAnimation('hull'))");
+	eval("assert(instance.TextureMaps[1]:resetToModel())");
+
+	const auto& replace = *model_get_instance(_instance)->texture_replace;
+	EXPECT_EQ(replace[TM_GLOW_TYPE], -1);
+	EXPECT_FLOAT_EQ(replace.glow_params[TM_GLOW_TYPE].intensity, 1.5f);
+	EXPECT_FALSE(replace.scalars[TM_GLOW_TYPE].IsActive());
+	EXPECT_FALSE(replace.from_material[TM_GLOW_TYPE]);
+	EXPECT_FALSE(replace.animation_triggered[TM_GLOW_TYPE]);
+	EXPECT_EQ(animationTime(), OBJECT_TIME);
+}
+
+TEST_F(ModelInstanceTexturesTest, changed_model_texture_keeps_its_name)
+{
+	// a script can change the shared model, but the name still refers to the original texture
+	eval("instance:getModel().TextureMaps[1].GlowMap = nil");
+	EXPECT_LT(_model->maps[0].textures[TM_GLOW_TYPE].GetTexture(), 0);
+	EXPECT_EQ(_model->maps[0].FindTexture("hull-glow"), -1);
+	EXPECT_EQ(_model->maps[0].FindOriginalTexture("hull-glow"), TM_GLOW_TYPE);
+	eval("assert(instance:setMaterialGlow('hull-glow', 2))");
+	eval("assert(instance:triggerMaterialAnimation('hull-glow'))");
+	eval("assert(instance:replaceTexture('hull', 'pulse'))");
 }
 
 TEST_F(ModelInstanceTexturesTest, new_base_map_removes_material)
@@ -433,6 +484,34 @@ TEST_F(ModelInstanceTexturesTest, sexps_change_material_of_later_ship)
 	EXPECT_EQ(slotColor(TM_BASE_TYPE), (Color{ 1.0f, 0.0f, 0.0f, 1.0f }));
 	EXPECT_EQ((*model_get_instance(_instance)->texture_replace)[TM_GLOW_TYPE], REPLACE_WITH_NO_MAP);
 	EXPECT_EQ(slotColor(TM_SPEC_GLOSS_TYPE), (Color{ 0.0f, 0.0f, 1.0f, 1.0f }));
+}
+
+TEST_F(ModelInstanceTexturesTest, second_replacement_of_later_ship_removes_changes)
+{
+	Parse_objects.emplace_back();
+	ship_registry_entry entry("Beta 1");
+	entry.status = ShipStatus::NOT_YET_PRESENT;
+	entry.pobj_num = 0;
+	Ship_registry.push_back(entry);
+	Ship_registry_map["Beta 1"] = 0;
+
+	// the list has at most one replacement for each texture, but the change is older than the second replacement
+	run_sexp("( replace-texture !hull! !pulse! !Beta 1! )");
+	run_sexp("( set-ship-material-color !hull! !Reflect! 0 0 255 255 !Beta 1! )");
+	run_sexp("( replace-texture !hull! !pulse_wait! !Beta 1! )");
+	const auto& pobj = Parse_objects[0];
+	ASSERT_EQ(pobj.replacement_textures.size(), 1u);
+	ASSERT_EQ(pobj.material_changes.size(), 1u);
+
+	Ship_info.emplace_back();
+	Ship_info[0].model_num = 0;
+	Ships[0].ship_info_index = 0;
+	Ships[0].model_instance_num = _instance;
+	Ships[0].apply_replacement_textures(pobj.replacement_textures, pobj.material_changes);
+
+	const auto& replace = *model_get_instance(_instance)->texture_replace;
+	EXPECT_FALSE(replace.scalars[TM_BASE_TYPE].autostart);
+	EXPECT_EQ(replace[TM_SPEC_GLOSS_TYPE], REPLACE_WITH_NO_MAP);
 }
 
 TEST_F(ModelInstanceTexturesTest, change_does_not_affect_shared_table)

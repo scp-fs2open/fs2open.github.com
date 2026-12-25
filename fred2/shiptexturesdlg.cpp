@@ -250,7 +250,7 @@ BOOL CShipTexturesDlg::OnInitDialog()
 			// instead, and more than one material can use the file.
 			for (j=0; j<pm->n_textures && !found; j++)
 			{
-				int slot = pm->maps[j].FindTexture(ii->old_texture);
+				int slot = pm->maps[j].FindOriginalTexture(ii->old_texture);
 				if (slot < 0)
 					continue;
 

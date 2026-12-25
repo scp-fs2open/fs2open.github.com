@@ -122,7 +122,7 @@ void ShipTextureReplacementDialogModel::initializeData(bool multi)
 			}
 			// The entry can also have the file name of the diffuse map of a .mat file.
 			for (size_t i = 0; i < _defaultTextures.size() && matchIdx == _defaultTextures.size(); i++) {
-				if (!_defaultTextures[i].empty() && pm->maps[i].FindTexture(oldName.c_str()) == TM_BASE_TYPE)
+				if (!_defaultTextures[i].empty() && pm->maps[i].FindOriginalTexture(oldName.c_str()) == TM_BASE_TYPE)
 					matchIdx = i;
 			}
 			if (matchIdx < _defaultTextures.size()) {

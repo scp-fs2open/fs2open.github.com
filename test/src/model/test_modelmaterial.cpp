@@ -383,6 +383,8 @@ TEST_F(ModelMaterialTest, preload_loads_images_of_material)
 		texture_material_apply_replacement(replace, 0, TM_BASE_TYPE, "painted", -1);
 		EXPECT_EQ(replace[TM_BASE_TYPE], handles[0]);
 	}
+	// the replacement releases its reference at the end of the frame
+	bm_flush_deferred_releases();
 	EXPECT_TRUE(bm_is_valid(handles[0]));
 	EXPECT_TRUE(bm_release_ref(handles[0]));
 }

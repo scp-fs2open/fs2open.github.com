@@ -380,6 +380,24 @@ bool texture_material_slot_enabled(int type)
 	}
 }
 
+// Remove the replacement of one slot, together with its settings and its animation
+static void clear_slot(model_texture_replace& dest, int index)
+{
+	dest.clear(index);
+	dest.scalars[index] = texture_scalar();
+	dest.glow_params[index] = texture_glow_params();
+	dest.from_material[index] = false;
+	dest.animation_start[index] = TIMESTAMP::invalid();
+	dest.animation_triggered[index] = false;
+}
+
+void texture_material_clear_replacement(model_texture_replace& dest, int tmap_index)
+{
+	for (int type = 0; type < TM_NUM_TYPES; type++) {
+		clear_slot(dest, tmap_index * TM_NUM_TYPES + type);
+	}
+}
+
 void texture_material_apply_replacement(model_texture_replace& dest, int tmap_index, int slot, const char* new_name, int new_id)
 {
 	const int base_index = tmap_index * TM_NUM_TYPES;
@@ -390,12 +408,7 @@ void texture_material_apply_replacement(model_texture_replace& dest, int tmap_in
 		if (slot == TM_BASE_TYPE) {
 			for (int i = base_index; i < base_index + TM_NUM_TYPES; i++) {
 				if (dest.from_material[i]) {
-					dest.animation_start[i] = TIMESTAMP::invalid();
-					dest.animation_triggered[i] = false;
-					dest.clear(i);
-					dest.scalars[i] = texture_scalar();
-					dest.glow_params[i] = texture_glow_params();
-					dest.from_material[i] = false;
+					clear_slot(dest, i);
 				}
 			}
 		}
@@ -579,7 +592,7 @@ bool modelinstance_change_material(polymodel_instance* pmi, const texture_materi
 	auto pm = model_get(pmi->model_num);
 	SCP_vector<int> tmaps;
 	for (int i = 0; i < pm->n_textures; i++) {
-		if (pm->maps[i].FindTexture(change.texture.c_str()) >= 0) {
+		if (pm->maps[i].FindOriginalTexture(change.texture.c_str()) >= 0) {
 			tmaps.push_back(i);
 		}
 	}

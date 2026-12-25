@@ -22283,7 +22283,7 @@ void sexp_trigger_material_animation_skybox(int n)
 
 static void sexp_add_replacement_texture(p_object *p_objp, const texture_replace &replace)
 {
-	if (!add_replacement_texture(p_objp->replacement_textures, replace))
+	if (!add_replacement_texture(p_objp->replacement_textures, replace, &p_objp->material_changes))
 	{
 		mprintf(("Too many replacement textures specified for ship '%s'!\n", p_objp->name));
 

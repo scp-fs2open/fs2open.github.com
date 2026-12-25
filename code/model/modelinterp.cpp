@@ -1935,6 +1935,13 @@ static const ubyte* get_color_texture_data(int handle)
 	return it->second.get();
 }
 
+// Release a reference at the end of the frame, because queued draws can use the bitmap. If nothing else uses a color
+// bitmap, also free its pixel data. The data must stay until the bitmap is freed.
+static void release_texture_deferred(int handle)
+{
+	bm_release_ref_deferred(handle, [](int freed) { Color_texture_data.erase(freed); });
+}
+
 int model_create_color_bitmap(const vec3d &rgb, float alpha)
 {
 	constexpr int dim = 2;
@@ -2041,7 +2048,7 @@ void texture_info::PageOut(bool release)
 	if (release) {
 		// release our own reference to a texture that was set from outside, if any
 		if (held_texture >= 0)
-			bm_release_ref(held_texture);
+			model_release_color_bitmap(held_texture);
 
 		// release the texture we loaded; note that this is not necessarily the texture currently being drawn with
 		if (original_texture >= 0) {
@@ -2071,7 +2078,7 @@ int texture_info::ResetTexture()
 
 	// drop the held reference once we are back on the original
 	if (held_texture >= 0 && texture == original_texture) {
-		bm_release_ref_deferred(held_texture);
+		release_texture_deferred(held_texture);
 		held_texture = -1;
 	}
 
@@ -2087,7 +2094,7 @@ int texture_info::SetTexture(int n_tex, bool take_reference)
 		if (n_tex != -1)
 			bm_add_ref(n_tex);
 		if (held_texture >= 0)
-			bm_release_ref_deferred(held_texture);
+			release_texture_deferred(held_texture);
 		held_texture = n_tex;
 	}
 
@@ -2127,49 +2134,46 @@ int texture_map::FindTexture(int bm_handle) const
 	}
 	return -1;
 }
-int texture_map::FindTexture(const char* fname) const
-{
-	if(fname == NULL || !strlen(fname))
-		return -1;
-
-	// the material name stands for the diffuse map, also if another map of the material has a file of this name
-	if (!this->mat_name.empty() && !stricmp(this->mat_name.c_str(), fname)) {
-		return TM_BASE_TYPE;
-	}
-
-	char buf[NAME_LENGTH];
-	for(int i = 0; i < TM_NUM_TYPES; i++)
-	{
-		bm_get_filename(this->textures[i].GetTexture(), buf);
-		if (!strextcmp(buf, fname)) {
-			return i;
-		}
-	}
-
-	// a .mat file can give its maps any file name, so the material name with a suffix also stands for a map
-	if (!this->mat_name.empty()) {
-		for (const auto& suffix : MODEL_TEXTURE_SUFFIXES) {
-			if (this->textures[suffix.first].GetTexture() >= 0 && !stricmp((this->mat_name + suffix.second).c_str(), fname)) {
-				return suffix.first;
-			}
-		}
-	}
-	return -1;
-}
-// matches the textures loaded from the model file, ignoring any later changes
-int texture_map::FindOriginalTexture(const char* fname) const
+// Find the slot that a name refers to. get_handle gives the bitmap of a slot, so that the current textures and the
+// original textures have the same rules.
+template <typename GetHandle>
+static int find_texture_slot(const SCP_string& mat_name, const char* fname, GetHandle get_handle)
 {
 	if (fname == nullptr || !strlen(fname))
 		return -1;
 
+	// the material name stands for the diffuse map, also if another map of the material has a file of this name
+	if (!mat_name.empty() && !stricmp(mat_name.c_str(), fname))
+		return TM_BASE_TYPE;
+
 	char buf[NAME_LENGTH];
 	for (int i = 0; i < TM_NUM_TYPES; i++)
 	{
-		bm_get_filename(this->textures[i].GetOriginalTexture(), buf);
+		bm_get_filename(get_handle(i), buf);
 		if (!strextcmp(buf, fname))
 			return i;
 	}
+
+	// a .mat file can give its maps any file name, so the material name with a suffix also stands for a map
+	if (!mat_name.empty())
+	{
+		for (const auto& suffix : MODEL_TEXTURE_SUFFIXES)
+		{
+			if (get_handle(suffix.first) >= 0 && !stricmp((mat_name + suffix.second).c_str(), fname))
+				return suffix.first;
+		}
+	}
 	return -1;
+}
+
+int texture_map::FindTexture(const char* fname) const
+{
+	return find_texture_slot(mat_name, fname, [this](int type) { return textures[type].GetTexture(); });
+}
+// matches the textures loaded from the model file, ignoring any later changes
+int texture_map::FindOriginalTexture(const char* fname) const
+{
+	return find_texture_slot(mat_name, fname, [this](int type) { return textures[type].GetOriginalTexture(); });
 }
 
 void texture_map::PageIn()
@@ -2213,19 +2217,12 @@ model_texture_replace::model_texture_replace()
 	m_handles.fill(-1);
 }
 
-// Release the reference on a replacement at the end of the frame, because queued draws can use the bitmap. If nothing
-// else uses a color bitmap, also free its pixel data. The data must stay until the bitmap is freed.
-static void release_replacement(int handle)
-{
-	bm_release_ref_deferred(handle, [](int freed) { Color_texture_data.erase(freed); });
-}
-
 model_texture_replace::~model_texture_replace()
 {
 	// the array can be dropped mid-frame (a class change, or a script sharing another instance's array), after
 	// draws using its handles have been queued
 	for (int tex : m_handles)
-		release_replacement(tex);
+		release_texture_deferred(tex);
 }
 
 static bool valid_replacement_index(int index)
@@ -2242,7 +2239,7 @@ void model_texture_replace::adopt(int index, int handle)
 	int& slot = m_handles[index];
 
 	// draws already queued this frame may have captured the old handle
-	release_replacement(slot);
+	release_texture_deferred(slot);
 
 	slot = handle;
 }

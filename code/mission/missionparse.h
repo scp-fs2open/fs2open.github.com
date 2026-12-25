@@ -408,9 +408,11 @@ typedef struct texture_replace {
 	bool from_table;
 } texture_replace;
 
-// Adds a replacement texture, overwriting any existing entry for the same old texture, so that each texture is replaced
-// at most once.  Returns false if the list is full.
-bool add_replacement_texture(SCP_vector<texture_replace> &replacements, const texture_replace &tr);
+// Adds a replacement texture to the end of the list and removes any existing entry for the same old texture, so that each
+// texture is replaced at most once.  Returns false if the list is full.  The list keeps the order in which the
+// replacements were made, because a replacement material also affects the other maps of its texture.  If there are
+// material changes for the same ship, pass them too, so that they keep their place in this order.
+bool add_replacement_texture(SCP_vector<texture_replace> &replacements, const texture_replace &tr, SCP_vector<texture_material_change> *changes = nullptr);
 
 extern SCP_vector<texture_replace> Fred_texture_replacements;
 

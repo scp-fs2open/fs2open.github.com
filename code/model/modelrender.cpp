@@ -3206,7 +3206,7 @@ bool modelinstance_trigger_material_animation(polymodel_instance* pmi, const cha
 	bool found = false;
 	for (int i = 0; i < pm->n_textures; i++)
 	{
-		if (pm->maps[i].FindTexture(texture_name) < 0)
+		if (pm->maps[i].FindOriginalTexture(texture_name) < 0)
 			continue;
 
 		// without replacements, this object holds only the start time

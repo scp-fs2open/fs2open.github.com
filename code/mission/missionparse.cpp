@@ -5477,17 +5477,27 @@ void post_process_mission_props()
 	}
 }
 
-bool add_replacement_texture(SCP_vector<texture_replace> &replacements, const texture_replace &tr)
+bool add_replacement_texture(SCP_vector<texture_replace> &replacements, const texture_replace &tr, SCP_vector<texture_material_change> *changes)
 {
-	for (auto &existing : replacements)
+	for (size_t i = 0; i < replacements.size(); i++)
 	{
-		if (!strextcmp(existing.old_texture, tr.old_texture))
+		if (!strextcmp(replacements[i].old_texture, tr.old_texture))
 		{
 			// the check skips REPLACE_WITH_INVISIBLE
-			if (existing.new_texture_id >= 0)
-				bm_release_ref(existing.new_texture_id);
-			existing = tr;
-			return true;
+			if (replacements[i].new_texture_id >= 0)
+				bm_release_ref(replacements[i].new_texture_id);
+			replacements.erase(replacements.begin() + i);
+
+			// the later changes now have one replacement less before them
+			if (changes != nullptr)
+			{
+				for (auto &change : *changes)
+				{
+					if (change.num_replacements > i)
+						change.num_replacements--;
+				}
+			}
+			break;
 		}
 	}
 
