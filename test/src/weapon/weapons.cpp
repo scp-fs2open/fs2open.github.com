@@ -168,10 +168,7 @@ TEST_F(WeaponsParseTest, template_free_flight_time_kept) {
 	EXPECT_EQ(Weapon_info[d].free_flight_time, 0.3f);
 }
 
-TEST_F(WeaponsParseTest, untyped_template_free_flight_warns) {
-#ifndef NDEBUG
-	expect_init_warning("sets no $Free Flight Time:; keeping 0.00 from the template");
-#else
+TEST_F(WeaponsParseTest, untyped_template_homing_defaults) {
 	weapon_init();
 
 	int p = weapon_info_lookup("Seeker Primary");
@@ -179,8 +176,8 @@ TEST_F(WeaponsParseTest, untyped_template_free_flight_warns) {
 	ASSERT_GE(p, 0);
 	ASSERT_GE(s, 0);
 	EXPECT_EQ(Weapon_info[p].free_flight_time, 0.0f);
-	EXPECT_EQ(Weapon_info[s].free_flight_time, 0.0f);
-#endif
+	EXPECT_EQ(Weapon_info[s].free_flight_time, 0.5f);
+	EXPECT_EQ(Weapon_info[s].seeker_strength, 3.0f);
 }
 
 TEST_F(WeaponsParseTest, template_laser_color_kept) {
