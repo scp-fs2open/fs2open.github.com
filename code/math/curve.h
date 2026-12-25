@@ -49,6 +49,8 @@ public :
 extern SCP_vector<Curve> Curves;
 
 extern int curve_get_by_name(const SCP_string& in_name);
+// Return true if a table defines the curve inline. Such a curve has only an internal name, so nothing can refer to it.
+extern bool curve_is_inline(const Curve& curve);
 extern int curve_parse(const char* err_msg);
 extern void curves_init();
 

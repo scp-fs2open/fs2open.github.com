@@ -129,6 +129,7 @@ public:
 	static sexp_list_item* get_listing_opf_species();
 	static sexp_list_item* get_listing_opf_language();
 	static sexp_list_item* get_listing_opf_material_slots();
+	static sexp_list_item* get_listing_opf_curves_or_none();
 	static sexp_list_item* get_listing_opf_functional_when_eval_type();
 	sexp_list_item* get_listing_opf_animation_name(int parent_node) const;
 	static sexp_list_item* get_listing_opf_sexp_containers(ContainerType con_type);
