@@ -186,6 +186,9 @@ void ShipGoalsDialogModel::updateItem(int item)
 		break;
 
 	case AI_GOAL_DESTROY_SUBSYSTEM: {
+		if (_multiEdit && _subsys[item].empty())
+			return;
+
 		if (_subsys[item].empty()) {
 			sprintf(error_message, "Order #%d doesn't have valid subsystem name.  Order will be removed", item + 1);
 			_viewport->dialogProvider->showButtonDialog(DialogType::Information,
