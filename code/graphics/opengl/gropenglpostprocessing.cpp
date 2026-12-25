@@ -411,8 +411,8 @@ static void opengl_post_pass_dof()
 	GL_state.Texture.Enable(2, GL_TEXTURE_2D, Cockpit_depth_texture);
 	GL_state.Texture.Enable(3, GL_TEXTURE_2D, Dof_tile_textures[1]);
 	set_dof_data();
-	// The texture scale is 1 here: Scene_texture_u_scale and _v_scale differ from 1 only while
-	// GL_rendering_to_texture, and this pass returns early then.
+	// The viewport is the whole scene texture and the coordinates are 0 to 1, so each texel maps to
+	// itself at any Scene_texture_u_scale and _v_scale. Do not draw with the scene texture scale here.
 	opengl_draw_full_screen_textured(0.0f, 0.0f, 1.0f, 1.0f);
 
 	// Copy back, so that bloom, tonemapping and AA run unchanged on the blurred scene.
