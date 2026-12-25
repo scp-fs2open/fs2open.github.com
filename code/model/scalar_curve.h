@@ -58,7 +58,8 @@ Curve from_pattern(const SCP_string& pattern, float fps, bool loop = true);
 // The lines that a .mat file needs for the scalar
 SCP_string to_snippet(const texture_scalar& scalar);
 
-// Read the lines that to_snippet makes. Returns false and sets error if the text is not valid.
+// Read the lines that to_snippet makes. Returns false and sets error if the text is not valid. A text with both a
+// pattern and a curve of curves.tbl is not valid.
 // A key that the text does not have gets its default value, as in a .mat file. A text with only a pattern
 // changes only the pattern.
 bool from_snippet(const char* text, texture_scalar& scalar, SCP_string& error);

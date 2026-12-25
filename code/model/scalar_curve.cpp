@@ -1,5 +1,6 @@
 #include "model/scalar_curve.h"
 
+#include "math/curve.h"
 #include "parse/parselo.h"
 
 #include <algorithm>
@@ -262,15 +263,21 @@ SCP_string to_snippet(const texture_scalar& scalar)
 	if (!scalar.IsActive())
 		return "";
 
-	SCP_string text = "+Scalar: " + scalar.pattern + "\n";
-
-	char fps[32];
-	if (scalar.fps == floorf(scalar.fps))
-		snprintf(fps, sizeof(fps), "%d", static_cast<int>(scalar.fps));
-	else
-		snprintf(fps, sizeof(fps), "%g", scalar.fps);
-	text += "+FPS: ";
-	text += fps;
+	SCP_string text;
+	char number[32];
+	if (scalar.IsCurve()) {
+		text = "+Curve: " + Curves[scalar.curve].name + "\n";
+		snprintf(number, sizeof(number), "%g", scalar.duration);
+		text += "+Duration: ";
+	} else {
+		text = "+Scalar: " + scalar.pattern + "\n";
+		if (scalar.fps == floorf(scalar.fps))
+			snprintf(number, sizeof(number), "%d", static_cast<int>(scalar.fps));
+		else
+			snprintf(number, sizeof(number), "%g", scalar.fps);
+		text += "+FPS: ";
+	}
+	text += number;
 
 	if (!scalar.loop)
 		text += "\n+Loop: no";
@@ -307,36 +314,63 @@ bool from_snippet(const char* text, texture_scalar& scalar, SCP_string& error)
 		value = (first == SCP_string::npos) ? SCP_string() : value.substr(first, last - first + 1);
 	};
 
-	// a text without the key is a pattern alone, and the other settings do not change
+	// read an optional number that must be greater than zero
+	auto read_positive = [&](const char* key, float& value) {
+		SCP_string number;
+		if (!find_value(key, number))
+			return true;
+		trim(number);
+		char* end = nullptr;
+		const float result = strtof(number.c_str(), &end);
+		return end != number.c_str() && *end == '\0' && std::isfinite(result) && (value = result) > 0.0f;
+	};
+
 	texture_scalar result = scalar;
 	SCP_string pattern;
-	if (find_value("+Scalar:", pattern))
+	SCP_string curve_name;
+	const bool has_pattern = find_value("+Scalar:", pattern);
+	const bool has_curve = find_value("+Curve:", curve_name);
+	if (has_pattern && has_curve) {
+		error = "Use +Scalar or +Curve, but not both.";
+		return false;
+	}
+
+	if (has_curve) {
 		result = texture_scalar();
-	else
-		pattern = source;
-	trim(pattern);
-	std::transform(pattern.begin(), pattern.end(), pattern.begin(), [](unsigned char c) { return (char)tolower(c); });
+		trim(curve_name);
+		result.curve = curve_get_by_name(curve_name);
+		if (!result.IsCurve()) {
+			error = "curves.tbl does not define the curve '" + curve_name + "'.";
+			return false;
+		}
+		if (!read_positive("+Duration:", result.duration)) {
+			error = "+Duration must be a number greater than zero.";
+			return false;
+		}
+	} else {
+		// a text without the key is a pattern alone, and the other settings do not change
+		if (has_pattern)
+			result = texture_scalar();
+		else
+			pattern = source;
+		trim(pattern);
+		std::transform(pattern.begin(), pattern.end(), pattern.begin(), [](unsigned char c) { return (char)tolower(c); });
 
-	if (pattern.empty() || !std::all_of(pattern.begin(), pattern.end(), [](char c) { return c >= 'a' && c <= 'z'; })) {
-		error = "The pattern must contain only the letters a to z.";
-		return false;
-	}
-	if (static_cast<int>(pattern.size()) > MAX_STEPS) {
-		error = "The pattern must not have more than " + std::to_string(MAX_STEPS) + " letters.";
-		return false;
-	}
-	result.pattern = pattern;
+		if (pattern.empty() || !std::all_of(pattern.begin(), pattern.end(), [](char c) { return c >= 'a' && c <= 'z'; })) {
+			error = "The pattern must contain only the letters a to z.";
+			return false;
+		}
+		if (static_cast<int>(pattern.size()) > MAX_STEPS) {
+			error = "The pattern must not have more than " + std::to_string(MAX_STEPS) + " letters.";
+			return false;
+		}
+		result.pattern = pattern;
+		result.curve = -1;
 
-	SCP_string fps_text;
-	if (find_value("+FPS:", fps_text)) {
-		trim(fps_text);
-		char* end = nullptr;
-		const float fps = strtof(fps_text.c_str(), &end);
-		if (end == fps_text.c_str() || *end != '\0' || !(fps > 0.0f)) {
+		if (!read_positive("+FPS:", result.fps)) {
 			error = "+FPS must be a number greater than zero.";
 			return false;
 		}
-		result.fps = fps;
 	}
 
 	SCP_string loop_text;

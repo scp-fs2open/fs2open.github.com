@@ -3,7 +3,9 @@
 #include "bmpman/bmpman.h"
 #include "cmdline/cmdline.h"
 #include "io/timer.h"
+#include "math/curve.h"
 #include "model/modelmaterial.h"
+#include "model/scalar_curve.h"
 #include "osapi/dialogs.h"
 #include "util/FSTestFixture.h"
 #include "util/test_util.h"
@@ -15,6 +17,18 @@ void advanceTime(float seconds)
 {
 	timestamp_adjust_seconds(seconds, TIMER_DIRECTION::FORWARD);
 	timer_start_frame();
+}
+
+// Read the materials without the unit test mode, so that a warning goes to the log and the parser continues
+void initMaterialsWithWarnings()
+{
+	const bool saved_unittests = running_unittests;
+	const bool saved_noninteractive = Cmdline_noninteractive;
+	running_unittests = false;
+	Cmdline_noninteractive = true;
+	EXPECT_NO_THROW(texture_material_init());
+	running_unittests = saved_unittests;
+	Cmdline_noninteractive = saved_noninteractive;
 }
 
 } // namespace
@@ -31,8 +45,46 @@ class ModelMaterialTest : public test::FSTestFixture {
 	void SetUp() override
 	{
 		test::FSTestFixture::SetUp();
+		curves_init();
 		texture_material_init();
 	}
+	void TearDown() override
+	{
+		Curves.clear();
+		test::FSTestFixture::TearDown();
+	}
+};
+
+// Has the built-in curves, but does not read the materials
+class ModelMaterialCurveErrorTest : public test::FSTestFixture {
+ public:
+	explicit ModelMaterialCurveErrorTest(const char* mod) : test::FSTestFixture(INIT_CFILE)
+	{
+		pushModDir("model");
+		pushModDir(mod);
+	}
+
+ protected:
+	void SetUp() override
+	{
+		test::FSTestFixture::SetUp();
+		curves_init();
+	}
+	void TearDown() override
+	{
+		Curves.clear();
+		test::FSTestFixture::TearDown();
+	}
+};
+
+class ModelMaterialPatternAndCurveTest : public ModelMaterialCurveErrorTest {
+ public:
+	ModelMaterialPatternAndCurveTest() : ModelMaterialCurveErrorTest("material_pattern_and_curve") {}
+};
+
+class ModelMaterialUnknownCurveTest : public ModelMaterialCurveErrorTest {
+ public:
+	ModelMaterialUnknownCurveTest() : ModelMaterialCurveErrorTest("material_unknown_curve") {}
 };
 
 class ModelMaterialNormalColorTest : public test::FSTestFixture {
@@ -207,14 +259,7 @@ TEST_F(ModelMaterialUnknownTextTest, unknown_text_gives_a_warning)
 
 TEST_F(ModelMaterialUnknownTextTest, unknown_text_keeps_the_valid_slots)
 {
-	// without the unit test mode, a warning goes to the log and the parser continues
-	const bool saved_unittests = running_unittests;
-	const bool saved_noninteractive = Cmdline_noninteractive;
-	running_unittests = false;
-	Cmdline_noninteractive = true;
-	EXPECT_NO_THROW(texture_material_init());
-	running_unittests = saved_unittests;
-	Cmdline_noninteractive = saved_noninteractive;
+	initMaterialsWithWarnings();
 
 	auto def = texture_material_find_real("bad");
 	ASSERT_NE(def, nullptr);
@@ -415,4 +460,130 @@ TEST_F(ModelMaterialTest, lock_keeps_the_color)
 
 	EXPECT_TRUE(model_is_transparent_color(handle));
 	model_release_color_bitmap(handle);
+}
+
+TEST_F(ModelMaterialTest, curve_changes_the_slot)
+{
+	auto def = texture_material_find_real("curved");
+	ASSERT_NE(def, nullptr);
+
+	// the last keyframe of this curve is at x = 2, and the duration covers the full curve
+	auto ramp = def->maps[TM_BASE_TYPE].scalar;
+	ASSERT_TRUE(ramp.IsCurve());
+	EXPECT_TRUE(ramp.IsActive());
+	EXPECT_TRUE(ramp.pattern.empty());
+	EXPECT_FLOAT_EQ(ramp.Evaluate(0), 0.0f);
+	EXPECT_FLOAT_EQ(ramp.Evaluate(1000), 0.25f);
+	EXPECT_FLOAT_EQ(ramp.Evaluate(3000), 0.75f);
+	EXPECT_FLOAT_EQ(ramp.Evaluate(5000), 0.25f);
+
+	ramp.loop = false;
+	EXPECT_FLOAT_EQ(ramp.Evaluate(5000), 1.0f);
+
+	// this curve waits for a trigger, and the options after it still apply
+	const auto& glow = def->maps[TM_GLOW_TYPE];
+	EXPECT_FLOAT_EQ(glow.scalar.duration, 1.0f);
+	EXPECT_FLOAT_EQ(glow.scalar.Evaluate(500), 0.0f);
+	EXPECT_FLOAT_EQ(glow.scalar.Evaluate(500, true), 0.25f);
+	EXPECT_FLOAT_EQ(glow.scalar.Evaluate(9000, true), 1.0f);
+	EXPECT_FLOAT_EQ(glow.glow.intensity, 2.0f);
+
+	// a replacement gets the curve too
+	model_texture_replace replace;
+	texture_material_apply_replacement(replace, 0, TM_BASE_TYPE, "curved", -1);
+	EXPECT_EQ(replace.scalars[TM_BASE_TYPE].curve, curve_get_by_name("MatRamp"));
+}
+
+TEST_F(ModelMaterialTest, curve_value_is_not_negative)
+{
+	texture_scalar scalar;
+	scalar.curve = curve_get_by_name("MatNegative");
+	scalar.loop = false;
+	ASSERT_TRUE(scalar.IsCurve());
+	EXPECT_FLOAT_EQ(scalar.Evaluate(500), 0.0f);
+
+	// a curve can be brighter than the letter 'z'
+	EXPECT_FLOAT_EQ(scalar.Evaluate(1000), 3.0f);
+}
+
+TEST_F(ModelMaterialTest, change_cannot_have_pattern_and_curve)
+{
+	SCP_string error;
+	texture_material_change change;
+	change.kind = texture_material_change::Kind::Scalar;
+	change.value.scalar.curve = curve_get_by_name("MatRamp");
+	EXPECT_TRUE(texture_material_change_is_valid(change, error)) << error;
+
+	change.value.scalar.pattern = "az";
+	EXPECT_FALSE(texture_material_change_is_valid(change, error));
+
+	change.value.scalar.pattern.clear();
+	change.value.scalar.duration = 0.0f;
+	EXPECT_FALSE(texture_material_change_is_valid(change, error));
+
+	change.value.scalar.duration = 1.0f;
+	change.value.scalar.curve = static_cast<int>(Curves.size());
+	EXPECT_FALSE(texture_material_change_is_valid(change, error));
+}
+
+TEST_F(ModelMaterialTest, curve_snippet)
+{
+	auto def = texture_material_find_real("curved");
+	ASSERT_NE(def, nullptr);
+	const auto& glow = def->maps[TM_GLOW_TYPE].scalar;
+	EXPECT_EQ(scalar_curve::to_snippet(glow), "+Curve: EaseInQuad\n+Duration: 1\n+Loop: no\n+Autostart: no");
+
+	texture_scalar read;
+	read.pattern = "abc";
+	SCP_string error;
+	ASSERT_TRUE(scalar_curve::from_snippet(scalar_curve::to_snippet(glow).c_str(), read, error)) << error;
+	EXPECT_EQ(read.curve, glow.curve);
+	EXPECT_TRUE(read.pattern.empty());
+	EXPECT_FALSE(read.loop);
+	EXPECT_FALSE(read.autostart);
+
+	// a text that is not valid does not change the scalar
+	EXPECT_FALSE(scalar_curve::from_snippet("+Curve: MatRamp\n+Scalar: abc", read, error));
+	EXPECT_FALSE(scalar_curve::from_snippet("+Curve: NoSuchCurve", read, error));
+	EXPECT_FALSE(scalar_curve::from_snippet("+Curve: MatRamp\n+Duration: 0", read, error));
+	EXPECT_EQ(read.curve, glow.curve);
+
+	// a pattern alone replaces the curve
+	ASSERT_TRUE(scalar_curve::from_snippet("abc", read, error)) << error;
+	EXPECT_FALSE(read.IsCurve());
+	EXPECT_EQ(read.pattern, "abc");
+}
+
+TEST_F(ModelMaterialPatternAndCurveTest, pattern_and_curve_give_a_warning)
+{
+	DEBUG_TEST();
+
+	EXPECT_THROW(texture_material_init(), os::dialogs::WarningException);
+}
+
+TEST_F(ModelMaterialPatternAndCurveTest, slot_with_pattern_and_curve_uses_neither)
+{
+	initMaterialsWithWarnings();
+
+	// the slots have the two keywords in a different order
+	auto def = texture_material_find_real("bad");
+	ASSERT_NE(def, nullptr);
+	for (int type : { TM_BASE_TYPE, TM_GLOW_TYPE }) {
+		EXPECT_TRUE(def->maps[type].has_color);
+		EXPECT_FALSE(def->maps[type].scalar.IsActive());
+	}
+	EXPECT_FLOAT_EQ(def->maps[TM_GLOW_TYPE].glow.intensity, 2.0f);
+	EXPECT_TRUE(def->maps[TM_SPEC_GLOSS_TYPE].scalar.IsCurve());
+}
+
+TEST_F(ModelMaterialUnknownCurveTest, invalid_curve_is_ignored)
+{
+	initMaterialsWithWarnings();
+
+	auto def = texture_material_find_real("bad");
+	ASSERT_NE(def, nullptr);
+	for (int type : { TM_BASE_TYPE, TM_GLOW_TYPE }) {
+		EXPECT_TRUE(def->maps[type].has_color);
+		EXPECT_FALSE(def->maps[type].scalar.IsActive());
+	}
 }

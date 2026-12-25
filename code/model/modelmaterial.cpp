@@ -4,6 +4,7 @@
 #include "cfile/cfile.h"
 #include "cmdline/cmdline.h"
 #include "io/timer.h"
+#include "math/curve.h"
 #include "parse/parselo.h"
 
 #include <algorithm>
@@ -54,6 +55,39 @@ void parse_scalar(texture_scalar& scalar, const char* keyword, const char* filen
 	}
 	if (result.fps <= 0.0f) {
 		error_display(0, "+FPS of %s in '%s' must be greater than zero. The scalar is ignored.", keyword, filename);
+		valid = false;
+	}
+
+	if (valid) {
+		scalar = std::move(result);
+	}
+}
+
+// Read the curve name of a +Curve line and the optional +Duration, +Loop and +Autostart lines. If one is not valid, the scalar stays inactive.
+void parse_curve_scalar(texture_scalar& scalar, const char* keyword, const char* filename)
+{
+	texture_scalar result;
+	SCP_string name;
+	stuff_string(name, F_NAME);
+	result.curve = curve_get_by_name(name);
+
+	if (optional_string("+Duration:")) {
+		stuff_float(&result.duration);
+	}
+	if (optional_string("+Loop:")) {
+		stuff_boolean(&result.loop);
+	}
+	if (optional_string("+Autostart:")) {
+		stuff_boolean(&result.autostart);
+	}
+
+	bool valid = true;
+	if (!result.IsCurve()) {
+		error_display(0, "+Curve of %s in '%s' uses the curve '%s', but curves.tbl does not define it. The curve is ignored.", keyword, filename, name.c_str());
+		valid = false;
+	}
+	if (!std::isfinite(result.duration) || result.duration <= 0.0f) {
+		error_display(0, "+Duration of %s in '%s' must be greater than zero. The curve is ignored.", keyword, filename);
 		valid = false;
 	}
 
@@ -167,13 +201,27 @@ void parse_texture_material(const char* filename)
 				}
 			}
 
-			// an optional scalar changes the slot with time
-			if (optional_string("+Scalar:")) {
-				parse_scalar(slot.scalar, kw.keyword, filename);
-
-				if (slot.scalar.IsActive() && kw.type == TM_HEIGHT_TYPE) {
-					Warning(LOCATION, "+Scalar of %s in '%s' has no effect. The model shader does not use a height map.", kw.keyword, filename);
+			// An optional pattern or curve changes the slot with time. The loop reads both in any order, so that a slot
+			// with both gets a clear message.
+			bool has_pattern = false;
+			bool has_curve = false;
+			while (true) {
+				if (!has_pattern && optional_string("+Scalar:")) {
+					has_pattern = true;
+					parse_scalar(slot.scalar, kw.keyword, filename);
+				} else if (!has_curve && optional_string("+Curve:")) {
+					has_curve = true;
+					parse_curve_scalar(slot.scalar, kw.keyword, filename);
+				} else {
+					break;
 				}
+			}
+			if (has_pattern && has_curve) {
+				slot.scalar = texture_scalar();
+				error_display(0, "%s in '%s' has both a +Scalar and a +Curve value. Use only one. Both are ignored.", kw.keyword, filename);
+			}
+			if (slot.scalar.IsActive() && kw.type == TM_HEIGHT_TYPE) {
+				Warning(LOCATION, "%s of %s in '%s' has no effect. The model shader does not use a height map.", has_curve ? "+Curve" : "+Scalar", kw.keyword, filename);
 			}
 
 			// the glow slot has two more settings; they stay at the defaults if the file does not set them
@@ -497,6 +545,18 @@ SCP_vector<int> texture_material_load_files(const texture_material_def& def)
 	return handles;
 }
 
+float texture_scalar::EvaluateCurve(int elapsed_ms) const
+{
+	Assertion(SCP_vector_inbounds(Curves, curve), "The curve index %d is not valid!", curve);
+	const auto& table_curve = Curves[curve];
+
+	double phase = std::max(0.0, elapsed_ms * 0.001 / duration);
+	phase = loop ? std::fmod(phase, 1.0) : std::min(phase, 1.0);
+
+	// a curve can have negative values, but a map cannot
+	return std::max(0.0f, table_curve.GetValue(static_cast<float>(phase * table_curve.keyframes.back().pos.x)));
+}
+
 bool texture_material_pattern_is_valid(const SCP_string& pattern)
 {
 	return !pattern.empty() && std::all_of(pattern.begin(), pattern.end(), [](char c) { return c >= 'a' && c <= 'z'; });
@@ -545,6 +605,20 @@ bool texture_material_change_is_valid(const texture_material_change& change, SCP
 		}
 		break;
 	case texture_material_change::Kind::Scalar:
+		if (value.scalar.IsCurve()) {
+			if (!value.scalar.pattern.empty()) {
+				error = "Use a pattern or a curve, but not both.";
+				return false;
+			}
+			if (!SCP_vector_inbounds(Curves, value.scalar.curve)) {
+				error = "The curve does not exist.";
+				return false;
+			}
+			if (!std::isfinite(value.scalar.duration) || value.scalar.duration <= 0.0f) {
+				error = "The duration must be finite and greater than zero.";
+				return false;
+			}
+		}
 		if (!value.scalar.pattern.empty() && !texture_material_pattern_is_valid(value.scalar.pattern)) {
 			error = "The pattern must contain only the letters a to z.";
 			return false;

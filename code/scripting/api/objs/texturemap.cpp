@@ -465,7 +465,7 @@ ADE_FUNC(setColor, l_TextureMap, "number/string Slot, number Red, number Green, 
 	return change_texture_map(L, tmh, change);
 }
 
-ADE_FUNC(setPattern, l_TextureMap, "number/string Slot, string Pattern, [number FPS = 60, boolean Loop = true, boolean Autostart = true]", "Instance-level handles only: changes the scalar pattern of one slot, as the +Scalar, +FPS, +Loop, and +Autostart lines of a .mat file do.  The slot keeps its texture.  An empty pattern removes the pattern." TEXTURE_MAP_SLOT_DOC TEXTURE_MAP_SHARED_DOC, "boolean", TEXTURE_MAP_CHANGE_RETURN_DOC)
+ADE_FUNC(setPattern, l_TextureMap, "number/string Slot, string Pattern, [number FPS = 60, boolean Loop = true, boolean Autostart = true]", "Instance-level handles only: changes the scalar pattern of one slot, as the +Scalar, +FPS, +Loop, and +Autostart lines of a .mat file do.  The slot keeps its texture.  The pattern replaces a +Curve of the .mat file.  An empty pattern removes the pattern or the curve." TEXTURE_MAP_SLOT_DOC TEXTURE_MAP_SHARED_DOC, "boolean", TEXTURE_MAP_CHANGE_RETURN_DOC)
 {
 	texture_map_h *tmh = nullptr;
 	const char *pattern = nullptr;
@@ -496,7 +496,7 @@ ADE_FUNC(setGlow, l_TextureMap, "number Intensity, [number SrgbMultiplier = 3]",
 	return change_texture_map(L, tmh, change);
 }
 
-ADE_FUNC(triggerAnimation, l_TextureMap, nullptr, "Instance-level handles only: starts the material animation from the beginning.  The +Scalar lines of a .mat file or setPattern() define this animation.  This also starts the patterns that do not start automatically.  The frames of animated image files do not change." TEXTURE_MAP_SHARED_DOC, "boolean", "true if the animation started, false if the handle is invalid or is a model-level handle")
+ADE_FUNC(triggerAnimation, l_TextureMap, nullptr, "Instance-level handles only: starts the material animation from the beginning.  The +Scalar or +Curve lines of a .mat file or setPattern() define this animation.  This also starts the patterns and curves that do not start automatically.  The frames of animated image files do not change." TEXTURE_MAP_SHARED_DOC, "boolean", "true if the animation started, false if the handle is invalid or is a model-level handle")
 {
 	texture_map_h *tmh = nullptr;
 	if (!ade_get_args(L, "o", l_TextureMap.GetPtr(&tmh)))

@@ -389,6 +389,14 @@ TEST_F(ModelInstanceTexturesTest, lua_changes_pattern)
 	advanceTime(5.0f);
 	EXPECT_GT(baseScalar(), 2.0f);
 
+	// a pattern replaces a curve, because a slot cannot have both
+	auto& scalars = model_get_instance(_instance)->texture_replace->scalars;
+	scalars[TM_BASE_TYPE] = texture_scalar();
+	scalars[TM_BASE_TYPE].curve = 0;
+	eval("assert(hull:setPattern('Diffuse', 'mz'))");
+	EXPECT_FALSE(replace.scalars[TM_BASE_TYPE].IsCurve());
+	EXPECT_EQ(replace.scalars[TM_BASE_TYPE].pattern, "mz");
+
 	eval("assert(hull:setPattern('Diffuse', ''))");
 	EXPECT_FALSE(replace.scalars[TM_BASE_TYPE].IsActive());
 	EXPECT_TRUE(slotColor(TM_BASE_TYPE)[0] == 1.0f);

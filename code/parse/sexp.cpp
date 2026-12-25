@@ -43775,7 +43775,7 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 		"Takes 7 or more arguments...\r\n"
 		"\t1: Name of the texture in the ship model.\r\n"
 		"\t2: Slot of the material.\r\n"
-		"\t3: Pattern of the letters a to z (31 letters or less).  Use \"<none>\" to remove the pattern.\r\n"
+		"\t3: Pattern of the letters a to z (31 letters or less).  Use \"<none>\" to remove the pattern or the curve.\r\n"
 		"\t4: Number of letters each second.\r\n"
 		"\t5: True if the pattern repeats, false if it plays one time.\r\n"
 		"\t6: True if the pattern starts immediately, false if it waits for trigger-material-animation.\r\n"
