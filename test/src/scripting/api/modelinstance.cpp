@@ -43,6 +43,7 @@ class ModelInstanceTexturesTest : public test::scripting::ScriptingTestFixture {
 		_model = std::make_unique<polymodel>();
 		_model->id = 0;
 		_model->n_textures = 1;
+		_model->maps[0].name = "hull";
 		_model->maps[0].mat_name = "hull";
 		ASSERT_EQ(Polygon_models[0], nullptr);
 		Polygon_models[0] = _model.get();
@@ -60,6 +61,7 @@ class ModelInstanceTexturesTest : public test::scripting::ScriptingTestFixture {
 		auto L = _state->GetLuaSession();
 		::scripting::ade_set_args(L, "o", ::scripting::api::l_ModelInstance.Set(::scripting::api::modelinstance_h(_instance)));
 		lua_setglobal(L, "instance");
+		eval("hull = instance.TextureMaps[1]");
 	}
 
 	void TearDown() override
@@ -141,39 +143,17 @@ TEST_F(ModelInstanceTexturesTest, removed_map_reads_as_invisible)
 	eval("assert(instance.Textures[2]:isValid())");
 
 	auto& replace = applyMaterial();
-	ASSERT_EQ(replace[TM_GLOW_TYPE], REPLACE_WITH_NO_MAP);
+	ASSERT_EQ(replace[TM_GLOW_TYPE], REPLACE_WITH_INVISIBLE);
 	eval("assert(instance.Textures[1]:isValid())");
 	eval("assert(instance.Textures[2]:isInvisible())");
 	eval("assert(instance.TextureMaps[1].GlowMap:isInvisible())");
 }
 
-TEST_F(ModelInstanceTexturesTest, texture_map_write_follows_material_rules)
-{
-	auto& replace = applyMaterial();
-	const int plain = model_create_color_bitmap(vmd_zero_vector);
-	ASSERT_GE(plain, 0);
-
-	auto L = _state->GetLuaSession();
-	::scripting::ade_set_args(L, "o", ::scripting::api::l_Texture.Set(::scripting::api::texture_h(plain)));
-	lua_setglobal(L, "plain");
-
-	// a new glow map keeps the other maps of the material
-	eval("instance.TextureMaps[1].GlowMap = plain");
-	EXPECT_EQ(replace[TM_GLOW_TYPE], plain);
-	EXPECT_FALSE(replace.from_material[TM_GLOW_TYPE]);
-	EXPECT_GE(replace[TM_SPEC_GLOSS_TYPE], 0);
-
-	// a new base map removes them
-	eval("instance.TextureMaps[1].BaseMap = plain");
-	EXPECT_EQ(replace[TM_BASE_TYPE], plain);
-	EXPECT_EQ(replace[TM_SPEC_GLOSS_TYPE], -1);
-}
-
 TEST_F(ModelInstanceTexturesTest, reset_to_model_removes_settings)
 {
-	eval("assert(instance:setMaterialGlow('hull', 2.5))");
-	eval("assert(instance:setMaterialScalar('hull', 'Glow', 'az', 1))");
-	eval("assert(instance:triggerMaterialAnimation('hull'))");
+	eval("assert(hull:setGlow(2.5))");
+	eval("assert(hull:setPattern('Glow', 'az', 1))");
+	eval("assert(hull:triggerAnimation())");
 	eval("assert(instance.TextureMaps[1]:resetToModel())");
 
 	const auto& replace = *model_get_instance(_instance)->texture_replace;
@@ -192,26 +172,56 @@ TEST_F(ModelInstanceTexturesTest, changed_model_texture_keeps_its_name)
 	EXPECT_LT(_model->maps[0].textures[TM_GLOW_TYPE].GetTexture(), 0);
 	EXPECT_EQ(_model->maps[0].FindTexture("hull-glow"), -1);
 	EXPECT_EQ(_model->maps[0].FindOriginalTexture("hull-glow"), TM_GLOW_TYPE);
-	eval("assert(instance:setMaterialGlow('hull-glow', 2))");
-	eval("assert(instance:triggerMaterialAnimation('hull-glow'))");
-	eval("assert(instance:replaceTexture('hull', 'pulse'))");
+	eval("assert(instance.TextureMaps['hull-glow'] == hull)");
+
+	Ships[0].model_instance_num = _instance;
+	ship_registry_entry entry("Alpha 1");
+	entry.status = ShipStatus::PRESENT;
+	entry.shipnum = 0;
+	Ship_registry.push_back(entry);
+	Ship_registry_map["Alpha 1"] = 0;
+	run_sexp("( set-ship-material-glow !hull-glow! 200 100 !Alpha 1! )");
+	EXPECT_FLOAT_EQ(model_get_instance(_instance)->texture_replace->glow_params[TM_GLOW_TYPE].intensity, 2.0f);
 }
 
-TEST_F(ModelInstanceTexturesTest, new_base_map_removes_material)
+TEST_F(ModelInstanceTexturesTest, new_base_map_changes_one_slot)
 {
-	auto& replace = applyMaterial();
-	const int plain = model_create_color_bitmap(vmd_zero_vector);
-	ASSERT_GE(plain, 0);
+	// both arrays have the same rules
+	for (const char* code : { "instance.Textures[1] = plain", "hull.BaseMap = plain" }) {
+		const auto& replace = applyMaterial();
+		const int old_reflect = replace[TM_SPEC_GLOSS_TYPE];
+		eval("assert(hull:setPattern('Diffuse', 'az', 1))");
 
-	auto L = _state->GetLuaSession();
-	::scripting::ade_set_args(L, "o", ::scripting::api::l_Texture.Set(::scripting::api::texture_h(plain)));
-	lua_setglobal(L, "plain");
+		const int plain = model_create_color_bitmap(vmd_zero_vector);
+		ASSERT_GE(plain, 0);
+		auto L = _state->GetLuaSession();
+		::scripting::ade_set_args(L, "o", ::scripting::api::l_Texture.Set(::scripting::api::texture_h(plain)));
+		lua_setglobal(L, "plain");
 
-	eval("instance.Textures[1] = plain");
-	EXPECT_EQ(replace[TM_BASE_TYPE], plain);
-	EXPECT_EQ(replace[TM_GLOW_TYPE], -1);
-	EXPECT_EQ(replace[TM_SPEC_GLOSS_TYPE], -1);
-	eval("assert(instance.Textures[2]:isValid())");
+		eval(code);
+		EXPECT_EQ(replace[TM_BASE_TYPE], plain);
+		EXPECT_EQ(replace.scalars[TM_BASE_TYPE].pattern, "az");
+		EXPECT_EQ(replace[TM_GLOW_TYPE], REPLACE_WITH_INVISIBLE);
+		EXPECT_EQ(replace[TM_SPEC_GLOSS_TYPE], old_reflect);
+
+		// nil shows the map of the model again, without the settings
+		eval("hull.BaseMap = nil");
+		EXPECT_EQ(replace[TM_BASE_TYPE], -1);
+		EXPECT_FALSE(replace.scalars[TM_BASE_TYPE].IsActive());
+		EXPECT_EQ(replace[TM_SPEC_GLOSS_TYPE], old_reflect);
+	}
+}
+
+TEST_F(ModelInstanceTexturesTest, new_map_keeps_settings_of_model)
+{
+	texture_glow_params glow;
+	glow.intensity = 4.0f;
+	_model->maps[0].textures[TM_GLOW_TYPE].SetGlowParams(glow);
+
+	eval("hull.GlowMap = hull.GlowMap");
+	const auto& replace = *model_get_instance(_instance)->texture_replace;
+	EXPECT_GE(replace[TM_GLOW_TYPE], 0);
+	EXPECT_FLOAT_EQ(replace.glow_params[TM_GLOW_TYPE].intensity, 4.0f);
 }
 
 TEST_F(ModelInstanceTexturesTest, new_glow_map_keeps_material)
@@ -233,31 +243,36 @@ TEST_F(ModelInstanceTexturesTest, new_glow_map_keeps_material)
 
 TEST_F(ModelInstanceTexturesTest, lua_applies_material_by_name)
 {
-	eval("assert(instance:replaceTexture('hull', 'pulse'))");
+	eval("assert(hull:applyMaterial('pulse'))");
 
 	auto& replace = *model_get_instance(_instance)->texture_replace;
 	EXPECT_GE(replace[TM_BASE_TYPE], 0);
-	EXPECT_EQ(replace[TM_GLOW_TYPE], REPLACE_WITH_NO_MAP);
+	EXPECT_EQ(replace[TM_GLOW_TYPE], REPLACE_WITH_INVISIBLE);
 	EXPECT_FALSE(replace.scalars[TM_BASE_TYPE].loop);
 	EXPECT_LT(animationTime(), 1000);
 
-	eval("assert(not instance:replaceTexture('no_such_texture', 'pulse'))");
+	// a standalone server loads a placeholder for each image, and the tests run in this mode
+	const auto standalone = Is_standalone;
+	Is_standalone = 0;
+	const bool rejected = _state->EvalString("assert(not hull:applyMaterial('no_such_image'))", "test");
+	Is_standalone = standalone;
+	EXPECT_TRUE(rejected);
+	EXPECT_GE(replace[TM_BASE_TYPE], 0);
+	EXPECT_FALSE(replace.scalars[TM_BASE_TYPE].loop);
 }
 
 TEST_F(ModelInstanceTexturesTest, lua_triggers_animation)
 {
 	// the trigger also works on a material of the model, and it replaces no map
 	EXPECT_EQ(animationTime(), OBJECT_TIME);
-	eval("assert(instance:triggerMaterialAnimation('hull'))");
+	eval("assert(hull:triggerAnimation())");
 	EXPECT_LT(animationTime(), 1000);
 	EXPECT_EQ((*model_get_instance(_instance)->texture_replace)[TM_BASE_TYPE], -1);
 
 	advanceTime(5.0f);
 	EXPECT_GE(animationTime(), 5000);
-	eval("assert(instance:triggerMaterialAnimation('hull'))");
+	eval("assert(hull:triggerAnimation())");
 	EXPECT_LT(animationTime(), 1000);
-
-	eval("assert(not instance:triggerMaterialAnimation('no_such_texture'))");
 }
 
 TEST_F(ModelInstanceTexturesTest, skybox_sexp_triggers_animation)
@@ -295,23 +310,23 @@ TEST_F(ModelInstanceTexturesTest, ship_sexp_triggers_animation)
 TEST_F(ModelInstanceTexturesTest, material_without_autostart_waits_for_trigger)
 {
 	// the pattern goes from 'a' to 'm' in 1.2 seconds, and then it holds 'm'
-	eval("assert(instance:replaceTexture('hull', 'pulse_wait'))");
+	eval("assert(hull:applyMaterial('pulse_wait'))");
 	EXPECT_FALSE(model_get_instance(_instance)->texture_replace->scalars[TM_BASE_TYPE].autostart);
 	EXPECT_FLOAT_EQ(baseScalar(), 0.0f);
 	advanceTime(5.0f);
 	EXPECT_FLOAT_EQ(baseScalar(), 0.0f);
 
-	eval("assert(instance:triggerMaterialAnimation('hull'))");
+	eval("assert(hull:triggerAnimation())");
 	advanceTime(5.0f);
 	EXPECT_FLOAT_EQ(baseScalar(), 1.0f);
 
 	// a new application of the material waits again
-	eval("assert(instance:replaceTexture('hull', 'pulse_wait'))");
+	eval("assert(hull:applyMaterial('pulse_wait'))");
 	advanceTime(5.0f);
 	EXPECT_FLOAT_EQ(baseScalar(), 0.0f);
 
 	// a material with autostart does not wait
-	eval("assert(instance:replaceTexture('hull', 'pulse'))");
+	eval("assert(hull:applyMaterial('pulse'))");
 	advanceTime(5.0f);
 	EXPECT_FLOAT_EQ(baseScalar(), 1.0f);
 }
@@ -322,27 +337,27 @@ TEST_F(ModelInstanceTexturesTest, lua_changes_material_of_one_instance)
 	const int other = model_create_instance(-1, 0);
 
 	// a change of the settings keeps the map of the model
-	eval("assert(instance:setMaterialGlow('hull', 2.5))");
+	eval("assert(hull:setGlow(2.5))");
 	const auto& replace = *model_get_instance(_instance)->texture_replace;
 	EXPECT_EQ(slotColor(TM_GLOW_TYPE), (Color{ 0.0f, 1.0f, 0.0f, 1.0f }));
 	EXPECT_FLOAT_EQ(replace.glow_params[TM_GLOW_TYPE].intensity, 2.5f);
 	EXPECT_FLOAT_EQ(replace.glow_params[TM_GLOW_TYPE].srgb_multiplier, 3.0f);
 
 	// a new color keeps the settings, and the other slots do not change
-	eval("assert(instance:setMaterialColor('hull', 'glow', 1, 0, 0))");
+	eval("assert(hull:setColor('glow', 1, 0, 0))");
 	EXPECT_EQ(slotColor(TM_GLOW_TYPE), (Color{ 1.0f, 0.0f, 0.0f, 1.0f }));
 	EXPECT_FLOAT_EQ(replace.glow_params[TM_GLOW_TYPE].intensity, 2.5f);
 	EXPECT_EQ(replace[TM_BASE_TYPE], -1);
 	EXPECT_EQ(replace[TM_SPEC_GLOSS_TYPE], -1);
 
 	// the alpha is the opacity or the gloss
-	eval("assert(instance:setMaterialColor('hull', 'Diffuse', 1, 1, 1, 0.2))");
+	eval("assert(hull:setColor('Diffuse', 1, 1, 1, 0.2))");
 	EXPECT_TRUE(model_is_transparent_color(replace[TM_BASE_TYPE]));
-	eval("assert(instance:setMaterialColor('hull', 'Reflect', 1, 1, 1))");
+	eval("assert(hull:setColor('Reflect', 1, 1, 1))");
 	EXPECT_FLOAT_EQ(slotColor(TM_SPEC_GLOSS_TYPE)[3], 0.6f);
 
-	eval("assert(instance:setMaterialMap('hull', 'Glow', 'invisible'))");
-	EXPECT_EQ(replace[TM_GLOW_TYPE], REPLACE_WITH_NO_MAP);
+	eval("hull.GlowMap = gr.loadTexture('invisible')");
+	EXPECT_EQ(replace[TM_GLOW_TYPE], REPLACE_WITH_INVISIBLE);
 
 	// the model and the other instance do not change
 	vec3d rgb;
@@ -355,61 +370,55 @@ TEST_F(ModelInstanceTexturesTest, lua_changes_material_of_one_instance)
 
 TEST_F(ModelInstanceTexturesTest, lua_changes_pattern)
 {
-	eval("assert(instance:replaceTexture('hull', 'pulse'))");
+	eval("assert(hull:applyMaterial('pulse'))");
 	advanceTime(5.0f);
 	EXPECT_FLOAT_EQ(baseScalar(), 1.0f);
 
 	// the new pattern starts now, and the patterns of the other slots do not start again
 	const auto& replace = *model_get_instance(_instance)->texture_replace;
-	eval("assert(instance:setMaterialScalar('hull', 'Diffuse', 'AZ', 1, false))");
+	eval("assert(hull:setPattern('Diffuse', 'AZ', 1, false))");
 	EXPECT_EQ(replace.scalars[TM_BASE_TYPE].pattern, "az");
 	EXPECT_TRUE(replace.scalars[TM_BASE_TYPE].autostart);
 	EXPECT_FLOAT_EQ(baseScalar(), 0.0f);
 	EXPECT_GE(replace.GetAnimationTime(TM_GLOW_TYPE, 0), 5000);
 
-	eval("assert(instance:setMaterialScalar('hull', 'Diffuse', 'mz', 1, false, false))");
+	eval("assert(hull:setPattern('Diffuse', 'mz', 1, false, false))");
 	advanceTime(5.0f);
 	EXPECT_FLOAT_EQ(baseScalar(), 1.0f);
-	eval("assert(instance:triggerMaterialAnimation('hull'))");
+	eval("assert(hull:triggerAnimation())");
 	advanceTime(5.0f);
 	EXPECT_GT(baseScalar(), 2.0f);
 
-	eval("assert(instance:setMaterialScalar('hull', 'Diffuse', ''))");
+	eval("assert(hull:setPattern('Diffuse', ''))");
 	EXPECT_FALSE(replace.scalars[TM_BASE_TYPE].IsActive());
 	EXPECT_TRUE(slotColor(TM_BASE_TYPE)[0] == 1.0f);
 }
 
 TEST_F(ModelInstanceTexturesTest, invalid_change_changes_nothing)
 {
-	eval("assert(not instance:setMaterialColor('no_such_texture', 'Glow', 1, 0, 0))");
-	eval("assert(not instance:setMaterialColor('hull', 'NoSlot', 1, 0, 0))");
-	eval("assert(not instance:setMaterialColor('hull', 'Normal', 0.5, 0.5, 1))");
-	eval("assert(not instance:setMaterialScalar('hull', 'Glow', 'a1'))");
-	eval("assert(not instance:setMaterialScalar('hull', 'Glow', 'az', 0))");
+	eval("assert(not hull:setColor(0, 1, 0, 0))");
+	eval("assert(not hull:setColor(9, 1, 0, 0))");
+	eval("assert(not hull:setColor('NoSlot', 1, 0, 0))");
+	eval("assert(not hull:setColor('Normal', 0.5, 0.5, 1))");
+	eval("assert(not hull:setPattern('Glow', 'a1'))");
+	eval("assert(not hull:setPattern('Glow', 'az', 0))");
 
 	// values that are not finite
-	eval("assert(not instance:setMaterialGlow('hull', 0/0))");
-	eval("assert(not instance:setMaterialGlow('hull', 1, 1/0))");
-	eval("assert(not instance:setMaterialColor('hull', 'Glow', 0/0, 0, 0))");
-	eval("assert(not instance:setMaterialColor('hull', 'Diffuse', 1, 0, 0, 1/0))");
-	eval("assert(not instance:setMaterialScalar('hull', 'Glow', 'az', 1/0))");
-
-	// a standalone server loads a placeholder for each image, and the tests run in this mode
-	const auto standalone = Is_standalone;
-	Is_standalone = 0;
-	const bool rejected = _state->EvalString("assert(not instance:setMaterialMap('hull', 'Glow', 'no_such_image'))", "test");
-	Is_standalone = standalone;
-	EXPECT_TRUE(rejected);
+	eval("assert(not hull:setGlow(0/0))");
+	eval("assert(not hull:setGlow(1, 1/0))");
+	eval("assert(not hull:setColor('Glow', 0/0, 0, 0))");
+	eval("assert(not hull:setColor('Diffuse', 1, 0, 0, 1/0))");
+	eval("assert(not hull:setPattern('Glow', 'az', 1/0))");
 
 	EXPECT_EQ(model_get_instance(_instance)->texture_replace, nullptr);
 }
 
 TEST_F(ModelInstanceTexturesTest, change_frees_old_color)
 {
-	eval("assert(instance:setMaterialColor('hull', 'Glow', 1, 0, 0))");
+	eval("assert(hull:setColor('Glow', 1, 0, 0))");
 	const auto& replace = *model_get_instance(_instance)->texture_replace;
 	const int old_handle = replace[TM_GLOW_TYPE];
-	eval("assert(instance:setMaterialColor('hull', 'Glow', 0, 0, 1))");
+	eval("assert(hull:setColor('Glow', 0, 0, 1))");
 	ASSERT_NE(replace[TM_GLOW_TYPE], old_handle);
 	// queued draws can still use the old color until the end of the frame
 	EXPECT_TRUE(model_get_bitmap_color(old_handle));
@@ -419,7 +428,7 @@ TEST_F(ModelInstanceTexturesTest, change_frees_old_color)
 
 TEST_F(ModelInstanceTexturesTest, plain_replacement_removes_changes)
 {
-	eval("assert(instance:setMaterialColor('hull', 'Glow', 1, 0, 0))");
+	eval("assert(hull:setColor('Glow', 1, 0, 0))");
 	auto& replace = *model_get_instance(_instance)->texture_replace;
 	const int plain = model_create_color_bitmap(vmd_zero_vector);
 	texture_material_apply_replacement(replace, 0, TM_BASE_TYPE, "hull", plain);
@@ -454,7 +463,7 @@ TEST_F(ModelInstanceTexturesTest, sexps_change_material_of_present_ship)
 	EXPECT_FLOAT_EQ(replace.glow_params[TM_GLOW_TYPE].srgb_multiplier, 1.0f);
 
 	run_sexp("( set-ship-material-map !hull! !Glow! !invisible! !Alpha 1! )");
-	EXPECT_EQ(replace[TM_GLOW_TYPE], REPLACE_WITH_NO_MAP);
+	EXPECT_EQ(replace[TM_GLOW_TYPE], REPLACE_WITH_INVISIBLE);
 }
 
 TEST_F(ModelInstanceTexturesTest, sexps_change_material_of_later_ship)
@@ -482,7 +491,7 @@ TEST_F(ModelInstanceTexturesTest, sexps_change_material_of_later_ship)
 	Ships[0].apply_replacement_textures(pobj.replacement_textures, pobj.material_changes);
 
 	EXPECT_EQ(slotColor(TM_BASE_TYPE), (Color{ 1.0f, 0.0f, 0.0f, 1.0f }));
-	EXPECT_EQ((*model_get_instance(_instance)->texture_replace)[TM_GLOW_TYPE], REPLACE_WITH_NO_MAP);
+	EXPECT_EQ((*model_get_instance(_instance)->texture_replace)[TM_GLOW_TYPE], REPLACE_WITH_INVISIBLE);
 	EXPECT_EQ(slotColor(TM_SPEC_GLOSS_TYPE), (Color{ 0.0f, 0.0f, 1.0f, 1.0f }));
 }
 
@@ -511,20 +520,27 @@ TEST_F(ModelInstanceTexturesTest, second_replacement_of_later_ship_removes_chang
 
 	const auto& replace = *model_get_instance(_instance)->texture_replace;
 	EXPECT_FALSE(replace.scalars[TM_BASE_TYPE].autostart);
-	EXPECT_EQ(replace[TM_SPEC_GLOSS_TYPE], REPLACE_WITH_NO_MAP);
+	EXPECT_EQ(replace[TM_SPEC_GLOSS_TYPE], REPLACE_WITH_INVISIBLE);
 }
 
-TEST_F(ModelInstanceTexturesTest, change_does_not_affect_shared_table)
+TEST_F(ModelInstanceTexturesTest, sexp_does_not_affect_shared_table)
 {
 	using Color = std::array<float, 4>;
-	eval("assert(instance:setMaterialColor('hull', 'Glow', 1, 0, 0))");
-	eval("assert(instance:setMaterialMap('hull', 'Reflect', 'invisible'))");
+	Ships[0].model_instance_num = _instance;
+	ship_registry_entry entry("Alpha 1");
+	entry.status = ShipStatus::PRESENT;
+	entry.shipnum = 0;
+	Ship_registry.push_back(entry);
+	Ship_registry_map["Alpha 1"] = 0;
+
+	eval("assert(hull:setColor('Glow', 1, 0, 0))");
+	eval("hull.ReflectanceMap = gr.loadTexture('invisible')");
 	const int other = model_create_instance(-1, 0);
 	auto& shared = model_get_instance(other)->texture_replace;
 	shared = model_get_instance(_instance)->texture_replace;
 	const auto old_start = shared->animation_start[TM_BASE_TYPE];
 
-	eval("assert(instance:setMaterialGlow('hull', 2.5))");
+	run_sexp("( set-ship-material-glow !hull! 250 300 !Alpha 1! )");
 	const auto& own = model_get_instance(_instance)->texture_replace;
 	ASSERT_NE(own, shared);
 	EXPECT_FLOAT_EQ(own->glow_params[TM_GLOW_TYPE].intensity, 2.5f);
@@ -532,19 +548,66 @@ TEST_F(ModelInstanceTexturesTest, change_does_not_affect_shared_table)
 
 	// the copy has the earlier changes, and it stays valid without the shared table
 	shared = own;
-	eval("assert(instance:triggerMaterialAnimation('hull'))");
+	run_sexp("( trigger-material-animation !hull! !Alpha 1! )");
 	ASSERT_NE(own, shared);
 	EXPECT_TRUE(own->animation_triggered[TM_BASE_TYPE]);
 	EXPECT_FALSE(shared->animation_triggered[TM_BASE_TYPE]);
 	EXPECT_EQ(shared->animation_start[TM_BASE_TYPE].value(), old_start.value());
 	model_delete_instance(other);
 	EXPECT_EQ(slotColor(TM_GLOW_TYPE), (Color{ 1.0f, 0.0f, 0.0f, 1.0f }));
-	EXPECT_EQ((*own)[TM_SPEC_GLOSS_TYPE], REPLACE_WITH_NO_MAP);
+	EXPECT_EQ((*own)[TM_SPEC_GLOSS_TYPE], REPLACE_WITH_INVISIBLE);
 
 	// an instance with a table of its own keeps it
 	const auto* table = own.get();
-	eval("assert(instance:setMaterialGlow('hull', 1))");
+	run_sexp("( set-ship-material-glow !hull! 100 300 !Alpha 1! )");
 	EXPECT_EQ(own.get(), table);
+}
+
+TEST_F(ModelInstanceTexturesTest, lua_change_affects_shared_table)
+{
+	const int other = model_create_instance(-1, 0);
+	auto L = _state->GetLuaSession();
+	::scripting::ade_set_args(L, "o", ::scripting::api::l_ModelInstance.Set(::scripting::api::modelinstance_h(other)));
+	lua_setglobal(L, "other");
+
+	eval("other.TextureMaps = instance.TextureMaps");
+	eval("assert(hull:setColor('Glow', 1, 0, 0))");
+	eval("assert(hull:setGlow(2.5))");
+	eval("assert(hull:triggerAnimation())");
+	const auto& shared = model_get_instance(other)->texture_replace;
+	EXPECT_EQ(shared, model_get_instance(_instance)->texture_replace);
+	EXPECT_TRUE(model_get_bitmap_color((*shared)[TM_GLOW_TYPE]));
+	EXPECT_FLOAT_EQ(shared->glow_params[TM_GLOW_TYPE].intensity, 2.5f);
+	model_delete_instance(other);
+}
+
+TEST_F(ModelInstanceTexturesTest, slot_can_be_number_or_name)
+{
+	using Color = std::array<float, 4>;
+	eval("assert(hull:setColor(2, 1, 0, 0))");
+	EXPECT_EQ(slotColor(TM_GLOW_TYPE), (Color{ 1.0f, 0.0f, 0.0f, 1.0f }));
+	eval("assert(hull:setColor('Reflect', 0, 1, 0, 1))");
+	EXPECT_EQ(slotColor(TM_SPEC_GLOSS_TYPE), (Color{ 0.0f, 1.0f, 0.0f, 1.0f }));
+	eval("assert(hull:setColor(8, 0, 0, 1))");
+	EXPECT_EQ(slotColor(TM_AMBIENT_TYPE), (Color{ 0.0f, 0.0f, 1.0f, 1.0f }));
+}
+
+TEST_F(ModelInstanceTexturesTest, name_stays_after_replacement)
+{
+	eval("assert(hull:applyMaterial('pulse'))");
+	eval("assert(hull.Name == 'hull')");
+}
+
+TEST_F(ModelInstanceTexturesTest, model_level_handle_rejects_material_changes)
+{
+	eval("model_hull = instance:getModel().TextureMaps[1]");
+	eval("assert(model_hull.Name == 'hull')");
+	eval("assert(not model_hull:applyMaterial('pulse'))");
+	eval("assert(not model_hull:setColor('Glow', 1, 0, 0))");
+	eval("assert(not model_hull:setPattern('Glow', 'az'))");
+	eval("assert(not model_hull:setGlow(2))");
+	eval("assert(not model_hull:triggerAnimation())");
+	EXPECT_EQ(model_get_instance(_instance)->texture_replace, nullptr);
 }
 
 TEST_F(ModelInstanceTexturesTest, editor_checks_pattern_and_fps)

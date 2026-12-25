@@ -1193,14 +1193,6 @@ void model_render_buffers(model_draw_list* scene, model_material *rendering_mate
 			alpha = forced_alpha;
 		}
 
-		// a replacement material removes the maps that it does not define
-		if (replacement_textures != nullptr) {
-			for (int type = TM_BASE_TYPE + 1; type < TM_NUM_TYPES; type++) {
-				if ((*replacement_textures)[rt_begin_index + type] == REPLACE_WITH_NO_MAP)
-					texture_maps[type] = -1;
-			}
-		}
-
 		// a .mat file can scale the contribution of each map over time; a forced texture is not scaled
 		for (int type = 0; type < TM_NUM_TYPES; type++) {
 			bool replaced = replacement_textures != nullptr && (*replacement_textures)[rt_begin_index + type] >= 0;
@@ -3180,11 +3172,7 @@ bool modelinstance_replace_active_texture(polymodel_instance* pmi, const char* o
 		else
 			texture = bm_load_either(new_name);
 
-		if (pmi->texture_replace == nullptr) {
-			pmi->texture_replace = std::make_shared<model_texture_replace>();
-		}
-
-		texture_material_apply_replacement(*pmi->texture_replace, final_index / TM_NUM_TYPES, final_index % TM_NUM_TYPES, new_name, texture);
+		texture_material_apply_replacement(modelinstance_get_replacements(pmi), final_index / TM_NUM_TYPES, final_index % TM_NUM_TYPES, new_name, texture);
 
 		// the replacement holds its own reference, so the reference from loading is no longer needed
 		if (texture >= 0)
@@ -3210,12 +3198,7 @@ bool modelinstance_trigger_material_animation(polymodel_instance* pmi, const cha
 			continue;
 
 		// without replacements, this object holds only the start time
-		auto& replace = modelinstance_get_own_replacements(pmi);
-		for (int index = i * TM_NUM_TYPES; index < (i + 1) * TM_NUM_TYPES; index++)
-		{
-			replace.animation_start[index] = _timestamp();
-			replace.animation_triggered[index] = true;
-		}
+		texture_material_trigger_animation(modelinstance_get_own_replacements(pmi), i);
 		found = true;
 	}
 

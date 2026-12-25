@@ -227,18 +227,14 @@ struct texture_glow_params {
 };
 
 // Goober5000 - since we need something < 0
+// The slot draws nothing. A replacement material also uses this for a map that it does not define.
 #define REPLACE_WITH_INVISIBLE	-47
 
-// Replace a map other than the diffuse map with no map at all. A replacement material uses this
-// for a map that it does not define.
-#define REPLACE_WITH_NO_MAP		-48
-
 // Per-instance texture replacements, indexed by (texture_map index * TM_NUM_TYPES + TM_*_TYPE).  Each entry is a bitmap
-// handle, -1 for no replacement, REPLACE_WITH_INVISIBLE, or REPLACE_WITH_NO_MAP.  The array owns one load-count reference on every bitmap
+// handle, -1 for no replacement, or REPLACE_WITH_INVISIBLE.  The array owns one load-count reference on every bitmap
 // handle it holds and releases them all when it is destroyed, so entries can only be written through adopt(),
-// reference(), or clear().  The sentinels REPLACE_WITH_INVISIBLE and REPLACE_WITH_NO_MAP go through adopt().  The exception
-// is render targets, which bm_release() will not free unless explicitly asked; the cockpit display code stores those
-// here, and they are left alone when the array is destroyed, as before.
+// reference(), or clear().  The exception is render targets, which bm_release() will not free unless explicitly asked;
+// the cockpit display code stores those here, and they are left alone when the array is destroyed, as before.
 class model_texture_replace
 {
 	std::array<int, MAX_REPLACEMENT_TEXTURES> m_handles;
@@ -1668,6 +1664,10 @@ void model_page_out_textures(polymodel* pm, bool release = false);
 // Replace a texture of a model instance. new_name can be an image, a material from a .mat file, or "invisible".
 // The animation of a new material starts immediately, except the patterns without autostart. Returns false if the model has no texture with old_name.
 bool modelinstance_replace_active_texture(polymodel_instance* pmi, const char* old_name, const char* new_name);
+
+// Get the replacement table of a model instance. Creates a table if there is none. If a different instance uses the same
+// table, a change affects both instances.
+model_texture_replace& modelinstance_get_replacements(polymodel_instance* pmi);
 
 // Get the replacement table of a model instance for a change that must affect only this instance. Creates a table if
 // there is none. Copies the table if a different instance uses it too, for example after a script shared the textures.

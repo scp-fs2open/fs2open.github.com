@@ -2279,14 +2279,20 @@ std::shared_ptr<model_texture_replace> model_texture_replace::copy() const
 	return result;
 }
 
-model_texture_replace& modelinstance_get_own_replacements(polymodel_instance* pmi)
+model_texture_replace& modelinstance_get_replacements(polymodel_instance* pmi)
 {
 	if (pmi->texture_replace == nullptr)
 		pmi->texture_replace = std::make_shared<model_texture_replace>();
-	else if (pmi->texture_replace.use_count() > 1)
-		pmi->texture_replace = pmi->texture_replace->copy();
 
 	return *pmi->texture_replace;
+}
+
+model_texture_replace& modelinstance_get_own_replacements(polymodel_instance* pmi)
+{
+	if (pmi->texture_replace != nullptr && pmi->texture_replace.use_count() > 1)
+		pmi->texture_replace = pmi->texture_replace->copy();
+
+	return modelinstance_get_replacements(pmi);
 }
 
 bsp_polygon_data::bsp_polygon_data(ubyte* _bsp_data, int _bsp_data_size)

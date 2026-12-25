@@ -132,7 +132,7 @@ TEST_F(ModelMaterialTest, plain_replacement_removes_material_replacement)
 	EXPECT_GE(replace[base + TM_BASE_TYPE], 0);
 	EXPECT_GE(replace[base + TM_GLOW_TYPE], 0);
 	EXPECT_TRUE(replace.scalars[base + TM_GLOW_TYPE].IsActive());
-	EXPECT_EQ(replace[base + TM_NORMAL_TYPE], REPLACE_WITH_NO_MAP);
+	EXPECT_EQ(replace[base + TM_NORMAL_TYPE], REPLACE_WITH_INVISIBLE);
 	EXPECT_EQ(replace[TM_BASE_TYPE], -1);
 
 	// a plain replacement of one map stays, and the other maps of the material go away with its diffuse map
@@ -248,9 +248,9 @@ TEST_F(ModelMaterialDisabledMapsTest, replacement_ignores_disabled_maps)
 	texture_material_apply_replacement(replace, 0, TM_BASE_TYPE, "any_order", -1);
 
 	EXPECT_GE(replace[TM_BASE_TYPE], 0);
-	EXPECT_EQ(replace[TM_GLOW_TYPE], REPLACE_WITH_NO_MAP);
-	EXPECT_EQ(replace[TM_SPEC_GLOSS_TYPE], REPLACE_WITH_NO_MAP);
-	EXPECT_EQ(replace[TM_HEIGHT_TYPE], REPLACE_WITH_NO_MAP);
+	EXPECT_EQ(replace[TM_GLOW_TYPE], REPLACE_WITH_INVISIBLE);
+	EXPECT_EQ(replace[TM_SPEC_GLOSS_TYPE], REPLACE_WITH_INVISIBLE);
+	EXPECT_EQ(replace[TM_HEIGHT_TYPE], REPLACE_WITH_INVISIBLE);
 
 	// these files do not exist, so check the setting itself
 	EXPECT_FALSE(texture_material_slot_enabled(TM_SPECULAR_TYPE));
