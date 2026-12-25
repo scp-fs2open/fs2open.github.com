@@ -5,6 +5,7 @@
 #include "texture.h"
 
 #include "bmpman/bmpman.h"
+#include "math/curve.h"
 #include "model/modelmaterial.h"
 #include "starfield/starfield.h"
 
@@ -432,7 +433,7 @@ static int change_texture_map(lua_State *L, const texture_map_h *tmh, const text
 	return ADE_RETURN_TRUE;
 }
 
-ADE_FUNC(applyMaterial, l_TextureMap, "string Name", "Instance-level handles only: replaces the full look of this material.  Name is a material from a .mat file, an image, or \"invisible\".  A material from a .mat file replaces all slots, and its animation starts immediately, except the patterns that have +Autostart: no.  An image replaces the base map and clears the changes that an earlier material, setColor(), setPattern(), or setGlow() made in the other slots.  To change only the base map, use BaseMap." TEXTURE_MAP_SHARED_DOC, "boolean", "true if the material was applied, false if the engine cannot find Name, or if the handle is invalid or is a model-level handle")
+ADE_FUNC(applyMaterial, l_TextureMap, "string Name", "Instance-level handles only: replaces the full look of this material.  Name is a material from a .mat file, an image, or \"invisible\".  A material from a .mat file replaces all slots, and its animation starts immediately, except the patterns and curves that have +Autostart: no.  An image replaces the base map and clears the changes that an earlier material, setColor(), setPattern(), setCurve(), or setGlow() made in the other slots.  To change only the base map, use BaseMap." TEXTURE_MAP_SHARED_DOC, "boolean", "true if the material was applied, false if the engine cannot find Name, or if the handle is invalid or is a model-level handle")
 {
 	texture_map_h *tmh = nullptr;
 	const char *name = nullptr;
@@ -465,7 +466,7 @@ ADE_FUNC(setColor, l_TextureMap, "number/string Slot, number Red, number Green, 
 	return change_texture_map(L, tmh, change);
 }
 
-ADE_FUNC(setPattern, l_TextureMap, "number/string Slot, string Pattern, [number FPS = 60, boolean Loop = true, boolean Autostart = true]", "Instance-level handles only: changes the scalar pattern of one slot, as the +Scalar, +FPS, +Loop, and +Autostart lines of a .mat file do.  The slot keeps its texture.  The pattern replaces a +Curve of the .mat file.  An empty pattern removes the pattern or the curve." TEXTURE_MAP_SLOT_DOC TEXTURE_MAP_SHARED_DOC, "boolean", TEXTURE_MAP_CHANGE_RETURN_DOC)
+ADE_FUNC(setPattern, l_TextureMap, "number/string Slot, string Pattern, [number FPS = 60, boolean Loop = true, boolean Autostart = true]", "Instance-level handles only: changes the scalar pattern of one slot, as the +Scalar, +FPS, +Loop, and +Autostart lines of a .mat file do.  The slot keeps its texture.  The pattern replaces a curve.  An empty pattern removes the pattern or the curve." TEXTURE_MAP_SLOT_DOC TEXTURE_MAP_SHARED_DOC, "boolean", TEXTURE_MAP_CHANGE_RETURN_DOC)
 {
 	texture_map_h *tmh = nullptr;
 	const char *pattern = nullptr;
@@ -478,6 +479,31 @@ ADE_FUNC(setPattern, l_TextureMap, "number/string Slot, string Pattern, [number 
 	change.slot = get_slot_argument(L);
 	scalar.pattern = pattern;
 	SCP_tolower(scalar.pattern);
+
+	return change_texture_map(L, tmh, change);
+}
+
+ADE_FUNC(setCurve, l_TextureMap, "number/string Slot, string Curve, [number Duration = 1, boolean Loop = true, boolean Autostart = true]", "Instance-level handles only: changes the strength of one slot with a curve from curves.tbl, as the +Curve, +Duration, +Loop, and +Autostart lines of a .mat file do.  Duration is the time in seconds from x = 0 to the last keyframe.  The slot keeps its texture.  The curve replaces a pattern.  An empty name removes the curve or the pattern." TEXTURE_MAP_SLOT_DOC TEXTURE_MAP_SHARED_DOC, "boolean", TEXTURE_MAP_CHANGE_RETURN_DOC)
+{
+	texture_map_h *tmh = nullptr;
+	const char *name = nullptr;
+	texture_material_change change;
+	auto &scalar = change.value.scalar;
+	if (!ade_get_args(L, "o*s|fbb", l_TextureMap.GetPtr(&tmh), &name, &scalar.duration, &scalar.loop, &scalar.autostart))
+		return ADE_RETURN_FALSE;
+
+	change.kind = texture_material_change::Kind::Scalar;
+	change.slot = get_slot_argument(L);
+	if (*name != '\0')
+	{
+		// a scalar without a curve removes the animation, so an unknown name must stop here
+		scalar.curve = curve_get_by_name(name);
+		if (!scalar.IsCurve())
+		{
+			mprintf(("Cannot change the slot of a material. The curve '%s' does not exist.\n", name));
+			return ADE_RETURN_FALSE;
+		}
+	}
 
 	return change_texture_map(L, tmh, change);
 }
@@ -496,7 +522,7 @@ ADE_FUNC(setGlow, l_TextureMap, "number Intensity, [number SrgbMultiplier = 3]",
 	return change_texture_map(L, tmh, change);
 }
 
-ADE_FUNC(triggerAnimation, l_TextureMap, nullptr, "Instance-level handles only: starts the material animation from the beginning.  The +Scalar or +Curve lines of a .mat file or setPattern() define this animation.  This also starts the patterns and curves that do not start automatically.  The frames of animated image files do not change." TEXTURE_MAP_SHARED_DOC, "boolean", "true if the animation started, false if the handle is invalid or is a model-level handle")
+ADE_FUNC(triggerAnimation, l_TextureMap, nullptr, "Instance-level handles only: starts the material animation from the beginning.  The +Scalar or +Curve lines of a .mat file, setPattern(), or setCurve() define this animation.  This also starts the patterns and curves that do not start automatically.  The frames of animated image files do not change." TEXTURE_MAP_SHARED_DOC, "boolean", "true if the animation started, false if the handle is invalid or is a model-level handle")
 {
 	texture_map_h *tmh = nullptr;
 	if (!ade_get_args(L, "o", l_TextureMap.GetPtr(&tmh)))

@@ -233,16 +233,10 @@ bool build_point_editor(scalar_curve_state& state)
 	return changed;
 }
 
-// Inline curves of other tables have an internal name that starts with a semicolon. A .mat file cannot refer to them.
-bool curve_has_table_name(const Curve& curve)
-{
-	return !curve.name.empty() && curve.name[0] != ';';
-}
-
 // The first curve that a .mat file can refer to, or -1
 int first_table_curve()
 {
-	auto it = std::find_if(Curves.begin(), Curves.end(), curve_has_table_name);
+	auto it = std::find_if_not(Curves.begin(), Curves.end(), curve_is_inline);
 	return it != Curves.end() ? static_cast<int>(it - Curves.begin()) : -1;
 }
 
@@ -253,7 +247,7 @@ bool build_table_curve_editor(texture_scalar& scalar)
 
 	if (ImGui::BeginCombo("Curve", Curves[scalar.curve].name.c_str())) {
 		for (int i = 0; i < static_cast<int>(Curves.size()); i++) {
-			if (curve_has_table_name(Curves[i]) && ImGui::Selectable(Curves[i].name.c_str(), i == scalar.curve)) {
+			if (!curve_is_inline(Curves[i]) && ImGui::Selectable(Curves[i].name.c_str(), i == scalar.curve)) {
 				scalar.curve = i;
 				changed = true;
 			}

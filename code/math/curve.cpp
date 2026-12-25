@@ -9,6 +9,10 @@ int curve_get_by_name(const SCP_string& in_name) {
 	return find_item_with_field(Curves, &Curve::name, in_name);
 }
 
+bool curve_is_inline(const Curve& curve) {
+	return !curve.name.empty() && curve.name[0] == ';';
+}
+
 static int curve_inline_def(){
 	//The curve needs a unique identifier. Build this with semicolon + filename + semicolon + character in file
 	SCP_string curve_name = ';' + SCP_string(Current_filename) + ';' + std::to_string(Mp - Parse_text);

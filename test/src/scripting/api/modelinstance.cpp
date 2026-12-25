@@ -1,14 +1,17 @@
 #include "bmpman/bmpman.h"
 #include "io/timer.h"
+#include "math/curve.h"
 #include "mission/missionparse.h"
 #include "missioneditor/sexp_tree_model.h"
 #include "model/modelmaterial.h"
+#include "osapi/dialogs.h"
 #include "parse/sexp.h"
 #include "scripting/ade_args.h"
 #include "scripting/api/objs/modelinstance.h"
 #include "scripting/api/objs/texture.h"
 #include "ship/ship.h"
 #include "starfield/starfield.h"
+#include "util/test_util.h"
 
 // this header must be last, because it makes the name "scripting" ambiguous
 #include "scripting/ScriptingTestFixture.h"
@@ -53,6 +56,7 @@ class ModelInstanceTexturesTest : public test::scripting::ScriptingTestFixture {
 		_model->maps[0].textures[TM_GLOW_TYPE].LoadColor(vmd_y_vector);
 		ASSERT_GE(_model->maps[0].textures[TM_GLOW_TYPE].GetTexture(), 0);
 
+		curves_init();
 		texture_material_init();
 		init_sexp();
 		// the time zero is not a valid start time
@@ -66,6 +70,7 @@ class ModelInstanceTexturesTest : public test::scripting::ScriptingTestFixture {
 
 	void TearDown() override
 	{
+		Curves.clear();
 		Nmodel_instance_num = -1;
 		Ship_registry.clear();
 		Ship_registry_map.clear();
@@ -390,9 +395,7 @@ TEST_F(ModelInstanceTexturesTest, lua_changes_pattern)
 	EXPECT_GT(baseScalar(), 2.0f);
 
 	// a pattern replaces a curve, because a slot cannot have both
-	auto& scalars = model_get_instance(_instance)->texture_replace->scalars;
-	scalars[TM_BASE_TYPE] = texture_scalar();
-	scalars[TM_BASE_TYPE].curve = 0;
+	eval("assert(hull:setCurve('Diffuse', 'EaseInQuad'))");
 	eval("assert(hull:setPattern('Diffuse', 'mz'))");
 	EXPECT_FALSE(replace.scalars[TM_BASE_TYPE].IsCurve());
 	EXPECT_EQ(replace.scalars[TM_BASE_TYPE].pattern, "mz");
@@ -400,6 +403,43 @@ TEST_F(ModelInstanceTexturesTest, lua_changes_pattern)
 	eval("assert(hull:setPattern('Diffuse', ''))");
 	EXPECT_FALSE(replace.scalars[TM_BASE_TYPE].IsActive());
 	EXPECT_TRUE(slotColor(TM_BASE_TYPE)[0] == 1.0f);
+}
+
+TEST_F(ModelInstanceTexturesTest, lua_changes_curve)
+{
+	eval("assert(hull:applyMaterial('pulse'))");
+	advanceTime(5.0f);
+
+	// the curve replaces the pattern and starts now
+	const auto& replace = *model_get_instance(_instance)->texture_replace;
+	const auto& scalar = replace.scalars[TM_BASE_TYPE];
+	eval("assert(hull:setCurve('Diffuse', 'EaseInQuad', 10, false))");
+	EXPECT_EQ(scalar.curve, curve_get_by_name("EaseInQuad"));
+	EXPECT_TRUE(scalar.pattern.empty());
+	EXPECT_TRUE(scalar.autostart);
+	EXPECT_FLOAT_EQ(baseScalar(), 0.0f);
+	advanceTime(5.0f);
+	EXPECT_NEAR(baseScalar(), 0.25f, 0.01f);
+	advanceTime(10.0f);
+	EXPECT_FLOAT_EQ(baseScalar(), 1.0f);
+
+	// without autostart, the curve waits for the trigger
+	eval("assert(hull:setCurve('Diffuse', 'EaseInQuad', 1, false, false))");
+	advanceTime(5.0f);
+	EXPECT_FLOAT_EQ(baseScalar(), 0.0f);
+	eval("assert(hull:triggerAnimation())");
+	advanceTime(5.0f);
+	EXPECT_FLOAT_EQ(baseScalar(), 1.0f);
+
+	// an invalid change keeps the old curve
+	eval("assert(not hull:setCurve('Diffuse', 'NoSuchCurve'))");
+	eval("assert(not hull:setCurve('Diffuse', 'EaseOutQuad', 0))");
+	eval("assert(not hull:setCurve('Diffuse', 'EaseOutQuad', 1/0))");
+	eval("assert(not hull:setCurve('NoSlot', 'EaseOutQuad'))");
+	EXPECT_EQ(scalar.curve, curve_get_by_name("EaseInQuad"));
+
+	eval("assert(hull:setCurve('Diffuse', ''))");
+	EXPECT_FALSE(scalar.IsActive());
 }
 
 TEST_F(ModelInstanceTexturesTest, invalid_change_changes_nothing)
@@ -466,12 +506,34 @@ TEST_F(ModelInstanceTexturesTest, sexps_change_material_of_present_ship)
 	run_sexp("( set-ship-material-scalar !hull! !Reflect! !<none>! 60 ( true ) ( true ) !Alpha 1! )");
 	EXPECT_FALSE(scalar.IsActive());
 
+	// a curve replaces a pattern, and a pattern replaces a curve
+	run_sexp("( set-ship-material-scalar !hull! !Reflect! !az! 10 ( true ) ( true ) !Alpha 1! )");
+	run_sexp("( set-ship-material-curve !hull! !Reflect! !EaseInQuad! 2500 ( false ) ( false ) !Alpha 1! )");
+	EXPECT_EQ(scalar.curve, curve_get_by_name("EaseInQuad"));
+	EXPECT_TRUE(scalar.pattern.empty());
+	EXPECT_FLOAT_EQ(scalar.duration, 2.5f);
+	EXPECT_FALSE(scalar.loop);
+	EXPECT_FALSE(scalar.autostart);
+	run_sexp("( set-ship-material-scalar !hull! !Reflect! !az! 10 ( true ) ( true ) !Alpha 1! )");
+	EXPECT_FALSE(scalar.IsCurve());
+	EXPECT_EQ(scalar.pattern, "az");
+	run_sexp("( set-ship-material-curve !hull! !Reflect! !<none>! 1000 ( true ) ( true ) !Alpha 1! )");
+	EXPECT_FALSE(scalar.IsActive());
+
 	run_sexp("( set-ship-material-glow !hull! 200 100 !Alpha 1! )");
 	EXPECT_FLOAT_EQ(replace.glow_params[TM_GLOW_TYPE].intensity, 2.0f);
 	EXPECT_FLOAT_EQ(replace.glow_params[TM_GLOW_TYPE].srgb_multiplier, 1.0f);
 
 	run_sexp("( set-ship-material-map !hull! !Glow! !invisible! !Alpha 1! )");
 	EXPECT_EQ(replace[TM_GLOW_TYPE], REPLACE_WITH_INVISIBLE);
+}
+
+TEST_F(ModelInstanceTexturesTest, sexp_with_unknown_curve_gives_a_warning)
+{
+	DEBUG_TEST();
+
+	EXPECT_THROW(run_sexp("( set-ship-material-curve !hull! !Glow! !NoSuchCurve! 1000 ( true ) ( true ) !Alpha 1! )"), os::dialogs::WarningException);
+	EXPECT_EQ(model_get_instance(_instance)->texture_replace, nullptr);
 }
 
 TEST_F(ModelInstanceTexturesTest, sexps_change_material_of_later_ship)
@@ -613,15 +675,16 @@ TEST_F(ModelInstanceTexturesTest, model_level_handle_rejects_material_changes)
 	eval("assert(not model_hull:applyMaterial('pulse'))");
 	eval("assert(not model_hull:setColor('Glow', 1, 0, 0))");
 	eval("assert(not model_hull:setPattern('Glow', 'az'))");
+	eval("assert(not model_hull:setCurve('Glow', 'EaseInQuad'))");
 	eval("assert(not model_hull:setGlow(2))");
 	eval("assert(not model_hull:triggerAnimation())");
 	EXPECT_EQ(model_get_instance(_instance)->texture_replace, nullptr);
 }
 
-TEST_F(ModelInstanceTexturesTest, editor_checks_pattern_and_fps)
+TEST_F(ModelInstanceTexturesTest, editor_checks_pattern_and_curve)
 {
-	auto check = [](const char* pattern, const char* fps) {
-		SCP_string text = SCP_string("( set-ship-material-scalar \"hull\" \"Glow\" \"") + pattern + "\" " + fps + " ( true ) ( true ) \"Alpha 1\" )";
+	auto check_op = [](const char* op, const char* pattern_or_curve, const char* number) {
+		SCP_string text = SCP_string("( ") + op + " \"hull\" \"Glow\" \"" + pattern_or_curve + "\" " + number + " ( true ) ( true ) \"Alpha 1\" )";
 		// the parser changes the text
 		SCP_vector<char> buffer(text.begin(), text.end());
 		buffer.push_back('\0');
@@ -631,6 +694,8 @@ TEST_F(ModelInstanceTexturesTest, editor_checks_pattern_and_fps)
 		free_sexp2(node);
 		return result;
 	};
+	auto check = [&](const char* pattern, const char* fps) { return check_op("set-ship-material-scalar", pattern, fps); };
+	auto check_curve = [&](const char* curve, const char* duration) { return check_op("set-ship-material-curve", curve, duration); };
 
 	EXPECT_EQ(check("a1", "10"), SEXP_CHECK_INVALID_MATERIAL_PATTERN);
 	EXPECT_EQ(check("az", "0"), SEXP_CHECK_INVALID_MATERIAL_FPS);
@@ -641,6 +706,11 @@ TEST_F(ModelInstanceTexturesTest, editor_checks_pattern_and_fps)
 	EXPECT_NE(valid, SEXP_CHECK_INVALID_MATERIAL_PATTERN);
 	EXPECT_NE(valid, SEXP_CHECK_INVALID_MATERIAL_FPS);
 	EXPECT_EQ(check("<none>", "10"), valid);
+
+	EXPECT_EQ(check_curve("NoSuchCurve", "1000"), SEXP_CHECK_INVALID_CURVE);
+	EXPECT_EQ(check_curve("EaseInQuad", "0"), SEXP_CHECK_INVALID_MATERIAL_DURATION);
+	EXPECT_EQ(check_curve("EaseInQuad", "1000"), valid);
+	EXPECT_EQ(check_curve("<none>", "1000"), valid);
 }
 
 TEST_F(ModelInstanceTexturesTest, editor_defaults_are_usable)
@@ -657,6 +727,8 @@ TEST_F(ModelInstanceTexturesTest, editor_defaults_are_usable)
 	EXPECT_EQ(value("set-ship-material-color", 5), "255");
 	EXPECT_EQ(value("set-ship-material-scalar", 2), SEXP_NONE_STRING);
 	EXPECT_EQ(value("set-ship-material-scalar", 3), "60");
+	EXPECT_EQ(value("set-ship-material-curve", 2), SEXP_NONE_STRING);
+	EXPECT_EQ(value("set-ship-material-curve", 3), "1000");
 	EXPECT_EQ(value("set-ship-material-glow", 1), "150");
 	EXPECT_EQ(value("set-ship-material-glow", 2), "300");
 }

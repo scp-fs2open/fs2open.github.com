@@ -59,6 +59,7 @@
 #include "io/timer.h"
 #include "jumpnode/jumpnode.h"
 #include "localization/localize.h"
+#include "math/curve.h"
 #include "math/fvi.h"
 #include "menuui/techmenu.h"		// for intel stuff
 #include "mission/missionbriefcommon.h"
@@ -634,6 +635,7 @@ SCP_vector<sexp_oper> Operators = {
 	{ "set-ship-material-color",		OP_SET_SHIP_MATERIAL_COLOR,				7,	INT_MAX,	SEXP_ACTION_OPERATOR,	},
 	{ "set-ship-material-scalar",		OP_SET_SHIP_MATERIAL_SCALAR,			7,	INT_MAX,	SEXP_ACTION_OPERATOR,	},
 	{ "set-ship-material-glow",			OP_SET_SHIP_MATERIAL_GLOW,				4,	INT_MAX,	SEXP_ACTION_OPERATOR,	},
+	{ "set-ship-material-curve",		OP_SET_SHIP_MATERIAL_CURVE,				7,	INT_MAX,	SEXP_ACTION_OPERATOR,	},
 	{ "set-alpha-multiplier",			OP_SET_ALPHA_MULT,						2,	INT_MAX,	SEXP_ACTION_OPERATOR,   }, //Lafiel
 	{ "trigger-ship-animation",			OP_TRIGGER_ANIMATION_NEW,				3,	7,			SEXP_ACTION_OPERATOR,	}, //Lafiel
 	{ "stop-looping-animation",			OP_STOP_LOOPING_ANIMATION,				3,  3,			SEXP_ACTION_OPERATOR,   }, //Lafiel
@@ -2648,8 +2650,8 @@ int check_sexp_syntax(int node, int desired_return_type, int recursive, int *bad
 
 			case OPF_POSITIVE:
 				// the text of a variable is its name, so check only a literal number
-				if (op_const == OP_SET_SHIP_MATERIAL_SCALAR && node_subtype == SEXP_ATOM_NUMBER && !(Sexp_nodes[node].type & SEXP_FLAG_VARIABLE) && atoi(Sexp_nodes[node].text) == 0) {
-					return SEXP_CHECK_INVALID_MATERIAL_FPS;
+				if ((op_const == OP_SET_SHIP_MATERIAL_SCALAR || op_const == OP_SET_SHIP_MATERIAL_CURVE) && node_subtype == SEXP_ATOM_NUMBER && !(Sexp_nodes[node].type & SEXP_FLAG_VARIABLE) && atoi(Sexp_nodes[node].text) == 0) {
+					return (op_const == OP_SET_SHIP_MATERIAL_SCALAR) ? SEXP_CHECK_INVALID_MATERIAL_FPS : SEXP_CHECK_INVALID_MATERIAL_DURATION;
 				}
 
 				if (node_return_type == OPR_NUMBER){
@@ -4366,6 +4368,17 @@ int check_sexp_syntax(int node, int desired_return_type, int recursive, int *bad
 
 				if (texture_material_slot_lookup(CTEXT(node)) < 0) {
 					return SEXP_CHECK_INVALID_MATERIAL_SLOT;
+				}
+				break;
+
+			case OPF_CURVE_OR_NONE:
+				if (node_subtype != SEXP_ATOM_STRING) {
+					return SEXP_CHECK_TYPE_MISMATCH;
+				}
+
+				// the name can come from a variable, and then its value is not known yet
+				if (!(Sexp_nodes[node].type & SEXP_FLAG_VARIABLE) && stricmp(CTEXT(node), SEXP_NONE_STRING) != 0 && curve_get_by_name(CTEXT(node)) < 0) {
+					return SEXP_CHECK_INVALID_CURVE;
 				}
 				break;
 
@@ -22253,6 +22266,29 @@ void sexp_set_ship_material(int n, int op_num)
 			n = CDR(n);
 			break;
 
+		case OP_SET_SHIP_MATERIAL_CURVE:
+		{
+			int duration;
+			change.kind = Kind::Scalar;
+			if (stricmp(CTEXT(n), SEXP_NONE_STRING) != 0)
+			{
+				change.value.scalar.curve = curve_get_by_name(CTEXT(n));
+				if (!change.value.scalar.IsCurve())
+				{
+					Warning(LOCATION, "Cannot change the material of texture '%s'. The curve '%s' does not exist.", change.texture.c_str(), CTEXT(n));
+					return;
+				}
+			}
+			n = CDR(n);
+			eval_nums(n, is_nan, is_nan_forever, duration);
+			change.value.scalar.duration = duration / 1000.0f;
+			change.value.scalar.loop = is_sexp_true(n);
+			n = CDR(n);
+			change.value.scalar.autostart = is_sexp_true(n);
+			n = CDR(n);
+			break;
+		}
+
 		case OP_SET_SHIP_MATERIAL_GLOW:
 			eval_nums(n, is_nan, is_nan_forever, change.value.glow.intensity, change.value.glow.srgb_multiplier);
 			change.value.glow.intensity /= 100.0f;
@@ -31340,6 +31376,7 @@ int eval_sexp(int cur_node, int referenced_node)
 			case OP_SET_SHIP_MATERIAL_COLOR:
 			case OP_SET_SHIP_MATERIAL_SCALAR:
 			case OP_SET_SHIP_MATERIAL_GLOW:
+			case OP_SET_SHIP_MATERIAL_CURVE:
 				sexp_val = SEXP_TRUE;
 				sexp_set_ship_material(node, op_num);
 				break;
@@ -32712,6 +32749,7 @@ int query_operator_return_type(int op)
 		case OP_SET_SHIP_MATERIAL_COLOR:
 		case OP_SET_SHIP_MATERIAL_SCALAR:
 		case OP_SET_SHIP_MATERIAL_GLOW:
+		case OP_SET_SHIP_MATERIAL_CURVE:
 		case OP_SET_ALPHA_MULT:
 		case OP_TRIGGER_ANIMATION_NEW:
 		case OP_UPDATE_MOVEABLE:
@@ -35674,6 +35712,20 @@ int query_operator_argument_type(int op_index, int argnum)
 			else
 				return OPF_SHIP_WING;
 
+		case OP_SET_SHIP_MATERIAL_CURVE:
+			if (argnum == 0)
+				return OPF_STRING;
+			else if (argnum == 1)
+				return OPF_MATERIAL_SLOT;
+			else if (argnum == 2)
+				return OPF_CURVE_OR_NONE;
+			else if (argnum == 3)
+				return OPF_POSITIVE;
+			else if (argnum == 4 || argnum == 5)
+				return OPF_BOOL;
+			else
+				return OPF_SHIP_WING;
+
 		case OP_SET_SHIP_MATERIAL_GLOW:
 			if (argnum == 0)
 				return OPF_STRING;
@@ -36456,6 +36508,12 @@ const char *sexp_error_message(int num)
 
 		case SEXP_CHECK_INVALID_MATERIAL_FPS:
 			return "The number of letters each second must be greater than zero";
+
+		case SEXP_CHECK_INVALID_MATERIAL_DURATION:
+			return "The duration of the curve must be greater than zero";
+
+		case SEXP_CHECK_INVALID_CURVE:
+			return "Invalid curve name";
 
 		case SEXP_CHECK_INVALID_MESSAGE_TYPE:
 			return "Invalid message type";
@@ -38030,6 +38088,7 @@ int get_category(int op_id)
 		case OP_SET_SHIP_MATERIAL_COLOR:
 		case OP_SET_SHIP_MATERIAL_SCALAR:
 		case OP_SET_SHIP_MATERIAL_GLOW:
+		case OP_SET_SHIP_MATERIAL_CURVE:
 		case OP_SET_ALPHA_MULT:
 		case OP_DESTROY_INSTANTLY_WITH_DEBRIS:
 		case OP_TRIGGER_ANIMATION_NEW:
@@ -38380,6 +38439,7 @@ int get_subcategory(int op_id)
 		case OP_SET_SHIP_MATERIAL_COLOR:
 		case OP_SET_SHIP_MATERIAL_SCALAR:
 		case OP_SET_SHIP_MATERIAL_GLOW:
+		case OP_SET_SHIP_MATERIAL_CURVE:
 		case OP_SET_ALPHA_MULT:
 		case OP_TRIGGER_ANIMATION_NEW:
 		case OP_UPDATE_MOVEABLE:
@@ -43771,7 +43831,7 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 	},
 
 	{ OP_SET_SHIP_MATERIAL_SCALAR, "set-ship-material-scalar\r\n"
-		"\tChanges the scalar pattern of one map of a ship's material.  The change affects only the listed ships, not the ship class.\r\n"
+		"\tChanges the scalar pattern of one map of a ship's material.  The pattern replaces a curve.  The change affects only the listed ships, not the ship class.\r\n"
 		"Takes 7 or more arguments...\r\n"
 		"\t1: Name of the texture in the ship model.\r\n"
 		"\t2: Slot of the material.\r\n"
@@ -43788,6 +43848,19 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 		"\t1: Name of the texture in the ship model.\r\n"
 		"\t2: Intensity in percent.  The default of the engine is 150.\r\n"
 		"\t3: sRGB multiplier in percent.  The default of the engine is 300.\r\n"
+		"\tRest: Name of the ship or wing (ship/wing does not need to be in-mission).\r\n"
+	},
+
+	{ OP_SET_SHIP_MATERIAL_CURVE, "set-ship-material-curve\r\n"
+		"\tChanges the strength of one map of a ship's material with a curve from curves.tbl.  The change affects only the listed ships, not the ship class.  "
+		"A slot has a curve or a scalar pattern, but not both, so the curve replaces a pattern.\r\n"
+		"Takes 7 or more arguments...\r\n"
+		"\t1: Name of the texture in the ship model.\r\n"
+		"\t2: Slot of the material.\r\n"
+		"\t3: Name of the curve.  Use \"<none>\" to remove the curve or the pattern.\r\n"
+		"\t4: Duration of the curve in milliseconds.\r\n"
+		"\t5: True if the curve repeats, false if it plays one time.\r\n"
+		"\t6: True if the curve starts immediately, false if it waits for trigger-material-animation.\r\n"
 		"\tRest: Name of the ship or wing (ship/wing does not need to be in-mission).\r\n"
 	},
 
