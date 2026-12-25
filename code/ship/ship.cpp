@@ -9104,6 +9104,14 @@ static void ship_dying_frame(object *objp, int ship_num)
 			objp->hull_strength -= hits_left * (1000.0f * flFrametime) / time_left;
 		}
 
+		// the sound is started at a fixed point, so it has to be moved along with the dying ship
+		if (shipp->death_roll_snd.isValid()) {
+			auto snd_id = ship_get_sound(objp, GameSounds::DEATH_ROLL);
+			if (snd_id.isValid()) {
+				snd_update_3d_pos(shipp->death_roll_snd, gamesnd_get_game_sound(snd_id), &objp->pos, objp->radius);
+			}
+		}
+
 		// special case of VAPORIZE
 		if (shipp->flags[Ship_Flags::Vaporize]) {
 			if (timestamp_elapsed(shipp->final_death_time)) {
@@ -11171,7 +11179,7 @@ int ship_create(matrix* orient, vec3d* pos, int ship_type, const char* ship_name
 		// if generated name will be longer than allowable name, truncate the class section of the name by the overflow
 		int char_overflow = static_cast<int>(strlen(base_name) + strlen(suffix)) - (NAME_LENGTH - 1);
 		if (char_overflow > 0) {
-			shipp->ship_name[strlen(base_name) - static_cast<size_t>(char_overflow)] = '\0';
+			SCP_truncate(shipp->ship_name, strlen(base_name) - static_cast<size_t>(char_overflow));
 		}
 
 		// complete building the name by adding suffix number
@@ -14749,8 +14757,7 @@ void wing_bash_ship_name(char *ship_name, const char *wing_name, int ordinal)
 	if (strlen(wing_name) > max_name_len)
 	{
 		Warning(LOCATION, "Wing name %s is too long; truncating name for ship", wing_name);
-		strncpy(ship_name, wing_name, max_name_len);
-		ship_name[max_name_len] = '\0';
+		SCP_truncate_copy(ship_name, wing_name, max_name_len);
 	}
 	else
 		strcpy(ship_name, wing_name);
@@ -17383,7 +17390,7 @@ bool ship_subsys_has_instance_name(const ship_subsys *ss)
 		return false;
 }
 
-void ship_subsys_set_name(ship_subsys* ss, const char* n_name) { strncpy(ss->sub_name, n_name, NAME_LENGTH - 1); }
+void ship_subsys_set_name(ship_subsys* ss, const char* n_name) { SCP_truncate_copy(ss->sub_name, n_name); }
 
 //from aiturret.cpp. Less include...problems...this way.
 extern flagset<Weapon::Info_Flags> turret_weapon_aggregate_flags(const ship_weapon *swp);
@@ -17720,7 +17727,7 @@ SCP_string ship_return_orders(ship* sp)
 	}
 
 	case AI_GOAL_DESTROY_TURRET_TYPE:
-		if (Weapon_info.in_bounds(aigp->int_data) && (!MULTIPLAYER_CLIENT)) { // NOLINT(readability-simplify-boolean-expr): clang doesn't know this is a define
+		if (Weapon_info.in_bounds(aigp->int_data)) {
 			outbuf += Weapon_info[aigp->int_data].get_display_name();
 		} else {
 			outbuf += XSTR("turrets", -1);
@@ -18498,7 +18505,7 @@ void ship_primary_changed(ship *sp)
 			if (swp->primary_animation_position[i] == MA_POS_NOT_SET) {
 				auto animList = Ship_info[sp->ship_info_index].animations.getAll(model_get_instance(sp->model_instance_num), animation::ModelAnimationTriggerType::PrimaryBank, i);
 				if ( animList.start(animation::ModelAnimationDirection::FWD) ) {
-					swp->primary_animation_done_time[i] = animList.getTime();
+					swp->primary_animation_done_time[i] = timestamp(animList.getRemainingTime());
 					swp->primary_animation_position[i] = MA_POS_SET;
 				} else {
 					swp->primary_animation_position[i] = MA_POS_READY;
@@ -18528,7 +18535,7 @@ void ship_primary_changed(ship *sp)
 				if (swp->primary_animation_position[i] == MA_POS_NOT_SET) {
 					auto animList = Ship_info[sp->ship_info_index].animations.getAll(model_get_instance(sp->model_instance_num), animation::ModelAnimationTriggerType::PrimaryBank, i);
 					if (animList.start(animation::ModelAnimationDirection::FWD)) {
-						swp->primary_animation_done_time[i] = animList.getTime();
+						swp->primary_animation_done_time[i] = timestamp(animList.getRemainingTime());
 						swp->primary_animation_position[i] = MA_POS_SET;
 					} else {
 						swp->primary_animation_position[i] = MA_POS_READY;
@@ -18590,7 +18597,7 @@ void ship_secondary_changed(ship *sp)
 				if (swp->secondary_animation_position[i] == MA_POS_NOT_SET) {
 					auto animList = Ship_info[sp->ship_info_index].animations.getAll(model_get_instance(sp->model_instance_num), animation::ModelAnimationTriggerType::SecondaryBank, i);
 					if (animList.start(animation::ModelAnimationDirection::FWD)) {
-						swp->secondary_animation_done_time[i] = animList.getTime();
+						swp->secondary_animation_done_time[i] = timestamp(animList.getRemainingTime());
 						swp->secondary_animation_position[i] = MA_POS_SET;
 					} else {
 						swp->secondary_animation_position[i] = MA_POS_READY;
@@ -19013,7 +19020,20 @@ void ship_page_in()
 				// Model already loaded
 				model_previously_loaded = it->model_num;
 
-				if ((sip->n_subsystems > 0) && (sip->subsystems[0].model_num > -1)) {
+				// The class found above may only have model_num set (e.g. by a briefing closeup) without
+				// linked subsystems.  If this class is already linked to this model, keep its links rather
+				// than clearing them and relying on ship_copy_subsystem_fixup() to find another source.
+				bool sip_already_linked = (sip->n_subsystems > 0);
+				for (k = 0; k < sip->n_subsystems; k++) {
+					if (sip->subsystems[k].model_num != model_previously_loaded) {
+						sip_already_linked = false;
+						break;
+					}
+				}
+
+				if (sip_already_linked) {
+					ship_previously_loaded = i;
+				} else if ((sip->n_subsystems > 0) && (sip->subsystems[0].model_num > -1)) {
 					ship_previously_loaded = (int)std::distance(Ship_info.begin(), it);
 
 					// It is possible in some cases for sip->model_num to change, and for subsystems->model_num
@@ -20378,7 +20398,7 @@ int damage_type_add(const char *name)
 
 	DamageTypeStruct dts;
 
-	strncpy(dts.name, name, NAME_LENGTH-1);
+	SCP_truncate_copy(dts.name, name);
 
 	if(strlen(name) > NAME_LENGTH - 1)
 	{
@@ -20683,7 +20703,6 @@ float ArmorType::GetDamage(float damage_applied, int in_damage_type_idx, float d
 						// Nuke: idiotproof this, no segfault 4 u
 						if ( (storage_idx < 0) || (storage_idx >= AT_NUM_STORAGE_LOCATIONS) ) {
 							Warning(LOCATION, "+Value: for +Store: calculation out of range. Should be between 0 and %i. Read: %i, Skipping calculation.", AT_NUM_STORAGE_LOCATIONS, storage_idx);
-							storage_idx = 0;
 						} else {
 							storage[storage_idx] = damage_applied;
 						}
@@ -20697,7 +20716,6 @@ float ArmorType::GetDamage(float damage_applied, int in_damage_type_idx, float d
 						// Nuke: idiotproof this, no segfault 4 u
 						if ( (storage_idx < 0) || (storage_idx >= AT_NUM_STORAGE_LOCATIONS) ) {
 							Warning(LOCATION, "+Value: for +Load: calculation out of range. Should be between 0 and %i. Read: %i, Skipping calculation.", AT_NUM_STORAGE_LOCATIONS, storage_idx);
-							storage_idx = 0;
 						} else {
 							damage_applied = storage[storage_idx];
 						}
@@ -20813,7 +20831,7 @@ ArmorType::ArmorType(const char* in_name)
 		Warning(LOCATION, "Armor name %s is " SIZE_T_ARG " characters too long, and will be truncated", in_name, len - NAME_LENGTH);
 	}
 	
-	strncpy(Name, in_name, NAME_LENGTH-1);
+	SCP_truncate_copy(Name, in_name);
 }
 
 void ArmorType::ParseData()

@@ -173,6 +173,8 @@ void control_config_common_init_bindings() {
 	(JOY_BANK_AXIS,                       JOY_RX_AXIS,           -1, SHIP_TAB, 1018, "Bank Axis",              CC_TYPE_AXIS_REL)
 	(JOY_ABS_THROTTLE_AXIS,                        -1,           -1, SHIP_TAB, 1019, "Absolute Throttle Axis", CC_TYPE_AXIS_ABS)
 	(JOY_REL_THROTTLE_AXIS,                        -1,           -1, SHIP_TAB, 1020, "Relative Throttle Axis", CC_TYPE_AXIS_REL)
+	(JOY_LATERAL_THRUST_AXIS,                      -1,           -1, SHIP_TAB, 1948, "Lateral Thrust Axis",    CC_TYPE_AXIS_REL)
+	(JOY_VERTICAL_THRUST_AXIS,                     -1,           -1, SHIP_TAB, 1949, "Vertical Thrust Axis",   CC_TYPE_AXIS_REL)
 
 	// weapons
 	(FIRE_PRIMARY,                                    KEY_LCTRL,  0, WEAPON_TAB, 1, "Fire Primary Weapon",                    CC_TYPE_CONTINUOUS)
@@ -1195,6 +1197,8 @@ void LoadEnumsIntoActionMap() {
 	ADD_ENUM_TO_ACTION_MAP(JOY_BANK_AXIS)
 	ADD_ENUM_TO_ACTION_MAP(JOY_ABS_THROTTLE_AXIS)
 	ADD_ENUM_TO_ACTION_MAP(JOY_REL_THROTTLE_AXIS)
+	ADD_ENUM_TO_ACTION_MAP(JOY_LATERAL_THRUST_AXIS)
+	ADD_ENUM_TO_ACTION_MAP(JOY_VERTICAL_THRUST_AXIS)
 
 	ADD_ENUM_TO_ACTION_MAP(COMMS_MENU_MOVE_UP)
 	ADD_ENUM_TO_ACTION_MAP(COMMS_MENU_MOVE_DOWN)
@@ -2944,6 +2948,68 @@ bool CCI::is_axis() {
 	default:
 		return false;
 	}
+}
+
+abs_axis_state::abs_axis_state()
+{
+	reset();
+}
+
+void abs_axis_state::reset()
+{
+	value = F1_0 / 2;
+	value_set = false;
+	active = -1;
+
+	clear_anchors();
+}
+
+void abs_axis_state::clear_anchors()
+{
+	for (int i = 0; i < NUM_POSITION_SOURCES; ++i)
+	{
+		anchor[i] = 0;
+		anchored[i] = false;
+	}
+}
+
+void abs_axis_state::update_position(int source, int pos)
+{
+	Assertion((source >= 0) && (source < NUM_POSITION_SOURCES), "Invalid position source %d!", source);
+
+	if (source != active)
+	{
+		if (!anchored[source])
+		{
+			// This input hasn't reported since the last reset or rebind.  If another input has already set the value,
+			// only record where this one is, so that its first reading doesn't make the value jump to it.
+			if (value_set)
+			{
+				anchor[source] = pos;
+				anchored[source] = true;
+				return;
+			}
+		}
+		// an idle input doesn't take control
+		else if (abs(pos - anchor[source]) <= TAKEOVER_THRESHOLD)
+			return;
+	}
+
+	active = source;
+	value = pos;
+	value_set = true;
+	anchor[source] = pos;
+	anchored[source] = true;
+}
+
+void abs_axis_state::update_delta(float delta)
+{
+	float new_value = i2fl(value) + delta;
+	CLAMP(new_value, 0.0f, i2fl(F1_0));
+
+	active = -1;
+	value = fl2i(new_value);
+	value_set = true;
 }
 
 CCI_builder::CCI_builder(SCP_vector<CCI>& _ControlConfig) : ControlConfig(_ControlConfig) {
