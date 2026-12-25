@@ -492,12 +492,14 @@ void MissionEventsDialogModel::reorderByRootFormulaOrder(const SCP_vector<int>& 
 		}
 	}
 
+	const int selected = SCP_vector_inbounds(m_events, m_cur_event) ? m_events[m_cur_event].formula : -1;
+
 	// Swap in the new order
 	m_events.swap(newEvents);
 	m_sig.swap(newSig);
 
-	// Keep selection reasonable (select the first event after reorder)
-	setCurrentlySelectedEvent(m_events.empty() ? -1 : 0);
+	setCurrentlySelectedEvent(-1);
+	setCurrentlySelectedEventByFormula(selected);
 
 	// Annotations are keyed by tree_nodes[] index (or by formula for root labels)
 	// and a root reorder changes neither, so the working annotation set is still

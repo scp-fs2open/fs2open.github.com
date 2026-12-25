@@ -213,7 +213,7 @@ class NoteBadgeDelegate final : public QStyledItemDelegate {
 // Constructor: initializes the QTreeWidget with single selection, hidden header, and custom context menu.
 // Creates the SexpTreeActions layer with references to _model and *this (as ISexpTreeUI).
 // Connects Qt signals: customContextMenuRequested -> customMenuHandler, itemChanged -> handleItemChange,
-// itemSelectionChanged -> handleNewItemSelected, itemDoubleClicked -> openNodeEditor.
+// itemSelectionChanged and currentItemChanged -> handleNewItemSelected, itemDoubleClicked -> openNodeEditor.
 // Installs the NoteBadgeDelegate for column 0 to paint comment badges.
 sexp_tree_view::sexp_tree_view(QWidget* parent) : QTreeWidget(parent), _actions(_model, *this) {
 	setSelectionMode(QTreeWidget::SingleSelection);
@@ -238,6 +238,12 @@ sexp_tree_view::sexp_tree_view(QWidget* parent) : QTreeWidget(parent), _actions(
 	connect(this, &QWidget::customContextMenuRequested, this, &sexp_tree_view::customMenuHandler);
 	connect(this, &QTreeWidget::itemChanged, this, &sexp_tree_view::handleItemChange);
 	connect(this, &QTreeWidget::itemSelectionChanged, this, &sexp_tree_view::handleNewItemSelected);
+	// Qt can change the selection before the current item, and the handler reads the current item
+	connect(this, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* current) {
+		if (current != nullptr && current->isSelected()) {
+			handleNewItemSelected();
+		}
+	});
 	connect(this, &QTreeWidget::itemDoubleClicked, this, &sexp_tree_view::handleDoubleClick);
 
 	setItemDelegateForColumn(0, new NoteBadgeDelegate(this));
@@ -906,7 +912,7 @@ void sexp_tree_view::mouseMoveEvent(QMouseEvent* e)
 // Clears drag state and delegates to QTreeWidget.
 void sexp_tree_view::mouseReleaseEvent(QMouseEvent* e)
 {
-	if (_dragging && _dragSourceRoot) {
+	if (_dragging && _dragSourceRoot && _rootDragEnabled) {
 		auto* dropTarget = itemAt(e->pos());
 		if (dropTarget && isRoot(dropTarget) && dropTarget != _dragSourceRoot) {
 			// OG rule: if moving up, insert_before=true; if moving down, insert_after
@@ -1984,7 +1990,7 @@ void sexp_tree_view::handleReplaceContainerDataAction(int idx) {
 	expand_branch(handle);
 }
 
-// Slot connected to itemSelectionChanged. Updates the help text panel via update_help(),
+// Slot connected to itemSelectionChanged and currentItemChanged. Updates the help text panel via update_help(),
 // sets item_index to the selected node's tree_nodes[] index, walks up to the root item,
 // and emits selectedRootChanged() with the root's FormulaDataRole value.
 void sexp_tree_view::handleNewItemSelected() {

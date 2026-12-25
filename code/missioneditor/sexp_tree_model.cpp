@@ -2205,6 +2205,44 @@ SexpTreeModel::HelpTextResult SexpTreeModel::compute_help_text(int node_index, c
 	return result;
 }
 
+SexpTreeModel::NumberSum SexpTreeModel::sum_number_arguments(int node_index) const
+{
+	NumberSum sum;
+
+	if (!SCP_vector_inbounds(tree_nodes, node_index)) {
+		return sum;
+	}
+	const int op =
+		SEXPT_TYPE(tree_nodes[node_index].type) == SEXPT_OPERATOR ? node_index : tree_nodes[node_index].parent;
+	if (op < 0 || SEXPT_TYPE(tree_nodes[op].type) != SEXPT_OPERATOR) {
+		return sum;
+	}
+
+	for (int arg = tree_nodes[op].child; arg >= 0; arg = tree_nodes[arg].next) {
+		const int type = SEXPT_TYPE(tree_nodes[arg].type);
+		if (type == SEXPT_NUMBER && strcmp(tree_nodes[arg].text, SEXP_ARGUMENT_STRING) != 0) {
+			sum.total += atoi(tree_nodes[arg].text);
+			sum.numbers++;
+		} else if (type & SEXPT_CONTAINER_DATA) {
+			// container data loads as a string node, whatever the container holds
+			const auto* container = get_sexp_container(tree_nodes[arg].text);
+			if (container != nullptr && any(container->type & ContainerType::NUMBER_DATA)) {
+				sum.left_out++;
+			}
+		} else if (type & SEXPT_NUMBER) {
+			sum.left_out++;
+		} else if (type == SEXPT_OPERATOR) {
+			const int index = get_operator_index(tree_nodes[arg].text);
+			const int returns = index >= 0 ? query_operator_return_type(index) : OPR_NONE;
+			if (returns == OPR_NUMBER || returns == OPR_POSITIVE) {
+				sum.left_out++;
+			}
+		}
+	}
+
+	return sum;
+}
+
 // -----------------------------------------------------------------------
 // validate_label_edit — validate and resolve edited node text
 // -----------------------------------------------------------------------
