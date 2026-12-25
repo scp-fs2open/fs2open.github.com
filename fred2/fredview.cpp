@@ -4488,8 +4488,8 @@ void CFREDView::OnGroup(UINT nID)
 	unmark_all();
 	objp = GET_FIRST(&obj_used_list);
 	while (objp != END_OF_LIST(&obj_used_list))	{
-		// Like a click in the viewport, a group selection does not select the locked objects
-		if (objp->type == OBJ_SHIP && !objp->flags[Object::Object_Flags::Locked_from_editing]) {
+		// Like a click in the viewport, a group selection does not select the locked and hidden objects
+		if (objp->type == OBJ_SHIP && !objp->flags[Object::Object_Flags::Locked_from_editing] && object_shown(objp)) {
 			if (Ships[objp->instance].group & n)
 				mark_object(OBJ_INDEX(objp));
 		}
@@ -4613,12 +4613,12 @@ static void select_adjacent_object(bool forward)
 		return;
 	}
 
-	// Skip the locked objects. Like a click in the viewport, this command does not select them.
+	// Skip the locked and hidden objects. Like a click in the viewport, this command does not select them.
 	const object* start = ptr;
-	while (ptr->flags[Object::Object_Flags::Locked_from_editing]) {
+	while (ptr->flags[Object::Object_Flags::Locked_from_editing] || !object_shown(ptr)) {
 		ptr = step(ptr);
 		if (ptr == start)
-			return;  // all objects are locked
+			return;  // all objects are locked or hidden
 	}
 
 	if (Marked)

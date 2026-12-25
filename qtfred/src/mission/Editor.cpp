@@ -1730,12 +1730,16 @@ void Editor::select_adjacent_object(bool forward)
 		return;
 	}
 
-	// Skip the locked objects. Like a click in the viewport, this command does not select them.
+	// Skip the locked and hidden objects. Like a click in the viewport, this command does not select them.
+	const auto skipped = [this](const object* objp) {
+		return objp->flags[Object::Object_Flags::Locked_from_editing] ||
+			std::none_of(_viewports.begin(), _viewports.end(), [objp](const auto& viewport) { return viewport->isObjectShown(objp); });
+	};
 	const object* start = ptr;
-	while (ptr->flags[Object::Object_Flags::Locked_from_editing]) {
+	while (skipped(ptr)) {
 		ptr = step(ptr);
 		if (ptr == start)
-			return;  // all objects are locked
+			return;  // all objects are locked or hidden
 	}
 
 	if (getNumMarked())

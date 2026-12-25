@@ -1719,7 +1719,7 @@ void render_frame() {
 	display_active_ship_subsystem();
 	render_active_rect();
 
-	if (query_valid_object(Cursor_over)) {  // display a tool-tip like infobox
+	if (query_valid_object(Cursor_over) && object_shown(&Objects[Cursor_over])) {  // display a tool-tip like infobox
 		pos = Objects[Cursor_over].pos;
 		inst = Objects[Cursor_over].instance;
 		if ((Objects[Cursor_over].type == OBJ_SHIP) || (Objects[Cursor_over].type == OBJ_START)) {
