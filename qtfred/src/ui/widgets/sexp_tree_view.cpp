@@ -865,7 +865,7 @@ void sexp_tree_view::mousePressEvent(QMouseEvent* e)
 {
 	_dragStartPos = e->pos();
 	_dragSourceRoot = itemAt(e->pos());
-	if (!_rootDragEnabled || !isRoot(_dragSourceRoot))
+	if (!isRoot(_dragSourceRoot))
 		_dragSourceRoot = nullptr; // roots only
 	_dragging = false;
 	QTreeWidget::mousePressEvent(e);
@@ -906,7 +906,7 @@ void sexp_tree_view::mouseMoveEvent(QMouseEvent* e)
 // Clears drag state and delegates to QTreeWidget.
 void sexp_tree_view::mouseReleaseEvent(QMouseEvent* e)
 {
-	if (_dragging && _dragSourceRoot) {
+	if (_dragging && _dragSourceRoot && _rootDragEnabled) {
 		auto* dropTarget = itemAt(e->pos());
 		if (dropTarget && isRoot(dropTarget) && dropTarget != _dragSourceRoot) {
 			// OG rule: if moving up, insert_before=true; if moving down, insert_after

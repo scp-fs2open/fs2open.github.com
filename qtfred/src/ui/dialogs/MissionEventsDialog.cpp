@@ -856,6 +856,7 @@ void MissionEventsDialog::applyEventFilter()
 	// after a delete the model is on the next event although the tree selects none, and that event may now be hidden
 	if (selected == nullptr && !filter.isEmpty()) {
 		_model->setCurrentlySelectedEvent(-1);
+		ui->eventTree->setCurrentItem(nullptr);
 	}
 
 	ui->eventTree->setRootDragEnabled(filter.isEmpty());
