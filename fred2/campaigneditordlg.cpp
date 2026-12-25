@@ -738,9 +738,10 @@ void campaign_editor::save_loop_desc_window()
 		// handle special characters
 		lcl_fred_replace_stuff(m_branch_desc);
 
-		deconvert_multiline_string(Links[Cur_campaign_link].mission_branch_txt, m_branch_desc);
-		deconvert_multiline_string(Links[Cur_campaign_link].mission_branch_brief_anim, m_branch_brief_anim);
-		deconvert_multiline_string(Links[Cur_campaign_link].mission_branch_brief_sound, m_branch_brief_sound);
+		auto &link_from = Campaign.missions[Links[Cur_campaign_link].from];
+		deconvert_multiline_string(link_from.mission_branch_desc, m_branch_desc);
+		deconvert_multiline_string(link_from.mission_branch_brief_anim, m_branch_brief_anim);
+		deconvert_multiline_string(link_from.mission_branch_brief_sound, m_branch_brief_sound);
 	}
 }
 
@@ -751,6 +752,15 @@ void campaign_editor::update_loop_desc_window()
 	enable_branch_desc_window = false;
 	if ((Cur_campaign_link >= 0) && (Links[Cur_campaign_link].is_mission_loop || Links[Cur_campaign_link].is_mission_fork)) {
 		enable_branch_desc_window = true;
+
+		auto &link_from = Campaign.missions[Links[Cur_campaign_link].from];
+		convert_multiline_string(m_branch_desc, link_from.mission_branch_desc);
+		convert_multiline_string(m_branch_brief_anim, link_from.mission_branch_brief_anim);
+		convert_multiline_string(m_branch_brief_sound, link_from.mission_branch_brief_sound);
+	} else {
+		m_branch_desc = _T("");
+		m_branch_brief_anim = _T("");
+		m_branch_brief_sound = _T("");
 	}
 
 	// maybe enable description window
@@ -759,27 +769,6 @@ void campaign_editor::update_loop_desc_window()
 	GetDlgItem(IDC_LOOP_BRIEF_SOUND)->EnableWindow(enable_branch_desc_window);
 	GetDlgItem(IDC_LOOP_BRIEF_BROWSE)->EnableWindow(enable_branch_desc_window);
 	GetDlgItem(IDC_LOOP_BRIEF_SOUND_BROWSE)->EnableWindow(enable_branch_desc_window);
-
-	// set new text
-	if ((Cur_campaign_link >= 0) && !Links[Cur_campaign_link].mission_branch_txt.empty() && enable_branch_desc_window) {
-		convert_multiline_string(m_branch_desc, Links[Cur_campaign_link].mission_branch_txt);
-	} else {
-		m_branch_desc = _T("");
-	}
-
-	// set new text
-	if ((Cur_campaign_link >= 0) && !Links[Cur_campaign_link].mission_branch_brief_anim.empty() && enable_branch_desc_window) {
-		convert_multiline_string(m_branch_brief_anim, Links[Cur_campaign_link].mission_branch_brief_anim);
-	} else {
-		m_branch_brief_anim = _T("");
-	}
-
-	// set new text
-	if ((Cur_campaign_link >= 0) && !Links[Cur_campaign_link].mission_branch_brief_sound.empty() && enable_branch_desc_window) {
-		convert_multiline_string(m_branch_brief_sound, Links[Cur_campaign_link].mission_branch_brief_sound);
-	} else {
-		m_branch_brief_sound = _T("");
-	}
 
 	// reset text
 	UpdateData(FALSE);
@@ -796,9 +785,10 @@ void campaign_editor::OnToggleLoop()
 	UpdateData(TRUE);
 
 	if ( (Cur_campaign_link >= 0) && (Links[Cur_campaign_link].is_mission_loop || Links[Cur_campaign_link].is_mission_fork) ) {
-		deconvert_multiline_string(Links[Cur_campaign_link].mission_branch_txt, m_branch_desc);
-		deconvert_multiline_string(Links[Cur_campaign_link].mission_branch_brief_anim, m_branch_brief_anim);
-		deconvert_multiline_string(Links[Cur_campaign_link].mission_branch_brief_sound, m_branch_brief_sound);
+		auto &link_from = Campaign.missions[Links[Cur_campaign_link].from];
+		deconvert_multiline_string(link_from.mission_branch_desc, m_branch_desc);
+		deconvert_multiline_string(link_from.mission_branch_brief_anim, m_branch_brief_anim);
+		deconvert_multiline_string(link_from.mission_branch_brief_sound, m_branch_brief_sound);
 	}
 
 	// toggle to mission_loop setting

@@ -43,9 +43,6 @@ void init_link(campaign_tree_link &link, int from, int to)
 	link.to_pos = -1;
 	link.is_mission_loop = false;
 	link.is_mission_fork = false;
-	link.mission_branch_txt.clear();
-	link.mission_branch_brief_anim.clear();
-	link.mission_branch_brief_sound.clear();
 	link.p1 = CPoint();
 	link.p2 = CPoint();
 }
@@ -331,16 +328,10 @@ void campaign_tree_view::construct_tree()
 		// do special mission path
 		if ( Campaign.missions[i].flags & CMISSION_FLAG_HAS_LOOP ) {
 			stuff_link_with_formula(Campaign.missions[i].mission_loop_formula, i);
-			Links.back().mission_branch_txt = Campaign.missions[i].mission_branch_desc;
-			Links.back().mission_branch_brief_anim = Campaign.missions[i].mission_branch_brief_anim;
-			Links.back().mission_branch_brief_sound = Campaign.missions[i].mission_branch_brief_sound;
 			Links.back().is_mission_loop = true;
 		}
 		else if ( Campaign.missions[i].flags & CMISSION_FLAG_HAS_FORK ) {
 			Campaign.missions[i].mission_loop_formula = -1;
-			Links.back().mission_branch_txt = Campaign.missions[i].mission_branch_desc;
-			Links.back().mission_branch_brief_anim = Campaign.missions[i].mission_branch_brief_anim;
-			Links.back().mission_branch_brief_sound = Campaign.missions[i].mission_branch_brief_sound;
 			Links.back().is_mission_fork = true;
 		}
 	}
@@ -558,24 +549,26 @@ void campaign_tree_view::OnLButtonDown(UINT nFlags, CPoint point)
 
 	} else {
 		if ( (Cur_campaign_link >= 0) && (Links[Cur_campaign_link].is_mission_loop || Links[Cur_campaign_link].is_mission_fork)) {
+			auto &link_from = Campaign.missions[Links[Cur_campaign_link].from];
+
 			// HACK!!  UPDATE mission loop/fork desc before changing selections
 			// save mission loop/fork desc
 			CString buffer;
 			box = (CEdit *) Campaign_tree_formp->GetDlgItem(IDC_MISSION_LOOP_DESC);
 			box->GetWindowText(buffer);
-			Links[Cur_campaign_link].mission_branch_txt = (LPCTSTR)buffer;
+			link_from.mission_branch_desc = (LPCTSTR)buffer;
 
 			// HACK!!  UPDATE mission loop/fork desc before changing selections
 			// save mission loop/fork desc
 			box = (CEdit *) Campaign_tree_formp->GetDlgItem(IDC_LOOP_BRIEF_ANIM);
 			box->GetWindowText(buffer);
-			Links[Cur_campaign_link].mission_branch_brief_anim = (LPCTSTR)buffer;
+			link_from.mission_branch_brief_anim = (LPCTSTR)buffer;
 
 			// HACK!!  UPDATE mission loop/fork desc before changing selections
 			// save mission loop/fork desc
 			box = (CEdit *) Campaign_tree_formp->GetDlgItem(IDC_LOOP_BRIEF_SOUND);
 			box->GetWindowText(buffer);
-			Links[Cur_campaign_link].mission_branch_brief_sound = (LPCTSTR)buffer;
+			link_from.mission_branch_brief_sound = (LPCTSTR)buffer;
 		}
 		Mission_dragging = Cur_campaign_mission = Cur_campaign_link = -1;
 		for (i = 0; i < sz2i(Campaign.missions.size()); i++)

@@ -216,17 +216,17 @@ int Fred_campaign_save::save_campaign_file(const char* pathname, const SCP_vecto
 
 					num_mission_special++;
 
-					if ((num_mission_special == 1) && link.mission_branch_txt) {
+					if ((num_mission_special == 1) && !cm.mission_branch_desc.empty()) {
 						if (mission_loop)
 							required_string_fred("+Mission Loop Text:");
 						else
 							required_string_fred("+Mission Fork Text:");
 						parse_comments();
-						fout_ext("\n", "%s", link.mission_branch_txt);
+						fout_ext("\n", "%s", cm.mission_branch_desc.c_str());
 						fout("\n$end_multi_text");
 					}
 
-					if ((num_mission_special == 1) && link.mission_branch_brief_anim) {
+					if ((num_mission_special == 1) && !cm.mission_branch_brief_anim.empty()) {
 						auto str = mission_loop ? "+Mission Loop Brief Anim:" : "+Mission Fork Brief Anim:";
 						if (optional_string_fred(str))
 							parse_comments();
@@ -234,15 +234,15 @@ int Fred_campaign_save::save_campaign_file(const char* pathname, const SCP_vecto
 							fout("\n%s", str);
 
 						if (save_config.save_format != MissionFormat::RETAIL) {
-							fout(" %s", link.mission_branch_brief_anim);
+							fout(" %s", cm.mission_branch_brief_anim.c_str());
 						} else {
 							// previous formats used multitext, which causes problems
-							fout_ext("\n", "%s", link.mission_branch_brief_anim);
+							fout_ext("\n", "%s", cm.mission_branch_brief_anim.c_str());
 							fout("\n$end_multi_text");
 						}
 					}
 
-					if ((num_mission_special == 1) && link.mission_branch_brief_sound) {
+					if ((num_mission_special == 1) && !cm.mission_branch_brief_sound.empty()) {
 						auto str = mission_loop ? "+Mission Loop Brief Sound:" : "+Mission Fork Brief Sound:";
 						if (optional_string_fred(str))
 							parse_comments();
@@ -250,10 +250,10 @@ int Fred_campaign_save::save_campaign_file(const char* pathname, const SCP_vecto
 							fout("\n%s", str);
 
 						if (save_config.save_format != MissionFormat::RETAIL) {
-							fout(" %s", link.mission_branch_brief_sound);
+							fout(" %s", cm.mission_branch_brief_sound.c_str());
 						} else {
 							// previous formats used multitext, which causes problems
-							fout_ext("\n", "%s", link.mission_branch_brief_sound);
+							fout_ext("\n", "%s", cm.mission_branch_brief_sound.c_str());
 							fout("\n$end_multi_text");
 						}
 					}

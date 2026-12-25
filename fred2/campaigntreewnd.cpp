@@ -217,10 +217,7 @@ void campaign_tree_wnd::OnCpgnFileSave()
 			src.sexp,
 			src.node,
 			src.is_mission_loop,
-			src.is_mission_fork,
-			src.mission_branch_txt.empty() ? nullptr : src.mission_branch_txt.c_str(),
-			src.mission_branch_brief_anim.empty() ? nullptr : src.mission_branch_brief_anim.c_str(),
-			src.mission_branch_brief_sound.empty() ? nullptr : src.mission_branch_brief_sound.c_str()
+			src.is_mission_fork
 		});
 	}
 
@@ -284,10 +281,7 @@ void campaign_tree_wnd::OnCpgnFileSaveAs()
 				src.sexp,
 				src.node,
 				src.is_mission_loop,
-				src.is_mission_fork,
-				src.mission_branch_txt.empty() ? nullptr : src.mission_branch_txt.c_str(),
-				src.mission_branch_brief_anim.empty() ? nullptr : src.mission_branch_brief_anim.c_str(),
-				src.mission_branch_brief_sound.empty() ? nullptr : src.mission_branch_brief_sound.c_str()
+				src.is_mission_fork
 			});
 		}
 

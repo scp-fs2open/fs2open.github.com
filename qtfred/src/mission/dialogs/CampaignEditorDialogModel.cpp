@@ -114,6 +114,9 @@ void CampaignEditorDialogModel::initializeData(const char* filename)
 			dest_mission.level = source_mission.level;
 			dest_mission.position = source_mission.pos;
 			dest_mission.briefing_cutscene = source_mission.briefing_cutscene;
+			dest_mission.loop_description = source_mission.mission_branch_desc;
+			dest_mission.loop_briefing_anim = source_mission.mission_branch_brief_anim;
+			dest_mission.loop_briefing_sound = source_mission.mission_branch_brief_sound;
 			dest_mission.main_hall = source_mission.main_hall;
 			dest_mission.substitute_main_hall = source_mission.substitute_main_hall;
 			dest_mission.debrief_persona_index = source_mission.debrief_persona_index;
@@ -204,29 +207,6 @@ void CampaignEditorDialogModel::parseBranchesFromFormula(CampaignMissionData& mi
 		// The model commands the UI's tree to load the SEXP.
 		// The tree returns an internal ID, which we store.
 		new_branch.sexp_formula = m_tree_ops.loadSexp(condition_sexp);
-	}
-
-	// If this was a loop, find the original cmission to copy the descriptive text.
-	if (is_loop) {
-		const cmission* source_cmission = nullptr;
-		for (const auto& candidate : Campaign.missions) {
-			if (mission.filename == candidate.name) {
-				source_cmission = &candidate;
-				break;
-			}
-		}
-
-		if (source_cmission) {
-			// All branches can have loop data. We apply the single
-			// set of metadata from the file to all of them.
-			for (auto& branch : mission.branches) {
-				if (branch.is_loop) {
-					branch.loop_description = source_cmission->mission_branch_desc;
-					branch.loop_briefing_anim = source_cmission->mission_branch_brief_anim;
-					branch.loop_briefing_sound = source_cmission->mission_branch_brief_sound;
-				}
-			}
-		}
 	}
 }
 
@@ -347,6 +327,9 @@ void CampaignEditorDialogModel::commitWorkingCopyToGlobal()
 		}
 		dest_mission.substitute_main_hall = sub_hall;
 		dest_mission.debrief_persona_index = source_mission.debrief_persona_index;
+		dest_mission.mission_branch_desc = source_mission.loop_description;
+		dest_mission.mission_branch_brief_anim = source_mission.loop_briefing_anim;
+		dest_mission.mission_branch_brief_sound = source_mission.loop_briefing_sound;
 
 		// Branches are not copied here; saveCampaign() passes them to the writer as campaign_links.
 		dest_mission.formula = -1;
@@ -491,17 +474,6 @@ void CampaignEditorDialogModel::saveCampaign(const SCP_string& filename)
 			link.node = branch.sexp_formula;
 			link.is_mission_loop = branch.is_loop;
 			link.is_mission_fork = branch.is_fork;
-
-			// The descriptive text fields only apply to special (loop/fork) branches.
-			if (branch.is_loop || branch.is_fork) {
-				link.mission_branch_txt = branch.loop_description.empty() ? nullptr : branch.loop_description.c_str();
-				link.mission_branch_brief_anim = branch.loop_briefing_anim.empty() ? nullptr : branch.loop_briefing_anim.c_str();
-				link.mission_branch_brief_sound = branch.loop_briefing_sound.empty() ? nullptr : branch.loop_briefing_sound.c_str();
-			} else {
-				link.mission_branch_txt = nullptr;
-				link.mission_branch_brief_anim = nullptr;
-				link.mission_branch_brief_sound = nullptr;
-			}
 
 			links.emplace_back(link);
 		}
@@ -1115,7 +1087,7 @@ SCP_string CampaignEditorDialogModel::getCurrentBranchLoopDescription() const
 		return "";
 	}
 
-	return mission.branches[m_current_branch_index].loop_description;
+	return mission.loop_description;
 }
 
 void CampaignEditorDialogModel::setCurrentBranchLoopDescription(const SCP_string& descr)
@@ -1133,7 +1105,7 @@ void CampaignEditorDialogModel::setCurrentBranchLoopDescription(const SCP_string
 		return;
 	}
 
-	modify(branch.loop_description, descr);
+	modify(mission.loop_description, descr);
 }
 
 SCP_string CampaignEditorDialogModel::getCurrentBranchLoopAnim() const
@@ -1151,7 +1123,7 @@ SCP_string CampaignEditorDialogModel::getCurrentBranchLoopAnim() const
 		return "";
 	}
 
-	return mission.branches[m_current_branch_index].loop_briefing_anim;
+	return mission.loop_briefing_anim;
 }
 
 void CampaignEditorDialogModel::setCurrentBranchLoopAnim(const SCP_string& anim)
@@ -1169,7 +1141,7 @@ void CampaignEditorDialogModel::setCurrentBranchLoopAnim(const SCP_string& anim)
 		return;
 	}
 
-	modify(branch.loop_briefing_anim, SCP_truncate_copy(anim, NAME_LENGTH - 1));
+	modify(mission.loop_briefing_anim, SCP_truncate_copy(anim, NAME_LENGTH - 1));
 }
 
 SCP_string CampaignEditorDialogModel::getCurrentBranchLoopVoice() const
@@ -1187,7 +1159,7 @@ SCP_string CampaignEditorDialogModel::getCurrentBranchLoopVoice() const
 		return "";
 	}
 
-	return mission.branches[m_current_branch_index].loop_briefing_sound;
+	return mission.loop_briefing_sound;
 }
 
 void CampaignEditorDialogModel::setCurrentBranchLoopVoice(const SCP_string& voice)
@@ -1205,7 +1177,7 @@ void CampaignEditorDialogModel::setCurrentBranchLoopVoice(const SCP_string& voic
 		return;
 	}
 
-	modify(branch.loop_briefing_sound, SCP_truncate_copy(voice, NAME_LENGTH - 1));
+	modify(mission.loop_briefing_sound, SCP_truncate_copy(voice, NAME_LENGTH - 1));
 }
 
 void CampaignEditorDialogModel::testCurrentBranchLoopVoice()
@@ -1226,7 +1198,7 @@ void CampaignEditorDialogModel::testCurrentBranchLoopVoice()
 		return;
 	}
 
-	_waveId = audiostream_open(branch.loop_briefing_sound.c_str(), ASF_EVENTMUSIC);
+	_waveId = audiostream_open(mission.loop_briefing_sound.c_str(), ASF_EVENTMUSIC);
 	audiostream_play(_waveId, 1.0f, 0);
 }
 
