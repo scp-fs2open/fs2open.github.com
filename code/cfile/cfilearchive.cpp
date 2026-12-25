@@ -238,12 +238,17 @@ int cfread(void *buf, int elsize, int nelem, CFILE *cfile)
 		memcpy(buf, reinterpret_cast<const char*>(cfile->data) + cfile->raw_position, size);
 	} else if (cfile->compression_info.header != 0) {
 		bytes_read = comp_fread(cfile, reinterpret_cast<char*>(buf), size);
-		cfile->compression_info.read_failed = bytes_read != size;
-		if (cfile->compression_info.read_failed) {
+		if (bytes_read != size) {
+			const bool report_error = !cfile->compression_info.read_failed;
+			cfile->compression_info.read_failed = true;
 			mprintf(("CFILE: '%s' decompression failed at offset " SIZE_T_ARG ".\n",
 				cfile->original_filename.c_str(), cfile->raw_position));
+			if (report_error)
+				Warning(LOCATION, "File '%s' has corrupt LZ41 data at offset " SIZE_T_ARG ".",
+					cfile->original_filename.c_str(), cfile->raw_position);
 			return 0;
 		}
+		cfile->compression_info.read_failed = false;
 	} else {
 		bytes_read = fread(buf, 1, size, cfile->fp);
 	}

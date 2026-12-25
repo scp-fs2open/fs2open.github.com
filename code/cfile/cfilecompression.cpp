@@ -18,7 +18,10 @@
 #include "utils/threading.h"
 
 
-constexpr size_t LZ41_MT_MIN_BLOCKS = 5;
+// Timings with 64 KiB to 4 MiB blocks consistently favored parallel reads at 12 MiB.
+constexpr size_t LZ41_MT_MIN_READ_SIZE = 12 * 1024 * 1024;
+constexpr size_t LZ41_MT_BYTES_PER_THREAD = 2 * 1024 * 1024;
+constexpr int LZ41_MAX_THREADS = 8;
 constexpr int LZ41_MAX_BLOCK_SIZE = 4194304; // 4 MB
 constexpr int LZ41_MIN_BLOCK_SIZE = 16;
 
@@ -26,12 +29,12 @@ constexpr int LZ41_MIN_BLOCK_SIZE = 16;
 /*LZ41*/
 static bool   lz41_create_ci(CFILE* cf, int header);
 static bool   lz41_load_and_validate_offsets(CFILE* cf);
-static int    lz41_decode_one_block(CFILE* cf, int block);
+static int    lz41_decode_one_block(CFILE* cf, int block, std::unique_ptr<char[]>& cmp_buffer);
 static size_t lz41_stream_random_access(CFILE* cf, char* bytes_out, size_t offset, size_t length);
-static size_t lz41_random_access_mt(CFILE* cf, char* bytes_out, size_t offset, size_t length, size_t current_block, size_t end_block, int max_threads);
+static size_t lz41_random_access_mt(CFILE* cf, char* bytes_out, size_t offset, size_t length, size_t current_block, size_t end_block, size_t workers);
 
 /*MISC*/
-static int fso_fseek(const CFILE* cf, size_t offset);
+static bool lz41_read_stored(const CFILE* cf, size_t offset, void* buffer, size_t length);
 static int max_threads();
 /*END OF INTERNAL FUNCTIONS*/
 
@@ -42,6 +45,7 @@ bool comp_create_ci(CFILE* cf, int header)
 
 	cf_clear_compression_info(cf);
 	mprintf(("CFILE: '%s' is not a valid LZ41 file.\n", cf->original_filename.c_str()));
+	Warning(LOCATION, "File '%s' has invalid LZ41 compression metadata.", cf->original_filename.c_str());
 	return false;
 }
 
@@ -91,21 +95,23 @@ int comp_fseek(CFILE* cf, int offset, int where)
 static int max_threads()
 {
 	if (Cmdline_multithreading != 0)
-		return Cmdline_multithreading;
+		return std::clamp(Cmdline_multithreading, 1, LZ41_MAX_THREADS);
 
 	static const auto auto_threads = static_cast<int>(threading::get_num_auto_threads());
 	return auto_threads;
 }
 
-// Seek within the stored file, which may be a member of a VP.
-static int fso_fseek(const CFILE* cf, size_t offset)
+// Read within the stored file, which may be a member of a VP.
+static bool lz41_read_stored(const CFILE* cf, size_t offset, void* buffer, size_t length)
 {
+	const auto stored_size = cf->compression_info.compressed_size;
 	const auto max_position = static_cast<size_t>(std::numeric_limits<long>::max());
-	if (offset > cf->compression_info.compressed_size || cf->lib_offset > max_position ||
+	if (length > stored_size || offset > stored_size - length || cf->lib_offset > max_position ||
 		offset > max_position - cf->lib_offset)
-		return -1;
+		return false;
 
-	return fseek(cf->fp, static_cast<long>(cf->lib_offset + offset), SEEK_SET);
+	return fseek(cf->fp, static_cast<long>(cf->lib_offset + offset), SEEK_SET) == 0 &&
+		fread(buffer, 1, length, cf->fp) == length;
 }
 
 // Read and validate the LZ41 footer + offset table. Returns true only if the metadata is consistent
@@ -120,8 +126,7 @@ static bool lz41_create_ci(CFILE* cf, int header)
 		return false;
 
 	int footer[3];
-	if (fso_fseek(cf, cf->size - sizeof(footer)) != 0 ||
-		fread(footer, sizeof(footer), 1, cf->fp) != 1)
+	if (!lz41_read_stored(cf, cf->size - sizeof(footer), footer, sizeof(footer)))
 		return false;
 
 	const int num_offsets = INTEL_INT(footer[0]);
@@ -155,8 +160,7 @@ static bool lz41_load_and_validate_offsets(CFILE* cf)
 	const auto table_start = static_cast<int>(ci.compressed_size - 3 * sizeof(int) - table_size);
 
 	ci.offsets = static_cast<int*>(malloc(table_size));
-	if (ci.offsets == nullptr || fso_fseek(cf, table_start) != 0 ||
-		fread(ci.offsets, table_size, 1, cf->fp) != 1)
+	if (ci.offsets == nullptr || !lz41_read_stored(cf, table_start, ci.offsets, table_size))
 		return false;
 
 	ci.offsets[0] = INTEL_INT(ci.offsets[0]);
@@ -185,18 +189,17 @@ static int lz41_decode_block(const CFILE* cf, size_t block, const char* src, int
 }
 
 // Decode into the shared cache. Returns zero on error.
-static int lz41_decode_one_block(CFILE* cf, int block)
+static int lz41_decode_one_block(CFILE* cf, int block, std::unique_ptr<char[]>& cmp_buffer)
 {
 	auto& ci = cf->compression_info;
 	if (ci.cached_block == block)
 		return ci.cached_block_bytes;
 
 	const int cmp_bytes = ci.offsets[block + 1] - ci.offsets[block];
-	if (fso_fseek(cf, ci.offsets[block]) != 0)
-		return 0;
-
-	std::unique_ptr<char[]> cmp_buffer(new (std::nothrow) char[cmp_bytes]);
-	if (!cmp_buffer || fread(cmp_buffer.get(), 1, cmp_bytes, cf->fp) != static_cast<size_t>(cmp_bytes))
+	// Allocate at the first cache miss and reuse the buffer for the rest of this read.
+	if (!cmp_buffer)
+		cmp_buffer.reset(new (std::nothrow) char[LZ4_compressBound(ci.block_size)]);
+	if (!cmp_buffer || !lz41_read_stored(cf, ci.offsets[block], cmp_buffer.get(), cmp_bytes))
 		return 0;
 
 	const int decoded = lz41_decode_block(cf, block, cmp_buffer.get(), cmp_bytes, ci.decoder_buffer);
@@ -227,18 +230,20 @@ static size_t lz41_stream_random_access(CFILE* cf, char* bytes_out, size_t offse
 
 	const size_t block_count = end_block - current_block;
 
-	if (block_count >= LZ41_MT_MIN_BLOCKS) {
-		const auto threads = max_threads();
-		if (threads > 1)
-			return lz41_random_access_mt(cf, bytes_out, offset, length, current_block, end_block, threads);
+	if (length >= LZ41_MT_MIN_READ_SIZE && block_count > 1) {
+		const size_t workers = std::min({block_count, static_cast<size_t>(max_threads()),
+			length / LZ41_MT_BYTES_PER_THREAD});
+		if (workers > 1)
+			return lz41_random_access_mt(cf, bytes_out, offset, length, current_block, end_block, workers);
 	}
 
 	// ST path
+	std::unique_ptr<char[]> cmp_buffer;
 	size_t in_block_offset = offset % block_size;
 	size_t written_bytes = 0;
 
 	for (size_t block = current_block; block < end_block; ++block) {
-		const int decoded = lz41_decode_one_block(cf, (int)block);
+		const int decoded = lz41_decode_one_block(cf, (int)block, cmp_buffer);
 		if (decoded == 0)
 			return 0;
 
@@ -257,12 +262,10 @@ static size_t lz41_stream_random_access(CFILE* cf, char* bytes_out, size_t offse
 // Parallel decode for reads that span many blocks.
 // The whole compressed bytes of the involved blocks is read in a single fread.
 // Decoding is then done across multiple threads.
-static size_t lz41_random_access_mt(CFILE* cf, char* bytes_out, size_t offset, size_t length, size_t current_block, size_t end_block, int max_threads)
+static size_t lz41_random_access_mt(CFILE* cf, char* bytes_out, size_t offset, size_t length, size_t current_block, size_t end_block, size_t workers)
 {
 	COMPRESSION_INFO* ci = &cf->compression_info;
 	const auto block_size = static_cast<size_t>(ci->block_size);
-	const size_t block_count = end_block - current_block;
-
 	// Compressed span: from the start of the first block to the start of the block past the last.
 	const int span_start = ci->offsets[current_block];
 	const int span_end   = ci->offsets[end_block];
@@ -270,16 +273,8 @@ static size_t lz41_random_access_mt(CFILE* cf, char* bytes_out, size_t offset, s
 	if (span_bytes <= 0)
 		return 0;
 
-	SCP_vector<char> span;
-	try {
-		span.resize((size_t)span_bytes);
-	} catch (const std::bad_alloc&) {
-		return 0;
-	}
-
-	if (fso_fseek(cf, span_start) != 0)
-		return 0;
-	if (fread(span.data(), 1, (size_t)span_bytes, cf->fp) != (size_t)span_bytes)
+	std::unique_ptr<char[]> span(new (std::nothrow) char[span_bytes]);
+	if (!span || !lz41_read_stored(cf, span_start, span.get(), span_bytes))
 		return 0;
 
 	// The absolute uncompressed range. Each block writes only its overlap with this range.
@@ -290,39 +285,41 @@ static size_t lz41_random_access_mt(CFILE* cf, char* bytes_out, size_t offset, s
 
 	// Set workers to decode blocks [lo, hi) into bytes_out at their destinations.
 	auto worker = [&](size_t lo, size_t hi) {
-		SCP_vector<char> local;
-		try {
-			local.resize(block_size);
-		} catch (const std::bad_alloc&) {
-			failed.store(true);
-			return;
-		}
-
+		std::unique_ptr<char[]> local;
 		for (size_t block = lo; block < hi && !failed.load(); ++block) {
+			const size_t block_start = block * block_size;
+			const size_t block_end = std::min(block_start + block_size, cf->size);
+			const size_t copy_start = std::max(block_start, read_start);
+			const size_t copy_end = std::min(block_end, read_end);
+			const bool whole_block = copy_start == block_start && copy_end == block_end;
+
+			char* destination;
+			if (whole_block) {
+				destination = bytes_out + (block_start - read_start);
+			} else {
+				if (!local)
+					local.reset(new (std::nothrow) char[block_size]);
+				if (!local) {
+					failed.store(true);
+					return;
+				}
+				destination = local.get();
+			}
+
 			const int cmp_bytes = ci->offsets[block + 1] - ci->offsets[block];
-			const char* src = span.data() + (ci->offsets[block] - span_start);
-			const int decoded = lz41_decode_block(cf, block, src, cmp_bytes, local.data());
-			if (decoded == 0) {
+			const char* src = span.get() + (ci->offsets[block] - span_start);
+			if (lz41_decode_block(cf, block, src, cmp_bytes, destination) == 0) {
 				failed.store(true);
 				return;
 			}
 
-			const size_t block_uncomp_start = block * block_size;
-			const size_t block_uncomp_end   = block_uncomp_start + (size_t)decoded;
-
-			// Overlap of [block_uncomp_start, block_uncomp_end) with [read_start, read_end).
-			const size_t copy_start = std::max(block_uncomp_start, read_start);
-			const size_t copy_end   = std::min(block_uncomp_end,   read_end);
-			if (copy_start >= copy_end)
-				continue; // nothing of this block is inside the requested range
-
-			memcpy(bytes_out + (copy_start - read_start),
-			       local.data() + (copy_start - block_uncomp_start),
-			       copy_end - copy_start);
+			if (!whole_block)
+				memcpy(bytes_out + (copy_start - read_start), local.get() + (copy_start - block_start),
+					copy_end - copy_start);
 		}
 	};
 
-	const size_t workers = std::min<size_t>(block_count, max_threads);
+	const size_t block_count = end_block - current_block;
 	const size_t per = (block_count + workers - 1) / workers;
 	SCP_vector<std::thread> threads;
 	size_t inline_start = current_block;

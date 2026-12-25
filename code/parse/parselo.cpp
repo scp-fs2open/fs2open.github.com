@@ -2438,6 +2438,7 @@ void read_raw_file_text(const char *filename, int mode, char *raw_text)
 			throw parse::ParseException(SCP_string("Failed to read '") + filename + "'");
 	};
 
+	// read the entire file in
 	int file_len = cfilelength(file.get());
 
 	if(!file_len) {
@@ -2455,19 +2456,23 @@ void read_raw_file_text(const char *filename, int mode, char *raw_text)
 		raw_text = Parse_text_raw;
 	}
 
-	// Read the prefix to determine if the file is encrypted.
+	// read first 10 bytes to determine if file is encrypted
 	read_exact(raw_text, MIN(file_len, 10));
 	const bool file_is_encrypted = file_len >= 4 && is_encrypted(raw_text);
 	file_len = util::check_encoding_and_skip_bom(file.get(), filename);
 
-	if (file_is_encrypted) {
+	if ( file_is_encrypted )
+	{
 		int unscrambled_len;
 		SCP_vm_unique_ptr<char> scrambled_text(static_cast<char*>(vm_malloc(static_cast<size_t>(file_len) + 1)));
 		Assert(scrambled_text);
 		read_exact(scrambled_text.get(), file_len);
+		// unscramble text
 		unencrypt(scrambled_text.get(), file_len, raw_text, &unscrambled_len);
 		file_len = unscrambled_len;
-	} else {
+	}
+	else
+	{
 		read_exact(raw_text, file_len);
 	}
 

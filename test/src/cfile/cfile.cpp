@@ -76,6 +76,24 @@ class CFileTest : public test::FSTestFixture {
 
 namespace {
 
+// Debug test builds turn Warning() into an exception, Release builds only count it
+template <typename Read>
+void expect_warning(const char* text, Read read)
+{
+#ifndef NDEBUG
+	try {
+		read();
+		ADD_FAILURE() << "expected a warning containing '" << text << "'";
+	} catch (const os::dialogs::WarningException& e) {
+		EXPECT_NE(SCP_string(e.what()).find(text), SCP_string::npos) << e.what();
+	}
+#else
+	int warnings = Global_warning_count;
+	read();
+	EXPECT_EQ(Global_warning_count, warnings + 1) << "expected one warning containing '" << text << "'";
+#endif
+}
+
 class Lz41Test : public CFileTest {
 protected:
 	void SetUp() override
@@ -134,8 +152,10 @@ TEST_F(Lz41Test, rejects_oversized_compressed_block)
 
 	for (bool packed : {false, true}) {
 		const auto location = write_lz41(bytes, packed);
-		const std::unique_ptr<CFILE> file(cfopen_special(location, "rb", CF_TYPE_TABLES));
-		EXPECT_EQ(nullptr, file.get()) << "packed = " << packed;
+		expect_warning("test-wep.tbm", [&] {
+			const std::unique_ptr<CFILE> file(cfopen_special(location, "rb", CF_TYPE_TABLES));
+			EXPECT_EQ(nullptr, file.get()) << "packed = " << packed;
+		});
 	}
 }
 
@@ -150,7 +170,8 @@ TEST_F(Lz41Test, reports_short_decoded_block_as_read_failure)
 	ASSERT_NE(nullptr, file.get());
 
 	char buffer = '?';
-	EXPECT_EQ(0, cfread(&buffer, 1, 1, file.get()));
+	expect_warning("test-wep.tbm", [&] { EXPECT_EQ(0, cfread(&buffer, 1, 1, file.get())); });
+	EXPECT_NO_THROW(EXPECT_EQ(0, cfread(&buffer, 1, 1, file.get())));
 	EXPECT_EQ(0, cftell(file.get()));
 	EXPECT_TRUE(cfeof(file.get()));
 }
@@ -158,7 +179,7 @@ TEST_F(Lz41Test, reports_short_decoded_block_as_read_failure)
 TEST_F(Lz41Test, reads_valid_multiblock_file)
 {
 	constexpr int block_size = 1024 * 1024;
-	constexpr int original_size = 5 * block_size + 37;
+	constexpr int original_size = 12 * block_size + 37;
 	std::string original(original_size, '\0');
 	for (int i = 0; i < original_size; ++i)
 		original[i] = static_cast<char>('!' + (i * 17 + i / block_size) % 90);
@@ -193,6 +214,21 @@ TEST_F(Lz41Test, reads_valid_multiblock_file)
 			ASSERT_EQ(original_size, cfread(decoded.data(), 1, original_size, file.get()));
 			EXPECT_EQ(original, decoded);
 			EXPECT_TRUE(cfeof(file.get()));
+
+			// Both ends are inside a block, with enough intervening data to use MT.
+			constexpr int start = 13;
+			constexpr int length = original_size - start - 7;
+			ASSERT_EQ(0, cfseek(file.get(), start, SEEK_SET));
+			decoded.resize(length);
+			ASSERT_EQ(length, cfread(decoded.data(), 1, length, file.get()));
+			EXPECT_EQ(original.substr(start, length), decoded);
+			EXPECT_EQ(start + length, cftell(file.get()));
+
+			// A later small read must still use a coherent block cache.
+			ASSERT_EQ(0, cfseek(file.get(), 17, SEEK_SET));
+			decoded.resize(19);
+			ASSERT_EQ(19, cfread(decoded.data(), 1, 19, file.get()));
+			EXPECT_EQ(original.substr(17, 19), decoded);
 		}
 	}
 }
@@ -382,24 +418,6 @@ class StringLenFile {
   private:
 	SCP_vector<char> _bytes;
 };
-
-// Debug test builds turn Warning() into an exception, Release builds only count it
-template <typename Read>
-void expect_warning(const char* text, Read read)
-{
-#ifndef NDEBUG
-	try {
-		read();
-		ADD_FAILURE() << "expected a warning containing '" << text << "'";
-	} catch (const os::dialogs::WarningException& e) {
-		EXPECT_NE(SCP_string(e.what()).find(text), SCP_string::npos) << e.what();
-	}
-#else
-	int warnings = Global_warning_count;
-	read();
-	EXPECT_EQ(Global_warning_count, warnings + 1) << "expected one warning containing '" << text << "'";
-#endif
-}
 
 template <typename Read>
 void expect_no_warning(Read read)

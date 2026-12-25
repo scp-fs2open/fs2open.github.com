@@ -111,7 +111,12 @@ prop_category* prop_get_category(int index)
 
 void parse_prop_table(const char* filename)
 {
-	read_file_text(filename, CF_TYPE_TABLES);
+	try {
+		read_file_text(filename, CF_TYPE_TABLES);
+	} catch (const parse::ParseException& e) {
+		mprintf(("TABLES: Unable to read '%s'! Error message = %s.\n", filename, e.what()));
+		return;
+	}
 	reset_parse();
 
 	if (optional_string("#PROP CATEGORIES")) {
