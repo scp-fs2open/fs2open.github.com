@@ -1033,7 +1033,7 @@ int parse_weapon(int subtype, bool replace, const char *filename, bool is_templa
 		}
 
 		if (source != nullptr) {
-			// a template with no $Subtype: carries no section defaults; the derived weapon's section adds the missile flag and warns about the rest
+			// a template with no $Subtype: carries no section defaults; the derived weapon's section adds the missile flag and warns about a missing ballistic rearm rate
 			subtype_defaults = !is_template && (source->subtype == WP_UNUSED);
 			if (!new_entry) {
 				// clone() appends to a non-empty animation set, and the side tables keyed by this name would outlive
