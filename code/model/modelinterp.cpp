@@ -1032,27 +1032,31 @@ void model_page_out_textures(int model_num, bool release)
 	model_page_out_textures(pm, release);
 }
 
-void model_page_out_textures(polymodel* pm, bool release, const SCP_set<int>& skipTextures, const SCP_set<int>& skipGlowBanks)
+void model_page_out_textures(polymodel* pm, bool release)
 {
 	int i, j;
 	for (i = 0; i < pm->n_textures; i++) {
-		if (skipTextures.contains(i))
-			continue;
 		pm->maps[i].PageOut(release);
 	}
 
-	// NOTE: these can only be paged out, not released, because a virtual POF copies glow point banks from its source
-	// models without taking a reference per copy, so two banks can share one handle and releasing would over-release.
+	// each bank owns one reference on each of its bitmaps, including banks a virtual POF copied from another model
 	for (j = 0; j < pm->n_glow_point_banks; j++) {
-		if(skipGlowBanks.contains(j))
-			continue;
 		glow_point_bank* bank = &pm->glow_point_banks[j];
 
-		if (bank->glow_bitmap >= 0)
-			bm_page_out(bank->glow_bitmap);
+		if (release) {
+			if (bank->glow_bitmap >= 0)
+				bm_release_ref(bank->glow_bitmap);
+			if (bank->glow_neb_bitmap >= 0)
+				bm_release_ref(bank->glow_neb_bitmap);
 
-		if (bank->glow_neb_bitmap >= 0)
-			bm_page_out(bank->glow_neb_bitmap);
+			bank->glow_bitmap = -1;
+			bank->glow_neb_bitmap = -1;
+		} else {
+			if (bank->glow_bitmap >= 0)
+				bm_page_out(bank->glow_bitmap);
+			if (bank->glow_neb_bitmap >= 0)
+				bm_page_out(bank->glow_neb_bitmap);
+		}
 	}
 }
 
@@ -1936,13 +1940,20 @@ void texture_info::PageOut(bool release)
 		bm_page_out(original_texture);
 	}
 }
+void texture_info::AddReferences() const
+{
+	if (original_texture >= 0)
+		bm_add_ref(original_texture);
+	if (held_texture >= 0)
+		bm_add_ref(held_texture);
+}
 int texture_info::ResetTexture()
 {
 	int result = this->SetTexture(original_texture);
 
 	// drop the held reference once we are back on the original
 	if (held_texture >= 0 && texture == original_texture) {
-		bm_release_ref(held_texture);
+		bm_release_ref_deferred(held_texture);
 		held_texture = -1;
 	}
 
@@ -1958,7 +1969,7 @@ int texture_info::SetTexture(int n_tex, bool take_reference)
 		if (n_tex != -1)
 			bm_add_ref(n_tex);
 		if (held_texture >= 0)
-			bm_release_ref(held_texture);
+			bm_release_ref_deferred(held_texture);
 		held_texture = n_tex;
 	}
 
@@ -1986,7 +1997,7 @@ int texture_info::SetTexture(int n_tex, bool take_reference)
 }
 
 //********************-----CLASS: texture_map-----********************//
-int texture_map::FindTexture(int bm_handle)
+int texture_map::FindTexture(int bm_handle) const
 {
 	if(!bm_is_valid(bm_handle))
 		return -1;
@@ -1998,7 +2009,7 @@ int texture_map::FindTexture(int bm_handle)
 	}
 	return -1;
 }
-int texture_map::FindTexture(const char* fname)
+int texture_map::FindTexture(const char* fname) const
 {
 	if(fname == NULL || !strlen(fname))
 		return -1;
@@ -2013,6 +2024,21 @@ int texture_map::FindTexture(const char* fname)
 	}
 	return -1;
 }
+// matches the textures loaded from the model file, ignoring any later changes
+int texture_map::FindOriginalTexture(const char* fname) const
+{
+	if (fname == nullptr || !strlen(fname))
+		return -1;
+
+	char buf[NAME_LENGTH];
+	for (int i = 0; i < TM_NUM_TYPES; i++)
+	{
+		bm_get_filename(this->textures[i].GetOriginalTexture(), buf);
+		if (!strextcmp(buf, fname))
+			return i;
+	}
+	return -1;
+}
 
 void texture_map::PageIn()
 {
@@ -2024,6 +2050,12 @@ void texture_map::PageOut(bool release)
 {
 	for(int i = 0; i < TM_NUM_TYPES; i++)
 		this->textures[i].PageOut(release);
+}
+
+void texture_map::AddReferences() const
+{
+	for (const auto& tex : textures)
+		tex.AddReferences();
 }
 
 void texture_map::Clear()
@@ -2049,9 +2081,11 @@ model_texture_replace::model_texture_replace()
 
 model_texture_replace::~model_texture_replace()
 {
+	// the array can be dropped mid-frame (a class change, or a script sharing another instance's array), after
+	// draws using its handles have been queued
 	for (int tex : m_handles)
 		if (tex >= 0)
-			bm_release_ref(tex);
+			bm_release_ref_deferred(tex);
 }
 
 static bool valid_replacement_index(int index)
@@ -2067,8 +2101,9 @@ void model_texture_replace::adopt(int index, int handle)
 
 	int& slot = m_handles[index];
 
+	// draws already queued this frame may have captured the old handle
 	if (slot >= 0)
-		bm_release_ref(slot);
+		bm_release_ref_deferred(slot);
 
 	slot = handle;
 }

@@ -345,6 +345,21 @@ int bm_add_ref(int handle);
 int bm_release_ref(int handle);
 
 /**
+ * @brief Releases a load-count reference like bm_release_ref(), but not until bm_flush_deferred_releases() is called
+ *
+ * @details For a reference given up while draws that captured the handle may still be queued.  The pending releases
+ *   are flushed once per frame after rendering, at level close, and in bm_close().
+ *
+ * @param handle  The bitmap handle.  For animations, any frame may be passed.
+ */
+void bm_release_ref_deferred(int handle);
+
+/**
+ * @brief Releases every reference passed to bm_release_ref_deferred() since the last flush
+ */
+void bm_flush_deferred_releases();
+
+/**
  * @brief Detaches the render target of a bitmap if it exists
  *
  * @details Once called, this handle cannot be used as a target to switch the rendering context to

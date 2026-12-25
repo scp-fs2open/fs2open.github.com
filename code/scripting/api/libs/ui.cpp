@@ -627,12 +627,10 @@ ADE_FUNC(getCampaignList,
 	luacpp::LuaTable fileNameTable    = luacpp::LuaTable::create(L);
 	luacpp::LuaTable descriptionTable = luacpp::LuaTable::create(L);
 
-	for (int i = 0; i < Num_campaigns; ++i) {
-		nameTable.addValue(i + 1, Campaign_names[i]);
-		fileNameTable.addValue(i + 1, Campaign_file_names[i]);
-
-		auto description = Campaign_descs[i];
-		descriptionTable.addValue(i + 1, description ? description : "");
+	for (int i = 0; i < sz2i(Campaign_file_names.size()); ++i) {
+		nameTable.addValue(i + 1, Campaign_names[i].c_str());
+		fileNameTable.addValue(i + 1, Campaign_file_names[i].c_str());
+		descriptionTable.addValue(i + 1, Campaign_descs[i].c_str());
 	}
 
 	// We actually do not need this anymore now so free it immediately
@@ -3687,7 +3685,7 @@ ADE_FUNC(setName,
 	if (!ade_get_args(L, "s", &name))
 		return ADE_RETURN_FALSE;
 
-	if (strlen(name) > MAX_GAMENAME_LEN + 1) {
+	if (strlen(name) > MAX_GAMENAME_LEN) {
 		return ADE_RETURN_FALSE;
 	}
 
@@ -3715,28 +3713,28 @@ ADE_FUNC(setGameType,
 		Multi_sg_netgame->mode = NG_MODE_OPEN;
 		break;
 	case LE_MULTI_GAME_TYPE_PASSWORD:
-		Multi_sg_netgame->mode = NG_MODE_PASSWORD;
 		if (!ade_get_args(L, "*s", &password)) {
 			return ADE_RETURN_FALSE;
 		}
-		if ((password == nullptr) || (strlen(password) > MAX_PASSWD_LEN + 1)) {
+		if ((password == nullptr) || (strlen(password) > MAX_PASSWD_LEN)) {
 			return ADE_RETURN_FALSE;
 		}
 		strcpy_s(Multi_sg_netgame->passwd, password);
+		Multi_sg_netgame->mode = NG_MODE_PASSWORD;
 		break;
 	case LE_MULTI_GAME_TYPE_RANK_ABOVE:
-		Multi_sg_netgame->mode = NG_MODE_RANK_ABOVE;
 		if (!ade_get_args(L, "*i", &rank_idx)) {
 			return ADE_RETURN_FALSE;
 		}
 		Multi_sg_netgame->rank_base = verify_rank(rank_idx);
+		Multi_sg_netgame->mode = NG_MODE_RANK_ABOVE;
 		break;
 	case LE_MULTI_GAME_TYPE_RANK_BELOW:
-		Multi_sg_netgame->mode = NG_MODE_RANK_BELOW;
 		if (!ade_get_args(L, "*i", &rank_idx)) {
 			return ADE_RETURN_FALSE;
 		}
 		Multi_sg_netgame->rank_base = verify_rank(rank_idx);
+		Multi_sg_netgame->mode = NG_MODE_RANK_BELOW;
 		break;
 	default:
 		return ADE_RETURN_FALSE;

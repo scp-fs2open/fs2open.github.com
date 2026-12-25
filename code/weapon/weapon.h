@@ -169,6 +169,8 @@ typedef struct weapon {
 								// currently only gets set when weapon_info->acceleration_time is used
 
 	TIMESTAMP last_spawn_time[MAX_SPAWN_TYPES_PER_WEAPON];		// used for continuous child spawn
+	int spawn_batches[MAX_SPAWN_TYPES_PER_WEAPON];			// interval batches spawned so far, for their signature slots
+	int pierce_spawns;											// detonations on pierce so far, for their signature slots
 
 	mc_info* collisionInfo; // The last collision of this weapon or NULL if it had none
 
@@ -279,6 +281,10 @@ typedef struct spawn_weapon_info
 	particle::ParticleEffectHandle spawn_effect; // Effect for continuous spawnings
 	bool    spawn_aimed;						//  If true, aim child toward the parent's homing_object instead of a random cone; default false
 	float   spawn_aim_lead;					//  Seconds of constant-velocity lead extrapolation for aimed spawns; 0.0 = no lead; default 0.0
+	int		spawn_slot_offset;					//  Multi: first signature slot of this entry's children, counted from parent + 1
+	int		spawn_slot_width;					//  Multi: signature slots per child: 1, plus the child's own spawn_signature_span
+	int		spawn_batch_capacity;				//  Multi: interval batches with their own slots before they reuse the first
+	int		spawn_batch_slots;					//  Multi: signature slots one batch of this entry uses
 } spawn_weapon_info;
 
 // use this to extend a beam to "infinity"
@@ -441,6 +447,7 @@ struct weapon_info
 	float	acceleration_time;					// how many seconds to reach max speed (secondaries only)
 	float	vel_inherit_amount;					// how much of the parent ship's velocity is inherited (0.0..1.0)
 	float	free_flight_time;
+	bool	free_flight_time_specified;
 	float	free_flight_speed_factor;
 	float gravity_const;						// multiplier applied to gravity, if any in the mission
 	float mass;									// mass of the weapon
@@ -509,7 +516,10 @@ struct weapon_info
 
     // spawn weapons
     int num_spawn_weapons_defined;
-    int maximum_children_spawned;		// An upper bound for the total number of spawned children, used by multi
+	int spawn_signature_span;			// Network signatures reserved after this weapon's own for its children and theirs
+	int spawn_detonation_slots;		// Signature slots used by one detonation spawn
+	int spawn_pierce_regions;			// Signature regions for detonations on pierce, after the final detonation's
+	bool spawn_signatures_capped;		// Its children need more signatures than multiplayer reserves, so some can share one
     spawn_weapon_info spawn_info[MAX_SPAWN_TYPES_PER_WEAPON];
 
 	float lifetime_variation_factor_when_child;
@@ -1069,7 +1079,16 @@ std::tuple<bool, int> get_weapon_substitution_tuple(int weapon_info_index, ship_
 bool weapon_armed(weapon *wp, bool hit_target);
 void maybe_play_conditional_impacts(const std::array<std::optional<ConditionData>, NumHitTypes>& impact_data, const object* weapon_objp, const object* impacted_objp, bool armed_weapon, int submodel, const vec3d* hitpos, const vec3d* local_hitpos = nullptr, const vec3d* hit_normal = nullptr);
 bool weapon_hit( object* weapon_obj, object* impacted_obj, const vec3d* hitpos, int quadrant = -1 );
-void spawn_child_weapons( object *objp, int spawn_index_override = -1);
+void spawn_child_weapons( object *objp, int spawn_index_override = -1, bool on_pierce = false);
+
+/**
+ * Lay out the network signatures each spawning weapon class reserves for its children, after all weapon tables load,
+ * so that every machine gives a child the same signature from its parent's alone, whatever was rolled or spawned before it.
+ */
+void compute_spawn_signature_spans();
+
+// the signature slot, counted from the parent's signature + 1, of child `child` in detonation region or interval batch `region`
+int64_t weapon_spawn_child_slot(const weapon_info& wi, int entry, int region, int child);
 
 // call to detonate a weapon. essentially calls weapon_hit() with other_obj as NULL, and sends a packet in multiplayer
 void weapon_detonate(object *objp);

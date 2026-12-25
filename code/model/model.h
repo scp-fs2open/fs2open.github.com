@@ -213,7 +213,8 @@ public:
 	auto begin() const { return m_handles.begin(); }
 	auto end() const { return m_handles.end(); }
 
-	// Stores a handle whose load-count reference (e.g. from bm_load) the array takes over from the caller.
+	// Stores a handle whose load-count reference (e.g. from bm_load) the array takes over from the caller.  The reference
+	// on any handle it replaces is released at the end of the frame, since queued draws may still be using it.
 	void adopt(int index, int handle);
 
 	// Stores a handle that someone else owns; the array takes its own load-count reference on it.  REPLACE_WITH_INVISIBLE is
@@ -814,7 +815,7 @@ class texture_info
 {
 private:
 	int original_texture;	// what gets read in from file
-	int texture;			// what texture you draw with; reset to original_textures by model_set_instance
+	int texture;			// what texture you draw with; reset to original_texture at the end of each mission
 	int held_texture;		// texture (if any) on which this object holds its own load-count reference; see SetTexture
 
 	//WMC - Removed unneeded struct and is_anim to clean this up.
@@ -837,13 +838,18 @@ public:
 	void PageIn();
 	void PageOut(bool release);
 
+	// Takes this object's own load-count references on the textures it refers to, so that a copy of another
+	// texture_info can be released independently of the original.
+	void AddReferences() const;
+
 	// Resets the texture to the original one, releasing any reference taken by SetTexture(..., true).
 	int ResetTexture();
 
 	// Sets the texture to draw with.  If take_reference is true, this object takes its own load-count reference on
 	// the new texture and keeps it until ResetTexture(), PageOut(true), or a later SetTexture() with take_reference
 	// releases it.  Use this when the handle comes from somewhere the model does not control, such as a script, so
-	// that the texture cannot be freed out from under the model.
+	// that the texture cannot be freed out from under the model.  ResetTexture() and SetTexture() release at the end
+	// of the frame, since queued draws may still be using the old texture.
 	int SetTexture(int n_tex, bool take_reference = false);
 };
 
@@ -857,11 +863,13 @@ public:
 	bool is_ambient;
 	bool is_transparent;
 
-	int FindTexture(int bm_handle);
-	int FindTexture(const char* name);
+	int FindTexture(int bm_handle) const;
+	int FindTexture(const char* name) const;
+	int FindOriginalTexture(const char* name) const;
 
 	void PageIn();
 	void PageOut(bool release);
+	void AddReferences() const;
 
 	void Clear();
 	void ResetToOriginal();
@@ -1301,8 +1309,8 @@ void model_get_moving_submodel_list(SCP_vector<int> &submodel_vector, const obje
 // Given a polygon model index, get a list of a model tree starting from that index
 void model_get_submodel_tree_list(SCP_vector<int> &submodel_vector, const polymodel *pm, int mn);
 
-// Clears all the submodel instances stored in a model to their defaults.
-extern void model_clear_instance(int model_num);
+// Restores every loaded model's textures to the ones loaded from its model file, undoing script assignments
+extern void model_reset_all_textures();
 
 // Sets rotating submodel turn info to that stored in model
 extern void model_set_submodel_instance_motion_info(bsp_info *sm, submodel_instance *smi);
@@ -1545,7 +1553,7 @@ void model_page_in_textures(int modelnum, int ship_info_index = -1);
 // given a model, unload all of its textures
 void model_page_out_textures(int model_num, bool release = false);
 // given a model, without respect to usage state of the polymodel
-void model_page_out_textures(polymodel* pm, bool release = false, const SCP_set<int>& skipTextures = {}, const SCP_set<int>& skipGlowBanks = {});
+void model_page_out_textures(polymodel* pm, bool release = false);
 
 void modelinstance_replace_active_texture(polymodel_instance* pmi, const char* old_name, const char* new_name);
 
