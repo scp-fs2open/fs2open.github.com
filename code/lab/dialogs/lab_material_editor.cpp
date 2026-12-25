@@ -75,7 +75,7 @@ void release_saved_handles(material_edit& edit)
 		return;
 
 	for (int& handle : edit.saved_handles) {
-		// the check skips REPLACE_WITH_INVISIBLE and REPLACE_WITH_NO_MAP
+		// the check skips REPLACE_WITH_INVISIBLE
 		if (handle >= 0)
 			bm_release_ref(handle);
 		handle = -1;

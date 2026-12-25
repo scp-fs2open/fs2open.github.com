@@ -85,6 +85,20 @@ bool texture_material_change_is_valid(const texture_material_change& change, SCP
 // autostart. Returns false if the instance did not change, and error gets the reason.
 bool modelinstance_change_material(polymodel_instance* pmi, const texture_material_change& change, SCP_string& error);
 
+// Like modelinstance_change_material, but for one texture of the model. tmap_index is the index into polymodel::maps, and
+// the name in the change has no effect. The change also affects the instances that share the replacement table.
+bool modelinstance_change_texture_map(polymodel_instance* pmi, int tmap_index, const texture_material_change& change, SCP_string& error);
+
+// Put a texture into one slot of a model instance. The other slots do not change, and the slot keeps its pattern and its
+// glow settings. An invalid handle clears the replacement of the slot, together with its settings. The change also affects
+// the instances that share the replacement table.
+void modelinstance_set_slot_texture(polymodel_instance* pmi, int tmap_index, int slot, int handle);
+
+// Replace the full look of one texture of a model instance with a material from a .mat file, an image, or "invisible".
+// Returns false and changes nothing if the engine cannot find the name. The change also affects the instances that share
+// the replacement table.
+bool modelinstance_apply_material(polymodel_instance* pmi, int tmap_index, const char* name);
+
 // Add a change to the list of a ship that is not in the mission yet. It replaces an earlier change of the same property.
 void texture_material_add_change(SCP_vector<texture_material_change>& changes, const texture_material_change& change);
 
@@ -118,6 +132,9 @@ void texture_material_apply_replacement(model_texture_replace& dest, int tmap_in
 
 // Remove all replacements of a model texture, together with the settings and the animations that came with them.
 void texture_material_clear_replacement(model_texture_replace& dest, int tmap_index);
+
+// Start the animation of a model texture from its first letter, also the patterns without autostart.
+void texture_material_trigger_animation(model_texture_replace& dest, int tmap_index);
 
 // Put one map of a material into a model_texture_replace. type is the slot (a TM_* value).
 // If owned_color_bitmaps is not null, a color slot gets its own bitmap, and the handle is added to the list.

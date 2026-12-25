@@ -398,6 +398,14 @@ void texture_material_clear_replacement(model_texture_replace& dest, int tmap_in
 	}
 }
 
+void texture_material_trigger_animation(model_texture_replace& dest, int tmap_index)
+{
+	for (int index = tmap_index * TM_NUM_TYPES; index < (tmap_index + 1) * TM_NUM_TYPES; index++) {
+		dest.animation_start[index] = _timestamp();
+		dest.animation_triggered[index] = true;
+	}
+}
+
 void texture_material_apply_replacement(model_texture_replace& dest, int tmap_index, int slot, const char* new_name, int new_id)
 {
 	const int base_index = tmap_index * TM_NUM_TYPES;
@@ -440,7 +448,7 @@ void texture_material_apply_slot(model_texture_replace& dest, int tmap_index, in
 
 	if (!texture_material_slot_enabled(type)) {
 		// the model loader does not load this map either
-		handle = REPLACE_WITH_NO_MAP;
+		handle = REPLACE_WITH_INVISIBLE;
 	} else if (map.has_color) {
 		if (owned_color_bitmaps != nullptr) {
 			handle = model_create_color_bitmap(map.color, map.ColorAlpha(type));
@@ -455,18 +463,18 @@ void texture_material_apply_slot(model_texture_replace& dest, int tmap_index, in
 		handle = bm_load_either(map.file.c_str());
 	} else {
 		// the new material does not define this map, so the old one must not show through
-		handle = (type == TM_BASE_TYPE) ? REPLACE_WITH_INVISIBLE : REPLACE_WITH_NO_MAP;
+		handle = REPLACE_WITH_INVISIBLE;
 	}
 
-	if (handle < 0 && handle != REPLACE_WITH_INVISIBLE && handle != REPLACE_WITH_NO_MAP) {
+	if (handle < 0 && handle != REPLACE_WITH_INVISIBLE) {
 		mprintf(("Could not load map %d of replacement material %s\n", type, def.name.c_str()));
-		handle = (type == TM_BASE_TYPE) ? -1 : REPLACE_WITH_NO_MAP;
+		handle = (type == TM_BASE_TYPE) ? -1 : REPLACE_WITH_INVISIBLE;
 	}
 
 	if (borrowed && handle >= 0) {
 		dest.reference(index, handle);
 	} else {
-		// the replacement takes the reference from loading; adopt() also keeps the sentinels as they are
+		// the replacement takes the reference from loading; adopt() also keeps REPLACE_WITH_INVISIBLE as it is
 		dest.adopt(index, handle);
 	}
 	dest.scalars[index] = map.scalar;
@@ -559,11 +567,17 @@ bool texture_material_change_is_valid(const texture_material_change& change, SCP
 	return true;
 }
 
+// Return true if a slot has no replacement, so that it shows the map and the settings of the model
+static bool slot_is_empty(const model_texture_replace& replace, int index)
+{
+	return replace[index] == -1 && !replace.from_material[index];
+}
+
 // Copy the map and the settings of the model to an empty slot, so that a change does not affect the model
 static void copy_model_slot(model_texture_replace& dest, int index, const texture_info& source)
 {
 	// a slot that already has a replacement keeps it
-	if (dest[index] != -1 || dest.from_material[index]) {
+	if (!slot_is_empty(dest, index)) {
 		return;
 	}
 
@@ -581,41 +595,48 @@ static void copy_model_slot(model_texture_replace& dest, int index, const textur
 	dest.glow_params[index] = source.GetGlowParams();
 }
 
-bool modelinstance_change_material(polymodel_instance* pmi, const texture_material_change& change, SCP_string& error)
+void modelinstance_set_slot_texture(polymodel_instance* pmi, int tmap_index, int slot, int handle)
+{
+	auto& dest = modelinstance_get_replacements(pmi);
+	const int index = tmap_index * TM_NUM_TYPES + slot;
+
+	if (handle != REPLACE_WITH_INVISIBLE && !bm_is_valid(handle)) {
+		clear_slot(dest, index);
+		return;
+	}
+
+	// the new texture keeps the settings that the slot shows now
+	if (slot_is_empty(dest, index)) {
+		const auto& source = model_get(pmi->model_num)->maps[tmap_index].textures[slot];
+		dest.scalars[index] = source.GetScalar();
+		dest.glow_params[index] = source.GetGlowParams();
+	}
+	dest.reference(index, handle);
+}
+
+bool modelinstance_apply_material(polymodel_instance* pmi, int tmap_index, const char* name)
+{
+	const bool invisible = !stricmp(name, "invisible");
+	const int handle = invisible ? REPLACE_WITH_INVISIBLE : bm_load_either(name);
+	if (handle == -1 && texture_material_find_real(name) == nullptr) {
+		return false;
+	}
+
+	texture_material_apply_replacement(modelinstance_get_replacements(pmi), tmap_index, TM_BASE_TYPE, name, handle);
+
+	// the replacement holds its own reference (the check skips REPLACE_WITH_INVISIBLE)
+	if (handle >= 0) {
+		bm_release_ref(handle);
+	}
+	return true;
+}
+
+// Change some textures of a model in a replacement table
+static void change_textures(model_texture_replace& dest, const polymodel* pm, const SCP_vector<int>& tmaps, const texture_material_change& change, int image)
 {
 	using Kind = texture_material_change::Kind;
 
-	if (!texture_material_change_is_valid(change, error)) {
-		return false;
-	}
-
-	auto pm = model_get(pmi->model_num);
-	SCP_vector<int> tmaps;
-	for (int i = 0; i < pm->n_textures; i++) {
-		if (pm->maps[i].FindOriginalTexture(change.texture.c_str()) >= 0) {
-			tmaps.push_back(i);
-		}
-	}
-	if (tmaps.empty()) {
-		error = "The model has no texture with this name.";
-		return false;
-	}
-
 	const int slot = (change.kind == Kind::Glow) ? TM_GLOW_TYPE : change.slot;
-	const bool enabled = texture_material_slot_enabled(slot);
-
-	// load the image before any change, so that a missing file changes nothing
-	int image = (slot == TM_BASE_TYPE) ? REPLACE_WITH_INVISIBLE : REPLACE_WITH_NO_MAP;
-	if (change.kind == Kind::Map && enabled && !change.value.file.empty()) {
-		image = bm_load_either(change.value.file.c_str());
-		if (image < 0) {
-			error = "The engine cannot load the image '" + change.value.file + "'.";
-			return false;
-		}
-	}
-
-	auto& dest = modelinstance_get_own_replacements(pmi);
-
 	for (int tmap_index : tmaps) {
 		const int index = tmap_index * TM_NUM_TYPES + slot;
 		copy_model_slot(dest, index, pm->maps[tmap_index].textures[slot]);
@@ -629,7 +650,7 @@ bool modelinstance_change_material(polymodel_instance* pmi, const texture_materi
 			}
 			break;
 		case Kind::Color:
-			if (enabled) {
+			if (texture_material_slot_enabled(slot)) {
 				vec3d rgb = change.value.color;
 				CLAMP(rgb.xyz.x, 0.0f, 1.0f);
 				CLAMP(rgb.xyz.y, 0.0f, 1.0f);
@@ -656,6 +677,63 @@ bool modelinstance_change_material(polymodel_instance* pmi, const texture_materi
 		// a later plain replacement of the texture removes the change
 		dest.from_material[index] = true;
 	}
+}
+
+// Load the image of a change, so that a missing file changes nothing. image gets REPLACE_WITH_INVISIBLE if there is none.
+static bool load_change_image(const texture_material_change& change, int& image, SCP_string& error)
+{
+	image = REPLACE_WITH_INVISIBLE;
+	if (change.kind != texture_material_change::Kind::Map || change.value.file.empty() || !texture_material_slot_enabled(change.slot)) {
+		return true;
+	}
+
+	image = bm_load_either(change.value.file.c_str());
+	if (image < 0) {
+		error = "The engine cannot load the image '" + change.value.file + "'.";
+		return false;
+	}
+	return true;
+}
+
+bool modelinstance_change_material(polymodel_instance* pmi, const texture_material_change& change, SCP_string& error)
+{
+	if (!texture_material_change_is_valid(change, error)) {
+		return false;
+	}
+
+	auto pm = model_get(pmi->model_num);
+	SCP_vector<int> tmaps;
+	for (int i = 0; i < pm->n_textures; i++) {
+		if (pm->maps[i].FindOriginalTexture(change.texture.c_str()) >= 0) {
+			tmaps.push_back(i);
+		}
+	}
+	if (tmaps.empty()) {
+		error = "The model has no texture with this name.";
+		return false;
+	}
+
+	int image;
+	if (!load_change_image(change, image, error)) {
+		return false;
+	}
+
+	change_textures(modelinstance_get_own_replacements(pmi), pm, tmaps, change, image);
+
+	if (image >= 0) {
+		bm_release_ref(image);
+	}
+	return true;
+}
+
+bool modelinstance_change_texture_map(polymodel_instance* pmi, int tmap_index, const texture_material_change& change, SCP_string& error)
+{
+	int image;
+	if (!texture_material_change_is_valid(change, error) || !load_change_image(change, image, error)) {
+		return false;
+	}
+
+	change_textures(modelinstance_get_replacements(pmi), model_get(pmi->model_num), { tmap_index }, change, image);
 
 	if (image >= 0) {
 		bm_release_ref(image);
