@@ -217,13 +217,10 @@ void MissionEventsDialog::initEventWidgets() {
 	// connect the sexp tree stuff
 	connect(ui->eventTree, &sexp_tree_view::modified, this, [this]() {
 		_model->setModified();
-		updateNumberSum();
-
-		// a deleted event leaves nothing selected here, but the model moves on to the next one, which the filter may
-		// hide
-		if (currentEventItem() == nullptr && !ui->eventNameFilter->text().isEmpty()) {
-			_model->setCurrentlySelectedEvent(-1);
-			updateEventUi();
+		if (selectedEventItem() == nullptr) {
+			applyEventFilter(); // an event was deleted
+		} else {
+			updateNumberSum();
 		}
 	});
 	connect(ui->eventTree, &sexp_tree_view::rootNodeDeleted, this, &MissionEventsDialog::rootNodeDeleted);
@@ -383,20 +380,16 @@ void MissionEventsDialog::rootNodeFormulaChanged(int old, int node) {
 void MissionEventsDialog::rootNodeSelectedByFormula(int formula) {
 	_model->setCurrentlySelectedEventByFormula(formula);
 	updateEventUi();
-	updateNumberSum();
-
-	// a jump from the message list can land on an event that the filter hides; during a delete, Qt also passes
-	// through a neighbor that it doesn't select
-	auto* item = currentEventItem();
-	if (item != nullptr && !ui->eventTree->selectedItems().isEmpty()) {
-		item->setHidden(false);
-	}
 }
 
-QTreeWidgetItem* MissionEventsDialog::currentEventItem() const
+QTreeWidgetItem* MissionEventsDialog::selectedEventItem() const
 {
+	// Qt can make a row current without selecting it, for example when the tree gets the focus
 	auto* item = ui->eventTree->currentItem();
-	while (item != nullptr && item->parent() != nullptr) {
+	if (item == nullptr || !item->isSelected()) {
+		return nullptr;
+	}
+	while (item->parent() != nullptr) {
 		item = item->parent();
 	}
 	return item;
@@ -404,8 +397,8 @@ QTreeWidgetItem* MissionEventsDialog::currentEventItem() const
 
 void MissionEventsDialog::updateNumberSum()
 {
-	const auto& tree = ui->eventTree->_model;
-	const auto sum = tree.sum_number_arguments(tree.item_index);
+	const int node = selectedEventItem() != nullptr ? ui->eventTree->get_node(ui->eventTree->currentItem()) : -1;
+	const auto sum = ui->eventTree->_model.sum_number_arguments(node);
 
 	QString text;
 	if (sum.numbers > 0 && sum.numbers + sum.left_out > 1) {
@@ -456,12 +449,15 @@ void MissionEventsDialog::updateEventUi() {
 	util::SignalBlockers blockers(this);
 
 	updateEventMoveButtons();
+	updateNumberSum();
 
 	if (!_model->eventIsValid()) {
 		ui->repeatCountBox->setValue(1);
 		ui->triggerCountBox->setValue(1);
 		ui->intervalTimeBox->setValue(1);
 		ui->chainDelayBox->setValue(0);
+		ui->scoreBox->setValue(0);
+		ui->chainedCheckBox->setChecked(false);
 		ui->teamCombo->setCurrentIndex(0); // was MAX_TVT_TEAMS for none?
 		ui->editDirectiveText->setText("");
 		ui->editDirectiveKeypressText->setText("");
@@ -470,6 +466,8 @@ void MissionEventsDialog::updateEventUi() {
 		ui->triggerCountBox->setEnabled(false);
 		ui->intervalTimeBox->setEnabled(false);
 		ui->chainDelayBox->setEnabled(false);
+		ui->scoreBox->setEnabled(false);
+		ui->chainedCheckBox->setEnabled(false);
 		ui->useMsecsCheckBox->setChecked(false);
 		ui->useMsecsCheckBox->setEnabled(false);
 		ui->teamCombo->setEnabled(false);
@@ -650,17 +648,20 @@ void MissionEventsDialog::updateMessageUi()
 
 void MissionEventsDialog::updateWaveInfo()
 {
-	const QString name = ui->waveCombo->currentText();
-	if (name.isEmpty() || name.compare("<None>", Qt::CaseInsensitive) == 0 ||
-		name.compare("none", Qt::CaseInsensitive) == 0) {
+	const SCP_string name = ui->waveCombo->currentText().toUtf8().constData();
+	if (!VALID_FNAME(name)) {
 		ui->waveInfoLabel->clear();
 		return;
 	}
 
 	sound::AudioFileProperties props;
 	size_t size = 0;
-	if (!audiostream_get_voice_info(name.toUtf8().constData(), props, size)) {
+	if (!audiostream_get_voice_info(name.c_str(), props, size)) {
 		ui->waveInfoLabel->setText(tr("File not found"));
+		return;
+	}
+	if (props.sample_rate <= 0) {
+		ui->waveInfoLabel->setText(tr("Can't be read as audio"));
 		return;
 	}
 
@@ -672,14 +673,8 @@ void MissionEventsDialog::updateWaveInfo()
 	} else {
 		parts << tr("Unknown length");
 	}
-	if (props.sample_rate > 0) {
-		parts << tr("%1 kHz").arg(props.sample_rate / 1000.0, 0, 'g', 3);
-	}
-	if (props.num_channels > 0) {
-		parts << (props.num_channels == 1   ? tr("mono")
-				  : props.num_channels == 2 ? tr("stereo")
-											: tr("%1 channels").arg(props.num_channels));
-	}
+	parts << tr("%1 kHz").arg(props.sample_rate / 1000.0, 0, 'g', 3);
+	parts << (props.num_channels == 1 ? tr("mono") : tr("stereo"));
 	parts << tr("%1 KB").arg((size + 1023) / 1024);
 	ui->waveInfoLabel->setText(parts.join(", "));
 }
@@ -842,15 +837,29 @@ void MissionEventsDialog::on_eventMoveBottomBtn_clicked()
 	updateEventMoveButtons();
 }
 
-void MissionEventsDialog::on_eventNameFilter_textChanged(const QString& text)
+void MissionEventsDialog::on_eventNameFilter_textChanged(const QString& /*text*/)
 {
+	applyEventFilter();
+}
+
+void MissionEventsDialog::applyEventFilter()
+{
+	const QString filter = ui->eventNameFilter->text();
+
 	// the property boxes edit the selected event, so it stays in view
-	const auto* selected = currentEventItem();
+	const auto* selected = selectedEventItem();
 	for (int i = 0; i < ui->eventTree->topLevelItemCount(); ++i) {
 		auto* item = ui->eventTree->topLevelItem(i);
-		item->setHidden(item != selected && !item->text(0).contains(text, Qt::CaseInsensitive));
+		item->setHidden(item != selected && !item->text(0).contains(filter, Qt::CaseInsensitive));
 	}
-	updateEventMoveButtons();
+
+	// after a delete the model is on the next event although the tree selects none, and that event may now be hidden
+	if (selected == nullptr && !filter.isEmpty()) {
+		_model->setCurrentlySelectedEvent(-1);
+	}
+
+	ui->eventTree->setRootDragEnabled(filter.isEmpty());
+	updateEventUi();
 }
 
 void MissionEventsDialog::on_repeatCountBox_valueChanged(int value)
@@ -989,6 +998,10 @@ void MissionEventsDialog::on_messageList_itemDoubleClicked(QListWidgetItem* item
 
 	m_last_message_node = next;
 	ui->eventTree->hilite_item(next);
+
+	// the filter may have hidden that event
+	applyEventFilter();
+	ui->eventTree->scrollToItem(ui->eventTree->currentItem());
 }
 
 void MissionEventsDialog::on_btnNewMsg_clicked()

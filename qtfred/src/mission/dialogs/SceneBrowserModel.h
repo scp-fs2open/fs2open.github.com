@@ -18,7 +18,7 @@ namespace fso::fred::dialogs {
  */
 struct BrowserObject {
 	QString displayName;
-	QString className; // ship or prop class, empty for everything else
+	QString className;
 	int objNum = -1;
 	int wingIndex = -1;
 	int waypointListIndex = -1;
@@ -64,6 +64,8 @@ public:
 
 	void setNameFilter(const QString& filter);
 	const QString& getNameFilter() const { return _nameFilter; }
+	// The objects in the tree whose name or class contains the name filter
+	QSet<int> getShownObjects() const;
 
 	// IFF filtering
 	void setFilterIff(int team, bool visible);

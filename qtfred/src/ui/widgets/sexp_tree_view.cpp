@@ -865,7 +865,7 @@ void sexp_tree_view::mousePressEvent(QMouseEvent* e)
 {
 	_dragStartPos = e->pos();
 	_dragSourceRoot = itemAt(e->pos());
-	if (!isRoot(_dragSourceRoot))
+	if (!_rootDragEnabled || !isRoot(_dragSourceRoot))
 		_dragSourceRoot = nullptr; // roots only
 	_dragging = false;
 	QTreeWidget::mousePressEvent(e);

@@ -1060,23 +1060,15 @@ int audiostream_open( const char *filename, int type )
 	}
 }
 
-// Open wave file contents previously loaded into memory for streaming
-//
-//input:	snddata	=>	reference of an in-memory file
-//			snd_len	=>	length of loaded file
-//			type	=>	what type of audio stream do we want to open:
-//							ASF_SOUNDFX
-//							ASF_EVENTMUSIC
-//							ASF_MENUMUSIC
-//							ASF_VOICE
-//	
-// returns:	success => handle to identify streaming sound
-//				failure => -1
 bool audiostream_get_voice_info(const char* filename, sound::AudioFileProperties& props, size_t& size)
 {
+	props = {};
+	size = 0;
+
 	SCP_string name = cf_localize_filename(filename, CF_TYPE_ANY, NUM_AUDIO_EXT, audio_ext_list);
 	const auto dot = name.rfind('.');
-	if (dot != SCP_string::npos) {
+	// a short suffix can be part of the name, as in audiostream_open()
+	if (dot != SCP_string::npos && name.length() - dot > 2) {
 		name.resize(dot);
 	}
 	if (name.empty() || name.length() >= MAX_FILENAME_LEN) {
@@ -1096,6 +1088,18 @@ bool audiostream_get_voice_info(const char* filename, sound::AudioFileProperties
 	return true;
 }
 
+// Open wave file contents previously loaded into memory for streaming
+//
+//input:	snddata	=>	reference of an in-memory file
+//			snd_len	=>	length of loaded file
+//			type	=>	what type of audio stream do we want to open:
+//							ASF_SOUNDFX
+//							ASF_EVENTMUSIC
+//							ASF_MENUMUSIC
+//							ASF_VOICE
+//	
+// returns:	success => handle to identify streaming sound
+//				failure => -1
 int audiostream_open_mem( const uint8_t* snddata, size_t snd_len, int type )
 {
 	int i = audiostream_use_next_free(type);

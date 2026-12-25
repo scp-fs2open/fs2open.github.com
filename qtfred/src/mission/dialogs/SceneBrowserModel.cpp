@@ -306,6 +306,28 @@ void SceneBrowserModel::setNameFilter(const QString& filter)
 	modelChanged();
 }
 
+QSet<int> SceneBrowserModel::getShownObjects() const
+{
+	QSet<int> shown;
+	const auto add = [&](const BrowserObject& obj) {
+		if (obj.objNum >= 0 && (obj.displayName.contains(_nameFilter, Qt::CaseInsensitive) ||
+								   obj.className.contains(_nameFilter, Qt::CaseInsensitive))) {
+			shown.insert(obj.objNum);
+		}
+	};
+	for (const auto& layer : _tree) {
+		for (const auto& category : layer.categories) {
+			for (const auto& item : category.items) {
+				add(item);
+				for (const auto& child : item.children) {
+					add(child);
+				}
+			}
+		}
+	}
+	return shown;
+}
+
 // ---------------------------------------------------------------------------
 // Signal handlers
 // ---------------------------------------------------------------------------
@@ -412,13 +434,11 @@ QString SceneBrowserModel::getIffName(int team)
 
 void SceneBrowserModel::selectAll()
 {
+	const auto shown = getShownObjects();
 	_updatingFromBrowser = true;
 	for (auto* ptr = GET_FIRST(&obj_used_list); ptr != END_OF_LIST(&obj_used_list); ptr = GET_NEXT(ptr)) {
-		if (ptr->type == OBJ_SHIP || ptr->type == OBJ_START) {
-			int team = Ships[ptr->instance].team;
-			if (!_filterIff.isEmpty() && team >= 0 && team < _filterIff.size() && !_filterIff[team])
-				continue;
-		}
+		if (!shown.contains(OBJ_INDEX(ptr)))
+			continue;
 		// Like a click in the viewport, Select All does not select a locked object
 		if (ptr->flags[Object::Object_Flags::Locked_from_editing])
 			continue;
@@ -438,13 +458,11 @@ void SceneBrowserModel::clearSelection()
 
 void SceneBrowserModel::invertSelection()
 {
+	const auto shown = getShownObjects();
 	_updatingFromBrowser = true;
 	for (auto* ptr = GET_FIRST(&obj_used_list); ptr != END_OF_LIST(&obj_used_list); ptr = GET_NEXT(ptr)) {
-		if (ptr->type == OBJ_SHIP || ptr->type == OBJ_START) {
-			int team = Ships[ptr->instance].team;
-			if (!_filterIff.isEmpty() && team >= 0 && team < _filterIff.size() && !_filterIff[team])
-				continue;
-		}
+		if (!shown.contains(OBJ_INDEX(ptr)))
+			continue;
 		int objNum = OBJ_INDEX(ptr);
 		if (ptr->flags[Object::Object_Flags::Marked])
 			_editor->unmarkObject(objNum);

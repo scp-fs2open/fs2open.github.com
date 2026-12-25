@@ -542,8 +542,8 @@ public:
 
 	struct NumberSum {
 		int64_t total = 0;
-		int numbers = 0;  // how many were added up
-		int left_out = 0; // variables, container data and operators, whose value is only known in the mission
+		int numbers = 0;
+		int left_out = 0; // arguments whose value is only known in the mission
 	};
 	// Add up the number arguments of an operator, or of the operator that the given argument belongs to
 	NumberSum sum_number_arguments(int node_index) const;

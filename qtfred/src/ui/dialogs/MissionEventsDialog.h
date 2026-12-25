@@ -107,7 +107,8 @@ private: // NOLINT(readability-redundant-access-specifiers)
 
 	void updateEventUi();
 	void updateEventMoveButtons();
-	QTreeWidgetItem* currentEventItem() const;
+	QTreeWidgetItem* selectedEventItem() const;
+	void applyEventFilter();
 	void updateNumberSum();
 	void setEventLogEnabled(bool enable);
 	void updateMessageUi();

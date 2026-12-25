@@ -177,6 +177,11 @@ class sexp_tree_view: public QTreeWidget, public ISexpTreeUI {
 	//! Sets item_index and syncs the Qt selection to match the corresponding tree item.
 	void setCurrentItemIndex(int index);
 
+	void setRootDragEnabled(bool enabled)
+	{
+		_rootDragEnabled = enabled;
+	}
+
 	int& select_sexp_node = _model.select_sexp_node;  //!< Used to pre-select a node on dialog open.
 
 	//! Stores the Editor and SexpTreeEditorInterface pointers. If no interface is provided,
@@ -344,6 +349,7 @@ class sexp_tree_view: public QTreeWidget, public ISexpTreeUI {
 	int _opNodeIndex = -1;          //!< tree_nodes[] index of the node being edited via popup
 	bool _opPopupActive = false;    //!< True while the popup is shown and accepting input
 	QPoint _dragStartPos;           //!< Mouse position where the current root drag started
+	bool _rootDragEnabled = true;   //!< Root items can be reordered by dragging
 	QTreeWidgetItem* _dragSourceRoot = nullptr; //!< Root item being dragged (root-level reordering only)
 	bool _dragging = false;                     //!< True once drag distance threshold has been exceeded
 

@@ -163,7 +163,6 @@ void SceneBrowserPanel::rebuildTree()
 						auto* memberItem = new QTreeWidgetItem(wingItem);
 						memberItem->setText(0, member.displayName);
 						memberItem->setData(0, ObjNumRole, member.objNum);
-						memberItem->setData(0, ClassNameRole, member.className);
 						memberItem->setSelected(marked.contains(member.objNum));
 					}
 				} else if (obj.waypointListIndex >= 0) {
@@ -185,7 +184,6 @@ void SceneBrowserPanel::rebuildTree()
 					auto* leafItem = new QTreeWidgetItem(catItem);
 					leafItem->setText(0, obj.displayName);
 					leafItem->setData(0, ObjNumRole, obj.objNum);
-					leafItem->setData(0, ClassNameRole, obj.className);
 					leafItem->setSelected(marked.contains(obj.objNum));
 				}
 			}
@@ -272,13 +270,12 @@ void SceneBrowserPanel::applyFilter(const QString& filter)
 	// First show all, then hide non-matching leaves
 	showAllItems(_tree->invisibleRootItem());
 
+	const auto shown = _model->getShownObjects();
 	QTreeWidgetItemIterator it(_tree, QTreeWidgetItemIterator::NoChildren);
 	while (*it) {
 		auto varObjNum = (*it)->data(0, ObjNumRole);
 		if (!varObjNum.isNull()) {
-			const bool matches = (*it)->text(0).contains(filter, Qt::CaseInsensitive) ||
-								 (*it)->data(0, ClassNameRole).toString().contains(filter, Qt::CaseInsensitive);
-			(*it)->setHidden(!matches);
+			(*it)->setHidden(!shown.contains(varObjNum.toInt()));
 		}
 		++it;
 	}

@@ -2220,7 +2220,7 @@ SexpTreeModel::NumberSum SexpTreeModel::sum_number_arguments(int node_index) con
 
 	for (int arg = tree_nodes[op].child; arg >= 0; arg = tree_nodes[arg].next) {
 		const int type = SEXPT_TYPE(tree_nodes[arg].type);
-		if (type == SEXPT_NUMBER) {
+		if (type == SEXPT_NUMBER && strcmp(tree_nodes[arg].text, SEXP_ARGUMENT_STRING) != 0) {
 			sum.total += atoi(tree_nodes[arg].text);
 			sum.numbers++;
 		} else if (type & SEXPT_CONTAINER_DATA) {
