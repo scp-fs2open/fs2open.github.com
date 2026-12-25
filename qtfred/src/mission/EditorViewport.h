@@ -158,6 +158,8 @@ class EditorViewport {
 	void registerObjectInLayer(int objectIndex);
 
 	bool isObjectVisibleInLayer(const object* objp) const;
+	// Not hidden, on a shown layer, and of a type and IFF that the View menu shows
+	bool isObjectShown(const object* objp) const;
 
 
 	// viewpoint -> attach camera to current ship.

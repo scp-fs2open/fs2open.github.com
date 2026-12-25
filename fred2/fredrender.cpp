@@ -1402,33 +1402,34 @@ void orbit_camera_zoom(float delta)
 
 // ---------- End orbit camera functions ----------
 
+bool object_shown(const object *objp) {
+	if ((objp->type == OBJ_WAYPOINT) && !Show_waypoints)
+		return false;
+
+	if ((objp->type == OBJ_START) && !Show_starts)
+		return false;
+
+	if ((objp->type == OBJ_SHIP) || (objp->type == OBJ_START)) {
+		if (!Show_ships || !Show_iff[Ships[objp->instance].team])
+			return false;
+	}
+
+	return !objp->flags[Object::Object_Flags::Hidden];
+}
+
 int object_check_collision(object *objp, vec3d *p0, vec3d *p1, vec3d *hitpos) {
 	mc_info mc;
 
 	if ((objp->type == OBJ_NONE) || (objp->type == OBJ_POINT))
 		return 0;
 
-	if ((objp->type == OBJ_WAYPOINT) && !Show_waypoints)
+	if (!object_shown(objp) || objp->flags[Object::Object_Flags::Locked_from_editing])
 		return 0;
-
-	if ((objp->type == OBJ_START) && !Show_starts)
-		return 0;
-
-	if ((objp->type == OBJ_SHIP) || (objp->type == OBJ_START)) {
-		if (!Show_ships)
-			return 0;
-
-		if (!Show_iff[Ships[objp->instance].team])
-			return 0;
-	}
 
 	if (objp->type == OBJ_PROP) {
 		if (!Props[objp->instance].has_value())
 			return 0;
 	}
-
-	if (objp->flags.any_of(Object::Object_Flags::Hidden, Object::Object_Flags::Locked_from_editing))
-		return 0;
 
 	mc.model_instance_num = -1;
 
@@ -1948,21 +1949,7 @@ void render_one_model_htl(object *objp) {
 		return;
 	}
 
-	if ((objp->type == OBJ_WAYPOINT) && !Show_waypoints)
-		return;
-
-	if ((objp->type == OBJ_START) && !Show_starts)
-		return;
-
-	if ((objp->type == OBJ_SHIP) || (objp->type == OBJ_START)) {
-		if (!Show_ships)
-			return;
-
-		if (!Show_iff[Ships[objp->instance].team])
-			return;
-	}
-
-	if (objp->flags[Object::Object_Flags::Hidden])
+	if (!object_shown(objp))
 		return;
 
 	rendering_order[render_count] = OBJ_INDEX(objp);
@@ -2249,7 +2236,7 @@ int select_object(int cx, int cy) {
 	ptr = GET_FIRST(&obj_used_list);
 	while (ptr != END_OF_LIST(&obj_used_list)) {
 		g3_rotate_vertex(&vt, &ptr->pos);
-		if (!(vt.codes & CC_BEHIND))
+		if (!(vt.codes & CC_BEHIND) && object_shown(ptr))
 			if (!(g3_project_vertex(&vt) & PF_OVERFLOW)) {
 				hitpos.xyz.x = vt.screen.xyw.x - cx;
 				hitpos.xyz.y = vt.screen.xyw.y - cy;

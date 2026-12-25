@@ -1484,31 +1484,7 @@ void select_objects()
 
 	ptr = GET_FIRST(&obj_used_list);
 	while (ptr != END_OF_LIST(&obj_used_list)) {
-		valid = 1;
-		if (ptr->flags.any_of(Object::Object_Flags::Hidden, Object::Object_Flags::Locked_from_editing))
-			valid = 0;
-
-		Assert(ptr->type != OBJ_NONE);
-		switch (ptr->type) {
-			case OBJ_WAYPOINT:
-				if (!Show_waypoints)
-					valid = 0;
-				break;
-
-			case OBJ_START:
-				if (!Show_starts || !Show_ships)
-					valid = 0;
-				break;
-
-			case OBJ_SHIP:
-				if (!Show_ships)
-					valid = 0;
-
-				if (!Show_iff[Ships[ptr->instance].team])
-					valid = 0;
-
-				break;
-		}
+		valid = object_shown(ptr) && !ptr->flags[Object::Object_Flags::Locked_from_editing];
 
 		g3_rotate_vertex(&v, &ptr->pos);
 		if (!(v.codes & CC_BEHIND) && valid)
@@ -2303,7 +2279,7 @@ void view_universe(int just_marked)
 	vertex v;
 	object *ptr;
 
-	if (!get_object_bounds(just_marked != 0, &center, &radius))
+	if (!get_object_bounds(just_marked != 0, &center, &radius, object_shown))
 		return;
 
 	dist = std::max(radius, fl_sqrt(20.0f)) + 1.0f;
@@ -2312,7 +2288,7 @@ void view_universe(int just_marked)
 
 	ptr = GET_FIRST(&obj_used_list);
 	while (ptr != END_OF_LIST(&obj_used_list)) {
-		if (!just_marked || (ptr->flags[Object::Object_Flags::Marked])) {
+		if (just_marked ? ptr->flags[Object::Object_Flags::Marked] : object_shown(ptr)) {
 			g3_rotate_vertex(&v, &ptr->pos);
 			Assert(!(v.codes & CC_BEHIND));
 			if (g3_project_vertex(&v) & PF_OVERFLOW)

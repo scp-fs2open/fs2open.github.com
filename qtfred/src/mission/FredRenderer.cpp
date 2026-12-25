@@ -669,33 +669,7 @@ bool FredRenderer::isModelShown(object* objp) {
 		return false; // jump nodes have their own render loop in render_frame
 	}
 
-	if ((objp->type == OBJ_WAYPOINT) && !view().Show_waypoints) {
-		return false;
-	}
-
-	if ((objp->type == OBJ_START) && !view().Show_starts) {
-		return false;
-	}
-
-	if ((objp->type == OBJ_SHIP) || (objp->type == OBJ_START)) {
-		if (!view().Show_ships) {
-			return false;
-		}
-
-		if (!view().Show_iff[Ships[objp->instance].team]) {
-			return false;
-		}
-	}
-
-	if ((objp->type == OBJ_PROP) && !view().Show_props) {
-		return false;
-	}
-
-	if (objp->flags[Object::Object_Flags::Hidden]) {
-		return false;
-	}
-
-	return _viewport->isObjectVisibleInLayer(objp);
+	return _viewport->isObjectShown(objp);
 }
 
 void FredRenderer::render_one_model_htl(object* objp,
