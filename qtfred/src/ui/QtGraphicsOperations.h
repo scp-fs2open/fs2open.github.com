@@ -50,6 +50,7 @@ QVulkanInstance* fredVulkanInstance();
 
 class QtOpenGLContext: public os::OpenGLContext {
 	std::unique_ptr<QOpenGLContext> _context;
+	bool _defaultFramebufferReady = false; // see makeCurrent()
  public:
 	QtOpenGLContext(std::unique_ptr<QOpenGLContext>&& context);
 	~QtOpenGLContext() override;
