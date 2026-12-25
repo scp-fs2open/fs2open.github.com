@@ -213,7 +213,7 @@ class NoteBadgeDelegate final : public QStyledItemDelegate {
 // Constructor: initializes the QTreeWidget with single selection, hidden header, and custom context menu.
 // Creates the SexpTreeActions layer with references to _model and *this (as ISexpTreeUI).
 // Connects Qt signals: customContextMenuRequested -> customMenuHandler, itemChanged -> handleItemChange,
-// itemSelectionChanged -> handleNewItemSelected, itemDoubleClicked -> openNodeEditor.
+// itemSelectionChanged and currentItemChanged -> handleNewItemSelected, itemDoubleClicked -> openNodeEditor.
 // Installs the NoteBadgeDelegate for column 0 to paint comment badges.
 sexp_tree_view::sexp_tree_view(QWidget* parent) : QTreeWidget(parent), _actions(_model, *this) {
 	setSelectionMode(QTreeWidget::SingleSelection);
@@ -1990,7 +1990,7 @@ void sexp_tree_view::handleReplaceContainerDataAction(int idx) {
 	expand_branch(handle);
 }
 
-// Slot connected to itemSelectionChanged. Updates the help text panel via update_help(),
+// Slot connected to itemSelectionChanged and currentItemChanged. Updates the help text panel via update_help(),
 // sets item_index to the selected node's tree_nodes[] index, walks up to the root item,
 // and emits selectedRootChanged() with the root's FormulaDataRole value.
 void sexp_tree_view::handleNewItemSelected() {

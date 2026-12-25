@@ -285,6 +285,7 @@ class sexp_tree_view: public QTreeWidget, public ISexpTreeUI {
 	{
 		auto* sc = new QShortcut(key, this);
 		sc->setContext(Qt::WidgetShortcut);
+		sc->setAutoRepeat(false); // holding Delete would remove one row after another
 		connect(sc, &QShortcut::activated, this,
 			[this, gate = std::move(gate), action = std::move(action)]() {
 				if (_currently_editing || _opPopupActive)
