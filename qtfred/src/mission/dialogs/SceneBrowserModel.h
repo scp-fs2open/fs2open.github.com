@@ -18,6 +18,7 @@ namespace fso::fred::dialogs {
  */
 struct BrowserObject {
 	QString displayName;
+	QString className; // ship or prop class, empty for everything else
 	int objNum = -1;
 	int wingIndex = -1;
 	int waypointListIndex = -1;

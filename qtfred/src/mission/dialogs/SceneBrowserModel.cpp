@@ -60,6 +60,7 @@ void SceneBrowserModel::buildTree()
 			obj.objNum = OBJ_INDEX(ptr);
 			obj.isPlayerStart = (ptr->type == OBJ_START);
 			obj.displayName = QString::fromUtf8(Ships[ptr->instance].ship_name);
+			obj.className = QString::fromUtf8(Ship_info[Ships[ptr->instance].ship_info_index].name);
 			if (obj.isPlayerStart)
 				obj.displayName += " *";
 			ships.items.push_back(obj);
@@ -90,6 +91,7 @@ void SceneBrowserModel::buildTree()
 				member.objNum = objNum;
 				member.isPlayerStart = (Objects[objNum].type == OBJ_START);
 				member.displayName = QString::fromUtf8(Ships[shipIdx].ship_name);
+				member.className = QString::fromUtf8(Ship_info[Ships[shipIdx].ship_info_index].name);
 				if (member.isPlayerStart)
 					member.displayName += " *";
 				wingObj.children.push_back(member);
@@ -150,6 +152,7 @@ void SceneBrowserModel::buildTree()
 			BrowserObject obj;
 			obj.objNum = OBJ_INDEX(ptr);
 			obj.displayName = QString::fromUtf8(prop->prop_name);
+			obj.className = QString::fromStdString(Prop_info[prop->prop_info_index].name);
 			props.items.push_back(obj);
 		}
 		if (!props.items.isEmpty()) layer.categories.push_back(props);

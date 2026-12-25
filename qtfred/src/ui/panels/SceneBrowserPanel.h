@@ -77,6 +77,7 @@ private: // NOLINT(readability-redundant-access-specifiers)
 		WptListIndexRole = Qt::UserRole + 2,
 		IsLayerItemRole = Qt::UserRole + 3,
 		LayerNameRole = Qt::UserRole + 4,
+		ClassNameRole = Qt::UserRole + 5,
 	};
 };
 

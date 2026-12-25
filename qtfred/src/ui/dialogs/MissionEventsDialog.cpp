@@ -215,7 +215,17 @@ void MissionEventsDialog::initEventWidgets() {
 	});
 
 	// connect the sexp tree stuff
-	connect(ui->eventTree, &sexp_tree_view::modified, this, [this]() { _model->setModified(); });
+	connect(ui->eventTree, &sexp_tree_view::modified, this, [this]() {
+		_model->setModified();
+		updateNumberSum();
+
+		// a deleted event leaves nothing selected here, but the model moves on to the next one, which the filter may
+		// hide
+		if (currentEventItem() == nullptr && !ui->eventNameFilter->text().isEmpty()) {
+			_model->setCurrentlySelectedEvent(-1);
+			updateEventUi();
+		}
+	});
 	connect(ui->eventTree, &sexp_tree_view::rootNodeDeleted, this, &MissionEventsDialog::rootNodeDeleted);
 	connect(ui->eventTree, &sexp_tree_view::rootNodeRenamed, this, &MissionEventsDialog::rootNodeRenamed);
 	connect(ui->eventTree, &sexp_tree_view::rootNodeFormulaChanged, this, &MissionEventsDialog::rootNodeFormulaChanged);
@@ -250,6 +260,15 @@ void MissionEventsDialog::initEventWidgets() {
 		_model->reorderByRootFormulaOrder(order);
 		m_last_message_node = -1;
 	});
+
+	ui->numberSumLabel->setForegroundRole(QPalette::PlaceholderText);
+
+	// otherwise Enter in the filter box presses OK and closes the editor
+	for (const auto key : {Qt::Key_Return, Qt::Key_Enter}) {
+		auto* toTree = new QShortcut(QKeySequence(key), ui->eventNameFilter);
+		toTree->setContext(Qt::WidgetShortcut);
+		connect(toTree, &QShortcut::activated, this, [this] { ui->eventTree->setFocus(); });
+	}
 
 	_model->setCurrentlySelectedEvent(-1);
 
@@ -330,6 +349,8 @@ void MissionEventsDialog::initMessageWidgets() {
 		le->setMaxLength(MAX_FILENAME_LEN - 1);
 		connect(le, &QLineEdit::editingFinished, this, &MissionEventsDialog::on_waveCombo_editingFinished);
 	}
+	ui->waveInfoLabel->setForegroundRole(QPalette::PlaceholderText);
+	connect(ui->waveCombo, &QComboBox::activated, this, [this] { updateWaveInfo(); });
 
 	updateMessageUi();
 }
@@ -362,6 +383,38 @@ void MissionEventsDialog::rootNodeFormulaChanged(int old, int node) {
 void MissionEventsDialog::rootNodeSelectedByFormula(int formula) {
 	_model->setCurrentlySelectedEventByFormula(formula);
 	updateEventUi();
+	updateNumberSum();
+
+	// a jump from the message list can land on an event that the filter hides; during a delete, Qt also passes
+	// through a neighbor that it doesn't select
+	auto* item = currentEventItem();
+	if (item != nullptr && !ui->eventTree->selectedItems().isEmpty()) {
+		item->setHidden(false);
+	}
+}
+
+QTreeWidgetItem* MissionEventsDialog::currentEventItem() const
+{
+	auto* item = ui->eventTree->currentItem();
+	while (item != nullptr && item->parent() != nullptr) {
+		item = item->parent();
+	}
+	return item;
+}
+
+void MissionEventsDialog::updateNumberSum()
+{
+	const auto& tree = ui->eventTree->_model;
+	const auto sum = tree.sum_number_arguments(tree.item_index);
+
+	QString text;
+	if (sum.numbers > 0 && sum.numbers + sum.left_out > 1) {
+		text = tr("Sum: %1").arg(sum.total);
+		if (sum.left_out > 0) {
+			text += tr(" (not counting %1 set during the mission)").arg(sum.left_out);
+		}
+	}
+	ui->numberSumLabel->setText(text);
 }
 
 void MissionEventsDialog::initMessageList() {
@@ -480,12 +533,14 @@ void MissionEventsDialog::updateEventMoveButtons()
 {
 	auto* cur = ui->eventTree->currentItem();
 
+	// moving past events that the filter hides would look like nothing happened
+	const bool filtered = !ui->eventNameFilter->text().isEmpty();
 	const bool isRoot = (cur && !cur->parent());
 	const int count = ui->eventTree->topLevelItemCount();
 
 	bool canUp = false, canDown = false;
 
-	if (isRoot && count > 1) {
+	if (isRoot && count > 1 && !filtered) {
 		const int idx = ui->eventTree->indexOfTopLevelItem(cur);
 		canUp = (idx > 0);
 		canDown = (idx >= 0 && idx < count - 1);
@@ -590,6 +645,43 @@ void MissionEventsDialog::updateMessageUi()
 	ui->btnMsgNote->setEnabled(enable);
 
 	updateMessageMoveButtons();
+	updateWaveInfo();
+}
+
+void MissionEventsDialog::updateWaveInfo()
+{
+	const QString name = ui->waveCombo->currentText();
+	if (name.isEmpty() || name.compare("<None>", Qt::CaseInsensitive) == 0 ||
+		name.compare("none", Qt::CaseInsensitive) == 0) {
+		ui->waveInfoLabel->clear();
+		return;
+	}
+
+	sound::AudioFileProperties props;
+	size_t size = 0;
+	if (!audiostream_get_voice_info(name.toUtf8().constData(), props, size)) {
+		ui->waveInfoLabel->setText(tr("File not found"));
+		return;
+	}
+
+	QStringList parts;
+	if (props.duration > 0.0) {
+		// rounded before the split, so 59.96 s doesn't become 0:60.0
+		const int tenths = qRound(props.duration * 10.0);
+		parts << QString("%1:%2.%3").arg(tenths / 600).arg(tenths / 10 % 60, 2, 10, QChar('0')).arg(tenths % 10);
+	} else {
+		parts << tr("Unknown length");
+	}
+	if (props.sample_rate > 0) {
+		parts << tr("%1 kHz").arg(props.sample_rate / 1000.0, 0, 'g', 3);
+	}
+	if (props.num_channels > 0) {
+		parts << (props.num_channels == 1   ? tr("mono")
+				  : props.num_channels == 2 ? tr("stereo")
+											: tr("%1 channels").arg(props.num_channels));
+	}
+	parts << tr("%1 KB").arg((size + 1023) / 1024);
+	ui->waveInfoLabel->setText(parts.join(", "));
 }
 
 void MissionEventsDialog::updateMessageMoveButtons()
@@ -747,6 +839,17 @@ void MissionEventsDialog::on_eventMoveBottomBtn_clicked()
 
 	ui->eventTree->setCurrentItem(cur);
 	ui->eventTree->scrollToItem(cur);
+	updateEventMoveButtons();
+}
+
+void MissionEventsDialog::on_eventNameFilter_textChanged(const QString& text)
+{
+	// the property boxes edit the selected event, so it stays in view
+	const auto* selected = currentEventItem();
+	for (int i = 0; i < ui->eventTree->topLevelItemCount(); ++i) {
+		auto* item = ui->eventTree->topLevelItem(i);
+		item->setHidden(item != selected && !item->text(0).contains(text, Qt::CaseInsensitive));
+	}
 	updateEventMoveButtons();
 }
 
@@ -1081,6 +1184,7 @@ void MissionEventsDialog::on_waveCombo_editingFinished()
 
 	initWaveFilenames();
 	ui->waveCombo->setCurrentText(QString::fromStdString(name));
+	updateWaveInfo();
 }
 
 void MissionEventsDialog::on_waveCombo_selectedIndexChanged(int index)
@@ -1119,6 +1223,7 @@ void MissionEventsDialog::on_btnBrowseWave_clicked()
 
 	initWaveFilenames();
 	ui->waveCombo->setCurrentText(QString::fromStdString(file_name));
+	updateWaveInfo();
 }
 
 void MissionEventsDialog::on_btnWavePlay_clicked()

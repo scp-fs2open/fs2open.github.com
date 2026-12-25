@@ -1072,6 +1072,30 @@ int audiostream_open( const char *filename, int type )
 //	
 // returns:	success => handle to identify streaming sound
 //				failure => -1
+bool audiostream_get_voice_info(const char* filename, sound::AudioFileProperties& props, size_t& size)
+{
+	SCP_string name = cf_localize_filename(filename, CF_TYPE_ANY, NUM_AUDIO_EXT, audio_ext_list);
+	const auto dot = name.rfind('.');
+	if (dot != SCP_string::npos) {
+		name.resize(dot);
+	}
+	if (name.empty() || name.length() >= MAX_FILENAME_LEN) {
+		return false;
+	}
+
+	const auto location = cf_find_file_location_ext(name.c_str(), NUM_AUDIO_EXT, audio_ext_list, CF_TYPE_ANY);
+	if (!location.found) {
+		return false;
+	}
+	size = location.size;
+
+	const auto file = openAudioFile(name.c_str(), false);
+	if (file != nullptr) {
+		props = file->getFileProperties();
+	}
+	return true;
+}
+
 int audiostream_open_mem( const uint8_t* snddata, size_t snd_len, int type )
 {
 	int i = audiostream_use_next_free(type);
