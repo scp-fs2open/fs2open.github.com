@@ -115,14 +115,6 @@ int main(int argc, char* argv[]) {
 	QCoreApplication::setOrganizationDomain("hard-light.net");
 	QCoreApplication::setApplicationName("qtFRED");
 
-#if defined(Q_OS_UNIX) && !defined(Q_OS_DARWIN)
-	// The viewport is a native window inside the main window, which KWin does not show on native Wayland
-	if (!qEnvironmentVariableIsSet("QT_QPA_PLATFORM") && qEnvironmentVariableIsSet("DISPLAY")
-		&& qgetenv("XDG_CURRENT_DESKTOP").contains("KDE")) {
-		qputenv("QT_QPA_PLATFORM", "xcb;wayland");
-	}
-#endif
-
 	QApplication app(argc, argv);
 	//QApplication::setAttribute(Qt::AA_DisableWindowContextHelpButton); //No longer needed set by default
 

@@ -100,18 +100,18 @@ surface as a raw `QWindow` and embeds it into the widget hierarchy via
 supports directly (`XReparentWindow`) but Wayland has no equivalent for — Qt's Wayland QPA plugin
 emulates it with `wl_subsurface`, and that emulation is a known source of bugs across
 Qt/compositor version combinations, up to and including the embedded surface never compositing
-into the visible window at all (i.e. exactly this symptom). The Vulkan renderer
-can crash at startup in the same session.
+into the visible window at all (i.e. exactly this symptom). qtFRED has no Wayland-specific
+handling anywhere in its code, so it hits this unmodified.
 
-On KDE, qtFRED therefore starts through XWayland (the X11 compatibility layer) when it is available and
-`QT_QPA_PLATFORM` is not set. Set that variable to `wayland` to use the native backend anyway. On another
-desktop with the same problem, set it to `xcb`:
+**Workaround**: force Qt to run through XWayland (the X11 compatibility layer nearly all Wayland
+compositors, including KWin, provide) instead of the native Wayland backend:
 
 ```
 QT_QPA_PLATFORM=xcb ./qtfred
 ```
 
-A real fix would mean replacing the `createWindowContainer`-based render surface with something
+This has been confirmed to fix the blank viewport. There is no code-level fix for this yet — a
+real fix would mean replacing the `createWindowContainer`-based render surface with something
 Wayland-native (e.g. a top-level `QWindow`/`QOpenGLWindow` instead of an embedded child window,
 or a `QOpenGLWidget`-based surface), which is a larger architectural change to qtFRED's rendering
 widget, not a quick patch.
