@@ -20,6 +20,9 @@ inline void set_text_if_changed(QLineEdit* edit, const QString& text)
 	}
 }
 
+/**
+ * @brief Sets the text of an editable list without disturbing it when it already shows that text
+ */
 inline void set_text_if_changed(QComboBox* combo, const QString& text)
 {
 	if (combo->currentText() != text) {
@@ -27,6 +30,10 @@ inline void set_text_if_changed(QComboBox* combo, const QString& text)
 	}
 }
 
+/**
+ * @brief Sets the text of a multi-line box without disturbing it when it already shows that text, and keeps the cursor
+ * where it was when the text does change
+ */
 inline void set_text_if_changed(QPlainTextEdit* edit, const QString& text)
 {
 	if (edit->toPlainText() != text) {

@@ -1029,6 +1029,15 @@ void ShipGoalsDlg::update_item(int item, int multi)
 			// return, but don't set the goal
 			return;
 
+		default:
+			break;
+	}
+
+	// each ship keeps its own order until one target is picked for all of them
+	if (multi && m_data[item] < 0)
+		return;
+
+	switch (mode) {
 		case AI_GOAL_WAYPOINTS:
 		case AI_GOAL_WAYPOINTS_ONCE:
 		case AI_GOAL_DISABLE_SHIP:
@@ -1046,6 +1055,9 @@ void ShipGoalsDlg::update_item(int item, int multi)
 			break;
 
 		case AI_GOAL_DESTROY_SUBSYSTEM:
+			if (multi && m_subsys[item] < 0)
+				return;
+
 			subsys = NULL;
 			if (!multi || (m_data[item] && (m_subsys[item] >= 0)))
 				subsys = (char *) m_subsys_box[item]->GetItemDataPtr(m_subsys[item]);
@@ -1082,6 +1094,9 @@ void ShipGoalsDlg::update_item(int item, int multi)
 			break;
 
 		case AI_GOAL_DOCK:
+			if (multi && (m_subsys[item] < 0 || m_dock2[item] < 0))
+				return;
+
 			docker = NULL;
 			if (!multi || (m_data[item] && (m_subsys[item] >= 0)))
 				docker = (char *) m_subsys_box[item] -> GetItemDataPtr(m_subsys[item]);

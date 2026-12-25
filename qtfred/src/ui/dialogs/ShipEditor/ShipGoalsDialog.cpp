@@ -257,8 +257,8 @@ void ShipGoalsDialog::updateUi()
 							t = TYPE_PLAYER;
 
 						Assert(inst >= 0 && inst < MAX_SHIPS);
-						// remove all marked ships from list
-						if (ptr->flags[Object::Object_Flags::Marked]) {
+						// when editing several ships, remove all marked ships from list
+						if (_model->getGoal() == nullptr && ptr->flags[Object::Object_Flags::Marked]) {
 							inst = -1;
 						}
 

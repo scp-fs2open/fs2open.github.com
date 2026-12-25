@@ -612,7 +612,7 @@ void EditorViewport::level_object(matrix* orient) {
 
 vec3d EditorViewport::selectionMidpoint(int cur_object_index) const
 {
-	vec3d center;
+	vec3d center = ZERO_VECTOR;
 	float radius;
 
 	if (camera.getOrbitSelectionMidpoint() && editor->getNumMarked() > 1 && get_object_bounds(true, &center, &radius)) {

@@ -22,7 +22,8 @@ MusicComboWidget::MusicComboWidget(QWidget* parent)
 
 	// Populate combo: "None" first, then all Spooled_music entries.
 	// Item data stores the Spooled_music index (-1 for None).
-	_comboBox->addItem(tr("None"), -1);
+	// Not translated, because the text is saved and the mission file uses "None".
+	_comboBox->addItem(QStringLiteral("None"), -1);
 	for (int i = 0; i < static_cast<int>(Spooled_music.size()); ++i) {
 		_comboBox->addItem(QString::fromStdString(Spooled_music[i].name), i);
 	}
@@ -46,8 +47,7 @@ int MusicComboWidget::currentMusicIndex() const
 {
 	if (_comboBox->isEditable()) {
 		// typing doesn't change the current item
-		const int pos = _comboBox->findText(_comboBox->currentText(), Qt::MatchFixedString);
-		return pos >= 0 ? _comboBox->itemData(pos).toInt() : -1;
+		return event_music_get_spooled_music_index(_comboBox->currentText().toUtf8().constData());
 	}
 	return _comboBox->currentData().value<int>();
 }

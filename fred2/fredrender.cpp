@@ -1260,7 +1260,7 @@ void move_mouse(int btn, int mdx, int mdy) {
 
 vec3d selection_midpoint()
 {
-	vec3d center;
+	vec3d center = ZERO_VECTOR;
 	float radius;
 
 	if (Orbit_selection_midpoint && Marked > 1 && get_object_bounds(true, &center, &radius)) {
