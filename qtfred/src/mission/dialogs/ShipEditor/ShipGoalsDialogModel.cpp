@@ -139,10 +139,8 @@ void ShipGoalsDialogModel::updateItem(int item)
 
 	if (!_multiEdit || _priority[item] >= 0)
 		_goalp[item].priority = _priority[item];
-
-	// each ship keeps its own order until one target is picked for all of them
-	if (_multiEdit && _object[item] == MIXED_TARGETS)
-		return;
+	else if (_goalp[item].priority < 0)
+		_goalp[item].priority = 50; // what the window shows for an empty slot
 
 	mode = getFirstModeFromComboBox(item);
 	switch (mode) {
@@ -162,6 +160,15 @@ void ShipGoalsDialogModel::updateItem(int item)
 		// return, but don't set the goal
 		return;
 
+	default:
+		break;
+	}
+
+	// each ship keeps its own order until one target is picked for all of them
+	if (_multiEdit && (_object[item] == MIXED_TARGETS || _object[item] == -1))
+		return;
+
+	switch (mode) {
 	case AI_GOAL_WAYPOINTS:
 	case AI_GOAL_WAYPOINTS_ONCE:
 	case AI_GOAL_DISABLE_SHIP:

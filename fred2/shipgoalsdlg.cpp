@@ -85,6 +85,29 @@ void ShipGoalsDlg::DoDataExchange(CDataExchange* pDX)
 	DDX_CBIndex(pDX, IDC_OBJECT9, m_object[8]);
 	DDX_CBIndex(pDX, IDC_OBJECT10, m_object[9]);
 
+	// when editing several ships, -1 stands for a mixed priority
+	const int min_priority = goalp ? 0 : -1;
+	DDX_Text(pDX, IDC_PRIORITY1, m_priority[0]);
+	DDV_MinMaxInt(pDX, m_priority[0], min_priority, MAX_EDITOR_GOAL_PRIORITY);
+	DDX_Text(pDX, IDC_PRIORITY2, m_priority[1]);
+	DDV_MinMaxInt(pDX, m_priority[1], min_priority, MAX_EDITOR_GOAL_PRIORITY);
+	DDX_Text(pDX, IDC_PRIORITY3, m_priority[2]);
+	DDV_MinMaxInt(pDX, m_priority[2], min_priority, MAX_EDITOR_GOAL_PRIORITY);
+	DDX_Text(pDX, IDC_PRIORITY4, m_priority[3]);
+	DDV_MinMaxInt(pDX, m_priority[3], min_priority, MAX_EDITOR_GOAL_PRIORITY);
+	DDX_Text(pDX, IDC_PRIORITY5, m_priority[4]);
+	DDV_MinMaxInt(pDX, m_priority[4], min_priority, MAX_EDITOR_GOAL_PRIORITY);
+	DDX_Text(pDX, IDC_PRIORITY6, m_priority[5]);
+	DDV_MinMaxInt(pDX, m_priority[5], min_priority, MAX_EDITOR_GOAL_PRIORITY);
+	DDX_Text(pDX, IDC_PRIORITY7, m_priority[6]);
+	DDV_MinMaxInt(pDX, m_priority[6], min_priority, MAX_EDITOR_GOAL_PRIORITY);
+	DDX_Text(pDX, IDC_PRIORITY8, m_priority[7]);
+	DDV_MinMaxInt(pDX, m_priority[7], min_priority, MAX_EDITOR_GOAL_PRIORITY);
+	DDX_Text(pDX, IDC_PRIORITY9, m_priority[8]);
+	DDV_MinMaxInt(pDX, m_priority[8], min_priority, MAX_EDITOR_GOAL_PRIORITY);
+	DDX_Text(pDX, IDC_PRIORITY10, m_priority[9]);
+	DDV_MinMaxInt(pDX, m_priority[9], min_priority, MAX_EDITOR_GOAL_PRIORITY);
+
 	DDX_CBIndex(pDX, IDC_SUBSYSTEM1, m_subsys[0]);
 	DDX_CBIndex(pDX, IDC_SUBSYSTEM2, m_subsys[1]);
 	DDX_CBIndex(pDX, IDC_SUBSYSTEM3, m_subsys[2]);
@@ -106,28 +129,6 @@ void ShipGoalsDlg::DoDataExchange(CDataExchange* pDX)
 	DDX_CBIndex(pDX, IDC_DOCK8, m_dock2[7]);
 	DDX_CBIndex(pDX, IDC_DOCK9, m_dock2[8]);
 	DDX_CBIndex(pDX, IDC_DOCK10, m_dock2[9]);
-
-	// last, because a mixed priority fails the range check and nothing after it is read
-	DDX_Text(pDX, IDC_PRIORITY1, m_priority[0]);
-	DDV_MinMaxInt(pDX, m_priority[0], 0, MAX_EDITOR_GOAL_PRIORITY);
-	DDX_Text(pDX, IDC_PRIORITY2, m_priority[1]);
-	DDV_MinMaxInt(pDX, m_priority[1], 0, MAX_EDITOR_GOAL_PRIORITY);
-	DDX_Text(pDX, IDC_PRIORITY3, m_priority[2]);
-	DDV_MinMaxInt(pDX, m_priority[2], 0, MAX_EDITOR_GOAL_PRIORITY);
-	DDX_Text(pDX, IDC_PRIORITY4, m_priority[3]);
-	DDV_MinMaxInt(pDX, m_priority[3], 0, MAX_EDITOR_GOAL_PRIORITY);
-	DDX_Text(pDX, IDC_PRIORITY5, m_priority[4]);
-	DDV_MinMaxInt(pDX, m_priority[4], 0, MAX_EDITOR_GOAL_PRIORITY);
-	DDX_Text(pDX, IDC_PRIORITY6, m_priority[5]);
-	DDV_MinMaxInt(pDX, m_priority[5], 0, MAX_EDITOR_GOAL_PRIORITY);
-	DDX_Text(pDX, IDC_PRIORITY7, m_priority[6]);
-	DDV_MinMaxInt(pDX, m_priority[6], 0, MAX_EDITOR_GOAL_PRIORITY);
-	DDX_Text(pDX, IDC_PRIORITY8, m_priority[7]);
-	DDV_MinMaxInt(pDX, m_priority[7], 0, MAX_EDITOR_GOAL_PRIORITY);
-	DDX_Text(pDX, IDC_PRIORITY9, m_priority[8]);
-	DDV_MinMaxInt(pDX, m_priority[8], 0, MAX_EDITOR_GOAL_PRIORITY);
-	DDX_Text(pDX, IDC_PRIORITY10, m_priority[9]);
-	DDV_MinMaxInt(pDX, m_priority[9], 0, MAX_EDITOR_GOAL_PRIORITY);
 }
 
 BEGIN_MESSAGE_MAP(ShipGoalsDlg, CDialog)
@@ -971,6 +972,9 @@ void ShipGoalsDlg::update()
 
 			ptr = GET_NEXT(ptr);
 		}
+
+		// closing the window checks the priorities again
+		goalp = NULL;
 	}
 }
 
@@ -1008,6 +1012,8 @@ void ShipGoalsDlg::update_item(int item, int multi)
 
 	if (!multi || m_priority[item] >= 0)
 		goalp[item].priority = m_priority[item];
+	else if (goalp[item].priority < 0)
+		goalp[item].priority = 50;	// what the window shows for an empty slot
 
 	if (m_behavior[item] < 0)
 		return;
@@ -1211,7 +1217,8 @@ void ShipGoalsDlg::OnOK()
 {
 	int i;
 
-	UpdateData(TRUE);
+	if (!UpdateData(TRUE))
+		return;
 
 	for (i=0; i<ED_MAX_GOALS; i++) {
 		auto mode = get_first_mode_from_combo_box(i);
