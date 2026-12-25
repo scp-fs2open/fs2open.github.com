@@ -1,0 +1,7 @@
+$Diffuse:
+	+Color: ( 1.0, 0.0, 0.0 )
+	+Curve: NoSuchCurve
+$Glow:
+	+Color: ( 0.0, 1.0, 0.0 )
+	+Curve: EaseInQuad
+	+Duration: 0

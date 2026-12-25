@@ -191,22 +191,29 @@ inline const SCP_string& model_texture_longest_suffix() {
 #define MAX_REPLACEMENT_TEXTURES MAX_MODEL_TEXTURES * TM_NUM_TYPES
 
 // A scalar that changes with time. A texture slot uses it to scale its contribution when the model is drawn.
+// The value comes from a pattern or from a curve of curves.tbl, but not from both.
 // The pattern is a lightstyle as in Quake: each letter is one step, from 'a' (0) to 'z' (25/12), and 'm' is 1.
 // The pattern plays fps letters each second. Then it repeats, or, if loop is false, it holds its last letter.
-// An empty pattern gives the constant value 1.
+// The curve goes from x = 0 to its last keyframe in the time "duration". Then it repeats, or it holds its last value.
+// A scalar without a pattern and without a curve gives the constant value 1.
 struct texture_scalar {
 	static constexpr float DEFAULT_FPS = 60.0f;
 
 	SCP_string pattern;			// only the letters a to z
 	float fps = DEFAULT_FPS;	// letters each second; the parser of the .mat file rejects zero or less
-	bool loop = true;			// if false, the pattern plays one time
-	bool autostart = true;		// if false, the pattern holds its first letter until a script or a sexp triggers it
+	int curve = -1;				// index into Curves, or -1
+	float duration = 1.0f;		// time in seconds from x = 0 to the last keyframe of the curve; the parser rejects zero or less
+	bool loop = true;			// if false, the pattern or the curve plays one time
+	bool autostart = true;		// if false, the scalar holds its first value until a script or a sexp triggers it
 
-	bool IsActive() const { return !pattern.empty(); }
+	bool IsCurve() const { return curve >= 0; }
+	bool IsActive() const { return IsCurve() || !pattern.empty(); }
 
 	// elapsed_ms is in milliseconds; triggered is true if a script or a sexp started the animation
 	float Evaluate(int elapsed_ms, bool triggered = false) const
 	{
+		if (IsCurve())
+			return EvaluateCurve((autostart || triggered) ? elapsed_ms : 0);
 		if (pattern.empty())
 			return 1.0f;
 		if (!autostart && !triggered)
@@ -218,6 +225,9 @@ struct texture_scalar {
 	}
 
 	static float LetterValue(char letter) { return (letter - 'a') / 12.0f; }
+
+private:
+	float EvaluateCurve(int elapsed_ms) const;
 };
 
 // Settings of the glow map of a texture. The defaults are the values that the model shader used before materials.

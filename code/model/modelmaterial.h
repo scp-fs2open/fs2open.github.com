@@ -10,7 +10,7 @@ struct texture_material_slot {
 	vec3d color = vmd_zero_vector; // red, green and blue in the range 0 to 1
 	float alpha = 1.0f;            // opacity of a color in the diffuse slot, 0 to 1
 	float gloss = 0.6f;            // gloss of a color in the reflectance slot, 0 to 1; the default of the model shader
-	texture_scalar scalar;         // optional change over time
+	texture_scalar scalar;         // optional change over time, from a pattern or from a curve of curves.tbl
 	texture_glow_params glow;      // only the glow slot uses it
 
 	bool empty() const { return file.empty() && !has_color; }
@@ -50,7 +50,7 @@ struct texture_material_change {
 	enum class Kind {
 		Map,    // use the image value.file; an empty name removes the map
 		Color,  // use value.color, with value.alpha in the diffuse slot or value.gloss in the reflectance slot
-		Scalar, // use value.scalar; an empty pattern removes the pattern
+		Scalar, // use value.scalar; an inactive scalar removes the pattern or the curve
 		Glow    // use value.glow; the slot is always the glow slot
 	};
 

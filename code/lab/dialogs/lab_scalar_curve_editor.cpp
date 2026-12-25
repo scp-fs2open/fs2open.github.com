@@ -2,6 +2,7 @@
 
 #include "imgui.h"
 #include "implot.h"
+#include "math/curve.h"
 
 #include <algorithm>
 #include <cmath>
@@ -63,7 +64,7 @@ void constrain_point(scalar_curve_state& state, int index)
 
 void init_from_scalar(scalar_curve_state& state, const texture_scalar& scalar)
 {
-	if (scalar.IsActive()) {
+	if (scalar.IsActive() && !scalar.IsCurve()) {
 		state.curve = scalar_curve::from_pattern(scalar.pattern, scalar.fps, scalar.loop);
 	} else {
 		state.curve = scalar_curve::make_preset(scalar_curve::Preset::Constant, 1.0f, texture_scalar::DEFAULT_FPS);
@@ -84,8 +85,11 @@ bool apply_snippet(scalar_curve_state& state, texture_scalar& scalar, const char
 	if (!scalar_curve::from_snippet(text, result, state.error))
 		return false;
 
-	state.curve = scalar_curve::from_pattern(result.pattern, result.fps, result.loop);
-	state.selected = -1;
+	// a curve of curves.tbl does not change the points of the pattern editor
+	if (!result.IsCurve()) {
+		state.curve = scalar_curve::from_pattern(result.pattern, result.fps, result.loop);
+		state.selected = -1;
+	}
 	scalar = result;
 	return true;
 }
@@ -229,12 +233,66 @@ bool build_point_editor(scalar_curve_state& state)
 	return changed;
 }
 
+// Inline curves of other tables have an internal name that starts with a semicolon. A .mat file cannot refer to them.
+bool curve_has_table_name(const Curve& curve)
+{
+	return !curve.name.empty() && curve.name[0] != ';';
+}
+
+// The first curve that a .mat file can refer to, or -1
+int first_table_curve()
+{
+	auto it = std::find_if(Curves.begin(), Curves.end(), curve_has_table_name);
+	return it != Curves.end() ? static_cast<int>(it - Curves.begin()) : -1;
+}
+
+// Show the controls for a curve of curves.tbl. Returns true if the user changed the scalar.
+bool build_table_curve_editor(texture_scalar& scalar)
+{
+	bool changed = false;
+
+	if (ImGui::BeginCombo("Curve", Curves[scalar.curve].name.c_str())) {
+		for (int i = 0; i < static_cast<int>(Curves.size()); i++) {
+			if (curve_has_table_name(Curves[i]) && ImGui::Selectable(Curves[i].name.c_str(), i == scalar.curve)) {
+				scalar.curve = i;
+				changed = true;
+			}
+		}
+		ImGui::EndCombo();
+	}
+
+	if (ImGui::DragFloat("Duration (seconds)", &scalar.duration, 0.01f, 0.01f, 3600.0f, "%.2f")) {
+		scalar.duration = std::max(scalar.duration, 0.01f);
+		changed = true;
+	}
+
+	changed |= ImGui::Checkbox("Loop", &scalar.loop);
+	ImGui::SameLine();
+	ImGui::TextDisabled(scalar.loop ? "(the curve repeats)" : "(the curve plays one time and holds its last value)");
+
+	changed |= ImGui::Checkbox("Autostart", &scalar.autostart);
+	ImGui::SameLine();
+	ImGui::TextDisabled(scalar.autostart ? "(the curve starts with the object or the material)" : "(the curve holds its first value until a trigger starts it)");
+
+	// one cycle of the curve; without the loop, the last sample shows the value at the end
+	texture_scalar cycle = scalar;
+	cycle.duration = 1.0f;
+	cycle.loop = false;
+	cycle.autostart = true;
+	float samples[CURVE_SAMPLES];
+	for (int i = 0; i < CURVE_SAMPLES; i++)
+		samples[i] = cycle.Evaluate(i * 1000 / (CURVE_SAMPLES - 1));
+	ImGui::PlotLines("##table_curve", samples, CURVE_SAMPLES, 0, nullptr, 0.0f, std::max(1.0f, *std::max_element(std::begin(samples), std::end(samples))), ImVec2(-1, 120));
+
+	return changed;
+}
+
 } // namespace
 
 bool build_scalar_curve_editor(const char* id, texture_scalar& scalar, scalar_curve_state& state)
 {
 	// a scalar that changed outside of the editor, for example by a reset, starts a new curve
-	if (!state.initialized || (scalar.IsActive() && (scalar.pattern != state.applied.pattern || scalar.fps != state.applied.fps || scalar.loop != state.applied.loop)))
+	if (!state.initialized || (scalar.IsActive() && (scalar.pattern != state.applied.pattern || scalar.fps != state.applied.fps || scalar.loop != state.applied.loop || scalar.curve != state.applied.curve)))
 		init_from_scalar(state, scalar);
 
 	ImGui::PushID(id);
@@ -242,16 +300,22 @@ bool build_scalar_curve_editor(const char* id, texture_scalar& scalar, scalar_cu
 	bool changed = false;
 	bool curve_changed = false;
 
-	bool active = scalar.IsActive();
-	if (ImGui::Checkbox("Animate", &active)) {
-		if (active)
+	// a scalar has a pattern or a curve of curves.tbl, but not both, so a new type removes the old value
+	enum { TYPE_NONE, TYPE_PATTERN, TYPE_CURVE };
+	const int table_curve = first_table_curve();
+	int type = scalar.IsCurve() ? TYPE_CURVE : (scalar.IsActive() ? TYPE_PATTERN : TYPE_NONE);
+	if (ImGui::Combo("Animation", &type, "None\0Pattern\0Curve from curves.tbl\0")) {
+		scalar = texture_scalar();
+		if (type == TYPE_PATTERN)
 			curve_changed = true;
-		else
-			scalar = texture_scalar();
+		else if (type == TYPE_CURVE)
+			scalar.curve = table_curve;
 		changed = true;
 	}
 
-	if (active) {
+	if (scalar.IsCurve()) {
+		changed |= build_table_curve_editor(scalar);
+	} else if (type == TYPE_PATTERN) {
 		// a new duration stretches the curve
 		float duration = curve.duration;
 		if (ImGui::DragFloat("Duration (seconds)", &duration, 0.01f, 1.0f / curve.fps, scalar_curve::MAX_STEPS / curve.fps, "%.2f")) {
