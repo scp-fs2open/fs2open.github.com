@@ -11,15 +11,13 @@ ShipSpecialStatsDialogModel::ShipSpecialStatsDialogModel(QObject* parent, Editor
 void ShipSpecialStatsDialogModel::initializeData()
 {
 	object* objp;
-	_numSelectedShips = 0;
-	_selectedShips.resize(MAX_SHIPS);
+	_selectedShips.clear();
 
 	objp = GET_FIRST(&obj_used_list);
 	while (objp != END_OF_LIST(&obj_used_list)) {
 		if ((objp->type == OBJ_START) || (objp->type == OBJ_SHIP)) {
 			if (objp->flags[Object::Object_Flags::Marked]) {
-				_selectedShips[_numSelectedShips] = objp->instance;
-				_numSelectedShips++;
+				_selectedShips.push_back(objp->instance);
 			}
 		}
 		objp = GET_NEXT(objp);
@@ -156,8 +154,8 @@ bool ShipSpecialStatsDialogModel::apply()
 					_viewport->dialogProvider->showButtonDialog(DialogType::Warning, "Invalid Entry", "Death roll time must be at least 2 milliseconds Setting this to 2 now",
 						{ DialogButton::Ok });
 				}
-				Ships[shipp].special_exp_deathroll_time = _duration;
 			}
+			Ships[shipp].special_exp_deathroll_time = _duration;
 		} else {
 			Ships[shipp].use_special_explosion = false;
 			Ships[shipp].special_exp_inner = -1;
@@ -202,7 +200,10 @@ bool ShipSpecialStatsDialogModel::getDeathRoll() const
 
 void ShipSpecialStatsDialogModel::setDeathRoll(bool deathRoll)
 {
-	modify(_deathRoll, deathRoll);
+	if (_deathRoll != deathRoll) {
+		modify(_duration, deathRoll ? 2 : 0);
+		modify(_deathRoll, deathRoll);
+	}
 }
 
 int ShipSpecialStatsDialogModel::getDamage() const

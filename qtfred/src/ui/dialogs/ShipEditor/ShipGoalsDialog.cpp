@@ -69,8 +69,7 @@ ShipGoalsDialog::ShipGoalsDialog(QWidget* parent, EditorViewport* viewport, bool
 			_model->setSubsys(i, datap);
 		});
 		connect(docks[i], QOverload<int>::of(&QComboBox::currentIndexChanged), [=](int index) {
-			int datap = docks[i]->itemData(index).value<int>();
-			_model->setDock(i, datap);
+			_model->setDock(i, index);
 		});
 		connect(priority[i], QOverload<int>::of(&QSpinBox::valueChanged), [=]() {
 			int datap = priority[i]->value();
@@ -154,11 +153,6 @@ void ShipGoalsDialog::updateUi()
 			subsys[i]->setEnabled(false);
 			docks[i]->setEnabled(false);
 			priority[i]->setEnabled(false);
-			SCP_string blank;
-			if (!_model->getSubsys(i).empty()) {
-				_model->setSubsys(i, blank);
-			}
-			_model->setDock(i, -1);
 		} else if ((mode == AI_GOAL_CHASE_ANY) || (mode == AI_GOAL_UNDOCK) || (mode == AI_GOAL_KEEP_SAFE_DISTANCE) ||
 				   (mode == AI_GOAL_PLAY_DEAD) || (mode == AI_GOAL_PLAY_DEAD_PERSISTENT) || (mode == AI_GOAL_WARP)) {
 			priority[i]->setEnabled(true);
@@ -208,13 +202,23 @@ void ShipGoalsDialog::updateUi()
 			default:
 				break;
 			}
-			// for goals that deal with ship classes
+			// for goals that deal with ship classes and types
 			switch (mode) {
 			case AI_GOAL_CHASE_SHIP_CLASS:
 				int j;
 				for (j = 0; j < ship_info_size(); j++) {
 					objects[i]->addItem(Ship_info[j].name, QVariant(int(j | TYPE_SHIP_CLASS)));
 					if (_model->getObject(i) == (j | TYPE_SHIP_CLASS))
+						objects[i]->setCurrentIndex(j);
+				}
+				priority[i]->setEnabled(true);
+				priority[i]->setValue(_model->getPriority(i));
+
+				break;
+			case AI_GOAL_CHASE_SHIP_TYPE:
+				for (j = 0; j < static_cast<int>(Ship_types.size()); j++) {
+					objects[i]->addItem(Ship_types[j].name, QVariant(int(j | TYPE_SHIP_TYPE)));
+					if (_model->getObject(i) == (j | TYPE_SHIP_TYPE))
 						objects[i]->setCurrentIndex(j);
 				}
 				priority[i]->setEnabled(true);
@@ -253,8 +257,8 @@ void ShipGoalsDialog::updateUi()
 							t = TYPE_PLAYER;
 
 						Assert(inst >= 0 && inst < MAX_SHIPS);
-						// remove all marked ships from list
-						if ((_model->getGoal() != nullptr) && (ptr->flags[Object::Object_Flags::Marked])) {
+						// when editing several ships, remove all marked ships from list
+						if (_model->getShip() < 0 && _model->getWing() < 0 && ptr->flags[Object::Object_Flags::Marked]) {
 							inst = -1;
 						}
 
@@ -303,6 +307,13 @@ void ShipGoalsDialog::updateUi()
 				break;
 			}
 
+			if (_model->getObject(i) == MIXED_TARGETS) {
+				objects[i]->setCurrentIndex(-1);
+				subsys[i]->setEnabled(false);
+				docks[i]->setEnabled(false);
+				continue;
+			}
+
 			// Commit the shown default target for new orders so they validate instead of erroring out.
 			if (_model->getObject(i) == -1 && objects[i]->count() > 0) {
 				_model->setObject(i, objects[i]->itemData(objects[i]->currentIndex()).value<int>());
@@ -326,6 +337,7 @@ void ShipGoalsDialog::updateUi()
 				}
 				if (subsysvalue.empty()) {
 					subsys[i]->setCurrentIndex(0);
+					_model->setSubsys(i, subsys[i]->currentText().toStdString());
 				} else {
 					subsys[i]->setCurrentIndex(subsys[i]->findData(subsysvalue.c_str()));
 				}
@@ -342,7 +354,12 @@ void ShipGoalsDialog::updateUi()
 				for (j = 0; unsigned(j) < docklist.size(); j++) {
 					subsys[i]->addItem(docklist[j].c_str(), QVariant(QString(docklist[j].c_str())));
 				}
-				subsys[i]->setCurrentIndex(subsys[i]->findData(subsysvalue.c_str()));
+				if (subsysvalue.empty()) {
+					subsys[i]->setCurrentIndex(0);
+					_model->setSubsys(i, subsys[i]->currentText().toStdString());
+				} else {
+					subsys[i]->setCurrentIndex(subsys[i]->findData(subsysvalue.c_str()));
+				}
 
 				docklist = _viewport->editor->get_docking_list(
 					Ship_info[Ships[_model->getObject(i) & DATA_MASK].ship_info_index].model_num);
@@ -351,6 +368,10 @@ void ShipGoalsDialog::updateUi()
 				docks[i]->clear();
 				for (j = 0; unsigned(j) < docklist.size(); j++) {
 					docks[i]->addItem(docklist[j].c_str(), QVariant(QString(docklist[j].c_str())));
+				}
+				if (subsysvalue.empty() && docks[i]->count() > 0) {
+					dockvalue = 0;
+					_model->setDock(i, dockvalue);
 				}
 				docks[i]->setCurrentIndex(dockvalue);
 				priority[i]->setEnabled(true);

@@ -82,6 +82,7 @@ ai_goal_list Ai_goal_list[] = {
 	{ "Attack",					AI_GOAL_CHASE_WING,			0 },	// duplicate needed because we can no longer use bitwise operators
 	{ "Attack any ship",		AI_GOAL_CHASE_ANY,			0 },
 	{ "Attack ship class",		AI_GOAL_CHASE_SHIP_CLASS,	0 },
+	{ "Attack ship type",		AI_GOAL_CHASE_SHIP_TYPE,	0 },
 	{ "Guard",					AI_GOAL_GUARD,				0 },
 	{ "Guard",					AI_GOAL_GUARD_WING,			0 },	// duplicate needed because we can no longer use bitwise operators
 	{ "Disable ship",			AI_GOAL_DISABLE_SHIP,		0 },
@@ -1244,6 +1245,15 @@ int Editor::reference_handler(const char* name, sexp_ref_type type, int obj) {
 
 			break;
 
+		case sexp_src::MISSION_CUTSCENE:
+			if (The_mission.cutscenes[n].filename[0] != '\0') {
+				sprintf(text, "mission cutscene \"%s\"", The_mission.cutscenes[n].filename);
+			} else {
+				sprintf(text, "mission cutscene #%d", n);
+			}
+
+			break;
+
 		case sexp_src::DEBRIEFING:
 			sprintf(text, "debriefing #%d", n);
 			break;
@@ -1320,12 +1330,14 @@ int Editor::reference_handler(const char* name, sexp_ref_type type, int obj) {
 
 	n = find_item_with_string(Reinforcements, &reinforcements::name, name);
 	if (n >= 0) {
-		sprintf(msg, "Ship \"%s\" is a reinforcement unit.\n"
-			"Do you want to delete it anyway?", name);
+		sprintf(msg, "%s is a reinforcement unit.\n"
+			"Do you want to delete it anyway?", type_name);
 
-		_lastActiveViewport->dialogProvider->showButtonDialog(DialogType::Error, "Error", msg, { DialogButton::Ok });
-		r = 0; // TODO: Make this a Yes/No choice once we have a generic dialog interface
-		if (r == 0) {
+		auto button = _lastActiveViewport->dialogProvider->showButtonDialog(DialogType::Warning,
+			"Warning",
+			msg,
+			{ DialogButton::Yes, DialogButton::No });
+		if (button != DialogButton::Yes) {
 			if (obj >= 0) {
 				unmarkObject(obj);
 			}
@@ -1745,12 +1757,16 @@ void Editor::select_adjacent_object(bool forward)
 		return;
 	}
 
-	// Skip the locked objects. Like a click in the viewport, this command does not select them.
+	// Skip the locked and hidden objects. Like a click in the viewport, this command does not select them.
+	const auto skipped = [this](const object* objp) {
+		return objp->flags[Object::Object_Flags::Locked_from_editing] ||
+			std::none_of(_viewports.begin(), _viewports.end(), [objp](const auto& viewport) { return viewport->isObjectShown(objp); });
+	};
 	const object* start = ptr;
-	while (ptr->flags[Object::Object_Flags::Locked_from_editing]) {
+	while (skipped(ptr)) {
 		ptr = step(ptr);
 		if (ptr == start)
-			return;  // all objects are locked
+			return;  // all objects are locked or hidden
 	}
 
 	if (getNumMarked())

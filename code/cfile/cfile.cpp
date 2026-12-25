@@ -539,7 +539,7 @@ void cf_attrib(const char *filename, int set, int clear, int dir_type)
 		fclose(fp);
 
 		DWORD z = GetFileAttributes(longname.c_str());
-		SetFileAttributes(longname.c_str(), z | (set & ~clear));
+		SetFileAttributes(longname.c_str(), (z | set) & ~clear);
 	}
 
 }

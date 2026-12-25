@@ -196,6 +196,14 @@ void CampaignEditorDialogModel::parseBranchesFromFormula(CampaignMissionData& mi
 		int action_sexp = CADR(CAR(branch_sexp));
 		if (!stricmp(CTEXT(action_sexp), "next-mission")) {
 			new_branch.next_mission_name = CTEXT(CDR(action_sexp));
+
+			// The game ignores case here, but this editor compares the names exactly
+			for (const auto& candidate : Campaign.missions) {
+				if (lcase_equal(new_branch.next_mission_name, candidate.name)) {
+					new_branch.next_mission_name = candidate.name;
+					break;
+				}
+			}
 		} else {
 			// This is an "end-of-campaign" branch, so the name is empty.
 			new_branch.next_mission_name = "";
@@ -269,7 +277,7 @@ void CampaignEditorDialogModel::loadAvailableMissions()
 	cf_get_file_list(all_files, CF_TYPE_MISSIONS, search_pattern.c_str(), CF_SORT_NAME);
 
 	// Get missions already in the campaign
-	std::unordered_set<SCP_string> active_missions;
+	std::set<SCP_string, SCP_string_lcase_less_than> active_missions;
 	for (const auto& mission_data : m_missions) {
 		active_missions.insert(mission_data.filename);
 	}
@@ -557,7 +565,7 @@ bool CampaignEditorDialogModel::checkValidity()
 	}
 
 	// Duplicate Mission Names
-	std::unordered_set<SCP_string> mission_names;
+	std::set<SCP_string, SCP_string_lcase_less_than> mission_names;
 	for (const auto& mission : m_missions) {
 		if (!mission_names.insert(mission.filename).second) {
 			error_message += "Mission \"" + mission.filename + "\" is included more than once in the campaign.\n";
@@ -822,7 +830,7 @@ void CampaignEditorDialogModel::addMission(const SCP_string& filename, int level
 {
 	// Check that the mission isn't already in the campaign.
 	for (const auto& mission : m_missions) {
-		if (mission.filename == filename) {
+		if (lcase_equal(mission.filename, filename)) {
 			// Mission is already in the campaign; do nothing.
 			return;
 		}
@@ -857,7 +865,15 @@ void CampaignEditorDialogModel::removeMission(int mission_index)
 	// Check if this is the last mission being removed.
 	const bool was_last_mission = (m_missions.size() == 1);
 
+	const SCP_string removed_filename = m_missions[mission_index].filename;
 	m_missions.erase(m_missions.begin() + mission_index);
+
+	for (auto& mission : m_missions) {
+		auto& branches = mission.branches;
+		branches.erase(std::remove_if(branches.begin(), branches.end(),
+			[&removed_filename](const CampaignBranchData& branch) { return branch.next_mission_name == removed_filename; }),
+			branches.end());
+	}
 
 	// If the last mission was removed from a multiplayer campaign, reset the player count.
 	if (was_last_mission && m_campaign_type != CAMPAIGN_TYPE_SINGLE) {
