@@ -8590,6 +8590,22 @@ void weapon_do_area_effect(object *wobjp, const shockwave_create_info *sci, cons
 	}	// end for
 }
 
+float weapon_invulnerable_time_left(const object *weapon_objp)
+{
+	const weapon *wp = &Weapons[weapon_objp->instance];
+	const weapon_info *wip = &Weapon_info[wp->weapon_info_index];
+	const auto profile = The_mission.ai_profile();
+
+	// the erroneous extra time a bomb stays invulnerable without the fix
+	float extra_buggy_time = 0.0f;
+	if (!profile->flags[AI::Profile_Flags::Aspect_invulnerability_fix] && wip->is_locked_homing()) {
+		extra_buggy_time = (wip->lifetime * LOCKED_HOMING_EXTENDED_LIFE_FACTOR) - wip->lifetime;
+	}
+
+	const float time_alive = f2fl(Missiontime - wp->creation_time);
+	return profile->delay_bomb_arm_timer[Game_skill_level] - (time_alive - extra_buggy_time);
+}
+
 //	----------------------------------------------------------------------
 //	weapon_armed(weapon)
 //

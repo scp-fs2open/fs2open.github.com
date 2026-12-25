@@ -10402,7 +10402,8 @@ int num_ships_attacking(int target_objnum, bool skip_big_ships)
 		{
 			// a ship that is busy with a missile comes back to its old target
 			if (attacking_aip->target_objnum == target_objnum ||
-				(attacking_aip->intercept_missile_signature != -1 && attacking_aip->intercept_old_target_objnum == target_objnum))
+				(attacking_aip->intercept_missile_signature != -1 && attacking_aip->intercept_old_target_objnum == target_objnum &&
+					attacking_aip->intercept_old_target_signature == Objects[target_objnum].signature))
 			{
 				if ( ((Game_mode & GM_MULTIPLAYER) && (attacking_objp->flags[Object::Object_Flags::Player_ship]))
 					|| (attacking_aip->mode == AIM_CHASE) )
@@ -13782,21 +13783,29 @@ static bool ai_wants_to_intercept(const object *objp, const object *missile_objp
 	return static_randf(static_cast<int>(key >> 8)) < chance;
 }
 
-// Will the missile spend enough time in gun range before it gets to its victim?
+// Will the missile spend enough time in gun range before it gets to its victim?  A new missile can't be hit at first.
 static bool ai_can_intercept_in_time(const object *objp, const ai_info *aip, const object *missile_objp)
 {
-	const object *victim = Weapons[missile_objp->instance].homing_object;
+	const weapon *wp = &Weapons[missile_objp->instance];
+	const object *victim = wp->homing_object;
 	const float time_needed = INTERCEPT_MIN_FIRE_TIME + (victim == objp ? INTERCEPT_EVADE_TIME : 0.0f);
+
+	// The missile may still be speeding up
 	const float speed = vm_vec_mag_quick(&missile_objp->phys_info.vel);
+	const float top_speed = std::max(speed, wp->weapon_max_vel);
+	const float speedup_time = std::max(0.0f, Weapon_info[wp->weapon_info_index].acceleration_time - f2fl(Missiontime - wp->creation_time));
+	const float time_left = vm_vec_dist_quick(&missile_objp->pos, &victim->pos) / top_speed +
+		0.5f * speedup_time * (1.0f - speed / top_speed);
+
 	const ship_weapon *swp = &Ships[objp->instance].weapons;
-	const float range = ai_primary_firing_range(&Weapon_info[swp->primary_bank_weapons[swp->current_primary_bank]], aip, speed);
+	const float range = ai_primary_firing_range(&Weapon_info[swp->primary_bank_weapons[swp->current_primary_bank]], aip, top_speed);
 
 	vec3d to_missile;
 	const float dist = vm_vec_normalized_dir(&to_missile, &missile_objp->pos, &objp->pos);
 
-	return range - vm_vec_dist_quick(&victim->pos, &objp->pos) > speed * time_needed &&
-		vm_vec_dist_quick(&missile_objp->pos, &victim->pos) > speed * time_needed &&
-		dist < range + speed * INTERCEPT_TURN_TIME &&
+	return range - vm_vec_dist_quick(&victim->pos, &objp->pos) > top_speed * time_needed &&
+		time_left > time_needed && time_left - weapon_invulnerable_time_left(missile_objp) > INTERCEPT_EVADE_TIME &&
+		dist < range + top_speed * INTERCEPT_TURN_TIME &&
 		vm_vec_dot(&to_missile, &objp->orient.vec.fvec) > 0.5f;
 }
 
@@ -16669,6 +16678,12 @@ void maybe_process_friendly_hit(object *objp_hitter, object *objp_hit, object *o
 void maybe_set_dynamic_chase(ai_info *aip, int hitter_objnum)
 {
 	Assert(Ship_info[Ships[aip->shipnum].ship_info_index].is_fighter_bomber());
+
+	// already fighting the hitter, only busy with a missile
+	if (aip->intercept_missile_signature != -1 && aip->intercept_old_target_objnum == hitter_objnum &&
+		aip->intercept_old_target_signature == Objects[hitter_objnum].signature) {
+		return;
+	}
 
 	bool fixed_limit = The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_max_attackers];
 
