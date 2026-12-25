@@ -121,7 +121,7 @@ Editor::Editor() : currentObject{ -1 }, Shield_sys_teams(Iff_info.size(), Global
 	// When a mission was loaded we need to notify everyone that the mission has changed
 	connect(this, &Editor::missionLoaded, this, [this](const std::string&) { missionChanged(); });
 
-	_autosaveDirectory = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/autosave/";
+	_autosaveDirectory = autosaveDirectoryPath();
 	QDir().mkpath(_autosaveDirectory);
 
 	_autosaveTimer = new QTimer(this);
@@ -148,22 +148,28 @@ void Editor::update() {
 	}
 }
 
-void Editor::maybeUseAutosave(std::string& filepath)
+QString Editor::autosaveDirectoryPath()
+{
+	return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/autosave/";
+}
+
+bool Editor::maybeUseAutosave(std::string& filepath)
 {
 	const QString qpath       = QString::fromStdString(filepath);
 	const QString basename    = QFileInfo(qpath).fileName();
-	const QString autosavePath = _autosaveDirectory + basename;
+	// cfile finds the file name after the native separator; Qt's AppData path uses '/' on Windows too
+	const QString autosavePath = QDir::toNativeSeparators(_autosaveDirectory + basename);
 
 	const QFileInfo autosaveInfo(autosavePath);
 	if (!autosaveInfo.exists())
-		return;
+		return false;
 
 	const QFileInfo originalInfo(qpath);
 	if (autosaveInfo.lastModified() <= originalInfo.lastModified())
-		return;
+		return false;
 
 	if (_lastActiveViewport == nullptr || _lastActiveViewport->dialogProvider == nullptr)
-		return;
+		return false;
 
 	const auto result = _lastActiveViewport->dialogProvider->showButtonDialog(
 		DialogType::Question,
@@ -171,9 +177,30 @@ void Editor::maybeUseAutosave(std::string& filepath)
 		"An autosave file for this mission is newer than the original. Load the autosave instead?",
 		{ DialogButton::Yes, DialogButton::No });
 
-	if (result == DialogButton::Yes) {
-		filepath = autosavePath.toStdString();
+	if (result != DialogButton::Yes)
+		return false;
+
+	// autosaves share one folder, so match $Created as FRED does; after the prompt, so No never parses the autosave
+	mission originalInfoMission;
+	mission autosaveInfoMission;
+	const char* problem = nullptr;
+	if (get_mission_info(autosavePath.toUtf8().constData(), &autosaveInfoMission, true, true) != 0) {
+		problem = "The autosave could not be read.";
+	} else if (get_mission_info(qpath.toUtf8().constData(), &originalInfoMission, true, true) == 0 &&
+			   strcmp(originalInfoMission.created, autosaveInfoMission.created) != 0) {
+		// an unreadable mission file has nothing to compare against, and recovering it is the point
+		problem = "The autosave belongs to a different mission with the same file name.";
 	}
+	if (problem != nullptr) {
+		_lastActiveViewport->dialogProvider->showButtonDialog(DialogType::Warning,
+			"Autosave Recovery",
+			SCP_string(problem) + " The mission file will be loaded instead.",
+			{ DialogButton::Ok });
+		return false;
+	}
+
+	filepath = autosavePath.toStdString();
+	return true;
 }
 
 void Editor::startAutosaveTimer(int intervalSeconds) {
