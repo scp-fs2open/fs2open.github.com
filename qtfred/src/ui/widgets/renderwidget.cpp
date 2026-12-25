@@ -36,7 +36,8 @@ RenderWindow::RenderWindow(RenderWidget* renderWidget) : QWindow((QWindow*) null
 	// QWidget::createWindowContainer() cannot be un-realized and rebuilt without losing the
 	// container's embedding, so this is the only place it can be decided. The QVulkanInstance is
 	// attached later (it does not exist yet -- this window is created before the renderer builds it)
-	// but still before create(), which is what actually matters.
+	// but still before create(). On Wayland it can come after create(), but before the VkSurfaceKHR
+	// (see QtGraphicsOperations::createViewport()).
 	setSurfaceType(fredUsingVulkanSurfaces() ? QWindow::VulkanSurface : QWindow::OpenGLSurface);
 }
 
