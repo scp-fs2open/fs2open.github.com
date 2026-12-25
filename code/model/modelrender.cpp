@@ -3382,6 +3382,20 @@ bool render_tech_model(tech_render_type model_type, int x1, int y1, int x2, int 
 				}
 			}
 		}
+	} else if (model_type == TECH_PROP && !Prop_info[class_idx].replacement_textures.empty()) {
+		// key the instance by prop class, since classes sharing a model may differ in replacement textures; the seed keeps
+		// it apart from a ship class's instance
+		const auto& pip = Prop_info[class_idx];
+		size_t class_hash = hash_fnv1a(SCP_string("prop"));
+		boost::hash_combine(class_hash, class_idx);
+
+		const auto cache_result = model_get_cached_ui_render_instance(model_num, &model_instance, class_hash);
+		if (cache_result == TriStateBool::TRUE_) {
+			modelinstance_apply_replacement_textures(model_get_instance(model_instance), pip.replacement_textures, {}, pip.name.c_str(), pip.name.c_str());
+		}
+		if (cache_result != TriStateBool::UNKNOWN_) {
+			render_info.set_replacement_textures(model_get_instance(model_instance)->texture_replace);
+		}
 	}
 
 	render_info.set_detail_level_lock(0);

@@ -5553,9 +5553,46 @@ int Fred_mission_save::save_props()
 					fout(" %s", p->fred_layer.c_str());
 				}
 
+				// see also check_for_26_3_data()
+				if (!p->replacement_textures.empty()) {
+					fso_comment_push(";;FSO 26.3.0;;");
+
+					if (optional_string_fred("$Texture Replace:", "$Name:"))
+						parse_comments();
+					else
+						fout_version("\n$Texture Replace:");
+
+					for (const auto& tr : p->replacement_textures) {
+						if (optional_string_fred("+old:", "$Name:"))
+							parse_comments();
+						else
+							fout_version("\n+old:");
+						fout(" %s", tr.old_texture);
+
+						if (optional_string_fred("+new:", "$Name:"))
+							parse_comments();
+						else
+							fout_version("\n+new:");
+						fout(" %s", tr.new_texture);
+					}
+
+					fso_comment_pop();
+				} else {
+					bypass_comment(";;FSO 26.3.0;; $Texture Replace:", "$Name:");
+				}
+
+				// a tagged line left behind by a removed entry would pass its version tag on to the next key
+				bypass_all_comments(";;FSO 26.3.0;; +old:", "$Name:");
+				bypass_all_comments(";;FSO 26.3.0;; +new:", "$Name:");
+
 				fso_comment_pop();
 			}
 		}
+	}
+
+	// lines of props not written above (deleted, or skipped by this format) are left here
+	for (const char* comment : {";;FSO 26.3.0;; $Texture Replace:", ";;FSO 26.3.0;; +old:", ";;FSO 26.3.0;; +new:"}) {
+		bypass_all_comments(comment, "#Events");
 	}
 
 	fso_comment_pop(true);
