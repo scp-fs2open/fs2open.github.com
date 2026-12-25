@@ -556,19 +556,20 @@ void campaign_tree_view::OnLButtonDown(UINT nFlags, CPoint point)
 			CString buffer;
 			box = (CEdit *) Campaign_tree_formp->GetDlgItem(IDC_MISSION_LOOP_DESC);
 			box->GetWindowText(buffer);
-			link_from.mission_branch_desc = (LPCTSTR)buffer;
+			lcl_fred_replace_stuff(buffer);
+			deconvert_multiline_string(link_from.mission_branch_desc, buffer);
 
 			// HACK!!  UPDATE mission loop/fork desc before changing selections
 			// save mission loop/fork desc
 			box = (CEdit *) Campaign_tree_formp->GetDlgItem(IDC_LOOP_BRIEF_ANIM);
 			box->GetWindowText(buffer);
-			link_from.mission_branch_brief_anim = (LPCTSTR)buffer;
+			deconvert_multiline_string(link_from.mission_branch_brief_anim, buffer);
 
 			// HACK!!  UPDATE mission loop/fork desc before changing selections
 			// save mission loop/fork desc
 			box = (CEdit *) Campaign_tree_formp->GetDlgItem(IDC_LOOP_BRIEF_SOUND);
 			box->GetWindowText(buffer);
-			link_from.mission_branch_brief_sound = (LPCTSTR)buffer;
+			deconvert_multiline_string(link_from.mission_branch_brief_sound, buffer);
 		}
 		Mission_dragging = Cur_campaign_mission = Cur_campaign_link = -1;
 		for (i = 0; i < sz2i(Campaign.missions.size()); i++)
