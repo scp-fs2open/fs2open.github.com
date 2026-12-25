@@ -2079,7 +2079,10 @@ bitmap * bm_lock(int handle, int bpp, uint flags, bool nodebug) {
 
 		return NULL;
 	}
-	
+
+	// Vulkan uploads in gr_bm_data and needs the lock flags to pick the format
+	be->used_flags = flags;
+
 	if (!gr_bm_data(handle, bmp)) {
 		// graphics subsystem failed, reset and return NULL
 		bm_unlock( handle );
@@ -2112,7 +2115,6 @@ bitmap * bm_lock(int handle, int bpp, uint flags, bool nodebug) {
 		// Mark all the bitmaps in this bitmap or animation as used for the usage tracker.
 		be->used_count++;
 #endif
-		be->used_flags = flags;
 	}
 
 	return bmp;
