@@ -22113,10 +22113,7 @@ void sexp_replace_texture(int n, bool skybox)
 				strcpy(replace.new_texture, new_name);
 				replace.from_table = false;
 
-				if (!stricmp(new_name, "invisible"))
-					replace.new_texture_id = REPLACE_WITH_INVISIBLE;
-				else
-					replace.new_texture_id = bm_load_either(new_name);
+				replace.new_texture_id = model_load_replacement_texture(new_name);
 
 				sexp_add_replacement_texture(pobjp, replace);
 			}
@@ -22154,10 +22151,7 @@ void sexp_replace_texture(int n, bool skybox)
 					strcpy(replace.new_texture, new_name);
 					replace.from_table = false;
 
-					if (!stricmp(new_name, "invisible"))
-						replace.new_texture_id = REPLACE_WITH_INVISIBLE;
-					else
-						replace.new_texture_id = bm_load_either(new_name);
+					replace.new_texture_id = model_load_replacement_texture(new_name);
 
 					sexp_add_replacement_texture(p_objp, replace);
 				}

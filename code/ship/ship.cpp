@@ -2671,38 +2671,7 @@ static void parse_ship_values(ship_info* sip, const bool is_template, const bool
 	// don't clear the vector because we could be parsing a TBM
 	if (optional_string("$Texture Replace:"))
 	{
-		texture_replace tr;
-		char *p;
-
-		tr.from_table = true;
-
-		while (optional_string("+old:"))
-		{
-			strcpy_s(tr.ship_name, sip->name);
-			tr.new_texture_id = -1;
-
-			stuff_string(tr.old_texture, F_NAME, MAX_FILENAME_LEN);
-			required_string("+new:");
-			stuff_string(tr.new_texture, F_NAME, MAX_FILENAME_LEN);
-
-			// get rid of extensions
-			p = strchr(tr.old_texture, '.');
-			if (p)
-			{
-				mprintf(("Extraneous extension found on replacement texture %s!\n", tr.old_texture));
-				*p = 0;
-			}
-			p = strchr(tr.new_texture, '.');
-			if (p)
-			{
-				mprintf(("Extraneous extension found on replacement texture %s!\n", tr.new_texture));
-				*p = 0;
-			}
-
-			// add it if we aren't over the limit
-			if (!add_replacement_texture(sip->replacement_textures, tr))
-				mprintf(("Too many replacement textures specified for ship '%s'!\n", sip->name));
-		}
+		parse_texture_replacements(sip->replacement_textures, sip->name, true);
 	}
 
 	// optional hud targeting model
@@ -6690,6 +6659,8 @@ void ship::clear()
 
 	base_texture_anim_timestamp = _timestamp();
 
+	replacement_textures.clear();
+
 	total_damage_received = 0.0f;
 	memset(&damage_ship, 0, MAX_DAMAGE_SLOTS * sizeof(float));
 	for(int i = 0; i < MAX_DAMAGE_SLOTS; i++)
@@ -6808,35 +6779,25 @@ const char* ship::get_display_name() const {
 	}
 }
 
-void ship::apply_replacement_textures(const SCP_vector<texture_replace> &replacements)
+void ship_apply_replacement_textures(ship* shipp, int ship_class)
 {
-	if (replacements.empty())
-		return;
+	const auto& sip = Ship_info[ship_class];
 
-	polymodel_instance* pmi = model_get_instance(model_instance_num);
-
-	pmi->texture_replace = std::make_shared<model_texture_replace>();
-
-	auto pm = model_get(Ship_info[ship_info_index].model_num);
-
-	// now fill them in
-	for (const auto& tr : replacements)
-	{
-		// look for textures
-		for (auto j = 0; j < pm->n_textures; j++)
-		{
-			texture_map *tmap = &pm->maps[j];
-
-			int tnum = tmap->FindOriginalTexture(tr.old_texture);
-			if (tnum > -1)
-				pmi->texture_replace->reference(j * TM_NUM_TYPES + tnum, tr.new_texture_id);
+	// the editors keep a ship's own entries in Fred_texture_replacements, which their dialogs edit
+	SCP_vector<texture_replace> editor_list;
+	if (Fred_running) {
+		for (const auto& tr : Fred_texture_replacements) {
+			if (!tr.from_table && !stricmp(tr.ship_name, shipp->ship_name)) {
+				editor_list.push_back(tr);
+			}
 		}
 	}
-}
 
-void ship::load_and_apply_replacement_textures(const SCP_vector<texture_replace> &replacements) const
-{
-	model_instance_load_replacement_textures(model_get_instance(model_instance_num), replacements);
+	modelinstance_apply_replacement_textures(model_get_instance(shipp->model_instance_num),
+		sip.replacement_textures,
+		Fred_running ? editor_list : shipp->replacement_textures,
+		sip.name,
+		shipp->ship_name);
 }
 
 void ship_weapon::clear() 
@@ -11186,6 +11147,11 @@ int ship_create(matrix* orient, vec3d* pos, int ship_type, const char* ship_name
 		strcpy_s(shipp->ship_name, ship_name);
 	}
 
+	// the class's replacement textures, as prop_create applies a prop's, so a ship made by a sexp, a script or an
+	// editor shows them too (needs the name, which the editors use to find a ship's own entries); a mission's ship
+	// gets its own entries applied on top in parse_create_object_sub()
+	ship_apply_replacement_textures(shipp, ship_type);
+
 	ship_set_default_weapons(shipp, sip);	//	Moved up here because ship_set requires that weapon info be valid.  MK, 4/28/98
 	ship_set(shipnum, objnum, ship_type);
 
@@ -11425,9 +11391,9 @@ static void ship_model_change(int n, int ship_type)
 		sp->cockpit_model_instance = -1;
 
 	// Goober5000 - deal with texture replacement by re-applying the same code we used during parsing
-	// wookieejedi - replacement textures are loaded in mission parse, so need to load any new textures here
 	// Lafiel - this now has to happen last, as the texture replacement stuff is stored in the pmi
-	sp->load_and_apply_replacement_textures(sip->replacement_textures);
+	// the new class's list, then the ship's own mission entries, which survive the class change as a prop's do
+	ship_apply_replacement_textures(sp, ship_type);
 }
 
 /**
@@ -19152,23 +19118,11 @@ void ship_page_in()
 	}
 
 	// page in replacement textures - Goober5000
-	for (i = 0; i < MAX_SHIPS; i++)
-	{
-		// is this a valid ship?
-		if (Ships[i].objnum >= 0)
-		{
-			polymodel_instance* pmi = object_get_model_instance(&Objects[Ships[i].objnum]);
-			// do we have any textures?
-			if (pmi->texture_replace != nullptr)
-			{
-				// page in replacement textures
-				for (const auto& texture : *pmi->texture_replace)
-				{
-					if (texture >= 0) {
-						bm_page_in_texture(texture);
-					}
-				}
-			}
+	// from each ship's final instance, so textures of a class it left before paging (the red-alert class restore)
+	// are not loaded; props do the same
+	for (i = 0; i < MAX_SHIPS; i++) {
+		if (Ships[i].objnum >= 0) {
+			modelinstance_page_in_replacement_textures(object_get_model_instance(&Objects[Ships[i].objnum]));
 		}
 	}
 
