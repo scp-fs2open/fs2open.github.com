@@ -266,6 +266,26 @@ ADE_VIRTVAR(RelativeThrottleAxisSecondaryInverted, l_Mouse, "boolean inverted", 
 	return AxisActionInverted_sub(JOY_REL_THROTTLE_AXIS, 1, L);
 }
 
+ADE_VIRTVAR(LateralThrustAxisPrimaryInverted, l_Mouse, "boolean inverted", "Gets or sets whether the lateral thrust axis action's primary binding is inverted", "boolean", "True/false")
+{
+	return AxisActionInverted_sub(JOY_LATERAL_THRUST_AXIS, 0, L);
+}
+
+ADE_VIRTVAR(LateralThrustAxisSecondaryInverted, l_Mouse, "boolean inverted", "Gets or sets whether the lateral thrust axis action's secondary binding is inverted", "boolean", "True/false")
+{
+	return AxisActionInverted_sub(JOY_LATERAL_THRUST_AXIS, 1, L);
+}
+
+ADE_VIRTVAR(VerticalThrustAxisPrimaryInverted, l_Mouse, "boolean inverted", "Gets or sets whether the vertical thrust axis action's primary binding is inverted", "boolean", "True/false")
+{
+	return AxisActionInverted_sub(JOY_VERTICAL_THRUST_AXIS, 0, L);
+}
+
+ADE_VIRTVAR(VerticalThrustAxisSecondaryInverted, l_Mouse, "boolean inverted", "Gets or sets whether the vertical thrust axis action's secondary binding is inverted", "boolean", "True/false")
+{
+	return AxisActionInverted_sub(JOY_VERTICAL_THRUST_AXIS, 1, L);
+}
+
 ADE_FUNC(AxisInverted, l_Mouse, "number cid, number axis, boolean inverted", "Gets or sets the given Joystick or Mouse axis inversion state.  Mouse cid = -1, Joystick cid = [0, 3].  Setting applies to every binding of the axis; getting returns the state of the first binding found", "boolean", "True/false")
 {
 	int joy = CID_NONE;

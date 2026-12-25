@@ -1075,6 +1075,8 @@ void game_level_close()
 		hud_escort_clear_all();
 		common_select_level_close();	// usually already done on the state change, but not under a scripted UI
 		model_instance_free_all();
+		model_reset_all_textures();		// script changes to model textures last only for the mission
+		bm_flush_deferred_releases();
 		batch_render_close();
 
 		// be sure to not only reset the time but the lock as well
@@ -1176,6 +1178,7 @@ void game_level_init()
 
 	obj_init();						// Must be inited before the other systems
 	model_instance_free_all();
+	model_reset_all_textures();		// drop script changes to model textures made outside a mission, or in On Mission End
 
 	if ( !(Game_mode & GM_STANDALONE_SERVER) ) {
 		model_page_in_start();		// mark any existing models as unused but don't unload them yet
@@ -7659,8 +7662,6 @@ void Time_model( int modelnum )
 		//If it's not appropriate, use cam_get_current()
 		g3_set_view_matrix( &eye_pos, &eye_orient, VIEWER_ZOOM_DEFAULT );	
 
-		model_clear_instance( modelnum );
-
 		model_render_params render_info;
 		render_info.set_detail_level_lock(0);
 		model_render_immediate( &render_info, modelnum, &model_orient, &model_pos );	//|MR_NO_POLYS );
@@ -8326,6 +8327,7 @@ int main(int argc, char *argv[])
 							   "Copyright 1999 Volition, Inc. & Copyright 2002-2026 The Source Code Project.");
 
 	crashdump::installCrashHandler();
+	memory::install_new_handler();
 
 #ifdef WIN32
 #ifndef __MINGW32__

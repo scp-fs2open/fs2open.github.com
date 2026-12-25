@@ -37,6 +37,7 @@
 #include "sound/fsspeech.h"
 #include "ui/ui.h"
 #include "ui/uidefs.h"
+#include "utils/unicode.h"
 #include "weapon/weapon.h"
 
 
@@ -426,7 +427,7 @@ void techroom_render_desc(int xo, int yo, int ho)
 
 		len = Text_line_size[z];
 		if (len > MAX_TEXT_LINE_LEN){
-			len = MAX_TEXT_LINE_LEN;
+			len = static_cast<int>(unicode::truncation_length(Text_lines[z], MAX_TEXT_LINE_LEN));
 		}
 
 		strncpy(line, Text_lines[z], len);
@@ -592,7 +593,6 @@ void techroom_ships_render(float frametime)
 
 	Glowpoint_use_depth_buffer = false;
 
-	model_clear_instance(Techroom_modelnum);
 	render_info.set_detail_level_lock(0);
 
 	int model_instance = -1;

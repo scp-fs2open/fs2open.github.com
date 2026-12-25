@@ -2356,7 +2356,7 @@ void multi_start_game_init(bool API_Access)
 	// if starting a netgame, set the name of the game and any other options that are appropriate
 	if ( Cmdline_start_netgame ) {
 		if ( Cmdline_game_name != NULL ) {
-			strcpy_s( Multi_sg_netgame->name, Cmdline_game_name );
+			SCP_truncate_copy(Multi_sg_netgame->name, Cmdline_game_name, MAX_GAMENAME_LEN - 1);
 			if (!API_Access) {
 				Multi_sg_game_name.set_text(Multi_sg_netgame->name);
 			}
@@ -2370,7 +2370,7 @@ void multi_start_game_init(bool API_Access)
 			Multi_sg_netgame->mode = NG_MODE_RESTRICTED;
 		} else if ( Cmdline_game_password != NULL ) {
 			Multi_sg_netgame->mode = NG_MODE_PASSWORD;
-			strcpy_s(Multi_sg_netgame->passwd, Cmdline_game_password);
+			SCP_truncate_copy(Multi_sg_netgame->passwd, Cmdline_game_password, MAX_PASSWD_LEN - 1);
 			if (!API_Access) {
 				Multi_sg_game_passwd.set_text(Multi_sg_netgame->passwd);
 			}
@@ -4732,7 +4732,7 @@ void multi_create_list_set_item(int abs_index, int mode) {
 	netgame_info* ng;
 	multi_create_info* mcip = NULL;
 
-	char* campaign_desc = nullptr;
+	SCP_string campaign_desc;
 
 	// if not on the standalone server
 	if (Net_player->flags & NETINFO_FLAG_AM_MASTER) {
@@ -4793,8 +4793,7 @@ void multi_create_list_set_item(int abs_index, int mode) {
 			ng->max_players = mission_parse_get_multi_mission_info(ng->mission_name);
 
 			Assert(ng->max_players > 0);
-			strncpy(ng->title, The_mission.name.c_str(), NAME_LENGTH);
-			ng->title[NAME_LENGTH] = '\0';
+			SCP_truncate_copy(ng->title, The_mission.name);
 
 			// set the information area text
 			Multi_netgame_common_description = The_mission.mission_desc;
@@ -4824,7 +4823,7 @@ void multi_create_list_set_item(int abs_index, int mode) {
 		}
 		break;
 	case MULTI_CREATE_SHOW_CAMPAIGNS:
-		char* first_mission = nullptr;
+		SCP_string first_mission;
 		mission* mp = &The_mission;
 
 		// if not on the standalone server
@@ -4851,7 +4850,7 @@ void multi_create_list_set_item(int abs_index, int mode) {
 			// Cyborg17 - Now that we can have both descriptions, markers in the text are helpful.
 			Multi_netgame_common_description = PRE_CAMPAIGN_DESC;
 
-			if (campaign_desc) {
+			if (!campaign_desc.empty()) {
 				Multi_netgame_common_description += campaign_desc;
 			} else {
 				Multi_netgame_common_description += "No description available.";
@@ -4860,7 +4859,7 @@ void multi_create_list_set_item(int abs_index, int mode) {
 			Multi_netgame_common_description += DOUBLE_NEW_LINE;
 			Multi_netgame_common_description += PRE_MISSION_DESC;
 
-			int rc = get_mission_info(first_mission, mp, true);
+			int rc = get_mission_info(first_mission.c_str(), mp, true);
 
 			if (!rc && strlen(mp->mission_desc)) {
 				Multi_netgame_common_description += mp->mission_desc;
@@ -4869,15 +4868,6 @@ void multi_create_list_set_item(int abs_index, int mode) {
 			}
 
 			multi_common_set_text(Multi_netgame_common_description.c_str());
-
-			// free the malloc'ed strings from mission_campaign_get_info()
-			if (campaign_desc != nullptr) {
-				vm_free(campaign_desc);
-			}
-
-			if (first_mission != nullptr) {
-				vm_free(first_mission);
-			}
 
 			// standalones should now be able to request the info.
 		} else {

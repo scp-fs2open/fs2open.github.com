@@ -2,6 +2,11 @@ name: Check a pull request
 
 on: [pull_request]
 
+# a new push to a PR cancels the run for its previous commit
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   build_linux:
     strategy:
@@ -155,7 +160,8 @@ jobs:
       - name: ccache
         uses: hendrikmuhs/ccache-action@v1.2.23
         with:
-          key: ${{ runner.os }}-${{ matrix.configuration }}-${{ matrix.compiler }}-${{ matrix.arch }}
+          # This key must match the key of the Mac job in cache-master.yaml
+          key: ${{ runner.os }}-${{ matrix.configuration }}-${{ matrix.arch }}
           save: false # Caches are created by a separate job and only restored for PRs
       - name: Configure ccache
         run: ccache --set-config=sloppiness=pch_defines,time_macros

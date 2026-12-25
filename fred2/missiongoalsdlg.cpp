@@ -379,11 +379,8 @@ void CMissionGoalsDlg::OnButtonOk()
 	// invalidate all sexp references to deleted goals.
 	for (const auto &goal: Mission_goals) {
 		if (!goal.satisfied) {
-			SCP_string buf = "<" + goal.name + ">";
-
 			// force it to not be too long
-			if (SCP_truncate(buf, NAME_LENGTH - 1))
-				buf.back() = '>';
+			SCP_string buf = "<" + SCP_truncate_copy(goal.name, NAME_LENGTH - 3) + ">";
 
 			names.emplace_back(goal.name, buf);
 		}

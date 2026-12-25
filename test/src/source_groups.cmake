@@ -31,6 +31,12 @@ add_file_folder("ControlConfig"
     controlconfig/test_bindings.cpp
 )
 
+if (FSO_BUILD_WITH_FFMPEG)
+    add_file_folder("Cutscene"
+        cutscene/test_subtitle_decoder.cpp
+    )
+endif()
+
 add_file_folder("Globalincs"
     globalincs/test_flagset.cpp
     globalincs/test_polymorphic.cpp
@@ -93,6 +99,8 @@ add_file_folder("model"
 
 add_file_folder("network"
     network/test_multi_lua.cpp
+    network/test_multi_obj.cpp
+    network/test_multi_sexp.cpp
     network/test_multiutil.cpp
     network/test_psnet2.cpp
 )
@@ -166,6 +174,7 @@ add_file_folder("Tracing"
 add_file_folder("Utils"
     utils/HeapAllocatorTest.cpp
     utils/test_encoding.cpp
+    utils/test_unicode.cpp
 )
 
 add_file_folder("Weapon"

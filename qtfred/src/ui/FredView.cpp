@@ -2,6 +2,7 @@
 #include "ui_FredView.h"
 
 #include <ui/util/default_dir.h>
+#include <utils/finally.h>
 
 #include <QDir>
 #include <QFileDialog>
@@ -11,6 +12,11 @@
 #include <QMessageBox>
 #include <QDebug>
 #include <QKeyEvent>
+#include <QAbstractButton>
+#include <QAbstractSpinBox>
+#include <QApplication>
+#include <QComboBox>
+#include <QLineEdit>
 #include <QProcess>
 #include <QSignalBlocker>
 #include <QSettings>
@@ -20,6 +26,7 @@
 #include <QEasingCurve>
 
 #include <project.h>
+#include <utils/finally.h>
 
 #include <qevent.h>
 #include <FredApplication.h>
@@ -87,6 +94,23 @@
 SCP_string cmdline_build_string();
 
 namespace {
+
+// Tab is the Next Object shortcut, but in a text field, combo box or button Tab and Shift+Tab move between fields
+bool acceptTabInField(QKeyEvent* keyEvent)
+{
+	const bool tab = keyEvent->key() == Qt::Key_Tab && keyEvent->modifiers() == Qt::NoModifier;
+	const bool backtab = keyEvent->key() == Qt::Key_Backtab && keyEvent->modifiers() == Qt::ShiftModifier;
+	if (!tab && !backtab) {
+		return false;
+	}
+	auto* const focused = QApplication::focusWidget();
+	if (qobject_cast<QLineEdit*>(focused) == nullptr && qobject_cast<QAbstractSpinBox*>(focused) == nullptr &&
+		qobject_cast<QComboBox*>(focused) == nullptr && qobject_cast<QAbstractButton*>(focused) == nullptr) {
+		return false;
+	}
+	keyEvent->accept();
+	return true;
+}
 
 template<typename T>
 void copyActionSettings(QAction* action, T* target) {
@@ -325,6 +349,7 @@ void FredView::setEditor(Editor* editor, EditorViewport* viewport) {
 	// Scene Browser dock panel
 	_browserPanel = new SceneBrowserPanel(this, _viewport);
 	addDockWidget(Qt::LeftDockWidgetArea, _browserPanel);
+	_browserPanel->installEventFilter(this);
 	enforceSideDockAreas();
 
 	// Keep the Scene Browser toggle action in sync with the dock's visibility
@@ -365,7 +390,9 @@ void FredView::setEditor(Editor* editor, EditorViewport* viewport) {
 }
 
 void FredView::loadMissionFile(const QString& pathName, int flags) {
-	if (!maybePromptToSaveMissionChanges(tr("loading another mission"))) {
+	SCP_vector<ClosedToolDialog> toolDialogs;
+	auto reopenToolDialogs = ::util::finally([&toolDialogs]() { reopenMissionToolDialogs(toolDialogs); });
+	if (!closeMissionToolDialogs(toolDialogs) || !maybePromptToSaveMissionChanges(tr("loading another mission"))) {
 		return;
 	}
 
@@ -376,9 +403,13 @@ void FredView::loadMissionFile(const QString& pathName, int flags) {
 		// probably good to clear selections in qtFRED too
 		fred->clean_up_selections();
 
+		// a timer autosave during this load's message boxes would save the new mission under the old name
+		fred->stopAutosaveTimer();
+
 		auto pathToLoad = pathName.toStdString();
-		if (!(flags & MPF_IS_TEMPLATE) && _viewport->Offer_autosave_recovery)
-			fred->maybeUseAutosave(pathToLoad);
+		if (!(flags & MPF_IS_TEMPLATE) && _viewport->Offer_autosave_recovery && fred->maybeUseAutosave(pathToLoad))
+			_recoveredFromPath = pathName;
+		auto clearRecovered = ::util::finally([this] { _recoveredFromPath.clear(); });
 
 		fred->loadMission(pathToLoad, flags);
 
@@ -660,6 +691,12 @@ void FredView::on_actionRevert_triggered(bool) {
 		QMessageBox::information(this, tr("Revert"), tr("Mission has not been saved yet."));
 		return;
 	}
+	// tools close before the question, so a tool's "keep your changes?" answer still counts if the revert is declined
+	SCP_vector<ClosedToolDialog> toolDialogs;
+	auto reopenToolDialogs = ::util::finally([&toolDialogs]() { reopenMissionToolDialogs(toolDialogs); });
+	if (!closeMissionToolDialogs(toolDialogs)) {
+		return;
+	}
 	auto result = QMessageBox::question(this,
 		tr("Revert to Last Save"),
 		tr("Discard all changes and reload from disk?"),
@@ -684,11 +721,11 @@ void FredView::on_actionFS2_Compatibility_triggered(bool) {
 }
 
 void FredView::on_actionFS1_Mission_triggered(bool) {
-	if (!maybePromptToSaveMissionChanges(tr("importing an FS1 mission"))) {
+	SCP_vector<ClosedToolDialog> toolDialogs;
+	auto reopenToolDialogs = ::util::finally([&toolDialogs]() { reopenMissionToolDialogs(toolDialogs); });
+	if (!closeMissionToolDialogs(toolDialogs) || !maybePromptToSaveMissionChanges(tr("importing an FS1 mission"))) {
 		return;
 	}
-	// Mark as unmodified so loadMissionFile won't prompt again after import
-	_missionModified = false;
 
 	QStringList srcPaths = QFileDialog::getOpenFileNames(this,
 		tr("Select FS1 mission(s) to import"),
@@ -708,6 +745,11 @@ void FredView::on_actionFS1_Mission_triggered(bool) {
 		return;
 
 	fso::fred::util::saveLastDir("missions/importFS1Dest", destDir);
+
+	// a timer autosave during an import's message boxes would save the new mission under the old name
+	fred->stopAutosaveTimer();
+	// unmodified so loadMissionFile won't prompt again; not before the pickers, or cancelling one loses unsaved work
+	_missionModified = false;
 
 	QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
 
@@ -838,9 +880,13 @@ void FredView::on_mission_loaded(const std::string& filepath) {
 			_transformBar->markLayersChanged();
 	}
 
+	// a recovered autosave saves to its mission's file, as in FRED; an empty path means it failed to load
+	const bool recovered = !_recoveredFromPath.isEmpty() && !filepath.empty();
+	const QString missionPath = recovered ? _recoveredFromPath : QString::fromStdString(filepath);
+
 	QString filename = "Untitled";
-	if (!filepath.empty()) {
-		filename = QFileInfo(QString::fromStdString(filepath)).fileName();
+	if (!missionPath.isEmpty()) {
+		filename = QFileInfo(missionPath).fileName();
 	}
 
 	// The "[*]" is the placeholder for showing the modified state of the window
@@ -848,15 +894,16 @@ void FredView::on_mission_loaded(const std::string& filepath) {
 
 	setWindowTitle(title);
 	// This will add some additional features on platforms that make use of this information
-	setWindowFilePath(QString::fromStdString(filepath));
+	setWindowFilePath(missionPath);
 
-	if (!filepath.empty()) {
-		auto qpath = QString::fromStdString(filepath);
-		// Templates are loaded to edit, not saved back to their original path
-		if (!qpath.endsWith(".fst", Qt::CaseInsensitive)) {
-			saveName = qpath;
+	if (!missionPath.isEmpty()) {
+		// Templates and FS1 sources are loaded to edit, not saved back to their own path, so they start untitled
+		if (missionPath.endsWith(".fst", Qt::CaseInsensitive) || missionPath.endsWith(".fsm", Qt::CaseInsensitive)) {
+			saveName = QString();
+		} else {
+			saveName = missionPath;
 		}
-		addToRecentFiles(qpath);
+		addToRecentFiles(missionPath);
 	} else {
 		saveName = QString();
 	}
@@ -865,7 +912,8 @@ void FredView::on_mission_loaded(const std::string& filepath) {
 	fred->setCurrentMissionPath(saveName);
 	restartAutosaveTimer();
 
-	_missionModified = false;
+	// the recovered changes are not in the mission's file until it is saved
+	_missionModified = recovered;
 
 	if (filepath.empty()) {
 		statusBar()->showMessage(tr("Every great mission starts here. No pressure."));
@@ -878,24 +926,37 @@ QSurface* FredView::getRenderSurface() {
 	return ui->centralWidget->getRenderSurface();
 }
 void FredView::newMission() {
-	if (!maybePromptToSaveMissionChanges(tr("creating a new mission"))) {
+	SCP_vector<ClosedToolDialog> toolDialogs;
+	auto reopenToolDialogs = ::util::finally([&toolDialogs]() { reopenMissionToolDialogs(toolDialogs); });
+	if (!closeMissionToolDialogs(toolDialogs) || !maybePromptToSaveMissionChanges(tr("creating a new mission"))) {
 		return;
 	}
 
 	fred->createNewMission();
 }
+// older builds listed recovered missions from the autosave folder; opening one would save there again
+static bool isAutosaveCopy(const QString& path)
+{
+	// compare strings only; QDir equality touches the disk, which stalls on unreachable network paths
+	return QDir::cleanPath(QFileInfo(path).absolutePath()) == QDir::cleanPath(Editor::autosaveDirectoryPath());
+}
+
 void FredView::addToRecentFiles(const QString& path) {
-	// Templates are not mission files; don't pollute the recent list with them
-	if (path.endsWith(".fst", Qt::CaseInsensitive))
+	// Templates and FS1 sources are not mission files; don't pollute the recent list with them
+	if (path.endsWith(".fst", Qt::CaseInsensitive) || path.endsWith(".fsm", Qt::CaseInsensitive))
 		return;
 
 	// Backup files are internal; don't pollute the recent list with them
 	if (QFileInfo(path).baseName().compare("Backup", Qt::CaseInsensitive) == 0)
 		return;
 
+	if (isAutosaveCopy(path))
+		return;
+
 	// First get the list of existing files
 	QSettings settings;
 	auto recentFiles = settings.value("FredView/recentFiles").toStringList();
+	recentFiles.erase(std::remove_if(recentFiles.begin(), recentFiles.end(), isAutosaveCopy), recentFiles.end());
 
 	if (recentFiles.contains(path)) {
 		// If this file is already here then remove it since we don't want duplicate entries
@@ -916,6 +977,7 @@ void FredView::addToRecentFiles(const QString& path) {
 void FredView::updateRecentFileList() {
 	QSettings settings;
 	auto recentFiles = settings.value("FredView/recentFiles").toStringList();
+	recentFiles.erase(std::remove_if(recentFiles.begin(), recentFiles.end(), isAutosaveCopy), recentFiles.end());
 
 	if (recentFiles.empty()) {
 		// If there are no files, clear the menu and disable it
@@ -1197,7 +1259,8 @@ void FredView::onUpdateContextToolbar() {
 	const bool anythingSelected = valid || numMarked > 0;
 
 	if (effectiveIsShip) {
-		if (numMarked <= 1)
+		// a wing member is named by its wing, so it gets no Rename
+		if (numMarked <= 1 && !effectiveInWing)
 			addBtn(tr("Rename"),               &FredView::quickRenameCurrentObject);
 		addBtn(tr("Edit Ship"),            &FredView::on_actionShips_triggered);
 		if (effectiveInWing) {
@@ -1237,7 +1300,17 @@ void FredView::quickRenameCurrentObject() {
 	if (!ok || newName.isEmpty() || newName == current) return;
 
 	if (Objects[obj].type == OBJ_SHIP || Objects[obj].type == OBJ_START) {
-		fred->rename_ship(Objects[obj].instance, newName.toUtf8().constData());
+		// the ship editor refuses these names as well, and a longer one does not fit the ship's name field
+		const SCP_string name = newName.toUtf8().constData();
+		SCP_string reason = check_name_conflict("ship", name.c_str(), Objects[obj].instance);
+		if (reason.empty() && name.size() >= NAME_LENGTH) {
+			reason = "This ship name is too long";
+		}
+		if (!reason.empty()) {
+			showButtonDialog(DialogType::Error, "Ship Name Error", reason, { DialogButton::Ok });
+			return;
+		}
+		fred->rename_ship(Objects[obj].instance, name.c_str());
 	}
 	// Waypoints, props, and jump nodes open their editor (name field is front-and-center)
 	// Wing rename goes through Edit Wing since wings have no standalone scene object
@@ -1291,9 +1364,10 @@ void FredView::ensureViewportFocus() {
 			return;
 		}
 
-		// Do not take the focus from a transform bar box while the user types a value. The toolbar is not a
-		// dock widget. Enter, Escape, or a click in the viewport gives the focus back.
-		if (_transformBar != nullptr && _transformBar->isTransformBox(focusedWidget)) {
+		// Do not take the focus from a transform bar box while the user types a value, or from a transform bar
+		// control reached with Tab. The toolbar is not a dock widget. A click in the viewport gives the focus back,
+		// and so do Enter and Escape in a box.
+		if (_transformBar != nullptr && _transformBar->keepsFocus(focusedWidget)) {
 			return;
 		}
 
@@ -1328,6 +1402,43 @@ void FredView::enforceSideDockAreas()
 
 bool FredView::isMissionModified() const {
 	return _missionModified;
+}
+
+void FredView::registerMissionToolDialog(QWidget* dialog, std::function<QWidget*()> reopen)
+{
+	_missionToolDialogs.erase(std::remove_if(_missionToolDialogs.begin(),
+								  _missionToolDialogs.end(),
+								  [](const MissionToolDialog& tool) { return tool.dialog.isNull(); }),
+		_missionToolDialogs.end());
+	_missionToolDialogs.push_back({dialog, std::move(reopen)});
+}
+
+// tool models copy the mission when built, so open tools are rebuilt around a load instead of kept
+bool FredView::closeMissionToolDialogs(SCP_vector<ClosedToolDialog>& closed)
+{
+	const auto open = _missionToolDialogs;
+	for (const auto& tool : open) {
+		if (tool.dialog.isNull()) {
+			continue;
+		}
+		const auto geometry = tool.dialog->saveGeometry();
+		if (!tool.dialog->close()) {
+			return false;
+		}
+		closed.push_back({tool.reopen, geometry});
+		// delete now, not at the next event loop pass, or the reopen would find this instance still alive
+		delete tool.dialog.data();
+	}
+	return true;
+}
+
+void FredView::reopenMissionToolDialogs(const SCP_vector<ClosedToolDialog>& closed)
+{
+	for (const auto& tool : closed) {
+		if (auto* dialog = tool.reopen()) {
+			dialog->restoreGeometry(tool.geometry);
+		}
+	}
 }
 
 bool FredView::maybePromptToSaveMissionChanges(const QString& actionDescription) {
@@ -1874,6 +1985,9 @@ bool FredView::event(QEvent* event) {
 			event->accept();
 			return true;
 		}
+		if (acceptTabInField(keyEvent)) {
+			return true;
+		}
 		return QMainWindow::event(event);
 	}
 	case QEvent::WindowActivate:
@@ -1885,6 +1999,14 @@ bool FredView::event(QEvent* event) {
 	default:
 		return QMainWindow::event(event);
 	}
+}
+bool FredView::eventFilter(QObject* watched, QEvent* event)
+{
+	// a floating panel is its own window, so its key events never reach FredView::event
+	if (event->type() == QEvent::ShortcutOverride && acceptTabInField(static_cast<QKeyEvent*>(event))) {
+		return true;
+	}
+	return QMainWindow::eventFilter(watched, event);
 }
 void FredView::changeEvent(QEvent* event) {
 	QMainWindow::changeEvent(event);
@@ -1902,10 +2024,14 @@ void FredView::closeEvent(QCloseEvent* event) {
 		_transformBar->saveSettings();
 	// Camera speeds are persisted on change in onUpdateViewSpeeds(), so no need to save them here.
 
-	if (!maybePromptToSaveMissionChanges(tr("closing QtFRED"))) {
+	// tools close first so their unapplied edits are offered before the save question, as on New/Open
+	SCP_vector<ClosedToolDialog> toolDialogs;
+	auto reopenToolDialogs = ::util::finally([&toolDialogs]() { reopenMissionToolDialogs(toolDialogs); });
+	if (!closeMissionToolDialogs(toolDialogs) || !maybePromptToSaveMissionChanges(tr("closing QtFRED"))) {
 		event->ignore();
 		return;
 	}
+	reopenToolDialogs.disable();
 	disconnect();
 	QMainWindow::closeEvent(event);
 
@@ -2090,10 +2216,14 @@ namespace {
 // Opens a single instance of a dialog parented to `parent`, wired for
 // delete-on-close.  If an instance is already open, it is raised and focused
 // rather than creating a second one.  Returns the newly-created dialog, or
-// nullptr if an existing instance was reused (so callers can do extra one-time
-// setup only on first open).
+// nullptr if an existing instance was reused.  First-open setup belongs in
+// `setup`, which also runs when the dialog is reopened after a mission load.
 template <typename DialogT>
-DialogT* showSingleInstanceDialog(FredView* parent, EditorViewport* viewport) {
+DialogT* showSingleInstanceDialog(FredView* parent,
+	EditorViewport* viewport,
+	bool showsMissionData = true,
+	const std::function<void(DialogT*)>& setup = {})
+{
 	if (auto* existing = parent->findChild<DialogT*>(QString(), Qt::FindDirectChildrenOnly)) {
 		existing->raise();
 		existing->activateWindow();
@@ -2101,6 +2231,14 @@ DialogT* showSingleInstanceDialog(FredView* parent, EditorViewport* viewport) {
 	}
 	auto* dialog = new DialogT(parent, viewport);
 	dialog->setAttribute(Qt::WA_DeleteOnClose);
+	if (setup) {
+		setup(dialog);
+	}
+	if (showsMissionData) {
+		parent->registerMissionToolDialog(dialog, [parent, viewport, setup]() -> QWidget* {
+			return showSingleInstanceDialog<DialogT>(parent, viewport, true, setup);
+		});
+	}
 	dialog->show();
 	return dialog;
 }
@@ -2141,9 +2279,12 @@ void FredView::onOtherKindSelected(int other_kind) {
 	_viewport->cur_other_kind = static_cast<OtherKind>(other_kind);
 }
 void FredView::on_actionAsteroid_Field_triggered(bool) {
-	if (auto* asteroidFieldEditor = showSingleInstanceDialog<dialogs::AsteroidEditorDialog>(this, _viewport)) {
-		connect(asteroidFieldEditor, &QDialog::finished, this, [this]() { fred->updateAllViewports(); });
-	}
+	showSingleInstanceDialog<dialogs::AsteroidEditorDialog>(this,
+		_viewport,
+		true,
+		[this](dialogs::AsteroidEditorDialog* asteroidFieldEditor) {
+			connect(asteroidFieldEditor, &QDialog::finished, this, [this]() { fred->updateAllViewports(); });
+		});
 }
 void FredView::on_actionVolumetric_Nebula_triggered(bool)
 {
@@ -2208,7 +2349,7 @@ void FredView::on_actionProps_triggered(bool)
 }
 void FredView::on_actionCampaign_triggered(bool) {
 	//TODO: Save if Changes
-	showSingleInstanceDialog<dialogs::CampaignEditorDialog>(this, _viewport);
+	showSingleInstanceDialog<dialogs::CampaignEditorDialog>(this, _viewport, false);
 }
 void FredView::on_actionObject_Orientation_triggered(bool) {
 	orientEditorTriggered();
@@ -2702,7 +2843,7 @@ void FredView::on_actionHelp_Topics_triggered(bool) {
 }
 
 void FredView::on_actionAbout_triggered(bool) {
-	showSingleInstanceDialog<dialogs::AboutDialog>(this, _viewport);
+	showSingleInstanceDialog<dialogs::AboutDialog>(this, _viewport, false);
 }
 void FredView::on_actionMission_Statistics_triggered(bool) {
 	showSingleInstanceDialog<dialogs::MissionStatsDialog>(this, _viewport);
@@ -2729,7 +2870,7 @@ void FredView::on_actionMission_Goals_triggered(bool) {
 
 void FredView::on_actionMusic_Player_triggered(bool)
 {
-	showSingleInstanceDialog<dialogs::MusicPlayerDialog>(this, _viewport);
+	showSingleInstanceDialog<dialogs::MusicPlayerDialog>(this, _viewport, false);
 }
 
 void FredView::on_actionCalculate_Relative_Coordinates_triggered(bool) {

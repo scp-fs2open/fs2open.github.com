@@ -1116,7 +1116,8 @@ void model_render_buffers(model_draw_list* scene, model_material *rendering_mate
 			if ( !(model_flags & MR_NO_GLOWMAPS) ) {
 				auto tglow = &tmap->textures[TM_GLOW_TYPE];
 
-				if ( (replacement_textures != nullptr) && ((*replacement_textures)[rt_begin_index + TM_GLOW_TYPE] >= 0) ) {
+				// any replacement but -1 overrides the model's texture; REPLACE_WITH_INVISIBLE gives an empty texture_info
+				if ( (replacement_textures != nullptr) && ((*replacement_textures)[rt_begin_index + TM_GLOW_TYPE] != -1) ) {
 					tex_replace[TM_GLOW_TYPE] = texture_info((*replacement_textures)[rt_begin_index + TM_GLOW_TYPE]);
 					texture_maps[TM_GLOW_TYPE] = model_interp_get_texture(&tex_replace[TM_GLOW_TYPE], elapsed_time);
 				} else if (tglow->GetTexture() >= 0) {
@@ -1130,7 +1131,7 @@ void model_render_buffers(model_draw_list* scene, model_material *rendering_mate
 			}
 
 			if (!(debug_flags & MR_DEBUG_NO_SPEC)) {
-				if (replacement_textures != nullptr && (*replacement_textures)[rt_begin_index + TM_SPECULAR_TYPE] >= 0) {
+				if (replacement_textures != nullptr && (*replacement_textures)[rt_begin_index + TM_SPECULAR_TYPE] != -1) {
 					tex_replace[TM_SPECULAR_TYPE] = texture_info((*replacement_textures)[rt_begin_index + TM_SPECULAR_TYPE]);
 					texture_maps[TM_SPECULAR_TYPE] = model_interp_get_texture(&tex_replace[TM_SPECULAR_TYPE], elapsed_time);
 				}
@@ -1139,7 +1140,7 @@ void model_render_buffers(model_draw_list* scene, model_material *rendering_mate
 				}
 			}
 
-			if ( replacement_textures != nullptr && (*replacement_textures)[rt_begin_index + TM_SPEC_GLOSS_TYPE] >= 0 ) {
+			if ( replacement_textures != nullptr && (*replacement_textures)[rt_begin_index + TM_SPEC_GLOSS_TYPE] != -1 ) {
 				tex_replace[TM_SPEC_GLOSS_TYPE] = texture_info((*replacement_textures)[rt_begin_index + TM_SPEC_GLOSS_TYPE]);
 				texture_maps[TM_SPEC_GLOSS_TYPE] = model_interp_get_texture(&tex_replace[TM_SPEC_GLOSS_TYPE], elapsed_time);
 			} else {
@@ -1155,22 +1156,22 @@ void model_render_buffers(model_draw_list* scene, model_material *rendering_mate
 
 				if (replacement_textures != nullptr) {
 					const auto& replacement_textures_deref = *replacement_textures;
-					if (replacement_textures_deref[rt_begin_index + TM_NORMAL_TYPE] >= 0) {
+					if (replacement_textures_deref[rt_begin_index + TM_NORMAL_TYPE] != -1) {
 						tex_replace[TM_NORMAL_TYPE] = texture_info(replacement_textures_deref[rt_begin_index + TM_NORMAL_TYPE]);
 						norm_map = &tex_replace[TM_NORMAL_TYPE];
 					}
 
-					if (replacement_textures_deref[rt_begin_index + TM_HEIGHT_TYPE] >= 0) {
+					if (replacement_textures_deref[rt_begin_index + TM_HEIGHT_TYPE] != -1) {
 						tex_replace[TM_HEIGHT_TYPE] = texture_info(replacement_textures_deref[rt_begin_index + TM_HEIGHT_TYPE]);
 						height_map = &tex_replace[TM_HEIGHT_TYPE];
 					}
 
-					if (replacement_textures_deref[rt_begin_index + TM_AMBIENT_TYPE] >= 0) {
+					if (replacement_textures_deref[rt_begin_index + TM_AMBIENT_TYPE] != -1) {
 						tex_replace[TM_AMBIENT_TYPE] = texture_info(replacement_textures_deref[rt_begin_index + TM_AMBIENT_TYPE]);
 						ambient_map = &tex_replace[TM_AMBIENT_TYPE];
 					}
 
-					if (replacement_textures_deref[rt_begin_index + TM_MISC_TYPE] >= 0) {
+					if (replacement_textures_deref[rt_begin_index + TM_MISC_TYPE] != -1) {
 						tex_replace[TM_MISC_TYPE] = texture_info(replacement_textures_deref[rt_begin_index + TM_MISC_TYPE]);
 						misc_map = &tex_replace[TM_MISC_TYPE];
 					}
@@ -1462,6 +1463,11 @@ bool model_render_check_detail_box(const vec3d *view_pos, const polymodel *pm, i
 	Assert(pm != NULL);
 
 	bsp_info *model = &pm->submodel[submodel_num];
+
+	// hide this submodel entirely if the "Model Detail" setting is too low
+	if ( !(flags & MR_FULL_DETAIL) && Detail.detail_distance < model->min_model_detail ) {
+		return false;
+	}
 
 	float box_scale = model_render_determine_box_scale();
 	if (model->flags[Model::Submodel_flags::Do_not_scale_detail_distances]) {
@@ -3113,7 +3119,7 @@ void modelinstance_replace_active_texture(polymodel_instance* pmi, const char* o
 
 	for (int i = 0; i < pm->n_textures; i++)
 	{
-		int tm_num = pm->maps[i].FindTexture(old_name);
+		int tm_num = pm->maps[i].FindOriginalTexture(old_name);
 		if (tm_num > -1)
 		{
 			final_index = i * TM_NUM_TYPES + tm_num;
@@ -3250,8 +3256,6 @@ bool render_tech_model(tech_render_type model_type, int x1, int y1, int x2, int 
 	common_setup_room_lights();
 
 	// Draw the model!!
-	model_clear_instance(model_num);
-
 	int model_instance = -1;
 
 	// Get a cached UI render instance for ships so repeated UI/Lua renders avoid per-call allocation churn

@@ -35,12 +35,11 @@ void HudGaugeScripting::render(float /*frametime*/, bool config) {
 }
 
 void HudGaugeScripting::initName(SCP_string name) {
-	if (name.size() > NAME_LENGTH - 1) {
+	if (SCP_truncate(name, NAME_LENGTH - 1)) {
 		error_display(0,
-		              "Name \"%s\" is too long. May not be longer than %d! Name will be truncated",
-		              name.c_str(),
-		              NAME_LENGTH - 1);
-		name.resize(NAME_LENGTH - 1);
+		              "Name exceeds the maximum length of %d.  It has been truncated to \"%s\".",
+		              NAME_LENGTH - 1,
+		              name.c_str());
 	}
 	strcpy(custom_name, name.c_str());
 }

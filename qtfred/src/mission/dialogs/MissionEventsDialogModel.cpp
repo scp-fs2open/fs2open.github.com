@@ -68,11 +68,8 @@ bool MissionEventsDialogModel::apply()
 	// invalidate all sexp references to deleted events.
 	for (const auto& event : Mission_events) {
 		if (!event.result) {
-			SCP_string buf = "<" + event.name + ">";
-
 			// force it to not be too long
-			if (SCP_truncate(buf, NAME_LENGTH - 1))
-				buf.back() = '>';
+			SCP_string buf = "<" + SCP_truncate_copy(event.name, NAME_LENGTH - 3) + ">";
 
 			names.emplace_back(event.name, buf);
 		}
@@ -376,7 +373,7 @@ SCP_string MissionEventsDialogModel::makeUniqueMessageName(const SCP_string& bas
 		const size_t avail = (maxLen > static_cast<int>(suffix.size()))
 								 ? static_cast<size_t>(maxLen - static_cast<int>(suffix.size()))
 								 : 0u;
-		SCP_string head = base.substr(0, avail);
+		SCP_string head = SCP_truncate_copy(base, avail);
 		SCP_string cand = head + suffix;
 		if (!exists(cand))
 			return cand;
@@ -1181,8 +1178,10 @@ void MissionEventsDialogModel::setMessageName(const SCP_string& name)
 
 	auto& msg = m_messages[m_cur_msg];
 
-	if (!checkMessageNameConflict(name)) {
-		strncpy(msg.name, name.c_str(), NAME_LENGTH - 1);
+	auto cut_name = SCP_truncate_copy(name, sizeof(msg.name) - 1);
+
+	if (!checkMessageNameConflict(cut_name)) {
+		strcpy_s(msg.name, cut_name.c_str());
 		set_modified();
 	}
 }
@@ -1203,7 +1202,7 @@ void MissionEventsDialogModel::setMessageText(const SCP_string& text)
 
 	auto& msg = m_messages[m_cur_msg];
 
-	strncpy(msg.message, text.c_str(), MESSAGE_LENGTH - 1);
+	SCP_truncate_copy(msg.message, text);
 	lcl_fred_replace_stuff(msg.message, MESSAGE_LENGTH - 1);
 
 	set_modified();

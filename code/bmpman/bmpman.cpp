@@ -535,6 +535,8 @@ DCF(bmpslots, "Writes bitmap slot info to fs2_open.log") {
 // Definition of all functions, in alphabetical order
 void bm_close() {
 	if (bm_inited) {
+		bm_flush_deferred_releases();
+
 		for (auto& block : bm_blocks) {
 			for (auto& slot : block) {
 				bm_free_data(&slot);            // clears flags, bbp, data, etc
@@ -2077,7 +2079,10 @@ bitmap * bm_lock(int handle, int bpp, uint flags, bool nodebug) {
 
 		return NULL;
 	}
-	
+
+	// Vulkan uploads in gr_bm_data and needs the lock flags to pick the format
+	be->used_flags = flags;
+
 	if (!gr_bm_data(handle, bmp)) {
 		// graphics subsystem failed, reset and return NULL
 		bm_unlock( handle );
@@ -2110,7 +2115,6 @@ bitmap * bm_lock(int handle, int bpp, uint flags, bool nodebug) {
 		// Mark all the bitmaps in this bitmap or animation as used for the usage tracker.
 		be->used_count++;
 #endif
-		be->used_flags = flags;
 	}
 
 	return bmp;
@@ -3094,6 +3098,20 @@ int bm_release_ref(int handle) {
 	}
 
 	return bm_release(first_frame);
+}
+
+static SCP_vector<int> bm_deferred_releases;
+
+void bm_release_ref_deferred(int handle) {
+	if (handle >= 0)
+		bm_deferred_releases.push_back(handle);
+}
+
+void bm_flush_deferred_releases() {
+	for (int handle : bm_deferred_releases)
+		bm_release_ref(handle);
+
+	bm_deferred_releases.clear();
 }
 
 bool bm_release_rendertarget(int handle) {
