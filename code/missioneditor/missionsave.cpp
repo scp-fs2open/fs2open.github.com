@@ -106,14 +106,14 @@ int Fred_mission_save::autosave_mission_file(char* pathname)
 	return err;
 }
 
-void Fred_mission_save::bypass_comment(const char* comment, const char* end)
+bool Fred_mission_save::bypass_comment(const char* comment, const char* end)
 {
 	char* ch = strstr(raw_ptr, comment);
 	if (ch != nullptr) {
 		if (end != nullptr) {
 			char* ep = strstr(raw_ptr, end);
 			if (ep != nullptr && ep < ch)
-				return;
+				return false;
 		}
 		char* writep = ch;
 		char* readp = strchr(writep, '\n');
@@ -127,6 +127,16 @@ void Fred_mission_save::bypass_comment(const char* comment, const char* end)
 		}
 
 		*writep = '\0';
+		return true;
+	}
+
+	return false;
+}
+
+void Fred_mission_save::bypass_all_comments(const char* comment, const char* end)
+{
+	// each pass deletes one line of the mission text, so the loop ends
+	while (bypass_comment(comment, end)) {
 	}
 }
 
@@ -4373,14 +4383,14 @@ int Fred_mission_save::save_objects()
 		}
 
 		// Goober5000 - deal with texture replacement ----------------
+		bool needs_header = true;
 		if (!Fred_texture_replacements.empty()) {
-			bool needs_header = true;
 			fso_comment_push(";;FSO 3.6.8;;");
 
 			for (auto& ii : Fred_texture_replacements) {
 				if (!stricmp(shipp->ship_name, ii.ship_name) && !(ii.from_table)) {
 					if (needs_header) {
-						if (optional_string_fred("$Texture Replace:")) {
+						if (optional_string_fred("$Texture Replace:", "$Name:")) {
 							parse_comments(1);
 						} else {
 							fout_version("\n$Texture Replace:");
@@ -4390,14 +4400,14 @@ int Fred_mission_save::save_objects()
 					}
 
 					// write out this entry
-					if (optional_string_fred("+old:")) {
+					if (optional_string_fred("+old:", "$Name:")) {
 						parse_comments(1);
 						fout(" %s", ii.old_texture);
 					} else {
 						fout_version("\n+old: %s", ii.old_texture);
 					}
 
-					if (optional_string_fred("+new:")) {
+					if (optional_string_fred("+new:", "$Name:")) {
 						parse_comments(1);
 						fout(" %s", ii.new_texture);
 					} else {
@@ -4407,13 +4417,25 @@ int Fred_mission_save::save_objects()
 			}
 
 			fso_comment_pop();
-		} else {
+		}
+
+		// this ship wrote no entries, so a header left from removed ones goes too
+		if (needs_header) {
 			bypass_comment(";;FSO 3.6.8;; $Texture Replace:", "$Name:");
 		}
+
+		// a tagged line left behind by a removed entry would pass its version tag on to the next key
+		bypass_all_comments(";;FSO 3.6.8;; +old:", "$Name:");
+		bypass_all_comments(";;FSO 3.6.8;; +new:", "$Name:");
 
 		// end of texture replacement -------------------------------
 
 		fso_comment_pop();
+	}
+
+	// lines of ships not written above (deleted) are left here
+	for (const char* comment : {";;FSO 3.6.8;; $Texture Replace:", ";;FSO 3.6.8;; +old:", ";;FSO 3.6.8;; +new:"}) {
+		bypass_all_comments(comment, "#Wings");
 	}
 
 	fso_comment_pop(true);
