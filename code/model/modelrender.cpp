@@ -3129,12 +3129,7 @@ void modelinstance_replace_active_texture(polymodel_instance* pmi, const char* o
 
 	if (final_index >= 0)
 	{
-		int texture;
-
-		if (!stricmp(new_name, "invisible"))
-			texture = REPLACE_WITH_INVISIBLE;
-		else
-			texture = bm_load_either(new_name);
+		int texture = model_load_replacement_texture(new_name);
 
 		if (pmi->texture_replace == nullptr) {
 			pmi->texture_replace = std::make_shared<model_texture_replace>();
@@ -3143,6 +3138,107 @@ void modelinstance_replace_active_texture(polymodel_instance* pmi, const char* o
 		pmi->texture_replace->adopt(final_index, texture);
 	} else
 		Warning(LOCATION, "Invalid texture '%s' used for replacement texture", old_name);
+}
+
+int model_load_replacement_texture(const char* filename)
+{
+	if (!stricmp(filename, "invisible")) {
+		return REPLACE_WITH_INVISIBLE;
+	}
+
+	return bm_load_either(filename);
+}
+
+// so a missing replacement texture is logged once per mission, not once per ship or prop that names it
+static SCP_unordered_set<SCP_string> Missing_replacement_textures;
+
+void model_clear_missing_replacement_textures()
+{
+	Missing_replacement_textures.clear();
+}
+
+// texture names are case-insensitive, so "Tex" and "tex" are one missing texture
+static SCP_string missing_texture_key(const char* filename)
+{
+	SCP_string key = filename;
+	SCP_tolower(key);
+	return key;
+}
+
+void model_log_missing_replacement_texture(const texture_replace& tr, const char* class_name, const char* object_name)
+{
+	if (!Missing_replacement_textures.insert(missing_texture_key(tr.new_texture)).second) {
+		return;
+	}
+
+	if (tr.from_table) {
+		mprintf(("Could not load replacement texture %s for class %s\n", tr.new_texture, class_name));
+	} else {
+		mprintf(("Could not load replacement texture %s, first seen on %s\n", tr.new_texture, object_name));
+	}
+}
+
+void modelinstance_apply_replacement_textures(polymodel_instance* pmi,
+	const SCP_vector<texture_replace>& class_list,
+	const SCP_vector<texture_replace>& own_list,
+	const char* class_name,
+	const char* object_name)
+{
+	Assertion(pmi != nullptr, "No model instance for the replacement textures of %s", object_name);
+	pmi->texture_replace = nullptr;
+
+	const polymodel* pm = model_get(pmi->model_num);
+
+	// the object's own list goes second, so its entries override the class's
+	for (const auto* list : {&class_list, &own_list}) {
+		for (const auto& tr : *list) {
+			// a texture already found missing this mission is skipped without searching every file type again
+			if (Missing_replacement_textures.count(missing_texture_key(tr.new_texture)) > 0) {
+				continue;
+			}
+
+			int texture = -1;
+			for (int i = 0; i < pm->n_textures; i++) {
+				const int tnum = pm->maps[i].FindOriginalTexture(tr.old_texture);
+				if (tnum < 0) {
+					continue;
+				}
+
+				if (texture == -1) {
+					texture = model_load_replacement_texture(tr.new_texture);
+
+					// leave out a texture that did not load, so whatever it would have replaced stays visible
+					if (texture == -1) {
+						model_log_missing_replacement_texture(tr, class_name, object_name);
+						break;
+					}
+				}
+
+				if (pmi->texture_replace == nullptr) {
+					pmi->texture_replace = std::make_shared<model_texture_replace>();
+				}
+				pmi->texture_replace->reference(i * TM_NUM_TYPES + tnum, texture);
+			}
+
+			// each slot took its own reference, so the one from loading is no longer needed
+			if (texture >= 0) {
+				bm_release_ref(texture);
+			}
+		}
+	}
+}
+
+void modelinstance_page_in_replacement_textures(const polymodel_instance* pmi)
+{
+	if (pmi == nullptr || pmi->texture_replace == nullptr) {
+		return;
+	}
+
+	for (const auto& texture : *pmi->texture_replace) {
+		if (texture >= 0) {
+			bm_page_in_texture(texture);
+		}
+	}
 }
 
 // renders a model as if in the tech room or briefing UI
@@ -3285,6 +3381,20 @@ bool render_tech_model(tech_render_type model_type, int x1, int y1, int x2, int 
 					}
 				}
 			}
+		}
+	} else if (model_type == TECH_PROP && !Prop_info[class_idx].replacement_textures.empty()) {
+		// key the instance by prop class, since classes sharing a model may differ in replacement textures; the seed keeps
+		// it apart from a ship class's instance
+		const auto& pip = Prop_info[class_idx];
+		size_t class_hash = hash_fnv1a(SCP_string("prop"));
+		boost::hash_combine(class_hash, class_idx);
+
+		const auto cache_result = model_get_cached_ui_render_instance(model_num, &model_instance, class_hash);
+		if (cache_result == TriStateBool::TRUE_) {
+			modelinstance_apply_replacement_textures(model_get_instance(model_instance), pip.replacement_textures, {}, pip.name.c_str(), pip.name.c_str());
+		}
+		if (cache_result != TriStateBool::UNKNOWN_) {
+			render_info.set_replacement_textures(model_get_instance(model_instance)->texture_replace);
 		}
 	}
 
