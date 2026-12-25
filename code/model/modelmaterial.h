@@ -116,6 +116,9 @@ const texture_material_def* texture_material_find_real(const char* name);
 // that an earlier replacement material wrote go back to the maps of the model.
 void texture_material_apply_replacement(model_texture_replace& dest, int tmap_index, int slot, const char* new_name, int new_id);
 
+// Remove all replacements of a model texture, together with the settings and the animations that came with them.
+void texture_material_clear_replacement(model_texture_replace& dest, int tmap_index);
+
 // Put one map of a material into a model_texture_replace. type is the slot (a TM_* value).
 // If owned_color_bitmaps is not null, a color slot gets its own bitmap, and the handle is added to the list.
 // The caller must release these with model_release_color_bitmap. The replacement holds its own reference on each
