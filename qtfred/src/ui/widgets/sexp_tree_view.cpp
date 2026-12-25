@@ -238,6 +238,12 @@ sexp_tree_view::sexp_tree_view(QWidget* parent) : QTreeWidget(parent), _actions(
 	connect(this, &QWidget::customContextMenuRequested, this, &sexp_tree_view::customMenuHandler);
 	connect(this, &QTreeWidget::itemChanged, this, &sexp_tree_view::handleItemChange);
 	connect(this, &QTreeWidget::itemSelectionChanged, this, &sexp_tree_view::handleNewItemSelected);
+	// Qt can change the selection before the current item, and the handler reads the current item
+	connect(this, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* current) {
+		if (current != nullptr && current->isSelected()) {
+			handleNewItemSelected();
+		}
+	});
 	connect(this, &QTreeWidget::itemDoubleClicked, this, &sexp_tree_view::handleDoubleClick);
 
 	setItemDelegateForColumn(0, new NoteBadgeDelegate(this));

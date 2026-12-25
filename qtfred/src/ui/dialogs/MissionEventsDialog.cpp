@@ -853,10 +853,19 @@ void MissionEventsDialog::applyEventFilter()
 		item->setHidden(item != selected && !item->text(0).contains(filter, Qt::CaseInsensitive));
 	}
 
-	// after a delete the model is on the next event although the tree selects none, and that event may now be hidden
-	if (selected == nullptr && !filter.isEmpty()) {
-		_model->setCurrentlySelectedEvent(-1);
-		ui->eventTree->setCurrentItem(nullptr);
+	// after a delete the tree selects nothing, but the model is already on the next event
+	if (selected == nullptr) {
+		QTreeWidgetItem* next = nullptr;
+		for (int i = 0; i < ui->eventTree->topLevelItemCount(); ++i) {
+			auto* item = ui->eventTree->topLevelItem(i);
+			if (!item->isHidden() && item->data(0, sexp_tree_view::FormulaDataRole).toInt() == _model->getFormula()) {
+				next = item;
+			}
+		}
+		if (next == nullptr) {
+			_model->setCurrentlySelectedEvent(-1);
+		}
+		ui->eventTree->setCurrentItem(next);
 	}
 
 	ui->eventTree->setRootDragEnabled(filter.isEmpty());
