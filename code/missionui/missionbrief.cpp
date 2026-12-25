@@ -1087,9 +1087,6 @@ void brief_render_closeup(int ship_class, float frametime)
 
 	Glowpoint_use_depth_buffer = false;
 
-	model_clear_instance( Closeup_icon->modelnum );
-
-
 	// maybe switch off nebula rendering
     auto neb_restore = The_mission.flags[Mission::Mission_Flags::Fullneb];
     The_mission.flags.remove(Mission::Mission_Flags::Fullneb);

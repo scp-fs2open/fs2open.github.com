@@ -5,6 +5,7 @@
 #include "vecmath.h"
 #include "eye.h"
 #include "texture.h"
+#include "texturemap.h"
 
 extern void model_calc_bound_box(vec3d *box, const vec3d *big_mn, const vec3d *big_mx);
 
@@ -121,6 +122,22 @@ ADE_VIRTVAR(Textures, l_Model, nullptr, "Model textures", "textures", "Model tex
 		LuaError(L, "Assigning textures is not supported");
 
 	return ade_set_args(L, "o", l_ModelTextures.Set(model_h(pm)));
+}
+
+ADE_VIRTVAR(TextureMaps, l_Model, nullptr, "Model materials", "texturemaps", "Array of the model's materials, or an invalid texturemaps handle if the model handle is invalid")
+{
+	model_h *mdl = nullptr;
+	if (!ade_get_args(L, "o", l_Model.GetPtr(&mdl)))
+		return ade_set_error(L, "o", l_ModelTextureMaps.Set(model_h()));
+
+	polymodel *pm = mdl->Get();
+	if (!pm)
+		return ade_set_error(L, "o", l_ModelTextureMaps.Set(model_h()));
+
+	if (ADE_SETTING_VAR)
+		LuaError(L, "Assigning texture maps is not supported");
+
+	return ade_set_args(L, "o", l_ModelTextureMaps.Set(model_h(pm)));
 }
 
 ADE_VIRTVAR(Thrusters, l_Model, nullptr, "Model thrusters", "thrusters", "Model thrusters, or an invalid thrusters handle if the model handle is invalid")
@@ -590,7 +607,7 @@ ADE_INDEXER(l_ModelSubmodels, "submodel", "number|string IndexOrName", "submodel
 
 
 //**********HANDLE: modeltextures
-ADE_OBJ(l_ModelTextures, model_h, "textures", "Flat array of model textures.  Each material (texture_map) on the model contributes " SCP_TOKEN_TO_STR(TM_NUM_TYPES) " consecutive entries, in this order: base, glow, specular, normal, height, misc, reflectance, ambient occlusion.  So for material N (1-based), the base map is at index (N-1)*" SCP_TOKEN_TO_STR(TM_NUM_TYPES) "+1, the glow map at (N-1)*" SCP_TOKEN_TO_STR(TM_NUM_TYPES) "+2, and so on.  Slots that the material does not use hold invalid texture handles.");
+ADE_OBJ(l_ModelTextures, model_h, "textures", "Flat array of model textures.  Each material (texture_map) on the model contributes " SCP_TOKEN_TO_STR(TM_NUM_TYPES) " consecutive entries, in this order: base, glow, specular, normal, height, misc, reflectance, ambient occlusion.  So for material N (1-based), the base map is at index (N-1)*" SCP_TOKEN_TO_STR(TM_NUM_TYPES) "+1, the glow map at (N-1)*" SCP_TOKEN_TO_STR(TM_NUM_TYPES) "+2, and so on.  Slots that the material does not use hold invalid texture handles, except the base map: a material without one is not drawn at all, which is how a model marks an invisible material such as a force field, so a missing base map reads back as the invisible texture.  (Thruster and warp effect materials also have no base map, since other code draws them, so they read back as invisible too.)  The TextureMaps array exposes the same slots, grouped per material, as texture_map handles.");
 
 ADE_FUNC(__len, l_ModelTextures, nullptr, "Number of texture slots on the model, i.e. the number of materials multiplied by " SCP_TOKEN_TO_STR(TM_NUM_TYPES), "number", "Number of texture slots, or 0 if handle is invalid")
 {
@@ -605,7 +622,7 @@ ADE_FUNC(__len, l_ModelTextures, nullptr, "Number of texture slots on the model,
 	return ade_set_args(L, "i", TM_NUM_TYPES * pm->n_textures);
 }
 
-ADE_INDEXER(l_ModelTextures, "number/string IndexOrTextureFilename", "Gets or sets a texture slot.  A number is a 1-based index into the flat array (see the \"textures\" handle description for the layout); a string is matched against the filename of every slot on every material.  Setting a slot changes the shared model, and so affects every object using it, but only until the model's textures are next reset to their originals, which happens whenever the model is rendered for an object; use an object's Textures for a lasting change.  The model takes its own reference to the texture, so the script does not need to keep the handle alive.", "texture", "Texture, or invalid texture handle if the model handle is invalid or the index/name does not match")
+ADE_INDEXER(l_ModelTextures, "number/string IndexOrTextureFilename", "Gets or sets a texture slot.  A number is a 1-based index into the flat array (see the \"textures\" handle description for the layout); a string is matched against the filename of every slot on every material.  If nothing matches, the textures loaded from the model file are checked the same way, so a slot can still be found by its original filename after it has been changed.  Setting a slot changes the shared model, and so affects everything drawn with that model, except where an instance has its own replacement for the slot; the change lasts until the mission ends.  Set it to nil, an invalid texture handle, or the invisible texture to blank the slot; blanking a material's base map makes the whole material invisible, and it then reads back as the invisible texture.", "texture", "Texture, or invalid texture handle if the model handle is invalid or the index/name does not match")
 {
 	model_h *mth = NULL;
 	texture_h* new_tex   = nullptr;
@@ -618,41 +635,33 @@ ADE_INDEXER(l_ModelTextures, "number/string IndexOrTextureFilename", "Gets or se
 	if (s == nullptr || pm == nullptr)
 		return ade_set_error(L, "o", l_Texture.Set(texture_h()));
 
-	texture_info *tinfo = NULL;
-	texture_map *tmap = NULL;
+	int idx;
 
 	if(strspn(s, "0123456789") == strlen(s))
 	{
-		int num_textures = TM_NUM_TYPES*pm->n_textures;
-		int idx = atoi(s) - 1;	//Lua->FS2
+		idx = atoi(s) - 1;	//Lua->FS2
 
-		if (idx < 0 || idx >= num_textures)
+		if (idx < 0 || idx >= TM_NUM_TYPES*pm->n_textures)
 			return ade_set_error(L, "o", l_Texture.Set(texture_h()));
-
-		tmap = &pm->maps[idx / TM_NUM_TYPES];
-		tinfo = &tmap->textures[idx % TM_NUM_TYPES];
 	}
-
-	if(tinfo == NULL)
+	else
 	{
-		for (int i = 0; i < pm->n_textures; i++)
-		{
-			tmap = &pm->maps[i];
-
-			int tnum = tmap->FindTexture(s);
-			if(tnum > -1)
-				tinfo = &tmap->textures[tnum];
-		}
+		idx = model_find_texture_slot(pm, s);
+		if (idx < 0)
+			return ade_set_error(L, "o", l_Texture.Set(texture_h()));
 	}
 
-	if(tinfo == NULL)
-		return ade_set_error(L, "o", l_Texture.Set(texture_h()));
+	texture_map *tmap = &pm->maps[idx / TM_NUM_TYPES];
+	texture_info *tinfo = &tmap->textures[idx % TM_NUM_TYPES];
 
-	if (ADE_SETTING_VAR && new_tex != nullptr) {
-		tinfo->SetTexture(new_tex->handle, true);
+	if (ADE_SETTING_VAR) {
+		if (new_tex != nullptr)
+			tinfo->SetTexture(bm_is_valid(new_tex->handle) ? new_tex->handle : -1, true);
+		else if (lua_isnil(L, 3))
+			tinfo->SetTexture(-1, true);
 	}
 
-	return ade_set_args(L, "o", l_Texture.Set(texture_h(tinfo->GetTexture())));
+	return ade_set_args(L, "o", l_Texture.Set(texture_h(model_slot_texture(*tmap, idx % TM_NUM_TYPES))));
 }
 
 
