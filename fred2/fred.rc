@@ -4060,7 +4060,7 @@ BEGIN
     ID_ROTATE_LOCALLY       "Rotate around local object's axis system\nRotate locally (X)"
     ID_ZOOM_TO_SELECTED     "Zoom Selected\nZoom Selected"
     ID_ZOOM_SELECTED        "Zoom in on selected object\nZoom Selected (Alt Z)"
-    ID_ZOOM_EXTENTS         "Zoom out to view all objects in universe\nZoom Extents (Shift Z)"
+    ID_ZOOM_EXTENTS         "Zoom to fit all shown objects into view\nZoom Extents (Shift Z)"
     ID_SHOW_HORIZON         "Show the horizon line"
 END
 
