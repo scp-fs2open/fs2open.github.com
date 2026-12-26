@@ -83,9 +83,13 @@ SCP_vector<std::array<bitmap_slot, BM_BLOCK_SIZE>> bm_blocks;
 // Definition of private variables at file scope (static).
 static bool bm_inited = false;
 
+// references given up by bm_release_ref_deferred(), released by bm_flush_deferred_releases()
+static SCP_vector<int> bm_deferred_releases;
+
 // Some objects with static storage duration (e.g. model_texture_replace held by a global shared_ptr) release bitmaps
-// in their destructors.  If the program exits without bm_close(), bm_blocks may be destroyed before they are, so this
-// guard, which is destroyed before bm_blocks because it is defined after it, marks bmpman as uninitialized first.
+// in their destructors.  If the program exits without bm_close(), bm_blocks and bm_deferred_releases may be destroyed
+// before they are, so this guard, which is destroyed before them because it is defined after them, marks bmpman as
+// uninitialized first.
 static struct bm_static_destruction_guard {
 	~bm_static_destruction_guard() { bm_inited = false; }
 } Bm_static_destruction_guard;
@@ -3106,11 +3110,12 @@ int bm_release_ref(int handle) {
 	return bm_release(first_frame);
 }
 
-static SCP_vector<int> bm_deferred_releases;
-
 void bm_release_ref_deferred(int handle) {
-	if (handle >= 0)
-		bm_deferred_releases.push_back(handle);
+	// as with bm_release_ref(), once bmpman has closed there is nothing left to release
+	if (!bm_inited || handle < 0)
+		return;
+
+	bm_deferred_releases.push_back(handle);
 }
 
 void bm_flush_deferred_releases() {
