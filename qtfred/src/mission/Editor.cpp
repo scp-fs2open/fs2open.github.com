@@ -1120,20 +1120,11 @@ int Editor::common_object_delete(int obj) {
 		}
 
 		z = Objects[obj].instance;
-		if (Ships[z].wingnum >= 1) {
-			invalidate_references(name, sexp_ref_type::SHIP);
+		if (Ships[z].wingnum >= 0) {
 			r = delete_ship_from_wing(z);
 			if (r) {
 				return r;
 			}
-
-		} else if (Ships[z].wingnum >= 0) {
-			r = delete_ship_from_wing(z);
-			if (r) {
-				return r;
-			}
-
-			invalidate_references(name, sexp_ref_type::SHIP);
 		}
 
 		delete_reinforcement(name);
@@ -1147,6 +1138,11 @@ int Editor::common_object_delete(int obj) {
 		// find the jump node while the object still exists; the defunct entry is removed below
 		jnp = std::find_if(Jump_nodes.begin(), Jump_nodes.end(),
 			[obj](const CJumpNode &jn) { return jn.GetSCPObjectNumber() == obj; });
+	}
+
+	// so that a new ship that gets this name doesn't take over its textures
+	if (Objects[obj].type == OBJ_SHIP) {
+		remove_texture_replacements(Ships[Objects[obj].instance].ship_name);
 	}
 
 	unmarkObject(obj);
@@ -1371,6 +1367,17 @@ int Editor::sexp_reference_handler(int  /*node*/, sexp_src /*source*/, int /*sou
 
 	return 2;
 }
+// Takes a ship's name away before the ship is deleted, so that nothing that belongs to the ship that gets the name next
+// is changed or deleted with it
+void Editor::retire_ship_name(int ship) {
+	char name[NAME_LENGTH];
+	snprintf(name, NAME_LENGTH, "<%.*s>", NAME_LENGTH - 3, Ships[ship].ship_name);
+
+	remove_texture_replacements(Ships[ship].ship_name);
+	delete_reinforcement(Ships[ship].ship_name);
+	invalidate_references(Ships[ship].ship_name, sexp_ref_type::SHIP);
+	rename_ship(ship, name);
+}
 int Editor::delete_ship_from_wing(int ship) {
 	char name[NAME_LENGTH];
 	int i, r, wing, end;
@@ -1383,8 +1390,10 @@ int Editor::delete_ship_from_wing(int ship) {
 			if (r) {
 				return r;
 			}
+			retire_ship_name(ship);
 
 		} else {
+			retire_ship_name(ship);
 			i = Wings[wing].wave_count;
 			end = i - 1;
 			while (i--) {

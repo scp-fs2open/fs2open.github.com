@@ -329,6 +329,10 @@ void Editor::remove_ship_from_wing(int ship, int min)
 	char buf[256];
 	int i, wing, end, obj;
 
+	// first, so that the ship that moves into this slot below doesn't share its name with this one
+	sprintf(buf, "%s %d", Ship_info[Ships[ship].ship_info_index].name, ship);
+	rename_ship(ship, buf);
+
 	wing = Ships[ship].wingnum;
 	if (wing != -1) {
 		if (Wings[wing].wave_count == min) {
@@ -377,9 +381,6 @@ void Editor::remove_ship_from_wing(int ship, int min)
 	}
 
 	missionChanged();
-	// reset ship name to non-wing default ship name
-	sprintf(buf, "%s %d", Ship_info[Ships[ship].ship_info_index].name, ship);
-	rename_ship(ship, buf);
 }
 int Editor::find_free_wing()
 {

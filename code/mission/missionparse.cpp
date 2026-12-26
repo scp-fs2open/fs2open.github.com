@@ -9710,6 +9710,16 @@ void clear_texture_replacements()
 	Fred_texture_replacements.clear();
 }
 
+void remove_texture_replacements(const char* ship_name)
+{
+	Fred_texture_replacements.erase(
+		std::remove_if(Fred_texture_replacements.begin(), Fred_texture_replacements.end(),
+			[ship_name](const texture_replace& tr) {
+				return !tr.from_table && !stricmp(tr.ship_name, ship_name);
+			}),
+		Fred_texture_replacements.end());
+}
+
 bool check_for_23_3_data()
 {
 	auto e_list = ai_lua_get_general_orders(true);

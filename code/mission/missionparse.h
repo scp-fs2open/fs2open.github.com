@@ -694,6 +694,11 @@ void parse_dock_one_docked_object(p_object *pobjp, p_object *parent_pobjp);
 void swap_parse_object(p_object *p_obj, int ship_class);
 void clear_texture_replacements();
 
+/**
+ * @brief Removes a ship's own texture replacements from Fred_texture_replacements
+ */
+void remove_texture_replacements(const char* ship_name);
+
 // Goober5000
 subsys_status *parse_get_subsys_status(p_object *pobjp, const char *subsys_name);
 

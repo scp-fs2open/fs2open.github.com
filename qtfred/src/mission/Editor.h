@@ -303,6 +303,8 @@ class Editor : public QObject {
 	int sexp_reference_handler(int node, sexp_src source, int source_index, const char* msg);
 	int orders_reference_handler(sexp_src source, int source_index, char* msg);
 
+	void retire_ship_name(int ship);
+
 	int delete_ship_from_wing(int ship);
 
 	int invalidate_references(const char* name, sexp_ref_type type);
