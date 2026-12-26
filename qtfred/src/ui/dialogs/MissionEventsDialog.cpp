@@ -263,6 +263,8 @@ int MissionEventsDialog::getRootReturnType() const
 
 void MissionEventsDialog::accept()
 {
+	on_messageName_editingFinished();
+
 	// If apply() returns true, close the dialog
 	if (_model->apply()) {
 		QDialog::accept();
@@ -272,6 +274,9 @@ void MissionEventsDialog::accept()
 
 void MissionEventsDialog::reject()
 {
+	// Escape and the window's close button leave the focus in the name box
+	on_messageName_editingFinished();
+
 	// Asks the user if they want to save changes, if any
 	// If they do, it runs _model->apply() and returns the success value
 	// If they don't, it runs _model->reject() and returns true
@@ -992,14 +997,23 @@ void MissionEventsDialog::on_msgMoveBottomBtn_clicked()
 
 void MissionEventsDialog::on_messageName_editingFinished()
 {
-	const SCP_string name = ui->messageName->text().toUtf8().constData();
+	const QString oldName = QString::fromStdString(_model->getMessageName());
+	const QString name = ui->messageName->text();
+	if (name == oldName) {
+		return;
+	}
 
 	// the old name goes back first, because a refusal's message box takes the focus and would check the refused name again
-	ui->messageName->setText(QString::fromStdString(_model->getMessageName()));
-	_model->setMessageName(name);
-	ui->messageName->setText(QString::fromStdString(_model->getMessageName()));
+	ui->messageName->setText(oldName);
+	_model->setMessageName(name.toUtf8().constData());
 
-	rebuildMessageList();
+	const QString newName = QString::fromStdString(_model->getMessageName());
+	ui->messageName->setText(newName);
+
+	// only this row, because rebuilding the list would scroll it under a click that is still being handled
+	if (auto* item = ui->messageList->item(_model->getCurrentlySelectedMessage())) {
+		item->setText(newName);
+	}
 }
 
 void MissionEventsDialog::on_messageContent_textChanged()
