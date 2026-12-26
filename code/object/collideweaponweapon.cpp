@@ -59,24 +59,12 @@ int collide_weapon_weapon( obj_pair * pair )
 	A_radius = A->radius;
 	B_radius = B->radius;
 
-	float A_time_alive = f2fl(Missiontime - wpA->creation_time);
-	float B_time_alive = f2fl(Missiontime - wpB->creation_time);
-
 	if (wipA->weapon_hitpoints > 0) {
 		if (!(wipA->wi_flags[Weapon::Info_Flags::No_radius_doubling])) {
 			A_radius *= 2;		// Makes bombs easier to hit
 		}
 
-		// the erroneous extra time a bomb stays invulnerable without the fix
-		float extra_buggy_time = 0.0f;
-		if (!(The_mission.ai_profile()->flags[AI::Profile_Flags::Aspect_invulnerability_fix]) && wipA->is_locked_homing())
-			extra_buggy_time = (wipA->lifetime * LOCKED_HOMING_EXTENDED_LIFE_FACTOR) - wipA->lifetime;
-		
-		if ((The_mission.ai_profile()->flags[AI::Profile_Flags::Aspect_invulnerability_fix]) && (wipA->is_locked_homing()) && (wpA->homing_object != &obj_used_list)) {
-			if (A_time_alive < The_mission.ai_profile()->delay_bomb_arm_timer[Game_skill_level] )
-				return 0;
-		}
-		else if (A_time_alive - extra_buggy_time < The_mission.ai_profile()->delay_bomb_arm_timer[Game_skill_level] )
+		if (weapon_invulnerable_time_left(A) > 0.0f)
 			return 0;
 	}
 
@@ -85,16 +73,7 @@ int collide_weapon_weapon( obj_pair * pair )
 			B_radius *= 2;		// Makes bombs easier to hit
 		}
 
-		// the erroneous extra time a bomb stays invulnerable without the fix
-		float extra_buggy_time = 0.0f;
-		if (!(The_mission.ai_profile()->flags[AI::Profile_Flags::Aspect_invulnerability_fix]) && wipB->is_locked_homing())
-			extra_buggy_time = (wipB->lifetime * LOCKED_HOMING_EXTENDED_LIFE_FACTOR) - wipB->lifetime;
-
-		if ((The_mission.ai_profile()->flags[AI::Profile_Flags::Aspect_invulnerability_fix]) && (wipB->is_locked_homing()) && (wpB->homing_object != &obj_used_list)) {
-			if (B_time_alive < The_mission.ai_profile()->delay_bomb_arm_timer[Game_skill_level] )
-				return 0;
-		}
-		else if (B_time_alive - extra_buggy_time < The_mission.ai_profile()->delay_bomb_arm_timer[Game_skill_level] )
+		if (weapon_invulnerable_time_left(B) > 0.0f)
 			return 0;
 	}
 

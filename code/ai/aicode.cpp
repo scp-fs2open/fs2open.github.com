@@ -643,7 +643,8 @@ int ai_maybe_autoscale(int absolute_index)
 
 /**
  * Initialize an AI class's nonrequired values to defaults
- * Boolean overrides are unset, others initialized to FLT_MIN or INT_MIN (used as the "not set" state)
+ * Boolean overrides are unset, others initialized to FLT_MIN or INT_MIN (used as the "not set" state),
+ * except the missile interception chances, which have no AI profile value to fall back on
  */
 void init_ai_class(ai_class *aicp)
 {
@@ -674,6 +675,8 @@ void init_ai_class(ai_class *aicp)
 		aicp->ai_chance_to_use_missiles_on_plr[i] = INT_MIN;
 		aicp->ai_max_aim_update_delay[i] = FLT_MIN;
 		aicp->ai_turret_max_aim_update_delay[i] = FLT_MIN;
+		aicp->ai_intercept_missile_chance[i] = 0.0f;
+		aicp->ai_intercept_wingman_missile_chance[i] = 0.0f;
 		// Set the lowest values here so the table can be modular
 		aicp->ai_accuracy[i] = FLT_MIN;
 		aicp->ai_evasion[i] = FLT_MIN;
@@ -907,6 +910,12 @@ void parse_ai_class()
 
 	if (optional_string("$Turret Max Aim Update Delay:"))
 		parse_float_list(aicp->ai_turret_max_aim_update_delay, NUM_SKILL_LEVELS);
+
+	if (optional_string("$Intercept Missile Chance:"))
+		parse_float_list(aicp->ai_intercept_missile_chance, NUM_SKILL_LEVELS);
+
+	if (optional_string("$Intercept Wingman Missile Chance:"))
+		parse_float_list(aicp->ai_intercept_wingman_missile_chance, NUM_SKILL_LEVELS);
 
 	set_aic_flag(aicp, "$big ships can attack beam turrets on untargeted ships:", AI::Profile_Flags::Big_ships_can_attack_beam_turrets_on_untargeted_ships);
 
@@ -9071,6 +9080,26 @@ void ai_cruiser_chase()
 	}
 }
 
+static bool ai_is_intercepting_missile(const ai_info *aip)
+{
+	return aip->intercept_missile_signature != -1 && aip->target_objnum != -1 &&
+		Objects[aip->target_objnum].type == OBJ_WEAPON &&
+		Objects[aip->target_objnum].signature == aip->intercept_missile_signature;
+}
+
+// The distance at which ai_chase() opens fire on something that moves at target_speed
+static float ai_primary_firing_range(const weapon_info *wip, const ai_info *aip, float target_speed)
+{
+	//	Less likely to fire if far away and moving.
+	const float scale = std::max(0.0f, (wip->max_speed / (target_speed + wip->max_speed) - 0.6f) * 1.5f);
+	const float range = wip->max_speed * (1.0f + scale);
+
+	if (aip->ai_profile_flags[AI::Profile_Flags::Use_actual_primary_range]) {
+		return std::min({range, wip->max_speed * wip->lifetime, wip->weapon_range});
+	}
+	return range;
+}
+
 constexpr int DEFAULT_WEAPON_RANGE = 700;
 
 /**
@@ -9159,6 +9188,11 @@ void ai_chase()
 		}
 	}
 
+	// A missile covers too much ground for the usual delay in noticing where the target is
+	if (ai_is_intercepting_missile(aip)) {
+		aip->next_predict_pos_time = 0;
+	}
+
 	ai_set_positions(Pl_objp, En_objp, aip, &player_pos, &enemy_pos);
 	dist_to_enemy = vm_vec_dist_quick(&player_pos, &enemy_pos);
 	vm_vec_sub(&real_vec_to_enemy, &enemy_pos, &player_pos);
@@ -9190,7 +9224,7 @@ void ai_chase()
 
 	//	If seeking lock, try to point directly at ship, else predict position so lasers can hit it.
 	//	If just acquired target, or target is not in reasonable cone, don't refine believed enemy position.
-	if ((real_dot_to_enemy < 0.25f) || (aip->target_time < 1.0f)) {
+	if ((real_dot_to_enemy < 0.25f) || (aip->target_time < 1.0f && !ai_is_intercepting_missile(aip))) {
 		predicted_enemy_pos = enemy_pos;
 	} else if (aip->ai_flags[AI::AI_Flags::Seek_lock] && !(The_mission.ai_profile()->flags[AI::Profile_Flags::Ignore_aspect_when_leading]) ) {
 		if (The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_ramming_stationary_targets_bug]) {
@@ -9385,7 +9419,7 @@ void ai_chase()
 
 		//	If a collision is expected, pull out!
 		//	If enemy is pointing away and moving a bit, don't worry about collision detection.
-		if ((dot_from_enemy > 0.5f) || (En_objp->phys_info.speed < 10.0f)) {
+		if (!ai_is_intercepting_missile(aip) && ((dot_from_enemy > 0.5f) || (En_objp->phys_info.speed < 10.0f))) {
 			//If we're in circle strafe mode, don't worry about colliding with the target
 			if (aip->submode != AIS_CHASE_CIRCLESTRAFE && might_collide_with_ship(Pl_objp, En_objp, dot_to_enemy, dist_to_enemy, 4.0f)) {
 				if ((Missiontime - aip->last_hit_time > F1_0*4) && (dist_to_enemy < Pl_objp->radius*2 + En_objp->radius*2)) {
@@ -9438,7 +9472,7 @@ void ai_chase()
 			&& (Missiontime - aip->submode_start_time > i2f(2))) {
 			aip->submode = SM_EVADE_BRAKE;
 			aip->submode_start_time = Missiontime;
-		} else if ((dot_to_enemy > 0.2f) && (dot_from_enemy > -0.2f) && (dot_from_enemy < 0.1f)) {
+		} else if (!ai_is_intercepting_missile(aip) && (dot_to_enemy > 0.2f) && (dot_from_enemy > -0.2f) && (dot_from_enemy < 0.1f)) {
 			aip->submode = SM_GET_BEHIND;
 			aip->submode_start_time = Missiontime;
         } else if ( enemy_sip != NULL && (enemy_sip->is_small_ship()) && (dist_to_enemy < 150.0f) && (dot_from_enemy > dot_to_enemy + 0.5f + aip->ai_courage*.002)) {
@@ -9734,22 +9768,11 @@ void ai_chase()
 				// if this is a ballistic weapon has_valid_ballistic_trajectory will stop us from firing if we dont have a trajectory
 				// will allow in all other cases
 				if ( tswp->num_primary_banks > 0 && has_valid_ballistic_trajectory) {
-					float	scale;
 					Assert(tswp->current_primary_bank < tswp->num_primary_banks);
 					weapon_info	*pwip = &Weapon_info[tswp->primary_bank_weapons[tswp->current_primary_bank]];
 
-					//	Less likely to fire if far away and moving.
-					scale = pwip->max_speed/(En_objp->phys_info.speed + pwip->max_speed);
-					if (scale > 0.6f)
-						scale = (scale - 0.6f) * 1.5f;
-					else
-						scale = 0.0f;
-					float range_min = 0.0f;
-					float range_max = pwip->max_speed * (1.0f + scale);
-					if (aip->ai_profile_flags[AI::Profile_Flags::Use_actual_primary_range]) {
-						range_max = std::min({range_max, pwip->max_speed * pwip->lifetime, pwip->weapon_range});
-						range_min = pwip->weapon_min_range;
-					}
+					const float range_max = ai_primary_firing_range(pwip, aip, En_objp->phys_info.speed);
+					const float range_min = aip->ai_profile_flags[AI::Profile_Flags::Use_actual_primary_range] ? pwip->weapon_min_range : 0.0f;
 					if ((dist_to_enemy < range_max) && (dist_to_enemy >= range_min)) {
 						if(ai_fire_primary_weapon(Pl_objp) == 1){
 							has_fired = 1;
@@ -9759,7 +9782,7 @@ void ai_chase()
 					}
 				}
 
-				if ( tswp->num_secondary_banks > 0) {
+				if ( tswp->num_secondary_banks > 0 && !ai_is_intercepting_missile(aip)) {
 
 					//	Don't fire secondaries at a protected ship.
 					if (!(En_objp->flags[Object::Object_Flags::Protected])) {
@@ -10377,7 +10400,10 @@ int num_ships_attacking(int target_objnum, bool skip_big_ships)
 
 		if (iff_x_attacks_y(Ships[attacking_objp->instance].team, target_team))
 		{
-			if (attacking_aip->target_objnum == target_objnum)
+			// a ship that is busy with a missile comes back to its old target
+			if (attacking_aip->target_objnum == target_objnum ||
+				(attacking_aip->intercept_missile_signature != -1 && attacking_aip->intercept_old_target_objnum == target_objnum &&
+					attacking_aip->intercept_old_target_signature == Objects[target_objnum].signature))
 			{
 				if ( ((Game_mode & GM_MULTIPLAYER) && (attacking_objp->flags[Object::Object_Flags::Player_ship]))
 					|| (attacking_aip->mode == AIM_CHASE) )
@@ -10765,6 +10791,15 @@ static object *ai_find_nearby_mine_threat(object *from_objp, object *against_obj
 	return closest_mine;
 }
 
+static bool ai_can_shoot_down_missile(const object *missile_objp)
+{
+	const weapon *wp = &Weapons[missile_objp->instance];
+	const weapon_info *wip = &Weapon_info[wp->weapon_info_index];
+
+	return (wip->wi_flags[Weapon::Info_Flags::Bomb] || wip->wi_flags[Weapon::Info_Flags::Fighter_Interceptable]) &&
+		wp->lssm_stage != 3;
+}
+
 // Scan the missile list for a threat to guarded_objp and, if one is found, target it with guarding_objp.
 // Bombs homing on guarded_objp take priority; if none are found, fall back to the closest hostile mine
 // threatening guarded_objp (mines are stationary so they can't home, hence the lower priority).
@@ -10774,8 +10809,6 @@ int ai_guard_find_nearby_bomb(object *guarding_objp, object *guarded_objp)
 	missile_obj	*mo;
 	object		*bomb_objp, *closest_bomb_objp=NULL;
 	float			dist, dist_to_guarding_obj,closest_dist_to_guarding_obj=999999.0f;
-	weapon		*wp;
-	weapon_info	*wip;
 
 	for ( mo = GET_NEXT(&Missile_obj_list); mo != END_OF_LIST(&Missile_obj_list); mo = GET_NEXT(mo) ) {
 		Assert(mo->objnum >= 0 && mo->objnum < MAX_OBJECTS);
@@ -10783,18 +10816,11 @@ int ai_guard_find_nearby_bomb(object *guarding_objp, object *guarded_objp)
 		if (bomb_objp->flags[Object::Object_Flags::Should_be_dead])
 			continue;
 
-		wp = &Weapons[bomb_objp->instance];
-		wip = &Weapon_info[wp->weapon_info_index];
-
-		if ( !((wip->wi_flags[Weapon::Info_Flags::Bomb]) || (wip->wi_flags[Weapon::Info_Flags::Fighter_Interceptable])) ) {
+		if (!ai_can_shoot_down_missile(bomb_objp)) {
 			continue;
 		}
 
-		if ( wp->homing_object != guarded_objp ) {
-			continue;
-		}
-
-		if (wp->lssm_stage==3){
+		if (Weapons[bomb_objp->instance].homing_object != guarded_objp) {
 			continue;
 		}
 
@@ -13751,6 +13777,192 @@ void ai_manage_shield(object *objp, ai_info *aip)
 	}
 }
 
+constexpr float INTERCEPT_EVADE_TIME = 1.0f;	// seconds before impact when a ship stops shooting at the missile and evades
+constexpr float INTERCEPT_MIN_FIRE_TIME = 0.5f;	// not worth a try with less time to shoot than this
+constexpr float INTERCEPT_TURN_TIME = 2.0f;		// how long before the missile is in range the ship starts turning to it
+
+static bool ai_can_fire_primaries(const ship *shipp)
+{
+	const ship_weapon *swp = &shipp->weapons;
+	const int bank = swp->current_primary_bank;
+	if (shipp->flags[Ship::Ship_Flags::Primaries_locked] || swp->num_primary_banks <= 0 || bank < 0 ||
+		swp->primary_bank_weapons[bank] < 0 || ship_subsystems_blown(shipp, SUBSYSTEM_WEAPONS) ||
+		ship_subsys_disrupted(shipp, SUBSYSTEM_WEAPONS)) {
+		return false;
+	}
+	return !Weapon_info[swp->primary_bank_weapons[bank]].wi_flags[Weapon::Info_Flags::Ballistic] ||
+		swp->primary_bank_ammo[bank] > 0;
+}
+
+// Is this missile homing on objp or, when wingmen is set, on another ship of its wing, and still closing in?
+// A missile behind the wingman it is after doesn't count, since the shots would hit the wingman.
+static bool ai_missile_threatens(const object *missile_objp, const object *objp, bool wingmen)
+{
+	const object *victim = Weapons[missile_objp->instance].homing_object;
+	if (victim == nullptr || victim->type != OBJ_SHIP) {
+		return false;
+	}
+
+	if (victim != objp) {
+		const int wingnum = Ships[objp->instance].wingnum;
+		if (!wingmen || wingnum < 0 || Ships[victim->instance].wingnum != wingnum ||
+			Ships[victim->instance].team != Ships[objp->instance].team) {
+			return false;
+		}
+	}
+
+	vec3d to_victim;
+	vm_vec_sub(&to_victim, &victim->pos, &missile_objp->pos);
+	if (vm_vec_dot(&to_victim, &missile_objp->phys_info.vel) <= 0.0f) {
+		return false;
+	}
+	if (victim == objp) {
+		return true;
+	}
+
+	vec3d nearest_point;
+	return vm_vec_dist_to_line(&victim->pos, &objp->pos, &missile_objp->pos, &nearest_point, nullptr) != 0 ||
+		vm_vec_dist(&victim->pos, &nearest_point) > victim->radius * 1.5f;
+}
+
+// Each ship decides once per missile. The signatures are spread out first because static_rand() repeats itself for
+// numbers that are close together.
+static bool ai_wants_to_intercept(const object *objp, const object *missile_objp, float chance)
+{
+	const auto key = (static_cast<uint32_t>(missile_objp->signature) * 2654435761U) ^
+		(static_cast<uint32_t>(objp->signature) * 2246822519U);
+	return static_randf(static_cast<int>(key >> 8)) < chance;
+}
+
+// Will the missile spend enough time in gun range before it gets to its victim?  A new missile can't be hit at first.
+static bool ai_can_intercept_in_time(const object *objp, const ai_info *aip, const object *missile_objp)
+{
+	const weapon *wp = &Weapons[missile_objp->instance];
+	const object *victim = wp->homing_object;
+	const float time_needed = INTERCEPT_MIN_FIRE_TIME + (victim == objp ? INTERCEPT_EVADE_TIME : 0.0f);
+
+	// The missile may still be speeding up
+	const float speed = vm_vec_mag_quick(&missile_objp->phys_info.vel);
+	const float top_speed = std::max(speed, wp->weapon_max_vel);
+	const float speedup_time = std::max(0.0f, Weapon_info[wp->weapon_info_index].acceleration_time - f2fl(Missiontime - wp->creation_time));
+	const float time_left = vm_vec_dist_quick(&missile_objp->pos, &victim->pos) / top_speed +
+		0.5f * speedup_time * (1.0f - speed / top_speed);
+
+	const ship_weapon *swp = &Ships[objp->instance].weapons;
+	const float range = ai_primary_firing_range(&Weapon_info[swp->primary_bank_weapons[swp->current_primary_bank]], aip, top_speed);
+
+	vec3d to_missile;
+	const float dist = vm_vec_normalized_dir(&to_missile, &missile_objp->pos, &objp->pos);
+
+	return range - vm_vec_dist_quick(&victim->pos, &objp->pos) > top_speed * time_needed &&
+		time_left > time_needed && time_left - weapon_invulnerable_time_left(missile_objp) > INTERCEPT_EVADE_TIME &&
+		dist < range + top_speed * INTERCEPT_TURN_TIME &&
+		vm_vec_dot(&to_missile, &objp->orient.vec.fvec) > 0.5f;
+}
+
+int ai_need_new_target(object *pl_objp, int target_objnum);
+
+// An attack order blocks target changes for a while, but taking on a missile and going back are let through
+static void ai_set_intercept_target(ai_info *aip, int objnum)
+{
+	const int hold_off = aip->ok_to_target_timestamp;
+	aip->ok_to_target_timestamp = timestamp(0);
+	set_target_objnum(aip, objnum);
+	aip->ok_to_target_timestamp = hold_off;
+
+	aip->aspect_locked_time = 0.0f;
+	// Aim at the new target now, not at the last one until the next update
+	aip->next_predict_pos_time = 0;
+	aip->next_aim_pos_time = 0;
+}
+
+// Gives a ship its old target back once the missile it was shooting at is gone.  Repeating the ship's order instead
+// would reset its other timers and could pick a different target.
+static void ai_maybe_end_intercept(object *objp, ai_info *aip)
+{
+	if (aip->intercept_missile_signature == -1 ||
+		(aip->mode == AIM_CHASE && ai_is_intercepting_missile(aip) && ai_can_fire_primaries(&Ships[objp->instance]) &&
+			ai_missile_threatens(&Objects[aip->target_objnum], objp, true))) {
+		return;
+	}
+
+	// An order or an attacker may have given the ship another target meanwhile
+	const bool has_new_target = aip->target_objnum != -1 && aip->target_signature != aip->intercept_missile_signature;
+	aip->intercept_missile_signature = -1;
+	if (has_new_target) {
+		return;
+	}
+
+	const int old_objnum = aip->intercept_old_target_objnum;
+	const bool old_target_left = old_objnum != -1 &&
+		Objects[old_objnum].signature == aip->intercept_old_target_signature && !ai_need_new_target(objp, old_objnum);
+	ai_set_intercept_target(aip, old_target_left ? old_objnum : -1);
+}
+
+// Lets a fighter in a dogfight shoot at a missile that homes on it or on a wingman, as often as its AI class says
+static void ai_maybe_intercept_missile(object *objp, ai_info *aip)
+{
+	const float own_chance = aip->ai_intercept_missile_chance;
+	const float wing_chance = aip->ai_intercept_wingman_missile_chance;
+	if ((own_chance <= 0.0f && wing_chance <= 0.0f) || aip->mode != AIM_CHASE || aip->submode == SM_ATTACK_FOREVER ||
+		aip->submode == SM_AVOID || aip->submode == SM_FLY_AWAY) {
+		return;
+	}
+
+	const ship *shipp = &Ships[objp->instance];
+	if (objp->flags[Object::Object_Flags::Player_ship] || object_is_docked(objp) ||
+		!Ship_info[shipp->ship_info_index].is_fighter_bomber() || !ai_can_fire_primaries(shipp) ||
+		aip->ai_flags.any_of(AI::AI_Flags::No_dynamic, AI::AI_Flags::Kamikaze, AI::AI_Flags::Stealth_pursuit,
+			AI::AI_Flags::Formation_wing, AI::AI_Flags::Formation_object)) {
+		return;
+	}
+
+	// The rest of a salvo would go after the missile
+	if (shipp->num_swarm_missiles_to_fire > 0 || shipp->num_corkscrew_to_fire > 0) {
+		return;
+	}
+
+	// Don't break off from a big ship, a subsystem, a bomb or a mine
+	if (aip->target_objnum != -1) {
+		const object *target_objp = &Objects[aip->target_objnum];
+		if (aip->targeted_subsys != nullptr || target_objp->type == OBJ_WEAPON || (target_objp->type == OBJ_SHIP &&
+			Ship_info[Ships[target_objp->instance].ship_info_index].is_big_or_huge())) {
+			return;
+		}
+	}
+
+	const object *best = nullptr;
+	float best_dist = std::numeric_limits<float>::max();
+	for (const auto *mo : list_range(&Missile_obj_list)) {
+		const object *missile_objp = &Objects[mo->objnum];
+		if (missile_objp->flags[Object::Object_Flags::Should_be_dead] ||
+			!ai_missile_threatens(missile_objp, objp, wing_chance > 0.0f) || !ai_can_shoot_down_missile(missile_objp) ||
+			!iff_x_attacks_y(shipp->team, Weapons[missile_objp->instance].team)) {
+			continue;
+		}
+
+		const float chance = (Weapons[missile_objp->instance].homing_object == objp) ? own_chance : wing_chance;
+		const float dist = vm_vec_dist_quick(&missile_objp->pos, &objp->pos);
+		if (dist < best_dist && ai_wants_to_intercept(objp, missile_objp, chance) &&
+			ai_can_intercept_in_time(objp, aip, missile_objp)) {
+			best = missile_objp;
+			best_dist = dist;
+		}
+	}
+
+	if (best == nullptr) {
+		return;
+	}
+
+	aip->intercept_missile_signature = best->signature;
+	aip->intercept_old_target_objnum = aip->target_objnum;
+	aip->intercept_old_target_signature = (aip->target_objnum != -1) ? Objects[aip->target_objnum].signature : -1;
+	ai_set_intercept_target(aip, OBJ_INDEX(best));
+	aip->submode = SM_ATTACK;
+	aip->submode_start_time = Missiontime;
+	nprintf(("AI", "%s tries to shoot down a missile\n", shipp->ship_name));
+}
+
 //	See if object *objp should evade an incoming missile.
 //	*aip is the ai_info pointer within *objp.
 void ai_maybe_evade_locked_missile(object *objp, ai_info *aip)
@@ -13792,6 +14004,15 @@ void ai_maybe_evade_locked_missile(object *objp, ai_info *aip)
 				// don't bother if the missile isn't actually coming towards us
 				aip->nearest_locked_object = -1;
 				return;
+			}
+
+			// turn to a missile this ship wants to shoot down while there is time, and keep shooting until it's too close
+			if (ai_is_intercepting_missile(aip) && aip->target_objnum == OBJ_INDEX(missile_objp)) {
+				const bool facing_missile = vm_vec_dot(&v2m, &objp->orient.vec.fvec) < -0.8f;
+				const float time_needed = INTERCEPT_EVADE_TIME + (facing_missile ? 0.0f : INTERCEPT_MIN_FIRE_TIME);
+				if (dist > time_needed * vm_vec_mag_quick(&missile_objp->phys_info.vel)) {
+					return;
+				}
 			}
 
 			// evade missiles 4 seconds away normally, 2 seconds away with the flag (evading too early is a thing!)
@@ -15597,6 +15818,7 @@ void ai_frame(int objnum)
 	}
 
 	ai_maybe_self_destruct(Pl_objp, aip);
+	ai_maybe_end_intercept(Pl_objp, aip);
 	ai_process_mission_orders( objnum, aip );
 
 	//	Avoid a shockwave, if necessary.  If a shockwave and rearming, stop rearming.
@@ -15662,6 +15884,9 @@ void ai_frame(int objnum)
 			target_objnum = set_target_objnum(aip, OBJ_INDEX(imminent_mine));
 		}
 	}
+
+	ai_maybe_intercept_missile(Pl_objp, aip);
+	target_objnum = aip->target_objnum;
 
 	//	Find an enemy if don't already have one.
 	En_objp = NULL;
@@ -16102,6 +16327,9 @@ void init_ai_object(int objnum)
 
 	aip->nearest_locked_object = -1;
 	aip->nearest_locked_distance = 99999.0f;
+	aip->intercept_missile_signature = -1;
+	aip->intercept_old_target_objnum = -1;
+	aip->intercept_old_target_signature = -1;
 
 	aip->targeted_subsys = NULL;
 	aip->last_subsys_target = NULL;
@@ -16244,6 +16472,8 @@ void init_aip_from_class_and_profile(ai_info *aip, ai_class *aicp, const ai_prof
 		profile->max_aim_update_delay[Game_skill_level] : aicp->ai_max_aim_update_delay[Game_skill_level];
 	aip->ai_turret_max_aim_update_delay = (aicp->ai_turret_max_aim_update_delay[Game_skill_level] == FLT_MIN) ? 
 		profile->turret_max_aim_update_delay[Game_skill_level] : aicp->ai_turret_max_aim_update_delay[Game_skill_level];
+	aip->ai_intercept_missile_chance = aicp->ai_intercept_missile_chance[Game_skill_level];
+	aip->ai_intercept_wingman_missile_chance = aicp->ai_intercept_wingman_missile_chance[Game_skill_level];
 
 	//Combine AI profile and AI class flags
     aip->ai_profile_flags = profile->flags | (aicp->ai_profile_flags & aicp->ai_profile_flags_set);
@@ -16504,6 +16734,12 @@ void maybe_process_friendly_hit(object *objp_hitter, object *objp_hit, object *o
 void maybe_set_dynamic_chase(ai_info *aip, int hitter_objnum)
 {
 	Assert(Ship_info[Ships[aip->shipnum].ship_info_index].is_fighter_bomber());
+
+	// already fighting the hitter, only busy with a missile
+	if (aip->intercept_missile_signature != -1 && aip->intercept_old_target_objnum == hitter_objnum &&
+		aip->intercept_old_target_signature == Objects[hitter_objnum].signature) {
+		return;
+	}
 
 	bool fixed_limit = The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_max_attackers];
 

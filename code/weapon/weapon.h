@@ -1076,6 +1076,12 @@ inline void weapon_set_tracking_info(int weapon_objnum, int parent_objnum, track
 // returns [use_substitution, substituted_weapon_info_index]
 std::tuple<bool, int> get_weapon_substitution_tuple(int weapon_info_index, ship_weapon *swp, int pbank, int sbank, ship *shipp_to_check);
 
+/**
+ * @brief How long a weapon with hitpoints still can't be shot down after its launch
+ * @return Seconds, 0 or less once it can be hit
+ */
+float weapon_invulnerable_time_left(const object *weapon_objp);
+
 bool weapon_armed(weapon *wp, bool hit_target);
 void maybe_play_conditional_impacts(const std::array<std::optional<ConditionData>, NumHitTypes>& impact_data, const object* weapon_objp, const object* impacted_objp, bool armed_weapon, int submodel, const vec3d* hitpos, const vec3d* local_hitpos = nullptr, const vec3d* hit_normal = nullptr);
 bool weapon_hit( object* weapon_obj, object* impacted_obj, const vec3d* hitpos, int quadrant = -1 );
