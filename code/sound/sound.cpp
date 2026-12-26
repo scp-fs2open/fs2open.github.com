@@ -1322,7 +1322,7 @@ void snd_rewind(sound_handle snd_handle, float seconds)
 	snd = &Sounds[snd_get_sound_id(snd_handle).value()].info;
 
 	current_offset = ds_get_play_position(channel);	// current offset into the sound
-	bps = (float)snd->sample_rate * (float)snd->bits;							// data rate
+	bps = i2fl(snd->avg_bytes_per_sec);							// data rate
 	current_time = (float)current_offset/bps;										// how many seconds we're into the sound
 
 	// don't rewind if it'll put us before the beginning of the sound
@@ -1341,20 +1341,19 @@ void snd_ffwd(sound_handle snd_handle, float seconds)
 	float current_time,desired_time;
 	float bps;
 	uint32_t current_offset,desired_offset;
-	sound_info *snd;
 
 	if(!snd_is_playing(snd_handle))
 		return;
 
 	auto channel = ds_get_channel(snd_handle);
-	snd = &Sounds[snd_get_sound_id(snd_handle).value()].info;
+	const auto& loaded = Sounds[snd_get_sound_id(snd_handle).value()];
 
 	current_offset = ds_get_play_position(channel);	// current offset into the sound
-	bps = (float)snd->sample_rate * (float)snd->bits;							// data rate
+	bps = i2fl(loaded.info.avg_bytes_per_sec);							// data rate
 	current_time = (float)current_offset/bps;										// how many seconds we're into the sound
 
-	// don't rewind if it'll put us past the end of the sound
-	if(current_time + seconds > (float)snd->duration)
+	// don't fast forward if it'll put us past the end of the sound
+	if(current_time + seconds > i2fl(loaded.duration) / 1000.0f)
 		return;
 
 	desired_time = current_time + seconds;											// where we want to be
@@ -1382,9 +1381,8 @@ void snd_set_pos(sound_handle snd_handle, float val, int as_pct)
 	} 
 	// set the position as an absolute # of seconds from the beginning of the sound
 	else {
-		float bps;
-		Assert(val <= static_cast<float>(snd.duration) / 1000.0f);
-		bps = static_cast<float>(snd.sample_rate) * static_cast<float>(snd.bits);							// data rate			
+		Assert(val <= i2fl(Sounds[id_handle.value()].duration) / 1000.0f);
+		const auto bps = i2fl(snd.avg_bytes_per_sec);							// data rate
 		ds_set_position(ds_get_channel(snd_handle), static_cast<uint32_t>(bps * val));
 	}
 }
@@ -1465,7 +1463,6 @@ int snd_time_remaining(sound_handle handle)
 	}
 
 	int current_offset, max_offset;
-	int bits_per_sample = 0, frequency = 0;
 
 	auto sdx = snd_get_sound_id(handle);
 
@@ -1474,27 +1471,17 @@ int snd_time_remaining(sound_handle handle)
 		return 0;
 	}
 
-	snd_get_format(sdx, &bits_per_sample, &frequency);
-
-	if ( (bits_per_sample <= 0) || (frequency <= 0) )
+	// the loaded buffer's data rate, which counts every channel
+	const int bytes_per_sec = Sounds[sdx.value()].info.avg_bytes_per_sec;
+	if (bytes_per_sec <= 0)
 		return 0;
-
-	// handle ADPCM properly.  It's always 16bit for OpenAL but should be 8 or 16
-	// for Windows.  We can't leave it as 4 here (the ADPCM rate) because that is the
-	// compressed bps and the math is against the uncompressed bps.
-	if ( bits_per_sample == 4 ) {
-		bits_per_sample = 16;
-	}
-
-	Assert( bits_per_sample >= 8 );
 
 	current_offset = ds_get_play_position(channel);
 	max_offset = ds_get_channel_size(channel);
 
 	if ( current_offset < max_offset ) {
-		int bytes_remaining = max_offset - current_offset;
-		int samples_remaining = bytes_remaining / (bits_per_sample/8);
-		time_remaining = (int)std::lround(1000.0f * samples_remaining/frequency);
+		const int bytes_remaining = max_offset - current_offset;
+		time_remaining = fl2ir(1000.0f * i2fl(bytes_remaining) / i2fl(bytes_per_sec));
 	}
 
 //	mprintf(("time_remaining: %d\n", time_remaining));	
