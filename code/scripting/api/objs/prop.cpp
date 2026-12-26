@@ -19,7 +19,7 @@ ADE_OBJ_DERIV(l_Prop, object_h, "prop", "Prop handle", l_Object);
 ADE_VIRTVAR(Name,
 	l_Prop,
 	"string",
-	"Prop name. This is the actual name of the prop.",
+	"Prop name. This is the actual name of the prop. Taking the name of another prop makes that prop unreachable by its name until the name is given up again; a prop still waiting to spawn under it spawns under a generated name if the name is still taken then.",
 	"string",
 	"Prop name, or empty string if handle is invalid")
 {
@@ -34,7 +34,22 @@ ADE_VIRTVAR(Name,
 	prop* propp = prop_id_lookup(objh->objp()->instance);
 
 	if (ADE_SETTING_VAR && s != nullptr) {
-		SCP_truncate_copy(propp->prop_name, s);
+		char new_name[NAME_LENGTH];
+		SCP_truncate_copy(new_name, s);
+
+		int propnum = objh->objp()->instance;
+		int prop_entry_index = prop_registry_get_index_of(propnum);
+		auto name_entry = prop_registry_get(new_name);
+
+		if (name_entry != nullptr && name_entry->status != PropStatus::EXITED && name_entry->propnum != propnum) {
+			mprintf(("Prop name '%s' moves from another prop, which can't be found by it until this prop gives it up\n", new_name));
+		}
+
+		// need to update the prop registry too
+		if (prop_entry_index >= 0)
+			prop_registry_rename(prop_entry_index, new_name, true);
+
+		strcpy_s(propp->prop_name, new_name);
 	}
 
 	return ade_set_args(L, "s", propp->prop_name);

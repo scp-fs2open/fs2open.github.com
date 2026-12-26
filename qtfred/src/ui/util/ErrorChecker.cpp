@@ -13,6 +13,7 @@
 #include <object/object.h>
 #include <object/objectdock.h>
 #include <object/waypoint.h>
+#include <prop/prop.h>
 #include <ship/ship.h>
 
 #include <algorithm>
@@ -344,7 +345,22 @@ int ErrorChecker::checkObjectList() {
 			char buf[256];
 			waypoint_stuff_name(buf, i);
 			entry.name = buf;
-		} else if (ptr->type == OBJ_JUMP_NODE || ptr->type == OBJ_PROP) {
+		} else if (ptr->type == OBJ_PROP) {
+			const prop* propp = prop_id_lookup(ptr->instance);
+			if (propp != nullptr) {
+				if (fred_check_sexp(propp->spawn_cue, OPR_BOOL, "spawn cue of prop \"%s\"", propp->prop_name) ||
+					fred_check_sexp(propp->despawn_cue, OPR_BOOL, "despawn cue of prop \"%s\"", propp->prop_name)) {
+					return -1;
+				}
+
+				if ((The_mission.game_type & MISSION_TYPE_MULTI) &&
+					(propp->spawn_cue != Locked_sexp_true || propp->spawn_delay != 0 ||
+						propp->despawn_cue != Locked_sexp_false || propp->despawn_delay != 0)) {
+					warning("Prop \"%s\" has a spawn or despawn cue.  Multiplayer does not use prop cues yet: every prop is created at mission start and none is removed by its cue.",
+						propp->prop_name);
+				}
+			}
+		} else if (ptr->type == OBJ_JUMP_NODE) {
 			// nothing needed
 		} else {
 			return internal_error("An unknown object type (%d) was detected", ptr->type);
