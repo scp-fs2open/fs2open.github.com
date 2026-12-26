@@ -13,6 +13,7 @@
 #ifndef MULTI_MSGS_H
 #define MULTI_MSGS_H
 
+#include "globalincs/globals.h"
 #include "globalincs/pstypes.h"
 #include "utils/unicode.h"
 
@@ -309,8 +310,20 @@ void send_missile_kill_packet(object* objp);
 
 void process_weapon_kill_packet(ubyte* data, header* hinfo);
 
+// a wing's ships (net signatures, in the server's order) and its leader (0 = none)
+struct wing_membership {
+	ushort sigs[MAX_SHIPS_PER_WING];
+	int count = 0;
+	ushort leader = 0;
+};
+// a ship that is dying or about to be deleted; member lists, the join list and post-sync data leave it out
+bool ship_is_leaving(const ship* shipp);
+void add_wing_membership(ubyte* data, int& packet_size, const wing* wingp);
+bool get_wing_membership(ubyte* data, int& offset, int bytes_available, wing_membership& members);
+void set_wing_membership(wing* wingp, const wing_membership& members);
+
 // send a packet indicating a wing of ships should be created
-void send_wing_create_packet( wing *wingp, int num_to_create, int pre_create_count );
+void send_wing_create_packet( wing *wingp, int num_created, int num_requested, int skipped_positions, int pre_create_count, int pre_create_skipped );
 
 // send a packet indicating a ship should be created
 void send_ship_create_packet(object *objp, bool is_support = false );
@@ -455,6 +468,9 @@ void send_player_settings_packet(net_player *p = NULL);
 
 void send_deny_packet(net_addr *addr, int code);
 
+// leaves the game on bad mission-start data (an in-game join list or post-sync data)
+void multi_bad_mission_data_abort(header* hinfo);
+
 void send_post_sync_data_packet(net_player *p = NULL, int std_request = 1);
 
 void send_wss_slots_data_packet(int team_num, int final, net_player *p = NULL, int std_request = 1);
@@ -541,8 +557,8 @@ void process_event_update_packet(ubyte *data, header *hinfo);
 
 /**
  * @brief Sends one player every event that is no longer in its starting state.
- * @note Call it when the server starts including an in-game joiner in its broadcasts, so no change is missed. This
- * relies on broadcasts skipping a player until NETINFO_FLAG_INGAME_JOIN is cleared.
+ * @note Call it once an in-game joiner receives broadcasts, so no change is missed. It sends whole states, so a change
+ * the player also got as a broadcast is only sent twice.
  */
 void send_event_state(net_player* pl);
 
