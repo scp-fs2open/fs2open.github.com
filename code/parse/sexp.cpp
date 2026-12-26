@@ -3436,7 +3436,7 @@ int check_sexp_syntax(int node, int desired_return_type, int recursive, int *bad
 				if (Fred_running) {
 					if (mode == sexp_mode::CAMPAIGN) {
 						for (i = 0; i < sz2i(Campaign.missions.size()); i++) {
-							if (!stricmp(CTEXT(node), Campaign.missions[i].name)) {
+							if (!stricmp(CTEXT(node), Campaign.missions[i].name.get())) {
 								if ((i != Sexp_useful_number) && (Campaign.missions[i].level >= Campaign.missions[Sexp_useful_number].level))
 									return SEXP_CHECK_INVALID_LEVEL;
 
@@ -3489,7 +3489,7 @@ int check_sexp_syntax(int node, int desired_return_type, int recursive, int *bad
 					}
 
 					// look for mission
-					count = count_items_with_string(Campaign.missions, &cmission::name, CTEXT(z));
+					count = count_items_with_ptr_string(Campaign.missions, &cmission::name, CTEXT(z));
 
 					// only check for a missing mission -- it's ok if the same mission appears multiple times in the campaign
 					if (count == 0) {
@@ -15879,7 +15879,7 @@ void sexp_next_mission(int n)
 	}
 
 	for (int i = 0; i < sz2i(Campaign.missions.size()); ++i) {
-		if ( !stricmp(Campaign.missions[i].name, mission_name) ) {
+		if ( !stricmp(Campaign.missions[i].name.get(), mission_name) ) {
 			Campaign.next_mission = i;
 			return;
 		}
@@ -15925,7 +15925,7 @@ void sexp_end_campaign(int n)
 	// code needs special time to execute and will post GS_EVENT_END_CAMPAIGN with Game_mode check
 	// or show death-popup when it's done - taylor
 	if (supernova_active() /*&& !stricmp(Campaign.filename, "freespace2")*/) {
-		Campaign_ending_via_supernova = 1;
+		Campaign_ending_via_supernova = true;
 	} else {
 		// post and event to move us to the end-of-campaign state
 		gameseq_post_event(GS_EVENT_END_CAMPAIGN);

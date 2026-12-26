@@ -162,7 +162,7 @@ bool MissionSpecDialogModel::apply() {
 	lcl_fred_replace_stuff(_m_squad_name);
 
 	// puts "$End Notes:" on a different line to ensure it's not interpreted as part of a comment
-	Editor::pad_with_newline(_m_mission_notes, NOTES_LENGTH - 1);
+	Editor::pad_with_newline(_m_mission_notes);
 
 	The_mission.name = _m_mission_title;
 	The_mission.author = _m_designer_name;
@@ -170,10 +170,8 @@ bool MissionSpecDialogModel::apply() {
 	SCP_truncate(_m_loading_1024, MAX_FILENAME_LEN - 1);
 	strcpy_s(The_mission.loading_screen[GR_640], _m_loading_640.c_str());
 	strcpy_s(The_mission.loading_screen[GR_1024], _m_loading_1024.c_str());
-	SCP_truncate(_m_mission_notes, NOTES_LENGTH - 1);
-	SCP_truncate(_m_mission_desc, MISSION_DESC_LENGTH - 1);
-	strcpy_s(The_mission.notes, _m_mission_notes.c_str());
-	strcpy_s(The_mission.mission_desc, _m_mission_desc.c_str());
+	The_mission.notes = _m_mission_notes;
+	The_mission.mission_desc = _m_mission_desc;
 
 	// copy squad stuff
 	if (_m_squad_name == NO_SQUAD) {
@@ -521,7 +519,7 @@ int MissionSpecDialogModel::getAIProfileIndex() const {
 }
 
 void MissionSpecDialogModel::setMissionDescText(const SCP_string& m_mission_desc) {
-	modify(_m_mission_desc, SCP_truncate_copy(m_mission_desc, MISSION_DESC_LENGTH - 1));
+	modify(_m_mission_desc, m_mission_desc);
 }
 
 SCP_string MissionSpecDialogModel::getMissionDescText() {
@@ -529,7 +527,7 @@ SCP_string MissionSpecDialogModel::getMissionDescText() {
 }
 
 void MissionSpecDialogModel::setDesignerNoteText(const SCP_string& m_mission_notes) {
-	modify(_m_mission_notes, SCP_truncate_copy(m_mission_notes, NOTES_LENGTH - 1));
+	modify(_m_mission_notes, m_mission_notes);
 }
 
 SCP_string MissionSpecDialogModel::getDesignerNoteText() {

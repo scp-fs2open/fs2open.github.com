@@ -1,6 +1,7 @@
 
 #include <gtest/gtest.h>
 
+#include <localization/fhash.h>
 #include <parse/parselo.h>
 
 #include "mod_table/mod_table.h"
@@ -223,6 +224,27 @@ TEST_F(ParseloTest, get_string_limit) {
 	}
 
 	Unicode_text_mode = saved_unicode_mode;
+}
+
+// the editors find an XSTR id by its exact text, so trimming must not lose the id
+TEST_F(ParseloTest, xstr_trim) {
+	fhash_init();
+	fhash_activate();
+
+	read_file_text("xstr_trim.tbl", CF_TYPE_TABLES);
+	reset_parse();
+
+	required_string("$Desc:");
+	SCP_string desc;
+	stuff_string(desc, F_MULTITEXT);
+	drop_white_space_after_stuff(desc);
+	int id = fhash_string_exists(desc.c_str());
+
+	fhash_flush();
+	fhash_deactivate();
+
+	ASSERT_EQ(desc, "First line");
+	ASSERT_EQ(id, 506);
 }
 
 TEST(ParseloUtilTest, drop_trailing_whitespace_cstr) {

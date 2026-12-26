@@ -1571,6 +1571,27 @@ void stuff_string_line(SCP_string &outstr)
 	diag_printf("Stuffed string = [%.30s]\n", outstr.c_str());
 }
 
+// Drops white space from a string that was just stuffed.  The editors find a string's XSTR id by
+// its exact text, and stuff_string registered the untrimmed text, so register the trimmed text too.
+void drop_white_space_after_stuff(SCP_string &str)
+{
+	if (!fhash_active())
+	{
+		drop_white_space(str);
+		return;
+	}
+
+	SCP_string untrimmed = str;
+	drop_white_space(str);
+
+	if (!str.empty() && str != untrimmed)
+	{
+		int id = fhash_string_exists(untrimmed.c_str());
+		if (id > -2)
+			fhash_add_str(str.c_str(), id);
+	}
+}
+
 // Exactly the same as stuff string only Malloc's the buffer.
 //	Supports various FreeSpace primitive types.  If 'len' is supplied, it will override
 // the default string length if using the F_NAME case.
@@ -1579,7 +1600,7 @@ char *stuff_and_malloc_string(int type, const char *terminators)
 	SCP_string tmp_result;
 
 	stuff_string(tmp_result, type, terminators);
-	drop_white_space(tmp_result);
+	drop_white_space_after_stuff(tmp_result);
 
 	if (tmp_result.empty())
 		return NULL;
@@ -1608,6 +1629,7 @@ void stuff_string(std::unique_ptr<char[]> &outstr, int type, bool null_if_empty,
 {
 	SCP_string tmp_result;
 	stuff_string(tmp_result, type, terminators);
+	drop_white_space_after_stuff(tmp_result);
 	outstr = util::unique_copy(tmp_result.c_str(), null_if_empty);
 }
 
@@ -1616,6 +1638,7 @@ void stuff_string(SCP_vm_unique_ptr<char[]> &outstr, int type, bool null_if_empt
 {
 	SCP_string tmp_result;
 	stuff_string(tmp_result, type, terminators);
+	drop_white_space_after_stuff(tmp_result);
 	outstr = util::vm_unique_copy(tmp_result.c_str(), null_if_empty);
 }
 
