@@ -376,6 +376,17 @@ void LabRenderer::renderHud(float) {
 }
 
 void LabRenderer::useBackground(const SCP_string& mission_name) {
+	if (mission_name != LAB_MISSION_NONE_STRING) {
+		try {
+			read_file_text((mission_name + ".fs2").c_str(), CF_TYPE_MISSIONS);
+		} catch (const parse::ParseException& e) {
+			mprintf(("LAB: Unable to read background mission '%s'! Error message = %s.\n",
+				mission_name.c_str(), e.what()));
+			return;
+		}
+		reset_parse();
+	}
+
 	matrix skybox_orientation;
 	char skybox_model[MAX_FILENAME_LEN];
 	int skybox_flags;
@@ -394,9 +405,6 @@ void LabRenderer::useBackground(const SCP_string& mission_name) {
 	stars_load_debris(false);
 
 	if (mission_name != LAB_MISSION_NONE_STRING) {
-		read_file_text((mission_name + ".fs2").c_str(), CF_TYPE_MISSIONS);
-		reset_parse();
-
 		flagset<Mission::Mission_Flags> flags;
 		skip_to_start_of_string("+Flags");
 		if (optional_string("+Flags:"))

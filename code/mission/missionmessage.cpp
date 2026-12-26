@@ -790,7 +790,12 @@ void parse_custom_message_types(bool live = true) {
 }
 
 void parse_custom_message_table(const char* filename) {
-	read_file_text(filename, CF_TYPE_TABLES);
+	try {
+		read_file_text(filename, CF_TYPE_TABLES);
+	} catch (const parse::ParseException& e) {
+		mprintf(("TABLES: Unable to read '%s'! Error message = %s.\n", filename, e.what()));
+		return;
+	}
 	reset_parse();
 	parse_custom_message_types();
 }

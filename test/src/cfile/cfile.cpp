@@ -9,6 +9,13 @@
 #include <osapi/dialogs.h>
 #include <sound/audiostr.h>
 #include <utils/finally.h>
+#include <lz4.h>
+
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <random>
+#include <vector>
 
 #include "util/FSTestFixture.h"
 
@@ -68,6 +75,167 @@ class CFileTest : public test::FSTestFixture {
 		cfile_close();
 	}
 };
+
+namespace {
+
+// Debug test builds turn Warning() into an exception, Release builds only count it
+template <typename Read>
+void expect_warning(const char* text, Read read)
+{
+#ifndef NDEBUG
+	try {
+		read();
+		ADD_FAILURE() << "expected a warning containing '" << text << "'";
+	} catch (const os::dialogs::WarningException& e) {
+		EXPECT_NE(SCP_string(e.what()).find(text), SCP_string::npos) << e.what();
+	}
+#else
+	int warnings = Global_warning_count;
+	read();
+	EXPECT_EQ(Global_warning_count, warnings + 1) << "expected one warning containing '" << text << "'";
+#endif
+}
+
+class Lz41Test : public CFileTest {
+protected:
+	void SetUp() override
+	{
+		CFileTest::SetUp();
+		const auto name = "fso-lz41-" + std::to_string(std::random_device{}());
+		const auto temp_dir = std::filesystem::temp_directory_path() / name;
+		ASSERT_TRUE(std::filesystem::create_directory(temp_dir));
+		_temp_dir = temp_dir;
+	}
+
+	void TearDown() override
+	{
+		if (!_temp_dir.empty()) {
+			std::error_code error;
+			std::filesystem::remove(_temp_dir / "test.lz41", error);
+			std::filesystem::remove(_temp_dir, error);
+		}
+		CFileTest::TearDown();
+	}
+
+	CFileLocation write_lz41(const std::string& bytes, bool packed)
+	{
+		const auto path = _temp_dir / "test.lz41";
+		std::ofstream stream(path, std::ios::binary);
+		const std::string padding(packed ? 32 : 0, '\0');
+		stream << padding << bytes << padding;
+		stream.close();
+		EXPECT_TRUE(stream);
+
+		CFileLocation location(true);
+		location.full_name = path.string();
+		location.name_ext = "test-wep.tbm";
+		location.offset = padding.size();
+		location.size = bytes.size();
+		return location;
+	}
+
+	static void append_words(std::string& bytes, std::initializer_list<uint32_t> words)
+	{
+		for (const auto word : words) {
+			for (unsigned shift = 0; shift < 32; shift += 8)
+				bytes.push_back(static_cast<char>((word >> shift) & 0xff));
+		}
+	}
+
+private:
+	std::filesystem::path _temp_dir;
+};
+
+TEST_F(Lz41Test, rejects_oversized_compressed_block)
+{
+	std::string bytes = "LZ41";
+	bytes.append(1000, '\0');
+	append_words(bytes, {4, 1004, 2, 64, 64});
+
+	for (bool packed : {false, true}) {
+		const auto location = write_lz41(bytes, packed);
+		expect_warning("test-wep.tbm", [&] {
+			const std::unique_ptr<CFILE> file(cfopen_special(location, "rb", CF_TYPE_TABLES));
+			EXPECT_EQ(nullptr, file.get()) << "packed = " << packed;
+		});
+	}
+}
+
+TEST_F(Lz41Test, reports_short_decoded_block_as_read_failure)
+{
+	constexpr int block_size = 1024 * 1024;
+	// An independent LZ4 block containing just one literal byte.
+	std::string bytes = "LZ41\x10x";
+	append_words(bytes, {4, 6, 2, block_size, block_size});
+	const auto location = write_lz41(bytes, true);
+	const std::unique_ptr<CFILE> file(cfopen_special(location, "rb", CF_TYPE_TABLES));
+	ASSERT_NE(nullptr, file.get());
+
+	char buffer = '?';
+	expect_warning("test-wep.tbm", [&] { EXPECT_EQ(0, cfread(&buffer, 1, 1, file.get())); });
+	EXPECT_NO_THROW(EXPECT_EQ(0, cfread(&buffer, 1, 1, file.get())));
+	EXPECT_EQ(0, cftell(file.get()));
+	EXPECT_TRUE(cfeof(file.get()));
+}
+
+TEST_F(Lz41Test, reads_valid_multiblock_file)
+{
+	constexpr int block_size = 1024 * 1024;
+	constexpr int original_size = 12 * block_size + 37;
+	std::string original(original_size, '\0');
+	for (int i = 0; i < original_size; ++i)
+		original[i] = static_cast<char>('!' + (i * 17 + i / block_size) % 90);
+
+	std::string bytes = "LZ41";
+	std::vector<char> compressed(LZ4_compressBound(block_size));
+	std::vector<uint32_t> offsets;
+	for (int offset = 0; offset < original_size; offset += block_size) {
+		offsets.push_back(static_cast<uint32_t>(bytes.size()));
+		const int input_size = std::min(block_size, original_size - offset);
+		const int compressed_size = LZ4_compress_default(
+			original.data() + offset, compressed.data(), input_size, static_cast<int>(compressed.size()));
+		ASSERT_GT(compressed_size, 0);
+		bytes.append(compressed.data(), compressed_size);
+	}
+	offsets.push_back(static_cast<uint32_t>(bytes.size()));
+	for (const auto offset : offsets)
+		append_words(bytes, {offset});
+	append_words(bytes, {static_cast<uint32_t>(offsets.size()), original_size, block_size});
+
+	const int saved_threads = Cmdline_multithreading;
+	auto restore_threads = util::finally([saved_threads] { Cmdline_multithreading = saved_threads; });
+	for (bool packed : {false, true}) {
+		const auto location = write_lz41(bytes, packed);
+		for (int thread_count : {1, 4}) {
+			SCOPED_TRACE(::testing::Message() << "packed=" << packed << ", threads=" << thread_count);
+			Cmdline_multithreading = thread_count;
+			const std::unique_ptr<CFILE> file(cfopen_special(location, "rb", CF_TYPE_TABLES));
+			ASSERT_NE(nullptr, file.get());
+
+			std::string decoded(original_size, '\0');
+			ASSERT_EQ(original_size, cfread(decoded.data(), 1, original_size, file.get()));
+			EXPECT_EQ(original, decoded);
+			EXPECT_TRUE(cfeof(file.get()));
+
+			// Both ends are inside a block, with enough intervening data to use MT.
+			constexpr int start = 13;
+			constexpr int length = original_size - start - 7;
+			ASSERT_EQ(0, cfseek(file.get(), start, SEEK_SET));
+			decoded.resize(length);
+			ASSERT_EQ(length, cfread(decoded.data(), 1, length, file.get()));
+			EXPECT_EQ(original.substr(start, length), decoded);
+			EXPECT_EQ(start + length, cftell(file.get()));
+
+			// A later small read must still use a coherent block cache.
+			ASSERT_EQ(0, cfseek(file.get(), 17, SEEK_SET));
+			decoded.resize(19);
+			ASSERT_EQ(19, cfread(decoded.data(), 1, 19, file.get()));
+			EXPECT_EQ(original.substr(17, 19), decoded);
+		}
+	}
+}
+
+} // namespace
 
 TEST_F(CFileTest, list_files_in_vps_and_dirs) {
 	SCP_vector<SCP_string> table_files;
@@ -391,24 +559,6 @@ class StringLenFile {
   private:
 	SCP_vector<char> _bytes;
 };
-
-// Debug test builds turn Warning() into an exception, Release builds only count it
-template <typename Read>
-void expect_warning(const char* text, Read read)
-{
-#ifndef NDEBUG
-	try {
-		read();
-		ADD_FAILURE() << "expected a warning containing '" << text << "'";
-	} catch (const os::dialogs::WarningException& e) {
-		EXPECT_NE(SCP_string(e.what()).find(text), SCP_string::npos) << e.what();
-	}
-#else
-	int warnings = Global_warning_count;
-	read();
-	EXPECT_EQ(Global_warning_count, warnings + 1) << "expected one warning containing '" << text << "'";
-#endif
-}
 
 template <typename Read>
 void expect_no_warning(Read read)
