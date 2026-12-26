@@ -526,6 +526,10 @@ cmdline_parm frame_profile_write_file("-profile_write_file", NULL, AT_NONE); // 
 cmdline_parm no_unfocused_pause_arg("-no_unfocused_pause", NULL, AT_NONE); //Cmdline_no_unfocus_pause
 cmdline_parm retail_time_compression_range_arg("-orig_speedx_range", NULL, AT_NONE); //Cmdline_retail_time_compression_range
 cmdline_parm benchmark_mode_arg("-benchmark_mode", NULL, AT_NONE); //Cmdline_benchmark_mode
+cmdline_parm headless_arg("-headless", nullptr, AT_NONE);
+cmdline_parm fixed_dt_arg("-fixed_dt", "Base simulation step before time compression, in seconds", AT_FLOAT);
+cmdline_parm max_sim_time_arg("-max_sim_time", "End after this many simulated seconds", AT_FLOAT);
+cmdline_parm sim_result_arg("-sim_result", "Write the simulation result JSON to this path", AT_STRING);
 cmdline_parm pilot_arg("-pilot", nullptr, AT_STRING); //Cmdline_pilot
 cmdline_parm noninteractive_arg("-noninteractive", NULL, AT_NONE); //Cmdline_noninteractive
 cmdline_parm json_profiling("-json_profiling", NULL, AT_NONE); //Cmdline_json_profiling
@@ -573,6 +577,10 @@ bool Cmdline_profile_write_file = false;
 bool Cmdline_no_unfocus_pause = false;
 bool Cmdline_retail_time_compression_range = false;
 bool Cmdline_benchmark_mode = false;
+bool Cmdline_headless = false;
+float Cmdline_fixed_dt = 1.0f / 30.0f;
+float Cmdline_max_sim_time = 0.0f;
+char *Cmdline_sim_result = nullptr;
 const char *Cmdline_pilot = nullptr;
 bool Cmdline_noninteractive = false;
 bool Cmdline_json_profiling = false;
@@ -1689,6 +1697,11 @@ bool SetCmdlineParams()
 		}
 	}
 
+	// Set this before reading parameters that can report an error for a missing value.
+	if (noninteractive_arg.found() || headless_arg.found()) {
+		Cmdline_noninteractive = true;
+	}
+
 	// object update control
 	if(objupd_arg.found()){
 		Cmdline_objupd = objupd_arg.get_int();
@@ -2437,14 +2450,68 @@ bool SetCmdlineParams()
 		Cmdline_benchmark_mode = true;
 	}
 
+	if (headless_arg.found())
+	{
+		// headless runs are single player only
+		if (standalone_arg.found() || connect_arg.found() || Cmdline_start_netgame)
+		{
+			Error(LOCATION, "-headless cannot be combined with -standalone, -connect, -startgame or -almission.");
+			return false;
+		}
+
+		if (!Cmdline_start_mission || !*Cmdline_start_mission)
+		{
+			Error(LOCATION, "-headless requires -start_mission to start an unattended run.");
+			return false;
+		}
+
+		Cmdline_headless = true;
+		Cmdline_freespace_no_sound = 1;
+		Cmdline_freespace_no_music = 1;
+		Cmdline_nomovies = 1;
+		// frames run as fast as the CPU allows, on a mission clock that uses -fixed_dt as the base step before time compression
+		Cmdline_NoFPSCap = 1;
+	}
+	else if (fixed_dt_arg.found() || max_sim_time_arg.found() || sim_result_arg.found())
+	{
+		Error(LOCATION, "-fixed_dt, -max_sim_time and -sim_result require -headless.");
+		return false;
+	}
+
+	if (fixed_dt_arg.found())
+	{
+		const float dt = fixed_dt_arg.get_float();
+		// a step below the fixed-point resolution (1/65536 s) would round to zero; written as a positive range
+		// test so that NaN is rejected too
+		if (!(dt >= 1.0f / 65536.0f && dt <= 0.25f)) // NOLINT(readability-simplify-boolean-expr)
+		{
+			Error(LOCATION, "-fixed_dt must be finite and in the range [1/65536, 0.25] seconds.");
+			return false;
+		}
+		Cmdline_fixed_dt = dt;
+	}
+
+	if (max_sim_time_arg.found())
+	{
+		const float max_sim_time = max_sim_time_arg.get_float();
+		// Require at least one representable simulation tick. The rest of the engine's
+		// mission timers still use signed 16.16 fixed point, so keep the upper bound.
+		if (!(max_sim_time >= 1.0f / 65536.0f && max_sim_time <= 32767.0f)) // NOLINT(readability-simplify-boolean-expr)
+		{
+			Error(LOCATION, "-max_sim_time must be finite and in the range [1/65536, 32767] seconds.");
+			return false;
+		}
+		Cmdline_max_sim_time = max_sim_time;
+	}
+
+	if (sim_result_arg.found())
+	{
+		Cmdline_sim_result = sim_result_arg.str();
+	}
+
 	if (pilot_arg.found())
 	{
 		Cmdline_pilot = pilot_arg.str();
-	}
-
-	if (noninteractive_arg.found())
-	{
-		Cmdline_noninteractive = true;
 	}
 
 	if (json_profiling.found())
