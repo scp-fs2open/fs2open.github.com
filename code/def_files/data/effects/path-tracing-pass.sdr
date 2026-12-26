@@ -45,7 +45,7 @@ layout(set = 1, binding = 2) uniform accelerationStructureEXT sceneTlas;
 layout(set = 1, binding = 5) uniform sampler2D emissiveBuffer;
 layout(set = 1, binding = 6) uniform sampler2D rasterComposite;
 layout(set = 1, binding = 7) uniform samplerCube environmentMap;
-layout(set = 1, binding = 8, rgba16f) uniform writeonly image2D outputImage;
+layout(set = 1, binding = 8, rgba16f) uniform image2D outputImage;
 layout(set = 1, binding = 9, std430) buffer PathTracingCounters {
 	uint counters[];
 };

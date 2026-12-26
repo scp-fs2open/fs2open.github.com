@@ -88,6 +88,14 @@ uint32_t countDirectionalLights(const SCP_vector<RtLight>& lights)
 		[](const RtLight& light) { return light.type == LT_DIRECTIONAL; }));
 }
 
+// Whether light-bounce-c.sdr runs after direct-light-c.sdr. Must match hasBouncePass() in direct-light.sdr.
+bool hasBouncePass()
+{
+	return Path_tracing_settings.mode == PathTracingMode::GlobalIllumination ||
+		(Path_tracing_settings.mode == PathTracingMode::DirectLight &&
+			Path_tracing_settings.test == PathTracingTest::AllLights);
+}
+
 } // namespace
 
 uint32_t getPathTracingView()
@@ -376,6 +384,13 @@ RasterLight VulkanPathTracing::prepare(vk::CommandBuffer cmd)
 	if (!m_pipeline) {
 		return RasterLight::All;
 	}
+	if (hasBouncePass()) {
+		m_lightBouncePipeline =
+			getPipelineManager()->getComputePipeline(SDR_TYPE_LIGHT_BOUNCE, 0, m_pipelineLayout.get());
+		if (!m_lightBouncePipeline) {
+			return RasterLight::All;
+		}
+	}
 	m_passSet = getDescriptorManager()->allocateFrameSet(m_setLayout.get());
 	if (!direct || !m_passSet) {
 		return RasterLight::All;
@@ -579,6 +594,16 @@ void VulkanPathTracing::execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>
 		TRACE_SCOPE(tracing::PathTracing);
 		cmd.dispatch((m_output.width + WORKGROUP_SIZE - 1) / WORKGROUP_SIZE,
 			(m_output.height + WORKGROUP_SIZE - 1) / WORKGROUP_SIZE, 1);
+
+		if (hasBouncePass()) {
+			cmdMemoryBarrier(cmd,
+				vk::PipelineStageFlagBits2::eComputeShader, vk::AccessFlagBits2::eShaderStorageWrite,
+				vk::PipelineStageFlagBits2::eComputeShader,
+				vk::AccessFlagBits2::eShaderStorageRead | vk::AccessFlagBits2::eShaderStorageWrite);
+			cmd.bindPipeline(vk::PipelineBindPoint::eCompute, m_lightBouncePipeline);
+			cmd.dispatch((m_output.width + WORKGROUP_SIZE - 1) / WORKGROUP_SIZE,
+				(m_output.height + WORKGROUP_SIZE - 1) / WORKGROUP_SIZE, 1);
+		}
 
 		// The trace writes 0 for the change, so this pass has no work if the lights are the same as in the last frame
 		if (lightsChanged) {

@@ -1,4 +1,4 @@
-// The functions that direct-light-c.sdr and light-change-c.sdr use: the surface, the light lists and the light estimate
+// The functions of the passes for the traced light: direct-light-c.sdr, light-bounce-c.sdr and light-change-c.sdr
 #include "path-tracing-pass.sdr"
 #include "z-compress.sdr"
 
@@ -120,5 +120,38 @@ bool centerLight(RtSurface surface, PtBrdf brdf, mat3 basis, uint light, out Cen
 		result.diffuse *= color;
 		result.specular *= color;
 	}
+	return true;
+}
+
+float traceShadow(RtSurface surface, vec3 direction, float distance)
+{
+	return traceVisibilityRay(sceneTlas, surface.position + surface.geometricNormal * surface.positionError, direction,
+		distance - surface.positionError, shadowCullMask);
+}
+
+uint getPixelSeed(ivec2 pixel)
+{
+	return uint(pixel.x) | (uint(pixel.y) << 16u);
+}
+
+// Whether light-bounce-c.sdr runs after direct-light-c.sdr. Must match hasBouncePass() in
+// VulkanPostProcessingPathTracing.cpp.
+bool hasBouncePass()
+{
+	return maxBounces != 0u || test == TEST_ALL_LIGHTS;
+}
+
+// Adds the light of one path. The alpha of the sum is the brightness of the even samples. Returns false if the light is
+// not finite.
+bool addSample(uint index, vec3 diffuse, vec3 specular, inout vec3 diffuseSum, inout vec3 specularSum, inout vec4 sum)
+{
+	vec3 light = diffuse + specular;
+	if (any(isnan(light)) || any(isinf(light))) {
+		atomicAdd(counters[COUNTER_NOT_FINITE], 1u);
+		return false;
+	}
+	diffuseSum += diffuse;
+	specularSum += specular;
+	sum += vec4(light, (index & 1u) == 0u ? luminance(light) : 0.0);
 	return true;
 }

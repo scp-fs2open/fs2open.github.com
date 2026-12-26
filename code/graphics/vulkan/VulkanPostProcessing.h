@@ -839,6 +839,7 @@ private:
 
 	// From prepare(). The set is null if execute() must do nothing.
 	vk::Pipeline m_pipeline;
+	vk::Pipeline m_lightBouncePipeline; // Only if hasBouncePass()
 	vk::Pipeline m_lightChangePipeline; // Only with the denoiser
 	vk::DescriptorSet m_passSet;
 	bool m_denoise = false;
