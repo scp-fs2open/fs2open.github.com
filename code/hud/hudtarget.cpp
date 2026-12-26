@@ -3932,7 +3932,9 @@ int hud_get_best_primary_bank(float *range)
 	farthest_weapon_range = 0.0f;
 	best_bank = -1;
 
-	if ( Player_ship->flags[Ship::Ship_Flags::Primary_linked] ) {
+	if ( swp->current_primary_bank < 0 ) {
+		num_to_test = 0;
+	} else if ( Player_ship->flags[Ship::Ship_Flags::Primary_linked] ) {
 		num_to_test = swp->num_primary_banks;
 	} else {
 		num_to_test = MIN(1, swp->num_primary_banks);
@@ -4270,7 +4272,7 @@ void HudGaugeLeadIndicator::renderLeadCurrentTarget(bool config)
 	//overwritten if using non-default leadIndicatorBehaviors, this is desired.
 	float prange;
 	int bank_to_fire = hud_get_best_primary_bank(&prange);
-	auto wip = &Weapon_info[swp->primary_bank_weapons[bank_to_fire]];
+	auto wip = (bank_to_fire >= 0) ? &Weapon_info[swp->primary_bank_weapons[bank_to_fire]] : nullptr;
 	bool no_primary_indicator = false;
 
 	int frame_offset = -1;
@@ -6018,7 +6020,8 @@ void HudGaugeWeaponEnergy::render(float /*frametime*/, bool config)
 	{
 		for (int bx = 0; bx < Player_ship->weapons.num_primary_banks; ++bx)
 		{
-			if (Weapon_info[Player_ship->weapons.primary_bank_weapons[bx]].wi_flags[Weapon::Info_Flags::Ballistic])
+			const int wi_index = Player_ship->weapons.primary_bank_weapons[bx];
+			if (wi_index >= 0 && Weapon_info[wi_index].wi_flags[Weapon::Info_Flags::Ballistic])
 			{
 				use_new_gauge = true;
 				break;
@@ -6042,7 +6045,6 @@ void HudGaugeWeaponEnergy::render(float /*frametime*/, bool config)
 		int currentx, currenty, line_height;
 		int by;
 		int max_w = fl2i(100 * scale);
-		float remaining;
 		currentx = x + fl2i(10 * scale);
 		currenty = y;
 		line_height = fl2i(gr_get_font_height() * scale) + 1;
@@ -6051,8 +6053,21 @@ void HudGaugeWeaponEnergy::render(float /*frametime*/, bool config)
 		}
 
 		//*****ENERGY GAUGE
-		if(!config && Weapon_info[Player_ship->weapons.current_primary_bank].energy_consumed > 0.0f)
-			setGaugeColor(HUD_C_BRIGHT, config);
+		if (!config)
+		{
+			const auto& sw = Player_ship->weapons;
+			const bool linked = Player_ship->flags[Ship::Ship_Flags::Primary_linked];
+			bool uses_energy = false;
+			for (int bx = 0; bx < sw.num_primary_banks; bx++)
+			{
+				const int wi_index = sw.primary_bank_weapons[bx];
+				if (wi_index < 0 || Weapon_info[wi_index].energy_consumed <= 0.0f)
+					continue;
+				if (linked ? !Weapon_info[wi_index].wi_flags[Weapon::Info_Flags::Nolink] : bx == sw.current_primary_bank)
+					uses_energy = true;
+			}
+			setGaugeColor(uses_energy ? HUD_C_BRIGHT : HUD_C_NORMAL, config);
+		}
 
 		//Draw name
 		renderString(currentx, currenty, XSTR("Energy", 1616), scale, config);
@@ -6064,12 +6079,17 @@ void HudGaugeWeaponEnergy::render(float /*frametime*/, bool config)
 
 		//Draw gauge bar
 		setGaugeColor(HUD_C_NORMAL, config);
-		remaining = config ? i2fl(max_w) : i2fl(max_w * fl2i(Player_ship->weapon_energy/Ship_info[Player_ship->ship_info_index].max_weapon_reserve));
+		int remaining = max_w;
+		if (!config)
+		{
+			const float reserve = Ship_info[Player_ship->ship_info_index].max_weapon_reserve;
+			remaining = reserve > 0.0f ? fl2i(max_w * Player_ship->weapon_energy / reserve) : 0;
+		}
 		if(remaining > 0)
 		{
 			setGaugeColor(HUD_C_BRIGHT, config);
 			for(by = 0; by < 10; by++) {
-				renderGradientLine(currentx, currenty + by, currentx + fl2i(remaining), currenty + by, config);
+				renderGradientLine(currentx, currenty + by, currentx + remaining, currenty + by, config);
 			}
 		}
 		currenty += fl2i(12 * scale);
@@ -6080,8 +6100,9 @@ void HudGaugeWeaponEnergy::render(float /*frametime*/, bool config)
 		for (int bx = 0; bx < num_primaries; bx++)
 		{
 			if (!config){
-				//Skip all pure-energy weapons
-				if(!(Weapon_info[Player_ship->weapons.primary_bank_weapons[bx]].wi_flags[Weapon::Info_Flags::Ballistic]))
+				//Skip empty banks and all pure-energy weapons
+				const int wi_index = Player_ship->weapons.primary_bank_weapons[bx];
+				if (wi_index < 0 || !Weapon_info[wi_index].wi_flags[Weapon::Info_Flags::Ballistic])
 					continue;
 			}
 
@@ -6131,9 +6152,9 @@ void HudGaugeWeaponEnergy::render(float /*frametime*/, bool config)
 			setGaugeColor(HUD_C_NORMAL, config);
 
 			//Draw the bar graph
-			remaining = (max_w - 4) * (config ? 1.0f : i2fl(Player_ship->weapons.primary_bank_ammo[bx]) / Player_ship->weapons.primary_bank_start_ammo[bx]);
+			remaining = fl2i((max_w - 4) * (config ? 1.0f : i2fl(Player_ship->weapons.primary_bank_ammo[bx]) / Player_ship->weapons.primary_bank_start_ammo[bx]));
 			if(remaining > 0) {
-				renderRect(currentx + 2, currenty + 2, fl2i(remaining), fl2i(6 * scale), config);
+				renderRect(currentx + 2, currenty + 2, remaining, fl2i(6 * scale), config);
 			}
 			//Increment for next 'line'
 			currenty += fl2i(12 * scale);
@@ -6166,15 +6187,15 @@ void HudGaugeWeaponEnergy::render(float /*frametime*/, bool config)
 					// go through all ballistic primaries and add up their ammunition totals and max capacities
 					for (i = 0; i < sw->num_primary_banks; i++) {
 
-						// skip all pure-energy weapons
-						if (!(Weapon_info[sw->primary_bank_weapons[i]].wi_flags[Weapon::Info_Flags::Ballistic])) {
+						// skip empty banks and all pure-energy weapons
+						if (sw->primary_bank_weapons[i] < 0 || !(Weapon_info[sw->primary_bank_weapons[i]].wi_flags[Weapon::Info_Flags::Ballistic])) {
 							continue;
 						}
 
 						ballistic_ammo += sw->primary_bank_ammo[i];
 						max_ballistic_ammo += sw->primary_bank_start_ammo[i];
 					}
-				} else {
+				} else if (sw->current_primary_bank >= 0) {
 					ballistic_ammo = sw->primary_bank_ammo[sw->current_primary_bank];
 					max_ballistic_ammo = sw->primary_bank_start_ammo[sw->current_primary_bank];
 				}
@@ -6244,6 +6265,9 @@ void HudGaugeWeaponEnergy::render(float /*frametime*/, bool config)
 					SCP_string weapon_name;
 
 					if (!config) {
+						if (sw->primary_bank_weapons[i] < 0) {
+							continue;
+						}
 						wip = &Weapon_info[sw->primary_bank_weapons[i]];
 					} else {
 						// In config mode let's get the first 3 player allowed primaries
@@ -6274,7 +6298,7 @@ void HudGaugeWeaponEnergy::render(float /*frametime*/, bool config)
 
 					renderString(x + fl2i(Armed_name_offsets[0] * scale) - w, y + fl2i(Armed_name_offsets[1] + Armed_name_h * scale) * i, weapon_name.c_str(), scale, config);
 				}
-			} else {
+			} else if (sw->current_primary_bank >= 0 && sw->primary_bank_weapons[sw->current_primary_bank] >= 0) {
 				// just show the current armed bank
 				weapon_info* wip = nullptr;
 				SCP_string weapon_name;
