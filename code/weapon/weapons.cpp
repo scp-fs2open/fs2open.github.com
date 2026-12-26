@@ -541,7 +541,7 @@ void parse_wi_flags(weapon_info *weaponp)
     }
 }
 
-void parse_shockwave_info(shockwave_create_info *sci, const char *pre_char)
+void parse_shockwave_info(shockwave_create_info *sci, const char *pre_char, bool *only_affects_target_set = nullptr)
 {
 	SCP_string buf;
 
@@ -616,6 +616,14 @@ void parse_shockwave_info(shockwave_create_info *sci, const char *pre_char)
 	sprintf(buf, "%sShockwave Rotation Is Relative To Parent:", pre_char);
 	if(optional_string(buf.c_str())) {
 		stuff_boolean(&sci->rot_parent_relative);
+	}
+
+	sprintf(buf, "%sShockwave Only Affects Target:", pre_char);
+	if(optional_string(buf.c_str())) {
+		stuff_boolean(&sci->only_affects_target);
+		if (only_affects_target_set != nullptr) {
+			*only_affects_target_set = true;
+		}
 	}
 
 	sprintf(buf, "%sShockwave Model:", pre_char);
@@ -1507,13 +1515,18 @@ int parse_weapon(int subtype, bool replace, const char *filename)
 		stuff_float(&wip->untargeted_flak_range_penalty);
 	}
 
-	parse_shockwave_info(&wip->shockwave, "$");
+	bool sw_only_affects_target_set = false;
+	parse_shockwave_info(&wip->shockwave, "$", &sw_only_affects_target_set);
 
 	//Retain compatibility
 	if(first_time)
 	{
 		wip->dinky_shockwave = wip->shockwave;
 		wip->dinky_shockwave.damage *= Dinky_shockwave_default_multiplier;
+	}
+	else if (sw_only_affects_target_set)
+	{
+		wip->dinky_shockwave.only_affects_target = wip->shockwave.only_affects_target;
 	}
 
 	if(optional_string("$Dinky shockwave:"))
@@ -8506,7 +8519,12 @@ void weapon_do_area_effect(object *wobjp, const shockwave_create_info *sci, cons
 		if ( (objp->type != OBJ_SHIP) && (objp->type != OBJ_ASTEROID) && (objp->type != OBJ_WEAPON) ) {
 			continue;
 		}
-	
+
+		// only affect the object the weapon impacted, if requested
+		if (sci->only_affects_target && objp != impacted_obj) {
+			continue;
+		}
+
 		if (objp->type == OBJ_WEAPON) {
 			// only apply to missiles with hitpoints
 			weapon_info* wip2 = &Weapon_info[Weapons[objp->instance].weapon_info_index];
@@ -8974,7 +8992,7 @@ bool weapon_hit( object* weapon_obj, object* impacted_obj, const vec3d* hitpos, 
 	if (sci->inner_rad != 0.0f || sci->outer_rad != 0.0f)
 	{
 		if(sci->speed > 0.0f) {
-			shockwave_create(OBJ_INDEX(weapon_obj), hitpos, sci, sw_flag, -1);
+			shockwave_create(OBJ_INDEX(weapon_obj), hitpos, sci, sw_flag, -1, impacted_obj);
 		}
 		else {
 			weapon_do_area_effect(weapon_obj, sci, hitpos, impacted_obj);

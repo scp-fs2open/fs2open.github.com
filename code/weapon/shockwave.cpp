@@ -86,11 +86,12 @@ static auto Shockwave3DMode = options::OptionBuilder<bool>("Graphics.3DShockwave
  * @param sci			Shockwave info
  * @param flag			Flag settings
  * @param delay         delay in ms before the shockwave actually starts
+ * @param impacted_obj	object the weapon impacted (can be NULL); the only object affected if sci->only_affects_target is set
  *
  * @return success		object number of shockwave
  * @return failure		-1
  */
-int shockwave_create(int parent_objnum, const vec3d* pos, const shockwave_create_info* sci, int flag, int delay)
+int shockwave_create(int parent_objnum, const vec3d* pos, const shockwave_create_info* sci, int flag, int delay, const object* impacted_obj)
 {
 	int				i, objnum, real_parent;
 	int				info_index = -1, model_id = -1;
@@ -151,6 +152,12 @@ int shockwave_create(int parent_objnum, const vec3d* pos, const shockwave_create
 	sw->current_bitmap = -1;
 
 	sw->blast_sound_id = sci->blast_sound_id;
+
+	// if this shockwave only affects its target, remember what was hit (no target means nothing is affected)
+	if (sci->only_affects_target) {
+		sw->flags |= SW_ONLY_AFFECTS_TARGET;
+	}
+	sw->target_sig = (impacted_obj != nullptr) ? impacted_obj->signature : 0;
 
 	sw->time_elapsed=0.0f;
 	sw->delay_stamp = delay;
@@ -327,6 +334,11 @@ void shockwave_move(object *shockwave_objp, float frametime)
 		if (objp->flags[Object::Object_Flags::Should_be_dead])
 			continue;
 		if ( (objp->type != OBJ_SHIP) && (objp->type != OBJ_ASTEROID) && (objp->type != OBJ_WEAPON)) {
+			continue;
+		}
+
+		// only affect the object the weapon impacted, if requested
+		if ((sw->flags & SW_ONLY_AFFECTS_TARGET) && (objp->signature != sw->target_sig)) {
 			continue;
 		}
 
@@ -818,6 +830,7 @@ void shockwave_create_info_init(shockwave_create_info *sci)
 	sci->rot_defined = false;
 	sci->damage_type_idx = sci->damage_type_idx_sav = -1;
 	sci->damage_overridden = false;
+	sci->only_affects_target = false;
 
 	sci->blast_sound_id = GameSounds::SHOCKWAVE_IMPACT;
 }
