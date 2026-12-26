@@ -341,11 +341,23 @@ std::unique_ptr<os::Viewport> QtGraphicsOperations::createViewport(const os::Vie
 
 	std::unique_ptr<FredView> mw(new FredView());
 
-	// Under Vulkan the window must not be realized yet: its surface type and QVulkanInstance have
-	// to be set first, and neither is known until the renderer has built the instance -- which
-	// happens after this call. createVulkanSurface() finishes the job.
+	// Under Vulkan, createVulkanSurface() realizes the window after the renderer has built the VkInstance, because
+	// the window needs its QVulkanInstance first. The Wayland code below is the one exception.
 	if (!props.enable_vulkan) {
 		mw->getRenderWidget()->setSurfaceFormat(getSurfaceFormat(props, props.gl_attributes));
+	}
+
+	// QWidget::createWindowContainer() moves the render window into the main window at the first show. On Wayland,
+	// this move replaces the native surface, and Qt destroys the VkSurfaceKHR with it. So do the first show here,
+	// before the renderer makes its surface. WA_DontShowOnScreen keeps the window invisible. This realizes the window
+	// without a QVulkanInstance, which is safe on Wayland: Qt makes the VkSurfaceKHR only when we ask for it.
+	// Before Qt 6.9, the move keeps the surface of a hidden window, but hide() destroys it. So do not do this there.
+	if (props.enable_vulkan && QLibraryInfo::version() >= QVersionNumber(6, 9) &&
+		QGuiApplication::platformName().startsWith(QLatin1String("wayland"))) {
+		mw->setAttribute(Qt::WA_DontShowOnScreen, true);
+		mw->show();
+		mw->hide();
+		mw->setAttribute(Qt::WA_DontShowOnScreen, false);
 	}
 
 	auto viewPtr = mw.get();
