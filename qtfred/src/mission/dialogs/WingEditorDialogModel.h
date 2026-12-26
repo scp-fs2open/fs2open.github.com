@@ -140,6 +140,7 @@ class WingEditorDialogModel : public AbstractDialogModel {
 	void prepareSquadLogoList();
 
 	int _currentWingIndex = -1;
+	int _currentShipCount = 0;
 	SCP_string _currentWingName;
 	bool _reloadPending = false;
 

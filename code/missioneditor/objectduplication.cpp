@@ -118,7 +118,8 @@ void clone_ship_instance_data(int src_shipnum, int dest_shipnum)
 		dest->arrival_anchor = src->arrival_anchor;
 		dest->arrival_path_mask = src->arrival_path_mask;
 		dest->arrival_delay = src->arrival_delay;
-		dest->arrival_cue = dup_sexp_chain(src->arrival_cue);
+		// a ship in a wing has a false cue, and the copy is not in the wing
+		dest->arrival_cue = (src->wingnum >= 0) ? Locked_sexp_true : dup_sexp_chain(src->arrival_cue);
 
 		dest->departure_location = src->departure_location;
 		dest->departure_anchor = src->departure_anchor;

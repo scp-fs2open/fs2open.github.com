@@ -81,7 +81,7 @@ private slots:
 	void on_msgDownBtn_clicked();
 	void on_msgMoveBottomBtn_clicked();
 
-	void on_messageName_textChanged(const QString& text);
+	void on_messageName_editingFinished();
 	void on_messageContent_textChanged();
 	void on_btnMsgNote_clicked();
 	void on_aniCombo_editingFinished();

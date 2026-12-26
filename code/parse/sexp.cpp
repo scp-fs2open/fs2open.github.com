@@ -35490,6 +35490,18 @@ int query_operator_argument_type(int op_index, int argnum)
 	return 0;
 }
 
+// an event, goal or message may have the same name as a ship or wing
+static bool is_event_goal_or_message_argument(int node)
+{
+	const int op_node = find_parent_operator(node);
+	if (op_node < 0) {
+		return false;
+	}
+
+	const int type = query_operator_argument_type(get_operator_index(op_node), find_argnum(op_node, node));
+	return type == OPF_EVENT_NAME || type == OPF_GOAL_NAME || type == OPF_MESSAGE || type == OPF_MESSAGE_OR_STRING;
+}
+
 // DA: 1/7/99  Used to rename ships and waypoints, not variables
 // Strictly used in FRED
 void update_sexp_references(const char *old_name, const char *new_name)
@@ -35500,7 +35512,7 @@ void update_sexp_references(const char *old_name, const char *new_name)
 	for (i = 0; i < Num_sexp_nodes; i++)
 	{
 		if ((SEXP_NODE_TYPE(i) == SEXP_ATOM) && (Sexp_nodes[i].subtype == SEXP_ATOM_STRING))
-			if (!stricmp(CTEXT(i), old_name))
+			if (!stricmp(CTEXT(i), old_name) && !is_event_goal_or_message_argument(i))
 				strcpy(Sexp_nodes[i].text, new_name);
 	}
 }
@@ -35583,7 +35595,7 @@ std::pair<int, sexp_src> query_referenced_in_sexp(sexp_ref_type  /*type*/, const
 
 	for (n=0; n<Num_sexp_nodes; n++){
 		if ((SEXP_NODE_TYPE(n) == SEXP_ATOM) && (Sexp_nodes[n].subtype == SEXP_ATOM_STRING)){
-			if (!stricmp(CTEXT(n), name)){
+			if (!stricmp(CTEXT(n), name) && !is_event_goal_or_message_argument(n)){
 				break;
 			}
 		}

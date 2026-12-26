@@ -57,7 +57,10 @@ void saveSlotsTo(ship_weapon& target, const SCP_vector<Bank*>& bankList, bool is
 		}
 		weapons[bank->getBankId()] = bank->getWeaponId();
 		if (bank->getAmmo() != -2) {
-			ammo[bank->getBankId()] = bank->getMaxAmmo() ? fl2ir(bank->getAmmo() * 100.0f / bank->getMaxAmmo()) : 0;
+			// a gun without ammo counts as full, so that a ballistic gun in the same bank doesn't start empty
+			const int no_ammo_percent = isPrimary ? 100 : 0;
+			ammo[bank->getBankId()] =
+				bank->getMaxAmmo() ? fl2ir(bank->getAmmo() * 100.0f / bank->getMaxAmmo()) : no_ammo_percent;
 		}
 		// else: ammo CONFLICT — preserve per-ship ammo
 	}

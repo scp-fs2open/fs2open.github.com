@@ -263,6 +263,8 @@ int MissionEventsDialog::getRootReturnType() const
 
 void MissionEventsDialog::accept()
 {
+	on_messageName_editingFinished();
+
 	// If apply() returns true, close the dialog
 	if (_model->apply()) {
 		QDialog::accept();
@@ -272,6 +274,9 @@ void MissionEventsDialog::accept()
 
 void MissionEventsDialog::reject()
 {
+	// Escape and the window's close button leave the focus in the name box
+	on_messageName_editingFinished();
+
 	// Asks the user if they want to save changes, if any
 	// If they do, it runs _model->apply() and returns the success value
 	// If they don't, it runs _model->reject() and returns true
@@ -520,6 +525,8 @@ void MissionEventsDialog::initWaveFilenames() {
 void MissionEventsDialog::initPersonas() {
 	auto list = _model->getPersonaList();
 
+	// filling the list selects its first entry, which must not be stored as the current message's persona
+	QSignalBlocker blocker(ui->personaCombo);
 	ui->personaCombo->clear();
 
 	for (auto&& [name, id] : _model->getPersonaList()) {
@@ -530,6 +537,8 @@ void MissionEventsDialog::initPersonas() {
 void MissionEventsDialog::initMessageTeams() {
 	auto list = _model->getTeamList();
 
+	// as with the personas: filling the list must not store its first entry as the current message's team
+	QSignalBlocker blocker(ui->messageTeamCombo);
 	ui->messageTeamCombo->clear();
 
 	for (const auto& team : list) {
@@ -551,6 +560,9 @@ void MissionEventsDialog::initEventTeams()
 
 void MissionEventsDialog::updateMessageUi()
 {
+	// filling the fields from the model is not an edit, so the edit handlers must not run
+	util::SignalBlockers blockers(this);
+
 	bool enable = true;
 
 	if (!_model->messageIsValid()) {
@@ -983,12 +995,25 @@ void MissionEventsDialog::on_msgMoveBottomBtn_clicked()
 	updateMessageUi();
 }
 
-void MissionEventsDialog::on_messageName_textChanged(const QString& text)
+void MissionEventsDialog::on_messageName_editingFinished()
 {
-	SCP_string name = text.toUtf8().constData();
-	_model->setMessageName(name);
+	const QString oldName = QString::fromStdString(_model->getMessageName());
+	const QString name = ui->messageName->text();
+	if (name == oldName) {
+		return;
+	}
 
-	rebuildMessageList();
+	// the old name goes back first, because a refusal's message box takes the focus and would check the refused name again
+	ui->messageName->setText(oldName);
+	_model->setMessageName(name.toUtf8().constData());
+
+	const QString newName = QString::fromStdString(_model->getMessageName());
+	ui->messageName->setText(newName);
+
+	// only this row, because rebuilding the list would scroll it under a click that is still being handled
+	if (auto* item = ui->messageList->item(_model->getCurrentlySelectedMessage())) {
+		item->setText(newName);
+	}
 }
 
 void MissionEventsDialog::on_messageContent_textChanged()

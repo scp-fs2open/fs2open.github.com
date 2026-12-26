@@ -1200,12 +1200,21 @@ void CFREDView::OnLButtonUp(UINT nFlags, CPoint point)
 						Assert(Ships[ship].wingnum == -1);
 						char new_name[NAME_LENGTH];
 						wing_bash_ship_name(new_name, Wings[Duped_wing].name, Wings[Duped_wing].wave_count + 1);
+						const int other_ship = ship_name_lookup(new_name, 1);
+						if (other_ship >= 0 && other_ship != ship) {
+							sprintf(msg, "Another ship is already named %s", new_name);
+							MessageBox(msg);
+							break;
+						}
 						rename_ship(ship, new_name);
 						// bash it again for the display name
 						wing_bash_ship_name(&Ships[ship], &Wings[Duped_wing], Wings[Duped_wing].wave_count + 1, true);
 
 						Wings[Duped_wing].ship_index[Wings[Duped_wing].wave_count] = ship;
 						Ships[ship].wingnum = Duped_wing;
+						if (Ships[ship].arrival_cue >= 0)
+							free_sexp2(Ships[ship].arrival_cue);
+						Ships[ship].arrival_cue = Locked_sexp_false;
 
 						wing_objects[Duped_wing][Wings[Duped_wing].wave_count] = OBJ_INDEX(objp);
 						Wings[Duped_wing].wave_count++;
@@ -4726,13 +4735,15 @@ void CFREDView::OnEditCloneMarkedObjects()
 void CFREDView::OnEditDeleteWing() 
 {
 	if (!button_down && (cur_wing >= 0)) {
-		delete_wing();
+		const int r = delete_wing();
 		FREDDoc_ptr->autosave("wing delete");
-		cur_wing = -1;
-		if (!Marked)
-			Ship_editor_dialog.initialize_data(1);
+		if (!r) {
+			cur_wing = -1;
+			if (!Marked)
+				Ship_editor_dialog.initialize_data(1);
 
-		Wing_editor_dialog.initialize_data(1);
+			Wing_editor_dialog.initialize_data(1);
+		}
 	}
 
 	Update_window = 2;  // For some strange reason, need to redraw twice for it to take.

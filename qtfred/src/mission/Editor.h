@@ -303,6 +303,8 @@ class Editor : public QObject {
 	int sexp_reference_handler(int node, sexp_src source, int source_index, const char* msg);
 	int orders_reference_handler(sexp_src source, int source_index, char* msg);
 
+	void retire_ship_name(int ship);
+
 	int delete_ship_from_wing(int ship);
 
 	int invalidate_references(const char* name, sexp_ref_type type);
@@ -319,6 +321,10 @@ class Editor : public QObject {
 	 * @TODO verify
 	 */
 	int check_wing_dependencies(int wing_num);
+
+	bool all_ships_marked(int wing_num) const;
+
+	void clear_deleted_wing(int wing_num);
 
 	/**
 	 * @brief Takes a player out of a wing, deleting wing if that was the only ship in it.

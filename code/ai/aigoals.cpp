@@ -2941,6 +2941,10 @@ void ai_update_goal_references(ai_goal *goals, sexp_ref_type type, const char *o
 					case AI_GOAL_IGNORE_NEW:
 					case AI_GOAL_EVADE_SHIP:
 					case AI_GOAL_STAY_NEAR_SHIP:
+					case AI_GOAL_FORM_ON_WING:
+					case AI_GOAL_FLY_TO_SHIP:
+					case AI_GOAL_STAY_STILL:
+					case AI_GOAL_REARM_REPAIR:
 						flag = 1;
 				}
 				break;
@@ -2959,6 +2963,7 @@ void ai_update_goal_references(ai_goal *goals, sexp_ref_type type, const char *o
 				{
 					case AI_GOAL_WAYPOINTS:
 					case AI_GOAL_WAYPOINTS_ONCE:
+					case AI_GOAL_STAY_STILL:
 						flag = 1;
 				}
 				break;
@@ -3018,6 +3023,10 @@ bool query_referenced_in_ai_goals(ai_goal *goals, sexp_ref_type type, const char
 					case AI_GOAL_EVADE_SHIP:
 					case AI_GOAL_STAY_NEAR_SHIP:
 					case AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP:
+					case AI_GOAL_FORM_ON_WING:
+					case AI_GOAL_FLY_TO_SHIP:
+					case AI_GOAL_STAY_STILL:
+					case AI_GOAL_REARM_REPAIR:
 						flag = 1;
 				}
 				break;
@@ -3036,6 +3045,7 @@ bool query_referenced_in_ai_goals(ai_goal *goals, sexp_ref_type type, const char
 				{
 					case AI_GOAL_WAYPOINTS:
 					case AI_GOAL_WAYPOINTS_ONCE:
+					case AI_GOAL_STAY_STILL:
 						flag = 1;
 				}
 				break;

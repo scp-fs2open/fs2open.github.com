@@ -25,16 +25,6 @@ bool is_known_subtexture_type(const SCP_string& type)
 		get_replaceable_texture_types().end(),
 		[&type](const SCP_string& knownType) { return lcase_equal(type, knownType); });
 }
-
-void remove_ship_entries(const char* ship_name)
-{
-	Fred_texture_replacements.erase(
-		std::remove_if(Fred_texture_replacements.begin(), Fred_texture_replacements.end(),
-			[ship_name](const texture_replace& tr) {
-				return !tr.from_table && !stricmp(tr.ship_name, ship_name);
-			}),
-		Fred_texture_replacements.end());
-}
 }
 
 namespace fso::fred::dialogs {
@@ -56,6 +46,8 @@ void ShipTextureReplacementDialogModel::initializeData(bool multi)
 	_defaultTextures.resize(pm->n_textures);
 	_currentTextures.clear();
 	_currentTextures.resize(pm->n_textures);
+	_loadedWithoutSuffix.clear();
+	_loadedWithoutSuffix.resize(pm->n_textures);
 	_subTypesAvailable.clear();
 	_subTypesAvailable.resize(pm->n_textures);
 	_replaceMap.clear();
@@ -168,6 +160,8 @@ void ShipTextureReplacementDialogModel::initializeData(bool multi)
 			if (typedName.size() > typedSuffix.size() &&
 				lcase_equal(typedName.substr(typedName.size() - typedSuffix.size()), typedSuffix)) {
 				typedName = typedName.substr(0, typedName.size() - typedSuffix.size());
+			} else {
+				_loadedWithoutSuffix[d.index][d.type] = typedName;
 			}
 
 			_currentTextures[d.index][d.type] = typedName;
@@ -229,13 +223,13 @@ bool ShipTextureReplacementDialogModel::apply()
 		// This ensures that each save operation is a simple append rather than a remove-and-add,
 		// which was causing each type's save to clobber the previous type's entry.
 		if (!_multi) {
-			remove_ship_entries(Ships[_editor->cur_ship].ship_name);
+			remove_texture_replacements(Ships[_editor->cur_ship].ship_name);
 		} else {
 			object* objp = GET_FIRST(&obj_used_list);
 			while (objp != END_OF_LIST(&obj_used_list)) {
 				if (((objp->type == OBJ_SHIP) || (objp->type == OBJ_START)) &&
 					(objp->flags[Object::Object_Flags::Marked])) {
-					remove_ship_entries(Ships[get_ship_from_obj(objp)].ship_name);
+					remove_texture_replacements(Ships[get_ship_from_obj(objp)].ship_name);
 				}
 				objp = GET_NEXT(objp);
 			}
@@ -297,7 +291,7 @@ bool ShipTextureReplacementDialogModel::apply()
 		// directly from _currentTextures because the dialog already has inherit-from-main resolved
 		// and the new bitmaps still need to be loaded. Doing both in one pass is simpler than
 		// pre-populating new_texture_id on every entry just to call apply_replacement_textures.
-		// After rebuilding we re-layer from_table entries (which remove_ship_entries left intact)
+		// After rebuilding we re-layer from_table entries (which remove_texture_replacements left intact)
 		// so they survive the make_shared reset of pmi->texture_replace.
 		auto load_tex = [](const SCP_string& name) -> int {
 			if (lcase_equal(name, "invisible"))
@@ -351,7 +345,7 @@ bool ShipTextureReplacementDialogModel::apply()
 							const SCP_string& typeName = _currentTextures[i].at(typeKey);
 							if (typeName.empty())
 								continue;
-							fullName = (typeName != "invisible") ? typeName + suffix : typeName;
+							fullName = getSubTypeFile(i, typeKey);
 						}
 
 						int id = load_tex(fullName);
@@ -361,7 +355,7 @@ bool ShipTextureReplacementDialogModel::apply()
 				}
 			}
 
-			// Re-layer from_table replacements; remove_ship_entries left them in place but the
+			// Re-layer from_table replacements; remove_texture_replacements left them in place but the
 			// make_shared above wiped them from the pmi.
 			for (const auto& tr : Fred_texture_replacements) {
 				if (!tr.from_table)
@@ -422,9 +416,7 @@ void ShipTextureReplacementDialogModel::saveSubMap(size_t index, const SCP_strin
 	} else {
 		if (_currentTextures[index][type].empty())
 			return;
-		fullName = (_currentTextures[index][type] != "invisible")
-			? _currentTextures[index][type] + "-" + type
-			: _currentTextures[index][type];
+		fullName = getSubTypeFile(index, type);
 	}
 
 	if (!testTexture(fullName)) {
@@ -459,6 +451,19 @@ void ShipTextureReplacementDialogModel::saveSubMap(size_t index, const SCP_strin
 			objp = GET_NEXT(objp);
 		}
 	}
+}
+
+// The file for a map that doesn't inherit. A mission may name a file without the usual suffix (FRED allows it), so such
+// a name is kept as it was loaded until it is edited.
+SCP_string ShipTextureReplacementDialogModel::getSubTypeFile(size_t index, const SCP_string& type) const
+{
+	const SCP_string& name = _currentTextures[index].at(type);
+	const auto loaded = _loadedWithoutSuffix[index].find(type);
+
+	if (name == "invisible" || (loaded != _loadedWithoutSuffix[index].end() && loaded->second == name)) {
+		return name;
+	}
+	return name + "-" + type;
 }
 
 bool ShipTextureReplacementDialogModel::testTexture(const SCP_string& fullName)

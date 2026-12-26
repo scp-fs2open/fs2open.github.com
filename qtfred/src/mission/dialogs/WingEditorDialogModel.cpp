@@ -54,10 +54,14 @@ void WingEditorDialogModel::reloadFromCurWing()
 {
 	int w = _editor->cur_wing;
 
-	if (w == _currentWingIndex)
+	const int shipCount = (w >= 0) ? Wings[w].wave_count : 0;
+
+	if (w == _currentWingIndex && shipCount == _currentShipCount) {
 		return; // no change
+	}
 
 	_currentWingIndex = w;
+	_currentShipCount = shipCount;
 
 	if (w < 0 || Wings[w].wave_count == 0) {
 		// No wing selected — track view state without dirtying the model
@@ -454,6 +458,13 @@ void WingEditorDialogModel::setWingName(const SCP_string& name)
 	if (_editor->rename_wing(_currentWingIndex, name)) {
 		modify(_currentWingName, name);
 		Q_EMIT modelChanged();
+	} else {
+		// shows the old name again; before the message, which would make the name box send the refused name once more
+		Q_EMIT modelChanged();
+		_viewport->dialogProvider->showButtonDialog(DialogType::Error,
+			"Wing Name Error",
+			Editor::validate_wing_name(name, _currentWingIndex).message,
+			{DialogButton::Ok});
 	}
 }
 

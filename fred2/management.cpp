@@ -935,6 +935,8 @@ void clear_mission(bool fast_reload)
 
 	if (!fast_reload)
 		model_free_all();				// Free all existing models
+	else
+		model_instance_free_all();
 
 	ai_init();
 	props_level_init();
@@ -1365,18 +1367,10 @@ int common_object_delete(int obj)
 			return r;
 
 		z = Objects[obj].instance;
-		if (Ships[z].wingnum >= 1) {
-			invalidate_references(name, sexp_ref_type::SHIP);
+		if (Ships[z].wingnum >= 0) {
 			r = delete_ship_from_wing(z);
 			if (r)
 				return r;
-
-		} else if (Ships[z].wingnum >= 0) {
-			r = delete_ship_from_wing(z);
-			if (r)
-				return r;
-
-			invalidate_references(name, sexp_ref_type::SHIP);
 		}
 
 		delete_reinforcement(name);
@@ -1400,6 +1394,10 @@ int common_object_delete(int obj)
 		jnp = std::find_if(Jump_nodes.begin(), Jump_nodes.end(),
 			[obj](const CJumpNode &jn) { return jn.GetSCPObjectNumber() == obj; });
 	}
+
+	// so that a new ship that gets this name doesn't take over its textures
+	if (Objects[obj].type == OBJ_SHIP)
+		remove_texture_replacements(Ships[Objects[obj].instance].ship_name);
 
 	unmark_object(obj);
 
@@ -1447,6 +1445,19 @@ void delete_reinforcement(const char *name)
 	set_modified();
 }
 
+// Takes a ship's name away before the ship is deleted, so that nothing that belongs to the ship that gets the name next
+// is changed or deleted with it
+static void retire_ship_name(int ship)
+{
+	char name[NAME_LENGTH];
+	snprintf(name, NAME_LENGTH, "<%.*s>", NAME_LENGTH - 3, Ships[ship].ship_name);
+
+	remove_texture_replacements(Ships[ship].ship_name);
+	delete_reinforcement(Ships[ship].ship_name);
+	invalidate_references(Ships[ship].ship_name, sexp_ref_type::SHIP);
+	rename_ship(ship, name);
+}
+
 // delete ship, removing it from its wing if necessary.
 int delete_ship_from_wing(int ship)
 {
@@ -1466,8 +1477,12 @@ int delete_ship_from_wing(int ship)
 
 				return r;
 			}
+			retire_ship_name(ship);
 		
 		} else {
+			// or the wing editor would write the old leader back
+			Update_wing = 1;
+			retire_ship_name(ship);
 			i = Wings[wing].wave_count;
 			end = i - 1;
 			while (i--){
@@ -1487,12 +1502,10 @@ int delete_ship_from_wing(int ship)
 			if (i != end) {
 				wing_objects[wing][i] = wing_objects[wing][end];
 				Wings[wing].ship_index[i] = Wings[wing].ship_index[end];
-				if (Objects[wing_objects[wing][i]].type == OBJ_SHIP) {
-					wing_bash_ship_name(name, Wings[wing].name, i + 1);
-					rename_ship(Wings[wing].ship_index[i], name);
-					// bash it again for the display name
-					wing_bash_ship_name(&Ships[Wings[wing].ship_index[i]], &Wings[wing], i + 1, true);
-				}
+				wing_bash_ship_name(name, Wings[wing].name, i + 1);
+				rename_ship(Wings[wing].ship_index[i], name);
+				// bash it again for the display name
+				wing_bash_ship_name(&Ships[Wings[wing].ship_index[i]], &Wings[wing], i + 1, true);
 			}
 
 			const auto max_threshold_before = MAX_SHIPS_PER_WING - Wings[wing].wave_count;

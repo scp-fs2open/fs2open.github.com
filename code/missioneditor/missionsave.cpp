@@ -1562,6 +1562,32 @@ int Fred_mission_save::save_common_object_data(object* objp, ship* shipp)
 		fout(")");
 	}
 
+	// the game reads primary ammo only for ballistic banks, so only those can call for this line
+	z = 0;
+	j = wp->num_primary_banks;
+	while (j-- && (j >= 0)) {
+		if ((wp->primary_bank_weapons[j] >= 0) &&
+			Weapon_info[wp->primary_bank_weapons[j]].wi_flags[Weapon::Info_Flags::Ballistic] &&
+			(wp->primary_bank_ammo[j] != 100)) {
+			z = 1;
+		}
+	}
+
+	if (z) {
+		fso_comment_push(";;FSO 3.6.0;;");
+		if (optional_string_fred("+Pbank Ammo:", "$Name:", "+Subsystem:"))
+			parse_comments();
+		else
+			fout_version("\n+Pbank Ammo:");
+
+		fout(" ( ");
+		for (j = 0; j < wp->num_primary_banks; j++)
+			fout("%d ", wp->primary_bank_ammo[j]);
+
+		fout(")");
+		fso_comment_pop();
+	}
+
 	z = 0;
 	j = wp->num_secondary_banks;
 	while (j-- && (j >= 0))
@@ -1611,7 +1637,8 @@ int Fred_mission_save::save_common_object_data(object* objp, ship* shipp)
 	while (ptr != END_OF_LIST(&shipp->subsys_list) && ptr) {
 		// Crashing here!
 		if ((ptr->current_hits) || (ptr->system_info && ptr->system_info->type == SUBSYSTEM_TURRET) ||
-			(ptr->subsys_cargo_name > 0)) {
+			(ptr->subsys_cargo_name > 0) ||
+			((save_config.save_format != MissionFormat::RETAIL) && (ptr->subsys_cargo_title[0] != '\0'))) {
 			if (optional_string_fred("+Subsystem:", "$Name:"))
 				parse_comments();
 			else
@@ -3214,6 +3241,19 @@ int Fred_mission_save::save_mission_info()
 	save_layer_list("$Editor Layers:", extra_layers);
 	save_layer_list("$Hidden Editor Layers:", The_mission.fred_hidden_layers);
 
+	if (The_mission.gravity.xyz.y != 0.0f) {
+		fso_comment_push(";;FSO 23.0.0;;");
+		if (optional_string_fred("$Gravity Acceleration:")) {
+			parse_comments(2);
+			fout(" %f", -The_mission.gravity.xyz.y);
+		} else {
+			fout_version("\n\n$Gravity Acceleration: %f", -The_mission.gravity.xyz.y);
+		}
+		fso_comment_pop();
+	} else {
+		bypass_comment(";;FSO 23.0.0;; $Gravity Acceleration:");
+	}
+
 	return err;
 }
 
@@ -4033,6 +4073,8 @@ int Fred_mission_save::save_objects()
 				fout(" \"no_collide\"");
 			if (shipp->flags[Ship::Ship_Flags::No_disabled_self_destruct])
 				fout(" \"no-disabled-self-destruct\"");
+			if (shipp->flags[Ship::Ship_Flags::Hide_mission_log])
+				fout(" \"hide-in-mission-log\"");
 			if (shipp->flags[Ship::Ship_Flags::Same_arrival_warp_when_docked])
 				fout(" \"same-arrival-warp-when-docked\"");
 			if (shipp->flags[Ship::Ship_Flags::Same_departure_warp_when_docked])
@@ -4876,6 +4918,32 @@ void Fred_mission_save::save_turret_info(ship_subsys* ptr, int ship)
 			}
 		}
 		fout(")");
+	}
+
+	// the game reads primary ammo only for ballistic banks, so only those can call for this line
+	z = 0;
+	i = wp->num_primary_banks;
+	while (i--) {
+		if ((wp->primary_bank_weapons[i] >= 0) &&
+			Weapon_info[wp->primary_bank_weapons[i]].wi_flags[Weapon::Info_Flags::Ballistic] &&
+			(wp->primary_bank_ammo[i] != 100)) {
+			z = 1;
+		}
+	}
+
+	if (z) {
+		fso_comment_push(";;FSO 3.6.0;;");
+		if (optional_string_fred("+Pbank Ammo:", "$Name:", "+Subsystem:"))
+			parse_comments();
+		else
+			fout_version("\n+Pbank Ammo:");
+
+		fout(" ( ");
+		for (i = 0; i < wp->num_primary_banks; i++)
+			fout("%d ", wp->primary_bank_ammo[i]);
+
+		fout(")");
+		fso_comment_pop();
 	}
 
 	z = 0;
