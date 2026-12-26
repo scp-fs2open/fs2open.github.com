@@ -56,6 +56,8 @@ void ShipTextureReplacementDialogModel::initializeData(bool multi)
 	_defaultTextures.resize(pm->n_textures);
 	_currentTextures.clear();
 	_currentTextures.resize(pm->n_textures);
+	_loadedWithoutSuffix.clear();
+	_loadedWithoutSuffix.resize(pm->n_textures);
 	_subTypesAvailable.clear();
 	_subTypesAvailable.resize(pm->n_textures);
 	_replaceMap.clear();
@@ -168,6 +170,8 @@ void ShipTextureReplacementDialogModel::initializeData(bool multi)
 			if (typedName.size() > typedSuffix.size() &&
 				lcase_equal(typedName.substr(typedName.size() - typedSuffix.size()), typedSuffix)) {
 				typedName = typedName.substr(0, typedName.size() - typedSuffix.size());
+			} else {
+				_loadedWithoutSuffix[d.index][d.type] = typedName;
 			}
 
 			_currentTextures[d.index][d.type] = typedName;
@@ -351,7 +355,7 @@ bool ShipTextureReplacementDialogModel::apply()
 							const SCP_string& typeName = _currentTextures[i].at(typeKey);
 							if (typeName.empty())
 								continue;
-							fullName = (typeName != "invisible") ? typeName + suffix : typeName;
+							fullName = getSubTypeFile(i, typeKey);
 						}
 
 						int id = load_tex(fullName);
@@ -422,9 +426,7 @@ void ShipTextureReplacementDialogModel::saveSubMap(size_t index, const SCP_strin
 	} else {
 		if (_currentTextures[index][type].empty())
 			return;
-		fullName = (_currentTextures[index][type] != "invisible")
-			? _currentTextures[index][type] + "-" + type
-			: _currentTextures[index][type];
+		fullName = getSubTypeFile(index, type);
 	}
 
 	if (!testTexture(fullName)) {
@@ -459,6 +461,19 @@ void ShipTextureReplacementDialogModel::saveSubMap(size_t index, const SCP_strin
 			objp = GET_NEXT(objp);
 		}
 	}
+}
+
+// The file for a map that doesn't inherit. A mission may name a file without the usual suffix (FRED allows it), so such
+// a name is kept as it was loaded until it is edited.
+SCP_string ShipTextureReplacementDialogModel::getSubTypeFile(size_t index, const SCP_string& type) const
+{
+	const SCP_string& name = _currentTextures[index].at(type);
+	const auto loaded = _loadedWithoutSuffix[index].find(type);
+
+	if (lcase_equal(name, "invisible") || (loaded != _loadedWithoutSuffix[index].end() && loaded->second == name)) {
+		return name;
+	}
+	return name + "-" + type;
 }
 
 bool ShipTextureReplacementDialogModel::testTexture(const SCP_string& fullName)
