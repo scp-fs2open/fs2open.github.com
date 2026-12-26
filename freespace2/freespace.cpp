@@ -1004,6 +1004,26 @@ static void game_flash_draw()
 
 void game_level_close()
 {
+	// a script may load or unload a mission from one of the hooks below, which would close this level again
+	if (Game_level_state == GameLevelState::CLOSING)
+		return;
+	const bool level_was_inited = (Game_level_state == GameLevelState::INITED);
+	Game_level_state = GameLevelState::CLOSING;
+
+	// the campaign may have already selected the next mission, but scripts should see the one being closed
+	char next_mission_filename[MAX_FILENAME_LEN] = "";
+	char closing_mission_filename[MAX_FILENAME_LEN] = "";
+	if (level_was_inited && Mission_filename[0] != '\0' && strlen(Mission_filename) < MAX_FILENAME_LEN)
+	{
+		// the current filename may or may not have its extension, so leave it alone if it is already the right mission
+		if (strextcmp(Mission_filename, Game_current_mission_filename) != 0)
+		{
+			strcpy_s(next_mission_filename, Game_current_mission_filename);
+			strcpy_s(closing_mission_filename, Mission_filename);
+			strcpy_s(Game_current_mission_filename, closing_mission_filename);
+		}
+	}
+
 	if (scripting::hooks::OnMissionAboutToEndHook->isActive())
 	{
 		scripting::hooks::OnMissionAboutToEndHook->run();
@@ -1042,6 +1062,7 @@ void game_level_close()
 		ct_level_close();
 		beam_level_close();
 		mission_brief_common_reset();		// close out parsed briefing/mission stuff
+		mission_parse_level_close();		// let go of the replacement textures the parse objects were holding
 		photo_mode_set_active(false);
 		cam_close();
 		subtitles_close();
@@ -1054,6 +1075,8 @@ void game_level_close()
 		hud_escort_clear_all();
 		common_select_level_close();	// usually already done on the state change, but not under a scripted UI
 		model_instance_free_all();
+		model_reset_all_textures();		// script changes to model textures last only for the mission
+		bm_flush_deferred_releases();
 		batch_render_close();
 
 		// be sure to not only reset the time but the lock as well
@@ -1091,6 +1114,12 @@ void game_level_close()
 	{
 		scripting::hooks::OnMissionEndHook->run();
 	}
+
+	// put the next mission back, unless a script chose a different one in the meantime
+	if (closing_mission_filename[0] != '\0' && !strcmp(Game_current_mission_filename, closing_mission_filename))
+		strcpy_s(Game_current_mission_filename, next_mission_filename);
+
+	Game_level_state = GameLevelState::NOT_INITED;
 }
 
 time_t load_gl_init;
@@ -1106,6 +1135,8 @@ void game_level_init()
 {
 	game_busy( NOX("** starting game_level_init() **") );
 	load_gl_init = time(nullptr);
+
+	Game_level_state = GameLevelState::INITED;
 
 	// seed the random number generator in multiplayer
 	if ( Game_mode & GM_MULTIPLAYER ) {
@@ -1147,6 +1178,7 @@ void game_level_init()
 
 	obj_init();						// Must be inited before the other systems
 	model_instance_free_all();
+	model_reset_all_textures();		// drop script changes to model textures made outside a mission, or in On Mission End
 
 	if ( !(Game_mode & GM_STANDALONE_SERVER) ) {
 		model_page_in_start();		// mark any existing models as unused but don't unload them yet
@@ -1593,6 +1625,10 @@ void game_post_level_init()
 bool game_start_mission()
 {
 	mprintf(( "=================== STARTING LEVEL LOAD ==================\n" ));
+
+	// some paths (red alert replay, skipping a mission, a scripted campaign jump) get here without closing the previous level
+	if (Game_level_state == GameLevelState::INITED)
+		game_level_close();
 
 	int s1 __UNUSED = timer_get_milliseconds();
 
@@ -3871,6 +3907,8 @@ void game_simulation_frame()
 	// process AWACS stuff - do this first thing
 	awacs_process();
 
+	neb2_fade_frame();
+
 	//Do autopilot stuff
 	NavSystem_Do();
 
@@ -6047,7 +6085,7 @@ void game_enter_state( int old_state, int new_state )
 			const auto result = mission_load_up_campaign(pilot_just_committed);
 
 			// if there was a problem, pass an empty main hall which will set up appropriate defaults
-			if (result != 0) {
+			if (result != 0 || Campaign.missions.empty()) {
 				main_hall_init("");
 			}
 			// if we're coming from the end of a campaign, we want to load the first mainhall of the campaign
@@ -7627,8 +7665,6 @@ void Time_model( int modelnum )
 		//If it's not appropriate, use cam_get_current()
 		g3_set_view_matrix( &eye_pos, &eye_orient, VIEWER_ZOOM_DEFAULT );	
 
-		model_clear_instance( modelnum );
-
 		model_render_params render_info;
 		render_info.set_detail_level_lock(0);
 		model_render_immediate( &render_info, modelnum, &model_orient, &model_pos );	//|MR_NO_POLYS );
@@ -8294,6 +8330,7 @@ int main(int argc, char *argv[])
 							   "Copyright 1999 Volition, Inc. & Copyright 2002-2026 The Source Code Project.");
 
 	crashdump::installCrashHandler();
+	memory::install_new_handler();
 
 #ifdef WIN32
 #ifndef __MINGW32__

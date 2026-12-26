@@ -3,16 +3,15 @@
 
 #include "texture.h"
 #include "bmpman/bmpman.h"
-#define BMPMAN_INTERNAL
-#include "bmpman/bm_internal.h"
+#include "model/model.h"
 
 namespace scripting {
 namespace api {
 
 texture_h::texture_h() = default;
-texture_h::texture_h(int bm, bool refcount, int parent_bm) : handle(bm), parent_handle(parent_bm) {
+texture_h::texture_h(int bm, bool refcount) : handle(bm) {
 	if (refcount && isValid())
-		bm_get_entry(parent_bm != -1 ? parent_bm : bm)->load_count++;
+		bm_add_ref(bm);
 }
 texture_h::~texture_h()
 {
@@ -31,7 +30,8 @@ texture_h::~texture_h()
 	//Otherwise it is possible (and has been observed in practice) that the parent texture get's deleted before all dependent objects,
 	//causing this release of the dependent object to clear unrelated textures that were assigned the previously freed spots.
 	//So instead, both lock and later unlock the parent texture rather than this child texture. -Lafiel
-	bm_release(parent_handle != -1 ? parent_handle : handle);
+	//(bm_add_ref() and bm_release_ref() take care of that: both count on the first frame of an animation.)
+	bm_release_ref(handle);
 }
 bool texture_h::isValid() const { return bm_is_valid(handle) != 0; }
 
@@ -41,13 +41,14 @@ texture_h::texture_h(texture_h&& other) noexcept {
 texture_h& texture_h::operator=(texture_h&& other) noexcept {
 	if (this != &other) {
 		std::swap(handle, other.handle);
-		std::swap(parent_handle, other.parent_handle);
 	}
 	return *this;
 }
 
 //**********HANDLE: Texture
 ADE_OBJ(l_Texture, texture_h, "texture", "Texture handle");
+// texture_h::isValid() means a real bitmap, which the invisible texture is not, but to Lua it is a valid handle
+ADE_OBJ_VALIDATOR(l_Texture, th, th.isValid() || th.handle == REPLACE_WITH_INVISIBLE);
 
 //WMC - int should NEVER EVER be an invalid handle. Return Nil instead. Nil FTW.
 
@@ -98,7 +99,16 @@ ADE_INDEXER(l_Texture, "number",
 	//Get actual texture handle
 	frame = first + frame;
 
-	return ade_set_args(L, "o", l_Texture.Set(texture_h(frame, true, first)));
+	return ade_set_args(L, "o", l_Texture.Set(texture_h(frame)));
+}
+
+ADE_FUNC(isInvisible, l_Texture, nullptr, "Detects whether this is the invisible texture, which makes a model instance's texture slot draw nothing.  Assigned to a model's own slot, it blanks the slot instead, which for the base map makes the whole material invisible.  It is returned by gr.loadTexture(\"invisible\"), by reading a slot that has been made invisible, and by reading the base map of a material that has none, such as a model's invisible material.  It is a valid handle and its filename is \"invisible\", but it is not a real bitmap, so it has no size or frames.", "boolean", "true if this is the invisible texture, false otherwise")
+{
+	texture_h* th = nullptr;
+	if (!ade_get_args(L, "o", l_Texture.GetPtr(&th)))
+		return ADE_RETURN_FALSE;
+
+	return ade_set_args(L, "b", th->handle == REPLACE_WITH_INVISIBLE);
 }
 
 ADE_FUNC(unload, l_Texture, NULL, "Unloads a texture from memory", NULL, NULL)
@@ -111,7 +121,7 @@ ADE_FUNC(unload, l_Texture, NULL, "Unloads a texture from memory", NULL, NULL)
 	if (!th->isValid())
 		return ADE_RETURN_NIL;
 
-	bm_release(th->handle);
+	bm_release_ref(th->handle);
 
 	//WMC - invalidate this handle
 	th->handle = -1;
@@ -139,11 +149,14 @@ ADE_FUNC(destroyRenderTarget, l_Texture, nullptr, "Destroys a texture's render t
 	return ADE_RETURN_NIL;
 }
 
-ADE_FUNC(getFilename, l_Texture, NULL, "Returns filename for texture", "string", "Filename, or empty string if handle is invalid")
+ADE_FUNC(getFilename, l_Texture, nullptr, "Returns filename for texture.  For the invisible texture this is \"invisible\".", "string", "Filename, or empty string if handle is invalid")
 {
 	texture_h* th = nullptr;
 	if (!ade_get_args(L, "o", l_Texture.GetPtr(&th)))
 		return ade_set_error(L, "s", "");
+
+	if (th->handle == REPLACE_WITH_INVISIBLE)
+		return ade_set_args(L, "s", "invisible");
 
 	if (!th->isValid())
 		return ade_set_error(L, "s", "");

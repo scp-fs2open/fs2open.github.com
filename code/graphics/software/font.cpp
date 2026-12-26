@@ -29,6 +29,7 @@
 #include "localization/localize.h"
 #include "parse/parselo.h"
 #include "tracing/Monitor.h"
+#include "utils/unicode.h"
 
 namespace
 {
@@ -583,7 +584,7 @@ namespace font
 
 		size_t len = strlen(str);
 		if (len > max_str_len) {
-			len = max_str_len;
+			len = unicode::truncation_length(str, max_str_len);
 			str[len] = 0;
 		}
 
@@ -600,18 +601,16 @@ namespace font
 			}
 
 			// replace the last few chars with an ellipsis
-			for (size_t i = 0; i < ellipsis_len; ++i) {
-				--len;
-				str[len] = ellipsis_char;
-			}
+			len = unicode::truncation_length(str, len - ellipsis_len);
+			memset(str + len, ellipsis_char, ellipsis_len);
 
 			// measure with ellipsis before shrinking further (the ellipsis characters could be narrower than the characters they replaced)
 			gr_get_string_size(&w, nullptr, str, scale, len + ellipsis_len);
 
 			// move the ellipsis back until the whole string fits
 			while (len > 0 && w > max_width) {
-				--len;
-				str[len] = ellipsis_char;
+				len = unicode::truncation_length(str, len - 1);
+				memset(str + len, ellipsis_char, ellipsis_len);
 				gr_get_string_size(&w, nullptr, str, scale, len + ellipsis_len);
 			}
 
@@ -619,6 +618,15 @@ namespace font
 		}
 
 		return w;
+	}
+
+	int force_fit_string(SCP_string &str, size_t max_str_len, int max_width, float scale)
+	{
+		// the char* overload only ever shortens the string, so operating on the buffer
+		// in-place and resizing to the new length afterward is safe
+		int width = force_fit_string(str.data(), max_str_len, max_width, scale);
+		str.resize(strlen(str.c_str()));
+		return width;
 	}
 
 	void stuff_first(SCP_string &firstFont)

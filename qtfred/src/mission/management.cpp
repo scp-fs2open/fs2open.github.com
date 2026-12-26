@@ -3,6 +3,8 @@
 
 #include "object.h"
 
+#include "mission/GraphicsSettings.h"
+
 #include "cmdline/cmdline.h"
 
 #include <asteroid/asteroid.h>
@@ -80,6 +82,14 @@ initialize(const std::string& cfilepath, int argc, char* argv[], Editor* editor,
 		return false;
 	}
 
+	// -window_res presents each frame at one fixed window size, but the qtFRED viewports change their size. The
+	// engine does not set it when Fred_running is set (see gr_init()), and the OpenGL and Vulkan backends do not
+	// support it in qtFRED. Thus ignore it, also when the shared command line of a launcher has it.
+	if (Cmdline_window_res) {
+		mprintf(("qtFRED ignores -window_res %dx%d.\n", Cmdline_window_res->first, Cmdline_window_res->second));
+		Cmdline_window_res.reset();
+	}
+
 #ifndef NDEBUG
 #if FS_VERSION_REVIS == 0
 	mprintf(("qtFred Open version: %i.%i.%i\n", FS_VERSION_MAJOR, FS_VERSION_MINOR, FS_VERSION_BUILD));
@@ -126,9 +136,16 @@ initialize(const std::string& cfilepath, int argc, char* argv[], Editor* editor,
 	// 	Cmdline_noglow = 1;
 	Cmdline_window = 1;
 
+	// These have to be in place before gr_init() bakes them into GPU resources, which is well
+	// before EditorViewport (and its copy of the settings) exists.
+	const GraphicsSettings graphicsSettings = GraphicsSettings::applyBeforeGrInit();
+
 	std::unique_ptr<QtGraphicsOperations> graphicsOps(new QtGraphicsOperations(editor));
 	gr_init(std::move(graphicsOps));
-	gr_set_gamma(3.0f);
+
+	// The rest needs a live renderer. EditorViewport re-applies these once it exists, but the
+	// startup screens render before that.
+	graphicsSettings.applyLive();
 
 	io::mouse::CursorManager::get()->showCursor(false);
 

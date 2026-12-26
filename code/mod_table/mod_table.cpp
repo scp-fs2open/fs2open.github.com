@@ -195,6 +195,7 @@ bool Render_insignias_as_decals;
 bool Link_special_point_subsystems_to_destroyed_submodels;
 bool Fix_density_moment_of_inertia;
 bool Fix_collision_moment_of_inertia;
+bool Fix_gameseq_push_state;
 
 
 #ifdef WITH_DISCORD
@@ -1562,6 +1563,10 @@ void parse_mod_table(const char *filename)
 				stuff_boolean(&Fix_collision_moment_of_inertia);
 			}
 
+			if (optional_string("$Fix game state push order:")) {
+				stuff_boolean(&Fix_gameseq_push_state);
+			}
+
 			// end of options ----------------------------------------
 
 			// if we've been through once already and are at the same place, force a move
@@ -1788,6 +1793,11 @@ static void mod_table_log_settings()
 		mprintf(("Game Settings Table: Using fixed collision moment of inertia (collision rotation will use the object's actual orientation)\n"));
 	else
 		mprintf(("Game Settings Table: Using retail collision moment of inertia (collision rotation will use the inverse of the object's orientation)\n"));
+
+	if (Fix_gameseq_push_state)
+		mprintf(("Game Settings Table: Using fixed game state push order (state-ending hooks see the state being left when another state is pushed on top of it)\n"));
+	else
+		mprintf(("Game Settings Table: Using retail game state push order (state-ending hooks see no current state when another state is pushed on top of it)\n"));
 }
 
 void mod_table_init()
@@ -2051,6 +2061,7 @@ void mod_table_reset()
 	Link_special_point_subsystems_to_destroyed_submodels = false;
 	Fix_density_moment_of_inertia = false;
 	Fix_collision_moment_of_inertia = false;
+	Fix_gameseq_push_state = false;
 }
 
 void mod_table_set_version_flags()
@@ -2088,5 +2099,8 @@ void mod_table_set_version_flags()
 	}
 	if (mod_supports_version(26, 2, 0)) {
 		Fix_collision_moment_of_inertia = true;
+	}
+	if (mod_supports_version(27, 0, 0)) {
+		Fix_gameseq_push_state = true;
 	}
 }

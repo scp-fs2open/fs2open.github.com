@@ -274,6 +274,11 @@ void cmd_brief_voice_play(int stage_num)
 		return;
 	}
 
+	// a stage would otherwise start, and start its timing, while the game is in the background
+	if (Cmd_brief_paused) {
+		return;
+	}
+
 	if (!Voice_started_time) {
 		Voice_started_time = timer_get_milliseconds();
 		Voice_ended_time = 0;

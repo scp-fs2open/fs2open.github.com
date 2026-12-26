@@ -139,4 +139,7 @@ void batching_add_tri(int texture, vertex *verts, primitive_batch* batch);
 
 void batching_render_all(bool render_distortions = false);
 
+// Discards everything queued since the last batching_render_all(), e.g. before the bitmaps it uses are released
+void batching_clear_all();
+
 void batching_shutdown();

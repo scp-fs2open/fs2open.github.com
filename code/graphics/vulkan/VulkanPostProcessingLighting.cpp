@@ -14,8 +14,9 @@
 #include "graphics/grinternal.h"
 #include "graphics/light.h"
 #include "graphics/matrix.h"
-#include "graphics/rtao.h"
 #include "graphics/shadows.h"
+#include "graphics/cortao_params.h"
+#include "graphics/ssao.h"
 #include "graphics/2d.h"
 #include "bmpman/bmpman.h"
 #include "lighting/lighting_profiles.h"
@@ -362,7 +363,7 @@ static graphics::deferred_light_data* prepare_light_uniforms(light& l, uint8_t* 
 	return light_data;
 }
 
-void VulkanDeferredLighting::render(vk::CommandBuffer cmd)
+void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoView)
 {
 	TRACE_SCOPE(tracing::ApplyLights);
 
@@ -509,8 +510,12 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd)
 	{
 		auto* header = reinterpret_cast<graphics::deferred_global_data*>(uboMapped + regionBase);
 		memset(header, 0, sizeof(graphics::deferred_global_data));
-		header->invScreenWidth = 1.0f / gr_screen.max_w;
-		header->invScreenHeight = 1.0f / gr_screen.max_h;
+		// Same as the OpenGL backend: deferred-f.sdr normalizes gl_FragCoord against these to
+		// sample the G-buffer, so they must describe the G-buffer, not gr_screen. resize() keeps
+		// sceneExtent equal to gr_screen today, which is why deriving it from the extent is a
+		// no-op here -- but it states the actual requirement instead of relying on that.
+		header->invScreenWidth = 1.0f / static_cast<float>(m_ctx->sceneExtent.width);
+		header->invScreenHeight = 1.0f / static_cast<float>(m_ctx->sceneExtent.height);
 		header->nearPlane = gr_near_plane;
 		shadows_fill_deferred_global_data(*header);
 
@@ -690,8 +695,9 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd)
 	if (rtShadowsActive) {
 		lightShaderFlags |= SDR_FLAG_DEFERRED_RT_SHADOWS;
 	}
-	if (rtao_enabled()) {
-		lightShaderFlags |= SDR_FLAG_DEFERRED_RTAO;
+	if (ssaoView) {
+		// VulkanCortao::execute() gives the CORTAO passes the bent-normal flags from the same check.
+		lightShaderFlags |= cortao_deferred_shader_flags(ssao_bent_normals_active(envMapAvailable));
 	}
 	if (envMapAvailable) {
 		lightShaderFlags |= SDR_FLAG_ENV_MAP;
@@ -755,6 +761,10 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd)
 	gbufTexArray[1] = {m_ctx->linearSampler, m_gbuffer->normalView(), vk::ImageLayout::eShaderReadOnlyOptimal};
 	gbufTexArray[2] = {m_ctx->linearSampler, m_gbuffer->positionView(), vk::ImageLayout::eShaderReadOnlyOptimal};
 	gbufTexArray[3] = {m_ctx->linearSampler, m_gbuffer->specularView(), vk::ImageLayout::eShaderReadOnlyOptimal};
+	if (ssaoView) {
+		// SsaoBuffer in deferred-f.sdr. The shader reads it with texelFetch.
+		gbufTexArray[4] = {m_ctx->linearSampler, ssaoView, vk::ImageLayout::eShaderReadOnlyOptimal};
+	}
 
 	// Pre-build shadow/env/irr image infos (shared across all light draws).
 	// Shadow map is depth-only, sampled with a depth-compare sampler
@@ -775,7 +785,10 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd)
 		auto* drawManager = getDrawManager();
 		const auto& pending = drawManager->getPendingUniformBinding(static_cast<size_t>(uniform_block_type::ShadowCascadeParams));
 		if (pending.valid) {
-			vk::Buffer buf = bufferMgr->getVkBuffer(pending.bufferHandle);
+			// Resolved through getVkBufferForBinding() like applyMaterial's own pending UBOs: the
+			// block lives in a streaming buffer, so a binding made in an earlier frame no longer
+			// points at anything and has to fall back to the placeholder rather than assert.
+			vk::Buffer buf = bufferMgr->getVkBufferForBinding(pending.bufferHandle);
 			if (buf) {
 				shadowCascadeParamsInfo = vk::DescriptorBufferInfo(buf, pending.offset, pending.size);
 			}

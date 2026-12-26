@@ -38,7 +38,7 @@ extern color Color_ui_light_green, Color_ui_green;
 extern color Color_ui_light_pink, Color_ui_pink;
 
 // briefing hostile/friendly/neutral colors
-extern color Brief_color_red, Brief_color_green, Brief_color_legacy_neutral;
+extern color Brief_color_hostile, Brief_color_friendly, Brief_color_neutral;
 
 // netplayer colors
 #define NETPLAYER_COLORS 20

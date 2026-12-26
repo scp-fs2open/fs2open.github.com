@@ -1365,11 +1365,6 @@ void ship_select_do(float frametime)
 				render_info.set_team_color(sip->default_team_name, "none", 0, 0);
 			}
 
-			if (sip->replacement_textures.size() > 0)
-			{
-				render_info.set_replacement_textures(ShipSelectModelNum, sip->replacement_textures);
-			}
-
 			select_effect_params params;
 			params.effect = sip->selection_effect;
 			params.fs2_grid_color = sip->fs2_effect_grid_color;
@@ -2333,7 +2328,7 @@ commit_pressed_status create_wings()
 	ss_slot_info		*ws;
 	wing					*wp;
 
-	int shipnum, objnum, slot_index;
+	int shipnum, slot_index;
 	int cleanup_ship_index[MAX_WING_SLOTS];
 	int i,j,k;
 
@@ -2363,9 +2358,6 @@ commit_pressed_status create_wings()
 						popup(PF_USE_AFFIRMATIVE_ICON, 1, POPUP_OK, XSTR("Player ship has no weapons", 461));
 						return commit_pressed_status::PLAYER_NO_WEAPONS;
 					}
-
-					objnum = OBJ_INDEX(Player_obj);
-					shipnum = Objects[objnum].instance;
 				} else {
 					// We should always update the parse object information, even if the ship is present at start,
 					// because the wing might have more than one wave or scripting functions might need accurate data

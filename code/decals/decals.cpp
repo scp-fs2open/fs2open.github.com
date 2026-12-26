@@ -163,22 +163,6 @@ void parse_decals_table(const char* filename) {
 		mprintf(("TABLES: Unable to parse '%s'!  Error message = %s.\n", filename, e.what()));
 		return;
 	}
-
-	if (!gr_is_capable(gr_capability::CAPABILITY_DEFERRED_LIGHTING)) {
-		// We need deferred lighting
-		Decal_system_active = false;
-		mprintf(("Note: Decal system has been disabled due to lack of deferred lighting.\n"));
-	}
-	if (!gr_is_capable(gr_capability::CAPABILITY_NORMAL_MAP)) {
-		// We need normal mapping for the full feature range
-		Decal_system_active = false;
-		mprintf(("Note: Decal system has been disabled due to lack of normal mapping.\n"));
-	}
-	if (!gr_is_capable(gr_capability::CAPABILITY_SEPARATE_BLEND_FUNCTIONS)) {
-		// We need separate blending functions for different color buffers
-		Decal_system_active = false;
-		mprintf(("Note: Decal system has been disabled due to lack of separate color buffer blend functions.\n"));
-	}
 }
 
 Decal::Decal() {
@@ -220,11 +204,10 @@ bool Decal::isValid() const  {
 		auto shipp = &Ships[objp->instance];
 		auto model_instance = model_get_instance(shipp->model_instance_num);
 
-		Assertion(submodel >= 0 && submodel < object_get_model(objp)->n_models,
+		// submodel -1 places the decal in the object's frame (insignias and particle decals use it)
+		Assertion(submodel >= -1 && submodel < object_get_model(objp)->n_models,
 				  "Invalid submodel number detected!");
-		auto smi = &model_instance->submodel[submodel];
-
-		if (smi->blown_off) {
+		if (submodel >= 0 && model_instance->submodel[submodel].blown_off) {
 			return false;
 		}
 	} else {
@@ -274,6 +257,22 @@ void initialize() {
 
 	DecalDefinitions.clear();
 	graphics::decal_draw_list::globalInit();
+
+	if (!gr_is_capable(gr_capability::CAPABILITY_DEFERRED_LIGHTING)) {
+		// We need deferred lighting
+		Decal_system_active = false;
+		mprintf(("Note: Decal system has been disabled due to lack of deferred lighting.\n"));
+	}
+	if (!gr_is_capable(gr_capability::CAPABILITY_NORMAL_MAP)) {
+		// We need normal mapping for the full feature range
+		Decal_system_active = false;
+		mprintf(("Note: Decal system has been disabled due to lack of normal mapping.\n"));
+	}
+	if (!gr_is_capable(gr_capability::CAPABILITY_SEPARATE_BLEND_FUNCTIONS)) {
+		// We need separate blending functions for different color buffers
+		Decal_system_active = false;
+		mprintf(("Note: Decal system has been disabled due to lack of separate color buffer blend functions.\n"));
+	}
 
 	parse_modular_table(NOX("*-dcl.tbm"), parse_decals_table);
 }
@@ -369,10 +368,6 @@ void initializeMission() {
 	active_decals.clear();
 }
 
-// Discard any fragments where the angle to the direction to greater than 45°
-const float DECAL_ANGLE_CUTOFF = fl_radians(45.f);
-const float DECAL_ANGLE_FADE_START = fl_radians(30.f);
-
 static matrix4 getDecalTransform(const Decal& decal, float alpha) {
 	Assertion(decal.object.objp()->type == OBJ_SHIP, "Only ships are currently supported for decals!");
 
@@ -408,9 +403,8 @@ static matrix4 getDecalTransform(const Decal& decal, float alpha) {
 	matrix4 mat4;
 	vm_matrix4_set_transform(&mat4, &worldOrient, &worldPos);
 
-	// This is currently a constant but in the future this may be configurable by the decals table
-	mat4.a2d[0][3] = DECAL_ANGLE_CUTOFF;
-	mat4.a2d[1][3] = DECAL_ANGLE_FADE_START;
+	mat4.a2d[0][3] = decal.angle_cutoff;
+	mat4.a2d[1][3] = decal.angle_fade_start;
 
 	mat4.a2d[2][3] = alpha;
 
@@ -522,7 +516,7 @@ void renderAll() {
 }
 
 void addDecal(creation_info& info, const object* host, int submodel, const vec3d& local_pos, const matrix& local_orient) {
-	if (!Decal_system_active || !Decal_option_active) {
+	if (!decalSystemActive()) {
 		return;
 	}
 	// Silently ignore invalid definition handle since weapons use the default values if the decal option is not present

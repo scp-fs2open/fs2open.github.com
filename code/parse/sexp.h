@@ -338,6 +338,7 @@ enum : int {
 	OP_EVENT_TRUE_MSECS_DELAY,
 	OP_EVENT_FALSE_MSECS_DELAY,
 	OP_RESET_EVENT,
+	OP_FAIL_EVENT,
 	OP_RESET_GOAL,
 
 	// OP_CATEGORY_OBJECTIVE
@@ -942,6 +943,9 @@ enum : int {
 	OP_NEBULA_SET_RANGE,	// Goober5000
 	OP_SET_SQUADRON_WINGS,	// Goober5000
 	OP_SET_LIGHTSHAFTS_OVERRIDE,	// Dustinspace217
+	OP_TURRET_PROTECT_SUBSYSTEM,	// Dustinspace217
+	OP_NEBULA_FADE,	// Dustinspace217
+	OP_DEPART_INSTANTLY,	// Goober5000
 	
 	// OP_CATEGORY_AI
 	// defined for AI goals
@@ -972,6 +976,8 @@ enum : int {
 	OP_AI_REARM_REPAIR,	// Goober5000
 	OP_AI_DISABLE_SHIP_TACTICAL,	// Goober5000
 	OP_AI_DISARM_SHIP_TACTICAL,	// Goober5000
+	OP_AI_DESTROY_TURRET_TYPE,
+	OP_AI_DESTROY_TURRET_TYPE_ON_SHIP,
 
 	// OP_CATEGORY_UNLISTED
 	
@@ -1387,8 +1393,7 @@ struct sexp_cached_data
 				(int)(sizeof(container_CTEXT_result) - 1));
 		}
 
-		const auto length = _container_CTEXT_result.copy(container_CTEXT_result, sizeof(container_CTEXT_result) - 1);
-		container_CTEXT_result[length] = 0;
+		SCP_truncate_copy(container_CTEXT_result, _container_CTEXT_result);
 	}
 };
 
@@ -1543,7 +1548,7 @@ struct wing;
 // Goober5000 - stuff with caching
 // (included in the header file because Lua uses the first four)
 extern const ship_registry_entry *eval_ship(int node);
-extern const prop* eval_prop(int node);
+extern prop* eval_prop(int node);
 extern wing *eval_wing(int node);
 extern int sexp_get_variable_index(int node);
 extern int sexp_atoi(int node);

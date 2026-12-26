@@ -6,6 +6,7 @@
 #include "cockpit_display.h"
 #include "enums.h"
 #include "message.h"
+#include "model.h"
 #include "modelinstance.h"
 #include "object.h"
 #include "order.h"
@@ -18,6 +19,7 @@
 #include "team.h"
 #include "team_colors.h"
 #include "texture.h"
+#include "texturemap.h"
 #include "vecmath.h"
 #include "weaponclass.h"
 #include "wing.h"
@@ -124,6 +126,32 @@ ADE_FUNC(getSubsystemList,
 
 		return luacpp::LuaValueList{ luacpp::LuaValue::createValue(LInner, l_Subsystem.Set(ship_subsys_h(&Objects[shipp->objnum], ss))) };
 	}));
+}
+
+ADE_FUNC(getSubsystemForSubmodel,
+	l_Ship,
+	"submodel submodel",
+	"Gets the subsystem that a submodel of this ship belongs to.  For turrets, both the base submodel and gun (barrel) submodel return the turret subsystem.",
+	"subsystem",
+	"The subsystem, or an invalid subsystem handle if the submodel has no subsystem, if the ship or submodel handle is invalid, or if the submodel is not part of this ship's model")
+{
+	object_h* objh = nullptr;
+	submodel_h* smh = nullptr;
+	if (!ade_get_args(L, "oo", l_Ship.GetPtr(&objh), l_Submodel.GetPtr(&smh)))
+		return ade_set_error(L, "o", l_Subsystem.Set(ship_subsys_h()));
+
+	if (!objh->isValid() || !smh->isValid())
+		return ade_set_error(L, "o", l_Subsystem.Set(ship_subsys_h()));
+
+	ship* shipp = &Ships[objh->objp()->instance];
+	if (smh->GetModelID() != Ship_info[shipp->ship_info_index].model_num)
+		return ade_set_error(L, "o", l_Subsystem.Set(ship_subsys_h()));
+
+	ship_subsys* ss = ship_get_subsys_for_submodel(shipp, smh->GetSubmodelIndex());
+	if (ss == nullptr)
+		return ade_set_args(L, "o", l_Subsystem.Set(ship_subsys_h()));
+
+	return ade_set_args(L, "o", l_Subsystem.Set(ship_subsys_h(objh->objp(), ss)));
 }
 
 ADE_FUNC(setFlag, l_Ship, "boolean set_it, string flag_name", "Sets or clears one or more flags - this function can accept an arbitrary number of flag arguments.  The flag names can be any string that the alter-ship-flag SEXP operator supports.", nullptr, "Returns nothing")
@@ -360,9 +388,7 @@ ADE_VIRTVAR(Name, l_Ship, "string", "Ship name. This is the actual name of the s
 		int ship_entry_index = ship_registry_get_index(shipp->ship_name);
 		Assertion(ship_entry_index >= 0, "Ship %s must be in the ship registry!", shipp->ship_name);
 
-		auto len = sizeof(shipp->ship_name);
-		strncpy(shipp->ship_name, s, len);
-		shipp->ship_name[len - 1] = 0;
+		SCP_truncate_copy(shipp->ship_name, s);
 
 		// need to update the ship registry too
 		if (ship_entry_index >= 0)
@@ -947,11 +973,10 @@ ADE_VIRTVAR(Persona, l_Ship, "persona", "The persona of the ship, if any", "pers
 		return ade_set_args(L, "o", l_Persona.Set(shipp->persona_index));
 }
 
-ADE_VIRTVAR(Textures, l_Ship, "modelinstancetextures", "Gets ship textures", "modelinstancetextures", "Ship textures, or invalid shiptextures handle if ship handle is invalid")
+ADE_VIRTVAR(Textures, l_Ship, "modelinstancetextures", "Gets ship textures.  Assigning another instance's Textures or TextureMaps makes this ship share those replacement textures; both must use the same model.", "modelinstancetextures", "Ship textures, or invalid shiptextures handle if ship handle is invalid")
 {
-	object_h *sh = nullptr;
 	object_h *dh = nullptr;
-	if(!ade_get_args(L, "o|o", l_Ship.GetPtr(&dh), l_Ship.GetPtr(&sh)))
+	if(!ade_get_args(L, "o", l_Ship.GetPtr(&dh)))
 		return ade_set_error(L, "o", l_ModelInstanceTextures.Set(modelinstance_h()));
 
 	if(!dh->isValid())
@@ -959,12 +984,35 @@ ADE_VIRTVAR(Textures, l_Ship, "modelinstancetextures", "Gets ship textures", "mo
 
 	polymodel_instance *dest = model_get_instance(Ships[dh->objp()->instance].model_instance_num);
 
-	if(ADE_SETTING_VAR && sh && sh->isValid()) {
-		dest->texture_replace = model_get_instance(Ships[sh->objp()->instance].model_instance_num)->texture_replace;
-		
+	if(ADE_SETTING_VAR)
+	{
+		auto src = get_texture_source_instance(L, 2);
+		if (src != nullptr)
+			model_instance_share_replacement_textures(L, dest, src);
 	}
 
 	return ade_set_args(L, "o", l_ModelInstanceTextures.Set(modelinstance_h(dest)));
+}
+
+ADE_VIRTVAR(TextureMaps, l_Ship, "modelinstancetexturemaps", "Gets the ship's materials.  Assigning another instance's Textures or TextureMaps makes this ship share those replacement textures; both must use the same model.", "modelinstancetexturemaps", "Array of the ship's materials, or invalid modelinstancetexturemaps handle if ship handle is invalid")
+{
+	object_h *dh = nullptr;
+	if(!ade_get_args(L, "o", l_Ship.GetPtr(&dh)))
+		return ade_set_error(L, "o", l_ModelInstanceTextureMaps.Set(modelinstance_h()));
+
+	if(!dh->isValid())
+		return ade_set_error(L, "o", l_ModelInstanceTextureMaps.Set(modelinstance_h()));
+
+	polymodel_instance *dest = model_get_instance(Ships[dh->objp()->instance].model_instance_num);
+
+	if(ADE_SETTING_VAR)
+	{
+		auto src = get_texture_source_instance(L, 2);
+		if (src != nullptr)
+			model_instance_share_replacement_textures(L, dest, src);
+	}
+
+	return ade_set_args(L, "o", l_ModelInstanceTextureMaps.Set(modelinstance_h(dest)));
 }
 
 ADE_VIRTVAR(FlagAffectedByGravity, l_Ship, "boolean", "Checks for the \"affected-by-gravity\" flag", "boolean", "True if flag is set, false if flag is not set and nil on error")
@@ -1748,18 +1796,22 @@ ADE_FUNC(clearOrders, l_Ship, NULL, "Clears a ship's orders list", "boolean", "T
 	return ADE_RETURN_TRUE;
 }
 
-ADE_FUNC(giveOrder, l_Ship, "enumeration Order /* ORDER_* */, [object Target=nil, subsystem TargetSubsystem=nil, number Priority=1.0, shipclass TargetShipclass=nil, shiptype TargetShiptype=nil, string|number DockerPoint=nil, string|number DockeePoint=nil]", "Uses the goal code to execute orders.  NOTE: This function uses a scale from 0.0-1.0 (up to 2.0) rather than the usual 0-100 (up to 200).  DockerPoint and DockeePoint only apply to ORDER_DOCK.", "boolean", "True if order was given, otherwise false or nil")
+ADE_FUNC(giveOrder, l_Ship, "enumeration Order /* ORDER_* */, [object Target=nil, subsystem TargetSubsystem=nil, number Priority=1.0, shipclass TargetShipclass=nil, shiptype TargetShiptype=nil, string|number DockerPoint=nil, string|number DockeePoint=nil, weaponclass TargetWeaponclass=nil]", "Uses the goal code to execute orders.  NOTE: This function uses a scale from 0.0-1.0 (up to 2.0) rather than the usual 0-100 (up to 200). DockerPoint and DockeePoint only apply to ORDER_DOCK.", "boolean", "True if order was given, otherwise false or nil")
 {
 	object_h *objh = NULL;
 	enum_h *eh = NULL;
 	float priority = 1.0f;	// default to PLAYER_PRIORITY_SHIP
 	int sclass = -1;
 	int stype = -1;
+	int wip_index = -1;
 	object_h *tgh = NULL;
 	ship_subsys_h *tgsh = NULL;
 	int docker_index = -1;
 	int dockee_index = -1;
 	int n_args = ade_get_args(L, "oo|oofoo", l_Object.GetPtr(&objh), l_Enum.GetPtr(&eh), l_Object.GetPtr(&tgh), l_Subsystem.GetPtr(&tgsh), &priority, l_Shipclass.Get(&sclass), l_Shiptype.Get(&stype));
+	if (!lua_isnoneornil(L, 10)) {
+		ade_get_args(L, "*********o", l_Weaponclass.Get(&wip_index));
+	}
 	if (n_args < 2)
 		return ADE_RETURN_NIL;
 	bool omitted_priority = (n_args < 5);
@@ -2068,6 +2120,25 @@ ADE_FUNC(giveOrder, l_Ship, "enumeration Order /* ORDER_* */, [object Target=nil
 				ai_mode = AI_GOAL_CHASE_SHIP_TYPE;
 				ai_shipname = Ship_types[stype].name;
 				ai_submode = SM_ATTACK;
+			}
+			break;
+		}
+		case LE_ORDER_DESTROY_TURRET_TYPE:
+		{
+			if (wip_index >= 0)
+			{
+				ai_mode = AI_GOAL_DESTROY_TURRET_TYPE;
+				int_data = wip_index;
+			}
+			break;
+		}
+		case LE_ORDER_DESTROY_TURRET_TYPE_ON_SHIP:
+		{
+			if (wip_index >= 0 && tgh_valid && tgh->objp()->type == OBJ_SHIP)
+			{
+				ai_mode = AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP;
+				ai_shipname = Ships[tgh->objp()->instance].ship_name;
+				int_data = wip_index;
 			}
 			break;
 		}

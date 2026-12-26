@@ -606,6 +606,34 @@ void Fred_mission_save::save_ai_goals(ai_goal* goalp, int ship)
 		} else if (goalp[i].ai_mode == AI_GOAL_WARP) {
 			fout("( ai-warp-out %d ) ", goalp[i].priority);
 
+		} else if (goalp[i].ai_mode == AI_GOAL_DESTROY_TURRET_TYPE) {
+			if (Weapon_info.in_bounds(goalp[i].int_data)) {
+				fout( "( ai-destroy-turret-type \"%s\" %d ) ", Weapon_info[goalp[i].int_data].name, goalp[i].priority );
+			} else {
+				auto shipname = "a wing";
+				if (ship >= 0) {
+					shipname = Ships[ship].ship_name;
+				}
+				Warning(LOCATION,
+					"AI destroy turret type goal for \"%s\" has invalid weapon index %i\n",
+					shipname,
+					goalp[i].int_data);
+			}
+
+		} else if (goalp[i].ai_mode == AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP) {
+			if (!Weapon_info.in_bounds(goalp[i].int_data)) {
+				auto shipname = "a wing";
+				if (ship >= 0) {
+					shipname = Ships[ship].ship_name;
+				}
+				Warning(LOCATION,
+					"AI destroy turret type on ship goal for \"%s\" has invalid weapon index %i\n",
+					shipname,
+					goalp[i].int_data);
+			} else {
+				fout( "( ai-destroy-turret-type-on-ship \"%s\" \"%s\" %d ) ", Weapon_info[goalp[i].int_data].name, goalp[i].target_name, goalp[i].priority );
+			}
+
 		} else {
 			valid = 1;
 			if (!goalp[i].target_name) {
@@ -3174,7 +3202,42 @@ int Fred_mission_save::save_mission_info()
 		fso_comment_pop();
 	}
 
+	// once either line is needed, list every layer so their order survives a reload
+	SCP_vector<SCP_string> extra_layers;
+	if (mission_needs_layer_lists()) {
+		for (const auto& layer_name : The_mission.fred_layers) {
+			if (!lcase_equal(layer_name, "Default")) {
+				extra_layers.push_back(layer_name);
+			}
+		}
+	}
+	save_layer_list("$Editor Layers:", extra_layers);
+	save_layer_list("$Hidden Editor Layers:", The_mission.fred_hidden_layers);
+
 	return err;
+}
+
+void Fred_mission_save::save_layer_list(const char* tag, const SCP_vector<SCP_string>& names)
+{
+	SCP_string comment = ";;FSO 26.3.0;; ";
+	comment += tag;
+	if (names.empty()) {
+		bypass_comment(comment.c_str());
+		return;
+	}
+
+	fso_comment_push(";;FSO 26.3.0;;");
+	if (optional_string_fred(tag)) {
+		parse_comments(2);
+		fout(" (");
+	} else {
+		fout_version("\n\n%s (", tag);
+	}
+	for (const auto& name : names) {
+		fout(" \"%s\"", name.c_str());
+	}
+	fout(" )");
+	fso_comment_pop();
 }
 
 void Fred_mission_save::save_mission_internal(const char* pathname)

@@ -176,6 +176,17 @@ size_t encoded_size(codepoint_t cp) {
 	}
 }
 
+size_t truncation_length(const char* str, size_t len) {
+	if (!Unicode_text_mode)
+		return len;
+
+	// a UTF-8 sequence is at most 4 bytes, so there are at most 3 continuation bytes to back up over
+	size_t cut = len;
+	for (int i = 0; i < 3 && cut > 0 && (static_cast<unsigned char>(str[cut]) & 0xC0) == 0x80; ++i)
+		--cut;
+	return cut;
+}
+
 bool string_is_ascii_only(const char* str, size_t len) {
 	for (size_t i = 0; i < len; i++) {
 		if (str[i] > 0x79 || str[i] < 0)

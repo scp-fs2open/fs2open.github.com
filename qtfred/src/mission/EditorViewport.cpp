@@ -16,6 +16,7 @@
 #include <mission/missionparse.h>
 #include <prop/prop.h>
 #include <missioneditor/common.h>
+#include <utils/array_utils.h>
 #include <FredApplication.h>
 
 namespace {
@@ -64,6 +65,12 @@ void verticalize_object(matrix* orient) {
 	align_vector_to_axis(&orient->vec.uvec);
 	align_vector_to_axis(&orient->vec.rvec);
 	vm_fix_matrix(orient); // just in case something odd occurs.
+}
+
+// +Layer: lines are unquoted, so ; /* and !* would start a comment and a " would open a quote; the layer lists are quoted
+bool layer_name_is_saveable(const SCP_string& name) {
+	return name.find_first_of("\";") == SCP_string::npos && name.find("/*") == SCP_string::npos &&
+		name.find("!*") == SCP_string::npos;
 }
 
 }
@@ -123,6 +130,7 @@ EditorViewport::EditorViewport(Editor* in_editor, std::unique_ptr<FredRenderer>&
 	syncMissionLayerNames();
 
 	loadSettings();
+	view.Graphics.applyLive();
 
 	fredApp->runAfterInit([this]() { initialSetup(); });
 }
@@ -185,6 +193,8 @@ void EditorViewport::loadSettings() {
 	camera.setInvertOrbitY(settings.value("camera_invert_orbit_y", camera.getInvertOrbitY()).toBool());
 	camera.setOrbitSelectionMidpoint(settings.value("camera_orbit_selection_midpoint", camera.getOrbitSelectionMidpoint()).toBool());
 	settings.endGroup();
+
+	view.Graphics = GraphicsSettings::load();
 }
 
 void EditorViewport::saveSettings() const {
@@ -236,7 +246,10 @@ void EditorViewport::saveSettings() const {
 	settings.setValue("camera_invert_orbit_y",                  camera.getInvertOrbitY());
 	settings.setValue("camera_orbit_selection_midpoint",        camera.getOrbitSelectionMidpoint());
 	settings.endGroup();
+
+	view.Graphics.save();
 }
+
 void EditorViewport::needsUpdate() {
 	_renderer->scheduleUpdate();
 }
@@ -485,14 +498,7 @@ void EditorViewport::game_do_frame(const int cur_object_index) {
 				objp = GET_NEXT(objp);
 			}
 
-			objp = GET_FIRST(&obj_used_list);
-			while (objp != END_OF_LIST(&obj_used_list)) {
-				if (objp->flags[Object::Object_Flags::Marked]) {
-					object_moved(objp);
-				}
-
-				objp = GET_NEXT(objp);
-			}
+			marked_objects_moved(cur_object_index);
 
 			editor->missionChanged();
 		}
@@ -545,7 +551,7 @@ void EditorViewport::game_do_frame(const int cur_object_index) {
 }
 
 void EditorViewport::level_controlled() {
-	int cmode, count = 0;
+	int cmode;
 	object* objp;
 
 	cmode = camera.getControlMode();
@@ -577,18 +583,8 @@ void EditorViewport::level_controlled() {
 			objp = GET_NEXT(objp);
 		}
 
-		objp = GET_FIRST(&obj_used_list);
-		while (objp != END_OF_LIST(&obj_used_list)) {
-			if (objp->flags[Object::Object_Flags::Marked]) {
-				object_moved(objp);
-				count++;
-			}
-
-			objp = GET_NEXT(objp);
-		}
-
 		///! \todo Notify.
-		if (count) {
+		if (marked_objects_moved(editor->currentObject) > 0) {
 			editor->missionChanged();
 		}
 
@@ -599,7 +595,7 @@ void EditorViewport::level_controlled() {
 }
 
 void EditorViewport::verticalize_controlled() {
-	int cmode, count = 0;
+	int cmode;
 	object* objp;
 
 	cmode = camera.getControlMode();
@@ -631,18 +627,8 @@ void EditorViewport::verticalize_controlled() {
 			objp = GET_NEXT(objp);
 		}
 
-		objp = GET_FIRST(&obj_used_list);
-		while (objp != END_OF_LIST(&obj_used_list)) {
-			if (objp->flags[Object::Object_Flags::Marked]) {
-				object_moved(objp);
-				count++;
-			}
-
-			objp = GET_NEXT(objp);
-		}
-
 		///! \todo Notify.
-		if (count) {
+		if (marked_objects_moved(editor->currentObject) > 0) {
 			editor->missionChanged();
 		}
 
@@ -883,6 +869,12 @@ bool EditorViewport::isLayerVisible(size_t layerIndex) const {
 
 void EditorViewport::syncMissionLayerNames() const {
 	The_mission.fred_layers = _layerNames;
+	The_mission.fred_hidden_layers.clear();
+	for (size_t i = 0; i < _layerNames.size(); ++i) {
+		if (!_layerVisibility[i]) {
+			The_mission.fred_hidden_layers.push_back(_layerNames[i]);
+		}
+	}
 }
 
 void EditorViewport::setObjectLayerByIndex(int objectIndex, size_t layerIndex) {
@@ -924,6 +916,12 @@ bool EditorViewport::addLayer(const SCP_string& name, SCP_string* errorMessage) 
 		}
 		return false;
 	}
+	if (!layer_name_is_saveable(name)) {
+		if (errorMessage != nullptr) {
+			*errorMessage = "Layer names cannot contain quotation marks, semicolons, /* or !*.";
+		}
+		return false;
+	}
 	if (getLayerIndex(name) != static_cast<size_t>(-1)) {
 		if (errorMessage != nullptr) {
 			*errorMessage = "Layer names must be unique.";
@@ -934,6 +932,7 @@ bool EditorViewport::addLayer(const SCP_string& name, SCP_string* errorMessage) 
 	_layerNames.push_back(name);
 	_layerVisibility.push_back(true);
 	syncMissionLayerNames();
+	editor->missionChanged();
 	editor->notifyLayerStructureChanged();
 	editor->notifyLayerListChanged();
 	return true;
@@ -959,16 +958,15 @@ bool EditorViewport::deleteLayer(const SCP_string& name, SCP_string* errorMessag
 
 	std::vector<int> toReassign;
 	for (auto& objectLayer : _objectLayers) {
-		if (objectLayer.second == layerIndex) {
+		if (!array_adjust_index_for_removal(objectLayer.second, layerIndex)) {
 			toReassign.push_back(objectLayer.first);
-		} else if (objectLayer.second > layerIndex) {
-			--objectLayer.second;
 		}
 	}
 	for (int objIdx : toReassign) {
 		setObjectLayerByIndex(objIdx, 0);
 	}
 	syncMissionLayerNames();
+	editor->missionChanged();
 	editor->notifyLayerStructureChanged();
 	editor->notifyLayerListChanged();
 	return true;
@@ -978,6 +976,12 @@ bool EditorViewport::renameLayer(const SCP_string& oldName, const SCP_string& ne
 	if (newName.empty()) {
 		if (errorMessage != nullptr) {
 			*errorMessage = "Layer name cannot be empty.";
+		}
+		return false;
+	}
+	if (!layer_name_is_saveable(newName)) {
+		if (errorMessage != nullptr) {
+			*errorMessage = "Layer names cannot contain quotation marks, semicolons, /* or !*.";
 		}
 		return false;
 	}
@@ -1019,6 +1023,7 @@ bool EditorViewport::renameLayer(const SCP_string& oldName, const SCP_string& ne
 	}
 
 	syncMissionLayerNames();
+	editor->missionChanged();
 	editor->notifyLayerStructureChanged();
 	editor->notifyLayerListChanged();
 	return true;
@@ -1042,6 +1047,8 @@ bool EditorViewport::setLayerVisibility(const SCP_string& name, bool visible, SC
 		}
 	}
 
+	// saved with the mission, but like the camera position a change of view does not mark the mission changed
+	syncMissionLayerNames();
 	needsUpdate();
 	editor->notifyLayerVisibilityChanged();
 	return true;
@@ -1064,7 +1071,9 @@ bool EditorViewport::getLayerVisibility(const SCP_string& name, bool* visible, S
 
 void EditorViewport::showAllLayers() {
 	std::fill(_layerVisibility.begin(), _layerVisibility.end(), true);
+	syncMissionLayerNames();
 	needsUpdate();
+	editor->notifyLayerVisibilityChanged();
 }
 
 int EditorViewport::getHiddenLayerCount() const {
@@ -1087,6 +1096,11 @@ void EditorViewport::reloadLayersFromMission() {
 	}
 
 	_layerVisibility.resize(_layerNames.size(), true);
+	for (size_t i = 0; i < _layerNames.size(); ++i) {
+		_layerVisibility[i] = std::none_of(The_mission.fred_hidden_layers.begin(),
+			The_mission.fred_hidden_layers.end(),
+			[&](const SCP_string& hidden) { return lcase_equal(hidden, _layerNames[i]); });
+	}
 	syncMissionLayerNames();
 	editor->notifyLayerListChanged();
 
@@ -1612,13 +1626,7 @@ int EditorViewport::drag_objects(int x, int y)
 			objp = GET_NEXT(objp);
 		}
 
-		objp = GET_FIRST(&obj_used_list);
-		while (objp != END_OF_LIST(&obj_used_list)) {
-			if (objp->flags[Object::Object_Flags::Marked])
-				object_moved(objp);
-
-			objp = GET_NEXT(objp);
-		}
+		marked_objects_moved(editor->currentObject);
 	}
 
 	editor->missionChanged();
@@ -1725,13 +1733,7 @@ int EditorViewport::drag_rotate_objects(int mouse_dx, int mouse_dy) {
 		objp = GET_NEXT(objp);
 	}
 
-	objp = GET_FIRST(&obj_used_list);
-	while (objp != END_OF_LIST(&obj_used_list)) {
-		if (objp->flags[Object::Object_Flags::Marked])
-			object_moved(objp);
-
-		objp = GET_NEXT(objp);
-	}
+	marked_objects_moved(editor->currentObject);
 
 	editor->missionChanged();
 	return rval;
@@ -1756,6 +1758,9 @@ void EditorViewport::cancel_drag() {
 		objp = GET_NEXT(objp);
 	}
 
+	// Put the docked partners back with the restored objects
+	marked_objects_moved(editor->currentObject);
+
 	button_down = false;
 	moved = false;
 	Dup_drag = 0;
@@ -1772,7 +1777,7 @@ void EditorViewport::view_universe(bool just_marked) {
 
 	dist = std::max(radius, fl_sqrt(20.0f)) + 1.0f;
 	vm_vec_scale_add(&camera.view_pos, &center, &camera.view_orient.vec.fvec, -dist);
-	g3_set_view_matrix(&camera.view_pos, &camera.view_orient, 0.5f);
+	g3_set_view_matrix(&camera.view_pos, &camera.view_orient, EDITOR_DEFAULT_FOV);
 
 	ptr = GET_FIRST(&obj_used_list);
 	while (ptr != END_OF_LIST(&obj_used_list)) {
@@ -1785,7 +1790,7 @@ void EditorViewport::view_universe(bool just_marked) {
 			while (v.codes & CC_OFF) {
 				dist += 5.0f;
 				vm_vec_scale_add(&camera.view_pos, &center, &camera.view_orient.vec.fvec, -dist);
-				g3_set_view_matrix(&camera.view_pos, &camera.view_orient, 0.5f);
+				g3_set_view_matrix(&camera.view_pos, &camera.view_orient, EDITOR_DEFAULT_FOV);
 				g3_rotate_vertex(&v, &ptr->pos);
 				if (g3_project_vertex(&v) & PF_OVERFLOW)
 					Int3();
@@ -1797,7 +1802,7 @@ void EditorViewport::view_universe(bool just_marked) {
 
 	dist *= 1.1f;
 	vm_vec_scale_add(&camera.view_pos, &center, &camera.view_orient.vec.fvec, -dist);
-	g3_set_view_matrix(&camera.view_pos, &camera.view_orient, 0.5f);
+	g3_set_view_matrix(&camera.view_pos, &camera.view_orient, EDITOR_DEFAULT_FOV);
 
 	needsUpdate();
 }

@@ -28,6 +28,8 @@ add_file_folder("Source/Mission"
     src/mission/EditorViewport.h
     src/mission/FredRenderer.cpp
     src/mission/FredRenderer.h
+    src/mission/GraphicsSettings.cpp
+    src/mission/GraphicsSettings.h
     src/mission/IDialogProvider.h
     src/mission/management.cpp
     src/mission/management.h
@@ -339,6 +341,8 @@ add_file_folder("Source/UI/Widgets"
 	src/ui/widgets/ShipFlagCheckbox.cpp
 	src/ui/widgets/SimpleListSelectDialog.cpp
 	src/ui/widgets/SimpleListSelectDialog.h
+	src/ui/widgets/TransformToolBar.cpp
+	src/ui/widgets/TransformToolBar.h
 	src/ui/widgets/MusicComboWidget.cpp
 	src/ui/widgets/MusicComboWidget.h
 )
