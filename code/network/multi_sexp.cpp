@@ -8,6 +8,7 @@
 #include "parse/sexp.h"
 #include "network/multi.h"
 #include "network/multi_log.h"
+#include "network/multiui.h"
 #include "network/multiutil.h"
 
 static const std::uint8_t CALLBACK_TERMINATOR = 255;
@@ -457,6 +458,17 @@ bool sexp_network_packet::get_int(int & value)
     return true;
 }
 
+// A client that joined in progress never got the ships that were dying when it joined, so a SEXP can name one it doesn't
+// have. Multi_sync_mode stays MULTI_SYNC_INGAME on that client until the next mission.
+static void report_missing_object(const char* type, ushort netsig)
+{
+    if (MULTIPLAYER_CLIENT && (Multi_sync_mode == MULTI_SYNC_INGAME)) {
+        mprintf(("SEXP packet names net signature %d, which is not a %s here\n", netsig, type));
+    } else {
+        Warning(LOCATION, "SEXP packet names net signature %d, which is not a %s here", netsig, type);
+    }
+}
+
 bool sexp_network_packet::get_ship(int & value)
 {
     ushort netsig;
@@ -477,7 +489,7 @@ bool sexp_network_packet::get_ship(int & value)
         return true;
     }
 
-    Warning(LOCATION, "Current_sexp_network_packet.get_ship called for net signature %d even though it is not a ship", netsig);
+    report_missing_object("ship", netsig);
     return false;
 }
 
@@ -539,7 +551,7 @@ bool sexp_network_packet::get_object(object *& value)
         return true;
     }
 
-    Warning(LOCATION, "multi_get_object called for non-existent object");
+    report_missing_object("known object", netsig);
     return false;
 }
 
@@ -692,6 +704,11 @@ int sexp_network_packet::get_next_operator()
     Assert(sexp_bytes_left);
     return op_num;
 
+}
+
+bool sexp_network_packet::has_more_data() const
+{
+    return sexp_bytes_left > 0 && current_argument_count > 0;
 }
 
 int sexp_network_packet::get_operator()

@@ -8574,7 +8574,11 @@ void multi_sexp_set_energy_pct()
 	int op_num = Current_sexp_network_packet.get_operator();
 
 	Current_sexp_network_packet.get_float(new_pct);
-	while (Current_sexp_network_packet.get_ship(shipp)) {
+	while (Current_sexp_network_packet.has_more_data()) {
+		if (!Current_sexp_network_packet.get_ship(shipp)) {
+			continue;
+		}
+
 		sip = &Ship_info[shipp->ship_info_index]; 
 
 		switch (op_num) {
@@ -9448,8 +9452,11 @@ void multi_sexp_set_object_speed()
 	Current_sexp_network_packet.get_int(axis);
 	Current_sexp_network_packet.get_bool(subjective);
 
-	while (Current_sexp_network_packet.get_object(objp))
-		sexp_set_object_speed(objp, speed, axis, subjective);
+	while (Current_sexp_network_packet.has_more_data()) {
+		if (Current_sexp_network_packet.get_object(objp)) {
+			sexp_set_object_speed(objp, speed, axis, subjective);
+		}
+	}
 }
 
 int sexp_get_object_speed(object *objp, int axis, bool subjective)
@@ -13504,6 +13511,11 @@ void multi_sexp_change_ai_class()
 	char subsystem[TOKEN_LENGTH];
 
 	Current_sexp_network_packet.get_ship(shipp); 
+
+	if (shipp == nullptr) {
+		return;
+	}
+
 	Current_sexp_network_packet.get_int(new_ai_class);
 
 	// subsystem?
@@ -17944,10 +17956,9 @@ void multi_sexp_deal_with_ship_flag()
 	while (Current_sexp_network_packet.get_bool(ship_arrived)) 
 	{
 		if (ship_arrived) {
-			Current_sexp_network_packet.get_ship(shipp);
-			if (shipp == nullptr) {
-				WarningEx(LOCATION, "Null ship pointer in multi_sexp_deal_with_ship_flag(), tell a coder.\n");
-				return;
+			// this client doesn't have the ship, for example because it was dying when the client joined; the rest still apply
+			if (!Current_sexp_network_packet.get_ship(shipp)) {
+				continue;
 			}
 
 			// save flags for state change comparisons
@@ -17982,14 +17993,18 @@ void multi_sexp_deal_with_ship_flag()
 					hud_add_ship_to_escort(shipp->objnum, 1);
 				}			
 			}
-			if ((ship_flag == (int)Ship::Ship_Flags::Friendly_stealth_invis) && !set_it && (shipp->flags[Ship::Ship_Flags::Stealth]) && (shipp->team == Player_ship->team)) {
+
+			// with no ship yet, assume friendly; hud_escort_cull_list drops it if it turns out hostile
+			if ((ship_flag == (int)Ship::Ship_Flags::Friendly_stealth_invis) && !set_it &&
+				(shipp->flags[Ship::Ship_Flags::Stealth]) &&
+				(Player_ship == nullptr || shipp->team == Player_ship->team)) {
 				if (shipp->flags[Ship::Ship_Flags::Escort]) {
 					hud_add_ship_to_escort(shipp->objnum, 1);
 				}			
 			}
 			if (ship_flag == (int)Ship::Ship_Flags::Hidden_from_sensors) {
 				if (set_it) {
-					if (Player_ai->target_objnum == shipp->objnum) {
+					if (Player_ai != nullptr && Player_ai->target_objnum == shipp->objnum) {
 						hud_cease_targeting(); 
 					}
 				}
@@ -18476,8 +18491,6 @@ void multi_sexp_alter_ship_flag()
 					ship *shipp;
 					if (Current_sexp_network_packet.get_ship(shipp))
 						oswptp.reset(new object_ship_wing_point_team(shipp));
-					else
-						Warning(LOCATION, "OSWPT had an invalid ship in multi_sexp_alter_ship_flag(), skipping");
 					break;
 				}
 
@@ -18806,9 +18819,9 @@ void multi_sexp_set_persona()
 		return; 
 	}
 
-	while (Current_sexp_network_packet.get_ship(shipp)) {
+	while (Current_sexp_network_packet.has_more_data()) {
 		Assert(persona_index != -1);
-		if (shipp != nullptr) {
+		if (Current_sexp_network_packet.get_ship(shipp)) {
 			shipp->persona_index = persona_index;
 		}
 	}
@@ -19694,6 +19707,10 @@ void multi_sexp_deal_with_subsys_flag(Ship::Subsystem_Flags ss_flag)
 
 	Current_sexp_network_packet.get_ship(shipp);
 	Current_sexp_network_packet.get_bool(setit);
+
+	if (shipp == nullptr) {
+		return;
+	}
  
 	while (Current_sexp_network_packet.get_string(ss_name)) 
 	{
@@ -19958,28 +19975,29 @@ void sexp_ship_create(int n)
 	int objnum = ship_create(&new_ship_ori, &new_ship_pos, new_ship_class, new_ship_name);
 	Assert(objnum != -1);
 
-	// do some initialization that is usually handled by parse_create_object_sub
 	int shipnum = Objects[objnum].instance;
 	ship *shipp = &Ships[shipnum];
-	ship_info *sip = &Ship_info[shipp->ship_info_index];
 
 	if (team >= 0)
 		shipp->team = team;
 
 	// note: model_page_in_textures was called via the sexp preloader
 
-	ship_set_warp_effects(&Objects[objnum]);
+	ship_finish_runtime_create(objnum);
 
-	// if this name has a hash, create a default display name
-	if (get_pointer_to_first_hash_symbol(shipp->ship_name))
-	{
-		shipp->display_name = shipp->ship_name;
-		end_string_at_first_hash_symbol(shipp->display_name);
-		shipp->flags.set(Ship::Ship_Flags::Has_display_name);
+	// the other players build the same ship, and its network signature is how they receive its updates
+	if (MULTIPLAYER_MASTER) {
+		Objects[objnum].net_signature = multi_assign_network_signature(MULTI_SIG_SHIP);
+		multi_rollback_ship_record_add_ship(objnum);
+		Current_sexp_network_packet.start_callback();
+		Current_sexp_network_packet.send_string(shipp->ship_name);
+		Current_sexp_network_packet.send_short(static_cast<short>(new_ship_class));
+		Current_sexp_network_packet.send_vec3d(&new_ship_pos);
+		Current_sexp_network_packet.send_matrix(&new_ship_ori);
+		Current_sexp_network_packet.send_int(shipp->team);
+		Current_sexp_network_packet.send_ushort(Objects[objnum].net_signature);
+		Current_sexp_network_packet.end_callback();
 	}
-
-	if (sip->flags[Ship::Info_Flags::Intrinsic_no_shields])
-		Objects[objnum].flags.set(Object::Object_Flags::No_shields);
 
 	mission_log_add_entry(LOG_SHIP_ARRIVED, shipp->ship_name, nullptr, -1, show_in_mission_log ? 0 : MLF_HIDDEN);
 
@@ -19988,6 +20006,71 @@ void sexp_ship_create(int n)
 			scripting::hook_param_list(
 				scripting::hook_param("Ship", 'o', &Objects[objnum])
 			));
+	}
+}
+
+void multi_sexp_ship_create()
+{
+	char name[NAME_LENGTH];
+	short ship_class;
+	int team;
+	vec3d pos;
+	matrix orient;
+	ushort net_signature;
+
+	if (!Current_sexp_network_packet.get_string(name) || !Current_sexp_network_packet.get_short(ship_class) ||
+		!Current_sexp_network_packet.get_vec3d(&pos) || !Current_sexp_network_packet.get_matrix(&orient) ||
+		!Current_sexp_network_packet.get_int(team) || !Current_sexp_network_packet.get_ushort(net_signature)) {
+		return;
+	}
+
+	if (ship_class < 0 || ship_class >= ship_info_size() || team < 0 || team >= static_cast<int>(Iff_info.size())) {
+		return;
+	}
+
+	const int old_ship = ship_name_lookup(name);
+	if (old_ship >= 0) {
+		object* const old_objp = &Objects[Ships[old_ship].objnum];
+		const bool warping_out = Ships[old_ship].flags[Ship::Ship_Flags::Depart_warp];
+
+		// a second ship under another name would leave this player with two, and lookups by name would find the
+		// wrong one
+		if (old_objp == Player_obj || !(warping_out || ship_is_leaving(&Ships[old_ship]))) {
+			nprintf(("Network", "ship-create: %s already exists here, so the server's copy is not built\n", name));
+			return;
+		}
+
+		// the server has finished with the old ship, so this player's copy can't wait for the end of its death roll
+		// or warp
+		if (!old_objp->flags[Object::Object_Flags::Should_be_dead]) {
+			if (warping_out) {
+				ship_actually_depart(old_ship);
+			} else {
+				old_objp->flags.set(Object::Object_Flags::Should_be_dead);
+				ship_cleanup(old_ship, SHIP_DESTROYED);
+			}
+		}
+
+		// deleting a docked ship would leave its partners pointing at it
+		dock_undock_all(old_objp);
+		obj_delete(OBJ_INDEX(old_objp));
+	}
+
+	const int objnum = ship_create(&orient, &pos, ship_class, name);
+	if (objnum < 0) {
+		return;
+	}
+
+	Objects[objnum].net_signature = net_signature;
+	multi_rollback_ship_record_add_ship(objnum);
+	ship* const shipp = &Ships[Objects[objnum].instance];
+	shipp->team = team;
+	ship_finish_runtime_create(objnum);
+
+	if (scripting::hooks::OnShipArrive->isActive()) {
+		scripting::hooks::OnShipArrive->run(
+			scripting::hooks::ShipArriveConditions{shipp, ArrivalLocation::AT_LOCATION, nullptr},
+			scripting::hook_param_list(scripting::hook_param("Ship", 'o', &Objects[objnum])));
 	}
 }
 
@@ -20176,9 +20259,14 @@ void multi_sexp_destroy_instantly(bool with_debris)
 	ship *shipp;
 
 	// destroy ships
-	while (Current_sexp_network_packet.get_ship(shipp)) {
+	while (Current_sexp_network_packet.has_more_data()) {
+		const bool has_ship = Current_sexp_network_packet.get_ship(shipp);
 		ushort debris_signature = 0;
 		bool make_debris = with_debris && Current_sexp_network_packet.get_ushort(debris_signature);
+
+		if (!has_ship) {
+			continue;
+		}
 
 		// shipfx_blow_up_hull only numbers the pieces like the server's once this client is in the mission
 		if (!(Game_mode & GM_IN_MISSION)) {
@@ -20251,8 +20339,11 @@ void multi_sexp_depart_instantly()
 {
 	ship *shipp;
 
-	while (Current_sexp_network_packet.get_ship(shipp))
-		mission_do_instant_departure(&Objects[shipp->objnum]);
+	while (Current_sexp_network_packet.has_more_data()) {
+		if (Current_sexp_network_packet.get_ship(shipp)) {
+			mission_do_instant_departure(&Objects[shipp->objnum]);
+		}
+	}
 }
 
 void sexp_shields_off(int n, bool shields_off ) //-Sesquipedalian
@@ -21345,12 +21436,15 @@ void multi_sexp_set_ets_values()
 	int sindex;
 	int ets_idx[num_retail_ets_gauges];
 
-	while (Current_sexp_network_packet.get_ship(sindex)) {
+	while (Current_sexp_network_packet.has_more_data()) {
+		const bool has_ship = Current_sexp_network_packet.get_ship(sindex);
 		Current_sexp_network_packet.get_int(ets_idx[ENGINES]);
 		Current_sexp_network_packet.get_int(ets_idx[SHIELDS]);
 		Current_sexp_network_packet.get_int(ets_idx[WEAPONS]);
 
-		set_recharge_rates(&Objects[Ships[sindex].objnum], ets_idx[SHIELDS], ets_idx[WEAPONS], ets_idx[ENGINES]);
+		if (has_ship) {
+			set_recharge_rates(&Objects[Ships[sindex].objnum], ets_idx[SHIELDS], ets_idx[WEAPONS], ets_idx[ENGINES]);
+		}
 	}
 }
 
@@ -21619,6 +21713,11 @@ void multi_sexp_set_ammo(bool for_turret, bool primary)
 	int rearm_limit = -1;
 
 	Current_sexp_network_packet.get_ship(shipp);
+
+	if (shipp == nullptr) {
+		return;
+	}
+
 	if (for_turret)
 		Current_sexp_network_packet.get_string(turret_name);
 	Current_sexp_network_packet.get_int(requested_bank);
@@ -21739,6 +21838,11 @@ void multi_sexp_set_weapon()
 	bool primary;
 
 	Current_sexp_network_packet.get_ship(shipp);
+
+	if (shipp == nullptr) {
+		return;
+	}
+
 	Current_sexp_network_packet.get_bool(primary);
 	Current_sexp_network_packet.get_int(requested_bank);
 	Current_sexp_network_packet.get_int(windex);
@@ -21971,8 +22075,7 @@ void multi_sexp_change_ship_class()
 	Current_sexp_network_packet.get_int(class_num);
 	while (Current_sexp_network_packet.get_bool(ship_arrived)) {
 		if (ship_arrived) {
-			Current_sexp_network_packet.get_ship(ship_num);
-			if ((class_num >= 0) && (ship_num >= 0)) {
+			if (Current_sexp_network_packet.get_ship(ship_num) && (class_num >= 0)) {
 				change_ship_type(ship_num, class_num, 1);
 				if (&Ships[ship_num] == Player_ship) {
 					// update HUD and RTT cockpit gauges if applicable
@@ -24017,6 +24120,11 @@ void multi_sexp_add_remove_escort()
 	int flag;
 
 	Current_sexp_network_packet.get_ship(shipp);
+
+	if (shipp == nullptr) {
+		return;
+	}
+
 	if (!(Current_sexp_network_packet.get_int(flag))) {
 		return;
 	}
@@ -24538,7 +24646,8 @@ void add_nav_waypoint(object_ship_wing_point_team *oswpt, const char *nav, const
 {	
 	bool add_for_this_player = true; 
 
-	if (oswpt)
+	// a player joining a game in progress has no ship until it picks one, so no nav is hidden from it
+	if (oswpt && (Player_ship != nullptr))
 	{
 		// we can't assume this nav should be visible to the player any more
 		add_for_this_player = false;
@@ -26609,10 +26718,13 @@ void multi_sexp_set_camera_target()
 	if (cam == nullptr)
 		return;
 
-	Current_sexp_network_packet.get_object(objp);
+	const bool has_object = Current_sexp_network_packet.get_object(objp);
 	Current_sexp_network_packet.get_int(submodel);
 	
-	cam->set_object_target(objp, submodel);
+	// without the object, keep the camera's current target
+	if (has_object) {
+		cam->set_object_target(objp, submodel);
+	}
 }
 
 void sexp_set_fov(int n)
@@ -26640,12 +26752,6 @@ void sexp_set_fov(int n)
 void multi_sexp_set_fov()
 {
 	float new_fov;
-
-	camera *cam = Main_camera.getCamera();
-	if (cam == nullptr) {
-		game_render_frame_setup();
-		cam = Main_camera.getCamera();
-	}
 
 	Current_sexp_network_packet.get_float(new_fov);
 	Sexp_fov = fl_radians(new_fov);
@@ -26680,10 +26786,7 @@ void sexp_reset_fov()
 
 void multi_sexp_reset_fov()
 {
-	camera *cam = Main_camera.getCamera();
-	if (cam == nullptr)
-		return;
-
+	// no camera check: a joiner on the ship picker has none yet, and a reset it skipped would keep the zoom
 	Sexp_fov = 0.0;
 }
 
@@ -28194,8 +28297,12 @@ void multi_sexp_change_team_color()
 	Current_sexp_network_packet.get_string(new_color);
 	Current_sexp_network_packet.get_int(fade_time);
 
-	while (Current_sexp_network_packet.get_ship(shipp))
+	while (Current_sexp_network_packet.has_more_data())
 	{
+		if (!Current_sexp_network_packet.get_ship(shipp)) {
+			continue;
+		}
+
 		if (fade_time == 0) {
 			shipp->team_name = new_color;
 		} else {
@@ -31461,6 +31568,10 @@ void multi_sexp_eval()
 
 			case OP_SET_OBJECT_POSITION:
 				multi_sexp_set_object_position();
+				break;
+
+			case OP_SHIP_CREATE:
+				multi_sexp_ship_create();
 				break;
 
 			case OP_CHANGE_TEAM_COLOR:

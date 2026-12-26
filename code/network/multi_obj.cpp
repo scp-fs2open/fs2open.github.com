@@ -865,7 +865,8 @@ void multi_ship_record_rank_seq_num(object* objp, int seq_num)
 		Oo_info.rollback_reference_timestamp = Multi_Timing_Info.get_current_time();
 
 	} // if this packet is from the same frame, the closer ship makes for a slightly more accurate reference point
-	else if (seq_num == Oo_info.most_recent_frame) {
+	// a joiner whose ship isn't confirmed yet has no position to measure from, so it keeps the current reference
+	else if ((seq_num == Oo_info.most_recent_frame) && (Player->objnum >= 0)) {
 		object* temp_reference_object = multi_get_network_object(Oo_info.most_recent_updated_net_signature);
 		// check the distance
 		if ( (temp_reference_object == nullptr) || vm_vec_dist_squared(&temp_reference_object->pos, &Objects[Player->objnum].pos) > vm_vec_dist_squared(&objp->pos, &Objects[Player->objnum].pos) ) {
@@ -2325,7 +2326,7 @@ int multi_oo_maybe_update(net_player *pl, object *obj, ubyte *data)
 	int net_sig_idx = obj->net_signature;
 	auto& player_last_sent = Oo_info.player_frame_info[player_index].last_sent;
 
-	// signature 0 (a ship-create ship) would use entry 0, the template; a signature past the end has no entry
+	// signature 0 (a script-made ship) would use entry 0, the template; a signature past the end has no entry
 	if ((net_sig_idx < SHIP_SIG_MIN) || !player_last_sent.in_bounds(net_sig_idx)) {
 		return 0;
 	}
