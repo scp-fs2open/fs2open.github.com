@@ -401,123 +401,11 @@ int Dead_key_set[] = {
 	VR_RECENTER
 };
 
-int Critical_key_set[] = {	
-	CYCLE_NEXT_PRIMARY,		
-	CYCLE_PREV_PRIMARY,				
-	CYCLE_SECONDARY,			
-	CYCLE_NUM_MISSLES,			
-	INCREASE_WEAPON,			
-	DECREASE_WEAPON,	
-	INCREASE_SHIELD,			
-	DECREASE_SHIELD,			
-	INCREASE_ENGINE,			
-	DECREASE_ENGINE,			
-	ETS_EQUALIZE,
-	SHIELD_EQUALIZE,			
-	SHIELD_XFER_TOP,			
-	SHIELD_XFER_BOTTOM,			
-	SHIELD_XFER_LEFT,			
-	SHIELD_XFER_RIGHT,			
-	XFER_SHIELD,			
-	XFER_LASER,			
-};
-
-int Non_critical_key_set[] = {
-	MATCH_TARGET_SPEED,			
-	TOGGLE_AUTO_MATCH_TARGET_SPEED,			
-	TARGET_NEXT,	
-	TARGET_PREV,			
-	TARGET_NEXT_CLOSEST_HOSTILE,			
-	TARGET_PREV_CLOSEST_HOSTILE,			
-	TOGGLE_AUTO_TARGETING,			
-	TARGET_NEXT_CLOSEST_FRIENDLY,			
-	TARGET_PREV_CLOSEST_FRIENDLY,			
-	TARGET_SHIP_IN_RETICLE,			
-	TARGET_LAST_TRANMISSION_SENDER,
-	TARGET_CLOSEST_REPAIR_SHIP,			
-	TARGET_CLOSEST_SHIP_ATTACKING_TARGET,			
-	STOP_TARGETING_SHIP,			
-	TARGET_CLOSEST_SHIP_ATTACKING_SELF,			
-	TARGET_TARGETS_TARGET,			
-	TARGET_SUBOBJECT_IN_RETICLE,			
-	TARGET_PREV_SUBOBJECT,			
-	TARGET_NEXT_SUBOBJECT,			
-	STOP_TARGETING_SUBSYSTEM,
-	TARGET_NEXT_BOMB,
-	TARGET_PREV_BOMB,
-	TARGET_NEXT_UNINSPECTED_CARGO,
-	TARGET_PREV_UNINSPECTED_CARGO,
-	TARGET_NEWEST_SHIP,
-	TARGET_NEXT_LIVE_TURRET,
-	TARGET_PREV_LIVE_TURRET,
-	ATTACK_MESSAGE,
-	DISARM_MESSAGE,
-	DISABLE_MESSAGE,
-	ATTACK_SUBSYSTEM_MESSAGE,
-	CAPTURE_MESSAGE,
-	ENGAGE_MESSAGE,
-	FORM_MESSAGE,
-	PROTECT_MESSAGE,
-	COVER_MESSAGE,
-	WARP_MESSAGE,
-	IGNORE_MESSAGE,
-	REARM_MESSAGE,
-	VIEW_CHASE,
-	VIEW_EXTERNAL,
-	VIEW_EXTERNAL_TOGGLE_CAMERA_LOCK,
-	VIEW_OTHER_SHIP,
-	VIEW_TOPDOWN,
-	VIEW_TRACK_TARGET,
-	RADAR_RANGE_CYCLE,
-	SQUADMSG_MENU,
-	SHOW_GOALS,
-	END_MISSION,
-	ADD_REMOVE_ESCORT,
-	ESCORT_CLEAR,
-	TARGET_NEXT_ESCORT_SHIP,
-	MULTI_MESSAGE_ALL,
-	MULTI_MESSAGE_FRIENDLY,
-	MULTI_MESSAGE_HOSTILE,
-	MULTI_MESSAGE_TARGET,
-	MULTI_OBSERVER_ZOOM_TO,
-	TOGGLE_HUD_CONTRAST,
-	TOGGLE_HUD_SHADOWS,
-
-	MULTI_TOGGLE_NETINFO,
-	MULTI_SELF_DESTRUCT,
-
-	TOGGLE_HUD,
-	TOGGLE_PHOTO_MODE,
-	PHOTO_MODE_FILTER_PREV,
-	PHOTO_MODE_FILTER_NEXT,
-	PHOTO_MODE_FILTER_RESET,
-	PHOTO_MODE_PARAM_DECREASE,
-	PHOTO_MODE_PARAM_INCREASE,
-
-	HUD_TARGETBOX_TOGGLE_WIREFRAME,
-	AUTO_PILOT_TOGGLE,
-	NAV_CYCLE,
-	TOGGLE_GLIDING,
-    CUSTOM_CONTROL_1,
-    CUSTOM_CONTROL_2,
-    CUSTOM_CONTROL_3,
-	CUSTOM_CONTROL_4,
-	CUSTOM_CONTROL_5,
-
-	COMMS_MENU_MOVE_UP,
-	COMMS_MENU_MOVE_DOWN,
-	COMMS_MENU_SELECT,
-
-	VR_RECENTER
-};
-
 int Ignored_keys[CCFG_MAX];
 
 // set sizes of the key sets automatically
 int Normal_key_set_size = sizeof(Normal_key_set) / sizeof(int);
 int Dead_key_set_size = sizeof(Dead_key_set) / sizeof(int);
-int Critical_key_set_size = sizeof(Critical_key_set) / sizeof(int);
-int Non_critical_key_set_size = sizeof(Non_critical_key_set) / sizeof(int);
 
 // --------------------------------------------------------------
 // routine to process keys used only for debugging
@@ -1801,11 +1689,11 @@ int button_function_critical(int n, net_player *p = NULL)
 
 	Assert(n >= 0);
    
-	// multiplayer clients should leave critical button bits alone and pass them to the server instead
+	// multiplayer clients queue critical buttons for the server, and apply them here through a second call with this flag set
 	if (MULTIPLAYER_CLIENT) {
-		// if this flag is set, we should apply the button itself (came from the server)
 		if (!Multi_button_info_ok){
-			return 0;
+			multi_client_press_critical_key(n);
+			return 1;
 		}
 	}
 
@@ -3064,18 +2952,5 @@ void button_info_clear(button_info *bi)
 
 	for (i=0; i<NUM_BUTTON_FIELDS; i++) {
 		bi->status[i] = 0;
-	}
-}
-
-/**
- * Strip out all noncritical keys from the ::button_info struct
- */
-void button_strip_noncritical_keys(button_info *bi)
-{
-	int idx;
-
-	// clear out all noncritical keys
-	for(idx=0;idx<Non_critical_key_set_size;idx++){
-		button_info_unset(bi,Non_critical_key_set[idx]);
 	}
 }

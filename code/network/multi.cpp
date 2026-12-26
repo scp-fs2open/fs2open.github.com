@@ -117,7 +117,7 @@ netgame_info Netgame;												// netgame information
 int Multi_mission_loaded = 0;										// flag, so that we don't load the mission more than once client side
 int Ingame_join_net_signature = -1;								// signature for the player obj for use when joining ingame
 int Multi_button_info_ok = 0;										// flag saying it is ok to apply critical button info on a client machine
-int Multi_button_info_id = 0;										// identifier of the stored button info to be applying
+int Multi_button_info_id = 1;										// identifier of the next key packet to send
 
 // misc data
 SCP_list<active_game> Active_games;							// list of active games displayed on the Join screen
@@ -164,6 +164,14 @@ int Multi_current_file_length = -1;
 
 bool Multi_sexp_end_mission_pending = false;
 
+
+void net_player::forget_missile_press()
+{
+	s_info.missile_presses_received = -1;
+	if (m_player != nullptr) {
+		m_player->ci.fire_secondary_count = 0;
+	}
+}
 
 // -------------------------------------------------------------------------------------------------
 //	multi_init() is called only once, at game start-up.  Get player address + port, initialize the
@@ -224,7 +232,8 @@ void multi_vars_init()
 	
 	// server-client critical stuff
 	Multi_button_info_ok = 0;
-	Multi_button_info_id = 0;
+	Multi_button_info_id = 1;		// a server that has seen no presses confirms 0
+	multi_client_init_ship_keys();
 
 	// Ingame join stuff
 	Ingame_join_net_signature = -1;
@@ -1301,6 +1310,8 @@ void multi_do_frame()
 			// the game is done moving the objects.  I think that I can enforce this.				
 			multi_oo_process();
 
+			multi_server_apply_ship_keys();
+
 			// send updates for turret tracking.
 			Multi_Turret_Manager.send_queued_packets();			
 
@@ -1459,6 +1470,7 @@ void multi_pause_do_frame()
 	// process object update stuff (for clients and server both)
 	if(MULTIPLAYER_MASTER){
 		multi_oo_process();
+		multi_server_apply_ship_keys();
 	}
 
 	// if on the standalone, do any gui stuff

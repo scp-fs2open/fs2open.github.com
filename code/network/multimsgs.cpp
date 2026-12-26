@@ -3047,12 +3047,14 @@ void process_cargo_hidden_packet( ubyte *data, header *hinfo )
 #define SFPF_ALLOW_SWARM		(1<<7)
 #define SFPF_DUAL_FIRE			(1<<6)
 #define SFPF_TARGET_LOCKED		(1<<5)
+// bits 0 and 1 hold the bank that fired, bits 2 and 3 the selected bank
+const int SFPF_SELECTED_BANK_SHIFT = 2;
 
 // send a packet indicating a secondary weapon was fired
-void send_secondary_fired_packet( ship *shipp, ushort starting_sig, tracking_info &tinfo, int num_fired, int allow_swarm )
+void send_secondary_fired_packet( ship *shipp, int bank, ushort starting_sig, tracking_info &tinfo, int num_fired, int allow_swarm )
 {
 	int packet_size, net_player_num;
-	ubyte data[MAX_PACKET_SIZE], sinfo, current_bank;
+	ubyte data[MAX_PACKET_SIZE], sinfo;
 	object *objp;
 	ushort target_net_signature;
 	int s_index;
@@ -3068,8 +3070,10 @@ void send_secondary_fired_packet( ship *shipp, ushort starting_sig, tracking_inf
 		}
 	}
 
-	current_bank = (ubyte)shipp->weapons.current_secondary_bank;
-	Assert( (current_bank < MAX_SHIP_SECONDARY_BANKS) );
+	// a swarm or corkscrew volley keeps firing from its own bank after the ship selects another
+	const int selected_bank = shipp->weapons.current_secondary_bank;
+	Assert( (bank >= 0) && (bank < MAX_SHIP_SECONDARY_BANKS) );
+	Assert( (selected_bank >= 0) && (selected_bank < MAX_SHIP_SECONDARY_BANKS) );
 
 	// build up the header portion
 	BUILD_HEADER( SECONDARY_FIRED_AI );
@@ -3078,7 +3082,7 @@ void send_secondary_fired_packet( ship *shipp, ushort starting_sig, tracking_inf
 	ADD_USHORT( starting_sig );
 	
 	// add a couple of bits for swarm missiles and dual fire secondary weapons
-	sinfo = current_bank;
+	sinfo = static_cast<ubyte>(bank | (selected_bank << SFPF_SELECTED_BANK_SHIFT));
 
 	if ( allow_swarm ){
 		sinfo |= SFPF_ALLOW_SWARM;
@@ -3143,7 +3147,7 @@ void send_secondary_fired_packet( ship *shipp, ushort starting_sig, tracking_inf
 	}
 
 	// if this is a dumbfire weapon then skip it since it's client fired
-	if ( !Weapon_info[shipp->weapons.secondary_bank_weapons[current_bank]].is_homing() ) {
+	if ( !Weapon_info[shipp->weapons.secondary_bank_weapons[bank]].is_homing() ) {
 		return;
 	}
 
@@ -3151,6 +3155,7 @@ void send_secondary_fired_packet( ship *shipp, ushort starting_sig, tracking_inf
 	BUILD_HEADER( SECONDARY_FIRED_PLR );
 	ADD_USHORT(starting_sig);
 	ADD_DATA( sinfo );
+	ADD_INT( Net_players[net_player_num].s_info.last_button_packet );
 
 	// add the targeting information so that the player's weapons will always home on the correct
 	// ship
@@ -3165,7 +3170,8 @@ void process_secondary_fired_packet(ubyte* data, header* hinfo, int from_player)
 {
 	int offset, allow_swarm, target_objnum_save;
 	ushort net_signature, starting_sig, target_net_signature;
-	ubyte sinfo, current_bank;
+	ubyte sinfo;
+	bool newer_keys = false;
 	object* objp, *target_objp;
 	ship *shipp;
 	short t_subsys;
@@ -3199,8 +3205,11 @@ void process_secondary_fired_packet(ubyte* data, header* hinfo, int from_player)
 		shipp = &Ships[objp->instance];
 
 	} else {
+		int button_packet;
 		GET_USHORT( starting_sig );
 		GET_DATA( sinfo );
+		GET_INT( button_packet );
+		newer_keys = multi_client_has_newer_ship_keys( button_packet );
 
 		GET_USHORT( target_net_signature );
 		GET_SHORT( t_subsys );
@@ -3219,6 +3228,7 @@ void process_secondary_fired_packet(ubyte* data, header* hinfo, int from_player)
 	}
 
 	// set the dual fire properties of the ship
+	const bool own_dual_fire = shipp->flags[Ship::Ship_Flags::Secondary_dual_fire];
     shipp->flags.set(Ship::Ship_Flags::Secondary_dual_fire, (sinfo & SFPF_DUAL_FIRE) != 0);
 
 	// determine whether current target is locked
@@ -3230,13 +3240,16 @@ void process_secondary_fired_packet(ubyte* data, header* hinfo, int from_player)
 		aip->current_target_is_locked = 0;
 	}
 
-	// find out the current bank
-	current_bank = (ubyte)(sinfo & 0x3);
-	Assert( (current_bank < MAX_SHIP_SECONDARY_BANKS) );
-	shipp->weapons.current_secondary_bank = current_bank;
+	const int fired_bank = sinfo & 0x3;
+	Assert( (fired_bank < MAX_SHIP_SECONDARY_BANKS) );
+
+	// the player may have selected another bank since the server fired
+	if (!newer_keys) {
+		shipp->weapons.current_secondary_bank = (sinfo >> SFPF_SELECTED_BANK_SHIFT) & 0x3;
+	}
 
 	// make it so we can fire this ship's secondary bank immediately!!!
-	shipp->weapons.next_secondary_fire_stamp[shipp->weapons.current_secondary_bank] = timestamp(0);
+	shipp->weapons.next_secondary_fire_stamp[fired_bank] = timestamp(0);
 	shipp->weapons.detonate_weapon_time = timestamp(5000);		// be sure that we don't detonate a remote weapon before it is time.
 
 	// set this ship's target and subsystem information.  We will save and restore target and
@@ -3264,7 +3277,11 @@ void process_secondary_fired_packet(ubyte* data, header* hinfo, int from_player)
 		shipp->weapons.detonate_weapon_time = timestamp(0);		// signature of -1 say detonate remote weapon
 	}
 
-	ship_fire_secondary( objp, allow_swarm );
+	ship_fire_secondary( objp, allow_swarm, false, fired_bank );
+
+	if (newer_keys) {
+		shipp->flags.set(Ship::Ship_Flags::Secondary_dual_fire, own_dual_fire);
+	}
 
 	// restore targeted object and targeted subsystem
 	aip->target_objnum = target_objnum_save;
@@ -4356,30 +4373,20 @@ void process_ship_weapon_change( ubyte *data, header *hinfo )
 	}
 }
 	
-	// ship status change procedure
-// 1.) <client> - Client runs through the normal button_function procedure. Any remaining control bits are implied as being
-//                server critical.
-// 2.) <client> - Client puts this button_info item into his last_buttons array and sends a bunch of SHIP_STATUS packets 
-//                for added redundancy.
-// 3.) <server> - Receives the packet. Checks to see if the net_player on his side already has this one defined. If so, it
-//                ignores as a repeat packet. Otherwise it puts it in the last_buttons array for the net_player
-// 4.) <server> - Server applies the command on his side (with multi_apply_ship_status(...) and sends the ack (also a SHIP_STATUS) 
-//                back to the client. Also sends multiple times for redundancy
-// 5.) <client> - Receives the packet back. Does a lookup into his last_buttons array. If he finds the match, apply the functions
-//                and remove the item from the list. If no match is found it means that either he has received an ack, has acted
-//                on it and removed it, or that it has been "timed out" and replaced by a newer button_info.
+// ship status change procedure
+// 1.) <client> - button_function_critical queues each weapon, shield and ETS key, and applies it to the client's own ship
+// 2.) <client> - Sends each key in its own reliable packet, with the packet's id and the weapon banks selected before and
+//                after the key
+// 3.) <server> - Applies the keys in that order, after the shots of the frame they arrived in
+// 4.) <server> - Each client update carries the id of the last key packet applied, so the client knows which of its keys the
+//                shields and energy in that update include
 
-#define SHIP_STATUS_REPEAT 2
-void send_ship_status_packet(net_player *pl, button_info *bi, int id)
+void send_ship_status_packet(button_info *bi, int id, ubyte start_banks, ubyte end_banks)
 {
 	int idx, temp;
 	ubyte data[MAX_PACKET_SIZE];
 	int packet_size = 0;
 	uint8_t num_fields = 0;
-
-	if(pl == NULL){
-		return;
-	}
 
 	BUILD_HEADER(SHIP_STATUS_CHANGE);
 	ADD_INT(id);
@@ -4397,12 +4404,11 @@ void send_ship_status_packet(net_player *pl, button_info *bi, int id)
 		ADD_INT(temp);
 	}
 	
-   // server should send reliably (response packet)
-	if(MULTIPLAYER_MASTER){		
-		multi_io_send_reliable(pl, data, packet_size);
-	} else {
-		multi_io_send(pl, data, packet_size);
-	}
+	ADD_DATA(start_banks);
+	ADD_DATA(end_banks);
+
+	// a lost press would leave the two machines with different settings
+	multi_io_send_reliable(Net_player, data, packet_size);
 }
 
 void process_ship_status_packet(ubyte *data, header *hinfo)
@@ -4432,9 +4438,12 @@ void process_ship_status_packet(ubyte *data, header *hinfo)
 		}
 	}
 
+	ubyte start_banks, end_banks;
+	GET_DATA(start_banks);
+	GET_DATA(end_banks);
+
 	PACKET_SET_SIZE();
 
-   // this will be handled differently client and server side. Duh.
 	if(Net_player->flags & NETINFO_FLAG_AM_MASTER){                  // SERVER SIDE
 		// find which net-player has sent us butotn information		
 		player_num = find_player_index(hinfo->id);
@@ -4443,25 +4452,15 @@ void process_ship_status_packet(ubyte *data, header *hinfo)
 			return;
 		}
 
-		// don't process critical button information for observers
-		// its a new button_info for this guy. apply and ack
-		if(!MULTI_OBSERVER(Net_players[player_num]) && !lookup_ship_status(&Net_players[player_num],unique_id)){        
+		// its a new button_info for this guy
+		if(!lookup_ship_status(&Net_players[player_num],unique_id)){
 			// mark that he's pressed this button
 			// add_net_button_info(&Net_players[player_num], &bi, unique_id);
 
-			// send a return packet
-			send_ship_status_packet(&Net_players[player_num], &bi,unique_id);
-			
-			// apply the button presses to his ship as normal
-			multi_apply_ship_status(&Net_players[player_num], &bi, 0);         
+			multi_server_receive_ship_keys(player_num, unique_id, bi, start_banks, end_banks);
 		} 
 		// else ignore it as a repeat from the same guy
-	} else {                                                         // CLIENT SIDE
-		// this is the return from the server, so we should now apply them locally
-	//	if(lookup_ship_status(Net_player,unique_id,1)){
-		multi_apply_ship_status(Net_player, &bi, 1);
-	//	}
-	}	
+	}
 }
 
 // MWA 4/28/9 -- redid this function since message all fighers was really broken
@@ -6209,13 +6208,7 @@ void send_post_sync_data_packet(net_player *p, int std_request)
 		ADD_DATA(val);
 
 		// add a ship ets value
-		ship_ets = 0x0000;
-		// shield ets		
-		ship_ets |= ((ushort)shipp->shield_recharge_index << 8);
-		// weapon ets
-		ship_ets |= ((ushort)shipp->weapon_recharge_index << 4);
-		// engine ets
-		ship_ets |= ((ushort)shipp->engine_recharge_index);
+		ship_ets = multi_pack_ets(shipp);
 		ADD_USHORT(ship_ets);
 
 	}
@@ -6401,7 +6394,8 @@ void process_post_sync_data_packet(ubyte *data, header *hinfo)
 		// get ship ets
 		GET_USHORT(ship_ets);
 		// shield, weapons, and engines ets in that order
-		set_recharge_rates(&Objects[shipp->objnum], ((ship_ets & 0x0f00) >> 8), ((ship_ets & 0x00f0) >> 4), (ship_ets & 0x000f));
+		const auto [shields_index, weapons_index, engines_index] = multi_unpack_ets(ship_ets);
+		set_recharge_rates(&Objects[shipp->objnum], shields_index, weapons_index, engines_index);
 	}
 	PACKET_SET_SIZE();
 
@@ -7371,6 +7365,14 @@ void send_client_update_packet(net_player *pl)
 		// add his energy level for guns
 		ADD_FLOAT(shipp->weapon_energy);
 
+		pl->s_info.client_update_id++;
+		ADD_USHORT(pl->s_info.client_update_id);
+
+		// the last of his key packets that the shields and energy above include
+		ADD_INT(pl->s_info.last_button_packet);
+
+		ADD_USHORT(multi_pack_ets(shipp));
+
 		// add his secondary bank ammo
 		val = static_cast<ubyte>(shipp->weapons.num_secondary_banks);
 		ADD_DATA(val);
@@ -7426,7 +7428,8 @@ void process_client_update_packet(ubyte *data, header *hinfo)
 		ship_subsys *subsysp;
 		object *objp;
 		int i;
-		ushort n_subsystems;
+		ushort n_subsystems, update_id, ship_ets;
+		int button_packet;
 		short s_val;
 
 		// hull strength and shield mesh information are floats (as a percentage).  Pass the integer
@@ -7451,6 +7454,10 @@ void process_client_update_packet(ubyte *data, header *hinfo)
 
 		// add his energy level for guns
 		GET_FLOAT(weapon_energy);
+
+		GET_USHORT(update_id);
+		GET_INT(button_packet);
+		GET_USHORT(ship_ets);
 		
 		// add his secondary bank ammo
 		GET_DATA(ammo_count);
@@ -7469,7 +7476,14 @@ void process_client_update_packet(ubyte *data, header *hinfo)
 		// assign the above information to my ship, assuming that I can find it!  Ingame joiners might get this
 		// packet because of delay between reliable packet acknowledging my ingame ship and the start of these
 		// UDP client update packets.  Only read this info if I have a ship.
-		if ( !(Net_player->flags & NETINFO_FLAG_INGAME_JOIN) && (Player_ship != NULL) && (Player_obj != NULL) && (Net_player != NULL)) {			
+		bool use_update = !(Net_player->flags & NETINFO_FLAG_INGAME_JOIN) && (Player_ship != nullptr) && (Player_obj != nullptr) && (Player_obj->type == OBJ_SHIP);
+
+		// updates can arrive out of order, and an older one would bring back old settings for a moment
+		if (use_update) {
+			use_update = multi_client_confirm_ship_keys(update_id, button_packet);
+		}
+
+		if (use_update) {
 			shipp = Player_ship;
 			objp = Player_obj;
 			sip = &Ship_info[shipp->ship_info_index];
@@ -7482,6 +7496,9 @@ void process_client_update_packet(ubyte *data, header *hinfo)
 				fl_val = (shield_percent[i] * max_quad / 100.0f);
 				objp->shield_quadrant[i] = fl_val;
 			}
+
+			shipp->weapon_energy = weapon_energy;
+			multi_client_reapply_ship_keys(ship_ets);
 
 			// for sanity, be sure that the number of susbystems that I read in matches the player.  If not,
 			// then don't read these in.
@@ -7505,7 +7522,6 @@ void process_client_update_packet(ubyte *data, header *hinfo)
 			}
 			ship_recalc_subsys_strength( shipp );
 
-			shipp->weapon_energy = weapon_energy;
 			for(i=0; i<ammo_count; i++){
 				shipp->weapons.secondary_bank_ammo[i] = ammo[i];
 			}
@@ -8274,9 +8290,9 @@ void send_NEW_countermeasure_fired_packet(object *objp, int cmeasure_count, int 
 	if(MULTIPLAYER_MASTER){			
 		multi_io_send_to_all(data, packet_size, ignore);
 	} 
-	// otherwise send to the server
+	// otherwise send to the server, which fires the one that counts
 	else {
-		multi_io_send(Net_player, data, packet_size);
+		multi_io_send_reliable(Net_player, data, packet_size);
 	}
 }
 

@@ -442,7 +442,8 @@ void multi_respawn_player(net_player *pl, char cur_primary_bank, char cur_second
 	Assert( ship_ets != 0 );		// find dave or allender
 
 	// restore the correct ets settings
-	set_recharge_rates(&Objects[shipp->objnum], ((ship_ets & 0x0f00) >> 8), ((ship_ets & 0x00f0) >> 4), (ship_ets & 0x000f));
+	const auto [shields_index, weapons_index, engines_index] = multi_unpack_ets(ship_ets);
+	set_recharge_rates(&Objects[shipp->objnum], shields_index, weapons_index, engines_index);
 
 	// give the current bank a half-second timestamp so that we don't fire immediately unpon respawn
 	shipp->weapons.next_secondary_fire_stamp[shipp->weapons.current_secondary_bank] = timestamp(500);
@@ -469,11 +470,11 @@ void multi_respawn_player(net_player *pl, char cur_primary_bank, char cur_second
 	pl->m_player->ci.forward_cruise_percent = (float)pobjp->initial_velocity;
 	CLAMP(pl->m_player->ci.forward_cruise_percent, 0.0f, 100.0f);
 
-	// if this is me, clear accum button info
+	pl->forget_missile_press();
+
+	// if this is me, clear the keys waiting to be sent
 	if(pl == Net_player){
-		// clear multiplayer button info			
-		extern button_info Multi_ship_status_bi;
-		memset(&Multi_ship_status_bi, 0, sizeof(button_info));
+		multi_client_clear_ship_keys();
 	}
 
 	// notify other players of the respawn

@@ -29,6 +29,7 @@
 #include "hud/hudmessage.h"
 #include "freespace.h"
 #include "io/key.h"
+#include "io/keycontrol.h"
 #include "io/timer.h"
 #include "ship/ship.h"
 #include "globalincs/alphacolors.h"
@@ -40,6 +41,7 @@
 #include "network/stand_gui.h"
 #include "ship/shipfx.h"
 #include "object/object.h"
+#include "object/objectshield.h"
 #include "playerman/managepilot.h"
 #include "missionui/missiondebrief.h"
 #include "observer/observer.h"
@@ -54,6 +56,7 @@
 #include "missionui/chatbox.h"
 #include "osapi/osregistry.h"
 #include "hud/hudescort.h"
+#include "hud/hudets.h"
 #include "network/multi.h"
 #include "cmdline/cmdline.h"
 #include "cfile/cfile.h"
@@ -818,7 +821,6 @@ void multi_create_player( int net_player_num, player *pl, const char* name, net_
 	Net_players[net_player_num].s_info.player_collision_timestamp = TIMESTAMP::immediate();
 	Net_players[net_player_num].s_info.tracker_security_last = -1;
 	Net_players[net_player_num].s_info.target_objnum = -1;
-	Net_players[net_player_num].s_info.accum_buttons = 0;
 
 	// zero out this players ping times data
 	multi_ping_reset(&Net_players[net_player_num].s_info.ping);
@@ -1244,45 +1246,241 @@ void multi_apply_ship_status(net_player *p,button_info *bi,int locally)
 	Multi_button_info_ok=0;
 }
 
-// send 10x a second MAX
-#define MULTI_SHIP_STATUS_TIME			350
-int Multi_ship_status_stamp = -1;
-button_info Multi_ship_status_bi;
+static button_info Multi_ship_status_bi;
+
+static ubyte Multi_ship_status_start_banks = 0;
+
+// what one of this client's key presses did to its ship, kept until the server has applied it too
+struct unconfirmed_ship_key {
+	int button_packet;
+	SCP_vector<float> shield_change;
+	float weapon_energy_change;
+};
+
+static SCP_vector<unconfirmed_ship_key> Unconfirmed_ship_keys;
+static int Last_client_update = -1;
+
+// one key packet from a client, kept on the server until this frame's shots are fired
+struct received_ship_keys {
+	int player_num;
+	int ship_signature;
+	int button_packet;
+	button_info bi;
+	ubyte start_banks;
+	ubyte end_banks;
+};
+static SCP_vector<received_ship_keys> Received_ship_keys;
+
+// bits 0 and 1 hold the primary bank, 2 the primary link, 3 and 4 the secondary bank, 5 dual fire
+static ubyte pack_weapon_banks(const ship* shipp)
+{
+	const auto& swp = shipp->weapons;
+	int banks = (std::max(swp.current_primary_bank, 0) & 3) | ((std::max(swp.current_secondary_bank, 0) & 3) << 3);
+	if (shipp->flags[Ship::Ship_Flags::Primary_linked])
+	{
+		banks |= 1 << 2;
+	}
+	if (shipp->flags[Ship::Ship_Flags::Secondary_dual_fire])
+	{
+		banks |= 1 << 5;
+	}
+	return static_cast<ubyte>(banks);
+}
+
+static void select_weapon_banks(ship* shipp, ubyte banks)
+{
+	auto& swp = shipp->weapons;
+	const int primary_bank = banks & 3;
+	const bool linked = (banks & (1 << 2)) != 0;
+	const int secondary_bank = (banks >> 3) & 3;
+
+	if (primary_bank < swp.num_primary_banks
+		&& (primary_bank != swp.current_primary_bank || linked != shipp->flags[Ship::Ship_Flags::Primary_linked]))
+	{
+		swp.current_primary_bank = primary_bank;
+		shipp->flags.set(Ship::Ship_Flags::Primary_linked, linked);
+		ship_primary_changed(shipp);
+	}
+
+	// when the server has emptied a bank and moved on, the client may not know yet
+	if (secondary_bank < swp.num_secondary_banks && secondary_bank != swp.current_secondary_bank
+		&& ship_secondary_has_ammo(&swp, secondary_bank))
+	{
+		swp.current_secondary_bank = secondary_bank;
+		ship_secondary_changed(shipp);
+	}
+	shipp->flags.set(Ship::Ship_Flags::Secondary_dual_fire, (banks & (1 << 5)) != 0);
+}
+
+void multi_server_receive_ship_keys(int player_num, int button_packet, const button_info& bi, ubyte start_banks, ubyte end_banks)
+{
+	const int shipnum = multi_get_player_ship(player_num);
+	const int signature = (shipnum >= 0) ? Objects[Ships[shipnum].objnum].signature : -1;
+	Received_ship_keys.push_back({player_num, signature, button_packet, bi, start_banks, end_banks});
+}
+
+void multi_server_apply_ship_keys()
+{
+	// a switch can run a script hook that processes network packets again
+	SCP_vector<received_ship_keys> received;
+	received.swap(Received_ship_keys);
+
+	for (auto& keys : received)
+	{
+		auto& pl = Net_players[keys.player_num];
+		pl.s_info.last_button_packet = keys.button_packet;
+
+		// he can have left or respawned since the keys arrived
+		const int shipnum = multi_get_player_ship(keys.player_num);
+		if (shipnum < 0 || Objects[Ships[shipnum].objnum].signature != keys.ship_signature)
+		{
+			continue;
+		}
+		auto shipp = &Ships[shipnum];
+		if (NETPLAYER_IS_DEAD((&pl)) || shipp->flags[Ship::Ship_Flags::Dying])
+		{
+			continue;
+		}
+
+		// cycling is relative, and a control update may already have brought the client's new bank
+		select_weapon_banks(shipp, keys.start_banks);
+
+		multi_apply_ship_status(&pl, &keys.bi, 0);
+
+		// the two machines can count ammo differently, and cycling skips empty banks
+		select_weapon_banks(shipp, keys.end_banks);
+		multi_server_update_player_weapons(&pl, shipp);
+
+		// the next client update confirms this packet, so it has to show what a transfer took
+		ship_move_ets_transfer_buffers(shipp, &Objects[shipp->objnum], 0.0f);
+	}
+}
+
+void multi_server_clear_ship_keys()
+{
+	Received_ship_keys.clear();
+}
+
+void multi_client_clear_ship_keys()
+{
+	button_info_clear(&Multi_ship_status_bi);
+	Unconfirmed_ship_keys.clear();
+}
+
+void multi_client_init_ship_keys()
+{
+	multi_client_clear_ship_keys();
+	Last_client_update = -1;
+}
+
+ushort multi_pack_ets(const ship* shipp)
+{
+	return static_cast<ushort>((shipp->shield_recharge_index << 8) | (shipp->weapon_recharge_index << 4) | shipp->engine_recharge_index);
+}
+
+std::array<int, 3> multi_unpack_ets(ushort ets)
+{
+	return {(ets & 0x0f00) >> 8, (ets & 0x00f0) >> 4, ets & 0x000f};
+}
+
+static bool has_queued_keys()
+{
+	const auto& status = Multi_ship_status_bi.status;
+	return std::any_of(std::begin(status), std::end(status), [](int field) { return field != 0; });
+}
+
+bool multi_client_has_newer_ship_keys(int button_packet)
+{
+	return has_queued_keys() || (Multi_button_info_id - 1 > button_packet);
+}
+
+void multi_client_press_critical_key(int key)
+{
+	if ((Net_player->flags & NETINFO_FLAG_OBSERVER) || (Player_obj == nullptr) || (Player_obj->type != OBJ_SHIP))
+	{
+		return;
+	}
+
+	// a packet keeps neither the order of its keys nor how often each was pressed, so it only carries one
+	multi_maybe_send_ship_status();
+
+	auto shipp = &Ships[Player_obj->instance];
+	Multi_ship_status_start_banks = pack_weapon_banks(shipp);
+	button_info_set(&Multi_ship_status_bi, key);
+
+	const auto old_shields = Player_obj->shield_quadrant;
+	const float old_weapon_energy = shipp->weapon_energy;
+
+	button_info bi;
+	button_info_clear(&bi);
+	button_info_set(&bi, key);
+	multi_apply_ship_status(Net_player, &bi, 1);
+
+	// a transfer only queues its energy, so take the spent half now to know what this press cost
+	ship_move_ets_transfer_buffers(shipp, Player_obj, 0.0f);
+
+	unconfirmed_ship_key press;
+	press.button_packet = Multi_button_info_id;
+	press.weapon_energy_change = shipp->weapon_energy - old_weapon_energy;
+	for (size_t i = 0; i < old_shields.size(); i++)
+	{
+		press.shield_change.push_back(Player_obj->shield_quadrant[i] - old_shields[i]);
+	}
+	Unconfirmed_ship_keys.push_back(std::move(press));
+}
+
+bool multi_client_confirm_ship_keys(ushort update_id, int button_packet)
+{
+	// the ids wrap around
+	if ((Last_client_update >= 0) && (static_cast<short>(update_id - Last_client_update) <= 0))
+	{
+		return false;
+	}
+	Last_client_update = update_id;
+
+	Unconfirmed_ship_keys.erase(std::remove_if(Unconfirmed_ship_keys.begin(), Unconfirmed_ship_keys.end(),
+		[button_packet](const unconfirmed_ship_key& press) { return press.button_packet <= button_packet; }),
+		Unconfirmed_ship_keys.end());
+	return true;
+}
+
+void multi_client_reapply_ship_keys(ushort server_ets)
+{
+	auto shipp = &Ships[Player_obj->instance];
+	auto& shields = Player_obj->shield_quadrant;
+	const float max_quad = shield_get_max_quad(Player_obj);
+	const float max_weapon_energy = Ship_info[shipp->ship_info_index].max_weapon_reserve;
+
+	for (const auto& press : Unconfirmed_ship_keys)
+	{
+		for (size_t i = 0; i < std::min(shields.size(), press.shield_change.size()); i++)
+		{
+			shields[i] = std::clamp(shields[i] + press.shield_change[i], 0.0f, max_quad);
+		}
+		shipp->weapon_energy = std::clamp(shipp->weapon_energy + press.weapon_energy_change, 0.0f, max_weapon_energy);
+	}
+
+	const auto [shields_index, weapons_index, engines_index] = multi_unpack_ets(server_ets);
+	const bool same_ets = (shipp->shield_recharge_index == shields_index) && (shipp->weapon_recharge_index == weapons_index)
+		&& (shipp->engine_recharge_index == engines_index);
+
+	// With a press still on its way, the server's settings are older than this client's. Setting them again when nothing
+	// changed would undo a top speed that a script has set.
+	if (Unconfirmed_ship_keys.empty() && !same_ets)
+	{
+		set_recharge_rates(Player_obj, shields_index, weapons_index, engines_index);
+	}
+}
 
 void multi_maybe_send_ship_status()
 {
-	int idx;
-	button_info *bi = &Player->bi;
-
-	// strip out noncritical button presses
-	button_strip_noncritical_keys(bi);
-
-	// xor all fields into the accum button info
-	for(idx=0; idx<NUM_BUTTON_FIELDS; idx++){		
-		Multi_ship_status_bi.status[idx] |= bi->status[idx];		
-	}
-
-	// check timestamp
-	if((Multi_ship_status_stamp < 0) || timestamp_elapsed_safe(Multi_ship_status_stamp, MULTI_SHIP_STATUS_TIME*2)){
-		int should_send = 0;
-		for(idx=0; idx<NUM_BUTTON_FIELDS; idx++){			
-			// we have at least something to send
-			if(Multi_ship_status_bi.status[idx] != 0){
-				should_send = 1;			
-			}		
-		}
-
-		// do we have something to send
-		if(should_send){
-			// add_net_button_info(Net_player, &Multi_ship_status_bi, Multi_button_info_id);
-			send_ship_status_packet(Net_player, &Multi_ship_status_bi, Multi_button_info_id++);
-		}
-
-		// zero it out
-		memset(&Multi_ship_status_bi, 0, sizeof(button_info));
-
-		// reset timestamp
-		Multi_ship_status_stamp = timestamp(MULTI_SHIP_STATUS_TIME);
+	if (has_queued_keys())
+	{
+		// the ship can be gone by the end of the frame, and then its last known banks have to do
+		const bool has_ship = (Player_obj != nullptr) && (Player_obj->type == OBJ_SHIP);
+		const ubyte end_banks = has_ship ? pack_weapon_banks(&Ships[Player_obj->instance]) : Multi_ship_status_start_banks;
+		send_ship_status_packet(&Multi_ship_status_bi, Multi_button_info_id++, Multi_ship_status_start_banks, end_banks);
+		button_info_clear(&Multi_ship_status_bi);
 	}
 }
 
@@ -2732,13 +2930,7 @@ void multi_server_update_player_weapons(net_player *pl,ship *shipp)
 	}
 
 	// ets values
-	pl->s_info.ship_ets = 0x0000;
-	// shield ets		
-	pl->s_info.ship_ets |= ((ushort)shipp->shield_recharge_index << 8);
-	// weapon ets
-	pl->s_info.ship_ets |= ((ushort)shipp->weapon_recharge_index << 4);
-	// engine ets
-	pl->s_info.ship_ets |= ((ushort)shipp->engine_recharge_index);
+	pl->s_info.ship_ets = multi_pack_ets(shipp);
 
 	Assert( pl->s_info.ship_ets != 0 );
 }

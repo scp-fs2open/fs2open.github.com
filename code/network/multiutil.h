@@ -14,6 +14,7 @@
 
 #include "network/psnet2.h"
 
+#include <array>
 #include <utility>
 
 // prototypes instead of headers :)
@@ -96,6 +97,69 @@ void add_net_button_info(net_player *p, button_info *bi, int unique_id);
 
 // called client-side every frame
 void multi_maybe_send_ship_status();
+
+/**
+ * @brief Queues a weapon, shield or ETS key for the server, and applies it to this client's own ship at once
+ */
+void multi_client_press_critical_key(int key);
+
+/**
+ * @brief Forgets this client's unsent and unconfirmed keys
+ */
+void multi_client_clear_ship_keys();
+
+/**
+ * @brief Clears the keys and the last update used, for a new session
+ *
+ * The server's update ids go on through respawns and missions, so only a new session may forget the last one.
+ */
+void multi_client_init_ship_keys();
+
+/**
+ * @brief Packs a ship's ETS settings into the format of net_player_server_info::ship_ets
+ */
+ushort multi_pack_ets(const ship* shipp);
+
+/**
+ * @brief Unpacks ETS settings into the shield, weapon and engine index
+ */
+std::array<int, 3> multi_unpack_ets(ushort ets);
+
+/**
+ * @brief Tells whether this client pressed keys that the server had not applied yet at the given key packet
+ */
+bool multi_client_has_newer_ship_keys(int button_packet);
+
+/**
+ * @brief Drops the unconfirmed keys the server has now applied
+ * @return false if a newer update was already used, so this one is out of date
+ */
+bool multi_client_confirm_ship_keys(ushort update_id, int button_packet);
+
+/**
+ * @brief Puts the keys the server hasn't applied yet back on top of the shields and energy it just sent
+ * @param[in] server_ets The ship's ETS settings on the server, from multi_pack_ets()
+ */
+void multi_client_reapply_ship_keys(ushort server_ets);
+
+/**
+ * @brief Keeps a client's key packet until multi_server_apply_ship_keys()
+ * @param[in] start_banks The weapon banks the client had selected before the key
+ * @param[in] end_banks The weapon banks the client had selected after the key
+ */
+void multi_server_receive_ship_keys(int player_num, int button_packet, const button_info& bi, ubyte start_banks, ubyte end_banks);
+
+/**
+ * @brief Applies the received key packets to the clients' ships
+ *
+ * Has to run after the clients' shots of this frame, since a switch clears missile locks and can change how many fire.
+ */
+void multi_server_apply_ship_keys();
+
+/**
+ * @brief Forgets the received key packets
+ */
+void multi_server_clear_ship_keys();
 
 // will be used server side _and_ client side. 
 void multi_apply_ship_status(net_player *p,button_info *bi, int locally);

@@ -912,9 +912,8 @@ void read_keyboard_controls( control_info * ci, float frame_time, physics_info *
 		if (check_control(FIRE_SECONDARY)) {
 			ci->fire_secondary_count++;
 
-			// if we're a multiplayer client, set our accum bits now
 			if( MULTIPLAYER_CLIENT && (Net_player != NULL)){
-				Net_player->s_info.accum_buttons |= OOC_FIRE_CONTROL_PRESSED;
+				++Net_player->s_info.missile_presses_sent;
 			}
 		}
 

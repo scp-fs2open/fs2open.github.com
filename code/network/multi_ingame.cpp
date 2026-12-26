@@ -1843,6 +1843,11 @@ void process_ingame_ship_request_packet(ubyte *data, header *hinfo)
 		multi_ingame_send_mission_state(&Net_players[player_num]);
 		multi_assign_player_ship( player_num, objp, Ships[objp->instance].ship_info_index );
 
+		// a new pilot's updates count frames from zero, so next to the last pilot's they would all look old
+		multi_oo_respawn_reset_info(objp);
+		// a missile trigger the last pilot left held must not fire for this one
+		Ships[objp->instance].weapons.flags.remove(Ship::Weapon_Flags::Secondary_trigger_down);
+
 		// update his ets and link status stuff
 		multi_server_update_player_weapons(&Net_players[player_num],&Ships[objp->instance]);
 

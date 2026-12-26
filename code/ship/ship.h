@@ -1805,6 +1805,11 @@ extern int ship_create(matrix* orient, vec3d* pos, int ship_type, const char* sh
 extern void change_ship_type(int n, int ship_type, int by_sexp = 0);
 extern void ship_process_pre( object * objp, float frametime );
 extern void ship_process_post( object * objp, float frametime );
+
+/**
+ * @brief Moves queued shield/weapon energy transfers into the banks: what a bank gives up leaves at once, what it gains arrives over time
+ */
+extern void ship_move_ets_transfer_buffers(ship *shipp, object *obj, float frametime);
 extern void ship_render( object * obj, model_draw_list * scene );
 // whether this ship class shows a cockpit at all: it has a cockpit model and the player hasn't turned cockpits off
 extern bool ship_cockpit_enabled(const ship_info* sip);
@@ -1859,7 +1864,7 @@ extern int ship_fire_primary(object * objp, int force = 0, bool rollback_shot = 
 extern vec3d ship_get_external_model_fp_offset(external_weapon_state *ext, const weapon_info *wip, const polymodel *weapon_model, const w_bank *ship_bank, int slot, bool advance_counter, int sub_shot = 0);
 extern void ship_get_weapon_model_slot_transform(const w_bank *bank, int slot, float reload_slide_back, vec3d *outpnt, matrix *outorient);
 extern int ship_get_external_weapon_model_instance(ship_weapon *swp, int bank, int display_model_num);
-extern int ship_fire_secondary(object * objp, int allow_swarm = 0, bool rollback_shot = false );
+extern int ship_fire_secondary(object * objp, int allow_swarm = 0, bool rollback_shot = false, int from_bank = -1 );
 extern bool ship_secondary_bank_can_dual_fire(const ship *shipp, int bank);
 bool ship_start_secondary_fire(object* objp);
 bool ship_stop_secondary_fire(object* objp);

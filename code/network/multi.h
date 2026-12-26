@@ -97,6 +97,12 @@ class player;
 //                          detonation, pierce detonations and each interval batch have their own), seed their spread
 //                          from the slot, and the 300-child loadout limit counts those slots, whatever the spawn delay;
 //                          a weapon already marked dead spawns no second set of children
+//              12/22/2026 - Client updates carry their own id, the id of the last key packet the server applied, and the
+//                          ship's ETS settings; key packets carry the weapon banks selected before and after them; clients
+//                          apply their own weapon, shield and ETS keys, which the server no longer echoes; secondary fired
+//                          packets carry the selected bank next to the bank that fired, and tell the shooter the last
+//                          key packet the server had applied; control updates count missile presses instead of
+//                          flagging them
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64
@@ -233,7 +239,7 @@ class player;
 #define SECONDARY_FIRED_PLR		0xA1		// fired a secondary weapon (player ship)
 #define COUNTERMEASURE_FIRED		0xA2		// countermeasure was fired
 #define FIRE_TURRET_WEAPON			0xA3		// a turret weapon was fired
-#define SHIP_STATUS_CHANGE       0xA4     // any of the relevant ship status buttons have been hit (need ack from server)
+#define SHIP_STATUS_CHANGE       0xA4     // any of the relevant ship status buttons have been hit
 #define PLAYER_ORDER_PACKET      0xA5     // ship and wing commands sent from client to server
 #define AI_INFO_UPDATE				0xA6		// update ai information for the given ship
 #define CAMPAIGN_UPDATE				0xA7		// one of several campaign informational packets
@@ -433,6 +439,8 @@ typedef struct net_player_server_info {
 	int				last_buttons_id[BUTTON_INFO_SAVE_COUNT];	//
 	fix				last_buttons_time[BUTTON_INFO_SAVE_COUNT];//
 	int				num_last_buttons;									//
+	int				last_button_packet;								// id of the last SHIP_STATUS_CHANGE processed for this player
+	ushort			client_update_id;									// id of the last CLIENT_UPDATE with ship info sent to this player
 	UI_TIMESTAMP	last_full_update_time;							// time when server last updated this player position/orientation
 	int				xfer_handle;										// handle to the file xfer handle (-1 if no file xfer is taking place)
 	UI_TIMESTAMP	kick_timestamp;									// timestamp with which we'll disconnect a player if he hasn't reponded to a kick packet
@@ -466,10 +474,9 @@ typedef struct net_player_server_info {
 	int				rate_stamp;							// rate limiting timestamp
 	int				rate_bytes;							// bytes sent this "second"
 
-	// firing info (1<<0) for primary fire, (1<<1) for secondary fired, (1<<2) for countermeasure fired, (1<<3) for afterburner on
-	// basically, we set these bits if necessary between control info sends from the client. once sent, these values are
-	// cleared until the next send time
-	ubyte				accum_buttons;				
+	ubyte				missile_presses_sent;						// counts up each frame this client presses fire secondary, sent in every control update
+	int				missile_presses_received;					// the last such count the server got from this player, -1 for none yet
+	bool				missile_press_fired;							// the server has tried to fire this player's last press
 	
 	// buffered packet info
 	ubyte					unreliable_buffer[MAX_PACKET_SIZE];	// buffer used to buffer unreliable packets before sending as a single UDP packet
@@ -487,6 +494,8 @@ typedef struct net_player_server_info {
 		memset(&last_buttons_id, 0, sizeof(last_buttons_id));
 		memset(&last_buttons_time, 0, sizeof(last_buttons_time));
 		num_last_buttons = 0;
+		last_button_packet = 0;
+		client_update_id = 0;
 		xfer_handle = -1;
 		kick_reason = 0;
 		reliable_connect_time = -1;
@@ -505,7 +514,9 @@ typedef struct net_player_server_info {
 		rate_stamp = 0;
 		rate_bytes = 0;
 
-		accum_buttons = 0;
+		missile_presses_sent = 0;
+		missile_presses_received = -1;
+		missile_press_fired = true;
 
 		memset(&unreliable_buffer, 0, sizeof(unreliable_buffer));
 		unreliable_buffer_size = 0;
@@ -570,9 +581,18 @@ typedef struct net_player {
 
 		memset(&p_info, 0, sizeof(net_player_info));
 
+		// a client counts its key packets and missile presses from the start each time it joins
+		s_info.last_button_packet = 0;
+		s_info.missile_presses_sent = 0;
+		s_info.missile_press_fired = true;
+		forget_missile_press();
+
 		sv_bytes_sent = 0;
 		sv_last_pl = 0;
 	}
+
+	// a press from before a death or an earlier mission must not fire
+	void forget_missile_press();
 
 	net_player() { init(); }
 } net_player;
@@ -905,7 +925,7 @@ extern netgame_info Netgame;											// netgame information
 extern int Multi_mission_loaded;										// flag, so that we don't load the mission more than once client side
 extern ushort Multi_ingame_join_sig;									// signature for the player obj for use when joining ingame
 extern int Multi_button_info_ok;										// flag saying it is ok to apply critical button info on a client machine
-extern int Multi_button_info_id;										// identifier of the stored button info to be applying
+extern int Multi_button_info_id;										// identifier of the next key packet to send
 
 // low level networking vars
 #define HEADER_LENGTH	1											// 1 byte (packet type)
