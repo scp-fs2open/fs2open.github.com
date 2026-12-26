@@ -497,6 +497,8 @@ add_file_folder("Graphics"
 	graphics/shadows.h
 	graphics/ssao.cpp
 	graphics/ssao.h
+	graphics/texture_material.cpp
+	graphics/texture_material.h
 	graphics/tmapper.h
 	graphics/uniforms.cpp
 	graphics/uniforms.h

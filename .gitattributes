@@ -5,3 +5,6 @@
 *.tbl text eol=lf
 *.tbm text eol=lf
 *.sdr text eol=lf
+
+# A test input that is deliberately not UTF-8, kept out of text diffs
+test/test_data/graphics/texture_material/data/maps/mat_sharp_s_body.mat binary

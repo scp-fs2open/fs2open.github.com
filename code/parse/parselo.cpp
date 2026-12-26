@@ -2444,19 +2444,23 @@ void allocate_parse_text(size_t size)
 // Goober5000
 void read_raw_file_text(const char *filename, int mode, char *raw_text)
 {
-	CFILE	*mf;
-	int	file_is_encrypted;
-
 	Assertion(filename, "Filename must not be null!");
 	if (!filename)
 		throw parse::FileOpenException("Filename must not be null!");
 
-	mf = cfopen(filename, "rb", mode);
+	CFILE *mf = cfopen(filename, "rb", mode);
 	if (mf == NULL)
 	{
 		nprintf(("Error", "Wokka!  Error opening file (%s)!\n", filename));
 		throw parse::FileOpenException("Failed to open file");
 	}
+
+	read_raw_file_text(mf, filename, raw_text);
+}
+
+void read_raw_file_text(CFILE *mf, const char *filename, char *raw_text)
+{
+	int	file_is_encrypted;
 
 	// read the entire file in
 	int file_len = cfilelength(mf);

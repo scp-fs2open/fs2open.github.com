@@ -1276,6 +1276,30 @@ static time_t get_mtime(int fd)
 	return buf.st_mtime;
 }
 
+static int cf_find_mod_root(const CFileLocation& location)
+{
+	int found = -1;
+	size_t longest = 0;
+
+	// mod folders sit inside the game's own root, so the longest match is the owner
+	for (int i = 0; i < Num_roots; i++) {
+		const auto root = cf_get_root(i);
+
+		if (root->roottype == CF_ROOTTYPE_PATH && root->path.length() > longest
+			&& location.full_name.compare(0, root->path.length(), root->path) == 0) {
+			found = i;
+			longest = root->path.length();
+		}
+	}
+
+	return found;
+}
+
+static bool cf_in_same_mod(const CFileLocation& a, const CFileLocation& b)
+{
+	return cf_find_mod_root(a) == cf_find_mod_root(b);
+}
+
 /**
  * Searches for a file.
  *
@@ -1284,10 +1308,11 @@ static time_t get_mtime(int fd)
  * @param filespec      Filename & extension
  * @param pathtype      See CF_TYPE_ defines in CFILE.H
  * @param location_flags Specifies where to search for the specified flag
+ * @param same_mod_as   If set, only finds files from the same mod as this one
  *
  * @return A structure which describes the found file
  */
-CFileLocation cf_find_file_location(const char* filespec, int pathtype, uint32_t location_flags)
+CFileLocation cf_find_file_location(const char* filespec, int pathtype, uint32_t location_flags, const CFileLocation* same_mod_as)
 {
 	int i;
     uint ui;
@@ -1381,6 +1406,10 @@ CFileLocation cf_find_file_location(const char* filespec, int pathtype, uint32_t
 				res.full_name = std::move(longname);
 				res.name_ext = filespec;
 
+				if (same_mod_as != nullptr && !cf_in_same_mod(res, *same_mod_as)) {
+					continue;
+				}
+
 				return res;
 			}
 		}
@@ -1446,6 +1475,10 @@ CFileLocation cf_find_file_location(const char* filespec, int pathtype, uint32_t
 				cf_root *r = cf_get_root(f->root_index);
 
 				res.full_name = r->path;
+			}
+
+			if (same_mod_as != nullptr && !cf_in_same_mod(res, *same_mod_as)) {
+				continue;
 			}
 
 			return res;

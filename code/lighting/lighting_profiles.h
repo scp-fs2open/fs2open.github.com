@@ -4,6 +4,8 @@
 #include "globalincs/adjustment.h"
 #include "globalincs/vmallocator.h"
 
+#include <optional>
+
 
 namespace lighting_profiles {
 // This file handles the profiles.tbl and -ltp.tbm files. The purpose of these files is to provide control over the HDR
@@ -86,6 +88,8 @@ class profile {
 	adjustment overall_brightness;
 	adjustment cockpit_light_radius_modifier;
 	adjustment cockpit_light_intensity_modifier;
+	float glow_map_intensity;
+	std::optional<float> glow_map_hdr_multiplier;
 
 	void reset();
 	profile& operator=(const profile& rhs);
@@ -105,6 +109,22 @@ const piecewise_power_curve_values& current_piecewise_values();
 piecewise_power_curve_intermediates current_piecewise_intermediates();
 piecewise_power_curve_intermediates calc_intermediates(piecewise_power_curve_values input);
 float current_exposure();
+// caps the values a mod sets; an HDR multiplier derived from the intensity can be twice as high
+constexpr float MAX_GLOW_MAP_VALUE = 100.0f;
+static_assert(MAX_GLOW_MAP_VALUE * (2.0f * MAX_GLOW_MAP_VALUE) < 65504.0f, "The brightest glow must fit the 16-bit float emissive buffer!");
+
+/**
+ * @brief Checks a glow value that was just parsed, with a warning if it can't be used as written
+ *
+ * @param value The parsed value
+ * @param key The option it was given for
+ *
+ * @returns The value within 0 and MAX_GLOW_MAP_VALUE, or nullopt if it isn't a number
+ */
+std::optional<float> check_glow_map_value(float value, const char* key);
+
+float current_glow_map_intensity();
+float current_glow_map_hdr_multiplier(float intensity);
 float current_ssao_max_radius();
 float current_ssao_screen_radius();
 float current_ssao_intensity();

@@ -15,6 +15,8 @@
 #include "parse/parsehi.h"
 #include "parse/parselo.h"
 
+#include <cmath>
+
 namespace lighting_profiles {
 typedef int profile_index;
 //*************************************************
@@ -95,6 +97,34 @@ const piecewise_power_curve_values& current_piecewise_values()
 float current_exposure()
 {
 	return _current.exposure;
+}
+
+std::optional<float> check_glow_map_value(float value, const char* key)
+{
+	if (!std::isfinite(value)) {
+		error_display(0, "%s needs a number.  Ignoring it.", key);
+		return std::nullopt;
+	}
+	if (value < 0.0f) {
+		error_display(0, "%s is negative; using 0.", key);
+		return 0.0f;
+	}
+	if (value > MAX_GLOW_MAP_VALUE) {
+		error_display(0, "%s is above %d; using that.", key, fl2i(MAX_GLOW_MAP_VALUE));
+		return MAX_GLOW_MAP_VALUE;
+	}
+	return value;
+}
+
+float current_glow_map_intensity()
+{
+	return _current.glow_map_intensity;
+}
+
+float current_glow_map_hdr_multiplier(float intensity)
+{
+	// unless set, the HDR multiplier follows the intensity, keeping the old 1.5 x 3.0 by default
+	return _current.glow_map_hdr_multiplier.value_or(2.0f * intensity);
 }
 
 float current_ssao_max_radius()
@@ -475,6 +505,18 @@ void profile::parse(const char* filename, const SCP_string& profile_name, const 
 			profile_name,
 			&cockpit_light_intensity_modifier);
 
+		float glow_value;
+		if (parse_optional_float_into("$Glow Map Intensity:", &glow_value)) {
+			parsed = true;
+			if (const auto checked = check_glow_map_value(glow_value, "$Glow Map Intensity:"))
+				glow_map_intensity = *checked;
+		}
+		if (parse_optional_float_into("$Glow Map HDR Multiplier:", &glow_value)) {
+			parsed = true;
+			if (const auto checked = check_glow_map_value(glow_value, "$Glow Map HDR Multiplier:"))
+				glow_map_hdr_multiplier = *checked;
+		}
+
 		if (!parsed) {
 			stuff_string(buffer, F_RAW);
 			Warning(LOCATION, "Unhandled line in lighting profile\n\t%s", buffer.c_str());
@@ -495,6 +537,9 @@ void profile::reset()
 	ppc_values.shoulder_angle = 0.1f;
 
 	exposure = 4.0f;
+
+	glow_map_intensity = 1.5f;
+	glow_map_hdr_multiplier.reset();
 
 	// The CORTAO recommendations: a screen radius of 0.1 to 0.25 of the screen height
 	ssao_max_radius = 1.0e6f;
