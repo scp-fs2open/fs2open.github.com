@@ -211,15 +211,15 @@ luacpp::LuaValue LuaSEXP::sexpToLua(int node, int argnum, int parent_node) const
 		// if this is a propname type, we want the name of a valid prop but not the prop itself
 		// (if the prop is not valid, return an empty string)
 		if (argtype.first == "propname") {
-			return LuaValue::createValue(_action.getLuaState(), prop_entry ? prop_entry->prop_name : "");
+			return LuaValue::createValue(_action.getLuaState(), prop_entry ? prop_entry->name : "");
 		}
 
-		if (!prop_entry || (prop_entry->objnum < 0)) {
+		if (!prop_entry || !prop_entry->has_objp()) {
 			// Name is invalid
 			return LuaValue::createValue(_action.getLuaState(), l_Prop.Set(object_h()));
 		}
 
-		auto objp = &Objects[prop_entry->objnum];
+		auto objp = prop_entry->objp();
 
 		// The other SEXP code does not validate the object type so this should be safe
 		Assertion(objp->type == OBJ_PROP,
