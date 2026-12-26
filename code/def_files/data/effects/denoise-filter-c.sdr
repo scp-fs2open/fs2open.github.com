@@ -51,12 +51,11 @@ void main()
 		vec2 estimateScale = 1.0 / guide.yz;
 		float normalPower = mix(256.0, 64.0, roughness);
 
-		const float kernel[3] = float[3](0.375, 0.25, 0.0625);
-		vec2 weightSum = vec2(kernel[0] * kernel[0]);
-		diffuse *= vec4(vec3(weightSum.x), weightSum.x * weightSum.x);
-		specular *= vec4(vec3(weightSum.y), weightSum.y * weightSum.y);
-		for (int y = -2; y <= 2; ++y) {
-			for (int x = -2; x <= 2; ++x) {
+		// The kernel is almost flat, so that 9 pixels filter as much as a smoother kernel with 25 pixels
+		const float kernel[2] = float[2](1.0, 0.85);
+		vec2 weightSum = vec2(1.0);
+		for (int y = -1; y <= 1; ++y) {
+			for (int x = -1; x <= 1; ++x) {
 				ivec2 offset = ivec2(x, y) * stepSize;
 				ivec2 texel = pixel + offset;
 				if ((x == 0 && y == 0) || any(lessThan(texel, ivec2(0))) || any(greaterThanEqual(texel, outputSize))) {
@@ -66,17 +65,18 @@ void main()
 				if (otherGeometry.z <= 0.0) {
 					continue;
 				}
-				float cosine = clamp(dot(normal, unpackNormal(otherGeometry.xy)), 0.0, 1.0);
+				float cosine = max(dot(normal, unpackNormal(otherGeometry.xy)), 1e-6);
 				float plane = abs(dot(normal, viewRay(texel) * otherGeometry.z - position)) * planeScale;
-				float weight = kernel[abs(x)] * kernel[abs(y)] * exp(-plane);
 				vec3 otherGuide = imageLoad(filterGuide, texel).xyz;
 				vec4 otherDiffuse = imageLoad(inputDiffuse, texel);
 				vec4 otherSpecular = imageLoad(inputSpecular, texel);
 				vec2 difference = abs(vec2(luminance(otherDiffuse.rgb), luminance(otherSpecular.rgb)) - brightness);
 				float radius = length(vec2(offset)) / specularRadius;
 				float roughnessDifference = abs(otherGuide.x - roughness);
-				vec2 weights = weight * exp(-difference * lightScale) * vec2(pow(cosine, 64.0),
-					pow(cosine, normalPower) * exp(-0.5 * radius * radius - 10.0 * roughnessDifference));
+				// One exponential function for all parts of the weight, because this loop is most of the denoiser time
+				vec2 exponent = log(cosine) * vec2(64.0, normalPower) - plane - difference * lightScale;
+				exponent.y -= 0.5 * radius * radius + 10.0 * roughnessDifference;
+				vec2 weights = kernel[abs(x)] * kernel[abs(y)] * exp(exponent);
 				weights *= min(otherGuide.yz * estimateScale, vec2(1.0));
 				diffuse += otherDiffuse * vec4(vec3(weights.x), weights.x * weights.x);
 				specular += otherSpecular * vec4(vec3(weights.y), weights.y * weights.y);
