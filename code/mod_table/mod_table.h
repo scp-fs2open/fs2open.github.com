@@ -212,6 +212,7 @@ extern float Shield_percent_skips_damage;
 extern float Min_radius_for_persistent_debris;
 extern bool Zero_radius_explosions_skip_fireballs;
 extern bool Render_insignias_as_decals;
+extern bool Boost_deferred_local_lights;
 extern bool Link_special_point_subsystems_to_destroyed_submodels;
 extern bool Fix_density_moment_of_inertia;
 extern bool Fix_collision_moment_of_inertia;

@@ -39,7 +39,7 @@ enum class Light_Type : int {
 typedef struct light {
 	Light_Type type;							// What type of light this is
 	vec3d	vec;							// location in world space of a point light or the direction of a directional light or the first point on the tube for a tube light
-	vec3d	vec2;							// second point on a tube light or direction of a cone light
+	vec3d	vec2;							// second point on a tube light or direction of a cone light in world space
 	vec3d	local_vec;						// rotated light vector
 	vec3d	local_vec2;						// rotated 2nd light vector for a tube light
 	float	intensity;						// How bright the light is.
@@ -108,6 +108,11 @@ extern void light_add_tube(const vec3d *p0, const vec3d *p1, float r1, float r2,
 extern void light_add_cone(const vec3d * pos, const vec3d * dir, float angle, float inner_angle, bool dual_cone, float r1, float r2, const hdr_color *new_color, const float source_radius = 0.0f);
 extern void light_add_cone(const vec3d * pos, const vec3d * dir, float angle, float inner_angle, bool dual_cone, float r1, float r2, float intensity, float r, float g, float b, const float source_radius = 0.0f);
 
+
+// The factor that the deferred renderers apply to the intensity of a light.
+// Earlier versions drew each light volume two times, so mods adjusted their point, cone and tube lights to twice the
+// brightness. This factor keeps that brightness, unless game_settings.tbl sets "$Boost deferred local lights:" to NO.
+float light_get_deferred_boost(Light_Type type);
 
 extern void light_rotate_all();
 

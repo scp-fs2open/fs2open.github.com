@@ -99,8 +99,9 @@ generated_mesh generate_cylinder_mesh(int segments)
 				mesh.indices.push_back(wVerticeIndex + 1);
 				mesh.indices.push_back(wVerticeIndex);
 				if (seg != segments) {
-					mesh.indices.push_back(wVerticeIndex + 1);
+					// The opposite order of the top cap, so that all triangles face to the outside
 					mesh.indices.push_back(wVerticeIndex);
+					mesh.indices.push_back(wVerticeIndex + 1);
 					mesh.indices.push_back(0);
 				}
 				wVerticeIndex++;

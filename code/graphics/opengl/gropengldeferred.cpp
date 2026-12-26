@@ -206,6 +206,7 @@ prepare_light_uniforms(light& l, graphics::util::UniformAligner& uniformAligner,
 
 	float intensity =
 		(Lighting_mode == lighting_mode::COCKPIT) ? lp->cockpit_light_intensity_modifier.handle(l.intensity) : l.intensity;
+	intensity *= light_get_deferred_boost(l.type);
 
 	vec3d diffuse;
 	diffuse.xyz.x = l.r * intensity;
@@ -398,7 +399,11 @@ void gr_opengl_deferred_lighting_finish()
 				light_data->dualCone = (l.flags & LF_DUAL_CONE) ? 1 : 0;
 				light_data->coneAngle = l.cone_angle;
 				light_data->coneInnerAngle = l.cone_inner_angle;
-				light_data->coneDir = l.vec2;
+				vec4 cone_dir;
+				cone_dir.xyzw = {l.vec2.xyz.x, l.vec2.xyz.y, l.vec2.xyz.z, 0.0f};
+				vec4 view_dir;
+				vm_vec_transform(&view_dir, &cone_dir, &gr_view_matrix);
+				light_data->coneDir = {{{view_dir.xyzw.x, view_dir.xyzw.y, view_dir.xyzw.z}}};
 			}
 			float rad = (Lighting_mode == lighting_mode::COCKPIT)
 							? lp->cockpit_light_radius_modifier.handle(MAX(l.rada, l.radb))
@@ -493,6 +498,13 @@ void gr_opengl_deferred_lighting_finish()
 			opengl_draw_full_screen_textured(0.0f, 0.0f, 1.0f, 1.0f);
 			++element_index;
 		}
+
+		// Draw only the faces that point away from the camera. Without this, a light adds two times if the camera is
+		// outside its volume. The camera transform is a mirror, and render targets use a flipped projection.
+		const GLboolean cull = GL_state.CullFace(GL_TRUE);
+		GL_state.FrontFaceValue(gr_screen.rendering_to_texture != -1 ? GL_CW : GL_CCW);
+		GL_state.CullFaceValue(GL_BACK);
+
 		if (!sphere_lights.empty()) {
 			opengl_bind_vertex_layout(vertex_declare, deferred_light_sphere_vbo, deferred_light_sphere_ibo);
 		}
@@ -537,6 +549,7 @@ void gr_opengl_deferred_lighting_finish()
 
 			++element_index;
 		}
+		GL_state.CullFace(cull);
 	}
 
 	gr_end_view_matrix();

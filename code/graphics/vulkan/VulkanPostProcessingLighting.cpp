@@ -351,6 +351,7 @@ static graphics::deferred_light_data* prepare_light_uniforms(light& l, uint8_t* 
 
 	float intensity =
 		(Lighting_mode == lighting_mode::COCKPIT) ? lp->cockpit_light_intensity_modifier.handle(l.intensity) : l.intensity;
+	intensity *= light_get_deferred_boost(l.type);
 
 	vec3d diffuse;
 	diffuse.xyz.x = l.r * intensity;
@@ -624,7 +625,11 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoVie
 			ld->dualCone = (l.flags & LF_DUAL_CONE) ? 1 : 0;
 			ld->coneAngle = l.cone_angle;
 			ld->coneInnerAngle = l.cone_inner_angle;
-			ld->coneDir = l.vec2;
+			vec4 cone_dir;
+			cone_dir.xyzw = {l.vec2.xyz.x, l.vec2.xyz.y, l.vec2.xyz.z, 0.0f};
+			vec4 view_dir;
+			vm_vec_transform(&view_dir, &cone_dir, &gr_view_matrix);
+			ld->coneDir = {{{view_dir.xyzw.x, view_dir.xyzw.y, view_dir.xyzw.z}}};
 		}
 		ld->enable_shadows = sphereLightShadowed[sphereIdx] ? 1 : 0;
 		float rad = (Lighting_mode == lighting_mode::COCKPIT)
@@ -716,6 +721,14 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoVie
 
 	vk::Pipeline lightPipeline = pipelineMgr->getPipeline(lightConfig, volLayout);
 	if (!lightPipeline) {
+		return;
+	}
+
+	// Draw only the faces of a light volume that point away from the camera. Without this, a light adds two times if the
+	// camera is outside its volume. The camera transform is a mirror, so these are the front faces for Vulkan.
+	lightConfig.cullEnabled = true;
+	vk::Pipeline volumePipeline = pipelineMgr->getPipeline(lightConfig, volLayout);
+	if (!volumePipeline) {
 		return;
 	}
 
@@ -860,6 +873,8 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoVie
 			++lightIdx;
 		}
 	}
+
+	cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, volumePipeline);
 
 	// Draw sphere lights (point + cone)
 	if (!sphere_lights.empty()) {
