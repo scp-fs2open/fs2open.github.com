@@ -637,6 +637,7 @@ void apng_ani::_processing_data(ubyte* data, uint size)
 
 	// libpng jumps back here on an error, so this can't rely on the setjmp in _processing_start
 	if (setjmp(png_jmpbuf(_pngp))) {
+		png_destroy_read_struct(&_pngp, &_infop, nullptr);
 		_apng_failed("couldn't read apng frame data");
 	}
 
@@ -871,6 +872,10 @@ void apng_ani::next_frame()
 				}
 			}
 			// default is to do nothing with output buffer
+		}
+
+		if (current_frame + 1 >= _frame_offsets.size()) {
+			_apng_failed("file ends before its last frame");
 		}
 
 		while (cftell(_cfp) < _frame_offsets.at(current_frame+1)) {
