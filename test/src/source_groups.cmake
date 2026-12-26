@@ -27,6 +27,7 @@ add_file_folder("CFile"
 )
 
 add_file_folder("ControlConfig"
+    controlconfig/autoshield.cpp
     controlconfig/test_abs_axis.cpp
     controlconfig/test_bindings.cpp
 )
