@@ -935,6 +935,8 @@ void clear_mission(bool fast_reload)
 
 	if (!fast_reload)
 		model_free_all();				// Free all existing models
+	else
+		model_instance_free_all();
 
 	ai_init();
 	props_level_init();
