@@ -22,6 +22,14 @@ void setPipelineManager(VulkanPipelineManager* manager)
 	g_pipelineManager = manager;
 }
 
+bool canPersistPipelineCache(vk::DriverId driverId, uint32_t driverVersion)
+{
+	// First MoltenVK version that compares the dynamic buffers of the layout in both directions
+	constexpr uint32_t FIXED_MOLTENVK_VERSION = 10403;
+
+	return driverId != vk::DriverId::eMoltenvk || driverVersion >= FIXED_MOLTENVK_VERSION;
+}
+
 bool PipelineConfig::operator==(const PipelineConfig& other) const
 {
 	return shaderType == other.shaderType &&

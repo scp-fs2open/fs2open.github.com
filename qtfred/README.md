@@ -88,11 +88,13 @@ it in Preferences — the stored value wins.
 Fixing the OpenGL side means giving FRED the intermediate buffer the gamma pass reads from, which
 is exactly the `Cmdline_window_res` FRED integration work `gr_init()` already flags as unfinished.
 
-### Blank/empty render viewport under Wayland
+### Blank/empty render viewport under Wayland (OpenGL)
 On Linux, qtFRED's main 3D viewport can render as a completely blank panel — no starfield, no
 grid, no models, nothing — when running under a native Wayland session (confirmed on Arch Linux
 with a KDE Plasma/Wayland session). The rest of the UI works fine, and the underlying FSO/OpenGL
 init succeeds without errors; only the embedded render surface fails to display anything.
+This applies to OpenGL. With `-vulkan`, the viewport shows on native Wayland (tested with Qt 6.12
+and KWin).
 
 **Cause**: `RenderWidget` (`qtfred/src/ui/widgets/renderwidget.cpp`) creates the OpenGL render
 surface as a raw `QWindow` and embeds it into the widget hierarchy via
@@ -101,7 +103,7 @@ supports directly (`XReparentWindow`) but Wayland has no equivalent for — Qt's
 emulates it with `wl_subsurface`, and that emulation is a known source of bugs across
 Qt/compositor version combinations, up to and including the embedded surface never compositing
 into the visible window at all (i.e. exactly this symptom). qtFRED has no Wayland-specific
-handling anywhere in its code, so it hits this unmodified.
+handling for OpenGL, so it hits this unmodified.
 
 **Workaround**: force Qt to run through XWayland (the X11 compatibility layer nearly all Wayland
 compositors, including KWin, provide) instead of the native Wayland backend:
