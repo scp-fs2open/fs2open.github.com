@@ -4,6 +4,7 @@
 #include "ai/aigoals.h"
 #include "cmdline/cmdline.h"
 #include "controlconfig/controlsconfig.h"
+#include "graphics/lens_flare.h"
 #include "globalincs/linklist.h"
 #include "mission/missionparse.h"
 #include "iff_defs/iff_defs.h"
@@ -488,4 +489,27 @@ int marked_objects_moved(int first_objnum)
 		}
 	}
 	return count;
+}
+
+SCP_vector<camera_lens_option> get_camera_lens_options(const SCP_string& current, int* selected)
+{
+	SCP_vector<camera_lens_option> options = {{"Default", ""}, {"None", LENS_NAME_NONE}};
+	const int first_lens = sz2i(options.size());
+	for (int i = 0; i < graphics::lens_flare_num_systems(); i++) {
+		const SCP_string& name = graphics::lens_flare_get_system(i)->name;
+		options.push_back({name, name});
+	}
+
+	const int lens_idx = graphics::lens_flare_lookup(current.c_str());
+	if (current.empty() || lcase_equal(current, LENS_NAME_DEFAULT)) {
+		*selected = 0;
+	} else if (lcase_equal(current, LENS_NAME_NONE)) {
+		*selected = 1;
+	} else if (lens_idx >= 0) {
+		*selected = first_lens + lens_idx;
+	} else {
+		*selected = sz2i(options.size());
+		options.push_back({current + " (not defined)", current});
+	}
+	return options;
 }

@@ -1,0 +1,19 @@
+; The first lens has no $Lens Stack End. The parser gives a warning and ignores
+; that lens.
+
+#Lens Systems
+
+$Name: unclosed_lens
+$Lens Stack Start:
+$Surface: ( 60.0, 5.0, 1.62 )
+$Stop: ( 4.0 )
+$Surface: ( -60.0, 40.0, 1.0 )
+
+$Name: lens_after_it
+$Lens Stack Start:
+$Surface: ( 55.0, 4.0, 1.62 )
+$Stop: ( 3.0 )
+$Surface: ( -55.0, 35.0, 1.0 )
+$Lens Stack End
+
+#End

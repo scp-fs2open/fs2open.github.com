@@ -45,6 +45,8 @@
 #include "weapon/shockwave.h"
 #include "weapon/weapon.h"
 
+#include <optional>
+
 #ifndef NDEBUG
 extern float flFrametime;
 extern int Framecount;
@@ -809,23 +811,67 @@ bool shipfx_warpout_instantly(object *objp)
 
 
 #define w(p)	(*((int *) (p)))
+
+// Set *ray_end for the shadow test of objp. Return false if objp cannot be on the ray. Without max_dist,
+// the ray stops at ten times the radius of objp, as the legacy sun glare and glow expect. With max_dist, the
+// ray stops just past the bounding sphere of objp, or at max_dist if that is nearer.
+static bool shipfx_shadow_ray_end(const vec3d* ray_start, const vec3d* dir, const object* objp,
+	std::optional<float> max_dist, vec3d* ray_end)
+{
+	if (!max_dist) {
+		vm_vec_scale_add(ray_end, ray_start, dir, objp->radius * 10.0f);
+		return true;
+	}
+
+	vec3d to_obj, perpendicular;
+	vm_vec_sub(&to_obj, &objp->pos, ray_start);
+	const float along = vm_vec_dot(&to_obj, dir);
+	if (along < -objp->radius || along - objp->radius > *max_dist) {
+		return false;
+	}
+
+	// A difference of squared distances is not sufficiently accurate for a far object
+	vm_vec_scale_add(&perpendicular, &to_obj, dir, -along);
+	if (vm_vec_mag_squared(&perpendicular) > objp->radius * objp->radius) {
+		return false;
+	}
+
+	vm_vec_scale_add(ray_end, ray_start, dir, MIN(along + objp->radius, *max_dist));
+	return true;
+}
+
+static bool shipfx_eye_in_shadow_internal(const vec3d* eye_pos, const object* src_obj, const vec3d* to_light,
+	std::optional<float> max_dist);
+
 /**
  * Given world point see if it is in a shadow.
  */
 bool shipfx_eye_in_shadow( vec3d *eye_pos, object * src_obj, int light_n )
 {
+	// get the light dir
+	vec3d light_dir;
+	if(!light_get_global_dir(&light_dir, light_n)){
+		return false;
+	}
+
+	return shipfx_eye_in_shadow_internal(eye_pos, src_obj, &light_dir, std::nullopt);
+}
+
+bool shipfx_eye_in_shadow_dir(const vec3d* eye_pos, const object* src_obj, const vec3d* to_light, float max_dist)
+{
+	return shipfx_eye_in_shadow_internal(eye_pos, src_obj, to_light, max_dist);
+}
+
+static bool shipfx_eye_in_shadow_internal(const vec3d* eye_pos, const object* src_obj, const vec3d* to_light,
+	std::optional<float> max_dist)
+{
 	object *objp;
 	ship_obj *so;
 
 	vec3d rp0, rp1;
-	vec3d light_dir;
+	const vec3d light_dir = *to_light;
 
 	rp0 = *eye_pos;
-	
-	// get the light dir
-	if(!light_get_global_dir(&light_dir, light_n)){
-		return false;
-	}
 
 	// Find rp1
 	for ( so = GET_FIRST(&Ship_obj_list); so != END_OF_LIST(&Ship_obj_list); so = GET_NEXT(so) )	{
@@ -836,7 +882,9 @@ bool shipfx_eye_in_shadow( vec3d *eye_pos, object * src_obj, int light_n )
 		if ( src_obj != objp )	{
 			mc_info mc;
 
-			vm_vec_scale_add( &rp1, &rp0, &light_dir, objp->radius*10.0f );
+			if (!shipfx_shadow_ray_end(&rp0, &light_dir, objp, max_dist, &rp1)) {
+				continue;
+			}
 
 			mc.model_instance_num = Ships[objp->instance].model_instance_num;
 			mc.model_num = Ship_info[Ships[objp->instance].ship_info_index].model_num;
@@ -861,7 +909,9 @@ bool shipfx_eye_in_shadow( vec3d *eye_pos, object * src_obj, int light_n )
 			if (src_obj != objp) {
 				mc_info mc;
 
-				vm_vec_scale_add(&rp1, &rp0, &light_dir, objp->radius * 10.0f);
+				if (!shipfx_shadow_ray_end(&rp0, &light_dir, objp, max_dist, &rp1)) {
+					continue;
+				}
 
 				mc.model_instance_num = p->model_instance_num;
 				mc.model_num = Prop_info[p->prop_info_index].model_num;
@@ -886,7 +936,9 @@ bool shipfx_eye_in_shadow( vec3d *eye_pos, object * src_obj, int light_n )
 
 		objp = &Objects[db.objnum];
 
-		vm_vec_scale_add( &rp1, &rp0, &light_dir, objp->radius*10.0f );
+		if (!shipfx_shadow_ray_end(&rp0, &light_dir, objp, max_dist, &rp1)) {
+			continue;
+		}
 
 		mc_info mc;
 
@@ -911,7 +963,7 @@ bool shipfx_eye_in_shadow( vec3d *eye_pos, object * src_obj, int light_n )
 			ship_info *sip = &Ship_info[shipp->ship_info_index];
 
 			if(sip->cockpit_model_num > 0) {
-				vm_vec_scale_add( &rp1, &rp0, &light_dir, Viewer_obj->radius*2.0f );
+				vm_vec_scale_add( &rp1, &rp0, &light_dir, MIN(Viewer_obj->radius*2.0f, max_dist.value_or(FLT_MAX)) );
 				vec3d pos,eye_posi;
 				matrix eye_ori;
 				object_get_eye(&eye_posi, &eye_ori, Viewer_obj, false);
@@ -967,7 +1019,7 @@ bool shipfx_eye_in_shadow( vec3d *eye_pos, object * src_obj, int light_n )
 
 			if ( sip->flags[Ship::Info_Flags::Show_ship_model] 
 				&& (!Show_ship_only_if_cockpits_enabled || ship_cockpit_enabled(sip)) ) {
-				vm_vec_scale_add( &rp1, &rp0, &light_dir, Viewer_obj->radius*10.0f );
+				vm_vec_scale_add( &rp1, &rp0, &light_dir, MIN(Viewer_obj->radius*10.0f, max_dist.value_or(FLT_MAX)) );
 
 				mc_info mc;
 
@@ -1032,7 +1084,9 @@ bool shipfx_eye_in_shadow( vec3d *eye_pos, object * src_obj, int light_n )
 
         objp = &Objects[ast->objnum];
 
-        vm_vec_scale_add( &rp1, &rp0, &light_dir, objp->radius*10.0f );
+        if (!shipfx_shadow_ray_end(&rp0, &light_dir, objp, max_dist, &rp1)) {
+            continue;
+        }
 
     	mc_info mc;
 

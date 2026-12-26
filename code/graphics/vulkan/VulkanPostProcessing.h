@@ -122,6 +122,14 @@ struct PostProcessContext {
 	                                 int blendMode = ALPHA_BLEND_NONE);
 
 	/**
+	 * @brief Create a render pass that adds to an HDR color target
+	 *
+	 * The target must be in eColorAttachmentOptimal, and is in eShaderReadOnlyOptimal after the pass.
+	 * @return a null handle on failure
+	 */
+	vk::RenderPass createAdditiveRenderPass() const;
+
+	/**
 	 * @brief Generate a mip chain for an image (transitions mip 0 first)
 	 */
 	static void generateMipmaps(vk::CommandBuffer cmd, vk::Image image,
@@ -284,6 +292,98 @@ private:
 	vk::RenderPass m_compositeRenderPass;      // Color-only RGBA16F, loadOp=eLoad (additive to scene)
 	// Scene color as attachment for bloom composite, for each scene color seen (in VR, FSR has one for each eye)
 	SCP_vector<std::pair<vk::ImageView, vk::Framebuffer>> m_sceneColorFBs;
+	bool m_initialized = false;
+};
+
+/**
+ * @brief Physically-based lens flares (ghost quads + starburst billboard)
+ *
+ * Self-contained subsystem that additively composites the precomputed lens
+ * flare instances (see graphics/lens_flare.h) onto the HDR scene color,
+ * immediately before bloom. Owns a loadOp=eLoad render pass on the scene
+ * color, a small dedicated per-frame UBO ring (the per-ghost array exceeds
+ * the shared scratch ring's slot size), and the static aperture/starburst
+ * textures uploaded from the CPU-generated pixel data of the active lens.
+ */
+class VulkanLensFlare {
+public:
+	/**
+	 * @brief Create render pass/framebuffer/UBO resources
+	 * @param sceneColor Scene HDR color target to composite into (must outlive this)
+	 */
+	bool init(PostProcessContext& ctx, const RenderTarget& sceneColor);
+	void shutdown();
+
+	/**
+	 * @brief Set the HDR color target that the flares are added to
+	 *
+	 * This is the post-processing input: the scene color, or the FSR output while FSR upscales. The flares are a
+	 * screen-space effect without motion vectors, so they go after the upscaler and not into its temporal input.
+	 * Call resize() after this, because the framebuffer attaches the target.
+	 */
+	void setSceneColor(const RenderTarget& sceneColor) { m_sceneColor = &sceneColor; }
+
+	/**
+	 * @brief Recreate the scene-color framebuffer after a resize (render pass kept)
+	 *
+	 * Device must be idle. Returns false on failure (caller should shut the
+	 * subsystem down).
+	 */
+	bool resize();
+
+	/**
+	 * @brief Per-frame UBO ring cursor reset (called from VulkanPostProcessor::beginFrame)
+	 */
+	void beginFrame(uint32_t frameIndex)
+	{
+		if (m_ubo.isValid()) {
+			m_ubo.resetCursor(frameIndex);
+		}
+	}
+
+	/**
+	 * @brief Draw the flare instances of every flare source additively onto the target from setSceneColor()
+	 *
+	 * No-op when no flare source is visible. The target must be in
+	 * eShaderReadOnlyOptimal (the state after the scene render pass ends, or after
+	 * the FSR dispatch) and is returned to eShaderReadOnlyOptimal, matching what
+	 * bloom expects.
+	 *
+	 * @param cmd Active command buffer (must be outside a render pass)
+	 */
+	void execute(vk::CommandBuffer cmd);
+
+	bool isInitialized() const { return m_initialized; }
+
+private:
+	bool createFramebuffer();
+	vk::Extent2D targetExtent() const { return {m_sceneColor->width, m_sceneColor->height}; }
+
+	/**
+	 * @brief Upload the iris/starburst textures of the mounted lens, if not already uploaded
+	 */
+	bool ensureTextures(int lensIdx);
+	void releaseTextures(bool deferred);
+	void forgetTextures();
+
+	PostProcessContext* m_ctx = nullptr;
+	const RenderTarget* m_sceneColor = nullptr;
+
+	vk::RenderPass m_renderPass;      // Color-only RGBA16F, loadOp=eLoad (additive to scene)
+	vk::Framebuffer m_sceneColorFB;   // m_sceneColor as attachment 0
+
+	// lens_flare_data is larger than SCRATCH_UBO_SLOT_SIZE
+	PerFrameUboRing m_ubo;
+
+	// Iris and starburst of the mounted lens
+	vk::Image m_apertureImage;
+	vk::ImageView m_apertureView;
+	VulkanAllocation m_apertureAlloc;
+	vk::Image m_starburstImage;
+	vk::ImageView m_starburstView;
+	VulkanAllocation m_starburstAlloc;
+	unsigned int m_texGeneration = 0;
+
 	bool m_initialized = false;
 };
 
@@ -1037,7 +1137,11 @@ public:
 	 * fullscreen pass of the frame (mid-scene fog included), so subsystems must
 	 * not reset it themselves.
 	 */
-	void beginFrame(uint32_t frameIndex) { m_ctx.scratchRing.resetCursor(frameIndex); }
+	void beginFrame(uint32_t frameIndex)
+	{
+		m_ctx.scratchRing.resetCursor(frameIndex);
+		m_lensFlare.beginFrame(frameIndex);
+	}
 
 	/**
 	 * @brief Get the HDR scene render pass (for 3D scene rendering)
@@ -1136,6 +1240,17 @@ public:
 	 * @param cmd Active command buffer (must be outside a render pass)
 	 */
 	void executeBloom(vk::CommandBuffer cmd) { m_bloom.execute(cmd); }
+
+	/**
+	 * @brief Execute the physically-based lens flare pass
+	 *
+	 * Called immediately before executeBloom() so the flare energy is bloomed
+	 * and tonemapped like any other HDR scene content. No-op when no
+	 * lens-equipped sun is visible. Must be called outside a render pass.
+	 *
+	 * @param cmd Active command buffer (must be outside a render pass)
+	 */
+	void executeLensFlare(vk::CommandBuffer cmd) { m_lensFlare.execute(cmd); }
 
 	/**
 	 * @brief Execute tonemapping pass (HDR scene → LDR)
@@ -1488,6 +1603,9 @@ private:
 
 	// ---- Bloom (self-contained subsystem) ----
 	VulkanBloom m_bloom;
+
+	// ---- Physically-based lens flares (self-contained subsystem) ----
+	VulkanLensFlare m_lensFlare;
 
 	// ---- LDR / FXAA / post-effects / lightshafts (self-contained subsystem) ----
 	VulkanLDR m_ldr;

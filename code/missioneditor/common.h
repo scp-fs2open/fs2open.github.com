@@ -5,6 +5,12 @@
 
 class object;
 
+// One entry of a list where the user selects the camera lens
+struct camera_lens_option {
+	SCP_string label; // for the user interface
+	SCP_string token; // for mission::camera_lens_name, empty = default lens
+};
+
 // Default AWACS range applied when the nebula intensity is unset or invalid
 constexpr float DEFAULT_NEBULA_RANGE = 3000.0f;
 
@@ -112,3 +118,7 @@ void ai_update_goal_references(sexp_ref_type type, const char *old_name, const c
 
 // Clear AI goals targeting a deleted entity in every Ai_info entry and every wing.
 void ai_remove_goal_references(sexp_ref_type type, const char *name);
+
+// The default lens, no lens, and then all tabled lenses. If `current` is a lens that no table defines, the last
+// entry is that name, so that the editor can keep it. *selected gets the index of `current`.
+SCP_vector<camera_lens_option> get_camera_lens_options(const SCP_string& current, int* selected);
