@@ -885,6 +885,8 @@ void multi_make_player_ai( object *pobj )
 	// had targeted.
 	set_target_objnum( &(Ai_info[Ships[pobj->instance].ai_index]), -1 );
 
+	// nothing releases the trigger on an AI ship
+	Ships[pobj->instance].flags.remove(Ship::Ship_Flags::Trigger_down);
 }
 
 // delete_player takes an index into the Net_players array to delete.  Deletion of a player might happen

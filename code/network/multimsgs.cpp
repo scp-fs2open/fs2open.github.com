@@ -7850,10 +7850,42 @@ void process_reinforcement_avail( ubyte *data, header *hinfo )
 	}
 }
 
-// Sends a primary fire shot from any ship on the server, or as a backup packet type for the client
-// if reference ship cannot be found.
+const int NON_HOMING_PACKET_MISSILE	= (1 << 0);
+// a secondary's packet carries the bank it was fired from (bits 2 and 3); older clients leave this flag clear
+const int NON_HOMING_PACKET_HAS_BANK	= (1 << 1);
+const int NON_HOMING_PACKET_BANK_SHIFT	= 2;
+// a primary's packet carries a bit for each bank that fired (bits 4 to 6) and the link state; older clients leave them clear
+const int NON_HOMING_PACKET_PRIMARY_BANKS_SHIFT	= 4;
+const int NON_HOMING_PACKET_PRIMARY_BANKS_MASK	= 7;
+const int NON_HOMING_PACKET_PRIMARY_LINKED	= (1 << 7);
+static_assert(((1 << MAX_SHIP_PRIMARY_BANKS) - 1) <= NON_HOMING_PACKET_PRIMARY_BANKS_MASK, "Each primary bank needs a bit in the packet!");
+
+static ubyte pack_primary_banks(const ship* shipp, int banks_fired)
+{
+	auto flags = static_cast<ubyte>((banks_fired & NON_HOMING_PACKET_PRIMARY_BANKS_MASK) << NON_HOMING_PACKET_PRIMARY_BANKS_SHIFT);
+	if (shipp->flags[Ship::Ship_Flags::Primary_linked]) {
+		flags |= NON_HOMING_PACKET_PRIMARY_LINKED;
+	}
+	return flags;
+}
+
+static void fire_primary_banks(object* objp, ubyte flags)
+{
+	const int banks = (flags >> NON_HOMING_PACKET_PRIMARY_BANKS_SHIFT) & NON_HOMING_PACKET_PRIMARY_BANKS_MASK;
+	ship_fire_primary_from_packet(objp, false, banks, (flags & NON_HOMING_PACKET_PRIMARY_LINKED) != 0);
+}
+
+// Sends a primary fire shot from any ship on the server.
 void send_NEW_primary_fired_packet(ship *shipp, int banks_fired)
 {
+	// each fighter beam already went out in a packet of its own
+	const auto& swp = shipp->weapons;
+	for (int bank = 0; bank < swp.num_primary_banks; bank++) {
+		if (swp.primary_bank_weapons[bank] >= 0 && Weapon_info[swp.primary_bank_weapons[bank]].wi_flags[Weapon::Info_Flags::Beam]) {
+			banks_fired &= ~(1 << bank);
+		}
+	}
+
 	// in case nothing got fired, we don't have to do anything.
 	if(banks_fired <= 0){
 		return;
@@ -7869,11 +7901,6 @@ void send_NEW_primary_fired_packet(ship *shipp, int banks_fired)
 	objnum = shipp->objnum;
 	objp = &Objects[objnum];
 
-	// if i'm a multiplayer client, I should never send primary fired packets for anyone except me
-	if (MULTIPLAYER_CLIENT && (Player_obj != objp)){
-		return;
-	}
-
 	np_index = multi_find_player_by_net_signature(objp->net_signature);
 	if((np_index >= 0) && (np_index < MAX_PLAYERS)){
 		ignore = &Net_players[np_index];
@@ -7885,18 +7912,13 @@ void send_NEW_primary_fired_packet(ship *shipp, int banks_fired)
 	// and server in sync w.r.t. weapon energy for player ship
 	BUILD_HEADER( PRIMARY_FIRED_NEW );
 	ADD_USHORT(objp->net_signature);
+	const ubyte flags = pack_primary_banks(shipp, banks_fired);
+	ADD_DATA(flags);
 
-	// if I'm a server, broadcast to all players
-	if(MULTIPLAYER_MASTER){		
-		multi_io_send_to_all(data, packet_size, ignore);
+	multi_io_send_to_all(data, packet_size, ignore);
 
-		// TEST CODE
-		multi_rate_add(1, "wfi", packet_size);
-	}
-	// otherwise just send to the server
-	else {
-		multi_io_send(Net_player, data, packet_size);		
-	}
+	// TEST CODE
+	multi_rate_add(1, "wfi", packet_size);
 }
 
 void process_NEW_primary_fired_packet(ubyte *data, header *hinfo)
@@ -7904,10 +7926,15 @@ void process_NEW_primary_fired_packet(ubyte *data, header *hinfo)
 	int offset; 
 	object* objp;	
 	ushort shooter_sig;	
+	ubyte flags = 0;
 
 	// read all packet info
 	offset = HEADER_LENGTH;
 	GET_USHORT(shooter_sig);
+	// only an older client sends this to a server, and it doesn't say which banks fired
+	if (!MULTIPLAYER_MASTER) {
+		GET_DATA(flags);
+	}
 	PACKET_SET_SIZE();
 
 	// find the object this fired packet is operating on
@@ -7930,10 +7957,8 @@ void process_NEW_primary_fired_packet(ubyte *data, header *hinfo)
 		return;
 	}
 		
-	ship_fire_primary( objp, 1 );
+	fire_primary_banks(objp, flags);
 }
-
-const int NON_HOMING_PACKET_MISSILE	= (1 << 0);
 
 // Cyborg17 -- send the relative position of my fire to my current target as well as the frametime.
 // The whole goal of this is to create the weapon on the server that is heading at your target 
@@ -7966,52 +7991,62 @@ void send_non_homing_fired_packet(ship* shipp, int banks_or_number_of_missiles_f
 	object* ref_objp = multi_get_network_object(multi_client_lookup_ref_obj_net_sig());
 	if (ref_objp == nullptr || ref_objp->type != OBJ_SHIP) {
 		mprintf(("Unable to get accurate reference object for non-homing packet, because %s\n", (ref_objp == nullptr) ? "it was null." : "it was not a ship!"));
-		if (!secondary) {
-			send_NEW_primary_fired_packet(shipp, banks_or_number_of_missiles_fired);
-		}
-		return;
+		ref_objp = nullptr;
+	}
+
+	// We need the time elapsed, so send the last frame we got from the server and how much time has happened since
+	// then.
+	int last_received_frame = multi_client_lookup_frame_idx();
+	auto time_elapsed =
+		static_cast<ushort>(Multi_Timing_Info.get_current_time() - multi_client_lookup_frame_timestamp());
+
+	ushort ref_sig = 0;
+	float distance = 0.0f;
+	vec3d ref_to_ship_vec = vmd_zero_vector;
+	angles adjustment_angles = vmd_zero_angles, player_ship_angles = vmd_zero_angles;
+
+	if (ref_objp != nullptr) {
+		ref_sig = ref_objp->net_signature;
+
+		// Save the transposed matrix so that we can optimize and use it twice.
+		matrix ref_ori;
+		vm_copy_transpose(&ref_ori, &ref_objp->orient);
+
+		vec3d temp;
+
+		// Find the vector between the two objects and normalize.
+		distance = vm_vec_normalized_dir(&temp, &objp->pos, &ref_objp->pos);
+
+		// unrotate via transposed matrix. This is an "unrotate", because the matrix has already been transposed.
+		// This finalized the relative position we will send to the server.
+		vm_vec_rotate(&ref_to_ship_vec, &temp, &ref_ori);
+
+		// Save on bandwidth by changing to angles.
+		vm_extract_angles_matrix_alternate(&adjustment_angles, &ref_ori);
+		vm_extract_angles_matrix_alternate(&player_ship_angles, &objp->orient);
 	}
 
 	BUILD_HEADER(LINEAR_WEAPON_FIRED);
 
 	if (secondary) {
 		flags |= NON_HOMING_PACKET_MISSILE;
+
+		const int bank = shipp->weapons.current_secondary_bank;
+		if (bank >= 0 && bank < MAX_SHIP_SECONDARY_BANKS) {
+			flags |= NON_HOMING_PACKET_HAS_BANK | (bank << NON_HOMING_PACKET_BANK_SHIFT);
+		}
+	} else {
+		flags |= pack_primary_banks(shipp, banks_or_number_of_missiles_fired);
 	}
 
 	// Add the shooting object.
 	ADD_USHORT(objp->net_signature);
 	ADD_DATA(flags);
-	ADD_USHORT(ref_objp->net_signature);
-
-	// We need the time elpased, so send the last frame we got from the server and how much time has happened since then.
-	int last_received_frame = multi_client_lookup_frame_idx();
-	auto time_elapsed = static_cast<ushort>(Multi_Timing_Info.get_current_time() - multi_client_lookup_frame_timestamp());
-
+	ADD_USHORT(ref_sig);
 	ADD_INT(last_received_frame);
 	ADD_USHORT(time_elapsed);
-
-	// Save the transposed matrix so that we can optimize and use it twice.
-	matrix ref_ori;
-	vm_copy_transpose(&ref_ori, &ref_objp->orient);
-
-	vec3d ref_to_ship_vec, temp;
-
-	// Find the vector between the two objects and normalize.
-	float distance = vm_vec_normalized_dir(&temp, &objp->pos, &ref_objp->pos);
-
 	ADD_FLOAT(distance);
-
-	// unrotate via transposed matrix. This is an "unrotate", because the matrix has already been transposed.  
-	// This finalized the relative position we will send to the server. 
-	vm_vec_rotate(&ref_to_ship_vec, &temp, &ref_ori );
 	ADD_VECTOR(ref_to_ship_vec);
-
-	angles adjustment_angles, player_ship_angles;
-
-	// Save on bandwidth by changing to angles.
-	vm_extract_angles_matrix_alternate(&adjustment_angles, &ref_ori);
-	vm_extract_angles_matrix_alternate(&player_ship_angles, &objp->orient);
-	
 	ADD_FLOAT(adjustment_angles.b);
 	ADD_FLOAT(adjustment_angles.h);
 	ADD_FLOAT(adjustment_angles.p);
@@ -8038,9 +8073,15 @@ void process_non_homing_fired_packet(ubyte* data, header* hinfo)
 	// find the object this fired packet is operating on
 	objp = multi_get_network_object(shooter_sig);
 
+	int secondary_bank = -1;
 	if (flags & NON_HOMING_PACKET_MISSILE) {
 		secondary = true;
+		if (flags & NON_HOMING_PACKET_HAS_BANK) {
+			secondary_bank = (flags >> NON_HOMING_PACKET_BANK_SHIFT) & 3;
+		}
 	}
+	const int primary_banks = (flags >> NON_HOMING_PACKET_PRIMARY_BANKS_SHIFT) & NON_HOMING_PACKET_PRIMARY_BANKS_MASK;
+	const bool primary_linked = (flags & NON_HOMING_PACKET_PRIMARY_LINKED) != 0;
 
 	ushort time_elapsed;
 	ushort target_ref;
@@ -8087,12 +8128,10 @@ void process_non_homing_fired_packet(ubyte* data, header* hinfo)
 		}
 
 		if (secondary) {
-			// if this is a rollback shot from a dumbfire secondary, we have to mark this as a 
-			// rollback shot so the client doesn't get an extra shot.
-			ship_fire_secondary(objp, 0, true);
+			ship_fire_secondary_from_packet(objp, false, secondary_bank);
 		}
 		else {
-			ship_fire_primary(objp, 1);
+			fire_primary_banks(objp, flags);
 		}
 		return;
 	}
@@ -8136,18 +8175,16 @@ void process_non_homing_fired_packet(ubyte* data, header* hinfo)
 		// Now multiply the two matrices to find the orientation of the firing ship.
 		matrix new_player_ori;
 		vm_matrix_x_matrix(&new_player_ori, &old_player_ori, &temp_ori);
-		multi_ship_record_add_rollback_shot(objp, &new_player_pos, &new_player_ori, frame, secondary);
+		multi_ship_record_add_rollback_shot(objp, &new_player_pos, &new_player_ori, frame, secondary, secondary_bank, primary_banks, primary_linked);
 
 	}	// if the new way fails for some reason, use the old way.
 	else {
 		nprintf(("Network", "Rollback was not performed because the frame sent by the client is either too old or invalid.. Using the old system.\n"));
 		if (secondary) {
-			// if this is a rollback shot from a dumbfire secondary, we have to mark this as a 
-			// rollback shot so the client doesn't get an extra missile for free.
-			ship_fire_secondary(objp, 0, true);
+			ship_fire_secondary_from_packet(objp, false, secondary_bank);
 		}
 		else {
-			ship_fire_primary(objp, 1);
+			fire_primary_banks(objp, flags);
 		}
 	}
 }

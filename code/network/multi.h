@@ -88,6 +88,7 @@ class player;
 //                          to joiners
 //              12/16/2026 - Added the first debris signature after each ship in destroy-instantly-with-debris sexp
 //                          packets
+//              12/17/2026 - Added the secondary bank to client control flags and non-homing fired packets
 //              12/19/2026 - The signatures a weapon reserves for its children are counted from its final spawn list
 //                          and lifetime, so a weapon whose later table entry uses +override or changes its lifetime
 //                          or spawn delay reserves a different number, and can land on the other side of the
@@ -97,6 +98,8 @@ class player;
 //                          detonation, pierce detonations and each interval batch have their own), seed their spread
 //                          from the slot, and the 300-child loadout limit counts those slots, whatever the spawn delay;
 //                          a weapon already marked dead spawns no second set of children
+//              12/22/2026 - Primary fire packets carry the banks that fired and the link state, one byte more in the
+//                          server's, which older clients misread; object updates carry the third primary bank
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64
@@ -224,7 +227,7 @@ class player;
 #define OPTIONS_UPDATE				0x28		// options (netgame or local) update packet
 #define CLIENT_UPDATE				0x29		// sent from server to client periodically to update important info (pause status, etc)
 #define CD_VERIFY						0x2A		// cd verification update
-#define PRIMARY_FIRED_NEW			0x2B		// For ships on the server, and client-side firing on LINEAR_WEAPON_FIRED fail
+#define PRIMARY_FIRED_NEW			0x2B		// For ships on the server; older clients also send it when they have no reference ship
 #define COUNTERMEASURE_NEW			0x2C		// for client-side firing
 #define EVENT_UPDATE					0x2D		// event change
 #define LINEAR_WEAPON_FIRED			0x2E		//  Cyborg17 - for firing of non-homing weapons from the player on a client to send to the server

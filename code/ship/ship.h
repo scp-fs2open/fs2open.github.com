@@ -1855,11 +1855,21 @@ extern void ship_actually_depart(int shipnum, int method = SHIP_DEPARTED_WARP);
 
 extern bool in_autoaim_fov(ship *shipp, int bank_to_fire, object *obj);
 extern int ship_stop_fire_primary(object * obj);
-extern int ship_fire_primary(object * objp, int force = 0, bool rollback_shot = false);
+// bank_mask has a bit for each primary bank that may fire
+extern int ship_fire_primary(object * objp, int force = 0, bool rollback_shot = false, int bank_mask = -1);
+// Fires a primary that another machine says a ship already fired, whatever the cooldown here.
+// banks_fired has a bit for each bank it fired, or is 0 if it didn't say, which fires what is selected here.
+// linked is whether its primaries were linked.
+extern int ship_fire_primary_from_packet(object* objp, bool rollback_shot, int banks_fired, bool linked);
 extern vec3d ship_get_external_model_fp_offset(external_weapon_state *ext, const weapon_info *wip, const polymodel *weapon_model, const w_bank *ship_bank, int slot, bool advance_counter, int sub_shot = 0);
 extern void ship_get_weapon_model_slot_transform(const w_bank *bank, int slot, float reload_slide_back, vec3d *outpnt, matrix *outorient);
 extern int ship_get_external_weapon_model_instance(ship_weapon *swp, int bank, int display_model_num);
-extern int ship_fire_secondary(object * objp, int allow_swarm = 0, bool rollback_shot = false );
+extern int ship_fire_secondary(object * objp, int allow_swarm = 0, bool rollback_shot = false, bool detonate_only = false );
+// Fires a dumbfire secondary on the server for a client that says it already fired one, whatever the server's cooldown.
+// bank is the bank the client fired from, or -1 to use the server's current one.  Returns the number of missiles fired.
+extern int ship_fire_secondary_from_packet(object* objp, bool rollback_shot, int bank);
+// true when the bank holds a secondary that isn't homing, swarm or corkscrew: the ones the server fires from fire packets
+extern bool ship_secondary_is_plain_dumbfire(const ship_weapon* swp, int bank);
 extern bool ship_secondary_bank_can_dual_fire(const ship *shipp, int bank);
 bool ship_start_secondary_fire(object* objp);
 bool ship_stop_secondary_fire(object* objp);
