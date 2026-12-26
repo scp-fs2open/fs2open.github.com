@@ -990,10 +990,14 @@ void MissionEventsDialog::on_msgMoveBottomBtn_clicked()
 	updateMessageUi();
 }
 
-void MissionEventsDialog::on_messageName_textChanged(const QString& text)
+void MissionEventsDialog::on_messageName_editingFinished()
 {
-	SCP_string name = text.toUtf8().constData();
+	const SCP_string name = ui->messageName->text().toUtf8().constData();
+
+	// the old name goes back first, because a refusal's message box takes the focus and would check the refused name again
+	ui->messageName->setText(QString::fromStdString(_model->getMessageName()));
 	_model->setMessageName(name);
+	ui->messageName->setText(QString::fromStdString(_model->getMessageName()));
 
 	rebuildMessageList();
 }

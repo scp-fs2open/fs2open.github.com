@@ -1180,7 +1180,7 @@ void MissionEventsDialogModel::setMessageName(const SCP_string& name)
 
 	auto cut_name = SCP_truncate_copy(name, sizeof(msg.name) - 1);
 
-	if (!checkMessageNameConflict(cut_name)) {
+	if (cut_name != msg.name && !checkMessageNameConflict(cut_name)) {
 		strcpy_s(msg.name, cut_name.c_str());
 		set_modified();
 	}
