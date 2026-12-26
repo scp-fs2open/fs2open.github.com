@@ -102,6 +102,7 @@ struct rollback_unsimulated_shots {
 	vec3d pos;				// the relative position calculated from the non-homing packet.
 	matrix orient;			// the relative orientation from the non-homing packet.
 	bool secondary_shot;	// is this a dumbfire missile shot?
+	int secondary_bank;		// the bank the client fired it from, or -1 if the packet didn't say
 };
 
 // our main struct for keeping track of all interpolation and oo packet info.
@@ -610,7 +611,8 @@ void multi_oo_remove_colliders()
 }
 
 // This stores the information we got from the client to create later.
-void multi_ship_record_add_rollback_shot(object* pobjp, vec3d* pos, matrix* orient, int frame, bool secondary) 
+void multi_ship_record_add_rollback_shot(object* pobjp, vec3d* pos, matrix* orient, int frame, bool secondary,
+	int secondary_bank)
 {
 	Oo_info.rollback_mode = true;
 
@@ -619,6 +621,7 @@ void multi_ship_record_add_rollback_shot(object* pobjp, vec3d* pos, matrix* orie
 	new_shot.pos = *pos;
 	new_shot.orient = *orient;
 	new_shot.secondary_shot = secondary;
+	new_shot.secondary_bank = secondary_bank;
 
 	Oo_info.rollback_shots_to_be_fired[frame].push_back(new_shot);	
 }
@@ -758,7 +761,7 @@ void multi_oo_fire_rollback_shots(int frame_idx)
 		rollback_shot.shooterp->orient = rollback_shot.orient;
 
 		if (rollback_shot.secondary_shot) {
-			ship_fire_secondary(rollback_shot.shooterp, 1, true);
+			ship_fire_secondary_from_packet(rollback_shot.shooterp, true, rollback_shot.secondary_bank);
 		}
 		else {
 			ship_fire_primary(rollback_shot.shooterp, 1, true);
@@ -1155,6 +1158,11 @@ int multi_oo_pack_client_data(ubyte *data, ship* shipp)
 		// linked or not
 		if(Player_ship->flags[Ship::Ship_Flags::Primary_linked]){
 			out_flags |= OOC_PRIMARY_LINKED;
+		}
+
+		const int secondary_bank = Player_ship->weapons.current_secondary_bank;
+		if (secondary_bank > 0 && secondary_bank < MAX_SHIP_SECONDARY_BANKS) {
+			out_flags |= static_cast<ubyte>(secondary_bank << OOC_SECONDARY_BANK_SHIFT);
 		}
 	}
 
@@ -1673,6 +1681,19 @@ int multi_oo_unpack_client_data(net_player* pl, ubyte* data, bool keep_data)
 			shipp->flags.remove(Ship::Ship_Flags::Primary_linked);
 			if (in_flags & OOC_PRIMARY_LINKED) {
 				shipp->flags.set(Ship::Ship_Flags::Primary_linked);
+			}
+
+			// the server fires homing secondaries from these flags, so it must be on the client's bank
+			const int secondary_bank = (in_flags & OOC_SECONDARY_BANK_MASK) >> OOC_SECONDARY_BANK_SHIFT;
+			auto& swp = shipp->weapons;
+			// but don't follow it back to a bank the server has emptied, since its flags are a round trip old
+			if (secondary_bank < swp.num_secondary_banks && secondary_bank != swp.current_secondary_bank
+				&& ship_secondary_has_ammo(&swp, secondary_bank)) {
+				swp.current_secondary_bank = secondary_bank;
+				// as after a bank cycle: a press carried over from the old bank must not fire the new one
+				if (timestamp_elapsed(swp.next_secondary_fire_stamp[secondary_bank])) {
+					swp.next_secondary_fire_stamp[secondary_bank] = timestamp(BANK_SWITCH_DELAY);
+				}
 			}
 		}
 
