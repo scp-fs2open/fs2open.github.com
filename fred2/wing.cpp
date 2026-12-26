@@ -396,8 +396,14 @@ void remove_ship_from_wing(int ship, int min) {
 	char buf[256];
 	int i, wing, end, obj;
 
-	// first, so that the ship that moves into this slot below doesn't share its name with this one
-	sprintf(buf, "%s %d", Ship_info[Ships[ship].ship_info_index].name, ship);
+	// the rename comes first and picks a free name, because everything that refers to a ship goes by its name and would
+	// be mixed up while two ships share one
+	int number = ship;
+	int other;
+	do {
+		snprintf(buf, NAME_LENGTH, "%.*s %d", NAME_LENGTH - 8, Ship_info[Ships[ship].ship_info_index].name, number++);
+		other = ship_name_lookup(buf, 1);
+	} while (other >= 0 && other != ship);
 	rename_ship(ship, buf);
 
 	wing = Ships[ship].wingnum;

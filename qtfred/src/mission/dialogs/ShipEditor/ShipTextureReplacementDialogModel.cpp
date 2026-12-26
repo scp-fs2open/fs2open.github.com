@@ -470,7 +470,7 @@ SCP_string ShipTextureReplacementDialogModel::getSubTypeFile(size_t index, const
 	const SCP_string& name = _currentTextures[index].at(type);
 	const auto loaded = _loadedWithoutSuffix[index].find(type);
 
-	if (lcase_equal(name, "invisible") || (loaded != _loadedWithoutSuffix[index].end() && loaded->second == name)) {
+	if (name == "invisible" || (loaded != _loadedWithoutSuffix[index].end() && loaded->second == name)) {
 		return name;
 	}
 	return name + "-" + type;

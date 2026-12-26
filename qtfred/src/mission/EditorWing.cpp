@@ -329,8 +329,14 @@ void Editor::remove_ship_from_wing(int ship, int min)
 	char buf[256];
 	int i, wing, end, obj;
 
-	// first, so that the ship that moves into this slot below doesn't share its name with this one
-	sprintf(buf, "%s %d", Ship_info[Ships[ship].ship_info_index].name, ship);
+	// the rename comes first and picks a free name, because everything that refers to a ship goes by its name and would
+	// be mixed up while two ships share one
+	int number = ship;
+	int other;
+	do {
+		snprintf(buf, NAME_LENGTH, "%.*s %d", NAME_LENGTH - 8, Ship_info[Ships[ship].ship_info_index].name, number++);
+		other = ship_name_lookup(buf, 1);
+	} while (other >= 0 && other != ship);
 	rename_ship(ship, buf);
 
 	wing = Ships[ship].wingnum;
@@ -538,6 +544,13 @@ bool Editor::rename_wing(int wing, const SCP_string& new_name, bool rename_membe
 		Wings[wing].flags.remove(Ship::Wing_Flags::Has_display_name);
 	}
 
+	update_sexp_references(old_name, Wings[wing].name);
+	ai_update_goal_references(sexp_ref_type::WING, old_name, Wings[wing].name);
+	const int reinforcement = find_item_with_string(Reinforcements, &reinforcements::name, old_name);
+	if (reinforcement >= 0) {
+		strcpy_s(Reinforcements[reinforcement].name, Wings[wing].name);
+	}
+
 	if (rename_members) {
 		for (int i = 0; i < Wings[wing].wave_count; ++i) {
 			const int ship_idx = Wings[wing].ship_index[i];
@@ -551,12 +564,6 @@ bool Editor::rename_wing(int wing, const SCP_string& new_name, bool rename_membe
 		}
 	}
 
-	update_sexp_references(old_name, Wings[wing].name);
-	ai_update_goal_references(sexp_ref_type::WING, old_name, Wings[wing].name);
-	const int reinforcement = find_item_with_string(Reinforcements, &reinforcements::name, old_name);
-	if (reinforcement >= 0) {
-		strcpy_s(Reinforcements[reinforcement].name, Wings[wing].name);
-	}
 	update_custom_wing_indexes();
 
 	missionChanged();
