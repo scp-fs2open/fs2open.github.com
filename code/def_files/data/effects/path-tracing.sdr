@@ -204,33 +204,60 @@ vec3 ptSampleBrdf(PtMaterial material, vec3 view, vec3 random, float a2)
 
 float ptSchlickWeight(float cosine)
 {
-	return pow(1.0 - clamp(cosine, 0.0, 1.0), 5.0);
+	float x = 1.0 - clamp(cosine, 0.0, 1.0);
+	float square = x * x;
+	return square * square * x;
+}
+
+// The parts of the BRDF that are the same for all lights
+struct PtBrdf {
+	vec3 view;
+	float a2;
+	float viewMasking;
+	float edge;
+	vec3 specular;
+	vec3 specularRange;
+	vec3 diffuse;
+};
+
+PtBrdf ptGetBrdf(PtMaterial material, vec3 view)
+{
+	PtBrdf brdf;
+	brdf.view = view;
+	brdf.a2 = ptAlphaSquared(material.roughness);
+	brdf.viewMasking = sqrt(brdf.a2 + (1.0 - brdf.a2) * view.z * view.z);
+	brdf.edge = material.fresnel * (1.0 - material.roughness * material.roughness);
+	brdf.specular = material.specular;
+	brdf.specularRange = (1.0 - material.specular) * material.fresnel;
+	vec3 transmission = 1.0 - material.specular;
+	brdf.diffuse = transmission * transmission * material.diffuse *
+		((1.0 - brdf.edge * ptSchlickWeight(view.z)) / PI);
+	return brdf;
 }
 
 // The BRDF of the path tracer, multiplied by the cosine. ComputeGGX() loses most of the light of smooth metals at flat
 // angles. This function uses the masking that agrees with the GGX distribution (Heitz 2014).
 // The diffuse part is weaker where the surface reflects more, so that the sum does not exceed the incoming light. The
 // largest calculated sum is 1.007. Without Fresnel data, the diffuse part is that of ComputeGGX().
-void ptEvalPathBrdfParts(PtMaterial material, vec3 view, vec3 light, out vec3 diffuse, out vec3 specular)
+void ptEvalPathBrdfParts(PtBrdf brdf, vec3 light, out vec3 diffuse, out vec3 specular)
 {
 	diffuse = vec3(0.0);
 	specular = vec3(0.0);
 	if (light.z <= 0.0) {
 		return;
 	}
-	vec3 h = normalize(view + light);
-	float a2 = ptAlphaSquared(material.roughness);
-	vec3 fresnel =
-		material.specular + (1.0 - material.specular) * material.fresnel * ptSchlickWeight(dot(h, view));
+	vec3 h = normalize(brdf.view + light);
+	vec3 fresnel = brdf.specular + brdf.specularRange * ptSchlickWeight(dot(h, brdf.view));
 	// The cosines of the masking and of the denominator cancel
-	float visibility = 0.5 / (light.z * sqrt(a2 + (1.0 - a2) * view.z * view.z) +
-		view.z * sqrt(a2 + (1.0 - a2) * light.z * light.z));
-	specular = fresnel * (ptGgxDistribution(h, a2) * visibility * light.z);
+	float visibility = 0.5 / (light.z * brdf.viewMasking +
+		brdf.view.z * sqrt(brdf.a2 + (1.0 - brdf.a2) * light.z * light.z));
+	specular = fresnel * (ptGgxDistribution(h, brdf.a2) * visibility * light.z);
+	diffuse = brdf.diffuse * ((1.0 - brdf.edge * ptSchlickWeight(light.z)) * light.z);
+}
 
-	float edge = material.fresnel * (1.0 - material.roughness * material.roughness);
-	vec3 transmission = 1.0 - material.specular;
-	diffuse = transmission * transmission * material.diffuse *
-		((1.0 - edge * ptSchlickWeight(view.z)) * (1.0 - edge * ptSchlickWeight(light.z)) * light.z / PI);
+void ptEvalPathBrdfParts(PtMaterial material, vec3 view, vec3 light, out vec3 diffuse, out vec3 specular)
+{
+	ptEvalPathBrdfParts(ptGetBrdf(material, view), light, diffuse, specular);
 }
 
 vec3 ptEvalPathBrdf(PtMaterial material, vec3 view, vec3 light)
@@ -249,60 +276,81 @@ vec2 ptDisc(vec2 random)
 	return sqrt(random.x) * vec2(cos(angle), sin(angle));
 }
 
-// Selects a random point of the light. The mean brightness is that of the raster light without a size, at the closest
-// point of the light.
-PtLightSample ptSampleLight(RtLight light, vec3 position, vec2 random)
+// The brightness of a light without its color. This is the brightness of the raster light without a size, at the closest
+// point of the light. The result is 0 if the light cannot reach the position.
+float ptLightIntensity(RtLight light, vec3 position)
 {
-	PtLightSample result;
-	result.intensity = 0.0;
 	if (light.type == LT_DIRECTIONAL) {
-		// The source radius is the tangent of the angular radius
-		result.direction =
-			normalize(light.position + ptBasis(light.position) * vec3(light.sourceRadius * ptDisc(random), 0.0));
-		result.distance = 1e6;
-		result.intensity = 1.0;
-		return result;
+		return 1.0;
 	}
 
 	vec3 toLight = light.position - position;
-	vec3 toSample = toLight;
-	float reach = light.radius + (light.type == LT_TUBE ? length(light.axis) : 0.0);
-	if (dot(toLight, toLight) >= reach * reach) {
-		return result;
-	}
 	if (light.type == LT_TUBE) {
-		float len = max(length(light.axis), 1e-6);
-		vec3 axis = light.axis / len;
-		float closest = -dot(toLight, axis);
-		float height = max(length(toLight + axis * closest), 1e-4);
-		// Equal angles, as for a light that becomes weaker with the square of the distance
-		float angle = mix(atan(-closest, height), atan(len - closest, height), random.x);
-		toSample = toLight + axis * clamp(closest + height * tan(angle), 0.0, len);
-		toLight += axis * clamp(closest, 0.0, len);
-		random.x = fract(random.x * 4096.0);
+		float squaredLength = max(dot(light.axis, light.axis), 1e-12);
+		toLight += light.axis * clamp(-dot(toLight, light.axis) / squaredLength, 0.0, 1.0);
 	}
-
-	float centerDistance = length(toLight);
-	if (centerDistance >= light.radius) {
-		return result;
+	float squaredDistance = dot(toLight, toLight);
+	if (squaredDistance >= light.radius * light.radius) {
+		return 0.0;
 	}
-	float falloff = 1.0 - sqrt(centerDistance / light.radius);
+	float distance = sqrt(squaredDistance);
+	float falloff = 1.0 - sqrt(distance / light.radius);
 	if (light.type == LT_CONE) {
-		float cosine = dot(-toLight / max(centerDistance, 1e-6), light.axis);
+		float cosine = dot(-toLight / max(distance, 1e-6), light.axis);
 		if ((light.flags & RT_LIGHT_DUAL_CONE) != 0u) {
 			cosine = abs(cosine);
 		}
 		if (cosine < light.coneAngle) {
-			return result;
+			return 0.0;
 		}
 		falloff *= smoothstep(light.coneAngle, light.coneInnerAngle, cosine);
 	}
+	return falloff * falloff;
+}
 
+// The vector to a point on the center line of a local light. The random value selects the point of a tube.
+vec3 ptLightCenter(RtLight light, vec3 position, float random)
+{
+	vec3 toLight = light.position - position;
+	if (light.type != LT_TUBE) {
+		return toLight;
+	}
+	float len = max(length(light.axis), 1e-6);
+	vec3 axis = light.axis / len;
+	float closest = -dot(toLight, axis);
+	float height = max(length(toLight + axis * closest), 1e-4);
+	// Equal angles, as for a light that becomes weaker with the square of the distance
+	float angle = mix(atan(-closest, height), atan(len - closest, height), random);
+	return toLight + axis * clamp(closest + height * tan(angle), 0.0, len);
+}
+
+// The unit direction to a random point of the light, and the distance to it
+vec3 ptSampleLightPoint(RtLight light, vec3 position, vec2 random, out float distance)
+{
+	if (light.type == LT_DIRECTIONAL) {
+		// The source radius is the tangent of the angular radius
+		distance = 1e6;
+		return normalize(light.position + ptBasis(light.position) * vec3(light.sourceRadius * ptDisc(random), 0.0));
+	}
+
+	vec3 toSample = ptLightCenter(light, position, random.x);
+	if (light.type == LT_TUBE) {
+		random.x = fract(random.x * 4096.0);
+	}
 	vec3 direction = toSample / max(length(toSample), 1e-6);
 	toSample += ptBasis(direction) * vec3(light.sourceRadius * ptDisc(random), 0.0);
-	result.distance = length(toSample);
-	result.direction = toSample / max(result.distance, 1e-6);
-	result.intensity = falloff * falloff;
+	distance = length(toSample);
+	return toSample / max(distance, 1e-6);
+}
+
+// Selects a random point of the light
+PtLightSample ptSampleLight(RtLight light, vec3 position, vec2 random)
+{
+	PtLightSample result;
+	result.intensity = ptLightIntensity(light, position);
+	if (result.intensity > 0.0) {
+		result.direction = ptSampleLightPoint(light, position, random, result.distance);
+	}
 	return result;
 }
 
