@@ -376,8 +376,6 @@ static bool show_fps_default = (Show_framerate != 0);
 static void parse_show_fps_func()
 {
 	stuff_boolean(&show_fps_default);
-	// An enforced option is never loaded, so the table value has to reach the variable here
-	Show_framerate = show_fps_default ? 1 : 0;
 }
 
 // coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton

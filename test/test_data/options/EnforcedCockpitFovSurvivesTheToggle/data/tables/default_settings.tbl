@@ -1,0 +1,7 @@
+#DEFAULT SETTINGS
+
+$Option Key: Graphics.CockpitFOV
++Value: 0.625
++Enforce
+
+#END

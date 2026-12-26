@@ -101,8 +101,6 @@ static void lock_option_if_mod_set_everywhere(const char* key, const GaugeSettin
 static void parse_orb_radar_func()
 {
 	stuff_boolean(&orb_radar_default);
-	// An enforced option is never loaded, so the table value has to reach the variable here
-	Cmdline_orb_radar = orb_radar_default ? 1 : 0;
 }
 
 static auto OrbRadarOption __UNUSED = options::OptionBuilder<bool>("HUD.OrbRadar",
@@ -121,7 +119,6 @@ static bool dual_scan_lines_default = false;
 static void parse_dual_scan_lines_func()
 {
 	stuff_boolean(&dual_scan_lines_default);
-	Cmdline_dualscanlines = dual_scan_lines_default ? 1 : 0;
 }
 
 static auto DualScanLinesOption __UNUSED = options::OptionBuilder<bool>("HUD.DualScanLines",
@@ -141,7 +138,6 @@ static bool rearm_timer_default = false;
 static void parse_rearm_timer_func()
 {
 	stuff_boolean(&rearm_timer_default);
-	Cmdline_rearm_timer = rearm_timer_default ? 1 : 0;
 }
 
 static auto RearmTimerOption __UNUSED = options::OptionBuilder<bool>("HUD.RearmTimer",
