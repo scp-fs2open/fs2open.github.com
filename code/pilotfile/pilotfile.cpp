@@ -13,6 +13,7 @@ pilotfile::pilotfile()
 	m_have_info = false;
 
 	m_data_invalid = false;
+	m_unsaved_cutscenes = false;
 
 	m_size_offset = 0;
 

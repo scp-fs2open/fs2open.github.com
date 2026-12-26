@@ -686,6 +686,10 @@ int mission_campaign_load(const char* filename, const char* full_path, player* p
 				Pilot.save_savefile();
 			}
 		}
+		// a movie which played after the last save, such as at the end of the campaign, may have unlocked a cutscene
+		else if ( Pilot.has_unsaved_cutscenes() ) {
+			Pilot.save_savefile();
+		}
 	}
 
 	// all is good here, move along

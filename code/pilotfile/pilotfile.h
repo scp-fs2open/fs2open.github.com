@@ -135,6 +135,12 @@ class pilotfile {
 			return m_data_invalid;
 		}
 
+		// whether the last CSG load kept cutscene unlocks which that file doesn't have yet
+		bool has_unsaved_cutscenes() const
+		{
+			return m_unsaved_cutscenes;
+		}
+
 	private:
 		// --------------------------------------------------------------------
 		// info shared between PLR and CSG ...
@@ -153,6 +159,8 @@ class pilotfile {
 
 		// set in case data appears wrong, so we can avoid loading/saving campaign savefile
 		bool m_data_invalid;
+
+		bool m_unsaved_cutscenes;
 
 		// overall content list, can include reference to more than current
 		// mod/campaign provides
