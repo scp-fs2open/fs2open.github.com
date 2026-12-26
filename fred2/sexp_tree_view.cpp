@@ -47,6 +47,8 @@ BEGIN_MESSAGE_MAP(sexp_tree_view, CTreeCtrl)
 	ON_WM_LBUTTONDOWN()
 	ON_WM_CHAR()
 	ON_NOTIFY_REFLECT(TVN_KEYDOWN, OnKeyDown)
+	ON_NOTIFY_REFLECT(TVN_DELETEITEM, OnDeleteItem)
+	ON_WM_DESTROY()
 	//}}AFX_MSG_MAP
 END_MESSAGE_MAP()
 
@@ -175,7 +177,32 @@ void sexp_tree_view::reset_handles()
 BOOL sexp_tree_view::DeleteAllItems()
 {
 	reset_handles();
-	return CTreeCtrl::DeleteAllItems();
+	// every handle is already null, so the per-item notifications have nothing to search for
+	m_deleting_all = true;
+	const BOOL result = CTreeCtrl::DeleteAllItems();
+	m_deleting_all = false;
+	return result;
+}
+
+// the window still holds its items here, and clearing them first spares a node search per item
+void sexp_tree_view::OnDestroy()
+{
+	DeleteAllItems();
+	CTreeCtrl::OnDestroy();
+}
+
+// the control sends this for every deleted item, so no node keeps a freed handle
+void sexp_tree_view::OnDeleteItem(NMHDR* pNMHDR, LRESULT* pResult)
+{
+	*pResult = 0;
+	if (m_deleting_all) {
+		return;
+	}
+
+	// item data belongs to the dialogs, so the node is found by its handle
+	const int node = get_node(reinterpret_cast<NMTREEVIEW*>(pNMHDR)->itemOld.hItem);
+	if (node >= 0)
+		tree_nodes[node].handle = nullptr;
 }
 
 // initializes and creates a tree from a given sexp startpoint.
@@ -243,14 +270,7 @@ void sexp_tree_view::setup_selected(HTREEITEM h)
 void sexp_tree_view::update_item(HTREEITEM h)
 {
 	item_handle = h;
-	item_index = -1;
-
-	for (int i = 0; i < static_cast<int>(tree_nodes.size()); ++i) {
-		if (tree_nodes[i].handle == h) {
-			item_index = i;
-			break;
-		}
-	}
+	item_index = get_node(h);
 }
 
 // handler for right mouse button clicks.
@@ -1694,6 +1714,10 @@ HTREEITEM sexp_tree_view::handle(int node) const
 // Returns the tree_nodes[] index for the node matching handle h, or -1 if not found.
 int sexp_tree_view::get_node(HTREEITEM h) const
 {
+	// nodes that aren't on screen have a null handle, so a null item must not match them
+	if (h == nullptr) {
+		return -1;
+	}
 	for (int i = 0; i < static_cast<int>(tree_nodes.size()); i++) {
 		if (tree_nodes[i].handle == h)
 			return i;
@@ -1710,19 +1734,9 @@ const char *sexp_tree_view::help(int code)
 // get type of item clicked on
 int sexp_tree_view::get_type(HTREEITEM h) const
 {
-	uint i;
-
-	// get index into sexp_tree_view 
-	for (i=0; i<tree_nodes.size(); i++)
-		if (tree_nodes[i].handle == h)
-			break;
-
-	if ( (i >= tree_nodes.size()) ) {
-		// Int3();	// This would be the root of the tree  -- ie, event name
-		return -1;
-	}
-
-	return tree_nodes[i].type;
+	// no node means the root of the tree, i.e. the event name
+	const int i = get_node(h);
+	return (i < 0) ? -1 : tree_nodes[i].type;
 }
 
 
@@ -1750,13 +1764,7 @@ void sexp_tree_view::update_help(HTREEITEM h)
 		return;
 
 	// Find node index from handle
-	int node_index = -1;
-	for (int i = 0; i < static_cast<int>(tree_nodes.size()); i++) {
-		if (tree_nodes[i].handle == h) {
-			node_index = i;
-			break;
-		}
-	}
+	const int node_index = get_node(h);
 
 	// Build annotation comment
 	SCP_string nodeComment;
