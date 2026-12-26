@@ -631,6 +631,15 @@ int apng_ani::_processing_start()
  */
 void apng_ani::_processing_data(ubyte* data, uint size)
 {
+	if (_pngp == nullptr || _infop == nullptr) {
+		return;
+	}
+
+	// libpng jumps back here on an error, so this can't rely on the setjmp in _processing_start
+	if (setjmp(png_jmpbuf(_pngp))) {
+		_apng_failed("couldn't read apng frame data");
+	}
+
 	png_process_data(_pngp, _infop, data, size);
 }
 
@@ -1031,7 +1040,6 @@ void apng_ani::_apng_failed(const char* msg)
 	current_frame = 0;
 	plays = 0;
 	anim_time = 0.0f;
-	_cleanup_resources();
 
 	SCP_string error_msg = "(file ";
 	error_msg += _filename;
@@ -1076,7 +1084,14 @@ apng_ani::apng_ani(const char* filename, bool cache)
 	, _got_IDAT(false)
 	, _cache(cache)
 {
-	load_header();
+	try {
+		load_header();
+	}
+	catch (const ApngException&) {
+		// the destructor doesn't run when a constructor throws
+		_cleanup_resources();
+		throw;
+	}
 }
 
 apng_ani::~apng_ani()
