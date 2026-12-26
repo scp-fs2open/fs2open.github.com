@@ -2217,7 +2217,8 @@ int drop_icon_on_slot(int bank_num)
 		return 0;
 	}
 
-	if ( !wl_carried_icon_moved() ) {
+	// released over the bank it was picked up from: a click, not a drop onto itself
+	if ( !wl_carried_icon_moved() || Carried_wl_icon.from_bank == bank_num ) {
 		wl_reset_carried_icon();
 		return 0;
 	}
@@ -2229,7 +2230,7 @@ int drop_icon_on_slot(int bank_num)
 // ----------------------------------------------------------------
 // maybe_drop_icon_on_slot()
 //
-void maybe_drop_icon_on_slot(int bank_num)
+int maybe_drop_icon_on_slot(int bank_num)
 {
 	int dropped=0;
 	if ( !mouse_down(MOUSE_LEFT_BUTTON) ) {
@@ -2240,6 +2241,7 @@ void maybe_drop_icon_on_slot(int bank_num)
 			wl_reset_carried_icon();
 		}
 	}
+	return dropped;
 }		
 
 // ---------------------------------------------------------------------------------
@@ -2290,14 +2292,7 @@ int do_mouse_over_ship_weapon(int index)
 			pick_from_ship_slot(index);
 		}
 	} else {
-		int was_carried = wl_icon_being_carried();
-		maybe_drop_icon_on_slot(index);
-		if ( was_carried && !wl_icon_being_carried() ) {
-			mouse_get_pos_unscaled( &mx, &my );
-			if ( Carried_wl_icon.from_x != mx || Carried_wl_icon.from_y != my) {
-				dropped_on_slot = 1;
-			}
-		}
+		dropped_on_slot = maybe_drop_icon_on_slot(index);
 	}
 
 	// set Hot_weapon_bank if a droppable icon is being held over a slot that
