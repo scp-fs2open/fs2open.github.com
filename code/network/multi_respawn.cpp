@@ -256,7 +256,8 @@ void multi_respawn_handle_invul_players()
 	int idx;
 	object *objp;
 	for(idx=0;idx<MAX_PLAYERS;idx++){
-		if(MULTI_CONNECTED(Net_players[idx]) && (Objects[Net_players[idx].m_player->objnum].flags[Object::Object_Flags::Invulnerable])){	
+		if(MULTI_CONNECTED(Net_players[idx]) && (Net_players[idx].m_player->objnum >= 0)
+			&& (Objects[Net_players[idx].m_player->objnum].flags[Object::Object_Flags::Invulnerable])){	
 			// make him normal (_non_ invulnerable) on either of 2 conditions :
 			// 1.) More than 5 seconds have passed
 			// 2.) He's fired either a primary or a secondary weapon
