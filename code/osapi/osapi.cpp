@@ -15,6 +15,7 @@
 #include "graphics/2d.h"
 #include "graphics/openxr.h"
 #include "io/joy_ff.h"
+#include "tracing/tracing.h"
 
 #include <fcntl.h>
 #include <utf8.h>
@@ -38,6 +39,12 @@
 #include "utils/finally.h"
 #endif
 
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#elif defined(__linux__)
+#include <unistd.h>
+#endif
+
 namespace
 {
 	const char* ORGANIZATION_NAME = "HardLightProductions";
@@ -49,6 +56,7 @@ namespace
 	SCP_vector<std::unique_ptr<os::Viewport>> viewports;
 	os::Viewport* mainViewPort = nullptr;
 	SDL_Window* mainSDLWindow = nullptr;
+	int activeTextInputRequests = 0;
 
 	SCP_string getPreferencesPath()
 	{
@@ -254,6 +262,7 @@ namespace
 // Windows specific includes
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <psapi.h>
 #include <backends/imgui_impl_sdl3.h>
 
 // go through all windows and try and find the one that matches the search string
@@ -683,6 +692,28 @@ namespace os
 	SDL_Window* getSDLMainWindow() {
 		return mainSDLWindow;
 	}
+	void TextInputRequest::set(bool active)
+	{
+		if (!active && !m_active) {
+			return;
+		}
+
+		if (active != m_active) {
+			m_active = active;
+			activeTextInputRequests += active ? 1 : -1;
+		}
+
+		if (mainSDLWindow == nullptr) {
+			return;
+		}
+
+		// started even if it should be on already, since ImGui and on-screen keyboards can turn it off themselves
+		if (active) {
+			SDL_StartTextInput(mainSDLWindow);
+		} else if (activeTextInputRequests == 0) {
+			SDL_StopTextInput(mainSDLWindow);
+		}
+	}
 	Viewport* getMainViewport() {
 		return mainViewPort;
 	}
@@ -833,18 +864,24 @@ static void handle_sdl_event(const SDL_Event& event) {
 	using namespace os::events;
 
 	bool imgui_processed_this = false;
-	if ((gameseq_get_state() == GS_STATE_LAB) || (gameseq_get_state() == GS_STATE_INGAME_OPTIONS)) {
+	// The profiler overlay is drawn from gr_flip(), so it can be on screen in any state — it
+	// needs input forwarded wherever it is active, not in a fixed list of states.
+	const bool imgui_state = (gameseq_get_state() == GS_STATE_LAB) || (gameseq_get_state() == GS_STATE_INGAME_OPTIONS);
+	if (imgui_state || tracing::frame_profiling_active()) {
 		//In these states, we always need to forward inputs to ImGUI, and depending on the ImGUI state and the input type, we must consume it here instead of passing it to FSO.
 		const SDL_Event imgui_event = scale_imgui_mouse_event(event);
 		ImGui_ImplSDL3_ProcessEvent(&imgui_event);
 
+		// In other states, the game still needs mouse motion and the wheel while the pointer is over
+		// the overlay: mouse flight would stop there, and the wheel can be bound to controls.
 		imgui_processed_this = (ImGui::GetIO().WantCaptureKeyboard &&
 									(event.type == SDL_EventType::SDL_EVENT_KEY_UP ||
 									 event.type == SDL_EventType::SDL_EVENT_KEY_DOWN)) ||
 							   (ImGui::GetIO().WantCaptureMouse &&
 									(event.type == SDL_EventType::SDL_EVENT_MOUSE_BUTTON_UP ||
 				 					 event.type == SDL_EventType::SDL_EVENT_MOUSE_BUTTON_DOWN||
-									 event.type == SDL_EventType::SDL_EVENT_MOUSE_MOTION));
+									 (imgui_state && (event.type == SDL_EventType::SDL_EVENT_MOUSE_MOTION ||
+													  event.type == SDL_EventType::SDL_EVENT_MOUSE_WHEEL))));
 	}
 
 	if (!imgui_processed_this) {
@@ -871,7 +908,10 @@ void os_remove_deferred_cutscene_key_events() {
 	deferred_events.erase(
 		std::remove_if(deferred_events.begin(), deferred_events.end(), [](const SDL_Event &event)
 		{
-			return (event.type == SDL_EVENT_KEY_UP) && (
+			// Remove the whole press: a deferred key-down replayed into the movie would
+			// count as a press during playback, and its live release would then skip.
+			return (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) && (
+				event.key.key == SDLK_ESCAPE ||
 				event.key.key == SDLK_KP_ENTER ||
 				event.key.key == SDLK_RETURN ||
 				event.key.key == SDLK_SPACE
@@ -1104,4 +1144,37 @@ void os_android_touch_overlay_init()
 	os_android_touch_overlay_set_opacity(TouchOverlayOpacityOption->getValue());
 }
 #endif
+
+os_memory_stats os_get_memory_stats()
+{
+	os_memory_stats stats;
+
+#if defined(WIN32)
+	PROCESS_MEMORY_COUNTERS counters;
+	if (GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters))) {
+		stats.valid = true;
+		stats.resident_bytes = counters.WorkingSetSize;
+	}
+#elif defined(__APPLE__)
+	mach_task_basic_info_data_t info;
+	mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
+	if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, reinterpret_cast<task_info_t>(&info), &count) ==
+		KERN_SUCCESS) {
+		stats.valid = true;
+		stats.resident_bytes = info.resident_size;
+	}
+#elif defined(__linux__)
+	// Field 2 of /proc/self/statm is the resident set size, in pages -- see proc(5).
+	if (FILE* statm = fopen("/proc/self/statm", "r")) {
+		long resident_pages = 0;
+		if (fscanf(statm, "%*d %ld", &resident_pages) == 1) {
+			stats.valid = true;
+			stats.resident_bytes = static_cast<size_t>(resident_pages) * static_cast<size_t>(sysconf(_SC_PAGESIZE));
+		}
+		fclose(statm);
+	}
+#endif
+
+	return stats;
+}
 

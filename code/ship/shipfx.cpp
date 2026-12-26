@@ -774,6 +774,34 @@ void shipfx_warpout_frame( object *objp, float frametime )
 		shipp->warpout_effect->warpFrame(frametime);
 }
 
+bool shipfx_warpout_instantly(object *objp)
+{
+	ship *shipp = &Ships[objp->instance];
+
+	// a ship already partway through warping out has already run this hook
+	if (!shipp->flags[Ship::Ship_Flags::Depart_warp] && OnWarpOutHook->isActive())
+	{
+		auto params = scripting::hook_param_list(scripting::hook_param("Self", 'o', objp));
+		auto conditions = scripting::hooks::ShipSourceConditions{ shipp };
+		OnWarpOutHook->run(conditions, std::move(params));
+	}
+
+	// a script may have removed the ship
+	if (objp->flags[Object::Object_Flags::Should_be_dead] || shipp->flags[Ship::Ship_Flags::Dying])
+		return false;
+
+	ship_actually_depart(objp->instance, SHIP_DEPARTED_WARP);
+
+	if (OnWarpOutCompleteHook->isActive())
+	{
+		auto params = scripting::hook_param_list(scripting::hook_param("Self", 'o', objp));
+		auto conditions = scripting::hooks::ShipSourceConditions{ shipp };
+		OnWarpOutCompleteHook->run(conditions, std::move(params));
+	}
+
+	return true;
+}
+
 
 //==================================================
 // Stuff for keeping track of which ships are in

@@ -580,6 +580,7 @@ void gr_stub_init_function_pointers() {
 	gr_screen.gf_post_process_restore_zbuffer = []() {};
 
 	gr_screen.gf_scene_texture_begin = gr_stub_scene_texture_begin;
+	gr_screen.gf_prepare_frame_ray_tracing = [] {};
 	gr_screen.gf_scene_texture_end = gr_stub_scene_texture_end;
 	gr_screen.gf_copy_effect_texture = gr_stub_copy_effect_texture;
 
@@ -640,6 +641,9 @@ void gr_stub_init_function_pointers() {
 	gr_screen.gf_sync_delete = [](gr_sync /*sync*/) {};
 
 	gr_screen.gf_set_viewport = [](int /*x*/, int /*y*/, int /*width*/, int /*height*/) {};
+
+	gr_screen.gf_screen_layer_begin = [](int /*bitmap*/) { return false; };
+	gr_screen.gf_screen_layer_end = []() {};
 
 	gr_screen.gf_override_fog = [](bool /*b*/) {};
 

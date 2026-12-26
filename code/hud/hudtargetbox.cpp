@@ -599,7 +599,6 @@ void HudGaugeTargetBox::renderTargetSetup(vec3d *camera_eye, matrix *camera_orie
 	g3_start_frame(1);		// Turn on zbuffering
 	hud_save_restore_camera_data(1);
 	g3_set_view_matrix( camera_eye, camera_orient, zoom);	
-	model_set_detail_level(1);		// use medium detail level
 
 	setClip(position[0] + Viewport_offsets[0], position[1] + Viewport_offsets[1], Viewport_w, Viewport_h);
 
@@ -835,7 +834,6 @@ void HudGaugeTargetBox::renderTargetDebris(object *target_objp)
 		vm_vec_copy_scale(&obj_pos,&orient_vec,factor);
 
 		renderTargetSetup(&camera_eye, &camera_orient, 0.5f);
-		model_clear_instance(debrisp->model_num);
 
 		model_render_params render_info;
 
@@ -1000,7 +998,6 @@ void HudGaugeTargetBox::renderTargetWeapon(object *target_objp)
 		}
 
 		renderTargetSetup(&camera_eye, &camera_orient, View_zoom * (1.0f/3.0f));
-		model_clear_instance(viewed_model_num);
 		
 		model_render_params render_info;
 
@@ -1216,7 +1213,6 @@ void HudGaugeTargetBox::renderTargetAsteroid(object *target_objp)
 		vm_vec_copy_scale(&obj_pos,&orient_vec,factor);
 
 		renderTargetSetup(&camera_eye, &camera_orient, 0.5f);
-		model_clear_instance(Asteroid_info[asteroidp->asteroid_type].subtypes[pof].model_number);
 		
 		model_render_params render_info;
 

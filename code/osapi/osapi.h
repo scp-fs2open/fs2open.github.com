@@ -107,6 +107,20 @@ void os_android_touch_overlay_toggle(bool status);
 void os_android_set_flags_string(const char* json);
 #endif
 
+/**
+ * @brief Process-wide memory usage snapshot, for the profiler overlay's memory panel
+ *
+ * @details Reports the resident set size (RSS) of the FSO process: the physical RAM the operating
+ * system currently has mapped for this process, across every subsystem (engine heap, Lua heap,
+ * OpenAL buffers, driver-side graphics allocations). Not available on every platform, hence the
+ * "valid" flag -- see os_get_memory_stats().
+ */
+struct os_memory_stats {
+	bool valid = false;
+	size_t resident_bytes = 0;
+};
+os_memory_stats os_get_memory_stats();
+
 namespace os
 {
 	/**
@@ -114,6 +128,11 @@ namespace os
 	 * @see @ref graphics_api_page
 	 * @ingroup osapi
 	 */
+
+	// Declared in osapi/vulkan_surface.h, which is only included by the few files that actually
+	// deal with Vulkan -- osapi.h is included nearly everywhere and has no business pulling in the
+	// Vulkan headers.
+	class VulkanSurfaceProvider;
 
 	/**
 	 * @brief Flags for OpenGL context creation
@@ -274,6 +293,17 @@ namespace os
 		virtual std::pair<uint32_t, uint32_t> getSize() = 0;
 
 		/**
+		 * @brief Gets the size of the renderable area of this viewport, in device pixels
+		 *
+		 * The default is getSize(). A viewport on a scaled display (for example qtFRED on Wayland with display
+		 * scaling) overrides this. The renderer sizes gr_screen and the swap chain from this one value, so they
+		 * agree.
+		 *
+		 * @return A (width, height) pair
+		 */
+		virtual std::pair<uint32_t, uint32_t> getPixelSize() { return getSize(); }
+
+		/**
 		 * @brief Swaps the buffers of this window
 		 */
 		virtual void swapBuffers() = 0;
@@ -286,6 +316,16 @@ namespace os
 		 * @param state The desired state
 		 */
 		virtual void setState(ViewportState state) = 0;
+
+		/**
+		 * @brief Gets the window state of the viewport
+		 *
+		 * @return The current state; Windowed for viewports that cannot change state
+		 */
+		virtual ViewportState getState() const
+		{
+			return ViewportState::Windowed;
+		}
 
 		/**
 		 * @brief Minimizes the viewport
@@ -348,6 +388,19 @@ namespace os
 		 * @return The created viewport, may be @c nullptr if the viewport can't be created
 		 */
 		virtual std::unique_ptr<Viewport> createViewport(const ViewPortProperties& props) = 0;
+
+		/**
+		 * @brief Gets the Vulkan support of this implementation
+		 *
+		 * Vulkan needs more from the windowing system than an OpenGL context does (loader, instance
+		 * extensions, surface creation), so it gets its own interface. Implementations that can't
+		 * present through Vulkan return @c nullptr here, which makes @ref gr_init fall back to
+		 * OpenGL instead of failing.
+		 *
+		 * @return The Vulkan support interface, or @c nullptr if this implementation has none. The
+		 * returned pointer is owned by the graphics operations and stays valid for their lifetime.
+		 */
+		virtual VulkanSurfaceProvider* getVulkanSupport() { return nullptr; }
 	};
 
 	/**
@@ -386,6 +439,25 @@ namespace os
 	 * @ingroup os_graphics_api
 	 */
 	SDL_Window* getSDLMainWindow();
+
+	/**
+	 * @brief Asks for text input on the main window
+	 *
+	 * SDL has a single switch per window, so each part of the game that takes typed text has its own request. SDL is
+	 * stopped when the last request turns off.
+	 *
+	 * @ingroup osapi
+	 */
+	class TextInputRequest {
+		bool m_active = false;
+
+	  public:
+		TextInputRequest() = default;
+		TextInputRequest(const TextInputRequest&) = delete;
+		TextInputRequest& operator=(const TextInputRequest&) = delete;
+
+		void set(bool active);
+	};
 
 	void closeAllViewports();
 

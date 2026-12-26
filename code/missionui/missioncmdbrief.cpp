@@ -274,6 +274,11 @@ void cmd_brief_voice_play(int stage_num)
 		return;
 	}
 
+	// a stage would otherwise start, and start its timing, while the game is in the background
+	if (Cmd_brief_paused) {
+		return;
+	}
+
 	if (!Voice_started_time) {
 		Voice_started_time = timer_get_milliseconds();
 		Voice_ended_time = 0;
@@ -651,7 +656,7 @@ void cmd_brief_close()
 		for (i=0; i<Cur_cmd_brief->num_stages; i++) {
 			if (Cur_cmd_brief->stage[i].wave >= 0)
 				audiostream_close_file(Cur_cmd_brief->stage[i].wave, 0);
-
+			Cur_cmd_brief->stage[i].wave = -1;
 		}
 
 		// so that the same ani will reload properly upon return

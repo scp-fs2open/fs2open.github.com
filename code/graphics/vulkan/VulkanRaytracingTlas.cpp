@@ -138,6 +138,13 @@ void VulkanRaytracingManager::walkSubmodelTree(SCP_vector<vk::AccelerationStruct
 	vm_matrix4_get_orientation(&world_orient, &world_transform);
 	vm_matrix4_get_offset(&world_pos, &world_transform);
 
+	// The "Model Detail" minimum doesn't depend on the eye position, so it applies even when the
+	// detail-box gate below is skipped.
+	if (Detail.detail_distance < sm.min_model_detail) {
+		stack.pop();
+		return;
+	}
+
 	// Mirrors the detail-box gate model_render_children_buffers applies (modelrender.cpp)
 	// before rendering or recursing into a submodel's children. Without this, a submodel
 	// the rasterizer only draws inside (or outside) a configured render-box/render-sphere
@@ -424,6 +431,12 @@ void VulkanRaytracingManager::buildTlas()
 	if (!m_enabled) {
 		return;
 	}
+
+	// Build only one time in each frame. See isTlasBuiltThisFrame().
+	if (isTlasBuiltThisFrame()) {
+		return;
+	}
+	m_lastTlasBuildFrame = m_bufferManager->getCurrentFrameNumber();
 
 	// Each frame-in-flight slot owns its own instance/TLAS/scratch buffers (see
 	// FrameTlasResources' declaration for why a single shared set would race

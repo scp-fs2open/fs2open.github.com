@@ -88,6 +88,7 @@ bool No_built_in_languages;
 bool Dont_preempt_training_voice;
 SCP_string Movie_subtitle_font;
 std::array<int, 4> Movie_subtitle_rgba;
+SCP_string ImGui_font;
 bool Enable_scripts_in_fred; // By default FRED does not initialize the scripting system
 SCP_string Window_icon_path;
 bool Disable_built_in_translations;
@@ -194,6 +195,7 @@ bool Render_insignias_as_decals;
 bool Link_special_point_subsystems_to_destroyed_submodels;
 bool Fix_density_moment_of_inertia;
 bool Fix_collision_moment_of_inertia;
+bool Fix_gameseq_push_state;
 
 
 #ifdef WITH_DISCORD
@@ -853,6 +855,12 @@ void parse_mod_table(const char *filename)
 				}
 			}
 
+			// Per-cascade shadow map filter radius, in shadow map UV units, for a
+			// Sol-sized sun. It is no longer the final width: shadow_cascade_params_bind()
+			// scales these by the sun's apparent size relative to Sol, so that the same
+			// $SunAngularSize: drives both shadow-mapped and raytraced softness. A mod that
+			// tuned these against retail/MediaVPs sun art keeps the look it tuned for --
+			// see shadow_smoothness_scale() in shadows.cpp for why Sol is the reference.
 			if (optional_string("$Shadow Smoothness Factor:")) {
 				SCP_vector<float> smoothness;
 				stuff_float_list(smoothness);
@@ -1290,6 +1298,12 @@ void parse_mod_table(const char *filename)
 				}
 			}
 
+			if (optional_string("$ImGui font:")) {
+				// Fonts have not been parsed yet, so validation must be deferred
+				// until the font system has been initialized.
+				stuff_string(ImGui_font, F_NAME);
+			}
+
 			if (optional_string("$Disable built-in translations:")) {
 				stuff_boolean(&Disable_built_in_translations);
 			}
@@ -1549,6 +1563,10 @@ void parse_mod_table(const char *filename)
 				stuff_boolean(&Fix_collision_moment_of_inertia);
 			}
 
+			if (optional_string("$Fix game state push order:")) {
+				stuff_boolean(&Fix_gameseq_push_state);
+			}
+
 			// end of options ----------------------------------------
 
 			// if we've been through once already and are at the same place, force a move
@@ -1775,6 +1793,11 @@ static void mod_table_log_settings()
 		mprintf(("Game Settings Table: Using fixed collision moment of inertia (collision rotation will use the object's actual orientation)\n"));
 	else
 		mprintf(("Game Settings Table: Using retail collision moment of inertia (collision rotation will use the inverse of the object's orientation)\n"));
+
+	if (Fix_gameseq_push_state)
+		mprintf(("Game Settings Table: Using fixed game state push order (state-ending hooks see the state being left when another state is pushed on top of it)\n"));
+	else
+		mprintf(("Game Settings Table: Using retail game state push order (state-ending hooks see no current state when another state is pushed on top of it)\n"));
 }
 
 void mod_table_init()
@@ -1917,6 +1940,7 @@ void mod_table_reset()
 	Dont_preempt_training_voice = false;
 	Movie_subtitle_font = "";
 	Movie_subtitle_rgba = std::array<int, 4>{-1, -1, -1, -1};
+	ImGui_font = "";
 	Enable_scripts_in_fred = false;
 	Window_icon_path = "app_icon_sse";
 	Disable_built_in_translations = false;
@@ -2037,6 +2061,7 @@ void mod_table_reset()
 	Link_special_point_subsystems_to_destroyed_submodels = false;
 	Fix_density_moment_of_inertia = false;
 	Fix_collision_moment_of_inertia = false;
+	Fix_gameseq_push_state = false;
 }
 
 void mod_table_set_version_flags()
@@ -2074,5 +2099,8 @@ void mod_table_set_version_flags()
 	}
 	if (mod_supports_version(26, 2, 0)) {
 		Fix_collision_moment_of_inertia = true;
+	}
+	if (mod_supports_version(27, 0, 0)) {
+		Fix_gameseq_push_state = true;
 	}
 }

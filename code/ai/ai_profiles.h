@@ -21,8 +21,6 @@
 
 #define	AI_RANGE_AWARE_SEC_SEL_MODE_RETAIL 0
 #define	AI_RANGE_AWARE_SEC_SEL_MODE_AWARE 1
-	
-#define MAX_AI_PROFILES	8
 
 class ai_profile_t {
 public:
@@ -141,7 +139,7 @@ public:
 
 	// AI strafing options  --wookieejedi
 	float standard_strafe_when_below_speed; // Speed at which standard strafing large ships is possibly triggered
-	float strafe_retreat_box_dist;          // Distance beyond the bounding box to retreat to strafing point 
+	float strafe_retreat_box_dist;          // Distance beyond the bounding box to retreat to strafing point; with $fix standard strafe it is a minimum, pushed out to clear the collide time and distance checks
 	float strafe_max_unhit_time;            // Maximum amount of time to stay in strafe mode if not hit
 	float strafe_retreat_collide_time;		// When anticipated collision time is less than this, begin retreat from strafe
 	float strafe_retreat_collide_distance;	// When perpendicular distance to *surface* is less than this, begin retreat from strafe
@@ -159,11 +157,8 @@ public:
 };
 
 
-extern int Num_ai_profiles;
 extern int Default_ai_profile;
-extern ai_profile_t Ai_profiles[MAX_AI_PROFILES];
-
-#define AI_PROFILES_INDEX(ai_p) (static_cast<int>((ai_p)-Ai_profiles))
+extern SCP_vector<ai_profile_t> Ai_profiles;
 
 void ai_profiles_init();
 

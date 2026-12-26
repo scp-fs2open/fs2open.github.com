@@ -35,7 +35,7 @@ static ShaderTypeInfo SHADER_TYPES[] = {
 		{ VATTRIB_POSITION, VATTRIB_TEXCOORD }, "Bloom Brightpass", false },
 
 	{ SDR_TYPE_POST_PROCESS_FXAA, "fxaa-v.sdr", "fxaa-f.sdr", nullptr,
-		{ VATTRIB_POSITION }, "FXAA", false },
+		{ VATTRIB_POSITION, VATTRIB_TEXCOORD }, "FXAA", false },
 
 	{ SDR_TYPE_POST_PROCESS_FXAA_PREPASS, "post-v.sdr", "fxaapre-f.sdr", nullptr,
 		{ VATTRIB_POSITION, VATTRIB_TEXCOORD }, "FXAA Prepass", false },
@@ -116,6 +116,20 @@ static ShaderTypeInfo SHADER_TYPES[] = {
 
 	{ SDR_TYPE_GAMMA_BLIT, "post-v.sdr", "gamma-correct-f.sdr", nullptr,
 		{ VATTRIB_POSITION, VATTRIB_TEXCOORD }, "Gamma correct blit", false },
+
+	// Vulkan-only
+	{ SDR_TYPE_MOTION_VECTORS, "post-v.sdr", "motion-vector-f.sdr", nullptr,
+		{ VATTRIB_POSITION, VATTRIB_TEXCOORD }, "Motion vectors", false },
+
+	// The CORTAO screen-space ambient occlusion passes (Vulkan and OpenGL)
+	{ SDR_TYPE_CORTAO_PREPASS, "post-v.sdr", "cortao-prepass-f.sdr", nullptr,
+		{ VATTRIB_POSITION, VATTRIB_TEXCOORD }, "CORTAO prepass", false },
+
+	{ SDR_TYPE_CORTAO_MAIN, "post-v.sdr", "cortao-main-f.sdr", nullptr,
+		{ VATTRIB_POSITION, VATTRIB_TEXCOORD }, "CORTAO main pass", false },
+
+	{ SDR_TYPE_CORTAO_FILTER, "post-v.sdr", "cortao-filter-f.sdr", nullptr,
+		{ VATTRIB_POSITION, VATTRIB_TEXCOORD }, "CORTAO filter pass", false },
 };
 // clang-format on
 
@@ -133,13 +147,29 @@ static ShaderVariantInfo SHADER_VARIANTS[] = {
 
 	{SDR_TYPE_DEFERRED_LIGHTING, false, SDR_FLAG_DEFERRED_RT_SHADOWS, "RT_SHADOWS", {}, "Use raytraced (TLAS ray query) shadows instead of cascaded shadow maps"},
 
+	{SDR_TYPE_DEFERRED_LIGHTING, false, SDR_FLAG_DEFERRED_SSAO, "SSAO", {}, "Apply the CORTAO screen-space ambient occlusion in the ambient light pass"},
+
+	{SDR_TYPE_DEFERRED_LIGHTING, false, SDR_FLAG_DEFERRED_SSAO_DEBUG, "SSAO_DEBUG", {}, "Show only the CORTAO occlusion (debug view)"},
+
+	{SDR_TYPE_DEFERRED_LIGHTING, false, SDR_FLAG_DEFERRED_SSAO_BENT_NORMAL, "SSAO_BENT_NORMAL", {}, "Use the CORTAO bent normal for the irradiance map lookup"},
+
+	{SDR_TYPE_CORTAO_MAIN, false, SDR_FLAG_CORTAO_SAMPLES_4, "SAMPLES_4", {}, "CORTAO main pass with 4 samples"},
+
+	{SDR_TYPE_CORTAO_MAIN, false, SDR_FLAG_CORTAO_SAMPLES_8, "SAMPLES_8", {}, "CORTAO main pass with 8 samples"},
+
+	{SDR_TYPE_CORTAO_MAIN, false, SDR_FLAG_CORTAO_MAIN_BENT_NORMAL, "BENT_NORMAL", {}, "CORTAO main pass also writes the bent normal"},
+
+	{SDR_TYPE_CORTAO_FILTER, false, SDR_FLAG_CORTAO_LARGE_FILTER, "LARGE_FILTER", {}, "CORTAO 13-tap filter instead of the 5-tap filter"},
+
+	{SDR_TYPE_CORTAO_FILTER, false, SDR_FLAG_CORTAO_FILTER_BENT_NORMAL, "BENT_NORMAL", {}, "CORTAO filter pass also filters the bent normal"},
+
 	{SDR_TYPE_POST_PROCESS_BLUR, false, SDR_FLAG_BLUR_HORIZONTAL, "PASS_0", {}, "Horizontal blur pass"},
 
 	{SDR_TYPE_POST_PROCESS_BLUR, false, SDR_FLAG_BLUR_VERTICAL, "PASS_1", {}, "Vertical blur pass"},
 
 	{SDR_TYPE_NANOVG, false, SDR_FLAG_NANOVG_EDGE_AA, "EDGE_AA", {}, "NanoVG edge anti-alias"},
 
-	{SDR_TYPE_DECAL, false, SDR_FLAG_DECAL_USE_NORMAL_MAP, "USE_NORMAL_MAP", {}, "Decal use scene normal map"},
+	{SDR_TYPE_DECAL, false, SDR_FLAG_DECAL_USE_SCENE_NORMALS, "USE_SCENE_NORMALS", {}, "Decal reads scene normal buffer"},
 
 	{SDR_TYPE_MSAA_RESOLVE, false, SDR_FLAG_MSAA_SAMPLES_4, "SAMPLES_4", {}, "Sets the MSAA resolve shader to 4 samples"},
 

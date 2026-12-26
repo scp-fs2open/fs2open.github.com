@@ -50,9 +50,10 @@ int mouse_middle_up = 0;
 int mouse_x1_up = 0;
 int mouse_x2_up = 0;
 
-int Mouse_dx = 0;
-int Mouse_dy = 0;
-int Mouse_dz = 0;
+// Floats because SDL can report motion in fractions of a pixel
+LOCAL float Mouse_dx = 0.0f;
+LOCAL float Mouse_dy = 0.0f;
+LOCAL float Mouse_dz = 0.0f;
 
 // Mouse wheel delta tracking movement not position. Resets every frame.
 int Mouse_wheel_dx = 0;
@@ -343,6 +344,11 @@ int mouse_down_count(const CC_bind &bind, int reset_count)
 		}
 	}
 
+	// With mouse-to-fly an axis on Joy0 is not a mouse button
+	if (bind.get_flags() & CCF_AXIS_BTN) {
+		return 0;
+	}
+
 	int btn = bind.get_btn();
 
 	if (btn > MOUSE_NUM_BUTTONS) {
@@ -480,6 +486,11 @@ int mouse_down(const CC_bind &bind, bool must_be_wheel)
 		}
 	}
 
+	// With mouse-to-fly an axis on Joy0 is not a mouse button
+	if (bind.get_flags() & CCF_AXIS_BTN) {
+		return 0;
+	}
+
 	int btn = bind.get_btn();
 
 	if (btn >= MOUSE_NUM_BUTTONS) {
@@ -521,11 +532,24 @@ int mouse_down(int btn, bool must_be_wheel) {
 void mouse_get_delta(int *dx, int *dy, int *dz)
 {
 	if (dx)
-		*dx = Mouse_dx;
+		*dx = fl2i(Mouse_dx);
 	if (dy)
-		*dy = Mouse_dy;
+		*dy = fl2i(Mouse_dy);
 	if (dz)
+		*dz = fl2i(Mouse_dz);
+}
+
+void mouse_get_delta_float(float* dx, float* dy, float* dz)
+{
+	if (dx != nullptr) {
+		*dx = Mouse_dx;
+	}
+	if (dy != nullptr) {
+		*dy = Mouse_dy;
+	}
+	if (dz != nullptr) {
 		*dz = Mouse_dz;
+	}
 }
 
 void mouse_get_wheel_delta(int* dx, int* dy)
@@ -559,10 +583,10 @@ void mouse_event(float x, float y, float dx, float dy)
 
 	// Add up these delta values so we don't overwrite previous events,
 	// should be reset in gr_flip my mouse_reset_deltas()
-	Mouse_dx += fl2i(dx);
-	Mouse_dy += fl2i(dy);
+	Mouse_dx += dx;
+	Mouse_dy += dy;
 
-	if ((Mouse_dx != 0 || Mouse_dy != 0) && scripting::hooks::OnMouseMoved->isActive())
+	if ((Mouse_dx != 0.0f || Mouse_dy != 0.0f) && scripting::hooks::OnMouseMoved->isActive())
 	{
 		scripting::hooks::OnMouseMoved->run();
 	}
