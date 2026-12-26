@@ -2014,6 +2014,10 @@ void game_init()
 	// init os stuff next
 	os_init( Osreg_class_name, Window_title.c_str(), Osreg_app_name );
 
+	// ImGui keeps the pointer, and by default writes to whatever folder the game was started from
+	static const SCP_string imgui_ini = os_get_config_path("imgui.ini");
+	ImGui::GetIO().IniFilename = imgui_ini.c_str();
+
 	threading::init_task_pool();
 
 #ifndef NDEBUG

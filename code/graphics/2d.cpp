@@ -755,13 +755,16 @@ static SCP_vector<ResolutionInfo> resolution_enumerator()
 	SCP_vector<ResolutionInfo> out;
 	const bool video_was_inited = SDL_WasInit(SDL_INIT_VIDEO) != 0;
 	if ( !video_was_inited && !SDL_InitSubSystem(SDL_INIT_VIDEO) ) {
-		mprintf(("resolution_default: could not initialize SDL video to query desktop mode: %s\n", SDL_GetError()));
+		mprintf(("resolution_enumerator: could not initialize SDL video to list display modes: %s\n", SDL_GetError()));
 		return {};
 	}
 
 	auto modes = SDL_GetFullscreenDisplayModes(VideoDisplayOption->getValue(), nullptr);
 
 	if ( !modes ) {
+		if ( !video_was_inited ) {
+			SDL_QuitSubSystem(SDL_INIT_VIDEO);
+		}
 		return out;
 	}
 
@@ -2626,6 +2629,15 @@ bool gr_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps, GraphicsAPI 
 		}
 	}
 
+	// older builds' -get_flags reported 0x0 for every display, and a launcher can have saved it
+	if (width <= 0 || height <= 0) {
+		const auto desktop = resolution_default();
+		const bool known = desktop.width > 0 && desktop.height > 0;
+		width = known ? static_cast<int>(desktop.width) : 1024;
+		height = known ? static_cast<int>(desktop.height) : 768;
+		mprintf(("Ignoring a resolution with no size and using %dx%d\n", width, height));
+	}
+
 	if (Cmdline_center_res != NULL) {
 		int tmp_center_width = 0;
 		int tmp_center_height = 0;
@@ -4036,6 +4048,7 @@ SCP_vector<DisplayData> gr_enumerate_displays()
 	auto displays = SDL_GetDisplays(nullptr);
 
 	if ( !displays ) {
+		SDL_QuitSubSystem(SDL_INIT_VIDEO);
 		return data;
 	}
 
@@ -4046,7 +4059,7 @@ SCP_vector<DisplayData> gr_enumerate_displays()
 		display.index = i;
 
 		SDL_Rect bounds;
-		if ( !SDL_GetDisplayBounds(id, &bounds) ) {
+		if ( SDL_GetDisplayBounds(id, &bounds) ) {
 			display.x = bounds.x;
 			display.y = bounds.y;
 			display.width = bounds.w;
