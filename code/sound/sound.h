@@ -237,9 +237,10 @@ void snd_do_frame();
 void snd_adjust_audio_volume(int type, float percent, int time);
 
 // repositioning of the sound buffer pointer
-void snd_rewind(sound_handle snd_handle, float seconds); // rewind N seconds from the current position
-void snd_ffwd(sound_handle snd_handle, float seconds);   // fast forward N seconds from the current position
-void snd_set_pos(
+// each returns false when the sound isn't playing or the position is outside the sound
+bool snd_rewind(sound_handle snd_handle, float seconds); // rewind N seconds from the current position
+bool snd_ffwd(sound_handle snd_handle, float seconds);   // fast forward N seconds from the current position
+bool snd_set_pos(
     sound_handle snd_handle, float val,
     int as_pct); // set the position val as either a percentage (if as_pct) or as a # of seconds into the sound
 

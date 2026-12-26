@@ -69,6 +69,10 @@ int audiostream_is_paused(int i);
 
 // get duration of a stream in seconds
 double audiostream_get_duration(int i);
+// move playback to the given time in seconds; a playing stream keeps playing and a paused one stays paused
+bool audiostream_seek(int i, double seconds);
+// get the playback position of a stream in seconds, or -1 if the stream is not in use
+double audiostream_get_position(int i);
 
 // set the number of samples that the sound should cutoff after
 void audiostream_set_sample_cutoff(int i, unsigned int cutoff);
