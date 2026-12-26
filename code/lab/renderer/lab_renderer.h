@@ -111,6 +111,8 @@ public:
 
 	void onFrame(float frametime);
 
+	~LabRenderer();
+
 	static void close() {
 		Viewer_mode &= ~VM_FREECAMERA;
 	}
@@ -298,6 +300,7 @@ public:
 
 private:
 	flagset<LabRenderFlag> renderFlags;
+	int labEnvmap = -1;
 	int bloomLevel;
 	float exposureLevel;
 	TextureQuality textureQuality;
@@ -310,5 +313,6 @@ private:
 
 	void renderHud(float);
 	void renderModel(float frametime);
+	void releaseLabEnvmap();
 
 };
