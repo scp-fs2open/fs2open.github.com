@@ -551,7 +551,12 @@ bool Editor::rename_wing(int wing, const SCP_string& new_name, bool rename_membe
 		}
 	}
 
+	update_sexp_references(old_name, Wings[wing].name);
 	ai_update_goal_references(sexp_ref_type::WING, old_name, Wings[wing].name);
+	const int reinforcement = find_item_with_string(Reinforcements, &reinforcements::name, old_name);
+	if (reinforcement >= 0) {
+		strcpy_s(Reinforcements[reinforcement].name, Wings[wing].name);
+	}
 	update_custom_wing_indexes();
 
 	missionChanged();
