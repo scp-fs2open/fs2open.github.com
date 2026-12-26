@@ -6,6 +6,7 @@
 #include <globalincs/linklist.h>
 #include <globalincs/utility.h>
 #include <missioneditor/common.h>
+#include <object/objectdock.h>
 #include <ship/ship.h>
 
 namespace {
@@ -17,29 +18,11 @@ const int MULTI_WING = 999999;
 namespace fso {
 namespace fred {
 
-int Editor::delete_wing(int wing_num, int bypass)
+void Editor::clear_deleted_wing(int wing_num)
 {
-	int i, r, total;
-
-	if (already_deleting_wing) {
-		return 0;
-	}
-
-	r = check_wing_dependencies(wing_num);
-	if (r) {
-		return r;
-	}
-
-	already_deleting_wing = 1;
 	delete_reinforcement(Wings[wing_num].name);
 
 	invalidate_references(Wings[wing_num].name, sexp_ref_type::WING);
-	if (!bypass) {
-		total = Wings[wing_num].wave_count;
-		for (i = 0; i < total; i++) {
-			delete_object(wing_objects[wing_num][i]);
-		}
-	}
 
 	Wings[wing_num].wave_count = 0;
 	Wings[wing_num].wing_squad_filename[0] = '\0';
@@ -56,8 +39,45 @@ int Editor::delete_wing(int wing_num, int bypass)
 	missionChanged();
 
 	update_custom_wing_indexes();
+}
+
+int Editor::delete_wing(int wing_num, int bypass)
+{
+	int i, r;
+
+	if (already_deleting_wing) {
+		return 0;
+	}
+
+	r = check_wing_dependencies(wing_num);
+	if (r) {
+		return r;
+	}
+
+	already_deleting_wing = 1;
+
+	int kept = 0;
+	if (!bypass) {
+		// last to first, because a deleted ship's slot and name go to the last ship
+		for (i = Wings[wing_num].wave_count - 1; i >= 0; i--) {
+			r = delete_object(wing_objects[wing_num][i]);
+			if (r) {
+				kept = r;
+			}
+			if (r == 2) { // canceled
+				break;
+			}
+		}
+	}
 
 	already_deleting_wing = 0;
+
+	// a ship that is kept, such as the only player start, keeps its wing
+	if (kept) {
+		return kept;
+	}
+
+	clear_deleted_wing(wing_num);
 	return 0;
 }
 void Editor::set_cur_wing(int wing)
@@ -69,6 +89,17 @@ void Editor::set_cur_wing(int wing)
 			Assert(cur_wing == Ships[Objects[cur_object_index].instance].wingnum);*/
 	updateAllViewports();
 	// TODO: Add notification for a changed selection
+}
+
+bool Editor::all_ships_marked(int wing_num) const
+{
+	for (int i = 0; i < Wings[wing_num].wave_count; i++) {
+		if (!Objects[wing_objects[wing_num][i]].flags[Object::Object_Flags::Marked]) {
+			return false;
+		}
+	}
+
+	return Wings[wing_num].wave_count > 0;
 }
 
 int Editor::create_wing()
@@ -128,6 +159,20 @@ int Editor::create_wing()
 		} else if (button == DialogButton::No) {
 			wing = -1;
 		} else { // must be IDYES
+			for (i = 1; i <= count; i++) {
+				wing_bash_ship_name(msg, Wings[wing].name, i);
+				ship = ship_name_lookup(msg, 1);
+				if (ship >= 0 && Ships[ship].wingnum != wing &&
+					!Objects[Ships[ship].objnum].flags[Object::Object_Flags::Marked]) {
+					strcat_s(msg, " is the name of a ship outside the wing, so the wing can't be reformed");
+					_lastActiveViewport->dialogProvider->showButtonDialog(DialogType::Error,
+						"Error",
+						msg,
+						{DialogButton::Ok});
+					return -1;
+				}
+			}
+
 			for (i = Wings[wing].wave_count - 1; i >= 0; i--) {
 				ptr = &Objects[wing_objects[wing][i]];
 				switch (ptr->type) {
@@ -153,6 +198,13 @@ int Editor::create_wing()
 	}
 
 	if (wing < 0) {
+		// a wing that loses all its ships is deleted, so ask about that while nothing has changed yet
+		for (i = 0; i < MAX_WINGS; i++) {
+			if (all_ships_marked(i) && check_wing_dependencies(i)) {
+				return -1;
+			}
+		}
+
 		wing = find_free_wing();
 
 		if (wing < 0) {
@@ -210,6 +262,9 @@ int Editor::create_wing()
 					illegal_ships++;
 					unmarkObject(OBJ_INDEX(ptr));
 				}
+
+			} else if (ptr->type != OBJ_START) {
+				unmarkObject(OBJ_INDEX(ptr));
 			}
 		}
 
@@ -230,6 +285,13 @@ int Editor::create_wing()
 		count = 1;
 	}
 
+	// this also gives every marked ship a free name, so that none of them has a name that another one gets below
+	for (auto objp : list_range(&obj_used_list)) {
+		if (objp->flags[Object::Object_Flags::Marked]) {
+			remove_ship_from_wing(objp->instance);
+		}
+	}
+
 	ptr = GET_FIRST(&obj_used_list);
 	while (ptr != END_OF_LIST(&obj_used_list)) {
 		if (ptr->flags[Object::Object_Flags::Marked]) {
@@ -241,13 +303,6 @@ int Editor::create_wing()
 
 			Assert((ptr->type == OBJ_SHIP) || (ptr->type == OBJ_START));
 			ship = ptr->instance;
-			if (Ships[ship].wingnum != -1) {
-				if (ptr->type == OBJ_SHIP) {
-					remove_ship_from_wing(ship);
-				} else {
-					remove_player_from_wing(ptr->instance);
-				}
-			}
 
 			wing_bash_ship_name(msg, Wings[wing].name, i + 1);
 			rename_ship(ship, msg);
@@ -327,7 +382,7 @@ void Editor::remove_player_from_wing(int player, int min) { remove_ship_from_win
 void Editor::remove_ship_from_wing(int ship, int min)
 {
 	char buf[256];
-	int i, wing, end, obj;
+	int i, wing, end;
 
 	// the rename comes first and picks a free name, because everything that refers to a ship goes by its name and would
 	// be mixed up while two ships share one
@@ -341,11 +396,13 @@ void Editor::remove_ship_from_wing(int ship, int min)
 
 	wing = Ships[ship].wingnum;
 	if (wing != -1) {
+		// a ship in a wing has a false cue, so on its own it would never arrive; if the wing's cue is false too, a docked
+		// ship arrives with the ship it is docked to
+		const bool arrives_docked =
+			Wings[wing].arrival_cue == Locked_sexp_false && object_is_docked(&Objects[Ships[ship].objnum]);
+
 		if (Wings[wing].wave_count == min) {
-			Wings[wing].wave_count = 0;
-			Wings[wing].wing_squad_filename[0] = '\0';
-			Wings[wing].wing_insignia_texture = -1;
-			delete_wing(wing);
+			clear_deleted_wing(wing);
 		} else {
 			i = Wings[wing].wave_count;
 			end = i - 1;
@@ -364,14 +421,12 @@ void Editor::remove_ship_from_wing(int ship, int min)
 
 			// if not last element, move last element to position to fill gap
 			if (i != end) {
-				obj = wing_objects[wing][i] = wing_objects[wing][end];
+				wing_objects[wing][i] = wing_objects[wing][end];
 				Wings[wing].ship_index[i] = Wings[wing].ship_index[end];
-				if (Objects[obj].type == OBJ_SHIP) {
-					wing_bash_ship_name(buf, Wings[wing].name, i + 1);
-					rename_ship(Wings[wing].ship_index[i], buf);
-					// bash it again for the display name
-					wing_bash_ship_name(&Ships[Wings[wing].ship_index[i]], &Wings[wing], i + 1, true);
-				}
+				wing_bash_ship_name(buf, Wings[wing].name, i + 1);
+				rename_ship(Wings[wing].ship_index[i], buf);
+				// bash it again for the display name
+				wing_bash_ship_name(&Ships[Wings[wing].ship_index[i]], &Wings[wing], i + 1, true);
 			}
 
 			Wings[wing].wave_count--;
@@ -384,6 +439,11 @@ void Editor::remove_ship_from_wing(int ship, int min)
 		}
 
 		Ships[ship].wingnum = -1;
+
+		if (Ships[ship].arrival_cue >= 0) {
+			free_sexp2(Ships[ship].arrival_cue);
+		}
+		Ships[ship].arrival_cue = arrives_docked ? Locked_sexp_false : Locked_sexp_true;
 	}
 
 	missionChanged();

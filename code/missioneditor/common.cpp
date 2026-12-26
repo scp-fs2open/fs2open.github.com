@@ -307,6 +307,22 @@ SCP_string check_name_conflict(const char *entity_type, const char *name, int ex
 		}
 	}
 
+	// A renamed wing renames its ships too
+	if (exclude_wing >= 0 && strcmp(Wings[exclude_wing].name, name) != 0) {
+		for (int i = 1; i <= MAX_SHIPS_PER_WING; i++) {
+			SCP_string member_name;
+			wing_bash_ship_name(member_name, name, i);
+			const int ship_num = ship_name_lookup(member_name.c_str(), 1);
+			if (ship_num >= 0 && Ships[ship_num].wingnum != exclude_wing) {
+				msg += "This ";
+				msg += entity_type;
+				msg += " name can't be used because there is already a ship named ";
+				msg += member_name;
+				return msg;
+			}
+		}
+	}
+
 	// We don't need to check teams.  "Unknown" is a valid name and also an IFF.
 
 	// Check target priority groups

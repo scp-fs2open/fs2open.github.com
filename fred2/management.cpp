@@ -1480,6 +1480,8 @@ int delete_ship_from_wing(int ship)
 			retire_ship_name(ship);
 		
 		} else {
+			// or the wing editor would write the old leader back
+			Update_wing = 1;
 			retire_ship_name(ship);
 			i = Wings[wing].wave_count;
 			end = i - 1;
@@ -1500,12 +1502,10 @@ int delete_ship_from_wing(int ship)
 			if (i != end) {
 				wing_objects[wing][i] = wing_objects[wing][end];
 				Wings[wing].ship_index[i] = Wings[wing].ship_index[end];
-				if (Objects[wing_objects[wing][i]].type == OBJ_SHIP) {
-					wing_bash_ship_name(name, Wings[wing].name, i + 1);
-					rename_ship(Wings[wing].ship_index[i], name);
-					// bash it again for the display name
-					wing_bash_ship_name(&Ships[Wings[wing].ship_index[i]], &Wings[wing], i + 1, true);
-				}
+				wing_bash_ship_name(name, Wings[wing].name, i + 1);
+				rename_ship(Wings[wing].ship_index[i], name);
+				// bash it again for the display name
+				wing_bash_ship_name(&Ships[Wings[wing].ship_index[i]], &Wings[wing], i + 1, true);
 			}
 
 			const auto max_threshold_before = MAX_SHIPS_PER_WING - Wings[wing].wave_count;

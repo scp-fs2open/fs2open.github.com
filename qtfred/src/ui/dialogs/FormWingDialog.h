@@ -23,6 +23,8 @@ class FormWingDialog: public QDialog, public IDialog<FormWingDialogModel> {
 	explicit FormWingDialog(QWidget* parent, EditorViewport* viewport);
 	~FormWingDialog() override;
 
+	void accept() override;
+
  private:
 	FormWingDialogModel* getModel() override;
 

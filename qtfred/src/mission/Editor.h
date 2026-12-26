@@ -322,6 +322,10 @@ class Editor : public QObject {
 	 */
 	int check_wing_dependencies(int wing_num);
 
+	bool all_ships_marked(int wing_num) const;
+
+	void clear_deleted_wing(int wing_num);
+
 	/**
 	 * @brief Takes a player out of a wing, deleting wing if that was the only ship in it.
 	 */

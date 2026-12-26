@@ -454,6 +454,13 @@ void WingEditorDialogModel::setWingName(const SCP_string& name)
 	if (_editor->rename_wing(_currentWingIndex, name)) {
 		modify(_currentWingName, name);
 		Q_EMIT modelChanged();
+	} else {
+		// shows the old name again; before the message, which would make the name box send the refused name once more
+		Q_EMIT modelChanged();
+		_viewport->dialogProvider->showButtonDialog(DialogType::Error,
+			"Wing Name Error",
+			Editor::validate_wing_name(name, _currentWingIndex).message,
+			{DialogButton::Ok});
 	}
 }
 
@@ -739,8 +746,11 @@ void WingEditorDialogModel::deleteCurrentWing()
 	if (!wingIsValid())
 		return;
 
-	_editor->delete_wing(_currentWingIndex);
+	const bool kept = _editor->delete_wing(_currentWingIndex) != 0;
 	reloadFromCurWing();
+	if (kept) {
+		Q_EMIT wingChanged(); // the wing is the same one, but it may have fewer ships
+	}
 }
 
 void WingEditorDialogModel::disbandCurrentWing()
