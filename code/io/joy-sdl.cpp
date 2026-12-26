@@ -904,7 +904,6 @@ namespace joystick
 			_ballValues.resize(0);
 		}
 
-		// Not seeded from the current axis positions: ui_timestamp() is not usable yet when -get_flags gets here
 		_axisButton.assign(_axisValues.size() * 2, button_info{UI_TIMESTAMP::invalid(), 0});
 
 		// Initialize buttons
@@ -1381,6 +1380,9 @@ namespace joystick
 	}
 
 	json_t* getJsonArray() {
+		// a launcher query gets here before the game starts the timer, and init() stamps held buttons with ui_timestamp()
+		timer_init();
+
 		// Do a full init of the SDL_JOYSTICK systems
 		init();
 
