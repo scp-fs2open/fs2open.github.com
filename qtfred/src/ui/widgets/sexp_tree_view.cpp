@@ -894,10 +894,10 @@ void sexp_tree_view::mouseMoveEvent(QMouseEvent* e)
 	_dragging = true;
 	if (auto* over = itemAt(e->pos())) {
 		if (isRoot(over))
-			setCurrentItem(over); // simple visual cue like OG�s SelectDropTarget
+			setCurrentItem(over); // simple visual cue like OG's SelectDropTarget
 	}
 
-	// No QDrag payload; we�ll do the move on mouse release to keep logic simple.
+	// No QDrag payload; we'll do the move on mouse release to keep logic simple.
 	QTreeWidget::mouseMoveEvent(e);
 }
 
@@ -910,7 +910,7 @@ void sexp_tree_view::mouseReleaseEvent(QMouseEvent* e)
 		auto* dropTarget = itemAt(e->pos());
 		if (dropTarget && isRoot(dropTarget) && dropTarget != _dragSourceRoot) {
 			// OG rule: if moving up, insert_before=true; if moving down, insert_after
-			// (so we end up where we dropped). :contentReference[oaicite:1]{index=1}
+			// (so we end up where we dropped).
 			const int srcIdx = indexOfTopLevelItem(_dragSourceRoot);
 			const int dstIdx = indexOfTopLevelItem(dropTarget);
 			const bool insert_before = (srcIdx > dstIdx);
@@ -1569,7 +1569,7 @@ void sexp_tree_view::startOperatorQuickSearch(QTreeWidgetItem* item, const QStri
 		return;
 
 	// Only allow on editable positions (operator or data) that live beneath a parent
-	// (We�ll compute OPF from parent or root as necessary)
+	// (We'll compute OPF from parent or root as necessary)
 	_opAll = validOperatorsForNode(nodeIdx);
 	if (_opAll.isEmpty())
 		return;

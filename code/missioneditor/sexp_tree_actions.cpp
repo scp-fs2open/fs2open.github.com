@@ -443,7 +443,6 @@ void SexpTreeActions::add_default_modifier(const sexp_container& container)
 // Otherwise, children are cleared and rebuilt with defaults via add_default_operator.
 void SexpTreeActions::add_or_replace_operator(int op, int replace_flag)
 {
-	int saved_index = _model.item_index;
 	if (replace_flag) {
 		if (_model.tree_nodes[_model.item_index].type & SEXPT_OPERATOR) {  // are both operators?
 			int op2 = get_operator_index(_model.tree_nodes[_model.item_index].text);
@@ -484,7 +483,7 @@ void SexpTreeActions::add_or_replace_operator(int op, int replace_flag)
 	for (int i = 0; i < Operators[op].min; i++)
 		add_default_operator(op, i);
 
-	_ui.ui_expand_item(_model.tree_nodes[saved_index].handle);
+	_ui.ui_expand_item(_model.tree_nodes[_model.item_index].handle);
 }
 
 // Add a single default argument for position 'argnum' of the operator at 'op_index'.
@@ -618,7 +617,7 @@ int SexpTreeActions::add_or_replace_typed_data(int data_idx, bool replace, int a
 
 	sexp_list_item* list = nullptr;
 	if (_model.tree_nodes[op_node].type & SEXPT_CONTAINER_DATA) {
-		if (replace && replace_count == 0) {
+		if (replace) {
 			list = _model._opf.get_container_modifiers(op_node);
 			Assertion(list, "get_container_modifiers returned null for container data node %d ('%s')", op_node, _model.tree_nodes[op_node].text);
 		} else {

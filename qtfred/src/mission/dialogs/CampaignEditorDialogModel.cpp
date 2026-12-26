@@ -1266,6 +1266,23 @@ void CampaignEditorDialogModel::removeBranchByTreeId(int formula_id)
 	}
 }
 
+void CampaignEditorDialogModel::changeBranchFormula(int old_formula, int new_formula)
+{
+	if (!SCP_vector_inbounds(m_missions, m_current_mission_index)) {
+		return;
+	}
+
+	for (auto& branch : m_missions[m_current_mission_index].branches) {
+		if (branch.sexp_formula == old_formula) {
+			branch.sexp_formula = new_formula;
+			set_modified();
+			return;
+		}
+	}
+
+	Assertion(false, "Attempt to modify invalid branch!");
+}
+
 const SCP_vector<CampaignMissionData>& CampaignEditorDialogModel::getCampaignMissions() const
 {
 	return m_missions;

@@ -141,8 +141,6 @@ class sexp_tree_view: public QTreeWidget, public ISexpTreeUI {
 	//! Emits nodeBgColorChanged() on success.
 	void editBgColorForItem(QTreeWidgetItem* h);
 
-	int ctree_size;
-
 	//! Clears the Qt widget and rebuilds the visual tree from tree_nodes[] starting at node 0.
 	//! Calls add_sub_tree() recursively.
 	virtual void build_tree();
