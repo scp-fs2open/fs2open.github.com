@@ -56,6 +56,10 @@ const char* vulkanPlatformSurfaceExtension() {
 }
 #endif
 
+bool isWaylandPlatform() {
+	return QGuiApplication::platformName().startsWith(QLatin1String("wayland"));
+}
+
 QSurfaceFormat getSurfaceFormat(const os::ViewPortProperties& viewProps, const os::OpenGLContextAttributes& glAttrs) {
 	QSurfaceFormat format;
 
@@ -411,9 +415,20 @@ void QtViewport::setState(os::ViewportState  /*state*/) {
 	// Not used in FRED
 }
 void QtViewport::minimize() {
+	// gr_activate() minimizes the window while a warning or error dialog shows. A Wayland client cannot restore its own
+	// minimized window, so the main window would stay minimized after the dialog.
+	if (isWaylandPlatform()) {
+		return;
+	}
+
 	_viewportWindow->showMinimized();
 }
 void QtViewport::restore() {
+	// minimize() does nothing on Wayland. During the load, show() would show the main window too early.
+	if (isWaylandPlatform()) {
+		return;
+	}
+
 	_viewportWindow->show();
 }
 QSurface* QtViewport::getRenderSurface() {
