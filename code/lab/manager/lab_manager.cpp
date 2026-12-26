@@ -432,6 +432,10 @@ void LabManager::cleanup() {
 		// Remove all objects
 		obj_delete_all();
 
+		// Forget the state of the UI that belongs to the old object. This must follow the deletion, because the
+		// material editor must release its color bitmaps last to free their pixel data.
+		labUi.object_changed();
+
 		// Reset large-ship split explosion state. In the lab we can delete exploding ships while
 		// cycling classes, so clear any lingering Split_ships entries tied to the previous view.
 		shipfx_large_blowup_level_init();

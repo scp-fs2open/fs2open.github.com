@@ -421,6 +421,10 @@ struct CFileLocationExt : public CFileLocation {
 // (NOTE: This function is exponentially slow, so don't use it unless truely needed!!)
 CFileLocationExt cf_find_file_location_ext(const char* filename, const int ext_num, const char** ext_list, int pathtype);
 
+// Returns true if a different mod with a higher priority has a file with the same base name and one of the extensions.
+// The loose files and the VP files of one mod count as the same mod. The file name must have an extension and no path.
+bool cf_is_replaced_by_other_mod(const char* filename, int pathtype, const SCP_vector<const char*>& ext_list);
+
 // the localized version of a file (in the current language's subfolder) if it exists, otherwise the file as given
 // the language folder goes directly before the filename, so for a bare name it must be directly inside the path type's folder
 SCP_string cf_localize_filename(const char* filename, int pathtype, int num_ext = 0, const char** ext_list = nullptr);

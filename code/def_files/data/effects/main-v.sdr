@@ -114,6 +114,18 @@ uniform modelData {
 	float alphaMult;
 
 	int flags;
+	float pad;
+
+	// scale of the contribution of each map; see model_uniform_data (uniform_structs.h)
+	float baseScalar;
+	float glowScalar;
+	float specScalar;
+	float normalScalar;
+
+	float ambientScalar;
+	float miscScalar;
+	float glowIntensity;
+	float glowSrgbMultiplier;
 
 #ifdef VULKAN
 	mat4 prevModelMatrix;

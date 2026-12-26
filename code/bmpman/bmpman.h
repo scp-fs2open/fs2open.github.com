@@ -351,8 +351,9 @@ int bm_release_ref(int handle);
  *   are flushed once per frame after rendering, at level close, and in bm_close().
  *
  * @param handle  The bitmap handle.  For animations, any frame may be passed.
+ * @param on_freed  Optional.  Called with the handle if the deferred release frees the bitmap.
  */
-void bm_release_ref_deferred(int handle);
+void bm_release_ref_deferred(int handle, void (*on_freed)(int handle) = nullptr);
 
 /**
  * @brief Releases every reference passed to bm_release_ref_deferred() since the last flush
@@ -454,6 +455,17 @@ void bm_unlock(int handle);
  *   be updated to reflect this
  */
 int bm_is_valid(int handle);
+
+/**
+ * @brief Gets the pixel data that the caller of bm_create() supplied for a bitmap
+ *
+ * bmpman does not own this data. The pointer stays the same while the bitmap exists.
+ *
+ * @param handle The handle, which can be invalid
+ *
+ * @returns The data, or nullptr if the handle is not valid or the bitmap is not from bm_create()
+ */
+const void* bm_get_user_data(int handle);
 
 /**
  * @brief Gets info on the bitmap indexed by handle.

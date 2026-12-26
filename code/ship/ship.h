@@ -963,7 +963,8 @@ public:
 	bool has_display_name() const;
 
 	// Applies replacement textures whose bitmaps have already been loaded (new_texture_id is set); the model instance takes its own references
-	void apply_replacement_textures(const SCP_vector<texture_replace> &replacements);
+	// Also applies the material changes, in the order in which the mission made the replacements and the changes.
+	void apply_replacement_textures(const SCP_vector<texture_replace> &replacements, const SCP_vector<texture_material_change> &changes);
 
 	// Applies replacement textures given by filename only (e.g. a ship class's table entry), loading the bitmaps for the model instance
 	void load_and_apply_replacement_textures(const SCP_vector<texture_replace> &replacements) const;

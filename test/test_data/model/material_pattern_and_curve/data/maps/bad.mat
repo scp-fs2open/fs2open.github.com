@@ -1,0 +1,16 @@
+$Diffuse:
+	+Color: ( 1.0, 0.0, 0.0 )
+	+Scalar: az
+	+FPS: 10
+	+Curve: EaseInQuad
+	+Duration: 2.0
+$Glow:
+	+Color: ( 0.0, 1.0, 0.0 )
+	+Curve: EaseInQuad
+	+Duration: 2.0
+	+Scalar: az
+	+FPS: 10
+	+Intensity: 2.0
+$Reflect:
+	+Color: ( 0.0, 0.0, 1.0 )
+	+Curve: EaseInQuad

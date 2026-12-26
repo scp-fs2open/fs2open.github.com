@@ -20,6 +20,7 @@
 #include "graphics/2d.h"
 #include "io/keycontrol.h"
 #include "model/model.h"
+#include "model/modelmaterial.h"
 #include "model/animation/modelanimation.h"
 #include "object/object.h"
 #include "parse/sexp.h"
@@ -407,9 +408,11 @@ typedef struct texture_replace {
 	bool from_table;
 } texture_replace;
 
-// Adds a replacement texture, overwriting any existing entry for the same old texture, so that each texture is replaced
-// at most once.  Returns false if the list is full.
-bool add_replacement_texture(SCP_vector<texture_replace> &replacements, const texture_replace &tr);
+// Adds a replacement texture to the end of the list and removes any existing entry for the same old texture, so that each
+// texture is replaced at most once.  Returns false if the list is full.  The list keeps the order in which the
+// replacements were made, because a replacement material also affects the other maps of its texture.  If there are
+// material changes for the same ship, pass them too, so that they keep their place in this order.
+bool add_replacement_texture(SCP_vector<texture_replace> &replacements, const texture_replace &tr, SCP_vector<texture_material_change> *changes = nullptr);
 
 extern SCP_vector<texture_replace> Fred_texture_replacements;
 
@@ -523,6 +526,8 @@ public:
 
 	// Goober5000
 	SCP_vector<texture_replace> replacement_textures;
+	SCP_vector<int> replacement_material_bitmaps;	// the image files of the materials in replacement_textures
+	SCP_vector<texture_material_change> material_changes;	// changes from sexps before the ship arrives
 
 	SCP_vector<alt_class> alt_classes;	
 	SCP_map<std::pair<int, int>, int> alt_iff_color;

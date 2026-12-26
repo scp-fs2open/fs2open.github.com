@@ -32,6 +32,7 @@
 #include "math/vecmat.h"
 #include "model/model.h"
 #include "model/modelinterp.h"
+#include "model/modelmaterial.h"
 #include "model/modelrender.h"
 #include "model/modelreplace.h"
 #include "model/modelsinc.h"
@@ -450,6 +451,8 @@ void model_init()
 	for (i=0;i<MAX_POLYGON_MODELS;i++) {
 		Polygon_models[i] = NULL;
 	}
+
+	texture_material_init();
 
 	model_initted = 1;
 }
@@ -3353,6 +3356,36 @@ void model_load_texture(polymodel *pm, int i, const char *file)
 
 	texture_map *tmap = &pm->maps[i];
 	tmap->Clear();
+	tmap->name = tmp_name;
+
+	// every texture loads through a material: a .mat file, a pseudomaterial built from the image files, or,
+	// for a name that was not on disk at startup, a default material; empty slots in it stay empty
+	const texture_material_def *mat = texture_material_find(tmp_name);
+	texture_material_def default_mat;
+	if (mat != nullptr) {
+		tmap->mat_name = mat->name;
+	} else {
+		default_mat = texture_material_make_default(tmp_name);
+		mat = &default_mat;
+	}
+
+	// load a slot of a .mat file: a single color becomes an in-memory texture, a file name loads an image
+	auto load_slot = [&](int type, texture_info *ti) {
+		const auto &slot = mat->maps[type];
+		if (slot.has_color)
+			ti->LoadColor(slot.color, slot.ColorAlpha(type), pm->filename);
+		else if (!slot.file.empty())
+			ti->LoadTexture(slot.file.c_str(), pm->filename);
+
+		ti->SetScalar(slot.scalar);
+		ti->SetGlowParams(slot.glow);
+	};
+
+	// load one optional map from the material
+	auto load_map = [&](int type, texture_info *ti) {
+		ti->clear();
+		load_slot(type, ti);
+	};
 
 	//WMC - IMPORTANT!!
 	//The Fred_running checks are there so that FRED will see those textures and put them in the
@@ -3378,7 +3411,7 @@ void model_load_texture(polymodel *pm, int i, const char *file)
 			tmap->is_ambient = true;
 		}
 
-		tbase->LoadTexture(tmp_name, pm->filename);
+		load_slot(TM_BASE_TYPE, tbase);
 		
 		if ( tbase->GetTexture() < 0 ) {
 			Warning(LOCATION, "Couldn't open texture '%s'\nreferenced by model '%s'\n", tmp_name, pm->filename);
@@ -3388,24 +3421,20 @@ void model_load_texture(polymodel *pm, int i, const char *file)
 
 	// glow maps ---------------------------------------------------------------
 	texture_info *tglow = &tmap->textures[TM_GLOW_TYPE];
-	if ( (!Cmdline_glow && !Fred_running) || (tbase->GetTexture() < 0))
+	if ( !texture_material_slot_enabled(TM_GLOW_TYPE) || (tbase->GetTexture() < 0))
 	{
 		tglow->clear();
 	}
 	else
 	{
-		strcpy_s(tmp_name, file);
-		strcat_s(tmp_name, MODEL_TEXTURE_SUFFIXES.at(TM_GLOW_TYPE).c_str());
-		strlwr(tmp_name);
-
-		tglow->LoadTexture(tmp_name, pm->filename);
+		load_map(TM_GLOW_TYPE, tglow);
 	}
 	// -------------------------------------------------------------------------
 
 	// specular maps -----------------------------------------------------------
 	texture_info *tspec = &tmap->textures[TM_SPECULAR_TYPE];
 	texture_info *tspecgloss = &tmap->textures[TM_SPEC_GLOSS_TYPE];
-	if ( (!Cmdline_spec && !Fred_running) || (tbase->GetTexture() < 0))
+	if ( !texture_material_slot_enabled(TM_SPECULAR_TYPE) || (tbase->GetTexture() < 0))
 	{
 		tspec->clear();
 		tspecgloss->clear();
@@ -3413,63 +3442,39 @@ void model_load_texture(polymodel *pm, int i, const char *file)
 	else
 	{
 		// look for reflectance map
-		strcpy_s(tmp_name, file);
-		strcat_s(tmp_name, MODEL_TEXTURE_SUFFIXES.at(TM_SPEC_GLOSS_TYPE).c_str());
-		strlwr(tmp_name);
-
-		tspecgloss->LoadTexture(tmp_name, pm->filename);
+		load_map(TM_SPEC_GLOSS_TYPE, tspecgloss);
 
 		// look for a legacy shine map as well
-		strcpy_s(tmp_name, file);
-		strcat_s(tmp_name, MODEL_TEXTURE_SUFFIXES.at(TM_SPECULAR_TYPE).c_str());
-		strlwr(tmp_name);
-
-		tspec->LoadTexture(tmp_name, pm->filename);
+		load_map(TM_SPECULAR_TYPE, tspec);
 	}
 	//tmap->spec_map.original_texture = tmap->spec_map.texture;
 	// -------------------------------------------------------------------------
 
 	// bump maps ---------------------------------------------------------------
 	texture_info *tnorm = &tmap->textures[TM_NORMAL_TYPE];
-	if ( (!Cmdline_normal && !Fred_running) || (tbase->GetTexture() < 0) ) {
+	if ( !texture_material_slot_enabled(TM_NORMAL_TYPE) || (tbase->GetTexture() < 0) ) {
 		tnorm->clear();
 	} else {
-		strcpy_s(tmp_name, file);
-		strcat_s(tmp_name, MODEL_TEXTURE_SUFFIXES.at(TM_NORMAL_TYPE).c_str());
-		strlwr(tmp_name);
-
-		tnorm->LoadTexture(tmp_name, pm->filename);
+		load_map(TM_NORMAL_TYPE, tnorm);
 	}
 
 	// try to get a height map too
 	texture_info *theight = &tmap->textures[TM_HEIGHT_TYPE];
-	if ((!Cmdline_height && !Fred_running) || (tbase->GetTexture() < 0)) {
+	if (!texture_material_slot_enabled(TM_HEIGHT_TYPE) || (tbase->GetTexture() < 0)) {
 		theight->clear();
 	} else {
-		strcpy_s(tmp_name, file);
-		strcat_s(tmp_name, MODEL_TEXTURE_SUFFIXES.at(TM_HEIGHT_TYPE).c_str());
-		strlwr(tmp_name);
-
-		theight->LoadTexture(tmp_name, pm->filename);
+		load_map(TM_HEIGHT_TYPE, theight);
 	}
 
 	// ambient occlusion maps
 	texture_info *tambient = &tmap->textures[TM_AMBIENT_TYPE];
 
-	strcpy_s(tmp_name, file);
-	strcat_s(tmp_name, MODEL_TEXTURE_SUFFIXES.at(TM_AMBIENT_TYPE).c_str());
-	strlwr(tmp_name);
-
-	tambient->LoadTexture(tmp_name, pm->filename);
+	load_map(TM_AMBIENT_TYPE, tambient);
 
 	// Utility map -------------------------------------------------------------
 	texture_info *tmisc = &tmap->textures[TM_MISC_TYPE];
 
-	strcpy_s(tmp_name, file);
-	strcat_s(tmp_name, MODEL_TEXTURE_SUFFIXES.at(TM_MISC_TYPE).c_str());
-	strlwr(tmp_name);
-
-	tmisc->LoadTexture(tmp_name, pm->filename);
+	load_map(TM_MISC_TYPE, tmisc);
 
 	// -------------------------------------------------------------------------
 
@@ -5303,6 +5308,7 @@ void model_instance_load_replacement_textures(polymodel_instance *pmi, const SCP
 	for (const auto &tr : replacements)
 	{
 		int new_tex = -1;
+		bool loaded = false;
 
 		// look for textures
 		for (int j = 0; j < pm->n_textures; j++)
@@ -5312,21 +5318,24 @@ void model_instance_load_replacement_textures(polymodel_instance *pmi, const SCP
 				continue;
 
 			// load the replacement the first time it is actually needed, and only once; each slot takes its own reference
-			if (new_tex == -1)
+			if (!loaded)
 			{
+				loaded = true;
+
 				if (!stricmp(tr.new_texture, "invisible"))
 					new_tex = REPLACE_WITH_INVISIBLE;
 				else
 					new_tex = bm_load_either(tr.new_texture);
 
-				if (new_tex == -1)
+				// a material that a .mat file defines loads its maps when it is applied
+				if (new_tex == -1 && texture_material_find_real(tr.new_texture) == nullptr)
 				{
 					mprintf(("Could not load replacement texture %s for model %s\n", tr.new_texture, pm->filename));
 					break;
 				}
 			}
 
-			pmi->texture_replace->reference(j * TM_NUM_TYPES + tnum, new_tex);
+			texture_material_apply_replacement(*pmi->texture_replace, j, tnum, tr.new_texture, new_tex);
 		}
 
 		// and the reference from loading is no longer needed (the check skips REPLACE_WITH_INVISIBLE)

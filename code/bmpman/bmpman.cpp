@@ -1144,6 +1144,11 @@ int bm_is_valid(int handle) {
 	return entry->handle == handle;
 }
 
+const void* bm_get_user_data(int handle) {
+	const auto entry = bm_is_valid(handle) ? bm_get_entry(handle) : nullptr;
+	return (entry != nullptr && entry->type == BM_TYPE_USER) ? entry->info.user.data : nullptr;
+}
+
 
 // Load an image and validate it while retrieving information for later use
 // Input:	type		= current BM_TYPE_*
@@ -3100,16 +3105,18 @@ int bm_release_ref(int handle) {
 	return bm_release(first_frame);
 }
 
-static SCP_vector<int> bm_deferred_releases;
+static SCP_vector<std::pair<int, void (*)(int)>> bm_deferred_releases;
 
-void bm_release_ref_deferred(int handle) {
+void bm_release_ref_deferred(int handle, void (*on_freed)(int)) {
 	if (handle >= 0)
-		bm_deferred_releases.push_back(handle);
+		bm_deferred_releases.emplace_back(handle, on_freed);
 }
 
 void bm_flush_deferred_releases() {
-	for (int handle : bm_deferred_releases)
-		bm_release_ref(handle);
+	for (const auto& [handle, on_freed] : bm_deferred_releases) {
+		if (bm_release_ref(handle) && on_freed != nullptr)
+			on_freed(handle);
+	}
 
 	bm_deferred_releases.clear();
 }

@@ -8,6 +8,7 @@
 */
 
 #include "model/modelrender.h"
+#include "model/modelmaterial.h"
 
 #include "asteroid/asteroid.h"
 #include "cmdline/cmdline.h"
@@ -1065,6 +1066,8 @@ void model_render_buffers(model_draw_list* scene, model_material *rendering_mate
 	}
 
 	int texture_maps[TM_NUM_TYPES] = { -1 };
+	float map_scalars[TM_NUM_TYPES];
+	texture_glow_params glow_params;
 	size_t buffer_size = buffer->tex_buf.size();
 	const auto& replacement_textures = interp->get_replacement_textures();
 
@@ -1190,18 +1193,47 @@ void model_render_buffers(model_draw_list* scene, model_material *rendering_mate
 			alpha = forced_alpha;
 		}
 
+		// a .mat file can scale the contribution of each map over time; a forced texture is not scaled
+		for (int type = 0; type < TM_NUM_TYPES; type++) {
+			bool replaced = replacement_textures != nullptr && (*replacement_textures)[rt_begin_index + type] >= 0;
+
+			// a trigger or a new material can start the pattern of this map at a different time
+			const int animation_time = (replacement_textures != nullptr) ? replacement_textures->GetAnimationTime(rt_begin_index + type, elapsed_time) : elapsed_time;
+			const bool animation_triggered = replacement_textures != nullptr && replacement_textures->animation_triggered[rt_begin_index + type];
+
+			if (texture_maps[type] < 0 || forced_texture != -2)
+				map_scalars[type] = 1.0f;
+			else if (replaced)
+				map_scalars[type] = replacement_textures->scalars[rt_begin_index + type].Evaluate(animation_time, animation_triggered);
+			else
+				map_scalars[type] = tmap->textures[type].GetScalar().Evaluate(animation_time, animation_triggered);
+		}
+
+		// the glow settings follow the glow map in the same way
+		if (replacement_textures != nullptr && (*replacement_textures)[rt_begin_index + TM_GLOW_TYPE] >= 0)
+			glow_params = replacement_textures->glow_params[rt_begin_index + TM_GLOW_TYPE];
+		else
+			glow_params = tmap->textures[TM_GLOW_TYPE].GetGlowParams();
+
 		if ( (texture_maps[TM_BASE_TYPE] == -1) && !no_texturing && !(debug_flags & MR_DEBUG_NO_DIFFUSE) ) {
 			continue;
 		}
 
 		bool use_blending = false;
 
+		// A color has the same alpha everywhere, so the normal buffer draws all of it with blending. The buffer with the
+		// transparent triangles comes from the textures of the model, so a replacement color cannot depend on it.
+		const bool transparent_color = model_is_transparent_color(texture_maps[TM_BASE_TYPE]);
+		if (transparent_color && (buffer->flags & VB_FLAG_TRANS)) {
+			continue;
+		}
+
 		// trying to get transparent textures-Bobboau
 		if (tmap->is_transparent) {
 			// for special shockwave/warp map usage
 			alpha = (interp->get_warp_alpha() != -1.0f) ? interp->get_warp_alpha() : 0.8f;
 			use_blending = true;
-		} else if ( buffer->flags & VB_FLAG_TRANS ) {
+		} else if ( transparent_color || (buffer->flags & VB_FLAG_TRANS) ) {
 			use_blending = true;
 		}
 
@@ -1243,6 +1275,10 @@ void model_render_buffers(model_draw_list* scene, model_material *rendering_mate
 			}
 
 			rendering_material->set_texture_map(TM_GLOW_TYPE,	texture_maps[TM_GLOW_TYPE]);
+			for (int type = 0; type < TM_NUM_TYPES; type++) {
+				rendering_material->set_map_scalar(type, map_scalars[type]);
+			}
+			rendering_material->set_glow_params(glow_params.intensity, glow_params.srgb_multiplier);
 			rendering_material->set_texture_map(TM_SPECULAR_TYPE, texture_maps[TM_SPECULAR_TYPE]);
 			rendering_material->set_texture_map(TM_SPEC_GLOSS_TYPE, texture_maps[TM_SPEC_GLOSS_TYPE]);
 			rendering_material->set_texture_map(TM_NORMAL_TYPE, texture_maps[TM_NORMAL_TYPE]);
@@ -3108,11 +3144,11 @@ void model_render_set_wireframe_color(const color* clr)
 	Wireframe_color = *clr;
 }
 
-void modelinstance_replace_active_texture(polymodel_instance* pmi, const char* old_name, const char* new_name)
+bool modelinstance_replace_active_texture(polymodel_instance* pmi, const char* old_name, const char* new_name)
 {
 	Assert(pmi != nullptr);
 	if (pmi == nullptr)
-		return;
+		return false;
 	polymodel* pm = model_get(pmi->model_num);
 
 	int final_index = -1;
@@ -3136,13 +3172,37 @@ void modelinstance_replace_active_texture(polymodel_instance* pmi, const char* o
 		else
 			texture = bm_load_either(new_name);
 
-		if (pmi->texture_replace == nullptr) {
-			pmi->texture_replace = std::make_shared<model_texture_replace>();
-		}
+		texture_material_apply_replacement(modelinstance_get_replacements(pmi), final_index / TM_NUM_TYPES, final_index % TM_NUM_TYPES, new_name, texture);
 
-		pmi->texture_replace->adopt(final_index, texture);
-	} else
-		Warning(LOCATION, "Invalid texture '%s' used for replacement texture", old_name);
+		// the replacement holds its own reference, so the reference from loading is no longer needed
+		if (texture >= 0)
+			bm_release_ref(texture);
+
+		return true;
+	}
+
+	return false;
+}
+
+bool modelinstance_trigger_material_animation(polymodel_instance* pmi, const char* texture_name)
+{
+	Assert(pmi != nullptr);
+	if (pmi == nullptr)
+		return false;
+	polymodel* pm = model_get(pmi->model_num);
+
+	bool found = false;
+	for (int i = 0; i < pm->n_textures; i++)
+	{
+		if (pm->maps[i].FindOriginalTexture(texture_name) < 0)
+			continue;
+
+		// without replacements, this object holds only the start time
+		texture_material_trigger_animation(modelinstance_get_own_replacements(pmi), i);
+		found = true;
+	}
+
+	return found;
 }
 
 // renders a model as if in the tech room or briefing UI

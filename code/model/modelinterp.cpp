@@ -40,6 +40,7 @@
 #include "weapon/shockwave.h"
 
 #include <climits>
+#include <memory>
 
 
 // Some debug variables used externally for displaying stats
@@ -1884,6 +1885,8 @@ texture_info::texture_info(int bm_handle)
 void texture_info::clear()
 {
 	texture = original_texture = held_texture = -1;
+	scalar = texture_scalar();
+	glow_params = texture_glow_params();
 	num_frames = 0;
 	total_time = 1.0f;
 }
@@ -1917,6 +1920,124 @@ int texture_info::LoadTexture(const char *filename, const char *dbg_name)
 
 	return texture;
 }
+// bmpman does not own the data of a bitmap that the engine creates in memory, so the engine keeps it here
+static SCP_unordered_map<int, std::unique_ptr<ubyte[]>> Color_texture_data;
+
+// Get the pixels of a color bitmap, or nullptr if the handle is not a color bitmap now. Other code, for example a script,
+// can free a color bitmap, and then its data stays in the map until a new color uses the handle. A different bitmap can
+// get the handle, so compare the data pointer. The signature is not sufficient, because each lock of a bitmap changes it.
+static const ubyte* get_color_texture_data(int handle)
+{
+	auto it = Color_texture_data.find(handle);
+	if (it == Color_texture_data.end() || bm_get_user_data(handle) != it->second.get()) {
+		return nullptr;
+	}
+	return it->second.get();
+}
+
+// Release a reference at the end of the frame, because queued draws can use the bitmap. If nothing else uses a color
+// bitmap, also free its pixel data. The data must stay until the bitmap is freed.
+static void release_texture_deferred(int handle)
+{
+	bm_release_ref_deferred(handle, [](int freed) { Color_texture_data.erase(freed); });
+}
+
+int model_create_color_bitmap(const vec3d &rgb, float alpha)
+{
+	constexpr int dim = 2;
+	auto data = std::make_unique<ubyte[]>(dim * dim * 4);
+
+	// the 32 bpp format of bmpman has the byte order blue, green, red, alpha
+	const auto r = static_cast<ubyte>(fl2i(rgb.xyz.x * 255.0f + 0.5f));
+	const auto g = static_cast<ubyte>(fl2i(rgb.xyz.y * 255.0f + 0.5f));
+	const auto b = static_cast<ubyte>(fl2i(rgb.xyz.z * 255.0f + 0.5f));
+	const auto a = static_cast<ubyte>(fl2i(alpha * 255.0f + 0.5f));
+	for (int i = 0; i < dim * dim; i++) {
+		data[i * 4 + 0] = b;
+		data[i * 4 + 1] = g;
+		data[i * 4 + 2] = r;
+		data[i * 4 + 3] = a;
+	}
+
+	int handle = bm_create(32, dim, dim, data.get());
+	if (handle >= 0) {
+		Color_texture_data[handle] = std::move(data);
+	}
+
+	return handle;
+}
+
+bool model_get_bitmap_color(int handle, vec3d *rgb, float *alpha)
+{
+	const ubyte* data = get_color_texture_data(handle);
+	if (data == nullptr) {
+		return false;
+	}
+
+	if (rgb != nullptr) {
+		rgb->xyz.x = data[2] / 255.0f;
+		rgb->xyz.y = data[1] / 255.0f;
+		rgb->xyz.z = data[0] / 255.0f;
+	}
+	if (alpha != nullptr) {
+		*alpha = data[3] / 255.0f;
+	}
+	return true;
+}
+
+bool model_is_transparent_color(int handle)
+{
+	float alpha;
+	return model_get_bitmap_color(handle, nullptr, &alpha) && alpha < 0.95f;
+}
+
+void model_release_color_bitmap(int handle)
+{
+	if (handle < 0) {
+		return;
+	}
+
+	// a model_texture_replace can still hold a reference; the data is in use until the bitmap is freed
+	if (bm_release_ref(handle))
+		Color_texture_data.erase(handle);
+}
+
+int model_get_shared_color_bitmap(const vec3d &rgb, float alpha)
+{
+	// the key is the color as it is stored in the bitmap
+	auto channel = [](float value) { return static_cast<uint32_t>(fl2i(value * 255.0f + 0.5f)); };
+	const uint32_t key = (channel(alpha) << 24) | (channel(rgb.xyz.x) << 16) | (channel(rgb.xyz.y) << 8) | channel(rgb.xyz.z);
+	static SCP_unordered_map<uint32_t, int> shared;
+
+	auto it = shared.find(key);
+	if (it != shared.end()) {
+		// after bm_unload_all, a bitmap of a different color can have this handle, so compare the pixel
+		const ubyte* pixel = get_color_texture_data(it->second);
+		if (pixel != nullptr) {
+			if (pixel[3] == channel(alpha) && pixel[2] == channel(rgb.xyz.x) && pixel[1] == channel(rgb.xyz.y) && pixel[0] == channel(rgb.xyz.z)) {
+				return it->second;
+			}
+		}
+	}
+
+	int handle = model_create_color_bitmap(rgb, alpha);
+	if (handle >= 0) {
+		shared[key] = handle;
+	}
+	return handle;
+}
+
+int texture_info::LoadColor(const vec3d &rgb, float alpha, const char *dbg_name)
+{
+	this->original_texture = model_create_color_bitmap(rgb, alpha);
+	if (this->original_texture < 0) {
+		mprintf(("For \"%s\" I couldn't create a color texture\n", dbg_name));
+	}
+	this->ResetTexture();
+
+	return texture;
+}
+
 void texture_info::PageIn()
 {
 	bm_page_in_texture(texture);
@@ -1927,11 +2048,15 @@ void texture_info::PageOut(bool release)
 	if (release) {
 		// release our own reference to a texture that was set from outside, if any
 		if (held_texture >= 0)
-			bm_release_ref(held_texture);
+			model_release_color_bitmap(held_texture);
 
 		// release the texture we loaded; note that this is not necessarily the texture currently being drawn with
-		if (original_texture >= 0)
-			bm_release_ref(original_texture);
+		if (original_texture >= 0) {
+			int handle = original_texture;
+			// when the bitmap is freed, the data of a color texture is not in use
+			if (bm_release_ref(handle))
+				Color_texture_data.erase(handle);
+		}
 
 		clear();
 	} else if (original_texture >= 0) {
@@ -1953,7 +2078,7 @@ int texture_info::ResetTexture()
 
 	// drop the held reference once we are back on the original
 	if (held_texture >= 0 && texture == original_texture) {
-		bm_release_ref_deferred(held_texture);
+		release_texture_deferred(held_texture);
 		held_texture = -1;
 	}
 
@@ -1969,7 +2094,7 @@ int texture_info::SetTexture(int n_tex, bool take_reference)
 		if (n_tex != -1)
 			bm_add_ref(n_tex);
 		if (held_texture >= 0)
-			bm_release_ref_deferred(held_texture);
+			release_texture_deferred(held_texture);
 		held_texture = n_tex;
 	}
 
@@ -2009,35 +2134,46 @@ int texture_map::FindTexture(int bm_handle) const
 	}
 	return -1;
 }
-int texture_map::FindTexture(const char* fname) const
-{
-	if(fname == NULL || !strlen(fname))
-		return -1;
-
-	char buf[NAME_LENGTH];
-	for(int i = 0; i < TM_NUM_TYPES; i++)
-	{
-		bm_get_filename(this->textures[i].GetTexture(), buf);
-		if (!strextcmp(buf, fname)) {
-			return i;
-		}
-	}
-	return -1;
-}
-// matches the textures loaded from the model file, ignoring any later changes
-int texture_map::FindOriginalTexture(const char* fname) const
+// Find the slot that a name refers to. get_handle gives the bitmap of a slot, so that the current textures and the
+// original textures have the same rules.
+template <typename GetHandle>
+static int find_texture_slot(const SCP_string& mat_name, const char* fname, GetHandle get_handle)
 {
 	if (fname == nullptr || !strlen(fname))
 		return -1;
 
+	// the material name stands for the diffuse map, also if another map of the material has a file of this name
+	if (!mat_name.empty() && !stricmp(mat_name.c_str(), fname))
+		return TM_BASE_TYPE;
+
 	char buf[NAME_LENGTH];
 	for (int i = 0; i < TM_NUM_TYPES; i++)
 	{
-		bm_get_filename(this->textures[i].GetOriginalTexture(), buf);
+		bm_get_filename(get_handle(i), buf);
 		if (!strextcmp(buf, fname))
 			return i;
 	}
+
+	// a .mat file can give its maps any file name, so the material name with a suffix also stands for a map
+	if (!mat_name.empty())
+	{
+		for (const auto& suffix : MODEL_TEXTURE_SUFFIXES)
+		{
+			if (get_handle(suffix.first) >= 0 && !stricmp((mat_name + suffix.second).c_str(), fname))
+				return suffix.first;
+		}
+	}
 	return -1;
+}
+
+int texture_map::FindTexture(const char* fname) const
+{
+	return find_texture_slot(mat_name, fname, [this](int type) { return textures[type].GetTexture(); });
+}
+// matches the textures loaded from the model file, ignoring any later changes
+int texture_map::FindOriginalTexture(const char* fname) const
+{
+	return find_texture_slot(mat_name, fname, [this](int type) { return textures[type].GetOriginalTexture(); });
 }
 
 void texture_map::PageIn()
@@ -2062,6 +2198,8 @@ void texture_map::Clear()
 {
 	is_ambient = false;
 	is_transparent = false;
+	name.clear();
+	mat_name.clear();
 
 	for(int i = 0; i < TM_NUM_TYPES; i++)
 		this->textures[i].clear();
@@ -2084,8 +2222,7 @@ model_texture_replace::~model_texture_replace()
 	// the array can be dropped mid-frame (a class change, or a script sharing another instance's array), after
 	// draws using its handles have been queued
 	for (int tex : m_handles)
-		if (tex >= 0)
-			bm_release_ref_deferred(tex);
+		release_texture_deferred(tex);
 }
 
 static bool valid_replacement_index(int index)
@@ -2102,8 +2239,7 @@ void model_texture_replace::adopt(int index, int handle)
 	int& slot = m_handles[index];
 
 	// draws already queued this frame may have captured the old handle
-	if (slot >= 0)
-		bm_release_ref_deferred(slot);
+	release_texture_deferred(slot);
 
 	slot = handle;
 }
@@ -2124,6 +2260,39 @@ void model_texture_replace::reference(int index, int handle)
 void model_texture_replace::clear(int index)
 {
 	adopt(index, -1);
+}
+
+std::shared_ptr<model_texture_replace> model_texture_replace::copy() const
+{
+	auto result = std::make_shared<model_texture_replace>();
+	for (int i = 0; i < MAX_REPLACEMENT_TEXTURES; i++) {
+		if (m_handles[i] >= 0)
+			result->reference(i, m_handles[i]);
+		else
+			result->adopt(i, m_handles[i]);
+	}
+	result->scalars = scalars;
+	result->glow_params = glow_params;
+	result->from_material = from_material;
+	result->animation_start = animation_start;
+	result->animation_triggered = animation_triggered;
+	return result;
+}
+
+model_texture_replace& modelinstance_get_replacements(polymodel_instance* pmi)
+{
+	if (pmi->texture_replace == nullptr)
+		pmi->texture_replace = std::make_shared<model_texture_replace>();
+
+	return *pmi->texture_replace;
+}
+
+model_texture_replace& modelinstance_get_own_replacements(polymodel_instance* pmi)
+{
+	if (pmi->texture_replace != nullptr && pmi->texture_replace.use_count() > 1)
+		pmi->texture_replace = pmi->texture_replace->copy();
+
+	return modelinstance_get_replacements(pmi);
 }
 
 bsp_polygon_data::bsp_polygon_data(ubyte* _bsp_data, int _bsp_data_size)

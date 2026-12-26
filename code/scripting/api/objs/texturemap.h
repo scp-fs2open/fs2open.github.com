@@ -22,6 +22,10 @@ int model_instance_find_texture_slot(const polymodel_instance *pmi, const polymo
 // without one is not drawn; models mark invisible materials this way.
 int model_slot_texture(const texture_map &tmap, int slot);
 
+// Must be called after a script changes textures.  Pass pmi_id -1 for a change of the model's own textures.  If the change
+// affects the skybox, the environment map is rendered again.
+void model_textures_changed(int model_num, int pmi_id);
+
 // A handle to one texture_map (material) of a model, or of a model instance.  A model-level handle reads and writes the
 // polymodel's own texture_info slots; an instance-level handle reads and writes the instance's replacement textures.
 class texture_map_h

@@ -94,7 +94,9 @@ add_file_folder("mod"
 )
 
 add_file_folder("model"
+    model/test_modelmaterial.cpp
     model/test_modelread.cpp
+    model/test_scalar_curve.cpp
 )
 
 add_file_folder("network"
@@ -137,6 +139,7 @@ add_file_folder("Scripting\\\\API"
     scripting/api/bitops.cpp
     scripting/api/enums.cpp
     scripting/api/hookvars.cpp
+    scripting/api/modelinstance.cpp
     scripting/api/shipclass.cpp
 )
 

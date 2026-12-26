@@ -47,6 +47,7 @@
 #include "mission/missionlog.h"
 #include "mission/missionmessage.h"
 #include "mission/missionparse.h"
+#include "model/modelmaterial.h"
 #include "missioneditor/sexp_annotation_model.h"
 #include "missionui/fictionviewer.h"
 #include "missionui/missioncmdbrief.h"
@@ -2595,7 +2596,7 @@ int parse_create_object_sub(p_object *p_objp, bool standalone_ship)
 	shipp->base_texture_anim_timestamp = _timestamp();
 
 	// handle the replacement textures
-	shipp->apply_replacement_textures(p_objp->replacement_textures);
+	shipp->apply_replacement_textures(p_objp->replacement_textures, p_objp->material_changes);
 
 	// Copy across the alt classes (if any) for FRED
 	if (Fred_running) {
@@ -5476,17 +5477,27 @@ void post_process_mission_props()
 	}
 }
 
-bool add_replacement_texture(SCP_vector<texture_replace> &replacements, const texture_replace &tr)
+bool add_replacement_texture(SCP_vector<texture_replace> &replacements, const texture_replace &tr, SCP_vector<texture_material_change> *changes)
 {
-	for (auto &existing : replacements)
+	for (size_t i = 0; i < replacements.size(); i++)
 	{
-		if (!strextcmp(existing.old_texture, tr.old_texture))
+		if (!strextcmp(replacements[i].old_texture, tr.old_texture))
 		{
 			// the check skips REPLACE_WITH_INVISIBLE
-			if (existing.new_texture_id >= 0)
-				bm_release_ref(existing.new_texture_id);
-			existing = tr;
-			return true;
+			if (replacements[i].new_texture_id >= 0)
+				bm_release_ref(replacements[i].new_texture_id);
+			replacements.erase(replacements.begin() + i);
+
+			// the later changes now have one replacement less before them
+			if (changes != nullptr)
+			{
+				for (auto &change : *changes)
+				{
+					if (change.num_replacements > i)
+						change.num_replacements--;
+				}
+			}
+			break;
 		}
 	}
 
@@ -5514,8 +5525,16 @@ static void mission_load_replacement_textures(p_object &p_obj)
 			tr.new_texture_id = bm_load_either(tr.new_texture);
 		}
 
+		// a .mat file can define the new texture; load its maps too, so that the arrival of the ship does not read them
+		auto def = texture_material_find_real(tr.new_texture);
+		if (def != nullptr)
+		{
+			auto handles = texture_material_load_files(*def);
+			p_obj.replacement_material_bitmaps.insert(p_obj.replacement_material_bitmaps.end(), handles.begin(), handles.end());
+		}
+
 		// not found?
-		if (tr.new_texture_id == -1)
+		if (tr.new_texture_id == -1 && def == nullptr)
 			mprintf(("Could not load replacement texture %s for ship %s\n", tr.new_texture, p_obj.name));
 	}
 }
@@ -5530,6 +5549,10 @@ static void mission_release_replacement_textures(p_object &p_obj)
 			bm_release_ref(tr.new_texture_id);
 		tr.new_texture_id = -1;
 	}
+
+	for (int handle : p_obj.replacement_material_bitmaps)
+		bm_release_ref(handle);
+	p_obj.replacement_material_bitmaps.clear();
 }
 
 // Goober5000

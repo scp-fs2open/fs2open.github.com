@@ -98,6 +98,18 @@ uniform modelData {
 	int sMiscmapIndex;
 	float alphaMult;
 	int flags;
+	float pad;
+
+	// scale of the contribution of each map; see model_uniform_data (uniform_structs.h)
+	float baseScalar;
+	float glowScalar;
+	float specScalar;
+	float normalScalar;
+
+	float ambientScalar;
+	float miscScalar;
+	float glowIntensity;
+	float glowSrgbMultiplier;
 
 #ifdef VULKAN
 	mat4 prevModelMatrix;
@@ -318,14 +330,17 @@ void main()
 	#prereplace IF_FLAG MODEL_SDR_FLAG_AMBIENT
 		// red channel is ambient occlusion factor which only affects ambient lighting.
 		// green is cavity occlusion factor which only affects diffuse and specular lighting.
-		aoFactors = texture(sAmbientmap, vec3(texCoord, float(sAmbientmapIndex))).xy;
+		// a scalar above 1 extrapolates, so the result can be negative without the limit
+		aoFactors = max(mix(vec2(1.0), texture(sAmbientmap, vec3(texCoord, float(sAmbientmapIndex))).xy, ambientScalar), vec2(0.0));
 	#prereplace ENDIF_FLAG //MODEL_SDR_FLAG_AMBIENT
 
 	#prereplace IF_FLAG MODEL_SDR_FLAG_NORMAL
 	   // Normal map - convert from DXT5nm
 	   vec2 normalSample;
 	   normal.rg = normalSample = (texture(sNormalmap, vec3(texCoord, float(sNormalmapIndex))).ag * 2.0) - 1.0;
-	   normal.b = clamp(sqrt(1.0 - dot(normal.rg, normal.rg)), 0.0001, 1.0);
+	   normal.rg *= normalScalar;
+	   // a scalar above 1 can make the dot product larger than 1
+	   normal.b = clamp(sqrt(max(1.0 - dot(normal.rg, normal.rg), 0.0)), 0.0001, 1.0);
 	   normal = vertIn.tangentMatrix * normal;
 	   float norm = length(normal);
 	   // prevent breaking of normal maps
@@ -352,6 +367,8 @@ void main()
 		#prereplace IF_FLAG MODEL_SDR_FLAG_HDR
 			baseColor.rgb = srgb_to_linear(baseColor.rgb);
 		#prereplace ENDIF_FLAG //MODEL_SDR_FLAG_HDR
+
+		baseColor.rgb *= baseScalar;
 
 		#prereplace IF_NOT_FLAG MODEL_SDR_FLAG_LIGHT
 			// unlit draws carry their fade in the material colour, see model_render_determine_color()
@@ -389,12 +406,15 @@ void main()
 		if(alphaGloss != 0) glossData = specColor.a;
 		if(gammaSpec != 0) {
 			specColor.rgb = max(specColor.rgb, vec3(0.03f)); // hardcoded minimum specular value. read John Hable's blog post titled 'Everything Is Shiny'.
-			fresnelFactor = 1.0;
+			fresnelFactor = clamp(specScalar, 0.0, 1.0); // a scalar of 0 also removes the reflection at grazing angles
 		}
 
 		#prereplace IF_FLAG MODEL_SDR_FLAG_HDR
 			specColor.rgb = srgb_to_linear(specColor.rgb);
 		#prereplace ENDIF_FLAG //MODEL_SDR_FLAG_HDR
+
+		// scale after the conversion, as for the base color; a surface cannot reflect more than all of the light
+		specColor.rgb = min(specColor.rgb * specScalar, vec3(1.0));
 	#prereplace ENDIF_FLAG //MODEL_SDR_FLAG_SPEC
 
 	baseColor.rgb *= aoFactors.y;
@@ -406,7 +426,7 @@ void main()
 	// Misc map / team colors
 	#prereplace IF_FLAG MODEL_SDR_FLAG_MISC
 		#prereplace IF_FLAG MODEL_SDR_FLAG_TEAMCOLOR
-			teamMask = texture(sMiscmap, vec3(texCoord, float(sMiscmapIndex)));
+			teamMask = texture(sMiscmap, vec3(texCoord, float(sMiscmapIndex))) * miscScalar;
 
 			//For team colors applied to a diffuse or spec map, we assume that the base color of the diffuse
 			//at this point is vec3(0.5). To get accurate results, we subtract 0.5 from the team colors
@@ -462,9 +482,9 @@ void main()
 			#prereplace ENDIF_FLAG //MODEL_SDR_FLAG_TEAMCOLOR
 		#prereplace ENDIF_FLAG //MODEL_SDR_FLAG_MISC
 		#prereplace IF_FLAG MODEL_SDR_FLAG_HDR
-			glowColor = srgb_to_linear(glowColor) * GLOW_MAP_SRGB_MULTIPLIER;
+			glowColor = srgb_to_linear(glowColor) * glowSrgbMultiplier;
 		#prereplace ENDIF_FLAG //MODEL_SDR_FLAG_HDR
-		emissiveColor.rgb += glowColor * GLOW_MAP_INTENSITY;
+		emissiveColor.rgb += glowColor * glowIntensity * glowScalar;
 	#prereplace ENDIF_FLAG //MODEL_SDR_FLAG_GLOW
 
 	#prereplace IF_FLAG MODEL_SDR_FLAG_ALPHA_MULT

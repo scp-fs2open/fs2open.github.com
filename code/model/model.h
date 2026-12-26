@@ -190,7 +190,54 @@ inline const SCP_string& model_texture_longest_suffix() {
 
 #define MAX_REPLACEMENT_TEXTURES MAX_MODEL_TEXTURES * TM_NUM_TYPES
 
+// A scalar that changes with time. A texture slot uses it to scale its contribution when the model is drawn.
+// The value comes from a pattern or from a curve of curves.tbl, but not from both.
+// The pattern is a lightstyle as in Quake: each letter is one step, from 'a' (0) to 'z' (25/12), and 'm' is 1.
+// The pattern plays fps letters each second. Then it repeats, or, if loop is false, it holds its last letter.
+// The curve goes from x = 0 to its last keyframe in the time "duration". Then it repeats, or it holds its last value.
+// A scalar without a pattern and without a curve gives the constant value 1.
+struct texture_scalar {
+	static constexpr float DEFAULT_FPS = 60.0f;
+
+	SCP_string pattern;			// only the letters a to z
+	float fps = DEFAULT_FPS;	// letters each second; the parser of the .mat file rejects zero or less
+	int curve = -1;				// index into Curves, or -1
+	float duration = 1.0f;		// time in seconds from x = 0 to the last keyframe of the curve; the parser rejects zero or less
+	bool loop = true;			// if false, the pattern or the curve plays one time
+	bool autostart = true;		// if false, the scalar holds its first value until a script or a sexp triggers it
+
+	bool IsCurve() const { return curve >= 0; }
+	bool IsActive() const { return IsCurve() || !pattern.empty(); }
+
+	// elapsed_ms is in milliseconds; triggered is true if a script or a sexp started the animation
+	float Evaluate(int elapsed_ms, bool triggered = false) const
+	{
+		if (IsCurve())
+			return EvaluateCurve((autostart || triggered) ? elapsed_ms : 0);
+		if (pattern.empty())
+			return 1.0f;
+		if (!autostart && !triggered)
+			return LetterValue(pattern.front());
+		// the limit keeps the conversion to an integer valid for a very large FPS value
+		auto index = static_cast<size_t>(std::min(std::max(0.0, elapsed_ms * 0.001 * fps), 1.0e9));
+		index = loop ? index % pattern.size() : std::min(index, pattern.size() - 1);
+		return LetterValue(pattern[index]);
+	}
+
+	static float LetterValue(char letter) { return (letter - 'a') / 12.0f; }
+
+private:
+	float EvaluateCurve(int elapsed_ms) const;
+};
+
+// Settings of the glow map of a texture. The defaults are the values that the model shader used before materials.
+struct texture_glow_params {
+	float intensity = 1.5f;				// scale of the glow color
+	float srgb_multiplier = 3.0f;		// scale after the conversion from sRGB, only in HDR rendering
+};
+
 // Goober5000 - since we need something < 0
+// The slot draws nothing. A replacement material also uses this for a map that it does not define.
 #define REPLACE_WITH_INVISIBLE	-47
 
 // Per-instance texture replacements, indexed by (texture_map index * TM_NUM_TYPES + TM_*_TYPE).  Each entry is a bitmap
@@ -203,6 +250,30 @@ class model_texture_replace
 	std::array<int, MAX_REPLACEMENT_TEXTURES> m_handles;
 
 public:
+	// the optional change over time of each replacement map, set when a material replaces the map
+	std::array<texture_scalar, MAX_REPLACEMENT_TEXTURES> scalars;
+
+	// the glow settings of each replacement map; only the glow slot of a texture uses them
+	std::array<texture_glow_params, MAX_REPLACEMENT_TEXTURES> glow_params;
+
+	// true for each slot that a replacement material wrote; a later plain replacement of the texture clears these slots
+	std::array<bool, MAX_REPLACEMENT_TEXTURES> from_material {};
+
+	// The start time of the scalar pattern of each slot. It applies to the maps of the model and to the replacement
+	// maps. If it is not valid, the pattern uses the clock of the object.
+	std::array<TIMESTAMP, MAX_REPLACEMENT_TEXTURES> animation_start {};
+
+	// true for each slot whose pattern a script or a sexp triggered; the application of a material is no trigger, so a
+	// pattern without autostart then holds its first letter
+	std::array<bool, MAX_REPLACEMENT_TEXTURES> animation_triggered {};
+
+	// Get the elapsed time of the pattern of a slot in milliseconds. object_time is the elapsed time of the object.
+	int GetAnimationTime(int index, int object_time) const
+	{
+		const auto start = animation_start[index];
+		return start.isFinite() ? timestamp_since(start) : object_time;
+	}
+
 	model_texture_replace();
 	~model_texture_replace();
 
@@ -223,7 +294,30 @@ public:
 
 	// Removes any replacement in this slot.
 	void clear(int index);
+
+	// Makes a table with the same content. The new table takes its own reference on each bitmap.
+	std::shared_ptr<model_texture_replace> copy() const;
 };
+
+// Create a 2x2 bitmap of one color in memory; rgb and alpha are in the range 0 to 1. The engine keeps the pixel data.
+// Returns the bitmap handle, or -1 on failure. texture_info::PageOut(true) frees the data of a bitmap that it holds.
+int model_create_color_bitmap(const vec3d &rgb, float alpha = 1.0f);
+
+// Get the color of a bitmap that model_create_color_bitmap made. Returns false for any other bitmap.
+// rgb and alpha can be nullptr.
+bool model_get_bitmap_color(int handle, vec3d *rgb = nullptr, float *alpha = nullptr);
+
+// Return true if a bitmap from model_create_color_bitmap is transparent as a diffuse map. The opaque pass of the model
+// shader discards an alpha below 0.95, so such a color needs blending. Returns false for any other bitmap.
+bool model_is_transparent_color(int handle);
+
+// Release a bitmap that model_create_color_bitmap made, and free its pixel data. Nothing may use the handle afterward.
+void model_release_color_bitmap(int handle);
+
+// Like model_create_color_bitmap, but equal colors share one bitmap that lives until the engine shuts down.
+// The engine keeps one reference on the bitmap. A model_texture_replace that holds it must take its own reference.
+// Use it for replacement textures, which no texture_info owns.
+int model_get_shared_color_bitmap(const vec3d &rgb, float alpha = 1.0f);
 
 // Data specific to a particular instance of a model.
 struct polymodel_instance
@@ -817,6 +911,8 @@ private:
 	int original_texture;	// what gets read in from file
 	int texture;			// what texture you draw with; reset to original_texture at the end of each mission
 	int held_texture;		// texture (if any) on which this object holds its own load-count reference; see SetTexture
+	texture_scalar scalar;	// optional change over time of this slot, set by a .mat file
+	texture_glow_params glow_params;	// settings of the glow map, set by a .mat file
 
 	//WMC - Removed unneeded struct and is_anim to clean this up.
 	//If num_frames is < 2, it doesn't need to be treated like an animation.
@@ -828,12 +924,20 @@ public:
 	texture_info(int bm_handle);
 	void clear();
 
+	void SetScalar(const texture_scalar &s) { scalar = s; }
+	const texture_scalar &GetScalar() const { return scalar; }
+	void SetGlowParams(const texture_glow_params &p) { glow_params = p; }
+	const texture_glow_params &GetGlowParams() const { return glow_params; }
+
 	int GetNumFrames() const;
 	int GetOriginalTexture() const;
 	int GetTexture() const;
 	float GetTotalTime() const;
 
 	int LoadTexture(const char *filename, const char *dbg_name = "<UNKNOWN>");
+
+	// create a 2x2 texture of one color in memory; rgb and alpha are in the range 0 to 1
+	int LoadColor(const vec3d &rgb, float alpha = 1.0f, const char *dbg_name = "<UNKNOWN>");
 
 	void PageIn();
 	void PageOut(bool release);
@@ -863,8 +967,19 @@ public:
 	bool is_ambient;
 	bool is_transparent;
 
+	// name of the model texture, as the model file has it, in lowercase
+	SCP_string name;
+
+	// name of the .mat file that defined these textures; empty if the textures came from the suffix search
+	SCP_string mat_name;
+
 	int FindTexture(int bm_handle) const;
+
+	// Find the slot that a texture name refers to, or -1. The name can be the material name (the diffuse slot), the
+	// file name of a map, or the material name with a map suffix, for example "hull-glow".
 	int FindTexture(const char* name) const;
+
+	// Like FindTexture, but for the textures that the model file loaded. It ignores later changes of the model.
 	int FindOriginalTexture(const char* name) const;
 
 	void PageIn();
@@ -1325,6 +1440,7 @@ extern bool model_instance_exists(int model_instance_num);
 // Loads the given replacement textures (e.g. a ship class's table entry, which has filenames only) for a model instance,
 // discarding any replacement textures the instance already had.  The instance owns the loaded bitmaps.
 struct texture_replace;
+struct texture_material_change;
 extern void model_instance_load_replacement_textures(polymodel_instance *pmi, const SCP_vector<texture_replace> &replacements);
 
 void model_replicate_submodel_instance(polymodel *pm, polymodel_instance *pmi, int submodel_num, flagset<Ship::Subsystem_Flags>& flags);
@@ -1555,7 +1671,21 @@ void model_page_out_textures(int model_num, bool release = false);
 // given a model, without respect to usage state of the polymodel
 void model_page_out_textures(polymodel* pm, bool release = false);
 
-void modelinstance_replace_active_texture(polymodel_instance* pmi, const char* old_name, const char* new_name);
+// Replace a texture of a model instance. new_name can be an image, a material from a .mat file, or "invisible".
+// The animation of a new material starts immediately, except the patterns without autostart. Returns false if the model has no texture with old_name.
+bool modelinstance_replace_active_texture(polymodel_instance* pmi, const char* old_name, const char* new_name);
+
+// Get the replacement table of a model instance. Creates a table if there is none. If a different instance uses the same
+// table, a change affects both instances.
+model_texture_replace& modelinstance_get_replacements(polymodel_instance* pmi);
+
+// Get the replacement table of a model instance for a change that must affect only this instance. Creates a table if
+// there is none. Copies the table if a different instance uses it too, for example after a script shared the textures.
+model_texture_replace& modelinstance_get_own_replacements(polymodel_instance* pmi);
+
+// Start the material animation of a texture from its first letter, also the patterns without autostart. texture_name is the name of the texture in the
+// model, also if a replacement is active. Returns false if the model has no texture with this name.
+bool modelinstance_trigger_material_animation(polymodel_instance* pmi, const char* texture_name);
 
 void model_do_intrinsic_motions(object *objp);
 

@@ -16,6 +16,8 @@
 #include "mission/missionmessage.h"
 #include "missioneditor/common.h"
 #include "model/model.h"
+#include "math/curve.h"
+#include "model/modelmaterial.h"
 #include "sound/ds.h"
 #include "hud/hud.h"
 #include "graphics/software/FontManager.h"
@@ -1392,6 +1394,31 @@ sexp_list_item *SexpTreeOPF::get_listing_opf_language()
 	return head.next;
 }
 
+sexp_list_item *SexpTreeOPF::get_listing_opf_material_slots()
+{
+	sexp_list_item head;
+
+	for (const auto &name : texture_material_slot_names())
+		head.add_data(name.c_str());
+
+	return head.next;
+}
+
+sexp_list_item *SexpTreeOPF::get_listing_opf_curves_or_none()
+{
+	sexp_list_item head;
+
+	head.add_data(SEXP_NONE_STRING);
+	for (const auto &curve : Curves)
+	{
+		// a sexp cannot hold a longer name
+		if (!curve_is_inline(curve) && curve.name.size() < TOKEN_LENGTH)
+			head.add_data(curve.name.c_str());
+	}
+
+	return head.next;
+}
+
 sexp_list_item *SexpTreeOPF::get_listing_opf_functional_when_eval_type()
 {
 	sexp_list_item head;
@@ -2424,6 +2451,14 @@ sexp_list_item *SexpTreeOPF::get_listing_opf(int opf, int parent_node, int arg_i
 			list = get_listing_opf_language();
 			break;
 
+		case OPF_MATERIAL_SLOT:
+			list = get_listing_opf_material_slots();
+			break;
+
+		case OPF_CURVE_OR_NONE:
+			list = get_listing_opf_curves_or_none();
+			break;
+
 		case OPF_FUNCTIONAL_WHEN_EVAL_TYPE:
 			list = get_listing_opf_functional_when_eval_type();
 			break;
@@ -2631,6 +2666,8 @@ int SexpTreeOPF::query_default_argument_available(int op, int i) const
 		case OPF_FIREBALL:
 		case OPF_SPECIES:
 		case OPF_LANGUAGE:
+		case OPF_MATERIAL_SLOT:
+		case OPF_CURVE_OR_NONE:
 		case OPF_FUNCTIONAL_WHEN_EVAL_TYPE:
 		case OPF_ANIMATION_NAME:
 		case OPF_CONTAINER_VALUE:
@@ -3004,6 +3041,23 @@ int SexpTreeOPF::get_default_value(sexp_list_item* item, int op, int i) const
 				else
 					item->set_data("<any data>", (SEXPT_STRING | SEXPT_VALID));
 			}
+			else if (Operators[op].value == OP_SET_SHIP_MATERIAL_COLOR)
+			{
+				// an opaque white color, because an alpha of zero hides the ship
+				item->set_data("255", (SEXPT_NUMBER | SEXPT_VALID));
+			}
+			else if (Operators[op].value == OP_SET_SHIP_MATERIAL_SCALAR)
+			{
+				item->set_data("60", (SEXPT_NUMBER | SEXPT_VALID));
+			}
+			else if (Operators[op].value == OP_SET_SHIP_MATERIAL_CURVE)
+			{
+				item->set_data("1000", (SEXPT_NUMBER | SEXPT_VALID));
+			}
+			else if (Operators[op].value == OP_SET_SHIP_MATERIAL_GLOW)
+			{
+				item->set_data((i == 1) ? "150" : "300", (SEXPT_NUMBER | SEXPT_VALID));
+			}
 			else if (Operators[op].value == OP_JETTISON_CARGO_NEW)
 			{
 				item->set_data("25", (SEXPT_NUMBER | SEXPT_VALID));
@@ -3018,6 +3072,15 @@ int SexpTreeOPF::get_default_value(sexp_list_item* item, int op, int i) const
 			}
 
 			return 0;
+
+		case OPF_STRING:
+			// the generic default text is not a valid pattern
+			if (Operators[op].value == OP_SET_SHIP_MATERIAL_SCALAR && i == 2)
+			{
+				item->set_data(SEXP_NONE_STRING);
+				return 0;
+			}
+			break;
 
 		// Goober5000 - special cases that used to be numbers but are now hybrids
 		case OPF_GAME_SND:
