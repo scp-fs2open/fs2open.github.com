@@ -7,7 +7,7 @@ multiplayer_timing_info Multi_Timing_Info;
 // Time Records Manager functions
 
 // make sure that we recalculate the current local time
-void multiplayer_timing_info::update_current_time() 
+void multiplayer_timing_info::update_current_time()
 {
 	// finalize the time skip from last frame.
 	finalize_skip_time();
@@ -15,18 +15,33 @@ void multiplayer_timing_info::update_current_time()
 	// set our _last time.
 	_last_time = _current_time;
 
-	_current_time = timestamp_since(_start_time);	
+	_current_time = timestamp_since(_start_time);
 
 	_current_time += _skipped_time;
+
+	const std::uint64_t now_microseconds = timestamp_get_mission_time_in_microseconds();
+	_frame_ms = (now_microseconds > _last_frame_microseconds)
+		? static_cast<double>(now_microseconds - _last_frame_microseconds) / MICROSECONDS_PER_MILLISECOND : 0.0;
+	_last_frame_microseconds = now_microseconds;
+
+	// Both clocks read the same timer, so they stay within a millisecond of each other; a bigger gap means the integer
+	// clock jumped (mission start, in-game join), and the fractional one follows it.
+	_current_time_precise += _frame_ms;
+	if ((_current_time_precise - _current_time > 2.0) || (_current_time - _current_time_precise > 2.0)) {
+		_current_time_precise = _current_time;
+	}
+
+	// now that the local clock has moved, walk each source's playback clock toward its target
+	update_source_clocks();
 }
 
 
 // checks to see if this is the most recent frame from the source player.
-bool multiplayer_timing_info::is_most_recent_frame(int player_index, int frame) 
+bool multiplayer_timing_info::is_most_recent_frame(int player_index, int frame)
 {
     // quick sanity check, but nothing to crash over
-    if (player_index < 0) {
-        mprintf(("MULTI INTERPOLATION most recent frame got a negative index."));
+    if (!valid_source(player_index)) {
+        mprintf(("MULTI INTERPOLATION most recent frame got an out of range index (%d).\n", player_index));
         return false;
     }
 
@@ -40,30 +55,43 @@ bool multiplayer_timing_info::is_most_recent_frame(int player_index, int frame)
     return false;
 }
 
-multiplayer_timing_info::multiplayer_timing_info() 
+multiplayer_timing_info::multiplayer_timing_info()
 {
     constexpr int NO_PACKET_RECEIVED = -1;
 
     _start_time = TIMESTAMP::invalid();
     _current_time = 0;
     _last_time = 0;
+    _current_time_precise = 0.0;
+    _frame_ms = 0.0;
+    _last_frame_microseconds = 0;
     _skipped_time = 0;
+    _proposed_skip_time = 0;
     _in_game_time_set = false;
 
     for (auto& frame : _most_recent_frame) {
         frame = NO_PACKET_RECEIVED;
     }
+
+    reset_source_clocks();
 }
 
 // aka reset the class. Needs to be called every time the mission starts.
-void multiplayer_timing_info::set_mission_start_time() 
+void multiplayer_timing_info::set_mission_start_time()
 {
     _start_time = _timestamp();	// set it to the mission's starting time.
 
     _current_time = 0;
     _last_time = 0;
+    _current_time_precise = 0.0;
+    _frame_ms = 0.0;
+    _last_frame_microseconds = timestamp_get_mission_time_in_microseconds();
     _skipped_time = 0;
+    _proposed_skip_time = 0;
     _in_game_time_set = false;
+
+    // the old mission's offsets say nothing about the new one
+    reset_source_clocks();
 }
 
 void multiplayer_timing_info::in_game_set_skip_time(float mission_time)
@@ -74,5 +102,173 @@ void multiplayer_timing_info::in_game_set_skip_time(float mission_time)
     if (!_in_game_time_set){
         _skipped_time = static_cast<int>(mission_time * MILLISECONDS_PER_SECOND);
         _in_game_time_set = true;
+
+        // _current_time is about to jump, so offsets measured against it are meaningless
+        reset_source_clocks();
     }
+}
+
+/////////////////////////////////
+// Per-source playback clocks
+
+void multiplayer_timing_info::reset_source_clocks()
+{
+    for (int i = 0; i < MAX_PLAYERS; ++i) {
+        reset_source_clock(i);
+    }
+}
+
+void multiplayer_timing_info::reset_source_clock(int player_index)
+{
+    if (!valid_source(player_index)) {
+        return;
+    }
+
+    auto& sc = _source_clocks[player_index];
+    sc.acquired = false;
+    sc.windows_closed = 0;
+    sc.offset = 0;
+    sc.target_offset = 0;
+    sc.precise_offset = 0.0;
+    sc.window_min_skew = INT_MAX;
+    sc.window_has_sample = false;
+    sc.window_end = 0;
+}
+
+// Called for every position packet that arrives, from add_packet().
+void multiplayer_timing_info::note_packet_time(int player_index, int remote_time)
+{
+    if (!valid_source(player_index)) {
+        return;
+    }
+
+    auto& sc = _source_clocks[player_index];
+
+    // skew = clock offset + this packet's network delay, so the window's minimum is the best estimate of the offset.
+    // remote_time is unchecked network data, so keep the offset arithmetic below inside an int.
+    constexpr std::int64_t MAX_SKEW = INT_MAX / 4;
+    std::int64_t wide_skew = static_cast<std::int64_t>(_current_time) - remote_time;
+    CLAMP(wide_skew, -MAX_SKEW, MAX_SKEW);
+    const auto skew = static_cast<int>(wide_skew);
+
+    if (!sc.acquired) {
+        // nothing draws off this clock yet, so take the first estimate instead of slewing in from zero
+        sc.acquired = true;
+        sc.windows_closed = 0;
+        sc.offset = -skew - MULTI_INTERP_BUFFER_MS;
+        sc.target_offset = sc.offset;
+        sc.precise_offset = sc.offset;
+        sc.window_min_skew = skew;
+        sc.window_has_sample = true;
+        sc.window_end = _current_time + MULTI_CLOCK_ACQUIRE_WINDOW_MS;
+        return;
+    }
+
+    if (!sc.window_has_sample || (skew < sc.window_min_skew)) {
+        sc.window_min_skew = skew;
+        sc.window_has_sample = true;
+    }
+}
+
+// Once per frame, from update_current_time().
+void multiplayer_timing_info::update_source_clocks()
+{
+    const int frame_delta = _current_time - _last_time;
+
+    for (auto& sc : _source_clocks) {
+        if (!sc.acquired) {
+            continue;
+        }
+
+        // window closed, so re-aim at whatever the best packet in it told us
+        if (_current_time >= sc.window_end) {
+            if (sc.window_has_sample) {
+                sc.target_offset = -sc.window_min_skew - MULTI_INTERP_BUFFER_MS;
+            }
+
+            const bool still_acquiring = (sc.windows_closed < MULTI_CLOCK_ACQUIRE_WINDOWS);
+
+            if (still_acquiring) {
+                sc.offset = sc.target_offset;
+                sc.precise_offset = sc.offset;
+            }
+
+            sc.windows_closed++;
+
+            sc.window_has_sample = false;
+            sc.window_min_skew = INT_MAX;
+            sc.window_end = _current_time + (still_acquiring ? MULTI_CLOCK_ACQUIRE_WINDOW_MS : MULTI_CLOCK_WINDOW_MS);
+        }
+
+        const int diff = sc.target_offset - sc.offset;
+
+        if (diff == 0) {
+            continue;
+        }
+
+        if ((diff >= MULTI_CLOCK_SNAP_THRESHOLD_MS) || (diff <= -MULTI_CLOCK_SNAP_THRESHOLD_MS)) {
+            sc.offset = sc.target_offset;
+            sc.precise_offset = sc.offset;
+            continue;
+        }
+
+        if (frame_delta <= 0) {
+            continue;
+        }
+
+        // at most a quarter of the frame, so playback always moves forward (0.75x to 1.25x real time)
+        const int max_step = MAX(1, frame_delta / 4);
+
+        if (diff > max_step) {
+            sc.offset += max_step;
+        } else if (diff < -max_step) {
+            sc.offset -= max_step;
+        } else {
+            sc.offset = sc.target_offset;
+        }
+    }
+
+    // follows the integer offset at the same rate without its whole-millisecond steps, which would show as speed changes
+    const double max_precise_step = MAX(1.0, _frame_ms / 4.0);
+    for (auto& sc : _source_clocks) {
+        if (sc.acquired) {
+            double step = sc.offset - sc.precise_offset;
+            CLAMP(step, -max_precise_step, max_precise_step);
+            sc.precise_offset += step;
+        }
+    }
+}
+
+double multiplayer_timing_info::get_playback_time_precise(int player_index) const
+{
+    if (!valid_source(player_index) || !_source_clocks[player_index].acquired) {
+        return static_cast<double>(get_playback_time(player_index));
+    }
+
+    return _current_time_precise + _source_clocks[player_index].precise_offset;
+}
+
+int multiplayer_timing_info::source_offset(int player_index) const
+{
+    return (valid_source(player_index) && _source_clocks[player_index].acquired) ? _source_clocks[player_index].offset : 0;
+}
+
+int multiplayer_timing_info::get_playback_time(int player_index) const
+{
+    return _current_time + source_offset(player_index);
+}
+
+int multiplayer_timing_info::get_playback_last_time(int player_index) const
+{
+    return _last_time + source_offset(player_index);
+}
+
+int multiplayer_timing_info::remote_time_to_local(int player_index, int remote_time) const
+{
+    return remote_time - source_offset(player_index);
+}
+
+int multiplayer_timing_info::local_time_to_remote(int player_index, int local_time) const
+{
+    return local_time + source_offset(player_index);
 }
