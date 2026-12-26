@@ -951,6 +951,8 @@ void load_missing_retail_gauges()
 			int num_loaded_gauges = (int)it->hud_gauges.size();
 
 			for(int i = 0; i < Num_builtin_gauges; i++) {
+				retail_gauge_loaded = false;
+
 				for(int j = 0; j < num_loaded_gauges; j++) {
 					if(Builtin_gauges[i] == it->hud_gauges[j]->getObjectType()) {
 						retail_gauge_loaded = true;
