@@ -17,6 +17,7 @@
 #include "cmdline/cmdline.h"
 #include "ddsutils/ddsutils.h"
 #include "debugconsole/console.h"
+#include "graphics/lens_flare.h"
 #include "graphics/matrix.h"
 #include "graphics/paths/PathRenderer.h"
 #include "hud/hud.h"
@@ -82,6 +83,13 @@ typedef struct flare_bitmap {
 } flare_bitmap;
 
 
+// Values of starfield_bitmap::camera_lens_flare, from "+Camera Lens Flare:"
+enum {
+	SUN_LENS_FLARE_FROM_FLARE = -1, // no "+Camera Lens Flare:"; follow $Flare:
+	SUN_LENS_FLARE_OFF = 0,
+	SUN_LENS_FLARE_ON = 1,
+};
+
 // global info (not individual instances)
 typedef struct starfield_bitmap {
 	char filename[MAX_FILENAME_LEN];				// bitmap filename
@@ -100,6 +108,8 @@ typedef struct starfield_bitmap {
 													// set by sun_bitmap_load(); negative means "not measured"
 	int glare;										// only for suns
 	int flare;										// Is there a lens-flare for this sun?
+	// SUN_LENS_FLARE_*, see stars_sun_has_camera_lens_flare()
+	int camera_lens_flare;
 	flare_info flare_infos[MAX_FLARE_COUNT];		// each flare can use a texture in flare_bmp, with different scale
 	flare_bitmap flare_bitmaps[MAX_FLARE_BMP];		// bitmaps for different lens flares (can be re-used)
 	int n_flares;									// number of flares actually used
@@ -413,6 +423,8 @@ static void starfield_bitmap_entry_init(starfield_bitmap *sbm)
 	sbm->glow_n_frames = 1;
 	sbm->angular_size = SUN_ANGULAR_SIZE_UNSPECIFIED;
 	sbm->disc_fraction = -1.0f;
+	// the memset above would otherwise read as SUN_LENS_FLARE_OFF
+	sbm->camera_lens_flare = SUN_LENS_FLARE_FROM_FLARE;
 
 	for (i = 0; i < MAX_FLARE_BMP; i++) {
 		sbm->flare_bitmaps[i].bitmap_id = -1;
@@ -576,6 +588,12 @@ void parse_startbl(const char *filename)
 						}
 						//	else break; //don't allow "flare 1" and then "flare 3"
 					}
+				}
+
+				if (optional_string("+Camera Lens Flare:")) {
+					bool enabled = false;
+					stuff_boolean(&enabled);
+					sbm.camera_lens_flare = enabled ? SUN_LENS_FLARE_ON : SUN_LENS_FLARE_OFF;
 				}
 
 				sbm.glare = !optional_string("$NoGlare:");
@@ -878,6 +896,9 @@ void stars_clear_instances()
 // call on game startup
 void stars_init()
 {
+	// a mission needs the lens systems
+	graphics::lens_flare_init();
+
 	// parse stars.tbl
 	parse_startbl("stars.tbl");
 
@@ -899,8 +920,9 @@ void stars_init()
 void stars_close()
 {
 	stars_clear_instances();
+	Sun_bitmaps.clear();
 
-	// any other code goes here
+	graphics::lens_flare_close();
 }
 
 // called before mission parse so we can clear out all of the old stuff
@@ -913,6 +935,9 @@ void stars_pre_level_init(bool clear_backgrounds)
 		Backgrounds.clear();
 
 	stars_clear_instances();
+
+	// Mount the default lens again, and remove the changes of the lab
+	graphics::lens_flare_reset_for_level();
 
 	stars_set_background_model(nullptr, nullptr);
 	stars_set_background_orientation();
@@ -1067,6 +1092,11 @@ void stars_post_level_init()
 		for (int idx : Preload_background_indexes)
 			stars_preload_background(idx);
 	}
+
+	// Make the textures of the mounted lens now, and not in the first frame with a flare. The editors draw
+	// most missions without post-processing, thus without lens flares.
+	if (!Fred_running)
+		graphics::lens_flare_prime_textures();
 
 	stars_set_background_model(The_mission.skybox_model, NULL, The_mission.skybox_flags);
 	stars_set_background_orientation(&The_mission.skybox_orientation);
@@ -1412,6 +1442,44 @@ static float sun_angular_radius_tangent(starfield_bitmap *bm, float scale_x, flo
 	return sun_disc_tangent_from_fraction(std::max(bm->disc_fraction, 0.0f), scale_x);
 }
 
+// The sun's tabled light, or nothing if the sun instance itself is invalid.
+std::optional<sun_rgbi> stars_get_sun_rgbi(int sun_n)
+{
+	if (!SCP_vector_inbounds(Suns, sun_n) || Suns[sun_n].star_bitmap_index < 0) {
+		return std::nullopt;
+	}
+
+	const starfield_bitmap* bm = &Sun_bitmaps[Suns[sun_n].star_bitmap_index];
+
+	sun_rgbi rgbi;
+	rgbi.color.xyz.x = bm->r;
+	rgbi.color.xyz.y = bm->g;
+	rgbi.color.xyz.z = bm->b;
+	rgbi.intensity = bm->i;
+	return rgbi;
+}
+
+bool stars_sun_bitmap_has_camera_lens_flare(int bitmap_idx)
+{
+	if (!SCP_vector_inbounds(Sun_bitmaps, bitmap_idx)) {
+		return false;
+	}
+	const starfield_bitmap* bm = &Sun_bitmaps[bitmap_idx];
+
+	if (bm->camera_lens_flare != SUN_LENS_FLARE_FROM_FLARE) {
+		return bm->camera_lens_flare == SUN_LENS_FLARE_ON;
+	}
+	return bm->flare != 0;
+}
+
+bool stars_sun_has_camera_lens_flare(int sun_n)
+{
+	if (!SCP_vector_inbounds(Suns, sun_n)) {
+		return false;
+	}
+	return stars_sun_bitmap_has_camera_lens_flare(Suns[sun_n].star_bitmap_index);
+}
+
 // draw sun
 void stars_draw_sun(int show_sun)
 {	
@@ -1497,9 +1565,13 @@ void stars_draw_sun(int show_sun)
 			continue;
 		}
 
-		material mat_params;
-		material_set_unlit(&mat_params, bitmap_id, 0.999f, true, false);
-		g3_render_rect_screen_aligned_2d(&mat_params, &sun_vex, 0, SUN_QUAD_RADIUS * Suns[idx].scale_x * local_scale, true);
+		// The flare pass draws a starburst for this sun. Sun_drew must still count the sun.
+		const float sprite_share = 1.0f - graphics::lens_flare_sun_starburst_coverage(idx);
+		if (sprite_share > 0.0f) {
+			material mat_params;
+			material_set_unlit(&mat_params, bitmap_id, 0.999f * sprite_share, true, false);
+			g3_render_rect_screen_aligned_2d(&mat_params, &sun_vex, 0, SUN_QUAD_RADIUS * Suns[idx].scale_x * local_scale, true);
+		}
 		Sun_drew++;
 
 // 		if ( !g3_draw_bitmap(&sun_vex, 0, 0.05f * Suns[idx].scale_x * local_scale, TMAP_FLAG_TEXTURED) )
@@ -1590,6 +1662,12 @@ void stars_draw_sun_glow(int sun_n)
 	if (bm->glow_bitmap < 0)
 		return;
 
+	// the flare pass draws a starburst for this sun
+	const float glow_share = 1.0f - graphics::lens_flare_sun_starburst_coverage(sun_n);
+	if (glow_share <= 0.0f) {
+		return;
+	}
+
 	memset( &sun_vex, 0, sizeof(vertex) );
 
 	// get sun pos
@@ -1619,10 +1697,11 @@ void stars_draw_sun_glow(int sun_n)
 	//int zbuff = gr_zbuffer_set(GR_ZBUFF_NONE);
 	//g3_draw_bitmap(&sun_vex, 0, 0.10f * Suns[sun_n].scale_x * local_scale, TMAP_FLAG_TEXTURED);
 	material mat_params;
-	material_set_unlit(&mat_params, bitmap_id, 0.5f, true, false);
+	material_set_unlit(&mat_params, bitmap_id, 0.5f * glow_share, true, false);
 	g3_render_rect_screen_aligned_2d(&mat_params, &sun_vex, 0, 0.10f * Suns[sun_n].scale_x * local_scale, true);
 
-	if (bm->flare) {
+	// legacy sprite flares
+	if (bm->flare && !graphics::lens_flare_pass_covers_sun(sun_n)) {
 		vec3d light_dir;
 		vec3d local_light_dir;
 		light_get_global_dir(&light_dir, sun_n);
@@ -2103,6 +2182,13 @@ void stars_draw(int show_stars, int show_suns, int  /*show_nebulas*/, int show_s
 	gr_zbuffer_set(GR_ZBUFF_NONE);
 
 	Rendering_to_env = env;
+
+	// This must come before the sun sprites. An environment map has no flare pass.
+	if (env) {
+		graphics::lens_flare_clear_frame();
+	} else {
+		graphics::lens_flare_frame_update();
+	}
 
 	if (show_subspace)
 		subspace_render();

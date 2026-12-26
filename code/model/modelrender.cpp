@@ -2154,6 +2154,60 @@ float model_render_get_diameter_clamped_to_min_pixel_size(const vec3d* pos, floa
 	return scaled_diameter;
 }
 
+bool model_get_thruster_glow_point(const polymodel* pm, const thruster_bank* bank, const glow_point* gpt,
+	const ship* shipp, const matrix* orient, const vec3d* pos, vec3d* world_pnt, vec3d* model_norm,
+	vec3d* local_pnt)
+{
+	vec3d loc_offset = gpt->pnt;
+	vec3d model_pnt = gpt->pnt;
+	*model_norm = gpt->norm;
+
+	// If the bank is attached to a submodel, account for rotations
+	//
+	// TODO: This won't work in the ship lab, because the lab code doesn't
+	// set the the necessary submodel instance info needed here. The last
+	// condition is thus a hack to disable the feature while in the lab, and
+	// can be removed if the lab is re-structured accordingly. -zookeeper
+	if (shipp != nullptr && bank->submodel_num > -1
+		&& pm->submodel[bank->submodel_num].flags[Model::Submodel_flags::Can_move]
+		&& (gameseq_get_state_idx(GS_STATE_LAB) == -1)) {
+		vec3d submodel_static_offset; // The associated submodel's static offset in the ship's frame of reference
+		model_find_submodel_offset(&submodel_static_offset, pm, bank->submodel_num);
+
+		vm_vec_sub(&loc_offset, &gpt->pnt, &submodel_static_offset);
+
+		const auto pmi = model_get_instance(shipp->model_instance_num);
+		if (IS_VEC_NULL(&gpt->norm)) {	// zero vectors are allowed for glowpoint norms
+			model_instance_local_to_global_point(&model_pnt, &loc_offset, pm, pmi, bank->submodel_num);
+		} else {
+			model_instance_local_to_global_point_dir(&model_pnt, model_norm, &loc_offset, &gpt->norm, pm, pmi, bank->submodel_num);
+		}
+	}
+
+	if (local_pnt != nullptr)
+		*local_pnt = loc_offset;
+
+	vm_vec_unrotate(world_pnt, &model_pnt, orient);
+	vm_vec_add2(world_pnt, pos);
+
+	if (shipp == nullptr)
+		return true;
+
+	// if ship is warping out, check position of the engine glow to the warp plane
+	WarpEffect* warp_effect = nullptr;
+
+	if ((shipp->is_arriving()) && (shipp->warpin_effect != nullptr)
+		&& Warp_params[shipp->warpin_params_index].warp_type != WT_HYPERSPACE) {
+		warp_effect = shipp->warpin_effect.get();
+	}
+	else if ((shipp->flags[Ship::Ship_Flags::Depart_warp]) && (shipp->warpout_effect != nullptr)
+		&& Warp_params[shipp->warpout_params_index].warp_type != WT_HYPERSPACE) {
+		warp_effect = shipp->warpout_effect.get();
+	}
+
+	return warp_effect == nullptr || !point_is_clipped_by_warp(world_pnt, warp_effect);
+}
+
 void model_queue_render_thrusters(const model_render_params *interp, const polymodel *pm, int objnum, const ship *shipp, const matrix *orient, const vec3d *pos)
 {
 	int i, j;
@@ -2161,7 +2215,6 @@ void model_queue_render_thrusters(const model_render_params *interp, const polym
 	size_t 	k;
 	vec3d norm, norm2, fvec, pnt, npnt;
 	thruster_bank *bank = nullptr;
-	polymodel_instance *pmi = nullptr;
 	vertex p;
 	bool do_render = false;
 
@@ -2215,26 +2268,11 @@ void model_queue_render_thrusters(const model_render_params *interp, const polym
 	vm_vec_normalize(&norm);
 
 	for (i = 0; i < pm->n_thrusters; i++ ) {
-		vec3d submodel_static_offset; // The associated submodel's static offset in the ship's frame of reference
-		bool submodel_rotation = false;
-
 		bank = &pm->thrusters[i];
 
 		// don't draw this thruster if the engine is destroyed or just not on
 		if ( !model_should_render_engine_glow(objnum, bank->obj_num) )
 			continue;
-
-		// If bank is attached to a submodel, prepare to account for rotations
-		//
-		// TODO: This won't work in the ship lab, because the lab code doesn't
-		// set the the necessary submodel instance info needed here. The second
-		// condition is thus a hack to disable the feature while in the lab, and
-		// can be removed if the lab is re-structured accordingly. -zookeeper
-		if ( bank->submodel_num > -1 && pm->submodel[bank->submodel_num].flags[Model::Submodel_flags::Can_move] && (gameseq_get_state_idx(GS_STATE_LAB) == -1) ) {
-			model_find_submodel_offset(&submodel_static_offset, pm, bank->submodel_num);
-
-			submodel_rotation = true;
-		}
 
 		for (j = 0; j < bank->num_points; j++) {
 			Assert( bank->points != NULL );
@@ -2242,46 +2280,13 @@ void model_queue_render_thrusters(const model_render_params *interp, const polym
 			float d;
 			vec3d tempv;
 			glow_point *gpt = &bank->points[j];
-			vec3d loc_offset = gpt->pnt;
-			vec3d loc_norm = gpt->norm;
-			vec3d world_pnt = loc_offset;
+			vec3d loc_offset;
+			vec3d loc_norm;
+			vec3d world_pnt;
 			vec3d world_norm;
 
-			if ( submodel_rotation ) {
-				vm_vec_sub(&loc_offset, &gpt->pnt, &submodel_static_offset);
-
-				if (pmi == nullptr)
-					pmi = model_get_instance(shipp->model_instance_num);
-
-
-				if (IS_VEC_NULL(&loc_norm)) {	// zero vectors are allowed for glowpoint norms
-					model_instance_local_to_global_point(&world_pnt, &loc_offset, pm, pmi, bank->submodel_num);
-				} else {
-					vec3d tempn = loc_norm;
-					model_instance_local_to_global_point_dir(&world_pnt, &loc_norm, &loc_offset, &tempn, pm, pmi, bank->submodel_num);
-				}
-			}
-
-			tempv = world_pnt;
-			vm_vec_unrotate(&world_pnt, &tempv, orient);
-			vm_vec_add2(&world_pnt, pos);
-
-			if (shipp) {
-				// if ship is warping out, check position of the engine glow to the warp plane
-				WarpEffect* warp_effect = nullptr;
-
-				if ((shipp->is_arriving()) && (shipp->warpin_effect != nullptr)
-					&& Warp_params[shipp->warpin_params_index].warp_type != WT_HYPERSPACE) {
-					warp_effect = shipp->warpin_effect.get();
-				}
-				else if ((shipp->flags[Ship::Ship_Flags::Depart_warp]) && (shipp->warpout_effect != nullptr)
-					&& Warp_params[shipp->warpout_params_index].warp_type != WT_HYPERSPACE) {
-					warp_effect = shipp->warpout_effect.get();
-				}
-
-				if (warp_effect != nullptr && point_is_clipped_by_warp(&world_pnt, warp_effect))
-					continue;
-			}
+			if (!model_get_thruster_glow_point(pm, bank, gpt, shipp, orient, pos, &world_pnt, &loc_norm, &loc_offset))
+				continue;
 
 			vm_vec_sub(&tempv, &View_position, &world_pnt);
 			vm_vec_normalize(&tempv);

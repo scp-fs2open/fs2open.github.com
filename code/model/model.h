@@ -1561,6 +1561,14 @@ void model_do_intrinsic_motions(object *objp);
 
 int model_should_render_engine_glow(int objnum, int bank_obj);
 
+// Find where the renderer draws a glow point of a thruster bank. model_norm is the normal in the frame of
+// the ship, and a null vector stays null. local_pnt is the point in the frame of the submodel if the bank is
+// on a submodel that can move, otherwise in the frame of the ship.
+// Returns false if the point is on the hidden side of a warp effect.
+bool model_get_thruster_glow_point(const polymodel* pm, const thruster_bank* bank, const glow_point* gpt,
+	const ship* shipp, const matrix* orient, const vec3d* pos, vec3d* world_pnt, vec3d* model_norm,
+	vec3d* local_pnt = nullptr);
+
 bool model_get_team_color(team_color *clr, const SCP_string &team, const SCP_string &secondaryteam, fix timestamp, int fadetime);
 
 void moldel_calc_facing_pts( vec3d *top, vec3d *bot, vec3d *fvec, vec3d *pos, float w, float z_add, vec3d *Eyeposition );

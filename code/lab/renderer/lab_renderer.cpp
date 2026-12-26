@@ -2,6 +2,7 @@
 #include "asteroid/asteroid.h"
 #include "globalincs/vmallocator.h"
 #include "graphics/2d.h"
+#include "graphics/lens_flare.h"
 #include "graphics/light.h"
 #include "graphics/matrix.h"
 #include "lab/labv2_internal.h"
@@ -445,6 +446,13 @@ void LabRenderer::useBackground(const SCP_string& mission_name) {
 		if (ltp_name != ltp::current()->name) {
 				ltp::switch_to(ltp_name);
 		}
+
+		// Loading a background is the lab's level load, and stars_pre_level_init()
+		// above has just dropped the cached textures -- so build them here, as
+		// stars_post_level_init() does in the game. The lab is where the aperture
+		// sliders live, which makes it the worst place to leave the rebuild to the
+		// first flaring frame.
+		graphics::lens_flare_prime_textures();
 
 		// Mission headers include additional fields between lighting profile and the
 		// background section. If we stopped at the lighting profile, we need to seek again.
