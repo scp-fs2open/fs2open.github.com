@@ -1222,7 +1222,7 @@ char* alloc_block(const char* startstr, const char* endstr, int extra_chars)
 
 // Karajorma - Stuffs the provided char array with either the contents of a quoted string or the name of a string
 // variable. Returns PARSING_FOUND_STRING if a string was found or PARSING_FOUND_VARIABLE if a variable was present.
-int get_string_or_variable (char *str)
+int get_string_or_variable (char *str, int max)
 {
 	int result = -1;
 
@@ -1233,7 +1233,7 @@ int get_string_or_variable (char *str)
 	{
 		auto saved_Mp = Mp;
 		Mp++;
-		stuff_string_white(str);
+		stuff_string_white(str, max - 1);
 		int sexp_variable_index = get_index_sexp_variable_name(str);
 
 		// We only want String variables
@@ -1242,19 +1242,19 @@ int get_string_or_variable (char *str)
 		else
 		{
 			Mp = saved_Mp;
-			stuff_string_white(str);
+			stuff_string_white(str, max - 1);
 			error_display(1, "Expected \"%s\" to be a variable", str);
 		}
 	}
 	// Quoted string
 	else if (*Mp == '"')
 	{
-		get_string(str);
+		get_string(str, max);
 		result =  PARSING_FOUND_STRING;
 	}
 	else
 	{
-		get_string(str);
+		get_string(str, max);
 		error_display(1, "Invalid entry \"%s\" found in get_string_or_variable. Must be a quoted string or a string variable name.", str);
 	}
 
@@ -2549,19 +2549,19 @@ void read_raw_file_text(const char *filename, int mode, char *raw_text)
 				SCP_string buffer;
 				bool success = unicode::convert_encoding(buffer, raw_text, unicode::Encoding::Encoding_iso8859_1, unicode::Encoding::Encoding_utf8);
 
-				if (Parse_text_size < buffer.length()) {
+				if (Parse_text_size <= buffer.length()) {
 					allocate_parse_text(buffer.length());
 				}
 
 				if (success) {
-					strncpy(Parse_text_raw, buffer.c_str(), buffer.length());
+					strcpy_s(Parse_text_raw, Parse_text_size, buffer.c_str());
 				}
 				else {
 					Warning(LOCATION, "File reencoding failed!\n"
 						"You will probably encounter encoding issues.");
 
 					// Copy the original data back to the mission text pointer so that we don't loose any data here
-					strcpy(Parse_text_raw, input_str.c_str());
+					strcpy_s(Parse_text_raw, Parse_text_size, input_str.c_str());
 				}
 			} else {
 				Warning(LOCATION, "Found invalid UTF-8 encoding in file %s at position " PTRDIFF_T_ARG "!\n"

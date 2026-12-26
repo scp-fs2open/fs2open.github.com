@@ -123,7 +123,7 @@ bool mission_campaign_get_info(const char *filename, SCP_string &name, int *type
 		first_mission->clear();
 	}
 
-	strncpy(fname, filename, MAX_FILENAME_LEN - 1);
+	SCP_truncate_copy(fname, filename);
 	auto fname_len = strlen(fname);
 	if ((fname_len < 4) || stricmp(fname + fname_len - 4, FS_CAMPAIGN_FILE_EXT) != 0){
 		strcat_s(fname, FS_CAMPAIGN_FILE_EXT);
