@@ -448,7 +448,31 @@ bool QtOpenGLContext::setSwapInterval(int) {
 	return true;
 }
 void QtOpenGLContext::makeCurrent(QSurface* surface) {
-	_context->makeCurrent(surface);
+	if (!_context->makeCurrent(surface) || surface == nullptr || _defaultFramebufferReady) {
+		return;
+	}
+
+	// On Wayland, the render window has no native surface until it shows, so the context is first current without a
+	// default framebuffer. OpenGL then sets the draw and read buffers of the default framebuffer to GL_NONE, and they
+	// stay so when the surface exists. All drawing to the window is lost without an error. So select the back buffer
+	// one time, as soon as there is a default framebuffer.
+	auto* gl = _context->extraFunctions();
+
+	GLint drawFramebuffer = 0;
+	GLint readFramebuffer = 0;
+	gl->glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &drawFramebuffer);
+	gl->glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &readFramebuffer);
+
+	gl->glBindFramebuffer(GL_FRAMEBUFFER, _context->defaultFramebufferObject());
+	if (gl->glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
+		const GLenum backBuffer = GL_BACK;
+		gl->glDrawBuffers(1, &backBuffer);
+		gl->glReadBuffer(GL_BACK);
+		_defaultFramebufferReady = true;
+	}
+
+	gl->glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(drawFramebuffer));
+	gl->glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(readFramebuffer));
 }
 }
 }
