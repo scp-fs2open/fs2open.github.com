@@ -508,6 +508,9 @@ void RenderWidget::mouseReleaseEvent(QMouseEvent* event) {
 
 						Wings[_viewport->Duped_wing].ship_index[Wings[_viewport->Duped_wing].wave_count] = ship;
 						Ships[ship].wingnum = _viewport->Duped_wing;
+						if (Ships[ship].arrival_cue >= 0) {
+							free_sexp2(Ships[ship].arrival_cue);
+						}
 						Ships[ship].arrival_cue = Locked_sexp_false;
 
 						fred->wing_objects[_viewport->Duped_wing][Wings[_viewport->Duped_wing].wave_count] =

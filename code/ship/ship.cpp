@@ -7126,11 +7126,13 @@ static void ship_set(int ship_index, int objnum, int ship_type)
 	{
 		float weapon_size = Weapon_info[sip->primary_bank_weapons[i]].cargo_size;
 
-		// in FRED every bank is full, because its gun can be changed to a ballistic one
-		if (Fred_running)
-			swp->primary_bank_ammo[i] = 100;
-		else if ( weapon_size > 0.0f )
-			swp->primary_bank_ammo[i] = (int)std::lround(sip->primary_bank_ammo_capacity[i] / weapon_size);
+		if ( weapon_size > 0.0f )
+		{
+			if (Fred_running)
+				swp->primary_bank_ammo[i] = 100;
+			else
+				swp->primary_bank_ammo[i] = (int)std::lround(sip->primary_bank_ammo_capacity[i] / weapon_size);
+		}
 	}
 
 	for (int i = 0; i < sip->num_secondary_banks; i++ )
@@ -10806,19 +10808,18 @@ static void ship_set_default_weapons(ship *shipp, ship_info *sip)
 	{
 		wip = &Weapon_info[swp->primary_bank_weapons[i]];
 
-		if ( wip->wi_flags[Weapon::Info_Flags::Ballistic] )
+		// in FRED every bank is full, because its gun can be changed to a ballistic one
+		if (Fred_running)
 		{
-			if (Fred_running){
-				swp->primary_bank_ammo[i] = 100;
-			}
-			else
-			{
-				float capacity, size;
-				capacity = (float) sip->primary_bank_ammo_capacity[i];
-				size = (float) wip->cargo_size;
-				swp->primary_bank_ammo[i] = (int)std::lround(capacity / size);
-				swp->primary_bank_start_ammo[i] = swp->primary_bank_ammo[i];
-			}
+			swp->primary_bank_ammo[i] = 100;
+		}
+		else if ( wip->wi_flags[Weapon::Info_Flags::Ballistic] )
+		{
+			float capacity, size;
+			capacity = (float) sip->primary_bank_ammo_capacity[i];
+			size = (float) wip->cargo_size;
+			swp->primary_bank_ammo[i] = (int)std::lround(capacity / size);
+			swp->primary_bank_start_ammo[i] = swp->primary_bank_ammo[i];
 		}
 
 		swp->primary_bank_capacity[i] = sip->primary_bank_ammo_capacity[i];

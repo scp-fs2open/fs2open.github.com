@@ -1660,8 +1660,10 @@ void ShipEditorDialogModel::onShipReset()
 			objp->hull_strength = 100.0f;
 
 			sip = &Ship_info[Ships[ship].ship_info_index];
-			for (i = 0; i < sip->num_primary_banks; i++)
+			for (i = 0; i < sip->num_primary_banks; i++) {
 				Ships[ship].weapons.primary_bank_weapons[i] = sip->primary_bank_weapons[i];
+				Ships[ship].weapons.primary_bank_ammo[i] = 100;
+			}
 
 			for (i = 0; i < sip->num_secondary_banks; i++) {
 				Ships[ship].weapons.secondary_bank_weapons[i] = sip->secondary_bank_weapons[i];
@@ -1679,6 +1681,7 @@ void ShipEditorDialogModel::onShipReset()
 					j = 0;
 					for (i = 0; i < MAX_SHIP_PRIMARY_BANKS; i++) {
 						if (sp->primary_banks[i] != -1) {
+							wp->primary_bank_ammo[j] = 100;
 							wp->primary_bank_weapons[j++] = sp->primary_banks[i];
 						}
 					}

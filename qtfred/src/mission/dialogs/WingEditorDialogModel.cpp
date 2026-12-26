@@ -54,10 +54,14 @@ void WingEditorDialogModel::reloadFromCurWing()
 {
 	int w = _editor->cur_wing;
 
-	if (w == _currentWingIndex)
+	const int shipCount = (w >= 0) ? Wings[w].wave_count : 0;
+
+	if (w == _currentWingIndex && shipCount == _currentShipCount) {
 		return; // no change
+	}
 
 	_currentWingIndex = w;
+	_currentShipCount = shipCount;
 
 	if (w < 0 || Wings[w].wave_count == 0) {
 		// No wing selected — track view state without dirtying the model
@@ -746,11 +750,8 @@ void WingEditorDialogModel::deleteCurrentWing()
 	if (!wingIsValid())
 		return;
 
-	const bool kept = _editor->delete_wing(_currentWingIndex) != 0;
+	_editor->delete_wing(_currentWingIndex);
 	reloadFromCurWing();
-	if (kept) {
-		Q_EMIT wingChanged(); // the wing is the same one, but it may have fewer ships
-	}
 }
 
 void WingEditorDialogModel::disbandCurrentWing()

@@ -1212,6 +1212,8 @@ void CFREDView::OnLButtonUp(UINT nFlags, CPoint point)
 
 						Wings[Duped_wing].ship_index[Wings[Duped_wing].wave_count] = ship;
 						Ships[ship].wingnum = Duped_wing;
+						if (Ships[ship].arrival_cue >= 0)
+							free_sexp2(Ships[ship].arrival_cue);
 						Ships[ship].arrival_cue = Locked_sexp_false;
 
 						wing_objects[Duped_wing][Wings[Duped_wing].wave_count] = OBJ_INDEX(objp);

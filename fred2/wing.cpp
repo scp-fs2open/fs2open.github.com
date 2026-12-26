@@ -378,6 +378,9 @@ int delete_wing(int wing_num, int bypass) {
 
 	already_deleting_wing = 0;
 
+	// the ship editor may still show a ship that is gone
+	Update_ship = Update_wing = 1;
+
 	// a ship that is kept, such as the only player start, keeps its wing
 	if (kept)
 		return kept;
