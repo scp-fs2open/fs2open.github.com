@@ -54,7 +54,7 @@ int Editor::delete_wing(int wing_num, int bypass)
 		return r;
 	}
 
-	already_deleting_wing = 1;
+	already_deleting_wing = true;
 
 	int kept = 0;
 	if (!bypass) {
@@ -70,7 +70,7 @@ int Editor::delete_wing(int wing_num, int bypass)
 		}
 	}
 
-	already_deleting_wing = 0;
+	already_deleting_wing = false;
 
 	// a ship that is kept, such as the only player start, keeps its wing
 	if (kept) {
