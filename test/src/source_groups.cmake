@@ -155,6 +155,7 @@ add_file_folder("Scripting\\\\Lua"
 add_file_folder("Ship"
     ship/ship_info.cpp
     ship/test_bank_allows_weapon.cpp
+    ship/test_firepoint_state.cpp
 )
 
 add_file_folder("Starfield"
@@ -173,6 +174,7 @@ add_file_folder("Tracing"
 
 add_file_folder("Utils"
     utils/HeapAllocatorTest.cpp
+    utils/test_deterministic_shuffle.cpp
     utils/test_encoding.cpp
     utils/test_unicode.cpp
 )
