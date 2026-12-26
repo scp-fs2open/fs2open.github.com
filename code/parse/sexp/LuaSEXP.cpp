@@ -6,6 +6,9 @@
 #include "localization/localize.h"
 #include "mission/missiongoals.h"
 #include "mission/missionmessage.h"
+#include "network/multi.h"
+#include "network/multi_log.h"
+#include "network/multi_sexp.h"
 #include "object/waypoint.h"
 #include "parse/parselo.h"
 #include "parse/sexp.h"
@@ -31,6 +34,7 @@
 #include "scripting/scripting.h"
 #include "ship/ship.h"
 #include "prop/prop.h"
+#include "utils/finally.h"
 #include "utils/string_utils.h"
 #include "weapon/weapon.h"
 
@@ -272,6 +276,10 @@ luacpp::LuaValue LuaSEXP::sexpToLua(int node, int argnum, int parent_node) const
 	}
 	case OPF_POINT: {
 		auto wpt = find_matching_waypoint(CTEXT(node));
+		if (wpt == nullptr) {
+			return LuaValue::createValue(_action.getLuaState(), l_Waypoint.Set(object_h()));
+		}
+
 		return LuaValue::createValue(_action.getLuaState(), l_Waypoint.Set(object_h(wpt->get_objnum())));
 	}
 	case OPF_SHIP_POINT:
@@ -364,6 +372,10 @@ luacpp::LuaValue LuaSEXP::sexpToLua(int node, int argnum, int parent_node) const
 	case OPF_MISSION_CUSTOM_STRING: {
 		auto cs = get_custom_string_by_name(CTEXT(node));
 		auto table = luacpp::LuaTable::create(_action.getLuaState());
+
+		if (cs == nullptr) {
+			return table;
+		}
 
 		table.addValue("Name", luacpp::LuaValue::createValue(Script_system.GetLuaSession(), cs->name));
 		table.addValue("Value", luacpp::LuaValue::createValue(Script_system.GetLuaSession(), cs->value));
@@ -459,7 +471,9 @@ int LuaSEXP::getSexpReturnValue(const LuaValueList& retVals) const {
 	}
 }
 
-luacpp::LuaValueList LuaSEXP::getSEXPArgumentList(int node, int parent_node) const {
+luacpp::LuaValueList LuaSEXP::getSEXPArgumentList(int node,
+	int parent_node,
+	SCP_vector<network_argument>* network_args) const {
 	LuaValueList luaParameters;
 
 	// We need to adapt how we handle parameters based on their type. We use this variable to keep track of which parameter
@@ -470,8 +484,16 @@ luacpp::LuaValueList LuaSEXP::getSEXPArgumentList(int node, int parent_node) con
 			// This is a parameter in the normal list so we add it to the normal parameter list
 			luaParameters.push_back(sexpToLua(node, argnum, parent_node));
 
+			if (network_args != nullptr) {
+				network_args->push_back(getNetworkArgument(node, argnum, luaParameters.back()));
+			}
+
 			node = CDR(node);
 			++argnum;
+		}
+		else if (_varargs_type_pattern.empty()) {
+			// more arguments than the table has parameters for, and no repeat pattern to put them in
+			break;
 		}
 		else {
 			// The varargs part is handled in chunks so that scripts can use the data more easily
@@ -482,7 +504,13 @@ luacpp::LuaValueList LuaSEXP::getSEXPArgumentList(int node, int parent_node) con
 			// If we reach the end of the parameter list inside this for loop we just exit since all parameters are optional
 			for (auto i = 0; i < (int)_varargs_type_pattern.size() && node != -1; ++i) {
 				// i + 1 since lua arrays are 1-indexed
-				varargs_part.addValue(i + 1, sexpToLua(node, argnum, parent_node));
+				const auto value = sexpToLua(node, argnum, parent_node);
+
+				if (network_args != nullptr) {
+					network_args->push_back(getNetworkArgument(node, argnum, value));
+				}
+
+				varargs_part.addValue(i + 1, value);
 
 				node = CDR(node);
 				++argnum;
@@ -503,7 +531,24 @@ int LuaSEXP::execute(int node, int parent_node) {
 		return SEXP_CANT_EVAL;
 	}
 
-	LuaValueList luaParameters = getSEXPArgumentList(node, parent_node);
+	// a flagged SEXP run from inside another flagged action reaches clients as part of that outer action
+	static int flagged_actions_running = 0;
+	const bool send_to_clients = _run_on_clients && MULTIPLAYER_MASTER && (flagged_actions_running == 0);
+	SCP_vector<network_argument> network_args;
+	const LuaValueList luaParameters =
+		getSEXPArgumentList(node, parent_node, send_to_clients ? &network_args : nullptr);
+
+	// sent before the action runs, so a Lua error here still leaves clients running the same call
+	const bool sent = send_to_clients && sendToClients(network_args);
+	if (sent) {
+		++flagged_actions_running;
+	}
+
+	auto running_guard = util::finally([sent] {
+		if (sent) {
+			--flagged_actions_running;
+		}
+	});
 
 	// All parameters are now in LuaValues, time to call our function
 	try {
@@ -524,6 +569,229 @@ int LuaSEXP::execute(int node, int parent_node) {
 		}
 	}
 }
+
+LuaSEXP::network_argument LuaSEXP::getNetworkArgument(int node, int argnum, const luacpp::LuaValue& value) const {
+	const int type = getArgumentInternalType(argnum).second;
+
+	switch (type) {
+	case OPF_NUMBER: {
+		// numbers and booleans come from the value the server's Lua got, so they are not evaluated again
+		const auto number = value.getValue<float>();
+		if (std::isnan(number)) {
+			return {};
+		}
+
+		// an int near INT_MAX rounds up to this float, which is too big to cast back; INT_MAX becomes it again
+		if (number >= 2147483648.0f) {
+			return INT_MAX;
+		}
+
+		return static_cast<int>(number);
+	}
+	case OPF_BOOL:
+		return value.getValue<bool>();
+	default: {
+		// an operator or container data is evaluated each time it is read, so a second read could differ
+		if ((Sexp_nodes[node].first != -1) || (Sexp_nodes[node].subtype == SEXP_ATOM_CONTAINER_DATA)) {
+			return {};
+		}
+
+		// a sound given by its table index has to stay a number; for the other types Lua got the text
+		if ((type == OPF_GAME_SND) && (Sexp_nodes[node].subtype == SEXP_ATOM_NUMBER)) {
+			return sexp_atoi(node);
+		}
+
+		SCP_string text = CTEXT(node);
+		if (text.size() >= TOKEN_LENGTH) {
+			return {};
+		}
+
+		return text;
+	}
+	}
+}
+
+// what each argument in the packet is, sent ahead of its value
+enum : ushort {
+	NETWORK_ARGUMENT_BOOL,
+	NETWORK_ARGUMENT_NUMBER,
+	NETWORK_ARGUMENT_STRING,
+};
+
+void LuaSEXP::warnNotSent(const char* reason) const {
+	// once per SEXP, since an every-time event would otherwise warn every frame
+	if (_warned_not_sent) {
+		return;
+	}
+
+	_warned_not_sent = true;
+	// logs, not a warning box: a box mid-match on a player host would stop the game for every player
+	ml_printf("Lua SEXP %s was not sent to multiplayer clients: %s.", _name.c_str(), reason);
+	mprintf(("Lua SEXP %s was not sent to multiplayer clients: %s.\n", _name.c_str(), reason));
+}
+
+// One SEXP's data has to fit in one SEXP packet along with its header
+static constexpr size_t LUA_SEXP_MAX_ARGUMENT_BYTES = SEXP_MAX_PACKET_SIZE / 2;
+
+bool LuaSEXP::sendToClients(const SCP_vector<network_argument>& network_args) const {
+	// e.g. an On Death hook that runs while destroy-instantly is still writing its ships
+	if (Current_sexp_network_packet.callback_is_open()) {
+		warnNotSent("it was run from a script hook while another SEXP was being sent");
+		return false;
+	}
+
+	size_t bytes = 0;
+
+	for (const auto& arg : network_args) {
+		if (std::holds_alternative<std::monostate>(arg)) {
+			warnNotSent("a number argument is not a number, or another argument is a nested SEXP, container data, or text "
+						"of 32 bytes or more");
+			return false;
+		}
+
+		const auto text = std::get_if<SCP_string>(&arg);
+		bytes += sizeof(ushort) + ((text != nullptr) ? sizeof(ushort) + text->size() : sizeof(int));
+	}
+
+	if (bytes > LUA_SEXP_MAX_ARGUMENT_BYTES) {
+		warnNotSent("its arguments are too long");
+		return false;
+	}
+
+	Current_sexp_network_packet.start_callback();
+	Current_sexp_network_packet.send_int(static_cast<int>(network_args.size()));
+
+	for (const auto& arg : network_args) {
+		if (const auto flag = std::get_if<bool>(&arg)) {
+			Current_sexp_network_packet.send_ushort(NETWORK_ARGUMENT_BOOL);
+			Current_sexp_network_packet.send_bool(*flag);
+		} else if (const auto number = std::get_if<int>(&arg)) {
+			Current_sexp_network_packet.send_ushort(NETWORK_ARGUMENT_NUMBER);
+			Current_sexp_network_packet.send_int(*number);
+		} else {
+			Current_sexp_network_packet.send_ushort(NETWORK_ARGUMENT_STRING);
+			Current_sexp_network_packet.send_string(std::get<SCP_string>(arg));
+		}
+	}
+
+	Current_sexp_network_packet.end_callback();
+	return true;
+}
+
+bool LuaSEXP::runsOnClients() const {
+	return _run_on_clients;
+}
+
+SCP_string LuaSEXP::getArgumentLayout() const {
+	// "ship" and "shipname" share OPF_SHIP but give Lua a handle or a string
+	SCP_string layout;
+
+	for (const auto& type : _argument_types) {
+		layout += type.first;
+		layout += ' ';
+	}
+
+	layout += '|';
+
+	for (const auto& type : _varargs_type_pattern) {
+		layout += ' ';
+		layout += type.first;
+	}
+
+	return layout;
+}
+
+// reads one argument from the packet into a new node; returns -1 if the data is bad
+static int receive_argument_node() {
+	ushort type = 0;
+	if (!Current_sexp_network_packet.get_ushort(type)) {
+		return -1;
+	}
+
+	switch (type) {
+	case NETWORK_ARGUMENT_BOOL: {
+		bool flag = false;
+		if (!Current_sexp_network_packet.get_bool(flag)) {
+			return -1;
+		}
+
+		// the locked nodes are shared, so they can't be linked into an argument list directly
+		return alloc_sexp("", SEXP_LIST, SEXP_ATOM_LIST, flag ? Locked_sexp_true : Locked_sexp_false, -1);
+	}
+	case NETWORK_ARGUMENT_NUMBER: {
+		int number = 0;
+		if (!Current_sexp_network_packet.get_int(number)) {
+			return -1;
+		}
+
+		return alloc_sexp(std::to_string(number).c_str(), SEXP_ATOM, SEXP_ATOM_NUMBER, -1, -1);
+	}
+	case NETWORK_ARGUMENT_STRING: {
+		SCP_string text;
+		if (!Current_sexp_network_packet.get_string(text) || (text.size() >= TOKEN_LENGTH)) {
+			return -1;
+		}
+
+		return alloc_sexp(text.c_str(), SEXP_ATOM, SEXP_ATOM_STRING, -1, -1);
+	}
+	default:
+		return -1;
+	}
+}
+
+bool LuaSEXP::executeMulti() {
+	if (!_run_on_clients) {
+		return false;
+	}
+
+	// the list check compares tables, not scripts, so this client's script may not have set an action the server's did;
+	// skipping the call beats ending the client's game
+	if (!_action.isValid()) {
+		if (!_warned_no_action) {
+			_warned_no_action = true;
+			ml_printf("Lua SEXP %s has no action on this machine, so the server's calls to it are skipped.",
+				_name.c_str());
+			mprintf(("Lua SEXP %s has no action on this machine, so the server's calls to it are skipped.\n",
+				_name.c_str()));
+		}
+		Current_sexp_network_packet.sexp_discard_operator();
+		return true;
+	}
+
+	int arg_count = 0;
+	if (!Current_sexp_network_packet.get_int(arg_count)) {
+		return false;
+	}
+
+	// nothing else checks the count here
+	if ((arg_count < _min_args) || (arg_count > _max_args)) {
+		Warning(LOCATION, "The server sent %d arguments for Lua SEXP %s; not running it.", arg_count, _name.c_str());
+		return true;
+	}
+
+	// only the arguments travel; the SEXP list check at mission load makes this number this SEXP here
+	const int op_node = alloc_sexp(_name.c_str(), SEXP_ATOM, SEXP_ATOM_OPERATOR, -1, -1);
+	auto node_guard = util::finally([op_node] { free_sexp2(op_node); });
+
+	int last_node = op_node;
+	for (int i = 0; i < arg_count; ++i) {
+		const int arg_node = receive_argument_node();
+		if (arg_node < 0) {
+			Warning(LOCATION,
+				"The server sent bad data for argument %d of Lua SEXP %s; not running it.",
+				i + 1,
+				_name.c_str());
+			return true;
+		}
+
+		Sexp_nodes[last_node].rest = arg_node;
+		last_node = arg_node;
+	}
+
+	eval_sexp(op_node);
+	return true;
+}
+
 int LuaSEXP::getReturnType() {
 	return _return_type;
 }
@@ -624,6 +892,16 @@ void LuaSEXP::parseTable() {
 		_return_type = OPR_NULL;
 	}
 
+	if (optional_string("$Run On Multiplayer Clients:")) {
+		stuff_boolean(&_run_on_clients);
+
+		// a client only repeats the action; a returned value would have nothing to go to
+		if (_run_on_clients && (_return_type != OPR_NULL)) {
+			error_display(0, "Lua SEXP %s returns a value, so it cannot run on multiplayer clients.", _name.c_str());
+			_run_on_clients = false;
+		}
+	}
+
 	SCP_stringstream help_text;
 	help_text << _name << "\r\n";
 
@@ -688,6 +966,14 @@ void LuaSEXP::parseTable() {
 		if (type.second < 0) {
 			error_display(0, "Unknown parameter type '%s'!", type_str.c_str());
 			type = get_parameter_type("string");
+		}
+
+		// the variable itself cannot be sent, only its value
+		if (_run_on_clients && (type.second == OPF_VARIABLE_NAME)) {
+			error_display(0,
+				"Lua SEXP %s has a variable name parameter, so it cannot run on multiplayer clients.",
+				_name.c_str());
+			_run_on_clients = false;
 		}
 
 		if ((strcmp(type.first.c_str(), "enum")) == 0) {

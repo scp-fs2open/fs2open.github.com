@@ -41,6 +41,13 @@ int LuaAISEXP::getArgumentType(int argnum) const {
 	}
 };
 
+// the target's type is not in LuaSEXP's layout, which only lists the table's parameters; squad orders are sent by their
+// position among the SEXPs that have a player order
+SCP_string LuaAISEXP::getArgumentLayout() const
+{
+	return std::to_string(_arg_type) + ((playerOrder != nullptr) ? " order " : " ") + LuaSEXP::getArgumentLayout();
+}
+
 int LuaAISEXP::execute(int /*node*/, int /*parent_node*/)
 {
 	Assertion(false, "Tried to execute AI Lua SEXP %s! AI-Goal SEXPs should never be run.", _name.c_str());

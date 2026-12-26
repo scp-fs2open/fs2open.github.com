@@ -7,10 +7,14 @@
 
 #include "parse/sexp.h"
 
+#include <variant>
+
 namespace sexp {
 
 class LuaSEXP : public DynamicSEXP {
 protected:
+	using network_argument = std::variant<std::monostate, bool, int, SCP_string>; //!< monostate if it cannot be sent
+
 	luacpp::LuaFunction _action;
 
 	int _min_args;
@@ -21,11 +25,18 @@ protected:
 
 	int _return_type = OPR_NULL;
 
+	bool _run_on_clients = false; //!< In multiplayer, the server sends each call to the clients, which run it too
+	mutable bool _warned_not_sent = false;
+	bool _warned_no_action = false;
+
 	int _category;
 	int _subcategory;
 
 	std::pair<SCP_string, int> getArgumentInternalType(int argnum) const;
 	luacpp::LuaValue sexpToLua(int node, int argnum, int parent_node) const;
+	network_argument getNetworkArgument(int node, int argnum, const luacpp::LuaValue& value) const;
+	bool sendToClients(const SCP_vector<network_argument>& network_args) const;
+	void warnNotSent(const char* reason) const;
 
 	// just a helper for parseTable
 	static bool parseCheckEndOfDescription();
@@ -49,6 +60,12 @@ protected:
 
 	int execute(int node, int parent_node = -1) override;
 
+	bool executeMulti() override;
+
+	bool runsOnClients() const override;
+
+	SCP_string getArgumentLayout() const override;
+
 	int getReturnType() override;
 
 	int getSubcategory() override;
@@ -62,7 +79,9 @@ protected:
 	luacpp::LuaFunction getAction() const;
 	int getSexpReturnValue(const luacpp::LuaValueList& retVals) const;
 
-	luacpp::LuaValueList getSEXPArgumentList(int node, int parent_node = -1) const;
+	luacpp::LuaValueList getSEXPArgumentList(int node,
+		int parent_node = -1,
+		SCP_vector<network_argument>* network_args = nullptr) const;
 };
 
 }

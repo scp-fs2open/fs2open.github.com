@@ -50,6 +50,7 @@
 #include "menuui/optionsmenu.h"
 #include "mission/missionhotkey.h"
 #include "mission/missiongoals.h"
+#include "parse/sexp/sexp_lookup.h"
 #include "ship/afterburner.h"
 #include "missionui/chatbox.h"
 #include "osapi/osregistry.h"
@@ -1329,6 +1330,33 @@ int multi_is_builtin_mission()
 
 	// not builtin
 	return 0;
+}
+
+// kick the player and return false if its SEXP lists don't match the server's
+bool server_verify_sexp_lists(const short player_id,
+	const uint builtin_fingerprint,
+	const uint dynamic_fingerprint,
+	const bool client_dynamic_must_match)
+{
+	const int player = find_player_index(player_id);
+	Assert(player >= 0);
+
+	if (player < 0) {
+		return false;
+	}
+
+	// SEXP packets name operators by number; dynamic SEXPs only matter in the cases dynamic_sexps_must_match names
+	// (a client's own Lua AI orders shift the order numbers it sends)
+	const bool builtin_differs = (builtin_fingerprint != sexp::builtin_operator_fingerprint());
+	const bool dynamic_differs = (client_dynamic_must_match || sexp::dynamic_sexps_must_match(true)) &&
+		(dynamic_fingerprint != sexp::dynamic_operator_fingerprint());
+
+	if (builtin_differs || dynamic_differs) {
+		multi_kick_player(player, 0, KICK_REASON_SEXP_MISMATCH);
+		return false;
+	}
+
+	return true;
 }
 
 // verify that the player has a valid mission file and do 1 of 3 things
