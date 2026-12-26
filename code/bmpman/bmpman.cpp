@@ -3621,6 +3621,9 @@ SDL_Surface* bm_to_sdl_surface(int handle)
 	Assertion(bm_is_valid(handle), "%d is no valid bitmap handle!", handle);
 
 	bitmap* bmp = bm_lock(handle, 32, BMP_TEX_XPARENT);
+	if (bmp == nullptr) {
+		return nullptr;
+	}
 
 	auto bitmapSurface = SDL_CreateSurface(bmp->w, bmp->h, SDL_PIXELFORMAT_BGRA32);
 
