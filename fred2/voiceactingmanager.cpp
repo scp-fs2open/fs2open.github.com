@@ -548,8 +548,7 @@ void VoiceActingManager::get_valid_sender(char *sender, size_t sender_size, cons
 	Assert( sender != NULL );
 	Assert( message != NULL );
 
-	memset(sender, 0, sender_size);
-	strncpy(sender, get_message_sender(message), sender_size - 1);
+	SCP_truncate_copy(sender, get_message_sender(message), sender_size - 1);
 
 	if (!strcmp("#Command", sender))
 	{
@@ -559,8 +558,7 @@ void VoiceActingManager::get_valid_sender(char *sender, size_t sender_size, cons
 		// check if we're overriding #Command
 		if (The_mission.flags[Mission::Mission_Flags::Override_hashcommand])
 		{
-			memset(sender, 0, sender_size);
-			strncpy(sender, The_mission.command_sender, sender_size - 1);
+			SCP_truncate_copy(sender, The_mission.command_sender, sender_size - 1);
 		}
 	}
 	else
@@ -601,8 +599,7 @@ void VoiceActingManager::get_valid_sender(char *sender, size_t sender_size, cons
 		// use the regular sender display name
 		else
 		{
-			memset(sender, 0, sender_size);
-			strncpy(sender, shipp->get_display_name(), sender_size - 1);
+			SCP_truncate_copy(sender, shipp->get_display_name(), sender_size - 1);
 		}
 	}
 }

@@ -111,41 +111,42 @@ static void fireball_generate_unique_id(char *unique_id, size_t buffer_size, int
 {
 	Assertion(SCP_vector_inbounds(Fireball_info, fireball_index), "fireball_index is out of bounds!");
 
+	const char *name;
+
 	switch (fireball_index)
 	{
 		// use sensible names for the fireball.tbl default entries
 		case FIREBALL_EXPLOSION_MEDIUM:
-			strncpy(unique_id, "Medium Explosion", buffer_size-1);
+			name = "Medium Explosion";
 			break;
 
 		case FIREBALL_WARP:
-			strncpy(unique_id, "Warp Effect", buffer_size-1);
+			name = "Warp Effect";
 			break;
 
 		case FIREBALL_KNOSSOS:
-			strncpy(unique_id, "Knossos Effect", buffer_size-1);
+			name = "Knossos Effect";
 			break;
 
 		case FIREBALL_ASTEROID:
-			strncpy(unique_id, "Asteroid Explosion", buffer_size-1);
+			name = "Asteroid Explosion";
 			break;
 
 		case FIREBALL_EXPLOSION_LARGE1:
-			strncpy(unique_id, "Large Explosion 1", buffer_size-1);
+			name = "Large Explosion 1";
 			break;
 
 		case FIREBALL_EXPLOSION_LARGE2:
-			strncpy(unique_id, "Large Explosion 2", buffer_size-1);
+			name = "Large Explosion 2";
 			break;
 
 		// base the id on the index
 		default:
 			snprintf(unique_id, buffer_size, "Custom Fireball %d", fireball_index - NUM_DEFAULT_FIREBALLS + 1);
-			break;
+			return;
 	}
 
-	// null-terminate
-	unique_id[buffer_size-1] = '\0';
+	SCP_truncate_copy(unique_id, name, buffer_size - 1);
 }
 
 /**

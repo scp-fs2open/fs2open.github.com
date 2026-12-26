@@ -1573,8 +1573,7 @@ void parse_mod_table(const char *filename)
 			if (saved_Mp && (saved_Mp == Mp))
 			{
 				char tmp[60];
-				memset(tmp, 0, 60);
-				strncpy(tmp, Mp, 59);
+				SCP_truncate_copy(tmp, Mp);
 				mprintf(("WARNING: Unrecognized parameter in %s: %s\n", filename, tmp));
 
 				Mp++;

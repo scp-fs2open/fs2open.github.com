@@ -2690,8 +2690,8 @@ void control_config_do_frame(float frametime)
 		}
 
 		// setup the conflict string
-		char conflict_str[512] = "";
-		strncpy(conflict_str, XSTR("Conflict!", 205), 511);
+		char conflict_str[512];
+		SCP_truncate_copy(conflict_str, XSTR("Conflict!", 205));
 		int sw, sh;
 		gr_get_string_size(&sw, &sh, conflict_str);
 

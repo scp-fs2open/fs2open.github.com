@@ -517,11 +517,9 @@ bool Editor::rename_wing(int wing, const SCP_string& new_name, bool rename_membe
 		return false;
 
 	char old_name[NAME_LENGTH];
-	strncpy(old_name, Wings[wing].name, NAME_LENGTH - 1);
-	old_name[NAME_LENGTH - 1] = '\0';
+	SCP_truncate_copy(old_name, Wings[wing].name);
 
-	strncpy(Wings[wing].name, new_name.c_str(), NAME_LENGTH - 1);
-	Wings[wing].name[NAME_LENGTH - 1] = '\0';
+	SCP_truncate_copy(Wings[wing].name, new_name);
 
 	// if this name has a hash, create a default display name
 	if (get_pointer_to_first_hash_symbol(Wings[wing].name))

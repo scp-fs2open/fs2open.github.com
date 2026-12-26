@@ -310,8 +310,7 @@ ADE_FUNC(loadCampaignSavefile, l_Player, "string campaign = \"<current>\"", "Loa
 	if (savefile == nullptr) {
 		savefile = plh->get()->current_campaign;
 	} else {
-		memset(temp_buffer, 0, sizeof(temp_buffer));
-		strncpy(temp_buffer, savefile, MAX_FILENAME_LEN);
+		SCP_truncate_copy(temp_buffer, savefile);
 
 		// drop the extension if it exists
 		auto p = stristr(temp_buffer, FS_CAMPAIGN_FILE_EXT);

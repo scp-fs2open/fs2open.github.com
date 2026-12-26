@@ -481,8 +481,7 @@ void tech_common_render()
 			gr_set_color_fast(&Color_text_normal);
 		}
 
-		memset( buf, 0, sizeof(buf) );
-		strncpy(buf, Current_list->at(z).name, sizeof(buf) - 1);
+		SCP_truncate_copy(buf, Current_list->at(z).name);
 
 		font::force_fit_string(buf, 255, Tech_list_coords[gr_screen.res][SHIP_W_COORD]);
 		gr_string(Tech_list_coords[gr_screen.res][SHIP_X_COORD], Tech_list_coords[gr_screen.res][SHIP_Y_COORD] + y, buf, GR_RESIZE_MENU);
@@ -877,7 +876,7 @@ void techroom_change_tab(int num)
 						temp_entry.desc = wi.tech_desc.c_str();
 						temp_entry.name = wi.tech_title[0] ? wi.tech_title : wi.get_display_name();
 						// copy the weapon animation filename
-						strncpy(temp_entry.tech_anim_filename, wi.tech_anim_filename, MAX_FILENAME_LEN - 1);
+						strcpy_s(temp_entry.tech_anim_filename, wi.tech_anim_filename);
 						
 						Weapon_list.push_back(temp_entry);
 					}
@@ -920,7 +919,7 @@ void techroom_change_tab(int num)
 						} else {
 							// try and load as an animation
 							temp_entry.bitmap = -1;
-							strncpy(temp_entry.tech_anim_filename, ii.anim_filename, NAME_LENGTH - 1);
+							strcpy_s(temp_entry.tech_anim_filename, ii.anim_filename);
 						}
 
 						temp_entry.desc = ii.desc.c_str();

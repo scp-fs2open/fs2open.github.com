@@ -555,9 +555,7 @@ void script_state::Clear()
 
 script_state::script_state(const char *name)
 {
-	auto len = sizeof(StateName);
-	strncpy(StateName, name, len);
-	StateName[len - 1] = 0;
+	SCP_truncate_copy(StateName, name);
 
 	Langs = 0;
 

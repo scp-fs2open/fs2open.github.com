@@ -3514,10 +3514,11 @@ WE_BSG::WE_BSG(int objnum, WarpDirection direction)
 		}
 
 		//Setup shockwave name
-		strncat(tmp_name, "-shockwave", MAX_FILENAME_LEN-1);
+		SCP_string shockwave_name = tmp_name;
+		shockwave_name += "-shockwave";
 
 		//Load shockwave
-		shockwave = bm_load_either(tmp_name, &shockwave_nframes, &shockwave_fps, NULL, true);
+		shockwave = bm_load_either(shockwave_name.c_str(), &shockwave_nframes, &shockwave_fps, nullptr, true);
 		if(shockwave > -1)
 		{
 			shockwave_total_time = fl2i(((float)shockwave_nframes / (float)shockwave_fps) * 1000.0f);

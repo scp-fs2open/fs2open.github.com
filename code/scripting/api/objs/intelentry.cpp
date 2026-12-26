@@ -90,9 +90,7 @@ ADE_VIRTVAR(AnimFilename, l_Intelentry, "string", "Intel entry animation filenam
 
 	if(ADE_SETTING_VAR) {
 		if(s != nullptr) {
-			auto len = sizeof(Intel_info[idx].anim_filename);
-			strncpy(Intel_info[idx].anim_filename, s, len);
-			Intel_info[idx].anim_filename[len - 1] = 0;
+			SCP_truncate_copy(Intel_info[idx].anim_filename, s);
 		} else {
 			strcpy_s(Intel_info[idx].anim_filename, "");
 		}

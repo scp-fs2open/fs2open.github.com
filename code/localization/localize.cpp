@@ -778,16 +778,15 @@ int lcl_add_dir_to_path_with_filename(char *current_path, size_t path_max)
 	size_t str_size = path_max + 1;
 
 	char *temp = new char[str_size];
-	memset(temp, 0, str_size * sizeof(char));
 
 	// find position of last slash and copy rest of filename (not counting slash) to temp
 	// mark end of current path with '\0', so strcat will work
 	char *last_slash = strrchr(current_path, DIR_SEPARATOR_CHAR);
 	if (last_slash == NULL) {
-		strncpy(temp, current_path, path_max);
+		SCP_truncate_copy(temp, current_path, path_max);
 		current_path[0] = '\0';
 	} else {
-		strncpy(temp, last_slash+1, path_max);
+		SCP_truncate_copy(temp, last_slash+1, path_max);
 		last_slash[1] = '\0';
 	}
 
@@ -1073,14 +1072,10 @@ bool lcl_ext_localize_sub(const char *in, char *text_str, char *out, size_t max_
 
 	// copy the entire string (or as much as we can)
 	auto str_len = strlen(xstr_str);
-	strncpy(out, xstr_str, max_len);
-	if (str_len > max_len)
-		out[unicode::truncation_length(xstr_str, max_len)] = '\0';
-	else
-		out[str_len] = '\0';
+	bool truncated = SCP_truncate_copy(out, xstr_str, max_len);
 
 	// maybe warn about length
-	if (str_len > max_len && !Lcl_unexpected_tstring_check)
+	if (truncated && !Lcl_unexpected_tstring_check)
 		error_display(0, "Token too long: [%s].  Length = " SIZE_T_ARG ".  Max is " SIZE_T_ARG ".\n", xstr_str, str_len, max_len);
 
 	return xstr_valid;
