@@ -35595,7 +35595,7 @@ std::pair<int, sexp_src> query_referenced_in_sexp(sexp_ref_type  /*type*/, const
 
 	for (n=0; n<Num_sexp_nodes; n++){
 		if ((SEXP_NODE_TYPE(n) == SEXP_ATOM) && (Sexp_nodes[n].subtype == SEXP_ATOM_STRING)){
-			if (!stricmp(CTEXT(n), name)){
+			if (!stricmp(CTEXT(n), name) && !is_event_goal_or_message_argument(n)){
 				break;
 			}
 		}

@@ -25,16 +25,6 @@ bool is_known_subtexture_type(const SCP_string& type)
 		get_replaceable_texture_types().end(),
 		[&type](const SCP_string& knownType) { return lcase_equal(type, knownType); });
 }
-
-void remove_ship_entries(const char* ship_name)
-{
-	Fred_texture_replacements.erase(
-		std::remove_if(Fred_texture_replacements.begin(), Fred_texture_replacements.end(),
-			[ship_name](const texture_replace& tr) {
-				return !tr.from_table && !stricmp(tr.ship_name, ship_name);
-			}),
-		Fred_texture_replacements.end());
-}
 }
 
 namespace fso::fred::dialogs {
@@ -233,13 +223,13 @@ bool ShipTextureReplacementDialogModel::apply()
 		// This ensures that each save operation is a simple append rather than a remove-and-add,
 		// which was causing each type's save to clobber the previous type's entry.
 		if (!_multi) {
-			remove_ship_entries(Ships[_editor->cur_ship].ship_name);
+			remove_texture_replacements(Ships[_editor->cur_ship].ship_name);
 		} else {
 			object* objp = GET_FIRST(&obj_used_list);
 			while (objp != END_OF_LIST(&obj_used_list)) {
 				if (((objp->type == OBJ_SHIP) || (objp->type == OBJ_START)) &&
 					(objp->flags[Object::Object_Flags::Marked])) {
-					remove_ship_entries(Ships[get_ship_from_obj(objp)].ship_name);
+					remove_texture_replacements(Ships[get_ship_from_obj(objp)].ship_name);
 				}
 				objp = GET_NEXT(objp);
 			}
@@ -301,7 +291,7 @@ bool ShipTextureReplacementDialogModel::apply()
 		// directly from _currentTextures because the dialog already has inherit-from-main resolved
 		// and the new bitmaps still need to be loaded. Doing both in one pass is simpler than
 		// pre-populating new_texture_id on every entry just to call apply_replacement_textures.
-		// After rebuilding we re-layer from_table entries (which remove_ship_entries left intact)
+		// After rebuilding we re-layer from_table entries (which remove_texture_replacements left intact)
 		// so they survive the make_shared reset of pmi->texture_replace.
 		auto load_tex = [](const SCP_string& name) -> int {
 			if (lcase_equal(name, "invisible"))
@@ -365,7 +355,7 @@ bool ShipTextureReplacementDialogModel::apply()
 				}
 			}
 
-			// Re-layer from_table replacements; remove_ship_entries left them in place but the
+			// Re-layer from_table replacements; remove_texture_replacements left them in place but the
 			// make_shared above wiped them from the pmi.
 			for (const auto& tr : Fred_texture_replacements) {
 				if (!tr.from_table)

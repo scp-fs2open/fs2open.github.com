@@ -1295,10 +1295,6 @@ int common_object_delete(int obj)
 		if (r)
 			return r;
 
-		r = reference_handler(Ships[i].ship_name, sexp_ref_type::SHIP, obj);
-		if (r)
-			return r;
-
 		if (Ships[i].wingnum >= 0) {
 			r = delete_ship_from_wing(i);
 			if (r)
