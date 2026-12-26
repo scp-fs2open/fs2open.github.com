@@ -241,7 +241,9 @@ add_file_folder("Default files\\\\data\\\\effects"
 	def_files/data/effects/denoise-filter-c.sdr
 	def_files/data/effects/denoise-temporal-c.sdr
 	def_files/data/effects/denoise.sdr
+	def_files/data/effects/direct-light.sdr
 	def_files/data/effects/direct-light-c.sdr
+	def_files/data/effects/light-change-c.sdr
 	def_files/data/effects/rt-debug-c.sdr
 	def_files/data/effects/rt-debug.sdr
 	def_files/data/effects/rt-scene.sdr

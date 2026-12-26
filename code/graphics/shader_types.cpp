@@ -147,6 +147,9 @@ static ShaderTypeInfo SHADER_TYPES[] = {
 	{ SDR_TYPE_DIRECT_LIGHT, nullptr, nullptr, nullptr,
 		{}, "Traced direct light", false, "direct-light-c.sdr" },
 
+	{ SDR_TYPE_LIGHT_CHANGE, nullptr, nullptr, nullptr,
+		{}, "Traced light change", false, "light-change-c.sdr" },
+
 	{ SDR_TYPE_DENOISE_TEMPORAL, nullptr, nullptr, nullptr,
 		{}, "Denoiser history", false, "denoise-temporal-c.sdr" },
 
@@ -278,6 +281,7 @@ bool shader_variant_requires_raytracing(shader_type type, unsigned int flags)
 	case SDR_TYPE_LIGHT_TEST:
 	case SDR_TYPE_PATH_TRACING:
 	case SDR_TYPE_DIRECT_LIGHT:
+	case SDR_TYPE_LIGHT_CHANGE:
 		return true;
 	default:
 		return false;

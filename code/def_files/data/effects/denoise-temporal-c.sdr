@@ -117,6 +117,40 @@ vec3 toView(vec3 position)
 		-dot(position, viewForward.xyz));
 }
 
+// How much the lights changed the estimates since the last frame. Only the first pixel with a surface in each 2x2 block has
+// this value. See light-change-c.sdr.
+vec2 lightChange(ivec2 pixel, float depth, vec3 normal, float tolerance)
+{
+	ivec2 block = pixel & ~1;
+	vec2 similar = vec2(-1.0);
+	vec2 largest = vec2(0.0);
+	for (int i = 0; i < 9; ++i) {
+		// The block of the pixel comes first
+		ivec2 corner = block + 2 * (ivec2((i + 4) % 9 % 3, (i + 4) % 9 / 3) - 1);
+		ivec2 texel;
+		float other = 0.0;
+		for (int j = 0; j < 4 && other == 0.0; ++j) {
+			texel = corner + ivec2(j & 1, j >> 1);
+			if (all(greaterThanEqual(texel, ivec2(0))) && all(lessThan(texel, outputSize))) {
+				other = texelFetch(gbuffer[1], texel, 0).z;
+			}
+		}
+		if (other == 0.0) {
+			continue;
+		}
+		vec2 change = vec2(imageLoad(diffuseEstimate, texel).a, imageLoad(specularEstimate, texel).a);
+		largest = max(largest, change);
+		if (abs(-uncompress_depth_value(other) - depth) <= tolerance * 3.0 &&
+				dot(texelFetch(gbuffer[2], texel, 0).xyz, normal) >= 0.8) {
+			if (i == 0) {
+				return change;
+			}
+			similar = max(similar, change);
+		}
+	}
+	return similar.x >= 0.0 ? similar : largest;
+}
+
 void main()
 {
 	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
@@ -208,7 +242,7 @@ void main()
 	// has enough new frames.
 	vec4 newDiffuse = imageLoad(diffuseEstimate, pixel);
 	vec4 newSpecular = imageLoad(specularEstimate, pixel);
-	vec2 change = vec2(newDiffuse.a, newSpecular.a);
+	vec2 change = lightChange(pixel, depth, stored.xyz, tolerance);
 	lengths = min(lengths, 0.1 / max(change, vec2(1e-4)));
 	lengths = min(floor(lengths + 0.5) + 1.0, vec2(MAX_HISTORY));
 	vec2 blend = 1.0 / lengths;

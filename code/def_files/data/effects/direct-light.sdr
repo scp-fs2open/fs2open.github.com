@@ -1,0 +1,124 @@
+// The functions that direct-light-c.sdr and light-change-c.sdr use: the surface, the light lists and the light estimate
+#include "path-tracing-pass.sdr"
+#include "z-compress.sdr"
+
+layout(set = 1, binding = 15, std430) readonly buffer LightGridData {
+	uint gridData[];
+};
+
+// The local lights that can reach a surface. The previous lights are those of the last frame.
+struct LightList {
+	uint first; // in gridData
+	uint count;
+	uint previousCount;
+	bool all; // The surface has no list, so use the complete light list
+};
+
+// The light from the center of a light, without a shadow
+struct CenterLight {
+	vec3 diffuse;
+	vec3 specular;
+	float cosine; // of the angle between the direction to the light and the normal
+	float geometricCosine;
+	float inverseDistance;
+};
+
+// Finds the surface of the G-buffer. A short ray gives an accurate position, because the G-buffer has only half floats.
+bool fetchSurface(ivec2 pixel, vec3 direction, out RtSurface surface)
+{
+	vec4 stored = texelFetch(gbuffer[1], pixel, 0);
+	if (stored.z == 0.0) {
+		return false;
+	}
+	float depth = -uncompress_depth_value(stored.z);
+	float forward = dot(direction, viewForward.xyz);
+	float distance = depth / forward;
+	// Two steps of the half float
+	float range = (0.02 + 2.0 * abs(depth + uncompress_depth_value(stored.z * (1.0 + 1.0 / 1024.0)))) / forward;
+
+	vec4 normal = texelFetch(gbuffer[2], pixel, 0);
+	vec4 specular = texelFetch(gbuffer[3], pixel, 0);
+	// The view space looks along -z
+	vec3 worldNormal =
+		normal.x * normalize(rayRight.xyz) + normal.y * normalize(rayUp.xyz) - normal.z * viewForward.xyz;
+	surface.normal = worldNormal / max(length(worldNormal), 1e-6);
+	surface.gloss = normal.w;
+	surface.albedo = texelFetch(gbuffer[0], pixel, 0).rgb;
+	surface.specular = specular.rgb;
+	surface.fresnel = specular.a;
+
+	RtHit hit;
+	if (rtTraceClosest(sceneTlas, cullMask, rayOrigin.xyz, direction, max(distance - range, 0.0), distance + range,
+			pixelAngle, hit)) {
+		rtSetPosition(hit, rtFetchTriangle(hit.record, hit.primitive, hit.barycentrics), direction, surface);
+	} else {
+		// The rays do not have this surface, or the pixel is a mixture of surfaces. Use the offset of the raster path.
+		surface.position = rayOrigin.xyz + direction * distance;
+		surface.geometricNormal = surface.normal;
+		surface.positionError = computeRtShadowBias(distance, shadowBiasMin, shadowBiasMax);
+	}
+	return true;
+}
+
+LightList findLights(vec3 position)
+{
+	LightList list = LightList(0u, 0u, 0u, false);
+	vec3 cell = floor((position - gridOrigin.xyz) / gridCellSize);
+	if (any(lessThan(cell, vec3(0.0))) || any(greaterThanEqual(cell, vec3(gridSize.xyz)))) {
+		if (gridLightsOutside != 0u) {
+			list.count = lightCount - directionalCount;
+			list.previousCount = previousLightCount - previousDirectionalCount;
+			list.all = true;
+		}
+		return list;
+	}
+	uvec3 c = uvec3(cell);
+	uint index = 2u * (c.x + gridSize.x * (c.y + gridSize.y * c.z));
+	list.first = gridData[index];
+	list.count = gridData[index + 1u] & 0xffffu;
+	list.previousCount = gridData[index + 1u] >> 16u;
+	return list;
+}
+
+// The index in rtLights of a light in the list. The directional lights are always the first lights.
+uint getLight(LightList list, uint n)
+{
+	if (n < directionalCount) {
+		return n;
+	}
+	return list.all ? n : gridData[list.first + n - directionalCount];
+}
+
+// The part of the estimate for the bounces. The estimate must not be near 0, because the ratio would then be very large.
+void constantLight(RtSurface surface, out vec3 diffuse, out vec3 specular)
+{
+	vec3 constant = ambientLight.rgb + 0.05;
+	diffuse = max(surface.albedo, vec3(0.01)) * constant;
+	specular = max(surface.specular, vec3(0.02)) * constant;
+}
+
+// Returns false if the light cannot reach the surface
+bool centerLight(RtSurface surface, PtBrdf brdf, mat3 basis, uint light, out CenterLight result)
+{
+	float intensity = ptLightIntensity(rtLights[light], surface.position);
+	if (intensity <= 0.0) {
+		return false;
+	}
+	vec3 toLight = rtLights[light].type == LT_DIRECTIONAL
+		? rtLights[light].position
+		: ptLightCenter(rtLights[light], surface.position, 0.5);
+	result.inverseDistance = inversesqrt(max(dot(toLight, toLight), 1e-12));
+	vec3 direction = toLight * result.inverseDistance;
+	vec3 localDirection = direction * basis;
+	result.cosine = localDirection.z;
+	result.geometricCosine = dot(direction, surface.geometricNormal);
+	result.diffuse = vec3(0.0);
+	result.specular = vec3(0.0);
+	if (result.geometricCosine > 0.0) {
+		ptEvalPathBrdfParts(brdf, localDirection, result.diffuse, result.specular);
+		vec3 color = rtLights[light].color * intensity;
+		result.diffuse *= color;
+		result.specular *= color;
+	}
+	return true;
+}

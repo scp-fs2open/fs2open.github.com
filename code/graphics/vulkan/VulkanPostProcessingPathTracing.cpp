@@ -381,7 +381,11 @@ RasterLight VulkanPathTracing::prepare(vk::CommandBuffer cmd)
 		return RasterLight::All;
 	}
 	// Without the denoiser, the image has noise
-	m_denoise = path_tracing_denoiser_active() && m_denoiser.prepare(cmd);
+	if (path_tracing_denoiser_active()) {
+		m_lightChangePipeline =
+			getPipelineManager()->getComputePipeline(SDR_TYPE_LIGHT_CHANGE, 0, m_pipelineLayout.get());
+		m_denoise = m_lightChangePipeline && m_denoiser.prepare(cmd);
+	}
 	return Path_tracing_settings.mode == PathTracingMode::DirectLight ? RasterLight::Ambient : RasterLight::None;
 }
 
@@ -465,6 +469,7 @@ void VulkanPathTracing::execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>
 	// The denoiser compares the lights of this frame and of the last frame
 	SCP_vector<RtLight> allLights = lights;
 	data.previousLightCount = 0;
+	bool lightsChanged = false;
 	if (m_denoise) {
 		vec3d originChange;
 		vm_vec_sub(&originChange, &view.previousOrigin, &Shadow_rt_tlas_origin);
@@ -476,6 +481,9 @@ void VulkanPathTracing::execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>
 		}
 		data.previousLightCount = static_cast<uint32_t>(view.previousLights.size());
 		data.previousDirectionalCount = countDirectionalLights(view.previousLights);
+		lightsChanged = view.previousLights.size() != lights.size() ||
+			(!lights.empty() &&
+				memcmp(lights.data(), allLights.data() + lights.size(), lights.size() * sizeof(RtLight)) != 0);
 		view.previousLights = lights;
 		view.previousOrigin = Shadow_rt_tlas_origin;
 	}
@@ -571,6 +579,18 @@ void VulkanPathTracing::execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>
 		TRACE_SCOPE(tracing::PathTracing);
 		cmd.dispatch((m_output.width + WORKGROUP_SIZE - 1) / WORKGROUP_SIZE,
 			(m_output.height + WORKGROUP_SIZE - 1) / WORKGROUP_SIZE, 1);
+
+		// The trace writes 0 for the change, so this pass has no work if the lights are the same as in the last frame
+		if (lightsChanged) {
+			cmdMemoryBarrier(cmd,
+				vk::PipelineStageFlagBits2::eComputeShader, vk::AccessFlagBits2::eShaderStorageWrite,
+				vk::PipelineStageFlagBits2::eComputeShader,
+				vk::AccessFlagBits2::eShaderStorageRead | vk::AccessFlagBits2::eShaderStorageWrite);
+			cmd.bindPipeline(vk::PipelineBindPoint::eCompute, m_lightChangePipeline);
+			constexpr uint32_t BLOCK_SIZE = 2 * WORKGROUP_SIZE; // One pixel of each 2x2 block
+			cmd.dispatch((m_output.width + BLOCK_SIZE - 1) / BLOCK_SIZE,
+				(m_output.height + BLOCK_SIZE - 1) / BLOCK_SIZE, 1);
+		}
 	}
 
 	if (m_denoise) {

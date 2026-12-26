@@ -24,7 +24,7 @@ float distanceToLight(const RtLight& light, const vec3d& point)
 	return vm_vec_dist(&nearest, &point);
 }
 
-// The same steps as findLights() in direct-light-c.sdr. Returns false if the point must use all lights.
+// The same steps as findLights() in direct-light.sdr. Returns false if the point must use all lights.
 bool findLights(const LightGrid& grid, const vec3d& point, SCP_vector<uint32_t>& current, SCP_vector<uint32_t>& previous)
 {
 	size_t cell = 0;

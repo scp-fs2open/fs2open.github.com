@@ -34,7 +34,7 @@ layout(set = 1, binding = 1, std140) uniform PathTracingData {
 	uint denoise;
 	uint previousLightCount; // The light list also contains the lights of the last frame, after the current lights
 	uint directionalCount; // Directional lights are the first lights of the list
-	// The light grid, for direct-light-c.sdr. See LightGrid in VulkanLightGrid.h.
+	// The light grid, for direct-light.sdr. See LightGrid in VulkanLightGrid.h.
 	uint previousDirectionalCount;
 	uint gridLightsOutside;
 	float gridCellSize;
