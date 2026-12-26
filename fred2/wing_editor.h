@@ -116,6 +116,7 @@ protected:
 	afx_msg void OnBnClickedCustomWarpinParams();
 	afx_msg void OnBnClickedCustomWarpoutParams();
 	afx_msg void OnWingFormationAlign();
+	afx_msg void OnAddShip();
 	afx_msg void OnChangeWingName();
 	afx_msg void OnChangeWingWaves();
 	//}}AFX_MSG
