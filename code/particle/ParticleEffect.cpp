@@ -146,7 +146,7 @@ float ParticleEffect::getCurrentFrequencyMult(decltype(modular_curves_definition
 	return m_modular_curves.get_output(ParticleEffect::ParticleCurvesOutput::PARTICLE_FREQ_MULT, source);
 }
 
-matrix ParticleEffect::getNewDirection(const matrix& hostOrientation, const std::optional<vec3d>& normal) const {
+matrix ParticleEffect::getNewDirection(const matrix& hostOrientation, const std::optional<vec3d>& normal, const effects::EffectAttachment& attachment) const {
 	switch (m_direction) {
 		case ShapeDirection::ALIGNED:
 			return hostOrientation;
@@ -155,10 +155,19 @@ matrix ParticleEffect::getNewDirection(const matrix& hostOrientation, const std:
 				return hostOrientation;
 			}
 
-			matrix normalOrient;
-			vm_vector_2_matrix_norm(&normalOrient, &*normal);
+			// The roll must be relative to the parent, regardless of which frame the normal is in
+			const matrix parentOrient = m_parent_local ? vmd_identity_matrix : attachment.get_frame().second;
+			vec3d localNormal;
+			vm_vec_rotate(&localNormal, &*normal, &parentOrient);
 
-			return normalOrient;
+			// Rounding errors would otherwise give vertical normals an arbitrary roll
+			if (fl_near_zero(localNormal.xyz.x, 1e-5f) && fl_near_zero(localNormal.xyz.z, 1e-5f))
+				localNormal.xyz.x = localNormal.xyz.z = 0.0f;
+
+			matrix normalOrient;
+			vm_vector_2_matrix_norm(&normalOrient, &localNormal);
+
+			return normalOrient * parentOrient;
 		}
 		case ShapeDirection::REFLECTED: {
 			if (!normal) {
@@ -262,7 +271,7 @@ auto ParticleEffect::processSourceInternal(float interp, const ParticleSource& s
 	if (normal)
 		vm_vec_unrotate(&*normal, &*normal, &hostOrientation);
 
-	const auto& orientation = getNewDirection(hostOrientation, normal);
+	const auto& orientation = getNewDirection(hostOrientation, normal, attachment);
 
 	if (m_distanceCulled > 0.f) {
 		float min_dist = 125.0f;
