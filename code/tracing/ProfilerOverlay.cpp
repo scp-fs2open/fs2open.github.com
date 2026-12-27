@@ -8,6 +8,7 @@
 #include "graphics/2d.h"
 #include "io/timer.h"
 #include "model/model.h"
+#include "nebula/poof_overdraw.h"
 #include "object/object.h"
 #include "osapi/osapi.h"
 #include "parse/encrypt.h"
@@ -246,6 +247,31 @@ void draw_graphics_debug_stats() {
 	}
 }
 
+/**
+ * Draws the overdraw of the nebula poofs. Poofs do not write or test depth, so each layer costs GPU time, also behind
+ * other objects. Takes the stats each frame, so a frame without poofs does not show old values.
+ */
+void draw_poof_overdraw_stats() {
+	neb2_poof_stats stats = neb2_take_poof_stats();
+	if (!stats.valid) {
+		return;
+	}
+
+	ImGui::Separator();
+	ImGui::Text("Nebula poof overdraw: %.1f layers per pixel", stats.layers);
+	ImGui::Text("Poofs drawn: " SIZE_T_ARG " / " SIZE_T_ARG, stats.drawn, stats.total);
+	ImGui::Text("Invisible poofs skipped: " SIZE_T_ARG, stats.skipped_invisible);
+
+	std::sort(stats.types.begin(), stats.types.end(), [](const neb2_poof_type_stats& a, const neb2_poof_type_stats& b) {
+		return a.layers > b.layers;
+	});
+	for (const auto& type : stats.types) {
+		if (type.drawn > 0) {
+			ImGui::Text("  %s: %.1f layers (" SIZE_T_ARG " drawn)", type.name.c_str(), type.layers, type.drawn);
+		}
+	}
+}
+
 // Memory stats describe level-scope state (loaded models, live object pools, GPU heaps), not
 // per-frame state, so they're refreshed on an interval rather than walked every frame like the
 // timing data above -- that avoids perturbing the very frame cost this overlay measures.
@@ -437,6 +463,8 @@ void profiler_overlay_frame() {
 
 		draw_frame_budget_bar(snapshot);
 	}
+
+	draw_poof_overdraw_stats();
 
 	draw_graphics_debug_stats();
 
