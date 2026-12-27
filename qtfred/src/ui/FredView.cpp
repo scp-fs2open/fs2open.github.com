@@ -757,7 +757,8 @@ void FredView::on_actionFS1_Mission_triggered(bool) {
 	bool loaded = false;
 	QString lastDestPath;
 	for (const auto& qSrcPath : srcPaths) {
-		SCP_string srcPath = qSrcPath.toStdString();
+		// cfile finds the file name after the native separator
+		SCP_string srcPath = QDir::toNativeSeparators(qSrcPath).toStdString();
 		if (!fred->loadMission(srcPath, MPF_IMPORT_FSM | MPF_FAST_RELOAD))
 			continue;
 		loaded = true;
