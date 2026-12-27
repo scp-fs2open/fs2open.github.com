@@ -212,6 +212,12 @@ int CFREDDoc::autosave(char *desc) {
 	return 0;
 }
 
+void CFREDDoc::clear_save_path() {
+	ClearPathName();
+	SetTitle("Untitled");
+	*Mission_filename = 0;
+}
+
 int CFREDDoc::check_undo() {
 	char name[256];
 	FILE *fp;
@@ -296,6 +302,7 @@ bool CFREDDoc::load_mission(const char *pathname, int flags) {
 		Fred_view_wnd->MessageBox(name);
 		Ship_editor_dialog.bypass_all--;
 		create_new_mission();
+		clear_save_path();	// Save must not write the blank mission over the file that didn't load
 		return false;
 	}
 
@@ -526,9 +533,11 @@ void CFREDDoc::OnFileImportFSM() {
 		return;
 
 	clear_mission(true);
+	clear_save_path();
 
 	int num_files = 0;
 	int successes = 0;
+	bool loaded = false;
 	char dest_path[MAX_PATH_LEN] = "";
 
 	// process all missions
@@ -572,6 +581,7 @@ void CFREDDoc::OnFileImportFSM() {
 		// load mission into memory
 		if (!load_mission(fs1_path, MPF_IMPORT_FSM | MPF_FAST_RELOAD))
 			continue;
+		loaded = true;
 
 		// get filename
 		ch = strrchr(fs1_path, DIR_SEPARATOR_CHAR) + 1;
@@ -634,6 +644,12 @@ void CFREDDoc::OnFileImportFSM() {
 			SetPathName((LPCTSTR)dest_path, FALSE);
 			SetTitle((LPCTSTR)Mission_filename);
 		}
+		else if (loaded)
+		{
+			*Mission_filename = 0;
+			SetModifiedFlag();
+			Fred_view_wnd->MessageBox("The mission was imported, but it could not be saved to the selected folder.  Save it under another name to keep it.", "Import", MB_OK | MB_ICONEXCLAMATION);
+		}
 	}
 
 	recreate_dialogs();
@@ -646,6 +662,7 @@ BOOL CFREDDoc::OnNewDocument() {
 
 	// TODO: add reinitialization code here
 	// (SDI documents will reuse this document)
+	*Mission_filename = 0;
 
 	return TRUE;
 }
@@ -721,10 +738,7 @@ BOOL CFREDDoc::OnOpenDocument(LPCTSTR pathname)
 
 	// now we can actually load either the original path or the backup path
 	if (!load_mission(pathname))
-	{
-		*Mission_filename = 0;
 		return FALSE;
-	}
 
 	Fred_view_wnd->global_error_check();
 	autosave("nothing");

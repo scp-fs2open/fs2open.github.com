@@ -754,11 +754,13 @@ void FredView::on_actionFS1_Mission_triggered(bool) {
 	QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
 
 	int successes = 0;
+	bool loaded = false;
 	QString lastDestPath;
 	for (const auto& qSrcPath : srcPaths) {
 		SCP_string srcPath = qSrcPath.toStdString();
 		if (!fred->loadMission(srcPath, MPF_IMPORT_FSM | MPF_FAST_RELOAD))
 			continue;
+		loaded = true;
 
 		// Derive output filename: strip directory, replace .fsm with .fs2
 		SCP_string filename = srcPath;
@@ -802,6 +804,10 @@ void FredView::on_actionFS1_Mission_triggered(bool) {
 	} else if (numFiles == 1) {
 		if (successes == 1) {
 			loadMissionFile(lastDestPath.replace('/', DIR_SEPARATOR_CHAR));
+		} else if (loaded) {
+			_missionModified = true;
+			QMessageBox::warning(this, tr("Import"),
+				tr("The mission was imported, but it could not be saved to the selected folder. Save it under another name to keep it."));
 		} else {
 			QMessageBox::warning(this, tr("Import Failed"), tr("Could not import the selected mission."));
 		}

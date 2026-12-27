@@ -899,6 +899,7 @@ void create_new_mission()
 	*Mission_filename = 0;
 	FREDDoc_ptr->autosave("nothing");
 	Undo_count = 0;
+	FREDDoc_ptr->SetModifiedFlag(FALSE);	// or MFC would start a second blank mission after a failed load
 }
 
 void reset_mission()

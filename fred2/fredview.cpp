@@ -4297,8 +4297,7 @@ void CFREDView::OnRevert()
 
 void CFREDView::OnUpdateRevert(CCmdUI* pCmdUI) 
 {
-	// New clears only the path; a multi-file import or a failed load clears only the name
-	pCmdUI->Enable(*Mission_filename && !FREDDoc_ptr->GetPathName().IsEmpty());
+	pCmdUI->Enable(!FREDDoc_ptr->GetPathName().IsEmpty());
 }
 
 BOOL CFREDView::OnSetCursor(CWnd* pWnd, UINT nHitTest, UINT message)
