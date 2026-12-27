@@ -87,6 +87,10 @@ SCP_string check_name_conflict(const char *entity_type, const char *name, int ex
 // Returns whether the wing has ships and all of them are marked
 bool whole_wing_marked(int wing_num);
 
+// Returns the marked objects in the order to delete them in: the ships of a wing and the waypoints of a path from last to
+// first, because deleting one renames another that comes after it
+SCP_vector<int> marked_objects_to_delete();
+
 // Free the engine data that the editors keep for their whole session.  Call at shutdown, while the graphics
 // system is still up, since models own GPU buffers and cursors own bitmaps.
 void editor_free_engine_data();

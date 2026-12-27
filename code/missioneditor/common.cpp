@@ -382,6 +382,33 @@ bool whole_wing_marked(int wing_num)
 	return w.wave_count > 0;
 }
 
+SCP_vector<int> marked_objects_to_delete()
+{
+	SCP_vector<std::pair<int, int>> slots_and_objects;
+	for (auto* objp : list_range(&obj_used_list)) {
+		if (!objp->flags[Object::Object_Flags::Marked]) {
+			continue;
+		}
+
+		int slot = -1;
+		if ((objp->type == OBJ_SHIP || objp->type == OBJ_START) && Ships[objp->instance].wingnum >= 0) {
+			const auto& w = Wings[Ships[objp->instance].wingnum];
+			slot = static_cast<int>(std::find(w.ship_index, w.ship_index + w.wave_count, objp->instance) - w.ship_index);
+		} else if (objp->type == OBJ_WAYPOINT) {
+			slot = find_waypoint_with_instance(objp->instance)->get_index();
+		}
+		slots_and_objects.emplace_back(slot, OBJ_INDEX(objp));
+	}
+	std::stable_sort(slots_and_objects.begin(), slots_and_objects.end(),
+		[](const std::pair<int, int>& a, const std::pair<int, int>& b) { return a.first > b.first; });
+
+	SCP_vector<int> objects;
+	for (const auto& entry : slots_and_objects) {
+		objects.push_back(entry.second);
+	}
+	return objects;
+}
+
 void editor_free_engine_data()
 {
 	// models, model instances, and collision trees; done before ship_close() because model_unload() walks Ship_info

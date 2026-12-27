@@ -1387,15 +1387,14 @@ int Editor::sexp_reference_handler(int  /*node*/, sexp_src /*source*/, int /*sou
 // Takes a ship's name away before the ship is deleted, so that nothing that belongs to the ship that gets the name next
 // is changed or deleted with it
 void Editor::retire_ship_name(int ship) {
-	char name[NAME_LENGTH];
-	snprintf(name, NAME_LENGTH, "<%.*s>", NAME_LENGTH - 3, Ships[ship].ship_name);
+	const SCP_string name = "<" + SCP_truncate_copy(Ships[ship].ship_name, NAME_LENGTH - 3) + ">";
 
 	remove_texture_replacements(Ships[ship].ship_name);
 	delete_reinforcement(Ships[ship].ship_name);
 	invalidate_references(Ships[ship].ship_name, sexp_ref_type::SHIP);
-	// arrival and departure anchors use the registry entry's name, and nothing asks about them or checks them, so it stays
+	// anchors are saved with the name in the registry entry; without its map key, rename_ship() leaves that name alone
 	Ship_registry_map.erase(Ships[ship].ship_name);
-	rename_ship(ship, name);
+	rename_ship(ship, name.c_str());
 }
 int Editor::delete_ship_from_wing(int ship) {
 	char name[NAME_LENGTH];
@@ -1457,17 +1456,15 @@ int Editor::delete_ship_from_wing(int ship) {
 	return 0;
 }
 int Editor::invalidate_references(const char* name, sexp_ref_type type) {
-	char new_name[NAME_LENGTH];
 	int i;
 
-	// a name of nearly full length has no room for the brackets
-	snprintf(new_name, NAME_LENGTH, "<%.*s>", NAME_LENGTH - 3, name);
-	update_sexp_references(name, new_name);
+	const SCP_string new_name = "<" + SCP_truncate_copy(name, NAME_LENGTH - 3) + ">";
+	update_sexp_references(name, new_name.c_str());
 	::ai_remove_goal_references(type, name);
-	update_texture_replacements(name, new_name);
+	update_texture_replacements(name, new_name.c_str());
 	i = find_item_with_string(Reinforcements, &reinforcements::name, name);
 	if (i >= 0)
-		strcpy_s(Reinforcements[i].name, new_name);
+		strcpy_s(Reinforcements[i].name, new_name.c_str());
 
 	return 0;
 }
@@ -1636,21 +1633,13 @@ void Editor::updateStartingWingLoadoutUseCounts() {
 	}
 }
 void Editor::delete_marked() {
-	object* ptr, * prev;
 	bool navigated_to_reference = false;
 
-	// last to first, because a deleted ship's slot and name go to the last ship of its wing
-	ptr = GET_LAST(&obj_used_list);
-	while (ptr != END_OF_LIST(&obj_used_list)) {
-		prev = GET_PREV(ptr);
-		if (ptr->flags[Object::Object_Flags::Marked]) {
-			if (delete_object(OBJ_INDEX(ptr)) == 2) {  // user went to a reference, so don't get in the way.
-				navigated_to_reference = true;
-				break;
-			}
+	for (int obj : marked_objects_to_delete()) {
+		if (delete_object(obj) == 2) {  // user went to a reference, so don't get in the way.
+			navigated_to_reference = true;
+			break;
 		}
-
-		ptr = prev;
 	}
 
 	if (!navigated_to_reference) {
