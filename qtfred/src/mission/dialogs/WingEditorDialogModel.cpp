@@ -49,6 +49,8 @@ void WingEditorDialogModel::scheduleReloadFromCurWing()
 
 void WingEditorDialogModel::onEditorSelectionChanged(int)
 {
+	// reload the same wing too, because its target lists have old ship slots after a reorder
+	_currentShipCount = -1;
 	scheduleReloadFromCurWing();
 }
 
