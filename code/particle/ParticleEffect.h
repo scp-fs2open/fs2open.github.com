@@ -69,9 +69,9 @@ public:
 		RANDOM,
 		SCREEN_ALIGNED,
 		WORLD_ALIGNED, //!< Fixed orientation relative to the world instead of facing the camera
-		OBJECT_ALIGNED, //!< Fixed orientation relative to the host instead of facing the camera
+		OBJECT_ALIGNED, //!< Fixed orientation relative to the host, or to the normal with ShapeDirection::HIT_NORMAL, instead of facing the camera
 		WORLD_AXIS_ALIGNED, //!< Turns around an axis fixed relative to the world to face the camera
-		OBJECT_AXIS_ALIGNED //!< Turns around an axis fixed relative to the host to face the camera
+		OBJECT_AXIS_ALIGNED //!< Turns around an axis fixed relative to the host, or to the normal with ShapeDirection::HIT_NORMAL, to face the camera
 	};
 
 	enum class DecalOrientationMode : uint8_t {
