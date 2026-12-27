@@ -774,6 +774,7 @@ class VulkanRenderer {
 	std::unique_ptr<VulkanShaderManager> m_shaderManager;
 	std::unique_ptr<VulkanDescriptorManager> m_descriptorManager;
 	std::unique_ptr<VulkanPipelineManager> m_pipelineManager;
+	bool m_persistPipelineCache = false; // see canPersistPipelineCache()
 
 	// State tracking and draw management
 	std::unique_ptr<VulkanStateTracker> m_stateTracker;

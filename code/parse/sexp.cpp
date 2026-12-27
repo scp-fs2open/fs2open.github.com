@@ -15546,7 +15546,12 @@ void sexp_abort_rearm(int node)
 
 		ai_info* aip = &Ai_info[Ships[objp->instance].ai_index];
 
-		// Begin the repair
+		// no support ship is assigned, but a request may still be waiting
+		if (aip->support_ship_objnum < 0) {
+			ai_abort_rearm_request(objp);
+			continue;
+		}
+
 		ai_do_objects_repairing_stuff(objp, &Objects[aip->support_ship_objnum], REPAIR_INFO_ABORT);
 	}
 }
@@ -22153,6 +22158,18 @@ void ship_copy_damage(const ship_registry_entry *target, const ship_registry_ent
 	}
 }
 
+static void sexp_add_replacement_texture(p_object *p_objp, const texture_replace &replace)
+{
+	if (!add_replacement_texture(p_objp->replacement_textures, replace))
+	{
+		mprintf(("Too many replacement textures specified for ship '%s'!\n", p_objp->name));
+
+		// the check skips REPLACE_WITH_INVISIBLE
+		if (replace.new_texture_id >= 0)
+			bm_release_ref(replace.new_texture_id);
+	}
+}
+
 void sexp_replace_texture(int n, bool skybox)
 {
 	auto old_name = CTEXT(n);
@@ -22204,7 +22221,7 @@ void sexp_replace_texture(int n, bool skybox)
 				else
 					replace.new_texture_id = bm_load_either(new_name);
 
-				pobjp->replacement_textures.push_back(replace);
+				sexp_add_replacement_texture(pobjp, replace);
 			}
 			// If the ship is already in the mission
 			else
@@ -22245,7 +22262,7 @@ void sexp_replace_texture(int n, bool skybox)
 					else
 						replace.new_texture_id = bm_load_either(new_name);
 
-					p_objp->replacement_textures.push_back(replace);
+					sexp_add_replacement_texture(p_objp, replace);
 				}
 			}
 			break;
@@ -26685,9 +26702,15 @@ void sexp_set_camera_target(int node)
 	//*****Set
 	cam->set_object_target(objp, submodel);
 
+	// no target (<none>, or a ship that isn't in the mission) clears it
+	const bool has_target = (objp != nullptr);
+
 	Current_sexp_network_packet.start_callback();
-	Current_sexp_network_packet.send_object(objp);
-	Current_sexp_network_packet.send_int(submodel);
+	Current_sexp_network_packet.send_bool(has_target);
+	if (has_target) {
+		Current_sexp_network_packet.send_object(objp);
+		Current_sexp_network_packet.send_int(submodel);
+	}
 	Current_sexp_network_packet.end_callback();
 }
 
@@ -26700,6 +26723,15 @@ void multi_sexp_set_camera_target()
 	camera *cam = sexp_get_set_camera();
 	if (cam == nullptr)
 		return;
+
+	bool has_target;
+	if (!Current_sexp_network_packet.get_bool(has_target)) {
+		return;
+	}
+	if (!has_target) {
+		cam->set_object_target(nullptr, -1);
+		return;
+	}
 
 	const bool has_object = Current_sexp_network_packet.get_object(objp);
 	Current_sexp_network_packet.get_int(submodel);

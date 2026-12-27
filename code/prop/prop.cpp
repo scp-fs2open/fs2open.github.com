@@ -727,7 +727,6 @@ void prop_render(object* obj, model_draw_list* scene)
 	auto pmi = model_get_instance(propp->model_instance_num);
 	auto pm = model_get(pmi->model_num);
 
-	model_clear_instance(pip->model_num);
 	model_instance_clear_arcs(pm, pmi);
 
 	uint64_t render_flags = MR_NORMAL;

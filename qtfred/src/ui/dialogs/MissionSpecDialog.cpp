@@ -10,6 +10,7 @@
 #include <ui/dialogs/MissionSpecs/SoundEnvironmentDialog.h>
 #include <ui/dialogs/MissionSpecs/SupportRearmDialog.h>
 #include <ui/util/default_dir.h>
+#include <ui/util/text_boxes.h>
 #include <ui/util/SignalBlockers.h>
 #include "mission/util.h"
 #include <QCloseEvent>
@@ -28,6 +29,9 @@ MissionSpecDialog::MissionSpecDialog(FredView* parent, EditorViewport* viewport)
 	ui->squadronLogo->setMaxLength(MAX_FILENAME_LEN - 1);
 	ui->lowResScreen->setMaxLength(MAX_FILENAME_LEN - 1);
 	ui->highResScreen->setMaxLength(MAX_FILENAME_LEN - 1);
+
+	util::allow_new_names(ui->senderCombBox, NAME_LENGTH - 1);
+	util::allow_new_names(ui->musicPackCombo, NAME_LENGTH - 1);
 
 	connect(_model.get(), &AbstractDialogModel::modelChanged, this, &MissionSpecDialog::updateUi);
 
@@ -82,8 +86,8 @@ void MissionSpecDialog::initializeUi()
 void MissionSpecDialog::updateUi() {
 	util::SignalBlockers blockers(this);
 
-	ui->missionTitle->setText(_model->getMissionTitle().c_str());
-	ui->missionDesigner->setText(_model->getDesigner().c_str());
+	util::set_text_if_changed(ui->missionTitle, _model->getMissionTitle().c_str());
+	util::set_text_if_changed(ui->missionDesigner, _model->getDesigner().c_str());
 
 	SCP_string created = "Created: " + _model->getCreatedTime();
 	SCP_string modified = "Modified: " + _model->getModifiedTime();
@@ -98,12 +102,12 @@ void MissionSpecDialog::updateUi() {
 	ui->respawnDelayCount->setValue(_model->getMaxRespawnDelay());
 	ui->playerEntryDelayDoubleSpinBox->setValue(_model->getPlayerEntryDelay());
 
-	ui->squadronName->setText(_model->getSquadronName().c_str());
+	util::set_text_if_changed(ui->squadronName, _model->getSquadronName().c_str());
 	ui->squadronLogo->setEnabled(false);
 	ui->squadronLogo->setText(_model->getSquadronLogo().c_str());
 
-	ui->lowResScreen->setText(_model->getLowResLoadingScren().c_str());
-	ui->highResScreen->setText(_model->getHighResLoadingScren().c_str());
+	util::set_text_if_changed(ui->lowResScreen, _model->getLowResLoadingScren().c_str());
+	util::set_text_if_changed(ui->highResScreen, _model->getHighResLoadingScren().c_str());
 
 	ui->toggleTrail->setChecked(_model->getMissionFlag(Mission::Mission_Flags::Toggle_ship_trails));
 	ui->toggleSpeedDisplay->setChecked(_model->getTrailThresholdFlag());
@@ -192,19 +196,20 @@ void MissionSpecDialog::updateMissionType() {
 void MissionSpecDialog::updateCmdMessage() {
 	int i, save_idx = 0;
 
-	auto sender = _model->getCommandSender();
-	ui->senderCombBox->clear();
-	ui->senderCombBox->addItem(DEFAULT_COMMAND, QVariant(QString(DEFAULT_COMMAND)));
+	// this runs on every keystroke, and refilling the list would clear the box
+	if (ui->senderCombBox->count() == 0) {
+		ui->senderCombBox->addItem(DEFAULT_COMMAND);
 
-	for (i = 0; i < MAX_SHIPS; i++) {
-		if (Ships[i].objnum >= 0) {
-			if (Ship_info[Ships[i].ship_info_index].is_huge_ship()) {
-				ui->senderCombBox->addItem(Ships[i].ship_name, QVariant(QString(Ships[i].ship_name)));
+		for (i = 0; i < MAX_SHIPS; i++) {
+			if (Ships[i].objnum >= 0) {
+				if (Ship_info[Ships[i].ship_info_index].is_huge_ship()) {
+					ui->senderCombBox->addItem(Ships[i].ship_name);
+				}
 			}
 		}
 	}
 
-	ui->senderCombBox->setCurrentIndex(ui->senderCombBox->findText(sender.c_str()));
+	util::set_text_if_changed(ui->senderCombBox, _model->getCommandSender().c_str());
 
 	save_idx = _model->getCommandPersona();
 	ui->personaComboBox->clear();
@@ -229,13 +234,14 @@ void MissionSpecDialog::updateMusic() {
 	}
 	ui->defaultMusicCombo->setCurrentIndex(ui->defaultMusicCombo->findData(idx));
 
-	auto musicPack = _model->getSubEventMusic();
-	ui->musicPackCombo->clear();
-	ui->musicPackCombo->addItem("None");
-	for (i = 0; i < (int)Soundtracks.size(); i++) {
-		ui->musicPackCombo->addItem(Soundtracks[i].name, QVariant(QString(Soundtracks[i].name)));
+	if (ui->musicPackCombo->count() == 0) {
+		ui->musicPackCombo->addItem("None");
+		for (const auto& soundtrack : Soundtracks) {
+			ui->musicPackCombo->addItem(soundtrack.name);
+		}
 	}
-	ui->musicPackCombo->setCurrentIndex(ui->musicPackCombo->findText(musicPack.c_str()));
+
+	util::set_text_if_changed(ui->musicPackCombo, _model->getSubEventMusic().c_str());
 }
 
 void MissionSpecDialog::updateAIProfiles() {
@@ -248,15 +254,8 @@ void MissionSpecDialog::updateAIProfiles() {
 }
 
 void MissionSpecDialog::updateTextEditors() {
-	QTextCursor textCursor;
-	
-	textCursor = ui->missionDescEditor->textCursor();
-	ui->missionDescEditor->document()->setPlainText(_model->getMissionDescText().c_str());
-	ui->missionDescEditor->setTextCursor(textCursor);
-
-	textCursor = ui->designerNoteEditor->textCursor();
-	ui->designerNoteEditor->document()->setPlainText(_model->getDesignerNoteText().c_str());
-	ui->designerNoteEditor->setTextCursor(textCursor);
+	util::set_text_if_changed(ui->missionDescEditor, _model->getMissionDescText().c_str());
+	util::set_text_if_changed(ui->designerNoteEditor, _model->getDesignerNoteText().c_str());
 }
 
 void MissionSpecDialog::on_okAndCancelButtons_accepted()
@@ -370,6 +369,14 @@ void MissionSpecDialog::on_squadronLogoButton_clicked() {
 	_model->setSquadronLogo(chosen);
 }
 
+void MissionSpecDialog::on_lowResScreen_textChanged(const QString& text) {
+	_model->setLowResLoadingScreen(text.toUtf8().constData());
+}
+
+void MissionSpecDialog::on_highResScreen_textChanged(const QString& text) {
+	_model->setHighResLoadingScreen(text.toUtf8().constData());
+}
+
 void MissionSpecDialog::on_lowResScreenButton_clicked() {
 	const QString lastDir = util::getLastDir("missionSpec/lowResScreen", CF_TYPE_INTERFACE);
 
@@ -413,9 +420,8 @@ void MissionSpecDialog::on_minDisplaySpeed_valueChanged(int value) {
 	_model->setTrailDisplaySpeed(value);
 }
 
-void MissionSpecDialog::on_senderCombBox_currentIndexChanged(int index) {
-	SCP_string sender = ui->senderCombBox->itemData(index).value<QString>().toUtf8().constData();
-	_model->setCommandSender(sender);
+void MissionSpecDialog::on_senderCombBox_editTextChanged(const QString& text) {
+	_model->setCommandSender(text.toUtf8().constData());
 }
 
 void MissionSpecDialog::on_personaComboBox_currentIndexChanged(int index) {
@@ -432,9 +438,8 @@ void MissionSpecDialog::on_defaultMusicCombo_currentIndexChanged(int index) {
 	_model->setEventMusic(defMusicIdx);
 }
 
-void MissionSpecDialog::on_musicPackCombo_currentIndexChanged(int index) {
-	SCP_string subMusic = ui->musicPackCombo->itemData(index).value<QString>().toUtf8().constData();
-	_model->setSubEventMusic(subMusic);
+void MissionSpecDialog::on_musicPackCombo_editTextChanged(const QString& text) {
+	_model->setSubEventMusic(text.toUtf8().constData());
 }
 
 void MissionSpecDialog::on_largeShipCollisionGroup_valueChanged(int value)
