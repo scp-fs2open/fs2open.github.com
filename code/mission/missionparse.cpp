@@ -2465,7 +2465,7 @@ int parse_create_object_sub(p_object *p_objp, bool standalone_ship)
 	shipp = &Ships[shipnum];
 	sip = &Ship_info[shipp->ship_info_index];
 
-	// a ship that is present at the start, or whose class has changed since the mission was parsed
+	// covers ships present at the start, support ships and changed classes; late arrivals were held when they were parsed
 	mission_hold_class_replacement_textures(p_objp->ship_class);
 
 	// Goober5000 - make the parse object aware of what it was created as
@@ -5512,7 +5512,8 @@ static void mission_hold_class_replacement_textures(int ship_class)
 	}
 }
 
-// Loads the bitmaps for a parse object's own replacement textures, and holds a reference to each one for the same reason.
+// Loads the bitmaps for a parse object's own replacement textures, and holds a reference to each one until the mission
+// closes.
 static void mission_load_replacement_textures(p_object &p_obj)
 {
 	for (auto &tr : p_obj.replacement_textures)
