@@ -23,6 +23,7 @@ namespace {
 // These values must match rt-debug-c.sdr
 constexpr uint32_t WORKGROUP_SIZE = 8; // width and height
 constexpr int SOURCE_DIFFERENCE = 2;
+constexpr int LAST_CHANNEL = 5;
 constexpr uint32_t CLASS_COUNT = 5;
 constexpr uint32_t LIMIT_COUNT = 3;
 constexpr std::array<const char*, 7> CHANNEL_NAMES = {
@@ -62,6 +63,13 @@ vec4 toVec4(const vec3d& v)
 }
 
 } // namespace
+
+bool VulkanRtDebug::isModeValid()
+{
+	const int source = Cmdline_gr_rt_debug / 10;
+	const int channel = Cmdline_gr_rt_debug % 10;
+	return source <= SOURCE_DIFFERENCE && channel >= 1 && channel <= LAST_CHANNEL;
+}
 
 vk::ImageView VulkanRtDebug::outputView() const
 {
@@ -243,17 +251,17 @@ void VulkanRtDebug::execute(vk::CommandBuffer cmd)
 		return;
 	}
 
+	// Must be before the check of the records, because an invalid mode does not request them
+	if (!isModeValid()) {
+		mprintf(("Vulkan: %d is not a valid ray tracing debug mode\n", Cmdline_gr_rt_debug));
+		m_failed = true;
+		return;
+	}
+
 	const auto* table = getBindlessTable();
 	const auto* raytracing = getRaytracingManager();
 	const vk::DescriptorBufferInfo records = raytracing ? raytracing->getHitRecords() : vk::DescriptorBufferInfo();
 	if (!table || !records.buffer) {
-		return;
-	}
-	const int source = Cmdline_gr_rt_debug / 10;
-	const int channel = Cmdline_gr_rt_debug % 10;
-	if (source > SOURCE_DIFFERENCE || channel < 1 || channel > 5) {
-		mprintf(("Vulkan: %d is not a valid ray tracing debug mode\n", Cmdline_gr_rt_debug));
-		m_failed = true;
 		return;
 	}
 	if (!createLayouts() || !resizeOutput() || !createCounters()) {
@@ -291,8 +299,8 @@ void VulkanRtDebug::execute(vk::CommandBuffer cmd)
 	data.viewport.xyzw = {viewport.x, viewport.y, viewport.width, viewport.height};
 	data.width = m_output.width;
 	data.height = m_output.height;
-	data.source = source;
-	data.channel = channel;
+	data.source = Cmdline_gr_rt_debug / 10;
+	data.channel = Cmdline_gr_rt_debug % 10;
 	data.pixelAngle = 2.0f / std::abs(proj[5] * viewport.height);
 	// ship_render() draws the ship of the viewer only in this mode
 	data.cullMask = CAMERA_RAY_CULL_MASK | ((Viewer_mode & VM_TOPDOWN) != 0 ? TLAS_MASK_VIEWER_HULL : 0u);

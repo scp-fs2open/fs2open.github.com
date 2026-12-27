@@ -572,6 +572,9 @@ public:
 	}
 	void shutdown();
 
+	// Whether -gr_rt_debug selects a mode that execute() can show
+	static bool isModeValid();
+
 	/**
 	 * @brief Trace the current view
 	 * @param cmd Active command buffer (must be outside a render pass)

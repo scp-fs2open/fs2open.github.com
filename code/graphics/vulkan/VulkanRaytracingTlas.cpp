@@ -11,11 +11,11 @@
 #include "VulkanBarrier.h"
 #include "VulkanBindless.h"
 #include "VulkanDeletionQueue.h"
+#include "VulkanPostProcessing.h"
 
 #include "VulkanState.h"
 
 #include "asteroid/asteroid.h"
-#include "cmdline/cmdline.h"
 #include "debris/debris.h"
 #include "globalincs/systemvars.h"
 #include "graphics/shadows.h"
@@ -71,7 +71,7 @@ static bool submodelPassesDetailBox(const polymodel* pm, int submodel_num, const
 
 bool VulkanRaytracingManager::isHitDataWanted()
 {
-	return Cmdline_gr_rt_debug > 0 && getBindlessTable() != nullptr;
+	return VulkanRtDebug::isModeValid() && getBindlessTable() != nullptr;
 }
 
 vk::DescriptorBufferInfo VulkanRaytracingManager::getHitRecords() const
