@@ -8,7 +8,8 @@ set_target_properties(cfilearchiver
 	PROPERTIES
 		FOLDER "FSOTools"
 )
-TARGET_LINK_LIBRARIES(cfilearchiver PUBLIC sdl2)
+TARGET_LINK_LIBRARIES(cfilearchiver PUBLIC sdl3)
+target_compile_features(cfilearchiver PUBLIC cxx_std_17)
 TARGET_INCLUDE_DIRECTORIES(cfilearchiver PUBLIC ${GENERATED_SOURCE_DIR})
 TARGET_INCLUDE_DIRECTORIES(cfilearchiver PUBLIC ${GENERATED_SOURCE_DIR}/code)
 
