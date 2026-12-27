@@ -989,25 +989,20 @@ void HudGauge::renderString(int x, int y, int gauge_id, const char *str, size_t 
 		resize = HC_resize_mode;
 	}
 
-
+	// do this only once so that the text and its shadow match
+	char emp_buf[EMP_WACKY_TEXT_LEN] = "";
 	if ( gauge_id > -2 ) {
-		if (HUD_shadows) {
-			color cur = gr_screen.current_color;
-			gr_set_color_fast(&Color_black);
-			emp_hud_string(x + nx + 1, y + ny + 1, gauge_id, str, len, resize, scale);
-			gr_set_color_fast(&cur);
-		}
-		emp_hud_string(x + nx, y + ny, gauge_id, str, len, resize, scale);
-	} else {
-		if (HUD_shadows) {
-			color cur = gr_screen.current_color;
-			gr_set_color_fast(&Color_black);
-			gr_string(x + nx + 1, y + ny + 1, str, resize, scale, len);
-			gr_set_color_fast(&cur);
-		}
-		gr_string(x + nx, y + ny, str, resize, scale, len);
+		str = emp_alter_hud_string(&x, &y, gauge_id, str, len, emp_buf);
 	}
 
+	if (HUD_shadows) {
+		color cur = gr_screen.current_color;
+		gr_set_color_fast(&Color_black);
+		gr_string(x + nx + 1, y + ny + 1, str, resize, scale, len);
+		gr_set_color_fast(&cur);
+	}
+
+	gr_string(x + nx, y + ny, str, resize, scale, len);
 	gr_reset_screen_scale();
 }
 
@@ -1088,14 +1083,18 @@ void HudGauge::renderBitmapColor(int frame, int x, int y, float scale, bool conf
 
 void HudGauge::renderBitmap(int x, int y, float scale, bool config) const
 {
-	int nx = 0, ny = 0;
-
 	if( !emp_should_blit_gauge() ) {
 		return;
 	}
 
 	emp_hud_jitter(&x, &y);
-	
+
+	renderBitmapRaw(x, y, scale, config);
+}
+
+void HudGauge::renderBitmapRaw(int x, int y, float scale, bool config) const
+{
+	int nx = 0, ny = 0;
 	int resize = GR_RESIZE_FULL;
 
 	if (!config) {
