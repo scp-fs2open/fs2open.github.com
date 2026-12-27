@@ -86,6 +86,7 @@ int HUD_color_alpha = HUD_COLOR_ALPHA_DEFAULT;		// 1 -> HUD_COLOR_ALPHA_USER_MAX
 int HUD_draw     = 1;
 bool HUD_high_contrast = false;										// high or low contrast (for nebula, etc)
 bool HUD_shadows = false;
+bool HUD_shadows_default = false;
 
 // Goober5000
 int HUD_disable_except_messages = 0;
@@ -1556,6 +1557,7 @@ void HUD_init()
 
 	// default to high contrast in the nebula
 	HUD_high_contrast = false;
+	HUD_shadows = HUD_shadows_default;
 	HUD_draw     = 1;
 	HUD_disable_except_messages = 0;
 

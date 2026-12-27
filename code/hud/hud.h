@@ -71,6 +71,7 @@ enum class HudAlignment
 extern int HUD_draw;
 extern bool HUD_high_contrast;
 extern bool HUD_shadows;
+extern bool HUD_shadows_default;
 
 #define HUD_NUM_COLOR_LEVELS	16
 extern color HUD_color_defaults[HUD_NUM_COLOR_LEVELS];

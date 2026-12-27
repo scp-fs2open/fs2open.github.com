@@ -92,6 +92,8 @@ void ShipSpecialStatsDialog::on_shockwaveSpeedSpinBox_valueChanged(int value)
 void ShipSpecialStatsDialog::on_deathRollCheckBox_toggled(bool value)
 {
 	_model->setDeathRoll(value);
+	util::SignalBlockers blockers(this);
+	ui->rollTimeSpinBox->setValue(_model->getRollDuration());
 }
 void ShipSpecialStatsDialog::on_rollTimeSpinBox_valueChanged(int value)
 {

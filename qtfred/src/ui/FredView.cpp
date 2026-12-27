@@ -2692,7 +2692,7 @@ void FredView::onGroupSelected(int group) {
 	auto objp = GET_FIRST(&obj_used_list);
 	while (objp != END_OF_LIST(&obj_used_list)) {
 		if (objp->type == OBJ_SHIP) {
-			if ((Ships[objp->instance].group & group) && !objp->flags[Object::Object_Flags::Locked_from_editing]) {
+			if ((Ships[objp->instance].group & group) && !objp->flags[Object::Object_Flags::Locked_from_editing] && _viewport->isObjectShown(objp)) {
 				fred->markObject(OBJ_INDEX(objp));
 			}
 		}
