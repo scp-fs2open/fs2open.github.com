@@ -1282,7 +1282,6 @@ void wing_editor::OnRestrictArrival()
 {
 	int arrive_from_ship;
 	CComboBox *box;
-	restrict_paths dlg;
 
 	// grab stuff from GUI
 	UpdateData(TRUE);
@@ -1305,15 +1304,7 @@ void wing_editor::OnRestrictArrival()
 		return;
 	}
 
-	dlg.m_arrival = true;
-	dlg.m_ship_class = Ships[arrive_from_ship].ship_info_index;
-	dlg.m_path_mask = &Wings[cur_wing].arrival_path_mask;
-
-	// a carrier picked just now isn't stored yet, and storing it later would clear the paths picked here
-	if (set_anchor_target(Wings[cur_wing].arrival_anchor, Wings[cur_wing].arrival_path_mask, arrive_from_ship))
-		set_modified();
-
-	dlg.DoModal();
+	edit_restricted_paths(Wings[cur_wing].arrival_anchor, Wings[cur_wing].arrival_path_mask, arrive_from_ship, true);
 }
 
 // Goober5000
@@ -1321,7 +1312,6 @@ void wing_editor::OnRestrictDeparture()
 {
 	int depart_to_ship;
 	CComboBox *box;
-	restrict_paths dlg;
 
 	// grab stuff from GUI
 	UpdateData(TRUE);
@@ -1344,15 +1334,7 @@ void wing_editor::OnRestrictDeparture()
 		return;
 	}
 
-	dlg.m_arrival = false;
-	dlg.m_ship_class = Ships[depart_to_ship].ship_info_index;
-	dlg.m_path_mask = &Wings[cur_wing].departure_path_mask;
-
-	// a carrier picked just now isn't stored yet, and storing it later would clear the paths picked here
-	if (set_anchor_target(Wings[cur_wing].departure_anchor, Wings[cur_wing].departure_path_mask, depart_to_ship))
-		set_modified();
-
-	dlg.DoModal();
+	edit_restricted_paths(Wings[cur_wing].departure_anchor, Wings[cur_wing].departure_path_mask, depart_to_ship, false);
 }
 
 int wing_editor::calc_max_wave_treshold()

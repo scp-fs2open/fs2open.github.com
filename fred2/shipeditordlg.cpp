@@ -1169,20 +1169,23 @@ int CShipEditorDlg::update_ship(int ship)
 
 	lcl_fred_replace_stuff(m_ship_display_name);
 
-	// the display name was precalculated, so now just assign it
-	if (m_ship_display_name == m_ship_name || m_ship_display_name.CompareNoCase("<none>") == 0)
+	// the display name was precalculated, so now just assign it (several ships keep their own)
+	if (!multi_edit)
 	{
-		if (Ships[ship].has_display_name())
-			set_modified();
-		Ships[ship].display_name = "";
-		Ships[ship].flags.remove(Ship::Ship_Flags::Has_display_name);
-	}
-	else
-	{
-		if (!Ships[ship].has_display_name() || Ships[ship].display_name != (LPCSTR)m_ship_display_name)
-			set_modified();
-		Ships[ship].display_name = m_ship_display_name;
-		Ships[ship].flags.set(Ship::Ship_Flags::Has_display_name);
+		if (m_ship_display_name == m_ship_name || m_ship_display_name.CompareNoCase("<none>") == 0)
+		{
+			if (Ships[ship].has_display_name())
+				set_modified();
+			Ships[ship].display_name = "";
+			Ships[ship].flags.remove(Ship::Ship_Flags::Has_display_name);
+		}
+		else
+		{
+			if (!Ships[ship].has_display_name() || Ships[ship].display_name != (LPCSTR)m_ship_display_name)
+				set_modified();
+			Ships[ship].display_name = m_ship_display_name;
+			Ships[ship].flags.set(Ship::Ship_Flags::Has_display_name);
+		}
 	}
 
 	// THIS DIALOG IS THE SOME OF THE WORST CODE I HAVE EVER SEEN IN MY ENTIRE LIFE. 
@@ -2348,7 +2351,6 @@ void CShipEditorDlg::OnRestrictArrival()
 {
 	int arrive_from_ship;
 	CComboBox *box;
-	restrict_paths dlg;
 
 	if (multi_edit)
 	{
@@ -2380,15 +2382,7 @@ void CShipEditorDlg::OnRestrictArrival()
 	// get the ship that's marked
 	int marked_ship = (player_ship >= 0) ? player_ship : single_ship;
 
-	dlg.m_arrival = true;
-	dlg.m_ship_class = Ships[arrive_from_ship].ship_info_index;
-	dlg.m_path_mask = &Ships[marked_ship].arrival_path_mask;
-
-	// a carrier picked just now isn't stored yet, and storing it later would clear the paths picked here
-	if (set_anchor_target(Ships[marked_ship].arrival_anchor, Ships[marked_ship].arrival_path_mask, arrive_from_ship))
-		set_modified();
-
-	dlg.DoModal();
+	edit_restricted_paths(Ships[marked_ship].arrival_anchor, Ships[marked_ship].arrival_path_mask, arrive_from_ship, true);
 }
 
 // Goober5000
@@ -2396,7 +2390,6 @@ void CShipEditorDlg::OnRestrictDeparture()
 {
 	int depart_to_ship;
 	CComboBox *box;
-	restrict_paths dlg;
 
 	if (multi_edit)
 	{
@@ -2428,15 +2421,7 @@ void CShipEditorDlg::OnRestrictDeparture()
 	// get the ship that's marked
 	int marked_ship = (player_ship >= 0) ? player_ship : single_ship;
 
-	dlg.m_arrival = false;
-	dlg.m_ship_class = Ships[depart_to_ship].ship_info_index;
-	dlg.m_path_mask = &Ships[marked_ship].departure_path_mask;
-
-	// a carrier picked just now isn't stored yet, and storing it later would clear the paths picked here
-	if (set_anchor_target(Ships[marked_ship].departure_anchor, Ships[marked_ship].departure_path_mask, depart_to_ship))
-		set_modified();
-
-	dlg.DoModal();
+	edit_restricted_paths(Ships[marked_ship].departure_anchor, Ships[marked_ship].departure_path_mask, depart_to_ship, false);
 }
 
 void CShipEditorDlg::OnBnClickedCustomWarpinParams()

@@ -13,6 +13,7 @@
 #include "localization/fhash.h"
 #include "mission/missionbriefcommon.h"
 #include "mission/missioncampaign.h"
+#include "mission/missionmessage.h"
 #include "model/model.h"
 #include "object/object.h"
 #include "object/objectdock.h"
@@ -137,8 +138,9 @@ void rename_asteroid_target(const char* old_name, const char* new_name)
 
 void rename_command_sender(const char* old_name, const char* new_name)
 {
-	// the player would see a deleted ship's bracketed name
-	if (new_name[0] != '<' && stricmp(The_mission.command_sender, old_name) == 0)
+	// the default sender isn't a ship, and the player would see a deleted ship's bracketed name
+	if (stricmp(old_name, DEFAULT_COMMAND) != 0 && new_name[0] != '<' &&
+		stricmp(The_mission.command_sender, old_name) == 0)
 		strcpy_s(The_mission.command_sender, new_name);
 }
 

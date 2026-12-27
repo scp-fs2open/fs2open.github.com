@@ -530,7 +530,7 @@ void ShipEditorDialog::enableDisable()
 	// enable the "set player" button only if single player, single edit, and ship is in player wing
 	{
 		int marked_ship = (_model->getIfPlayerShip() >= 0) ? _model->getIfPlayerShip() : _model->getSingleShip();
-		const bool isPlayerWing = _model->wingIsPlayerWing(Ships[marked_ship].wingnum);
+		const bool isPlayerWing = marked_ship >= 0 && _model->wingIsPlayerWing(Ships[marked_ship].wingnum);
 		if (!(The_mission.game_type & MISSION_TYPE_MULTI) && (_model->getNumSelectedObjects() > 0) &&
 			(_model->getIfMultipleShips() != true) && (isPlayerWing == true))
 			ui->playerShipButton->setEnabled(true);

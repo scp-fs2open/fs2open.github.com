@@ -35640,9 +35640,11 @@ void update_sexp_references(const char *old_name, const char *new_name, int form
 					   (Sexp_nodes[n].subtype == SEXP_ATOM_CONTAINER_NAME) ||
 					   (Sexp_nodes[n].subtype == SEXP_ATOM_CONTAINER_DATA)));
 
-			if (query_operator_argument_type(op, i) == format)
+			// variables and container data hold their own names, although CTEXT() gives their values
+			if (query_operator_argument_type(op, i) == format && Sexp_nodes[n].subtype == SEXP_ATOM_STRING &&
+				!(Sexp_nodes[n].type & SEXP_FLAG_VARIABLE))
 			{
-				if (!(Sexp_nodes[n].type & SEXP_FLAG_VARIABLE) && !stricmp(CTEXT(n), old_name))
+				if (!stricmp(CTEXT(n), old_name))
 					strcpy(Sexp_nodes[n].text, new_name);
 			}
 		}
@@ -35658,7 +35660,9 @@ std::pair<int, sexp_src> query_referenced_in_sexp(sexp_ref_type  /*type*/, const
 
 	for (n=0; n<Num_sexp_nodes; n++){
 		if ((SEXP_NODE_TYPE(n) == SEXP_ATOM) && (Sexp_nodes[n].subtype == SEXP_ATOM_STRING)){
-			if (!stricmp(CTEXT(n), name) && !is_event_goal_or_message_argument(n)){
+			// a cut or copied SEXP isn't part of the mission
+			if (!stricmp(CTEXT(n), name) && !is_event_goal_or_message_argument(n) &&
+				!query_node_in_sexp(n, Sexp_clipboard)){
 				break;
 			}
 		}

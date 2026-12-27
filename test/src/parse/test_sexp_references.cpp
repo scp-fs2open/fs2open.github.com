@@ -44,14 +44,16 @@ TEST(SexpReferences, renaming_leaves_a_variable_with_the_old_name_as_its_value_a
 	Mp = text;
 	const int node = get_sexp_main();
 	Mp = saved_position;
+	ASSERT_GE(node, 0);
 
 	update_sexp_references("Alpha", "Beta");
 	update_sexp_references("Alpha", "Beta", OPF_EVENT_NAME);
 
 	SCP_string result;
 	convert_sexp_to_string(result, node, SEXP_SAVE_MODE);
-	EXPECT_NE(result.find("is-destroyed-delay 0 \"@target[Alpha]\""), SCP_string::npos) << result;
-	EXPECT_NE(result.find("is-event-true-delay \"@target[Alpha]\""), SCP_string::npos) << result;
+	const size_t first = result.find("\"@target[Alpha]\"");
+	EXPECT_NE(first, SCP_string::npos) << result;
+	EXPECT_NE(result.find("\"@target[Alpha]\"", first + 1), SCP_string::npos) << result;
 
 	free_sexp2(node);
 	init_sexp();

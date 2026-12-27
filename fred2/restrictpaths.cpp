@@ -9,6 +9,7 @@
 #include "stdafx.h"
 #include "FRED.h"
 #include "FREDDoc.h"
+#include "missioneditor/common.h"
 #include "restrictpaths.h"
 #include "ship/ship.h"
 #include "model/model.h"
@@ -116,7 +117,6 @@ void restrict_paths::OnOK()
 	UpdateData(TRUE);
 
 	// store mask data
-	const int old_mask = *m_path_mask;
 	*m_path_mask = 0;
 	for (i = 0; i < m_num_paths; i++)
 	{
@@ -131,9 +131,23 @@ void restrict_paths::OnOK()
 	if (num_allowed == m_num_paths)
 		*m_path_mask = 0;
 
-	if (*m_path_mask != old_mask)
-		set_modified();
-
 	theApp.record_window_data(&Player_wnd_data, this);
 	CDialog::OnOK();
+}
+
+void edit_restricted_paths(anchor_t& anchor, int& path_mask, int target, bool arrival)
+{
+	int new_mask = (anchor == target_to_anchor(target)) ? path_mask : 0;
+
+	restrict_paths dlg;
+	dlg.m_arrival = arrival;
+	dlg.m_ship_class = Ships[target].ship_info_index;
+	dlg.m_path_mask = &new_mask;
+	if (dlg.DoModal() != IDOK)
+		return;
+
+	// the target is stored too, because storing a new one later would clear the paths
+	if (set_anchor_target(anchor, path_mask, target))
+		set_modified();
+	MODIFY(path_mask, new_mask);
 }
