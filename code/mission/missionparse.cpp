@@ -2465,7 +2465,7 @@ int parse_create_object_sub(p_object *p_objp, bool standalone_ship)
 	shipp = &Ships[shipnum];
 	sip = &Ship_info[shipp->ship_info_index];
 
-	// the class may have changed since the mission was parsed
+	// a ship that is present at the start, or whose class has changed since the mission was parsed
 	mission_hold_class_replacement_textures(p_objp->ship_class);
 
 	// Goober5000 - make the parse object aware of what it was created as
@@ -3957,6 +3957,7 @@ void mission_parse_handle_late_arrivals(p_object *p_objp)
 
 	// we need the model to process the texture set, so go ahead and load it now
 	sip->model_num = model_load(sip->pof_file, sip);
+	mission_hold_class_replacement_textures(p_objp->ship_class);
 }
 
 // Goober5000 - I split this because 1) it's clearer; and 2) initially multiple docked ships would have been
@@ -5602,7 +5603,6 @@ void post_process_ships_wings()
 		}
 
 		// also load any replacement textures
-		mission_hold_class_replacement_textures(p_obj.ship_class);
 		mission_load_replacement_textures(p_obj);
 
 		// account for FRED
@@ -7414,8 +7414,6 @@ static void mission_release_replacement_textures()
 {
 	for (auto &p_obj : Parse_objects)
 		mission_release_replacement_textures(p_obj);
-
-	mission_release_replacement_textures(Support_ship_pobj);
 
 	for (int texture : Held_class_textures)
 		bm_release_ref(texture);
@@ -9327,9 +9325,6 @@ void mission_bring_in_support_ship( object *requester_objp )
 	// object since I'm no longer working with a mission file.  These exceptions will be noted with
 	// comments
 
-	// the previous support ship's parse object may still hold replacement texture references
-	mission_release_replacement_textures(Support_ship_pobj);
-
 	Support_ship_pobj = p_object();		// get a fresh p_object with default fields
 	Arriving_support_ship = &Support_ship_pobj;
 	pobj = Arriving_support_ship;
@@ -9344,7 +9339,6 @@ void mission_bring_in_support_ship( object *requester_objp )
 	pobj->ship_max_hull_strength = sip->max_hull_strength;
 	Assert(pobj->ship_max_hull_strength > 0.0f);	// Goober5000: div-0 check (not shield because we might not have one)
 	pobj->max_shield_recharge = sip->max_shield_recharge;
-	mission_load_replacement_textures(*pobj);
 	pobj->score = sip->score;
 
 	// get average position of all ships
