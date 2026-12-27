@@ -1,5 +1,6 @@
 #include "ui/widgets/MusicComboWidget.h"
 #include "ui/Theme.h"
+#include "ui/util/text_boxes.h"
 
 #include <gamesnd/eventmusic.h>
 #include <sound/audiostr.h>
@@ -21,7 +22,8 @@ MusicComboWidget::MusicComboWidget(QWidget* parent)
 
 	// Populate combo: "None" first, then all Spooled_music entries.
 	// Item data stores the Spooled_music index (-1 for None).
-	_comboBox->addItem(tr("None"), -1);
+	// Not translated, because the text is saved and the mission file uses "None".
+	_comboBox->addItem(QStringLiteral("None"), -1);
 	for (int i = 0; i < static_cast<int>(Spooled_music.size()); ++i) {
 		_comboBox->addItem(QString::fromStdString(Spooled_music[i].name), i);
 	}
@@ -43,7 +45,29 @@ MusicComboWidget::~MusicComboWidget()
 
 int MusicComboWidget::currentMusicIndex() const
 {
+	if (_comboBox->isEditable()) {
+		// typing doesn't change the current item
+		return event_music_get_spooled_music_index(_comboBox->currentText().toUtf8().constData());
+	}
 	return _comboBox->currentData().value<int>();
+}
+
+void MusicComboWidget::setNameEditable()
+{
+	util::allow_new_names(_comboBox, NAME_LENGTH - 1);
+
+	disconnect(_comboBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &MusicComboWidget::onComboChanged);
+	connect(_comboBox, &QComboBox::editTextChanged, this, [this](const QString& name) {
+		stopPlayback();
+		_playButton->setEnabled(currentMusicIndex() >= 0);
+		Q_EMIT currentNameChanged(name);
+	});
+}
+
+void MusicComboWidget::setCurrentName(const QString& name)
+{
+	util::set_text_if_changed(_comboBox, name);
+	_playButton->setEnabled(currentMusicIndex() >= 0);
 }
 
 void MusicComboWidget::setCurrentMusicIndex(int spooledIdx)
