@@ -605,6 +605,7 @@ extern int num_ships_attacking(int target_objnum, bool skip_big_ships = false);
 extern bool ai_targets_for_pursuit(const ai_info *aip);
 extern bool ai_declines_pursuit(const object *attacker_objp, const object *target_objp);
 extern bool ai_passes_courage_check(ai_info *aip, float courage_modifier = 0.0f);
+extern bool ai_is_attacking_ordered_target(const ai_info *aip);
 
 float ai_get_weapon_speed(const ship_weapon *swp);
 void set_predicted_enemy_pos_turret(vec3d *predicted_enemy_pos, const vec3d *gun_pos, const object *pobjp, const vec3d *enemy_pos, const vec3d *enemy_vel, float weapon_speed, float time_enemy_in_range);

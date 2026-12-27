@@ -15513,6 +15513,41 @@ bool ai_passes_courage_check(ai_info *aip, float courage_modifier)
 }
 
 /**
+ * @return true if the ship is following an order to attack a specific ship (or something on it), and is currently attacking that ship.
+ * Orders which don't name a ship, such as attacking a wing or anything at all, don't count.
+ */
+bool ai_is_attacking_ordered_target(const ai_info *aip)
+{
+	// this also excludes AI_ACTIVE_GOAL_NONE and AI_ACTIVE_GOAL_DYNAMIC
+	if (aip->active_goal < 0 || aip->active_goal >= MAX_AI_GOALS)
+		return false;
+
+	if (!ai_targets_for_pursuit(aip) || aip->target_objnum < 0)
+		return false;
+
+	const ai_goal *goal = &aip->goals[aip->active_goal];
+	switch (goal->ai_mode) {
+		case AI_GOAL_CHASE:
+		case AI_GOAL_DESTROY_SUBSYSTEM:
+		case AI_GOAL_DISABLE_SHIP:
+		case AI_GOAL_DISABLE_SHIP_TACTICAL:
+		case AI_GOAL_DISARM_SHIP:
+		case AI_GOAL_DISARM_SHIP_TACTICAL:
+		case AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP:
+			break;
+		default:
+			return false;
+	}
+
+	// an order to engage any enemy is a chase without a name
+	if (goal->target_name == nullptr)
+		return false;
+
+	auto entry = ship_registry_get(goal->target_name);
+	return entry != nullptr && entry->has_objp() && entry->objnum == aip->target_objnum;
+}
+
+/**
  * Called when a dynamic chase is about to time out.  With expanded courage logic, a ship that does not have high enough courage to turn
  * its back on an attacker that is still a threat will keep chasing it, and roll again the next time this comes up.
  * @return true if the chase was extended, false if the ship should resume its orders.
@@ -16591,13 +16626,18 @@ void maybe_set_dynamic_chase(ai_info *aip, int hitter_objnum)
 						   !aip->ai_flags.any_of(AI::AI_Flags::Formation_object, AI::AI_Flags::Formation_wing);
 
 	if (expanded_courage) {
-		if (!hitter_is_fighter_bomber) {
+		if (attacking && ai_is_attacking_ordered_target(aip)) {
+			// hit by anything while attacking the ship our orders name: check courage before carrying on with orders, no matter how long ago they were given
+			if (ai_passes_courage_check(aip)) {
+				return;
+			}
+		} else if (!hitter_is_fighter_bomber) {
 			// hit by e.g. a capital ship's turret: if we're fighting off a fighter or bomber that is still a threat, check courage before switching to big ship
 			if (ai_dynamic_chase_target_is_threat(aip) && !ai_passes_courage_check(aip)) {
 				return;
 			}
 		} else if (attacking && aip->target_objnum >= 0 && !timestamp_elapsed(aip->ok_to_target_timestamp)) {
-			// hit by a fighter or bomber soon after being ordered to attack something else: check courage before carrying on with orders
+			// hit by a fighter or bomber soon after being given a less specific attack order: check courage before carrying on with orders
 			if (ai_passes_courage_check(aip)) {
 				return;
 			}
