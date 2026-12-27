@@ -66,6 +66,7 @@ angles Player_flight_cursor;
 float Player_flight_cursor_sensitivity;
 
 FlightMode Player_flight_mode = FlightMode::ShipLocked;
+static FlightMode flight_mode_default = FlightMode::ShipLocked;
 bool Perspective_locked = false;
 bool Slew_locked = false;
 
@@ -80,8 +81,8 @@ static void parse_flight_mode_func()
 	// Use a map to associate strings with their respective actions
 	static const std::unordered_map<std::string, std::function<void()>> effectActions =
 	{ 
-		{"ship locked", []() { Player_flight_mode = FlightMode::ShipLocked; }},
-		{"flight cursor", []() { Player_flight_mode = FlightMode::FlightCursor; }}
+		{"ship locked", []() { flight_mode_default = FlightMode::ShipLocked; }},
+		{"flight cursor", []() { flight_mode_default = FlightMode::FlightCursor; }}
 	};
 
 	auto it = effectActions.find(mode);
@@ -100,7 +101,7 @@ auto FlightModeOption = options::OptionBuilder<FlightMode>("Game.FlightMode",
 	.level(options::ExpertLevel::Beginner)
 	.values({ {FlightMode::ShipLocked, {"Ship Locked", 1844}},
 			{FlightMode::FlightCursor, {"Flight Cursor", 1845}} })
-		.default_func([]() { return FlightMode::ShipLocked; })
+		.default_func([]() { return flight_mode_default; })
 	.bind_to(&Player_flight_mode)
 	.flags({ options::OptionFlags::ForceMultiValueSelection })
 	.importance(45)
@@ -116,13 +117,14 @@ static SCP_string degrees_display(float val)
 }
 
 float Flight_cursor_extent;
+static float flight_cursor_extent_default = 0.348f;
 
 static void parse_flight_cursor_extent_func()
 {
 	float value;
 	stuff_float(&value);
 	CLAMP(value, 0.0f, 0.698f);
-	Flight_cursor_extent = value;
+	flight_cursor_extent_default = value;
 }
 
 // coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
@@ -132,7 +134,7 @@ auto FlightCursorExtentOption = options::OptionBuilder<float>("Game.FlightCursor
 	.category(std::make_pair("Game", 1824))
 	.range(0.0f, 0.698f)
 	.display(degrees_display)
-	.default_func([]() { return 0.348f; })
+	.default_func([]() { return flight_cursor_extent_default; })
 	.level(options::ExpertLevel::Beginner)
 	.bind_to(&Flight_cursor_extent)
 	.importance(44)
@@ -140,13 +142,14 @@ auto FlightCursorExtentOption = options::OptionBuilder<float>("Game.FlightCursor
 	.finish();
 
 float Flight_cursor_deadzone;
+static float flight_cursor_deadzone_default = 0.02f;
 
 static void parse_cursor_deadzone_func()
 {
 	float value;
 	stuff_float(&value);
 	CLAMP(value, 0.0f, 0.349f);
-	Flight_cursor_deadzone = value;
+	flight_cursor_deadzone_default = value;
 }
 
 // coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
@@ -156,7 +159,7 @@ auto FlightCursorDeadzoneOption = options::OptionBuilder<float>("Game.FlightCurs
 	.category(std::make_pair("Game", 1824))
 	.range(0.0f, 0.349f)
 	.display(degrees_display)
-	.default_func([]() { return 0.02f; })
+	.default_func([]() { return flight_cursor_deadzone_default; })
 	.level(options::ExpertLevel::Beginner)
 	.bind_to(&Flight_cursor_deadzone)
 	.importance(43)
@@ -845,11 +848,7 @@ void read_keyboard_controls( control_info * ci, float frame_time, physics_info *
 
 		// code to read joystick axis for pitch/heading.  Code to read joystick buttons
 		// for bank.
-		if ( !(Game_mode & GM_DEAD) )	{
-			control_get_axes_readings(axis, frame_time);
-		} else {
-			axis[0] = axis[1] = axis[2] = axis[3] = axis[4] = 0;
-		}
+		control_get_axes_readings(axis, frame_time);
 
 		if (Viewer_mode & VM_CAMERA_LOCKED) {
 			// Player has control of the ship
@@ -873,6 +872,9 @@ void read_keyboard_controls( control_info * ci, float frame_time, physics_info *
 
 		// Set bank
 		ci->bank -= f2fl( axis[Action::BANK] ) * 1.5f;
+
+		ci->sideways += f2fl( axis[Action::LATERAL_THRUST] );
+		ci->vertical -= f2fl( axis[Action::VERTICAL_THRUST] );
 
 		if (!Control_config[JOY_ABS_THROTTLE_AXIS].empty()) {
 			scaled = (float) axis[Action::ABS_THROTTLE] * 1.2f / (float) F1_0 - 0.1f;  // convert to -0.1 - 1.1 range

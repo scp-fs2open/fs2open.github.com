@@ -38,6 +38,7 @@
 #include "parse/parselo.h"
 #include "prop/prop.h"
 #include "render/3dinternal.h"
+#include "render/batching.h"
 #include "ship/ship.h"
 #include "starfield/starfield.h"
 #include "graphics/shadows.h"
@@ -282,6 +283,10 @@ void model_unload(int modelnum, int force)
 
 	// so that the textures can be released
 	pm->used_this_mission = 0;
+
+	// sprites queued but never drawn (e.g. glow points of a scripted tech model render) would otherwise be drawn with
+	// whatever bitmap later takes over the released glow bitmap's slot
+	batching_clear_all();
 
 	// we want to call bm_release() from here rather than just bm_unload() in order
 	// to get the slots back so we set "release" to true.
@@ -5260,18 +5265,16 @@ void model_instance_local_to_global_dir(vec3d *out_dir, const vec3d *in_dir, con
 }
 
 
-// Clears all the submodel instances stored in a model to their defaults.
-void model_clear_instance(int model_num)
+void model_reset_all_textures()
 {
-	// ---- stuff that should be moved into model instances at some point
-	int i;
-	auto pm = model_get(model_num);
+	for (auto pm : Polygon_models)
+	{
+		if (pm == nullptr)
+			continue;
 
-	// reset textures to original ones
-	for (i=0; i<pm->n_textures; i++ )	{
-		pm->maps[i].ResetToOriginal();
+		for (int i = 0; i < pm->n_textures; i++)
+			pm->maps[i].ResetToOriginal();
 	}
-	// ---- end of stuff that should be moved into model instances at some point
 }
 
 void model_set_submodel_instance_motion_info(bsp_info *sm, submodel_instance *smi)
@@ -5304,7 +5307,7 @@ void model_instance_load_replacement_textures(polymodel_instance *pmi, const SCP
 		// look for textures
 		for (int j = 0; j < pm->n_textures; j++)
 		{
-			int tnum = pm->maps[j].FindTexture(tr.old_texture);
+			int tnum = pm->maps[j].FindOriginalTexture(tr.old_texture);
 			if (tnum < 0)
 				continue;
 

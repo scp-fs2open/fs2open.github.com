@@ -11,6 +11,7 @@ namespace memory
 	extern const quiet_alloc_t quiet_alloc;
 
 	void out_of_memory();
+	void install_new_handler();
 }
 
 inline void *vm_malloc(size_t size, const memory::quiet_alloc_t &)
