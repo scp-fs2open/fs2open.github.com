@@ -548,8 +548,11 @@ namespace particle
 			// soft particles would fade out against a surface they lie on, so fixed orientations can't use the volume path
 			if (source_effect.hasFixedAxis())
 				batching_add_volume_polygon(actual_frame, &p_pos, &quad_orient, half_size, half_size, alpha, &motion, radius);
-			else
+			else {
+				// move it slightly towards the camera, to avoid z-fighting with a surface it lies on
+				p_pos += (Eye_position - p_pos) * 0.005f;
 				batching_add_polygon(actual_frame, &p_pos, &quad_orient, half_size, half_size, alpha, &motion);
+			}
 			return true;
 		}
 
