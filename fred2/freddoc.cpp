@@ -288,8 +288,9 @@ bool CFREDDoc::load_mission(const char *pathname, int flags) {
 
 	clear_mission(flags & MPF_FAST_RELOAD);
 
-	// message 1: required version
-	if (!parse_main(pathname, flags)) {
+	// message 1: required version, or a damaged header, which would close FRED in parse_main()
+	SCP_string created;
+	if (!read_mission_identity(pathname, created) || !parse_main(pathname, flags)) {
 		auto term = (flags & MPF_IMPORT_FSM) ? "import" : "load";
 
 		// the version will have been assigned before loading was aborted
@@ -667,6 +668,71 @@ BOOL CFREDDoc::OnNewDocument() {
 	return TRUE;
 }
 
+// Asks whether to load an autosave instead of the mission file.  Returns its path, or an empty string for no.
+static SCP_string offer_autosave(const char* pathname)
+{
+	struct backup
+	{
+		SCP_string path, file_name, created, mission_name;
+		time_t time;
+	};
+	SCP_vector<backup> backups;
+
+	for (int i = 1; i <= MISSION_BACKUP_DEPTH; ++i)
+	{
+		backup b;
+		sprintf(b.file_name, "%s.%.3d", MISSION_BACKUP_NAME, i);
+
+		const CFileLocation res = cf_find_file_location(b.file_name.c_str(), CF_TYPE_MISSIONS);
+		if (!res.found || !read_mission_identity(res.full_name.c_str(), b.created, &b.mission_name))
+			continue;
+
+		b.path = res.full_name;
+		b.time = res.m_time;
+		backups.push_back(b);
+	}
+
+	SCP_string created;
+	if (read_mission_identity(pathname, created))
+	{
+		const time_t modified = cf_find_file_location(pathname, CF_TYPE_ANY).m_time;
+		for (const auto& b : backups)
+		{
+			if (created != b.created || b.time <= modified)
+				continue;
+
+			SCP_string prompt = "Autosaved file " + b.file_name + " has a file modification time more recent than the specified file.  Do you want to load the autosave instead?";
+			return Fred_view_wnd->MessageBox(prompt.c_str(), "Recover from autosave", MB_ICONQUESTION | MB_YESNO) == IDYES ? b.path : "";
+		}
+		return "";
+	}
+
+	// Nothing says which mission the file held, and its date is that of the save that broke it, so ask about the newest
+	// autosave of each mission
+	SCP_set<SCP_string> asked;
+	for (const auto& b : backups)
+	{
+		if (!asked.insert(b.mission_name + "\n" + b.created).second)
+			continue;
+
+		// FRED makes one autosave of a blank mission each time it starts; a mission that was worked on has more
+		const auto copies = std::count_if(backups.begin(), backups.end(), [&b](const backup& other) { return other.created == b.created; });
+		if (b.mission_name == "Untitled" && copies == 1)
+			continue;
+
+		SCP_string prompt;
+		sprintf(prompt, "The file \"%s\" is damaged or missing.  Autosaved file %s holds the mission \"%s\", saved %s.  Do you want to load it in place of the file?\n\n(click Cancel to stop looking)",
+			pathname, b.file_name.c_str(), b.mission_name.c_str(), (LPCTSTR)CTime(b.time).Format("%c"));
+		const int answer = Fred_view_wnd->MessageBox(prompt.c_str(), "Recover from autosave", MB_ICONQUESTION | MB_YESNOCANCEL);
+		if (answer == IDYES)
+			return b.path;
+		if (answer == IDCANCEL)
+			break;
+	}
+
+	return "";
+}
+
 BOOL CFREDDoc::OnOpenDocument(LPCTSTR pathname)
 {
 	auto reopen_editors = util::finally([this]() { reopen_closed_editors(); });
@@ -687,54 +753,9 @@ BOOL CFREDDoc::OnOpenDocument(LPCTSTR pathname)
 	strncpy(Mission_filename, filename, len);
 	Mission_filename[len] = 0;
 
-	// first, just grab the info of this mission
-	if (!parse_main(pathname, MPF_ONLY_MISSION_INFO))
-	{
-		*Mission_filename = 0;
-		return FALSE;
-	}
-	SCP_string created = The_mission.created;
-	CFileLocation res = cf_find_file_location(pathname, CF_TYPE_ANY);
-	time_t modified = res.m_time;
-	Assertion(res.found, "Couldn't find path '%s' even though parse_main() succeeded!", pathname);
-	if (!res.found)
-	{
-		created = "";	// prevent any backup check from succeeding so we just load the actual specified file
-	}
-
-	// now check all the autosaves
-	SCP_string backup_name;
-	CFileLocation backup_res;
-	for (int i = 1; i <= MISSION_BACKUP_DEPTH; ++i)
-	{
-		backup_name = MISSION_BACKUP_NAME;
-		char extension[5];
-		sprintf(extension, ".%.3d", i);
-		backup_name += extension;
-
-		backup_res = cf_find_file_location(backup_name.c_str(), CF_TYPE_MISSIONS);
-		if (backup_res.found && parse_main(backup_res.full_name.c_str(), MPF_ONLY_MISSION_INFO))
-		{
-			SCP_string this_created = The_mission.created;
-			time_t this_modified = backup_res.m_time;
-
-			if (created == this_created && this_modified > modified)
-				break;
-		}
-
-		backup_name.clear();
-	}
-
-	// maybe load from the backup instead
-	if (!backup_name.empty())
-	{
-		SCP_string prompt = "Autosaved file ";
-		prompt += backup_name;
-		prompt += " has a file modification time more recent than the specified file.  Do you want to load the autosave instead?";
-		int z = Fred_view_wnd->MessageBox(prompt.c_str(), "Recover from autosave", MB_ICONQUESTION | MB_YESNO);
-		if (z == IDYES)
-			pathname = backup_res.full_name.c_str();
-	}
+	const SCP_string recovered_path = offer_autosave(pathname);
+	if (!recovered_path.empty())
+		pathname = recovered_path.c_str();
 
 	// now we can actually load either the original path or the backup path
 	if (!load_mission(pathname))
@@ -743,6 +764,11 @@ BOOL CFREDDoc::OnOpenDocument(LPCTSTR pathname)
 	Fred_view_wnd->global_error_check();
 	autosave("nothing");
 	Undo_count = 0;
+
+	// the mission's own file doesn't have the recovered changes yet, so closing it has to offer to save them
+	if (!recovered_path.empty())
+		SetModifiedFlag();
+
 	return TRUE;
 }
 

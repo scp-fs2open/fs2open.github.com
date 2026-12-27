@@ -41,6 +41,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
+#include <QLocale>
 #include <QStandardPaths>
 
 #include "object.h"
@@ -165,40 +166,34 @@ bool Editor::maybeUseAutosave(std::string& filepath)
 	if (!autosaveInfo.exists())
 		return false;
 
-	const QFileInfo originalInfo(qpath);
-	if (autosaveInfo.lastModified() <= originalInfo.lastModified())
+	SCP_string originalCreated, autosaveCreated, autosaveName;
+	const bool originalReadable = read_mission_identity(qpath.toUtf8().constData(), originalCreated);
+	if (!read_mission_identity(autosavePath.toUtf8().constData(), autosaveCreated, &autosaveName))
+		return false;
+
+	// autosaves share one folder, so match $Created as FRED does; a damaged file has nothing to match, and its date is
+	// that of the save that broke it
+	if (originalReadable && (originalCreated != autosaveCreated || autosaveInfo.lastModified() <= QFileInfo(qpath).lastModified()))
 		return false;
 
 	if (_lastActiveViewport == nullptr || _lastActiveViewport->dialogProvider == nullptr)
 		return false;
 
+	SCP_string prompt = "An autosave file for this mission is newer than the original. Load the autosave instead?";
+	if (!originalReadable) {
+		const auto saved = QLocale().toString(autosaveInfo.lastModified(), QLocale::ShortFormat).toUtf8();
+		sprintf(prompt, "The mission file is damaged or missing. An autosave with the same file name holds the mission \"%s\", saved %s. Load the autosave instead?",
+			autosaveName.c_str(), saved.constData());
+	}
+
 	const auto result = _lastActiveViewport->dialogProvider->showButtonDialog(
 		DialogType::Question,
 		"Autosave Recovery",
-		"An autosave file for this mission is newer than the original. Load the autosave instead?",
+		prompt,
 		{ DialogButton::Yes, DialogButton::No });
 
 	if (result != DialogButton::Yes)
 		return false;
-
-	// autosaves share one folder, so match $Created as FRED does; after the prompt, so No never parses the autosave
-	mission originalInfoMission;
-	mission autosaveInfoMission;
-	const char* problem = nullptr;
-	if (get_mission_info(autosavePath.toUtf8().constData(), &autosaveInfoMission, true, true) != 0) {
-		problem = "The autosave could not be read.";
-	} else if (get_mission_info(qpath.toUtf8().constData(), &originalInfoMission, true, true) == 0 &&
-			   strcmp(originalInfoMission.created, autosaveInfoMission.created) != 0) {
-		// an unreadable mission file has nothing to compare against, and recovering it is the point
-		problem = "The autosave belongs to a different mission with the same file name.";
-	}
-	if (problem != nullptr) {
-		_lastActiveViewport->dialogProvider->showButtonDialog(DialogType::Warning,
-			"Autosave Recovery",
-			SCP_string(problem) + " The mission file will be loaded instead.",
-			{ DialogButton::Ok });
-		return false;
-	}
 
 	filepath = autosavePath.toStdString();
 	return true;
@@ -249,8 +244,9 @@ bool Editor::loadMission(const std::string& mission_name, int flags) {
 		}
 	}
 
-	// message 1: required version
-	if (!parse_main(filepath.c_str(), flags)) {
+	// message 1: required version, or a damaged header, which would close qtFRED in parse_main()
+	SCP_string created;
+	if (!read_mission_identity(filepath.c_str(), created) || !parse_main(filepath.c_str(), flags)) {
 		auto term = (flags & MPF_IMPORT_FSM) ? "import" : "load";
 		SCP_string msg;
 

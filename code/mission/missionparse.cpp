@@ -6830,14 +6830,11 @@ bool parse_mission(mission *pm, int flags)
 	Warned_about_team_out_of_range = false;
 
 	reset_parse();
-	mission_init(pm, (flags & MPF_ONLY_MISSION_INFO) != 0);
+	mission_init(pm);
 
 	parse_mission_info(pm);
 
 	Current_file_checksum = netmisc_calc_checksum(pm,MISSION_CHECKSUM_SIZE);
-
-	if (flags & MPF_ONLY_MISSION_INFO)
-		return true;
 
 	parse_plot_info(pm);
 	parse_variables();
@@ -7425,7 +7422,7 @@ void mission_parse_level_close()
 /**
  * Initialize the mission and related data structures.
  */
-void mission_init(mission *pm, bool quick_init)
+void mission_init(mission *pm)
 {
 	pm->Reset();
 
@@ -7435,11 +7432,6 @@ void mission_init(mission *pm, bool quick_init)
 	Entry_delay_time = 0;
 
 	Num_teams = 1;				// assume 1
-
-	// sometimes we don't need to run through the entire initialization,
-	// e.g. if we're just checking mission info
-	if (quick_init)
-		return;
 
 	init_sexp();
 	mission_goals_and_events_init();
@@ -7522,9 +7514,8 @@ void mission_init(mission *pm, bool quick_init)
 	Mission_palette = 1;
 }
 
-// Main parse routine for parsing a mission.  The default parameter flags tells us which information
-// to get when parsing the mission.  0 means get everything (default).  Other flags just gets us basic
-// info such as game type, number of players etc. or whether we are importing from a different format.
+// Main parse routine for parsing a mission.  The default parameter flags tells us whether we are importing from a
+// different format, loading a template, or reloading.
 bool parse_main(const char *mission_name, int flags)
 {
 	bool rval;
