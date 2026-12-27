@@ -1393,6 +1393,8 @@ void Editor::retire_ship_name(int ship) {
 	remove_texture_replacements(Ships[ship].ship_name);
 	delete_reinforcement(Ships[ship].ship_name);
 	invalidate_references(Ships[ship].ship_name, sexp_ref_type::SHIP);
+	// arrival and departure anchors use the registry entry's name, and nothing asks about them or checks them, so it stays
+	Ship_registry_map.erase(Ships[ship].ship_name);
 	rename_ship(ship, name);
 }
 int Editor::delete_ship_from_wing(int ship) {
@@ -1634,12 +1636,13 @@ void Editor::updateStartingWingLoadoutUseCounts() {
 	}
 }
 void Editor::delete_marked() {
-	object* ptr, * next;
+	object* ptr, * prev;
 	bool navigated_to_reference = false;
 
-	ptr = GET_FIRST(&obj_used_list);
+	// last to first, because a deleted ship's slot and name go to the last ship of its wing
+	ptr = GET_LAST(&obj_used_list);
 	while (ptr != END_OF_LIST(&obj_used_list)) {
-		next = GET_NEXT(ptr);
+		prev = GET_PREV(ptr);
 		if (ptr->flags[Object::Object_Flags::Marked]) {
 			if (delete_object(OBJ_INDEX(ptr)) == 2) {  // user went to a reference, so don't get in the way.
 				navigated_to_reference = true;
@@ -1647,7 +1650,7 @@ void Editor::delete_marked() {
 			}
 		}
 
-		ptr = next;
+		ptr = prev;
 	}
 
 	if (!navigated_to_reference) {

@@ -11,8 +11,10 @@ TEST(SexpReferences, renaming_a_ship_leaves_events_goals_and_messages_alone)
 	char text[] = "( when "
 				  "( and ( is-destroyed-delay 0 \"Alpha\" ) ( is-event-true-delay \"Alpha\" 0 ) ( is-goal-true-delay \"Alpha\" 0 ) ) "
 				  "( send-message \"Alpha\" \"High\" \"Alpha\" ) )";
+	char* saved_position = Mp;
 	Mp = text;
 	const int node = get_sexp_main();
+	Mp = saved_position;
 	ASSERT_GE(node, 0);
 
 	update_sexp_references("Alpha", "Beta");
