@@ -402,7 +402,10 @@ namespace particle
 
 		const auto& source_effect = part->parent_effect.getParticleEffect();
 
-		if (!source_effect.m_renderAsDecal && !part_has_length && vm_vec_dot_to_point(&Eye_matrix.vec.fvec, &Eye_position, &p_pos) <= 0.0f)
+		// particles with length are always drawn along their velocity
+		const bool part_has_fixed_orient = source_effect.hasFixedOrientation() && !part_has_length;
+
+		if (!source_effect.m_renderAsDecal && !part_has_length && !part_has_fixed_orient && vm_vec_dot_to_point(&Eye_matrix.vec.fvec, &Eye_position, &p_pos) <= 0.0f)
 		{
 			return false;
 		}
@@ -503,6 +506,33 @@ namespace particle
 			return false;
 		}
 
+		float radius = part->radius * source_effect.m_lifetime_curves.get_output(ParticleEffect::ParticleLifetimeCurvesOutput::RADIUS_MULT, curve_input);
+
+		const vec3d motion = p_pos - part->attachment.local_last_pos_to_global(part->last_pos);
+
+		if (part_has_fixed_orient) {
+			matrix quad_orient = source_effect.m_bitmap_orientation;
+			if (source_effect.m_rotation_type == ParticleEffect::RotationType::OBJECT_ALIGNED)
+				quad_orient = quad_orient * part->orientation * part->attachment.get_frame().second;
+
+			// billboards extend this far from their center, so match them for the same radius
+			const float half_size = radius * 1.41421356f;
+
+			// the center can be off-screen while much of the quad is still visible
+			ubyte off_screen = 0xff;
+			for (int i = 0; i < 4; ++i) {
+				vec3d corner = p_pos + quad_orient.vec.rvec * ((i & 1) ? half_size : -half_size) + quad_orient.vec.uvec * ((i & 2) ? half_size : -half_size);
+				vertex corner_vert;
+				off_screen &= g3_rotate_vertex(&corner_vert, &corner);
+			}
+			if (off_screen)
+				return false;
+
+			// not the volume path: soft particles would fade out against the surface they lie on
+			batching_add_polygon(actual_frame, &p_pos, &quad_orient, half_size, half_size, alpha, &motion);
+			return true;
+		}
+
 		vertex pos;
 		auto flags = g3_rotate_vertex(&pos, &p_pos);
 
@@ -520,10 +550,6 @@ namespace particle
 		}
 
 		g3_transfer_vertex(&pos, &p_pos);
-
-		float radius = part->radius * source_effect.m_lifetime_curves.get_output(ParticleEffect::ParticleLifetimeCurvesOutput::RADIUS_MULT, curve_input);
-
-		const vec3d motion = p_pos - part->attachment.local_last_pos_to_global(part->last_pos);
 
 		if (part_has_length) {
 			vec3d p0 = p_pos;

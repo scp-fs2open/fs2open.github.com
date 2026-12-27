@@ -408,7 +408,12 @@ auto ParticleEffect::processSourceInternal(float interp, const ParticleSource& s
 				info.use_angle = true;
 				break;
 			case RotationType::SCREEN_ALIGNED:
+			case RotationType::WORLD_ALIGNED:
 				info.use_angle = false;
+				break;
+			case RotationType::OBJECT_ALIGNED:
+				info.use_angle = false;
+				info.orientation = hostOrientation;
 				break;
 			default:
 				UNREACHABLE("Rotation type %d not supported", static_cast<int>(m_rotation_type));

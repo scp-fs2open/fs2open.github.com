@@ -127,7 +127,7 @@ void batching_add_distortion_bitmap_rotated(int texture, vertex *pnt, float angl
 void batching_add_distortion_beam(int texture, vec3d *start, vec3d *end, float width, float intensity, float offset);
 void batching_add_beam(int texture, vec3d *start, vec3d *end, float width, float intensity);
 void batching_add_line(vec3d *start, vec3d *end, float widthStart, float widthEnd, color custom_color, bool translucent = true);
-void batching_add_polygon(int texture, vec3d *pos, matrix *orient, float width, float height, float alpha = 1.0f);
+void batching_add_polygon(int texture, const vec3d *pos, const matrix *orient, float width, float height, float alpha = 1.0f, const vec3d* motion = nullptr);
 // The 8-bit value that a polygon or bitmap with this alpha gets as its color. A polygon with the value 0 is invisible.
 inline int batching_quantize_alpha(float alpha) { return fl2i(255.0f * alpha); }
 void batching_add_volume_polygon(int texture, const vec3d* pos, const matrix* orient, float width, float height, float alpha = 1.0f);

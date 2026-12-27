@@ -77,9 +77,23 @@ namespace particle {
 					effect.m_rotation_type = ParticleEffect::RotationType::RANDOM;
 				} else if (!stricmp(buf, "SCREEN_ALIGNED") || !stricmp(buf, "SCREEN-ALIGNED") || !stricmp(buf, "SCREEN ALIGNED")) {
 					effect.m_rotation_type = ParticleEffect::RotationType::SCREEN_ALIGNED;
+				} else if (!stricmp(buf, "WORLD_ALIGNED") || !stricmp(buf, "WORLD-ALIGNED") || !stricmp(buf, "WORLD ALIGNED")) {
+					effect.m_rotation_type = ParticleEffect::RotationType::WORLD_ALIGNED;
+				} else if (!stricmp(buf, "OBJECT_ALIGNED") || !stricmp(buf, "OBJECT-ALIGNED") || !stricmp(buf, "OBJECT ALIGNED")) {
+					effect.m_rotation_type = ParticleEffect::RotationType::OBJECT_ALIGNED;
 				} else {
 					// in the future we may want to support additional types, or even a specific angle, but that is TBD
 					error_display(0, "Rotation Type %s not supported", buf);
+				}
+			}
+
+			if (optional_string("+Bitmap Orientation:")) {
+				angles angle;
+				stuff_angles_deg_phb(&angle);
+				vm_angles_2_matrix(&effect.m_bitmap_orientation, &angle);
+
+				if (!effect.hasFixedOrientation()) {
+					error_display(0, "+Bitmap Orientation has no effect unless the particle is WORLD_ALIGNED or OBJECT_ALIGNED.");
 				}
 			}
 		}
