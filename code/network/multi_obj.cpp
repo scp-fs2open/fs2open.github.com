@@ -103,6 +103,7 @@ struct rollback_unsimulated_shots {
 	matrix orient;			// the relative orientation from the non-homing packet.
 	bool secondary_shot;	// is this a dumbfire missile shot?
 	int secondary_bank;		// the bank the client fired it from, or -1 if the packet didn't say
+	bool dual_fire;			// did the client fire two missiles?
 };
 
 // our main struct for keeping track of all interpolation and oo packet info.
@@ -612,7 +613,7 @@ void multi_oo_remove_colliders()
 
 // This stores the information we got from the client to create later.
 void multi_ship_record_add_rollback_shot(object* pobjp, vec3d* pos, matrix* orient, int frame, bool secondary,
-	int secondary_bank)
+	int secondary_bank, bool dual_fire)
 {
 	Oo_info.rollback_mode = true;
 
@@ -622,6 +623,7 @@ void multi_ship_record_add_rollback_shot(object* pobjp, vec3d* pos, matrix* orie
 	new_shot.orient = *orient;
 	new_shot.secondary_shot = secondary;
 	new_shot.secondary_bank = secondary_bank;
+	new_shot.dual_fire = dual_fire;
 
 	Oo_info.rollback_shots_to_be_fired[frame].push_back(new_shot);	
 }
@@ -761,7 +763,8 @@ void multi_oo_fire_rollback_shots(int frame_idx)
 		rollback_shot.shooterp->orient = rollback_shot.orient;
 
 		if (rollback_shot.secondary_shot) {
-			ship_fire_secondary_from_packet(rollback_shot.shooterp, true, rollback_shot.secondary_bank);
+			ship_fire_secondary_from_packet(rollback_shot.shooterp, true, rollback_shot.secondary_bank,
+				rollback_shot.dual_fire);
 		}
 		else {
 			ship_fire_primary(rollback_shot.shooterp, 1, true);

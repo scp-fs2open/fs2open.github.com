@@ -14368,28 +14368,30 @@ bool ship_secondary_is_plain_dumbfire(const ship_weapon* swp, int bank)
 }
 
 // allow_swarm would also skip the cooldown, but fires from a swarm or corkscrew volley's bank while one is in flight
-int ship_fire_secondary_from_packet(object* objp, bool rollback_shot, int bank)
+int ship_fire_secondary_from_packet(object* objp, bool rollback_shot, int bank, bool dual_fire)
 {
 	// a rollback shot fires later in the frame than its packet was read, so the ship may be gone
 	if (objp->type != OBJ_SHIP) {
 		return 0;
 	}
 
-	ship_weapon* swp = &Ships[objp->instance].weapons;
-	// the bank the client fired from, which the server may not have switched to yet
-	if (bank >= 0 && bank < swp->num_secondary_banks) {
-		swp->current_secondary_bank = bank;
-	}
+	ship* shipp = &Ships[objp->instance];
+	ship_weapon* swp = &shipp->weapons;
+	const int server_bank = swp->current_secondary_bank;
+	const bool server_dual_fire = shipp->flags[Ship_Flags::Secondary_dual_fire];
 
 	// homing, swarm and corkscrew banks fire from the control flags; a bank out of step (an older client sends none)
 	// would fire them twice
-	const int fired_bank = swp->current_secondary_bank;
+	const int fired_bank = (bank >= 0 && bank < swp->num_secondary_banks) ? bank : server_bank;
 	if (!ship_secondary_is_plain_dumbfire(swp, fired_bank)) {
 		return 0;
 	}
 
+	swp->current_secondary_bank = fired_bank;
+	shipp->flags.set(Ship_Flags::Secondary_dual_fire, dual_fire);
 	swp->next_secondary_fire_stamp[fired_bank] = timestamp(0);
 	const int num_fired = ship_fire_secondary(objp, 0, rollback_shot);
+	shipp->flags.set(Ship_Flags::Secondary_dual_fire, server_dual_fire);
 
 	// emptying a bank delays the next one by a second, but the control flags may have switched to it first with only
 	// a cycle's quarter second
@@ -14397,6 +14399,11 @@ int ship_fire_secondary_from_packet(object* objp, bool rollback_shot, int bank)
 	if (next_bank >= 0 && next_bank != fired_bank && !ship_secondary_has_ammo(swp, fired_bank) &&
 		timestamp_until(swp->next_secondary_fire_stamp[next_bank]) < 1000) {
 		swp->next_secondary_fire_stamp[next_bank] = timestamp(1000);
+	}
+
+	// only the control flags say which bank the client is on now; this packet may be older than them
+	if (server_bank != fired_bank) {
+		swp->current_secondary_bank = server_bank;
 	}
 	return num_fired;
 }
