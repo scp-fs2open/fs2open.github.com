@@ -628,15 +628,24 @@ float emp_current_intensity()
 	return Emp_intensity;
 }
 
-DCF(zap, "zap a ship with an EMP effect")
+DCF(zap, "zap a ship with an EMP effect; use \"me\" for the player ship")
 {
-	int shipnum;
 	SCP_string ship_str;
 
-	dc_stuff_string_white(ship_str);
-	shipnum = ship_name_lookup(ship_str.c_str(), 1);
+	dc_stuff_string(ship_str);
+	int shipnum;
+	if (!stricmp(ship_str.c_str(), "me"))
+		shipnum = (Player_obj != nullptr && Player_obj->type == OBJ_SHIP) ? Player_obj->instance : -1;
+	else
+		shipnum = ship_name_lookup(ship_str.c_str(), 1);
 
-	if(shipnum >= 0){
-		emp_start_ship(&Objects[Ships[shipnum].objnum], 500.0f, 10.0f);
+	if (shipnum < 0) {
+		dc_printf("Ship '%s' not found\n", ship_str.c_str());
+		return;
 	}
+
+	auto objp = &Objects[Ships[shipnum].objnum];
+	if (objp == Player_obj)
+		emp_start_local(500.0f, 10.0f);
+	emp_start_ship(objp, 500.0f, 10.0f);
 }
