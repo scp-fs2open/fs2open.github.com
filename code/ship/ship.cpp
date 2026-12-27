@@ -14397,7 +14397,7 @@ int ship_fire_secondary_from_packet(object* objp, bool rollback_shot, int bank, 
 
 	if (server_bank != fired_bank) {
 		// emptying a bank delays the next one by a second, but if the control flags switched to it first it only has a
-		// cycle's quarter second
+		// cycle's quarter second; a longer wait is its own reload and stays
 		const int next_bank = swp->current_secondary_bank;
 		if (next_bank != fired_bank && timestamp_until(swp->next_secondary_fire_stamp[next_bank]) <= BANK_SWITCH_DELAY) {
 			swp->next_secondary_fire_stamp[next_bank] = timestamp(1000);
