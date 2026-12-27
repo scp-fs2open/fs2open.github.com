@@ -98,6 +98,9 @@ void CShipTexturesDlg::OnOK()
 			}
 		}
 
+		// sort by old texture before asking: Cancel returns to the dialog, and its selected index is for that order
+		sort_textures();
+
 		// alert user if any textures were not found
 		if (not_found)
 		{
@@ -114,9 +117,6 @@ void CShipTexturesDlg::OnOK()
 				return;
 			}
 		}
-
-		// re-sort according to old
-		sort_textures();
 
 		prop* propp = (self_prop >= 0) ? prop_id_lookup(self_prop) : nullptr;
 		if (self_prop >= 0 && propp == nullptr)
