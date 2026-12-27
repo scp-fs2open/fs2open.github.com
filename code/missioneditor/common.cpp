@@ -94,8 +94,18 @@ void stuff_special_arrival_anchor_name(char* buf, int anchor_num, bool retail_fo
 // is a valid ship registry index, the equivalent ship index is returned; otherwise the special value (-1 or a flag) is returned instead.
 int anchor_to_target(anchor_t anchor)
 {
+	// another ship may have the deleted one's index by now
+	if (anchor_ship_was_deleted(anchor))
+		return -1;
+
 	auto anchor_entry = ship_registry_get(anchor);
 	return anchor_entry ? anchor_entry->shipnum : anchor.value();
+}
+
+bool anchor_ship_was_deleted(anchor_t anchor)
+{
+	auto anchor_entry = ship_registry_get(anchor);
+	return anchor_entry && anchor_entry->name[0] == '<';
 }
 
 // Ship and wing arrival and departure anchors should always be ship registry entry indexes, except for a very brief window during mission parsing.

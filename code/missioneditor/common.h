@@ -54,6 +54,9 @@ void stuff_special_arrival_anchor_name(char* buf, int anchor_num, bool retail_fo
 
 int anchor_to_target(anchor_t anchor);
 
+// Whether the anchor is a ship that was deleted, which leaves its registry entry with a name in angle brackets
+bool anchor_ship_was_deleted(anchor_t anchor);
+
 anchor_t target_to_anchor(int target);
 
 // Rebuild Starting_wings[], Squadron_wings[], TVT_wings[] from their parallel

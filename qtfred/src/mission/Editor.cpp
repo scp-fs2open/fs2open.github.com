@@ -1392,8 +1392,6 @@ void Editor::retire_ship_name(int ship) {
 	remove_texture_replacements(Ships[ship].ship_name);
 	delete_reinforcement(Ships[ship].ship_name);
 	invalidate_references(Ships[ship].ship_name, sexp_ref_type::SHIP);
-	// anchors are saved with the name in the registry entry; without its map key, rename_ship() leaves that name alone
-	Ship_registry_map.erase(Ships[ship].ship_name);
 	rename_ship(ship, name.c_str());
 }
 int Editor::delete_ship_from_wing(int ship) {

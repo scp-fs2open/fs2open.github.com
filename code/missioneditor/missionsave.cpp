@@ -3891,7 +3891,8 @@ int Fred_mission_save::save_objects()
 
 		// Goober5000
 		if (save_config.save_format != MissionFormat::RETAIL) {
-			if ((shipp->arrival_location == ArrivalLocation::FROM_DOCK_BAY) && (shipp->arrival_path_mask > 0)) {
+			if ((shipp->arrival_location == ArrivalLocation::FROM_DOCK_BAY) && (shipp->arrival_path_mask > 0)
+				&& !anchor_ship_was_deleted(shipp->arrival_anchor)) {
 				auto anchor_entry = ship_registry_get(shipp->arrival_anchor);
 				Assertion(anchor_entry, "Could not find arrival anchor for ship %s!", shipp->ship_name);
 				auto pm = model_get(anchor_entry->sip()->model_num);
@@ -3940,7 +3941,8 @@ int Fred_mission_save::save_objects()
 
 		// Goober5000
 		if (save_config.save_format != MissionFormat::RETAIL) {
-			if ((shipp->departure_location == DepartureLocation::TO_DOCK_BAY) && (shipp->departure_path_mask > 0)) {
+			if ((shipp->departure_location == DepartureLocation::TO_DOCK_BAY) && (shipp->departure_path_mask > 0)
+				&& !anchor_ship_was_deleted(shipp->departure_anchor)) {
 				auto anchor_entry = ship_registry_get(shipp->departure_anchor);
 				Assertion(anchor_entry, "Could not find departure anchor for ship %s!", shipp->ship_name);
 				auto pm = model_get(anchor_entry->sip()->model_num);
@@ -5398,7 +5400,8 @@ int Fred_mission_save::save_wings()
 
 		// Goober5000
 		if (save_config.save_format != MissionFormat::RETAIL) {
-			if ((w.arrival_location == ArrivalLocation::FROM_DOCK_BAY) && (w.arrival_path_mask > 0)) {
+			if ((w.arrival_location == ArrivalLocation::FROM_DOCK_BAY) && (w.arrival_path_mask > 0)
+				&& !anchor_ship_was_deleted(w.arrival_anchor)) {
 				auto anchor_entry = ship_registry_get(w.arrival_anchor);
 				Assertion(anchor_entry, "Could not find arrival anchor for wing %s!", w.name);
 				auto pm = model_get(anchor_entry->sip()->model_num);
@@ -5443,7 +5446,8 @@ int Fred_mission_save::save_wings()
 
 		// Goober5000
 		if (save_config.save_format != MissionFormat::RETAIL) {
-			if ((w.departure_location == DepartureLocation::TO_DOCK_BAY) && (w.departure_path_mask > 0)) {
+			if ((w.departure_location == DepartureLocation::TO_DOCK_BAY) && (w.departure_path_mask > 0)
+				&& !anchor_ship_was_deleted(w.departure_anchor)) {
 				auto anchor_entry = ship_registry_get(w.departure_anchor);
 				Assertion(anchor_entry, "Could not find departure anchor for wing %s!", w.name);
 				auto pm = model_get(anchor_entry->sip()->model_num);
