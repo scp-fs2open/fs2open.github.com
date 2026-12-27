@@ -845,11 +845,7 @@ void read_keyboard_controls( control_info * ci, float frame_time, physics_info *
 
 		// code to read joystick axis for pitch/heading.  Code to read joystick buttons
 		// for bank.
-		if ( !(Game_mode & GM_DEAD) )	{
-			control_get_axes_readings(axis, frame_time);
-		} else {
-			axis[0] = axis[1] = axis[2] = axis[3] = axis[4] = 0;
-		}
+		control_get_axes_readings(axis, frame_time);
 
 		if (Viewer_mode & VM_CAMERA_LOCKED) {
 			// Player has control of the ship
@@ -873,6 +869,9 @@ void read_keyboard_controls( control_info * ci, float frame_time, physics_info *
 
 		// Set bank
 		ci->bank -= f2fl( axis[Action::BANK] ) * 1.5f;
+
+		ci->sideways += f2fl( axis[Action::LATERAL_THRUST] );
+		ci->vertical -= f2fl( axis[Action::VERTICAL_THRUST] );
 
 		if (!Control_config[JOY_ABS_THROTTLE_AXIS].empty()) {
 			scaled = (float) axis[Action::ABS_THROTTLE] * 1.2f / (float) F1_0 - 0.1f;  // convert to -0.1 - 1.1 range

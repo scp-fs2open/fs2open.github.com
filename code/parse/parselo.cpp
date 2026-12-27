@@ -3522,8 +3522,11 @@ void stuff_loadout_list(SCP_vector<loadout_row> &list, ParseLookupType lookup_ty
 			// increment counter for release FRED builds.
 			Num_unknown_loadout_classes++;
 		}
-		else if ((Game_mode & GM_MULTIPLAYER) && (lookup_type == ParseLookupType::MISSION_LOADOUT_WEAPON_LIST) && (Weapon_info[buf->index].maximum_children_spawned > 300)){
-			Warning(LOCATION, "Weapon '%s' has more than 300 possible spawned weapons over its lifetime! This can cause issues for Multiplayer.", Weapon_info[buf->index].name);
+		else if ((Game_mode & GM_MULTIPLAYER) && (lookup_type == ParseLookupType::MISSION_LOADOUT_WEAPON_LIST) && Weapon_info[buf->index].spawn_signatures_capped){
+			Warning(LOCATION, "Weapon '%s' can spawn more live children than its reserved network signatures can keep apart, so in multiplayer some of them can share a signature. Please report this weapon to the SCP coders so the reservation can be raised.", Weapon_info[buf->index].name);
+		}
+		else if ((Game_mode & GM_MULTIPLAYER) && (lookup_type == ParseLookupType::MISSION_LOADOUT_WEAPON_LIST) && (Weapon_info[buf->index].spawn_signature_span > 300)){
+			Warning(LOCATION, "Weapon '%s' reserves more than 300 network signatures for its spawned weapons! This can cause issues for Multiplayer.", Weapon_info[buf->index].name);
 		}
 
 		if (!skip_this_entry) {
