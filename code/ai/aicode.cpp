@@ -16603,8 +16603,6 @@ void maybe_set_dynamic_chase(ai_info *aip, int hitter_objnum)
 		}
 	}
 
-	// limit the number of ships attacking hitter_objnum (for now, only if hitter_objnum is player)
-	if ( ai_maybe_limit_attackers(hitter_objnum) == 1 ) {
 	bool fixed_limit = The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_max_attackers];
 
 	// limit the number of ships attacking hitter_objnum (by default, only if hitter_objnum is player)
