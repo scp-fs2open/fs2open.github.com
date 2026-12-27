@@ -471,7 +471,7 @@ void parse_mod_table(const char *filename)
 			}
 
 			if (optional_string("$HUD drop shadows enabled by default:")) {
-				stuff_boolean(&HUD_shadows);
+				stuff_boolean(&HUD_shadows_default);
 			}
 
 			if (optional_string("$Unify scanning behavior:")) {
@@ -1815,6 +1815,9 @@ void mod_table_init()
 	// parse any modular tables
 	parse_modular_table("*-mod.tbm", parse_mod_table);
 
+	// HUD_init() does this for each mission, but the HUD config screen can be opened before then
+	HUD_shadows = HUD_shadows_default;
+
 	// if we have the troubleshoot commandline flag to override ingame options then disable them right after all
 	// parsing so we can be sure it doesn't affect anything past this point during engine init.
 	if (Cmdline_no_ingame_options && Using_in_game_options) {
@@ -1998,6 +2001,7 @@ void mod_table_reset()
 	Do_not_render_lasers_below_length = 0.0001f;
 	Do_not_render_lasers_below_radius = 0.0001f;
 	Supernova_hits_at_zero = false;
+	HUD_shadows_default = false;
 	Show_subtitle_uses_pixels = false;
 	Show_subtitle_screen_base_res[0] = -1;
 	Show_subtitle_screen_base_res[1] = -1;
