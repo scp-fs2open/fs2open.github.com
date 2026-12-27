@@ -428,7 +428,7 @@ void ShipEditorDialog::enableDisable()
 		ui->arrivalDistanceEdit->setEnabled(_model->getUIEnable() && _model->arrivalNeedsDistance());
 		ui->arrivalTargetCombo->setEnabled(_model->getUIEnable() && _model->arrivalNeedsTarget());
 		if (_model->getArrivalLocation() == ArrivalLocation::FROM_DOCK_BAY) {
-			if (_model->getArrivalTarget() >= 0) {
+			if (_model->getArrivalTarget() >= 0 && _model->getSingleShip() >= 0) {
 				ui->restrictArrivalPathsButton->setEnabled(_model->getUIEnable());
 			} else {
 				ui->restrictArrivalPathsButton->setEnabled(false);
@@ -446,7 +446,7 @@ void ShipEditorDialog::enableDisable()
 			ui->departureTargetCombo->setEnabled(false);
 		}
 		if (_model->getDepartureLocation() == DepartureLocation::TO_DOCK_BAY) {
-			if (_model->getDepartureTarget() >= 0) {
+			if (_model->getDepartureTarget() >= 0 && _model->getSingleShip() >= 0) {
 				ui->restrictDeparturePathsButton->setEnabled(_model->getUIEnable());
 			} else {
 				ui->restrictDeparturePathsButton->setEnabled(false);

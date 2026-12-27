@@ -430,7 +430,7 @@ int ErrorChecker::checkShips() {
 				error("Ship \"%s\" has a negative departure delay", Ships[i].ship_name);
 			}
 
-			if (Ships[i].arrival_location != ArrivalLocation::AT_LOCATION &&
+			if (Ships[i].wingnum < 0 && Ships[i].arrival_location != ArrivalLocation::AT_LOCATION &&
 				Ships[i].arrival_location != ArrivalLocation::FROM_DOCK_BAY &&
 				Ships[i].arrival_distance <= 0) {
 				error("Arrival distance for ship \"%s\" must be greater than 0", Ships[i].ship_name);

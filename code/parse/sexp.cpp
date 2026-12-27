@@ -35572,7 +35572,9 @@ void update_sexp_references(const char *old_name, const char *new_name)
 	Assert(strlen(new_name) < TOKEN_LENGTH);
 	for (i = 0; i < Num_sexp_nodes; i++)
 	{
-		if ((SEXP_NODE_TYPE(i) == SEXP_ATOM) && (Sexp_nodes[i].subtype == SEXP_ATOM_STRING))
+		// a variable's node holds the variable's name, although CTEXT() gives its value
+		if ((SEXP_NODE_TYPE(i) == SEXP_ATOM) && (Sexp_nodes[i].subtype == SEXP_ATOM_STRING) &&
+			!(Sexp_nodes[i].type & SEXP_FLAG_VARIABLE))
 			if (!stricmp(CTEXT(i), old_name) && !is_event_goal_or_message_argument(i))
 				strcpy(Sexp_nodes[i].text, new_name);
 	}
@@ -35640,7 +35642,7 @@ void update_sexp_references(const char *old_name, const char *new_name, int form
 
 			if (query_operator_argument_type(op, i) == format)
 			{
-				if (!stricmp(CTEXT(n), old_name))
+				if (!(Sexp_nodes[n].type & SEXP_FLAG_VARIABLE) && !stricmp(CTEXT(n), old_name))
 					strcpy(Sexp_nodes[n].text, new_name);
 			}
 		}
