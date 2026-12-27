@@ -40,6 +40,7 @@ void CShipTexturesDlg::DoDataExchange(CDataExchange* pDX)
 
 	//{{AFX_DATA_MAP(CShipTexturesDlg)
 	DDX_Text(pDX, IDC_NEW_TEXTURE, m_new_texture);
+	DDV_MaxChars(pDX, m_new_texture, MAX_FILENAME_LEN - 1);
 	DDX_CBIndex(pDX, IDC_OLD_TEXTURE_LIST, m_old_texture_list);
 	//}}AFX_DATA_MAP
 }

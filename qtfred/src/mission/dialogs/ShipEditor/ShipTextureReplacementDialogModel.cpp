@@ -240,9 +240,12 @@ bool ShipTextureReplacementDialogModel::apply()
 	if (query_modified()) {
 		// ask before anything is removed, so going back leaves the old entries alone
 		SCP_string missing;
+		SCP_string too_long;
 		for (size_t i = 0; i < getSize(); i++) {
-			const auto check = [&missing](const SCP_string& name) {
-				if (!name.empty() && !testTexture(name)) {
+			const auto check = [&missing, &too_long](const SCP_string& name) {
+				if (name.size() >= MAX_FILENAME_LEN) {
+					too_long += "   " + name + "\n";
+				} else if (!name.empty() && !testTexture(name)) {
 					missing += "   " + name + "\n";
 				}
 			};
@@ -250,6 +253,12 @@ bool ShipTextureReplacementDialogModel::apply()
 			for (const auto& type : get_replaceable_texture_types()) {
 				check(getSubMapName(i, type));
 			}
+		}
+		if (!too_long.empty()) {
+			_viewport->dialogProvider->showButtonDialog(DialogType::Error, "Texture Name Too Long",
+				"These names are longer than " + std::to_string(MAX_FILENAME_LEN - 1) + " characters:\n" + too_long,
+				{ DialogButton::Ok });
+			return false;
 		}
 		if (!missing.empty() &&
 			_viewport->dialogProvider->showButtonDialog(DialogType::Warning, "Missing Texture",
