@@ -373,7 +373,7 @@ void photo_mode_do_frame(float frame_time)
 	float bank = check_control_timef(BANK_LEFT) - check_control_timef(BANK_RIGHT);
 
 	int axis[Action::NUM_VALUES] = {0};
-	control_get_axes_readings(axis, flRealframetime);
+	control_get_axes_readings(axis, flRealframetime, false);
 	pitch += -f2fl(axis[Action::PITCH]);
 	heading += f2fl(axis[Action::HEADING]);
 	bank -= f2fl(axis[Action::BANK]);
@@ -399,6 +399,8 @@ void photo_mode_do_frame(float frame_time)
 	float forward = check_control_timef(FORWARD_THRUST) - check_control_timef(REVERSE_THRUST);
 	float right = check_control_timef(RIGHT_SLIDE_THRUST) - check_control_timef(LEFT_SLIDE_THRUST);
 	float up = check_control_timef(UP_SLIDE_THRUST) - check_control_timef(DOWN_SLIDE_THRUST);
+	right += f2fl(axis[Action::LATERAL_THRUST]);
+	up -= f2fl(axis[Action::VERTICAL_THRUST]);
 
 	CLAMP(forward, -1.0f, 1.0f);
 	CLAMP(right, -1.0f, 1.0f);

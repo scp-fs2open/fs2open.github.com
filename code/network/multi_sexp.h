@@ -325,9 +325,9 @@ public:
     void finished_callback();
 
     /**
-    * Used to discard the rest of a callback on the client machine.
+    * Used to discard the rest of a callback's data on the client machine; finished_callback() reads the terminator.
     */
-    bool sexp_discard_operator();
+    void sexp_discard_operator();
 
     /**
     * attempts to remove all remaining data for the current operator.

@@ -29,6 +29,9 @@ void gr_opengl_bm_init(bitmap_slot* entry);
 // specific instructions for setting up the start of a page-in session
 void gr_opengl_bm_page_in_start();
 
+// frees the textures of bitmaps the new mission did not mark, before the marked ones are loaded
+void gr_opengl_bm_page_in_prepare();
+
 bool gr_opengl_bm_data(int handle, bitmap* bm);
 
 void gr_opengl_bm_save_render_target(int slot);
