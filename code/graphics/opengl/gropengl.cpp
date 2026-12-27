@@ -16,6 +16,7 @@
 #include "gropengl.h"
 #include "ShaderProgram.h"
 #include "gropenglbmpman.h"
+#include "gropenglcortao.h"
 #include "gropengldeferred.h"
 #include "gropengldraw.h"
 #include "gropenglopenxr.h"
@@ -516,8 +517,12 @@ void gr_opengl_dump_envmap(const char* filename)
 	auto height = 512; // in future envmap resolution should be dynamic, or at least extracted from envmap_render_target
 	auto sphere_width = 4 * width;
 	auto sphere_height = 2 * height;
+	float u_scale, v_scale;
+	uint32_t array_index;
+	if (!gr_opengl_tcache_set(ENVMAP, TCACHE_TYPE_CUBEMAP, &u_scale, &v_scale, &array_index, 0)) {
+		return;
+	}
 	auto env_tex = bm_get_gr_info<tcache_slot_opengl>(ENVMAP);
-	glBindTexture(env_tex->texture_target, env_tex->texture_id);
 
 	// Save the previous render target so we can reset it once we are done here
 	auto previous_target = gr_screen.rendering_to_texture;
@@ -562,6 +567,7 @@ void gr_opengl_shutdown()
 	opengl_tcache_shutdown();
 	opengl_tnl_shutdown();
 	opengl_scene_texture_shutdown();
+	opengl_cortao_shutdown();
 	opengl_post_process_shutdown();
 	opengl_shader_shutdown();
 
@@ -1142,6 +1148,7 @@ void gr_opengl_init_function_pointers()
 	gr_screen.gf_bm_create				= gr_opengl_bm_create;
 	gr_screen.gf_bm_init				= gr_opengl_bm_init;
 	gr_screen.gf_bm_page_in_start		= gr_opengl_bm_page_in_start;
+	gr_screen.gf_bm_page_in_prepare		= gr_opengl_bm_page_in_prepare;
 	gr_screen.gf_bm_data				= gr_opengl_bm_data;
 	gr_screen.gf_bm_make_render_target	= gr_opengl_bm_make_render_target;
 	gr_screen.gf_bm_set_render_target	= gr_opengl_bm_set_render_target;
@@ -1716,6 +1723,12 @@ bool gr_opengl_is_capable(gr_capability capability)
 #endif
 	case gr_capability::CAPABILITY_FSR:
 		return false;
+	case gr_capability::CAPABILITY_SCREEN_SPACE_AO:
+#ifdef USE_OPENGL_ES
+		return false;
+#else
+		return GLSL_version >= 420;
+#endif
 	}
 
 

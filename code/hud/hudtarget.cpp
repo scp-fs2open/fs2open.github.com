@@ -83,8 +83,6 @@ static bool ballistic_gauge_default = false;
 static void parse_ballistic_gauge_func()
 {
 	stuff_boolean(&ballistic_gauge_default);
-	// An enforced option is never loaded, so the table value has to reach the variable here
-	Cmdline_ballistic_gauge = ballistic_gauge_default ? 1 : 0;
 }
 
 static auto BallisticGaugeOption __UNUSED = options::OptionBuilder<bool>("HUD.BallisticGauge",
@@ -7894,6 +7892,8 @@ void HudGaugeHardpoints::render(float /*frametime*/, bool config)
 
 	const int detail_level_lock = 1;
 
+	Glowpoint_override = true;
+
 	render_info.set_detail_level_lock(detail_level_lock);
 	render_info.set_flags(
 		MR_NO_LIGHTING | MR_AUTOCENTER | MR_NO_FOGGING | MR_NO_TEXTURING | MR_NO_CULL | MR_NO_ZBUFFER | MR_STENCIL_WRITE
@@ -8062,6 +8062,8 @@ void HudGaugeHardpoints::render(float /*frametime*/, bool config)
 	}
 
 	//We're done
+	Glowpoint_override = false;
+
 	gr_end_view_matrix();
 	gr_end_proj_matrix();
 	if(g3_yourself)

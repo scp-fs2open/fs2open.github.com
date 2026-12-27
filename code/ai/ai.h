@@ -546,6 +546,7 @@ extern void ai_level_init(void);		//	Call before each level to reset AI
 extern int ai_set_attack_subsystem(object *objp, int subnum, int wip_index = -1);
 extern int ai_issue_rearm_request(object *requester_objp);		//	Object requests rearm/repair.
 extern int ai_abort_rearm_request(object *requester_objp);		//	Object aborts rearm/repair.
+extern void ai_release_queued_rearm_target(const ai_goal *goal, int how);
 extern void ai_do_repair_frame(object *objp, ai_info *aip, float frametime);		//	Repair a ship object, player or AI.
 extern void ai_update_danger_weapon(int objnum, int weapon_objnum);
 
@@ -597,6 +598,7 @@ extern void set_predicted_enemy_pos(vec3d *predicted_enemy_pos, object *pobjp, v
 
 extern int is_instructor(object *objp);
 extern int find_enemy(int objnum, float range, int max_attackers, bool for_pursuit, int ship_info_index = -1, int class_type = -1, int turret_wip_index = -1);
+extern int num_ships_attacking(int target_objnum, bool skip_big_ships = false);
 extern bool ai_targets_for_pursuit(const ai_info *aip);
 extern bool ai_declines_pursuit(const object *attacker_objp, const object *target_objp);
 

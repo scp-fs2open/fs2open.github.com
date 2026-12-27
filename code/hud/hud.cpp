@@ -86,6 +86,7 @@ int HUD_color_alpha = HUD_COLOR_ALPHA_DEFAULT;		// 1 -> HUD_COLOR_ALPHA_USER_MAX
 int HUD_draw     = 1;
 bool HUD_high_contrast = false;										// high or low contrast (for nebula, etc)
 bool HUD_shadows = false;
+bool HUD_shadows_default = false;
 
 // Goober5000
 int HUD_disable_except_messages = 0;
@@ -189,8 +190,6 @@ static bool target_info_default = false;
 static void parse_target_info_func()
 {
 	stuff_boolean(&target_info_default);
-	// An enforced option is never loaded, so the table value has to reach the variable here
-	Extra_target_info = target_info_default;
 }
 
 static auto TargetInfoOption __UNUSED = options::OptionBuilder<bool>("HUD.TargetInfo",
@@ -1556,6 +1555,7 @@ void HUD_init()
 
 	// default to high contrast in the nebula
 	HUD_high_contrast = false;
+	HUD_shadows = HUD_shadows_default;
 	HUD_draw     = 1;
 	HUD_disable_except_messages = 0;
 
@@ -2810,7 +2810,7 @@ void hud_start_text_flash(const char *txt, int t, int interval)
 		if(!stricmp(Hud_text_flash, XSTR("Emp", 1670)) || !stricmp(txt, XSTR("Launch", 1507)))
 			return;
 
-	strncpy(Hud_text_flash, txt, 500);
+	SCP_truncate_copy(Hud_text_flash, txt, 500);
 	Hud_text_flash_timer = timestamp(t);
 	Hud_text_flash_interval = interval;
 }

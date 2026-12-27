@@ -1994,6 +1994,23 @@ ADE_FUNC(loadMission, l_Mission, "string missionName", "Loads a mission", "boole
 	if(!ade_get_args(L, "s", &s))
 		return ade_set_error(L, "b", false);
 
+	// the close in progress would tear down the new level, or leave it loaded but marked as not inited
+	if (Game_level_state == GameLevelState::CLOSING)
+		return ADE_RETURN_FALSE;
+
+	// don't close the current level for a mission that can't be found
+	SCP_string filename = s;
+	drop_extension(filename);
+	filename += FS_MISSION_FILE_EXT;
+	if (!cf_exists_full(filename.c_str(), CF_TYPE_MISSIONS))
+		return ADE_RETURN_FALSE;
+
+	if (Game_level_state == GameLevelState::INITED)
+		game_level_close();
+
+	// ships created while this is set are treated as arriving mid-mission, which needs a player that doesn't exist yet
+	Game_mode &= ~GM_IN_MISSION;
+
 	// clear post processing settings
 	gr_post_process_set_defaults();
 
@@ -2004,7 +2021,10 @@ ADE_FUNC(loadMission, l_Mission, "string missionName", "Loads a mission", "boole
 	game_level_init();
 
 	if(!mission_load(s))
+	{
+		game_level_close();
 		return ADE_RETURN_FALSE;
+	}
 
 	game_post_level_init();
 

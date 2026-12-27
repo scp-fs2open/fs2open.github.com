@@ -310,8 +310,8 @@ void CMissionNotesDlg::OnOK()
 
 	string_copy(The_mission.name, m_mission_title, true);
 	string_copy(The_mission.author, m_designer_name, true);
-	string_copy(The_mission.loading_screen[GR_640], m_loading_640, NAME_LENGTH - 1, 1);
-	string_copy(The_mission.loading_screen[GR_1024], m_loading_1024, NAME_LENGTH - 1, 1);
+	string_copy(The_mission.loading_screen[GR_640], m_loading_640, MAX_FILENAME_LEN - 1, 1);
+	string_copy(The_mission.loading_screen[GR_1024], m_loading_1024, MAX_FILENAME_LEN - 1, 1);
 	deconvert_multiline_string(The_mission.notes, m_mission_notes, NOTES_LENGTH - 1);
 	deconvert_multiline_string(The_mission.mission_desc, m_mission_desc, MISSION_DESC_LENGTH - 1);
 
@@ -695,7 +695,9 @@ void CMissionNotesDlg::OnCustomWingNames()
 	UpdateData(TRUE);
 
 	CustomWingNames dlg;
-	dlg.DoModal();
+	if (dlg.DoModal() == IDOK) {
+		set_modified();
+	}
 
 	UpdateData(FALSE);	
 }
@@ -705,7 +707,9 @@ void CMissionNotesDlg::OnSoundEnvironment()
 	UpdateData(TRUE);
 
 	SoundEnvironment dlg;
-	dlg.DoModal();
+	if (dlg.DoModal() == IDOK) {
+		set_modified();
+	}
 
 	UpdateData(FALSE);
 }
@@ -715,7 +719,9 @@ void CMissionNotesDlg::OnCustomData()
 	UpdateData(TRUE);
 
 	CustomDataDlg dlg(&The_mission.custom_data, this);
-	dlg.DoModal();
+	if (dlg.DoModal() == IDOK) {
+		set_modified();
+	}
 
 	UpdateData(FALSE);
 }
@@ -726,7 +732,9 @@ void CMissionNotesDlg::OnCustomStrings()
 	UpdateData(TRUE);
 
 	CustomStringsDlg dlg;
-	dlg.DoModal();
+	if (dlg.DoModal() == IDOK) {
+		set_modified();
+	}
 
 	UpdateData(FALSE);
 }

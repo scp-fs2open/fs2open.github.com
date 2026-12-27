@@ -40,6 +40,7 @@
 #include "missionui/missiondebrief.h"
 #include "network/multi_pause.h"
 #include "mission/missiongoals.h"
+#include "mission/missionlog.h"
 #include "network/multi_log.h"
 #include "network/multi_rate.h"
 #include "network/multi_lua.h"
@@ -1014,6 +1015,7 @@ void multi_process_bigdata(ubyte *data, int len, net_addr *from_addr, int reliab
 		}		
 
 		// perform any special processing checks here		
+		header_info.bytes_available = len - bytes_processed;
 		process_packet_normal(buf,&header_info, reliable != 0);
 		 
 		// MWA -- magic number was removed from header on 8/4/97.  Replaced with bytes_processed
@@ -1245,6 +1247,7 @@ void multi_do_frame()
 
 			// for any potential ingame joiners
 			multi_handle_ingame_joiners();
+			mission_log_replay_frame();
 		} else {
 			// the clients need to do some processing of stuff as well			
 		}
