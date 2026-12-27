@@ -16577,13 +16577,14 @@ void maybe_set_dynamic_chase(ai_info *aip, int hitter_objnum)
 {
 	Assert(Ship_info[Ships[aip->shipnum].ship_info_index].is_fighter_bomber());
 
+	const bool use_courage_logic = The_mission.ai_profile()->flags[AI::Profile_Flags::Use_expanded_courage_logic];
+
 	// already attacking a subsystem of the ship that hit us, so carry on
-	if (The_mission.ai_profile()->flags[AI::Profile_Flags::Use_expanded_courage_logic] && aip->mode == AIM_CHASE &&
-		aip->target_objnum == hitter_objnum && aip->targeted_subsys != nullptr) {
+	if (use_courage_logic && aip->mode == AIM_CHASE && aip->target_objnum == hitter_objnum && aip->targeted_subsys != nullptr) {
 		return;
 	}
 
-	const bool expanded_courage = The_mission.ai_profile()->flags[AI::Profile_Flags::Use_expanded_courage_logic] && aip->target_objnum != hitter_objnum;
+	const bool expanded_courage = use_courage_logic && aip->target_objnum != hitter_objnum;
 	const bool hitter_is_fighter_bomber = Ship_info[Ships[Objects[hitter_objnum].instance].ship_info_index].is_fighter_bomber();
 	// a ship flying in formation can still be in chase mode from before its order, but it is not attacking anything
 	const bool attacking = ai_targets_for_pursuit(aip) &&
@@ -16619,26 +16620,29 @@ void maybe_set_dynamic_chase(ai_info *aip, int hitter_objnum)
 		return;
 	}
 
-	if (expanded_courage) {
-		// if we got here, we weren't brave enough to ignore the attacker, so override the delay on changing targets after an order
-		// (but only for ships that are already attacking something, so that e.g. ships ordered into formation stay there)
-		if (hitter_is_fighter_bomber && attacking) {
-			aip->ok_to_target_timestamp = timestamp(0);
-		}
+	// if we got here, we weren't brave enough to ignore the attacker, so override the delay on changing targets after an order
+	// (but only for ships that are already attacking something, so that e.g. ships ordered into formation stay there)
+	const bool override_delay = expanded_courage && hitter_is_fighter_bomber && attacking;
+	const bool can_switch = override_delay || ai_can_switch_target(aip);
 
-		// If we still can't change targets, then don't disturb what we're doing.  Otherwise we would restart
-		// the attack on our current target, which among other things would cancel a strafing retreat.
-		if (aip != Player_ai && !timestamp_elapsed(aip->ok_to_target_timestamp)) {
-			return;
-		}
-  }
+	// If we still can't change targets, then don't disturb what we're doing.  Otherwise we would restart
+	// the attack on our current target, which among other things would cancel a strafing retreat.
+	if (expanded_courage && !can_switch) {
+		return;
+	}
+
 	// with the fixed limit, apply it only once the ship will join: not to a ship already counted as an attacker,
 	// and not when the switch below will be refused, since nobody would replace the evicted ship
 	bool already_attacking = (aip->mode == AIM_CHASE) && (aip->target_objnum == hitter_objnum);
-	bool will_target = (aip->target_objnum == hitter_objnum) || ai_can_switch_target(aip);
+	bool will_target = (aip->target_objnum == hitter_objnum) || can_switch;
 	if (fixed_limit && !already_attacking && will_target &&
 		ai_maybe_limit_attackers(hitter_objnum) == 1) {
 		return;
+	}
+
+	// only clear the delay once the switch is certain, so that a ship refused by the limit above stays locked to its order
+	if (override_delay) {
+		aip->ok_to_target_timestamp = timestamp(0);
 	}
 
 	if (aip->target_objnum != hitter_objnum)
