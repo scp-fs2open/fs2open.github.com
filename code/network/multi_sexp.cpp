@@ -463,7 +463,7 @@ bool sexp_network_packet::get_int(int & value)
 static void report_missing_object(const char* type, ushort netsig)
 {
     if (MULTIPLAYER_CLIENT && (Multi_sync_mode == MULTI_SYNC_INGAME)) {
-        mprintf(("SEXP packet names net signature %d, which is not a %s here\n", netsig, type));
+        nprintf(("Network", "SEXP packet names net signature %d, which is not a %s here\n", netsig, type));
     } else {
         Warning(LOCATION, "SEXP packet names net signature %d, which is not a %s here", netsig, type);
     }
