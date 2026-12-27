@@ -575,7 +575,8 @@ int beam_fire(beam_fire_info *fire_info)
 
 			vec3d local_pos = new_item->last_start - new_item->objp->pos;
 			vm_vec_rotate(&local_pos, &local_pos, &new_item->objp->orient);
-			orient = new_item->objp->orient * orient;
+			matrix objp_orient_transpose;
+			orient = orient * *vm_copy_transpose(&objp_orient_transpose, &new_item->objp->orient);
 
 			host = std::make_unique<EffectHostObject>(new_item->objp, local_pos, orient);
 		}
