@@ -257,7 +257,14 @@ auto ParticleEffect::processSourceInternal(float interp, const ParticleSource& s
 
 	auto modularCurvesInput = std::forward_as_tuple(source, effectNumber, posGlobal);
 
-	const auto& orientation = getNewDirection(hostOrientation, source.m_normal);
+	// the normal is always global, but hostOrientation is relative to the parent for parent-local particles
+	std::optional<vec3d> normal = source.m_normal;
+	if (normal && m_parent_local) {
+		const matrix parent_orient = attachment.get_frame().second;
+		vm_vec_rotate(&*normal, &*normal, &parent_orient);
+	}
+
+	const auto& orientation = getNewDirection(hostOrientation, normal);
 
 	if (m_distanceCulled > 0.f) {
 		float min_dist = 125.0f;
