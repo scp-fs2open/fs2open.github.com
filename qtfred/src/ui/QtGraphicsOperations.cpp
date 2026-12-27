@@ -56,6 +56,10 @@ const char* vulkanPlatformSurfaceExtension() {
 }
 #endif
 
+bool isWaylandPlatform() {
+	return QGuiApplication::platformName().startsWith(QLatin1String("wayland"));
+}
+
 QSurfaceFormat getSurfaceFormat(const os::ViewPortProperties& viewProps, const os::OpenGLContextAttributes& glAttrs) {
 	QSurfaceFormat format;
 
@@ -341,11 +345,23 @@ std::unique_ptr<os::Viewport> QtGraphicsOperations::createViewport(const os::Vie
 
 	std::unique_ptr<FredView> mw(new FredView());
 
-	// Under Vulkan the window must not be realized yet: its surface type and QVulkanInstance have
-	// to be set first, and neither is known until the renderer has built the instance -- which
-	// happens after this call. createVulkanSurface() finishes the job.
+	// Under Vulkan, createVulkanSurface() realizes the window after the renderer has built the VkInstance, because
+	// the window needs its QVulkanInstance first. The Wayland code below is the one exception.
 	if (!props.enable_vulkan) {
 		mw->getRenderWidget()->setSurfaceFormat(getSurfaceFormat(props, props.gl_attributes));
+	}
+
+	// QWidget::createWindowContainer() moves the render window into the main window at the first show. On Wayland,
+	// this move replaces the native surface, and Qt destroys the VkSurfaceKHR with it. So do the first show here,
+	// before the renderer makes its surface. WA_DontShowOnScreen keeps the window invisible. This realizes the window
+	// without a QVulkanInstance, which is safe on Wayland: Qt makes the VkSurfaceKHR only when we ask for it.
+	// Before Qt 6.9, the move keeps the surface of a hidden window, but hide() destroys it. So do not do this there.
+	if (props.enable_vulkan && QLibraryInfo::version() >= QVersionNumber(6, 9) &&
+		QGuiApplication::platformName().startsWith(QLatin1String("wayland"))) {
+		mw->setAttribute(Qt::WA_DontShowOnScreen, true);
+		mw->show();
+		mw->hide();
+		mw->setAttribute(Qt::WA_DontShowOnScreen, false);
 	}
 
 	auto viewPtr = mw.get();
@@ -399,9 +415,20 @@ void QtViewport::setState(os::ViewportState  /*state*/) {
 	// Not used in FRED
 }
 void QtViewport::minimize() {
+	// gr_activate() minimizes the window while a warning or error dialog shows. A Wayland client cannot restore its own
+	// minimized window, so the main window would stay minimized after the dialog.
+	if (isWaylandPlatform()) {
+		return;
+	}
+
 	_viewportWindow->showMinimized();
 }
 void QtViewport::restore() {
+	// minimize() does nothing on Wayland. During the load, show() would show the main window too early.
+	if (isWaylandPlatform()) {
+		return;
+	}
+
 	_viewportWindow->show();
 }
 QSurface* QtViewport::getRenderSurface() {
@@ -436,7 +463,31 @@ bool QtOpenGLContext::setSwapInterval(int) {
 	return true;
 }
 void QtOpenGLContext::makeCurrent(QSurface* surface) {
-	_context->makeCurrent(surface);
+	if (!_context->makeCurrent(surface) || surface == nullptr || _defaultFramebufferReady) {
+		return;
+	}
+
+	// On Wayland, the render window has no native surface until it shows, so the context is first current without a
+	// default framebuffer. OpenGL then sets the draw and read buffers of the default framebuffer to GL_NONE, and they
+	// stay so when the surface exists. All drawing to the window is lost without an error. So select the back buffer
+	// one time, as soon as there is a default framebuffer.
+	auto* gl = _context->extraFunctions();
+
+	GLint drawFramebuffer = 0;
+	GLint readFramebuffer = 0;
+	gl->glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &drawFramebuffer);
+	gl->glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &readFramebuffer);
+
+	gl->glBindFramebuffer(GL_FRAMEBUFFER, _context->defaultFramebufferObject());
+	if (gl->glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
+		const GLenum backBuffer = GL_BACK;
+		gl->glDrawBuffers(1, &backBuffer);
+		gl->glReadBuffer(GL_BACK);
+		_defaultFramebufferReady = true;
+	}
+
+	gl->glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(drawFramebuffer));
+	gl->glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(readFramebuffer));
 }
 }
 }

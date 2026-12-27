@@ -81,6 +81,11 @@ class player;
 //              12/13/2026 - SEXP packet: can carry a call to a Lua SEXP
 //              12/13/2026 - The server refuses a client whose built-in SEXP list differs, or whose Lua SEXP list does where
 //                          that matters, with a new kick reason. The file signature packet carries the checksums
+//              12/13/2026 - Wing create packet: added the skipped ships' count and positions, the wing's members and its
+//                             leader; the ship count is now the count before skips
+//                           In-game join ship list: added a record for each wing (members, leader, totals, wave, gone)
+//                             and left out dying ships
+//                           Post-sync data: left out dying ships
 //              12/14/2026 - New IDs for controls after the new lateral and vertical thrust axes
 //              12/14/2026 - In-game join ships packet carries each ship's class, which the joiner applies before the ship's flags,
 //                            and every parse object a class swap changed
@@ -100,6 +105,7 @@ class player;
 //                          detonation, pierce detonations and each interval batch have their own), seed their spread
 //                          from the slot, and the 300-child loadout limit counts those slots, whatever the spawn delay;
 //                          a weapon already marked dead spawns no second set of children
+//              12/23/2026 - set-camera-target sexp packets start with a bool for whether there is a target
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64
@@ -421,6 +427,7 @@ typedef struct header {
 	ubyte		addr[sizeof(in6_addr)];														// obtained from network-layer header
 	uint16_t	port;															// obtained from network-layer header
 	short		id;															// will be stuffed with player_id (short)
+	int		bytes_available = 0;									// bytes from this packet to the buffer's end
 } header;
 
 // NETPLAYER INFORMATION THE SERVER AND THE INDIVIDUAL CLIENT MUST HAVE

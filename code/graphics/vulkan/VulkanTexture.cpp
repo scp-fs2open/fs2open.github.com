@@ -119,6 +119,12 @@ size_t appendLayerCopyRegions(SCP_vector<vk::BufferImageCopy>& regions,
 	return offset - layerBufferOffset;
 }
 
+// true-color data locked as an aabitmap: the shader reads one channel, so it is uploaded as brightness times alpha
+bool lockedAsAlphaMask(int handle, const bitmap* bm, bool isCompressed)
+{
+	return !isCompressed && bm->bpp > 8 && (bm_get_entry(handle)->used_flags & BMP_AABITMAP) != 0;
+}
+
 } // namespace
 
 VulkanTextureManager* getTextureManager()
@@ -636,13 +642,14 @@ bool VulkanTextureManager::uploadAnimationFrames(int handle, bitmap* bm, int com
 	bool isCompressed = (compType == DDS_DXT1 || compType == DDS_DXT3 || compType == DDS_DXT5 || compType == DDS_BC7 ||
 						 compType == KTX_ETC2_RGB || compType == KTX_ETC2_SRGB || compType == KTX_ETC2_RGBA_EAC ||
 						 compType == KTX_ETC2_SRGBA_EAC || compType == KTX_ETC2_RGB_A1 || compType == KTX_ETC2_SRGB_A1);
+	const int uploadBpp = lockedAsAlphaMask(handle, bm, isCompressed) ? 8 : bm->bpp;
 
 	// Determine format
 	vk::Format format;
 	if (isCompressed) {
 		format = bppToVkFormat(bm->bpp, true, compType);
 	} else {
-		format = bppToVkFormat(bm->bpp);
+		format = bppToVkFormat(uploadBpp);
 	}
 	if (format == vk::Format::eUndefined) {
 		nprintf(("vulkan", "VulkanTexture: uploadAnimationFrames: unsupported format bpp=%d compType=%d\n",
@@ -663,7 +670,7 @@ bool VulkanTextureManager::uploadAnimationFrames(int handle, bitmap* bm, int com
 	layout.mipLevels = mipLevels;
 	layout.isCompressed = isCompressed;
 	layout.blockSize = isCompressed ? get_compressed_block_size(compType) : 0;
-	layout.dstBytesPerPixel = (bm->bpp == 24) ? 4 : (bm->bpp / 8);
+	layout.dstBytesPerPixel = (uploadBpp == 24) ? 4 : (uploadBpp / 8);
 
 	size_t layerDataSize = layerByteSize(layout);
 	size_t totalDataSize = layerDataSize * arrayLayerCount;
@@ -724,8 +731,8 @@ bool VulkanTextureManager::uploadAnimationFrames(int handle, bitmap* bm, int com
 	// so their sibling locks load nothing. Other 8bpp sources are safe to treat
 	// the same way: the standalone server never runs Vulkan, user bitmaps are
 	// never multi-frame, the DDS loader ignores lock flags, and a gray PNG needs
-	// this one to stay at 8bpp.
-	auto lockBpp = bm->bpp;
+	// this one to stay at 8bpp, as does a true-color mask.
+	const auto lockBpp = uploadBpp;
 	// The others have to ask for a texture, or a 16-bit TGA or PCX sibling is packed in the screen's format.
 	auto lockFlags = bm->flags;
 	if (lockBpp == 8) {
@@ -766,7 +773,7 @@ bool VulkanTextureManager::uploadAnimationFrames(int handle, bitmap* bm, int com
 
 		// Copy frame data to staging buffer
 		if (!isCompressed && layout.dstBytesPerPixel == 1) {
-			// an indexed PNG shares an array with gray ones, but it loads at 24 or 32bpp
+			// an indexed PNG or a true-color mask shares an array with gray ones, but it loads at 24 or 32bpp
 			graphics::util::convert_to_luminance(reinterpret_cast<const uint8_t*>(frameBm->data), frameBm->bpp, dst,
 				static_cast<size_t>(width) * height);
 		} else if (!isCompressed && frameBm->bpp == 24) {
@@ -822,7 +829,7 @@ bool VulkanTextureManager::uploadAnimationFrames(int handle, bitmap* bm, int com
 		ts->height = height;
 		ts->format = format;
 		ts->mipLevels = mipLevels;
-		ts->bpp = bm->bpp;
+		ts->bpp = uploadBpp;
 		ts->arrayLayers = arrayLayerCount;
 		ts->arrayIndex = static_cast<uint32_t>(layerIndex);
 		ts->bitmapHandle = frame;
@@ -1236,6 +1243,8 @@ bool VulkanTextureManager::uploadTexture2D(int handle, bitmap* bm, int compType)
 	bool isCompressed = (compType == DDS_DXT1 || compType == DDS_DXT3 || compType == DDS_DXT5 || compType == DDS_BC7 ||
 	                     compType == KTX_ETC2_RGB || compType == KTX_ETC2_SRGB || compType == KTX_ETC2_RGBA_EAC ||
 	                     compType == KTX_ETC2_SRGBA_EAC || compType == KTX_ETC2_RGB_A1 || compType == KTX_ETC2_SRGB_A1);
+	const bool alphaMask = lockedAsAlphaMask(handle, bm, isCompressed);
+	const int uploadBpp = alphaMask ? 8 : bm->bpp;
 
 	if (m_uploadFmtLogCount < 30) {
 		nprintf(("vulkan", "VulkanTextureManager::bm_data: handle=%d w=%d h=%d bpp=%d true_bpp=%d flags=0x%x compType=%d\n",
@@ -1271,14 +1280,14 @@ bool VulkanTextureManager::uploadTexture2D(int handle, bitmap* bm, int compType)
 		layout.blockSize = blockSize;
 		dataSize = appendLayerCopyRegions(copyRegions, layout, 0, 0);
 	} else {
-		format = bppToVkFormat(bm->bpp);
+		format = bppToVkFormat(uploadBpp);
 		if (format == vk::Format::eUndefined) {
 			nprintf(("vulkan", "VulkanTextureManager::bm_data: Unsupported bpp %d\n", bm->bpp));
 			return false;
 		}
 
 		// 24bpp textures uploaded as 32bpp (Vulkan doesn't support 24bpp optimal tiling)
-		size_t dstBytesPerPixel = (bm->bpp == 24) ? 4 : (bm->bpp / 8);
+		const size_t dstBytesPerPixel = (uploadBpp == 24) ? 4 : (uploadBpp / 8);
 		dataSize = width * height * dstBytesPerPixel;
 
 		// Auto-generate mipmaps for textures whose files originally had them.
@@ -1379,6 +1388,9 @@ bool VulkanTextureManager::uploadTexture2D(int handle, bitmap* bm, int compType)
 	if (isCompressed) {
 		// Compressed data: copy raw block data directly (includes all mip levels)
 		memcpy(mapped, reinterpret_cast<const void*>(bm->data), dataSize);
+	} else if (alphaMask) {
+		graphics::util::convert_to_luminance(reinterpret_cast<const uint8_t*>(bm->data), bm->bpp,
+			static_cast<uint8_t*>(mapped), static_cast<size_t>(width) * height);
 	} else if (bm->bpp == 24) {
 		graphics::util::expand_BGR_to_BGRA(reinterpret_cast<const uint8_t*>(bm->data),
 			static_cast<uint8_t*>(mapped), static_cast<size_t>(width) * height);
@@ -1399,7 +1411,7 @@ bool VulkanTextureManager::uploadTexture2D(int handle, bitmap* bm, int compType)
 	ts->height = height;
 	ts->format = format;
 	ts->mipLevels = mipLevels;
-	ts->bpp = bm->bpp;
+	ts->bpp = uploadBpp;
 	ts->bitmapHandle = handle;
 	ts->currentLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
 	ts->used = true;
@@ -1856,8 +1868,10 @@ void VulkanTextureManager::update_texture(int bitmap_handle, int bpp, const ubyt
 		return;
 	}
 
-	// Use bppToVkFormat to determine format, matching how bm_data creates textures
-	vk::Format format = bppToVkFormat(bpp);
+	// HUD color passes 8 for data at the texture's own depth; fold it to brightness as OpenGL's update does
+	const bool toBrightness = (bpp == 8) && (ts->bpp > 8) && (ts->format == vk::Format::eB8G8R8A8Unorm);
+
+	const vk::Format format = toBrightness ? ts->format : bppToVkFormat(bpp);
 	if (format == vk::Format::eUndefined) {
 		nprintf(("vulkan", "VulkanTextureManager::update_texture: Unsupported bpp %d\n", bpp));
 		return;
@@ -1875,7 +1889,7 @@ void VulkanTextureManager::update_texture(int bitmap_handle, int bpp, const ubyt
 
 	// Calculate staging buffer size (24bpp is uploaded as 32bpp BGRA)
 	size_t srcBytesPerPixel = bpp / 8;
-	size_t dstBytesPerPixel = (bpp == 24) ? 4 : srcBytesPerPixel;
+	const size_t dstBytesPerPixel = (bpp == 24 || toBrightness) ? 4 : srcBytesPerPixel;
 	size_t dataSize = w * h * dstBytesPerPixel;
 
 	// Create staging buffer
@@ -1889,7 +1903,11 @@ void VulkanTextureManager::update_texture(int bitmap_handle, int bpp, const ubyt
 	// Copy data to staging buffer
 	void* mapped = m_memoryManager->mapMemory(stagingAllocation);
 	Assert(mapped);
-	if (bpp == 24) {
+	if (toBrightness) {
+		SCP_vector<uint8_t> brightness(static_cast<size_t>(w) * h);
+		graphics::util::convert_to_luminance(data, ts->bpp, brightness.data(), brightness.size());
+		graphics::util::expand_R8_to_RGBA(brightness.data(), static_cast<uint8_t*>(mapped), brightness.size());
+	} else if (bpp == 24) {
 		graphics::util::expand_BGR_to_BGRA(data, static_cast<uint8_t*>(mapped), w * h);
 	} else {
 		memcpy(mapped, data, dataSize);

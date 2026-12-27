@@ -10,7 +10,8 @@ extern void multi_ship_record_signal_update(int objnum, TIMESTAMP lower_time_lim
 // seeks through the packets to find the one that we need, starting from the end, notice we cannot use MULTIPLAYER_CLIENT macro here.  We cannot include multi.h
 void interpolation_manager::reassess_packet_index(vec3d* pos, matrix* ori, physics_info* pip) 
 {
-	auto current_time = Multi_Timing_Info.get_current_time();	
+	// _packets are stamped on the source machine's clock
+	const double current_time = Multi_Timing_Info.get_playback_time_precise(_source_player_index);
 	int current_index = static_cast<int>(_packets.size()) - 2;
 	int prev_index = static_cast<int>(_packets.size()) - 1;
 
@@ -74,21 +75,36 @@ void interpolation_manager::interpolate_main(vec3d* pos, matrix* ori, physics_in
 
 	// if we are off the beaten path
 	if(_simulation_mode) {
-		
+
 		float sim_time = flFrametime;
 
 		// we need to push this ship up to the limit of where we were on the remote instance, if we haven't already.
 		// then we need to adjust our timing since some of the sim time is used up getting to that last packet.
 		if (!_packets_expended && !_packets.empty()) {
-			physics_apply_snapshot_manual(*pos, *ori, pip->vel, pip->desired_vel, pip->rotvel, pip->desired_rotvel, _packets.front().snapshot);
+			// No bracket means playback ran past the newest packet or is behind the oldest; dead reckon from the end
+			// it fell off, since starting from the newest in the second case would jump the ship a buffer ahead.
+			const int playback_last = Multi_Timing_Info.get_playback_last_time(_source_player_index);
 
-			sim_time -= (static_cast<float>(_packets.front().remote_missiontime) - static_cast<float>(Multi_Timing_Info.get_last_time())) / TIMESTAMP_FREQUENCY;
+			const packet_info& reference = (playback_last >= _packets.back().remote_missiontime)
+				? _packets.front() : _packets.back();
+
+			physics_apply_snapshot_manual(*pos, *ori, pip->vel, pip->desired_vel, pip->rotvel, pip->desired_rotvel, reference.snapshot);
+
+			sim_time -= (static_cast<float>(reference.remote_missiontime) - static_cast<float>(playback_last)) / TIMESTAMP_FREQUENCY;
 			_packets_expended = true;
 		}
 
-		sim_time = (sim_time > 0.25f) ? 0.25f : sim_time;
+		// physics_sim integrates backwards through a negative time and corrupts the state
+		CLAMP(sim_time, 0.0f, 0.25f);
 
-		physics_sim(pos, ori, pip, gravity, sim_time);
+		// physics_sim_rot and the velocity damping are nonlinear in time, so catch up in frame-sized steps
+		constexpr float MAX_SIM_SUBSTEP = 1.0f / 60.0f;
+
+		while (sim_time > 0.0001f) {
+			const float step = MIN(sim_time, MAX_SIM_SUBSTEP);
+			physics_sim(pos, ori, pip, gravity, step);
+			sim_time -= step;
+		}
 
 		// we can't trust what the last position was on the local instance, so figure out what it should have been
 		// use flFrametime here because we need to know what the last position would have been if it was accurate in the last frame.
@@ -116,7 +132,7 @@ void interpolation_manager::interpolate_main(vec3d* pos, matrix* ori, physics_in
 	}
 
 	// calc what the current timing should be.
-	float numerator = static_cast<float>(Multi_Timing_Info.get_current_time()) - static_cast<float>(_packets[_prev_packet_index].remote_missiontime);
+	auto numerator = static_cast<float>(Multi_Timing_Info.get_playback_time_precise(_source_player_index) - _packets[_prev_packet_index].remote_missiontime);
 	float denominator = static_cast<float>(_packets[_upcoming_packet_index].remote_missiontime) - static_cast<float>(_packets[_prev_packet_index].remote_missiontime);
 	
 	// work around for weird situations that might cause NAN (you just never know with multi)
@@ -165,10 +181,11 @@ void interpolation_manager::interpolate_main(vec3d* pos, matrix* ori, physics_in
 // correct the ship record for player ships when an up to date packet comes in.
 void interpolation_manager::reinterpolate_previous(TIMESTAMP stamp, int prev_packet_index, int next_packet_index,  vec3d& position, matrix& orientation, vec3d& velocity, vec3d& rotational_velocity)
 {
-	// calc what the timing was previously.  The caller hands us an absolute timestamp, 
-	// but remote_missiontime is relative to mission start, so drop the start time before comparing.
-	auto local_time = static_cast<float>(stamp.value() - Multi_Timing_Info.get_mission_start_time());
-	float numerator = local_time - static_cast<float>(_packets[prev_packet_index].remote_missiontime);
+	// calc what the timing was previously.  stamp is an absolute local timestamp, remote_missiontime is relative
+	// to the source's mission start on the source's clock.
+	int local_time = stamp.value() - Multi_Timing_Info.get_mission_start_time();
+	auto source_time = static_cast<float>(Multi_Timing_Info.local_time_to_remote(_source_player_index, local_time));
+	float numerator = source_time - static_cast<float>(_packets[prev_packet_index].remote_missiontime);
 	float denominator = static_cast<float>(_packets[next_packet_index].remote_missiontime) - static_cast<float>(_packets[prev_packet_index].remote_missiontime);
 
 	denominator = (denominator > 0.05f) ? denominator : 0.05f;
@@ -187,10 +204,12 @@ void interpolation_manager::reinterpolate_previous(TIMESTAMP stamp, int prev_pac
 // add a packet to the vector, remove the last one if necessary.
 void interpolation_manager::add_packet(int objnum, int frame, int packet_timestamp, vec3d* position, vec3d* velocity, vec3d* rotational_velocity, vec3d* desired_velocity, vec3d* desired_rotational_velocity, angles* angles, int player_index) 
 {
+	_source_player_index = player_index;
+	Multi_Timing_Info.note_packet_time(player_index, packet_timestamp);
+
 	if (_packets.empty()) {
 		_packets.push_back(packet_info(frame, packet_timestamp, position, velocity, rotational_velocity, desired_velocity, desired_rotational_velocity, angles));
 
-		_source_player_index = player_index;
 		return;
 	}
 
@@ -232,12 +251,17 @@ void interpolation_manager::add_packet(int objnum, int frame, int packet_timesta
 				if (Objects[objnum].flags[Object::Object_Flags::Player_ship]){
 					int start_time = Multi_Timing_Info.get_mission_start_time();
 
-					multi_ship_record_signal_update(objnum, TIMESTAMP(start_time + _packets[_prev_packet_index].remote_missiontime), TIMESTAMP(start_time + _packets[_upcoming_packet_index].remote_missiontime), _prev_packet_index, _upcoming_packet_index);
+					// the ship record is keyed on local timestamps
+					auto to_local_stamp = [&](int remote_time) {
+						return TIMESTAMP(start_time + Multi_Timing_Info.remote_time_to_local(_source_player_index, remote_time));
+					};
+
+					multi_ship_record_signal_update(objnum, to_local_stamp(_packets[_prev_packet_index].remote_missiontime), to_local_stamp(_packets[_upcoming_packet_index].remote_missiontime), _prev_packet_index, _upcoming_packet_index);
 
 					// if it's not the front packet, we need to update more info past the current packet, as well.
 					// Should be rare though as it is a contingency for out of order packets.
 					if (_upcoming_packet_index > 0) {
-						multi_ship_record_signal_update(objnum, TIMESTAMP(start_time + _packets[_upcoming_packet_index].remote_missiontime), TIMESTAMP(start_time + _packets[_upcoming_packet_index - 1].remote_missiontime), _upcoming_packet_index, _upcoming_packet_index - 1);
+						multi_ship_record_signal_update(objnum, to_local_stamp(_packets[_upcoming_packet_index].remote_missiontime), to_local_stamp(_packets[_upcoming_packet_index - 1].remote_missiontime), _upcoming_packet_index, _upcoming_packet_index - 1);
 					}
 				}
 			}
@@ -257,13 +281,84 @@ void interpolation_manager::replace_packet(int index, vec3d* pos, matrix* orient
 	}
 
 	// the hackiest part of the hack? Setting its frame. Let FSO think that it was basically brand new.
-	// it needs to handle it this way because otherwise another packet might get placed in front of it, 
+	// it needs to handle it this way because otherwise another packet might get placed in front of it,
 	// and we lose our intended effect of interpolating the simulation error away.
 	_packets[index].frame = _packets[index - 1].frame - 1;
 
-	_packets[index].remote_missiontime = Multi_Timing_Info.get_last_time();
+	_packets[index].synthetic = true;
+
+	// on the source's clock, like the real packets it is compared with
+	int replacement_time = Multi_Timing_Info.get_playback_last_time(_source_player_index);
+
+	// the bracket search needs timestamps descending with the index
+	if ((index + 1) < static_cast<int>(_packets.size())) {
+		replacement_time = MAX(replacement_time, _packets[index + 1].remote_missiontime);
+	}
+
+	_packets[index].remote_missiontime = replacement_time;
 
 	physics_populate_snapshot_manual(_packets[index].snapshot, *pos, *orient, pip->vel, pip->desired_vel, pip->rotvel, pip->desired_rotvel);
+}
+
+bool interpolation_manager::get_render_reference(int& frame, int& time_after_frame) const
+{
+	if (_packets.empty()) {
+		return false;
+	}
+
+	const int playback = Multi_Timing_Info.get_playback_time(_source_player_index);
+
+	// newest first, so the first real entry at or before the playback clock; synthetic frame numbers are made up
+	for (const auto& packet : _packets) {
+		if (packet.synthetic || (packet.remote_missiontime > playback)) {
+			continue;
+		}
+
+		frame = packet.frame;
+		time_after_frame = playback - packet.remote_missiontime;
+
+		return true;
+	}
+
+	return false;
+}
+
+bool interpolation_manager::history_reaches_playback() const
+{
+	const int playback = Multi_Timing_Info.get_playback_time(_source_player_index);
+
+	return std::any_of(_packets.begin(), _packets.end(), [playback](const auto& packet) {
+		return packet.remote_missiontime <= playback;
+	});
+}
+
+bool multi_interpolate_get_render_reference(int objnum, int& frame, int& time_after_frame)
+{
+	// find(), so an untracked object gets no entry
+	auto entry = Interp_info.find(objnum);
+
+	// a ship whose packets are all newer than the playback clock is drawn ahead of it, and the server
+	// may have no record of it that far back
+	if (entry == Interp_info.end() || !entry->second.history_reaches_playback()) {
+		return false;
+	}
+
+	// Every packet from one source counts the same frames, so name the newest frame at or before this
+	// moment from any object: one ship alone may update rarely, or hold no real packet that old.
+	bool found = false;
+
+	for (const auto& other : Interp_info) {
+		int other_frame, other_time;
+
+		if (other.second.get_source_player_index() == entry->second.get_source_player_index() &&
+			other.second.get_render_reference(other_frame, other_time) && (!found || other_time < time_after_frame)) {
+			frame = other_frame;
+			time_after_frame = other_time;
+			found = true;
+		}
+	}
+
+	return found;
 }
 
 // the contained vectors have been cleared during object shut down.

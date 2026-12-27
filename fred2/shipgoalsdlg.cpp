@@ -85,26 +85,28 @@ void ShipGoalsDlg::DoDataExchange(CDataExchange* pDX)
 	DDX_CBIndex(pDX, IDC_OBJECT9, m_object[8]);
 	DDX_CBIndex(pDX, IDC_OBJECT10, m_object[9]);
 
+	// when editing several ships, -1 stands for a mixed priority
+	const int min_priority = goalp ? 0 : -1;
 	DDX_Text(pDX, IDC_PRIORITY1, m_priority[0]);
-	DDV_MinMaxInt(pDX, m_priority[0], 0, MAX_EDITOR_GOAL_PRIORITY);
+	DDV_MinMaxInt(pDX, m_priority[0], min_priority, MAX_EDITOR_GOAL_PRIORITY);
 	DDX_Text(pDX, IDC_PRIORITY2, m_priority[1]);
-	DDV_MinMaxInt(pDX, m_priority[1], 0, MAX_EDITOR_GOAL_PRIORITY);
+	DDV_MinMaxInt(pDX, m_priority[1], min_priority, MAX_EDITOR_GOAL_PRIORITY);
 	DDX_Text(pDX, IDC_PRIORITY3, m_priority[2]);
-	DDV_MinMaxInt(pDX, m_priority[2], 0, MAX_EDITOR_GOAL_PRIORITY);
+	DDV_MinMaxInt(pDX, m_priority[2], min_priority, MAX_EDITOR_GOAL_PRIORITY);
 	DDX_Text(pDX, IDC_PRIORITY4, m_priority[3]);
-	DDV_MinMaxInt(pDX, m_priority[3], 0, MAX_EDITOR_GOAL_PRIORITY);
+	DDV_MinMaxInt(pDX, m_priority[3], min_priority, MAX_EDITOR_GOAL_PRIORITY);
 	DDX_Text(pDX, IDC_PRIORITY5, m_priority[4]);
-	DDV_MinMaxInt(pDX, m_priority[4], 0, MAX_EDITOR_GOAL_PRIORITY);
+	DDV_MinMaxInt(pDX, m_priority[4], min_priority, MAX_EDITOR_GOAL_PRIORITY);
 	DDX_Text(pDX, IDC_PRIORITY6, m_priority[5]);
-	DDV_MinMaxInt(pDX, m_priority[5], 0, MAX_EDITOR_GOAL_PRIORITY);
+	DDV_MinMaxInt(pDX, m_priority[5], min_priority, MAX_EDITOR_GOAL_PRIORITY);
 	DDX_Text(pDX, IDC_PRIORITY7, m_priority[6]);
-	DDV_MinMaxInt(pDX, m_priority[6], 0, MAX_EDITOR_GOAL_PRIORITY);
+	DDV_MinMaxInt(pDX, m_priority[6], min_priority, MAX_EDITOR_GOAL_PRIORITY);
 	DDX_Text(pDX, IDC_PRIORITY8, m_priority[7]);
-	DDV_MinMaxInt(pDX, m_priority[7], 0, MAX_EDITOR_GOAL_PRIORITY);
+	DDV_MinMaxInt(pDX, m_priority[7], min_priority, MAX_EDITOR_GOAL_PRIORITY);
 	DDX_Text(pDX, IDC_PRIORITY9, m_priority[8]);
-	DDV_MinMaxInt(pDX, m_priority[8], 0, MAX_EDITOR_GOAL_PRIORITY);
+	DDV_MinMaxInt(pDX, m_priority[8], min_priority, MAX_EDITOR_GOAL_PRIORITY);
 	DDX_Text(pDX, IDC_PRIORITY10, m_priority[9]);
-	DDV_MinMaxInt(pDX, m_priority[9], 0, MAX_EDITOR_GOAL_PRIORITY);
+	DDV_MinMaxInt(pDX, m_priority[9], min_priority, MAX_EDITOR_GOAL_PRIORITY);
 
 	DDX_CBIndex(pDX, IDC_SUBSYSTEM1, m_subsys[0]);
 	DDX_CBIndex(pDX, IDC_SUBSYSTEM2, m_subsys[1]);
@@ -485,6 +487,8 @@ void ShipGoalsDlg::initialize(ai_goal *goals, int ship)
 
 		m_behavior[item] = 0;
 		if (mode != AI_GOAL_NONE) {
+			// an order that isn't in the list is left blank and kept
+			m_behavior[item] = -1;
 			i = static_cast<int>(m_ai_goal_combo_data.size());
 			while (i-- > 0){
 				const auto &set = m_ai_goal_combo_data[i].second;
@@ -561,6 +565,8 @@ void ShipGoalsDlg::initialize(ai_goal *goals, int ship)
 				break;
 
 			default:
+				if (m_behavior[item] < 0)
+					continue;
 				Error(LOCATION, "Unhandled AI_GOAL_X #define %d in ship goals dialog box", mode);
 		}
 
@@ -966,6 +972,9 @@ void ShipGoalsDlg::update()
 
 			ptr = GET_NEXT(ptr);
 		}
+
+		// closing the window checks the priorities again
+		goalp = NULL;
 	}
 }
 
@@ -1003,13 +1012,11 @@ void ShipGoalsDlg::update_item(int item, int multi)
 
 	if (!multi || m_priority[item] >= 0)
 		goalp[item].priority = m_priority[item];
+	else if (goalp[item].priority < 0)
+		goalp[item].priority = 50;	// what the window shows for an empty slot
 
-	if (m_behavior[item] < 0) {
-		if (multi)
-			return;
-		else
-			m_behavior[item] = 0;
-	}
+	if (m_behavior[item] < 0)
+		return;
 
 	mode = get_first_mode_from_combo_box(item);
 	switch (mode) {
@@ -1029,6 +1036,15 @@ void ShipGoalsDlg::update_item(int item, int multi)
 			// return, but don't set the goal
 			return;
 
+		default:
+			break;
+	}
+
+	// each ship keeps its own order until one target is picked for all of them
+	if (multi && m_data[item] < 0)
+		return;
+
+	switch (mode) {
 		case AI_GOAL_WAYPOINTS:
 		case AI_GOAL_WAYPOINTS_ONCE:
 		case AI_GOAL_DISABLE_SHIP:
@@ -1046,6 +1062,9 @@ void ShipGoalsDlg::update_item(int item, int multi)
 			break;
 
 		case AI_GOAL_DESTROY_SUBSYSTEM:
+			if (multi && m_subsys[item] < 0)
+				return;
+
 			subsys = NULL;
 			if (!multi || (m_data[item] && (m_subsys[item] >= 0)))
 				subsys = (char *) m_subsys_box[item]->GetItemDataPtr(m_subsys[item]);
@@ -1198,14 +1217,17 @@ void ShipGoalsDlg::OnOK()
 {
 	int i;
 
-	UpdateData(TRUE);
+	if (!UpdateData(TRUE))
+		return;
 
 	for (i=0; i<ED_MAX_GOALS; i++) {
 		auto mode = get_first_mode_from_combo_box(i);
 		if ((mode != AI_GOAL_NONE) && (mode != AI_GOAL_SCHROEDINGER) && (mode != AI_GOAL_CHASE_ANY) && (mode != AI_GOAL_UNDOCK) && (mode != AI_GOAL_KEEP_SAFE_DISTANCE) && (mode != AI_GOAL_PLAY_DEAD) && (mode != AI_GOAL_PLAY_DEAD_PERSISTENT) && (mode != AI_GOAL_WARP) ) {
-			if (!m_object_box[i] -> GetCount())  // no valid objects?
-				m_behavior[i] = 0;
-			else
+			if (!m_object_box[i] -> GetCount()) {  // no valid objects?
+				if (goalp)
+					m_behavior[i] = 0;
+				m_data[i] = -1;
+			} else
 				m_data[i] = (int)m_object_box[i] -> GetItemData(m_object[i]);
 		}
 	}
@@ -1302,9 +1324,11 @@ void ShipGoalsDlg::set_object(int item)
 	if (m_behavior[item] > 0) {
 		auto mode = get_first_mode_from_combo_box(item);
 
-		if (!m_object_box[item] -> GetCount())
-			m_behavior[item] = m_data[item] = 0;
-		else
+		if (!m_object_box[item] -> GetCount()) {
+			if (goalp)
+				m_behavior[item] = 0;
+			m_data[item] = -1;
+		} else
 			m_data[item] = (int)m_object_box[item] -> GetItemData(m_object[item]);
 
 		if ((mode == AI_GOAL_DOCK) && (m_data[item] >= 0)) {

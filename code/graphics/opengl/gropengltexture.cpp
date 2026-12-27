@@ -921,6 +921,11 @@ int opengl_create_texture(int bitmap_handle, int bitmap_type, tcache_slot_opengl
 		bitmap_type = TCACHE_TYPE_COMPRESSED;
 	}
 
+	// only the first level of these is uploaded, so smaller sizes would be drawn from empty levels
+	if (bitmap_type == TCACHE_TYPE_AABITMAP) {
+		max_levels = 1;
+	}
+
 	// Create the texture array and bind it
 	glGenTextures(1, &tslot->texture_id);
 	tslot->texture_target = GL_TEXTURE_2D_ARRAY;

@@ -128,6 +128,15 @@ auto CockpitFovOption = options::OptionBuilder<float>("Graphics.CockpitFOV",
 					 .parser(parse_cockpit_fov_func)
 					 .finish();
 
+// An enforced value also beats what the player saved when the toggle re-applies it
+static float cockpit_fov_value()
+{
+	if (options::OptionsManager::instance()->isOptionEnforced(CockpitFovOption->getConfigKey())) {
+		return cockpit_fov_default;
+	}
+	return CockpitFovOption->getValue();
+}
+
 // coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
 auto CockpitFOVToggleOption = options::OptionBuilder<bool>("Graphics.CockpitFOVToggle",
 					 std::pair<const char*, int>{"Cockpit FOV Toggle", 1838},
@@ -139,7 +148,7 @@ auto CockpitFOVToggleOption = options::OptionBuilder<bool>("Graphics.CockpitFOVT
 					 // Doing it here makes the pair of options independent of the order the manager loads them in.
 					 .change_listener([](bool val, bool) {
 					      Use_cockpit_fov = val;
-					      COCKPIT_ZOOM_DEFAULT = val ? fov_t(CockpitFovOption->getValue()) : VIEWER_ZOOM_DEFAULT;
+					      COCKPIT_ZOOM_DEFAULT = val ? fov_t(cockpit_fov_value()) : VIEWER_ZOOM_DEFAULT;
 					      return true; // This option will always persist so we never return false
 					 })
 					 .level(options::ExpertLevel::Advanced)
