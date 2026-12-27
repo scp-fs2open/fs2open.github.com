@@ -36,8 +36,8 @@ class TIMESTAMP;
 #define OOC_SECONDARY_BANK_SHIFT	6
 #define OOC_SECONDARY_BANK_MASK		(3<<OOC_SECONDARY_BANK_SHIFT)
 
-// Cyborg17, Server will be tracking only the last 0.5-1.0 second of frames
-#define MAX_FRAMES_RECORDED		30
+// Half a second of ship history at the 120 fps cap, enough to cover MULTI_INTERP_BUFFER_MS plus a client's ping
+#define MAX_FRAMES_RECORDED		64
 #define PRIMARY_PACKET_CUTOFF			2000
 
 // one special value to help with multilock
