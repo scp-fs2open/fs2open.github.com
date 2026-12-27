@@ -1937,31 +1937,8 @@ void correct_marking()
 
 	ptr = GET_FIRST(&obj_used_list);
 	while (ptr != END_OF_LIST(&obj_used_list)) {
-		if (ptr->flags[Object::Object_Flags::Marked]) {
-			if (ptr->flags[Object::Object_Flags::Hidden])
-				unmark_object(OBJ_INDEX(ptr));
-
-			else switch (ptr->type) {
-				case OBJ_WAYPOINT:
-					if (!Show_waypoints)
-						unmark_object(OBJ_INDEX(ptr));
-					break;
-
-				case OBJ_START:
-					if (!Show_starts || !Show_ships)
-						unmark_object(OBJ_INDEX(ptr));
-					break;
-
-				case OBJ_SHIP:
-					if (!Show_ships)
-						unmark_object(OBJ_INDEX(ptr));
-
-					if (!Show_iff[Ships[ptr->instance].team])
-						unmark_object(OBJ_INDEX(ptr));
-
-					break;
-			}
-		}
+		if (ptr->flags[Object::Object_Flags::Marked] && !object_shown(ptr))
+			unmark_object(OBJ_INDEX(ptr));
 
 		ptr = GET_NEXT(ptr);
 	}
