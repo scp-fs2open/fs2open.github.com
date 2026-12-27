@@ -181,7 +181,7 @@ void CShipTexturesDlg::OnOK()
 		}
 		else
 		{
-			// show the new entries in the viewport, as for a prop
+			// show the new entries in the viewport
 			ship_apply_replacement_textures(&Ships[self_ship], Ships[self_ship].ship_info_index);
 		}
 	}	// skipped here if nothing modified

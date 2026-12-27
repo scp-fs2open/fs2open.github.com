@@ -295,18 +295,17 @@ bool ShipTextureReplacementDialogModel::apply()
 		// Update each affected ship's pmi so the viewport shows what the game will: the class's list, then the
 		// ship's own entries (subtype entries are saved as "<base>-<type>", which FindOriginalTexture matches), through the
 		// same function the game uses, so an entry naming the original texture cancels the class's here as well
-		auto apply_to_ship = [](int ship_index) {
-			ship_apply_replacement_textures(&Ships[ship_index], Ships[ship_index].ship_info_index);
-		};
-
 		if (!_multi) {
-			apply_to_ship(_editor->cur_ship);
+			auto& shipp = Ships[_editor->cur_ship];
+			ship_apply_replacement_textures(&shipp, shipp.ship_info_index);
 		} else {
 			object* objp = GET_FIRST(&obj_used_list);
 			while (objp != END_OF_LIST(&obj_used_list)) {
 				if (((objp->type == OBJ_SHIP) || (objp->type == OBJ_START)) &&
-					objp->flags[Object::Object_Flags::Marked])
-					apply_to_ship(get_ship_from_obj(objp));
+					objp->flags[Object::Object_Flags::Marked]) {
+					auto& shipp = Ships[get_ship_from_obj(objp)];
+					ship_apply_replacement_textures(&shipp, shipp.ship_info_index);
+				}
 				objp = GET_NEXT(objp);
 			}
 		}

@@ -1806,8 +1806,8 @@ extern void change_ship_type(int n, int ship_type, int by_sexp = 0);
  * @brief Rebuilds a ship's replacement textures from its class's list, then its own mission entries
  *
  * @details The own entries are ship::replacement_textures in the game and the ship's rows of
- *  Fred_texture_replacements in the editors. Like prop_apply_replacement_textures, it discards replacements set
- *  any other way (for example by the replace-texture sexp after arrival or the scripting API).
+ *  Fred_texture_replacements in the editors. It discards replacements set any other way (for
+ *  example by the replace-texture sexp after arrival or the scripting API).
  *
  * @param ship_class The class whose list applies; passed in because a class change rebuilds the model before it
  *  sets ship::ship_info_index

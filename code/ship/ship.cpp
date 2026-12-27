@@ -11147,9 +11147,6 @@ int ship_create(matrix* orient, vec3d* pos, int ship_type, const char* ship_name
 		strcpy_s(shipp->ship_name, ship_name);
 	}
 
-	// the class's replacement textures, as prop_create applies a prop's, so a ship made by a sexp, a script or an
-	// editor shows them too (needs the name, which the editors use to find a ship's own entries); a mission's ship
-	// gets its own entries applied on top in parse_create_object_sub()
 	ship_apply_replacement_textures(shipp, ship_type);
 
 	ship_set_default_weapons(shipp, sip);	//	Moved up here because ship_set requires that weapon info be valid.  MK, 4/28/98
@@ -11392,7 +11389,7 @@ static void ship_model_change(int n, int ship_type)
 
 	// Goober5000 - deal with texture replacement by re-applying the same code we used during parsing
 	// Lafiel - this now has to happen last, as the texture replacement stuff is stored in the pmi
-	// the new class's list, then the ship's own mission entries, which survive the class change as a prop's do
+	// the new class's list, then the ship's own mission entries, which survive the class change
 	ship_apply_replacement_textures(sp, ship_type);
 }
 
@@ -19119,7 +19116,7 @@ void ship_page_in()
 
 	// page in replacement textures - Goober5000
 	// from each ship's final instance, so textures of a class it left before paging (the red-alert class restore)
-	// are not loaded; props do the same
+	// are not loaded
 	for (i = 0; i < MAX_SHIPS; i++) {
 		if (Ships[i].objnum >= 0) {
 			modelinstance_page_in_replacement_textures(object_get_model_instance(&Objects[Ships[i].objnum]));

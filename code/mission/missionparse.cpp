@@ -2432,6 +2432,7 @@ int parse_create_object(p_object *pobjp, bool standalone_ship)
 
 void parse_bring_in_docked_wing(p_object *p_objp, int wingnum, int shipnum);
 void parse_copy_wing_ai_to_ship(wing *wingp, ai_info *aip);
+static void mission_hold_class_replacement_textures(int ship_class);
 
 /**
  * Given a stuffed p_object struct, create an object and fill in the necessary fields.
@@ -2463,6 +2464,9 @@ int parse_create_object_sub(p_object *p_objp, bool standalone_ship)
 
 	shipp = &Ships[shipnum];
 	sip = &Ship_info[shipp->ship_info_index];
+
+	// the class may have changed since the mission was parsed
+	mission_hold_class_replacement_textures(p_objp->ship_class);
 
 	// Goober5000 - make the parse object aware of what it was created as
 	p_objp->created_object = &Objects[objnum];
@@ -3351,7 +3355,7 @@ int parse_object(mission *pm, int  /*flag*/, p_object *p_objp)
 	Assert(p_objp->ship_max_hull_strength > 0.0f);	// Goober5000: div-0 check (not shield because we might not have one)
 	p_objp->max_shield_recharge = sip->max_shield_recharge;
 	// replacement_textures holds only the mission's own entries; the class's list is applied from Ship_info when the
-	// ship is made, as a prop's is, so a class swap before arrival uses the new class's list
+	// ship is made, so a class swap before arrival uses the new class's list
 
 	// Karajorma - See if there are any alternate classes specified for this ship. 
 	// The alt class can either be a variable or a ship class name
@@ -5485,20 +5489,31 @@ bool add_replacement_texture(SCP_vector<texture_replace> &replacements, const te
 static SCP_unordered_set<int> Held_texture_classes;
 static SCP_vector<int> Held_class_textures;
 
-// Loads the bitmaps for the replacement textures of a parse object and of its class.  The mission holds a reference to each
-// one, so that they stay loaded between ships that use them (e.g. the waves of a wing).
+// Loads the bitmaps for the replacement textures of a ship class whose model is loaded.  The mission holds a reference to
+// each one, so that they stay loaded between ships that use them (e.g. the waves of a wing).
+static void mission_hold_class_replacement_textures(int ship_class)
+{
+	const auto &si = Ship_info[ship_class];
+	if (si.replacement_textures.empty() || si.model_num < 0 || !Held_texture_classes.insert(ship_class).second)
+		return;
+
+	const auto pm = model_get(si.model_num);
+	for (const auto &tr : si.replacement_textures)
+	{
+		const bool used = std::any_of(pm->maps, pm->maps + pm->n_textures,
+			[&tr](const texture_map &map) { return map.FindOriginalTexture(tr.old_texture) >= 0; });
+		if (!used)
+			continue;
+
+		const int texture = model_load_replacement_texture(tr.new_texture);
+		if (texture >= 0)
+			Held_class_textures.push_back(texture);
+	}
+}
+
+// Loads the bitmaps for a parse object's own replacement textures, and holds a reference to each one for the same reason.
 static void mission_load_replacement_textures(p_object &p_obj)
 {
-	if (Held_texture_classes.insert(p_obj.ship_class).second)
-	{
-		for (const auto &tr : Ship_info[p_obj.ship_class].replacement_textures)
-		{
-			const int texture = model_load_replacement_texture(tr.new_texture);
-			if (texture >= 0)
-				Held_class_textures.push_back(texture);
-		}
-	}
-
 	for (auto &tr : p_obj.replacement_textures)
 	{
 		tr.new_texture_id = model_load_replacement_texture(tr.new_texture);
@@ -5587,6 +5602,7 @@ void post_process_ships_wings()
 		}
 
 		// also load any replacement textures
+		mission_hold_class_replacement_textures(p_obj.ship_class);
 		mission_load_replacement_textures(p_obj);
 
 		// account for FRED
@@ -7393,7 +7409,7 @@ void support_ship_info::reset()
 }
 
 // Releases the references to the replacement textures of every parse object and class (see
-// mission_load_replacement_textures()); ships created from those objects hold their own.
+// mission_hold_class_replacement_textures()); ships created from those objects hold their own.
 static void mission_release_replacement_textures()
 {
 	for (auto &p_obj : Parse_objects)

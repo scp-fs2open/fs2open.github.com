@@ -119,27 +119,46 @@ static TriStateBool model_get_cached_ui_render_instance(int model_num, int* mode
 	return created_new ? TriStateBool::TRUE_ : TriStateBool::FALSE_;
 }
 
-TriStateBool model_get_cached_ui_render_instance_for_class(model_render_params& render_info, int model_num, ship_info* sip, int* model_instance_out, size_t instance_data_hash)
+template <typename set_up_function>
+static TriStateBool model_get_cached_ui_render_instance_and_textures(model_render_params& render_info, int model_num, int* model_instance_out, size_t instance_data_hash, const set_up_function& set_up)
 {
-	// key the instance by ship class as well, since classes sharing a model may differ in replacement textures
-	if (sip != nullptr)
-		boost::hash_combine(instance_data_hash, static_cast<size_t>(sip - Ship_info.data()));
-
-	auto cache_result = model_get_cached_ui_render_instance(model_num, model_instance_out, instance_data_hash);
+	const auto cache_result = model_get_cached_ui_render_instance(model_num, model_instance_out, instance_data_hash);
 	if (cache_result == TriStateBool::UNKNOWN_)
 		return cache_result;
 
 	// only set up the instance when it was freshly created; the cached instance persists across frames, so re-running
 	// this every frame would re-apply initial animations on top of the already-animated pose
-	if (sip != nullptr && cache_result == TriStateBool::TRUE_)
-		model_set_up_techroom_instance(sip, *model_instance_out);
+	if (cache_result == TriStateBool::TRUE_)
+		set_up(*model_instance_out);
 
-	// the instance carries the ship class's replacement textures, if any; a bare model has none, and the caller may
-	// have set some of its own
-	if (sip != nullptr)
-		render_info.set_replacement_textures(model_get_instance(*model_instance_out)->texture_replace);
+	render_info.set_replacement_textures(model_get_instance(*model_instance_out)->texture_replace);
 
 	return cache_result;
+}
+
+TriStateBool model_get_cached_ui_render_instance_for_class(model_render_params& render_info, int model_num, ship_info* sip, int* model_instance_out, size_t instance_data_hash)
+{
+	// a bare model has no replacement textures, and the caller may have set some of its own
+	if (sip == nullptr)
+		return model_get_cached_ui_render_instance(model_num, model_instance_out, instance_data_hash);
+
+	// key the instance by ship class as well, since classes sharing a model may differ in replacement textures
+	boost::hash_combine(instance_data_hash, static_cast<size_t>(sip - Ship_info.data()));
+
+	return model_get_cached_ui_render_instance_and_textures(render_info, model_num, model_instance_out, instance_data_hash,
+		[sip](int model_instance) { model_set_up_techroom_instance(sip, model_instance); });
+}
+
+TriStateBool model_get_cached_ui_render_instance_for_class(model_render_params& render_info, int model_num, const prop_info* pip, int* model_instance_out)
+{
+	// the seed keeps a prop class's instance apart from a ship class's
+	size_t instance_data_hash = hash_fnv1a(SCP_string("prop"));
+	boost::hash_combine(instance_data_hash, static_cast<size_t>(pip - Prop_info.data()));
+
+	return model_get_cached_ui_render_instance_and_textures(render_info, model_num, model_instance_out, instance_data_hash,
+		[pip](int model_instance) {
+			modelinstance_apply_replacement_textures(model_get_instance(model_instance), pip->replacement_textures, {}, pip->name.c_str(), pip->name.c_str());
+		});
 }
 
 void model_process_cached_ui_render_instances()
@@ -3150,24 +3169,16 @@ int model_load_replacement_texture(const char* filename)
 }
 
 // so a missing replacement texture is logged once per mission, not once per ship or prop that names it
-static SCP_unordered_set<SCP_string> Missing_replacement_textures;
+static SCP_unordered_set<SCP_string, SCP_string_lcase_hash, SCP_string_lcase_equal_to> Missing_replacement_textures;
 
 void model_clear_missing_replacement_textures()
 {
 	Missing_replacement_textures.clear();
 }
 
-// texture names are case-insensitive, so "Tex" and "tex" are one missing texture
-static SCP_string missing_texture_key(const char* filename)
-{
-	SCP_string key = filename;
-	SCP_tolower(key);
-	return key;
-}
-
 void model_log_missing_replacement_texture(const texture_replace& tr, const char* class_name, const char* object_name)
 {
-	if (!Missing_replacement_textures.insert(missing_texture_key(tr.new_texture)).second) {
+	if (!Missing_replacement_textures.insert(tr.new_texture).second) {
 		return;
 	}
 
@@ -3193,7 +3204,7 @@ void modelinstance_apply_replacement_textures(polymodel_instance* pmi,
 	for (const auto* list : {&class_list, &own_list}) {
 		for (const auto& tr : *list) {
 			// a texture already found missing this mission is skipped without searching every file type again
-			if (Missing_replacement_textures.count(missing_texture_key(tr.new_texture)) > 0) {
+			if (Missing_replacement_textures.count(tr.new_texture) > 0) {
 				continue;
 			}
 
@@ -3383,19 +3394,7 @@ bool render_tech_model(tech_render_type model_type, int x1, int y1, int x2, int 
 			}
 		}
 	} else if (model_type == TECH_PROP && !Prop_info[class_idx].replacement_textures.empty()) {
-		// key the instance by prop class, since classes sharing a model may differ in replacement textures; the seed keeps
-		// it apart from a ship class's instance
-		const auto& pip = Prop_info[class_idx];
-		size_t class_hash = hash_fnv1a(SCP_string("prop"));
-		boost::hash_combine(class_hash, class_idx);
-
-		const auto cache_result = model_get_cached_ui_render_instance(model_num, &model_instance, class_hash);
-		if (cache_result == TriStateBool::TRUE_) {
-			modelinstance_apply_replacement_textures(model_get_instance(model_instance), pip.replacement_textures, {}, pip.name.c_str(), pip.name.c_str());
-		}
-		if (cache_result != TriStateBool::UNKNOWN_) {
-			render_info.set_replacement_textures(model_get_instance(model_instance)->texture_replace);
-		}
+		model_get_cached_ui_render_instance_for_class(render_info, model_num, &Prop_info[class_idx], &model_instance);
 	}
 
 	render_info.set_detail_level_lock(0);

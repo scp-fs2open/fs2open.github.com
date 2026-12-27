@@ -848,7 +848,6 @@ void LabManager::changeShipInternal() {
 	// This is normally set during mission parse
 	ship_objp->special_exp_damage = -1;
 
-	// ship_create applied the class's replacement textures
 	ship_page_in_textures(ship_objp->ship_info_index);
 
 	if (!ship_infop->default_team_name.empty())

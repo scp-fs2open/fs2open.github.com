@@ -236,7 +236,7 @@ void clone_ship_instance_data(int src_shipnum, int dest_shipnum)
 		}
 	}
 
-	// show the copied entries on the duplicate, as clone_prop_instance_data does for a prop
+	// show the copied entries on the duplicate
 	ship_apply_replacement_textures(dest, dest->ship_info_index);
 }
 
