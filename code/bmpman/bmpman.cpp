@@ -1810,6 +1810,9 @@ int bm_load_animation(const char *real_filename, int *nframes, int *fps, int *ke
 			entry->info.ani.eff.type = eff_type;
 			sprintf_safe(entry->info.ani.eff.filename, "%s_%.4d", clean_name, i);
 
+			// frames can differ in size, and only some formats fill this in
+			img_size = 0;
+
 			// bm_load_info() returns non-0 on failure
 			if (bm_load_info(eff_type, entry->info.ani.eff.filename,
 							 nullptr, &anim_width, &anim_height, &bpp, &c_type, &mm_lvl, &img_size)) {
@@ -2262,6 +2265,7 @@ void bm_lock_apng(int /*handle*/, bitmap_slot *bs, bitmap *bmp, int bpp, uint /*
 		return;
 	}
 
+	bool failed = false;
 	float cumulative_frame_delay = 0.0f;
 	for (int i = 0; i<nframes; i++) {
 		auto slot = bm_get_slot(first_frame + i);
@@ -2272,16 +2276,18 @@ void bm_lock_apng(int /*handle*/, bitmap_slot *bs, bitmap *bmp, int bpp, uint /*
 		bm_free_pixel_data(slot);
 
 		ubyte* data = static_cast<ubyte*>(bm_malloc(first_frame + i, be->mem_taken));
-		try {
-			// this is a reasonably expensive operation
-			// especially when run on all frames at once
-			// i.e. try to preload the apng before using it
-			the_apng->next_frame();
-		}
-		catch (const apng::ApngException& e) {
-			Warning(LOCATION, "Failed to get next apng frame: %s", e.what());
-			bm_release(first_frame);
-			return;
+		// after a bad frame, the rest repeat the last good one
+		if (!failed) {
+			try {
+				// this is a reasonably expensive operation
+				// especially when run on all frames at once
+				// i.e. try to preload the apng before using it
+				the_apng->next_frame();
+			}
+			catch (const apng::ApngException& e) {
+				Warning(LOCATION, "Failed to get next apng frame: %s", e.what());
+				failed = true;
+			}
 		}
 		memcpy(data, the_apng->frame.data.data(), be->mem_taken);
 

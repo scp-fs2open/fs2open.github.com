@@ -174,7 +174,7 @@ int Editor::create_wing()
 			return -1;
 		}
 
-		strcpy_s(Wings[wing].name, dlg->getModel()->getName().c_str());
+		SCP_truncate_copy(Wings[wing].name, dlg->getModel()->getName(), NAME_LENGTH - 4);
 
 		// if this name has a hash, create a default display name
 		if (get_pointer_to_first_hash_symbol(Wings[wing].name))

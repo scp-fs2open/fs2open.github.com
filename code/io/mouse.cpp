@@ -35,6 +35,8 @@ LOCAL int Mouse_y;
 
 LOCAL int Mouse_wheel_x;
 LOCAL int Mouse_wheel_y;
+LOCAL float Mouse_wheel_pending_x = 0.0f;
+LOCAL float Mouse_wheel_pending_y = 0.0f;
 
 SDL_Mutex* mouse_lock;
 
@@ -92,7 +94,7 @@ static auto UseMouseOption __UNUSED = options::OptionBuilder<bool>("Input.UseMou
                      .finish();
 
 const std::shared_ptr<scripting::Hook<>> OnMouseWheelHook = scripting::Hook<>::Factory(
-	"On Mouse Wheel", "Called when the mouse wheel is moved in any direction.",
+	"On Mouse Wheel", "Called when the mouse wheel has moved at least one whole step in any direction.",
 	{
 		{"MouseWheelY", "number", "Positive if moved up, negative if moved down."},
 		{"MouseWheelX", "number", "Positive if moved right, negative if moved left."},
@@ -318,6 +320,7 @@ void mouse_flush()
 	mouse_reset_deltas();
 	Mouse_dx = Mouse_dy = Mouse_dz = 0;
 	Mouse_wheel_x = Mouse_wheel_y = 0;
+	Mouse_wheel_pending_x = Mouse_wheel_pending_y = 0.0f;
 	SDL_LockMutex( mouse_lock );
 	mouse_left_pressed = 0;
 	mouse_right_pressed = 0;
@@ -666,17 +669,37 @@ void mouse_set_pos(int xpos, int ypos)
 	mouse_force_pos(i2fl(xpos), i2fl(ypos));
 }
 
+int mousewheel_take_steps(float& pending, float amount)
+{
+	// otherwise a scroll the other way would first have to cancel the leftover
+	if ((pending > 0.0f && amount < 0.0f) || (pending < 0.0f && amount > 0.0f)) {
+		pending = 0.0f;
+	}
+
+	pending += amount;
+	const int steps = fl2i(pending);
+	pending -= i2fl(steps);
+	return steps;
+}
+
 void mousewheel_motion(float x, float y, bool reversed) {
 	if (reversed) {
 		x = -x;
 		y = -y;
 	}
 
-	Mouse_wheel_x += fl2i(x);
-	Mouse_wheel_y += fl2i(y);
+	const int steps_x = mousewheel_take_steps(Mouse_wheel_pending_x, x);
+	const int steps_y = mousewheel_take_steps(Mouse_wheel_pending_y, y);
+
+	if (steps_x == 0 && steps_y == 0) {
+		return;
+	}
+
+	Mouse_wheel_x += steps_x;
+	Mouse_wheel_y += steps_y;
 	// Used for tracking the actual movement of the wheel, not just the current position
-	Mouse_wheel_dx += fl2i(x);
-	Mouse_wheel_dy += fl2i(y);
+	Mouse_wheel_dx += steps_x;
+	Mouse_wheel_dy += steps_y;
 
 	// These nested if's should take care of all edge cases.
 	// Since x and y's magnitudes can be larger than 1, it is possible to ignore the idle state
@@ -704,7 +727,7 @@ void mousewheel_motion(float x, float y, bool reversed) {
 		mouse_flags &= ~(MOUSE_WHEEL_RIGHT | MOUSE_WHEEL_LEFT);
 	}
 
-	OnMouseWheelHook->run(scripting::hook_param_list(scripting::hook_param("MouseWheelY", 'i', static_cast<int>(y)), scripting::hook_param("MouseWheelX", 'i', static_cast<int>(x))));
+	OnMouseWheelHook->run(scripting::hook_param_list(scripting::hook_param("MouseWheelY", 'i', steps_y), scripting::hook_param("MouseWheelX", 'i', steps_x)));
 }
 
 void mousewheel_decay(int btn) {
@@ -715,16 +738,16 @@ void mousewheel_decay(int btn) {
 		Mouse_wheel_y += 1;
 	}
 	if (btn & MOUSE_WHEEL_LEFT) {
-		Mouse_wheel_x -= 1;
-	}
-	if (btn & MOUSE_WHEEL_RIGHT) {
 		Mouse_wheel_x += 1;
 	}
+	if (btn & MOUSE_WHEEL_RIGHT) {
+		Mouse_wheel_x -= 1;
+	}
 
-	if (Mouse_wheel_x == 0) {
+	if (Mouse_wheel_y == 0) {
 		mouse_flags &= ~(MOUSE_WHEEL_UP | MOUSE_WHEEL_DOWN);
 	}
-	if (Mouse_wheel_y == 0) {
+	if (Mouse_wheel_x == 0) {
 		mouse_flags &= ~(MOUSE_WHEEL_RIGHT | MOUSE_WHEEL_LEFT);
 	}
 }
