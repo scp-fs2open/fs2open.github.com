@@ -211,6 +211,7 @@ namespace AI {
 									// d) a ship ordered to guard itself, or to guard a wing it leads (including one that becomes leader mid-mission), treats that goal as unachievable instead of holding it forever
 		Fix_autoaim,				// a) autoaim and auto convergence compute their lead from the firing ship rather than from the player's ship;
 									// b) the player autoaim FOV applies only to player ships, never to AI ones
+		Fix_stranded_rearm_queue,	// a ship waiting in a support ship's rearm queue is released when that queue entry is dropped, instead of waiting forever
 		Max_attackers_applies_to_ai,	// a) Max Player Attackers also limits attackers on AI ships, except big and huge ones, and implies Fix_max_attackers;
 										// b) the limit never evicts a ship whose goal attacks that target by name, since the goal would send it straight back;
 										// c) big and huge attackers take no slot, whether in the limiter's count or in the search for a target (nor do their turrets), and are never evicted;
