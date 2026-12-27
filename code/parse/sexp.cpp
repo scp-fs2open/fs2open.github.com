@@ -22104,6 +22104,10 @@ void sexp_replace_texture(int n, bool skybox)
 
 			if (ship_entry->status == ShipStatus::NOT_YET_PRESENT)
 			{
+				// a support ship on its way isn't in Parse_objects
+				if (!ship_entry->has_p_objp())
+					continue;
+
 				p_object* pobjp = ship_entry->p_objp();
 
 				texture_replace replace;

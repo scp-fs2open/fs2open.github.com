@@ -7416,6 +7416,8 @@ static void mission_release_replacement_textures()
 	for (auto &p_obj : Parse_objects)
 		mission_release_replacement_textures(p_obj);
 
+	mission_release_replacement_textures(Support_ship_pobj);
+
 	for (int texture : Held_class_textures)
 		bm_release_ref(texture);
 	Held_class_textures.clear();
@@ -9325,6 +9327,9 @@ void mission_bring_in_support_ship( object *requester_objp )
 	// this function is called.  I have to make some assumptions in the code about values for the parse
 	// object since I'm no longer working with a mission file.  These exceptions will be noted with
 	// comments
+
+	// a guard: the assignment would drop any texture references this still held, though nothing adds any today
+	mission_release_replacement_textures(Support_ship_pobj);
 
 	Support_ship_pobj = p_object();		// get a fresh p_object with default fields
 	Arriving_support_ship = &Support_ship_pobj;
