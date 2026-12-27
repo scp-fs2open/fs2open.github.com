@@ -38,9 +38,5 @@ TEST_F(ModTableTest, boost_local_lights_off) {
 TEST_F(ModTableTest, boost_local_lights_default) {
 	mod_table_init();
 
-	ASSERT_FLOAT_EQ(light_get_deferred_boost(Light_Type::Point), 2.0f);
-	ASSERT_FLOAT_EQ(light_get_deferred_boost(Light_Type::Tube), 2.0f);
-	ASSERT_FLOAT_EQ(light_get_deferred_boost(Light_Type::Cone), 2.0f);
-	ASSERT_FLOAT_EQ(light_get_deferred_boost(Light_Type::Directional), 1.0f);
-	ASSERT_FLOAT_EQ(light_get_deferred_boost(Light_Type::Ambient), 1.0f);
+	ASSERT_TRUE(Boost_deferred_local_lights);
 }

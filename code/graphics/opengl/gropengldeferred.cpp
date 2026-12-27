@@ -378,18 +378,9 @@ void gr_opengl_deferred_lighting_finish()
 					first_directional = false;
 				}
 
-				vec4 light_dir;
-				light_dir.xyzw.x = -l.vec.xyz.x;
-				light_dir.xyzw.y = -l.vec.xyz.y;
-				light_dir.xyzw.z = -l.vec.xyz.z;
-				light_dir.xyzw.w = 0.0f;
-				vec4 view_dir;
-
-				vm_vec_transform(&view_dir, &light_dir, &gr_view_matrix);
-
-				light_data->lightDir.xyz.x = view_dir.xyzw.x;
-				light_data->lightDir.xyz.y = view_dir.xyzw.y;
-				light_data->lightDir.xyz.z = view_dir.xyzw.z;
+				vec3d light_dir;
+				vm_vec_copy_scale(&light_dir, &l.vec, -1.0f);
+				vm_vec_transform(&light_data->lightDir, &light_dir, &gr_view_matrix, false);
 			}
 		}
 		for (auto& l : sphere_lights) {
@@ -399,11 +390,7 @@ void gr_opengl_deferred_lighting_finish()
 				light_data->dualCone = (l.flags & LF_DUAL_CONE) ? 1 : 0;
 				light_data->coneAngle = l.cone_angle;
 				light_data->coneInnerAngle = l.cone_inner_angle;
-				vec4 cone_dir;
-				cone_dir.xyzw = {l.vec2.xyz.x, l.vec2.xyz.y, l.vec2.xyz.z, 0.0f};
-				vec4 view_dir;
-				vm_vec_transform(&view_dir, &cone_dir, &gr_view_matrix);
-				light_data->coneDir = {{{view_dir.xyzw.x, view_dir.xyzw.y, view_dir.xyzw.z}}};
+				vm_vec_transform(&light_data->coneDir, &l.vec2, &gr_view_matrix, false);
 			}
 			float rad = (Lighting_mode == lighting_mode::COCKPIT)
 							? lp->cockpit_light_radius_modifier.handle(MAX(l.rada, l.radb))
@@ -505,6 +492,15 @@ void gr_opengl_deferred_lighting_finish()
 		GL_state.FrontFaceValue(gr_screen.rendering_to_texture != -1 ? GL_CW : GL_CCW);
 		GL_state.CullFaceValue(GL_BACK);
 
+		// Clamp the depth, so that a volume also lights geometry if its far faces are behind the far plane.
+#ifdef USE_OPENGL_ES
+		if (GLAD_GL_EXT_depth_clamp) {
+			glEnable(GL_DEPTH_CLAMP);
+		}
+#else
+		glEnable(GL_DEPTH_CLAMP);
+#endif
+
 		if (!sphere_lights.empty()) {
 			opengl_bind_vertex_layout(vertex_declare, deferred_light_sphere_vbo, deferred_light_sphere_ibo);
 		}
@@ -549,6 +545,14 @@ void gr_opengl_deferred_lighting_finish()
 
 			++element_index;
 		}
+
+#ifdef USE_OPENGL_ES
+		if (GLAD_GL_EXT_depth_clamp) {
+			glDisable(GL_DEPTH_CLAMP);
+		}
+#else
+		glDisable(GL_DEPTH_CLAMP);
+#endif
 		GL_state.CullFace(cull);
 	}
 
