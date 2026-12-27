@@ -291,11 +291,6 @@ bool VariableDialogModel::checkValidity()
 		}
 	}
 
-	// a variable can be put to use in another editor after it was deleted here
-	for (const auto& name : m_deleted_variables) {
-		error_message += variable_use_errors(name, "Variable \"" + name + "\" cannot be deleted");
-	}
-
 	if (m_variables.size() > MAX_SEXP_VARIABLES) {
 		error_message += "There are more than the maximum of 250 variables.\n";
 	}
