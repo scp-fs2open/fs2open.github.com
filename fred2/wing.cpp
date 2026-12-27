@@ -22,6 +22,7 @@
 
 #include "globalincs/linklist.h"
 #include "math/vecmat.h"
+#include "missioneditor/common.h"
 #include "object/object.h"
 #include "object/objectdock.h"
 #include "physics/physics.h"
@@ -172,7 +173,7 @@ int create_wing() {
 	if (wing < 0) {
 		// a wing that loses all its ships is deleted, so ask about that while nothing has changed yet
 		for (i = 0; i < MAX_WINGS; i++) {
-			if (query_whole_wing_marked(i) && check_wing_dependencies(i))
+			if (whole_wing_marked(i) && check_wing_dependencies(i))
 				return -1;
 		}
 
@@ -504,8 +505,6 @@ void disband_wing(int wing_num)
 	if (check_wing_dependencies(wing_num))
 		return;
 
-	delete_reinforcement(Wings[wing_num].name);
-
 	Ship_editor_dialog.bypass_errors = Wing_editor_dialog.bypass_errors = 1;
 	Ship_editor_dialog.update_data(0);
 	total = Wings[wing_num].wave_count;
@@ -519,23 +518,8 @@ void disband_wing(int wing_num)
 
 	Assert(!Wings[wing_num].wave_count);
 
-	Wings[wing_num].wave_count = 0;
-	Wings[wing_num].wing_squad_filename[0] = '\0';
-	Wings[wing_num].wing_insignia_texture = -1;
-
 	Ship_editor_dialog.initialize_data(1);
 	Ship_editor_dialog.bypass_errors = Wing_editor_dialog.bypass_errors = 0;
 
-	if (cur_wing == wing_num) {
-		set_cur_wing(cur_wing = -1);  // yes, one '=' is correct.
-	}
-
-	free_sexp2(Wings[wing_num].arrival_cue);
-	free_sexp2(Wings[wing_num].departure_cue);
-
-	Num_wings--;
-
-	update_custom_wing_indexes();
-
-	set_modified();
+	clear_deleted_wing(wing_num);
 }

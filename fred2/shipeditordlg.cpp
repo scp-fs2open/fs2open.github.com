@@ -624,7 +624,7 @@ void CShipEditorDlg::initialize_data(int full_update)
 
 							} else {
 								GetDlgItem(IDC_WING) -> SetWindowText(Wings[wing].name);
-								if (!query_whole_wing_marked(wing))
+								if (!whole_wing_marked(wing))
 									m_update_arrival = m_update_departure = 0;
 							}
 

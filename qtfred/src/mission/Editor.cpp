@@ -1049,11 +1049,18 @@ int Editor::common_object_delete(int obj) {
 			return r;
 		}
 
+		r = reference_handler(Ships[i].ship_name, sexp_ref_type::SHIP, obj);
+		if (r) {
+			return r;
+		}
+
 		if (Ships[i].wingnum >= 0) {
 			r = delete_ship_from_wing(i);
 			if (r) {
 				return r;
 			}
+		} else {
+			retire_ship_name(i);
 		}
 
 		Objects[obj].type = OBJ_SHIP;  // was allocated as a ship originally, so remove as such.
@@ -1129,9 +1136,9 @@ int Editor::common_object_delete(int obj) {
 			if (r) {
 				return r;
 			}
+		} else {
+			retire_ship_name(z);
 		}
-
-		delete_reinforcement(name);
 
 		// check if any ship is docked with this ship and break dock if so
 		while (object_is_docked(&Objects[obj])) {
@@ -1142,11 +1149,6 @@ int Editor::common_object_delete(int obj) {
 		// find the jump node while the object still exists; the defunct entry is removed below
 		jnp = std::find_if(Jump_nodes.begin(), Jump_nodes.end(),
 			[obj](const CJumpNode &jn) { return jn.GetSCPObjectNumber() == obj; });
-	}
-
-	// so that a new ship that gets this name doesn't take over its textures
-	if (Objects[obj].type == OBJ_SHIP) {
-		remove_texture_replacements(Ships[Objects[obj].instance].ship_name);
 	}
 
 	unmarkObject(obj);
@@ -1453,10 +1455,11 @@ int Editor::delete_ship_from_wing(int ship) {
 	return 0;
 }
 int Editor::invalidate_references(const char* name, sexp_ref_type type) {
-	char new_name[512];
+	char new_name[NAME_LENGTH];
 	int i;
 
-	sprintf(new_name, "<%s>", name);
+	// a name of nearly full length has no room for the brackets
+	snprintf(new_name, NAME_LENGTH, "<%.*s>", NAME_LENGTH - 3, name);
 	update_sexp_references(name, new_name);
 	::ai_remove_goal_references(type, name);
 	update_texture_replacements(name, new_name);
@@ -1607,8 +1610,6 @@ void Editor::disband_wing(int wing_num) {
 		return;
 	}
 
-	delete_reinforcement(Wings[wing_num].name);
-
 	total = Wings[wing_num].wave_count;
 	for (i = 0; i < total; i++) {
 		ptr = &Objects[wing_objects[wing_num][i]];
@@ -1621,22 +1622,7 @@ void Editor::disband_wing(int wing_num) {
 
 	Assert(!Wings[wing_num].wave_count);
 
-	Wings[wing_num].wave_count = 0;
-	Wings[wing_num].wing_squad_filename[0] = '\0';
-	Wings[wing_num].wing_insignia_texture = -1;
-
-	if (cur_wing == wing_num) {
-		set_cur_wing(cur_wing = -1);  // yes, one '=' is correct.
-	}
-
-	free_sexp2(Wings[wing_num].arrival_cue);
-	free_sexp2(Wings[wing_num].departure_cue);
-
-	Num_wings--;
-
-	update_custom_wing_indexes();
-
-	missionChanged();
+	clear_deleted_wing(wing_num);
 }
 void Editor::updateStartingWingLoadoutUseCounts() {
 	_loadout_usage.clear();

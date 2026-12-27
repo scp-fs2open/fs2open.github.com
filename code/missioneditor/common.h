@@ -84,6 +84,9 @@ bool set_single_player_start(int objnum);
 // against the entity currently being renamed.
 SCP_string check_name_conflict(const char *entity_type, const char *name, int exclude_ship = -1, int exclude_wing = -1, int exclude_waypoint_list = -1, int exclude_jump_node = -1);
 
+// Returns whether the wing has ships and all of them are marked
+bool whole_wing_marked(int wing_num);
+
 // Free the engine data that the editors keep for their whole session.  Call at shutdown, while the graphics
 // system is still up, since models own GPU buffers and cursors own bitmaps.
 void editor_free_engine_data();

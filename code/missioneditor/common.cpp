@@ -370,6 +370,18 @@ SCP_string check_name_conflict(const char *entity_type, const char *name, int ex
 	return "";	// no error
 }
 
+bool whole_wing_marked(int wing_num)
+{
+	const auto& w = Wings[wing_num];
+	for (int i = 0; i < w.wave_count; i++) {
+		if (!Objects[Ships[w.ship_index[i]].objnum].flags[Object::Object_Flags::Marked]) {
+			return false;
+		}
+	}
+
+	return w.wave_count > 0;
+}
+
 void editor_free_engine_data()
 {
 	// models, model instances, and collision trees; done before ship_close() because model_unload() walks Ship_info

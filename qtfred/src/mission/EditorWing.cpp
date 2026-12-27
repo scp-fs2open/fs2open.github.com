@@ -91,17 +91,6 @@ void Editor::set_cur_wing(int wing)
 	// TODO: Add notification for a changed selection
 }
 
-bool Editor::all_ships_marked(int wing_num) const
-{
-	for (int i = 0; i < Wings[wing_num].wave_count; i++) {
-		if (!Objects[wing_objects[wing_num][i]].flags[Object::Object_Flags::Marked]) {
-			return false;
-		}
-	}
-
-	return Wings[wing_num].wave_count > 0;
-}
-
 int Editor::create_wing()
 {
 	char msg[1024];
@@ -200,7 +189,7 @@ int Editor::create_wing()
 	if (wing < 0) {
 		// a wing that loses all its ships is deleted, so ask about that while nothing has changed yet
 		for (i = 0; i < MAX_WINGS; i++) {
-			if (all_ships_marked(i) && check_wing_dependencies(i)) {
+			if (whole_wing_marked(i) && check_wing_dependencies(i)) {
 				return -1;
 			}
 		}

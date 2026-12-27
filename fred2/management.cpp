@@ -156,6 +156,7 @@ int Ai_goal_list_size = sizeof(Ai_goal_list) / sizeof(ai_goal_list);
 // internal function prototypes
 void set_cur_indices(int obj);
 int common_object_delete(int obj);
+static void retire_ship_name(int ship);
 int create_waypoint(vec3d *pos, int waypoint_instance);
 int create_ship(matrix *orient, vec3d *pos, int ship_type);
 int query_ship_name_duplicate(int ship);
@@ -1295,10 +1296,16 @@ int common_object_delete(int obj)
 		if (r)
 			return r;
 
+		r = reference_handler(Ships[i].ship_name, sexp_ref_type::SHIP, obj);
+		if (r)
+			return r;
+
 		if (Ships[i].wingnum >= 0) {
 			r = delete_ship_from_wing(i);
 			if (r)
 				return r;
+		} else {
+			retire_ship_name(i);
 		}
 
 		Objects[obj].type = OBJ_SHIP;  // was allocated as a ship originally, so remove as such.
@@ -1371,9 +1378,9 @@ int common_object_delete(int obj)
 			r = delete_ship_from_wing(z);
 			if (r)
 				return r;
+		} else {
+			retire_ship_name(z);
 		}
-
-		delete_reinforcement(name);
 
 		// check if any ship is docked with this ship and break dock if so
 		while (object_is_docked(&Objects[obj])) {
@@ -1394,10 +1401,6 @@ int common_object_delete(int obj)
 		jnp = std::find_if(Jump_nodes.begin(), Jump_nodes.end(),
 			[obj](const CJumpNode &jn) { return jn.GetSCPObjectNumber() == obj; });
 	}
-
-	// so that a new ship that gets this name doesn't take over its textures
-	if (Objects[obj].type == OBJ_SHIP)
-		remove_texture_replacements(Ships[Objects[obj].instance].ship_name);
 
 	unmark_object(obj);
 
@@ -1902,9 +1905,10 @@ int rename_ship(int ship, const char *name, bool update_display_name)
 
 int invalidate_references(const char *name, sexp_ref_type type)
 {
-	char new_name[512];
+	char new_name[NAME_LENGTH];
 
-	sprintf(new_name, "<%s>", name);
+	// a name of nearly full length has no room for the brackets
+	snprintf(new_name, NAME_LENGTH, "<%.*s>", NAME_LENGTH - 3, name);
 	update_sexp_references(name, new_name);
 	ai_remove_goal_references(type, name);
 	update_texture_replacements(name, new_name);
@@ -2379,31 +2383,6 @@ const char *get_order_name(ai_goal_mode order)
 			return Ai_goal_list[i].name;
 
 	return "???";
-}
-
-// determine if all the ships in a given wing are all marked or not.
-int query_whole_wing_marked(int wing)
-{
-	int count = 0;
-	object *ptr;
-
-	if (!Wings[wing].wave_count)
-		return 0;
-
-	ptr = GET_FIRST(&obj_used_list);
-	while (ptr != END_OF_LIST(&obj_used_list)) {
-		if (ptr->flags[Object::Object_Flags::Marked])
-			if ((ptr->type == OBJ_SHIP) || (ptr->type == OBJ_START))
-				if (Ships[get_ship_from_obj(ptr)].wingnum == wing)
-					count++;
-
-		ptr = GET_NEXT(ptr);
-	}
-
-	if (count == Wings[wing].wave_count)
-		return 1;
-
-	return 0;
 }
 
 CJumpNode *jumpnode_get_by_name(const CString& name)
