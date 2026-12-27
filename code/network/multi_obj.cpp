@@ -103,7 +103,7 @@ struct rollback_unsimulated_shots {
 	matrix orient;			// the relative orientation from the non-homing packet.
 	bool secondary_shot;	// is this a dumbfire missile shot?
 	int secondary_bank;		// the bank the client fired it from, or -1 if the packet didn't say
-	bool dual_fire;			// did the client fire two missiles?
+	bool dual_fire;			// did the client fire two missiles, or the server's own setting if the packet didn't say
 };
 
 // our main struct for keeping track of all interpolation and oo packet info.

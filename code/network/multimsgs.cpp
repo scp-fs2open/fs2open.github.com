@@ -3084,7 +3084,8 @@ void send_secondary_fired_packet( ship *shipp, ushort starting_sig, tracking_inf
 		sinfo |= SFPF_ALLOW_SWARM;
 	}
 
-	if ( shipp->flags[Ship::Ship_Flags::Secondary_dual_fire] ){
+	// the last missile of a bank leaves alone even with dual fire on, and the other players' machines don't check ammo
+	if ( num_fired > 1 ){
 		sinfo |= SFPF_DUAL_FIRE;
 	}
 
@@ -3150,6 +3151,10 @@ void send_secondary_fired_packet( ship *shipp, ushort starting_sig, tracking_inf
 	// now build up the packet to send to the player who actually fired.
 	BUILD_HEADER( SECONDARY_FIRED_PLR );
 	ADD_USHORT(starting_sig);
+	// this one also sets the player's own dual fire setting, which a lone last missile must not turn off
+	if ( shipp->flags[Ship::Ship_Flags::Secondary_dual_fire] ){
+		sinfo |= SFPF_DUAL_FIRE;
+	}
 	ADD_DATA( sinfo );
 
 	// add the targeting information so that the player's weapons will always home on the correct

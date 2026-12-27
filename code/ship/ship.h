@@ -1862,7 +1862,8 @@ extern int ship_get_external_weapon_model_instance(ship_weapon *swp, int bank, i
 extern int ship_fire_secondary(object * objp, int allow_swarm = 0, bool rollback_shot = false, bool detonate_only = false );
 // Fires a dumbfire secondary on the server for a client that says it already fired one, whatever the server's cooldown.
 // bank is the bank the client fired from, or -1 to use the server's current one, and dual_fire says whether it fired two
-// missiles.  Neither changes the server's own bank or dual fire setting.  Returns the number of missiles fired.
+// missiles.  The server's own bank only changes if this shot empties it, and its dual fire setting never does.  Returns
+// the number of missiles fired.
 extern int ship_fire_secondary_from_packet(object* objp, bool rollback_shot, int bank, bool dual_fire);
 // true when the bank holds a secondary that isn't homing, swarm or corkscrew: the ones the server fires from fire packets
 extern bool ship_secondary_is_plain_dumbfire(const ship_weapon* swp, int bank);
