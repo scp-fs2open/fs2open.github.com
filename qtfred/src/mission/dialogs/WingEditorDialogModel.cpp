@@ -19,6 +19,13 @@ WingEditorDialogModel::WingEditorDialogModel(QObject* parent, EditorViewport* vi
 	connect(_editor, &Editor::missionChanged, this, &WingEditorDialogModel::onEditorMissionChanged);
 }
 
+// edits go straight into the wing, so each one changes the mission
+void WingEditorDialogModel::set_modified()
+{
+	AbstractDialogModel::set_modified();
+	_editor->missionChanged();
+}
+
 void WingEditorDialogModel::initializeData()
 {
 	reloadFromCurWing();
@@ -493,7 +500,6 @@ void WingEditorDialogModel::setWingDisplayName(const SCP_string& displayName)
 		w->flags.set(Ship::Wing_Flags::Has_display_name);
 	}
 	set_modified();
-	_editor->missionChanged();
 	modelChanged();
 }
 

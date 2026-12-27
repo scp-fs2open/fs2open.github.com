@@ -132,6 +132,7 @@ class WingEditorDialogModel : public AbstractDialogModel {
 	void onEditorMissionChanged(); // missionChanged
 
   private: // NOLINT(readability-redundant-access-specifiers)
+	void set_modified() override;
 	void initializeData();
 	void reloadFromCurWing();
 	void scheduleReloadFromCurWing();

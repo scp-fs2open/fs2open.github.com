@@ -263,7 +263,7 @@ static SCP_string variable_use_errors(const SCP_string& original_name, const SCP
 	}
 	if (SexpTreeActions::is_variable_used(original_name.c_str())) {
 		errors += prevented + " while SEXPs use it. If you have just removed it from one, press OK or close that editor first. "
-			"A SEXP you cut or copied also counts, until you copy another.\n";
+			"A SEXP you cut or copied also counts, until you cut or copy another.\n";
 	}
 	return errors;
 }
