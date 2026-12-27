@@ -1384,14 +1384,15 @@ int Editor::sexp_reference_handler(int  /*node*/, sexp_src /*source*/, int /*sou
 
 	return 2;
 }
-// Takes a ship's name away before the ship is deleted, so that nothing that belongs to the ship that gets the name next
-// is changed or deleted with it
+// Takes a ship's name away before the ship is deleted.  In a wing, the last ship takes over the deleted ship's name, and
+// nothing that belongs to that ship may be changed or deleted.
 void Editor::retire_ship_name(int ship) {
 	const SCP_string name = "<" + SCP_truncate_copy(Ships[ship].ship_name, NAME_LENGTH - 3) + ">";
 
 	remove_texture_replacements(Ships[ship].ship_name);
 	delete_reinforcement(Ships[ship].ship_name);
 	invalidate_references(Ships[ship].ship_name, sexp_ref_type::SHIP);
+	clear_anchor_paths(ship);
 	rename_ship(ship, name.c_str());
 }
 int Editor::delete_ship_from_wing(int ship) {
@@ -1487,6 +1488,7 @@ int Editor::rename_ship(int ship, const char* name, bool update_display_name) {
 	update_sexp_references(Ships[ship].ship_name, name);
 	ai_update_goal_references(sexp_ref_type::SHIP, Ships[ship].ship_name, name);
 	update_texture_replacements(Ships[ship].ship_name, name);
+	rename_asteroid_target(Ships[ship].ship_name, name);
 	int i = find_item_with_string(Reinforcements, &reinforcements::name, Ships[ship].ship_name);
 	if (i >= 0)
 		strcpy_s(Reinforcements[i].name, name);

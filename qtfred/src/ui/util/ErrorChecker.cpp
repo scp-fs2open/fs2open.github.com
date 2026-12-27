@@ -400,7 +400,7 @@ int ErrorChecker::checkShips() {
 				return -1;
 			}
 
-			if (Ships[i].arrival_location != ArrivalLocation::AT_LOCATION) {
+			if (Ships[i].wingnum < 0 && Ships[i].arrival_location != ArrivalLocation::AT_LOCATION) {
 				if (!Ships[i].arrival_anchor.isValid() || anchor_ship_was_deleted(Ships[i].arrival_anchor)) {
 					error("Ship \"%s\" requires a valid arrival target", Ships[i].ship_name);
 				} else if (Ships[i].arrival_location == ArrivalLocation::FROM_DOCK_BAY) {
@@ -411,7 +411,7 @@ int ErrorChecker::checkShips() {
 				}
 			}
 
-			if (Ships[i].departure_location != DepartureLocation::AT_LOCATION) {
+			if (Ships[i].wingnum < 0 && Ships[i].departure_location != DepartureLocation::AT_LOCATION) {
 				if (!Ships[i].departure_anchor.isValid() || anchor_ship_was_deleted(Ships[i].departure_anchor)) {
 					error("Ship \"%s\" requires a valid departure target", Ships[i].ship_name);
 				} else if (Ships[i].departure_location == DepartureLocation::TO_DOCK_BAY) {

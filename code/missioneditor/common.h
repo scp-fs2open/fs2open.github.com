@@ -57,6 +57,11 @@ int anchor_to_target(anchor_t anchor);
 // Whether the anchor is a ship that was deleted, which leaves its registry entry with a name in angle brackets
 bool anchor_ship_was_deleted(anchor_t anchor);
 
+// Clears the hangar paths of every ship and wing that arrives from or departs to this ship
+void clear_anchor_paths(int ship);
+
+void rename_asteroid_target(const char* old_name, const char* new_name);
+
 anchor_t target_to_anchor(int target);
 
 // Rebuild Starting_wings[], Squadron_wings[], TVT_wings[] from their parallel

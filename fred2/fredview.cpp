@@ -2813,7 +2813,7 @@ int CFREDView::global_error_check()
 				return -1;
 			}
 
-			if (Ships[i].arrival_location != ArrivalLocation::AT_LOCATION) {
+			if (Ships[i].wingnum < 0 && Ships[i].arrival_location != ArrivalLocation::AT_LOCATION) {
 				if (!Ships[i].arrival_anchor.isValid() || anchor_ship_was_deleted(Ships[i].arrival_anchor)){
 					if (error("Ship \"%s\" requires a valid arrival target", Ships[i].ship_name)){
 						return 1;
@@ -2826,7 +2826,7 @@ int CFREDView::global_error_check()
 				}
 			}
 
-			if (Ships[i].departure_location != DepartureLocation::AT_LOCATION) {
+			if (Ships[i].wingnum < 0 && Ships[i].departure_location != DepartureLocation::AT_LOCATION) {
 				if (!Ships[i].departure_anchor.isValid() || anchor_ship_was_deleted(Ships[i].departure_anchor)){
 					if (error("Ship \"%s\" requires a valid departure target", Ships[i].ship_name)){
 						return 1;

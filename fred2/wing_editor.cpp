@@ -1292,7 +1292,7 @@ void wing_editor::OnRestrictArrival()
 	}
 
 	box = (CComboBox *) GetDlgItem(IDC_ARRIVAL_TARGET);
-	if (box->GetCount() == 0)
+	if (box->GetCount() == 0 || m_arrival_target < 0)
 		return;
 
 	arrive_from_ship = (int)box->GetItemData(m_arrival_target);
@@ -1327,7 +1327,7 @@ void wing_editor::OnRestrictDeparture()
 	}
 
 	box = (CComboBox *) GetDlgItem(IDC_DEPARTURE_TARGET);
-	if (box->GetCount() == 0)
+	if (box->GetCount() == 0 || m_departure_target < 0)
 		return;
 
 	depart_to_ship = (int)box->GetItemData(m_departure_target);

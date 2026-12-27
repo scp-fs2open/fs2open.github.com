@@ -2,6 +2,7 @@
 #include "common.h"
 #include "ai/ai.h"
 #include "ai/aigoals.h"
+#include "asteroid/asteroid.h"
 #include "cmdline/cmdline.h"
 #include "controlconfig/controlsconfig.h"
 #include "globalincs/linklist.h"
@@ -92,6 +93,7 @@ void stuff_special_arrival_anchor_name(char* buf, int anchor_num, bool retail_fo
 // Ship and wing arrival and departure anchors should always be ship registry entry indexes, except for a very brief window during mission parsing.
 // But FRED and QtFRED dialogs use ship indexes instead.  So, rather than refactor all the dialogs, this converts between the two.  If an anchor
 // is a valid ship registry index, the equivalent ship index is returned; otherwise the special value (-1 or a flag) is returned instead.
+// An anchor to a deleted ship also gives -1.
 int anchor_to_target(anchor_t anchor)
 {
 	// another ship may have the deleted one's index by now
@@ -106,6 +108,31 @@ bool anchor_ship_was_deleted(anchor_t anchor)
 {
 	auto anchor_entry = ship_registry_get(anchor);
 	return anchor_entry && anchor_entry->name[0] == '<';
+}
+
+void clear_anchor_paths(int ship)
+{
+	const anchor_t anchor = target_to_anchor(ship);
+
+	auto clear_paths = [anchor](auto& user) {
+		if (user.arrival_anchor == anchor)
+			user.arrival_path_mask = 0;
+		if (user.departure_anchor == anchor)
+			user.departure_path_mask = 0;
+	};
+
+	for (auto* so : list_range(&Ship_obj_list))
+		clear_paths(Ships[Objects[so->objnum].instance]);
+	for (auto& w : Wings)
+		clear_paths(w);
+}
+
+void rename_asteroid_target(const char* old_name, const char* new_name)
+{
+	for (auto& target : Asteroid_field.target_names) {
+		if (stricmp(target.c_str(), old_name) == 0)
+			target = new_name;
+	}
 }
 
 // Ship and wing arrival and departure anchors should always be ship registry entry indexes, except for a very brief window during mission parsing.
