@@ -1953,7 +1953,7 @@ int texture_info::ResetTexture()
 
 	// drop the held reference once we are back on the original
 	if (held_texture >= 0 && texture == original_texture) {
-		bm_release_ref(held_texture);
+		bm_release_ref_deferred(held_texture);
 		held_texture = -1;
 	}
 
@@ -1969,7 +1969,7 @@ int texture_info::SetTexture(int n_tex, bool take_reference)
 		if (n_tex != -1)
 			bm_add_ref(n_tex);
 		if (held_texture >= 0)
-			bm_release_ref(held_texture);
+			bm_release_ref_deferred(held_texture);
 		held_texture = n_tex;
 	}
 
@@ -1997,7 +1997,7 @@ int texture_info::SetTexture(int n_tex, bool take_reference)
 }
 
 //********************-----CLASS: texture_map-----********************//
-int texture_map::FindTexture(int bm_handle)
+int texture_map::FindTexture(int bm_handle) const
 {
 	if(!bm_is_valid(bm_handle))
 		return -1;
@@ -2009,7 +2009,7 @@ int texture_map::FindTexture(int bm_handle)
 	}
 	return -1;
 }
-int texture_map::FindTexture(const char* fname)
+int texture_map::FindTexture(const char* fname) const
 {
 	if(fname == NULL || !strlen(fname))
 		return -1;
@@ -2021,6 +2021,21 @@ int texture_map::FindTexture(const char* fname)
 		if (!strextcmp(buf, fname)) {
 			return i;
 		}
+	}
+	return -1;
+}
+// matches the textures loaded from the model file, ignoring any later changes
+int texture_map::FindOriginalTexture(const char* fname) const
+{
+	if (fname == nullptr || !strlen(fname))
+		return -1;
+
+	char buf[NAME_LENGTH];
+	for (int i = 0; i < TM_NUM_TYPES; i++)
+	{
+		bm_get_filename(this->textures[i].GetOriginalTexture(), buf);
+		if (!strextcmp(buf, fname))
+			return i;
 	}
 	return -1;
 }
@@ -2066,9 +2081,11 @@ model_texture_replace::model_texture_replace()
 
 model_texture_replace::~model_texture_replace()
 {
+	// the array can be dropped mid-frame (a class change, or a script sharing another instance's array), after
+	// draws using its handles have been queued
 	for (int tex : m_handles)
 		if (tex >= 0)
-			bm_release_ref(tex);
+			bm_release_ref_deferred(tex);
 }
 
 static bool valid_replacement_index(int index)
