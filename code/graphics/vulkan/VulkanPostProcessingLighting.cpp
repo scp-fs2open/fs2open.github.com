@@ -596,16 +596,9 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoVie
 				ld->enable_shadows = 0;
 			}
 
-			vec4 light_dir;
-			light_dir.xyzw.x = -l.vec.xyz.x;
-			light_dir.xyzw.y = -l.vec.xyz.y;
-			light_dir.xyzw.z = -l.vec.xyz.z;
-			light_dir.xyzw.w = 0.0f;
-			vec4 view_dir;
-			vm_vec_transform(&view_dir, &light_dir, &gr_view_matrix);
-			ld->lightDir.xyz.x = view_dir.xyzw.x;
-			ld->lightDir.xyz.y = view_dir.xyzw.y;
-			ld->lightDir.xyz.z = view_dir.xyzw.z;
+			vec3d light_dir;
+			vm_vec_copy_scale(&light_dir, &l.vec, -1.0f);
+			vm_vec_transform(&ld->lightDir, &light_dir, &gr_view_matrix, false);
 			applyLightTest(*ld);
 			addRtLight(l, *ld);
 		}
@@ -678,11 +671,7 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoVie
 			ld->dualCone = (l.flags & LF_DUAL_CONE) ? 1 : 0;
 			ld->coneAngle = l.cone_angle;
 			ld->coneInnerAngle = l.cone_inner_angle;
-			vec4 cone_dir;
-			cone_dir.xyzw = {l.vec2.xyz.x, l.vec2.xyz.y, l.vec2.xyz.z, 0.0f};
-			vec4 view_dir;
-			vm_vec_transform(&view_dir, &cone_dir, &gr_view_matrix);
-			ld->coneDir = {{{view_dir.xyzw.x, view_dir.xyzw.y, view_dir.xyzw.z}}};
+			vm_vec_transform(&ld->coneDir, &l.vec2, &gr_view_matrix, false);
 		}
 		ld->enable_shadows = sphereLightShadowed[sphereIdx] ? 1 : 0;
 		float rad = (Lighting_mode == lighting_mode::COCKPIT)
@@ -782,8 +771,12 @@ void VulkanDeferredLighting::render(vk::CommandBuffer cmd, vk::ImageView ssaoVie
 	}
 
 	// Draw only the faces of a light volume that point away from the camera. Without this, a light adds two times if the
-	// camera is outside its volume. The camera transform is a mirror, so these are the front faces for Vulkan.
+	// camera is outside its volume. The camera transform is a mirror, so these are the front faces for Vulkan. Render
+	// targets use a flipped projection, which reverses the winding.
 	lightConfig.cullEnabled = true;
+	lightConfig.frontFaceCW = gr_screen.rendering_to_texture != -1;
+	// Clamp the depth, so that a volume also lights geometry if its far faces are behind the far plane.
+	lightConfig.depthClampEnabled = getRendererInstance()->isDepthClampSupported();
 	vk::Pipeline volumePipeline = pipelineMgr->getPipeline(lightConfig, volLayout);
 	if (!volumePipeline) {
 		return;
