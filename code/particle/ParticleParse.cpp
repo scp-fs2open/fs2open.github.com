@@ -81,6 +81,10 @@ namespace particle {
 					effect.m_rotation_type = ParticleEffect::RotationType::WORLD_ALIGNED;
 				} else if (!stricmp(buf, "OBJECT_ALIGNED") || !stricmp(buf, "OBJECT-ALIGNED") || !stricmp(buf, "OBJECT ALIGNED")) {
 					effect.m_rotation_type = ParticleEffect::RotationType::OBJECT_ALIGNED;
+				} else if (!stricmp(buf, "WORLD_AXIS_ALIGNED") || !stricmp(buf, "WORLD-AXIS-ALIGNED") || !stricmp(buf, "WORLD AXIS ALIGNED")) {
+					effect.m_rotation_type = ParticleEffect::RotationType::WORLD_AXIS_ALIGNED;
+				} else if (!stricmp(buf, "OBJECT_AXIS_ALIGNED") || !stricmp(buf, "OBJECT-AXIS-ALIGNED") || !stricmp(buf, "OBJECT AXIS ALIGNED")) {
+					effect.m_rotation_type = ParticleEffect::RotationType::OBJECT_AXIS_ALIGNED;
 				} else {
 					// in the future we may want to support additional types, or even a specific angle, but that is TBD
 					error_display(0, "Rotation Type %s not supported", buf);
@@ -94,6 +98,18 @@ namespace particle {
 
 				if (!effect.hasFixedOrientation()) {
 					error_display(0, "+Bitmap Orientation has no effect unless the particle is WORLD_ALIGNED or OBJECT_ALIGNED.");
+				}
+			}
+
+			if (optional_string("+Bitmap Axis:")) {
+				vec3d axis;
+				stuff_vec3d(&axis);
+
+				if (!vm_maybe_normalize(&effect.m_bitmap_axis, &axis)) {
+					error_display(0, "+Bitmap Axis must not be a zero vector. Using the default axis.");
+				}
+				if (!effect.hasFixedAxis()) {
+					error_display(0, "+Bitmap Axis has no effect unless the particle is WORLD_AXIS_ALIGNED or OBJECT_AXIS_ALIGNED.");
 				}
 			}
 		}

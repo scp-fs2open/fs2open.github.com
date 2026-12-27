@@ -409,9 +409,11 @@ auto ParticleEffect::processSourceInternal(float interp, const ParticleSource& s
 				break;
 			case RotationType::SCREEN_ALIGNED:
 			case RotationType::WORLD_ALIGNED:
+			case RotationType::WORLD_AXIS_ALIGNED:
 				info.use_angle = false;
 				break;
 			case RotationType::OBJECT_ALIGNED:
+			case RotationType::OBJECT_AXIS_ALIGNED:
 				info.use_angle = false;
 				info.orientation = hostOrientation;
 				break;

@@ -99,7 +99,7 @@ namespace particle
 		ParticleSubeffectHandle parent_effect;
 
 		vec3d	last_pos{};			// position before the last move, in the same frame as pos
-		matrix	orientation{};		// host orientation at spawn, in the same frame as pos; only set for object-aligned particles
+		matrix	orientation{};		// host orientation at spawn, in the same frame as pos; only set for particles aligned to their host
 	} particle;
 
 	/**

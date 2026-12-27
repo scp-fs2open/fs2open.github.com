@@ -403,9 +403,9 @@ namespace particle
 		const auto& source_effect = part->parent_effect.getParticleEffect();
 
 		// particles with length are always drawn along their velocity
-		const bool part_has_fixed_orient = source_effect.hasFixedOrientation() && !part_has_length;
+		const bool part_is_oriented = (source_effect.hasFixedOrientation() || source_effect.hasFixedAxis()) && !part_has_length;
 
-		if (!source_effect.m_renderAsDecal && !part_has_length && !part_has_fixed_orient && vm_vec_dot_to_point(&Eye_matrix.vec.fvec, &Eye_position, &p_pos) <= 0.0f)
+		if (!source_effect.m_renderAsDecal && !part_has_length && !part_is_oriented && vm_vec_dot_to_point(&Eye_matrix.vec.fvec, &Eye_position, &p_pos) <= 0.0f)
 		{
 			return false;
 		}
@@ -510,10 +510,27 @@ namespace particle
 
 		const vec3d motion = p_pos - part->attachment.local_last_pos_to_global(part->last_pos);
 
-		if (part_has_fixed_orient) {
-			matrix quad_orient = source_effect.m_bitmap_orientation;
-			if (source_effect.m_rotation_type == ParticleEffect::RotationType::OBJECT_ALIGNED)
-				quad_orient = quad_orient * part->orientation * part->attachment.get_frame().second;
+		if (part_is_oriented) {
+			matrix frame = vmd_identity_matrix;
+			if (source_effect.isAlignedToHost())
+				frame = part->orientation * part->attachment.get_frame().second;
+
+			matrix quad_orient;
+			if (source_effect.hasFixedAxis()) {
+				vm_vec_unrotate(&quad_orient.vec.uvec, &source_effect.m_bitmap_axis, &frame);
+
+				const vec3d from_eye = p_pos - Eye_position;
+				vm_vec_cross(&quad_orient.vec.rvec, &quad_orient.vec.uvec, &from_eye);
+
+				// looking straight along the axis, the quad is edge-on
+				if (!vm_maybe_normalize(&quad_orient.vec.rvec, &quad_orient.vec.rvec))
+					return false;
+
+				vm_vec_cross(&quad_orient.vec.fvec, &quad_orient.vec.rvec, &quad_orient.vec.uvec);
+			}
+			else {
+				quad_orient = source_effect.m_bitmap_orientation * frame;
+			}
 
 			// billboards extend this far from their center, so match them for the same radius
 			const float half_size = radius * 1.41421356f;
@@ -528,8 +545,11 @@ namespace particle
 			if (off_screen)
 				return false;
 
-			// not the volume path: soft particles would fade out against the surface they lie on
-			batching_add_polygon(actual_frame, &p_pos, &quad_orient, half_size, half_size, alpha, &motion);
+			// soft particles would fade out against a surface they lie on, so fixed orientations can't use the volume path
+			if (source_effect.hasFixedAxis())
+				batching_add_volume_polygon(actual_frame, &p_pos, &quad_orient, half_size, half_size, alpha, &motion);
+			else
+				batching_add_polygon(actual_frame, &p_pos, &quad_orient, half_size, half_size, alpha, &motion);
 			return true;
 		}
 
