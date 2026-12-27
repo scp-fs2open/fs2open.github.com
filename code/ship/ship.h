@@ -1048,7 +1048,7 @@ struct ship_registry_entry
 
 	ship_registry_entry(const char* _name);
 
-	inline bool has_p_objp() const { return pobj_num >= 0; }
+	inline bool has_p_objp() const { return p_objp_or_null() != nullptr; }
 	inline bool has_objp() const { return objnum >= 0; }
 	inline bool has_shipp() const { return shipnum >= 0; }
 

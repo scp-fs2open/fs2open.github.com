@@ -185,7 +185,7 @@ ship_registry_entry::ship_registry_entry(const char* _name)
 p_object* ship_registry_entry::p_objp() const
 {
 	Assertion(has_p_objp(), "ship_registry_entry::p_objp() was called on a ship entry that does not have a parse object");
-	return &Parse_objects[pobj_num];
+	return p_objp_or_null();
 }
 
 object* ship_registry_entry::objp() const
@@ -202,7 +202,14 @@ ship* ship_registry_entry::shipp() const
 
 p_object* ship_registry_entry::p_objp_or_null() const
 {
-	return (pobj_num < 0) ? nullptr : &Parse_objects[pobj_num];
+	if (pobj_num >= 0)
+		return &Parse_objects[pobj_num];
+
+	// a support ship on its way isn't in Parse_objects
+	if (status == ShipStatus::NOT_YET_PRESENT && Arriving_support_ship != nullptr && !stricmp(name, Arriving_support_ship->name))
+		return Arriving_support_ship;
+
+	return nullptr;
 }
 
 object* ship_registry_entry::objp_or_null() const
@@ -219,8 +226,8 @@ ship_info* ship_registry_entry::sip() const
 {
 	if (shipnum >= 0)
 		return &Ship_info[Ships[shipnum].ship_info_index];
-	else if (pobj_num >= 0)
-		return &Ship_info[Parse_objects[pobj_num].ship_class];
+	else if (has_p_objp())
+		return &Ship_info[p_objp()->ship_class];
 	else
 	{
 		Assertion(false, "A ship registry entry must have either a parse object or a ship!");
@@ -232,8 +239,8 @@ int ship_registry_entry::ship_class_index() const
 {
 	if (shipnum >= 0)
 		return Ships[shipnum].ship_info_index;
-	else if (pobj_num >= 0)
-		return Parse_objects[pobj_num].ship_class;
+	else if (has_p_objp())
+		return p_objp()->ship_class;
 	else
 	{
 		Assertion(false, "A ship registry entry must have either a parse object or a ship!");
