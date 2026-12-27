@@ -729,6 +729,11 @@ void nebl_process()
 		return;
 	}
 
+	// a bolt at full strength would stand out against a thinning nebula
+	if (neb2_is_fading()) {
+		return;
+	}
+
 	// don't process lightning bolts unless we're a few seconds in
 	if(f2fl(Missiontime) < 3.0f){
 		return;

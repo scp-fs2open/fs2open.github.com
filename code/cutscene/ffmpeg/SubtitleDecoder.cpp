@@ -92,8 +92,10 @@ void SubtitleDecoder::pushSubtitleFrame(AVPacket* packet, AVSubtitle* subtitle) 
 		
 		// We are not interested in any of the other information contained in the ASS line but we still need to figure
 		// out where our text starts
+		// FFmpeg older than 5.0 starts the line with "Dialogue:" and the times, which is one more field to skip
+		const int num_fields = (ass_text.compare(0, 9, "Dialogue:") == 0) ? 9 : 8;
 		auto comma_pos = ass_text.find(',');
-		for (auto i = 0; i < 8 && comma_pos != SCP_string::npos; ++i) {
+		for (auto i = 1; i < num_fields && comma_pos != SCP_string::npos; ++i) {
 			comma_pos = ass_text.find(',', comma_pos + 1);
 		}
 		Assertion(comma_pos != SCP_string::npos, "Received an ill-formed ASS line from FFmpeg! Text was '%s'.", subtitle_rect->ass);

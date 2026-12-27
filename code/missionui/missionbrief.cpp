@@ -1085,10 +1085,7 @@ void brief_render_closeup(int ship_class, float frametime)
 	//setup lights
 	common_setup_room_lights();
 
-	Glowpoint_use_depth_buffer = false;
-
-	model_clear_instance( Closeup_icon->modelnum );
-
+	Glowpoint_override = true;
 
 	// maybe switch off nebula rendering
     auto neb_restore = The_mission.flags[Mission::Mission_Flags::Fullneb];
@@ -1128,6 +1125,8 @@ void brief_render_closeup(int ship_class, float frametime)
 	gr_set_view_matrix(&Eye_position, &Eye_matrix);
 
 	model_render_immediate( &render_info, Closeup_icon->modelnum, Closeup_icon->model_instance_num, &Closeup_orient, &Closeup_pos );
+
+	Glowpoint_override = false;
 
     The_mission.flags.set(Mission::Mission_Flags::Fullneb, neb_restore);
 
@@ -1227,8 +1226,7 @@ void brief_render(float frametime, bool api_access)
 		// force-fit mission title if necessary
 		const size_t max_buf_len = 255;
 		char buf[max_buf_len + 1];
-		strncpy(buf, The_mission.name.c_str(), max_buf_len);
-		buf[max_buf_len] = '\0';
+		SCP_truncate_copy(buf, The_mission.name, max_buf_len);
 		const int max_coords_width = (Game_mode & GM_MULTIPLAYER) ? Title_coords_multi[gr_screen.res][2] : Title_coords[gr_screen.res][2];
 		w = font::force_fit_string(buf, max_buf_len, max_coords_width);
 

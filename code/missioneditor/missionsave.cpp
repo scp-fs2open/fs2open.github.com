@@ -2443,6 +2443,40 @@ int Fred_mission_save::save_messages()
 	return err;
 }
 
+// The old file moves aside first because Windows can't rename a file over an existing one
+static bool replace_mission_file(const char* savepath, const char* mission_path, bool keep_backup)
+{
+	SCP_string old_path = mission_path;
+	if (keep_backup) {
+		// drop extension
+		const auto ext_pos = old_path.rfind('.');
+		if (ext_pos != SCP_string::npos) {
+			old_path.erase(ext_pos);
+		}
+		old_path += ".bak";
+	} else {
+		old_path += ".saving";
+	}
+	const char* aside = old_path.c_str();
+
+#ifdef _WIN32
+	cf_attrib(mission_path, 0, FILE_ATTRIBUTE_READONLY, CF_TYPE_MISSIONS);
+	cf_attrib(aside, 0, FILE_ATTRIBUTE_READONLY, CF_TYPE_MISSIONS);
+#endif
+	cf_delete(aside, CF_TYPE_MISSIONS);
+	cf_rename(mission_path, aside, CF_TYPE_MISSIONS);
+
+	if (cf_rename(savepath, mission_path, CF_TYPE_MISSIONS) != CF_RENAME_SUCCESS) {
+		cf_rename(aside, mission_path, CF_TYPE_MISSIONS);
+		return false;
+	}
+
+	if (!keep_backup) {
+		cf_delete(aside, CF_TYPE_MISSIONS);
+	}
+	return true;
+}
+
 int Fred_mission_save::save_mission_file(const char* pathname)
 {
 	char savepath[MAX_PATH_LEN];
@@ -2474,25 +2508,8 @@ int Fred_mission_save::save_mission_file(const char* pathname)
 	save_mission_internal(savepath);
 
 	if (!err) {
-		if (save_config.create_bak_file) {
-			char backup_name[MAX_PATH_LEN];
-
-			strcpy_s(backup_name, pathname);
-
-			// drop extension
-			auto ext_ch = strrchr(backup_name, '.');
-			if (ext_ch != nullptr)
-				*ext_ch = 0;
-
-			strcat_s(backup_name, ".bak");
-#ifdef _WIN32
-			cf_attrib(pathname, 0, FILE_ATTRIBUTE_READONLY, CF_TYPE_MISSIONS);
-#endif
-			cf_delete(backup_name, CF_TYPE_MISSIONS);
-			cf_rename(pathname, backup_name, CF_TYPE_MISSIONS);
-			cf_rename(savepath, pathname, CF_TYPE_MISSIONS);
-		} else {
-			cf_rename(savepath, pathname, CF_TYPE_MISSIONS);
+		if (!replace_mission_file(savepath, pathname, save_config.create_bak_file)) {
+			err = -1;
 		}
 	}
 
@@ -2522,9 +2539,10 @@ int Fred_mission_save::save_template_file(const char* pathname)
 	save_mission_internal(savepath);
 
 	if (!err) {
-		// Templates don't get .bak backups; just overwrite directly
-		cf_delete(pathname, CF_TYPE_MISSIONS);
-		cf_rename(savepath, pathname, CF_TYPE_MISSIONS);
+		// Templates don't get .bak backups
+		if (!replace_mission_file(savepath, pathname, false)) {
+			err = -1;
+		}
 	}
 
 	return err;
@@ -3202,7 +3220,42 @@ int Fred_mission_save::save_mission_info()
 		fso_comment_pop();
 	}
 
+	// once either line is needed, list every layer so their order survives a reload
+	SCP_vector<SCP_string> extra_layers;
+	if (mission_needs_layer_lists()) {
+		for (const auto& layer_name : The_mission.fred_layers) {
+			if (!lcase_equal(layer_name, "Default")) {
+				extra_layers.push_back(layer_name);
+			}
+		}
+	}
+	save_layer_list("$Editor Layers:", extra_layers);
+	save_layer_list("$Hidden Editor Layers:", The_mission.fred_hidden_layers);
+
 	return err;
+}
+
+void Fred_mission_save::save_layer_list(const char* tag, const SCP_vector<SCP_string>& names)
+{
+	SCP_string comment = ";;FSO 26.3.0;; ";
+	comment += tag;
+	if (names.empty()) {
+		bypass_comment(comment.c_str());
+		return;
+	}
+
+	fso_comment_push(";;FSO 26.3.0;;");
+	if (optional_string_fred(tag)) {
+		parse_comments(2);
+		fout(" (");
+	} else {
+		fout_version("\n\n%s (", tag);
+	}
+	for (const auto& name : names) {
+		fout(" \"%s\"", name.c_str());
+	}
+	fout(" )");
+	fso_comment_pop();
 }
 
 void Fred_mission_save::save_mission_internal(const char* pathname)

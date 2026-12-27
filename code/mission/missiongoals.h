@@ -103,6 +103,8 @@ typedef struct mission_event {
 	int  result = 0;                                    // result of most recent evaluation of event
 	int  repeat_count = 1;                              // number of times to test this goal
 	int  trigger_count = 1;                             // number of times to allow this goal to trigger
+	int  original_repeat_count = 1;                     // repeat_count as parsed, restored by reset-event
+	int  original_trigger_count = 1;                    // trigger_count as parsed, restored by reset-event
 	int  interval = 1;                                  // interval (in seconds) at which an evaulation is repeated once true.
 	TIMESTAMP timestamp = TIMESTAMP::invalid();         // set at 'interval' seconds when we start to eval.
 	int  score = 0;                                     // score for this event
@@ -129,6 +131,13 @@ extern SCP_vector<mission_event> Mission_events;
 
 extern TIMESTAMP Mission_goal_timestamp;
 extern int Event_index;  // used by sexp code to tell what event it came from
+enum class EventAction {
+	None,
+	Reset,
+	Fail
+};
+// what the event at Event_index asked to do to itself, applied after its actions
+extern EventAction Event_pending_action;
 extern bool Log_event;
 extern bool Snapshot_all_events;
 
@@ -162,6 +171,9 @@ void mission_goal_validation_change( int goal_num, bool valid );
 // mark an event as directive special
 void mission_event_set_directive_special(int event);
 void mission_event_unset_directive_special(int event);
+
+void mission_event_fail(int event);
+void mission_event_reset(int event);
 
 // Cyborg - set the directive completion sound timestamp
 void mission_event_set_completion_sound_timestamp();

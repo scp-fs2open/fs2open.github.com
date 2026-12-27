@@ -203,6 +203,9 @@ void psnet_rel_close_socket(PSNET_SOCKET_RELIABLE socketid);
 // send data on the reliable socket
 int psnet_rel_send(PSNET_SOCKET_RELIABLE socket, ubyte *data, int length, int np_index = -1);
 
+// how many more packets the socket can hold before a send is dropped (0 if it is not connected)
+int psnet_rel_free_send_buffers(PSNET_SOCKET_RELIABLE socketid);
+
 // Return codes:
 // -1 socket not connected
 // 0 No packet ready to receive

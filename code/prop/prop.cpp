@@ -459,7 +459,7 @@ int prop_create(const matrix* orient, const vec3d* pos, int prop_type, const cha
 		// if generated name will be longer than allowable name, truncate the class section of the name by the overflow
 		int char_overflow = static_cast<int>(strlen(base_name) + strlen(suffix)) - (NAME_LENGTH - 1);
 		if (char_overflow > 0) {
-			propp->prop_name[strlen(base_name) - static_cast<size_t>(char_overflow)] = '\0';
+			SCP_truncate(propp->prop_name, strlen(base_name) - static_cast<size_t>(char_overflow));
 		}
 
 		// complete building the name by adding suffix number
@@ -727,7 +727,6 @@ void prop_render(object* obj, model_draw_list* scene)
 	auto pmi = model_get_instance(propp->model_instance_num);
 	auto pm = model_get(pmi->model_num);
 
-	model_clear_instance(pip->model_num);
 	model_instance_clear_arcs(pm, pmi);
 
 	uint64_t render_flags = MR_NORMAL;

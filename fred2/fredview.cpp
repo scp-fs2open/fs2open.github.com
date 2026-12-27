@@ -769,13 +769,7 @@ int drag_objects()
 			objp = GET_NEXT(objp);
 		}
 
-		objp = GET_FIRST(&obj_used_list);
-		while (objp != END_OF_LIST(&obj_used_list)) {
-			if (objp->flags[Object::Object_Flags::Marked])
-				object_moved(objp);
-
-			objp = GET_NEXT(objp);
-		}
+		marked_objects_moved(cur_object_index);
 	}
 
 	if (Briefing_dialog)
@@ -908,13 +902,7 @@ int drag_rotate_objects()
 		objp = GET_NEXT(objp);
 	}
 
-	objp = GET_FIRST(&obj_used_list);
-	while (objp != END_OF_LIST(&obj_used_list)) {
-		if (objp->flags[Object::Object_Flags::Marked])
-			object_moved(objp);
-
-		objp = GET_NEXT(objp);
-	}
+	marked_objects_moved(cur_object_index);
 
 	set_modified();
 	return rval;
@@ -976,6 +964,9 @@ void cancel_drag()
 				objp = GET_NEXT(objp);
 			}
 		}
+
+		// Put the docked partners back with the restored objects
+		marked_objects_moved(cur_object_index);
 	}
 
 	button_down = box_marking = 0;
@@ -1493,31 +1484,7 @@ void select_objects()
 
 	ptr = GET_FIRST(&obj_used_list);
 	while (ptr != END_OF_LIST(&obj_used_list)) {
-		valid = 1;
-		if (ptr->flags.any_of(Object::Object_Flags::Hidden, Object::Object_Flags::Locked_from_editing))
-			valid = 0;
-
-		Assert(ptr->type != OBJ_NONE);
-		switch (ptr->type) {
-			case OBJ_WAYPOINT:
-				if (!Show_waypoints)
-					valid = 0;
-				break;
-
-			case OBJ_START:
-				if (!Show_starts || !Show_ships)
-					valid = 0;
-				break;
-
-			case OBJ_SHIP:
-				if (!Show_ships)
-					valid = 0;
-
-				if (!Show_iff[Ships[ptr->instance].team])
-					valid = 0;
-
-				break;
-		}
+		valid = object_shown(ptr) && !ptr->flags[Object::Object_Flags::Locked_from_editing];
 
 		g3_rotate_vertex(&v, &ptr->pos);
 		if (!(v.codes & CC_BEHIND) && valid)
@@ -2312,16 +2279,16 @@ void view_universe(int just_marked)
 	vertex v;
 	object *ptr;
 
-	if (!get_object_bounds(just_marked != 0, &center, &radius))
+	if (!get_object_bounds(just_marked != 0, &center, &radius, object_shown))
 		return;
 
 	dist = std::max(radius, fl_sqrt(20.0f)) + 1.0f;
 	vm_vec_scale_add(&view_pos, &center, &view_orient.vec.fvec, -dist);
-	g3_set_view_matrix(&view_pos, &view_orient, 0.5f);
+	g3_set_view_matrix(&view_pos, &view_orient, EDITOR_DEFAULT_FOV);
 
 	ptr = GET_FIRST(&obj_used_list);
 	while (ptr != END_OF_LIST(&obj_used_list)) {
-		if (!just_marked || (ptr->flags[Object::Object_Flags::Marked])) {
+		if (just_marked ? ptr->flags[Object::Object_Flags::Marked] : object_shown(ptr)) {
 			g3_rotate_vertex(&v, &ptr->pos);
 			Assert(!(v.codes & CC_BEHIND));
 			if (g3_project_vertex(&v) & PF_OVERFLOW)
@@ -2330,7 +2297,7 @@ void view_universe(int just_marked)
 			while (v.codes & CC_OFF) {  // is point off screen?
 				dist += 5.0f;  // zoom out a little and check again.
 				vm_vec_scale_add(&view_pos, &center, &view_orient.vec.fvec, -dist);
-				g3_set_view_matrix(&view_pos, &view_orient, 0.5f);
+				g3_set_view_matrix(&view_pos, &view_orient, EDITOR_DEFAULT_FOV);
 				g3_rotate_vertex(&v, &ptr->pos);
 				if (g3_project_vertex(&v) & PF_OVERFLOW)
 					Int3();
@@ -2342,7 +2309,7 @@ void view_universe(int just_marked)
 
 	dist *= 1.1f;
 	vm_vec_scale_add(&view_pos, &center, &view_orient.vec.fvec, -dist);
-	g3_set_view_matrix(&view_pos, &view_orient, 0.5f);
+	g3_set_view_matrix(&view_pos, &view_orient, EDITOR_DEFAULT_FOV);
 	Update_window = 1;
 }
 
@@ -2541,6 +2508,11 @@ void CFREDView::OnEditorsEvents()
 		return;
 	}
 
+	show_event_editor();
+}
+
+void CFREDView::show_event_editor()
+{
 	if (!Event_editor_dlg) {
 		Event_editor_dlg = new event_editor;
 		Event_editor_dlg->Create(event_editor::IDD);
@@ -2562,6 +2534,11 @@ void CFREDView::OnEditorsMessage()
 		return;
 	}
 
+	show_message_editor();
+}
+
+void CFREDView::show_message_editor()
+{
 	if (!Message_editor_dlg) {
 		Message_editor_dlg = new CMessageEditorDlg;
 		Message_editor_dlg->Create(CMessageEditorDlg::IDD);
@@ -2583,6 +2560,11 @@ void CFREDView::place_background_bitmap(vec3d v)
 }
 
 void CFREDView::OnEditorsBgBitmaps()
+{
+	show_background_editor();
+}
+
+void CFREDView::show_background_editor()
 {
 	if (!Bg_bitmap_dialog) {
 		Bg_bitmap_dialog = new bg_bitmap_dlg;
@@ -4160,7 +4142,8 @@ void CFREDView::OnRunFreeSpace()
 	PROCESS_INFORMATION pi;
 	char *lpMsgBuf;
 
-	if (!FREDDoc_ptr->SaveModified())
+	// running does not replace the mission, so open editors keep their unapplied edits
+	if (!FREDDoc_ptr->CDocument::SaveModified())
 		return;
 
 	ZeroMemory(&si, sizeof(si));
@@ -4307,13 +4290,15 @@ void CFREDView::OnRevert()
 	if (!FREDDoc_ptr->SaveModified())
 		return;
 
+	const CString path = FREDDoc_ptr->GetPathName();
 	FREDDoc_ptr->DeleteContents();
-	FREDDoc_ptr->OnOpenDocument(NULL);
+	FREDDoc_ptr->OnOpenDocument(path);
 }
 
 void CFREDView::OnUpdateRevert(CCmdUI* pCmdUI) 
 {
-	pCmdUI->Enable(*Mission_filename);
+	// New clears only the path; a multi-file import or a failed load clears only the name
+	pCmdUI->Enable(*Mission_filename && !FREDDoc_ptr->GetPathName().IsEmpty());
 }
 
 BOOL CFREDView::OnSetCursor(CWnd* pWnd, UINT nHitTest, UINT message)
@@ -4409,6 +4394,11 @@ void CFREDView::OnUpdateEditUndo(CCmdUI* pCmdUI)
 
 void CFREDView::OnEditorsBriefing() 
 {
+	show_briefing_editor();
+}
+
+void CFREDView::show_briefing_editor()
+{
 	if (!Briefing_dialog) {
 		Briefing_dialog = new briefing_editor_dlg;
 		Briefing_dialog->create();
@@ -4420,6 +4410,11 @@ void CFREDView::OnEditorsBriefing()
 }
 
 void CFREDView::OnEditorsDebriefing() 
+{
+	show_debriefing_editor();
+}
+
+void CFREDView::show_debriefing_editor()
 {
 	if (!Debriefing_dialog) {
 		Debriefing_dialog = new debriefing_editor_dlg;
@@ -4493,7 +4488,8 @@ void CFREDView::OnGroup(UINT nID)
 	unmark_all();
 	objp = GET_FIRST(&obj_used_list);
 	while (objp != END_OF_LIST(&obj_used_list))	{
-		if (objp->type == OBJ_SHIP) {
+		// Like a click in the viewport, a group selection does not select the locked and hidden objects
+		if (objp->type == OBJ_SHIP && !objp->flags[Object::Object_Flags::Locked_from_editing] && object_shown(objp)) {
 			if (Ships[objp->instance].group & n)
 				mark_object(OBJ_INDEX(objp));
 		}
@@ -4589,9 +4585,50 @@ void CFREDView::OnControlObj()
 	Control_mode = (Control_mode + 1) % 2;
 }
 
+// Select the next or the previous object. With more than one marked object, only the current object changes.
+static void select_adjacent_object(bool forward)
+{
+	if (EMPTY(&obj_used_list))
+		return;
+
+	// Step through the circular object list, and jump over the list head
+	auto step = [forward](object* ptr) {
+		ptr = forward ? GET_NEXT(ptr) : GET_PREV(ptr);
+		if (ptr == END_OF_LIST(&obj_used_list))
+			ptr = forward ? GET_NEXT(ptr) : GET_PREV(ptr);
+		return ptr;
+	};
+
+	object* ptr;
+	if (query_valid_object())
+		ptr = step(&Objects[cur_object_index]);
+	else
+		ptr = forward ? GET_FIRST(&obj_used_list) : GET_LAST(&obj_used_list);
+
+	if (Marked > 1) {  // cycle through marked list
+		while (!(ptr->flags[Object::Object_Flags::Marked]))
+			ptr = step(ptr);
+
+		set_cur_object_index(OBJ_INDEX(ptr));
+		return;
+	}
+
+	// Skip the locked and hidden objects. Like a click in the viewport, this command does not select them.
+	const object* start = ptr;
+	while (ptr->flags[Object::Object_Flags::Locked_from_editing] || !object_shown(ptr)) {
+		ptr = step(ptr);
+		if (ptr == start)
+			return;  // all objects are locked or hidden
+	}
+
+	if (Marked)
+		unmark_object(cur_object_index);
+
+	mark_object(OBJ_INDEX(ptr));
+}
+
 void CFREDView::OnNextObj() 
 {	
-	object *ptr;
 
 	if (Bg_bitmap_dialog) {
 		if (Cur_bitmap == -1)
@@ -4613,39 +4650,11 @@ void CFREDView::OnNextObj()
 		return;
 	}
 
-	if (EMPTY(&obj_used_list))
-		return;
-
-	if (query_valid_object())	{
-		ptr = Objects[cur_object_index].next;
-		if (ptr == END_OF_LIST(&obj_used_list))
-			ptr = GET_NEXT(ptr);
-	
-	} else
-		ptr = GET_FIRST(&obj_used_list);
-
-	if (Marked > 1) {  // cycle through marked list
-		while (!(ptr->flags[Object::Object_Flags::Marked]))
-		{
-			ptr = GET_NEXT(ptr);
-			if (ptr == END_OF_LIST(&obj_used_list))
-				ptr = GET_NEXT(ptr);
-		}
-
-		set_cur_object_index(OBJ_INDEX(ptr));
-
-	} else {
-		if (Marked)
-			unmark_object(cur_object_index);
-
-		mark_object(OBJ_INDEX(ptr));
-	}
+	select_adjacent_object(true);
 }
 
 void CFREDView::OnPrevObj() 
 {
-	int arr[MAX_OBJECTS], i = 0, n = 0;
-	object *ptr;
 
 	if (Bg_bitmap_dialog) {
 		if (Cur_bitmap == -1)
@@ -4667,43 +4676,7 @@ void CFREDView::OnPrevObj()
 		return;
 	}
 
-	if (EMPTY(&obj_used_list))
-		return;
-
-	ptr = GET_FIRST(&obj_used_list);
-	while (ptr != END_OF_LIST(&obj_used_list)) {
-		if (cur_object_index == OBJ_INDEX(ptr))
-			i = n;
-
-		arr[n++] = OBJ_INDEX(ptr);
-		ptr = GET_NEXT(ptr);
-	}
-
-	Assert(n);
-	if (query_valid_object()) {
-		i--;
-		if (i < 0)
-			i = n - 1;
-	
-	} else
-		i = n - 1;
-
-	if (Marked > 1) {  // cycle through marked list
-		while (!(Objects[i].flags[Object::Object_Flags::Marked]))
-		{
-			i--;
-			if (i < 0)
-				i = n - 1;
-		}
-
-		set_cur_object_index(i);
-
-	} else {
-		if (Marked)
-			unmark_object(cur_object_index);
-
-		mark_object(i);
-	}
+	select_adjacent_object(false);
 }
 
 void CFREDView::OnEditDelete() 
@@ -4747,12 +4720,17 @@ void CFREDView::OnMarkWing()
 
 	if (wing != -1)
 	{
+		// Like a click in the viewport, this command does not select the locked ships
 		unmark_all();
 		for (i=0; i<Wings[wing].wave_count; i++)
-			mark_object(wing_objects[wing][i]);
+			if (!Objects[wing_objects[wing][i]].flags[Object::Object_Flags::Locked_from_editing])
+				mark_object(wing_objects[wing][i]);
 
+		// The leader is the current object. If it is locked, mark_object() made the first marked ship current.
 		Assert(Wings[wing].special_ship >= 0 && Wings[wing].special_ship < Wings[wing].wave_count);
-		set_cur_object_index(wing_objects[wing][Wings[wing].special_ship]);
+		const int leader = wing_objects[wing][Wings[wing].special_ship];
+		if (!Objects[leader].flags[Object::Object_Flags::Locked_from_editing])
+			set_cur_object_index(leader);
 	}
 }
 

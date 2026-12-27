@@ -3034,10 +3034,11 @@ int check_control(int id, int key)
 }
 
 /**
- * Inverts the given raw axis value according to the action type
+ * Inverts the given raw axis value according to the input type
  *
  * @param[in]       inv     True for invert, False for noram
- * @param[in]       type    Type of the axis value to invert, determines method of inversion
+ * @param[in]       type    Type of the input value (not of the action), determines method of inversion.  Mouse deltas
+ *                          are always CC_TYPE_AXIS_REL
  * @param[in,out]   val     raw axis value in, maybe inverted axis value out
  */
 template <typename T>
@@ -3094,7 +3095,24 @@ static bool button_bind_held(const CC_bind &bind)
 }
 
 /*!
- * Scales, and maybe inverts, the input axis values
+ * Scale applied to mouse deltas, in fix units per mouse count
+ */
+static float mouse_axis_scale()
+{
+	float scale = i2fl(Mouse_sensitivity) + 1.77f;
+	return scale * scale / 0.6f;
+}
+
+/*!
+ * Whether a binding on an axis control is a key or button rather than an axis
+ */
+static bool is_button_bind(const CC_bind &bind)
+{
+	return (bind.get_cid() == CID_KEYBOARD) || (bind.get_flags() & CCF_BUTTON);
+}
+
+/*!
+ * Scales, and maybe inverts, the input axis values of a relative action
  *
  * @param[in]   bind        The control's binding to check
  * @param[in]   action      index into axis_out of the action
@@ -3124,7 +3142,7 @@ void scale_invert(const CC_bind &bind,
 
 	// Only keys and BUTTON-flagged binds are buttons here: a flagless joystick bind on an axis control has always meant
 	// that axis
-	if ((cid == CID_KEYBOARD) || (bind.get_flags() & CCF_BUTTON)) {
+	if (is_button_bind(bind)) {
 		dx = (buttons_live && button_bind_held(bind)) ? F1_0 : 0;
 		maybe_invert(bind.is_inverted(), type, dx);
 		axis_out[action] += dx;
@@ -3135,15 +3153,15 @@ void scale_invert(const CC_bind &bind,
 		return;
 	}
 
-	factor = (float)Mouse_sensitivity + 1.77f;
-	factor = factor * factor / frame_time / 0.6f;
+	// mouse deltas become a rate, like the joystick's deflection
+	factor = mouse_axis_scale() / frame_time;
 
 	switch (cid) {
 	case CID_MOUSE:
 		if (!Use_mouse_to_fly) {
 			// Mouse is treated as mouse, get the axis values
 			mouse_dx = mouse_in[btn];
-			maybe_invert(bind.is_inverted(), type, mouse_dx);
+			maybe_invert(bind.is_inverted(), CC_TYPE_AXIS_REL, mouse_dx);
 			axis_out[action] += (int)(mouse_dx * factor);
 
 		} // else, Mouse is treated as joy, ignore and let CID_JOY0 case handle it on next call
@@ -3153,7 +3171,7 @@ void scale_invert(const CC_bind &bind,
 		if (Use_mouse_to_fly) {
 			// Mouse is treated as Joy0
 			mouse_dx = mouse_in[btn];
-			maybe_invert(bind.is_inverted(), type, mouse_dx);
+			maybe_invert(bind.is_inverted(), CC_TYPE_AXIS_REL, mouse_dx);
 			axis_out[action] += (int)(mouse_dx * factor);
 		}
 		FALLTHROUGH;
@@ -3161,19 +3179,7 @@ void scale_invert(const CC_bind &bind,
 	case CID_JOY1:
 	case CID_JOY2:
 	case CID_JOY3:
-		switch (type) {
-		case CC_TYPE_AXIS_ABS:
-			dx = joy_get_unscaled_reading(axis_in[cid][btn]);
-			break;
-
-		case CC_TYPE_AXIS_REL:
-		case CC_TYPE_AXIS_BTN_NEG:
-		case CC_TYPE_AXIS_BTN_POS:
-		default:
-			dx = joy_get_scaled_reading(axis_in[cid][btn]);
-			break;
-		}
-		
+		dx = joy_get_scaled_reading(axis_in[cid][btn]);
 		maybe_invert(bind.is_inverted(), type, dx);
 		axis_out[action] += dx;
 		break;
@@ -3184,10 +3190,202 @@ void scale_invert(const CC_bind &bind,
 	}
 }
 
-void control_get_axes_readings(int *axis_v, float frame_time)
+static abs_axis_state Abs_axis_state[Action::NUM_VALUES];
+static CCB Abs_axis_bindings[Action::NUM_VALUES];	// the bindings each state was last updated with
+
+void control_reset_axes()
 {
-	int axe[CID_JOY_MAX][JOY_NUM_AXES] = {{0}};
+	for (auto &state : Abs_axis_state)
+		state.reset();
+}
+
+/*!
+ * Feeds a joystick axis bound to an absolute action into the action's state
+ *
+ * @param[in]       bind                The control's binding to check
+ * @param[in]       source              0 for the first binding, 1 for the second
+ * @param[in]       joy_connected[]     Whether each joystick is connected
+ * @param[in]       axis_in[][]         Array of raw joystick axis values
+ * @param[in,out]   state               The action's state
+ */
+static void update_abs_axis_position(const CC_bind &bind,
+				int source,
+				const bool (&joy_connected)[CID_JOY_MAX],
+				const int (&axis_in)[CID_JOY_MAX][JOY_NUM_AXES],
+				abs_axis_state &state)
+{
+	const auto cid = bind.get_cid();
+	const auto btn = bind.get_btn();
+
+	if (is_button_bind(bind) || (btn < 0) || (btn >= JOY_NUM_AXES))
+		return;
+
+	switch (cid)
+	{
+		case CID_JOY0:
+		case CID_JOY1:
+		case CID_JOY2:
+		case CID_JOY3:
+		{
+			// a missing joystick reads as centered, which would look like a lever position
+			if (!joy_connected[cid])
+				break;
+
+			int pos = joy_get_unscaled_reading(axis_in[cid][btn]);
+			maybe_invert(bind.is_inverted(), CC_TYPE_AXIS_ABS, pos);
+			state.update_position(source, pos);
+			break;
+		}
+
+		default:
+			// All others, ignore
+			break;
+	}
+}
+
+/*!
+ * Feeds the mouse motion of a mouse axis bound to an absolute action into the action's state
+ *
+ * @param[in]       bind                The control's binding to check
+ * @param[in]       mouse_in[]          Mouse motion this frame, in fractional pixels
+ * @param[in,out]   state               The action's state
+ */
+static void update_abs_axis_delta(const CC_bind &bind, const float (&mouse_in)[JOY_NUM_AXES], abs_axis_state &state)
+{
+	const auto btn = bind.get_btn();
+
+	if (is_button_bind(bind) || (btn < 0) || (btn >= JOY_NUM_AXES))
+		return;
+
+	// Mouse is treated as Joy0 when flying with the mouse
+	if (bind.get_cid() != (Use_mouse_to_fly ? CID_JOY0 : CID_MOUSE))
+		return;
+
+	float mouse_dx = mouse_in[btn];
+	maybe_invert(bind.is_inverted(), CC_TYPE_AXIS_REL, mouse_dx);
+
+	if (mouse_dx != 0.0f)
+		state.update_delta(mouse_dx * mouse_axis_scale());
+}
+
+/*!
+ * Reads a key or button bound to an absolute action
+ *
+ * @param[in]       bind                The control's binding to check
+ * @param[in]       joy_connected[]     Whether each joystick is connected
+ * @param[in]       buttons_live        False while key and button bindings must be ignored (multiplayer chat entry)
+ * @param[out]      held                Whether the key or button is held
+ * @param[out]      pos                 The end of the axis it gives, from 0 to F1_0
+ *
+ * @return False if the binding isn't a key or button, or is a button on a missing joystick
+ */
+static bool read_abs_axis_button(const CC_bind &bind,
+				const bool (&joy_connected)[CID_JOY_MAX],
+				bool buttons_live,
+				bool &held,
+				int &pos)
+{
+	const auto cid = bind.get_cid();
+
+	if (!is_button_bind(bind))
+		return false;
+
+	if ((cid >= CID_JOY0) && (cid < CID_JOY_MAX) && !joy_connected[cid])
+		return false;
+
+	held = buttons_live && button_bind_held(bind);
+	pos = held ? F1_0 : 0;
+	maybe_invert(bind.is_inverted(), CC_TYPE_AXIS_ABS, pos);
+	return true;
+}
+
+/*!
+ * Reads an absolute action.  Joysticks and the mouse feed its abs_axis_state, and keys and buttons override it.
+ *
+ * @param[in]       bindings            The action's bindings
+ * @param[in]       update              Whether the inputs should change the action's state, or only report it
+ * @param[in]       joy_connected[]     Whether each joystick is connected
+ * @param[in]       axis_in[][]         Array of raw joystick axis values
+ * @param[in]       mouse_in[]          Mouse motion this frame, in fractional pixels
+ * @param[in]       buttons_live        False while key and button bindings must be ignored (multiplayer chat entry)
+ * @param[in,out]   state               The action's state
+ * @param[in,out]   last_bindings       The bindings the state was last updated with
+ *
+ * @return The action's value, from 0 to F1_0
+ */
+static int read_abs_axis(const CCB &bindings,
+				bool update,
+				const bool (&joy_connected)[CID_JOY_MAX],
+				const int (&axis_in)[CID_JOY_MAX][JOY_NUM_AXES],
+				const float (&mouse_in)[JOY_NUM_AXES],
+				bool buttons_live,
+				abs_axis_state &state,
+				CCB &last_bindings)
+{
+	const CC_bind *binds[abs_axis_state::NUM_POSITION_SOURCES] = {&bindings.first, &bindings.second};
+
+	// A held key or button gives its end of the axis.  A released one gives way to the other inputs, unless none of
+	// them has set the value yet.
+	bool button_held = false;
+	bool button_found = false;
+	int held_pos = 0;
+	int released_pos = 0;
+
+	for (const auto bind : binds)
+	{
+		bool held = false;
+		int pos = 0;
+
+		if (!read_abs_axis_button(*bind, joy_connected, buttons_live, held, pos))
+			continue;
+
+		if (held)
+		{
+			if (!button_held)
+			{
+				button_held = true;
+				held_pos = pos;
+			}
+		}
+		else if (!button_found)
+		{
+			button_found = true;
+			released_pos = pos;
+		}
+	}
+
+	if (update)
+	{
+		// A rebound or inverted lever reports a new position without having moved
+		if (last_bindings != bindings)
+		{
+			state.clear_anchors();
+			last_bindings = bindings;
+		}
+
+		// The mouse nudges from the released key's end that is showing, but a lever's first reading still takes control
+		if (button_found && !state.value_set)
+			state.value = released_pos;
+
+		// Positions go first, or mouse motion in the same frame would keep a lever's first reading from taking control
+		for (int source = 0; source < abs_axis_state::NUM_POSITION_SOURCES; ++source)
+			update_abs_axis_position(*binds[source], source, joy_connected, axis_in, state);
+
+		for (const auto bind : binds)
+			update_abs_axis_delta(*bind, mouse_in, state);
+	}
+
+	if (button_held)
+		return held_pos;
+
+	return (button_found && !state.value_set) ? released_pos : state.value;
+}
+
+void control_get_axes_readings(int *axis_v, float frame_time, bool update_abs_axes)
+{
+	int axes[CID_JOY_MAX][JOY_NUM_AXES] = {{0}};
 	float mouse_axes[JOY_NUM_AXES] = {0.0f};
+	bool joy_connected[CID_JOY_MAX];
 
 	Assert(axis_v != nullptr);
 
@@ -3198,7 +3396,7 @@ void control_get_axes_readings(int *axis_v, float frame_time)
 
 	// Read raw sticks.
 	for (short j = CID_JOY0; j < CID_JOY_MAX; ++j) {
-		joystick_read_raw_axis(j, JOY_NUM_AXES, axe[j]);
+		joy_connected[j] = joystick_read_raw_axis(j, JOY_NUM_AXES, axes[j]) != 0;
 	}
 
 	// Read raw mouse
@@ -3213,14 +3411,20 @@ void control_get_axes_readings(int *axis_v, float frame_time)
 
 		// Assume actions are all axis actions, no need to check
 		// Assumes all axes are uniquely bound to an action
-		// Process first
-		if (!item.first.empty()) {
-			scale_invert(item.first, action, item.type, frame_time, axe, mouse_axes, axis_v, buttons_live);
-		}
+		if (item.type == CC_TYPE_AXIS_ABS) {
+			axis_v[action] = read_abs_axis(item, update_abs_axes, joy_connected, axes, mouse_axes, buttons_live,
+				Abs_axis_state[action], Abs_axis_bindings[action]);
 
-		// Process second.
-		if (!item.second.empty()) {
-			scale_invert(item.second, action, item.type, frame_time, axe, mouse_axes, axis_v, buttons_live);
+		} else {
+			// Process first
+			if (!item.first.empty()) {
+				scale_invert(item.first, action, item.type, frame_time, axes, mouse_axes, axis_v, buttons_live);
+			}
+
+			// Process second.
+			if (!item.second.empty()) {
+				scale_invert(item.second, action, item.type, frame_time, axes, mouse_axes, axis_v, buttons_live);
+			}
 		}
 
 		//Call Lua hooks

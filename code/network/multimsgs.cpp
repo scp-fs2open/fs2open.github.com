@@ -10,6 +10,7 @@
 
 
 
+#include <algorithm>
 #include <climits>
 
 #include "globalincs/pstypes.h"
@@ -27,6 +28,8 @@
 #include "mission/missiongoals.h"
 #include "mission/missionlog.h"
 #include "mission/missionmessage.h"
+#include "mission/missiontraining.h"
+#include "mod_table/mod_table.h"
 #include "network/stand_gui.h"
 #include "gamesnd/gamesnd.h"
 #include "ship/shiphit.h"
@@ -1260,7 +1263,11 @@ void send_accept_player_data( net_player *npp, int is_ingame )
 
 		// add his object's net sig
 		if ( is_ingame ) {
-			ADD_USHORT( Objects[Net_players[i].m_player->objnum].net_signature );
+			// a dead player's freed slot keeps the signature the respawned ship will reuse until the slot is reused, so
+			// only a player with no object at all sends 0
+			const int player_objnum = Net_players[i].m_player->objnum;
+			const ushort player_sig = (player_objnum >= 0) ? Objects[player_objnum].net_signature : 0;
+			ADD_USHORT( player_sig );
 		}
 
 		if ( (packet_size + PLAYER_DATA_SLOP) > MAX_PACKET_SIZE ) {
@@ -2504,16 +2511,26 @@ void process_netplayer_update_packet( ubyte *data, header *hinfo )
 	}
 }
 
+ushort multi_reserve_debris_signatures(const object* objp)
+{
+	ushort debris_signature = 0;
+	const polymodel* pm = model_get(Ship_info[Ships[objp->instance].ship_info_index].model_num);
+	if (pm != nullptr) {
+		debris_signature = multi_get_next_network_signature(MULTI_SIG_DEBRIS);
+		multi_set_network_signature(static_cast<ushort>(debris_signature + pm->num_debris_objects), MULTI_SIG_DEBRIS);
+		Ships[objp->instance].debris_net_sig = debris_signature;
+	}
+	return debris_signature;
+}
+
 #define EXTRA_DEATH_VAPORIZED		(1<<0)
 #define EXTRA_DEATH_WASHED			(1<<1)
 // send a packet indicating a ship has been killed
 void send_ship_kill_packet( const object *objp, const object *other_objp, float percent_killed, int self_destruct )
 {
-	int packet_size, model;
+	int packet_size;
 	ubyte data[MAX_PACKET_SIZE], was_player, extra_death_info, vaporized;
-	ushort debris_signature;
 	ubyte sd;
-	polymodel * pm;
 
 	// only sendable from the master
 	Assert ( Net_player->flags & NETINFO_FLAG_AM_MASTER );
@@ -2531,14 +2548,7 @@ void send_ship_kill_packet( const object *objp, const object *other_objp, float 
 	}
 
 	// find out the next network signature that will be used for the debris pieces.
-	model = Ship_info[Ships[objp->instance].ship_info_index].model_num;
-	pm = model_get(model);
-	debris_signature = 0;
-	if ( pm && !vaporized ) {
-		debris_signature = multi_get_next_network_signature( MULTI_SIG_DEBRIS );
-		multi_set_network_signature( (ushort)(debris_signature + pm->num_debris_objects), MULTI_SIG_DEBRIS );
-		Ships[objp->instance].debris_net_sig = debris_signature;
-	}
+	const ushort debris_signature = vaporized ? 0 : multi_reserve_debris_signatures(objp);
 
 	BUILD_HEADER(SHIP_KILL);
 	ADD_USHORT(objp->net_signature);
@@ -2812,8 +2822,129 @@ void process_ship_create_packet( ubyte *data, header *hinfo )
 	}
 }
 
+bool ship_is_leaving(const ship* shipp)
+{
+	Assertion(shipp != nullptr, "only a ship can be leaving");
+
+	return Objects[shipp->objnum].flags[Object::Object_Flags::Should_be_dead] || shipp->flags[Ship::Ship_Flags::Dying];
+}
+
+void add_wing_membership(ubyte* data, int& packet_size, const wing* wingp)
+{
+	Assertion(wingp != nullptr, "a wing's members can't be sent without the wing");
+
+	ushort sigs[MAX_SHIPS_PER_WING];
+	ubyte count = 0;
+	ushort leader = 0;
+
+	// dying ships are left out, so the leader is the one ship_wing_cleanup will move special_ship to once they go
+	int leader_pos = wingp->special_ship;
+
+	for (int i = wingp->current_count - 1; i >= 0; i--) {
+		if (ship_is_leaving(&Ships[wingp->ship_index[i]]) && leader_pos > 0 && leader_pos >= i) {
+			leader_pos--;
+		}
+	}
+
+	for (int i = 0; i < wingp->current_count; i++) {
+		const ship* shipp = &Ships[wingp->ship_index[i]];
+		if (ship_is_leaving(shipp)) {
+			continue;
+		}
+
+		sigs[count] = Objects[shipp->objnum].net_signature;
+
+		if (count == leader_pos) {
+			leader = sigs[count];
+		}
+
+		count++;
+	}
+
+	ADD_DATA(count);
+
+	for (int i = 0; i < count; i++) {
+		ADD_USHORT(sigs[i]);
+	}
+
+	ADD_USHORT(leader);
+}
+
+bool get_wing_membership(ubyte* data, int& offset, int bytes_available, wing_membership& members)
+{
+	ubyte count;
+	if (offset + static_cast<int>(sizeof(count)) > bytes_available) {
+		return false;
+	}
+
+	GET_DATA(count);
+
+	if (count > MAX_SHIPS_PER_WING || offset + (count + 1) * static_cast<int>(sizeof(ushort)) > bytes_available) {
+		return false;
+	}
+
+	members.count = count;
+
+	for (int i = 0; i < count; i++) {
+		GET_USHORT(members.sigs[i]);
+	}
+
+	GET_USHORT(members.leader);
+	return true;
+}
+
+void set_wing_membership(wing* wingp, const wing_membership& members)
+{
+	Assertion(wingp != nullptr, "a wing's members can't be set without the wing");
+
+	const int wingnum = WING_INDEX(wingp);
+	int count = 0;
+	int leader = 0;
+	int old_ships[MAX_SHIPS_PER_WING];
+	std::copy(std::begin(wingp->ship_index), std::end(wingp->ship_index), std::begin(old_ships));
+
+	for (int i = 0; i < members.count; i++) {
+		object* const objp = multi_get_network_object(members.sigs[i]);
+		if (objp == nullptr || objp->type != OBJ_SHIP || Ships[objp->instance].wingnum != wingnum) {
+			continue;
+		}
+
+		if (ship_is_leaving(&Ships[objp->instance])) {
+			continue;
+		}
+
+		if (std::find(wingp->ship_index, wingp->ship_index + count, objp->instance) != wingp->ship_index + count) {
+			continue;
+		}
+
+		if (members.sigs[i] == members.leader) {
+			leader = count;
+		}
+
+		wingp->ship_index[count++] = objp->instance;
+	}
+
+	for (int i = count; i < MAX_SHIPS_PER_WING; i++) {
+		wingp->ship_index[i] = -1;
+	}
+
+	for (int shipnum : old_ships) {
+		const bool kept = std::find(wingp->ship_index, wingp->ship_index + count, shipnum) != wingp->ship_index + count;
+		if (shipnum >= 0 && !kept) {
+			nprintf(("Network", "Dropping %s from wing %s\n", Ships[shipnum].ship_name, wingp->name));
+		}
+	}
+
+	wingp->current_count = count;
+	wingp->special_ship = leader;
+
+	if (count > 0) {
+		wingp->special_ship_ship_info_index = Ships[wingp->ship_index[leader]].ship_info_index;
+	}
+}
+
 // send a packet indicating a wing of ships should be created
-void send_wing_create_packet( wing *wingp, int num_to_create, int pre_create_count )
+void send_wing_create_packet( wing *wingp, int num_created, int num_requested, int skipped_positions, int pre_create_count, int pre_create_skipped )
 {
 	int packet_size, index, ship_instance;
 	ubyte data[MAX_PACKET_SIZE];
@@ -2823,19 +2954,24 @@ void send_wing_create_packet( wing *wingp, int num_to_create, int pre_create_cou
 	// for creating wing -- we just send the index into the wing array of this wing.
 	// all players load the same mission, and so their array's should all match. We also
 	// need to send the signature of the first ship that was created.  We can find this by
-	// looking num_to_create places back in the ship_index field in the wing structure.
+	// looking num_created places back in the ship_index field in the wing structure.
 
 	index = WING_INDEX(wingp);
-	ship_instance = wingp->ship_index[wingp->current_count - num_to_create];
+	ship_instance = wingp->ship_index[wingp->current_count - num_created];
 	signature = Objects[Ships[ship_instance].objnum].net_signature;
 
 	BUILD_HEADER( WING_CREATE );
 	ADD_INT(index);
-	ADD_INT(num_to_create);
+	// clients skip the ships named in skipped_positions, so they need the count before the skips
+	ADD_INT(num_requested);
 	ADD_USHORT(signature);		
 	ADD_INT(pre_create_count);
 	val = wingp->current_wave - 1;
 	ADD_INT(val);
+	ADD_INT(pre_create_skipped);
+	static_assert(MAX_SHIPS_PER_WING < 32, "skipped_positions has one bit for each ship in a wing");
+	ADD_INT(skipped_positions);
+	add_wing_membership(data, packet_size, wingp);
 	
 	multi_io_send_to_all_reliable(data, packet_size);	
 }
@@ -2845,7 +2981,7 @@ void process_wing_create_packet( ubyte *data, header *hinfo )
 {
 	int offset, index, num_to_create;
 	ushort signature;
-	int total_arrived_count, current_wave;
+	int total_arrived_count, current_wave, red_alert_skipped_ships, skipped_positions;
 
 	offset = HEADER_LENGTH;
 	GET_INT(index);
@@ -2853,12 +2989,32 @@ void process_wing_create_packet( ubyte *data, header *hinfo )
 	GET_USHORT(signature);	
 	GET_INT(total_arrived_count);
 	GET_INT(current_wave);
+	GET_INT(red_alert_skipped_ships);
+	GET_INT(skipped_positions);
+	wing_membership members;
+	const bool members_ok = get_wing_membership(data, offset, hinfo->bytes_available, members);
 
 	PACKET_SET_SIZE();
+
+	if (!members_ok) {
+		nprintf(("Network", "Bad member list in the wing create packet\n"));
+		hinfo->bytes_processed = 10000;
+		return;
+	}
+
+	const int sender = find_player_index(hinfo->id);
+	if (MULTIPLAYER_MASTER || sender < 0 || !(Net_players[sender].flags & NETINFO_FLAG_AM_MASTER)) {
+		nprintf(("Network", "Ignoring a wing create packet that did not come from the server\n"));
+		return;
+	}
 
 	// do a sanity check on the wing to be sure that we are actually working on a valid wing
 	if ( (index < 0) || (index >= Num_wings) || (Wings[index].num_waves == -1) ) {
 		nprintf(("Network", "Invalid index %d for wing create packet\n", index));
+		return;
+	}
+	if (skipped_positions < 0 || skipped_positions >= (1 << MAX_SHIPS_PER_WING)) {
+		nprintf(("Network", "Invalid skipped positions %d for wing %s\n", skipped_positions, Wings[index].name));
 		return;
 	}
 	if ( (num_to_create <= 0) || (num_to_create > Wings[index].wave_count) ) {
@@ -2866,17 +3022,30 @@ void process_wing_create_packet( ubyte *data, header *hinfo )
 		return;
 	}
 
+	// the server is creating this wave, so clear a local Gone mark and cannot-arrive marks on the wing's ships
+	Wings[index].flags.remove(Ship::Wing_Flags::Gone);
+
+	for (auto& p_obj : Parse_objects) {
+		if (p_obj.wingnum == index) {
+			p_obj.flags.remove(Mission::Parse_Object_Flags::SF_Cannot_arrive);
+		}
+	}
+
+	// keep only the ships the server still has in the wing, so the new wave has room
+	set_wing_membership(&Wings[index], members);
+
 	// bash some info
-	Wings[index].current_count = 0;
 	Wings[index].total_arrived_count = total_arrived_count;
 	Wings[index].current_wave = current_wave;
+	Wings[index].red_alert_skipped_ships = red_alert_skipped_ships;
 
 	// set the network signature that was passed.  The client should create ships in the same order
 	// as the server -- so all ships should get the same sigs as assigned by the server.  We also
 	// need to set some timestamps and cues correctly to be sure that these things get created on
 	// the clients correctly
 	multi_set_network_signature( signature, MULTI_SIG_SHIP );
-	parse_wing_create_ships( &Wings[index], num_to_create, true );
+	parse_wing_create_ships( &Wings[index], num_to_create, true, false, -1, skipped_positions );
+	set_wing_membership(&Wings[index], members);
 }
 
 // packet indicating a ship is departing
@@ -3485,14 +3654,29 @@ void process_turret_fired_packet( ubyte *data, header *hinfo )
 }
 
 // send a mission log item packet
-void send_mission_log_packet( log_entry* entry )
+int send_mission_log_packet(log_entry* entry, bool catch_up, net_player* pl)
 {
 	int packet_size;
 	ubyte data[MAX_PACKET_SIZE];
 	ubyte type;
+	ubyte log_flags = catch_up ? LOG_UPDATE_CATCH_UP : 0;
 	int sindex;
+	auto primary_team = static_cast<short>(entry->primary_team);
+	auto secondary_team = static_cast<short>(entry->secondary_team);
 
 	Assert ( MULTIPLAYER_MASTER );
+
+	// a display name travels only when it differs from the name, cut to what a string field can carry
+	SCP_string pname_display = SCP_truncate_copy(entry->pname_display, LOG_DISPLAY_NAME_LENGTH - 1);
+	SCP_string sname_display = SCP_truncate_copy(entry->sname_display, LOG_DISPLAY_NAME_LENGTH - 1);
+
+	if (pname_display != entry->pname) {
+		log_flags |= LOG_UPDATE_PDISPLAY;
+	}
+
+	if (sname_display != entry->sname) {
+		log_flags |= LOG_UPDATE_SDISPLAY;
+	}
 
 	// get the data from the log
 	type = (ubyte)entry->type;			// do the type casting thing to save on packet space
@@ -3500,38 +3684,76 @@ void send_mission_log_packet( log_entry* entry )
 
 	BUILD_HEADER(MISSION_LOG_ENTRY);
 	ADD_DATA(type);
+	ADD_DATA(log_flags);
 	ADD_INT(entry->flags);
 	ADD_INT(sindex);
 	ADD_INT(entry->timestamp); // NOTE: this is a long so careful with swapping in 64-bit platforms - taylor
+	ADD_INT(entry->timer_padding);
+	ADD_SHORT(primary_team);
+	ADD_SHORT(secondary_team);
 	ADD_STRING(entry->pname);
 	ADD_STRING(entry->sname);
 
-	// broadcast the packet to all players	
-	multi_io_send_to_all_reliable(data, packet_size);
+	if (log_flags & LOG_UPDATE_PDISPLAY) {
+		ADD_STRING(pname_display.c_str());
+	}
+
+	if (log_flags & LOG_UPDATE_SDISPLAY) {
+		ADD_STRING(sname_display.c_str());
+	}
+
+	if (pl == nullptr) {
+		multi_io_send_to_all_reliable(data, packet_size);
+	} else {
+		multi_io_send_reliable(pl, data, packet_size);
+	}
+
+	return packet_size;
 }
 
 // process a mission log item packet
 void process_mission_log_packet( ubyte *data, header *hinfo )
 {
-	int offset, flags;
-	int sindex;
-	ubyte type;
+	int offset;
+	ubyte type, log_flags;
+	short primary_team, secondary_team;
 	char pname[NAME_LENGTH], sname[NAME_LENGTH];
-	fix timestamp;
+	char pname_display[LOG_DISPLAY_NAME_LENGTH], sname_display[LOG_DISPLAY_NAME_LENGTH];
+	log_entry entry;
 
 	Assert ( MULTIPLAYER_CLIENT );
 
 	offset = HEADER_LENGTH;
 	GET_DATA(type);
-	GET_INT(flags);
-	GET_INT(sindex);
-	GET_INT(timestamp); // NOTE: this is a long so careful with swapping in 64-bit platforms - taylor
+	GET_DATA(log_flags);
+	GET_INT(entry.flags);
+	GET_INT(entry.index);
+	GET_INT(entry.timestamp); // NOTE: this is a long so careful with swapping in 64-bit platforms - taylor
+	GET_INT(entry.timer_padding);
+	GET_SHORT(primary_team);
+	GET_SHORT(secondary_team);
 	GET_STRING(pname);
 	GET_STRING(sname);
 
+	if (log_flags & LOG_UPDATE_PDISPLAY) {
+		GET_STRING(pname_display);
+	}
+
+	if (log_flags & LOG_UPDATE_SDISPLAY) {
+		GET_STRING(sname_display);
+	}
+
 	PACKET_SET_SIZE();
 
-	mission_log_add_entry_multi( static_cast<LogType>(type), pname, sname, sindex, timestamp, flags );
+	entry.type = static_cast<LogType>(type);
+	entry.primary_team = primary_team;
+	entry.secondary_team = secondary_team;
+	strcpy_s(entry.pname, pname);
+	strcpy_s(entry.sname, sname);
+	entry.pname_display = (log_flags & LOG_UPDATE_PDISPLAY) ? pname_display : pname;
+	entry.sname_display = (log_flags & LOG_UPDATE_SDISPLAY) ? sname_display : sname;
+
+	mission_log_add_entry_multi(std::move(entry), (log_flags & LOG_UPDATE_CATCH_UP) != 0);
 }
 
 // send a mission message packet
@@ -5162,10 +5384,20 @@ void send_ai_info_update_packet( object *objp, char what, object * other_objp )
 		Assert( (aip->active_goal != AI_ACTIVE_GOAL_NONE) && (aip->active_goal != AI_ACTIVE_GOAL_DYNAMIC) );
 		aigp = &aip->goals[aip->active_goal];
 
+		const char *target_name = aigp->target_name ? aigp->target_name : "";
+
 		ADD_INT( static_cast<int>(aigp->ai_mode) );
 		ADD_INT( aigp->ai_submode );
+		ubyte waypoints_reversed = aigp->flags[AI::Goal_Flags::Waypoints_in_reverse];
+		ADD_DATA( waypoints_reversed );
+		ADD_INT( aigp->priority );
+		ADD_STRING( target_name );
+		ADD_INT( aigp->wp_list_index );
+		ADD_INT( aigp->int_data );
+		ADD_FLOAT( aigp->float_data );
 
 		shipnum = -1;
+		other_signature = 0;
 		if ( aigp->target_name != NULL )
 			shipnum = ship_name_lookup( aigp->target_name );
 
@@ -5174,8 +5406,12 @@ void send_ai_info_update_packet( object *objp, char what, object * other_objp )
 		if ( shipnum != -1 ) {
 			Assert( Ships[shipnum].objnum != -1 );
 			other_signature = Objects[Ships[shipnum].objnum].net_signature;
-		} else
-			other_signature = 0;
+		} else if (aigp->target_signature > 0) {
+			int target_objnum = obj_get_by_signature(aigp->target_signature);
+			if (target_objnum >= 0) {
+				other_signature = Objects[target_objnum].net_signature;
+			}
+		}
 		
 		ADD_USHORT( other_signature );
 
@@ -5207,6 +5443,10 @@ void process_ai_info_update_packet( ubyte *data, header *hinfo)
 	int offset = HEADER_LENGTH;
 	ai_goal_mode mode;
 	int int_mode, submode;
+	ubyte waypoints_reversed;
+	char target_name[NAME_LENGTH];
+	int priority, wp_list_index, int_data;
+	float float_data;
 	ushort net_signature, other_net_signature;
 	object *objp, *other_objp;
 	ai_info *aip;
@@ -5254,6 +5494,12 @@ void process_ai_info_update_packet( ubyte *data, header *hinfo)
 		GET_INT( int_mode );
 		mode = int_to_ai_goal_mode(int_mode);
 		GET_INT( submode );
+		GET_DATA( waypoints_reversed );
+		GET_INT( priority );
+		GET_STRING( target_name );
+		GET_INT( wp_list_index );
+		GET_INT( int_data );
+		GET_FLOAT( float_data );
 		GET_USHORT( other_net_signature );
 
 		if ( mode == AI_GOAL_DOCK || mode == AI_GOAL_REARM_REPAIR ) {
@@ -5269,8 +5515,22 @@ void process_ai_info_update_packet( ubyte *data, header *hinfo)
 		aip = &Ai_info[Ships[objp->instance].ai_index];
 		aip->active_goal = 0;
 		aigp = &aip->goals[aip->active_goal];
-		aigp->ai_mode = mode;
-		aigp->ai_submode = submode;
+		ai_goal_reset(aigp, true, mode, submode);
+		if (waypoints_reversed) {
+			aigp->flags.set(AI::Goal_Flags::Waypoints_in_reverse);
+		}
+		aigp->priority = priority;
+		if (target_name[0] != '\0') {
+			aigp->target_name = ai_get_goal_target_name(target_name, &aigp->target_name_index);
+		}
+		aigp->wp_list_index = wp_list_index;
+		other_objp = multi_get_network_object(other_net_signature);
+		if (other_objp != nullptr) {
+			aigp->target_instance = other_objp->instance;
+			aigp->target_signature = other_objp->signature;
+		}
+		aigp->int_data = int_data;
+		aigp->float_data = float_data;
 
 		// for docking, add the docker and dockee index to the active goal
 		if ( mode == AI_GOAL_DOCK || mode == AI_GOAL_REARM_REPAIR ) {
@@ -5281,13 +5541,7 @@ void process_ai_info_update_packet( ubyte *data, header *hinfo)
 		}
 
 		// get a shipname if we can.
-		other_objp = multi_get_network_object( other_net_signature );
 		if ( other_objp && (other_objp->type == OBJ_SHIP) ) {
-			// get a pointer to the shipname in question.  Use the ship_name value in the
-			// ship.  We are only using this for HUD display, so I think that using this
-			// method will be fine.
-			aigp->target_name = ai_get_goal_target_name(Ships[other_objp->instance].ship_name, &aigp->target_name_index);
-
 			// special case for destroy subsystem -- get the ai_info pointer to our target ship
 			// so that we can properly set up what subsystem this ship is attacking.
 			if ( (mode == AI_GOAL_DESTROY_SUBSYSTEM ) && (submode >= 0) )
@@ -5718,31 +5972,74 @@ void process_firing_info_packet( ubyte *data, header *hinfo )
 
 // packet to deal with changing status of mission goals.  used to be sent every so often from server
 // to clients, but with addition of reliable sockets, send when complete, invalid, etc.
-// goal_num is the index into mission_goals.  new_status means failed, success, etc.  -1 if not used.
-// valid means goal is changing to invalid(0) or valid(1).  only applies if new_status == -1
-void send_mission_goal_info_packet( int goal_num, int new_status, int valid )
+// goal_num is the index into mission_goals.  new_status is failed, complete or incomplete (reset-goal), else -1.
+// valid means goal is changing to invalid(0) or valid(1); used when new_status == -1, and in a joiner's catch-up
+void send_mission_goal_info_packet(int goal_num, int new_status, int valid, bool catch_up, net_player* pl)
 {
 	ubyte data[MAX_PACKET_SIZE];
 	int packet_size;
+	ubyte catch_up_byte = catch_up ? 1 : 0;
 
 	BUILD_HEADER(MISSION_GOAL_INFO);
 
 	ADD_INT(goal_num);
 	ADD_INT(new_status);
 	ADD_INT(valid);
-	
-	multi_io_send_to_all_reliable(data, packet_size);
+	ADD_DATA(catch_up_byte);
+
+	if (pl == nullptr) {
+		multi_io_send_to_all_reliable(data, packet_size);
+	} else {
+		multi_io_send_reliable(pl, data, packet_size);
+	}
+}
+
+void send_goal_state(net_player* pl)
+{
+	Assertion(pl != nullptr, "no player here would mean sending this to everyone");
+
+	// every goal: one that is valid and incomplete now may have started invalid
+	for (int i = 0; i < (int)Mission_goals.size(); i++) {
+		int valid = (Mission_goals[i].type & INVALID_GOAL) ? 0 : 1;
+		send_mission_goal_info_packet(i, Mission_goals[i].satisfied, valid, true, pl);
+	}
 }
 
 void process_mission_goal_info_packet( ubyte *data, header *hinfo )
 {
 	int offset, goal_num, new_status, valid;
+	ubyte catch_up;
 
 	offset = HEADER_LENGTH;
 	GET_INT(goal_num);
 	GET_INT(new_status);
 	GET_INT(valid);
+	GET_DATA(catch_up);
 	PACKET_SET_SIZE();
+
+	if ((goal_num < 0) || (goal_num >= (int)Mission_goals.size())) {
+		nprintf(("Network", "Ignoring an update for goal %d, which this mission doesn't have\n", goal_num));
+		return;
+	}
+
+	// a joiner takes the goal as it stands now, without the message, music or hook of a change
+	if (catch_up) {
+		Mission_goals[goal_num].satisfied = new_status;
+
+		if (valid) {
+			Mission_goals[goal_num].type &= ~INVALID_GOAL;
+		} else {
+			Mission_goals[goal_num].type |= INVALID_GOAL;
+		}
+
+		return;
+	}
+
+	// reset-goal announces nothing on the server either
+	if (new_status == GOAL_INCOMPLETE) {
+		Mission_goals[goal_num].satisfied = GOAL_INCOMPLETE;
+		return;
+	}
 
 	// if new_status != -1, then this is a change in goal status (i.e. goal failed, or is successful)
 	if ( new_status != -1 ){
@@ -5963,9 +6260,12 @@ void send_post_sync_data_packet(net_player *p, int std_request)
 	// ship count	
 	ship_count = 0;
 	for ( so = GET_FIRST(&Ship_obj_list); so != END_OF_LIST(&Ship_obj_list); so = GET_NEXT(so) ) {		
-		if (Objects[so->objnum].flags[Object::Object_Flags::Should_be_dead])
-			continue;
 		shipp = &Ships[Objects[so->objnum].instance];
+
+		// leaving ships are left out to match the in-game join list, whose joiner deletes ships it doesn't list;
+		// at mission start, when every client gets this packet, they are left out the same way
+		if (ship_is_leaving(shipp))
+			continue;
 
 		// don't process non player wing ships
 		if ( !(shipp->flags[Ship::Ship_Flags::From_player_wing] ) )
@@ -5980,9 +6280,10 @@ void send_post_sync_data_packet(net_player *p, int std_request)
 
 	// add ship class information (85 bytes max)	
 	for ( so = GET_FIRST(&Ship_obj_list); so != END_OF_LIST(&Ship_obj_list); so = GET_NEXT(so) ) {		
-		if (Objects[so->objnum].flags[Object::Object_Flags::Should_be_dead])
-			continue;
 		shipp = &Ships[Objects[so->objnum].instance];
+
+		if (ship_is_leaving(shipp))
+			continue;
 
 		// don't process non player wing ships
 		if ( !(shipp->flags[Ship::Ship_Flags::From_player_wing] ) )
@@ -6001,9 +6302,10 @@ void send_post_sync_data_packet(net_player *p, int std_request)
 
 	// add weapon state information for all starting ships (277 bytes max)
 	for ( so = GET_FIRST(&Ship_obj_list); so != END_OF_LIST(&Ship_obj_list); so = GET_NEXT(so) ) {
-		if (Objects[so->objnum].flags[Object::Object_Flags::Should_be_dead])
-			continue;
 		shipp = &Ships[Objects[so->objnum].instance];
+
+		if (ship_is_leaving(shipp))
+			continue;
 
 		// don't process non player wing ships
 		if ( !(shipp->flags[Ship::Ship_Flags::From_player_wing] ) )
@@ -6116,17 +6418,40 @@ void send_post_sync_data_packet(net_player *p, int std_request)
 	}
 }
 
+// bad mission-start data leaves the game: an in-game joiner with the bad join error, any other machine (a client at
+// mission start, or the standalone reading the host's data) with the mission load error
+void multi_bad_mission_data_abort(header* hinfo)
+{
+	const bool joining = (Net_player->flags & NETINFO_FLAG_INGAME_JOIN) != 0;
+	const int err_code = joining ? MULTI_END_ERROR_INGAME_BOGUS : MULTI_END_ERROR_LOAD_FAIL;
+	multi_quit_game(PROMPT_NONE, MULTI_END_NOTIFY_NONE, err_code);
+
+	// stops multi_process_bigdata from reading the rest of the buffer as more packets
+	hinfo->bytes_processed = 10000;
+}
+
 void process_post_sync_data_packet(ubyte *data, header *hinfo)
 {
 	ubyte val, ts_index;
-	char b;
 	ushort net_sig, ship_ets, sval;
 	ship *shipp;
 	object *objp;
 	int idx, j;
 	int offset = HEADER_LENGTH;
 	int ship_count;
-	short val_short, sinfo_index;
+	short sinfo_index;
+
+	// on the master, only the game host sends post-sync data (a standalone routes it on to everyone)
+	if (MULTIPLAYER_MASTER) {
+		const int sender = find_player_index(hinfo->id);
+
+		// compare the pointer: the host flag can be set by an unchecked host-transfer packet
+		if (sender < 0 || &Net_players[sender] != Netgame.host) {
+			nprintf(("Network", "Ignoring post sync data that did not come from the game host\n"));
+			hinfo->bytes_processed = 10000;
+			return;
+		}
+	}
 
 	// packet routing information
 	GET_DATA(val);
@@ -6147,23 +6472,43 @@ void process_post_sync_data_packet(ubyte *data, header *hinfo)
 
 	// add all deleted ships
 	GET_DATA(val);
-	Multi_ts_num_deleted = (int)val;
-	for(idx=0;idx<Multi_ts_num_deleted;idx++){
+	const int num_listed = static_cast<int>(val);
+	if (num_listed > MULTI_TS_MAX_TVT_TEAMS * MULTI_TS_NUM_SHIP_SLOTS) {
+		mprintf(("Post sync data lists %d deleted ships, more than there are slots\n", num_listed));
+		multi_bad_mission_data_abort(hinfo);
+		return;
+	}
+
+	// every signature is read; an in-game joiner deletes nothing, because its join list already decided which ships
+	// exist and a reused object slot can carry a live ship's signature
+	const bool joining = (Net_player->flags & NETINFO_FLAG_INGAME_JOIN) != 0;
+	Multi_ts_num_deleted = 0;
+
+	for(idx=0;idx<num_listed;idx++){
 		// get the ship's objnum
 		GET_USHORT(sval);
+
+		if (joining) {
+			continue;
+		}
+
 		objp = NULL;
 		objp = multi_get_network_object(sval);
-		if(objp != NULL){
+		if (objp != nullptr && objp->type == OBJ_SHIP) {
 			// delete the ship appropriately
 			// mark the object as having been deleted
-			Multi_ts_deleted_objnums[idx] = OBJ_INDEX(objp);
+			Multi_ts_deleted_objnums[Multi_ts_num_deleted] = OBJ_INDEX(objp);
 
 			// delete the ship
 			ship_add_exited_ship(&Ships[objp->instance], Ship::Exit_Flags::Player_deleted);
-			obj_delete(Multi_ts_deleted_objnums[idx]);			
-			ship_wing_cleanup(objp->instance,&Wings[Ships[objp->instance].wingnum]);
+			obj_delete(Multi_ts_deleted_objnums[Multi_ts_num_deleted]);
+
+			if (Ships[objp->instance].wingnum >= 0) {
+				ship_wing_cleanup(objp->instance, &Wings[Ships[objp->instance].wingnum]);
+			}
+
+			Multi_ts_num_deleted++;
 		} else {
-			Multi_ts_num_deleted--;
 			nprintf(("Network","Couldn't find object by net signature for ship delete in post sync data packet\n"));
 		}
 	}
@@ -6182,11 +6527,11 @@ void process_post_sync_data_packet(ubyte *data, header *hinfo)
 		// attempt to get the object
 		objp = multi_get_network_object(net_sig);
 
-		// make sure we found a ship
-		Assertion(objp != NULL, "idx: %d, ship_count: %d, sinfo_index: %u, ts_index: %u, net_sig: %u",
-			idx, ship_count, sinfo_index, ts_index, net_sig);
-		Assertion(objp->type == OBJ_SHIP, "type: %d, idx: %d, ship_count: %d, sinfo_index: %u, ts_index: %u, net_sig: %u",
-			objp->type, idx, ship_count, sinfo_index, ts_index, net_sig);
+		// an in-game joiner lacks player-wing ships that arrived after its ship list went out
+		if (objp == nullptr || objp->type != OBJ_SHIP) {
+			nprintf(("Network", "Skipping post sync ship class for unknown ship %d\n", net_sig));
+			continue;
+		}
 
 		// set the ship to be the right class
 		change_ship_type(objp->instance,(int)sinfo_index);
@@ -6203,54 +6548,65 @@ void process_post_sync_data_packet(ubyte *data, header *hinfo)
 		// attempt to get the object
 		objp = multi_get_network_object(net_sig);
 
-		// make sure we found a ship
-		Assert((objp != NULL) && (objp->type == OBJ_SHIP));
+		char num_primary, num_secondary;
+		GET_DATA(num_primary);
+		GET_DATA(num_secondary);
+
+		if (num_primary < 0 || num_primary > MAX_SHIP_PRIMARY_BANKS || num_secondary < 0 ||
+			num_secondary > MAX_SHIP_SECONDARY_BANKS) {
+			mprintf(("Post sync data has bad bank counts (%d, %d) for ship %d\n", num_primary, num_secondary, net_sig));
+			multi_bad_mission_data_abort(hinfo);
+			return;
+		}
+
+		// read the whole record first, so a ship this client doesn't have can simply be left out
+		char primary_bank, secondary_bank;
+		short primary_weapons[MAX_SHIP_PRIMARY_BANKS];
+		short secondary_weapons[MAX_SHIP_SECONDARY_BANKS], secondary_ammo[MAX_SHIP_SECONDARY_BANKS];
+		GET_DATA(primary_bank);
+		GET_DATA(secondary_bank);
+
+		for (j = 0; j < num_primary; j++) {
+			GET_SHORT(primary_weapons[j]);
+		}
+
+		for (j = 0; j < num_secondary; j++) {
+			GET_SHORT(secondary_weapons[j]);
+			GET_SHORT(secondary_ammo[j]);
+		}
+
+		GET_DATA(val);
+		GET_USHORT(ship_ets);
+
+		if (objp == nullptr || objp->type != OBJ_SHIP) {
+			nprintf(("Network", "Skipping post sync weapons for unknown ship %d\n", net_sig));
+			continue;
+		}
 
 		// get a pointer to the ship
 		shipp = &Ships[objp->instance];
 
-		// get number of primary and secondary banks;
-		GET_DATA(b);
-		Assert( b != -1 );
-		shipp->weapons.num_primary_banks = static_cast<int>(b);
+		shipp->weapons.num_primary_banks = static_cast<int>(num_primary);
 
-		GET_DATA(b);
-		Assert( b != -1 );
-		shipp->weapons.num_secondary_banks = static_cast<int>(b);
+		shipp->weapons.num_secondary_banks = static_cast<int>(num_secondary);
 
-		// get bank selection info
-		GET_DATA(b);
-		if ( b == -1 ){
-			b = 0;
-		}
-		shipp->weapons.current_primary_bank = (int)b;
-
-		GET_DATA(b);
-		if ( b == -1 ){
-			b = 0;
-		}
-		shipp->weapons.current_secondary_bank = (int)b;		
+		shipp->weapons.current_primary_bank = (primary_bank == -1) ? 0 : primary_bank;
+		shipp->weapons.current_secondary_bank = (secondary_bank == -1) ? 0 : secondary_bank;
 
 		// primary weapon info
 		for (j = 0; j < shipp->weapons.num_primary_banks; j++) {
-			GET_SHORT(val_short);
-			shipp->weapons.primary_bank_weapons[j] = static_cast<int>(val_short);
+			shipp->weapons.primary_bank_weapons[j] = static_cast<int>(primary_weapons[j]);
 			shipp->weapons.primary_bank_start_ammo[j] = (int)std::lround(Ship_info[shipp->ship_info_index].primary_bank_ammo_capacity[j] / Weapon_info[shipp->weapons.primary_bank_weapons[j]].cargo_size);
 		}
 
 		// secondary weapon info
 		for (j = 0; j < shipp->weapons.num_secondary_banks; j++) {
-			GET_SHORT(val_short);
-			shipp->weapons.secondary_bank_weapons[j] = static_cast<int>(val_short);
-			GET_SHORT(val_short);
-			shipp->weapons.secondary_bank_ammo[j] = static_cast<int>(val_short);
+			shipp->weapons.secondary_bank_weapons[j] = static_cast<int>(secondary_weapons[j]);
+			shipp->weapons.secondary_bank_ammo[j] = static_cast<int>(secondary_ammo[j]);
 			shipp->weapons.secondary_bank_start_ammo[j] = (int)std::lround(Ship_info[shipp->ship_info_index].secondary_bank_ammo_capacity[j] / Weapon_info[shipp->weapons.secondary_bank_weapons[j]].cargo_size);
 		}
 
 		// other flags
-		val = 0x0;
-		GET_DATA(val);
-
 		if(val & (1<<0)){
 			shipp->flags.set(Ship::Ship_Flags::Primary_linked);				
 		}				
@@ -6265,8 +6621,6 @@ void process_post_sync_data_packet(ubyte *data, header *hinfo)
 			obj_set_flags( &Objects[shipp->objnum], Objects[shipp->objnum].flags + Object::Object_Flags::Could_be_player);
 		}
 
-		// get ship ets
-		GET_USHORT(ship_ets);
 		// shield, weapons, and engines ets in that order
 		set_recharge_rates(&Objects[shipp->objnum], ((ship_ets & 0x0f00) >> 8), ((ship_ets & 0x00f0) >> 4), (ship_ets & 0x000f));
 	}
@@ -7850,9 +8204,17 @@ void send_non_homing_fired_packet(ship* shipp, int banks_or_number_of_missiles_f
 	ADD_DATA(flags);
 	ADD_USHORT(ref_objp->net_signature);
 
-	// We need the time elpased, so send the last frame we got from the server and how much time has happened since then.
-	int last_received_frame = multi_client_lookup_frame_idx();
-	auto time_elapsed = static_cast<ushort>(Multi_Timing_Info.get_current_time() - multi_client_lookup_frame_timestamp());
+	// the moment ref_objp was drawn at, which interpolation puts MULTI_INTERP_BUFFER_MS behind the newest packet
+	int last_received_frame, elapsed;
+
+	if (!multi_interpolate_get_render_reference(OBJ_INDEX(ref_objp), last_received_frame, elapsed)) {
+		// no usable history: name the newest frame received rather than drop the shot
+		last_received_frame = multi_client_lookup_frame_idx();
+		elapsed = Multi_Timing_Info.get_current_time() - multi_client_lookup_frame_timestamp();
+	}
+
+	CLAMP(elapsed, 0, 65535);
+	auto time_elapsed = static_cast<ushort>(elapsed);
 
 	ADD_INT(last_received_frame);
 	ADD_USHORT(time_elapsed);
@@ -8502,22 +8864,93 @@ void process_sw_query_packet(ubyte *data, header *hinfo)
 	}
 }
 
-void send_event_update_packet(int event)
+void send_event_update_packet(int event, ubyte update_flags, net_player* pl)
 {
 	ubyte data[MAX_PACKET_SIZE];
 	ushort u_event = (ushort)event;
 	int packet_size = 0;
+	int stamp_offset = 0;
+
+	// a client's own clock differs, so a timestamp travels as an offset from now; immediate and never are not times
+	auto stamp = Mission_events[event].timestamp;
+	if (stamp.isNever()) {
+		update_flags |= EVENT_UPDATE_STAMP_NEVER;
+	} else if (stamp.isImmediate()) {
+		update_flags |= EVENT_UPDATE_STAMP_IMMEDIATE;
+	} else if (stamp.isValid()) {
+		update_flags |= EVENT_UPDATE_STAMP;
+		stamp_offset = stamp.value() - _timestamp().value();
+	}
+
+	if (Mission_events[event].satisfied_time.isValid()) {
+		update_flags |= EVENT_UPDATE_HAS_TIME;
+	}
 
 	// build the header and add the event
 	BUILD_HEADER(EVENT_UPDATE);
 	ADD_USHORT(u_event);
+	ADD_DATA(update_flags);
 	ADD_INT(Mission_events[event].flags);
-	ADD_INT(Mission_events[event].formula);
 	ADD_INT(Mission_events[event].result);
 	ADD_INT(Mission_events[event].count);
 
-	// send to all players	
-	multi_io_send_to_all_reliable(data, packet_size);
+	if (update_flags & EVENT_UPDATE_STAMP) {
+		ADD_INT(stamp_offset);
+	}
+
+	if (pl == nullptr) {
+		multi_io_send_to_all_reliable(data, packet_size);
+	} else {
+		multi_io_send_reliable(pl, data, packet_size);
+	}
+}
+
+void send_event_state(net_player* pl)
+{
+	Assertion(pl != nullptr, "no player here would mean sending this to everyone");
+
+	for (int i = 0; i < (int)Mission_events.size(); i++) {
+		const auto& event = Mission_events[i];
+		if ((event.flags & (MEF_CURRENT | MEF_DIRECTIVE_SPECIAL | MEF_EVENT_IS_DONE)) || event.result || event.count) {
+			send_event_update_packet(i, EVENT_UPDATE_CATCH_UP, pl);
+		}
+	}
+}
+
+// an event's state when this machine joined, which is old news: no sound, and no flash in the directive list
+static void event_update_catch_up(int event, int server_flags, ubyte update_flags)
+{
+	auto& ev = Mission_events[event];
+
+	// a joiner arriving after the server's own delay ran out shows the directive done, as the server does
+	if (server_flags & MEF_DIRECTIVE_TEMP_TRUE) {
+		ev.flags |= MEF_DIRECTIVE_TEMP_TRUE;
+	}
+
+	if ((update_flags & EVENT_UPDATE_HAS_TIME) || (ev.flags & MEF_EVENT_IS_DONE)) {
+		auto long_ago = TIMESTAMP(MAX(2, _timestamp().value() - (MIN_FAILED_TIME + Directive_wait_time)));
+		ev.satisfied_time = long_ago;
+		ev.born_on_date = long_ago;
+	}
+}
+
+// a change that just happened on the server
+static void event_update_change(int event, int old_flags)
+{
+	auto& ev = Mission_events[event];
+
+	if (ev.result && !ev.satisfied_time.isValid()) {
+		ev.satisfied_time = _timestamp();
+
+		if (!ev.objective_text.empty()) {
+			mission_event_set_completion_sound_timestamp();
+		}
+	}
+
+	// a failed directive stays listed for a while counted from this time, as the server's fail paths set it
+	if (!(old_flags & MEF_EVENT_IS_DONE) && (ev.flags & MEF_EVENT_IS_DONE) && !ev.result) {
+		ev.satisfied_time = _timestamp();
+	}
 }
 
 void process_event_update_packet(ubyte *data, header *hinfo)
@@ -8525,32 +8958,70 @@ void process_event_update_packet(ubyte *data, header *hinfo)
 	int offset = HEADER_LENGTH;
 	int store_flags;
 	ushort u_event;
-	
+	ubyte update_flags;
+	int new_flags, new_result, new_count;
+	int stamp_offset = 0;
+
 	// get the data
 	GET_USHORT(u_event);
-	store_flags = Mission_events[u_event].flags;
-	GET_INT(Mission_events[u_event].flags);
-	GET_INT(Mission_events[u_event].formula);
-	GET_INT(Mission_events[u_event].result);
-	GET_INT(Mission_events[u_event].count);
+	GET_DATA(update_flags);
+	GET_INT(new_flags);
+	GET_INT(new_result);
+	GET_INT(new_count);
+
+	if (update_flags & EVENT_UPDATE_STAMP) {
+		GET_INT(stamp_offset);
+	}
+
 	PACKET_SET_SIZE();
+
+	if (u_event >= Mission_events.size()) {
+		nprintf(("Network", "Ignoring an update for event %d, which this mission doesn't have\n", u_event));
+		return;
+	}
+
+	if (update_flags & EVENT_UPDATE_STAMP_NEVER) {
+		Mission_events[u_event].timestamp = TIMESTAMP::never();
+	} else if (update_flags & EVENT_UPDATE_STAMP_IMMEDIATE) {
+		Mission_events[u_event].timestamp = TIMESTAMP::immediate();
+	} else if (update_flags & EVENT_UPDATE_STAMP) {
+		// a time from before this machine's game clock began can't be stored, and the delay checks skip an invalid one
+		int when = _timestamp().value() + stamp_offset;
+		Mission_events[u_event].timestamp = (when >= 2) ? TIMESTAMP(when) : TIMESTAMP::invalid();
+	} else {
+		Mission_events[u_event].timestamp = TIMESTAMP::invalid();
+	}
+
+	// each machine sets the temporarily-true bit from its own directive timer, so the client keeps its own
+	store_flags = Mission_events[u_event].flags;
+	Mission_events[u_event].flags = (new_flags & ~MEF_DIRECTIVE_TEMP_TRUE) | (store_flags & MEF_DIRECTIVE_TEMP_TRUE);
+	Mission_events[u_event].result = new_result;
+	Mission_events[u_event].count = new_count;
+
+	// a reset also clears the temporarily-true bit and the times, so a later completion plays its sound again
+	bool was_reset = (update_flags & EVENT_UPDATE_RESET) != 0;
+	if (was_reset) {
+		Mission_events[u_event].flags &= ~MEF_DIRECTIVE_TEMP_TRUE;
+		Mission_events[u_event].satisfied_time = TIMESTAMP::invalid();
+		Mission_events[u_event].born_on_date = TIMESTAMP::invalid();
+	}
 
 	// went from non directive special to directive special
 	if(!(store_flags & MEF_DIRECTIVE_SPECIAL) && (Mission_events[u_event].flags & MEF_DIRECTIVE_SPECIAL)){
 		mission_event_set_directive_special(u_event);
 	}
-	// if we went directive special to non directive special
-	else if((store_flags & MEF_DIRECTIVE_SPECIAL) && !(Mission_events[u_event].flags & MEF_DIRECTIVE_SPECIAL)){
+
+	// if we went directive special to non directive special (a reset leaves the shared timer alone, as on the server)
+	else if ((store_flags & MEF_DIRECTIVE_SPECIAL) && !(Mission_events[u_event].flags & MEF_DIRECTIVE_SPECIAL) &&
+			 !was_reset) {
 		mission_event_unset_directive_special(u_event);
 	}	
 
-	if (Mission_events[u_event].result && !Mission_events[u_event].satisfied_time.isValid()) {
-		Mission_events[u_event].satisfied_time = _timestamp();
-		if ( !Mission_events[u_event].objective_text.empty() ) {
-			mission_event_set_completion_sound_timestamp();
-		}
+	if (update_flags & EVENT_UPDATE_CATCH_UP) {
+		event_update_catch_up(u_event, new_flags, update_flags);
+	} else {
+		event_update_change(u_event, store_flags);
 	}
-
 }
 
 // Karajorma - Sends a packet to all clients telling them that a SEXP variable has changed its value

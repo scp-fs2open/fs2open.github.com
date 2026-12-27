@@ -63,13 +63,16 @@ extern bool check_for_24_3_data();
 extern bool check_for_25_1_data();
 extern bool check_for_26_3_data();
 
+// whether the mission needs $Editor Layers: and $Hidden Editor Layers:, i.e. a layer is hidden or holds no objects
+extern bool mission_needs_layer_lists();
+
 #define WING_PLAYER_BASE	0x80000  // used by Fred to tell ship_index in a wing points to a player
 
 // mission parse flags used for parse_mission() to tell what kind of information to get from the mission file
 #define MPF_ONLY_MISSION_INFO	(1 << 0)
 #define MPF_IMPORT_FSM			(1 << 1)
 #define MPF_FAST_RELOAD			(1 << 2)	// skip clearing some stuff so we can load the mission faster (usually since it's the same mission)
-#define MPF_IS_TEMPLATE			(1 << 3)	// loading a .fst mission template; post-load reset of name, author, timestamps, notes, description, and camera
+#define MPF_IS_TEMPLATE			(1 << 3)	// loading a .fst mission template; post-load reset of name, author, timestamps, notes, description, camera, and hidden layers
 
 // bitfield definitions for missions game types
 #define OLD_MAX_GAME_TYPES				4					// needed for compatibility
@@ -252,6 +255,7 @@ typedef struct mission {
 
 	SCP_vector<custom_string> custom_strings;
 	SCP_vector<SCP_string> fred_layers;
+	SCP_vector<SCP_string> fred_hidden_layers;
 
 	void Reset( );
 
@@ -402,6 +406,10 @@ typedef struct texture_replace {
 	int new_texture_id;
 	bool from_table;
 } texture_replace;
+
+// Adds a replacement texture, overwriting any existing entry for the same old texture, so that each texture is replaced
+// at most once.  Returns false if the list is full.
+bool add_replacement_texture(SCP_vector<texture_replace> &replacements, const texture_replace &tr);
 
 extern SCP_vector<texture_replace> Fred_texture_replacements;
 
@@ -631,7 +639,7 @@ bool mission_maybe_make_ship_arrive(p_object *p_objp, bool force_arrival = false
 bool mission_maybe_make_wing_arrive(int wingnum, bool force_arrival = false);
 
 // used in squadmate messaging stuff to create wings from reinforcements.
-int parse_wing_create_ships(wing *wingp, int num_to_create, bool force_create = false, bool force_arrival = false, int specific_instance = -1 );
+int parse_wing_create_ships(wing *wingp, int num_to_create, bool force_create = false, bool force_arrival = false, int specific_instance = -1, int skip_mask = -1 );
 
 // function for getting basic mission data without loading whole mission
 int mission_parse_is_multi(const char *filename, char *mission_name );
@@ -639,6 +647,7 @@ int mission_parse_get_multi_mission_info(const char *filename);
 
 // called externally from multiplayer code
 int mission_do_departure(object *objp, bool goal_is_to_warp = false);
+bool mission_do_instant_departure(object *objp);
 
 // called externally from freespace.cpp
 void mission_parse_fixup_players(void);

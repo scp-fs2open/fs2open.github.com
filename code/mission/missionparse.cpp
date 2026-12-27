@@ -214,7 +214,7 @@ constexpr int DEFAULT_LARGE_SHIP_NO_COLLIDE_COLLISION_GROUP = 0;
 extern int debrief_find_persona_index();
 
 // for mission_init
-extern SCP_vector<SCP_vm_unique_ptr<char>> Goal_target_names;
+extern SCP_vector<SCP_vm_unique_ptr<char[]>> Goal_target_names;
 
 static bool mission_has_layer_name(const mission* pm, const SCP_string& layerName) {
 	return std::any_of(pm->fred_layers.begin(), pm->fred_layers.end(), [&layerName](const SCP_string& existingLayer) {
@@ -1238,6 +1238,20 @@ void parse_mission_info(mission *pm, bool basic = false)
 		if (optional_string("+Decay Time:")) {
 			stuff_float(&pm->sound_environment.decay);
 		}
+	}
+
+	if (optional_string("$Editor Layers:")) {
+		SCP_vector<SCP_string> layer_names;
+		stuff_string_list(layer_names);
+		for (const auto& layer_name : layer_names) {
+			if (!layer_name.empty() && !mission_has_layer_name(pm, layer_name)) {
+				pm->fred_layers.push_back(layer_name);
+			}
+		}
+	}
+
+	if (optional_string("$Hidden Editor Layers:")) {
+		stuff_string_list(pm->fred_hidden_layers);
 	}
 
 	float gravity_accel = 0.0f;
@@ -3935,9 +3949,7 @@ int parse_object(mission *pm, int  /*flag*/, p_object *p_objp)
 			}
 
 			// add it if we aren't over the limit
-			if (p_objp->replacement_textures.size() < MAX_MODEL_TEXTURES)
-				p_objp->replacement_textures.push_back(tr);
-			else
+			if (!add_replacement_texture(p_objp->replacement_textures, tr))
 				mprintf(("Too many replacement textures specified for ship '%s'!\n", p_objp->name));
 		}
 	}
@@ -4346,6 +4358,7 @@ void swap_parse_object(p_object *p_obj, int new_ship_class)
 	// Class
 	// First things first. Change the class of the p_object
 	p_obj->ship_class = new_ship_class;
+	p_obj->flags.set(Mission::Parse_Object_Flags::Class_swapped);
 
 	if (p_obj->wingnum > -1 && p_obj->pos_in_wing == 0) {
 		Wings[p_obj->wingnum].special_ship_ship_info_index = new_ship_class;
@@ -4458,9 +4471,10 @@ int find_wing_name(char *name)
 *								have been met yet.
 * @param[in] force_arrival		If true, the wing will assume its arrival cue is true
 * @param[in] specific_instance	Set this to create a specific ship from this wing
+* @param[in] skip_mask			Multiplayer clients: the wing positions the server skipped; -1 decides locally
 * @returns						Number of ships created
 */
-int parse_wing_create_ships( wing *wingp, int num_to_create, bool force_create, bool force_arrival, int specific_instance )
+int parse_wing_create_ships( wing *wingp, int num_to_create, bool force_create, bool force_arrival, int specific_instance, int skip_mask )
 {
 	int wingnum, objnum, num_create_save;
 	int time_to_arrive;
@@ -4469,6 +4483,7 @@ int parse_wing_create_ships( wing *wingp, int num_to_create, bool force_create, 
 
 	// we need to send this in multiplayer
 	pre_create_count = wingp->total_arrived_count;
+	const int pre_create_skipped = wingp->red_alert_skipped_ships;
 
 	// force_create is used to force creation of the wing -- used for multiplayer
 	if ( !force_create ) {
@@ -4577,6 +4592,8 @@ int parse_wing_create_ships( wing *wingp, int num_to_create, bool force_create, 
 	// finally we can create the wing.
 
 	num_create_save = num_to_create;
+	const int num_requested = num_to_create;
+	int skipped_positions = 0;
 
 	wingnum = WING_INDEX(wingp);					// get the wing number
 
@@ -4609,12 +4626,21 @@ int parse_wing_create_ships( wing *wingp, int num_to_create, bool force_create, 
 		Assert((p_objp->pos_in_wing >= 0) && (p_objp->pos_in_wing < MAX_SHIPS_PER_WING));
 
 		// skip ships destroyed before mission in a similar way that red-alert-deleted ships are skipped
-		if (p_objp->destroy_before_mission_time >= 0)
+		// (a client skips what the server skipped: its own red-alert data can differ from the server's)
+		bool skip_now = p_objp->destroy_before_mission_time >= 0;
+
+		if (skip_mask >= 0)
+			skip_now = (skip_mask & (1 << p_objp->pos_in_wing)) != 0;
+		if (skip_now)
 		{
 			num_to_create--;
 			num_create_save--;
 			ship_add_ship_type_count(p_objp->ship_class, -1);
 			wingp->red_alert_skipped_ships++;	// even though it isn't red-alert, this is needed for keeping indexes correct
+			skipped_positions |= (1 << p_objp->pos_in_wing);
+
+			if (skip_mask >= 0)
+				p_objp->flags.remove(Mission::Parse_Object_Flags::Red_alert_deleted);
 
 			// skip over this parse object
 			if (num_to_create == 0)
@@ -4636,12 +4662,13 @@ int parse_wing_create_ships( wing *wingp, int num_to_create, bool force_create, 
 			continue;
 		}
 		// when not creating a specific ship, we should skip over any ships that weren't carried along in the red-alert
-        else if (p_objp->flags[Mission::Parse_Object_Flags::Red_alert_deleted])
+		else if (skip_mask < 0 && p_objp->flags[Mission::Parse_Object_Flags::Red_alert_deleted])
 		{
 			num_to_create--;
 			num_create_save--;
 			ship_add_ship_type_count(p_objp->ship_class, -1);
 			wingp->red_alert_skipped_ships++;
+			skipped_positions |= (1 << p_objp->pos_in_wing);
 
 			// clear the flag so that this parse object can be used for the next wave
             p_objp->flags.remove(Mission::Parse_Object_Flags::Red_alert_deleted);
@@ -4658,7 +4685,12 @@ int parse_wing_create_ships( wing *wingp, int num_to_create, bool force_create, 
 		// if we have the maximum number of ships in the wing, we must bail as well
 		if (wingp->current_count >= MAX_SHIPS_PER_WING)
 		{
+			mprintf(("Wing %s is full (%d ships); the rest of wave %d is not created\n",
+				wingp->name,
+				wingp->current_count,
+				wingp->current_wave));
 			Int3();					// this is bogus -- we should always allow all ships to be created
+			num_create_save -= num_to_create;
 			num_to_create = 0;
 			break;
 		}
@@ -4675,8 +4707,8 @@ int parse_wing_create_ships( wing *wingp, int num_to_create, bool force_create, 
 			// if the bash renamed this parse object (which can happen if the ship was saved using the legacy
 			// hash format), re-key its not-yet-present registry entry so that the old name doesn't shadow
 			// lookups of the new name.  (For subsequent waves, the pre-bash name belongs to a previous wave's
-			// ship, whose entry must keep its key; the status and parse object checks exclude that case.)
-			if (stricmp(pre_bash_name, p_objp->name) != 0)
+			// ship, whose entry must keep its key, even on an in-game joiner that never saw that ship.)
+			if (pre_create_count == 0 && stricmp(pre_bash_name, p_objp->name) != 0)
 			{
 				auto ship_it = Ship_registry_map.find(pre_bash_name);
 				if (ship_it != Ship_registry_map.end()
@@ -4830,7 +4862,7 @@ int parse_wing_create_ships( wing *wingp, int num_to_create, bool force_create, 
 		// if in multiplayer (and I am the host) and in the mission, send a wing create command to all
 		// other players
 		if ( MULTIPLAYER_MASTER ){
-			send_wing_create_packet( wingp, num_create_save, pre_create_count );
+			send_wing_create_packet( wingp, num_create_save, num_requested, skipped_positions, pre_create_count, pre_create_skipped );
 		}
 
 #ifndef NDEBUG
@@ -5463,6 +5495,27 @@ void post_process_mission_props()
 	}
 }
 
+bool add_replacement_texture(SCP_vector<texture_replace> &replacements, const texture_replace &tr)
+{
+	for (auto &existing : replacements)
+	{
+		if (!strextcmp(existing.old_texture, tr.old_texture))
+		{
+			// the check skips REPLACE_WITH_INVISIBLE
+			if (existing.new_texture_id >= 0)
+				bm_release_ref(existing.new_texture_id);
+			existing = tr;
+			return true;
+		}
+	}
+
+	if (replacements.size() >= MAX_MODEL_TEXTURES)
+		return false;
+
+	replacements.push_back(tr);
+	return true;
+}
+
 // Loads the bitmaps for a parse object's replacement textures.  The parse object holds a reference to each one for the
 // lifetime of the mission, so that every ship created from it (e.g. each wave of a wing) can share them.
 static void mission_load_replacement_textures(p_object &p_obj)
@@ -5834,6 +5887,9 @@ void parse_event(mission *pm)
 			skip_to_string("$Annotations End");
 		}
 	}
+
+	event->original_repeat_count = event->repeat_count;
+	event->original_trigger_count = event->trigger_count;
 }
 
 void parse_events(mission *pm)
@@ -7311,6 +7367,7 @@ void mission::Reset()
 	custom_strings.clear();
 	fred_layers.clear();
 	fred_layers.emplace_back("Default");
+	fred_hidden_layers.clear();
 }
 
 ai_profile_t *mission_get_transient_ai_profile()
@@ -8668,6 +8725,10 @@ int mission_do_departure(object *objp, bool goal_is_to_warp)
 			scripting::hook_param_list(scripting::hook_param("Self", 'o', objp), scripting::hook_param("Ship", 'o', objp)));
 	}
 
+		// a script may have removed the ship
+		if (objp->flags[Object::Object_Flags::Should_be_dead] || shipp->flags[Ship::Ship_Flags::Dying])
+			return 0;
+
 		// abort rearm, because if we entered this function we're either going to depart via hyperspace, depart via bay,
 		// or revert to our default behavior
 		ai_abort_rearm_request(objp);
@@ -8778,6 +8839,37 @@ try_to_warp:
 
 		return 0;
 	}
+}
+
+/**
+ * Makes object objp (and anything docked to it) depart via warp immediately, with no warp effect.
+ * Returns false if the object doesn't need to depart since it was already removed.
+ */
+bool mission_do_instant_departure(object *objp)
+{
+	Assert(objp->type == OBJ_SHIP);
+	ship *shipp = &Ships[objp->instance];
+	ai_info *aip = &Ai_info[shipp->ai_index];
+
+	mprintf(("Instantly departing %s\n", shipp->ship_name));
+
+	// as with normal departures, this hook runs only on the server and not for player ships;
+	// a ship already partway through departing has already run it
+	if (!MULTIPLAYER_CLIENT && aip->mode != AIM_WARP_OUT && !shipp->is_departing() && !objp->flags[Object::Object_Flags::Player_ship] && OnDepartureStartedHook->isActive())	// NOLINT(readability-simplify-boolean-expr)
+	{
+		OnDepartureStartedHook->run(scripting::hooks::ShipDepartConditions{ shipp },
+			scripting::hook_param_list(scripting::hook_param("Self", 'o', objp), scripting::hook_param("Ship", 'o', objp)));
+
+		// a script may have removed the ship
+		if (objp->flags[Object::Object_Flags::Should_be_dead] || shipp->flags[Ship::Ship_Flags::Dying])
+			return false;
+	}
+
+	if (!shipfx_warpout_instantly(objp))
+		return false;
+
+	MONITOR_INC(NumShipDepartures, 1);
+	return true;
 }
 
 /**
@@ -9798,5 +9890,44 @@ bool check_for_26_3_data()
 		}
 	}
 
+	// an older engine stops at the $Editor Layers: and $Hidden Editor Layers: lines
+	return mission_needs_layer_lists();
+}
+
+bool mission_needs_layer_lists()
+{
+	if (!The_mission.fred_hidden_layers.empty())
+		return true;
+
+	for (const auto &layer_name : The_mission.fred_layers)
+	{
+		if (lcase_equal(layer_name, "Default"))
+			continue;
+
+		bool used = std::any_of(Props.begin(), Props.end(), [&layer_name](const std::optional<prop> &p) {
+			return p.has_value() && lcase_equal(p->fred_layer, layer_name);
+		});
+		used = used || std::any_of(Waypoint_lists.begin(), Waypoint_lists.end(), [&layer_name](const waypoint_list &wl) {
+			return lcase_equal(wl.get_fred_layer(), layer_name);
+		});
+		used = used || std::any_of(Jump_nodes.begin(), Jump_nodes.end(), [&layer_name](const CJumpNode &jn) {
+			return lcase_equal(jn.GetFredLayer(), layer_name);
+		});
+		if (!used)
+		{
+			for (const auto &so : list_range(&Ship_obj_list))
+			{
+				if (lcase_equal(Ships[Objects[so->objnum].instance].fred_layer, layer_name))
+				{
+					used = true;
+					break;
+				}
+			}
+		}
+
+		// an empty layer comes back on reload only through $Editor Layers:
+		if (!used)
+			return true;
+	}
 	return false;
 }

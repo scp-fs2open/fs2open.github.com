@@ -465,6 +465,9 @@ namespace particle
 			switch (source_effect.m_decalOrientationMode) {
 			case ParticleEffect::DecalOrientationMode::TOWARDS_CENTER:
 				vm_vector_2_matrix(&decalInfo.orientation, &part->pos, nullptr, nullptr);
+				// pointing from the model's center, a decal on a long hull's flank meets it almost side-on
+				decalInfo.angle_cutoff = PI_2;
+				decalInfo.angle_fade_start = fl_radians(85.0f);
 				break;
 			default:
 				decalInfo.orientation = vmd_identity_matrix;
