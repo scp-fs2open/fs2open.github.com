@@ -1085,7 +1085,7 @@ void brief_render_closeup(int ship_class, float frametime)
 	//setup lights
 	common_setup_room_lights();
 
-	Glowpoint_use_depth_buffer = false;
+	Glowpoint_override = true;
 
 	// maybe switch off nebula rendering
     auto neb_restore = The_mission.flags[Mission::Mission_Flags::Fullneb];
@@ -1125,6 +1125,8 @@ void brief_render_closeup(int ship_class, float frametime)
 	gr_set_view_matrix(&Eye_position, &Eye_matrix);
 
 	model_render_immediate( &render_info, Closeup_icon->modelnum, Closeup_icon->model_instance_num, &Closeup_orient, &Closeup_pos );
+
+	Glowpoint_override = false;
 
     The_mission.flags.set(Mission::Mission_Flags::Fullneb, neb_restore);
 
