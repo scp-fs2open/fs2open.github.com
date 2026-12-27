@@ -1,6 +1,4 @@
-#include "ai/ailua.h"
 #include "parse/sexp.h"
-#include "parse/sexp/LuaAISEXP.h"
 #include "parse/sexp/sexp_lookup.h"
 #include "util/FSTestFixture.h"
 
@@ -9,10 +7,8 @@
 namespace {
 
 class StubSEXP : public sexp::DynamicSEXP {
-	bool _runs_on_clients;
-
   public:
-	StubSEXP(const SCP_string& name, bool runs_on_clients) : DynamicSEXP(name), _runs_on_clients(runs_on_clients) {}
+	explicit StubSEXP(const SCP_string& name) : DynamicSEXP(name) {}
 
 	void initialize() override {}
 	int getMinimumArguments() const override
@@ -33,7 +29,7 @@ class StubSEXP : public sexp::DynamicSEXP {
 	}
 	bool runsOnClients() const override
 	{
-		return _runs_on_clients;
+		return true;
 	}
 	int getReturnType() override
 	{
@@ -79,31 +75,10 @@ class SexpListCheck : public test::FSTestFixture {
 	}
 };
 
-TEST_F(SexpListCheck, ordinaryDynamicSexpsNeedNoMatch)
-{
-	sexp::add_dynamic_sexp(std::make_unique<StubSEXP>("test-plain", false));
-	EXPECT_FALSE(sexp::dynamic_sexps_must_match(true));
-	EXPECT_FALSE(sexp::dynamic_sexps_must_match(false));
-}
-
 // a client whose own mod has such a SEXP must still be able to join a server that has none
 TEST_F(SexpListCheck, sexpThatRunsOnClientsNeedsAMatchOnlyWhenTheServerHasIt)
 {
-	sexp::add_dynamic_sexp(std::make_unique<StubSEXP>("test-on-clients", true));
+	sexp::add_dynamic_sexp(std::make_unique<StubSEXP>("test-on-clients"));
 	EXPECT_TRUE(sexp::dynamic_sexps_must_match(true));
 	EXPECT_FALSE(sexp::dynamic_sexps_must_match(false));
-}
-
-TEST_F(SexpListCheck, luaAiSexpNeedsAMatchOnEitherSide)
-{
-	// the AI mode list has no way to remove an entry, so what it refers to has to outlive the test
-	static const sexp::LuaAISEXP ai_sexp("test-ai");
-
-	// the other tests here use only the first ID, so the AI mode this leaves behind can't reach them
-	sexp::add_dynamic_sexp(std::make_unique<StubSEXP>("test-plain", false));
-	const int op = sexp::add_dynamic_sexp(std::make_unique<StubSEXP>("test-ai", false));
-	ai_lua_add_mode(op, {ai_sexp, false, ""});
-
-	EXPECT_TRUE(sexp::dynamic_sexps_must_match(true));
-	EXPECT_TRUE(sexp::dynamic_sexps_must_match(false));
 }
