@@ -120,7 +120,6 @@ bool CFREDDoc::autoload() {
 	char name[256], backup_name[256];
 	int i;
 	bool r;
-	FILE *fp;
 
 	if (refuse_while_an_editor_is_busy()) {
 		return 0;
@@ -134,11 +133,15 @@ bool CFREDDoc::autoload() {
 	strcpy_s(backup_name, name);
 	strcat_s(name, ".002");
 
-	// Check if Backup.002 exists
-	fp = fopen(name, "r");
-	if (!fp)
+	// another FRED window shares the backups, so Backup.002 may hold its mission instead of this one
+	SCP_string created;
+	const bool readable = read_mission_identity(name, created);
+	if (!readable || created != The_mission.created) {
+		Undo_available = 0;
+		if (readable)
+			Fred_view_wnd->MessageBox("The last backup belongs to a different mission, probably one that is open in another FRED window, so there is nothing to undo.", "Undo", MB_OK | MB_ICONINFORMATION);
 		return 0;
-	fclose(fp);
+	}
 
 	clean_up_selections();
 
@@ -146,6 +149,8 @@ bool CFREDDoc::autoload() {
 	r = load_mission(name, MPF_FAST_RELOAD);
 	recreate_event_editors();
 	Update_window = 1;
+	if (!r)
+		return false;
 
 	// Delete Backup.001
 	auto len = strlen(backup_name);
@@ -163,7 +168,10 @@ bool CFREDDoc::autoload() {
 	// Reduce the undo count and check if we can do another undo op.
 	Undo_count--;
 	check_undo();
-	return r;
+
+	// loading the backup marked it unchanged, but the mission's own file may hold something else
+	SetModifiedFlag();
+	return true;
 }
 
 int CFREDDoc::autosave(char *desc) {
@@ -210,6 +218,12 @@ int CFREDDoc::autosave(char *desc) {
 	Undo_count++;
 	check_undo();
 	return 0;
+}
+
+void CFREDDoc::start_undo_history() {
+	autosave("nothing");
+	Undo_count = Undo_available = 0;	// the older backups belong to the previous mission
+	Local_modified = 0;	// or the next focus change records a step nobody made
 }
 
 void CFREDDoc::clear_save_path() {
@@ -644,10 +658,12 @@ void CFREDDoc::OnFileImportFSM() {
 			theApp.AddToRecentFileList((LPCTSTR)dest_path);
 			SetPathName((LPCTSTR)dest_path, FALSE);
 			SetTitle((LPCTSTR)Mission_filename);
+			start_undo_history();
 		}
 		else if (loaded)
 		{
 			*Mission_filename = 0;
+			start_undo_history();
 			SetModifiedFlag();
 			Fred_view_wnd->MessageBox("The mission was imported, but it could not be saved to the selected folder.  Save it under another name to keep it.", "Import", MB_OK | MB_ICONEXCLAMATION);
 		}
@@ -664,6 +680,7 @@ BOOL CFREDDoc::OnNewDocument() {
 	// TODO: add reinitialization code here
 	// (SDI documents will reuse this document)
 	*Mission_filename = 0;
+	start_undo_history();
 
 	return TRUE;
 }
@@ -762,8 +779,7 @@ BOOL CFREDDoc::OnOpenDocument(LPCTSTR pathname)
 		return FALSE;
 
 	Fred_view_wnd->global_error_check();
-	autosave("nothing");
-	Undo_count = 0;
+	start_undo_history();
 
 	// the mission's own file doesn't have the recovered changes yet, so closing it has to offer to save them
 	if (!recovered_path.empty())

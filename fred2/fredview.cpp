@@ -4760,6 +4760,10 @@ void CFREDView::OnCmdBrief()
 void CFREDView::OnDisableUndo() 
 {
 	Autosave_disabled = !Autosave_disabled;
+
+	// nothing was recorded while it was off, so the backups may belong to another mission
+	if (!Autosave_disabled)
+		FREDDoc_ptr->start_undo_history();
 }
 
 void CFREDView::OnUpdateDisableUndo(CCmdUI* pCmdUI) 

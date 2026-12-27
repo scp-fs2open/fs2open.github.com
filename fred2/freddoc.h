@@ -63,6 +63,11 @@ public:
 	 */
 	int autosave(char *desc);
 
+	/**
+	 * @brief Makes the current mission the oldest one Undo can go back to. Call whenever a mission replaces another.
+	 */
+	void start_undo_history();
+
 	//{{AFX_VIRTUAL(CFREDDoc)
 	/**
 	 * @brief Handler for New File operations
