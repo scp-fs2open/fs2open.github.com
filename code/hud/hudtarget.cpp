@@ -83,8 +83,6 @@ static bool ballistic_gauge_default = false;
 static void parse_ballistic_gauge_func()
 {
 	stuff_boolean(&ballistic_gauge_default);
-	// An enforced option is never loaded, so the table value has to reach the variable here
-	Cmdline_ballistic_gauge = ballistic_gauge_default ? 1 : 0;
 }
 
 static auto BallisticGaugeOption __UNUSED = options::OptionBuilder<bool>("HUD.BallisticGauge",
