@@ -949,6 +949,20 @@ void HudGaugeEts::pageIn()
 }
 
 /**
+ * Draw a horizontal slice of an ETS bar.  Here x and y are the position of the whole bar, while w, slice_y, and slice_h are unscaled bitmap values.
+ */
+void HudGaugeEts::blitSlice(int frame, int x, int y, int w, int slice_y, int slice_h, float scale, bool config) const
+{
+	int y_start = fl2i(slice_y * scale);
+	int y_end = fl2i((slice_y + slice_h) * scale);
+
+	// renderBitmapEx expects an unscaled height; round up so that truncation doesn't leave a gap at the end of the slice
+	int h = fl2i(ceilf((y_end - y_start) / scale));
+
+	renderBitmapEx(frame, x, y + y_start, w, h, 0, slice_y, scale, config);
+}
+
+/**
  * Draw one ETS bar to screen
  */
 void HudGaugeEts::blitGauge(int index, int ix, int iy, float scale, bool config)
@@ -987,7 +1001,6 @@ void HudGaugeEts::blitGauge(int index, int ix, int iy, float scale, bool config)
 		}
 	}
 
-	int y_start, y_end;
 	if ( index < NUM_ENERGY_LEVELS-1 ) {
 		// some portion of dark needs to be drawn
 
@@ -996,17 +1009,14 @@ void HudGaugeEts::blitGauge(int index, int ix, int iy, float scale, bool config)
 		// draw the top portion
 		x = ix + fl2i(Top_offsets[0] * scale);
 		y = iy + fl2i(Top_offsets[1] * scale);
-		
-		renderBitmapEx(Ets_bar.first_frame,x,y,w,clip_h,0,0, scale, config);			
+
+		blitSlice(Ets_bar.first_frame, x, y, w, 0, clip_h, scale, config);
 
 		// draw the bottom portion
 		x = ix + fl2i(Bottom_offsets[0] * scale);
 		y = iy + fl2i(Bottom_offsets[1] * scale);
 
-		y_start = y + fl2i((ETS_bar_h - clip_h) * scale);
-		y_end = y + ETS_bar_h;
-		
-		renderBitmapEx(Ets_bar.first_frame, x, y_start, w, y_end-y_start, 0, ETS_bar_h-clip_h, scale, config);			
+		blitSlice(Ets_bar.first_frame, x, y, w, ETS_bar_h - clip_h, clip_h, scale, config);
 	}
 
 	if ( index > 0 ) {
@@ -1023,16 +1033,13 @@ void HudGaugeEts::blitGauge(int index, int ix, int iy, float scale, bool config)
 		x = ix + fl2i(Top_offsets[0] * scale);
 		y = iy + fl2i(Top_offsets[1] * scale);
 
-		y_start = y + fl2i(clip_h * scale);
-		y_end = y + ETS_bar_h;
-		
-		renderBitmapEx(Ets_bar.first_frame+1, x, y_start, w, y_end-y_start, 0, clip_h, scale, config);			
+		blitSlice(Ets_bar.first_frame + 1, x, y, w, clip_h, ETS_bar_h - clip_h, scale, config);
 
 		// draw the bottom portion
 		x = ix + fl2i(Bottom_offsets[0] * scale);
 		y = iy + fl2i(Bottom_offsets[1] * scale);
-		
-		renderBitmapEx(Ets_bar.first_frame+2, x,y,w,ETS_bar_h-clip_h,0,0, scale, config);			
+
+		blitSlice(Ets_bar.first_frame + 2, x, y, w, 0, ETS_bar_h - clip_h, scale, config);
 	}
 }
 
