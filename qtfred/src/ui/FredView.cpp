@@ -825,7 +825,7 @@ void FredView::on_actionFS1_Mission_triggered(bool) {
 }
 
 void FredView::on_actionRun_FreeSpace_2_Open_triggered(bool) {
-	if (!saveMissionToCurrentPath())
+	if (_missionModified && !saveMissionToCurrentPath())
 		return;
 
 	// Try to find the FSO executable next to this one by replacing the editor name
