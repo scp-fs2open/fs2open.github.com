@@ -16,6 +16,7 @@
 
 #include "gamesequence/gamesequence.h"
 #include "globalincs/pstypes.h"
+#include "mod_table/mod_table.h"
 #include "scripting/scripting.h"
 
 
@@ -309,12 +310,25 @@ void gameseq_push_state( int new_state )
 	Assert( state_reentry == 1 );		// Get John! (Invalid state sequencing!)
 	Assert( state_in_event_processer == 1 );		// can only call from game_process_event
 
-	gs_current_stack++;
-	Assert(gs_current_stack < GS_STACK_SIZE);
+	Assert(gs_current_stack + 1 < GS_STACK_SIZE);
 
 	state_processing_event_post++;
 	state_reentry++;
-	game_leave_state(old_state,new_state);
+
+	if (Fix_gameseq_push_state)
+	{
+		// leave the old state while it is still on top of the stack
+		game_leave_state(old_state,new_state);
+		gs_current_stack++;
+	}
+	else
+	{
+		// retail left the old state with the new slot on top; clear the slot so nothing matches whatever was last pushed there,
+		// and so any events posted while leaving are discarded by the queue reset below
+		gs_current_stack++;
+		gs[gs_current_stack].current_state = GS_STATE_INVALID;
+		game_leave_state(old_state,new_state);
+	}
 
 	gs[gs_current_stack].current_state = new_state;
 	gs[gs_current_stack].previous_state = old_state;
@@ -434,6 +448,9 @@ int gameseq_get_state_idx(int state)
 }
 
 int gameseq_get_state_instance_id(int depth) {
+	if (!GameState_Stack_Valid())
+		return 0;
+
 	Assert(depth <= gs_current_stack);
 
 	return gs[gs_current_stack - depth].instance_id;

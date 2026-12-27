@@ -34,8 +34,8 @@ class TIMESTAMP;
 #define OOC_AFTERBURNER_ON			(1<<5)
 // two spots now left for more OOC flags
 
-// Cyborg17, Server will be tracking only the last 0.5-1.0 second of frames
-#define MAX_FRAMES_RECORDED		30
+// Half a second of ship history at the 120 fps cap, enough to cover MULTI_INTERP_BUFFER_MS plus a client's ping
+#define MAX_FRAMES_RECORDED		64
 #define PRIMARY_PACKET_CUTOFF			2000
 
 // one special value to help with multilock
@@ -98,6 +98,9 @@ void multi_ship_record_do_rollback();
 
 // Tell the ship record code that it needs to request corrected data
 void multi_ship_record_signal_update(int objnum, TIMESTAMP lower_time_limit, TIMESTAMP higher_time_limit, int prev_packet_index, int current_packet_index);
+
+// Returns the indexes of the recorded frames stamped within the two limits, inclusive
+SCP_vector<int> multi_ship_record_frames_between(const TIMESTAMP (&timestamps)[MAX_FRAMES_RECORDED], TIMESTAMP lower_time_limit, TIMESTAMP upper_time_limit);
 
 // ---------------------------------------------------------------------------------------------------
 // Client side frame tracking, for now used only to help lookup info from packets to improve client accuracy.

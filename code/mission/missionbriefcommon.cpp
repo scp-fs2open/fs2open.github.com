@@ -271,7 +271,7 @@ icon_fade_info	Fading_icons[MAX_FADING_ICONS];
 int				Num_fade_icons;
 
 // voice id's for briefing text
-int Brief_voices[MAX_BRIEF_STAGES];
+int Brief_voices[MAX_BRIEF_STAGES + 1];	// one more for the objectives slide, which has no voice
 
 cmd_brief *Cur_cmd_brief;
 cmd_brief Cmd_briefs[MAX_TVT_TEAMS];
@@ -1930,7 +1930,8 @@ int brief_set_move_list(int new_stage, int current_stage, float time)
 		for ( j = 0; j < newb->num_icons; j++ ) {
 			if ( ( cb->icons[i].id != 0 ) && ( cb->icons[i].id == newb->icons[j].id ) ) {
 				is_gone=0;
-				if ( vm_vec_cmp(&cb->icons[i].pos, &newb->icons[j].pos) ) {
+				// with no time to move in, the icon is drawn at its new position; a mover would divide by zero
+				if ( (time > 0.0f) && vm_vec_cmp(&cb->icons[i].pos, &newb->icons[j].pos) ) {
 
 					k = brief_get_free_move_icon();				
 					if ( k == -1 ) {
@@ -2428,7 +2429,7 @@ void brief_restart_text_wipe()
 void brief_voice_init()
 {
 	int i;
-	for ( i = 0; i < MAX_BRIEF_STAGES; i++ ) {
+	for ( i = 0; i <= MAX_BRIEF_STAGES; i++ ) {
 		Brief_voices[i] = -1;
 	}
 }
@@ -2491,6 +2492,12 @@ void brief_voice_unload_all()
  */
 void brief_voice_play(int stage_num)
 {
+	// the text signals a stage's start once, so hold it until the game is back in the foreground
+	if ( Briefing_paused ) {
+		Play_brief_voice = 1;
+		return;
+	}
+
 	if (!Voice_started_time) {
 		Voice_started_time = timer_get_milliseconds();
 		Voice_ended_time = 0;

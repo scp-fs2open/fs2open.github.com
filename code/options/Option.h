@@ -148,6 +148,9 @@ class OptionBase {
 
 	virtual void loadInitial() const = 0;
 
+	// Like loadInitial(), but applies the default whatever the player saved or a flag set
+	virtual void loadDefault() const = 0;
+
 	friend bool operator<(const OptionBase& lhs, const OptionBase& rhs);
 	friend bool operator>(const OptionBase& lhs, const OptionBase& rhs);
 	friend bool operator<=(const OptionBase& lhs, const OptionBase& rhs);
@@ -369,6 +372,19 @@ class Option : public OptionBase {
 
 		try {
 			_changeListener(getValue(), true);
+		} catch (const std::exception&) {
+		}
+	}
+
+	void loadDefault() const override
+	{
+		if (!_changeListener) {
+			// This requires a change listener
+			return;
+		}
+
+		try {
+			_changeListener(_defaultValueFunc(), true);
 		} catch (const std::exception&) {
 		}
 	}

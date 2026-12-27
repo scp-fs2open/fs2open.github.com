@@ -82,7 +82,11 @@
       </widget>
      </item>
      <item row="5" column="1">
-      <widget class="QDoubleSpinBox" name="doubleSpinBoxSpeed"/>
+      <widget class="QDoubleSpinBox" name="doubleSpinBoxSpeed">
+       <property name="maximum">
+        <double>16777215.000000000000000</double>
+       </property>
+      </widget>
      </item>
      <item row="6" column="0">
       <widget class="QLabel" name="labelTime">
@@ -112,7 +116,11 @@
       </widget>
      </item>
      <item row="8" column="1">
-      <widget class="QDoubleSpinBox" name="doubleSpinBoxRadius"/>
+      <widget class="QDoubleSpinBox" name="doubleSpinBoxRadius">
+       <property name="maximum">
+        <double>16777215.000000000000000</double>
+       </property>
+      </widget>
      </item>
      <item row="9" column="0">
       <widget class="QLabel" name="labelAnim">
@@ -147,7 +155,11 @@
       </widget>
      </item>
      <item row="11" column="1">
-      <widget class="QDoubleSpinBox" name="doubleSpinBoxPlayerSpeed"/>
+      <widget class="QDoubleSpinBox" name="doubleSpinBoxPlayerSpeed">
+       <property name="maximum">
+        <double>16777215.000000000000000</double>
+       </property>
+      </widget>
      </item>
     </layout>
    </item>

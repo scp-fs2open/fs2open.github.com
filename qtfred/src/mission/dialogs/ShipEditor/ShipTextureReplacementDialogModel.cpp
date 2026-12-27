@@ -261,7 +261,7 @@ bool ShipTextureReplacementDialogModel::apply()
 						while (objp != END_OF_LIST(&obj_used_list)) {
 							if (((objp->type == OBJ_SHIP) || (objp->type == OBJ_START)) &&
 								(objp->flags[Object::Object_Flags::Marked])) {
-								Assertion((objp->type == OBJ_SHIP) || (objp->type == OBJ_START), "Expected ship or start object"); // NOLINT(readability-simplify-boolean-expr)
+								Assertion((objp->type == OBJ_SHIP) || (objp->type == OBJ_START), "Expected ship or start object");
 								auto shipp = &Ships[get_ship_from_obj(objp)];
 								texture_replace tr;
 								strcpy_s(tr.old_texture, _defaultTextures[i].c_str());
@@ -326,7 +326,7 @@ bool ShipTextureReplacementDialogModel::apply()
 				// Apply to every texture group that uses this base texture; two parts can share
 				// a base bitmap and ship::apply_replacement_textures updates them all.
 				for (int groupIdx = 0; groupIdx < pm->n_textures; groupIdx++) {
-					if (pm->maps[groupIdx].FindTexture(_defaultTextures[i].c_str()) < 0)
+					if (pm->maps[groupIdx].FindOriginalTexture(_defaultTextures[i].c_str()) < 0)
 						continue;
 
 					// Main (base) slot.
@@ -374,7 +374,7 @@ bool ShipTextureReplacementDialogModel::apply()
 					continue;
 				// one bitmap may go into several slots, so each slot takes its own reference
 				for (int j = 0; j < pm->n_textures; j++) {
-					int tnum = pm->maps[j].FindTexture(tr.old_texture);
+					int tnum = pm->maps[j].FindOriginalTexture(tr.old_texture);
 					if (tnum >= 0)
 						pmi->texture_replace->reference(j * TM_NUM_TYPES + tnum, id);
 				}
@@ -453,7 +453,7 @@ void ShipTextureReplacementDialogModel::saveSubMap(size_t index, const SCP_strin
 		while (objp != END_OF_LIST(&obj_used_list)) {
 			if (((objp->type == OBJ_SHIP) || (objp->type == OBJ_START)) &&
 				(objp->flags[Object::Object_Flags::Marked])) {
-				Assertion((objp->type == OBJ_SHIP) || (objp->type == OBJ_START), "Expected ship or start object"); // NOLINT(readability-simplify-boolean-expr)
+				Assertion((objp->type == OBJ_SHIP) || (objp->type == OBJ_START), "Expected ship or start object");
 				push_entry(Ships[get_ship_from_obj(objp)].ship_name);
 			}
 			objp = GET_NEXT(objp);

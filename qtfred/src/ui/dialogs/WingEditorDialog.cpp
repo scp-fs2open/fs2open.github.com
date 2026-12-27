@@ -78,7 +78,7 @@ WingEditorDialog::WingEditorDialog(FredView* parent, EditorViewport* viewport)
 			return entries;
 		},
 		[editor]() { return editor->cur_wing; },
-		[editor](int wing) { editor->mark_wing(wing); },
+		[editor](int wing) { editor->mark_wing(wing, Editor::LockedObjects::Include); },
 		tr("&Select Wing"));
 
 	initializeUi();
@@ -406,9 +406,6 @@ void WingEditorDialog::on_wingNameEdit_editingFinished()
 {
 	const auto newName = ui->wingNameEdit->text().toStdString();
 	_model->setWingName(newName);
-
-	// rename_wing already auto-sets the display name from the hash; just sync the edit box
-	ui->wingDisplayNameEdit->setText(Editor::get_display_name_for_text_box(_model->getWingName()).c_str());
 }
 
 void WingEditorDialog::on_wingDisplayNameEdit_editingFinished()

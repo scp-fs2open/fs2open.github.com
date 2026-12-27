@@ -592,7 +592,8 @@ void dock_move_docked_objects_to(object *root_objp)
 {
 	Assert(root_objp != nullptr);
 
-	if (root_objp->type != OBJ_SHIP)
+	// OBJ_START exists only in the mission editors
+	if ((root_objp->type != OBJ_SHIP) && (root_objp->type != OBJ_START))
 		return;
 
 	if (!object_is_docked(root_objp))

@@ -32,6 +32,7 @@
 #include <graphics/light.h>
 #include <mod_table/mod_table.h>
 #include <cfile/cfile.h>
+#include <missioneditor/common.h>
 
 #include <functional>
 #include <optional>
@@ -44,21 +45,16 @@
 namespace {
 const float CONVERT_DEGREES = 57.29578f; // conversion factor from radians to degrees
 
-const float FRED_DEFAULT_HTL_FOV = 0.485f;
-const float FRED_DEAFULT_HTL_DRAW_DIST = 300000.0f;
-
 const int FRED_COLOUR_WHITE = 0xffffff;
 const int FRED_COLOUR_YELLOW_GREEN = 0xc8ff00;
 
-// The field of view of the HTL projection. The shadow cascades must fit this projection.
-const float FRED_HTL_PROJ_FOV = (4.0f / 9.0f) * PI * FRED_DEFAULT_HTL_FOV;
-
 void enable_htl() {
-	gr_set_proj_matrix(FRED_HTL_PROJ_FOV,
+	// g3_set_view_matrix() sets Proj_fov from its zoom, so the projection always uses the field of view of the g3 view
+	gr_set_proj_matrix(Proj_fov,
 					   gr_screen.aspect * static_cast<float>(gr_screen.clip_width)
 						   / static_cast<float>(gr_screen.clip_height),
 					   1.0f,
-					   FRED_DEAFULT_HTL_DRAW_DIST);
+					   EDITOR_DEFAULT_DRAW_DIST);
 	gr_set_view_matrix(&Eye_position, &Eye_matrix);
 }
 
@@ -95,10 +91,10 @@ struct ScenePostProcessing {
  */
 void render_shadows(const std::function<bool(object*)>& filter) {
 	// Use the projection of the model pass, so that the cascades fit the frustum that the user looks
-	// through. Proj_fov and the draw distances of the game are different from it.
+	// through. enable_htl() also uses Proj_fov, but not the draw distances of the game.
 	enable_htl();
 
-	shadows_render_all(FRED_HTL_PROJ_FOV, &Eye_matrix, &Eye_position, nullptr, nullptr, nullptr, filter);
+	shadows_render_all(Proj_fov, &Eye_matrix, &Eye_position, nullptr, nullptr, nullptr, filter);
 
 	disable_htl();
 }
@@ -431,36 +427,7 @@ void FredRenderer::display_ship_info(int cur_object_index) {
 			Fred_outline = 0;
 		}
 
-		if ((objp->type == OBJ_WAYPOINT) && !view().Show_waypoints) {
-			render = 0;
-		}
-
-		if ((objp->type == OBJ_START) && !view().Show_starts) {
-			render = 0;
-		}
-
-		if ((objp->type == OBJ_SHIP) || (objp->type == OBJ_START)) {
-			if (!view().Show_ships) {
-				render = 0;
-			}
-
-			if (!view().Show_iff[Ships[objp->instance].team]) {
-				render = 0;
-			}
-		}
-
-		if ((objp->type == OBJ_PROP) && !view().Show_props) {
-			render = 0;
-		}
-
-		if ((objp->type == OBJ_JUMP_NODE) && !view().Show_jump_nodes) {
-			render = 0;
-		}
-
-		if (objp->flags[Object::Object_Flags::Hidden]) {
-			render = 0;
-		}
-		if (!_viewport->isObjectVisibleInLayer(objp)) {
+		if (!_viewport->isObjectShown(objp)) {
 			render = 0;
 		}
 
@@ -537,7 +504,7 @@ void FredRenderer::display_active_ship_subsystem(subsys_to_render& Render_subsys
 	if (cur_object_index != -1) {
 		if (Objects[cur_object_index].type == OBJ_SHIP) {
 			object* objp = &Objects[cur_object_index];
-			if (!_viewport->isObjectVisibleInLayer(objp)) {
+			if (!_viewport->isObjectShown(objp)) {
 				return;
 			}
 
@@ -673,33 +640,7 @@ bool FredRenderer::isModelShown(object* objp) {
 		return false; // jump nodes have their own render loop in render_frame
 	}
 
-	if ((objp->type == OBJ_WAYPOINT) && !view().Show_waypoints) {
-		return false;
-	}
-
-	if ((objp->type == OBJ_START) && !view().Show_starts) {
-		return false;
-	}
-
-	if ((objp->type == OBJ_SHIP) || (objp->type == OBJ_START)) {
-		if (!view().Show_ships) {
-			return false;
-		}
-
-		if (!view().Show_iff[Ships[objp->instance].team]) {
-			return false;
-		}
-	}
-
-	if ((objp->type == OBJ_PROP) && !view().Show_props) {
-		return false;
-	}
-
-	if (objp->flags[Object::Object_Flags::Hidden]) {
-		return false;
-	}
-
-	return _viewport->isObjectVisibleInLayer(objp);
+	return _viewport->isObjectShown(objp);
 }
 
 void FredRenderer::render_one_model_htl(object* objp,
@@ -800,8 +741,6 @@ void FredRenderer::render_one_model_htl(object* objp,
 		}
 
 		z = objp->instance;
-
-		model_clear_instance(Ship_info[Ships[z].ship_info_index].model_num);
 
 		if (!view().Lighting_on) {
 			flags |= MR_NO_LIGHTING;
@@ -1057,7 +996,7 @@ void FredRenderer::render_frame(int cur_object_index,
 	font::set_font(font::FONT1);
 	light_reset();
 
-	g3_set_view_matrix(&_viewport->camera.eye_pos, &_viewport->camera.eye_orient, 0.5f);
+	g3_set_view_matrix(&_viewport->camera.eye_pos, &_viewport->camera.eye_orient, EDITOR_DEFAULT_FOV);
 
 	// Optionally run the 3D world through the game's HDR post-processing pipeline (bloom,
 	// tonemapping) instead of drawing straight to the default framebuffer.
@@ -1116,12 +1055,10 @@ void FredRenderer::render_frame(int cur_object_index,
 	gr_set_color(0, 160, 0);
 
 	enable_htl();
-	if (view().Show_jump_nodes) {
-		for (auto& jn : Jump_nodes) {
-			const object* jnObj = jn.GetSCPObject();
-			if (jnObj != nullptr && _viewport->isObjectVisibleInLayer(jnObj)) {
-				jn.Render(&jnObj->pos);
-			}
+	for (auto& jn : Jump_nodes) {
+		const object* jnObj = jn.GetSCPObject();
+		if (jnObj != nullptr && _viewport->isObjectShown(jnObj)) {
+			jn.Render(&jnObj->pos);
 		}
 	}
 	disable_htl();
@@ -1139,7 +1076,7 @@ void FredRenderer::render_frame(int cur_object_index,
 	display_active_ship_subsystem(Render_subsys, cur_object_index, false);
 	render_active_rect(box_marking, marking_box);
 
-	if (query_valid_object(_viewport->Cursor_over) && _viewport->isObjectVisibleInLayer(&Objects[_viewport->Cursor_over])) { // display a tool-tip like infobox
+	if (query_valid_object(_viewport->Cursor_over) && _viewport->isObjectShown(&Objects[_viewport->Cursor_over])) { // display a tool-tip like infobox
 		pos = Objects[_viewport->Cursor_over].pos;
 		inst = Objects[_viewport->Cursor_over].instance;
 		if ((Objects[_viewport->Cursor_over].type == OBJ_SHIP) || (Objects[_viewport->Cursor_over].type == OBJ_START)) {
@@ -1227,7 +1164,7 @@ void FredRenderer::render_frame(int cur_object_index,
 	gr_reset_clip();
 
 	g3_start_frame(0); // ** Accounted for
-	g3_set_view_matrix(&_viewport->camera.eye_pos, &_viewport->camera.eye_orient, 0.5f);
+	g3_set_view_matrix(&_viewport->camera.eye_pos, &_viewport->camera.eye_orient, EDITOR_DEFAULT_FOV);
 }
 void FredRenderer::resize(int width, int height) {
 	// Make sure the following call targets the right view port
