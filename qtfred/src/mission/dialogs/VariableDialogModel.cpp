@@ -249,15 +249,22 @@ void VariableDialogModel::sortMap(int containerIndex)
 	}
 }
 
-static int sexp_variable_use_count(const char* variable_name)
+// Returns a line for each thing that uses the variable, starting with what that prevents
+static SCP_string variable_use_errors(const SCP_string& original_name, const SCP_string& prevented)
 {
-	int count = 0;
-	for (int i = 0; i < Num_sexp_nodes; i++) {
-		if ((Sexp_nodes[i].type & SEXP_FLAG_VARIABLE) && !strcmp(Sexp_nodes[i].text, variable_name)) {
-			count++;
-		}
+	SCP_string errors;
+	const int idx = original_name.empty() ? -1 : get_index_sexp_variable_name(original_name.c_str());
+	if (idx < 0) {
+		return errors;
 	}
-	return count;
+
+	if (SexpTreeModel::get_loadout_variable_count(idx) > 0) {
+		errors += prevented + " while the team loadout uses it.\n";
+	}
+	if (SexpTreeActions::is_variable_used(original_name.c_str())) {
+		errors += prevented + " while SEXPs use it. If you have just removed it from one, press OK in that editor first.\n";
+	}
+	return errors;
 }
 
 bool VariableDialogModel::checkValidity()
@@ -278,15 +285,14 @@ bool VariableDialogModel::checkValidity()
 		// existing uses keep the argument type they were written with, so a used variable cannot change type
 		const int idx = var.originalName.empty() ? -1 : get_index_sexp_variable_name(var.originalName.c_str());
 		if (idx >= 0 && var.is_string != ((Sexp_variables[idx].type & SEXP_VARIABLE_STRING) != 0)) {
-			if (SexpTreeModel::get_loadout_variable_count(idx) > 0) {
-				error_message +=
-					"The type of variable \"" + var.name + "\" cannot change while the team loadout uses it.\n";
-			}
-			if (sexp_variable_use_count(Sexp_variables[idx].variable_name) > 0 ||
-				SexpTreeActions::count_variable_in_open_trees(Sexp_variables[idx].variable_name) > 0) {
-				error_message += "The type of variable \"" + var.name + "\" cannot change while SEXPs use it.\n";
-			}
+			error_message +=
+				variable_use_errors(var.originalName, "The type of variable \"" + var.name + "\" cannot change");
 		}
+	}
+
+	// a variable can be put to use in another editor after it was deleted here
+	for (const auto& name : m_deleted_variables) {
+		error_message += variable_use_errors(name, "Variable \"" + name + "\" cannot be deleted");
 	}
 
 	if (m_variables.size() > MAX_SEXP_VARIABLES) {
@@ -395,6 +401,22 @@ void VariableDialogModel::copyVariable(int index)
 	// add it
 	m_variables.push_back(new_var_data);
 	set_modified();
+}
+
+bool VariableDialogModel::canDeleteVariable(int index) const
+{
+	if (!SCP_vector_inbounds(m_variables, index)) {
+		return false;
+	}
+
+	const auto& var = m_variables[index];
+	const auto errors = variable_use_errors(var.originalName, "Variable \"" + var.name + "\" cannot be deleted");
+	if (errors.empty()) {
+		return true;
+	}
+
+	_viewport->dialogProvider->showButtonDialog(DialogType::Error, "Error", errors, {DialogButton::Ok});
+	return false;
 }
 
 void VariableDialogModel::markVariableForDeletion(int index)
