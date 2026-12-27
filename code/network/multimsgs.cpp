@@ -7983,9 +7983,17 @@ void send_non_homing_fired_packet(ship* shipp, int banks_or_number_of_missiles_f
 	ADD_DATA(flags);
 	ADD_USHORT(ref_objp->net_signature);
 
-	// We need the time elpased, so send the last frame we got from the server and how much time has happened since then.
-	int last_received_frame = multi_client_lookup_frame_idx();
-	auto time_elapsed = static_cast<ushort>(Multi_Timing_Info.get_current_time() - multi_client_lookup_frame_timestamp());
+	// the moment ref_objp was drawn at, which interpolation puts MULTI_INTERP_BUFFER_MS behind the newest packet
+	int last_received_frame, elapsed;
+
+	if (!multi_interpolate_get_render_reference(OBJ_INDEX(ref_objp), last_received_frame, elapsed)) {
+		// no usable history: name the newest frame received rather than drop the shot
+		last_received_frame = multi_client_lookup_frame_idx();
+		elapsed = Multi_Timing_Info.get_current_time() - multi_client_lookup_frame_timestamp();
+	}
+
+	CLAMP(elapsed, 0, 65535);
+	auto time_elapsed = static_cast<ushort>(elapsed);
 
 	ADD_INT(last_received_frame);
 	ADD_USHORT(time_elapsed);
