@@ -38,8 +38,8 @@ TEST(SexpReferences, renaming_leaves_a_variable_with_the_old_name_as_its_value_a
 	sexp_add_variable("Alpha", "target", SEXP_VARIABLE_STRING);
 
 	char text[] = "( when "
-				  "( and ( is-destroyed-delay 0 \"@target[Alpha]\" ) ( is-event-true-delay \"@target[Alpha]\" 0 ) ) "
-				  "( do-nothing ) )";
+				  "( and ( is-destroyed-delay 0 \"@target[Alpha]\" ) ( is-event-true-delay \"@target[Alpha]\" 0 ) "
+				  "( is-event-true-delay \"Alpha\" 0 ) ) ( do-nothing ) )";
 	char* saved_position = Mp;
 	Mp = text;
 	const int node = get_sexp_main();
@@ -54,6 +54,7 @@ TEST(SexpReferences, renaming_leaves_a_variable_with_the_old_name_as_its_value_a
 	const size_t first = result.find("\"@target[Alpha]\"");
 	EXPECT_NE(first, SCP_string::npos) << result;
 	EXPECT_NE(result.find("\"@target[Alpha]\"", first + 1), SCP_string::npos) << result;
+	EXPECT_NE(result.find("\"Beta\""), SCP_string::npos) << result;
 
 	free_sexp2(node);
 	init_sexp();
