@@ -14393,16 +14393,15 @@ int ship_fire_secondary_from_packet(object* objp, bool rollback_shot, int bank, 
 	const int num_fired = ship_fire_secondary(objp, 0, rollback_shot);
 	shipp->flags.set(Ship_Flags::Secondary_dual_fire, server_dual_fire);
 
-	// emptying a bank delays the next one by a second, but the control flags may have switched to it first with only
-	// a cycle's quarter second
-	const int next_bank = swp->current_secondary_bank;
-	if (next_bank >= 0 && next_bank != fired_bank && !ship_secondary_has_ammo(swp, fired_bank) &&
-		timestamp_until(swp->next_secondary_fire_stamp[next_bank]) < 1000) {
-		swp->next_secondary_fire_stamp[next_bank] = timestamp(1000);
-	}
-
-	// only the control flags say which bank the client is on now; this packet may be older than them
 	if (server_bank != fired_bank) {
+		// emptying a bank delays the next one by a second, but if the control flags switched to it first it only has a
+		// cycle's quarter second
+		const int next_bank = swp->current_secondary_bank;
+		if (next_bank != fired_bank && timestamp_until(swp->next_secondary_fire_stamp[next_bank]) <= BANK_SWITCH_DELAY) {
+			swp->next_secondary_fire_stamp[next_bank] = timestamp(1000);
+		}
+
+		// only the control flags say which bank the client is on now; this packet may be older than them
 		swp->current_secondary_bank = server_bank;
 	}
 	return num_fired;

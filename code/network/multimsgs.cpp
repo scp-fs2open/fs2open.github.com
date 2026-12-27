@@ -3269,7 +3269,8 @@ void process_secondary_fired_packet(ubyte* data, header* hinfo, int from_player)
 		shipp->weapons.detonate_weapon_time = timestamp(0);		// signature of -1 say detonate remote weapon
 	}
 
-	ship_fire_secondary( objp, allow_swarm );
+	// a detonation's packet must not launch a new missile when the detonated one is already gone here
+	ship_fire_secondary( objp, allow_swarm, false, starting_sig == 0 );
 
 	// restore targeted object and targeted subsystem
 	aip->target_objnum = target_objnum_save;
