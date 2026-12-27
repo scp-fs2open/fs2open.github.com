@@ -27,10 +27,10 @@ layout (location = 5) flat in float normal_angle_cutoff;
 layout (location = 6) flat in float angle_fade_start;
 layout (location = 7) flat in float alpha_scale;
 
-layout (set = 1, binding = 1) uniform sampler2DArray decalTextures;
-#define diffuseMap decalTextures
-#define glowMap decalTextures
-#define normalMap decalTextures
+layout (set = 1, binding = 1) uniform sampler2DArray decalTextures[16];
+#define diffuseMap decalTextures[0]
+#define glowMap decalTextures[1]
+#define normalMap decalTextures[3]
 
 layout (set = 1, binding = 4) uniform sampler2D gDepthBuffer;
 layout (set = 1, binding = 6) uniform sampler2D gNormalBuffer;
