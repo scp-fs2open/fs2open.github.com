@@ -2487,7 +2487,6 @@ static bool replace_mission_file(const char* savepath, const char* mission_path,
 	const char* aside = old_path.c_str();
 
 #ifdef _WIN32
-	cf_attrib(mission_path, 0, FILE_ATTRIBUTE_READONLY, CF_TYPE_MISSIONS);
 	cf_attrib(aside, 0, FILE_ATTRIBUTE_READONLY, CF_TYPE_MISSIONS);
 #endif
 	cf_delete(aside, CF_TYPE_MISSIONS);
@@ -2504,8 +2503,17 @@ static bool replace_mission_file(const char* savepath, const char* mission_path,
 	return true;
 }
 
+bool Fred_mission_save::is_read_only(const char* pathname)
+{
+	return cf_access(pathname, CF_TYPE_MISSIONS, 0) == 0 && cf_access(pathname, CF_TYPE_MISSIONS, 2) != 0;
+}
+
 int Fred_mission_save::save_mission_file(const char* pathname)
 {
+	if (is_read_only(pathname)) {
+		return -1;
+	}
+
 	char savepath[MAX_PATH_LEN];
 
 	strcpy_s(savepath, "");
@@ -2551,6 +2559,10 @@ int Fred_mission_save::save_autosave_file(const char* pathname)
 
 int Fred_mission_save::save_template_file(const char* pathname)
 {
+	if (is_read_only(pathname)) {
+		return -1;
+	}
+
 	char savepath[MAX_PATH_LEN];
 
 	strcpy_s(savepath, "");
