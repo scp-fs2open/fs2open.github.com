@@ -1351,7 +1351,9 @@ void HudGaugeTargetBox::renderTargetJumpNode(object *target_objp)
 				gr_stencil_set(GR_STENCIL_READ);
 			}
 
+			Glowpoint_override = true;
 			jnp.Render( &obj_pos );
+			Glowpoint_override = false;
 
 			if ( Monitor_mask >= 0 ) {
 				gr_stencil_set(GR_STENCIL_NONE);

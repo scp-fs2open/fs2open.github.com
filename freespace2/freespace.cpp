@@ -3802,6 +3802,7 @@ void game_render_frame( camid cid, const vec3d* offset, const matrix* rot_offset
 		gr_override_fog(true);
 		GR_DEBUG_SCOPE("Render Cockpit");
 		ship_render_player_ship(Viewer_obj, offset, rot_offset, fov_override);
+		batching_clear_all();	// or the next frame would draw the glow lights of the cockpit and hull with the world's camera
 		gr_override_fog(false);
 
 		gr_set_proj_matrix(Proj_fov, gr_screen.clip_aspect, Min_draw_distance, Max_draw_distance);
