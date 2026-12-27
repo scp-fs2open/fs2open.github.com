@@ -956,10 +956,24 @@ void HudGaugeEts::blitSlice(int frame, int x, int y, int w, int slice_y, int sli
 	int y_start = fl2i(slice_y * scale);
 	int y_end = fl2i((slice_y + slice_h) * scale);
 
-	// renderBitmapEx expects an unscaled height; round up so that truncation doesn't leave a gap at the end of the slice
+	// renderBitmapExRaw expects an unscaled height; round up so that truncation doesn't leave a gap at the end of the slice
 	int h = fl2i(ceilf((y_end - y_start) / scale));
 
-	renderBitmapEx(frame, x, y + y_start, w, h, 0, slice_y, scale, config);
+	// apply EMP effects only once so that the slice and its shadow match
+	if (!emp_should_blit_gauge()) {
+		return;
+	}
+	emp_hud_jitter(&x, &y);
+
+	if (HUD_shadows) {
+		// This acts more as a backing black layer.
+		color cur = gr_screen.current_color;
+		gr_set_color_fast(&Color_black);
+		renderBitmapExRaw(Ets_bar.first_frame, x, y + y_start, w, h, 0, slice_y, scale, config);
+		gr_set_color_fast(&cur);
+	}
+
+	renderBitmapExRaw(frame, x, y + y_start, w, h, 0, slice_y, scale, config);
 }
 
 /**
@@ -977,30 +991,6 @@ void HudGaugeEts::blitGauge(int index, int ix, int iy, float scale, bool config)
 	bm_get_info(Ets_bar.first_frame,&w,&h);
 
 	int x, y;
-	if (HUD_shadows) {
-		color cur = gr_screen.current_color;
-		// These act more as a backing black layer.
-
-		gr_set_color_fast(&Color_black);
-		// draw the top portion
-		x = ix + fl2i(Top_offsets[0] * scale);
-		y = iy + fl2i(Top_offsets[1] * scale);
-		
-		renderBitmapEx(Ets_bar.first_frame,x,y,w,ETS_bar_h,0,0, scale, config);
-
-		// draw the bottom portion
-		x = ix + fl2i(Bottom_offsets[0] * scale);
-		y = iy + fl2i(Bottom_offsets[1] * scale);
-
-		renderBitmapEx(Ets_bar.first_frame, x, y, w, ETS_bar_h, 0, 0, scale, config);
-
-		if (!config) {
-			gr_set_color_fast(&cur);
-		} else {
-			setGaugeColor(HUD_C_NONE, config);
-		}
-	}
-
 	if ( index < NUM_ENERGY_LEVELS-1 ) {
 		// some portion of dark needs to be drawn
 

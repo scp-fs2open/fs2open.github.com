@@ -1130,14 +1130,18 @@ void HudGauge::renderBitmap(int frame, int x, int y, float scale, bool config) c
 // Note that w, h, sx, and sy whould be unscaled values!
 void HudGauge::renderBitmapEx(int frame, int x, int y, int w, int h, int sx, int sy, float scale, bool config) const
 {
-	int nx = 0, ny = 0; 
-	
 	if( !emp_should_blit_gauge() ) { 
 		return;
 	}
 
 	emp_hud_jitter(&x, &y); 
 
+	renderBitmapExRaw(frame, x, y, w, h, sx, sy, scale, config);
+}
+
+void HudGauge::renderBitmapExRaw(int frame, int x, int y, int w, int h, int sx, int sy, float scale, bool config) const
+{
+	int nx = 0, ny = 0;
 	int resize = GR_RESIZE_FULL;
 
 	gr_set_bitmap(frame);

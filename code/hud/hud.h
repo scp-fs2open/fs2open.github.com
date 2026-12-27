@@ -368,6 +368,7 @@ public:
 	void renderBitmapRaw(int x, int y, float scale = 1.0f, bool config = false) const;	// does not apply EMP effects
 	void renderBitmapColor(int frame, int x, int y, float scale = 1.0f, bool config = false) const;
 	void renderBitmapEx(int frame, int x, int y, int w, int h, int sx, int sy, float scale = 1.0f, bool config = false) const;
+	void renderBitmapExRaw(int frame, int x, int y, int w, int h, int sx, int sy, float scale = 1.0f, bool config = false) const;	// does not apply EMP effects
 	void renderString(int x, int y, const char *str, float scale = 1.0f, bool config = false) const;
 	void renderString(int x, int y, const char *str, size_t len, float scale = 1.0f, bool config = false) const;
 	void renderString(int x, int y, int gauge_id, const char *str, float scale = 1.0f, bool config = false) const;
