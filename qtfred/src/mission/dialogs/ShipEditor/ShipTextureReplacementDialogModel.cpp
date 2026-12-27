@@ -121,7 +121,7 @@ void ShipTextureReplacementDialogModel::initializeData(bool multi)
 	if (!_multi) {
 		// Two-pass load: collect mains first so subtype inherit detection (pass 2) compares
 		// against a fully-loaded main regardless of entry ordering in Fred_texture_replacements.
-		// The type is taken from old_texture's suffix (authoritative... saveSubMap writes
+		// The type is taken from old_texture's suffix (authoritative... apply() writes
 		// "<base>-<type>") rather than from new_texture, which can legitimately contain hyphens.
 		struct DeferredSubtype {
 			size_t index;
@@ -176,7 +176,7 @@ void ShipTextureReplacementDialogModel::initializeData(bool multi)
 			}
 
 			// The dialog's per-type line edit stores the raw new name without the suffix when
-			// not inheriting (saveSubMap re-appends it). Strip a matching trailing suffix so a
+			// not inheriting (getSubMapName re-appends it). Strip a matching trailing suffix so a
 			// non-inherited round-trip preserves what the user typed.
 			SCP_string typedName = d.newText;
 			SCP_string typedSuffix = "-" + d.type;
@@ -238,16 +238,24 @@ void ShipTextureReplacementDialogModel::initSubTypes(polymodel* model, int mapNu
 bool ShipTextureReplacementDialogModel::apply()
 {
 	if (query_modified()) {
-		_mainChanged = false;
-
-		// check these before anything is removed, so a missing texture leaves the old entries alone
+		// ask before anything is removed, so going back leaves the old entries alone
+		SCP_string missing;
 		for (size_t i = 0; i < getSize(); i++) {
-			const SCP_string& name = _currentTextures[i]["main"];
-			if (!name.empty() && !testTexture(name)) {
-				_viewport->dialogProvider->showButtonDialog(DialogType::Error, "Missing Texture", "FRED was unable to find Main Texture " + name + "\nAborting at this point",
-					{ DialogButton::Ok });
-				return false;
+			const auto check = [&missing](const SCP_string& name) {
+				if (!name.empty() && !testTexture(name)) {
+					missing += "   " + name + "\n";
+				}
+			};
+			check(_currentTextures[i]["main"]);
+			for (const auto& type : get_replaceable_texture_types()) {
+				check(getSubMapName(i, type));
 			}
+		}
+		if (!missing.empty() &&
+			_viewport->dialogProvider->showButtonDialog(DialogType::Warning, "Missing Texture",
+				"FRED was unable to find:\n" + missing + "\nContinue anyway?",
+				{ DialogButton::Yes, DialogButton::No }) != DialogButton::Yes) {
+			return false;
 		}
 
 		// Remove all existing non-table entries for affected ships before writing new ones.
@@ -272,11 +280,13 @@ bool ShipTextureReplacementDialogModel::apply()
 		for (size_t i = 0; i < getSize(); i++) {
 			// naming the original texture is a real entry: it cancels the class's replacement
 			if (!_currentTextures[i]["main"].empty()) {
-				_mainChanged = true;
 				addReplacement(_defaultTextures[i], _currentTextures[i]["main"]);
 			}
 			for (const auto& type : get_replaceable_texture_types()) {
-				saveSubMap(i, type);
+				const SCP_string name = getSubMapName(i, type);
+				if (!name.empty()) {
+					addReplacement(_defaultTextures[i] + "-" + type, name);
+				}
 			}
 			if (propp == nullptr) {
 				_editor->missionChanged();
@@ -319,35 +329,16 @@ bool ShipTextureReplacementDialogModel::apply()
 
 void ShipTextureReplacementDialogModel::reject() {}
 
-void ShipTextureReplacementDialogModel::saveSubMap(size_t index, const SCP_string& type)
+// Returns the full name of the texture this row's subtype is replaced with, or an empty string if it isn't replaced
+SCP_string ShipTextureReplacementDialogModel::getSubMapName(size_t index, const SCP_string& type)
 {
 	if (!_replaceMap[index][type])
-		return;
+		return "";
 
-	SCP_string fullName;
-	if (_inheritMap[index][type]) {
-		if (!_mainChanged)
-			return;
-		if (_currentTextures[index]["main"].empty())
-			return;
-		fullName = !lcase_equal(_currentTextures[index]["main"], "invisible")
-			? _currentTextures[index]["main"] + "-" + type
-			: _currentTextures[index]["main"];
-	} else {
-		if (_currentTextures[index][type].empty())
-			return;
-		fullName = !lcase_equal(_currentTextures[index][type], "invisible")
-			? _currentTextures[index][type] + "-" + type
-			: _currentTextures[index][type];
-	}
-
-	if (!testTexture(fullName)) {
-		_viewport->dialogProvider->showButtonDialog(DialogType::Error, "Missing Texture",
-			"FRED was unable to find " + fullName + "\nSkipping", { DialogButton::Ok });
-		return;
-	}
-
-	addReplacement(_defaultTextures[index] + "-" + type, fullName);
+	const SCP_string& name = _currentTextures[index][_inheritMap[index][type] ? "main" : type];
+	if (name.empty() || lcase_equal(name, "invisible"))
+		return name;
+	return name + "-" + type;
 }
 
 // Existing entries were already removed at the start of apply(), so this only appends.

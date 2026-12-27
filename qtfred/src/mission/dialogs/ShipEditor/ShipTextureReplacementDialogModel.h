@@ -31,7 +31,7 @@ class ShipTextureReplacementDialogModel : public AbstractDialogModel {
   private: // NOLINT(readability-redundant-access-specifiers)
 	void initializeData(bool multi);
 	void initSubTypes(polymodel* model, int mapNum);
-	void saveSubMap(size_t index, const SCP_string& type);
+	SCP_string getSubMapName(size_t index, const SCP_string& type);
 	void addReplacement(const SCP_string& oldTexture, const SCP_string& newTexture);
 	prop* getProp() const;
 	static bool testTexture(const SCP_string& name);
@@ -44,7 +44,6 @@ class ShipTextureReplacementDialogModel : public AbstractDialogModel {
 	SCP_vector<SCP_map<SCP_string, bool>> _inheritMap;
 	SCP_vector<SCP_string> _defaultTextures;
 	SCP_vector<SCP_map<SCP_string, SCP_string>> _currentTextures;
-	bool _mainChanged = false;
 };
 
 } // namespace fso::fred::dialogs
