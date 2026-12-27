@@ -106,7 +106,8 @@ bool CModifyVariableDlg::IsChangeSafe(char *message)
 	// Can't as there are SEXPs using it. 
 	if (SexpTreeActions::is_variable_used(Sexp_variables[get_sexp_var_index()].variable_name)) {
 		char buffer[256];
-		sprintf(buffer, "%s SEXPs in this mission use it.\n\nIf you have just removed it from one, press OK or close that editor first. A SEXP you cut or copied also counts, until you cut or copy another.", message);
+		sprintf(buffer, "%s SEXPs in this mission use it.\n\nIf you have just removed it from one, press OK or close that "
+			"editor first. A SEXP you cut or copied also counts, until you cut or copy another.", message);
 		MessageBox(buffer);
 		return false;
 	}
