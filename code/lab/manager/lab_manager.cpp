@@ -112,7 +112,8 @@ void LabManager::onFrame(float frametime) {
 
 	Renderer->onFrame(frametime);
 
-	labUi.create_ui();
+	if (!Renderer->getUiHidden())
+		labUi.create_ui();
 
 	int key = game_check_key();
 
@@ -136,7 +137,7 @@ void LabManager::onFrame(float frametime) {
 		dx, dy, dz, lmb_down, lmb_pressed, mouse_down(MOUSE_RIGHT_BUTTON) != 0, key_get_shift_status(), mouse_x, mouse_y);
 
 	if (!current_camera->handlesObjectPlacement()) {
-		const bool over_camera_overlay = Renderer->getShowOrientationWidget() && current_camera->isOverlayHit(mouse_x, mouse_y);
+		const bool over_camera_overlay = Renderer->isOrientationWidgetVisible() && current_camera->isOverlayHit(mouse_x, mouse_y);
 		if (lmb_down && !over_camera_overlay) {
 			angles rot_angle;
 			vm_extract_angles_matrix_alternate(&rot_angle, &CurrentOrientation);
@@ -192,6 +193,10 @@ void LabManager::onFrame(float frametime) {
 
 		case KEY_V:
 			Renderer->resetView();
+			break;
+
+		case KEY_H:
+			Renderer->setUiHidden(!Renderer->getUiHidden());
 			break;
 
 		case KEY_UP:
