@@ -246,7 +246,7 @@ float vm_vec_normalized_dir(vec3d *dest,const vec3d *end, const vec3d *start);
 ////returns dot product of two vectors
 float vm_vec_dot(const vec3d *v0, const vec3d *v1);
 
-float vm_vec_dot3(float x, float y, float z, vec3d *v);
+float vm_vec_dot3(float x, float y, float z, const vec3d *v);
 
 //computes cross product of two vectors. returns ptr to dest
 //dest CANNOT equal either source
@@ -488,7 +488,7 @@ int vm_check_matrix_for_zeros(const matrix *m);
 int vm_vec_same(const vec3d *v1, const vec3d *v2);
 
 // see if two matrices are identical
-int vm_matrix_same(matrix *m1, matrix *m2);
+int vm_matrix_same(const matrix *m1, const matrix *m2);
 
 // Interpolate from a start matrix toward a goal matrix, minimizing time between orientations.
 // Moves at maximum rotational acceleration toward the goal when far and then max deceleration when close.
@@ -587,13 +587,13 @@ bool vm_inverse_matrix(matrix* dest, const matrix* m);
 
 bool vm_inverse_matrix4(matrix4* dest, const matrix4* m);
 
-void vm_matrix4_set_orthographic(matrix4* out, vec3d *max, vec3d *min);
+void vm_matrix4_set_orthographic(matrix4* out, const vec3d *max, const vec3d *min);
 
-void vm_matrix4_set_inverse_transform(matrix4 *out, matrix *m, vec3d *v);
+void vm_matrix4_set_inverse_transform(matrix4 *out, const matrix *m, const vec3d *v);
 
 void vm_matrix4_set_identity(matrix4 *out);
 
-void vm_matrix4_set_transform(matrix4 *out, matrix *m, vec3d *v);
+void vm_matrix4_set_transform(matrix4 *out, const matrix *m, const vec3d *v);
 
 void vm_matrix4_get_orientation(matrix *out, const matrix4 *m);
 
@@ -635,7 +635,7 @@ void vm_interpolate_matrices(matrix* out_orient, const matrix* curr_orient, cons
 // the caller must provide and increment the seed for each call for proper results
 // if being used to fill a space, offset may be needed to properly 'glue together' generated
 // volumes in a well distrubtedness-preserving way
-vec3d vm_well_distributed_rand_vec(int seed, vec3d* offset = nullptr);
+vec3d vm_well_distributed_rand_vec(int seed, const vec3d* offset = nullptr);
 
 /** Compares two vec3ds */
 inline bool operator==(const vec3d& left, const vec3d& right) { return vm_vec_same(&left, &right) != 0; }
