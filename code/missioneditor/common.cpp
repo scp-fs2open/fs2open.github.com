@@ -135,6 +135,13 @@ void rename_asteroid_target(const char* old_name, const char* new_name)
 	}
 }
 
+void rename_command_sender(const char* old_name, const char* new_name)
+{
+	// the player would see a deleted ship's bracketed name
+	if (new_name[0] != '<' && stricmp(The_mission.command_sender, old_name) == 0)
+		strcpy_s(The_mission.command_sender, new_name);
+}
+
 // Ship and wing arrival and departure anchors should always be ship registry entry indexes, except for a very brief window during mission parsing.
 // But FRED and QtFRED dialogs use ship indexes instead.  So, rather than refactor all the dialogs, this converts between the two.  If a target
 // is a valid ship index, the equivalent ship registry index is returned; otherwise the special value (-1 or a flag) is returned instead.
@@ -144,6 +151,17 @@ anchor_t target_to_anchor(int target)
 		return anchor_t(ship_registry_get_index(Ships[target].ship_name));
 	else
 		return anchor_t(target);
+}
+
+bool set_anchor_target(anchor_t& anchor, int& path_mask, int target)
+{
+	const anchor_t new_anchor = target_to_anchor(target);
+	if (anchor == new_anchor)
+		return false;
+
+	anchor = new_anchor;
+	path_mask = 0;
+	return true;
 }
 
 void update_custom_wing_indexes()

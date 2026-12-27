@@ -727,7 +727,8 @@ void wing_editor::update_data_safe()
 	MODIFY(Wings[cur_wing].arrival_distance, m_arrival_dist);
 	if (m_arrival_target >= 0) {
 		i = (int)((CComboBox *) GetDlgItem(IDC_ARRIVAL_TARGET))->GetItemData(m_arrival_target);
-		MODIFY(Wings[cur_wing].arrival_anchor, target_to_anchor(i));
+		if (set_anchor_target(Wings[cur_wing].arrival_anchor, Wings[cur_wing].arrival_path_mask, i))
+			set_modified();
 
 		// when arriving near or in front of a ship, be sure that we are far enough away from it!!!
 		if (((m_arrival_location != static_cast<int>(ArrivalLocation::AT_LOCATION)) && (m_arrival_location != static_cast<int>(ArrivalLocation::FROM_DOCK_BAY))) && (i >= 0) && !(i & ANCHOR_SPECIAL_ARRIVAL)) {
@@ -752,7 +753,8 @@ void wing_editor::update_data_safe()
 	}
 	if (m_departure_target >= 0) {
 		i = (int)((CComboBox *) GetDlgItem(IDC_DEPARTURE_TARGET))->GetItemData(m_departure_target);
-		MODIFY(Wings[cur_wing].departure_anchor,  target_to_anchor(i));
+		if (set_anchor_target(Wings[cur_wing].departure_anchor, Wings[cur_wing].departure_path_mask, i))
+			set_modified();
 	}
 
 	MODIFY(Wings[cur_wing].departure_delay, m_departure_delay);
@@ -1307,6 +1309,10 @@ void wing_editor::OnRestrictArrival()
 	dlg.m_ship_class = Ships[arrive_from_ship].ship_info_index;
 	dlg.m_path_mask = &Wings[cur_wing].arrival_path_mask;
 
+	// a carrier picked just now isn't stored yet, and storing it later would clear the paths picked here
+	if (set_anchor_target(Wings[cur_wing].arrival_anchor, Wings[cur_wing].arrival_path_mask, arrive_from_ship))
+		set_modified();
+
 	dlg.DoModal();
 }
 
@@ -1341,6 +1347,10 @@ void wing_editor::OnRestrictDeparture()
 	dlg.m_arrival = false;
 	dlg.m_ship_class = Ships[depart_to_ship].ship_info_index;
 	dlg.m_path_mask = &Wings[cur_wing].departure_path_mask;
+
+	// a carrier picked just now isn't stored yet, and storing it later would clear the paths picked here
+	if (set_anchor_target(Wings[cur_wing].departure_anchor, Wings[cur_wing].departure_path_mask, depart_to_ship))
+		set_modified();
 
 	dlg.DoModal();
 }

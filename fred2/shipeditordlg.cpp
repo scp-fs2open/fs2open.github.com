@@ -1283,7 +1283,8 @@ int CShipEditorDlg::update_ship(int ship)
 		m_departure_delay.save(&Ships[ship].departure_delay);
 		if (m_arrival_target >= 0) {
 			z = (int)((CComboBox *) GetDlgItem(IDC_ARRIVAL_TARGET))->GetItemData(m_arrival_target);
-			MODIFY(Ships[ship].arrival_anchor, target_to_anchor(z));
+			if (set_anchor_target(Ships[ship].arrival_anchor, Ships[ship].arrival_path_mask, z))
+				set_modified();
 
 			// if the arrival is not hyperspace or docking bay -- force arrival distance to be
 			// greater than 2*radius of target.
@@ -1306,7 +1307,8 @@ int CShipEditorDlg::update_ship(int ship)
 		}
 		if (m_departure_target >= 0) {
 			z = (int)((CComboBox *) GetDlgItem(IDC_DEPARTURE_TARGET))->GetItemData(m_departure_target);
-			MODIFY(Ships[ship].departure_anchor, target_to_anchor(z));
+			if (set_anchor_target(Ships[ship].departure_anchor, Ships[ship].departure_path_mask, z))
+				set_modified();
 		}
 	}
 
@@ -2382,6 +2384,10 @@ void CShipEditorDlg::OnRestrictArrival()
 	dlg.m_ship_class = Ships[arrive_from_ship].ship_info_index;
 	dlg.m_path_mask = &Ships[marked_ship].arrival_path_mask;
 
+	// a carrier picked just now isn't stored yet, and storing it later would clear the paths picked here
+	if (set_anchor_target(Ships[marked_ship].arrival_anchor, Ships[marked_ship].arrival_path_mask, arrive_from_ship))
+		set_modified();
+
 	dlg.DoModal();
 }
 
@@ -2425,6 +2431,10 @@ void CShipEditorDlg::OnRestrictDeparture()
 	dlg.m_arrival = false;
 	dlg.m_ship_class = Ships[depart_to_ship].ship_info_index;
 	dlg.m_path_mask = &Ships[marked_ship].departure_path_mask;
+
+	// a carrier picked just now isn't stored yet, and storing it later would clear the paths picked here
+	if (set_anchor_target(Ships[marked_ship].departure_anchor, Ships[marked_ship].departure_path_mask, depart_to_ship))
+		set_modified();
 
 	dlg.DoModal();
 }

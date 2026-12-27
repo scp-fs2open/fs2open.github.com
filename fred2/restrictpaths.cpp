@@ -8,6 +8,7 @@
 
 #include "stdafx.h"
 #include "FRED.h"
+#include "FREDDoc.h"
 #include "restrictpaths.h"
 #include "ship/ship.h"
 #include "model/model.h"
@@ -77,7 +78,7 @@ void restrict_paths::reset_controls()
 		m_path_list.AddString(m_model->paths[m_model->ship_bay->path_indexes[i]].name);
 
 		// toggle according to mask
-		if (m_path_mask == 0)
+		if (*m_path_mask == 0)
 			allowed = TRUE;
 		else
 			allowed = (*m_path_mask & (1 << i)) ? TRUE : FALSE;
@@ -115,6 +116,7 @@ void restrict_paths::OnOK()
 	UpdateData(TRUE);
 
 	// store mask data
+	const int old_mask = *m_path_mask;
 	*m_path_mask = 0;
 	for (i = 0; i < m_num_paths; i++)
 	{
@@ -128,6 +130,9 @@ void restrict_paths::OnOK()
 	// if all allowed, mask is 0
 	if (num_allowed == m_num_paths)
 		*m_path_mask = 0;
+
+	if (*m_path_mask != old_mask)
+		set_modified();
 
 	theApp.record_window_data(&Player_wnd_data, this);
 	CDialog::OnOK();

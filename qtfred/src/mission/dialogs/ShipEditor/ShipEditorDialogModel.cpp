@@ -1253,7 +1253,7 @@ void ShipEditorDialogModel::setArrivalTarget(const int value)
 	for (auto* ptr = GET_FIRST(&obj_used_list); ptr != END_OF_LIST(&obj_used_list); ptr = GET_NEXT(ptr)) {
 		if (((ptr->type == OBJ_SHIP) || (ptr->type == OBJ_START)) && (ptr->flags[Object::Object_Flags::Marked])) {
 			if (Ships[ptr->instance].wingnum < 0 && value >= 0) {
-				Ships[ptr->instance].arrival_anchor = target_to_anchor(value);
+				set_anchor_target(Ships[ptr->instance].arrival_anchor, Ships[ptr->instance].arrival_path_mask, value);
 			}
 		}
 	}
@@ -1450,7 +1450,7 @@ void ShipEditorDialogModel::setDepartureTarget(const int value)
 	for (auto* ptr = GET_FIRST(&obj_used_list); ptr != END_OF_LIST(&obj_used_list); ptr = GET_NEXT(ptr)) {
 		if (((ptr->type == OBJ_SHIP) || (ptr->type == OBJ_START)) && (ptr->flags[Object::Object_Flags::Marked])) {
 			if (Ships[ptr->instance].wingnum < 0 && value >= 0) {
-				Ships[ptr->instance].departure_anchor = target_to_anchor(value);
+				set_anchor_target(Ships[ptr->instance].departure_anchor, Ships[ptr->instance].departure_path_mask, value);
 			}
 		}
 	}
