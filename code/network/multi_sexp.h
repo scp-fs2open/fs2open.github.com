@@ -215,6 +215,12 @@ public:
     *********************************/
 
     /**
+    * Whether this SEXP has data that hasn't been read yet. A loop over ships needs this rather than get_ship()'s result, which is
+    * also false for a ship this client doesn't have.
+    */
+    bool has_more_data() const;
+
+    /**
     * Attempts to remove an int from the SEXP packet and assign it to the value parameter. Returns false if it is unable to do so.
     */   
     bool get_int(int &value);

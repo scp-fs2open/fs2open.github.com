@@ -407,6 +407,10 @@ typedef struct texture_replace {
 	bool from_table;
 } texture_replace;
 
+// Adds a replacement texture, overwriting any existing entry for the same old texture, so that each texture is replaced
+// at most once.  Returns false if the list is full.
+bool add_replacement_texture(SCP_vector<texture_replace> &replacements, const texture_replace &tr);
+
 extern SCP_vector<texture_replace> Fred_texture_replacements;
 
 // which ships have had the "immobile" flag migrated to "don't-change-position" and "don't-change-orientation"
@@ -635,7 +639,7 @@ bool mission_maybe_make_ship_arrive(p_object *p_objp, bool force_arrival = false
 bool mission_maybe_make_wing_arrive(int wingnum, bool force_arrival = false);
 
 // used in squadmate messaging stuff to create wings from reinforcements.
-int parse_wing_create_ships(wing *wingp, int num_to_create, bool force_create = false, bool force_arrival = false, int specific_instance = -1 );
+int parse_wing_create_ships(wing *wingp, int num_to_create, bool force_create = false, bool force_arrival = false, int specific_instance = -1, int skip_mask = -1 );
 
 // function for getting basic mission data without loading whole mission
 int mission_parse_is_multi(const char *filename, char *mission_name );

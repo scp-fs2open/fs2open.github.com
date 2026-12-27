@@ -3,6 +3,10 @@
 
 #include "globalincs/adjustment.h"
 #include "globalincs/vmallocator.h"
+#include "graphics/light.h"
+
+#include <algorithm>
+#include <array>
 
 
 namespace lighting_profiles {
@@ -126,20 +130,24 @@ void switch_to(const SCP_string& name);
 void switch_to_non_mission();
 
 // Use the tech room profile and then automatically
-// remove it on destruction.
+// remove it on destruction. The ambient light is put back as well,
+// because the rooms drawn with this profile set their own.
 class set_non_mission_profile {
   public:
 	set_non_mission_profile() : _old_profile_name(current()->name)
 	{
+		std::copy(std::begin(gr_light_ambient), std::end(gr_light_ambient), _old_ambient.begin());
 		switch_to_non_mission();
 	}
 
 	~set_non_mission_profile()
 	{
 		switch_to(_old_profile_name);
+		std::copy(_old_ambient.begin(), _old_ambient.end(), std::begin(gr_light_ambient));
 	}
 
   private:
 	SCP_string _old_profile_name;
+	std::array<float, 4> _old_ambient{};
 };
 } // namespace lighting_profiles

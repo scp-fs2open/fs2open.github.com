@@ -531,17 +531,6 @@ CJumpNode *jumpnode_get_which_in(const object *objp)
 }
 
 /**
- * Render all function
- *
- * @note Only called by FRED
- */
-void jumpnode_render_all()
-{
-	for (auto &jnp : Jump_nodes)
-		jnp.Render(&jnp.GetSCPObject()->pos);
-}
-
-/**
  * Level cleanup
  */
 void jumpnode_level_close()

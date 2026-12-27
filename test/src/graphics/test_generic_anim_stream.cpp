@@ -215,6 +215,22 @@ TEST_F(GenericAnimStreamTest, gray_png_with_a_transparent_color_blends_by_alpha)
 	bm_release(handle);
 }
 
+// the size taken from a JPG's header has to fit the three bytes per pixel its loader always writes
+TEST_F(GenericAnimStreamTest, gray_jpg_gets_room_for_24_bpp) {
+	const int handle = bm_load_duplicate("jpggray");
+	ASSERT_GE(handle, 0);
+	// checked before the lock, which would write past a smaller buffer
+	ASSERT_EQ(static_cast<size_t>(16 * 8 * 3), bm_get_entry(handle)->mem_taken);
+	bitmap* bmp = bm_lock(handle, 24, BMP_TEX_NONCOMP, true);
+	ASSERT_NE(nullptr, bmp);
+	const auto bytes = reinterpret_cast<const ubyte*>(bmp->data);
+	for (int i = 0; i < 16 * 8 * 3; i++) {
+		EXPECT_NEAR((i / 3) % 16 < 8 ? 64 : 200, bytes[i], 2) << "byte " << i;
+	}
+	bm_unlock(handle);
+	bm_release(handle);
+}
+
 // with S3TC reported as supported the loader leaves DXT frames compressed, so the stream has to decode them itself
 TEST_F(GenericAnimStreamTest, eff_stream_draws_dxt_frames_with_and_without_s3tc) {
 	SCP_vector<ubyte> decoded[2];

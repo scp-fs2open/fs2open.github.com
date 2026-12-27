@@ -295,3 +295,19 @@ p_dock_instance *dock_find_instance(p_object *objp, char *dockpoint)
 	// not found
 	return NULL;
 }
+
+void parse_object_find_dock_leader_helper(p_object *pobjp, p_dock_function_info *infop)
+{
+	if (pobjp->flags[Mission::Parse_Object_Flags::SF_Dock_leader])
+	{
+		infop->maintained_variables.objp_value = pobjp;
+		infop->early_return_condition = true;
+	}
+}
+
+p_object *parse_object_find_dock_leader(p_object *pobjp)
+{
+	p_dock_function_info dfi;
+	dock_evaluate_all_docked_objects(pobjp, &dfi, parse_object_find_dock_leader_helper);
+	return dfi.maintained_variables.objp_value != nullptr ? dfi.maintained_variables.objp_value : pobjp;
+}
