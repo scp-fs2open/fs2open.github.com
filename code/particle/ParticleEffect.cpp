@@ -257,12 +257,10 @@ auto ParticleEffect::processSourceInternal(float interp, const ParticleSource& s
 
 	auto modularCurvesInput = std::forward_as_tuple(source, effectNumber, posGlobal);
 
-	// the normal is always global, but hostOrientation is relative to the parent for parent-local particles
+	// the normal is relative to the host, so this puts it in the same frame as hostOrientation
 	std::optional<vec3d> normal = source.m_normal;
-	if (normal && m_parent_local) {
-		const matrix parent_orient = attachment.get_frame().second;
-		vm_vec_rotate(&*normal, &*normal, &parent_orient);
-	}
+	if (normal)
+		vm_vec_unrotate(&*normal, &*normal, &hostOrientation);
 
 	const auto& orientation = getNewDirection(hostOrientation, normal);
 
