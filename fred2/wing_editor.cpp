@@ -1391,6 +1391,8 @@ void wing_editor::OnWingFormationAlign()
 	// roll back temporary formation
 	wingp->formation = old_formation;
 	wingp->formation_scale = old_formation_scale;
+
+	set_modified();
 }
 
 void wing_editor::OnChangeWingName()

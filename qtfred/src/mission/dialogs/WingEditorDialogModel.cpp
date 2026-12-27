@@ -677,7 +677,7 @@ void WingEditorDialogModel::alignWingFormation()
 	//wingp->formation = old_formation;
 	//wingp->formation_scale = old_formation_scale;
 
-	_editor->updateAllViewports();
+	set_modified();
 }
 
 SCP_string WingEditorDialogModel::getSquadLogo() const
@@ -1026,8 +1026,8 @@ void WingEditorDialogModel::setArrivalTarget(int targetIndex)
 
 	// Set the distance to minimum if current is smaller
 	int minDistance = getMinArrivalDistance();
-	if (minDistance < w->arrival_distance) {
-		setArrivalDistance(0);
+	if (std::abs(w->arrival_distance) < minDistance) {
+		setArrivalDistance(minDistance);
 	}
 
 	modify(w->arrival_path_mask, 0);
