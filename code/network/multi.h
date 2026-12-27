@@ -81,17 +81,8 @@ class player;
 //              12/13/2026 - Wing create packet: added the skipped ships' count and positions, the wing's members and its
 //                             leader; the ship count is now the count before skips
 //                           In-game join ship list: added a record for each wing (members, leader, totals, wave, gone)
-//                             and left out dying ships and the arriving and departing flags; ship records carry the
-//                             parse object index; added a record for the support ship tally
+//                             and left out dying ships
 //                           Post-sync data: left out dying ships
-//                           Ship depart packet: also sent when a warp-out ends, and a client that isn't warping that
-//                             ship out itself removes it then
-//                           Support ship create packet: added the ship's name, class, team and shield state
-//                           Sexp packet: ship-create sends the ship it made
-//                           In-game join ship list: a ship with no parse object (made by ship-create, even under a
-//                             gone mission ship's name) is sent with parse object -1 and its position and orientation
-//                           In-game join: AI info (dock and undock) and repair info packets for what differs from the
-//                             mission file follow the joiner's ship list
 //              12/14/2026 - New IDs for controls after the new lateral and vertical thrust axes
 //              12/14/2026 - In-game join ships packet carries each ship's class, which the joiner applies before the ship's flags,
 //                            and every parse object a class swap changed
@@ -114,6 +105,15 @@ class player;
 //              12/21/2026 - Reliable broadcasts reach in-game joiners from the ship list on; joiners without a ship
 //                          skip missiles, beams and subsystem explosions
 //              12/23/2026 - set-camera-target sexp packets start with a bool for whether there is a target
+//              12/27/2026 - In-game join ship list leaves out the arriving and departing flags; AI info (dock and undock)
+//                          and repair info packets for what differs from the mission file follow it. Ship depart
+//                          packets are also sent when a warp-out ends, and a client that isn't warping that ship out
+//                          itself removes it then
+//              12/27/2026 - In-game join ship records carry the parse object index, with a record for the support ship
+//                          tally; support ship create packets carry the ship's name, class, team and shield state
+//              12/27/2026 - ship-create sexp packets carry the ship it made; in the in-game join ship list, a ship with
+//                          no parse object (made by ship-create, even under a gone mission ship's name) is sent with
+//                          parse object -1 and its position and orientation
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64
