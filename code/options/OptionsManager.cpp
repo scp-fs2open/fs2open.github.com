@@ -408,8 +408,8 @@ void OptionsManager::describeValues(const OptionBase& option, json_t* default_va
 	auto override_iter = _config_overrides.find(key);
 	const bool overridden = override_iter != _config_overrides.end();
 	json_t* effective = default_value;
-	// in the order the game settles it: a mod's HUD tables lock the option after loading, an enforced option is
-	// never loaded and keeps the table's value, and loading takes a command-line override over the saved value
+	// in the order the game settles it: a mod's HUD tables lock the option after loading, an enforced option takes
+	// the table's value whatever was saved, and loading takes a command-line override over the saved value
 	if (overridden && override_iter->second.source == OverrideSource::Mod) {
 		effective = override_iter->second.value.get();
 	} else if (!isOptionEnforced(key)) {

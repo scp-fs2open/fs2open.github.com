@@ -934,8 +934,7 @@ TEST_F(OptionsManagerOverrideLocalized, DescribedValuesAreNullWithoutInGameOptio
 	ASSERT_TRUE(json_is_null(json_object_get(entry, "effective")));
 }
 
-// the game never loads an enforced option, so the table's value is used even though the player saved another or a
-// launch flag asks for another
+// an enforced option takes the table's value even though the player saved another or a launch flag asks for another
 TEST_F(OptionsManagerOverrideLocalized, DescribedEnforcedOptionsUseTheTableValue)
 {
 	SharedSettingsFile settings;
