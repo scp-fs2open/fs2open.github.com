@@ -59,6 +59,19 @@ ADE_VIRTVAR(HUDHighContrast, l_HUD, "boolean", "Gets or sets whether the HUD is 
 	return ade_set_args(L, "b", HUD_high_contrast);
 }
 
+ADE_VIRTVAR(HUDDropShadows, l_HUD, "boolean", "Gets or sets whether HUD drop shadows are currently enabled", "boolean", "Whether HUD drop shadows are enabled")
+{
+	bool value = false;
+
+	if(!ade_get_args(L, "*|b", &value))
+		return ADE_RETURN_NIL;
+
+	if(ADE_SETTING_VAR)
+		HUD_shadows = value;
+
+	return ade_set_args(L, "b", HUD_shadows);
+}
+
 ADE_VIRTVAR(HUDDisabledExceptMessages, l_HUD, "boolean", "Specifies if only the messages gauges of the hud are drawn", "boolean", "true if only the message gauges are drawn, false otherwise")
 {
 	bool to_draw = false;

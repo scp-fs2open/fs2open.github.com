@@ -110,6 +110,7 @@ class player;
 //                          a weapon already marked dead spawns no second set of children
 //              12/21/2026 - Reliable broadcasts reach in-game joiners from the ship list on; joiners without a ship
 //                          skip missiles, beams and subsystem explosions
+//              12/23/2026 - set-camera-target sexp packets start with a bool for whether there is a target
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64
