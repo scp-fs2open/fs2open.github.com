@@ -3254,7 +3254,8 @@ void send_secondary_fired_packet( ship *shipp, ushort starting_sig, tracking_inf
 		sinfo |= SFPF_ALLOW_SWARM;
 	}
 
-	if ( shipp->flags[Ship::Ship_Flags::Secondary_dual_fire] ){
+	// the last missile of a bank leaves alone even with dual fire on, and the other players' machines don't check ammo
+	if ( num_fired > 1 ){
 		sinfo |= SFPF_DUAL_FIRE;
 	}
 
@@ -3320,6 +3321,10 @@ void send_secondary_fired_packet( ship *shipp, ushort starting_sig, tracking_inf
 	// now build up the packet to send to the player who actually fired.
 	BUILD_HEADER( SECONDARY_FIRED_PLR );
 	ADD_USHORT(starting_sig);
+	// this one also sets the player's own dual fire setting, which a lone last missile must not turn off
+	if ( shipp->flags[Ship::Ship_Flags::Secondary_dual_fire] ){
+		sinfo |= SFPF_DUAL_FIRE;
+	}
 	ADD_DATA( sinfo );
 
 	// add the targeting information so that the player's weapons will always home on the correct
@@ -3439,7 +3444,8 @@ void process_secondary_fired_packet(ubyte* data, header* hinfo, int from_player)
 		shipp->weapons.detonate_weapon_time = timestamp(0);		// signature of -1 say detonate remote weapon
 	}
 
-	ship_fire_secondary( objp, allow_swarm );
+	// a detonation's packet must not launch a new missile when the detonated one is already gone here
+	ship_fire_secondary( objp, allow_swarm, false, starting_sig == 0 );
 
 	// restore targeted object and targeted subsystem
 	aip->target_objnum = target_objnum_save;
@@ -8091,9 +8097,11 @@ void process_reinforcement_avail( ubyte *data, header *hinfo )
 }
 
 const int NON_HOMING_PACKET_MISSILE	= (1 << 0);
-// a secondary's packet carries the bank it was fired from (bits 2 and 3); older clients leave this flag clear
+// a secondary's packet carries the bank it was fired from (bits 2 and 3) and whether it was two missiles; older clients
+// leave this flag clear and send neither
 const int NON_HOMING_PACKET_HAS_BANK	= (1 << 1);
 const int NON_HOMING_PACKET_BANK_SHIFT	= 2;
+const int NON_HOMING_PACKET_DUAL_FIRE	= (1 << 4);
 // a primary's packet carries a bit for each bank that fired (bits 4 to 6) and the link state; older clients leave them clear
 const int NON_HOMING_PACKET_PRIMARY_BANKS_SHIFT	= 4;
 const int NON_HOMING_PACKET_PRIMARY_BANKS_MASK	= 7;
@@ -8282,6 +8290,9 @@ void send_non_homing_fired_packet(ship* shipp, int banks_or_number_of_missiles_f
 		if (bank >= 0 && bank < MAX_SHIP_SECONDARY_BANKS) {
 			flags |= NON_HOMING_PACKET_HAS_BANK | (bank << NON_HOMING_PACKET_BANK_SHIFT);
 		}
+		if (banks_or_number_of_missiles_fired > 1) {
+			flags |= NON_HOMING_PACKET_DUAL_FIRE;
+		}
 	} else {
 		flags |= pack_primary_banks(shipp, banks_or_number_of_missiles_fired);
 	}
@@ -8301,7 +8312,12 @@ void send_non_homing_fired_packet(ship* shipp, int banks_or_number_of_missiles_f
 	ADD_FLOAT(player_ship_angles.h);
 	ADD_FLOAT(player_ship_angles.p);
 
-	multi_io_send(Net_player, data, packet_size);
+	// a lost gun shot is one of many, but a lost missile is worth sending again
+	if (secondary) {
+		multi_io_send_reliable(Net_player, data, packet_size);
+	} else {
+		multi_io_send(Net_player, data, packet_size);
+	}
 }
 
 void process_non_homing_fired_packet(ubyte* data, header* hinfo)
@@ -8365,6 +8381,9 @@ void process_non_homing_fired_packet(ubyte* data, header* hinfo)
 		return;
 	}
 
+	const bool dual_fire = (secondary_bank >= 0) ? (flags & NON_HOMING_PACKET_DUAL_FIRE) != 0
+		: Ships[objp->instance].flags[Ship::Ship_Flags::Secondary_dual_fire];
+
 	object* objp_ref = multi_get_network_object(target_ref);
 
 	if ((Is_standalone && !Multi_options_g.std_rollback) || !objp_ref || (objp_ref->type != OBJ_SHIP)) {
@@ -8375,7 +8394,7 @@ void process_non_homing_fired_packet(ubyte* data, header* hinfo)
 		}
 
 		if (secondary) {
-			ship_fire_secondary_from_packet(objp, false, secondary_bank);
+			ship_fire_secondary_from_packet(objp, false, secondary_bank, dual_fire);
 		}
 		else {
 			fire_primary_banks(objp, flags);
@@ -8422,13 +8441,14 @@ void process_non_homing_fired_packet(ubyte* data, header* hinfo)
 		// Now multiply the two matrices to find the orientation of the firing ship.
 		matrix new_player_ori;
 		vm_matrix_x_matrix(&new_player_ori, &old_player_ori, &temp_ori);
-		multi_ship_record_add_rollback_shot(objp, &new_player_pos, &new_player_ori, frame, secondary, secondary_bank, primary_banks, primary_linked);
+		multi_ship_record_add_rollback_shot(objp, &new_player_pos, &new_player_ori, frame, secondary, secondary_bank,
+			dual_fire, primary_banks, primary_linked);
 
 	}	// if the new way fails for some reason, use the old way.
 	else {
 		nprintf(("Network", "Rollback was not performed because the frame sent by the client is either too old or invalid.. Using the old system.\n"));
 		if (secondary) {
-			ship_fire_secondary_from_packet(objp, false, secondary_bank);
+			ship_fire_secondary_from_packet(objp, false, secondary_bank, dual_fire);
 		}
 		else {
 			fire_primary_banks(objp, flags);
