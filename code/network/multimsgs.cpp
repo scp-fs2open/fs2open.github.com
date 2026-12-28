@@ -1264,10 +1264,13 @@ void send_accept_player_data( net_player *npp, int is_ingame )
 
 		// add his object's net sig
 		if ( is_ingame ) {
-			// a dead player's freed slot keeps the signature the respawned ship will reuse until the slot is reused, so
-			// only a player with no object at all sends 0
 			const int player_objnum = Net_players[i].m_player->objnum;
-			const ushort player_sig = (player_objnum >= 0) ? Objects[player_objnum].net_signature : 0;
+			ushort player_sig = (player_objnum >= 0) ? Objects[player_objnum].net_signature : 0;
+
+			// another object may have taken a dead player's slot; the respawned ship carries the parse object's signature
+			if (NETPLAYER_IS_DEAD((&Net_players[i])) && (Net_players[i].p_info.p_objp != nullptr)) {
+				player_sig = Net_players[i].p_info.p_objp->net_signature;
+			}
 			ADD_USHORT( player_sig );
 		}
 
@@ -1335,7 +1338,7 @@ void process_accept_player_data( ubyte *data, header *hinfo )
 		// get his flags
 		GET_INT(new_flags);
 		
-		if (Net_players[player_num].flags & NETINFO_FLAG_OBSERVER) {
+		if (new_flags & NETINFO_FLAG_OBSERVER) {
 			multi_obs_create_player(player_num, name, &addr, &Players[player_slot_num]);
 
 		} else {
