@@ -83,6 +83,8 @@ add_file_folder("mission"
 )
 
 add_file_folder("missioneditor"
+    missioneditor/test_common.cpp
+    missioneditor/test_mission_identity.cpp
     missioneditor/test_object_bounds.cpp
 )
 
@@ -166,6 +168,10 @@ add_file_folder("Test Util"
     util/FSTestFixture.cpp
     util/FSTestFixture.h
     util/test_util.h
+)
+
+add_file_folder("Nebula"
+    nebula/test_poof_overdraw.cpp
 )
 
 add_file_folder("Tracing"

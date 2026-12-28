@@ -313,6 +313,9 @@ void LabUi::build_options_menu()
 		if (MenuItem("Show orientation cube widget", nullptr, show_widget_menu)) {
 			getLabManager()->Renderer->setShowOrientationWidget(!show_widget_menu);
 		}
+		if (MenuItem("Hide UI", "H")) {
+			getLabManager()->Renderer->setUiHidden(true);
+		}
 		MenuItem("Reset View", nullptr, &reset_view);
 		MenuItem("Close lab", "ESC", &close_lab);
 	}
@@ -403,6 +406,7 @@ void LabUi::show_controls_reference()
 		controls_reference_entry("R", "Cycle object orientation (LMB) axis mode (Yaw, Pitch, Roll, or Both).");
 		controls_reference_entry("S", "Cycle object orientation (LMB) speed.");
 		controls_reference_entry("V", "Reset camera view.");
+		controls_reference_entry("H", "Hide or show the lab UI.");
 		controls_reference_entry("T / Y", "Cycle team color presets.");
 		controls_reference_entry("1-9", "Switch anti-aliasing presets.");
 		controls_reference_entry("M", "Export an environment map.");
