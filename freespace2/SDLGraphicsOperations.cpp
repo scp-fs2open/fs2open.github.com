@@ -348,6 +348,9 @@ std::unique_ptr<os::Viewport> SDLGraphicsOperations::createViewport(const os::Vi
 		return nullptr;
 	}
 
+	// Before going fullscreen, because X11 window managers fullscreen a window on the display it is over
+	SDL_SetWindowPosition(window, x, y);
+
 	// switch to fullscreen if we should
 	if (props.flags[os::ViewPortFlags::Fullscreen]) {
 		SDL_DisplayMode target;
@@ -363,7 +366,6 @@ std::unique_ptr<os::Viewport> SDLGraphicsOperations::createViewport(const os::Vi
 		SDL_SetWindowFullscreen(window, true);
 	}
 
-	SDL_SetWindowPosition(window, x, y);
 	SDL_RaiseWindow(window);
 
 	return std::unique_ptr<os::Viewport>(new SDLWindowViewPort(window, props));
