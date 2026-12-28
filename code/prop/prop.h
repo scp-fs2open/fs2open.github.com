@@ -160,7 +160,7 @@ int prop_create(const matrix* orient,
  */
 void prop_cleanup(int propnum);
 /**
- * @brief Marks a registry entry as having left the mission and hands its name back, as prop_cleanup does for a prop.
+ * @brief Marks a registry entry as having left the mission, as prop_cleanup does for a prop.
  * @note A client uses it for a mission prop that the server says left before the client joined.
  */
 void prop_registry_mark_exited(int entry_index);

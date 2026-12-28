@@ -10096,7 +10096,6 @@ bool check_for_26_3_data()
 		return propp.has_value() && (propp->spawn_cue != Locked_sexp_true || propp->spawn_delay != 0 ||
 									 propp->despawn_cue != Locked_sexp_false || propp->despawn_delay != 0);
 	});
-
 	if (has_prop_cues)
 		return true;
 
