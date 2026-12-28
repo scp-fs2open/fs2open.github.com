@@ -1871,7 +1871,7 @@ commit_pressed_status commit_pressed(bool API_Access)
 			}
 		}
 	}
-	else if(Player_obj != NULL)
+	else if(Player_obj != nullptr)
 	{
 		if ( Selected_ss_class == -1 ) {
 			player_ship_info_index = Team_data[Common_team].default_ship;
