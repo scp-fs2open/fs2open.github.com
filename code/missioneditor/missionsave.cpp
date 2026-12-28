@@ -41,6 +41,7 @@
 #include "object/objectshield.h"
 #include "osapi/osapi.h"
 #include "parse/sexp.h"
+#include "parse/sexp/LuaAISEXP.h"
 #include "parse/sexp_container.h"
 #include "prop/prop.h"
 #include "sound/ds.h"
@@ -644,6 +645,21 @@ void Fred_mission_save::save_ai_goals(ai_goal* goalp, int ship)
 			} else {
 				fout( "( ai-destroy-turret-type-on-ship \"%s\" \"%s\" %d ) ", Weapon_info[goalp[i].int_data].name, goalp[i].target_name, goalp[i].priority );
 			}
+
+		} else if (goalp[i].ai_mode == AI_GOAL_LUA) {
+			const ai_mode_lua* lua_mode = ai_lua_find_mode(goalp[i].ai_submode);
+			Assertion(lua_mode != nullptr, "Lua goal %d has no definition!", goalp[i].ai_submode);
+
+			// the arguments are saved as they were read, but the priority may have been edited since
+			const size_t priority_index = lua_mode->needsTarget ? 1 : 0;
+			fout("( %s ", lua_mode->sexp.getName().c_str());
+			for (size_t arg = 0; arg < goalp[i].lua_editor_args.size(); ++arg) {
+				if (arg == priority_index)
+					fout("%d ", goalp[i].priority);
+				else
+					fout("%s ", goalp[i].lua_editor_args[arg].c_str());
+			}
+			fout(") ");
 
 		} else {
 			valid = 1;

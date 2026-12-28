@@ -207,6 +207,7 @@ void ai_goal_reset(ai_goal *aigp, bool adding_goal, ai_goal_mode ai_mode, int ai
 
 	aigp->lua_ai_target.target.clear();
 	aigp->lua_ai_target.arguments.clear();
+	aigp->lua_editor_args.clear();
 }
 
 void ai_maybe_add_form_goal(wing* wingp)
@@ -1345,7 +1346,22 @@ void ai_add_goal_sub_sexp( int sexp, ai_goal_type type, ai_info *aip, ai_goal *a
 
 			aigp->priority = eval_num(localnode, priority_is_nan, priority_is_nan_forever);
 
-			aigp->lua_ai_target = { std::move(target), luaAIMode->sexp.getSEXPArgumentList(CDR(localnode)) };
+			if (Fred_running) {
+				// the editors don't run the scripts, so there is no Lua state to convert the arguments with
+				aigp->lua_ai_target = { std::move(target), {} };
+
+				for (int n = CDR(node); n != -1; n = CDR(n)) {
+					SCP_string text;
+					if (CAR(n) >= 0)
+						convert_sexp_to_string(text, CAR(n), SEXP_SAVE_MODE);
+					else
+						stuff_sexp_text_string(text, n, SEXP_SAVE_MODE);
+					drop_trailing_white_space(text);
+					aigp->lua_editor_args.push_back(std::move(text));
+				}
+			} else {
+				aigp->lua_ai_target = { std::move(target), luaAIMode->sexp.getSEXPArgumentList(CDR(localnode)) };
+			}
 		}
 		else {
 			UNREACHABLE("Invalid SEXP-OP number %d for an AI goal!", op);
@@ -2914,6 +2930,11 @@ void ai_process_mission_orders( int objnum, ai_info *aip )
 		ai_formation_object_recalculate_slotnums(old_form_objnum);
 }
 
+static bool lua_goal_arg_is_name(const SCP_string &arg, const char *name)
+{
+	return stricmp(arg.c_str(), ("\"" + SCP_string(name) + "\"").c_str()) == 0;
+}
+
 void ai_update_goal_references(ai_goal *goals, sexp_ref_type type, const char *old_name, const char *new_name)
 {
 	int i, mode, flag, dummy;
@@ -2921,6 +2942,20 @@ void ai_update_goal_references(ai_goal *goals, sexp_ref_type type, const char *o
 	for (i=0; i<MAX_AI_GOALS; i++)  // loop through all the goals in the Ai_info entry
 	{
 		mode = goals[i].ai_mode;
+		if (mode == AI_GOAL_LUA)
+		{
+			for (auto &arg : goals[i].lua_editor_args)
+			{
+				if (!lua_goal_arg_is_name(arg, old_name))
+					continue;
+				if (new_name == nullptr)  // target was just deleted..
+					goals[i].ai_mode = AI_GOAL_NONE;
+				else
+					arg = "\"" + SCP_string(new_name) + "\"";
+			}
+			continue;
+		}
+
 		flag = 0;
 		switch (type)
 		{
@@ -3003,6 +3038,14 @@ bool query_referenced_in_ai_goals(ai_goal *goals, sexp_ref_type type, const char
 	for (i=0; i<MAX_AI_GOALS; i++)  // loop through all the goals in the Ai_info entry
 	{
 		mode = goals[i].ai_mode;
+		if (mode == AI_GOAL_LUA)
+		{
+			for (const auto &arg : goals[i].lua_editor_args)
+				if (lua_goal_arg_is_name(arg, name))
+					return true;
+			continue;
+		}
+
 		flag = 0;
 		switch (type)
 		{

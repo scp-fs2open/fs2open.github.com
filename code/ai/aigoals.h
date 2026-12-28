@@ -155,6 +155,9 @@ typedef struct ai_goal {
 
 	ai_lua_parameters lua_ai_target;
 
+	// the arguments of a Lua goal as text; only filled in the editors, which save them and have none of the above
+	SCP_vector<SCP_string> lua_editor_args;
+
 } ai_goal;
 
 extern void ai_goal_reset(ai_goal *aigp, bool adding_goal = false, ai_goal_mode ai_mode = AI_GOAL_NONE, int ai_submode = -1, ai_goal_type type = ai_goal_type::INVALID);
