@@ -14,6 +14,8 @@
 //
 // One lens is mounted as the camera lens. Without a lens, nothing changes.
 
+struct thruster_flare_info; // species_defs/species_defs.h
+
 namespace graphics {
 
 namespace generic_data {
@@ -356,20 +358,6 @@ const SCP_vector<lens_flare_draw>& lens_flare_get_frame_draws();
 const lens_flare_viewport& lens_flare_get_frame_viewport();
 
 // ---- thruster flares ----
-
-// "$Thruster Flare:" of a species in species_defs.tbl. Each lit nozzle is one source.
-struct thruster_flare_info {
-	// The block in the table sets this. Without it, the engines of a species do not flare.
-	bool enabled = false;
-
-	// Brightness of a nozzle of radius r at a distance of 32r. It scales with the apparent size.
-	// The values are large because a nozzle at combat range looks much smaller than that. The
-	// afterburner value replaces the normal value.
-	float intensity = 6.0f;
-	float afterburner_intensity = 15.0f;
-
-	vec3d color = {{{1.0f, 1.0f, 1.0f}}}; // linear rgb
-};
 
 // The lab override of the settings of all species. lens_flare_reset_for_level() clears it.
 std::optional<thruster_flare_info>& lens_flare_lab_thruster_flare();

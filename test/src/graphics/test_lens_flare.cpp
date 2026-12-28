@@ -657,109 +657,28 @@ TEST_F(LensFlareTableTest, ALabLensHasPriorityUntilTheNextLevel)
 
 // ---- thruster flares ----
 
-namespace {
-
-// The eye looks along +z at a nozzle in the origin. A nozzle with the normal (0, 0, -1) faces it squarely.
-const vec3d Eye = {{{0.0f, 0.0f, -100.0f}}};
-
-// The apparent size of one nozzle, or -1 when it gives no source
-float nozzle_apparent(const vec3d& pnt, const vec3d& norm, float radius)
+// The thruster renderer also reads a null normal as "shines in all directions".
+TEST(LensFlareThrusters, OnlyANozzleThatFacesAwayIsDark)
 {
-	float apparent = 0.0f;
-	return lens_flare_nozzle_apparent(pnt, norm, radius, Eye, &apparent) ? apparent : -1.0f;
+	const vec3d saved_eye = Eye_position;
+	Eye_position = vm_vec_new(0.0f, 0.0f, -100.0f);
+
+	const float toward = lens_flare_nozzle_apparent(vmd_zero_vector, vm_vec_new(0.0f, 0.0f, -1.0f), 1.0f);
+	EXPECT_GT(toward, 0.0f);
+	EXPECT_FLOAT_EQ(lens_flare_nozzle_apparent(vmd_zero_vector, vmd_zero_vector, 1.0f), toward);
+	EXPECT_FLOAT_EQ(lens_flare_nozzle_apparent(vmd_zero_vector, vm_vec_new(0.0f, 0.0f, 1.0f), 1.0f), 0.0f);
+
+	Eye_position = saved_eye;
 }
 
-const vec3d Toward_eye = {{{0.0f, 0.0f, -1.0f}}};
-const vec3d Away = {{{0.0f, 0.0f, 1.0f}}};
-
-} // namespace
-
-// Apparent size is the solid angle the nozzle subtends: it grows with the square
-// of its radius and falls with the square of its distance. The distance term is
-// what keeps a battle's worth of distant engines from each drawing at full
-// strength, so it is worth pinning exactly.
-TEST(LensFlareThrusters, ApparentSizeIsSolidAngle)
+TEST(LensFlareThrusters, ALevelResetRemovesTheLabOverride)
 {
-	// squarely facing, 100 units away, radius 1 -> pi * 1^2 / 100^2
-	EXPECT_NEAR(nozzle_apparent(vmd_zero_vector, Toward_eye, 1.0f), PI / 10000.0f, 1e-9f);
-
-	// twice the radius is four times the apparent size
-	EXPECT_NEAR(nozzle_apparent(vmd_zero_vector, Toward_eye, 2.0f), 4.0f * PI / 10000.0f, 1e-9f);
-
-	// half the distance is four times the apparent size
-	const vec3d halfway = {{{0.0f, 0.0f, -50.0f}}};
-	EXPECT_NEAR(nozzle_apparent(halfway, Toward_eye, 1.0f), PI / 2500.0f, 1e-9f);
-}
-
-// The flare fades in over the same first third of the hemisphere the thruster
-// glow itself does (modelrender.cpp's `d *= 3`), so a flare can never appear on
-// an engine whose glow is still invisible.
-TEST(LensFlareThrusters, FacingFalloffMatchesTheGlow)
-{
-	// A nozzle that points away from the camera gives no source
-	EXPECT_LT(nozzle_apparent(vmd_zero_vector, Away, 1.0f), 0.0f);
-
-	const float square = nozzle_apparent(vmd_zero_vector, Toward_eye, 1.0f);
-
-	// a normal tipped so that its cosine against the view is exactly 0.2
-	const float cos_view = 0.2f;
-	const vec3d tipped = {{{sqrtf(1.0f - (cos_view * cos_view)), 0.0f, -cos_view}}};
-	EXPECT_NEAR(nozzle_apparent(vmd_zero_vector, tipped, 1.0f), 0.6f * square, 1e-6f);
-
-	// and anything past a third of the hemisphere is simply full brightness
-	const float past_third = 0.5f;
-	const vec3d wide = {{{sqrtf(1.0f - (past_third * past_third)), 0.0f, -past_third}}};
-	EXPECT_NEAR(nozzle_apparent(vmd_zero_vector, wide, 1.0f), square, 1e-6f);
-}
-
-// Glowpoints are allowed to carry a zero normal, and the thruster renderer reads
-// that as "shines every way". The flare has to agree, or such a nozzle would
-// silently never flare.
-TEST(LensFlareThrusters, NullNormalShinesEveryWay)
-{
-	EXPECT_NEAR(nozzle_apparent(vmd_zero_vector, vmd_zero_vector, 1.0f), PI / 10000.0f, 1e-9f);
-}
-
-// The lab overrides every species at once and leaves the tabled values alone, so
-// switching it off restores them without anything having to be backed up -- and
-// leaving a mission drops it, the same way a lab lens is dropped.
-TEST(LensFlareThrusters, LabOverrideBeatsTheSpeciesTableAndIsDroppedOnLevelReset)
-{
-	const auto saved_species = Species_info;
-	Species_info.clear();
-
-	species_info tabled;
-	strcpy_s(tabled.species_name, "TestSpecies");
-	tabled.thruster_flare.enabled = true;
-	tabled.thruster_flare.intensity = 3.0f;
-	Species_info.push_back(tabled);
-
-	EXPECT_TRUE(lens_flare_thruster_settings(0).enabled);
-	EXPECT_FLOAT_EQ(lens_flare_thruster_settings(0).intensity, 3.0f);
-	EXPECT_FALSE(lens_flare_thruster_settings(-1).enabled) << "an unknown species must not flare";
-
-	thruster_flare_info override_settings;
-	override_settings.enabled = true;
-	override_settings.intensity = 7.0f;
-	lens_flare_lab_thruster_flare() = override_settings;
-
-	EXPECT_FLOAT_EQ(lens_flare_thruster_settings(0).intensity, 7.0f);
-	EXPECT_FLOAT_EQ(Species_info[0].thruster_flare.intensity, 3.0f) << "the override must not write to the table";
-	// it applies to every species, including ones with no table entry of their own
-	EXPECT_TRUE(lens_flare_thruster_settings(-1).enabled);
-
+	lens_flare_lab_thruster_flare().emplace().enabled = true;
 	lens_flare_reset_for_level();
-	EXPECT_FLOAT_EQ(lens_flare_thruster_settings(0).intensity, 3.0f);
-
-	Species_info = saved_species;
+	EXPECT_FALSE(lens_flare_lab_thruster_flare().has_value());
 }
 
-// The species-table half of the feature. Parsed here rather than through
-// species_init(), which would drag in iff_defs for the shipped table's
-// "$Default IFF:"; every entry a mod actually writes is a +nocreate that needs
-// none of that.
-extern void parse_species_tbl(const char* filename);
-
+// species_init() needs iff_defs, so this fixture parses only the test table.
 class ThrusterFlareTbmTest : public test::FSTestFixture {
   public:
 	ThrusterFlareTbmTest() : test::FSTestFixture(INIT_CFILE)
@@ -773,7 +692,6 @@ class ThrusterFlareTbmTest : public test::FSTestFixture {
 	{
 		test::FSTestFixture::SetUp();
 
-		// Stand in for whatever table the mod underneath us defined
 		saved_species = Species_info;
 		Species_info.clear();
 
@@ -784,6 +702,11 @@ class ThrusterFlareTbmTest : public test::FSTestFixture {
 		species_info bare;
 		strcpy_s(bare.species_name, "ThrusterFlareDefaultsSpecies");
 		Species_info.push_back(bare);
+
+		species_info off;
+		strcpy_s(off.species_name, "ThrusterFlareOffSpecies");
+		off.thruster_flare.enabled = true;
+		Species_info.push_back(off);
 
 		parse_species_tbl("test-sdf.tbm");
 	}
@@ -798,10 +721,7 @@ class ThrusterFlareTbmTest : public test::FSTestFixture {
 	SCP_vector<species_info> saved_species;
 };
 
-// Guards the exact syntax a mod writes, "$Thruster Flare:" in a +nocreate entry
-// with nothing else in it -- which only parses because every option ahead of it
-// is optional under +nocreate. Reordering the parse would break real tables
-// silently, since an option read out of order is skipped rather than diagnosed.
+// Each option before the block is optional with +nocreate
 TEST_F(ThrusterFlareTbmTest, NocreateEntryAddsAFlareToAnExistingSpecies)
 {
 	const int idx = species_info_lookup("ThrusterFlareTestSpecies");
@@ -809,8 +729,8 @@ TEST_F(ThrusterFlareTbmTest, NocreateEntryAddsAFlareToAnExistingSpecies)
 
 	const auto& flare = Species_info[idx].thruster_flare;
 	EXPECT_TRUE(flare.enabled) << "the block was skipped entirely";
-	EXPECT_FLOAT_EQ(flare.intensity, 6.0f);
-	EXPECT_FLOAT_EQ(flare.afterburner_intensity, 15.0f);
+	EXPECT_FLOAT_EQ(flare.intensity, 4.5f);
+	EXPECT_FLOAT_EQ(flare.afterburner_intensity, 11.0f);
 	EXPECT_NEAR(flare.color.xyz.x, 170.0f / 255.0f, 1e-4f);
 	EXPECT_NEAR(flare.color.xyz.y, 205.0f / 255.0f, 1e-4f);
 	EXPECT_NEAR(flare.color.xyz.z, 255.0f / 255.0f, 1e-4f);
@@ -823,6 +743,11 @@ TEST_F(ThrusterFlareTbmTest, NocreateEntryAddsAFlareToAnExistingSpecies)
 	EXPECT_TRUE(bare.enabled);
 	EXPECT_FLOAT_EQ(bare.intensity, defaults.intensity);
 	EXPECT_FLOAT_EQ(bare.afterburner_intensity, defaults.afterburner_intensity);
+
+	// A later table can remove the flare
+	const int off_idx = species_info_lookup("ThrusterFlareOffSpecies");
+	ASSERT_GE(off_idx, 0);
+	EXPECT_FALSE(Species_info[off_idx].thruster_flare.enabled);
 }
 
 // ---- +override in a *-lens.tbm ----

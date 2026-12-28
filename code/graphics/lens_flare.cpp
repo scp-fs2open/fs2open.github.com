@@ -15,6 +15,7 @@
 #include "object/object.h"
 #include "render/3d.h"
 #include "ship/shipfx.h"
+#include "species_defs/species_defs.h"
 #include "starfield/starfield.h"
 #include "starfield/supernova.h"
 
@@ -567,31 +568,24 @@ void lens_flare_clear_frame()
 	Sun_starburst_coverage.clear();
 }
 
-bool lens_flare_point_visible(const vec3d& world_pos)
-{
-	vec3d to_source;
-	vm_vec_sub(&to_source, &world_pos, &Eye_position);
-	const float dist = vm_vec_normalize_safe(&to_source, true);
-
-	// The source is on the hull of its own ship. Stop the ray just before it, so that the ray
-	// does not hit that hull at the source itself.
-	constexpr float SURFACE_OFFSET = 0.1f;
-	if (dist <= 2.0f * SURFACE_OFFSET) {
-		return true;
-	}
-	return !shipfx_eye_in_shadow_dir(&Eye_position, occlusion_exclude(), &to_source, dist - SURFACE_OFFSET);
-}
-
 void lens_flare_commit_candidates(SCP_vector<flare_source>& out, SCP_vector<flare_source>& candidates, int budget)
 {
-	// project_source() rejects a source behind the camera, so it must not use a slot or a raycast
+	// A source that draws nothing must not use a slot or a raycast. The margin is half of the view on each
+	// side, because the starburst and the streak of a source near the edge reach into the view.
+	const float margin_w = 0.5f * i2fl(gr_screen.clip_width);
+	const float margin_h = 0.5f * i2fl(gr_screen.clip_height);
 	candidates.erase(std::remove_if(candidates.begin(), candidates.end(),
-						 [](const flare_source& src) {
-							 vec3d to_src = src.pos;
-							 if (!src.at_infinity) {
-								 vm_vec_sub2(&to_src, &Eye_position);
+						 [margin_w, margin_h](const flare_source& src) {
+							 vertex vex;
+							 memset(&vex, 0, sizeof(vertex));
+							 g3_rotate_vertex(&vex, &src.pos);
+							 if (vex.codes & CC_BEHIND) {
+								 return true;
 							 }
-							 return vm_vec_dot(&to_src, &Eye_matrix.vec.fvec) <= 0.0f;
+							 g3_project_vertex(&vex);
+							 return (vex.flags & PF_OVERFLOW) || vex.screen.xyw.x < -margin_w ||
+									vex.screen.xyw.x > 3.0f * margin_w || vex.screen.xyw.y < -margin_h ||
+									vex.screen.xyw.y > 3.0f * margin_h;
 						 }),
 		candidates.end());
 
@@ -599,15 +593,24 @@ void lens_flare_commit_candidates(SCP_vector<flare_source>& out, SCP_vector<flar
 		return;
 	}
 
-	// Rank only the part of the list that the raycast limit below can reach
-	const size_t max_tests = std::min(candidates.size(), static_cast<size_t>(budget) * LENS_FLARE_RAYCASTS_PER_SLOT);
+	// A hidden source uses no budget slot, so the number of raycasts needs its own limit. Rank only the part
+	// of the list that this limit can reach.
+	constexpr int RAYCASTS_PER_SLOT = 2;
+	const size_t max_tests = std::min(candidates.size(), static_cast<size_t>(budget) * RAYCASTS_PER_SLOT);
 	std::partial_sort(candidates.begin(), candidates.begin() + max_tests, candidates.end(),
 		[](const flare_source& a, const flare_source& b) { return a.intensity > b.intensity; });
 
 	int committed = 0;
 	for (size_t i = 0; i < max_tests && committed < budget; i++) {
-		if (lens_flare_point_visible(candidates[i].pos)) {
-			out.push_back(candidates[i]);
+		const flare_source& src = candidates[i];
+
+		vec3d to_source;
+		vm_vec_sub(&to_source, &src.pos, &Eye_position);
+		// Stop the ray before the source, so that the ray does not hit the hull that the source is on
+		const float ray_length = vm_vec_normalize_safe(&to_source, true) - src.surface_offset;
+
+		if (ray_length <= 0.0f || !shipfx_eye_in_shadow_dir(&Eye_position, Viewer_obj, &to_source, ray_length)) {
+			out.push_back(src);
 			committed++;
 		}
 	}
@@ -704,7 +707,10 @@ void lens_flare_frame_update(bool draw_suns)
 	if (draw_suns) {
 		gather_sun_sources(sources, dt, snap);
 	}
-	lens_flare_gather_thruster_sources(sources, MAX_THRUSTER_SOURCES);
+	// Without ghosts, a starburst and a streak, a nozzle draws nothing
+	if (Tuning.thruster_ghosts || settings.starburst || settings.anamorphic.streak.strength > 0.0f) {
+		lens_flare_gather_thruster_sources(sources, MAX_THRUSTER_SOURCES);
+	}
 	lens_flare_gather_beam_sources(sources, MAX_BEAM_SOURCES);
 	if (sources.empty()) {
 		return;

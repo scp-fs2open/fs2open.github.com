@@ -21804,7 +21804,7 @@ bool ship_thruster_glow_is_drawn(object* objp)
 {
 	ship* shipp = &Ships[objp->instance];
 
-	if ( shipp->flags[Ship_Flags::Cloaked] || shipp->large_ship_blowup_index >= 0 || !ship_thrusters_are_on(shipp) )
+	if ( shipp->flags[Ship_Flags::Cloaked] || shipp->flags[Ship_Flags::Draw_as_wireframe] || shipp->large_ship_blowup_index >= 0 || !ship_thrusters_are_on(shipp) )
 		return false;
 
 	// model_queue_render_thrusters() draws nothing without one of these

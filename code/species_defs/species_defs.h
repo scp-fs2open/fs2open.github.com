@@ -16,7 +16,6 @@
 #include "globalincs/globals.h"
 #include "globalincs/pstypes.h"
 #include "graphics/generic.h"
-#include "graphics/lens_flare.h"
 #include "hud/hudparse.h"
 #include "mission/missionbriefcommon.h"
 
@@ -36,6 +35,21 @@ typedef struct thrust_info {
 	thrust_pair flames;
 	thrust_pair glow;
 } thrust_info;
+
+
+// "$Thruster Flare:" of a species in species_defs.tbl. Each lit nozzle is one source.
+struct thruster_flare_info {
+	// The block in the table sets this, unless it has "+Enabled: NO".
+	bool enabled = false;
+
+	// Brightness of a nozzle of radius r at a distance of 32r. It scales with the apparent size.
+	// The values are large because a nozzle at combat range looks much smaller than that. The
+	// afterburner value replaces the normal value.
+	float intensity = 6.0f;
+	float afterburner_intensity = 15.0f;
+
+	vec3d color = {{{1.0f, 1.0f, 1.0f}}}; // linear rgb
+};
 
 
 // Currently the only species-specific feature not in species_info is ship debris.  This is because
@@ -60,7 +74,7 @@ public:
 	generic_anim shield_anim;
 	thrust_info thruster_info;
 
-	graphics::thruster_flare_info thruster_flare;
+	thruster_flare_info thruster_flare;
 
 	// Bobboau's thruster stuff
 	thrust_pair_bitmap thruster_secondary_glow_info;
@@ -110,6 +124,9 @@ extern SCP_vector<species_info> Species_info;
 // load up the species_defs.tbl into the correct data areas
 // IMPORTANT: If Num_species != 3, icons.tbl, asteroid.tbl, and sounds.tbl have to be modified to compensate!
 void species_init();
+
+// Parse one species table, also a modular one
+void parse_species_tbl(const char *filename);
 
 int species_info_lookup(const char *species_name);
 

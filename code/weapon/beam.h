@@ -225,12 +225,13 @@ typedef struct beam {
 
 extern std::array<beam, MAX_BEAMS> Beams;				// all beams
 extern int Beam_count;
+extern beam Beam_used_list;
 
 // A beam's muzzle as a light source, see beam_get_muzzle_glow().
 struct beam_muzzle_glow {
 	vec3d pos;
 	vec3d color;     // linear rgb of the muzzle light, 0..1
-	float intensity; // intensity of the muzzle light, scaled by the warmup/warmdown ramp
+	float intensity; // intensity of the muzzle light, scaled by the warmup/warmdown ramp and the alpha of the glow
 	float radius;    // world radius of the drawn muzzle glow, without the ramp
 };
 

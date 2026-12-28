@@ -26,6 +26,9 @@ struct flare_source {
 
 	bool draw_ghosts = true; // false = starburst and streak only
 
+	// The occlusion ray stops at this distance before the source. Not used for a source at infinity.
+	float surface_offset = 0.1f;
+
 	// Diagnostics for the lab, see lens_flare_draw
 	float visibility = 0.0f;
 	flare_source_kind kind = flare_source_kind::sun;
@@ -35,24 +38,16 @@ struct flare_source {
 // Append the brightest visible nozzles, `budget` at most.
 void lens_flare_gather_thruster_sources(SCP_vector<flare_source>& out, int budget);
 
-// The solid angle of a nozzle as seen from `eye`, multiplied by how much it faces the eye. A
-// null `world_norm` shines in all directions. Returns false when the nozzle faces away.
-bool lens_flare_nozzle_apparent(const vec3d& world_pnt, const vec3d& world_norm, float radius, const vec3d& eye,
-	float* apparent);
+// The solid angle of a nozzle as seen from the eye, multiplied by how much it faces the eye. A
+// null `world_norm` shines in all directions. Returns 0 when the nozzle faces away.
+float lens_flare_nozzle_apparent(const vec3d& world_pnt, const vec3d& world_norm, float radius);
 
 // Append the brightest visible muzzles of firing beams, `budget` at most.
 void lens_flare_gather_beam_sources(SCP_vector<flare_source>& out, int budget);
 
-// The maximum number of visibility raycasts for each budget slot.
-constexpr int LENS_FLARE_RAYCASTS_PER_SLOT = 2;
-
 // Test `candidates` for visibility in order of brightness, and append the visible ones to `out`
-// until the budget is used. A hidden source uses no budget slot, but the number of raycasts has a
-// limit. The order of `candidates` is undefined after the call.
+// until the budget is used. The order of `candidates` is undefined after the call.
 void lens_flare_commit_candidates(SCP_vector<flare_source>& out, SCP_vector<flare_source>& candidates, int budget);
-
-// Whether nothing hides a world point from the eye. The emitting ship can hide its own source.
-bool lens_flare_point_visible(const vec3d& world_pos);
 
 // Fraunhofer C / d / F lines (red / green / blue), in micrometers
 constexpr float Wavelengths_um[3] = {0.65627f, 0.58756f, 0.48613f};
@@ -83,12 +78,6 @@ unsigned int lens_flare_get_texture_generation();
 constexpr float Reference_distance_in_radii = 32.0f;
 constexpr float Reference_apparent = PI / (Reference_distance_in_radii * Reference_distance_in_radii);
 constexpr float Max_apparent_ratio = 3.0f;
-
-// The solid angle of a source (pi*r^2 / distance^2) as a multiple of the reference
-inline float lens_flare_apparent_ratio(float solid_angle)
-{
-	return MIN(solid_angle / Reference_apparent, Max_apparent_ratio);
-}
 
 // Make the iris mask and the starburst. This is slow: a 512^2 mask and its 2D FFT.
 void lens_flare_generate_textures(const lens_aperture& ap, lens_flare_textures* out);

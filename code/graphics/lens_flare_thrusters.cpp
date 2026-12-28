@@ -12,8 +12,7 @@
 #include <algorithm>
 #include <optional>
 
-// Engine nozzles as lens-flare sources. Each lit nozzle is one source, because the engine banks
-// of a capital ship are too far apart to share one flare.
+// Engine nozzles as lens-flare sources. Each lit nozzle is one source.
 
 namespace graphics {
 namespace {
@@ -42,8 +41,8 @@ void gather_ship_nozzles(object* objp, SCP_vector<flare_source>& out)
 	if (!(objp->flags[Object::Object_Flags::Renders]) || !ship_thruster_glow_is_drawn(objp)) {
 		return;
 	}
-	// In a cockpit view, the engines are behind the camera
-	if (objp == Viewer_obj && viewer_mode_is_cockpit()) {
+	// ship_render() does not draw the thrusters of the ship that contains the eye
+	if (objp == Viewer_obj && !(Viewer_mode & VM_TOPDOWN)) {
 		return;
 	}
 
@@ -70,16 +69,14 @@ void gather_ship_nozzles(object* objp, SCP_vector<flare_source>& out)
 			}
 			vm_vec_unrotate(&world_norm, &model_norm, &objp->orient);
 
-			float apparent;
-			if (!lens_flare_nozzle_apparent(world_pnt, world_norm, gpt.radius, Eye_position, &apparent)) {
-				continue;
-			}
-
 			flare_source src;
 			src.pos = world_pnt;
 			src.color = flare.color;
-			src.intensity = brightness * throttle * lens_flare_apparent_ratio(apparent);
+			const float apparent = lens_flare_nozzle_apparent(world_pnt, world_norm, gpt.radius);
+			src.intensity = brightness * throttle * MIN(apparent / Reference_apparent, Max_apparent_ratio);
 			src.draw_ghosts = draw_ghosts;
+			// Some models have the glow point inside the engine, so the engine itself must not hide it
+			src.surface_offset = MAX(src.surface_offset, gpt.radius * 0.5f);
 			src.visibility = throttle;
 			src.kind = flare_source_kind::thruster;
 			src.index = OBJ_INDEX(objp);
@@ -106,30 +103,21 @@ thruster_flare_info lens_flare_thruster_settings(int species_idx)
 	return {};
 }
 
-bool lens_flare_nozzle_apparent(const vec3d& world_pnt, const vec3d& world_norm, float radius, const vec3d& eye,
-	float* apparent)
+float lens_flare_nozzle_apparent(const vec3d& world_pnt, const vec3d& world_norm, float radius)
 {
 	vec3d to_eye;
-	vm_vec_sub(&to_eye, &eye, &world_pnt);
+	vm_vec_sub(&to_eye, &Eye_position, &world_pnt);
 	const float dist = vm_vec_normalize_safe(&to_eye, true);
 	if (dist <= 0.0f) {
-		return false;
+		return 0.0f;
 	}
 
 	float facing = 1.0f;
 	if (!IS_VEC_NULL_SQ_SAFE(&world_norm)) {
-		// Model normals do not always have unit length
-		vec3d norm = world_norm;
-		vm_vec_normalize(&norm);
-		// The glow in model_queue_render_thrusters() has the same `* 3`
-		facing = std::clamp(vm_vec_dot(&to_eye, &norm) * 3.0f, 0.0f, 1.0f);
+		// model_queue_render_thrusters() has the same `* 3`, and also uses the normal without a normalization
+		facing = std::clamp(vm_vec_dot(&to_eye, &world_norm) * 3.0f, 0.0f, 1.0f);
 	}
-	if (facing <= 0.0f) {
-		return false;
-	}
-
-	*apparent = facing * PI * radius * radius / (dist * dist);
-	return true;
+	return facing * PI * radius * radius / (dist * dist);
 }
 
 void lens_flare_gather_thruster_sources(SCP_vector<flare_source>& out, int budget)

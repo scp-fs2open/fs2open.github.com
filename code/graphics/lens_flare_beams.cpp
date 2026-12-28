@@ -14,26 +14,22 @@ namespace graphics {
 
 void lens_flare_gather_beam_sources(SCP_vector<flare_source>& out, int budget)
 {
-	if (budget <= 0) {
+	// The editors do not initialize the list of beams
+	if (budget <= 0 || Beam_count <= 0) {
 		return;
 	}
 
 	static SCP_vector<flare_source> candidates;
 	candidates.clear();
 
-	for (const object* objp : list_range(&obj_used_list)) {
-		if (objp->type != OBJ_BEAM || objp->instance < 0 || objp->instance >= MAX_BEAMS) {
-			continue;
-		}
-		const beam& b = Beams[objp->instance];
-
+	for (const beam* b : list_range(&Beam_used_list)) {
 		// The objp of a floating beam is null
-		if (b.objp != nullptr && b.objp == Viewer_obj && viewer_mode_is_cockpit()) {
+		if (b->objp != nullptr && b->objp == Viewer_obj && !(Viewer_mode & VM_TOPDOWN)) {
 			continue;
 		}
 
 		beam_muzzle_glow glow;
-		if (!beam_get_muzzle_glow(&b, &glow)) {
+		if (!beam_get_muzzle_glow(b, &glow)) {
 			continue;
 		}
 
@@ -45,10 +41,11 @@ void lens_flare_gather_beam_sources(SCP_vector<flare_source>& out, int budget)
 		flare_source src;
 		src.pos = glow.pos;
 		src.color = glow.color;
-		src.intensity = glow.intensity * lens_flare_apparent_ratio(PI * glow.radius * glow.radius / dist_sq);
+		const float apparent = PI * glow.radius * glow.radius / dist_sq;
+		src.intensity = glow.intensity * MIN(apparent / Reference_apparent, Max_apparent_ratio);
 		src.visibility = MIN(glow.intensity, 1.0f);
 		src.kind = flare_source_kind::beam;
-		src.index = OBJ_INDEX(objp);
+		src.index = b->objnum;
 		candidates.push_back(src);
 	}
 

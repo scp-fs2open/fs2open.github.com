@@ -1,19 +1,22 @@
-; Mirrors the shape a mod actually writes: a +nocreate entry that adds nothing
-; but a thruster flare to a species some earlier table defined.
+; Changes to the thruster flare of species that exist.
 
 #SPECIES DEFS
 
 $Species_Name: ThrusterFlareTestSpecies
 +nocreate
 $Thruster Flare:
-	+Intensity: 6.0
-	+Afterburner Intensity: 15.0
+	+Intensity: 4.5
+	+Afterburner Intensity: 11.0
 	+Color: ( 170, 205, 255 )
 
-; An entry that opts in without setting anything, which must land on the
-; defaults rather than on zero
+; All values are the defaults
 $Species_Name: ThrusterFlareDefaultsSpecies
 +nocreate
 $Thruster Flare:
+
+$Species_Name: ThrusterFlareOffSpecies
++nocreate
+$Thruster Flare:
+	+Enabled: NO
 
 #End

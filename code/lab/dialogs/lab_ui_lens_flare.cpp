@@ -5,6 +5,7 @@
 #include "lab/labv2_internal.h"
 #include "object/object.h"
 #include "ship/ship.h"
+#include "species_defs/species_defs.h"
 #include "starfield/starfield.h"
 #include "weapon/beam.h"
 
@@ -261,9 +262,7 @@ void LabUi::build_thruster_flare_options()
 
 	auto& tuning = graphics::lens_flare_get_tuning();
 	Checkbox("Draw ghosts for thruster flares", &tuning.thruster_ghosts);
-	TextDisabled("Off by default: every lit nozzle is its own source, so a ghost");
-	TextDisabled("train each is both the cost of the pass and, at that count,");
-	TextDisabled("noise. Turn it on to see what it buys and what it costs.");
+	TextDisabled("Each lit nozzle is one source, so this can be expensive.");
 
 	if (!lab_override) {
 		TextDisabled("Using each species' own species_defs.tbl settings");
@@ -274,8 +273,6 @@ void LabUi::build_thruster_flare_options()
 	SliderFloat("Thruster intensity", &lab_override->intensity, 0.0f, 50.0f);
 	SliderFloat("Afterburner intensity", &lab_override->afterburner_intensity, 0.0f, 50.0f);
 	ColorEdit3("Thruster flare tint", lab_override->color.a1d);
-	TextDisabled("1.0 = one nozzle of radius r seen from 32r away. At combat");
-	TextDisabled("range a nozzle is a small fraction of that, which is why the");
-	TextDisabled("useful values are large. Brightness also follows throttle,");
-	TextDisabled("nozzle facing and distance, so it is never constant per ship.");
+	TextDisabled("The brightness also follows the throttle, the direction of the");
+	TextDisabled("nozzle, and the distance.");
 }

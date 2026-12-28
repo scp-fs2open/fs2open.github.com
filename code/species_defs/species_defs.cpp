@@ -151,7 +151,7 @@ void parse_thrust_glows(species_info *species, bool no_create)
 		generic_anim_init(&species->thruster_info.glow.afterburn, NULL);
 }
 
-// The optional $Thruster Flare: block, see graphics::thruster_flare_info
+// The optional $Thruster Flare: block, see thruster_flare_info
 void parse_thrust_flare(species_info *species)
 {
 	if (!optional_string("$Thruster Flare:"))
@@ -159,6 +159,8 @@ void parse_thrust_flare(species_info *species)
 
 	auto &flare = species->thruster_flare;
 	flare.enabled = true;
+	if (optional_string("+Enabled:"))
+		stuff_boolean(&flare.enabled);
 
 	if (optional_string("+Intensity:"))
 		stuff_float(&flare.intensity);
