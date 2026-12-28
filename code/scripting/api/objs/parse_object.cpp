@@ -57,8 +57,16 @@ ADE_VIRTVAR(Name, l_ParseObject, "string",
 	if (!poh->isValid())
 		return ade_set_error(L, "s", "");
 
-	if (ADE_SETTING_VAR) {
-		strcpy_s(poh->getObject()->name, newName);
+	if (ADE_SETTING_VAR && newName != nullptr) {
+		auto p_objp = poh->getObject();
+		int ship_entry_index = ship_registry_get_index(p_objp->name);
+
+		strcpy_s(p_objp->name, newName);
+
+		// after the ship arrives, its registry entry has to keep matching the ship's name
+		if (ship_entry_index >= 0 && Ship_registry[ship_entry_index].status == ShipStatus::NOT_YET_PRESENT) {
+			ship_registry_rename(ship_entry_index, p_objp->name, true);
+		}
 	}
 
 	return ade_set_args(L, "s", poh->getObject()->name);

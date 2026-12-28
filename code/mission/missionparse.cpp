@@ -9349,7 +9349,7 @@ void mission_bring_in_support_ship( object *requester_objp )
 	// object since I'm no longer working with a mission file.  These exceptions will be noted with
 	// comments
 
-	// replace-texture can add textures while the ship is on its way, and the assignment would leak them
+	// release any textures that replace-texture added for the previous support ship, since resetting the p_object won't
 	mission_release_replacement_textures(Support_ship_pobj);
 
 	Support_ship_pobj = p_object();		// get a fresh p_object with default fields

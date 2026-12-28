@@ -18501,7 +18501,7 @@ void multi_sexp_alter_ship_flag()
 					if (Current_sexp_network_packet.get_parse_object(p_objp))
 						oswptp.reset(new object_ship_wing_point_team(p_objp));
 					else
-						Warning(LOCATION, "OSWPT had an invalid parse object in multi_sexp_alter_ship_flag(), skipping");
+						nprintf(("Network", "OSWPT had an invalid parse object in multi_sexp_alter_ship_flag(), skipping\n"));
 					break;
 				}
 
@@ -19913,7 +19913,7 @@ void sexp_ships_guardian( int n, bool guardian )
 
 		if (ship_entry->has_shipp()) {
 			ship_entry->shipp()->ship_guardian_threshold = guardian ? SHIP_GUARDIAN_THRESHOLD_DEFAULT : 0;
-		} else {
+		} else if (ship_entry->has_p_objp()) {
 			ship_entry->p_objp()->flags.set(Mission::Parse_Object_Flags::SF_Guardian, guardian);
 		}
 	}
@@ -27997,8 +27997,11 @@ void sexp_manipulate_colgroup(int node, bool add_to_group)
 		if (ship_entry->status == ShipStatus::EXITED)
 			return;
 
-		colgroup_id = (ship_entry->has_objp()) ? ship_entry->objp()->collision_group_id
-											   : ship_entry->p_objp()->collision_group_id;
+		if (ship_entry->has_objp()) {
+			colgroup_id = ship_entry->objp()->collision_group_id;
+		} else if (ship_entry->has_p_objp()) {
+			colgroup_id = ship_entry->p_objp()->collision_group_id;
+		}
 		name = ship_entry->name;
 
 	// Prop
@@ -28042,7 +28045,7 @@ void sexp_manipulate_colgroup(int node, bool add_to_group)
 	if (ship_entry) {
 		if (ship_entry->has_objp()) {
 			ship_entry->objp()->collision_group_id = colgroup_id;
-		} else {
+		} else if (ship_entry->has_p_objp()) {
 			ship_entry->p_objp()->collision_group_id = colgroup_id;
 		}
 
@@ -28081,7 +28084,7 @@ void sexp_manipulate_colgroup_new(int node, bool add_to_group)
 					ship_entry->objp()->collision_group_id |= (1 << group);
 				else
 					ship_entry->objp()->collision_group_id &= ~(1 << group);
-			} else {
+			} else if (ship_entry->has_p_objp()) {
 				if (add_to_group)
 					ship_entry->p_objp()->collision_group_id |= (1 << group);
 				else
@@ -28114,8 +28117,10 @@ int sexp_get_colgroup(int node)
 
 		if (ship_entry->has_objp())
 			return ship_entry->objp()->collision_group_id;
-		else
+		else if (ship_entry->has_p_objp())
 			return ship_entry->p_objp()->collision_group_id;
+		else
+			return SEXP_NAN_FOREVER;
 
 	// Prop
 	} else {
