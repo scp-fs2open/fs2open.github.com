@@ -67,7 +67,6 @@ int Campaign_list_coords[GR_NUM_RESOLUTIONS][4] = {
 
 #define MAX_LINES					200		// NOLINT(modernize-macro-to-enum)
 #define NUM_BUTTONS				11
-#define LIST_BUTTONS_MAX		42
 
 #define SCROLL_UP_BUTTON		0
 #define SCROLL_DOWN_BUTTON		1
