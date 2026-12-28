@@ -36,11 +36,18 @@ QVariant MapModel::data(const QModelIndex& index, int role) const
 	return {};
 }
 
-ShipTextureReplacementDialog::ShipTextureReplacementDialog(QDialog* parent, EditorViewport* viewport, bool multiEdit)
+ShipTextureReplacementDialog::ShipTextureReplacementDialog(QDialog* parent,
+	EditorViewport* viewport,
+	bool multiEdit,
+	int propObjnum)
 	: QDialog(parent), ui(new Ui::ShipTextureReplacementDialog()),
-	  _model(new ShipTextureReplacementDialogModel(this, viewport, multiEdit)), _viewport(viewport)
+	  _model(new ShipTextureReplacementDialogModel(this, viewport, multiEdit, propObjnum)), _viewport(viewport)
 {
 	ui->setupUi(this);
+
+	if (propObjnum >= 0) {
+		setWindowTitle(tr("Prop Texture Replace"));
+	}
 
 	ui->newTextureLineEdit->setMaxLength(MAX_FILENAME_LEN - 1);
 
@@ -165,7 +172,7 @@ void ShipTextureReplacementDialog::updateUi()
 			widgets.lineEdit->setEnabled(!inherit);
 			if (inherit) {
 				const SCP_string mainName = _model->getMap(_selectedRow, "main");
-				if (mainName.empty() || mainName == "invisible") {
+				if (mainName.empty() || lcase_equal(mainName, "invisible")) {
 					widgets.lineEdit->setText(mainName.c_str());
 				} else {
 					SCP_string derived = mainName;
