@@ -411,6 +411,20 @@ void FredView::loadMissionFile(const QString& pathName, int flags) {
 			_recoveredFromPath = pathName;
 		auto clearRecovered = ::util::finally([this] { _recoveredFromPath.clear(); });
 
+		// loadMission() clears the open mission before it reads the file
+		SCP_string created;
+		if (!read_mission_identity(pathToLoad.c_str(), created)) {
+			// Revert cleared the mark, but the open mission is the only copy left
+			if (pathName == saveName) {
+				_missionModified = true;
+			}
+			restartAutosaveTimer();
+			QApplication::restoreOverrideCursor();
+			statusBar()->clearMessage();
+			QMessageBox::critical(this, tr("Load Error"), tr("Unable to load the file \"%1\".").arg(pathName));
+			return;
+		}
+
 		fred->loadMission(pathToLoad, flags);
 
 		QApplication::restoreOverrideCursor();
@@ -552,6 +566,15 @@ bool FredView::saveMissionToCurrentPath() {
 	return true;
 }
 
+void FredView::updateWindowTitle() {
+	const QString filename = saveName.isEmpty() ? QString("Untitled") : QFileInfo(saveName).fileName();
+
+	// The "[*]" is the placeholder for showing the modified state of the window
+	setWindowTitle(tr("%1[*]").arg(filename));
+	// This will add some additional features on platforms that make use of this information
+	setWindowFilePath(saveName);
+}
+
 bool FredView::saveMissionAs() {
 	// Run the pre-save check before the file dialog so that cancelling does not
 	// leave the designer with a half-chosen save path.
@@ -580,6 +603,9 @@ bool FredView::saveMissionAs() {
 		return false;
 	}
 	saveName = newName;
+	fred->setCurrentMissionPath(saveName);
+	updateWindowTitle();
+	addToRecentFiles(saveName);
 	_missionModified = false;
 	setLastSaved(QDateTime::currentDateTime());
 
@@ -594,7 +620,6 @@ bool FredView::saveMissionAs() {
 	if (_errorCheckerDialog && _errorCheckerDialog->isVisible())
 		_errorCheckerDialog->runCheck();
 
-	fred->setCurrentMissionPath(saveName);
 	restartAutosaveTimer();
 	return true;
 }
@@ -746,19 +771,22 @@ void FredView::on_actionFS1_Mission_triggered(bool) {
 
 	fso::fred::util::saveLastDir("missions/importFS1Dest", destDir);
 
-	// a timer autosave during an import's message boxes would save the new mission under the old name
-	fred->stopAutosaveTimer();
 	// unmodified so loadMissionFile won't prompt again; not before the pickers, or cancelling one loses unsaved work
 	_missionModified = false;
 
 	QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
 
 	int successes = 0;
+	bool loaded = false;
 	QString lastDestPath;
 	for (const auto& qSrcPath : srcPaths) {
-		SCP_string srcPath = qSrcPath.toStdString();
+		// a timer autosave during an import's message boxes would save it as the wrong mission; each load restarts the timer
+		fred->stopAutosaveTimer();
+		// cfile finds the file name after the native separator
+		SCP_string srcPath = QDir::toNativeSeparators(qSrcPath).toStdString();
 		if (!fred->loadMission(srcPath, MPF_IMPORT_FSM | MPF_FAST_RELOAD))
 			continue;
+		loaded = true;
 
 		// Derive output filename: strip directory, replace .fsm with .fs2
 		SCP_string filename = srcPath;
@@ -802,6 +830,10 @@ void FredView::on_actionFS1_Mission_triggered(bool) {
 	} else if (numFiles == 1) {
 		if (successes == 1) {
 			loadMissionFile(lastDestPath.replace('/', DIR_SEPARATOR_CHAR));
+		} else if (loaded) {
+			_missionModified = true;
+			QMessageBox::warning(this, tr("Import"),
+				tr("The mission was imported, but it could not be saved to the selected folder. Save it under another name to keep it."));
 		} else {
 			QMessageBox::warning(this, tr("Import Failed"), tr("Could not import the selected mission."));
 		}
@@ -884,18 +916,6 @@ void FredView::on_mission_loaded(const std::string& filepath) {
 	const bool recovered = !_recoveredFromPath.isEmpty() && !filepath.empty();
 	const QString missionPath = recovered ? _recoveredFromPath : QString::fromStdString(filepath);
 
-	QString filename = "Untitled";
-	if (!missionPath.isEmpty()) {
-		filename = QFileInfo(missionPath).fileName();
-	}
-
-	// The "[*]" is the placeholder for showing the modified state of the window
-	auto title = tr("%1[*]").arg(filename);
-
-	setWindowTitle(title);
-	// This will add some additional features on platforms that make use of this information
-	setWindowFilePath(missionPath);
-
 	if (!missionPath.isEmpty()) {
 		// Templates and FS1 sources are loaded to edit, not saved back to their own path, so they start untitled
 		if (missionPath.endsWith(".fst", Qt::CaseInsensitive) || missionPath.endsWith(".fsm", Qt::CaseInsensitive)) {
@@ -907,6 +927,7 @@ void FredView::on_mission_loaded(const std::string& filepath) {
 	} else {
 		saveName = QString();
 	}
+	updateWindowTitle();
 
 	// Update autosave path and start/stop timer based on whether we have a named file.
 	fred->setCurrentMissionPath(saveName);
