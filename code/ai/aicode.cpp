@@ -15525,26 +15525,8 @@ bool ai_is_attacking_ordered_target(const ai_info *aip)
 	if (!ai_targets_for_pursuit(aip) || aip->target_objnum < 0)
 		return false;
 
-	const ai_goal *goal = &aip->goals[aip->active_goal];
-	switch (goal->ai_mode) {
-		case AI_GOAL_CHASE:
-		case AI_GOAL_DESTROY_SUBSYSTEM:
-		case AI_GOAL_DISABLE_SHIP:
-		case AI_GOAL_DISABLE_SHIP_TACTICAL:
-		case AI_GOAL_DISARM_SHIP:
-		case AI_GOAL_DISARM_SHIP_TACTICAL:
-		case AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP:
-			break;
-		default:
-			return false;
-	}
-
-	// an order to engage any enemy is a chase without a name
-	if (goal->target_name == nullptr)
-		return false;
-
-	auto entry = ship_registry_get(goal->target_name);
-	return entry != nullptr && entry->has_objp() && entry->objnum == aip->target_objnum;
+	const object *target_objp = &Objects[aip->target_objnum];
+	return target_objp->type == OBJ_SHIP && ai_goal_names_target(aip, &Ships[target_objp->instance]);
 }
 
 /**
