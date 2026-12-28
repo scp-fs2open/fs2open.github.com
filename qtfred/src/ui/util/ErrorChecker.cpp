@@ -233,6 +233,7 @@ void ErrorChecker::populateNames() {
 int ErrorChecker::checkObjectList() {
 
 	int t = 0;
+	bool prop_cue_notice_shown = false;
 	_object_names.clear();
 	object* ptr = GET_FIRST(&obj_used_list);
 	while (ptr != END_OF_LIST(&obj_used_list)) {
@@ -353,9 +354,11 @@ int ErrorChecker::checkObjectList() {
 					return -1;
 				}
 
-				if ((The_mission.game_type & MISSION_TYPE_MULTI) &&
+				// one notice covers every such prop in the mission
+				if (!prop_cue_notice_shown && (The_mission.game_type & MISSION_TYPE_MULTI) &&
 					(propp->spawn_cue != Locked_sexp_true || propp->spawn_delay != 0 ||
 						propp->despawn_cue != Locked_sexp_false || propp->despawn_delay != 0)) {
+					prop_cue_notice_shown = true;
 					warning("Prop \"%s\" has a spawn or despawn cue.  Multiplayer does not use prop cues yet: every prop is created at mission start and none is removed by its cue.",
 						propp->prop_name);
 				}
