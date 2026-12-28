@@ -35,6 +35,8 @@ class LabUi {
 	static void build_prop_list();
 	static void build_prop_subtype_list();
 	static void build_background_list();
+	// The renderer owns the render flags, because the lab agent can change them also
+	void load_render_flags();
 	void show_render_options();
 	void show_object_options() const;
 	static void show_controls_reference();

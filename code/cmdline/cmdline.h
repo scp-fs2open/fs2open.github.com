@@ -133,6 +133,7 @@ extern bool Cmdline_no_transcode_cache;
 
 // Developer/Testing related
 extern char *Cmdline_start_mission;
+extern int Cmdline_lab_agent_port;	// 0 if the lab does not accept agent commands
 extern int Cmdline_dis_collisions;
 extern int Cmdline_dis_weapons;
 extern bool Cmdline_output_sexp_info;

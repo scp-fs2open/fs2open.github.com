@@ -744,6 +744,37 @@ void LabUi::build_tone_mapper_combobox()
 	}
 }
 
+void LabUi::load_render_flags()
+{
+	const auto& renderer = getLabManager()->Renderer;
+
+	enable_model_rotation = getLabManager()->Flags[ManagerFlags::ModelRotationEnabled];
+	show_insignia = renderer->getRenderFlag(LabRenderFlag::ShowInsignia);
+	show_damage_lightning = renderer->getRenderFlag(LabRenderFlag::ShowDamageLightning);
+	hide_post_processing = renderer->getRenderFlag(LabRenderFlag::HidePostProcessing);
+	diffuse_map = !renderer->getRenderFlag(LabRenderFlag::NoDiffuseMap);
+	glow_map = !renderer->getRenderFlag(LabRenderFlag::NoGlowMap);
+	spec_map = !renderer->getRenderFlag(LabRenderFlag::NoSpecularMap);
+	reflect_map = !renderer->getRenderFlag(LabRenderFlag::NoReflectMap);
+	env_map = !renderer->getRenderFlag(LabRenderFlag::NoEnvMap);
+	normal_map = !renderer->getRenderFlag(LabRenderFlag::NoNormalMap);
+	height_map = !renderer->getRenderFlag(LabRenderFlag::NoHeightMap);
+	misc_map = !renderer->getRenderFlag(LabRenderFlag::NoMiscMap);
+	ao_map = !renderer->getRenderFlag(LabRenderFlag::NoAOMap);
+	no_glowpoints = renderer->getRenderFlag(LabRenderFlag::NoGlowpoints);
+	use_wireframe_rendering = renderer->getRenderFlag(LabRenderFlag::ShowWireframe);
+	no_lighting = renderer->getRenderFlag(LabRenderFlag::NoLighting);
+	show_full_detail = renderer->getRenderFlag(LabRenderFlag::ShowFullDetail);
+	show_thrusters = renderer->getRenderFlag(LabRenderFlag::ShowThrusters);
+	show_afterburners = renderer->getRenderFlag(LabRenderFlag::ShowAfterburners);
+	show_weapons = renderer->getRenderFlag(LabRenderFlag::ShowWeapons);
+	show_emissive_lighting = renderer->getRenderFlag(LabRenderFlag::ShowEmissiveLighting);
+	animate_subsystems = renderer->getRenderFlag(LabRenderFlag::MoveSubsystems);
+	no_particles = renderer->getRenderFlag(LabRenderFlag::NoParticles);
+	use_orthographic_projection = renderer->getRenderFlag(LabRenderFlag::UseOrthographicProjection);
+	show_orientation_widget = renderer->getShowOrientationWidget();
+}
+
 void LabUi::show_render_options()
 {
 	auto profile_list = ltp::list_profiles();
@@ -753,7 +784,7 @@ void LabUi::show_render_options()
 	float emissive_factor = ltp::lab_get_emissive();
 	float exposure_level = ltp::current_exposure();
 	auto ppcv = ltp::lab_get_ppc();
-	show_orientation_widget = getLabManager()->Renderer->getShowOrientationWidget();
+	load_render_flags();
 
 	bool skip_setting_light_options_this_frame = false;
 
@@ -930,7 +961,7 @@ void LabUi::show_render_options()
 		getLabManager()->Renderer->setRenderFlag(LabRenderFlag::NoLighting, no_lighting);
 		getLabManager()->Renderer->setRenderFlag(LabRenderFlag::ShowFullDetail, show_full_detail);
 		getLabManager()->Renderer->setRenderFlag(LabRenderFlag::ShowThrusters, show_thrusters);
-		getLabManager()->Renderer->setRenderFlag(LabRenderFlag::ShowAfterburners, show_afterburners || getLabManager()->Lab_thrust_afterburn);
+		getLabManager()->Renderer->setRenderFlag(LabRenderFlag::ShowAfterburners, show_afterburners);
 		getLabManager()->Renderer->setRenderFlag(LabRenderFlag::ShowWeapons, show_weapons);
 		getLabManager()->Renderer->setRenderFlag(LabRenderFlag::ShowEmissiveLighting, show_emissive_lighting);
 		getLabManager()->Renderer->setRenderFlag(LabRenderFlag::MoveSubsystems, animate_subsystems);
@@ -1284,9 +1315,6 @@ void LabUi::build_weapon_options(ship* shipp) const {
 
 				const char* aiming_options[] = {"Random", "UVEC Aligned", "Initial"};
 
-				// In the lab we need to force fire on target because we're faking having an actual target
-				subsys->system_info->flags.set(Model::Subsystem_Flags::Fire_on_target);
-
 				// If already added, load current mode + fire state
 				if (it != getLabManager()->FireTurrets.end()) {
 					mode = static_cast<int>(std::get<1>(*it));
@@ -1322,23 +1350,7 @@ void LabUi::build_weapon_options(ship* shipp) const {
 				};
 
 				// Update or add to FireTurrets
-				if (it == getLabManager()->FireTurrets.end()) {
-					getLabManager()->FireTurrets.emplace_back(subsys, modeToAimType(mode), fire_now);
-
-					// Set timestamps to allow turret to fire immediately
-					subsys->turret_next_fire_stamp = timestamp(0);
-					auto& weps = subsys->weapons;
-					for (auto& stamp : weps.next_primary_fire_stamp) {
-						stamp = timestamp(0);
-					}
-
-					for (auto& stamp : weps.next_secondary_fire_stamp) {
-						stamp = timestamp(0);
-					}
-				} else {
-					std::get<1>(*it) = modeToAimType(mode);
-					std::get<2>(*it) = fire_now;
-				}
+				getLabManager()->setTurretFire(subsys, modeToAimType(mode), fire_now);
 
 				auto& weps = subsys->weapons;
 
@@ -1779,15 +1791,7 @@ void LabUi::show_object_options() const
 			{
 				if (getLabManager()->isSafeForShips()) {
 					if (Button("Destroy ship")) {
-						if (Objects[getLabManager()->CurrentObject].type == OBJ_SHIP) {
-							// If we have testing objects, delete them
-							getLabManager()->deleteTestObjects();
-
-							auto obj = &Objects[getLabManager()->CurrentObject];
-
-							obj->flags.remove(Object::Object_Flags::Player_ship);
-							ship_self_destruct(obj);
-						}
+						getLabManager()->destroyDisplayedObject();
 					}
 
 					build_dock_test_options(shipp);
@@ -1844,17 +1848,7 @@ void LabUi::show_object_options() const
 			{
 				if (getLabManager()->isSafeForAsteroids()) {
 					if (Button("Destroy object")) {
-						if (Objects[getLabManager()->CurrentObject].type == OBJ_ASTEROID) {
-							auto obj = &Objects[getLabManager()->CurrentObject];
-
-							if (obj->type == OBJ_ASTEROID) {
-								vec3d dummy_pos = obj->pos;
-								vec3d dummy_force = ZERO_VECTOR;
-
-								// Apply full asteroid health to guarantee destruction
-								asteroid_hit(obj, nullptr, &dummy_pos, obj->hull_strength + 1.0f, &dummy_force);
-							}
-						}
+						getLabManager()->destroyDisplayedObject();
 					}
 				}
 			}

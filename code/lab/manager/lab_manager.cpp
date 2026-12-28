@@ -9,11 +9,13 @@
 #include "object/objectdock.h"
 #include "debris/debris.h"
 #include "ship/ship.h"
+#include "ship/shiphit.h"
 #include "ship/shipfx.h"
 #include "particle/particle.h"
 #include "prop/prop.h"
 #include "weapon/muzzleflash.h"
 #include "weapon/beam.h"
+#include "cmdline/cmdline.h"
 #include "ai/aigoals.h"
 
 #include "freespace.h"
@@ -96,6 +98,10 @@ LabManager::LabManager() {
 	graphicsSettings.tonemapper = ltp::current_tonemapper();
 	graphicsSettings.bloom_level = gr_bloom_intensity();
 	graphicsSettings.aa_mode = Gr_aa_mode;
+
+	if (Cmdline_lab_agent_port > 0) {
+		Agent = std::make_unique<LabAgent>(static_cast<uint16_t>(Cmdline_lab_agent_port));
+	}
 }
 
 LabManager::~LabManager()
@@ -108,6 +114,11 @@ void LabManager::resetGraphicsSettings() {
 }
 
 void LabManager::onFrame(float frametime) {
+	// Do this before the frame starts, so that this frame shows the result of the commands
+	if (Agent != nullptr) {
+		Agent->onFrame(*this);
+	}
+
 	gr_imgui_begin_frame();
 
 	Renderer->onFrame(frametime);
@@ -464,6 +475,65 @@ void LabManager::cleanup() {
 	}
 }
 
+bool LabManager::destroyDisplayedObject()
+{
+	if (isSafeForShips()) {
+		// If we have testing objects, delete them
+		deleteTestObjects();
+
+		auto obj = &Objects[CurrentObject];
+		obj->flags.remove(Object::Object_Flags::Player_ship);
+		ship_self_destruct(obj);
+		return true;
+	}
+
+	if (isSafeForAsteroids()) {
+		auto obj = &Objects[CurrentObject];
+		vec3d dummy_pos = obj->pos;
+		vec3d dummy_force = ZERO_VECTOR;
+
+		// Apply full asteroid health to guarantee destruction
+		asteroid_hit(obj, nullptr, &dummy_pos, obj->hull_strength + 1.0f, &dummy_force);
+		return true;
+	}
+
+	return false;
+}
+
+void LabManager::setTurretFire(ship_subsys* turret, LabTurretAimType aim, bool fire)
+{
+	// Only a multipart turret has an initial aim position
+	const bool multipart = turret->system_info->turret_gun_sobj >= 0 &&
+		turret->system_info->subobj_num != turret->system_info->turret_gun_sobj;
+	if (aim == LabTurretAimType::INITIAL && !multipart) {
+		aim = LabTurretAimType::UVEC;
+	}
+
+	// In the lab we need to force fire on target because we're faking having an actual target
+	turret->system_info->flags.set(Model::Subsystem_Flags::Fire_on_target);
+
+	auto it = std::find_if(FireTurrets.begin(), FireTurrets.end(), [turret](const auto& entry) {
+		return std::get<0>(entry) == turret;
+	});
+
+	if (it != FireTurrets.end()) {
+		std::get<1>(*it) = aim;
+		std::get<2>(*it) = fire;
+		return;
+	}
+
+	FireTurrets.emplace_back(turret, aim, fire);
+
+	// Set timestamps to allow turret to fire immediately
+	turret->turret_next_fire_stamp = timestamp(0);
+	for (auto& stamp : turret->weapons.next_primary_fire_stamp) {
+		stamp = timestamp(0);
+	}
+	for (auto& stamp : turret->weapons.next_secondary_fire_stamp) {
+		stamp = timestamp(0);
+	}
+}
+
 void LabManager::deleteTestObjects() {
 	deleteDockerObject();
 	deleteBayObject();
@@ -764,8 +834,8 @@ void LabManager::changeDisplayedObject(LabMode mode, int info_index, int subtype
 	switch (CurrentMode) {
 	case LabMode::Ship:
 		CurrentObject = ship_create(&CurrentOrientation, &CurrentPosition, CurrentClass);
-		changeShipInternal();
 		if (isSafeForShips()) {
+			changeShipInternal();
 			Player_ship = &Ships[Objects[CurrentObject].instance];
 			ai_paused = 0;
 
@@ -841,7 +911,14 @@ void LabManager::changeDisplayedObject(LabMode mode, int info_index, int subtype
 		break;
 	}
 
-	Assert(CurrentObject != -1);
+	if (CurrentObject < 0) {
+		// cleanup() does nothing without an object, so reset the mode here
+		mprintf(("LabManager: Failed to create an object for mode %d, index %d\n", static_cast<int>(CurrentMode), CurrentClass));
+		CurrentMode = LabMode::None;
+		CurrentClass = -1;
+		CurrentSubtype = -1;
+		ModelFilename = "";
+	}
 
 	Renderer->getCurrentCamera()->displayedObjectChanged();
 }

@@ -6123,6 +6123,14 @@ void game_enter_state( int old_state, int new_state )
 				gameseq_post_event(GS_EVENT_START_GAME);
 				// This stops the mission from loading again when you go back to the hall
 				Cmdline_start_mission = nullptr;
+			} else if (Cmdline_lab_agent_port > 0) {
+				// Open the lab only once, so that a user can go back to the main hall
+				static bool lab_opened = false;
+				if (!lab_opened) {
+					lab_opened = true;
+					Game_mode = GM_NORMAL;
+					gameseq_post_event(GS_EVENT_LAB);
+				}
 			}
 			break;
 		}

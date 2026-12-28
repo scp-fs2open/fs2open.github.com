@@ -102,6 +102,18 @@ public:
 	void renderOverlay() const override;
 	bool isOverlayHit(int mouseX, int mouseY) const override;
 
+	float getPhi() const { return phi; }
+	float getTheta() const { return theta; }
+	const vec3d& getPanOffset() const { return pan_offset; }
+
+	/// Sets the polar angle and the azimuth angle in radians. Uses the same limits as the mouse input.
+	void setAngles(float new_phi, float new_theta);
+	void setDistance(float new_distance);
+	void setPanOffset(const vec3d& offset);
+
+	/// Shows the object from one side, centers it and sets the distance from the object size
+	void snapToDirection(SnapDirection direction);
+
   private:
 	static constexpr int WIDGET_CUBE_HALF_SIZE = 30;
 	static constexpr int WIDGET_MARGIN = 14;
@@ -116,7 +128,6 @@ public:
 	static WidgetLayout getWidgetLayout();
 
 	bool handleOrientationWidgetClick(int mouseX, int mouseY);
-	void snapToDirection(SnapDirection direction);
 	static float getObjectFitDistance();
 
 	float distance = DEFAULT_DISTANCE;

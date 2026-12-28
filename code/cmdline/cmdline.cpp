@@ -506,6 +506,7 @@ bool Cmdline_reuse_rng_seed = false;
 
 // Developer/Testing related
 cmdline_parm start_mission_arg("-start_mission", "Skip mainhall and run this mission", AT_STRING);	// Cmdline_start_mission
+cmdline_parm lab_agent_arg("-lab_agent", "Skip mainhall, open the lab, and accept lab commands on this local TCP port", AT_INT);	// Cmdline_lab_agent_port
 cmdline_parm dis_collisions("-dis_collisions", NULL, AT_NONE);	// Cmdline_dis_collisions
 cmdline_parm dis_weapons("-dis_weapons", NULL, AT_NONE);		// Cmdline_dis_weapons
 cmdline_parm noparseerrors_arg("-noparseerrors", NULL, AT_NONE);	// Cmdline_noparseerrors  -- turns off parsing errors -C
@@ -548,6 +549,7 @@ cmdline_parm opengl("-opengl", nullptr, AT_NONE);
 cmdline_parm multithreading("-threads", nullptr, AT_INT);
 
 char *Cmdline_start_mission = NULL;
+int Cmdline_lab_agent_port = 0;
 int Cmdline_dis_collisions = 0;
 int Cmdline_dis_weapons = 0;
 bool Cmdline_output_sexp_info = false;
@@ -2175,6 +2177,15 @@ bool SetCmdlineParams()
 
 	if ( start_mission_arg.found() ) {
 		Cmdline_start_mission = start_mission_arg.str();
+	}
+
+	if ( lab_agent_arg.found() ) {
+		Cmdline_lab_agent_port = lab_agent_arg.get_int();
+
+		if (Cmdline_lab_agent_port < 1 || Cmdline_lab_agent_port > 65535) {
+			ReleaseWarning(LOCATION, "The -lab_agent port must be in the range 1 to 65535. The value %d is ignored.", Cmdline_lab_agent_port);
+			Cmdline_lab_agent_port = 0;
+		}
 	}
 
 	if ( output_scripting_arg.found() )

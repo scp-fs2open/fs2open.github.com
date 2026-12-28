@@ -248,6 +248,7 @@ public:
 	void resetView();
 
 	void setRenderFlag(LabRenderFlag flag, bool value) { renderFlags.set(flag, value); }
+	bool getRenderFlag(LabRenderFlag flag) const { return renderFlags[flag]; }
 	void setShowOrientationWidget(bool value) { showOrientationWidget = value; }
 	bool getShowOrientationWidget() const { return showOrientationWidget; }
 

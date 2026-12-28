@@ -805,6 +805,15 @@ add_file_folder("Lab"
 	lab/labv2.cpp
 )
 
+add_file_folder("Lab\\\\Agent"
+	lab/agent/lab_agent.h
+	lab/agent/lab_agent.cpp
+	lab/agent/lab_agent_settings.h
+	lab/agent/lab_agent_settings.cpp
+	lab/agent/lab_agent_socket.h
+	lab/agent/lab_agent_socket.cpp
+)
+
 add_file_folder("Lab\\\\Dialogs"
 	lab/dialogs/lab_ui.h
 	lab/dialogs/lab_ui.cpp

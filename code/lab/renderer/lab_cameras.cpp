@@ -351,6 +351,27 @@ void OrbitCamera::handleInput(
 	updateCamera();
 }
 
+void OrbitCamera::setAngles(float new_phi, float new_theta)
+{
+	phi = new_phi;
+	CLAMP(phi, 0.01f, PI - 0.01f);
+	theta = new_theta;
+	updateCamera();
+}
+
+void OrbitCamera::setDistance(float new_distance)
+{
+	distance = new_distance;
+	CLAMP(distance, 1.0f, 10000000.0f);
+	updateCamera();
+}
+
+void OrbitCamera::setPanOffset(const vec3d& offset)
+{
+	pan_offset = offset;
+	updateCamera();
+}
+
 OrbitCamera::WidgetLayout OrbitCamera::getWidgetLayout()
 {
 	const int size = WIDGET_CUBE_HALF_SIZE * 4;
