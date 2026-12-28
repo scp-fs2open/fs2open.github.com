@@ -4848,6 +4848,7 @@ void game_flush()
 {
 	key_flush();
 	mouse_flush();
+	joy_flush();
 	snazzy_flush();
 
 	Joymouse_button_status = 0;
