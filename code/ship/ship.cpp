@@ -2671,40 +2671,7 @@ static void parse_ship_values(ship_info* sip, const bool is_template, const bool
 	// don't clear the vector because we could be parsing a TBM
 	if (optional_string("$Texture Replace:"))
 	{
-		texture_replace tr;
-		char *p;
-
-		tr.from_table = true;
-
-		while (optional_string("+old:"))
-		{
-			strcpy_s(tr.ship_name, sip->name);
-			tr.new_texture_id = -1;
-
-			stuff_string(tr.old_texture, F_NAME, MAX_FILENAME_LEN);
-			required_string("+new:");
-			stuff_string(tr.new_texture, F_NAME, MAX_FILENAME_LEN);
-
-			// get rid of extensions
-			p = strchr(tr.old_texture, '.');
-			if (p)
-			{
-				mprintf(("Extraneous extension found on replacement texture %s!\n", tr.old_texture));
-				*p = 0;
-			}
-			p = strchr(tr.new_texture, '.');
-			if (p)
-			{
-				mprintf(("Extraneous extension found on replacement texture %s!\n", tr.new_texture));
-				*p = 0;
-			}
-
-			// add it if we aren't over the limit
-			if (sip->replacement_textures.size() < MAX_MODEL_TEXTURES)
-				sip->replacement_textures.push_back(tr);
-			else
-				mprintf(("Too many replacement textures specified for ship '%s'!\n", sip->name));
-		}
+		parse_texture_replacements(sip->replacement_textures, sip->name, true);
 	}
 
 	// optional hud targeting model
@@ -6692,6 +6659,8 @@ void ship::clear()
 
 	base_texture_anim_timestamp = _timestamp();
 
+	replacement_textures.clear();
+
 	total_damage_received = 0.0f;
 	memset(&damage_ship, 0, MAX_DAMAGE_SLOTS * sizeof(float));
 	for(int i = 0; i < MAX_DAMAGE_SLOTS; i++)
@@ -6810,35 +6779,25 @@ const char* ship::get_display_name() const {
 	}
 }
 
-void ship::apply_replacement_textures(const SCP_vector<texture_replace> &replacements)
+void ship_apply_replacement_textures(ship* shipp, int ship_class)
 {
-	if (replacements.empty())
-		return;
+	const auto& sip = Ship_info[ship_class];
 
-	polymodel_instance* pmi = model_get_instance(model_instance_num);
-
-	pmi->texture_replace = std::make_shared<model_texture_replace>();
-
-	auto pm = model_get(Ship_info[ship_info_index].model_num);
-
-	// now fill them in
-	for (const auto& tr : replacements)
-	{
-		// look for textures
-		for (auto j = 0; j < pm->n_textures; j++)
-		{
-			texture_map *tmap = &pm->maps[j];
-
-			int tnum = tmap->FindTexture(tr.old_texture);
-			if (tnum > -1)
-				pmi->texture_replace->reference(j * TM_NUM_TYPES + tnum, tr.new_texture_id);
+	// the editors keep a ship's own entries in Fred_texture_replacements, which their dialogs edit
+	SCP_vector<texture_replace> editor_list;
+	if (Fred_running) {
+		for (const auto& tr : Fred_texture_replacements) {
+			if (!tr.from_table && !stricmp(tr.ship_name, shipp->ship_name)) {
+				editor_list.push_back(tr);
+			}
 		}
 	}
-}
 
-void ship::load_and_apply_replacement_textures(const SCP_vector<texture_replace> &replacements) const
-{
-	model_instance_load_replacement_textures(model_get_instance(model_instance_num), replacements);
+	modelinstance_apply_replacement_textures(model_get_instance(shipp->model_instance_num),
+		sip.replacement_textures,
+		Fred_running ? editor_list : shipp->replacement_textures,
+		sip.name,
+		shipp->ship_name);
 }
 
 void ship_weapon::clear() 
@@ -7991,10 +7950,6 @@ void ship_render_player_ship(object* objp, const vec3d* cam_offset, const matrix
 
 	gr_reset_clip();
 
-	//Deal with the model
-	if(renderCockpitModel)
-		model_clear_instance(sip->cockpit_model_num);
-
 	gr_post_process_save_zbuffer();
 
 	gr_set_proj_matrix(Proj_fov, gr_screen.clip_aspect, Min_draw_distance_cockpit, Max_draw_distance);
@@ -8195,12 +8150,12 @@ static void ship_add_cockpit_display(cockpit_display_info *display, int cockpit_
 
 	for ( i = 0; i < pm->n_textures; i++ )
 	{
-		tm_num = pm->maps[i].FindTexture(display->filename);
+		tm_num = pm->maps[i].FindOriginalTexture(display->filename);
 		if ( tm_num >= 0 ) {
 			glow_target = i*TM_NUM_TYPES+TM_GLOW_TYPE;
 
-			diffuse_handle = pm->maps[i].textures[TM_BASE_TYPE].GetTexture();
-			glow_handle = pm->maps[i].textures[TM_GLOW_TYPE].GetTexture();
+			diffuse_handle = pm->maps[i].textures[TM_BASE_TYPE].GetOriginalTexture();
+			glow_handle = pm->maps[i].textures[TM_GLOW_TYPE].GetOriginalTexture();
 			break;
 		}
 	}
@@ -9923,7 +9878,9 @@ static void ship_check_player_distance()
 		if (MULTIPLAYER_MASTER) {
 			// warn all players
 			for (idx=0; idx<MAX_PLAYERS; idx++) {
-				if (MULTI_CONNECTED(Net_players[idx]) && !MULTI_STANDALONE(Net_players[idx]) && !MULTI_OBSERVER(Net_players[idx]) && (Objects[Net_players[idx].m_player->objnum].type == OBJ_SHIP) ) {
+				if (MULTI_CONNECTED(Net_players[idx]) && !MULTI_STANDALONE(Net_players[idx])
+					&& !MULTI_OBSERVER(Net_players[idx]) && (Net_players[idx].m_player->objnum >= 0)
+					&& (Objects[Net_players[idx].m_player->objnum].type == OBJ_SHIP) ) {
 					// if bad, blow him up
 					ship_check_player_distance_sub(Net_players[idx].m_player, idx);
 				}
@@ -11192,6 +11149,8 @@ int ship_create(matrix* orient, vec3d* pos, int ship_type, const char* ship_name
 		strcpy_s(shipp->ship_name, ship_name);
 	}
 
+	ship_apply_replacement_textures(shipp, ship_type);
+
 	ship_set_default_weapons(shipp, sip);	//	Moved up here because ship_set requires that weapon info be valid.  MK, 4/28/98
 	ship_set(shipnum, objnum, ship_type);
 
@@ -11200,7 +11159,7 @@ int ship_create(matrix* orient, vec3d* pos, int ship_type, const char* ship_name
 	}
 
 	init_ai_object(objnum);
-	ai_clear_ship_goals( &Ai_info[shipp->ai_index] );		// only do this one here.  Can't do it in init_ai because it might wipe out goals in mission file
+	ai_clear_ship_goals( &Ai_info[shipp->ai_index] );		// called to start the ship's default behavior
 
 	// Bump the object radius to ensure that collision detection works right
 	// even when spread shields extend outside the model's natural radius
@@ -11431,9 +11390,9 @@ static void ship_model_change(int n, int ship_type)
 		sp->cockpit_model_instance = -1;
 
 	// Goober5000 - deal with texture replacement by re-applying the same code we used during parsing
-	// wookieejedi - replacement textures are loaded in mission parse, so need to load any new textures here
 	// Lafiel - this now has to happen last, as the texture replacement stuff is stored in the pmi
-	sp->load_and_apply_replacement_textures(sip->replacement_textures);
+	// the new class's list, then the ship's own mission entries, which survive the class change
+	ship_apply_replacement_textures(sp, ship_type);
 }
 
 /**
@@ -12107,7 +12066,7 @@ void change_ship_type(int n, int ship_type, int by_sexp)
 		}
 	}
 
-	if (!Fred_running) {
+	if (!Fred_running && sp->wingnum >= 0) {
 		// wookieejedi - set up wingman status index
 		// note, p_objp is allowed to be nullptr in hud_wingman_status_set_index 
 		// specifically for the situation when there is no parse object, 
@@ -19020,7 +18979,20 @@ void ship_page_in()
 				// Model already loaded
 				model_previously_loaded = it->model_num;
 
-				if ((sip->n_subsystems > 0) && (sip->subsystems[0].model_num > -1)) {
+				// The class found above may only have model_num set (e.g. by a briefing closeup) without
+				// linked subsystems.  If this class is already linked to this model, keep its links rather
+				// than clearing them and relying on ship_copy_subsystem_fixup() to find another source.
+				bool sip_already_linked = (sip->n_subsystems > 0);
+				for (k = 0; k < sip->n_subsystems; k++) {
+					if (sip->subsystems[k].model_num != model_previously_loaded) {
+						sip_already_linked = false;
+						break;
+					}
+				}
+
+				if (sip_already_linked) {
+					ship_previously_loaded = i;
+				} else if ((sip->n_subsystems > 0) && (sip->subsystems[0].model_num > -1)) {
 					ship_previously_loaded = (int)std::distance(Ship_info.begin(), it);
 
 					// It is possible in some cases for sip->model_num to change, and for subsystems->model_num
@@ -19145,23 +19117,11 @@ void ship_page_in()
 	}
 
 	// page in replacement textures - Goober5000
-	for (i = 0; i < MAX_SHIPS; i++)
-	{
-		// is this a valid ship?
-		if (Ships[i].objnum >= 0)
-		{
-			polymodel_instance* pmi = object_get_model_instance(&Objects[Ships[i].objnum]);
-			// do we have any textures?
-			if (pmi->texture_replace != nullptr)
-			{
-				// page in replacement textures
-				for (const auto& texture : *pmi->texture_replace)
-				{
-					if (texture >= 0) {
-						bm_page_in_texture(texture);
-					}
-				}
-			}
+	// from each ship's final instance, so textures of a class it left before paging (the red-alert class restore)
+	// are not loaded
+	for (i = 0; i < MAX_SHIPS; i++) {
+		if (Ships[i].objnum >= 0) {
+			modelinstance_page_in_replacement_textures(object_get_model_instance(&Objects[Ships[i].objnum]));
 		}
 	}
 
@@ -20513,8 +20473,8 @@ const char *TypeNames[] = {
 	"cap",
 	"instant cap",
 	"set",
-	"load",
 	"store",
+	"load",
 	"random"
 };
 
@@ -21729,7 +21689,6 @@ void ship_render(object* obj, model_draw_list* scene)
 	auto pmi = model_get_instance(shipp->model_instance_num);
 	auto pm = model_get(pmi->model_num);
 
-	model_clear_instance(sip->model_num);
 	model_instance_clear_arcs(pm, pmi);
 
 	// Only render electrical arcs if within 500m of the eye (for a 10m piece)

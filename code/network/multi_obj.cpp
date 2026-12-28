@@ -435,7 +435,7 @@ void multi_ship_record_increment_frame()
 	++Oo_info.number_of_frames;
 	++Oo_info.cur_frame_index;
 
-	// Because we are only tracking 30 frames (up to a quarter second on a 120 frame machine), we will have to wrap the index often
+	// Because we are only tracking MAX_FRAMES_RECORDED frames, we will have to wrap the index often
 	if (Oo_info.cur_frame_index == MAX_FRAMES_RECORDED) {
 		Oo_info.cur_frame_index = 0;
 	}
@@ -576,7 +576,7 @@ int multi_ship_record_find_time_after_frame(int starting_frame, int ending_frame
 {
 	starting_frame = starting_frame % MAX_FRAMES_RECORDED;
 
-	int return_value = time_elapsed - (timestamp_get_delta(Oo_info.timestamps[ending_frame], Oo_info.timestamps[starting_frame]));
+	int return_value = time_elapsed - (timestamp_get_delta(Oo_info.timestamps[starting_frame], Oo_info.timestamps[ending_frame]));
 	return return_value;
 }
 
@@ -865,7 +865,8 @@ void multi_ship_record_rank_seq_num(object* objp, int seq_num)
 		Oo_info.rollback_reference_timestamp = Multi_Timing_Info.get_current_time();
 
 	} // if this packet is from the same frame, the closer ship makes for a slightly more accurate reference point
-	else if (seq_num == Oo_info.most_recent_frame) {
+	// a joiner whose ship isn't confirmed yet has no position to measure from, so it keeps the current reference
+	else if ((seq_num == Oo_info.most_recent_frame) && (Player->objnum >= 0)) {
 		object* temp_reference_object = multi_get_network_object(Oo_info.most_recent_updated_net_signature);
 		// check the distance
 		if ( (temp_reference_object == nullptr) || vm_vec_dist_squared(&temp_reference_object->pos, &Objects[Player->objnum].pos) > vm_vec_dist_squared(&objp->pos, &Objects[Player->objnum].pos) ) {
@@ -1915,7 +1916,10 @@ int multi_oo_unpack_data(net_player* pl, ubyte* data, int seq_num, int time_delt
 			new_phys_info.desired_rotvel = new_phys_info.rotvel;
 		}
 
-		Interp_info[objnum].add_packet(objnum, seq_num, time_delta, &new_pos, &new_phys_info.vel, &new_phys_info.rotvel, &new_phys_info.desired_vel, &new_phys_info.desired_rotvel, &new_angles, pl->player_id);
+		// an index into Net_players, not the player_id
+		const int source_index = (pl != nullptr) ? NET_PLAYER_INDEX(pl) : -1;
+
+		Interp_info[objnum].add_packet(objnum, seq_num, time_delta, &new_pos, &new_phys_info.vel, &new_phys_info.rotvel, &new_phys_info.desired_vel, &new_phys_info.desired_rotvel, &new_angles, source_index);
 	}
 
 	// Packet processing needs to stop here if the ship is still arriving, leaving, dead or dying to prevent bugs.

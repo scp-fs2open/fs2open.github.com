@@ -535,6 +535,8 @@ DCF(bmpslots, "Writes bitmap slot info to fs2_open.log") {
 // Definition of all functions, in alphabetical order
 void bm_close() {
 	if (bm_inited) {
+		bm_flush_deferred_releases();
+
 		for (auto& block : bm_blocks) {
 			for (auto& slot : block) {
 				bm_free_data(&slot);            // clears flags, bbp, data, etc
@@ -1808,6 +1810,9 @@ int bm_load_animation(const char *real_filename, int *nframes, int *fps, int *ke
 			entry->info.ani.eff.type = eff_type;
 			sprintf_safe(entry->info.ani.eff.filename, "%s_%.4d", clean_name, i);
 
+			// frames can differ in size, and only some formats fill this in
+			img_size = 0;
+
 			// bm_load_info() returns non-0 on failure
 			if (bm_load_info(eff_type, entry->info.ani.eff.filename,
 							 nullptr, &anim_width, &anim_height, &bpp, &c_type, &mm_lvl, &img_size)) {
@@ -2077,7 +2082,10 @@ bitmap * bm_lock(int handle, int bpp, uint flags, bool nodebug) {
 
 		return NULL;
 	}
-	
+
+	// Vulkan uploads in gr_bm_data and needs the lock flags to pick the format
+	be->used_flags = flags;
+
 	if (!gr_bm_data(handle, bmp)) {
 		// graphics subsystem failed, reset and return NULL
 		bm_unlock( handle );
@@ -2110,7 +2118,6 @@ bitmap * bm_lock(int handle, int bpp, uint flags, bool nodebug) {
 		// Mark all the bitmaps in this bitmap or animation as used for the usage tracker.
 		be->used_count++;
 #endif
-		be->used_flags = flags;
 	}
 
 	return bmp;
@@ -2258,6 +2265,7 @@ void bm_lock_apng(int /*handle*/, bitmap_slot *bs, bitmap *bmp, int bpp, uint /*
 		return;
 	}
 
+	bool failed = false;
 	float cumulative_frame_delay = 0.0f;
 	for (int i = 0; i<nframes; i++) {
 		auto slot = bm_get_slot(first_frame + i);
@@ -2268,16 +2276,18 @@ void bm_lock_apng(int /*handle*/, bitmap_slot *bs, bitmap *bmp, int bpp, uint /*
 		bm_free_pixel_data(slot);
 
 		ubyte* data = static_cast<ubyte*>(bm_malloc(first_frame + i, be->mem_taken));
-		try {
-			// this is a reasonably expensive operation
-			// especially when run on all frames at once
-			// i.e. try to preload the apng before using it
-			the_apng->next_frame();
-		}
-		catch (const apng::ApngException& e) {
-			Warning(LOCATION, "Failed to get next apng frame: %s", e.what());
-			bm_release(first_frame);
-			return;
+		// after a bad frame, the rest repeat the last good one
+		if (!failed) {
+			try {
+				// this is a reasonably expensive operation
+				// especially when run on all frames at once
+				// i.e. try to preload the apng before using it
+				the_apng->next_frame();
+			}
+			catch (const apng::ApngException& e) {
+				Warning(LOCATION, "Failed to get next apng frame: %s", e.what());
+				failed = true;
+			}
 		}
 		memcpy(data, the_apng->frame.data.data(), be->mem_taken);
 
@@ -3094,6 +3104,20 @@ int bm_release_ref(int handle) {
 	}
 
 	return bm_release(first_frame);
+}
+
+static SCP_vector<int> bm_deferred_releases;
+
+void bm_release_ref_deferred(int handle) {
+	if (handle >= 0)
+		bm_deferred_releases.push_back(handle);
+}
+
+void bm_flush_deferred_releases() {
+	for (int handle : bm_deferred_releases)
+		bm_release_ref(handle);
+
+	bm_deferred_releases.clear();
 }
 
 bool bm_release_rendertarget(int handle) {

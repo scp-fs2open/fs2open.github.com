@@ -31,6 +31,12 @@ add_file_folder("ControlConfig"
     controlconfig/test_bindings.cpp
 )
 
+if (FSO_BUILD_WITH_FFMPEG)
+    add_file_folder("Cutscene"
+        cutscene/test_subtitle_decoder.cpp
+    )
+endif()
+
 add_file_folder("Globalincs"
     globalincs/test_flagset.cpp
     globalincs/test_polymorphic.cpp
@@ -49,6 +55,7 @@ add_file_folder("Graphics"
 
 if (FSO_BUILD_WITH_VULKAN)
 	add_file_folder("Graphics\\\\Vulkan"
+		graphics/vulkan/test_vulkan_pipeline_cache.cpp
 		graphics/vulkan/test_vulkan_post_processing.cpp
 		graphics/vulkan/test_vulkan_raytracing.cpp
 	)

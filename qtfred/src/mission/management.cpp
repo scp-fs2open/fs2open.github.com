@@ -310,8 +310,6 @@ initialize(const std::string& cfilepath, int argc, char* argv[], Editor* editor,
 	// for fred specific replacement texture stuff
 	Fred_texture_replacements.clear();
 
-	Show_waypoints = TRUE;
-
 	// initialize and activate external string hash table
 	// make sure to do here so that we don't parse the table files into the hash table - waste of space
 	fhash_init();

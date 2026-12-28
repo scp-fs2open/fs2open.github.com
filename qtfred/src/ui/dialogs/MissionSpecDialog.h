@@ -45,6 +45,8 @@ private slots:
 	void on_customWingNameButton_clicked();
 	void on_squadronName_textChanged(const QString& string);
 	void on_squadronLogoButton_clicked();
+	void on_lowResScreen_textChanged(const QString& text);
+	void on_highResScreen_textChanged(const QString& text);
 	void on_lowResScreenButton_clicked();
 	void on_highResScreenButton_clicked();
 	void on_supportRearmOptionsButton_clicked();
@@ -53,11 +55,11 @@ private slots:
 	void on_toggleTrail_toggled(bool checked);
 	void on_toggleSpeedDisplay_toggled(bool checked);
 	void on_minDisplaySpeed_valueChanged(int value);
-	void on_senderCombBox_currentIndexChanged(int index);
+	void on_senderCombBox_editTextChanged(const QString& text);
 	void on_personaComboBox_currentIndexChanged(int index);
 	void on_toggleOverrideHashCommand_toggled(bool checked);
 	void on_defaultMusicCombo_currentIndexChanged(int index);
-	void on_musicPackCombo_currentIndexChanged(int index);
+	void on_musicPackCombo_editTextChanged(const QString& text);
 
 	// Right column
 	// flags are dynamically generated and connected
