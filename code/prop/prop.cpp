@@ -693,7 +693,7 @@ void prop_cleanup(int propnum)
 		"Invalid prop index %d passed to prop_cleanup!",
 		propnum);
 
-	// a prop cleaned up earlier has no entry left; a newer prop may have taken it over
+	// after an earlier cleanup the entry no longer points to this prop, and a newer prop may have taken it over
 	int entry_index = prop_registry_get_index(Props[propnum]->prop_name);
 	if (entry_index < 0 || Prop_registry[entry_index].propnum != propnum)
 		return;

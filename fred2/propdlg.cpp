@@ -198,6 +198,11 @@ int prop_dlg::update_data(int redraw)
 		m_name.TrimLeft();
 		m_name.TrimRight();
 
+		if (m_name.IsEmpty()) {
+			m_name = _T(prp->prop_name);
+			UpdateData(FALSE);
+		}
+
 		for (size_t i = 0; i < Props.size(); ++i) {
 			if (static_cast<int>(i) == this_instance)
 				continue; // skip self
@@ -258,11 +263,8 @@ int prop_dlg::update_data(int redraw)
 		CLAMP(despawn_delay, 0, MAX_PROP_CUE_DELAY);
 		m_spawn_delay.fix(spawn_delay);
 		m_despawn_delay.fix(despawn_delay);
-		if (spawn_delay != prp->spawn_delay || despawn_delay != prp->despawn_delay) {
-			prp->spawn_delay = spawn_delay;
-			prp->despawn_delay = despawn_delay;
-			set_modified();
-		}
+		prp->spawn_delay = spawn_delay;
+		prp->despawn_delay = despawn_delay;
 
 		// a tree that was never edited may not hold this prop's cue, so only an edit is written back
 		if (m_cues_modified) {
@@ -322,7 +324,7 @@ void prop_dlg::OnPropNext()
 	if (update_data() < 0)
 		return; // Only abort if user cancelled (e.g. name conflict they didn't resolve)
 
-	select_prop_from_object_list(GET_NEXT(&Objects[cur_object_index]), true);
+	select_prop_from_object_list(query_valid_object() ? GET_NEXT(&Objects[cur_object_index]) : GET_FIRST(&obj_used_list), true);
 }
 
 void prop_dlg::OnPropPrev()
@@ -330,7 +332,7 @@ void prop_dlg::OnPropPrev()
 	if (update_data() < 0)
 		return; // Only abort if user cancelled (e.g. name conflict they didn't resolve)
 
-	select_prop_from_object_list(GET_PREV(&Objects[cur_object_index]), false);
+	select_prop_from_object_list(query_valid_object() ? GET_PREV(&Objects[cur_object_index]) : GET_LAST(&obj_used_list), false);
 }
 
 void prop_dlg::OnTextures()

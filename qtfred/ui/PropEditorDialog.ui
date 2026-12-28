@@ -87,7 +87,7 @@
          <item>
           <widget class="QCheckBox" name="updateSpawnCueCheckBox">
            <property name="toolTip">
-            <string>Change the cue and delay of all selected props</string>
+            <string>Change the cue and delay of all selected props. If their cues differ, they stay as they are until the tree is edited.</string>
            </property>
            <property name="text">
             <string>Update Cue</string>
@@ -152,7 +152,7 @@
          <item>
           <widget class="QCheckBox" name="updateDespawnCueCheckBox">
            <property name="toolTip">
-            <string>Change the cue and delay of all selected props</string>
+            <string>Change the cue and delay of all selected props. If their cues differ, they stay as they are until the tree is edited.</string>
            </property>
            <property name="text">
             <string>Update Cue</string>
