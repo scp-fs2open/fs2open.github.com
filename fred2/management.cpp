@@ -465,7 +465,7 @@ bool fred_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps)
 	timer_start_frame();
 
 	mission_campaign_clear();
-	create_new_mission();
+	reset_mission();	// MFC opens the first document right after this and starts its undo history
 
 	gr_reset_clip();
 	g3_start_frame(0);
@@ -901,8 +901,8 @@ void create_new_mission()
 {
 	reset_mission();
 	*Mission_filename = 0;
-	FREDDoc_ptr->autosave("nothing");
-	Undo_count = 0;
+	FREDDoc_ptr->start_undo_history();
+	FREDDoc_ptr->SetModifiedFlag(FALSE);	// or MFC would start a second blank mission after a failed load
 }
 
 void reset_mission()
