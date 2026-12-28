@@ -48,6 +48,9 @@ extern SCP_string Voice_script_instructions_string;
 
 void time_to_mission_info_string(const std::tm* src, char* dest, size_t dest_max_len);
 
+// returns a mission's $Created: or $Modified: date as YYYYMMDD, or -1 if it can't be parsed
+int mission_parse_date(const char *date);
+
 /**
  * @brief Reads the $Created stamp, and optionally the $Name, of a mission file that may be damaged or need a newer FSO
  *

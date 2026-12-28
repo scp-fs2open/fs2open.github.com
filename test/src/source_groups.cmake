@@ -77,13 +77,13 @@ add_file_folder("menuui"
     menuui/test_intel_parse.cpp
 )
 
-add_file_folder("Mission"
+add_file_folder("mission"
     mission/test_briefing_move_list.cpp
     mission/test_campaign_store.cpp
-    mission/test_missionparse.cpp
 )
 
 add_file_folder("missioneditor"
+    missioneditor/test_common.cpp
     missioneditor/test_mission_identity.cpp
     missioneditor/test_object_bounds.cpp
 )

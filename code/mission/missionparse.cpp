@@ -48,6 +48,7 @@
 #include "mission/missionlog.h"
 #include "mission/missionmessage.h"
 #include "mission/missionparse.h"
+#include "missioneditor/common.h"
 #include "missioneditor/sexp_annotation_model.h"
 #include "missionui/fictionviewer.h"
 #include "missionui/missioncmdbrief.h"
@@ -7436,25 +7437,6 @@ ai_profile_t *mission_get_transient_ai_profile()
 	}
 
 	return &Ai_profiles[The_mission.ai_profile_index];
-}
-
-int mission_parse_date(const char *date)
-{
-	int month, day, year;
-
-	// FRED writes dates with strftime's %x, which in the C locale is MM/DD/YY
-	if (sscanf(date, "%d/%d/%d", &month, &day, &year) != 3)
-		return -1;
-
-	if (month < 1 || month > 12 || day < 1 || day > 31 || year < 0)
-		return -1;
-
-	if (year < 70)
-		year += 2000;
-	else if (year < 100)
-		year += 1900;
-
-	return year * 10000 + month * 100 + day;
 }
 
 void mission_clear_inactive_flags(flagset<Mission::Mission_Flags> &flags)
