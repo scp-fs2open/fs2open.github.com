@@ -17,12 +17,11 @@ constexpr int APERTURE_TEXTURE_SIZE = 512;
 
 const float IRIS_RADIUS = 0.9f; // in normalized [-1,1] texture space; keeps the border black
 
-// Hash used by realflare's aperture kernels to scatter scratches and dust.
-// Kept bit-for-bit so a given density reproduces its layout.
+// Hash to scatter scratches and dust, with the constants of realflare. The result is in [0, 1).
 float aperture_noise(float x, float y, float z)
 {
-	float ignored;
-	return modff(sinf(x * 112.9898f + y * 179.233f + z * 237.212f) * 43758.5453f, &ignored);
+	const float v = sinf(x * 112.9898f + y * 179.233f + z * 237.212f) * 43758.5453f;
+	return v - floorf(v);
 }
 
 // Signed distance to an axis-aligned rectangle of the given half-extents

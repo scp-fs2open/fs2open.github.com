@@ -108,10 +108,6 @@ bool pass_globally_possible()
 	return true;
 }
 
-// In a cockpit view, the eye is inside the viewer's ship, so its hull must not hide a source. In
-// all other views, the viewer's ship is an object in the scene like any other.
-const object* occlusion_exclude() { return viewer_mode_is_cockpit() ? Viewer_obj : nullptr; }
-
 // How visible a sun is to the flare, in 0..1: the occlusion, smoothed over some frames, times a
 // fade near the edge of the view. `dot` is the sun direction against the view axis. `snap`
 // skips the smoothing.
@@ -123,7 +119,8 @@ float sun_visibility(int sun_n, const vec3d& sun_dir, float dot, float dt, bool 
 
 	// This runs at the start of stars_draw(), before stars_draw_sun() adds the sun lights of this frame.
 	// The light list is empty here, so the test uses the sun direction and not the light.
-	bool occluded = (dot <= 0.0f) || shipfx_eye_in_shadow_dir(&Eye_position, occlusion_exclude(), &sun_dir);
+	// Viewer_obj is null in each exterior view, so only a ship that contains the eye is excluded.
+	bool occluded = (dot <= 0.0f) || shipfx_eye_in_shadow_dir(&Eye_position, Viewer_obj, &sun_dir);
 
 	float target = occluded ? 0.0f : 1.0f;
 	float& vis = Sun_visibility[sun_n];
