@@ -38,6 +38,7 @@ class prop_dlg : public CDialog {
 	afx_msg void OnSize(UINT nType, int cx, int cy);
 	afx_msg void OnPropNext();
 	afx_msg void OnPropPrev();
+	afx_msg void OnTextures();
 	afx_msg void OnRclickSpawnTree(NMHDR* pNMHDR, LRESULT* pResult);
 	afx_msg void OnRclickDespawnTree(NMHDR* pNMHDR, LRESULT* pResult);
 	afx_msg void OnBeginlabeleditSpawnTree(NMHDR* pNMHDR, LRESULT* pResult);

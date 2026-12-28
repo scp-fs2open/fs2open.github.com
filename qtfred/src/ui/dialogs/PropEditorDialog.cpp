@@ -7,6 +7,7 @@
 #include <object/object.h>
 #include <parse/parselo.h>
 #include <prop/prop.h>
+#include <ui/dialogs/ShipEditor/ShipTextureReplacementDialog.h>
 #include <ui/util/SignalBlockers.h>
 #include <ui/util/menu.h>
 #include <ui/widgets/FlagList.h>
@@ -133,6 +134,7 @@ void PropEditorDialog::initializeUi() {
 	ui->nextButton->setEnabled(has_props);
 	ui->prevButton->setEnabled(has_props);
 	ui->layerCombo->setEnabled(enable);
+	ui->textureReplacementButton->setEnabled(_model->getSingleSelectedPropObject() >= 0);
 	ui->spawnDelaySpinBox->setEnabled(enable);
 	ui->despawnDelaySpinBox->setEnabled(enable);
 	ui->spawnCueTree->setEnabled(enable);
@@ -200,6 +202,12 @@ void PropEditorDialog::on_spawnDelaySpinBox_valueChanged(int value) {
 
 void PropEditorDialog::on_despawnDelaySpinBox_valueChanged(int value) {
 	_model->setDespawnDelay(value);
+}
+
+void PropEditorDialog::on_textureReplacementButton_clicked() {
+	// modal, so the selected prop cannot change or be deleted while its textures are edited
+	ShipTextureReplacementDialog dialog(this, _viewport, false, _model->getSingleSelectedPropObject());
+	dialog.exec();
 }
 
 } // namespace fso::fred::dialogs

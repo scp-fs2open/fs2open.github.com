@@ -20,7 +20,7 @@ typedef struct prop_info {
 	int category_index;                                         // Index of the category this prop belongs to, -1 if it doesn't belong to any category
 	SCP_string pof_file;                                        // Pof filename
 	vec3d closeup_pos;                                          // position for camera when using prop in closeup view (eg briefing and techroom)
-	float closeup_zoom;                                         // zoom when using prop in closeup view (eg briefing and techroom)
+	float closeup_zoom = 0.5f;                                  // zoom when using prop in closeup view (eg briefing and techroom)
 	int model_num = -1;                                         // The model number of the loaded POF
 	int num_detail_levels;                                      // Detail levels of the model
 	int detail_distance[MAX_PROP_DETAIL_LEVELS];                // distance to change detail levels at
@@ -28,6 +28,7 @@ typedef struct prop_info {
 	flagset<Prop::Info_Flags> flags;                            // Info flags
 	SCP_map<SCP_string, SCP_string> custom_data;                // Custom data for this prop
 	SCP_vector<custom_string> custom_strings;                   // Custom strings for this prop
+	SCP_vector<texture_replace> replacement_textures;           // Texture replacements for every prop of this class
 } prop_info;
 
 typedef struct prop {
@@ -47,6 +48,7 @@ typedef struct prop {
 	int despawn_cue = Locked_sexp_false;
 	int despawn_delay = 0;
 	TIMESTAMP despawn_timestamp;
+	SCP_vector<texture_replace> replacement_textures;
 } prop;
 
 typedef struct prop_category {
@@ -68,6 +70,7 @@ typedef struct parsed_prop {
 	TIMESTAMP spawn_timestamp;
 	int collision_group_id = 0;
 	int registry_index = -1;
+	SCP_vector<texture_replace> replacement_textures;
 } parsed_prop;
 
 // Overall prop status, for reference by sexps and scripts.  This follows the ship registry.
@@ -168,6 +171,12 @@ void prop_delete(object* obj);
 void prop_render(object* obj, model_draw_list* scene);
 
 void props_level_init();
+
+/**
+ * @brief Marks every prop's replacement textures to be loaded with the level
+ */
+void props_page_in();
+
 void props_level_close();
 
 int prop_info_lookup(const char* token);
@@ -175,6 +184,14 @@ int prop_name_lookup(const char* name);
 prop* prop_id_lookup(int id);
 
 void change_prop_type(int n, int prop_type);
+
+/**
+ * @brief Rebuilds a prop's replacement textures from its class's list, then its own
+ *
+ * @note Call this after changing prop::replacement_textures. It discards replacements set any other way
+ *       (for example through the scripting API).
+ */
+void prop_apply_replacement_textures(prop* propp);
 
 prop_category* prop_get_category(int index);
 
