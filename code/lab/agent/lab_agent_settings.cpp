@@ -26,18 +26,6 @@ int find_index(const SCP_vector<SCP_string>& values, const SCP_string& name)
 	return -1;
 }
 
-SCP_string join(const SCP_vector<SCP_string>& values)
-{
-	SCP_string result;
-	for (const auto& value : values) {
-		if (!result.empty()) {
-			result += ", ";
-		}
-		result += value;
-	}
-	return result;
-}
-
 const std::array<ltp::TonemapperAlgorithm, 9> Tonemappers = {ltp::TonemapperAlgorithm::Linear,
 	ltp::TonemapperAlgorithm::Uncharted,
 	ltp::TonemapperAlgorithm::Aces,
@@ -52,40 +40,24 @@ const std::array<int, 4> Ssao_sample_counts = {0, 4, 8, 16};
 
 } // namespace
 
-json_t* lab_agent_json_string(const SCP_string& text)
-{
-	json_t* result = json_stringn(text.c_str(), text.size());
-	if (result != nullptr) {
-		return result;
-	}
-
-	SCP_string ascii = text;
-	for (auto& c : ascii) {
-		if (static_cast<unsigned char>(c) >= 128) {
-			c = '?';
-		}
-	}
-	return json_stringn(ascii.c_str(), ascii.size());
-}
-
-json_t* LabAgentSetting::toJson() const
+json_ptr LabAgentSetting::toJson() const
 {
 	const double value = get();
 
 	switch (type) {
 	case Type::Bool:
-		return json_boolean(value != 0.0);
+		return json_ptr(json_boolean(value != 0.0));
 	case Type::Int:
-		return json_integer(std::lround(value));
+		return json_ptr(json_integer(std::lround(value)));
 	case Type::Float:
-		return std::isfinite(value) ? json_real(value) : json_null();
+		return json_ptr(std::isfinite(value) ? json_real(value) : json_null());
 	case Type::Enum: {
 		const auto index = static_cast<int>(std::lround(value));
-		return SCP_vector_inbounds(values, index) ? lab_agent_json_string(values[index]) : json_null();
+		return SCP_vector_inbounds(values, index) ? string_to_json(values[index]) : json_ptr(json_null());
 	}
 	}
 
-	return json_null();
+	return json_ptr(json_null());
 }
 
 double LabAgentSetting::fromJson(const json_t* value) const
@@ -115,7 +87,7 @@ double LabAgentSetting::fromJson(const json_t* value) const
 	case Type::Enum: {
 		const int index = json_is_string(value) ? find_index(values, json_string_value(value)) : -1;
 		if (index < 0) {
-			throw LabAgentError("The setting '" + name + "' must be one of these strings: " + join(values) + ".");
+			throw LabAgentError("The setting '" + name + "' must be one of these strings: " + join_names(values) + ".");
 		}
 		return index;
 	}
@@ -132,14 +104,13 @@ LabAgentSetting& LabAgentSetting::availableIf(std::function<bool()> condition)
 
 LabAgentSetting& LabAgentSetting::resetWith(std::function<double()> default_value)
 {
-	reset_source = ResetSource::Callback;
 	get_default = std::move(default_value);
 	return *this;
 }
 
 LabAgentSetting& LabAgentSetting::noReset()
 {
-	reset_source = ResetSource::None;
+	can_reset = false;
 	return *this;
 }
 
@@ -152,48 +123,46 @@ LabAgentSettings::LabAgentSettings(LabManager& lab)
 	addSsaoSettings();
 	addVolumetricSettings();
 
-	for (const auto& setting : m_settings) {
-		m_initial_values.push_back(setting.isAvailable() ? setting.get() : 0.0);
+	for (auto& setting : m_settings) {
+		if (setting.can_reset && !setting.get_default && setting.isAvailable()) {
+			setting.get_default = [value = setting.get()]() { return value; };
+		}
 	}
 }
 
-json_t* LabAgentSettings::describe() const
+json_ptr LabAgentSettings::describe() const
 {
 	static const char* type_names[] = {"bool", "int", "float", "enum"};
 
-	json_t* result = json_array();
+	json_ptr result(json_array());
 	for (const auto& setting : m_settings) {
-		json_t* entry = json_object();
-		json_object_set_new(entry, "name", lab_agent_json_string(setting.name));
-		json_object_set_new(entry, "type", json_string(type_names[static_cast<int>(setting.type)]));
-		json_object_set_new(entry, "description", lab_agent_json_string(setting.description));
+		json_ptr entry(json_object());
+		set_string(entry.get(), "name", setting.name);
+		set_string(entry.get(), "type", type_names[static_cast<int>(setting.type)]);
+		set_string(entry.get(), "description", setting.description);
 
 		if (setting.type == LabAgentSetting::Type::Int || setting.type == LabAgentSetting::Type::Float) {
-			json_object_set_new(entry, "min", json_real(setting.min));
-			json_object_set_new(entry, "max", json_real(setting.max));
+			set_number(entry.get(), "min", setting.min);
+			set_number(entry.get(), "max", setting.max);
 		} else if (setting.type == LabAgentSetting::Type::Enum) {
-			json_t* values = json_array();
-			for (const auto& value : setting.values) {
-				json_array_append_new(values, lab_agent_json_string(value));
-			}
-			json_object_set_new(entry, "values", values);
+			set_json(entry.get(), "values", strings_to_json(setting.values));
 		}
 
-		json_object_set_new(entry, "available", json_boolean(setting.isAvailable()));
+		set_bool(entry.get(), "available", setting.isAvailable());
 		if (setting.isAvailable()) {
-			json_object_set_new(entry, "value", setting.toJson());
+			set_json(entry.get(), "value", setting.toJson());
 		}
-		json_array_append_new(result, entry);
+		append_json(result.get(), std::move(entry));
 	}
 	return result;
 }
 
-json_t* LabAgentSettings::values() const
+json_ptr LabAgentSettings::values() const
 {
-	json_t* result = json_object();
+	json_ptr result(json_object());
 	for (const auto& setting : m_settings) {
 		if (setting.isAvailable()) {
-			json_object_set_new(result, setting.name.c_str(), setting.toJson());
+			set_json(result.get(), setting.name.c_str(), setting.toJson());
 		}
 	}
 	return result;
@@ -223,20 +192,9 @@ void LabAgentSettings::apply(json_t* changes) const
 
 void LabAgentSettings::reset() const
 {
-	for (size_t i = 0; i < m_settings.size(); ++i) {
-		const auto& setting = m_settings[i];
-		if (!setting.isAvailable()) {
-			continue;
-		}
-		switch (setting.reset_source) {
-		case LabAgentSetting::ResetSource::LabStart:
-			setting.set(m_initial_values[i]);
-			break;
-		case LabAgentSetting::ResetSource::Callback:
+	for (const auto& setting : m_settings) {
+		if (setting.can_reset && setting.get_default && setting.isAvailable()) {
 			setting.set(setting.get_default());
-			break;
-		case LabAgentSetting::ResetSource::None:
-			break;
 		}
 	}
 }

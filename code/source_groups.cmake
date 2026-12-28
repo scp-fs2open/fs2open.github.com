@@ -808,10 +808,20 @@ add_file_folder("Lab"
 add_file_folder("Lab\\\\Agent"
 	lab/agent/lab_agent.h
 	lab/agent/lab_agent.cpp
+	lab/agent/lab_agent_commands.h
+	lab/agent/lab_agent_commands.cpp
+	lab/agent/lab_agent_json.h
+	lab/agent/lab_agent_json.cpp
+	lab/agent/lab_agent_objects.h
+	lab/agent/lab_agent_objects.cpp
 	lab/agent/lab_agent_settings.h
 	lab/agent/lab_agent_settings.cpp
 	lab/agent/lab_agent_socket.h
 	lab/agent/lab_agent_socket.cpp
+	lab/agent/lab_agent_state.h
+	lab/agent/lab_agent_state.cpp
+	lab/agent/lab_agent_tasks.h
+	lab/agent/lab_agent_tasks.cpp
 )
 
 add_file_folder("Lab\\\\Dialogs"

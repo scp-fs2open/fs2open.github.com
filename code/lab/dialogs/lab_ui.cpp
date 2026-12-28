@@ -744,36 +744,27 @@ void LabUi::build_tone_mapper_combobox()
 	}
 }
 
-void LabUi::load_render_flags()
+namespace {
+// These checkboxes read and write the renderer directly, because the lab agent can change the flags also
+void render_flag_checkbox(const char* label, LabRenderFlag flag)
 {
 	const auto& renderer = getLabManager()->Renderer;
-
-	enable_model_rotation = getLabManager()->Flags[ManagerFlags::ModelRotationEnabled];
-	show_insignia = renderer->getRenderFlag(LabRenderFlag::ShowInsignia);
-	show_damage_lightning = renderer->getRenderFlag(LabRenderFlag::ShowDamageLightning);
-	hide_post_processing = renderer->getRenderFlag(LabRenderFlag::HidePostProcessing);
-	diffuse_map = !renderer->getRenderFlag(LabRenderFlag::NoDiffuseMap);
-	glow_map = !renderer->getRenderFlag(LabRenderFlag::NoGlowMap);
-	spec_map = !renderer->getRenderFlag(LabRenderFlag::NoSpecularMap);
-	reflect_map = !renderer->getRenderFlag(LabRenderFlag::NoReflectMap);
-	env_map = !renderer->getRenderFlag(LabRenderFlag::NoEnvMap);
-	normal_map = !renderer->getRenderFlag(LabRenderFlag::NoNormalMap);
-	height_map = !renderer->getRenderFlag(LabRenderFlag::NoHeightMap);
-	misc_map = !renderer->getRenderFlag(LabRenderFlag::NoMiscMap);
-	ao_map = !renderer->getRenderFlag(LabRenderFlag::NoAOMap);
-	no_glowpoints = renderer->getRenderFlag(LabRenderFlag::NoGlowpoints);
-	use_wireframe_rendering = renderer->getRenderFlag(LabRenderFlag::ShowWireframe);
-	no_lighting = renderer->getRenderFlag(LabRenderFlag::NoLighting);
-	show_full_detail = renderer->getRenderFlag(LabRenderFlag::ShowFullDetail);
-	show_thrusters = renderer->getRenderFlag(LabRenderFlag::ShowThrusters);
-	show_afterburners = renderer->getRenderFlag(LabRenderFlag::ShowAfterburners);
-	show_weapons = renderer->getRenderFlag(LabRenderFlag::ShowWeapons);
-	show_emissive_lighting = renderer->getRenderFlag(LabRenderFlag::ShowEmissiveLighting);
-	animate_subsystems = renderer->getRenderFlag(LabRenderFlag::MoveSubsystems);
-	no_particles = renderer->getRenderFlag(LabRenderFlag::NoParticles);
-	use_orthographic_projection = renderer->getRenderFlag(LabRenderFlag::UseOrthographicProjection);
-	show_orientation_widget = renderer->getShowOrientationWidget();
+	bool value = renderer->getRenderFlag(flag);
+	if (Checkbox(label, &value)) {
+		renderer->setRenderFlag(flag, value);
+	}
 }
+
+// For a flag that disables a texture map. The box has a check mark if the renderer uses the map.
+void texture_map_checkbox(const char* label, LabRenderFlag disable_flag)
+{
+	const auto& renderer = getLabManager()->Renderer;
+	bool value = !renderer->getRenderFlag(disable_flag);
+	if (Checkbox(label, &value)) {
+		renderer->setRenderFlag(disable_flag, !value);
+	}
+}
+} // namespace
 
 void LabUi::show_render_options()
 {
@@ -784,44 +775,46 @@ void LabUi::show_render_options()
 	float emissive_factor = ltp::lab_get_emissive();
 	float exposure_level = ltp::current_exposure();
 	auto ppcv = ltp::lab_get_ppc();
-	load_render_flags();
 
 	bool skip_setting_light_options_this_frame = false;
 
 	with_Window("Render options")
 	{
-		Checkbox("Enable Model Rotation", &enable_model_rotation);
+		bool enable_model_rotation = getLabManager()->Flags[ManagerFlags::ModelRotationEnabled];
+		if (Checkbox("Enable Model Rotation", &enable_model_rotation)) {
+			getLabManager()->Flags.set(ManagerFlags::ModelRotationEnabled, enable_model_rotation);
+		}
 
 		with_CollapsingHeader("Model features")
 		{
 			if (getLabManager()->CurrentMode == LabMode::Ship) {
-				Checkbox("Rotate/Translate Subsystems", &animate_subsystems);
+				render_flag_checkbox("Rotate/Translate Subsystems", LabRenderFlag::MoveSubsystems);
 			}
-			Checkbox("Show full detail", &show_full_detail);
+			render_flag_checkbox("Show full detail", LabRenderFlag::ShowFullDetail);
 			if (getLabManager()->CurrentMode == LabMode::Ship ||
 				getLabManager()->CurrentMode == LabMode::Weapon) {
-				Checkbox("Show thrusters", &show_thrusters);
+				render_flag_checkbox("Show thrusters", LabRenderFlag::ShowThrusters);
 				if (getLabManager()->CurrentMode == LabMode::Ship) {
-					Checkbox("Show afterburners", &show_afterburners);
-					Checkbox("Show weapons", &show_weapons);
-					Checkbox("Show Insignia", &show_insignia);
-					Checkbox("Show damage lightning", &show_damage_lightning);
+					render_flag_checkbox("Show afterburners", LabRenderFlag::ShowAfterburners);
+					render_flag_checkbox("Show weapons", LabRenderFlag::ShowWeapons);
+					render_flag_checkbox("Show Insignia", LabRenderFlag::ShowInsignia);
+					render_flag_checkbox("Show damage lightning", LabRenderFlag::ShowDamageLightning);
 				}
 			}
-			Checkbox("No glowpoints", &no_glowpoints);
+			render_flag_checkbox("No glowpoints", LabRenderFlag::NoGlowpoints);
 		}
 
 		with_CollapsingHeader("Texture options")
 		{
-			Checkbox("Diffuse map", &diffuse_map);
-			Checkbox("Glow map", &glow_map);
-			Checkbox("Specular map", &spec_map);
-			Checkbox("Reflection map", &reflect_map);
-			Checkbox("Environment map", &env_map);
-			Checkbox("Normal map", &normal_map);
-			Checkbox("Height map", &height_map);
-			Checkbox("Misc map", &misc_map);
-			Checkbox("AO map", &ao_map);
+			texture_map_checkbox("Diffuse map", LabRenderFlag::NoDiffuseMap);
+			texture_map_checkbox("Glow map", LabRenderFlag::NoGlowMap);
+			texture_map_checkbox("Specular map", LabRenderFlag::NoSpecularMap);
+			texture_map_checkbox("Reflection map", LabRenderFlag::NoReflectMap);
+			texture_map_checkbox("Environment map", LabRenderFlag::NoEnvMap);
+			texture_map_checkbox("Normal map", LabRenderFlag::NoNormalMap);
+			texture_map_checkbox("Height map", LabRenderFlag::NoHeightMap);
+			texture_map_checkbox("Misc map", LabRenderFlag::NoMiscMap);
+			texture_map_checkbox("AO map", LabRenderFlag::NoAOMap);
 
 			build_texture_quality_combobox();
 
@@ -830,13 +823,16 @@ void LabUi::show_render_options()
 
 		with_CollapsingHeader("Scene rendering options")
 		{
-			Checkbox("Hide Post Processing", &hide_post_processing);
-			Checkbox("Hide particles", &no_particles);
-			Checkbox("Render as wireframe", &use_wireframe_rendering);
-			Checkbox("Orthographic projection", &use_orthographic_projection);
-			Checkbox("Show orientation cube widget", &show_orientation_widget);
-			Checkbox("Render without light", &no_lighting);
-			Checkbox("Render with emissive lighting", &show_emissive_lighting);
+			render_flag_checkbox("Hide Post Processing", LabRenderFlag::HidePostProcessing);
+			render_flag_checkbox("Hide particles", LabRenderFlag::NoParticles);
+			render_flag_checkbox("Render as wireframe", LabRenderFlag::ShowWireframe);
+			render_flag_checkbox("Orthographic projection", LabRenderFlag::UseOrthographicProjection);
+			bool show_orientation_widget = getLabManager()->Renderer->getShowOrientationWidget();
+			if (Checkbox("Show orientation cube widget", &show_orientation_widget)) {
+				getLabManager()->Renderer->setShowOrientationWidget(show_orientation_widget);
+			}
+			render_flag_checkbox("Render without light", LabRenderFlag::NoLighting);
+			render_flag_checkbox("Render with emissive lighting", LabRenderFlag::ShowEmissiveLighting);
 			SliderFloat("Light brightness", &light_factor, 0.0f, 10.0f);
 			SliderFloat("Ambient factor", &ambient_factor, 0.0f, 10.0f);
 			SliderFloat("Emissive amount", &emissive_factor, 0.0f, 10.0f);
@@ -855,7 +851,7 @@ void LabUi::show_render_options()
 
 			build_shadow_penumbra_sliders();
 
-			build_ssao_controls(use_orthographic_projection);
+			build_ssao_controls(getLabManager()->Renderer->getRenderFlag(LabRenderFlag::UseOrthographicProjection));
 
 			build_tone_mapper_combobox();
 
@@ -943,31 +939,6 @@ void LabUi::show_render_options()
 	}
 
 	if (!skip_setting_light_options_this_frame) {
-		getLabManager()->Flags.set(ManagerFlags::ModelRotationEnabled, enable_model_rotation);
-		getLabManager()->Renderer->setRenderFlag(LabRenderFlag::ShowInsignia, show_insignia);
-		getLabManager()->Renderer->setRenderFlag(LabRenderFlag::ShowDamageLightning, show_damage_lightning);
-		getLabManager()->Renderer->setRenderFlag(LabRenderFlag::HidePostProcessing, hide_post_processing);
-		getLabManager()->Renderer->setRenderFlag(LabRenderFlag::NoDiffuseMap, !diffuse_map);
-		getLabManager()->Renderer->setRenderFlag(LabRenderFlag::NoGlowMap, !glow_map);
-		getLabManager()->Renderer->setRenderFlag(LabRenderFlag::NoSpecularMap, !spec_map);
-		getLabManager()->Renderer->setRenderFlag(LabRenderFlag::NoReflectMap, !reflect_map);
-		getLabManager()->Renderer->setRenderFlag(LabRenderFlag::NoEnvMap, !env_map);
-		getLabManager()->Renderer->setRenderFlag(LabRenderFlag::NoNormalMap, !normal_map);
-		getLabManager()->Renderer->setRenderFlag(LabRenderFlag::NoHeightMap, !height_map);
-		getLabManager()->Renderer->setRenderFlag(LabRenderFlag::NoMiscMap, !misc_map);
-		getLabManager()->Renderer->setRenderFlag(LabRenderFlag::NoAOMap, !ao_map);
-		getLabManager()->Renderer->setRenderFlag(LabRenderFlag::NoGlowpoints, no_glowpoints);
-		getLabManager()->Renderer->setRenderFlag(LabRenderFlag::ShowWireframe, use_wireframe_rendering);
-		getLabManager()->Renderer->setRenderFlag(LabRenderFlag::NoLighting, no_lighting);
-		getLabManager()->Renderer->setRenderFlag(LabRenderFlag::ShowFullDetail, show_full_detail);
-		getLabManager()->Renderer->setRenderFlag(LabRenderFlag::ShowThrusters, show_thrusters);
-		getLabManager()->Renderer->setRenderFlag(LabRenderFlag::ShowAfterburners, show_afterburners);
-		getLabManager()->Renderer->setRenderFlag(LabRenderFlag::ShowWeapons, show_weapons);
-		getLabManager()->Renderer->setRenderFlag(LabRenderFlag::ShowEmissiveLighting, show_emissive_lighting);
-		getLabManager()->Renderer->setRenderFlag(LabRenderFlag::MoveSubsystems, animate_subsystems);
-		getLabManager()->Renderer->setRenderFlag(LabRenderFlag::NoParticles, no_particles);
-		getLabManager()->Renderer->setRenderFlag(LabRenderFlag::UseOrthographicProjection, use_orthographic_projection);
-		getLabManager()->Renderer->setShowOrientationWidget(show_orientation_widget);
 		LabRenderer::setEmissiveFactor(emissive_factor);
 		LabRenderer::setAmbientFactor(ambient_factor);
 		LabRenderer::setLightFactor(light_factor);

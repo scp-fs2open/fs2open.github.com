@@ -95,7 +95,8 @@ The engine accepts connections only from the same computer. It has no password. 
 
 ## Add a command or a setting
 
-- Commands: `code/lab/agent/lab_agent.cpp`. Add a function and an entry in `commands()`.
+- Commands: `code/lab/agent/lab_agent_commands.cpp`. Add a function and an entry in `lab_agent_commands()`. A command that needs more than one frame returns a task. See `lab_agent_tasks.h`.
+- Object types: `code/lab/agent/lab_agent_objects.cpp`. Add an entry in `lab_agent_object_types()`.
 - Settings: `code/lab/agent/lab_agent_settings.cpp`. Add an entry in one of the `add...` functions.
 
 The script does not change, because `help` and `list` read these tables.

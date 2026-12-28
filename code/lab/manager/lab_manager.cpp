@@ -377,10 +377,8 @@ void LabManager::onFrame(float frametime) {
 		}
 
 		// Check if we have finished an undock test. If so, delete the docker ship
-		if (DockerObject >= 0) {
-			if (!isDockTestActive() && !object_is_docked(&Objects[DockerObject])) {
-				deleteDockerObject();
-			}
+		if (DockerObject >= 0 && !isDockTestActive() && !object_is_docked(&Objects[DockerObject])) {
+			deleteDockerObject();
 		}
 
 		// Check if we have finished a bay test. If so, delete the bay ship
@@ -814,14 +812,11 @@ void LabManager::changeDisplayedObject(LabMode mode, int info_index, int subtype
 	// Toggle the show thrusters default when we change modes
 	if (mode != CurrentMode) {
 		if (mode == LabMode::Ship) {
-			labUi.show_thrusters = false;
+			Renderer->setRenderFlag(LabRenderFlag::ShowThrusters, false);
 		}
 		if (mode == LabMode::Weapon) {
-			labUi.show_thrusters = true;
+			Renderer->setRenderFlag(LabRenderFlag::ShowThrusters, true);
 		}
-
-		// Set the render flag now
-		Renderer->setRenderFlag(LabRenderFlag::ShowThrusters, labUi.show_thrusters);
 	}
 
 	cleanup();

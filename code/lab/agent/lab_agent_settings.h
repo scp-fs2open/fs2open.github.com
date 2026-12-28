@@ -1,22 +1,10 @@
 #pragma once
 
-#include "globalincs/pstypes.h"
-#include "libs/jansson.h"
+#include "lab/agent/lab_agent_json.h"
 
 #include <functional>
 
 class LabManager;
-
-using json_ptr = std::unique_ptr<json_t>;
-
-// A string that is not correct UTF-8 cannot go into JSON. This function replaces the incorrect characters.
-json_t* lab_agent_json_string(const SCP_string& text);
-
-// An error in a command. The message goes to the client.
-class LabAgentError : public std::runtime_error {
-  public:
-	using std::runtime_error::runtime_error;
-};
 
 /**
  * One value that a client can read and change
@@ -41,14 +29,10 @@ struct LabAgentSetting {
 	// Empty if the setting is always available
 	std::function<bool()> available;
 
-	// Where reset() gets the value from
-	enum class ResetSource {
-		LabStart,	// The value at the time of the LabAgentSettings constructor call
-		Callback,	// The function get_default
-		None,		// A different setting or the background owns the value, so reset() does not change it
-	};
-	ResetSource reset_source = ResetSource::LabStart;
+	// The value for reset(). The constructor of LabAgentSettings uses the current value if this is empty.
 	std::function<double()> get_default;
+	// False if a different setting or the background owns the value
+	bool can_reset = true;
 
 	LabAgentSetting& availableIf(std::function<bool()> condition);
 	LabAgentSetting& resetWith(std::function<double()> default_value);
@@ -57,7 +41,7 @@ struct LabAgentSetting {
 	bool isAvailable() const { return !available || available(); }
 
 	// Returns the value as JSON
-	json_t* toJson() const;
+	json_ptr toJson() const;
 
 	// Changes a JSON value to a number for the set function. Throws LabAgentError if the value is not correct.
 	double fromJson(const json_t* value) const;
@@ -71,10 +55,10 @@ class LabAgentSettings {
 	explicit LabAgentSettings(LabManager& lab);
 
 	// The name, the type, the limits and the current value of each setting
-	json_t* describe() const;
+	json_ptr describe() const;
 
 	// The current value of each available setting
-	json_t* values() const;
+	json_ptr values() const;
 
 	// Changes the settings in a JSON object. If one value is not correct, it changes nothing and throws LabAgentError.
 	void apply(json_t* changes) const;
@@ -95,5 +79,4 @@ class LabAgentSettings {
 	LabAgentSetting& addEnum(const char* name, const char* description, SCP_vector<SCP_string> values, std::function<int()> get, std::function<void(int)> set);
 
 	SCP_vector<LabAgentSetting> m_settings;
-	SCP_vector<double> m_initial_values;
 };

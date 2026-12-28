@@ -25,7 +25,7 @@ import time
 
 DEFAULT_PORT = 7809
 START_TIMEOUT = 300.0
-# The engine ends a wait after 240 seconds. See MAX_WAIT_SECONDS in lab_agent.cpp.
+# The engine ends a wait after 240 seconds. See FrameCounter in lab_agent_tasks.h.
 COMMAND_TIMEOUT = 300.0
 STOP_TIMEOUT = 20.0
 # An MCP client can refuse a large image. The reply then has only the path.
