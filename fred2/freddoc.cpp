@@ -133,10 +133,12 @@ bool CFREDDoc::autoload() {
 	strcpy_s(backup_name, name);
 	strcat_s(name, ".002");
 
-	// another FRED window shares the backups, so Backup.002 may hold its mission instead of this one
-	SCP_string created;
-	const bool readable = read_mission_identity(name, created);
-	if (!readable || created != The_mission.created) {
+	// another FRED window shares the backups, so Backup.002 may hold its mission; or Backup.001 does, and then
+	// Backup.002 is this mission as it is now, not the step before
+	const SCP_string newest_backup = SCP_string(backup_name) + ".001";
+	SCP_string created, newest_created;
+	const bool readable = read_mission_identity(name, created) && read_mission_identity(newest_backup.c_str(), newest_created);
+	if (!readable || created != The_mission.created || newest_created != The_mission.created) {
 		Undo_available = 0;
 		if (readable)
 			Fred_view_wnd->MessageBox("The last backup belongs to a different mission, probably one that is open in another FRED window, so there is nothing to undo.", "Undo", MB_OK | MB_ICONINFORMATION);
