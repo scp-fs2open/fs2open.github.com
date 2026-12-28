@@ -679,6 +679,7 @@ void sim_room_reset_campaign_listing()
 	Campaign_mission_names_inited = 0;
 	Num_campaign_missions_with_info = 0;
 
+	Selected_line = Scroll_offset = 0;
 	sim_room_build_listing();
 }
 
@@ -716,15 +717,26 @@ void sim_room_scroll_screen_up()
 		gamesnd_play_iface(InterfaceSounds::GENERAL_FAIL);
 }
 
+// scrolling the campaign missions leaves the selection where it was, so it can be outside the window
+static void sim_room_scroll_to_selected_line()
+{
+	while (Selected_line < Scroll_offset)
+	{
+		Scroll_offset--;
+		Sim_room_slider.forceUp();
+	}
+	while (Selected_line > Scroll_offset && !sim_room_line_query_visible(Selected_line))
+	{
+		Scroll_offset++;
+		Sim_room_slider.forceDown();
+	}
+}
+
 void sim_room_scroll_line_up()
 {
 	if (Selected_line) {
 		Selected_line--;
-		if (Selected_line < Scroll_offset)
-		{
-			Scroll_offset = Selected_line;
-			Sim_room_slider.forceUp();
-		}
+		sim_room_scroll_to_selected_line();
 
 		gamesnd_play_iface(InterfaceSounds::SCROLL);
 
@@ -756,13 +768,7 @@ void sim_room_scroll_line_down()
 {
 	if (Selected_line < Num_lines - 1) {
 		Selected_line++;
-
-		Assert(Selected_line > Scroll_offset);
-		while (!sim_room_line_query_visible(Selected_line))
-		{
-			Scroll_offset++;
-			Sim_room_slider.forceDown();
-		}
+		sim_room_scroll_to_selected_line();
 
 		gamesnd_play_iface(InterfaceSounds::SCROLL);
 
@@ -913,7 +919,7 @@ int sim_room_button_pressed(int n)
 				Simroom_show_all = 0;
 
 			Player->readyroom_listing_mode = MODE_CAMPAIGNS;
-			Scroll_offset = 0;
+			Selected_line = Scroll_offset = 0;
 			gamesnd_play_iface(InterfaceSounds::USER_SELECT);
 			sim_room_build_listing();
 			break;
@@ -1264,7 +1270,8 @@ void sim_room_do_frame(float  /*frametime*/)
 		if (List_buttons[i].is_mouse_on())
 			select_tease_line = i + Scroll_offset;
 	
-		if (List_buttons[i].pressed()) {
+		// a key press this frame can have replaced the list these buttons were drawn for
+		if (List_buttons[i].pressed() && i + Scroll_offset < Num_lines) {
 			Selected_line = i + Scroll_offset;
 			gamesnd_play_iface(InterfaceSounds::USER_SELECT);
 		}
@@ -1712,7 +1719,7 @@ void campaign_room_init()
 	Campaign_room_overlay_id = help_overlay_get_index(CAMPAIGN_ROOM_OVERLAY);
 	help_overlay_set_state(Campaign_room_overlay_id,gr_screen.res,0);
 
-	Desc_scroll_offset = Scroll_offset = 0;
+	Desc_scroll_offset = Selected_line = Scroll_offset = 0;
 
 	// this stuff needs to happen before the mission_campaign_build_list() call
 	const auto load_failed = campaign_build_campaign_list();
