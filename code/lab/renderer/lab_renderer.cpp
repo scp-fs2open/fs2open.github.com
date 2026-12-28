@@ -34,7 +34,7 @@ void LabRenderer::onFrame(float frametime) {
 		renderModel(frametime);
 
 		// print out the current pof filename, to help with... something
-		if (strlen(getLabManager()->ModelFilename.c_str())) {
+		if (!uiHidden && strlen(getLabManager()->ModelFilename.c_str())) {
 			SCP_string lab_text = "POF File: " + getLabManager()->ModelFilename + " Detail Level: " + std::to_string(Lab_object_detail_level);
 			gr_get_string_size(&w, &h, lab_text.c_str());
 			gr_set_color_fast(&Color_white);
@@ -304,7 +304,11 @@ void LabRenderer::renderHud(float) {
 	extern float frametotal;
 	extern float Framerate;
 
+	// Call this also when the UI is hidden, because it keeps the frame rate average correct
 	game_get_framerate();
+
+	if (uiHidden)
+		return;
 
 	gr_set_color_fast(&Color_white);
 
