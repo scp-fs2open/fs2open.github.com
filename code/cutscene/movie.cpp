@@ -41,6 +41,8 @@ using namespace cutscene;
 
 struct PlaybackState {
 	bool playing = true;
+	// Bits of the skip keys pressed during playback; a key already held when the movie started must not skip it.
+	int skip_keys_pressed = 0;
 
 	vec2d posTopLeft;
 	vec2d posBottomRight;
@@ -207,20 +209,40 @@ void movie_display_loop(Player* player, PlaybackState* state) {
 	// We will sleep at most half the time a frame would be displayed
 	auto sleepTime = static_cast<std::uint64_t>((1. / (4. * player->getMovieProperties().fps)) * 1000.);
 
-	auto listener = [state](const SDL_Event& event) {
-		switch (event.key.key) {
+	auto skip_key_bit = [](SDL_Keycode key) {
+		switch (key) {
 		case SDLK_ESCAPE:
+			return 1 << 0;
 		case SDLK_KP_ENTER:
+			return 1 << 1;
 		case SDLK_RETURN:
+			return 1 << 2;
 		case SDLK_SPACE:
-			state->playing = false;
-			return true;
+			return 1 << 3;
 		default:
-			return false;
+			return 0;
 		}
 	};
-	// Use a dedicated listener here since we want to listen for the KEYUP event
-	auto key_handle = os::events::addEventListener(SDL_EVENT_KEY_UP, os::events::DEFAULT_LISTENER_WEIGHT - 10, listener);
+	// Only records the press; the other key listeners still get it.
+	auto key_down_listener = [state, skip_key_bit](const SDL_Event& event) {
+		if (!event.key.repeat) {
+			state->skip_keys_pressed |= skip_key_bit(event.key.key);
+		}
+		return false;
+	};
+	// Consumes only the release that stops playback.
+	auto key_up_listener = [state, skip_key_bit](const SDL_Event& event) {
+		if ((state->skip_keys_pressed & skip_key_bit(event.key.key)) == 0) {
+			return false;
+		}
+		state->playing = false;
+		return true;
+	};
+	auto key_down_handle =
+		os::events::addEventListener(SDL_EVENT_KEY_DOWN, os::events::DEFAULT_LISTENER_WEIGHT - 20, key_down_listener);
+	// Run at -20 before the scripted UI at -10 can consume the release; equal weights have no defined order.
+	auto key_up_handle =
+		os::events::addEventListener(SDL_EVENT_KEY_UP, os::events::DEFAULT_LISTENER_WEIGHT - 20, key_up_listener);
 
 	// slight hack to make sure that game_set_frametime() doesn't also try to cap the framerate
 	auto fpsCapSave = Cmdline_NoFPSCap;
@@ -263,7 +285,8 @@ void movie_display_loop(Player* player, PlaybackState* state) {
 
 	Cmdline_NoFPSCap = fpsCapSave;
 
-	os::events::removeEventListener(key_handle);
+	os::events::removeEventListener(key_down_handle);
+	os::events::removeEventListener(key_up_handle);
 
 	// flush keys so we don't pass anything to the current state
 	key_flush();

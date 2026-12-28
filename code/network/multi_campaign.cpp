@@ -338,7 +338,7 @@ void multi_campaign_process_update(ubyte *data, header *hinfo)
 			Campaign.missions[cur_mission].goals.emplace_back();
 			auto& stored_goal = Campaign.missions[cur_mission].goals.back();
 
-			strncpy_s(stored_goal.name, Mission_goals[idx].name.c_str(), NAME_LENGTH - 1);
+			SCP_truncate_copy(stored_goal.name, Mission_goals[idx].name);
 			stored_goal.status = static_cast<char>(val);
 		}
 
@@ -350,7 +350,7 @@ void multi_campaign_process_update(ubyte *data, header *hinfo)
 			Campaign.missions[cur_mission].events.emplace_back();
 			auto& stored_event = Campaign.missions[cur_mission].events.back();
 
-			strncpy_s(stored_event.name, Mission_events[idx].name.c_str(), NAME_LENGTH - 1);
+			SCP_truncate_copy(stored_event.name, Mission_events[idx].name);
 			stored_event.status = static_cast<char>(val);
 		}
 

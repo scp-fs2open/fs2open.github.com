@@ -38,6 +38,7 @@
 #include "parse/parselo.h"
 #include "prop/prop.h"
 #include "render/3dinternal.h"
+#include "render/batching.h"
 #include "ship/ship.h"
 #include "starfield/starfield.h"
 #include "graphics/shadows.h"
@@ -282,6 +283,10 @@ void model_unload(int modelnum, int force)
 
 	// so that the textures can be released
 	pm->used_this_mission = 0;
+
+	// sprites queued but never drawn (e.g. glow points of a scripted tech model render) would otherwise be drawn with
+	// whatever bitmap later takes over the released glow bitmap's slot
+	batching_clear_all();
 
 	// we want to call bm_release() from here rather than just bm_unload() in order
 	// to get the slots back so we set "release" to true.
@@ -2113,6 +2118,17 @@ modelread_status read_model_file_no_subsys(polymodel * pm, const char* filename,
 					if (in(p, props, "$do_not_scale_distances")) {
 						p += 23;
 						sm->flags.set(Model::Submodel_flags::Do_not_scale_detail_distances);
+					}
+				}
+
+				if (in(p, props, "$min_model_detail")) {
+					p += 17;
+					while (*p == ' ' || *p == ':' || *p == '=') p++;
+					sm->min_model_detail = atoi(p);
+
+					if (sm->min_model_detail < 0 || sm->min_model_detail > MAX_DETAIL_VALUE) {
+						Warning(LOCATION, "In model %s, submodel %s, $min_model_detail must be between 0 and %d!", pm->filename, sm->name, MAX_DETAIL_VALUE);
+						CLAMP(sm->min_model_detail, 0, MAX_DETAIL_VALUE);
 					}
 				}
 
@@ -5249,18 +5265,16 @@ void model_instance_local_to_global_dir(vec3d *out_dir, const vec3d *in_dir, con
 }
 
 
-// Clears all the submodel instances stored in a model to their defaults.
-void model_clear_instance(int model_num)
+void model_reset_all_textures()
 {
-	// ---- stuff that should be moved into model instances at some point
-	int i;
-	auto pm = model_get(model_num);
+	for (auto pm : Polygon_models)
+	{
+		if (pm == nullptr)
+			continue;
 
-	// reset textures to original ones
-	for (i=0; i<pm->n_textures; i++ )	{
-		pm->maps[i].ResetToOriginal();
+		for (int i = 0; i < pm->n_textures; i++)
+			pm->maps[i].ResetToOriginal();
 	}
-	// ---- end of stuff that should be moved into model instances at some point
 }
 
 void model_set_submodel_instance_motion_info(bsp_info *sm, submodel_instance *smi)
@@ -5274,53 +5288,6 @@ void model_set_submodel_instance_motion_info(bsp_info *sm, submodel_instance *sm
 	smi->shift_accel = sm->default_shift_accel;
 }
 
-void model_instance_load_replacement_textures(polymodel_instance *pmi, const SCP_vector<texture_replace> &replacements)
-{
-	// discard whatever the instance had, because the new positions may be different
-	pmi->texture_replace = nullptr;
-
-	if (replacements.empty())
-		return;
-
-	auto pm = model_get(pmi->model_num);
-	pmi->texture_replace = std::make_shared<model_texture_replace>();
-
-	// now fill them in according to texture name
-	for (const auto &tr : replacements)
-	{
-		int new_tex = -1;
-
-		// look for textures
-		for (int j = 0; j < pm->n_textures; j++)
-		{
-			int tnum = pm->maps[j].FindTexture(tr.old_texture);
-			if (tnum < 0)
-				continue;
-
-			// load the replacement the first time it is actually needed, and only once; each slot takes its own reference
-			if (new_tex == -1)
-			{
-				if (!stricmp(tr.new_texture, "invisible"))
-					new_tex = REPLACE_WITH_INVISIBLE;
-				else
-					new_tex = bm_load_either(tr.new_texture);
-
-				if (new_tex == -1)
-				{
-					mprintf(("Could not load replacement texture %s for model %s\n", tr.new_texture, pm->filename));
-					break;
-				}
-			}
-
-			pmi->texture_replace->reference(j * TM_NUM_TYPES + tnum, new_tex);
-		}
-
-		// and the reference from loading is no longer needed (the check skips REPLACE_WITH_INVISIBLE)
-		if (new_tex >= 0)
-			bm_release_ref(new_tex);
-	}
-}
-
 // Sets the submodel instance data when a tech room model instance is created.
 // This only needs to be done at creation, not every frame.
 void model_set_up_techroom_instance(ship_info *sip, int model_instance_num)
@@ -5330,7 +5297,7 @@ void model_set_up_techroom_instance(ship_info *sip, int model_instance_num)
 	flagset<Ship::Subsystem_Flags> empty;
 
 	// the instance carries the class's replacement textures, so that screens rendering it don't have to load them themselves
-	model_instance_load_replacement_textures(pmi, sip->replacement_textures);
+	modelinstance_apply_replacement_textures(pmi, sip->replacement_textures, {}, sip->name, sip->name);
 
 	sip->animations.clearShipData(pmi);
 	sip->animations.getAll(pmi, animation::ModelAnimationTriggerType::Initial).start(animation::ModelAnimationDirection::FWD, true, true);
