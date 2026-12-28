@@ -15530,6 +15530,30 @@ bool ai_is_attacking_ordered_target(const ai_info *aip)
 }
 
 /**
+ * With expanded courage logic, check whether a fighter or bomber should carry on with what it is doing after being hit by a larger ship,
+ * e.g. by a capital ship's turret, rather than going after that ship.
+ * @return true if the attacker should be ignored, false if it isn't a larger ship, or we are attacking it already, or we are brave enough to go after it.
+ */
+static bool ai_ignores_larger_attacker(ai_info *aip, int hitter_objnum)
+{
+	if (!The_mission.ai_profile()->flags[AI::Profile_Flags::Use_expanded_courage_logic])
+		return false;
+
+	const object *hitter_objp = &Objects[hitter_objnum];
+	if (hitter_objp->type != OBJ_SHIP || Ship_info[Ships[hitter_objp->instance].ship_info_index].is_fighter_bomber())
+		return false;
+
+	// the attacker can be our target without us attacking it, e.g. if we are flying waypoints or in formation
+	const bool attacking = ai_targets_for_pursuit(aip) &&
+						   !aip->ai_flags.any_of(AI::AI_Flags::Formation_object, AI::AI_Flags::Formation_wing);
+	if (attacking && aip->target_objnum == hitter_objnum)
+		return false;
+
+	// never leave the ship our orders name to go after a different larger ship
+	return ai_is_attacking_ordered_target(aip) || !ai_passes_courage_check(aip);
+}
+
+/**
  * Called when a dynamic chase is about to time out.  With expanded courage logic, a ship that does not have high enough courage to turn
  * its back on an attacker that is still a threat will keep chasing it, and roll again the next time this comes up.
  * @return true if the chase was extended, false if the ship should resume its orders.
@@ -16602,28 +16626,24 @@ void maybe_set_dynamic_chase(ai_info *aip, int hitter_objnum)
 		return;
 	}
 
+	// hit by e.g. a capital ship's turret, and either not brave enough to go after that ship or on orders to attack a different one
+	if (ai_ignores_larger_attacker(aip, hitter_objnum)) {
+		return;
+	}
+
 	const bool expanded_courage = use_courage_logic && aip->target_objnum != hitter_objnum;
 	const bool hitter_is_fighter_bomber = Ship_info[Ships[Objects[hitter_objnum].instance].ship_info_index].is_fighter_bomber();
 	// a ship flying in formation can still be in chase mode from before its order, but it is not attacking anything
 	const bool attacking = ai_targets_for_pursuit(aip) &&
 						   !aip->ai_flags.any_of(AI::AI_Flags::Formation_object, AI::AI_Flags::Formation_wing);
 
-	if (expanded_courage) {
-		if (attacking && ai_is_attacking_ordered_target(aip)) {
-			// hit by anything while attacking the ship our orders name: check courage before carrying on with orders, no matter how long ago they were given
-			if (ai_passes_courage_check(aip)) {
-				return;
-			}
-		} else if (!hitter_is_fighter_bomber) {
-			// hit by e.g. a capital ship's turret: if we're fighting off a fighter or bomber that is still a threat, check courage before switching to big ship
-			if (ai_dynamic_chase_target_is_threat(aip) && !ai_passes_courage_check(aip)) {
-				return;
-			}
-		} else if (attacking && aip->target_objnum >= 0 && !timestamp_elapsed(aip->ok_to_target_timestamp)) {
-			// hit by a fighter or bomber soon after being given a less specific attack order: check courage before carrying on with orders
-			if (ai_passes_courage_check(aip)) {
-				return;
-			}
+	// hit by a fighter or bomber while attacking the ship our orders name (no matter how long ago they were given),
+	// or soon after being given a less specific attack order: check courage before carrying on with orders
+	if (expanded_courage && hitter_is_fighter_bomber && attacking) {
+		const bool on_orders = ai_is_attacking_ordered_target(aip) ||
+							   (aip->target_objnum >= 0 && !timestamp_elapsed(aip->ok_to_target_timestamp));
+		if (on_orders && ai_passes_courage_check(aip)) {
+			return;
 		}
 	}
 
@@ -16968,9 +16988,14 @@ void ai_ship_hit(object *objp_ship, object *hit_objp, const vec3d *hit_normal)
 
 	//	If firing a bomb, ignore enemy fire so we can gain lock drop the bomb.
 	//	Only ignore fire if aspect_locked_time > 0.5f, as this means we're in range.
+	//	With expanded courage logic, a fighter or bomber only does this if it passes a courage check.
 	if (firing_aspect_seeking_bomb(objp_ship)) {
-		if ((aip->ai_flags[AI::AI_Flags::Seek_lock]) && (aip->aspect_locked_time > 0.1f))
-			return;
+		if ((aip->ai_flags[AI::AI_Flags::Seek_lock]) && (aip->aspect_locked_time > 0.1f)) {
+			const bool use_courage_logic = The_mission.ai_profile()->flags[AI::Profile_Flags::Use_expanded_courage_logic] &&
+										   Ship_info[shipp->ship_info_index].is_fighter_bomber();
+			if (!use_courage_logic || ai_passes_courage_check(aip))
+				return;
+		}
 	}
 
 	//	If in AIM_STRAFE mode and got hit by target, maybe attack turret if appropriate
@@ -17065,7 +17090,8 @@ void ai_ship_hit(object *objp_ship, object *hit_objp, const vec3d *hit_normal)
 		UNREACHABLE("Unknown AI Mode %d! Get a coder!", aip->mode);
 	}
 
-	if (timestamp_elapsed(aip->ok_to_target_timestamp)) {
+	//	A fighter or bomber that won't go after the larger ship that hit it carries on with what it's doing, so it stays in formation.
+	if (timestamp_elapsed(aip->ok_to_target_timestamp) && !(sip->is_fighter_bomber() && ai_ignores_larger_attacker(aip, hitter_objnum))) {
 		aip->ai_flags.remove(AI::AI_Flags::Formation_object);			//	If flying in formation, bug out!
 		aip->ai_flags.remove(AI::AI_Flags::Formation_wing);
 	}
