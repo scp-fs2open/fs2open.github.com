@@ -2341,6 +2341,8 @@ static int maybe_shockwave_damage_adjust(const object *ship_objp, const object *
 	int wp_index = shockwave_get_weapon_index(other_obj->instance);
 	max_damage = shockwave_get_damage(other_obj->instance);
 	if (shockwave_get_flags(other_obj->instance) & SW_WEAPON_KILL) {
+		// with the flag, weapon_hit() sets SW_WEAPON_KILL only for a weapon that was shot down after arming and
+		// whose dinky damage was not specified, so the weapon's regular shockwave damage is the right restore
 		if ((wp_index >= 0) && The_mission.ai_profile()->flags[AI::Profile_Flags::Consistent_dinky_shockwaves]) {
 			max_damage = Weapon_info[wp_index].shockwave.damage;
 		} else {
