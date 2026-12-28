@@ -29,7 +29,13 @@ void PropEditorDialogModel::reject() {}
 void PropEditorDialogModel::initializeData() {
 	_flagLabels.clear();
 	_flagState.clear();
-	_selectedPropObjects = getSelectedPropObjects();
+
+	auto selected = getSelectedPropObjects();
+	if (selected != _selectedPropObjects) {
+		_selectedPropObjects = std::move(selected);
+		_updateSpawnCue = !spawnCuesDiffer() && getSpawnDelay() >= 0;
+		_updateDespawnCue = !despawnCuesDiffer() && getDespawnDelay() >= 0;
+	}
 
 	for (size_t i = 0; i < Num_parse_prop_flags; ++i) {
 		_flagLabels.emplace_back(Parse_prop_flags[i].name, i);
@@ -222,6 +228,10 @@ bool PropEditorDialogModel::setPropName(const SCP_string& name) {
 		return false;
 	}
 
+	if (trimmed == prp->prop_name) {
+		return true;
+	}
+
 	// keep the prop registry in sync
 	int entry_index = prop_registry_get_index(prp->prop_name);
 	if (entry_index >= 0)
@@ -334,31 +344,65 @@ int PropEditorDialogModel::getDespawnCue() const
 	return props.empty() ? Locked_sexp_false : props.front()->despawn_cue;
 }
 
+bool PropEditorDialogModel::spawnCuesDiffer() const
+{
+	auto props = selectedProps();
+	return std::any_of(props.begin(), props.end(), [&props](const prop* prp) {
+		return !cmp_sexp_chains(prp->spawn_cue, props.front()->spawn_cue);
+	});
+}
+
+bool PropEditorDialogModel::despawnCuesDiffer() const
+{
+	auto props = selectedProps();
+	return std::any_of(props.begin(), props.end(), [&props](const prop* prp) {
+		return !cmp_sexp_chains(prp->despawn_cue, props.front()->despawn_cue);
+	});
+}
+
+bool PropEditorDialogModel::getUpdateSpawnCue() const
+{
+	return _updateSpawnCue;
+}
+
+bool PropEditorDialogModel::getUpdateDespawnCue() const
+{
+	return _updateDespawnCue;
+}
+
+void PropEditorDialogModel::setUpdateSpawnCue(bool update)
+{
+	_updateSpawnCue = update;
+}
+
+void PropEditorDialogModel::setUpdateDespawnCue(bool update)
+{
+	_updateDespawnCue = update;
+}
+
 int PropEditorDialogModel::getSpawnDelay() const
 {
 	auto props = selectedProps();
-	return props.empty() ? 0 : props.front()->spawn_delay;
+	if (props.empty())
+		return 0;
+	int delay = props.front()->spawn_delay;
+	return std::all_of(props.begin(), props.end(), [delay](const prop* prp) { return prp->spawn_delay == delay; }) ? delay : -1;
 }
 
 int PropEditorDialogModel::getDespawnDelay() const
 {
 	auto props = selectedProps();
-	return props.empty() ? 0 : props.front()->despawn_delay;
-}
-
-bool PropEditorDialogModel::cuesDiffer() const
-{
-	auto props = selectedProps();
-	return std::any_of(props.begin(), props.end(), [&props](const prop* prp) {
-		const prop* first = props.front();
-		return prp->spawn_delay != first->spawn_delay || prp->despawn_delay != first->despawn_delay ||
-			   !cmp_sexp_chains(prp->spawn_cue, first->spawn_cue) ||
-			   !cmp_sexp_chains(prp->despawn_cue, first->despawn_cue);
-	});
+	if (props.empty())
+		return 0;
+	int delay = props.front()->despawn_delay;
+	return std::all_of(props.begin(), props.end(), [delay](const prop* prp) { return prp->despawn_delay == delay; }) ? delay : -1;
 }
 
 void PropEditorDialogModel::setSpawnCue(const SexpTreeModel& tree)
 {
+	if (hasMultipleSelection() && !_updateSpawnCue)
+		return;
+
 	for (auto prp : selectedProps()) {
 		if (prp->spawn_cue >= 0)
 			free_sexp2(prp->spawn_cue);
@@ -371,6 +415,9 @@ void PropEditorDialogModel::setSpawnCue(const SexpTreeModel& tree)
 
 void PropEditorDialogModel::setDespawnCue(const SexpTreeModel& tree)
 {
+	if (hasMultipleSelection() && !_updateDespawnCue)
+		return;
+
 	for (auto prp : selectedProps()) {
 		if (prp->despawn_cue >= 0)
 			free_sexp2(prp->despawn_cue);
@@ -382,6 +429,9 @@ void PropEditorDialogModel::setDespawnCue(const SexpTreeModel& tree)
 
 void PropEditorDialogModel::setSpawnDelay(int delay)
 {
+	if (delay < 0 || (hasMultipleSelection() && !_updateSpawnCue))
+		return;
+
 	for (auto prp : selectedProps())
 		prp->spawn_delay = delay;
 	set_modified();
@@ -390,6 +440,9 @@ void PropEditorDialogModel::setSpawnDelay(int delay)
 
 void PropEditorDialogModel::setDespawnDelay(int delay)
 {
+	if (delay < 0 || (hasMultipleSelection() && !_updateDespawnCue))
+		return;
+
 	for (auto prp : selectedProps())
 		prp->despawn_delay = delay;
 	set_modified();

@@ -85,6 +85,16 @@
           </spacer>
          </item>
          <item>
+          <widget class="QCheckBox" name="updateSpawnCueCheckBox">
+           <property name="toolTip">
+            <string>Change the cue and delay of all selected props. If their cues differ, they stay as they are until the tree is edited.</string>
+           </property>
+           <property name="text">
+            <string>Update Cue</string>
+           </property>
+          </widget>
+         </item>
+         <item>
           <widget class="QLabel" name="spawnDelayLabel">
            <property name="text">
             <string>Delay:</string>
@@ -140,6 +150,16 @@
           </spacer>
          </item>
          <item>
+          <widget class="QCheckBox" name="updateDespawnCueCheckBox">
+           <property name="toolTip">
+            <string>Change the cue and delay of all selected props. If their cues differ, they stay as they are until the tree is edited.</string>
+           </property>
+           <property name="text">
+            <string>Update Cue</string>
+           </property>
+          </widget>
+         </item>
+         <item>
           <widget class="QLabel" name="despawnDelayLabel">
            <property name="text">
             <string>Delay:</string>
@@ -171,16 +191,6 @@
       </layout>
      </item>
     </layout>
-   </item>
-   <item>
-    <widget class="QLabel" name="cuesDifferLabel">
-     <property name="text">
-      <string>The selected props have different cues or delays. The first prop's are shown; an edit applies to all of them.</string>
-     </property>
-     <property name="wordWrap">
-      <bool>true</bool>
-     </property>
-    </widget>
    </item>
    <item>
     <widget class="QPlainTextEdit" name="cueHelpText">

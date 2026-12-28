@@ -38,9 +38,15 @@ class PropEditorDialogModel : public AbstractDialogModel {
 	const SCP_vector<int>& getSelectedProps() const;
 	int getSpawnCue() const;
 	int getDespawnCue() const;
+	bool spawnCuesDiffer() const;
+	bool despawnCuesDiffer() const;
+	bool getUpdateSpawnCue() const;
+	bool getUpdateDespawnCue() const;
+	void setUpdateSpawnCue(bool update);
+	void setUpdateDespawnCue(bool update);
+	// -1 if the selected props have different delays
 	int getSpawnDelay() const;
 	int getDespawnDelay() const;
-	bool cuesDiffer() const;
 	void setSpawnCue(const SexpTreeModel& tree);
 	void setDespawnCue(const SexpTreeModel& tree);
 	void setSpawnDelay(int delay);
@@ -69,6 +75,8 @@ class PropEditorDialogModel : public AbstractDialogModel {
 	SCP_vector<std::pair<SCP_string, size_t>> _flagLabels;
 	SCP_vector<int> _flagState;
 	SCP_vector<int> _selectedPropObjects;
+	bool _updateSpawnCue = true;
+	bool _updateDespawnCue = true;
 	bool _bypass_errors = false;
 	bool _initPending = false;
 };

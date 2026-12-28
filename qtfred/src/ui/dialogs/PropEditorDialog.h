@@ -5,6 +5,8 @@
 #include <mission/dialogs/PropEditorDialogModel.h>
 #include <ui/FredView.h>
 
+#include <optional>
+
 namespace Ui {
 class PropEditorDialog;
 }
@@ -26,6 +28,8 @@ class PropEditorDialog : public QDialog {
 	void on_textureReplacementButton_clicked();
 	void on_spawnDelaySpinBox_valueChanged(int value);
 	void on_despawnDelaySpinBox_valueChanged(int value);
+	void on_updateSpawnCueCheckBox_toggled(bool value);
+	void on_updateDespawnCueCheckBox_toggled(bool value);
 
  private: // NOLINT(readability-redundant-access-specifiers)
 	std::unique_ptr<::Ui::PropEditorDialog> ui;
@@ -33,12 +37,13 @@ class PropEditorDialog : public QDialog {
 	EditorViewport* _viewport;
 
 	SCP_vector<int> _loadedProps;
-	SCP_string _loadedSpawnCue;
-	SCP_string _loadedDespawnCue;
+	std::optional<SCP_string> _loadedSpawnCue;
+	std::optional<SCP_string> _loadedDespawnCue;
 
 	void initializeUi();
 	void updateUi();
 	void loadCueTrees();
+	void updateCueControls();
 };
 
 }

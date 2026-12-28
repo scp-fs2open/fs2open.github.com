@@ -48,6 +48,18 @@ extern SCP_string Voice_script_instructions_string;
 
 void time_to_mission_info_string(const std::tm* src, char* dest, size_t dest_max_len);
 
+/**
+ * @brief Reads the $Created stamp, and optionally the $Name, of a mission file that may be damaged or need a newer FSO
+ *
+ * @param[in]  pathname Full path of the mission file
+ * @param[out] created  The $Created stamp
+ * @param[out] name     The $Name
+ *
+ * @returns false if the file is missing or has no readable name and $Created stamp, which would end the program in
+ *  parse_main()
+ */
+bool read_mission_identity(const char* pathname, SCP_string& created, SCP_string* name = nullptr);
+
 void stuff_special_arrival_anchor_name(char* buf, int iff_index, int restrict_to_players, bool retail_format);
 
 void stuff_special_arrival_anchor_name(char* buf, int anchor_num, bool retail_format);

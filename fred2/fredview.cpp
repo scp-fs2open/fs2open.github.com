@@ -4300,14 +4300,15 @@ void CFREDView::OnRevert()
 		return;
 
 	const CString path = FREDDoc_ptr->GetPathName();
-	FREDDoc_ptr->DeleteContents();
-	FREDDoc_ptr->OnOpenDocument(path);
+	FREDDoc_ptr->SetModifiedFlag(FALSE);
+	// if its file can't be read, the open mission stays, and it is the only copy left
+	if (!FREDDoc_ptr->open_mission(path, true) && !FREDDoc_ptr->GetPathName().IsEmpty())
+		FREDDoc_ptr->SetModifiedFlag();
 }
 
 void CFREDView::OnUpdateRevert(CCmdUI* pCmdUI) 
 {
-	// New clears only the path; a multi-file import or a failed load clears only the name
-	pCmdUI->Enable(*Mission_filename && !FREDDoc_ptr->GetPathName().IsEmpty());
+	pCmdUI->Enable(!FREDDoc_ptr->GetPathName().IsEmpty());
 }
 
 BOOL CFREDView::OnSetCursor(CWnd* pWnd, UINT nHitTest, UINT message)
@@ -4770,6 +4771,10 @@ void CFREDView::OnCmdBrief()
 void CFREDView::OnDisableUndo() 
 {
 	Autosave_disabled = !Autosave_disabled;
+
+	// nothing was recorded while it was off, so the backups may belong to another mission
+	if (!Autosave_disabled)
+		FREDDoc_ptr->start_undo_history();
 }
 
 void CFREDView::OnUpdateDisableUndo(CCmdUI* pCmdUI) 

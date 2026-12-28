@@ -2,6 +2,7 @@
 #include "common.h"
 #include "ai/ai.h"
 #include "ai/aigoals.h"
+#include "cfile/cfile.h"
 #include "cmdline/cmdline.h"
 #include "controlconfig/controlsconfig.h"
 #include "globalincs/linklist.h"
@@ -57,6 +58,50 @@ float normalize_degrees(float deg)
 void time_to_mission_info_string(const std::tm* src, char* dest, size_t dest_max_len)
 {
 	std::strftime(dest, dest_max_len, "%x at %X", src);
+}
+
+bool read_mission_identity(const char* pathname, SCP_string& created, SCP_string* name)
+{
+	CFILE* file = cfopen(pathname, "rb");
+	const size_t file_len = (file != nullptr) ? static_cast<size_t>(std::max(cfilelength(file), 0)) : 0;
+	if (file != nullptr) {
+		cfclose(file);
+	}
+	// read_file_text() does not close an empty file
+	if (file_len == 0) {
+		return false;
+	}
+
+	// our own buffers, because saving takes the open mission's comments from Parse_text_raw; sized as in
+	// bm_load_and_parse_eff()
+	const size_t raw_len = file_len + file_len / 7 + 16;
+	SCP_vector<char> text_raw(raw_len, '\0');
+	SCP_vector<char> text(Unicode_text_mode ? raw_len : raw_len * 2, '\0');
+
+	PauseParseGuard guard(text.data(), pathname);
+	try {
+		read_file_text(pathname, CF_TYPE_ANY, text.data(), text_raw.data());
+	} catch (const parse::ParseException& e) {
+		mprintf(("Unable to read '%s'!  Error message = %s.\n", pathname, e.what()));
+		return false;
+	}
+
+	SCP_string mission_name;
+	if (skip_to_string("#Mission Info") != 1 || skip_to_string("$Name:", "#") != 1) {
+		return false;
+	}
+	stuff_string(mission_name, F_NAME);
+	if (skip_to_string("$Created:", "#") != 1) {
+		return false;
+	}
+	char stamp[DATE_TIME_LENGTH];
+	stuff_string(stamp, F_DATE, DATE_TIME_LENGTH);
+
+	created = stamp;
+	if (name != nullptr) {
+		*name = mission_name;
+	}
+	return true;
 }
 
 void stuff_special_arrival_anchor_name(char* buf, int iff_index, int restrict_to_players, bool retail_format)
