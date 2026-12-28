@@ -99,3 +99,72 @@ TEST_F(SubmodelLocalizeTest, submodel_instance_localize_roundtrip_world) {
 	EXPECT_VECMAT_NEAR(roundtrip, local);
 	EXPECT_VECMAT_NEAR(roundtripMat, localMat);
 }
+
+static model_subsystem make_turret(const char *name, int model_num)
+{
+	model_subsystem ms;
+	strcpy_s(ms.subobj_name, name);
+	ms.type = SUBSYSTEM_TURRET;
+	ms.model_num = model_num;
+	return ms;
+}
+
+// the class that loads the model may or may not be the one with ships.tbl overrides, and neither may affect the other
+TEST(ModelCopySubsystemsTest, fov_overrides_stay_with_their_class)
+{
+	auto tabled = make_turret("turret01", -1);
+	tabled.flags.set(Model::Subsystem_Flags::Turret_barrel_fov_overridden);
+	tabled.turret_fov = 0.25f;
+
+	auto plain = make_turret("turret01", -1);
+
+	auto set_pof_values = [](model_subsystem &ms)
+	{
+		ms.model_num = 1;
+		ms.pof_turret_fov = 0.5f;
+		ms.pof_turret_base_fov = 0.6f;
+		ms.pof_turret_max_fov = 0.7f;
+	};
+
+	{
+		auto source = tabled;
+		auto dest = plain;
+		set_pof_values(source);
+
+		model_copy_subsystems(1, &dest, 1, &source);
+
+		EXPECT_FLOAT_EQ(dest.turret_fov, 0.5f);
+		EXPECT_FLOAT_EQ(dest.turret_base_fov, 0.6f);
+		EXPECT_FLOAT_EQ(dest.turret_max_fov, 0.7f);
+	}
+
+	{
+		auto source = plain;
+		auto dest = tabled;
+		set_pof_values(source);
+
+		model_copy_subsystems(1, &dest, 1, &source);
+
+		EXPECT_FLOAT_EQ(dest.turret_fov, 0.25f);
+		EXPECT_FLOAT_EQ(dest.turret_base_fov, 0.6f);
+		EXPECT_FLOAT_EQ(dest.turret_max_fov, 0.7f);
+	}
+}
+
+// a partly linked class can be used as a source, so its unlinked subsystems must not undo links the destination has
+TEST(ModelCopySubsystemsTest, unlinked_source_keeps_destination_linked)
+{
+	model_subsystem source[] = { make_turret("turret01", 1), make_turret("turret02", -1) };
+	source[0].subobj_num = 10;
+	source[1].subobj_num = 99;
+
+	model_subsystem dest[] = { make_turret("turret02", 1), make_turret("turret01", -1) };
+	dest[0].subobj_num = 20;
+
+	model_copy_subsystems(2, dest, 2, source);
+
+	EXPECT_EQ(dest[0].model_num, 1);
+	EXPECT_EQ(dest[0].subobj_num, 20);
+	EXPECT_EQ(dest[1].model_num, 1);
+	EXPECT_EQ(dest[1].subobj_num, 10);
+}
