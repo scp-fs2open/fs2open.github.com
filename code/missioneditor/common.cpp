@@ -61,6 +61,25 @@ void time_to_mission_info_string(const std::tm* src, char* dest, size_t dest_max
 	std::strftime(dest, dest_max_len, "%x at %X", src);
 }
 
+int mission_parse_date(const char *date)
+{
+	int month, day, year;
+
+	// the inverse of time_to_mission_info_string(); %x in the C locale is MM/DD/YY
+	if (sscanf(date, "%d/%d/%d", &month, &day, &year) != 3)
+		return -1;
+
+	if (month < 1 || month > 12 || day < 1 || day > 31 || year < 0)
+		return -1;
+
+	if (year < 70)
+		year += 2000;
+	else if (year < 100)
+		year += 1900;
+
+	return year * 10000 + month * 100 + day;
+}
+
 bool read_mission_identity(const char* pathname, SCP_string& created, SCP_string* name)
 {
 	CFILE* file = cfopen(pathname, "rb");
