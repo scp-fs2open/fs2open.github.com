@@ -1858,7 +1858,6 @@ int rename_ship(int ship, const char *name, bool update_display_name)
 	ai_update_goal_references(sexp_ref_type::SHIP, Ships[ship].ship_name, name);
 	update_texture_replacements(Ships[ship].ship_name, name);
 	rename_asteroid_target(Ships[ship].ship_name, name);
-	rename_command_sender(Ships[ship].ship_name, name);
 	int i = find_item_with_string(Reinforcements, &reinforcements::name, Ships[ship].ship_name);
 	if (i >= 0)
 		strcpy_s(Reinforcements[i].name, name);

@@ -62,8 +62,6 @@ void clear_anchor_paths(int ship);
 
 void rename_asteroid_target(const char* old_name, const char* new_name);
 
-void rename_command_sender(const char* old_name, const char* new_name);
-
 anchor_t target_to_anchor(int target);
 
 // Points an anchor at a new target and clears the hangar paths picked on the old one.  Returns whether the anchor changed.
