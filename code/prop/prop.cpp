@@ -529,9 +529,11 @@ int prop_create(const matrix* orient, const vec3d* pos, int prop_type, const cha
 		if (entry_index < 0) {
 			return false;
 		}
-		auto status = Prop_registry[entry_index].status;
-		return status == PropStatus::PRESENT ||
-			   (status == PropStatus::NOT_YET_PRESENT && entry_index != registry_index);
+		// a mission prop has an entry of its own, so its name is only taken if the mission gave it to another prop as well
+		if (registry_index >= 0) {
+			return entry_index != registry_index;
+		}
+		return Prop_registry[entry_index].status != PropStatus::EXITED;
 	};
 
 	if ((name == nullptr) || name_is_taken(name)) {
