@@ -22,6 +22,7 @@
 #include "cfile/cfile.h"
 #include "cmdline/cmdline.h"
 #include "debris/debris.h"
+#include "freespace.h"
 #include "gamesnd/eventmusic.h"
 #include "globalincs/alphacolors.h"
 #include "globalincs/linklist.h"
@@ -6854,7 +6855,7 @@ static void mission_apply_era_adjustments()
 	int modified = mission_parse_date(The_mission.modified);
 	if (modified < 0)
 	{
-		mprintf(("Unable to parse modification date '%s'; no era adjustments will be applied\n", The_mission.modified));
+		mprintf(("Mission '%s' (%s): unable to parse modification date '%s'; no era adjustments will be applied\n", The_mission.name.c_str(), Game_current_mission_filename, The_mission.modified));
 		return;
 	}
 
@@ -6876,7 +6877,7 @@ static void mission_apply_era_adjustments()
 	if (buggy_multiplier)
 		profile->dinky_shockwave_multiplier = 1.0f;
 
-	mprintf(("Mission modified %s; applying era adjustments:%s%s%s\n", The_mission.modified,
+	mprintf(("Mission '%s' (%s) modified %s; applying era adjustments:%s%s%s\n", The_mission.name.c_str(), Game_current_mission_filename, The_mission.modified,
 		reduce_area_effects ? " reduce-area-effects" : "",
 		beam_kills_shot_down ? " beam-kills-count-as-shot-down" : "",
 		buggy_multiplier ? " multiplier-1.0" : ""));
