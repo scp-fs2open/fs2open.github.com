@@ -55,8 +55,14 @@ void gr_opengl_render_shield_impact(shield_material* material_info,
 	gr_buffer_handle buffer_handle,
 	int n_verts);
 
-void opengl_setup_scene_textures();
+void opengl_setup_scene_textures(int width, int height);
 void opengl_scene_texture_shutdown();
+void gr_opengl_resize_render_targets();
+
+// Release a render target, keeping the GL state cache in sync. See the definitions for why the
+// cache matters now that these are rebuilt mid-session.
+void opengl_delete_render_texture(GLuint& tex);
+void opengl_delete_render_framebuffer(GLuint& fbo);
 
 /**
  * @brief Gives the bytes that the scene, backbuffer, and distortion textures hold
@@ -156,12 +162,38 @@ void opengl_draw_textured_quad(GLfloat x1,
  */
 void opengl_draw_full_screen_textured(GLfloat u1, GLfloat v1, GLfloat u2, GLfloat v2);
 
+// Fullscreen pass over a source that is one of the scene/post-processing textures. Those are only
+// filled out to Scene_texture_u_scale/v_scale of their allocation, so sampling them over the full
+// [0,1] range would pull in whatever is beyond the rendered region. Prefer this over passing
+// literal 1.0f extents whenever the bound texture came from that pipeline.
+void opengl_draw_full_screen_scene_texture();
+
 inline GLenum opengl_primitive_type(primitive_type prim_type);
 
 void gr_opengl_start_decal_pass();
 void gr_opengl_stop_decal_pass();
 
 void gr_opengl_calculate_irrmap();
+
+bool gr_opengl_screen_layer_begin(int bitmap);
+void gr_opengl_screen_layer_end();
+bool opengl_screen_layer_active();
+
+// What screen drawing goes to: the screen layer if one is active, else the backbuffer
+GLuint opengl_get_screen_framebuffer();
+
+// Converts gr_screen units to pixels of what is being drawn into right now
+GLint opengl_screen_to_pixels(int value);
+
+// The size of the screen (the backbuffer) in pixels, which is larger than gr_screen with the HUD at output resolution
+int opengl_screen_pixel_width();
+int opengl_screen_pixel_height();
+
+// When the scene ends: the screen's viewport if it has more pixels than gr_screen, otherwise left as is
+void opengl_maybe_set_full_screen_viewport();
+
+// A framebuffer holding the screen at gr_screen size, for reading it back. Downscales into a scratch target if needed.
+GLuint opengl_screen_readback_framebuffer();
 
 extern int Scene_texture_initialized;
 

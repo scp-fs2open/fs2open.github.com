@@ -5,7 +5,6 @@
 #include "VulkanRenderer.h"
 #include "VulkanTexture.h"
 #include "graphics/matrix.h"
-#include "graphics/openxr.h"
 
 namespace graphics::vulkan {
 
@@ -24,8 +23,8 @@ struct MotionVectorData {
 
 bool VulkanMotionVectors::wanted()
 {
-	// The attachment needs blend state of its own, and VR isn't supported yet.
-	if (!getRendererInstance()->supportsIndependentBlend() || openxr_requested()) {
+	// The attachment needs blend state of its own
+	if (!getRendererInstance()->supportsIndependentBlend()) {
 		return false;
 	}
 	return Gr_fsr_mode != FsrMode::Off && gr_is_capable(gr_capability::CAPABILITY_FSR);
@@ -175,15 +174,7 @@ void VulkanMotionVectors::execute(vk::CommandBuffer cmd, vk::ImageView sceneDept
 	cmdImageBarrier(cmd, barrier);
 
 	MotionVectorData data;
-	matrix4 viewProj, previousViewProj, inverseViewProj;
-	gr_get_velocity_camera(&viewProj, &previousViewProj, data.viewportRect);
-
-	// Not invertible until a scene has captured a camera
-	if (vm_inverse_matrix4(&inverseViewProj, &viewProj)) {
-		vm_matrix4_x_matrix4(&data.reprojection, &previousViewProj, &inverseViewProj);
-	} else {
-		vm_matrix4_set_identity(&data.reprojection);
-	}
+	gr_get_scene_reprojection(&data.reprojection, data.viewportRect);
 
 	vk::Sampler nearestSampler = getTextureManager()->getSampler(
 		vk::Filter::eNearest, vk::Filter::eNearest,

@@ -44,6 +44,7 @@
 #include "render/3d.h"
 #include "render/batching.h"
 #include "ship/ship.h"
+#include "utils/unicode.h"
 #include "weapon/weapon.h"
 
 
@@ -506,7 +507,7 @@ const char *wl_tooltip_handler(const char *str)
 		const char *str2;
 		int x, y, w, h;
 
-		str2 = coalesce(Weapon_info[Selected_wl_class].desc.get(), "");
+		str2 = Weapon_info[Selected_wl_class].desc.c_str();
 		gr_get_string_size(&w, &h, str2);
 		x = Wl_weapon_desc_coords[gr_screen.res][0] - w / 2;
 		y = Wl_weapon_desc_coords[gr_screen.res][1] - h / 2;
@@ -840,18 +841,9 @@ void draw_3d_overhead_view(int model_num,
 
 		Glowpoint_use_depth_buffer = false;
 
-		model_clear_instance(model_num);
 		int model_instance = -1;
-		auto cache_result = model_get_cached_ui_render_instance(model_num, &model_instance);
-		// Only set up the instance when it was freshly created; the cached instance persists across frames.
-		if (cache_result == TriStateBool::TRUE_) {
-			model_set_up_techroom_instance(sip, model_instance);
-		}
+		model_get_cached_ui_render_instance_for_class(render_info, model_num, sip, &model_instance);
 		polymodel* pm = model_get(model_num);
-
-		if (sip->replacement_textures.size() > 0) {
-			render_info.set_replacement_textures(model_num, sip->replacement_textures);
-		}
 
 		if (shadow_maybe_start_frame(Shadow_disable_overrides.disable_mission_select_weapons)) {
 			gr_reset_clip();
@@ -1229,42 +1221,6 @@ int wl_get_ship_class(int wl_slot)
 }
 
 /**
- * Return true if weapon_flags indicates a weapon that is legal for use in current game type.
- * Function added by MK on 9/6/99 to support separate legal loadouts for dogfight missions.
- * name changed by Goober5000 to better reflect what it actually does
- */
-int eval_weapon_flag_for_game_type(int weapon_flags)
-{
-	int	rval = 0;
-
-	if (MULTI_DOGFIGHT) {
-		if (weapon_flags & DOGFIGHT_WEAPON)
-			rval = 1;
-	}
-	else
-		if (weapon_flags & REGULAR_WEAPON)
-			rval  = 1;
-
-	return rval;
-}
-
-static bool wl_bank_allows_weapon(const ship_info* sip, int bank, int weapon_class)
-{
-	// an empty bank has nothing to place; this check runs on the weapon coming back from a swap
-	if (weapon_class < 0)
-		return true;
-
-	if (!eval_weapon_flag_for_game_type(sip->allowed_weapons[weapon_class]))
-		return false;
-
-	// allowed_weapons is built from the bank lists, so a class without them never gets here
-	if (!eval_weapon_flag_for_game_type(sip->restricted_loadout_flag[bank]))
-		return true;
-
-	return eval_weapon_flag_for_game_type(sip->allowed_bank_restricted_weapons[bank][weapon_class]) != 0;
-}
-
-/**
  * Return the weapon class shown at the given on-screen row of a scrolling icon list,
  * or -1 if that row is past the end of the list.
  */
@@ -1313,7 +1269,7 @@ void wl_set_disabled_weapons(int ship_class, int bank_index)
 			icon.can_use_for_bank = TriStateBool::UNKNOWN_;
 		else if ( (wi.is_primary() && bank_index >= MAX_SHIP_PRIMARY_BANKS) || (wi.is_secondary() && bank_index < MAX_SHIP_PRIMARY_BANKS) )
 			icon.can_use_for_bank = TriStateBool::UNKNOWN_;
-		else if ( !eval_weapon_flag_for_game_type(sip->restricted_loadout_flag[bank_index]) || eval_weapon_flag_for_game_type(sip->allowed_bank_restricted_weapons[bank_index][weapon_class]) )
+		else if ( ship_class_bank_allows_weapon(sip, bank_index, weapon_class) )
 			icon.can_use_for_bank = TriStateBool::TRUE_;
 		else
 			icon.can_use_for_bank = TriStateBool::FALSE_;
@@ -1806,23 +1762,9 @@ void wl_cull_illegal_weapons(int ship_class, int *wep, int *wep_count)
 	if (sip->allowed_weapons.weapon_and_flags.empty())
 		return;
 
-	int i, check_flag;
-	for ( i=0; i < MAX_SHIP_WEAPONS; i++ )
+	for ( int i=0; i < MAX_SHIP_WEAPONS; i++ )
 	{
-		if ( wep[i] < 0 ) {
-			continue;
-		}
-
-		check_flag = sip->allowed_weapons[wep[i]];
-
-		// possibly change flag if it's restricted
-		if (eval_weapon_flag_for_game_type(sip->restricted_loadout_flag[i]))
-		{
-			check_flag = sip->allowed_bank_restricted_weapons[i][wep[i]];
-		}
-
-
-		if ( !eval_weapon_flag_for_game_type(check_flag) ) {
+		if ( !ship_class_bank_allows_weapon(sip, i, wep[i]) ) {
 //			wep[i] = -1;
 			wep_count[i] = 0;
 		}
@@ -1925,16 +1867,8 @@ void wl_remove_weps_from_pool(int *wep, int *wep_count, int ship_class)
 								continue;
 							}
 
-							// check whether the weapon is allowed in general for this ship
-							if ( !eval_weapon_flag_for_game_type(si.allowed_weapons[new_index]) ) {
+							if ( !ship_class_bank_allows_weapon(&si, bank, new_index) ) {
 								continue;
-							}
-
-							// check whether the weapon is allowed for this bank
-							if (eval_weapon_flag_for_game_type(si.restricted_loadout_flag[bank])) {
-								if (!eval_weapon_flag_for_game_type(si.allowed_bank_restricted_weapons[bank][new_index])) {
-									continue;
-								}
 							}
 
 							wep[bank] = new_index;
@@ -2413,6 +2347,15 @@ void weapon_select_render(float  /*frametime*/)
 	}
 }
 
+// gets the bytes of the character that contains byte index, so the wipe never splits a character
+static void wl_get_wipe_char_bounds(const char *str, size_t index, size_t len, size_t &char_start, size_t &char_end)
+{
+	char_start = unicode::truncation_length(str, index);
+	char_end = char_start + 1;
+	while (char_end < len && unicode::truncation_length(str, char_end) != char_end)
+		++char_end;
+}
+
 /**
  * Draw the weapon description text
  * @note this wipes in
@@ -2434,7 +2377,7 @@ void wl_render_weapon_desc(float frametime)
 	}
 
 	// render the normal version of the weapom desc
-	char bright_char[WEAPON_DESC_MAX_LINES];			// one bright char per line
+	SCP_string bright_char;			// the bright char of the line being drawn
 	if (!Weapon_desc_wipe_done) {
 		// draw mid-wipe version
 		// decide which char is last (and bright)
@@ -2447,20 +2390,22 @@ void wl_render_weapon_desc(float frametime)
 
 			if (bright_char_index < curr_len) {
 				// save bright char and plunk in some nulls to shorten string
-				bright_char[i] = Weapon_desc_lines[i][bright_char_index];
-				Weapon_desc_lines[i][bright_char_index] = '\0';
+				size_t char_start, char_end;
+				wl_get_wipe_char_bounds(Weapon_desc_lines[i], bright_char_index, curr_len, char_start, char_end);
+				bright_char.assign(Weapon_desc_lines[i] + char_start, char_end - char_start);
+				Weapon_desc_lines[i][char_start] = '\0';
 
 				// draw the strings
-				gr_set_color_fast(&Color_white);			
+				gr_set_color_fast(&Color_white);
 				gr_string(weapon_title_coords[0], weapon_title_coords[1]+(line_height*i), Weapon_desc_lines[i], GR_RESIZE_MENU);
 
 				// draw the bright letters
 				gr_set_color_fast(&Color_bright_white);
 				gr_get_string_size(&w, &h, Weapon_desc_lines[i], 1.0f, curr_len);
-				gr_printf_menu(weapon_title_coords[0]+w, weapon_title_coords[1]+(line_height*i), "%c", bright_char[i]);
+				gr_printf_menu(weapon_title_coords[0]+w, weapon_title_coords[1]+(line_height*i), "%s", bright_char.c_str());
 
 				// restore the bright char to the string
-				Weapon_desc_lines[i][bright_char_index] = bright_char[i];
+				Weapon_desc_lines[i][char_start] = bright_char[0];
 
 			} else {
 				// draw the string
@@ -2475,8 +2420,10 @@ void wl_render_weapon_desc(float frametime)
 
 			if (bright_char_index < curr_len) {
 				// save bright char and plunk in some nulls to shorten string
-				bright_char[i] = Weapon_desc_lines[i][bright_char_index];
-				Weapon_desc_lines[i][bright_char_index] = '\0';
+				size_t char_start, char_end;
+				wl_get_wipe_char_bounds(Weapon_desc_lines[i], bright_char_index, curr_len, char_start, char_end);
+				bright_char.assign(Weapon_desc_lines[i] + char_start, char_end - char_start);
+				Weapon_desc_lines[i][char_start] = '\0';
 
 				// draw the string
 				gr_set_color_fast(&Color_white);
@@ -2485,10 +2432,10 @@ void wl_render_weapon_desc(float frametime)
 				// draw the bright letters
 				gr_set_color_fast(&Color_bright_white);
 				gr_get_string_size(&w, &h, Weapon_desc_lines[i], 1.0f, curr_len);
-				gr_printf_menu(weapon_desc_coords[0]+w, weapon_desc_coords[1]+(line_height*(i-2)), "%c", bright_char[i]);
+				gr_printf_menu(weapon_desc_coords[0]+w, weapon_desc_coords[1]+(line_height*(i-2)), "%s", bright_char.c_str());
 
 				// restore the bright char to the string
-				Weapon_desc_lines[i][bright_char_index] = bright_char[i];
+				Weapon_desc_lines[i][char_start] = bright_char[0];
 
 			} else {
 				// draw the string
@@ -2557,8 +2504,8 @@ void wl_weapon_desc_start_wipe()
 	
 	// break current description into lines (break at the /n's)
 	currchar_src = 0;
-	if (Weapon_info[Selected_wl_class].desc) {
-		auto desc = Weapon_info[Selected_wl_class].desc.get();
+	if (!Weapon_info[Selected_wl_class].desc.empty()) {
+		auto desc = Weapon_info[Selected_wl_class].desc.c_str();
 		while (desc[currchar_src] != '\0') {
 			if (desc[currchar_src] == '\n') {
 				// break here
@@ -3700,7 +3647,7 @@ int wl_swap_slot_slot(int from_bank, int to_bank, int ship_slot, interface_snd_i
 		ship_info *sip = &Ship_info[slot->ship_class];
 
 		// check the to-bank first
-		if (!wl_bank_allows_weapon(sip, to_bank, slot->wep[from_bank])) {
+		if (!ship_class_bank_allows_weapon(sip, to_bank, slot->wep[from_bank])) {
 			SCP_string txt;
 			sprintf(txt, XSTR("This bank is unable to carry %s weaponry", 1628), Weapon_info[slot->wep[from_bank]].get_display_name());
 
@@ -3714,7 +3661,7 @@ int wl_swap_slot_slot(int from_bank, int to_bank, int ship_slot, interface_snd_i
 		}
 
 		// check the from-bank
-		if (!wl_bank_allows_weapon(sip, from_bank, slot->wep[to_bank])) {
+		if (!ship_class_bank_allows_weapon(sip, from_bank, slot->wep[to_bank])) {
 			// going from "from" to "to" is valid (from previous if), but going the other way isn't...
 			// so return the "to" to the list and just move the "from"
 
@@ -3851,7 +3798,7 @@ int wl_grab_from_list(int from_list, int to_bank, int ship_slot, interface_snd_i
 	ship_info *sip = &Ship_info[slot->ship_class];
 
 	// ensure that this bank will accept the weapon...
-	if (!wl_bank_allows_weapon(sip, to_bank, from_list)) {
+	if (!ship_class_bank_allows_weapon(sip, to_bank, from_list)) {
 		SCP_string txt;
 		sprintf(txt, XSTR("This bank is unable to carry %s weaponry", 1628), Weapon_info[from_list].get_display_name());
 
@@ -3927,7 +3874,7 @@ int wl_swap_list_slot(int from_list, int to_bank, int ship_slot, interface_snd_i
 	ship_info *sip = &Ship_info[slot->ship_class];
 
 	// ensure that this bank will accept the weapon
-	if (!wl_bank_allows_weapon(sip, to_bank, from_list)) {
+	if (!ship_class_bank_allows_weapon(sip, to_bank, from_list)) {
 		SCP_string txt;
 		sprintf(txt, XSTR("This bank is unable to carry %s weaponry", 1628), Weapon_info[from_list].get_display_name());
 
@@ -4172,20 +4119,17 @@ void wl_apply_current_loadout_to_all_ships_in_current_wing()
 			}
 
 			// make sure this bank can accept this weapon
-			if (eval_weapon_flag_for_game_type(sip->restricted_loadout_flag[cur_bank]))
+			if (!ship_class_bank_allows_weapon(sip, cur_bank, weapon_type_to_add))
 			{
-				if (!eval_weapon_flag_for_game_type(sip->allowed_bank_restricted_weapons[cur_bank][weapon_type_to_add]))
-				{
-					SCP_string temp;
-					if (cur_bank < MAX_SHIP_PRIMARY_BANKS)
-						sprintf(temp, XSTR("%s is unable to carry %s weaponry in primary bank %d", 1630), ship_name, wep_display_name, cur_bank+1);
-					else
-						sprintf(temp, XSTR("%s is unable to carry %s weaponry in secondary bank %d", 1631), ship_name, wep_display_name, cur_bank+1-MAX_SHIP_PRIMARY_BANKS);
-					error_messages.push_back(std::move(temp));
+				SCP_string temp;
+				if (cur_bank < MAX_SHIP_PRIMARY_BANKS)
+					sprintf(temp, XSTR("%s is unable to carry %s weaponry in primary bank %d", 1630), ship_name, wep_display_name, cur_bank+1);
+				else
+					sprintf(temp, XSTR("%s is unable to carry %s weaponry in secondary bank %d", 1631), ship_name, wep_display_name, cur_bank+1-MAX_SHIP_PRIMARY_BANKS);
+				error_messages.push_back(std::move(temp));
 
-					error_flag = true;
-					continue;
-				}
+				error_flag = true;
+				continue;
 			}
 
 			// add from the weapon pool

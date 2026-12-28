@@ -56,6 +56,7 @@ namespace
 	SCP_vector<std::unique_ptr<os::Viewport>> viewports;
 	os::Viewport* mainViewPort = nullptr;
 	SDL_Window* mainSDLWindow = nullptr;
+	int activeTextInputRequests = 0;
 
 	SCP_string getPreferencesPath()
 	{
@@ -691,6 +692,28 @@ namespace os
 	SDL_Window* getSDLMainWindow() {
 		return mainSDLWindow;
 	}
+	void TextInputRequest::set(bool active)
+	{
+		if (!active && !m_active) {
+			return;
+		}
+
+		if (active != m_active) {
+			m_active = active;
+			activeTextInputRequests += active ? 1 : -1;
+		}
+
+		if (mainSDLWindow == nullptr) {
+			return;
+		}
+
+		// started even if it should be on already, since ImGui and on-screen keyboards can turn it off themselves
+		if (active) {
+			SDL_StartTextInput(mainSDLWindow);
+		} else if (activeTextInputRequests == 0) {
+			SDL_StopTextInput(mainSDLWindow);
+		}
+	}
 	Viewport* getMainViewport() {
 		return mainViewPort;
 	}
@@ -849,15 +872,16 @@ static void handle_sdl_event(const SDL_Event& event) {
 		const SDL_Event imgui_event = scale_imgui_mouse_event(event);
 		ImGui_ImplSDL3_ProcessEvent(&imgui_event);
 
-		// In other states, the game also needs mouse motion while the pointer is over the overlay.
-		// If the overlay consumed the motion, mouse flight would stop there.
+		// In other states, the game still needs mouse motion and the wheel while the pointer is over
+		// the overlay: mouse flight would stop there, and the wheel can be bound to controls.
 		imgui_processed_this = (ImGui::GetIO().WantCaptureKeyboard &&
 									(event.type == SDL_EventType::SDL_EVENT_KEY_UP ||
 									 event.type == SDL_EventType::SDL_EVENT_KEY_DOWN)) ||
 							   (ImGui::GetIO().WantCaptureMouse &&
 									(event.type == SDL_EventType::SDL_EVENT_MOUSE_BUTTON_UP ||
 				 					 event.type == SDL_EventType::SDL_EVENT_MOUSE_BUTTON_DOWN||
-									 (imgui_state && event.type == SDL_EventType::SDL_EVENT_MOUSE_MOTION)));
+									 (imgui_state && (event.type == SDL_EventType::SDL_EVENT_MOUSE_MOTION ||
+													  event.type == SDL_EventType::SDL_EVENT_MOUSE_WHEEL))));
 	}
 
 	if (!imgui_processed_this) {
@@ -884,7 +908,10 @@ void os_remove_deferred_cutscene_key_events() {
 	deferred_events.erase(
 		std::remove_if(deferred_events.begin(), deferred_events.end(), [](const SDL_Event &event)
 		{
-			return (event.type == SDL_EVENT_KEY_UP) && (
+			// Remove the whole press: a deferred key-down replayed into the movie would
+			// count as a press during playback, and its live release would then skip.
+			return (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) && (
+				event.key.key == SDLK_ESCAPE ||
 				event.key.key == SDLK_KP_ENTER ||
 				event.key.key == SDLK_RETURN ||
 				event.key.key == SDLK_SPACE

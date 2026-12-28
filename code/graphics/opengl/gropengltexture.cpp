@@ -24,6 +24,7 @@
 #include "globalincs/systemvars.h"
 #include "graphics/2d.h"
 #include "graphics/grinternal.h"
+#include "graphics/util/pixel_swizzle.h"
 #include "math/vecmat.h"
 #include "ktxutils/ktxutils.h"
 #ifdef USE_OPENGL_ES
@@ -65,14 +66,7 @@ int opengl_create_texture (int bitmap_handle, int bitmap_type, tcache_slot_openg
 // itself stays alive until the last frame goes away.
 static size_t GL_texture_bytes_used = 0;
 
-/**
- * @brief Removes a texture cache slot's bytes from GL_texture_bytes_used
- *
- * Call this at each site that drops the texture data of a slot, immediately before the code that
- * clears the slot. The function sets the size of the slot to 0, thus a second call for the same
- * slot does nothing.
- */
-static void opengl_texture_release_bytes(tcache_slot_opengl* t)
+void opengl_texture_release_bytes(tcache_slot_opengl* t)
 {
 	GL_texture_bytes_used -= static_cast<size_t>(t->size);
 	t->size = 0;
@@ -111,6 +105,7 @@ void opengl_tcache_init()
 	glGetIntegerv(GL_MAX_TEXTURE_SIZE, &GL_max_texture_width);
 
 	GL_max_texture_height = GL_max_texture_width;
+	Gr_max_output_size = GL_max_texture_width;
 
 	// if we are not using sections then make sure we have the min texture size available to us
 	// 1024 is what we need with the standard resolutions - taylor
@@ -429,49 +424,20 @@ static int opengl_texture_set_level(int bitmap_handle, int bitmap_type, int bmap
 	}
 
 	case TCACHE_TYPE_AABITMAP: {
-		texmem  = (ubyte*)vm_malloc(tex_w * tex_h * byte_mult);
-		texmemp = texmem;
-
-		Assert(texmem != nullptr);
-
-		int luminance = 0;
-		for (auto i = 0; i < tex_h; i++) {
-			for (auto j = 0; j < tex_w; j++) {
-				if ((i < bmap_h) && (j < bmap_w)) {
-					if (byte_mult > 1) {
-						luminance = 0;
-
-						if (byte_mult > 3) {
-							for (auto k = 0; k < 3; k++) {
-								luminance += bmp_data[(i * bmap_w + j) * byte_mult + k];
-							}
-
-							*texmemp++ =
-							    (ubyte)((luminance / 3) * (bmp_data[(i * bmap_w + j) * byte_mult + 3] / 255.0f));
-						} else {
-							for (auto k = 0; k < byte_mult; k++) {
-								luminance += bmp_data[(i * bmap_w + j) * byte_mult + k];
-							}
-
-							*texmemp++ = (ubyte)(luminance / byte_mult);
-						}
-					} else {
-						*texmemp++ = bmp_data[i * bmap_w + j];
-					}
-				} else {
-					*texmemp++ = 0;
-				}
-			}
-		}
+		Assertion(tex_w == bmap_w && tex_h == bmap_h,
+			"AABITMAP %s is %dx%d but its texture is %dx%d; the luminance conversion can't pad rows.",
+			bm_get_filename(bitmap_handle),
+			bmap_w,
+			bmap_h,
+			tex_w,
+			tex_h);
+		SCP_vector<ubyte> brightness(static_cast<size_t>(tex_w) * tex_h);
+		graphics::util::convert_to_luminance(bmp_data, tSlot->bpp, brightness.data(), brightness.size());
 
 		GLenum aa_format = GL_RED;
 
 		glTexSubImage3D(tSlot->texture_target, 0, 0, 0, tSlot->array_index, tex_w, tex_h, 1, aa_format,
-		                GL_UNSIGNED_BYTE, texmem);
-
-		if (texmem != nullptr) {
-			vm_free(texmem);
-		}
+		                GL_UNSIGNED_BYTE, brightness.data());
 
 		break;
 	}
@@ -955,6 +921,11 @@ int opengl_create_texture(int bitmap_handle, int bitmap_type, tcache_slot_opengl
 		bitmap_type = TCACHE_TYPE_COMPRESSED;
 	}
 
+	// only the first level of these is uploaded, so smaller sizes would be drawn from empty levels
+	if (bitmap_type == TCACHE_TYPE_AABITMAP) {
+		max_levels = 1;
+	}
+
 	// Create the texture array and bind it
 	glGenTextures(1, &tslot->texture_id);
 	tslot->texture_target = GL_TEXTURE_2D_ARRAY;
@@ -1103,6 +1074,7 @@ int gr_opengl_tcache_set_internal(int bitmap_handle, int bitmap_type, float *u_s
 	}
 
 	auto t = bm_get_gr_info<tcache_slot_opengl>(bitmap_handle, true);
+	t->pending_page_out = false;
 
 	if (!bm_is_render_target(bitmap_handle) && t->bitmap_handle < 0)
 	{
@@ -1512,7 +1484,7 @@ void gr_opengl_update_texture(int bitmap_handle, int bpp, const ubyte* data, int
 
 	int byte_mult = (bpp >> 3);
 	int true_byte_mult = (t->bpp >> 3);
-	ubyte* texmem = NULL;
+	SCP_vector<ubyte> texmem;
 	// GL_BGRA_EXT is *much* faster with some hardware/drivers
 	if (true_byte_mult == 4) {
 		texFormat = GL_UNSIGNED_INT_8_8_8_8_REV;
@@ -1527,39 +1499,8 @@ void gr_opengl_update_texture(int bitmap_handle, int bpp, const ubyte* data, int
 	if (byte_mult == 1) {
 		texFormat = GL_UNSIGNED_BYTE;
 		glFormat = GL_RED;
-		texmem = (ubyte *) vm_malloc (width*height*byte_mult);
-		ubyte* texmemp = texmem;
-
-		Assert( texmem != NULL );
-
-		int luminance = 0;
-		for (int i = 0; i < height; i++) {
-			for (int j = 0; j < width; j++) {
-				if ( (i < height) && (j < width) ) {
-					if ( true_byte_mult > 1 ) {
-						luminance = 0;
-
-						if ( true_byte_mult > 3 ) {
-							for (int k = 0; k < 3; k++) {
-								luminance += data[(i*width+j)*true_byte_mult+k];
-							}
-
-							*texmemp++ = (ubyte)((luminance / 3) * (data[(i*width+j)*true_byte_mult+3]/255.0f));
-						} else {
-							for (int k = 0; k < true_byte_mult; k++) {
-								luminance += data[(i*width+j)*true_byte_mult+k]; 
-							}
-
-							*texmemp++ = (ubyte)(luminance / true_byte_mult);
-						}
-					} else {
-						*texmemp++ = data[i*width+j];
-					}
-				} else {
-					*texmemp++ = 0;
-				}
-			}
-		}
+		texmem.resize(static_cast<size_t>(width) * height);
+		graphics::util::convert_to_luminance(data, t->bpp, texmem.data(), texmem.size());
 	}
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 
@@ -1567,10 +1508,8 @@ void gr_opengl_update_texture(int bitmap_handle, int bpp, const ubyte* data, int
 	GL_state.Texture.SetTarget(t->texture_target);
 	GL_state.Texture.Enable(t->texture_id);
 
-	glTexSubImage3D(t->texture_target, 0, 0, 0, t->array_index, width, height, 1, glFormat, texFormat, (texmem)?texmem:data);
-
-	if (texmem != NULL)
-		vm_free(texmem);
+	const void* pixels = texmem.empty() ? static_cast<const void*>(data) : texmem.data();
+	glTexSubImage3D(t->texture_target, 0, 0, 0, t->array_index, width, height, 1, glFormat, texFormat, pixels);
 }
 
 // -----------------------------------------------------------------------------
@@ -1786,13 +1725,12 @@ int opengl_set_render_target( int slot, int face, int is_static )
 			}
 		}
 
-		if(Cmdline_window_res) {
-			GL_state.BindFrameBuffer(Back_framebuffer);
-		}
-		else {
-			GL_state.BindFrameBuffer(0);
+		const GLuint screen_framebuffer = opengl_get_screen_framebuffer();
+		GL_state.BindFrameBuffer(screen_framebuffer);
+		if (screen_framebuffer == 0) {
 			glBindRenderbuffer(GL_RENDERBUFFER, 0);
 		}
+		GL_state.SetCoverageAlpha(opengl_screen_layer_active());
 
 		// done with this render target so lets move on
 		render_target = NULL;
@@ -1828,6 +1766,7 @@ int opengl_set_render_target( int slot, int face, int is_static )
 
 //	glBindRenderbuffer(GL_RENDERBUFFER, fbo->renderbuffer_id);
 	GL_state.BindFrameBuffer(fbo->framebuffer_id);
+	GL_state.SetCoverageAlpha(false);
 
 	if (ts->texture_target == GL_TEXTURE_CUBE_MAP) {
 		// For cubemaps we can enable one of the six faces for rendering
@@ -1913,7 +1852,8 @@ int opengl_make_render_target( int handle, int *w, int *h, int *bpp, int *mm_lvl
 
 	// Initialize the texture storage of the framebuffer. Framebuffers always have only a single layer in the texture array
 	// This automatically handles cubemaps correctly
-	opengl_tex_array_storage(GL_state.Texture.GetTarget(), ts->mipmap_levels, GL_RGBA8, *w, *h, 1);
+	const bool hdr = (flags & BMP_FLAG_RENDER_TARGET_HDR) != 0;
+	opengl_tex_array_storage(GL_state.Texture.GetTarget(), ts->mipmap_levels, hdr ? GL_RGBA16F : GL_RGBA8, *w, *h, 1);
 
 	if (flags & BMP_FLAG_RENDER_TARGET_MIPMAP) {
 		glGenerateMipmap(GL_state.Texture.GetTarget());
@@ -1922,12 +1862,13 @@ int opengl_make_render_target( int handle, int *w, int *h, int *bpp, int *mm_lvl
 	glTexParameteri(GL_texture_target, GL_TEXTURE_MAX_LEVEL, ts->mipmap_levels - 1);
 
 	// Record the bytes of the color texture, which opengl_tex_array_storage() gave the format
-	// GL_RGBA8 (4 bytes for each pixel). A cube map holds 6 faces of that size.
+	// GL_RGBA8 (4 bytes for each pixel) or GL_RGBA16F (8). A cube map holds 6 faces of that size.
+	const size_t bytes_per_pixel = hdr ? 8 : 4;
 	size_t rt_texture_bytes = 0;
 	for (int level = 0; level < ts->mipmap_levels; ++level) {
 		auto level_w = static_cast<size_t>(std::max(1, *w >> level));
 		auto level_h = static_cast<size_t>(std::max(1, *h >> level));
-		rt_texture_bytes += level_w * level_h * 4;
+		rt_texture_bytes += level_w * level_h * bytes_per_pixel;
 	}
 	if (flags & BMP_FLAG_CUBEMAP) {
 		rt_texture_bytes *= 6;
@@ -1957,6 +1898,8 @@ int opengl_make_render_target( int handle, int *w, int *h, int *bpp, int *mm_lvl
 
 	// frame buffer
 	glGenFramebuffers(1, &new_fbo->framebuffer_id);
+	// Whatever is being drawn into must stay bound, the render target may be made in the middle of a frame
+	GL_state.PushFramebufferState();
 	GL_state.BindFrameBuffer(new_fbo->framebuffer_id);
 
 	if (flags & BMP_FLAG_CUBEMAP) {
@@ -1975,7 +1918,7 @@ int opengl_make_render_target( int handle, int *w, int *h, int *bpp, int *mm_lvl
 		mprintf(("OpenGL: Unable to create FBO!\n"));
 		auto fbo_id = ts->fbo_id;
 
-		GL_state.BindFrameBuffer(0);
+		GL_state.PopFramebufferState();
 
 		GL_state.Texture.Delete(ts->texture_id);
 		glDeleteTextures(1, &ts->texture_id);
@@ -2023,7 +1966,7 @@ int opengl_make_render_target( int handle, int *w, int *h, int *bpp, int *mm_lvl
 	glClearColor(0.0f,0.0f,0.0f,1.0f);
 	glClear(GL_COLOR_BUFFER_BIT);
 
-	GL_state.BindFrameBuffer(0);
+	GL_state.PopFramebufferState();
 
 	opengl_set_texture_target();
 
@@ -2054,6 +1997,17 @@ GLuint opengl_get_rtt_framebuffer()
 		return 0;
 	else
 		return render_target->framebuffer_id;
+}
+
+GLuint opengl_get_render_target_framebuffer(int handle)
+{
+	auto ts = bm_get_gr_info<tcache_slot_opengl>(handle);
+	if (ts == nullptr) {
+		return 0;
+	}
+
+	auto fbo = opengl_get_fbo(ts->fbo_id);
+	return fbo == nullptr ? 0 : fbo->framebuffer_id;
 }
 
 void gr_opengl_bm_generate_mip_maps(int handle)

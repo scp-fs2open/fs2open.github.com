@@ -5,6 +5,11 @@ on:
     branches:
       - master
 
+# Only the newest waiting run is useful. The active run continues, so that it can save its caches.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
 jobs:
   build_linux:
     strategy:

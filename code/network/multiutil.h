@@ -17,6 +17,7 @@
 #include <utility>
 
 // prototypes instead of headers :)
+struct header;
 struct net_player;
 struct net_addr;
 class player;
@@ -41,12 +42,17 @@ class ship_subsys;
 extern ushort multi_assign_network_signature( int what_kind );
 extern ushort multi_get_next_network_signature( int what_kind );
 extern void multi_set_network_signature( ushort signature, int what_kind );
+// wraps exactly as multi_set_network_signature() does, so a computed signature lands where the counter would have
+extern ushort multi_non_permanent_signature_after( ushort signature, int offset );
 
 extern void stuff_netplayer_info( net_player *nplayer, net_addr *addr, int ship_class, player *pplayer );
 extern int find_player(net_addr* addr);
 extern int find_player_no_port(net_addr *addr);
 extern int find_player_index(short player_id);
 extern int find_player_socket(PSNET_SOCKET_RELIABLE sock);	// note this is only valid to do on a server!
+
+// true on a client when the server sent this packet
+extern bool multi_packet_from_server(const header* hinfo);
 extern int multi_find_player_by_object( const object *obj );
 extern int multi_find_player_by_signature( int signature );
 extern std::pair<int, int> multi_find_player_by_callsign(const char *callsign, bool requires_ship = false);
@@ -213,6 +219,9 @@ int multi_unpack_turret_angles(ubyte* data, std::pair<bool, float>& angle1, std:
 
 // Cyborg17 - Compresses the list of subsystems, so that we don't have to mark each one with a ubyte
 int multi_pack_unpack_subsystem_list(bool write, ubyte* data, SCP_vector<ubyte>* flags, SCP_vector<float>* subsys_data);
+
+// returns the index'th subsystem of a ship, or nullptr if the index read from a packet is not in its list
+ship_subsys* multi_get_indexed_subsys(ship* shipp, int index);
 
 char multi_unit_to_char(float unit);
 float multi_char_to_unit(float val);

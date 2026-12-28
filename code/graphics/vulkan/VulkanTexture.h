@@ -188,6 +188,14 @@ public:
 	 */
 	vk::DescriptorImageInfo getFallbackTextureInfo3D();
 
+	/**
+	 * @brief Get a ready-to-use DescriptorImageInfo for the shadow map fallback
+	 *
+	 * A depth-format 2D array view plus a compare-enabled sampler, for the
+	 * sampler2DArrayShadow binding when no real shadow map is bound.
+	 */
+	vk::DescriptorImageInfo getFallbackShadowMapInfo();
+
 	// Texture access
 
 	/**
@@ -268,6 +276,14 @@ private:
 	/**
 	 * @brief Create a 1x1 white fallback texture (image + view + upload)
 	 */
+	/**
+	 * @brief Create the 1x1 depth fallback for shadow sampler bindings (image + view + clear)
+	 *
+	 * Cleared to depth 1.0 (the far plane), so a shader that does sample it reads
+	 * "nothing occluding" rather than undefined memory.
+	 */
+	bool createFallbackShadowTexture();
+
 	bool createFallbackTexture(vk::Image& outImage, VulkanAllocation& outAlloc,
 	                           vk::ImageView& outView, ImageViewType viewType,
 	                           uint32_t arrayLayers = 1, bool cubemap = false,
@@ -392,6 +408,9 @@ private:
 	};
 	SCP_vector<PendingCommandBuffer> m_pendingCommandBuffers;
 	size_t m_pendingUploadBytes = 0;
+	static constexpr size_t MAX_PENDING_UPLOADS = 64;
+	// signaled fences available for reuse by the next upload
+	SCP_vector<vk::Fence> m_freeUploadFences;
 
 	vk::Device m_device;
 	vk::PhysicalDevice m_physicalDevice;
@@ -419,6 +438,13 @@ private:
 	VulkanAllocation m_fallbackCubeAllocation;
 
 	// Fallback 1x1x1 white 3D texture for unbound sampler3D slots
+	// Depth fallback for the sampler2DArrayShadow binding. Sampled through
+	// m_shadowCompareSampler, not m_defaultSampler.
+	vk::Image m_fallbackShadowTexture;
+	vk::ImageView m_fallbackShadowView;       // 2D_ARRAY depth view (for sampler2DArrayShadow)
+	VulkanAllocation m_fallbackShadowAllocation;
+	vk::Sampler m_shadowCompareSampler;
+
 	vk::Image m_fallback3DTexture;
 	vk::ImageView m_fallback3DView;           // 3D view (for sampler3D)
 	VulkanAllocation m_fallback3DAllocation;
@@ -460,6 +486,8 @@ void vulkan_bm_page_in_start();
 void vulkan_bm_page_in_prepare();
 int vulkan_bm_make_render_target(int handle, int* width, int* height, int* bpp, int* mm_lvl, int flags);
 int vulkan_bm_set_render_target(int handle, int face);
+bool vulkan_screen_layer_begin(int bitmap);
+void vulkan_screen_layer_end();
 void vulkan_update_texture(int bitmap_handle, int bpp, const ubyte* data, int width, int height);
 ubyte* vulkan_get_bitmap_from_texture(int bitmap_num, int* width_out, int* height_out);
 

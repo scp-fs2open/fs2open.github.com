@@ -88,6 +88,7 @@ BriefingEditorDialog::BriefingEditorDialog(FredView* parent, EditorViewport* vie
 	ui->iconLabelLineEdit->setMaxLength(MAX_LABEL_LEN - 1);
 	ui->iconCloseupLabelLineEdit->setMaxLength(MAX_LABEL_LEN - 1);
 	ui->voiceFileLineEdit->setMaxLength(MAX_FILENAME_LEN - 1);
+	ui->musicPackWidget->setNameEditable();
 
 	// validate the icon id when the edit is committed (focus-out/Enter) rather than on every
 	// keystroke, so a transient value while typing can't pop a collision warning
@@ -110,6 +111,8 @@ void BriefingEditorDialog::accept()
 	if (_model->apply()) {
 		ui->defaultMusicWidget->stopPlayback();
 		ui->musicPackWidget->stopPlayback();
+		// Must run before QDialog::accept() hides us -- see BriefingMapWidget::releaseRenderTarget().
+		_mapWidget->releaseRenderTarget();
 		QDialog::accept();
 		_viewportLock.reset(); // unlock before restoring the grid so the viewport can process controls again
 		create_default_grid(); // restore the grid back to the normal version
@@ -125,6 +128,8 @@ void BriefingEditorDialog::reject()
 	if (rejectOrCloseHandler(this, _model.get(), _viewport)) {
 		ui->defaultMusicWidget->stopPlayback();
 		ui->musicPackWidget->stopPlayback();
+		// Must run before QDialog::reject() hides us -- see BriefingMapWidget::releaseRenderTarget().
+		_mapWidget->releaseRenderTarget();
 		QDialog::reject(); // actually close
 		_viewportLock.reset(); // unlock before restoring the grid so the viewport can process controls again
 		create_default_grid(); // restore the grid back to the normal version
@@ -252,15 +257,7 @@ void BriefingEditorDialog::updateUi()
 	// getBriefingMusicIndex() is 1-based (0 = None); widget uses Spooled_music index (-1 = None)
 	ui->defaultMusicWidget->setCurrentMusicIndex(_model->getBriefingMusicIndex() - 1);
 
-	// Substitute music is stored by name; find the corresponding Spooled_music index
-	{
-		const SCP_string& subName = _model->getSubstituteBriefingMusicName();
-		int smIdx = -1;
-		for (int i = 0; i < static_cast<int>(Spooled_music.size()); ++i) {
-			if (stricmp(Spooled_music[i].name, subName.c_str()) == 0) { smIdx = i; break; }
-		}
-		ui->musicPackWidget->setCurrentMusicIndex(smIdx);
-	}
+	ui->musicPackWidget->setCurrentName(_model->getSubstituteBriefingMusicName().c_str());
 
 	SCP_string stages = "No Stages";
 	int total = _model->getTotalStages();
@@ -695,12 +692,9 @@ void BriefingEditorDialog::on_defaultMusicWidget_currentIndexChanged(int spooled
 	_model->setBriefingMusicIndex(spooledMusicIdx + 1);
 }
 
-void BriefingEditorDialog::on_musicPackWidget_currentIndexChanged(int spooledMusicIdx)
+void BriefingEditorDialog::on_musicPackWidget_currentNameChanged(const QString& name)
 {
-	SCP_string name = (spooledMusicIdx >= 0 && spooledMusicIdx < static_cast<int>(Spooled_music.size()))
-	                      ? Spooled_music[spooledMusicIdx].name
-	                      : "";
-	_model->setSubstituteBriefingMusicName(name);
+	_model->setSubstituteBriefingMusicName(name.toUtf8().constData());
 }
 
 void BriefingEditorDialog::on_defaultMusicWidget_playbackStarted()

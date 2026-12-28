@@ -139,8 +139,15 @@ class Fred_mission_save {
 	 *
 	 * @details Searches for the comment to bypass. If found, and is before the end marker, this function will delete
 	 *  the comment from the internal buffer
+	 *
+	 * @return true if a comment was deleted
 	 */
-	void bypass_comment(const char* comment, const char* end = NULL);
+	bool bypass_comment(const char* comment, const char* end = nullptr);
+
+	/**
+	 * @brief Deletes every copy of the comment before the end marker, as bypass_comment does for one
+	 */
+	void bypass_all_comments(const char* comment, const char* end);
 
 	/**
 	 * @brief Pops a comment off of the fso_ver_comment stack, deleting it
@@ -415,6 +422,12 @@ class Fred_mission_save {
 	int save_mission_info();
 
 	/**
+	 * @brief Writes one of qtFRED's layer lists ($Editor Layers:, $Hidden Editor Layers:) as a quoted list, or removes
+	 * an old line when the list is empty
+	 */
+	void save_layer_list(const char* tag, const SCP_vector<SCP_string>& names);
+
+	/**
 	 * @brief Saves debriefing to a file
 	 *
 	 * @details Returns the value of CFred_mission_save::err, which is:
@@ -571,4 +584,9 @@ class Fred_mission_save {
 	 * handling newlines properly
 	 */
 	void fout_raw_comment(const char* comment_start);
+
+	/**
+	 * @brief Writes str to fp, setting err if the write fails
+	 */
+	void fout_puts(const char* str);
 };

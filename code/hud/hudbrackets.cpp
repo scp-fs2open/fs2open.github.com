@@ -220,8 +220,6 @@ void hud_target_show_dist_on_bracket(int x, int y, float distance, int font_num)
 
 int	Ships_attacking_bitmap = -1;
 
-int num_ships_attacking(int target_objnum);
-
 int draw_subsys_brackets(graphics::line_draw_list* draw_list, ship_subsys* subsys, int min_width, int min_height, bool draw, bool set_color, int* draw_coords)
 {
 	Assertion(subsys != NULL, "Invalid subsystem pointer passed to draw_subsys_brackets!");

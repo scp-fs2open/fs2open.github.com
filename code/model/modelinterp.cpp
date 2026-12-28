@@ -1032,37 +1032,30 @@ void model_page_out_textures(int model_num, bool release)
 	model_page_out_textures(pm, release);
 }
 
-void model_page_out_textures(polymodel* pm, bool release, const SCP_set<int>& skipTextures, const SCP_set<int>& skipGlowBanks)
+void model_page_out_textures(polymodel* pm, bool release)
 {
 	int i, j;
 	for (i = 0; i < pm->n_textures; i++) {
-		if (skipTextures.contains(i))
-			continue;
 		pm->maps[i].PageOut(release);
 	}
 
-	// NOTE: "release" doesn't work here for some, as of yet unknown, reason - taylor
+	// each bank owns one reference on each of its bitmaps, including banks a virtual POF copied from another model
 	for (j = 0; j < pm->n_glow_point_banks; j++) {
-		if(skipGlowBanks.contains(j))
-			continue;
 		glow_point_bank* bank = &pm->glow_point_banks[j];
 
-		if (bank->glow_bitmap >= 0) {
-		//	if (release) {
-		//		bm_release(bank->glow_bitmap);
-		//		bank->glow_bitmap = -1;
-		//	} else {
-				bm_unload(bank->glow_bitmap);
-		//	}
-		}
+		if (release) {
+			if (bank->glow_bitmap >= 0)
+				bm_release_ref(bank->glow_bitmap);
+			if (bank->glow_neb_bitmap >= 0)
+				bm_release_ref(bank->glow_neb_bitmap);
 
-		if (bank->glow_neb_bitmap >= 0) {
-		//	if (release) {
-		//		bm_release(bank->glow_neb_bitmap);
-		//		bank->glow_neb_bitmap = -1;
-		//	} else {
-				bm_unload(bank->glow_neb_bitmap);
-		//	}
+			bank->glow_bitmap = -1;
+			bank->glow_neb_bitmap = -1;
+		} else {
+			if (bank->glow_bitmap >= 0)
+				bm_page_out(bank->glow_bitmap);
+			if (bank->glow_neb_bitmap >= 0)
+				bm_page_out(bank->glow_neb_bitmap);
 		}
 	}
 }
@@ -1437,7 +1430,8 @@ void interp_configure_vertex_buffers(polymodel *pm, int mn, const model_read_def
 
 		new_buffer.flags = 0;
 
-		if (polygon_list[i].n_verts >= USHRT_MAX) {
+		// indices address the submodel's vertex list for all textures, so this texture's index count doesn't bound them
+		if (new_buffer.i_last >= USHRT_MAX) {
 			new_buffer.flags |= VB_FLAG_LARGE_INDEX;
 		}
 
@@ -1659,6 +1653,12 @@ void interp_create_transparency_index_buffer(polymodel *pm, int mn)
 			current_tri[j % NUM_VERTS_PER_TRI] = index;
 		}
 
+		if ( transparent_tri ) {
+			transparent_indices.push_back(current_tri[0]);
+			transparent_indices.push_back(current_tri[1]);
+			transparent_indices.push_back(current_tri[2]);
+		}
+
 		if ( transparent_indices.empty() ) {
 			continue;
 		}
@@ -1671,12 +1671,12 @@ void interp_create_transparency_index_buffer(polymodel *pm, int mn)
 		buffer_data &new_buff = trans_buffer->tex_buf.back();
 		new_buff.texture = tex_buf->texture;
 
-		if ( transparent_indices.size() > USHRT_MAX ) {
-			new_buff.flags |= VB_FLAG_LARGE_INDEX;
-		}
-
 		for ( int j = 0; j < (int)transparent_indices.size(); ++j ) {
 			new_buff.assign(j, transparent_indices[j]);
+		}
+
+		if ( new_buff.i_last >= USHRT_MAX ) {
+			new_buff.flags |= VB_FLAG_LARGE_INDEX;
 		}
 	}
 
@@ -1873,18 +1873,17 @@ texture_info::texture_info()
 }
 texture_info::texture_info(int bm_handle)
 {
+	clear();
+
 	if(!bm_is_valid(bm_handle))
-	{
-		clear();
 		return;
-	}
 
 	this->original_texture = bm_handle;
 	this->ResetTexture();
 }
 void texture_info::clear()
 {
-	texture = original_texture = -1;
+	texture = original_texture = held_texture = -1;
 	num_frames = 0;
 	total_time = 1.0f;
 }
@@ -1925,25 +1924,54 @@ void texture_info::PageIn()
 
 void texture_info::PageOut(bool release)
 {
-	if (texture >= 0) {
-		if (release) {
-			bm_release(texture);
-			texture = -1;
-			num_frames = 0;
-			total_time = 1.0f;
-		} else {
-			bm_unload(texture);
-		}
+	if (release) {
+		// release our own reference to a texture that was set from outside, if any
+		if (held_texture >= 0)
+			bm_release_ref(held_texture);
+
+		// release the texture we loaded; note that this is not necessarily the texture currently being drawn with
+		if (original_texture >= 0)
+			bm_release_ref(original_texture);
+
+		clear();
+	} else if (original_texture >= 0) {
+		// page out the texture we loaded, keeping our reference so that it can be paged back in; a texture set from
+		// outside is left alone, since whoever set it may still be using it
+		bm_page_out(original_texture);
 	}
+}
+void texture_info::AddReferences() const
+{
+	if (original_texture >= 0)
+		bm_add_ref(original_texture);
+	if (held_texture >= 0)
+		bm_add_ref(held_texture);
 }
 int texture_info::ResetTexture()
 {
-	return this->SetTexture(original_texture);
+	int result = this->SetTexture(original_texture);
+
+	// drop the held reference once we are back on the original
+	if (held_texture >= 0 && texture == original_texture) {
+		bm_release_ref_deferred(held_texture);
+		held_texture = -1;
+	}
+
+	return result;
 }
-int texture_info::SetTexture(int n_tex)
+int texture_info::SetTexture(int n_tex, bool take_reference)
 {
 	if(n_tex != -1 && !bm_is_valid(n_tex))
 		return texture;
+
+	if (take_reference) {
+		// take the new reference before releasing the old one, in case they are the same texture
+		if (n_tex != -1)
+			bm_add_ref(n_tex);
+		if (held_texture >= 0)
+			bm_release_ref_deferred(held_texture);
+		held_texture = n_tex;
+	}
 
 	//Set the new texture
 	texture = n_tex;
@@ -1969,7 +1997,7 @@ int texture_info::SetTexture(int n_tex)
 }
 
 //********************-----CLASS: texture_map-----********************//
-int texture_map::FindTexture(int bm_handle)
+int texture_map::FindTexture(int bm_handle) const
 {
 	if(!bm_is_valid(bm_handle))
 		return -1;
@@ -1981,7 +2009,7 @@ int texture_map::FindTexture(int bm_handle)
 	}
 	return -1;
 }
-int texture_map::FindTexture(const char* fname)
+int texture_map::FindTexture(const char* fname) const
 {
 	if(fname == NULL || !strlen(fname))
 		return -1;
@@ -1993,6 +2021,21 @@ int texture_map::FindTexture(const char* fname)
 		if (!strextcmp(buf, fname)) {
 			return i;
 		}
+	}
+	return -1;
+}
+// matches the textures loaded from the model file, ignoring any later changes
+int texture_map::FindOriginalTexture(const char* fname) const
+{
+	if (fname == nullptr || !strlen(fname))
+		return -1;
+
+	char buf[NAME_LENGTH];
+	for (int i = 0; i < TM_NUM_TYPES; i++)
+	{
+		bm_get_filename(this->textures[i].GetOriginalTexture(), buf);
+		if (!strextcmp(buf, fname))
+			return i;
 	}
 	return -1;
 }
@@ -2009,6 +2052,12 @@ void texture_map::PageOut(bool release)
 		this->textures[i].PageOut(release);
 }
 
+void texture_map::AddReferences() const
+{
+	for (const auto& tex : textures)
+		tex.AddReferences();
+}
+
 void texture_map::Clear()
 {
 	is_ambient = false;
@@ -2022,6 +2071,59 @@ void texture_map::ResetToOriginal()
 {
 	for(int i = 0; i < TM_NUM_TYPES; i++)
 		this->textures[i].ResetTexture();
+}
+
+//********************-----CLASS: model_texture_replace-----********************//
+model_texture_replace::model_texture_replace()
+{
+	m_handles.fill(-1);
+}
+
+model_texture_replace::~model_texture_replace()
+{
+	// the array can be dropped mid-frame (a class change, or a script sharing another instance's array), after
+	// draws using its handles have been queued
+	for (int tex : m_handles)
+		if (tex >= 0)
+			bm_release_ref_deferred(tex);
+}
+
+static bool valid_replacement_index(int index)
+{
+	Assertion(index >= 0 && index < MAX_REPLACEMENT_TEXTURES, "Replacement texture index %d is out of range!", index);
+	return index >= 0 && index < MAX_REPLACEMENT_TEXTURES;
+}
+
+void model_texture_replace::adopt(int index, int handle)
+{
+	if (!valid_replacement_index(index))
+		return;
+
+	int& slot = m_handles[index];
+
+	// draws already queued this frame may have captured the old handle
+	if (slot >= 0)
+		bm_release_ref_deferred(slot);
+
+	slot = handle;
+}
+
+void model_texture_replace::reference(int index, int handle)
+{
+	// check this before taking the reference, since adopt() would refuse it without releasing
+	if (!valid_replacement_index(index))
+		return;
+
+	// REPLACE_WITH_INVISIBLE is stored as-is; anything else must be a valid bitmap, or the slot is cleared
+	if (handle != REPLACE_WITH_INVISIBLE && bm_add_ref(handle) < 0)
+		handle = -1;
+
+	adopt(index, handle);
+}
+
+void model_texture_replace::clear(int index)
+{
+	adopt(index, -1);
 }
 
 bsp_polygon_data::bsp_polygon_data(ubyte* _bsp_data, int _bsp_data_size)

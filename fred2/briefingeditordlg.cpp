@@ -30,6 +30,7 @@
 #include "sound/audiostr.h"
 #include "localization/localize.h"
 #include "mod_table/mod_table.h"
+#include "utils/array_utils.h"
 
 #ifdef _DEBUG
 #undef THIS_FILE
@@ -87,6 +88,7 @@ briefing_editor_dlg::briefing_editor_dlg(CWnd* pParent /*=NULL*/)
 	m_voice_id = -1;
 	m_cur_stage = 0;
 	m_last_stage = m_cur_icon = m_last_icon = -1;
+	modified = 0;
 	m_tree._model.modified = &modified;  // provide way to indicate trees are modified in dialog
 
 	// copy view initialization
@@ -354,7 +356,9 @@ void briefing_editor_dlg::update_data(int update)
 	// save off current data before we update over it with new briefing stage/team stuff
 	Briefing = save_briefing;
 
-	Mission_music[SCORE_BRIEFING] = m_briefing_music - 1;
+	MODIFY(Mission_music[SCORE_BRIEFING], m_briefing_music - 1);
+	if (strcmp(The_mission.substitute_briefing_music_name, m_substitute_briefing_music) != 0)
+		set_modified();
 	strcpy_s(The_mission.substitute_briefing_music_name, m_substitute_briefing_music);
 	if (m_last_stage >= 0) {
 		ptr = &Briefing->stages[m_last_stage];
@@ -377,12 +381,12 @@ void briefing_editor_dlg::update_data(int update)
 		else
 			i &= ~BS_FORWARD_CUT;
 
-		if (m_no_grid)
-			ptr->draw_grid = false;
-		else
-			ptr->draw_grid = true;
+		MODIFY(ptr->draw_grid, !m_no_grid);
 
 		MODIFY(ptr->flags, i);
+		if (modified)
+			set_modified();
+		modified = 0;
 		ptr->formula = m_tree._model.save_tree();
 		switch (m_lines.GetCheck()) {
 			case 1:
@@ -1216,7 +1220,7 @@ void briefing_editor_dlg::OnDeleteIcon()
 
 void briefing_editor_dlg::delete_icon(int num)
 {
-	int i, l, z;
+	int i, z;
 
 	if (num < 0)
 		num = m_cur_icon;
@@ -1227,31 +1231,21 @@ void briefing_editor_dlg::delete_icon(int num)
 	Assert(m_cur_stage >= 0);
 	Assert(Briefing->stages[m_cur_stage].num_icons);
 	z = m_cur_icon;
-	if (z == num)
+	if (!array_adjust_index_for_removal(z, num))
 		z = -1;
-	if (z > num)
-		z--;
 
 	m_cur_icon = -1;
 	update_data(1);
 	obj_delete(icon_obj[num]);
 
-	// remove any lines that reference the icon being deleted
-	i = Briefing->stages[m_cur_stage].num_lines;
-	while (i--)
-		if ((Briefing->stages[m_cur_stage].lines[i].start_icon == num) || (Briefing->stages[m_cur_stage].lines[i].end_icon == num)) {
-			Briefing->stages[m_cur_stage].num_lines--;
-			for (l=i; l<Briefing->stages[m_cur_stage].num_lines; l++)
-				Briefing->stages[m_cur_stage].lines[l] = Briefing->stages[m_cur_stage].lines[l+1];
-		}
-
-	// fix the indexes of lines that reference the icons being shifted down
+	// remove any lines that reference the icon being deleted, and fix the indexes of the rest
+	int kept = 0;
 	for (i=0; i<Briefing->stages[m_cur_stage].num_lines; i++) {
-		if (Briefing->stages[m_cur_stage].lines[i].start_icon > num)
-			Briefing->stages[m_cur_stage].lines[i].start_icon--;
-		if (Briefing->stages[m_cur_stage].lines[i].end_icon > num)
-			Briefing->stages[m_cur_stage].lines[i].end_icon--;
+		auto &line = Briefing->stages[m_cur_stage].lines[i];
+		if (array_adjust_index_for_removal(line.start_icon, num) && array_adjust_index_for_removal(line.end_icon, num))
+			Briefing->stages[m_cur_stage].lines[kept++] = line;
 	}
+	Briefing->stages[m_cur_stage].num_lines = kept;
 
 	for (i=num+1; i<Briefing->stages[m_cur_stage].num_icons; i++) {
 		Briefing->stages[m_cur_stage].icons[i-1] = Briefing->stages[m_cur_stage].icons[i];

@@ -341,35 +341,17 @@ void HudGaugeEscort::renderIcon(int x, int y, int index, float scale, bool confi
 	} else {
 		// For config we do friendly, friendly disable, and hostile in that order
 		// But try to find defined IFFs that match, else just use red and green
-		bool found;
+		int team;
 		switch (index) {
 		case 2:
 			// Try to find hostile
-			found = false;
-			for (iff_info& iff : Iff_info) {
-				if (!stricmp(iff.iff_name, "hostile")) {
-					gr_set_color_fast(iff_get_color(iff.color_index, false));
-					found = true;
-					break;
-				}
-			}
-			if (!found) {
-				gr_set_color_fast(&Color_bright_red);
-			}
+			team = iff_lookup("Hostile");
+			gr_set_color_fast(team >= 0 ? iff_get_color_by_team(team, -1, 0) : &Color_bright_red);
 			break;
 		default:
 			// Try to find friendly
-			found = false;
-			for (iff_info& iff : Iff_info) {
-				if (!stricmp(iff.iff_name, "friendly")) {
-					gr_set_color_fast(iff_get_color(iff.color_index, false));
-					found = true;
-					break;
-				}
-			}
-			if (!found) {
-				gr_set_color_fast(&Color_bright_green);
-			}
+			team = iff_lookup("Friendly");
+			gr_set_color_fast(team >= 0 ? iff_get_color_by_team(team, -1, 0) : &Color_bright_green);
 			break;
 		}
 	}

@@ -1,13 +1,17 @@
 #include "options/OptionsManager.h"
 #include "options/Option.h"
+#include "options/default_settings_table.h"
+#include "camera/camera.h"
 #include "graphics/2d.h"
 #include "graphics/shadows.h"
 #include "cmdline/cmdline.h"
+#include "hud/hud.h"
 #include "localization/localize.h"
 #include "mod_table/mod_table.h"
 #include "parse/parselo.h"
 #include "math/floating.h"
 #include "osapi/osregistry.h"
+#include "playerman/player.h"
 #include "utils/finally.h"
 
 #include "util/FSTestFixture.h"
@@ -111,10 +115,10 @@ TEST_F(OptionsManagerOverride, LaterOverrideReplacesEarlierOne)
 // type) rather than getCurrentValueDescription(), because several options' display functions call XSTR() for
 // localized display strings (e.g. "On"/"Off", the shadow quality tiers). XSTR() hits an Int3() unless
 // lcl_xstr_init() ran first, and the OptionsManagerOverride fixture never runs it. Only FSTestFixture does,
-// and Xstr_inited stays set for the rest of the process afterwards, so under --gtest_shuffle a display call
-// from this fixture crashes or passes purely by test order. getValue() only exercises the deserializer, which
-// is exactly the contract these tests are checking anyway. The one test that must go through a display
-// function uses the OptionsManagerOverrideLocalized fixture below instead.
+// and its teardown resets Xstr_inited, so a display call from this fixture would hit the Int3() regardless
+// of test order. getValue() only exercises the deserializer, which is exactly the contract these tests are
+// checking anyway. The one test that must go through a display function uses the
+// OptionsManagerOverrideLocalized fixture below instead.
 
 // The display and window mode apply in a hook after the persist; what it could not apply must reach the restart prompt
 // like an option whose listener returned false. Nothing is pending, so the test writes no settings.
@@ -338,9 +342,6 @@ class OptionsManagerPersistHook : public test::FSTestFixture {
 		Ingame_options_save_found = true;
 		os_init_registry_stuff(nullptr, "Test");
 
-		// A pilot load in an earlier test leaves pending edits whose listeners dereference Player
-		OptionsManager::instance()->discardChanges();
-
 		_option =
 			OptionBuilder<int>("Test.Hook.Changed", SCP_string("Test.Hook.Changed"), SCP_string("Test.Hook.Changed"))
 				.default_val(0)
@@ -551,20 +552,25 @@ class TextureFilterSetting : public OptionsManagerOverride {
 	static void parseDefault(const char* value)
 	{
 		SCP_string text = SCP_string(value) + "\n";
-		reset_parse(text.data());
+		PauseParseGuard guard(text.data(), "TextureFilter default");
 		OptionsManager::instance()->getOptionByKey("Graphics.TextureFilter")->parseDefaultSetting();
-		reset_parse(nullptr);
 	}
-	void SetUp() override { _saved_ingame = Using_in_game_options; }
+	void SetUp() override
+	{
+		_saved_ingame = Using_in_game_options;
+		_saved_filter_override = Gr_texture_filter_override;
+	}
 	void TearDown() override
 	{
 		parseDefault("Trilinear");
 		Using_in_game_options = _saved_ingame;
+		Gr_texture_filter_override = _saved_filter_override;
 		OptionsManagerOverride::TearDown();
 	}
 
   private:
 	bool _saved_ingame = true;
+	int _saved_filter_override = -1;
 };
 
 TEST_F(TextureFilterSetting, InGameDefaultIsTrilinear)
@@ -593,6 +599,29 @@ TEST_F(TextureFilterSetting, OverrideIsReadWithoutALoad)
 	Using_in_game_options = true;
 	parseDefault("Bilinear");
 	OptionsManager::instance()->setOverride("Graphics.TextureFilter", std::unique_ptr<json_t>(json_integer(1)), "test");
+	ASSERT_EQ(gr_texture_filter_setting(), 1);
+}
+
+// qtFRED sets this value when a mod turns off the in-game options
+TEST_F(TextureFilterSetting, WithoutInGameOptionsTheMemoryValueWins)
+{
+	Using_in_game_options = false;
+	Gr_texture_filter_override = 0;
+	ASSERT_EQ(gr_texture_filter_setting(), 0);
+}
+
+// With only the case above, a function that always returns 0 for the memory value would pass
+TEST_F(TextureFilterSetting, WithoutInGameOptionsTheMemoryValueCanBeTrilinear)
+{
+	Using_in_game_options = false;
+	Gr_texture_filter_override = 1;
+	ASSERT_EQ(gr_texture_filter_setting(), 1);
+}
+
+TEST_F(TextureFilterSetting, InGameOptionsIgnoreTheMemoryValue)
+{
+	Using_in_game_options = true;
+	Gr_texture_filter_override = 0;
 	ASSERT_EQ(gr_texture_filter_setting(), 1);
 }
 
@@ -652,4 +681,236 @@ TEST_F(OptionsManagerOverride, LanguageObjectOverrideRoundTrips)
 		"-lang");
 
 	ASSERT_EQ(typedOpt->getValue(), expected_idx);
+}
+
+// Restores the HUD globals these options write, so a failing assertion can't leak a value into later tests.
+class HudOptionGlobalsGuard {
+  public:
+	HudOptionGlobalsGuard()
+		: _orb(Cmdline_orb_radar), _scan(Cmdline_dualscanlines), _rearm(Cmdline_rearm_timer),
+		  _ballistic(Cmdline_ballistic_gauge), _targetInfo(Extra_target_info)
+	{
+	}
+	~HudOptionGlobalsGuard()
+	{
+		Cmdline_orb_radar = _orb;
+		Cmdline_dualscanlines = _scan;
+		Cmdline_rearm_timer = _rearm;
+		Cmdline_ballistic_gauge = _ballistic;
+		Extra_target_info = _targetInfo;
+	}
+
+  private:
+	int _orb;
+	int _scan;
+	int _rearm;
+	int _ballistic;
+	bool _targetInfo;
+};
+
+// cmdline.cpp overrides these keys by name; a typo there would leave an override no option ever reads.
+TEST_F(OptionsManagerOverride, HudFlagOptionsAreRegistered)
+{
+	for (const char* key :
+		{"HUD.OrbRadar", "HUD.DualScanLines", "HUD.RearmTimer", "HUD.TargetInfo", "HUD.BallisticGauge"}) {
+		ASSERT_NE(OptionsManager::instance()->getOptionByKey(key), nullptr) << key;
+	}
+}
+
+// These three are read once when the HUD is built, so a change after startup must ask for a restart.
+TEST_F(OptionsManagerOverride, HudStartupOptionsApplyOnlyOnInitialLoad)
+{
+	HudOptionGlobalsGuard guard;
+	Cmdline_orb_radar = 0;
+	Cmdline_dualscanlines = 0;
+	Cmdline_rearm_timer = 0;
+
+	for (const char* key : {"HUD.OrbRadar", "HUD.DualScanLines", "HUD.RearmTimer"}) {
+		auto* opt = OptionsManager::instance()->getOptionByKey(key);
+		ASSERT_NE(opt, nullptr) << key;
+		OptionsManager::instance()->setOverride(key, std::unique_ptr<json_t>(json_true()), "-test_flag");
+		opt->loadInitial();
+		ASSERT_FALSE(opt->valueChanged(json_false())) << key;
+		ASSERT_TRUE(opt->getIsOnce()) << key;
+	}
+
+	ASSERT_EQ(Cmdline_orb_radar, 1);
+	ASSERT_EQ(Cmdline_dualscanlines, 1);
+	ASSERT_EQ(Cmdline_rearm_timer, 1);
+}
+
+TEST_F(OptionsManagerOverride, TargetInfoOptionAppliesLive)
+{
+	HudOptionGlobalsGuard guard;
+	auto* opt = OptionsManager::instance()->getOptionByKey("HUD.TargetInfo");
+	ASSERT_NE(opt, nullptr);
+
+	Extra_target_info = false;
+	ASSERT_TRUE(opt->valueChanged(json_true()));
+	ASSERT_TRUE(Extra_target_info);
+	ASSERT_TRUE(opt->valueChanged(json_false()));
+	ASSERT_FALSE(Extra_target_info);
+}
+
+TEST_F(OptionsManagerOverride, BallisticGaugeOptionAppliesLive)
+{
+	HudOptionGlobalsGuard guard;
+	auto* opt = OptionsManager::instance()->getOptionByKey("HUD.BallisticGauge");
+	ASSERT_NE(opt, nullptr);
+
+	Cmdline_ballistic_gauge = 0;
+	ASSERT_TRUE(opt->valueChanged(json_true()));
+	ASSERT_EQ(Cmdline_ballistic_gauge, 1);
+	ASSERT_TRUE(opt->valueChanged(json_false()));
+	ASSERT_EQ(Cmdline_ballistic_gauge, 0);
+}
+
+// The options UI words the tooltip by source, so a mod's override must not read as a command line flag
+TEST_F(OptionsManagerOverride, OverrideRemembersItsSource)
+{
+	auto* mgr = OptionsManager::instance();
+	mgr->setOverride("Test.OverrideSource.Flag", std::unique_ptr<json_t>(json_true()), "-test_flag");
+	mgr->setOverride("Test.OverrideSource.Mod",
+		std::unique_ptr<json_t>(json_true()),
+		"an active mod",
+		OverrideSource::Mod);
+
+	ASSERT_EQ(mgr->getOverrideSource("Test.OverrideSource.Flag"), OverrideSource::CommandLine);
+	ASSERT_EQ(mgr->getOverrideSource("Test.OverrideSource.Mod"), OverrideSource::Mod);
+	ASSERT_FALSE(mgr->getOverrideSource("Test.OverrideSource.Missing").has_value());
+}
+
+// Flags are read before the HUD tables, so a mod's override replaces a flag's and must carry the mod's source
+TEST_F(OptionsManagerOverride, ModOverrideReplacesFlagOverride)
+{
+	auto* mgr = OptionsManager::instance();
+	mgr->setOverride("Test.OverrideSource.Replaced", std::unique_ptr<json_t>(json_true()), "-test_flag");
+	mgr->setOverride("Test.OverrideSource.Replaced",
+		std::unique_ptr<json_t>(json_false()),
+		"an active mod",
+		OverrideSource::Mod);
+
+	ASSERT_EQ(mgr->getOverrideSource("Test.OverrideSource.Replaced"), OverrideSource::Mod);
+	ASSERT_EQ(mgr->getOverrideReason("Test.OverrideSource.Replaced"), SCP_string("an active mod"));
+}
+
+TEST_F(OptionsManagerOverride, StringOverrideKeepsItsSource)
+{
+	auto* mgr = OptionsManager::instance();
+	mgr->setOverride("Test.OverrideSource.String", "true", "an active mod", OverrideSource::Mod);
+
+	ASSERT_EQ(mgr->getOverrideSource("Test.OverrideSource.String"), OverrideSource::Mod);
+}
+
+// Each test has its own default_settings.tbl. The table defaults, the enforced keys and the option list are all
+// process-wide, so every option those tables name goes back to its built-in default after each test.
+class EnforcedOptions : public test::FSTestFixture {
+  public:
+	EnforcedOptions() : test::FSTestFixture(INIT_CFILE) { pushModDir("options"); }
+
+  protected:
+	void SetUp() override
+	{
+		test::FSTestFixture::SetUp();
+		_options = OptionsManager::instance()->getOptions();
+	}
+	void TearDown() override
+	{
+		auto* mgr = OptionsManager::instance();
+		mgr->clearOverrides();
+		mgr->discardChanges();
+
+		// Loading removed the enforced options
+		for (auto option : _options) {
+			if (mgr->getOptionByKey(option->getConfigKey()) == nullptr) {
+				mgr->addOption(std::move(option));
+			}
+		}
+		for (const auto& [key, value] : _defaults) {
+			mgr->unenforceOption(key);
+
+			SCP_string text = SCP_string(value) + "\n";
+			PauseParseGuard guard(text.data(), "option default");
+			auto* option = mgr->getOptionByKey(key);
+			option->parseDefaultSetting();
+			option->loadInitial();
+		}
+
+		test::FSTestFixture::TearDown();
+	}
+
+	// An edit that is not persisted yet reads the same as a value from the player's settings file
+	static void setPlayerValue(const char* key, json_t* value)
+	{
+		OptionsManager::instance()->setConfigValue(key, std::unique_ptr<json_t>(value));
+	}
+
+	// What the game does at startup
+	static void loadOptions()
+	{
+		default_settings_init();
+		OptionsManager::instance()->loadInitialValues();
+	}
+
+  private:
+	SCP_vector<std::shared_ptr<const OptionBase>> _options;
+	const SCP_vector<std::pair<const char*, const char*>> _defaults = {
+		{"Graphics.FOV", "0.75"},
+		{"Graphics.CockpitFOV", "0.75"},
+		{"Graphics.CockpitFOVToggle", "NO"},
+		{"Game.FlightMode", "Ship Locked"},
+		{"Game.FlightCursorExtent", "0.348"},
+		{"Game.FlightCursorDeadzone", "0.02"},
+		{"HUD.OrbRadar", "NO"},
+		{"HUD.DualScanLines", "NO"},
+		{"HUD.RearmTimer", "NO"},
+		{"HUD.TargetInfo", "NO"},
+		{"HUD.BallisticGauge", "NO"},
+	};
+};
+
+TEST_F(EnforcedOptions, EnforcedValuesReachTheGame)
+{
+	auto* mgr = OptionsManager::instance();
+	// Neither a flag nor what the player saved before the mod enforced the option may win
+	mgr->setOverride("Graphics.FOV", std::unique_ptr<json_t>(json_real(1.0)), "-fov");
+	setPlayerValue("Graphics.CockpitFOV", json_real(1.0));
+	setPlayerValue("Graphics.CockpitFOVToggle", json_false());
+	setPlayerValue("Game.FlightCursorExtent", json_real(0.5));
+	setPlayerValue("HUD.OrbRadar", json_false());
+
+	loadOptions();
+
+	EXPECT_FLOAT_EQ(std::get<float>(VIEWER_ZOOM_DEFAULT), 0.5f);
+	EXPECT_FLOAT_EQ(std::get<float>(COCKPIT_ZOOM_DEFAULT), 0.625f);
+
+	EXPECT_EQ(Player_flight_mode, FlightMode::FlightCursor);
+	EXPECT_FLOAT_EQ(Flight_cursor_extent, 0.25f);
+	EXPECT_FLOAT_EQ(Flight_cursor_deadzone, 0.125f);
+
+	EXPECT_EQ(Cmdline_orb_radar, 1);
+	EXPECT_EQ(Cmdline_dualscanlines, 1);
+	EXPECT_EQ(Cmdline_rearm_timer, 1);
+	EXPECT_TRUE(Extra_target_info);
+	EXPECT_EQ(Cmdline_ballistic_gauge, 1);
+
+	EXPECT_EQ(mgr->getOptionByKey("Graphics.FOV"), nullptr);
+	EXPECT_NE(mgr->getOptionByKey("Graphics.VSync"), nullptr);
+}
+
+// The toggle's listener reads the cockpit FOV itself, also when the player changes the toggle later
+TEST_F(EnforcedOptions, EnforcedCockpitFovSurvivesTheToggle)
+{
+	setPlayerValue("Graphics.CockpitFOV", json_real(1.0));
+	setPlayerValue("Graphics.CockpitFOVToggle", json_true());
+
+	loadOptions();
+	EXPECT_FLOAT_EQ(std::get<float>(COCKPIT_ZOOM_DEFAULT), 0.625f);
+
+	auto* toggle = OptionsManager::instance()->getOptionByKey("Graphics.CockpitFOVToggle");
+	ASSERT_NE(toggle, nullptr);
+	EXPECT_TRUE(toggle->valueChanged(json_false()));
+	EXPECT_FLOAT_EQ(std::get<float>(COCKPIT_ZOOM_DEFAULT), std::get<float>(VIEWER_ZOOM_DEFAULT));
+	EXPECT_TRUE(toggle->valueChanged(json_true()));
+	EXPECT_FLOAT_EQ(std::get<float>(COCKPIT_ZOOM_DEFAULT), 0.625f);
 }

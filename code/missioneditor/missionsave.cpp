@@ -106,14 +106,14 @@ int Fred_mission_save::autosave_mission_file(char* pathname)
 	return err;
 }
 
-void Fred_mission_save::bypass_comment(const char* comment, const char* end)
+bool Fred_mission_save::bypass_comment(const char* comment, const char* end)
 {
 	char* ch = strstr(raw_ptr, comment);
 	if (ch != nullptr) {
 		if (end != nullptr) {
 			char* ep = strstr(raw_ptr, end);
 			if (ep != nullptr && ep < ch)
-				return;
+				return false;
 		}
 		char* writep = ch;
 		char* readp = strchr(writep, '\n');
@@ -127,6 +127,16 @@ void Fred_mission_save::bypass_comment(const char* comment, const char* end)
 		}
 
 		*writep = '\0';
+		return true;
+	}
+
+	return false;
+}
+
+void Fred_mission_save::bypass_all_comments(const char* comment, const char* end)
+{
+	// each pass deletes one line of the mission text, so the loop ends
+	while (bypass_comment(comment, end)) {
 	}
 }
 
@@ -171,6 +181,13 @@ void Fred_mission_save::convert_special_tags_to_retail() const
 	}
 }
 
+void Fred_mission_save::fout_puts(const char* str)
+{
+	if (cfputs(str, fp) == EOF && err == 0) {
+		err = -19;
+	}
+}
+
 int Fred_mission_save::fout(const char* format, ...)
 {
 	// don't output anything if we're saving in retail and have version-specific comments active
@@ -189,7 +206,7 @@ int Fred_mission_save::fout(const char* format, ...)
 	vsprintf(str, format, args);
 	va_end(args);
 
-	cfputs(str.c_str(), fp);
+	fout_puts(str.c_str());
 	return 0;
 }
 
@@ -256,23 +273,23 @@ int Fred_mission_save::fout_ext(const char* pre_str, const char* format, ...)
 					if (first_line) {
 						first_line = false;
 					} else {
-						cfputs(fso_ver_comment.back().c_str(), fp);
-						cfputs(" ", fp);
+						fout_puts(fso_ver_comment.back().c_str());
+						fout_puts(" ");
 					}
 
-					cfputs(str_p, fp);
-					cfputc('\n', fp);
+					fout_puts(str_p);
+					fout_puts("\n");
 
 					str_p = ch + 1;
 				} else {
 					if (first_line) {
 						first_line = false;
 					} else {
-						cfputs(fso_ver_comment.back().c_str(), fp);
-						cfputs(" ", fp);
+						fout_puts(fso_ver_comment.back().c_str());
+						fout_puts(" ");
 					}
 
-					cfputs(str_p, fp);
+					fout_puts(str_p);
 
 					str_p = ch + 1;
 
@@ -282,9 +299,9 @@ int Fred_mission_save::fout_ext(const char* pre_str, const char* format, ...)
 
 			// be sure to account for any ending elements too
 			if (strlen(str_p)) {
-				cfputs(fso_ver_comment.back().c_str(), fp);
-				cfputs(" ", fp);
-				cfputs(str_p, fp);
+				fout_puts(fso_ver_comment.back().c_str());
+				fout_puts(" ");
+				fout_puts(str_p);
 			}
 
 			vm_free(str_out_c);
@@ -292,7 +309,7 @@ int Fred_mission_save::fout_ext(const char* pre_str, const char* format, ...)
 		}
 	}
 
-	cfputs(str_out_c, fp);
+	fout_puts(str_out_c);
 
 	vm_free(str_out_c);
 	return 0;
@@ -324,7 +341,7 @@ int Fred_mission_save::fout_version(const char* format, ...)
 		str_scp.append(fso_ver_comment.back().c_str());
 		str_scp.append(" ");
 
-		cfputs(str_scp.c_str(), fp);
+		fout_puts(str_scp.c_str());
 
 		str_scp = "";
 	}
@@ -351,23 +368,23 @@ int Fred_mission_save::fout_version(const char* format, ...)
 					if (first_line) {
 						first_line = false;
 					} else {
-						cfputs(fso_ver_comment.back().c_str(), fp);
-						cfputs(" ", fp);
+						fout_puts(fso_ver_comment.back().c_str());
+						fout_puts(" ");
 					}
 
-					cfputs(str_p, fp);
-					cfputc('\n', fp);
+					fout_puts(str_p);
+					fout_puts("\n");
 
 					str_p = ch + 1;
 				} else {
 					if (first_line) {
 						first_line = false;
 					} else {
-						cfputs(fso_ver_comment.back().c_str(), fp);
-						cfputs(" ", fp);
+						fout_puts(fso_ver_comment.back().c_str());
+						fout_puts(" ");
 					}
 
-					cfputs(str_p, fp);
+					fout_puts(str_p);
 
 					str_p = ch + 1;
 
@@ -377,9 +394,9 @@ int Fred_mission_save::fout_version(const char* format, ...)
 
 			// be sure to account for any ending elements too
 			if (strlen(str_p)) {
-				cfputs(fso_ver_comment.back().c_str(), fp);
-				cfputs(" ", fp);
-				cfputs(str_p, fp);
+				fout_puts(fso_ver_comment.back().c_str());
+				fout_puts(" ");
+				fout_puts(str_p);
 			}
 
 			vm_free(str_c);
@@ -387,7 +404,7 @@ int Fred_mission_save::fout_version(const char* format, ...)
 		}
 	}
 
-	cfputs(str_c, fp);
+	fout_puts(str_c);
 
 	vm_free(str_c);
 	return 0;
@@ -598,6 +615,34 @@ void Fred_mission_save::save_ai_goals(ai_goal* goalp, int ship)
 
 		} else if (goalp[i].ai_mode == AI_GOAL_WARP) {
 			fout("( ai-warp-out %d ) ", goalp[i].priority);
+
+		} else if (goalp[i].ai_mode == AI_GOAL_DESTROY_TURRET_TYPE) {
+			if (Weapon_info.in_bounds(goalp[i].int_data)) {
+				fout( "( ai-destroy-turret-type \"%s\" %d ) ", Weapon_info[goalp[i].int_data].name, goalp[i].priority );
+			} else {
+				auto shipname = "a wing";
+				if (ship >= 0) {
+					shipname = Ships[ship].ship_name;
+				}
+				Warning(LOCATION,
+					"AI destroy turret type goal for \"%s\" has invalid weapon index %i\n",
+					shipname,
+					goalp[i].int_data);
+			}
+
+		} else if (goalp[i].ai_mode == AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP) {
+			if (!Weapon_info.in_bounds(goalp[i].int_data)) {
+				auto shipname = "a wing";
+				if (ship >= 0) {
+					shipname = Ships[ship].ship_name;
+				}
+				Warning(LOCATION,
+					"AI destroy turret type on ship goal for \"%s\" has invalid weapon index %i\n",
+					shipname,
+					goalp[i].int_data);
+			} else {
+				fout( "( ai-destroy-turret-type-on-ship \"%s\" \"%s\" %d ) ", Weapon_info[goalp[i].int_data].name, goalp[i].target_name, goalp[i].priority );
+			}
 
 		} else {
 			valid = 1;
@@ -2408,6 +2453,40 @@ int Fred_mission_save::save_messages()
 	return err;
 }
 
+// The old file moves aside first because Windows can't rename a file over an existing one
+static bool replace_mission_file(const char* savepath, const char* mission_path, bool keep_backup)
+{
+	SCP_string old_path = mission_path;
+	if (keep_backup) {
+		// drop extension
+		const auto ext_pos = old_path.rfind('.');
+		if (ext_pos != SCP_string::npos) {
+			old_path.erase(ext_pos);
+		}
+		old_path += ".bak";
+	} else {
+		old_path += ".saving";
+	}
+	const char* aside = old_path.c_str();
+
+#ifdef _WIN32
+	cf_attrib(mission_path, 0, FILE_ATTRIBUTE_READONLY, CF_TYPE_MISSIONS);
+	cf_attrib(aside, 0, FILE_ATTRIBUTE_READONLY, CF_TYPE_MISSIONS);
+#endif
+	cf_delete(aside, CF_TYPE_MISSIONS);
+	cf_rename(mission_path, aside, CF_TYPE_MISSIONS);
+
+	if (cf_rename(savepath, mission_path, CF_TYPE_MISSIONS) != CF_RENAME_SUCCESS) {
+		cf_rename(aside, mission_path, CF_TYPE_MISSIONS);
+		return false;
+	}
+
+	if (!keep_backup) {
+		cf_delete(aside, CF_TYPE_MISSIONS);
+	}
+	return true;
+}
+
 int Fred_mission_save::save_mission_file(const char* pathname)
 {
 	char savepath[MAX_PATH_LEN];
@@ -2439,25 +2518,8 @@ int Fred_mission_save::save_mission_file(const char* pathname)
 	save_mission_internal(savepath);
 
 	if (!err) {
-		if (save_config.create_bak_file) {
-			char backup_name[MAX_PATH_LEN];
-
-			strcpy_s(backup_name, pathname);
-
-			// drop extension
-			auto ext_ch = strrchr(backup_name, '.');
-			if (ext_ch != nullptr)
-				*ext_ch = 0;
-
-			strcat_s(backup_name, ".bak");
-#ifdef _WIN32
-			cf_attrib(pathname, 0, FILE_ATTRIBUTE_READONLY, CF_TYPE_MISSIONS);
-#endif
-			cf_delete(backup_name, CF_TYPE_MISSIONS);
-			cf_rename(pathname, backup_name, CF_TYPE_MISSIONS);
-			cf_rename(savepath, pathname, CF_TYPE_MISSIONS);
-		} else {
-			cf_rename(savepath, pathname, CF_TYPE_MISSIONS);
+		if (!replace_mission_file(savepath, pathname, save_config.create_bak_file)) {
+			err = -1;
 		}
 	}
 
@@ -2487,9 +2549,10 @@ int Fred_mission_save::save_template_file(const char* pathname)
 	save_mission_internal(savepath);
 
 	if (!err) {
-		// Templates don't get .bak backups; just overwrite directly
-		cf_delete(pathname, CF_TYPE_MISSIONS);
-		cf_rename(savepath, pathname, CF_TYPE_MISSIONS);
+		// Templates don't get .bak backups
+		if (!replace_mission_file(savepath, pathname, false)) {
+			err = -1;
+		}
 	}
 
 	return err;
@@ -2577,7 +2640,9 @@ int Fred_mission_save::save_mission_info()
 		fout("\n+Flags:");
 	}
 
-	fout(" " UINT64_T_ARG, The_mission.flags.to_u64());
+	auto mission_flags = The_mission.flags;
+	mission_clear_inactive_flags(mission_flags);
+	fout(" " UINT64_T_ARG, mission_flags.to_u64());
 
 	// maybe write out Nebula values
 	if (The_mission.flags[Mission::Mission_Flags::Fullneb]) {
@@ -2923,7 +2988,10 @@ int Fred_mission_save::save_mission_info()
 		}
 	}
 
-	if (Mission_all_attack) {
+	// older engines read All Teams at War only from this tag, not from the mission flag
+	if (The_mission.flags[Mission::Mission_Flags::All_attack] &&
+		(save_config.save_format == MissionFormat::RETAIL ||
+			The_mission.required_fso_version <= gameversion::version(26, 3))) {
 		if (optional_string_fred("+All Teams Attack")) {
 			parse_comments();
 		} else {
@@ -3113,15 +3181,14 @@ int Fred_mission_save::save_mission_info()
 	}
 
 	// Goober5000's AI profile stuff
-	int profile_index = AI_PROFILES_INDEX(The_mission.ai_profile);
-	Assert(profile_index >= 0 && profile_index < MAX_AI_PROFILES);
+	Assertion(Ai_profiles.in_bounds(The_mission.ai_profile_index), "Mission AI profile index %d is out of range!", The_mission.ai_profile_index);
 
 	fso_comment_push(";;FSO 3.6.9;;");
 	if (optional_string_fred("$AI Profile:")) {
 		parse_comments(2);
-		fout(" %s", The_mission.ai_profile->profile_name);
+		fout(" %s", The_mission.ai_profile()->profile_name);
 	} else {
-		fout_version("\n\n$AI Profile: %s", The_mission.ai_profile->profile_name);
+		fout_version("\n\n$AI Profile: %s", The_mission.ai_profile()->profile_name);
 	}
 	fso_comment_pop();
 
@@ -3163,7 +3230,42 @@ int Fred_mission_save::save_mission_info()
 		fso_comment_pop();
 	}
 
+	// once either line is needed, list every layer so their order survives a reload
+	SCP_vector<SCP_string> extra_layers;
+	if (mission_needs_layer_lists()) {
+		for (const auto& layer_name : The_mission.fred_layers) {
+			if (!lcase_equal(layer_name, "Default")) {
+				extra_layers.push_back(layer_name);
+			}
+		}
+	}
+	save_layer_list("$Editor Layers:", extra_layers);
+	save_layer_list("$Hidden Editor Layers:", The_mission.fred_hidden_layers);
+
 	return err;
+}
+
+void Fred_mission_save::save_layer_list(const char* tag, const SCP_vector<SCP_string>& names)
+{
+	SCP_string comment = ";;FSO 26.3.0;; ";
+	comment += tag;
+	if (names.empty()) {
+		bypass_comment(comment.c_str());
+		return;
+	}
+
+	fso_comment_push(";;FSO 26.3.0;;");
+	if (optional_string_fred(tag)) {
+		parse_comments(2);
+		fout(" (");
+	} else {
+		fout_version("\n\n%s (", tag);
+	}
+	for (const auto& name : names) {
+		fout(" \"%s\"", name.c_str());
+	}
+	fout(" )");
+	fso_comment_pop();
 }
 
 void Fred_mission_save::save_mission_internal(const char* pathname)
@@ -3286,9 +3388,14 @@ void Fred_mission_save::save_mission_internal(const char* pathname)
 		fout("\n");
 	}
 
-	cfclose(fp);
-	if (err)
+	// the last buffered bytes are written out only here
+	if (cfclose(fp) != 0 && err == 0)
+		err = -19;
+	if (err) {
 		mprintf(("Mission saving error code #%d\n", err));
+		// a cut-off file must not be left where autosave recovery or Undo would load it
+		cf_delete(pathname, CF_TYPE_MISSIONS);
+	}
 }
 
 int Fred_mission_save::save_music()
@@ -4294,14 +4401,14 @@ int Fred_mission_save::save_objects()
 		}
 
 		// Goober5000 - deal with texture replacement ----------------
+		bool needs_header = true;
 		if (!Fred_texture_replacements.empty()) {
-			bool needs_header = true;
 			fso_comment_push(";;FSO 3.6.8;;");
 
 			for (auto& ii : Fred_texture_replacements) {
 				if (!stricmp(shipp->ship_name, ii.ship_name) && !(ii.from_table)) {
 					if (needs_header) {
-						if (optional_string_fred("$Texture Replace:")) {
+						if (optional_string_fred("$Texture Replace:", "$Name:")) {
 							parse_comments(1);
 						} else {
 							fout_version("\n$Texture Replace:");
@@ -4311,14 +4418,14 @@ int Fred_mission_save::save_objects()
 					}
 
 					// write out this entry
-					if (optional_string_fred("+old:")) {
+					if (optional_string_fred("+old:", "$Name:")) {
 						parse_comments(1);
 						fout(" %s", ii.old_texture);
 					} else {
 						fout_version("\n+old: %s", ii.old_texture);
 					}
 
-					if (optional_string_fred("+new:")) {
+					if (optional_string_fred("+new:", "$Name:")) {
 						parse_comments(1);
 						fout(" %s", ii.new_texture);
 					} else {
@@ -4328,13 +4435,25 @@ int Fred_mission_save::save_objects()
 			}
 
 			fso_comment_pop();
-		} else {
+		}
+
+		// this ship wrote no entries, so a header left from removed ones goes too
+		if (needs_header) {
 			bypass_comment(";;FSO 3.6.8;; $Texture Replace:", "$Name:");
 		}
+
+		// a tagged line left behind by a removed entry would pass its version tag on to the next key
+		bypass_all_comments(";;FSO 3.6.8;; +old:", "$Name:");
+		bypass_all_comments(";;FSO 3.6.8;; +new:", "$Name:");
 
 		// end of texture replacement -------------------------------
 
 		fso_comment_pop();
+	}
+
+	// lines of ships not written above (deleted) are left here
+	for (const char* comment : {";;FSO 3.6.8;; $Texture Replace:", ";;FSO 3.6.8;; +old:", ";;FSO 3.6.8;; +new:"}) {
+		bypass_all_comments(comment, "#Wings");
 	}
 
 	fso_comment_pop(true);
@@ -5452,9 +5571,46 @@ int Fred_mission_save::save_props()
 					fout(" %s", p->fred_layer.c_str());
 				}
 
+				// see also check_for_26_3_data()
+				if (!p->replacement_textures.empty()) {
+					fso_comment_push(";;FSO 26.3.0;;");
+
+					if (optional_string_fred("$Texture Replace:", "$Name:"))
+						parse_comments();
+					else
+						fout_version("\n$Texture Replace:");
+
+					for (const auto& tr : p->replacement_textures) {
+						if (optional_string_fred("+old:", "$Name:"))
+							parse_comments();
+						else
+							fout_version("\n+old:");
+						fout(" %s", tr.old_texture);
+
+						if (optional_string_fred("+new:", "$Name:"))
+							parse_comments();
+						else
+							fout_version("\n+new:");
+						fout(" %s", tr.new_texture);
+					}
+
+					fso_comment_pop();
+				} else {
+					bypass_comment(";;FSO 26.3.0;; $Texture Replace:", "$Name:");
+				}
+
+				// a tagged line left behind by a removed entry would pass its version tag on to the next key
+				bypass_all_comments(";;FSO 26.3.0;; +old:", "$Name:");
+				bypass_all_comments(";;FSO 26.3.0;; +new:", "$Name:");
+
 				fso_comment_pop();
 			}
 		}
+	}
+
+	// lines of props not written above (deleted, or skipped by this format) are left here
+	for (const char* comment : {";;FSO 26.3.0;; $Texture Replace:", ";;FSO 26.3.0;; +old:", ";;FSO 26.3.0;; +new:"}) {
+		bypass_all_comments(comment, "#Events");
 	}
 
 	fso_comment_pop(true);

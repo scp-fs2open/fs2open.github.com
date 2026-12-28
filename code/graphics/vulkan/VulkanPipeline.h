@@ -33,6 +33,7 @@ struct PipelineConfig {
 	primitive_type primitiveType = PRIM_TYPE_TRIS;
 	gr_zbuffer_type depthMode = ZBUFFER_TYPE_NONE;
 	gr_alpha_blend blendMode = ALPHA_BLEND_NONE;
+	bool coverageAlpha = false;  // see createColorBlendAttachment()
 	bool cullEnabled = true;
 	bool frontFaceCW = false;  // Match OpenGL default (CCW); models override to CW
 	bool depthWriteEnabled = true;
@@ -87,6 +88,19 @@ struct PipelineConfigHasher {
 		return config.hash();
 	}
 };
+
+/**
+ * @brief Whether a pipeline cache saved by an earlier run may be given back to this driver
+ *
+ * False for MoltenVK before 1.4.3. Its cache looks up translated shaders by SPIR-V and pipeline layout, but does not
+ * notice a layout that needs *more* than the cached translation provides (KhronosGroup/MoltenVK#2856). When a new
+ * engine version turns a uniform buffer into a dynamic one, shaders cached by the old version keep reading at
+ * offset 0. The wrong values can hang the GPU, for example in the SMAA blending weight pass.
+ *
+ * @param driverId From VkPhysicalDeviceDriverProperties
+ * @param driverVersion From VkPhysicalDeviceProperties. MoltenVK does not use VK_MAKE_VERSION for it: 1.4.2 is 10402.
+ */
+bool canPersistPipelineCache(vk::DriverId driverId, uint32_t driverVersion);
 
 /**
  * @brief Manages Vulkan graphics pipelines
@@ -158,6 +172,11 @@ public:
 	 * @brief Get number of cached pipelines
 	 */
 	size_t getPipelineCount() const { return m_pipelines.size(); }
+
+	/**
+	 * @brief Destroy every cached pipeline built from a shader type; the caller must know the GPU is done with them
+	 */
+	void forgetPipelinesOfShaderType(shader_type type);
 
 	/**
 	 * @brief Check if a draw needs a fallback buffer for a given vertex attribute

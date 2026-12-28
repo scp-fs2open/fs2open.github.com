@@ -2148,8 +2148,7 @@ void CShipEditorDlg::ship_alt_name_close(int base_ship)
 		return;
 	}
 
-	if (strlen(str) > NAME_LENGTH - 1) {
-		str[NAME_LENGTH - 1] = '\0';
+	if (SCP_truncate(str, NAME_LENGTH - 1)) {
 		SCP_string name;
 		sprintf(name, "Alt Names cannot be longer than %i characters!", NAME_LENGTH - 1);
 		MessageBox(name.c_str());
@@ -2251,10 +2250,9 @@ void CShipEditorDlg::ship_callsign_close(int base_ship)
 		return;
 	}
 
-	if (strlen(str) > NAME_LENGTH - 1) {
-		str[NAME_LENGTH - 1] = '\0';
+	if (SCP_truncate(str, NAME_LENGTH - 1)) {
 		SCP_string name;
-		sprintf(name, "Alt Names cannot be longer than %i characters!", NAME_LENGTH - 1);
+		sprintf(name, "Callsigns cannot be longer than %i characters!", NAME_LENGTH - 1);
 		MessageBox(name.c_str());
 	}
 

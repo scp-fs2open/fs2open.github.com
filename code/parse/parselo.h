@@ -82,9 +82,6 @@ extern int get_index_of_first_hash_symbol(const SCP_string &src, bool ignore_dou
 extern void consolidate_double_characters(char *str, char ch);
 extern void consolidate_double_characters(SCP_string &str, char ch);
 
-// for limiting strings that may be very long; useful for dialog boxes
-char *three_dot_truncate(char *buffer, const char *source, size_t buffer_size);
-
 // white space
 extern bool is_white_space(char ch);
 extern bool is_white_space(unicode::codepoint_t cp);
@@ -158,7 +155,7 @@ extern char* alloc_block(const char* startstr, const char* endstr, int extra_cha
 extern char *stuff_and_malloc_string(int type, const char *terminators = nullptr);
 extern void stuff_malloc_string(char **dest, int type, const char *terminators = nullptr);
 extern void stuff_string(std::unique_ptr<char[]> &outstr, int type, bool null_if_empty, const char *terminators = nullptr);
-extern void stuff_string(SCP_vm_unique_ptr<char> &outstr, int type, bool null_if_empty, const char *terminators = nullptr);
+extern void stuff_string(SCP_vm_unique_ptr<char[]> &outstr, int type, bool null_if_empty, const char *terminators = nullptr);
 extern bool check_first_non_whitespace_char(const char *str, char ch_to_look_for, char **after_ch = nullptr);
 extern bool check_first_non_grayspace_char(const char *str, char ch_to_look_for, char **after_ch = nullptr);
 extern int stuff_float(float *f, bool optional = false);
@@ -342,10 +339,38 @@ extern void parse_int_list(int *ilist, size_t size);
 extern void parse_string_map(SCP_map<SCP_string, SCP_string>& mapOut, const char* end_marker, const char* entry_prefix);
 
 // general
-extern void reset_parse(char *text = NULL);
+extern void reset_parse();
 extern void display_parse_diagnostics();
-extern void pause_parse();
-extern void unpause_parse();
+
+// RAII guard that pauses the current parse so that some other text can be parsed
+// without interfering with the currently parsing file.  The constructor bookmarks
+// the current parse state (buffer, position, filename, and warning/error counts)
+// on a stack, then points the parser at the supplied text and filename with zeroed
+// counts.  The destructor (or an explicit unpause() call) restores the bookmarked
+// state, even if the parse path exits via an exception.  Guards nest in LIFO order.
+//
+// To bookmark the current position for lookahead, pass the parser's own state:
+//     PauseParseGuard guard(Mp, Current_filename);
+// Unpausing rewinds the parser to the bookmarked position.
+class PauseParseGuard
+{
+public:
+	PauseParseGuard(char *text, const char *filename);
+	~PauseParseGuard();
+
+	// restore the bookmarked parse state now, rather than at end of scope;
+	// subsequent calls (including the destructor's) are no-ops
+	void unpause();
+
+	PauseParseGuard(const PauseParseGuard &) = delete;
+	PauseParseGuard &operator=(const PauseParseGuard &) = delete;
+	PauseParseGuard(PauseParseGuard &&) = delete;
+	PauseParseGuard &operator=(PauseParseGuard &&) = delete;
+
+private:
+	size_t m_depth = 0;
+	bool m_active = true;
+};
 // stop parsing, basically just frees up the memory from Parse_text and Parse_text_raw
 extern void stop_parse();
 
@@ -493,6 +518,7 @@ namespace parse
 	{
 	public:
 		SCP_string filename;
+		char* Parse_text;
 		char* Mp;
 		int Warning_count;
 		int Error_count;

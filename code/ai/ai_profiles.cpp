@@ -19,9 +19,8 @@
 
 
 // global stuff
-int Num_ai_profiles;
 int Default_ai_profile;
-ai_profile_t Ai_profiles[MAX_AI_PROFILES];
+SCP_vector<ai_profile_t> Ai_profiles;
 
 // local to this file
 static int Ai_profiles_initted = 0;
@@ -116,7 +115,7 @@ void parse_ai_profiles_tbl(const char *filename)
 			stuff_string(profile_name, F_NAME, NAME_LENGTH);
 
 			// see if it exists
-			for (i = 0; i < Num_ai_profiles; i++)
+			for (i = 0; i < sz2i(Ai_profiles.size()); i++)
 			{
 				if (!stricmp(Ai_profiles[i].profile_name, profile_name))
 				{
@@ -144,16 +143,8 @@ void parse_ai_profiles_tbl(const char *filename)
 				}
 				else
 				{
-					// make sure we're under the limit
-					if (Num_ai_profiles >= MAX_AI_PROFILES)
-					{
-						Warning(LOCATION, "Too many profiles in ai_profiles.tbl!  Max is %d.\n", MAX_AI_PROFILES - 1);	// -1 because one is built-in
-						skip_to_string("#End", NULL);
-						break;
-					}
-
-					profile = &Ai_profiles[Num_ai_profiles];
-					Num_ai_profiles++;
+					Ai_profiles.emplace_back();
+					profile = &Ai_profiles.back();
 				}
 			}
 
@@ -161,7 +152,7 @@ void parse_ai_profiles_tbl(const char *filename)
 			if (!no_create)
 			{
 				// base profile, so zero it out
-				if (profile == &Ai_profiles[0])
+				if (profile == &Ai_profiles.front())
 				{
                     profile->reset();
 				}
@@ -771,7 +762,16 @@ void parse_ai_profiles_tbl(const char *filename)
 
 				set_flag(profile, "$fix fighterbay speed ramp:", AI::Profile_Flags::Fix_bay_speed_ramp);
 
+				set_flag(profile, "$fix achievability for filtered chase orders:", AI::Profile_Flags::Fix_filtered_chase_achievability);
+
 				set_flag(profile, "$fix stale AI order state:", AI::Profile_Flags::Fix_stale_ai_order_state);
+
+				set_flag(profile, "$fix autoaim:", AI::Profile_Flags::Fix_autoaim);
+				set_flag(profile, "$fix stranded rearm queue:", AI::Profile_Flags::Fix_stranded_rearm_queue);
+
+				set_flag(profile, "$max player attackers applies to AI ships:", AI::Profile_Flags::Max_attackers_applies_to_ai);
+
+				set_flag(profile, "$fix max attackers:", AI::Profile_Flags::Fix_max_attackers);
 
 				// end of options ----------------------------------------
 
@@ -809,7 +809,7 @@ void ai_profiles_init()
 	if (Ai_profiles_initted)
 		return;
 
-	Num_ai_profiles = 0;
+	Ai_profiles.clear();
 	Default_ai_profile = 0;
 	Default_profile_name[0] = '\0';
 
@@ -837,12 +837,20 @@ void ai_profiles_init()
 	if (temp >= 0)
 		Default_ai_profile = temp;
 
+	// validate and process flags that depend on each other
+	for (auto &profile : Ai_profiles) {
+		// the AI-ship attacker limit is built on the fixed limiter, so it never runs the retail eviction
+		if (profile.flags[AI::Profile_Flags::Max_attackers_applies_to_ai]) {
+			profile.flags.set(AI::Profile_Flags::Fix_max_attackers);
+		}
+	}
+
 	Ai_profiles_initted = 1;
 }
 
 int ai_profile_lookup(const char *name)
 {
-	for (int i = 0; i < Num_ai_profiles; i++)
+	for (int i = 0; i < sz2i(Ai_profiles.size()); i++)
 		if (!stricmp(name, Ai_profiles[i].profile_name))
 			return i;
 
@@ -1010,5 +1018,11 @@ void ai_profile_t::reset()
 		flags.set(AI::Profile_Flags::Fix_model_path_refresh_randomization);
 		flags.set(AI::Profile_Flags::Fix_bay_speed_ramp);
 		flags.set(AI::Profile_Flags::Fix_stale_ai_order_state);
+	}
+	if (mod_supports_version(27, 0, 0)) {
+		flags.set(AI::Profile_Flags::Fix_filtered_chase_achievability);
+		flags.set(AI::Profile_Flags::Fix_autoaim);
+		flags.set(AI::Profile_Flags::Fix_stranded_rearm_queue);
+		flags.set(AI::Profile_Flags::Fix_max_attackers);
 	}
 }

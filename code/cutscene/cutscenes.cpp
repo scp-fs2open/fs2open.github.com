@@ -21,6 +21,7 @@
 #include "parse/parselo.h"
 #include "popup/popup.h"
 #include "ui/ui.h"
+#include "utils/unicode.h"
 
 
 extern int Cmdline_nomovies;
@@ -91,7 +92,6 @@ void parse_cutscene_table(const char* filename)
 	cutscene_info_init(&csnt);
 
 	cutscene_info *csnp;
-	bool create_if_not_found = true;
 
 	try
 	{
@@ -106,6 +106,7 @@ void parse_cutscene_table(const char* filename)
 
 		while (required_string_either("#End", "$Filename:"))
 		{
+			bool create_if_not_found = true;
 			bool csn_new = false;
 			
 			required_string("$Filename:");
@@ -155,6 +156,7 @@ void parse_cutscene_table(const char* filename)
 				stuff_string(buf, F_MULTITEXT, sizeof(buf));
 				drop_white_space(buf);
 				compact_multitext_string(buf);
+				vm_free(csnp->description);
 				csnp->description = vm_strdup(buf);
 			}
 
@@ -169,7 +171,8 @@ void parse_cutscene_table(const char* filename)
 				csnp->flags.reset();
 			}
 
-			if (Cutscenes.empty())
+			// The entry was already added above, so the first cutscene is the only one in the list
+			if (csn_new && Cutscenes.size() == 1)
 			{
 				// The original code assumes the first movie is the intro, so make it viewable
 				csnp->flags.set(Cutscene::Cutscene_Flags::Viewable);
@@ -179,15 +182,13 @@ void parse_cutscene_table(const char* filename)
 			{
 				bool flag;
 				stuff_boolean(&flag);
-				if (flag)
-					csnp->flags.set(Cutscene::Cutscene_Flags::Always_viewable);
+				csnp->flags.set(Cutscene::Cutscene_Flags::Always_viewable, flag);
 			}
 			if (optional_string("$Never Viewable:"))
 			{
 				bool flag;
 				stuff_boolean(&flag);
-				if (flag)
-					csnp->flags.set(Cutscene::Cutscene_Flags::Never_viewable);
+				csnp->flags.set(Cutscene::Cutscene_Flags::Never_viewable, flag);
 			}
 			if (optional_string("$Custom data:")) {
 				parse_string_map(csnp->custom_data, "$end_custom_data", "+Val:");
@@ -354,6 +355,11 @@ static const char* Text_lines[MAX_TEXT_LINES];
 
 void cutscenes_screen_play()
 {
+	// The list is empty while the pilot has no viewable cutscene, and Enter or Play still lands here.
+	if (Cutscene_list.empty()) {
+		gamesnd_play_iface(InterfaceSounds::GENERAL_FAIL);
+		return;
+	}
 	Assertion(SCP_vector_inbounds(Cutscene_list, Selected_line), "Selected line %d is out of range!", Selected_line);
 	int which_cutscene = Cutscene_list[Selected_line];
 
@@ -721,7 +727,7 @@ void cutscenes_screen_do_frame()
 
 			len = Text_line_size[z];
 			if (len > MAX_TEXT_LINE_LEN)
-				len = MAX_TEXT_LINE_LEN;
+				len = static_cast<int>(unicode::truncation_length(Text_lines[z], MAX_TEXT_LINE_LEN));
 
 			strncpy(line, Text_lines[z], len);
 			line[len] = 0;
