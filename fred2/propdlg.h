@@ -2,6 +2,7 @@
 #define _PROPDLG_H
 
 #include "sexp_tree_view.h"
+#include "shipeditordlg.h"
 
 class prop_dlg : public CDialog {
 	// Construction
@@ -19,8 +20,10 @@ class prop_dlg : public CDialog {
 	}; // You’ll define this in the resource editor
 	CString m_name;
 	CListBox m_flags_list;
-	int m_spawn_delay;
-	int m_despawn_delay;
+	numeric_edit_control m_spawn_delay;
+	numeric_edit_control m_despawn_delay;
+	CSpinButtonCtrl m_spawn_delay_spin;
+	CSpinButtonCtrl m_despawn_delay_spin;
 	sexp_tree_view m_spawn_tree;
 	sexp_tree_view m_despawn_tree;
 	int m_cues_modified;

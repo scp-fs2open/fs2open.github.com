@@ -14,8 +14,6 @@ prop_dlg::prop_dlg(CWnd* pParent /*=NULL*/) : CDialog(prop_dlg::IDD, pParent)
 {
 	m_name = _T("");
 	bypass_errors = 0;
-	m_spawn_delay = 0;
-	m_despawn_delay = 0;
 	m_cues_modified = 0;
 	select_sexp_node = -1;
 }
@@ -27,6 +25,11 @@ BOOL prop_dlg::Create()
 	m_spawn_tree.setup((CEdit*)GetDlgItem(IDC_HELP_BOX));
 	m_despawn_tree._model.modified = &m_cues_modified;
 	m_despawn_tree.setup();
+	m_spawn_delay.setup(IDC_PROP_SPAWN_DELAY, this);
+	m_despawn_delay.setup(IDC_PROP_DESPAWN_DELAY, this);
+	((CEdit*)GetDlgItem(IDC_PROP_NAME))->SetLimitText(NAME_LENGTH - 1);
+	m_spawn_delay_spin.SetRange32(0, MAX_PROP_CUE_DELAY);
+	m_despawn_delay_spin.SetRange32(0, MAX_PROP_CUE_DELAY);
 	initialize_data(1);
 	return r;
 }
@@ -38,8 +41,8 @@ void prop_dlg::DoDataExchange(CDataExchange* pDX)
 	DDX_Control(pDX, IDC_PROP_FLAGS, m_flags_list);
 	DDX_Control(pDX, IDC_PROP_SPAWN_TREE, m_spawn_tree);
 	DDX_Control(pDX, IDC_PROP_DESPAWN_TREE, m_despawn_tree);
-	DDX_Text(pDX, IDC_PROP_SPAWN_DELAY, m_spawn_delay);
-	DDX_Text(pDX, IDC_PROP_DESPAWN_DELAY, m_despawn_delay);
+	DDX_Control(pDX, IDC_PROP_SPAWN_DELAY_SPIN, m_spawn_delay_spin);
+	DDX_Control(pDX, IDC_PROP_DESPAWN_DELAY_SPIN, m_despawn_delay_spin);
 }
 
 BEGIN_MESSAGE_MAP(prop_dlg, CDialog)
@@ -60,7 +63,6 @@ END_MESSAGE_MAP()
 
 void prop_dlg::OnClose()
 {
-	UpdateData(TRUE);
 	if (update_data()) {
 		SetWindowPos(&wndTop, 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE);
 		bypass_errors = 0;
@@ -112,8 +114,8 @@ void prop_dlg::initialize_data(int full_update)
 	if (query_valid_object() && Objects[cur_object_index].type == OBJ_PROP) {
 		auto prp = prop_id_lookup(Objects[cur_object_index].instance);
 		m_name = _T(prp->prop_name);
-		m_spawn_delay = prp->spawn_delay;
-		m_despawn_delay = prp->despawn_delay;
+		m_spawn_delay.init(prp->spawn_delay);
+		m_despawn_delay.init(prp->despawn_delay);
 		m_spawn_tree.load_tree(prp->spawn_cue);
 		m_despawn_tree.load_tree(prp->despawn_cue, "false");
 
@@ -124,8 +126,8 @@ void prop_dlg::initialize_data(int full_update)
 	} else {
 		// No valid prop selected; disable editing fields
 		m_name = _T("");
-		m_spawn_delay = 0;
-		m_despawn_delay = 0;
+		m_spawn_delay.blank();
+		m_despawn_delay.blank();
 		m_spawn_tree.clear_tree();
 		m_spawn_tree.DeleteAllItems();
 		m_despawn_tree.clear_tree();
@@ -168,11 +170,16 @@ void prop_dlg::initialize_data(int full_update)
 	if (full_update)
 		UpdateData(FALSE);
 
+	m_spawn_delay.display();
+	m_despawn_delay.display();
+
 	GetDlgItem(IDC_PROP_NAME)->EnableWindow(enable);
 	GetDlgItem(IDC_TEXTURES)->EnableWindow(enable && Marked == 1);
 	m_flags_list.EnableWindow(enable);
 	GetDlgItem(IDC_PROP_SPAWN_DELAY)->EnableWindow(enable);
 	GetDlgItem(IDC_PROP_DESPAWN_DELAY)->EnableWindow(enable);
+	m_spawn_delay_spin.EnableWindow(enable);
+	m_despawn_delay_spin.EnableWindow(enable);
 	m_spawn_tree.EnableWindow(enable);
 	m_despawn_tree.EnableWindow(enable);
 }
@@ -217,12 +224,15 @@ int prop_dlg::update_data(int redraw)
 		}
 		
 		// Passed name validation
-		// keep the prop registry in sync
-		int entry_index = prop_registry_get_index(prp->prop_name);
-		if (entry_index >= 0)
-			prop_registry_rename(entry_index, m_name, true);
+		if (strcmp(prp->prop_name, m_name) != 0) {
+			// keep the prop registry in sync
+			int entry_index = prop_registry_get_index(prp->prop_name);
+			if (entry_index >= 0)
+				prop_registry_rename(entry_index, m_name, true);
 
-		strcpy_s(prp->prop_name, m_name);
+			strcpy_s(prp->prop_name, m_name);
+			set_modified();
+		}
 
 		prp->flags.reset(); // Clear all flags
 
@@ -240,15 +250,14 @@ int prop_dlg::update_data(int redraw)
 			}
 		}
 
-		int spawn_delay = m_spawn_delay;
-		int despawn_delay = m_despawn_delay;
+		int spawn_delay = prp->spawn_delay;
+		int despawn_delay = prp->despawn_delay;
+		m_spawn_delay.save(&spawn_delay);
+		m_despawn_delay.save(&despawn_delay);
 		CLAMP(spawn_delay, 0, MAX_PROP_CUE_DELAY);
 		CLAMP(despawn_delay, 0, MAX_PROP_CUE_DELAY);
-		if (spawn_delay != m_spawn_delay || despawn_delay != m_despawn_delay) {
-			m_spawn_delay = spawn_delay;
-			m_despawn_delay = despawn_delay;
-			UpdateData(FALSE);
-		}
+		m_spawn_delay.fix(spawn_delay);
+		m_despawn_delay.fix(despawn_delay);
 		if (spawn_delay != prp->spawn_delay || despawn_delay != prp->despawn_delay) {
 			prp->spawn_delay = spawn_delay;
 			prp->despawn_delay = despawn_delay;
@@ -310,7 +319,6 @@ void prop_dlg::select_prop_from_object_list(object* start, bool forward)
 
 void prop_dlg::OnPropNext()
 {
-	UpdateData(TRUE);
 	if (update_data() < 0)
 		return; // Only abort if user cancelled (e.g. name conflict they didn't resolve)
 
@@ -319,7 +327,6 @@ void prop_dlg::OnPropNext()
 
 void prop_dlg::OnPropPrev()
 {
-	UpdateData(TRUE);
 	if (update_data() < 0)
 		return; // Only abort if user cancelled (e.g. name conflict they didn't resolve)
 

@@ -542,7 +542,7 @@ void fix_prop_name(int prop)
 	} while (query_prop_name_duplicate(prop));
 
 	// keep the prop registry in sync
-	if (entry_index >= 0 && Prop_registry[entry_index].propnum == prop)
+	if (entry_index >= 0)
 		prop_registry_rename(entry_index, propp->prop_name, true);
 }
 
