@@ -5190,10 +5190,9 @@ void send_jump_into_mission_packet(net_player *pl)
 
 	// ingame joiners will get special data.  We need to tell them about the state of the mission, like paused,
 	// and possible other things.
-	if ( pl != NULL ) {
-		if ( pl->flags & NETINFO_FLAG_INGAME_JOIN ) {
-			ADD_INT(Netgame.game_state);
-		}
+	// pl is only given for an in-game joiner; an observer's join flag is already cleared here, so it can't be checked
+	if (pl != nullptr) {
+		ADD_INT(Netgame.game_state);
 	}
 	
 	// broadcast
