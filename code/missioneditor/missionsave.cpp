@@ -653,10 +653,12 @@ void Fred_mission_save::save_ai_goals(ai_goal* goalp, int ship)
 			const size_t priority_index = lua_mode->needsTarget ? 1 : 0;
 			fout("( %s ", lua_mode->sexp.getName().c_str());
 			for (size_t arg = 0; arg < goalp[i].lua_editor_args.size(); ++arg) {
-				if (arg == priority_index)
+				const SCP_string& text = goalp[i].lua_editor_args[arg];
+				// a priority given as a variable or a formula stays one
+				if (arg == priority_index && isdigit(text[0]))
 					fout("%d ", goalp[i].priority);
 				else
-					fout("%s ", goalp[i].lua_editor_args[arg].c_str());
+					fout("%s ", text.c_str());
 			}
 			fout(") ");
 
