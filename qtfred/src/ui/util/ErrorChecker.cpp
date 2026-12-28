@@ -1306,15 +1306,8 @@ int ErrorChecker::checkInitialOrders(ai_goal* goals, int ship, int wing) {
 		case AI_GOAL_PLAY_DEAD_PERSISTENT:
 		case AI_GOAL_WARP:
 		case AI_GOAL_DESTROY_TURRET_TYPE:
-			flag = 0;
-			break;
-
 		case AI_GOAL_LUA:
 			flag = 0;
-			for (const auto& arg : goals[i].lua_editor_args) {
-				if (arg.compare(0, 2, "\"<") == 0)
-					error("Initial orders error for %s \"%s\"\n\nInvalid target", entity, source);
-			}
 			break;
 
 		case AI_GOAL_WAYPOINTS:

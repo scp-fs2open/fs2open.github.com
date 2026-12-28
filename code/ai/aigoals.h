@@ -155,7 +155,7 @@ typedef struct ai_goal {
 
 	ai_lua_parameters lua_ai_target;
 
-	// the arguments of a Lua goal as text; only filled in the editors, which save them and have none of the above
+	// the arguments of a Lua goal as text, for the editors to save; empty in the game
 	SCP_vector<SCP_string> lua_editor_args;
 
 } ai_goal;

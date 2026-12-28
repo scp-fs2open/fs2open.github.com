@@ -650,7 +650,6 @@ void Fred_mission_save::save_ai_goals(ai_goal* goalp, int ship)
 			const ai_mode_lua* lua_mode = ai_lua_find_mode(goalp[i].ai_submode);
 			Assertion(lua_mode != nullptr, "Lua goal %d has no definition!", goalp[i].ai_submode);
 
-			// the arguments are saved as they were read, but the priority may have been edited since
 			const size_t priority_index = lua_mode->needsTarget ? 1 : 0;
 			fout("( %s ", lua_mode->sexp.getName().c_str());
 			for (size_t arg = 0; arg < goalp[i].lua_editor_args.size(); ++arg) {

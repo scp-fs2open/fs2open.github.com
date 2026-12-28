@@ -35546,6 +35546,11 @@ int query_operator_argument_type(int op_index, int argnum)
 }
 
 // an event, goal or message may have the same name as a ship or wing
+bool is_event_goal_or_message_type(int opf)
+{
+	return opf == OPF_EVENT_NAME || opf == OPF_GOAL_NAME || opf == OPF_MESSAGE || opf == OPF_MESSAGE_OR_STRING;
+}
+
 static bool is_event_goal_or_message_argument(int node)
 {
 	const int op_node = find_parent_operator(node);
@@ -35553,8 +35558,7 @@ static bool is_event_goal_or_message_argument(int node)
 		return false;
 	}
 
-	const int type = query_operator_argument_type(get_operator_index(op_node), find_argnum(op_node, node));
-	return type == OPF_EVENT_NAME || type == OPF_GOAL_NAME || type == OPF_MESSAGE || type == OPF_MESSAGE_OR_STRING;
+	return is_event_goal_or_message_type(query_operator_argument_type(get_operator_index(op_node), find_argnum(op_node, node)));
 }
 
 // DA: 1/7/99  Used to rename ships and waypoints, not variables

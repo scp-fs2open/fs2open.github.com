@@ -3711,14 +3711,8 @@ char *error_check_initial_orders(ai_goal *goals, int ship, int wing)
 			case AI_GOAL_PLAY_DEAD_PERSISTENT:
 			case AI_GOAL_WARP:
 			case AI_GOAL_DESTROY_TURRET_TYPE:
-				flag = 0;
-				break;
-
 			case AI_GOAL_LUA:
 				flag = 0;
-				for (const auto &arg : goals[i].lua_editor_args)
-					if (arg.compare(0, 2, "\"<") == 0)
-						return "Invalid target";
 				break;
 
 			case AI_GOAL_WAYPOINTS:
