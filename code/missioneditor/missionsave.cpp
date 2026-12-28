@@ -48,6 +48,7 @@
 #include "starfield/nebula.h"
 #include "starfield/starfield.h"
 #include "starfield/starfield_flags.h"
+#include "utils/finally.h"
 #include "weapon/weapon.h"
 
 #include <freespace.h>
@@ -3372,6 +3373,10 @@ void Fred_mission_save::save_mission_internal(const char* pathname)
 	reset_parse();
 	raw_ptr = Parse_text_raw;
 	fred_parse_flag = 0;
+
+	// bypass_comment() deletes lines from this text, but the editor can save again without reloading the file
+	const SCP_string raw_text = Parse_text_raw;
+	auto restore_raw_text = util::finally([&raw_text]() { strcpy(Parse_text_raw, raw_text.c_str()); });
 
 	fp = cfopen(pathname, "wt", CF_TYPE_MISSIONS);
 	if (!fp) {

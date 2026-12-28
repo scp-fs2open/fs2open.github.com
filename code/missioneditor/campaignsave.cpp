@@ -5,6 +5,7 @@
 
 #include "mission/missioncampaign.h"
 #include "parse/parselo.h"
+#include "utils/finally.h"
 
 #include <freespace.h>
 
@@ -21,6 +22,10 @@ int Fred_campaign_save::save_campaign_file(const char* pathname, const SCP_vecto
 	reset_parse();
 	raw_ptr = Parse_text_raw;
 	fred_parse_flag = 0;
+
+	// bypass_comment() deletes lines from this text, but the editor can save again without reloading the file
+	const SCP_string raw_text = Parse_text_raw;
+	auto restore_raw_text = util::finally([&raw_text]() { strcpy(Parse_text_raw, raw_text.c_str()); });
 
 	pathname = cf_add_ext(pathname, FS_CAMPAIGN_FILE_EXT);
 	fp = cfopen(pathname, "wt", CF_TYPE_MISSIONS);
