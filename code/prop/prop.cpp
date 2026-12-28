@@ -515,7 +515,7 @@ int prop_create(const matrix* orient, const vec3d* pos, int prop_type, const cha
 		if (entry_index < 0) {
 			return false;
 		}
-		// a mission prop has an entry of its own, so its name is only taken if the mission gave it to another prop as well
+		// a mission prop can only use a registered name if the entry is its own
 		if (registry_index >= 0) {
 			return entry_index != registry_index;
 		}
