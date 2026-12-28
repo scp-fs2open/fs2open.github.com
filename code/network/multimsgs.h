@@ -642,7 +642,7 @@ void send_prop_exited_packet(int parsed_index, net_player* pl);
 /**
  * @brief Sends one player every prop change since the mission loaded.
  * @note Call it when the server starts including an in-game joiner in its broadcasts, so no change is missed. This
- * relies on broadcasts skipping a player until NETINFO_FLAG_INGAME_JOIN is cleared; a change sent before the
+ * relies on broadcasts skipping a joiner until INGAME_JOIN_FLAG_SENDING_SHIPS is set; a change sent before the
  * snapshot would reach the joiner in the wrong order.
  */
 void send_prop_state(net_player* pl);
