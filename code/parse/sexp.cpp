@@ -17989,14 +17989,18 @@ void multi_sexp_deal_with_ship_flag()
 					hud_add_ship_to_escort(shipp->objnum, 1);
 				}			
 			}
-			if ((ship_flag == (int)Ship::Ship_Flags::Friendly_stealth_invis) && !set_it && (shipp->flags[Ship::Ship_Flags::Stealth]) && (shipp->team == Player_ship->team)) {
+
+			// with no ship yet, assume friendly; hud_escort_cull_list drops it if it turns out hostile
+			if ((ship_flag == (int)Ship::Ship_Flags::Friendly_stealth_invis) && !set_it &&
+				(shipp->flags[Ship::Ship_Flags::Stealth]) &&
+				(Player_ship == nullptr || shipp->team == Player_ship->team)) {
 				if (shipp->flags[Ship::Ship_Flags::Escort]) {
 					hud_add_ship_to_escort(shipp->objnum, 1);
 				}			
 			}
 			if (ship_flag == (int)Ship::Ship_Flags::Hidden_from_sensors) {
 				if (set_it) {
-					if (Player_ai->target_objnum == shipp->objnum) {
+					if (Player_ai != nullptr && Player_ai->target_objnum == shipp->objnum) {
 						hud_cease_targeting(); 
 					}
 				}
@@ -24582,7 +24586,8 @@ void add_nav_waypoint(object_ship_wing_point_team *oswpt, const char *nav, const
 {	
 	bool add_for_this_player = true; 
 
-	if (oswpt)
+	// a player joining a game in progress has no ship until it picks one, so no nav is hidden from it
+	if (oswpt && (Player_ship != nullptr))
 	{
 		// we can't assume this nav should be visible to the player any more
 		add_for_this_player = false;
@@ -26703,12 +26708,6 @@ void multi_sexp_set_fov()
 {
 	float new_fov;
 
-	camera *cam = Main_camera.getCamera();
-	if (cam == nullptr) {
-		game_render_frame_setup();
-		cam = Main_camera.getCamera();
-	}
-
 	Current_sexp_network_packet.get_float(new_fov);
 	Sexp_fov = fl_radians(new_fov);
 }
@@ -26742,10 +26741,7 @@ void sexp_reset_fov()
 
 void multi_sexp_reset_fov()
 {
-	camera *cam = Main_camera.getCamera();
-	if (cam == nullptr)
-		return;
-
+	// no camera check: a joiner on the ship picker has none yet, and a reset it skipped would keep the zoom
 	Sexp_fov = 0.0;
 }
 
