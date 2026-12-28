@@ -887,6 +887,11 @@ bool control_config_clear_other(int ctrl, bool API_Access)
 
 		auto &other = Control_config[i];
 
+		// Items in different conflict groups can share a binding
+		if ((other.conflict_groups & selected.conflict_groups) == 0) {
+			continue;
+		}
+
 		if (other.has_first_conflict(selected)) {
 			stack.save(other.first);
 			other.first.clear();
