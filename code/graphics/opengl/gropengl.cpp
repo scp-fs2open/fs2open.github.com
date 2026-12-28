@@ -1086,6 +1086,7 @@ int opengl_init_display_device()
 
 	auto port = os::addViewport(std::move(viewport));
 	os::setMainViewPort(port);
+	gr_window_opened();
 
 	// We can't use gr_use_viewport because that tries to use OpenGL which hasn't been initialized yet
 	graphic_operations->makeOpenGLContextCurrent(port, GL_context.get());

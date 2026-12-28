@@ -641,6 +641,15 @@ static bool mode_change_func(os::ViewportState state, bool initial)
 // A window that may be off the saved Display without the player moving it looks like one they dragged, so remember it
 static bool Display_unapplied = false;
 
+void gr_window_opened()
+{
+	// A window manager can open the window on another display than the one it was asked for
+	if (auto window = os::getSDLMainWindow()) {
+		SDL_SyncWindow(window);
+		Display_unapplied = SDL_GetDisplayForWindow(window) != VideoDisplayOption->getValue();
+	}
+}
+
 static void save_fullscreen_display(SDL_DisplayID display)
 {
 	auto manager = options::OptionsManager::instance();
@@ -675,6 +684,9 @@ static SCP_vector<const options::OptionBase*> apply_window_placement(
 	auto viewport = os::getMainViewport();
 	auto window = os::getSDLMainWindow();
 	const auto state = Gr_configured_window_state;
+	// SDL reports the requested display for a fullscreen window, so a wrong one only shows on leaving fullscreen
+	const bool leaving_fullscreen = viewport != nullptr && state != os::ViewportState::Fullscreen &&
+									viewport->getState() == os::ViewportState::Fullscreen;
 	SDL_DisplayID display = 0;
 	// An unpersisted Display edit is not the saved Display, so it can neither be aimed at nor clear the flag
 	const bool display_pending =
@@ -744,7 +756,7 @@ static SCP_vector<const options::OptionBase*> apply_window_placement(
 	for (const auto* option : unapplied) {
 		mprintf(("%s did not take effect; asking for a restart\n", option->getConfigKey().c_str()));
 	}
-	if ((display_changed || Display_unapplied) && !display_pending && window != nullptr) {
+	if ((display_changed || Display_unapplied || leaving_fullscreen) && !display_pending && window != nullptr) {
 		Display_unapplied = SDL_GetDisplayForWindow(window) != VideoDisplayOption->getValue();
 	}
 	// The saved Display follows a window the player moved; when the saved Display was the target, it stays saved
@@ -849,8 +861,7 @@ static ResolutionInfo resolution_default()
 		return {};
 	}
 
-	// Use gr_get_preferred_display() rather than the raw VideoDisplayOption default, which is an unvalidated
-	// display id; this matches the sibling query in gr_init() and always resolves to a valid display.
+	// The display the window will open on, like the sibling query in gr_init()
 	auto mode = SDL_GetDesktopDisplayMode(gr_get_preferred_display());
 
 	ResolutionInfo result;
@@ -2830,12 +2841,6 @@ bool gr_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps, GraphicsAPI 
 	// now try to actually init everything...
 	if ( gr_init_sub(std::move(graphicsOps), mode, width, height, depth, center_aspect_ratio) == false ) {
 		return false;
-	}
-
-	// A window manager can open the window on another display than the one it was asked for
-	if (auto window = os::getSDLMainWindow()) {
-		SDL_SyncWindow(window);
-		Display_unapplied = SDL_GetDisplayForWindow(window) != VideoDisplayOption->getValue();
 	}
 
 	fsr_resolve_cmdline_setting();
