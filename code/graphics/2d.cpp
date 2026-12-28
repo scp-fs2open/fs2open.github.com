@@ -375,9 +375,8 @@ bool Save_custom_screen_size;
 bool Deferred_lighting = false;
 bool High_dynamic_range = false;
 
-// Get instace id of preferred display
-// Note that a displays instance id could change, so don't cache it
-SDL_DisplayID gr_get_preferred_display()
+// The display last chosen in the launcher or in any mod
+static SDL_DisplayID global_display()
 {
 	SDL_DisplayID display_id = SDL_GetPrimaryDisplay();
 	int count = 0;
@@ -577,7 +576,7 @@ static bool videodisplay_change(SDL_DisplayID display, bool initial)
 
 static SDL_DisplayID videodisplay_default()
 {
-	// gr_get_preferred_display() calls SDL_GetPrimaryDisplay()/SDL_GetDisplays(), which require the video
+	// global_display() calls SDL_GetPrimaryDisplay()/SDL_GetDisplays(), which require the video
 	// subsystem. As with resolution_default(), this default can be evaluated during startup before
 	// gr_init_sub() brings video up, so temporarily initialize it if needed.
 	const bool video_was_inited = SDL_WasInit(SDL_INIT_VIDEO) != 0;
@@ -586,7 +585,7 @@ static SDL_DisplayID videodisplay_default()
 		return 0;
 	}
 
-	SDL_DisplayID display = gr_get_preferred_display();
+	SDL_DisplayID display = global_display();
 
 	if ( !video_was_inited ) {
 		SDL_QuitSubSystem(SDL_INIT_VIDEO);
@@ -610,6 +609,23 @@ static auto VideoDisplayOption = options::OptionBuilder<SDL_DisplayID>("Graphics
                      .change_listener(videodisplay_change)
                      .importance(99)
                      .finish();
+
+// Get instance id of preferred display
+// Note that a displays instance id could change, so don't cache it
+SDL_DisplayID gr_get_preferred_display()
+{
+	return Using_in_game_options ? VideoDisplayOption->getValue() : global_display();
+}
+
+// VideoDisplayOption->getValue() falls back to a display the player may never have chosen
+static bool display_is_saved()
+{
+	try {
+		return options::OptionsManager::instance()->getValueFromConfig(VideoDisplayOption->getConfigKey()).has_value();
+	} catch (const std::exception&) {
+		return false;
+	}
+}
 
 static bool mode_change_func(os::ViewportState state, bool initial)
 {
@@ -665,7 +681,8 @@ static SCP_vector<const options::OptionBase*> apply_window_placement(
 		options::OptionsManager::instance()->hasPendingEdit(VideoDisplayOption->getConfigKey());
 	// Wayland places windows itself and does not reliably report where, so Fullscreen alone keeps the saved Display
 	const bool wayland = window != nullptr && !SDL_strcmp(SDL_GetCurrentVideoDriver(), "wayland");
-	const bool aim_saved = (Display_unapplied || wayland) && !display_changed && !display_pending;
+	const bool aim_saved =
+		(Display_unapplied || wayland) && display_is_saved() && !display_changed && !display_pending;
 	if (display_changed || aim_saved) {
 		display = VideoDisplayOption->getValue();
 		if (aim_saved && state == os::ViewportState::Fullscreen && window != nullptr &&
@@ -727,12 +744,8 @@ static SCP_vector<const options::OptionBase*> apply_window_placement(
 	for (const auto* option : unapplied) {
 		mprintf(("%s did not take effect; asking for a restart\n", option->getConfigKey().c_str()));
 	}
-	if (std::find(unapplied.begin(), unapplied.end(), VideoDisplayOption.get()) != unapplied.end()) {
-		Display_unapplied = true;
-	} else if (Display_unapplied && !display_pending && window != nullptr &&
-			   SDL_GetDisplayForWindow(window) == VideoDisplayOption->getValue()) {
-		mprintf(("The window reached display %u, the display option\n", VideoDisplayOption->getValue()));
-		Display_unapplied = false;
+	if ((display_changed || Display_unapplied) && !display_pending && window != nullptr) {
+		Display_unapplied = SDL_GetDisplayForWindow(window) != VideoDisplayOption->getValue();
 	}
 	// The saved Display follows a window the player moved; when the saved Display was the target, it stays saved
 	if (!display_changed && !aim_saved && unapplied.empty() && state == os::ViewportState::Fullscreen) {
@@ -2819,15 +2832,10 @@ bool gr_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps, GraphicsAPI 
 		return false;
 	}
 
-	// Compare the display the window was asked to open on, not SDL_GetDisplayForWindow(): Wayland has not told SDL yet
-	if (os::getSDLMainWindow() != nullptr) {
-		const auto window_display = gr_get_preferred_display();
-		Display_unapplied = window_display != VideoDisplayOption->getValue();
-		if (Display_unapplied) {
-			mprintf(("Window was asked to open on the global display %u, not on the display option's display %u\n",
-				window_display,
-				VideoDisplayOption->getValue()));
-		}
+	// A window manager can open the window on another display than the one it was asked for
+	if (auto window = os::getSDLMainWindow()) {
+		SDL_SyncWindow(window);
+		Display_unapplied = SDL_GetDisplayForWindow(window) != VideoDisplayOption->getValue();
 	}
 
 	fsr_resolve_cmdline_setting();
