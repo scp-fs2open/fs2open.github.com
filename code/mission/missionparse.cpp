@@ -8103,7 +8103,7 @@ p_object *mission_parse_get_arrival_ship(const char *name)
 /**
  * @brief					Returns the parse object on the ship arrival list associated with the given net signature.
  * @param[in] net_signature	The net signature of the object
- * @returns					The parse object, or NULL if the signature matches no ship on the arrival list and not the arriving support ship
+ * @returns					The parse object, or NULL if neither a ship on the arrival list nor the arriving support ship has this signature
  * @remarks					This function is used to determine whether a ship has arrived. Ships on the arrival list
  *							are considered to not be in the game; In order to make respawns work in multiplayer,
  *							player ships (those marked with the P_OF_PLAYER_START flag) are never removed from it.

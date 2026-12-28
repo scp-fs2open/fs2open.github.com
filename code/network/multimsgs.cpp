@@ -2780,7 +2780,6 @@ void send_ship_create_packet( object *objp, bool is_support )
 	ADD_DATA(val);
 	if ( is_support ){
 		ADD_VECTOR( objp->pos );
-		ADD_SHORT( static_cast<short>(Ships[objp->instance].ship_info_index) );
 	}
 
 	// broadcast the packet	
@@ -2795,7 +2794,6 @@ void process_ship_create_packet( ubyte *data, header *hinfo )
 	p_object *objp;
 	vec3d pos = ZERO_VECTOR;
 	ubyte is_support;
-	short ship_class = -1;
 
 	Assert ( !(Net_player->flags & NETINFO_FLAG_AM_MASTER) );
 	offset = HEADER_LENGTH;
@@ -2803,7 +2801,6 @@ void process_ship_create_packet( ubyte *data, header *hinfo )
 	GET_DATA(is_support);
 	if ( is_support ){
 		GET_VECTOR( pos );
-		GET_SHORT( ship_class );
 	}
 
 	PACKET_SET_SIZE();
@@ -2824,10 +2821,6 @@ void process_ship_create_packet( ubyte *data, header *hinfo )
 		}
 		Arriving_support_ship->pos = pos;
 		Arriving_support_ship->net_signature = signature;
-		// a joiner never got a set-support-ship that ran before it joined
-		if ( ship_class >= 0 && ship_class < ship_info_size() && ship_class != Arriving_support_ship->ship_class ) {
-			swap_parse_object( Arriving_support_ship, ship_class );
-		}
 		objnum = parse_create_object( Arriving_support_ship );
 		Assert( objnum != -1 );
 		if(objnum >= 0){
@@ -5338,7 +5331,7 @@ void process_repair_info_packet(ubyte *data, header *hinfo)
 	} else {
 		if ( code == REPAIR_INFO_WARP_ADD ){
 			mission_bring_in_support_ship( repaired_objp );
-			if ( Arriving_support_ship != nullptr && repair_signature != 0 ) {
+			if ( Arriving_support_ship != nullptr ) {
 				Arriving_support_ship->net_signature = repair_signature;
 			}
 		} else {
