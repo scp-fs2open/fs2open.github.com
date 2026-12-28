@@ -16614,8 +16614,9 @@ void maybe_set_dynamic_chase(ai_info *aip, int hitter_objnum)
 
 	const bool use_courage_logic = The_mission.ai_profile()->flags[AI::Profile_Flags::Use_expanded_courage_logic];
 
-	// already attacking a subsystem of the ship that hit us, so carry on
-	if (use_courage_logic && aip->mode == AIM_CHASE && aip->target_objnum == hitter_objnum && aip->targeted_subsys != nullptr) {
+	// already attacking the ship that hit us, either on orders or by going after one of its subsystems, so carry on
+	if (use_courage_logic && aip->mode == AIM_CHASE && aip->target_objnum == hitter_objnum &&
+		(aip->targeted_subsys != nullptr || ai_is_attacking_ordered_target(aip))) {
 		return;
 	}
 
