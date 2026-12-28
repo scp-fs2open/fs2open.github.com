@@ -1085,12 +1085,15 @@ int Fred_mission_save::save_bitmaps()
 			// apparent diameter, only written when this mission actually sets one; see
 			// check_for_26_3_data()
 			fso_comment_push(";;FSO 26.3.0;;");
-			FRED_ENSURE_PROPERTY_VERSION_WITH_DEFAULT_F("+AngularSize:",
-				1,
-				";;FSO 26.3.0;;",
-				SUN_ANGULAR_SIZE_UNSPECIFIED,
-				" %f",
-				sle->angular_size);
+			if (!fl_equal(sle->angular_size, SUN_ANGULAR_SIZE_UNSPECIFIED)) {
+				if (optional_string_fred("+AngularSize:", "$Sun:"))
+					parse_comments();
+				else
+					fout_version("\n+AngularSize:");
+				fout(" %f", sle->angular_size);
+			} else {
+				bypass_comment(";;FSO 26.3.0;; +AngularSize:", "$Sun:");
+			}
 			fso_comment_pop();
 		}
 
@@ -2789,12 +2792,16 @@ int Fred_mission_save::save_mission_info()
 				15,
 				" %d",
 				The_mission.volumetrics->steps);
-			FRED_ENSURE_PROPERTY_VERSION_WITH_DEFAULT("+Resolution:",
-				1,
-				";;FSO 23.1.0;;",
-				6,
-				" %d",
-				The_mission.volumetrics->resolution);
+			// the noise has a +Resolution: of its own
+			if (The_mission.volumetrics->resolution != 6) {
+				if (optional_string_fred("+Resolution:", "+Noise:"))
+					parse_comments();
+				else
+					fout_version("\n+Resolution:");
+				fout(" %d", The_mission.volumetrics->resolution);
+			} else {
+				bypass_comment(";;FSO 23.1.0;; +Resolution:", "+Noise:");
+			}
 			FRED_ENSURE_PROPERTY_VERSION_WITH_DEFAULT("+Oversampling:",
 				1,
 				";;FSO 23.1.0;;",
