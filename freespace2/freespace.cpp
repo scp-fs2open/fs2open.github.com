@@ -5428,6 +5428,13 @@ void game_process_event( int current_state, int event )
 				// always enter the main menu -- do the automatic network startup stuff elsewhere
 				// so that we still have valid checks for networking modes, etc.
 				gameseq_set_state(GS_STATE_MAIN_MENU);
+				if (Cmdline_lab_agent_port > 0) {
+					// Open the lab on top of the main hall before the first main hall frame, because that frame can show popups
+					gameseq_push_state(GS_STATE_LAB);
+				}
+			} else if (Cmdline_lab_agent_port > 0) {
+				Error(LOCATION, "The option -lab_agent needs a pilot that this version of the game can use with the current language. "
+					"Give the name of an existing pilot with -pilot.");
 			} else {
 				gameseq_set_state(GS_STATE_INITIAL_PLAYER_SELECT);
 			}
@@ -6123,14 +6130,6 @@ void game_enter_state( int old_state, int new_state )
 				gameseq_post_event(GS_EVENT_START_GAME);
 				// This stops the mission from loading again when you go back to the hall
 				Cmdline_start_mission = nullptr;
-			} else if (Cmdline_lab_agent_port > 0) {
-				// Open the lab only once, so that a user can go back to the main hall
-				static bool lab_opened = false;
-				if (!lab_opened) {
-					lab_opened = true;
-					Game_mode = GM_NORMAL;
-					gameseq_post_event(GS_EVENT_LAB);
-				}
 			}
 			break;
 		}

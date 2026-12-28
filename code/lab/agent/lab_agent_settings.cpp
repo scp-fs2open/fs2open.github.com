@@ -7,6 +7,7 @@
 #include "lighting/lighting_profiles.h"
 #include "mission/missionparse.h"
 #include "nebula/volumetrics.h"
+#include "ship/ship.h"
 #include "starfield/starfield.h"
 
 #include <cmath>
@@ -101,7 +102,8 @@ double LabAgentSetting::fromJson(const json_t* value) const
 	case Type::Int:
 	case Type::Float: {
 		const bool correct_type = (type == Type::Int) ? json_is_integer(value) : json_is_number(value);
-		const double number = json_number_value(value);
+		// The limits of a float are float values, so compare at that precision. 0.05 is less than 0.05f.
+		const double number = (type == Type::Float) ? static_cast<float>(json_number_value(value)) : json_number_value(value);
 		if (!correct_type || number < min || number > max) {
 			sprintf(message, "The setting '%s' must be %s from %g to %g.", name.c_str(),
 				(type == Type::Int) ? "an integer" : "a number", min, max);
@@ -122,9 +124,28 @@ double LabAgentSetting::fromJson(const json_t* value) const
 	return 0.0;
 }
 
+LabAgentSetting& LabAgentSetting::availableIf(std::function<bool()> condition)
+{
+	available = std::move(condition);
+	return *this;
+}
+
+LabAgentSetting& LabAgentSetting::resetWith(std::function<double()> default_value)
+{
+	reset_source = ResetSource::Callback;
+	get_default = std::move(default_value);
+	return *this;
+}
+
+LabAgentSetting& LabAgentSetting::noReset()
+{
+	reset_source = ResetSource::None;
+	return *this;
+}
+
 LabAgentSettings::LabAgentSettings(LabManager& lab)
 {
-	// The order is important: apply() uses it. A lighting profile replaces the light settings, so it comes first.
+	// The order is important: apply() and reset() use it. A lighting profile replaces the light settings, so it comes first.
 	addLightSettings(lab);
 	addRenderFlags(lab);
 	addShadowSettings();
@@ -203,9 +224,19 @@ void LabAgentSettings::apply(json_t* changes) const
 void LabAgentSettings::reset() const
 {
 	for (size_t i = 0; i < m_settings.size(); ++i) {
-		// Volumetric settings belong to the background, and the constructor does not know their values
-		if (m_settings[i].isAvailable() && m_settings[i].name.compare(0, 11, "volumetric_") != 0) {
-			m_settings[i].set(m_initial_values[i]);
+		const auto& setting = m_settings[i];
+		if (!setting.isAvailable()) {
+			continue;
+		}
+		switch (setting.reset_source) {
+		case LabAgentSetting::ResetSource::LabStart:
+			setting.set(m_initial_values[i]);
+			break;
+		case LabAgentSetting::ResetSource::Callback:
+			setting.set(setting.get_default());
+			break;
+		case LabAgentSetting::ResetSource::None:
+			break;
 		}
 	}
 }
@@ -295,9 +326,13 @@ void LabAgentSettings::addRenderFlags(LabManager& lab)
 	for (const auto& entry : flags) {
 		const auto flag = entry.flag;
 		const bool inverted = entry.inverted;
-		addBool(entry.name, entry.description,
+		auto& setting = addBool(entry.name, entry.description,
 			[&lab, flag, inverted]() { return lab.Renderer->getRenderFlag(flag) != inverted; },
 			[&lab, flag, inverted](bool value) { lab.Renderer->setRenderFlag(flag, value != inverted); });
+		if (flag == LabRenderFlag::ShowThrusters) {
+			// See LabManager::changeDisplayedObject()
+			setting.resetWith([&lab]() { return lab.CurrentMode == LabMode::Weapon ? 1.0 : 0.0; });
+		}
 	}
 
 	addBool("model_rotation", "Turn the object continuously.",
@@ -321,6 +356,11 @@ void LabAgentSettings::addRenderFlags(LabManager& lab)
 		[&lab, team_colors]() { return find_index(team_colors, lab.Renderer->getCurrentTeamColor()); },
 		[&lab, team_colors](int index) {
 			lab.Renderer->setTeamColor(SCP_vector_inbounds(team_colors, index) ? team_colors[index] : LAB_TEAM_COLOR_NONE);
+		})
+		.resetWith([&lab, team_colors]() {
+			// Only a new ship changes the team color
+			const auto& name = lab.isSafeForShips() ? Ship_info[lab.CurrentClass].default_team_name : lab.Renderer->getCurrentTeamColor();
+			return std::max(find_index(team_colors, name), 0);
 		});
 }
 
@@ -333,19 +373,22 @@ void LabAgentSettings::addLightSettings(LabManager& lab)
 			if (SCP_vector_inbounds(profiles, index)) {
 				ltp::switch_to(profiles[index]);
 			}
-		});
+		})
+		.resetWith([&lab, profiles]() { return find_index(profiles, lab.Renderer->backgroundLightingProfile); });
 
-	addFloat("light_factor", "Light brightness.", 0.0f, 10.0f, ltp::lab_get_light, ltp::lab_set_light);
-	addFloat("ambient_factor", "Ambient light factor.", 0.0f, 10.0f, ltp::lab_get_ambient, ltp::lab_set_ambient);
-	addFloat("emissive_factor", "Emissive light amount.", 0.0f, 10.0f, ltp::lab_get_emissive, ltp::lab_set_emissive);
+	// The profile owns these values, so its reset is sufficient
+	addFloat("light_factor", "Light brightness.", 0.0f, 10.0f, ltp::lab_get_light, ltp::lab_set_light).noReset();
+	addFloat("ambient_factor", "Ambient light factor.", 0.0f, 10.0f, ltp::lab_get_ambient, ltp::lab_set_ambient).noReset();
+	addFloat("emissive_factor", "Emissive light amount.", 0.0f, 10.0f, ltp::lab_get_emissive, ltp::lab_set_emissive).noReset();
 	addFloat("exposure", "Exposure.", 0.0f, 8.0f, ltp::current_exposure,
-		[&lab](float value) { lab.Renderer->setExposureLevel(value); });
+		[&lab](float value) { lab.Renderer->setExposureLevel(value); }).noReset();
 	addInt("bloom", "Bloom level.", 0, 200, []() { return gr_bloom_intensity(); },
 		[&lab](int value) { lab.Renderer->setBloomLevel(value); });
 	addEnum("antialiasing", "Antialiasing method.",
 		{"None", "FXAA Low", "FXAA Medium", "FXAA High", "SMAA Low", "SMAA Medium", "SMAA High", "SMAA Ultra"},
 		[]() { return static_cast<int>(Gr_aa_mode); },
-		[](int value) { LabRenderer::setAAMode(static_cast<AntiAliasMode>(value)); });
+		// Not setAAMode(), because it also shows the motion debris
+		[](int value) { Gr_aa_mode = static_cast<AntiAliasMode>(value); });
 
 	SCP_vector<SCP_string> tonemappers;
 	for (const auto algorithm : Tonemappers) {
@@ -357,7 +400,7 @@ void LabAgentSettings::addLightSettings(LabManager& lab)
 			return static_cast<int>(std::distance(Tonemappers.begin(), it));
 		},
 		[](int index) { LabRenderer::setTonemapper(Tonemappers[index]); })
-		.available = []() { return !Gr_hdr_output_active; };
+		.availableIf([]() { return !Gr_hdr_output_active; }).noReset();
 
 	using ppc = ltp::piecewise_power_curve_values;
 	const auto add_curve = [this](const char* name, const char* description, float max, float ppc::*member) {
@@ -366,7 +409,7 @@ void LabAgentSettings::addLightSettings(LabManager& lab)
 				auto values = ltp::lab_get_ppc();
 				values.*member = value;
 				LabRenderer::setPPCValues(values);
-			});
+			}).noReset();
 	};
 	add_curve("ppc_toe_strength", "Piecewise power curve: toe strength.", 1.0f, &ppc::toe_strength);
 	add_curve("ppc_toe_length", "Piecewise power curve: toe length.", 1.0f, &ppc::toe_length);
@@ -380,29 +423,29 @@ void LabAgentSettings::addShadowSettings()
 	addEnum("shadow_method", "Shadow method. Needs a renderer with raytracing.", {"Shadow Maps", "Raytraced"},
 		[]() { return static_cast<int>(Shadow_render_method); },
 		[](int value) { LabRenderer::setShadowRenderMethod(static_cast<ShadowRenderMethod>(value)); })
-		.available = shadows_raytracing_supported;
+		.availableIf(shadows_raytracing_supported);
 	addEnum("rt_shadow_quality", "Low: only directional lights have raytraced shadows. High: local lights also.", {"Low", "High"},
 		[]() { return static_cast<int>(Rt_shadow_quality); },
 		[](int value) { LabRenderer::setRtShadowQuality(static_cast<RTShadowQuality>(value)); })
-		.available = shadows_raytracing_supported;
+		.availableIf(shadows_raytracing_supported);
 	addInt("rt_shadow_lights", "Maximum number of directional lights with raytraced shadows.", 1, 8,
 		[]() { return Max_rt_shadow_lights; }, LabRenderer::setMaxRtShadowLights)
-		.available = shadows_raytracing_supported;
+		.availableIf(shadows_raytracing_supported);
 	addInt("rt_shadow_local_lights", "Maximum number of local lights with raytraced shadows.", 0, 64,
 		[]() { return Max_rt_shadow_local_lights; }, LabRenderer::setMaxRtShadowLocalLights)
-		.available = shadows_raytracing_supported;
+		.availableIf(shadows_raytracing_supported);
 	addFloat("rt_shadow_bias_min", "Minimum bias of raytraced shadows.", 0.0f, 4.0f,
 		[]() { return Rt_shadow_bias_min; }, LabRenderer::setRtShadowBiasMin)
-		.available = shadows_raytracing_supported;
+		.availableIf(shadows_raytracing_supported);
 	addFloat("rt_shadow_bias_max", "Maximum bias of raytraced shadows.", 0.5f, 16.0f,
 		[]() { return Rt_shadow_bias_max; }, LabRenderer::setRtShadowBiasMax)
-		.available = shadows_raytracing_supported;
+		.availableIf(shadows_raytracing_supported);
 	addInt("rt_shadow_samples", "Samples for each raytraced shadow.", 1, 16,
 		[]() { return shadows_rt_sample_count(); }, LabRenderer::setRtShadowSamples)
-		.available = shadows_raytracing_supported;
+		.availableIf(shadows_raytracing_supported);
 	addBool("shadow_contact_hardening", "Make shadow maps softer far from the object.",
 		[]() { return Shadow_contact_hardening_enabled; }, LabRenderer::setShadowContactHardening)
-		.available = shadow_contact_hardening_supported;
+		.availableIf(shadow_contact_hardening_supported);
 	addFloat("sun_angular_size", "Size of all suns in degrees. -1 uses the table values. Needs a mission background.", -1.0f, 10.0f,
 		[]() { return Sun_angular_size_override; },
 		[](float value) { LabRenderer::setSunAngularSizeOverride(value < 0.0f ? SUN_ANGULAR_SIZE_UNSPECIFIED : value); });
@@ -421,41 +464,41 @@ void LabAgentSettings::addSsaoSettings()
 			return index;
 		},
 		[](int index) { LabRenderer::setSsaoSamples(Ssao_sample_counts[index]); })
-		.available = ssao_supported;
+		.availableIf(ssao_supported);
 	addFloat("ssao_screen_radius", "SSAO screen radius.", 0.01f, 0.5f,
-		ltp::current_ssao_screen_radius, ltp::lab_set_ssao_screen_radius).available = ssao_supported;
+		ltp::current_ssao_screen_radius, ltp::lab_set_ssao_screen_radius).availableIf(ssao_supported).noReset();
 	addFloat("ssao_max_radius", "SSAO maximum radius.", 1.0f, 1.0e6f,
-		ltp::current_ssao_max_radius, ltp::lab_set_ssao_max_radius).available = ssao_supported;
+		ltp::current_ssao_max_radius, ltp::lab_set_ssao_max_radius).availableIf(ssao_supported).noReset();
 	addFloat("ssao_intensity", "SSAO intensity.", 0.05f, 4.0f,
-		ltp::current_ssao_intensity, ltp::lab_set_ssao_intensity).available = ssao_supported;
+		ltp::current_ssao_intensity, ltp::lab_set_ssao_intensity).availableIf(ssao_supported).noReset();
 	addEnum("ssao_filter", "SSAO filter.", {"Auto", "Off", "5 taps", "13 taps"},
 		[]() { return static_cast<int>(Ssao_settings.filter); },
 		[](int value) {
 			auto settings = Ssao_settings;
 			settings.filter = static_cast<SsaoFilterMode>(value);
 			LabRenderer::setSsaoSettings(settings);
-		}).available = ssao_supported;
+		}).availableIf(ssao_supported);
 	addEnum("ssao_noise", "SSAO noise.", {"Auto", "Constant", "Animated"},
 		[]() { return static_cast<int>(Ssao_settings.noise); },
 		[](int value) {
 			auto settings = Ssao_settings;
 			settings.noise = static_cast<SsaoNoiseMode>(value);
 			LabRenderer::setSsaoSettings(settings);
-		}).available = ssao_supported;
+		}).availableIf(ssao_supported);
 	addBool("ssao_bent_normals", "Use SSAO bent normals. Needs an environment map.",
 		[]() { return Ssao_settings.bent_normals; },
 		[](bool value) {
 			auto settings = Ssao_settings;
 			settings.bent_normals = value;
 			LabRenderer::setSsaoSettings(settings);
-		}).available = ssao_supported;
+		}).availableIf(ssao_supported);
 	addBool("ssao_debug_view", "Show only SSAO. Set emissive_factor to 0 also.",
 		[]() { return Ssao_settings.debug_view; },
 		[](bool value) {
 			auto settings = Ssao_settings;
 			settings.debug_view = value;
 			LabRenderer::setSsaoSettings(settings);
-		}).available = ssao_supported;
+		}).availableIf(ssao_supported);
 }
 
 void LabAgentSettings::addVolumetricSettings()
@@ -464,18 +507,17 @@ void LabAgentSettings::addVolumetricSettings()
 
 	const auto add_bool = [&](const char* name, const char* description, bool volumetric_nebula::*member) {
 		addBool(name, description, [member]() { return (*The_mission.volumetrics).*member; },
-			[member](bool value) { (*The_mission.volumetrics).*member = value; }).available = available;
+			[member](bool value) { (*The_mission.volumetrics).*member = value; }).availableIf(available).noReset();
 	};
 	const auto add_int = [&](const char* name, const char* description, int min, int max, int volumetric_nebula::*member) {
 		addInt(name, description, min, max, [member]() { return (*The_mission.volumetrics).*member; },
-			[member](int value) { (*The_mission.volumetrics).*member = value; }).available = available;
+			[member](int value) { (*The_mission.volumetrics).*member = value; }).availableIf(available).noReset();
 	};
 	const auto add_float = [&](const char* name, const char* description, float min, float max, float volumetric_nebula::*member) {
 		addFloat(name, description, min, max, [member]() { return (*The_mission.volumetrics).*member; },
-			[member](float value) { (*The_mission.volumetrics).*member = value; }).available = available;
+			[member](float value) { (*The_mission.volumetrics).*member = value; }).availableIf(available).noReset();
 	};
 
-	// The name prefix is important: see reset()
 	add_bool("volumetric_edge_smoothing", "Volumetric nebula: smooth the edges. Needs a background with a volumetric nebula.", &volumetric_nebula::doEdgeSmoothing);
 	add_int("volumetric_steps", "Volumetric nebula: steps until opaque.", 2, 30, &volumetric_nebula::steps);
 	add_int("volumetric_light_steps", "Volumetric nebula: steps towards the sun.", 2, 10, &volumetric_nebula::globalLightSteps);

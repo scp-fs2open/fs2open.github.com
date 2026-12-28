@@ -142,9 +142,9 @@ class Lab:
         if self.is_running():
             raise LabError(f"A lab already runs on port {self.port}. Use it, or stop it first.")
         # A user can close the lab but not the engine. The port is closed then.
-        old_pid = self.process.pid if self.process and self.process.poll() is None else self.session().get("pid")
-        if process_exists(old_pid):
-            raise LabError(f"The engine from the last start still runs (process {old_pid}), but its lab is closed. Close it first.")
+        old_pid = self.engine_pid()
+        if old_pid:
+            raise LabError(f"The engine from the last start still runs (process {old_pid}), but its lab does not answer. Stop it first.")
         if port_in_use(self.port):
             raise LabError(f"A different program uses the port {self.port}.")
 
@@ -161,14 +161,25 @@ class Lab:
         if not re.fullmatch(r"\d+x\d+", resolution):
             raise LabError("The resolution must have the format 1920x1080.")
 
-        command = [engine, "-lab_agent", str(self.port), "-noninteractive", "-window", "-window_res", resolution, "-render_res", resolution]
+        # The engine uses the last value of an option, so the arguments of this call come after the configured options
+        configured = shlex.split(self.engine_args)
+        extra = shlex.split(extra_args or "")
+        if mods:
+            # The engine joins the values of this option
+            configured = without_option(configured, "-mod")
+        if vulkan is None:
+            vulkan = "-vulkan" in configured + extra
+        # Always name the renderer. The engine uses the renderer from the options menu if there is no option.
+        renderer = "-vulkan" if vulkan else "-opengl"
+        configured, extra = ([arg for arg in args if arg not in ("-vulkan", "-opengl")] for args in (configured, extra))
+
+        command = [engine, *configured, "-lab_agent", str(self.port), "-noninteractive", "-window", "-window_res", resolution,
+                   "-render_res", resolution, renderer]
         if mods:
             command += ["-mod", mods]
         if pilot:
             command += ["-pilot", pilot]
-        if vulkan:
-            command.append("-vulkan")
-        command += shlex.split(self.engine_args) + shlex.split(extra_args or "")
+        command += extra
 
         log_handle, log = tempfile.mkstemp(prefix="fso_lab_agent_", suffix=".log")
         # The engine must not write to the standard output of this process, because MCP uses it
@@ -208,35 +219,48 @@ class Lab:
         except LabError:
             return False
 
+    def engine_pid(self):
+        """The process number of the engine from the last start, or None if it does not run."""
+        if self.process is not None:
+            return self.process.pid if self.process.poll() is None else None
+        pid = self.session().get("pid")
+        return pid if is_lab_process(pid, self.port) else None
+
     def stop(self, timeout=30.0):
         """Closes the engine."""
+        pid = self.engine_pid()
         try:
             self.call("quit", timeout=timeout)
         except LabError:
-            if self.process is None or self.process.poll() is not None:
+            if pid is None:
+                self.remove_session()
                 raise
+            # The lab is closed or does not answer, but the engine runs
+            os.kill(pid, signal.SIGTERM)
         self.disconnect()
 
-        # The port closes when the lab closes. That is the only sign for an engine that a different process started.
-        end_time = time.monotonic() + STOP_TIMEOUT
-        while time.monotonic() < end_time:
-            stopped = self.process.poll() is not None if self.process else not port_in_use(self.port)
-            if stopped:
-                break
-            time.sleep(0.1)
-        else:
-            if self.process is None:
+        result = {"stopped": True}
+        if not self.wait_until_stopped():
+            pid = self.engine_pid()
+            if pid is None:
                 raise LabError("The engine did not close.")
-            self.process.kill()
-            self.process.wait()
-            self.process = None
-            self.remove_session()
-            return {"stopped": True, "forced": True}
-
-        code = self.process.returncode if self.process else None
+            os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+            self.wait_until_stopped()
+            result["forced"] = True
+        if self.process is not None:
+            result["exit_code"] = self.process.poll()
         self.process = None
         self.remove_session()
-        return {"stopped": True, "exit_code": code}
+        return result
+
+    def wait_until_stopped(self):
+        end_time = time.monotonic() + STOP_TIMEOUT
+        while time.monotonic() < end_time:
+            # The process number is not always known. The port closes when the lab closes.
+            if self.engine_pid() is None and not port_in_use(self.port):
+                return True
+            time.sleep(0.1)
+        return False
 
     def screenshot(self, args):
         result = self.call("screenshot", args)
@@ -245,17 +269,27 @@ class Lab:
         return result
 
 
-def process_exists(pid):
-    # On Windows, os.kill() stops the process, so do not check there
+def without_option(args, name):
+    """Removes an option and its value from a list of arguments."""
+    result = []
+    skip = False
+    for arg in args:
+        if skip or arg == name:
+            skip = arg == name
+        else:
+            result.append(arg)
+    return result
+
+
+def is_lab_process(pid, port):
+    """Tells if the process is a lab engine for this port. The system can give the number of an old engine to a different program."""
     if not pid or os.name == "nt":
         return False
     try:
-        os.kill(pid, 0)
-        return True
-    except ProcessLookupError:
+        output = subprocess.run(["ps", "-ww", "-p", str(pid), "-o", "args="], capture_output=True, text=True, check=False).stdout
+    except OSError:
         return False
-    except PermissionError:
-        return True
+    return f"-lab_agent {port} " in output
 
 
 def port_in_use(port):
@@ -294,7 +328,7 @@ TOOLS = [
                 "game": {"type": "string", "description": "Path of the game folder. Default: from the server configuration."},
                 "mods": {"type": "string", "description": "Mod folders with commas between them, highest priority first."},
                 "pilot": {"type": "string", "description": "Name of an existing pilot. Default: the last pilot."},
-                "vulkan": {"type": "boolean", "description": "Use the Vulkan renderer in place of OpenGL."},
+                "vulkan": {"type": "boolean", "description": "True for Vulkan, false for OpenGL. Default: from the server configuration, or OpenGL."},
                 "resolution": {"type": "string", "description": "Default 1920x1080."},
                 "extra_args": {"type": "string", "description": "More command line options for the engine."},
             },
@@ -462,7 +496,7 @@ def parse_arguments():
     add_common_options(start)
     start.add_argument("--mods", help="mod folders with commas between them")
     start.add_argument("--pilot", help="name of an existing pilot")
-    start.add_argument("--vulkan", action="store_true", help="use the Vulkan renderer")
+    start.add_argument("--vulkan", action=argparse.BooleanOptionalAction, help="use the Vulkan renderer, or OpenGL with --no-vulkan")
     start.add_argument("--resolution", default="1920x1080")
 
     call = commands.add_parser("call", help="send one command")

@@ -120,6 +120,9 @@ public:
 
 	SCP_string currentMissionBackground;
 
+	// The lighting profile of the last mission background, or the profile from the lab start. A different profile can be active.
+	SCP_string backgroundLightingProfile = ltp::current()->name;
+
 
 	static void setAAMode(AntiAliasMode mode) {
 		Gr_aa_mode = mode;

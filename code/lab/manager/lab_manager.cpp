@@ -11,6 +11,7 @@
 #include "ship/ship.h"
 #include "ship/shiphit.h"
 #include "ship/shipfx.h"
+#include "parse/sexp.h"
 #include "particle/particle.h"
 #include "prop/prop.h"
 #include "weapon/muzzleflash.h"
@@ -84,6 +85,11 @@ LabManager::LabManager() {
 		auto &entry = teamp->weapon_choices.emplace_back();
 		entry.class_index = sz2i(i);
 		entry.count = 640; // should be enough for everyone
+	}
+
+	// Ships use the "true" and "false" SEXP nodes. A script can replace the main hall, and then no campaign made these nodes.
+	if (Locked_sexp_true < 0) {
+		init_sexp();
 	}
 
 	Game_mode |= GM_LAB;
@@ -280,6 +286,9 @@ void LabManager::onFrame(float frametime) {
 				weapons_firing = true;
 				Ships[obj->instance].weapons.current_primary_bank = i;
 
+				// Ballistic weapons need ammunition. The lab gives each bank as much as FRED does.
+				Ships[obj->instance].weapons.primary_bank_ammo[i] = 100;
+
 				ship_fire_primary(obj);
 
 				Ships[obj->instance].weapon_energy = sip->max_weapon_reserve;
@@ -369,19 +378,7 @@ void LabManager::onFrame(float frametime) {
 
 		// Check if we have finished an undock test. If so, delete the docker ship
 		if (DockerObject >= 0) {
-			object* docker_objp = &Objects[DockerObject];
-			ship* shipp = &Ships[docker_objp->instance];
-			ai_info* aip = &Ai_info[shipp->ai_index];
-
-			bool hasDockGoal = false;
-			for (const auto& goal : aip->goals) {
-				if (goal.ai_mode == AI_GOAL_DOCK || goal.ai_mode == AI_GOAL_UNDOCK) {
-					hasDockGoal = true;
-					break;
-				}
-			}
-
-			if (!hasDockGoal && !object_is_docked(docker_objp)) {
+			if (!isDockTestActive() && !object_is_docked(&Objects[DockerObject])) {
 				deleteDockerObject();
 			}
 		}
@@ -532,6 +529,18 @@ void LabManager::setTurretFire(ship_subsys* turret, LabTurretAimType aim, bool f
 	for (auto& stamp : turret->weapons.next_secondary_fire_stamp) {
 		stamp = timestamp(0);
 	}
+}
+
+bool LabManager::isDockTestActive() const
+{
+	if (DockerObject < 0) {
+		return false;
+	}
+
+	const auto& goals = Ai_info[Ships[Objects[DockerObject].instance].ai_index].goals;
+	return std::any_of(std::begin(goals), std::end(goals), [](const ai_goal& goal) {
+		return goal.ai_mode == AI_GOAL_DOCK || goal.ai_mode == AI_GOAL_UNDOCK;
+	});
 }
 
 void LabManager::deleteTestObjects() {

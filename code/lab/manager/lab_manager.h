@@ -59,6 +59,9 @@ public:
 	// Sets how a turret of the displayed ship aims, and whether it fires
 	void setTurretFire(ship_subsys* turret, LabTurretAimType aim, bool fire);
 
+	// True until the second ship completes the dock or undock order. A docked ship stays after the test.
+	bool isDockTestActive() const;
+
 	// Begins the docking test
 	void beginDockingTest();
 

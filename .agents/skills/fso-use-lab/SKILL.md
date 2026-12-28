@@ -81,18 +81,19 @@ These lines show the commands for `lab_command`, with their arguments.
 | Fire the primary weapons | `fire {"group": "primary"}`, `wait {"seconds": 1}`, a picture, `fire {"group": "primary", "on": false}` |
 | Fire a turret | `info`, then `fire {"group": "turret", "subsystem": <index from info>}` |
 | Play an animation | `info`, then `animation {"type": <type from info>}` |
-| Test a dock point | `dock_test {"mode": "dock", "ship": "GTT Elysium"}`, then `state` until `dock_test_active` is `false` |
+| Test a dock point | `dock_test {"mode": "dock", "ship": "GTT Elysium"}`, then `state` until `dock_test_active` is `false`. `docked` is then `true`. |
 | Test a fighter bay | `bay_test {"mode": "arrival", "ship": "GTF Ulysses"}`, then `state` until `bay_test_active` is `false` |
-| Go back to the start values | `reset` |
+| Undo your changes to settings and camera | `reset` |
 
-`reset` does not change the `volumetric_*` settings. To get their initial values, load the
-background again.
+`reset` gives the settings the values that they have directly after the current object and
+background load. It does not change the `volumetric_*` settings. To get their initial
+values, load the background again.
 
 ### Compare OpenGL and Vulkan, or two builds
 
-1. Start the first configuration. Load the background and the object, and set the camera.
+1. Start the first configuration, for example with `"vulkan": false`. Load the background and the object, and set the camera.
 2. Make a picture, for example `orion_gl`. Then send `lab_stop`.
-3. Start the second configuration. Send the same commands in the same sequence.
+3. Start the second configuration, for example with `"vulkan": true`. Send the same commands in the same sequence.
 4. Make the second picture, for example `orion_vk`, and compare the two files.
 
 `vulkan` and `engine` have an effect only at the start. You cannot change them while the
@@ -104,7 +105,7 @@ engine runs.
 | --- | --- |
 | `The lab does not answer` | Send `lab_start`. If the engine stopped, the reply has its exit code and the end of its output. |
 | `A lab already runs on port ...` | Use this lab, or send `lab_stop` if you started it. If you did not start it, ask the user. |
-| `The engine from the last start still runs` | The engine runs without an open lab. Send `lab_stop` if you started it. |
+| `The engine from the last start still runs` | The engine runs, but its lab does not answer. Send `lab_stop` if you started it. |
 | A name does not exist | Send `list` with a short `filter`. |
 | A setting is not available | It needs a different renderer or background. `list` with the kind `settings` tells you which. |
 | The engine stops when you load an object | This can be an engine fault. Read the log file that `lab_start` gave, and tell the user. |

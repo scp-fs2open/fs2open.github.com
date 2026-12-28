@@ -450,6 +450,7 @@ void LabRenderer::useBackground(const SCP_string& mission_name) {
 			if (ltp_name.empty())
 				ltp_name = ltp::default_name();
 		}
+		backgroundLightingProfile = ltp_name;
 		if (ltp_name != ltp::current()->name) {
 				ltp::switch_to(ltp_name);
 		}

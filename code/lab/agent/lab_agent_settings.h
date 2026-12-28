@@ -41,6 +41,19 @@ struct LabAgentSetting {
 	// Empty if the setting is always available
 	std::function<bool()> available;
 
+	// Where reset() gets the value from
+	enum class ResetSource {
+		LabStart,	// The value at the time of the LabAgentSettings constructor call
+		Callback,	// The function get_default
+		None,		// A different setting or the background owns the value, so reset() does not change it
+	};
+	ResetSource reset_source = ResetSource::LabStart;
+	std::function<double()> get_default;
+
+	LabAgentSetting& availableIf(std::function<bool()> condition);
+	LabAgentSetting& resetWith(std::function<double()> default_value);
+	LabAgentSetting& noReset();
+
 	bool isAvailable() const { return !available || available(); }
 
 	// Returns the value as JSON
@@ -66,7 +79,7 @@ class LabAgentSettings {
 	// Changes the settings in a JSON object. If one value is not correct, it changes nothing and throws LabAgentError.
 	void apply(json_t* changes) const;
 
-	// Sets all settings to their values at the time of the constructor call
+	// Sets the settings to the values that they have directly after the current object and background load
 	void reset() const;
 
   private:

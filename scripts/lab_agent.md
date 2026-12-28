@@ -51,7 +51,9 @@ The script uses these environment variables as default values:
 | `FSO_LAB_ARGS` | More engine options, for example `-mod MVPS-5.0.3 -vulkan` |
 | `FSO_LAB_PORT` | The TCP port, default 7809 |
 
-The engine needs an existing pilot. It uses the last pilot if you do not give a name.
+An argument of `start` or `lab_start` replaces the same option in `FSO_LAB_ARGS`. The lab uses OpenGL if you do not select Vulkan.
+
+The engine needs an existing pilot. It uses the last pilot if you do not give a name. The start stops with an error if the pilot is from a different game version or language.
 
 ## Commands
 

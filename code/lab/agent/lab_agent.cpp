@@ -10,6 +10,7 @@
 #include "lab/manager/lab_manager.h"
 #include "mission/missionload.h"
 #include "model/model.h"
+#include "object/objectdock.h"
 #include "osapi/osapi.h"
 #include "prop/prop.h"
 #include "ship/ship.h"
@@ -258,6 +259,17 @@ SCP_vector<SCP_string> map_values(const SCP_map<int, SCP_string>& map)
 		values.push_back(entry.second);
 	}
 	return values;
+}
+
+// Unlike the cfile functions, this uses a relative path from the current directory. Portable mode gives such paths.
+bool file_exists(const SCP_string& path)
+{
+	FILE* file = fopen(path.c_str(), "rb");
+	if (file == nullptr) {
+		return false;
+	}
+	fclose(file);
+	return true;
 }
 
 // A model file that does not exist stops the engine, so check the file first
@@ -627,7 +639,7 @@ const SCP_vector<LabAgent::Impl::Command>& LabAgent::Impl::commands()
 			{{"pitch", "degrees from -90 to 90"}, {"bank", "degrees"}, {"heading", "degrees"}}, &Impl::orientation},
 		{"set", "Changes settings. If one value is not correct, nothing changes. Use 'list' with the kind 'settings' to see all settings.",
 			{{"settings", "object: setting names and their new values"}}, &Impl::set},
-		{"reset", "Sets all settings and the camera to their start values.", {}, &Impl::reset},
+		{"reset", "Sets the camera and the settings to the values that they have directly after the current object and background load. Does not change the volumetric settings.", {}, &Impl::reset},
 		{"fire", "Starts or stops a weapon bank or a turret of the displayed ship. A bank continues to fire until you stop it.",
 			{{"group", "primary, secondary or turret"},
 				{"bank", "integer: the bank, for primary and secondary. Without it, all banks"},
@@ -649,7 +661,7 @@ const SCP_vector<LabAgent::Impl::Command>& LabAgent::Impl::commands()
 			&Impl::animation},
 		{"destroy", "Destroys the displayed ship, asteroid or debris object, or one subsystem of the ship. Use 'load' to show the object again.",
 			{{"subsystem", "optional integer: destroy only this subsystem, from 'info'"}}, &Impl::destroy},
-		{"dock_test", "Makes a second ship dock with or undock from the displayed ship. Use 'state' to see when the test stops.",
+		{"dock_test", "Makes a second ship dock with or undock from the displayed ship. 'state' shows the end of the test in 'dock_test_active' and the result in 'docked'. A docked ship stays until the mode 'stop'.",
 			{{"mode", "dock, undock or stop"},
 				{"ship", "string: the class of the second ship"},
 				{"docker_point", "optional string: dock point of the second ship"},
@@ -785,7 +797,7 @@ bool LabAgent::Impl::updatePending(LabManager& lab)
 		tracing::profiler_overlay_set_hidden(false);
 
 		const auto path = os_get_config_path("screenshots/" + current.screenshot + ".png");
-		if (cf_exists_full(path.c_str(), CF_TYPE_ANY)) {
+		if (file_exists(path)) {
 			json_t* result = json_object();
 			set_string(result, "path", path);
 			json_object_set_new(result, "width", json_integer(gr_screen.max_w));
@@ -845,8 +857,9 @@ json_t* LabAgent::Impl::state(Impl& agent, LabManager& lab, const Args& /*args*/
 	set_string(result, "background", lab.Renderer->currentMissionBackground);
 	json_object_set_new(result, "camera", camera_to_json(lab));
 	json_object_set_new(result, "orientation", orientation_to_json(lab));
-	json_object_set_new(result, "dock_test_active", json_boolean(lab.DockerObject >= 0));
+	json_object_set_new(result, "dock_test_active", json_boolean(lab.isDockTestActive()));
 	json_object_set_new(result, "bay_test_active", json_boolean(lab.BayObject >= 0));
+	json_object_set_new(result, "docked", json_boolean(lab.CurrentObject >= 0 && object_is_docked(&Objects[lab.CurrentObject])));
 	json_object_set_new(result, "renderer", json_string(renderer_name()));
 	json_object_set_new(result, "width", json_integer(gr_screen.max_w));
 	json_object_set_new(result, "height", json_integer(gr_screen.max_h));
