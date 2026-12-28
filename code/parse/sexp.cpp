@@ -22142,6 +22142,10 @@ void sexp_replace_texture(int n, bool skybox)
 
 			if (ship_entry->status == ShipStatus::NOT_YET_PRESENT)
 			{
+				// a support ship on its way isn't in Parse_objects
+				if (!ship_entry->has_p_objp())
+					continue;
+
 				p_object* pobjp = ship_entry->p_objp();
 
 				texture_replace replace;
@@ -22151,10 +22155,7 @@ void sexp_replace_texture(int n, bool skybox)
 				strcpy(replace.new_texture, new_name);
 				replace.from_table = false;
 
-				if (!stricmp(new_name, "invisible"))
-					replace.new_texture_id = REPLACE_WITH_INVISIBLE;
-				else
-					replace.new_texture_id = bm_load_either(new_name);
+				replace.new_texture_id = model_load_replacement_texture(new_name);
 
 				sexp_add_replacement_texture(pobjp, replace);
 			}
@@ -22192,10 +22193,7 @@ void sexp_replace_texture(int n, bool skybox)
 					strcpy(replace.new_texture, new_name);
 					replace.from_table = false;
 
-					if (!stricmp(new_name, "invisible"))
-						replace.new_texture_id = REPLACE_WITH_INVISIBLE;
-					else
-						replace.new_texture_id = bm_load_either(new_name);
+					replace.new_texture_id = model_load_replacement_texture(new_name);
 
 					sexp_add_replacement_texture(p_objp, replace);
 				}
