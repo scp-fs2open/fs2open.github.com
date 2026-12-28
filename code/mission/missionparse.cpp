@@ -6844,7 +6844,7 @@ void apply_default_custom_data(mission* pm)
 constexpr int ERA_DINKY_AREA_EFFECTS_START = 20051108;	// area-effect weapons without a shockwave were reduced too
 constexpr int ERA_BEAM_KILLS_START = 20161128;			// weapons destroyed by beams began using the dinky shockwave
 constexpr int ERA_MULTIPLIER_START = 20191217;			// PR 2201 changed the default dinky multiplier to 1.0
-constexpr int ERA_DINKY_END = 20270201;					// TODO: set to the merge date of the fix
+constexpr int ERA_DINKY_END = 20261228;					// the day the fix was merged
 
 // missions balanced under earlier rules get a per-mission copy of their AI profile adjusted to match
 static void mission_apply_era_adjustments()
