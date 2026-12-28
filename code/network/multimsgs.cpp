@@ -439,8 +439,8 @@ void multi_io_send_to_all(const ubyte *data, int length, const net_player *ignor
 			continue;
 		}
 
-		// ingame joiners not waiting to select a ship doesn't get any packets
-		if ( (Net_players[i].flags & NETINFO_FLAG_INGAME_JOIN) && !(Net_players[i].flags & INGAME_JOIN_FLAG_PICK_SHIP) ){
+		// an in-game joiner runs no simulation until it has a ship, so it gets no unreliable broadcasts until then
+		if (Net_players[i].flags & NETINFO_FLAG_INGAME_JOIN) {
 			continue;
 		}
 
@@ -527,8 +527,9 @@ void multi_io_send_to_all_reliable(const ubyte* data, int length, const net_play
 			continue;
 		}
 
-		// ingame joiners not waiting to select a ship doesn't get any packets
-		if ( (Net_players[i].flags & NETINFO_FLAG_INGAME_JOIN) && !(Net_players[i].flags & INGAME_JOIN_FLAG_PICK_SHIP) ){
+		// the ship list is a snapshot; broadcasts from then on keep it current
+		const bool joining = (Net_players[i].flags & NETINFO_FLAG_INGAME_JOIN) != 0;
+		if (joining && !(Net_players[i].s_info.ingame_join_flags & INGAME_JOIN_FLAG_SENDING_SHIPS)) {
 			continue;
 		}
 
@@ -1263,10 +1264,13 @@ void send_accept_player_data( net_player *npp, int is_ingame )
 
 		// add his object's net sig
 		if ( is_ingame ) {
-			// a dead player's freed slot keeps the signature the respawned ship will reuse until the slot is reused, so
-			// only a player with no object at all sends 0
 			const int player_objnum = Net_players[i].m_player->objnum;
-			const ushort player_sig = (player_objnum >= 0) ? Objects[player_objnum].net_signature : 0;
+			ushort player_sig = (player_objnum >= 0) ? Objects[player_objnum].net_signature : 0;
+
+			// another object may have taken a dead player's slot; the respawned ship carries the parse object's signature
+			if (NETPLAYER_IS_DEAD((&Net_players[i])) && (Net_players[i].p_info.p_objp != nullptr)) {
+				player_sig = Net_players[i].p_info.p_objp->net_signature;
+			}
 			ADD_USHORT( player_sig );
 		}
 
@@ -1334,7 +1338,7 @@ void process_accept_player_data( ubyte *data, header *hinfo )
 		// get his flags
 		GET_INT(new_flags);
 		
-		if (Net_players[player_num].flags & NETINFO_FLAG_OBSERVER) {
+		if (new_flags & NETINFO_FLAG_OBSERVER) {
 			multi_obs_create_player(player_num, name, &addr, &Players[player_slot_num]);
 
 		} else {
@@ -2691,6 +2695,8 @@ void process_ship_kill_packet( ubyte *data, header *hinfo )
 	if ( !(Net_player->flags & NETINFO_FLAG_INGAME_JOIN) ) {
 		ship_hit_kill( sobjp, oobjp, nullptr, percent_killed, sd != 0 );
 	} else {
+		// deleting a docked ship would leave its partners pointing at it
+		dock_undock_all(sobjp);
         sobjp->flags.set(Object::Object_Flags::Should_be_dead);
 		ship_cleanup(sobjp->instance, SHIP_DESTROYED);
 		obj_delete( OBJ_INDEX(sobjp) );
@@ -2808,8 +2814,9 @@ void process_ship_create_packet( ubyte *data, header *hinfo )
 			nprintf(("Network", "Ship with sig %d not found on ship arrival list -- not creating!!\n", signature));
 		}
 	} else {
-		Assert( Arriving_support_ship );
+		// a joiner whose ship list went out after the support ship was called never got that call
 		if(Arriving_support_ship == NULL){
+			nprintf(("Network", "Skipping a support ship create that this client has no record of\n"));
 			return;
 		}
 		Arriving_support_ship->pos = pos;
@@ -3002,8 +3009,7 @@ void process_wing_create_packet( ubyte *data, header *hinfo )
 		return;
 	}
 
-	const int sender = find_player_index(hinfo->id);
-	if (MULTIPLAYER_MASTER || sender < 0 || !(Net_players[sender].flags & NETINFO_FLAG_AM_MASTER)) {
+	if (!multi_packet_from_server(hinfo)) {
 		nprintf(("Network", "Ignoring a wing create packet that did not come from the server\n"));
 		return;
 	}
@@ -3252,7 +3258,8 @@ void send_secondary_fired_packet( ship *shipp, int bank, ushort starting_sig, tr
 		sinfo |= SFPF_ALLOW_SWARM;
 	}
 
-	if ( shipp->flags[Ship::Ship_Flags::Secondary_dual_fire] ){
+	// the last missile of a bank leaves alone even with dual fire on, and the other players' machines don't check ammo
+	if ( num_fired > 1 ){
 		sinfo |= SFPF_DUAL_FIRE;
 	}
 
@@ -3318,6 +3325,10 @@ void send_secondary_fired_packet( ship *shipp, int bank, ushort starting_sig, tr
 	// now build up the packet to send to the player who actually fired.
 	BUILD_HEADER( SECONDARY_FIRED_PLR );
 	ADD_USHORT(starting_sig);
+	// this one also sets the player's own dual fire setting, which a lone last missile must not turn off
+	if ( shipp->flags[Ship::Ship_Flags::Secondary_dual_fire] ){
+		sinfo |= SFPF_DUAL_FIRE;
+	}
 	ADD_DATA( sinfo );
 	ADD_INT( Net_players[net_player_num].s_info.last_button_packet );
 
@@ -3356,6 +3367,11 @@ void process_secondary_fired_packet(ubyte* data, header* hinfo, int from_player)
 		GET_SHORT( t_subsys );
 
 		PACKET_SET_SIZE();
+
+		// an in-game joiner runs no simulation until it has a ship, so the missile would sit frozen until then
+		if (Net_player->flags & NETINFO_FLAG_INGAME_JOIN) {
+			return;
+		}
 
 		// find the object (based on network signatures) for the object that fired
 		objp = multi_get_network_object( net_signature );
@@ -3441,7 +3457,8 @@ void process_secondary_fired_packet(ubyte* data, header* hinfo, int from_player)
 		shipp->weapons.detonate_weapon_time = timestamp(0);		// signature of -1 say detonate remote weapon
 	}
 
-	ship_fire_secondary( objp, allow_swarm, false, fired_bank );
+	// a detonation's packet must not launch a new missile when the detonated one is already gone here
+	ship_fire_secondary( objp, allow_swarm, false, starting_sig == 0, fired_bank );
 
 	if (newer_keys) {
 		shipp->flags.set(Ship::Ship_Flags::Secondary_dual_fire, own_dual_fire);
@@ -3831,6 +3848,12 @@ void process_mission_message_packet( ubyte *data, header *hinfo )
 	// filter out some builtin ones in TvT
 	if((builtin_type >= 0) && (Netgame.type_flags & NG_TYPE_TEAM) && (Net_player != NULL) && (Net_player->p_info.team != multi_team_filter)) {
 		mprintf(("Builtin message of type %d filtered out in process_mission_message_packet()\n", id));
+		return;
+	}
+
+	// a message sent before an in-game joiner has a ship is skipped, as one sent before it joined would be
+	if (Player_ship == nullptr) {
+		nprintf(("Network", "Skipping mission message %d while this client has no ship\n", id));
 		return;
 	}
 
@@ -4914,7 +4937,9 @@ void process_subsystem_destroyed_packet( ubyte *data, header *hinfo )
 		vm_vec_unrotate( &world_hit_pos, &local_hit_pos, &objp->orient );
 		vm_vec_add2( &world_hit_pos, &objp->pos );
 
-		do_subobj_destroyed_stuff( shipp, subsysp, &world_hit_pos );
+		// an in-game joiner runs no simulation until it has a ship, so the explosion would sit frozen until then
+		const bool joining = (Net_player->flags & NETINFO_FLAG_INGAME_JOIN) != 0;
+		do_subobj_destroyed_stuff(shipp, subsysp, &world_hit_pos, joining);
 		if ( objp == Player_obj ) {
 			hud_gauge_popup_start(HUD_DAMAGE_GAUGE, 5000);
 		}
@@ -5262,8 +5287,8 @@ void process_repair_info_packet(ubyte *data, header *hinfo)
 		return;
 	}
 
+	// a client can lack this ship, such as an in-game joiner whose ship list left it out as dying
 	if ( repaired_objp == NULL ) {
-		Int3();				// Sandeep says this is bad bad bad.  No ship to repair.
 		return;
 	}
 
@@ -6520,7 +6545,7 @@ void process_post_sync_data_packet(ubyte *data, header *hinfo)
 		// attempt to get the object
 		objp = multi_get_network_object(net_sig);
 
-		// an in-game joiner lacks player-wing ships that arrived after its ship list went out
+		// an in-game joiner may not have this ship
 		if (objp == nullptr || objp->type != OBJ_SHIP) {
 			nprintf(("Network", "Skipping post sync ship class for unknown ship %d\n", net_sig));
 			continue;
@@ -8171,6 +8196,11 @@ void process_NEW_primary_fired_packet(ubyte *data, header *hinfo)
 }
 
 const int NON_HOMING_PACKET_MISSILE	= (1 << 0);
+// a secondary's packet carries the bank it was fired from (bits 2 and 3) and whether it was two missiles; older clients
+// leave this flag clear and send neither
+const int NON_HOMING_PACKET_HAS_BANK	= (1 << 1);
+const int NON_HOMING_PACKET_BANK_SHIFT	= 2;
+const int NON_HOMING_PACKET_DUAL_FIRE	= (1 << 4);
 
 // Cyborg17 -- send the relative position of my fire to my current target as well as the frametime.
 // The whole goal of this is to create the weapon on the server that is heading at your target 
@@ -8205,26 +8235,17 @@ void send_non_homing_fired_packet(ship* shipp, int banks_or_number_of_missiles_f
 		mprintf(("Unable to get accurate reference object for non-homing packet, because %s\n", (ref_objp == nullptr) ? "it was null." : "it was not a ship!"));
 		if (!secondary) {
 			send_NEW_primary_fired_packet(shipp, banks_or_number_of_missiles_fired);
+			return;
 		}
-		return;
+		ref_objp = nullptr;
 	}
-
-	BUILD_HEADER(LINEAR_WEAPON_FIRED);
-
-	if (secondary) {
-		flags |= NON_HOMING_PACKET_MISSILE;
-	}
-
-	// Add the shooting object.
-	ADD_USHORT(objp->net_signature);
-	ADD_DATA(flags);
-	ADD_USHORT(ref_objp->net_signature);
 
 	// the moment ref_objp was drawn at, which interpolation puts MULTI_INTERP_BUFFER_MS behind the newest packet
 	int last_received_frame, elapsed;
 
-	if (!multi_interpolate_get_render_reference(OBJ_INDEX(ref_objp), last_received_frame, elapsed)) {
-		// no usable history: name the newest frame received rather than drop the shot
+	if (ref_objp == nullptr ||
+		!multi_interpolate_get_render_reference(OBJ_INDEX(ref_objp), last_received_frame, elapsed)) {
+		// no reference ship or no usable history: name the newest frame received rather than drop the shot
 		last_received_frame = multi_client_lookup_frame_idx();
 		elapsed = Multi_Timing_Info.get_current_time() - multi_client_lookup_frame_timestamp();
 	}
@@ -8232,31 +8253,54 @@ void send_non_homing_fired_packet(ship* shipp, int banks_or_number_of_missiles_f
 	CLAMP(elapsed, 0, 65535);
 	auto time_elapsed = static_cast<ushort>(elapsed);
 
+	ushort ref_sig = 0;
+	float distance = 0.0f;
+	vec3d ref_to_ship_vec = vmd_zero_vector;
+	angles adjustment_angles = vmd_zero_angles, player_ship_angles = vmd_zero_angles;
+
+	if (ref_objp != nullptr) {
+		ref_sig = ref_objp->net_signature;
+
+		// Save the transposed matrix so that we can optimize and use it twice.
+		matrix ref_ori;
+		vm_copy_transpose(&ref_ori, &ref_objp->orient);
+
+		vec3d temp;
+
+		// Find the vector between the two objects and normalize.
+		distance = vm_vec_normalized_dir(&temp, &objp->pos, &ref_objp->pos);
+
+		// unrotate via transposed matrix. This is an "unrotate", because the matrix has already been transposed.
+		// This finalized the relative position we will send to the server.
+		vm_vec_rotate(&ref_to_ship_vec, &temp, &ref_ori);
+
+		// Save on bandwidth by changing to angles.
+		vm_extract_angles_matrix_alternate(&adjustment_angles, &ref_ori);
+		vm_extract_angles_matrix_alternate(&player_ship_angles, &objp->orient);
+	}
+
+	BUILD_HEADER(LINEAR_WEAPON_FIRED);
+
+	if (secondary) {
+		flags |= NON_HOMING_PACKET_MISSILE;
+
+		const int bank = shipp->weapons.current_secondary_bank;
+		if (bank >= 0 && bank < MAX_SHIP_SECONDARY_BANKS) {
+			flags |= NON_HOMING_PACKET_HAS_BANK | (bank << NON_HOMING_PACKET_BANK_SHIFT);
+		}
+		if (banks_or_number_of_missiles_fired > 1) {
+			flags |= NON_HOMING_PACKET_DUAL_FIRE;
+		}
+	}
+
+	// Add the shooting object.
+	ADD_USHORT(objp->net_signature);
+	ADD_DATA(flags);
+	ADD_USHORT(ref_sig);
 	ADD_INT(last_received_frame);
 	ADD_USHORT(time_elapsed);
-
-	// Save the transposed matrix so that we can optimize and use it twice.
-	matrix ref_ori;
-	vm_copy_transpose(&ref_ori, &ref_objp->orient);
-
-	vec3d ref_to_ship_vec, temp;
-
-	// Find the vector between the two objects and normalize.
-	float distance = vm_vec_normalized_dir(&temp, &objp->pos, &ref_objp->pos);
-
 	ADD_FLOAT(distance);
-
-	// unrotate via transposed matrix. This is an "unrotate", because the matrix has already been transposed.  
-	// This finalized the relative position we will send to the server. 
-	vm_vec_rotate(&ref_to_ship_vec, &temp, &ref_ori );
 	ADD_VECTOR(ref_to_ship_vec);
-
-	angles adjustment_angles, player_ship_angles;
-
-	// Save on bandwidth by changing to angles.
-	vm_extract_angles_matrix_alternate(&adjustment_angles, &ref_ori);
-	vm_extract_angles_matrix_alternate(&player_ship_angles, &objp->orient);
-	
 	ADD_FLOAT(adjustment_angles.b);
 	ADD_FLOAT(adjustment_angles.h);
 	ADD_FLOAT(adjustment_angles.p);
@@ -8264,7 +8308,12 @@ void send_non_homing_fired_packet(ship* shipp, int banks_or_number_of_missiles_f
 	ADD_FLOAT(player_ship_angles.h);
 	ADD_FLOAT(player_ship_angles.p);
 
-	multi_io_send(Net_player, data, packet_size);
+	// a lost gun shot is one of many, but a lost missile is worth sending again
+	if (secondary) {
+		multi_io_send_reliable(Net_player, data, packet_size);
+	} else {
+		multi_io_send(Net_player, data, packet_size);
+	}
 }
 
 void process_non_homing_fired_packet(ubyte* data, header* hinfo)
@@ -8283,8 +8332,12 @@ void process_non_homing_fired_packet(ubyte* data, header* hinfo)
 	// find the object this fired packet is operating on
 	objp = multi_get_network_object(shooter_sig);
 
+	int secondary_bank = -1;
 	if (flags & NON_HOMING_PACKET_MISSILE) {
 		secondary = true;
+		if (flags & NON_HOMING_PACKET_HAS_BANK) {
+			secondary_bank = (flags >> NON_HOMING_PACKET_BANK_SHIFT) & 3;
+		}
 	}
 
 	ushort time_elapsed;
@@ -8322,6 +8375,9 @@ void process_non_homing_fired_packet(ubyte* data, header* hinfo)
 		return;
 	}
 
+	const bool dual_fire = (secondary_bank >= 0) ? (flags & NON_HOMING_PACKET_DUAL_FIRE) != 0
+		: Ships[objp->instance].flags[Ship::Ship_Flags::Secondary_dual_fire];
+
 	object* objp_ref = multi_get_network_object(target_ref);
 
 	if ((Is_standalone && !Multi_options_g.std_rollback) || !objp_ref || (objp_ref->type != OBJ_SHIP)) {
@@ -8332,9 +8388,7 @@ void process_non_homing_fired_packet(ubyte* data, header* hinfo)
 		}
 
 		if (secondary) {
-			// if this is a rollback shot from a dumbfire secondary, we have to mark this as a 
-			// rollback shot so the client doesn't get an extra shot.
-			ship_fire_secondary(objp, 0, true);
+			ship_fire_secondary_from_packet(objp, false, secondary_bank, dual_fire);
 		}
 		else {
 			ship_fire_primary(objp, 1);
@@ -8381,15 +8435,14 @@ void process_non_homing_fired_packet(ubyte* data, header* hinfo)
 		// Now multiply the two matrices to find the orientation of the firing ship.
 		matrix new_player_ori;
 		vm_matrix_x_matrix(&new_player_ori, &old_player_ori, &temp_ori);
-		multi_ship_record_add_rollback_shot(objp, &new_player_pos, &new_player_ori, frame, secondary);
+		multi_ship_record_add_rollback_shot(objp, &new_player_pos, &new_player_ori, frame, secondary, secondary_bank,
+			dual_fire);
 
 	}	// if the new way fails for some reason, use the old way.
 	else {
 		nprintf(("Network", "Rollback was not performed because the frame sent by the client is either too old or invalid.. Using the old system.\n"));
 		if (secondary) {
-			// if this is a rollback shot from a dumbfire secondary, we have to mark this as a 
-			// rollback shot so the client doesn't get an extra missile for free.
-			ship_fire_secondary(objp, 0, true);
+			ship_fire_secondary_from_packet(objp, false, secondary_bank, dual_fire);
 		}
 		else {
 			ship_fire_primary(objp, 1);
@@ -8752,6 +8805,11 @@ void process_beam_fired_packet(ubyte *data, header *hinfo)
 	}
 
 	PACKET_SET_SIZE();
+
+	// an in-game joiner runs no simulation until it has a ship, so the beam would sit frozen until then
+	if (Net_player->flags & NETINFO_FLAG_INGAME_JOIN) {
+		return;
+	}
 
 	fire_info.beam_info_index = u_beam_info;
 	fire_info.shooter = multi_get_network_object(shooter_sig);

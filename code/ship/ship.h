@@ -801,6 +801,10 @@ public:
 
 	TIMESTAMP base_texture_anim_timestamp;	// Goober5000 - zero mark for texture animations
 
+	// the mission's own texture replacements for this ship (not its class's), kept so a class change can reapply them;
+	// empty in the editors, which keep them in Fred_texture_replacements
+	SCP_vector<texture_replace> replacement_textures;
+
 	float total_damage_received;        // total damage received (for scoring purposes)
 	float damage_ship[MAX_DAMAGE_SLOTS];    // damage applied from each player
 	int   damage_ship_id[MAX_DAMAGE_SLOTS]; // signature of the damager (corresponds to each entry in damage_ship)
@@ -961,12 +965,6 @@ public:
 
 	const char* get_display_name() const;
 	bool has_display_name() const;
-
-	// Applies replacement textures whose bitmaps have already been loaded (new_texture_id is set); the model instance takes its own references
-	void apply_replacement_textures(const SCP_vector<texture_replace> &replacements);
-
-	// Applies replacement textures given by filename only (e.g. a ship class's table entry), loading the bitmaps for the model instance
-	void load_and_apply_replacement_textures(const SCP_vector<texture_replace> &replacements) const;
 };
 
 struct ai_target_priority {
@@ -1803,6 +1801,18 @@ extern void ship_level_close();		// called after the end of each level
 //returns -1 if failed
 extern int ship_create(matrix* orient, vec3d* pos, int ship_type, const char* ship_name = nullptr, bool standalone_ship = false);
 extern void change_ship_type(int n, int ship_type, int by_sexp = 0);
+
+/**
+ * @brief Rebuilds a ship's replacement textures from its class's list, then its own mission entries
+ *
+ * @details The own entries are ship::replacement_textures in the game and the ship's rows of
+ *  Fred_texture_replacements in the editors. It discards replacements set any other way (for
+ *  example by the replace-texture sexp after arrival or the scripting API).
+ *
+ * @param ship_class The class whose list applies; passed in because a class change rebuilds the model before it
+ *  sets ship::ship_info_index
+ */
+void ship_apply_replacement_textures(ship* shipp, int ship_class);
 extern void ship_process_pre( object * objp, float frametime );
 extern void ship_process_post( object * objp, float frametime );
 
@@ -1864,7 +1874,14 @@ extern int ship_fire_primary(object * objp, int force = 0, bool rollback_shot = 
 extern vec3d ship_get_external_model_fp_offset(external_weapon_state *ext, const weapon_info *wip, const polymodel *weapon_model, const w_bank *ship_bank, int slot, bool advance_counter, int sub_shot = 0);
 extern void ship_get_weapon_model_slot_transform(const w_bank *bank, int slot, float reload_slide_back, vec3d *outpnt, matrix *outorient);
 extern int ship_get_external_weapon_model_instance(ship_weapon *swp, int bank, int display_model_num);
-extern int ship_fire_secondary(object * objp, int allow_swarm = 0, bool rollback_shot = false, int from_bank = -1 );
+extern int ship_fire_secondary(object * objp, int allow_swarm = 0, bool rollback_shot = false, bool detonate_only = false, int from_bank = -1 );
+// Fires a dumbfire secondary on the server for a client that says it already fired one, whatever the server's cooldown.
+// bank is the bank the client fired from, or -1 to use the server's current one, and dual_fire says whether it fired two
+// missiles.  The server's own bank only changes if this shot empties it, and its dual fire setting never does.  Returns
+// the number of missiles fired.
+extern int ship_fire_secondary_from_packet(object* objp, bool rollback_shot, int bank, bool dual_fire);
+// true when the bank holds a secondary that isn't homing, swarm or corkscrew: the ones the server fires from fire packets
+extern bool ship_secondary_is_plain_dumbfire(const ship_weapon* swp, int bank);
 extern bool ship_secondary_bank_can_dual_fire(const ship *shipp, int bank);
 bool ship_start_secondary_fire(object* objp);
 bool ship_stop_secondary_fire(object* objp);
