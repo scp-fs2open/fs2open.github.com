@@ -965,18 +965,19 @@ void obj_player_fire_stuff( object *objp, control_info ci )
 		// client's own call does when it also finds the bank empty (the switch at the end of
 		// ship_fire_secondary).
 		const int bank = swp->current_secondary_bank;
-		const bool detonate_only = MULTIPLAYER_MASTER && objp != Player_obj
+		const bool from_packets = MULTIPLAYER_MASTER && objp != Player_obj
 			&& ship_secondary_is_plain_dumbfire(swp, bank) && ship_secondary_has_ammo(swp, bank);
+		const auto mode = from_packets ? SecondaryFireMode::DetonateOnly : SecondaryFireMode::Normal;
 		if (ci.fire_secondary_count) {
 			if (!ship_start_secondary_fire(objp)) {
-				ship_fire_secondary(objp, 0, false, detonate_only);
+				ship_fire_secondary(objp, 0, false, mode);
 			}
 
 			// kill the secondary count
 			ci.fire_secondary_count = 0;
 		} else {
 			if ( ship_stop_secondary_fire(objp) ) {
-				ship_fire_secondary(objp, 0, false, detonate_only);
+				ship_fire_secondary(objp, 0, false, mode);
 			}
 		}
 	}

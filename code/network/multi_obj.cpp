@@ -1657,6 +1657,7 @@ int multi_oo_unpack_client_data(net_player* pl, ubyte* data, bool keep_data)
 		pl->m_player->ci.fire_primary_count = 0;
 
 		// secondary fired; several updates can arrive in one frame, so a press stays until it has been tried
+		const bool press_waiting = !pl->s_info.missile_press_fired;
 		if (pl->s_info.missile_presses_received >= 0 && pl->s_info.missile_presses_received != missile_presses) {
 			pl->m_player->ci.fire_secondary_count = 1;
 			pl->s_info.missile_press_fired = false;
@@ -1693,8 +1694,9 @@ int multi_oo_unpack_client_data(net_player* pl, ubyte* data, bool keep_data)
 			// the server fires homing secondaries from these flags, so it must be on the client's bank
 			const int secondary_bank = (in_flags & OOC_SECONDARY_BANK_MASK) >> OOC_SECONDARY_BANK_SHIFT;
 			auto& swp = shipp->weapons;
-			// but don't follow it back to a bank the server has emptied, since its flags are a round trip old
-			if (secondary_bank < swp.num_secondary_banks && secondary_bank != swp.current_secondary_bank
+			// but don't follow it back to a bank the server has emptied, since its flags are a round trip old, or away from
+			// the bank of a press from an earlier update that hasn't been tried yet
+			if (!press_waiting && secondary_bank < swp.num_secondary_banks && secondary_bank != swp.current_secondary_bank
 				&& ship_secondary_has_ammo(&swp, secondary_bank)) {
 				swp.current_secondary_bank = secondary_bank;
 				// as after a bank cycle: a press carried over from the old bank must not fire the new one

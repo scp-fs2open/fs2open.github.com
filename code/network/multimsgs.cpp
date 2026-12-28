@@ -3423,8 +3423,10 @@ void process_secondary_fired_packet(ubyte* data, header* hinfo, int from_player)
 	const int fired_bank = sinfo & 0x3;
 	Assert( (fired_bank < MAX_SHIP_SECONDARY_BANKS) );
 
-	// the player may have selected another bank since the server fired
-	if (!newer_keys) {
+	// the player may have selected another bank since the server fired, and a late control update can put the server back on
+	// their old bank for a moment, so their own machine only follows the server off an empty bank
+	auto& swp = shipp->weapons;
+	if (!newer_keys && (objp != Player_obj || !ship_secondary_has_ammo(&swp, swp.current_secondary_bank))) {
 		shipp->weapons.current_secondary_bank = (sinfo >> SFPF_SELECTED_BANK_SHIFT) & 0x3;
 	}
 
@@ -3458,7 +3460,8 @@ void process_secondary_fired_packet(ubyte* data, header* hinfo, int from_player)
 	}
 
 	// a detonation's packet must not launch a new missile when the detonated one is already gone here
-	ship_fire_secondary( objp, allow_swarm, false, starting_sig == 0, fired_bank );
+	const auto mode = (starting_sig == 0) ? SecondaryFireMode::DetonateOnly : SecondaryFireMode::Normal;
+	ship_fire_secondary( objp, allow_swarm, false, mode, fired_bank );
 
 	if (newer_keys) {
 		shipp->flags.set(Ship::Ship_Flags::Secondary_dual_fire, own_dual_fire);

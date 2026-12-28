@@ -13694,9 +13694,8 @@ bool ship_secondary_bank_can_dual_fire(const ship *shipp, int bank)
 //	code comes aruond and fires it.
 // allow_swarm -> default value is 0... since swarm missiles are fired over several frames,
 //                need to avoid firing when normally called
-// detonate_only -> only detonate remote weapons already in flight; never fire a new one
 // from_bank -> fire from this bank, which doesn't have to be the selected one; -1 uses the selected one
-int ship_fire_secondary( object *obj, int allow_swarm, bool rollback_shot, bool detonate_only, int from_bank )
+int ship_fire_secondary( object *obj, int allow_swarm, bool rollback_shot, SecondaryFireMode mode, int from_bank )
 {
 	int			n, weapon_idx, j, bank, bank_adjusted, num_fired;
 	ushort		starting_sig = 0;
@@ -13817,7 +13816,7 @@ int ship_fire_secondary( object *obj, int allow_swarm, bool rollback_shot, bool 
 		return 0;
 	}
 
-	if (detonate_only) {
+	if (mode == SecondaryFireMode::DetonateOnly) {
 		return 0;
 	}
 
