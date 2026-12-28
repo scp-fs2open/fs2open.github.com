@@ -6847,18 +6847,32 @@ constexpr int ERA_MULTIPLIER_START = 20191217;			// PR 2201 changed the default 
 constexpr int ERA_DINKY_END = 20261228;					// the day the fix was merged
 
 // missions balanced under earlier rules get a per-mission copy of their AI profile adjusted to match;
-// each rule is skipped if the profile mentions the flag that governs it, since that profile knows the current rules
+// each rule is skipped if the profile mentions the flag that governs it, since that profile knows the current rules.
+// The era comes from the profile's balance date if it has one, otherwise from the day the mission was last saved.
 static void mission_apply_era_adjustments()
 {
-	int modified = mission_parse_date(The_mission.modified);
-	if (modified < 0)
-	{
-		mprintf(("Mission '%s' (%s): unable to parse modification date '%s'; no era adjustments will be applied\n", The_mission.name.c_str(), Game_current_mission_filename, The_mission.modified));
-		return;
-	}
-
 	// copied, because creating the transient profile can reallocate Ai_profiles
 	auto explicit_flags = The_mission.ai_profile()->explicit_flags;
+	int balance_date = The_mission.ai_profile()->balance_date;
+	SCP_string era = The_mission.ai_profile()->balance_date_source;
+
+	if (balance_date < 0)
+	{
+		balance_date = mission_parse_date(The_mission.modified);
+		if (balance_date < 0)
+		{
+			mprintf(("Mission '%s' (%s): unable to parse modification date '%s'; no era adjustments will be applied\n", The_mission.name.c_str(), Game_current_mission_filename, The_mission.modified));
+			return;
+		}
+		era = SCP_string("modified ") + The_mission.modified;
+	}
+
+	// whether the missions were balanced with the changes made on the start day but not those made on the end day; a
+	// balance date that comes from a version can only fall before the latest release or after every release, so by
+	// version, a window that opens and closes after the latest release is empty
+	auto in_era = [balance_date](int start, int end) {
+		return balance_date >= start && balance_date < end;
+	};
 
 	ai_profile_t *profile = nullptr;
 	auto get_profile = [&profile]() {
@@ -6868,19 +6882,19 @@ static void mission_apply_era_adjustments()
 	};
 	SCP_string applied;
 
-	if (!explicit_flags[AI::Profile_Flags::Consistent_dinky_shockwaves] && modified < ERA_DINKY_END)
+	if (!explicit_flags[AI::Profile_Flags::Consistent_dinky_shockwaves])
 	{
-		if (modified >= ERA_DINKY_AREA_EFFECTS_START)
+		if (in_era(ERA_DINKY_AREA_EFFECTS_START, ERA_DINKY_END))
 		{
 			get_profile()->flags.set(AI::Profile_Flags::Era_reduce_shot_down_area_effects);
 			applied += " reduce-area-effects";
 		}
-		if (modified >= ERA_BEAM_KILLS_START)
+		if (in_era(ERA_BEAM_KILLS_START, ERA_DINKY_END))
 		{
 			get_profile()->flags.set(AI::Profile_Flags::Era_beam_kills_count_as_shot_down);
 			applied += " beam-kills-count-as-shot-down";
 		}
-		if (modified >= ERA_MULTIPLIER_START && !Dinky_shockwave_default_multiplier_specified)
+		if (in_era(ERA_MULTIPLIER_START, ERA_DINKY_END) && !Dinky_shockwave_default_multiplier_specified)
 		{
 			get_profile()->dinky_shockwave_multiplier = 1.0f;
 			applied += " multiplier-1.0";
@@ -6888,7 +6902,7 @@ static void mission_apply_era_adjustments()
 	}
 
 	if (!applied.empty())
-		mprintf(("Mission '%s' (%s) modified %s; applying era adjustments:%s\n", The_mission.name.c_str(), Game_current_mission_filename, The_mission.modified, applied.c_str()));
+		mprintf(("Mission '%s' (%s) %s; applying era adjustments:%s\n", The_mission.name.c_str(), Game_current_mission_filename, era.c_str(), applied.c_str()));
 }
 
 bool parse_mission(mission *pm, int flags)

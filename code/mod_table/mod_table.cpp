@@ -75,6 +75,7 @@ float Shield_pain_flash_factor;
 float Emp_pain_flash_factor;
 std::tuple<float, float, float> Emp_pain_flash_color;
 gameversion::version Targeted_version; // Defaults to retail
+bool Targeted_version_specified;
 SCP_string Window_title;
 SCP_string Mod_title;
 SCP_string Mod_version;
@@ -248,6 +249,7 @@ void parse_mod_table(const char *filename)
 
 			if (optional_string("$Minimum version:") || optional_string("$Target Version:")) {
 				Targeted_version = gameversion::parse_version();
+				Targeted_version_specified = true;
 
 				mprintf(("Game Settings Table: Parsed target version of %s\n", gameversion::format_version(Targeted_version).c_str()));
 
@@ -1933,6 +1935,7 @@ void mod_table_reset()
 	Emp_pain_flash_factor = 1.0f;
 	Emp_pain_flash_color = std::make_tuple(1.0f, 1.0f, 0.5f);
 	Targeted_version = gameversion::version(2, 0, 0, 0); // Defaults to retail
+	Targeted_version_specified = false;
 	Window_title = "";
 	Mod_title = "";
 	Mod_version = "";
