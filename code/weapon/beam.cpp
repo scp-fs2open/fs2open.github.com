@@ -2961,6 +2961,12 @@ void beam_aim(beam *b)
 		break;
 
 	case BeamType::NORMAL_FIRE:
+		// floating beams don't have a turret, so point at the target coordinates, as in beam_type_normal_move
+		if (b->subsys == nullptr && (b->flags & BF_FLOATING_BEAM) && (b->flags & BF_TARGETING_COORDS)) {
+			vm_vec_sub(&turret_norm, &b->target_pos1, &b->last_start);
+			vm_vec_normalize_safe(&turret_norm);
+		}
+
 		// point directly in the direction of the turret
 		vm_vec_scale_add(&b->last_shot, &b->last_start, &turret_norm, b->range);
 		break;
