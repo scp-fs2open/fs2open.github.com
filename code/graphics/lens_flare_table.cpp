@@ -18,9 +18,6 @@ namespace {
 SCP_vector<lens_system>* Parse_systems = nullptr;
 SCP_string* Parse_default_name = nullptr;
 
-// Skip the rest of a lens entry that has an error. The parse continues at the next entry.
-void skip_lens_entry() { skip_to_start_of_string_either("$Name:", "#End"); }
-
 void parse_lens_table_core()
 {
 	Assertion(Parse_systems != nullptr && Parse_default_name != nullptr,
@@ -112,11 +109,6 @@ void parse_lens_table_core()
 		}
 		if (optional_string("$Aperture Blades:")) {
 			stuff_int(&ls.aperture.blades);
-			if (ls.aperture.blades > MAX_LENS_APERTURE_BLADES) {
-				error_display(0, "Lens system '%s': $Aperture Blades: %d is more than the maximum of %d",
-					ls.name.c_str(), ls.aperture.blades, MAX_LENS_APERTURE_BLADES);
-				ls.aperture.blades = MAX_LENS_APERTURE_BLADES;
-			}
 		}
 		if (optional_string("+Blade Rotation:")) {
 			stuff_float(&ls.aperture.rotation);
@@ -174,6 +166,9 @@ void parse_lens_table_core()
 			if (optional_string("+Softness:")) {
 				stuff_float(&ls.aperture.dust.softness);
 			}
+		}
+		for (const auto& problem : lens_flare_check_aperture(ls.aperture)) {
+			error_display(0, "Lens system '%s': %s", ls.name.c_str(), problem.c_str());
 		}
 		if (optional_string("$Starburst:")) {
 			stuff_boolean(&ls.starburst);
@@ -234,26 +229,29 @@ void parse_lens_table_core()
 				error_display(0,
 					"Lens system '%s' will be ignored: $Lens Stack Start: is never closed by $Lens Stack End",
 					ls.name.c_str());
-				skip_lens_entry();
+				// Continue at the next entry
+				skip_to_start_of_string_either("$Name:", "#End");
 				continue;
 			}
 		} else if (check_for_string("$Surface:") || check_for_string("$Stop:")) {
 			error_display(0,
 				"Lens system '%s' will be ignored: surfaces must be wrapped in $Lens Stack Start: ... $Lens Stack End",
 				ls.name.c_str());
-			skip_lens_entry();
+			skip_to_start_of_string_either("$Name:", "#End");
 			continue;
 		}
 
-		if (!lens_flare_precompute(ls)) {
+		SCP_string reason;
+		if (!lens_flare_precompute(ls, &reason)) {
 			if (existing >= 0 && !overriding) {
 				// Most likely an entry that sets only some values and forgot +override
 				error_display(0,
-					"Lens system '%s' has an unusable prescription and will be ignored; the earlier definition "
+					"Lens system '%s' has an unusable prescription and will be ignored: %s. The earlier definition "
 					"stays. To change only some values of an existing lens, add +override after $Name:.",
-					ls.name.c_str());
+					ls.name.c_str(), reason.c_str());
 			} else {
-				error_display(0, "Lens system '%s' has an unusable prescription and will be ignored", ls.name.c_str());
+				error_display(0, "Lens system '%s' has an unusable prescription and will be ignored: %s",
+					ls.name.c_str(), reason.c_str());
 			}
 			continue;
 		}
@@ -299,7 +297,7 @@ void lens_flare_parse_tables(SCP_vector<lens_system>& systems, SCP_string& defau
 		parse_lens_table_file(nullptr);
 	}
 
-	parse_modular_table("*-lens.tbm", [](const char* filename) { parse_lens_table_file(filename); });
+	parse_modular_table("*-lens.tbm", parse_lens_table_file);
 
 	Parse_systems = nullptr;
 	Parse_default_name = nullptr;

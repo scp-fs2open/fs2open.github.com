@@ -568,7 +568,7 @@ static bool opengl_lens_flare_ensure_textures(int lens_idx)
 
 	Lens_flare_aperture_tex = create_tex(tex->aperture_size, GL_R8, GL_RED, GL_UNSIGNED_BYTE, tex->aperture.data(),
 		"Lens flare aperture");
-	Lens_flare_starburst_tex = create_tex(tex->starburst_size, GL_RGBA32F, GL_RGBA, GL_FLOAT, tex->starburst.data(),
+	Lens_flare_starburst_tex = create_tex(tex->starburst_size, GL_RGBA16F, GL_RGBA, GL_FLOAT, tex->starburst.data(),
 		"Lens flare starburst");
 
 	return true;

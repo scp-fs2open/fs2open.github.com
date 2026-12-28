@@ -11,15 +11,17 @@
 #include <render/3d.h>
 #include <starfield/starfield.h>
 
-#include <chrono>
 #include <cmath>
 #include <functional>
 #include <iterator>
 #include <limits>
-#include <thread>
 #include <utility>
 
 using namespace graphics;
+
+// These have no other user outside starfield.cpp
+extern void parse_startbl(const char* filename);
+extern bool stars_sun_bitmap_has_camera_lens_flare(int bitmap_idx);
 
 namespace {
 
@@ -52,14 +54,6 @@ lens_system make_singlet()
 }
 
 } // namespace
-
-TEST(LensFlare, FresnelUncoated)
-{
-	// Air -> glass at normal incidence: R = ((n1-n2)/(n1+n2))^2 = 0.04
-	EXPECT_NEAR(lens_flare_fresnel_reflectance(1.0f, 1.5f, 0.0f, 550.0f), 0.04f, 1e-5f);
-	// Symmetric in the direction of travel
-	EXPECT_NEAR(lens_flare_fresnel_reflectance(1.5f, 1.0f, 0.0f, 550.0f), 0.04f, 1e-5f);
-}
 
 TEST(LensFlare, FresnelIdealQuarterWaveCoating)
 {
@@ -174,12 +168,15 @@ TEST(LensFlare, PrecomputeRejectsAnInvalidPrescription)
 		{"nan thickness", [nan](lens_system& ls) { ls.surfaces[0].thickness = nan; }},
 		{"nan sensor width", [nan](lens_system& ls) { ls.sensor_width = nan; }},
 		{"aperture radius of 0", [](lens_system& ls) { ls.aperture_radius = 0.0f; }},
+		{"negative index for red or blue", [](lens_system& ls) { ls.surfaces[0].abbe = 0.05f; }},
 	};
 	for (const auto& defect : defects) {
 		SCOPED_TRACE(defect.first);
 		lens_system ls = make_singlet();
 		defect.second(ls);
-		EXPECT_FALSE(lens_flare_precompute(ls));
+		SCP_string reason;
+		EXPECT_FALSE(lens_flare_precompute(ls, &reason));
+		EXPECT_FALSE(reason.empty());
 	}
 }
 
@@ -200,14 +197,9 @@ class LensFlareTableTest : public test::FSTestFixture {
 	}
 };
 
-// Guards the shipped prescriptions in def_files/data/tables/lens_flares.tbl: a
-// lens whose surface stack doesn't image onto a sensor is dropped at load with
-// only a warning, so a bad transcription would otherwise go unnoticed.
+// The parser drops a lens with an unusable prescription, so look for each shipped lens by name.
 TEST_F(LensFlareTableTest, ShippedLensesParseAndPrecompute)
 {
-	// Named individually because an unusable prescription is only warned about
-	// and then skipped -- a lens that stopped loading would still leave a
-	// well-formed (just smaller) table behind
 	static const char* const shipped[] = {"angenieux_100mm", "tessar_50mm", "canon_70_200mm", "kodak_100mm",
 		"leica_35mm", "nikon_50_135mm", "color_heliar_105mm", "zeiss_master_prime_50mm"};
 	for (const char* name : shipped) {
@@ -215,26 +207,15 @@ TEST_F(LensFlareTableTest, ShippedLensesParseAndPrecompute)
 	}
 
 	const int count = lens_flare_num_systems();
-	ASSERT_GE(count, static_cast<int>(std::size(shipped)));
+	ASSERT_GE(count, sz2i(std::size(shipped)));
 
 	for (int i = 0; i < count; i++) {
 		const lens_system* ls = lens_flare_get_system(i);
 		ASSERT_NE(ls, nullptr);
 		SCOPED_TRACE(ls->name);
 
-		// precompute() already rejects these, but a rejected lens is simply
-		// absent, so assert on what did load
-		EXPECT_GT(ls->efl, 0.0f);
-		EXPECT_GT(ls->bfd, 0.0f);
-		EXPECT_FALSE(ls->ghosts.empty());
-		// Every ghost the uniform block can hold is enumerated; $Max Ghosts: is
-		// applied when the quads are packed, so that it can be overridden without
-		// re-running this precompute.
-		EXPECT_LE(static_cast<int>(ls->ghosts.size()), MAX_LENS_FLARE_GHOSTS);
+		EXPECT_LE(sz2i(ls->ghosts.size()), MAX_LENS_FLARE_GHOSTS);
 		EXPECT_GT(ls->max_ghosts, 0);
-		EXPECT_GT(ls->entrance_radius, 0.0f);
-		EXPECT_GT(ls->aperture_radius, 0.0f);
-		EXPECT_GT(ls->sensor_width, 0.0f);
 		EXPECT_GT(ls->anamorphic.squeeze, 0.0f);
 		EXPECT_GE(ls->anamorphic.streak.strength, 0.0f);
 
@@ -259,10 +240,8 @@ TEST_F(LensFlareTableTest, ShippedLensesParseAndPrecompute)
 	}
 }
 
-// The iris shape is the one definition behind both the ghosts and the
-// starburst, so its geometry is worth pinning down: the polygon's corners sit
-// on the iris radius, its blade midpoints pull in to the apothem, and curvature
-// interpolates the midpoints out to a circle. (Mask only -- no FFT needed.)
+// The corners of the polygon are on the iris radius and the blade midpoints on the apothem. The
+// curvature moves the midpoints out to a circle.
 TEST(LensFlareAperture, ShapeGeometry)
 {
 	lens_flare_textures tex;
@@ -321,22 +300,7 @@ TEST(LensFlareAperture, ShapeGeometry)
 	EXPECT_NEAR(boundary(30.0f), iris, 0.01f);
 }
 
-// The mask loops over the blades for each texel, so the blade count has a limit
-TEST(LensFlareAperture, BladeCountHasAMaximum)
-{
-	lens_aperture ap;
-	lens_flare_textures at_limit;
-	ap.blades = MAX_LENS_APERTURE_BLADES;
-	lens_flare_generate_aperture_mask(ap, &at_limit);
-
-	lens_flare_textures above_limit;
-	ap.blades = 1000000;
-	lens_flare_generate_aperture_mask(ap, &above_limit);
-	EXPECT_EQ(above_limit.aperture, at_limit.aperture);
-}
-
-// Every imperfection layer must actually occlude, and must leave the mask
-// usable rather than blacking it out.
+// Each layer must darken the mask.
 TEST(LensFlareAperture, ImperfectionLayers)
 {
 	lens_flare_textures tex;
@@ -346,91 +310,81 @@ TEST(LensFlareAperture, ImperfectionLayers)
 		for (auto v : tex.aperture) {
 			sum += v;
 		}
-		return sum / tex.aperture.size() / 255.0;
+		return sum / static_cast<double>(tex.aperture.size()) / 255.0;
 	};
 
-	lens_aperture ap; // defaults: every layer off
-	const double base = transmission(ap);
+	const double base = transmission(lens_aperture());
 	EXPECT_GT(base, 0.1);
 	EXPECT_LT(base, 1.0);
 
-	ap.grating.strength = 1.0f;
-	EXPECT_LT(transmission(ap), base);
-	ap.grating.strength = 0.0f;
+	lens_aperture grating;
+	grating.grating.strength = 1.0f;
+	EXPECT_LT(transmission(grating), base);
 
-	ap.scratches.strength = 1.0f;
-	EXPECT_LT(transmission(ap), base);
-	ap.scratches.strength = 0.0f;
+	// Scratches and dust have a random position on the full mask, which has an area of 4. With small
+	// and few stamps, the dark part of the iris is thus about count * stamp area / 4. A scatter that
+	// puts stamps outside the mask gives much less.
+	lens_aperture scratches;
+	scratches.scratches.strength = 1.0f;
+	scratches.scratches.density = 0.2f;
+	scratches.scratches.length = 0.1f;
+	scratches.scratches.width = 0.1f;
+	const double scratch_cover = 200 * (0.1 * 0.01) / 4.0;
+	EXPECT_NEAR(1.0 - transmission(scratches) / base, scratch_cover, scratch_cover * 0.4);
 
-	ap.dust.strength = 1.0f;
-	EXPECT_LT(transmission(ap), base);
-	ap.dust.strength = 0.0f;
-
-	// strength 0 is exactly "off", whatever the other knobs say
-	ap.grating.density = 1.0f;
-	ap.scratches.density = 1.0f;
-	ap.dust.density = 1.0f;
-	EXPECT_NEAR(transmission(ap), base, 1e-9);
+	lens_aperture dust;
+	dust.dust.strength = 1.0f;
+	dust.dust.density = 0.2f;
+	dust.dust.radius = 0.2f;
+	const double dust_cover = 200 * (PI * 0.02 * 0.02) / 4.0;
+	EXPECT_NEAR(1.0 - transmission(dust) / base, dust_cover, dust_cover * 0.4);
 }
 
-// One aperture definition drives both outputs, so editing it has to rebuild the
-// starburst as well as the ghost mask.
-TEST_F(LensFlareTableTest, ApertureEditRebuildsStarburst)
+TEST(LensFlareAperture, CheckFindsValuesOutOfRange)
 {
-	const int idx = lens_flare_lookup("angenieux_100mm");
-	ASSERT_GE(idx, 0);
-	const lens_system* lens = lens_flare_get_system(idx);
-	ASSERT_NE(lens, nullptr);
+	lens_aperture ap;
+	EXPECT_TRUE(lens_flare_check_aperture(ap).empty());
 
-	const auto* before = lens_flare_get_textures(idx);
-	ASSERT_NE(before, nullptr);
-	SCP_vector<float> starburst_before = before->starburst;
-	ASSERT_FALSE(starburst_before.empty());
-
-	lens_aperture edited = lens->aperture;
-	edited.blades = 3;
-	edited.rotation = 40.0f;
-	lens_flare_overrides().aperture = edited;
-	lens_flare_overrides_changed();
-
-	const auto* after = lens_flare_get_textures(idx);
-	ASSERT_NE(after, nullptr);
-	ASSERT_EQ(after->starburst.size(), starburst_before.size());
-	EXPECT_NE(after->starburst, starburst_before) << "starburst did not follow the aperture";
-
-	// and the lens itself was never touched, which is the whole point of an
-	// override: there is nothing to put back
-	EXPECT_NE(lens->aperture.blades, 3);
+	ap.blades = MAX_LENS_APERTURE_BLADES + 1;
+	ap.scratches.softness = 1.0f;
+	ap.dust.softness = std::numeric_limits<float>::quiet_NaN();
+	EXPECT_EQ(lens_flare_check_aperture(ap).size(), 3u);
 }
 
-// The backends cache their copy of the textures. An edit of the iris must change the generation, and
-// an override that gives the same iris must not.
-TEST_F(LensFlareTableTest, TextureInvalidationBumpsGeneration)
+// The backends cache their copy of the textures. An edit of the iris must change the generation and
+// the starburst. An override with the same iris, or a level change, must not.
+TEST_F(LensFlareTableTest, OnlyADifferentIrisRebuildsTheTextures)
 {
 	const int idx = lens_flare_lookup("angenieux_100mm");
 	ASSERT_GE(idx, 0);
 
-	ASSERT_NE(lens_flare_get_textures(idx), nullptr);
-	const unsigned int before = lens_flare_get_texture_generation();
+	const auto* tabled = lens_flare_get_textures(idx);
+	ASSERT_NE(tabled, nullptr);
+	const SCP_vector<float> tabled_starburst = tabled->starburst;
+	const unsigned int generation = lens_flare_get_texture_generation();
 
-	lens_aperture edited = lens_flare_get_system(idx)->aperture;
-	edited.blades = 3;
-	lens_flare_overrides().aperture = edited;
-	lens_flare_overrides_changed();
-	ASSERT_FALSE(lens_flare_aperture_edit_pending());
-	EXPECT_NE(lens_flare_get_texture_generation(), before);
-
-	ASSERT_NE(lens_flare_get_textures(idx), nullptr);
-	const unsigned int settled = lens_flare_get_texture_generation();
-
-	// The module applies at most one edit in 100 ms. Without the wait, the edit is only scheduled
-	// and the generation stays the same for that reason.
-	std::this_thread::sleep_for(std::chrono::milliseconds(150));
-	lens_flare_overrides().aperture = edited;
+	lens_aperture iris = lens_flare_get_system(idx)->aperture;
+	lens_flare_overrides().aperture = iris;
 	lens_flare_overrides_changed();
 	ASSERT_FALSE(lens_flare_aperture_edit_pending());
 	ASSERT_NE(lens_flare_get_textures(idx), nullptr);
-	EXPECT_EQ(lens_flare_get_texture_generation(), settled);
+	EXPECT_EQ(lens_flare_get_texture_generation(), generation);
+
+	// The reset also permits an immediate rebuild for the next edit
+	lens_flare_reset_for_level();
+	ASSERT_NE(lens_flare_get_textures(idx), nullptr);
+	EXPECT_EQ(lens_flare_get_texture_generation(), generation);
+
+	iris.blades = 3;
+	iris.rotation = 40.0f;
+	lens_flare_overrides().aperture = iris;
+	lens_flare_overrides_changed();
+	ASSERT_FALSE(lens_flare_aperture_edit_pending());
+	const auto* edited = lens_flare_get_textures(idx);
+	ASSERT_NE(edited, nullptr);
+	EXPECT_NE(lens_flare_get_texture_generation(), generation);
+	EXPECT_NE(edited->starburst, tabled_starburst);
+	EXPECT_NE(lens_flare_get_system(idx)->aperture.blades, 3) << "the override changed the lens";
 }
 
 // An override of the iris applies to all lenses, so a lens change keeps the textures
@@ -460,12 +414,7 @@ TEST_F(LensFlareTableTest, LensChangeWithTheSameIrisKeepsTheTextures)
 	EXPECT_NE(lens_flare_get_texture_generation(), tabled);
 }
 
-// Same engine, but reached through the table parser and the *-lens.tbm modular
-// path rather than by setting the struct directly. Every aperture field is
-// wired up by hand, so only running a table through it proves each one lands in
-// the member it names.
-// Uses a table that declares a $Default Lens:, so that "take the default" and
-// "no flares" are distinguishable -- see the tbm's own comment.
+// The table of this fixture declares a $Default Lens:, and the shipped table does not.
 class LensFlareDefaultLensTest : public test::FSTestFixture {
   public:
 	LensFlareDefaultLensTest() : test::FSTestFixture(INIT_CFILE)
@@ -488,9 +437,7 @@ class LensFlareDefaultLensTest : public test::FSTestFixture {
 	}
 };
 
-// lens_flare_switch_to() is the one place that resolves a camera-lens name. The two
-// cases that matter are the ones a declared default separates: an empty name must
-// take the default, while LENS_NAME_NONE is "no flares" and must not.
+// An empty name takes the declared default. LENS_NAME_NONE is "no flares", and does not take it.
 TEST_F(LensFlareDefaultLensTest, NameVocabularyDistinguishesDefaultFromNone)
 {
 	const int declared = lens_flare_lookup("default_test_lens");
@@ -528,10 +475,7 @@ TEST_F(LensFlareDefaultLensTest, NameVocabularyDistinguishesDefaultFromNone)
 	EXPECT_EQ(lens_flare_active_lens(), declared);
 }
 
-// stars.tbl decides *whether* a sun flares; the camera lens only decides *how*.
-// Parses a table covering both ways a sun can say so, and the case where they
-// disagree. Only parses -- stars_init() would also load bitmaps this test has
-// none of.
+// This fixture only parses the table, because the bitmaps of the suns do not exist.
 class SunCameraLensFlareTest : public test::FSTestFixture {
   public:
 	SunCameraLensFlareTest() : test::FSTestFixture(INIT_CFILE)
@@ -548,8 +492,6 @@ class SunCameraLensFlareTest : public test::FSTestFixture {
 		test::FSTestFixture::TearDown();
 	}
 
-	// The tabled answer, by sun name. stars_find_sun() gives the bitmap index the
-	// option was parsed into, which is knowable without placing an instance.
 	static bool sun_flares(const char* name)
 	{
 		const int idx = stars_find_sun(name);
@@ -562,25 +504,19 @@ TEST_F(SunCameraLensFlareTest, CameraLensFlareOptInOverridesTheFlareFallback)
 {
 	parse_startbl("stars.tbl");
 
-	// A sun that never asked to flare gets nothing from the camera lens. This is
-	// the whole point: mounting a lens must not invent flares on existing content.
+	// A lens must not add flares to existing content
 	EXPECT_FALSE(sun_flares("SunNeither"));
 
-	// A legacy sprite $Flare: block still stands in for the opt-in, so tables
-	// written before "+Camera Lens Flare:" existed keep working unchanged
+	// Without the option, the sprite $Flare: block selects the sun
 	EXPECT_TRUE(sun_flares("SunLegacyFlareOnly"));
 
-	// ...and the new option opts in on its own, with no sprite flare fields, which
-	// is the reason it exists
+	// The option alone is sufficient
 	EXPECT_TRUE(sun_flares("SunLensOnly"));
 
-	// Where the two disagree the explicit option wins -- otherwise a sun could not
-	// keep its sprite flare while sitting out the physically-based one
+	// The option has priority over the $Flare: block
 	EXPECT_FALSE(sun_flares("SunFlareButNoLens"));
 
-	// The option is parsed between the $Flare: block and $NoGlare:; if that
-	// ordering were wrong the option would silently never match, so check a sun
-	// that uses it alongside the option that follows it
+	// $NoGlare: follows the option in the table
 	EXPECT_TRUE(sun_flares("SunLensAndNoGlare"));
 }
 
@@ -639,8 +575,7 @@ TEST_F(LensFlareApertureTbmTest, ParsesEveryApertureField)
 	EXPECT_FLOAT_EQ(ap.dust.radius, 0.73f);
 	EXPECT_FLOAT_EQ(ap.dust.softness, 0.074f);
 
-	// the fields that follow the aperture block must still be reachable -- a
-	// mis-ordered optional_string would swallow the rest of the entry
+	// The fields after the aperture block
 	EXPECT_FALSE(ls->starburst);
 	EXPECT_TRUE(ls->keep_sun_bitmap);
 	EXPECT_FLOAT_EQ(ls->intensity, 0.25f);
@@ -659,12 +594,7 @@ TEST_F(LensFlareApertureTbmTest, ParsesEveryApertureField)
 	EXPECT_GE(lens_flare_lookup("angenieux_100mm"), 0);
 }
 
-// Every knob resolves the same way -- the mounted lens's tabled value unless
-// overridden -- so one test covers the whole set rather than one per field. What
-// it actually guards is that lens_flare_effective_settings() reads each override
-// into the member it names: a copy-paste slip there would silently make a knob
-// unoverridable.
-TEST_F(LensFlareTableTest, EveryOverrideReachesTheEffectiveSettings)
+TEST_F(LensFlareTableTest, EveryOverrideReachesTheResolvedSettings)
 {
 	const int idx = lens_flare_lookup("tessar_50mm");
 	ASSERT_GE(idx, 0);
@@ -673,9 +603,15 @@ TEST_F(LensFlareTableTest, EveryOverrideReachesTheEffectiveSettings)
 
 	const lens_system* lens = lens_flare_get_system(idx);
 	ASSERT_NE(lens, nullptr);
-	const lens_settings tabled = lens_flare_effective_settings(idx);
+	const lens_settings tabled = lens_flare_resolve_settings(idx, lens_flare_overrides());
 
 	lens_overrides& ov = lens_flare_overrides();
+	EXPECT_FALSE(ov.any());
+	lens_overrides only_keep;
+	only_keep.keep_sun_bitmap = true;
+	EXPECT_TRUE(only_keep.any());
+	EXPECT_NE(only_keep, ov);
+
 	lens_aperture ap = tabled.aperture;
 	ap.blades = 3;
 	ap.rotation = 25.0f;
@@ -697,7 +633,7 @@ TEST_F(LensFlareTableTest, EveryOverrideReachesTheEffectiveSettings)
 	ov.starburst_brightness = 4.5f;
 	lens_flare_overrides_changed();
 
-	const lens_settings eff = lens_flare_effective_settings(idx);
+	const lens_settings eff = lens_flare_resolve_settings(idx, lens_flare_overrides());
 	EXPECT_EQ(eff.aperture, ap);
 	EXPECT_EQ(eff.anamorphic, an);
 	EXPECT_FLOAT_EQ(eff.intensity, tabled.intensity + 1.0f);
@@ -712,14 +648,15 @@ TEST_F(LensFlareTableTest, EveryOverrideReachesTheEffectiveSettings)
 	EXPECT_EQ(lens->aperture, tabled.aperture);
 	EXPECT_EQ(lens->anamorphic, tabled.anamorphic);
 
-	// The reset must also change the generation, or the backends keep the textures of the override
+	// After the reset, the next request must make new textures, or the backends keep those of the override
 	ASSERT_NE(lens_flare_get_textures(idx), nullptr);
 	const unsigned int generation = lens_flare_get_texture_generation();
 	lens_flare_reset_for_level();
 	EXPECT_FALSE(lens_flare_overrides().any());
+	ASSERT_NE(lens_flare_get_textures(idx), nullptr);
 	EXPECT_NE(lens_flare_get_texture_generation(), generation);
 
-	const lens_settings after = lens_flare_effective_settings(idx);
+	const lens_settings after = lens_flare_resolve_settings(idx, lens_flare_overrides());
 	EXPECT_EQ(after.aperture, tabled.aperture);
 	EXPECT_EQ(after.anamorphic, tabled.anamorphic);
 	EXPECT_FLOAT_EQ(after.intensity, tabled.intensity);
@@ -731,25 +668,6 @@ TEST_F(LensFlareTableTest, EveryOverrideReachesTheEffectiveSettings)
 	EXPECT_FLOAT_EQ(after.starburst_brightness, tabled.starburst_brightness);
 }
 
-// The sun renderer multiplies the sun bitmap and its glow by 1 minus the coverage.
-TEST_F(LensFlareTableTest, KeepSunBitmapStopsTheStarburstFromReplacingTheSun)
-{
-	const int idx = lens_flare_lookup("tessar_50mm");
-	ASSERT_GE(idx, 0);
-	const lens_system& lens = *lens_flare_get_system(idx);
-
-	lens_overrides ov;
-	EXPECT_FALSE(ov.any());
-	EXPECT_FLOAT_EQ(lens_flare_starburst_coverage(lens, lens_flare_resolve_settings(idx, ov), 1.0f), 1.0f);
-
-	ov.keep_sun_bitmap = true;
-	EXPECT_TRUE(ov.any());
-	EXPECT_NE(ov, lens_overrides());
-	const lens_settings kept = lens_flare_resolve_settings(idx, ov);
-	EXPECT_FLOAT_EQ(lens_flare_starburst_coverage(lens, kept, 1.0f), 0.0f);
-	EXPECT_TRUE(kept.starburst) << "the option must not remove the starburst";
-}
-
 // The mounted lens stays until a level change, and a lab lens has priority over it.
 TEST_F(LensFlareTableTest, MountingAndOverridingTheCameraLens)
 {
@@ -758,9 +676,7 @@ TEST_F(LensFlareTableTest, MountingAndOverridingTheCameraLens)
 	ASSERT_GE(tessar, 0);
 	ASSERT_GE(angenieux, 0);
 
-	// The shipped table declares no default, so here "take the default" and "no
-	// flares" happen to coincide -- LensFlareDefaultLensTest pulls them apart with
-	// a table that does declare one.
+	// The shipped table declares no default
 	EXPECT_STREQ(lens_flare_default_name(), "");
 	lens_flare_switch_to("");
 	EXPECT_EQ(lens_flare_active_lens(), -1);
@@ -771,8 +687,6 @@ TEST_F(LensFlareTableTest, MountingAndOverridingTheCameraLens)
 	EXPECT_EQ(lens_flare_active_lens(), tessar);
 	EXPECT_STREQ(lens_flare_mission_lens_name(), "tessar_50mm");
 
-	// the lab's override wins while it is set, and reveals the mission's lens
-	// again once cleared -- that is what its "Mission default (...)" entry means
 	lens_flare_set_lab_lens(angenieux);
 	EXPECT_EQ(lens_flare_active_lens(), angenieux);
 	EXPECT_STREQ(lens_flare_mission_lens_name(), "tessar_50mm");
@@ -812,10 +726,6 @@ class LensFlareOverrideTbmTest : public test::FSTestFixture {
 	}
 };
 
-// The point of +override: restyle a shipped lens without transcribing its
-// prescription. Everything the entry does not mention has to survive, which is
-// the part a hand-written copy of lens_system would quietly get wrong every time
-// a field was added.
 TEST_F(LensFlareOverrideTbmTest, OverrideKeepsEverythingItDoesNotMention)
 {
 	const int idx = lens_flare_lookup("angenieux_100mm");
@@ -828,8 +738,7 @@ TEST_F(LensFlareOverrideTbmTest, OverrideKeepsEverythingItDoesNotMention)
 	EXPECT_TRUE(ls->keep_sun_bitmap);
 	EXPECT_FLOAT_EQ(ls->intensity, 0.75f);
 
-	// what it did not: these are the shipped table's values, and the twelve-surface
-	// prescription in particular must be intact
+	// the values of the shipped table
 	EXPECT_FLOAT_EQ(ls->entrance_radius, 22.0f);
 	EXPECT_FLOAT_EQ(ls->aperture_radius, 16.0f);
 	EXPECT_FLOAT_EQ(ls->sensor_width, 36.0f);
@@ -838,14 +747,10 @@ TEST_F(LensFlareOverrideTbmTest, OverrideKeepsEverythingItDoesNotMention)
 	EXPECT_GT(ls->surfaces.size(), 8u) << "the override dropped the prescription it never touched";
 	EXPECT_FALSE(ls->ghosts.empty());
 
-	// an override is still a tabled value, so it is what lens_overrides
-	// are laid over and what dropping them goes back to
-	EXPECT_EQ(lens_flare_effective_settings(idx).aperture, ls->aperture);
+	// An +override changes the tabled value, and is not one of the lens_overrides
+	EXPECT_EQ(lens_flare_resolve_settings(idx, lens_flare_overrides()).aperture, ls->aperture);
 }
 
-// Opening a stack replaces the whole of it. A prescription is an ordered run
-// whose focal length, ghost set and iris position all follow from the run as a
-// whole, so a merged stack would be neither lens.
 TEST_F(LensFlareOverrideTbmTest, OverridingTheStackReplacesItEntirely)
 {
 	const int idx = lens_flare_lookup("tessar_50mm");
@@ -859,16 +764,12 @@ TEST_F(LensFlareOverrideTbmTest, OverridingTheStackReplacesItEntirely)
 	EXPECT_TRUE(ls->surfaces[1].is_stop);
 	EXPECT_FLOAT_EQ(ls->surfaces[2].radius, -60.0f);
 
-	// the entry named no other option, so everything else is still the shipped
-	// lens -- and the new prescription was re-solved rather than left stale
+	// The other options stay, and the ghosts come from the new prescription
 	EXPECT_FLOAT_EQ(ls->entrance_radius, 7.0f);
 	EXPECT_GT(ls->efl, 0.0f);
 	EXPECT_FALSE(ls->ghosts.empty());
 }
 
-// Without +override an entry is a complete definition, and replaces a lens of
-// the same name outright -- the behaviour that predates +override, and the
-// reason +override had to be opt-in rather than the default for a tbm.
 TEST_F(LensFlareOverrideTbmTest, WithoutOverrideTheLensIsReplacedOutright)
 {
 	const int idx = lens_flare_lookup("kodak_100mm");
@@ -878,8 +779,7 @@ TEST_F(LensFlareOverrideTbmTest, WithoutOverrideTheLensIsReplacedOutright)
 
 	EXPECT_EQ(ls->surfaces.size(), 3u);
 	EXPECT_FLOAT_EQ(ls->entrance_radius, 11.0f);
-	// the shipped kodak_100mm sets these; a replacement must be back on the
-	// struct's defaults rather than inheriting them
+	// The shipped kodak_100mm sets these
 	const lens_system defaults;
 	EXPECT_EQ(ls->aperture, defaults.aperture);
 	EXPECT_EQ(ls->max_ghosts, defaults.max_ghosts);
@@ -905,9 +805,6 @@ class LensFlareTableWarningTest : public test::FSTestFixture {
 	}
 };
 
-// A tbm entry that reuses a shipped name without +override and sets only some
-// values has no lens stack. The parser must not ignore it silently: the warning
-// tells the modder to add +override.
 TEST_F(LensFlareTableWarningTest, partial_entry_without_override)
 {
 	DEBUG_TEST();

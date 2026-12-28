@@ -72,38 +72,20 @@ void main()
 	float origin;
 
 	if (quad_is(inst.center.w, LENS_QUAD_STREAK)) {
-		// Anamorphic streak: a screen-horizontal bar centred on the sun's image,
-		// built straight in sensor space rather than in the axis/perp frame. The
-		// streak lies along the cylindrical element, not along the line to the
-		// frame centre, so it stays horizontal wherever the sun sits. It is also
-		// exempt from `squeeze` -- its length is an explicit control, and
-		// stretching it as well would count the anamorphic twice.
-		// The vertical bound is padded well past the half-thickness: the gaussian
-		// across the bar is still ~2% of peak at one half-thickness, so a quad
-		// cut exactly there would leave a hard horizontal line down the whole
-		// streak. At 3x the profile has decayed to exp(-36), i.e. nothing. This
-		// only pads the geometry -- halfext.y still means half-thickness, so
-		// +Thickness: keeps its meaning.
+		// The streak is horizontal on the screen, so it does not use the axis frame, and `squeeze`
+		// does not apply. The quad is 3x higher than the half-thickness, because the gaussian
+		// profile is not yet 0 at the half-thickness.
 		origin = inst.center.x;
 		p = axis * origin + vec2(corner.x * inst.halfext.x, corner.y * inst.halfext.y * 3.0);
 	} else {
-		// Ghosts and the starburst share this path: both are laid out per channel
-		// in the axis/perp frame, the starburst simply with all three channels
-		// equal.
-		// Bounds of the union of the three chromatic quads, along/around the axis
+		// Ghost or starburst: the bounds of the three chromatic quads in the axis frame
 		float cmin = min(inst.center.x - inst.halfext.x, min(inst.center.y - inst.halfext.y, inst.center.z - inst.halfext.z));
 		float cmax = max(inst.center.x + inst.halfext.x, max(inst.center.y + inst.halfext.y, inst.center.z + inst.halfext.z));
 		float caxis = 0.5 * (cmin + cmax);
 		float haxis = 0.5 * (cmax - cmin);
 		float hperp = max(inst.halfext.x, max(inst.halfext.y, inst.halfext.z));
 
-		// The anamorphic stretch is linear, so applying it to the corner offset
-		// takes the oriented rectangle to a parallelogram that still bounds the
-		// stretched footprint exactly -- no need to widen out to a screen-aligned
-		// box. The stretch is about the instance's axial centre, not the sensor
-		// origin, so ghosts stay put and only grow: on a desqueezed anamorphic
-		// frame the horizontal squeeze of capture cancels for positions but not
-		// for footprints.
+		// Stretch around the centre of the instance, so that the ghosts keep their position
 		vec2 perp = vec2(-axis.y, axis.x);
 		vec2 off = axis * (corner.x * haxis) + perp * (corner.y * hperp);
 		off.x *= squeeze;

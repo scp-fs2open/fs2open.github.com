@@ -9,11 +9,13 @@
 #include "graphics/util/uniform_structs.h"
 #include "io/timer.h"
 #include "lighting/lighting.h"
+#include "math/floating.h"
 #include "mission/missionparse.h"
 #include "object/object.h"
 #include "render/3d.h"
 #include "ship/shipfx.h"
 #include "starfield/starfield.h"
+#include "starfield/supernova.h"
 
 #include <algorithm>
 #include <cmath>
@@ -33,6 +35,10 @@ constexpr float LENS_FLARE_SDR_REFERENCE_WHITE = 11.2f;
 
 // Limit of the (entrance pupil / ghost size)^2 energy concentration of an almost focused ghost
 constexpr float GHOST_ENERGY_CAP = 400.0f;
+
+// The minimum half-extent of a ghost, as a fraction of the sensor width. It prevents that an almost
+// focused ghost becomes a point.
+constexpr float GHOST_MIN_HALFEXT = 0.004f;
 
 // Without the starburst and streak slots, see pack_source_instances()
 static_assert(MAX_LENS_FLARE_GHOSTS == generic_data::MAX_LENS_FLARE_INSTANCES - 2,
@@ -82,7 +88,7 @@ int Logged_lens = -2;
 // Whether the flare pass can draw in this scene render, for any source
 bool pass_globally_possible()
 {
-	if (gr_screen.mode == GraphicsAPI::Stub || Lens_systems.empty()) {
+	if (Lens_systems.empty() || !gr_is_capable(gr_capability::CAPABILITY_LENS_FLARE)) {
 		return false;
 	}
 	// Both backends set this only between scene_texture_begin() and scene_texture_end(), and only
@@ -113,7 +119,7 @@ bool pass_globally_possible()
 // skips the smoothing.
 float sun_visibility(int sun_n, const vec3d& sun_dir, float dot, float dt, bool snap)
 {
-	if (static_cast<int>(Sun_visibility.size()) <= sun_n) {
+	if (sz2i(Sun_visibility.size()) <= sun_n) {
 		Sun_visibility.resize(sun_n + 1, 0.0f);
 	}
 
@@ -185,11 +191,6 @@ bool project_source(const flare_source& src, const film_gate& gate, float efl, f
 
 lens_overrides& lens_flare_overrides() { return Overrides; }
 
-lens_settings lens_flare_effective_settings(int lens_idx)
-{
-	return lens_flare_resolve_settings(lens_idx, Overrides);
-}
-
 lens_settings lens_flare_resolve_settings(int lens_idx, const lens_overrides& overrides)
 {
 	lens_settings s;
@@ -258,7 +259,8 @@ void flush_pending_aperture_edit()
 	Aperture_dirty = false;
 	Aperture_dirty_stamp = ui_timestamp(APERTURE_REGEN_INTERVAL);
 
-	if (Tex_cache.textures != nullptr && Tex_cache.aperture == effective_aperture(Tex_cache.lens_idx)) {
+	// Without a lens index, lens_flare_get_textures() compares the iris
+	if (Tex_cache.lens_idx < 0 || Tex_cache.aperture == effective_aperture(Tex_cache.lens_idx)) {
 		return;
 	}
 	drop_texture_cache();
@@ -287,7 +289,7 @@ void lens_flare_init()
 	}
 	Mission_lens = Default_lens;
 
-	mprintf(("Lens flares: %d lens system(s) loaded, default lens '%s'\n", static_cast<int>(Lens_systems.size()),
+	mprintf(("Lens flares: %d lens system(s) loaded, default lens '%s'\n", sz2i(Lens_systems.size()),
 		lens_flare_default_name()));
 }
 
@@ -298,6 +300,7 @@ void lens_flare_close()
 	Default_lens = -1;
 	Frame_data.clear();
 	lens_flare_reset_for_level();
+	drop_texture_cache();
 }
 
 int lens_flare_lookup(const char* name)
@@ -307,7 +310,7 @@ int lens_flare_lookup(const char* name)
 
 int lens_flare_num_systems()
 {
-	return static_cast<int>(Lens_systems.size());
+	return sz2i(Lens_systems.size());
 }
 
 const lens_system* lens_flare_get_system(int lens_idx)
@@ -423,7 +426,9 @@ const lens_flare_textures* lens_flare_textures_if_changed(int lens_idx, unsigned
 
 void lens_flare_prime_textures()
 {
-	lens_flare_get_textures(lens_flare_active_lens());
+	if (gr_is_capable(gr_capability::CAPABILITY_LENS_FLARE)) {
+		lens_flare_get_textures(lens_flare_active_lens());
+	}
 }
 
 void lens_flare_reset_for_level()
@@ -434,7 +439,8 @@ void lens_flare_reset_for_level()
 	Tuning = lens_flare_tuning();
 	Logged_lens = -2;
 
-	drop_texture_cache();
+	// Keep the textures. lens_flare_get_textures() makes new ones if the next iris is different.
+	Tex_cache.lens_idx = -1;
 	lens_flare_clear_frame();
 	Sun_visibility.clear();
 	Sun_visibility_stamp = UI_TIMESTAMP::invalid();
@@ -460,19 +466,13 @@ void instance_init(generic_data::lens_flare_instance_data& inst, float kind)
 	inst.center.xyzw.w = kind;
 }
 
-// Prevents that an almost focused ghost becomes a point
-float ghost_min_halfext(const lens_system& lens)
-{
-	return lens.sensor_width * 0.004f;
-}
-
 void emit_ghost(generic_data::lens_flare_instance_data& inst, const lens_system& lens, const lens_settings& set,
 	const lens_flare_ghost& ghost, float theta)
 {
 	instance_init(inst, generic_data::LENS_QUAD_GHOST);
 
 	const float pupil = lens.entrance_radius;
-	const float min_halfext = ghost_min_halfext(lens);
+	const float min_halfext = lens.sensor_width * GHOST_MIN_HALFEXT;
 
 	for (int k = 0; k < 3; k++) {
 		// Full path matrix F = Ms * Ma; only row 0 (heights) is needed
@@ -510,12 +510,10 @@ void emit_starburst(generic_data::lens_flare_instance_data& inst, const lens_sys
 	}
 }
 
-} // namespace
-
 // The brightness of the drawn starburst relative to the calibrated default, from 0 to 1.
 // source_intensity includes the occlusion. The product is clamped one time, so a strong
 // starburst setting can compensate for a dim sun.
-float lens_flare_starburst_coverage(const lens_system& lens, const lens_settings& set, float source_intensity)
+float starburst_coverage(const lens_system& lens, const lens_settings& set, float source_intensity)
 {
 	if (set.keep_sun_bitmap || !set.starburst || set.starburst_scale <= 0.0f) {
 		return 0.0f;
@@ -526,8 +524,6 @@ float lens_flare_starburst_coverage(const lens_system& lens, const lens_settings
 	return std::clamp(brightness * intensity * MAX(source_intensity, 0.0f), 0.0f, 1.0f);
 }
 
-namespace {
-
 // The streak uses halfext as a half-length and a half-thickness
 void emit_streak(generic_data::lens_flare_instance_data& inst, const lens_system& lens, const lens_settings& set,
 	float sdist)
@@ -535,7 +531,7 @@ void emit_streak(generic_data::lens_flare_instance_data& inst, const lens_system
 	instance_init(inst, generic_data::LENS_QUAD_STREAK);
 
 	const lens_streak& streak = set.anamorphic.streak;
-	const float min_halfext = ghost_min_halfext(lens);
+	const float min_halfext = lens.sensor_width * GHOST_MIN_HALFEXT;
 	const float half_len = MAX(streak.length * lens.sensor_width * 0.5f, min_halfext);
 
 	inst.center.xyzw.x = sdist;
@@ -548,11 +544,9 @@ void emit_streak(generic_data::lens_flare_instance_data& inst, const lens_system
 	}
 }
 
-} // namespace
-
 // Write the quads of one source into a uniform block and return their number. `sdist` is the
 // distance of its image from the sensor centre in mm, `theta` its paraxial field angle.
-static int pack_source_instances(const lens_system& lens, const lens_settings& set, float theta, float sdist,
+int pack_source_instances(const lens_system& lens, const lens_settings& set, float theta, float sdist,
 	generic_data::lens_flare_data* out)
 {
 	// The starburst and the streak reserve their slots, so the ghosts cannot use them
@@ -588,6 +582,8 @@ static int pack_source_instances(const lens_system& lens, const lens_settings& s
 	out->pad[0] = out->pad[1] = 0.0f;
 	return count;
 }
+
+} // namespace
 
 void lens_flare_clear_frame()
 {
@@ -637,7 +633,7 @@ void gather_sun_sources(SCP_vector<flare_source>& out, float dt, bool snap)
 
 } // namespace
 
-void lens_flare_frame_update()
+void lens_flare_frame_update(bool draw_suns)
 {
 	lens_flare_clear_frame();
 
@@ -649,7 +645,7 @@ void lens_flare_frame_update()
 	}
 	const lens_system& lens = Lens_systems[lens_idx];
 
-	const lens_settings settings = lens_flare_effective_settings(lens_idx);
+	const lens_settings settings = lens_flare_resolve_settings(lens_idx, Overrides);
 
 	film_gate gate;
 	gate.clip_w = i2fl(gr_screen.clip_width);
@@ -675,7 +671,9 @@ void lens_flare_frame_update()
 
 	static SCP_vector<flare_source> sources;
 	sources.clear();
-	gather_sun_sources(sources, dt, snap);
+	if (draw_suns) {
+		gather_sun_sources(sources, dt, snap);
+	}
 	if (sources.empty()) {
 		return;
 	}
@@ -702,7 +700,7 @@ void lens_flare_frame_update()
 		out->axis.y = image.axis_y;
 		out->ndc_scale.x = 1.0f / gate.half_w;
 		out->ndc_scale.y = 1.0f / gate.half_h;
-		const float tint_scale = src.intensity * settings.intensity * out_scale;
+		const float tint_scale = src.intensity * MAX(settings.intensity, 0.0f) * out_scale;
 		out->tint.xyzw.x = src.color.xyz.x * tint_scale;
 		out->tint.xyzw.y = src.color.xyz.y * tint_scale;
 		out->tint.xyzw.z = src.color.xyz.z * tint_scale;
@@ -722,13 +720,17 @@ void lens_flare_frame_update()
 		draw.output_scale = out_scale;
 		Frame_draws.push_back(draw);
 
-		Sun_starburst_coverage[src.index] = lens_flare_starburst_coverage(lens, settings, src.intensity);
+		// The sprite of the first sun grows during a supernova, and the starburst does not. Thus the
+		// starburst cannot replace that sprite.
+		if (!supernova_active() || src.index != 0) {
+			Sun_starburst_coverage[src.index] = starburst_coverage(lens, settings, src.intensity);
+		}
 	}
 
 	if (!Frame_draws.empty() && lens_idx != Logged_lens) {
 		Logged_lens = lens_idx;
 		mprintf(("Lens flare: rendering through lens '%s' (%d ghosts + %s)\n", lens.name.c_str(),
-			MIN(static_cast<int>(lens.ghosts.size()), MAX(settings.max_ghosts, 0)),
+			MIN(sz2i(lens.ghosts.size()), MAX(settings.max_ghosts, 0)),
 			settings.starburst ? "starburst" : "no starburst"));
 	}
 }

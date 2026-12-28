@@ -357,7 +357,6 @@ public:
 
 private:
 	bool createFramebuffer();
-	vk::Extent2D targetExtent() const { return {m_sceneColor->width, m_sceneColor->height}; }
 
 	/**
 	 * @brief Upload the iris/starburst textures of the mounted lens, if not already uploaded
@@ -1251,6 +1250,9 @@ public:
 	 * @param cmd Active command buffer (must be outside a render pass)
 	 */
 	void executeLensFlare(vk::CommandBuffer cmd) { m_lensFlare.execute(cmd); }
+
+	/** @brief Whether executeLensFlare() can draw. False when the pass did not initialize or resize. */
+	bool hasLensFlarePass() const { return m_lensFlare.isInitialized(); }
 
 	/**
 	 * @brief Execute tonemapping pass (HDR scene → LDR)

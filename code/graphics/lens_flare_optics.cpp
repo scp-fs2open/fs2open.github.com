@@ -1,8 +1,11 @@
 #include "lens_flare.h"
 #include "lens_flare_internal.h"
 
+#include "parse/parselo.h"
+
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 // Paraxial optics: reduce a lens to its two-reflection ghosts at table load.
 
@@ -29,12 +32,6 @@ mat2 m2_refract(float n1, float n2, float inv_r) { return {1.0f, 0.0f, (n1 - n2)
 
 // Mirror reflection at a spherical surface with signed curvature 1/R
 mat2 m2_reflect(float inv_r) { return {1.0f, 0.0f, 2.0f * inv_r, 1.0f}; }
-
-mat2 m2_inverse(const mat2& m)
-{
-	float det = m.a * m.d - m.b * m.c;
-	return {m.d / det, -m.b / det, -m.c / det, m.a / det};
-}
 
 float surface_inv_radius(const lens_surface& s)
 {
@@ -65,31 +62,6 @@ float index_before(const lens_system& lens, int surf, int wl)
 	return (surf == 0) ? 1.0f : surface_index(lens.surfaces[surf - 1], wl);
 }
 
-int find_stop_index(const lens_system& lens)
-{
-	for (int i = 0; i < static_cast<int>(lens.surfaces.size()); i++) {
-		if (lens.surfaces[i].is_stop) {
-			return i;
-		}
-	}
-	return -1;
-}
-
-// Forward system matrix (no reflections) from the first surface to just after
-// the last surface, at the given wavelength.
-mat2 system_matrix(const lens_system& lens, int wl)
-{
-	mat2 m = m2_identity();
-	int n = static_cast<int>(lens.surfaces.size());
-	for (int s = 0; s < n; s++) {
-		m = m2_mul(m2_refract(index_before(lens, s, wl), index_after(lens, s, wl), surface_inv_radius(lens.surfaces[s])), m);
-		if (s < n - 1) {
-			m = m2_mul(m2_translate(lens.surfaces[s].thickness), m);
-		}
-	}
-	return m;
-}
-
 // Compose the ray-transfer matrices of one two-reflection ghost path
 // (first reflection at surface hi going forward, second at surface lo going
 // backward, lo < hi), splitting at the LAST aperture-stop crossing.
@@ -100,13 +72,13 @@ void trace_ghost_path(const lens_system& lens, int hi, int lo, int stop, int wl,
 	mat2 ma = m2_identity();
 	bool have_ma = false;
 
-	auto note_stop = [&]() {
+	auto note_stop = [&] {
 		ma = m;
 		have_ma = true;
 	};
 
 	const auto& surf = lens.surfaces;
-	int n = static_cast<int>(surf.size());
+	const int n = sz2i(surf.size());
 
 	// Phase 1: forward from surface 0 up to surface hi
 	for (int s = 0; s < hi; s++) {
@@ -149,7 +121,9 @@ void trace_ghost_path(const lens_system& lens, int hi, int lo, int stop, int wl,
 		ma = m2_identity();
 	}
 
-	mat2 ms = m2_mul(m, m2_inverse(ma));
+	// Ms = M * Ma^-1
+	const float det = ma.a * ma.d - ma.b * ma.c;
+	const mat2 ms = m2_mul(m, {ma.d / det, -ma.b / det, -ma.c / det, ma.a / det});
 
 	out_ma[0] = ma.a;
 	out_ma[1] = ma.b;
@@ -159,11 +133,6 @@ void trace_ghost_path(const lens_system& lens, int hi, int lo, int stop, int wl,
 	out_ms[1] = ms.b;
 	out_ms[2] = ms.c;
 	out_ms[3] = ms.d;
-}
-
-float ghost_coating_wavelength(const lens_system& lens, const lens_surface& s)
-{
-	return (s.coating_wavelength < 0.0f) ? lens.coating_wavelength : s.coating_wavelength;
 }
 
 } // namespace
@@ -186,19 +155,33 @@ float lens_flare_fresnel_reflectance(float n1, float n2, float lambda0_nm, float
 	return num / den;
 }
 
-bool lens_flare_precompute(lens_system& lens)
+bool lens_flare_precompute(lens_system& lens, SCP_string* reason)
 {
 	lens.ghosts.clear();
 
-	int n = static_cast<int>(lens.surfaces.size());
-	if (n < 2) {
+	const auto reject = [reason](const SCP_string& text) {
+		if (reason != nullptr) {
+			*reason = text;
+		}
 		return false;
+	};
+	const auto reject_value = [&reject](const char* field, float value) {
+		SCP_string text;
+		sprintf(text, "the %s of %g is not valid", field, value);
+		return reject(text);
+	};
+
+	const int n = sz2i(lens.surfaces.size());
+	if (n < 2) {
+		return reject("the lens stack has fewer than two surfaces");
 	}
 
 	// The frame build divides by these. `!(x > 0)` also rejects NaN.
-	for (float value : {lens.entrance_radius, lens.aperture_radius, lens.sensor_width}) {
+	const std::pair<const char*, float> sizes[] = {{"$Entrance Pupil Radius:", lens.entrance_radius},
+		{"$Aperture Radius:", lens.aperture_radius}, {"$Sensor Width:", lens.sensor_width}};
+	for (const auto& [field, value] : sizes) {
 		if (!(value > 0.0f) || !std::isfinite(value)) {
-			return false;
+			return reject_value(field, value);
 		}
 	}
 
@@ -211,30 +194,58 @@ bool lens_flare_precompute(lens_system& lens)
 		}
 	}
 
-	for (const auto& s : lens.surfaces) {
-		if (!(s.n > 0.0f) || !std::isfinite(s.n) || !std::isfinite(s.radius) || !std::isfinite(s.thickness) ||
-			!std::isfinite(s.abbe)) {
-			return false;
+	for (int i = 0; i < n; i++) {
+		const lens_surface& s = lens.surfaces[i];
+		const std::pair<const char*, float> values[] = {{"radius", s.radius}, {"thickness", s.thickness},
+			{"index", s.n}, {"+Abbe:", s.abbe}};
+		for (const auto& [field, value] : values) {
+			if (!std::isfinite(value)) {
+				return reject_value(("surface " + std::to_string(i + 1) + " " + field).c_str(), value);
+			}
+		}
+		// A very small Abbe number makes the index for red or blue negative
+		for (int wl = 0; wl < 3; wl++) {
+			const float index = surface_index(s, wl);
+			if (!(index > 0.0f) || !std::isfinite(index)) {
+				static const char* const colors[] = {"red", "green", "blue"};
+				SCP_string text;
+				sprintf(text, "surface %d has a refractive index of %g for %s (index %g, +Abbe: %g)", i + 1, index,
+					colors[wl], s.n, s.abbe);
+				return reject(text);
+			}
 		}
 	}
 
-	int stop = find_stop_index(lens);
-	if (stop < 0) {
-		// No explicit stop: use the middle surface's plane for aperture clipping
-		stop = n / 2;
-	}
+	// Without an explicit stop, use the plane of the middle surface for the aperture clipping
+	const auto stop_it =
+		std::find_if(lens.surfaces.begin(), lens.surfaces.end(), [](const lens_surface& s) { return s.is_stop; });
+	const int stop = (stop_it != lens.surfaces.end()) ? sz2i(stop_it - lens.surfaces.begin()) : n / 2;
 
 	// Effective focal length and back focal distance (green), sensor placed at
 	// the infinity focus
-	mat2 sys = system_matrix(lens, 1);
+	mat2 sys = m2_identity();
+	for (int s = 0; s < n; s++) {
+		sys = m2_mul(m2_refract(index_before(lens, s, 1), index_after(lens, s, 1), surface_inv_radius(lens.surfaces[s])), sys);
+		if (s < n - 1) {
+			sys = m2_mul(m2_translate(lens.surfaces[s].thickness), sys);
+		}
+	}
 	if (!(fabsf(sys.c) >= 1e-6f)) {
-		return false; // afocal; can't image onto a sensor
+		return reject("the lens stack does not focus the light");
 	}
 	lens.efl = -1.0f / sys.c;
 	lens.bfd = -sys.a / sys.c;
-	if (!(lens.efl > 0.0f) || !(lens.bfd > 0.0f) || !std::isfinite(lens.efl) || !std::isfinite(lens.bfd)) {
-		return false;
+	if (!(lens.efl > 0.0f) || !std::isfinite(lens.efl)) {
+		return reject_value("focal length", lens.efl);
 	}
+	if (!(lens.bfd > 0.0f) || !std::isfinite(lens.bfd)) {
+		return reject_value("distance from the last surface to the sensor", lens.bfd);
+	}
+
+	const auto coating_wavelength = [&lens](int surf) {
+		const float own = lens.surfaces[surf].coating_wavelength;
+		return (own < 0.0f) ? lens.coating_wavelength : own;
+	};
 
 	// Enumerate all two-reflection ghost paths between refractive surfaces
 	struct scored_ghost {
@@ -261,9 +272,9 @@ bool lens_flare_precompute(lens_system& lens)
 
 				float lambda_nm = Wavelengths_um[wl] * 1000.0f;
 				float r_first = lens_flare_fresnel_reflectance(index_before(lens, hi, wl), index_after(lens, hi, wl),
-					ghost_coating_wavelength(lens, lens.surfaces[hi]), lambda_nm);
+					coating_wavelength(hi), lambda_nm);
 				float r_second = lens_flare_fresnel_reflectance(index_after(lens, lo, wl), index_before(lens, lo, wl),
-					ghost_coating_wavelength(lens, lens.surfaces[lo]), lambda_nm);
+					coating_wavelength(lo), lambda_nm);
 				sg.g.reflectance[wl] = r_first * r_second;
 			}
 
@@ -291,7 +302,7 @@ bool lens_flare_precompute(lens_system& lens)
 		lens.ghosts.push_back(sg.g);
 	}
 
-	return !lens.ghosts.empty();
+	return !lens.ghosts.empty() || reject("no pair of surfaces makes a visible ghost");
 }
 
 } // namespace graphics

@@ -2,10 +2,12 @@
 #include "lens_flare_internal.h"
 
 #include "math/floating.h"
+#include "parse/parselo.h"
 
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <utility>
 
 // The iris mask and its starburst, which is |FFT(mask)|^2. The mask layers are ported from the
 // kernels of realflare.
@@ -34,15 +36,6 @@ float sdf_rectangle(float px, float py, float hx, float hy)
 	return outside + inside;
 }
 
-float smoothstep01(float edge0, float edge1, float x)
-{
-	if (edge0 == edge1) {
-		return (x < edge0) ? 0.0f : 1.0f;
-	}
-	float t = std::clamp((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
-	return t * t * (3.0f - 2.0f * t);
-}
-
 // The iris opening (the aperture_shape kernel of realflare): transmission in 0..1 at a point in
 // normalized texture space. The polygon is an intersection of half-planes. The curvature adds a
 // sine bulge to each blade, scaled so that 1 gives a circle.
@@ -55,7 +48,7 @@ float aperture_shape(const lens_aperture& ap, float px, float py)
 	if (blades < 3 || curvature >= 0.999f) {
 		// exact circle; the polygon path only approaches one
 		float r = sqrtf(px * px + py * py) / IRIS_RADIUS;
-		return 1.0f - smoothstep01(1.0f - softness, 1.0f + softness, r);
+		return 1.0f - smoothstep(1.0f - softness, 1.0f + softness, r);
 	}
 
 	const float rot = fl_radians(ap.rotation);
@@ -80,20 +73,21 @@ float aperture_shape(const lens_aperture& ap, float px, float py)
 	// curvature 1 must lift the midpoints (sdf 1) to the corner radius
 	sdf -= bulge * curvature * (1.0f / cosf(PI / blades) - 1.0f);
 
-	return 1.0f - smoothstep01(1.0f - softness, 1.0f + softness, sdf);
+	return 1.0f - smoothstep(1.0f - softness, 1.0f + softness, sdf);
 }
 
 // Add an occlusion primitive to the occlusion map, inside its bounding box only. realflare uses
 // min(sdf) over all primitives for each pixel. The maximum of the occlusion is equivalent.
 template <typename Sdf>
-void aperture_stamp(SCP_vector<float>& occlusion, float cx, float cy, float reach, float softness, Sdf&& sdf)
+void aperture_stamp(SCP_vector<float>& occlusion, float cx, float cy, float reach_x, float reach_y, float softness,
+	Sdf&& sdf)
 {
 	const int size = APERTURE_TEXTURE_SIZE;
 	const float to_px = size * 0.5f;
-	int x0 = fl2i(floorf((cx - reach + 1.0f) * to_px));
-	int x1 = fl2i(ceilf((cx + reach + 1.0f) * to_px));
-	int y0 = fl2i(floorf((cy - reach + 1.0f) * to_px));
-	int y1 = fl2i(ceilf((cy + reach + 1.0f) * to_px));
+	int x0 = fl2i(floorf((cx - reach_x + 1.0f) * to_px));
+	int x1 = fl2i(ceilf((cx + reach_x + 1.0f) * to_px));
+	int y0 = fl2i(floorf((cy - reach_y + 1.0f) * to_px));
+	int y1 = fl2i(ceilf((cy + reach_y + 1.0f) * to_px));
 	x0 = MAX(x0, 0);
 	y0 = MAX(y0, 0);
 	x1 = MIN(x1, size - 1);
@@ -103,7 +97,7 @@ void aperture_stamp(SCP_vector<float>& occlusion, float cx, float cy, float reac
 		float py = (y + 0.5f) / size * 2.0f - 1.0f;
 		for (int x = x0; x <= x1; x++) {
 			float px = (x + 0.5f) / size * 2.0f - 1.0f;
-			float cover = smoothstep01(-softness, softness, -sdf(px, py));
+			float cover = smoothstep(-softness, softness, -sdf(px, py));
 			float& dst = occlusion[static_cast<size_t>(y) * size + x];
 			dst = MAX(dst, cover);
 		}
@@ -142,7 +136,7 @@ void aperture_apply_grating(const lens_aperture& ap, SCP_vector<float>& mask)
 				float rx = px * c + py * s;
 				float ry = py * c - px * s;
 				float sdf = sdf_rectangle(rx - centre, ry, hl, hw);
-				cover = MAX(cover, smoothstep01(-softness, softness, -sdf));
+				cover = MAX(cover, smoothstep(-softness, softness, -sdf));
 			}
 			mask[static_cast<size_t>(y) * size + x] *= 1.0f - ap.grating.strength * cover;
 		}
@@ -157,13 +151,11 @@ void aperture_apply_scratches(const lens_aperture& ap, SCP_vector<float>& mask)
 		return;
 	}
 
-	// The limits keep the cost of the stamps low
 	const float hw = std::clamp(ap.scratches.width, 0.0f, 1.0f) * 0.1f * 0.5f;
 	const float hl = std::clamp(ap.scratches.length, 0.0f, 1.0f) * 0.5f;
-	const float softness = std::clamp(ap.scratches.softness, 1.0f / size, 1.0f);
+	const float softness = std::clamp(ap.scratches.softness, 1.0f / size, MAX_LENS_SPECK_SOFTNESS);
 	const float rot = fl_radians(ap.scratches.rotation);
 	const float rot_var = ap.scratches.rotation_variation * PI;
-	const float reach = sqrtf(hw * hw + hl * hl) + softness;
 
 	SCP_vector<float> occlusion(static_cast<size_t>(size) * size, 0.0f);
 	for (int i = 0; i < count; i++) {
@@ -174,7 +166,9 @@ void aperture_apply_scratches(const lens_aperture& ap, SCP_vector<float>& mask)
 		float angle = rot + (aperture_noise(fi, fc, 2.0f) - 0.5f) * rot_var;
 		float c = cosf(angle), s = sinf(angle);
 
-		aperture_stamp(occlusion, cx, cy, reach, softness, [=](float px, float py) {
+		const float reach_x = fabsf(hw * c) + fabsf(hl * s) + softness;
+		const float reach_y = fabsf(hw * s) + fabsf(hl * c) + softness;
+		aperture_stamp(occlusion, cx, cy, reach_x, reach_y, softness, [=](float px, float py) {
 			// rotate about the scratch centre, then measure against the sliver
 			float dx = px - cx, dy = py - cy;
 			return sdf_rectangle(dx * c + dy * s, dy * c - dx * s, hw, hl);
@@ -195,7 +189,7 @@ void aperture_apply_dust(const lens_aperture& ap, SCP_vector<float>& mask)
 	}
 
 	const float radius = std::clamp(ap.dust.radius, 0.0f, 1.0f) * 0.1f;
-	const float softness = std::clamp(ap.dust.softness, 1.0f / size, 1.0f);
+	const float softness = std::clamp(ap.dust.softness, 1.0f / size, MAX_LENS_SPECK_SOFTNESS);
 	const float reach = radius + softness;
 
 	SCP_vector<float> occlusion(static_cast<size_t>(size) * size, 0.0f);
@@ -205,7 +199,7 @@ void aperture_apply_dust(const lens_aperture& ap, SCP_vector<float>& mask)
 		float cx = aperture_noise(fi, fc, 0.0f) * 2.0f - 1.0f;
 		float cy = aperture_noise(fi, fc, 1.0f) * 2.0f - 1.0f;
 
-		aperture_stamp(occlusion, cx, cy, reach, softness, [=](float px, float py) {
+		aperture_stamp(occlusion, cx, cy, reach, reach, softness, [=](float px, float py) {
 			return sqrtf((px - cx) * (px - cx) + (py - cy) * (py - cy)) - radius;
 		});
 	}
@@ -323,6 +317,42 @@ void generate_starburst(const lens_flare_textures* apert, lens_flare_textures* t
 
 } // namespace
 
+SCP_vector<SCP_string> lens_flare_check_aperture(const lens_aperture& ap)
+{
+	SCP_vector<SCP_string> problems;
+	auto check = [&problems](const char* field, float value, float min, float max) {
+		if (!(value >= min && value <= max)) {
+			SCP_string text;
+			sprintf(text, "the %s %g is not in the range %g to %g", field, value, min, max);
+			problems.push_back(std::move(text));
+		}
+	};
+
+	check("blade count", i2fl(ap.blades), 0.0f, i2fl(MAX_LENS_APERTURE_BLADES));
+	check("blade curvature", ap.curvature, -1.0f, 1.0f);
+	check("edge softness", ap.softness, 0.0f, 1.0f);
+
+	check("grating strength", ap.grating.strength, 0.0f, 1.0f);
+	check("grating density", ap.grating.density, 0.0f, 1.0f);
+	check("grating length", ap.grating.length, 0.0f, 1.0f);
+	check("grating width", ap.grating.width, 0.0f, 1.0f);
+	check("grating softness", ap.grating.softness, 0.0f, 1.0f);
+
+	check("scratch strength", ap.scratches.strength, 0.0f, 1.0f);
+	check("scratch density", ap.scratches.density, 0.0f, 1.0f);
+	check("scratch length", ap.scratches.length, 0.0f, 1.0f);
+	check("scratch width", ap.scratches.width, 0.0f, 1.0f);
+	check("scratch rotation variation", ap.scratches.rotation_variation, 0.0f, 1.0f);
+	check("scratch softness", ap.scratches.softness, 0.0f, MAX_LENS_SPECK_SOFTNESS);
+
+	check("dust strength", ap.dust.strength, 0.0f, 1.0f);
+	check("dust density", ap.dust.density, 0.0f, 1.0f);
+	check("dust radius", ap.dust.radius, 0.0f, 1.0f);
+	check("dust softness", ap.dust.softness, 0.0f, MAX_LENS_SPECK_SOFTNESS);
+
+	return problems;
+}
+
 void lens_flare_generate_textures(const lens_aperture& ap, lens_flare_textures* out)
 {
 	generate_aperture(ap, out);
@@ -332,7 +362,7 @@ void lens_flare_generate_textures(const lens_aperture& ap, lens_flare_textures* 
 void lens_flare_fft2d(SCP_vector<std::complex<float>>& data, int size, bool inverse)
 {
 	Assertion((size & (size - 1)) == 0, "FFT size must be a power of two, got %d", size);
-	Assertion(static_cast<int>(data.size()) == size * size, "FFT data size mismatch");
+	Assertion(sz2i(data.size()) == size * size, "FFT data size mismatch");
 
 	auto fft_1d = [&](std::complex<float>* base, int stride) {
 		// bit-reversal permutation

@@ -72,12 +72,7 @@ uniform genericData {
 	lens_flare_instance instances[64];
 };
 
-// Undo the anamorphic stretch the vertex shader applied to this quad, so
-// everything below stays in the rotationally-symmetric frame the optics were
-// solved in. Both shaders stretch about the instance's axial centre, which the
-// vertex shader hands over in g_origin -- they have to agree on that origin, or
-// off-axis ghosts shear instead of stretching. At squeeze == 1.0 this is exactly
-// the identity, so a spherical lens renders bit-for-bit as it did before.
+// Undo the anamorphic stretch of the vertex shader. Both shaders must use g_origin as the centre.
 vec2 unsqueeze(vec2 p)
 {
 	vec2 d = p - axis * g_origin;
@@ -85,15 +80,9 @@ vec2 unsqueeze(vec2 p)
 	return axis * g_origin + d;
 }
 
-// The anamorphic streak, generated rather than sampled: it is a smooth 1D
-// profile, so a texture would cost an upload and a sampler binding to store a
-// curve that two lines of arithmetic describe exactly.
-//
-// `d` is the offset from the sun's image, `halfext` the half-length (x) and
-// half-thickness (y) of the bar. The bar tapers toward the tips instead of
-// keeping a constant width, because a streak of even thickness reads as a drawn
-// line rather than a lens artifact; the taper is floored so the tip never
-// narrows past the point where it would alias.
+// The profile of the anamorphic streak. `d` is the offset from the image of the source. `halfext` is
+// the half-length (x) and the half-thickness (y). The bar becomes thinner toward the tips, but not
+// so thin that it aliases.
 float streak_profile(vec2 d, vec2 halfext)
 {
 	float u = abs(d.x) / halfext.x; // 0 at the sun, 1 at the tip
@@ -104,8 +93,7 @@ float streak_profile(vec2 d, vec2 halfext)
 	float taper = 1.0 - u;
 	float v = d.y / (halfext.y * max(taper, 0.15));
 	float across = exp(-v * v * 4.0);
-	// an even falloff down the length, plus a hot core so the streak visibly
-	// has a source rather than floating over the sun
+	// The second term is a bright core at the source
 	float along = taper * taper + exp(-u * 12.0);
 	return across * along;
 }
@@ -124,9 +112,7 @@ void main()
 	vec3 result;
 
 	if (quad_is(g_center.w, LENS_QUAD_STREAK)) {
-		// The streak is laid out in sensor space by the vertex shader, so unlike
-		// the ghosts it must not be un-squeezed on the way back. halfext.xy is a
-		// half-length and a half-thickness here, not a chromatic triple.
+		// The vertex shader does not stretch the streak
 		result = streak_profile(sensorPos - axis * g_center.x, g_halfext.xy) * g_color.rgb;
 	} else {
 		vec2 sp = unsqueeze(sensorPos);

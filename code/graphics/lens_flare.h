@@ -2,7 +2,6 @@
 
 #include "globalincs/pstypes.h"
 
-#include <complex>
 #include <memory>
 #include <optional>
 
@@ -86,6 +85,10 @@ struct lens_aperture_dust {
 // The mask generator does a loop over the blades for each pixel, so the count needs a limit.
 constexpr int MAX_LENS_APERTURE_BLADES = 64;
 
+// The softness limit of scratches and dust. A larger one makes each of up to 1000 stamps cover
+// most of the mask.
+constexpr float MAX_LENS_SPECK_SOFTNESS = 0.25f;
+
 struct lens_aperture {
 	int blades = 6;         // fewer than 3 = round iris, limited to MAX_LENS_APERTURE_BLADES
 	float rotation = 0.0f;  // degrees
@@ -106,6 +109,9 @@ struct lens_aperture {
 	bool operator!=(const lens_aperture& o) const { return !(*this == o); }
 };
 
+// The values of an iris that are out of range, as text for a warning. The generator limits them.
+SCP_vector<SCP_string> lens_flare_check_aperture(const lens_aperture& ap);
+
 // One two-reflection ghost, for each wavelength (0 = red 656nm, 1 = green 588nm, 2 = blue 486nm).
 // The matrices are row-major 2x2 ray-transfer matrices for [height; angle] column vectors.
 struct lens_flare_ghost {
@@ -121,14 +127,14 @@ struct lens_flare_textures {
 	int aperture_size = 0;
 	SCP_vector<ubyte> aperture; // R8 iris transmission mask
 	int starburst_size = 0;
-	SCP_vector<float> starburst; // RGBA32F Fraunhofer starburst
+	SCP_vector<float> starburst; // RGBA Fraunhofer starburst, from 0 to 1
 };
 
 // The anamorphic streak: the long flare of a cylindrical element. It stays horizontal
 // wherever the source is, so it is a separate quad and not a stretched starburst.
 struct lens_streak {
 	float strength = 0.0f;                // 0 = off
-	float length = 1.0f;                  // half-length as a fraction of the sensor width
+	float length = 1.0f;                  // as a fraction of the sensor width
 	float thickness = 0.02f;              // as a fraction of the length, so 0.02 = 50:1
 	float tint[3] = {0.35f, 0.55f, 1.0f}; // multiplies the colour of the source
 
@@ -249,23 +255,13 @@ void lens_flare_overrides_changed();
 // Whether a scheduled iris rebuild did not occur yet.
 bool lens_flare_aperture_edit_pending();
 
-// The values of a lens with the overrides in force. An invalid index gives the defaults.
-lens_settings lens_flare_effective_settings(int lens_idx);
-
-// The same, but with the given overrides.
+// The values of a lens with the given overrides. An invalid index gives the defaults.
 lens_settings lens_flare_resolve_settings(int lens_idx, const lens_overrides& overrides);
 
-// The iris and starburst textures for a lens, from a cache of one iris. Returns nullptr for an
-// invalid index. A different lens with an equal iris keeps the cached textures.
-const lens_flare_textures* lens_flare_get_textures(int lens_idx);
-
 // Make the textures of the mounted lens now, so that the first frame with a flare does not
-// have to. Call this after a lens is mounted for a scene that will be rendered. Without
-// post-processing the textures are not used, so do not call it for such a scene.
+// have to. Call this after a lens is mounted for a scene that will be rendered. It does nothing
+// when the renderer has no flare pass.
 void lens_flare_prime_textures();
-
-// Increases with each rebuild of the cached textures.
-unsigned int lens_flare_get_texture_generation();
 
 // For a render backend: returns the textures to upload, or nullptr when the uploaded copy is
 // current. `cached_generation` is the generation of that copy, 0 = none. A non-null return updates it.
@@ -304,6 +300,9 @@ lens_flare_tuning& lens_flare_get_tuning();
 // An unknown name gives the table default. Then the function returns false, and it shows a
 // warning if `warn` is true.
 bool lens_flare_switch_to(const char* lens_name, bool warn = true);
+
+// The lens that "$Default Lens:" names, or "" without a default.
+const char* lens_flare_default_name();
 
 // The lens in use (a lab lens has priority over the lens of the mission), -1 = none.
 int lens_flare_active_lens();
@@ -348,8 +347,9 @@ struct lens_flare_draw {
 };
 
 // Find what the flare pass draws in this scene render, and publish it. stars_draw() calls this
-// after the view and projection matrices are set, and before the sun sprites are drawn.
-void lens_flare_frame_update();
+// after the view and projection matrices are set, and before the sun sprites are drawn. Without
+// `draw_suns`, the scene shows no suns, so they do not flare.
+void lens_flare_frame_update(bool draw_suns);
 
 // Publish an empty frame, for a scene render without a flare pass, for example an environment map.
 void lens_flare_clear_frame();
@@ -358,27 +358,5 @@ void lens_flare_clear_frame();
 // into lens_flare_get_frame_viewport().
 const SCP_vector<lens_flare_draw>& lens_flare_get_frame_draws();
 const lens_flare_viewport& lens_flare_get_frame_viewport();
-
-// ---- internals exposed for unit testing ----
-
-// The lens that "$Default Lens:" names, or "" without a default.
-const char* lens_flare_default_name();
-
-// The coverage of lens_flare_sun_starburst_coverage() for a sun with this intensity. The intensity
-// includes the occlusion.
-float lens_flare_starburst_coverage(const lens_system& lens, const lens_settings& set, float source_intensity);
-
-// Find the ghosts of a lens. Returns false (without ghosts) if the prescription is unusable.
-bool lens_flare_precompute(lens_system& lens);
-
-// Normal-incidence reflectance of an interface n1 -> n2 at lambda_nm, with a quarter-wave AR
-// coating tuned to lambda0_nm (0 = uncoated). The coating index is max(1.38, sqrt(n1*n2)).
-float lens_flare_fresnel_reflectance(float n1, float n2, float lambda0_nm, float lambda_nm);
-
-// In-place radix-2 2D FFT of a size x size complex grid. The size must be a power of two.
-void lens_flare_fft2d(SCP_vector<std::complex<float>>& data, int size, bool inverse);
-
-// Render only the iris mask, without the starburst.
-void lens_flare_generate_aperture_mask(const lens_aperture& ap, lens_flare_textures* out);
 
 } // namespace graphics

@@ -926,6 +926,7 @@ void stars_init()
 void stars_close()
 {
 	stars_clear_instances();
+	Starfield_bitmaps.clear();
 	Sun_bitmaps.clear();
 
 	graphics::lens_flare_close();
@@ -1449,7 +1450,7 @@ static float sun_angular_radius_tangent(starfield_bitmap *bm, float scale_x, flo
 	return sun_disc_tangent_from_fraction(std::max(bm->disc_fraction, 0.0f), scale_x);
 }
 
-// The sun's tabled light, or nothing if the sun instance itself is invalid.
+// The sun's tabled light, or nothing if stars_draw_sun() does not draw the sun.
 std::optional<sun_rgbi> stars_get_sun_rgbi(int sun_n)
 {
 	if (!SCP_vector_inbounds(Suns, sun_n) || Suns[sun_n].star_bitmap_index < 0) {
@@ -1457,6 +1458,9 @@ std::optional<sun_rgbi> stars_get_sun_rgbi(int sun_n)
 	}
 
 	const starfield_bitmap* bm = &Sun_bitmaps[Suns[sun_n].star_bitmap_index];
+	if (bm->bitmap_id < 0) {
+		return std::nullopt;
+	}
 
 	sun_rgbi rgbi;
 	rgbi.color.xyz.x = bm->r;
@@ -1466,6 +1470,7 @@ std::optional<sun_rgbi> stars_get_sun_rgbi(int sun_n)
 	return rgbi;
 }
 
+// The answer of stars_sun_has_camera_lens_flare() for a sun bitmap index from stars_find_sun()
 bool stars_sun_bitmap_has_camera_lens_flare(int bitmap_idx)
 {
 	if (!SCP_vector_inbounds(Sun_bitmaps, bitmap_idx)) {
@@ -2194,7 +2199,7 @@ void stars_draw(int show_stars, int show_suns, int  /*show_nebulas*/, int show_s
 	if (env) {
 		graphics::lens_flare_clear_frame();
 	} else {
-		graphics::lens_flare_frame_update();
+		graphics::lens_flare_frame_update(show_suns != 0);
 	}
 
 	if (show_subspace)

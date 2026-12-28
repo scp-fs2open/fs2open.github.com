@@ -8,52 +8,68 @@
 ;
 ; Syntax. The options must be in this order. A lens needs a $Name:, and without
 ; +override also a lens stack. All other options are optional. A value on the
-; line of an option is its default.
+; line of an option is its default. A range is in square brackets. The engine
+; limits a value that is out of its range. For the options of the iris, it also
+; gives a warning.
 ;
 ;   #Lens Systems
 ;   $Default Lens: <name>            the camera lens. <none> clears the default of
 ;                                    an earlier table.
 ;   $Name: <name>                    starts a lens. The options below belong to it.
-;     +override                      see below
-;     $Entrance Pupil Radius: 10.0   mm
-;     $Aperture Radius: 5.0          mm
-;     $Sensor Width: 36.0            mm
-;     $Anamorphic Squeeze: 1.0
-;     $Anamorphic Streak: 0.0        strength
-;       +Length: 1.0                 as a fraction of the sensor width
+;     +override                      see below. It must be on its own line.
+;     $Entrance Pupil Radius: 10.0   mm, more than 0
+;     $Aperture Radius: 5.0          mm, more than 0
+;     $Sensor Width: 36.0            mm, more than 0
+;     $Anamorphic Squeeze: 1.0       1.0 = spherical lens, 2.0 = classic 2x look
+;     $Anamorphic Streak: 0.0        strength, 0 = off
+;       +Length: 1.0                 length as a fraction of the sensor width
 ;       +Thickness: 0.02             as a fraction of the length
-;       +Tint: ( 0.35, 0.55, 1.0 )
+;       +Tint: ( 0.35, 0.55, 1.0 )   multiplies the color of the sun
 ;     $Coating Wavelength: 540       nm, 0 = no coating
-;     $Aperture Blades: 6            fewer than 3 = round iris, maximum 64
+;     $Aperture Blades: 6            [0 to 64] fewer than 3 = round iris
 ;     +Blade Rotation: 0.0           degrees
-;     +Blade Curvature: 0.0          -1.0 to 1.0
-;     +Edge Softness: 0.0039
-;     $Aperture Grating: 0.0         strength
-;       +Density: +Length: +Width: +Softness:
-;     $Aperture Scratches: 0.0       strength
-;       +Density: +Length: +Width: +Rotation: +Rotation Variation: +Softness:
-;     $Aperture Dust: 0.0            strength
-;       +Density: +Radius: +Softness:
+;     +Blade Curvature: 0.0          [-1 to 1] -1 = star, 0 = straight, 1 = circle
+;     +Edge Softness: 0.0039         [0 to 1] as a fraction of the iris radius
+;     $Aperture Grating: 0.0         [0 to 1] strength of the ridges at the rim
+;       +Density: 0.5                [0 to 1] fraction of the 360 possible ridges
+;       +Length: 0.5                 [0 to 1] as a fraction of the iris radius
+;       +Width: 0.25                 [0 to 1] as a fraction of the ridge spacing
+;       +Softness: 0.0               [0 to 1]
+;     $Aperture Scratches: 0.0       [0 to 1] strength of the scratches
+;       +Density: 0.5                [0 to 1] fraction of the 1000 possible ones
+;       +Length: 0.5                 [0 to 1]
+;       +Width: 0.25                 [0 to 1]
+;       +Rotation: 0.0               degrees
+;       +Rotation Variation: 0.0     [0 to 1] 0 = all parallel, 1 = fully random
+;       +Softness: 0.0               [0 to 0.25]
+;     $Aperture Dust: 0.0            [0 to 1] strength of the specks
+;       +Density: 0.5                [0 to 1] fraction of the 1000 possible ones
+;       +Radius: 0.5                 [0 to 1]
+;       +Softness: 0.0               [0 to 0.25]
 ;     $Starburst: YES
 ;     +Starburst Scale: 1.0          size of the starburst
 ;     +Keep Sun Bitmap: NO           see below
 ;     $Intensity: 0.2                brightness of the ghosts
-;     $Max Ghosts: 40                the brightest ones are drawn, maximum 62
+;     $Max Ghosts: 40                [0 to 62] the brightest ones are drawn
 ;     $Lens Stack Start:             the prescription, from front to back
 ;     $Surface: ( radius, thickness, index )
 ;                                    curvature radius in mm, distance to the next
 ;                                    surface in mm, refractive index of the medium
 ;                                    BEHIND the surface (1.0 = air)
-;       +Abbe:                       dispersion of that glass
-;       +Coating Wavelength:         nm, for this surface only
-;     $Stop: ( thickness )           the iris plane
+;       +Abbe: 0.0                   dispersion of that glass, 0 = no dispersion
+;       +Coating Wavelength:         nm, for this surface only. The default is the
+;                                    $Coating Wavelength: of the lens.
+;     $Stop: ( thickness )           the iris plane. Without it, the plane of the
+;                                    middle surface is used.
 ;     $Lens Stack End                without a colon
 ;   #End
 ;
-; The parser ignores a lens with an unusable prescription, and gives a warning.
+; The parser ignores a lens with an unusable prescription, and gives a warning with
+; the reason.
 ;
 ; A xxx-lens.tbm can edit any lens here instead of restating it, by putting
-; +override directly after the $Name: of an existing lens. Every option the
+; +override on the line after the $Name: of an existing lens. It cannot be on the
+; same line, because the name goes to the end of the line. Every option the
 ; override entry gives is applied; everything it leaves out keeps the value
 ; below. The one exception is the prescription: opening a $Lens Stack Start:
 ; replaces the whole stack, because a stack is an ordered run whose focal
@@ -120,16 +136,6 @@
 ;   is also what actually reads as "anamorphic": squeezing the starburst alone
 ;   only ever gives a wider sun, since a real streak runs 20-50x longer than it
 ;   is thick. Off by default, like the aperture imperfection layers.
-;
-;   $Anamorphic Streak: <strength>  0 turns it off.
-;     +Length:     half-length as a fraction of the sensor width; 1.0 spans the
-;                  frame.
-;     +Thickness:  as a fraction of the length, so 0.02 is a 50:1 bar.
-;     +Tint:       ( r, g, b ), multiplied onto the sun's own colour rather than
-;                  replacing it, so a red sun keeps a reddish streak. The
-;                  default leans blue, which is where the classic look comes
-;                  from -- real streaks take their colour from the coating on
-;                  the cylindrical element.
 
 
 ;
@@ -141,17 +147,9 @@
 ; Fraunhofer transform. Changing a blade count therefore restyles both at once,
 ; and they can never disagree about what the iris looks like.
 ;
-; $Aperture Blades:   number of iris blades; fewer than 3 means a round iris.
-; +Blade Rotation:    degrees.
-; +Blade Curvature:   0 leaves the blades straight, 1 bows their midpoints out
-;                     to the corner radius (a circular iris), and negative
-;                     values bow them inward into a star.
-; +Edge Softness:     iris edge feather, as a fraction of the iris radius. The
-;                     default, 0.0039, is also the floor it is clamped to (a
-;                     ~2px ramp, so the mask never aliases) and matches the edge
-;                     the iris has always had; asking for less has no effect.
-;                     Softening the edge visibly weakens the starburst spikes,
-;                     because they come from that edge's sharpness.
+; The default of +Edge Softness: is also its minimum: a ramp of 2 pixels, so that the
+; mask does not alias. A softer edge makes the starburst spikes weaker, because they
+; come from the sharp edge.
 ;
 ; Fields are parsed in sequence, so they must appear in the order listed here
 ; (as everywhere else in an entry) -- a $Aperture Dust: placed after $Intensity:
@@ -160,26 +158,8 @@
 ;
 ; Three optional imperfection layers darken the mask on top of the shape. All
 ; are off (strength 0) by default, which is what every lens below uses -- turn
-; them on for a dirty or damaged lens. Each takes its strength on the $-line and
-; then optional +sub-options:
-;
-; $Aperture Grating:  <strength>   radial ridges around the iris rim, which
-;                     throw extra spikes into the starburst.
-;   +Density:         fraction of the 360 possible ridges.
-;   +Length:          how far in the ridges reach, as a fraction of the iris.
-;   +Width:           ridge width as a duty cycle of the spacing between
-;                     ridges, so raising the density thins the ridges rather
-;                     than merging them into a solid ring.
-;   +Softness:
-; $Aperture Scratches: <strength>  randomly placed slivers.
-;   +Density:         fraction of the 1000 possible scratches.
-;   +Length:  +Width:
-;   +Rotation:        degrees.
-;   +Rotation Variation:  0 leaves every scratch parallel, 1 fully random.
-;   +Softness:
-; $Aperture Dust:     <strength>   randomly placed specks.
-;   +Density:         fraction of the 1000 possible specks.
-;   +Radius:  +Softness:
+; them on for a dirty or damaged lens. The ridges of the grating throw extra
+; spikes into the starburst.
 ;
 ; Be aware that the starburst is normalized against its own brightest value, so
 ; adding grating/scratches/dust dims the core spikes as it adds speckle around

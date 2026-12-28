@@ -39,7 +39,7 @@ void LabUi::build_lens_aperture_options(graphics::lens_aperture& ap)
 			changed |= SliderFloat("Scratch width", &ap.scratches.width, 0.0f, 1.0f);
 			changed |= SliderFloat("Scratch rotation", &ap.scratches.rotation, 0.0f, 180.0f, "%.1f deg");
 			changed |= SliderFloat("Scratch rot variation", &ap.scratches.rotation_variation, 0.0f, 1.0f);
-			changed |= SliderFloat("Scratch softness", &ap.scratches.softness, 0.0f, 0.5f);
+			changed |= SliderFloat("Scratch softness", &ap.scratches.softness, 0.0f, graphics::MAX_LENS_SPECK_SOFTNESS);
 		}
 
 		Separator();
@@ -48,7 +48,7 @@ void LabUi::build_lens_aperture_options(graphics::lens_aperture& ap)
 		if (ap.dust.strength > 0.0f) {
 			changed |= SliderFloat("Dust density", &ap.dust.density, 0.0f, 1.0f);
 			changed |= SliderFloat("Dust radius", &ap.dust.radius, 0.0f, 1.0f);
-			changed |= SliderFloat("Dust softness", &ap.dust.softness, 0.0f, 0.5f);
+			changed |= SliderFloat("Dust softness", &ap.dust.softness, 0.0f, graphics::MAX_LENS_SPECK_SOFTNESS);
 		}
 
 		if (graphics::lens_flare_aperture_edit_pending()) {

@@ -841,28 +841,6 @@ static bool shipfx_shadow_ray_end(const vec3d* ray_start, const vec3d* dir, cons
 }
 
 static bool shipfx_eye_in_shadow_internal(const vec3d* eye_pos, const object* src_obj, const vec3d* to_light,
-	std::optional<float> max_dist);
-
-/**
- * Given world point see if it is in a shadow.
- */
-bool shipfx_eye_in_shadow( vec3d *eye_pos, object * src_obj, int light_n )
-{
-	// get the light dir
-	vec3d light_dir;
-	if(!light_get_global_dir(&light_dir, light_n)){
-		return false;
-	}
-
-	return shipfx_eye_in_shadow_internal(eye_pos, src_obj, &light_dir, std::nullopt);
-}
-
-bool shipfx_eye_in_shadow_dir(const vec3d* eye_pos, const object* src_obj, const vec3d* to_light, float max_dist)
-{
-	return shipfx_eye_in_shadow_internal(eye_pos, src_obj, to_light, max_dist);
-}
-
-static bool shipfx_eye_in_shadow_internal(const vec3d* eye_pos, const object* src_obj, const vec3d* to_light,
 	std::optional<float> max_dist)
 {
 	object *objp;
@@ -1106,6 +1084,25 @@ static bool shipfx_eye_in_shadow_internal(const vec3d* eye_pos, const object* sr
 
 	// not in shadow
 	return false;
+}
+
+/**
+ * Given world point see if it is in a shadow.
+ */
+bool shipfx_eye_in_shadow( vec3d *eye_pos, object * src_obj, int light_n )
+{
+	// get the light dir
+	vec3d light_dir;
+	if(!light_get_global_dir(&light_dir, light_n)){
+		return false;
+	}
+
+	return shipfx_eye_in_shadow_internal(eye_pos, src_obj, &light_dir, std::nullopt);
+}
+
+bool shipfx_eye_in_shadow_dir(const vec3d* eye_pos, const object* src_obj, const vec3d* to_light, float max_dist)
+{
+	return shipfx_eye_in_shadow_internal(eye_pos, src_obj, to_light, max_dist);
 }
 
 //=====================================================================================

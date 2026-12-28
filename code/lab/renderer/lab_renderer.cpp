@@ -451,11 +451,7 @@ void LabRenderer::useBackground(const SCP_string& mission_name) {
 				ltp::switch_to(ltp_name);
 		}
 
-		// Loading a background is the lab's level load, and stars_pre_level_init()
-		// above has just dropped the cached textures -- so build them here, as
-		// stars_post_level_init() does in the game. The lab is where the aperture
-		// sliders live, which makes it the worst place to leave the rebuild to the
-		// first flaring frame.
+		// The same as stars_post_level_init() in the game
 		graphics::lens_flare_prime_textures();
 
 		// Mission headers include additional fields between lighting profile and the

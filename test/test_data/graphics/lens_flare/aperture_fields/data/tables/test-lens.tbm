@@ -1,9 +1,5 @@
-; Exercises every aperture field of a lens entry (see the shipped
-; lens_flares.tbl for what they mean). Fields are parsed sequentially, so this
-; doubles as the reference for the order they have to appear in.
-;
-; Every value here is deliberately distinct and non-default so a mis-wired
-; stuff_float() shows up as a specific field carrying the wrong number.
+; Every field of a lens entry, in the necessary order. Each value is different and is
+; not a default.
 
 #Lens Systems
 

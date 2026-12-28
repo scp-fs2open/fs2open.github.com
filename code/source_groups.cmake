@@ -650,13 +650,13 @@ if (FSO_BUILD_WITH_VULKAN)
 		graphics/vulkan/VulkanPostProcessing.cpp
 		graphics/vulkan/VulkanPostProcessing.h
 		graphics/vulkan/VulkanPostProcessingBloom.cpp
-		graphics/vulkan/VulkanPostProcessingLensFlare.cpp
 		graphics/vulkan/VulkanPostProcessingCommon.cpp
 		graphics/vulkan/VulkanPostProcessingCortao.cpp
 		graphics/vulkan/VulkanPostProcessingDistortion.cpp
 		graphics/vulkan/VulkanPostProcessingFog.cpp
 		graphics/vulkan/VulkanPostProcessingGBuffer.cpp
 		graphics/vulkan/VulkanPostProcessingLDR.cpp
+		graphics/vulkan/VulkanPostProcessingLensFlare.cpp
 		graphics/vulkan/VulkanPostProcessingLighting.cpp
 		graphics/vulkan/VulkanPostProcessingMSAA.cpp
 		graphics/vulkan/VulkanPostProcessingSMAA.cpp

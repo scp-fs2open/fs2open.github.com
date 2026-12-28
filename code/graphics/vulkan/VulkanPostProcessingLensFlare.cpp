@@ -1,6 +1,8 @@
 #include "VulkanPostProcessing.h"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 
 #include "gr_vulkan.h"
 #include "VulkanBarrier.h"
@@ -21,6 +23,22 @@ namespace graphics::vulkan {
 namespace {
 // One slot for each flare source of each scene render in a frame.
 constexpr uint32_t LENS_FLARE_UBO_SLOTS = 128;
+
+// Convert a value from 0 to 1 to a 16-bit float
+uint16_t unit_to_half(float value)
+{
+	if (value <= 0.0f) {
+		return 0;
+	}
+	int exponent = 0;
+	const float mantissa = std::frexp(value, &exponent); // 0.5 to 1
+	const int biased = exponent + 14;
+	if (biased <= 0) {
+		return static_cast<uint16_t>(std::lround(std::ldexp(value, 24)));
+	}
+	// The rounding can carry into the exponent, and the result is then still correct
+	return static_cast<uint16_t>((biased << 10) + std::lround((mantissa * 2.0f - 1.0f) * 1024.0f));
+}
 } // namespace
 
 bool VulkanLensFlare::init(PostProcessContext& ctx, const RenderTarget& sceneColor)
@@ -122,7 +140,7 @@ bool VulkanLensFlare::ensureTextures(int lensIdx)
 {
 	const auto* tex = graphics::lens_flare_textures_if_changed(lensIdx, m_texGeneration);
 	if (tex == nullptr) {
-		return m_apertureView.operator bool();
+		return static_cast<bool>(m_apertureView);
 	}
 
 	auto* texMgr = getTextureManager();
@@ -141,8 +159,11 @@ bool VulkanLensFlare::ensureTextures(int lensIdx)
 		return false;
 	}
 
-	if (!texMgr->createStaticTexture2D(tex->starburst_size, tex->starburst_size, vk::Format::eR32G32B32A32Sfloat,
-			tex->starburst.data(), tex->starburst.size() * sizeof(float), "Lens flare starburst",
+	// Linear filtering of a 32-bit float format is optional in Vulkan
+	SCP_vector<uint16_t> starburst(tex->starburst.size());
+	std::transform(tex->starburst.begin(), tex->starburst.end(), starburst.begin(), unit_to_half);
+	if (!texMgr->createStaticTexture2D(tex->starburst_size, tex->starburst_size, vk::Format::eR16G16B16A16Sfloat,
+			starburst.data(), starburst.size() * sizeof(uint16_t), "Lens flare starburst",
 			m_starburstImage, m_starburstView, m_starburstAlloc)) {
 		forgetTextures();
 		return false;
@@ -212,7 +233,7 @@ void VulkanLensFlare::execute(vk::CommandBuffer cmd)
 	rpBegin.renderPass = m_renderPass;
 	rpBegin.framebuffer = m_sceneColorFB;
 	rpBegin.renderArea.offset = vk::Offset2D(0, 0);
-	const vk::Extent2D extent = targetExtent();
+	const vk::Extent2D extent(m_sceneColor->width, m_sceneColor->height);
 	rpBegin.renderArea.extent = extent;
 
 	cmd.beginRenderPass(rpBegin, vk::SubpassContents::eInline);

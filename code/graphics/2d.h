@@ -443,7 +443,9 @@ enum class gr_capability {
 	CAPABILITY_FSR,
 	// The CORTAO screen-space ambient occlusion passes (graphics/ssao.h). OpenGL needs GLSL 4.20:
 	// 4.00 for fma() and bitCount(), and 4.20 for the scalar swizzles in CORTAOFilterPass.h.
-	CAPABILITY_SCREEN_SPACE_AO
+	CAPABILITY_SCREEN_SPACE_AO,
+	// The lens flare pass (graphics/lens_flare.h). Vulkan can lose it when a resize fails.
+	CAPABILITY_LENS_FLARE
 };
 
 struct gr_capability_def {

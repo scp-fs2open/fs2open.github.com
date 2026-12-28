@@ -1,9 +1,4 @@
-; A table that actually declares a $Default Lens:, which the shipped
-; lens_flares.tbl deliberately does not.
-;
-; Without a declared default, "take the tabled default" and "no flares at all"
-; both come out as "no lens mounted", so the two cannot be told apart. This
-; table is what lets a test see the difference.
+; A table with a $Default Lens:. The shipped table has none.
 
 #Lens Systems
 

@@ -201,9 +201,6 @@ int stars_find_bitmap(const char *name);
 // lookup a sun by bitmap filename, return index or -1 on fail
 int stars_find_sun(const char *name);
 
-// Parse a stars.tbl or a *-str.tbm, without loading the bitmaps. stars_init() calls this.
-void parse_startbl(const char *filename);
-
 // get the world coords of the sun pos on the unit sphere.
 void stars_get_sun_pos(int sun_n, vec3d *pos);
 
@@ -213,15 +210,12 @@ struct sun_rgbi {
 	float intensity = 0.0f;
 };
 
-// The sun's tabled light, or nothing if the sun instance itself is invalid.
+// The sun's tabled light, or nothing if stars_draw_sun() does not draw the sun.
 std::optional<sun_rgbi> stars_get_sun_rgbi(int sun_n);
 
 // Whether the table asks for a flare through the camera lens for this sun. "+Camera Lens Flare:" says so.
 // Without that option, a sun with a "$Flare:" block has one.
 bool stars_sun_has_camera_lens_flare(int sun_n);
-
-// The same for a sun bitmap index from stars_find_sun()
-bool stars_sun_bitmap_has_camera_lens_flare(int bitmap_idx);
 
 // for SEXP stuff so that we can mark a bitmap as being used regardless of whether 
 // or not there is an instance for it yet
