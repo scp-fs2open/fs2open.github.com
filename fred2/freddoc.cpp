@@ -755,7 +755,8 @@ static SCP_string offer_autosave(const char* pathname)
 BOOL CFREDDoc::OnOpenDocument(LPCTSTR pathname)
 {
 	const bool opened = open_mission(pathname, true);
-	// reopening the Background Editor sets the flag, and MFC starts a blank mission if a failed open leaves it set
+	// reopening the Background Editor sets the flag, and MFC starts a blank mission if a failed open leaves it set;
+	// otherwise MFC puts the old value back, so unsaved changes stay marked
 	if (!opened)
 		SetModifiedFlag(FALSE);
 	return opened;

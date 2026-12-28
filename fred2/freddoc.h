@@ -72,7 +72,8 @@ public:
 	 * @brief Opens a mission file, or an autosave of it if the user picks one
 	 *
 	 * @param[in] pathname     The full pathname of the file to open
-	 * @param[in] keep_current Whether the open mission stays if the file is missing or damaged. Pass false if it is already cleared.
+	 * @param[in] keep_current Whether the open mission stays if the file is missing or damaged. Pass false if the open
+	 *                         mission is already cleared.
 	 *
 	 * @returns true if a mission was loaded
 	 */
