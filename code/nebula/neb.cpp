@@ -1046,11 +1046,7 @@ static float poof_screen_coverage(const vec3d& pos, const matrix& orient, float 
 	for (size_t i = 0; i < 4; ++i) {
 		const vec3d corner = pos + orient.vec.rvec * (CORNER_SIGNS[i][0] * radius) + orient.vec.uvec * (CORNER_SIGNS[i][1] * radius);
 
-		vec4 world;
-		world.xyzw.x = corner.xyz.x;
-		world.xyzw.y = corner.xyz.y;
-		world.xyzw.z = corner.xyz.z;
-		world.xyzw.w = 1.0f;
+		const vec4 world = vm_vec4_new(corner.xyz.x, corner.xyz.y, corner.xyz.z, 1.0f);
 
 		vec4 view;
 		vm_vec_transform(&view, &world, &gr_view_matrix);

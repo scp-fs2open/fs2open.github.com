@@ -8,7 +8,7 @@
 #include "graphics/2d.h"
 #include "io/timer.h"
 #include "model/model.h"
-#include "nebula/poof_overdraw.h"
+#include "nebula/neb.h"
 #include "object/object.h"
 #include "osapi/osapi.h"
 #include "parse/encrypt.h"
@@ -248,8 +248,9 @@ void draw_graphics_debug_stats() {
 }
 
 /**
- * Draws the overdraw of the nebula poofs. Poofs do not write or test depth, so each layer costs GPU time, also behind
- * other objects. Takes the stats each frame, so a frame without poofs does not show old values.
+ * Draws the overdraw of the nebula poofs. With soft particles, poofs do not write or test depth, so each layer costs GPU
+ * time, also behind other objects. Without soft particles, poofs test depth, so the value is an upper bound.
+ * Takes the stats each frame, so a frame without poofs does not show old values.
  */
 void draw_poof_overdraw_stats() {
 	neb2_poof_stats stats = neb2_take_poof_stats();
