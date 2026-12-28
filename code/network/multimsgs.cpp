@@ -2824,7 +2824,7 @@ void process_ship_create_packet( ubyte *data, header *hinfo )
 		}
 		Arriving_support_ship->pos = pos;
 		Arriving_support_ship->net_signature = signature;
-		// set-support-ship picks the class on the server only
+		// a joiner never got a set-support-ship that ran before it joined
 		if ( ship_class >= 0 && ship_class < ship_info_size() && ship_class != Arriving_support_ship->ship_class ) {
 			swap_parse_object( Arriving_support_ship, ship_class );
 		}

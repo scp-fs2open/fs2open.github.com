@@ -24205,6 +24205,45 @@ void sexp_set_support_ship(int n)
 			The_mission.support_ships.max_concurrent_ships = temp_val;
 		}
 	}
+
+	auto send_anchor = [](anchor_t anchor) {
+		// by name, because an in-game joiner's registry can be in a different order
+		auto anchor_entry = ship_registry_get(anchor);
+		Current_sexp_network_packet.send_string(SCP_string(anchor_entry ? anchor_entry->name : "<no anchor>"));
+	};
+
+	const auto& support = The_mission.support_ships;
+	Current_sexp_network_packet.start_callback();
+	Current_sexp_network_packet.send_int(static_cast<int>(support.arrival_location));
+	send_anchor(support.arrival_anchor);
+	Current_sexp_network_packet.send_int(static_cast<int>(support.departure_location));
+	send_anchor(support.departure_anchor);
+	Current_sexp_network_packet.send_int(support.ship_class);
+	Current_sexp_network_packet.send_int(support.max_support_ships);
+	Current_sexp_network_packet.send_int(support.max_concurrent_ships);
+	Current_sexp_network_packet.end_callback();
+}
+
+void multi_sexp_set_support_ship()
+{
+	int arrival_location, departure_location, ship_class, max_ships, max_concurrent;
+	SCP_string arrival_anchor, departure_anchor;
+
+	if (!Current_sexp_network_packet.get_int(arrival_location) || !Current_sexp_network_packet.get_string(arrival_anchor) ||
+		!Current_sexp_network_packet.get_int(departure_location) || !Current_sexp_network_packet.get_string(departure_anchor) ||
+		!Current_sexp_network_packet.get_int(ship_class) || !Current_sexp_network_packet.get_int(max_ships) ||
+		!Current_sexp_network_packet.get_int(max_concurrent)) {
+		return;
+	}
+
+	auto& support = The_mission.support_ships;
+	support.arrival_location = static_cast<ArrivalLocation>(arrival_location);
+	support.arrival_anchor = anchor_t(ship_registry_get_index(arrival_anchor.c_str()));
+	support.departure_location = static_cast<DepartureLocation>(departure_location);
+	support.departure_anchor = anchor_t(ship_registry_get_index(departure_anchor.c_str()));
+	support.ship_class = ship_class;
+	support.max_support_ships = max_ships;
+	support.max_concurrent_ships = max_concurrent;
 }
 
 // Goober5000 - set stuff for arriving ships or wings
@@ -31320,6 +31359,10 @@ void multi_sexp_eval()
 
 			case OP_SET_RESPAWNS:
 				multi_sexp_set_respawns();
+				break;
+
+			case OP_SET_SUPPORT_SHIP:
+				multi_sexp_set_support_ship();
 				break;
 
 			case OP_CLEAR_WEAPONS:
