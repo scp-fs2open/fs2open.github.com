@@ -6846,13 +6846,10 @@ constexpr int ERA_BEAM_KILLS_START = 20161128;			// weapons destroyed by beams b
 constexpr int ERA_MULTIPLIER_START = 20191217;			// PR 2201 changed the default dinky multiplier to 1.0
 constexpr int ERA_DINKY_END = 20261228;					// the day the fix was merged
 
-// missions balanced under earlier rules get a per-mission copy of their AI profile adjusted to match
+// missions balanced under earlier rules get a per-mission copy of their AI profile adjusted to match;
+// each rule is skipped if the profile mentions the flag that governs it, since that profile knows the current rules
 static void mission_apply_era_adjustments()
 {
-	// a profile that mentions the flag knows the current rules
-	if (The_mission.ai_profile()->explicit_flags[AI::Profile_Flags::Consistent_dinky_shockwaves])
-		return;
-
 	int modified = mission_parse_date(The_mission.modified);
 	if (modified < 0)
 	{
@@ -6860,28 +6857,38 @@ static void mission_apply_era_adjustments()
 		return;
 	}
 
-	if (modified >= ERA_DINKY_END)
-		return;
+	// copied, because creating the transient profile can reallocate Ai_profiles
+	auto explicit_flags = The_mission.ai_profile()->explicit_flags;
 
-	bool reduce_area_effects = (modified >= ERA_DINKY_AREA_EFFECTS_START);
-	bool beam_kills_shot_down = (modified >= ERA_BEAM_KILLS_START);
-	bool buggy_multiplier = (modified >= ERA_MULTIPLIER_START) && !Dinky_shockwave_default_multiplier_specified;
+	ai_profile_t *profile = nullptr;
+	auto get_profile = [&profile]() {
+		if (profile == nullptr)
+			profile = mission_get_transient_ai_profile();
+		return profile;
+	};
+	SCP_string applied;
 
-	if (!reduce_area_effects && !beam_kills_shot_down && !buggy_multiplier)
-		return;
+	if (!explicit_flags[AI::Profile_Flags::Consistent_dinky_shockwaves] && modified < ERA_DINKY_END)
+	{
+		if (modified >= ERA_DINKY_AREA_EFFECTS_START)
+		{
+			get_profile()->flags.set(AI::Profile_Flags::Era_reduce_shot_down_area_effects);
+			applied += " reduce-area-effects";
+		}
+		if (modified >= ERA_BEAM_KILLS_START)
+		{
+			get_profile()->flags.set(AI::Profile_Flags::Era_beam_kills_count_as_shot_down);
+			applied += " beam-kills-count-as-shot-down";
+		}
+		if (modified >= ERA_MULTIPLIER_START && !Dinky_shockwave_default_multiplier_specified)
+		{
+			get_profile()->dinky_shockwave_multiplier = 1.0f;
+			applied += " multiplier-1.0";
+		}
+	}
 
-	auto profile = mission_get_transient_ai_profile();
-	if (reduce_area_effects)
-		profile->flags.set(AI::Profile_Flags::Era_reduce_shot_down_area_effects);
-	if (beam_kills_shot_down)
-		profile->flags.set(AI::Profile_Flags::Era_beam_kills_count_as_shot_down);
-	if (buggy_multiplier)
-		profile->dinky_shockwave_multiplier = 1.0f;
-
-	mprintf(("Mission '%s' (%s) modified %s; applying era adjustments:%s%s%s\n", The_mission.name.c_str(), Game_current_mission_filename, The_mission.modified,
-		reduce_area_effects ? " reduce-area-effects" : "",
-		beam_kills_shot_down ? " beam-kills-count-as-shot-down" : "",
-		buggy_multiplier ? " multiplier-1.0" : ""));
+	if (!applied.empty())
+		mprintf(("Mission '%s' (%s) modified %s; applying era adjustments:%s\n", The_mission.name.c_str(), Game_current_mission_filename, The_mission.modified, applied.c_str()));
 }
 
 bool parse_mission(mission *pm, int flags)
