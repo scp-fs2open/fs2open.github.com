@@ -169,6 +169,10 @@ add_file_folder("Test Util"
     util/test_util.h
 )
 
+add_file_folder("Nebula"
+    nebula/test_poof_overdraw.cpp
+)
+
 add_file_folder("Tracing"
     tracing/test_frame_profiler.cpp
 )

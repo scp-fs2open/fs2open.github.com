@@ -1024,6 +1024,8 @@ add_file_folder("Nebula"
 	nebula/neb.h
 	nebula/neblightning.cpp
 	nebula/neblightning.h
+	nebula/poof_overdraw.cpp
+	nebula/poof_overdraw.h
 	nebula/volumetrics.cpp
 	nebula/volumetrics.h
 )
