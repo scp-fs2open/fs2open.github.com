@@ -103,6 +103,8 @@ class player;
 //                          detonation, pierce detonations and each interval batch have their own), seed their spread
 //                          from the slot, and the 300-child loadout limit counts those slots, whatever the spawn delay;
 //                          a weapon already marked dead spawns no second set of children
+//              12/21/2026 - Reliable broadcasts reach in-game joiners from the ship list on; joiners without a ship
+//                          skip missiles, beams and subsystem explosions
 //              12/22/2026 - Primary fire packets carry the banks that fired and the link state, one byte more in the
 //                          server's, which older clients misread; object updates carry the third primary bank
 //              12/23/2026 - set-camera-target sexp packets start with a bool for whether there is a target
@@ -437,7 +439,8 @@ typedef struct net_player_server_info {
 	int				wing_index;											// index of the next wing data item to be sent
 	int				ingame_join_flags;								// status flags for an ingame joiner
 	int				log_replay_next = -1;							// next mission log entry an ingame joiner still needs (-1 if none)
-	int				log_replay_end = 0;								// the log's size when that joiner's replay started
+	int				log_replay_end = 0;								// where that joiner's replay stops
+	int				log_replay_mark = -1;							// the log's size when broadcasts began reaching that joiner (-1 if unset or used)
 	int				invul_timestamp;									// invulnerability flag timestamp (for respawning after dying)
 	button_info		last_buttons[BUTTON_INFO_SAVE_COUNT];		// button info for sending critical control packets to the server
 	int				last_buttons_id[BUTTON_INFO_SAVE_COUNT];	//
