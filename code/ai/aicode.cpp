@@ -15494,7 +15494,7 @@ static bool ai_dynamic_chase_target_is_threat(const ai_info *aip)
 static bool ai_roll_courage(ai_info *aip)
 {
 	aip->courage_roll = frand() * 100.0f;
-	aip->courage_roll_timestamp = timestamp(DELAY_TARGET_TIME);
+	aip->courage_roll_timestamp = _timestamp(DELAY_TARGET_TIME);
 
 	return aip->courage_roll < aip->ai_courage;
 }
@@ -15551,24 +15551,6 @@ static bool ai_ignores_larger_attacker(ai_info *aip, int hitter_objnum)
 
 	// never leave the ship our orders name to go after a different larger ship
 	return ai_is_attacking_ordered_target(aip) || !ai_passes_courage_check(aip);
-}
-
-/**
- * Called when a dynamic chase is about to time out.  With expanded courage logic, a ship that does not have high enough courage to turn
- * its back on an attacker that is still a threat will keep chasing it, and roll again the next time this comes up.
- * @return true if the chase was extended, false if the ship should resume its orders.
- */
-static bool ai_maybe_extend_dynamic_chase(ai_info *aip)
-{
-	if (!The_mission.ai_profile()->flags[AI::Profile_Flags::Use_expanded_courage_logic])
-		return false;
-
-	if (!ai_dynamic_chase_target_is_threat(aip) || ai_roll_courage(aip))
-		return false;
-
-	// count from the last hit, as if that hit had reset the timer
-	aip->resume_goal_time = aip->last_hit_by_target_time + fl2f(DYNAMIC_CHASE_TIME);
-	return true;
 }
 
 /**
@@ -15863,7 +15845,17 @@ void ai_frame(int objnum)
 	}
 
 	//	If there is a goal to resume and enough time has elapsed, resume the goal.
-	if ((aip->resume_goal_time > 0) && (aip->resume_goal_time < Missiontime) && !ai_maybe_extend_dynamic_chase(aip)) {
+	bool resume_goal = (aip->resume_goal_time > 0) && (aip->resume_goal_time < Missiontime);
+
+	// with expanded courage logic, a ship not brave enough to turn its back on an attacker that is still a threat keeps chasing it
+	if (resume_goal && The_mission.ai_profile()->flags[AI::Profile_Flags::Use_expanded_courage_logic] &&
+		ai_dynamic_chase_target_is_threat(aip) && !ai_roll_courage(aip)) {
+		// count from the last hit, as if that hit had reset the timer
+		aip->resume_goal_time = aip->last_hit_by_target_time + fl2f(DYNAMIC_CHASE_TIME);
+		resume_goal = false;
+	}
+
+	if (resume_goal) {
 		aip->active_goal = AI_ACTIVE_GOAL_NONE;
 		aip->resume_goal_time = -1;
 		target_objnum = find_enemy(objnum, 2000.0f, The_mission.ai_profile()->max_attackers[Game_skill_level], ai_targets_for_pursuit(aip));
@@ -16167,7 +16159,7 @@ void init_ai_object(int objnum)
 	aip->hitter_signature = -1;
 	aip->resume_goal_time = -1;
 	aip->last_hit_by_target_time = -1;
-	aip->courage_roll_timestamp = timestamp(1);
+	aip->courage_roll_timestamp = TIMESTAMP::immediate();
 	aip->courage_roll = 100.0f;
 	aip->prev_accel = 0.0f;
 	aip->prev_dot_to_goal = 0.0f;

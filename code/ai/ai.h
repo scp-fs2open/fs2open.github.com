@@ -17,6 +17,7 @@
 #include "globalincs/globals.h"
 #include "globalincs/pstypes.h"
 #include "globalincs/systemvars.h"
+#include "io/timer.h"
 #include "object/waypoint.h"
 #include "parse/sexp.h"
 #include "physics/physics.h"
@@ -338,7 +339,7 @@ typedef struct ai_info {
 	int		hitter_signature;					//	Signature of hitter.  Prevents stupidity if hitter gets killed.
 	fix		resume_goal_time;					//	Time at which to resume interrupted goal, if nothing else intervenes.
 	fix		last_hit_by_target_time;			//	Missiontime of last time this ship was hit by its current target, or -1 if it hasn't been.
-	int		courage_roll_timestamp;				//	Until this elapses, the result of the last courage roll stands.
+	TIMESTAMP	courage_roll_timestamp;			//	Until this elapses, the result of the last courage roll stands.
 	float	courage_roll;						//	The last courage roll, from 0 to 100.  Passes if below the ship's courage.
 	float		prev_accel;							//	Acceleration last frame.
 	float		prev_dot_to_goal;					//	dot of fvec to goal last frame, used to see if making progress towards goal.
