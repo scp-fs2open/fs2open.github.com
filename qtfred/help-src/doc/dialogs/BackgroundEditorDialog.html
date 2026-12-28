@@ -130,7 +130,7 @@ Transparent, and No Lighting, which is the correct setup for most cases.</div>
         mission names a lens that no table defines, the list shows that name and the
         mission keeps it.</td></tr>
 </table>
-<p>The <strong>Lens Aperture...</strong> button opens a dialog for overriding
+<p>The <strong>Lens Settings...</strong> button opens a dialog for overriding
 everything about the camera except which lens it is &ndash; the same parameters the
 <code>set-lens-*</code> sexps control, but applied for the whole mission instead of
 by an event:</p>
@@ -159,8 +159,10 @@ values of the lens for all others. Each change applies immediately.</p>
     <li>A change to a strength control saves only that value.</li>
 </ul>
 <p>A saved value stays an override, also if you move the control back to the value of the
-lens. Only <strong>Reset to Lens Default</strong> removes the overrides. It removes all of
-them.</p>
+lens. The buttons <strong>Reset Iris</strong>, <strong>Reset Anamorphic</strong> and
+<strong>Reset Strength</strong> remove the overrides of one group. <strong>Reset Iris</strong>
+also removes those of the grating, the scratches and the dust. A button is available only
+when the mission overrides its group.</p>
 <div class="note">The <strong>Iris</strong>, <strong>Rim grating</strong>,
 <strong>Scratches</strong> and <strong>Dust</strong> groups are the expensive ones:
 changing any of them makes the engine re-render the iris mask and take a Fourier

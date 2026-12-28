@@ -1151,7 +1151,7 @@
             <item row="3" column="0" colspan="2">
              <widget class="QPushButton" name="lensApertureButton">
               <property name="text">
-               <string>Lens Aperture...</string>
+               <string>Lens Settings...</string>
               </property>
              </widget>
             </item>

@@ -18,7 +18,7 @@
 #include "ai/ai_profiles.h"
 #include "globalincs/version.h"
 #include "graphics/2d.h"
-#include "graphics/lens_flare.h"
+#include "graphics/lens_flare_overrides.h"
 #include "io/keycontrol.h"
 #include "model/model.h"
 #include "model/animation/modelanimation.h"
@@ -724,6 +724,22 @@ void prune_subsys_status(p_object *pobjp);
 
 // MjnMixael
 custom_string* get_custom_string_by_name(SCP_string name);
+
+// One float field of the "$Lens Aperture:" or "$Lens Anamorphic:" block of a mission file.
+template <typename Owner>
+struct lens_mission_field {
+	const char* token;
+	float& (*ref)(Owner&);
+};
+
+// The mission parser and the mission save both use these lists, in this order. Thus a field
+// cannot be in one and not in the other. The blade count and the streak tint are not single
+// floats, so they are not in the lists.
+extern const std::array<lens_mission_field<graphics::lens_aperture>, 19> Lens_aperture_mission_fields;
+extern const std::array<lens_mission_field<graphics::lens_anamorphic>, 4> Lens_anamorphic_mission_fields;
+
+// Parse the "$Lens Aperture:", "$Lens Anamorphic:" and "$Lens Flare Strength:" blocks
+void parse_camera_lens_overrides(graphics::lens_overrides& overrides);
 
 #endif
 

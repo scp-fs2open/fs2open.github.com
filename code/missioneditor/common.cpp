@@ -672,15 +672,19 @@ SCP_vector<camera_lens_option> get_camera_lens_options(const SCP_string& current
 	}
 
 	const int lens_idx = graphics::lens_flare_lookup(current.c_str());
+	int index;
 	if (current.empty() || lcase_equal(current, LENS_NAME_DEFAULT)) {
-		*selected = 0;
+		index = 0;
 	} else if (lcase_equal(current, LENS_NAME_NONE)) {
-		*selected = 1;
+		index = 1;
 	} else if (lens_idx >= 0) {
-		*selected = first_lens + lens_idx;
+		index = first_lens + lens_idx;
 	} else {
-		*selected = sz2i(options.size());
+		index = sz2i(options.size());
 		options.push_back({current + " (not defined)", current});
+	}
+	if (selected != nullptr) {
+		*selected = index;
 	}
 	return options;
 }

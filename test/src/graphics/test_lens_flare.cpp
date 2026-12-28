@@ -414,7 +414,7 @@ TEST_F(LensFlareTableTest, LensChangeWithTheSameIrisKeepsTheTextures)
 	EXPECT_NE(lens_flare_get_texture_generation(), tabled);
 }
 
-// The table of this fixture declares a $Default Lens:, and the shipped table does not.
+// The table of this test declares a $Default Lens:, and the shipped table does not.
 class LensFlareDefaultLensTest : public test::FSTestFixture {
   public:
 	LensFlareDefaultLensTest() : test::FSTestFixture(INIT_CFILE)

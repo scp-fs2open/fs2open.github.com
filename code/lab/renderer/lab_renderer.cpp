@@ -9,6 +9,7 @@
 #include "lab/renderer/lab_renderer.h"
 #include "lighting/lighting_profiles.h"
 #include "math/bitarray.h"
+#include "mission/missionparse.h"
 #include "model/modelrender.h"
 #include "nebula/neb.h"
 #include "parse/parselo.h"
@@ -407,7 +408,7 @@ void LabRenderer::useBackground(const SCP_string& mission_name) {
 		if (optional_string("+Flags:"))
 			stuff_flagset(&flags);
 
-		skip_to_start_of_string_one_of(SCP_vector<SCP_string>{ "+Volumetric Nebula:", "$Skybox Model:", "$Lighting Profile:", "$Camera Lens:", "#Background bitmaps" });
+		skip_to_start_of_string_one_of(SCP_vector<SCP_string>{ "+Volumetric Nebula:", "$Skybox Model:", "$Lighting Profile:", "$Camera Lens:", "$Lens Aperture:", "$Lens Anamorphic:", "$Lens Flare Strength:", "#Background bitmaps" });
 		if (optional_string("+Volumetric Nebula:")) {
 			//Rendering usually happens in post-mission-init, just do it now in the lab
 			The_mission.volumetrics.emplace().parse_volumetric_nebula().renderVolumeBitmap();
@@ -419,7 +420,7 @@ void LabRenderer::useBackground(const SCP_string& mission_name) {
 		// Are we using a skybox?
 		//skip will skip to the end of the file (or to the 'end' string) if any string is absent,
 		//so be sure to include any section that might be found
-		skip_to_start_of_string_one_of(SCP_vector<SCP_string>{ "$Skybox Model:", "$Lighting Profile:", "$Camera Lens:", "#Background bitmaps" });
+		skip_to_start_of_string_one_of(SCP_vector<SCP_string>{ "$Skybox Model:", "$Lighting Profile:", "$Camera Lens:", "$Lens Aperture:", "$Lens Anamorphic:", "$Lens Flare Strength:", "#Background bitmaps" });
 		strcpy_s(skybox_model, "");
 		if (optional_string("$Skybox Model:")) {
 			stuff_string(skybox_model, F_NAME, MAX_FILENAME_LEN);
@@ -440,7 +441,7 @@ void LabRenderer::useBackground(const SCP_string& mission_name) {
 			stars_set_background_orientation(&skybox_orientation);
 		}
 
-		skip_to_start_of_string_one_of(SCP_vector<SCP_string>{ "$Lighting Profile:", "$Camera Lens:", "#Background bitmaps" });
+		skip_to_start_of_string_one_of(SCP_vector<SCP_string>{ "$Lighting Profile:", "$Camera Lens:", "$Lens Aperture:", "$Lens Anamorphic:", "$Lens Flare Strength:", "#Background bitmaps" });
 		ltp_name = ltp::default_name();
 		if(optional_string("$Lighting Profile:")){
 			stuff_string(ltp_name,F_NAME);
@@ -451,15 +452,14 @@ void LabRenderer::useBackground(const SCP_string& mission_name) {
 				ltp::switch_to(ltp_name);
 		}
 
-		// The camera lens all sun flares are imaged through. Same as
-		// parse_mission_info(): hand the token over as written and let
-		// lens_flare_switch_to() resolve it, empty (no "$Camera Lens:" at all)
-		// included.
-		skip_to_start_of_string_either("$Camera Lens:", "#Background bitmaps");
+		// The same as parse_mission_info() and parse_mission() in the game
+		skip_to_start_of_string_one_of(SCP_vector<SCP_string>{ "$Camera Lens:", "$Lens Aperture:", "$Lens Anamorphic:", "$Lens Flare Strength:", "#Background bitmaps" });
 		SCP_string lens_name;
 		if (optional_string("$Camera Lens:"))
 			stuff_string(lens_name, F_NAME);
 		graphics::lens_flare_switch_to(lens_name.c_str());
+		parse_camera_lens_overrides(graphics::lens_flare_overrides());
+		graphics::lens_flare_overrides_changed();
 
 		// The same as stars_post_level_init() in the game
 		graphics::lens_flare_prime_textures();

@@ -192,14 +192,11 @@ class BackgroundEditorDialogModel : public AbstractDialogModel {
 	static graphics::lens_settings getLensSettings();
 	static const graphics::lens_overrides& getLensOverrides();
 	void setLensOverrides(const graphics::lens_overrides& overrides);
-	void resetLensSettings();
 
 	// Without a mounted lens, the overrides have no visible effect
 	static bool getLensMounted();
 
   private:
-	void applyLensOverridesToViewport();
-
 	SCP_vector<camera_lens_option> _cameraLensOptions;
 	int _cameraLensIndex = 0;
 

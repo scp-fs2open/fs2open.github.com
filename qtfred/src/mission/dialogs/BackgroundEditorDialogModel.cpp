@@ -1455,9 +1455,8 @@ void BackgroundEditorDialogModel::setCameraLensIndex(int index)
 	modify(The_mission.camera_lens_name, _cameraLensOptions[index].token);
 
 	graphics::lens_flare_switch_to(The_mission.camera_lens_name.c_str());
-	if (Gr_post_processing_enabled)
-		graphics::lens_flare_prime_textures();
-	refreshBackgroundPreview();
+	if (_viewport)
+		_viewport->needsUpdate();
 }
 
 graphics::lens_settings BackgroundEditorDialogModel::getLensSettings()
@@ -1473,27 +1472,18 @@ const graphics::lens_overrides& BackgroundEditorDialogModel::getLensOverrides()
 void BackgroundEditorDialogModel::setLensOverrides(const graphics::lens_overrides& overrides)
 {
 	modify(The_mission.camera_lens_overrides, overrides);
-	applyLensOverridesToViewport();
-}
 
-void BackgroundEditorDialogModel::resetLensSettings()
-{
-	setLensOverrides({});
-}
-
-bool BackgroundEditorDialogModel::getLensMounted()
-{
-	return graphics::lens_flare_active_lens() >= 0;
-}
-
-void BackgroundEditorDialogModel::applyLensOverridesToViewport()
-{
 	graphics::lens_flare_overrides() = The_mission.camera_lens_overrides;
 	graphics::lens_flare_overrides_changed();
 
 	// The viewport of qtFRED repaints only on demand
 	if (_viewport)
 		_viewport->needsUpdate();
+}
+
+bool BackgroundEditorDialogModel::getLensMounted()
+{
+	return graphics::lens_flare_active_lens() >= 0;
 }
 
 } // namespace fso::fred::dialogs

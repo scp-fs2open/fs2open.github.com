@@ -156,5 +156,5 @@ void ai_update_goal_references(sexp_ref_type type, const char *old_name, const c
 void ai_remove_goal_references(sexp_ref_type type, const char *name);
 
 // The default lens, no lens, and then all tabled lenses. If `current` is a lens that no table defines, the last
-// entry is that name, so that the editor can keep it. *selected gets the index of `current`.
-SCP_vector<camera_lens_option> get_camera_lens_options(const SCP_string& current, int* selected);
+// entry is that name, so that the editor can keep it. If `selected` is not null, it gets the index of `current`.
+SCP_vector<camera_lens_option> get_camera_lens_options(const SCP_string& current, int* selected = nullptr);

@@ -1169,8 +1169,7 @@ sexp_list_item *SexpTreeOPF::get_listing_opf_lens_system()
 {
 	sexp_list_item head;
 
-	int selected;
-	for (const auto& option : get_camera_lens_options("", &selected)) {
+	for (const auto& option : get_camera_lens_options("")) {
 		head.add_data(option.token.empty() ? LENS_NAME_DEFAULT : option.token.c_str());
 	}
 

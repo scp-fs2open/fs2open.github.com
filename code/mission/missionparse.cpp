@@ -13,7 +13,6 @@
 #include <cassert>
 #include <cstdarg>
 #include <csetjmp>
-#include <type_traits>
 
 
 #include "ai/aigoals.h"
@@ -27,6 +26,7 @@
 #include "gamesnd/eventmusic.h"
 #include "globalincs/alphacolors.h"
 #include "globalincs/linklist.h"
+#include "graphics/lens_flare.h"
 #include "graphics/post_processing.h"
 #include "hud/hud.h"
 #include "hud/hudescort.h"
@@ -37,7 +37,6 @@
 #include "io/timer.h"
 #include "jumpnode/jumpnode.h"
 #include "lighting/lighting.h"
-#include "graphics/lens_flare.h"
 #include "lighting/lighting_profiles.h"
 #include "localization/localize.h"
 #include "math/bitarray.h"
@@ -874,34 +873,59 @@ void parse_custom_bitmap(const char *expected_string_640, const char *expected_s
 	}
 }
 
-// How this mission changes the camera lens (see graphics/lens_flare.h).
+const std::array<lens_mission_field<graphics::lens_aperture>, 19> Lens_aperture_mission_fields = {{
+	{"+Rotation:", [](graphics::lens_aperture& ap) -> float& { return ap.rotation; }},
+	{"+Curvature:", [](graphics::lens_aperture& ap) -> float& { return ap.curvature; }},
+	{"+Softness:", [](graphics::lens_aperture& ap) -> float& { return ap.softness; }},
+	{"+Grating Strength:", [](graphics::lens_aperture& ap) -> float& { return ap.grating.strength; }},
+	{"+Grating Density:", [](graphics::lens_aperture& ap) -> float& { return ap.grating.density; }},
+	{"+Grating Length:", [](graphics::lens_aperture& ap) -> float& { return ap.grating.length; }},
+	{"+Grating Width:", [](graphics::lens_aperture& ap) -> float& { return ap.grating.width; }},
+	{"+Grating Softness:", [](graphics::lens_aperture& ap) -> float& { return ap.grating.softness; }},
+	{"+Scratches Strength:", [](graphics::lens_aperture& ap) -> float& { return ap.scratches.strength; }},
+	{"+Scratches Density:", [](graphics::lens_aperture& ap) -> float& { return ap.scratches.density; }},
+	{"+Scratches Length:", [](graphics::lens_aperture& ap) -> float& { return ap.scratches.length; }},
+	{"+Scratches Width:", [](graphics::lens_aperture& ap) -> float& { return ap.scratches.width; }},
+	{"+Scratches Rotation:", [](graphics::lens_aperture& ap) -> float& { return ap.scratches.rotation; }},
+	{"+Scratches Rotation Variation:", [](graphics::lens_aperture& ap) -> float& { return ap.scratches.rotation_variation; }},
+	{"+Scratches Softness:", [](graphics::lens_aperture& ap) -> float& { return ap.scratches.softness; }},
+	{"+Dust Strength:", [](graphics::lens_aperture& ap) -> float& { return ap.dust.strength; }},
+	{"+Dust Density:", [](graphics::lens_aperture& ap) -> float& { return ap.dust.density; }},
+	{"+Dust Radius:", [](graphics::lens_aperture& ap) -> float& { return ap.dust.radius; }},
+	{"+Dust Softness:", [](graphics::lens_aperture& ap) -> float& { return ap.dust.softness; }},
+}};
+
+const std::array<lens_mission_field<graphics::lens_anamorphic>, 4> Lens_anamorphic_mission_fields = {{
+	{"+Squeeze:", [](graphics::lens_anamorphic& an) -> float& { return an.squeeze; }},
+	{"+Streak Strength:", [](graphics::lens_anamorphic& an) -> float& { return an.streak.strength; }},
+	{"+Streak Length:", [](graphics::lens_anamorphic& an) -> float& { return an.streak.length; }},
+	{"+Streak Thickness:", [](graphics::lens_anamorphic& an) -> float& { return an.streak.thickness; }},
+}};
+
+// How a mission changes the camera lens (see graphics/lens_flare.h).
 //
 // "$Lens Aperture:" and "$Lens Anamorphic:" replace the full iris and the full anamorphic look. A
 // field that such a block does not give gets its default, and not the value of the mounted lens. In
 // "$Lens Flare Strength:", each field is independent.
-static void parse_camera_lens_overrides(graphics::lens_overrides &overrides)
+void parse_camera_lens_overrides(graphics::lens_overrides &overrides)
 {
 	if (optional_string("$Lens Aperture:")) {
 		graphics::lens_aperture &ap = overrides.aperture.emplace();
 
-		if (optional_string("+Blades:")) {
+		if (optional_string("+Blades:"))
 			stuff_int(&ap.blades);
-			if (ap.blades > graphics::MAX_LENS_APERTURE_BLADES) {
-				error_display(0, "+Blades: %d of $Lens Aperture: is more than the maximum of %d", ap.blades,
-					graphics::MAX_LENS_APERTURE_BLADES);
-				ap.blades = graphics::MAX_LENS_APERTURE_BLADES;
-			}
-		}
-		for (const auto &field : graphics::Lens_aperture_mission_fields) {
+		for (const auto &field : Lens_aperture_mission_fields) {
 			if (optional_string(field.token))
 				stuff_float(&field.ref(ap));
 		}
+		for (const auto &problem : graphics::lens_flare_check_aperture(ap))
+			error_display(0, "$Lens Aperture: %s", problem.c_str());
 	}
 
 	if (optional_string("$Lens Anamorphic:")) {
 		graphics::lens_anamorphic &an = overrides.anamorphic.emplace();
 
-		for (const auto &field : graphics::Lens_anamorphic_mission_fields) {
+		for (const auto &field : Lens_anamorphic_mission_fields) {
 			if (optional_string(field.token))
 				stuff_float(&field.ref(an));
 		}
@@ -915,24 +939,20 @@ static void parse_camera_lens_overrides(graphics::lens_overrides &overrides)
 	}
 
 	if (optional_string("$Lens Flare Strength:")) {
-		const auto stuff_override = [](const char *token, auto &dest) {
-			if (!optional_string(token))
-				return;
-			using value_type = typename std::remove_reference_t<decltype(dest)>::value_type;
-			if constexpr (std::is_same_v<value_type, bool>)
-				stuff_boolean(&dest.emplace());
-			else if constexpr (std::is_same_v<value_type, int>)
-				stuff_int(&dest.emplace());
-			else
-				stuff_float(&dest.emplace());
-		};
-		stuff_override("+Intensity:", overrides.intensity);
-		stuff_override("+Ghost Brightness:", overrides.ghost_brightness);
-		stuff_override("+Starburst Brightness:", overrides.starburst_brightness);
-		stuff_override("+Starburst:", overrides.starburst);
-		stuff_override("+Starburst Scale:", overrides.starburst_scale);
-		stuff_override("+Keep Sun Bitmap:", overrides.keep_sun_bitmap);
-		stuff_override("+Max Ghosts:", overrides.max_ghosts);
+		if (optional_string("+Intensity:"))
+			stuff_float(&overrides.intensity.emplace());
+		if (optional_string("+Ghost Brightness:"))
+			stuff_float(&overrides.ghost_brightness.emplace());
+		if (optional_string("+Starburst Brightness:"))
+			stuff_float(&overrides.starburst_brightness.emplace());
+		if (optional_string("+Starburst:"))
+			stuff_boolean(&overrides.starburst.emplace());
+		if (optional_string("+Starburst Scale:"))
+			stuff_float(&overrides.starburst_scale.emplace());
+		if (optional_string("+Keep Sun Bitmap:"))
+			stuff_boolean(&overrides.keep_sun_bitmap.emplace());
+		if (optional_string("+Max Ghosts:"))
+			stuff_int(&overrides.max_ghosts.emplace());
 	}
 }
 
@@ -1285,7 +1305,7 @@ void parse_mission_info(mission *pm, bool basic = false)
 	lighting_profiles::switch_to(The_mission.lighting_profile_name);
 
 	// This only stores the values. A scan with get_mission_info() must not change the camera, so
-	// mount_mission_camera_lens() mounts the lens later.
+	// parse_mission() mounts the lens later.
 	pm->camera_lens_name.clear();
 	if (optional_string("$Camera Lens:"))
 		stuff_string(pm->camera_lens_name, F_NAME);
@@ -6967,15 +6987,6 @@ static void mission_apply_era_adjustments()
 		buggy_multiplier ? " multiplier-1.0" : ""));
 }
 
-// Mount the camera lens of a mission that is loaded, with its overrides.
-static void mount_mission_camera_lens(const mission *pm)
-{
-	graphics::lens_flare_switch_to(pm->camera_lens_name.c_str());
-
-	graphics::lens_flare_overrides() = pm->camera_lens_overrides;
-	graphics::lens_flare_overrides_changed();
-}
-
 bool parse_mission(mission *pm, int flags)
 {
 	int saved_warning_count = Global_warning_count;
@@ -7003,7 +7014,9 @@ bool parse_mission(mission *pm, int flags)
 	if (!Fred_running)
 		mission_apply_era_adjustments();
 
-	mount_mission_camera_lens(pm);
+	graphics::lens_flare_switch_to(pm->camera_lens_name.c_str());
+	graphics::lens_flare_overrides() = pm->camera_lens_overrides;
+	graphics::lens_flare_overrides_changed();
 
 	parse_plot_info(pm);
 	parse_variables();
@@ -7503,9 +7516,7 @@ void mission::Reset()
 
 	ai_profile_index = Default_ai_profile;
 	lighting_profile_name = lighting_profiles::default_name();
-	// empty = this mission names no lens, so the tabled default applies
 	camera_lens_name.clear();
-	// all unset = this mission restyles nothing, so the mounted lens stands as tabled
 	camera_lens_overrides.clear();
 
 	cutscenes.clear( );

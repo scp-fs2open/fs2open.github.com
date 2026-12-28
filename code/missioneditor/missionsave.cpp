@@ -3321,7 +3321,7 @@ int Fred_mission_save::save_mission_info()
 
 		if (ap.blades != def.blades)
 			fout_lens_field("+Blades:", std::to_string(ap.blades));
-		for (const auto& field : graphics::Lens_aperture_mission_fields) {
+		for (const auto& field : Lens_aperture_mission_fields) {
 			if (field.ref(ap) != field.ref(def))
 				fout_lens_field(field.token, float_str(field.ref(ap)));
 		}
@@ -3342,7 +3342,7 @@ int Fred_mission_save::save_mission_info()
 			fout_version("\n\n$Lens Anamorphic:");
 		}
 
-		for (const auto& field : graphics::Lens_anamorphic_mission_fields) {
+		for (const auto& field : Lens_anamorphic_mission_fields) {
 			if (field.ref(an) != field.ref(def))
 				fout_lens_field(field.token, float_str(field.ref(an)));
 		}

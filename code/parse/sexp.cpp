@@ -17002,8 +17002,8 @@ void sexp_remove_background_bitmap(int n, bool is_sun)
 
 // --- physically-based lens flares (see graphics/lens_flare.h) ---------------
 //
-// lens_flare_reset_for_level() removes these changes. As with the other background operators, there is
-// no multiplayer support, so only the host gets the change.
+// lens_flare_reset_for_level() removes these changes. There is no multiplayer support, so only the host
+// gets the change.
 
 void sexp_set_camera_lens(int n)
 {
@@ -17011,12 +17011,12 @@ void sexp_set_camera_lens(int n)
 		Sexp_unknown_lens_warned = true;
 }
 
-// Call `edit` with the settings in force and with the overrides that it must change. Thus the operators
-// add to each other, and to the overrides of the mission.
+// Call `edit` with the iris in force, and store the result as an override. Thus the operators add to each
+// other, and to the overrides of the mission.
 template <typename EditFunc>
-void sexp_edit_lens(const char* op_name, EditFunc&& edit)
+void sexp_edit_lens_aperture(const char* op_name, EditFunc&& edit)
 {
-	int lens_idx = graphics::lens_flare_active_lens();
+	const int lens_idx = graphics::lens_flare_active_lens();
 	if (lens_idx < 0) {
 		if (!Sexp_no_lens_warned) {
 			Sexp_no_lens_warned = true;
@@ -17025,18 +17025,11 @@ void sexp_edit_lens(const char* op_name, EditFunc&& edit)
 		return;
 	}
 
-	graphics::lens_settings settings = graphics::lens_flare_effective_settings(lens_idx);
-	edit(settings, graphics::lens_flare_overrides());
+	graphics::lens_overrides& overrides = graphics::lens_flare_overrides();
+	graphics::lens_aperture aperture = graphics::lens_flare_resolve_settings(lens_idx, overrides).aperture;
+	edit(aperture);
+	overrides.aperture = aperture;
 	graphics::lens_flare_overrides_changed();
-}
-
-template <typename EditFunc>
-void sexp_edit_lens_aperture(const char* op_name, EditFunc&& edit)
-{
-	sexp_edit_lens(op_name, [&edit](graphics::lens_settings& settings, graphics::lens_overrides& overrides) {
-		edit(settings.aperture);
-		overrides.aperture = settings.aperture;
-	});
 }
 
 // Read an optional number and advance the node. Returns nothing if the argument is omitted or nan.
@@ -17098,7 +17091,7 @@ void sexp_set_lens_scratches(int node)
 		if (auto degrees = sexp_lens_next_int(n))
 			ap.scratches.rotation = i2fl(*degrees);
 		sexp_lens_next_pct(n, ap.scratches.rotation_variation, 0.0f, 1.0f);
-		sexp_lens_next_pct(n, ap.scratches.softness, 0.0f, 1.0f);
+		sexp_lens_next_pct(n, ap.scratches.softness, 0.0f, graphics::MAX_LENS_SPECK_SOFTNESS);
 	});
 }
 
@@ -17109,27 +17102,23 @@ void sexp_set_lens_dust(int node)
 		sexp_lens_next_pct(n, ap.dust.strength, 0.0f, 1.0f);
 		sexp_lens_next_pct(n, ap.dust.density, 0.0f, 1.0f);
 		sexp_lens_next_pct(n, ap.dust.radius, 0.0f, 1.0f);
-		sexp_lens_next_pct(n, ap.dust.softness, 0.0f, 1.0f);
+		sexp_lens_next_pct(n, ap.dust.softness, 0.0f, graphics::MAX_LENS_SPECK_SOFTNESS);
 	});
 }
 
-// This operator does not change the iris, so it is suitable for a repeating event.
-void sexp_set_lens_flare_strength(int node)
+// This operator does not change the iris, so it is suitable for a repeating event. It needs no lens,
+// because its values also apply to a lens that set-camera-lens mounts later.
+void sexp_set_lens_flare_strength(int n)
 {
-	sexp_edit_lens("set-lens-flare-strength",
-		[node](graphics::lens_settings&, graphics::lens_overrides& overrides) {
-			int n = node;
-
-			// The percentages are factors of the mounted lens with the overrides of the mission, up to
-			// 10000 percent. Thus "100" always restores the look at mission start.
-			graphics::lens_strength_factors& factors = graphics::lens_flare_strength_factors();
-			sexp_lens_next_pct(n, factors.intensity, 0.0f, 100.0f);
-			sexp_lens_next_pct(n, factors.ghost_brightness, 0.0f, 100.0f);
-			sexp_lens_next_pct(n, factors.starburst_brightness, 0.0f, 100.0f);
-			sexp_lens_next_pct(n, factors.starburst_scale, 0.0f, 100.0f);
-			if (auto ghosts = sexp_lens_next_int(n))
-				overrides.max_ghosts = std::clamp(*ghosts, 0, graphics::MAX_LENS_FLARE_GHOSTS);
-		});
+	// The percentages are factors of the mounted lens with the overrides of the mission, up to
+	// 10000 percent. Thus "100" always restores the look at mission start.
+	graphics::lens_strength_factors& factors = graphics::lens_flare_strength_factors();
+	sexp_lens_next_pct(n, factors.intensity, 0.0f, 100.0f);
+	sexp_lens_next_pct(n, factors.ghost_brightness, 0.0f, 100.0f);
+	sexp_lens_next_pct(n, factors.starburst_brightness, 0.0f, 100.0f);
+	sexp_lens_next_pct(n, factors.starburst_scale, 0.0f, 100.0f);
+	if (auto ghosts = sexp_lens_next_int(n))
+		graphics::lens_flare_overrides().max_ghosts = std::clamp(*ghosts, 0, graphics::MAX_LENS_FLARE_GHOSTS);
 }
 
 void sexp_nebula_change_storm(int n)
@@ -42716,6 +42705,9 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 		"\tcan cause a visible stutter in the frame after the change. Change the lens\r\n"
 		"\tat a quiet moment, for example at a cutscene or a jump. Do not use this\r\n"
 		"\toperator in a repeating event to change between lenses.\r\n\r\n"
+		"\tThe new lens brings its own iris only if nothing replaced the iris. A\r\n"
+		"\t$Lens Aperture: block in the mission, or a set-lens-* operator for the iris,\r\n"
+		"\treplaces the iris of each lens until the mission ends.\r\n\r\n"
 		"\tTakes 1 argument...\r\n"
 		"\t1:\tLens system from lens_flares.tbl, or <none> for no flares at all, or\r\n"
 		"\t\t<default> for the one lens_flares.tbl declares as $Default Lens:."
@@ -42777,7 +42769,7 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 		"\t5:\t(optional) Rotation in degrees.\r\n"
 		"\t6:\t(optional) Rotation variation as a percentage; 0 leaves every scratch\r\n"
 		"\t\tparallel, 100 scatters them completely.\r\n"
-		"\t7:\t(optional) Softness as a percentage."
+		"\t7:\t(optional) Softness as a percentage, 25 at most."
 	},
 
 	{ OP_SET_LENS_DUST, "set-lens-dust\r\n"
@@ -42791,7 +42783,7 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 		"\t1:\tStrength as a percentage; 0 turns the dust off.\r\n"
 		"\t2:\t(optional) Density as a percentage of the 1000 possible specks.\r\n"
 		"\t3:\t(optional) Speck radius as a percentage.\r\n"
-		"\t4:\t(optional) Softness as a percentage."
+		"\t4:\t(optional) Softness as a percentage, 25 at most."
 	},
 
 	{ OP_SET_LENS_FLARE_STRENGTH, "set-lens-flare-strength\r\n"
@@ -42805,9 +42797,10 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 		"\ttexture, so there is nothing to rebuild and nothing to stutter. This is the\r\n"
 		"\toperator to use when the flare should brighten or fade over time -- drive it\r\n"
 		"\tfrom a repeating event as often as you like.\r\n\r\n"
-		"\tDoes nothing (with a warning) if no lens is mounted. Everything goes back to\r\n"
-		"\tits tabled values when the mission ends. Not sent over the network.\r\n\r\n"
-		"\tTakes 1 to 5 arguments...\r\n"
+		"\tWithout a mounted lens, the values apply to the next lens that\r\n"
+		"\tset-camera-lens mounts. Everything goes back to its tabled values when the\r\n"
+		"\tmission ends. Not sent over the network.\r\n\r\n"
+		"\tTakes 1 to 5 arguments. The maximum of a percentage is 10000...\r\n"
 		"\t1:\tOverall flare intensity, as a percentage of the value at mission start.\r\n"
 		"\t2:\t(optional) Ghost brightness, as a percentage. Scales the ghost train --\r\n"
 		"\t\tthe row of iris images strung along the flare axis -- on its own.\r\n"

@@ -101,7 +101,7 @@ const lens_field Lens_fields[] = {
 	{nullptr,       "Rotation variation",    lens_field::kind::Real,     0.0f,   1.0f, 2,
 		[](const lens_settings& s) { return s.aperture.scratches.rotation_variation; },
 		[](lens_settings& s, float v) { s.aperture.scratches.rotation_variation = v; }, store_aperture},
-	{nullptr,       "Softness",              lens_field::kind::Real,     0.0f,   0.5f, 4,
+	{nullptr,       "Softness",              lens_field::kind::Real,     0.0f,   graphics::MAX_LENS_SPECK_SOFTNESS, 4,
 		[](const lens_settings& s) { return s.aperture.scratches.softness; },
 		[](lens_settings& s, float v) { s.aperture.scratches.softness = v; }, store_aperture},
 
@@ -114,7 +114,7 @@ const lens_field Lens_fields[] = {
 	{nullptr,       "Radius",                lens_field::kind::Real,     0.0f,   1.0f, 2,
 		[](const lens_settings& s) { return s.aperture.dust.radius; },
 		[](lens_settings& s, float v) { s.aperture.dust.radius = v; }, store_aperture},
-	{nullptr,       "Softness",              lens_field::kind::Real,     0.0f,   0.5f, 4,
+	{nullptr,       "Softness",              lens_field::kind::Real,     0.0f,   graphics::MAX_LENS_SPECK_SOFTNESS, 4,
 		[](const lens_settings& s) { return s.aperture.dust.softness; },
 		[](lens_settings& s, float v) { s.aperture.dust.softness = v; }, store_aperture},
 
@@ -183,9 +183,25 @@ LensApertureDialog::LensApertureDialog(QWidget* parent, BackgroundEditorDialogMo
 
 	buildFields();
 
-	connect(ui->resetButton, &QPushButton::clicked, this, [this]() {
-		_model->resetLensSettings();
+	auto reset = [this](void (*clear)(lens_overrides&)) {
+		lens_overrides overrides = BackgroundEditorDialogModel::getLensOverrides();
+		clear(overrides);
+		_model->setLensOverrides(overrides);
 		updateUi();
+	};
+	connect(ui->resetApertureButton, &QPushButton::clicked, this, [reset]() {
+		reset([](lens_overrides& ov) { ov.aperture.reset(); });
+	});
+	connect(ui->resetAnamorphicButton, &QPushButton::clicked, this, [reset]() {
+		reset([](lens_overrides& ov) { ov.anamorphic.reset(); });
+	});
+	connect(ui->resetStrengthButton, &QPushButton::clicked, this, [reset]() {
+		reset([](lens_overrides& ov) {
+			lens_overrides keep;
+			keep.aperture = ov.aperture;
+			keep.anamorphic = ov.anamorphic;
+			ov = keep;
+		});
 	});
 
 	updateUi();
@@ -238,15 +254,6 @@ void LensApertureDialog::buildFields()
 	outer->addItem(new QSpacerItem(0, 0, QSizePolicy::Minimum, QSizePolicy::Expanding));
 }
 
-void LensApertureDialog::showValue(int index, float value)
-{
-	const lens_field& f = Lens_fields[index];
-	if (_rows[index].value == nullptr) {
-		return;
-	}
-	_rows[index].value->setText(QString::number(value, 'f', f.decimals));
-}
-
 void LensApertureDialog::updateUi()
 {
 	util::SignalBlockers blockers(this);
@@ -265,8 +272,18 @@ void LensApertureDialog::updateUi()
 		}
 
 		_rows[i].slider->setValue(fl2ir(value * field_scale(f)));
-		showValue(i, value);
+		_rows[i].value->setText(QString::number(value, 'f', f.decimals));
 	}
+
+	updateResetButtons();
+}
+
+void LensApertureDialog::updateResetButtons()
+{
+	const lens_overrides& overrides = BackgroundEditorDialogModel::getLensOverrides();
+	ui->resetApertureButton->setEnabled(overrides.aperture.has_value());
+	ui->resetAnamorphicButton->setEnabled(overrides.anamorphic.has_value());
+	ui->resetStrengthButton->setEnabled(overrides.any_strength());
 }
 
 void LensApertureDialog::applyField(int index)
@@ -276,7 +293,9 @@ void LensApertureDialog::applyField(int index)
 
 	const float value = (f.type == lens_field::kind::Boolean) ? (r.check->isChecked() ? 1.0f : 0.0f)
 															  : i2fl(r.slider->value()) / field_scale(f);
-	showValue(index, value);
+	if (r.value != nullptr) {
+		r.value->setText(QString::number(value, 'f', f.decimals));
+	}
 
 	// Start from the values in force and not from the other controls. A slider can show only a rounded or
 	// limited value, and the user did not change that one.
@@ -285,6 +304,7 @@ void LensApertureDialog::applyField(int index)
 	lens_overrides overrides = BackgroundEditorDialogModel::getLensOverrides();
 	f.store(overrides, settings);
 	_model->setLensOverrides(overrides);
+	updateResetButtons();
 }
 
 } // namespace fso::fred::dialogs

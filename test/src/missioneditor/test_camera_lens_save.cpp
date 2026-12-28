@@ -97,15 +97,15 @@ TEST_F(CameraLensSaveTest, EveryFieldSurvivesTheRoundTrip)
 	graphics::lens_overrides expected;
 	graphics::lens_aperture& ap = expected.aperture.emplace();
 	ap.blades = 9;
-	float value = 0.125f;
-	for (const auto& field : graphics::Lens_aperture_mission_fields) {
-		field.ref(ap) = value;
-		value += 0.03125f;
+	// All values are different, and in the range of each field. They have three decimals, because the file has six.
+	int thousandths = 125;
+	const auto next_value = [&thousandths] { return i2fl(thousandths += 5) / 1000.0f; };
+	for (const auto& field : Lens_aperture_mission_fields) {
+		field.ref(ap) = next_value();
 	}
 	graphics::lens_anamorphic& an = expected.anamorphic.emplace();
-	for (const auto& field : graphics::Lens_anamorphic_mission_fields) {
-		field.ref(an) = value;
-		value += 0.03125f;
+	for (const auto& field : Lens_anamorphic_mission_fields) {
+		field.ref(an) = next_value();
 	}
 	an.streak.tint[0] = 0.25f;
 	an.streak.tint[1] = 0.5f;
@@ -116,7 +116,7 @@ TEST_F(CameraLensSaveTest, EveryFieldSurvivesTheRoundTrip)
 	expected.starburst = false;
 	expected.starburst_scale = 1.5f;
 	expected.keep_sun_bitmap = true;
-	expected.max_ghosts = 11;
+	expected.max_ghosts = graphics::lens_settings().max_ghosts; // an override with the default value stays an override
 
 	The_mission.camera_lens_name = "tessar_50mm";
 	The_mission.camera_lens_overrides = expected;

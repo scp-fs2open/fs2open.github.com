@@ -189,35 +189,6 @@ bool project_source(const flare_source& src, const film_gate& gate, float efl, f
 
 } // namespace
 
-const std::array<lens_mission_field<lens_aperture>, 19> Lens_aperture_mission_fields = {{
-	{"+Rotation:", [](lens_aperture& ap) -> float& { return ap.rotation; }},
-	{"+Curvature:", [](lens_aperture& ap) -> float& { return ap.curvature; }},
-	{"+Softness:", [](lens_aperture& ap) -> float& { return ap.softness; }},
-	{"+Grating Strength:", [](lens_aperture& ap) -> float& { return ap.grating.strength; }},
-	{"+Grating Density:", [](lens_aperture& ap) -> float& { return ap.grating.density; }},
-	{"+Grating Length:", [](lens_aperture& ap) -> float& { return ap.grating.length; }},
-	{"+Grating Width:", [](lens_aperture& ap) -> float& { return ap.grating.width; }},
-	{"+Grating Softness:", [](lens_aperture& ap) -> float& { return ap.grating.softness; }},
-	{"+Scratches Strength:", [](lens_aperture& ap) -> float& { return ap.scratches.strength; }},
-	{"+Scratches Density:", [](lens_aperture& ap) -> float& { return ap.scratches.density; }},
-	{"+Scratches Length:", [](lens_aperture& ap) -> float& { return ap.scratches.length; }},
-	{"+Scratches Width:", [](lens_aperture& ap) -> float& { return ap.scratches.width; }},
-	{"+Scratches Rotation:", [](lens_aperture& ap) -> float& { return ap.scratches.rotation; }},
-	{"+Scratches Rotation Variation:", [](lens_aperture& ap) -> float& { return ap.scratches.rotation_variation; }},
-	{"+Scratches Softness:", [](lens_aperture& ap) -> float& { return ap.scratches.softness; }},
-	{"+Dust Strength:", [](lens_aperture& ap) -> float& { return ap.dust.strength; }},
-	{"+Dust Density:", [](lens_aperture& ap) -> float& { return ap.dust.density; }},
-	{"+Dust Radius:", [](lens_aperture& ap) -> float& { return ap.dust.radius; }},
-	{"+Dust Softness:", [](lens_aperture& ap) -> float& { return ap.dust.softness; }},
-}};
-
-const std::array<lens_mission_field<lens_anamorphic>, 4> Lens_anamorphic_mission_fields = {{
-	{"+Squeeze:", [](lens_anamorphic& an) -> float& { return an.squeeze; }},
-	{"+Streak Strength:", [](lens_anamorphic& an) -> float& { return an.streak.strength; }},
-	{"+Streak Length:", [](lens_anamorphic& an) -> float& { return an.streak.length; }},
-	{"+Streak Thickness:", [](lens_anamorphic& an) -> float& { return an.streak.thickness; }},
-}};
-
 lens_overrides& lens_flare_overrides() { return Overrides; }
 
 lens_strength_factors& lens_flare_strength_factors() { return Strength_factors; }

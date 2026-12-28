@@ -587,7 +587,6 @@ void bg_bitmap_dlg::OnClose()
 	// Without a new selection, keep the name exactly as the mission file has it
 	if (m_camera_lens_index != m_initial_camera_lens_index && SCP_vector_inbounds(m_camera_lens_options, m_camera_lens_index)) {
 		The_mission.camera_lens_name = m_camera_lens_options[m_camera_lens_index].token;
-		m_initial_camera_lens_index = m_camera_lens_index;
 		graphics::lens_flare_switch_to(The_mission.camera_lens_name.c_str());
 	}
 	// close sun data

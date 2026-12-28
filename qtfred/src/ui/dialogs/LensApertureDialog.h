@@ -32,8 +32,9 @@ class LensApertureDialog : public QDialog {
 	};
 
 	void buildFields();
-	void showValue(int index, float value);
 	void updateUi();
+	// A reset button is enabled when the mission overrides its group
+	void updateResetButtons();
 	void applyField(int index);
 
 	std::unique_ptr<Ui::LensApertureDialog> ui;

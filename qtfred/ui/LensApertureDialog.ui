@@ -11,13 +11,13 @@
    </rect>
   </property>
   <property name="windowTitle">
-   <string>Camera Lens</string>
+   <string>Lens Settings</string>
   </property>
   <layout class="QVBoxLayout" name="rootLayout">
    <item>
     <widget class="QLabel" name="noLensWarningLabel">
      <property name="text">
-      <string>No camera lens is mounted (Camera Lens is &quot;Default&quot; with no $Default Lens: in the tables, or &quot;None&quot;), so these edits have nothing to visibly change. Pick a lens above first.</string>
+      <string>No camera lens is mounted (Camera Lens is &quot;Default&quot; with no $Default Lens: in the tables, or &quot;None&quot;), so these edits have nothing to visibly change. Select a lens in the Background Editor first.</string>
      </property>
      <property name="wordWrap">
       <bool>true</bool>
@@ -33,11 +33,6 @@
       <bool>true</bool>
      </property>
      <widget class="QWidget" name="scrollAreaContents">
-      <!-- Deliberately empty. Every control in this dialog is built at runtime
-           from the field table in LensApertureDialog.cpp: spelling the fields out
-           here as well would make the .ui a second list to keep in step with the
-           code that reads and writes them, which is exactly what that table
-           exists to prevent. -->
       <layout class="QVBoxLayout" name="scrollAreaLayout"/>
      </widget>
     </widget>
@@ -45,9 +40,32 @@
    <item>
     <layout class="QHBoxLayout" name="bottomButtonLayout">
      <item>
-      <widget class="QPushButton" name="resetButton">
+      <widget class="QPushButton" name="resetApertureButton">
+       <property name="toolTip">
+        <string>Remove the iris, grating, scratches and dust of this mission, and use those of the lens. Not available if the mission does not change them.</string>
+       </property>
        <property name="text">
-        <string>Reset to Lens Default</string>
+        <string>Reset Iris</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="resetAnamorphicButton">
+       <property name="toolTip">
+        <string>Remove the anamorphic values of this mission, and use those of the lens. Not available if the mission does not change them.</string>
+       </property>
+       <property name="text">
+        <string>Reset Anamorphic</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="resetStrengthButton">
+       <property name="toolTip">
+        <string>Remove the strength values of this mission, and use those of the lens. Not available if the mission does not change them.</string>
+       </property>
+       <property name="text">
+        <string>Reset Strength</string>
        </property>
       </widget>
      </item>
