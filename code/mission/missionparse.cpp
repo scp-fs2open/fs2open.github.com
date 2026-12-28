@@ -8120,8 +8120,8 @@ p_object *mission_parse_get_arrival_ship(ushort net_signature)
 		}
 	}
 
-	// a support ship on its way is never on that list; an invalid Lua handle sends 0
-	if (net_signature != 0 && Arriving_support_ship != nullptr && Arriving_support_ship->net_signature == net_signature)
+	// a support ship on its way is never on that list
+	if (Arriving_support_ship != nullptr && Arriving_support_ship->net_signature == net_signature)
 		return Arriving_support_ship;
 
 	return NULL;

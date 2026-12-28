@@ -24238,9 +24238,9 @@ void multi_sexp_set_support_ship()
 
 	auto& support = The_mission.support_ships;
 	support.arrival_location = static_cast<ArrivalLocation>(arrival_location);
-	support.arrival_anchor = anchor_t(ship_registry_get_index(arrival_anchor.c_str()));
+	support.arrival_anchor = anchor_t(ship_registry_get_index(arrival_anchor));
 	support.departure_location = static_cast<DepartureLocation>(departure_location);
-	support.departure_anchor = anchor_t(ship_registry_get_index(departure_anchor.c_str()));
+	support.departure_anchor = anchor_t(ship_registry_get_index(departure_anchor));
 	support.ship_class = ship_class;
 	support.max_support_ships = max_ships;
 	support.max_concurrent_ships = max_concurrent;
