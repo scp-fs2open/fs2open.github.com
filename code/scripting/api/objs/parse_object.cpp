@@ -43,7 +43,8 @@ void parse_object_h::deserialize(lua_State* /*L*/, const scripting::ade_table_en
 ADE_OBJ(l_ParseObject, parse_object_h, "parse_object", "Handle to a parsed ship");
 
 ADE_VIRTVAR(Name, l_ParseObject, "string",
-            "The name of the parsed ship. If possible, don't set the name but set the display name instead.", "string",
+            "The name of the parsed ship. If possible, don't set the name but set the display name instead.  "
+            "Beware of setting the name to the name of an existing ship!", "string",
             "The name or empty string on error")
 {
 	parse_object_h* poh = nullptr;
