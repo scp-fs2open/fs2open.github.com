@@ -112,7 +112,7 @@ bool Fred_mission_save::bypass_comment(const char* comment, const char* end)
 	char* ch = strstr(raw_ptr, comment);
 	if (ch != nullptr) {
 		if (end != nullptr) {
-			char* ep = strstr(raw_ptr, end);
+			char* ep = stristr(raw_ptr, end);
 			if (ep != nullptr && ep < ch)
 				return false;
 		}
