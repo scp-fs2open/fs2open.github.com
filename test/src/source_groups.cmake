@@ -83,6 +83,7 @@ add_file_folder("mission"
 )
 
 add_file_folder("missioneditor"
+    missioneditor/test_common.cpp
     missioneditor/test_mission_identity.cpp
     missioneditor/test_object_bounds.cpp
 )
