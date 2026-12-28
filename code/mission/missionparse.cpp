@@ -2432,6 +2432,7 @@ int parse_create_object(p_object *pobjp, bool standalone_ship)
 
 void parse_bring_in_docked_wing(p_object *p_objp, int wingnum, int shipnum);
 void parse_copy_wing_ai_to_ship(wing *wingp, ai_info *aip);
+static void mission_hold_class_replacement_textures(int ship_class);
 
 /**
  * Given a stuffed p_object struct, create an object and fill in the necessary fields.
@@ -2463,6 +2464,9 @@ int parse_create_object_sub(p_object *p_objp, bool standalone_ship)
 
 	shipp = &Ships[shipnum];
 	sip = &Ship_info[shipp->ship_info_index];
+
+	// covers ships present at the start, support ships and changed classes; late arrivals were held when they were parsed
+	mission_hold_class_replacement_textures(p_objp->ship_class);
 
 	// Goober5000 - make the parse object aware of what it was created as
 	p_objp->created_object = &Objects[objnum];
@@ -2594,8 +2598,13 @@ int parse_create_object_sub(p_object *p_objp, bool standalone_ship)
 	// reset texture animations
 	shipp->base_texture_anim_timestamp = _timestamp();
 
-	// handle the replacement textures
-	shipp->apply_replacement_textures(p_objp->replacement_textures);
+	// handle the replacement textures: the class's list from Ship_info, then the ship's own entries, which a later
+	// class change reapplies (the editors keep a ship's entries in Fred_texture_replacements instead, which their
+	// dialogs edit)
+	if (!Fred_running) {
+		shipp->replacement_textures = p_objp->replacement_textures;
+	}
+	ship_apply_replacement_textures(shipp, shipp->ship_info_index);
 
 	// Copy across the alt classes (if any) for FRED
 	if (Fred_running) {
@@ -3345,7 +3354,8 @@ int parse_object(mission *pm, int  /*flag*/, p_object *p_objp)
 	p_objp->ship_max_hull_strength = sip->max_hull_strength;
 	Assert(p_objp->ship_max_hull_strength > 0.0f);	// Goober5000: div-0 check (not shield because we might not have one)
 	p_objp->max_shield_recharge = sip->max_shield_recharge;
-	p_objp->replacement_textures = sip->replacement_textures;	// initialize our set with the ship class set, which may be empty
+	// replacement_textures holds only the mission's own entries; the class's list is applied from Ship_info when the
+	// ship is made, so a class swap before arrival uses the new class's list
 
 	// Karajorma - See if there are any alternate classes specified for this ship. 
 	// The alt class can either be a variable or a ship class name
@@ -3920,38 +3930,7 @@ int parse_object(mission *pm, int  /*flag*/, p_object *p_objp)
 	// texture replacement - Goober5000
 	if (optional_string("$Texture Replace:") || optional_string("$Duplicate Model Texture Replace:"))
 	{
-		texture_replace tr;
-		char *p;
-
-		tr.from_table = false;
-
-		while (optional_string("+old:"))
-		{
-			strcpy_s(tr.ship_name, p_objp->name);
-			tr.new_texture_id = -1;
-
-			stuff_string(tr.old_texture, F_NAME, MAX_FILENAME_LEN);
-			required_string("+new:");
-			stuff_string(tr.new_texture, F_NAME, MAX_FILENAME_LEN);
-
-			// get rid of extensions
-			p = strchr(tr.old_texture, '.');
-			if (p)
-			{
-				mprintf(("Extraneous extension found on replacement texture %s!\n", tr.old_texture));
-				*p = 0;
-			}
-			p = strchr(tr.new_texture, '.');
-			if (p)
-			{
-				mprintf(("Extraneous extension found on replacement texture %s!\n", tr.new_texture));
-				*p = 0;
-			}
-
-			// add it if we aren't over the limit
-			if (!add_replacement_texture(p_objp->replacement_textures, tr))
-				mprintf(("Too many replacement textures specified for ship '%s'!\n", p_objp->name));
-		}
+		parse_texture_replacements(p_objp->replacement_textures, p_objp->name, false);
 	}
 
 	// for multiplayer, assign a network signature to this parse object.  Doing this here will
@@ -3978,6 +3957,7 @@ void mission_parse_handle_late_arrivals(p_object *p_objp)
 
 	// we need the model to process the texture set, so go ahead and load it now
 	sip->model_num = model_load(sip->pof_file, sip);
+	mission_hold_class_replacement_textures(p_objp->ship_class);
 }
 
 // Goober5000 - I split this because 1) it's clearer; and 2) initially multiple docked ships would have been
@@ -5314,6 +5294,10 @@ void parse_prop(mission* /*pm*/)
 		}
 	}
 
+	if (optional_string("$Texture Replace:")) {
+		parse_texture_replacements(p.replacement_textures, p.name, false);
+	}
+
 	// if idx is still -1 then we have an empty props.tbl so we parse
 	// everything here and just discard it. A warning has already been generated above.
 	if (idx < 0) {
@@ -5490,6 +5474,11 @@ void post_process_mission_props()
 			auto createdProp = prop_id_lookup(obj.instance);
 			if (createdProp != nullptr) {
 				createdProp->fred_layer = propp.fred_layer;
+
+				if (!propp.replacement_textures.empty()) {
+					createdProp->replacement_textures = propp.replacement_textures;
+					prop_apply_replacement_textures(createdProp);
+				}
 			}
 		}
 	}
@@ -5516,26 +5505,42 @@ bool add_replacement_texture(SCP_vector<texture_replace> &replacements, const te
 	return true;
 }
 
-// Loads the bitmaps for a parse object's replacement textures.  The parse object holds a reference to each one for the
-// lifetime of the mission, so that every ship created from it (e.g. each wave of a wing) can share them.
+// the ship classes whose replacement textures the mission holds, and those textures
+static SCP_unordered_set<int> Held_texture_classes;
+static SCP_vector<int> Held_class_textures;
+
+// Loads the bitmaps for the replacement textures of a ship class whose model is loaded.  The mission holds a reference to
+// each one, so that they stay loaded between ships that use them (e.g. the waves of a wing).
+static void mission_hold_class_replacement_textures(int ship_class)
+{
+	const auto &si = Ship_info[ship_class];
+	if (si.replacement_textures.empty() || si.model_num < 0 || !Held_texture_classes.insert(ship_class).second)
+		return;
+
+	const auto pm = model_get(si.model_num);
+	for (const auto &tr : si.replacement_textures)
+	{
+		const bool used = std::any_of(pm->maps, pm->maps + pm->n_textures,
+			[&tr](const texture_map &map) { return map.FindOriginalTexture(tr.old_texture) >= 0; });
+		if (!used)
+			continue;
+
+		const int texture = model_load_replacement_texture(tr.new_texture);
+		if (texture >= 0)
+			Held_class_textures.push_back(texture);
+	}
+}
+
+// Loads the bitmaps for a parse object's own replacement textures, and holds a reference to each one until the mission
+// closes.
 static void mission_load_replacement_textures(p_object &p_obj)
 {
 	for (auto &tr : p_obj.replacement_textures)
 	{
-		if (!stricmp(tr.new_texture, "invisible"))
-		{
-			// invisible is a special case
-			tr.new_texture_id = REPLACE_WITH_INVISIBLE;
-		}
-		else
-		{
-			// try to load texture or anim as normal
-			tr.new_texture_id = bm_load_either(tr.new_texture);
-		}
+		tr.new_texture_id = model_load_replacement_texture(tr.new_texture);
 
-		// not found?
 		if (tr.new_texture_id == -1)
-			mprintf(("Could not load replacement texture %s for ship %s\n", tr.new_texture, p_obj.name));
+			model_log_missing_replacement_texture(tr, Ship_info[p_obj.ship_class].name, p_obj.name);
 	}
 }
 
@@ -5617,7 +5622,7 @@ void post_process_ships_wings()
 					p_obj.flags.set(Mission::Parse_Object_Flags::SF_From_player_wing);
 		}
 
-		// also load any replacement textures (do this outside the parse loop because we may have ship class replacements too)
+		// also load any replacement textures
 		mission_load_replacement_textures(p_obj);
 
 		// account for FRED
@@ -7423,14 +7428,21 @@ void support_ship_info::reset()
 	}
 }
 
-// Releases the references to the replacement textures of every parse object (see mission_load_replacement_textures());
-// ships created from those objects hold their own.
+// Releases the references to the replacement textures of every parse object and class (see
+// mission_hold_class_replacement_textures()); ships created from those objects hold their own.
 static void mission_release_replacement_textures()
 {
 	for (auto &p_obj : Parse_objects)
 		mission_release_replacement_textures(p_obj);
 
 	mission_release_replacement_textures(Support_ship_pobj);
+
+	for (int texture : Held_class_textures)
+		bm_release_ref(texture);
+	Held_class_textures.clear();
+	Held_texture_classes.clear();
+
+	model_clear_missing_replacement_textures();
 }
 
 void mission_parse_level_close()
@@ -9335,7 +9347,7 @@ void mission_bring_in_support_ship( object *requester_objp )
 	// object since I'm no longer working with a mission file.  These exceptions will be noted with
 	// comments
 
-	// the previous support ship's parse object may still hold replacement texture references
+	// a guard: the assignment would drop any texture references this still held, though nothing adds any today
 	mission_release_replacement_textures(Support_ship_pobj);
 
 	Support_ship_pobj = p_object();		// get a fresh p_object with default fields
@@ -9352,8 +9364,6 @@ void mission_bring_in_support_ship( object *requester_objp )
 	pobj->ship_max_hull_strength = sip->max_hull_strength;
 	Assert(pobj->ship_max_hull_strength > 0.0f);	// Goober5000: div-0 check (not shield because we might not have one)
 	pobj->max_shield_recharge = sip->max_shield_recharge;
-	pobj->replacement_textures = sip->replacement_textures;	// initialize our set with the ship class set, which may be empty
-	mission_load_replacement_textures(*pobj);
 	pobj->score = sip->score;
 
 	// get average position of all ships
@@ -9739,6 +9749,33 @@ void remove_texture_replacements(const char* ship_name)
 		Fred_texture_replacements.end());
 }
 
+void parse_texture_replacements(SCP_vector<texture_replace>& replacements, const char* owner_name, bool from_table)
+{
+	texture_replace tr;
+	tr.from_table = from_table;
+
+	while (optional_string("+old:")) {
+		strcpy_s(tr.ship_name, owner_name);
+		tr.new_texture_id = -1;
+
+		stuff_string(tr.old_texture, F_NAME, MAX_FILENAME_LEN);
+		required_string("+new:");
+		stuff_string(tr.new_texture, F_NAME, MAX_FILENAME_LEN);
+
+		for (char* texture : {tr.old_texture, tr.new_texture}) {
+			char* p = strchr(texture, '.');
+			if (p != nullptr) {
+				mprintf(("Extraneous extension found on replacement texture %s!\n", texture));
+				*p = 0;
+			}
+		}
+
+		if (!add_replacement_texture(replacements, tr)) {
+			mprintf(("Too many replacement textures specified for '%s'!\n", owner_name));
+		}
+	}
+}
+
 bool check_for_23_3_data()
 {
 	auto e_list = ai_lua_get_general_orders(true);
@@ -9899,6 +9936,12 @@ bool check_for_26_3_data()
 				return true;
 		}
 	}
+
+	// a prop's texture replacements ($Texture Replace:) can't be represented in an older mission file
+	if (std::any_of(Props.begin(), Props.end(), [](const std::optional<prop>& p) {
+		return p.has_value() && !p->replacement_textures.empty();
+	}))
+		return true;
 
 	// an older engine stops at the $Editor Layers: and $Hidden Editor Layers: lines
 	return mission_needs_layer_lists();
