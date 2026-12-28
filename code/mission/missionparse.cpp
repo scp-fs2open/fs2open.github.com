@@ -2433,6 +2433,7 @@ int parse_create_object(p_object *pobjp, bool standalone_ship)
 void parse_bring_in_docked_wing(p_object *p_objp, int wingnum, int shipnum);
 void parse_copy_wing_ai_to_ship(wing *wingp, ai_info *aip);
 static void mission_hold_class_replacement_textures(int ship_class);
+static void mission_hold_prop_replacement_textures(const parsed_prop &p_prop);
 
 /**
  * Given a stuffed p_object struct, create an object and fill in the necessary fields.
@@ -5569,6 +5570,7 @@ void post_process_mission_props()
 		if (pip.model_num >= 0) {
 			model_page_in_textures(pip.model_num);
 		}
+		mission_hold_prop_replacement_textures(p_prop);
 	}
 
 	if (multi_cues_unused) {
@@ -5655,7 +5657,7 @@ bool add_replacement_texture(SCP_vector<texture_replace> &replacements, const te
 	return true;
 }
 
-// the ship classes whose replacement textures the mission holds, and those textures
+// the ship classes whose replacement textures the mission holds, and those textures (and the ones of waiting props)
 static SCP_unordered_set<int> Held_texture_classes;
 static SCP_vector<int> Held_class_textures;
 
@@ -5678,6 +5680,25 @@ static void mission_hold_class_replacement_textures(int ship_class)
 		const int texture = model_load_replacement_texture(tr.new_texture);
 		if (texture >= 0)
 			Held_class_textures.push_back(texture);
+	}
+}
+
+// Loads the bitmaps for the replacement textures of a prop that waits for its spawn cue, so that the game doesn't
+// stutter when it spawns.  The mission holds a reference to each one.
+static void mission_hold_prop_replacement_textures(const parsed_prop &p_prop)
+{
+	const auto &pip = Prop_info[p_prop.prop_info_index];
+	for (const auto *replacements : {&pip.replacement_textures, &p_prop.replacement_textures})
+	{
+		for (const auto &tr : *replacements)
+		{
+			const int texture = model_load_replacement_texture(tr.new_texture);
+			if (texture >= 0)
+			{
+				bm_page_in_texture(texture);
+				Held_class_textures.push_back(texture);
+			}
+		}
 	}
 }
 

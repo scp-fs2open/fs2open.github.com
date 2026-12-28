@@ -1050,7 +1050,7 @@ void props_level_init()
 	Prop_registry_names_moved = false;
 }
 
-// called while a level is paging in, after the mission's props are made
+// called while a level is paging in, for the props that are there from the start
 void props_page_in()
 {
 	for (const auto& propp : Props) {

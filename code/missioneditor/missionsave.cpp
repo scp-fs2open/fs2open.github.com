@@ -52,6 +52,8 @@
 
 #include <freespace.h>
 
+#include <algorithm>
+
 #define FRED_ENSURE_PROPERTY_VERSION(property, comments, formatstr, ...) \
 	do {                                                                 \
 		if (optional_string_fred(property))                              \
@@ -5530,6 +5532,10 @@ int Fred_mission_save::save_props()
 
 		SCP_string sexp_out;
 		convert_sexp_to_string(sexp_out, cue, SEXP_SAVE_MODE);
+		// bypass_comment() deletes one line, so a cue that gets a version tag has to fit on one
+		if (save_config.save_format == MissionFormat::COMPATIBILITY_MODE) {
+			std::replace(sexp_out.begin(), sexp_out.end(), '\n', ' ');
+		}
 		fout_version(" %s", sexp_out.c_str());
 	};
 
@@ -5649,7 +5655,13 @@ int Fred_mission_save::save_props()
 	}
 
 	// lines of props not written above (deleted, or skipped by this format) are left here
-	for (const char* comment : {";;FSO 26.3.0;; $Texture Replace:", ";;FSO 26.3.0;; +old:", ";;FSO 26.3.0;; +new:"}) {
+	for (const char* comment : {";;FSO 26.3.0;; +Spawn Cue:",
+			 ";;FSO 26.3.0;; +Spawn Delay:",
+			 ";;FSO 26.3.0;; +Despawn Cue:",
+			 ";;FSO 26.3.0;; +Despawn Delay:",
+			 ";;FSO 26.3.0;; $Texture Replace:",
+			 ";;FSO 26.3.0;; +old:",
+			 ";;FSO 26.3.0;; +new:"}) {
 		bypass_all_comments(comment, "#Events");
 	}
 
