@@ -61,6 +61,7 @@
 #include "species_defs/species_defs.h"
 #include "sound/audiostr.h"
 #include "mission/missiongrid.h"
+#include "weapon/weapon.h"
 #include "calcrelativecoordsdlg.h"
 #include "reorderdlg.h"
 #include "musicplayerdlg.h"
@@ -3896,6 +3897,12 @@ char *error_check_initial_orders(ai_goal *goals, int ship, int wing)
 		}
 
 		switch (goals[i].ai_mode) {
+			case AI_GOAL_DESTROY_TURRET_TYPE:
+			case AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP:
+				if (!Weapon_info.in_bounds(goals[i].int_data))
+					return "Unknown weapon type";
+				break;
+
 			case AI_GOAL_GUARD:
 			case AI_GOAL_GUARD_WING:
 				if (team != team2) {	//	MK, added support for TEAM_NEUTRAL.  Won't this work?

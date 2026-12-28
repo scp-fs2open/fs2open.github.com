@@ -1504,6 +1504,12 @@ int ErrorChecker::checkInitialOrders(ai_goal* goals, int ship, int wing) {
 		}
 
 		switch (goals[i].ai_mode) {
+		case AI_GOAL_DESTROY_TURRET_TYPE:
+		case AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP:
+			if (!Weapon_info.in_bounds(goals[i].int_data))
+				error("Initial orders error for %s \"%s\"\n\nUnknown weapon type", entity, source);
+			break;
+
 		case AI_GOAL_GUARD:
 		case AI_GOAL_GUARD_WING:
 			if (team != team2)
