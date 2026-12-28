@@ -4291,8 +4291,10 @@ void CFREDView::OnRevert()
 		return;
 
 	const CString path = FREDDoc_ptr->GetPathName();
-	FREDDoc_ptr->DeleteContents();
-	FREDDoc_ptr->OnOpenDocument(path);
+	FREDDoc_ptr->SetModifiedFlag(FALSE);
+	// if its file can't be read, the open mission stays, and it is the only copy left
+	if (!FREDDoc_ptr->open_mission(path, true) && !FREDDoc_ptr->GetPathName().IsEmpty())
+		FREDDoc_ptr->SetModifiedFlag();
 }
 
 void CFREDView::OnUpdateRevert(CCmdUI* pCmdUI) 

@@ -754,10 +754,28 @@ static SCP_string offer_autosave(const char* pathname)
 
 BOOL CFREDDoc::OnOpenDocument(LPCTSTR pathname)
 {
+	const bool opened = open_mission(pathname, true);
+	// reopening the Background Editor sets the flag, and MFC starts a blank mission if a failed open leaves it set
+	if (!opened)
+		SetModifiedFlag(FALSE);
+	return opened;
+}
+
+bool CFREDDoc::open_mission(LPCTSTR pathname, bool keep_current)
+{
 	auto reopen_editors = util::finally([this]() { reopen_closed_editors(); });
 
 	// don't process any objects if the window focus is lost and reacquired
 	clean_up_selections();
+
+	const SCP_string recovered_path = offer_autosave(pathname);
+	SCP_string created;
+	if (recovered_path.empty() && keep_current && !read_mission_identity(pathname, created)) {
+		SCP_string msg;
+		sprintf(msg, "Unable to load the file \"%s\".", pathname);
+		Fred_view_wnd->MessageBox(msg.c_str());
+		return false;
+	}
 
 	auto sep_ch = strrchr(pathname, '\\');
 	auto filename = (sep_ch != nullptr) ? (sep_ch + 1) : pathname;
@@ -772,13 +790,12 @@ BOOL CFREDDoc::OnOpenDocument(LPCTSTR pathname)
 	strncpy(Mission_filename, filename, len);
 	Mission_filename[len] = 0;
 
-	const SCP_string recovered_path = offer_autosave(pathname);
 	if (!recovered_path.empty())
 		pathname = recovered_path.c_str();
 
 	// now we can actually load either the original path or the backup path
 	if (!load_mission(pathname))
-		return FALSE;
+		return false;
 
 	Fred_view_wnd->global_error_check();
 	start_undo_history();
@@ -787,7 +804,7 @@ BOOL CFREDDoc::OnOpenDocument(LPCTSTR pathname)
 	if (!recovered_path.empty())
 		SetModifiedFlag();
 
-	return TRUE;
+	return true;
 }
 
 // For tokenizing

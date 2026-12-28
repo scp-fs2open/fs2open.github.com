@@ -411,6 +411,20 @@ void FredView::loadMissionFile(const QString& pathName, int flags) {
 			_recoveredFromPath = pathName;
 		auto clearRecovered = ::util::finally([this] { _recoveredFromPath.clear(); });
 
+		// loadMission() clears the open mission before it reads the file
+		SCP_string created;
+		if (!read_mission_identity(pathToLoad.c_str(), created)) {
+			// Revert cleared the mark, but the open mission is the only copy left
+			if (pathName == saveName) {
+				_missionModified = true;
+			}
+			restartAutosaveTimer();
+			QApplication::restoreOverrideCursor();
+			statusBar()->clearMessage();
+			QMessageBox::critical(this, tr("Load Error"), tr("Unable to load the file \"%1\".").arg(pathName));
+			return;
+		}
+
 		fred->loadMission(pathToLoad, flags);
 
 		QApplication::restoreOverrideCursor();
