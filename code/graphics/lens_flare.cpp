@@ -70,7 +70,6 @@ UI_TIMESTAMP Sun_visibility_stamp;
 // The default can be named before the lens is defined, so it stays a name until all tables are read
 SCP_string Default_lens_name;
 int Default_lens = -1;
-int Mission_lens = -1;
 std::optional<int> Lab_lens;
 
 // The draws point into Frame_data
@@ -287,7 +286,6 @@ void lens_flare_init()
 			Warning(LOCATION, "$Default Lens: names '%s', which no lens table defines.", Default_lens_name.c_str());
 		}
 	}
-	Mission_lens = Default_lens;
 
 	mprintf(("Lens flares: %d lens system(s) loaded, default lens '%s'\n", sz2i(Lens_systems.size()),
 		lens_flare_default_name()));
@@ -328,39 +326,10 @@ const char* lens_flare_default_name()
 	return SCP_vector_inbounds(Lens_systems, Default_lens) ? Lens_systems[Default_lens].name.c_str() : "";
 }
 
-bool lens_flare_switch_to(const char* lens_name, bool warn)
-{
-	if (lens_name == nullptr || *lens_name == '\0' || !stricmp(lens_name, LENS_NAME_DEFAULT)) {
-		Mission_lens = Default_lens;
-		return true;
-	}
-	if (!stricmp(lens_name, LENS_NAME_NONE)) {
-		Mission_lens = -1;
-		return true;
-	}
-
-	Mission_lens = lens_flare_lookup(lens_name);
-	if (Mission_lens >= 0) {
-		return true;
-	}
-
-	Mission_lens = Default_lens;
-	if (warn) {
-		Warning(LOCATION, "No lens system named '%s' is defined in lens_flares.tbl; using the default lens.",
-			lens_name);
-	}
-	return false;
-}
-
 int lens_flare_active_lens()
 {
-	int lens_idx = Lab_lens.value_or(Mission_lens);
+	int lens_idx = Lab_lens.value_or(Default_lens);
 	return SCP_vector_inbounds(Lens_systems, lens_idx) ? lens_idx : -1;
-}
-
-const char* lens_flare_mission_lens_name()
-{
-	return SCP_vector_inbounds(Lens_systems, Mission_lens) ? Lens_systems[Mission_lens].name.c_str() : "";
 }
 
 void lens_flare_set_lab_lens(int lens_idx)
@@ -433,7 +402,6 @@ void lens_flare_prime_textures()
 
 void lens_flare_reset_for_level()
 {
-	Mission_lens = Default_lens;
 	lens_flare_clear_lab_lens();
 	Overrides.clear();
 	Tuning = lens_flare_tuning();

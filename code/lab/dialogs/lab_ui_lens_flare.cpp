@@ -99,20 +99,20 @@ void LabUi::build_lens_flare_options()
 	Separator();
 	const auto lab_lens = graphics::lens_flare_get_lab_lens();
 
-	const char* mission_lens_name = graphics::lens_flare_mission_lens_name();
-	SCP_string mission_label = "Mission default (";
-	mission_label += (*mission_lens_name != '\0') ? mission_lens_name : "none";
-	mission_label += ")";
+	const char* default_lens_name = graphics::lens_flare_default_name();
+	SCP_string default_label = "Default (";
+	default_label += (*default_lens_name != '\0') ? default_lens_name : "none";
+	default_label += ")";
 
 	const auto* active_system = graphics::lens_flare_get_system(active_lens);
-	const char* preview = mission_label.c_str();
+	const char* preview = default_label.c_str();
 	if (lab_lens) {
 		preview = (active_system != nullptr) ? active_system->name.c_str() : "None";
 	}
 
 	with_Combo("Camera lens", preview)
 	{
-		if (Selectable(mission_label.c_str(), !lab_lens)) {
+		if (Selectable(default_label.c_str(), !lab_lens)) {
 			graphics::lens_flare_clear_lab_lens();
 		}
 		if (Selectable("None", lab_lens && *lab_lens < 0)) {

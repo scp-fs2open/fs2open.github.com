@@ -286,31 +286,16 @@ lens_flare_tuning& lens_flare_get_tuning();
 // There is one lens for all light sources. It comes from "$Default Lens:", and the lab can
 // change it.
 
-// The names that are used instead of a lens name
-#define LENS_NAME_NONE    "<none>"
-#define LENS_NAME_DEFAULT "<default>"
-
-// Mount a lens:
-//
-//   "" or nullptr   the table default
-//   <default>       the table default
-//   <none>          no lens, also when the table has a default
-//   a lens name     that lens
-//
-// An unknown name gives the table default. Then the function returns false, and it shows a
-// warning if `warn` is true.
-bool lens_flare_switch_to(const char* lens_name, bool warn = true);
+// The name for "no lens" in the tables
+#define LENS_NAME_NONE "<none>"
 
 // The lens that "$Default Lens:" names, or "" without a default.
 const char* lens_flare_default_name();
 
-// The lens in use (a lab lens has priority over the lens of the mission), -1 = none.
+// The lens in use (a lab lens has priority over the default lens), -1 = none.
 int lens_flare_active_lens();
 
-// Name of the lens of the mission. This ignores a lab lens.
-const char* lens_flare_mission_lens_name();
-
-// Lab override of the camera lens. Unset = the lens of the mission, -1 = no lens.
+// Lab override of the camera lens. Unset = the default lens, -1 = no lens.
 void lens_flare_set_lab_lens(int lens_idx);
 void lens_flare_clear_lab_lens();
 std::optional<int> lens_flare_get_lab_lens();
