@@ -640,7 +640,7 @@ void send_prop_remove_packet(ushort signature, net_player* pl = nullptr);
 void send_prop_exited_packet(int parsed_index, net_player* pl);
 
 /**
- * @brief Sends one player every prop change since the mission loaded.
+ * @brief Sends a joining player the current state of the mission props and the props prop-create made.
  * @note Call it when the server starts including an in-game joiner in its broadcasts, so no change is missed. This
  * relies on broadcasts skipping a joiner until INGAME_JOIN_FLAG_SENDING_SHIPS is set; a change sent before the
  * snapshot would reach the joiner in the wrong order.
