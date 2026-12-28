@@ -1800,34 +1800,7 @@ commit_pressed_status commit_pressed(bool API_Access)
 {
 	int player_ship_info_index;
 	
-	if ( Wss_num_wings > 0 ) {
-		if(!(Game_mode & GM_MULTIPLAYER)){
-			commit_pressed_status rc;
-			rc = create_wings();
-			if (rc != commit_pressed_status::SUCCESS) {
-				if (!API_Access) {
-					gamesnd_play_iface(InterfaceSounds::GENERAL_FAIL);
-				}
-				return rc;
-			}
-		}
-	}
-	else if(Player_obj != NULL)
-	{
-		if ( Selected_ss_class == -1 ) {
-			player_ship_info_index = Team_data[Common_team].default_ship;
-
-		} else {
-			Assert(Selected_ss_class >= 0 );
-			player_ship_info_index = Selected_ss_class;
-		}
-
-		update_player_ship( player_ship_info_index );
-		if ( wl_update_ship_weapons(Ships[Player_obj->instance].objnum, &Wss_slots[0]) == -1 ) {
-			popup(PF_USE_AFFIRMATIVE_ICON, 1, POPUP_OK, XSTR("Player ship has no weapons", 461));
-			return commit_pressed_status::PLAYER_NO_WEAPONS;
-		}
-	}
+	// these can refuse the commit, so they come before create_wings(), which changes the ships and the mission's data
 
 	// Goober5000 - mjn.mixael's required weapon feature
 	int num_required_weapons = 0;
@@ -1884,6 +1857,35 @@ commit_pressed_status commit_pressed(bool API_Access)
 				1642),
 			weapon_list.c_str());
 		return commit_pressed_status::BANK_GAP_ERROR;
+	}
+
+	if ( Wss_num_wings > 0 ) {
+		if(!(Game_mode & GM_MULTIPLAYER)){
+			commit_pressed_status rc;
+			rc = create_wings();
+			if (rc != commit_pressed_status::SUCCESS) {
+				if (!API_Access) {
+					gamesnd_play_iface(InterfaceSounds::GENERAL_FAIL);
+				}
+				return rc;
+			}
+		}
+	}
+	else if(Player_obj != NULL)
+	{
+		if ( Selected_ss_class == -1 ) {
+			player_ship_info_index = Team_data[Common_team].default_ship;
+
+		} else {
+			Assert(Selected_ss_class >= 0 );
+			player_ship_info_index = Selected_ss_class;
+		}
+
+		update_player_ship( player_ship_info_index );
+		if ( wl_update_ship_weapons(Ships[Player_obj->instance].objnum, &Wss_slots[0]) == -1 ) {
+			popup(PF_USE_AFFIRMATIVE_ICON, 1, POPUP_OK, XSTR("Player ship has no weapons", 461));
+			return commit_pressed_status::PLAYER_NO_WEAPONS;
+		}
 	}
 
 	// Check to ensure that the hotkeys are still pointing to valid objects.  It is possible
