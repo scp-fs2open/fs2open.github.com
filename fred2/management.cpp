@@ -465,7 +465,7 @@ bool fred_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps)
 	timer_start_frame();
 
 	mission_campaign_clear();
-	create_new_mission();
+	reset_mission();	// MFC opens the first document right after this and starts its undo history
 
 	gr_reset_clip();
 	g3_start_frame(0);
@@ -603,7 +603,12 @@ int create_ship(matrix *orient, vec3d *pos, int ship_type)
 	sip = &Ship_info[shipp->ship_info_index];
 
 	if (query_ship_name_duplicate(Objects[obj].instance))
+	{
 		fix_ship_name(Objects[obj].instance);
+
+		// ship_create applied textures under the duplicate name, which can match another ship's own entries
+		ship_apply_replacement_textures(shipp, shipp->ship_info_index);
+	}
 
 	// default stuff according to species and IFF
 	shipp->team = Species_info[Ship_info[shipp->ship_info_index].species].default_iff;
@@ -661,7 +666,6 @@ int create_ship(matrix *orient, vec3d *pos, int ship_type)
 	}
 
 	Ai_info[shipp->ai_index].kamikaze_damage = (int) std::min(1000.0f, 200.0f + (temp_max_hull_strength / 4.0f));
-	shipp->load_and_apply_replacement_textures(sip->replacement_textures);
 	return obj;
 }
 
@@ -897,8 +901,8 @@ void create_new_mission()
 {
 	reset_mission();
 	*Mission_filename = 0;
-	FREDDoc_ptr->autosave("nothing");
-	Undo_count = 0;
+	FREDDoc_ptr->start_undo_history();
+	FREDDoc_ptr->SetModifiedFlag(FALSE);	// or MFC would start a second blank mission after a failed load
 }
 
 void reset_mission()
