@@ -76,8 +76,6 @@ prop* prop_registry_entry::propp() const
 
 SCP_vector<prop_registry_entry> Prop_registry;
 SCP_unordered_map<SCP_string, int, SCP_string_lcase_hash, SCP_string_lcase_equal_to> Prop_registry_map;
-// sexps cache the prop a name found, which a name moved by a rename or given back makes stale
-bool Prop_registry_names_moved = false;
 
 int prop_registry_get_index(const char* name)
 {
@@ -97,55 +95,6 @@ const prop_registry_entry* prop_registry_get(const char* name)
 	return nullptr;
 }
 
-int prop_registry_get_index_of(int propnum)
-{
-	Assertion(SCP_vector_inbounds(Props, propnum) && Props[propnum].has_value(),
-		"Invalid prop index %d passed to prop_registry_get_index_of!",
-		propnum);
-
-	int entry_index = prop_registry_get_index(Props[propnum]->prop_name);
-	if (entry_index >= 0 && Prop_registry[entry_index].status == PropStatus::PRESENT &&
-		Prop_registry[entry_index].propnum == propnum)
-		return entry_index;
-
-	// a script can rename another prop to this prop's name, which moves the name's key away from this prop's entry
-	for (int i = 0; i < static_cast<int>(Prop_registry.size()); ++i) {
-		if (Prop_registry[i].status == PropStatus::PRESENT && Prop_registry[i].propnum == propnum)
-			return i;
-	}
-
-	return -1;
-}
-
-// a released name goes back to a prop still called by it: present, else waiting, else (in game) one that has left
-static void prop_registry_return_name(const char* name, int leaving_index)
-{
-	int waiting_index = -1;
-	int exited_index = -1;
-	for (int i = 0; i < static_cast<int>(Prop_registry.size()); ++i) {
-		if (i == leaving_index || stricmp(Prop_registry[i].name, name) != 0)
-			continue;
-		if (Prop_registry[i].status == PropStatus::PRESENT) {
-			Prop_registry_map[Prop_registry[i].name] = i;
-			Prop_registry_names_moved = true;
-			return;
-		}
-		if (Prop_registry[i].status == PropStatus::NOT_YET_PRESENT && waiting_index < 0)
-			waiting_index = i;
-		else if (Prop_registry[i].status == PropStatus::EXITED && exited_index < 0)
-			exited_index = i;
-	}
-
-	if (waiting_index >= 0)
-		Prop_registry_map[Prop_registry[waiting_index].name] = waiting_index;
-	else if (!Fred_running && exited_index >= 0)
-		Prop_registry_map[Prop_registry[exited_index].name] = exited_index;
-	else
-		return;
-
-	Prop_registry_names_moved = true;
-}
-
 void prop_registry_rename(int entry_index, const char* new_name, bool erase_old_key)
 {
 	Assertion(SCP_vector_inbounds(Prop_registry, entry_index),
@@ -158,16 +107,9 @@ void prop_registry_rename(int entry_index, const char* new_name, bool erase_old_
 
 	if (erase_old_key) {
 		auto prop_it = Prop_registry_map.find(entry->name);
-		if (prop_it != Prop_registry_map.end() && prop_it->second == entry_index) {
+		if (prop_it != Prop_registry_map.end() && prop_it->second == entry_index)
 			Prop_registry_map.erase(prop_it);
-			prop_registry_return_name(entry->name, entry_index);
-			Prop_registry_names_moved = true;
-		}
 	}
-
-	auto taken_it = Prop_registry_map.find(new_name);
-	if (taken_it != Prop_registry_map.end() && taken_it->second != entry_index)
-		Prop_registry_names_moved = true;
 
 	strcpy_s(entry->name, new_name);
 	Prop_registry_map[entry->name] = entry_index;
@@ -564,6 +506,8 @@ int prop_create(const matrix* orient, const vec3d* pos, int prop_type, const cha
 	Assertion(propp != nullptr, "Could not create prop!");
 
 	propp->prop_info_index = prop_type;
+	propp->spawn_cue = Locked_sexp_true;
+	propp->despawn_cue = Locked_sexp_false;
 
 	// a name belongs to the prop that is present under it, or to the mission prop that is waiting to spawn under it
 	auto name_is_taken = [registry_index](const char* check_name) {
@@ -674,8 +618,8 @@ int prop_create(const matrix* orient, const vec3d* pos, int prop_type, const cha
 		}
 		// a name can be used again after its prop has left, and the entry then stops standing for the mission prop
 		Prop_registry[registry_index].pprop_num = -1;
-	} else if (prop_registry_get_index(propp->prop_name) != registry_index) {
-		// the name's key is another entry's (this name was taken, or an earlier prop of it left), so it comes back here
+	} else if (stricmp(Prop_registry[registry_index].name, propp->prop_name) != 0) {
+		// the mission gave its name to another prop as well, so this one got a generated name
 		prop_registry_rename(registry_index, propp->prop_name, true);
 	}
 	auto entry = &Prop_registry[registry_index];
@@ -750,8 +694,8 @@ void prop_cleanup(int propnum)
 		propnum);
 
 	// a prop cleaned up earlier has no entry left; a newer prop may have taken it over
-	int entry_index = prop_registry_get_index_of(propnum);
-	if (entry_index < 0)
+	int entry_index = prop_registry_get_index(Props[propnum]->prop_name);
+	if (entry_index < 0 || Prop_registry[entry_index].propnum != propnum)
 		return;
 
 	auto entry = &Prop_registry[entry_index];
@@ -759,16 +703,9 @@ void prop_cleanup(int propnum)
 	entry->objnum = -1;
 	entry->propnum = -1;
 
-	// a rename gave this name's key to another prop, so it is not this prop's to release
-	auto prop_it = Prop_registry_map.find(entry->name);
-	if (prop_it == Prop_registry_map.end() || prop_it->second != entry_index)
-		return;
-
 	// In FRED, clean up the registry so that stale references don't stick around.
 	if (Fred_running)
-		Prop_registry_map.erase(prop_it); // don't erase the vector entry to avoid clobbering other indexes
-
-	prop_registry_return_name(entry->name, entry_index);
+		Prop_registry_map.erase(entry->name); // don't erase the vector entry to avoid clobbering other indexes
 }
 
 void prop_delete(object* obj)
@@ -1047,7 +984,6 @@ void props_level_init()
 	// clear out prop registry
 	Prop_registry.clear();
 	Prop_registry_map.clear();
-	Prop_registry_names_moved = false;
 }
 
 // called while a level is paging in, for the props that are there from the start
@@ -1067,7 +1003,6 @@ void props_level_close()
 
 	Prop_registry.clear();
 	Prop_registry_map.clear();
-	Prop_registry_names_moved = false;
 }
 
 // handles prop-ship/debris/asteroid/weapon collisions

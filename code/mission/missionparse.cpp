@@ -5238,8 +5238,13 @@ void parse_wing(mission *pm)
 void parse_prop(mission* /*pm*/)
 {
 	parsed_prop p;
+	p.spawn_cue = Locked_sexp_true;
+	p.despawn_cue = Locked_sexp_false;
+
 	required_string("$Name:");
 	stuff_string(p.name, F_NAME, NAME_LENGTH);
+	if (std::any_of(Parse_props.begin(), Parse_props.end(), [&p](const parsed_prop& other) { return !stricmp(other.name, p.name); }))
+		error_display(0, NOX("Redundant prop name: %s\n"), p.name);
 
 	// Maybe do this by name instead?
 	required_string("$Class:");
@@ -5544,9 +5549,7 @@ void post_process_mission_props()
 
 		Prop_registry.push_back(entry);
 		p_prop.registry_index = static_cast<int>(Prop_registry.size() - 1);
-
-		// if a mission gives two props the same name, the first one keeps it
-		Prop_registry_map.emplace(p_prop.name, p_prop.registry_index);
+		Prop_registry_map[p_prop.name] = p_prop.registry_index;
 	}
 
 	// other players aren't told about prop spawns or despawns yet, so multiplayer makes every prop at load
@@ -7599,7 +7602,7 @@ void support_ship_info::reset()
 	}
 }
 
-// Releases the references to the replacement textures of every parse object and class (see
+// Releases the references to the replacement textures of every parse object, class and waiting prop (see
 // mission_hold_class_replacement_textures()); ships created from those objects hold their own.
 static void mission_release_replacement_textures()
 {

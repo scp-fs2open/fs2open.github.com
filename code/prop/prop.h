@@ -6,7 +6,6 @@
 #include "mission/mission_flags.h"
 #include "object/object.h"
 #include "object/objcollide.h"
-#include "parse/sexp.h"
 #include "prop/prop_flags.h"
 #include "ship/ship.h"
 
@@ -43,9 +42,9 @@ typedef struct prop {
 	// glow points
 	SCP_deque<bool> glow_point_bank_active;
 	flagset<Prop::Prop_Flags> flags;
-	int spawn_cue = Locked_sexp_true;
+	int spawn_cue = -1;
 	int spawn_delay = 0;
-	int despawn_cue = Locked_sexp_false;
+	int despawn_cue = -1;
 	int despawn_delay = 0;
 	TIMESTAMP despawn_timestamp;
 	SCP_vector<texture_replace> replacement_textures;
@@ -63,9 +62,9 @@ typedef struct parsed_prop {
 	vec3d position;
 	flagset<Mission::Parse_Object_Flags> flags;
 	SCP_string fred_layer = "Default";
-	int spawn_cue = Locked_sexp_true;
+	int spawn_cue = -1;
 	int spawn_delay = 0;
-	int despawn_cue = Locked_sexp_false;
+	int despawn_cue = -1;
 	int despawn_delay = 0;
 	TIMESTAMP spawn_timestamp;
 	int collision_group_id = 0;
@@ -132,11 +131,9 @@ extern SCP_vector<std::optional<prop>> Props;
 
 extern SCP_vector<prop_registry_entry> Prop_registry;
 extern SCP_unordered_map<SCP_string, int, SCP_string_lcase_hash, SCP_string_lcase_equal_to> Prop_registry_map;
-extern bool Prop_registry_names_moved;
 
 int prop_registry_get_index(const char* name);
 const prop_registry_entry* prop_registry_get(const char* name);
-int prop_registry_get_index_of(int propnum);
 void prop_registry_rename(int entry_index, const char* new_name, bool erase_old_key);
 
 inline int prop_info_size()
