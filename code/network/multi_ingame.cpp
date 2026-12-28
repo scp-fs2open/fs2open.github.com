@@ -1329,7 +1329,7 @@ static p_object* ingame_later_wave_object(const char* ship_name, const short pob
 	return p_objp;
 }
 
-// a support ship has no parse object, so it is set up the way a client sets up one that arrives
+// a support ship has no entry in Parse_objects, so it is set up the way a client sets up one that arrives
 static p_object* ingame_support_ship_object(const char* ship_name, const ushort net_signature, const short ship_class, const int team,
 	const SCP_vector<ubyte>& object_flags)
 {
