@@ -13,7 +13,6 @@
 #include "localization/fhash.h"
 #include "mission/missionbriefcommon.h"
 #include "mission/missioncampaign.h"
-#include "mission/missionmessage.h"
 #include "model/model.h"
 #include "object/object.h"
 #include "object/objectdock.h"
