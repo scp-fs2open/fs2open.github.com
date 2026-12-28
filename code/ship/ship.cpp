@@ -5878,8 +5878,8 @@ static void ship_check_shared_model_subsystems()
 		if (si.n_subsystems != first->n_subsystems)
 		{
 			Warning(LOCATION, "Ship classes '%s' and '%s' share the model '%s', but '%s' has %d subsystems and '%s' has %d.\n\n"
-				"Ship classes that share a model should list the same subsystems in the same order.  Otherwise, hits and engine effects "
-				"may be applied to the wrong subsystem, and a ship may fail to load if its class has subsystems the other class lacks.",
+				"Ship classes that share a model should list the same subsystems in the same order.  Otherwise, engine effects "
+				"may use the wrong subsystem, and a ship may fail to load if its class has subsystems the other class lacks.",
 				first->name, si.name, si.pof_file, first->name, static_cast<int>(first->n_subsystems), si.name, static_cast<int>(si.n_subsystems));
 			continue;
 		}
@@ -5889,8 +5889,8 @@ static void ship_check_shared_model_subsystems()
 			if (subsystem_stricmp(first->subsystems[i].subobj_name, si.subsystems[i].subobj_name) != 0)
 			{
 				Warning(LOCATION, "Ship classes '%s' and '%s' share the model '%s', but subsystem %d is '%s' on '%s' and '%s' on '%s'.\n\n"
-					"Ship classes that share a model should list the same subsystems in the same order.  Otherwise, hits and engine effects "
-					"may be applied to the wrong subsystem.",
+					"Ship classes that share a model should list the same subsystems in the same order.  Otherwise, engine effects "
+					"may use the wrong subsystem.",
 					first->name, si.name, si.pof_file, i + 1, first->subsystems[i].subobj_name, first->name, si.subsystems[i].subobj_name, si.name);
 				break;
 			}
@@ -22082,18 +22082,32 @@ ship_subsys* ship_get_subsys_for_submodel(ship* shipp, int submodel)
 	if (submodel == -1)
 		return nullptr;
 
-	auto pm = model_get(Ship_info[shipp->ship_info_index].model_num);
+	auto sip = &Ship_info[shipp->ship_info_index];
+	auto pm = model_get(sip->model_num);
 	Assertion(submodel >= 0 && submodel < pm->n_models, "Ship %s submodel index %d is out of range!", shipp->ship_name, submodel);
 
 	// no associated subsystem
-	if (pm->submodel[submodel].subsys_num == -1)
+	int subsys_num = pm->submodel[submodel].subsys_num;
+	if (subsys_num == -1)
 		return nullptr;
 
-	// a class whose subsystems differ from those of the class that loaded the model may not have this subsystem
-	if (pm->submodel[submodel].subsys_num >= Ship_info[shipp->ship_info_index].n_subsystems)
-		return nullptr;
+	auto is_match = [sip, submodel](int index)
+	{
+		const auto &ms = sip->subsystems[index];
+		return ms.subobj_num == submodel || ms.turret_gun_sobj == submodel;
+	};
 
-	return ship_get_indexed_subsys(shipp, pm->submodel[submodel].subsys_num);
+	// the stored index belongs to the class that loaded the model, so it may not be right for this class
+	if (subsys_num < sip->n_subsystems && is_match(subsys_num))
+		return ship_get_indexed_subsys(shipp, subsys_num);
+
+	for (int i = 0; i < sip->n_subsystems; ++i)
+	{
+		if (is_match(i))
+			return ship_get_indexed_subsys(shipp, i);
+	}
+
+	return nullptr;
 }
 
 /**
