@@ -8120,6 +8120,10 @@ p_object *mission_parse_get_arrival_ship(ushort net_signature)
 		}
 	}
 
+	// a support ship on its way is never on that list; an invalid Lua handle sends 0
+	if (net_signature != 0 && Arriving_support_ship != nullptr && Arriving_support_ship->net_signature == net_signature)
+		return Arriving_support_ship;
+
 	return NULL;
 }
 
@@ -9347,6 +9351,8 @@ void mission_bring_in_support_ship( object *requester_objp )
 	Arriving_support_ship = &Support_ship_pobj;
 	pobj = Arriving_support_ship;
 	pobj->ship_class = ship_class;
+	// assigned here because mission_add_to_arriving_support() sends it to the clients
+	pobj->net_signature = multi_assign_network_signature(MULTI_SIG_SHIP);
 	auto sip = &Ship_info[ship_class];
 
 	// initialize class-specific fields
@@ -9426,8 +9432,6 @@ void mission_bring_in_support_ship( object *requester_objp )
 	if (Player_obj != nullptr && Player_obj->flags[Object::Object_Flags::No_shields]) {
 		pobj->flags.set(Mission::Parse_Object_Flags::OF_No_shields);	// support ships have no shields when player has not shields
 	}
-
-	pobj->net_signature = multi_assign_network_signature(MULTI_SIG_SHIP);
 }
 
 /**
