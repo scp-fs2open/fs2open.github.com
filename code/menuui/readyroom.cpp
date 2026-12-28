@@ -1392,7 +1392,7 @@ int Cr_list_coords[GR_NUM_RESOLUTIONS][4] = {
 		47, 21, 565, 233
 	},
 	{ // GR_1024
-		64, 34, 916, 459
+		64, 34, 916, 373
 	}
 };
 
@@ -1671,7 +1671,7 @@ void campaign_room_init()
 	int i;
 	ui_button_info *b;
 
-	list_h = Mission_list_coords[gr_screen.res][3];
+	list_h = Cr_list_coords[gr_screen.res][3];
 
 	Ui_window.create(0, 0, gr_screen.max_w_unscaled, gr_screen.max_h_unscaled, 0);
 
