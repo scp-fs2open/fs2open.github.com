@@ -109,6 +109,9 @@
              </item>
              <item row="3" column="1">
               <widget class="QSpinBox" name="goalScore">
+               <property name="minimum">
+                <number>-16777215</number>
+               </property>
                <property name="maximum">
                 <number>16777215</number>
                </property>

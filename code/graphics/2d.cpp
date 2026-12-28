@@ -93,6 +93,7 @@ gr_capability_def gr_capabilities[] = {
 	GR_CAPABILITY_ENTRY(RAYTRACED_SHADOWS),
 	GR_CAPABILITY_ENTRY(SHADOW_CONTACT_HARDENING),
 	GR_CAPABILITY_ENTRY(FSR),
+	GR_CAPABILITY_ENTRY(SCREEN_SPACE_AO),
 };
 
 const size_t gr_capabilities_num = sizeof(gr_capabilities) / sizeof(gr_capabilities[0]);
@@ -107,7 +108,6 @@ lua_screen gr_lua_screen;
 
 color_gun Gr_red, Gr_green, Gr_blue, Gr_alpha;
 color_gun Gr_t_red, Gr_t_green, Gr_t_blue, Gr_t_alpha;
-color_gun Gr_ta_red, Gr_ta_green, Gr_ta_blue, Gr_ta_alpha;
 color_gun *Gr_current_red, *Gr_current_green, *Gr_current_blue, *Gr_current_alpha;
 
 static SCP_string Pending_screenshot_filename;
@@ -755,13 +755,16 @@ static SCP_vector<ResolutionInfo> resolution_enumerator()
 	SCP_vector<ResolutionInfo> out;
 	const bool video_was_inited = SDL_WasInit(SDL_INIT_VIDEO) != 0;
 	if ( !video_was_inited && !SDL_InitSubSystem(SDL_INIT_VIDEO) ) {
-		mprintf(("resolution_default: could not initialize SDL video to query desktop mode: %s\n", SDL_GetError()));
+		mprintf(("resolution_enumerator: could not initialize SDL video to list display modes: %s\n", SDL_GetError()));
 		return {};
 	}
 
 	auto modes = SDL_GetFullscreenDisplayModes(VideoDisplayOption->getValue(), nullptr);
 
 	if ( !modes ) {
+		if ( !video_was_inited ) {
+			SDL_QuitSubSystem(SDL_INIT_VIDEO);
+		}
 		return out;
 	}
 
@@ -2294,27 +2297,6 @@ static void init_colors()
 	Gr_t_alpha.mask  = 0x8000;
 	Gr_t_alpha.scale = 255;
 	Gr_t_alpha.shift = 15;
-
-	// alpha-texture format
-	Gr_ta_red.bits  = 4;
-	Gr_ta_red.mask  = 0x0f00;
-	Gr_ta_red.shift = 8;
-	Gr_ta_red.scale = 17;
-
-	Gr_ta_green.bits  = 4;
-	Gr_ta_green.mask  = 0x00f0;
-	Gr_ta_green.shift = 4;
-	Gr_ta_green.scale = 17;
-
-	Gr_ta_blue.bits  = 4;
-	Gr_ta_blue.mask  = 0x000f;
-	Gr_ta_blue.shift = 0;
-	Gr_ta_blue.scale = 17;
-
-	Gr_ta_alpha.bits  = 4;
-	Gr_ta_alpha.mask  = 0xf000;
-	Gr_ta_alpha.shift = 12;
-	Gr_ta_alpha.scale = 17;
 }
 
 static void gr_init_function_pointers(GraphicsAPI mode) {
@@ -2645,6 +2627,15 @@ bool gr_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps, GraphicsAPI 
 			width = tmp_width;
 			height = tmp_height;
 		}
+	}
+
+	// older builds' -get_flags reported 0x0 for every display, and a launcher can have saved it
+	if (width <= 0 || height <= 0) {
+		const auto desktop = resolution_default();
+		const bool known = desktop.width > 0 && desktop.height > 0;
+		width = known ? static_cast<int>(desktop.width) : 1024;
+		height = known ? static_cast<int>(desktop.height) : 768;
+		mprintf(("Ignoring a resolution with no size and using %dx%d\n", width, height));
 	}
 
 	if (Cmdline_center_res != NULL) {
@@ -3918,6 +3909,9 @@ void gr_flip(bool execute_scripting)
 
 	model_process_cached_ui_render_instances();
 
+	// everything this frame has been rendered, so no queued draw can still be using these
+	bm_flush_deferred_releases();
+
 	// In VR, the HUD panel takes this for both eyes at once (see hud_vr_end())
 	if (!openxr_in_stereo_frame()) {
 		gr_imgui_draw_overlay();
@@ -4054,6 +4048,7 @@ SCP_vector<DisplayData> gr_enumerate_displays()
 	auto displays = SDL_GetDisplays(nullptr);
 
 	if ( !displays ) {
+		SDL_QuitSubSystem(SDL_INIT_VIDEO);
 		return data;
 	}
 
@@ -4064,7 +4059,7 @@ SCP_vector<DisplayData> gr_enumerate_displays()
 		display.index = i;
 
 		SDL_Rect bounds;
-		if ( !SDL_GetDisplayBounds(id, &bounds) ) {
+		if ( SDL_GetDisplayBounds(id, &bounds) ) {
 			display.x = bounds.x;
 			display.y = bounds.y;
 			display.width = bounds.w;

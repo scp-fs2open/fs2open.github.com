@@ -434,9 +434,7 @@ void dc_putc(char c)
 		 * Increment the lastline counter, and finally
 		 * bail
 		 */
-		if (line_str->size() > DBCOLS) {
-			line_str->resize(DBCOLS);
-		}
+		SCP_truncate(*line_str, DBCOLS);
 		dc_buffer.push_back("");
 
 		if ((dc_buffer.size() > DROWS) && (dc_scroll_y < SCROLL_Y_MAX)) {
@@ -518,7 +516,8 @@ void debug_console(void (*_func)(void))
 	}
 
 	auto textListener = os::events::addEventListener(SDL_EVENT_TEXT_INPUT, 10000, &handle_textInputEvent);
-	SDL_StartTextInput(os::getSDLMainWindow());
+	os::TextInputRequest text_input;
+	text_input.set(true);
 
 	dc_draw(TRUE);
 
@@ -536,7 +535,7 @@ void debug_console(void (*_func)(void))
 
 		case KEY_BACKSP:
 			if (!dc_command_buf.empty()) {
-				dc_command_buf.erase(dc_command_buf.size() - 1);
+				SCP_truncate(dc_command_buf, dc_command_buf.size() - 1);
 			}
 			break;
 
@@ -620,7 +619,7 @@ void debug_console(void (*_func)(void))
 		dc_draw(TRUE);
 	}
 
-	SDL_StopTextInput(os::getSDLMainWindow());
+	text_input.set(false);
 	os::events::removeEventListener(textListener);
 
 	while( key_inkey() ) {

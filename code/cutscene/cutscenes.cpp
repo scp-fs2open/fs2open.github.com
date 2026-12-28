@@ -21,6 +21,7 @@
 #include "parse/parselo.h"
 #include "popup/popup.h"
 #include "ui/ui.h"
+#include "utils/unicode.h"
 
 
 extern int Cmdline_nomovies;
@@ -726,7 +727,7 @@ void cutscenes_screen_do_frame()
 
 			len = Text_line_size[z];
 			if (len > MAX_TEXT_LINE_LEN)
-				len = MAX_TEXT_LINE_LEN;
+				len = static_cast<int>(unicode::truncation_length(Text_lines[z], MAX_TEXT_LINE_LEN));
 
 			strncpy(line, Text_lines[z], len);
 			line[len] = 0;

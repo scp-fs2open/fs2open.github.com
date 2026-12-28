@@ -774,7 +774,9 @@ void VulkanRenderer::shutdown()
 	}
 
 	if (m_pipelineManager) {
-		m_pipelineManager->savePipelineCache("vulkan_pipeline.cache");
+		if (m_persistPipelineCache) {
+			m_pipelineManager->savePipelineCache("vulkan_pipeline.cache");
+		}
 		setPipelineManager(nullptr);
 		m_pipelineManager->shutdown();
 		m_pipelineManager.reset();

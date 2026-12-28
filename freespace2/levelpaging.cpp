@@ -17,6 +17,7 @@
 
 // All the page in functions
 extern void ship_page_in();
+extern void props_page_in();
 extern void debris_page_in();
 extern void stars_page_in();
 extern void hud_page_in();
@@ -44,6 +45,7 @@ void level_page_in()
 	// Most important ones first
 	game_busy( NOX("*** paging in ships ***") );
 	ship_page_in();
+	props_page_in();
 	//Must be called after paging in ships
 	game_busy( NOX("*** paging in weapons ***") );
 	weapons_page_in();

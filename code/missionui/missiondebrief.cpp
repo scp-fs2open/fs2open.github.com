@@ -572,6 +572,11 @@ void debrief_voice_play()
 		return;
 	}
 
+	// a paused voice isn't playing, so this would start the next stage over it
+	if (Debriefing_paused) {
+		return;
+	}
+
 	// no more stages?  We are done then.
 	if (Stage_voice >= Num_debrief_stages){
 		return;
@@ -604,7 +609,7 @@ void debrief_voice_play()
 // stop playback of the voice for a particular briefing stage
 void debrief_voice_stop()
 {
-	if ((Stage_voice < 0) || (Stage_voice > Num_debrief_stages) || (Debrief_voices[Stage_voice] < 0))
+	if ((Stage_voice < 0) || (Stage_voice >= Num_debrief_stages) || (Debrief_voices[Stage_voice] < 0))
 		return;
 
 	audiostream_stop(Debrief_voices[Stage_voice], 1, 0);  // stream is automatically rewound
@@ -626,7 +631,7 @@ void debrief_pause()
 		audiostream_pause(Briefing_music_handle);
 	}
 
-	if ((Stage_voice < 0) || (Stage_voice > Num_debrief_stages) || (Debrief_voices[Stage_voice] < 0))
+	if ((Stage_voice < 0) || (Stage_voice >= Num_debrief_stages) || (Debrief_voices[Stage_voice] < 0))
 		return;
 
 	audiostream_pause(Debrief_voices[Stage_voice]);
@@ -639,13 +644,13 @@ void debrief_unpause()
 	if (!Debriefing_paused)
 		return;
 
-	Debriefing_paused = 1;
+	Debriefing_paused = 0;
 
 	if (Briefing_music_handle >= 0) {
 		audiostream_unpause(Briefing_music_handle);
 	}
 
-	if ((Stage_voice < 0) || (Stage_voice > Num_debrief_stages) || (Debrief_voices[Stage_voice] < 0))
+	if ((Stage_voice < 0) || (Stage_voice >= Num_debrief_stages) || (Debrief_voices[Stage_voice] < 0))
 		return;
 
 	audiostream_unpause(Debrief_voices[Stage_voice]);
@@ -2460,8 +2465,7 @@ void debrief_do_frame(float frametime)
 
 	// draw the title of the mission
 	gr_set_color_fast(&Color_bright_white);
-	strncpy(buf, The_mission.name.c_str(), max_buf_len);
-	buf[max_buf_len] = '\0';
+	SCP_truncate_copy(buf, The_mission.name, max_buf_len);
 	font::force_fit_string(buf, max_buf_len, Debrief_title_coords[gr_screen.res][2]);
 	gr_string(Debrief_title_coords[gr_screen.res][0], Debrief_title_coords[gr_screen.res][1], buf, GR_RESIZE_MENU);	
 

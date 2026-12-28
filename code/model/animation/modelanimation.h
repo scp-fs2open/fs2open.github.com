@@ -67,6 +67,7 @@ namespace animation {
 		Stop_after_next_loop,	//Once a looping animation would start the next loop, stop the animation instead. Only valid for looping animations
 		Seamless_loop_shutdown, //Set whenever a seamlessly looping animation is in its final shutdown phase
 		Seamless_fully_started, //Set once the seamless animation has reached the seamless part
+		Completed,				//Set when a forward run ends and the animation holds its final pose; cleared when it starts again
 		NUM_VALUES
 	};
 
@@ -349,6 +350,8 @@ namespace animation {
 			inline AnimationList() : AnimationList(-1) {}
 			bool start(ModelAnimationDirection direction, bool forced = false, bool instant = false, bool pause = false) const;
 			int getTime() const;
+			//Milliseconds until the triggered animations in this list reach their end in their current direction
+			int getRemainingTime() const;
 			void setFlag(Animation_Instance_Flags flag, bool set = true) const;
 			void setSpeed(float speed = 1.0f) const;
 			AnimationList& operator+=(const AnimationList& rhs);

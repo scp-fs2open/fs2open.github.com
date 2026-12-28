@@ -1106,6 +1106,12 @@ void batching_render_all(bool render_distortions)
 	gr_clear_states();
 }
 
+void batching_clear_all()
+{
+	for (auto& bi : Batching_primitives)
+		bi.second.clear();
+}
+
 void batching_shutdown()
 {
 	for ( auto buffer_iter = Batching_buffers.begin(); buffer_iter != Batching_buffers.end(); ++buffer_iter ) {

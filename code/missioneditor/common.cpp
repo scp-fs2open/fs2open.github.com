@@ -14,6 +14,7 @@
 #include "mission/missioncampaign.h"
 #include "model/model.h"
 #include "object/object.h"
+#include "object/objectdock.h"
 #include "object/waypoint.h"
 #include "parse/sexp.h"
 #include "render/batching.h"
@@ -418,13 +419,17 @@ void ai_remove_goal_references(sexp_ref_type type, const char *name)
 	ai_update_goal_references(type, name, nullptr);
 }
 
-bool get_object_bounds(bool marked_only, vec3d* center, float* radius)
+bool get_object_bounds(bool marked_only, vec3d* center, float* radius, const std::function<bool(const object*)>& shown)
 {
+	const auto skipped = [&](const object* objp) {
+		return marked_only ? !objp->flags[Object::Object_Flags::Marked] : (shown != nullptr && !shown(objp));
+	};
+
 	vec3d mins = ZERO_VECTOR, maxs = ZERO_VECTOR;
 	bool found = false;
 
 	for (auto* objp : list_range(&obj_used_list)) {
-		if (marked_only && !objp->flags[Object::Object_Flags::Marked]) {
+		if (skipped(objp)) {
 			continue;
 		}
 		if (!found) {
@@ -447,11 +452,44 @@ bool get_object_bounds(bool marked_only, vec3d* center, float* radius)
 	vm_vec_avg(center, &mins, &maxs);
 	*radius = 0.0f;
 	for (auto* objp : list_range(&obj_used_list)) {
-		if (marked_only && !objp->flags[Object::Object_Flags::Marked]) {
+		if (skipped(objp)) {
 			continue;
 		}
 		*radius = std::max(*radius, vm_vec_dist(center, &objp->pos));
 	}
 
 	return true;
+}
+
+void object_moved(object* objp)
+{
+	if (objp->type == OBJ_WAYPOINT) {
+		waypoint* wpt = find_waypoint_with_instance(objp->instance);
+		Assert(wpt != nullptr);
+		wpt->set_pos(&objp->pos);
+	}
+
+	if ((objp->type == OBJ_SHIP) || (objp->type == OBJ_START)) {
+		// move all docked objects docked to me
+		dock_move_docked_objects_to(objp);
+	}
+}
+
+int marked_objects_moved(int first_objnum)
+{
+	object* first = nullptr;
+	if (first_objnum >= 0 && first_objnum < MAX_OBJECTS && Objects[first_objnum].type != OBJ_NONE &&
+		Objects[first_objnum].flags[Object::Object_Flags::Marked]) {
+		first = &Objects[first_objnum];
+		object_moved(first);
+	}
+
+	int count = (first != nullptr) ? 1 : 0;
+	for (auto* objp : list_range(&obj_used_list)) {
+		if (objp != first && objp->flags[Object::Object_Flags::Marked]) {
+			object_moved(objp);
+			count++;
+		}
+	}
+	return count;
 }

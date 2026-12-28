@@ -327,6 +327,11 @@ void parse_prop_table(const char* filename)
 			}
 		}
 
+		// don't clear the list because we could be parsing a TBM
+		if (optional_string("$Texture Replace:")) {
+			parse_texture_replacements(pip->replacement_textures, pip->name.c_str(), true);
+		}
+
 		if (optional_string("$Custom data:")) {
 			parse_string_map(pip->custom_data, "$end_custom_data", "+Val:");
 		}
@@ -459,7 +464,7 @@ int prop_create(const matrix* orient, const vec3d* pos, int prop_type, const cha
 		// if generated name will be longer than allowable name, truncate the class section of the name by the overflow
 		int char_overflow = static_cast<int>(strlen(base_name) + strlen(suffix)) - (NAME_LENGTH - 1);
 		if (char_overflow > 0) {
-			propp->prop_name[strlen(base_name) - static_cast<size_t>(char_overflow)] = '\0';
+			SCP_truncate(propp->prop_name, strlen(base_name) - static_cast<size_t>(char_overflow));
 		}
 
 		// complete building the name by adding suffix number
@@ -519,6 +524,7 @@ int prop_create(const matrix* orient, const vec3d* pos, int prop_type, const cha
 	propp->objnum = objnum;
 
 	propp->model_instance_num = model_create_instance(objnum, pip->model_num);
+	prop_apply_replacement_textures(propp);
 
 	object* objp = &Objects[objnum];
 	objp->hull_strength = 0.0f;
@@ -703,6 +709,7 @@ void change_prop_type(int n, int prop_type)
 	// point to new prop data
 	prop_model_change(n, prop_type);
 	sp->prop_info_index = prop_type;
+	prop_apply_replacement_textures(sp);
 
 	// check class-specific flags
 
@@ -710,6 +717,16 @@ void change_prop_type(int n, int prop_type)
 		obj_set_flags(objp, objp->flags - Object::Object_Flags::Collides);
 	else if (pip_orig->flags[Prop::Info_Flags::No_collide])						// changing FROM a no-collision prop class
 		obj_set_flags(objp, objp->flags + Object::Object_Flags::Collides);
+}
+
+void prop_apply_replacement_textures(prop* propp)
+{
+	const auto& pip = Prop_info[propp->prop_info_index];
+	modelinstance_apply_replacement_textures(model_get_instance(propp->model_instance_num),
+		pip.replacement_textures,
+		propp->replacement_textures,
+		pip.name.c_str(),
+		propp->prop_name);
 }
 
 void prop_render(object* obj, model_draw_list* scene)
@@ -727,7 +744,6 @@ void prop_render(object* obj, model_draw_list* scene)
 	auto pmi = model_get_instance(propp->model_instance_num);
 	auto pm = model_get(pmi->model_num);
 
-	model_clear_instance(pip->model_num);
 	model_instance_clear_arcs(pm, pmi);
 
 	uint64_t render_flags = MR_NORMAL;
@@ -826,6 +842,16 @@ void prop_render(object* obj, model_draw_list* scene)
 void props_level_init()
 {
 	Props.clear();
+}
+
+// called while a level is paging in, after the mission's props are made
+void props_page_in()
+{
+	for (const auto& propp : Props) {
+		if (propp.has_value()) {
+			modelinstance_page_in_replacement_textures(model_get_instance(propp->model_instance_num));
+		}
+	}
 }
 
 void props_level_close()

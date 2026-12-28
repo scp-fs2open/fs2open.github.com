@@ -2,30 +2,9 @@
 #include "globalincs/linklist.h"
 #include "object/object.h"
 #include "object/waypoint.h"
-#include "object/objectdock.h"
 #include "ship/ship.h"
 #include "jumpnode/jumpnode.h"
 #include "prop/prop.h"
-
-void object_moved(object *objp)
-{
-	if (objp->type == OBJ_WAYPOINT)
-	{
-		waypoint *wpt = find_waypoint_with_instance(objp->instance);
-		Assert(wpt != NULL);
-		wpt->set_pos(&objp->pos);
-	}
-
-	if ((objp->type == OBJ_SHIP) || (objp->type == OBJ_START)) // do we have a ship?
-	{
-		// reset the already-handled flag (inefficient, but it's FRED, so who cares)
-		for (int i = 0; i < MAX_OBJECTS; i++)
-			Objects[i].flags.set(Object::Object_Flags::Docked_already_handled);
-
-		// move all docked objects docked to me
-		dock_move_docked_objects(objp);
-	}
-}
 
 bool query_valid_object(int index)
 {
