@@ -1001,11 +1001,15 @@ void props_page_in()
 
 void props_level_close()
 {
+	// the debriefing's sexps can still name these props, so the registry is kept until the next level starts, as for ships
+	for (int i = 0; i < static_cast<int>(Props.size()); i++) {
+		if (Props[i].has_value()) {
+			prop_cleanup(i);
+		}
+	}
+
 	// Clear all props and empty prop slots.  Note that this can happen either before or after objects are cleaned up.
 	Props.clear();
-
-	Prop_registry.clear();
-	Prop_registry_map.clear();
 }
 
 // handles prop-ship/debris/asteroid/weapon collisions

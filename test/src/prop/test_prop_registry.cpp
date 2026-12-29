@@ -14,7 +14,6 @@ class PropRegistryTest : public ::testing::Test {
 	void TearDown() override
 	{
 		props_level_close();
-		Fred_running = 0;
 	}
 
 	// the state prop_create leaves behind; prop_create itself needs a model file
@@ -68,6 +67,22 @@ TEST_F(PropRegistryTest, rename_keeps_a_key_that_points_to_another_entry)
 
 	EXPECT_EQ(prop_registry_get_index("Crate"), 0);
 	EXPECT_EQ(prop_registry_get_index("Crate 1"), 1);
+}
+
+// a debriefing sexp keeps the registry index of the prop it names, and is evaluated after the level closes
+TEST_F(PropRegistryTest, level_close_keeps_entries_as_exited)
+{
+	add_present_prop("Crate", 5);
+	Prop_registry.emplace_back("Waiting Crate");
+	Prop_registry.back().status = PropStatus::NOT_YET_PRESENT;
+
+	props_level_close();
+
+	ASSERT_EQ(Prop_registry.size(), 2u);
+	EXPECT_EQ(Prop_registry[0].status, PropStatus::EXITED);
+	EXPECT_FALSE(Prop_registry[0].has_objp());
+	EXPECT_FALSE(Prop_registry[0].has_propp());
+	EXPECT_EQ(Prop_registry[1].status, PropStatus::NOT_YET_PRESENT);
 }
 
 } // namespace

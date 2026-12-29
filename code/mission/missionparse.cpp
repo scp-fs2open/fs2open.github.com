@@ -7691,7 +7691,7 @@ void mission_init(mission *pm)
 
 	jumpnode_level_close();
 	waypoint_level_close();
-	props_level_close();
+	props_level_init();
 
 	red_alert_invalidate_timestamp();
 	event_music_reset_choices();

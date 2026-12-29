@@ -83,7 +83,7 @@ enum class PropStatus {
 	// A prop is currently in-mission, and its objp and propp pointers are valid
 	PRESENT,
 
-	// A prop has despawned or vanished; the objp and propp pointers are nullptr
+	// A prop has left the mission; has_objp() and has_propp() are false
 	EXITED
 };
 
