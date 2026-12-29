@@ -1123,29 +1123,6 @@ int SexpTreeModel::get_modify_variable_type(int parent) const
 	}
 }
 
-// Count how many tree nodes reference the given variable name.
-// Matches by checking for "varname(" prefix in variable-type nodes.
-int SexpTreeModel::get_variable_count(const char* var_name) const
-{
-	int count = 0;
-	char compare_name[64];
-
-	// get name to compare
-	strcpy_s(compare_name, var_name);
-	strcat_s(compare_name, "(");
-
-	// look for compare name
-	for (const auto& tree_node : tree_nodes) {
-		if (tree_node.type & SEXPT_VARIABLE) {
-			if (strstr(tree_node.text, compare_name)) {
-				count++;
-			}
-		}
-	}
-
-	return count;
-}
-
 // Returns the number of times a variable with this name has been used by player loadout
 int SexpTreeModel::get_loadout_variable_count(int var_index)
 {
@@ -1176,6 +1153,39 @@ int SexpTreeModel::get_loadout_variable_count(int var_index)
 	}
 
 	return count;
+}
+
+void SexpTreeModel::rename_variable_references(const SCP_unordered_map<SCP_string, SCP_string>& new_names)
+{
+	// all renames are looked up in one pass, so two variables that trade names do not collide
+	for (int i = 0; i < Num_sexp_nodes; i++) {
+		auto& node = Sexp_nodes[i];
+		if (node.type & SEXP_FLAG_VARIABLE) {
+			const auto it = new_names.find(node.text);
+			if (it != new_names.cend()) {
+				strcpy_s(node.text, it->second.c_str());
+			}
+		}
+	}
+
+	const auto follow_rename = [&new_names](SCP_string& name) {
+		const auto it = new_names.find(name);
+		if (it != new_names.cend()) {
+			name = it->second;
+		}
+	};
+
+	for (auto& team_datum : Team_data) {
+		for (auto& entry : team_datum.ship_choices) {
+			follow_rename(entry.class_variable);
+			follow_rename(entry.count_variable);
+		}
+
+		for (auto& entry : team_datum.weapon_choices) {
+			follow_rename(entry.class_variable);
+			follow_rename(entry.count_variable);
+		}
+	}
 }
 
 // Count how many tree nodes are container name or container data references

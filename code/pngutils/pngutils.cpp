@@ -88,7 +88,7 @@ static void png_warning_fn(png_structp png_ptr, png_const_charp message)
 }
 
 
-static int png_read_header_data(int* w, int* h, int* bpp, png_voidp status, png_error_ptr error, png_error_ptr warning, png_rw_ptr readFunc, std::function<void()> onClose)
+static int png_read_header_data(int* w, int* h, int* bpp, png_voidp status, png_error_ptr error, png_error_ptr warning, png_rw_ptr readFunc)
 {
 	png_infop info_ptr;
 	png_structp png_ptr;
@@ -104,7 +104,6 @@ static int png_read_header_data(int* w, int* h, int* bpp, png_voidp status, png_
 	if (png_ptr == nullptr)
 	{
 		mprintf(("png_read_header: error creating read struct\n"));
-		onClose();
 		return PNG_ERROR_READING;
 	}
 
@@ -113,7 +112,6 @@ static int png_read_header_data(int* w, int* h, int* bpp, png_voidp status, png_
 	if (info_ptr == NULL)
 	{
 		mprintf(("png_read_header: error creating info struct\n"));
-		onClose();
 		png_destroy_read_struct(&png_ptr, nullptr, nullptr);
 		return PNG_ERROR_READING;
 	}
@@ -123,7 +121,6 @@ static int png_read_header_data(int* w, int* h, int* bpp, png_voidp status, png_
 		mprintf(("png_read_header: something went wrong\n"));
 		/* Free all of the memory associated with the png_ptr and info_ptr */
 		png_destroy_read_struct(&png_ptr, &info_ptr, nullptr);
-		onClose();
 		/* If we get here, we had a problem reading the file */
 		return PNG_ERROR_READING;
 	}
@@ -192,7 +189,7 @@ int png_read_header(const char *real_filename, CFILE *img_cfp, int *w, int *h, i
 	if (status.cfp == nullptr)
 		return PNG_ERROR_READING;
 
-	int result = png_read_header_data(w, h, bpp, &status, png_error_fn, png_warning_fn, png_scp_read_data, [&status]() {cfclose(status.cfp); });
+	int result = png_read_header_data(w, h, bpp, &status, png_error_fn, png_warning_fn, png_scp_read_data);
 
 	if (img_cfp == nullptr) {
 		cfclose(status.cfp);
@@ -223,7 +220,7 @@ int png_read_header(const SCP_string& b64, int* w, int* h, int* bpp, ubyte* /*pa
 			for (size_t finalPos = buf.pos + length; buf.pos < finalPos; buf.pos++) {
 				*(datap++) = buf.decoded.at(buf.pos);
 			}
-		}, []() {});
+		});
 }
 
 /*
@@ -634,6 +631,16 @@ int apng_ani::_processing_start()
  */
 void apng_ani::_processing_data(ubyte* data, uint size)
 {
+	if (_pngp == nullptr || _infop == nullptr) {
+		return;
+	}
+
+	// libpng jumps back here on an error, so this can't rely on the setjmp in _processing_start
+	if (setjmp(png_jmpbuf(_pngp))) {
+		png_destroy_read_struct(&_pngp, &_infop, nullptr);
+		_apng_failed("couldn't read apng frame data");
+	}
+
 	png_process_data(_pngp, _infop, data, size);
 }
 
@@ -867,6 +874,10 @@ void apng_ani::next_frame()
 			// default is to do nothing with output buffer
 		}
 
+		if (current_frame + 1 >= _frame_offsets.size()) {
+			_apng_failed("file ends before its last frame");
+		}
+
 		while (cftell(_cfp) < _frame_offsets.at(current_frame+1)) {
 			_process_chunk();
 		}
@@ -1034,7 +1045,6 @@ void apng_ani::_apng_failed(const char* msg)
 	current_frame = 0;
 	plays = 0;
 	anim_time = 0.0f;
-	_cleanup_resources();
 
 	SCP_string error_msg = "(file ";
 	error_msg += _filename;
@@ -1079,7 +1089,14 @@ apng_ani::apng_ani(const char* filename, bool cache)
 	, _got_IDAT(false)
 	, _cache(cache)
 {
-	load_header();
+	try {
+		load_header();
+	}
+	catch (const ApngException&) {
+		// the destructor doesn't run when a constructor throws
+		_cleanup_resources();
+		throw;
+	}
 }
 
 apng_ani::~apng_ani()

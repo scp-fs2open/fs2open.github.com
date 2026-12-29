@@ -78,6 +78,12 @@ class player;
 // Version 62 - 5/26/2025 - Added some modular curve input data to turret firing packets; 5/31/2025 - Added another input
 // Version 63 - 8/4/2026 - Added target forward speed to turret and flak fired packets
 // Version 64 - 12/12/2026 - Added additional ai goal data to ai info update packets
+//              12/13/2026 - Wing create packet: added the skipped ships' count and positions, the wing's members and its
+//                             leader; the ship count is now the count before skips
+//                           In-game join ship list: added a record for each wing (members, leader, totals, wave, gone)
+//                             and left out dying ships
+//                           Post-sync data: left out dying ships
+//              12/14/2026 - New IDs for controls after the new lateral and vertical thrust axes
 //              12/14/2026 - In-game join ships packet carries each ship's class, which the joiner applies before the ship's flags,
 //                            and every parse object a class swap changed
 //              12/14/2026 - Event updates carry a flag byte in place of the formula, and the event's timestamp, and go
@@ -87,10 +93,20 @@ class player;
 //                          to joiners
 //              12/16/2026 - Added the first debris signature after each ship in destroy-instantly-with-debris sexp
 //                          packets
+//              12/17/2026 - Added the secondary bank to client control flags, and the secondary bank and dual
+//                          fire to non-homing fired packets
 //              12/19/2026 - The signatures a weapon reserves for its children are counted from its final spawn list
 //                          and lifetime, so a weapon whose later table entry uses +override or changes its lifetime
 //                          or spawn delay reserves a different number, and can land on the other side of the
 //                          300-child limit for multiplayer loadout weapons
+//              12/20/2026 - Chat messages can be 250 characters; older builds stop on more than 124
+//              12/20/2026 - Spawned children take fixed signature slots after their parent's own signature (the final
+//                          detonation, pierce detonations and each interval batch have their own), seed their spread
+//                          from the slot, and the 300-child loadout limit counts those slots, whatever the spawn delay;
+//                          a weapon already marked dead spawns no second set of children
+//              12/21/2026 - Reliable broadcasts reach in-game joiners from the ship list on; joiners without a ship
+//                          skip missiles, beams and subsystem explosions
+//              12/23/2026 - set-camera-target sexp packets start with a bool for whether there is a target
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64
@@ -412,6 +428,7 @@ typedef struct header {
 	ubyte		addr[sizeof(in6_addr)];														// obtained from network-layer header
 	uint16_t	port;															// obtained from network-layer header
 	short		id;															// will be stuffed with player_id (short)
+	int		bytes_available = 0;									// bytes from this packet to the buffer's end
 } header;
 
 // NETPLAYER INFORMATION THE SERVER AND THE INDIVIDUAL CLIENT MUST HAVE
@@ -421,7 +438,8 @@ typedef struct net_player_server_info {
 	int				wing_index;											// index of the next wing data item to be sent
 	int				ingame_join_flags;								// status flags for an ingame joiner
 	int				log_replay_next = -1;							// next mission log entry an ingame joiner still needs (-1 if none)
-	int				log_replay_end = 0;								// the log's size when that joiner's replay started
+	int				log_replay_end = 0;								// where that joiner's replay stops
+	int				log_replay_mark = -1;							// the log's size when broadcasts began reaching that joiner (-1 if unset or used)
 	int				invul_timestamp;									// invulnerability flag timestamp (for respawning after dying)
 	button_info		last_buttons[BUTTON_INFO_SAVE_COUNT];		// button info for sending critical control packets to the server
 	int				last_buttons_id[BUTTON_INFO_SAVE_COUNT];	//

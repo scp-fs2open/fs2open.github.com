@@ -151,7 +151,7 @@ void campaign_tree_wnd::OnDestroy()
 		create_new_mission();
 		FREDDoc_ptr->reopen_closed_editors();
 	} else {
-		FREDDoc_ptr->OnOpenDocument(str);
+		FREDDoc_ptr->open_mission(str, false);
 	}
 
 	CFrameWnd::OnDestroy();

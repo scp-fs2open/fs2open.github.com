@@ -103,6 +103,8 @@ void MissionCutscenesDialogModel::deleteCutscene(int node)
 	Assertion(i < m_cutscenes.size(), "Invalid cutscene index!");
 	m_cutscenes.erase(m_cutscenes.begin() + i);
 	m_sig.erase(m_sig.begin() + i);
+	// the index now names whichever cutscene moved into this slot, so none is current until one is selected
+	cur_cutscene = -1;
 
 	set_modified();
 	modelChanged();
@@ -142,7 +144,7 @@ void MissionCutscenesDialogModel::setCurrentCutsceneType(int type)
 void MissionCutscenesDialogModel::setCurrentCutsceneFilename(const char* filename)
 {
 	Assertion(isCurrentCutsceneValid(), "Current cutscene is not valid!");
-	strcpy_s(getCurrentCutscene().filename, NAME_LENGTH, filename);
+	SCP_truncate_copy(getCurrentCutscene().filename, filename);
 
 	set_modified();
 	modelChanged();

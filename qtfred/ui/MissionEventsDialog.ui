@@ -422,6 +422,9 @@ in Milliseconds</string>
             </item>
             <item>
              <widget class="QSpinBox" name="scoreBox">
+              <property name="minimum">
+               <number>-16777215</number>
+              </property>
               <property name="maximum">
                <number>16777215</number>
               </property>

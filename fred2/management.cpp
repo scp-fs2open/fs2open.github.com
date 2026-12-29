@@ -156,6 +156,7 @@ int Ai_goal_list_size = sizeof(Ai_goal_list) / sizeof(ai_goal_list);
 // internal function prototypes
 void set_cur_indices(int obj);
 int common_object_delete(int obj);
+static void retire_ship_name(int ship);
 int create_waypoint(vec3d *pos, int waypoint_instance);
 int create_ship(matrix *orient, vec3d *pos, int ship_type);
 int query_ship_name_duplicate(int ship);
@@ -465,7 +466,7 @@ bool fred_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps)
 	timer_start_frame();
 
 	mission_campaign_clear();
-	create_new_mission();
+	reset_mission();	// MFC opens the first document right after this and starts its undo history
 
 	gr_reset_clip();
 	g3_start_frame(0);
@@ -603,7 +604,12 @@ int create_ship(matrix *orient, vec3d *pos, int ship_type)
 	sip = &Ship_info[shipp->ship_info_index];
 
 	if (query_ship_name_duplicate(Objects[obj].instance))
+	{
 		fix_ship_name(Objects[obj].instance);
+
+		// ship_create applied textures under the duplicate name, which can match another ship's own entries
+		ship_apply_replacement_textures(shipp, shipp->ship_info_index);
+	}
 
 	// default stuff according to species and IFF
 	shipp->team = Species_info[Ship_info[shipp->ship_info_index].species].default_iff;
@@ -661,7 +667,6 @@ int create_ship(matrix *orient, vec3d *pos, int ship_type)
 	}
 
 	Ai_info[shipp->ai_index].kamikaze_damage = (int) std::min(1000.0f, 200.0f + (temp_max_hull_strength / 4.0f));
-	shipp->load_and_apply_replacement_textures(sip->replacement_textures);
 	return obj;
 }
 
@@ -897,8 +902,8 @@ void create_new_mission()
 {
 	reset_mission();
 	*Mission_filename = 0;
-	FREDDoc_ptr->autosave("nothing");
-	Undo_count = 0;
+	FREDDoc_ptr->start_undo_history();
+	FREDDoc_ptr->SetModifiedFlag(FALSE);	// or MFC would start a second blank mission after a failed load
 }
 
 void reset_mission()
@@ -935,6 +940,8 @@ void clear_mission(bool fast_reload)
 
 	if (!fast_reload)
 		model_free_all();				// Free all existing models
+	else
+		model_instance_free_all();
 
 	ai_init();
 	props_level_init();
@@ -1293,10 +1300,16 @@ int common_object_delete(int obj)
 		if (r)
 			return r;
 
+		r = reference_handler(Ships[i].ship_name, sexp_ref_type::SHIP, obj);
+		if (r)
+			return r;
+
 		if (Ships[i].wingnum >= 0) {
 			r = delete_ship_from_wing(i);
 			if (r)
 				return r;
+		} else {
+			retire_ship_name(i);
 		}
 
 		Objects[obj].type = OBJ_SHIP;  // was allocated as a ship originally, so remove as such.
@@ -1365,21 +1378,13 @@ int common_object_delete(int obj)
 			return r;
 
 		z = Objects[obj].instance;
-		if (Ships[z].wingnum >= 1) {
-			invalidate_references(name, sexp_ref_type::SHIP);
+		if (Ships[z].wingnum >= 0) {
 			r = delete_ship_from_wing(z);
 			if (r)
 				return r;
-
-		} else if (Ships[z].wingnum >= 0) {
-			r = delete_ship_from_wing(z);
-			if (r)
-				return r;
-
-			invalidate_references(name, sexp_ref_type::SHIP);
+		} else {
+			retire_ship_name(z);
 		}
-
-		delete_reinforcement(name);
 
 		// check if any ship is docked with this ship and break dock if so
 		while (object_is_docked(&Objects[obj])) {
@@ -1418,17 +1423,10 @@ int common_object_delete(int obj)
 
 void delete_marked()
 {
-	object *ptr, *next;
-
 	delete_flag = 0;
-	ptr = GET_FIRST(&obj_used_list);
-	while (ptr != END_OF_LIST(&obj_used_list)) {
-		next = GET_NEXT(ptr);
-		if (ptr->flags[Object::Object_Flags::Marked])
-			if (delete_object(ptr) == 2)  // user went to a reference, so don't get in the way.
-				break;
-		
-		ptr = next;
+	for (int obj : marked_objects_to_delete()) {
+		if (delete_object(obj) == 2)  // user went to a reference, so don't get in the way.
+			break;
 	}
 
 	if (!delete_flag)
@@ -1445,6 +1443,19 @@ void delete_reinforcement(const char *name)
 
 	Reinforcements.erase(Reinforcements.begin() + i);
 	set_modified();
+}
+
+// Takes a ship's name away before the ship is deleted.  In a wing, the last ship takes over the deleted ship's name, and
+// nothing that belongs to that ship may be changed or deleted.
+static void retire_ship_name(int ship)
+{
+	const SCP_string name = "<" + SCP_truncate_copy(Ships[ship].ship_name, NAME_LENGTH - 3) + ">";
+
+	remove_texture_replacements(Ships[ship].ship_name);
+	delete_reinforcement(Ships[ship].ship_name);
+	invalidate_references(Ships[ship].ship_name, sexp_ref_type::SHIP);
+	clear_anchor_paths(ship);
+	rename_ship(ship, name.c_str());
 }
 
 // delete ship, removing it from its wing if necessary.
@@ -1466,8 +1477,12 @@ int delete_ship_from_wing(int ship)
 
 				return r;
 			}
+			retire_ship_name(ship);
 		
 		} else {
+			// or the wing editor would write the old leader back
+			Update_wing = 1;
+			retire_ship_name(ship);
 			i = Wings[wing].wave_count;
 			end = i - 1;
 			while (i--){
@@ -1487,12 +1502,10 @@ int delete_ship_from_wing(int ship)
 			if (i != end) {
 				wing_objects[wing][i] = wing_objects[wing][end];
 				Wings[wing].ship_index[i] = Wings[wing].ship_index[end];
-				if (Objects[wing_objects[wing][i]].type == OBJ_SHIP) {
-					wing_bash_ship_name(name, Wings[wing].name, i + 1);
-					rename_ship(Wings[wing].ship_index[i], name);
-					// bash it again for the display name
-					wing_bash_ship_name(&Ships[Wings[wing].ship_index[i]], &Wings[wing], i + 1, true);
-				}
+				wing_bash_ship_name(name, Wings[wing].name, i + 1);
+				rename_ship(Wings[wing].ship_index[i], name);
+				// bash it again for the display name
+				wing_bash_ship_name(&Ships[Wings[wing].ship_index[i]], &Wings[wing], i + 1, true);
 			}
 
 			const auto max_threshold_before = MAX_SHIPS_PER_WING - Wings[wing].wave_count;
@@ -1848,6 +1861,7 @@ int rename_ship(int ship, const char *name, bool update_display_name)
 	update_sexp_references(Ships[ship].ship_name, name);
 	ai_update_goal_references(sexp_ref_type::SHIP, Ships[ship].ship_name, name);
 	update_texture_replacements(Ships[ship].ship_name, name);
+	rename_asteroid_target(Ships[ship].ship_name, name);
 	int i = find_item_with_string(Reinforcements, &reinforcements::name, Ships[ship].ship_name);
 	if (i >= 0)
 		strcpy_s(Reinforcements[i].name, name);
@@ -1889,15 +1903,13 @@ int rename_ship(int ship, const char *name, bool update_display_name)
 
 int invalidate_references(const char *name, sexp_ref_type type)
 {
-	char new_name[512];
-
-	sprintf(new_name, "<%s>", name);
-	update_sexp_references(name, new_name);
+	const SCP_string new_name = "<" + SCP_truncate_copy(name, NAME_LENGTH - 3) + ">";
+	update_sexp_references(name, new_name.c_str());
 	ai_remove_goal_references(type, name);
-	update_texture_replacements(name, new_name);
+	update_texture_replacements(name, new_name.c_str());
 	int i = find_item_with_string(Reinforcements, &reinforcements::name, name);
 	if (i >= 0)
-		strcpy_s(Reinforcements[i].name, new_name);
+		strcpy_s(Reinforcements[i].name, new_name.c_str());
 
 	return 0;
 }
@@ -1937,31 +1949,8 @@ void correct_marking()
 
 	ptr = GET_FIRST(&obj_used_list);
 	while (ptr != END_OF_LIST(&obj_used_list)) {
-		if (ptr->flags[Object::Object_Flags::Marked]) {
-			if (ptr->flags[Object::Object_Flags::Hidden])
-				unmark_object(OBJ_INDEX(ptr));
-
-			else switch (ptr->type) {
-				case OBJ_WAYPOINT:
-					if (!Show_waypoints)
-						unmark_object(OBJ_INDEX(ptr));
-					break;
-
-				case OBJ_START:
-					if (!Show_starts || !Show_ships)
-						unmark_object(OBJ_INDEX(ptr));
-					break;
-
-				case OBJ_SHIP:
-					if (!Show_ships)
-						unmark_object(OBJ_INDEX(ptr));
-
-					if (!Show_iff[Ships[ptr->instance].team])
-						unmark_object(OBJ_INDEX(ptr));
-
-					break;
-			}
-		}
+		if (ptr->flags[Object::Object_Flags::Marked] && !object_shown(ptr))
+			unmark_object(OBJ_INDEX(ptr));
 
 		ptr = GET_NEXT(ptr);
 	}
@@ -2189,8 +2178,8 @@ int reference_handler(const char *name, sexp_ref_type type, int obj)
 
 	n = find_item_with_string(Reinforcements, &reinforcements::name, name);
 	if (n >= 0) {
-		sprintf(msg, "Ship \"%s\" is a reinforcement unit.\n"
-			"Do you want to delete it anyway?", name);
+		sprintf(msg, "%s is a reinforcement unit.\n"
+			"Do you want to delete it anyway?", type_name);
 
 		r = Fred_main_wnd->MessageBox(msg, NULL, MB_YESNO | MB_ICONEXCLAMATION);
 		if (r == IDNO) {
@@ -2389,31 +2378,6 @@ const char *get_order_name(ai_goal_mode order)
 			return Ai_goal_list[i].name;
 
 	return "???";
-}
-
-// determine if all the ships in a given wing are all marked or not.
-int query_whole_wing_marked(int wing)
-{
-	int count = 0;
-	object *ptr;
-
-	if (!Wings[wing].wave_count)
-		return 0;
-
-	ptr = GET_FIRST(&obj_used_list);
-	while (ptr != END_OF_LIST(&obj_used_list)) {
-		if (ptr->flags[Object::Object_Flags::Marked])
-			if ((ptr->type == OBJ_SHIP) || (ptr->type == OBJ_START))
-				if (Ships[get_ship_from_obj(ptr)].wingnum == wing)
-					count++;
-
-		ptr = GET_NEXT(ptr);
-	}
-
-	if (count == Wings[wing].wave_count)
-		return 1;
-
-	return 0;
 }
 
 CJumpNode *jumpnode_get_by_name(const CString& name)
