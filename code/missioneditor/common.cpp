@@ -22,6 +22,9 @@
 #include "ship/ship.h"
 #include "weapon/weapon.h"
 
+#include <algorithm>
+#include <cstdlib>
+
 // to keep track of data
 char Voice_abbrev_briefing[NAME_LENGTH];
 char Voice_abbrev_campaign[NAME_LENGTH];
@@ -79,8 +82,48 @@ int mission_parse_date(const char *date)
 	return year * 10000 + month * 100 + day;
 }
 
-bool read_mission_identity(const char* pathname, SCP_string& created, SCP_string* name)
+time_t mission_file_time(const char* pathname)
 {
+	if (pathname == nullptr || *pathname == '\0')
+		return 0;
+
+	// cfile only treats a path as absolute if it uses the native separator, and Qt gives us '/' on Windows too
+	SCP_string native_path = pathname;
+	std::replace(native_path.begin(), native_path.end(), '/', DIR_SEPARATOR_CHAR);
+
+	const auto location = cf_find_file_location(native_path.c_str(), CF_TYPE_ANY);
+	return location.found ? location.m_time : 0;
+}
+
+bool mission_paths_match(const char* path1, const char* path2)
+{
+	SCP_string native_path1 = path1;
+	SCP_string native_path2 = path2;
+	std::replace(native_path1.begin(), native_path1.end(), '/', DIR_SEPARATOR_CHAR);
+	std::replace(native_path2.begin(), native_path2.end(), '/', DIR_SEPARATOR_CHAR);
+
+#ifdef _WIN32
+	return stricmp(native_path1.c_str(), native_path2.c_str()) == 0;
+#else
+	return native_path1 == native_path2;
+#endif
+}
+
+bool autosave_has_unsaved_changes(const mission_autosave_info& autosave, const char* pathname)
+{
+	// An autosave of a mission that had just been opened or saved matches the file, so it holds nothing to recover.
+	// If the file has changed since the autosave, the autosave is based on an older version of it.
+	return autosave.found && autosave.unsaved_changes && !autosave.source_file.empty()
+		&& mission_paths_match(autosave.source_file.c_str(), pathname)
+		&& autosave.source_time == mission_file_time(pathname);
+}
+
+bool read_mission_identity(const char* pathname, SCP_string& created, SCP_string* name, mission_autosave_info* autosave)
+{
+	if (autosave != nullptr) {
+		*autosave = mission_autosave_info();
+	}
+
 	CFILE* file = cfopen(pathname, "rb");
 	const size_t file_len = (file != nullptr) ? static_cast<size_t>(std::max(cfilelength(file), 0)) : 0;
 	if (file != nullptr) {
@@ -103,6 +146,34 @@ bool read_mission_identity(const char* pathname, SCP_string& created, SCP_string
 	} catch (const parse::ParseException& e) {
 		mprintf(("Unable to read '%s'!  Error message = %s.\n", pathname, e.what()));
 		return false;
+	}
+
+	// as in parse_mission_info(), skip any text at the top of the file
+	if (autosave != nullptr && skip_to_string("#Autosave Info", "#Mission Info") == 1) {
+		try {
+			if (optional_string("$Source File:")) {
+				stuff_string(autosave->source_file, F_RAW);
+				drop_white_space(autosave->source_file);
+				auto& source = autosave->source_file;
+				if (source.size() >= 2 && source.front() == '"' && source.back() == '"')
+					source = source.substr(1, source.size() - 2);
+			}
+			bool have_time = false, have_unsaved = false;
+			if (optional_string("$Source Time:")) {
+				SCP_string time_str;
+				stuff_string(time_str, F_RAW);
+				autosave->source_time = static_cast<time_t>(std::strtoll(time_str.c_str(), nullptr, 10));
+				have_time = true;
+			}
+			if (optional_string("$Unsaved Changes:")) {
+				stuff_boolean(&autosave->unsaved_changes);
+				have_unsaved = true;
+			}
+			autosave->found = have_time && have_unsaved;
+		} catch (const parse::ParseException& e) {
+			mprintf(("Unable to read the autosave information in '%s'!  Error message = %s.\n", pathname, e.what()));
+			*autosave = mission_autosave_info();
+		}
 	}
 
 	SCP_string mission_name;

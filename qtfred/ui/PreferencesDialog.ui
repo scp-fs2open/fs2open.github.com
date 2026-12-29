@@ -207,7 +207,7 @@
           <item row="0" column="0" colspan="2">
            <widget class="QCheckBox" name="offerAutosaveRecovery">
             <property name="toolTip">
-             <string>When opening a mission, offer to restore a newer autosave if one is found.</string>
+             <string>When opening a mission, offer to restore an autosave that has changes that were never saved.</string>
             </property>
             <property name="text">
              <string>Offer to load autosave on mission open</string>

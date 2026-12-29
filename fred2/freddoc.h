@@ -56,18 +56,23 @@ public:
 	/**
 	 * @brief Pushes an Undo item onto the stack
 	 *
-	 * @param[in] desc Optional. Description of the undo item
+	 * @param[in] desc            Optional. Description of the undo item
+	 * @param[in] source_file     The mission's file, if the document's path isn't set yet; nullptr to use the document's
+	 * @param[in] unsaved_changes Whether the mission has changes its file doesn't, when source_file is given
 	 *
 	 * @returns  0 If successful,
 	 * @returns  0 If autosave is disabled, or
 	 * @returns -1 If could not save to the stack
 	 */
-	int autosave(char *desc);
+	int autosave(char *desc, const char* source_file = nullptr, bool unsaved_changes = false);
 
 	/**
 	 * @brief Makes the current mission the oldest one Undo can go back to. Call whenever a mission replaces another.
+	 *
+	 * @param[in] source_file     The mission's file, if the document's path isn't set yet; nullptr to use the document's
+	 * @param[in] unsaved_changes Whether the mission has changes its file doesn't, when source_file is given
 	 */
-	void start_undo_history();
+	void start_undo_history(const char* source_file = nullptr, bool unsaved_changes = false);
 
 	/**
 	 * @brief Opens a mission file, or an autosave of it if the user picks one
