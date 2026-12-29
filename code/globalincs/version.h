@@ -72,6 +72,10 @@ struct version {
 version parse_version();
 version parse_version_inline();
 
+// the last day (YYYYMMDD) whose changes are in the given version: the day before the latest official release at or
+// below it, INT_MAX if it is newer than every release, or 0 if it is older than every release
+int release_date_of(const version& v);
+
 version get_executable_version();
 
 /**

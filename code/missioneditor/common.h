@@ -3,6 +3,7 @@
 #include "mission/missionmessage.h"
 #include "ship/anchor_t.h"
 
+#include <ctime>
 #include <functional>
 
 class object;
@@ -51,17 +52,42 @@ void time_to_mission_info_string(const std::tm* src, char* dest, size_t dest_max
 // returns a mission's $Created: or $Modified: date as YYYYMMDD, or -1 if it can't be parsed
 int mission_parse_date(const char *date);
 
+// What an autosave records, in an #Autosave Info section before #Mission Info, about the mission file it was made
+// from.  The mission parser skips everything before #Mission Info, so the section never becomes part of a mission.
+struct mission_autosave_info
+{
+	bool found = false;             // whether the file has an #Autosave Info section
+	SCP_string source_file;         // full path of the mission file, or empty if the mission was untitled
+	time_t source_time = 0;         // the mission file's modification time when the autosave was made
+	bool unsaved_changes = false;   // whether the mission had changes that had not been saved
+};
+
+// the modification time of the mission file at the given full path, or 0 if it can't be found
+time_t mission_file_time(const char* pathname);
+
+// whether two full paths name the same mission file
+bool mission_paths_match(const char* path1, const char* path2);
+
+// whether an autosave holds changes that were never saved to the given mission file: it was made from that file,
+// the file hasn't changed since, and the mission had unsaved changes at the time
+bool autosave_has_unsaved_changes(const mission_autosave_info& autosave, const char* pathname);
+
+// If saving the mission today would change which era rules apply to it, returns a message for the user that says
+// how.  Otherwise returns an empty string.
+SCP_string mission_save_era_change_message();
+
 /**
  * @brief Reads the $Created stamp, and optionally the $Name, of a mission file that may be damaged or need a newer FSO
  *
  * @param[in]  pathname Full path of the mission file
  * @param[out] created  The $Created stamp
  * @param[out] name     The $Name
+ * @param[out] autosave The #Autosave Info section, if the file is an autosave
  *
  * @returns false if the file is missing or has no readable name and $Created stamp, which would end the program in
  *  parse_main()
  */
-bool read_mission_identity(const char* pathname, SCP_string& created, SCP_string* name = nullptr);
+bool read_mission_identity(const char* pathname, SCP_string& created, SCP_string* name = nullptr, mission_autosave_info* autosave = nullptr);
 
 void stuff_special_arrival_anchor_name(char* buf, int iff_index, int restrict_to_players, bool retail_format);
 

@@ -156,6 +156,12 @@ public:
 
 	float dinky_shockwave_multiplier;	// damage multiplier for a dinky shockwave that doesn't specify its own damage
 
+	// the last day (YYYYMMDD) whose FSO changes the missions were balanced with; -1 means "go by the mission's
+	// modification date"
+	int balance_date;
+	bool balance_date_specified;		// by the table, as opposed to defaulted from the mod's target version
+	SCP_string balance_date_source;		// for the log
+
     void reset();
 };
 

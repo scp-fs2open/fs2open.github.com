@@ -11,6 +11,7 @@
 #include "ai/aibig.h"
 #include "def_files/def_files.h"
 #include "globalincs/pstypes.h"
+#include "globalincs/version.h"
 #include "localization/localize.h"
 #include "mod_table/mod_table.h"
 #include "parse/parselo.h"
@@ -57,6 +58,30 @@ int ai_path_type_match(char *p)
 	}
 
 	return -1;
+}
+
+// a date written YYYY-MM-DD, YYYY/MM/DD or YYYY.MM.DD, as YYYYMMDD; or -1 if it isn't one
+static int parse_balance_date(const SCP_string &str)
+{
+	if (str.size() != 10)
+		return -1;
+
+	char sep = str[4];
+	if ((sep != '-' && sep != '/' && sep != '.') || str[7] != sep)
+		return -1;
+
+	// check the non-separator characters
+	for (int i : { 0, 1, 2, 3, 5, 6, 8, 9 })
+		if (str[i] < '0' || str[i] > '9')
+			return -1;
+
+	int year = std::stoi(str.substr(0, 4));
+	int month = std::stoi(str.substr(5, 2));
+	int day = std::stoi(str.substr(8, 2));
+	if (month < 1 || month > 12 || day < 1 || day > 31)
+		return -1;
+
+	return year * 10000 + month * 100 + day;
 }
 
 
@@ -168,9 +193,43 @@ void parse_ai_profiles_tbl(const char *filename)
 			strcpy_s(profile->profile_name, profile_name);
 
 
+			bool balance_parsed = false;
+
 			// fill in any and all settings; they're all optional and can be in any order
 			while (!check_for_string("$Profile Name:") && !check_for_string("#End"))
 			{
+				bool is_balance_date = optional_string("$Balance Date:");
+				if (is_balance_date || optional_string("$Balance Version:"))
+				{
+					const char *field = is_balance_date ? "$Balance Date:" : "$Balance Version:";
+					SCP_string str;
+					stuff_string(str, F_RAW);
+					drop_white_space(str);
+
+					if (balance_parsed)
+						Warning(LOCATION, "AI profile '%s' has more than one $Balance Date: or $Balance Version:.  The last one will be used.", profile->profile_name);
+
+					int date = -1;
+					if (is_balance_date)
+						date = parse_balance_date(str);
+					else
+					{
+						gameversion::version v(str, 0);
+						if (v.isValid())
+							date = gameversion::release_date_of(v);
+					}
+
+					if (date >= 0)
+					{
+						profile->balance_date = date;
+						profile->balance_date_specified = true;
+						profile->balance_date_source = SCP_string(is_balance_date ? "balance date " : "balance version ") + str;
+						balance_parsed = true;
+					}
+					else
+						Warning(LOCATION, "%s '%s' in AI profile '%s' is not valid.  It will be ignored.", field, str.c_str(), profile->profile_name);
+				}
+
 				if (optional_string("$Player Afterburner Recharge Scale:"))
 					parse_float_list(profile->afterburner_recharge_scale, NUM_SKILL_LEVELS);
 
@@ -842,6 +901,12 @@ void ai_profiles_init()
 
 	// validate and process flags that depend on each other
 	for (auto &profile : Ai_profiles) {
+		// a mod that targets a version was balanced on it
+		if (!profile.balance_date_specified && Targeted_version_specified) {
+			profile.balance_date = gameversion::release_date_of(Targeted_version);
+			profile.balance_date_source = "target version " + gameversion::format_version(Targeted_version);
+		}
+
 		// the AI-ship attacker limit is built on the fixed limiter, so it never runs the retail eviction
 		if (profile.flags[AI::Profile_Flags::Max_attackers_applies_to_ai]) {
 			profile.flags.set(AI::Profile_Flags::Fix_max_attackers);
@@ -894,6 +959,10 @@ void ai_profile_t::reset()
 	default_form_on_wing_priority = 99;	// as originally assigned in ai_add_goal_sub_sexp()
 
 	dinky_shockwave_multiplier = Dinky_shockwave_default_multiplier;
+
+	balance_date = -1;
+	balance_date_specified = false;
+	balance_date_source.clear();
 
     for (int i = 0; i < NUM_SKILL_LEVELS; ++i) {
         max_incoming_asteroids[i] = 0;

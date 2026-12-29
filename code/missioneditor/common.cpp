@@ -22,6 +22,10 @@
 #include "ship/ship.h"
 #include "weapon/weapon.h"
 
+#include <algorithm>
+#include <cstdlib>
+#include <ctime>
+
 // to keep track of data
 char Voice_abbrev_briefing[NAME_LENGTH];
 char Voice_abbrev_campaign[NAME_LENGTH];
@@ -79,8 +83,93 @@ int mission_parse_date(const char *date)
 	return year * 10000 + month * 100 + day;
 }
 
-bool read_mission_identity(const char* pathname, SCP_string& created, SCP_string* name)
+SCP_string mission_save_era_change_message()
 {
+	// when the profile has a balance date, the mission's own date doesn't matter
+	auto profile = The_mission.ai_profile();
+	if (profile->balance_date >= 0)
+		return "";
+
+	time_t current_time;
+	time(&current_time);
+	auto timeinfo = localtime(&current_time);
+	int today = (timeinfo->tm_year + 1900) * 10000 + (timeinfo->tm_mon + 1) * 100 + timeinfo->tm_mday;
+
+	auto old_rules = mission_era_rules_for(profile, mission_parse_date(The_mission.modified));
+	auto new_rules = mission_era_rules_for(profile, today);
+
+	SCP_string stopping, starting;
+	for (auto rule : old_rules)
+		if (std::find(new_rules.begin(), new_rules.end(), rule) == new_rules.end())
+			stopping += SCP_string("\n- ") + rule->description;
+	for (auto rule : new_rules)
+		if (std::find(old_rules.begin(), old_rules.end(), rule) == old_rules.end())
+			starting += SCP_string("\n- ") + rule->description;
+
+	if (stopping.empty() && starting.empty())
+		return "";
+
+	SCP_string msg;
+	sprintf(msg, "Saving will change this mission's $Modified date from %s to today.  FSO uses that date to decide which balance adjustments apply to the mission, so the mission may play differently.", The_mission.modified);
+	if (!stopping.empty())
+		msg += "\n\nThese adjustments will stop applying:" + stopping;
+	if (!starting.empty())
+		msg += "\n\nThese adjustments will start applying:" + starting;
+
+	if (The_mission.ai_profile_index == 0)
+		msg += "\n\nTo keep the current behavior, add an AI profile and give it a Balance Date or Balance Version.";
+	else
+	{
+		msg += "\n\nTo keep the current behavior, give the AI profile '";
+		msg += profile->profile_name;
+		msg += "' a Balance Date or Balance Version.";
+	}
+
+	return msg;
+}
+
+time_t mission_file_time(const char* pathname)
+{
+	if (pathname == nullptr || *pathname == '\0')
+		return 0;
+
+	// cfile only treats a path as absolute if it uses the native separator, and Qt gives us '/' on Windows too
+	SCP_string native_path = pathname;
+	std::replace(native_path.begin(), native_path.end(), '/', DIR_SEPARATOR_CHAR);
+
+	const auto location = cf_find_file_location(native_path.c_str(), CF_TYPE_ANY);
+	return location.found ? location.m_time : 0;
+}
+
+bool mission_paths_match(const char* path1, const char* path2)
+{
+	SCP_string native_path1 = path1;
+	SCP_string native_path2 = path2;
+	std::replace(native_path1.begin(), native_path1.end(), '/', DIR_SEPARATOR_CHAR);
+	std::replace(native_path2.begin(), native_path2.end(), '/', DIR_SEPARATOR_CHAR);
+
+#ifdef _WIN32
+	return stricmp(native_path1.c_str(), native_path2.c_str()) == 0;
+#else
+	return native_path1 == native_path2;
+#endif
+}
+
+bool autosave_has_unsaved_changes(const mission_autosave_info& autosave, const char* pathname)
+{
+	// An autosave of a mission that had just been opened or saved matches the file, so it holds nothing to recover.
+	// If the file has changed since the autosave, the autosave is based on an older version of it.
+	return autosave.found && autosave.unsaved_changes && !autosave.source_file.empty()
+		&& mission_paths_match(autosave.source_file.c_str(), pathname)
+		&& autosave.source_time == mission_file_time(pathname);
+}
+
+bool read_mission_identity(const char* pathname, SCP_string& created, SCP_string* name, mission_autosave_info* autosave)
+{
+	if (autosave != nullptr) {
+		*autosave = mission_autosave_info();
+	}
+
 	CFILE* file = cfopen(pathname, "rb");
 	const size_t file_len = (file != nullptr) ? static_cast<size_t>(std::max(cfilelength(file), 0)) : 0;
 	if (file != nullptr) {
@@ -103,6 +192,34 @@ bool read_mission_identity(const char* pathname, SCP_string& created, SCP_string
 	} catch (const parse::ParseException& e) {
 		mprintf(("Unable to read '%s'!  Error message = %s.\n", pathname, e.what()));
 		return false;
+	}
+
+	// as in parse_mission_info(), skip any text at the top of the file
+	if (autosave != nullptr && skip_to_string("#Autosave Info", "#Mission Info") == 1) {
+		try {
+			if (optional_string("$Source File:")) {
+				stuff_string(autosave->source_file, F_RAW);
+				drop_white_space(autosave->source_file);
+				auto& source = autosave->source_file;
+				if (source.size() >= 2 && source.front() == '"' && source.back() == '"')
+					source = source.substr(1, source.size() - 2);
+			}
+			bool have_time = false, have_unsaved = false;
+			if (optional_string("$Source Time:")) {
+				SCP_string time_str;
+				stuff_string(time_str, F_RAW);
+				autosave->source_time = static_cast<time_t>(std::strtoll(time_str.c_str(), nullptr, 10));
+				have_time = true;
+			}
+			if (optional_string("$Unsaved Changes:")) {
+				stuff_boolean(&autosave->unsaved_changes);
+				have_unsaved = true;
+			}
+			autosave->found = have_time && have_unsaved;
+		} catch (const parse::ParseException& e) {
+			mprintf(("Unable to read the autosave information in '%s'!  Error message = %s.\n", pathname, e.what()));
+			*autosave = mission_autosave_info();
+		}
 	}
 
 	SCP_string mission_name;

@@ -310,8 +310,14 @@ void FredView::setEditor(Editor* editor, EditorViewport* viewport) {
 		save.set_view_orient(_viewport->camera.view_orient);
 		save.set_fred_alt_names(Fred_alt_names);
 		save.set_fred_callsigns(Fred_callsigns);
+
+		mission_autosave_info info;
+		info.source_file = QDir::toNativeSeparators(saveName).toStdString();
+		info.source_time = mission_file_time(info.source_file.c_str());
+		info.unsaved_changes = _missionModified;
+
 		// shown for one interval, so a later successful autosave clears it and a persistent failure shows it again
-		if (save.save_autosave_file(savePath.toUtf8().constData()) != 0) {
+		if (save.save_autosave_file(savePath.toUtf8().constData(), info) != 0) {
 			statusBar()->showMessage(
 				tr("Autosave failed at %1").arg(QDateTime::currentDateTime().toString(QStringLiteral("h:mm:ss AP"))),
 				_viewport->autosave_interval_seconds * 1000);
@@ -528,9 +534,23 @@ bool FredView::performPreSaveCheck(int* outFixCount) {
 	}
 }
 
+bool FredView::confirmEraChangeOnSave() {
+	auto eraChange = mission_save_era_change_message();
+	if (eraChange.empty())
+		return true;
+
+	auto answer = QMessageBox::warning(this, tr("Mission balance era will change"),
+		QString::fromStdString(eraChange) + "\n\n" + tr("Save anyway?"),
+		QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+	return answer == QMessageBox::Yes;
+}
+
 bool FredView::saveMissionToCurrentPath() {
 	if (saveName.isEmpty())
 		return saveMissionAs();
+
+	if (!confirmEraChangeOnSave())
+		return false;
 
 	int fixCount = -1;
 	if (!performPreSaveCheck(&fixCount))
@@ -576,6 +596,9 @@ void FredView::updateWindowTitle() {
 }
 
 bool FredView::saveMissionAs() {
+	if (!confirmEraChangeOnSave())
+		return false;
+
 	// Run the pre-save check before the file dialog so that cancelling does not
 	// leave the designer with a half-chosen save path.
 	int fixCount = -1;
