@@ -126,12 +126,6 @@ bool shadows_use_raytraced_local_lights();
 // vulkan_scene_texture_begin().
 bool shadows_rt_scene_needed();
 
-// Sets how the ray tracing scene shows a ship, a player start or a prop. An editor sets this before
-// gr_scene_texture_begin() or gr_prepare_frame_ray_tracing(), so that the rays hit the models that the editor draws. The
-// function sets the render parameters, or returns false if the editor does not draw the model. If this is empty, the
-// scene uses the parameters of the game.
-extern std::function<bool(object*, model_render_params*)> Ray_tracing_editor_params;
-
 extern matrix4 Shadow_view_matrix_light;
 extern matrix4 Shadow_view_matrix_render;
 
@@ -209,7 +203,7 @@ void shadow_cascade_params_shutdown();
 // view_origin: the camera position in TLAS-relative space (see Shadow_rt_tlas_origin and
 // shadow_cascade_static_data::shadow_ray_view_origin, uniform_structs.h). Ordinary passes
 // use shadow_rt_relative(Eye_position); the cockpit pass renders in its own frame and
-// uses Shadow_cockpit_ray. Only the RT shadow shaders read it, so the rasterized
+// uses shadow_cockpit_pass. Only the RT shadow shaders read it, so the rasterized
 // shadow-map passes just pass vmd_zero_vector.
 // allow_viewer_self_shadow: lets the viewer ship's own hull (TLAS_MASK_VIEWER_HULL,
 // shadows.h) cast shadows in this pass. True only for the cockpit's own shading.
@@ -222,9 +216,18 @@ struct shadow_ray_params {
 	uint8_t cull_mask = SHADOW_RAY_CULL_MASK_EXCLUDE_VIEWER_HULL;
 };
 
-// The ray state of the cockpit pass. ship_render_player_ship() sets it. The hull and the cockpit model use the same
-// origin, because the TLAS has the cockpit model at the same place relative to the hull as the image.
-extern shadow_ray_params Shadow_cockpit_ray;
+// The cockpit pass. While this object exists, the deferred lighting uses its ray state. The hull and the cockpit model use
+// the same origin, because the TLAS has the cockpit model at the same place relative to the hull as the image.
+class shadow_cockpit_pass {
+  public:
+	explicit shadow_cockpit_pass(const shadow_ray_params& ray);
+	~shadow_cockpit_pass();
+
+	shadow_cockpit_pass(const shadow_cockpit_pass&) = delete;
+	shadow_cockpit_pass& operator=(const shadow_cockpit_pass&) = delete;
+
+	const shadow_ray_params ray;
+};
 
 // The ray origin and cull mask of the current deferred lighting pass: the cockpit pass or the
 // main scene pass.

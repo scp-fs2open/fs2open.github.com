@@ -15,6 +15,7 @@
 namespace graphics::vulkan {
 
 struct RenderTarget;
+class VulkanLightTest;
 class VulkanPathTracing;
 class VulkanRtDebug;
 
@@ -1574,6 +1575,7 @@ private:
 	VulkanMotionVectors m_motionVectors;
 	VulkanBindlessDebug m_bindlessDebug;
 	std::unique_ptr<VulkanRtDebug> m_rtDebug;
+	std::unique_ptr<VulkanLightTest> m_lightTest;
 	std::unique_ptr<VulkanPathTracing> m_pathTracing;
 	bool createVelocitySceneResources();
 	bool m_velocityActive = false;

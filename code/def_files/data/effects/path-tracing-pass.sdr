@@ -69,10 +69,7 @@ layout(set = 1, binding = 10) uniform sampler2D gbuffer[4]; // color, position, 
 #define COUNTER_LIT 6
 #define COUNTER_LIMITS 7
 
-float luminance(vec3 color)
-{
-	return dot(color, vec3(0.2126, 0.7152, 0.0722));
-}
+#include "rt-common.sdr"
 
 void addFixedPoint(int index, float value, float scale)
 {
@@ -100,14 +97,6 @@ PtMaterial getMaterial(RtSurface surface)
 	material.roughness = clamp(1.0 - surface.gloss, 0.0, 1.0);
 	material.fresnel = surface.fresnel;
 	return material;
-}
-
-bool cameraRay(ivec2 pixel, out vec3 direction)
-{
-	// The raster viewport has a negative height, so y points up
-	vec2 ndc = (vec2(pixel) + 0.5 - viewport.xy) / viewport.zw * 2.0 - 1.0;
-	direction = normalize(rayForward.xyz + ndc.x * rayRight.xyz + ndc.y * rayUp.xyz);
-	return all(lessThan(abs(ndc), vec2(1.0)));
 }
 
 // Adds a pixel of the accumulation image to the counters

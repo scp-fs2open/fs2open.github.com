@@ -453,7 +453,8 @@ enum class gr_capability {
 	// The CORTAO screen-space ambient occlusion passes (graphics/ssao.h). OpenGL needs GLSL 4.20:
 	// 4.00 for fma() and bitCount(), and 4.20 for the scalar swizzles in CORTAOFilterPass.h.
 	CAPABILITY_SCREEN_SPACE_AO,
-	// The reference path tracer (graphics/path_tracing.h). Vulkan only. Needs ray queries and the bindless table.
+	// Path tracing (graphics/path_tracing.h): the traced direct light, the global illumination and the reference path tracer.
+	// Vulkan only. Needs ray queries and the bindless table.
 	CAPABILITY_PATH_TRACING
 };
 

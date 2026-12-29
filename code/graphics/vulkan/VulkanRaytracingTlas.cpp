@@ -11,7 +11,7 @@
 #include "VulkanBarrier.h"
 #include "VulkanBindless.h"
 #include "VulkanDeletionQueue.h"
-#include "VulkanPostProcessingRtDebug.h"
+#include "VulkanRtDebugPass.h"
 
 #include "VulkanState.h"
 
@@ -19,6 +19,7 @@
 #include "debris/debris.h"
 #include "globalincs/systemvars.h"
 #include "graphics/path_tracing.h"
+#include "graphics/ray_tracing_editor.h"
 #include "graphics/shadows.h"
 #include "mod_table/mod_table.h"
 #include "model/model.h"
@@ -73,7 +74,7 @@ static bool submodelPassesDetailBox(const polymodel* pm, int submodel_num, const
 
 bool VulkanRaytracingManager::isHitDataWanted()
 {
-	return (VulkanRtDebug::isModeValid() || path_tracing_active()) && getBindlessTable() != nullptr;
+	return (isRtDebugModeValid() || path_tracing_active()) && getBindlessTable() != nullptr;
 }
 
 uint32_t VulkanRaytracingManager::getInstanceHash() const
@@ -403,6 +404,7 @@ void VulkanRaytracingManager::gatherShadowCasterInstances()
 	// and is specific to the rasterized cascade layout. Starting unfiltered is
 	// simpler and safe (never wrongly excludes a caster); spatial culling of
 	// the instance set can be added later if profiling shows it's needed.
+	const auto* editor = ray_tracing_editor_frame::current();
 	object* objp = Objects;
 	for (int i = 0; i <= Highest_object_index; i++, objp++) {
 		if (objp->flags[Object::Object_Flags::Should_be_dead]) {
@@ -432,10 +434,10 @@ void VulkanRaytracingManager::gatherShadowCasterInstances()
 			SceneObject object;
 			object.pm = pm;
 			object.pmi = pmi;
-			if (!Ray_tracing_editor_params) {
+			if (!editor) {
 				ship_set_material_params(&object.params, shipp);
 				ship_set_hull_params(&object.params, objp);
-			} else if (!Ray_tracing_editor_params(objp, &object.params)) {
+			} else if (!editor->params(objp, &object.params)) {
 				continue;
 			}
 			if (objp == Viewer_obj) {
@@ -511,8 +513,8 @@ void VulkanRaytracingManager::gatherShadowCasterInstances()
 			SceneObject object;
 			object.pm = pm;
 			object.pmi = pmi;
-			if (Ray_tracing_editor_params) {
-				if (!Ray_tracing_editor_params(objp, &object.params)) {
+			if (editor) {
+				if (!editor->params(objp, &object.params)) {
 					continue;
 				}
 			} else if (objp->type == OBJ_PROP) {

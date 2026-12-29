@@ -722,15 +722,26 @@ void LabUi::build_ssao_controls(bool orthographic)
 
 void LabUi::build_path_tracing_controls()
 {
-	// The path tracer does not support VR
-	if (!path_tracing_supported() || openxr_enabled()) {
+	if (!path_tracing_supported()) {
 		return;
 	}
 
 	path_tracing_settings settings = Path_tracing_settings;
-	int mode = static_cast<int>(settings.mode);
-	bool changed = Combo("Path Tracing", &mode, "Off\0Reference path tracer\0Traced direct light\0Global illumination\0");
-	settings.mode = static_cast<PathTracingMode>(mode);
+	bool changed = false;
+	static const char* mode_names[] = {"Off", "Reference path tracer", "Traced direct light", "Global illumination"};
+	with_Combo("Path Tracing", mode_names[static_cast<int>(settings.mode)]) {
+		for (int i = 0; i < IM_ARRAYSIZE(mode_names); ++i) {
+			const auto mode = static_cast<PathTracingMode>(i);
+			// VR has no reference mode. See path_tracing_active().
+			if (mode == PathTracingMode::Reference && openxr_enabled()) {
+				continue;
+			}
+			if (Selectable(mode_names[i], mode == settings.mode)) {
+				settings.mode = mode;
+				changed = true;
+			}
+		}
+	}
 	const bool global = settings.mode == PathTracingMode::GlobalIllumination;
 	if (settings.mode == PathTracingMode::DirectLight || global) {
 		changed |= SliderInt("Paths per Pixel", &settings.light_rays, 1, PATH_TRACING_MAX_LIGHT_RAYS);

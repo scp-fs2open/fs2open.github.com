@@ -4,11 +4,12 @@
 // VulkanPostProcessingRtDebug.cpp.
 layout(local_size_x = 8, local_size_y = 8) in;
 
-// These values must match VulkanPostProcessingRtDebug.cpp
+// These values must match VulkanRtDebugPass.h
 #define SOURCE_TRACED 0
 #define SOURCE_GBUFFER 1
 #define SOURCE_DIFFERENCE 2
 
+// These values must match VulkanPostProcessingRtDebug.cpp
 #define CLASS_EMPTY 0
 #define CLASS_RASTER_ONLY 1
 #define CLASS_TRACED_ONLY 2

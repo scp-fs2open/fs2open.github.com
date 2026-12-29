@@ -2,13 +2,12 @@
 
 #include "graphics/2d.h"
 #include "graphics/openxr.h"
+#include "graphics/ray_tracing_editor.h"
 #include "globalincs/globals.h"
 #include "options/Option.h"
 
 path_tracing_settings Path_tracing_settings;
 int Path_tracing_sample_count = 0;
-
-static bool Editor_view_supported = false;
 
 // Reference mode is not in the list, because it is a tool for checks and needs a scene that does not change.
 // coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
@@ -48,16 +47,17 @@ bool path_tracing_supported()
 	return gr_is_capable(gr_capability::CAPABILITY_PATH_TRACING);
 }
 
-void path_tracing_set_editor_view_supported(bool supported)
-{
-	Editor_view_supported = supported;
-}
-
 bool path_tracing_active()
 {
 	const auto& settings = Path_tracing_settings;
-	if (settings.mode == PathTracingMode::Off || (Fred_running && !Editor_view_supported) || !path_tracing_supported()) {
+	if (settings.mode == PathTracingMode::Off || !path_tracing_supported()) {
 		return false;
+	}
+	if (Fred_running) {
+		const auto* editor = ray_tracing_editor_frame::current();
+		if (editor == nullptr || !editor->path_tracing) {
+			return false;
+		}
 	}
 	// The reference and the tests add the samples of many frames, but the head always moves
 	return !openxr_enabled() ||

@@ -20,6 +20,7 @@
 #include <graphics/matrix.h>
 #include <graphics/light.h>
 #include <graphics/path_tracing.h>
+#include <graphics/ray_tracing_editor.h>
 #include <graphics/shadows.h>
 #include <lighting/lighting.h>
 #include <starfield/starfield.h>
@@ -1016,22 +1017,7 @@ void FredRenderer::render_deferred_models(model_draw_list& scene) {
 		model_render_queue(&params, &scene, model_num, model_instance_num, &objp->orient, &objp->pos);
 	}
 
-	scene.init_render();
-
-	if (Shadow_quality != ShadowQuality::Disabled) {
-		shadow_cascade_params_bind(Num_cockpit_shadow_cascades, Num_shadow_cascades);
-	}
-
 	gr_zbuffer_set(ZBUFFER_TYPE_FULL);
-	scene.render_all(ZBUFFER_TYPE_FULL);
-	gr_zbuffer_set(ZBUFFER_TYPE_READ);
-	gr_zbias(0);
-	gr_set_cull(0);
-	gr_clear_states();
-	gr_set_fill_mode(GR_FILL_MODE_SOLID);
-
-	gr_deferred_lighting_msaa();
-	gr_deferred_lighting_end();
 
 	// The parser does not make the volume of a volumetric nebula when Fred_running is set, so there is no fog to draw.
 	// render_volumetric_overlay() shows the nebula.
@@ -1039,12 +1025,11 @@ void FredRenderer::render_deferred_models(model_draw_list& scene) {
 	if (no_volume) {
 		gr_override_fog(true);
 	}
-	gr_deferred_lighting_finish();
+	obj_render_deferred_models(&scene);
 	if (no_volume) {
 		gr_override_fog(false);
 	}
 
-	gr_reset_lighting();
 	gr_zbuffer_set(ZBUFFER_TYPE_FULL);
 
 	disable_htl();
@@ -1054,16 +1039,8 @@ void FredRenderer::render_transparent_models(model_draw_list& scene) {
 	enable_htl();
 
 	gr_zbuffer_set(ZBUFFER_TYPE_READ);
-	scene.render_all(ZBUFFER_TYPE_READ);
-	scene.render_all(ZBUFFER_TYPE_NONE);
-	scene.render_insignias();
-	scene.render_arcs();
-
+	obj_render_transparent_models(&scene);
 	gr_zbuffer_set(ZBUFFER_TYPE_FULL);
-	gr_zbias(0);
-	gr_set_cull(0);
-	gr_set_fill_mode(GR_FILL_MODE_SOLID);
-	gr_clear_states();
 	gr_reset_lighting();
 
 	disable_htl();
@@ -1096,9 +1073,9 @@ void FredRenderer::render_models(int cur_object_index, bool solidModels) {
 	bool f = false;
 	enable_htl();
 
-	// Mirrors obj_render_queue_all()'s bind right before scene.render_all(). The model shaders
+	// Mirrors obj_render_deferred_models()'s bind right before scene.render_all(). The model shaders
 	// read rtShadowSampleCount, the RTAO params and the per-cascade smoothness out of this block,
-	// but that bind lives in obj_render_queue_all() and we render through obj_render_all(), so
+	// but that bind lives in obj_render_deferred_models() and we render through obj_render_all(), so
 	// nothing here binds it for the model pass. Without it the pass runs on the zero-filled
 	// fallback UBO -- a sample count of 0, which collapses traceShadowRayCone() to a single hard
 	// ray and makes shadows ignore the sun's angular size entirely.
@@ -1156,12 +1133,9 @@ void FredRenderer::render_frame(int cur_object_index,
 	// Path tracing and -gr_rt_debug need a deferred pass. Without the solid models and the light, there is nothing to trace.
 	const bool pathTracingPossible = view().Graphics.enablePostProcessing && view().Show_ship_models &&
 		view().Lighting_on && light_deferred_enabled();
-	path_tracing_set_editor_view_supported(pathTracingPossible);
+	const ray_tracing_editor_frame rayTracingFrame(
+		[this](object* objp, model_render_params* params) { return setModelParams(objp, params); }, pathTracingPossible);
 	const bool deferred = pathTracingPossible && (path_tracing_active() || Cmdline_gr_rt_debug > 0);
-
-	Ray_tracing_editor_params = [this](object* objp, model_render_params* params) {
-		return setModelParams(objp, params);
-	};
 
 	// Optionally run the 3D world through the game's HDR post-processing pipeline (bloom,
 	// tonemapping) instead of drawing straight to the default framebuffer.
@@ -1175,7 +1149,6 @@ void FredRenderer::render_frame(int cur_object_index,
 		// Vulkan would go missing or use old positions.
 		gr_prepare_frame_ray_tracing();
 	}
-	Ray_tracing_editor_params = nullptr;
 
 	// Force max star detail so the editor always shows the full Num_stars count
 	// regardless of the player's graphics quality setting (Detail.num_stars can be 0).
@@ -1333,9 +1306,6 @@ void FredRenderer::render_frame(int cur_object_index,
 	g3_set_view_matrix(&_viewport->camera.eye_pos, &_viewport->camera.eye_orient, EDITOR_DEFAULT_FOV);
 
 	continuePathTracing();
-
-	// Other views, such as the briefing map, have no deferred pass
-	path_tracing_set_editor_view_supported(false);
 }
 void FredRenderer::resize(int width, int height) {
 	// Make sure the following call targets the right view port

@@ -245,6 +245,7 @@ add_file_folder("Default files\\\\data\\\\effects"
 	def_files/data/effects/direct-light-c.sdr
 	def_files/data/effects/light-bounce-c.sdr
 	def_files/data/effects/light-change-c.sdr
+	def_files/data/effects/rt-common.sdr
 	def_files/data/effects/rt-debug-c.sdr
 	def_files/data/effects/rt-debug.sdr
 	def_files/data/effects/rt-scene.sdr
@@ -519,6 +520,8 @@ add_file_folder("Graphics"
 	graphics/shadows.h
 	graphics/path_tracing.cpp
 	graphics/path_tracing.h
+	graphics/ray_tracing_editor.cpp
+	graphics/ray_tracing_editor.h
 	graphics/ssao.cpp
 	graphics/ssao.h
 	graphics/tmapper.h
@@ -681,8 +684,12 @@ if (FSO_BUILD_WITH_VULKAN)
 		graphics/vulkan/VulkanPostProcessingDenoiser.h
 		graphics/vulkan/VulkanPostProcessingPathTracing.cpp
 		graphics/vulkan/VulkanPostProcessingPathTracing.h
+		graphics/vulkan/VulkanPostProcessingLightTest.cpp
+		graphics/vulkan/VulkanPostProcessingLightTest.h
 		graphics/vulkan/VulkanPostProcessingRtDebug.cpp
 		graphics/vulkan/VulkanPostProcessingRtDebug.h
+		graphics/vulkan/VulkanRtDebugPass.cpp
+		graphics/vulkan/VulkanRtDebugPass.h
 		graphics/vulkan/VulkanPostProcessingLDR.cpp
 		graphics/vulkan/VulkanPostProcessingLighting.cpp
 		graphics/vulkan/VulkanPostProcessingMSAA.cpp

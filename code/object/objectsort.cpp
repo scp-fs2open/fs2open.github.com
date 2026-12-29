@@ -322,6 +322,51 @@ void obj_render_all(const std::function<void(object*)>& render_function, bool *d
 	batching_render_all(true);
 }
 
+void obj_render_deferred_models(model_draw_list* scene)
+{
+	scene->init_render();
+
+	// The model shaders read the settings of the raytraced shadows from this block
+	if (Shadow_quality != ShadowQuality::Disabled) {
+		shadow_cascade_params_bind(Num_cockpit_shadow_cascades, Num_shadow_cascades);
+	}
+
+	scene->render_all(ZBUFFER_TYPE_FULL);
+	gr_zbuffer_set(ZBUFFER_TYPE_READ);
+	gr_zbias(0);
+	gr_set_cull(0);
+
+	gr_clear_states();
+	gr_set_fill_mode(GR_FILL_MODE_SOLID);
+	gr_deferred_lighting_msaa();
+
+	decals::renderAll();
+
+	gr_deferred_lighting_end();
+	gr_deferred_lighting_finish();
+
+	gr_zbuffer_set(ZBUFFER_TYPE_READ);
+
+	gr_reset_lighting();
+}
+
+void obj_render_transparent_models(model_draw_list* scene)
+{
+	scene->render_all(ZBUFFER_TYPE_READ);
+	scene->render_all(ZBUFFER_TYPE_NONE);
+
+	scene->render_outlines();
+	scene->render_insignias();
+	scene->render_arcs();
+
+	gr_zbuffer_set(ZBUFFER_TYPE_READ);
+	gr_zbias(0);
+	gr_set_cull(0);
+	gr_set_fill_mode(GR_FILL_MODE_SOLID);
+
+	gr_clear_states();
+}
+
 void obj_render_queue_all()
 {
 	GR_DEBUG_SCOPE("Render all objects");
@@ -368,44 +413,6 @@ void obj_render_queue_all()
 		}
 	}
 
-	scene.init_render();
-
-	if (Shadow_quality != ShadowQuality::Disabled) {
-		shadow_cascade_params_bind(Num_cockpit_shadow_cascades, Num_shadow_cascades);
-	}
-
-	scene.render_all(ZBUFFER_TYPE_FULL);
-	gr_zbuffer_set(ZBUFFER_TYPE_READ);
-	gr_zbias(0);
-	gr_set_cull(0);
-
-	gr_clear_states();
-	gr_set_fill_mode(GR_FILL_MODE_SOLID);
-	gr_deferred_lighting_msaa();
-
-	decals::renderAll();
-
- 	gr_deferred_lighting_end();
-	gr_deferred_lighting_finish();
-
-	gr_zbuffer_set(ZBUFFER_TYPE_READ);
-
-	gr_reset_lighting();
-
-	// now render transparent meshes
-	scene.render_all(ZBUFFER_TYPE_READ);
-	scene.render_all(ZBUFFER_TYPE_NONE);
-
-	// render electricity effects and insignias
-	scene.render_outlines();
-	scene.render_insignias();
-	scene.render_arcs();
-
-	gr_zbuffer_set(ZBUFFER_TYPE_READ);
-	gr_zbias(0);
-	gr_set_cull(0);
-	gr_set_fill_mode(GR_FILL_MODE_SOLID);
-
-	gr_clear_states();
-
+	obj_render_deferred_models(&scene);
+	obj_render_transparent_models(&scene);
 }

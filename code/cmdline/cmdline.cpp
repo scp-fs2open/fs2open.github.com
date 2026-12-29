@@ -2493,24 +2493,28 @@ bool SetCmdlineParams()
 		Cmdline_gr_rt_debug = gr_rt_debug_arg.get_int();
 	}
 
+	const char* path_tracing_reason = nullptr;
 	if (gr_path_trace_arg.found()) {
+		path_tracing_reason = "-gr_path_trace";
 		Path_tracing_settings.mode = PathTracingMode::Reference;
 		Path_tracing_settings.samples = std::clamp(gr_path_trace_arg.get_int(), 1, PATH_TRACING_MAX_SAMPLES);
 	}
 
 	if (gr_path_trace_direct_arg.found()) {
+		path_tracing_reason = "-gr_path_trace_direct";
 		Path_tracing_settings.mode = PathTracingMode::DirectLight;
 		Path_tracing_settings.light_rays = std::clamp(gr_path_trace_direct_arg.get_int(), 1, PATH_TRACING_MAX_LIGHT_RAYS);
 	}
 
 	if (gr_path_trace_gi_arg.found()) {
+		path_tracing_reason = "-gr_path_trace_gi";
 		Path_tracing_settings.mode = PathTracingMode::GlobalIllumination;
 		Path_tracing_settings.light_rays = std::clamp(gr_path_trace_gi_arg.get_int(), 1, PATH_TRACING_MAX_LIGHT_RAYS);
 	}
 
-	if (Path_tracing_settings.mode != PathTracingMode::Off) {
+	if (path_tracing_reason != nullptr) {
 		options::OptionsManager::instance()->setOverride("Graphics.PathTracing",
-			std::unique_ptr<json_t>(json_integer(static_cast<int>(Path_tracing_settings.mode))), "-gr_path_trace");
+			std::unique_ptr<json_t>(json_integer(static_cast<int>(Path_tracing_settings.mode))), path_tracing_reason);
 	}
 
 	if (gr_path_trace_no_denoise_arg.found()) {

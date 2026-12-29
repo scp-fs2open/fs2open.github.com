@@ -53,10 +53,7 @@ layout(push_constant) uniform DenoisePass {
 // A half float can hold all pairs of two counts up to this value
 #define MAX_HISTORY 31.0
 
-float luminance(vec3 color)
-{
-	return dot(color, vec3(0.2126, 0.7152, 0.0722));
-}
+#include "rt-common.sdr"
 
 vec2 packNormal(vec3 n)
 {
@@ -81,13 +78,6 @@ float packLengths(vec2 lengths)
 vec2 unpackLengths(float value)
 {
 	return vec2(mod(value, 32.0), floor(value / 32.0));
-}
-
-// The world direction of a pixel. Its length along the view axis is 1.
-vec3 viewRay(ivec2 pixel)
-{
-	vec2 ndc = (vec2(pixel) + 0.5 - viewport.xy) / viewport.zw * 2.0 - 1.0;
-	return rayForward.xyz + ndc.x * rayRight.xyz + ndc.y * rayUp.xyz;
 }
 
 float getRoughness(ivec2 pixel)

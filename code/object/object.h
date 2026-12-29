@@ -391,6 +391,12 @@ polymodel_instance *object_get_model_instance(const object *objp);
 
 void obj_render_queue_all();
 
+// Draws the opaque models of a scene with the deferred path. Call gr_deferred_lighting_begin(), model_draw_list::init() and
+// the functions that add the models to the scene before.
+void obj_render_deferred_models(model_draw_list* scene);
+// Draws the other parts of the scene after obj_render_deferred_models(): transparent models, outlines, insignias and arcs
+void obj_render_transparent_models(model_draw_list* scene);
+
 /**
  * @brief Compares two object pointers and determines if they refer to the same object
  *

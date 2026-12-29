@@ -61,11 +61,8 @@ bool path_tracing_supported();
 // Removes the option if the renderer cannot run the path tracer
 void path_tracing_remove_unsupported_options();
 
-// Whether the current view of an editor has a deferred pass, which path tracing needs. Set this to true before
-// gr_scene_texture_begin(), and to false after the frame. An editor without this call has no path tracing.
-void path_tracing_set_editor_view_supported(bool supported);
-
 // Whether the renderer uses the mode of the settings now. This is false for Off. VR has no reference mode and no tests.
+// An editor needs a ray_tracing_editor_frame that permits path tracing.
 bool path_tracing_active();
 
 // Whether the current mode uses the denoiser. The denoiser needs motion vectors.

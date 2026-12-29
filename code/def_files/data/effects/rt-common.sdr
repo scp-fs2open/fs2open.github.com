@@ -1,0 +1,27 @@
+// Functions that the path tracer, the denoiser and the ray tracing debug views share. Include this file after the uniform
+// block of the pass, which must contain viewport, rayForward, rayRight and rayUp. See RtCamera in VulkanRtView.h.
+
+float luminance(vec3 color)
+{
+	return dot(color, vec3(0.2126, 0.7152, 0.0722));
+}
+
+// The position of the pixel center in the viewport, from -1 to 1. The raster viewport has a negative height, so y points up.
+vec2 viewportPosition(ivec2 pixel)
+{
+	return (vec2(pixel) + 0.5 - viewport.xy) / viewport.zw * 2.0 - 1.0;
+}
+
+// The world direction of a pixel. Its length along the view axis is 1.
+vec3 viewRay(ivec2 pixel)
+{
+	vec2 ndc = viewportPosition(pixel);
+	return rayForward.xyz + ndc.x * rayRight.xyz + ndc.y * rayUp.xyz;
+}
+
+// The ray direction of a pixel, as a unit vector. Returns false if the pixel is not in the viewport.
+bool cameraRay(ivec2 pixel, out vec3 direction)
+{
+	direction = normalize(viewRay(pixel));
+	return all(lessThan(abs(viewportPosition(pixel)), vec2(1.0)));
+}

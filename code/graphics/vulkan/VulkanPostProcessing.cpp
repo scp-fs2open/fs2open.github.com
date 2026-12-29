@@ -1,5 +1,6 @@
 #include "VulkanPostProcessing.h"
 #include "VulkanPostProcessingPathTracing.h"
+#include "VulkanPostProcessingLightTest.h"
 #include "VulkanPostProcessingRtDebug.h"
 
 #include <array>
@@ -47,7 +48,8 @@ void setPostProcessor(VulkanPostProcessor* pp)
 }
 
 VulkanPostProcessor::VulkanPostProcessor()
-	: m_rtDebug(std::make_unique<VulkanRtDebug>()), m_pathTracing(std::make_unique<VulkanPathTracing>())
+	: m_rtDebug(std::make_unique<VulkanRtDebug>()), m_lightTest(std::make_unique<VulkanLightTest>()),
+	  m_pathTracing(std::make_unique<VulkanPathTracing>())
 {
 }
 
@@ -55,7 +57,7 @@ VulkanPostProcessor::~VulkanPostProcessor() = default;
 
 void VulkanPostProcessor::executeRtDebug(vk::CommandBuffer cmd)
 {
-	m_rtDebug->execute(cmd, nullptr);
+	m_rtDebug->execute(cmd);
 }
 
 void VulkanPostProcessor::renderDeferredLights(vk::CommandBuffer cmd)
@@ -74,7 +76,7 @@ void VulkanPostProcessor::renderDeferredLights(vk::CommandBuffer cmd)
 		rasterLight == RasterLight::None ? vk::ImageView() : m_cortao.execute(cmd, m_upscalerActive);
 	m_lighting.render(cmd, ssao, lights);
 
-	m_rtDebug->execute(cmd, &rtLights);
+	m_lightTest->execute(cmd, rtLights);
 	m_pathTracing->execute(cmd, rtLights);
 }
 
@@ -392,6 +394,7 @@ bool VulkanPostProcessor::init(vk::Device device, vk::PhysicalDevice physDevice,
 	m_upscaler.init(m_ctx);
 	m_bindlessDebug.init(m_ctx);
 	m_rtDebug->init(m_ctx, m_sceneColor, m_deferred);
+	m_lightTest->init(m_ctx, m_sceneColor, m_deferred);
 	m_pathTracing->init(m_ctx, m_sceneColor, m_deferred, m_motionVectors.drawnMotion());
 
 	// Initialize MSAA resources if MSAA is enabled and G-buffer is ready
@@ -414,6 +417,7 @@ void VulkanPostProcessor::shutdown()
 		m_ctx.device.waitIdle();
 
 		m_pathTracing->shutdown();
+		m_lightTest->shutdown();
 		m_rtDebug->shutdown();
 		m_bindlessDebug.shutdown();
 		m_upscaler.destroyTargets();
@@ -1010,6 +1014,8 @@ void VulkanPostProcessor::blitToSwapChain(vk::CommandBuffer cmd)
 			texArrayInfos[0].imageView = m_bindlessDebug.outputView();
 		} else if (m_rtDebug->outputView()) {
 			texArrayInfos[0].imageView = m_rtDebug->outputView();
+		} else if (m_lightTest->outputView()) {
+			texArrayInfos[0].imageView = m_lightTest->outputView();
 		}
 		writer.setImageArray(MaterialBinding::TextureArray, texArrayInfos);
 	}

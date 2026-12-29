@@ -1,4 +1,4 @@
-// The inputs of the ray tracing debug shaders. The C++ side is VulkanPostProcessingRtDebug.cpp.
+// The inputs of the ray tracing debug shaders. The C++ side is VulkanRtDebugPass.cpp.
 #define RT_RECORDS_BINDING 3
 #include "rt-scene.sdr"
 #include "z-compress.sdr"
@@ -29,6 +29,7 @@ layout(set = 1, binding = 4, std430) buffer RtDebugCounters {
 	uint counters[];
 };
 layout(set = 1, binding = 5) uniform sampler2D gbuffer[6];
+#include "rt-common.sdr"
 
 #define GBUF_COLOR 0
 #define GBUF_POSITION 1
@@ -86,15 +87,6 @@ Surface trace(vec3 direction)
 		surface.factors = vec3(traced.gloss, traced.ambientOcclusion, traced.fresnel);
 	}
 	return surface;
-}
-
-// The ray direction of a pixel. Returns false if the pixel is not in the viewport.
-bool cameraRay(ivec2 pixel, out vec3 direction)
-{
-	// The raster viewport has a negative height, so y points up
-	vec2 ndc = (vec2(pixel) + 0.5 - viewport.xy) / viewport.zw * 2.0 - 1.0;
-	direction = normalize(rayForward.xyz + ndc.x * rayRight.xyz + ndc.y * rayUp.xyz);
-	return all(lessThan(abs(ndc), vec2(1.0)));
 }
 
 // The G-buffer has a compressed half float for the depth. The conversion can round to zero, so permit two steps.

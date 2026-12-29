@@ -4,12 +4,14 @@
 #define RT_SHADOWS
 #include "shadows.sdr"
 
-// Tests the light evaluation and the BRDF sampling of the path tracer. The C++ side is VulkanPostProcessingRtDebug.cpp.
+// Tests the light evaluation and the BRDF sampling of the path tracer. The C++ side is VulkanPostProcessingLightTest.cpp.
 layout(local_size_x = 8, local_size_y = 8) in;
 
-// These values must match VulkanPostProcessingRtDebug.cpp
+// These values must match VulkanRtDebugPass.h
 #define SOURCE_LIGHT_SHADOWED 4
 #define SOURCE_BRDF 5
+
+// These values must match VulkanPostProcessingLightTest.cpp
 #define SURFACE_TRACED 2
 
 #define COUNTER_PIXELS 0

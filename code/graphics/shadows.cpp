@@ -37,13 +37,11 @@
 
 extern vec3d check_offsets[8];
 
-std::function<bool(object*, model_render_params*)> Ray_tracing_editor_params;
-
 matrix4 Shadow_view_matrix_light;
 matrix4 Shadow_view_matrix_render;
 
 vec3d Shadow_rt_tlas_origin = vmd_zero_vector;
-shadow_ray_params Shadow_cockpit_ray = {vmd_zero_vector};
+static const shadow_cockpit_pass* Current_cockpit_pass = nullptr;
 
 vec3d shadow_rt_relative(const vec3d& world_pos)
 {
@@ -1309,9 +1307,20 @@ void shadow_cascade_params_bind(int cascade_offset, int cascade_count) {
 	shadow_cascade_params_bind(cascade_offset, cascade_count, shadow_ray_params{shadow_rt_relative(Eye_position)});
 }
 
+shadow_cockpit_pass::shadow_cockpit_pass(const shadow_ray_params& ray_in) : ray(ray_in)
+{
+	Assertion(Current_cockpit_pass == nullptr, "The cockpit pass is already active.");
+	Current_cockpit_pass = this;
+}
+
+shadow_cockpit_pass::~shadow_cockpit_pass()
+{
+	Current_cockpit_pass = nullptr;
+}
+
 shadow_ray_params shadow_ray_params_deferred() {
-	return Lighting_mode == lighting_mode::COCKPIT ? Shadow_cockpit_ray
-												   : shadow_ray_params{shadow_rt_relative(Eye_position)};
+	return Current_cockpit_pass != nullptr ? Current_cockpit_pass->ray
+										   : shadow_ray_params{shadow_rt_relative(Eye_position)};
 }
 
 void shadow_cascade_params_bind_deferred() {
