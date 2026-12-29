@@ -5587,7 +5587,7 @@ void post_process_mission_props()
 			continue;
 		}
 
-		// the prop spawns later, so load what it needs now
+		// load now what the prop will need if it spawns later
 		pip.model_num = model_load(pip.pof_file.c_str());
 		if (pip.model_num >= 0) {
 			model_page_in_textures(pip.model_num);
@@ -5671,7 +5671,7 @@ static SCP_unordered_set<int> Held_texture_ship_classes;
 static SCP_unordered_set<int> Held_texture_prop_classes;
 static SCP_vector<int> Held_class_textures;
 
-// Loads the bitmaps for those replacement textures of a class that its model uses, and holds a reference to each one.
+// Loads the replacement textures that the model uses, and holds a reference to each one.
 static void mission_hold_replacement_textures(const SCP_vector<texture_replace> &replacements, int model_num)
 {
 	const auto pm = model_get(model_num);
@@ -5699,7 +5699,7 @@ static void mission_hold_class_replacement_textures(int ship_class)
 	mission_hold_replacement_textures(si.replacement_textures, si.model_num);
 }
 
-// Does the same for a prop class, and pages the textures in, so that the game doesn't stutter when a prop spawns.
+// Does the same for a prop class, and pages the textures in, so that they aren't read when a prop spawns.
 static void mission_hold_prop_class_replacement_textures(int prop_class)
 {
 	const auto &pip = Prop_info[prop_class];
@@ -5712,8 +5712,8 @@ static void mission_hold_prop_class_replacement_textures(int prop_class)
 		bm_page_in_texture(Held_class_textures[i]);
 }
 
-// Loads the bitmaps for the own replacement textures of a parse object or parsed prop, and holds a reference to each one
-// until the mission closes.
+// Loads the replacement textures given to one ship or prop in the mission, and holds a reference to each one until the
+// mission closes.
 static void mission_load_replacement_textures(SCP_vector<texture_replace> &replacements, const char *class_name, const char *object_name)
 {
 	for (auto &tr : replacements)
@@ -5737,7 +5737,7 @@ static void mission_release_replacement_textures(SCP_vector<texture_replace> &re
 	}
 }
 
-// The cues of ships and props can refer to each other, so both registries are filled before anything is created.
+// The cues of ships and props can refer to each other, so both registries are filled before any cue is evaluated.
 static void post_process_create_object_registries()
 {
 	// Goober5000 - add all the parse objects to the ship registry.  This must be done before any other parse object processing.
@@ -5751,7 +5751,6 @@ static void post_process_create_object_registries()
 		Ship_registry_map[p_obj.name] = static_cast<int>(Ship_registry.size() - 1);
 	}
 
-	// add all the parsed props to the prop registry
 	for (auto &p_prop : Parse_props)
 	{
 		prop_registry_entry entry(p_prop.name);
@@ -7167,8 +7166,6 @@ bool post_process_mission(mission *pm)
 	// Goober5000 - must be done before all other post processing
 	post_process_ships_wings();
 
-	post_process_mission_props();
-
 	// the player_start_shipname had better exist at this point!
 	auto player_start_entry = ship_registry_get(Player_start_shipname);
 	if (!player_start_entry) {
@@ -7224,6 +7221,9 @@ bool post_process_mission(mission *pm)
 
 	// deal with setting up arrival location for all ships.  Must do this now after all ships are created
 	mission_parse_set_arrival_locations();
+
+	// a spawn cue can depend on the player or on where a ship is, so this comes after both are set up
+	post_process_mission_props();
 
 	// clear out information about arriving support ships
 	Arriving_support_ship = nullptr;
