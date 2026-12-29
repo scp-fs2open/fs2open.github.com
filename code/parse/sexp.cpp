@@ -762,7 +762,7 @@ SCP_vector<sexp_oper> Operators = {
 	{ "supernova-start",				OP_SUPERNOVA_START,						1,	1,			SEXP_ACTION_OPERATOR,	},
 	{ "supernova-stop",					OP_SUPERNOVA_STOP,						0,	0,			SEXP_ACTION_OPERATOR,	},	//CommanderDJ
 	{ "get-supernova-stage",			OP_GET_SUPERNOVA_STAGE,					0,	0,			SEXP_INTEGER_OPERATOR,	},	// Goober5000
-	{ "set-motion-debris-override",		OP_OVERRIDE_MOTION_DEBRIS,				1,  1,			SEXP_ACTION_OPERATOR,	},	// The E
+	{ "set-motion-debris-override",		OP_OVERRIDE_MOTION_DEBRIS,				1,  2,			SEXP_ACTION_OPERATOR,	},	// The E
 
 	//Background and Nebula Sub-Category
 	{ "mission-set-nebula",				OP_MISSION_SET_NEBULA,					1,	2,			SEXP_ACTION_OPERATOR,	},	// Sesquipedalian
@@ -795,7 +795,7 @@ SCP_vector<sexp_oper> Operators = {
 	{ "config-debris-field",			OP_CONFIG_DEBRIS_FIELD,					1,	INT_MAX,	SEXP_ACTION_OPERATOR,	},  // MjnMixael
 	{ "config-field-targets",			OP_CONFIG_FIELD_TARGETS,				1,	INT_MAX,	SEXP_ACTION_OPERATOR,	},  // MjnMixael
 	{ "set-motion-debris",			    OP_SET_MOTION_DEBRIS,					1,	1,			SEXP_ACTION_OPERATOR,	},	// MjnMixael
-	{ "set-lightshafts-override",		OP_SET_LIGHTSHAFTS_OVERRIDE,			1,	1,			SEXP_ACTION_OPERATOR,	},	// Dustinspace217
+	{ "set-lightshafts-override",		OP_SET_LIGHTSHAFTS_OVERRIDE,			1,	2,			SEXP_ACTION_OPERATOR,	},	// Dustinspace217
 
 	//Jump Node Sub-Category
 	{ "set-jumpnode-name",				OP_JUMP_NODE_SET_JUMPNODE_NAME,			2,	2,			SEXP_ACTION_OPERATOR,	},	//CommanderDJ
@@ -28322,15 +28322,21 @@ int sexp_cheat_used(int node)
 	return SEXP_UNKNOWN;
 }
 
+static void set_effect_override(int node, bool& hidden, bool& forced)
+{
+	hidden = is_sexp_true(node);
+	node = CDR(node);
+	forced = !hidden && (node >= 0) && is_sexp_true(node);
+}
+
 void sexp_set_motion_debris(int node)
 {
-	if (Motion_debris_ptr != nullptr)
-		Motion_debris_override = is_sexp_true(node);
+	set_effect_override(node, Motion_debris_override, Motion_debris_forced);
 }
 
 void sexp_set_lightshafts_override(int node)
 {
-	Lightshafts_override = is_sexp_true(node);
+	set_effect_override(node, Lightshafts_override, Lightshafts_forced);
 }
 
 /**
@@ -43059,11 +43065,13 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 	{ OP_SET_LIGHTSHAFTS_OVERRIDE, "set-lightshafts-override\r\n"
 		"\tControls whether or not lightshafts (sun god-rays) are drawn for the rest of the mission, the same way "
 		"set-motion-debris-override works for motion debris.  True hides lightshafts even for players who have them enabled; "
-		"False removes the override and restores the player's own setting.  This cannot turn lightshafts on for a player who "
-		"has them disabled.  The override is cleared when the next mission loads.  Like set-motion-debris-override, this runs "
-		"where mission events are evaluated, so in multiplayer it affects the host only.\r\n\r\n"
-		"Takes 1 argument...\r\n"
+		"False removes the override and restores the player's own setting.  False with a second argument of True shows "
+		"lightshafts even if the player's settings or the mod's default settings disable them.  Post-processing and sunglare "
+		"must still be enabled, and lightshafts must not be turned off by post_processing.tbl or set-post-effect.  The override "
+		"is cleared when the next mission loads.  Like set-motion-debris-override, this does not affect multiplayer clients.\r\n\r\n"
+		"Takes 1 or 2 arguments...\r\n"
 		"\t1:\tBoolean: True will disable lightshafts, False restores the player's setting.\r\n"
+		"\t2:\tBoolean (optional): If the first argument is False, True shows lightshafts even if they are disabled in the settings.\r\n"
 	},
 
 	// Goober5000
@@ -43444,9 +43452,13 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 	},
 
 	{ OP_OVERRIDE_MOTION_DEBRIS, "set-motion-debris-override\r\n"
-		"\tControls whether or not motion debris should be active.  This overrides any choice made by the user through the -nomotiondebris commandline flag.  "
-		"Takes 1 argument...\r\n"
-		"\t1:\tBoolean: True will disable motion debris, False reenable it.\r\n"
+		"\tControls whether or not motion debris is drawn for the rest of the mission.  True hides it even for players who have "
+		"it enabled; False removes the override and restores the player's own setting.  False with a second argument of True shows "
+		"motion debris even if the player's settings or the mod's default settings disable it.  The override is cleared when the "
+		"next mission loads.  This does not affect multiplayer clients.\r\n\r\n"
+		"Takes 1 or 2 arguments...\r\n"
+		"\t1:\tBoolean: True will disable motion debris, False restores the player's setting.\r\n"
+		"\t2:\tBoolean (optional): If the first argument is False, True shows motion debris even if it is disabled in the settings.\r\n"
 	},
 
 	{ OP_MODIFY_VARIABLE_XSTR, "modify-variable-xstr\r\n"
@@ -43625,7 +43637,7 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 	},
 
 	{ OP_SET_MOTION_DEBRIS, "set-motion-debris\r\n" 
-		"\tSets the bitmap used for motion debris. If set-motion-debris-override is set then this will unset it.\r\n"
+		"\tSets the bitmap used for motion debris, or hides it if the name is <none>. Any other name shows it again if set-motion-debris-override hid it.\r\n"
 		"\tTakes 1 argument...\r\n"
 		"\t1:\tthe name of the motion debris\r\n" 
 	}
