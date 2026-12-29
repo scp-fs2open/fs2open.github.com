@@ -1,7 +1,6 @@
-#include "VulkanPostProcessing.h"
+#include "VulkanPostProcessingDenoiser.h"
 
 #include "VulkanBarrier.h"
-#include "VulkanDeletionQueue.h"
 #include "VulkanDescriptorManager.h"
 #include "VulkanPipeline.h"
 #include "VulkanState.h"
@@ -100,38 +99,6 @@ bool VulkanDenoiser::createLayouts()
 	return true;
 }
 
-bool VulkanDenoiser::resizeImages(vk::CommandBuffer cmd, RenderTarget* images, size_t count)
-{
-	const vk::Extent2D extent = m_ctx->sceneExtent;
-	for (size_t i = 0; i < count; ++i) {
-		auto& image = images[i];
-		if (image.view && image.width == extent.width && image.height == extent.height) {
-			continue;
-		}
-		if (image.view) {
-			getDeletionQueue()->queueImageView(image.view);
-			getDeletionQueue()->queueImage(image.image, image.allocation);
-			image = RenderTarget();
-		}
-		image.format = vk::Format::eR16G16B16A16Sfloat;
-		image.width = extent.width;
-		image.height = extent.height;
-		if (!m_ctx->createImage(extent.width, extent.height, image.format, vk::ImageUsageFlagBits::eStorage,
-				vk::ImageAspectFlagBits::eColor, image.image, image.view, image.allocation)) {
-			return false;
-		}
-		// The images always have this layout
-		ImageBarrier2 barrier;
-		barrier.image = image.image;
-		barrier.oldLayout = vk::ImageLayout::eUndefined;
-		barrier.newLayout = vk::ImageLayout::eGeneral;
-		barrier.dstStage = vk::PipelineStageFlagBits2::eComputeShader;
-		barrier.dstAccess = vk::AccessFlagBits2::eShaderStorageRead | vk::AccessFlagBits2::eShaderStorageWrite;
-		cmdImageBarrier(cmd, barrier);
-	}
-	return true;
-}
-
 bool VulkanDenoiser::prepare(vk::CommandBuffer cmd)
 {
 	m_sets.fill(nullptr);
@@ -142,8 +109,11 @@ bool VulkanDenoiser::prepare(vk::CommandBuffer cmd)
 	if (history.images[0].width != m_ctx->sceneExtent.width || history.images[0].height != m_ctx->sceneExtent.height) {
 		history.valid = false;
 	}
-	if (!createLayouts() || !resizeImages(cmd, m_images.data(), m_images.size()) ||
-			!resizeImages(cmd, history.images.data(), history.images.size())) {
+	const auto resize = [this, cmd](RenderTarget& image) {
+		return m_ctx->resizeStorageTarget(cmd, image, m_ctx->sceneExtent, vk::Format::eR16G16B16A16Sfloat);
+	};
+	if (!createLayouts() || !std::all_of(m_images.begin(), m_images.end(), resize) ||
+			!std::all_of(history.images.begin(), history.images.end(), resize)) {
 		m_failed = true;
 		return false;
 	}

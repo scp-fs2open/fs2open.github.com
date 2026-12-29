@@ -1,9 +1,8 @@
-#include "VulkanPostProcessing.h"
+#include "VulkanPostProcessingRtDebug.h"
 
 #include "VulkanBarrier.h"
 #include "VulkanBindless.h"
 #include "VulkanBuffer.h"
-#include "VulkanDeletionQueue.h"
 #include "VulkanDescriptorManager.h"
 #include "VulkanPipeline.h"
 #include "VulkanRaytracing.h"
@@ -42,7 +41,6 @@ constexpr double BRDF_FIXED_POINT = 4096.0;
 constexpr uint32_t GBUFFER_TEXTURES = 6;
 constexpr uint32_t COMPOSITE_TEXTURE = 5;
 constexpr uint32_t FRAMES_PER_LOG = 60;
-constexpr vk::DeviceSize COUNTER_REGION_SIZE = 1024; // a multiple of 256, the largest alignment that Vulkan permits
 
 // Must match RtDebugData in rt-debug.sdr. The ray direction of a pixel is forward + ndc.x * right + ndc.y * up.
 struct RtDebugData {
@@ -67,16 +65,6 @@ struct RtDebugData {
 	uint32_t frameIndex;
 };
 static_assert(sizeof(RtDebugData) <= PostProcessContext::SCRATCH_UBO_SLOT_SIZE);
-
-vec4 toVec4(const vec3d& v)
-{
-	vec4 out;
-	out.xyzw.x = v.xyz.x;
-	out.xyzw.y = v.xyz.y;
-	out.xyzw.z = v.xyz.z;
-	out.xyzw.w = 0.0f;
-	return out;
-}
 
 int debugSource()
 {
@@ -113,90 +101,12 @@ LightTest getLightTest()
 		test.active = true;
 		test.shadows = debugSource() == SOURCE_LIGHT_SHADOWED;
 		test.onlyType = std::max(debugChannel() - FIRST_LIGHT_TYPE_CHANNEL, -1);
-	} else if (path_tracing_active(PathTracingMode::Reference) && Path_tracing_settings.test == PathTracingTest::Direct) {
+	} else if (path_tracing_active() && Path_tracing_settings.mode == PathTracingMode::Reference &&
+			Path_tracing_settings.test == PathTracingTest::Direct) {
 		test.active = true;
 		test.shadows = true;
 	}
 	return test;
-}
-
-const matrix4& getRtViewMatrix()
-{
-	return Lighting_mode == lighting_mode::COCKPIT ? Shadow_view_matrix_render : gr_view_matrix;
-}
-
-matrix getRtViewOrientation()
-{
-	if (Lighting_mode != lighting_mode::COCKPIT) {
-		return Eye_matrix;
-	}
-	// The rows of the matrix are the axes of the view, which looks along -z
-	const auto& view = getRtViewMatrix().a1d;
-	matrix orient;
-	orient.vec.rvec = vm_vec_new(view[0], view[4], view[8]);
-	orient.vec.uvec = vm_vec_new(view[1], view[5], view[9]);
-	orient.vec.fvec = vm_vec_new(-view[2], -view[6], -view[10]);
-	return orient;
-}
-
-RtCamera getRtCamera(const vk::Viewport& viewport)
-{
-	// The view space looks along -z. Elements 8 and 9 are not zero for an asymmetric (VR) frustum.
-	const auto& proj = gr_projection_matrix.a1d;
-	const matrix orient = getRtViewOrientation();
-	vec3d forward, right, up;
-	vm_vec_copy_scale(&right, &orient.vec.rvec, 1.0f / proj[0]);
-	vm_vec_copy_scale(&up, &orient.vec.uvec, 1.0f / proj[5]);
-	forward = orient.vec.fvec;
-	vm_vec_scale_add2(&forward, &right, proj[8]);
-	vm_vec_scale_add2(&forward, &up, proj[9]);
-
-	RtCamera camera;
-	camera.origin = toVec4(shadow_ray_params_deferred().view_origin);
-	camera.forward = toVec4(forward);
-	camera.right = toVec4(right);
-	camera.up = toVec4(up);
-	camera.viewport.xyzw = {viewport.x, viewport.y, viewport.width, viewport.height};
-	return camera;
-}
-
-float getRtPixelAngle(const vk::Viewport& viewport)
-{
-	// The raster path uses sharper textures if the upscaler is active
-	const float lodScale = std::exp2(getStateTracker()->getMaterialLodBias());
-	return 2.0f * lodScale / std::abs(gr_projection_matrix.a1d[5] * viewport.height);
-}
-
-uint32_t getCameraRayCullMask()
-{
-	if (Lighting_mode == lighting_mode::COCKPIT) {
-		return shadow_ray_params_deferred().cull_mask;
-	}
-	// ship_render() draws the ship of the viewer only in this mode
-	return CAMERA_RAY_CULL_MASK | ((Viewer_mode & VM_TOPDOWN) != 0 ? TLAS_MASK_VIEWER_HULL : 0u);
-}
-
-vk::DescriptorBufferInfo uploadStorageData(gr_buffer_handle& buffer, const void* data, size_t bytes)
-{
-	const std::array<uint32_t, 4> none = {};
-	if (bytes == 0) {
-		data = none.data();
-		bytes = sizeof(none);
-	}
-
-	auto* bufferMgr = getBufferManager();
-	if (!buffer.isValid()) {
-		buffer = bufferMgr->createBuffer(BufferType::Uniform, BufferUsageHint::Dynamic);
-	}
-	bufferMgr->updateBufferData(buffer, bytes, data);
-	return {bufferMgr->getVkBuffer(buffer), bufferMgr->getFrameBaseOffset(buffer), bytes};
-}
-
-vk::DescriptorBufferInfo uploadRtLights(gr_buffer_handle& buffer, const SCP_vector<RtLight>& lights)
-{
-	const RtLight none;
-	return lights.empty() ? uploadStorageData(buffer, &none, sizeof(none))
-						  : uploadStorageData(buffer, lights.data(), lights.size() * sizeof(RtLight));
 }
 
 vk::ImageView VulkanRtDebug::outputView() const
@@ -210,17 +120,7 @@ void VulkanRtDebug::shutdown()
 		return;
 	}
 	m_ctx->destroyTarget(m_output);
-	if (m_counterMapped != nullptr) {
-		m_ctx->memoryManager->unmapMemory(m_counterAllocation);
-		m_counterMapped = nullptr;
-	}
-	if (m_counterBuffer) {
-		m_ctx->device.destroyBuffer(m_counterBuffer);
-		m_counterBuffer = nullptr;
-	}
-	if (m_counterAllocation.isValid()) {
-		m_ctx->memoryManager->freeAllocation(m_counterAllocation);
-	}
+	m_counters.destroy(*m_ctx);
 	if (m_lightBuffer.isValid()) {
 		getBufferManager()->deleteBuffer(m_lightBuffer);
 		m_lightBuffer = gr_buffer_handle::invalid();
@@ -276,68 +176,11 @@ bool VulkanRtDebug::createLayouts()
 	return true;
 }
 
-bool VulkanRtDebug::resizeOutput()
-{
-	const vk::Extent2D extent = m_ctx->sceneExtent;
-	if (m_output.view && m_output.width == extent.width && m_output.height == extent.height) {
-		return true;
-	}
-
-	if (m_output.view) {
-		getDeletionQueue()->queueImageView(m_output.view);
-		getDeletionQueue()->queueImage(m_output.image, m_output.allocation);
-		m_output = RenderTarget();
-	}
-
-	m_output.format = vk::Format::eR16G16B16A16Sfloat;
-	m_output.width = extent.width;
-	m_output.height = extent.height;
-	return m_ctx->createImage(extent.width, extent.height, m_output.format,
-		vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled, vk::ImageAspectFlagBits::eColor,
-		m_output.image, m_output.view, m_output.allocation);
-}
-
-bool VulkanRtDebug::createCounters()
-{
-	static_assert(COUNTER_COUNT >= CLASS_COUNT * 2 + CHANNEL_NAMES.size() * LIMIT_COUNT);
-	static_assert(COUNTER_COUNT >= FIRST_BRDF_COUNTER + BRDF_MATERIAL_NAMES.size() * BRDF_BANDS * 3);
-	static_assert(COUNTER_COUNT * sizeof(uint32_t) <= COUNTER_REGION_SIZE);
-
-	if (m_counterMapped != nullptr) {
-		return true;
-	}
-
-	vk::BufferCreateInfo bufferInfo;
-	bufferInfo.size = COUNTER_REGION_SIZE * MAX_FRAMES_IN_FLIGHT;
-	bufferInfo.usage = vk::BufferUsageFlagBits::eStorageBuffer;
-	try {
-		m_counterBuffer = m_ctx->device.createBuffer(bufferInfo);
-	} catch (const vk::SystemError& e) {
-		mprintf(("Vulkan: Failed to create the ray tracing debug counters: %s\n", e.what()));
-		return false;
-	}
-	if (!m_ctx->memoryManager->allocateBufferMemory(m_counterBuffer, MemoryUsage::GpuToCpu, m_counterAllocation)) {
-		return false;
-	}
-	m_counterMapped = static_cast<uint8_t*>(m_ctx->memoryManager->mapMemory(m_counterAllocation));
-	if (m_counterMapped == nullptr) {
-		return false;
-	}
-	memset(m_counterMapped, 0, static_cast<size_t>(bufferInfo.size));
-	m_ctx->memoryManager->flushMemory(m_counterAllocation, 0, VK_WHOLE_SIZE);
-	return true;
-}
-
-// Reads the counters that this frame slot wrote before, and sets them to zero. The renderer waits for the fence of the
-// slot at the start of the frame, so the GPU does not use the region now.
+// Adds the counters that this frame slot wrote before to the totals
 void VulkanRtDebug::collectCounters(uint32_t frame)
 {
-	const vk::DeviceSize offset = frame * COUNTER_REGION_SIZE;
 	std::array<uint32_t, COUNTER_COUNT> values;
-	m_ctx->memoryManager->invalidateMemory(m_counterAllocation, offset, COUNTER_REGION_SIZE);
-	memcpy(values.data(), m_counterMapped + offset, sizeof(values));
-	memset(m_counterMapped + offset, 0, sizeof(values));
-	m_ctx->memoryManager->flushMemory(m_counterAllocation, offset, COUNTER_REGION_SIZE);
+	m_counters.collect(*m_ctx, frame, values.data());
 
 	const bool brdf = debugSource() == SOURCE_BRDF;
 	uint64_t pixels = 0;
@@ -448,7 +291,12 @@ void VulkanRtDebug::execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>* li
 	if (!table || !records.buffer) {
 		return;
 	}
-	if (!createLayouts() || !resizeOutput() || !createCounters()) {
+	static_assert(COUNTER_COUNT >= CLASS_COUNT * 2 + CHANNEL_NAMES.size() * LIMIT_COUNT);
+	static_assert(COUNTER_COUNT >= FIRST_BRDF_COUNTER + BRDF_MATERIAL_NAMES.size() * BRDF_BANDS * 3);
+	if (!createLayouts() ||
+			!m_ctx->resizeTarget(m_output, m_ctx->sceneExtent, vk::Format::eR16G16B16A16Sfloat,
+				vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled) ||
+			!m_counters.create(*m_ctx, COUNTER_COUNT, MAX_FRAMES_IN_FLIGHT)) {
 		m_failed = true;
 		return;
 	}
@@ -500,7 +348,7 @@ void VulkanRtDebug::execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>* li
 	const vk::DescriptorImageInfo imageInfo(nullptr, m_output.view, vk::ImageLayout::eGeneral);
 	const vk::DescriptorBufferInfo uniformInfo(m_ctx->scratchRing.buffer(),
 		m_ctx->scratchRing.alloc(frame, &data, sizeof(data)), sizeof(data));
-	const vk::DescriptorBufferInfo counterInfo(m_counterBuffer, frame * COUNTER_REGION_SIZE, COUNTER_REGION_SIZE);
+	const vk::DescriptorBufferInfo counterInfo = m_counters.getRegion(frame);
 	std::array<vk::DescriptorImageInfo, GBUFFER_TEXTURES> gbufferInfos;
 	gbufferInfos.fill({m_ctx->linearSampler, m_sceneColor->view, vk::ImageLayout::eShaderReadOnlyOptimal});
 	gbufferInfos[VulkanDeferredGBuffer::GBUF_ATT_POSITION].imageView = m_gbuffer->positionView();

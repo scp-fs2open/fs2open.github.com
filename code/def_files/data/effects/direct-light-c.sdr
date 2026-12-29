@@ -176,7 +176,7 @@ void main()
 			imageStore(noisySpecular, pixel, vec4(min(specularSum * scale / specular, vec3(65000.0)), 0.0));
 		} else if (accumulate) {
 			imageStore(accumulation, pixel, sum);
-			if (!hasBouncePass()) {
+			if (bouncePass == 0u) {
 				float samples = float(max(firstSample + sampleCount, 1u));
 				countLight(sum, samples);
 				color.rgb = sum.rgb / samples;

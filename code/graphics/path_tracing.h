@@ -65,11 +65,12 @@ void path_tracing_remove_unsupported_options();
 // gr_scene_texture_begin(), and to false after the frame. An editor without this call has no path tracing.
 void path_tracing_set_editor_view_supported(bool supported);
 
-// Whether the renderer uses this mode now. VR has no reference mode and no tests.
-bool path_tracing_active(PathTracingMode mode);
+// Whether the renderer uses the mode of the settings now. This is false for Off. VR has no reference mode and no tests.
+bool path_tracing_active();
 
 // Whether the current mode uses the denoiser. The denoiser needs motion vectors.
 bool path_tracing_denoiser_active();
 
-// Whether the renderer uses a mode that is not Off
-bool path_tracing_active();
+// Whether the paths collect the light of the environment map. The path tracer then gets the light of the suns from the
+// light list, so the map must not contain them.
+bool path_tracing_replaces_environment_light();

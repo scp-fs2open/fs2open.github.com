@@ -134,13 +134,6 @@ uint getPixelSeed(ivec2 pixel)
 	return uint(pixel.x) | (uint(pixel.y) << 16u);
 }
 
-// Whether light-bounce-c.sdr runs after direct-light-c.sdr. Must match hasBouncePass() in
-// VulkanPostProcessingPathTracing.cpp.
-bool hasBouncePass()
-{
-	return maxBounces != 0u || test == TEST_ALL_LIGHTS;
-}
-
 // Adds the light of one path. The alpha of the sum is the brightness of the even samples. Returns false if the light is
 // not finite.
 bool addSample(uint index, vec3 diffuse, vec3 specular, inout vec3 diffuseSum, inout vec3 specularSum, inout vec4 sum)

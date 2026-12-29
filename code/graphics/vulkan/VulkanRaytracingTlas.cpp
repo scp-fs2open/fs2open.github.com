@@ -11,7 +11,7 @@
 #include "VulkanBarrier.h"
 #include "VulkanBindless.h"
 #include "VulkanDeletionQueue.h"
-#include "VulkanPostProcessing.h"
+#include "VulkanPostProcessingRtDebug.h"
 
 #include "VulkanState.h"
 

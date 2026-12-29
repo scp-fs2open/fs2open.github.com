@@ -40,6 +40,7 @@ layout(set = 1, binding = 1, std140) uniform PathTracingData {
 	float gridCellSize;
 	vec4 gridOrigin;
 	uvec4 gridSize;
+	uint bouncePass; // Whether light-bounce-c.sdr runs after direct-light-c.sdr
 };
 layout(set = 1, binding = 2) uniform accelerationStructureEXT sceneTlas;
 layout(set = 1, binding = 5) uniform sampler2D emissiveBuffer;
@@ -60,7 +61,7 @@ layout(set = 1, binding = 10) uniform sampler2D gbuffer[4]; // color, position, 
 #define TEST_ACCUMULATE 5u
 #define TEST_ALL_LIGHTS 6u
 
-// These values must match VulkanPostProcessingPathTracing.cpp
+// These values must match VulkanPathTracingAccumulator.cpp
 #define COUNTER_SURFACES 0
 #define COUNTER_NOT_FINITE 1
 #define COUNTER_LIGHT 2 // 64 bits, fixed point

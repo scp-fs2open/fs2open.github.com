@@ -53,24 +53,25 @@ void path_tracing_set_editor_view_supported(bool supported)
 	Editor_view_supported = supported;
 }
 
-bool path_tracing_active(PathTracingMode mode)
+bool path_tracing_active()
 {
-	if (Path_tracing_settings.mode != mode || (Fred_running && !Editor_view_supported) || !path_tracing_supported()) {
+	const auto& settings = Path_tracing_settings;
+	if (settings.mode == PathTracingMode::Off || (Fred_running && !Editor_view_supported) || !path_tracing_supported()) {
 		return false;
 	}
 	// The reference and the tests add the samples of many frames, but the head always moves
 	return !openxr_enabled() ||
-		(mode != PathTracingMode::Reference && Path_tracing_settings.test == PathTracingTest::None);
-}
-
-bool path_tracing_active()
-{
-	return Path_tracing_settings.mode != PathTracingMode::Off && path_tracing_active(Path_tracing_settings.mode);
+		(settings.mode != PathTracingMode::Reference && settings.test == PathTracingTest::None);
 }
 
 bool path_tracing_denoiser_active()
 {
 	const auto& settings = Path_tracing_settings;
-	return settings.denoise && settings.test == PathTracingTest::None &&
-		(path_tracing_active(PathTracingMode::DirectLight) || path_tracing_active(PathTracingMode::GlobalIllumination));
+	return settings.denoise && settings.test == PathTracingTest::None && settings.mode != PathTracingMode::Reference &&
+		path_tracing_active();
+}
+
+bool path_tracing_replaces_environment_light()
+{
+	return Path_tracing_settings.mode != PathTracingMode::DirectLight && path_tracing_active();
 }

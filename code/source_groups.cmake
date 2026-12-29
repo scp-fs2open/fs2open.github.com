@@ -643,8 +643,12 @@ if (FSO_BUILD_WITH_VULKAN)
 		graphics/vulkan/VulkanBuffer.h
 		graphics/vulkan/VulkanConvert.cpp
 		graphics/vulkan/VulkanConvert.h
+		graphics/vulkan/VulkanCounterBuffer.cpp
+		graphics/vulkan/VulkanCounterBuffer.h
 		graphics/vulkan/VulkanDeferred.cpp
 		graphics/vulkan/VulkanDeferred.h
+		graphics/vulkan/VulkanDeferredLights.cpp
+		graphics/vulkan/VulkanDeferredLights.h
 		graphics/vulkan/VulkanDeletionQueue.cpp
 		graphics/vulkan/VulkanDeletionQueue.h
 		graphics/vulkan/VulkanDescriptorManager.cpp
@@ -658,6 +662,8 @@ if (FSO_BUILD_WITH_VULKAN)
 		graphics/vulkan/VulkanMemory.h
 		graphics/vulkan/VulkanOpenXR.cpp
 		graphics/vulkan/VulkanOpenXR.h
+		graphics/vulkan/VulkanPathTracingAccumulator.cpp
+		graphics/vulkan/VulkanPathTracingAccumulator.h
 		graphics/vulkan/VulkanPerFrameUbo.cpp
 		graphics/vulkan/VulkanPerFrameUbo.h
 		graphics/vulkan/VulkanPipeline.cpp
@@ -672,8 +678,11 @@ if (FSO_BUILD_WITH_VULKAN)
 		graphics/vulkan/VulkanPostProcessingFog.cpp
 		graphics/vulkan/VulkanPostProcessingGBuffer.cpp
 		graphics/vulkan/VulkanPostProcessingDenoiser.cpp
+		graphics/vulkan/VulkanPostProcessingDenoiser.h
 		graphics/vulkan/VulkanPostProcessingPathTracing.cpp
+		graphics/vulkan/VulkanPostProcessingPathTracing.h
 		graphics/vulkan/VulkanPostProcessingRtDebug.cpp
+		graphics/vulkan/VulkanPostProcessingRtDebug.h
 		graphics/vulkan/VulkanPostProcessingLDR.cpp
 		graphics/vulkan/VulkanPostProcessingLighting.cpp
 		graphics/vulkan/VulkanPostProcessingMSAA.cpp
@@ -697,6 +706,8 @@ if (FSO_BUILD_WITH_VULKAN)
 		graphics/vulkan/VulkanRendererSetup.cpp
 		graphics/vulkan/VulkanRenderFrame.cpp
 		graphics/vulkan/VulkanRenderFrame.h
+		graphics/vulkan/VulkanRtView.cpp
+		graphics/vulkan/VulkanRtView.h
 		graphics/vulkan/VulkanShader.cpp
 		graphics/vulkan/VulkanShader.h
 		graphics/vulkan/VulkanShaderCompiler.cpp

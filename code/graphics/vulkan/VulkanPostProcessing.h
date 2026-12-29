@@ -6,19 +6,17 @@
 #include "VulkanMemory.h"
 #include "VulkanConstants.h"
 #include "VulkanPerFrameUbo.h"
-#include "VulkanRaytracingScene.h"
+#include "VulkanDeferredLights.h"
 
 #include <array>
 #include <vulkan/vulkan.hpp>
 
 
-namespace graphics {
-struct deferred_light_data;
-}
-
 namespace graphics::vulkan {
 
 struct RenderTarget;
+class VulkanPathTracing;
+class VulkanRtDebug;
 
 /**
  * @brief Shared drawing infrastructure for post-processing subsystems
@@ -67,6 +65,21 @@ struct PostProcessContext {
 	 * Safe to call on a partially-created or already-destroyed target.
 	 */
 	void destroyTarget(RenderTarget& rt) const;
+
+	/**
+	 * @brief Make a target again if it does not have this size
+	 *
+	 * The deletion queue gets the old image, so the GPU can still use it.
+	 */
+	bool resizeTarget(RenderTarget& rt, vk::Extent2D extent, vk::Format format, vk::ImageUsageFlags usage) const;
+
+	/**
+	 * @brief The same for an image that compute shaders read and write
+	 *
+	 * The image is always in the general layout. It can also be the source of a copy.
+	 * @param cmd Active command buffer (must be outside a render pass)
+	 */
+	bool resizeStorageTarget(vk::CommandBuffer cmd, RenderTarget& rt, vk::Extent2D extent, vk::Format format) const;
 
 	/**
 	 * @brief Create a single-mip 2D image + view backed by GPU-only memory
@@ -558,304 +571,6 @@ private:
 };
 
 /**
- * @brief How the light test (-gr_rt_debug 31 to 46) and PathTracingTest::Direct change the raster lights
- *
- * The test compares the light of the path tracer with the raster light. It removes the ambient and environment light.
- */
-struct LightTest {
-	bool active = false;
-	bool shadows = false; // One ray for each light, so the lights have no size
-	int onlyType = -1;    // Light_Type, or -1 for all lights
-};
-LightTest getLightTest();
-
-/**
- * @brief The camera of the current view for ray tracing
- *
- * The ray direction of a pixel is forward + ndc.x * right + ndc.y * up. The origin is relative to the TLAS origin.
- */
-struct RtCamera {
-	vec4 origin;
-	vec4 forward;
-	vec4 right;
-	vec4 up;
-	vec4 viewport; // x, y, width, height
-};
-RtCamera getRtCamera(const vk::Viewport& viewport);
-
-// The view of the surfaces in the G-buffer. The cockpit pass sets the matrices of the main scene again before its lights.
-const matrix4& getRtViewMatrix();
-matrix getRtViewOrientation();
-
-// The main scene and the cockpit of each eye are separate views, because each has its own camera and history
-constexpr uint32_t PATH_TRACING_VIEWS = 2 * static_cast<uint32_t>(lighting_mode::MAX_LIGHTING_MODES);
-uint32_t getPathTracingView();
-
-// The cone angle of a pixel in radians. Includes the texture bias of the upscaler.
-float getRtPixelAngle(const vk::Viewport& viewport);
-
-// The objects that the camera of the current view can see
-uint32_t getCameraRayCullMask();
-
-// Copies data for a shader storage buffer to a buffer of the current frame. Creates the buffer if necessary. Without data,
-// the buffer contains zeros, because a descriptor must be valid.
-vk::DescriptorBufferInfo uploadStorageData(gr_buffer_handle& buffer, const void* data, size_t bytes);
-
-// Copies the lights to a buffer of the current frame. Creates the buffer if necessary. It contains at least one light.
-vk::DescriptorBufferInfo uploadRtLights(gr_buffer_handle& buffer, const SCP_vector<RtLight>& lights);
-
-/**
- * @brief Debug view of the ray tracing hit data (-gr_rt_debug)
- *
- * A compute shader traces one ray for each pixel of the main scene. The final blit then shows the surface data of
- * the hits and not the scene. A pixel with no hit is dark blue.
- *
- * It can also show the G-buffer, or the difference between the two. The difference mode writes the number of different
- * pixels to the log. Magenta shows a surface that only the raster path has. Cyan shows a surface that only the rays
- * have. Yellow shows a different depth.
- *
- * The light test compares the light of the path tracer with the raster light. The BRDF test compares two ways to
- * integrate the BRDF.
- */
-class VulkanRtDebug {
-public:
-	void init(PostProcessContext& ctx, const RenderTarget& sceneColor, const VulkanDeferredGBuffer& gbuffer)
-	{
-		m_ctx = &ctx;
-		m_sceneColor = &sceneColor;
-		m_gbuffer = &gbuffer;
-	}
-	void shutdown();
-
-	// Whether -gr_rt_debug selects a mode that execute() can show
-	static bool isModeValid();
-
-	/**
-	 * @brief Trace the current view
-	 * @param cmd Active command buffer (must be outside a render pass)
-	 * @param lights Null before the deferred lights. After them, the lights of the scene. Each debug mode runs in only
-	 * one of the two calls.
-	 */
-	void execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>* lights);
-
-	// The view to show, or a null view if execute() drew nothing in the current frame
-	vk::ImageView outputView() const;
-
-private:
-	bool createLayouts();
-	bool resizeOutput();
-	bool createCounters();
-	void collectCounters(uint32_t frame);
-	void logCounters();
-	void logSurfaceCounters();
-	void logLightCounters();
-	void logBrdfCounters();
-
-	// Sufficient for each mode. See VulkanPostProcessingRtDebug.cpp.
-	static constexpr uint32_t COUNTER_COUNT = 160;
-
-	PostProcessContext* m_ctx = nullptr;
-	const RenderTarget* m_sceneColor = nullptr;
-	const VulkanDeferredGBuffer* m_gbuffer = nullptr;
-	RenderTarget m_output;
-	vk::UniqueDescriptorSetLayout m_setLayout;
-	vk::UniquePipelineLayout m_pipelineLayout;
-	bool m_failed = false;
-	uint64_t m_outputFrame = UINT64_MAX;
-
-	// One region for each frame in flight
-	vk::Buffer m_counterBuffer;
-	VulkanAllocation m_counterAllocation;
-	uint8_t* m_counterMapped = nullptr;
-	std::array<uint64_t, COUNTER_COUNT> m_totals = {};
-	uint32_t m_totalFrames = 0;
-
-	gr_buffer_handle m_lightBuffer;
-	std::array<int, 4> m_lightCounts = {}; // for each Light_Type
-};
-
-// The light that the raster path draws. The path tracer adds the other light.
-enum class RasterLight {
-	All,
-	Ambient, // Only the ambient light, the environment light and SSAO
-	None,    // Only the emissive light
-};
-
-/**
- * @brief Removes the noise of the traced light of the main scene
- *
- * The path tracer writes an estimate without noise to traceImage(2) and traceImage(3), and the ratio of the traced light
- * to it to traceImage(0) and traceImage(1). The first image of each pair is diffuse, and the second one is specular. The
- * first pass adds the ratio of earlier frames. The next passes filter it, and the last pass writes the complete image. The shaders are
- * denoise-temporal-c.sdr and denoise-filter-c.sdr. The denoiser needs the motion that the geometry draws.
- */
-class VulkanDenoiser {
-public:
-	void init(PostProcessContext& ctx, const RenderTarget& sceneColor, const VulkanDeferredGBuffer& gbuffer,
-		const RenderTarget& drawnMotion)
-	{
-		m_ctx = &ctx;
-		m_sceneColor = &sceneColor;
-		m_gbuffer = &gbuffer;
-		m_drawnMotion = &drawnMotion;
-	}
-	void shutdown();
-
-	/**
-	 * @brief Get all resources for the current view. See getPathTracingView().
-	 * @return false if the denoiser cannot run in this frame
-	 */
-	bool prepare(vk::CommandBuffer cmd);
-
-	/**
-	 * @brief Filter the noisy light and add it to the composite image
-	 * @param cmd Active command buffer (must be outside a render pass)
-	 * @param camera The camera of the path tracer
-	 * @param pixelAngle The cone angle of a pixel in radians
-	 * @param output Gets the result. A storage image in the general layout.
-	 */
-	void execute(vk::CommandBuffer cmd, const RtCamera& camera, float pixelAngle, vk::ImageView output);
-
-	// Valid after prepare(). Storage images in the general layout.
-	static constexpr uint32_t TRACE_IMAGE_COUNT = 4;
-	vk::ImageView traceImage(uint32_t index) const { return m_images[index].view; }
-
-private:
-	// Indices of m_images, which all views share. Light has two images: diffuse and specular.
-	static constexpr uint32_t NOISY = 0;
-	static constexpr uint32_t ESTIMATE = 2;
-	static constexpr uint32_t FILTER_A = 4;
-	static constexpr uint32_t FILTER_B = 6;
-	static constexpr uint32_t FILTER_GUIDE = 8;
-	static constexpr uint32_t IMAGE_COUNT = 9;
-	// Indices of History::images. Each part has the images of two frames.
-	static constexpr uint32_t HISTORY_LIGHT = 0;
-	static constexpr uint32_t HISTORY_MOMENTS = 4;
-	static constexpr uint32_t HISTORY_GEOMETRY = 6;
-	static constexpr uint32_t HISTORY_IMAGE_COUNT = 8;
-	static constexpr uint32_t PASS_COUNT = 7;
-
-	struct History {
-		std::array<RenderTarget, HISTORY_IMAGE_COUNT> images; // Created at the first use of the view
-		uint32_t current = 0; // The images that this frame writes
-		bool valid = false;
-		uint32_t lastScene = 0;
-		uint32_t lastResets = 0;
-		std::array<float, 4> lastViewport = {};
-		std::array<float, 2> previousJitter = {};
-	};
-
-	bool createLayouts();
-	bool resizeImages(vk::CommandBuffer cmd, RenderTarget* images, size_t count);
-
-	PostProcessContext* m_ctx = nullptr;
-	const RenderTarget* m_sceneColor = nullptr;
-	const VulkanDeferredGBuffer* m_gbuffer = nullptr;
-	const RenderTarget* m_drawnMotion = nullptr;
-	std::array<RenderTarget, IMAGE_COUNT> m_images;
-	std::array<History, PATH_TRACING_VIEWS> m_histories;
-	vk::UniqueDescriptorSetLayout m_setLayout;
-	vk::UniquePipelineLayout m_pipelineLayout;
-	bool m_failed = false;
-
-	// From prepare()
-	vk::Pipeline m_temporalPipeline;
-	vk::Pipeline m_filterPipeline;
-	std::array<vk::DescriptorSet, PASS_COUNT> m_sets;
-};
-
-/**
- * @brief The modes of graphics/path_tracing.h
- *
- * The reference path tracer replaces the light in the composite image of the main scene. It traces the camera rays and
- * all bounces. The emissive image stays, because it contains the background and all surfaces that rays cannot hit.
- * Each frame adds samples to an accumulation image. A change of the camera, the lights, the objects or the settings
- * starts a new image. The log shows the cause.
- *
- * The direct light mode adds the light of the light list to the composite image. The surfaces come from the G-buffer.
- * The raster path still draws the ambient light and the environment light. The global illumination mode also replaces
- * these, and the paths then have bounces.
- *
- * The cockpit pass has its own camera and G-buffer, so it is a separate view. It has no reference path tracer.
- */
-class VulkanPathTracing {
-public:
-	void init(PostProcessContext& ctx, const RenderTarget& sceneColor, const VulkanDeferredGBuffer& gbuffer,
-		const RenderTarget& drawnMotion)
-	{
-		m_ctx = &ctx;
-		m_sceneColor = &sceneColor;
-		m_gbuffer = &gbuffer;
-		m_denoiser.init(ctx, sceneColor, gbuffer, drawnMotion);
-	}
-	void shutdown();
-
-	/**
-	 * @brief Get all resources for the current view. Call this before the raster lights.
-	 * @param cmd Active command buffer (must be outside a render pass)
-	 * @return The light that the raster path must draw. execute() adds the other light.
-	 */
-	RasterLight prepare(vk::CommandBuffer cmd);
-
-	/**
-	 * @brief Trace the current view and copy the result to the composite image. Does nothing if prepare() failed.
-	 * @param cmd Active command buffer (must be outside a render pass)
-	 * @param lights The lights of the scene
-	 */
-	void execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>& lights);
-
-private:
-	bool createLayouts();
-	bool createTarget(vk::CommandBuffer cmd, RenderTarget& target, vk::Format format);
-	bool resizeTargets(vk::CommandBuffer cmd, bool accumulate);
-	bool createCounters();
-	void collectCounters(uint32_t region);
-	void updateKey(const RtCamera& camera, const SCP_vector<RtLight>& lights, const vec3d& ambient, bool environment);
-
-	static constexpr uint32_t COUNTER_COUNT = 10;
-
-	struct View {
-		SCP_vector<RtLight> previousLights; // of the last frame with the denoiser
-		vec3d previousOrigin = vmd_zero_vector; // of previousLights in the world
-
-		RenderTarget accumulation;        // The main scene always has this image. Other views have it only during a test.
-		uint32_t samples = 0;             // in the accumulation image
-		uint32_t frames = 0;              // that added samples to the image
-		std::array<uint32_t, 7> key = {}; // One hash for each part of the scene. See updateKey().
-		uint32_t notFinite = 0;
-	};
-
-	PostProcessContext* m_ctx = nullptr;
-	const RenderTarget* m_sceneColor = nullptr;
-	const VulkanDeferredGBuffer* m_gbuffer = nullptr;
-	VulkanDenoiser m_denoiser;
-	std::array<View, PATH_TRACING_VIEWS> m_views; // See getPathTracingView()
-	RenderTarget m_output;
-	vk::UniqueDescriptorSetLayout m_setLayout;
-	vk::UniquePipelineLayout m_pipelineLayout;
-	gr_buffer_handle m_lightBuffer;
-	gr_buffer_handle m_gridBuffer; // See LightGrid
-	bool m_failed = false;
-
-	// From prepare(). The set is null if execute() must do nothing.
-	vk::Pipeline m_pipeline;
-	vk::Pipeline m_lightBouncePipeline; // Only if hasBouncePass()
-	vk::Pipeline m_lightChangePipeline; // Only with the denoiser
-	vk::DescriptorSet m_passSet;
-	bool m_denoise = false;
-
-	uint32_t m_randomIndex = 0; // The direct light mode uses different random numbers in each view and frame
-
-	// One region for each frame in flight and each lighting mode. The two eyes use the same region.
-	static constexpr uint32_t COUNTER_REGIONS =
-		MAX_FRAMES_IN_FLIGHT * static_cast<uint32_t>(lighting_mode::MAX_LIGHTING_MODES);
-	vk::Buffer m_counterBuffer;
-	VulkanAllocation m_counterAllocation;
-	uint8_t* m_counterMapped = nullptr;
-	std::array<uint32_t, COUNTER_REGIONS> m_frameSamples = {}; // The value of View::samples for each region
-};
-
-/**
  * @brief FSR: temporal reconstruction of the HDR scene, ahead of bloom and tonemapping
  *
  * Owns AMD's context and the image FSR writes. Resources are created on first use.
@@ -932,19 +647,25 @@ public:
 	bool onResize();
 
 	/**
-	 * @brief Accumulate all scene lights into the G-buffer composite
+	 * @brief Add lights to the G-buffer composite
 	 * @param cmd Active command buffer (must be outside a render pass)
 	 * @param ssaoView The CORTAO occlusion for the ambient light, or a null view for no SSAO
-	 * @param rasterLight The light to draw. rtLights() gets all lights of the scene in each case.
 	 */
-	void render(vk::CommandBuffer cmd, vk::ImageView ssaoView, RasterLight rasterLight);
-
-	// The lights of the last render() call. Empty if the frame has no ray tracing hit data.
-	const SCP_vector<RtLight>& rtLights() const { return m_rtLights; }
+	void render(vk::CommandBuffer cmd, vk::ImageView ssaoView, const DeferredLightList& list);
 
 private:
+	// The offsets and sizes in the uniform buffer for one render() call
+	struct UniformLayout {
+		uint32_t globalOffset = 0;
+		uint32_t lightOffset = 0;
+		uint32_t lightSize = 0;
+		uint32_t matrixOffset = 0;
+		uint32_t matrixSize = 0;
+		uint32_t lightCount = 0; // Smaller than the list if the buffer is too small
+	};
+
 	bool createLightAccumFramebuffer();
-	void addRtLight(const light& l, const graphics::deferred_light_data& data);
+	bool packLights(const SCP_vector<DeferredLight>& lights, UniformLayout& layout);
 
 	// Light volume meshes (sphere + cylinder for positional lights)
 	struct LightVolumeMesh {
@@ -960,14 +681,8 @@ private:
 	bool initLightAccumPass();
 
 	// Sized for a generous simultaneous-light budget so a large battle (many ships'
-	// weapons fire, thrusters, explosions, muzzle flashes) can't silently exceed
-	// it -- render()'s overflow check skips the ENTIRE light-accumulation pass for
-	// the frame (every light, including directional/ambient, not just whichever
-	// light pushed it over) when this is undersized. Confirmed in the wild: a
-	// mission log showed "Deferred UBO overflow (270464 > 262144)" repeatedly at
-	// the old 256KB size, i.e. the light count was hovering right at capacity and
-	// tipping over as dynamic lights came and went, blacking out lighting for
-	// those frames entirely.
+	// weapons fire, thrusters, explosions, muzzle flashes) can't exceed it. An
+	// overflow removes the last lights of the list, and shows a warning one time.
 	//
 	// Per-light cost is (sizeof(deferred_light_data) + sizeof(matrix_uniforms)),
 	// each independently rounded up to minUniformBufferOffsetAlignment (device-
@@ -977,7 +692,7 @@ private:
 	// Sized well above the ~5000-object limit because particles, glowpoints, etc.
 	// can each contribute lights, so the effective ceiling is much higher than the
 	// object count. At ~8MB the buffer is cheap next to the frame's render targets,
-	// so we over-provision rather than risk the all-or-nothing overflow above.
+	// so we over-provision rather than risk missing lights.
 	static constexpr uint32_t DEFERRED_MAX_LIGHTS = 16384;
 	static constexpr uint32_t DEFERRED_UBO_SIZE = 64 * 1024 + DEFERRED_MAX_LIGHTS * 512; // ~8.06MB
 
@@ -993,8 +708,6 @@ private:
 	const RenderTarget* m_sceneColor = nullptr;
 	const VulkanDeferredGBuffer* m_gbuffer = nullptr;
 	const VulkanShadowMap* m_shadow = nullptr;
-
-	SCP_vector<RtLight> m_rtLights;
 
 	LightVolumeMesh m_sphereMesh;
 	LightVolumeMesh m_cylinderMesh;
@@ -1334,8 +1047,8 @@ private:
  */
 class VulkanPostProcessor {
 public:
-	VulkanPostProcessor() = default;
-	~VulkanPostProcessor() = default;
+	VulkanPostProcessor();
+	~VulkanPostProcessor();
 
 	// Non-copyable
 	VulkanPostProcessor(const VulkanPostProcessor&) = delete;
@@ -1535,9 +1248,7 @@ public:
 	void executeUpscaler(vk::CommandBuffer cmd);
 
 	void executeBindlessDebug(vk::CommandBuffer cmd) { m_bindlessDebug.execute(cmd); }
-	void executeRtDebug(vk::CommandBuffer cmd) { m_rtDebug.execute(cmd, nullptr); }
-	void executeLightTest(vk::CommandBuffer cmd) { m_rtDebug.execute(cmd, &m_lighting.rtLights()); }
-	void executePathTracing(vk::CommandBuffer cmd) { m_pathTracing.execute(cmd, m_lighting.rtLights()); }
+	void executeRtDebug(vk::CommandBuffer cmd);
 
 	uint32_t sceneColorAttachmentCount() const
 	{
@@ -1712,13 +1423,8 @@ public:
 	 *
 	 * @param cmd Active command buffer (must be outside a render pass)
 	 */
-	void renderDeferredLights(vk::CommandBuffer cmd)
-	{
-		const RasterLight rasterLight = m_pathTracing.prepare(cmd);
-		const vk::ImageView ssao =
-			rasterLight == RasterLight::None ? vk::ImageView() : m_cortao.execute(cmd, m_upscalerActive);
-		m_lighting.render(cmd, ssao, rasterLight);
-	}
+	void renderDeferredLights(vk::CommandBuffer cmd);
+
 
 	// ========== Shadow Map ==========
 
@@ -1867,8 +1573,8 @@ private:
 	VulkanFog m_fog;
 	VulkanMotionVectors m_motionVectors;
 	VulkanBindlessDebug m_bindlessDebug;
-	VulkanRtDebug m_rtDebug;
-	VulkanPathTracing m_pathTracing;
+	std::unique_ptr<VulkanRtDebug> m_rtDebug;
+	std::unique_ptr<VulkanPathTracing> m_pathTracing;
 	bool createVelocitySceneResources();
 	bool m_velocityActive = false;
 	vk::RenderPass m_velocitySceneRenderPass;
