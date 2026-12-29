@@ -82,6 +82,13 @@ SCP_vector<std::array<bitmap_slot, BM_BLOCK_SIZE>> bm_blocks;
 // --------------------------------------------------------------------------------------------------------------------
 // Definition of private variables at file scope (static).
 static bool bm_inited = false;
+
+// Some objects with static storage duration (e.g. model_texture_replace held by a global shared_ptr) release bitmaps
+// in their destructors.  If the program exits without bm_close(), bm_blocks may be destroyed before they are, so this
+// guard, which is destroyed before bm_blocks because it is defined after it, marks bmpman as uninitialized first.
+static struct bm_static_destruction_guard {
+	~bm_static_destruction_guard() { bm_inited = false; }
+} Bm_static_destruction_guard;
 static uint Bm_next_signature = 0x1234;
 static int Bm_low_mem = 0;
 
@@ -528,6 +535,8 @@ DCF(bmpslots, "Writes bitmap slot info to fs2_open.log") {
 // Definition of all functions, in alphabetical order
 void bm_close() {
 	if (bm_inited) {
+		bm_flush_deferred_releases();
+
 		for (auto& block : bm_blocks) {
 			for (auto& slot : block) {
 				bm_free_data(&slot);            // clears flags, bbp, data, etc
@@ -720,7 +729,8 @@ static void bm_free_pixel_data(bitmap_slot* bs)
 
 	// reset the load_count to at least 1, don't do this in SkipFree though
 	// since the real count ends up wrong
-	be->load_count = 1;
+	if (be->load_count < 1)
+		be->load_count = 1;
 
 SkipFree:
 
@@ -974,6 +984,23 @@ int bm_get_info(int handle, int *w, int * h, uint* flags, int *nframes, int *fps
 	}
 }
 
+int bm_get_original_size(int handle, int* w, int* h)
+{
+	const int result = bm_get_info(handle, w, h);
+	if (result < 0) {
+		return result;
+	}
+
+	const auto* entry = bm_get_entry(handle);
+	if (w && entry->original_width > 0) {
+		*w = entry->original_width;
+	}
+	if (h && entry->original_height > 0) {
+		*h = entry->original_height;
+	}
+	return result;
+}
+
 int bm_get_depth(int handle, int* depth) {
 	bitmap* bmp;
 
@@ -1147,12 +1174,13 @@ int bm_is_valid(int handle) {
 //			c_type		= output for an updated BM_TYPE_*
 //			mm_lvl		= number of mipmap levels for the image
 //			size		= size of the data contained in the image
-static int bm_load_info(BM_TYPE type, const char *filename, CFILE *img_cfp, int *w, int *h, int *bpp, BM_TYPE *c_type, int *mm_lvl, size_t *size)
+static int bm_load_info(BM_TYPE type, const char *filename, CFILE *img_cfp, int *w, int *h, int *bpp, BM_TYPE *c_type, int *mm_lvl, size_t *size,
+	int *original_width = nullptr, int *original_height = nullptr)
 {
 	int dds_ct;
 
 	if (type == BM_TYPE_DDS) {
-		int dds_error = dds_read_header(filename, img_cfp, w, h, bpp, &dds_ct, mm_lvl, size);
+		int dds_error = dds_read_header(filename, img_cfp, w, h, bpp, &dds_ct, mm_lvl, size, original_width, original_height);
 
 		if (dds_error != DDS_ERROR_NONE) {
 			mprintf(("DDS ERROR: Couldn't open '%s' -- %s\n", filename, dds_error_string(dds_error)));
@@ -1174,6 +1202,14 @@ static int bm_load_info(BM_TYPE type, const char *filename, CFILE *img_cfp, int 
 
 		case DDS_BC7:
 			*c_type = BM_TYPE_BC7;
+			break;
+
+		case DDS_ETC2_RGBA8:
+			*c_type = BM_TYPE_ETC2_RGBA_EAC;
+			break;
+
+		case DDS_ETC2_RGB:
+			*c_type = BM_TYPE_ETC2_RGB;
 			break;
 
 		case DDS_UNCOMPRESSED:
@@ -1255,6 +1291,7 @@ static int bm_load_info(BM_TYPE type, const char *filename, CFILE *img_cfp, int 
 int bm_load(const char *real_filename, int dir_type) {
 	int free_slot = -1;
 	int w, h, bpp = 8;
+	int original_width = 0, original_height = 0;
 	int rc = 0;
 	size_t bm_size = 0;
 	int mm_lvl = 0;
@@ -1322,7 +1359,8 @@ int bm_load(const char *real_filename, int dir_type) {
 		return -1;
 	}
 
-	rc = bm_load_info(type, filename, img_cfp, &w, &h, &bpp, &c_type, &mm_lvl, &bm_size);
+	rc = bm_load_info(type, filename, img_cfp, &w, &h, &bpp, &c_type, &mm_lvl, &bm_size,
+		&original_width, &original_height);
 
 	if (rc != 0) {
 		if (img_cfp != nullptr)
@@ -1347,6 +1385,8 @@ int bm_load(const char *real_filename, int dir_type) {
 	entry->type = type;
 	entry->comp_type = c_type;
 	entry->signature = Bm_next_signature++;
+	entry->original_width = original_width;
+	entry->original_height = original_height;
 	entry->bm.w = (short)w;
 	entry->bm.rowsize = (short)w;
 	entry->bm.h = (short)h;
@@ -1391,14 +1431,13 @@ bool bm_load_and_parse_eff(const char *filename, int dir_type, int *nframes, int
 	SCP_vector<char> file_text_raw(raw_len, '\0');
 	SCP_vector<char> file_text(Unicode_text_mode ? raw_len : raw_len * 2, '\0');
 
-	// pause anything that may happen to be parsing right now
-	pause_parse();
-
 	try
 	{
-		// now start parsing the EFF
+		// pause any current parsing and start parsing the EFF; parsing unpauses when the guard goes out of scope
+		PauseParseGuard guard(file_text.data(), filename);
+
+		// read the EFF into our own buffers so we don't disturb anything that may happen to be parsing right now
 		read_file_text(filename, dir_type, file_text.data(), file_text_raw.data());
-		reset_parse(file_text.data());
 
 		required_string("$Type:");
 		stuff_string(ext, F_NAME, sizeof(ext));
@@ -1415,12 +1454,8 @@ bool bm_load_and_parse_eff(const char *filename, int dir_type, int *nframes, int
 	catch (const parse::ParseException& e)
 	{
 		mprintf(("BMPMAN: Unable to parse '%s'!  Error message = %s.\n", filename, e.what()));
-		unpause_parse();
 		return false;
 	}
-
-	// done with EFF so unpause parsing so whatever can continue
-	unpause_parse();
 
 	if (!stricmp(NOX("dds"), ext)) {
 		c_type = BM_TYPE_DDS;
@@ -1492,9 +1527,7 @@ static int bm_load_image_data(int handle, int bpp, uint flags, bool nodebug)
 		}
 
 		// select proper format
-		if (flags & BMP_AABITMAP)
-			BM_SELECT_ALPHA_TEX_FORMAT();
-		else if (flags & BMP_TEX_ANY)
+		if (flags & (BMP_AABITMAP | BMP_TEX_ANY))
 			BM_SELECT_TEX_FORMAT();
 		else
 			BM_SELECT_SCREEN_FORMAT();
@@ -1807,9 +1840,13 @@ int bm_load_animation(const char *real_filename, int *nframes, int *fps, int *ke
 			entry->info.ani.eff.type = eff_type;
 			sprintf_safe(entry->info.ani.eff.filename, "%s_%.4d", clean_name, i);
 
+			// frames can differ in size, and only some formats fill this in
+			img_size = 0;
+
 			// bm_load_info() returns non-0 on failure
 			if (bm_load_info(eff_type, entry->info.ani.eff.filename,
-							 nullptr, &anim_width, &anim_height, &bpp, &c_type, &mm_lvl, &img_size)) {
+							 nullptr, &anim_width, &anim_height, &bpp, &c_type, &mm_lvl, &img_size,
+							 &entry->original_width, &entry->original_height)) {
 				// if we didn't get anything then bail out now
 				if (i == 0) {
 					Warning(LOCATION, "EFF: No frame images were found.  EFF, %s, is invalid.\n", filename);
@@ -2072,15 +2109,18 @@ bitmap * bm_lock(int handle, int bpp, uint flags, bool nodebug) {
 	if (bm_load_image_data(handle, bpp, flags, nodebug) == -1) {
 		// oops, this isn't good - reset and return NULL
 		bm_unlock( handle );
-		bm_unload( handle );
+		bm_page_out( handle );
 
 		return NULL;
 	}
-	
+
+	// Vulkan uploads in gr_bm_data and needs the lock flags to pick the format
+	be->used_flags = flags;
+
 	if (!gr_bm_data(handle, bmp)) {
 		// graphics subsystem failed, reset and return NULL
 		bm_unlock( handle );
-		bm_unload( handle );
+		bm_page_out( handle );
 
 		return NULL;
 	}
@@ -2109,7 +2149,6 @@ bitmap * bm_lock(int handle, int bpp, uint flags, bool nodebug) {
 		// Mark all the bitmaps in this bitmap or animation as used for the usage tracker.
 		be->used_count++;
 #endif
-		be->used_flags = flags;
 	}
 
 	return bmp;
@@ -2232,7 +2271,8 @@ void bm_lock_ani(int /*handle*/, bitmap_slot *bs, bitmap* /*bmp*/, int bpp, uint
 
 		// Skip a frame
 		if ((i < nframes - 1) && can_drop_frames) {
-			frame_data = anim_get_next_raw_buffer(the_anim_instance, 0, flags & BMP_AABITMAP ? 1 : 0, bm->bpp);
+			// we can just ignore the return since we're skipping the frame.
+			anim_get_next_raw_buffer(the_anim_instance, 0, flags & BMP_AABITMAP ? 1 : 0, bm->bpp);
 		}
 	}
 
@@ -2256,6 +2296,7 @@ void bm_lock_apng(int /*handle*/, bitmap_slot *bs, bitmap *bmp, int bpp, uint /*
 		return;
 	}
 
+	bool failed = false;
 	float cumulative_frame_delay = 0.0f;
 	for (int i = 0; i<nframes; i++) {
 		auto slot = bm_get_slot(first_frame + i);
@@ -2266,16 +2307,18 @@ void bm_lock_apng(int /*handle*/, bitmap_slot *bs, bitmap *bmp, int bpp, uint /*
 		bm_free_pixel_data(slot);
 
 		ubyte* data = static_cast<ubyte*>(bm_malloc(first_frame + i, be->mem_taken));
-		try {
-			// this is a reasonably expensive operation
-			// especially when run on all frames at once
-			// i.e. try to preload the apng before using it
-			the_apng->next_frame();
-		}
-		catch (const apng::ApngException& e) {
-			Warning(LOCATION, "Failed to get next apng frame: %s", e.what());
-			bm_release(first_frame);
-			return;
+		// after a bad frame, the rest repeat the last good one
+		if (!failed) {
+			try {
+				// this is a reasonably expensive operation
+				// especially when run on all frames at once
+				// i.e. try to preload the apng before using it
+				the_apng->next_frame();
+			}
+			catch (const apng::ApngException& e) {
+				Warning(LOCATION, "Failed to get next apng frame: %s", e.what());
+				failed = true;
+			}
 		}
 		memcpy(data, the_apng->frame.data.data(), be->mem_taken);
 
@@ -2447,7 +2490,7 @@ void bm_lock_pcx(int handle, bitmap_slot *bs, bitmap *bmp, int bpp, uint flags) 
 	bm_convert_format(bmp, flags);
 }
 
-void bm_lock_png(int handle, bitmap_slot *bs, bitmap *bmp, int /*bpp*/, uint /*flags*/) {
+void bm_lock_png(int handle, bitmap_slot *bs, bitmap *bmp, int /*bpp*/, uint flags) {
 	ubyte *data = NULL;
 	//assume 32 bit - libpng should expand everything
 	int d_size;
@@ -2480,7 +2523,7 @@ void bm_lock_png(int handle, bitmap_slot *bs, bitmap *bmp, int /*bpp*/, uint /*f
 	EFF_FILENAME_CHECK;
 
 	//bmp->bpp gets set correctly in here after reading into memory
-	png_error = png_read_bitmap(filename, data, &bmp->bpp, d_size, be->dir_type);
+	png_error = png_read_bitmap(filename, data, &bmp->bpp, !(flags & BMP_AABITMAP), be->dir_type);
 
 	if (png_error != PNG_ERROR_NONE) {
 		bm_free_pixel_data(bs);
@@ -2953,6 +2996,9 @@ void bm_print_bitmaps() {
 int bm_release(int handle, int clear_render_targets) {
 	Assert(handle >= 0);
 
+	if (!bm_inited)
+		return 0;
+
 	bitmap_entry *be;
 
 	be = bm_get_entry(handle);
@@ -3052,6 +3098,59 @@ int bm_release(int handle, int clear_render_targets) {
 	return 1;
 }
 
+int bm_add_ref(int handle) {
+	if (!bm_is_valid(handle))
+		return -1;
+
+	// render targets are not counted, because bm_release() will not release them anyway
+	if (bm_is_render_target(handle))
+		return handle;
+
+	// animations are counted on their first frame
+	int first_frame = bm_get_info(handle);
+	if (first_frame < 0)
+		return -1;
+
+	bm_get_entry(first_frame)->load_count++;
+
+	return first_frame;
+}
+
+int bm_release_ref(int handle) {
+	if (!bm_is_valid(handle))
+		return 0;
+
+	// animations are counted on their first frame
+	int first_frame = bm_get_info(handle);
+	if (first_frame < 0)
+		return 0;
+
+	// a locked bitmap can't be freed right now, but our reference can still be given up; the data is then freed by a
+	// later release (render targets are never counted, see bm_add_ref())
+	auto be = bm_get_entry(first_frame);
+	if (be->ref_count != 0 && !bm_is_render_target(first_frame)) {
+		if (be->load_count > 0)
+			be->load_count--;
+		return 0;
+	}
+
+	return bm_release(first_frame);
+}
+
+static SCP_vector<int> bm_deferred_releases;
+
+void bm_release_ref_deferred(int handle) {
+	if (handle >= 0)
+		bm_deferred_releases.push_back(handle);
+}
+
+void bm_flush_deferred_releases() {
+	for (int handle : bm_deferred_releases)
+		bm_release_ref(handle);
+
+	bm_deferred_releases.clear();
+}
+
 bool bm_release_rendertarget(int handle) {
 	Assert(handle >= 0);
 
@@ -3113,9 +3212,11 @@ int bm_reload(int bitmap_handle, const char* filename) {
 	}
 
 	int w = 0, h = 0, bpp = 0, mm_lvl = 0;
+	int original_width = 0, original_height = 0;
 	BM_TYPE c_type = BM_TYPE_NONE;
 	size_t size = 0;
-	const int rc = bm_load_info(entry->type, full_name, img_cfp, &w, &h, &bpp, &c_type, &mm_lvl, &size);
+	const int rc = bm_load_info(entry->type, full_name, img_cfp, &w, &h, &bpp, &c_type, &mm_lvl, &size,
+		&original_width, &original_height);
 	cfclose(img_cfp);
 	if (rc != 0) {
 		return -1;
@@ -3133,18 +3234,9 @@ int bm_reload(int bitmap_handle, const char* filename) {
 		bm_free_data(bm_get_slot(bitmap_handle));
 		strcpy_s(entry->filename, filename);
 	}
+	entry->original_width = original_width;
+	entry->original_height = original_height;
 	return bitmap_handle;
-}
-
-void BM_SELECT_ALPHA_TEX_FORMAT() {
-	Gr_current_red = &Gr_ta_red;
-	Gr_current_green = &Gr_ta_green;
-	Gr_current_blue = &Gr_ta_blue;
-	Gr_current_alpha = &Gr_ta_alpha;
-
-	// setup pointers
-	// should always assume that 16-bit is the default request
-	bm_set_components = bm_set_components_argb_16_tex;
 }
 
 void BM_SELECT_SCREEN_FORMAT() {
@@ -3276,13 +3368,16 @@ bool bm_set_render_target(int handle, int face) {
 	return false;
 }
 
-int bm_unload(int handle, int clear_render_targets, bool nodebug) {
+int bm_unload(int handle, int clear_render_targets, bool nodebug, bool keep_reference) {
 	bitmap_entry *be;
 	bitmap *bmp;
 
 	if (handle == -1) {
 		return -1;
 	}
+
+	if (!bm_inited)
+		return -1;
 
 	be = bm_get_entry(handle);
 	bmp = &be->bm;
@@ -3307,12 +3402,21 @@ int bm_unload(int handle, int clear_render_targets, bool nodebug) {
 	// this gets set for each bm_load() call so we can make sure and not unload it
 	// from memory, even if we *can*, until it's really not needed anymore
 	if (!Bm_ignore_load_count) {
-		if (be->load_count > 0)
-			be->load_count--;
+		if (keep_reference) {
+			// someone else holds a reference and may be using the data
+			if (be->load_count > 1) {
+				if (!nodebug)
+					nprintf(("BmpMan", "Not paging out %s because it has a load count of %d\n", be->filename, be->load_count));
+				return 0;
+			}
+		} else {
+			if (be->load_count > 0)
+				be->load_count--;
 
-		if (be->load_count != 0 && !nodebug) {
-			nprintf(("BmpMan", "Tried to unload %s that has a load count of %d.. not unloading\n", be->filename, be->load_count + 1));
-			return 0;
+			if (be->load_count != 0 && !nodebug) {
+				nprintf(("BmpMan", "Tried to unload %s that has a load count of %d.. not unloading\n", be->filename, be->load_count + 1));
+				return 0;
+			}
 		}
 	}
 
@@ -3341,6 +3445,18 @@ int bm_unload(int handle, int clear_render_targets, bool nodebug) {
 	return 1;
 }
 
+int bm_page_out(int handle) {
+	if (!bm_is_valid(handle))
+		return 0;
+
+	// animations are counted on their first frame
+	int first_frame = bm_get_info(handle);
+	if (first_frame < 0)
+		return 0;
+
+	return (bm_unload(first_frame, 0, false, true) == 1) ? 1 : 0;
+}
+
 void bm_unload_all() {
 	// since bm_unload_all() should only be called from game_shutdown() it should be
 	// safe to ignore load_count's and unload anyway
@@ -3365,15 +3481,7 @@ int bm_unload_fast(int handle, int clear_render_targets) {
 	be = bm_get_entry(handle);
 	bmp = &be->bm;
 
-	if (be->type == BM_TYPE_NONE) {
-		return -1;		// Already been released
-	}
-
-	if (be->type == BM_TYPE_USER || be->type == BM_TYPE_3D) {
-		return -1;
-	}
-
-	if (!clear_render_targets && ((be->type == BM_TYPE_RENDER_TARGET_STATIC) || (be->type == BM_TYPE_RENDER_TARGET_DYNAMIC))) {
+	if (!bm_is_loaded_from_file(*be) && !(clear_render_targets && bm_is_render_target(handle))) {
 		return -1;
 	}
 

@@ -100,11 +100,12 @@ void batching_init_buffer(primitive_batch_buffer *buffer, primitive_type prim_ty
 void batching_determine_blend_color(color *clr, int texture, float alpha)
 {
 	gr_alpha_blend blend_mode = material_determine_blend_mode(texture, true);
+	const int value = batching_quantize_alpha(alpha);
 
 	if ( blend_mode == ALPHA_BLEND_ADDITIVE ) {
-		gr_init_alphacolor(clr, fl2i(255.0f*alpha), fl2i(255.0f*alpha), fl2i(255.0f*alpha), 255);
+		gr_init_alphacolor(clr, value, value, value, 255);
 	} else {
-		gr_init_alphacolor(clr, 255, 255, 255, fl2i(255.0f*alpha));
+		gr_init_alphacolor(clr, 255, 255, 255, value);
 	}
 }
 
@@ -1104,6 +1105,12 @@ void batching_render_all(bool render_distortions)
 	}
 	
 	gr_clear_states();
+}
+
+void batching_clear_all()
+{
+	for (auto& bi : Batching_primitives)
+		bi.second.clear();
 }
 
 void batching_shutdown()

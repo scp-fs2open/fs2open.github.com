@@ -79,6 +79,16 @@ extern int Game_mode;
 
 #define SINGLEPLAYER !(Game_mode & GM_MULTIPLAYER)
 
+// whether a level has been initialized and not yet closed; unlike GM_IN_MISSION, this covers loading and the briefing screens
+enum class GameLevelState
+{
+	NOT_INITED,
+	INITED,
+	CLOSING		// inside game_level_close()
+};
+
+extern GameLevelState Game_level_state;
+
 extern int Viewer_mode;
 
 extern int Game_restoring;		// If set, this means we are restoring data from disk

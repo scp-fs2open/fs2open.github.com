@@ -76,10 +76,16 @@ enum class FsrMode {
 	Upscale = 2,
 };
 extern FsrMode Gr_fsr_mode;
-// The chosen FSR major version, or 0 for the newest the renderer offers
-extern int Gr_fsr_major_version;
-// The FSR versions the renderer offers, newest first, such as "4.1.2". Empty without FSR.
-extern SCP_vector<SCP_string> Gr_fsr_versions;
+struct TemporalUpscalerProvider {
+	int settingId;
+	SCP_string label;
+};
+// FSR uses its major version as the setting ID. Arm ASR has a separate persistent ID.
+constexpr int ARM_ASR_PROVIDER_SETTING_ID = 100;
+// The chosen provider's setting ID, or 0 for the renderer's default provider.
+extern int Gr_upscaler_provider;
+// Available providers, newest first. Empty when no upscaler is available.
+extern SCP_vector<TemporalUpscalerProvider> Gr_upscaler_providers;
 // The largest image side the renderer supports, which limits the output scale factor. 0 until the renderer is up.
 extern int Gr_max_output_size;
 
@@ -101,6 +107,12 @@ bool gr_is_smaa_mode(AntiAliasMode mode);
 float gr_anisotropy_setting();
 
 int gr_texture_filter_setting();
+
+// A texture filter that a caller sets in memory only: 0 = bilinear, 1 = trilinear, -1 = no value.
+// gr_texture_filter_setting() reads it when the in-game options are off, the same as
+// gr_anisotropy_setting() reads Cmdline_aniso_level. qtFRED uses it, because qtFRED must not
+// write to the config that the game reads. With the in-game options on, use an option override.
+extern int Gr_texture_filter_override;
 
 extern bool Gr_post_processing_enabled;
 
@@ -265,6 +277,10 @@ enum shader_type {
 
 	SDR_TYPE_MOTION_VECTORS,
 
+	SDR_TYPE_CORTAO_PREPASS,
+	SDR_TYPE_CORTAO_MAIN,
+	SDR_TYPE_CORTAO_FILTER,
+
 	NUM_SHADER_TYPES
 };
 
@@ -277,7 +293,7 @@ enum shader_type {
 
 #define SDR_FLAG_NANOVG_EDGE_AA		(1<<0)
 
-#define SDR_FLAG_DECAL_USE_NORMAL_MAP (1<<0)
+#define SDR_FLAG_DECAL_USE_SCENE_NORMALS (1<<0)
 
 #define SDR_FLAG_MSAA_SAMPLES_4 (1 << 0)
 #define SDR_FLAG_MSAA_SAMPLES_8 (1 << 1)
@@ -295,7 +311,18 @@ enum shader_type {
 
 #define SDR_FLAG_ENV_MAP (1 << 0)
 #define SDR_FLAG_DEFERRED_RT_SHADOWS (1 << 1)
-#define SDR_FLAG_DEFERRED_RTAO (1 << 2)
+#define SDR_FLAG_DEFERRED_SSAO (1 << 2)
+#define SDR_FLAG_DEFERRED_SSAO_DEBUG (1 << 3)
+#define SDR_FLAG_DEFERRED_SSAO_BENT_NORMAL (1 << 4)
+
+// CORTAO main pass sample count. Without either flag, the main pass uses 16 samples.
+#define SDR_FLAG_CORTAO_SAMPLES_4 (1 << 0)
+#define SDR_FLAG_CORTAO_SAMPLES_8 (1 << 1)
+// CORTAO main pass and filter pass: also write the bent normal
+#define SDR_FLAG_CORTAO_MAIN_BENT_NORMAL (1 << 2)
+
+#define SDR_FLAG_CORTAO_LARGE_FILTER (1 << 0)
+#define SDR_FLAG_CORTAO_FILTER_BENT_NORMAL (1 << 1)
 
 #define SDR_FLAG_SHADOW_FALLBACK (1 << 0)
 
@@ -401,6 +428,7 @@ enum class gr_capability {
 	CAPABILITY_PERSISTENT_BUFFER_MAPPING,
 	CAPABILITY_BPTC,
 	CAPABILITY_S3TC,
+	CAPABILITY_ETC2,
 	CAPABILITY_LARGE_SHADER,
 	CAPABILITY_INSTANCED_RENDERING,
 	CAPABILITY_FAST_SHADOWS,
@@ -411,7 +439,10 @@ enum class gr_capability {
 	// of images there); OpenGL needs GL 3.3 (glGenSamplers/glBindSampler), since the compare mode is
 	// otherwise texture-object state shared by every sampler bound to that texture.
 	CAPABILITY_SHADOW_CONTACT_HARDENING,
-	CAPABILITY_FSR
+	CAPABILITY_FSR,
+	// The CORTAO screen-space ambient occlusion passes (graphics/ssao.h). OpenGL needs GLSL 4.20:
+	// 4.00 for fma() and bitCount(), and 4.20 for the scalar swizzles in CORTAOFilterPass.h.
+	CAPABILITY_SCREEN_SPACE_AO
 };
 
 struct gr_capability_def {
@@ -852,6 +883,14 @@ typedef struct screen {
 	// dumps the current screen to a html blob string
 	std::function<SCP_string()> gf_blob_screen;
 
+	// reads the currently bound render target back into a caller-provided RGBA8 buffer.
+	// Optional: backends that can't read a render target back leave this unset.
+	std::function<bool(ubyte* out_rgba, int width, int height)> gf_read_render_target;
+
+	// recycles per-frame backend state after an off-screen render that never reaches gr_flip().
+	// Optional: backends that keep no per-frame pools leave this unset.
+	std::function<void()> gf_end_offscreen_frame;
+
 	// transforms and dumps the current environment map to a file
 	std::function<void(const char* filename)> gf_dump_envmap;
 
@@ -944,7 +983,21 @@ typedef struct screen {
 
 	std::function<void()> gf_scene_texture_begin;
 	std::function<void()> gf_scene_texture_end;
+	// Prepares the ray-tracing data of this frame (the TLAS) for a frame that draws the scene without a
+	// gr_scene_texture_begin()/end() scope. gr_scene_texture_begin() does this itself. Call it after the camera
+	// and the objects are final, before the scene draws. A backend without ray tracing does nothing.
+	std::function<void()> gf_prepare_frame_ray_tracing;
 	std::function<void()> gf_copy_effect_texture;
+
+	// The viewport is now gr_screen.max_w x max_h; bring whatever the backend sized to the old one
+	// into line. Called from gr_screen_resize(); see the precondition documented there, which is
+	// stricter than it looks -- what a backend does here can include throwing away the frame in
+	// progress. Optional: a backend with nothing sized to the viewport leaves it unset.
+	//
+	// OpenGL grows the scene/post-processing render targets. Vulkan rebuilds the swap chain and
+	// everything sized to it, and restarts the frame; that is the only point at which it can notice
+	// the window and the swap chain have diverged (see VulkanRenderer::syncToSurfaceExtent()).
+	std::function<void()> gf_viewport_size_changed;
 
 	std::function<void(int zbias)> gf_zbias;
 
@@ -1065,6 +1118,12 @@ typedef struct screen {
 	std::unique_ptr<os::Viewport> (*gf_create_viewport)(const os::ViewPortProperties& props);
 	std::function<void(os::Viewport* view)> gf_use_viewport;
 
+	//! Optional. Backends that keep per-viewport GPU resources (Vulkan holds a surface, swap chain
+	//! and everything sized to it) get told here that a viewport is about to be destroyed, while
+	//! the device and the viewport's window are both still alive. Left unset by backends with
+	//! nothing to release.
+	std::function<void(os::Viewport* view)> gf_release_viewport;
+
 	std::function<void(uniform_block_type bind_point, size_t offset, size_t size, gr_buffer_handle buffer)>
 		gf_bind_uniform_buffer;
 
@@ -1158,6 +1217,16 @@ extern GraphicsAPI gr_get_configured_render_api();
 // a real backend, such as GraphicsAPI::Stub.
 extern const char* gr_render_api_name(GraphicsAPI api);
 
+/**
+ * @brief Tell the engine the viewport is now @p width x @p height.
+ *
+ * @warning Call this between frames, never once drawing has started. It runs
+ * gf_viewport_size_changed, and what a backend does there is not limited to reallocating: the
+ * Vulkan backend discards the frame in progress and restarts it at the new size, so anything
+ * already recorded into it is lost. OpenGL asserts rather than tear down a framebuffer it is
+ * rendering into. Both are fine at the top of a frame, which is where every caller sits today --
+ * an SDL resize event, or qtFRED's per-frame viewport sync.
+ */
 extern void gr_screen_resize(int width, int height);
 extern int gr_get_resolution_class(int width, int height);
 
@@ -1274,6 +1343,36 @@ gr_debug_stats gr_get_debug_stats();
  */
 gr_memory_stats gr_get_memory_stats();
 
+/**
+ * @brief Read the currently bound render target back into @p out_rgba.
+ *
+ * For callers that composed into a render target (bm_set_render_target()) and want the pixels
+ * rather than a file or a data URL -- qtFRED's briefing map. gr_blob_screen() reads the same source
+ * but PNG-encodes and base64-wraps it, which is pure overhead when the destination is a bitmap
+ * again.
+ *
+ * @param out_rgba Receives @p width * @p height * 4 bytes, RGBA order, rows top-down. Must be at
+ *                 least that large.
+ * @param width    Expected width of the bound target, in pixels
+ * @param height   Expected height of the bound target, in pixels
+ * @return false if no target is bound, if it isn't the size the caller expected, or if the backend
+ *         can't read one back at all. @p out_rgba is untouched in that case.
+ */
+bool gr_read_render_target(ubyte* out_rgba, int width, int height);
+
+/**
+ * @brief End a frame's worth of rendering that never reaches gr_flip().
+ *
+ * For off-screen renderers that compose into a render target and read the result back rather than
+ * presenting -- qtFRED's briefing map. gr_flip() is what retires the engine's per-frame uniform
+ * segments and what makes the backend recycle its per-frame pools; a renderer that never calls it
+ * accumulates both for as long as it runs.
+ *
+ * Only call this once the frame's GPU work has actually completed -- after a readback that
+ * host-waits, which is the case for gr_blob_screen() on a bound render target.
+ */
+void gr_end_offscreen_frame();
+
 inline void gr_setup_frame() {
 	gr_screen.gf_setup_frame();
 }
@@ -1379,6 +1478,7 @@ inline void gr_flush_mapped_buffer(gr_buffer_handle handle, size_t offset, size_
 
 #define gr_scene_texture_begin GR_CALL(gr_screen.gf_scene_texture_begin)
 #define gr_scene_texture_end GR_CALL(gr_screen.gf_scene_texture_end)
+#define gr_prepare_frame_ray_tracing GR_CALL(gr_screen.gf_prepare_frame_ray_tracing)
 #define gr_copy_effect_texture GR_CALL(gr_screen.gf_copy_effect_texture)
 
 #define gr_post_process_set_effect GR_CALL(gr_screen.gf_post_process_set_effect)
@@ -1547,6 +1647,12 @@ inline bool gr_get_property(gr_property property, void* destination)
 	return gr_screen.gf_get_property(property, destination);
 }
 
+// Anisotropic filtering levels the current hardware supports: 1.0 (off), then powers of two up to
+// the reported maximum. Empty if anisotropy is unavailable or the hardware caps out below 4x, in
+// which case there is nothing meaningful to offer. Backs both the in-game option's enumerator and
+// qtFRED's Preferences combo, so the two can't drift.
+SCP_vector<float> gr_get_supported_anisotropy_levels();
+
 inline void gr_push_debug_group(const char* name)
 {
 	gr_screen.gf_push_debug_group(name);
@@ -1589,6 +1695,12 @@ inline std::unique_ptr<os::Viewport> gr_create_viewport(const os::ViewPortProper
 inline void gr_use_viewport(os::Viewport* view)
 {
 	gr_screen.gf_use_viewport(view);
+}
+inline void gr_release_viewport(os::Viewport* view)
+{
+	if (gr_screen.gf_release_viewport) {
+		gr_screen.gf_release_viewport(view);
+	}
 }
 inline void gr_set_viewport(int x, int y, int width, int height)
 {
@@ -1655,7 +1767,7 @@ bool gr_compare_color_values(const color& clr1, const color& clr2);
 void gr_create_shader(shader *shade, ubyte r, ubyte g, ubyte b, ubyte c);
 void gr_set_shader(shader *shade);
 
-// new bitmap functions
+// Draw the full bitmap at its original dimensions, adjusted by scale_factor and resize_mode.
 void gr_bitmap(int x, int y, int resize_mode = GR_RESIZE_FULL, bool mirror = false, float scale_factor = 1.0f);
 void gr_bitmap_uv(int _x, int _y, int _w, int _h, float _u0, float _v0, float _u1, float _v1, int resize_mode = GR_RESIZE_FULL);
 

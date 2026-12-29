@@ -1685,7 +1685,7 @@ int vm_vec_same(const vec3d *v1, const vec3d *v2)
 }
 
 // see if two matrices are the same
-int vm_matrix_same(matrix *m1, matrix *m2)
+int vm_matrix_same(const matrix *m1, const matrix *m2)
 {
 	int i;
 	for (i = 0; i < 9; i++)
@@ -2883,7 +2883,7 @@ bool vm_inverse_matrix4(matrix4* dest, const matrix4* m)
 	return true;
 }
 
-void vm_matrix4_set_orthographic(matrix4* out, vec3d *max, vec3d *min)
+void vm_matrix4_set_orthographic(matrix4* out, const vec3d *max, const vec3d *min)
 {
 	memset(out, 0, sizeof(matrix4));
 
@@ -2896,7 +2896,7 @@ void vm_matrix4_set_orthographic(matrix4* out, vec3d *max, vec3d *min)
 	out->a1d[15] = 1.0f;
 }
 
-void vm_matrix4_set_inverse_transform(matrix4 *out, matrix *m, vec3d *v)
+void vm_matrix4_set_inverse_transform(matrix4 *out, const matrix *m, const vec3d *v)
 {
 	// this is basically the same function as the opengl view matrix construction
 	// except we don't invert the Z-axis
@@ -2935,7 +2935,7 @@ void vm_matrix4_set_identity(matrix4 *out)
 	out->a2d[3][3] = 1.0f;
 }
 
-void vm_matrix4_set_transform(matrix4 *out, matrix *m, vec3d *v)
+void vm_matrix4_set_transform(matrix4 *out, const matrix *m, const vec3d *v)
 {
 	vm_matrix4_set_identity(out);
 
@@ -3152,7 +3152,7 @@ matrix vm_stretch_matrix(const vec3d* stretch_dir, float stretch) {
 // the caller must provide and increment the seed for each call for proper results
 // algorithm taken from http://extremelearning.com.au/unreasonable-effectiveness-of-quasirandom-sequences/
 const float phi3 = 1.220744084f;
-vec3d vm_well_distributed_rand_vec(int seed, vec3d* offset) {
+vec3d vm_well_distributed_rand_vec(int seed, const vec3d* offset) {
 	vec3d out;
 	if (offset != nullptr) {
 		out.xyz.x = fmod(-fmod(offset->xyz.x, 1.f) + ((1.f / phi3) * seed), 1.f) * 2 - 1;

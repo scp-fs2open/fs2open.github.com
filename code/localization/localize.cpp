@@ -21,6 +21,7 @@
 #include "playerman/player.h"
 #include "mod_table/mod_table.h"
 #include "options/Option.h"
+#include "utils/unicode.h"
 
 #include <optional>
 
@@ -65,7 +66,7 @@ bool *Lcl_unexpected_tstring_check = nullptr;
 // NOTE: with map storage of XSTR strings, the indexes no longer need to be contiguous,
 // but internal strings should still increment XSTR_SIZE to avoid collisions.
 // retail XSTR_SIZE = 1570
-// #define XSTR_SIZE	1955 // This is the next available ID
+// #define XSTR_SIZE	1957 // This is the next available ID
 
 // struct to allow for strings.tbl-determined x offset
 // offset is 0 for english, by default
@@ -847,8 +848,7 @@ void lcl_replace_stuff(char *text, size_t max_len, bool force)
 	lcl_replace_stuff(temp_text);
 
 	// fill up the original string
-	size_t len = temp_text.copy(text, max_len);
-	text[len] = 0;
+	SCP_truncate_copy(text, temp_text, max_len);
 }
 
 // Goober5000 - replace stuff in the string, e.g. $callsign with player's callsign
@@ -886,8 +886,7 @@ void lcl_fred_replace_stuff(char *text, size_t max_len)
 	lcl_fred_replace_stuff(temp_text);
 
 	// fill up the original string
-	size_t len = temp_text.copy(text, max_len);
-	text[len] = 0;
+	SCP_truncate_copy(text, temp_text, max_len);
 }
 
 void lcl_fred_replace_stuff(SCP_string &text)
@@ -1076,7 +1075,7 @@ bool lcl_ext_localize_sub(const char *in, char *text_str, char *out, size_t max_
 	auto str_len = strlen(xstr_str);
 	strncpy(out, xstr_str, max_len);
 	if (str_len > max_len)
-		out[max_len] = '\0';
+		out[unicode::truncation_length(xstr_str, max_len)] = '\0';
 	else
 		out[str_len] = '\0';
 

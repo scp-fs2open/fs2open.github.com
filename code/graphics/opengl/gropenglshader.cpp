@@ -606,6 +606,10 @@ void gr_opengl_recompile_all_shaders(const std::function<void(size_t, size_t)>& 
 	{
 		if (progress_callback)
 			progress_callback(std::distance(GL_shader.begin(), sdr), GL_shader.size());
+		// left behind by opengl_delete_shader()
+		if (sdr->shader == NUM_SHADER_TYPES) {
+			continue;
+		}
 		sdr->program.reset();
 		opengl_compile_shader_actual(sdr->shader, sdr->flags, *sdr);
 	}

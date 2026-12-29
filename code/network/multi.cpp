@@ -40,6 +40,7 @@
 #include "missionui/missiondebrief.h"
 #include "network/multi_pause.h"
 #include "mission/missiongoals.h"
+#include "mission/missionlog.h"
 #include "network/multi_log.h"
 #include "network/multi_rate.h"
 #include "network/multi_lua.h"
@@ -495,6 +496,13 @@ void multi_client_check_server()
 }
 
 
+// packets the server sends to a player joining a game in progress
+static bool is_ingame_joiner_packet(ubyte type)
+{
+	return type == INGAME_NAK || type == SHIPS_INGAME_PACKET || type == WINGS_INGAME_PACKET || type == INGAME_SHIP_UPDATE ||
+		type == CAMPAIGN_UPDATE_INGAME;
+}
+
 // -------------------------------------------------------------------------------------------------
 //	process_packet_normal() will determine what sort of packet it is, and send it to the appropriate spot.
 //	Prelimiary verification of the magic number and checksum are done here.  
@@ -506,6 +514,12 @@ void process_packet_normal(ubyte* data, header *header_info, bool reliable)
 	// is usually the culprit that needs to be analyzed.
 	if (Cmdline_dump_packet_type) {
 		mprintf(("Game packet type of %d received.\n", data[0]));
+	}
+
+	if (is_ingame_joiner_packet(data[0]) && !multi_packet_from_server(header_info)) {
+		nprintf(("Network", "Ignoring a join packet of type %d that did not come from the server\n", data[0]));
+		header_info->bytes_processed = 10000;
+		return;
 	}
 
 	switch ( data[0] ) {
@@ -531,7 +545,7 @@ void process_packet_normal(ubyte* data, header *header_info, bool reliable)
 			break;
 
 		case LEAVE_GAME:
-			process_leave_game_packet(data, header_info);
+			process_leave_game_packet(data, header_info, reliable);
 			break;
 
 		case GAME_QUERY:
@@ -1014,6 +1028,7 @@ void multi_process_bigdata(ubyte *data, int len, net_addr *from_addr, int reliab
 		}		
 
 		// perform any special processing checks here		
+		header_info.bytes_available = len - bytes_processed;
 		process_packet_normal(buf,&header_info, reliable != 0);
 		 
 		// MWA -- magic number was removed from header on 8/4/97.  Replaced with bytes_processed
@@ -1245,6 +1260,7 @@ void multi_do_frame()
 
 			// for any potential ingame joiners
 			multi_handle_ingame_joiners();
+			mission_log_replay_frame();
 		} else {
 			// the clients need to do some processing of stuff as well			
 		}
@@ -1760,7 +1776,7 @@ void multi_standalone_postgame_init()
 	if ( Game_mode & GM_CAMPAIGN_MODE ) {
 		// MUST store goals and events first - may be used to evaluate next mission
 		// store goals and events
-		mission_campaign_store_goals_and_events_and_variables(false);
+		mission_campaign_store_goals_and_events();
 
 		// evaluate next mission
 		mission_campaign_eval_next_mission();

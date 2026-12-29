@@ -85,6 +85,8 @@ enum ai_goal_mode : uint8_t
 	AI_GOAL_LUA,
 	AI_GOAL_DISARM_SHIP_TACTICAL,
 	AI_GOAL_DISABLE_SHIP_TACTICAL,
+	AI_GOAL_DESTROY_TURRET_TYPE,
+	AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP,
 
 	AI_GOAL_NUM_VALUES
 };
@@ -153,6 +155,9 @@ typedef struct ai_goal {
 
 	ai_lua_parameters lua_ai_target;
 
+	// the arguments of a Lua goal as text, for the editors to save; empty in the game
+	SCP_vector<SCP_string> lua_editor_args;
+
 } ai_goal;
 
 extern void ai_goal_reset(ai_goal *aigp, bool adding_goal = false, ai_goal_mode ai_mode = AI_GOAL_NONE, int ai_submode = -1, ai_goal_type type = ai_goal_type::INVALID);
@@ -204,6 +209,7 @@ extern void ai_copy_mission_wing_goal( ai_goal *aigp, ai_info *aip );
 extern void ai_mission_goal_complete( ai_info *aip );
 extern void ai_mission_wing_goal_complete( int wingnum, ai_goal *remove_goalp );
 
+// A nullptr new_name means the target was deleted, so matching goals are cleared.
 extern void ai_update_goal_references(ai_goal *goals, sexp_ref_type type, const char *old_name, const char *new_name);
 extern bool query_referenced_in_ai_goals(ai_goal *goals, sexp_ref_type type, const char *name);
 extern char *ai_add_dock_name(const char *str);

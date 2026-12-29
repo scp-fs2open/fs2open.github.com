@@ -37,6 +37,7 @@
 #include "sound/fsspeech.h"
 #include "ui/ui.h"
 #include "ui/uidefs.h"
+#include "utils/unicode.h"
 #include "weapon/weapon.h"
 
 
@@ -44,7 +45,6 @@
 
 #define NUM_BUTTONS	16
 #define NUM_TABS		3
-#define LIST_BUTTONS_MAX	50
 
 #define SHIPS_DATA_MODE		(1<<0)
 #define WEAPONS_DATA_MODE	(1<<1)
@@ -425,7 +425,7 @@ void techroom_render_desc(int xo, int yo, int ho)
 
 		len = Text_line_size[z];
 		if (len > MAX_TEXT_LINE_LEN){
-			len = MAX_TEXT_LINE_LEN;
+			len = static_cast<int>(unicode::truncation_length(Text_lines[z], MAX_TEXT_LINE_LEN));
 		}
 
 		strncpy(line, Text_lines[z], len);
@@ -533,10 +533,6 @@ void techroom_ships_render(float frametime)
 		closeup_pos = sip->closeup_pos;
 		closeup_zoom = sip->closeup_zoom;
 
-		if (!sip->replacement_textures.empty()) {
-			render_info.set_replacement_textures(Techroom_modelnum, sip->replacement_textures);
-		}
-
 		if (sip->flags[Ship::Info_Flags::No_lighting])
 			noLighting = true;
 
@@ -592,17 +588,10 @@ void techroom_ships_render(float frametime)
 
 	Glowpoint_use_depth_buffer = false;
 
-	model_clear_instance(Techroom_modelnum);
 	render_info.set_detail_level_lock(0);
 
 	int model_instance = -1;
-	auto cache_result = model_get_cached_ui_render_instance(Techroom_modelnum, &model_instance);
-	// Only set up the instance when it was freshly created; the cached instance persists across
-	// frames, so re-running this every frame would re-apply initial animations on top of the
-	// already-animated pose and make animated submodels (e.g. turrets) flip/jitter.
-	if (Tab == SHIPS_DATA_TAB && cache_result == TriStateBool::TRUE_) {
-		model_set_up_techroom_instance(&Ship_info[Cur_entry_index], model_instance);
-	}
+	model_get_cached_ui_render_instance_for_class(render_info, Techroom_modelnum, (Tab == SHIPS_DATA_TAB) ? &Ship_info[Cur_entry_index] : nullptr, &model_instance);
 
     if(shadow_maybe_start_frame(Shadow_disable_overrides.disable_techroom))
     {
@@ -769,7 +758,8 @@ void techroom_anim_render(float frametime)
 	if(Current_list->at(Cur_entry).animation.num_frames > 0)
 	{
 		//grab dimensions
-		bm_get_info((Current_list->at(Cur_entry).animation.streaming) ? Current_list->at(Cur_entry).animation.bitmap_id : Current_list->at(Cur_entry).animation.first_frame, &x, &y, nullptr, nullptr, nullptr);
+		const auto& animation = Current_list->at(Cur_entry).animation;
+		bm_get_original_size(animation.streaming ? animation.bitmap_id : animation.first_frame, &x, &y);
 		//get the centre point - adjust
 		x = Tech_ani_centre_coords[gr_screen.res][0] - x / 2;
 		y = Tech_ani_centre_coords[gr_screen.res][1] - y / 2;
@@ -778,7 +768,7 @@ void techroom_anim_render(float frametime)
 	// if our active item has a bitmap instead of an animation, draw it
 	else if((Cur_entry >= 0) && (Current_list->at(Cur_entry).bitmap >= 0)){
 		//grab dimensions
-		bm_get_info(Current_list->at(Cur_entry).bitmap, &x, &y, nullptr, nullptr, nullptr);
+		bm_get_original_size(Current_list->at(Cur_entry).bitmap, &x, &y);
 		//get the centre point - adjust
 		x = Tech_ani_centre_coords[gr_screen.res][0] - x / 2;
 		y = Tech_ani_centre_coords[gr_screen.res][1] - y / 2;
@@ -1449,6 +1439,9 @@ void techroom_do_frame(float frametime)
 		}
 	
 		if (List_buttons[i].pressed()) {
+			//unload the current animation, we load another one for the new current entry
+			techroom_unload_animation();
+
 			Cur_entry = i + List_offset;
 			gamesnd_play_iface(InterfaceSounds::USER_SELECT);
 			techroom_select_new_entry();

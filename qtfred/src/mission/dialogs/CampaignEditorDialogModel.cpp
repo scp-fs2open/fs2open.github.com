@@ -29,7 +29,7 @@ CampaignEditorDialogModel::~CampaignEditorDialogModel()
 
 void CampaignEditorDialogModel::syncCampaignMissionList()
 {
-	// The shared sexp tree code (sexp_tree_opf.cpp) reads Campaign.num_missions and
+	// The shared sexp tree code (sexp_tree_opf.cpp) checks whether Campaign.missions is empty and reads
 	// Campaign.missions[].name to decide whether is-previous-event-* /
 	// is-previous-goal-* operators are usable. The OPF_GOAL_NAME / OPF_EVENT_NAME
 	// data-list paths additionally need each referenced mission's goals/events
@@ -40,19 +40,16 @@ void CampaignEditorDialogModel::syncCampaignMissionList()
 	const int new_count = static_cast<int>(m_missions.size());
 
 	// Free entries that fall outside the new range (e.g. user removed missions).
-	for (int i = new_count; i < Campaign.num_missions; i++) {
+	for (int i = new_count; i < sz2i(Campaign.missions.size()); i++) {
 		if (Campaign.missions[i].name) {
 			vm_free(Campaign.missions[i].name);
 			Campaign.missions[i].name = nullptr;
 		}
-		Campaign.missions[i].events.clear();
-		Campaign.missions[i].goals.clear();
-		Campaign.missions[i].flags = 0;
 	}
 
-	Campaign.num_missions = new_count;
+	Campaign.missions.resize(new_count);
 
-	for (int i = 0; i < new_count && i < MAX_CAMPAIGN_MISSIONS; i++) {
+	for (int i = 0; i < new_count; i++) {
 		const char* new_name = m_missions[i].filename.c_str();
 		const bool name_changed = (Campaign.missions[i].name == nullptr)
 			|| (strcmp(Campaign.missions[i].name, new_name) != 0);
@@ -109,9 +106,8 @@ void CampaignEditorDialogModel::initializeData(const char* filename)
 		m_custom_data = Campaign.custom_data;
 
 		// Copy mission data from the global Campaign struct
-		m_missions.reserve(Campaign.num_missions);
-		for (int i = 0; i < Campaign.num_missions; ++i) {
-			const auto& source_mission = Campaign.missions[i];
+		m_missions.reserve(Campaign.missions.size());
+		for (const auto& source_mission : Campaign.missions) {
 			auto& dest_mission = m_missions.emplace_back();
 
 			dest_mission.filename = source_mission.name;
@@ -173,7 +169,7 @@ void CampaignEditorDialogModel::initializeData(const char* filename)
 	m_current_mission_index = -1;
 	m_current_branch_index = -1;
 
-	// Keep Campaign.num_missions in sync so the sexp tree's OPF_MISSION_NAME gate
+	// Keep Campaign.missions in sync so the sexp tree's OPF_MISSION_NAME gate
 	// (used by is-previous-event-*/is-previous-goal-*) sees the loaded campaign.
 	syncCampaignMissionList();
 
@@ -200,6 +196,14 @@ void CampaignEditorDialogModel::parseBranchesFromFormula(CampaignMissionData& mi
 		int action_sexp = CADR(CAR(branch_sexp));
 		if (!stricmp(CTEXT(action_sexp), "next-mission")) {
 			new_branch.next_mission_name = CTEXT(CDR(action_sexp));
+
+			// The game ignores case here, but this editor compares the names exactly
+			for (const auto& candidate : Campaign.missions) {
+				if (lcase_equal(new_branch.next_mission_name, candidate.name)) {
+					new_branch.next_mission_name = candidate.name;
+					break;
+				}
+			}
 		} else {
 			// This is an "end-of-campaign" branch, so the name is empty.
 			new_branch.next_mission_name = "";
@@ -213,9 +217,9 @@ void CampaignEditorDialogModel::parseBranchesFromFormula(CampaignMissionData& mi
 	// If this was a loop, find the original cmission to copy the descriptive text.
 	if (is_loop) {
 		const cmission* source_cmission = nullptr;
-		for (int i = 0; i < Campaign.num_missions; ++i) {
-			if (mission.filename == Campaign.missions[i].name) {
-				source_cmission = &Campaign.missions[i];
+		for (const auto& candidate : Campaign.missions) {
+			if (mission.filename == candidate.name) {
+				source_cmission = &candidate;
 				break;
 			}
 		}
@@ -273,7 +277,7 @@ void CampaignEditorDialogModel::loadAvailableMissions()
 	cf_get_file_list(all_files, CF_TYPE_MISSIONS, search_pattern.c_str(), CF_SORT_NAME);
 
 	// Get missions already in the campaign
-	std::unordered_set<SCP_string> active_missions;
+	std::set<SCP_string, SCP_string_lcase_less_than> active_missions;
 	for (const auto& mission_data : m_missions) {
 		active_missions.insert(mission_data.filename);
 	}
@@ -312,7 +316,7 @@ void CampaignEditorDialogModel::commitWorkingCopyToGlobal()
 	Campaign.type = m_campaign_type;
 	Campaign.num_players = m_num_players;
 	Campaign.flags = m_flags;
-	Campaign.num_missions = static_cast<int>(m_missions.size());
+	Campaign.missions.resize(m_missions.size());
 	Campaign.custom_data = m_custom_data;
 
 	// Copy ship and weapon permissions
@@ -320,7 +324,7 @@ void CampaignEditorDialogModel::commitWorkingCopyToGlobal()
 	Campaign.weapons_allowed = m_weapons_allowed;
 
 	// Copy mission data
-	for (int i = 0; i < Campaign.num_missions; ++i) {
+	for (int i = 0; i < sz2i(Campaign.missions.size()); ++i) {
 		const auto& source_mission = m_missions[i];
 		auto& dest_mission = Campaign.missions[i];
 
@@ -426,8 +430,8 @@ void CampaignEditorDialogModel::loadCampaignFromFile(const SCP_string& filename)
 	// Immediately clear the global struct again now that we have our safe working copy.
 	clearCampaignGlobal();
 
-	// clearCampaignGlobal() also zeroed Campaign.num_missions, but the sexp tree's
-	// OPF_MISSION_NAME gate needs that count to be non-zero for is-previous-event-* /
+	// clearCampaignGlobal() also emptied Campaign.missions, but the sexp tree's
+	// OPF_MISSION_NAME gate needs it to be non-empty for is-previous-event-* /
 	// is-previous-goal-* to be usable. Restore it from the WIP list.
 	syncCampaignMissionList();
 }
@@ -535,7 +539,7 @@ void CampaignEditorDialogModel::saveCampaign(const SCP_string& filename)
 		// Clean up the global struct now that the save is complete.
 		clearCampaignGlobal();
 
-		// clearCampaignGlobal() zeroed Campaign.num_missions, but the dialog is still
+		// clearCampaignGlobal() emptied Campaign.missions, but the dialog is still
 		// open and the sexp tree relies on that count for is-previous-event-*/
 		// is-previous-goal-* operator availability.
 		syncCampaignMissionList();
@@ -561,7 +565,7 @@ bool CampaignEditorDialogModel::checkValidity()
 	}
 
 	// Duplicate Mission Names
-	std::unordered_set<SCP_string> mission_names;
+	std::set<SCP_string, SCP_string_lcase_less_than> mission_names;
 	for (const auto& mission : m_missions) {
 		if (!mission_names.insert(mission.filename).second) {
 			error_message += "Mission \"" + mission.filename + "\" is included more than once in the campaign.\n";
@@ -670,7 +674,7 @@ const SCP_string& CampaignEditorDialogModel::getCampaignFilename() const
 
 void CampaignEditorDialogModel::setCampaignFilename(const SCP_string& filename)
 {
-	SCP_string truncated_filename = filename.substr(0, MAX_FILENAME_LEN - 1);
+	SCP_string truncated_filename = SCP_truncate_copy(filename, MAX_FILENAME_LEN - 1);
 	modify(m_campaign_filename, truncated_filename);
 }
 
@@ -681,7 +685,7 @@ const SCP_string& CampaignEditorDialogModel::getCampaignName() const
 
 void CampaignEditorDialogModel::setCampaignName(const SCP_string& name)
 {
-	SCP_string truncated_name = name.substr(0, NAME_LENGTH - 1);
+	SCP_string truncated_name = SCP_truncate_copy(name, NAME_LENGTH - 1);
 	modify(m_campaign_name, truncated_name);
 }
 
@@ -692,7 +696,7 @@ const SCP_string& CampaignEditorDialogModel::getCampaignDescription() const
 
 void CampaignEditorDialogModel::setCampaignDescription(const SCP_string& descr)
 {
-	SCP_string truncated_descr = descr.substr(0, MISSION_DESC_LENGTH - 1);
+	SCP_string truncated_descr = SCP_truncate_copy(descr, MISSION_DESC_LENGTH - 1);
 	modify(m_campaign_descr, truncated_descr);
 }
 
@@ -826,7 +830,7 @@ void CampaignEditorDialogModel::addMission(const SCP_string& filename, int level
 {
 	// Check that the mission isn't already in the campaign.
 	for (const auto& mission : m_missions) {
-		if (mission.filename == filename) {
+		if (lcase_equal(mission.filename, filename)) {
 			// Mission is already in the campaign; do nothing.
 			return;
 		}
@@ -861,7 +865,15 @@ void CampaignEditorDialogModel::removeMission(int mission_index)
 	// Check if this is the last mission being removed.
 	const bool was_last_mission = (m_missions.size() == 1);
 
+	const SCP_string removed_filename = m_missions[mission_index].filename;
 	m_missions.erase(m_missions.begin() + mission_index);
+
+	for (auto& mission : m_missions) {
+		auto& branches = mission.branches;
+		branches.erase(std::remove_if(branches.begin(), branches.end(),
+			[&removed_filename](const CampaignBranchData& branch) { return branch.next_mission_name == removed_filename; }),
+			branches.end());
+	}
 
 	// If the last mission was removed from a multiplayer campaign, reset the player count.
 	if (was_last_mission && m_campaign_type != CAMPAIGN_TYPE_SINGLE) {
@@ -1045,7 +1057,7 @@ void CampaignEditorDialogModel::setCurrentMissionBriefingCutscene(const SCP_stri
 	}
 
 	auto& mission = m_missions[m_current_mission_index];
-	modify(mission.briefing_cutscene, cutscene.substr(0, NAME_LENGTH - 1));
+	modify(mission.briefing_cutscene, SCP_truncate_copy(cutscene, NAME_LENGTH - 1));
 }
 
 SCP_string CampaignEditorDialogModel::getCurrentMissionMainhall() const
@@ -1141,7 +1153,7 @@ void CampaignEditorDialogModel::setCurrentBranchLoopDescription(const SCP_string
 		return;
 	}
 
-	modify(branch.loop_description, descr.substr(0, MISSION_DESC_LENGTH - 1));
+	modify(branch.loop_description, SCP_truncate_copy(descr, MISSION_DESC_LENGTH - 1));
 }
 
 SCP_string CampaignEditorDialogModel::getCurrentBranchLoopAnim() const
@@ -1177,7 +1189,7 @@ void CampaignEditorDialogModel::setCurrentBranchLoopAnim(const SCP_string& anim)
 		return;
 	}
 
-	modify(branch.loop_briefing_anim, anim.substr(0, NAME_LENGTH - 1));
+	modify(branch.loop_briefing_anim, SCP_truncate_copy(anim, NAME_LENGTH - 1));
 }
 
 SCP_string CampaignEditorDialogModel::getCurrentBranchLoopVoice() const
@@ -1213,7 +1225,7 @@ void CampaignEditorDialogModel::setCurrentBranchLoopVoice(const SCP_string& voic
 		return;
 	}
 
-	modify(branch.loop_briefing_sound, voice.substr(0, NAME_LENGTH - 1));
+	modify(branch.loop_briefing_sound, SCP_truncate_copy(voice, NAME_LENGTH - 1));
 }
 
 void CampaignEditorDialogModel::testCurrentBranchLoopVoice()

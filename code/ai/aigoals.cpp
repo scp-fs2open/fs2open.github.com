@@ -88,35 +88,37 @@ char	Ai_dock_names[MAX_AI_DOCK_NAMES][NAME_LENGTH];
 // Used in objecttypes.tbl to define custom ship types
 ai_goal_list Ai_goal_names[] =
 {
-	{ "Attack ship",			AI_GOAL_CHASE,					0 },
-	{ "Dock",					AI_GOAL_DOCK,					0 },
-	{ "Waypoints",				AI_GOAL_WAYPOINTS,				0 },
-	{ "Waypoints once",			AI_GOAL_WAYPOINTS_ONCE,			0 },
-	{ "Depart",					AI_GOAL_WARP,					0 },
-	{ "Attack subsys",			AI_GOAL_DESTROY_SUBSYSTEM,		0 },
-	{ "Form on wing",			AI_GOAL_FORM_ON_WING,			0 },
-	{ "Undock",					AI_GOAL_UNDOCK,					0 },
-	{ "Attack wing",			AI_GOAL_CHASE_WING,				0 },
-	{ "Guard ship",				AI_GOAL_GUARD,					0 },
-	{ "Disable ship",			AI_GOAL_DISABLE_SHIP,			0 },
-	{ "Disable ship (tactical)",AI_GOAL_DISABLE_SHIP_TACTICAL,	0 },
-	{ "Disarm ship",			AI_GOAL_DISARM_SHIP,			0 },
-	{ "Disarm ship (tactical)",	AI_GOAL_DISARM_SHIP_TACTICAL,	0 },
-	{ "Attack any",				AI_GOAL_CHASE_ANY,				0 },
-	{ "Ignore ship",			AI_GOAL_IGNORE,					0 },
-	{ "Ignore ship (new)",		AI_GOAL_IGNORE_NEW,				0 },
-	{ "Guard wing",				AI_GOAL_GUARD_WING,				0 },
-	{ "Evade ship",				AI_GOAL_EVADE_SHIP,				0 },
-	{ "Stay near ship",			AI_GOAL_STAY_NEAR_SHIP,			0 },
-	{ "Keep safe dist",			AI_GOAL_KEEP_SAFE_DISTANCE,		0 },
-	{ "Rearm ship",				AI_GOAL_REARM_REPAIR,			0 },
-	{ "Stay still",				AI_GOAL_STAY_STILL,				0 },
-	{ "Play dead",				AI_GOAL_PLAY_DEAD,				0 },
-	{ "Play dead (persistent)",	AI_GOAL_PLAY_DEAD_PERSISTENT,	0 },
-	{ "Attack weapon",			AI_GOAL_CHASE_WEAPON,			0 },
-	{ "Fly to ship",			AI_GOAL_FLY_TO_SHIP,			0 },
-	{ "Attack ship class",		AI_GOAL_CHASE_SHIP_CLASS,		0 },
-	{ "Attack ship type",		AI_GOAL_CHASE_SHIP_TYPE,		0 },
+	{ "Attack ship",			   	AI_GOAL_CHASE,					   0 },
+	{ "Dock",					   	AI_GOAL_DOCK,					   0 },
+	{ "Waypoints",				   	AI_GOAL_WAYPOINTS,				   0 },
+	{ "Waypoints once",			   	AI_GOAL_WAYPOINTS_ONCE,			   0 },
+	{ "Depart",					   	AI_GOAL_WARP,					   0 },
+	{ "Attack subsys",			   	AI_GOAL_DESTROY_SUBSYSTEM,		   0 },
+	{ "Form on wing",			   	AI_GOAL_FORM_ON_WING,			   0 },
+	{ "Undock",					   	AI_GOAL_UNDOCK,					   0 },
+	{ "Attack wing",			   	AI_GOAL_CHASE_WING,				   0 },
+	{ "Guard ship",				   	AI_GOAL_GUARD,					   0 },
+	{ "Disable ship",			   	AI_GOAL_DISABLE_SHIP,			   0 },
+	{ "Disable ship (tactical)",   	AI_GOAL_DISABLE_SHIP_TACTICAL,	   0 },
+	{ "Disarm ship",			   	AI_GOAL_DISARM_SHIP,			       0 },
+	{ "Disarm ship (tactical)",	   	AI_GOAL_DISARM_SHIP_TACTICAL,	   0 },
+	{ "Attack any",				   	AI_GOAL_CHASE_ANY,				   0 },
+	{ "Ignore ship",			   	AI_GOAL_IGNORE,					   0 },
+	{ "Ignore ship (new)",		   	AI_GOAL_IGNORE_NEW,				   0 },
+	{ "Guard wing",				   	AI_GOAL_GUARD_WING,				   0 },
+	{ "Evade ship",				   	AI_GOAL_EVADE_SHIP,				   0 },
+	{ "Stay near ship",			   	AI_GOAL_STAY_NEAR_SHIP,			   0 },
+	{ "Keep safe dist",			   	AI_GOAL_KEEP_SAFE_DISTANCE,		   0 },
+	{ "Rearm ship",				   	AI_GOAL_REARM_REPAIR,			   0 },
+	{ "Stay still",				   	AI_GOAL_STAY_STILL,				   0 },
+	{ "Play dead",				   	AI_GOAL_PLAY_DEAD,				   0 },
+	{ "Play dead (persistent)",	   	AI_GOAL_PLAY_DEAD_PERSISTENT,	   0 },
+	{ "Attack weapon",			   	AI_GOAL_CHASE_WEAPON,			   0 },
+	{ "Fly to ship",			   	AI_GOAL_FLY_TO_SHIP,			       0 },
+	{ "Attack ship class",		   	AI_GOAL_CHASE_SHIP_CLASS,		   0 },
+	{ "Attack ship type",		   	AI_GOAL_CHASE_SHIP_TYPE,		       0 },
+	{ "Attack turret type",        	AI_GOAL_DESTROY_TURRET_TYPE,        0 },
+	{ "Attack turret type on ship",	AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP,0 },
 };
 
 int Num_ai_goals = sizeof(Ai_goal_names) / sizeof(ai_goal_list);
@@ -132,6 +134,8 @@ const char *Ai_goal_text(ai_goal_mode goal, int submode)
 	case AI_GOAL_CHASE_WING:
 	case AI_GOAL_CHASE_SHIP_CLASS:
 	case AI_GOAL_CHASE_SHIP_TYPE:
+	case AI_GOAL_DESTROY_TURRET_TYPE:
+	case AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP:
 		return XSTR( "attack ", 474);
 	case AI_GOAL_DOCK:
 		return XSTR( "dock ", 475);
@@ -203,6 +207,7 @@ void ai_goal_reset(ai_goal *aigp, bool adding_goal, ai_goal_mode ai_mode, int ai
 
 	aigp->lua_ai_target.target.clear();
 	aigp->lua_ai_target.arguments.clear();
+	aigp->lua_editor_args.clear();
 }
 
 void ai_maybe_add_form_goal(wing* wingp)
@@ -371,6 +376,11 @@ void ai_remove_ship_goal( ai_info *aip, int index )
 		}
 
 		aip->active_goal = AI_ACTIVE_GOAL_NONE;
+	}
+	else
+	{
+		// ABORT, as for the active goal, so the player's support gauge closes
+		ai_release_queued_rearm_target(&aip->goals[index], REPAIR_INFO_ABORT);
 	}
 
 	ai_goal_reset(&aip->goals[index]);
@@ -574,7 +584,7 @@ void ai_goal_purge_invalid_goals( ai_goal *aigp, ai_goal *goal_list, ai_info *ai
 			// ignore goals should get rid of any kind of attack goal
 			case AI_GOAL_IGNORE:
 			case AI_GOAL_IGNORE_NEW:
-				if (ai_goal_is_disable_or_disarm(purge_ai_mode) || ai_goal_is_specific_chase(purge_ai_mode) || (purge_ai_mode == AI_GOAL_DESTROY_SUBSYSTEM))
+				if (ai_goal_is_disable_or_disarm(purge_ai_mode) || ai_goal_is_specific_chase(purge_ai_mode) || (purge_ai_mode == AI_GOAL_DESTROY_SUBSYSTEM) || (purge_ai_mode == AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP))
 					purge_goal->flags.set(AI::Goal_Flags::Purge);
 				break;
 
@@ -859,6 +869,10 @@ int ai_goal_allocate_slot( ai_goal *goals, int active_goal )
 		return first_empty_index;
 
 	// if we didn't find an empty slot, use the oldest goal's slot
+	// (callers overwrite it without ai_remove_ship_goal, so release it here)
+	if (oldest_index >= 0)
+		ai_release_queued_rearm_target(&goals[oldest_index], REPAIR_INFO_ABORT);
+
 	return oldest_index;
 }
 
@@ -1082,6 +1096,25 @@ void ai_add_goal_sub_sexp( int sexp, ai_goal_type type, ai_info *aip, ai_goal *a
 		aigp->target_name = ai_get_goal_target_name( CTEXT(CDR(node)), &aigp->target_name_index );
 		aigp->ai_submode = -SUBSYSTEM_TURRET;
 		aigp->priority = eval_num(CDDR(node), priority_is_nan, priority_is_nan_forever);
+		break;
+		
+	case OP_AI_DESTROY_TURRET_TYPE:
+		aigp->ai_mode = AI_GOAL_DESTROY_TURRET_TYPE;
+		aigp->int_data = weapon_info_lookup( CTEXT(CDR(node)));
+		if (aigp->int_data < 0) {
+			Warning(LOCATION, "Weapon type %s (for 'AI destroy turret type' goal) not found!\n", CTEXT(CDR(node)));
+		}
+		aigp->priority = eval_num(CDDR(node), priority_is_nan, priority_is_nan_forever);
+		break;
+		
+	case OP_AI_DESTROY_TURRET_TYPE_ON_SHIP:
+		aigp->ai_mode = AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP;
+		aigp->int_data = weapon_info_lookup( CTEXT(CDR(node)));
+		if (aigp->int_data < 0) {
+			Warning(LOCATION, "Weapon type %s (for 'AI destroy turret type on ship' goal) not found!\n", CTEXT(CDR(node)));
+		}
+		aigp->target_name = ai_get_goal_target_name( CTEXT(CDDR(node)), &aigp->target_name_index );
+		aigp->priority = eval_num(CDDDR(node), priority_is_nan, priority_is_nan_forever);
 		break;
 
 	case OP_AI_WARP_OUT:
@@ -1313,10 +1346,26 @@ void ai_add_goal_sub_sexp( int sexp, ai_goal_type type, ai_info *aip, ai_goal *a
 
 			aigp->priority = eval_num(localnode, priority_is_nan, priority_is_nan_forever);
 
-			aigp->lua_ai_target = { std::move(target), luaAIMode->sexp.getSEXPArgumentList(CDR(localnode)) };
+			if (Fred_running) {
+				// the editors usually have no Lua state to evaluate the arguments with
+				for (int n = CDR(node); n != -1; n = CDR(n)) {
+					SCP_string text, list;
+					if (CAR(n) < 0 || Sexp_nodes[n].subtype == SEXP_ATOM_CONTAINER_DATA)
+						stuff_sexp_text_string(text, n, SEXP_SAVE_MODE);
+					if (CAR(n) >= 0)
+						convert_sexp_to_string(list, CAR(n), SEXP_SAVE_MODE);
+					text += list;
+					drop_trailing_white_space(text);
+					aigp->lua_editor_args.push_back(std::move(text));
+				}
+			} else {
+				aigp->lua_ai_target = { std::move(target), luaAIMode->sexp.getSEXPArgumentList(CDR(localnode)) };
+			}
 		}
 		else {
-			UNREACHABLE("Invalid SEXP-OP number %d for an AI goal!", op);
+			ReleaseWarning(LOCATION, "The AI goal \"%s\" is not defined, so it will be ignored. Is the right mod selected?", Sexp_nodes[node].text);
+			ai_goal_reset(aigp);
+			return;
 		}
 	}
 
@@ -1351,7 +1400,8 @@ void ai_add_goal_sub_sexp( int sexp, ai_goal_type type, ai_info *aip, ai_goal *a
 	if (op == OP_AI_GUARD || 
 		op == OP_AI_GUARD_WING || 
 		op == OP_AI_WAYPOINTS || 
-		op == OP_AI_WAYPOINTS_ONCE) {
+		op == OP_AI_WAYPOINTS_ONCE ||
+		op == OP_AI_DESTROY_TURRET_TYPE) {
 		if (is_sexp_true(CDDDR(node)))
 			aigp->flags.set(AI::Goal_Flags::Afterburn_hard);
 	}
@@ -1364,7 +1414,8 @@ void ai_add_goal_sub_sexp( int sexp, ai_goal_type type, ai_info *aip, ai_goal *a
 		op == OP_AI_DISARM_SHIP || 
 		op == OP_AI_DISARM_SHIP_TACTICAL || 
 		op == OP_AI_STAY_NEAR_SHIP ||
-		op == OP_AI_FLY_TO_SHIP) {
+		op == OP_AI_FLY_TO_SHIP ||
+		op == OP_AI_DESTROY_TURRET_TYPE_ON_SHIP) {
 		if (is_sexp_true(CDDDDR(node)))
 			aigp->flags.set(AI::Goal_Flags::Afterburn_hard);
 	}	
@@ -1575,6 +1626,14 @@ int ai_remove_goal_sexp_sub( int sexp, ai_goal* aigp, bool &remove_more )
 	case OP_AI_REARM_REPAIR:
 		priority = eval_priority_et_seq(CDDR(node));
 		goalmode = AI_GOAL_REARM_REPAIR;
+		break;
+	case OP_AI_DESTROY_TURRET_TYPE:
+		priority = eval_priority_et_seq(CDDR(node));
+		goalmode = AI_GOAL_DESTROY_TURRET_TYPE;
+		break;
+	case OP_AI_DESTROY_TURRET_TYPE_ON_SHIP:
+		priority = eval_priority_et_seq(CDDDR(node));
+		goalmode = AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP;
 		break;
 	default:
 		const ai_mode_lua* luaAIMode = ai_lua_find_mode(op);
@@ -1894,6 +1953,26 @@ ai_achievability ai_mission_goal_achievable( int objnum, ai_goal *aigp )
 		}
 		return ai_achievability::NOT_KNOWN;
 	}
+	// similarly for attacking all turrets with a certain weapon class
+	if (aigp->ai_mode == AI_GOAL_DESTROY_TURRET_TYPE) {
+		if (!Weapon_info.in_bounds(aigp->int_data)) {
+			Warning(LOCATION, "Unknown weapon type index %i found for AI_GOAL_DESTROY_TURRET_TYPE.  Killing ai goal", aigp->int_data );
+			return ai_achievability::NOT_ACHIEVABLE;
+		}
+		for (auto so : list_range(&Ship_obj_list)) {
+			auto type_objp = &Objects[so->objnum];
+			if (type_objp->type != OBJ_SHIP || type_objp->flags[Object::Object_Flags::Should_be_dead])
+				continue;
+			if (The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_filtered_chase_achievability] && (type_objp->flags[Object::Object_Flags::Protected] ||
+				!iff_matches_mask(obj_team(type_objp), iff_get_attackee_mask(obj_team(objp)))))
+				continue;
+			ship *potential_target_shipp = &Ships[type_objp->instance];
+			if (ship_get_turret_type_aggregate_hits(potential_target_shipp, aigp->int_data) > 0.0f) {
+				return ai_achievability::ACHIEVABLE;
+			}
+		}
+		return ai_achievability::NOT_KNOWN;
+	}
 
 	return_val = ai_achievability::SATISFIED;
 
@@ -1967,6 +2046,22 @@ ai_achievability ai_mission_goal_achievable( int objnum, ai_goal *aigp )
 			} else {
 				// see MWA 3/20/97 comment above - instead of checking the mission log, check the current hits
 				status = (target_ship_entry->shipp()->subsys_info[SUBSYSTEM_TURRET].aggregate_current_hits <= 0.0f) ? 1 : 0;
+			}
+			break;
+		}
+		case AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP:
+		{
+			// shipnum could be -1 depending on if the ship hasn't arrived or died.  only look for subsystem
+			// destroyed when shipnum is valid
+
+			if (!Weapon_info.in_bounds(aigp->int_data)) {
+				Warning(LOCATION, "Unknown weapon type index %i found for AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP.  Killing ai goal", aigp->int_data );
+				return_val = ai_achievability::NOT_ACHIEVABLE;
+				status = 1;
+			} else if (!target_ship_entry || !target_ship_entry->has_shipp()) { // can't determine the status of this goal if ship not valid
+				status = 0;
+			} else {
+				status = (ship_get_turret_type_aggregate_hits(target_ship_entry->shipp(), aigp->int_data) <= 0.0f) ? 1 : 0;
 			}
 			break;
 		}
@@ -2103,19 +2198,6 @@ ai_achievability ai_mission_goal_achievable( int objnum, ai_goal *aigp )
 		if (status == SHIP_STATUS_UNKNOWN)
 		{
 			mprintf(("Potentially incorrect behaviour in AI goal for ship %s: Ship %s could not be found among currently active, departed, or yet-to-arrive ships.\nPlease check the mission file.\n", shipp->ship_name, aigp->target_name));
-		}
-	}
-
-	// Goober5000 - before doing anything else, check if this is a disarm goal for an arrived ship...
-	if ((status == SHIP_STATUS_ARRIVED) && (aigp->ai_mode == AI_GOAL_DISARM_SHIP || aigp->ai_mode == AI_GOAL_DISARM_SHIP_TACTICAL))
-	{
-		if (target_ship_entry && target_ship_entry->has_shipp()) {
-			// if the ship has no turrets, we can't disarm it!
-			if (target_ship_entry->shipp()->subsys_info[SUBSYSTEM_TURRET].type_count == 0)
-				return ai_achievability::NOT_ACHIEVABLE;
-		} else {
-			Assertion(false, "Target name %s is not an arrived ship!", aigp->target_name);
-			return ai_achievability::NOT_ACHIEVABLE;			// force this goal to be invalid
 		}
 	}
 
@@ -2270,6 +2352,7 @@ ai_achievability ai_mission_goal_achievable( int objnum, ai_goal *aigp )
 		case AI_GOAL_EVADE_SHIP:
 		case AI_GOAL_STAY_NEAR_SHIP:
 		case AI_GOAL_FLY_TO_SHIP:
+		case AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP:
 		{
 			if ( status == SHIP_STATUS_ARRIVED )
 				return ai_achievability::ACHIEVABLE;
@@ -2735,6 +2818,15 @@ void ai_process_mission_orders( int objnum, ai_info *aip )
 		break;
 	}
 
+	case AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP: {
+		Assert(current_goal_target_ship && current_goal_target_ship->has_objp());
+		Assertion(current_goal->int_data >= 0, "The target of AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP must refer to a valid weapon class!");
+		other_obj = current_goal_target_ship->objp();
+		ai_attack_object( objp, other_obj);
+		ai_set_attack_subsystem( objp, -SUBSYSTEM_TURRET, current_goal->int_data );
+		break;
+	}
+
 	case AI_GOAL_CHASE_WING:
 		wingnum = wing_name_lookup( current_goal->target_name );
 		Assertion( wingnum >= 0, "The target of AI_GOAL_CHASE_WING must refer to a valid wing!" );
@@ -2743,6 +2835,12 @@ void ai_process_mission_orders( int objnum, ai_info *aip )
 
 	case AI_GOAL_CHASE_ANY:
 		ai_attack_object( objp, nullptr);
+		break;
+
+	case AI_GOAL_DESTROY_TURRET_TYPE:
+		Assertion(current_goal->int_data >= 0, "The target of AI_GOAL_DESTROY_TURRET_TYPE must refer to a valid weapon class!");
+		ai_attack_object( objp, nullptr, -1, -1, current_goal->int_data);
+		ai_set_attack_subsystem( objp, -SUBSYSTEM_TURRET, current_goal->int_data );
 		break;
 
 	// chase-ship-class is chase-any but restricted to a subset of ships
@@ -2833,6 +2931,13 @@ void ai_process_mission_orders( int objnum, ai_info *aip )
 		ai_formation_object_recalculate_slotnums(old_form_objnum);
 }
 
+static bool lua_goal_arg_is_name(const ai_goal &goal, size_t arg, const char *name)
+{
+	const int type = query_operator_argument_type(find_operator_index(goal.ai_submode), static_cast<int>(arg));
+	return !is_event_goal_or_message_type(type)
+		&& stricmp(goal.lua_editor_args[arg].c_str(), ("\"" + SCP_string(name) + "\"").c_str()) == 0;
+}
+
 void ai_update_goal_references(ai_goal *goals, sexp_ref_type type, const char *old_name, const char *new_name)
 {
 	int i, mode, flag, dummy;
@@ -2840,6 +2945,20 @@ void ai_update_goal_references(ai_goal *goals, sexp_ref_type type, const char *o
 	for (i=0; i<MAX_AI_GOALS; i++)  // loop through all the goals in the Ai_info entry
 	{
 		mode = goals[i].ai_mode;
+		if (mode == AI_GOAL_LUA)
+		{
+			for (size_t arg = 0; arg < goals[i].lua_editor_args.size(); ++arg)
+			{
+				if (!lua_goal_arg_is_name(goals[i], arg, old_name))
+					continue;
+				if (new_name == nullptr)  // target was just deleted..
+					goals[i].ai_mode = AI_GOAL_NONE;
+				else
+					goals[i].lua_editor_args[arg] = "\"" + SCP_string(new_name) + "\"";
+			}
+			continue;
+		}
+
 		flag = 0;
 		switch (type)
 		{
@@ -2855,10 +2974,15 @@ void ai_update_goal_references(ai_goal *goals, sexp_ref_type type, const char *o
 					case AI_GOAL_DISABLE_SHIP_TACTICAL:
 					case AI_GOAL_DISARM_SHIP:
 					case AI_GOAL_DISARM_SHIP_TACTICAL:
+					case AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP:
 					case AI_GOAL_IGNORE:
 					case AI_GOAL_IGNORE_NEW:
 					case AI_GOAL_EVADE_SHIP:
 					case AI_GOAL_STAY_NEAR_SHIP:
+					case AI_GOAL_FORM_ON_WING:
+					case AI_GOAL_FLY_TO_SHIP:
+					case AI_GOAL_STAY_STILL:
+					case AI_GOAL_REARM_REPAIR:
 						flag = 1;
 				}
 				break;
@@ -2877,6 +3001,7 @@ void ai_update_goal_references(ai_goal *goals, sexp_ref_type type, const char *o
 				{
 					case AI_GOAL_WAYPOINTS:
 					case AI_GOAL_WAYPOINTS_ONCE:
+					case AI_GOAL_STAY_STILL:
 						flag = 1;
 				}
 				break;
@@ -2900,7 +3025,7 @@ void ai_update_goal_references(ai_goal *goals, sexp_ref_type type, const char *o
 		{
 			if (!stricmp(goals[i].target_name, old_name))
 			{
-				if (*new_name == '<')  // target was just deleted..
+				if (new_name == nullptr)  // target was just deleted..
 					goals[i].ai_mode = AI_GOAL_NONE;
 				else
 					goals[i].target_name = ai_get_goal_target_name(new_name, &dummy);
@@ -2916,6 +3041,14 @@ bool query_referenced_in_ai_goals(ai_goal *goals, sexp_ref_type type, const char
 	for (i=0; i<MAX_AI_GOALS; i++)  // loop through all the goals in the Ai_info entry
 	{
 		mode = goals[i].ai_mode;
+		if (mode == AI_GOAL_LUA)
+		{
+			for (size_t arg = 0; arg < goals[i].lua_editor_args.size(); ++arg)
+				if (lua_goal_arg_is_name(goals[i], arg, name))
+					return true;
+			continue;
+		}
+
 		flag = 0;
 		switch (type)
 		{
@@ -2935,6 +3068,11 @@ bool query_referenced_in_ai_goals(ai_goal *goals, sexp_ref_type type, const char
 					case AI_GOAL_IGNORE_NEW:
 					case AI_GOAL_EVADE_SHIP:
 					case AI_GOAL_STAY_NEAR_SHIP:
+					case AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP:
+					case AI_GOAL_FORM_ON_WING:
+					case AI_GOAL_FLY_TO_SHIP:
+					case AI_GOAL_STAY_STILL:
+					case AI_GOAL_REARM_REPAIR:
 						flag = 1;
 				}
 				break;
@@ -2953,6 +3091,7 @@ bool query_referenced_in_ai_goals(ai_goal *goals, sexp_ref_type type, const char
 				{
 					case AI_GOAL_WAYPOINTS:
 					case AI_GOAL_WAYPOINTS_ONCE:
+					case AI_GOAL_STAY_STILL:
 						flag = 1;
 				}
 				break;

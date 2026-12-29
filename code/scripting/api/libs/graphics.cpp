@@ -1021,7 +1021,6 @@ ADE_FUNC(drawModel, l_Graphics, "model model, vector position, orientation orien
 	gr_set_view_matrix(&Eye_position, &Eye_matrix);
 
 	//Draw the ship!!
-	model_clear_instance(model_num);
 	model_render_params render_info;
 
 	render_info.set_detail_level_lock(0);
@@ -1080,8 +1079,6 @@ ADE_FUNC(drawModelOOR, l_Graphics, "model Model, vector Position, orientation Or
 	matrix *orient = mh->GetMatrix();
 
 	//Draw the ship!!
-	model_clear_instance(model_num);
-
 	model_render_params render_info;
 	render_info.set_flags(flags);
 
@@ -1675,8 +1672,9 @@ ADE_FUNC(createTexture, l_Graphics, "[number Width=512, number Height=512, enume
 ADE_FUNC(loadTexture, l_Graphics, "string Filename, [boolean LoadIfAnimation, boolean NoDropFrames]",
 		 "Gets a handle to a texture. If second argument is set to true, animations will also be loaded."
 			 "If third argument is set to true, every other animation frame will not be loaded if system has less than 48 MB memory."
-			 "<br><strong>IMPORTANT:</strong> Textures will not be unload themselves unless you explicitly tell them to do so."
-			 "When you are done with a texture, call the unload() function to free up memory.",
+			 "<br>The texture stays loaded for as long as any Lua reference to the handle exists; its reference is released automatically once the handle is garbage collected.  "
+			 "Call unload() to release the texture sooner.  "
+			 "The filename \"invisible\" gives the invisible texture, as it does in tables (see texture:isInvisible()).",
 		 "texture",
 		 "Texture handle, or invalid texture handle if texture couldn't be loaded")
 {
@@ -1687,6 +1685,9 @@ ADE_FUNC(loadTexture, l_Graphics, "string Filename, [boolean LoadIfAnimation, bo
 
 	if(!ade_get_args(L, "s|bb", &s, &b, &d))
 		return ade_set_error(L, "o", l_Texture.Set(texture_h()));
+
+	if (!stricmp(s, "invisible"))
+		return ade_set_args(L, "o", l_Texture.Set(texture_h(REPLACE_WITH_INVISIBLE, false)));
 
 	if(b) {
 		idx = bm_load_animation(s, nullptr, nullptr, nullptr, nullptr, d);
@@ -1773,7 +1774,7 @@ ADE_FUNC(drawImage,
 		return ade_set_error(L, "b", false);
 
 	int w, h;
-	if(bm_get_info(idx, &w, &h) < 0)
+	if(bm_get_original_size(idx, &w, &h) < 0)
 		return ADE_RETURN_FALSE;
 
 	if(x2!=INT_MAX)
@@ -1865,7 +1866,7 @@ ADE_FUNC(drawImageCentered,
 		return ade_set_error(L, "b", false);
 
 	int original_w, original_h;
-	if(bm_get_info(idx, &original_w, &original_h) < 0)
+	if(bm_get_original_size(idx, &original_w, &original_h) < 0)
 		return ADE_RETURN_FALSE;
 
 	if(w==INT_MAX)
@@ -1962,7 +1963,7 @@ ADE_FUNC_DEPRECATED(drawMonochromeImage,
 	return ADE_RETURN_TRUE;
 }
 
-ADE_FUNC(getImageWidth, l_Graphics, "string Filename", "Gets image width", "number", "Image width, or 0 if filename is invalid")
+ADE_FUNC(getImageWidth, l_Graphics, "string Filename", "Gets the original image width", "number", "Image width, or 0 if filename is invalid")
 {
 	const char* s = nullptr;
 	if(!ade_get_args(L, "s", &s))
@@ -1975,11 +1976,11 @@ ADE_FUNC(getImageWidth, l_Graphics, "string Filename", "Gets image width", "numb
 	if(idx < 0)
 		return ade_set_error(L, "i", 0);
 
-	bm_get_info(idx, &w);
+	bm_get_original_size(idx, &w);
 	return ade_set_args(L, "i", w);
 }
 
-ADE_FUNC(getImageHeight, l_Graphics, "string name", "Gets image height", "number", "Image height, or 0 if filename is invalid")
+ADE_FUNC(getImageHeight, l_Graphics, "string name", "Gets the original image height", "number", "Image height, or 0 if filename is invalid")
 {
 	const char* s = nullptr;
 	if(!ade_get_args(L, "s", &s))
@@ -1992,7 +1993,7 @@ ADE_FUNC(getImageHeight, l_Graphics, "string name", "Gets image height", "number
 	if(idx < 0)
 		return ade_set_error(L, "i", 0);
 
-	bm_get_info(idx, NULL, &h);
+	bm_get_original_size(idx, nullptr, &h);
 	return ade_set_args(L, "i", h);
 }
 

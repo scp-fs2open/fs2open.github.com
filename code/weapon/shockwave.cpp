@@ -137,7 +137,7 @@ int shockwave_create(int parent_objnum, const vec3d* pos, const shockwave_create
 	sw = &Shockwaves[i];
 
 	sw->model_id = model_id;
-	sw->flags = (SW_USED | flag);
+	sw->flags = flag;
 	sw->speed = sci->speed;
 	sw->inner_radius = sci->inner_rad;
 	sw->outer_radius = sci->outer_rad;
@@ -187,6 +187,7 @@ int shockwave_create(int parent_objnum, const vec3d* pos, const shockwave_create
 		return -1;
 	}
 
+	sw->flags |= SW_USED;
 	sw->objnum = objnum;
 
 	list_append(&Shockwave_list, sw);
@@ -691,14 +692,14 @@ void shockwave_level_close()
 	// unload default shockwave, and erase all others
 	auto it = Shockwave_info.begin();
 	if (it->bitmap_id >= 0)
-		bm_unload( it->bitmap_id );
+		bm_page_out( it->bitmap_id );
 	else if (it->model_id >= 0)
 		model_page_out_textures( it->model_id );
 	if (Default_2D_shockwave_index == 1) {
 		// 3D shockwaves and framebuffer shockwaves are both enabled and the default 2D shockwave is in the next slot of the vector
 		++it;
 		Assertion(it->bitmap_id >= 0, "Default 2D shockwave was loaded but is somehow missing its bitmap; get a coder!\n");
-		bm_unload(it->bitmap_id);
+		bm_page_out(it->bitmap_id);
 	}
 
 	for (++it; it != Shockwave_info.end(); ++it) {
@@ -819,6 +820,58 @@ void shockwave_create_info_init(shockwave_create_info *sci)
 	sci->damage_overridden = false;
 
 	sci->blast_sound_id = GameSounds::SHOCKWAVE_IMPACT;
+}
+
+/**
+ * Copies every field that isn't in specified_fields (SCI_* bits) from the parent
+ */
+void shockwave_create_info_inherit(shockwave_create_info *sci, const shockwave_create_info *parent, int specified_fields)
+{
+	if (!(specified_fields & SCI_DAMAGE))
+		sci->damage = parent->damage;
+	sci->damage_overridden = (specified_fields & SCI_DAMAGE) != 0;
+
+	if (!(specified_fields & SCI_DAMAGE_TYPE))
+	{
+		sci->damage_type_idx = parent->damage_type_idx;
+		sci->damage_type_idx_sav = parent->damage_type_idx_sav;
+	}
+
+	if (!(specified_fields & SCI_BLAST))
+		sci->blast = parent->blast;
+
+	if (!(specified_fields & SCI_INNER_RAD))
+		sci->inner_rad = parent->inner_rad;
+
+	if (!(specified_fields & SCI_OUTER_RAD))
+		sci->outer_rad = parent->outer_rad;
+
+	if (sci->outer_rad < sci->inner_rad)
+		sci->outer_rad = sci->inner_rad;
+
+	if (!(specified_fields & SCI_RADIUS_CURVE))
+		sci->radius_curve_idx = parent->radius_curve_idx;
+
+	if (!(specified_fields & SCI_SPEED))
+		sci->speed = parent->speed;
+
+	if (!(specified_fields & SCI_ROTATION))
+	{
+		sci->rot_angles = parent->rot_angles;
+		sci->rot_defined = parent->rot_defined;
+	}
+
+	if (!(specified_fields & SCI_ROT_RELATIVE))
+		sci->rot_parent_relative = parent->rot_parent_relative;
+
+	if (!(specified_fields & SCI_MODEL))
+		strcpy_s(sci->pof_name, parent->pof_name);
+
+	if (!(specified_fields & SCI_NAME))
+		strcpy_s(sci->name, parent->name);
+
+	if (!(specified_fields & SCI_SOUND))
+		sci->blast_sound_id = parent->blast_sound_id;
 }
 
 /**

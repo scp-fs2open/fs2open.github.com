@@ -7,7 +7,7 @@
 #include "management.h"
 #include "reorderdlg.h"
 
-#include "missioneditor/common.h"
+#include "missioneditor/slot_operations.h"
 #include "ship/ship.h"
 
 #ifdef _DEBUG
@@ -138,6 +138,10 @@ void reorder_dlg::move_selected(bool up, bool all_the_way)
 	}
 
 	set_modified();
+
+	// the open editors still have the old slots, and would store one ship's data in another
+	Ship_editor_dialog.initialize_data(1);
+	Wing_editor_dialog.initialize_data(1);
 
 	populate_list();
 	m_list.SetCurSel(target);
