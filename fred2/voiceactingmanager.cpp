@@ -136,7 +136,7 @@ BOOL VoiceActingManager::OnInitDialog()
 	m_no_replace = Voice_no_replace_filenames;
 
 	// load saved data for script
-	m_script_entry_format = _T(Voice_script_entry_format);
+	m_script_entry_format = _T(Voice_script_entry_format.c_str());
 	m_export_everything = m_export_command_briefings = m_export_briefings = m_export_debriefings = m_export_messages = FALSE;
 	if (Voice_export_selection == 1)
 		m_export_command_briefings = TRUE;
@@ -179,7 +179,7 @@ void VoiceActingManager::OnClose()
 	Voice_no_replace_filenames = (m_no_replace == TRUE) ? true : false;
 
 	// save data for script
-	strcpy_s(Voice_script_entry_format, m_script_entry_format);
+	Voice_script_entry_format = (LPCTSTR)m_script_entry_format;
 	if (m_export_command_briefings)
 		Voice_export_selection = 1;
 	else if (m_export_briefings)
