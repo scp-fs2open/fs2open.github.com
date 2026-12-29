@@ -35,6 +35,8 @@
 
 #define MAX_BMAPS_PER_GADGET		15
 
+constexpr int LIST_BUTTONS_MAX = 200; // more rows than any readable font can fit; the scroll code relies on this
+
 #define UI_INPUTBOX_FLAG_INVIS			(1 << 0)		// don't draw the input box boarders
 #define UI_INPUTBOX_FLAG_KEYTHRU			(1 << 1)		// pass all keypresses through to parent
 #define UI_INPUTBOX_FLAG_ESC_CLR			(1 << 2)		// allow escape key to clear input box
