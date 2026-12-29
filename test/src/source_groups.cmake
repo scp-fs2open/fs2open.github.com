@@ -26,6 +26,14 @@ add_file_folder("CFile"
     cfile/cfile.cpp
 )
 
+add_file_folder("Texture Cache"
+    texcache/test_tex_cache.cpp
+)
+
+add_file_folder("DDS Utils"
+    ddsutils/test_ddsutils.cpp
+)
+
 add_file_folder("ControlConfig"
     controlconfig/test_abs_axis.cpp
     controlconfig/test_bindings.cpp
