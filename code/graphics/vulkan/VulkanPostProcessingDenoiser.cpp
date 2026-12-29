@@ -154,14 +154,7 @@ void VulkanDenoiser::execute(vk::CommandBuffer cmd, const RtCamera& camera, floa
 	memcpy(data.previousJitter, history.previousJitter.data(), sizeof(data.previousJitter));
 	memcpy(history.previousJitter.data(), data.jitter, sizeof(data.jitter));
 
-	matrix4 viewProj, previousViewProj, inverseView;
-	gr_get_velocity_camera(&viewProj, &previousViewProj, data.previousViewport);
-	const bool invertible = vm_inverse_matrix4(&inverseView, &getRtViewMatrix());
-	if (invertible) {
-		vm_matrix4_x_matrix4(&data.viewToPreviousClip, &previousViewProj, &inverseView);
-	} else {
-		vm_matrix4_set_identity(&data.viewToPreviousClip);
-	}
+	const bool invertible = gr_get_view_reprojection(getRtViewMatrix(), &data.viewToPreviousClip, data.previousViewport);
 
 	// The history must be that of the scene before this one for this eye, with the same camera path and the same viewport
 	const uint32_t scene = gr_get_scene_camera_count();

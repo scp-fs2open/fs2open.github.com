@@ -25,9 +25,11 @@ void gr_capture_scene_camera(const vec3d& view_position);
 // origin at offsets that turn with the ship and move with its sway, so the camera needs both, and the orientation last frame.
 void gr_begin_cockpit_camera(const matrix* ship_orient, const matrix* ship_last_orient, const vec3d* sway);
 void gr_end_cockpit_camera();
-// The camera that draws write motion vectors against, the cockpit camera during the cockpit pass. The matrices contain the
-// camera position, so their product is not exact far from the origin.
-void gr_get_velocity_camera(matrix4* view_proj, matrix4* previous_view_proj, float viewport_rect[4]);
+// Transforms view coordinates of the current camera to clip coordinates of its last frame, for points that did not move in the
+// world. During the cockpit pass, this is the cockpit camera, and the points move with the cockpit. view is the view matrix of
+// the current camera. Returns false and an identity matrix if it is not invertible. As gr_get_scene_reprojection(), it stays
+// exact far from the origin.
+bool gr_get_view_reprojection(const matrix4& view, matrix4* reprojection, float viewport_rect[4]);
 // Transforms clip coordinates of the scene camera to those of its last frame, for points that did not move in the world. It
 // stays exact far from the origin, where a product of matrices with the camera position does not. viewport_rect is the xy
 // offset and the zw size as fractions of the target.

@@ -64,6 +64,17 @@ struct relative_camera {
 		vm_matrix4_x_matrix4(&rotation_proj, &gr_projection_matrix, &rotation);
 		position = view_position;
 	}
+
+	// Transforms a world offset to the current camera to clip coordinates of the previous camera, for a point that did not
+	// move in the world
+	matrix4 offset_to_previous_clip() const
+	{
+		const vec3d movement = position - previous_position;
+		matrix4 translation, result;
+		vm_matrix4_set_transform(&translation, &vmd_identity_matrix, &movement);
+		vm_matrix4_x_matrix4(&result, &previous_rotation_proj, &translation);
+		return result;
+	}
 };
 
 struct temporal_view {
@@ -157,11 +168,27 @@ void gr_end_cockpit_camera()
 	Current_velocity_camera = &current_temporal_view().scene;
 }
 
-void gr_get_velocity_camera(matrix4* view_proj, matrix4* previous_view_proj, float viewport_rect[4])
+bool gr_get_view_reprojection(const matrix4& view, matrix4* reprojection, float viewport_rect[4])
 {
-	*view_proj = Current_velocity_camera->view_proj;
-	*previous_view_proj = Current_velocity_camera->previous_view_proj;
+	const auto& cameras = current_temporal_view();
 	memcpy(viewport_rect, Scene_viewport_rect, sizeof(Scene_viewport_rect));
+
+	matrix4 previous, to_offset = view;
+	if (Current_velocity_camera == &cameras.cockpit) {
+		// The cockpit is always near the origin, so its matrices are exact
+		previous = cameras.cockpit.previous_view_proj;
+	} else {
+		previous = cameras.scene_relative.offset_to_previous_clip();
+		to_offset.a1d[12] = to_offset.a1d[13] = to_offset.a1d[14] = 0.0f;
+	}
+
+	matrix4 inverse_view;
+	if (!vm_inverse_matrix4(&inverse_view, &to_offset)) {
+		vm_matrix4_set_identity(reprojection);
+		return false;
+	}
+	vm_matrix4_x_matrix4(reprojection, &previous, &inverse_view);
+	return true;
 }
 
 void gr_get_scene_reprojection(matrix4* reprojection, float viewport_rect[4])
@@ -176,11 +203,7 @@ void gr_get_scene_reprojection(matrix4* reprojection, float viewport_rect[4])
 		return;
 	}
 
-	// Moves a point from an offset to the current camera to an offset to the previous camera
-	const vec3d movement = camera.position - camera.previous_position;
-	matrix4 translation, previous;
-	vm_matrix4_set_transform(&translation, &vmd_identity_matrix, &movement);
-	vm_matrix4_x_matrix4(&previous, &camera.previous_rotation_proj, &translation);
+	const matrix4 previous = camera.offset_to_previous_clip();
 	vm_matrix4_x_matrix4(reprojection, &previous, &inverse_current);
 }
 
