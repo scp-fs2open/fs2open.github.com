@@ -814,6 +814,46 @@ bool CFREDDoc::open_mission(LPCTSTR pathname, bool keep_current)
 #error MAX_FILENAME_LEN_1 must be equal to MAX_FILENAME_LEN - 1!
 #endif
 
+// If OnSaveDocument() fails during a Save As, CDocument::DoSave() deletes the file the user chose, because it assumes
+// the failed save left a partial file there.  Our saves never do: they write to a temporary file, and put the
+// original back if replacing it fails.  So the deletion can only destroy the user's intact file.  MFC deletes only
+// when it prompted for the name itself, so we prompt here, the same way MFC does, and pass the name along.
+BOOL CFREDDoc::DoSave(LPCTSTR lpszPathName, BOOL bReplace)
+{
+	CString new_name = lpszPathName;
+
+	if (new_name.IsEmpty())
+	{
+		auto doc_template = GetDocTemplate();
+
+		new_name = m_strPathName;
+		if (bReplace && new_name.IsEmpty())
+		{
+			new_name = m_strTitle;
+
+			// check for dubious filename
+			int bad_pos = new_name.FindOneOf(_T(":/\\"));
+			if (bad_pos != -1)
+				new_name.ReleaseBuffer(bad_pos);
+			if (new_name.GetLength() > _MAX_FNAME)
+				new_name.ReleaseBuffer(_MAX_FNAME);
+
+			// append the default suffix if there is one
+			CString ext;
+			if (doc_template->GetDocString(ext, CDocTemplate::filterExt) && !ext.IsEmpty())
+			{
+				int start = 0;
+				new_name += ext.Tokenize(_T(";"), start);
+			}
+		}
+
+		if (!AfxGetApp()->DoPromptFileName(new_name, bReplace ? AFX_IDS_SAVEFILE : AFX_IDS_SAVEFILECOPY, OFN_HIDEREADONLY | OFN_PATHMUSTEXIST, FALSE, doc_template))
+			return FALSE;
+	}
+
+	return CDocument::DoSave(new_name, bReplace);
+}
+
 BOOL CFREDDoc::OnSaveDocument(LPCTSTR pathname) {
 	Fred_mission_save save;
 	if (Mission_save_format == FSO_FORMAT_RETAIL) {
