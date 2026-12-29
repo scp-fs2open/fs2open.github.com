@@ -25,16 +25,6 @@ bool is_known_subtexture_type(const SCP_string& type)
 		get_replaceable_texture_types().end(),
 		[&type](const SCP_string& knownType) { return lcase_equal(type, knownType); });
 }
-
-void remove_ship_entries(const char* ship_name)
-{
-	Fred_texture_replacements.erase(
-		std::remove_if(Fred_texture_replacements.begin(), Fred_texture_replacements.end(),
-			[ship_name](const texture_replace& tr) {
-				return !tr.from_table && !stricmp(tr.ship_name, ship_name);
-			}),
-		Fred_texture_replacements.end());
-}
 }
 
 namespace fso::fred::dialogs {
@@ -71,6 +61,8 @@ void ShipTextureReplacementDialogModel::initializeData(bool multi)
 	_defaultTextures.resize(pm->n_textures);
 	_currentTextures.clear();
 	_currentTextures.resize(pm->n_textures);
+	_loadedWithoutSuffix.clear();
+	_loadedWithoutSuffix.resize(pm->n_textures);
 	_subTypesAvailable.clear();
 	_subTypesAvailable.resize(pm->n_textures);
 	_replaceMap.clear();
@@ -183,6 +175,8 @@ void ShipTextureReplacementDialogModel::initializeData(bool multi)
 			if (typedName.size() > typedSuffix.size() &&
 				lcase_equal(typedName.substr(typedName.size() - typedSuffix.size()), typedSuffix)) {
 				typedName = typedName.substr(0, typedName.size() - typedSuffix.size());
+			} else {
+				_loadedWithoutSuffix[d.index][d.type] = typedName;
 			}
 
 			_currentTextures[d.index][d.type] = typedName;
@@ -274,13 +268,13 @@ bool ShipTextureReplacementDialogModel::apply()
 		if (propp != nullptr) {
 			_propReplacements.clear();
 		} else if (!_multi) {
-			remove_ship_entries(Ships[_editor->cur_ship].ship_name);
+			remove_texture_replacements(Ships[_editor->cur_ship].ship_name);
 		} else {
 			object* objp = GET_FIRST(&obj_used_list);
 			while (objp != END_OF_LIST(&obj_used_list)) {
 				if (((objp->type == OBJ_SHIP) || (objp->type == OBJ_START)) &&
 					(objp->flags[Object::Object_Flags::Marked])) {
-					remove_ship_entries(Ships[get_ship_from_obj(objp)].ship_name);
+					remove_texture_replacements(Ships[get_ship_from_obj(objp)].ship_name);
 				}
 				objp = GET_NEXT(objp);
 			}
@@ -344,9 +338,16 @@ SCP_string ShipTextureReplacementDialogModel::getSubMapName(size_t index, const 
 	if (!_replaceMap[index][type])
 		return "";
 
-	const SCP_string& name = _currentTextures[index][_inheritMap[index][type] ? "main" : type];
+	const bool inherit = _inheritMap[index][type];
+	const SCP_string& name = _currentTextures[index][inherit ? "main" : type];
 	if (name.empty() || lcase_equal(name, "invisible"))
 		return name;
+
+	// a mission may name a file without the usual suffix (FRED allows it), so such a name is kept until it is edited
+	const auto loaded = _loadedWithoutSuffix[index].find(type);
+	if (!inherit && loaded != _loadedWithoutSuffix[index].end() && loaded->second == name)
+		return name;
+
 	return name + "-" + type;
 }
 

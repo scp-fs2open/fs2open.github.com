@@ -83,6 +83,12 @@ class Fred_mission_save {
 	int autosave_mission_file(char* pathname);
 
 	/**
+	 * @brief Returns whether the file exists and is marked read-only. save_mission_file() and save_template_file()
+	 *   refuse to replace such a file.
+	 */
+	static bool is_read_only(const char* pathname);
+
+	/**
 	 * @brief Saves the mission file to the given full pathname
 	 *
 	 * @param[in] pathname The full pathname to save to

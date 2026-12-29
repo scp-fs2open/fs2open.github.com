@@ -409,12 +409,10 @@ int ErrorChecker::checkShips() {
 				return -1;
 			}
 
-			if (Ships[i].arrival_location != ArrivalLocation::AT_LOCATION) {
-				if (!Ships[i].arrival_anchor.isValid()) {
+			if (Ships[i].wingnum < 0 && Ships[i].arrival_location != ArrivalLocation::AT_LOCATION) {
+				if (!Ships[i].arrival_anchor.isValid() || anchor_ship_was_deleted(Ships[i].arrival_anchor)) {
 					error("Ship \"%s\" requires a valid arrival target", Ships[i].ship_name);
-				}
-
-				if (Ships[i].arrival_location == ArrivalLocation::FROM_DOCK_BAY) {
+				} else if (Ships[i].arrival_location == ArrivalLocation::FROM_DOCK_BAY) {
 					SCP_string anchor_message;
 					check_anchor_for_hangar_bay(anchor_message, _anchors_checked, Ships[i].arrival_anchor, Ships[i].ship_name, true, true);
 					if (!anchor_message.empty())
@@ -422,11 +420,10 @@ int ErrorChecker::checkShips() {
 				}
 			}
 
-			if (Ships[i].departure_location != DepartureLocation::AT_LOCATION) {
-				if (!Ships[i].departure_anchor.isValid()) {
+			if (Ships[i].wingnum < 0 && Ships[i].departure_location != DepartureLocation::AT_LOCATION) {
+				if (!Ships[i].departure_anchor.isValid() || anchor_ship_was_deleted(Ships[i].departure_anchor)) {
 					error("Ship \"%s\" requires a valid departure target", Ships[i].ship_name);
-				}
-				if (Ships[i].departure_location == DepartureLocation::TO_DOCK_BAY) {
+				} else if (Ships[i].departure_location == DepartureLocation::TO_DOCK_BAY) {
 					SCP_string anchor_message;
 					check_anchor_for_hangar_bay(anchor_message, _anchors_checked, Ships[i].departure_anchor, Ships[i].ship_name, true, false);
 					if (!anchor_message.empty())
@@ -442,7 +439,7 @@ int ErrorChecker::checkShips() {
 				error("Ship \"%s\" has a negative departure delay", Ships[i].ship_name);
 			}
 
-			if (Ships[i].arrival_location != ArrivalLocation::AT_LOCATION &&
+			if (Ships[i].wingnum < 0 && Ships[i].arrival_location != ArrivalLocation::AT_LOCATION &&
 				Ships[i].arrival_location != ArrivalLocation::FROM_DOCK_BAY &&
 				Ships[i].arrival_distance <= 0) {
 				error("Arrival distance for ship \"%s\" must be greater than 0", Ships[i].ship_name);
@@ -686,10 +683,9 @@ int ErrorChecker::checkWings() {
 			}
 
 			if (Wings[i].arrival_location != ArrivalLocation::AT_LOCATION) {
-				if (!Wings[i].arrival_anchor.isValid()) {
+				if (!Wings[i].arrival_anchor.isValid() || anchor_ship_was_deleted(Wings[i].arrival_anchor)) {
 					error("Wing \"%s\" requires a valid arrival target", Wings[i].name);
-				}
-				if (Wings[i].arrival_location == ArrivalLocation::FROM_DOCK_BAY) {
+				} else if (Wings[i].arrival_location == ArrivalLocation::FROM_DOCK_BAY) {
 					SCP_string anchor_message;
 					check_anchor_for_hangar_bay(anchor_message, _anchors_checked, Wings[i].arrival_anchor, Wings[i].name, false, true);
 					if (!anchor_message.empty())
@@ -698,10 +694,9 @@ int ErrorChecker::checkWings() {
 			}
 
 			if (Wings[i].departure_location != DepartureLocation::AT_LOCATION) {
-				if (!Wings[i].departure_anchor.isValid()) {
+				if (!Wings[i].departure_anchor.isValid() || anchor_ship_was_deleted(Wings[i].departure_anchor)) {
 					error("Wing \"%s\" requires a valid departure target", Wings[i].name);
-				}
-				if (Wings[i].departure_location == DepartureLocation::TO_DOCK_BAY) {
+				} else if (Wings[i].departure_location == DepartureLocation::TO_DOCK_BAY) {
 					SCP_string anchor_message;
 					check_anchor_for_hangar_bay(anchor_message, _anchors_checked, Wings[i].departure_anchor, Wings[i].name, false, false);
 					if (!anchor_message.empty())
@@ -1319,6 +1314,8 @@ int ErrorChecker::checkInitialOrders(ai_goal* goals, int ship, int wing) {
 		case AI_GOAL_PLAY_DEAD:
 		case AI_GOAL_PLAY_DEAD_PERSISTENT:
 		case AI_GOAL_WARP:
+		case AI_GOAL_DESTROY_TURRET_TYPE:
+		case AI_GOAL_LUA:
 			flag = 0;
 			break;
 
@@ -1346,6 +1343,9 @@ int ErrorChecker::checkInitialOrders(ai_goal* goals, int ship, int wing) {
 		case AI_GOAL_FORM_ON_WING:
 		case AI_GOAL_IGNORE:
 		case AI_GOAL_IGNORE_NEW:
+		case AI_GOAL_FLY_TO_SHIP:
+		case AI_GOAL_REARM_REPAIR:
+		case AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP:
 			flag = 2;
 			break;
 
@@ -1513,6 +1513,12 @@ int ErrorChecker::checkInitialOrders(ai_goal* goals, int ship, int wing) {
 		}
 
 		switch (goals[i].ai_mode) {
+		case AI_GOAL_DESTROY_TURRET_TYPE:
+		case AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP:
+			if (!Weapon_info.in_bounds(goals[i].int_data))
+				error("Initial orders error for %s \"%s\"\n\nUnknown weapon type", entity, source);
+			break;
+
 		case AI_GOAL_GUARD:
 		case AI_GOAL_GUARD_WING:
 			if (team != team2)
