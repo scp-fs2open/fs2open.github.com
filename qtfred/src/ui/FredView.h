@@ -50,7 +50,8 @@ class FredView: public QMainWindow, public IDialogProvider {
 	~FredView() override;
 	void setEditor(Editor* editor, EditorViewport* viewport);
 
-	void loadMissionFile(const QString& pathName, int flags = 0);
+	// offerRecovery is false for Revert, which discards the changes an autosave would hold
+	void loadMissionFile(const QString& pathName, int flags = 0, bool offerRecovery = true);
 	void registerMissionToolDialog(QWidget* dialog, std::function<QWidget*()> reopen);
 
 	QSurface* getRenderSurface();

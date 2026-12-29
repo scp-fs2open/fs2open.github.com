@@ -774,14 +774,14 @@ BOOL CFREDDoc::OnOpenDocument(LPCTSTR pathname)
 	return opened;
 }
 
-bool CFREDDoc::open_mission(LPCTSTR pathname, bool keep_current)
+bool CFREDDoc::open_mission(LPCTSTR pathname, bool keep_current, bool offer_recovery)
 {
 	auto reopen_editors = util::finally([this]() { reopen_closed_editors(); });
 
 	// don't process any objects if the window focus is lost and reacquired
 	clean_up_selections();
 
-	const SCP_string recovered_path = offer_autosave(pathname);
+	const SCP_string recovered_path = offer_recovery ? offer_autosave(pathname) : SCP_string();
 	SCP_string created;
 	if (recovered_path.empty() && keep_current && !read_mission_identity(pathname, created)) {
 		SCP_string msg;

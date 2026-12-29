@@ -395,7 +395,7 @@ void FredView::setEditor(Editor* editor, EditorViewport* viewport) {
 	_contextToolBar->setFixedHeight(qMax(28, ui->toolBar->sizeHint().height()));
 }
 
-void FredView::loadMissionFile(const QString& pathName, int flags) {
+void FredView::loadMissionFile(const QString& pathName, int flags, bool offerRecovery) {
 	SCP_vector<ClosedToolDialog> toolDialogs;
 	auto reopenToolDialogs = ::util::finally([&toolDialogs]() { reopenMissionToolDialogs(toolDialogs); });
 	if (!closeMissionToolDialogs(toolDialogs) || !maybePromptToSaveMissionChanges(tr("loading another mission"))) {
@@ -413,7 +413,7 @@ void FredView::loadMissionFile(const QString& pathName, int flags) {
 		fred->stopAutosaveTimer();
 
 		auto pathToLoad = pathName.toStdString();
-		if (!(flags & MPF_IS_TEMPLATE) && _viewport->Offer_autosave_recovery && fred->maybeUseAutosave(pathToLoad))
+		if (offerRecovery && !(flags & MPF_IS_TEMPLATE) && _viewport->Offer_autosave_recovery && fred->maybeUseAutosave(pathToLoad))
 			_recoveredFromPath = pathName;
 		auto clearRecovered = ::util::finally([this] { _recoveredFromPath.clear(); });
 
@@ -752,7 +752,7 @@ void FredView::on_actionRevert_triggered(bool) {
 		return;
 	// Clear modified flag so loadMissionFile doesn't prompt to save again
 	_missionModified = false;
-	loadMissionFile(saveName);
+	loadMissionFile(saveName, 0, false);
 }
 
 void FredView::on_actionFS2_Open_triggered(bool) {

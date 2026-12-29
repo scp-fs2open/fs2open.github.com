@@ -79,13 +79,15 @@ public:
 	/**
 	 * @brief Opens a mission file, or an autosave of it if the user picks one
 	 *
-	 * @param[in] pathname     The full pathname of the file to open
-	 * @param[in] keep_current Whether the open mission stays if the file is missing or damaged. Pass false if the open
-	 *                         mission is already cleared.
+	 * @param[in] pathname       The full pathname of the file to open
+	 * @param[in] keep_current   Whether the open mission stays if the file is missing or damaged. Pass false if the open
+	 *                           mission is already cleared.
+	 * @param[in] offer_recovery Whether to offer an autosave of the file.  Revert passes false, because the user has
+	 *                           just chosen to discard the changes an autosave would hold.
 	 *
 	 * @returns true if a mission was loaded
 	 */
-	bool open_mission(LPCTSTR pathname, bool keep_current);
+	bool open_mission(LPCTSTR pathname, bool keep_current, bool offer_recovery = true);
 
 	//{{AFX_VIRTUAL(CFREDDoc)
 	/**
