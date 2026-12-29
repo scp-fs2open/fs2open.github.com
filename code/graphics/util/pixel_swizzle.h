@@ -57,6 +57,20 @@ void expand_R8_to_RGBA(const uint8_t* RESTRICT src, uint8_t* RESTRICT dst, size_
 // R8 → RGB888 (R replicated to R/G/B)
 void expand_R8_to_RGB(const uint8_t* RESTRICT src, uint8_t* RESTRICT dst, size_t count);
 
+// Gray + alpha → RGBA8888 (gray replicated to R/G/B, so the result is BGRA as well)
+void expand_RA8_to_RGBA(const uint8_t* RESTRICT src, uint8_t* RESTRICT dst, size_t count);
+
+// ---- Luminance (mean of the color channels, so RGB and BGR order give the same result) ----
+
+// RGB888 → 8-bit luminance
+void convert_RGB_to_luminance(const uint8_t* RESTRICT src, uint8_t* RESTRICT dst, size_t count);
+
+// RGBA8888 → 8-bit luminance, scaled by alpha
+void convert_RGBA8888_to_luminance(const uint8_t* RESTRICT src, uint8_t* RESTRICT dst, size_t count);
+
+// 8 (copied), 16 (A1R5G5B5), 24 or 32 bpp → 8-bit luminance, scaled by alpha where there is one
+void convert_to_luminance(const uint8_t* RESTRICT src, int bpp, uint8_t* RESTRICT dst, size_t count);
+
 } // namespace graphics::util
 
 #endif

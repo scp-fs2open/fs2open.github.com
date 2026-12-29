@@ -18,6 +18,7 @@ add_file_folder("Autopilot"
 )
 
 add_file_folder("Bmpman"
+    bmpman/test_bmpman_evict.cpp
     bmpman/test_eff.cpp
 )
 
@@ -25,9 +26,16 @@ add_file_folder("CFile"
     cfile/cfile.cpp
 )
 
-add_file_folder("Controlconfig"
+add_file_folder("ControlConfig"
+    controlconfig/test_abs_axis.cpp
     controlconfig/test_bindings.cpp
 )
+
+if (FSO_BUILD_WITH_FFMPEG)
+    add_file_folder("Cutscene"
+        cutscene/test_subtitle_decoder.cpp
+    )
+endif()
 
 add_file_folder("Globalincs"
     globalincs/test_flagset.cpp
@@ -39,6 +47,7 @@ add_file_folder("Globalincs"
 
 add_file_folder("Graphics"
 	   graphics/test_font.cpp
+	   graphics/test_generic_anim_stream.cpp
 	   graphics/test_material.cpp
 	   graphics/test_post_processing.cpp
 	   graphics/test_reversed_depth.cpp
@@ -47,6 +56,7 @@ add_file_folder("Graphics"
 
 if (FSO_BUILD_WITH_VULKAN)
 	add_file_folder("Graphics\\\\Vulkan"
+		graphics/vulkan/test_vulkan_pipeline_cache.cpp
 		graphics/vulkan/test_vulkan_post_processing.cpp
 		graphics/vulkan/test_vulkan_raytracing.cpp
 	)
@@ -68,7 +78,14 @@ add_file_folder("menuui"
     menuui/test_intel_parse.cpp
 )
 
+add_file_folder("mission"
+    mission/test_briefing_move_list.cpp
+    mission/test_campaign_store.cpp
+)
+
 add_file_folder("missioneditor"
+    missioneditor/test_common.cpp
+    missioneditor/test_mission_identity.cpp
     missioneditor/test_object_bounds.cpp
 )
 
@@ -86,6 +103,8 @@ add_file_folder("model"
 
 add_file_folder("network"
     network/test_multi_lua.cpp
+    network/test_multi_obj.cpp
+    network/test_multi_sexp.cpp
     network/test_multiutil.cpp
     network/test_psnet2.cpp
 )
@@ -152,6 +171,10 @@ add_file_folder("Test Util"
     util/test_util.h
 )
 
+add_file_folder("Nebula"
+    nebula/test_poof_overdraw.cpp
+)
+
 add_file_folder("Tracing"
     tracing/test_frame_profiler.cpp
 )
@@ -159,6 +182,7 @@ add_file_folder("Tracing"
 add_file_folder("Utils"
     utils/HeapAllocatorTest.cpp
     utils/test_encoding.cpp
+    utils/test_unicode.cpp
 )
 
 add_file_folder("Weapon"

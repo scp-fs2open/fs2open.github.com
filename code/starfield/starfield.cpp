@@ -1651,8 +1651,10 @@ void stars_draw_bitmaps(int show_bitmaps)
 	if ( !show_bitmaps )
 		return;
 
-	// if we're in the nebula, don't render any backgrounds
-	if (The_mission.flags[Mission::Mission_Flags::Fullneb] && !The_mission.flags[Mission::Mission_Flags::Fullneb_background_bitmaps])
+	// a nebula hides the backgrounds, but they show through while it fades
+	bool nebula_hides_bitmaps = The_mission.flags[Mission::Mission_Flags::Fullneb] &&
+		!The_mission.flags[Mission::Mission_Flags::Fullneb_background_bitmaps];
+	if (nebula_hides_bitmaps && !neb2_is_fading())
 		return;
 
 	// detail settings
@@ -1696,6 +1698,9 @@ void stars_draw_bitmaps(int show_bitmaps)
 				alpha = 0.9999f;
 			}
 		}
+
+		if (nebula_hides_bitmaps)
+			alpha *= neb2_get_fade_background_alpha();
 
 		material material_params;
 		material_set_unlit(&material_params, bitmap_id, alpha, blending, false);
@@ -1908,7 +1913,6 @@ void stars_draw_stars()
 
 	int i;
 	star *sp;
-	float dist = 0.0f;
 	float ratio;
 	vDist vDst;
 	vertex p1, p2;
@@ -1937,6 +1941,9 @@ void stars_draw_stars()
 
 	path->beginFrame();
 
+	if (neb2_is_fading())
+		path->setAlpha(neb2_get_fade_background_alpha());
+
 	for (i = 0; i < tmp_num_stars; i++) {
 		sp = &Stars[i];
 
@@ -1959,11 +1966,10 @@ void stars_draw_stars()
 		}
 
 		if ( can_draw && (Star_flags & (STAR_FLAG_TAIL|STAR_FLAG_DIM)) ) {
-			dist = vm_vec_dist_quick( &sp->last_star_pos, &p2.world );
+			float dist = vm_vec_dist_quick( &sp->last_star_pos, &p2.world );
 
 			if ( dist > Star_max_length ) {
  				ratio = Star_max_length / dist;
-				dist = Star_max_length;
 			} else {
 				ratio = 1.0f;
 			}
@@ -2122,7 +2128,7 @@ void stars_draw(int show_stars, int show_suns, int  /*show_nebulas*/, int show_s
 		stars_draw_background();
 	}
 
-	if ( !env && show_stars && (Nmodel_num < 0) && (Game_detail_flags & DETAIL_FLAG_STARS) && !(The_mission.flags[Mission::Mission_Flags::Fullneb]) && (supernova_stage() < SUPERNOVA_STAGE::TOOLTIME) ) {
+	if ( !env && show_stars && (Nmodel_num < 0) && (Game_detail_flags & DETAIL_FLAG_STARS) && (!(The_mission.flags[Mission::Mission_Flags::Fullneb]) || neb2_is_fading()) && (supernova_stage() < SUPERNOVA_STAGE::TOOLTIME) ) {
 		stars_draw_stars();
 	}
 
@@ -2919,6 +2925,7 @@ const char *stars_get_name_from_instance(int index, bool is_a_sun)
 void stars_set_nebula(bool activate, float range)
 {
     The_mission.flags.set(Mission::Mission_Flags::Fullneb, activate);
+	neb2_cancel_fade();
 	
     if (activate)
 	{

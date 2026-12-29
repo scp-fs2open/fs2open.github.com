@@ -78,6 +78,7 @@
 #include "network/multi_log.h"
 #include "network/multi_rate.h"
 #include "network/multi_fstracker.h"
+#include "network/multi_time_manager.h"
 #include "parse/parselo.h"
 #include "debugconsole/console.h"
 
@@ -239,6 +240,18 @@ void multi_set_network_signature( ushort signature, int what_kind )
 			Assertion(Next_non_perm_signature >= NPERM_SIG_MIN,"Somehow the non permanent signatures in multi_set_network_signature overflowed the short *twice*, and we cannot code around this.\n\n The likely cause is having spawn weapons with too many children.");
 		}
 	} 			
+}
+
+ushort multi_non_permanent_signature_after( ushort signature, int offset )
+{
+	Assertion(offset >= 0 && offset <= NPERM_SIG_MAX - NPERM_SIG_MIN,
+		"Invalid non-permanent signature offset %d.", offset);
+	int next = signature + offset;
+	if (next > NPERM_SIG_MAX)
+	{
+		next += NPERM_SIG_MIN - (NPERM_SIG_MAX + 1);
+	}
+	return static_cast<ushort>(next);
 }
 
 // multi_get_network_object() takes a net_signature and tries to locate the object in the object list
@@ -505,6 +518,17 @@ int find_player_index(short player_id)
 	return -1;
 }
 
+bool multi_packet_from_server(const header* hinfo)
+{
+	if (Net_player == nullptr || MULTIPLAYER_MASTER) {
+		return false;
+	}
+
+	// compare the pointer: a player's flags can be set by an unchecked new-player packet
+	const int sender = find_player_index(hinfo->id);
+	return (sender >= 0) && (&Net_players[sender] == Netgame.server);
+}
+
 // note this is only valid to do on a server!
 int find_player_socket(PSNET_SOCKET_RELIABLE sock)
 {
@@ -550,7 +574,7 @@ int multi_find_player_by_signature( int signature )
 
 	for(idx=0;idx<MAX_PLAYERS;idx++){
 		// compare against each player's object signature
-		if(MULTI_CONNECTED(Net_players[idx]) && (Objects[Net_players[idx].m_player->objnum].signature == signature)){
+		if(MULTI_CONNECTED(Net_players[idx]) && (Net_players[idx].m_player->objnum >= 0) && (Objects[Net_players[idx].m_player->objnum].signature == signature)){
 			// found the player
 			return idx;
 		}
@@ -567,7 +591,7 @@ int multi_find_player_by_net_signature(ushort net_signature)
 
 	for(idx=0;idx<MAX_PLAYERS;idx++){
 		// compare against each player's object signature
-		if(MULTI_CONNECTED(Net_players[idx]) && (Objects[Net_players[idx].m_player->objnum].net_signature == net_signature)){
+		if(MULTI_CONNECTED(Net_players[idx]) && (Net_players[idx].m_player->objnum >= 0) && (Objects[Net_players[idx].m_player->objnum].net_signature == net_signature)){
 			// found the player
 			return idx;
 		}
@@ -754,6 +778,9 @@ void multi_create_player( int net_player_num, player *pl, const char* name, net_
 
 	// blast _any_ old data
 	Net_players[net_player_num].init();
+
+	// the previous occupant's clock offset says nothing about the new player's clock
+	Multi_Timing_Info.reset_source_clock(net_player_num);
 
 	// get the current # of players
 	current_player_count = multi_num_players();
@@ -2124,7 +2151,7 @@ void multi_warpout_all_players()
 		object *objp;
 
 		// only warpout player _ships_ which are not mine
-		if(MULTI_CONNECTED(Net_players[idx]) && (Net_player != &Net_players[idx]) && (Objects[Net_players[idx].m_player->objnum].type == OBJ_SHIP)){
+		if(MULTI_CONNECTED(Net_players[idx]) && (Net_player != &Net_players[idx]) && (Net_players[idx].m_player->objnum >= 0) && (Objects[Net_players[idx].m_player->objnum].type == OBJ_SHIP)){
 
 			objp = &Objects[Net_players[idx].m_player->objnum];
 			obj_set_flags( objp, objp->flags - Object::Object_Flags::Collides);
@@ -2405,6 +2432,7 @@ void multi_process_valid_join_request(join_request *jr, net_addr *who_from, int 
 		// set some extra flags for him as appropriate
 		if(MULTI_IN_MISSION){
 			Net_players[net_player_num].flags |= NETINFO_FLAG_INGAME_JOIN;			
+			Net_players[net_player_num].s_info.ingame_join_flags = 0;
 		}
 
 		Net_players[net_player_num].flags |= NETINFO_FLAG_CONNECTED;		
@@ -3128,11 +3156,21 @@ void multi_update_valid_missions()
 // get a new id# for a player
 short multi_get_new_id()
 {
-	if(Multi_id_num > 20000){
-		Multi_id_num = 0;
-	} 
+	short id = 0;
 
-	return Multi_id_num++;
+	// once the counter has wrapped, the next id can still belong to a connected player, so those are skipped
+	for (int tries = 0; tries <= MAX_PLAYERS; tries++) {
+		if (Multi_id_num > 20000) {
+			Multi_id_num = 0;
+		}
+
+		id = Multi_id_num++;
+		if (find_player_index(id) == -1) {
+			break;
+		}
+	}
+
+	return id;
 }
 
 

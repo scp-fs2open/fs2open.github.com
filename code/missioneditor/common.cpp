@@ -2,6 +2,7 @@
 #include "common.h"
 #include "ai/ai.h"
 #include "ai/aigoals.h"
+#include "cfile/cfile.h"
 #include "cmdline/cmdline.h"
 #include "controlconfig/controlsconfig.h"
 #include "globalincs/linklist.h"
@@ -14,6 +15,7 @@
 #include "mission/missioncampaign.h"
 #include "model/model.h"
 #include "object/object.h"
+#include "object/objectdock.h"
 #include "object/waypoint.h"
 #include "parse/sexp.h"
 #include "render/batching.h"
@@ -56,6 +58,69 @@ float normalize_degrees(float deg)
 void time_to_mission_info_string(const std::tm* src, char* dest, size_t dest_max_len)
 {
 	std::strftime(dest, dest_max_len, "%x at %X", src);
+}
+
+int mission_parse_date(const char *date)
+{
+	int month, day, year;
+
+	// the inverse of time_to_mission_info_string(); %x in the C locale is MM/DD/YY
+	if (sscanf(date, "%d/%d/%d", &month, &day, &year) != 3)
+		return -1;
+
+	if (month < 1 || month > 12 || day < 1 || day > 31 || year < 0)
+		return -1;
+
+	if (year < 70)
+		year += 2000;
+	else if (year < 100)
+		year += 1900;
+
+	return year * 10000 + month * 100 + day;
+}
+
+bool read_mission_identity(const char* pathname, SCP_string& created, SCP_string* name)
+{
+	CFILE* file = cfopen(pathname, "rb");
+	const size_t file_len = (file != nullptr) ? static_cast<size_t>(std::max(cfilelength(file), 0)) : 0;
+	if (file != nullptr) {
+		cfclose(file);
+	}
+	// read_file_text() does not close an empty file
+	if (file_len == 0) {
+		return false;
+	}
+
+	// our own buffers, because saving takes the open mission's comments from Parse_text_raw; sized as in
+	// bm_load_and_parse_eff()
+	const size_t raw_len = file_len + file_len / 7 + 16;
+	SCP_vector<char> text_raw(raw_len, '\0');
+	SCP_vector<char> text(Unicode_text_mode ? raw_len : raw_len * 2, '\0');
+
+	PauseParseGuard guard(text.data(), pathname);
+	try {
+		read_file_text(pathname, CF_TYPE_ANY, text.data(), text_raw.data());
+	} catch (const parse::ParseException& e) {
+		mprintf(("Unable to read '%s'!  Error message = %s.\n", pathname, e.what()));
+		return false;
+	}
+
+	SCP_string mission_name;
+	if (skip_to_string("#Mission Info") != 1 || skip_to_string("$Name:", "#") != 1) {
+		return false;
+	}
+	stuff_string(mission_name, F_NAME);
+	if (skip_to_string("$Created:", "#") != 1) {
+		return false;
+	}
+	char stamp[DATE_TIME_LENGTH];
+	stuff_string(stamp, F_DATE, DATE_TIME_LENGTH);
+
+	created = stamp;
+	if (name != nullptr) {
+		*name = mission_name;
+	}
+	return true;
 }
 
 void stuff_special_arrival_anchor_name(char* buf, int iff_index, int restrict_to_players, bool retail_format)
@@ -418,13 +483,17 @@ void ai_remove_goal_references(sexp_ref_type type, const char *name)
 	ai_update_goal_references(type, name, nullptr);
 }
 
-bool get_object_bounds(bool marked_only, vec3d* center, float* radius)
+bool get_object_bounds(bool marked_only, vec3d* center, float* radius, const std::function<bool(const object*)>& shown)
 {
+	const auto skipped = [&](const object* objp) {
+		return marked_only ? !objp->flags[Object::Object_Flags::Marked] : (shown != nullptr && !shown(objp));
+	};
+
 	vec3d mins = ZERO_VECTOR, maxs = ZERO_VECTOR;
 	bool found = false;
 
 	for (auto* objp : list_range(&obj_used_list)) {
-		if (marked_only && !objp->flags[Object::Object_Flags::Marked]) {
+		if (skipped(objp)) {
 			continue;
 		}
 		if (!found) {
@@ -447,11 +516,44 @@ bool get_object_bounds(bool marked_only, vec3d* center, float* radius)
 	vm_vec_avg(center, &mins, &maxs);
 	*radius = 0.0f;
 	for (auto* objp : list_range(&obj_used_list)) {
-		if (marked_only && !objp->flags[Object::Object_Flags::Marked]) {
+		if (skipped(objp)) {
 			continue;
 		}
 		*radius = std::max(*radius, vm_vec_dist(center, &objp->pos));
 	}
 
 	return true;
+}
+
+void object_moved(object* objp)
+{
+	if (objp->type == OBJ_WAYPOINT) {
+		waypoint* wpt = find_waypoint_with_instance(objp->instance);
+		Assert(wpt != nullptr);
+		wpt->set_pos(&objp->pos);
+	}
+
+	if ((objp->type == OBJ_SHIP) || (objp->type == OBJ_START)) {
+		// move all docked objects docked to me
+		dock_move_docked_objects_to(objp);
+	}
+}
+
+int marked_objects_moved(int first_objnum)
+{
+	object* first = nullptr;
+	if (first_objnum >= 0 && first_objnum < MAX_OBJECTS && Objects[first_objnum].type != OBJ_NONE &&
+		Objects[first_objnum].flags[Object::Object_Flags::Marked]) {
+		first = &Objects[first_objnum];
+		object_moved(first);
+	}
+
+	int count = (first != nullptr) ? 1 : 0;
+	for (auto* objp : list_range(&obj_used_list)) {
+		if (objp != first && objp->flags[Object::Object_Flags::Marked]) {
+			object_moved(objp);
+			count++;
+		}
+	}
+	return count;
 }

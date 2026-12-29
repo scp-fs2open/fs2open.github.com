@@ -41,6 +41,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
+#include <QLocale>
 #include <QStandardPaths>
 
 #include "object.h"
@@ -82,6 +83,7 @@ ai_goal_list Ai_goal_list[] = {
 	{ "Attack",					AI_GOAL_CHASE_WING,			0 },	// duplicate needed because we can no longer use bitwise operators
 	{ "Attack any ship",		AI_GOAL_CHASE_ANY,			0 },
 	{ "Attack ship class",		AI_GOAL_CHASE_SHIP_CLASS,	0 },
+	{ "Attack ship type",		AI_GOAL_CHASE_SHIP_TYPE,	0 },
 	{ "Guard",					AI_GOAL_GUARD,				0 },
 	{ "Guard",					AI_GOAL_GUARD_WING,			0 },	// duplicate needed because we can no longer use bitwise operators
 	{ "Disable ship",			AI_GOAL_DISABLE_SHIP,		0 },
@@ -121,7 +123,7 @@ Editor::Editor() : currentObject{ -1 }, Shield_sys_teams(Iff_info.size(), Global
 	// When a mission was loaded we need to notify everyone that the mission has changed
 	connect(this, &Editor::missionLoaded, this, [this](const std::string&) { missionChanged(); });
 
-	_autosaveDirectory = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/autosave/";
+	_autosaveDirectory = autosaveDirectoryPath();
 	QDir().mkpath(_autosaveDirectory);
 
 	_autosaveTimer = new QTimer(this);
@@ -148,32 +150,53 @@ void Editor::update() {
 	}
 }
 
-void Editor::maybeUseAutosave(std::string& filepath)
+QString Editor::autosaveDirectoryPath()
+{
+	return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/autosave/";
+}
+
+bool Editor::maybeUseAutosave(std::string& filepath)
 {
 	const QString qpath       = QString::fromStdString(filepath);
 	const QString basename    = QFileInfo(qpath).fileName();
-	const QString autosavePath = _autosaveDirectory + basename;
+	// cfile finds the file name after the native separator; Qt's AppData path uses '/' on Windows too
+	const QString autosavePath = QDir::toNativeSeparators(_autosaveDirectory + basename);
 
 	const QFileInfo autosaveInfo(autosavePath);
 	if (!autosaveInfo.exists())
-		return;
+		return false;
 
-	const QFileInfo originalInfo(qpath);
-	if (autosaveInfo.lastModified() <= originalInfo.lastModified())
-		return;
+	SCP_string originalCreated, autosaveCreated, autosaveName;
+	const bool originalReadable = read_mission_identity(qpath.toUtf8().constData(), originalCreated);
+	if (!read_mission_identity(autosavePath.toUtf8().constData(), autosaveCreated, &autosaveName))
+		return false;
+
+	// autosaves share one folder, so match $Created as FRED does; a damaged file has nothing to match, and its date is
+	// that of the save that broke it
+	if (originalReadable && (originalCreated != autosaveCreated || autosaveInfo.lastModified() <= QFileInfo(qpath).lastModified()))
+		return false;
 
 	if (_lastActiveViewport == nullptr || _lastActiveViewport->dialogProvider == nullptr)
-		return;
+		return false;
+
+	SCP_string prompt = "An autosave file for this mission is newer than the original. Load the autosave instead?";
+	if (!originalReadable) {
+		const auto saved = QLocale().toString(autosaveInfo.lastModified(), QLocale::ShortFormat).toUtf8();
+		sprintf(prompt, "The mission file is damaged or missing. An autosave with the same file name holds the mission \"%s\", saved %s. Load the autosave instead?",
+			autosaveName.c_str(), saved.constData());
+	}
 
 	const auto result = _lastActiveViewport->dialogProvider->showButtonDialog(
 		DialogType::Question,
 		"Autosave Recovery",
-		"An autosave file for this mission is newer than the original. Load the autosave instead?",
+		prompt,
 		{ DialogButton::Yes, DialogButton::No });
 
-	if (result == DialogButton::Yes) {
-		filepath = autosavePath.toStdString();
-	}
+	if (result != DialogButton::Yes)
+		return false;
+
+	filepath = autosavePath.toStdString();
+	return true;
 }
 
 void Editor::startAutosaveTimer(int intervalSeconds) {
@@ -221,8 +244,9 @@ bool Editor::loadMission(const std::string& mission_name, int flags) {
 		}
 	}
 
-	// message 1: required version
-	if (!parse_main(filepath.c_str(), flags)) {
+	// message 1: required version, or a damaged header, which would close qtFRED in parse_main()
+	SCP_string created;
+	if (!read_mission_identity(filepath.c_str(), created) || !parse_main(filepath.c_str(), flags)) {
 		auto term = (flags & MPF_IMPORT_FSM) ? "import" : "load";
 		SCP_string msg;
 
@@ -706,6 +730,9 @@ int Editor::create_ship(matrix* orient, vec3d* pos, int ship_type) {
 
 	if (query_ship_name_duplicate(Objects[obj].instance)) {
 		fix_ship_name(Objects[obj].instance);
+
+		// ship_create applied textures under the duplicate name, which can match another ship's own entries
+		ship_apply_replacement_textures(shipp, shipp->ship_info_index);
 	}
 
 	// default stuff according to species and IFF
@@ -759,7 +786,6 @@ int Editor::create_ship(matrix* orient, vec3d* pos, int ship_type) {
 	}
 
 	Ai_info[shipp->ai_index].kamikaze_damage = (int) std::min(1000.0f, 200.0f + (temp_max_hull_strength / 4.0f));
-	shipp->load_and_apply_replacement_textures(sip->replacement_textures);
 	missionChanged();
 
 	return obj;
@@ -1010,7 +1036,7 @@ int Editor::common_object_delete(int obj) {
 			return 1;
 		}
 
-		Assertion((i >= 0) && (i < MAX_SHIPS), "Invalid ship index %d in player-start delete path", i); // NOLINT(readability-simplify-boolean-expr)
+		Assertion((i >= 0) && (i < MAX_SHIPS), "Invalid ship index %d in player-start delete path", i);
 		sprintf(msg, "Player %d", i + 1);
 		name = msg;
 		r = reference_handler(name, sexp_ref_type::PLAYER, obj);
@@ -1217,6 +1243,15 @@ int Editor::reference_handler(const char* name, sexp_ref_type type, int obj) {
 
 			break;
 
+		case sexp_src::MISSION_CUTSCENE:
+			if (The_mission.cutscenes[n].filename[0] != '\0') {
+				sprintf(text, "mission cutscene \"%s\"", The_mission.cutscenes[n].filename);
+			} else {
+				sprintf(text, "mission cutscene #%d", n);
+			}
+
+			break;
+
 		case sexp_src::DEBRIEFING:
 			sprintf(text, "debriefing #%d", n);
 			break;
@@ -1293,12 +1328,14 @@ int Editor::reference_handler(const char* name, sexp_ref_type type, int obj) {
 
 	n = find_item_with_string(Reinforcements, &reinforcements::name, name);
 	if (n >= 0) {
-		sprintf(msg, "Ship \"%s\" is a reinforcement unit.\n"
-			"Do you want to delete it anyway?", name);
+		sprintf(msg, "%s is a reinforcement unit.\n"
+			"Do you want to delete it anyway?", type_name);
 
-		_lastActiveViewport->dialogProvider->showButtonDialog(DialogType::Error, "Error", msg, { DialogButton::Ok });
-		r = 0; // TODO: Make this a Yes/No choice once we have a generic dialog interface
-		if (r == 0) {
+		auto button = _lastActiveViewport->dialogProvider->showButtonDialog(DialogType::Warning,
+			"Warning",
+			msg,
+			{ DialogButton::Yes, DialogButton::No });
+		if (button != DialogButton::Yes) {
 			if (obj >= 0) {
 				unmarkObject(obj);
 			}
@@ -1685,71 +1722,54 @@ void Editor::cancel_select_subsystem() {
 }
 void Editor::select_next_object()
 {
-	object* ptr;
-
-	if (EMPTY(&obj_used_list))
-		return;
-
-	if (query_valid_object(currentObject)) {
-		ptr = Objects[currentObject].next;
-		if (ptr == END_OF_LIST(&obj_used_list))
-			ptr = GET_NEXT(ptr);
-	} else {
-		ptr = GET_FIRST(&obj_used_list);
-	}
-
-	if (getNumMarked() > 1) {
-		// Cycle current object through marked objects only
-		while (!Objects[OBJ_INDEX(ptr)].flags[Object::Object_Flags::Marked]) {
-			ptr = GET_NEXT(ptr);
-			if (ptr == END_OF_LIST(&obj_used_list))
-				ptr = GET_NEXT(ptr);
-		}
-		setupCurrentObjectIndices(OBJ_INDEX(ptr));
-	} else {
-		if (getNumMarked())
-			unmarkObject(currentObject);
-		markObject(OBJ_INDEX(ptr));
-	}
+	select_adjacent_object(true);
 }
 void Editor::select_previous_object()
 {
-	int arr[MAX_OBJECTS], i = 0, n = 0;
-	object* ptr;
-
+	select_adjacent_object(false);
+}
+void Editor::select_adjacent_object(bool forward)
+{
 	if (EMPTY(&obj_used_list))
 		return;
 
-	ptr = GET_FIRST(&obj_used_list);
-	while (ptr != END_OF_LIST(&obj_used_list)) {
-		if (currentObject == OBJ_INDEX(ptr))
-			i = n;
-		arr[n++] = OBJ_INDEX(ptr);
-		ptr = GET_NEXT(ptr);
-	}
+	// Step through the circular object list, and jump over the list head
+	auto step = [forward](object* ptr) {
+		ptr = forward ? GET_NEXT(ptr) : GET_PREV(ptr);
+		if (ptr == END_OF_LIST(&obj_used_list))
+			ptr = forward ? GET_NEXT(ptr) : GET_PREV(ptr);
+		return ptr;
+	};
 
-	Assert(n);
-	if (query_valid_object(currentObject)) {
-		i--;
-		if (i < 0)
-			i = n - 1;
-	} else {
-		i = n - 1;
-	}
+	object* ptr;
+	if (query_valid_object(currentObject))
+		ptr = step(&Objects[currentObject]);
+	else
+		ptr = forward ? GET_FIRST(&obj_used_list) : GET_LAST(&obj_used_list);
 
 	if (getNumMarked() > 1) {
 		// Cycle current object through marked objects only
-		while (!Objects[arr[i]].flags[Object::Object_Flags::Marked]) {
-			i--;
-			if (i < 0)
-				i = n - 1;
-		}
-		setupCurrentObjectIndices(arr[i]);
-	} else {
-		if (getNumMarked())
-			unmarkObject(currentObject);
-		markObject(arr[i]);
+		while (!ptr->flags[Object::Object_Flags::Marked])
+			ptr = step(ptr);
+		setupCurrentObjectIndices(OBJ_INDEX(ptr));
+		return;
 	}
+
+	// Skip the locked and hidden objects. Like a click in the viewport, this command does not select them.
+	const auto skipped = [this](const object* objp) {
+		return objp->flags[Object::Object_Flags::Locked_from_editing] ||
+			std::none_of(_viewports.begin(), _viewports.end(), [objp](const auto& viewport) { return viewport->isObjectShown(objp); });
+	};
+	const object* start = ptr;
+	while (skipped(ptr)) {
+		ptr = step(ptr);
+		if (ptr == start)
+			return;  // all objects are locked or hidden
+	}
+
+	if (getNumMarked())
+		unmarkObject(currentObject);
+	markObject(OBJ_INDEX(ptr));
 }
 int Editor::get_visible_sub_system_count(ship * shipp) {
 	int count = 0;

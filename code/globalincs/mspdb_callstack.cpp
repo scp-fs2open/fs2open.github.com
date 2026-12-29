@@ -33,7 +33,9 @@ void SCP_mspdbcs_Initialise( );
 void SCP_mspdbcs_Cleanup( );
 
 static bool SCP_mspdbcs_initialised = false;
-static CRITICAL_SECTION SCP_mspdbcs_cs;
+/* Needs no setup, so a stack dump is safe before SCP_mspdbcs_Initialise, after it fails, and after SCP_mspdbcs_Cleanup */
+static SRWLOCK SCP_mspdbcs_lock = SRWLOCK_INIT;
+static thread_local bool SCP_mspdbcs_on_worker_thread = false;
 
 BOOL SCP_mspdbcs_ResolveSymbol( HANDLE hProcess, UINT_PTR dwAddress, SCP_mspdbcs_SDumpStackSymbolInfo& siSymbol )
 {
@@ -174,6 +176,8 @@ DWORD WINAPI SCP_mspdbcs_DumpStackThread( LPVOID pv )
 	SCP_mspdbcs_SDumpStackThreadInfo* pdsti = 
 		reinterpret_cast< SCP_mspdbcs_SDumpStackThreadInfo* >( pv );
 
+	SCP_mspdbcs_on_worker_thread = true;
+
 	/* We're going to walk the stack here */
 	
 	/* Suspend the running thread */
@@ -279,6 +283,10 @@ HRESULT SCP_DumpStack( SCP_IDumpHandler* pIDH )
 	if ( !pIDH )
 		return E_POINTER;
 
+	/* An error inside the stack walk: the thread waiting for this one holds the lock, so taking it would hang */
+	if ( SCP_mspdbcs_on_worker_thread )
+		return E_UNEXPECTED;
+
 	/* Retrieve pseudo handles to the current thread and process */
 	HANDLE hPseudoThread = GetCurrentThread( );	
 	HANDLE hPseudoProcess = GetCurrentProcess( );
@@ -298,29 +306,33 @@ HRESULT SCP_DumpStack( SCP_IDumpHandler* pIDH )
 	info.pIDS = pIDH;
 	
 	/* Calls to dbghelp.dll must be synchronised :( */
-	EnterCriticalSection( &SCP_mspdbcs_cs );
+	AcquireSRWLockExclusive( &SCP_mspdbcs_lock );
 
 	/* This will fail if SymInitialize hasn't been called, so 
 	 *  this protects against uninitialised state */
 	if ( !SCP_mspdbcs_initialised )
 	{
-		LeaveCriticalSection( &SCP_mspdbcs_cs );
+		ReleaseSRWLockExclusive( &SCP_mspdbcs_lock );
+		CloseHandle( hThread );
 		mprintf( ("Symbols not initialised\n") );
 		return E_UNEXPECTED;
 	}
 
 	HANDLE workerThread = CreateThread( NULL, 0, SCP_mspdbcs_DumpStackThread,
 										&info, 0, &dwID );
+	const HRESULT result = ( workerThread != NULL ) ? S_OK : HRESULT_FROM_WIN32( GetLastError( ) );
 
-	LeaveCriticalSection( &SCP_mspdbcs_cs );
+	if ( workerThread != NULL )
+	{
+		WaitForSingleObject( workerThread, INFINITE );
+		CloseHandle( workerThread );
+	}
 
-	if ( workerThread == NULL )
-		return HRESULT_FROM_WIN32( GetLastError( ) ); /* Bugger */
+	/* the worker thread makes the dbghelp calls, so the lock is held until it is done */
+	ReleaseSRWLockExclusive( &SCP_mspdbcs_lock );
 
-	while ( WaitForSingleObject( workerThread, 0 ) != WAIT_OBJECT_0 );
-
-	CloseHandle( workerThread );
-	return S_OK;
+	CloseHandle( hThread );
+	return result;
 }
 
 #endif // PDB_DEBUGGING
@@ -335,7 +347,6 @@ void SCP_mspdbcs_Initialise( )
 	}
 	else
 	{
-		InitializeCriticalSection( &SCP_mspdbcs_cs );
 		SCP_mspdbcs_initialised = true;
 	}
 #endif
@@ -344,15 +355,13 @@ void SCP_mspdbcs_Initialise( )
 void SCP_mspdbcs_Cleanup( )
 {
 #ifdef PDB_DEBUGGING
-	/* We enter the critical section to synchronise the check of
+	/* We take the lock to synchronise the check of
 	 *  SCP_mspdbcs_initialised. Failure to do that could cause
 	 *  SymCleanup to be called before SCP_dump_stack is finished
 	 */
-	EnterCriticalSection( &SCP_mspdbcs_cs );
+	AcquireSRWLockExclusive( &SCP_mspdbcs_lock );
 	SCP_mspdbcs_initialised = false; /* stop problems at end of execution */
-	LeaveCriticalSection( &SCP_mspdbcs_cs );
-
-	DeleteCriticalSection( &SCP_mspdbcs_cs );
+	ReleaseSRWLockExclusive( &SCP_mspdbcs_lock );
 
 	HANDLE hPseudoProcess = GetCurrentProcess( );
 	SymCleanup( hPseudoProcess );

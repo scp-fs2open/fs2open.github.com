@@ -95,6 +95,7 @@ bool Disable_built_in_translations;
 bool Weapon_shockwaves_respect_huge;
 bool Using_in_game_options;
 float Dinky_shockwave_default_multiplier;
+bool Dinky_shockwave_default_multiplier_specified;
 bool Shockwaves_always_damage_bombs;
 bool Shockwaves_damage_all_obj_types_once;
 bool Shockwaves_inherit_parent_damage_type;
@@ -195,6 +196,7 @@ bool Render_insignias_as_decals;
 bool Link_special_point_subsystems_to_destroyed_submodels;
 bool Fix_density_moment_of_inertia;
 bool Fix_collision_moment_of_inertia;
+bool Fix_gameseq_push_state;
 
 
 #ifdef WITH_DISCORD
@@ -470,7 +472,7 @@ void parse_mod_table(const char *filename)
 			}
 
 			if (optional_string("$HUD drop shadows enabled by default:")) {
-				stuff_boolean(&HUD_shadows);
+				stuff_boolean(&HUD_shadows_default);
 			}
 
 			if (optional_string("$Unify scanning behavior:")) {
@@ -1333,6 +1335,7 @@ void parse_mod_table(const char *filename)
 
 			if (optional_string("$Dinky Shockwave Default Multiplier:")) {
 				stuff_float(&Dinky_shockwave_default_multiplier);
+				Dinky_shockwave_default_multiplier_specified = true;
 			}
 
 			if (optional_string("$Shockwaves Always Damage Bombs:")) {
@@ -1562,6 +1565,10 @@ void parse_mod_table(const char *filename)
 				stuff_boolean(&Fix_collision_moment_of_inertia);
 			}
 
+			if (optional_string("$Fix game state push order:")) {
+				stuff_boolean(&Fix_gameseq_push_state);
+			}
+
 			// end of options ----------------------------------------
 
 			// if we've been through once already and are at the same place, force a move
@@ -1737,7 +1744,7 @@ static void mod_table_log_settings()
 	else
 		mprintf(("Game Settings Table: Not using in-game options system.\n"));
 
-	mprintf(("Game Settings Table: Default dinky shockwave multiplier is %.2f\n", Dinky_shockwave_default_multiplier));
+	mprintf(("Game Settings Table: Default dinky shockwave multiplier is %.2f (%s)\n", Dinky_shockwave_default_multiplier, Dinky_shockwave_default_multiplier_specified ? "from table" : "engine default"));
 
 	if (Shockwaves_always_damage_bombs)
 		mprintf(("Game Settings Table: Shockwaves always damage bombs\n"));
@@ -1788,6 +1795,11 @@ static void mod_table_log_settings()
 		mprintf(("Game Settings Table: Using fixed collision moment of inertia (collision rotation will use the object's actual orientation)\n"));
 	else
 		mprintf(("Game Settings Table: Using retail collision moment of inertia (collision rotation will use the inverse of the object's orientation)\n"));
+
+	if (Fix_gameseq_push_state)
+		mprintf(("Game Settings Table: Using fixed game state push order (state-ending hooks see the state being left when another state is pushed on top of it)\n"));
+	else
+		mprintf(("Game Settings Table: Using retail game state push order (state-ending hooks see no current state when another state is pushed on top of it)\n"));
 }
 
 void mod_table_init()
@@ -1804,6 +1816,9 @@ void mod_table_init()
 
 	// parse any modular tables
 	parse_modular_table("*-mod.tbm", parse_mod_table);
+
+	// HUD_init() does this for each mission, but the HUD config screen can be opened before then
+	HUD_shadows = HUD_shadows_default;
 
 	// if we have the troubleshoot commandline flag to override ingame options then disable them right after all
 	// parsing so we can be sure it doesn't affect anything past this point during engine init.
@@ -1936,7 +1951,8 @@ void mod_table_reset()
 	Disable_built_in_translations = false;
 	Weapon_shockwaves_respect_huge = false;
 	Using_in_game_options = true;
-	Dinky_shockwave_default_multiplier = 1.0f;
+	Dinky_shockwave_default_multiplier = 0.25f;
+	Dinky_shockwave_default_multiplier_specified = false;
 	Shockwaves_always_damage_bombs = false;
 	Shockwaves_damage_all_obj_types_once = false;
 	Shockwaves_inherit_parent_damage_type = false;
@@ -1988,6 +2004,7 @@ void mod_table_reset()
 	Do_not_render_lasers_below_length = 0.0001f;
 	Do_not_render_lasers_below_radius = 0.0001f;
 	Supernova_hits_at_zero = false;
+	HUD_shadows_default = false;
 	Show_subtitle_uses_pixels = false;
 	Show_subtitle_screen_base_res[0] = -1;
 	Show_subtitle_screen_base_res[1] = -1;
@@ -2051,6 +2068,7 @@ void mod_table_reset()
 	Link_special_point_subsystems_to_destroyed_submodels = false;
 	Fix_density_moment_of_inertia = false;
 	Fix_collision_moment_of_inertia = false;
+	Fix_gameseq_push_state = false;
 }
 
 void mod_table_set_version_flags()
@@ -2088,5 +2106,8 @@ void mod_table_set_version_flags()
 	}
 	if (mod_supports_version(26, 2, 0)) {
 		Fix_collision_moment_of_inertia = true;
+	}
+	if (mod_supports_version(27, 0, 0)) {
+		Fix_gameseq_push_state = true;
 	}
 }

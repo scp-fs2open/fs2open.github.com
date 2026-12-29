@@ -18,14 +18,18 @@ extern float gr_near_plane;
 // True while the current scene writes motion vectors. Only ever set by a renderer that supports them.
 extern bool Gr_motion_vectors_active;
 
-// Records the current view and projection as the main scene's camera, once per rendered scene.
-void gr_capture_scene_camera();
+// Records the current view and projection as the main scene's camera, once per rendered scene. view_position must be the
+// position in the current view matrix.
+void gr_capture_scene_camera(const vec3d& view_position);
 // The cockpit has its own near plane, FOV and frame, so draws between these use a separate camera. It's drawn around the
 // origin at offsets that turn with the ship and move with its sway, so the camera needs both, and the orientation last frame.
 void gr_begin_cockpit_camera(const matrix* ship_orient, const matrix* ship_last_orient, const vec3d* sway);
 void gr_end_cockpit_camera();
-// The camera that draws write motion vectors against, viewport_rect being xy offset and zw size as fractions of the target.
-void gr_get_velocity_camera(matrix4* view_proj, matrix4* previous_view_proj, float viewport_rect[4]);
+// Transforms clip coordinates of the scene camera to those of its last frame, for points that did not move in the world. It
+// stays exact far from the origin, where a product of matrices with the camera position does not. viewport_rect is the xy
+// offset and the zw size as fractions of the target.
+void gr_get_scene_reprojection(matrix4* reprojection, float viewport_rect[4]);
+// The camera that draws write motion vectors against.
 void gr_get_velocity_uniforms(graphics::velocity_camera_data* out);
 // The camera moved discontinuously, so temporal effects must not reuse earlier frames.
 void gr_reset_temporal_history();
