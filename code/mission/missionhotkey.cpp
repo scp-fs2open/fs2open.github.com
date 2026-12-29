@@ -102,7 +102,6 @@ static const char *Hotkey_mask_fname[GR_NUM_RESOLUTIONS] = {
 #define WING_FLAG	0x80000
 
 #define NUM_BUTTONS				10
-#define LIST_BUTTONS_MAX		50
 
 #define SCROLL_UP_BUTTON		0
 #define SCROLL_DOWN_BUTTON		1

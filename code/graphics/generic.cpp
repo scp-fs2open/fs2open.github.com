@@ -208,7 +208,7 @@ static int eff_stream_depth(int handle, const bitmap* bmp)
 // the stream's.
 static bool eff_copy_frame(const generic_anim* ga, int handle, const bitmap* bmp)
 {
-	if (bmp == nullptr || bmp->data == 0 || bmp->w != ga->width || bmp->h != ga->height) {
+	if (bmp == nullptr || bmp->data == 0) {
 		return false;
 	}
 
@@ -217,14 +217,22 @@ static bool eff_copy_frame(const generic_anim* ga, int handle, const bitmap* bmp
 	size_t pixels = static_cast<size_t>(ga->width) * ga->height;
 	SCP_vector<ubyte> wide;
 
-	if (bm_is_compressed(handle)) {
+	if (bm_get_type(handle) == BM_TYPE_DDS || bm_is_compressed(handle)) {
 		int w = 0, h = 0;
-		if (dds_decompress_top_mip_bgra(bm_get_filename(handle), CF_TYPE_ANY, &w, &h, wide) != DDS_ERROR_NONE ||
-			w != ga->width || h != ga->height) {
+		const int result = dds_decompress_top_mip_bgra(bm_get_filename(handle), CF_TYPE_ANY, &w, &h, wide);
+		if (result == DDS_ERROR_NONE) {
+			if (w != ga->width || h != ga->height) {
+				return false;
+			}
+			src = wide.data();
+			bpp = 32;
+		} else if (result != DDS_ERROR_UNSUPPORTED || bm_is_compressed(handle)) {
 			return false;
 		}
-		src = wide.data();
-		bpp = 32;
+	}
+
+	if (wide.empty() && (bmp->w != ga->width || bmp->h != ga->height)) {
+		return false;
 	}
 
 	if (ga->use_hud_color) {
@@ -330,18 +338,24 @@ int generic_anim_stream(generic_anim *ga, const bool cache)
 		ga->bitmap_id = bm_create(ga->png.anim->bpp, ga->width, ga->height, ga->buffer, 0);
 	}
 	else {
-		bm_load_and_parse_eff(ga->filename, CF_TYPE_ANY, &ga->num_frames, &anim_fps, &ga->keyframe, 0);
+		const bool owned = (previous_type == BM_TYPE_EFF) && (ga->buffer != nullptr);
+		if (!bm_load_and_parse_eff(ga->filename, CF_TYPE_ANY, &ga->num_frames, &anim_fps, &ga->keyframe, nullptr)
+			|| ga->num_frames <= 0) {
+			eff_stream_drop(ga, owned);
+			return -1;
+		}
 		char *p = strrchr( ga->filename, '.' );
 		if ( p )
 			*p = 0;
 		char frame_name[MAX_FILENAME_LEN];
-		if (snprintf(frame_name, MAX_FILENAME_LEN, "%s_0000", ga->filename) >= MAX_FILENAME_LEN) {
-			// Make sure the string is null terminated
-			frame_name[MAX_FILENAME_LEN - 1] = '\0';
+		const int frame_name_length = snprintf(frame_name, sizeof(frame_name), "%s_0000", ga->filename);
+		if (frame_name_length < 0 || frame_name_length >= MAX_FILENAME_LEN) {
+			mprintf(("Cannot format first frame name for EFF streaming: %s\n", ga->filename));
+			eff_stream_drop(ga, owned);
+			return -1;
 		}
 		// the talking-head code streams the same generic_anim again without unloading it, so what the previous EFF run
 		// owns is reused when it still fits and released when it does not
-		bool owned = (previous_type == BM_TYPE_EFF) && (ga->buffer != nullptr);
 		if (!owned) {
 			// the union field still holds another member's bytes on a fresh struct; nothing is loaded yet
 			ga->eff.next_frame = -1;
@@ -365,6 +379,9 @@ int generic_anim_stream(generic_anim *ga, const bool cache)
 		// the stream draws from a user bitmap over its own buffer, like the ANI and APNG streams, so the current frame
 		// survives any renderer-side texture flush
 		int frame_w = first_bmp->w, frame_h = first_bmp->h;
+		if (bm_get_type(first_frame) == BM_TYPE_DDS) {
+			bm_get_original_size(first_frame, &frame_w, &frame_h);
+		}
 		int stream_bpp = ga->use_hud_color ? 8 : eff_stream_depth(first_frame, first_bmp);
 		size_t frame_bytes = static_cast<size_t>(frame_w) * frame_h * (stream_bpp / 8);
 		bool reuse = owned && bm_is_valid(ga->bitmap_id) && (ga->width == frame_w) && (ga->height == frame_h)
@@ -402,10 +419,8 @@ int generic_anim_stream(generic_anim *ga, const bool cache)
 			// the kept bitmap still holds the previous run's last frame on the GPU
 			gr_update_texture(ga->bitmap_id, ga->eff.bpp, ga->buffer, ga->width, ga->height);
 		}
-		if (snprintf(frame_name, MAX_FILENAME_LEN, "%s_0001", ga->filename) >= MAX_FILENAME_LEN) {
-			// Make sure the string is null terminated
-			frame_name[MAX_FILENAME_LEN - 1] = '\0';
-		}
+		// Reuse the validated frame name and change its suffix from _0000 to _0001.
+		frame_name[frame_name_length - 1] = '1';
 		if (owned && bm_is_valid(ga->eff.next_frame)) {
 			// the restart loads the next-frame file again below; drop the previous run's load first
 			bm_release(ga->eff.next_frame);

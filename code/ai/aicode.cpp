@@ -282,6 +282,8 @@ const char *Skill_level_names(int level, int translate)
 
 #define	DELAY_TARGET_TIME	(12*1000)		//	time in milliseconds until a ship can target a new enemy after an order.
 
+#define DYNAMIC_CHASE_TIME				20.0f		// how long a ship chases an attacker before resuming its orders and how long it is not hit before it rechecks threats
+
 pnode		Path_points[MAX_PATH_POINTS];
 pnode		*Ppfp;			//	Free pointer in path points.
 
@@ -1577,6 +1579,7 @@ int set_target_objnum(ai_info *aip, int objnum)
 		}
 
 		aip->target_objnum = objnum;
+		aip->last_hit_by_target_time = -1;
 		aip->target_time = 0.0f;
 		aip->time_enemy_near = 0.0f;				//SUSHI: Reset the "time near" counter whenever the target is changed
 		aip->last_hit_target_time = Missiontime;	//Also, the "last hit target" time should be reset when the target changes
@@ -11514,11 +11517,10 @@ void ai_do_objects_repairing_stuff( object *repaired_objp, object *repair_objp, 
 	case REPAIR_INFO_COMPLETE:
 		// clear the being repaired flag -- and 
 		if ( p_index >= 0 ) {
-			Assert( repair_objp );
-			
+			Assertion(repair_objp != nullptr || MULTIPLAYER_CLIENT, "Repair complete without a support ship");
 			hud_support_view_stop();			
 			
-			if (Game_mode & GM_NORMAL || MULTIPLAYER_MASTER) {
+			if ((Game_mode & GM_NORMAL || MULTIPLAYER_MASTER) && repair_objp != nullptr) {
 				message_send_builtin(MESSAGE_REPAIR_DONE, &Ships[repair_objp->instance], nullptr, p_index, p_team);
 			}
 		}
@@ -11526,8 +11528,17 @@ void ai_do_objects_repairing_stuff( object *repaired_objp, object *repair_objp, 
 		break;
 
 	case REPAIR_INFO_ONWAY:
+		Assertion(repair_objp != nullptr || MULTIPLAYER_CLIENT, "Support ship on its way, but no support ship");
+
+		// an in-game joiner can lack a support ship that was called before its ship list went out
+		if (repair_objp == nullptr) {
+			nprintf(("Network",
+				"Support ship for %s is unknown here, skipping its on-the-way notice\n",
+				Ships[repaired_objp->instance].ship_name));
+			break;
+		}
+
 		// need to set the signature so that clients in multiplayer games rearm correctly
-		Assert( repair_objp );
 		aip->support_ship_signature = repair_objp->signature;
 		aip->support_ship_objnum = OBJ_INDEX(repair_objp);
 		stamp = timestamp(-1);
@@ -15462,6 +15473,95 @@ int ai_need_new_target(object *pl_objp, int target_objnum)
 }
 
 /**
+ * @return true if the ship is on a dynamic chase and its target is a fighter or bomber that has hit it recently.
+ */
+static bool ai_dynamic_chase_target_is_threat(const ai_info *aip)
+{
+	if (aip->active_goal != AI_ACTIVE_GOAL_DYNAMIC || aip->mode != AIM_CHASE)
+		return false;
+
+	if (aip->target_objnum < 0)
+		return false;
+
+	const object *target_objp = &Objects[aip->target_objnum];
+	if (target_objp->type != OBJ_SHIP || target_objp->signature != aip->target_signature || target_objp->flags[Object::Object_Flags::Should_be_dead])
+		return false;
+
+	if (!Ship_info[Ships[target_objp->instance].ship_info_index].is_fighter_bomber())
+		return false;
+
+	if (aip->last_hit_by_target_time < 0 || f2fl(Missiontime - aip->last_hit_by_target_time) > DYNAMIC_CHASE_TIME)
+		return false;
+
+	return true;
+}
+
+/**
+ * Roll against the ship's courage, where a courage of 100 always passes and 0 never does.
+ */
+static bool ai_roll_courage(ai_info *aip)
+{
+	aip->courage_roll = frand() * 100.0f;
+	aip->courage_roll_timestamp = _timestamp(DELAY_TARGET_TIME);
+
+	return aip->courage_roll < aip->ai_courage;
+}
+
+/**
+ * Check the last courage roll if it still stands, otherwise make a new one.
+ * @param courage_modifier added to the ship's courage for this check, e.g. -15 for something that takes more courage than usual
+ * @return true if the roll passes.
+ */
+bool ai_passes_courage_check(ai_info *aip, float courage_modifier)
+{
+	if (timestamp_elapsed(aip->courage_roll_timestamp))
+		ai_roll_courage(aip);
+
+	return aip->courage_roll < aip->ai_courage + courage_modifier;
+}
+
+/**
+ * @return true if the ship is following an order to attack a specific ship (or something on it), and is currently attacking that ship.
+ * Orders which don't name a ship, such as attacking a wing or anything at all, don't count.
+ */
+bool ai_is_attacking_ordered_target(const ai_info *aip)
+{
+	// this also excludes AI_ACTIVE_GOAL_NONE and AI_ACTIVE_GOAL_DYNAMIC
+	if (aip->active_goal < 0 || aip->active_goal >= MAX_AI_GOALS)
+		return false;
+
+	if (!ai_targets_for_pursuit(aip) || aip->target_objnum < 0)
+		return false;
+
+	const object *target_objp = &Objects[aip->target_objnum];
+	return target_objp->type == OBJ_SHIP && ai_goal_names_target(aip, &Ships[target_objp->instance]);
+}
+
+/**
+ * With expanded courage logic, check whether a fighter or bomber should carry on with what it is doing after being hit by a larger ship,
+ * e.g. by a capital ship's turret, rather than going after that ship.
+ * @return true if the attacker should be ignored, false if it isn't a larger ship, or we are attacking it already, or we are brave enough to go after it.
+ */
+static bool ai_ignores_larger_attacker(ai_info *aip, int hitter_objnum)
+{
+	if (!The_mission.ai_profile()->flags[AI::Profile_Flags::Use_expanded_courage_logic])
+		return false;
+
+	const object *hitter_objp = &Objects[hitter_objnum];
+	if (hitter_objp->type != OBJ_SHIP || Ship_info[Ships[hitter_objp->instance].ship_info_index].is_fighter_bomber())
+		return false;
+
+	// the attacker can be our target without us attacking it, e.g. if we are flying waypoints or in formation
+	const bool attacking = ai_targets_for_pursuit(aip) &&
+						   !aip->ai_flags.any_of(AI::AI_Flags::Formation_object, AI::AI_Flags::Formation_wing);
+	if (attacking && aip->target_objnum == hitter_objnum)
+		return false;
+
+	// never leave the ship our orders name to go after a different larger ship
+	return ai_is_attacking_ordered_target(aip) || !ai_passes_courage_check(aip);
+}
+
+/**
  * If *objp is recovering from a collision with a big ship, handle it.
  * @return true if recovering.
  */
@@ -15753,7 +15853,17 @@ void ai_frame(int objnum)
 	}
 
 	//	If there is a goal to resume and enough time has elapsed, resume the goal.
-	if ((aip->resume_goal_time > 0) && (aip->resume_goal_time < Missiontime)) {
+	bool resume_goal = (aip->resume_goal_time > 0) && (aip->resume_goal_time < Missiontime);
+
+	// with expanded courage logic, a ship not brave enough to turn its back on an attacker that is still a threat keeps chasing it
+	if (resume_goal && The_mission.ai_profile()->flags[AI::Profile_Flags::Use_expanded_courage_logic] &&
+		ai_dynamic_chase_target_is_threat(aip) && !ai_roll_courage(aip)) {
+		// count from the last hit, as if that hit had reset the timer
+		aip->resume_goal_time = aip->last_hit_by_target_time + fl2f(DYNAMIC_CHASE_TIME);
+		resume_goal = false;
+	}
+
+	if (resume_goal) {
 		aip->active_goal = AI_ACTIVE_GOAL_NONE;
 		aip->resume_goal_time = -1;
 		target_objnum = find_enemy(objnum, 2000.0f, The_mission.ai_profile()->max_attackers[Game_skill_level], ai_targets_for_pursuit(aip));
@@ -16056,6 +16166,9 @@ void init_ai_object(int objnum)
 	aip->hitter_objnum = -1;
 	aip->hitter_signature = -1;
 	aip->resume_goal_time = -1;
+	aip->last_hit_by_target_time = -1;
+	aip->courage_roll_timestamp = TIMESTAMP::immediate();
+	aip->courage_roll = 100.0f;
 	aip->prev_accel = 0.0f;
 	aip->prev_dot_to_goal = 0.0f;
 
@@ -16505,6 +16618,35 @@ void maybe_set_dynamic_chase(ai_info *aip, int hitter_objnum)
 {
 	Assert(Ship_info[Ships[aip->shipnum].ship_info_index].is_fighter_bomber());
 
+	const bool use_courage_logic = The_mission.ai_profile()->flags[AI::Profile_Flags::Use_expanded_courage_logic];
+
+	// already attacking the ship that hit us, either on orders or by going after one of its subsystems, so carry on
+	if (use_courage_logic && aip->mode == AIM_CHASE && aip->target_objnum == hitter_objnum &&
+		(aip->targeted_subsys != nullptr || ai_is_attacking_ordered_target(aip))) {
+		return;
+	}
+
+	// hit by e.g. a capital ship's turret, and either not brave enough to go after that ship or on orders to attack a different one
+	if (ai_ignores_larger_attacker(aip, hitter_objnum)) {
+		return;
+	}
+
+	const bool expanded_courage = use_courage_logic && aip->target_objnum != hitter_objnum;
+	const bool hitter_is_fighter_bomber = Ship_info[Ships[Objects[hitter_objnum].instance].ship_info_index].is_fighter_bomber();
+	// a ship flying in formation can still be in chase mode from before its order, but it is not attacking anything
+	const bool attacking = ai_targets_for_pursuit(aip) &&
+						   !aip->ai_flags.any_of(AI::AI_Flags::Formation_object, AI::AI_Flags::Formation_wing);
+
+	// hit by a fighter or bomber while attacking the ship our orders name (no matter how long ago they were given),
+	// or soon after being given a less specific attack order: check courage before carrying on with orders
+	if (expanded_courage && hitter_is_fighter_bomber && attacking) {
+		const bool on_orders = ai_is_attacking_ordered_target(aip) ||
+							   (aip->target_objnum >= 0 && !timestamp_elapsed(aip->ok_to_target_timestamp));
+		if (on_orders && ai_passes_courage_check(aip)) {
+			return;
+		}
+	}
+
 	bool fixed_limit = The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_max_attackers];
 
 	// limit the number of ships attacking hitter_objnum (by default, only if hitter_objnum is player)
@@ -16521,18 +16663,36 @@ void maybe_set_dynamic_chase(ai_info *aip, int hitter_objnum)
 		return;
 	}
 
+	// if we got here, we weren't brave enough to ignore the attacker, so override the delay on changing targets after an order
+	// (but only for ships that are already attacking something, so that e.g. ships ordered into formation stay there)
+	const bool override_delay = expanded_courage && hitter_is_fighter_bomber && attacking;
+	const bool can_switch = override_delay || ai_can_switch_target(aip);
+
+	// If we still can't change targets, then don't disturb what we're doing.  Otherwise we would restart
+	// the attack on our current target, which among other things would cancel a strafing retreat.
+	if (expanded_courage && !can_switch) {
+		return;
+	}
+
 	// with the fixed limit, apply it only once the ship will join: not to a ship already counted as an attacker,
 	// and not when the switch below will be refused, since nobody would replace the evicted ship
 	bool already_attacking = (aip->mode == AIM_CHASE) && (aip->target_objnum == hitter_objnum);
-	bool will_target = (aip->target_objnum == hitter_objnum) || ai_can_switch_target(aip);
+	bool will_target = (aip->target_objnum == hitter_objnum) || can_switch;
 	if (fixed_limit && !already_attacking && will_target &&
 		ai_maybe_limit_attackers(hitter_objnum) == 1) {
 		return;
 	}
 
+	// only clear the delay once the switch is certain, so that a ship refused by the limit above stays locked to its order
+	if (override_delay) {
+		aip->ok_to_target_timestamp = timestamp(0);
+	}
+
 	if (aip->target_objnum != hitter_objnum)
 		aip->aspect_locked_time = 0.0f;
 	set_target_objnum(aip, hitter_objnum);
+	if (aip->target_objnum == hitter_objnum)
+		aip->last_hit_by_target_time = Missiontime;
 
 	if (The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_stale_ai_order_state]) {
 		// don't bash the mode we're returning to if this is a dynamic goal interrupting another one
@@ -16544,7 +16704,7 @@ void maybe_set_dynamic_chase(ai_info *aip, int hitter_objnum)
 		aip->previous_submode = aip->mode;	// retail typo, almost certainly meant to be previous_mode
 	}
 
-	aip->resume_goal_time = Missiontime + i2f(20);	//	Only chase up to 20 seconds.
+	aip->resume_goal_time = Missiontime + fl2f(DYNAMIC_CHASE_TIME); //	Only chase for a limited time.
 	aip->active_goal = AI_ACTIVE_GOAL_DYNAMIC;
 
 	set_targeted_subsys(aip, NULL, -1);		//	Say not attacking any particular subsystem.
@@ -16810,6 +16970,8 @@ void ai_ship_hit(object *objp_ship, object *hit_objp, const vec3d *hit_normal)
 	hitter_aip->last_objsig_hit = objp_ship->signature; 
 
 	aip->last_hit_time = Missiontime;
+	if (hitter_objnum == aip->target_objnum)
+		aip->last_hit_by_target_time = Missiontime;
 
 	if (aip->ai_flags.any_of(AI::AI_Flags::No_dynamic,AI::AI_Flags::Kamikaze)) //	If not allowed to pursue dynamic objectives, don't evade.  Dumb?  Maybe change. -- MK, 3/15/98
 		return;
@@ -16826,9 +16988,14 @@ void ai_ship_hit(object *objp_ship, object *hit_objp, const vec3d *hit_normal)
 
 	//	If firing a bomb, ignore enemy fire so we can gain lock drop the bomb.
 	//	Only ignore fire if aspect_locked_time > 0.5f, as this means we're in range.
+	//	With expanded courage logic, a fighter or bomber only does this if it passes a courage check.
 	if (firing_aspect_seeking_bomb(objp_ship)) {
-		if ((aip->ai_flags[AI::AI_Flags::Seek_lock]) && (aip->aspect_locked_time > 0.1f))
-			return;
+		if ((aip->ai_flags[AI::AI_Flags::Seek_lock]) && (aip->aspect_locked_time > 0.1f)) {
+			const bool use_courage_logic = The_mission.ai_profile()->flags[AI::Profile_Flags::Use_expanded_courage_logic] &&
+										   Ship_info[shipp->ship_info_index].is_fighter_bomber();
+			if (!use_courage_logic || ai_passes_courage_check(aip))
+				return;
+		}
 	}
 
 	//	If in AIM_STRAFE mode and got hit by target, maybe attack turret if appropriate
@@ -16923,7 +17090,8 @@ void ai_ship_hit(object *objp_ship, object *hit_objp, const vec3d *hit_normal)
 		UNREACHABLE("Unknown AI Mode %d! Get a coder!", aip->mode);
 	}
 
-	if (timestamp_elapsed(aip->ok_to_target_timestamp)) {
+	//	A fighter or bomber that won't go after the larger ship that hit it carries on with what it's doing, so it stays in formation.
+	if (timestamp_elapsed(aip->ok_to_target_timestamp) && !(sip->is_fighter_bomber() && ai_ignores_larger_attacker(aip, hitter_objnum))) {
 		aip->ai_flags.remove(AI::AI_Flags::Formation_object);			//	If flying in formation, bug out!
 		aip->ai_flags.remove(AI::AI_Flags::Formation_wing);
 	}

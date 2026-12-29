@@ -34,8 +34,8 @@ namespace particle {
  * object and its orientation. In global mode, all directions are in world-space,
  * and host orientation is overridden completely (though it will still affect the orientation of position offsets).
  * 
- * Normals are always in world-space.
- * 
+ * Normals are specified in world-space, but turn with the host afterwards.
+ *
  */
 struct SourceTiming {
 	TIMESTAMP m_startTimestamp;
@@ -56,7 +56,7 @@ class ParticleSource {
  private:
 	std::unique_ptr<EffectHost> m_host;
 
-	std::optional<vec3d> m_normal;
+	std::optional<vec3d> m_normal; //!< In world-space until the creation is finished, then relative to the host orientation
 
 	std::optional<float> m_triggerRadius;
 	std::optional<float> m_triggerVelocity;
@@ -80,6 +80,8 @@ class ParticleSource {
 	static float getEffectPixelSize(const std::tuple<const ParticleSource&, const size_t&, const vec3d&>& source);
 
 	static float getEffectApparentSize(const std::tuple<const ParticleSource&, const size_t&, const vec3d&>& source);
+
+	void makeNormalRelativeToHost();
  public:
 	ParticleSource();
 
@@ -111,6 +113,10 @@ class ParticleSource {
 	 */
 	bool isValid() const;
 
+	/**
+	 * @brief Sets the normal of this source, which will turn with the host
+	 * @param normal The normalized vector, in world-space
+	 */
 	void setNormal(const vec3d& normal);
 
 	void setTriggerRadius(float radius);

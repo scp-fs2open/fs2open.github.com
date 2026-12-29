@@ -1084,7 +1084,7 @@ void HudGauge::renderBitmapColor(int frame, int x, int y, float scale, bool conf
 	gr_reset_screen_scale();
 }
 
-void HudGauge::renderBitmap(int x, int y, float scale, bool config) const
+void HudGauge::renderBitmap(int x, int y, float scale, bool config, bool use_original_size) const
 {
 	int nx = 0, ny = 0;
 
@@ -1115,7 +1115,7 @@ void HudGauge::renderBitmap(int x, int y, float scale, bool config) const
 		resize = HC_resize_mode;
 	}
 	
-	gr_aabitmap(x + nx, y + ny, resize, false, scale);
+	gr_aabitmap(x + nx, y + ny, resize, false, scale, use_original_size);
 
 	gr_reset_screen_scale();
 }
@@ -3608,6 +3608,10 @@ void hud_gauge_popup_start(int gauge_index, int time)
 		return;
 	}
 
+	if (Player_ship == nullptr) {
+		return;
+	}
+
 	size_t num_gauges, i;
 
 	if(!Ship_info[Player_ship->ship_info_index].hud_gauges.empty()) {
@@ -3636,6 +3640,10 @@ void hud_gauge_start_flash(int gauge_index)
 	Assert(gauge_index >=0 && gauge_index < NUM_HUD_GAUGES);
 
 	size_t num_gauges, i; 
+
+	if (Player_ship == nullptr) {
+		return;
+	}
 
 	HUD_gauge_flash_duration[gauge_index] = timestamp(HUD_GAUGE_FLASH_DURATION);
 	HUD_gauge_flash_next[gauge_index] = 1;

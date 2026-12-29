@@ -957,16 +957,26 @@ void obj_player_fire_stuff( object *objp, control_info ci )
 	if ( !MULTIPLAYER_CLIENT 
 		// Cyborg17 - except clients now fire dumbfires for rollback on the server
 		|| !(Weapon_info[swp->secondary_bank_weapons[shipp->weapons.current_secondary_bank]].is_homing())) {
+		// A remote player's client fires its own plain dumbfire secondaries and sends the server a
+		// LINEAR_WEAPON_FIRED packet for each volley it fires (process_non_homing_fired_packet), so the
+		// server fires those from the packet alone. Homing, swarm and corkscrew secondaries still come
+		// from the control flags, because the client sends no packet for them.
+		// An empty bank fires nothing, but the full call still switches to the next bank, as the
+		// client's own call does when it also finds the bank empty (the switch at the end of
+		// ship_fire_secondary).
+		const int bank = swp->current_secondary_bank;
+		const bool detonate_only = MULTIPLAYER_MASTER && objp != Player_obj
+			&& ship_secondary_is_plain_dumbfire(swp, bank) && ship_secondary_has_ammo(swp, bank);
 		if (ci.fire_secondary_count) {
-   			if ( !ship_start_secondary_fire(objp) ) {
-				ship_fire_secondary( objp );
+			if (!ship_start_secondary_fire(objp)) {
+				ship_fire_secondary(objp, 0, false, detonate_only);
 			}
 
 			// kill the secondary count
 			ci.fire_secondary_count = 0;
 		} else {
 			if ( ship_stop_secondary_fire(objp) ) {
-				ship_fire_secondary( objp );
+				ship_fire_secondary(objp, 0, false, detonate_only);
 			}
 		}
 	}
