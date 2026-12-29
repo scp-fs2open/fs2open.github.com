@@ -5605,6 +5605,13 @@ void convert_sexp_to_string(SCP_string &dest, int cur_node, int mode)
 	}
 }
 
+SCP_string convert_sexp_to_string(int cur_node, int mode)
+{
+	SCP_string text;
+	convert_sexp_to_string(text, cur_node, mode);
+	return text;
+}
+
 
 // ----------------------------------------------------------------------------------- 
 // Helper methods for getting data from nodes. Cause it's stupid to keep re-rolling this stuff for every single SEXP

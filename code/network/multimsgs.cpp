@@ -10141,8 +10141,8 @@ void process_prop_info_packet(ubyte* data, header* hinfo)
 	int offset = HEADER_LENGTH;
 	ubyte packet_type;
 
-	// Parse_props belongs to another mission until this one is loaded, but the packet still has to be read
-	const bool apply = !MULTIPLAYER_MASTER && Multi_mission_loaded;
+	// outside a loaded level there is nothing to apply it to, but the packet still has to be read
+	const bool apply = !MULTIPLAYER_MASTER && Multi_mission_loaded && Game_level_state == GameLevelState::INITED;
 
 	GET_DATA(packet_type);
 

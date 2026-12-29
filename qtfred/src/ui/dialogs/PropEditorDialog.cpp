@@ -20,12 +20,6 @@
 
 namespace fso::fred::dialogs {
 
-static SCP_string cueText(int cue) {
-	SCP_string text;
-	convert_sexp_to_string(text, cue, SEXP_SAVE_MODE);
-	return text;
-}
-
 // Shows a cue. If the selected props have different ones, the tree is blank until the update box is checked, and
 // then starts from the default.
 static void loadCueTree(sexp_tree_view* tree, int cue, bool differ, bool update, const char* deflt) {
@@ -62,11 +56,11 @@ PropEditorDialog::PropEditorDialog(FredView* parent, EditorViewport* viewport)
 	ui->despawnCueTree->initializeEditor(viewport->editor, nullptr, viewport);
 	connect(ui->spawnCueTree, &sexp_tree_view::modified, this, [this] {
 		_model->setSpawnCue(ui->spawnCueTree->_model);
-		_loadedSpawnCue = cueText(_model->getSpawnCue());
+		_loadedSpawnCue = convert_sexp_to_string(_model->getSpawnCue(), SEXP_SAVE_MODE);
 	});
 	connect(ui->despawnCueTree, &sexp_tree_view::modified, this, [this] {
 		_model->setDespawnCue(ui->despawnCueTree->_model);
-		_loadedDespawnCue = cueText(_model->getDespawnCue());
+		_loadedDespawnCue = convert_sexp_to_string(_model->getDespawnCue(), SEXP_SAVE_MODE);
 	});
 	connect(ui->spawnCueTree, &sexp_tree_view::helpChanged, ui->cueHelpText, &QPlainTextEdit::setPlainText);
 	connect(ui->despawnCueTree, &sexp_tree_view::helpChanged, ui->cueHelpText, &QPlainTextEdit::setPlainText);
@@ -184,9 +178,9 @@ void PropEditorDialog::loadCueTrees() {
 	std::optional<SCP_string> spawnCue;
 	std::optional<SCP_string> despawnCue;
 	if (!spawnCuesDiffer)
-		spawnCue = cueText(_model->getSpawnCue());
+		spawnCue = convert_sexp_to_string(_model->getSpawnCue(), SEXP_SAVE_MODE);
 	if (!despawnCuesDiffer)
-		despawnCue = cueText(_model->getDespawnCue());
+		despawnCue = convert_sexp_to_string(_model->getDespawnCue(), SEXP_SAVE_MODE);
 	if (_loadedProps == _model->getSelectedProps() && _loadedSpawnCue == spawnCue && _loadedDespawnCue == despawnCue) {
 		return;
 	}

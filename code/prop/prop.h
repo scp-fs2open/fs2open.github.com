@@ -83,7 +83,7 @@ enum class PropStatus {
 	// A prop is currently in-mission, and its objp and propp pointers are valid
 	PRESENT,
 
-	// A prop has despawned or vanished; the objp and propp pointers are nullptr
+	// A prop has left the mission; has_objp() and has_propp() are false
 	EXITED
 };
 
@@ -170,7 +170,7 @@ void prop_render(object* obj, model_draw_list* scene);
 void props_level_init();
 
 /**
- * @brief Marks every prop's replacement textures to be loaded with the level
+ * @brief Marks every prop's textures to be loaded with the level
  */
 void props_page_in();
 

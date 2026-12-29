@@ -2433,7 +2433,8 @@ int parse_create_object(p_object *pobjp, bool standalone_ship)
 void parse_bring_in_docked_wing(p_object *p_objp, int wingnum, int shipnum);
 void parse_copy_wing_ai_to_ship(wing *wingp, ai_info *aip);
 static void mission_hold_class_replacement_textures(int ship_class);
-static void mission_hold_prop_replacement_textures(const parsed_prop &p_prop);
+static void mission_hold_prop_class_replacement_textures(int prop_class);
+static void mission_load_replacement_textures(SCP_vector<texture_replace> &replacements, const char *class_name, const char *object_name);
 
 /**
  * Given a stuffed p_object struct, create an object and fill in the necessary fields.
@@ -5243,7 +5244,7 @@ void parse_prop(mission* /*pm*/)
 
 	required_string("$Name:");
 	stuff_string(p.name, F_NAME, NAME_LENGTH);
-	if (std::any_of(Parse_props.begin(), Parse_props.end(), [&p](const parsed_prop& other) { return !stricmp(other.name, p.name); }))
+	if (find_item_with_string(Parse_props, &parsed_prop::name, p.name) >= 0)
 		error_display(0, NOX("Redundant prop name: %s\n"), p.name);
 
 	// Maybe do this by name instead?
@@ -5542,33 +5543,57 @@ int parse_create_prop(parsed_prop* p_propp, const char* name)
 	return objnum;
 }
 
+/**
+ * Create a prop if its spawn cue is true and its delay has passed, as mission_did_ship_arrive does for a ship.
+ * @return True if the prop was created
+ */
+static bool mission_maybe_spawn_prop(parsed_prop& p_prop)
+{
+	if (!eval_sexp(p_prop.spawn_cue)) {
+		return false;
+	}
+
+	if (!p_prop.spawn_timestamp.isValid()) {
+		p_prop.spawn_timestamp = _timestamp(p_prop.spawn_delay * MILLISECONDS_PER_SECOND);
+	}
+	if (!timestamp_elapsed(p_prop.spawn_timestamp)) {
+		return false;
+	}
+
+	// a full object table can clear up, so the prop keeps waiting
+	if (Num_objects >= MAX_OBJECTS) {
+		return false;
+	}
+
+	return parse_create_prop(&p_prop) >= 0;
+}
+
 // MjnMixael
 void post_process_mission_props()
 {
-	// add all the parsed props to the prop registry.  This must be done before any of them is created.
 	for (auto& p_prop : Parse_props) {
-		prop_registry_entry entry(p_prop.name);
-		entry.status = PropStatus::NOT_YET_PRESENT;
-		entry.pprop_num = static_cast<int>(&p_prop - Parse_props.data());
+		auto& pip = Prop_info[p_prop.prop_info_index];
+		mission_load_replacement_textures(p_prop.replacement_textures, pip.name.c_str(), p_prop.name);
 
-		Prop_registry.push_back(entry);
-		p_prop.registry_index = static_cast<int>(Prop_registry.size() - 1);
-		Prop_registry_map[p_prop.name] = p_prop.registry_index;
-	}
-
-	for (auto& p_prop : Parse_props) {
-		// a cue can read the ship registry, which does not exist yet, and every player must make the same props here
+		// every player must make the same props here, so in multiplayer any other cue waits until the server evaluates it
 		if (Fred_running || (p_prop.spawn_cue == Locked_sexp_true && p_prop.spawn_delay == 0)) {
 			parse_create_prop(&p_prop);
 			continue;
 		}
 
-		auto& pip = Prop_info[p_prop.prop_info_index];
+		if (!(Game_mode & GM_MULTIPLAYER) && mission_maybe_spawn_prop(p_prop)) {
+			continue;
+		}
+
+		// load now what the prop will need if it spawns later
 		pip.model_num = model_load(pip.pof_file.c_str());
 		if (pip.model_num >= 0) {
 			model_page_in_textures(pip.model_num);
 		}
-		mission_hold_prop_replacement_textures(p_prop);
+		mission_hold_prop_class_replacement_textures(p_prop.prop_info_index);
+		for (const auto& tr : p_prop.replacement_textures) {
+			bm_page_in_texture(tr.new_texture_id);
+		}
 	}
 }
 
@@ -5579,30 +5604,14 @@ void mission_eval_prop_cues()
 			continue;
 		}
 
-		if (!eval_sexp(p_prop.spawn_cue)) {
-			continue;
-		}
-
-		if (!p_prop.spawn_timestamp.isValid()) {
-			p_prop.spawn_timestamp = _timestamp(p_prop.spawn_delay * MILLISECONDS_PER_SECOND);
-		}
-		if (!timestamp_elapsed(p_prop.spawn_timestamp)) {
-			continue;
-		}
-
-		// a full object table can clear up, so the prop keeps waiting
-		if (Num_objects >= MAX_OBJECTS) {
-			continue;
-		}
-
-		int objnum = parse_create_prop(&p_prop);
-		if (objnum >= 0) {
+		if (mission_maybe_spawn_prop(p_prop)) {
 			mprintf(("Prop %s spawned on its cue\n", p_prop.name));
 
 			if (MULTIPLAYER_MASTER) {
+				const auto& entry = Prop_registry[p_prop.registry_index];
 				send_prop_spawn_packet(static_cast<int>(&p_prop - Parse_props.data()),
-					Objects[objnum].net_signature,
-					prop_id_lookup(Objects[objnum].instance)->prop_name);
+					entry.objp()->net_signature,
+					entry.propp()->prop_name);
 			}
 		}
 	}
@@ -5616,7 +5625,7 @@ void mission_eval_prop_cues()
 			continue;
 		}
 
-		// a Lua sexp in the cue can create a prop, which can move Props, so it is read again afterward
+		// a script run by the cue can create a prop and reallocate Props, so the reference is taken after the cue is evaluated
 		if (eval_sexp(Props[i]->despawn_cue)) {
 			auto& propp = *Props[i];
 			auto objp = &Objects[propp.objnum];
@@ -5658,20 +5667,16 @@ bool add_replacement_texture(SCP_vector<texture_replace> &replacements, const te
 	return true;
 }
 
-// the ship classes whose replacement textures the mission holds, and those textures (and the ones of waiting props)
-static SCP_unordered_set<int> Held_texture_classes;
+// the ship and prop classes whose replacement textures the mission holds, and those textures
+static SCP_unordered_set<int> Held_texture_ship_classes;
+static SCP_unordered_set<int> Held_texture_prop_classes;
 static SCP_vector<int> Held_class_textures;
 
-// Loads the bitmaps for the replacement textures of a ship class whose model is loaded.  The mission holds a reference to
-// each one, so that they stay loaded between ships that use them (e.g. the waves of a wing).
-static void mission_hold_class_replacement_textures(int ship_class)
+// Loads the replacement textures that the model uses, and holds a reference to each one.
+static void mission_hold_replacement_textures(const SCP_vector<texture_replace> &replacements, int model_num)
 {
-	const auto &si = Ship_info[ship_class];
-	if (si.replacement_textures.empty() || si.model_num < 0 || !Held_texture_classes.insert(ship_class).second)
-		return;
-
-	const auto pm = model_get(si.model_num);
-	for (const auto &tr : si.replacement_textures)
+	const auto pm = model_get(model_num);
+	for (const auto &tr : replacements)
 	{
 		const bool used = std::any_of(pm->maps, pm->maps + pm->n_textures,
 			[&tr](const texture_map &map) { return map.FindOriginalTexture(tr.old_texture) >= 0; });
@@ -5684,47 +5689,78 @@ static void mission_hold_class_replacement_textures(int ship_class)
 	}
 }
 
-// Loads the bitmaps for the replacement textures of a prop that waits for its spawn cue, so that the game doesn't
-// stutter when it spawns.  The mission holds a reference to each one.
-static void mission_hold_prop_replacement_textures(const parsed_prop &p_prop)
+// Loads the bitmaps for the replacement textures of a ship class whose model is loaded.  The mission holds a reference to
+// each one, so that they stay loaded between ships that use them (e.g. the waves of a wing).
+static void mission_hold_class_replacement_textures(int ship_class)
 {
-	const auto &pip = Prop_info[p_prop.prop_info_index];
-	for (const auto *replacements : {&pip.replacement_textures, &p_prop.replacement_textures})
-	{
-		for (const auto &tr : *replacements)
-		{
-			const int texture = model_load_replacement_texture(tr.new_texture);
-			if (texture >= 0)
-			{
-				bm_page_in_texture(texture);
-				Held_class_textures.push_back(texture);
-			}
-		}
-	}
+	const auto &si = Ship_info[ship_class];
+	if (si.replacement_textures.empty() || si.model_num < 0 || !Held_texture_ship_classes.insert(ship_class).second)
+		return;
+
+	mission_hold_replacement_textures(si.replacement_textures, si.model_num);
 }
 
-// Loads the bitmaps for a parse object's own replacement textures, and holds a reference to each one until the mission
-// closes.
-static void mission_load_replacement_textures(p_object &p_obj)
+// Does the same for a prop class, and pages the textures in, so that they aren't read when a prop spawns.
+static void mission_hold_prop_class_replacement_textures(int prop_class)
 {
-	for (auto &tr : p_obj.replacement_textures)
+	const auto &pip = Prop_info[prop_class];
+	if (pip.replacement_textures.empty() || pip.model_num < 0 || !Held_texture_prop_classes.insert(prop_class).second)
+		return;
+
+	const size_t first = Held_class_textures.size();
+	mission_hold_replacement_textures(pip.replacement_textures, pip.model_num);
+	for (size_t i = first; i < Held_class_textures.size(); ++i)
+		bm_page_in_texture(Held_class_textures[i]);
+}
+
+// Loads the replacement textures given to one ship or prop in the mission, and holds a reference to each one until the
+// mission closes.
+static void mission_load_replacement_textures(SCP_vector<texture_replace> &replacements, const char *class_name, const char *object_name)
+{
+	for (auto &tr : replacements)
 	{
 		tr.new_texture_id = model_load_replacement_texture(tr.new_texture);
 
 		if (tr.new_texture_id == -1)
-			model_log_missing_replacement_texture(tr, Ship_info[p_obj.ship_class].name, p_obj.name);
+			model_log_missing_replacement_texture(tr, class_name, object_name);
 	}
 }
 
 // Releases the references taken by mission_load_replacement_textures()
-static void mission_release_replacement_textures(p_object &p_obj)
+static void mission_release_replacement_textures(SCP_vector<texture_replace> &replacements)
 {
-	for (auto &tr : p_obj.replacement_textures)
+	for (auto &tr : replacements)
 	{
 		// the check skips REPLACE_WITH_INVISIBLE
 		if (tr.new_texture_id >= 0)
 			bm_release_ref(tr.new_texture_id);
 		tr.new_texture_id = -1;
+	}
+}
+
+// The cues of ships and props can refer to each other, so both registries are filled before any cue is evaluated.
+static void post_process_create_object_registries()
+{
+	// Goober5000 - add all the parse objects to the ship registry.  This must be done before any other parse object processing.
+	for (auto &p_obj : Parse_objects)
+	{
+		ship_registry_entry entry(p_obj.name);
+		entry.status = ShipStatus::NOT_YET_PRESENT;
+		entry.pobj_num = POBJ_INDEX(&p_obj);
+
+		Ship_registry.push_back(entry);
+		Ship_registry_map[p_obj.name] = static_cast<int>(Ship_registry.size() - 1);
+	}
+
+	for (auto &p_prop : Parse_props)
+	{
+		prop_registry_entry entry(p_prop.name);
+		entry.status = PropStatus::NOT_YET_PRESENT;
+		entry.pprop_num = static_cast<int>(&p_prop - Parse_props.data());
+
+		Prop_registry.push_back(entry);
+		p_prop.registry_index = static_cast<int>(Prop_registry.size() - 1);
+		Prop_registry_map[p_prop.name] = p_prop.registry_index;
 	}
 }
 
@@ -5760,17 +5796,6 @@ void post_process_ships_wings()
 		}
 	}
 
-	// Goober5000 - add all the parse objects to the ship registry.  This must be done before any other parse object processing.
-	for (auto &p_obj : Parse_objects)
-	{
-		ship_registry_entry entry(p_obj.name);
-		entry.status = ShipStatus::NOT_YET_PRESENT;
-		entry.pobj_num = POBJ_INDEX(&p_obj);
-
-		Ship_registry.push_back(entry);
-		Ship_registry_map[p_obj.name] = static_cast<int>(Ship_registry.size() - 1);
-	}
-
 	// Goober5000 - resolve the parse names.  Needs to be done once the ship registry is valid but before the path masks are resolved.
 	post_process_parse_names();
 
@@ -5795,7 +5820,7 @@ void post_process_ships_wings()
 		}
 
 		// also load any replacement textures
-		mission_load_replacement_textures(p_obj);
+		mission_load_replacement_textures(p_obj.replacement_textures, Ship_info[p_obj.ship_class].name, p_obj.name);
 
 		// account for FRED
 		if (Fred_running)
@@ -7134,7 +7159,7 @@ bool post_process_mission(mission *pm)
 	ship_weapon *swp;
 	ship_obj *so;
 
-	post_process_mission_props();
+	post_process_create_object_registries();
 
 	// Goober5000 - this must be done even before post_process_ships_wings because it is a prerequisite
 	ship_clear_ship_type_counts();
@@ -7197,6 +7222,12 @@ bool post_process_mission(mission *pm)
 
 	// deal with setting up arrival location for all ships.  Must do this now after all ships are created
 	mission_parse_set_arrival_locations();
+
+	// a spawn cue can depend on the player or on where a ship is, so this comes after both are set up
+	post_process_mission_props();
+	// mission_parse_set_arrival_locations merged only what existed by then.  The editors merge after parsing.
+	if (!Fred_running)
+		obj_merge_created_list();
 
 	// clear out information about arriving support ships
 	Arriving_support_ship = nullptr;
@@ -7597,19 +7628,22 @@ void support_ship_info::reset()
 	}
 }
 
-// Releases the references to the replacement textures of every parse object, class and waiting prop (see
-// mission_hold_class_replacement_textures()); ships created from those objects hold their own.
+// Releases the references to the replacement textures of every parse object, parsed prop and class (see
+// mission_hold_class_replacement_textures()); ships and props created from those hold their own.
 static void mission_release_replacement_textures()
 {
 	for (auto &p_obj : Parse_objects)
-		mission_release_replacement_textures(p_obj);
+		mission_release_replacement_textures(p_obj.replacement_textures);
+	for (auto &p_prop : Parse_props)
+		mission_release_replacement_textures(p_prop.replacement_textures);
 
-	mission_release_replacement_textures(Support_ship_pobj);
+	mission_release_replacement_textures(Support_ship_pobj.replacement_textures);
 
 	for (int texture : Held_class_textures)
 		bm_release_ref(texture);
 	Held_class_textures.clear();
-	Held_texture_classes.clear();
+	Held_texture_ship_classes.clear();
+	Held_texture_prop_classes.clear();
 
 	model_clear_missing_replacement_textures();
 }
@@ -7661,7 +7695,7 @@ void mission_init(mission *pm)
 
 	jumpnode_level_close();
 	waypoint_level_close();
-	props_level_close();
+	props_level_init();
 
 	red_alert_invalidate_timestamp();
 	event_music_reset_choices();
@@ -9512,7 +9546,7 @@ void mission_bring_in_support_ship( object *requester_objp )
 	// comments
 
 	// a guard: the assignment would drop any texture references this still held, though nothing adds any today
-	mission_release_replacement_textures(Support_ship_pobj);
+	mission_release_replacement_textures(Support_ship_pobj.replacement_textures);
 
 	Support_ship_pobj = p_object();		// get a fresh p_object with default fields
 	Arriving_support_ship = &Support_ship_pobj;

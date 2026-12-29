@@ -98,10 +98,6 @@ const prop_registry_entry* prop_registry_get(const char* name)
 
 PropStatus parsed_prop_status(const parsed_prop& p_prop)
 {
-	// a client can get a prop packet after its level has closed, when the registry is empty but Parse_props is not
-	if (!SCP_vector_inbounds(Prop_registry, p_prop.registry_index))
-		return PropStatus::EXITED;
-
 	const auto& entry = Prop_registry[p_prop.registry_index];
 	if (entry.pprop_num != static_cast<int>(&p_prop - Parse_props.data()))
 		return PropStatus::EXITED;
@@ -1032,6 +1028,7 @@ void props_page_in()
 {
 	for (const auto& propp : Props) {
 		if (propp.has_value()) {
+			model_page_in_textures(Prop_info[propp->prop_info_index].model_num);
 			modelinstance_page_in_replacement_textures(model_get_instance(propp->model_instance_num));
 		}
 	}
@@ -1039,11 +1036,15 @@ void props_page_in()
 
 void props_level_close()
 {
+	// the debriefing's sexps can still name these props, so the registry is kept until the next level starts, as for ships
+	for (int i = 0; i < static_cast<int>(Props.size()); i++) {
+		if (Props[i].has_value()) {
+			prop_cleanup(i);
+		}
+	}
+
 	// Clear all props and empty prop slots.  Note that this can happen either before or after objects are cleaned up.
 	Props.clear();
-
-	Prop_registry.clear();
-	Prop_registry_map.clear();
 }
 
 // handles prop-ship/debris/asteroid/weapon collisions
