@@ -78,6 +78,8 @@ TEST_F(PropRegistryTest, level_close_keeps_entries_as_exited)
 
 	props_level_close();
 
+	EXPECT_TRUE(Props.empty());
+	EXPECT_EQ(prop_registry_get_index("Crate"), 0);
 	ASSERT_EQ(Prop_registry.size(), 2u);
 	EXPECT_EQ(Prop_registry[0].status, PropStatus::EXITED);
 	EXPECT_FALSE(Prop_registry[0].has_objp());
