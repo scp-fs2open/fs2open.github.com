@@ -42,27 +42,15 @@ void main()
 	float decay = 1.0;
 	vec4 sum = vec4(0.0);
 	vec4 mask = texture(cockpit, fragTexCoord.st);
-#if defined(REVERSED_Z) && defined(VULKAN)
-	// with no cockpit drawn, Vulkan binds a white placeholder here, which reads as the near plane
-	bool cockpit_covers = mask.r > 0.0 && mask.r < 1.0;
-#elif defined(REVERSED_Z)
-	bool cockpit_covers = mask.r > 0.0;
-#else
-	bool cockpit_covers = mask.r < 1.0;
-#endif
-	if (cockpit_covers) {
+	// with no cockpit drawn, Vulkan binds a white placeholder here
+	if (mask.r > 0.0 && mask.r < 1.0) {
 		fragOut0 = vec4(cp_intensity);
 		return;
 	}
-#ifdef REVERSED_Z
-	const float sky_depth = 0.0;
-#else
-	const float sky_depth = 1.0;
-#endif
 	for(int i=0; i < SAMPLE_NUM ; i++) {
 		pos.st -= step;
 		vec4 tex_sample = texture(scene, pos);
-		if (tex_sample.r == sky_depth)
+		if (tex_sample.r == 0.0)
 			sum += decay * weight;
 		decay *= falloff;
 	}

@@ -60,6 +60,7 @@
 #define glDebugMessageCallbackARB       glDebugMessageCallback // ES 3.2
 #define glDebugMessageControlARB        glDebugMessageControl // ES 3.2
 #define glGetDebugMessageLogARB         glGetDebugMessageLog // ES 3.2
+#define glClearDepth                    glClearDepthf // ES 2.0
 #define glDepthRange                    glDepthRangef // ES 3.0
 
 /* 

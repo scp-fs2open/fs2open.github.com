@@ -101,15 +101,7 @@ void main()
 	vec2 fragcoordAngle = (fragTexCoord.xy - 0.5) * fov;
 	fragcoordAngle.x *= aspect;
 	float rawDepth = texture(depth_tex, fragTexCoord.xy).x;
-#if defined(REVERSED_Z)
 	float fragDepth = (zNear * zFar / (zNear + rawDepth * (zFar - zNear))) * sqrt(1.0 + tan(fragcoordAngle.x) * tan(fragcoordAngle.x) + tan(fragcoordAngle.y) * tan(fragcoordAngle.y));
-#elif defined(VULKAN)
-	// Vulkan depth range is [0,1]
-	float fragDepth = (zNear * zFar / (zFar - rawDepth * (zFar - zNear))) * sqrt(1.0 + tan(fragcoordAngle.x) * tan(fragcoordAngle.x) + tan(fragcoordAngle.y) * tan(fragcoordAngle.y));
-#else
-	// OpenGL depth range is [-1,1]
-	float fragDepth = (2.0 * zNear * zFar / (zFar + zNear - (2.0 * rawDepth - 1.0) * (zFar - zNear))) * sqrt(1.0 + tan(fragcoordAngle.x) * tan(fragcoordAngle.x) + tan(fragcoordAngle.y) * tan(fragcoordAngle.y));
-#endif
 
 	//The t at which the ray enters the nebula cube
 	float maxtMin = max(0.0, max(tMin.x, max(tMin.y, tMin.z)));

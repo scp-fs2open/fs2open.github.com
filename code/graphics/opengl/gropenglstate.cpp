@@ -207,8 +207,8 @@ void opengl_state::init()
 	blendfunc_alpha_Value = blendfunc_Value;
 	buffer_blendfunc_Value.fill(blendfunc_Value);
 
-	glDepthFunc(GL_LESS);
-	depthfunc_Value = GL_LESS;
+	glDepthFunc(GL_GREATER);
+	depthfunc_Value = GL_GREATER;
 
 	glGetFloatv(GL_LINE_WIDTH, &line_width_Value);
 
@@ -573,7 +573,7 @@ void opengl_state::SetZbufferType(gr_zbuffer_type zt)
 			break;
 
 		case ZBUFFER_TYPE_READ:
-			GL_state.DepthFunc(Gr_reversed_depth_active ? GL_GREATER : GL_LESS);
+			GL_state.DepthFunc(GL_GREATER);
 			GL_state.DepthMask(GL_FALSE);
 			break;
 
@@ -583,7 +583,7 @@ void opengl_state::SetZbufferType(gr_zbuffer_type zt)
 			break;
 
 		case ZBUFFER_TYPE_FULL:
-			GL_state.DepthFunc(Gr_reversed_depth_active ? GL_GREATER : GL_LESS);
+			GL_state.DepthFunc(GL_GREATER);
 			GL_state.DepthMask(GL_TRUE);
 			break;
 

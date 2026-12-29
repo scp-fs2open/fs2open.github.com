@@ -2718,7 +2718,7 @@ bool VulkanTextureManager::createFallbackShadowTexture()
 		return false;
 	}
 
-	// Clear to 1, which the LessOrEqual sampler below always reads as "nothing occluding", reversed depth or not.
+	// Clear to the far plane so a shader that does sample this reads "nothing occluding".
 	// The clear also gets the image out of eUndefined, which the descriptor's declared
 	// eShaderReadOnlyOptimal layout requires.
 	transitionImageLayout(m_fallbackShadowTexture, SHADOW_DEPTH_FORMAT,
@@ -2734,7 +2734,7 @@ bool VulkanTextureManager::createFallbackShadowTexture()
 
 		vk::CommandBuffer cmd = beginSingleTimeCommands();
 		cmd.clearDepthStencilImage(m_fallbackShadowTexture, vk::ImageLayout::eTransferDstOptimal,
-		                           vk::ClearDepthStencilValue(1.0f, 0), range);
+		                           vk::ClearDepthStencilValue(GR_FAR_DEPTH, 0), range);
 		endSingleTimeCommands(cmd);
 	}
 
@@ -2751,7 +2751,7 @@ bool VulkanTextureManager::createFallbackShadowTexture()
 	samplerInfo.addressModeV = vk::SamplerAddressMode::eClampToEdge;
 	samplerInfo.addressModeW = vk::SamplerAddressMode::eClampToEdge;
 	samplerInfo.compareEnable = VK_TRUE;
-	samplerInfo.compareOp = vk::CompareOp::eLessOrEqual;
+	samplerInfo.compareOp = vk::CompareOp::eGreaterOrEqual;
 	samplerInfo.borderColor = vk::BorderColor::eFloatOpaqueWhite;
 
 	try {

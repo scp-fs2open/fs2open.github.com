@@ -72,6 +72,12 @@ void opengl_delete_render_framebuffer(GLuint& fbo);
  * opengl_setup_scene_textures() runs and after opengl_scene_texture_shutdown() runs.
  */
 size_t opengl_get_scene_render_target_bytes();
+
+// The depth and stencil format of the scene and render targets: floating-point where that keeps distant surfaces apart,
+// see GR_FAR_DEPTH
+GLenum opengl_depth_stencil_format();
+GLenum opengl_depth_stencil_type();
+size_t opengl_depth_stencil_bytes();
 void gr_opengl_scene_texture_begin();
 void gr_opengl_scene_texture_end();
 void gr_opengl_copy_effect_texture();

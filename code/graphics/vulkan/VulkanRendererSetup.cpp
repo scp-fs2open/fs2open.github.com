@@ -224,11 +224,7 @@ bool VulkanRenderer::initialize()
 	// Load the RenderDoc API if available before doing anything with OpenGL
 	renderdoc::loadApi();
 
-	// Vulkan's depth range is already [0, 1], so reversed depth needs nothing from the device
-	Gr_reversed_depth_active = Gr_enable_reversed_depth;
-	if (Gr_reversed_depth_active) {
-		mprintf(("  Using reversed depth\n"));
-	}
+	Gr_clip_depth_zero_to_one = true;
 
 	// Capture the render resolution BEFORE the window exists. Creating it can
 	// queue an SDL resize event, and osapi's handler answers those with an

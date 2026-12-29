@@ -154,8 +154,8 @@ SCP_string shader_preprocess_defines(const SCP_string& filename, const SCP_strin
 
 	//In any shader, define GLOBAL_FAR_Z
 	output << "#define GLOBAL_FAR_Z " << std::fixed << std::setprecision(2) << Max_draw_distance << std::defaultfloat << '\n';
-	if (Gr_reversed_depth_active) {
-		output << "#define REVERSED_Z\n";
+	if (Gr_clip_depth_zero_to_one) {
+		output << "#define CLIP_DEPTH_ZERO_TO_ONE\n";
 	}
 
 	const char* PREDEFINE_STRING = "#predefine";

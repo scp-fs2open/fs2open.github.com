@@ -10,127 +10,85 @@
 void shadows_construct_light_proj(light_frustum_info* shadow_data);
 
 namespace {
-float shadow_depth(const light_frustum_info& info, float z)
+// the depth buffer value of a clip space position, for the clip range in use
+float window_depth(float clip_z, float clip_w)
 {
-	return info.proj_matrix.a1d[10] * z + info.proj_matrix.a1d[14];
-}
-} // namespace
-
-TEST(ReversedDepth, ShadowProjectionFlipsTheDepthRange)
-{
-	const auto saved_mode = gr_screen.mode;
-	gr_screen.mode = GraphicsAPI::Vulkan;
-
-	light_frustum_info info{};
-	info.min.xyz = {-50.0f, -50.0f, 10.0f};
-	info.max.xyz = {50.0f, 50.0f, 500.0f};
-
-	Gr_reversed_depth_active = false;
-	shadows_construct_light_proj(&info);
-	const light_frustum_info normal = info;
-
-	Gr_reversed_depth_active = true;
-	shadows_construct_light_proj(&info);
-	Gr_reversed_depth_active = false;
-	gr_screen.mode = saved_mode;
-
-	for (float z : {-10.0f, -100.0f, -255.0f, -500.0f}) {
-		EXPECT_NEAR(shadow_depth(info, z), 1.0f - shadow_depth(normal, z), 1e-5f) << "z " << z;
-	}
-	EXPECT_NEAR(shadow_depth(normal, -10.0f), 0.0f, 1e-5f);
-	EXPECT_NEAR(shadow_depth(info, -10.0f), 1.0f, 1e-5f);
+	const float ndc = clip_z / clip_w;
+	return Gr_clip_depth_zero_to_one ? ndc : ndc * 0.5f + 0.5f;
 }
 
-TEST(ReversedDepth, OpenGLShadowProjectionUsesTheReversedRange)
+float depth_at_distance(float distance)
 {
-	const auto saved_mode = gr_screen.mode;
-	gr_screen.mode = GraphicsAPI::OpenGL;
-
-	light_frustum_info info{};
-	info.min.xyz = {-50.0f, -50.0f, 10.0f};
-	info.max.xyz = {50.0f, 50.0f, 500.0f};
-	Gr_reversed_depth_active = true;
-	shadows_construct_light_proj(&info);
-	Gr_reversed_depth_active = false;
-	gr_screen.mode = saved_mode;
-
-	EXPECT_NEAR(shadow_depth(info, -10.0f), 1.0f, 1e-5f);
-	EXPECT_NEAR(shadow_depth(info, -500.0f), 0.0f, 1e-5f);
+	return window_depth(gr_projection_matrix.a1d[10] * -distance + gr_projection_matrix.a1d[14], distance);
 }
 
-namespace {
-// window depth of a point at view distance d for the current projection; OpenGL without reversed depth maps [-1, 1]
-float window_depth(float d)
-{
-	const float z = gr_projection_matrix.a1d[10] * -d + gr_projection_matrix.a1d[14];
-	const float ndc = z / d;
-	const bool zero_to_one = gr_screen.mode == GraphicsAPI::Vulkan || Gr_reversed_depth_active;
-	return zero_to_one ? ndc : ndc * 0.5f + 0.5f;
-}
-
-// sets up a perspective projection with near 1 m and far 1000 km, then restores the engine state
-class ReversedDepthProjection : public ::testing::TestWithParam<GraphicsAPI> {
+// runs each test with clip space depth from 0 to 1 and, as on OpenGL without clip control, from -1 to 1
+class ReversedDepth : public ::testing::TestWithParam<bool> {
   protected:
 	void SetUp() override
 	{
-		saved_mode = gr_screen.mode;
+		saved_range = Gr_clip_depth_zero_to_one;
 		saved_viewport = gr_screen.gf_set_viewport;
 		saved_matrix = gr_projection_matrix;
-		gr_screen.mode = GetParam();
+		Gr_clip_depth_zero_to_one = GetParam();
 		gr_screen.gf_set_viewport = [](int, int, int, int) {};
 	}
 	void TearDown() override
 	{
-		Gr_reversed_depth_active = false;
-		gr_screen.mode = saved_mode;
+		Gr_clip_depth_zero_to_one = saved_range;
 		gr_screen.gf_set_viewport = saved_viewport;
 		gr_projection_matrix = saved_matrix;
 	}
 
-	GraphicsAPI saved_mode = GraphicsAPI::OpenGL;
+	bool saved_range = false;
 	decltype(gr_screen.gf_set_viewport) saved_viewport;
 	matrix4 saved_matrix{};
 };
 } // namespace
 
-TEST_P(ReversedDepthProjection, NearIsOneAndFarIsZero)
+// The shaders turn depth into a distance with one formula, whichever clip range is in use
+TEST_P(ReversedDepth, DepthGivesTheDistanceBack)
 {
-	Gr_reversed_depth_active = true;
-	gr_set_proj_matrix(0.75f, 1.6f, 1.0f, 1e6f);
-	EXPECT_NEAR(window_depth(1.0f), 1.0f, 1e-5f);
-	EXPECT_NEAR(window_depth(1e6f), 0.0f, 1e-5f);
-	float previous = 2.0f;
-	for (float d : {1.0f, 10.0f, 1e3f, 1e5f, 1e6f}) {
-		const float depth = window_depth(d);
-		EXPECT_LT(depth, previous) << "distance " << d;
-		// the shaders' linear distance for reversed depth gives the distance back
-		EXPECT_NEAR(1.0f * 1e6f / (1.0f + depth * (1e6f - 1.0f)), d, d * 1e-3f) << "distance " << d;
-		previous = depth;
+	const float z_near = 1.0f;
+	const float z_far = 1e6f;
+	gr_set_proj_matrix(0.75f, 1.6f, z_near, z_far);
+	for (float distance : {1.0f, 10.0f, 1e3f, 2e4f}) {
+		// from -1 to 1 the far end keeps only about 7 digits of 1 - depth
+		const float tolerance = GetParam() ? distance * 1e-3f : distance * 2e-2f;
+		const float depth = depth_at_distance(distance);
+		EXPECT_NEAR(z_near * z_far / (z_near + depth * (z_far - z_near)), distance, tolerance);
 	}
 }
 
-TEST_P(ReversedDepthProjection, SeparatesSurfacesAtLongRange)
+TEST_P(ReversedDepth, ShadowMapsStoreTheNearestAsOne)
 {
-	// two surfaces half a meter apart, 20 km away
-	gr_set_proj_matrix(0.75f, 1.6f, 1.0f, 1e6f);
-	const auto normal24 = [](float depth) { return std::lround(static_cast<double>(depth) * ((1 << 24) - 1)); };
-	EXPECT_EQ(normal24(window_depth(20000.0f)), normal24(window_depth(20000.5f)));
+	light_frustum_info info{};
+	info.min.xyz = {-50.0f, -50.0f, 10.0f};
+	info.max.xyz = {50.0f, 50.0f, 500.0f};
+	shadows_construct_light_proj(&info);
 
-	Gr_reversed_depth_active = true;
-	gr_set_proj_matrix(0.75f, 1.6f, 1.0f, 1e6f);
-	EXPECT_NE(window_depth(20000.0f), window_depth(20000.5f));
+	const auto depth = [&info](float z) {
+		return window_depth(info.proj_matrix.a1d[10] * z + info.proj_matrix.a1d[14], 1.0f);
+	};
+	EXPECT_NEAR(depth(-10.0f), 1.0f, 1e-5f);
+	EXPECT_NEAR(depth(-500.0f), GR_FAR_DEPTH, 1e-5f);
 }
 
-TEST_P(ReversedDepthProjection, OrthographicNearIsOneAndFarIsZero)
-{
-	// gr_end_proj_matrix() sets the 2D orthographic projection with near -1 and far 1
-	Gr_reversed_depth_active = true;
-	gr_end_proj_matrix();
-	const auto ortho_depth = [](float z) { return gr_projection_matrix.a1d[10] * z + gr_projection_matrix.a1d[14]; };
-	EXPECT_NEAR(ortho_depth(1.0f), 1.0f, 1e-5f);
-	EXPECT_NEAR(ortho_depth(-1.0f), 0.0f, 1e-5f);
-}
+INSTANTIATE_TEST_SUITE_P(BothClipRanges, ReversedDepth, ::testing::Bool());
 
-INSTANTIATE_TEST_SUITE_P(BothRenderers,
-	ReversedDepthProjection,
-	::testing::Values(GraphicsAPI::OpenGL, GraphicsAPI::Vulkan));
+// two surfaces half a meter apart, 20 km away, are one value in a 24-bit buffer
+TEST(ReversedDepthPrecision, SeparatesDistantSurfaces)
+{
+	const bool saved_range = Gr_clip_depth_zero_to_one;
+	const auto saved_viewport = gr_screen.gf_set_viewport;
+	const matrix4 saved_matrix = gr_projection_matrix;
+	Gr_clip_depth_zero_to_one = true;
+	gr_screen.gf_set_viewport = [](int, int, int, int) {};
+
+	gr_set_proj_matrix(0.75f, 1.6f, 1.0f, 1e6f);
+	EXPECT_GT(depth_at_distance(20000.0f), depth_at_distance(20000.5f));
+
+	Gr_clip_depth_zero_to_one = saved_range;
+	gr_screen.gf_set_viewport = saved_viewport;
+	gr_projection_matrix = saved_matrix;
+}

@@ -258,12 +258,12 @@ static void opengl_setup_present_render_targets()
 
 	glTexImage2D(GL_TEXTURE_2D,
 		0,
-		Gr_reversed_depth_active ? GL_DEPTH32F_STENCIL8 : GL_DEPTH24_STENCIL8,
+		opengl_depth_stencil_format(),
 		back_w,
 		back_h,
 		0,
 		GL_DEPTH_STENCIL,
-		Gr_reversed_depth_active ? GL_FLOAT_32_UNSIGNED_INT_24_8_REV : GL_UNSIGNED_INT_24_8,
+		opengl_depth_stencil_type(),
 		nullptr);
 	opengl_set_object_label(GL_TEXTURE, Back_depth_texture, "Backbuffer depth texture");
 
@@ -549,12 +549,12 @@ static void opengl_setup_scene_render_targets(int width, int height)
 
 	glTexImage2D(GL_TEXTURE_2D,
 		0,
-		Gr_reversed_depth_active ? GL_DEPTH32F_STENCIL8 : GL_DEPTH24_STENCIL8,
+		opengl_depth_stencil_format(),
 		Scene_texture_width,
 		Scene_texture_height,
 		0,
-		Gr_reversed_depth_active ? GL_DEPTH_STENCIL : GL_DEPTH_COMPONENT,
-		Gr_reversed_depth_active ? GL_FLOAT_32_UNSIGNED_INT_24_8_REV : GL_FLOAT,
+		GL_DEPTH_STENCIL,
+		opengl_depth_stencil_type(),
 		nullptr);
 	opengl_set_object_label(GL_TEXTURE, Cockpit_depth_texture, "Cockpit depth texture");
 
@@ -578,12 +578,12 @@ static void opengl_setup_scene_render_targets(int width, int height)
 
 	glTexImage2D(GL_TEXTURE_2D,
 		0,
-		Gr_reversed_depth_active ? GL_DEPTH32F_STENCIL8 : GL_DEPTH24_STENCIL8,
+		opengl_depth_stencil_format(),
 		Scene_texture_width,
 		Scene_texture_height,
 		0,
-		Gr_reversed_depth_active ? GL_DEPTH_STENCIL : GL_DEPTH_COMPONENT,
-		Gr_reversed_depth_active ? GL_FLOAT_32_UNSIGNED_INT_24_8_REV : GL_FLOAT,
+		GL_DEPTH_STENCIL,
+		opengl_depth_stencil_type(),
 		nullptr);
 	opengl_set_object_label(GL_TEXTURE, Scene_depth_texture, "Scene depth texture");
 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, Scene_depth_texture, 0);
@@ -743,7 +743,7 @@ static void opengl_setup_scene_render_targets(int width, int height)
 
 		glTexImage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE,
 			Cmdline_msaa_enabled,
-			Gr_reversed_depth_active ? GL_DEPTH32F_STENCIL8 : GL_DEPTH24_STENCIL8,
+			opengl_depth_stencil_format(),
 			Scene_texture_width,
 			Scene_texture_height,
 			GL_TRUE);
@@ -971,15 +971,30 @@ void gr_opengl_resize_render_targets()
 	}
 }
 
+GLenum opengl_depth_stencil_format()
+{
+	return Gr_clip_depth_zero_to_one ? GL_DEPTH32F_STENCIL8 : GL_DEPTH24_STENCIL8;
+}
+
+GLenum opengl_depth_stencil_type()
+{
+	return Gr_clip_depth_zero_to_one ? GL_FLOAT_32_UNSIGNED_INT_24_8_REV : GL_UNSIGNED_INT_24_8;
+}
+
+size_t opengl_depth_stencil_bytes()
+{
+	return Gr_clip_depth_zero_to_one ? 8 : 4;
+}
+
 size_t opengl_get_scene_render_target_bytes()
 {
 	// The bytes for each pixel come from the internal formats that opengl_setup_scene_textures()
 	// gives to these textures: GL_RGBA16F holds 8 bytes, GL_RGBA8 and GL_DEPTH24_STENCIL8 hold 4, and
-	// GL_DEPTH32F_STENCIL8 (reversed depth) holds 8.
+	// GL_DEPTH32F_STENCIL8 holds 8.
 	// Keep the values below equal to the formats at the creation sites in that function.
 	constexpr size_t RGBA16F_BYTES = 8;
 	constexpr size_t RGBA8_BYTES = 4;
-	const size_t DEPTH_STENCIL_BYTES = Gr_reversed_depth_active ? 8 : 4;
+	const size_t DEPTH_STENCIL_BYTES = opengl_depth_stencil_bytes();
 
 	size_t bytes = 0;
 
