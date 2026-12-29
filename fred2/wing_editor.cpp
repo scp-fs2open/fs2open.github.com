@@ -727,7 +727,8 @@ void wing_editor::update_data_safe()
 	MODIFY(Wings[cur_wing].arrival_distance, m_arrival_dist);
 	if (m_arrival_target >= 0) {
 		i = (int)((CComboBox *) GetDlgItem(IDC_ARRIVAL_TARGET))->GetItemData(m_arrival_target);
-		MODIFY(Wings[cur_wing].arrival_anchor, target_to_anchor(i));
+		if (set_anchor_target(Wings[cur_wing].arrival_anchor, Wings[cur_wing].arrival_path_mask, i))
+			set_modified();
 
 		// when arriving near or in front of a ship, be sure that we are far enough away from it!!!
 		if (((m_arrival_location != static_cast<int>(ArrivalLocation::AT_LOCATION)) && (m_arrival_location != static_cast<int>(ArrivalLocation::FROM_DOCK_BAY))) && (i >= 0) && !(i & ANCHOR_SPECIAL_ARRIVAL)) {
@@ -752,7 +753,8 @@ void wing_editor::update_data_safe()
 	}
 	if (m_departure_target >= 0) {
 		i = (int)((CComboBox *) GetDlgItem(IDC_DEPARTURE_TARGET))->GetItemData(m_departure_target);
-		MODIFY(Wings[cur_wing].departure_anchor,  target_to_anchor(i));
+		if (set_anchor_target(Wings[cur_wing].departure_anchor, Wings[cur_wing].departure_path_mask, i))
+			set_modified();
 	}
 
 	MODIFY(Wings[cur_wing].departure_delay, m_departure_delay);
@@ -1280,7 +1282,6 @@ void wing_editor::OnRestrictArrival()
 {
 	int arrive_from_ship;
 	CComboBox *box;
-	restrict_paths dlg;
 
 	// grab stuff from GUI
 	UpdateData(TRUE);
@@ -1292,7 +1293,7 @@ void wing_editor::OnRestrictArrival()
 	}
 
 	box = (CComboBox *) GetDlgItem(IDC_ARRIVAL_TARGET);
-	if (box->GetCount() == 0)
+	if (box->GetCount() == 0 || m_arrival_target < 0)
 		return;
 
 	arrive_from_ship = (int)box->GetItemData(m_arrival_target);
@@ -1303,11 +1304,7 @@ void wing_editor::OnRestrictArrival()
 		return;
 	}
 
-	dlg.m_arrival = true;
-	dlg.m_ship_class = Ships[arrive_from_ship].ship_info_index;
-	dlg.m_path_mask = &Wings[cur_wing].arrival_path_mask;
-
-	dlg.DoModal();
+	edit_restricted_paths(Wings[cur_wing].arrival_anchor, Wings[cur_wing].arrival_path_mask, arrive_from_ship, true);
 }
 
 // Goober5000
@@ -1315,7 +1312,6 @@ void wing_editor::OnRestrictDeparture()
 {
 	int depart_to_ship;
 	CComboBox *box;
-	restrict_paths dlg;
 
 	// grab stuff from GUI
 	UpdateData(TRUE);
@@ -1327,7 +1323,7 @@ void wing_editor::OnRestrictDeparture()
 	}
 
 	box = (CComboBox *) GetDlgItem(IDC_DEPARTURE_TARGET);
-	if (box->GetCount() == 0)
+	if (box->GetCount() == 0 || m_departure_target < 0)
 		return;
 
 	depart_to_ship = (int)box->GetItemData(m_departure_target);
@@ -1338,11 +1334,7 @@ void wing_editor::OnRestrictDeparture()
 		return;
 	}
 
-	dlg.m_arrival = false;
-	dlg.m_ship_class = Ships[depart_to_ship].ship_info_index;
-	dlg.m_path_mask = &Wings[cur_wing].departure_path_mask;
-
-	dlg.DoModal();
+	edit_restricted_paths(Wings[cur_wing].departure_anchor, Wings[cur_wing].departure_path_mask, depart_to_ship, false);
 }
 
 int wing_editor::calc_max_wave_treshold()
@@ -1391,6 +1383,8 @@ void wing_editor::OnWingFormationAlign()
 	// roll back temporary formation
 	wingp->formation = old_formation;
 	wingp->formation_scale = old_formation_scale;
+
+	set_modified();
 }
 
 void wing_editor::OnChangeWingName()

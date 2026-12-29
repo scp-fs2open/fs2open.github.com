@@ -81,6 +81,17 @@ int SexpTreeActions::count_variable_in_open_trees(const char* variable_name)
 	return count;
 }
 
+bool SexpTreeActions::is_variable_used(const char* variable_name)
+{
+	// an edit that took the variable out can still be cancelled, so the saved sexp counts as well
+	for (int i = 0; i < Num_sexp_nodes; i++) {
+		if ((Sexp_nodes[i].type & SEXP_FLAG_VARIABLE) && !strcmp(Sexp_nodes[i].text, variable_name)) {
+			return true;
+		}
+	}
+	return count_variable_in_open_trees(variable_name) > 0;
+}
+
 void SexpTreeActions::set_node_flags(int node_index, int flags)
 {
 	_model.tree_nodes[node_index].flags = flags;

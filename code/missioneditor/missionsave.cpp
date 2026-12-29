@@ -41,6 +41,7 @@
 #include "object/objectshield.h"
 #include "osapi/osapi.h"
 #include "parse/sexp.h"
+#include "parse/sexp/LuaAISEXP.h"
 #include "parse/sexp_container.h"
 #include "prop/prop.h"
 #include "sound/ds.h"
@@ -48,6 +49,7 @@
 #include "starfield/nebula.h"
 #include "starfield/starfield.h"
 #include "starfield/starfield_flags.h"
+#include "utils/finally.h"
 #include "weapon/weapon.h"
 
 #include <freespace.h>
@@ -111,7 +113,7 @@ bool Fred_mission_save::bypass_comment(const char* comment, const char* end)
 	char* ch = strstr(raw_ptr, comment);
 	if (ch != nullptr) {
 		if (end != nullptr) {
-			char* ep = strstr(raw_ptr, end);
+			char* ep = stristr(raw_ptr, end);
 			if (ep != nullptr && ep < ch)
 				return false;
 		}
@@ -644,6 +646,22 @@ void Fred_mission_save::save_ai_goals(ai_goal* goalp, int ship)
 				fout( "( ai-destroy-turret-type-on-ship \"%s\" \"%s\" %d ) ", Weapon_info[goalp[i].int_data].name, goalp[i].target_name, goalp[i].priority );
 			}
 
+		} else if (goalp[i].ai_mode == AI_GOAL_LUA) {
+			const ai_mode_lua* lua_mode = ai_lua_find_mode(goalp[i].ai_submode);
+			Assertion(lua_mode != nullptr, "Lua goal %d has no definition!", goalp[i].ai_submode);
+
+			const size_t priority_index = lua_mode->needsTarget ? 1 : 0;
+			fout("( %s ", lua_mode->sexp.getName().c_str());
+			for (size_t arg = 0; arg < goalp[i].lua_editor_args.size(); ++arg) {
+				const SCP_string& text = goalp[i].lua_editor_args[arg];
+				// a priority given as a variable or a formula stays one
+				if (arg == priority_index && isdigit(text[0]))
+					fout("%d ", goalp[i].priority);
+				else
+					fout("%s ", text.c_str());
+			}
+			fout(") ");
+
 		} else {
 			valid = 1;
 			if (!goalp[i].target_name) {
@@ -1084,12 +1102,15 @@ int Fred_mission_save::save_bitmaps()
 			// apparent diameter, only written when this mission actually sets one; see
 			// check_for_26_3_data()
 			fso_comment_push(";;FSO 26.3.0;;");
-			FRED_ENSURE_PROPERTY_VERSION_WITH_DEFAULT_F("+AngularSize:",
-				1,
-				";;FSO 26.3.0;;",
-				SUN_ANGULAR_SIZE_UNSPECIFIED,
-				" %f",
-				sle->angular_size);
+			if (!fl_equal(sle->angular_size, SUN_ANGULAR_SIZE_UNSPECIFIED)) {
+				if (optional_string_fred("+AngularSize:", "$Sun:"))
+					parse_comments();
+				else
+					fout_version("\n+AngularSize:");
+				fout(" %f", sle->angular_size);
+			} else {
+				bypass_comment(";;FSO 26.3.0;; +AngularSize:", "$Sun:");
+			}
 			fso_comment_pop();
 		}
 
@@ -1572,6 +1593,32 @@ int Fred_mission_save::save_common_object_data(object* objp, ship* shipp)
 		fout(")");
 	}
 
+	// the game reads primary ammo only for ballistic banks, so only those can call for this line
+	z = 0;
+	j = wp->num_primary_banks;
+	while (j-- && (j >= 0)) {
+		if ((wp->primary_bank_weapons[j] >= 0) &&
+			Weapon_info[wp->primary_bank_weapons[j]].wi_flags[Weapon::Info_Flags::Ballistic] &&
+			(wp->primary_bank_ammo[j] != 100)) {
+			z = 1;
+		}
+	}
+
+	if (z) {
+		fso_comment_push(";;FSO 3.6.0;;");
+		if (optional_string_fred("+Pbank Ammo:", "$Name:", "+Subsystem:"))
+			parse_comments();
+		else
+			fout_version("\n+Pbank Ammo:");
+
+		fout(" ( ");
+		for (j = 0; j < wp->num_primary_banks; j++)
+			fout("%d ", wp->primary_bank_ammo[j]);
+
+		fout(")");
+		fso_comment_pop();
+	}
+
 	z = 0;
 	j = wp->num_secondary_banks;
 	while (j-- && (j >= 0))
@@ -1621,7 +1668,8 @@ int Fred_mission_save::save_common_object_data(object* objp, ship* shipp)
 	while (ptr != END_OF_LIST(&shipp->subsys_list) && ptr) {
 		// Crashing here!
 		if ((ptr->current_hits) || (ptr->system_info && ptr->system_info->type == SUBSYSTEM_TURRET) ||
-			(ptr->subsys_cargo_name > 0)) {
+			(ptr->subsys_cargo_name > 0) ||
+			((save_config.save_format != MissionFormat::RETAIL) && (ptr->subsys_cargo_title[0] != '\0'))) {
 			if (optional_string_fred("+Subsystem:", "$Name:"))
 				parse_comments();
 			else
@@ -2470,7 +2518,6 @@ static bool replace_mission_file(const char* savepath, const char* mission_path,
 	const char* aside = old_path.c_str();
 
 #ifdef _WIN32
-	cf_attrib(mission_path, 0, FILE_ATTRIBUTE_READONLY, CF_TYPE_MISSIONS);
 	cf_attrib(aside, 0, FILE_ATTRIBUTE_READONLY, CF_TYPE_MISSIONS);
 #endif
 	cf_delete(aside, CF_TYPE_MISSIONS);
@@ -2487,8 +2534,17 @@ static bool replace_mission_file(const char* savepath, const char* mission_path,
 	return true;
 }
 
+bool Fred_mission_save::is_read_only(const char* pathname)
+{
+	return cf_access(pathname, CF_TYPE_MISSIONS, 0) == 0 && cf_access(pathname, CF_TYPE_MISSIONS, 2) != 0;
+}
+
 int Fred_mission_save::save_mission_file(const char* pathname)
 {
+	if (is_read_only(pathname)) {
+		return -1;
+	}
+
 	char savepath[MAX_PATH_LEN];
 
 	strcpy_s(savepath, "");
@@ -2534,6 +2590,10 @@ int Fred_mission_save::save_autosave_file(const char* pathname)
 
 int Fred_mission_save::save_template_file(const char* pathname)
 {
+	if (is_read_only(pathname)) {
+		return -1;
+	}
+
 	char savepath[MAX_PATH_LEN];
 
 	strcpy_s(savepath, "");
@@ -2749,12 +2809,16 @@ int Fred_mission_save::save_mission_info()
 				15,
 				" %d",
 				The_mission.volumetrics->steps);
-			FRED_ENSURE_PROPERTY_VERSION_WITH_DEFAULT("+Resolution:",
-				1,
-				";;FSO 23.1.0;;",
-				6,
-				" %d",
-				The_mission.volumetrics->resolution);
+			// the noise has a +Resolution: of its own
+			if (The_mission.volumetrics->resolution != 6) {
+				if (optional_string_fred("+Resolution:", "+Noise:"))
+					parse_comments();
+				else
+					fout_version("\n+Resolution:");
+				fout(" %d", The_mission.volumetrics->resolution);
+			} else {
+				bypass_comment(";;FSO 23.1.0;; +Resolution:", "+Noise:");
+			}
 			FRED_ENSURE_PROPERTY_VERSION_WITH_DEFAULT("+Oversampling:",
 				1,
 				";;FSO 23.1.0;;",
@@ -3242,6 +3306,19 @@ int Fred_mission_save::save_mission_info()
 	save_layer_list("$Editor Layers:", extra_layers);
 	save_layer_list("$Hidden Editor Layers:", The_mission.fred_hidden_layers);
 
+	if (The_mission.gravity.xyz.y != 0.0f) {
+		fso_comment_push(";;FSO 23.0.0;;");
+		if (optional_string_fred("$Gravity Acceleration:")) {
+			parse_comments(2);
+			fout(" %f", -The_mission.gravity.xyz.y);
+		} else {
+			fout_version("\n\n$Gravity Acceleration: %f", -The_mission.gravity.xyz.y);
+		}
+		fso_comment_pop();
+	} else {
+		bypass_comment(";;FSO 23.0.0;; $Gravity Acceleration:");
+	}
+
 	return err;
 }
 
@@ -3320,6 +3397,10 @@ void Fred_mission_save::save_mission_internal(const char* pathname)
 	reset_parse();
 	raw_ptr = Parse_text_raw;
 	fred_parse_flag = 0;
+
+	// bypass_comment() deletes lines from this text, but the editor can save again without reloading the file
+	const SCP_string raw_text = Parse_text_raw;
+	auto restore_raw_text = util::finally([&raw_text]() { strcpy(Parse_text_raw, raw_text.c_str()); });
 
 	fp = cfopen(pathname, "wt", CF_TYPE_MISSIONS);
 	if (!fp) {
@@ -4061,6 +4142,8 @@ int Fred_mission_save::save_objects()
 				fout(" \"no_collide\"");
 			if (shipp->flags[Ship::Ship_Flags::No_disabled_self_destruct])
 				fout(" \"no-disabled-self-destruct\"");
+			if (shipp->flags[Ship::Ship_Flags::Hide_mission_log])
+				fout(" \"hide-in-mission-log\"");
 			if (shipp->flags[Ship::Ship_Flags::Same_arrival_warp_when_docked])
 				fout(" \"same-arrival-warp-when-docked\"");
 			if (shipp->flags[Ship::Ship_Flags::Same_departure_warp_when_docked])
@@ -4916,6 +4999,32 @@ void Fred_mission_save::save_turret_info(ship_subsys* ptr, int ship)
 			}
 		}
 		fout(")");
+	}
+
+	// the game reads primary ammo only for ballistic banks, so only those can call for this line
+	z = 0;
+	i = wp->num_primary_banks;
+	while (i--) {
+		if ((wp->primary_bank_weapons[i] >= 0) &&
+			Weapon_info[wp->primary_bank_weapons[i]].wi_flags[Weapon::Info_Flags::Ballistic] &&
+			(wp->primary_bank_ammo[i] != 100)) {
+			z = 1;
+		}
+	}
+
+	if (z) {
+		fso_comment_push(";;FSO 3.6.0;;");
+		if (optional_string_fred("+Pbank Ammo:", "$Name:", "+Subsystem:"))
+			parse_comments();
+		else
+			fout_version("\n+Pbank Ammo:");
+
+		fout(" ( ");
+		for (i = 0; i < wp->num_primary_banks; i++)
+			fout("%d ", wp->primary_bank_ammo[i]);
+
+		fout(")");
+		fso_comment_pop();
 	}
 
 	z = 0;

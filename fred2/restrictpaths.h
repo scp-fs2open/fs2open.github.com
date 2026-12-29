@@ -58,3 +58,6 @@ private:
 	// regenerate all controls
 	void reset_controls();
 };
+
+// Asks which hangar paths of the target ship to use, and stores them with the ship on OK
+void edit_restricted_paths(anchor_t& anchor, int& path_mask, int target, bool arrival);

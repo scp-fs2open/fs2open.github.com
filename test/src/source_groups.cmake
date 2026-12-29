@@ -26,6 +26,14 @@ add_file_folder("CFile"
     cfile/cfile.cpp
 )
 
+add_file_folder("Texture Cache"
+    texcache/test_tex_cache.cpp
+)
+
+add_file_folder("DDS Utils"
+    ddsutils/test_ddsutils.cpp
+)
+
 add_file_folder("ControlConfig"
     controlconfig/test_abs_axis.cpp
     controlconfig/test_bindings.cpp
@@ -120,6 +128,7 @@ add_file_folder("OSAPI"
 add_file_folder("Parse"
     parse/test_parselo.cpp
     parse/test_replace.cpp
+    parse/test_sexp_references.cpp
 )
 
 add_file_folder("Pilotfile"
