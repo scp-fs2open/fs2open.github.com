@@ -774,6 +774,8 @@ void parse_ai_profiles_tbl(const char *filename)
 
 				set_flag(profile, "$fix max attackers:", AI::Profile_Flags::Fix_max_attackers);
 
+				set_flag(profile, "$use expanded courage logic:", AI::Profile_Flags::Use_expanded_courage_logic);
+
 				set_flag(profile, "$consistent dinky shockwaves:", AI::Profile_Flags::Consistent_dinky_shockwaves);
 
 				// end of options ----------------------------------------
