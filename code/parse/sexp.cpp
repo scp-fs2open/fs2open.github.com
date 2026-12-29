@@ -762,7 +762,7 @@ SCP_vector<sexp_oper> Operators = {
 	{ "supernova-start",				OP_SUPERNOVA_START,						1,	1,			SEXP_ACTION_OPERATOR,	},
 	{ "supernova-stop",					OP_SUPERNOVA_STOP,						0,	0,			SEXP_ACTION_OPERATOR,	},	//CommanderDJ
 	{ "get-supernova-stage",			OP_GET_SUPERNOVA_STAGE,					0,	0,			SEXP_INTEGER_OPERATOR,	},	// Goober5000
-	{ "set-motion-debris-override",		OP_OVERRIDE_MOTION_DEBRIS,				1,  1,			SEXP_ACTION_OPERATOR,	},	// The E
+	{ "set-motion-debris-override",		OP_OVERRIDE_MOTION_DEBRIS,				1,  2,			SEXP_ACTION_OPERATOR,	},	// The E
 
 	//Background and Nebula Sub-Category
 	{ "mission-set-nebula",				OP_MISSION_SET_NEBULA,					1,	2,			SEXP_ACTION_OPERATOR,	},	// Sesquipedalian
@@ -795,7 +795,7 @@ SCP_vector<sexp_oper> Operators = {
 	{ "config-debris-field",			OP_CONFIG_DEBRIS_FIELD,					1,	INT_MAX,	SEXP_ACTION_OPERATOR,	},  // MjnMixael
 	{ "config-field-targets",			OP_CONFIG_FIELD_TARGETS,				1,	INT_MAX,	SEXP_ACTION_OPERATOR,	},  // MjnMixael
 	{ "set-motion-debris",			    OP_SET_MOTION_DEBRIS,					1,	1,			SEXP_ACTION_OPERATOR,	},	// MjnMixael
-	{ "set-lightshafts-override",		OP_SET_LIGHTSHAFTS_OVERRIDE,			1,	1,			SEXP_ACTION_OPERATOR,	},	// Dustinspace217
+	{ "set-lightshafts-override",		OP_SET_LIGHTSHAFTS_OVERRIDE,			1,	2,			SEXP_ACTION_OPERATOR,	},	// Dustinspace217
 
 	//Jump Node Sub-Category
 	{ "set-jumpnode-name",				OP_JUMP_NODE_SET_JUMPNODE_NAME,			2,	2,			SEXP_ACTION_OPERATOR,	},	//CommanderDJ
@@ -18501,7 +18501,7 @@ void multi_sexp_alter_ship_flag()
 					if (Current_sexp_network_packet.get_parse_object(p_objp))
 						oswptp.reset(new object_ship_wing_point_team(p_objp));
 					else
-						Warning(LOCATION, "OSWPT had an invalid parse object in multi_sexp_alter_ship_flag(), skipping");
+						nprintf(("Network", "OSWPT had an invalid parse object in multi_sexp_alter_ship_flag(), skipping\n"));
 					break;
 				}
 
@@ -22143,10 +22143,6 @@ void sexp_replace_texture(int n, bool skybox)
 
 			if (ship_entry->status == ShipStatus::NOT_YET_PRESENT)
 			{
-				// a support ship on its way isn't in Parse_objects
-				if (!ship_entry->has_p_objp())
-					continue;
-
 				p_object* pobjp = ship_entry->p_objp();
 
 				texture_replace replace;
@@ -28003,8 +27999,11 @@ void sexp_manipulate_colgroup(int node, bool add_to_group)
 		if (ship_entry->status == ShipStatus::EXITED)
 			return;
 
-		colgroup_id = (ship_entry->has_objp()) ? ship_entry->objp()->collision_group_id
-											   : ship_entry->p_objp()->collision_group_id;
+		if (ship_entry->has_objp()) {
+			colgroup_id = ship_entry->objp()->collision_group_id;
+		} else if (ship_entry->has_p_objp()) {
+			colgroup_id = ship_entry->p_objp()->collision_group_id;
+		}
 		name = ship_entry->name;
 
 	// Prop
@@ -28053,7 +28052,7 @@ void sexp_manipulate_colgroup(int node, bool add_to_group)
 	if (ship_entry) {
 		if (ship_entry->has_objp()) {
 			ship_entry->objp()->collision_group_id = colgroup_id;
-		} else {
+		} else if (ship_entry->has_p_objp()) {
 			ship_entry->p_objp()->collision_group_id = colgroup_id;
 		}
 
@@ -28101,7 +28100,7 @@ void sexp_manipulate_colgroup_new(int node, bool add_to_group)
 					ship_entry->objp()->collision_group_id |= (1 << group);
 				else
 					ship_entry->objp()->collision_group_id &= ~(1 << group);
-			} else {
+			} else if (ship_entry->has_p_objp()) {
 				if (add_to_group)
 					ship_entry->p_objp()->collision_group_id |= (1 << group);
 				else
@@ -28142,8 +28141,10 @@ int sexp_get_colgroup(int node)
 
 		if (ship_entry->has_objp())
 			return ship_entry->objp()->collision_group_id;
-		else
+		else if (ship_entry->has_p_objp())
 			return ship_entry->p_objp()->collision_group_id;
+		else
+			return SEXP_NAN_FOREVER;
 
 	// Prop
 	} else {
@@ -28348,15 +28349,21 @@ int sexp_cheat_used(int node)
 	return SEXP_UNKNOWN;
 }
 
+static void set_effect_override(int node, bool& hidden, bool& forced)
+{
+	hidden = is_sexp_true(node);
+	node = CDR(node);
+	forced = !hidden && (node >= 0) && is_sexp_true(node);
+}
+
 void sexp_set_motion_debris(int node)
 {
-	if (Motion_debris_ptr != nullptr)
-		Motion_debris_override = is_sexp_true(node);
+	set_effect_override(node, Motion_debris_override, Motion_debris_forced);
 }
 
 void sexp_set_lightshafts_override(int node)
 {
-	Lightshafts_override = is_sexp_true(node);
+	set_effect_override(node, Lightshafts_override, Lightshafts_forced);
 }
 
 /**
@@ -35571,6 +35578,22 @@ int query_operator_argument_type(int op_index, int argnum)
 	return 0;
 }
 
+// an event, goal or message may have the same name as a ship or wing
+bool is_event_goal_or_message_type(int opf)
+{
+	return opf == OPF_EVENT_NAME || opf == OPF_GOAL_NAME || opf == OPF_MESSAGE || opf == OPF_MESSAGE_OR_STRING;
+}
+
+static bool is_event_goal_or_message_argument(int node)
+{
+	const int op_node = find_parent_operator(node);
+	if (op_node < 0) {
+		return false;
+	}
+
+	return is_event_goal_or_message_type(query_operator_argument_type(get_operator_index(op_node), find_argnum(op_node, node)));
+}
+
 // DA: 1/7/99  Used to rename ships and waypoints, not variables
 // Strictly used in FRED
 void update_sexp_references(const char *old_name, const char *new_name)
@@ -35580,8 +35603,10 @@ void update_sexp_references(const char *old_name, const char *new_name)
 	Assert(strlen(new_name) < TOKEN_LENGTH);
 	for (i = 0; i < Num_sexp_nodes; i++)
 	{
-		if ((SEXP_NODE_TYPE(i) == SEXP_ATOM) && (Sexp_nodes[i].subtype == SEXP_ATOM_STRING))
-			if (!stricmp(CTEXT(i), old_name))
+		// a variable's node holds the variable's name, although CTEXT() gives its value
+		if ((SEXP_NODE_TYPE(i) == SEXP_ATOM) && (Sexp_nodes[i].subtype == SEXP_ATOM_STRING) &&
+			!(Sexp_nodes[i].type & SEXP_FLAG_VARIABLE))
+			if (!stricmp(CTEXT(i), old_name) && !is_event_goal_or_message_argument(i))
 				strcpy(Sexp_nodes[i].text, new_name);
 	}
 }
@@ -35646,7 +35671,9 @@ void update_sexp_references(const char *old_name, const char *new_name, int form
 					   (Sexp_nodes[n].subtype == SEXP_ATOM_CONTAINER_NAME) ||
 					   (Sexp_nodes[n].subtype == SEXP_ATOM_CONTAINER_DATA)));
 
-			if (query_operator_argument_type(op, i) == format)
+			// variables and container data hold their own names, although CTEXT() gives their values
+			if (query_operator_argument_type(op, i) == format && Sexp_nodes[n].subtype == SEXP_ATOM_STRING &&
+				!(Sexp_nodes[n].type & SEXP_FLAG_VARIABLE))
 			{
 				if (!stricmp(CTEXT(n), old_name))
 					strcpy(Sexp_nodes[n].text, new_name);
@@ -35664,7 +35691,9 @@ std::pair<int, sexp_src> query_referenced_in_sexp(sexp_ref_type  /*type*/, const
 
 	for (n=0; n<Num_sexp_nodes; n++){
 		if ((SEXP_NODE_TYPE(n) == SEXP_ATOM) && (Sexp_nodes[n].subtype == SEXP_ATOM_STRING)){
-			if (!stricmp(CTEXT(n), name)){
+			// a cut or copied SEXP isn't part of the mission
+			if (!stricmp(CTEXT(n), name) && !is_event_goal_or_message_argument(n) &&
+				!query_node_in_sexp(n, Sexp_clipboard)){
 				break;
 			}
 		}
@@ -43096,11 +43125,13 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 	{ OP_SET_LIGHTSHAFTS_OVERRIDE, "set-lightshafts-override\r\n"
 		"\tControls whether or not lightshafts (sun god-rays) are drawn for the rest of the mission, the same way "
 		"set-motion-debris-override works for motion debris.  True hides lightshafts even for players who have them enabled; "
-		"False removes the override and restores the player's own setting.  This cannot turn lightshafts on for a player who "
-		"has them disabled.  The override is cleared when the next mission loads.  Like set-motion-debris-override, this runs "
-		"where mission events are evaluated, so in multiplayer it affects the host only.\r\n\r\n"
-		"Takes 1 argument...\r\n"
+		"False removes the override and restores the player's own setting.  False with a second argument of True shows "
+		"lightshafts even if the player's settings or the mod's default settings disable them.  Post-processing and sunglare "
+		"must still be enabled, and lightshafts must not be turned off by post_processing.tbl or set-post-effect.  The override "
+		"is cleared when the next mission loads.  Like set-motion-debris-override, this does not affect multiplayer clients.\r\n\r\n"
+		"Takes 1 or 2 arguments...\r\n"
 		"\t1:\tBoolean: True will disable lightshafts, False restores the player's setting.\r\n"
+		"\t2:\tBoolean (optional): If the first argument is False, True shows lightshafts even if they are disabled in the settings.\r\n"
 	},
 
 	// Goober5000
@@ -43481,9 +43512,13 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 	},
 
 	{ OP_OVERRIDE_MOTION_DEBRIS, "set-motion-debris-override\r\n"
-		"\tControls whether or not motion debris should be active.  This overrides any choice made by the user through the -nomotiondebris commandline flag.  "
-		"Takes 1 argument...\r\n"
-		"\t1:\tBoolean: True will disable motion debris, False reenable it.\r\n"
+		"\tControls whether or not motion debris is drawn for the rest of the mission.  True hides it even for players who have "
+		"it enabled; False removes the override and restores the player's own setting.  False with a second argument of True shows "
+		"motion debris even if the player's settings or the mod's default settings disable it.  The override is cleared when the "
+		"next mission loads.  This does not affect multiplayer clients.\r\n\r\n"
+		"Takes 1 or 2 arguments...\r\n"
+		"\t1:\tBoolean: True will disable motion debris, False restores the player's setting.\r\n"
+		"\t2:\tBoolean (optional): If the first argument is False, True shows motion debris even if it is disabled in the settings.\r\n"
 	},
 
 	{ OP_MODIFY_VARIABLE_XSTR, "modify-variable-xstr\r\n"
@@ -43662,7 +43697,7 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 	},
 
 	{ OP_SET_MOTION_DEBRIS, "set-motion-debris\r\n" 
-		"\tSets the bitmap used for motion debris. If set-motion-debris-override is set then this will unset it.\r\n"
+		"\tSets the bitmap used for motion debris, or hides it if the name is <none>. Any other name shows it again if set-motion-debris-override hid it.\r\n"
 		"\tTakes 1 argument...\r\n"
 		"\t1:\tthe name of the motion debris\r\n" 
 	}

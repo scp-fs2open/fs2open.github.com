@@ -2020,13 +2020,29 @@ int ai_big_maybe_enter_strafe_mode(const object *pl_objp, int weapon_objnum)
 			if ( !(sip->is_big_or_huge()) || (sip->flags[Ship::Info_Flags::Transport]) ) {
 				return 0;
 			}
-			set_target_objnum(aip, OBJ_INDEX(parent_objp));
 	}
 
-	ai_big_strafe_maybe_attack_turret(pl_objp, weapon_objp);
+	bool keep_ordered_target = false;
+	if (The_mission.ai_profile()->flags[AI::Profile_Flags::Use_expanded_courage_logic]) {
+		// with expanded courage logic, only ships that pass a courage check respond to a big ship's fire by entering strafe mode
+		if (!ai_passes_courage_check(aip)) {
+			return 0;
+		}
 
-	// if we've got this far, the weapon must have come from the player's target, and it is a 
-	// big/capital ship... so enter strafe mode
+		// ... and if their orders name the ship they are attacking, they strafe that ship even if the fire came from another one
+		keep_ordered_target = (OBJ_INDEX(parent_objp) != aip->target_objnum) && ai_is_attacking_ordered_target(aip);
+	}
+
+	if (!keep_ordered_target) {
+		if ( OBJ_INDEX(parent_objp) != aip->target_objnum ) {
+			set_target_objnum(aip, OBJ_INDEX(parent_objp));
+		}
+
+		ai_big_strafe_maybe_attack_turret(pl_objp, weapon_objp);
+	}
+
+	// if we've got this far, the weapon must have come from a big/capital ship, and our target is one too
+	// (normally the ship which fired, unless we are keeping our target)... so enter strafe mode
 	ai_big_save_previous_mode(aip);
 	aip->mode = AIM_STRAFE;
 	aip->submode_parm0 = Missiontime;	// use parm0 as time strafe mode entered (i.e. MODE start time)
@@ -2050,8 +2066,12 @@ void ai_big_strafe_maybe_attack_turret(const object *ship_objp, const object *we
 
 	// Make decision to attack turret based on AI class.  The better AI ships will realize that
 	// it is better to take out the turrets first on a big ship.
-	if ( (frand()*100) > (aip->ai_courage-15) )
+	if (The_mission.ai_profile()->flags[AI::Profile_Flags::Use_expanded_courage_logic]) {
+		if (!ai_passes_courage_check(aip, -15.0f))
+			return;
+	} else if ( (frand()*100) > (aip->ai_courage-15) ) {
 		return;
+	}
 
 	// If ship is already attacking a subsystem, don't switch
 	if ( aip->targeted_subsys != NULL ) {

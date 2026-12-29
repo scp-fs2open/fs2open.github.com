@@ -4651,7 +4651,7 @@ void multi_create_list_do()
 		item = (y / line_height);
 
 		// make sure we are selectedin valid indices
-		if((item < Multi_create_list_max_display[gr_screen.res]) && (item >= 0)){					
+		if((item < gr_get_dynamic_font_lines(Multi_create_list_max_display[gr_screen.res])) && (item >= 0)){					
 			item += Multi_create_list_start;		
 
 			if(item < Multi_create_list_count){		

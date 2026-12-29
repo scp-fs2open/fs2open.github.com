@@ -22,6 +22,7 @@
 #include "cfile/cfile.h"
 #include "cmdline/cmdline.h"
 #include "debris/debris.h"
+#include "freespace.h"
 #include "gamesnd/eventmusic.h"
 #include "globalincs/alphacolors.h"
 #include "globalincs/linklist.h"
@@ -47,6 +48,7 @@
 #include "mission/missionlog.h"
 #include "mission/missionmessage.h"
 #include "mission/missionparse.h"
+#include "missioneditor/common.h"
 #include "missioneditor/sexp_annotation_model.h"
 #include "missionui/fictionviewer.h"
 #include "missionui/missioncmdbrief.h"
@@ -7033,6 +7035,51 @@ void apply_default_custom_data(mission* pm)
 	}
 }
 
+// dates (YYYYMMDD) of the commits that changed how shot-down weapons explode, and of the commit that restored
+// the retail rules behind the "consistent dinky shockwaves" flag
+constexpr int ERA_DINKY_AREA_EFFECTS_START = 20051108;	// area-effect weapons without a shockwave were reduced too
+constexpr int ERA_BEAM_KILLS_START = 20161128;			// weapons destroyed by beams began using the dinky shockwave
+constexpr int ERA_MULTIPLIER_START = 20191217;			// PR 2201 changed the default dinky multiplier to 1.0
+constexpr int ERA_DINKY_END = 20261228;					// the day the fix was merged
+
+// missions balanced under earlier rules get a per-mission copy of their AI profile adjusted to match
+static void mission_apply_era_adjustments()
+{
+	// a profile that mentions the flag knows the current rules
+	if (The_mission.ai_profile()->explicit_flags[AI::Profile_Flags::Consistent_dinky_shockwaves])
+		return;
+
+	int modified = mission_parse_date(The_mission.modified);
+	if (modified < 0)
+	{
+		mprintf(("Mission '%s' (%s): unable to parse modification date '%s'; no era adjustments will be applied\n", The_mission.name.c_str(), Game_current_mission_filename, The_mission.modified));
+		return;
+	}
+
+	if (modified >= ERA_DINKY_END)
+		return;
+
+	bool reduce_area_effects = (modified >= ERA_DINKY_AREA_EFFECTS_START);
+	bool beam_kills_shot_down = (modified >= ERA_BEAM_KILLS_START);
+	bool buggy_multiplier = (modified >= ERA_MULTIPLIER_START) && !Dinky_shockwave_default_multiplier_specified;
+
+	if (!reduce_area_effects && !beam_kills_shot_down && !buggy_multiplier)
+		return;
+
+	auto profile = mission_get_transient_ai_profile();
+	if (reduce_area_effects)
+		profile->flags.set(AI::Profile_Flags::Era_reduce_shot_down_area_effects);
+	if (beam_kills_shot_down)
+		profile->flags.set(AI::Profile_Flags::Era_beam_kills_count_as_shot_down);
+	if (buggy_multiplier)
+		profile->dinky_shockwave_multiplier = 1.0f;
+
+	mprintf(("Mission '%s' (%s) modified %s; applying era adjustments:%s%s%s\n", The_mission.name.c_str(), Game_current_mission_filename, The_mission.modified,
+		reduce_area_effects ? " reduce-area-effects" : "",
+		beam_kills_shot_down ? " beam-kills-count-as-shot-down" : "",
+		buggy_multiplier ? " multiplier-1.0" : ""));
+}
+
 bool parse_mission(mission *pm, int flags)
 {
 	int saved_warning_count = Global_warning_count;
@@ -7055,6 +7102,10 @@ bool parse_mission(mission *pm, int flags)
 	parse_mission_info(pm);
 
 	Current_file_checksum = netmisc_calc_checksum(pm,MISSION_CHECKSUM_SIZE);
+
+	// must happen before anything copies values from the AI profile
+	if (!Fred_running)
+		mission_apply_era_adjustments();
 
 	parse_plot_info(pm);
 	parse_variables();
@@ -7734,6 +7785,7 @@ void mission_init(mission *pm)
 	// This could be set with a sexp, so we should reset it here
 	Motion_debris_override = false;
 	Lightshafts_override = false;
+	Lightshafts_forced = false;
 
 	// reset background bitmaps and suns
 	stars_pre_level_init();
@@ -9267,6 +9319,8 @@ int insert_subsys_status(p_object *pobjp)
 	// (each p_object's subsys_index points to subsystem 0 in its list)
 	for (auto &pobj : Parse_objects)
 		array_adjust_index_for_insertion(pobj.subsys_index, new_index);
+	if (Arriving_support_ship != nullptr)
+		array_adjust_index_for_insertion(Arriving_support_ship->subsys_index, new_index);
 
 	return new_index;
 }
@@ -9544,7 +9598,7 @@ void mission_bring_in_support_ship( object *requester_objp )
 	// object since I'm no longer working with a mission file.  These exceptions will be noted with
 	// comments
 
-	// a guard: the assignment would drop any texture references this still held, though nothing adds any today
+	// release any textures that replace-texture added for the previous support ship, since resetting the p_object won't
 	mission_release_replacement_textures(Support_ship_pobj.replacement_textures);
 
 	Support_ship_pobj = p_object();		// get a fresh p_object with default fields
@@ -9562,6 +9616,11 @@ void mission_bring_in_support_ship( object *requester_objp )
 	Assert(pobj->ship_max_hull_strength > 0.0f);	// Goober5000: div-0 check (not shield because we might not have one)
 	pobj->max_shield_recharge = sip->max_shield_recharge;
 	pobj->score = sip->score;
+
+	// some sexps need the Pilot entry, which FRED writes for every ship
+	pobj->subsys_index = allocate_subsys_status();
+	pobj->subsys_count = 1;
+	strcpy_s(Subsys_status[pobj->subsys_index].name, NOX("Pilot"));
 
 	// get average position of all ships
 	obj_get_average_ship_pos( &center );
@@ -9934,6 +9993,16 @@ void convertFSMtoFS2()
 void clear_texture_replacements() 
 {
 	Fred_texture_replacements.clear();
+}
+
+void remove_texture_replacements(const char* ship_name)
+{
+	Fred_texture_replacements.erase(
+		std::remove_if(Fred_texture_replacements.begin(), Fred_texture_replacements.end(),
+			[ship_name](const texture_replace& tr) {
+				return !tr.from_table && !stricmp(tr.ship_name, ship_name);
+			}),
+		Fred_texture_replacements.end());
 }
 
 void parse_texture_replacements(SCP_vector<texture_replace>& replacements, const char* owner_name, bool from_table)

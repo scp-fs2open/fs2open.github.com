@@ -18,6 +18,7 @@
 #include "math/bitarray.h"
 #include "mission/missionparse.h"
 #include "nebula/neb.h"
+#include "nebula/poof_overdraw.h"
 #include "object/object.h"
 #include "options/Option.h"
 #include "parse/parselo.h"
@@ -29,6 +30,9 @@
 #include "tgautils/tgautils.h"
 #include "tracing/tracing.h"
 #include "graphics/light.h"
+#include "graphics/matrix.h"
+
+#include <utility>
 
 
 // --------------------------------------------------------------------------------------------------------
@@ -1026,6 +1030,32 @@ void upkeep_poofs()
 	}
 }
 
+static neb2_poof_stats Poof_stats;
+
+neb2_poof_stats neb2_take_poof_stats()
+{
+	return std::exchange(Poof_stats, {});
+}
+
+// The corners must agree with the polygon that batching_add_volume_polygon() makes.
+static float poof_screen_coverage(const vec3d& pos, const matrix& orient, float radius)
+{
+	static constexpr float CORNER_SIGNS[4][2] = {{1.0f, 1.0f}, {-1.0f, 1.0f}, {-1.0f, -1.0f}, {1.0f, -1.0f}};
+
+	vec4 corners[4];
+	for (size_t i = 0; i < 4; ++i) {
+		const vec3d corner = pos + orient.vec.rvec * (CORNER_SIGNS[i][0] * radius) + orient.vec.uvec * (CORNER_SIGNS[i][1] * radius);
+
+		const vec4 world = vm_vec4_new(corner.xyz.x, corner.xyz.y, corner.xyz.z, 1.0f);
+
+		vec4 view;
+		vm_vec_transform(&view, &world, &gr_view_matrix);
+		vm_vec_transform(&corners[i], &view, &gr_projection_matrix);
+	}
+
+	return quad_screen_coverage(corners, gr_near_plane);
+}
+
 void neb2_render_poofs()
 {
 	GR_DEBUG_SCOPE("Nebula render player");
@@ -1067,6 +1097,17 @@ void neb2_render_poofs()
 		return;
 	}
 
+	const bool collect_stats = tracing::frame_profiling_active();
+	neb2_poof_stats stats;
+	if (collect_stats) {
+		stats.valid = true;
+		stats.total = Neb2_poofs.size();
+		stats.types.resize(Poof_info.size());
+		for (size_t i = 0; i < Poof_info.size(); ++i) {
+			stats.types[i].name = Poof_info[i].name;
+		}
+	}
+
 	// render the nebula
 	for (poof &pf : Neb2_poofs) {
 		poof_info* pinfo = &Poof_info[pf.poof_info_index];
@@ -1088,6 +1129,25 @@ void neb2_render_poofs()
 			pf.anim_time += flFrametime;
 
 			framenum = bm_get_anim_frame(pinfo->bitmap.first_frame, pf.anim_time, pinfo->bitmap.total_time, true);
+		}
+
+		// optimization 1 - don't draw backfacing poly's
+		if (vm_vec_dot_to_point(&eye_orient.vec.fvec, &eye_pos, &pf.pt) <= 0.0f)
+			continue;
+
+		// get the proper alpha value
+		alpha = neb2_get_alpha_2shell(pf.alpha, pf.radius, pinfo->view_dist, pf.radius/4, &pf.pt);
+
+		if (pinfo->fade_duration > -1) {
+			alpha = alpha * pinfo->fade_multiplier;
+		}
+		alpha *= Neb2_fade_amount;
+
+		// optimization 2 - don't draw polygons that are too weak to change a pixel
+		// this amounts to big savings
+		if (batching_quantize_alpha(alpha) <= 0) {
+			++stats.skipped_invisible;
+			continue;
 		}
 
 		// generate the bitmap orient
@@ -1125,25 +1185,21 @@ void neb2_render_poofs()
 		vm_vec_normalize(&pf.up_vec);
 		vm_rot_point_around_line(&pf.up_vec, &pf.up_vec, pf.rot_speed * flFrametime, &vmd_zero_vector, &view_pos);
 
-		// optimization 1 - don't draw backfacing poly's
-		if (vm_vec_dot_to_point(&eye_orient.vec.fvec, &eye_pos, &pf.pt) <= 0.0f)
-			continue;
-
-		// get the proper alpha value
-		alpha = neb2_get_alpha_2shell(pf.alpha, pf.radius, pinfo->view_dist, pf.radius/4, &pf.pt);
-
-		if (pinfo->fade_duration > -1) {
-			alpha = alpha * pinfo->fade_multiplier;
-		}
-		alpha *= Neb2_fade_amount;
-
-		// optimization 2 - don't draw 0.0f or less poly's
-		// this amounts to big savings
-		if (alpha <= 0.0f)
-			continue;
-
 		// render!
 		batching_add_volume_polygon(pinfo->bitmap.first_frame + framenum, &pf.pt, &orient, pf.radius, pf.radius, alpha);
+
+		if (collect_stats) {
+			const float layers = poof_screen_coverage(pf.pt, orient, pf.radius);
+			auto& type_stats = stats.types[pf.poof_info_index];
+			++type_stats.drawn;
+			type_stats.layers += layers;
+			++stats.drawn;
+			stats.layers += layers;
+		}
+	}
+
+	if (collect_stats) {
+		Poof_stats = std::move(stats);
 	}
 
 	// gr_set_color_fast(&Color_bright_red);

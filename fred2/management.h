@@ -114,7 +114,6 @@ int sexp_reference_handler(int node, sexp_src source, int source_index, char* ms
 char* object_name(int obj);
 const char* get_order_name(ai_goal_mode order);
 int invalidate_references(const char* name, sexp_ref_type type);
-int query_whole_wing_marked(int wing);
 
 CJumpNode* jumpnode_get_by_name(const CString& name);
 

@@ -76,6 +76,7 @@ class PostProcessingManager {
 } // namespace graphics
 
 extern bool Lightshafts_override;
+extern bool Lightshafts_forced;
 
 bool gr_lightshafts_enabled();
 bool gr_sunglare_enabled();
