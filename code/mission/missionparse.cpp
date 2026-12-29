@@ -2433,7 +2433,8 @@ int parse_create_object(p_object *pobjp, bool standalone_ship)
 void parse_bring_in_docked_wing(p_object *p_objp, int wingnum, int shipnum);
 void parse_copy_wing_ai_to_ship(wing *wingp, ai_info *aip);
 static void mission_hold_class_replacement_textures(int ship_class);
-static void mission_hold_prop_replacement_textures(const parsed_prop &p_prop);
+static void mission_hold_prop_class_replacement_textures(int prop_class);
+static void mission_load_replacement_textures(SCP_vector<texture_replace> &replacements, const char *class_name, const char *object_name);
 
 /**
  * Given a stuffed p_object struct, create an object and fill in the necessary fields.
@@ -5571,6 +5572,9 @@ void post_process_mission_props()
 	bool multi_cues_unused = false;
 
 	for (auto& p_prop : Parse_props) {
+		auto& pip = Prop_info[p_prop.prop_info_index];
+		mission_load_replacement_textures(p_prop.replacement_textures, pip.name.c_str(), p_prop.name);
+
 		if (Fred_running || multi) {
 			if (multi && (p_prop.spawn_cue != Locked_sexp_true || p_prop.spawn_delay != 0 || p_prop.despawn_cue != Locked_sexp_false)) {
 				multi_cues_unused = true;
@@ -5584,12 +5588,14 @@ void post_process_mission_props()
 		}
 
 		// the prop spawns later, so load what it needs now
-		auto& pip = Prop_info[p_prop.prop_info_index];
 		pip.model_num = model_load(pip.pof_file.c_str());
 		if (pip.model_num >= 0) {
 			model_page_in_textures(pip.model_num);
 		}
-		mission_hold_prop_replacement_textures(p_prop);
+		mission_hold_prop_class_replacement_textures(p_prop.prop_info_index);
+		for (const auto& tr : p_prop.replacement_textures) {
+			bm_page_in_texture(tr.new_texture_id);
+		}
 	}
 
 	if (multi_cues_unused) {
@@ -5660,20 +5666,16 @@ bool add_replacement_texture(SCP_vector<texture_replace> &replacements, const te
 	return true;
 }
 
-// the ship classes whose replacement textures the mission holds, and those textures (and the ones of waiting props)
-static SCP_unordered_set<int> Held_texture_classes;
+// the ship and prop classes whose replacement textures the mission holds, and those textures
+static SCP_unordered_set<int> Held_texture_ship_classes;
+static SCP_unordered_set<int> Held_texture_prop_classes;
 static SCP_vector<int> Held_class_textures;
 
-// Loads the bitmaps for the replacement textures of a ship class whose model is loaded.  The mission holds a reference to
-// each one, so that they stay loaded between ships that use them (e.g. the waves of a wing).
-static void mission_hold_class_replacement_textures(int ship_class)
+// Loads the bitmaps for those replacement textures of a class that its model uses, and holds a reference to each one.
+static void mission_hold_replacement_textures(const SCP_vector<texture_replace> &replacements, int model_num)
 {
-	const auto &si = Ship_info[ship_class];
-	if (si.replacement_textures.empty() || si.model_num < 0 || !Held_texture_classes.insert(ship_class).second)
-		return;
-
-	const auto pm = model_get(si.model_num);
-	for (const auto &tr : si.replacement_textures)
+	const auto pm = model_get(model_num);
+	for (const auto &tr : replacements)
 	{
 		const bool used = std::any_of(pm->maps, pm->maps + pm->n_textures,
 			[&tr](const texture_map &map) { return map.FindOriginalTexture(tr.old_texture) >= 0; });
@@ -5686,42 +5688,47 @@ static void mission_hold_class_replacement_textures(int ship_class)
 	}
 }
 
-// Loads the bitmaps for the replacement textures of a prop that waits for its spawn cue, so that the game doesn't
-// stutter when it spawns.  The mission holds a reference to each one.
-static void mission_hold_prop_replacement_textures(const parsed_prop &p_prop)
+// Loads the bitmaps for the replacement textures of a ship class whose model is loaded.  The mission holds a reference to
+// each one, so that they stay loaded between ships that use them (e.g. the waves of a wing).
+static void mission_hold_class_replacement_textures(int ship_class)
 {
-	const auto &pip = Prop_info[p_prop.prop_info_index];
-	for (const auto *replacements : {&pip.replacement_textures, &p_prop.replacement_textures})
-	{
-		for (const auto &tr : *replacements)
-		{
-			const int texture = model_load_replacement_texture(tr.new_texture);
-			if (texture >= 0)
-			{
-				bm_page_in_texture(texture);
-				Held_class_textures.push_back(texture);
-			}
-		}
-	}
+	const auto &si = Ship_info[ship_class];
+	if (si.replacement_textures.empty() || si.model_num < 0 || !Held_texture_ship_classes.insert(ship_class).second)
+		return;
+
+	mission_hold_replacement_textures(si.replacement_textures, si.model_num);
 }
 
-// Loads the bitmaps for a parse object's own replacement textures, and holds a reference to each one until the mission
-// closes.
-static void mission_load_replacement_textures(p_object &p_obj)
+// Does the same for a prop class, and pages the textures in, so that the game doesn't stutter when a prop spawns.
+static void mission_hold_prop_class_replacement_textures(int prop_class)
 {
-	for (auto &tr : p_obj.replacement_textures)
+	const auto &pip = Prop_info[prop_class];
+	if (pip.replacement_textures.empty() || pip.model_num < 0 || !Held_texture_prop_classes.insert(prop_class).second)
+		return;
+
+	const size_t first = Held_class_textures.size();
+	mission_hold_replacement_textures(pip.replacement_textures, pip.model_num);
+	for (size_t i = first; i < Held_class_textures.size(); ++i)
+		bm_page_in_texture(Held_class_textures[i]);
+}
+
+// Loads the bitmaps for the own replacement textures of a parse object or parsed prop, and holds a reference to each one
+// until the mission closes.
+static void mission_load_replacement_textures(SCP_vector<texture_replace> &replacements, const char *class_name, const char *object_name)
+{
+	for (auto &tr : replacements)
 	{
 		tr.new_texture_id = model_load_replacement_texture(tr.new_texture);
 
 		if (tr.new_texture_id == -1)
-			model_log_missing_replacement_texture(tr, Ship_info[p_obj.ship_class].name, p_obj.name);
+			model_log_missing_replacement_texture(tr, class_name, object_name);
 	}
 }
 
 // Releases the references taken by mission_load_replacement_textures()
-static void mission_release_replacement_textures(p_object &p_obj)
+static void mission_release_replacement_textures(SCP_vector<texture_replace> &replacements)
 {
-	for (auto &tr : p_obj.replacement_textures)
+	for (auto &tr : replacements)
 	{
 		// the check skips REPLACE_WITH_INVISIBLE
 		if (tr.new_texture_id >= 0)
@@ -5813,7 +5820,7 @@ void post_process_ships_wings()
 		}
 
 		// also load any replacement textures
-		mission_load_replacement_textures(p_obj);
+		mission_load_replacement_textures(p_obj.replacement_textures, Ship_info[p_obj.ship_class].name, p_obj.name);
 
 		// account for FRED
 		if (Fred_running)
@@ -7617,19 +7624,22 @@ void support_ship_info::reset()
 	}
 }
 
-// Releases the references to the replacement textures of every parse object, class and waiting prop (see
-// mission_hold_class_replacement_textures()); ships created from those objects hold their own.
+// Releases the references to the replacement textures of every parse object, parsed prop and class (see
+// mission_hold_class_replacement_textures()); ships and props created from those hold their own.
 static void mission_release_replacement_textures()
 {
 	for (auto &p_obj : Parse_objects)
-		mission_release_replacement_textures(p_obj);
+		mission_release_replacement_textures(p_obj.replacement_textures);
+	for (auto &p_prop : Parse_props)
+		mission_release_replacement_textures(p_prop.replacement_textures);
 
-	mission_release_replacement_textures(Support_ship_pobj);
+	mission_release_replacement_textures(Support_ship_pobj.replacement_textures);
 
 	for (int texture : Held_class_textures)
 		bm_release_ref(texture);
 	Held_class_textures.clear();
-	Held_texture_classes.clear();
+	Held_texture_ship_classes.clear();
+	Held_texture_prop_classes.clear();
 
 	model_clear_missing_replacement_textures();
 }
@@ -9532,7 +9542,7 @@ void mission_bring_in_support_ship( object *requester_objp )
 	// comments
 
 	// a guard: the assignment would drop any texture references this still held, though nothing adds any today
-	mission_release_replacement_textures(Support_ship_pobj);
+	mission_release_replacement_textures(Support_ship_pobj.replacement_textures);
 
 	Support_ship_pobj = p_object();		// get a fresh p_object with default fields
 	Arriving_support_ship = &Support_ship_pobj;
