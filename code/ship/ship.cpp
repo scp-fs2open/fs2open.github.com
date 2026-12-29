@@ -5665,16 +5665,13 @@ static void parse_ship_type(const char *filename, const bool replace)
 
 	if (optional_string("$Tech Room Revolution Time:")) {
 		stuff_float(&stp->tech_room_revolution_time);
-		if (stp->tech_room_revolution_time <= 0.0f) {
-			Warning(LOCATION, "$Tech Room Revolution Time: must be greater than 0 (read %f) for ship type '%s'. Setting to %f.", stp->tech_room_revolution_time, stp->name, DEFAULT_TECH_ROOM_REVOLUTION_TIME);
-			stp->tech_room_revolution_time = DEFAULT_TECH_ROOM_REVOLUTION_TIME;
-		}
-	} else if (first_time) {
-		// retail used a slower revolution for the larger ship types
-		if (huge_ship) {
-			stp->tech_room_revolution_time = DEFAULT_TECH_ROOM_REVOLUTION_TIME * 3.0f;
-		} else if (big_ship) {
-			stp->tech_room_revolution_time = DEFAULT_TECH_ROOM_REVOLUTION_TIME * 1.7f;
+		// written this way round to reject NaN too
+		if (!(stp->tech_room_revolution_time >= 0.1f)) {
+			Warning(LOCATION,
+				"$Tech Room Revolution Time: must be at least 0.1 (read %f) for ship type '%s'. Using the default.",
+				stp->tech_room_revolution_time,
+				stp->name);
+			stp->tech_room_revolution_time = -1.0f;
 		}
 	}
 }
