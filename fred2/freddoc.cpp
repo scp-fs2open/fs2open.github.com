@@ -839,6 +839,15 @@ bool CFREDDoc::open_mission(LPCTSTR pathname, bool keep_current)
 // when it prompted for the name itself, so we prompt here, the same way MFC does, and pass the name along.
 BOOL CFREDDoc::DoSave(LPCTSTR lpszPathName, BOOL bReplace)
 {
+	// ask about the era change before MFC starts the save
+	auto era_change = mission_save_era_change_message();
+	if (!era_change.empty())
+	{
+		era_change += "\n\nSave anyway?";
+		if (Fred_main_wnd->MessageBox(era_change.c_str(), "Mission balance era will change", MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) != IDYES)
+			return FALSE;
+	}
+
 	CString new_name = lpszPathName;
 
 	if (new_name.IsEmpty())

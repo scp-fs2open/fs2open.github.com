@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <ctime>
 
 // to keep track of data
 char Voice_abbrev_briefing[NAME_LENGTH];
@@ -80,6 +81,51 @@ int mission_parse_date(const char *date)
 		year += 1900;
 
 	return year * 10000 + month * 100 + day;
+}
+
+SCP_string mission_save_era_change_message()
+{
+	// when the profile has a balance date, the mission's own date doesn't matter
+	auto profile = The_mission.ai_profile();
+	if (profile->balance_date >= 0)
+		return "";
+
+	time_t current_time;
+	time(&current_time);
+	auto timeinfo = localtime(&current_time);
+	int today = (timeinfo->tm_year + 1900) * 10000 + (timeinfo->tm_mon + 1) * 100 + timeinfo->tm_mday;
+
+	auto old_rules = mission_era_rules_for(profile, mission_parse_date(The_mission.modified));
+	auto new_rules = mission_era_rules_for(profile, today);
+
+	SCP_string stopping, starting;
+	for (auto rule : old_rules)
+		if (std::find(new_rules.begin(), new_rules.end(), rule) == new_rules.end())
+			stopping += SCP_string("\n- ") + rule->description;
+	for (auto rule : new_rules)
+		if (std::find(old_rules.begin(), old_rules.end(), rule) == old_rules.end())
+			starting += SCP_string("\n- ") + rule->description;
+
+	if (stopping.empty() && starting.empty())
+		return "";
+
+	SCP_string msg;
+	sprintf(msg, "Saving will change this mission's $Modified date from %s to today.  FSO uses that date to decide which balance adjustments apply to the mission, so the mission may play differently.", The_mission.modified);
+	if (!stopping.empty())
+		msg += "\n\nThese adjustments will stop applying:" + stopping;
+	if (!starting.empty())
+		msg += "\n\nThese adjustments will start applying:" + starting;
+
+	if (The_mission.ai_profile_index == 0)
+		msg += "\n\nTo keep the current behavior, add an AI profile and give it a Balance Date or Balance Version.";
+	else
+	{
+		msg += "\n\nTo keep the current behavior, give the AI profile '";
+		msg += profile->profile_name;
+		msg += "' a Balance Date or Balance Version.";
+	}
+
+	return msg;
 }
 
 time_t mission_file_time(const char* pathname)

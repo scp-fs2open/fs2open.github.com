@@ -534,9 +534,23 @@ bool FredView::performPreSaveCheck(int* outFixCount) {
 	}
 }
 
+bool FredView::confirmEraChangeOnSave() {
+	auto eraChange = mission_save_era_change_message();
+	if (eraChange.empty())
+		return true;
+
+	auto answer = QMessageBox::warning(this, tr("Mission balance era will change"),
+		QString::fromStdString(eraChange) + "\n\n" + tr("Save anyway?"),
+		QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+	return answer == QMessageBox::Yes;
+}
+
 bool FredView::saveMissionToCurrentPath() {
 	if (saveName.isEmpty())
 		return saveMissionAs();
+
+	if (!confirmEraChangeOnSave())
+		return false;
 
 	int fixCount = -1;
 	if (!performPreSaveCheck(&fixCount))
@@ -582,6 +596,9 @@ void FredView::updateWindowTitle() {
 }
 
 bool FredView::saveMissionAs() {
+	if (!confirmEraChangeOnSave())
+		return false;
+
 	// Run the pre-save check before the file dialog so that cancelling does not
 	// leave the designer with a half-chosen save path.
 	int fixCount = -1;

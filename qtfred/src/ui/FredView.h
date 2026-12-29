@@ -219,6 +219,9 @@ class FredView: public QMainWindow, public IDialogProvider {
 	// If outFixCount is provided it is set to the number of issues auto-corrected
 	// (0 if Fix and Save was chosen but nothing could be fixed, -1 if not attempted).
 	bool performPreSaveCheck(int* outFixCount = nullptr);
+	// Asks the user to confirm the save if it would change which era rules apply to the mission.
+	// Returns false if the user cancels.
+	bool confirmEraChangeOnSave();
 	void saveAsTemplate();
 	void loadTemplate();
 	bool maybePromptToSaveMissionChanges(const QString& actionDescription);

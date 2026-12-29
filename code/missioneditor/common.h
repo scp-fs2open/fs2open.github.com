@@ -72,6 +72,10 @@ bool mission_paths_match(const char* path1, const char* path2);
 // the file hasn't changed since, and the mission had unsaved changes at the time
 bool autosave_has_unsaved_changes(const mission_autosave_info& autosave, const char* pathname);
 
+// If saving the mission today would change which era rules apply to it, returns a message for the user that says
+// how.  Otherwise returns an empty string.
+SCP_string mission_save_era_change_message();
+
 /**
  * @brief Reads the $Created stamp, and optionally the $Name, of a mission file that may be damaged or need a newer FSO
  *
