@@ -263,7 +263,7 @@ static void opengl_setup_present_render_targets()
 		back_h,
 		0,
 		GL_DEPTH_STENCIL,
-		opengl_depth_stencil_type(),
+		GL_UNSIGNED_INT_24_8,
 		nullptr);
 	opengl_set_object_label(GL_TEXTURE, Back_depth_texture, "Backbuffer depth texture");
 
@@ -553,8 +553,8 @@ static void opengl_setup_scene_render_targets(int width, int height)
 		Scene_texture_width,
 		Scene_texture_height,
 		0,
-		GL_DEPTH_STENCIL,
-		opengl_depth_stencil_type(),
+		GL_DEPTH_COMPONENT,
+		GL_FLOAT,
 		nullptr);
 	opengl_set_object_label(GL_TEXTURE, Cockpit_depth_texture, "Cockpit depth texture");
 
@@ -582,8 +582,8 @@ static void opengl_setup_scene_render_targets(int width, int height)
 		Scene_texture_width,
 		Scene_texture_height,
 		0,
-		GL_DEPTH_STENCIL,
-		opengl_depth_stencil_type(),
+		GL_DEPTH_COMPONENT,
+		GL_FLOAT,
 		nullptr);
 	opengl_set_object_label(GL_TEXTURE, Scene_depth_texture, "Scene depth texture");
 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, Scene_depth_texture, 0);
@@ -974,11 +974,6 @@ void gr_opengl_resize_render_targets()
 GLenum opengl_depth_stencil_format()
 {
 	return Gr_clip_depth_zero_to_one ? GL_DEPTH32F_STENCIL8 : GL_DEPTH24_STENCIL8;
-}
-
-GLenum opengl_depth_stencil_type()
-{
-	return Gr_clip_depth_zero_to_one ? GL_FLOAT_32_UNSIGNED_INT_24_8_REV : GL_UNSIGNED_INT_24_8;
 }
 
 size_t opengl_depth_stencil_bytes()

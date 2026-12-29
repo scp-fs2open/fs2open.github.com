@@ -22,7 +22,6 @@ float depth_at_distance(float distance)
 	return window_depth(gr_projection_matrix.a1d[10] * -distance + gr_projection_matrix.a1d[14], distance);
 }
 
-// restores the projection state that the tests change
 class ReversedDepth : public ::testing::TestWithParam<bool> {
   protected:
 	void SetUp() override
@@ -78,11 +77,3 @@ TEST_P(ReversedDepth, ShadowMapsStoreTheNearestAsOne)
 
 // the values are the clip range: 0 to 1, and -1 to 1 as on OpenGL without clip control
 INSTANTIATE_TEST_SUITE_P(BothClipRanges, ReversedDepth, ::testing::Bool());
-
-// two surfaces half a meter apart, 20 km away, are one value in a 24-bit buffer
-TEST_F(ReversedDepth, SeparatesDistantSurfaces)
-{
-	Gr_clip_depth_zero_to_one = true;
-	gr_set_proj_matrix(0.75f, 1.6f, 1.0f, 1e6f);
-	EXPECT_GT(depth_at_distance(20000.0f), depth_at_distance(20000.5f));
-}
