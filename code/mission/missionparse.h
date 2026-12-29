@@ -561,7 +561,8 @@ struct parsed_prop;
 extern SCP_vector<parsed_prop> Parse_props;
 
 /**
- * @brief Creates the prop a parsed prop describes, under its registry entry.
+ * @brief Creates the prop a parsed prop describes, under its registry entry, as parse_create_object does for a ship.
+ * @param[in] name The name to give it instead of the parsed prop's own, which a client gets from the server
  * @return The new object's index, or -1 if the prop could not be created.
  */
 int parse_create_prop(parsed_prop* p_propp, const char* name = nullptr);
