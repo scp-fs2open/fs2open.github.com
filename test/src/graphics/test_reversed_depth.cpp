@@ -4,8 +4,6 @@
 
 #include <gtest/gtest.h>
 
-#include <cmath>
-
 // not in a header; defined in shadows.cpp
 void shadows_construct_light_proj(light_frustum_info* shadow_data);
 

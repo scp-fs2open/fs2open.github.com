@@ -294,8 +294,8 @@ void gr_set_proj_matrix(fov_t fov, float aspect, float z_near, float z_far) {
 	if (gr_ortho_override_active && std::holds_alternative<float>(fov)) {
 		float half_h = gr_ortho_override_distance * tanf(std::get<float>(fov) * 0.5f);
 		float half_w = half_h * aspect;
-		// Depth steps are the same size at every distance here, and 6 cm over the whole draw distance. That is too coarse
-		// for looking at a ship in the lab, so the view ends 100 km behind it.
+		// Depth is linear here, so a ship up close sits near 1, where a float's steps are 6 cm over the whole draw distance.
+		// That is too coarse for looking at a ship in the lab, so the view ends 100 km behind it.
 		const float ortho_far = std::min(z_far, gr_ortho_override_distance + 100000.0f);
 		if (gr_screen.rendering_to_texture != -1) {
 			create_orthographic_projection_matrix(&gr_projection_matrix, -half_w, half_w, half_h, -half_h, z_near, ortho_far);

@@ -121,7 +121,6 @@ extern bool Gr_enable_vsync;
 
 // HDR10 (PQ/ST.2084 + BT.2020) output. Currently only honored by the Vulkan renderer.
 extern bool Gr_enable_hdr;
-
 // True once the renderer has actually negotiated an HDR10 swap chain (read-only,
 // set by the active renderer). Distinct from Gr_enable_hdr, which is the request.
 extern bool Gr_hdr_output_active;
