@@ -624,6 +624,22 @@ void mission_init(mission *pm);
 // returns a copy of the mission's AI profile that can be modified for the rest of the mission
 ai_profile_t *mission_get_transient_ai_profile();
 
+// A period when FSO behaved differently than it does now.  It began on the start day and ended on the end day (both
+// YYYYMMDD), and we restore that behavior for missions balanced during it.
+struct mission_era_rule
+{
+	const char *name;                   // for the log
+	const char *description;            // for the editors
+	AI::Profile_Flags governing_flag;   // a profile that mentions this flag knows the current rules
+	int start;
+	int end;
+	bool (*condition)();                // a further condition for the rule, or nullptr if there is none
+	void (*apply)(ai_profile_t *profile);
+};
+
+// the era rules that apply to missions balanced as of the given day (YYYYMMDD) under the given AI profile
+SCP_vector<const mission_era_rule *> mission_era_rules_for(const ai_profile_t *profile, int balance_date);
+
 // removes flags that are inactive or meaningful only at runtime
 void mission_clear_inactive_flags(flagset<Mission::Mission_Flags> &flags);
 
