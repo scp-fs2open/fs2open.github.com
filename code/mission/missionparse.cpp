@@ -5243,7 +5243,7 @@ void parse_prop(mission* /*pm*/)
 
 	required_string("$Name:");
 	stuff_string(p.name, F_NAME, NAME_LENGTH);
-	if (std::any_of(Parse_props.begin(), Parse_props.end(), [&p](const parsed_prop& other) { return !stricmp(other.name, p.name); }))
+	if (find_item_with_string(Parse_props, &parsed_prop::name, p.name) >= 0)
 		error_display(0, NOX("Redundant prop name: %s\n"), p.name);
 
 	// Maybe do this by name instead?
@@ -5538,36 +5538,52 @@ static int parse_create_prop(parsed_prop* p_propp)
 	return objnum;
 }
 
+/**
+ * Create a prop if its spawn cue is true and its delay has passed, as mission_did_ship_arrive does for a ship.
+ * @return True if the prop was created
+ */
+static bool mission_maybe_spawn_prop(parsed_prop& p_prop)
+{
+	if (!eval_sexp(p_prop.spawn_cue)) {
+		return false;
+	}
+
+	if (!p_prop.spawn_timestamp.isValid()) {
+		p_prop.spawn_timestamp = _timestamp(p_prop.spawn_delay * MILLISECONDS_PER_SECOND);
+	}
+	if (!timestamp_elapsed(p_prop.spawn_timestamp)) {
+		return false;
+	}
+
+	// a full object table can clear up, so the prop keeps waiting
+	if (Num_objects >= MAX_OBJECTS) {
+		return false;
+	}
+
+	return parse_create_prop(&p_prop) >= 0;
+}
+
 // MjnMixael
 void post_process_mission_props()
 {
-	// add all the parsed props to the prop registry.  This must be done before any of them is created.
-	for (auto& p_prop : Parse_props) {
-		prop_registry_entry entry(p_prop.name);
-		entry.status = PropStatus::NOT_YET_PRESENT;
-		entry.pprop_num = static_cast<int>(&p_prop - Parse_props.data());
-
-		Prop_registry.push_back(entry);
-		p_prop.registry_index = static_cast<int>(Prop_registry.size() - 1);
-		Prop_registry_map[p_prop.name] = p_prop.registry_index;
-	}
-
 	// other players aren't told about prop spawns or despawns yet, so multiplayer makes every prop at load
 	bool multi = !Fred_running && (Game_mode & GM_MULTIPLAYER);
 	bool multi_cues_unused = false;
 
 	for (auto& p_prop : Parse_props) {
-		// a cue is not evaluated here: the ship registry it may read does not exist yet
-		bool made_at_load = p_prop.spawn_cue == Locked_sexp_true && p_prop.spawn_delay == 0;
-
-		if (Fred_running || multi || made_at_load) {
-			if (multi && (!made_at_load || p_prop.despawn_cue != Locked_sexp_false)) {
+		if (Fred_running || multi) {
+			if (multi && (p_prop.spawn_cue != Locked_sexp_true || p_prop.spawn_delay != 0 || p_prop.despawn_cue != Locked_sexp_false)) {
 				multi_cues_unused = true;
 			}
 			parse_create_prop(&p_prop);
 			continue;
 		}
 
+		if (mission_maybe_spawn_prop(p_prop)) {
+			continue;
+		}
+
+		// the prop spawns later, so load what it needs now
 		auto& pip = Prop_info[p_prop.prop_info_index];
 		pip.model_num = model_load(pip.pof_file.c_str());
 		if (pip.model_num >= 0) {
@@ -5593,23 +5609,7 @@ void mission_eval_prop_cues()
 			continue;
 		}
 
-		if (!eval_sexp(p_prop.spawn_cue)) {
-			continue;
-		}
-
-		if (!p_prop.spawn_timestamp.isValid()) {
-			p_prop.spawn_timestamp = _timestamp(p_prop.spawn_delay * MILLISECONDS_PER_SECOND);
-		}
-		if (!timestamp_elapsed(p_prop.spawn_timestamp)) {
-			continue;
-		}
-
-		// a full object table can clear up, so the prop keeps waiting
-		if (Num_objects >= MAX_OBJECTS) {
-			continue;
-		}
-
-		if (parse_create_prop(&p_prop) >= 0) {
+		if (mission_maybe_spawn_prop(p_prop)) {
 			mprintf(("Prop %s spawned on its cue\n", p_prop.name));
 		}
 	}
@@ -5623,7 +5623,7 @@ void mission_eval_prop_cues()
 			continue;
 		}
 
-		// a Lua sexp in the cue can create a prop, which can move Props, so it is read again afterward
+		// a script run by the cue can create a prop and reallocate Props, so the reference is taken after the cue is evaluated
 		if (eval_sexp(Props[i]->despawn_cue)) {
 			auto& propp = *Props[i];
 			auto objp = &Objects[propp.objnum];
@@ -5730,6 +5730,33 @@ static void mission_release_replacement_textures(p_object &p_obj)
 	}
 }
 
+// The cues of ships and props can refer to each other, so both registries are filled before anything is created.
+static void post_process_create_object_registries()
+{
+	// Goober5000 - add all the parse objects to the ship registry.  This must be done before any other parse object processing.
+	for (auto &p_obj : Parse_objects)
+	{
+		ship_registry_entry entry(p_obj.name);
+		entry.status = ShipStatus::NOT_YET_PRESENT;
+		entry.pobj_num = POBJ_INDEX(&p_obj);
+
+		Ship_registry.push_back(entry);
+		Ship_registry_map[p_obj.name] = static_cast<int>(Ship_registry.size() - 1);
+	}
+
+	// add all the parsed props to the prop registry
+	for (auto &p_prop : Parse_props)
+	{
+		prop_registry_entry entry(p_prop.name);
+		entry.status = PropStatus::NOT_YET_PRESENT;
+		entry.pprop_num = static_cast<int>(&p_prop - Parse_props.data());
+
+		Prop_registry.push_back(entry);
+		p_prop.registry_index = static_cast<int>(Prop_registry.size() - 1);
+		Prop_registry_map[p_prop.name] = p_prop.registry_index;
+	}
+}
+
 // Goober5000
 void post_process_ships_wings()
 {
@@ -5760,17 +5787,6 @@ void post_process_ships_wings()
 			else
 				Starting_wings[i] = -1;
 		}
-	}
-
-	// Goober5000 - add all the parse objects to the ship registry.  This must be done before any other parse object processing.
-	for (auto &p_obj : Parse_objects)
-	{
-		ship_registry_entry entry(p_obj.name);
-		entry.status = ShipStatus::NOT_YET_PRESENT;
-		entry.pobj_num = POBJ_INDEX(&p_obj);
-
-		Ship_registry.push_back(entry);
-		Ship_registry_map[p_obj.name] = static_cast<int>(Ship_registry.size() - 1);
 	}
 
 	// Goober5000 - resolve the parse names.  Needs to be done once the ship registry is valid but before the path masks are resolved.
@@ -7136,13 +7152,15 @@ bool post_process_mission(mission *pm)
 	ship_weapon *swp;
 	ship_obj *so;
 
-	post_process_mission_props();
+	post_process_create_object_registries();
 
 	// Goober5000 - this must be done even before post_process_ships_wings because it is a prerequisite
 	ship_clear_ship_type_counts();
 
 	// Goober5000 - must be done before all other post processing
 	post_process_ships_wings();
+
+	post_process_mission_props();
 
 	// the player_start_shipname had better exist at this point!
 	auto player_start_entry = ship_registry_get(Player_start_shipname);
