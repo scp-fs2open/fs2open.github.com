@@ -9611,7 +9611,8 @@ void weapon_unpause_sounds()
 }
 
 void shield_impact_explosion(const vec3d& hitpos, const vec3d& hitdir, const object *objp, const object *weapon_objp, float radius, particle::ParticleEffectHandle handle) {
-	matrix localorient = objp->orient * weapon_objp->orient;
+	matrix objp_orient_transpose;
+	matrix localorient = weapon_objp->orient * *vm_copy_transpose(&objp_orient_transpose, &objp->orient);
 	vec3d hitdir_global;
 	vm_vec_unrotate(&hitdir_global, &hitdir, &objp->orient);
 
