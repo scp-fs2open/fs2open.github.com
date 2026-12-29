@@ -9113,6 +9113,8 @@ int insert_subsys_status(p_object *pobjp)
 	// (each p_object's subsys_index points to subsystem 0 in its list)
 	for (auto &pobj : Parse_objects)
 		array_adjust_index_for_insertion(pobj.subsys_index, new_index);
+	if (Arriving_support_ship != nullptr)
+		array_adjust_index_for_insertion(Arriving_support_ship->subsys_index, new_index);
 
 	return new_index;
 }
@@ -9390,7 +9392,7 @@ void mission_bring_in_support_ship( object *requester_objp )
 	// object since I'm no longer working with a mission file.  These exceptions will be noted with
 	// comments
 
-	// a guard: the assignment would drop any texture references this still held, though nothing adds any today
+	// release any textures that replace-texture added for the previous support ship, since resetting the p_object won't
 	mission_release_replacement_textures(Support_ship_pobj);
 
 	Support_ship_pobj = p_object();		// get a fresh p_object with default fields
@@ -9408,6 +9410,11 @@ void mission_bring_in_support_ship( object *requester_objp )
 	Assert(pobj->ship_max_hull_strength > 0.0f);	// Goober5000: div-0 check (not shield because we might not have one)
 	pobj->max_shield_recharge = sip->max_shield_recharge;
 	pobj->score = sip->score;
+
+	// some sexps need the Pilot entry, which FRED writes for every ship
+	pobj->subsys_index = allocate_subsys_status();
+	pobj->subsys_count = 1;
+	strcpy_s(Subsys_status[pobj->subsys_index].name, NOX("Pilot"));
 
 	// get average position of all ships
 	obj_get_average_ship_pos( &center );
