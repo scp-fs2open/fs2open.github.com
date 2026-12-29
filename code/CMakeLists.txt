@@ -10,6 +10,10 @@ target_compile_features(code PUBLIC cxx_std_17)
 
 if (MSVC)
 	target_compile_definitions(code PUBLIC "PDB_DEBUGGING=1")
+	# Load dbghelp.dll on first use instead of with the program, so that RenderDoc can start before it:
+	# RenderDoc records no call stacks for a program that already has it loaded.
+	target_link_options(code INTERFACE "/DELAYLOAD:dbghelp.dll")
+	target_link_libraries(code PUBLIC delayimp)
 endif(MSVC)
 
 TARGET_INCLUDE_DIRECTORIES(code PUBLIC ${CODE_HEADERS})
