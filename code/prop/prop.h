@@ -160,7 +160,7 @@ void prop_render(object* obj, model_draw_list* scene);
 void props_level_init();
 
 /**
- * @brief Marks every prop's replacement textures to be loaded with the level
+ * @brief Marks every prop's textures to be loaded with the level
  */
 void props_page_in();
 

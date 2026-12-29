@@ -993,6 +993,7 @@ void props_page_in()
 {
 	for (const auto& propp : Props) {
 		if (propp.has_value()) {
+			model_page_in_textures(Prop_info[propp->prop_info_index].model_num);
 			modelinstance_page_in_replacement_textures(model_get_instance(propp->model_instance_num));
 		}
 	}
