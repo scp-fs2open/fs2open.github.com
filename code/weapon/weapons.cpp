@@ -9063,9 +9063,10 @@ bool weapon_hit( object* weapon_obj, object* impacted_obj, const vec3d* hitpos, 
 		}
 	}
 
-	// check if this is an EMP weapon
-	if(wip->wi_flags[Weapon::Info_Flags::Emp]){
-		emp_apply(&weapon_obj->pos, wip->shockwave.inner_rad, wip->shockwave.outer_rad, wip->emp_intensity, wip->emp_time, (wip->wi_flags[Weapon::Info_Flags::Use_emp_time_for_capship_turrets]) != 0);
+	// check if this is an EMP weapon; like the shockwave, the EMP may be limited to the impacted object
+	if (wip->wi_flags[Weapon::Info_Flags::Emp] && (!sci->only_affects_target || impacted_obj != nullptr)) {
+		emp_apply(&weapon_obj->pos, wip->shockwave.inner_rad, wip->shockwave.outer_rad, wip->emp_intensity, wip->emp_time, (wip->wi_flags[Weapon::Info_Flags::Use_emp_time_for_capship_turrets]) != 0,
+			sci->only_affects_target ? impacted_obj : nullptr);
 	}	
 
 	// if this weapon has the "Electronics" flag set, then disrupt subsystems in sphere

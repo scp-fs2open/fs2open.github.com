@@ -50,6 +50,7 @@ TEST_F(WeaponsParseTest, dinky_inheritance)
 	ASSERT_FLOAT_EQ(wi.dinky_shockwave.speed, 80.0f);
 	ASSERT_FLOAT_EQ(wi.dinky_shockwave.damage, 200.0f);
 	ASSERT_FALSE(wi.dinky_shockwave.damage_overridden);
+	ASSERT_TRUE(wi.dinky_shockwave.only_affects_target);
 }
 
 // The signature layout has to come out the same on every machine, and later spawn features will change it.

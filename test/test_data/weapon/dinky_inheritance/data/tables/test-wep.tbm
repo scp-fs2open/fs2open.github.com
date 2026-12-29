@@ -47,5 +47,6 @@ $Name:                                 		Test weapon
 $Damage:									200.0
 $Outer Radius:								40.0
 $Shockwave Speed:							80.0
+$Shockwave Only Affects Target:				YES
 
 #End
