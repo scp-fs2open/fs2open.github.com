@@ -7224,6 +7224,7 @@ bool post_process_mission(mission *pm)
 
 	// a spawn cue can depend on the player or on where a ship is, so this comes after both are set up
 	post_process_mission_props();
+	obj_merge_created_list();	// so that the steps below can look the props up, like the ships
 
 	// clear out information about arriving support ships
 	Arriving_support_ship = nullptr;
