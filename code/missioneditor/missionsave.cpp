@@ -83,6 +83,19 @@
 	} while (false)
 
 
+// Only explicit saves update $Modified; autosaves and undo backups do not.  We set the date before we actually
+// save the file, and we remember the old modified date in case we need to restore it due to a save failure.
+static void stamp_modified_date(char (&previous)[DATE_TIME_LENGTH])
+{
+	strcpy_s(previous, The_mission.modified);
+
+	time_t currentTime;
+	time(&currentTime);
+	auto timeinfo = localtime(&currentTime);
+
+	time_to_mission_info_string(timeinfo, The_mission.modified, DATE_TIME_LENGTH - 1);
+}
+
 int Fred_mission_save::autosave_mission_file(char* pathname)
 {
 	char backup_name[256], name2[256];
@@ -2515,6 +2528,9 @@ int Fred_mission_save::save_mission_file(const char* pathname)
 		}
 	}
 
+	char previous_modified[DATE_TIME_LENGTH];
+	stamp_modified_date(previous_modified);
+
 	save_mission_internal(savepath);
 
 	if (!err) {
@@ -2522,6 +2538,9 @@ int Fred_mission_save::save_mission_file(const char* pathname)
 			err = -1;
 		}
 	}
+
+	if (err)
+		strcpy_s(The_mission.modified, previous_modified);
 
 	return err;
 }
@@ -2546,6 +2565,9 @@ int Fred_mission_save::save_template_file(const char* pathname)
 	}
 	strcat_s(savepath, "saving.xxx");
 
+	char previous_modified[DATE_TIME_LENGTH];
+	stamp_modified_date(previous_modified);
+
 	save_mission_internal(savepath);
 
 	if (!err) {
@@ -2554,6 +2576,9 @@ int Fred_mission_save::save_template_file(const char* pathname)
 			err = -1;
 		}
 	}
+
+	// The template gets today's date, but the mission we are editing has not been saved, so it keeps its date.
+	strcpy_s(The_mission.modified, previous_modified);
 
 	return err;
 }
@@ -3270,12 +3295,6 @@ void Fred_mission_save::save_layer_list(const char* tag, const SCP_vector<SCP_st
 
 void Fred_mission_save::save_mission_internal(const char* pathname)
 {
-	time_t currentTime;
-	time(&currentTime);
-	auto timeinfo = localtime(&currentTime);
-
-	time_to_mission_info_string(timeinfo, The_mission.modified, DATE_TIME_LENGTH - 1);
-
 	// Migrate the version!
 	The_mission.required_fso_version = MISSION_VERSION;
 
