@@ -9,6 +9,7 @@
 #include "graphics/util/uniform_structs.h"
 #include "io/timer.h"
 #include "lighting/lighting.h"
+#include "lighting/lighting_profiles.h"
 #include "math/floating.h"
 #include "mission/missionparse.h"
 #include "object/object.h"
@@ -28,10 +29,8 @@ namespace {
 lens_flare_tuning Tuning;
 lens_overrides Overrides;
 
-// The linear input that the default SDR tonemapper (Uncharted2) maps to display white. The
-// flare is calibrated for that curve. HDR output does not compress the scene, so the flare is
-// multiplied by hdr_headroom / this value there. Otherwise it is much too bright.
-constexpr float LENS_FLARE_SDR_REFERENCE_WHITE = 11.2f;
+// The lowest usable hdr_headroom. It prevents a division by zero.
+constexpr float MIN_HDR_HEADROOM = 0.01f;
 
 // Limit of the (entrance pupil / ghost size)^2 energy concentration of an almost focused ghost
 constexpr float GHOST_ENERGY_CAP = 400.0f;
@@ -652,8 +651,12 @@ void lens_flare_frame_update(bool draw_suns)
 	}
 	Sun_starburst_coverage.resize(stars_get_num_suns(), 0.0f);
 
-	const float out_scale =
-		Gr_hdr_output_active ? MAX(Tuning.hdr_headroom, 0.0f) / LENS_FLARE_SDR_REFERENCE_WHITE : 1.0f;
+	// The SDR tone curve compresses the bright parts of the flare, but HDR output does not. Thus the
+	// shader limits the flare in HDR. Do not scale the whole flare here: the scene gets no such scale,
+	// so the faint ghosts would lose their contrast.
+	const float hdr_compression = Gr_hdr_output_active
+		? lighting_profiles::current_exposure() / MAX(Tuning.hdr_headroom, MIN_HDR_HEADROOM)
+		: 0.0f;
 
 	for (const auto& src : sources) {
 		film_image image;
@@ -668,11 +671,11 @@ void lens_flare_frame_update(bool draw_suns)
 		out->axis.y = image.axis_y;
 		out->ndc_scale.x = 1.0f / gate.half_w;
 		out->ndc_scale.y = 1.0f / gate.half_h;
-		const float tint_scale = src.intensity * MAX(settings.intensity, 0.0f) * out_scale;
+		const float tint_scale = src.intensity * MAX(settings.intensity, 0.0f);
 		out->tint.xyzw.x = src.color.xyz.x * tint_scale;
 		out->tint.xyzw.y = src.color.xyz.y * tint_scale;
 		out->tint.xyzw.z = src.color.xyz.z * tint_scale;
-		out->tint.xyzw.w = 0.0f;
+		out->tint.xyzw.w = hdr_compression;
 
 		int count = pack_source_instances(lens, settings, image.theta, image.dist_mm, out);
 		if (count == 0) {
@@ -685,7 +688,6 @@ void lens_flare_frame_update(bool draw_suns)
 		draw.data = out;
 		draw.visibility = src.visibility;
 		draw.off_axis_deg = fl_degrees(image.theta);
-		draw.output_scale = out_scale;
 		Frame_draws.push_back(draw);
 
 		// The sprite of the first sun grows during a supernova, and the starburst does not. Thus the

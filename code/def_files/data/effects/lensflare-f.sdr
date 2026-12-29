@@ -127,5 +127,10 @@ void main()
 		}
 	}
 
-	fragOut0 = vec4(result * tint.rgb, 1.0);
+	result *= tint.rgb;
+	// HDR output has no tone curve that compresses the bright parts. This keeps the faint parts and
+	// brings each quad near the headroom at most. In SDR tint.w is 0, so nothing changes.
+	result /= 1.0 + result * tint.w;
+
+	fragOut0 = vec4(result, 1.0);
 }

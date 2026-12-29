@@ -89,9 +89,9 @@ void LabUi::build_lens_flare_options()
 		overrides.ghost_brightness, settings.ghost_brightness);
 	edited(SliderFloat("Starburst brightness", &settings.starburst_brightness, 0.0f, 10.0f),
 		overrides.starburst_brightness, settings.starburst_brightness);
-	SliderFloat("HDR headroom (x paper white)", &tuning.hdr_headroom, 0.0f, 8.0f);
+	SliderFloat("HDR headroom (x paper white)", &tuning.hdr_headroom, 0.5f, 8.0f);
 	if (Gr_hdr_output_active) {
-		TextDisabled("HDR output active: flare auto-scaled to ~%.1fx paper white", tuning.hdr_headroom);
+		TextDisabled("HDR output active: bright flare parts limited to %.1fx paper white", tuning.hdr_headroom);
 	} else {
 		TextDisabled("SDR output active: HDR headroom has no effect right now");
 	}
@@ -188,11 +188,10 @@ void LabUi::build_lens_flare_pass_report()
 
 	Text("Last pass: %d source(s) drawn", static_cast<int>(draws.size()));
 	for (const auto& draw : draws) {
-		Text("  Sun (%s): %d instances, visibility %.2f, %.1f deg off-axis, output scale %.3f",
+		Text("  Sun (%s): %d instances, visibility %.2f, %.1f deg off-axis",
 			stars_get_sun_name(draw.source_index),
 			draw.instances,
 			draw.visibility,
-			draw.off_axis_deg,
-			draw.output_scale);
+			draw.off_axis_deg);
 	}
 }

@@ -51,7 +51,7 @@ layout(std140)
 uniform genericData {
 	vec2 axis;       // unit flare axis in sensor space
 	vec2 ndc_scale;  // sensor mm -> NDC
-	vec4 tint;       // sun color * visibility * lens intensity
+	vec4 tint;       // rgb = sun color * visibility * lens intensity, w = HDR compression (0 = off)
 	int n_instances;
 	float squeeze;   // anamorphic horizontal stretch, 1.0 = spherical
 	// keep the array size in sync with MAX_LENS_FLARE_INSTANCES (uniform_structs.h)

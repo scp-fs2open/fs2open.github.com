@@ -391,7 +391,7 @@ struct lens_flare_data {
 	vec2d axis;      // unit flare axis in sensor space (sun -> screen center line)
 	vec2d ndc_scale; // sensor units -> NDC (x, y incl. aspect)
 
-	vec4 tint;       // rgb = sun color * visibility * lens intensity
+	vec4 tint;       // rgb = sun color * visibility * lens intensity, w = HDR compression (0 = off)
 
 	// The shaders do not read this. It makes a captured frame readable.
 	int n_instances;

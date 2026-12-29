@@ -274,8 +274,9 @@ void lens_flare_reset_for_level();
 // Settings that no lens and no mission has. Only the lab changes them, and
 // lens_flare_reset_for_level() restores the defaults.
 struct lens_flare_tuning {
-	// The maximum brightness of the flare in HDR output, as a multiple of paper white. It
-	// does not change SDR output.
+	// The brightness limit of each ghost, starburst and streak in HDR output, as a multiple of paper
+	// white. Bright parts come near it gradually, and faint parts do not change. Parts on top of
+	// each other can be brighter. It does not change SDR output.
 	float hdr_headroom = 2.5f;
 };
 
@@ -328,7 +329,6 @@ struct lens_flare_draw {
 	int source_index = -1;     // sun index
 	float visibility = 0.0f;   // the fade that is already part of the tint
 	float off_axis_deg = 0.0f; // paraxial field angle of the source
-	float output_scale = 1.0f; // SDR/HDR multiplier of this frame
 };
 
 // Find what the flare pass draws in this scene render, and publish it. stars_draw() calls this
