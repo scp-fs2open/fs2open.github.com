@@ -725,7 +725,7 @@ void VariableDialog::on_copyVariableButton_clicked()
 
 void VariableDialog::on_deleteVariableButton_clicked()
 {
-	if (m_currentVariableIndex != -1) {
+	if (m_currentVariableIndex != -1 && _model->canDeleteVariable(m_currentVariableIndex)) {
 		QMessageBox::StandardButton reply;
 		reply = QMessageBox::question(this,
 			"Confirm Deletion",

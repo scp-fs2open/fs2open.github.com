@@ -207,6 +207,7 @@ void ai_goal_reset(ai_goal *aigp, bool adding_goal, ai_goal_mode ai_mode, int ai
 
 	aigp->lua_ai_target.target.clear();
 	aigp->lua_ai_target.arguments.clear();
+	aigp->lua_editor_args.clear();
 }
 
 void ai_maybe_add_form_goal(wing* wingp)
@@ -1345,10 +1346,26 @@ void ai_add_goal_sub_sexp( int sexp, ai_goal_type type, ai_info *aip, ai_goal *a
 
 			aigp->priority = eval_num(localnode, priority_is_nan, priority_is_nan_forever);
 
-			aigp->lua_ai_target = { std::move(target), luaAIMode->sexp.getSEXPArgumentList(CDR(localnode)) };
+			if (Fred_running) {
+				// the editors usually have no Lua state to evaluate the arguments with
+				for (int n = CDR(node); n != -1; n = CDR(n)) {
+					SCP_string text, list;
+					if (CAR(n) < 0 || Sexp_nodes[n].subtype == SEXP_ATOM_CONTAINER_DATA)
+						stuff_sexp_text_string(text, n, SEXP_SAVE_MODE);
+					if (CAR(n) >= 0)
+						convert_sexp_to_string(list, CAR(n), SEXP_SAVE_MODE);
+					text += list;
+					drop_trailing_white_space(text);
+					aigp->lua_editor_args.push_back(std::move(text));
+				}
+			} else {
+				aigp->lua_ai_target = { std::move(target), luaAIMode->sexp.getSEXPArgumentList(CDR(localnode)) };
+			}
 		}
 		else {
-			UNREACHABLE("Invalid SEXP-OP number %d for an AI goal!", op);
+			ReleaseWarning(LOCATION, "The AI goal \"%s\" is not defined, so it will be ignored. Is the right mod selected?", Sexp_nodes[node].text);
+			ai_goal_reset(aigp);
+			return;
 		}
 	}
 
@@ -2914,6 +2931,13 @@ void ai_process_mission_orders( int objnum, ai_info *aip )
 		ai_formation_object_recalculate_slotnums(old_form_objnum);
 }
 
+static bool lua_goal_arg_is_name(const ai_goal &goal, size_t arg, const char *name)
+{
+	const int type = query_operator_argument_type(find_operator_index(goal.ai_submode), static_cast<int>(arg));
+	return !is_event_goal_or_message_type(type)
+		&& stricmp(goal.lua_editor_args[arg].c_str(), ("\"" + SCP_string(name) + "\"").c_str()) == 0;
+}
+
 void ai_update_goal_references(ai_goal *goals, sexp_ref_type type, const char *old_name, const char *new_name)
 {
 	int i, mode, flag, dummy;
@@ -2921,6 +2945,20 @@ void ai_update_goal_references(ai_goal *goals, sexp_ref_type type, const char *o
 	for (i=0; i<MAX_AI_GOALS; i++)  // loop through all the goals in the Ai_info entry
 	{
 		mode = goals[i].ai_mode;
+		if (mode == AI_GOAL_LUA)
+		{
+			for (size_t arg = 0; arg < goals[i].lua_editor_args.size(); ++arg)
+			{
+				if (!lua_goal_arg_is_name(goals[i], arg, old_name))
+					continue;
+				if (new_name == nullptr)  // target was just deleted..
+					goals[i].ai_mode = AI_GOAL_NONE;
+				else
+					goals[i].lua_editor_args[arg] = "\"" + SCP_string(new_name) + "\"";
+			}
+			continue;
+		}
+
 		flag = 0;
 		switch (type)
 		{
@@ -2941,6 +2979,10 @@ void ai_update_goal_references(ai_goal *goals, sexp_ref_type type, const char *o
 					case AI_GOAL_IGNORE_NEW:
 					case AI_GOAL_EVADE_SHIP:
 					case AI_GOAL_STAY_NEAR_SHIP:
+					case AI_GOAL_FORM_ON_WING:
+					case AI_GOAL_FLY_TO_SHIP:
+					case AI_GOAL_STAY_STILL:
+					case AI_GOAL_REARM_REPAIR:
 						flag = 1;
 				}
 				break;
@@ -2959,6 +3001,7 @@ void ai_update_goal_references(ai_goal *goals, sexp_ref_type type, const char *o
 				{
 					case AI_GOAL_WAYPOINTS:
 					case AI_GOAL_WAYPOINTS_ONCE:
+					case AI_GOAL_STAY_STILL:
 						flag = 1;
 				}
 				break;
@@ -2998,6 +3041,14 @@ bool query_referenced_in_ai_goals(ai_goal *goals, sexp_ref_type type, const char
 	for (i=0; i<MAX_AI_GOALS; i++)  // loop through all the goals in the Ai_info entry
 	{
 		mode = goals[i].ai_mode;
+		if (mode == AI_GOAL_LUA)
+		{
+			for (size_t arg = 0; arg < goals[i].lua_editor_args.size(); ++arg)
+				if (lua_goal_arg_is_name(goals[i], arg, name))
+					return true;
+			continue;
+		}
+
 		flag = 0;
 		switch (type)
 		{
@@ -3018,6 +3069,10 @@ bool query_referenced_in_ai_goals(ai_goal *goals, sexp_ref_type type, const char
 					case AI_GOAL_EVADE_SHIP:
 					case AI_GOAL_STAY_NEAR_SHIP:
 					case AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP:
+					case AI_GOAL_FORM_ON_WING:
+					case AI_GOAL_FLY_TO_SHIP:
+					case AI_GOAL_STAY_STILL:
+					case AI_GOAL_REARM_REPAIR:
 						flag = 1;
 				}
 				break;
@@ -3036,6 +3091,7 @@ bool query_referenced_in_ai_goals(ai_goal *goals, sexp_ref_type type, const char
 				{
 					case AI_GOAL_WAYPOINTS:
 					case AI_GOAL_WAYPOINTS_ONCE:
+					case AI_GOAL_STAY_STILL:
 						flag = 1;
 				}
 				break;

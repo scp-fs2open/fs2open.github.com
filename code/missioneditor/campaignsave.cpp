@@ -5,6 +5,7 @@
 
 #include "mission/missioncampaign.h"
 #include "parse/parselo.h"
+#include "utils/finally.h"
 
 #include <freespace.h>
 
@@ -21,6 +22,10 @@ int Fred_campaign_save::save_campaign_file(const char* pathname, const SCP_vecto
 	reset_parse();
 	raw_ptr = Parse_text_raw;
 	fred_parse_flag = 0;
+
+	// bypass_comment() deletes lines from this text, but the editor can save again without reloading the file
+	const SCP_string raw_text = Parse_text_raw;
+	auto restore_raw_text = util::finally([&raw_text]() { strcpy(Parse_text_raw, raw_text.c_str()); });
 
 	pathname = cf_add_ext(pathname, FS_CAMPAIGN_FILE_EXT);
 	fp = cfopen(pathname, "wt", CF_TYPE_MISSIONS);
@@ -148,7 +153,7 @@ int Fred_campaign_save::save_campaign_file(const char* pathname, const SCP_vecto
 
 		if (!cm.substitute_main_hall.empty()) {
 			fso_comment_push(";;FSO 3.7.2;;");
-			if (optional_string_fred("+Substitute Main Hall:")) {
+			if (optional_string_fred("+Substitute Main Hall:", "$Mission:")) {
 				parse_comments(1);
 				fout(" %s", cm.substitute_main_hall.c_str());
 			} else {
@@ -156,12 +161,12 @@ int Fred_campaign_save::save_campaign_file(const char* pathname, const SCP_vecto
 			}
 			fso_comment_pop();
 		} else {
-			bypass_comment(";;FSO 3.7.2;; +Substitute Main Hall:");
+			bypass_comment(";;FSO 3.7.2;; +Substitute Main Hall:", "$Mission:");
 		}
 
 		if (cm.debrief_persona_index > 0) {
 			fso_comment_push(";;FSO 3.6.8;;");
-			if (optional_string_fred("+Debriefing Persona Index:")) {
+			if (optional_string_fred("+Debriefing Persona Index:", "$Mission:")) {
 				parse_comments(1);
 				fout(" %d", cm.debrief_persona_index);
 			} else {
@@ -169,7 +174,7 @@ int Fred_campaign_save::save_campaign_file(const char* pathname, const SCP_vecto
 			}
 			fso_comment_pop();
 		} else {
-			bypass_comment(";;FSO 3.6.8;; +Debriefing Persona Index:");
+			bypass_comment(";;FSO 3.6.8;; +Debriefing Persona Index:", "$Mission:");
 		}
 
 		// save campaign link sexp

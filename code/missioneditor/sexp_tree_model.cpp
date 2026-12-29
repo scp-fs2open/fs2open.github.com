@@ -1123,29 +1123,6 @@ int SexpTreeModel::get_modify_variable_type(int parent) const
 	}
 }
 
-// Count how many tree nodes reference the given variable name.
-// Matches by checking for "varname(" prefix in variable-type nodes.
-int SexpTreeModel::get_variable_count(const char* var_name) const
-{
-	int count = 0;
-	char compare_name[64];
-
-	// get name to compare
-	strcpy_s(compare_name, var_name);
-	strcat_s(compare_name, "(");
-
-	// look for compare name
-	for (const auto& tree_node : tree_nodes) {
-		if (tree_node.type & SEXPT_VARIABLE) {
-			if (strstr(tree_node.text, compare_name)) {
-				count++;
-			}
-		}
-	}
-
-	return count;
-}
-
 // Returns the number of times a variable with this name has been used by player loadout
 int SexpTreeModel::get_loadout_variable_count(int var_index)
 {
