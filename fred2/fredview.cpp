@@ -4784,9 +4784,10 @@ void CFREDView::OnDisableUndo()
 {
 	Autosave_disabled = !Autosave_disabled;
 
-	// nothing was recorded while it was off, so the backups may belong to another mission
+	// Nothing was recorded while it was off, so the backups may belong to another mission.  The mission may also have
+	// changed meanwhile, so its snapshot counts as unsaved.
 	if (!Autosave_disabled)
-		FREDDoc_ptr->start_undo_history();
+		FREDDoc_ptr->start_undo_history(nullptr, true);
 }
 
 void CFREDView::OnUpdateDisableUndo(CCmdUI* pCmdUI) 

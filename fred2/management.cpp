@@ -911,7 +911,8 @@ void create_new_mission()
 {
 	reset_mission();
 	*Mission_filename = 0;
-	FREDDoc_ptr->start_undo_history();
+	// untitled, because after a failed load the document's path still names the mission that was open before
+	FREDDoc_ptr->start_undo_history("", false);
 	FREDDoc_ptr->SetModifiedFlag(FALSE);	// or MFC would start a second blank mission after a failed load
 }
 

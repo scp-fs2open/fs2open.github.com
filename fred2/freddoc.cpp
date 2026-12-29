@@ -203,14 +203,9 @@ int CFREDDoc::autosave(char *desc, const char* source_file, bool unsaved_changes
 	}
 
 	mission_autosave_info info;
-	if (source_file == nullptr) {
-		info.source_file = (LPCTSTR)GetPathName();
-		info.unsaved_changes = IsModified() != FALSE;
-	} else {
-		info.source_file = source_file;
-		info.unsaved_changes = unsaved_changes;
-	}
+	info.source_file = (source_file != nullptr) ? source_file : (LPCTSTR)GetPathName();
 	info.source_time = mission_file_time(info.source_file.c_str());
+	info.unsaved_changes = unsaved_changes;
 
 	if (save.autosave_mission_file(MISSION_BACKUP_NAME, info)) {
 		Undo_count = Undo_available = 0;
@@ -675,7 +670,7 @@ void CFREDDoc::OnFileImportFSM() {
 		else if (loaded)
 		{
 			*Mission_filename = 0;
-			start_undo_history();
+			start_undo_history(nullptr, true);
 			SetModifiedFlag();
 			Fred_view_wnd->MessageBox("The mission was imported, but it could not be saved to the selected folder.  Save it under another name to keep it.", "Import", MB_OK | MB_ICONEXCLAMATION);
 		}
