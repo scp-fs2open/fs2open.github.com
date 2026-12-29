@@ -40,6 +40,7 @@ public:
 	bool autoload();
 	void recreate_event_editors();
 	BOOL SaveModified() override;
+	BOOL DoSave(LPCTSTR lpszPathName, BOOL bReplace = TRUE) override;
 	void reopen_closed_editors();
 
 	/**
