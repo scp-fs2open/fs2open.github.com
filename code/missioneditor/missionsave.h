@@ -12,6 +12,7 @@
 inline constexpr int MISSION_BACKUP_DEPTH = 9;
 
 struct sexp_container;
+struct mission_autosave_info;
 
 enum class MissionFormat {
 	RETAIL = 0,
@@ -70,6 +71,7 @@ class Fred_mission_save {
 	 * @brief Saves the mission onto the backup stack
 	 *
 	 * @param[in] pathname The full pathname
+	 * @param[in] autosave What to record about the mission file the backup is made from
 	 *
 	 * @details Returns the value of CFred_mission_save::err, which is:
 	 *
@@ -80,7 +82,7 @@ class Fred_mission_save {
 	 *
 	 * @note Used by legacy FRED2 only; QtFRED uses save_autosave_file() instead.
 	 */
-	int autosave_mission_file(char* pathname);
+	int autosave_mission_file(char* pathname, const mission_autosave_info& autosave);
 
 	/**
 	 * @brief Returns whether the file exists and is marked read-only. save_mission_file() and save_template_file()
@@ -108,10 +110,11 @@ class Fred_mission_save {
 	 *        outside the game's virtual file system.
 	 *
 	 * @param[in] pathname Absolute path for the autosave file
+	 * @param[in] autosave What to record about the mission file the autosave is made from
 	 *
 	 * @returns 0 for no error, or a negative value if an error occurred
 	 */
-	int save_autosave_file(const char* pathname);
+	int save_autosave_file(const char* pathname, const mission_autosave_info& autosave);
 
 	/**
 	 * @brief Saves a mission template (.fst) to the given full pathname
@@ -131,6 +134,7 @@ class Fred_mission_save {
   protected:
 
 	FredSaveConfig save_config{};
+	const mission_autosave_info* autosave_info = nullptr;	// set only while writing an autosave
 	char* raw_ptr = nullptr;
 	SCP_vector<SCP_string> fso_ver_comment;
 	int err = 0;
@@ -219,6 +223,11 @@ class Fred_mission_save {
 	 * @brief Writes the #Template Info section to the top of the file
 	 */
 	void save_template_info();
+
+	/**
+	 * @brief Writes the #Autosave Info section to the top of the file
+	 */
+	void save_autosave_info();
 
 	/**
 	 * @brief Saves the skybox bitmaps

@@ -98,7 +98,7 @@ static void stamp_modified_date(char (&previous)[DATE_TIME_LENGTH])
 	time_to_mission_info_string(timeinfo, The_mission.modified, DATE_TIME_LENGTH - 1);
 }
 
-int Fred_mission_save::autosave_mission_file(char* pathname)
+int Fred_mission_save::autosave_mission_file(char* pathname, const mission_autosave_info& autosave)
 {
 	char backup_name[256], name2[256];
 	int i;
@@ -116,7 +116,9 @@ int Fred_mission_save::autosave_mission_file(char* pathname)
 
 	strcpy(backup_name + len, ".001");
 
+	autosave_info = &autosave;
 	save_mission_internal(backup_name);
+	autosave_info = nullptr;
 
 	return err;
 }
@@ -2601,9 +2603,11 @@ int Fred_mission_save::save_mission_file(const char* pathname)
 	return err;
 }
 
-int Fred_mission_save::save_autosave_file(const char* pathname)
+int Fred_mission_save::save_autosave_file(const char* pathname, const mission_autosave_info& autosave)
 {
+	autosave_info = &autosave;
 	save_mission_internal(pathname);
+	autosave_info = nullptr;
 	return err;
 }
 
@@ -2653,6 +2657,16 @@ void Fred_mission_save::save_template_info()
 	fout("\n$Template Tags: %s", ti.tags.c_str());
 	fout("\n$Template Description:\n%s\n$end_template_desc", ti.description.c_str());
 	fout("\n\n#End Template Info\n\n");
+}
+
+void Fred_mission_save::save_autosave_info()
+{
+	fout("#Autosave Info\n");
+	if (!autosave_info->source_file.empty())
+		fout("\n$Source File: \"%s\"", autosave_info->source_file.c_str());	// quoted, or a ';' in it would start a comment
+	fout("\n$Source Time: %s", std::to_string(static_cast<long long>(autosave_info->source_time)).c_str());
+	fout("\n$Unsaved Changes: %s", autosave_info->unsaved_changes ? "YES" : "NO");
+	fout("\n\n#End Autosave Info\n\n");
 }
 
 int Fred_mission_save::save_mission_info()
@@ -3427,12 +3441,31 @@ void Fred_mission_save::save_mission_internal(const char* pathname)
 	const SCP_string raw_text = Parse_text_raw;
 	auto restore_raw_text = util::finally([&raw_text]() { strcpy(Parse_text_raw, raw_text.c_str()); });
 
+	// An autosave or a template has its own section before #Mission Info, which is not part of the mission.  Comments
+	// are copied from the raw text on the way to each token, and the token search stops at the first '#' line, so we
+	// start both texts at #Mission Info.  As in parse_mission_info(), skip any text at the top of the file.
+	if (Mp != nullptr && raw_ptr != nullptr) {
+		const auto start = Mp;
+		bool has_header = (skip_to_string("#Autosave Info", "#Mission Info") == 1);
+		if (!has_header)
+			has_header = (skip_to_string("#Template Info", "#Mission Info") == 1);
+
+		auto raw_mission_info = stristr(raw_ptr, "#Mission Info");
+		if (has_header && raw_mission_info != nullptr && skip_to_start_of_string("#Mission Info") == 1)
+			raw_ptr = raw_mission_info;
+		else
+			Mp = start;
+	}
+
 	fp = cfopen(pathname, "wt", CF_TYPE_MISSIONS);
 	if (!fp) {
 		nprintf(("Error", "Can't open mission file to save.\n"));
 		err = -1;
 		return;
 	}
+
+	if (autosave_info != nullptr)
+		save_autosave_info();
 
 	if (!save_config.template_info.title.empty())
 		save_template_info();
