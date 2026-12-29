@@ -743,32 +743,6 @@ extern GLuint Scene_depth_texture;
 extern GLuint Scene_position_texture;
 extern GLuint Distortion_texture[2];
 extern int Distortion_switch;
-void opengl_create_perspective_projection_matrix(matrix4 *out, float left, float right, float bottom, float top, float near_dist, float far_dist)
-{
-	memset(out, 0, sizeof(matrix4));
-
-	out->a1d[0] = 2.0f * near_dist / (right - left);
-	out->a1d[5] = 2.0f * near_dist / (top - bottom);
-	out->a1d[8] = (right + left) / (right - left);
-	out->a1d[9] = (top + bottom) / (top - bottom);
-	out->a1d[10] = -(far_dist + near_dist) / (far_dist - near_dist);
-	out->a1d[11] = -1.0f;
-	out->a1d[14] = -2.0f * far_dist * near_dist / (far_dist - near_dist);
-}
-
-void opengl_create_orthographic_projection_matrix(matrix4* out, float left, float right, float bottom, float top, float near_dist, float far_dist)
-{
-	memset(out, 0, sizeof(matrix4));
-
-	out->a1d[0] = 2.0f / (right - left);
-	out->a1d[5] = 2.0f / (top - bottom);
-	out->a1d[10] = -2.0f / (far_dist - near_dist);
-	out->a1d[12] = -(right + left) / (right - left);
-	out->a1d[13] = -(top + bottom) / (top - bottom);
-	out->a1d[14] = -(far_dist + near_dist) / (far_dist - near_dist);
-	out->a1d[15] = 1.0f;
-}
-
 extern bool Glowpoint_override;
 bool Glowpoint_override_save;
 

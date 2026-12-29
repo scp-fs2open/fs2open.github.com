@@ -7,6 +7,8 @@
 
 #include <graphics/util/uniform_structs.h>
 
+#include <algorithm>
+
 transform_stack gr_model_matrix_stack;
 matrix4 gr_view_matrix;
 matrix4 gr_model_view_matrix;
@@ -292,10 +294,12 @@ void gr_set_proj_matrix(fov_t fov, float aspect, float z_near, float z_far) {
 	if (gr_ortho_override_active && std::holds_alternative<float>(fov)) {
 		float half_h = gr_ortho_override_distance * tanf(std::get<float>(fov) * 0.5f);
 		float half_w = half_h * aspect;
+		// orthographic depth is evenly spaced, so the whole draw distance would leave steps of 6 cm on a ship up close
+		const float ortho_far = std::min(z_far, gr_ortho_override_distance + 100000.0f);
 		if (gr_screen.rendering_to_texture != -1) {
-			create_orthographic_projection_matrix(&gr_projection_matrix, -half_w, half_w, half_h, -half_h, z_near, z_far);
+			create_orthographic_projection_matrix(&gr_projection_matrix, -half_w, half_w, half_h, -half_h, z_near, ortho_far);
 		} else {
-			create_orthographic_projection_matrix(&gr_projection_matrix, -half_w, half_w, -half_h, half_h, z_near, z_far);
+			create_orthographic_projection_matrix(&gr_projection_matrix, -half_w, half_w, -half_h, half_h, z_near, ortho_far);
 		}
 		// Clear after the first call so that shadow/deferred
 		// restore calls later in the same frame are not affected

@@ -22,33 +22,34 @@ float depth_at_distance(float distance)
 	return window_depth(gr_projection_matrix.a1d[10] * -distance + gr_projection_matrix.a1d[14], distance);
 }
 
-// runs each test with clip space depth from 0 to 1 and, as on OpenGL without clip control, from -1 to 1
+// restores the projection state that the tests change
 class ReversedDepth : public ::testing::TestWithParam<bool> {
   protected:
 	void SetUp() override
 	{
 		saved_range = Gr_clip_depth_zero_to_one;
 		saved_viewport = gr_screen.gf_set_viewport;
-		saved_matrix = gr_projection_matrix;
-		Gr_clip_depth_zero_to_one = GetParam();
+		saved_near = gr_near_plane;
 		gr_screen.gf_set_viewport = [](int, int, int, int) {};
 	}
 	void TearDown() override
 	{
 		Gr_clip_depth_zero_to_one = saved_range;
+		gr_end_proj_matrix();
+		gr_near_plane = saved_near;
 		gr_screen.gf_set_viewport = saved_viewport;
-		gr_projection_matrix = saved_matrix;
 	}
 
 	bool saved_range = false;
+	float saved_near = 0.0f;
 	decltype(gr_screen.gf_set_viewport) saved_viewport;
-	matrix4 saved_matrix{};
 };
 } // namespace
 
 // The shaders turn depth into a distance with one formula, whichever clip range is in use
 TEST_P(ReversedDepth, DepthGivesTheDistanceBack)
 {
+	Gr_clip_depth_zero_to_one = GetParam();
 	const float z_near = 1.0f;
 	const float z_far = 1e6f;
 	gr_set_proj_matrix(0.75f, 1.6f, z_near, z_far);
@@ -62,6 +63,7 @@ TEST_P(ReversedDepth, DepthGivesTheDistanceBack)
 
 TEST_P(ReversedDepth, ShadowMapsStoreTheNearestAsOne)
 {
+	Gr_clip_depth_zero_to_one = GetParam();
 	light_frustum_info info{};
 	info.min.xyz = {-50.0f, -50.0f, 10.0f};
 	info.max.xyz = {50.0f, 50.0f, 500.0f};
@@ -74,21 +76,13 @@ TEST_P(ReversedDepth, ShadowMapsStoreTheNearestAsOne)
 	EXPECT_NEAR(depth(-500.0f), GR_FAR_DEPTH, 1e-5f);
 }
 
+// the values are the clip range: 0 to 1, and -1 to 1 as on OpenGL without clip control
 INSTANTIATE_TEST_SUITE_P(BothClipRanges, ReversedDepth, ::testing::Bool());
 
 // two surfaces half a meter apart, 20 km away, are one value in a 24-bit buffer
-TEST(ReversedDepthPrecision, SeparatesDistantSurfaces)
+TEST_F(ReversedDepth, SeparatesDistantSurfaces)
 {
-	const bool saved_range = Gr_clip_depth_zero_to_one;
-	const auto saved_viewport = gr_screen.gf_set_viewport;
-	const matrix4 saved_matrix = gr_projection_matrix;
 	Gr_clip_depth_zero_to_one = true;
-	gr_screen.gf_set_viewport = [](int, int, int, int) {};
-
 	gr_set_proj_matrix(0.75f, 1.6f, 1.0f, 1e6f);
 	EXPECT_GT(depth_at_distance(20000.0f), depth_at_distance(20000.5f));
-
-	Gr_clip_depth_zero_to_one = saved_range;
-	gr_screen.gf_set_viewport = saved_viewport;
-	gr_projection_matrix = saved_matrix;
 }

@@ -42,7 +42,7 @@ void main()
 	float decay = 1.0;
 	vec4 sum = vec4(0.0);
 	vec4 mask = texture(cockpit, fragTexCoord.st);
-	// with no cockpit drawn, Vulkan binds a white placeholder here
+	// without a cockpit, Vulkan binds a white placeholder here
 	if (mask.r > 0.0 && mask.r < 1.0) {
 		fragOut0 = vec4(cp_intensity);
 		return;
