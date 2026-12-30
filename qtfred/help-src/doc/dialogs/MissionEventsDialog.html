@@ -26,6 +26,12 @@ language and the operators available.</p>
 or operator search. Double-clicking a leaf node (one that cannot be expanded) will do 
 the same. Double-clicking other nodes will only expand that part of the tree. Copy and
 pasting are also available.</p>
+<p>The box above the tree shows only the events whose name contains the typed text. The
+selected event always stays in the list, and events can't be moved until the box is
+empty.</p>
+<p>When an operator has several number arguments, the line under the tree shows their sum,
+for example the delays in <code>send-message-list</code>. Variables and operators that return
+a number are not part of the sum, and the line says how many there are.</p>
 <p>Events are evaluated in list order each frame. Order matters: events earlier in the
 list are processed first, which can affect timing when events interact.</p>
 
@@ -127,7 +133,8 @@ name. Use the arrow buttons to reorder messages in the list.</p>
         sent.</td></tr>
     <tr><td>Head ANI</td><td>The talking-head animation file shown with the message.
         Choose from the dropdown for quick access or browse the gallery.</td></tr>
-    <tr><td>Wave file</td><td>The audio file played when this message is sent.</td></tr>
+    <tr><td>Wave file</td><td>The audio file played when this message is sent. The line below shows its length,
+        sample rate, channels and size, or that the file was not found.</td></tr>
     <tr><td>Persona</td><td>When a message has a persona assigned and is sent with
         <code>wingman</code> as the source, the engine finds a random ship from the
         player's wing that matches this persona to act as sender. If no matching ship

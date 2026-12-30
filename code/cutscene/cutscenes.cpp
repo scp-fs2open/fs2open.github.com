@@ -176,6 +176,7 @@ void parse_cutscene_table(const char* filename)
 			{
 				// The original code assumes the first movie is the intro, so make it viewable
 				csnp->flags.set(Cutscene::Cutscene_Flags::Viewable);
+				csnp->flags.set(Cutscene::Cutscene_Flags::Default_viewable);
 			}
 
 			if (optional_string("$Always Viewable:"))
@@ -252,6 +253,15 @@ void cutscene_mark_viewable(const char* filename)
 	}
 
 	Warning(LOCATION, "Could not find cutscene '%s' in listing; cannot mark it viewable...", filename);
+}
+
+// makes only the cutscenes which are viewable by default viewable
+void cutscene_reset_to_default()
+{
+	for (auto& cut : Cutscenes)
+	{
+		cut.flags.set(Cutscene::Cutscene_Flags::Viewable, cut.flags[Cutscene::Cutscene_Flags::Default_viewable]);
+	}
 }
 
 #define NUM_BUTTONS                8

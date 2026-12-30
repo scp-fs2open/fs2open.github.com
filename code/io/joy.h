@@ -199,6 +199,11 @@ namespace io
 			int getHatDownCount(int index, HatPosition pos, bool ext, bool reset);
 
 			/**
+			 * @brief Sets the down counts of all buttons, axis buttons, and hats back to zero
+			 */
+			void resetDownCounts();
+
+			/**
 			 * @brief Gets the number of axes on this joystick
 			 * @return The number of axes
 			 */
@@ -409,6 +414,11 @@ float joy_down_time(const CC_bind &bind);
 int joy_down_count(const CC_bind &bind, int reset_count);
 
 int joy_down(const CC_bind &bind);
+
+/**
+ * @brief Forgets all presses that haven't been read yet.  Inputs that are still held stay held.
+ */
+void joy_flush();
 
 short joy_get_button_axis(const short cid, short btn);
 
