@@ -3318,7 +3318,7 @@ void send_secondary_fired_packet( ship *shipp, int bank, ushort starting_sig, tr
 	}
 
 	// if this is a dumbfire weapon then skip it since it's client fired
-	if ( !Weapon_info[shipp->weapons.secondary_bank_weapons[bank]].is_homing() ) {
+	if ( ship_secondary_is_plain_dumbfire(&shipp->weapons, bank) ) {
 		return;
 	}
 

@@ -14314,8 +14314,9 @@ done_secondary:
 
 					Net_players[player_num].m_player->stats.ms_shots_fired += num_fired;
 				} else if (MULTIPLAYER_CLIENT) {
-					if (!wip->is_homing())
-					send_non_homing_fired_packet(shipp, num_fired, true);
+					if (ship_secondary_is_plain_dumbfire(swp, bank)) {
+						send_non_homing_fired_packet(shipp, num_fired, true);
+					}
 				}
 			} else {
 				Player->stats.ms_shots_fired += num_fired;
