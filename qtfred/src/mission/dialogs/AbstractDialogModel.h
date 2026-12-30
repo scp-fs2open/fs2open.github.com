@@ -32,7 +32,7 @@ class AbstractDialogModel: public QObject {
 	void modify(T& a, const T& b);
 
 	bool _modified = false;
-	void set_modified();
+	virtual void set_modified();
 
  public:
 	AbstractDialogModel(QObject* parent, EditorViewport* viewport);

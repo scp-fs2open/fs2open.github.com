@@ -321,51 +321,7 @@ void EditorViewport::select_objects(const Marking_box& box) {
 
 	ptr = GET_FIRST(&obj_used_list);
 	while (ptr != END_OF_LIST(&obj_used_list)) {
-		valid = 1;
-		if (ptr->flags.any_of(Object::Object_Flags::Hidden,Object::Object_Flags::Locked_from_editing)) {
-			valid = 0;
-		}
-		if (!isObjectVisibleInLayer(ptr)) {
-			valid = 0;
-		}
-
-		Assert(ptr->type != OBJ_NONE);
-		switch (ptr->type) {
-		case OBJ_WAYPOINT:
-			if (!Show_waypoints) {
-				valid = 0;
-			}
-			break;
-
-		case OBJ_START:
-			if (!view.Show_starts || !view.Show_ships) {
-				valid = 0;
-			}
-			break;
-
-		case OBJ_SHIP:
-			if (!view.Show_ships) {
-				valid = 0;
-			}
-
-			if (!view.Show_iff[Ships[ptr->instance].team]) {
-				valid = 0;
-			}
-
-			break;
-
-		case OBJ_PROP:
-			if (!view.Show_props) {
-				valid = 0;
-			}
-			break;
-
-		case OBJ_JUMP_NODE:
-			if (!view.Show_jump_nodes) {
-				valid = 0;
-			}
-			break;
-		}
+		valid = isObjectShown(ptr) && !ptr->flags[Object::Object_Flags::Locked_from_editing];
 
 		g3_rotate_vertex(&v, &ptr->pos);
 		if (!(v.codes & CC_BEHIND) && valid) {
@@ -656,7 +612,7 @@ void EditorViewport::level_object(matrix* orient) {
 
 vec3d EditorViewport::selectionMidpoint(int cur_object_index) const
 {
-	vec3d center;
+	vec3d center = ZERO_VECTOR;
 	float radius;
 
 	if (camera.getOrbitSelectionMidpoint() && editor->getNumMarked() > 1 && get_object_bounds(true, &center, &radius)) {
@@ -703,36 +659,7 @@ int EditorViewport::object_check_collision(object* objp, vec3d* p0, vec3d* p1, v
 		return 0;
 	}
 
-	if ((objp->type == OBJ_WAYPOINT) && !view.Show_waypoints) {
-		return 0;
-	}
-
-	if ((objp->type == OBJ_START) && !view.Show_starts) {
-		return 0;
-	}
-
-	if ((objp->type == OBJ_SHIP) || (objp->type == OBJ_START)) {
-		if (!view.Show_ships) {
-			return 0;
-		}
-
-		if (!view.Show_iff[Ships[objp->instance].team]) {
-			return 0;
-		}
-	}
-
-	if ((objp->type == OBJ_PROP) && !view.Show_props) {
-		return 0;
-	}
-
-	if ((objp->type == OBJ_JUMP_NODE) && !view.Show_jump_nodes) {
-		return 0;
-	}
-
-	if (objp->flags.any_of(Object::Object_Flags::Hidden,Object::Object_Flags::Locked_from_editing)) {
-		return 0;
-	}
-	if (!isObjectVisibleInLayer(objp)) {
+	if (!isObjectShown(objp) || objp->flags[Object::Object_Flags::Locked_from_editing]) {
 		return 0;
 	}
 
@@ -819,7 +746,7 @@ int EditorViewport::select_object(int cx, int cy) {
 	}
 
 	for (auto objp = GET_FIRST(&obj_used_list); objp != END_OF_LIST(&obj_used_list); objp = GET_NEXT(objp)) {
-		if (!isObjectVisibleInLayer(objp)) {
+		if (!isObjectShown(objp)) {
 			continue;
 		}
 		g3_rotate_vertex(&vt, &objp->pos);
@@ -834,6 +761,10 @@ int EditorViewport::select_object(int cx, int cy) {
 				}
 			}
 		}
+	}
+
+	if (best < 0) {
+		return -1;
 	}
 
 	if ((Selection_lock && !Objects[best].flags[Object::Object_Flags::Marked]) || Objects[best].flags[Object::Object_Flags::Locked_from_editing]) {
@@ -1233,6 +1164,49 @@ bool EditorViewport::isObjectVisibleInLayer(const object* objp) const {
 		return true;
 	}
 	return isLayerVisible(getObjectLayerIndex(OBJ_INDEX(objp)));
+}
+
+bool EditorViewport::isObjectShown(const object* objp) const {
+	switch (objp->type) {
+	case OBJ_WAYPOINT:
+		if (!view.Show_waypoints) {
+			return false;
+		}
+		break;
+
+	case OBJ_START:
+	case OBJ_SHIP:
+		if (!view.Show_ships || !view.Show_iff[Ships[objp->instance].team] || (objp->type == OBJ_START && !view.Show_starts)) {
+			return false;
+		}
+		break;
+
+	case OBJ_PROP:
+		if (!view.Show_props) {
+			return false;
+		}
+		break;
+
+	case OBJ_JUMP_NODE:
+		if (!view.Show_jump_nodes) {
+			return false;
+		}
+		break;
+
+	default:
+		break;
+	}
+
+	return !objp->flags[Object::Object_Flags::Hidden] && isObjectVisibleInLayer(objp);
+}
+
+void EditorViewport::viewFiltersChanged() {
+	for (auto* objp : list_range(&obj_used_list)) {
+		if (objp->flags[Object::Object_Flags::Marked] && !isObjectShown(objp)) {
+			editor->unmarkObject(OBJ_INDEX(objp));
+		}
+	}
+	needsUpdate();
 }
 
 void EditorViewport::drag_rotate_save_backup() {
@@ -1772,7 +1746,8 @@ void EditorViewport::view_universe(bool just_marked) {
 	vertex v;
 	object *ptr;
 
-	if (!get_object_bounds(just_marked, &center, &radius))
+	const auto shown = [this](const object* objp) { return isObjectShown(objp); };
+	if (!get_object_bounds(just_marked, &center, &radius, shown))
 		return;
 
 	dist = std::max(radius, fl_sqrt(20.0f)) + 1.0f;
@@ -1781,7 +1756,7 @@ void EditorViewport::view_universe(bool just_marked) {
 
 	ptr = GET_FIRST(&obj_used_list);
 	while (ptr != END_OF_LIST(&obj_used_list)) {
-		if (!just_marked || (ptr->flags[Object::Object_Flags::Marked])) {
+		if (just_marked ? ptr->flags[Object::Object_Flags::Marked] : shown(ptr)) {
 			g3_rotate_vertex(&v, &ptr->pos);
 			Assert(!(v.codes & CC_BEHIND));
 			if (g3_project_vertex(&v) & PF_OVERFLOW)

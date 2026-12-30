@@ -61,6 +61,9 @@
 #endif
 #ifdef WITH_VULKAN
 #include "graphics/vulkan/gr_vulkan.h"
+#ifdef __ANDROID__
+#include "graphics/vulkan/VulkanRenderer.h"
+#endif
 #endif
 
 #include <algorithm>
@@ -87,6 +90,7 @@ gr_capability_def gr_capabilities[] = {
 	GR_CAPABILITY_ENTRY(PERSISTENT_BUFFER_MAPPING),
 	gr_capability_def {gr_capability::CAPABILITY_BPTC, "BPTC Texture Compression"}, //This one had a different parse string already!
 	gr_capability_def {gr_capability::CAPABILITY_S3TC, "S3TC Texture Compression"},
+	gr_capability_def {gr_capability::CAPABILITY_ETC2, "ETC2 Texture Compression"},
 	GR_CAPABILITY_ENTRY(LARGE_SHADER),
 	GR_CAPABILITY_ENTRY(INSTANCED_RENDERING),
 	GR_CAPABILITY_ENTRY(FAST_SHADOWS),
@@ -755,13 +759,16 @@ static SCP_vector<ResolutionInfo> resolution_enumerator()
 	SCP_vector<ResolutionInfo> out;
 	const bool video_was_inited = SDL_WasInit(SDL_INIT_VIDEO) != 0;
 	if ( !video_was_inited && !SDL_InitSubSystem(SDL_INIT_VIDEO) ) {
-		mprintf(("resolution_default: could not initialize SDL video to query desktop mode: %s\n", SDL_GetError()));
+		mprintf(("resolution_enumerator: could not initialize SDL video to list display modes: %s\n", SDL_GetError()));
 		return {};
 	}
 
 	auto modes = SDL_GetFullscreenDisplayModes(VideoDisplayOption->getValue(), nullptr);
 
 	if ( !modes ) {
+		if ( !video_was_inited ) {
+			SDL_QuitSubSystem(SDL_INIT_VIDEO);
+		}
 		return out;
 	}
 
@@ -1031,8 +1038,8 @@ static auto AAOption __UNUSED = options::OptionBuilder<AntiAliasMode>("Graphics.
                      .finish();
 
 FsrMode Gr_fsr_mode = FsrMode::Off;
-int Gr_fsr_major_version = 0;
-SCP_vector<SCP_string> Gr_fsr_versions;
+int Gr_upscaler_provider = 0;
+SCP_vector<TemporalUpscalerProvider> Gr_upscaler_providers;
 int Gr_max_output_size = 0;
 float Gr_composition_scale = 1.0f;
 bool Gr_native_res_hud = false;
@@ -1043,8 +1050,21 @@ static float output_scale_factor()
 	std::optional<std::pair<int, int>> output;
 	if (openxr_requested()) {
 		output = openxr_get_eye_resolution();
-	} else if (Cmdline_window_res.has_value()) {
-		output = std::make_pair(static_cast<int>(Cmdline_window_res->first), static_cast<int>(Cmdline_window_res->second));
+	} else {
+#if defined(__ANDROID__) && defined(WITH_VULKAN)
+		// Android's native surface can differ from the requested SDL window size.
+		if (gr_screen.mode == GraphicsAPI::Vulkan) {
+			if (const auto* renderer = graphics::vulkan::getRendererInstance()) {
+				const auto extent = renderer->getSwapChainExtent();
+				if (extent.width > 0 && extent.height > 0) {
+					output.emplace(extent.width, extent.height);
+				}
+			}
+		}
+#endif
+		if (!output.has_value() && Cmdline_window_res.has_value()) {
+			output = Cmdline_window_res;
+		}
 	}
 	if (!output.has_value()) {
 		return 1.0f;
@@ -1127,9 +1147,9 @@ void gr_screen_layer_end()
 	gr_screen.gf_screen_layer_end();
 }
 
-static int fsr_setting(FsrMode mode, int major_version)
+static int fsr_setting(FsrMode mode, int provider)
 {
-	return mode == FsrMode::Off ? 0 : major_version * 10 + static_cast<int>(mode);
+	return mode == FsrMode::Off ? 0 : provider * 10 + static_cast<int>(mode);
 }
 
 static SCP_vector<int> fsr_setting_enumerator()
@@ -1138,11 +1158,10 @@ static SCP_vector<int> fsr_setting_enumerator()
 
 	// Options are also enumerated before gr_init has set up the renderer.
 	if (gr_screen.gf_is_capable && gr_is_capable(gr_capability::CAPABILITY_FSR)) {
-		for (const auto& version : Gr_fsr_versions) {
-			const int major = atoi(version.c_str());
-			out.push_back(fsr_setting(FsrMode::AA, major));
+		for (const auto& provider : Gr_upscaler_providers) {
+			out.push_back(fsr_setting(FsrMode::AA, provider.settingId));
 			if (output_scale_factor() > 1.0f) {
-				out.push_back(fsr_setting(FsrMode::Upscale, major));
+				out.push_back(fsr_setting(FsrMode::Upscale, provider.settingId));
 			}
 		}
 	}
@@ -1158,9 +1177,9 @@ static SCP_string fsr_setting_display(int setting)
 	}
 
 	SCP_string label = "FSR";
-	for (const auto& name : Gr_fsr_versions) {
-		if (atoi(name.c_str()) == setting / 10) {
-			label += " " + name;
+	for (const auto& provider : Gr_upscaler_providers) {
+		if (provider.settingId == setting / 10) {
+			label = provider.label;
 			break;
 		}
 	}
@@ -1171,7 +1190,7 @@ static void fsr_apply_setting(int setting)
 {
 	const int mode = setting % 10;
 	Gr_fsr_mode = mode <= static_cast<int>(FsrMode::Upscale) ? static_cast<FsrMode>(mode) : FsrMode::Off;
-	Gr_fsr_major_version = setting / 10;
+	Gr_upscaler_provider = setting / 10;
 }
 
 // -fsr only names a mode, and what of it can run is only known once the renderer is up. Settle it on the closest
@@ -1205,14 +1224,14 @@ static void fsr_resolve_cmdline_setting()
 
 // coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
 static auto FsrOption __UNUSED = options::OptionBuilder<int>("Graphics.FSR",
-                     std::pair<const char*, int>{"AMD FSR", -1},
-                     std::pair<const char*, int>{"AMD's temporal anti aliasing and upscaling. AA keeps the rendering resolution. Upscale renders the 3D scene at the configured resolution and upscales it to the window/monitor resolution.", -1})
+                     std::pair<const char*, int>{"Temporal AA and Upscaling", -1},
+                     std::pair<const char*, int>{"Temporal anti-aliasing and upscaling. AA keeps the rendering resolution. Upscale renders the 3D scene at the configured resolution and upscales it to the window/monitor resolution.", -1})
                      .category(std::make_pair("Graphics", 1825))
                      .level(options::ExpertLevel::Advanced)
                      .enumerator(fsr_setting_enumerator)
                      .display(fsr_setting_display)
                      .flags({options::OptionFlags::ForceMultiValueSelection})
-                     .default_func([]() { return fsr_setting(Gr_fsr_mode, Gr_fsr_major_version); } )
+                     .default_func([]() { return fsr_setting(Gr_fsr_mode, Gr_upscaler_provider); } )
                      .change_listener([](const int& setting, bool) {
                          fsr_apply_setting(setting);
                          return true;
@@ -2626,6 +2645,15 @@ bool gr_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps, GraphicsAPI 
 		}
 	}
 
+	// older builds' -get_flags reported 0x0 for every display, and a launcher can have saved it
+	if (width <= 0 || height <= 0) {
+		const auto desktop = resolution_default();
+		const bool known = desktop.width > 0 && desktop.height > 0;
+		width = known ? static_cast<int>(desktop.width) : 1024;
+		height = known ? static_cast<int>(desktop.height) : 768;
+		mprintf(("Ignoring a resolution with no size and using %dx%d\n", width, height));
+	}
+
 	if (Cmdline_center_res != NULL) {
 		int tmp_center_width = 0;
 		int tmp_center_height = 0;
@@ -3016,7 +3044,9 @@ void gr_bitmap(int _x, int _y, int resize_mode, bool mirror, float scale_factor)
 		return;
 	}
 
-	bm_get_info(gr_screen.current_bitmap, &_w, &_h, NULL, NULL, NULL);
+	if (bm_get_original_size(gr_screen.current_bitmap, &_w, &_h) < 0) {
+		return;
+	}
 
 	if (scale_factor != 1.0f) {
 		_w = static_cast<int>(_w * scale_factor);
@@ -4036,6 +4066,7 @@ SCP_vector<DisplayData> gr_enumerate_displays()
 	auto displays = SDL_GetDisplays(nullptr);
 
 	if ( !displays ) {
+		SDL_QuitSubSystem(SDL_INIT_VIDEO);
 		return data;
 	}
 
@@ -4046,7 +4077,7 @@ SCP_vector<DisplayData> gr_enumerate_displays()
 		display.index = i;
 
 		SDL_Rect bounds;
-		if ( !SDL_GetDisplayBounds(id, &bounds) ) {
+		if ( SDL_GetDisplayBounds(id, &bounds) ) {
 			display.x = bounds.x;
 			display.y = bounds.y;
 			display.width = bounds.w;

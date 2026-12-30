@@ -139,12 +139,22 @@ int jpeg_read_header(const char *real_filename, CFILE *img_cfp, int *w, int *h, 
 	// setup to read data via CFILE
 	jpeg_cfile_src(&jpeg_info, jpeg_file);
 
-	jpeg_read_header(&jpeg_info, TRUE);
+	// FALSE, because a file that ends before its size is given would otherwise stop the game
+	if (jpeg_read_header(&jpeg_info, FALSE) != JPEG_HEADER_OK) {
+		Jpeg_Set_Error(JPEG_ERROR_READING);
+	}
+
+	// libjpeg has no conversion from CMYK to RGB
+	if (jpeg_info.out_color_space == JCS_CMYK) {
+		mprintf(("jpgutils: '%s' is a CMYK image, which isn't supported\n", real_filename));
+		Jpeg_Set_Error(JPEG_ERROR_READING);
+	}
 
 	// send the info back out
 	if (w) *w = jpeg_info.image_width;
 	if (h) *h = jpeg_info.image_height;
-	if (bpp) *bpp = (jpeg_info.num_components * 8);
+	// jpeg_read_bitmap() always writes three bytes per pixel, even for a grayscale file
+	if (bpp) *bpp = 24;
 
 	// cleanup
 	jpeg_destroy_decompress(&jpeg_info);
@@ -204,6 +214,9 @@ int jpeg_read_bitmap(const char *real_filename, ubyte *image_data, ubyte * /*pal
 
 		jpeg_read_header(&jpeg_info, TRUE);
 
+		// makes libjpeg expand a grayscale file to three components
+		jpeg_info.out_color_space = JCS_RGB;
+
 		// memory for the storage of each scanline
 		jpeg_calc_output_dimensions(&jpeg_info);
 
@@ -231,7 +244,6 @@ int jpeg_read_bitmap(const char *real_filename, ubyte *image_data, ubyte * /*pal
 			// code is used in its original state
 			// NOTE: assumes only one scanline is being read at a time. If
 			// multiple lines are read this needs updating
-			// also note that this doesn't deal with jpegs that are greyscale
 			JSAMPLE tmp;
 			for (int k = 2; k < size; k += 3) {
 				tmp = buffer[0][k - 2];
@@ -286,14 +298,13 @@ boolean jpeg_cf_fill_input_buffer(j_decompress_ptr cinfo)
 	if (nbytes <= 0) {
 		if (src->start_of_file) {	// Treat empty input file as fatal error
 			Jpeg_Set_Error(JPEG_ERROR_READING);
+			return FALSE;
 		}
 
-		// Insert a fake EOI marker
+		// Insert a fake EOI marker, so a file that was cut off ends here
 		src->buffer[0] = (JOCTET) 0xFF;
 		src->buffer[1] = (JOCTET) JPEG_EOI;
 		nbytes = 2;
-
-		return FALSE;
 	}
 
 	src->pub.next_input_byte = src->buffer;

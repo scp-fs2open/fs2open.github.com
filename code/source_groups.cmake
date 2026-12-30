@@ -194,6 +194,12 @@ add_file_folder("ddsutils"
 	ddsutils/ddsutils.h
 )
 
+# texture transcode cache files
+add_file_folder("texcache"
+	texcache/tex_cache.cpp
+	texcache/tex_cache.h
+)
+
 # Debris files
 add_file_folder("Debris"
 	debris/debris.cpp
@@ -1024,6 +1030,8 @@ add_file_folder("Nebula"
 	nebula/neb.h
 	nebula/neblightning.cpp
 	nebula/neblightning.h
+	nebula/poof_overdraw.cpp
+	nebula/poof_overdraw.h
 	nebula/volumetrics.cpp
 	nebula/volumetrics.h
 )
@@ -1647,6 +1655,8 @@ add_file_folder("Scripting\\\\Api\\\\Objs"
 	scripting/api/objs/techroom.h
 	scripting/api/objs/texture.cpp
 	scripting/api/objs/texture.h
+	scripting/api/objs/texture_replacement.cpp
+	scripting/api/objs/texture_replacement.h
 	scripting/api/objs/texturemap.cpp
 	scripting/api/objs/texturemap.h
     scripting/api/objs/time_obj.cpp

@@ -209,6 +209,7 @@ class FredView: public QMainWindow, public IDialogProvider {
  private:
 	bool saveMissionToCurrentPath();
 	bool saveMissionAs();
+	void updateWindowTitle();
 	void openAndRunErrorChecker();
 	void autoRunErrorChecker();
 	// Runs the error checker before a save (no mutations, no potential issues).
@@ -294,6 +295,7 @@ class FredView: public QMainWindow, public IDialogProvider {
 	QAction* _controlModeCurrentShip = nullptr;
 
 	QString saveName = nullptr;
+	QString _recoveredFromPath;
 	MissionFormat _missionSaveFormat = MissionFormat::STANDARD;
 
 	std::unique_ptr<Ui::FredView> ui;

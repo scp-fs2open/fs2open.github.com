@@ -32,10 +32,12 @@ class TIMESTAMP;
 #define OOC_PRIMARY_BANK			(1<<3)
 #define OOC_PRIMARY_LINKED			(1<<4)
 #define OOC_AFTERBURNER_ON			(1<<5)
-// two spots now left for more OOC flags
+// bits 6 and 7 hold the current secondary bank; an older client always sends bank 0
+#define OOC_SECONDARY_BANK_SHIFT	6
+#define OOC_SECONDARY_BANK_MASK		(3<<OOC_SECONDARY_BANK_SHIFT)
 
-// Cyborg17, Server will be tracking only the last 0.5-1.0 second of frames
-#define MAX_FRAMES_RECORDED		30
+// Half a second of ship history at the 120 fps cap, enough to cover MULTI_INTERP_BUFFER_MS plus a client's ping
+#define MAX_FRAMES_RECORDED		64
 #define PRIMARY_PACKET_CUTOFF			2000
 
 // one special value to help with multilock
@@ -85,7 +87,8 @@ matrix multi_ship_record_lookup_orientation(object* objp, int frame);
 int multi_ship_record_find_time_after_frame(int client_frame, int frame, int time_elapsed);
 
 // This stores the information we got from the client to create later.
-void multi_ship_record_add_rollback_shot(object* pobjp, vec3d* pos, matrix* orient, int frame, bool secondary);
+void multi_ship_record_add_rollback_shot(object* pobjp, vec3d* pos, matrix* orient, int frame, bool secondary,
+	int secondary_bank, bool dual_fire);
 
 // Lookup whether rollback mode is on
 bool multi_ship_record_get_rollback_wep_mode();

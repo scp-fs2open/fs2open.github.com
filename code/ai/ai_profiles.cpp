@@ -35,6 +35,7 @@ void set_flag(ai_profile_t *profile, const char *name, AI::Profile_Flags flag)
 		bool val;
 		stuff_boolean(&val);
         profile->flags.set(flag, val);
+		profile->explicit_flags.set(flag);
 	}
 }
 
@@ -767,10 +768,15 @@ void parse_ai_profiles_tbl(const char *filename)
 				set_flag(profile, "$fix stale AI order state:", AI::Profile_Flags::Fix_stale_ai_order_state);
 
 				set_flag(profile, "$fix autoaim:", AI::Profile_Flags::Fix_autoaim);
+				set_flag(profile, "$fix stranded rearm queue:", AI::Profile_Flags::Fix_stranded_rearm_queue);
 
 				set_flag(profile, "$max player attackers applies to AI ships:", AI::Profile_Flags::Max_attackers_applies_to_ai);
 
 				set_flag(profile, "$fix max attackers:", AI::Profile_Flags::Fix_max_attackers);
+
+				set_flag(profile, "$use expanded courage logic:", AI::Profile_Flags::Use_expanded_courage_logic);
+
+				set_flag(profile, "$consistent dinky shockwaves:", AI::Profile_Flags::Consistent_dinky_shockwaves);
 
 				// end of options ----------------------------------------
 
@@ -861,6 +867,7 @@ void ai_profile_t::reset()
     memset(profile_name, 0, sizeof(profile_name));
 
     flags.reset();
+    explicit_flags.reset();
 
     los_min_detection_radius = 10.0f;
     ai_path_mode = AI_PATH_MODE_NORMAL;
@@ -887,6 +894,8 @@ void ai_profile_t::reset()
 	attack_any_idle_circle_distance = 100.0f;
 
 	default_form_on_wing_priority = 99;	// as originally assigned in ai_add_goal_sub_sexp()
+
+	dinky_shockwave_multiplier = Dinky_shockwave_default_multiplier;
 
     for (int i = 0; i < NUM_SKILL_LEVELS; ++i) {
         max_incoming_asteroids[i] = 0;
@@ -1021,6 +1030,8 @@ void ai_profile_t::reset()
 	if (mod_supports_version(27, 0, 0)) {
 		flags.set(AI::Profile_Flags::Fix_filtered_chase_achievability);
 		flags.set(AI::Profile_Flags::Fix_autoaim);
+		flags.set(AI::Profile_Flags::Fix_stranded_rearm_queue);
 		flags.set(AI::Profile_Flags::Fix_max_attackers);
+		flags.set(AI::Profile_Flags::Consistent_dinky_shockwaves);
 	}
 }

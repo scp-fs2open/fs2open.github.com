@@ -18,7 +18,7 @@ static void maybe_add_head(SCP_vector<SCP_string>& list, const char* name)
 static void sort_heads(SCP_vector<SCP_string>& list)
 {
 	if (list.size() > 1) {
-		std::sort(list.begin() + 1, list.end(), lcase_lessthan);
+		std::sort(list.begin() + 1, list.end(), SCP_string_lcase_less_than());
 	}
 }
 
@@ -138,7 +138,7 @@ void MissionEventsDialogModel::initializeEvents()
 
 		// we must check for the case of the repeat count being 0.  This would happen if the repeat
 		// count is not specified in a mission
-		if (m_events[i].repeat_count <= 0) {
+		if (m_events[i].repeat_count == 0) {
 			m_events[i].repeat_count = 1;
 		}
 	}
@@ -1103,7 +1103,7 @@ void MissionEventsDialogModel::deleteMessage()
 		m_messages[m_cur_msg].wave_info.name = nullptr;
 	}
 
-	SCP_string buf = "<" + SCP_string(m_messages[m_cur_msg].name) + ">";
+	SCP_string buf = "<" + SCP_truncate_copy(m_messages[m_cur_msg].name, NAME_LENGTH - 3) + ">";
 	update_sexp_references(m_messages[m_cur_msg].name, buf.c_str(), OPF_MESSAGE);
 	update_sexp_references(m_messages[m_cur_msg].name, buf.c_str(), OPF_MESSAGE_OR_STRING);
 

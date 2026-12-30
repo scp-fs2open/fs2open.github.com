@@ -234,8 +234,9 @@ void ShipSpecialDamage::update_ship(int shipnum)
 				m_duration = 2;
 				MessageBox("Death roll time must be at least 2 milliseconds!");
 			}
-			shipp->special_exp_deathroll_time = m_duration;
 		}
+		// OnEnableDeathrollTime() sets this to 0 when the box is unchecked
+		shipp->special_exp_deathroll_time = m_duration;
 	} else {
 		shipp->use_special_explosion = false;
 		shipp->special_exp_inner = -1;

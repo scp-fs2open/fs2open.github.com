@@ -133,6 +133,9 @@ void ReorderDialogModel::moveItem(Type type, int from_pos, int to_pos)
 
 	set_modified();
 	_editor->missionChanged();
+
+	// the open editors still have the old slots, and would store one ship's data in another
+	_editor->currentObjectChanged(_editor->currentObject);
 }
 
 } // namespace fso::fred::dialogs

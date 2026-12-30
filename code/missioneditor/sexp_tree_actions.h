@@ -125,6 +125,8 @@ public:
 	static void refresh_variable_in_open_trees(const SCP_unordered_map<SCP_string, int>& renamed);
 	// Counts variable nodes with this exact name in every live tree, including edits not yet saved to Sexp_nodes
 	static int count_variable_in_open_trees(const char* variable_name);
+	// Whether any sexp in the mission uses this variable, as it was last saved to Sexp_nodes or as it is in a live tree
+	static bool is_variable_used(const char* variable_name);
 	// Rename all container name and container data nodes matching old_name to new_name.
 	// Returns true if any nodes were renamed.
 	bool rename_container_nodes(const SCP_string& old_name, const SCP_string& new_name);
