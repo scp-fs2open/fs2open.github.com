@@ -749,7 +749,9 @@ void multi_assign_player_ship( int net_player_num, object *objp,int ship_class )
 
 	// find the parse object for this ship.  Also, set the wingman status stuff so wingman status gauge
 	// works properly.
-	Net_players[net_player_num].p_info.p_objp = mission_parse_get_arrival_ship( shipp->ship_name );
+	// (a script may have renamed the ship, but not its parse object)
+	const auto entry = ship_registry_get(shipp->ship_name);
+	Net_players[net_player_num].p_info.p_objp = (entry != nullptr) ? entry->p_objp_or_null() : nullptr;
 	Assert( Net_players[net_player_num].p_info.p_objp != nullptr );		// get allender -- ship should be on list
 
 	// game server and this client need to initialize this information so object updating
