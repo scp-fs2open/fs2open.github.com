@@ -433,7 +433,7 @@ public:
 	bool invert_agnostic_equals(const CC_bind &B) const;
 
 	/*!
-	 * Clears the binding and flags.  Some flags are retained.
+	 * Clears the binding and flags.  An empty binding must have no flags, or it won't match the empty slots in a preset.
 	 */
 	void clear();
 
@@ -473,12 +473,13 @@ public:
 	SCP_string textify() const;
 
 	/*!
-	 * Sets the inversion state of this binding according to the passed bool. True = inverted, false = normal
+	 * Sets the inversion state of this binding according to the passed bool. True = inverted, false = normal.
+	 * Does nothing if not bound.
 	 */
 	void invert(bool);
 
 	/*!
-	 * Toggles the inversion state
+	 * Toggles the inversion state.  Does nothing if not bound.
 	 */
 	void invert_toggle();
 
