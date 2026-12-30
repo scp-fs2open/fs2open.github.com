@@ -6622,6 +6622,8 @@ void process_post_sync_data_packet(ubyte *data, header *hinfo)
 		for (j = 0; j < shipp->weapons.num_primary_banks; j++) {
 			shipp->weapons.primary_bank_weapons[j] = static_cast<int>(primary_weapons[j]);
 			shipp->weapons.primary_bank_start_ammo[j] = (int)std::lround(Ship_info[shipp->ship_info_index].primary_bank_ammo_capacity[j] / Weapon_info[shipp->weapons.primary_bank_weapons[j]].cargo_size);
+			// this packet has no gun ammo; the loadout fills every gun, and an in-game joiner gets its ship's real count later
+			shipp->weapons.primary_bank_ammo[j] = get_max_ammo_count_for_primary_bank(shipp->ship_info_index, j, shipp->weapons.primary_bank_weapons[j]);
 		}
 
 		// secondary weapon info
