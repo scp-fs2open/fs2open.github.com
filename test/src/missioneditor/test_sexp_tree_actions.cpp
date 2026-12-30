@@ -60,6 +60,23 @@ int add_node(SexpTreeModel& model, ISexpTreeUI& ui, int parent, int type, const 
 
 } // namespace
 
+TEST(SexpTreeActions, renamedMessageKeepsSenderWithSameName)
+{
+	SexpTreeModel model;
+	RecordingTreeUI ui;
+	SexpTreeActions actions(model, ui);
+
+	const int send = add_node(model, ui, -1, SEXPT_OPERATOR | SEXPT_VALID, "send-message");
+	const int sender = add_node(model, ui, send, SEXPT_STRING | SEXPT_VALID, "Alpha 1");
+	add_node(model, ui, send, SEXPT_STRING | SEXPT_VALID, "High");
+	const int message = add_node(model, ui, send, SEXPT_STRING | SEXPT_VALID, "alpha 1");
+
+	actions.rename_message_nodes("Alpha 1", "Alpha 1 reports");
+
+	EXPECT_STREQ(model.tree_nodes[sender].text, "Alpha 1");
+	EXPECT_STREQ(model.tree_nodes[message].text, "Alpha 1 reports");
+}
+
 TEST(SexpTreeActions, addedOperatorIsExpanded)
 {
 	SexpTreeModel model;

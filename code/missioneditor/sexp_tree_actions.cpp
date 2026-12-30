@@ -1114,3 +1114,22 @@ bool SexpTreeActions::rename_container_nodes(const SCP_string& old_name, const S
 
 	return renamed_anything;
 }
+
+void SexpTreeActions::rename_message_nodes(const char* old_name, const char* new_name)
+{
+	constexpr int not_plain_text = SEXPT_OPERATOR | SEXPT_VARIABLE | SEXPT_CONTAINER_NAME | SEXPT_CONTAINER_DATA;
+
+	for (int i = 0; i < sz2i(_model.tree_nodes.size()); i++) {
+		auto& node = _model.tree_nodes[i];
+		if (!(node.type & SEXPT_STRING) || (node.type & not_plain_text) || stricmp(node.text, old_name) != 0) {
+			continue;
+		}
+
+		// a ship or an event may have the same name as the message
+		const int opf = _model.query_node_argument_type(i);
+		if (opf == OPF_MESSAGE || opf == OPF_MESSAGE_OR_STRING) {
+			strcpy_s(node.text, new_name);
+			_ui.ui_set_item_text(node.handle, node.text);
+		}
+	}
+}

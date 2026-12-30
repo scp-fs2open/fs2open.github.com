@@ -130,6 +130,8 @@ public:
 	// Rename all container name and container data nodes matching old_name to new_name.
 	// Returns true if any nodes were renamed.
 	bool rename_container_nodes(const SCP_string& old_name, const SCP_string& new_name);
+	// Rename every message argument matching old_name in this tree.
+	void rename_message_nodes(const char* old_name, const char* new_name);
 
 private:
 	// Update model flags and synchronize the widget's inline editability.

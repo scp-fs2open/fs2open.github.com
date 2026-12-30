@@ -23,6 +23,8 @@
 #include "localization/localize.h"
 #include "mod_table/mod_table.h"
 
+#include <algorithm>
+
 #ifdef _DEBUG
 #undef THIS_FILE
 static char THIS_FILE[] = __FILE__;
@@ -624,6 +626,12 @@ void event_editor::OnButtonOk()
 	for (auto &event: Mission_events) {
 		free_sexp2(event.formula);
 		event.result = 0;  // use this as a processed flag
+	}
+
+	// ship cues and goals can send messages too; the events' own tree already has the new names
+	for (const auto &name_pair: m_message_renames) {
+		update_sexp_references(name_pair.first.c_str(), name_pair.second.c_str(), OPF_MESSAGE);
+		update_sexp_references(name_pair.first.c_str(), name_pair.second.c_str(), OPF_MESSAGE_OR_STRING);
 	}
 	
 	// rename all sexp references to old events
@@ -1404,6 +1412,12 @@ void event_editor::OnSelchangeMessageList()
 	update_cur_message();
 }
 
+void event_editor::rename_message_references(const SCP_string &old_name, const SCP_string &new_name)
+{
+	m_message_renames.emplace_back(old_name, new_name);
+	m_event_tree._actions.rename_message_nodes(old_name.c_str(), new_name.c_str());
+}
+
 int event_editor::save_message(int num)
 {
 	char *ptr;
@@ -1428,7 +1442,12 @@ int event_editor::save_message(int num)
 		}
 
 		if (!conflict) {  // update name if no conflicts, otherwise keep old name
+			const SCP_string old_name = m_messages[num].name;
 			string_copy(m_messages[num].name, m_message_name, NAME_LENGTH - 1);
+			if (old_name != m_messages[num].name) {
+				rename_message_references(old_name, m_messages[num].name);
+				modified = 1;
+			}
 
 			list = (CListBox *) GetDlgItem(IDC_MESSAGE_LIST);
 			list->DeleteString(num);
@@ -1470,11 +1489,22 @@ int event_editor::save_message(int num)
 		} else {
 			m_messages[num].multi_team = m_message_team;
 		}
-
-		// possible TODO: auto-update event tree references to this message if we renamed it.
 	}
 
 	return 0;
+}
+
+// events refer to messages by name, so two new messages can't share one
+SCP_string event_editor::unique_new_message_name() const
+{
+	const auto taken = [this](const SCP_string &name) {
+		return std::any_of(m_messages.begin(), m_messages.end(), [&name](const MMessage &msg) { return !stricmp(msg.name, name.c_str()); });
+	};
+
+	SCP_string name = "<new message>";
+	for (int n = 1; taken(name); ++n)
+		name = "<new message> " + std::to_string(n);
+	return name;
 }
 
 void event_editor::OnNewMsg() 
@@ -1482,8 +1512,8 @@ void event_editor::OnNewMsg()
 	MMessage msg; 
 
 	save();
-	strcpy_s(msg.name, "<new message>");
-	((CListBox *) GetDlgItem(IDC_MESSAGE_LIST))->AddString("<new message>");
+	strcpy_s(msg.name, unique_new_message_name().c_str());
+	((CListBox *) GetDlgItem(IDC_MESSAGE_LIST))->AddString(msg.name);
 
 	strcpy_s(msg.message, "<put description here>");
 	msg.avi_info.name = NULL;
@@ -1508,7 +1538,7 @@ void event_editor::OnInsertMsg()
 	save();
 
 	MMessage msg;
-	strcpy_s(msg.name, "<new message>");
+	strcpy_s(msg.name, unique_new_message_name().c_str());
 	strcpy_s(msg.message, "<put description here>");
 	msg.avi_info.name = nullptr;
 	msg.wave_info.name = nullptr;
@@ -1546,8 +1576,7 @@ void event_editor::OnDeleteMsg()
 
 	((CListBox *) GetDlgItem(IDC_MESSAGE_LIST))->DeleteString(m_cur_msg);
 	SCP_string buf = "<" + SCP_truncate_copy(m_messages[m_cur_msg].name, NAME_LENGTH - 3) + ">";
-	update_sexp_references(m_messages[m_cur_msg].name, buf.c_str(), OPF_MESSAGE);
-	update_sexp_references(m_messages[m_cur_msg].name, buf.c_str(), OPF_MESSAGE_OR_STRING);
+	rename_message_references(m_messages[m_cur_msg].name, buf);
 
 	m_messages.erase(m_messages.begin() + m_cur_msg); 
 

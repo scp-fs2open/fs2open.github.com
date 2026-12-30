@@ -86,6 +86,11 @@ MissionEventsDialog::MissionEventsDialog(QWidget* parent, EditorViewport* viewpo
 		ui->eventTree->clear();
 	});
 
+	connect(_model.get(), &MissionEventsDialogModel::messageRenamed, this,
+		[this](const SCP_string& old_name, const SCP_string& new_name) {
+			ui->eventTree->_actions.rename_message_nodes(old_name.c_str(), new_name.c_str());
+		});
+
 	connect(_model.get(), &MissionEventsDialogModel::subtreeAdded, this,
 		[this](const SCP_string& name, NodeImage image, int formula) {
 			auto h = ui->eventTree->insert(name.c_str(), image);
