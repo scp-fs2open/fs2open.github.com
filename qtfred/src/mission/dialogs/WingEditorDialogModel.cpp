@@ -807,7 +807,7 @@ bool WingEditorDialogModel::addShipFromLeader()
 	get_absolute_wing_pos(&Objects[objnum].pos, anchor_objp, _currentWingIndex, w->wave_count, false);
 	Objects[objnum].orient = anchor_objp->orient;
 	_editor->add_ship_to_wing(Objects[objnum].instance, _currentWingIndex);
-	_editor->mark_wing(_currentWingIndex);
+	_editor->mark_wing(_currentWingIndex, Editor::LockedObjects::Include);
 
 	set_modified();
 	_editor->missionChanged();
