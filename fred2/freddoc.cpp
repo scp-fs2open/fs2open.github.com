@@ -45,6 +45,7 @@
 #include "starfield/starfield.h"
 #include "weapon/weapon.h"
 #include "scripting/global_hooks.h"
+#include "utils/finally.h"
 
 extern int Num_objects;
 
@@ -90,11 +91,39 @@ void CFREDDoc::AssertValid() const {
 }
 #endif //_DEBUG
 
+// an editor showing a question or a window of its own is mid-close; closing or rebuilding it from outside crashes
+static bool refuse_while_an_editor_is_busy()
+{
+	const char* busy = nullptr;
+	if (Event_editor_dlg != nullptr && !Event_editor_dlg->IsWindowEnabled()) {
+		busy = "Event Editor";
+	} else if (Message_editor_dlg != nullptr && !Message_editor_dlg->IsWindowEnabled()) {
+		busy = "Message Editor";
+	} else if (Debriefing_dialog != nullptr && !Debriefing_dialog->IsWindowEnabled()) {
+		busy = "Debriefing Editor";
+	} else if (Briefing_dialog != nullptr && !Briefing_dialog->IsWindowEnabled()) {
+		busy = "Briefing Editor";
+	} else if (Bg_bitmap_dialog != nullptr && !Bg_bitmap_dialog->IsWindowEnabled()) {
+		busy = "Background Editor";
+	}
+	if (busy == nullptr) {
+		return false;
+	}
+
+	// a refusal with no word looks like FRED ignoring the command
+	SCP_string msg = SCP_string("The ") + busy + " has a question or window open. Answer or close it first.";
+	Fred_main_wnd->MessageBox(msg.c_str(), "FRED", MB_OK | MB_ICONINFORMATION);
+	return true;
+}
+
 bool CFREDDoc::autoload() {
 	char name[256], backup_name[256];
 	int i;
 	bool r;
-	FILE *fp;
+
+	if (refuse_while_an_editor_is_busy()) {
+		return 0;
+	}
 
 	if ( !cf_create_default_path_string(name, sizeof(name) - 1, CF_TYPE_MISSIONS) ) {
 		return 0;
@@ -104,17 +133,26 @@ bool CFREDDoc::autoload() {
 	strcpy_s(backup_name, name);
 	strcat_s(name, ".002");
 
-	// Check if Backup.002 exists
-	fp = fopen(name, "r");
-	if (!fp)
+	// another FRED window shares the backups, so Backup.002 may hold its mission; or Backup.001 does, and then
+	// Backup.002 is this mission as it is now, not the step before
+	const SCP_string newest_backup = SCP_string(backup_name) + ".001";
+	SCP_string created, newest_created;
+	const bool readable = read_mission_identity(name, created) && read_mission_identity(newest_backup.c_str(), newest_created);
+	if (!readable || created != The_mission.created || newest_created != The_mission.created) {
+		Undo_available = 0;
+		if (readable)
+			Fred_view_wnd->MessageBox("The last backup belongs to a different mission, probably one that is open in another FRED window, so there is nothing to undo.", "Undo", MB_OK | MB_ICONINFORMATION);
 		return 0;
-	fclose(fp);
+	}
 
 	clean_up_selections();
 
 	// Load Backup.002
 	r = load_mission(name, MPF_FAST_RELOAD);
+	recreate_event_editors();
 	Update_window = 1;
+	if (!r)
+		return false;
 
 	// Delete Backup.001
 	auto len = strlen(backup_name);
@@ -132,7 +170,10 @@ bool CFREDDoc::autoload() {
 	// Reduce the undo count and check if we can do another undo op.
 	Undo_count--;
 	check_undo();
-	return r;
+
+	// loading the backup marked it unchanged, but the mission's own file may hold something else
+	SetModifiedFlag();
+	return true;
 }
 
 int CFREDDoc::autosave(char *desc) {
@@ -153,7 +194,7 @@ int CFREDDoc::autosave(char *desc) {
 
 	CWaitCursor wait;
 
-	if (Autosave_disabled) {
+	if (Autosave_disabled || m_autosave_suppressed) {
 		return 0;
 	}
 
@@ -179,6 +220,18 @@ int CFREDDoc::autosave(char *desc) {
 	Undo_count++;
 	check_undo();
 	return 0;
+}
+
+void CFREDDoc::start_undo_history() {
+	autosave("nothing");
+	Undo_count = Undo_available = 0;	// the older backups belong to the previous mission
+	Local_modified = 0;	// or the next focus change records a step nobody made
+}
+
+void CFREDDoc::clear_save_path() {
+	ClearPathName();
+	SetTitle("Untitled");
+	*Mission_filename = 0;
 }
 
 int CFREDDoc::check_undo() {
@@ -251,8 +304,9 @@ bool CFREDDoc::load_mission(const char *pathname, int flags) {
 
 	clear_mission(flags & MPF_FAST_RELOAD);
 
-	// message 1: required version
-	if (!parse_main(pathname, flags)) {
+	// message 1: required version, or a damaged header, which would close FRED in parse_main()
+	SCP_string created;
+	if (!read_mission_identity(pathname, created) || !parse_main(pathname, flags)) {
 		auto term = (flags & MPF_IMPORT_FSM) ? "import" : "load";
 
 		// the version will have been assigned before loading was aborted
@@ -265,6 +319,7 @@ bool CFREDDoc::load_mission(const char *pathname, int flags) {
 		Fred_view_wnd->MessageBox(name);
 		Ship_editor_dialog.bypass_all--;
 		create_new_mission();
+		clear_save_path();	// Save must not write the blank mission over the file that didn't load
 		return false;
 	}
 
@@ -460,7 +515,7 @@ void CFREDDoc::OnFileImportFSM() {
 	// if mission has been modified, offer to save before continuing.
 	if (!SaveModified())
 		return;
-
+	auto reopen_editors = util::finally([this]() { reopen_closed_editors(); });
 
 	// get location to import from
 	CFileDialog dlgFile(TRUE, "fsm", NULL, OFN_HIDEREADONLY | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR | OFN_ALLOWMULTISELECT, "FreeSpace Missions (*.fsm)|*.fsm|All files (*.*)|*.*||");
@@ -495,9 +550,11 @@ void CFREDDoc::OnFileImportFSM() {
 		return;
 
 	clear_mission(true);
+	clear_save_path();
 
 	int num_files = 0;
 	int successes = 0;
+	bool loaded = false;
 	char dest_path[MAX_PATH_LEN] = "";
 
 	// process all missions
@@ -541,6 +598,7 @@ void CFREDDoc::OnFileImportFSM() {
 		// load mission into memory
 		if (!load_mission(fs1_path, MPF_IMPORT_FSM | MPF_FAST_RELOAD))
 			continue;
+		loaded = true;
 
 		// get filename
 		ch = strrchr(fs1_path, DIR_SEPARATOR_CHAR) + 1;
@@ -600,7 +658,16 @@ void CFREDDoc::OnFileImportFSM() {
 		{
 			// these aren't done automatically for imports
 			theApp.AddToRecentFileList((LPCTSTR)dest_path);
+			SetPathName((LPCTSTR)dest_path, FALSE);
 			SetTitle((LPCTSTR)Mission_filename);
+			start_undo_history();
+		}
+		else if (loaded)
+		{
+			*Mission_filename = 0;
+			start_undo_history();
+			SetModifiedFlag();
+			Fred_view_wnd->MessageBox("The mission was imported, but it could not be saved to the selected folder.  Save it under another name to keep it.", "Import", MB_OK | MB_ICONEXCLAMATION);
 		}
 	}
 
@@ -608,19 +675,108 @@ void CFREDDoc::OnFileImportFSM() {
 }
 
 BOOL CFREDDoc::OnNewDocument() {
+	auto reopen_editors = util::finally([this]() { reopen_closed_editors(); });
 	if (!CDocument::OnNewDocument())
 		return FALSE;
 
 	// TODO: add reinitialization code here
 	// (SDI documents will reuse this document)
+	*Mission_filename = 0;
+	start_undo_history();
 
 	return TRUE;
 }
 
+// Asks whether to load an autosave instead of the mission file.  Returns its path, or an empty string for no.
+static SCP_string offer_autosave(const char* pathname)
+{
+	struct backup
+	{
+		SCP_string path, file_name, created, mission_name;
+		time_t time;
+	};
+	SCP_vector<backup> backups;
+
+	for (int i = 1; i <= MISSION_BACKUP_DEPTH; ++i)
+	{
+		backup b;
+		sprintf(b.file_name, "%s.%.3d", MISSION_BACKUP_NAME, i);
+
+		const CFileLocation res = cf_find_file_location(b.file_name.c_str(), CF_TYPE_MISSIONS);
+		if (!res.found || !read_mission_identity(res.full_name.c_str(), b.created, &b.mission_name))
+			continue;
+
+		b.path = res.full_name;
+		b.time = res.m_time;
+		backups.push_back(b);
+	}
+
+	SCP_string created;
+	if (read_mission_identity(pathname, created))
+	{
+		const time_t modified = cf_find_file_location(pathname, CF_TYPE_ANY).m_time;
+		for (const auto& b : backups)
+		{
+			if (created != b.created || b.time <= modified)
+				continue;
+
+			SCP_string prompt = "Autosaved file " + b.file_name + " has a file modification time more recent than the specified file.  Do you want to load the autosave instead?";
+			return Fred_view_wnd->MessageBox(prompt.c_str(), "Recover from autosave", MB_ICONQUESTION | MB_YESNO) == IDYES ? b.path : "";
+		}
+		return "";
+	}
+
+	// Nothing says which mission the file held, and its date is that of the save that broke it, so ask about the newest
+	// autosave of each mission
+	SCP_set<SCP_string> asked;
+	for (const auto& b : backups)
+	{
+		if (!asked.insert(b.mission_name + "\n" + b.created).second)
+			continue;
+
+		// FRED makes one autosave of a blank mission each time it starts; a mission that was worked on has more
+		const auto copies = std::count_if(backups.begin(), backups.end(), [&b](const backup& other) { return other.created == b.created; });
+		if (b.mission_name == "Untitled" && copies == 1)
+			continue;
+
+		SCP_string prompt;
+		sprintf(prompt, "The file \"%s\" is damaged or missing.  Autosaved file %s holds the mission \"%s\", saved %s.  Do you want to load it in place of the file?\n\n(click Cancel to stop looking)",
+			pathname, b.file_name.c_str(), b.mission_name.c_str(), (LPCTSTR)CTime(b.time).Format("%c"));
+		const int answer = Fred_view_wnd->MessageBox(prompt.c_str(), "Recover from autosave", MB_ICONQUESTION | MB_YESNOCANCEL);
+		if (answer == IDYES)
+			return b.path;
+		if (answer == IDCANCEL)
+			break;
+	}
+
+	return "";
+}
+
 BOOL CFREDDoc::OnOpenDocument(LPCTSTR pathname)
 {
+	const bool opened = open_mission(pathname, true);
+	// reopening the Background Editor sets the flag, and MFC starts a blank mission if a failed open leaves it set;
+	// otherwise MFC puts the old value back, so unsaved changes stay marked
+	if (!opened)
+		SetModifiedFlag(FALSE);
+	return opened;
+}
+
+bool CFREDDoc::open_mission(LPCTSTR pathname, bool keep_current)
+{
+	auto reopen_editors = util::finally([this]() { reopen_closed_editors(); });
+
 	// don't process any objects if the window focus is lost and reacquired
 	clean_up_selections();
+
+	const SCP_string recovered_path = offer_autosave(pathname);
+	SCP_string created;
+	if (recovered_path.empty() && keep_current && !read_mission_identity(pathname, created)) {
+		SCP_string msg;
+		sprintf(msg, "Unable to load the file \"%s\".", pathname);
+		Fred_view_wnd->MessageBox(msg.c_str());
+		return false;
+	}
 
 	auto sep_ch = strrchr(pathname, '\\');
 	auto filename = (sep_ch != nullptr) ? (sep_ch + 1) : pathname;
@@ -635,66 +791,21 @@ BOOL CFREDDoc::OnOpenDocument(LPCTSTR pathname)
 	strncpy(Mission_filename, filename, len);
 	Mission_filename[len] = 0;
 
-	// first, just grab the info of this mission
-	if (!parse_main(pathname, MPF_ONLY_MISSION_INFO))
-	{
-		*Mission_filename = 0;
-		return FALSE;
-	}
-	SCP_string created = The_mission.created;
-	CFileLocation res = cf_find_file_location(pathname, CF_TYPE_ANY);
-	time_t modified = res.m_time;
-	Assertion(res.found, "Couldn't find path '%s' even though parse_main() succeeded!", pathname);
-	if (!res.found)
-	{
-		created = "";	// prevent any backup check from succeeding so we just load the actual specified file
-	}
-
-	// now check all the autosaves
-	SCP_string backup_name;
-	CFileLocation backup_res;
-	for (int i = 1; i <= MISSION_BACKUP_DEPTH; ++i)
-	{
-		backup_name = MISSION_BACKUP_NAME;
-		char extension[5];
-		sprintf(extension, ".%.3d", i);
-		backup_name += extension;
-
-		backup_res = cf_find_file_location(backup_name.c_str(), CF_TYPE_MISSIONS);
-		if (backup_res.found && parse_main(backup_res.full_name.c_str(), MPF_ONLY_MISSION_INFO))
-		{
-			SCP_string this_created = The_mission.created;
-			time_t this_modified = backup_res.m_time;
-
-			if (created == this_created && this_modified > modified)
-				break;
-		}
-
-		backup_name.clear();
-	}
-
-	// maybe load from the backup instead
-	if (!backup_name.empty())
-	{
-		SCP_string prompt = "Autosaved file ";
-		prompt += backup_name;
-		prompt += " has a file modification time more recent than the specified file.  Do you want to load the autosave instead?";
-		int z = Fred_view_wnd->MessageBox(prompt.c_str(), "Recover from autosave", MB_ICONQUESTION | MB_YESNO);
-		if (z == IDYES)
-			pathname = backup_res.full_name.c_str();
-	}
+	if (!recovered_path.empty())
+		pathname = recovered_path.c_str();
 
 	// now we can actually load either the original path or the backup path
 	if (!load_mission(pathname))
-	{
-		*Mission_filename = 0;
-		return FALSE;
-	}
+		return false;
 
 	Fred_view_wnd->global_error_check();
-	autosave("nothing");
-	Undo_count = 0;
-	return TRUE;
+	start_undo_history();
+
+	// the mission's own file doesn't have the recovered changes yet, so closing it has to offer to save them
+	if (!recovered_path.empty())
+		SetModifiedFlag();
+
+	return true;
 }
 
 // For tokenizing
@@ -799,23 +910,102 @@ void CFREDDoc::Serialize(CArchive& ar) {
 	*/
 }
 
+// Undo replaces the mission with no save prompt before it, so the open editor is rebuilt here.
+void CFREDDoc::recreate_event_editors() {
+	if (Event_editor_dlg) {
+		Event_editor_dlg->close_discarding_changes();
+		Fred_view_wnd->show_event_editor();
+	}
+
+	if (Message_editor_dlg) {
+		Message_editor_dlg->OnCancel();
+		Fred_view_wnd->show_message_editor();
+	}
+}
+
+// on TRUE the open editor stays closed until the caller's reopen_closed_editors(); FRED's exit never calls it
+BOOL CFREDDoc::SaveModified()
+{
+	if (refuse_while_an_editor_is_busy()) {
+		return FALSE;
+	}
+
+	m_reopen_event_editor = Event_editor_dlg != nullptr;
+	m_reopen_message_editor = Message_editor_dlg != nullptr;
+
+	if (m_reopen_event_editor) {
+		Event_editor_dlg->close_offering_changes();
+	}
+	if (m_reopen_message_editor) {
+		Message_editor_dlg->close_offering_changes();
+	}
+
+	// an editor's own close prompt deletes it on Yes and No, so a pointer still set means the user chose Cancel
+	if (Event_editor_dlg != nullptr || Message_editor_dlg != nullptr) {
+		reopen_closed_editors();
+		return FALSE;
+	}
+
+	close_write_back_editors();
+
+	if (!CDocument::SaveModified()) {
+		reopen_closed_editors();
+		return FALSE;
+	}
+	return TRUE;
+}
+
+// These editors have no Cancel: their close writes their fields into the mission, so it must happen before the
+// mission is replaced, or the fields land in the next mission.
+void CFREDDoc::close_write_back_editors()
+{
+	m_reopen_debriefing_editor = Debriefing_dialog != nullptr;
+	m_reopen_briefing_editor = Briefing_dialog != nullptr;
+	m_reopen_background_editor = Bg_bitmap_dialog != nullptr;
+
+	// each close takes an undo snapshot; one taken here would make FRED offer it as a crash recovery on the next open
+	m_autosave_suppressed = true;
+	auto restore_autosave = util::finally([this]() { m_autosave_suppressed = false; });
+
+	if (m_reopen_debriefing_editor) {
+		Debriefing_dialog->SendMessage(WM_CLOSE);
+	}
+	if (m_reopen_briefing_editor) {
+		Briefing_dialog->OnCancel();
+	}
+	if (m_reopen_background_editor) {
+		Bg_bitmap_dialog->OnClose();
+	}
+}
+
+void CFREDDoc::reopen_closed_editors()
+{
+	if (std::exchange(m_reopen_event_editor, false)) {
+		Fred_view_wnd->show_event_editor();
+	}
+	if (std::exchange(m_reopen_message_editor, false)) {
+		Fred_view_wnd->show_message_editor();
+	}
+	if (std::exchange(m_reopen_debriefing_editor, false)) {
+		Fred_view_wnd->show_debriefing_editor();
+	}
+	if (std::exchange(m_reopen_briefing_editor, false)) {
+		Fred_view_wnd->show_briefing_editor();
+	}
+	if (std::exchange(m_reopen_background_editor, false)) {
+		Fred_view_wnd->show_background_editor();
+	}
+}
+
 void CFREDDoc::recreate_dialogs() {
 	if (Briefing_dialog) {
 		Briefing_dialog->OnCancel();
-		Briefing_dialog = new briefing_editor_dlg;
-		Briefing_dialog->create();
-		Briefing_dialog->SetWindowPos(&CWnd::wndTop, 0, 0, 0, 0,
-									  SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE);
-		Briefing_dialog->ShowWindow(SW_RESTORE);
+		Fred_view_wnd->show_briefing_editor();
 	}
 
 	if (Bg_bitmap_dialog) {
 		Bg_bitmap_dialog->OnClose();
-		Bg_bitmap_dialog = new bg_bitmap_dlg;
-		Bg_bitmap_dialog->create();
-		Bg_bitmap_dialog->SetWindowPos(&CWnd::wndTop, 0, 0, 0, 0,
-									   SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE);
-		Bg_bitmap_dialog->ShowWindow(SW_RESTORE);
+		Fred_view_wnd->show_background_editor();
 	}
 }
 

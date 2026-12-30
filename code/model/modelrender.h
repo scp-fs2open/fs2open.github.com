@@ -19,6 +19,8 @@
 #include "graphics/util/UniformBuffer.h"
 #include "utils/boost/hash_combine.h"
 
+struct prop_info;
+
 extern SCP_vector<light> Lights;
 extern int Num_lights;
 
@@ -318,10 +320,17 @@ int model_render_determine_detail(float depth, int model_num, int detail_level_l
 bool render_tech_model(tech_render_type model_type, int x1, int y1, int x2, int y2, float zoom, bool lighting, int class_idx, const matrix* orient, const SCP_string& pof_filename = "", float closeup_zoom = 0, const vec3d* closeup_pos = &vmd_zero_vector, const SCP_string& tcolor = "", const SCP_vector<SCP_string>& destroyed_subsystems = SCP_vector<SCP_string>());
 
 size_t model_hash_subsystem_name_list_for_cache(const SCP_vector<SCP_string>& subsystem_names);
-// Fetches the cached model instance used to render a ship class (or a bare model, if sip is null) without an object: the
-// cache key includes the class, the instance is set up for the class when it is freshly created, and render_info is
-// pointed at the instance's replacement textures.
+// Fetches the cached model instance used to render a ship class (or a bare model, if sip is null) without an object:
+// the cache key includes the class, the instance is set up for the class when it is freshly created, and render_info
+// is pointed at the instance's replacement textures.
+// Returns TRUE_ if the instance was just created, FALSE_ if it came from the cache, or UNKNOWN_ (and sets
+// model_instance_out to -1) if it couldn't be created.
 TriStateBool model_get_cached_ui_render_instance_for_class(model_render_params& render_info, int model_num, ship_info* sip, int* model_instance_out, size_t instance_data_hash = 0);
+// Fetches the cached model instance used to render a prop class without an object: the cache key includes the class,
+// the instance gets the class's replacement textures when it is freshly created, and render_info is pointed at them.
+// Returns TRUE_ if the instance was just created, FALSE_ if it came from the cache, or UNKNOWN_ (and sets
+// model_instance_out to -1) if it couldn't be created.
+TriStateBool model_get_cached_ui_render_instance_for_class(model_render_params& render_info, int model_num, const prop_info* pip, int* model_instance_out);
 void model_clear_cached_ui_render_instances();
 void model_process_cached_ui_render_instances();
 

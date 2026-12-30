@@ -1408,6 +1408,7 @@ BEGIN
     EDITTEXT        IDC_PROP_NAME,32,10,90,14,ES_AUTOHSCROLL
     PUSHBUTTON      "Prev",IDC_PROP_PREV,130,10,20,14
     PUSHBUTTON      "Next",IDC_PROP_NEXT,155,10,20,14
+    PUSHBUTTON      "Texture Replacement",IDC_TEXTURES,185,10,80,14
     LTEXT           "Flags",IDC_STATIC,7,35,30,8
     LISTBOX         IDC_PROP_FLAGS,7,45,220,60,LBS_MULTIPLESEL | LBS_NOTIFY | WS_VSCROLL | WS_BORDER
 END
@@ -4060,7 +4061,7 @@ BEGIN
     ID_ROTATE_LOCALLY       "Rotate around local object's axis system\nRotate locally (X)"
     ID_ZOOM_TO_SELECTED     "Zoom Selected\nZoom Selected"
     ID_ZOOM_SELECTED        "Zoom in on selected object\nZoom Selected (Alt Z)"
-    ID_ZOOM_EXTENTS         "Zoom out to view all objects in universe\nZoom Extents (Shift Z)"
+    ID_ZOOM_EXTENTS         "Zoom to fit all shown objects into view\nZoom Extents (Shift Z)"
     ID_SHOW_HORIZON         "Show the horizon line"
 END
 

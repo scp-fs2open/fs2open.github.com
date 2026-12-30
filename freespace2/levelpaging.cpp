@@ -12,11 +12,13 @@
 #include "freespace.h"
 #include "levelpaging.h"
 
+#include "texcache/tex_cache.h"
 #include "tracing/tracing.h"
 
 
 // All the page in functions
 extern void ship_page_in();
+extern void props_page_in();
 extern void debris_page_in();
 extern void stars_page_in();
 extern void hud_page_in();
@@ -44,6 +46,7 @@ void level_page_in()
 	// Most important ones first
 	game_busy( NOX("*** paging in ships ***") );
 	ship_page_in();
+	props_page_in();
 	//Must be called after paging in ships
 	game_busy( NOX("*** paging in weapons ***") );
 	weapons_page_in();
@@ -67,6 +70,8 @@ void level_page_in()
 	if(!(Game_mode & GM_STANDALONE_SERVER)){
 		model_page_in_stop();		// free any loaded models that aren't used
 		bm_page_in_stop();
+		// All mission textures are loaded, so cached files can now be evicted safely.
+		tex_cache_prune();
 	}
 
 	mprintf(( "Ending level bitmap paging...\n" ));

@@ -578,7 +578,9 @@ bool ai_new_maybe_reposition_attack_subsys() {
 		vm_rot_point_around_line(&goal_pos, &tgt2pl, angle2goal, &vmd_zero_vector, &cross);
 
 		// then scale in (or out) towards our subsys
-		float new_radius = ((subsys_dist - pl_dist) * (angle2goal / angle2subsys)) + pl_dist;
+		// angle2subsys is exactly 0 when the attacker is in line with the subsystem
+		float angle_fraction = (angle2subsys > 0.0f) ? (angle2goal / angle2subsys) : 1.0f;
+		float new_radius = ((subsys_dist - pl_dist) * angle_fraction) + pl_dist;
 		vm_vec_copy_scale(&world_goal_pos, &goal_pos, new_radius / pl_dist);
 		world_goal_pos += target_objp->pos;
 
@@ -1211,10 +1213,7 @@ void ai_big_chase()
 			float dist_normal_to_enemy;
 
 			if (vm_vec_mag_squared(&aip->big_attack_surface_normal) > 0.9) {
-				if (aip->ai_profile_flags[AI::Profile_Flags::Improved_subsystem_attack_pathing])
-					dist_normal_to_enemy = fl_abs((dist_to_enemy / vm_vec_dot(&vec_to_enemy, &aip->big_attack_surface_normal)));
-				else // I'm fairly sure this retail code VVV meant to use / instead of * 
-					dist_normal_to_enemy = fl_abs((dist_to_enemy * vm_vec_dot(&vec_to_enemy, &aip->big_attack_surface_normal)));
+				dist_normal_to_enemy = fl_abs((dist_to_enemy * vm_vec_dot(&vec_to_enemy, &aip->big_attack_surface_normal)));
 			}
 			else {
 				// don;t have normal so use a conservative value here
@@ -2021,13 +2020,29 @@ int ai_big_maybe_enter_strafe_mode(const object *pl_objp, int weapon_objnum)
 			if ( !(sip->is_big_or_huge()) || (sip->flags[Ship::Info_Flags::Transport]) ) {
 				return 0;
 			}
-			set_target_objnum(aip, OBJ_INDEX(parent_objp));
 	}
 
-	ai_big_strafe_maybe_attack_turret(pl_objp, weapon_objp);
+	bool keep_ordered_target = false;
+	if (The_mission.ai_profile()->flags[AI::Profile_Flags::Use_expanded_courage_logic]) {
+		// with expanded courage logic, only ships that pass a courage check respond to a big ship's fire by entering strafe mode
+		if (!ai_passes_courage_check(aip)) {
+			return 0;
+		}
 
-	// if we've got this far, the weapon must have come from the player's target, and it is a 
-	// big/capital ship... so enter strafe mode
+		// ... and if their orders name the ship they are attacking, they strafe that ship even if the fire came from another one
+		keep_ordered_target = (OBJ_INDEX(parent_objp) != aip->target_objnum) && ai_is_attacking_ordered_target(aip);
+	}
+
+	if (!keep_ordered_target) {
+		if ( OBJ_INDEX(parent_objp) != aip->target_objnum ) {
+			set_target_objnum(aip, OBJ_INDEX(parent_objp));
+		}
+
+		ai_big_strafe_maybe_attack_turret(pl_objp, weapon_objp);
+	}
+
+	// if we've got this far, the weapon must have come from a big/capital ship, and our target is one too
+	// (normally the ship which fired, unless we are keeping our target)... so enter strafe mode
 	ai_big_save_previous_mode(aip);
 	aip->mode = AIM_STRAFE;
 	aip->submode_parm0 = Missiontime;	// use parm0 as time strafe mode entered (i.e. MODE start time)
@@ -2051,8 +2066,12 @@ void ai_big_strafe_maybe_attack_turret(const object *ship_objp, const object *we
 
 	// Make decision to attack turret based on AI class.  The better AI ships will realize that
 	// it is better to take out the turrets first on a big ship.
-	if ( (frand()*100) > (aip->ai_courage-15) )
+	if (The_mission.ai_profile()->flags[AI::Profile_Flags::Use_expanded_courage_logic]) {
+		if (!ai_passes_courage_check(aip, -15.0f))
+			return;
+	} else if ( (frand()*100) > (aip->ai_courage-15) ) {
 		return;
+	}
 
 	// If ship is already attacking a subsystem, don't switch
 	if ( aip->targeted_subsys != NULL ) {

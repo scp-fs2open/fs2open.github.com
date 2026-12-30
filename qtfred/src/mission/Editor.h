@@ -67,12 +67,13 @@ class Editor : public QObject {
 
 	void createNewMission();
 
-	void maybeUseAutosave(std::string& filepath);
+	bool maybeUseAutosave(std::string& filepath);
 
 	void startAutosaveTimer(int intervalSeconds);
 	void stopAutosaveTimer();
 	void setCurrentMissionPath(const QString& path);
 	const QString& autosaveDirectory() const { return _autosaveDirectory; }
+	static QString autosaveDirectoryPath();
 
 	/*! Load a mission. */
 	bool loadMission(const std::string& filepath, int flags = 0);
@@ -203,12 +204,16 @@ class Editor : public QObject {
 	 */
 	int create_wing();
 
+	enum class LockedObjects { Include, Skip };
+
 	/**
 	 * @brief Mark all ships within this wing
 	 *
 	 * @param[in] wing Index of the wing to mark
+	 * @param[in] locked Skip for the Select Wing commands: like a click in the viewport, they do not select
+	 *                   a locked ship. Include for a selection of the wing by name, for example in the Wing Editor.
 	 */
-	void mark_wing(int wing);
+	void mark_wing(int wing, LockedObjects locked);
 
 	bool query_single_wing_marked();
 
@@ -248,7 +253,7 @@ class Editor : public QObject {
 	void normalizeShieldSysData();
 
 	static void strip_quotation_marks(SCP_string& str);
-	static void pad_with_newline(SCP_string& str, size_t max_size);
+	static void pad_with_newline(SCP_string& str, size_t max_size = std::numeric_limits<size_t>::max());
 	static SCP_string get_display_name_for_text_box(const SCP_string &orig_name);
 
 	// per-team ship and weapon usage (class index -> count used in starting wings)
@@ -275,6 +280,8 @@ class Editor : public QObject {
 	void initialSetup();
 
 	void setupCurrentObjectIndices(int obj);
+	// Next or previous object: moves the selection one object forward or back in obj_used_list
+	void select_adjacent_object(bool forward);
 
 	SCP_vector<std::unique_ptr<EditorViewport>> _viewports;
 	EditorViewport* _lastActiveViewport = nullptr;
@@ -296,6 +303,8 @@ class Editor : public QObject {
 	int sexp_reference_handler(int node, sexp_src source, int source_index, const char* msg);
 	int orders_reference_handler(sexp_src source, int source_index, char* msg);
 
+	void retire_ship_name(int ship);
+
 	int delete_ship_from_wing(int ship);
 
 	int invalidate_references(const char* name, sexp_ref_type type);
@@ -312,6 +321,8 @@ class Editor : public QObject {
 	 * @TODO verify
 	 */
 	int check_wing_dependencies(int wing_num);
+
+	void clear_deleted_wing(int wing_num);
 
 	/**
 	 * @brief Takes a player out of a wing, deleting wing if that was the only ship in it.
