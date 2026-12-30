@@ -1681,6 +1681,32 @@ void draw_model_icon(int model_id, uint64_t flags, int x, int y, int w, int h, s
 	gr_reset_clip();
 }
 
+float get_model_revolution_time(const ship_info* sip)
+{
+	if (SCP_vector_inbounds(Ship_types, sip->class_type) &&
+		Ship_types[sip->class_type].menu_model_revolution_time >= 0.0f)
+		return Ship_types[sip->class_type].menu_model_revolution_time;
+
+	float revolution_time = REVOLUTION_RATE;
+	if (sip->is_big_ship())
+		revolution_time *= 1.7f;
+	if (sip->is_huge_ship())
+		revolution_time *= 3.0f;
+	return revolution_time;
+}
+
+void advance_model_rotation(float* angle, float frame_time, float revolution_time)
+{
+	if (revolution_time <= 0.0f) {
+		*angle = PI;
+		return;
+	}
+
+	*angle += PI2 * frame_time / revolution_time;
+	while (*angle > PI2)
+		*angle -= PI2;
+}
+
 void draw_model_rotating(model_render_params *render_info, int ship_class, int model_id, int x1, int y1, int x2, int y2, float *rotation_buffer, const vec3d *closeup_pos, float closeup_zoom, float rev_rate, uint64_t flags, int resize_mode, select_effect_params effect_params)
 {
 	//WMC - Can't draw a non-model
@@ -1708,12 +1734,9 @@ void draw_model_rotating(model_render_params *render_info, int ship_class, int m
 	if (effect_params.effect == 2) {  // FS2 Effect; Phase 0 Expand scanline, Phase 1 scan the grid and wireframe, Phase 2 scan up and reveal the ship, Phase 3 tilt the camera, Phase 4 start rotating the ship
 		// rotate the ship as much as required for this frame
 		if (time >= 3.6f) // Phase 4
-			*rotation_buffer += PI2 * flFrametime / rev_rate;
+			advance_model_rotation(rotation_buffer, flFrametime, rev_rate);
 		else
 			*rotation_buffer = PI; // No rotation before Phase 4
-		while (*rotation_buffer > PI2){
-			*rotation_buffer -= PI2;
-		}
 
 		view_angles.p = -PI_2;
 
@@ -1902,10 +1925,7 @@ void draw_model_rotating(model_render_params *render_info, int ship_class, int m
 
 	} else {
 		// rotate the ship as much as required for this frame
-		*rotation_buffer += PI2 * flFrametime / rev_rate;
-		while (*rotation_buffer > PI2){
-			*rotation_buffer -= PI2;
-		}
+		advance_model_rotation(rotation_buffer, flFrametime, rev_rate);
 
 		view_angles.p = -0.6f;
 		view_angles.b = 0.0f;

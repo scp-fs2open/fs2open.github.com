@@ -5663,15 +5663,15 @@ static void parse_ship_type(const char *filename, const bool replace)
 		stp->skip_deathroll_chance /= 100.0f;
 	}
 
-	if (optional_string("$Tech Room Revolution Time:")) {
-		stuff_float(&stp->tech_room_revolution_time);
+	if (optional_string("$Menu Model Revolution Time:")) {
+		stuff_float(&stp->menu_model_revolution_time);
 		// written this way round to reject NaN too
-		if (!(stp->tech_room_revolution_time >= 0.1f)) {
+		if (!(stp->menu_model_revolution_time == 0.0f || stp->menu_model_revolution_time >= 0.1f)) {
 			Warning(LOCATION,
-				"$Tech Room Revolution Time: must be at least 0.1 (read %f) for ship type '%s'. Using the default.",
-				stp->tech_room_revolution_time,
+				"$Menu Model Revolution Time: must be 0 or at least 0.1 (read %g) for ship type '%s'. Using default.",
+				stp->menu_model_revolution_time,
 				stp->name);
-			stp->tech_room_revolution_time = -1.0f;
+			stp->menu_model_revolution_time = -1.0f;
 		}
 	}
 }

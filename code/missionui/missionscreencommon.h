@@ -238,6 +238,14 @@ int restore_wss_data(ubyte *data);
 
 class ship_info;
 struct weapon_info;
+
+// Seconds a ship class's model takes to turn once in the menus and the lab, or 0 if it doesn't turn
+float get_model_revolution_time(const ship_info* sip);
+
+// Turns a model by one frame. The angle carries over from the last model shown, so one that doesn't turn is set to
+// a fixed angle, the one the FS2 selection effect holds a ship at before turning it
+void advance_model_rotation(float* angle, float frame_time, float revolution_time);
+
 void draw_model_icon(int model_id, uint64_t flags, int x1, int x2, int y1, int y2, ship_info* sip = nullptr, weapon_info* wip = nullptr, float zoom_multiplier = 1.0f, int resize_mode = GR_RESIZE_FULL);
 void draw_model_rotating(model_render_params *render_info, int ship_class, int model_id, int x1, int y1, int x2, int y2, float *rotation_buffer, const vec3d *closeup_pos=nullptr, float closeup_zoom = .65f, float rev_rate = REVOLUTION_RATE, uint64_t flags = MR_AUTOCENTER | MR_NO_FOGGING, int resize_mode=GR_RESIZE_FULL, select_effect_params effect_params = select_effect_params{});
 

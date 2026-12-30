@@ -189,7 +189,7 @@ int Closeup_button_coords[GR_NUM_RESOLUTIONS][2] = {
 
 UI_BUTTON	Closeup_close_button;
 int Closeup_bitmap=-1;
-int Closeup_one_revolution_time=ONE_REV_TIME;
+float Closeup_one_revolution_time = ONE_REV_TIME;
 
 brief_icon *Closeup_icon;
 angles Closeup_angles;
@@ -1065,7 +1065,7 @@ void brief_render_closeup(int ship_class, float frametime)
 	if (Closeup_bitmap < 0)
 		return;
 
-	ang = PI2 * frametime/Closeup_one_revolution_time;
+	ang = (Closeup_one_revolution_time > 0.0f) ? PI2 * frametime / Closeup_one_revolution_time : 0.0f;
 	if ( ang > MAX_ANG_CHG )
 		ang = MAX_ANG_CHG;
 
@@ -1354,6 +1354,12 @@ int brief_setup_closeup(brief_icon *bi, bool api_access)
 		}
 		sip = &Ship_info[Closeup_icon->ship_class];
 		strcpy_s(Closeup_type_name, sip->name);
+
+		// not get_model_revolution_time(), because the default here doesn't depend on the ship's size
+		if (SCP_vector_inbounds(Ship_types, sip->class_type) &&
+			Ship_types[sip->class_type].menu_model_revolution_time >= 0.0f) {
+			Closeup_one_revolution_time = Ship_types[sip->class_type].menu_model_revolution_time;
+		}
 
 		if (Closeup_icon->closeup_label[0] == '\0') {
 			strcpy_s(Closeup_icon->closeup_label, sip->get_display_name());

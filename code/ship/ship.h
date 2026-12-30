@@ -1115,8 +1115,8 @@ typedef struct ship_type_info {
 	// Modifies the audible range used for warp fireball 3d sound effects
 	float warp_sound_range_multiplier;
 
-	// Seconds per revolution in the tech room viewer; negative means the default for the ship's size
-	float tech_room_revolution_time;
+	// Seconds per revolution in the menus and the lab; 0 means no rotation, negative means the default for the ship's size
+	float menu_model_revolution_time;
 
 	//Fog
 	float fog_start_dist;
@@ -1143,7 +1143,7 @@ typedef struct ship_type_info {
 	ship_type_info( )
 		: debris_max_speed( 0.f ),
 		  ff_multiplier( 0.f ), emp_multiplier( 0.f ), warp_sound_range_multiplier( 1.f ),
-		  tech_room_revolution_time( -1.f ),
+		  menu_model_revolution_time( -1.f ),
 		  fog_start_dist( 0.f ), fog_complete_dist( 0.f ),
 		  ai_active_dock( 0 ), ai_passive_dock( 0 ),
 		  skip_deathroll_chance( 0.f )
