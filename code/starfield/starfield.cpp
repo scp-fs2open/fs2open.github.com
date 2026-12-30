@@ -172,6 +172,7 @@ float Nmodel_alpha = 1.0f;					// model transparency
 bool Dynamic_environment = false;
 
 bool Motion_debris_override = false;
+bool Motion_debris_forced = false;
 bool Motion_debris_enabled = true;
 
 static void parse_motion_debris_func()
@@ -224,7 +225,7 @@ void stars_release_motion_debris(motion_debris_bitmaps* vclips)
 	}
 }
 
-void stars_load_motion_debris(motion_debris_bitmaps* vclips)
+static bool stars_load_motion_debris(motion_debris_bitmaps* vclips)
 {
 
 	Assertion(vclips != nullptr, "Motion debris not loaded!");
@@ -238,15 +239,20 @@ void stars_load_motion_debris(motion_debris_bitmaps* vclips)
 			vclips[i].nframes = 1;
 
 			if (vclips[i].bm <= 0) {
-				Error( LOCATION, "Couldn't load animation/bitmap '%s'\n", vclips[i].name );
+				Warning(LOCATION, "Couldn't load animation/bitmap '%s'. Motion debris will be disabled!\n", vclips[i].name);
+				stars_release_motion_debris(vclips);
+				return false;
 			}
 		}
 	}
+
+	return true;
 }
 
 void stars_load_debris(int fullneb, const SCP_string &custom_name)
 {
-	if (!Motion_debris_enabled || Motion_debris_info.empty()) {
+	// loaded even if the option is off, because the option or a sexp can turn debris on during the mission
+	if (Motion_debris_info.empty()) {
 		return;
 	}
 
@@ -275,8 +281,8 @@ void stars_load_debris(int fullneb, const SCP_string &custom_name)
 	}
 
 	stars_release_motion_debris(Motion_debris_ptr);
-	stars_load_motion_debris(Motion_debris_info[debris_index].bitmaps);
-	Motion_debris_ptr = Motion_debris_info[debris_index].bitmaps;
+	auto vclips = Motion_debris_info[debris_index].bitmaps;
+	Motion_debris_ptr = stars_load_motion_debris(vclips) ? vclips : nullptr;
 }
 
 const int MAX_PERSPECTIVE_DIVISIONS = 5;
@@ -964,6 +970,7 @@ void stars_pre_level_init(bool clear_backgrounds)
 
 	Dynamic_environment = false;
 	Motion_debris_override = false;
+	Motion_debris_forced = false;
 
 	Env_cubemap_drawn = false;
 	Irr_cubemap_drawn = false;
@@ -1651,8 +1658,10 @@ void stars_draw_bitmaps(int show_bitmaps)
 	if ( !show_bitmaps )
 		return;
 
-	// if we're in the nebula, don't render any backgrounds
-	if (The_mission.flags[Mission::Mission_Flags::Fullneb] && !The_mission.flags[Mission::Mission_Flags::Fullneb_background_bitmaps])
+	// a nebula hides the backgrounds, but they show through while it fades
+	bool nebula_hides_bitmaps = The_mission.flags[Mission::Mission_Flags::Fullneb] &&
+		!The_mission.flags[Mission::Mission_Flags::Fullneb_background_bitmaps];
+	if (nebula_hides_bitmaps && !neb2_is_fading())
 		return;
 
 	// detail settings
@@ -1696,6 +1705,9 @@ void stars_draw_bitmaps(int show_bitmaps)
 				alpha = 0.9999f;
 			}
 		}
+
+		if (nebula_hides_bitmaps)
+			alpha *= neb2_get_fade_background_alpha();
 
 		material material_params;
 		material_set_unlit(&material_params, bitmap_id, alpha, blending, false);
@@ -1908,7 +1920,6 @@ void stars_draw_stars()
 
 	int i;
 	star *sp;
-	float dist = 0.0f;
 	float ratio;
 	vDist vDst;
 	vertex p1, p2;
@@ -1937,6 +1948,9 @@ void stars_draw_stars()
 
 	path->beginFrame();
 
+	if (neb2_is_fading())
+		path->setAlpha(neb2_get_fade_background_alpha());
+
 	for (i = 0; i < tmp_num_stars; i++) {
 		sp = &Stars[i];
 
@@ -1959,11 +1973,10 @@ void stars_draw_stars()
 		}
 
 		if ( can_draw && (Star_flags & (STAR_FLAG_TAIL|STAR_FLAG_DIM)) ) {
-			dist = vm_vec_dist_quick( &sp->last_star_pos, &p2.world );
+			float dist = vm_vec_dist_quick( &sp->last_star_pos, &p2.world );
 
 			if ( dist > Star_max_length ) {
  				ratio = Star_max_length / dist;
-				dist = Star_max_length;
 			} else {
 				ratio = 1.0f;
 			}
@@ -2033,7 +2046,7 @@ void stars_draw_motion_debris()
 	if (Motion_debris_override)
 		return;
 
-	if (!Motion_debris_enabled || Motion_debris_info.empty()) {
+	if (!(Motion_debris_enabled || Motion_debris_forced) || Motion_debris_ptr == nullptr) {
 		return;
 	}
 
@@ -2122,7 +2135,7 @@ void stars_draw(int show_stars, int show_suns, int  /*show_nebulas*/, int show_s
 		stars_draw_background();
 	}
 
-	if ( !env && show_stars && (Nmodel_num < 0) && (Game_detail_flags & DETAIL_FLAG_STARS) && !(The_mission.flags[Mission::Mission_Flags::Fullneb]) && (supernova_stage() < SUPERNOVA_STAGE::TOOLTIME) ) {
+	if ( !env && show_stars && (Nmodel_num < 0) && (Game_detail_flags & DETAIL_FLAG_STARS) && (!(The_mission.flags[Mission::Mission_Flags::Fullneb]) || neb2_is_fading()) && (supernova_stage() < SUPERNOVA_STAGE::TOOLTIME) ) {
 		stars_draw_stars();
 	}
 
@@ -2422,7 +2435,7 @@ void stars_page_in()
 	}
 
 
-	if (!Motion_debris_enabled || Motion_debris_override)
+	if (Motion_debris_ptr == nullptr)
 		return;
 
 	for (idx = 0; idx < MAX_MOTION_DEBRIS_BITMAPS; idx++) {
@@ -2919,6 +2932,7 @@ const char *stars_get_name_from_instance(int index, bool is_a_sun)
 void stars_set_nebula(bool activate, float range)
 {
     The_mission.flags.set(Mission::Mission_Flags::Fullneb, activate);
+	neb2_cancel_fade();
 	
     if (activate)
 	{

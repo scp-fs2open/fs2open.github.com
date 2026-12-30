@@ -170,11 +170,59 @@ void neb2_toggle_poof_finalize();	// must be called after all poofs have been to
 // fades poofs
 void neb2_fade_poof(int poof_idx, int time, bool type);
 
+/**
+ * @brief Fades the whole nebula (fog, poofs and background color) in or out, switching it on at the start of a fade in
+ * and off at the end of a fade out. A fade that is already running continues from where it is.
+ * @param[in] fade_in True to fade in, false to fade out
+ * @param[in] time Length of the fade in milliseconds; 0 switches at once
+ * @param[in] range Sensor range for a fade in; 0 for the default, or for no change if the nebula is already on
+ */
+void neb2_start_fade(bool fade_in, int time, float range);
+
+// drops any fade of the whole nebula, leaving the nebula at full strength if it is on
+void neb2_cancel_fade();
+
+// call once per simulation frame
+void neb2_fade_frame();
+
+bool neb2_is_fading();
+
+// how much of the nebula is there, from 0 to 1; always 1 unless the whole nebula is fading
+float neb2_get_fade_amount();
+
 // render the player nebula
 void neb2_render_poofs();
 
+struct neb2_poof_type_stats {
+	SCP_string name;
+	size_t drawn = 0;
+	float layers = 0.0f; // the mean number of poofs of this type that are drawn on a pixel
+};
+
+struct neb2_poof_stats {
+	bool valid = false; // false if no poofs were rendered since the stats were last taken
+	size_t total = 0;
+	size_t drawn = 0;
+	size_t skipped_invisible = 0; // in front of the camera, but too weak to change a pixel
+	float layers = 0.0f;          // the mean number of poofs that are drawn on a pixel
+	SCP_vector<neb2_poof_type_stats> types;
+};
+
+/**
+ * @brief Gets the stats of the last poof render and clears them
+ *
+ * The engine collects these stats only while frame profiling is active.
+ */
+neb2_poof_stats neb2_take_poof_stats();
+
 // get adjusted near and far fog values (allows mission-specific fog adjustments)
 void neb2_get_adjusted_fog_values(float *fnear, float *fdensity = nullptr);
+
+// how much of the stars, background bitmaps and empty sky to show during a fade (0 to 1), on top of what the fog pass does
+float neb2_get_fade_background_alpha();
+
+// the distance the skybox is fogged at; during a fade this brings the skybox in or out at the pace of the fade
+float neb2_get_fog_skybox_clip_distance();
 
 // given a position, returns 0 - 1 the fog visibility of that position, 0 = completely obscured
 // distance_mult will multiply the result, use for things that can be obscured but can 'shine through' the nebula more than normal

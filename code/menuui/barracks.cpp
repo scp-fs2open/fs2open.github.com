@@ -537,6 +537,9 @@ void barracks_set_callsign_enter_mode(bool set_callsign_enter_mode)
 	// enable/disable hotkeys
 	barracks_set_hotkeys(!set_callsign_enter_mode);
 	// disable/enable inputbox
+	if (!set_callsign_enter_mode) {
+		Inputbox.clear_focus();
+	}
 	Inputbox.enable(set_callsign_enter_mode);
 	// hide/unhide inputbox
 	Inputbox.hide(!set_callsign_enter_mode);
@@ -1534,7 +1537,7 @@ void barracks_do_frame(float  /*frametime*/)
 			if (Pilot_images[Pic_number] >= 0) {
 				int w, h;
 
-				bm_get_info(Pilot_images[Pic_number], &w, &h, NULL);
+				bm_get_original_size(Pilot_images[Pic_number], &w, &h);
 				// check for invalid pilot pic file
 				if ((w != PLAYER_PILOT_PIC_W) || (h != PLAYER_PILOT_PIC_H)) {
 					bm_release(Pilot_images[Pic_number]);
@@ -1553,7 +1556,7 @@ void barracks_do_frame(float  /*frametime*/)
 			if (Pilot_squad_images[Pic_squad_number] >= 0) {
 				int w, h;
 
-				bm_get_info(Pilot_squad_images[Pic_squad_number], &w, &h, NULL);
+				bm_get_original_size(Pilot_squad_images[Pic_squad_number], &w, &h);
 				// check for invalid pilot pic file
 				if ((w != PLAYER_SQUAD_PIC_W) || (h != PLAYER_SQUAD_PIC_H)) {
 					bm_release(Pilot_squad_images[Pic_squad_number]);

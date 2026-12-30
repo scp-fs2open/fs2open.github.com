@@ -96,6 +96,11 @@ void level_controlled();
 void verticalize_controlled();
 
 /**
+ * @brief Whether the View menu and Hide Marked Objects leave an object visible
+ */
+bool object_shown(const object *objp);
+
+/**
  * @brief Finds the closest object or waypoint under the mouse cursor and returns its index.
  *
  * @param[in] cx X coordinate on the viewport

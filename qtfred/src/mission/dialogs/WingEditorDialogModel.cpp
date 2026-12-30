@@ -19,6 +19,13 @@ WingEditorDialogModel::WingEditorDialogModel(QObject* parent, EditorViewport* vi
 	connect(_editor, &Editor::missionChanged, this, &WingEditorDialogModel::onEditorMissionChanged);
 }
 
+// edits go straight into the wing, so each one changes the mission
+void WingEditorDialogModel::set_modified()
+{
+	AbstractDialogModel::set_modified();
+	_editor->missionChanged();
+}
+
 void WingEditorDialogModel::initializeData()
 {
 	reloadFromCurWing();
@@ -42,6 +49,8 @@ void WingEditorDialogModel::scheduleReloadFromCurWing()
 
 void WingEditorDialogModel::onEditorSelectionChanged(int)
 {
+	// reload the same wing too, because its target lists have old ship slots after a reorder
+	_currentShipCount = -1;
 	scheduleReloadFromCurWing();
 }
 
@@ -54,10 +63,14 @@ void WingEditorDialogModel::reloadFromCurWing()
 {
 	int w = _editor->cur_wing;
 
-	if (w == _currentWingIndex)
+	const int shipCount = (w >= 0) ? Wings[w].wave_count : 0;
+
+	if (w == _currentWingIndex && shipCount == _currentShipCount) {
 		return; // no change
+	}
 
 	_currentWingIndex = w;
+	_currentShipCount = shipCount;
 
 	if (w < 0 || Wings[w].wave_count == 0) {
 		// No wing selected — track view state without dirtying the model
@@ -454,6 +467,13 @@ void WingEditorDialogModel::setWingName(const SCP_string& name)
 	if (_editor->rename_wing(_currentWingIndex, name)) {
 		modify(_currentWingName, name);
 		Q_EMIT modelChanged();
+	} else {
+		// shows the old name again; before the message, which would make the name box send the refused name once more
+		Q_EMIT modelChanged();
+		_viewport->dialogProvider->showButtonDialog(DialogType::Error,
+			"Wing Name Error",
+			Editor::validate_wing_name(name, _currentWingIndex).message,
+			{DialogButton::Ok});
 	}
 }
 
@@ -482,7 +502,6 @@ void WingEditorDialogModel::setWingDisplayName(const SCP_string& displayName)
 		w->flags.set(Ship::Wing_Flags::Has_display_name);
 	}
 	set_modified();
-	_editor->missionChanged();
 	modelChanged();
 }
 
@@ -660,7 +679,7 @@ void WingEditorDialogModel::alignWingFormation()
 	//wingp->formation = old_formation;
 	//wingp->formation_scale = old_formation_scale;
 
-	_editor->updateAllViewports();
+	set_modified();
 }
 
 SCP_string WingEditorDialogModel::getSquadLogo() const
@@ -707,7 +726,7 @@ void WingEditorDialogModel::selectPreviousWing()
 	}
 	
 	_editor->unmark_all();
-	_editor->mark_wing(prv);
+	_editor->mark_wing(prv, Editor::LockedObjects::Include);
 	reloadFromCurWing();
 }
 
@@ -730,7 +749,7 @@ void WingEditorDialogModel::selectNextWing()
 	}
 
 	_editor->unmark_all();
-	_editor->mark_wing(nxt);
+	_editor->mark_wing(nxt, Editor::LockedObjects::Include);
 	reloadFromCurWing();
 }
 
@@ -1054,8 +1073,8 @@ void WingEditorDialogModel::setArrivalTarget(int targetIndex)
 
 	// Set the distance to minimum if current is smaller
 	int minDistance = getMinArrivalDistance();
-	if (minDistance < w->arrival_distance) {
-		setArrivalDistance(0);
+	if (w->arrival_distance < minDistance) {
+		setArrivalDistance(minDistance);
 	}
 
 	modify(w->arrival_path_mask, 0);

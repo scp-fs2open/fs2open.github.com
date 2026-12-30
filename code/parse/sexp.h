@@ -944,6 +944,8 @@ enum : int {
 	OP_SET_SQUADRON_WINGS,	// Goober5000
 	OP_SET_LIGHTSHAFTS_OVERRIDE,	// Dustinspace217
 	OP_TURRET_PROTECT_SUBSYSTEM,	// Dustinspace217
+	OP_NEBULA_FADE,	// Dustinspace217
+	OP_DEPART_INSTANTLY,	// Goober5000
 	
 	// OP_CATEGORY_AI
 	// defined for AI goals
@@ -1391,8 +1393,7 @@ struct sexp_cached_data
 				(int)(sizeof(container_CTEXT_result) - 1));
 		}
 
-		const auto length = _container_CTEXT_result.copy(container_CTEXT_result, sizeof(container_CTEXT_result) - 1);
-		container_CTEXT_result[length] = 0;
+		SCP_truncate_copy(container_CTEXT_result, _container_CTEXT_result);
 	}
 };
 
@@ -1529,6 +1530,7 @@ extern bool map_opf_to_opr(sexp_opf_t opf_type, sexp_opr_t &opr_type);
 const char *opr_type_name(sexp_opr_t opr_type);
 extern int query_operator_return_type(int op);
 extern int query_operator_argument_type(int op, int argnum);
+extern bool is_event_goal_or_message_type(int opf);
 extern void update_sexp_references(const char *old_name, const char *new_name);
 extern void update_sexp_references(const char *old_name, const char *new_name, int format);
 extern std::pair<int, sexp_src> query_referenced_in_sexp(sexp_ref_type type, const char *name, int &node);

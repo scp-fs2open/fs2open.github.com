@@ -296,6 +296,8 @@ enum IoActionId : int {
 	JOY_BANK_AXIS									= 126,
 	JOY_ABS_THROTTLE_AXIS							= 127,
 	JOY_REL_THROTTLE_AXIS							= 128,
+	JOY_LATERAL_THRUST_AXIS							= 129,
+	JOY_VERTICAL_THRUST_AXIS						= 130,
 
 	//!< @n
 	//! Communication menu controls
@@ -326,7 +328,7 @@ enum IoActionId : int {
 // Constants for array-based checking (within Control_config) for the axis actions.
 // z64: Yes, this is hackish. No I don't really like it.
 const int JOY_AXIS_BEGIN = JOY_HEADING_AXIS;
-const int JOY_AXIS_END = JOY_REL_THROTTLE_AXIS + 1;
+const int JOY_AXIS_END = JOY_VERTICAL_THRUST_AXIS + 1;
 const int NUM_JOY_AXIS_ACTIONS = JOY_AXIS_END - JOY_AXIS_BEGIN;
 
 /*!
@@ -340,10 +342,54 @@ enum {
 	BANK,
 	ABS_THROTTLE,
 	REL_THROTTLE,
+	LATERAL_THRUST,
+	VERTICAL_THRUST,
 
 	NUM_VALUES
 };
 }
+static_assert(NUM_JOY_AXIS_ACTIONS == Action::NUM_VALUES);
+
+/*!
+ * @brief Current value of an absolute axis action, combined from all of its inputs
+ *
+ * @details Joystick axes report positions and mouse axes report deltas, so they can't simply be summed.  Instead, the
+ * input that moved last wins: a joystick sets the value outright, and the mouse nudges it from wherever it is.  A
+ * joystick that has lost control must move past TAKEOVER_THRESHOLD to regain it, so that an idle lever's jitter
+ * doesn't fight the other inputs.  A joystick's first reading only takes control if no input has set the value since
+ * the last reset.
+ */
+struct abs_axis_state
+{
+	static constexpr int NUM_POSITION_SOURCES = 2;	// first and second binding
+	static constexpr int TAKEOVER_THRESHOLD = F1_0 / 80;	// 1.25%, matching the analog throttle's keyboard override, which is 1.5% of its 120% throttle range
+
+	int value;		// 0 to F1_0
+	bool value_set;		// whether any input has set the value since the last reset
+	int active;		// position source in control, or -1
+	int anchor[NUM_POSITION_SOURCES];
+	bool anchored[NUM_POSITION_SOURCES];
+
+	abs_axis_state();
+
+	void reset();
+
+	/*!
+	 * @brief Makes every joystick report again, keeping the value and the input in control.  For when the bindings change.
+	 */
+	void clear_anchors();
+
+	/*!
+	 * @param[in] source    0 for the first binding, 1 for the second
+	 * @param[in] pos       position from 0 to F1_0, already inverted if necessary
+	 */
+	void update_position(int source, int pos);
+
+	/*!
+	 * @param[in] delta     change in value, already scaled and inverted if necessary
+	 */
+	void update_delta(float delta);
+};
 
 /*!
  * Where the preset is located in memory
@@ -987,13 +1033,20 @@ int check_control(int id, int key = -1);
  *
  * @param[in]   frametime   Frametime used to scale the mouse axes
  * @param[out]  axis_v      Output array of all control axes, must have size of JOY_NUM_AXIS_ACTIONS
+ * @param[in]   update_abs_axes     Whether the inputs should change the absolute controls, or only report them
  *
  * @details
  * * Clamps output to stay within +/-JOY_AXIS_RANGE.
- * * Should multiple axes be bound to a control, their values are blended with a simple sum.  This is to save a bit of
- *   processing for speed.
+ * * Should multiple axes be bound to a relative control, their values are blended with a simple sum.  This is to save a
+ *   bit of processing for speed.
+ * * Absolute controls are combined by ::abs_axis_state instead, and a held key or button bound to one overrides it.
  */
-void control_get_axes_readings(int *axis_v, float frame_time);
+void control_get_axes_readings(int *axis_v, float frame_time, bool update_abs_axes = true);
+
+/**
+ * @brief Resets the state of the absolute axis actions.  Called at mission start.
+ */
+void control_reset_axes();
 
 /**
  * @brief Marks the given control (by IoActionId) as used

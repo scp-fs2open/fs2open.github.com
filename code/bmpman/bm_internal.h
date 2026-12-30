@@ -73,6 +73,10 @@ struct bitmap_entry {
 	uint  used_flags;       //!< What flags it was accessed thru
 	int   load_count;
 
+	// File dimensions before texture conversion; zero uses the current bitmap dimensions.
+	int original_width;
+	int original_height;
+
 	bitmap bm;              //!< Bitmap info
 
 	bm_extra_info info;     //!< Data for animations and user bitmaps
@@ -111,6 +115,27 @@ bitmap_slot* bm_get_slot(int handle, bool separate_ani_frames = true);
 
 inline bitmap_entry* bm_get_entry(int handle, bool separate_ani_frames = true) {
 	return &bm_get_slot(handle, separate_ani_frames)->entry;
+}
+
+// whether the bitmap's pixels can be read again from a file once they are freed
+inline bool bm_is_loaded_from_file(const bitmap_entry& entry)
+{
+	switch (entry.type) {
+	case BM_TYPE_NONE:
+	case BM_TYPE_USER:
+	case BM_TYPE_3D:
+	case BM_TYPE_RENDER_TARGET_STATIC:
+	case BM_TYPE_RENDER_TARGET_DYNAMIC:
+		return false;
+	default:
+		return true;
+	}
+}
+
+// whether the mission being loaded marked the bitmap, or something holds a lock on it
+inline bool bm_is_preloaded_or_locked(const bitmap_entry& entry)
+{
+	return entry.preloaded || entry.ref_count > 0;
 }
 
 template<typename T>

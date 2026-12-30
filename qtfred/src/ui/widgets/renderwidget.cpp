@@ -36,7 +36,8 @@ RenderWindow::RenderWindow(RenderWidget* renderWidget) : QWindow((QWindow*) null
 	// QWidget::createWindowContainer() cannot be un-realized and rebuilt without losing the
 	// container's embedding, so this is the only place it can be decided. The QVulkanInstance is
 	// attached later (it does not exist yet -- this window is created before the renderer builds it)
-	// but still before create(), which is what actually matters.
+	// but still before create(). On Wayland it can come after create(), but before the VkSurfaceKHR
+	// (see QtGraphicsOperations::createViewport()).
 	setSurfaceType(fredUsingVulkanSurfaces() ? QWindow::VulkanSurface : QWindow::OpenGLSurface);
 }
 
@@ -202,6 +203,10 @@ void RenderWidget::mouseDoubleClickEvent(QMouseEvent* event) {
 	event->ignore();
 }
 void RenderWidget::mousePressEvent(QMouseEvent* event) {
+	// RenderWindow forwards the mouse events with sendEvent(). Qt does not move the focus for such an event, so a
+	// click in the viewport did not take the focus from a toolbar box.
+	setFocus(Qt::MouseFocusReason);
+
 	// Orbit camera: middle button
 	if (event->button() == Qt::MiddleButton) {
 		if (_viewport != nullptr && _viewport->camera.getViewpoint() == 0 && _viewport->camera.getControlMode() == 0) {
@@ -489,6 +494,15 @@ void RenderWidget::mouseReleaseEvent(QMouseEvent* event) {
 						Assert(objp->type == OBJ_SHIP);
 						ship = objp->instance;
 						Assert(Ships[ship].wingnum == -1);
+						char new_name[NAME_LENGTH];
+						wing_bash_ship_name(new_name, Wings[_viewport->Duped_wing].name, Wings[_viewport->Duped_wing].wave_count + 1);
+						const int other_ship = ship_name_lookup(new_name, 1);
+						if (other_ship >= 0 && other_ship != ship) {
+							QMessageBox::information(this,
+								"Warning",
+								tr("Another ship is already named %1").arg(new_name));
+							break;
+						}
 						fred->add_ship_to_wing(ship, _viewport->Duped_wing);
 					}
 

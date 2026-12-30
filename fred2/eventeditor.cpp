@@ -637,11 +637,8 @@ void event_editor::OnButtonOk()
 	// invalidate all sexp references to deleted events.
 	for (const auto &event: Mission_events) {
 		if (!event.result) {
-			SCP_string buf = "<" + event.name + ">";
-
 			// force it to not be too long
-			if (SCP_truncate(buf, NAME_LENGTH - 1))
-				buf.back() = '>';
+			SCP_string buf = "<" + SCP_truncate_copy(event.name, NAME_LENGTH - 3) + ">";
 
 			names.emplace_back(event.name, buf);
 		}
@@ -861,6 +858,8 @@ void event_editor::OnButtonCancel()
 	audiostream_close_file(m_wave_id, 0);
 	m_wave_id = -1;
 
+	// copy the fields on screen into the editor's own lists first, or an edit to the selected event goes unnoticed
+	save();
 	if (query_modified()) {
 		int z = MessageBox("Do you want to keep your changes?", "Close", MB_ICONQUESTION | MB_YESNOCANCEL);
 		if (z == IDCANCEL){
@@ -873,6 +872,17 @@ void event_editor::OnButtonCancel()
 		}
 	}
 
+	close_discarding_changes();
+}
+
+void event_editor::close_discarding_changes()
+{
+	audiostream_close_file(m_wave_id, 0);
+	m_wave_id = -1;
+	// the media names were copied for this editor and only OK hands them to the mission
+	for (auto& msg : m_messages) {
+		message_free_media_names(msg);
+	}
 	theApp.record_window_data(&Events_wnd_data, this);
 	delete Event_editor_dlg;
 	Event_editor_dlg = NULL;
@@ -1521,8 +1531,6 @@ void event_editor::OnInsertMsg()
 
 void event_editor::OnDeleteMsg()
 {
-	char buf[256];
-
 	// handle this case somewhat gracefully
 	Assertion((m_cur_msg >= -1) && (m_cur_msg < (int)m_messages.size()), "Unexpected m_cur_msg value (%d); expected either -1, or between 0-%d. Get a coder!\n", m_cur_msg, (int)m_messages.size() - 1);
 	if((m_cur_msg < 0) || (m_cur_msg >= (int)m_messages.size())){
@@ -1537,9 +1545,9 @@ void event_editor::OnDeleteMsg()
 	}
 
 	((CListBox *) GetDlgItem(IDC_MESSAGE_LIST))->DeleteString(m_cur_msg);
-	sprintf(buf, "<%s>", m_messages[m_cur_msg].name);
-	update_sexp_references(m_messages[m_cur_msg].name, buf, OPF_MESSAGE);
-	update_sexp_references(m_messages[m_cur_msg].name, buf, OPF_MESSAGE_OR_STRING);
+	SCP_string buf = "<" + SCP_truncate_copy(m_messages[m_cur_msg].name, NAME_LENGTH - 3) + ">";
+	update_sexp_references(m_messages[m_cur_msg].name, buf.c_str(), OPF_MESSAGE);
+	update_sexp_references(m_messages[m_cur_msg].name, buf.c_str(), OPF_MESSAGE_OR_STRING);
 
 	m_messages.erase(m_messages.begin() + m_cur_msg); 
 
@@ -1996,9 +2004,7 @@ void event_sexp_tree::OnCustomDraw(NMHDR* pNMHDR, LRESULT* pResult)
 				{
 					if (ea->r != 255 || ea->g != 255 || ea->b != 255)
 					{
-						// contrast color calculation taken from here:
-						// https://stackoverflow.com/questions/3942878/how-to-decide-font-color-in-white-or-black-depending-on-background-color
-						if ((ea->r*0.299 + ea->g*0.587 + ea->b*0.114) > 149)
+						if (annotation_text_is_dark(ea->r, ea->g, ea->b))
 							pcd->clrText = RGB(0, 0, 0);
 						else
 							pcd->clrText = RGB(255, 255, 255);

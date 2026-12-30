@@ -90,6 +90,19 @@ struct PipelineConfigHasher {
 };
 
 /**
+ * @brief Whether a pipeline cache saved by an earlier run may be given back to this driver
+ *
+ * False for MoltenVK before 1.4.3. Its cache looks up translated shaders by SPIR-V and pipeline layout, but does not
+ * notice a layout that needs *more* than the cached translation provides (KhronosGroup/MoltenVK#2856). When a new
+ * engine version turns a uniform buffer into a dynamic one, shaders cached by the old version keep reading at
+ * offset 0. The wrong values can hang the GPU, for example in the SMAA blending weight pass.
+ *
+ * @param driverId From VkPhysicalDeviceDriverProperties
+ * @param driverVersion From VkPhysicalDeviceProperties. MoltenVK does not use VK_MAKE_VERSION for it: 1.4.2 is 10402.
+ */
+bool canPersistPipelineCache(vk::DriverId driverId, uint32_t driverVersion);
+
+/**
  * @brief Manages Vulkan graphics pipelines
  *
  * Creates and caches pipelines based on configuration. Uses VkPipelineCache

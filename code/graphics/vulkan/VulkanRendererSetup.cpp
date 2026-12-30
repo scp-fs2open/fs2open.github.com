@@ -393,7 +393,16 @@ bool VulkanRenderer::initialize()
 		return false;
 	}
 	setPipelineManager(m_pipelineManager.get());
-	m_pipelineManager->loadPipelineCache("vulkan_pipeline.cache");
+
+	const auto driverChain =
+		m_physicalDevice.getProperties2<vk::PhysicalDeviceProperties2, vk::PhysicalDeviceDriverProperties>();
+	m_persistPipelineCache = canPersistPipelineCache(driverChain.get<vk::PhysicalDeviceDriverProperties>().driverID,
+		driverChain.get<vk::PhysicalDeviceProperties2>().properties.driverVersion);
+	if (m_persistPipelineCache) {
+		m_pipelineManager->loadPipelineCache("vulkan_pipeline.cache");
+	} else {
+		mprintf(("Vulkan: Not using a saved pipeline cache, this MoltenVK can reuse outdated shaders from it\n"));
+	}
 
 	// Initialize state tracker
 	m_stateTracker = std::make_unique<VulkanStateTracker>();
@@ -693,7 +702,7 @@ bool VulkanRenderer::initializeInstance()
 	if (openxr_requested())
 		instance = vulkan_openxr_create_instance(createInstanceChain.get<vk::InstanceCreateInfo>());
 	else
-		instance = vk::createInstanceUnique(createInfo, nullptr);
+		instance = vk::createInstanceUnique(createInstanceChain.get<vk::InstanceCreateInfo>(), nullptr);
 
 	if (!instance) {
 		return false;

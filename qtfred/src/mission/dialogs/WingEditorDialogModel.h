@@ -135,6 +135,7 @@ class WingEditorDialogModel : public AbstractDialogModel {
 	void onEditorMissionChanged(); // missionChanged
 
   private: // NOLINT(readability-redundant-access-specifiers)
+	void set_modified() override;
 	void initializeData();
 	void reloadFromCurWing();
 	void scheduleReloadFromCurWing();
@@ -143,6 +144,7 @@ class WingEditorDialogModel : public AbstractDialogModel {
 	void prepareSquadLogoList();
 
 	int _currentWingIndex = -1;
+	int _currentShipCount = 0;
 	SCP_string _currentWingName;
 	bool _reloadPending = false;
 

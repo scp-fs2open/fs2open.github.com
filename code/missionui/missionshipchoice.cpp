@@ -1800,34 +1800,7 @@ commit_pressed_status commit_pressed(bool API_Access)
 {
 	int player_ship_info_index;
 	
-	if ( Wss_num_wings > 0 ) {
-		if(!(Game_mode & GM_MULTIPLAYER)){
-			commit_pressed_status rc;
-			rc = create_wings();
-			if (rc != commit_pressed_status::SUCCESS) {
-				if (!API_Access) {
-					gamesnd_play_iface(InterfaceSounds::GENERAL_FAIL);
-				}
-				return rc;
-			}
-		}
-	}
-	else if(Player_obj != NULL)
-	{
-		if ( Selected_ss_class == -1 ) {
-			player_ship_info_index = Team_data[Common_team].default_ship;
-
-		} else {
-			Assert(Selected_ss_class >= 0 );
-			player_ship_info_index = Selected_ss_class;
-		}
-
-		update_player_ship( player_ship_info_index );
-		if ( wl_update_ship_weapons(Ships[Player_obj->instance].objnum, &Wss_slots[0]) == -1 ) {
-			popup(PF_USE_AFFIRMATIVE_ICON, 1, POPUP_OK, XSTR("Player ship has no weapons", 461));
-			return commit_pressed_status::PLAYER_NO_WEAPONS;
-		}
-	}
+	// these can refuse the commit, so they come before create_wings(), which changes the ships and the mission's data
 
 	// Goober5000 - mjn.mixael's required weapon feature
 	int num_required_weapons = 0;
@@ -1884,6 +1857,35 @@ commit_pressed_status commit_pressed(bool API_Access)
 				1642),
 			weapon_list.c_str());
 		return commit_pressed_status::BANK_GAP_ERROR;
+	}
+
+	if ( Wss_num_wings > 0 ) {
+		if(!(Game_mode & GM_MULTIPLAYER)){
+			commit_pressed_status rc;
+			rc = create_wings();
+			if (rc != commit_pressed_status::SUCCESS) {
+				if (!API_Access) {
+					gamesnd_play_iface(InterfaceSounds::GENERAL_FAIL);
+				}
+				return rc;
+			}
+		}
+	}
+	else if(Player_obj != nullptr)
+	{
+		if ( Selected_ss_class == -1 ) {
+			player_ship_info_index = Team_data[Common_team].default_ship;
+
+		} else {
+			Assert(Selected_ss_class >= 0 );
+			player_ship_info_index = Selected_ss_class;
+		}
+
+		update_player_ship( player_ship_info_index );
+		if ( wl_update_ship_weapons(Ships[Player_obj->instance].objnum, &Wss_slots[0]) == -1 ) {
+			popup(PF_USE_AFFIRMATIVE_ICON, 1, POPUP_OK, XSTR("Player ship has no weapons", 461));
+			return commit_pressed_status::PLAYER_NO_WEAPONS;
+		}
 	}
 
 	// Check to ensure that the hotkeys are still pointing to valid objects.  It is possible
@@ -2328,7 +2330,7 @@ commit_pressed_status create_wings()
 	ss_slot_info		*ws;
 	wing					*wp;
 
-	int shipnum, objnum, slot_index;
+	int shipnum, slot_index;
 	int cleanup_ship_index[MAX_WING_SLOTS];
 	int i,j,k;
 
@@ -2358,9 +2360,6 @@ commit_pressed_status create_wings()
 						popup(PF_USE_AFFIRMATIVE_ICON, 1, POPUP_OK, XSTR("Player ship has no weapons", 461));
 						return commit_pressed_status::PLAYER_NO_WEAPONS;
 					}
-
-					objnum = OBJ_INDEX(Player_obj);
-					shipnum = Objects[objnum].instance;
 				} else {
 					// We should always update the parse object information, even if the ship is present at start,
 					// because the wing might have more than one wave or scripting functions might need accurate data
@@ -2368,8 +2367,12 @@ commit_pressed_status create_wings()
 					for ( auto &p_obj: Parse_objects ) {
 						if ( p_obj.wingnum == WING_INDEX(wp) ) {
 							if ( p_obj.pos_in_wing == j ) {
+								bool class_changed = ( p_obj.ship_class != Wss_slots[slot_index].ship_class );
 								p_obj.ship_class = Wss_slots[slot_index].ship_class;
 								wl_update_parse_object_weapons(&p_obj, &Wss_slots[i*MAX_WING_SLOTS+j]);
+								// the subsystems in the mission file may not exist on the class the player picked
+								if ( class_changed )
+									prune_subsys_status(&p_obj);
 								found_pobj = true;
 								break;
 							}

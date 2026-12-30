@@ -4,6 +4,7 @@
 #include "FormWingDialog.h"
 
 #include "ui_FormWingDialog.h"
+#include "ui/util/text_boxes.h"
 
 namespace fso {
 namespace fred {
@@ -23,8 +24,13 @@ FormWingDialog::FormWingDialog(QWidget* parent, EditorViewport* viewport) :
 FormWingDialog::~FormWingDialog() {
 
 }
+void FormWingDialog::accept() {
+	if (_model->apply()) {
+		QDialog::accept();
+	}
+}
 void FormWingDialog::updateUI() {
-	ui->nameEdit->setText(QString::fromStdString(_model->getName()));
+	util::set_text_if_changed(ui->nameEdit, QString::fromStdString(_model->getName()));
 }
 void FormWingDialog::nameTextChanged(const QString& newText) {
 	_model->setName(newText.toStdString());

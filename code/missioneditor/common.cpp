@@ -2,6 +2,8 @@
 #include "common.h"
 #include "ai/ai.h"
 #include "ai/aigoals.h"
+#include "asteroid/asteroid.h"
+#include "cfile/cfile.h"
 #include "cmdline/cmdline.h"
 #include "controlconfig/controlsconfig.h"
 #include "globalincs/linklist.h"
@@ -14,6 +16,7 @@
 #include "mission/missioncampaign.h"
 #include "model/model.h"
 #include "object/object.h"
+#include "object/objectdock.h"
 #include "object/waypoint.h"
 #include "parse/sexp.h"
 #include "render/batching.h"
@@ -28,7 +31,7 @@ char Voice_abbrev_debriefing[NAME_LENGTH];
 char Voice_abbrev_message[NAME_LENGTH];
 char Voice_abbrev_mission[NAME_LENGTH];
 bool Voice_no_replace_filenames;
-char Voice_script_entry_format[NOTES_LENGTH];
+SCP_string Voice_script_entry_format;
 int Voice_export_selection; // 0=everything, 1=cmd brief, 2=brief, 3=debrief, 4=messages
 bool Voice_group_messages;
 
@@ -56,6 +59,69 @@ float normalize_degrees(float deg)
 void time_to_mission_info_string(const std::tm* src, char* dest, size_t dest_max_len)
 {
 	std::strftime(dest, dest_max_len, "%x at %X", src);
+}
+
+int mission_parse_date(const char *date)
+{
+	int month, day, year;
+
+	// the inverse of time_to_mission_info_string(); %x in the C locale is MM/DD/YY
+	if (sscanf(date, "%d/%d/%d", &month, &day, &year) != 3)
+		return -1;
+
+	if (month < 1 || month > 12 || day < 1 || day > 31 || year < 0)
+		return -1;
+
+	if (year < 70)
+		year += 2000;
+	else if (year < 100)
+		year += 1900;
+
+	return year * 10000 + month * 100 + day;
+}
+
+bool read_mission_identity(const char* pathname, SCP_string& created, SCP_string* name)
+{
+	CFILE* file = cfopen(pathname, "rb");
+	const size_t file_len = (file != nullptr) ? static_cast<size_t>(std::max(cfilelength(file), 0)) : 0;
+	if (file != nullptr) {
+		cfclose(file);
+	}
+	// read_file_text() does not close an empty file
+	if (file_len == 0) {
+		return false;
+	}
+
+	// our own buffers, because saving takes the open mission's comments from Parse_text_raw; sized as in
+	// bm_load_and_parse_eff()
+	const size_t raw_len = file_len + file_len / 7 + 16;
+	SCP_vector<char> text_raw(raw_len, '\0');
+	SCP_vector<char> text(Unicode_text_mode ? raw_len : raw_len * 2, '\0');
+
+	PauseParseGuard guard(text.data(), pathname);
+	try {
+		read_file_text(pathname, CF_TYPE_ANY, text.data(), text_raw.data());
+	} catch (const parse::ParseException& e) {
+		mprintf(("Unable to read '%s'!  Error message = %s.\n", pathname, e.what()));
+		return false;
+	}
+
+	SCP_string mission_name;
+	if (skip_to_string("#Mission Info") != 1 || skip_to_string("$Name:", "#") != 1) {
+		return false;
+	}
+	stuff_string(mission_name, F_NAME);
+	if (skip_to_string("$Created:", "#") != 1) {
+		return false;
+	}
+	char stamp[DATE_TIME_LENGTH];
+	stuff_string(stamp, F_DATE, DATE_TIME_LENGTH);
+
+	created = stamp;
+	if (name != nullptr) {
+		*name = mission_name;
+	}
+	return true;
 }
 
 void stuff_special_arrival_anchor_name(char* buf, int iff_index, int restrict_to_players, bool retail_format)
@@ -91,10 +157,46 @@ void stuff_special_arrival_anchor_name(char* buf, int anchor_num, bool retail_fo
 // Ship and wing arrival and departure anchors should always be ship registry entry indexes, except for a very brief window during mission parsing.
 // But FRED and QtFRED dialogs use ship indexes instead.  So, rather than refactor all the dialogs, this converts between the two.  If an anchor
 // is a valid ship registry index, the equivalent ship index is returned; otherwise the special value (-1 or a flag) is returned instead.
+// An anchor to a deleted ship also gives -1.
 int anchor_to_target(anchor_t anchor)
 {
+	// another ship may have the deleted one's index by now
+	if (anchor_ship_was_deleted(anchor))
+		return -1;
+
 	auto anchor_entry = ship_registry_get(anchor);
 	return anchor_entry ? anchor_entry->shipnum : anchor.value();
+}
+
+bool anchor_ship_was_deleted(anchor_t anchor)
+{
+	auto anchor_entry = ship_registry_get(anchor);
+	return anchor_entry && anchor_entry->name[0] == '<';
+}
+
+void clear_anchor_paths(int ship)
+{
+	const anchor_t anchor = target_to_anchor(ship);
+
+	auto clear_paths = [anchor](auto& user) {
+		if (user.arrival_anchor == anchor)
+			user.arrival_path_mask = 0;
+		if (user.departure_anchor == anchor)
+			user.departure_path_mask = 0;
+	};
+
+	for (auto* so : list_range(&Ship_obj_list))
+		clear_paths(Ships[Objects[so->objnum].instance]);
+	for (auto& w : Wings)
+		clear_paths(w);
+}
+
+void rename_asteroid_target(const char* old_name, const char* new_name)
+{
+	for (auto& target : Asteroid_field.target_names) {
+		if (stricmp(target.c_str(), old_name) == 0)
+			target = new_name;
+	}
 }
 
 // Ship and wing arrival and departure anchors should always be ship registry entry indexes, except for a very brief window during mission parsing.
@@ -106,6 +208,17 @@ anchor_t target_to_anchor(int target)
 		return anchor_t(ship_registry_get_index(Ships[target].ship_name));
 	else
 		return anchor_t(target);
+}
+
+bool set_anchor_target(anchor_t& anchor, int& path_mask, int target)
+{
+	const anchor_t new_anchor = target_to_anchor(target);
+	if (anchor == new_anchor)
+		return false;
+
+	anchor = new_anchor;
+	path_mask = 0;
+	return true;
 }
 
 void update_custom_wing_indexes()
@@ -306,6 +419,22 @@ SCP_string check_name_conflict(const char *entity_type, const char *name, int ex
 		}
 	}
 
+	// A renamed wing renames its ships too
+	if (exclude_wing >= 0 && strcmp(Wings[exclude_wing].name, name) != 0) {
+		for (int i = 1; i <= MAX_SHIPS_PER_WING; i++) {
+			SCP_string member_name;
+			wing_bash_ship_name(member_name, name, i);
+			const int ship_num = ship_name_lookup(member_name.c_str(), 1);
+			if (ship_num >= 0 && Ships[ship_num].wingnum != exclude_wing) {
+				msg += "This ";
+				msg += entity_type;
+				msg += " name can't be used because there is already a ship named ";
+				msg += member_name;
+				return msg;
+			}
+		}
+	}
+
 	// We don't need to check teams.  "Unknown" is a valid name and also an IFF.
 
 	// Check target priority groups
@@ -351,6 +480,45 @@ SCP_string check_name_conflict(const char *entity_type, const char *name, int ex
 	}
 
 	return "";	// no error
+}
+
+bool whole_wing_marked(int wing_num)
+{
+	const auto& w = Wings[wing_num];
+	for (int i = 0; i < w.wave_count; i++) {
+		if (!Objects[Ships[w.ship_index[i]].objnum].flags[Object::Object_Flags::Marked]) {
+			return false;
+		}
+	}
+
+	return w.wave_count > 0;
+}
+
+SCP_vector<int> marked_objects_to_delete()
+{
+	SCP_vector<std::pair<int, int>> slots_and_objects;
+	for (auto* objp : list_range(&obj_used_list)) {
+		if (!objp->flags[Object::Object_Flags::Marked]) {
+			continue;
+		}
+
+		int slot = -1;
+		if ((objp->type == OBJ_SHIP || objp->type == OBJ_START) && Ships[objp->instance].wingnum >= 0) {
+			const auto& w = Wings[Ships[objp->instance].wingnum];
+			slot = static_cast<int>(std::find(w.ship_index, w.ship_index + w.wave_count, objp->instance) - w.ship_index);
+		} else if (objp->type == OBJ_WAYPOINT) {
+			slot = find_waypoint_with_instance(objp->instance)->get_index();
+		}
+		slots_and_objects.emplace_back(slot, OBJ_INDEX(objp));
+	}
+	std::stable_sort(slots_and_objects.begin(), slots_and_objects.end(),
+		[](const std::pair<int, int>& a, const std::pair<int, int>& b) { return a.first > b.first; });
+
+	SCP_vector<int> objects;
+	for (const auto& entry : slots_and_objects) {
+		objects.push_back(entry.second);
+	}
+	return objects;
 }
 
 void editor_free_engine_data()
@@ -418,13 +586,17 @@ void ai_remove_goal_references(sexp_ref_type type, const char *name)
 	ai_update_goal_references(type, name, nullptr);
 }
 
-bool get_object_bounds(bool marked_only, vec3d* center, float* radius)
+bool get_object_bounds(bool marked_only, vec3d* center, float* radius, const std::function<bool(const object*)>& shown)
 {
+	const auto skipped = [&](const object* objp) {
+		return marked_only ? !objp->flags[Object::Object_Flags::Marked] : (shown != nullptr && !shown(objp));
+	};
+
 	vec3d mins = ZERO_VECTOR, maxs = ZERO_VECTOR;
 	bool found = false;
 
 	for (auto* objp : list_range(&obj_used_list)) {
-		if (marked_only && !objp->flags[Object::Object_Flags::Marked]) {
+		if (skipped(objp)) {
 			continue;
 		}
 		if (!found) {
@@ -447,11 +619,44 @@ bool get_object_bounds(bool marked_only, vec3d* center, float* radius)
 	vm_vec_avg(center, &mins, &maxs);
 	*radius = 0.0f;
 	for (auto* objp : list_range(&obj_used_list)) {
-		if (marked_only && !objp->flags[Object::Object_Flags::Marked]) {
+		if (skipped(objp)) {
 			continue;
 		}
 		*radius = std::max(*radius, vm_vec_dist(center, &objp->pos));
 	}
 
 	return true;
+}
+
+void object_moved(object* objp)
+{
+	if (objp->type == OBJ_WAYPOINT) {
+		waypoint* wpt = find_waypoint_with_instance(objp->instance);
+		Assert(wpt != nullptr);
+		wpt->set_pos(&objp->pos);
+	}
+
+	if ((objp->type == OBJ_SHIP) || (objp->type == OBJ_START)) {
+		// move all docked objects docked to me
+		dock_move_docked_objects_to(objp);
+	}
+}
+
+int marked_objects_moved(int first_objnum)
+{
+	object* first = nullptr;
+	if (first_objnum >= 0 && first_objnum < MAX_OBJECTS && Objects[first_objnum].type != OBJ_NONE &&
+		Objects[first_objnum].flags[Object::Object_Flags::Marked]) {
+		first = &Objects[first_objnum];
+		object_moved(first);
+	}
+
+	int count = (first != nullptr) ? 1 : 0;
+	for (auto* objp : list_range(&obj_used_list)) {
+		if (objp != first && objp->flags[Object::Object_Flags::Marked]) {
+			object_moved(objp);
+			count++;
+		}
+	}
+	return count;
 }
