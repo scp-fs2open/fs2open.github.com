@@ -1,8 +1,8 @@
 -- "../scripts/assert.lua" and the files under "scripting" are really there, so only the name check can refuse them
 local dir = "data/scripts"
 
-local function is_open(name, mode)
-	local file = cf.openFile(name, mode, dir)
+local function is_open(name, mode, folder)
+	local file = cf.openFile(name, mode, folder or dir)
 	local valid = file:isValid()
 	if valid then
 		file:close()
@@ -34,3 +34,20 @@ assert(not cf.renameFile("../scripts/fso_limits.txt", "fso_renamed.txt", dir), "
 assert(not cf.renameFile("fso_limits.txt", "../scripts/fso_renamed.txt", dir), "a name with .. should not be a new name")
 assert(cf.renameFile("fso_limits.txt", "fso_renamed.txt", dir), "a plain name should be renamed")
 assert(cf.deleteFile("fso_renamed.txt", dir), "a plain name should be deleted")
+
+-- in the root folder, only .json and .txt files can be changed, in upper or lower case
+cf.deleteFile("fso_limits.JSON", "/")
+cf.deleteFile("fso_renamed.TXT", "/")
+
+for _, name in ipairs({"fso_limits.dll", "fso_limits.json.exe", "fso_limits.txt.", "fso_limits", "fso_limits.dll:a.txt", "mod.json", "Mod_Settings.json"}) do
+	assert(not is_open(name, "w", "/"), name .. " should not be writable in the root folder")
+end
+
+assert(is_open("fso_limits.JSON", "w", "/"), "a .json file should be writable in the root folder")
+assert(not cf.renameFile("fso_limits.JSON", "fso_limits.dll", "/"), "a file should not be renamed to another kind in the root folder")
+assert(cf.renameFile("fso_limits.JSON", "fso_renamed.TXT", "/"), "a .json file should be renamed in the root folder")
+assert(cf.deleteFile("fso_renamed.TXT", "/"), "a .txt file should be deleted in the root folder")
+
+-- other folders take any kind of file
+assert(is_open("fso_limits.dat", "w"), "another kind of file should be writable in a data folder")
+assert(cf.deleteFile("fso_limits.dat", dir), "another kind of file should be deleted in a data folder")

@@ -22,6 +22,20 @@ TEST_F(FileLimitsTest, fullPath)
 	EXPECT_TRUE(_state->EvalString(("assert(not cf.fileExists(" + file + ", ''))").c_str(), "fileExists"));
 }
 
+TEST_F(FileLimitsTest, rootFolder)
+{
+	// a script can't make this file itself
+	auto file = cfopen("fso_limits.dat", "wb", CF_TYPE_ROOT);
+	ASSERT_NE(nullptr, file);
+	cfclose(file);
+
+	EXPECT_TRUE(_state->EvalString("assert(not cf.deleteFile('fso_limits.dat', '/'))", "deleteFile"));
+	EXPECT_TRUE(_state->EvalString("assert(not cf.renameFile('fso_limits.dat', 'fso_limits.txt', '/'))", "renameFile"));
+	EXPECT_TRUE(_state->EvalString("assert(not cf.openFile('fso_limits.dat', 'a', '/'):isValid())", "openFile"));
+
+	EXPECT_TRUE(cf_delete("fso_limits.dat", CF_TYPE_ROOT));
+}
+
 TEST(ScriptFilenameTest, names)
 {
 	using ::scripting::api::script_filename_allowed;

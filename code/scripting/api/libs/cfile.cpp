@@ -40,7 +40,25 @@ bool script_filename_allowed(const char* filename, bool only_reading)
 	return allowed;
 }
 
-ADE_FUNC(deleteFile, l_CFile, "string Filename, string Path", "Deletes given file. Path must be specified. Use a slash for the root directory. The filename can't contain slashes.", "boolean", "True if deleted, false")
+// The root folder can be the one that the game's program files are in, so scripts can only change plain data files there.
+static bool script_can_change_file(const char* filename, int path)
+{
+	const auto extension = strrchr(filename, '.');
+	const bool is_data = extension != nullptr && (!stricmp(extension, ".json") || !stricmp(extension, ".txt"));
+
+	// the launcher keeps these in a mod's folder, and they decide how the game is started
+	const bool is_launcher_file = !stricmp(filename, "mod.json") || !stricmp(filename, "mod_settings.json");
+
+	// on Windows, "a.dll:b.txt" is a part of a.dll
+	if (path != CF_TYPE_ROOT || (is_data && !is_launcher_file && strchr(filename, ':') == nullptr)) {
+		return true;
+	}
+
+	mprintf(("A script can't change this file in the root folder: '%s'\n", filename));
+	return false;
+}
+
+ADE_FUNC(deleteFile, l_CFile, "string Filename, string Path", "Deletes given file. Path must be specified. Use a slash for the root directory, where only the files that openFile can write can be deleted. The filename can't contain slashes.", "boolean", "True if deleted, false")
 {
 	const char* n_filename = nullptr;
 	const char *n_path = "";
@@ -54,7 +72,7 @@ ADE_FUNC(deleteFile, l_CFile, "string Filename, string Path", "Deletes given fil
 	if(n_path != NULL && strlen(n_path))
 		path = cfile_get_path_type(n_path);
 
-	if(path == CF_TYPE_INVALID)
+	if(path == CF_TYPE_INVALID || !script_can_change_file(n_filename, path))
 		return ade_set_error(L, "b", false);
 
 	return ade_set_args(L, "b", cf_delete(n_filename, path) != 0);
@@ -142,7 +160,8 @@ ADE_FUNC(listFiles, l_CFile, "string directory, string filter",
 ADE_FUNC(openFile, l_CFile, "string Filename, [string Mode=\"r\", string Path = \"\"]",
 		 "Opens a file. 'Mode' uses standard C fopen arguments. In read mode use a blank string for path for any directory, "
 			"or a slash for the root directory. When using write mode a valid path must be specified. "
-			"The filename can have subfolders in read mode, but it can't be a full path or contain \"..\". In write mode it can't contain slashes. "
+			"The filename can have subfolders in read mode, but it can't be a full path or contain \"..\". In write mode it can't contain slashes, "
+			"and only .json and .txt files can be written in the root directory, except the launcher's mod.json and mod_settings.json. "
 			"Be EXTREMELY CAREFUL when using this function, as you may PERMANENTLY delete any file by accident",
 		 "file",
 		 "File handle, or invalid file handle if the specified file couldn't be opened")
@@ -164,7 +183,7 @@ ADE_FUNC(openFile, l_CFile, "string Filename, [string Mode=\"r\", string Path = 
 	if(path == CF_TYPE_INVALID)
 		return ade_set_error(L, "o", l_File.Set(cfile_h()));
 
-	if((path == CF_TYPE_ANY) && !only_reading)
+	if(!only_reading && (path == CF_TYPE_ANY || !script_can_change_file(n_filename, path)))
 		return ade_set_error(L, "o", l_File.Set(cfile_h()));
 
 	CFILE *cfp = cfopen(n_filename, n_mode, path);
@@ -180,7 +199,7 @@ ADE_FUNC(openTempFile, l_CFile, NULL, "Opens a temp file that is automatically d
 	return ade_set_args(L, "o", l_File.Set(cfile_h(ctmpfile())));
 }
 
-ADE_FUNC(renameFile, l_CFile, "string CurrentFilename, string NewFilename, string Path", "Renames given file. Path must be specified. Use a slash for the root directory. The filenames can't contain slashes.", "boolean", "True if file was renamed, otherwise false")
+ADE_FUNC(renameFile, l_CFile, "string CurrentFilename, string NewFilename, string Path", "Renames given file. Path must be specified. Use a slash for the root directory, where both names have to be ones that openFile can write. The filenames can't contain slashes.", "boolean", "True if file was renamed, otherwise false")
 {
 	const char* n_filename     = nullptr;
 	const char* n_new_filename = nullptr;
@@ -195,7 +214,7 @@ ADE_FUNC(renameFile, l_CFile, "string CurrentFilename, string NewFilename, strin
 	if(n_path != NULL && strlen(n_path))
 		path = cfile_get_path_type(n_path);
 
-	if(path == CF_TYPE_INVALID)
+	if(path == CF_TYPE_INVALID || !script_can_change_file(n_filename, path) || !script_can_change_file(n_new_filename, path))
 		return ade_set_error(L, "b", false);
 
 	return ade_set_args(L, "b", cf_rename(n_filename, n_new_filename, path) == CF_RENAME_SUCCESS);
