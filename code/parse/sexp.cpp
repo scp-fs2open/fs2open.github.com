@@ -28265,7 +28265,7 @@ void sexp_call_ssm_strike(int node)
 	if (ssm_index < 0 || calling_team < 0)
 		return;
 
-	for (int n = node; n != -1; n = CDR(n))
+	for (int n = CDR(node); n != -1; n = CDR(n))
 	{
 		// don't do anything if the ship isn't there
 		auto ship_entry = eval_ship(n);
@@ -28273,11 +28273,11 @@ void sexp_call_ssm_strike(int node)
 			continue;
 
 		auto target_objp = ship_entry->objp();
-		auto start = &target_objp->pos;
+		vec3d start;
 
-		vm_vec_scale_add(start, start, &target_objp->orient.vec.fvec, -1);
+		vm_vec_scale_add(&start, &target_objp->pos, &target_objp->orient.vec.fvec, -1);
 
-		ssm_create(target_objp, start, ssm_index, nullptr, calling_team);
+		ssm_create(target_objp, &start, ssm_index, nullptr, calling_team);
 	}
 }
 
@@ -31601,10 +31601,17 @@ void multi_sexp_eval()
 				break;
 
 			// bad sexp in the packet
-			default: 
+			default: {
+				// a Lua SEXP the server ran with "$Run On Multiplayer Clients" set
+				const auto dynamic_sexp = sexp::get_dynamic_sexp(op_num);
+				if ((dynamic_sexp != nullptr) && dynamic_sexp->executeMulti()) {
+					break;
+				}
+
 				// probably just a version error where the host supports a SEXP but a client does not
 				Current_sexp_network_packet.sexp_discard_operator();
 				Warning(LOCATION, "Received invalid SEXP operator number from host. Operator number %d is not supported by this version.", op_num);
+			}
 		}
 
 		Current_sexp_network_packet.finished_callback();

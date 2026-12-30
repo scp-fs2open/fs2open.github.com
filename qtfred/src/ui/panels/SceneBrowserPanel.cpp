@@ -270,12 +270,12 @@ void SceneBrowserPanel::applyFilter(const QString& filter)
 	// First show all, then hide non-matching leaves
 	showAllItems(_tree->invisibleRootItem());
 
+	const auto shown = _model->getShownObjects();
 	QTreeWidgetItemIterator it(_tree, QTreeWidgetItemIterator::NoChildren);
 	while (*it) {
 		auto varObjNum = (*it)->data(0, ObjNumRole);
 		if (!varObjNum.isNull()) {
-			bool matches = (*it)->text(0).contains(filter, Qt::CaseInsensitive);
-			(*it)->setHidden(!matches);
+			(*it)->setHidden(!shown.contains(varObjNum.toInt()));
 		}
 		++it;
 	}

@@ -33,6 +33,7 @@ class LuaAISEXP : public LuaSEXP {
 	int getMinimumArguments() const override;
 	int getMaximumArguments() const override;
 	int getArgumentType(int argnum) const override;
+	SCP_string getArgumentLayout() const override;
 	int execute(int node, int parent_node = -1) override;
 
 	void parseTable();
