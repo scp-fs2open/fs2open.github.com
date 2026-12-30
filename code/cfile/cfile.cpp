@@ -525,25 +525,46 @@ int cf_exists_full_ext(const char *filename, int dir_type, const int num_ext, co
 	return cf_find_file_location_ext(filename, num_ext, ext_list, dir_type).found;
 }
 
-#ifdef _WIN32
-void cf_attrib(const char *filename, int set, int clear, int dir_type)
+int cf_attrib(const char *filename, int set, int clear, int dir_type)
 {
-	SCP_string longname;
-
 	Assert( CF_TYPE_SPECIFIED(dir_type) );
 
+	SCP_string longname;
 	cf_create_default_path_string(longname, dir_type, filename);
 
-	FILE *fp = fopen(longname.c_str(), "rb");
-	if (fp) {
-		fclose(fp);
+#ifdef _WIN32
+	const DWORD old_attrib = GetFileAttributesA(longname.c_str());
+	if (old_attrib == INVALID_FILE_ATTRIBUTES)
+		return 0;
 
-		DWORD z = GetFileAttributes(longname.c_str());
-		SetFileAttributes(longname.c_str(), (z | set) & ~clear);
-	}
+	DWORD new_attrib = old_attrib;
+	if (set & CF_ATTRIB_READONLY)
+		new_attrib |= FILE_ATTRIBUTE_READONLY;
+	if (clear & CF_ATTRIB_READONLY)
+		new_attrib &= ~FILE_ATTRIBUTE_READONLY;
+	if (new_attrib != old_attrib)
+		SetFileAttributesA(longname.c_str(), new_attrib);
 
-}
+	return (old_attrib & FILE_ATTRIBUTE_READONLY) ? CF_ATTRIB_READONLY : 0;
+#else
+	struct stat statbuf;
+	if (stat(longname.c_str(), &statbuf) != 0)
+		return 0;
+
+	const mode_t all_write_bits = S_IWUSR | S_IWGRP | S_IWOTH;
+	const mode_t old_mode = statbuf.st_mode & 07777;
+	mode_t new_mode = old_mode;
+	if (set & CF_ATTRIB_READONLY)
+		new_mode &= ~all_write_bits;
+	// Only the owner gets write access. The file does not record which other users had it.
+	if (clear & CF_ATTRIB_READONLY)
+		new_mode |= S_IWUSR;
+	if (new_mode != old_mode)
+		chmod(longname.c_str(), new_mode);
+
+	return (old_mode & all_write_bits) ? 0 : CF_ATTRIB_READONLY;
 #endif
+}
 
 int cf_rename(const char* old_name, const char* name, int dir_type, uint32_t location_flags)
 {

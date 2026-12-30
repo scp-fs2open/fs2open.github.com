@@ -12,10 +12,6 @@
 
 #include "util/FSTestFixture.h"
 
-#ifdef _WIN32
-#include <windows.h>
-#endif
-
 class CFileInitTest : public test::FSTestFixture {
  public:
 	CFileInitTest() : test::FSTestFixture(INIT_NONE) {
@@ -1116,35 +1112,31 @@ TEST_F(CFileTest, rename_replaces_existing_file)
 	EXPECT_EQ(CF_RENAME_FAIL_EXIST, cf_rename(source_name, target_name, CF_TYPE_DATA));
 }
 
-#ifdef _WIN32
-// The mission save renames a read-only mission file to the backup name, and clears the read-only
-// attribute only for a file that stays in place. Thus a rename of a read-only source must succeed.
-TEST_F(CFileTest, rename_moves_read_only_source)
+// The mission save clears the read-only attribute of an old backup, so that cf_rename() can replace it on Windows.
+TEST_F(CFileTest, attrib_changes_read_only)
 {
-	const char* source_name = "cf_rename_read_only_source.txt";
-	const char* target_name = "cf_rename_read_only_target.txt";
-	SCP_string source_path;
-	SCP_string target_path;
-	cf_create_default_path_string(source_path, CF_TYPE_DATA, source_name);
-	cf_create_default_path_string(target_path, CF_TYPE_DATA, target_name);
+	const char* source_name = "cf_attrib_source.txt";
+	const char* target_name = "cf_attrib_target.txt";
 	auto cleanup = util::finally([&]() {
-		SetFileAttributesA(source_path.c_str(), FILE_ATTRIBUTE_NORMAL);
-		SetFileAttributesA(target_path.c_str(), FILE_ATTRIBUTE_NORMAL);
+		cf_attrib(target_name, 0, CF_ATTRIB_READONLY, CF_TYPE_DATA);
 		cf_delete(source_name, CF_TYPE_DATA);
 		cf_delete(target_name, CF_TYPE_DATA);
 	});
 
-	CFILE* fp = cfopen(source_name, "wb", CF_TYPE_DATA);
-	ASSERT_NE(fp, nullptr);
-	cfputs("text", fp);
-	cfclose(fp);
-	ASSERT_NE(0, SetFileAttributesA(source_path.c_str(), FILE_ATTRIBUTE_READONLY));
+	EXPECT_EQ(0, cf_attrib(target_name, CF_ATTRIB_READONLY, 0, CF_TYPE_DATA)) << "a missing file has no attributes";
 
-	ASSERT_EQ(CF_RENAME_SUCCESS, cf_rename(source_name, target_name, CF_TYPE_DATA));
+	for (const char* name : {source_name, target_name}) {
+		CFILE* fp = cfopen(name, "wb", CF_TYPE_DATA);
+		ASSERT_NE(fp, nullptr);
+		cfputs(name, fp);
+		cfclose(fp);
+	}
 
-	// The attribute moves with the file.
-	const DWORD attrib = GetFileAttributesA(target_path.c_str());
-	ASSERT_NE(INVALID_FILE_ATTRIBUTES, attrib);
-	EXPECT_NE(0u, attrib & FILE_ATTRIBUTE_READONLY);
+	// Each call returns the state before its change.
+	EXPECT_EQ(0, cf_attrib(target_name, CF_ATTRIB_READONLY, 0, CF_TYPE_DATA));
+	EXPECT_EQ(CF_ATTRIB_READONLY, cf_attrib(target_name, 0, 0, CF_TYPE_DATA));
+	EXPECT_EQ(CF_ATTRIB_READONLY, cf_attrib(target_name, 0, CF_ATTRIB_READONLY, CF_TYPE_DATA));
+	EXPECT_EQ(0, cf_attrib(target_name, 0, 0, CF_TYPE_DATA));
+
+	EXPECT_EQ(CF_RENAME_SUCCESS, cf_rename(source_name, target_name, CF_TYPE_DATA));
 }
-#endif

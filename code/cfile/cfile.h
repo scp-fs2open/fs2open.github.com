@@ -297,8 +297,9 @@ int cf_rename(const char *old_name, const char *name, int type = CF_TYPE_ANY, ui
 // parent paths.
 void cf_create_directory(int dir_type, uint32_t location_flags = CF_LOCATION_ALL);
 
-// changes the attributes of a file
-void cf_attrib(const char *name, int set, int clear, int type);
+// Sets and clears the attributes of a file on disk. Returns the attributes before the change, or 0 if there is no such file.
+#define CF_ATTRIB_READONLY				(1<<0)				// no one can write to the file
+int cf_attrib(const char *name, int set, int clear, int type);
 
 // flush (delete all files in) the passed directory (by type), return the # of files deleted
 // NOTE : WILL NOT DELETE READ-ONLY FILES
