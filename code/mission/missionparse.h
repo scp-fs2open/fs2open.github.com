@@ -709,6 +709,7 @@ void remove_texture_replacements(const char* ship_name);
 
 // Goober5000
 subsys_status *parse_get_subsys_status(p_object *pobjp, const char *subsys_name);
+int insert_subsys_status(p_object *pobjp);
 
 // wookieejedi
 void prune_subsys_status(p_object *pobjp);
