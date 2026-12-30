@@ -672,7 +672,7 @@ parse_object_flag_description<Mission::Parse_Object_Flags> Parse_object_flag_des
     { Mission::Parse_Object_Flags::SF_Nav_needslink,				"This ship requires \"linking\" for autopilot ."},
     { Mission::Parse_Object_Flags::SF_Hide_ship_name,				"If set, the ship name can't be seen when the ship is targeted."},
     { Mission::Parse_Object_Flags::SF_Set_class_dynamically,		"This ship should have its class assigned rather than simply read from the mission file."},
-    { Mission::Parse_Object_Flags::SF_Lock_all_turrets_initially,	"Lock all turrets on this ship at mission start or on arrival."},
+    { Mission::Parse_Object_Flags::SF_Lock_all_turrets_initially,	"Lock all turrets on this ship at mission start or on arrival. After a class change, any turrets that only the new class has also start locked."},
     { Mission::Parse_Object_Flags::SF_Afterburner_locked,			"Will stop a ship from firing their afterburner."},
     { Mission::Parse_Object_Flags::OF_Force_shields_on,				"Shields will be activated regardless of other flags."},
     { Mission::Parse_Object_Flags::OF_Immobile,						"Will not let a ship change position or orientation. Upon destruction the ship will still do the death roll and explosion."},
@@ -2853,15 +2853,6 @@ int parse_create_object_sub(p_object *p_objp, bool standalone_ship)
 		if (!ptr)
 			continue;
 
-		if (shipp->flags[Ship::Ship_Flags::Lock_all_turrets_initially])
-		{
-			// mark all turrets as locked
-			if(ptr->system_info->type == SUBSYSTEM_TURRET)
-			{
-				ptr->weapons.flags.set(Ship::Weapon_Flags::Turret_Lock);
-			}
-		}
-
 		if (Fred_running)
 		{
 			ptr->current_hits = sssp->percent;
@@ -2897,6 +2888,16 @@ int parse_create_object_sub(p_object *p_objp, bool standalone_ship)
 		ptr->turret_animation_done_time = 0;
 	}
 	
+	// this covers every turret, including any the mission file has no entry for (e.g. after a ship class change)
+	if (shipp->flags[Ship::Ship_Flags::Lock_all_turrets_initially])
+	{
+		for (auto ss : list_range(&shipp->subsys_list))
+		{
+			if (ss->system_info->type == SUBSYSTEM_TURRET)
+				ss->weapons.flags.set(Ship::Weapon_Flags::Turret_Lock);
+		}
+	}
+
 	// initial hull strength, shields, and velocity are all expressed as a percentage of the max value/
 	// so a initial_hull value of 90% means 90% of max.  This way is opposite of how subsystems are dealt
 	// with
@@ -4092,12 +4093,8 @@ void parse_common_object_data(p_object *p_objp)
 		// Genghis: check that the subsystem name makes sense for this ship type
 		if (subsystem_stricmp(Subsys_status[i].name, NOX("pilot")))
 		{
-			int j;
-			for (j=0; j < sip->n_subsystems; ++j)
-				if (!subsystem_stricmp(sip->subsystems[j].subobj_name, Subsys_status[i].name))
-					break;
-			//if (j == sip->n_subsystems)
-				//Warning(LOCATION, "Ship \"%s\", class \"%s\"\nUnknown subsystem \"%s\" found in mission!", objp->name, sip->name, Subsys_status[i].name);
+			if (ship_class_find_subsys(sip, Subsys_status[i].name) < 0)
+				mprintf(("Ship \"%s\", class \"%s\": Unknown subsystem \"%s\" found in mission!\n", p_objp->name, sip->name, Subsys_status[i].name));
 		}
 
 		if (optional_string("$Damage:"))
@@ -4337,7 +4334,6 @@ void swap_parse_object(p_object *p_obj, int new_ship_class)
 {
 	ship_info *new_ship_info = &Ship_info[new_ship_class];
 	ship_info *old_ship_info = &Ship_info[p_obj->ship_class];
-	subsys_status *ship_subsystems = parse_get_subsys_status(p_obj, NOX("Pilot"));
 	bool class_changed = (p_obj->ship_class != new_ship_class);
 
 	// Class
@@ -4376,12 +4372,16 @@ void swap_parse_object(p_object *p_obj, int new_ship_class)
 		p_obj->ship_max_shield_strength = new_ship_info->max_shield_strength;
 	}
 	
+	// Subsystems
+	// Any subsystems from the mission file that the new class doesn't have are no longer relevant
+	// (this must happen before the Pilot entry is looked up, since pruning can move it)
+	if (class_changed)
+		prune_subsys_status(p_obj);
+
 	// without a Pilot entry the ship gets the new class's default weapons when it is created
-	if (ship_subsystems == nullptr) {
-		if (class_changed)
-			prune_subsys_status(p_obj);
+	subsys_status *ship_subsystems = parse_get_subsys_status(p_obj, NOX("Pilot"));
+	if (ship_subsystems == nullptr)
 		return;
-	}
 
 	// Primary weapons
 	// First find out what is the correct number for a ship of this class
@@ -4427,11 +4427,6 @@ void swap_parse_object(p_object *p_obj, int new_ship_class)
 			ship_subsystems->secondary_banks[j] = -1;
 		}
 	}
-
-	// Subsystems
-	// Any subsystems from the mission file that the new class doesn't have are no longer relevant
-	if (class_changed)
-		prune_subsys_status(p_obj);
 }
 
 // Goober5000 - this needs to search the vector instead of using the registry, because it can be used during parsing before the registry is populated
@@ -9096,31 +9091,10 @@ int allocate_subsys_status()
 // Goober5000
 int insert_subsys_status(p_object *pobjp)
 {
-	int i, new_index;
-
-	// this is not good; we have to allocate another slot, but then bump all the
-	// slots upward so that this particular parse object's subsystems are contiguous
-	new_index = allocate_subsys_status();
-
-	// only bump the subsystems if this isn't the very last subsystem
-	if (new_index != pobjp->subsys_index + pobjp->subsys_count)
-	{
-		// copy the new blank entry for future reference
-		subsys_status temp_entry;
-		memcpy(&temp_entry, &Subsys_status[new_index], sizeof(subsys_status));
-
-		// shift elements upward
-		for (i = Subsys_index - 1; i > (pobjp->subsys_index + pobjp->subsys_count); i--)
-		{
-			memcpy(&Subsys_status[i], &Subsys_status[i-1], sizeof(subsys_status));
-		}
-
-		// correct the index so that the new subsystem belongs to the proper p_object
-		new_index = pobjp->subsys_index + pobjp->subsys_count;
-
-		// put the blank entry in the p_object
-		memcpy(&Subsys_status[new_index], &temp_entry, sizeof(subsys_status));
-	}
+	// allocate a slot at the end, then move it so that this parse object's subsystems are contiguous
+	int last_index = allocate_subsys_status();
+	int new_index = pobjp->subsys_index + pobjp->subsys_count;
+	array_move_element(Subsys_status, Subsys_index, last_index, new_index);
 
 	// make the p_object aware of its new subsystem
 	pobjp->subsys_count++;
@@ -9128,7 +9102,13 @@ int insert_subsys_status(p_object *pobjp)
 	// we also have to adjust all the indexes in existing parse objects
 	// (each p_object's subsys_index points to subsystem 0 in its list)
 	for (auto &pobj : Parse_objects)
+	{
+		// skip this p_object: if it had no subsystems, its base index equals new_index but must stay put
+		if (&pobj == pobjp)
+			continue;
+
 		array_adjust_index_for_insertion(pobj.subsys_index, new_index);
+	}
 	if (Arriving_support_ship != nullptr)
 		array_adjust_index_for_insertion(Arriving_support_ship->subsys_index, new_index);
 
@@ -9141,22 +9121,15 @@ static void remove_subsys_status(p_object *pobjp, int index)
 	Assertion((index >= pobjp->subsys_index) && (index < pobjp->subsys_index + pobjp->subsys_count),
 		"Subsystem index %d does not belong to parse object %s!", index, pobjp->name);
 
-	// shift the elements downward, which keeps each parse object's subsystems contiguous
-	memmove(&Subsys_status[index], &Subsys_status[index + 1], sizeof(subsys_status) * (Subsys_index - 1 - index));
-
-	Subsys_index--;
-
-	// the parse object has one less subsystem
+	array_remove_slot(Subsys_status, Subsys_index, index);
 	pobjp->subsys_count--;
 
 	// we also have to adjust all the indexes in existing parse objects
 	// (each p_object's subsys_index points to subsystem 0 in its list)
-	for (auto &pobj: Parse_objects)
-	{
-		// bump down base index to account for the removed subsystem
-		if (pobj.subsys_index > index)
-			pobj.subsys_index--;
-	}
+	for (auto &pobj : Parse_objects)
+		array_adjust_index_for_removal(pobj.subsys_index, index);
+	if (Arriving_support_ship != nullptr)
+		array_adjust_index_for_removal(Arriving_support_ship->subsys_index, index);
 }
 
 // the mission file can fill more banks than the same-named turret has on the new class
@@ -9211,20 +9184,15 @@ void prune_subsys_status(p_object *pobjp)
 		if (!subsystem_stricmp(Subsys_status[index].name, NOX("pilot")))
 			continue;
 
-		bool found = false;
-		for (int j = 0; j < sip->n_subsystems; j++)
+		int j = ship_class_find_subsys(sip, Subsys_status[index].name);
+		if (j < 0)
 		{
-			if (!subsystem_stricmp(sip->subsystems[j].subobj_name, Subsys_status[index].name))
-			{
-				trim_subsys_banks(Subsys_status[index].primary_banks, sip->subsystems[j].primary_banks, MAX_SHIP_PRIMARY_BANKS);
-				trim_subsys_banks(Subsys_status[index].secondary_banks, sip->subsystems[j].secondary_banks, MAX_SHIP_SECONDARY_BANKS);
-				found = true;
-				break;
-			}
+			remove_subsys_status(pobjp, index);
+			continue;
 		}
 
-		if (!found)
-			remove_subsys_status(pobjp, index);
+		trim_subsys_banks(Subsys_status[index].primary_banks, sip->subsystems[j].primary_banks, MAX_SHIP_PRIMARY_BANKS);
+		trim_subsys_banks(Subsys_status[index].secondary_banks, sip->subsystems[j].secondary_banks, MAX_SHIP_SECONDARY_BANKS);
 	}
 }
 
