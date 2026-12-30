@@ -4334,7 +4334,6 @@ void swap_parse_object(p_object *p_obj, int new_ship_class)
 {
 	ship_info *new_ship_info = &Ship_info[new_ship_class];
 	ship_info *old_ship_info = &Ship_info[p_obj->ship_class];
-	subsys_status *ship_subsystems = parse_get_subsys_status(p_obj, NOX("Pilot"));
 	bool class_changed = (p_obj->ship_class != new_ship_class);
 
 	// Class
@@ -4373,12 +4372,16 @@ void swap_parse_object(p_object *p_obj, int new_ship_class)
 		p_obj->ship_max_shield_strength = new_ship_info->max_shield_strength;
 	}
 	
+	// Subsystems
+	// Any subsystems from the mission file that the new class doesn't have are no longer relevant
+	// (this must happen before the Pilot entry is looked up, since pruning can move it)
+	if (class_changed)
+		prune_subsys_status(p_obj);
+
 	// without a Pilot entry the ship gets the new class's default weapons when it is created
-	if (ship_subsystems == nullptr) {
-		if (class_changed)
-			prune_subsys_status(p_obj);
+	subsys_status *ship_subsystems = parse_get_subsys_status(p_obj, NOX("Pilot"));
+	if (ship_subsystems == nullptr)
 		return;
-	}
 
 	// Primary weapons
 	// First find out what is the correct number for a ship of this class
@@ -4424,11 +4427,6 @@ void swap_parse_object(p_object *p_obj, int new_ship_class)
 			ship_subsystems->secondary_banks[j] = -1;
 		}
 	}
-
-	// Subsystems
-	// Any subsystems from the mission file that the new class doesn't have are no longer relevant
-	if (class_changed)
-		prune_subsys_status(p_obj);
 }
 
 // Goober5000 - this needs to search the vector instead of using the registry, because it can be used during parsing before the registry is populated

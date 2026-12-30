@@ -22269,8 +22269,6 @@ void sexp_set_alphamult(int n)
 	}
 }
 
-extern int insert_subsys_status(p_object *pobjp);
-
 // Goober5000
 void parse_copy_damage(const ship_registry_entry *target, const ship_registry_entry *source_entry)
 {

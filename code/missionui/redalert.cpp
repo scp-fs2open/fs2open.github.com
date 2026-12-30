@@ -575,7 +575,6 @@ void red_alert_bash_weapons(const red_alert_ship_status *ras, p_object *pobjp)
 {
 	int i, list_size = 0;
 	ship_info *sip;
-	subsys_status *sssp = NULL;
 
 	// restore from ship_exited
 	if ( (ras->ship_class == RED_ALERT_DESTROYED_SHIP_CLASS) || (ras->ship_class == RED_ALERT_PLAYER_DEL_SHIP_CLASS) )
@@ -583,16 +582,8 @@ void red_alert_bash_weapons(const red_alert_ship_status *ras, p_object *pobjp)
 	sip = &Ship_info[ras->ship_class];
 
 	// parse objects use the "pilot" subsystem
-	for (i = 0; i < pobjp->subsys_count; i++)
-	{
-		if (!stricmp(Subsys_status[pobjp->subsys_index + i].name, "pilot"))
-		{
-			sssp = &Subsys_status[pobjp->subsys_index + i];
-			break;
-		}
-	}
-
-	if (sssp == NULL)
+	auto sssp = parse_get_subsys_status(pobjp, NOX("Pilot"));
+	if (sssp == nullptr)
 	{
 		Warning(LOCATION, "Parse object data for ship '%s' doesn't contain the 'Pilot' subsystem!", pobjp->name);
 		return;
@@ -680,8 +671,6 @@ void red_alert_bash_subsys_status(const red_alert_ship_status *ras, ship *shipp)
 		}
 	}
 }
-
-extern int insert_subsys_status(p_object *pobjp);
 
 void red_alert_bash_subsys_status(const red_alert_ship_status *ras, p_object *pobjp)
 {
