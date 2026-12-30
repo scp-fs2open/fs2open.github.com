@@ -2924,15 +2924,8 @@ int check_sexp_syntax(int node, int desired_return_type, int recursive, int *bad
 					}
 				}
 
-				for (i=0; i<sip->n_subsystems; i++)
-				{
-					if (!subsystem_stricmp(sip->subsystems[i].subobj_name, CTEXT(node)))
-					{
-						break;
-					}
-				}
-
-				if (i == sip->n_subsystems)
+				i = ship_class_find_subsys(sip, CTEXT(node));
+				if (i < 0)
 				{
 					return SEXP_CHECK_INVALID_SUBSYS;
 				}

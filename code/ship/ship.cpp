@@ -4968,11 +4968,9 @@ static void parse_ship_values(ship_info* sip, const bool is_template, const bool
 			required_string("$Subsystem:");
 			stuff_string(name_tmp, F_NAME, sizeof(name_tmp), ",");
 			Mp++;
-			for(auto i = 0;i < sip->n_subsystems; i++)
-			{
-				if(!subsystem_stricmp(sip->subsystems[i].subobj_name, name_tmp))
-					sp = &sip->subsystems[i];
-			}
+			int existing_index = ship_class_find_subsys(sip, name_tmp);
+			if (existing_index >= 0)
+				sp = &sip->subsystems[existing_index];
 
 			if(sp == NULL)
 			{
@@ -15698,6 +15696,20 @@ int ship_find_subsys(const ship *sp, const char *ss_name)
 	return -1;
 }
 
+/**
+ * Searches for the subsystem with the given name in the ship class's list of subsystems, and returns its index or -1 if not found.
+ */
+int ship_class_find_subsys(const ship_info *sip, const char *subsys_name)
+{
+	for (int i = 0; i < sip->n_subsystems; ++i)
+	{
+		if (!subsystem_stricmp(sip->subsystems[i].subobj_name, subsys_name))
+			return i;
+	}
+
+	return -1;
+}
+
 // an optimization of the below function that skips the subsystem iteration if we don't care about the exact number
 bool ship_subsystems_blown(const ship* shipp, int type, bool skip_dying_check)
 {
@@ -21302,17 +21314,6 @@ void parse_weapon_targeting_priorities()
 		}
 	}
 }
-
-/* Currently unused
-static int ship_get_subobj_model_num(ship_info* sip, char* subobj_name) 
-{
-	for (int i = 0; i < sip->n_subsystems; i++) {
-		if (!subsystem_stricmp(sip->subsystems[i].subobj_name, subobj_name))
-			return sip->subsystems[i].subobj_num;
-	}
-
-	return -1;
-}*/
 
 void init_path_metadata(path_metadata& metadata)
 {

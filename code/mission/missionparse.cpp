@@ -4093,12 +4093,8 @@ void parse_common_object_data(p_object *p_objp)
 		// Genghis: check that the subsystem name makes sense for this ship type
 		if (subsystem_stricmp(Subsys_status[i].name, NOX("pilot")))
 		{
-			int j;
-			for (j=0; j < sip->n_subsystems; ++j)
-				if (!subsystem_stricmp(sip->subsystems[j].subobj_name, Subsys_status[i].name))
-					break;
-			//if (j == sip->n_subsystems)
-				//Warning(LOCATION, "Ship \"%s\", class \"%s\"\nUnknown subsystem \"%s\" found in mission!", objp->name, sip->name, Subsys_status[i].name);
+			if (ship_class_find_subsys(sip, Subsys_status[i].name) < 0)
+				mprintf(("Ship \"%s\", class \"%s\": Unknown subsystem \"%s\" found in mission!\n", p_objp->name, sip->name, Subsys_status[i].name));
 		}
 
 		if (optional_string("$Damage:"))
@@ -9190,20 +9186,15 @@ void prune_subsys_status(p_object *pobjp)
 		if (!subsystem_stricmp(Subsys_status[index].name, NOX("pilot")))
 			continue;
 
-		bool found = false;
-		for (int j = 0; j < sip->n_subsystems; j++)
+		int j = ship_class_find_subsys(sip, Subsys_status[index].name);
+		if (j < 0)
 		{
-			if (!subsystem_stricmp(sip->subsystems[j].subobj_name, Subsys_status[index].name))
-			{
-				trim_subsys_banks(Subsys_status[index].primary_banks, sip->subsystems[j].primary_banks, MAX_SHIP_PRIMARY_BANKS);
-				trim_subsys_banks(Subsys_status[index].secondary_banks, sip->subsystems[j].secondary_banks, MAX_SHIP_SECONDARY_BANKS);
-				found = true;
-				break;
-			}
+			remove_subsys_status(pobjp, index);
+			continue;
 		}
 
-		if (!found)
-			remove_subsys_status(pobjp, index);
+		trim_subsys_banks(Subsys_status[index].primary_banks, sip->subsystems[j].primary_banks, MAX_SHIP_PRIMARY_BANKS);
+		trim_subsys_banks(Subsys_status[index].secondary_banks, sip->subsystems[j].secondary_banks, MAX_SHIP_SECONDARY_BANKS);
 	}
 }
 
