@@ -6622,6 +6622,8 @@ void ship::clear()
 	target_weapon_energy_delta = 0.0f;
 
 	weapons.clear();
+	missile_locks.clear();
+	missile_locks_firing.clear();
 
 	// ---------- special weapons init that isn't setting things to 0
 	for (int i = 0; i < MAX_SHIP_PRIMARY_BANKS; i++)
