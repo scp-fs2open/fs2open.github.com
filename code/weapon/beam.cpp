@@ -575,7 +575,8 @@ int beam_fire(beam_fire_info *fire_info)
 
 			vec3d local_pos = new_item->last_start - new_item->objp->pos;
 			vm_vec_rotate(&local_pos, &local_pos, &new_item->objp->orient);
-			orient = new_item->objp->orient * orient;
+			matrix objp_orient_transpose;
+			orient = orient * *vm_copy_transpose(&objp_orient_transpose, &new_item->objp->orient);
 
 			host = std::make_unique<EffectHostObject>(new_item->objp, local_pos, orient);
 		}
@@ -2960,6 +2961,12 @@ void beam_aim(beam *b)
 		break;
 
 	case BeamType::NORMAL_FIRE:
+		// floating beams don't have a turret, so point at the target coordinates, as in beam_type_normal_move
+		if (b->subsys == nullptr && (b->flags & BF_FLOATING_BEAM) && (b->flags & BF_TARGETING_COORDS)) {
+			vm_vec_sub(&turret_norm, &b->target_pos1, &b->last_start);
+			vm_vec_normalize_safe(&turret_norm);
+		}
+
 		// point directly in the direction of the turret
 		vm_vec_scale_add(&b->last_shot, &b->last_start, &turret_norm, b->range);
 		break;
@@ -4242,12 +4249,14 @@ void beam_handle_collisions(beam *b)
 
 							if (trgt->hull_strength < 0) {
 								Weapons[trgt->instance].weapon_flags.set(Weapon::Weapon_Flags::Destroyed_by_weapon);
+								Weapons[trgt->instance].weapon_flags.set(Weapon::Weapon_Flags::Destroyed_by_beam);
 								bool armed = weapon_hit(trgt, nullptr, &trgt->pos);
 								maybe_play_conditional_impacts({}, trgt, nullptr, armed, -1, &trgt->pos);
 							}
 						} else {
 							if (!(Game_mode & GM_MULTIPLAYER) || MULTIPLAYER_MASTER) {
 								Weapons[trgt->instance].weapon_flags.set(Weapon::Weapon_Flags::Destroyed_by_weapon);
+								Weapons[trgt->instance].weapon_flags.set(Weapon::Weapon_Flags::Destroyed_by_beam);
 								bool armed = weapon_hit(trgt, nullptr, &trgt->pos);
 								maybe_play_conditional_impacts({}, trgt, nullptr, armed, -1, &trgt->pos);
 							}
@@ -4261,6 +4270,7 @@ void beam_handle_collisions(beam *b)
 
 					if (!(Game_mode & GM_MULTIPLAYER) || MULTIPLAYER_MASTER) {
 						Weapons[Objects[target].instance].weapon_flags.set(Weapon::Weapon_Flags::Destroyed_by_weapon);
+						Weapons[Objects[target].instance].weapon_flags.set(Weapon::Weapon_Flags::Destroyed_by_beam);
 						bool armed = weapon_hit(&Objects[target], nullptr, &Objects[target].pos);
 						maybe_play_conditional_impacts({}, &Objects[target], nullptr, armed, -1, &Objects[target].pos);
 					}

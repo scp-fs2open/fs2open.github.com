@@ -528,9 +528,21 @@ bool FredView::performPreSaveCheck(int* outFixCount) {
 	}
 }
 
+// Tells the user and returns true if the file they want to save over is read-only
+static bool refuse_read_only_file(QWidget* parent, const QString& title, QString path) {
+	if (!Fred_mission_save::is_read_only(path.replace('/', DIR_SEPARATOR_CHAR).toUtf8().constData()))
+		return false;
+
+	QMessageBox::critical(parent, title,
+		QObject::tr("The file is read-only. Make it writable first, or save under another name."));
+	return true;
+}
+
 bool FredView::saveMissionToCurrentPath() {
 	if (saveName.isEmpty())
 		return saveMissionAs();
+	if (refuse_read_only_file(this, tr("Failed saving mission."), saveName))
+		return false;
 
 	int fixCount = -1;
 	if (!performPreSaveCheck(&fixCount))
@@ -588,6 +600,8 @@ bool FredView::saveMissionAs() {
 		return false;
 
 	fso::fred::util::saveLastDir("missions/saveMission", newName);
+	if (refuse_read_only_file(this, tr("Failed saving mission."), newName))
+		return false;
 
 	Fred_mission_save save;
 	save.set_save_format(_missionSaveFormat);
@@ -668,6 +682,8 @@ void FredView::saveAsTemplate() {
 
 	if (!templateName.endsWith(".fst", Qt::CaseInsensitive))
 		templateName += ".fst";
+	if (refuse_read_only_file(this, tr("Failed saving template."), templateName))
+		return;
 
 	Fred_mission_save save;
 	save.set_always_save_display_names(_viewport->Always_save_display_names);
@@ -841,7 +857,7 @@ void FredView::on_actionFS1_Mission_triggered(bool) {
 }
 
 void FredView::on_actionRun_FreeSpace_2_Open_triggered(bool) {
-	if (!saveMissionToCurrentPath())
+	if (_missionModified && !saveMissionToCurrentPath())
 		return;
 
 	// Try to find the FSO executable next to this one by replacing the editor name

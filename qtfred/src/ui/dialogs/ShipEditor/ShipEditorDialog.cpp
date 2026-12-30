@@ -428,7 +428,7 @@ void ShipEditorDialog::enableDisable()
 		ui->arrivalDistanceEdit->setEnabled(_model->getUIEnable() && _model->arrivalNeedsDistance());
 		ui->arrivalTargetCombo->setEnabled(_model->getUIEnable() && _model->arrivalNeedsTarget());
 		if (_model->getArrivalLocation() == ArrivalLocation::FROM_DOCK_BAY) {
-			if (_model->getArrivalTarget() >= 0) {
+			if (_model->getArrivalTarget() >= 0 && _model->getSingleShip() >= 0) {
 				ui->restrictArrivalPathsButton->setEnabled(_model->getUIEnable());
 			} else {
 				ui->restrictArrivalPathsButton->setEnabled(false);
@@ -446,7 +446,7 @@ void ShipEditorDialog::enableDisable()
 			ui->departureTargetCombo->setEnabled(false);
 		}
 		if (_model->getDepartureLocation() == DepartureLocation::TO_DOCK_BAY) {
-			if (_model->getDepartureTarget() >= 0) {
+			if (_model->getDepartureTarget() >= 0 && _model->getSingleShip() >= 0) {
 				ui->restrictDeparturePathsButton->setEnabled(_model->getUIEnable());
 			} else {
 				ui->restrictDeparturePathsButton->setEnabled(false);
@@ -530,7 +530,7 @@ void ShipEditorDialog::enableDisable()
 	// enable the "set player" button only if single player, single edit, and ship is in player wing
 	{
 		int marked_ship = (_model->getIfPlayerShip() >= 0) ? _model->getIfPlayerShip() : _model->getSingleShip();
-		const bool isPlayerWing = _model->wingIsPlayerWing(Ships[marked_ship].wingnum);
+		const bool isPlayerWing = marked_ship >= 0 && _model->wingIsPlayerWing(Ships[marked_ship].wingnum);
 		if (!(The_mission.game_type & MISSION_TYPE_MULTI) && (_model->getNumSelectedObjects() > 0) &&
 			(_model->getIfMultipleShips() != true) && (isPlayerWing == true))
 			ui->playerShipButton->setEnabled(true);

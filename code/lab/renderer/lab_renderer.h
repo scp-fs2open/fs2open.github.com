@@ -104,6 +104,7 @@ public:
 
 		Motion_debris_override = true;
 		Lightshafts_override = false;
+		Lightshafts_forced = false;
 		Num_stars = 0;
 
 		gr_set_clear_color(0, 0, 0);

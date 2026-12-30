@@ -1988,7 +1988,10 @@ int texture_info::SetTexture(int n_tex, bool take_reference)
 		int fps = 0;
 		this->num_frames = 1;
 
-		bm_get_info(texture, NULL, NULL, NULL, &this->num_frames, &fps);
+		// a frame other than an animation's first is drawn as a still image, since animating from it would run past
+		// the last frame
+		if (bm_get_info(texture, nullptr, nullptr, nullptr, &this->num_frames, &fps) != texture)
+			this->num_frames = 1;
 
 		this->total_time = (num_frames / ((fps > 0) ? (float)fps : 1.0f));
 	}

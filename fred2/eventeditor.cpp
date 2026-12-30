@@ -1531,8 +1531,6 @@ void event_editor::OnInsertMsg()
 
 void event_editor::OnDeleteMsg()
 {
-	char buf[256];
-
 	// handle this case somewhat gracefully
 	Assertion((m_cur_msg >= -1) && (m_cur_msg < (int)m_messages.size()), "Unexpected m_cur_msg value (%d); expected either -1, or between 0-%d. Get a coder!\n", m_cur_msg, (int)m_messages.size() - 1);
 	if((m_cur_msg < 0) || (m_cur_msg >= (int)m_messages.size())){
@@ -1547,9 +1545,9 @@ void event_editor::OnDeleteMsg()
 	}
 
 	((CListBox *) GetDlgItem(IDC_MESSAGE_LIST))->DeleteString(m_cur_msg);
-	sprintf(buf, "<%s>", m_messages[m_cur_msg].name);
-	update_sexp_references(m_messages[m_cur_msg].name, buf, OPF_MESSAGE);
-	update_sexp_references(m_messages[m_cur_msg].name, buf, OPF_MESSAGE_OR_STRING);
+	SCP_string buf = "<" + SCP_truncate_copy(m_messages[m_cur_msg].name, NAME_LENGTH - 3) + ">";
+	update_sexp_references(m_messages[m_cur_msg].name, buf.c_str(), OPF_MESSAGE);
+	update_sexp_references(m_messages[m_cur_msg].name, buf.c_str(), OPF_MESSAGE_OR_STRING);
 
 	m_messages.erase(m_messages.begin() + m_cur_msg); 
 
