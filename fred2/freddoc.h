@@ -38,6 +38,9 @@ public:
 	 * @returns The file index of the loaded Undo item
 	 */
 	bool autoload();
+	void recreate_event_editors();
+	BOOL SaveModified() override;
+	void reopen_closed_editors();
 
 	/**
 	 * @brief Read in a new mission file from disk
@@ -59,6 +62,22 @@ public:
 	 * @returns -1 If could not save to the stack
 	 */
 	int autosave(char *desc);
+
+	/**
+	 * @brief Makes the current mission the oldest one Undo can go back to. Call whenever a mission replaces another.
+	 */
+	void start_undo_history();
+
+	/**
+	 * @brief Opens a mission file, or an autosave of it if the user picks one
+	 *
+	 * @param[in] pathname     The full pathname of the file to open
+	 * @param[in] keep_current Whether the open mission stays if the file is missing or damaged. Pass false if the open
+	 *                         mission is already cleared.
+	 *
+	 * @returns true if a mission was loaded
+	 */
+	bool open_mission(LPCTSTR pathname, bool keep_current);
 
 	//{{AFX_VIRTUAL(CFREDDoc)
 	/**
@@ -183,6 +202,19 @@ private:
 	 * @details Recreates the child dialogs that would be affected by a mission load. (Briefing dialog)
 	 */
 	void recreate_dialogs();
+	void close_write_back_editors();
+
+	/**
+	 * @brief Makes the mission untitled, so that Save asks for a file name
+	 */
+	void clear_save_path();
+
+	bool m_reopen_event_editor = false;
+	bool m_reopen_message_editor = false;
+	bool m_reopen_debriefing_editor = false;
+	bool m_reopen_briefing_editor = false;
+	bool m_reopen_background_editor = false;
+	bool m_autosave_suppressed = false;
 };
 
 extern int Local_modified;      //!< Flag. Nonzero if the FREDDoc object is modified

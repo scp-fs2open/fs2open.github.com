@@ -1253,7 +1253,7 @@ void ShipEditorDialogModel::setArrivalTarget(const int value)
 	for (auto* ptr = GET_FIRST(&obj_used_list); ptr != END_OF_LIST(&obj_used_list); ptr = GET_NEXT(ptr)) {
 		if (((ptr->type == OBJ_SHIP) || (ptr->type == OBJ_START)) && (ptr->flags[Object::Object_Flags::Marked])) {
 			if (Ships[ptr->instance].wingnum < 0 && value >= 0) {
-				Ships[ptr->instance].arrival_anchor = target_to_anchor(value);
+				set_anchor_target(Ships[ptr->instance].arrival_anchor, Ships[ptr->instance].arrival_path_mask, value);
 			}
 		}
 	}
@@ -1450,7 +1450,7 @@ void ShipEditorDialogModel::setDepartureTarget(const int value)
 	for (auto* ptr = GET_FIRST(&obj_used_list); ptr != END_OF_LIST(&obj_used_list); ptr = GET_NEXT(ptr)) {
 		if (((ptr->type == OBJ_SHIP) || (ptr->type == OBJ_START)) && (ptr->flags[Object::Object_Flags::Marked])) {
 			if (Ships[ptr->instance].wingnum < 0 && value >= 0) {
-				Ships[ptr->instance].departure_anchor = target_to_anchor(value);
+				set_anchor_target(Ships[ptr->instance].departure_anchor, Ships[ptr->instance].departure_path_mask, value);
 			}
 		}
 	}
@@ -1660,8 +1660,10 @@ void ShipEditorDialogModel::onShipReset()
 			objp->hull_strength = 100.0f;
 
 			sip = &Ship_info[Ships[ship].ship_info_index];
-			for (i = 0; i < sip->num_primary_banks; i++)
+			for (i = 0; i < sip->num_primary_banks; i++) {
 				Ships[ship].weapons.primary_bank_weapons[i] = sip->primary_bank_weapons[i];
+				Ships[ship].weapons.primary_bank_ammo[i] = 100;
+			}
 
 			for (i = 0; i < sip->num_secondary_banks; i++) {
 				Ships[ship].weapons.secondary_bank_weapons[i] = sip->secondary_bank_weapons[i];
@@ -1679,6 +1681,7 @@ void ShipEditorDialogModel::onShipReset()
 					j = 0;
 					for (i = 0; i < MAX_SHIP_PRIMARY_BANKS; i++) {
 						if (sp->primary_banks[i] != -1) {
+							wp->primary_bank_ammo[j] = 100;
 							wp->primary_bank_weapons[j++] = sp->primary_banks[i];
 						}
 					}

@@ -61,6 +61,7 @@
 #include "species_defs/species_defs.h"
 #include "sound/audiostr.h"
 #include "mission/missiongrid.h"
+#include "weapon/weapon.h"
 #include "calcrelativecoordsdlg.h"
 #include "reorderdlg.h"
 #include "musicplayerdlg.h"
@@ -1200,12 +1201,21 @@ void CFREDView::OnLButtonUp(UINT nFlags, CPoint point)
 						Assert(Ships[ship].wingnum == -1);
 						char new_name[NAME_LENGTH];
 						wing_bash_ship_name(new_name, Wings[Duped_wing].name, Wings[Duped_wing].wave_count + 1);
+						const int other_ship = ship_name_lookup(new_name, 1);
+						if (other_ship >= 0 && other_ship != ship) {
+							sprintf(msg, "Another ship is already named %s", new_name);
+							MessageBox(msg);
+							break;
+						}
 						rename_ship(ship, new_name);
 						// bash it again for the display name
 						wing_bash_ship_name(&Ships[ship], &Wings[Duped_wing], Wings[Duped_wing].wave_count + 1, true);
 
 						Wings[Duped_wing].ship_index[Wings[Duped_wing].wave_count] = ship;
 						Ships[ship].wingnum = Duped_wing;
+						if (Ships[ship].arrival_cue >= 0)
+							free_sexp2(Ships[ship].arrival_cue);
+						Ships[ship].arrival_cue = Locked_sexp_false;
 
 						wing_objects[Duped_wing][Wings[Duped_wing].wave_count] = OBJ_INDEX(objp);
 						Wings[Duped_wing].wave_count++;
@@ -1484,31 +1494,7 @@ void select_objects()
 
 	ptr = GET_FIRST(&obj_used_list);
 	while (ptr != END_OF_LIST(&obj_used_list)) {
-		valid = 1;
-		if (ptr->flags.any_of(Object::Object_Flags::Hidden, Object::Object_Flags::Locked_from_editing))
-			valid = 0;
-
-		Assert(ptr->type != OBJ_NONE);
-		switch (ptr->type) {
-			case OBJ_WAYPOINT:
-				if (!Show_waypoints)
-					valid = 0;
-				break;
-
-			case OBJ_START:
-				if (!Show_starts || !Show_ships)
-					valid = 0;
-				break;
-
-			case OBJ_SHIP:
-				if (!Show_ships)
-					valid = 0;
-
-				if (!Show_iff[Ships[ptr->instance].team])
-					valid = 0;
-
-				break;
-		}
+		valid = object_shown(ptr) && !ptr->flags[Object::Object_Flags::Locked_from_editing];
 
 		g3_rotate_vertex(&v, &ptr->pos);
 		if (!(v.codes & CC_BEHIND) && valid)
@@ -2303,7 +2289,7 @@ void view_universe(int just_marked)
 	vertex v;
 	object *ptr;
 
-	if (!get_object_bounds(just_marked != 0, &center, &radius))
+	if (!get_object_bounds(just_marked != 0, &center, &radius, object_shown))
 		return;
 
 	dist = std::max(radius, fl_sqrt(20.0f)) + 1.0f;
@@ -2312,7 +2298,7 @@ void view_universe(int just_marked)
 
 	ptr = GET_FIRST(&obj_used_list);
 	while (ptr != END_OF_LIST(&obj_used_list)) {
-		if (!just_marked || (ptr->flags[Object::Object_Flags::Marked])) {
+		if (just_marked ? ptr->flags[Object::Object_Flags::Marked] : object_shown(ptr)) {
 			g3_rotate_vertex(&v, &ptr->pos);
 			Assert(!(v.codes & CC_BEHIND));
 			if (g3_project_vertex(&v) & PF_OVERFLOW)
@@ -2532,6 +2518,11 @@ void CFREDView::OnEditorsEvents()
 		return;
 	}
 
+	show_event_editor();
+}
+
+void CFREDView::show_event_editor()
+{
 	if (!Event_editor_dlg) {
 		Event_editor_dlg = new event_editor;
 		Event_editor_dlg->Create(event_editor::IDD);
@@ -2553,6 +2544,11 @@ void CFREDView::OnEditorsMessage()
 		return;
 	}
 
+	show_message_editor();
+}
+
+void CFREDView::show_message_editor()
+{
 	if (!Message_editor_dlg) {
 		Message_editor_dlg = new CMessageEditorDlg;
 		Message_editor_dlg->Create(CMessageEditorDlg::IDD);
@@ -2574,6 +2570,11 @@ void CFREDView::place_background_bitmap(vec3d v)
 }
 
 void CFREDView::OnEditorsBgBitmaps()
+{
+	show_background_editor();
+}
+
+void CFREDView::show_background_editor()
 {
 	if (!Bg_bitmap_dialog) {
 		Bg_bitmap_dialog = new bg_bitmap_dlg;
@@ -2813,13 +2814,12 @@ int CFREDView::global_error_check()
 				return -1;
 			}
 
-			if (Ships[i].arrival_location != ArrivalLocation::AT_LOCATION) {
-				if (!Ships[i].arrival_anchor.isValid()){
+			if (Ships[i].wingnum < 0 && Ships[i].arrival_location != ArrivalLocation::AT_LOCATION) {
+				if (!Ships[i].arrival_anchor.isValid() || anchor_ship_was_deleted(Ships[i].arrival_anchor)){
 					if (error("Ship \"%s\" requires a valid arrival target", Ships[i].ship_name)){
 						return 1;
 					}
-				}
-				if (Ships[i].arrival_location == ArrivalLocation::FROM_DOCK_BAY) {
+				} else if (Ships[i].arrival_location == ArrivalLocation::FROM_DOCK_BAY) {
 					check_anchor_for_hangar_bay(anchor_message, anchors_checked, Ships[i].arrival_anchor, Ships[i].ship_name, true, true);
 					if (!anchor_message.empty() && error("%s", anchor_message.c_str())) {
 						return 1;
@@ -2827,13 +2827,12 @@ int CFREDView::global_error_check()
 				}
 			}
 
-			if (Ships[i].departure_location != DepartureLocation::AT_LOCATION) {
-				if (!Ships[i].departure_anchor.isValid()){
+			if (Ships[i].wingnum < 0 && Ships[i].departure_location != DepartureLocation::AT_LOCATION) {
+				if (!Ships[i].departure_anchor.isValid() || anchor_ship_was_deleted(Ships[i].departure_anchor)){
 					if (error("Ship \"%s\" requires a valid departure target", Ships[i].ship_name)){
 						return 1;
 					}
-				}
-				if (Ships[i].departure_location == DepartureLocation::TO_DOCK_BAY) {
+				} else if (Ships[i].departure_location == DepartureLocation::TO_DOCK_BAY) {
 					check_anchor_for_hangar_bay(anchor_message, anchors_checked, Ships[i].departure_anchor, Ships[i].ship_name, true, false);
 					if (!anchor_message.empty() && error("%s", anchor_message.c_str())) {
 						return 1;
@@ -3031,10 +3030,10 @@ int CFREDView::global_error_check()
 			}
 
 			if (Wings[i].arrival_location != ArrivalLocation::AT_LOCATION) {
-				if (!Wings[i].arrival_anchor.isValid())
+				if (!Wings[i].arrival_anchor.isValid() || anchor_ship_was_deleted(Wings[i].arrival_anchor)) {
 					if (error("Wing \"%s\" requires a valid arrival target", Wings[i].name))
 						return 1;
-				if (Wings[i].arrival_location == ArrivalLocation::FROM_DOCK_BAY) {
+				} else if (Wings[i].arrival_location == ArrivalLocation::FROM_DOCK_BAY) {
 					check_anchor_for_hangar_bay(anchor_message, anchors_checked, Wings[i].arrival_anchor, Wings[i].name, false, true);
 					if (!anchor_message.empty() && error("%s", anchor_message.c_str())) {
 						return 1;
@@ -3043,10 +3042,10 @@ int CFREDView::global_error_check()
 			}
 
 			if (Wings[i].departure_location != DepartureLocation::AT_LOCATION) {
-				if (!Wings[i].departure_anchor.isValid())
+				if (!Wings[i].departure_anchor.isValid() || anchor_ship_was_deleted(Wings[i].departure_anchor)) {
 					if (error("Wing \"%s\" requires a valid departure target", Wings[i].name))
 						return 1;
-				if (Wings[i].departure_location == DepartureLocation::TO_DOCK_BAY) {
+				} else if (Wings[i].departure_location == DepartureLocation::TO_DOCK_BAY) {
 					check_anchor_for_hangar_bay(anchor_message, anchors_checked, Wings[i].departure_anchor, Wings[i].name, false, false);
 					if (!anchor_message.empty() && error("%s", anchor_message.c_str())) {
 						return 1;
@@ -3712,6 +3711,8 @@ char *error_check_initial_orders(ai_goal *goals, int ship, int wing)
 			case AI_GOAL_PLAY_DEAD:
 			case AI_GOAL_PLAY_DEAD_PERSISTENT:
 			case AI_GOAL_WARP:
+			case AI_GOAL_DESTROY_TURRET_TYPE:
+			case AI_GOAL_LUA:
 				flag = 0;
 				break;
 
@@ -3737,6 +3738,9 @@ char *error_check_initial_orders(ai_goal *goals, int ship, int wing)
 			case AI_GOAL_FORM_ON_WING:
 			case AI_GOAL_IGNORE:
 			case AI_GOAL_IGNORE_NEW:
+			case AI_GOAL_FLY_TO_SHIP:
+			case AI_GOAL_REARM_REPAIR:
+			case AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP:
 				flag = 2;
 				break;
 
@@ -3893,6 +3897,12 @@ char *error_check_initial_orders(ai_goal *goals, int ship, int wing)
 		}
 
 		switch (goals[i].ai_mode) {
+			case AI_GOAL_DESTROY_TURRET_TYPE:
+			case AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP:
+				if (!Weapon_info.in_bounds(goals[i].int_data))
+					return "Unknown weapon type";
+				break;
+
 			case AI_GOAL_GUARD:
 			case AI_GOAL_GUARD_WING:
 				if (team != team2) {	//	MK, added support for TEAM_NEUTRAL.  Won't this work?
@@ -4151,7 +4161,8 @@ void CFREDView::OnRunFreeSpace()
 	PROCESS_INFORMATION pi;
 	char *lpMsgBuf;
 
-	if (!FREDDoc_ptr->SaveModified())
+	// running does not replace the mission, so open editors keep their unapplied edits
+	if (!FREDDoc_ptr->CDocument::SaveModified())
 		return;
 
 	ZeroMemory(&si, sizeof(si));
@@ -4298,13 +4309,16 @@ void CFREDView::OnRevert()
 	if (!FREDDoc_ptr->SaveModified())
 		return;
 
-	FREDDoc_ptr->DeleteContents();
-	FREDDoc_ptr->OnOpenDocument(NULL);
+	const CString path = FREDDoc_ptr->GetPathName();
+	FREDDoc_ptr->SetModifiedFlag(FALSE);
+	// if its file can't be read, the open mission stays, and it is the only copy left
+	if (!FREDDoc_ptr->open_mission(path, true) && !FREDDoc_ptr->GetPathName().IsEmpty())
+		FREDDoc_ptr->SetModifiedFlag();
 }
 
 void CFREDView::OnUpdateRevert(CCmdUI* pCmdUI) 
 {
-	pCmdUI->Enable(*Mission_filename);
+	pCmdUI->Enable(!FREDDoc_ptr->GetPathName().IsEmpty());
 }
 
 BOOL CFREDView::OnSetCursor(CWnd* pWnd, UINT nHitTest, UINT message)
@@ -4400,6 +4414,11 @@ void CFREDView::OnUpdateEditUndo(CCmdUI* pCmdUI)
 
 void CFREDView::OnEditorsBriefing() 
 {
+	show_briefing_editor();
+}
+
+void CFREDView::show_briefing_editor()
+{
 	if (!Briefing_dialog) {
 		Briefing_dialog = new briefing_editor_dlg;
 		Briefing_dialog->create();
@@ -4411,6 +4430,11 @@ void CFREDView::OnEditorsBriefing()
 }
 
 void CFREDView::OnEditorsDebriefing() 
+{
+	show_debriefing_editor();
+}
+
+void CFREDView::show_debriefing_editor()
 {
 	if (!Debriefing_dialog) {
 		Debriefing_dialog = new debriefing_editor_dlg;
@@ -4484,8 +4508,8 @@ void CFREDView::OnGroup(UINT nID)
 	unmark_all();
 	objp = GET_FIRST(&obj_used_list);
 	while (objp != END_OF_LIST(&obj_used_list))	{
-		// Like a click in the viewport, a group selection does not select the locked objects
-		if (objp->type == OBJ_SHIP && !objp->flags[Object::Object_Flags::Locked_from_editing]) {
+		// Like a click in the viewport, a group selection does not select the locked and hidden objects
+		if (objp->type == OBJ_SHIP && !objp->flags[Object::Object_Flags::Locked_from_editing] && object_shown(objp)) {
 			if (Ships[objp->instance].group & n)
 				mark_object(OBJ_INDEX(objp));
 		}
@@ -4609,12 +4633,12 @@ static void select_adjacent_object(bool forward)
 		return;
 	}
 
-	// Skip the locked objects. Like a click in the viewport, this command does not select them.
+	// Skip the locked and hidden objects. Like a click in the viewport, this command does not select them.
 	const object* start = ptr;
-	while (ptr->flags[Object::Object_Flags::Locked_from_editing]) {
+	while (ptr->flags[Object::Object_Flags::Locked_from_editing] || !object_shown(ptr)) {
 		ptr = step(ptr);
 		if (ptr == start)
-			return;  // all objects are locked
+			return;  // all objects are locked or hidden
 	}
 
 	if (Marked)
@@ -4698,13 +4722,15 @@ void CFREDView::OnEditCloneMarkedObjects()
 void CFREDView::OnEditDeleteWing() 
 {
 	if (!button_down && (cur_wing >= 0)) {
-		delete_wing();
+		const int r = delete_wing();
 		FREDDoc_ptr->autosave("wing delete");
-		cur_wing = -1;
-		if (!Marked)
-			Ship_editor_dialog.initialize_data(1);
+		if (!r) {
+			cur_wing = -1;
+			if (!Marked)
+				Ship_editor_dialog.initialize_data(1);
 
-		Wing_editor_dialog.initialize_data(1);
+			Wing_editor_dialog.initialize_data(1);
+		}
 	}
 
 	Update_window = 2;  // For some strange reason, need to redraw twice for it to take.
@@ -4757,6 +4783,10 @@ void CFREDView::OnCmdBrief()
 void CFREDView::OnDisableUndo() 
 {
 	Autosave_disabled = !Autosave_disabled;
+
+	// nothing was recorded while it was off, so the backups may belong to another mission
+	if (!Autosave_disabled)
+		FREDDoc_ptr->start_undo_history();
 }
 
 void CFREDView::OnUpdateDisableUndo(CCmdUI* pCmdUI) 

@@ -72,7 +72,7 @@ struct log_entry {
 };
 
 struct log_text_seg {
-	SCP_vm_unique_ptr<char> text; // the text
+	SCP_vm_unique_ptr<char[]> text; // the text
 	int color;                    // color text should be displayed in
 	int x;                        // x offset to display text at
 	int line_offset;              // if this is part of an entry that spans multiple lines
@@ -103,11 +103,14 @@ extern void mission_log_add_entry_multi(log_entry&& entry, bool catch_up);
 struct net_player;
 
 /**
- * @brief Starts sending one player every log entry made so far, a few each frame (mission_log_replay_frame).
- * @note Called when the server starts including an in-game joiner in its broadcasts: entries made from then on reach
- * it live, and the client puts the replayed ones ahead of them.
+ * @brief Starts sending one player the log entries made before broadcasts began reaching it, a few each frame
+ * (mission_log_replay_frame).
+ * @note Entries made since then reached it live; the client puts the replayed ones ahead of them.
  */
 extern void mission_log_replay_start(net_player* pl);
+
+// marks where a joiner's replay ends; called when broadcasts begin reaching that joiner
+extern void mission_log_replay_mark(net_player* pl);
 
 // sends each joiner still behind its next few replayed log entries; called every frame on the server
 extern void mission_log_replay_frame();

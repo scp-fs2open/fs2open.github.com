@@ -41,6 +41,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
+#include <QLocale>
 #include <QStandardPaths>
 
 #include "object.h"
@@ -82,6 +83,7 @@ ai_goal_list Ai_goal_list[] = {
 	{ "Attack",					AI_GOAL_CHASE_WING,			0 },	// duplicate needed because we can no longer use bitwise operators
 	{ "Attack any ship",		AI_GOAL_CHASE_ANY,			0 },
 	{ "Attack ship class",		AI_GOAL_CHASE_SHIP_CLASS,	0 },
+	{ "Attack ship type",		AI_GOAL_CHASE_SHIP_TYPE,	0 },
 	{ "Guard",					AI_GOAL_GUARD,				0 },
 	{ "Guard",					AI_GOAL_GUARD_WING,			0 },	// duplicate needed because we can no longer use bitwise operators
 	{ "Disable ship",			AI_GOAL_DISABLE_SHIP,		0 },
@@ -121,7 +123,7 @@ Editor::Editor() : currentObject{ -1 }, Shield_sys_teams(Iff_info.size(), Global
 	// When a mission was loaded we need to notify everyone that the mission has changed
 	connect(this, &Editor::missionLoaded, this, [this](const std::string&) { missionChanged(); });
 
-	_autosaveDirectory = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/autosave/";
+	_autosaveDirectory = autosaveDirectoryPath();
 	QDir().mkpath(_autosaveDirectory);
 
 	_autosaveTimer = new QTimer(this);
@@ -148,32 +150,53 @@ void Editor::update() {
 	}
 }
 
-void Editor::maybeUseAutosave(std::string& filepath)
+QString Editor::autosaveDirectoryPath()
+{
+	return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/autosave/";
+}
+
+bool Editor::maybeUseAutosave(std::string& filepath)
 {
 	const QString qpath       = QString::fromStdString(filepath);
 	const QString basename    = QFileInfo(qpath).fileName();
-	const QString autosavePath = _autosaveDirectory + basename;
+	// cfile finds the file name after the native separator; Qt's AppData path uses '/' on Windows too
+	const QString autosavePath = QDir::toNativeSeparators(_autosaveDirectory + basename);
 
 	const QFileInfo autosaveInfo(autosavePath);
 	if (!autosaveInfo.exists())
-		return;
+		return false;
 
-	const QFileInfo originalInfo(qpath);
-	if (autosaveInfo.lastModified() <= originalInfo.lastModified())
-		return;
+	SCP_string originalCreated, autosaveCreated, autosaveName;
+	const bool originalReadable = read_mission_identity(qpath.toUtf8().constData(), originalCreated);
+	if (!read_mission_identity(autosavePath.toUtf8().constData(), autosaveCreated, &autosaveName))
+		return false;
+
+	// autosaves share one folder, so match $Created as FRED does; a damaged file has nothing to match, and its date is
+	// that of the save that broke it
+	if (originalReadable && (originalCreated != autosaveCreated || autosaveInfo.lastModified() <= QFileInfo(qpath).lastModified()))
+		return false;
 
 	if (_lastActiveViewport == nullptr || _lastActiveViewport->dialogProvider == nullptr)
-		return;
+		return false;
+
+	SCP_string prompt = "An autosave file for this mission is newer than the original. Load the autosave instead?";
+	if (!originalReadable) {
+		const auto saved = QLocale().toString(autosaveInfo.lastModified(), QLocale::ShortFormat).toUtf8();
+		sprintf(prompt, "The mission file is damaged or missing. An autosave with the same file name holds the mission \"%s\", saved %s. Load the autosave instead?",
+			autosaveName.c_str(), saved.constData());
+	}
 
 	const auto result = _lastActiveViewport->dialogProvider->showButtonDialog(
 		DialogType::Question,
 		"Autosave Recovery",
-		"An autosave file for this mission is newer than the original. Load the autosave instead?",
+		prompt,
 		{ DialogButton::Yes, DialogButton::No });
 
-	if (result == DialogButton::Yes) {
-		filepath = autosavePath.toStdString();
-	}
+	if (result != DialogButton::Yes)
+		return false;
+
+	filepath = autosavePath.toStdString();
+	return true;
 }
 
 void Editor::startAutosaveTimer(int intervalSeconds) {
@@ -221,8 +244,9 @@ bool Editor::loadMission(const std::string& mission_name, int flags) {
 		}
 	}
 
-	// message 1: required version
-	if (!parse_main(filepath.c_str(), flags)) {
+	// message 1: required version, or a damaged header, which would close qtFRED in parse_main()
+	SCP_string created;
+	if (!read_mission_identity(filepath.c_str(), created) || !parse_main(filepath.c_str(), flags)) {
 		auto term = (flags & MPF_IMPORT_FSM) ? "import" : "load";
 		SCP_string msg;
 
@@ -407,8 +431,8 @@ bool Editor::loadMission(const std::string& mission_name, int flags) {
 		time_to_mission_info_string(timeinfo, The_mission.created, DATE_TIME_LENGTH - 1);
 		strcpy_s(The_mission.modified, The_mission.created);
 
-		strcpy_s(The_mission.notes, "This is a FRED2_OPEN created mission.");
-		strcpy_s(The_mission.mission_desc, "Put mission description here");
+		The_mission.notes = "This is a FRED2_OPEN created mission.";
+		The_mission.mission_desc = "Put mission description here";
 		The_mission.fred_hidden_layers.clear();
 
 		for (auto& viewport : _viewports) {
@@ -507,8 +531,11 @@ void Editor::clearMission(bool fast_reload) {
 
 	obj_init();
 
-	if (!fast_reload)
+	if (!fast_reload) {
 		model_free_all();                // Free all existing models
+	} else {
+		model_instance_free_all();
+	}
 
 	ai_init();
 	props_level_init();
@@ -533,8 +560,8 @@ void Editor::clearMission(bool fast_reload) {
 	The_mission.author = userName;
 	time_to_mission_info_string(timeinfo, The_mission.created, DATE_TIME_LENGTH - 1);
 	strcpy_s(The_mission.modified, The_mission.created);
-	strcpy_s(The_mission.notes, "This is a FRED2_OPEN created mission.");
-	strcpy_s(The_mission.mission_desc, "Put mission description here");
+	The_mission.notes = "This is a FRED2_OPEN created mission.";
+	The_mission.mission_desc = "Put mission description here";
 	apply_default_custom_data(&The_mission);
 
 	// reset alternate name & callsign stuff
@@ -706,6 +733,9 @@ int Editor::create_ship(matrix* orient, vec3d* pos, int ship_type) {
 
 	if (query_ship_name_duplicate(Objects[obj].instance)) {
 		fix_ship_name(Objects[obj].instance);
+
+		// ship_create applied textures under the duplicate name, which can match another ship's own entries
+		ship_apply_replacement_textures(shipp, shipp->ship_info_index);
 	}
 
 	// default stuff according to species and IFF
@@ -759,7 +789,6 @@ int Editor::create_ship(matrix* orient, vec3d* pos, int ship_type) {
 	}
 
 	Ai_info[shipp->ai_index].kamikaze_damage = (int) std::min(1000.0f, 200.0f + (temp_max_hull_strength / 4.0f));
-	shipp->load_and_apply_replacement_textures(sip->replacement_textures);
 	missionChanged();
 
 	return obj;
@@ -1018,11 +1047,18 @@ int Editor::common_object_delete(int obj) {
 			return r;
 		}
 
+		r = reference_handler(Ships[i].ship_name, sexp_ref_type::SHIP, obj);
+		if (r) {
+			return r;
+		}
+
 		if (Ships[i].wingnum >= 0) {
 			r = delete_ship_from_wing(i);
 			if (r) {
 				return r;
 			}
+		} else {
+			retire_ship_name(i);
 		}
 
 		Objects[obj].type = OBJ_SHIP;  // was allocated as a ship originally, so remove as such.
@@ -1093,23 +1129,14 @@ int Editor::common_object_delete(int obj) {
 		}
 
 		z = Objects[obj].instance;
-		if (Ships[z].wingnum >= 1) {
-			invalidate_references(name, sexp_ref_type::SHIP);
+		if (Ships[z].wingnum >= 0) {
 			r = delete_ship_from_wing(z);
 			if (r) {
 				return r;
 			}
-
-		} else if (Ships[z].wingnum >= 0) {
-			r = delete_ship_from_wing(z);
-			if (r) {
-				return r;
-			}
-
-			invalidate_references(name, sexp_ref_type::SHIP);
+		} else {
+			retire_ship_name(z);
 		}
-
-		delete_reinforcement(name);
 
 		// check if any ship is docked with this ship and break dock if so
 		while (object_is_docked(&Objects[obj])) {
@@ -1217,6 +1244,15 @@ int Editor::reference_handler(const char* name, sexp_ref_type type, int obj) {
 
 			break;
 
+		case sexp_src::MISSION_CUTSCENE:
+			if (The_mission.cutscenes[n].filename[0] != '\0') {
+				sprintf(text, "mission cutscene \"%s\"", The_mission.cutscenes[n].filename);
+			} else {
+				sprintf(text, "mission cutscene #%d", n);
+			}
+
+			break;
+
 		case sexp_src::DEBRIEFING:
 			sprintf(text, "debriefing #%d", n);
 			break;
@@ -1293,12 +1329,14 @@ int Editor::reference_handler(const char* name, sexp_ref_type type, int obj) {
 
 	n = find_item_with_string(Reinforcements, &reinforcements::name, name);
 	if (n >= 0) {
-		sprintf(msg, "Ship \"%s\" is a reinforcement unit.\n"
-			"Do you want to delete it anyway?", name);
+		sprintf(msg, "%s is a reinforcement unit.\n"
+			"Do you want to delete it anyway?", type_name);
 
-		_lastActiveViewport->dialogProvider->showButtonDialog(DialogType::Error, "Error", msg, { DialogButton::Ok });
-		r = 0; // TODO: Make this a Yes/No choice once we have a generic dialog interface
-		if (r == 0) {
+		auto button = _lastActiveViewport->dialogProvider->showButtonDialog(DialogType::Warning,
+			"Warning",
+			msg,
+			{ DialogButton::Yes, DialogButton::No });
+		if (button != DialogButton::Yes) {
 			if (obj >= 0) {
 				unmarkObject(obj);
 			}
@@ -1344,6 +1382,17 @@ int Editor::sexp_reference_handler(int  /*node*/, sexp_src /*source*/, int /*sou
 
 	return 2;
 }
+// Takes a ship's name away before the ship is deleted.  In a wing, the last ship takes over the deleted ship's name, and
+// nothing that belongs to that ship may be changed or deleted.
+void Editor::retire_ship_name(int ship) {
+	const SCP_string name = "<" + SCP_truncate_copy(Ships[ship].ship_name, NAME_LENGTH - 3) + ">";
+
+	remove_texture_replacements(Ships[ship].ship_name);
+	delete_reinforcement(Ships[ship].ship_name);
+	invalidate_references(Ships[ship].ship_name, sexp_ref_type::SHIP);
+	clear_anchor_paths(ship);
+	rename_ship(ship, name.c_str());
+}
 int Editor::delete_ship_from_wing(int ship) {
 	char name[NAME_LENGTH];
 	int i, r, wing, end;
@@ -1356,8 +1405,10 @@ int Editor::delete_ship_from_wing(int ship) {
 			if (r) {
 				return r;
 			}
+			retire_ship_name(ship);
 
 		} else {
+			retire_ship_name(ship);
 			i = Wings[wing].wave_count;
 			end = i - 1;
 			while (i--) {
@@ -1377,12 +1428,10 @@ int Editor::delete_ship_from_wing(int ship) {
 			if (i != end) {
 				wing_objects[wing][i] = wing_objects[wing][end];
 				Wings[wing].ship_index[i] = Wings[wing].ship_index[end];
-				if (Objects[wing_objects[wing][i]].type == OBJ_SHIP) {
-					wing_bash_ship_name(name, Wings[wing].name, i + 1);
-					rename_ship(Wings[wing].ship_index[i], name);
-					// bash it again for the display name
-					wing_bash_ship_name(&Ships[Wings[wing].ship_index[i]], &Wings[wing], i + 1, true);
-				}
+				wing_bash_ship_name(name, Wings[wing].name, i + 1);
+				rename_ship(Wings[wing].ship_index[i], name);
+				// bash it again for the display name
+				wing_bash_ship_name(&Ships[Wings[wing].ship_index[i]], &Wings[wing], i + 1, true);
 			}
 
 			const auto max_threshold_before = MAX_SHIPS_PER_WING - Wings[wing].wave_count;
@@ -1404,16 +1453,15 @@ int Editor::delete_ship_from_wing(int ship) {
 	return 0;
 }
 int Editor::invalidate_references(const char* name, sexp_ref_type type) {
-	char new_name[512];
 	int i;
 
-	sprintf(new_name, "<%s>", name);
-	update_sexp_references(name, new_name);
+	const SCP_string new_name = "<" + SCP_truncate_copy(name, NAME_LENGTH - 3) + ">";
+	update_sexp_references(name, new_name.c_str());
 	::ai_remove_goal_references(type, name);
-	update_texture_replacements(name, new_name);
+	update_texture_replacements(name, new_name.c_str());
 	i = find_item_with_string(Reinforcements, &reinforcements::name, name);
 	if (i >= 0)
-		strcpy_s(Reinforcements[i].name, new_name);
+		strcpy_s(Reinforcements[i].name, new_name.c_str());
 
 	return 0;
 }
@@ -1438,6 +1486,7 @@ int Editor::rename_ship(int ship, const char* name, bool update_display_name) {
 	update_sexp_references(Ships[ship].ship_name, name);
 	ai_update_goal_references(sexp_ref_type::SHIP, Ships[ship].ship_name, name);
 	update_texture_replacements(Ships[ship].ship_name, name);
+	rename_asteroid_target(Ships[ship].ship_name, name);
 	int i = find_item_with_string(Reinforcements, &reinforcements::name, Ships[ship].ship_name);
 	if (i >= 0)
 		strcpy_s(Reinforcements[i].name, name);
@@ -1558,8 +1607,6 @@ void Editor::disband_wing(int wing_num) {
 		return;
 	}
 
-	delete_reinforcement(Wings[wing_num].name);
-
 	total = Wings[wing_num].wave_count;
 	for (i = 0; i < total; i++) {
 		ptr = &Objects[wing_objects[wing_num][i]];
@@ -1572,22 +1619,7 @@ void Editor::disband_wing(int wing_num) {
 
 	Assert(!Wings[wing_num].wave_count);
 
-	Wings[wing_num].wave_count = 0;
-	Wings[wing_num].wing_squad_filename[0] = '\0';
-	Wings[wing_num].wing_insignia_texture = -1;
-
-	if (cur_wing == wing_num) {
-		set_cur_wing(cur_wing = -1);  // yes, one '=' is correct.
-	}
-
-	free_sexp2(Wings[wing_num].arrival_cue);
-	free_sexp2(Wings[wing_num].departure_cue);
-
-	Num_wings--;
-
-	update_custom_wing_indexes();
-
-	missionChanged();
+	clear_deleted_wing(wing_num);
 }
 void Editor::updateStartingWingLoadoutUseCounts() {
 	_loadout_usage.clear();
@@ -1599,20 +1631,13 @@ void Editor::updateStartingWingLoadoutUseCounts() {
 	}
 }
 void Editor::delete_marked() {
-	object* ptr, * next;
 	bool navigated_to_reference = false;
 
-	ptr = GET_FIRST(&obj_used_list);
-	while (ptr != END_OF_LIST(&obj_used_list)) {
-		next = GET_NEXT(ptr);
-		if (ptr->flags[Object::Object_Flags::Marked]) {
-			if (delete_object(OBJ_INDEX(ptr)) == 2) {  // user went to a reference, so don't get in the way.
-				navigated_to_reference = true;
-				break;
-			}
+	for (int obj : marked_objects_to_delete()) {
+		if (delete_object(obj) == 2) {  // user went to a reference, so don't get in the way.
+			navigated_to_reference = true;
+			break;
 		}
-
-		ptr = next;
 	}
 
 	if (!navigated_to_reference) {
@@ -1718,12 +1743,16 @@ void Editor::select_adjacent_object(bool forward)
 		return;
 	}
 
-	// Skip the locked objects. Like a click in the viewport, this command does not select them.
+	// Skip the locked and hidden objects. Like a click in the viewport, this command does not select them.
+	const auto skipped = [this](const object* objp) {
+		return objp->flags[Object::Object_Flags::Locked_from_editing] ||
+			std::none_of(_viewports.begin(), _viewports.end(), [objp](const auto& viewport) { return viewport->isObjectShown(objp); });
+	};
 	const object* start = ptr;
-	while (ptr->flags[Object::Object_Flags::Locked_from_editing]) {
+	while (skipped(ptr)) {
 		ptr = step(ptr);
 		if (ptr == start)
-			return;  // all objects are locked
+			return;  // all objects are locked or hidden
 	}
 
 	if (getNumMarked())

@@ -979,7 +979,7 @@ void main_hall_do(float frametime)
 							main_hall_set_notify_string(XSTR( "Campaign file is currently unavailable", 1606));
 							break;
 						}
-						strcpy_s(Game_current_mission_filename, Campaign.missions[0].name);
+						strcpy_s(Game_current_mission_filename, Campaign.missions[0].name.get());
 					}
 					Campaign.current_mission = -1;
 					gameseq_post_event(GS_EVENT_START_GAME_QUICK);
@@ -1966,7 +1966,7 @@ main_hall_defines* main_hall_get_pointer(const SCP_string &name_to_find)
 	unsigned int i;
 
 	for (i = 0; i < Main_hall_defines.size(); i++) {
-		if (!stricmp(Main_hall_defines.at(i).at(0).name.c_str(), name_to_find.c_str())) {
+		if (lcase_equal(Main_hall_defines.at(i).at(0).name, name_to_find)) {
 			return &Main_hall_defines.at(i).at(main_hall_get_resolution_index(i));
 		}
 	}
@@ -1986,7 +1986,7 @@ int main_hall_get_index(const SCP_string &name_to_find)
 	unsigned int i;
 
 	for (i = 0; i < Main_hall_defines.size(); i++) {
-		if (!stricmp(Main_hall_defines.at(i).at(0).name.c_str(), name_to_find.c_str())) {
+		if (lcase_equal(Main_hall_defines.at(i).at(0).name, name_to_find)) {
 			return i;
 		}
 	}

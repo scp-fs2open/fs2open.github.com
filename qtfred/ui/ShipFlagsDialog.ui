@@ -57,6 +57,9 @@
            <property name="toolTip">
             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;How many seconds before the mission to destroy ship&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
            </property>
+           <property name="maximum">
+            <number>16777215</number>
+           </property>
           </widget>
          </item>
          <item>
@@ -85,6 +88,9 @@
            <property name="buttonSymbols">
             <enum>QAbstractSpinBox::UpDownArrows</enum>
            </property>
+           <property name="maximum">
+            <number>16777215</number>
+           </property>
           </widget>
          </item>
         </layout>
@@ -102,6 +108,9 @@
           <widget class="QSpinBox" name="kamikazeDamageSpinBox">
            <property name="buttonSymbols">
             <enum>QAbstractSpinBox::UpDownArrows</enum>
+           </property>
+           <property name="maximum">
+            <number>16777215</number>
            </property>
           </widget>
          </item>

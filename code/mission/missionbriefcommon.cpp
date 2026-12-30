@@ -143,7 +143,7 @@ bool Briefing_voice_enabled = true; // flag which turn on/off voice playback of 
 
 // coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
 static auto BriefingVoiceOption __UNUSED = options::OptionBuilder<bool>("Audio.BriefingVoice",
-                     std::pair<const char*, int>{"Briefing voice", 1368},
+                     std::pair<const char*, int>{"Briefing Voice", 1368},
                      std::pair<const char*, int>{"Enable or disable voice playback in the briefing", 1716})
                      .category(std::make_pair("Audio", 1826))
                      .level(options::ExpertLevel::Beginner)
@@ -2492,6 +2492,12 @@ void brief_voice_unload_all()
  */
 void brief_voice_play(int stage_num)
 {
+	// the text signals a stage's start once, so hold it until the game is back in the foreground
+	if ( Briefing_paused ) {
+		Play_brief_voice = 1;
+		return;
+	}
+
 	if (!Voice_started_time) {
 		Voice_started_time = timer_get_milliseconds();
 		Voice_ended_time = 0;

@@ -56,9 +56,7 @@ ADE_VIRTVAR(Name, l_Wing, "string", "Wing name. This is the actual name of the w
 		return ade_set_error(L, "s", "");
 
 	if(ADE_SETTING_VAR && s != NULL) {
-		auto len = sizeof(Wings[wdx].name);
-		strncpy(Wings[wdx].name, s, len);
-		Wings[wdx].name[len - 1] = 0;
+		SCP_truncate_copy(Wings[wdx].name, s);
 	}
 
 	return ade_set_args(L, "s", Wings[wdx].name);

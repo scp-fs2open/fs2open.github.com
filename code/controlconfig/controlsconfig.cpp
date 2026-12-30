@@ -133,8 +133,6 @@ int Conflict_warning_coords[GR_NUM_RESOLUTIONS][2] = {
 UI_TIMESTAMP Conflict_stamp;
 int Conflict_bright = 0;
 
-#define LIST_BUTTONS_MAX	42
-
 static int Num_cc_lines;	// Number of Cc_lines to display on the current page. Is, at worse, CCFG_MAX + NUM_JOY_AXIS_ACTIONS
 
 SCP_vector<cc_line> Cc_lines;
