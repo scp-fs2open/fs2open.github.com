@@ -9097,31 +9097,10 @@ int allocate_subsys_status()
 // Goober5000
 int insert_subsys_status(p_object *pobjp)
 {
-	int i, new_index;
-
-	// this is not good; we have to allocate another slot, but then bump all the
-	// slots upward so that this particular parse object's subsystems are contiguous
-	new_index = allocate_subsys_status();
-
-	// only bump the subsystems if this isn't the very last subsystem
-	if (new_index != pobjp->subsys_index + pobjp->subsys_count)
-	{
-		// copy the new blank entry for future reference
-		subsys_status temp_entry;
-		memcpy(&temp_entry, &Subsys_status[new_index], sizeof(subsys_status));
-
-		// shift elements upward
-		for (i = Subsys_index - 1; i > (pobjp->subsys_index + pobjp->subsys_count); i--)
-		{
-			memcpy(&Subsys_status[i], &Subsys_status[i-1], sizeof(subsys_status));
-		}
-
-		// correct the index so that the new subsystem belongs to the proper p_object
-		new_index = pobjp->subsys_index + pobjp->subsys_count;
-
-		// put the blank entry in the p_object
-		memcpy(&Subsys_status[new_index], &temp_entry, sizeof(subsys_status));
-	}
+	// allocate a slot at the end, then move it so that this parse object's subsystems are contiguous
+	int last_index = allocate_subsys_status();
+	int new_index = pobjp->subsys_index + pobjp->subsys_count;
+	array_move_element(Subsys_status, Subsys_index, last_index, new_index);
 
 	// make the p_object aware of its new subsystem
 	pobjp->subsys_count++;
@@ -9148,22 +9127,13 @@ static void remove_subsys_status(p_object *pobjp, int index)
 	Assertion((index >= pobjp->subsys_index) && (index < pobjp->subsys_index + pobjp->subsys_count),
 		"Subsystem index %d does not belong to parse object %s!", index, pobjp->name);
 
-	// shift the elements downward, which keeps each parse object's subsystems contiguous
-	memmove(&Subsys_status[index], &Subsys_status[index + 1], sizeof(subsys_status) * (Subsys_index - 1 - index));
-
-	Subsys_index--;
-
-	// the parse object has one less subsystem
+	array_remove_slot(Subsys_status, Subsys_index, index);
 	pobjp->subsys_count--;
 
 	// we also have to adjust all the indexes in existing parse objects
 	// (each p_object's subsys_index points to subsystem 0 in its list)
-	for (auto &pobj: Parse_objects)
-	{
-		// bump down base index to account for the removed subsystem
-		if (pobj.subsys_index > index)
-			pobj.subsys_index--;
-	}
+	for (auto &pobj : Parse_objects)
+		array_adjust_index_for_removal(pobj.subsys_index, index);
 	if (Arriving_support_ship != nullptr)
 		array_adjust_index_for_removal(Arriving_support_ship->subsys_index, index);
 }
