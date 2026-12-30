@@ -232,6 +232,12 @@ void wss_save_loadout();
 void wss_maybe_restore_loadout();
 void wss_direct_restore_loadout();
 
+class p_object;
+/**
+ * @brief Gives a ship that is created later, on arrival or in a later wave, the class and weapons of a loadout slot
+ */
+void wss_update_parse_object(p_object *pobjp, wss_unit *slot);
+
 int wss_get_mode(int from_slot, int from_list, int to_slot, int to_list, int wl_ship_slot);
 int store_wss_data(ubyte *data, const unsigned int max_size, interface_snd_id sound, int player_index);
 int restore_wss_data(ubyte *data);

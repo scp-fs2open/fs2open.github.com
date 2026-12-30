@@ -1241,6 +1241,23 @@ void wss_maybe_restore_loadout()
 	}
 }
 
+void wss_update_parse_object(p_object *pobjp, wss_unit *slot)
+{
+	if (pobjp->ship_class != slot->ship_class) {
+		swap_parse_object(pobjp, slot->ship_class);
+
+		// swap_parse_object() scales special hitpoints and shields; a loadout keeps them, as change_ship_type() does
+		if (pobjp->special_hitpoints > 0) {
+			pobjp->ship_max_hull_strength = i2fl(pobjp->special_hitpoints);
+		}
+		if (pobjp->special_shield >= 0) {
+			pobjp->ship_max_shield_strength = i2fl(pobjp->special_shield);
+		}
+	}
+
+	wl_update_parse_object_weapons(pobjp, slot);
+}
+
 // Do a direct restore of the Player_loadout ship/weapon data to the wings
 void wss_direct_restore_loadout()
 {
@@ -1268,9 +1285,10 @@ void wss_direct_restore_loadout()
 
 		// If this wing is still on the arrival list, then update the parse objects
 		if ( wp->ship_index[0] == -1 ) {
-			p_object *p_objp;
+			p_object *p_objp, *next_p_objp;
 			j=0;
-			for ( p_objp = GET_FIRST(&Ship_arrival_list); p_objp != END_OF_LIST(&Ship_arrival_list); p_objp = GET_NEXT(p_objp) ) {
+			for ( p_objp = GET_FIRST(&Ship_arrival_list); p_objp != END_OF_LIST(&Ship_arrival_list); p_objp = next_p_objp ) {
+				next_p_objp = GET_NEXT(p_objp);
 				if ( p_objp->wingnum == WING_INDEX(wp) ) {
 					// niffiwan: don't overrun the array
 					if (j >= MAX_WING_SLOTS) {
@@ -1278,13 +1296,14 @@ void wss_direct_restore_loadout()
 						break;
 					}
 					slot = &Player_loadout.unit_data[valid_wing_index*MAX_WING_SLOTS+j];
-					bool class_changed = ( p_objp->ship_class != slot->ship_class );
-					p_objp->ship_class = slot->ship_class;
-					wl_update_parse_object_weapons(p_objp, slot);
-					// the subsystems in the mission file may not exist on the class the player picked
-					if ( class_changed )
-						prune_subsys_status(p_objp);
 					j++;
+					if ( slot->ship_class < 0 ) {
+						// the player left this slot empty, so take the ship out of the wing as create_wings() does
+						list_remove( &Ship_arrival_list, p_objp );
+						wp->wave_count--;
+						continue;
+					}
+					wss_update_parse_object(p_objp, slot);
 				}
 			}
 		} else {
@@ -1317,6 +1336,14 @@ void wss_direct_restore_loadout()
 					}
 				}
 				wl_bash_ship_weapons(&Ships[wp->ship_index[j]].weapons, slot);
+
+				// the wing's later waves are created from the parse objects
+				for ( auto &p_obj: Parse_objects ) {
+					if ( (p_obj.wingnum == WING_INDEX(wp)) && (p_obj.pos_in_wing == j) ) {
+						wss_update_parse_object(&p_obj, slot);
+						break;
+					}
+				}
 			}
 
 			for ( k = 0; k < MAX_WING_SLOTS; k++ ) {
