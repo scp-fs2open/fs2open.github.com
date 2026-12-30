@@ -8,11 +8,26 @@
 #include "nebula/neblightning.h"
 #include "starfield/nebula.h"
 #include "lighting/lighting_profiles.h"
+#include "missioneditor/backgroundimport.h"
 #include "missioneditor/common.h"
 
-extern void parse_one_background(background_t* background);
-
 namespace fso::fred::dialogs {
+namespace {
+// Use the directory separator of the current platform
+SCP_string normalizePath(SCP_string path)
+{
+	std::replace(path.begin(), path.end(), '/', DIR_SEPARATOR_CHAR);
+	return path;
+}
+
+// The orientation spin boxes start at 0, but the extracted angles can be negative
+float skyboxAngleToDegrees(float radians)
+{
+	const float deg = fl_degrees_100ths(radians);
+	return (deg < 0.0f) ? deg + 360.0f : deg;
+}
+} // namespace
+
 BackgroundEditorDialogModel::BackgroundEditorDialogModel(QObject* parent, EditorViewport* viewport)
 	: AbstractDialogModel(parent, viewport)
 {
@@ -32,12 +47,17 @@ void BackgroundEditorDialogModel::initializeData()
 		_selectedSunIndex = 0;
 	}
 
+	storeInitialFogValues();
+
+	_modified = false;
+}
+
+void BackgroundEditorDialogModel::storeInitialFogValues()
+{
 	_initial_fog_1000m_vis = Neb2_fog_1000m_visibility;
 	_initial_fog_near_dist = Neb2_fog_near_distance;
 	_initial_fog_skybox_clip = Neb2_fog_skybox_clip_distance;
 	_initial_fog_clip = Neb2_fog_clip_distance;
-
-	_modified = false;
 }
 
 bool BackgroundEditorDialogModel::apply()
@@ -164,94 +184,34 @@ void BackgroundEditorDialogModel::removeActiveBackground()
 
 int BackgroundEditorDialogModel::getImportableBackgroundCount(const SCP_string& fs2Path)
 {
-	// Normalize the filepath to use the current platform's directory separator
-	SCP_string path = fs2Path;
-	std::replace(path.begin(), path.end(), '/', DIR_SEPARATOR_CHAR);
-	
-	try {
-		read_file_text(path.c_str());
-		reset_parse();
-
-		if (!skip_to_start_of_string("#Background bitmaps")) {
-			return 0; // no background section
-		}
-
-		// Enter the section and skip the header fields
-		required_string("#Background bitmaps");
-		required_string("$Num stars:");
-		int tmp;
-		stuff_int(&tmp);
-		required_string("$Ambient light level:");
-		stuff_int(&tmp);
-
-		// Count how many explicit "$Bitmap List:" blocks this file has
-		char* saved = Mp;
-		int count = 0;
-		while (skip_to_string("$Bitmap List:")) {
-			++count;
-		}
-		Mp = saved;
-
-		// Retail-style missions may have 0 "$Bitmap List:" entries but still one background.
-		return (count > 0) ? count : 1;
-	} catch (...) {
-		return 0; // parse error
+	mission_background_settings settings;
+	if (!read_mission_background_settings(normalizePath(fs2Path).c_str(), settings)) {
+		return 0;
 	}
+	return static_cast<int>(settings.backgrounds.size());
 }
 
 bool BackgroundEditorDialogModel::importBackgroundFromMission(const SCP_string& fs2Path, int whichIndex)
 {
-	// Replace the CURRENT background with one parsed from another mission file.
-	if (Cur_background < 0)
+	// Replace the CURRENT background and all mission-wide settings of this dialog with those of another mission file.
+	if (!SCP_vector_inbounds(Backgrounds, Cur_background))
 		return false;
 
-	// Normalize the filepath to use the current platform's directory separator
-	SCP_string path = fs2Path;
-	std::replace(path.begin(), path.end(), '/', DIR_SEPARATOR_CHAR);
-
-	try {
-		read_file_text(path.c_str());
-		reset_parse();
-
-		if (!skip_to_start_of_string("#Background bitmaps")) {
-			return false; // file has no background section
-		}
-
-		required_string("#Background bitmaps");
-		required_string("$Num stars:");
-		int tmp;
-		stuff_int(&tmp);
-		required_string("$Ambient light level:");
-		stuff_int(&tmp);
-
-		// Count "$Bitmap List:" occurrences
-		char* saved = Mp;
-		int count = 0;
-		while (skip_to_string("$Bitmap List:")) {
-			++count;
-		}
-		Mp = saved;
-
-		// If multiple lists exist, skip to the requested one.
-		// If zero lists exist (retail), parse_one_background will handle the single background.
-		if (count > 0) {
-			const int target = std::max(0, std::min(whichIndex, count - 1));
-			for (int i = 0; i < target + 1; ++i) {
-				skip_to_string("$Bitmap List:");
-			}
-		}
-
-		// Parse into the current slot
-		parse_one_background(&Backgrounds[Cur_background]);
-	} catch (...) {
+	mission_background_settings settings;
+	if (!read_mission_background_settings(normalizePath(fs2Path).c_str(), settings))
 		return false;
-	}
+	if (!SCP_vector_inbounds(settings.backgrounds, whichIndex))
+		return false;
+
+	apply_mission_background_settings(settings, whichIndex, Cur_background);
+
+	// The old selections and fog values belong to the replaced settings
+	_selectedBitmapIndex = getActiveBackground().bitmaps.empty() ? -1 : 0;
+	_selectedSunIndex = getActiveBackground().suns.empty() ? -1 : 0;
+	storeInitialFogValues();
 
 	set_modified();
-	// Rebuild instances & repaint so the import is visible immediately
-	stars_load_background(Cur_background);
-	if (_viewport)
-		_viewport->needsUpdate();
+	refreshBackgroundPreview();
 	return true;
 }
 
@@ -1307,7 +1267,7 @@ float BackgroundEditorDialogModel::getSkyboxPitch()
 {
 	angles a;
 	vm_extract_angles_matrix(&a, &The_mission.skybox_orientation);
-	return fl_degrees_100ths(a.p);
+	return skyboxAngleToDegrees(a.p);
 }
 
 void BackgroundEditorDialogModel::setSkyboxPitch(float deg)
@@ -1329,7 +1289,7 @@ float BackgroundEditorDialogModel::getSkyboxBank()
 {
 	angles a;
 	vm_extract_angles_matrix(&a, &The_mission.skybox_orientation);
-	return fl_degrees_100ths(a.b);
+	return skyboxAngleToDegrees(a.b);
 }
 
 void BackgroundEditorDialogModel::setSkyboxBank(float deg)
@@ -1351,7 +1311,7 @@ float BackgroundEditorDialogModel::getSkyboxHeading()
 {
 	angles a;
 	vm_extract_angles_matrix(&a, &The_mission.skybox_orientation);
-	return fl_degrees_100ths(a.h);
+	return skyboxAngleToDegrees(a.h);
 }
 
 void BackgroundEditorDialogModel::setSkyboxHeading(float deg)

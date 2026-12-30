@@ -945,6 +945,8 @@ add_file_folder("Mission"
 
 # MissionEditor file
 add_file_folder("MissionEditor"
+	missioneditor/backgroundimport.cpp
+	missioneditor/backgroundimport.h
 	missioneditor/common.cpp
 	missioneditor/common.h
 	missioneditor/campaignsave.cpp

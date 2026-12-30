@@ -154,6 +154,7 @@ void BackgroundEditorDialog::updateBackgroundControls()
 	util::SignalBlockers blockers(this);
 
 	ui->backgroundSelectionCombo->clear();
+	ui->swapWithCombo->clear();
 	const auto names = _model->getBackgroundNames();
 	for (const auto& s : names){
 		ui->backgroundSelectionCombo->addItem(QString::fromStdString(s));
@@ -172,7 +173,6 @@ void BackgroundEditorDialog::refreshBitmapList()
 	
 	const auto names = _model->getMissionBitmapNames();
 
-	const int oldRow = ui->bitmapListWidget->currentRow();
 	ui->bitmapListWidget->setUpdatesEnabled(false);
 	ui->bitmapListWidget->clear();
 
@@ -182,10 +182,7 @@ void BackgroundEditorDialog::refreshBitmapList()
 		items << QString::fromStdString(s);
 	ui->bitmapListWidget->addItems(items);
 
-	if (!items.isEmpty()) {
-		const int clamped = qBound(0, oldRow, ui->bitmapListWidget->count() - 1);
-		ui->bitmapListWidget->setCurrentRow(clamped);
-	}
+	ui->bitmapListWidget->setCurrentRow(_model->getSelectedBitmapIndex());
 
 	ui->bitmapListWidget->setUpdatesEnabled(true);
 
@@ -227,7 +224,6 @@ void BackgroundEditorDialog::refreshSunList()
 
 	const auto names = _model->getMissionSunNames();
 
-	const int oldRow = ui->sunListWidget->currentRow();
 	ui->sunListWidget->setUpdatesEnabled(false);
 	ui->sunListWidget->clear();
 
@@ -237,10 +233,7 @@ void BackgroundEditorDialog::refreshSunList()
 		items << QString::fromStdString(s);
 	ui->sunListWidget->addItems(items);
 
-	if (!items.isEmpty()) {
-		const int clamped = qBound(0, oldRow, ui->sunListWidget->count() - 1);
-		ui->sunListWidget->setCurrentRow(clamped);
-	}
+	ui->sunListWidget->setCurrentRow(_model->getSelectedSunIndex());
 
 	ui->sunListWidget->setUpdatesEnabled(true);
 
@@ -300,6 +293,7 @@ void BackgroundEditorDialog::updateNebulaControls()
 	ui->nebulaPatternCombo->setCurrentIndex(ui->nebulaPatternCombo->findText(QString::fromStdString(_model->getNebulaFullPattern())));
 	ui->nebulaLightningCombo->setCurrentIndex(ui->nebulaLightningCombo->findText(QString::fromStdString(_model->getLightning())));
 
+	ui->poofsListWidget->clearSelection();
 	const auto& selected_poofs = _model->getSelectedPoofs();
 	for (auto& poof : selected_poofs) {
 		auto items = ui->poofsListWidget->findItems(QString::fromStdString(poof), Qt::MatchExactly);
@@ -466,6 +460,13 @@ void BackgroundEditorDialog::on_removeButton_clicked()
 
 void BackgroundEditorDialog::on_importButton_clicked()
 {
+	const auto answer = QMessageBox::question(this,
+		"Import Background",
+		"This action replaces the current background. It also replaces the stars, ambient light, lighting profile, "
+		"environment map, skybox, nebula, and subspace settings of the mission. Continue?");
+	if (answer != QMessageBox::Yes)
+		return;
+
 	const QString importLastDir = util::getLastDir("background/importBackgrounds", CF_TYPE_MISSIONS);
 
 	const QString file = QFileDialog::getOpenFileName(this, "Import Backgrounds from File", importLastDir, "Freespace 2 Mission Files (*.fs2);;All Files (*)");
@@ -484,7 +485,10 @@ void BackgroundEditorDialog::on_importButton_clicked()
 	if (which < 0)
 		return;
 
-	_model->importBackgroundFromMission(file.toUtf8().constData(), which);
+	if (!_model->importBackgroundFromMission(file.toUtf8().constData(), which)) {
+		QMessageBox::warning(this, "Import Background", "Could not import the background from the specified file.");
+		return;
+	}
 
 	updateUi();
 }
