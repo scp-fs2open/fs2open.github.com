@@ -108,7 +108,7 @@ ADE_VIRTVAR(MultiSquadFilename, l_Player, "string name", "The multiplayer squad 
 	return ade_set_args(L, "s", plr->get()->m_squad_filename);
 }
 
-ADE_VIRTVAR(IsMultiplayer, l_Player, "boolean value", "Determines if this player is currently configured for multiplayer.", "boolean", "true if this is a multiplayer pilot, false otherwise or if the handle is invalid")
+ADE_VIRTVAR(IsMultiplayer, l_Player, "boolean value", "Determines if this player is currently configured for multiplayer.  Setting this does not change the game mode; the mode changes when the player next chooses the ready room or multiplayer in the main hall, or selects a pilot with ui.PilotSelect.selectPilot.", "boolean", "true if the player is in multiplayer mode, false otherwise or if the handle is invalid")
 {
 	player_h* plr = nullptr;
 	bool value = false;
@@ -129,7 +129,7 @@ ADE_VIRTVAR(IsMultiplayer, l_Player, "boolean value", "Determines if this player
 	return ade_set_args(L, "b", (plr->get()->flags & PLAYER_FLAGS_IS_MULTI) != 0);
 }
 
-ADE_VIRTVAR(WasMultiplayer, l_Player, "boolean value", "Determines if this player is currently configured for multiplayer.", "boolean", "true if this is a multiplayer pilot, false otherwise or if the handle is invalid")
+ADE_VIRTVAR(WasMultiplayer, l_Player, "boolean value", "Determines if this pilot was last used in multiplayer.  This is saved in the pilot file.", "boolean", "true if this is a multiplayer pilot, false otherwise or if the handle is invalid")
 {
 	player_h* plr = nullptr;
 	bool value = false;
