@@ -261,6 +261,7 @@ void PostProcessingManager::setBloomShadersOk(bool ok)
 } // namespace graphics
 
 bool Lightshafts_override = false;
+bool Lightshafts_forced = false;
 
 bool gr_lightshafts_enabled()
 {
@@ -273,6 +274,11 @@ bool gr_lightshafts_enabled()
 		return false;
 	}
 
+	// the sun flash is drawn instead
+	if (!Gr_post_processing_enabled) {
+		return false;
+	}
+
 	if (!graphics::Post_processing_manager->getLightshaftParams().on) {
 		return false;
 	}
@@ -281,7 +287,12 @@ bool gr_lightshafts_enabled()
 		return false;
 	}
 
-	return graphics::LightshaftsOption->getValue();
+	if (Lightshafts_forced) {
+		return true;
+	}
+
+	// the option itself would return what the player saved, even if a mod enforces another value
+	return graphics::Post_processing_enable_lightshafts;
 }
 
 bool gr_sunglare_enabled()
@@ -295,7 +306,7 @@ bool gr_sunglare_enabled()
 		return true;
 	}
 
-	return graphics::SunglareOption->getValue();
+	return graphics::Post_processing_enable_sunglare;
 }
 
 int gr_bloom_intensity()

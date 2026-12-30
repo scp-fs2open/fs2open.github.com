@@ -27,24 +27,30 @@ std::pair<vec3d, matrix> EffectHostParticle::getPositionAndOrientation(bool rela
 	vec3d particle_dir = particle->attachment.local_vel_to_global(particle->velocity);
 	vm_vec_normalize_safe(&particle_dir);
 
-	matrix orientation;
 	pos = particle->attachment.local_pos_to_global(pos, interp);
 
-	if (!relativeToParent) {
-		orientation = m_orientationOverrideRelative ? m_orientationOverride * *vm_vector_2_matrix(&orientation, &particle_dir) : m_orientationOverride;
+	const auto& parent = getParentAttachment();
+	const matrix parent_orient = parent.get_frame(interp).second;
+	vec3d local_dir;
+	vm_vec_rotate(&local_dir, &particle_dir, &parent_orient);
+
+	matrix orientation;
+	if (m_orientationOverrideRelative) {
+		//The roll is always relative to the parent, so that both modes describe the same orientation
+		orientation = m_orientationOverride * *vm_vector_2_matrix(&orientation, &local_dir);
+		if (!relativeToParent)
+			orientation = orientation * parent_orient;
 	} else {
-		const auto& parent = getParentAttachment();
-		pos = parent.global_pos_to_local(pos);
-
-		const auto& [parent_pos, parent_orient] = parent.get_frame(interp);
-		vm_vec_rotate(&particle_dir, &particle_dir, &parent_orient);
-
-		if (m_orientationOverrideRelative) {
-			orientation = m_orientationOverride * *vm_vector_2_matrix(&orientation, &particle_dir);
-		} else {
+		orientation = m_orientationOverride;
+		if (relativeToParent) {
 			matrix parent_orient_transpose;
-			orientation = m_orientationOverride * *vm_copy_transpose(&parent_orient_transpose, &parent_orient);
+			orientation = orientation * *vm_copy_transpose(&parent_orient_transpose, &parent_orient);
 		}
+	}
+
+	if (relativeToParent) {
+		pos = parent.global_pos_to_local(pos);
+		particle_dir = local_dir;
 	}
 
 	if (tabled_offset)

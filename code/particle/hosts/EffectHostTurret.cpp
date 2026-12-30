@@ -24,40 +24,39 @@ std::pair<vec3d, matrix> EffectHostTurret::getPositionAndOrientation(bool relati
 	vec3d* gun_pos = &tp->turret_firing_point[m_fire_pnt % tp->turret_num_firing_points];
 	const matrix& gun_frame_of_reference = pm->submodel[m_submodel].frame_of_reference;
 
+	const matrix& parent_orient = Objects[m_objnum].orient;
+
+	//The position data here is in submodel-local space, but we need it in model-local space.
+	model_instance_local_to_global_point_dir(&pos, &gvec, gun_pos, &tp->turret_norm, pm, pmi, tp->turret_gun_sobj);
+
+	if (tabled_offset) {
+		pos += gvec * tabled_offset->xyz.z;
+	}
+
 	matrix orientation;
+	if (m_orientationOverrideRelative) {
+		//The frame of reference is in model-local space, so the roll must be calculated there in both modes
+		vm_vector_2_matrix_norm(&orientation, &gvec, &gun_frame_of_reference.vec.uvec);
+		vm_matrix_x_matrix(&orientation, &orientation, &m_orientationOverride);
+		if (!relativeToParent)
+			orientation = orientation * parent_orient;
+	}
+	else {
+		orientation = m_orientationOverride;
+		if (relativeToParent) {
+			matrix parent_orient_transpose;
+			orientation = orientation * *vm_copy_transpose(&parent_orient_transpose, &parent_orient);
+		}
+	}
+
 	if (!relativeToParent) {
 		//Conversion into global space is required
 		vec3d global_pos;
 		vm_vec_linear_interpolate(&global_pos, &Objects[m_objnum].pos, &Objects[m_objnum].last_pos, interp);
 		//Possible future improvement would be to also interp the orientation here, but that may be expensive for little visual benefit.
 
-		model_instance_local_to_global_point_dir(&pos, &gvec, gun_pos, &tp->turret_norm, pm, pmi, tp->turret_gun_sobj,
-												 &Objects[m_objnum].orient, &global_pos);
-
-		if (m_orientationOverrideRelative) {
-			vm_vector_2_matrix_norm(&orientation, &gvec, &gun_frame_of_reference.vec.uvec);
-			vm_matrix_x_matrix(&orientation, &orientation, &m_orientationOverride);
-		}
-		else {
-			orientation = m_orientationOverride;
-		}
-	}
-	else {
-		//The position data here is in submodel-local space, but we need it in model-local space.
-		model_instance_local_to_global_point_dir(&pos, &gvec, gun_pos, &tp->turret_norm, pm, pmi, tp->turret_gun_sobj);
-
-		if (m_orientationOverrideRelative) {
-			vm_vector_2_matrix_norm(&orientation, &gvec, &gun_frame_of_reference.vec.uvec);
-			vm_matrix_x_matrix(&orientation, &orientation, &m_orientationOverride);
-		}
-		else {
-			matrix global_orient_transpose;
-			orientation = m_orientationOverride * *vm_copy_transpose(&global_orient_transpose, &Objects[m_objnum].orient);
-		}
-	}
-
-	if (tabled_offset) {
-		pos += gvec * tabled_offset->xyz.z;
+		vm_vec_unrotate(&pos, &pos, &parent_orient);
+		pos += global_pos;
 	}
 
 	return { pos, orientation };

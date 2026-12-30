@@ -360,10 +360,14 @@ void SCP_mspdbcs_Cleanup( )
 	 *  SymCleanup to be called before SCP_dump_stack is finished
 	 */
 	AcquireSRWLockExclusive( &SCP_mspdbcs_lock );
+	const bool was_initialised = SCP_mspdbcs_initialised;
 	SCP_mspdbcs_initialised = false; /* stop problems at end of execution */
 	ReleaseSRWLockExclusive( &SCP_mspdbcs_lock );
 
-	HANDLE hPseudoProcess = GetCurrentProcess( );
-	SymCleanup( hPseudoProcess );
+	/* if our SymInitialize failed, RenderDoc may own the symbol session */
+	if ( was_initialised )
+	{
+		SymCleanup( GetCurrentProcess( ) );
+	}
 #endif
 }

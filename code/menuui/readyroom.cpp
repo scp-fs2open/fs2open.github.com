@@ -67,7 +67,6 @@ int Campaign_list_coords[GR_NUM_RESOLUTIONS][4] = {
 
 #define MAX_LINES					200		// NOLINT(modernize-macro-to-enum)
 #define NUM_BUTTONS				11
-#define LIST_BUTTONS_MAX		42
 
 #define SCROLL_UP_BUTTON		0
 #define SCROLL_DOWN_BUTTON		1
@@ -538,7 +537,7 @@ int build_campaign_mission_list_do_frame(bool API_Access)
 	}
 
 	// change popup
-	sprintf(popup_str, XSTR("Campaign Mission\n\n%s", 990), Campaign.missions[Num_campaign_missions_with_info].name);
+	sprintf(popup_str, XSTR("Campaign Mission\n\n%s", 990), Campaign.missions[Num_campaign_missions_with_info].name.get());
 	popup_change_text(popup_str.c_str());
 
 	// Ensure storage matches the number of missions we are about to process
@@ -551,11 +550,11 @@ int build_campaign_mission_list_do_frame(bool API_Access)
 	Campaign_mission_names[Num_campaign_missions_with_info].reset();
 
 	// Only allow missions already completed
-	if (Campaign.missions[Num_campaign_missions_with_info].completed || (Simroom_show_all || API_Access)) 
+	if (Campaign.missions[Num_campaign_missions_with_info].completed || (Simroom_show_all || API_Access))
 	{
-		if (!get_mission_info(Campaign.missions[Num_campaign_missions_with_info].name)) 
+		if (!get_mission_info(Campaign.missions[Num_campaign_missions_with_info].name.get()))
 		{
-			auto filename = Campaign.missions[Num_campaign_missions_with_info].name;
+			auto filename = Campaign.missions[Num_campaign_missions_with_info].name.get();
 			
 			// add to list
 			Campaign_mission_names[Num_campaign_missions_with_info].reset(vm_strdup(The_mission.name.c_str()));
@@ -575,13 +574,13 @@ int build_campaign_mission_list_do_frame(bool API_Access)
 
 			// determine some extra information
 			int flags = 0;
-			auto fb = game_find_builtin_mission(Campaign.missions[Num_campaign_missions_with_info].name);
+			auto fb = game_find_builtin_mission(Campaign.missions[Num_campaign_missions_with_info].name.get());
 			if((fb != NULL) && (fb->flags & FSB_FROM_VOLITION))
 			{
 				flags |= READYROOM_FLAG_FROM_VOLITION;
 			}				
 	
-			sim_room_line_add(READYROOM_LINE_CMISSION, Campaign_mission_names[Num_campaign_missions_with_info].get(), Campaign.missions[Num_campaign_missions_with_info].name, list_x1 + C_SUBTEXT_X, y, flags);
+			sim_room_line_add(READYROOM_LINE_CMISSION, Campaign_mission_names[Num_campaign_missions_with_info].get(), Campaign.missions[Num_campaign_missions_with_info].name.get(), list_x1 + C_SUBTEXT_X, y, flags);
 			valid_missions_with_info++;
 		}
 	}
@@ -648,13 +647,13 @@ void sim_room_build_listing()
 				if (Campaign_mission_names[i]) {
 					// determine some extra information
 					int flags = 0;
-					auto full_filename = cf_add_ext(Campaign.missions[i].name, FS_MISSION_FILE_EXT);
+					auto full_filename = cf_add_ext(Campaign.missions[i].name.get(), FS_MISSION_FILE_EXT);
 					auto fb = game_find_builtin_mission(full_filename);
 					if((fb != NULL) && (fb->flags & FSB_FROM_VOLITION)){
 						flags |= READYROOM_FLAG_FROM_VOLITION;
 					}					
 
-					sim_room_line_add(READYROOM_LINE_CMISSION, Campaign_mission_names[i].get(), Campaign.missions[i].name, list_x1 + C_SUBTEXT_X, y, flags);
+					sim_room_line_add(READYROOM_LINE_CMISSION, Campaign_mission_names[i].get(), Campaign.missions[i].name.get(), list_x1 + C_SUBTEXT_X, y, flags);
 					y += font_height + 2;	// Goober5000 - added +2 to conform with above
 				}
 			}
@@ -680,6 +679,7 @@ void sim_room_reset_campaign_listing()
 	Campaign_mission_names_inited = 0;
 	Num_campaign_missions_with_info = 0;
 
+	Selected_line = Scroll_offset = 0;
 	sim_room_build_listing();
 }
 
@@ -717,15 +717,26 @@ void sim_room_scroll_screen_up()
 		gamesnd_play_iface(InterfaceSounds::GENERAL_FAIL);
 }
 
+// scrolling the campaign missions leaves the selection where it was, so it can be outside the window
+static void sim_room_scroll_to_selected_line()
+{
+	while (Selected_line < Scroll_offset)
+	{
+		Scroll_offset--;
+		Sim_room_slider.forceUp();
+	}
+	while (Selected_line > Scroll_offset && !sim_room_line_query_visible(Selected_line))
+	{
+		Scroll_offset++;
+		Sim_room_slider.forceDown();
+	}
+}
+
 void sim_room_scroll_line_up()
 {
 	if (Selected_line) {
 		Selected_line--;
-		if (Selected_line < Scroll_offset)
-		{
-			Scroll_offset = Selected_line;
-			Sim_room_slider.forceUp();
-		}
+		sim_room_scroll_to_selected_line();
 
 		gamesnd_play_iface(InterfaceSounds::SCROLL);
 
@@ -757,13 +768,7 @@ void sim_room_scroll_line_down()
 {
 	if (Selected_line < Num_lines - 1) {
 		Selected_line++;
-
-		Assert(Selected_line > Scroll_offset);
-		while (!sim_room_line_query_visible(Selected_line))
-		{
-			Scroll_offset++;
-			Sim_room_slider.forceDown();
-		}
+		sim_room_scroll_to_selected_line();
 
 		gamesnd_play_iface(InterfaceSounds::SCROLL);
 
@@ -826,7 +831,7 @@ int readyroom_continue_campaign()
 			// this isn't the same thing that is done in mission_campaign_next_mission(), but it's
 			// cleaner to do this here than it is to hack that function to do the same thing
 			Campaign.current_mission = Campaign.prev_mission;
-			strcpy_s( Game_current_mission_filename, Campaign.missions[Campaign.current_mission].name );
+			strcpy_s( Game_current_mission_filename, Campaign.missions[Campaign.current_mission].name.get() );
 
 			// set the bit for campaign mode
 			Game_mode |= GM_CAMPAIGN_MODE;
@@ -914,7 +919,7 @@ int sim_room_button_pressed(int n)
 				Simroom_show_all = 0;
 
 			Player->readyroom_listing_mode = MODE_CAMPAIGNS;
-			Scroll_offset = 0;
+			Selected_line = Scroll_offset = 0;
 			gamesnd_play_iface(InterfaceSounds::USER_SELECT);
 			sim_room_build_listing();
 			break;
@@ -1265,7 +1270,8 @@ void sim_room_do_frame(float  /*frametime*/)
 		if (List_buttons[i].is_mouse_on())
 			select_tease_line = i + Scroll_offset;
 	
-		if (List_buttons[i].pressed()) {
+		// a key press this frame can have replaced the list these buttons were drawn for
+		if (List_buttons[i].pressed() && i + Scroll_offset < Num_lines) {
 			Selected_line = i + Scroll_offset;
 			gamesnd_play_iface(InterfaceSounds::USER_SELECT);
 		}
@@ -1386,7 +1392,7 @@ int Cr_list_coords[GR_NUM_RESOLUTIONS][4] = {
 		47, 21, 565, 233
 	},
 	{ // GR_1024
-		64, 34, 916, 459
+		64, 34, 916, 373
 	}
 };
 
@@ -1665,7 +1671,7 @@ void campaign_room_init()
 	int i;
 	ui_button_info *b;
 
-	list_h = Mission_list_coords[gr_screen.res][3];
+	list_h = Cr_list_coords[gr_screen.res][3];
 
 	Ui_window.create(0, 0, gr_screen.max_w_unscaled, gr_screen.max_h_unscaled, 0);
 
@@ -1713,7 +1719,7 @@ void campaign_room_init()
 	Campaign_room_overlay_id = help_overlay_get_index(CAMPAIGN_ROOM_OVERLAY);
 	help_overlay_set_state(Campaign_room_overlay_id,gr_screen.res,0);
 
-	Desc_scroll_offset = Scroll_offset = 0;
+	Desc_scroll_offset = Selected_line = Scroll_offset = 0;
 
 	// this stuff needs to happen before the mission_campaign_build_list() call
 	const auto load_failed = campaign_build_campaign_list();

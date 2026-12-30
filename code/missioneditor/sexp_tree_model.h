@@ -569,8 +569,6 @@ public:
 	static int get_tree_name_to_sexp_variable_index(const char* tree_name);
 	// For modify-variable operators, determine if the target variable expects OPF_NUMBER or OPF_AMBIGUOUS
 	int get_modify_variable_type(int parent) const;
-	// Count how many tree nodes reference the given variable name
-	int get_variable_count(const char* var_name) const;
 	// Count how many times a variable is used in player loadout data (Team_data)
 	static int get_loadout_variable_count(int var_index);
 	// Point every sexp node and loadout entry naming a renamed variable (old name -> new name) at its new name

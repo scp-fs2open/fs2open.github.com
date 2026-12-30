@@ -5,6 +5,7 @@
 
 #include "mission/missioncampaign.h"
 #include "parse/parselo.h"
+#include "utils/finally.h"
 
 #include <freespace.h>
 
@@ -21,6 +22,10 @@ int Fred_campaign_save::save_campaign_file(const char* pathname, const SCP_vecto
 	reset_parse();
 	raw_ptr = Parse_text_raw;
 	fred_parse_flag = 0;
+
+	// bypass_comment() deletes lines from this text, but the editor can save again without reloading the file
+	const SCP_string raw_text = Parse_text_raw;
+	auto restore_raw_text = util::finally([&raw_text]() { strcpy(Parse_text_raw, raw_text.c_str()); });
 
 	pathname = cf_add_ext(pathname, FS_CAMPAIGN_FILE_EXT);
 	fp = cfopen(pathname, "wt", CF_TYPE_MISSIONS);
@@ -112,15 +117,15 @@ int Fred_campaign_save::save_campaign_file(const char* pathname, const SCP_vecto
 		required_string_either_fred("$Mission:", "#End");
 		required_string_fred("$Mission:");
 		parse_comments(2);
-		fout(" %s", cm.name);
+		fout(" %s", cm.name.get());
 
-		if (strlen(cm.briefing_cutscene) > 0) {
+		if (!cm.briefing_cutscene.empty()) {
 			if (optional_string_fred("+Briefing Cutscene:", "$Mission"))
 				parse_comments();
 			else
 				fout("\n+Briefing Cutscene:");
 
-			fout(" %s", cm.briefing_cutscene);
+			fout(" %s", cm.briefing_cutscene.c_str());
 		}
 
 		required_string_fred("+Flags:", "$Mission:");
@@ -148,7 +153,7 @@ int Fred_campaign_save::save_campaign_file(const char* pathname, const SCP_vecto
 
 		if (!cm.substitute_main_hall.empty()) {
 			fso_comment_push(";;FSO 3.7.2;;");
-			if (optional_string_fred("+Substitute Main Hall:")) {
+			if (optional_string_fred("+Substitute Main Hall:", "$Mission:")) {
 				parse_comments(1);
 				fout(" %s", cm.substitute_main_hall.c_str());
 			} else {
@@ -156,12 +161,12 @@ int Fred_campaign_save::save_campaign_file(const char* pathname, const SCP_vecto
 			}
 			fso_comment_pop();
 		} else {
-			bypass_comment(";;FSO 3.7.2;; +Substitute Main Hall:");
+			bypass_comment(";;FSO 3.7.2;; +Substitute Main Hall:", "$Mission:");
 		}
 
 		if (cm.debrief_persona_index > 0) {
 			fso_comment_push(";;FSO 3.6.8;;");
-			if (optional_string_fred("+Debriefing Persona Index:")) {
+			if (optional_string_fred("+Debriefing Persona Index:", "$Mission:")) {
 				parse_comments(1);
 				fout(" %d", cm.debrief_persona_index);
 			} else {
@@ -169,7 +174,7 @@ int Fred_campaign_save::save_campaign_file(const char* pathname, const SCP_vecto
 			}
 			fso_comment_pop();
 		} else {
-			bypass_comment(";;FSO 3.6.8;; +Debriefing Persona Index:");
+			bypass_comment(";;FSO 3.6.8;; +Debriefing Persona Index:", "$Mission:");
 		}
 
 		// save campaign link sexp
@@ -216,17 +221,17 @@ int Fred_campaign_save::save_campaign_file(const char* pathname, const SCP_vecto
 
 					num_mission_special++;
 
-					if ((num_mission_special == 1) && link.mission_branch_txt) {
+					if ((num_mission_special == 1) && !cm.mission_branch_desc.empty()) {
 						if (mission_loop)
 							required_string_fred("+Mission Loop Text:");
 						else
 							required_string_fred("+Mission Fork Text:");
 						parse_comments();
-						fout_ext("\n", "%s", link.mission_branch_txt);
+						fout_ext("\n", "%s", cm.mission_branch_desc.c_str());
 						fout("\n$end_multi_text");
 					}
 
-					if ((num_mission_special == 1) && link.mission_branch_brief_anim) {
+					if ((num_mission_special == 1) && !cm.mission_branch_brief_anim.empty()) {
 						auto str = mission_loop ? "+Mission Loop Brief Anim:" : "+Mission Fork Brief Anim:";
 						if (optional_string_fred(str))
 							parse_comments();
@@ -234,15 +239,15 @@ int Fred_campaign_save::save_campaign_file(const char* pathname, const SCP_vecto
 							fout("\n%s", str);
 
 						if (save_config.save_format != MissionFormat::RETAIL) {
-							fout(" %s", link.mission_branch_brief_anim);
+							fout(" %s", cm.mission_branch_brief_anim.c_str());
 						} else {
 							// previous formats used multitext, which causes problems
-							fout_ext("\n", "%s", link.mission_branch_brief_anim);
+							fout_ext("\n", "%s", cm.mission_branch_brief_anim.c_str());
 							fout("\n$end_multi_text");
 						}
 					}
 
-					if ((num_mission_special == 1) && link.mission_branch_brief_sound) {
+					if ((num_mission_special == 1) && !cm.mission_branch_brief_sound.empty()) {
 						auto str = mission_loop ? "+Mission Loop Brief Sound:" : "+Mission Fork Brief Sound:";
 						if (optional_string_fred(str))
 							parse_comments();
@@ -250,10 +255,10 @@ int Fred_campaign_save::save_campaign_file(const char* pathname, const SCP_vecto
 							fout("\n%s", str);
 
 						if (save_config.save_format != MissionFormat::RETAIL) {
-							fout(" %s", link.mission_branch_brief_sound);
+							fout(" %s", cm.mission_branch_brief_sound.c_str());
 						} else {
 							// previous formats used multitext, which causes problems
-							fout_ext("\n", "%s", link.mission_branch_brief_sound);
+							fout_ext("\n", "%s", cm.mission_branch_brief_sound.c_str());
 							fout("\n$end_multi_text");
 						}
 					}
@@ -266,7 +271,7 @@ int Fred_campaign_save::save_campaign_file(const char* pathname, const SCP_vecto
 						fout(")");
 					}
 					if (mission_fork) {
-						fout("\n+Option: %s", Campaign.missions[link.to].name);
+						fout("\n+Option: %s", Campaign.missions[link.to].name.get());
 					}
 				}
 			}
@@ -275,7 +280,7 @@ int Fred_campaign_save::save_campaign_file(const char* pathname, const SCP_vecto
 				sprintf(buffer,
 					"Multiple branching loop error from mission %s\nEdit campaign for *at most* 1 loop from each "
 					"mission.",
-					cm.name);
+					cm.name.get());
 				Message(os::dialogs::MESSAGEBOX_ERROR, buffer);
 			}
 		}
@@ -322,9 +327,9 @@ void Fred_campaign_save::save_campaign_sexp(int node, int link_num)
 		if (build_sexp_string(sexp_out, node, 2, SEXP_SAVE_MODE)) {
 			fout("   (\n      %s\n      ( next-mission \"%s\" )\n   )\n",
 				sexp_out.c_str(),
-				Campaign.missions[link_num].name);
+				Campaign.missions[link_num].name.get());
 		} else {
-			fout("   ( %s( next-mission \"%s\" ) )\n", sexp_out.c_str(), Campaign.missions[link_num].name);
+			fout("   ( %s( next-mission \"%s\" ) )\n", sexp_out.c_str(), Campaign.missions[link_num].name.get());
 		}
 	} else {
 		if (build_sexp_string(sexp_out, node, 2, SEXP_SAVE_MODE)) {
