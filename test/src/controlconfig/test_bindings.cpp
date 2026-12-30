@@ -130,6 +130,25 @@ TEST(ControlBindings, WholeRowBindReplacesTheMatchingKey)
 	EXPECT_TRUE(item.second.empty());
 }
 
+// Presets load empty slots with no flags, and a pilot whose bindings match no preset is saved with the default one
+TEST(ControlBindings, EmptyBindsHaveNoFlags)
+{
+	const CC_bind binds[] = {CC_bind(CID_JOY0, JOY_X_AXIS, CCF_AXIS_BTN | CCF_INVERTED),
+		CC_bind(CID_JOY0, 0, CCF_BUTTON),
+		CC_bind(CID_JOY0, JOY_X_AXIS, CCF_AXIS | CCF_RELATIVE)};
+
+	for (auto bind : binds) {
+		bind.clear();
+		EXPECT_TRUE(bind == CC_bind());
+	}
+
+	CC_bind empty;
+	empty.invert_toggle();
+	EXPECT_TRUE(empty == CC_bind());
+	empty.invert(true);
+	EXPECT_TRUE(empty == CC_bind());
+}
+
 TEST(ControlBindings, StickButtonConflictsWithPlainButton)
 {
 	EXPECT_TRUE(CC_bind(CID_JOY0, 0, CCF_BUTTON).conflicts_with(CC_bind(CID_JOY0, 0)));

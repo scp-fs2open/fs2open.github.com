@@ -192,8 +192,8 @@ void CampaignEditorDialogModel::parseBranchesFromFormula(CampaignMissionData& mi
 
 			// The game ignores case here, but this editor compares the names exactly
 			for (const auto& candidate : Campaign.missions) {
-				if (lcase_equal(new_branch.next_mission_name, candidate.name)) {
-					new_branch.next_mission_name = candidate.name;
+				if (lcase_equal(new_branch.next_mission_name, candidate.name.get())) {
+					new_branch.next_mission_name = candidate.name.get();
 					break;
 				}
 			}

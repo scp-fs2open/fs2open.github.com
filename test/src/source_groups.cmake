@@ -132,6 +132,7 @@ add_file_folder("Parse"
 )
 
 add_file_folder("Pilotfile"
+    pilotfile/csg.cpp
     pilotfile/plr.cpp
 )
 
