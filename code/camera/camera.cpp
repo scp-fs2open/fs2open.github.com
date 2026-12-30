@@ -128,6 +128,15 @@ auto CockpitFovOption = options::OptionBuilder<float>("Graphics.CockpitFOV",
 					 .parser(parse_cockpit_fov_func)
 					 .finish();
 
+// An enforced value also beats what the player saved when the toggle re-applies it
+static float cockpit_fov_value()
+{
+	if (options::OptionsManager::instance()->isOptionEnforced(CockpitFovOption->getConfigKey())) {
+		return cockpit_fov_default;
+	}
+	return CockpitFovOption->getValue();
+}
+
 // coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
 auto CockpitFOVToggleOption = options::OptionBuilder<bool>("Graphics.CockpitFOVToggle",
 					 std::pair<const char*, int>{"Cockpit FOV Toggle", 1838},
@@ -139,7 +148,7 @@ auto CockpitFOVToggleOption = options::OptionBuilder<bool>("Graphics.CockpitFOVT
 					 // Doing it here makes the pair of options independent of the order the manager loads them in.
 					 .change_listener([](bool val, bool) {
 					      Use_cockpit_fov = val;
-					      COCKPIT_ZOOM_DEFAULT = val ? fov_t(CockpitFovOption->getValue()) : VIEWER_ZOOM_DEFAULT;
+					      COCKPIT_ZOOM_DEFAULT = val ? fov_t(cockpit_fov_value()) : VIEWER_ZOOM_DEFAULT;
 					      return true; // This option will always persist so we never return false
 					 })
 					 .level(options::ExpertLevel::Advanced)
@@ -204,7 +213,7 @@ void camera::reset()
 void camera::set_name(const char *in_name)
 {
 	if(in_name != NULL)
-		strncpy(name, in_name, NAME_LENGTH-1);
+		SCP_truncate_copy(name, in_name);
 }
 
 void camera::set_fov(fov_t in_fov, float in_fov_time, float in_fov_acceleration_time, float in_fov_deceleration_time)
@@ -838,7 +847,7 @@ subtitle::subtitle(int in_x_pos, int in_y_pos, const char* in_text, const char* 
 		//Get image size
 		if(image_id != -1)
 		{
-			bm_get_info(image_id, &w, &h);
+			bm_get_original_size(image_id, &w, &h);
 			if (in_width > 0)
 				w = in_width;
 			if (in_height > 0)
@@ -870,7 +879,7 @@ subtitle::subtitle(int in_x_pos, int in_y_pos, const char* in_text, const char* 
 	image_pos.h = in_height;
 
 	if(image_id != -1)
-		text_pos.x = image_pos.x + w;	//Still set from bm_get_info call
+		text_pos.x = image_pos.x + w;
 	else
 		text_pos.x = image_pos.x;
 	text_pos.y = image_pos.y;
@@ -954,7 +963,7 @@ void subtitle::do_frame(float frametime)
 			int orig_w, orig_h;
 			vec3d scale;
 
-			bm_get_info(image_id, &orig_w, &orig_h);
+			bm_get_original_size(image_id, &orig_w, &orig_h);
 			scale.xyz.x = (image_pos.w > 0) ? (image_pos.w / (float) orig_w) : 1.0f;
 			scale.xyz.y = (image_pos.h > 0) ? (image_pos.h / (float) orig_h) : 1.0f;
 			scale.xyz.z = 1.0f;
@@ -1124,7 +1133,7 @@ camid cam_create(const char *n_name, vec3d *n_pos, matrix *n_ori, object *n_obje
 	if(n_name == NULL)
 		sprintf(buf, "Camera %d", cid.getSignature());
 	else
-		strncpy(buf, n_name, NAME_LENGTH-1);
+		SCP_truncate_copy(buf, n_name);
 
 	//Find a free slot
 	cam = new camera(buf, sig);

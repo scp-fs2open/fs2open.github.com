@@ -18,6 +18,7 @@
 #include "graphics/2d.h"
 #include "render/3d.h"
 #include "mission/missionbriefcommon.h"
+#include "missioneditor/common.h"
 
 #include <algorithm>
 #include <cmath>
@@ -257,6 +258,11 @@ void BriefingMapWidget::applyStageTransition(int stageNum, int transitionTime) {
 	Briefing = briefPtr;
 
 	auto& stage = briefPtr->stages[stageNum];
+	// Start fresh on an instant change, as the game does before a cut or a jump, and on an unchanged index,
+	// which holds a different stage after a delete or a team switch.
+	if (transitionTime <= 0 || stageNum == _currentStage) {
+		brief_reset_last_new_stage();
+	}
 	brief_set_new_stage(&stage.camera_pos, &stage.camera_orient, transitionTime, stageNum);
 	// Editor behavior: start highlights as soon as the camera reaches its target
 	// instead of waiting for briefing text wipe timing.
@@ -658,7 +664,7 @@ void BriefingMapWidget::restoreMainViewportFrame(bool wasActive) {
 	const auto pixelSize = mainView->getPixelSize();
 	gr_screen_resize(static_cast<int>(pixelSize.first), static_cast<int>(pixelSize.second));
 	g3_start_frame(0);
-	g3_set_view_matrix(&_viewport->camera.eye_pos, &_viewport->camera.eye_orient, 0.5f);
+	g3_set_view_matrix(&_viewport->camera.eye_pos, &_viewport->camera.eye_orient, EDITOR_DEFAULT_FOV);
 }
 
 bool BriefingMapWidget::event(QEvent* evt) {

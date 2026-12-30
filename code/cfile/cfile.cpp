@@ -31,6 +31,7 @@
 #include "cfile/cfilesystem.h"
 #include "osapi/osapi.h"
 #include "parse/encrypt.h"
+#include "utils/unicode.h"
 #include "cfilesystem.h"
 
 #include <algorithm>
@@ -538,37 +539,35 @@ void cf_attrib(const char *filename, int set, int clear, int dir_type)
 		fclose(fp);
 
 		DWORD z = GetFileAttributes(longname.c_str());
-		SetFileAttributes(longname.c_str(), z | (set & ~clear));
+		SetFileAttributes(longname.c_str(), (z | set) & ~clear);
 	}
 
 }
 #endif
 
-int cf_rename(const char *old_name, const char *name, int dir_type)
+int cf_rename(const char* old_name, const char* name, int dir_type, uint32_t location_flags)
 {
-	Assert( CF_TYPE_SPECIFIED(dir_type) );
+	Assert(CF_TYPE_SPECIFIED(dir_type));
 
 	int ret_code;
 	SCP_string old_longname;
 	SCP_string new_longname;
-	
-	cf_create_default_path_string(old_longname, dir_type, old_name);
-	cf_create_default_path_string(new_longname, dir_type, name);
+
+	cf_create_default_path_string(old_longname, dir_type, old_name, location_flags);
+	cf_create_default_path_string(new_longname, dir_type, name, location_flags);
 
 	ret_code = rename(old_longname.c_str(), new_longname.c_str());
-	if(ret_code != 0){
-		switch(errno){
-		case EACCES :
+	if (ret_code != 0) {
+		switch (errno) {
+		case EACCES:
 			return CF_RENAME_FAIL_ACCESS;
-		case ENOENT :
+		case ENOENT:
 		default:
 			return CF_RENAME_FAIL_EXIST;
 		}
 	}
 
 	return CF_RENAME_SUCCESS;
-	
-
 }
 
 
@@ -1107,6 +1106,8 @@ char cfread_char(CFILE* file, char deflt)
 void cfread_string(char *buf, int n, CFILE *file)
 {
 	char c;
+	char *start = buf;
+	int buf_size = n;
 
 	do {
 		c = cfread_char(file);
@@ -1115,6 +1116,10 @@ void cfread_string(char *buf, int n, CFILE *file)
 			n--;
 		}
 	} while (c != 0 );
+
+	// the string didn't fit, so terminate it in the last slot
+	if (buf_size > 0 && n == 0 && start[buf_size - 1] != '\0')
+		start[unicode::truncation_length(start, buf_size - 1)] = '\0';
 }
 
 namespace {
@@ -1194,7 +1199,7 @@ void cfread_string_len(char* buf, int buffer_size, CFILE* file)
 	bool read_ok = read_string_len_body(h, buf, count, file);
 	int kept = read_ok ? count : 0;
 	bool cut = (kept == buffer_size) && (memchr(buf, 0, buffer_size) == nullptr);
-	buf[std::min(kept, buffer_size - 1)] = 0;
+	buf[cut ? unicode::truncation_length(buf, static_cast<size_t>(buffer_size - 1)) : static_cast<size_t>(std::min(kept, buffer_size - 1))] = 0;
 	warn_string_len(h, read_ok, cut, buffer_size, file);
 }
 

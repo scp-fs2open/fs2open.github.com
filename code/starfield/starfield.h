@@ -93,6 +93,7 @@ extern int Nmodel_bitmap;
 extern float Nmodel_alpha;
 
 extern bool Motion_debris_override;
+extern bool Motion_debris_forced;
 extern bool Motion_debris_enabled;
 
 // Session-only override (LabUi) of every sun's $SunAngularSize, in degrees of
@@ -101,8 +102,8 @@ extern bool Motion_debris_enabled;
 extern float Sun_angular_size_override;
 
 struct motion_debris_bitmaps {
-	int bm;
-	int nframes;
+	int bm = -1;
+	int nframes = -1;
 	char name[MAX_FILENAME_LEN];
 };
 

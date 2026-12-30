@@ -978,7 +978,7 @@ void HudGaugeEts::blitGauge(int index, int ix, int iy, float scale, bool config)
 		x = ix + fl2i(Bottom_offsets[0] * scale);
 		y = iy + fl2i(Bottom_offsets[1] * scale);
 
-		renderBitmapEx(Ets_bar.first_frame, x, y, w, y + ETS_bar_h, 0, 0, scale, config);
+		renderBitmapEx(Ets_bar.first_frame, x, y, w, ETS_bar_h, 0, 0, scale, config);
 
 		if (!config) {
 			gr_set_color_fast(&cur);

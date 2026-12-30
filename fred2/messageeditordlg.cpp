@@ -449,16 +449,15 @@ int CMessageEditorDlg::update(int num)
 
 void CMessageEditorDlg::OnDelete()
 {
-	char buf[256];
 	int i;
 
 	Assert((m_cur_msg >= 0) && (m_cur_msg < Num_messages));
 	message_free_media_names(Messages[m_cur_msg]);
 
 	((CListBox *) GetDlgItem(IDC_MESSAGE_LIST))->DeleteString(m_cur_msg);
-	sprintf(buf, "<%s>", Messages[m_cur_msg].name);
-	update_sexp_references(Messages[m_cur_msg].name, buf, OPF_MESSAGE);
-	update_sexp_references(Messages[m_cur_msg].name, buf, OPF_MESSAGE_OR_STRING);
+	SCP_string buf = "<" + SCP_truncate_copy(Messages[m_cur_msg].name, NAME_LENGTH - 3) + ">";
+	update_sexp_references(Messages[m_cur_msg].name, buf.c_str(), OPF_MESSAGE);
+	update_sexp_references(Messages[m_cur_msg].name, buf.c_str(), OPF_MESSAGE_OR_STRING);
 
 	for (i=m_cur_msg; i<Num_messages-1; i++)
 		Messages[i] = std::move(Messages[i + 1]);

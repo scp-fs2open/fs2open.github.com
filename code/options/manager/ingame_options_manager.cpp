@@ -89,7 +89,7 @@ void OptConfigurator::offer_restart_popup()
 		ImGui::Text("%s", persist_options.c_str());
 		ImGui::Separator();
 		ImGui::NewLine();
-		if (ImGui::Button(XSTR("OK", 925), ImVec2(120 * ImGui::GetStyle().FontScaleDpi, 0))) {
+		if (ImGui::Button(XSTR("ok", 925), ImVec2(120 * ImGui::GetStyle().FontScaleDpi, 0))) {
 			ImGui::CloseCurrentPopup();
 			persist_options = "";
 			show_persist_popup = false;

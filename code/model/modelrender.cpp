@@ -119,27 +119,46 @@ static TriStateBool model_get_cached_ui_render_instance(int model_num, int* mode
 	return created_new ? TriStateBool::TRUE_ : TriStateBool::FALSE_;
 }
 
-TriStateBool model_get_cached_ui_render_instance_for_class(model_render_params& render_info, int model_num, ship_info* sip, int* model_instance_out, size_t instance_data_hash)
+template <typename set_up_function>
+static TriStateBool model_get_cached_ui_render_instance_and_textures(model_render_params& render_info, int model_num, int* model_instance_out, size_t instance_data_hash, const set_up_function& set_up)
 {
-	// key the instance by ship class as well, since classes sharing a model may differ in replacement textures
-	if (sip != nullptr)
-		boost::hash_combine(instance_data_hash, static_cast<size_t>(sip - Ship_info.data()));
-
-	auto cache_result = model_get_cached_ui_render_instance(model_num, model_instance_out, instance_data_hash);
+	const auto cache_result = model_get_cached_ui_render_instance(model_num, model_instance_out, instance_data_hash);
 	if (cache_result == TriStateBool::UNKNOWN_)
 		return cache_result;
 
 	// only set up the instance when it was freshly created; the cached instance persists across frames, so re-running
 	// this every frame would re-apply initial animations on top of the already-animated pose
-	if (sip != nullptr && cache_result == TriStateBool::TRUE_)
-		model_set_up_techroom_instance(sip, *model_instance_out);
+	if (cache_result == TriStateBool::TRUE_)
+		set_up(*model_instance_out);
 
-	// the instance carries the ship class's replacement textures, if any; a bare model has none, and the caller may
-	// have set some of its own
-	if (sip != nullptr)
-		render_info.set_replacement_textures(model_get_instance(*model_instance_out)->texture_replace);
+	render_info.set_replacement_textures(model_get_instance(*model_instance_out)->texture_replace);
 
 	return cache_result;
+}
+
+TriStateBool model_get_cached_ui_render_instance_for_class(model_render_params& render_info, int model_num, ship_info* sip, int* model_instance_out, size_t instance_data_hash)
+{
+	// a bare model has no replacement textures, and the caller may have set some of its own
+	if (sip == nullptr)
+		return model_get_cached_ui_render_instance(model_num, model_instance_out, instance_data_hash);
+
+	// key the instance by ship class as well, since classes sharing a model may differ in replacement textures
+	boost::hash_combine(instance_data_hash, static_cast<size_t>(sip - Ship_info.data()));
+
+	return model_get_cached_ui_render_instance_and_textures(render_info, model_num, model_instance_out, instance_data_hash,
+		[sip](int model_instance) { model_set_up_techroom_instance(sip, model_instance); });
+}
+
+TriStateBool model_get_cached_ui_render_instance_for_class(model_render_params& render_info, int model_num, const prop_info* pip, int* model_instance_out)
+{
+	// the seed keeps a prop class's instance apart from a ship class's
+	size_t instance_data_hash = hash_fnv1a(SCP_string("prop"));
+	boost::hash_combine(instance_data_hash, static_cast<size_t>(pip - Prop_info.data()));
+
+	return model_get_cached_ui_render_instance_and_textures(render_info, model_num, model_instance_out, instance_data_hash,
+		[pip](int model_instance) {
+			modelinstance_apply_replacement_textures(model_get_instance(model_instance), pip->replacement_textures, {}, pip->name.c_str(), pip->name.c_str());
+		});
 }
 
 void model_process_cached_ui_render_instances()
@@ -1116,7 +1135,8 @@ void model_render_buffers(model_draw_list* scene, model_material *rendering_mate
 			if ( !(model_flags & MR_NO_GLOWMAPS) ) {
 				auto tglow = &tmap->textures[TM_GLOW_TYPE];
 
-				if ( (replacement_textures != nullptr) && ((*replacement_textures)[rt_begin_index + TM_GLOW_TYPE] >= 0) ) {
+				// any replacement but -1 overrides the model's texture; REPLACE_WITH_INVISIBLE gives an empty texture_info
+				if ( (replacement_textures != nullptr) && ((*replacement_textures)[rt_begin_index + TM_GLOW_TYPE] != -1) ) {
 					tex_replace[TM_GLOW_TYPE] = texture_info((*replacement_textures)[rt_begin_index + TM_GLOW_TYPE]);
 					texture_maps[TM_GLOW_TYPE] = model_interp_get_texture(&tex_replace[TM_GLOW_TYPE], elapsed_time);
 				} else if (tglow->GetTexture() >= 0) {
@@ -1130,7 +1150,7 @@ void model_render_buffers(model_draw_list* scene, model_material *rendering_mate
 			}
 
 			if (!(debug_flags & MR_DEBUG_NO_SPEC)) {
-				if (replacement_textures != nullptr && (*replacement_textures)[rt_begin_index + TM_SPECULAR_TYPE] >= 0) {
+				if (replacement_textures != nullptr && (*replacement_textures)[rt_begin_index + TM_SPECULAR_TYPE] != -1) {
 					tex_replace[TM_SPECULAR_TYPE] = texture_info((*replacement_textures)[rt_begin_index + TM_SPECULAR_TYPE]);
 					texture_maps[TM_SPECULAR_TYPE] = model_interp_get_texture(&tex_replace[TM_SPECULAR_TYPE], elapsed_time);
 				}
@@ -1139,7 +1159,7 @@ void model_render_buffers(model_draw_list* scene, model_material *rendering_mate
 				}
 			}
 
-			if ( replacement_textures != nullptr && (*replacement_textures)[rt_begin_index + TM_SPEC_GLOSS_TYPE] >= 0 ) {
+			if ( replacement_textures != nullptr && (*replacement_textures)[rt_begin_index + TM_SPEC_GLOSS_TYPE] != -1 ) {
 				tex_replace[TM_SPEC_GLOSS_TYPE] = texture_info((*replacement_textures)[rt_begin_index + TM_SPEC_GLOSS_TYPE]);
 				texture_maps[TM_SPEC_GLOSS_TYPE] = model_interp_get_texture(&tex_replace[TM_SPEC_GLOSS_TYPE], elapsed_time);
 			} else {
@@ -1155,22 +1175,22 @@ void model_render_buffers(model_draw_list* scene, model_material *rendering_mate
 
 				if (replacement_textures != nullptr) {
 					const auto& replacement_textures_deref = *replacement_textures;
-					if (replacement_textures_deref[rt_begin_index + TM_NORMAL_TYPE] >= 0) {
+					if (replacement_textures_deref[rt_begin_index + TM_NORMAL_TYPE] != -1) {
 						tex_replace[TM_NORMAL_TYPE] = texture_info(replacement_textures_deref[rt_begin_index + TM_NORMAL_TYPE]);
 						norm_map = &tex_replace[TM_NORMAL_TYPE];
 					}
 
-					if (replacement_textures_deref[rt_begin_index + TM_HEIGHT_TYPE] >= 0) {
+					if (replacement_textures_deref[rt_begin_index + TM_HEIGHT_TYPE] != -1) {
 						tex_replace[TM_HEIGHT_TYPE] = texture_info(replacement_textures_deref[rt_begin_index + TM_HEIGHT_TYPE]);
 						height_map = &tex_replace[TM_HEIGHT_TYPE];
 					}
 
-					if (replacement_textures_deref[rt_begin_index + TM_AMBIENT_TYPE] >= 0) {
+					if (replacement_textures_deref[rt_begin_index + TM_AMBIENT_TYPE] != -1) {
 						tex_replace[TM_AMBIENT_TYPE] = texture_info(replacement_textures_deref[rt_begin_index + TM_AMBIENT_TYPE]);
 						ambient_map = &tex_replace[TM_AMBIENT_TYPE];
 					}
 
-					if (replacement_textures_deref[rt_begin_index + TM_MISC_TYPE] >= 0) {
+					if (replacement_textures_deref[rt_begin_index + TM_MISC_TYPE] != -1) {
 						tex_replace[TM_MISC_TYPE] = texture_info(replacement_textures_deref[rt_begin_index + TM_MISC_TYPE]);
 						misc_map = &tex_replace[TM_MISC_TYPE];
 					}
@@ -1462,6 +1482,11 @@ bool model_render_check_detail_box(const vec3d *view_pos, const polymodel *pm, i
 	Assert(pm != NULL);
 
 	bsp_info *model = &pm->submodel[submodel_num];
+
+	// hide this submodel entirely if the "Model Detail" setting is too low
+	if ( !(flags & MR_FULL_DETAIL) && Detail.detail_distance < model->min_model_detail ) {
+		return false;
+	}
 
 	float box_scale = model_render_determine_box_scale();
 	if (model->flags[Model::Submodel_flags::Do_not_scale_detail_distances]) {
@@ -2987,7 +3012,8 @@ void model_render_queue(const model_render_params* interp, model_draw_list* scen
 	// MARKED!
 	if ( !( model_flags & MR_NO_TEXTURING ) && !( model_flags & MR_NO_INSIGNIA) ) {
 		int bitmap_num = interp->get_insignia_bitmap();
-		if ( Render_insignias_as_decals && objnum >= 0 && (pm->num_ins > 0) && (bitmap_num >= 0) ) {
+		if ( Render_insignias_as_decals && objnum >= 0 && (pm->num_ins > 0) && (bitmap_num >= 0) &&
+			 decals::decalSystemActive() ) {
 			for (int ins_idx = 0; ins_idx < pm->num_ins; ins_idx++) {
 				const insignia& ins = pm->ins[ins_idx];
 				// skip insignias not on our detail level
@@ -3112,7 +3138,7 @@ void modelinstance_replace_active_texture(polymodel_instance* pmi, const char* o
 
 	for (int i = 0; i < pm->n_textures; i++)
 	{
-		int tm_num = pm->maps[i].FindTexture(old_name);
+		int tm_num = pm->maps[i].FindOriginalTexture(old_name);
 		if (tm_num > -1)
 		{
 			final_index = i * TM_NUM_TYPES + tm_num;
@@ -3122,12 +3148,7 @@ void modelinstance_replace_active_texture(polymodel_instance* pmi, const char* o
 
 	if (final_index >= 0)
 	{
-		int texture;
-
-		if (!stricmp(new_name, "invisible"))
-			texture = REPLACE_WITH_INVISIBLE;
-		else
-			texture = bm_load_either(new_name);
+		int texture = model_load_replacement_texture(new_name);
 
 		if (pmi->texture_replace == nullptr) {
 			pmi->texture_replace = std::make_shared<model_texture_replace>();
@@ -3136,6 +3157,99 @@ void modelinstance_replace_active_texture(polymodel_instance* pmi, const char* o
 		pmi->texture_replace->adopt(final_index, texture);
 	} else
 		Warning(LOCATION, "Invalid texture '%s' used for replacement texture", old_name);
+}
+
+int model_load_replacement_texture(const char* filename)
+{
+	if (!stricmp(filename, "invisible")) {
+		return REPLACE_WITH_INVISIBLE;
+	}
+
+	return bm_load_either(filename);
+}
+
+// so a missing replacement texture is logged once per mission, not once per ship or prop that names it
+static SCP_unordered_set<SCP_string, SCP_string_lcase_hash, SCP_string_lcase_equal_to> Missing_replacement_textures;
+
+void model_clear_missing_replacement_textures()
+{
+	Missing_replacement_textures.clear();
+}
+
+void model_log_missing_replacement_texture(const texture_replace& tr, const char* class_name, const char* object_name)
+{
+	if (!Missing_replacement_textures.insert(tr.new_texture).second) {
+		return;
+	}
+
+	if (tr.from_table) {
+		mprintf(("Could not load replacement texture %s for class %s\n", tr.new_texture, class_name));
+	} else {
+		mprintf(("Could not load replacement texture %s, first seen on %s\n", tr.new_texture, object_name));
+	}
+}
+
+void modelinstance_apply_replacement_textures(polymodel_instance* pmi,
+	const SCP_vector<texture_replace>& class_list,
+	const SCP_vector<texture_replace>& own_list,
+	const char* class_name,
+	const char* object_name)
+{
+	Assertion(pmi != nullptr, "No model instance for the replacement textures of %s", object_name);
+	pmi->texture_replace = nullptr;
+
+	const polymodel* pm = model_get(pmi->model_num);
+
+	// the object's own list goes second, so its entries override the class's
+	for (const auto* list : {&class_list, &own_list}) {
+		for (const auto& tr : *list) {
+			// a texture already found missing this mission is skipped without searching every file type again
+			if (Missing_replacement_textures.count(tr.new_texture) > 0) {
+				continue;
+			}
+
+			int texture = -1;
+			for (int i = 0; i < pm->n_textures; i++) {
+				const int tnum = pm->maps[i].FindOriginalTexture(tr.old_texture);
+				if (tnum < 0) {
+					continue;
+				}
+
+				if (texture == -1) {
+					texture = model_load_replacement_texture(tr.new_texture);
+
+					// leave out a texture that did not load, so whatever it would have replaced stays visible
+					if (texture == -1) {
+						model_log_missing_replacement_texture(tr, class_name, object_name);
+						break;
+					}
+				}
+
+				if (pmi->texture_replace == nullptr) {
+					pmi->texture_replace = std::make_shared<model_texture_replace>();
+				}
+				pmi->texture_replace->reference(i * TM_NUM_TYPES + tnum, texture);
+			}
+
+			// each slot took its own reference, so the one from loading is no longer needed
+			if (texture >= 0) {
+				bm_release_ref(texture);
+			}
+		}
+	}
+}
+
+void modelinstance_page_in_replacement_textures(const polymodel_instance* pmi)
+{
+	if (pmi == nullptr || pmi->texture_replace == nullptr) {
+		return;
+	}
+
+	for (const auto& texture : *pmi->texture_replace) {
+		if (texture >= 0) {
+			bm_page_in_texture(texture);
+		}
+	}
 }
 
 // renders a model as if in the tech room or briefing UI
@@ -3249,8 +3363,6 @@ bool render_tech_model(tech_render_type model_type, int x1, int y1, int x2, int 
 	common_setup_room_lights();
 
 	// Draw the model!!
-	model_clear_instance(model_num);
-
 	int model_instance = -1;
 
 	// Get a cached UI render instance for ships so repeated UI/Lua renders avoid per-call allocation churn
@@ -3281,6 +3393,8 @@ bool render_tech_model(tech_render_type model_type, int x1, int y1, int x2, int 
 				}
 			}
 		}
+	} else if (model_type == TECH_PROP && !Prop_info[class_idx].replacement_textures.empty()) {
+		model_get_cached_ui_render_instance_for_class(render_info, model_num, &Prop_info[class_idx], &model_instance);
 	}
 
 	render_info.set_detail_level_lock(0);
@@ -3292,6 +3406,7 @@ bool render_tech_model(tech_render_type model_type, int x1, int y1, int x2, int 
 
 	bool s_save = Shadow_override;
 	Shadow_override = true;
+	Glowpoint_override = true;
 
 	if (model_type == TECH_SHIP) {
 		model_render_immediate(&render_info, model_num, model_instance, orient, &vmd_zero_vector);
@@ -3299,6 +3414,7 @@ bool render_tech_model(tech_render_type model_type, int x1, int y1, int x2, int 
 		model_render_immediate(&render_info, model_num, orient, &vmd_zero_vector);
 	}
 
+	Glowpoint_override = false;
 	Shadow_override = s_save;
 
 	// OK we're done

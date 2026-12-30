@@ -624,7 +624,7 @@ void CShipEditorDlg::initialize_data(int full_update)
 
 							} else {
 								GetDlgItem(IDC_WING) -> SetWindowText(Wings[wing].name);
-								if (!query_whole_wing_marked(wing))
+								if (!whole_wing_marked(wing))
 									m_update_arrival = m_update_departure = 0;
 							}
 
@@ -1169,20 +1169,23 @@ int CShipEditorDlg::update_ship(int ship)
 
 	lcl_fred_replace_stuff(m_ship_display_name);
 
-	// the display name was precalculated, so now just assign it
-	if (m_ship_display_name == m_ship_name || m_ship_display_name.CompareNoCase("<none>") == 0)
+	// the display name was precalculated, so now just assign it (several ships keep their own)
+	if (!multi_edit)
 	{
-		if (Ships[ship].has_display_name())
-			set_modified();
-		Ships[ship].display_name = "";
-		Ships[ship].flags.remove(Ship::Ship_Flags::Has_display_name);
-	}
-	else
-	{
-		if (!Ships[ship].has_display_name() || Ships[ship].display_name != (LPCSTR)m_ship_display_name)
-			set_modified();
-		Ships[ship].display_name = m_ship_display_name;
-		Ships[ship].flags.set(Ship::Ship_Flags::Has_display_name);
+		if (m_ship_display_name == m_ship_name || m_ship_display_name.CompareNoCase("<none>") == 0)
+		{
+			if (Ships[ship].has_display_name())
+				set_modified();
+			Ships[ship].display_name = "";
+			Ships[ship].flags.remove(Ship::Ship_Flags::Has_display_name);
+		}
+		else
+		{
+			if (!Ships[ship].has_display_name() || Ships[ship].display_name != (LPCSTR)m_ship_display_name)
+				set_modified();
+			Ships[ship].display_name = m_ship_display_name;
+			Ships[ship].flags.set(Ship::Ship_Flags::Has_display_name);
+		}
 	}
 
 	// THIS DIALOG IS THE SOME OF THE WORST CODE I HAVE EVER SEEN IN MY ENTIRE LIFE. 
@@ -1283,7 +1286,8 @@ int CShipEditorDlg::update_ship(int ship)
 		m_departure_delay.save(&Ships[ship].departure_delay);
 		if (m_arrival_target >= 0) {
 			z = (int)((CComboBox *) GetDlgItem(IDC_ARRIVAL_TARGET))->GetItemData(m_arrival_target);
-			MODIFY(Ships[ship].arrival_anchor, target_to_anchor(z));
+			if (set_anchor_target(Ships[ship].arrival_anchor, Ships[ship].arrival_path_mask, z))
+				set_modified();
 
 			// if the arrival is not hyperspace or docking bay -- force arrival distance to be
 			// greater than 2*radius of target.
@@ -1306,7 +1310,8 @@ int CShipEditorDlg::update_ship(int ship)
 		}
 		if (m_departure_target >= 0) {
 			z = (int)((CComboBox *) GetDlgItem(IDC_DEPARTURE_TARGET))->GetItemData(m_departure_target);
-			MODIFY(Ships[ship].departure_anchor, target_to_anchor(z));
+			if (set_anchor_target(Ships[ship].departure_anchor, Ships[ship].departure_path_mask, z))
+				set_modified();
 		}
 	}
 
@@ -1652,8 +1657,10 @@ void CShipEditorDlg::OnShipReset()
 			objp->hull_strength = 100.0f;
 
 			sip = &Ship_info[Ships[ship].ship_info_index];
-			for (i=0; i<sip->num_primary_banks; i++)
+			for (i=0; i<sip->num_primary_banks; i++) {
 				Ships[ship].weapons.primary_bank_weapons[i] = sip->primary_bank_weapons[i];
+				Ships[ship].weapons.primary_bank_ammo[i] = 100;
+			}
 
 			for (i=0; i<sip->num_secondary_banks; i++) {
 				Ships[ship].weapons.secondary_bank_weapons[i] = sip->secondary_bank_weapons[i];
@@ -1671,6 +1678,7 @@ void CShipEditorDlg::OnShipReset()
 					j = 0;
 					for (i=0; i<MAX_SHIP_PRIMARY_BANKS; i++){
 						if (sp->primary_banks[i] != -1){
+							wp->primary_bank_ammo[j] = 100;
 							wp->primary_bank_weapons[j++] = sp->primary_banks[i];
 						}
 					}
@@ -2148,8 +2156,7 @@ void CShipEditorDlg::ship_alt_name_close(int base_ship)
 		return;
 	}
 
-	if (strlen(str) > NAME_LENGTH - 1) {
-		str[NAME_LENGTH - 1] = '\0';
+	if (SCP_truncate(str, NAME_LENGTH - 1)) {
 		SCP_string name;
 		sprintf(name, "Alt Names cannot be longer than %i characters!", NAME_LENGTH - 1);
 		MessageBox(name.c_str());
@@ -2251,10 +2258,9 @@ void CShipEditorDlg::ship_callsign_close(int base_ship)
 		return;
 	}
 
-	if (strlen(str) > NAME_LENGTH - 1) {
-		str[NAME_LENGTH - 1] = '\0';
+	if (SCP_truncate(str, NAME_LENGTH - 1)) {
 		SCP_string name;
-		sprintf(name, "Alt Names cannot be longer than %i characters!", NAME_LENGTH - 1);
+		sprintf(name, "Callsigns cannot be longer than %i characters!", NAME_LENGTH - 1);
 		MessageBox(name.c_str());
 	}
 
@@ -2345,7 +2351,6 @@ void CShipEditorDlg::OnRestrictArrival()
 {
 	int arrive_from_ship;
 	CComboBox *box;
-	restrict_paths dlg;
 
 	if (multi_edit)
 	{
@@ -2363,7 +2368,7 @@ void CShipEditorDlg::OnRestrictArrival()
 	}
 
 	box = (CComboBox *) GetDlgItem(IDC_ARRIVAL_TARGET);
-	if (box->GetCount() == 0)
+	if (box->GetCount() == 0 || m_arrival_target < 0)
 		return;
 
 	arrive_from_ship = (int)box->GetItemData(m_arrival_target);
@@ -2377,11 +2382,7 @@ void CShipEditorDlg::OnRestrictArrival()
 	// get the ship that's marked
 	int marked_ship = (player_ship >= 0) ? player_ship : single_ship;
 
-	dlg.m_arrival = true;
-	dlg.m_ship_class = Ships[arrive_from_ship].ship_info_index;
-	dlg.m_path_mask = &Ships[marked_ship].arrival_path_mask;
-
-	dlg.DoModal();
+	edit_restricted_paths(Ships[marked_ship].arrival_anchor, Ships[marked_ship].arrival_path_mask, arrive_from_ship, true);
 }
 
 // Goober5000
@@ -2389,7 +2390,6 @@ void CShipEditorDlg::OnRestrictDeparture()
 {
 	int depart_to_ship;
 	CComboBox *box;
-	restrict_paths dlg;
 
 	if (multi_edit)
 	{
@@ -2407,7 +2407,7 @@ void CShipEditorDlg::OnRestrictDeparture()
 	}
 
 	box = (CComboBox *) GetDlgItem(IDC_DEPARTURE_TARGET);
-	if (box->GetCount() == 0)
+	if (box->GetCount() == 0 || m_departure_target < 0)
 		return;
 
 	depart_to_ship = (int)box->GetItemData(m_departure_target);
@@ -2421,11 +2421,7 @@ void CShipEditorDlg::OnRestrictDeparture()
 	// get the ship that's marked
 	int marked_ship = (player_ship >= 0) ? player_ship : single_ship;
 
-	dlg.m_arrival = false;
-	dlg.m_ship_class = Ships[depart_to_ship].ship_info_index;
-	dlg.m_path_mask = &Ships[marked_ship].departure_path_mask;
-
-	dlg.DoModal();
+	edit_restricted_paths(Ships[marked_ship].departure_anchor, Ships[marked_ship].departure_path_mask, depart_to_ship, false);
 }
 
 void CShipEditorDlg::OnBnClickedCustomWarpinParams()

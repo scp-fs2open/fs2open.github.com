@@ -118,7 +118,8 @@ void clone_ship_instance_data(int src_shipnum, int dest_shipnum)
 		dest->arrival_anchor = src->arrival_anchor;
 		dest->arrival_path_mask = src->arrival_path_mask;
 		dest->arrival_delay = src->arrival_delay;
-		dest->arrival_cue = dup_sexp_chain(src->arrival_cue);
+		// a ship in a wing has a false cue, and the copy is not in the wing
+		dest->arrival_cue = (src->wingnum >= 0) ? Locked_sexp_true : dup_sexp_chain(src->arrival_cue);
 
 		dest->departure_location = src->departure_location;
 		dest->departure_anchor = src->departure_anchor;
@@ -220,10 +221,8 @@ void clone_ship_instance_data(int src_shipnum, int dest_shipnum)
 	dest->persona_index = src->persona_index;
 
 	// texture replacement... copy any entries whose ship_name matches src.
-	// Skip from_table entries: those came from the ship class's .tbl/.tbm and
-	// apply to every instance of the class automatically, so re-attaching one
-	// to the duplicate would create a duplicate override that save_objects
-	// wouldn't write anyway.
+	// The list holds only mission entries (a class's list is applied from Ship_info, not copied here); the
+	// from_table check stays as a guard so a class entry could never be attached to the duplicate.
 	{
 		SCP_vector<texture_replace> new_entries;
 		for (const auto& tr : Fred_texture_replacements) {
@@ -237,6 +236,9 @@ void clone_ship_instance_data(int src_shipnum, int dest_shipnum)
 			Fred_texture_replacements.push_back(std::move(entry));
 		}
 	}
+
+	// show the copied entries on the duplicate
+	ship_apply_replacement_textures(dest, dest->ship_info_index);
 }
 
 // Per-prop field handling here MUST stay in sync with:
@@ -253,6 +255,9 @@ void clone_prop_instance_data(int src_prop_id, int dest_prop_id)
 
 	// fred view layer
 	dest->fred_layer = src->fred_layer;
+
+	dest->replacement_textures = src->replacement_textures;
+	prop_apply_replacement_textures(dest);
 
 	// object flag the prop editor exposes (see save_props)
 	if (Objects[src->objnum].flags[Object::Object_Flags::Collides]) {

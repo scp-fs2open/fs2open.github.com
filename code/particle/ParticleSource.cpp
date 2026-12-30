@@ -38,6 +38,9 @@ void ParticleSource::finishCreation() {
 
 	m_host->setupProcessing();
 
+	if (m_normal)
+		makeNormalRelativeToHost();
+
 	const auto& effectList = ParticleManager::get()->getEffect(m_effect);
 	for (size_t i = 0; i < effectList.size(); i++) {
 		const auto& effect = effectList[i];
@@ -97,6 +100,15 @@ bool ParticleSource::process() {
 void ParticleSource::setNormal(const vec3d& normal) {
 	Assertion(vm_vec_is_normalized(&normal), "Particle source normal must be normalized!");
 	m_normal = normal;
+
+	// scripts can set the normal after the creation is finished
+	if (!m_timing.empty() && isValid())
+		makeNormalRelativeToHost();
+}
+
+void ParticleSource::makeNormalRelativeToHost() {
+	const matrix hostOrientation = m_host->getPositionAndOrientation(false, 0.0f, std::nullopt).second;
+	vm_vec_rotate(&*m_normal, &*m_normal, &hostOrientation);
 }
 
 void ParticleSource::setTriggerRadius(float radius) {

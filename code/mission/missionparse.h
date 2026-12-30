@@ -69,7 +69,6 @@ extern bool mission_needs_layer_lists();
 #define WING_PLAYER_BASE	0x80000  // used by Fred to tell ship_index in a wing points to a player
 
 // mission parse flags used for parse_mission() to tell what kind of information to get from the mission file
-#define MPF_ONLY_MISSION_INFO	(1 << 0)
 #define MPF_IMPORT_FSM			(1 << 1)
 #define MPF_FAST_RELOAD			(1 << 2)	// skip clearing some stuff so we can load the mission faster (usually since it's the same mission)
 #define MPF_IS_TEMPLATE			(1 << 3)	// loading a .fst mission template; post-load reset of name, author, timestamps, notes, description, camera, and hidden layers
@@ -207,8 +206,8 @@ typedef struct mission {
 	gameversion::version	required_fso_version;
 	char	created[DATE_TIME_LENGTH];
 	char	modified[DATE_TIME_LENGTH];
-	char	notes[NOTES_LENGTH];
-	char	mission_desc[MISSION_DESC_LENGTH];
+	SCP_string notes;
+	SCP_string mission_desc;
 	int	game_type;
     flagset<Mission::Mission_Flags> flags;
 	int	num_players;									// valid in multiplayer missions -- number of players supported
@@ -407,7 +406,20 @@ typedef struct texture_replace {
 	bool from_table;
 } texture_replace;
 
+// Adds a replacement texture, overwriting any existing entry for the same old texture, so that each texture is replaced
+// at most once.  Returns false if the list is full.
+bool add_replacement_texture(SCP_vector<texture_replace> &replacements, const texture_replace &tr);
+
 extern SCP_vector<texture_replace> Fred_texture_replacements;
+
+/**
+ * @brief Parses the "+old:" / "+new:" pairs that follow a "$Texture Replace:" key
+ *
+ * @param[in,out] replacements List the parsed pairs are appended to
+ * @param[in] owner_name Name of the ship, prop or class the pairs belong to
+ * @param[in] from_table true for a class (table) entry, false for a mission entry
+ */
+void parse_texture_replacements(SCP_vector<texture_replace>& replacements, const char* owner_name, bool from_table);
 
 // which ships have had the "immobile" flag migrated to "don't-change-position" and "don't-change-orientation"
 extern SCP_unordered_set<int> Fred_migrated_immobile_ships;
@@ -607,7 +619,7 @@ extern p_object *Arriving_support_ship;
 extern char Neb2_texture_name[MAX_FILENAME_LEN];
 
 
-void mission_init(mission *pm, bool quick_init = false);
+void mission_init(mission *pm);
 
 // returns a copy of the mission's AI profile that can be modified for the rest of the mission
 ai_profile_t *mission_get_transient_ai_profile();
@@ -635,7 +647,7 @@ bool mission_maybe_make_ship_arrive(p_object *p_objp, bool force_arrival = false
 bool mission_maybe_make_wing_arrive(int wingnum, bool force_arrival = false);
 
 // used in squadmate messaging stuff to create wings from reinforcements.
-int parse_wing_create_ships(wing *wingp, int num_to_create, bool force_create = false, bool force_arrival = false, int specific_instance = -1 );
+int parse_wing_create_ships(wing *wingp, int num_to_create, bool force_create = false, bool force_arrival = false, int specific_instance = -1, int skip_mask = -1 );
 
 // function for getting basic mission data without loading whole mission
 int mission_parse_is_multi(const char *filename, char *mission_name );
@@ -690,8 +702,16 @@ void parse_dock_one_docked_object(p_object *pobjp, p_object *parent_pobjp);
 void swap_parse_object(p_object *p_obj, int ship_class);
 void clear_texture_replacements();
 
+/**
+ * @brief Removes a ship's own texture replacements from Fred_texture_replacements
+ */
+void remove_texture_replacements(const char* ship_name);
+
 // Goober5000
 subsys_status *parse_get_subsys_status(p_object *pobjp, const char *subsys_name);
+
+// wookieejedi
+void prune_subsys_status(p_object *pobjp);
 
 // MjnMixael
 custom_string* get_custom_string_by_name(SCP_string name);

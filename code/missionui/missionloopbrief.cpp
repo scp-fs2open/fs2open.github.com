@@ -153,13 +153,10 @@ void loop_brief_init()
 		Loop_brief_window.add_XSTR(&Loop_text[gr_screen.res][idx]);
 	}
 
-	const char* anim_name;
 	// load animation if any
-	if(Campaign.missions[Campaign.current_mission].mission_branch_brief_anim != NULL){
-		anim_name = Campaign.missions[Campaign.current_mission].mission_branch_brief_anim;
-	} else {
+	auto anim_name = Campaign.missions[Campaign.current_mission].mission_branch_brief_anim.c_str();
+	if (!*anim_name)
 		anim_name = "CB_default";
-	}
 
 	int stream_result = generic_anim_init_and_stream(&Loop_anim, anim_name, bm_get_type(Loop_brief_bitmap), true);
 	// we've failed to load any animation
@@ -172,16 +169,15 @@ void loop_brief_init()
 	}
 
 	// init brief text
-	if(Campaign.missions[Campaign.current_mission].mission_branch_desc != NULL){
-		brief_color_text_init(Campaign.missions[Campaign.current_mission].mission_branch_desc, Loop_brief_text_coords[gr_screen.res][2], default_loop_briefing_color);
+	if (!Campaign.missions[Campaign.current_mission].mission_branch_desc.empty()) {
+		brief_color_text_init(Campaign.missions[Campaign.current_mission].mission_branch_desc.c_str(), Loop_brief_text_coords[gr_screen.res][2], default_loop_briefing_color);
 	}
 
 	bool sound_played = false;
 
-
 	// open sound
-	if(Campaign.missions[Campaign.current_mission].mission_branch_brief_sound != NULL){
-		Loop_sound = audiostream_open(Campaign.missions[Campaign.current_mission].mission_branch_brief_sound, ASF_VOICE);
+	if (VALID_FNAME(Campaign.missions[Campaign.current_mission].mission_branch_brief_sound)) {
+		Loop_sound = audiostream_open(Campaign.missions[Campaign.current_mission].mission_branch_brief_sound.c_str(), ASF_VOICE);
 
 		if(Loop_sound != -1){
 			audiostream_play(Loop_sound, Master_voice_volume, 0);
@@ -189,10 +185,8 @@ void loop_brief_init()
 		}
 	}
 
-	if(sound_played == false) {
-		fsspeech_play(FSSPEECH_FROM_BRIEFING, 
-			Campaign.missions[Campaign.current_mission].mission_branch_desc);
-
+	if (!sound_played) {
+		fsspeech_play(FSSPEECH_FROM_BRIEFING, Campaign.missions[Campaign.current_mission].mission_branch_desc.c_str());
 	}
 
 	// music
@@ -254,7 +248,7 @@ void loop_brief_do(float frametime)
 		int x;
 		int y;
 
-		bm_get_info((Loop_anim.streaming) ? Loop_anim.bitmap_id : Loop_anim.first_frame, &x, &y, NULL, NULL, NULL);
+		bm_get_original_size(Loop_anim.streaming ? Loop_anim.bitmap_id : Loop_anim.first_frame, &x, &y);
 		x = Loop_brief_anim_center_coords[gr_screen.res][0] - x / 2;
 		y = Loop_brief_anim_center_coords[gr_screen.res][1] - y / 2;
 		generic_anim_render(&Loop_anim, frametime, x, y, true);
@@ -264,7 +258,7 @@ void loop_brief_do(float frametime)
 		int x;
 		int y;
 
-		bm_get_info((Loop_anim.streaming) ? Loop_anim.bitmap_id : Loop_anim.first_frame, &x, &y, NULL, NULL, NULL);
+		bm_get_original_size(Loop_anim.streaming ? Loop_anim.bitmap_id : Loop_anim.first_frame, &x, &y);
 		x = Loop_brief_anim_center_coords[gr_screen.res][0] - x / 2;
 		y = Loop_brief_anim_center_coords[gr_screen.res][1] - y / 2;
 		generic_anim_render(&Loop_anim, frametime, x, y, true);

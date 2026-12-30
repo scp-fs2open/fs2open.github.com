@@ -304,6 +304,7 @@ add_file_folder("Source/UI/Util"
 	src/ui/util/ImageRenderer.h
 	src/ui/util/menu.cpp
 	src/ui/util/menu.h
+	src/ui/util/text_boxes.h
 	src/ui/util/SignalBlockers.cpp
 	src/ui/util/SignalBlockers.h
 )
@@ -341,6 +342,8 @@ add_file_folder("Source/UI/Widgets"
 	src/ui/widgets/ShipFlagCheckbox.cpp
 	src/ui/widgets/SimpleListSelectDialog.cpp
 	src/ui/widgets/SimpleListSelectDialog.h
+	src/ui/widgets/TransformToolBar.cpp
+	src/ui/widgets/TransformToolBar.h
 	src/ui/widgets/MusicComboWidget.cpp
 	src/ui/widgets/MusicComboWidget.h
 )
