@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 #include <model/model.h>
+#include <particle/ParticleManager.h>
+#include <ship/ship.h>
 
 #include "util/FSTestFixture.h"
 
@@ -100,6 +102,27 @@ TEST_F(SubmodelLocalizeTest, submodel_instance_localize_roundtrip_world) {
 	EXPECT_VECMAT_NEAR(roundtripMat, localMat);
 }
 
+class ModelCopySubsystemsTest : public test::FSTestFixture {
+public:
+	ModelCopySubsystemsTest() : test::FSTestFixture(INIT_CFILE | INIT_GRAPHICS) {}
+
+protected:
+	void SetUp() override {
+		test::FSTestFixture::SetUp();
+		// ship classes create their default particle effects on construction
+		particle::ParticleManager::init();
+	}
+	void TearDown() override {
+		particle::ParticleManager::shutdown();
+		test::FSTestFixture::TearDown();
+	}
+
+	static void set_subsystems(ship_info &sip, const SCP_vector<model_subsystem> &subsystems) {
+		sip.subsystems = subsystems;
+		sip.n_subsystems = sz2i(subsystems.size());
+	}
+};
+
 static model_subsystem make_turret(const char *name, int model_num)
 {
 	model_subsystem ms;
@@ -110,7 +133,7 @@ static model_subsystem make_turret(const char *name, int model_num)
 }
 
 // the class that loads the model may or may not be the one with ships.tbl overrides, and neither may affect the other
-TEST(ModelCopySubsystemsTest, fov_overrides_stay_with_their_class)
+TEST_F(ModelCopySubsystemsTest, fov_overrides_stay_with_their_class)
 {
 	auto tabled = make_turret("turret01", -1);
 	tabled.flags.set(Model::Subsystem_Flags::Turret_barrel_fov_overridden);
@@ -127,44 +150,47 @@ TEST(ModelCopySubsystemsTest, fov_overrides_stay_with_their_class)
 	};
 
 	{
-		auto source = tabled;
-		auto dest = plain;
-		set_pof_values(source);
+		ship_info source, dest;
+		set_subsystems(source, { tabled });
+		set_subsystems(dest, { plain });
+		set_pof_values(source.subsystems[0]);
 
-		model_copy_subsystems(1, &dest, 1, &source);
+		model_copy_subsystems(&dest, &source);
 
-		EXPECT_FLOAT_EQ(dest.turret_fov, 0.5f);
-		EXPECT_FLOAT_EQ(dest.turret_base_fov, 0.6f);
-		EXPECT_FLOAT_EQ(dest.turret_max_fov, 0.7f);
+		EXPECT_FLOAT_EQ(dest.subsystems[0].turret_fov, 0.5f);
+		EXPECT_FLOAT_EQ(dest.subsystems[0].turret_base_fov, 0.6f);
+		EXPECT_FLOAT_EQ(dest.subsystems[0].turret_max_fov, 0.7f);
 	}
 
 	{
-		auto source = plain;
-		auto dest = tabled;
-		set_pof_values(source);
+		ship_info source, dest;
+		set_subsystems(source, { plain });
+		set_subsystems(dest, { tabled });
+		set_pof_values(source.subsystems[0]);
 
-		model_copy_subsystems(1, &dest, 1, &source);
+		model_copy_subsystems(&dest, &source);
 
-		EXPECT_FLOAT_EQ(dest.turret_fov, 0.25f);
-		EXPECT_FLOAT_EQ(dest.turret_base_fov, 0.6f);
-		EXPECT_FLOAT_EQ(dest.turret_max_fov, 0.7f);
+		EXPECT_FLOAT_EQ(dest.subsystems[0].turret_fov, 0.25f);
+		EXPECT_FLOAT_EQ(dest.subsystems[0].turret_base_fov, 0.6f);
+		EXPECT_FLOAT_EQ(dest.subsystems[0].turret_max_fov, 0.7f);
 	}
 }
 
 // a partly linked class can be used as a source, so its unlinked subsystems must not undo links the destination has
-TEST(ModelCopySubsystemsTest, unlinked_source_keeps_destination_linked)
+TEST_F(ModelCopySubsystemsTest, unlinked_source_keeps_destination_linked)
 {
-	model_subsystem source[] = { make_turret("turret01", 1), make_turret("turret02", -1) };
-	source[0].subobj_num = 10;
-	source[1].subobj_num = 99;
+	ship_info source, dest;
+	set_subsystems(source, { make_turret("turret01", 1), make_turret("turret02", -1) });
+	source.subsystems[0].subobj_num = 10;
+	source.subsystems[1].subobj_num = 99;
 
-	model_subsystem dest[] = { make_turret("turret02", 1), make_turret("turret01", -1) };
-	dest[0].subobj_num = 20;
+	set_subsystems(dest, { make_turret("turret02", 1), make_turret("turret01", -1) });
+	dest.subsystems[0].subobj_num = 20;
 
-	model_copy_subsystems(2, dest, 2, source);
+	model_copy_subsystems(&dest, &source);
 
-	EXPECT_EQ(dest[0].model_num, 1);
-	EXPECT_EQ(dest[0].subobj_num, 20);
-	EXPECT_EQ(dest[1].model_num, 1);
-	EXPECT_EQ(dest[1].subobj_num, 10);
+	EXPECT_EQ(dest.subsystems[0].model_num, 1);
+	EXPECT_EQ(dest.subsystems[0].subobj_num, 20);
+	EXPECT_EQ(dest.subsystems[1].model_num, 1);
+	EXPECT_EQ(dest.subsystems[1].subobj_num, 10);
 }

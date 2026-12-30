@@ -4,13 +4,14 @@
 #include "util/FSTestFixture.h"
 
 #include "iff_defs/iff_defs.h"
+#include "particle/ParticleManager.h"
 #include "ship/ship.h"
 #include "species_defs/species_defs.h"
 
 class ShipFlagsTest : public test::FSTestFixture
 {
  public:
-	ShipFlagsTest() : test::FSTestFixture(INIT_CFILE)
+	ShipFlagsTest() : test::FSTestFixture(INIT_CFILE | INIT_GRAPHICS)
 	{
 		pushModDir("ship");
 	}
@@ -20,6 +21,9 @@ class ShipFlagsTest : public test::FSTestFixture
 	{
 		test::FSTestFixture::SetUp();
 
+		// ship classes create their default particle effects on construction
+		particle::ParticleManager::init();
+
 		// ship parsing reads species data, which needs the IFFs
 		iff_init();
 		species_init();
@@ -28,6 +32,7 @@ class ShipFlagsTest : public test::FSTestFixture
 	{
 		ship_close();
 		iff_close();
+		particle::ParticleManager::shutdown();
 
 		test::FSTestFixture::TearDown();
 	}

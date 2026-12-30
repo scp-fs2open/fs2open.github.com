@@ -153,7 +153,6 @@ char TVT_wing_names[MAX_TVT_WINGS][NAME_LENGTH];
 
 SCP_vector<engine_wash_info> Engine_wash_info;
 
-static int get_engine_wash_index(const char* engine_wash_name);
 static int subsys_set(int objnum, int ignore_subsys_info = 0);
 static void ship_add_cockpit_display(cockpit_display_info *display, int cockpit_model_num);
 static void ship_set_hud_cockpit_targets();
@@ -1015,7 +1014,7 @@ static void parse_engine_wash(bool replace)
 	//Does this engine wash exist already?
 	//If so, load this new info into it
 	//Otherwise, add it
-	int idx = get_engine_wash_index(ewt.name);
+	int idx = find_item_with_string(Engine_wash_info, &engine_wash_info::name, ewt.name);
 	if (idx >= 0)
 	{
 		ewp = &Engine_wash_info[idx];
@@ -5105,7 +5104,7 @@ static void parse_ship_values(ship_info* sip, const bool is_template, const bool
 			if (optional_string("$Engine Wash:")) {
 				stuff_string(name_tmp, F_NAME, sizeof(name_tmp));
 				// get and set index
-				sp->engine_wash_index = get_engine_wash_index(name_tmp);
+				sp->engine_wash_index = find_item_with_string(Engine_wash_info, &engine_wash_info::name, name_tmp);
 
 				if (sp->engine_wash_index < 0)
 					WarningEx(LOCATION,"Invalid engine wash name %s specified for subsystem %s in %s '%s'", name_tmp, sp->subobj_name, info_type_name, sip->name);
@@ -5383,18 +5382,6 @@ static void parse_ship_values(ship_info* sip, const bool is_template, const bool
 	for ( int i = 0; i < n_subsystems; i++ ){
 		sip->subsystems[orig_n_subsystems+i] = subsystems[i];
 	}
-}
-
-static int get_engine_wash_index(const char *engine_wash_name)
-{
-	for (size_t i = 0; i < Engine_wash_info.size(); ++i)
-	{
-		if (!stricmp(engine_wash_name, Engine_wash_info[i].name))
-			return sz2i(i);
-	}
-
-	//Didn't find anything.
-	return -1;
 }
 
 static void parse_ship_type(const char *filename, const bool replace)
@@ -5858,6 +5845,20 @@ static bool ballistic_possible_for_this_ship(const ship_info *sip)
 }
 
 /**
+ * Returns the name of the first subsystem in one ship class that another class lacks, or nullptr if there is none
+ */
+static const char *find_missing_subsys(const ship_info *owner, const ship_info *other)
+{
+	for (int i = 0; i < owner->n_subsystems; ++i)
+	{
+		if (ship_class_find_subsys(other, owner->subsystems[i].subobj_name) < 0)
+			return owner->subsystems[i].subobj_name;
+	}
+
+	return nullptr;
+}
+
+/**
  * Ship classes that share a model share the model's subsystem data, which is indexed by subsystem position,
  * so every class using a model should list the same subsystems in the same order
  */
@@ -5875,16 +5876,26 @@ static void ship_check_shared_model_subsystems()
 			continue;
 
 		auto first = result.first->second;
-		if (si.n_subsystems != first->n_subsystems)
+
+		auto owner = &si;
+		auto other = first;
+		auto missing = find_missing_subsys(owner, other);
+		if (missing == nullptr)
 		{
-			Warning(LOCATION, "Ship classes '%s' and '%s' share the model '%s', but '%s' has %d subsystems and '%s' has %d.\n\n"
+			std::swap(owner, other);
+			missing = find_missing_subsys(owner, other);
+		}
+
+		if (missing != nullptr)
+		{
+			Warning(LOCATION, "Ship classes '%s' and '%s' share the model '%s', but '%s' has the subsystem '%s' and '%s' does not.\n\n"
 				"Ship classes that share a model should list the same subsystems in the same order.  Otherwise, engine effects "
 				"may use the wrong subsystem, and a ship may fail to load if its class has subsystems the other class lacks.",
-				first->name, si.name, si.pof_file, first->name, static_cast<int>(first->n_subsystems), si.name, static_cast<int>(si.n_subsystems));
+				first->name, si.name, si.pof_file, owner->name, missing, other->name);
 			continue;
 		}
 
-		for (int i = 0; i < si.n_subsystems; ++i)
+		for (int i = 0; i < first->n_subsystems && i < si.n_subsystems; ++i)
 		{
 			if (subsystem_stricmp(first->subsystems[i].subobj_name, si.subsystems[i].subobj_name) != 0)
 			{
@@ -7349,8 +7360,6 @@ static void ship_copy_subsystem_fixup(ship_info *sip)
 	// if we need to get information for all our subsystems, we need to find another ship with the same model
 	// number as our own and that has the model information
 	for ( auto it = Ship_info.begin(); it != Ship_info.end(); ++it ) {
-		model_subsystem *source_msp, *dest_msp;
-
 		// a class with no subsystems can neither provide nor receive any subsystem data
 		if ( (it->model_num != model_num) || (&(*it) == sip) || (it->n_subsystems == 0) ){
 			continue;
@@ -7358,12 +7367,10 @@ static void ship_copy_subsystem_fixup(ship_info *sip)
 
 		// check the first subsystem to see which of the two classes, if either, has been linked to the model.  A partly
 		// linked class is usable as a source because model_copy_subsystems skips its unlinked subsystems.
-		source_msp = &(it->subsystems[0]);
-		dest_msp = &(sip->subsystems[0]);
-		if (source_msp->model_num != -1) {
-			model_copy_subsystems( sip->n_subsystems, dest_msp, it->n_subsystems, source_msp );
-		} else if (dest_msp->model_num != -1) {
-			model_copy_subsystems( it->n_subsystems, source_msp, sip->n_subsystems, dest_msp );
+		if (it->subsystems[0].model_num != -1) {
+			model_copy_subsystems( sip, &(*it) );
+		} else if (sip->subsystems[0].model_num != -1) {
+			model_copy_subsystems( &(*it), sip );
 		} else {
 			// if none were found try finding a another ship to copy the data from
 			continue;

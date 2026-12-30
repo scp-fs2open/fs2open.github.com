@@ -1122,7 +1122,7 @@ void model_instance_snapshot_prev_all();
 void model_set_submodel_can_move(polymodel* pm, int submodel_num);
 
 // routine to copy subsystems, matched by name, between ship classes that share a model -- see ship.cpp
-void model_copy_subsystems(int n_dest, model_subsystem *d_sp, int n_source, const model_subsystem *s_sp);
+void model_copy_subsystems(ship_info *dest_sip, const ship_info *source_sip);
 
 // Flags you can pass to model_render
 #define MR_NORMAL					(0)			// Draw a normal object

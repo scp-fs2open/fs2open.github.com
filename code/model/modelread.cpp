@@ -625,59 +625,55 @@ const Model::Subsystem_Flags carry_flags[] = { Model::Subsystem_Flags::Crewpoint
 // is called when two ships use the same model data, but since the model only gets read in one time,
 // the subsystem data is only present in one location.  The ship code will call this routine to fix
 // this situation by copying stuff from the source subsystem set to the dest subsystem set.
-void model_copy_subsystems( int n_dest, model_subsystem *d_sp, int n_source, const model_subsystem *s_sp )
+void model_copy_subsystems( ship_info *dest_sip, const ship_info *source_sip )
 {
-	int i, j;
-	const model_subsystem *source;
-	model_subsystem *dest;
-
 	// a destination subsystem with no match in the source stays unlinked, which is reported when a ship of that class is created
-	for (i = 0; i < n_dest; i++ ) {
-		dest = &d_sp[i];
-		for ( j = 0; j < n_source; j++ ) {
-			source = &s_sp[j];
-			if ( !subsystem_stricmp( source->subobj_name, dest->subobj_name) ) {
-				// an unlinked source has nothing to copy, and copying it would unlink a destination that is already linked
-				if ( source->model_num == -1 )
-					break;
+	for (int i = 0; i < dest_sip->n_subsystems; i++ ) {
+		auto dest = &dest_sip->subsystems[i];
 
-				for (auto const &flag : carry_flags) {
-					if (source->flags[flag])
-						dest->flags.set(flag);
-				}
+		int source_index = ship_class_find_subsys(source_sip, dest->subobj_name);
+		if ( source_index < 0 )
+			continue;
+		auto source = &source_sip->subsystems[source_index];
 
-				dest->subobj_num = source->subobj_num;
-				dest->model_num = source->model_num;
-				dest->pnt = source->pnt;
-				dest->radius = source->radius;
-				dest->type = source->type;
-				dest->turret_gun_sobj = source->turret_gun_sobj;
-				dest->path_num = source->path_num;
-				dest->weapon_rotation_pbank = source->weapon_rotation_pbank;
-				dest->stepped_rotation = source->stepped_rotation;
-				dest->stepped_translation = source->stepped_translation;
+		// an unlinked source has nothing to copy, and copying it would unlink a destination that is already linked
+		if ( source->model_num == -1 )
+			continue;
 
-                strcpy_s(dest->name, source->name);
+		for (auto const &flag : carry_flags) {
+			if (source->flags[flag])
+				dest->flags.set(flag);
+		}
 
-				if ( dest->type == SUBSYSTEM_TURRET ) {
-					int nfp;
+		dest->subobj_num = source->subobj_num;
+		dest->model_num = source->model_num;
+		dest->pnt = source->pnt;
+		dest->radius = source->radius;
+		dest->type = source->type;
+		dest->turret_gun_sobj = source->turret_gun_sobj;
+		dest->path_num = source->path_num;
+		dest->weapon_rotation_pbank = source->weapon_rotation_pbank;
+		dest->stepped_rotation = source->stepped_rotation;
+		dest->stepped_translation = source->stepped_translation;
 
-					dest->pof_turret_fov = source->pof_turret_fov;
-					dest->pof_turret_base_fov = source->pof_turret_base_fov;
-					dest->pof_turret_max_fov = source->pof_turret_max_fov;
-					model_apply_pof_turret_fovs(dest);
+		strcpy_s(dest->name, source->name);
 
-					dest->turret_num_firing_points = source->turret_num_firing_points;
-					dest->turret_norm = source->turret_norm;
+		if ( dest->type == SUBSYSTEM_TURRET ) {
+			int nfp;
 
-					for (nfp = 0; nfp < dest->turret_num_firing_points; nfp++ )
-						dest->turret_firing_point[nfp] = source->turret_firing_point[nfp];
+			dest->pof_turret_fov = source->pof_turret_fov;
+			dest->pof_turret_base_fov = source->pof_turret_base_fov;
+			dest->pof_turret_max_fov = source->pof_turret_max_fov;
+			model_apply_pof_turret_fovs(dest);
 
-					if ( dest->flags[Model::Subsystem_Flags::Crewpoint] )
-						strcpy_s(dest->crewspot, source->crewspot);
-				}
-				break;
-			}
+			dest->turret_num_firing_points = source->turret_num_firing_points;
+			dest->turret_norm = source->turret_norm;
+
+			for (nfp = 0; nfp < dest->turret_num_firing_points; nfp++ )
+				dest->turret_firing_point[nfp] = source->turret_firing_point[nfp];
+
+			if ( dest->flags[Model::Subsystem_Flags::Crewpoint] )
+				strcpy_s(dest->crewspot, source->crewspot);
 		}
 	}
 }
