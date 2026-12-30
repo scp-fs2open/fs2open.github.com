@@ -18,7 +18,7 @@ static void maybe_add_head(SCP_vector<SCP_string>& list, const char* name)
 static void sort_heads(SCP_vector<SCP_string>& list)
 {
 	if (list.size() > 1) {
-		std::sort(list.begin() + 1, list.end(), lcase_lessthan);
+		std::sort(list.begin() + 1, list.end(), SCP_string_lcase_less_than());
 	}
 }
 

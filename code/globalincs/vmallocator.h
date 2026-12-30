@@ -127,7 +127,9 @@ bool SCP_truncate_copy(char (&dest)[N], const SCP_string &src)
 }
 
 extern bool lcase_equal(const SCP_string& _Left, const SCP_string& _Right);
+extern bool lcase_equal(const char* _Left, const char* _Right);
 extern bool lcase_lessthan(const SCP_string& _Left, const SCP_string& _Right);
+extern bool lcase_lessthan(const char* _Left, const char* _Right);
 
 template <typename T>
 bool SCP_vector_contains_lcase(const SCP_vector<T>& vector, const T& item)
