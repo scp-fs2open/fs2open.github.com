@@ -323,6 +323,10 @@ void multi_campaign_process_update(ubyte *data, header *hinfo)
 
 		// add the filename		
 		GET_STRING(fname);
+		// someone who joined after the campaign started was never sent its list of missions
+		if (!Campaign.missions.in_bounds(cur_mission)) {
+			Campaign.missions.resize(cur_mission + 1);
+		}
 		Campaign.missions[cur_mission].name = util::unique_copy(fname, false);
 	
 		// add the # of goals and events

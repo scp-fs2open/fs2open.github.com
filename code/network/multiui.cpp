@@ -8696,6 +8696,9 @@ void multi_debrief_close()
 // handle optional mission loop
 void multi_maybe_set_mission_loop()
 {
+	if (!(Game_mode & GM_CAMPAIGN_MODE) || !Campaign.missions.in_bounds(Campaign.current_mission))
+		return;
+
 	int cur = Campaign.current_mission;
 	if (Campaign.missions[cur].flags & CMISSION_FLAG_HAS_LOOP) {
 		Assert(Campaign.loop_mission != CAMPAIGN_LOOP_MISSION_UNINITIALIZED);
