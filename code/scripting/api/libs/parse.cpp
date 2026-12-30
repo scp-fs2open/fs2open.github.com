@@ -13,12 +13,16 @@ ADE_LIB(l_Parsing, "Parsing", "parse", "Engine parsing library");
 
 ADE_FUNC(readFileText, l_Parsing, "string file, [string directory /* by default searches everywhere */]",
          "Reads the text of the given file into the parsing system. If a directory is given then the file is read from "
-         "that location.",
+         "that location. The file name can't be a full path or contain \"..\".",
          "boolean", "true if the operation was successful, false otherwise")
 {
 	const char* file = nullptr;
 	const char* dir = nullptr;
 	if (!ade_get_args(L, "s|s", &file, &dir)) {
+		return ADE_RETURN_FALSE;
+	}
+
+	if (!script_filename_allowed(file, true)) {
 		return ADE_RETURN_FALSE;
 	}
 

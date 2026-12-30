@@ -15,6 +15,7 @@
 #include "parse/sexp.h"
 #include "pilotfile/pilotfile.h"
 #include "playerman/player.h"
+#include "scripting/api/libs/cfile.h"
 #include "scripting/api/objs/bytearray.h"
 #include "scripting/api/objs/control_info.h"
 #include "scripting/api/objs/enums.h"
@@ -368,6 +369,11 @@ ADE_FUNC(loadPlayer, l_Base, "string callsign", "Loads the player with the speci
 {
 	const char* callsign = nullptr;
 	if (!ade_get_args(L, "s", &callsign)) {
+		return ade_set_error(L, "o", l_Player.Set(player_h()));
+	}
+
+	// saving this player would use the same name again
+	if (!script_filename_allowed(callsign, false)) {
 		return ade_set_error(L, "o", l_Player.Set(player_h()));
 	}
 

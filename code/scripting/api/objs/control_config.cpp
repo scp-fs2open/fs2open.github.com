@@ -3,6 +3,7 @@
 #include "controlconfig/controlsconfig.h"
 #include "io/key.h"
 #include "controlconfig/presets.h"
+#include "scripting/api/libs/cfile.h"
 
 namespace scripting {
 namespace api {
@@ -64,6 +65,11 @@ ADE_FUNC(clonePreset,
 		return ADE_RETURN_FALSE;
 	}
 
+	// the name becomes a file name
+	if (!script_filename_allowed(newName, false)) {
+		return ADE_RETURN_FALSE;
+	}
+
 	return ade_set_args(L, "b", control_config_clone_preset(*current.getPreset(), newName, overwrite));
 }
 
@@ -76,6 +82,11 @@ ADE_FUNC(deletePreset,
 {
 	preset_h current;
 	if (!ade_get_args(L, "o", l_Preset.Get(&current))) {
+		return ADE_RETURN_FALSE;
+	}
+
+	// the name can also come from a table
+	if (!script_filename_allowed(current.getPreset()->name.c_str(), false)) {
 		return ADE_RETURN_FALSE;
 	}
 

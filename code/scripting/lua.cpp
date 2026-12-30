@@ -227,8 +227,47 @@ int script_state::CreateLuaState()
 		lua_setfenv(L, -2); // [io, "open", open(), open_limited()]
 		lua_remove(L, -2); // [io, "open", open_limited()]
 		lua_rawset(L, io_ldx); // [io]
+
+		//These also open any file by name. Scripts have the cf library for files in the game's folders
+		for (const char* name : {"input", "output", "lines"}) {
+			lua_pushstring(L, name);
+			lua_pushnil(L);
+			lua_rawset(L, io_ldx);
+		}
 	}
 	lua_pop(L, 1);	//io table
+
+	//Native libraries would run outside of all of these limits
+	lua_pushstring(L, "package");
+	lua_rawget(L, LUA_GLOBALSINDEX);
+	int package_ldx = lua_gettop(L);
+	if(lua_istable(L, package_ldx))
+	{
+		lua_pushstring(L, "loadlib");
+		lua_pushnil(L);
+		lua_rawset(L, package_ldx);
+
+		//require() searches for a module with these. Only keep the first one, for modules that are already there.
+		//The others look for Lua files and native libraries on the disk. cfile_require.lua adds one for the game's folders
+		lua_pushstring(L, "loaders");
+		lua_rawget(L, package_ldx);
+		if(lua_istable(L, -1))
+		{
+			for (int i = static_cast<int>(lua_objlen(L, -1)); i > 1; i--) {
+				lua_pushnil(L);
+				lua_rawseti(L, -2, i);
+			}
+		}
+		lua_pop(L, 1);	//loaders table
+	}
+	lua_pop(L, 1);	//package table
+
+	//The first two run a Lua file from any folder. Scripts have require() for the game's folders
+	//Some versions of Lua also have loadlib() as a global
+	for (const char* name : {"loadfile", "dofile", "loadlib"}) {
+		lua_pushnil(L);
+		lua_setglobal(L, name);
+	}
 
 	//*****INITIALIZE ADE
 	uint i;

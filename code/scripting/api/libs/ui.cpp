@@ -48,6 +48,7 @@
 #include "weapon/weapon.h"
 #include "scpui/SoundPlugin.h"
 #include "scpui/rocket_ui.h"
+#include "scripting/api/libs/cfile.h"
 #include "scripting/api/objs/briefing.h"
 #include "scripting/api/objs/cmd_brief.h"
 #include "scripting/api/objs/color.h"
@@ -362,6 +363,10 @@ ADE_FUNC(checkPilotLanguage, l_UserInterface_PilotSelect, "string callsign",
 		return ADE_RETURN_FALSE;
 	}
 
+	if (!script_filename_allowed(callsign, false)) {
+		return ADE_RETURN_FALSE;
+	}
+
 	return ade_set_args(L, "b", valid_pilot(callsign, true));
 }
 
@@ -371,6 +376,10 @@ ADE_FUNC(selectPilot, l_UserInterface_PilotSelect, "string callsign, boolean is_
 	const char* callsign = nullptr;
 	bool is_multi = false;
 	if (!ade_get_args(L, "sb", &callsign, &is_multi)) {
+		return ADE_RETURN_NIL;
+	}
+
+	if (!script_filename_allowed(callsign, false)) {
 		return ADE_RETURN_NIL;
 	}
 
@@ -388,6 +397,10 @@ ADE_FUNC(deletePilot, l_UserInterface_PilotSelect, "string callsign",
 		return ADE_RETURN_NIL;
 	}
 
+	if (!script_filename_allowed(callsign, false)) {
+		return ADE_RETURN_FALSE;
+	}
+
 	return ade_set_args(L, "b", delete_pilot_file(callsign));
 }
 
@@ -401,6 +414,11 @@ ADE_FUNC(
 	const char* copy_from = nullptr;
 	if (!ade_get_args(L, "sb|s", &callsign, &is_multi, &copy_from)) {
 		return ADE_RETURN_NIL;
+	}
+
+	// player_create_new_pilot() checks the new name, but not this one
+	if (copy_from != nullptr && !script_filename_allowed(copy_from, false)) {
+		return ADE_RETURN_FALSE;
 	}
 
 	return ade_set_args(L, "b", player_create_new_pilot(callsign, is_multi, copy_from));
@@ -2521,6 +2539,11 @@ ADE_FUNC(createPreset,
 		return ADE_RETURN_FALSE;
 	}
 
+	// the name becomes a file name
+	if (!script_filename_allowed(preset, false)) {
+		return ADE_RETURN_FALSE;
+	}
+
 	SCP_string name = preset;
 
 	return ade_set_args(L, "b", std::move(control_config_create_new_preset(name, overwrite)));
@@ -2797,6 +2820,10 @@ ADE_FUNC(saveToPreset,
 {
 	const char* filename = nullptr;
 	if (!ade_get_args(L, "s", &filename)) {
+		return ADE_RETURN_NIL;
+	}
+
+	if (!script_filename_allowed(filename, false)) {
 		return ADE_RETURN_NIL;
 	}
 
