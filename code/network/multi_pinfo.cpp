@@ -348,7 +348,7 @@ void multi_pinfo_popup_init(net_player *np)
 	Multi_pinfo_stats_labels[1] = vm_strdup(XSTR("Missions Flown", 1008));
 	Multi_pinfo_stats_labels[2] = vm_strdup(XSTR("Flight Time", 1009));
 	Multi_pinfo_stats_labels[3] = vm_strdup(XSTR("Last Flown",1010));
-	Multi_pinfo_stats_labels[4] = vm_strdup(XSTR("Total Kills", 115));
+	Multi_pinfo_stats_labels[4] = vm_strdup(XSTR("Total kills", 115));
 	Multi_pinfo_stats_labels[5] = vm_strdup(XSTR("Primary Shots Fired", 1012));
 	Multi_pinfo_stats_labels[6] = vm_strdup(XSTR("Primary Hit %", 1013));
 	Multi_pinfo_stats_labels[7] = vm_strdup(XSTR("Secondary Shots Fired",	1014));
