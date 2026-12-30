@@ -36,7 +36,8 @@ RenderWindow::RenderWindow(RenderWidget* renderWidget) : QWindow((QWindow*) null
 	// QWidget::createWindowContainer() cannot be un-realized and rebuilt without losing the
 	// container's embedding, so this is the only place it can be decided. The QVulkanInstance is
 	// attached later (it does not exist yet -- this window is created before the renderer builds it)
-	// but still before create(), which is what actually matters.
+	// but still before create(). On Wayland it can come after create(), but before the VkSurfaceKHR
+	// (see QtGraphicsOperations::createViewport()).
 	setSurfaceType(fredUsingVulkanSurfaces() ? QWindow::VulkanSurface : QWindow::OpenGLSurface);
 }
 
@@ -495,12 +496,23 @@ void RenderWidget::mouseReleaseEvent(QMouseEvent* event) {
 						Assert(Ships[ship].wingnum == -1);
 						char new_name[NAME_LENGTH];
 						wing_bash_ship_name(new_name, Wings[_viewport->Duped_wing].name, Wings[_viewport->Duped_wing].wave_count + 1);
+						const int other_ship = ship_name_lookup(new_name, 1);
+						if (other_ship >= 0 && other_ship != ship) {
+							QMessageBox::information(this,
+								"Warning",
+								tr("Another ship is already named %1").arg(new_name));
+							break;
+						}
 						fred->rename_ship(ship, new_name);
 						// bash it again for the display name
 						wing_bash_ship_name(&Ships[ship], &Wings[_viewport->Duped_wing], Wings[_viewport->Duped_wing].wave_count + 1, true);
 
 						Wings[_viewport->Duped_wing].ship_index[Wings[_viewport->Duped_wing].wave_count] = ship;
 						Ships[ship].wingnum = _viewport->Duped_wing;
+						if (Ships[ship].arrival_cue >= 0) {
+							free_sexp2(Ships[ship].arrival_cue);
+						}
+						Ships[ship].arrival_cue = Locked_sexp_false;
 
 						fred->wing_objects[_viewport->Duped_wing][Wings[_viewport->Duped_wing].wave_count] =
 							OBJ_INDEX(objp);

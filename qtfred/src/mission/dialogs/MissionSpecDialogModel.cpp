@@ -162,7 +162,7 @@ bool MissionSpecDialogModel::apply() {
 	lcl_fred_replace_stuff(_m_squad_name);
 
 	// puts "$End Notes:" on a different line to ensure it's not interpreted as part of a comment
-	Editor::pad_with_newline(_m_mission_notes, NOTES_LENGTH - 1);
+	Editor::pad_with_newline(_m_mission_notes);
 
 	The_mission.name = _m_mission_title;
 	The_mission.author = _m_designer_name;
@@ -170,10 +170,8 @@ bool MissionSpecDialogModel::apply() {
 	SCP_truncate(_m_loading_1024, MAX_FILENAME_LEN - 1);
 	strcpy_s(The_mission.loading_screen[GR_640], _m_loading_640.c_str());
 	strcpy_s(The_mission.loading_screen[GR_1024], _m_loading_1024.c_str());
-	SCP_truncate(_m_mission_notes, NOTES_LENGTH - 1);
-	SCP_truncate(_m_mission_desc, MISSION_DESC_LENGTH - 1);
-	strcpy_s(The_mission.notes, _m_mission_notes.c_str());
-	strcpy_s(The_mission.mission_desc, _m_mission_desc.c_str());
+	The_mission.notes = _m_mission_notes;
+	The_mission.mission_desc = _m_mission_desc;
 
 	// copy squad stuff
 	if (_m_squad_name == NO_SQUAD) {
@@ -187,13 +185,13 @@ bool MissionSpecDialogModel::apply() {
 	The_mission.ai_profile_index = _m_ai_profile;
 
 	Current_soundtrack_num = _m_event_music - 1;
-	strcpy_s(The_mission.substitute_event_music_name, _m_substitute_event_music.c_str());
+	SCP_truncate_copy(The_mission.substitute_event_music_name, _m_substitute_event_music);
 
 	The_mission.command_persona = _m_command_persona;
-	if (_m_command_sender.at(0) == '#')
-		strcpy_s(The_mission.command_sender, _m_command_sender.substr(1).c_str());
-	else
-		strcpy_s(The_mission.command_sender, _m_command_sender.c_str());
+	if (!_m_command_sender.empty() && _m_command_sender[0] == '#')
+		_m_command_sender.erase(0, 1);
+	SCP_trim(_m_command_sender);
+	SCP_truncate_copy(The_mission.command_sender, _m_command_sender.empty() ? SCP_string(DEFAULT_COMMAND) : _m_command_sender);
 
 	// update the Num_teams variable accoriding to mission types
 	Num_teams = 1;
@@ -208,17 +206,17 @@ bool MissionSpecDialogModel::apply() {
 
 	// copy starting wings
 	for (int i = 0; i < MAX_STARTING_WINGS; i++) {
-		strcpy_s(Starting_wing_names[i], _m_custom_starting_wings[i].c_str());
+		SCP_truncate_copy(Starting_wing_names[i], _m_custom_starting_wings[i]);
 	}
 
 	// copy squadron wings
 	for (int i = 0; i < MAX_SQUADRON_WINGS; i++) {
-		strcpy_s(Squadron_wing_names[i], _m_custom_squadron_wings[i].c_str());
+		SCP_truncate_copy(Squadron_wing_names[i], _m_custom_squadron_wings[i]);
 	}
 
 	// copy tvt wings
 	for (int i = 0; i < MAX_TVT_WINGS; i++) {
-		strcpy_s(TVT_wing_names[i], _m_custom_tvt_wings[i].c_str());
+		SCP_truncate_copy(TVT_wing_names[i], _m_custom_tvt_wings[i]);
 	}
 
 	update_custom_wing_indexes();
@@ -521,7 +519,7 @@ int MissionSpecDialogModel::getAIProfileIndex() const {
 }
 
 void MissionSpecDialogModel::setMissionDescText(const SCP_string& m_mission_desc) {
-	modify(_m_mission_desc, SCP_truncate_copy(m_mission_desc, MISSION_DESC_LENGTH - 1));
+	modify(_m_mission_desc, m_mission_desc);
 }
 
 SCP_string MissionSpecDialogModel::getMissionDescText() {
@@ -529,7 +527,7 @@ SCP_string MissionSpecDialogModel::getMissionDescText() {
 }
 
 void MissionSpecDialogModel::setDesignerNoteText(const SCP_string& m_mission_notes) {
-	modify(_m_mission_notes, SCP_truncate_copy(m_mission_notes, NOTES_LENGTH - 1));
+	modify(_m_mission_notes, m_mission_notes);
 }
 
 SCP_string MissionSpecDialogModel::getDesignerNoteText() {

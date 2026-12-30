@@ -13,6 +13,7 @@
 #ifndef MULTI_MSGS_H
 #define MULTI_MSGS_H
 
+#include "globalincs/globals.h"
 #include "globalincs/pstypes.h"
 #include "utils/unicode.h"
 
@@ -41,6 +42,7 @@ struct tracking_info;
 #define BUILD_HEADER(t) do { data[0]=t; packet_size = HEADER_LENGTH; } while(false)
 #define ADD_DATA(d) do { Assert((static_cast<size_t>(packet_size) + sizeof(d)) < MAX_PACKET_SIZE); memcpy(data+packet_size, &d, sizeof(d) ); packet_size += sizeof(d); } while (false)
 #define ADD_DATA_BLOCK(d, len) do { static_assert(std::is_integral<decltype(len)>::value, "ADD_DATA_BLOCK() len is invalid type!"); Assert(len > 0); Assert((packet_size + len) < MAX_PACKET_SIZE); memcpy(data+packet_size, d, static_cast<size_t>(len)); packet_size += len; } while (false)
+#define ADD_BOOL(d) do { Assert((packet_size + 1) < MAX_PACKET_SIZE); data[packet_size] = (d) ? 1 : 0; packet_size += 1; } while (false)
 #define ADD_SHORT(d) do { static_assert(sizeof(d) == sizeof(std::int16_t), "Size of short is not right!"); Assert((static_cast<size_t>(packet_size) + sizeof(d)) < MAX_PACKET_SIZE); short swap = INTEL_SHORT(d); memcpy(data+packet_size, &swap, sizeof(d) ); packet_size += sizeof(d); } while (false)
 #define ADD_USHORT(d) do { static_assert(sizeof(d) == sizeof(std::uint16_t), "Size of unsigned short is not right!"); Assert((static_cast<size_t>(packet_size) + sizeof(d)) < MAX_PACKET_SIZE); ushort swap = INTEL_SHORT(d); memcpy(data+packet_size, &swap, sizeof(d) ); packet_size += sizeof(d); } while (false)
 #define ADD_INT(d) do { static_assert(sizeof(d) == sizeof(std::int32_t), "Size of int is not right!"); Assert((static_cast<size_t>(packet_size) + sizeof(d)) < MAX_PACKET_SIZE); int swap = INTEL_INT(d); memcpy(data+packet_size, &swap, sizeof(d) ); packet_size += sizeof(d); } while (false)
@@ -56,6 +58,7 @@ struct tracking_info;
 
 #define GET_DATA(d) do { memcpy(&d, data+offset, sizeof(d) ); offset += sizeof(d); } while(false)
 #define GET_DATA_BLOCK(d, len) do { static_assert(std::is_array<decltype(d)>::value, "GET_DATA_BLOCK() must point to an array!"); static_assert(std::is_integral<decltype(len)>::value, "GET_DATA_BLOCK() len is invalid type!"); Assert(len > 0); const auto d_len = std::min(static_cast<size_t>(len), sizeof(d)); memcpy(d, data+offset, d_len); offset += len; } while (false)
+#define GET_BOOL(d) do { d = (data[offset] != 0); offset += 1; } while(false)
 #define GET_SHORT(d) do { std::int16_t swap; memcpy(&swap, data+offset, sizeof(d) ); d = INTEL_SHORT(swap); offset += sizeof(d); } while(false)
 #define GET_USHORT(d) do { std::uint16_t swap; memcpy(&swap, data+offset, sizeof(d) ); d = INTEL_SHORT(swap); offset += sizeof(d); } while(false)
 #define GET_INT(d) do { std::int32_t swap; memcpy(&swap, data+offset, sizeof(d) ); d = INTEL_INT(swap); offset += sizeof(d); } while(false)
@@ -309,8 +312,20 @@ void send_missile_kill_packet(object* objp);
 
 void process_weapon_kill_packet(ubyte* data, header* hinfo);
 
+// a wing's ships (net signatures, in the server's order) and its leader (0 = none)
+struct wing_membership {
+	ushort sigs[MAX_SHIPS_PER_WING];
+	int count = 0;
+	ushort leader = 0;
+};
+// a ship that is dying or about to be deleted; member lists, the join list and post-sync data leave it out
+bool ship_is_leaving(const ship* shipp);
+void add_wing_membership(ubyte* data, int& packet_size, const wing* wingp);
+bool get_wing_membership(ubyte* data, int& offset, int bytes_available, wing_membership& members);
+void set_wing_membership(wing* wingp, const wing_membership& members);
+
 // send a packet indicating a wing of ships should be created
-void send_wing_create_packet( wing *wingp, int num_to_create, int pre_create_count );
+void send_wing_create_packet( wing *wingp, int num_created, int num_requested, int skipped_positions, int pre_create_count, int pre_create_skipped );
 
 // send a packet indicating a ship should be created
 void send_ship_create_packet(object *objp, bool is_support = false );
@@ -455,6 +470,9 @@ void send_player_settings_packet(net_player *p = NULL);
 
 void send_deny_packet(net_addr *addr, int code);
 
+// leaves the game on bad mission-start data (an in-game join list or post-sync data)
+void multi_bad_mission_data_abort(header* hinfo);
+
 void send_post_sync_data_packet(net_player *p = NULL, int std_request = 1);
 
 void send_wss_slots_data_packet(int team_num, int final, net_player *p = NULL, int std_request = 1);
@@ -541,8 +559,8 @@ void process_event_update_packet(ubyte *data, header *hinfo);
 
 /**
  * @brief Sends one player every event that is no longer in its starting state.
- * @note Call it when the server starts including an in-game joiner in its broadcasts, so no change is missed. This
- * relies on broadcasts skipping a player until NETINFO_FLAG_INGAME_JOIN is cleared.
+ * @note Call it once an in-game joiner receives broadcasts, so no change is missed. It sends whole states, so a change
+ * the player also got as a broadcast is only sent twice.
  */
 void send_event_state(net_player* pl);
 

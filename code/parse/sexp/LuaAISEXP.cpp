@@ -142,7 +142,7 @@ void LuaAISEXP::parseTable() {
 		if (optional_string("+General Order:")) {
 			stuff_boolean(&order.generalOrder);
 
-			order.category = XSTR("General", 1807);
+			order.category = XSTR("General", 1960);
 			if (optional_string("+Category:")) {
 				stuff_string(order.category, F_NAME);
 
