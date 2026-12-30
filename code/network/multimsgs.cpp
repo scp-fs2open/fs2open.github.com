@@ -2704,6 +2704,7 @@ void process_ship_kill_packet( ubyte *data, header *hinfo )
 }
 
 constexpr int WK_FLAGS_WEAPON_WEAPON = (1<<0);
+constexpr int WK_FLAGS_BEAM = (1<<1);
 
 // simply removes a missile from existence on the client.
 void send_missile_kill_packet(object* objp)
@@ -2725,6 +2726,8 @@ void send_missile_kill_packet(object* objp)
 	if (objp->instance > -1) {
 		if (Weapons[objp->instance].weapon_flags[Weapon::Weapon_Flags::Destroyed_by_weapon])
 			flags |= WK_FLAGS_WEAPON_WEAPON;
+		if (Weapons[objp->instance].weapon_flags[Weapon::Weapon_Flags::Destroyed_by_beam])
+			flags |= WK_FLAGS_BEAM;
 	}
 
 	ADD_DATA(flags);
@@ -2756,6 +2759,9 @@ void process_weapon_kill_packet(ubyte *data, header *hinfo )
 	// set any optional packets.
 	if (flags & WK_FLAGS_WEAPON_WEAPON) {
 		Weapons[missile->instance].weapon_flags.set(Weapon::Weapon_Flags::Destroyed_by_weapon);
+	}
+	if (flags & WK_FLAGS_BEAM) {
+		Weapons[missile->instance].weapon_flags.set(Weapon::Weapon_Flags::Destroyed_by_beam);
 	}
 	
 	// kill the missile! 
