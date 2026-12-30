@@ -55,9 +55,10 @@ void string_copy(SCP_string& dest, const CString& src, bool modify = false);
 void convert_multiline_string(CString& dest, const SCP_string& src);
 void convert_multiline_string(CString& dest, const char* src);
 void deconvert_multiline_string(char* dest, const CString& str, size_t max_len);
+void deconvert_multiline_string(std::unique_ptr<char[]> &dest, const CString &str);
 void deconvert_multiline_string(SCP_string& dest, const CString& str);
 void strip_quotation_marks(CString& str);
-void pad_with_newline(CString& str, int max_size);
+void pad_with_newline(CString& str, size_t max_size = std::numeric_limits<size_t>::max());
 void lcl_fred_replace_stuff(CString& text);
 CString get_display_name_for_text_box(const char *orig_name);
 
@@ -114,7 +115,6 @@ int sexp_reference_handler(int node, sexp_src source, int source_index, char* ms
 char* object_name(int obj);
 const char* get_order_name(ai_goal_mode order);
 int invalidate_references(const char* name, sexp_ref_type type);
-int query_whole_wing_marked(int wing);
 
 CJumpNode* jumpnode_get_by_name(const CString& name);
 

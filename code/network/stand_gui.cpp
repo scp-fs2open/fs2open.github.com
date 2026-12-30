@@ -1904,7 +1904,7 @@ void std_mutate_sheet()
 		} 
 
 		// if its the help button
-		if(!stricmp(lookup,XSTR("help",928))){
+		if(!stricmp(lookup,XSTR("Help",928))){
 			help_button = child;
 		} 
 

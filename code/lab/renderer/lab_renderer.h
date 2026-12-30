@@ -104,6 +104,7 @@ public:
 
 		Motion_debris_override = true;
 		Lightshafts_override = false;
+		Lightshafts_forced = false;
 		Num_stars = 0;
 
 		gr_set_clear_color(0, 0, 0);
@@ -250,6 +251,13 @@ public:
 	void setShowOrientationWidget(bool value) { showOrientationWidget = value; }
 	bool getShowOrientationWidget() const { return showOrientationWidget; }
 
+	// Hides all lab windows and the text and widget overlays. The state of each window does not change.
+	void setUiHidden(bool value) { uiHidden = value; }
+	bool getUiHidden() const { return uiHidden; }
+
+	// True if the widget is on the screen and can receive mouse input
+	bool isOrientationWidgetVisible() const { return showOrientationWidget && !uiHidden; }
+
 	static float setAmbientFactor(float factor) { 
 		ltp::lab_set_ambient(factor);
 		return factor; 
@@ -305,6 +313,7 @@ private:
 
 	std::unique_ptr<LabCamera> labCamera;
 	bool showOrientationWidget = true;
+	bool uiHidden = false;
 
 	float cameraDistance;
 

@@ -196,6 +196,7 @@
 #include "starfield/supernova.h"
 #include "stats/medals.h"
 #include "stats/stats.h"
+#include "texcache/tex_cache.h"
 #include "tracing/Monitor.h"
 #include "tracing/tracing.h"
 #include "utils/Random.h"
@@ -206,7 +207,6 @@
 #include "weapon/muzzleflash.h"
 #include "weapon/shockwave.h"
 #include "weapon/weapon.h"
-
 
 #include <SDL3/SDL_main.h>
 
@@ -1241,7 +1241,7 @@ void game_level_init()
 	Last_view_target = nullptr;
 
 	// campaign wasn't ended
-	Campaign_ending_via_supernova = 0;
+	Campaign_ending_via_supernova = false;
 
 	load_gl_init = (time(nullptr) - load_gl_init);
 	mprintf(("Game_level_init took %ld seconds\n", load_gl_init));
@@ -2066,6 +2066,9 @@ void game_init()
 	lcl_init( detect_lang() );	
 	lcl_xstr_init();
 
+	if (Cmdline_no_transcode_cache) {
+		tex_cache_disable_option();
+	}
 
 	if (Is_standalone) {
 		// force off some cmdlines if they are on
@@ -4847,6 +4850,7 @@ void game_flush()
 {
 	key_flush();
 	mouse_flush();
+	joy_flush();
 	snazzy_flush();
 
 	Joymouse_button_status = 0;
@@ -7743,7 +7747,7 @@ void Do_model_timings_test()
 /// Call this function when you want to inform the player that a feature is disabled in this build
 void game_feature_disabled_popup()
 {
-	popup(PF_USE_AFFIRMATIVE_ICON|PF_BODY_BIG, 1, POPUP_OK, XSTR( "Sorry, the requested feature is currently disabled in this build", 1621));
+	popup(PF_USE_AFFIRMATIVE_ICON|PF_BODY_BIG, 1, POPUP_OK, XSTR( "Sorry, the requested feature is currently disabled in this build", 1959));
 }
 
 /// format the specified time (fixed point) into a nice string

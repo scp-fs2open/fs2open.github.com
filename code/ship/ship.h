@@ -1048,7 +1048,7 @@ struct ship_registry_entry
 
 	ship_registry_entry(const char* _name);
 
-	inline bool has_p_objp() const { return pobj_num >= 0; }
+	inline bool has_p_objp() const { return p_objp_or_null() != nullptr; }
 	inline bool has_objp() const { return objnum >= 0; }
 	inline bool has_shipp() const { return shipnum >= 0; }
 
@@ -1985,6 +1985,7 @@ extern void object_get_eye(vec3d *eye_pos, matrix *eye_orient, const object *obj
 extern ship_subsys *ship_find_first_subsys(ship *sp, int subsys_type, const vec3d *attacker_pos = nullptr, int wip_index = -1);
 extern ship_subsys *ship_get_indexed_subsys(ship *sp, int index);	// returns index'th subsystem of this ship, or nullptr if there is none
 extern int ship_find_subsys(const ship *sp, const char *ss_name);		// returns numerical index in linked list of subsystems
+extern int ship_class_find_subsys(const ship_info *sip, const char *subsys_name);	// returns index in the ship class's subsystems
 extern int ship_get_subsys_index(const ship_subsys *subsys);
 
 extern bool ship_subsystems_blown(const ship *shipp, int type, bool skip_dying_check = false);

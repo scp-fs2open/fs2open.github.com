@@ -199,7 +199,7 @@ public:
 	float m_particleChance; //Deprecated. Use particle num random ranges instead.
 	float m_distanceCulled; //Kinda deprecated. Only used by the oldest of legacy effects.
 
-	matrix getNewDirection(const matrix& hostOrientation, const std::optional<vec3d>& normal) const;
+	matrix getNewDirection(const matrix& hostOrientation, const std::optional<vec3d>& normal, const effects::EffectAttachment& attachment) const;
 	vec3d adaptPosition(const vec3d& pos, const effects::EffectAttachment& attachment) const;
 
 	template<bool isPersistent>
