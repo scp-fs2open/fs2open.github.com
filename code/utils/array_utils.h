@@ -21,8 +21,7 @@ bool array_insert_slot(T *arr, int &count, int max_size, int index)
 	Assertion(index >= 0 && index <= count, "array_insert_slot: index %d out of range [0, %d]", index, count);
 	if (count >= max_size)
 		return false;
-	for (int i = count; i > index; i--)
-		arr[i] = std::move(arr[i - 1]);
+	std::move_backward(arr + index, arr + count, arr + count + 1);
 	count++;
 	return true;
 }
@@ -33,8 +32,7 @@ template <typename T>
 void array_remove_slot(T *arr, int &count, int index)
 {
 	Assertion(index >= 0 && index < count, "array_remove_slot: index %d out of range [0, %d)", index, count);
-	for (int i = index; i < count - 1; i++)
-		arr[i] = std::move(arr[i + 1]);
+	std::move(arr + index + 1, arr + count, arr + index);
 	count--;
 }
 
@@ -48,15 +46,9 @@ void array_move_element(T *arr, int count, int from, int to)
 		return;
 	T temp = std::move(arr[from]);
 	if (from < to)
-	{
-		for (int i = from; i < to; i++)
-			arr[i] = std::move(arr[i + 1]);
-	}
+		std::move(arr + from + 1, arr + to + 1, arr + from);
 	else
-	{
-		for (int i = from; i > to; i--)
-			arr[i] = std::move(arr[i - 1]);
-	}
+		std::move_backward(arr + to, arr + from, arr + from + 1);
 	arr[to] = std::move(temp);
 }
 
@@ -151,11 +143,10 @@ void array_adjust_index_for_insertion(T &index, T inserted_index)
 template <typename T>
 void vector_insert_slot(SCP_vector<T> &vec, int &count, int index)
 {
-	Assertion(index >= 0 && index <= count, "array_insert_slot: index %d out of range [0, %d]", index, count);
+	Assertion(index >= 0 && index <= count, "vector_insert_slot: index %d out of range [0, %d]", index, count);
 	if (count >= sz2i(vec.size()))
 		vec.resize(count + 1);
-	for (int i = count; i > index; i--)
-		vec[i] = std::move(vec[i - 1]);
+	std::move_backward(vec.data() + index, vec.data() + count, vec.data() + count + 1);
 	count++;
 }
 
@@ -164,9 +155,8 @@ void vector_insert_slot(SCP_vector<T> &vec, int &count, int index)
 template <typename T>
 void vector_remove_slot(SCP_vector<T> &vec, int &count, int index)
 {
-	Assertion(index >= 0 && index < count, "array_remove_slot: index %d out of range [0, %d)", index, count);
-	for (int i = index; i < count - 1; i++)
-		vec[i] = std::move(vec[i + 1]);
+	Assertion(index >= 0 && index < count, "vector_remove_slot: index %d out of range [0, %d)", index, count);
+	std::move(vec.data() + index + 1, vec.data() + count, vec.data() + index);
 	count--;
 }
 
@@ -174,21 +164,15 @@ void vector_remove_slot(SCP_vector<T> &vec, int &count, int index)
 template <typename T>
 void vector_move_element(SCP_vector<T> &vec, int from, int to)
 {
-	Assertion(vec.in_bounds(from), "array_move_element: from %d out of range [0, " SIZE_T_ARG ")", from, vec.size());
-	Assertion(vec.in_bounds(to), "array_move_element: to %d out of range [0, " SIZE_T_ARG ")", to, vec.size());
+	Assertion(vec.in_bounds(from), "vector_move_element: from %d out of range [0, " SIZE_T_ARG ")", from, vec.size());
+	Assertion(vec.in_bounds(to), "vector_move_element: to %d out of range [0, " SIZE_T_ARG ")", to, vec.size());
 	if (from == to)
 		return;
 	T temp = std::move(vec[from]);
 	if (from < to)
-	{
-		for (int i = from; i < to; i++)
-			vec[i] = std::move(vec[i + 1]);
-	}
+		std::move(vec.data() + from + 1, vec.data() + to + 1, vec.data() + from);
 	else
-	{
-		for (int i = from; i > to; i--)
-			vec[i] = std::move(vec[i - 1]);
-	}
+		std::move_backward(vec.data() + to, vec.data() + from, vec.data() + from + 1);
 	vec[to] = std::move(temp);
 }
 
