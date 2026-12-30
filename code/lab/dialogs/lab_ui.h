@@ -35,6 +35,7 @@ class LabUi {
 	static void build_prop_list();
 	static void build_prop_subtype_list();
 	static void build_background_list();
+	static void build_full_nebula_options(bool orthographic);
 	void show_render_options();
 	void show_object_options() const;
 	static void show_controls_reference();

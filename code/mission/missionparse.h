@@ -627,6 +627,21 @@ ai_profile_t *mission_get_transient_ai_profile();
 // removes flags that are inactive or meaningful only at runtime
 void mission_clear_inactive_flags(flagset<Mission::Mission_Flags> &flags);
 
+/**
+ * @brief Parses the nebula fields of the mission info section, from +NebAwacs: to +Fog Clip Distance:
+ *
+ * Converts the legacy fog values if the mission has no modern ones. Call neb2_pre_level_init() before this function.
+ * @param[in] basic True to parse the storm name but not start the storm
+ */
+void parse_mission_nebula_info(bool basic);
+
+/**
+ * @brief Parses the nebula fields of the background section, from +Neb2: to +Heading:, and loads the FS1 nebula
+ *
+ * This function reads the Fullneb flag of the mission. It sets Neb2_fog_color_override if the mission specifies a fog color.
+ */
+void parse_background_nebula(mission *pm);
+
 bool parse_main(const char *mission_name, int flags = 0);
 p_object *mission_parse_get_arrival_ship(ushort net_signature);
 p_object *mission_parse_get_arrival_ship(const char *name);

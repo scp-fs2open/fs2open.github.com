@@ -495,6 +495,9 @@ void neb2_pre_level_init()
 	Neb2_fog_skybox_clip_distance = Max_draw_distance;
 	Neb2_fog_clip_distance = Max_draw_distance;
 
+	// a mission can specify no fog texture and no fog color, so do not keep the color of the previous mission
+	std::fill(std::begin(Neb2_fog_color), std::end(Neb2_fog_color), static_cast<ubyte>(0));
+
 	strcpy_s(Neb2_texture_name, "");
 	clear_all_bits(Neb2_poof_flags.get(), Poof_info.size());
 
@@ -632,6 +635,9 @@ void neb2_post_level_init(bool fog_color_override)
 
 	for (float& accum : Poof_accum)
 		accum = 0.0f;
+
+	// the full sphere gen below replaces all poofs
+	Neb2_poofs.clear();
 
 	// a bit awkward but this will force a full sphere gen
 	vm_vec_make(&Poof_last_gen_pos, 999999.0f, 999999.0f, 999999.0f);

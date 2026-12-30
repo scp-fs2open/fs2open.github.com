@@ -872,6 +872,59 @@ void parse_custom_bitmap(const char *expected_string_640, const char *expected_s
 	}
 }
 
+void parse_mission_nebula_info(bool basic)
+{
+	if(optional_string("+NebAwacs:")){
+		stuff_float(&Neb2_awacs);
+	}
+	if(optional_string("+Storm:")){
+		stuff_string(Mission_parse_storm_name, F_NAME, NAME_LENGTH);
+
+		if (!basic)
+			nebl_set_storm(Mission_parse_storm_name);
+	}
+
+	bool found_neb2_modern = false;
+
+	if (optional_string("+Fog Near Mult:")) {
+		stuff_float(&Neb2_fog_legacy_near_mult);
+	}
+	if (optional_string("+Fog Far Mult:")) {
+		stuff_float(&Neb2_fog_legacy_far_mult);
+	}
+
+	// Look for the modern values
+	if (optional_string("+Fog 1000m Visibility:")) {
+		stuff_float(&Neb2_fog_1000m_visibility);
+		found_neb2_modern = true;
+	}
+	if (optional_string("+Fog Near Distance:")) {
+		stuff_float(&Neb2_fog_near_distance);
+		found_neb2_modern = true;
+	}
+	if (optional_string("+Fog Skybox Clip Distance:")) {
+		stuff_float(&Neb2_fog_skybox_clip_distance);
+		found_neb2_modern = true;
+	}
+	if (optional_string("+Fog Clip Distance:")) {
+		stuff_float(&Neb2_fog_clip_distance);
+		found_neb2_modern = true;
+	}
+
+	// write legacy values on save if we are compatible with older formats
+	Neb2_fog_save_legacy_values = !found_neb2_modern;
+
+	// Convert legacy values if this mission was made before modern values were introduced
+	if (!found_neb2_modern) {
+		//This stems from the weird unchangeable constants of legacy fog
+		float denom = std::max(75.f * Neb2_fog_legacy_far_mult - Neb2_fog_legacy_near_mult, 1.0f);
+		Neb2_fog_1000m_visibility = powf(10.f, -100.f / denom);
+		Neb2_fog_near_distance = 10.f * Neb2_fog_legacy_near_mult;
+		Neb2_fog_skybox_clip_distance = 0.f; // Apparently, skybox fog was just outright broken...
+		Neb2_fog_clip_distance = Default_max_draw_distance;
+	}
+}
+
 void parse_mission_info(mission *pm, bool basic = false)
 {
 	char game_string[NAME_LENGTH];
@@ -952,56 +1005,7 @@ void parse_mission_info(mission *pm, bool basic = false)
 		mission_clear_inactive_flags(pm->flags);
 	}
 
-	// nebula mission stuff
-	if(optional_string("+NebAwacs:")){
-		stuff_float(&Neb2_awacs);
-	}
-	if(optional_string("+Storm:")){
-		stuff_string(Mission_parse_storm_name, F_NAME, NAME_LENGTH);
-
-		if (!basic)
-			nebl_set_storm(Mission_parse_storm_name);
-	}
-
-	bool found_neb2_modern = false;
-
-	if (optional_string("+Fog Near Mult:")) {
-		stuff_float(&Neb2_fog_legacy_near_mult);
-	}
-	if (optional_string("+Fog Far Mult:")) {
-		stuff_float(&Neb2_fog_legacy_far_mult);
-	}
-
-	// Look for the modern values
-	if (optional_string("+Fog 1000m Visibility:")) {
-		stuff_float(&Neb2_fog_1000m_visibility);
-		found_neb2_modern = true;
-	}
-	if (optional_string("+Fog Near Distance:")) {
-		stuff_float(&Neb2_fog_near_distance);
-		found_neb2_modern = true;
-	}
-	if (optional_string("+Fog Skybox Clip Distance:")) {
-		stuff_float(&Neb2_fog_skybox_clip_distance);
-		found_neb2_modern = true;
-	}
-	if (optional_string("+Fog Clip Distance:")) {
-		stuff_float(&Neb2_fog_clip_distance);
-		found_neb2_modern = true;
-	}
-
-	// write legacy values on save if we are compatible with older formats
-	Neb2_fog_save_legacy_values = !found_neb2_modern;
-
-	// Convert legacy values if this mission was made before modern values were introduced
-	if (!found_neb2_modern) {
-		//This stems from the weird unchangeable constants of legacy fog
-		float denom = std::max(75.f * Neb2_fog_legacy_far_mult - Neb2_fog_legacy_near_mult, 1.0f);
-		Neb2_fog_1000m_visibility = powf(10.f, -100.f / denom);
-		Neb2_fog_near_distance = 10.f * Neb2_fog_legacy_near_mult;
-		Neb2_fog_skybox_clip_distance = 0.f; // Apparently, skybox fog was just outright broken...
-		Neb2_fog_clip_distance = Default_max_draw_distance;
-	}
+	parse_mission_nebula_info(basic);
 
 	// Goober5000 - ship contrail speed threshold
 	if (optional_string("$Contrail Speed Threshold:")){
@@ -6337,28 +6341,10 @@ void parse_one_background(background_t *background)
 	}
 }
 
-void parse_bitmaps(mission *pm)
+void parse_background_nebula(mission *pm)
 {
 	char str[MAX_FILENAME_LEN];
 	int z;
-
-	required_string("#Background bitmaps");
-
-	required_string("$Num stars:");
-	stuff_int(&Num_stars);
-	if (Num_stars >= MAX_STARS)
-		Num_stars = MAX_STARS;
-
-	required_string("$Ambient light level:");
-	stuff_int(&pm->ambient_light_level);
-
-	if (pm->ambient_light_level == 0)
-	{
-		pm->ambient_light_level = DEFAULT_AMBIENT_LIGHT_LEVEL;
-	}
-
-	// This should call light_set_ambient() to
-	// set the ambient light
 
 	// neb2 info
 
@@ -6459,6 +6445,29 @@ void parse_bitmaps(mission *pm)
 
 		nebula_init(Nebula_index, Nebula_pitch, Nebula_bank, Nebula_heading);
 	}	
+}
+
+void parse_bitmaps(mission *pm)
+{
+	required_string("#Background bitmaps");
+
+	required_string("$Num stars:");
+	stuff_int(&Num_stars);
+	if (Num_stars >= MAX_STARS)
+		Num_stars = MAX_STARS;
+
+	required_string("$Ambient light level:");
+	stuff_int(&pm->ambient_light_level);
+
+	if (pm->ambient_light_level == 0)
+	{
+		pm->ambient_light_level = DEFAULT_AMBIENT_LIGHT_LEVEL;
+	}
+
+	// This should call light_set_ambient() to
+	// set the ambient light
+
+	parse_background_nebula(pm);
 
 	// Goober5000
 	while (optional_string("$Bitmap List:") || check_for_string("$Sun:") || check_for_string("$Starbitmap:"))

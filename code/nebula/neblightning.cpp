@@ -693,8 +693,8 @@ void nebl_render_all()
 							}
 						}
 
-						// apply em pulse
-						if(bi->emp_intensity > 0.0f){
+						// apply em pulse, but do not let it disable the turrets that a user tests in the lab
+						if(bi->emp_intensity > 0.0f && !(Game_mode & GM_LAB)){
 							emp_apply(&b->midpoint, 0.0f, vm_vec_dist(&b->start, &b->strike), bi->emp_intensity, bi->emp_time);
 						}
 					}

@@ -114,11 +114,17 @@ public:
 
 	static void close() {
 		Viewer_mode &= ~VM_FREECAMERA;
+
+		// Without this, the fog also shows on the models in the tech room
+		closeNebula();
 	}
 
 	void useBackground(const SCP_string& mission_name);
 
 	SCP_string currentMissionBackground;
+
+	// Turns the full nebula on or off for any background. The fog, poof and storm settings do not change.
+	static void setFullNebula(bool enabled);
 
 
 	static void setAAMode(AntiAliasMode mode) {
@@ -316,6 +322,9 @@ private:
 	bool uiHidden = false;
 
 	float cameraDistance;
+
+	// Removes all nebula types and sets the nebula settings to their defaults
+	static void closeNebula();
 
 	void renderHud(float);
 	void renderModel(float frametime);
