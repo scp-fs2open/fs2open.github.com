@@ -554,7 +554,7 @@ SCP_vector<sexp_oper> Operators = {
 	{ "ship-subsys-no-replace",			OP_SHIP_SUBSYS_NO_REPLACE,				3,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// FUBAR
 	{ "ship-subsys-no-live-debris",		OP_SHIP_SUBSYS_NO_LIVE_DEBRIS,			3,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// FUBAR
 	{ "ship-subsys-vanish",				OP_SHIP_SUBSYS_VANISHED,				3,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// FUBAR
-	{ "ship-subsys-ignore_if_dead",		OP_SHIP_SUBSYS_IGNORE_IF_DEAD,			3,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// FUBAR
+	{ "ship-subsys-ignore-if-dead",		OP_SHIP_SUBSYS_IGNORE_IF_DEAD,			3,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// FUBAR
 	{ "awacs-set-radius",				OP_AWACS_SET_RADIUS,					3,	3,			SEXP_ACTION_OPERATOR,	},
 
 	//Cargo Sub-Category
@@ -2924,15 +2924,8 @@ int check_sexp_syntax(int node, int desired_return_type, int recursive, int *bad
 					}
 				}
 
-				for (i=0; i<sip->n_subsystems; i++)
-				{
-					if (!subsystem_stricmp(sip->subsystems[i].subobj_name, CTEXT(node)))
-					{
-						break;
-					}
-				}
-
-				if (i == sip->n_subsystems)
+				i = ship_class_find_subsys(sip, CTEXT(node));
+				if (i < 0)
 				{
 					return SEXP_CHECK_INVALID_SUBSYS;
 				}
@@ -4977,6 +4970,8 @@ int get_sexp()
 					strcpy_s(token, "add-to-collision-group-new");
 				else if (!stricmp(token, "remove-from-collision-group2"))
 					strcpy_s(token, "remove-from-collision-group-new");
+				else if (!stricmp(token, "ship-subsys-ignore_if_dead"))
+					strcpy_s(token, "ship-subsys-ignore-if-dead");
 
 				op = get_operator_index(token);
 				if (op >= 0) {
@@ -22275,8 +22270,6 @@ void sexp_set_alphamult(int n)
 		}
 	}
 }
-
-extern int insert_subsys_status(p_object *pobjp);
 
 // Goober5000
 void parse_copy_damage(const ship_registry_entry *target, const ship_registry_entry *source_entry)
@@ -41297,7 +41290,7 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 
 	// FUBAR
 	{ OP_SHIP_SUBSYS_IGNORE_IF_DEAD, "ship-subsys-ignore-if-dead\r\n"
-		"\tCauses secondary weapons to ignore dead ship subsystem(s)and home on hull instead.\r\n"
+		"\tCauses secondary weapons to ignore dead ship subsystem(s) and home on hull instead.\r\n"
 		"Takes 3 or more arguments...\r\n"
 		"\t1:\tName of a ship (ship must be in-mission)\r\n"
 		"\t2:\tTrue = Ignore dead or False = don't ignore\r\n"
