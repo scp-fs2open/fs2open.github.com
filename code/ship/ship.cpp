@@ -185,7 +185,7 @@ ship_registry_entry::ship_registry_entry(const char* _name)
 p_object* ship_registry_entry::p_objp() const
 {
 	Assertion(has_p_objp(), "ship_registry_entry::p_objp() was called on a ship entry that does not have a parse object");
-	return &Parse_objects[pobj_num];
+	return p_objp_or_null();
 }
 
 object* ship_registry_entry::objp() const
@@ -202,7 +202,14 @@ ship* ship_registry_entry::shipp() const
 
 p_object* ship_registry_entry::p_objp_or_null() const
 {
-	return (pobj_num < 0) ? nullptr : &Parse_objects[pobj_num];
+	if (pobj_num >= 0)
+		return &Parse_objects[pobj_num];
+
+	// a support ship on its way isn't in Parse_objects
+	if (status == ShipStatus::NOT_YET_PRESENT && Arriving_support_ship != nullptr && !stricmp(name, Arriving_support_ship->name))
+		return Arriving_support_ship;
+
+	return nullptr;
 }
 
 object* ship_registry_entry::objp_or_null() const
@@ -219,8 +226,8 @@ ship_info* ship_registry_entry::sip() const
 {
 	if (shipnum >= 0)
 		return &Ship_info[Ships[shipnum].ship_info_index];
-	else if (pobj_num >= 0)
-		return &Ship_info[Parse_objects[pobj_num].ship_class];
+	else if (has_p_objp())
+		return &Ship_info[p_objp()->ship_class];
 	else
 	{
 		Assertion(false, "A ship registry entry must have either a parse object or a ship!");
@@ -232,8 +239,8 @@ int ship_registry_entry::ship_class_index() const
 {
 	if (shipnum >= 0)
 		return Ships[shipnum].ship_info_index;
-	else if (pobj_num >= 0)
-		return Parse_objects[pobj_num].ship_class;
+	else if (has_p_objp())
+		return p_objp()->ship_class;
 	else
 	{
 		Assertion(false, "A ship registry entry must have either a parse object or a ship!");
@@ -7681,8 +7688,11 @@ static int subsys_set(int objnum, int ignore_subsys_info)
 		{
 			float weapon_size = Weapon_info[ship_system->weapons.primary_bank_weapons[k]].cargo_size;
 
-			if (weapon_size > 0.0f) {	// Non-ballistic primaries are supposed to have a cargo_size of 0
-				ship_system->weapons.primary_bank_ammo[k] = (Fred_running ? 100 : (int)std::lround(ship_system->weapons.primary_bank_capacity[k] / weapon_size));
+			if (Fred_running) {
+				ship_system->weapons.primary_bank_ammo[k] = 100;
+			} else if (weapon_size > 0.0f) {	// Non-ballistic primaries are supposed to have a cargo_size of 0
+				ship_system->weapons.primary_bank_ammo[k] =
+					(int)std::lround(ship_system->weapons.primary_bank_capacity[k] / weapon_size);
 			}
 		}
 
@@ -8169,7 +8179,7 @@ static void ship_add_cockpit_display(cockpit_display_info *display, int cockpit_
 	// create a render target for this cockpit texture
 	int glow_texture = (*Player_cockpit_textures)[glow_target];
 	if ( glow_texture == -1) {
-		bm_get_info(diffuse_handle, &w, &h);
+		bm_get_original_size(diffuse_handle, &w, &h);
 		glow_texture = bm_make_render_target(w, h, BMP_FLAG_RENDER_TARGET_DYNAMIC | BMP_FLAG_RENDER_TARGET_DEPTH_ATTACHMENT);
 
 		// if no render target was made, bail
@@ -8217,11 +8227,31 @@ static void ship_set_hud_cockpit_targets()
 
 	auto& hud = Ship_info[Player_ship->ship_info_index].hud_gauges;
 
-	for ( int i = 0; i < (int)hud.size(); i++ ) {
-		for ( int j = 0; j < (int)Player_displays.size(); j++ ) {
-			hud[i]->setCockpitTarget(&Player_displays[j]);
+	for (const auto& gauge : hud) {
+		for (const auto& display : Player_displays) {
+			gauge->setCockpitTarget(&display);
 		}
 	}
+}
+
+// Draw in the source image's original pixel coordinates. Background/foreground
+// rectangles crop the image rather than stretching the whole image into the display.
+static void ship_render_cockpit_display_bitmap(int bitmap, int x, int y, int w = -1, int h = -1)
+{
+	int original_w = 0, original_h = 0;
+	if (bm_get_original_size(bitmap, &original_w, &original_h) < 0 || original_w <= 0 || original_h <= 0) {
+		return;
+	}
+
+	w = w < 0 ? original_w : std::min(w, original_w);
+	h = h < 0 ? original_h : std::min(h, original_h);
+	if (w <= 0 || h <= 0) {
+		return;
+	}
+
+	gr_set_bitmap(bitmap);
+	gr_bitmap_uv(x, y, w, h, 0.0f, 0.0f,
+		static_cast<float>(w) / original_w, static_cast<float>(h) / original_h, GR_RESIZE_NONE);
 }
 
 int ship_start_render_cockpit_display(size_t cockpit_display_num)
@@ -8256,13 +8286,12 @@ int ship_start_render_cockpit_display(size_t cockpit_display_num)
 	gr_clear();
 	
 	if ( display->source >= 0 ) {
-		gr_set_bitmap(display->source);
-		gr_bitmap(0, 0, GR_RESIZE_NONE);
+		ship_render_cockpit_display_bitmap(display->source, 0, 0);
 	}
 
 	if ( display->background >= 0 ) {
-		gr_set_bitmap(display->background);
-		gr_bitmap_ex(display->offset[0], display->offset[1], display->size[0], display->size[1], 0, 0, GR_RESIZE_NONE);
+		ship_render_cockpit_display_bitmap(display->background, display->offset[0], display->offset[1],
+			display->size[0], display->size[1]);
 	}
 
 	gr_set_cull(cull);
@@ -8291,8 +8320,8 @@ void ship_end_render_cockpit_display(size_t cockpit_display_num)
 	int cull = gr_set_cull(0);
 	if ( display->foreground >= 0 ) {
 		gr_reset_clip();
-		gr_set_bitmap(display->foreground);
-		gr_bitmap_ex(display->offset[0], display->offset[1], display->size[0], display->size[1], 0, 0, GR_RESIZE_NONE);
+		ship_render_cockpit_display_bitmap(display->foreground, display->offset[0], display->offset[1],
+			display->size[0], display->size[1]);
 	}
 
 	gr_set_cull(cull);
@@ -10768,19 +10797,18 @@ static void ship_set_default_weapons(ship *shipp, ship_info *sip)
 	{
 		wip = &Weapon_info[swp->primary_bank_weapons[i]];
 
-		if ( wip->wi_flags[Weapon::Info_Flags::Ballistic] )
+		// in FRED every bank is full, because its gun can be changed to a ballistic one
+		if (Fred_running)
 		{
-			if (Fred_running){
-				swp->primary_bank_ammo[i] = 100;
-			}
-			else
-			{
-				float capacity, size;
-				capacity = (float) sip->primary_bank_ammo_capacity[i];
-				size = (float) wip->cargo_size;
-				swp->primary_bank_ammo[i] = (int)std::lround(capacity / size);
-				swp->primary_bank_start_ammo[i] = swp->primary_bank_ammo[i];
-			}
+			swp->primary_bank_ammo[i] = 100;
+		}
+		else if ( wip->wi_flags[Weapon::Info_Flags::Ballistic] )
+		{
+			float capacity, size;
+			capacity = (float) sip->primary_bank_ammo_capacity[i];
+			size = (float) wip->cargo_size;
+			swp->primary_bank_ammo[i] = (int)std::lround(capacity / size);
+			swp->primary_bank_start_ammo[i] = swp->primary_bank_ammo[i];
 		}
 
 		swp->primary_bank_capacity[i] = sip->primary_bank_ammo_capacity[i];

@@ -44,6 +44,7 @@ class VariableDialogModel : public AbstractDialogModel {
 	bool variableListHasSpace() const;
 	void addNewVariable();
 	void copyVariable(int index);
+	bool canDeleteVariable(int index) const; // tells the user why if not
 	void markVariableForDeletion(int index);
 	bool isVariableNameUnique(const SCP_string& name, int variableIndex) const;
 	SCP_string getVariableName(int index) const;

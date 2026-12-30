@@ -22,6 +22,7 @@
 #include "cfile/cfile.h"
 #include "cmdline/cmdline.h"
 #include "debris/debris.h"
+#include "freespace.h"
 #include "gamesnd/eventmusic.h"
 #include "globalincs/alphacolors.h"
 #include "globalincs/linklist.h"
@@ -47,6 +48,7 @@
 #include "mission/missionlog.h"
 #include "mission/missionmessage.h"
 #include "mission/missionparse.h"
+#include "missioneditor/common.h"
 #include "missioneditor/sexp_annotation_model.h"
 #include "missionui/fictionviewer.h"
 #include "missionui/missioncmdbrief.h"
@@ -898,10 +900,13 @@ void parse_mission_info(mission *pm, bool basic = false)
 	stuff_string(pm->modified, F_DATE, DATE_TIME_LENGTH);
 
 	required_string("$Notes:");
-	stuff_string(pm->notes, F_NOTES, NOTES_LENGTH);
+	stuff_string(pm->notes, F_NOTES);
+	drop_white_space_after_stuff(pm->notes);
 
-	if (optional_string("$Mission Desc:"))
-		stuff_string(pm->mission_desc, F_MULTITEXT, MISSION_DESC_LENGTH);		
+	if (optional_string("$Mission Desc:")) {
+		stuff_string(pm->mission_desc, F_MULTITEXT);
+		drop_white_space_after_stuff(pm->mission_desc);
+	}
 
 	if ( optional_string("+Game Type:")) {
 		// HACK HACK HACK -- stuff_string was changed to *not* ignore carriage returns.  Since the
@@ -4332,8 +4337,8 @@ void swap_parse_object(p_object *p_obj, int new_ship_class)
 {
 	ship_info *new_ship_info = &Ship_info[new_ship_class];
 	ship_info *old_ship_info = &Ship_info[p_obj->ship_class];
-	int subsys_ind = p_obj->subsys_index;
-	subsys_status *ship_subsystems = &Subsys_status[subsys_ind];
+	subsys_status *ship_subsystems = parse_get_subsys_status(p_obj, NOX("Pilot"));
+	bool class_changed = (p_obj->ship_class != new_ship_class);
 
 	// Class
 	// First things first. Change the class of the p_object
@@ -4358,6 +4363,7 @@ void swap_parse_object(p_object *p_obj, int new_ship_class)
 	// shield. So first lets see if there is one. 
 	if ((p_obj->ship_max_shield_strength != old_ship_info->max_shield_strength) && 
 		(p_obj->ship_max_shield_strength > 0) &&
+		(old_ship_info->max_shield_strength > 0) &&
 		(new_ship_info->max_shield_strength > 0))
 	{
 		// This ship is using special hitpoints to alter the shield strength
@@ -4370,6 +4376,13 @@ void swap_parse_object(p_object *p_obj, int new_ship_class)
 		p_obj->ship_max_shield_strength = new_ship_info->max_shield_strength;
 	}
 	
+	// without a Pilot entry the ship gets the new class's default weapons when it is created
+	if (ship_subsystems == nullptr) {
+		if (class_changed)
+			prune_subsys_status(p_obj);
+		return;
+	}
+
 	// Primary weapons
 	// First find out what is the correct number for a ship of this class
 	int num_pbanks = new_ship_info->num_primary_banks;
@@ -4414,6 +4427,11 @@ void swap_parse_object(p_object *p_obj, int new_ship_class)
 			ship_subsystems->secondary_banks[j] = -1;
 		}
 	}
+
+	// Subsystems
+	// Any subsystems from the mission file that the new class doesn't have are no longer relevant
+	if (class_changed)
+		prune_subsys_status(p_obj);
 }
 
 // Goober5000 - this needs to search the vector instead of using the registry, because it can be used during parsing before the registry is populated
@@ -6845,6 +6863,51 @@ void apply_default_custom_data(mission* pm)
 	}
 }
 
+// dates (YYYYMMDD) of the commits that changed how shot-down weapons explode, and of the commit that restored
+// the retail rules behind the "consistent dinky shockwaves" flag
+constexpr int ERA_DINKY_AREA_EFFECTS_START = 20051108;	// area-effect weapons without a shockwave were reduced too
+constexpr int ERA_BEAM_KILLS_START = 20161128;			// weapons destroyed by beams began using the dinky shockwave
+constexpr int ERA_MULTIPLIER_START = 20191217;			// PR 2201 changed the default dinky multiplier to 1.0
+constexpr int ERA_DINKY_END = 20261228;					// the day the fix was merged
+
+// missions balanced under earlier rules get a per-mission copy of their AI profile adjusted to match
+static void mission_apply_era_adjustments()
+{
+	// a profile that mentions the flag knows the current rules
+	if (The_mission.ai_profile()->explicit_flags[AI::Profile_Flags::Consistent_dinky_shockwaves])
+		return;
+
+	int modified = mission_parse_date(The_mission.modified);
+	if (modified < 0)
+	{
+		mprintf(("Mission '%s' (%s): unable to parse modification date '%s'; no era adjustments will be applied\n", The_mission.name.c_str(), Game_current_mission_filename, The_mission.modified));
+		return;
+	}
+
+	if (modified >= ERA_DINKY_END)
+		return;
+
+	bool reduce_area_effects = (modified >= ERA_DINKY_AREA_EFFECTS_START);
+	bool beam_kills_shot_down = (modified >= ERA_BEAM_KILLS_START);
+	bool buggy_multiplier = (modified >= ERA_MULTIPLIER_START) && !Dinky_shockwave_default_multiplier_specified;
+
+	if (!reduce_area_effects && !beam_kills_shot_down && !buggy_multiplier)
+		return;
+
+	auto profile = mission_get_transient_ai_profile();
+	if (reduce_area_effects)
+		profile->flags.set(AI::Profile_Flags::Era_reduce_shot_down_area_effects);
+	if (beam_kills_shot_down)
+		profile->flags.set(AI::Profile_Flags::Era_beam_kills_count_as_shot_down);
+	if (buggy_multiplier)
+		profile->dinky_shockwave_multiplier = 1.0f;
+
+	mprintf(("Mission '%s' (%s) modified %s; applying era adjustments:%s%s%s\n", The_mission.name.c_str(), Game_current_mission_filename, The_mission.modified,
+		reduce_area_effects ? " reduce-area-effects" : "",
+		beam_kills_shot_down ? " beam-kills-count-as-shot-down" : "",
+		buggy_multiplier ? " multiplier-1.0" : ""));
+}
+
 bool parse_mission(mission *pm, int flags)
 {
 	int saved_warning_count = Global_warning_count;
@@ -6867,6 +6930,10 @@ bool parse_mission(mission *pm, int flags)
 	parse_mission_info(pm);
 
 	Current_file_checksum = netmisc_calc_checksum(pm,MISSION_CHECKSUM_SIZE);
+
+	// must happen before anything copies values from the AI profile
+	if (!Fred_running)
+		mission_apply_era_adjustments();
 
 	parse_plot_info(pm);
 	parse_variables();
@@ -7327,8 +7394,8 @@ void mission::Reset()
 	required_fso_version = LEGACY_MISSION_VERSION;
 	created[ 0 ] = '\0';
 	modified[ 0 ] = '\0';
-	notes[ 0 ] = '\0';
-	mission_desc[ 0 ] = '\0';
+	notes.clear();
+	mission_desc.clear();
 	game_type = MISSION_TYPE_SINGLE;				// default to single player only
 	flags.reset();
 
@@ -7537,6 +7604,7 @@ void mission_init(mission *pm)
 	// This could be set with a sexp, so we should reset it here
 	Motion_debris_override = false;
 	Lightshafts_override = false;
+	Lightshafts_forced = false;
 
 	// reset background bitmaps and suns
 	stars_pre_level_init();
@@ -9069,8 +9137,103 @@ int insert_subsys_status(p_object *pobjp)
 	// (each p_object's subsys_index points to subsystem 0 in its list)
 	for (auto &pobj : Parse_objects)
 		array_adjust_index_for_insertion(pobj.subsys_index, new_index);
+	if (Arriving_support_ship != nullptr)
+		array_adjust_index_for_insertion(Arriving_support_ship->subsys_index, new_index);
 
 	return new_index;
+}
+
+// wookieejedi
+static void remove_subsys_status(p_object *pobjp, int index)
+{
+	Assertion((index >= pobjp->subsys_index) && (index < pobjp->subsys_index + pobjp->subsys_count),
+		"Subsystem index %d does not belong to parse object %s!", index, pobjp->name);
+
+	// shift the elements downward, which keeps each parse object's subsystems contiguous
+	memmove(&Subsys_status[index], &Subsys_status[index + 1], sizeof(subsys_status) * (Subsys_index - 1 - index));
+
+	Subsys_index--;
+
+	// the parse object has one less subsystem
+	pobjp->subsys_count--;
+
+	// we also have to adjust all the indexes in existing parse objects
+	// (each p_object's subsys_index points to subsystem 0 in its list)
+	for (auto &pobj: Parse_objects)
+	{
+		// bump down base index to account for the removed subsystem
+		if (pobj.subsys_index > index)
+			pobj.subsys_index--;
+	}
+}
+
+// the mission file can fill more banks than the same-named turret has on the new class
+static void trim_subsys_banks(int *banks, const int *tabled_banks, int max_banks)
+{
+	if (banks[0] == SUBSYS_STATUS_NO_CHANGE)
+		return;
+
+	auto is_filled = [](int weapon_class) { return weapon_class >= 0; };
+
+	// the mission disarmed this turret on purpose
+	if (std::none_of(banks, banks + max_banks, is_filled))
+		return;
+
+	auto banks_left = std::count_if(tabled_banks, tabled_banks + max_banks, is_filled);
+	if (banks_left == 0)
+	{
+		// clearing the banks would also disarm the turret if a later class change gives it banks again
+		banks[0] = SUBSYS_STATUS_NO_CHANGE;
+		return;
+	}
+
+	// empty banks are skipped when the ship is created, so only the filled ones count
+	for (int i = 0; i < max_banks; i++)
+	{
+		if (banks[i] < 0)
+			continue;
+
+		if (banks_left > 0)
+			banks_left--;
+		else
+			banks[i] = -1;
+	}
+}
+
+// wookieejedi - When a parse object's ship class is changed, such as by the loadout screen, any subsystems
+// that the new class doesn't have are no longer meaningful, so get rid of them.  Otherwise they would be
+// looked up, and warned about, if and when the ship is created.  Weapon banks that a kept turret doesn't have go too.
+void prune_subsys_status(p_object *pobjp)
+{
+	if (!Ship_info.in_bounds(pobjp->ship_class))
+		return;
+
+	auto sip = &Ship_info[pobjp->ship_class];
+
+	// iterate backward so that a removal doesn't shift the entries we haven't checked yet
+	for (int i = pobjp->subsys_count - 1; i >= 0; i--)
+	{
+		int index = pobjp->subsys_index + i;
+
+		// the Pilot subsystem isn't an actual subsystem; it holds the ship's own weapons
+		if (!subsystem_stricmp(Subsys_status[index].name, NOX("pilot")))
+			continue;
+
+		bool found = false;
+		for (int j = 0; j < sip->n_subsystems; j++)
+		{
+			if (!subsystem_stricmp(sip->subsystems[j].subobj_name, Subsys_status[index].name))
+			{
+				trim_subsys_banks(Subsys_status[index].primary_banks, sip->subsystems[j].primary_banks, MAX_SHIP_PRIMARY_BANKS);
+				trim_subsys_banks(Subsys_status[index].secondary_banks, sip->subsystems[j].secondary_banks, MAX_SHIP_SECONDARY_BANKS);
+				found = true;
+				break;
+			}
+		}
+
+		if (!found)
+			remove_subsys_status(pobjp, index);
+	}
 }
 
 // Goober5000
@@ -9312,7 +9475,7 @@ int get_warp_in_pos(vec3d *pos, object *objp, float x, float y, float z)
 
 static void support_ship_pobj_init(p_object* pobj, const int ship_class)
 {
-	// a guard: the assignment would drop any texture references this still held, though nothing adds any today
+	// release any textures that replace-texture added for the previous support ship, since resetting the p_object won't
 	mission_release_replacement_textures(*pobj);
 
 	*pobj = p_object();		// get a fresh p_object with default fields
@@ -9380,6 +9543,11 @@ void mission_bring_in_support_ship( object *requester_objp )
 	support_ship_pobj_init(&Support_ship_pobj, ship_class);
 	Arriving_support_ship = &Support_ship_pobj;
 	pobj = Arriving_support_ship;
+
+	// some sexps need the Pilot entry, which FRED writes for every ship
+	pobj->subsys_index = allocate_subsys_status();
+	pobj->subsys_count = 1;
+	strcpy_s(Subsys_status[pobj->subsys_index].name, NOX("Pilot"));
 
 	// get average position of all ships
 	obj_get_average_ship_pos( &center );
@@ -9785,6 +9953,16 @@ void convertFSMtoFS2()
 void clear_texture_replacements() 
 {
 	Fred_texture_replacements.clear();
+}
+
+void remove_texture_replacements(const char* ship_name)
+{
+	Fred_texture_replacements.erase(
+		std::remove_if(Fred_texture_replacements.begin(), Fred_texture_replacements.end(),
+			[ship_name](const texture_replace& tr) {
+				return !tr.from_table && !stricmp(tr.ship_name, ship_name);
+			}),
+		Fred_texture_replacements.end());
 }
 
 void parse_texture_replacements(SCP_vector<texture_replace>& replacements, const char* owner_name, bool from_table)

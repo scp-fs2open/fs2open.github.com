@@ -24,6 +24,11 @@ FormWingDialog::FormWingDialog(QWidget* parent, EditorViewport* viewport) :
 FormWingDialog::~FormWingDialog() {
 
 }
+void FormWingDialog::accept() {
+	if (_model->apply()) {
+		QDialog::accept();
+	}
+}
 void FormWingDialog::updateUI() {
 	util::set_text_if_changed(ui->nameEdit, QString::fromStdString(_model->getName()));
 }

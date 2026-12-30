@@ -17,6 +17,7 @@
 #include "globalincs/globals.h"
 #include "globalincs/pstypes.h"
 #include "globalincs/systemvars.h"
+#include "io/timer.h"
 #include "object/waypoint.h"
 #include "parse/sexp.h"
 #include "physics/physics.h"
@@ -337,6 +338,9 @@ typedef struct ai_info {
 	int		hitter_objnum;						//	Object index of ship that hit this ship last time.
 	int		hitter_signature;					//	Signature of hitter.  Prevents stupidity if hitter gets killed.
 	fix		resume_goal_time;					//	Time at which to resume interrupted goal, if nothing else intervenes.
+	fix		last_hit_by_target_time;			//	Missiontime of last time this ship was hit by its current target, or -1 if it hasn't been.
+	TIMESTAMP	courage_roll_timestamp;			//	Until this elapses, the result of the last courage roll stands.
+	float	courage_roll;						//	The last courage roll, from 0 to 100.  Passes if below the ship's courage.
 	float		prev_accel;							//	Acceleration last frame.
 	float		prev_dot_to_goal;					//	dot of fvec to goal last frame, used to see if making progress towards goal.
 	vec3d	goal_point;							//	Used in AIM_SAFETY, AIM_STILL and in circling.
@@ -601,6 +605,8 @@ extern int find_enemy(int objnum, float range, int max_attackers, bool for_pursu
 extern int num_ships_attacking(int target_objnum, bool skip_big_ships = false);
 extern bool ai_targets_for_pursuit(const ai_info *aip);
 extern bool ai_declines_pursuit(const object *attacker_objp, const object *target_objp);
+extern bool ai_passes_courage_check(ai_info *aip, float courage_modifier = 0.0f);
+extern bool ai_is_attacking_ordered_target(const ai_info *aip);
 
 float ai_get_weapon_speed(const ship_weapon *swp);
 void set_predicted_enemy_pos_turret(vec3d *predicted_enemy_pos, const vec3d *gun_pos, const object *pobjp, const vec3d *enemy_pos, const vec3d *enemy_vel, float weapon_speed, float time_enemy_in_range);

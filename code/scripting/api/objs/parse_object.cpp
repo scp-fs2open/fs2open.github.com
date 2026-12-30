@@ -43,7 +43,8 @@ void parse_object_h::deserialize(lua_State* /*L*/, const scripting::ade_table_en
 ADE_OBJ(l_ParseObject, parse_object_h, "parse_object", "Handle to a parsed ship");
 
 ADE_VIRTVAR(Name, l_ParseObject, "string",
-            "The name of the parsed ship. If possible, don't set the name but set the display name instead.", "string",
+            "The name of the parsed ship. If possible, don't set the name but set the display name instead.  "
+            "Beware of setting the name to the name of an existing ship!", "string",
             "The name or empty string on error")
 {
 	parse_object_h* poh = nullptr;
@@ -57,8 +58,16 @@ ADE_VIRTVAR(Name, l_ParseObject, "string",
 	if (!poh->isValid())
 		return ade_set_error(L, "s", "");
 
-	if (ADE_SETTING_VAR) {
-		strcpy_s(poh->getObject()->name, newName);
+	if (ADE_SETTING_VAR && newName != nullptr) {
+		auto p_objp = poh->getObject();
+		int ship_entry_index = ship_registry_get_index(p_objp->name);
+
+		strcpy_s(p_objp->name, newName);
+
+		// after the ship arrives, its registry entry has to keep matching the ship's name
+		if (ship_entry_index >= 0 && Ship_registry[ship_entry_index].status == ShipStatus::NOT_YET_PRESENT) {
+			ship_registry_rename(ship_entry_index, p_objp->name, true);
+		}
 	}
 
 	return ade_set_args(L, "s", poh->getObject()->name);
@@ -284,7 +293,7 @@ ADE_VIRTVAR(Orientation, l_ParseObject, "orientation", "The orientation of the p
 	return ade_set_args(L, "o", l_Matrix.Set(matrix_h(&poh->getObject()->orient)));
 }
 
-ADE_VIRTVAR(ShipClass, l_ParseObject, "shipclass", "The ship class of the parsed ship.", "shipclass", "The ship class")
+ADE_VIRTVAR(ShipClass, l_ParseObject, "shipclass", "The ship class of the parsed ship. Setting it before this parse object's first arrival changes the class and adjusts weapons and subsystems as change-ship-class does, and this object's parse subsystem handles taken earlier may then refer to a different subsystem. The change is made only on the machine running the script and is not sent to multiplayer clients.", "shipclass", "The ship class")
 {
 	parse_object_h* poh = nullptr;
 	int newClass        = -1;
@@ -297,8 +306,13 @@ ADE_VIRTVAR(ShipClass, l_ParseObject, "shipclass", "The ship class of the parsed
 	if (!poh->isValid())
 		return ade_set_error(L, "o", l_Shipclass.Set(-1));
 
-	if (ADE_SETTING_VAR && newClass >= 0) {
-		poh->getObject()->ship_class = newClass;
+	if (ADE_SETTING_VAR && newClass >= 0 && newClass != poh->getObject()->ship_class) {
+		auto entry = ship_registry_get(poh->getObject()->name);
+		if (entry != nullptr && entry->status == ShipStatus::NOT_YET_PRESENT) {
+			swap_parse_object(poh->getObject(), newClass);
+		} else {
+			poh->getObject()->ship_class = newClass;
+		}
 	}
 
 	return ade_set_args(L, "o", l_Shipclass.Set(poh->getObject()->ship_class));

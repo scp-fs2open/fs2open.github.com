@@ -39,7 +39,7 @@ extern char Voice_abbrev_debriefing[NAME_LENGTH];
 extern char Voice_abbrev_message[NAME_LENGTH];
 extern char Voice_abbrev_mission[NAME_LENGTH];
 extern bool Voice_no_replace_filenames;
-extern char Voice_script_entry_format[NOTES_LENGTH];
+extern SCP_string Voice_script_entry_format;
 extern int Voice_export_selection;
 extern bool Voice_group_messages;
 
@@ -47,6 +47,9 @@ extern SCP_string Voice_script_default_string;
 extern SCP_string Voice_script_instructions_string;
 
 void time_to_mission_info_string(const std::tm* src, char* dest, size_t dest_max_len);
+
+// returns a mission's $Created: or $Modified: date as YYYYMMDD, or -1 if it can't be parsed
+int mission_parse_date(const char *date);
 
 /**
  * @brief Reads the $Created stamp, and optionally the $Name, of a mission file that may be damaged or need a newer FSO
@@ -66,7 +69,18 @@ void stuff_special_arrival_anchor_name(char* buf, int anchor_num, bool retail_fo
 
 int anchor_to_target(anchor_t anchor);
 
+// Whether the anchor is a ship that was deleted, which leaves its registry entry with a name in angle brackets
+bool anchor_ship_was_deleted(anchor_t anchor);
+
+// Clears the hangar paths of every ship and wing that arrives from or departs to this ship
+void clear_anchor_paths(int ship);
+
+void rename_asteroid_target(const char* old_name, const char* new_name);
+
 anchor_t target_to_anchor(int target);
+
+// Points an anchor at a new target and clears the hangar paths picked on the old one.  Returns whether the anchor changed.
+bool set_anchor_target(anchor_t& anchor, int& path_mask, int target);
 
 // Rebuild Starting_wings[], Squadron_wings[], TVT_wings[] from their parallel
 // name arrays via wing_name_lookup.
@@ -95,6 +109,13 @@ bool set_single_player_start(int objnum);
 // (e.g. "The name is already being used by a wing").  The exclude parameters prevent matching
 // against the entity currently being renamed.
 SCP_string check_name_conflict(const char *entity_type, const char *name, int exclude_ship = -1, int exclude_wing = -1, int exclude_waypoint_list = -1, int exclude_jump_node = -1);
+
+// Returns whether the wing has ships and all of them are marked
+bool whole_wing_marked(int wing_num);
+
+// Returns the marked objects in the order to delete them in: the ships of a wing and the waypoints of a path from last to
+// first, because deleting one renames another that comes after it
+SCP_vector<int> marked_objects_to_delete();
 
 // Free the engine data that the editors keep for their whole session.  Call at shutdown, while the graphics
 // system is still up, since models own GPU buffers and cursors own bitmaps.

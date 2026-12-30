@@ -44,6 +44,7 @@ class ShipTextureReplacementDialogModel : public AbstractDialogModel {
 	SCP_vector<SCP_map<SCP_string, bool>> _inheritMap;
 	SCP_vector<SCP_string> _defaultTextures;
 	SCP_vector<SCP_map<SCP_string, SCP_string>> _currentTextures;
+	SCP_vector<SCP_map<SCP_string, SCP_string>> _loadedWithoutSuffix;
 };
 
 } // namespace fso::fred::dialogs
