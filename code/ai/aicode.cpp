@@ -13900,16 +13900,9 @@ static void ai_set_intercept_target(ai_info *aip, int objnum)
 	aip->next_aim_pos_time = 0;
 }
 
-// Gives a ship its old target back once the missile it was shooting at is gone.  Repeating the ship's order instead
-// would reset its other timers and could pick a different target.
-static void ai_maybe_end_intercept(object *objp, ai_info *aip)
+// Sets the old target directly: repeating the ship's order would reset its other timers and could pick a different one.
+void ai_end_intercept(object *objp, ai_info *aip)
 {
-	if (aip->intercept_missile_signature == -1 ||
-		(aip->mode == AIM_CHASE && ai_is_intercepting_missile(aip) && ai_can_fire_primaries(&Ships[objp->instance]) &&
-			ai_missile_threatens(&Objects[aip->target_objnum], objp, true))) {
-		return;
-	}
-
 	// An order or an attacker may have given the ship another target meanwhile
 	const bool has_new_target = aip->target_objnum != -1 && aip->target_signature != aip->intercept_missile_signature;
 	aip->intercept_missile_signature = -1;
@@ -13921,6 +13914,17 @@ static void ai_maybe_end_intercept(object *objp, ai_info *aip)
 	const bool old_target_left = old_objnum != -1 &&
 		Objects[old_objnum].signature == aip->intercept_old_target_signature && !ai_need_new_target(objp, old_objnum);
 	ai_set_intercept_target(aip, old_target_left ? old_objnum : -1);
+}
+
+static void ai_maybe_end_intercept(object *objp, ai_info *aip)
+{
+	if (aip->intercept_missile_signature == -1 ||
+		(aip->mode == AIM_CHASE && ai_is_intercepting_missile(aip) && ai_can_fire_primaries(&Ships[objp->instance]) &&
+			ai_missile_threatens(&Objects[aip->target_objnum], objp, true))) {
+		return;
+	}
+
+	ai_end_intercept(objp, aip);
 }
 
 // Lets a fighter in a dogfight shoot at a missile that homes on it or on a wingman, as often as its AI class says
@@ -17222,7 +17226,7 @@ void ai_ship_hit(object *objp_ship, object *hit_objp, const vec3d *hit_normal)
 	hitter_aip->last_objsig_hit = objp_ship->signature; 
 
 	aip->last_hit_time = Missiontime;
-	if (hitter_objnum == aip->target_objnum)
+	if (hitter_objnum == ai_target_besides_missile(aip))
 		aip->last_hit_by_target_time = Missiontime;
 
 	if (aip->ai_flags.any_of(AI::AI_Flags::No_dynamic,AI::AI_Flags::Kamikaze)) //	If not allowed to pursue dynamic objectives, don't evade.  Dumb?  Maybe change. -- MK, 3/15/98

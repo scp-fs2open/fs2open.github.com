@@ -9111,11 +9111,15 @@ bool weapon_hit( object* weapon_obj, object* impacted_obj, const vec3d* hitpos, 
 		ai_info	*aip = &Ai_info[shipp->ai_index];
         
 		if (aip->target_objnum == objnum) {
-			set_target_objnum(aip, -1);
-			//	If this ship had a dynamic goal of chasing this weapon, clear the dynamic goal.
-			//	A missile it only tried to shoot down on the way isn't that goal.
-			if (aip->resume_goal_time != -1 && aip->intercept_missile_signature != weapon_obj->signature)
-				aip->active_goal = AI_ACTIVE_GOAL_NONE;
+			if (aip->intercept_missile_signature == weapon_obj->signature) {
+				// at once, since ai_ship_hit() may follow for this same hit and looks at the target
+				ai_end_intercept(ship_objp, aip);
+			} else {
+				set_target_objnum(aip, -1);
+				//	If this ship had a dynamic goal of chasing this weapon, clear the dynamic goal.
+				if (aip->resume_goal_time != -1)
+					aip->active_goal = AI_ACTIVE_GOAL_NONE;
+			}
 		}
         
 		if (aip->goal_objnum == objnum) {
