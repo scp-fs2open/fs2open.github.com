@@ -9090,6 +9090,17 @@ static bool ai_is_intercepting_missile(const ai_info *aip)
 		Objects[aip->target_objnum].signature == aip->intercept_missile_signature;
 }
 
+// While a ship shoots at a missile, this is the target it goes back to afterward, or -1 if that one is gone
+static int ai_target_besides_missile(const ai_info *aip)
+{
+	if (!ai_is_intercepting_missile(aip)) {
+		return aip->target_objnum;
+	}
+
+	const int old_objnum = aip->intercept_old_target_objnum;
+	return (old_objnum != -1 && Objects[old_objnum].signature == aip->intercept_old_target_signature) ? old_objnum : -1;
+}
+
 // The distance at which ai_chase() opens fire on something that moves at target_speed
 static float ai_primary_firing_range(const weapon_info *wip, const ai_info *aip, float target_speed)
 {
@@ -13877,9 +13888,11 @@ int ai_need_new_target(object *pl_objp, int target_objnum);
 static void ai_set_intercept_target(ai_info *aip, int objnum)
 {
 	const int hold_off = aip->ok_to_target_timestamp;
+	const fix last_hit_by_target_time = aip->last_hit_by_target_time;
 	aip->ok_to_target_timestamp = timestamp(0);
 	set_target_objnum(aip, objnum);
 	aip->ok_to_target_timestamp = hold_off;
+	aip->last_hit_by_target_time = last_hit_by_target_time;
 
 	aip->aspect_locked_time = 0.0f;
 	// Aim at the new target now, not at the last one until the next update
@@ -15701,11 +15714,13 @@ static bool ai_dynamic_chase_target_is_threat(const ai_info *aip)
 	if (aip->active_goal != AI_ACTIVE_GOAL_DYNAMIC || aip->mode != AIM_CHASE)
 		return false;
 
-	if (aip->target_objnum < 0)
+	const int target_objnum = ai_target_besides_missile(aip);
+	if (target_objnum < 0)
 		return false;
 
-	const object *target_objp = &Objects[aip->target_objnum];
-	if (target_objp->type != OBJ_SHIP || target_objp->signature != aip->target_signature || target_objp->flags[Object::Object_Flags::Should_be_dead])
+	const object *target_objp = &Objects[target_objnum];
+	if (target_objp->type != OBJ_SHIP || target_objp->flags[Object::Object_Flags::Should_be_dead] ||
+		(target_objnum == aip->target_objnum && target_objp->signature != aip->target_signature))
 		return false;
 
 	if (!Ship_info[Ships[target_objp->instance].ship_info_index].is_fighter_bomber())
@@ -15751,10 +15766,11 @@ bool ai_is_attacking_ordered_target(const ai_info *aip)
 	if (aip->active_goal < 0 || aip->active_goal >= MAX_AI_GOALS)
 		return false;
 
-	if (!ai_targets_for_pursuit(aip) || aip->target_objnum < 0)
+	const int target_objnum = ai_target_besides_missile(aip);
+	if (!ai_targets_for_pursuit(aip) || target_objnum < 0)
 		return false;
 
-	const object *target_objp = &Objects[aip->target_objnum];
+	const object *target_objp = &Objects[target_objnum];
 	return target_objp->type == OBJ_SHIP && ai_goal_names_target(aip, &Ships[target_objp->instance]);
 }
 
