@@ -2393,6 +2393,9 @@ int control_config_search_key_on_frame(bool API_Access)
 
 		// If not done, find the control bound to a stick push
 		for (int i = 0; (ctrl < 0) && (i < CCFG_SIZE); ++i) {
+			if (control_config_is_hidden(Control_config[i])) {
+				continue;
+			}
 			const auto &first = Control_config[i].first;
 			const auto &second = Control_config[i].second;
 
