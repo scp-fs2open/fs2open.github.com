@@ -9164,6 +9164,8 @@ static void remove_subsys_status(p_object *pobjp, int index)
 		if (pobj.subsys_index > index)
 			pobj.subsys_index--;
 	}
+	if (Arriving_support_ship != nullptr)
+		array_adjust_index_for_removal(Arriving_support_ship->subsys_index, index);
 }
 
 // the mission file can fill more banks than the same-named turret has on the new class
