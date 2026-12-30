@@ -54,14 +54,13 @@
 #include "weapon/weapon.h"
 
 // campaign wasn't ended
-int Campaign_ending_via_supernova = 0;
+bool Campaign_ending_via_supernova = false;
 
 // stuff for selecting campaigns.  We need to keep both arrays around since we display the
 // list of campaigns by name, but must load campaigns by filename
-char *Campaign_names[MAX_CAMPAIGNS] = { NULL };
-char *Campaign_file_names[MAX_CAMPAIGNS] = { NULL };
-char *Campaign_descs[MAX_CAMPAIGNS] = { NULL };
-int	Num_campaigns;
+SCP_vector<SCP_string> Campaign_names;
+SCP_vector<SCP_string> Campaign_file_names;
+SCP_vector<SCP_string> Campaign_descs;
 bool Campaign_file_missing = false;
 int Campaign_load_failure = 0;
 int Campaign_names_inited = 0;
@@ -96,11 +95,11 @@ campaign Campaign;
 
 
 /**
- * Returns a string (which is malloced in this routine) of the name of the given freespace campaign file.  
- * In the type field, we return if the campaign is a single player or multiplayer campaign.  
- * The type field will only be valid if the name returned is non-NULL
+ * Gets the name and type (single or multiplayer) of the given campaign file, and optionally its
+ * max players, description, and (for multiplayer campaigns) first mission.
+ * Returns false on failure.
  */
-bool mission_campaign_get_info(const char *filename, SCP_string &name, int *type, int *max_players, char **desc, char **first_mission)
+bool mission_campaign_get_info(const char *filename, SCP_string &name, int *type, int *max_players, SCP_string *desc, SCP_string *first_mission)
 {
 	int i, success = false;
 	SCP_string campaign_type;
@@ -117,11 +116,11 @@ bool mission_campaign_get_info(const char *filename, SCP_string &name, int *type
 	}
 
 	if (desc) {
-		*desc = nullptr;
+		desc->clear();
 	}
 
 	if (first_mission) {
-		*first_mission = nullptr;
+		first_mission->clear();
 	}
 
 	strncpy(fname, filename, MAX_FILENAME_LEN - 1);
@@ -161,10 +160,11 @@ bool mission_campaign_get_info(const char *filename, SCP_string &name, int *type
 
 			if (desc) {
 				if (optional_string("+Description:")) {
-					*desc = stuff_and_malloc_string(F_MULTITEXT, NULL);
+					stuff_string(*desc, F_MULTITEXT);
+					drop_white_space(*desc);
 				}
 				else {
-					*desc = NULL;
+					desc->clear();
 				}
 			}
 
@@ -175,7 +175,8 @@ bool mission_campaign_get_info(const char *filename, SCP_string &name, int *type
 				// Cyborg17 - and the first mission name if we want it, too
 				if (first_mission) {
 					skip_to_string("$Mission:");
-					*first_mission = stuff_and_malloc_string(F_NAME, nullptr);
+					stuff_string(*first_mission, F_NAME);
+					drop_white_space(*first_mission);
 				}
 			}
 
@@ -195,13 +196,14 @@ bool mission_campaign_get_info(const char *filename, SCP_string &name, int *type
 }
 
 /**
- * Parses campaign and returns a list of missions in it.  
- * @return Number of missions added to the 'list', and up to 'max' missions may be added to 'list'.  
+ * Parses campaign and appends the missions in it to 'list'.
+ * @return Number of missions added to the 'list'.
  * @return Negative on error.
  */
-int mission_campaign_get_mission_list(const char *filename, char **list, int max)
+int mission_campaign_get_mission_list(const char *filename, SCP_vector<SCP_string> &list)
 {
-	int i, num = 0;
+	int num = 0;
+	const size_t original_size = list.size();
 	char name[MAX_FILENAME_LEN];
 
 	filename = cf_add_ext(filename, FS_CAMPAIGN_FILE_EXT);
@@ -214,19 +216,16 @@ int mission_campaign_get_mission_list(const char *filename, char **list, int max
 
 		while (skip_to_string("$Mission:") > 0) {
 			stuff_string(name, F_NAME, MAX_FILENAME_LEN);
-			if (num < max)
-				list[num++] = vm_strdup(name);
-			else
-				Warning(LOCATION, "Maximum number of missions exceeded (%d)!", max);
+			list.emplace_back(name);
+			num++;
 		}
 	}
 	catch (const parse::ParseException& e)
 	{
 		mprintf(("MISSIONCAMPAIGN: Unable to parse '%s'!  Error message = %s.\n", filename, e.what()));
 
-		// since we can't return count of allocated elements, free them instead
-		for (i = 0; i<num; i++)
-			vm_free(list[i]);
+		// since we can't return count of added elements, remove them instead
+		list.resize(original_size);
 
 		num = -1;
 	}
@@ -236,36 +235,20 @@ int mission_campaign_get_mission_list(const char *filename, char **list, int max
 
 void mission_campaign_free_list()
 {
-	int i;
-
 	if ( !Campaign_names_inited )
 		return;
 
-	for (i = 0; i < Num_campaigns; i++) {
-		if (Campaign_names[i] != NULL) {
-			vm_free(Campaign_names[i]);
-			Campaign_names[i] = NULL;
-		}
+	Campaign_names.clear();
+	Campaign_file_names.clear();
+	Campaign_descs.clear();
 
-		if (Campaign_file_names[i] != NULL) {
-			vm_free(Campaign_file_names[i]);
-			Campaign_file_names[i] = NULL;
-		}
-
-		if (Campaign_descs[i] != NULL) {
-			vm_free(Campaign_descs[i]);
-			Campaign_descs[i] = NULL;
-		}
-	}
-
-	Num_campaigns = 0;
 	Campaign_names_inited = 0;
 }
 
 int mission_campaign_maybe_add(const char *filename)
 {
 	SCP_string name;
-	char *desc = NULL;
+	SCP_string desc;
 	int type, max_players;
 
 	// don't add ignored campaigns
@@ -275,36 +258,29 @@ int mission_campaign_maybe_add(const char *filename)
 
 	if ( mission_campaign_get_info( filename, name, &type, &max_players, &desc) ) {
 		if ( !MC_multiplayer && (type == CAMPAIGN_TYPE_SINGLE) ) {
-			Campaign_names[Num_campaigns] = vm_strdup(name.c_str());
+			Campaign_names.push_back(std::move(name));
 
 			if (MC_desc)
-				Campaign_descs[Num_campaigns] = desc;
-
-			Num_campaigns++;
-
-			// Note that we're not freeing desc here because the pointer is getting copied to Campaign_descs which is freed later.
+				Campaign_descs.push_back(std::move(desc));
+			else
+				Campaign_descs.emplace_back();
 
 			return 1;
 		}
 	}
 
-	if (desc != NULL)
-		vm_free(desc);
- 
 	return 0;
 }
 
 /**
  * Builds up the list of campaigns that the user might be able to pick from.
  * It uses the multiplayer flag to tell if we should display a list of single or multiplayer campaigns.
- * This routine sets the Num_campaigns and Campaign_names global variables
+ * This routine sets the Campaign_names, Campaign_file_names, and Campaign_descs global variables
  */
 void mission_campaign_build_list(bool desc, bool sort, bool multiplayer)
 {
 	char wild_card[10];
 	int i, j, incr = 0;
-	char *t = NULL;
-	int rc = 0;
 
 	if (Campaign_names_inited)
 		return;
@@ -317,35 +293,43 @@ void mission_campaign_build_list(bool desc, bool sort, bool multiplayer)
 	strcat_s(wild_card, FS_CAMPAIGN_FILE_EXT);
 
 	// if we have already been loaded then free everything and reload
-	if (Num_campaigns != 0)
-		mission_campaign_free_list();
+	Campaign_names.clear();
+	Campaign_file_names.clear();
+	Campaign_descs.clear();
 
 	// set filter for cf_get_file_list() if there isn't one set already (the simroom has a special one)
-	if (Get_file_list_filter == NULL)
+	if (Get_file_list_filter == nullptr)
 		Get_file_list_filter = mission_campaign_maybe_add;
 
 	// now get the list of all mission names
 	// NOTE: we don't do sorting here, but we assume CF_SORT_NAME, and do it manually below
-	rc = cf_get_file_list(MAX_CAMPAIGNS, Campaign_file_names, CF_TYPE_MISSIONS, wild_card, CF_SORT_NONE);
-	Assert( rc == Num_campaigns );
+	cf_get_file_list(Campaign_file_names, CF_TYPE_MISSIONS, wild_card, CF_SORT_NONE);
+
+	// the simroom filter doesn't add names or descriptions
+	Assertion((Campaign_names.empty() || Campaign_names.size() == Campaign_file_names.size()) && (Campaign_descs.empty() || Campaign_descs.size() == Campaign_file_names.size()),
+		"Campaign list filter must add a name and description for every file it accepts, or none at all!");
+	Campaign_names.resize(Campaign_file_names.size());
+	Campaign_descs.resize(Campaign_file_names.size());
+
+	int num_campaigns = sz2i(Campaign_file_names.size());
 
 	// now sort everything, if we are supposed to
 	if (sort) {
-		incr = Num_campaigns / 2;
+		incr = num_campaigns / 2;
 
 		while (incr > 0) {
-			for (i = incr; i < Num_campaigns; i++) {
+			for (i = incr; i < num_campaigns; i++) {
 				j = i - incr;
 	
 				while (j >= 0) {
-					char *name1 = Campaign_names[j];
-					char *name2 = Campaign_names[j + incr];
-
 					// if we hit this then a coder probably did something dumb (like not needing to sort)
-					if ( (name1 == NULL) || (name2 == NULL) ) {
+					if ( Campaign_names[j].empty() || Campaign_names[j + incr].empty() ) {
 						Int3();
 						break;
 					}
+
+					const char *name1 = Campaign_names[j].c_str();
+					const char *name2 = Campaign_names[j + incr].c_str();
 
 					if ( !strnicmp(name1, "the ", 4) )
 						name1 += 4;
@@ -355,21 +339,13 @@ void mission_campaign_build_list(bool desc, bool sort, bool multiplayer)
 
 					if (stricmp(name1, name2) > 0) {
 						// first, do filenames
-						t = Campaign_file_names[j];
-						Campaign_file_names[j] = Campaign_file_names[j + incr];
-						Campaign_file_names[j + incr] = t;
+						std::swap(Campaign_file_names[j], Campaign_file_names[j + incr]);
 
 						// next, actual names
-						t = Campaign_names[j];
-						Campaign_names[j] = Campaign_names[j + incr];
-						Campaign_names[j + incr] = t;
+						std::swap(Campaign_names[j], Campaign_names[j + incr]);
 
 						// finally, do descriptions
-						if (desc) {
-							t = Campaign_descs[j];
-							Campaign_descs[j] = Campaign_descs[j + incr];
-							Campaign_descs[j + incr] = t;
-						}
+						std::swap(Campaign_descs[j], Campaign_descs[j + incr]);
 
 						j -= incr;
 					} else {
@@ -530,13 +506,14 @@ int mission_campaign_load(const char* filename, const char* full_path, player* p
 
 			const int this_mission_idx = sz2i(Campaign.missions.size());
 			cmission& cm = Campaign.missions.emplace_back();
-			cm.name = vm_strdup(name);
+			cm.name = util::unique_copy(name, false);
 
-			cm.notes = nullptr;
+			cm.notes.clear();
 
-			cm.briefing_cutscene[0] = 0;
-			if ( optional_string("+Briefing Cutscene:") )
-				stuff_string( cm.briefing_cutscene, F_NAME, NAME_LENGTH );
+			cm.briefing_cutscene.clear();
+			if ( optional_string("+Briefing Cutscene:") ) {
+				stuff_string(cm.briefing_cutscene, F_NAME);
+			}
 
 			cm.flags = 0;
 			if (optional_string("+Flags:"))
@@ -554,14 +531,14 @@ int mission_campaign_load(const char* filename, const char* full_path, player* p
 			// Goober5000 - new main hall stuff!
 			// Updated by CommanderDJ
 			if (optional_string("+Main Hall:")) {
-				stuff_string(temp, F_RAW, 32);
+				stuff_string(temp, F_RAW, NAME_LENGTH);
 				cm.main_hall = temp;
 			}
 
 			// Goober5000 - substitute main hall (like substitute music)
 			cm.substitute_main_hall = "";
 			if (optional_string("+Substitute Main Hall:")) {
-				stuff_string(temp, F_RAW, 32);
+				stuff_string(temp, F_RAW, NAME_LENGTH);
 				cm.substitute_main_hall = temp;
 
 				// if we're running FRED, keep the halls separate (so we can save the campaign file),
@@ -604,22 +581,25 @@ int mission_campaign_load(const char* filename, const char* full_path, player* p
 				cm.flags |= CMISSION_FLAG_HAS_FORK;
 			}
 
-			cm.mission_branch_desc = nullptr;
+			cm.mission_branch_desc.clear();
 			if ( optional_string("+Mission Loop Text:") || optional_string("+Mission Fork Text:") ) {
-				cm.mission_branch_desc = stuff_and_malloc_string(F_MULTITEXT, nullptr);
+				stuff_string(cm.mission_branch_desc, F_MULTITEXT);
+				drop_white_space_after_stuff(cm.mission_branch_desc);
 			}
 
-			cm.mission_branch_brief_anim = nullptr;
+			cm.mission_branch_brief_anim.clear();
 			if ( optional_string("+Mission Loop Brief Anim:") || optional_string("+Mission Fork Brief Anim:") ) {
 				ignore_white_space();						// it might be on the next line
-				cm.mission_branch_brief_anim = stuff_and_malloc_string(F_FILESPEC, nullptr);
+				stuff_string(cm.mission_branch_brief_anim, F_FILESPEC);
+				drop_white_space_after_stuff(cm.mission_branch_brief_anim);
 				(void)optional_string("$end_multi_text");	// consume the unneeded ending token
 			}
 
-			cm.mission_branch_brief_sound = nullptr;
+			cm.mission_branch_brief_sound.clear();
 			if ( optional_string("+Mission Loop Brief Sound:") || optional_string("+Mission Fork Brief Sound:") ) {
 				ignore_white_space();						// it might be on the next line
-				cm.mission_branch_brief_sound = stuff_and_malloc_string(F_FILESPEC, nullptr);
+				stuff_string(cm.mission_branch_brief_sound, F_FILESPEC);
+				drop_white_space_after_stuff(cm.mission_branch_brief_sound);
 				(void)optional_string("$end_multi_text");	// consume the unneeded ending token
 			}
 
@@ -709,6 +689,10 @@ int mission_campaign_load(const char* filename, const char* full_path, player* p
 				Campaign.next_mission = 0;
 				Pilot.save_savefile();
 			}
+		}
+		// a movie which played after the last save, such as at the end of the campaign, may have unlocked a cutscene
+		else if ( Pilot.has_unsaved_cutscenes() ) {
+			Pilot.save_savefile();
 		}
 	}
 
@@ -827,7 +811,7 @@ int mission_campaign_next_mission()
 		return -2;
 
 	Campaign.current_mission = Campaign.next_mission;
-	strcpy_s(Game_current_mission_filename, Campaign.missions[Campaign.current_mission].name);
+	strcpy_s(Game_current_mission_filename, Campaign.missions[Campaign.current_mission].name.get());
 
 	// check for end of loop.
 	if (Campaign.current_mission == Campaign.loop_reentry) {
@@ -872,7 +856,7 @@ int mission_campaign_previous_mission()
 	// reset the player stats to be the stats from this level
 	Player->stats = Campaign.missions[Campaign.current_mission].stats;
 
-	strcpy_s( Game_current_mission_filename, Campaign.missions[Campaign.current_mission].name );
+	strcpy_s( Game_current_mission_filename, Campaign.missions[Campaign.current_mission].name.get() );
 	Granted_ships.clear();
 	Granted_weapons.clear();
 
@@ -916,7 +900,7 @@ void mission_campaign_eval_next_mission()
 	if (Campaign.next_mission == -1) {
 		nprintf(("allender", "No next mission to proceed to.\n"));
 	} else {
-		nprintf(("allender", "Next mission is number %d [%s]\n", Campaign.next_mission, Campaign.missions[Campaign.next_mission].name));
+		nprintf(("allender", "Next mission is number %d [%s]\n", Campaign.next_mission, Campaign.missions[Campaign.next_mission].name.get()));
 	}
 
 }
@@ -946,7 +930,7 @@ void mission_campaign_store_goals_and_events()
 		if (goal.name.empty())
 			sprintf(stored_goal.name, NOX("Goal #" SIZE_T_ARG), &goal - &Mission_goals[0] + 1);
 		else
-			strncpy_s(stored_goal.name, goal.name.c_str(), NAME_LENGTH - 1);
+			SCP_truncate_copy(stored_goal.name, goal.name);
 
 		Assert ( goal.satisfied != GOAL_INCOMPLETE );		// should be true or false at this point!!!
 		stored_goal.status = (char)goal.satisfied;
@@ -963,9 +947,9 @@ void mission_campaign_store_goals_and_events()
 
 		if (event.name.empty()) {
 			sprintf(stored_event.name, NOX("Event #" SIZE_T_ARG), &event - &Mission_events[0] + 1);
-			nprintf(("Warning", "Mission event in mission %s must have a +Name field! using %s for campaign save file\n", mission_obj->name, stored_event.name));
+			nprintf(("Warning", "Mission event in mission %s must have a +Name field! using %s for campaign save file\n", mission_obj->name.get(), stored_event.name));
 		} else
-			strncpy_s(stored_event.name, event.name.c_str(), NAME_LENGTH - 1);
+			SCP_truncate_copy(stored_event.name, event.name);
 
 		// Old method:
 		// getting status for the events is a little different.  If the formula value for the event entry
@@ -1167,7 +1151,7 @@ void mission_campaign_mission_over(bool do_next_mission)
 
 		// runs the new scripting conditional hook, "On Campaign Mission Accept" --wookieejedi
 		scripting::hooks::OnCampaignMissionAccept->run(
-			scripting::hook_param_list(scripting::hook_param("Mission", 's', mission_obj->name)
+			scripting::hook_param_list(scripting::hook_param("Mission", 's', mission_obj->name.get())
 		));
 		
 	} else {
@@ -1184,35 +1168,6 @@ void mission_campaign_mission_over(bool do_next_mission)
 		mission_campaign_next_mission();			// sets up whatever needs to be set to actually play next mission
 }
 
-void mission_campaign_free_mission_strings(cmission &cm)
-{
-	if (cm.name != nullptr) {
-		vm_free(cm.name);
-		cm.name = nullptr;
-	}
-
-	if (cm.notes != nullptr) {
-		vm_free(cm.notes);
-		cm.notes = nullptr;
-	}
-
-	// the next three are strdup'd return values from parselo.cpp - taylor
-	if (cm.mission_branch_desc != nullptr) {
-		vm_free(cm.mission_branch_desc);
-		cm.mission_branch_desc = nullptr;
-	}
-
-	if (cm.mission_branch_brief_anim != nullptr) {
-		vm_free(cm.mission_branch_brief_anim);
-		cm.mission_branch_brief_anim = nullptr;
-	}
-
-	if (cm.mission_branch_brief_sound != nullptr) {
-		vm_free(cm.mission_branch_brief_sound);
-		cm.mission_branch_brief_sound = nullptr;
-	}
-}
-
 /**
  * Called when the game closes -- to get rid of memory errors for Bounds checker
  * also called at campaign init and campaign load
@@ -1221,11 +1176,7 @@ void mission_campaign_clear()
 {
 	Campaign.description.clear();
 
-	// be sure to remove all old malloced strings of Mission_names
-	// we must also free any goal stuff that was from a previous campaign
 	for (auto& cm : Campaign.missions) {
-		mission_campaign_free_mission_strings(cm);
-
 		if ( !Fred_running ){
 			sexp_unmark_persistent(cm.formula);		// free any sexpression nodes used by campaign.
 		}
@@ -1322,16 +1273,13 @@ SCP_string mission_campaign_get_name(const char* filename)
  */
 void read_mission_goal_list(int num)
 {
-	char *filename, notes[NOTES_LENGTH];
+	const char *filename;
 	int z;
 
 	Assertion(Campaign.missions.in_bounds(num), "mission number out of range!");
-	filename = Campaign.missions[num].name;
+	filename = Campaign.missions[num].name.get();
 
-	if (Campaign.missions[num].notes) {
-		vm_free(Campaign.missions[num].notes);
-		Campaign.missions[num].notes = nullptr;
-	}
+	Campaign.missions[num].notes.clear();
 	Campaign.missions[num].events.clear();
 	Campaign.missions[num].goals.clear();
 	Campaign.missions[num].variables.clear();
@@ -1345,9 +1293,8 @@ void read_mission_goal_list(int num)
 		// first, read the mission notes for this mission.  Used in campaign editor
 		if (skip_to_string("#Mission Info")) {
 			if (skip_to_string("$Notes:")) {
-				stuff_string(notes, F_NOTES, NOTES_LENGTH);
-				Campaign.missions[num].notes = (char *)vm_malloc(strlen(notes) + 1);
-				strcpy(Campaign.missions[num].notes, notes);
+				stuff_string(Campaign.missions[num].notes, F_NOTES);
+				drop_white_space_after_stuff(Campaign.missions[num].notes);
 			}
 		}
 
@@ -1418,7 +1365,7 @@ int mission_campaign_find_mission( const char *name )
 		return -1;
 
 	for (int i = 0; i < sz2i(Campaign.missions.size()); i++) {
-		auto entry_name = Campaign.missions[i].name;
+		auto entry_name = Campaign.missions[i].name.get();
 		if (entry_name != nullptr && !strextcmp(name, entry_name))
 			return i;
 	}
@@ -1429,7 +1376,7 @@ int mission_campaign_find_mission( const char *name )
 void mission_campaign_maybe_play_movie(int type)
 {
 	int mission_idx;
-	char *filename;
+	const char *filename;
 
 	// only support pre mission movies for now.
 	Assert ( type == CAMPAIGN_MOVIE_PRE_MISSION );
@@ -1444,8 +1391,7 @@ void mission_campaign_maybe_play_movie(int type)
 	filename = NULL;
 	switch( type ) {
 	case CAMPAIGN_MOVIE_PRE_MISSION:
-		if ( strlen(Campaign.missions[mission_idx].briefing_cutscene) )
-			filename = Campaign.missions[mission_idx].briefing_cutscene;
+		filename = Campaign.missions[mission_idx].briefing_cutscene.c_str();
 		break;
 
 	default:
@@ -1454,7 +1400,7 @@ void mission_campaign_maybe_play_movie(int type)
 	}
 
 	// no filename, no movie!
-	if ( !filename )
+	if ( !filename || !*filename )
 		return;
 
 	movie::play(filename);	//Play the movie!
@@ -1597,22 +1543,22 @@ int mission_load_up_campaign(bool fall_back_from_current)
 		// no descriptions, no sorting
 		mission_campaign_build_list(false, false);
 
-		for (idx = 0; (idx < Num_campaigns) && (rc < 0); idx++) {
-			if ( (Campaign_file_names[idx] == NULL) || !strlen(Campaign_file_names[idx]) ) {
+		for (idx = 0; (idx < sz2i(Campaign_file_names.size())) && (rc < 0); idx++) {
+			if ( Campaign_file_names[idx].empty() ) {
 				continue;
 			}
 
 			// skip current and builtin since they already didn't work
-			if ( !stricmp(Campaign_file_names[idx], pl->current_campaign) ) {
+			if ( !stricmp(Campaign_file_names[idx].c_str(), pl->current_campaign) ) {
 				continue;
 			}
 
-			if ( !stricmp(Campaign_file_names[idx], BUILTIN_CAMPAIGN) ) {
+			if ( !stricmp(Campaign_file_names[idx].c_str(), BUILTIN_CAMPAIGN) ) {
 				continue;
 			}
 
 			// try to load it, whatever "it" is
-			rc = mission_campaign_load(Campaign_file_names[idx], nullptr, pl);
+			rc = mission_campaign_load(Campaign_file_names[idx].c_str(), nullptr, pl);
 		}
 
 		mission_campaign_free_list();
@@ -1770,7 +1716,7 @@ bool mission_campaign_jump_to_mission(const char* filename, bool no_skip, bool p
 
 	// search for our mission
 	for (i = 0; i < sz2i(Campaign.missions.size()); i++) {
-		if ((Campaign.missions[i].name != nullptr) && !stricmp(Campaign.missions[i].name, dest_filename)) {
+		if ((Campaign.missions[i].name != nullptr) && !stricmp(Campaign.missions[i].name.get(), dest_filename)) {
 			mission_num = i;
 			break;
 		} else if (!no_skip) {
@@ -1828,7 +1774,7 @@ SCP_vector<SCP_string> mission_campaign_get_valid_next_missions()
 		// Campaigns that haven't started yet can have both current_mission and prev_mission
 		// unset. In that case, next_mission is the only available entry point.
 		if (Campaign.missions.in_bounds(Campaign.next_mission)) {
-			valid_missions.emplace_back(Campaign.missions[Campaign.next_mission].name);
+			valid_missions.emplace_back(Campaign.missions[Campaign.next_mission].name.get());
 		}
 		return valid_missions;
 	}
@@ -1871,7 +1817,7 @@ SCP_vector<SCP_string> mission_campaign_get_valid_next_missions()
 			}
 
 			if (Campaign.missions.in_bounds(Campaign.next_mission) && Campaign.next_mission != branch_source_mission) {
-				const auto& mission_name = Campaign.missions[Campaign.next_mission].name;
+				const char *mission_name = Campaign.missions[Campaign.next_mission].name.get();
 				if (std::find(valid_missions.begin(), valid_missions.end(), mission_name) == valid_missions.end()) {
 					valid_missions.emplace_back(mission_name);
 				}

@@ -185,7 +185,7 @@ ship_registry_entry::ship_registry_entry(const char* _name)
 p_object* ship_registry_entry::p_objp() const
 {
 	Assertion(has_p_objp(), "ship_registry_entry::p_objp() was called on a ship entry that does not have a parse object");
-	return &Parse_objects[pobj_num];
+	return p_objp_or_null();
 }
 
 object* ship_registry_entry::objp() const
@@ -202,7 +202,14 @@ ship* ship_registry_entry::shipp() const
 
 p_object* ship_registry_entry::p_objp_or_null() const
 {
-	return (pobj_num < 0) ? nullptr : &Parse_objects[pobj_num];
+	if (pobj_num >= 0)
+		return &Parse_objects[pobj_num];
+
+	// a support ship on its way isn't in Parse_objects
+	if (status == ShipStatus::NOT_YET_PRESENT && Arriving_support_ship != nullptr && !stricmp(name, Arriving_support_ship->name))
+		return Arriving_support_ship;
+
+	return nullptr;
 }
 
 object* ship_registry_entry::objp_or_null() const
@@ -219,8 +226,8 @@ ship_info* ship_registry_entry::sip() const
 {
 	if (shipnum >= 0)
 		return &Ship_info[Ships[shipnum].ship_info_index];
-	else if (pobj_num >= 0)
-		return &Ship_info[Parse_objects[pobj_num].ship_class];
+	else if (has_p_objp())
+		return &Ship_info[p_objp()->ship_class];
 	else
 	{
 		Assertion(false, "A ship registry entry must have either a parse object or a ship!");
@@ -232,8 +239,8 @@ int ship_registry_entry::ship_class_index() const
 {
 	if (shipnum >= 0)
 		return Ships[shipnum].ship_info_index;
-	else if (pobj_num >= 0)
-		return Parse_objects[pobj_num].ship_class;
+	else if (has_p_objp())
+		return p_objp()->ship_class;
 	else
 	{
 		Assertion(false, "A ship registry entry must have either a parse object or a ship!");
@@ -2671,40 +2678,7 @@ static void parse_ship_values(ship_info* sip, const bool is_template, const bool
 	// don't clear the vector because we could be parsing a TBM
 	if (optional_string("$Texture Replace:"))
 	{
-		texture_replace tr;
-		char *p;
-
-		tr.from_table = true;
-
-		while (optional_string("+old:"))
-		{
-			strcpy_s(tr.ship_name, sip->name);
-			tr.new_texture_id = -1;
-
-			stuff_string(tr.old_texture, F_NAME, MAX_FILENAME_LEN);
-			required_string("+new:");
-			stuff_string(tr.new_texture, F_NAME, MAX_FILENAME_LEN);
-
-			// get rid of extensions
-			p = strchr(tr.old_texture, '.');
-			if (p)
-			{
-				mprintf(("Extraneous extension found on replacement texture %s!\n", tr.old_texture));
-				*p = 0;
-			}
-			p = strchr(tr.new_texture, '.');
-			if (p)
-			{
-				mprintf(("Extraneous extension found on replacement texture %s!\n", tr.new_texture));
-				*p = 0;
-			}
-
-			// add it if we aren't over the limit
-			if (sip->replacement_textures.size() < MAX_MODEL_TEXTURES)
-				sip->replacement_textures.push_back(tr);
-			else
-				mprintf(("Too many replacement textures specified for ship '%s'!\n", sip->name));
-		}
+		parse_texture_replacements(sip->replacement_textures, sip->name, true);
 	}
 
 	// optional hud targeting model
@@ -4994,11 +4968,9 @@ static void parse_ship_values(ship_info* sip, const bool is_template, const bool
 			required_string("$Subsystem:");
 			stuff_string(name_tmp, F_NAME, sizeof(name_tmp), ",");
 			Mp++;
-			for(auto i = 0;i < sip->n_subsystems; i++)
-			{
-				if(!subsystem_stricmp(sip->subsystems[i].subobj_name, name_tmp))
-					sp = &sip->subsystems[i];
-			}
+			int existing_index = ship_class_find_subsys(sip, name_tmp);
+			if (existing_index >= 0)
+				sp = &sip->subsystems[existing_index];
 
 			if(sp == NULL)
 			{
@@ -6692,6 +6664,8 @@ void ship::clear()
 
 	base_texture_anim_timestamp = _timestamp();
 
+	replacement_textures.clear();
+
 	total_damage_received = 0.0f;
 	memset(&damage_ship, 0, MAX_DAMAGE_SLOTS * sizeof(float));
 	for(int i = 0; i < MAX_DAMAGE_SLOTS; i++)
@@ -6810,35 +6784,25 @@ const char* ship::get_display_name() const {
 	}
 }
 
-void ship::apply_replacement_textures(const SCP_vector<texture_replace> &replacements)
+void ship_apply_replacement_textures(ship* shipp, int ship_class)
 {
-	if (replacements.empty())
-		return;
+	const auto& sip = Ship_info[ship_class];
 
-	polymodel_instance* pmi = model_get_instance(model_instance_num);
-
-	pmi->texture_replace = std::make_shared<model_texture_replace>();
-
-	auto pm = model_get(Ship_info[ship_info_index].model_num);
-
-	// now fill them in
-	for (const auto& tr : replacements)
-	{
-		// look for textures
-		for (auto j = 0; j < pm->n_textures; j++)
-		{
-			texture_map *tmap = &pm->maps[j];
-
-			int tnum = tmap->FindTexture(tr.old_texture);
-			if (tnum > -1)
-				pmi->texture_replace->reference(j * TM_NUM_TYPES + tnum, tr.new_texture_id);
+	// the editors keep a ship's own entries in Fred_texture_replacements, which their dialogs edit
+	SCP_vector<texture_replace> editor_list;
+	if (Fred_running) {
+		for (const auto& tr : Fred_texture_replacements) {
+			if (!tr.from_table && !stricmp(tr.ship_name, shipp->ship_name)) {
+				editor_list.push_back(tr);
+			}
 		}
 	}
-}
 
-void ship::load_and_apply_replacement_textures(const SCP_vector<texture_replace> &replacements) const
-{
-	model_instance_load_replacement_textures(model_get_instance(model_instance_num), replacements);
+	modelinstance_apply_replacement_textures(model_get_instance(shipp->model_instance_num),
+		sip.replacement_textures,
+		Fred_running ? editor_list : shipp->replacement_textures,
+		sip.name,
+		shipp->ship_name);
 }
 
 void ship_weapon::clear() 
@@ -7722,8 +7686,11 @@ static int subsys_set(int objnum, int ignore_subsys_info)
 		{
 			float weapon_size = Weapon_info[ship_system->weapons.primary_bank_weapons[k]].cargo_size;
 
-			if (weapon_size > 0.0f) {	// Non-ballistic primaries are supposed to have a cargo_size of 0
-				ship_system->weapons.primary_bank_ammo[k] = (Fred_running ? 100 : (int)std::lround(ship_system->weapons.primary_bank_capacity[k] / weapon_size));
+			if (Fred_running) {
+				ship_system->weapons.primary_bank_ammo[k] = 100;
+			} else if (weapon_size > 0.0f) {	// Non-ballistic primaries are supposed to have a cargo_size of 0
+				ship_system->weapons.primary_bank_ammo[k] =
+					(int)std::lround(ship_system->weapons.primary_bank_capacity[k] / weapon_size);
 			}
 		}
 
@@ -7991,10 +7958,6 @@ void ship_render_player_ship(object* objp, const vec3d* cam_offset, const matrix
 
 	gr_reset_clip();
 
-	//Deal with the model
-	if(renderCockpitModel)
-		model_clear_instance(sip->cockpit_model_num);
-
 	gr_post_process_save_zbuffer();
 
 	gr_set_proj_matrix(Proj_fov, gr_screen.clip_aspect, Min_draw_distance_cockpit, Max_draw_distance);
@@ -8195,12 +8158,12 @@ static void ship_add_cockpit_display(cockpit_display_info *display, int cockpit_
 
 	for ( i = 0; i < pm->n_textures; i++ )
 	{
-		tm_num = pm->maps[i].FindTexture(display->filename);
+		tm_num = pm->maps[i].FindOriginalTexture(display->filename);
 		if ( tm_num >= 0 ) {
 			glow_target = i*TM_NUM_TYPES+TM_GLOW_TYPE;
 
-			diffuse_handle = pm->maps[i].textures[TM_BASE_TYPE].GetTexture();
-			glow_handle = pm->maps[i].textures[TM_GLOW_TYPE].GetTexture();
+			diffuse_handle = pm->maps[i].textures[TM_BASE_TYPE].GetOriginalTexture();
+			glow_handle = pm->maps[i].textures[TM_GLOW_TYPE].GetOriginalTexture();
 			break;
 		}
 	}
@@ -8214,7 +8177,7 @@ static void ship_add_cockpit_display(cockpit_display_info *display, int cockpit_
 	// create a render target for this cockpit texture
 	int glow_texture = (*Player_cockpit_textures)[glow_target];
 	if ( glow_texture == -1) {
-		bm_get_info(diffuse_handle, &w, &h);
+		bm_get_original_size(diffuse_handle, &w, &h);
 		glow_texture = bm_make_render_target(w, h, BMP_FLAG_RENDER_TARGET_DYNAMIC | BMP_FLAG_RENDER_TARGET_DEPTH_ATTACHMENT);
 
 		// if no render target was made, bail
@@ -8262,11 +8225,31 @@ static void ship_set_hud_cockpit_targets()
 
 	auto& hud = Ship_info[Player_ship->ship_info_index].hud_gauges;
 
-	for ( int i = 0; i < (int)hud.size(); i++ ) {
-		for ( int j = 0; j < (int)Player_displays.size(); j++ ) {
-			hud[i]->setCockpitTarget(&Player_displays[j]);
+	for (const auto& gauge : hud) {
+		for (const auto& display : Player_displays) {
+			gauge->setCockpitTarget(&display);
 		}
 	}
+}
+
+// Draw in the source image's original pixel coordinates. Background/foreground
+// rectangles crop the image rather than stretching the whole image into the display.
+static void ship_render_cockpit_display_bitmap(int bitmap, int x, int y, int w = -1, int h = -1)
+{
+	int original_w = 0, original_h = 0;
+	if (bm_get_original_size(bitmap, &original_w, &original_h) < 0 || original_w <= 0 || original_h <= 0) {
+		return;
+	}
+
+	w = w < 0 ? original_w : std::min(w, original_w);
+	h = h < 0 ? original_h : std::min(h, original_h);
+	if (w <= 0 || h <= 0) {
+		return;
+	}
+
+	gr_set_bitmap(bitmap);
+	gr_bitmap_uv(x, y, w, h, 0.0f, 0.0f,
+		static_cast<float>(w) / original_w, static_cast<float>(h) / original_h, GR_RESIZE_NONE);
 }
 
 int ship_start_render_cockpit_display(size_t cockpit_display_num)
@@ -8301,13 +8284,12 @@ int ship_start_render_cockpit_display(size_t cockpit_display_num)
 	gr_clear();
 	
 	if ( display->source >= 0 ) {
-		gr_set_bitmap(display->source);
-		gr_bitmap(0, 0, GR_RESIZE_NONE);
+		ship_render_cockpit_display_bitmap(display->source, 0, 0);
 	}
 
 	if ( display->background >= 0 ) {
-		gr_set_bitmap(display->background);
-		gr_bitmap_ex(display->offset[0], display->offset[1], display->size[0], display->size[1], 0, 0, GR_RESIZE_NONE);
+		ship_render_cockpit_display_bitmap(display->background, display->offset[0], display->offset[1],
+			display->size[0], display->size[1]);
 	}
 
 	gr_set_cull(cull);
@@ -8336,8 +8318,8 @@ void ship_end_render_cockpit_display(size_t cockpit_display_num)
 	int cull = gr_set_cull(0);
 	if ( display->foreground >= 0 ) {
 		gr_reset_clip();
-		gr_set_bitmap(display->foreground);
-		gr_bitmap_ex(display->offset[0], display->offset[1], display->size[0], display->size[1], 0, 0, GR_RESIZE_NONE);
+		ship_render_cockpit_display_bitmap(display->foreground, display->offset[0], display->offset[1],
+			display->size[0], display->size[1]);
 	}
 
 	gr_set_cull(cull);
@@ -9102,6 +9084,14 @@ static void ship_dying_frame(object *objp, int ship_num)
 			float hits_left = objp->hull_strength;
 
 			objp->hull_strength -= hits_left * (1000.0f * flFrametime) / time_left;
+		}
+
+		// the sound is started at a fixed point, so it has to be moved along with the dying ship
+		if (shipp->death_roll_snd.isValid()) {
+			auto snd_id = ship_get_sound(objp, GameSounds::DEATH_ROLL);
+			if (snd_id.isValid()) {
+				snd_update_3d_pos(shipp->death_roll_snd, gamesnd_get_game_sound(snd_id), &objp->pos, objp->radius);
+			}
 		}
 
 		// special case of VAPORIZE
@@ -9915,7 +9905,9 @@ static void ship_check_player_distance()
 		if (MULTIPLAYER_MASTER) {
 			// warn all players
 			for (idx=0; idx<MAX_PLAYERS; idx++) {
-				if (MULTI_CONNECTED(Net_players[idx]) && !MULTI_STANDALONE(Net_players[idx]) && !MULTI_OBSERVER(Net_players[idx]) && (Objects[Net_players[idx].m_player->objnum].type == OBJ_SHIP) ) {
+				if (MULTI_CONNECTED(Net_players[idx]) && !MULTI_STANDALONE(Net_players[idx])
+					&& !MULTI_OBSERVER(Net_players[idx]) && (Net_players[idx].m_player->objnum >= 0)
+					&& (Objects[Net_players[idx].m_player->objnum].type == OBJ_SHIP) ) {
 					// if bad, blow him up
 					ship_check_player_distance_sub(Net_players[idx].m_player, idx);
 				}
@@ -10803,19 +10795,18 @@ static void ship_set_default_weapons(ship *shipp, ship_info *sip)
 	{
 		wip = &Weapon_info[swp->primary_bank_weapons[i]];
 
-		if ( wip->wi_flags[Weapon::Info_Flags::Ballistic] )
+		// in FRED every bank is full, because its gun can be changed to a ballistic one
+		if (Fred_running)
 		{
-			if (Fred_running){
-				swp->primary_bank_ammo[i] = 100;
-			}
-			else
-			{
-				float capacity, size;
-				capacity = (float) sip->primary_bank_ammo_capacity[i];
-				size = (float) wip->cargo_size;
-				swp->primary_bank_ammo[i] = (int)std::lround(capacity / size);
-				swp->primary_bank_start_ammo[i] = swp->primary_bank_ammo[i];
-			}
+			swp->primary_bank_ammo[i] = 100;
+		}
+		else if ( wip->wi_flags[Weapon::Info_Flags::Ballistic] )
+		{
+			float capacity, size;
+			capacity = (float) sip->primary_bank_ammo_capacity[i];
+			size = (float) wip->cargo_size;
+			swp->primary_bank_ammo[i] = (int)std::lround(capacity / size);
+			swp->primary_bank_start_ammo[i] = swp->primary_bank_ammo[i];
 		}
 
 		swp->primary_bank_capacity[i] = sip->primary_bank_ammo_capacity[i];
@@ -11171,7 +11162,7 @@ int ship_create(matrix* orient, vec3d* pos, int ship_type, const char* ship_name
 		// if generated name will be longer than allowable name, truncate the class section of the name by the overflow
 		int char_overflow = static_cast<int>(strlen(base_name) + strlen(suffix)) - (NAME_LENGTH - 1);
 		if (char_overflow > 0) {
-			shipp->ship_name[strlen(base_name) - static_cast<size_t>(char_overflow)] = '\0';
+			SCP_truncate(shipp->ship_name, strlen(base_name) - static_cast<size_t>(char_overflow));
 		}
 
 		// complete building the name by adding suffix number
@@ -11184,6 +11175,8 @@ int ship_create(matrix* orient, vec3d* pos, int ship_type, const char* ship_name
 		strcpy_s(shipp->ship_name, ship_name);
 	}
 
+	ship_apply_replacement_textures(shipp, ship_type);
+
 	ship_set_default_weapons(shipp, sip);	//	Moved up here because ship_set requires that weapon info be valid.  MK, 4/28/98
 	ship_set(shipnum, objnum, ship_type);
 
@@ -11192,7 +11185,7 @@ int ship_create(matrix* orient, vec3d* pos, int ship_type, const char* ship_name
 	}
 
 	init_ai_object(objnum);
-	ai_clear_ship_goals( &Ai_info[shipp->ai_index] );		// only do this one here.  Can't do it in init_ai because it might wipe out goals in mission file
+	ai_clear_ship_goals( &Ai_info[shipp->ai_index] );		// called to start the ship's default behavior
 
 	// Bump the object radius to ensure that collision detection works right
 	// even when spread shields extend outside the model's natural radius
@@ -11423,10 +11416,41 @@ static void ship_model_change(int n, int ship_type)
 		sp->cockpit_model_instance = -1;
 
 	// Goober5000 - deal with texture replacement by re-applying the same code we used during parsing
-	// wookieejedi - replacement textures are loaded in mission parse, so need to load any new textures here
 	// Lafiel - this now has to happen last, as the texture replacement stuff is stored in the pmi
-	sp->load_and_apply_replacement_textures(sip->replacement_textures);
+	// the new class's list, then the ship's own mission entries, which survive the class change
+	ship_apply_replacement_textures(sp, ship_type);
 }
+
+// runtime subsystem flags kept across a ship class change (rotation locks and cargo scans are not kept)
+static const Ship::Subsystem_Flags Runtime_subsys_flags[] =
+{
+	Ship::Subsystem_Flags::Untargetable,
+	Ship::Subsystem_Flags::No_SS_targeting,
+	Ship::Subsystem_Flags::No_replace,
+	Ship::Subsystem_Flags::No_live_debris,
+	Ship::Subsystem_Flags::Vanished,
+	Ship::Subsystem_Flags::Missiles_ignore_if_dead,
+	Ship::Subsystem_Flags::Turret_protected
+};
+
+static const Ship::Weapon_Flags Runtime_subsys_weapon_flags[] =
+{
+	Ship::Weapon_Flags::Turret_Lock,
+	Ship::Weapon_Flags::Beam_Free,
+	Ship::Weapon_Flags::Tagged_Only
+};
+
+// what a subsystem keeps across a ship class change
+struct saved_subsys_state
+{
+	SCP_string name;
+	float hits_pct = 0.0f;
+	bool blown_off = false;
+
+	// which runtime flags differ from what the subsystem's class and the mission would give it, and their values
+	flagset<Ship::Subsystem_Flags> changed, values;
+	flagset<Ship::Weapon_Flags> weapon_changed, weapon_values;
+};
 
 /**
  * Change the ship class on a ship, and changing all required information
@@ -11587,22 +11611,14 @@ void change_ship_type(int n, int ship_type, int by_sexp)
 	}
 
 	// subsystems
-	int num_saved_subsystems = 0;
-	char **subsys_names = new char *[sip_orig->n_subsystems];
-	float *subsys_pcts = new float[sip_orig->n_subsystems];
-	SCP_vector<bool> subsys_blown_off(sip_orig->n_subsystems, false);
-
-	// prevent crashes in the event of a subsystem mismatch
-	for (i = 0; i < sip_orig->n_subsystems; ++i)
-	{
-		subsys_names[i] = nullptr;
-		subsys_pcts[i] = 0.0f;
-	}
+	SCP_vector<saved_subsys_state> saved_subsystems;
+	saved_subsystems.reserve(sip_orig->n_subsystems);
 
 	ss = GET_FIRST(&sp->subsys_list);
 	while ( ss != END_OF_LIST(&sp->subsys_list) )
 	{
-		if (num_saved_subsystems == sip_orig->n_subsystems)
+		int saved_index = sz2i(saved_subsystems.size());
+		if (saved_index == sip_orig->n_subsystems)
 		{
 			Error(LOCATION, "Subsystem mismatch while changing ship class from '%s' to '%s'!", sip_orig->name, sip->name);
 			break;
@@ -11617,7 +11633,7 @@ void change_ship_type(int n, int ship_type, int by_sexp)
 				while (it != target_matches.end()) {
 					ai_info* aip = &Ai_info[*it];
 					if (aip->targeted_subsys == ss) {
-						ivec3 temp = {*it, -1, num_saved_subsystems};	// -1 for the "goal" index means targeted, not actually a goal
+						ivec3 temp = {*it, -1, saved_index};	// -1 for the "goal" index means targeted, not actually a goal
 						subsystem_matches.push_back(temp);
 						aip->targeted_subsys = NULL;	// Clear this so that aip->last_subsys_target won't point to a subsystem from the old list later
 						aip->targeted_subsys_parent = -1;
@@ -11635,7 +11651,7 @@ void change_ship_type(int n, int ship_type, int by_sexp)
 				auto it = homing_matches.begin();
 				while (it != homing_matches.end()) {
 					if ((*it)->homing_subsys == ss) {
-						homing_subsystem_matches.push_back(std::make_pair(*it, num_saved_subsystems));
+						homing_subsystem_matches.emplace_back(*it, saved_index);
 						auto erasor = it;
 						++it;
 						homing_matches.erase(erasor);
@@ -11650,7 +11666,7 @@ void change_ship_type(int n, int ship_type, int by_sexp)
 				auto it = weapon_turret_matches.begin();
 				while (it != weapon_turret_matches.end()) {
 					if ((*it)->turret_subsys == ss) {
-						weapon_turret_subsystem_matches.push_back(std::make_pair(*it, num_saved_subsystems));
+						weapon_turret_subsystem_matches.emplace_back(*it, saved_index);
 						auto erasor = it;
 						++it;
 						weapon_turret_matches.erase(erasor);
@@ -11665,7 +11681,7 @@ void change_ship_type(int n, int ship_type, int by_sexp)
 				auto it = last_targeted_matches.begin();
 				while (it != last_targeted_matches.end()) {
 					if (sp->last_targeted_subobject[*it] == ss) {
-						last_targeted_subsystem_matches.push_back(std::make_pair(*it, num_saved_subsystems));
+						last_targeted_subsystem_matches.emplace_back(*it, saved_index);
 						auto erasor = it;
 						++it;
 						last_targeted_matches.erase(erasor);
@@ -11677,21 +11693,37 @@ void change_ship_type(int n, int ship_type, int by_sexp)
 		}
 
 		// save subsys information
-		subsys_names[num_saved_subsystems] = new char[NAME_LENGTH];
-		strcpy(subsys_names[num_saved_subsystems], ss->system_info->subobj_name);
+		saved_subsys_state saved;
+		saved.name = ss->system_info->subobj_name;
 
 		if (ss->max_hits > 0.0f)
-			subsys_pcts[num_saved_subsystems] = ss->current_hits / ss->max_hits;
+			saved.hits_pct = ss->current_hits / ss->max_hits;
 		else
-			subsys_pcts[num_saved_subsystems] = ss->max_hits;
+			saved.hits_pct = ss->max_hits;
 
 		// extra check
-		Assert(subsys_pcts[num_saved_subsystems] >= 0.0f && subsys_pcts[num_saved_subsystems] <= 1.0f);
-		CLAMP(subsys_pcts[num_saved_subsystems], 0.0f, 1.0f);
+		Assert(saved.hits_pct >= 0.0f && saved.hits_pct <= 1.0f);
+		CLAMP(saved.hits_pct, 0.0f, 1.0f);
 
-		subsys_blown_off[num_saved_subsystems] = subsystem_submodels_blown_off(sp, ss);
+		saved.blown_off = subsystem_submodels_blown_off(sp, ss);
 
-		num_saved_subsystems++;
+		// only carry over what changed during the mission, so the old class's table settings don't override the new class's
+		{
+			flagset<Ship::Subsystem_Flags> default_flags;
+			flagset<Ship::Weapon_Flags> default_weapon_flags;
+			resolve_subsystem_flags(*ss->system_info, default_flags, default_weapon_flags);
+			if (sp->flags[Ship::Ship_Flags::Lock_all_turrets_initially] && ss->system_info->type == SUBSYSTEM_TURRET)
+				default_weapon_flags.set(Ship::Weapon_Flags::Turret_Lock);
+
+			saved.values = ss->flags;
+			saved.weapon_values = ss->weapons.flags;
+			for (auto flag : Runtime_subsys_flags)
+				saved.changed.set(flag, ss->flags[flag] != default_flags[flag]);
+			for (auto flag : Runtime_subsys_weapon_flags)
+				saved.weapon_changed.set(flag, ss->weapons.flags[flag] != default_weapon_flags[flag]);
+		}
+
+		saved_subsystems.push_back(std::move(saved));
 		ss = GET_NEXT(ss);
 	}
 	Assertion(target_matches.empty(), "Failed to find matches for every currently-targeted subsystem on ship %s in change_ship_type(); get a coder!\n", sp->ship_name);
@@ -11797,18 +11829,40 @@ void change_ship_type(int n, int ship_type, int by_sexp)
 	// fix up the subsystems
 	subsys_set( sp->objnum );
 
+	// lock-all-turrets is part of every turret's default, as at ship creation; a turret freed since then is restored below
+	if (sp->flags[Ship::Ship_Flags::Lock_all_turrets_initially])
+	{
+		for (auto turret : list_range(&sp->subsys_list))
+		{
+			if (turret->system_info->type == SUBSYSTEM_TURRET)
+				turret->weapons.flags.set(Ship::Weapon_Flags::Turret_Lock);
+		}
+	}
+
 	// Goober5000 - restore the subsystem percentages
 	ss = GET_FIRST(&sp->subsys_list);
 	int ss_index = 0;
 	while ( ss != END_OF_LIST(&sp->subsys_list) )
 	{
-		for (i = 0; i < num_saved_subsystems; i++)
+		for (i = 0; i < sz2i(saved_subsystems.size()); i++)
 		{
-			if (!subsystem_stricmp(ss->system_info->subobj_name, subsys_names[i]))
+			const auto &saved = saved_subsystems[i];
+			if (!subsystem_stricmp(ss->system_info->subobj_name, saved.name.c_str()))
 			{
-				ss->current_hits = ss->max_hits * subsys_pcts[i];
-				if (subsys_blown_off[i])
+				ss->current_hits = ss->max_hits * saved.hits_pct;
+				if (saved.blown_off)
 					blow_off_subsystem_submodels(sp, ss);
+
+				for (auto flag : Runtime_subsys_flags)
+				{
+					if (saved.changed[flag])
+						ss->flags.set(flag, saved.values[flag]);
+				}
+				for (auto flag : Runtime_subsys_weapon_flags)
+				{
+					if (saved.weapon_changed[flag])
+						ss->weapons.flags.set(flag, saved.weapon_values[flag]);
+				}
 
 				// MageKing17 - Every AI doing something with this subsystem must transfer to the new one.
 				{
@@ -11918,13 +11972,6 @@ void change_ship_type(int n, int ship_type, int by_sexp)
 	}
 
 	last_targeted_subsystem_matches.clear();
-
-	// now free the memory
-	for (i = 0; i < sip_orig->n_subsystems; i++)
-		delete[] subsys_names[i];
-	
-	delete [] subsys_names;
-	delete [] subsys_pcts;
 
 	// Goober5000 - collect data about whatever is currently docked and compare the dockpoints on the two models
 	auto dock_ptr = objp->dock_list;
@@ -12099,7 +12146,7 @@ void change_ship_type(int n, int ship_type, int by_sexp)
 		}
 	}
 
-	if (!Fred_running) {
+	if (!Fred_running && sp->wingnum >= 0) {
 		// wookieejedi - set up wingman status index
 		// note, p_objp is allowed to be nullptr in hud_wingman_status_set_index 
 		// specifically for the situation when there is no parse object, 
@@ -13727,7 +13774,8 @@ bool ship_secondary_bank_can_dual_fire(const ship *shipp, int bank)
 //	code comes aruond and fires it.
 // allow_swarm -> default value is 0... since swarm missiles are fired over several frames,
 //                need to avoid firing when normally called
-int ship_fire_secondary( object *obj, int allow_swarm, bool rollback_shot )
+// detonate_only -> only detonate remote weapons already in flight; never fire a new one
+int ship_fire_secondary( object *obj, int allow_swarm, bool rollback_shot, bool detonate_only )
 {
 	int			n, weapon_idx, j, bank, bank_adjusted, num_fired;
 	ushort		starting_sig = 0;
@@ -13843,6 +13891,10 @@ int ship_fire_secondary( object *obj, int allow_swarm, bool rollback_shot )
 				swp->next_secondary_fire_stamp[bank] = timestamp(MAX((int) flFrametime*3000, 250));
 			}
 		}
+		return 0;
+	}
+
+	if (detonate_only) {
 		return 0;
 	}
 
@@ -14345,6 +14397,61 @@ done_secondary:
 	return num_fired;
 }
 
+bool ship_secondary_is_plain_dumbfire(const ship_weapon* swp, int bank)
+{
+	if (bank < 0 || bank >= swp->num_secondary_banks) {
+		return false;
+	}
+
+	const int weapon_idx = swp->secondary_bank_weapons[bank];
+	if (weapon_idx < 0 || weapon_idx >= weapon_info_size()) {
+		return false;
+	}
+
+	const auto& wip = Weapon_info[weapon_idx];
+	return !wip.is_homing() && !wip.wi_flags[Weapon::Info_Flags::Swarm] && !wip.wi_flags[Weapon::Info_Flags::Corkscrew];
+}
+
+// allow_swarm would also skip the cooldown, but fires from a swarm or corkscrew volley's bank while one is in flight
+int ship_fire_secondary_from_packet(object* objp, bool rollback_shot, int bank, bool dual_fire)
+{
+	// a rollback shot fires later in the frame than its packet was read, so the ship may be gone
+	if (objp->type != OBJ_SHIP) {
+		return 0;
+	}
+
+	ship* shipp = &Ships[objp->instance];
+	ship_weapon* swp = &shipp->weapons;
+	const int server_bank = swp->current_secondary_bank;
+	const bool server_dual_fire = shipp->flags[Ship_Flags::Secondary_dual_fire];
+
+	// homing, swarm and corkscrew banks fire from the control flags; a bank out of step (an older client sends none)
+	// would fire them twice
+	const int fired_bank = (bank >= 0 && bank < swp->num_secondary_banks) ? bank : server_bank;
+	if (!ship_secondary_is_plain_dumbfire(swp, fired_bank)) {
+		return 0;
+	}
+
+	swp->current_secondary_bank = fired_bank;
+	shipp->flags.set(Ship_Flags::Secondary_dual_fire, dual_fire);
+	swp->next_secondary_fire_stamp[fired_bank] = timestamp(0);
+	const int num_fired = ship_fire_secondary(objp, 0, rollback_shot);
+	shipp->flags.set(Ship_Flags::Secondary_dual_fire, server_dual_fire);
+
+	if (server_bank != fired_bank) {
+		// emptying a bank delays the next one by a second, but if the control flags switched to it first it only has a
+		// cycle's quarter second; a longer wait is its own reload and stays
+		const int next_bank = swp->current_secondary_bank;
+		if (next_bank != fired_bank && timestamp_until(swp->next_secondary_fire_stamp[next_bank]) <= BANK_SWITCH_DELAY) {
+			swp->next_secondary_fire_stamp[next_bank] = timestamp(1000);
+		}
+
+		// only the control flags say which bank the client is on now; this packet may be older than them
+		swp->current_secondary_bank = server_bank;
+	}
+	return num_fired;
+}
+
 // Goober5000
 static bool primary_out_of_ammo(const ship_weapon *swp, int bank)
 {
@@ -14749,8 +14856,7 @@ void wing_bash_ship_name(char *ship_name, const char *wing_name, int ordinal)
 	if (strlen(wing_name) > max_name_len)
 	{
 		Warning(LOCATION, "Wing name %s is too long; truncating name for ship", wing_name);
-		strncpy(ship_name, wing_name, max_name_len);
-		ship_name[max_name_len] = '\0';
+		SCP_truncate_copy(ship_name, wing_name, max_name_len);
 	}
 	else
 		strcpy(ship_name, wing_name);
@@ -15573,6 +15679,20 @@ int ship_find_subsys(const ship *sp, const char *ss_name)
 			return count;
 		count++;
 		ss = GET_NEXT( ss );
+	}
+
+	return -1;
+}
+
+/**
+ * Searches for the subsystem with the given name in the ship class's list of subsystems, and returns its index or -1 if not found.
+ */
+int ship_class_find_subsys(const ship_info *sip, const char *subsys_name)
+{
+	for (int i = 0; i < sip->n_subsystems; ++i)
+	{
+		if (!subsystem_stricmp(sip->subsystems[i].subobj_name, subsys_name))
+			return i;
 	}
 
 	return -1;
@@ -17383,7 +17503,7 @@ bool ship_subsys_has_instance_name(const ship_subsys *ss)
 		return false;
 }
 
-void ship_subsys_set_name(ship_subsys* ss, const char* n_name) { strncpy(ss->sub_name, n_name, NAME_LENGTH - 1); }
+void ship_subsys_set_name(ship_subsys* ss, const char* n_name) { SCP_truncate_copy(ss->sub_name, n_name); }
 
 //from aiturret.cpp. Less include...problems...this way.
 extern flagset<Weapon::Info_Flags> turret_weapon_aggregate_flags(const ship_weapon *swp);
@@ -19013,7 +19133,20 @@ void ship_page_in()
 				// Model already loaded
 				model_previously_loaded = it->model_num;
 
-				if ((sip->n_subsystems > 0) && (sip->subsystems[0].model_num > -1)) {
+				// The class found above may only have model_num set (e.g. by a briefing closeup) without
+				// linked subsystems.  If this class is already linked to this model, keep its links rather
+				// than clearing them and relying on ship_copy_subsystem_fixup() to find another source.
+				bool sip_already_linked = (sip->n_subsystems > 0);
+				for (k = 0; k < sip->n_subsystems; k++) {
+					if (sip->subsystems[k].model_num != model_previously_loaded) {
+						sip_already_linked = false;
+						break;
+					}
+				}
+
+				if (sip_already_linked) {
+					ship_previously_loaded = i;
+				} else if ((sip->n_subsystems > 0) && (sip->subsystems[0].model_num > -1)) {
 					ship_previously_loaded = (int)std::distance(Ship_info.begin(), it);
 
 					// It is possible in some cases for sip->model_num to change, and for subsystems->model_num
@@ -19138,23 +19271,11 @@ void ship_page_in()
 	}
 
 	// page in replacement textures - Goober5000
-	for (i = 0; i < MAX_SHIPS; i++)
-	{
-		// is this a valid ship?
-		if (Ships[i].objnum >= 0)
-		{
-			polymodel_instance* pmi = object_get_model_instance(&Objects[Ships[i].objnum]);
-			// do we have any textures?
-			if (pmi->texture_replace != nullptr)
-			{
-				// page in replacement textures
-				for (const auto& texture : *pmi->texture_replace)
-				{
-					if (texture >= 0) {
-						bm_page_in_texture(texture);
-					}
-				}
-			}
+	// from each ship's final instance, so textures of a class it left before paging (the red-alert class restore)
+	// are not loaded
+	for (i = 0; i < MAX_SHIPS; i++) {
+		if (Ships[i].objnum >= 0) {
+			modelinstance_page_in_replacement_textures(object_get_model_instance(&Objects[Ships[i].objnum]));
 		}
 	}
 
@@ -20378,7 +20499,7 @@ int damage_type_add(const char *name)
 
 	DamageTypeStruct dts;
 
-	strncpy(dts.name, name, NAME_LENGTH-1);
+	SCP_truncate_copy(dts.name, name);
 
 	if(strlen(name) > NAME_LENGTH - 1)
 	{
@@ -20506,8 +20627,8 @@ const char *TypeNames[] = {
 	"cap",
 	"instant cap",
 	"set",
-	"load",
 	"store",
+	"load",
 	"random"
 };
 
@@ -20811,7 +20932,7 @@ ArmorType::ArmorType(const char* in_name)
 		Warning(LOCATION, "Armor name %s is " SIZE_T_ARG " characters too long, and will be truncated", in_name, len - NAME_LENGTH);
 	}
 	
-	strncpy(Name, in_name, NAME_LENGTH-1);
+	SCP_truncate_copy(Name, in_name);
 }
 
 void ArmorType::ParseData()
@@ -21181,17 +21302,6 @@ void parse_weapon_targeting_priorities()
 		}
 	}
 }
-
-/* Currently unused
-static int ship_get_subobj_model_num(ship_info* sip, char* subobj_name) 
-{
-	for (int i = 0; i < sip->n_subsystems; i++) {
-		if (!subsystem_stricmp(sip->subsystems[i].subobj_name, subobj_name))
-			return sip->subsystems[i].subobj_num;
-	}
-
-	return -1;
-}*/
 
 void init_path_metadata(path_metadata& metadata)
 {
@@ -21722,7 +21832,6 @@ void ship_render(object* obj, model_draw_list* scene)
 	auto pmi = model_get_instance(shipp->model_instance_num);
 	auto pm = model_get(pmi->model_num);
 
-	model_clear_instance(sip->model_num);
 	model_instance_clear_arcs(pm, pmi);
 
 	// Only render electrical arcs if within 500m of the eye (for a 10m piece)

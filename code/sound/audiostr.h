@@ -12,6 +12,8 @@
 #ifndef _AUDIOSTR_H
 #define _AUDIOSTR_H
 
+#include "sound/IAudioFile.h"
+
 
 
 // type of audio stream
@@ -40,6 +42,16 @@ int audiostream_open( const char * filename, int type );
 
 // Opens wave file contents previously loaded into memory but doesn't play them.
 int audiostream_open_mem( const uint8_t* snddata, size_t snd_len, int type );
+
+/**
+ * @brief Reads the properties of the file that a message with this wave name would play, without playing it
+ *
+ * @param[in] filename The wave name, with or without an extension
+ * @param[out] props The properties, left at their defaults if the file could not be read as audio
+ * @param[out] size The size of the file in bytes
+ * @return @c false if there is no such file
+ */
+bool audiostream_get_voice_info(const char* filename, sound::AudioFileProperties& props, size_t& size);
 
 // Closes the opened wave file.  This doesn't have to be
 // called between songs, because when you open the next

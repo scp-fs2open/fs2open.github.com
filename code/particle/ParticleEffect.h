@@ -22,6 +22,7 @@ class EffectHost;
 
 //Due to parsing shenanigans in weapons, this needs a forward-declare here
 int parse_weapon(int, bool, const char*);
+void weapon_do_post_parse();
 namespace scripting::api {
 	particle::ParticleEffectHandle getLegacyScriptingParticleEffect(int bitmap, bool reversed);
 }
@@ -133,6 +134,7 @@ public:
 	friend struct ParticleParse;
 	friend class ParticleManager;
 	friend int ::parse_weapon(int, bool, const char*);
+	friend void ::weapon_do_post_parse();
 	friend ParticleEffectHandle scripting::api::getLegacyScriptingParticleEffect(int bitmap, bool reversed);
 	friend bool move_particle(float frametime, particle* part);
 	friend bool render_particle(particle* part);
@@ -197,7 +199,7 @@ public:
 	float m_particleChance; //Deprecated. Use particle num random ranges instead.
 	float m_distanceCulled; //Kinda deprecated. Only used by the oldest of legacy effects.
 
-	matrix getNewDirection(const matrix& hostOrientation, const std::optional<vec3d>& normal) const;
+	matrix getNewDirection(const matrix& hostOrientation, const std::optional<vec3d>& normal, const effects::EffectAttachment& attachment) const;
 	vec3d adaptPosition(const vec3d& pos, const effects::EffectAttachment& attachment) const;
 
 	template<bool isPersistent>

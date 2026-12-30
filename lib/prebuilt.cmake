@@ -2,7 +2,7 @@
 # NOTE: These variables must be cached to allow QtFRED to use Qt6 prebuilt libs
 #       without setting Qt6 up project wide
 
-set(PREBUILT_VERSION_NAME "b561f6e8" CACHE INTERNAL "")
+set(PREBUILT_VERSION_NAME "3e9b7bcc" CACHE INTERNAL "")
 set(ANDROID_PREBUILT_VERSION_NAME "android-prebuilts-v1" CACHE INTERNAL "")
 
 set(FSO_PREBUILT_OVERRIDE "" CACHE PATH "Path to the prebuilt binaries, if empty the binaries will be downloaded.")

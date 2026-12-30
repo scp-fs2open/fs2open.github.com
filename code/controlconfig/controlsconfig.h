@@ -296,6 +296,8 @@ enum IoActionId : int {
 	JOY_BANK_AXIS									= 126,
 	JOY_ABS_THROTTLE_AXIS							= 127,
 	JOY_REL_THROTTLE_AXIS							= 128,
+	JOY_LATERAL_THRUST_AXIS							= 129,
+	JOY_VERTICAL_THRUST_AXIS						= 130,
 
 	//!< @n
 	//! Communication menu controls
@@ -326,7 +328,7 @@ enum IoActionId : int {
 // Constants for array-based checking (within Control_config) for the axis actions.
 // z64: Yes, this is hackish. No I don't really like it.
 const int JOY_AXIS_BEGIN = JOY_HEADING_AXIS;
-const int JOY_AXIS_END = JOY_REL_THROTTLE_AXIS + 1;
+const int JOY_AXIS_END = JOY_VERTICAL_THRUST_AXIS + 1;
 const int NUM_JOY_AXIS_ACTIONS = JOY_AXIS_END - JOY_AXIS_BEGIN;
 
 /*!
@@ -340,10 +342,13 @@ enum {
 	BANK,
 	ABS_THROTTLE,
 	REL_THROTTLE,
+	LATERAL_THRUST,
+	VERTICAL_THRUST,
 
 	NUM_VALUES
 };
 }
+static_assert(NUM_JOY_AXIS_ACTIONS == Action::NUM_VALUES);
 
 /*!
  * @brief Current value of an absolute axis action, combined from all of its inputs
@@ -427,7 +432,7 @@ public:
 	bool invert_agnostic_equals(const CC_bind &B) const;
 
 	/*!
-	 * Clears the binding and flags.  Some flags are retained.
+	 * Clears the binding and flags.  An empty binding must have no flags, or it won't match the empty slots in a preset.
 	 */
 	void clear();
 
@@ -467,12 +472,13 @@ public:
 	SCP_string textify() const;
 
 	/*!
-	 * Sets the inversion state of this binding according to the passed bool. True = inverted, false = normal
+	 * Sets the inversion state of this binding according to the passed bool. True = inverted, false = normal.
+	 * Does nothing if not bound.
 	 */
 	void invert(bool);
 
 	/*!
-	 * Toggles the inversion state
+	 * Toggles the inversion state.  Does nothing if not bound.
 	 */
 	void invert_toggle();
 

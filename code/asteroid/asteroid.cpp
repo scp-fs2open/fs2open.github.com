@@ -1486,8 +1486,6 @@ void asteroid_render(object * obj, model_draw_list *scene)
 
 		Assert( asp->flags & AF_USED );
 
-		model_clear_instance( Asteroid_info[asp->asteroid_type].subtypes[asp->asteroid_subtype].model_number);
-
 		model_render_params render_info;
 
 		uint64_t render_flags = MR_IS_ASTEROID;
@@ -2172,7 +2170,7 @@ static SCP_string setup_display_name(SCP_string name)
 	}
 
 	if (split == std::string::npos)
-		return XSTR("Asteroid", 431);
+		return XSTR("asteroid", 431);
 
 	char newName[NAME_LENGTH];
 	strcpy_s(newName, thisSpecies);

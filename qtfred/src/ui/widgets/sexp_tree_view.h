@@ -151,6 +151,8 @@ class sexp_tree_view: public QTreeWidget, public ISexpTreeUI {
 
 	//! Nulls out all tree_nodes[].handle pointers. Used before a visual rebuild.
 	void reset_handles();
+	// clearing the widget frees every item, so the model's handles are nulled with it
+	void clear();
 
 	//! Loads sexp data from the game's Sexp_nodes[] into the model via _model.load_tree_data(),
 	//! then clears and rebuilds the visual tree.
@@ -172,6 +174,11 @@ class sexp_tree_view: public QTreeWidget, public ISexpTreeUI {
 
 	//! Sets item_index and syncs the Qt selection to match the corresponding tree item.
 	void setCurrentItemIndex(int index);
+
+	void setRootDragEnabled(bool enabled)
+	{
+		_rootDragEnabled = enabled;
+	}
 
 	int& select_sexp_node = _model.select_sexp_node;  //!< Used to pre-select a node on dialog open.
 
@@ -276,6 +283,7 @@ class sexp_tree_view: public QTreeWidget, public ISexpTreeUI {
 	{
 		auto* sc = new QShortcut(key, this);
 		sc->setContext(Qt::WidgetShortcut);
+		sc->setAutoRepeat(false); // holding Delete would remove one row after another
 		connect(sc, &QShortcut::activated, this,
 			[this, gate = std::move(gate), action = std::move(action)]() {
 				if (_currently_editing || _opPopupActive)
@@ -340,6 +348,7 @@ class sexp_tree_view: public QTreeWidget, public ISexpTreeUI {
 	int _opNodeIndex = -1;          //!< tree_nodes[] index of the node being edited via popup
 	bool _opPopupActive = false;    //!< True while the popup is shown and accepting input
 	QPoint _dragStartPos;           //!< Mouse position where the current root drag started
+	bool _rootDragEnabled = true;   //!< Root items can be reordered by dragging
 	QTreeWidgetItem* _dragSourceRoot = nullptr; //!< Root item being dragged (root-level reordering only)
 	bool _dragging = false;                     //!< True once drag distance threshold has been exceeded
 

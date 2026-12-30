@@ -168,11 +168,13 @@ void control_config_common_init_bindings() {
 	(TOGGLE_GLIDING,                          KEY_ALTED | KEY_G, -1, SHIP_TAB, 1775, "Toggle Gliding",     CC_TYPE_TRIGGER)
 
 	// flight controls (axes)
-	(JOY_HEADING_AXIS,                     JOY_X_AXIS, MOUSE_X_AXIS, SHIP_TAB, 1016, "Turn (Yaw) Axis",        CC_TYPE_AXIS_REL)
-	(JOY_PITCH_AXIS,                       JOY_Y_AXIS, MOUSE_Y_AXIS, SHIP_TAB, 1017, "Pitch Axis",             CC_TYPE_AXIS_REL)
-	(JOY_BANK_AXIS,                       JOY_RX_AXIS,           -1, SHIP_TAB, 1018, "Bank Axis",              CC_TYPE_AXIS_REL)
+	(JOY_HEADING_AXIS,                     JOY_X_AXIS, MOUSE_X_AXIS, SHIP_TAB, 1016, "Turn (Yaw) Axis",        CC_TYPE_AXIS_REL, false, CONFLICT_GROUP_DEFAULT | CONFLICT_GROUP_PHOTO_MODE)
+	(JOY_PITCH_AXIS,                       JOY_Y_AXIS, MOUSE_Y_AXIS, SHIP_TAB, 1017, "Pitch Axis",             CC_TYPE_AXIS_REL, false, CONFLICT_GROUP_DEFAULT | CONFLICT_GROUP_PHOTO_MODE)
+	(JOY_BANK_AXIS,                       JOY_RX_AXIS,           -1, SHIP_TAB, 1018, "Bank Axis",              CC_TYPE_AXIS_REL, false, CONFLICT_GROUP_DEFAULT | CONFLICT_GROUP_PHOTO_MODE)
 	(JOY_ABS_THROTTLE_AXIS,                        -1,           -1, SHIP_TAB, 1019, "Absolute Throttle Axis", CC_TYPE_AXIS_ABS)
 	(JOY_REL_THROTTLE_AXIS,                        -1,           -1, SHIP_TAB, 1020, "Relative Throttle Axis", CC_TYPE_AXIS_REL)
+	(JOY_LATERAL_THRUST_AXIS,                      -1,           -1, SHIP_TAB, 1948, "Lateral Thrust Axis",    CC_TYPE_AXIS_REL, false, CONFLICT_GROUP_DEFAULT | CONFLICT_GROUP_PHOTO_MODE)
+	(JOY_VERTICAL_THRUST_AXIS,                     -1,           -1, SHIP_TAB, 1949, "Vertical Thrust Axis",   CC_TYPE_AXIS_REL, false, CONFLICT_GROUP_DEFAULT | CONFLICT_GROUP_PHOTO_MODE)
 
 	// weapons
 	(FIRE_PRIMARY,                                    KEY_LCTRL,  0, WEAPON_TAB, 1, "Fire Primary Weapon",                    CC_TYPE_CONTINUOUS)
@@ -1195,6 +1197,8 @@ void LoadEnumsIntoActionMap() {
 	ADD_ENUM_TO_ACTION_MAP(JOY_BANK_AXIS)
 	ADD_ENUM_TO_ACTION_MAP(JOY_ABS_THROTTLE_AXIS)
 	ADD_ENUM_TO_ACTION_MAP(JOY_REL_THROTTLE_AXIS)
+	ADD_ENUM_TO_ACTION_MAP(JOY_LATERAL_THRUST_AXIS)
+	ADD_ENUM_TO_ACTION_MAP(JOY_VERTICAL_THRUST_AXIS)
 
 	ADD_ENUM_TO_ACTION_MAP(COMMS_MENU_MOVE_UP)
 	ADD_ENUM_TO_ACTION_MAP(COMMS_MENU_MOVE_DOWN)
@@ -2577,7 +2581,7 @@ void CC_bind::clear()
 {
 	cid = CID_NONE;
 	btn = -1;
-	flags &= ~(CCF_AXIS); // Clear all flags except these
+	flags = 0;
 }
 
 bool CC_bind::empty() const
@@ -2602,6 +2606,10 @@ char CC_bind::get_flags() const
 
 void CC_bind::invert(bool inv)
 {
+	if (empty()) {
+		return;
+	}
+
 	if (inv) {
 		flags |= CCF_INVERTED;
 	} else {
@@ -2610,7 +2618,7 @@ void CC_bind::invert(bool inv)
 }
 
 void CC_bind::invert_toggle() {
-	flags ^= CCF_INVERTED;
+	invert(!is_inverted());
 }
 
 

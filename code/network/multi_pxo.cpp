@@ -769,11 +769,11 @@ ui_button_info Multi_pxo_pinfo_buttons[GR_NUM_RESOLUTIONS][MULTI_PXO_PINFO_NUM_B
 UI_XSTR Multi_pxo_pinfo_text[GR_NUM_RESOLUTIONS][MULTI_PXO_PINFO_NUM_TEXT] = {
 	{ // GR_640
 		{ "Medals",		1037,		319,	433,	UI_XSTR_COLOR_GREEN,	-1, &Multi_pxo_pinfo_buttons[0][MULTI_PXO_PINFO_MEDALS].button },
-		{ "Ok",			345,		382,	433,	UI_XSTR_COLOR_PINK,	-1, &Multi_pxo_pinfo_buttons[0][MULTI_PXO_PINFO_OK].button },
+		{ "ok",			345,		382,	433,	UI_XSTR_COLOR_PINK,	-1, &Multi_pxo_pinfo_buttons[0][MULTI_PXO_PINFO_OK].button },
 	},
 	{ // GR_1024
 		{ "Medals",		1037,		510,	695,	UI_XSTR_COLOR_GREEN,	-1, &Multi_pxo_pinfo_buttons[1][MULTI_PXO_PINFO_MEDALS].button },
-		{ "Ok",			345,		611,	695,	UI_XSTR_COLOR_PINK,	-1, &Multi_pxo_pinfo_buttons[1][MULTI_PXO_PINFO_OK].button },
+		{ "ok",			345,		611,	695,	UI_XSTR_COLOR_PINK,	-1, &Multi_pxo_pinfo_buttons[1][MULTI_PXO_PINFO_OK].button },
 	}
 };
 
@@ -2162,8 +2162,7 @@ void multi_pxo_channel_count_update(char *name, int count)
 void multi_pxo_set_status_text(const char *txt)
 {
 	// copy in the text
-	memset(Multi_pxo_status_text, 0, MAX_PXO_TEXT_LEN);
-	strncpy(Multi_pxo_status_text, txt, MAX_PXO_TEXT_LEN-1);
+	SCP_truncate_copy(Multi_pxo_status_text, txt);
 
 	// make sure it fits properly
 	font::force_fit_string(Multi_pxo_status_text, MAX_PXO_TEXT_LEN-1, Multi_pxo_status_coords[gr_screen.res][2]);
@@ -3198,10 +3197,7 @@ void multi_pxo_chat_process()
 		}
 	} else if((Multi_pxo_chat_input.pressed() && (msg[0] != '\0')) || (strlen(msg) >= MAX_CHAT_LINE_LEN)) { 
 		// tack on the null terminator in the boundary case
-		size_t x = strlen(msg);
-		if(x >= MAX_CHAT_LINE_LEN){
-			msg[MAX_CHAT_LINE_LEN-1] = '\0';
-		}		
+		SCP_truncate(msg, MAX_CHAT_LINE_LEN - 1);
 
 		// ignore "/nick" commands
 		if(multi_pxo_is_nick_command(msg)){

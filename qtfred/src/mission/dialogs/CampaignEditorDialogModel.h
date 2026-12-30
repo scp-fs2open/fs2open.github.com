@@ -25,9 +25,6 @@ struct CampaignBranchData {
 	SCP_string next_mission_name;
 	bool is_loop = false;
 	bool is_fork = false; // Not currently supported by FRED, but good to have
-	SCP_string loop_description;
-	SCP_string loop_briefing_anim;
-	SCP_string loop_briefing_sound;
 };
 
 
@@ -47,6 +44,9 @@ struct CampaignMissionData {
 	CampaignSpecialMode special_mode_hint = CampaignSpecialMode::Loop;
 
 	SCP_vector<CampaignBranchData> branches;
+	SCP_string loop_description;
+	SCP_string loop_briefing_anim;
+	SCP_string loop_briefing_sound;
 };
 
 struct ICampaignEditorTreeOps {

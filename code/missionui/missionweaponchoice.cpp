@@ -44,6 +44,7 @@
 #include "render/3d.h"
 #include "render/batching.h"
 #include "ship/ship.h"
+#include "utils/unicode.h"
 #include "weapon/weapon.h"
 
 
@@ -478,7 +479,7 @@ void wl_pick_icon_from_list(int index);
 void pick_from_ship_slot(int num);
 void start_weapon_animation(int weapon_class);
 void stop_weapon_animation();
-int wl_get_pilot_subsys_index(p_object *pobjp);
+subsys_status *wl_get_pilot_subsys(p_object *pobjp);
 
 void wl_reset_to_defaults();
 
@@ -578,29 +579,16 @@ int wl_carried_icon_moved()
 }
 
 /**
- * @return the index for the pilot subsystem in the parse object
+ * @return the pilot subsystem in the parse object
  */
-int wl_get_pilot_subsys_index(p_object *pobjp)
+subsys_status *wl_get_pilot_subsys(p_object *pobjp)
 {
-	int pilot_index, start_index, end_index, i;
-
-	// see if there is a PILOT subystem
-	start_index = pobjp->subsys_index;
-	end_index = start_index + pobjp->subsys_count;
-	pilot_index = -1;
-	for ( i = start_index; i < end_index; i++ ) {
-		if ( !subsystem_stricmp(Subsys_status[i].name, NOX("pilot") ) ) {
-			pilot_index = i;
-			break;
-		}
-	}
-
-	if ( pilot_index == -1 ) {
+	auto ss = parse_get_subsys_status(pobjp, NOX("Pilot"));
+	if ( ss == nullptr ) {
 		Error(LOCATION,"Parse object doesn't have a pilot subsystem\n");
-		return -1;
 	}
 
-	return pilot_index;
+	return ss;
 }
 
 // ---------------------------------------------------------------------------------
@@ -840,7 +828,6 @@ void draw_3d_overhead_view(int model_num,
 
 		Glowpoint_use_depth_buffer = false;
 
-		model_clear_instance(model_num);
 		int model_instance = -1;
 		model_get_cached_ui_render_instance_for_class(render_info, model_num, sip, &model_instance);
 		polymodel* pm = model_get(model_num);
@@ -1714,7 +1701,7 @@ void wl_get_ship_weapons(int ship_index, int *wep, int *wep_count)
  */
 void wl_get_parseobj_weapons(int sa_index, int ship_class, int *wep, int *wep_count)
 {
-	int				i,	pilot_index;
+	int				i;
 	subsys_status	*ss;
 	ship_info		*sip;
 	p_object			*pobjp;
@@ -1722,12 +1709,9 @@ void wl_get_parseobj_weapons(int sa_index, int ship_class, int *wep, int *wep_co
 	pobjp = &Parse_objects[sa_index];
 	sip = &Ship_info[ship_class];
 
-	pilot_index = wl_get_pilot_subsys_index(pobjp);
-
-	if ( pilot_index == -1 )
+	ss = wl_get_pilot_subsys(pobjp);
+	if ( ss == nullptr )
 		return;
-
-	ss = &Subsys_status[pilot_index];
 
 	if ( ss->primary_banks[0] != SUBSYS_STATUS_NO_CHANGE ) {
 		for ( i=0; i < MAX_SHIP_PRIMARY_BANKS; i++ ) {
@@ -2347,6 +2331,15 @@ void weapon_select_render(float  /*frametime*/)
 	}
 }
 
+// gets the bytes of the character that contains byte index, so the wipe never splits a character
+static void wl_get_wipe_char_bounds(const char *str, size_t index, size_t len, size_t &char_start, size_t &char_end)
+{
+	char_start = unicode::truncation_length(str, index);
+	char_end = char_start + 1;
+	while (char_end < len && unicode::truncation_length(str, char_end) != char_end)
+		++char_end;
+}
+
 /**
  * Draw the weapon description text
  * @note this wipes in
@@ -2368,7 +2361,7 @@ void wl_render_weapon_desc(float frametime)
 	}
 
 	// render the normal version of the weapom desc
-	char bright_char[WEAPON_DESC_MAX_LINES];			// one bright char per line
+	SCP_string bright_char;			// the bright char of the line being drawn
 	if (!Weapon_desc_wipe_done) {
 		// draw mid-wipe version
 		// decide which char is last (and bright)
@@ -2381,20 +2374,22 @@ void wl_render_weapon_desc(float frametime)
 
 			if (bright_char_index < curr_len) {
 				// save bright char and plunk in some nulls to shorten string
-				bright_char[i] = Weapon_desc_lines[i][bright_char_index];
-				Weapon_desc_lines[i][bright_char_index] = '\0';
+				size_t char_start, char_end;
+				wl_get_wipe_char_bounds(Weapon_desc_lines[i], bright_char_index, curr_len, char_start, char_end);
+				bright_char.assign(Weapon_desc_lines[i] + char_start, char_end - char_start);
+				Weapon_desc_lines[i][char_start] = '\0';
 
 				// draw the strings
-				gr_set_color_fast(&Color_white);			
+				gr_set_color_fast(&Color_white);
 				gr_string(weapon_title_coords[0], weapon_title_coords[1]+(line_height*i), Weapon_desc_lines[i], GR_RESIZE_MENU);
 
 				// draw the bright letters
 				gr_set_color_fast(&Color_bright_white);
 				gr_get_string_size(&w, &h, Weapon_desc_lines[i], 1.0f, curr_len);
-				gr_printf_menu(weapon_title_coords[0]+w, weapon_title_coords[1]+(line_height*i), "%c", bright_char[i]);
+				gr_printf_menu(weapon_title_coords[0]+w, weapon_title_coords[1]+(line_height*i), "%s", bright_char.c_str());
 
 				// restore the bright char to the string
-				Weapon_desc_lines[i][bright_char_index] = bright_char[i];
+				Weapon_desc_lines[i][char_start] = bright_char[0];
 
 			} else {
 				// draw the string
@@ -2409,8 +2404,10 @@ void wl_render_weapon_desc(float frametime)
 
 			if (bright_char_index < curr_len) {
 				// save bright char and plunk in some nulls to shorten string
-				bright_char[i] = Weapon_desc_lines[i][bright_char_index];
-				Weapon_desc_lines[i][bright_char_index] = '\0';
+				size_t char_start, char_end;
+				wl_get_wipe_char_bounds(Weapon_desc_lines[i], bright_char_index, curr_len, char_start, char_end);
+				bright_char.assign(Weapon_desc_lines[i] + char_start, char_end - char_start);
+				Weapon_desc_lines[i][char_start] = '\0';
 
 				// draw the string
 				gr_set_color_fast(&Color_white);
@@ -2419,10 +2416,10 @@ void wl_render_weapon_desc(float frametime)
 				// draw the bright letters
 				gr_set_color_fast(&Color_bright_white);
 				gr_get_string_size(&w, &h, Weapon_desc_lines[i], 1.0f, curr_len);
-				gr_printf_menu(weapon_desc_coords[0]+w, weapon_desc_coords[1]+(line_height*(i-2)), "%c", bright_char[i]);
+				gr_printf_menu(weapon_desc_coords[0]+w, weapon_desc_coords[1]+(line_height*(i-2)), "%s", bright_char.c_str());
 
 				// restore the bright char to the string
-				Weapon_desc_lines[i][bright_char_index] = bright_char[i];
+				Weapon_desc_lines[i][char_start] = bright_char[0];
 
 			} else {
 				// draw the string
@@ -3343,17 +3340,14 @@ int wl_update_ship_weapons(int objnum, wss_unit *slot )
  */
 void wl_update_parse_object_weapons(p_object *pobjp, wss_unit *slot)
 {
-	int				i,	j, sidx, pilot_index, max_count;
+	int				i,	j, sidx, max_count;
 	subsys_status	*ss;
 
 	Assert(slot->ship_class >= 0);
 
-	pilot_index = wl_get_pilot_subsys_index(pobjp);
-
-	if ( pilot_index == -1 ) 
+	ss = wl_get_pilot_subsys(pobjp);
+	if ( ss == nullptr )
 		return;
-						
-	ss = &Subsys_status[pilot_index];
 
 	for ( i = 0; i < MAX_SHIP_PRIMARY_BANKS; i++ ) {
 		ss->primary_banks[i] = -1;		

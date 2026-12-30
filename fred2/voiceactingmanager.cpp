@@ -136,7 +136,7 @@ BOOL VoiceActingManager::OnInitDialog()
 	m_no_replace = Voice_no_replace_filenames;
 
 	// load saved data for script
-	m_script_entry_format = _T(Voice_script_entry_format);
+	m_script_entry_format = _T(Voice_script_entry_format.c_str());
 	m_export_everything = m_export_command_briefings = m_export_briefings = m_export_debriefings = m_export_messages = FALSE;
 	if (Voice_export_selection == 1)
 		m_export_command_briefings = TRUE;
@@ -179,7 +179,7 @@ void VoiceActingManager::OnClose()
 	Voice_no_replace_filenames = (m_no_replace == TRUE) ? true : false;
 
 	// save data for script
-	strcpy_s(Voice_script_entry_format, m_script_entry_format);
+	Voice_script_entry_format = (LPCTSTR)m_script_entry_format;
 	if (m_export_command_briefings)
 		Voice_export_selection = 1;
 	else if (m_export_briefings)
@@ -273,8 +273,8 @@ CString VoiceActingManager::generate_filename(CString section, int number, int d
 	// append sender name if supposed to and I have been passed a message
 	// to get the sender from
 	if ( message != NULL && m_use_sender_in_filename ) {
-		size_t allow_to_copy = NAME_LENGTH - suffix.GetLength() - str.GetLength();
-		char sender[NAME_LENGTH];
+		int allow_to_copy = NAME_LENGTH - suffix.GetLength() - str.GetLength();
+		char sender[NAME_LENGTH] = "";
 		if ( message == INVALID_MESSAGE ) {
 			strcpy_s(sender, "Alpha 1");
 		} else {
@@ -282,7 +282,7 @@ CString VoiceActingManager::generate_filename(CString section, int number, int d
 		}
 
 		// truncate sender to that we don't overflow filename
-		sender[allow_to_copy] = '\0';
+		SCP_truncate(sender, static_cast<size_t>(std::max(allow_to_copy, 0)));
 		size_t j;
 		for( j = 0; sender[j] != '\0'; j++ ) {
 			// lower case letter
@@ -371,7 +371,7 @@ void VoiceActingManager::OnGenerateFileNames()
 		const char *filename = message->wave_info.name;
 
 		// generate only if we're replacing or if it has a replaceable name
-		if (!m_no_replace || !strlen(filename) || message_filename_is_generic(filename))
+		if (!m_no_replace || (filename == nullptr) || !strlen(filename) || message_filename_is_generic(filename))
 			STRDUP_IF_MODIFIED(message->wave_info.name, generate_filename(m_abbrev_message, i + 1, digits, message));
 	}
 

@@ -1123,29 +1123,6 @@ int SexpTreeModel::get_modify_variable_type(int parent) const
 	}
 }
 
-// Count how many tree nodes reference the given variable name.
-// Matches by checking for "varname(" prefix in variable-type nodes.
-int SexpTreeModel::get_variable_count(const char* var_name) const
-{
-	int count = 0;
-	char compare_name[64];
-
-	// get name to compare
-	strcpy_s(compare_name, var_name);
-	strcat_s(compare_name, "(");
-
-	// look for compare name
-	for (const auto& tree_node : tree_nodes) {
-		if (tree_node.type & SEXPT_VARIABLE) {
-			if (strstr(tree_node.text, compare_name)) {
-				count++;
-			}
-		}
-	}
-
-	return count;
-}
-
 // Returns the number of times a variable with this name has been used by player loadout
 int SexpTreeModel::get_loadout_variable_count(int var_index)
 {
@@ -1176,6 +1153,39 @@ int SexpTreeModel::get_loadout_variable_count(int var_index)
 	}
 
 	return count;
+}
+
+void SexpTreeModel::rename_variable_references(const SCP_unordered_map<SCP_string, SCP_string>& new_names)
+{
+	// all renames are looked up in one pass, so two variables that trade names do not collide
+	for (int i = 0; i < Num_sexp_nodes; i++) {
+		auto& node = Sexp_nodes[i];
+		if (node.type & SEXP_FLAG_VARIABLE) {
+			const auto it = new_names.find(node.text);
+			if (it != new_names.cend()) {
+				strcpy_s(node.text, it->second.c_str());
+			}
+		}
+	}
+
+	const auto follow_rename = [&new_names](SCP_string& name) {
+		const auto it = new_names.find(name);
+		if (it != new_names.cend()) {
+			name = it->second;
+		}
+	};
+
+	for (auto& team_datum : Team_data) {
+		for (auto& entry : team_datum.ship_choices) {
+			follow_rename(entry.class_variable);
+			follow_rename(entry.count_variable);
+		}
+
+		for (auto& entry : team_datum.weapon_choices) {
+			follow_rename(entry.class_variable);
+			follow_rename(entry.count_variable);
+		}
+	}
 }
 
 // Count how many tree nodes are container name or container data references
@@ -2041,11 +2051,7 @@ SexpTreeModel::HelpTextResult SexpTreeModel::compute_help_text(int node_index, c
 
 					loc2 = strpbrk(loc, "\r\n");
 					if (loc2 != nullptr) {
-						size_t size = loc2 - loc;
-						strncpy(buffer, loc, size);
-						if (size < sizeof(buffer)) {
-							buffer[size] = '\0';
-						}
+						SCP_truncate_copy(buffer, SCP_string(loc, loc2 - loc));
 						display_number = false;
 					} else {
 						strcpy_s(buffer, loc);
@@ -2176,6 +2182,44 @@ SexpTreeModel::HelpTextResult SexpTreeModel::compute_help_text(int node_index, c
 	return result;
 }
 
+SexpTreeModel::NumberSum SexpTreeModel::sum_number_arguments(int node_index) const
+{
+	NumberSum sum;
+
+	if (!SCP_vector_inbounds(tree_nodes, node_index)) {
+		return sum;
+	}
+	const int op =
+		SEXPT_TYPE(tree_nodes[node_index].type) == SEXPT_OPERATOR ? node_index : tree_nodes[node_index].parent;
+	if (op < 0 || SEXPT_TYPE(tree_nodes[op].type) != SEXPT_OPERATOR) {
+		return sum;
+	}
+
+	for (int arg = tree_nodes[op].child; arg >= 0; arg = tree_nodes[arg].next) {
+		const int type = SEXPT_TYPE(tree_nodes[arg].type);
+		if (type == SEXPT_NUMBER && strcmp(tree_nodes[arg].text, SEXP_ARGUMENT_STRING) != 0) {
+			sum.total += atoi(tree_nodes[arg].text);
+			sum.numbers++;
+		} else if (type & SEXPT_CONTAINER_DATA) {
+			// container data loads as a string node, whatever the container holds
+			const auto* container = get_sexp_container(tree_nodes[arg].text);
+			if (container != nullptr && any(container->type & ContainerType::NUMBER_DATA)) {
+				sum.left_out++;
+			}
+		} else if (type & SEXPT_NUMBER) {
+			sum.left_out++;
+		} else if (type == SEXPT_OPERATOR) {
+			const int index = get_operator_index(tree_nodes[arg].text);
+			const int returns = index >= 0 ? query_operator_return_type(index) : OPR_NONE;
+			if (returns == OPR_NUMBER || returns == OPR_POSITIVE) {
+				sum.left_out++;
+			}
+		}
+	}
+
+	return sum;
+}
+
 // -----------------------------------------------------------------------
 // validate_label_edit — validate and resolve edited node text
 // -----------------------------------------------------------------------
@@ -2212,9 +2256,7 @@ SexpTreeModel::LabelEditResult SexpTreeModel::validate_label_edit(int node_index
 	}
 
 	// Truncate to TOKEN_LENGTH
-	if (result.resolved_text.size() >= TOKEN_LENGTH) {
-		result.resolved_text.resize(TOKEN_LENGTH - 1);
-	}
+	SCP_truncate(result.resolved_text, TOKEN_LENGTH - 1);
 
 	return result;
 }

@@ -76,10 +76,16 @@ enum class FsrMode {
 	Upscale = 2,
 };
 extern FsrMode Gr_fsr_mode;
-// The chosen FSR major version, or 0 for the newest the renderer offers
-extern int Gr_fsr_major_version;
-// The FSR versions the renderer offers, newest first, such as "4.1.2". Empty without FSR.
-extern SCP_vector<SCP_string> Gr_fsr_versions;
+struct TemporalUpscalerProvider {
+	int settingId;
+	SCP_string label;
+};
+// FSR uses its major version as the setting ID. Arm ASR has a separate persistent ID.
+constexpr int ARM_ASR_PROVIDER_SETTING_ID = 100;
+// The chosen provider's setting ID, or 0 for the renderer's default provider.
+extern int Gr_upscaler_provider;
+// Available providers, newest first. Empty when no upscaler is available.
+extern SCP_vector<TemporalUpscalerProvider> Gr_upscaler_providers;
 // The largest image side the renderer supports, which limits the output scale factor. 0 until the renderer is up.
 extern int Gr_max_output_size;
 
@@ -271,6 +277,10 @@ enum shader_type {
 
 	SDR_TYPE_MOTION_VECTORS,
 
+	SDR_TYPE_CORTAO_PREPASS,
+	SDR_TYPE_CORTAO_MAIN,
+	SDR_TYPE_CORTAO_FILTER,
+
 	NUM_SHADER_TYPES
 };
 
@@ -283,7 +293,7 @@ enum shader_type {
 
 #define SDR_FLAG_NANOVG_EDGE_AA		(1<<0)
 
-#define SDR_FLAG_DECAL_USE_NORMAL_MAP (1<<0)
+#define SDR_FLAG_DECAL_USE_SCENE_NORMALS (1<<0)
 
 #define SDR_FLAG_MSAA_SAMPLES_4 (1 << 0)
 #define SDR_FLAG_MSAA_SAMPLES_8 (1 << 1)
@@ -301,7 +311,18 @@ enum shader_type {
 
 #define SDR_FLAG_ENV_MAP (1 << 0)
 #define SDR_FLAG_DEFERRED_RT_SHADOWS (1 << 1)
-#define SDR_FLAG_DEFERRED_RTAO (1 << 2)
+#define SDR_FLAG_DEFERRED_SSAO (1 << 2)
+#define SDR_FLAG_DEFERRED_SSAO_DEBUG (1 << 3)
+#define SDR_FLAG_DEFERRED_SSAO_BENT_NORMAL (1 << 4)
+
+// CORTAO main pass sample count. Without either flag, the main pass uses 16 samples.
+#define SDR_FLAG_CORTAO_SAMPLES_4 (1 << 0)
+#define SDR_FLAG_CORTAO_SAMPLES_8 (1 << 1)
+// CORTAO main pass and filter pass: also write the bent normal
+#define SDR_FLAG_CORTAO_MAIN_BENT_NORMAL (1 << 2)
+
+#define SDR_FLAG_CORTAO_LARGE_FILTER (1 << 0)
+#define SDR_FLAG_CORTAO_FILTER_BENT_NORMAL (1 << 1)
 
 #define SDR_FLAG_SHADOW_FALLBACK (1 << 0)
 
@@ -407,6 +428,7 @@ enum class gr_capability {
 	CAPABILITY_PERSISTENT_BUFFER_MAPPING,
 	CAPABILITY_BPTC,
 	CAPABILITY_S3TC,
+	CAPABILITY_ETC2,
 	CAPABILITY_LARGE_SHADER,
 	CAPABILITY_INSTANCED_RENDERING,
 	CAPABILITY_FAST_SHADOWS,
@@ -417,7 +439,10 @@ enum class gr_capability {
 	// of images there); OpenGL needs GL 3.3 (glGenSamplers/glBindSampler), since the compare mode is
 	// otherwise texture-object state shared by every sampler bound to that texture.
 	CAPABILITY_SHADOW_CONTACT_HARDENING,
-	CAPABILITY_FSR
+	CAPABILITY_FSR,
+	// The CORTAO screen-space ambient occlusion passes (graphics/ssao.h). OpenGL needs GLSL 4.20:
+	// 4.00 for fma() and bitCount(), and 4.20 for the scalar swizzles in CORTAOFilterPass.h.
+	CAPABILITY_SCREEN_SPACE_AO
 };
 
 struct gr_capability_def {
@@ -1742,7 +1767,7 @@ bool gr_compare_color_values(const color& clr1, const color& clr2);
 void gr_create_shader(shader *shade, ubyte r, ubyte g, ubyte b, ubyte c);
 void gr_set_shader(shader *shade);
 
-// new bitmap functions
+// Draw the full bitmap at its original dimensions, adjusted by scale_factor and resize_mode.
 void gr_bitmap(int x, int y, int resize_mode = GR_RESIZE_FULL, bool mirror = false, float scale_factor = 1.0f);
 void gr_bitmap_uv(int _x, int _y, int _w, int _h, float _u0, float _v0, float _u1, float _v1, int resize_mode = GR_RESIZE_FULL);
 

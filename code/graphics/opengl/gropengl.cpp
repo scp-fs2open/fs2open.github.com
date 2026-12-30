@@ -16,6 +16,7 @@
 #include "gropengl.h"
 #include "ShaderProgram.h"
 #include "gropenglbmpman.h"
+#include "gropenglcortao.h"
 #include "gropengldeferred.h"
 #include "gropengldraw.h"
 #include "gropenglopenxr.h"
@@ -566,6 +567,7 @@ void gr_opengl_shutdown()
 	opengl_tcache_shutdown();
 	opengl_tnl_shutdown();
 	opengl_scene_texture_shutdown();
+	opengl_cortao_shutdown();
 	opengl_post_process_shutdown();
 	opengl_shader_shutdown();
 
@@ -1696,6 +1698,8 @@ bool gr_opengl_is_capable(gr_capability capability)
 		return GLAD_GL_ARB_texture_compression_bptc != 0;
 	case gr_capability::CAPABILITY_S3TC:
 		return GLAD_GL_EXT_texture_compression_s3tc != 0;
+	case gr_capability::CAPABILITY_ETC2:
+		return GLAD_GL_ARB_ES3_compatibility != 0;
 	case gr_capability::CAPABILITY_LARGE_SHADER:
 		return !Cmdline_no_large_shaders;
 	case gr_capability::CAPABILITY_INSTANCED_RENDERING:
@@ -1721,6 +1725,12 @@ bool gr_opengl_is_capable(gr_capability capability)
 #endif
 	case gr_capability::CAPABILITY_FSR:
 		return false;
+	case gr_capability::CAPABILITY_SCREEN_SPACE_AO:
+#ifdef USE_OPENGL_ES
+		return false;
+#else
+		return GLSL_version >= 420;
+#endif
 	}
 
 

@@ -345,6 +345,21 @@ int bm_add_ref(int handle);
 int bm_release_ref(int handle);
 
 /**
+ * @brief Releases a load-count reference like bm_release_ref(), but not until bm_flush_deferred_releases() is called
+ *
+ * @details For a reference given up while draws that captured the handle may still be queued.  The pending releases
+ *   are flushed once per frame after rendering, at level close, and in bm_close().
+ *
+ * @param handle  The bitmap handle.  For animations, any frame may be passed.
+ */
+void bm_release_ref_deferred(int handle);
+
+/**
+ * @brief Releases every reference passed to bm_release_ref_deferred() since the last flush
+ */
+void bm_flush_deferred_releases();
+
+/**
  * @brief Detaches the render target of a bitmap if it exists
  *
  * @details Once called, this handle cannot be used as a target to switch the rendering context to
@@ -454,6 +469,13 @@ int bm_is_valid(int handle);
  * @returns -1 on failure
  */
 int bm_get_info(int handle, int *w = nullptr, int * h = nullptr, uint* flags = nullptr, int *nframes = nullptr, int *fps = nullptr);
+
+/**
+ * @brief Gets the dimensions before DDS conversion drops mip levels.
+ * Falls back to the current dimensions for bitmaps without source-size metadata.
+ * @returns The same handle (or first animation frame) as bm_get_info(), or -1 on failure.
+ */
+int bm_get_original_size(int handle, int* w = nullptr, int* h = nullptr);
 
 /**
  * @brief Gets 3D info on the bitmap indexed by handle.
@@ -592,11 +614,6 @@ void BM_SELECT_SCREEN_FORMAT();
 void BM_SELECT_TEX_FORMAT();
 
 /**
- * @brief Sets bm_set_components and bm_get_components to reference texture format functions (with alpha)
- */
-void BM_SELECT_ALPHA_TEX_FORMAT();
-
-/**
  * @brief Functional pointer that references any of the bm_set_components functions.
  *
  * @details The bm_set_components functions packs the RGBA values into the ubyte array referenced by pixel, whose
@@ -642,7 +659,7 @@ void bm_set_components_argb_32_tex(ubyte *pixel, ubyte *r, ubyte *g, ubyte *b, u
 /**
  * @brief Gets the RGBA components of a pixel according to the selected mode
  *
- * @see BM_SELECT_SCREEN_FORMAT() BM_SELECT_TEX_FORMAT() BM_SELECT_ALPHA_TEX_FORMAT()
+ * @see BM_SELECT_SCREEN_FORMAT() BM_SELECT_TEX_FORMAT()
  */
 void bm_get_components(ubyte *pixel, ubyte *r, ubyte *g, ubyte *b, ubyte *a);
 

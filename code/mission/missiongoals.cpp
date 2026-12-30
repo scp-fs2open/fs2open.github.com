@@ -799,6 +799,11 @@ void mission_goal_status_change( int goal_num, int new_status)
 //   FAILED    = event failed, can't possibly become true anymore
 EventStatus mission_get_event_status(int event)
 {
+	// set before the special branch returns, since a client can learn of an event already special
+	if ((Mission_events[event].flags & MEF_CURRENT) && !Mission_events[event].born_on_date.isValid()) {
+		Mission_events[event].born_on_date = _timestamp();
+	}
+
 	// check for directive special events first.  We will always return from this part of the if statement
 	if ( Mission_events[event].flags & MEF_DIRECTIVE_SPECIAL ) {
 		Assertion(Mission_events[event].flags & MEF_CURRENT, "An event should have MEF_CURRENT set if it also has MEF_DIRECTIVE_SPECIAL set");
@@ -816,10 +821,6 @@ EventStatus mission_get_event_status(int event)
 
 		return EventStatus::CURRENT;
 	} else if (Mission_events[event].flags & MEF_CURRENT) {
-		if (!Mission_events[event].born_on_date.isValid()) {
-			Mission_events[event].born_on_date = _timestamp();
-		}
-
 		if (Mission_events[event].result) {
 			return EventStatus::SATISFIED;
 		}
@@ -1064,6 +1065,7 @@ void mission_process_event( int event )
 		mission_event_fail(event);
 		return;
 	}
+
 	// no return here, because a reset still needs the update packet at the end
 	if (Event_pending_action == EventAction::Reset) {
 		mission_event_reset(event);
@@ -1130,7 +1132,7 @@ void mission_process_event( int event )
 
 	// see if anything has changed	
 	if(MULTIPLAYER_MASTER && ((store_flags != Mission_events[event].flags) || (store_result != Mission_events[event].result) || (store_count != Mission_events[event].count)) ){
-		send_event_update_packet(event);
+		send_event_update_packet(event, (Event_pending_action == EventAction::Reset) ? EVENT_UPDATE_RESET : 0);
 	}
 }
 

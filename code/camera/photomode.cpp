@@ -341,6 +341,9 @@ void photo_mode_set_active(bool active)
 	Photo_mode_active = false;
 	mprintf(("Photo Mode disabled.\n"));
 
+	// Presses of controls that photo mode ignores are still unread, and would trigger those controls now
+	game_flush();
+
 	if (scripting::hooks::OnPhotoModeEnded->isActive()) {
 		scripting::hooks::OnPhotoModeEnded->run();
 	}
@@ -399,6 +402,8 @@ void photo_mode_do_frame(float frame_time)
 	float forward = check_control_timef(FORWARD_THRUST) - check_control_timef(REVERSE_THRUST);
 	float right = check_control_timef(RIGHT_SLIDE_THRUST) - check_control_timef(LEFT_SLIDE_THRUST);
 	float up = check_control_timef(UP_SLIDE_THRUST) - check_control_timef(DOWN_SLIDE_THRUST);
+	right += f2fl(axis[Action::LATERAL_THRUST]);
+	up -= f2fl(axis[Action::VERTICAL_THRUST]);
 
 	CLAMP(forward, -1.0f, 1.0f);
 	CLAMP(right, -1.0f, 1.0f);

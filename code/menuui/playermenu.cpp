@@ -573,6 +573,7 @@ void player_select_set_input_mode(int n)
 		Player_select_input_box.enable();
 		Player_select_input_box.unhide();
 	} else {
+		Player_select_input_box.clear_focus();
 		Player_select_input_box.hide();
 		Player_select_input_box.disable();
 	}
@@ -1169,30 +1170,29 @@ void player_select_process_input(int k)
 void player_select_display_copyright()
 {
 	int	sx, sy, w;
-	char Copyright_msg2[256];
 	
 //	strcpy_s(Copyright_msg1, XSTR("Descent: FreeSpace - The Great War, Copyright c 1998, Volition, Inc.", -1));
 	gr_set_color_fast(&Color_white);
 
 //	sprintf(Copyright_msg1, NOX("FreeSpace 2"));
 	auto Copyright_msg1 = gameversion::get_version_string();
-	if (Unicode_text_mode) {
-		// Use a Unicode character if we are in unicode mode instead of using special characters
-		strcpy_s(Copyright_msg2, XSTR("Copyright \xC2\xA9 1999, Volition, Inc.  All rights reserved.", 385));
-	} else {
-		sprintf(Copyright_msg2, XSTR("Copyright %c 1999, Volition, Inc.  All rights reserved.", 385), lcl_get_font_index(font::get_current_fontnum()) + 4);
-	}
+	// some translations have the symbol itself instead of %c
+	SCP_string Copyright_msg2 = XSTR("Copyright %c 1999, Volition, Inc.  All rights reserved.", 385);
+	const SCP_string symbol = Unicode_text_mode
+		? SCP_string("\xC2\xA9")
+		: SCP_string(1, static_cast<char>(lcl_get_font_index(font::get_current_fontnum()) + 4));
+	replace_all(Copyright_msg2, "%c", symbol.c_str());
 
 	gr_get_string_size(&w, nullptr, Copyright_msg1.c_str());
 	sx = (int)std::lround((gr_screen.max_w_unscaled / 2) - w/2.0f);
 	sy = (gr_screen.max_h_unscaled - 2) - 2*gr_get_font_height();
 	gr_string(sx, sy, Copyright_msg1.c_str(), GR_RESIZE_MENU);
 
-	gr_get_string_size(&w, NULL, Copyright_msg2);
+	gr_get_string_size(&w, nullptr, Copyright_msg2.c_str());
 	sx = (int)std::lround((gr_screen.max_w_unscaled / 2) - w/2.0f);
 	sy = (gr_screen.max_h_unscaled - 2) - gr_get_font_height();
 
-	gr_string(sx, sy, Copyright_msg2, GR_RESIZE_MENU);
+	gr_string(sx, sy, Copyright_msg2.c_str(), GR_RESIZE_MENU);
 }
 
 void player_select_display_all_text()
@@ -1226,14 +1226,14 @@ int player_select_pilot_file_filter(const char *filename)
 void player_select_set_bottom_text(const char *txt)
 {
 	if (txt) {
-		strncpy(Player_select_bottom_text, txt, 149);
+		SCP_truncate_copy(Player_select_bottom_text, txt);
 	}
 }
 
 void player_select_set_middle_text(const char *txt)
 {
 	if (txt) {
-		strncpy(Player_select_middle_text, txt, 149);
+		SCP_truncate_copy(Player_select_middle_text, txt);
 	}
 }
 

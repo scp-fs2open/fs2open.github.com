@@ -172,6 +172,12 @@ void sexp_tree_view::reset_handles()
 		tree_nodes[i].handle = nullptr;
 }
 
+BOOL sexp_tree_view::DeleteAllItems()
+{
+	reset_handles();
+	return CTreeCtrl::DeleteAllItems();
+}
+
 // initializes and creates a tree from a given sexp startpoint.
 void sexp_tree_view::load_tree(int index, const char *deflt)
 {
@@ -920,7 +926,11 @@ BOOL sexp_tree_view::OnCommand(WPARAM wParam, LPARAM lParam)
 			_actions.modify_sexp_tree_variable(old_name, sexp_var_index);
 
 			// Don't sort until after modify, since modify uses index
+			if (dlg.m_modified_name || dlg.m_modified_value || dlg.m_modified_type) {
+				SexpTreeActions::refresh_variable_in_open_trees({{old_name, sexp_var_index}});
+			}
 			if (dlg.m_modified_name) {
+				SexpTreeModel::rename_variable_references({{old_name, Sexp_variables[sexp_var_index].variable_name}});
 				sexp_variable_sort();
 			}
 

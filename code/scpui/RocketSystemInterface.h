@@ -1,6 +1,7 @@
 #pragma once
 
 #include "globalincs/pstypes.h"
+#include "osapi/osapi.h"
 
 // Our Assert conflicts with the definitions inside libRocket
 #pragma push_macro("Assert")
@@ -16,6 +17,8 @@ namespace scpui {
  * @brief Implementation of the rocket system interface for FSO
  */
 class RocketSystemInterface : public Rocket::Core::SystemInterface {
+	os::TextInputRequest m_text_input;
+
   public:
 	RocketSystemInterface();
 
@@ -59,12 +62,12 @@ class RocketSystemInterface : public Rocket::Core::SystemInterface {
 	bool LogMessage(Rocket::Core::Log::Type type, const Rocket::Core::String& message) override;
 
 	/**
-	 * @details Activates the keyboard by using the SDL provided functions for that.
+	 * @details Asks for text input, which can also open an on-screen keyboard
 	 */
 	void ActivateKeyboard() override;
 
 	/**
-	 * @details Also uses the SDL functions for deactivating the keyboard again
+	 * @details Ends that request
 	 */
 	void DeactivateKeyboard() override;
 };

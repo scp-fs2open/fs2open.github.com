@@ -21,6 +21,7 @@
 #include "parse/parselo.h"
 #include "popup/popup.h"
 #include "ui/ui.h"
+#include "utils/unicode.h"
 
 
 extern int Cmdline_nomovies;
@@ -175,6 +176,7 @@ void parse_cutscene_table(const char* filename)
 			{
 				// The original code assumes the first movie is the intro, so make it viewable
 				csnp->flags.set(Cutscene::Cutscene_Flags::Viewable);
+				csnp->flags.set(Cutscene::Cutscene_Flags::Default_viewable);
 			}
 
 			if (optional_string("$Always Viewable:"))
@@ -251,6 +253,15 @@ void cutscene_mark_viewable(const char* filename)
 	}
 
 	Warning(LOCATION, "Could not find cutscene '%s' in listing; cannot mark it viewable...", filename);
+}
+
+// makes only the cutscenes which are viewable by default viewable
+void cutscene_reset_to_default()
+{
+	for (auto& cut : Cutscenes)
+	{
+		cut.flags.set(Cutscene::Cutscene_Flags::Viewable, cut.flags[Cutscene::Cutscene_Flags::Default_viewable]);
+	}
 }
 
 #define NUM_BUTTONS                8
@@ -726,7 +737,7 @@ void cutscenes_screen_do_frame()
 
 			len = Text_line_size[z];
 			if (len > MAX_TEXT_LINE_LEN)
-				len = MAX_TEXT_LINE_LEN;
+				len = static_cast<int>(unicode::truncation_length(Text_lines[z], MAX_TEXT_LINE_LEN));
 
 			strncpy(line, Text_lines[z], len);
 			line[len] = 0;
