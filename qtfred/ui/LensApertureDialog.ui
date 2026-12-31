@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>fso::fred::dialogs::LensApertureDialog</class>
+ <widget class="QDialog" name="fso::fred::dialogs::LensApertureDialog">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>460</width>
+    <height>640</height>
+   </rect>
+  </property>
+  <property name="windowTitle">
+   <string>Lens Settings</string>
+  </property>
+  <layout class="QVBoxLayout" name="rootLayout">
+   <item>
+    <widget class="QLabel" name="noLensWarningLabel">
+     <property name="text">
+      <string>No camera lens is mounted (Camera Lens is &quot;Default&quot; with no $Default Lens: in the tables, or &quot;None&quot;), so these edits have nothing to visibly change. Select a lens in the Background Editor first.</string>
+     </property>
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+     <property name="styleSheet">
+      <string notr="true">color: #cc8800;</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QScrollArea" name="scrollArea">
+     <property name="widgetResizable">
+      <bool>true</bool>
+     </property>
+     <widget class="QWidget" name="scrollAreaContents">
+      <layout class="QVBoxLayout" name="scrollAreaLayout"/>
+     </widget>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="bottomButtonLayout">
+     <item>
+      <widget class="QPushButton" name="resetApertureButton">
+       <property name="toolTip">
+        <string>Remove the iris, grating, scratches and dust of this mission, and use those of the lens. Not available if the mission does not change them.</string>
+       </property>
+       <property name="text">
+        <string>Reset Iris</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="resetAnamorphicButton">
+       <property name="toolTip">
+        <string>Remove the anamorphic values of this mission, and use those of the lens. Not available if the mission does not change them.</string>
+       </property>
+       <property name="text">
+        <string>Reset Anamorphic</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="resetStrengthButton">
+       <property name="toolTip">
+        <string>Remove the strength values of this mission, and use those of the lens. Not available if the mission does not change them.</string>
+       </property>
+       <property name="text">
+        <string>Reset Strength</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <spacer name="bottomButtonSpacer">
+       <property name="orientation">
+        <enum>Qt::Horizontal</enum>
+       </property>
+       <property name="sizeHint" stdset="0">
+        <size>
+         <width>40</width>
+         <height>20</height>
+        </size>
+       </property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QPushButton" name="closeButton">
+       <property name="text">
+        <string>Close</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections>
+  <connection>
+   <sender>closeButton</sender>
+   <signal>clicked()</signal>
+   <receiver>fso::fred::dialogs::LensApertureDialog</receiver>
+   <slot>close()</slot>
+  </connection>
+ </connections>
+</ui>

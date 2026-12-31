@@ -78,53 +78,10 @@ bool VulkanBloom::init(PostProcessContext& ctx, const RenderTarget& sceneColor)
 		}
 	}
 
-	// Create bloom composite render pass (loadOp=eLoad for additive compositing onto scene color)
-	{
-		vk::AttachmentDescription att;
-		att.format = HDR_COLOR_FORMAT;
-		att.samples = vk::SampleCountFlagBits::e1;
-		att.loadOp = vk::AttachmentLoadOp::eLoad;
-		att.storeOp = vk::AttachmentStoreOp::eStore;
-		att.stencilLoadOp = vk::AttachmentLoadOp::eDontCare;
-		att.stencilStoreOp = vk::AttachmentStoreOp::eDontCare;
-		att.initialLayout = vk::ImageLayout::eColorAttachmentOptimal;
-		att.finalLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
-
-		vk::AttachmentReference colorRef;
-		colorRef.attachment = 0;
-		colorRef.layout = vk::ImageLayout::eColorAttachmentOptimal;
-
-		vk::SubpassDescription subpass;
-		subpass.pipelineBindPoint = vk::PipelineBindPoint::eGraphics;
-		subpass.colorAttachmentCount = 1;
-		subpass.pColorAttachments = &colorRef;
-
-		vk::SubpassDependency dep;
-		dep.srcSubpass = VK_SUBPASS_EXTERNAL;
-		dep.dstSubpass = 0;
-		dep.srcStageMask = vk::PipelineStageFlagBits::eFragmentShader
-		                  | vk::PipelineStageFlagBits::eColorAttachmentOutput;
-		dep.dstStageMask = vk::PipelineStageFlagBits::eFragmentShader
-		                  | vk::PipelineStageFlagBits::eColorAttachmentOutput;
-		dep.srcAccessMask = vk::AccessFlagBits::eShaderRead
-		                  | vk::AccessFlagBits::eColorAttachmentWrite;
-		dep.dstAccessMask = vk::AccessFlagBits::eColorAttachmentRead
-		                  | vk::AccessFlagBits::eColorAttachmentWrite;
-
-		vk::RenderPassCreateInfo rpInfo;
-		rpInfo.attachmentCount = 1;
-		rpInfo.pAttachments = &att;
-		rpInfo.subpassCount = 1;
-		rpInfo.pSubpasses = &subpass;
-		rpInfo.dependencyCount = 1;
-		rpInfo.pDependencies = &dep;
-
-		try {
-			m_compositeRenderPass = m_ctx->device.createRenderPass(rpInfo);
-		} catch (const vk::SystemError& e) {
-			nprintf(("vulkan", "VulkanBloom: Failed to create bloom composite render pass: %s\n", e.what()));
-			return false;
-		}
+	// Bloom composite, added to the scene color
+	m_compositeRenderPass = m_ctx->createAdditiveRenderPass();
+	if (!m_compositeRenderPass) {
+		return false;
 	}
 
 	if (!createTargets()) {

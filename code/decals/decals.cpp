@@ -228,23 +228,6 @@ bool required_string_if_new(const char* token, bool new_entry) {
 	required_string(token);
 	return true;
 }
-
-float clamp(float x, float min, float max) {
-	return std::min(std::max(x, min), max);
-}
-
-/**
- * @brief Produces a smoothstep value as specified by the GLSL specification
- * @param edge0
- * @param edge1
- * @param x
- * @return
- */
-float smoothstep(float edge0, float edge1, float x) {
-	auto t = clamp((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
-	return t * t * (3.0f - 2.0f * t);
-}
-
 }
 
 namespace decals {

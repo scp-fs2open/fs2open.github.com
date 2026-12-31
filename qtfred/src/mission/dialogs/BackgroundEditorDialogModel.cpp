@@ -7,6 +7,7 @@
 #include "nebula/neb.h"
 #include "nebula/neblightning.h"
 #include "starfield/nebula.h"
+#include "graphics/lens_flare.h"
 #include "lighting/lighting_profiles.h"
 #include "missioneditor/common.h"
 
@@ -21,6 +22,8 @@ BackgroundEditorDialogModel::BackgroundEditorDialogModel(QObject* parent, Editor
 
 void BackgroundEditorDialogModel::initializeData()
 {
+	_cameraLensOptions = get_camera_lens_options(The_mission.camera_lens_name, &_cameraLensIndex);
+
 	auto& bg = getActiveBackground();
 	auto& bm_list = bg.bitmaps;
 	if (!bm_list.empty()) {
@@ -1430,6 +1433,57 @@ SCP_string BackgroundEditorDialogModel::getLightingProfileName()
 void BackgroundEditorDialogModel::setLightingProfileName(const SCP_string& name)
 {
 	modify(The_mission.lighting_profile_name, name);
+}
+
+const SCP_vector<camera_lens_option>& BackgroundEditorDialogModel::getCameraLensOptions() const
+{
+	return _cameraLensOptions;
+}
+
+int BackgroundEditorDialogModel::getCameraLensIndex() const
+{
+	return _cameraLensIndex;
+}
+
+void BackgroundEditorDialogModel::setCameraLensIndex(int index)
+{
+	// Without a new selection, keep the name exactly as the mission file has it
+	if (index == _cameraLensIndex || !SCP_vector_inbounds(_cameraLensOptions, index))
+		return;
+
+	_cameraLensIndex = index;
+	modify(The_mission.camera_lens_name, _cameraLensOptions[index].token);
+
+	graphics::lens_flare_switch_to(The_mission.camera_lens_name.c_str());
+	if (_viewport)
+		_viewport->needsUpdate();
+}
+
+graphics::lens_settings BackgroundEditorDialogModel::getLensSettings()
+{
+	return graphics::lens_flare_resolve_settings(graphics::lens_flare_active_lens(), The_mission.camera_lens_overrides);
+}
+
+const graphics::lens_overrides& BackgroundEditorDialogModel::getLensOverrides()
+{
+	return The_mission.camera_lens_overrides;
+}
+
+void BackgroundEditorDialogModel::setLensOverrides(const graphics::lens_overrides& overrides)
+{
+	modify(The_mission.camera_lens_overrides, overrides);
+
+	graphics::lens_flare_overrides() = The_mission.camera_lens_overrides;
+	graphics::lens_flare_overrides_changed();
+
+	// The viewport of qtFRED repaints only on demand
+	if (_viewport)
+		_viewport->needsUpdate();
+}
+
+bool BackgroundEditorDialogModel::getLensMounted()
+{
+	return graphics::lens_flare_active_lens() >= 0;
 }
 
 } // namespace fso::fred::dialogs

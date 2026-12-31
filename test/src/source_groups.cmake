@@ -56,6 +56,7 @@ add_file_folder("Globalincs"
 add_file_folder("Graphics"
 	   graphics/test_font.cpp
 	   graphics/test_generic_anim_stream.cpp
+	   graphics/test_lens_flare.cpp
 	   graphics/test_material.cpp
 	   graphics/test_post_processing.cpp
 	   graphics/test_shader_types.cpp
@@ -91,6 +92,7 @@ add_file_folder("mission"
 )
 
 add_file_folder("missioneditor"
+    missioneditor/test_camera_lens_save.cpp
     missioneditor/test_common.cpp
     missioneditor/test_mission_identity.cpp
     missioneditor/test_object_bounds.cpp
@@ -126,6 +128,7 @@ add_file_folder("OSAPI"
 
 add_file_folder("Parse"
     parse/test_parselo.cpp
+    parse/test_sexp_lens.cpp
     parse/test_replace.cpp
     parse/test_sexp_list_check.cpp
     parse/test_sexp_references.cpp

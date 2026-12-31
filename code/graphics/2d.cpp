@@ -98,6 +98,7 @@ gr_capability_def gr_capabilities[] = {
 	GR_CAPABILITY_ENTRY(SHADOW_CONTACT_HARDENING),
 	GR_CAPABILITY_ENTRY(FSR),
 	GR_CAPABILITY_ENTRY(SCREEN_SPACE_AO),
+	GR_CAPABILITY_ENTRY(LENS_FLARE),
 };
 
 const size_t gr_capabilities_num = sizeof(gr_capabilities) / sizeof(gr_capabilities[0]);

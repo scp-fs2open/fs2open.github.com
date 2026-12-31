@@ -2825,7 +2825,9 @@ bool VulkanTextureManager::createStaticTexture2D(uint32_t width, uint32_t height
 	if (!outView) {
 		nprintf(("vulkan", "Failed to create static texture view '%s'!\n", debugName));
 		m_device.destroyImage(outImage);
+		outImage = nullptr;
 		m_memoryManager->freeAllocation(outAlloc);
+		outAlloc = {};
 		return false;
 	}
 
@@ -2834,8 +2836,11 @@ bool VulkanTextureManager::createStaticTexture2D(uint32_t width, uint32_t height
 	if (!createStagingBuffer(dataSize, stagingBuffer, stagingAlloc)) {
 		nprintf(("vulkan", "Failed to create staging buffer for static texture '%s'!\n", debugName));
 		m_device.destroyImageView(outView);
+		outView = nullptr;
 		m_device.destroyImage(outImage);
+		outImage = nullptr;
 		m_memoryManager->freeAllocation(outAlloc);
+		outAlloc = {};
 		return false;
 	}
 

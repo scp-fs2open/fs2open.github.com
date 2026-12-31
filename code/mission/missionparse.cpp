@@ -26,6 +26,7 @@
 #include "gamesnd/eventmusic.h"
 #include "globalincs/alphacolors.h"
 #include "globalincs/linklist.h"
+#include "graphics/lens_flare.h"
 #include "graphics/post_processing.h"
 #include "hud/hud.h"
 #include "hud/hudescort.h"
@@ -872,6 +873,89 @@ void parse_custom_bitmap(const char *expected_string_640, const char *expected_s
 	}
 }
 
+const std::array<lens_mission_field<graphics::lens_aperture>, 19> Lens_aperture_mission_fields = {{
+	{"+Rotation:", [](graphics::lens_aperture& ap) -> float& { return ap.rotation; }},
+	{"+Curvature:", [](graphics::lens_aperture& ap) -> float& { return ap.curvature; }},
+	{"+Softness:", [](graphics::lens_aperture& ap) -> float& { return ap.softness; }},
+	{"+Grating Strength:", [](graphics::lens_aperture& ap) -> float& { return ap.grating.strength; }},
+	{"+Grating Density:", [](graphics::lens_aperture& ap) -> float& { return ap.grating.density; }},
+	{"+Grating Length:", [](graphics::lens_aperture& ap) -> float& { return ap.grating.length; }},
+	{"+Grating Width:", [](graphics::lens_aperture& ap) -> float& { return ap.grating.width; }},
+	{"+Grating Softness:", [](graphics::lens_aperture& ap) -> float& { return ap.grating.softness; }},
+	{"+Scratches Strength:", [](graphics::lens_aperture& ap) -> float& { return ap.scratches.strength; }},
+	{"+Scratches Density:", [](graphics::lens_aperture& ap) -> float& { return ap.scratches.density; }},
+	{"+Scratches Length:", [](graphics::lens_aperture& ap) -> float& { return ap.scratches.length; }},
+	{"+Scratches Width:", [](graphics::lens_aperture& ap) -> float& { return ap.scratches.width; }},
+	{"+Scratches Rotation:", [](graphics::lens_aperture& ap) -> float& { return ap.scratches.rotation; }},
+	{"+Scratches Rotation Variation:", [](graphics::lens_aperture& ap) -> float& { return ap.scratches.rotation_variation; }},
+	{"+Scratches Softness:", [](graphics::lens_aperture& ap) -> float& { return ap.scratches.softness; }},
+	{"+Dust Strength:", [](graphics::lens_aperture& ap) -> float& { return ap.dust.strength; }},
+	{"+Dust Density:", [](graphics::lens_aperture& ap) -> float& { return ap.dust.density; }},
+	{"+Dust Radius:", [](graphics::lens_aperture& ap) -> float& { return ap.dust.radius; }},
+	{"+Dust Softness:", [](graphics::lens_aperture& ap) -> float& { return ap.dust.softness; }},
+}};
+
+const std::array<lens_mission_field<graphics::lens_anamorphic>, 4> Lens_anamorphic_mission_fields = {{
+	{"+Squeeze:", [](graphics::lens_anamorphic& an) -> float& { return an.squeeze; }},
+	{"+Streak Strength:", [](graphics::lens_anamorphic& an) -> float& { return an.streak.strength; }},
+	{"+Streak Length:", [](graphics::lens_anamorphic& an) -> float& { return an.streak.length; }},
+	{"+Streak Thickness:", [](graphics::lens_anamorphic& an) -> float& { return an.streak.thickness; }},
+}};
+
+// How a mission changes the camera lens (see graphics/lens_flare.h).
+//
+// "$Lens Aperture:" and "$Lens Anamorphic:" replace the full iris and the full anamorphic look. A
+// field that such a block does not give gets its default, and not the value of the mounted lens. In
+// "$Lens Flare Strength:", each field is independent.
+void parse_camera_lens_overrides(graphics::lens_overrides &overrides)
+{
+	if (optional_string("$Lens Aperture:")) {
+		graphics::lens_aperture &ap = overrides.aperture.emplace();
+
+		if (optional_string("+Blades:"))
+			stuff_int(&ap.blades);
+		for (const auto &field : Lens_aperture_mission_fields) {
+			if (optional_string(field.token))
+				stuff_float(&field.ref(ap));
+		}
+		for (const auto &problem : graphics::lens_flare_check_aperture(ap))
+			error_display(0, "$Lens Aperture: %s", problem.c_str());
+	}
+
+	if (optional_string("$Lens Anamorphic:")) {
+		graphics::lens_anamorphic &an = overrides.anamorphic.emplace();
+
+		for (const auto &field : Lens_anamorphic_mission_fields) {
+			if (optional_string(field.token))
+				stuff_float(&field.ref(an));
+		}
+		if (optional_string("+Streak Tint:")) {
+			float rgb[3];
+			if (stuff_float_list(rgb, 3) == 3)
+				std::copy(std::begin(rgb), std::end(rgb), std::begin(an.streak.tint));
+			else
+				error_display(0, "+Streak Tint: of $Lens Anamorphic: needs ( r, g, b )");
+		}
+	}
+
+	if (optional_string("$Lens Flare Strength:")) {
+		if (optional_string("+Intensity:"))
+			stuff_float(&overrides.intensity.emplace());
+		if (optional_string("+Ghost Brightness:"))
+			stuff_float(&overrides.ghost_brightness.emplace());
+		if (optional_string("+Starburst Brightness:"))
+			stuff_float(&overrides.starburst_brightness.emplace());
+		if (optional_string("+Starburst:"))
+			stuff_boolean(&overrides.starburst.emplace());
+		if (optional_string("+Starburst Scale:"))
+			stuff_float(&overrides.starburst_scale.emplace());
+		if (optional_string("+Keep Sun Bitmap:"))
+			stuff_boolean(&overrides.keep_sun_bitmap.emplace());
+		if (optional_string("+Max Ghosts:"))
+			stuff_int(&overrides.max_ghosts.emplace());
+	}
+}
+
 void parse_mission_info(mission *pm, bool basic = false)
 {
 	char game_string[NAME_LENGTH];
@@ -1219,6 +1303,14 @@ void parse_mission_info(mission *pm, bool basic = false)
 	else
 		The_mission.lighting_profile_name = lighting_profiles::default_name();
 	lighting_profiles::switch_to(The_mission.lighting_profile_name);
+
+	// This only stores the values. A scan with get_mission_info() must not change the camera, so
+	// parse_mission() mounts the lens later.
+	pm->camera_lens_name.clear();
+	if (optional_string("$Camera Lens:"))
+		stuff_string(pm->camera_lens_name, F_NAME);
+
+	parse_camera_lens_overrides(pm->camera_lens_overrides);
 
 	if (optional_string("$Sound Environment:")) {
 		char preset[65] = { '\0' };
@@ -6922,6 +7014,10 @@ bool parse_mission(mission *pm, int flags)
 	if (!Fred_running)
 		mission_apply_era_adjustments();
 
+	graphics::lens_flare_switch_to(pm->camera_lens_name.c_str());
+	graphics::lens_flare_overrides() = pm->camera_lens_overrides;
+	graphics::lens_flare_overrides_changed();
+
 	parse_plot_info(pm);
 	parse_variables();
 	parse_sexp_containers();
@@ -7420,6 +7516,8 @@ void mission::Reset()
 
 	ai_profile_index = Default_ai_profile;
 	lighting_profile_name = lighting_profiles::default_name();
+	camera_lens_name.clear();
+	camera_lens_overrides.clear();
 
 	cutscenes.clear( );
 
@@ -10068,6 +10166,10 @@ bool check_for_26_3_data()
 	if (std::any_of(Props.begin(), Props.end(), [](const std::optional<prop>& p) {
 		return p.has_value() && !p->replacement_textures.empty();
 	}))
+		return true;
+
+	// the camera lens for physically-based flares, and the overrides of its settings
+	if (!The_mission.camera_lens_name.empty() || The_mission.camera_lens_overrides.any())
 		return true;
 
 	// an older engine stops at the $Editor Layers: and $Hidden Editor Layers: lines
