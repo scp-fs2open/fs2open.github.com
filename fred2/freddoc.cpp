@@ -147,6 +147,10 @@ bool CFREDDoc::autoload() {
 
 	clean_up_selections();
 
+	// close these editors before the load, or their close writes the undone settings into the restored mission
+	close_write_back_editors();
+	auto reopen_editors = util::finally([this]() { reopen_closed_editors(); });
+
 	// Load Backup.002
 	r = load_mission(name, MPF_FAST_RELOAD);
 	recreate_event_editors();
