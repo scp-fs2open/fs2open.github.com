@@ -1207,18 +1207,7 @@ void CFREDView::OnLButtonUp(UINT nFlags, CPoint point)
 							MessageBox(msg);
 							break;
 						}
-						rename_ship(ship, new_name);
-						// bash it again for the display name
-						wing_bash_ship_name(&Ships[ship], &Wings[Duped_wing], Wings[Duped_wing].wave_count + 1, true);
-
-						Wings[Duped_wing].ship_index[Wings[Duped_wing].wave_count] = ship;
-						Ships[ship].wingnum = Duped_wing;
-						if (Ships[ship].arrival_cue >= 0)
-							free_sexp2(Ships[ship].arrival_cue);
-						Ships[ship].arrival_cue = Locked_sexp_false;
-
-						wing_objects[Duped_wing][Wings[Duped_wing].wave_count] = OBJ_INDEX(objp);
-						Wings[Duped_wing].wave_count++;
+						add_ship_to_wing(ship, Duped_wing);
 					}
 
 					objp = GET_NEXT(objp);
