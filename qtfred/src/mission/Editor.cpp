@@ -39,7 +39,9 @@
 #include "ui/QtGraphicsOperations.h"
 
 #include <QDateTime>
+#include <QCryptographicHash>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QLocale>
 #include <QStandardPaths>
@@ -150,39 +152,60 @@ void Editor::update() {
 	}
 }
 
+QString Editor::autosavePathFor(const QString& missionPath) const
+{
+	if (missionPath.isEmpty())
+		return _autosaveDirectory + "untitled_autosave.fs2";
+
+	const QFileInfo info(missionPath);
+	QString key = QDir::cleanPath(info.absoluteFilePath());
+#ifdef _WIN32
+	// Windows paths are not case-sensitive.
+	key = key.toLower();
+#endif
+	const auto hash = QCryptographicHash::hash(key.toUtf8(), QCryptographicHash::Md5).toHex().left(8);
+
+	return _autosaveDirectory + info.completeBaseName() + "." + QString::fromLatin1(hash) + "." + info.suffix();
+}
+
+void Editor::removeAutosave(const QString& missionPath) const
+{
+	QFile::remove(autosavePathFor(missionPath));
+}
+
 QString Editor::autosaveDirectoryPath()
 {
 	return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/autosave/";
 }
 
-bool Editor::maybeUseAutosave(std::string& filepath)
+QString Editor::askToUseNewerAutosave(const QString& missionPath)
 {
-	const QString qpath       = QString::fromStdString(filepath);
-	const QString basename    = QFileInfo(qpath).fileName();
-	// cfile finds the file name after the native separator; Qt's AppData path uses '/' on Windows too
-	const QString autosavePath = QDir::toNativeSeparators(_autosaveDirectory + basename);
+	const QString autosavePath = autosavePathFor(missionPath);
 
 	const QFileInfo autosaveInfo(autosavePath);
 	if (!autosaveInfo.exists())
-		return false;
+		return {};
+
+	// QStandardPaths gives '/' separators. CFile expects the native separator in an absolute path.
+	const QString nativePath = QDir::toNativeSeparators(autosavePath);
 
 	SCP_string originalCreated, autosaveCreated, autosaveName;
-	const bool originalReadable = read_mission_identity(qpath.toUtf8().constData(), originalCreated);
-	if (!read_mission_identity(autosavePath.toUtf8().constData(), autosaveCreated, &autosaveName))
-		return false;
+	const bool originalReadable = read_mission_identity(missionPath.toUtf8().constData(), originalCreated);
+	if (!read_mission_identity(nativePath.toUtf8().constData(), autosaveCreated, &autosaveName))
+		return {};
 
-	// autosaves share one folder, so match $Created as FRED does; a damaged file has nothing to match, and its date is
-	// that of the save that broke it
-	if (originalReadable && (originalCreated != autosaveCreated || autosaveInfo.lastModified() <= QFileInfo(qpath).lastModified()))
-		return false;
+	// Match $Created as FRED does, because a different mission can now have this path. A damaged file has nothing
+	// to match, and its date is that of the save that broke it.
+	if (originalReadable && (originalCreated != autosaveCreated || autosaveInfo.lastModified() <= QFileInfo(missionPath).lastModified()))
+		return {};
 
 	if (_lastActiveViewport == nullptr || _lastActiveViewport->dialogProvider == nullptr)
-		return false;
+		return {};
 
 	SCP_string prompt = "An autosave file for this mission is newer than the original. Load the autosave instead?";
 	if (!originalReadable) {
 		const auto saved = QLocale().toString(autosaveInfo.lastModified(), QLocale::ShortFormat).toUtf8();
-		sprintf(prompt, "The mission file is damaged or missing. An autosave with the same file name holds the mission \"%s\", saved %s. Load the autosave instead?",
+		sprintf(prompt, "The mission file is damaged or missing. The autosave of this file holds the mission \"%s\", saved %s. Load the autosave instead?",
 			autosaveName.c_str(), saved.constData());
 	}
 
@@ -192,11 +215,7 @@ bool Editor::maybeUseAutosave(std::string& filepath)
 		prompt,
 		{ DialogButton::Yes, DialogButton::No });
 
-	if (result != DialogButton::Yes)
-		return false;
-
-	filepath = autosavePath.toStdString();
-	return true;
+	return result == DialogButton::Yes ? nativePath : QString();
 }
 
 void Editor::startAutosaveTimer(int intervalSeconds) {
@@ -210,43 +229,64 @@ void Editor::stopAutosaveTimer() {
 }
 
 void Editor::setCurrentMissionPath(const QString& path) {
-	_currentMissionPath = path;
+	_currentMissionPath = QDir::toNativeSeparators(path);
 }
 
 void Editor::performTimedAutosave() {
-	QString savePath;
-	if (_currentMissionPath.isEmpty()) {
-		savePath = _autosaveDirectory + "untitled_autosave.fs2";
-	} else {
-		savePath = _autosaveDirectory + QFileInfo(_currentMissionPath).fileName();
-	}
-	autosaveDue(savePath);
+	autosaveDue(autosavePathFor(_currentMissionPath));
 }
 
-bool Editor::loadMission(const std::string& mission_name, int flags) {
+bool Editor::loadMission(const std::string& mission_name, int flags, bool offerAutosaveRecovery, bool keepCurrent) {
 	char name[512], * old_name;
 	int i, j, ob;
 	object* objp;
 
-	// activate the localizer hash table
+	// The recovery question and the load messages can stay open past an interval, while _currentMissionPath
+	// still names the old mission. Stop the timer, so that it does not write the new mission into the autosave
+	// of the old one. Each exit path below starts the timer again, but if the open mission stays, the caller does it.
+	stopAutosaveTimer();
+
+	// A .fst file is always a template, from each caller (recent files, -start_mission). Without the template
+	// flag, Save writes a plain mission over the template file.
+	if (QString::fromStdString(mission_name).endsWith(".fst", Qt::CaseInsensitive))
+		flags |= MPF_IS_TEMPLATE;
+
+	// Find the mission file in the CFile system. If it is a "real" file (not in a VP), use its absolute path.
+	// Then the "recent mission" menu has correct file names, Save writes to that file, and the autosave
+	// path is the same for each name of the file.
+	std::string missionPath = mission_name;
+	auto res = cf_find_file_location(missionPath.c_str(), CF_TYPE_MISSIONS);
+	if (res.found && res.offset == 0)
+		missionPath = res.full_name;
+
+	// A template is not a mission file that the user edits, so it has no autosave.
+	QString autosavePath;
+	if (offerAutosaveRecovery && !(flags & MPF_IS_TEMPLATE))
+		autosavePath = askToUseNewerAutosave(QString::fromStdString(missionPath));
+	const bool recovered = !autosavePath.isEmpty();
+
+	// The autosave path is already absolute.
+	const std::string filepath = recovered ? autosavePath.toStdString() : missionPath;
+
+	// Examine the file before clearMission(), because the open mission can be the only copy left.
+	SCP_string created;
+	const bool readable = read_mission_identity(filepath.c_str(), created);
+	if (!readable && keepCurrent) {
+		_lastActiveViewport->dialogProvider->showButtonDialog(DialogType::Error,
+																"Load Error",
+																"Unable to load the file \"" + filepath + "\".",
+																{ DialogButton::Ok });
+		return false;
+	}
+
+	// Clear the localizer hash table. A save of the open mission takes its string IDs from this table, so the table
+	// must stay if the open mission stays.
 	fhash_flush();
 
 	clearMission(flags & MPF_FAST_RELOAD);
 
-	std::string filepath = mission_name;
-	auto res = cf_find_file_location(filepath.c_str(), CF_TYPE_MISSIONS);
-	if (res.found) {
-		// We found this file in the CFile system
-		if (res.offset == 0) {
-			// This is a "real" file. Since we now have an absolute path we can use that to make sure we only deal with
-			// absolute paths which makes sure that the "recent mission" menu has correct file names
-			filepath = res.full_name;
-		}
-	}
-
 	// message 1: required version, or a damaged header, which would close qtFRED in parse_main()
-	SCP_string created;
-	if (!read_mission_identity(filepath.c_str(), created) || !parse_main(filepath.c_str(), flags)) {
+	if (!readable || !parse_main(filepath.c_str(), flags)) {
 		auto term = (flags & MPF_IMPORT_FSM) ? "import" : "load";
 		SCP_string msg;
 
@@ -442,7 +482,18 @@ bool Editor::loadMission(const std::string& mission_name, int flags) {
 
 	stars_post_level_init();
 
-	missionLoaded(filepath);
+	// The path that Save writes to. A template and an FS1 import have no such file: the user must give a
+	// name with Save As. An autosave belongs to the mission file that it came from.
+	// An untitled mission has no recovery offer, so its autosave is not necessary after the user leaves it.
+	if (_currentMissionPath.isEmpty())
+		removeAutosave({});
+
+	if (flags & (MPF_IS_TEMPLATE | MPF_IMPORT_FSM))
+		setCurrentMissionPath({});
+	else
+		setCurrentMissionPath(QString::fromStdString(missionPath));
+
+	missionLoaded(_currentMissionPath.toStdString(), recovered);
 
 	// This hook will allow for scripts to know when a mission has been loaded
 	// which will then allow them to update any LuaEnums that may be related to sexps
@@ -850,7 +901,8 @@ void Editor::createNewMission() {
 	create_player(&vmd_zero_vector, &vmd_identity_matrix);
 	stars_post_level_init();
 	// TODO(Phase 3): _undoStack->clear()
-	missionLoaded("");
+	setCurrentMissionPath({});
+	missionLoaded("", false);
 }
 void Editor::hideMarkedObjects() {
 	object* ptr;

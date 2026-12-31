@@ -525,49 +525,74 @@ int cf_exists_full_ext(const char *filename, int dir_type, const int num_ext, co
 	return cf_find_file_location_ext(filename, num_ext, ext_list, dir_type).found;
 }
 
-#ifdef _WIN32
-void cf_attrib(const char *filename, int set, int clear, int dir_type)
+int cf_attrib(const char *filename, int set, int clear, int dir_type)
 {
-	SCP_string longname;
-
 	Assert( CF_TYPE_SPECIFIED(dir_type) );
 
+	SCP_string longname;
 	cf_create_default_path_string(longname, dir_type, filename);
 
-	FILE *fp = fopen(longname.c_str(), "rb");
-	if (fp) {
-		fclose(fp);
+#ifdef _WIN32
+	const DWORD old_attrib = GetFileAttributesA(longname.c_str());
+	if (old_attrib == INVALID_FILE_ATTRIBUTES)
+		return 0;
 
-		DWORD z = GetFileAttributes(longname.c_str());
-		SetFileAttributes(longname.c_str(), (z | set) & ~clear);
-	}
+	DWORD new_attrib = old_attrib;
+	if (set & CF_ATTRIB_READONLY)
+		new_attrib |= FILE_ATTRIBUTE_READONLY;
+	if (clear & CF_ATTRIB_READONLY)
+		new_attrib &= ~FILE_ATTRIBUTE_READONLY;
+	if (new_attrib != old_attrib)
+		SetFileAttributesA(longname.c_str(), new_attrib);
 
-}
+	return (old_attrib & FILE_ATTRIBUTE_READONLY) ? CF_ATTRIB_READONLY : 0;
+#else
+	struct stat statbuf;
+	if (stat(longname.c_str(), &statbuf) != 0)
+		return 0;
+
+	const mode_t all_write_bits = S_IWUSR | S_IWGRP | S_IWOTH;
+	const mode_t old_mode = statbuf.st_mode & 07777;
+	mode_t new_mode = old_mode;
+	if (set & CF_ATTRIB_READONLY)
+		new_mode &= ~all_write_bits;
+	// Only the owner gets write access. The file does not record which other users had it.
+	if (clear & CF_ATTRIB_READONLY)
+		new_mode |= S_IWUSR;
+	if (new_mode != old_mode)
+		chmod(longname.c_str(), new_mode);
+
+	return (old_mode & all_write_bits) ? 0 : CF_ATTRIB_READONLY;
 #endif
+}
 
 int cf_rename(const char* old_name, const char* name, int dir_type, uint32_t location_flags)
 {
 	Assert(CF_TYPE_SPECIFIED(dir_type));
 
-	int ret_code;
 	SCP_string old_longname;
 	SCP_string new_longname;
 
 	cf_create_default_path_string(old_longname, dir_type, old_name, location_flags);
 	cf_create_default_path_string(new_longname, dir_type, name, location_flags);
 
-	ret_code = rename(old_longname.c_str(), new_longname.c_str());
+#ifdef _WIN32
+	// rename() on Windows fails when the new name exists. POSIX rename() replaces the file.
+	if (MoveFileExA(old_longname.c_str(), new_longname.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+		return CF_RENAME_SUCCESS;
+	}
+	const auto error = GetLastError();
+	return (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) ? CF_RENAME_FAIL_EXIST
+	                                                                        : CF_RENAME_FAIL_ACCESS;
+#else
+	const int ret_code = rename(old_longname.c_str(), new_longname.c_str());
 	if (ret_code != 0) {
-		switch (errno) {
-		case EACCES:
-			return CF_RENAME_FAIL_ACCESS;
-		case ENOENT:
-		default:
-			return CF_RENAME_FAIL_EXIST;
-		}
+		// Only a missing old name is CF_RENAME_FAIL_EXIST, the same as on Windows.
+		return (errno == ENOENT) ? CF_RENAME_FAIL_EXIST : CF_RENAME_FAIL_ACCESS;
 	}
 
 	return CF_RENAME_SUCCESS;
+#endif
 }
 
 

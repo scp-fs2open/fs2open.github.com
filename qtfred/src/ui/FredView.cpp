@@ -10,6 +10,7 @@
 #include <QPointer>
 #include <QFileInfo>
 #include <QInputDialog>
+#include <QDialog>
 #include <QMessageBox>
 #include <QDebug>
 #include <QKeyEvent>
@@ -27,6 +28,7 @@
 #include <QEasingCurve>
 
 #include <project.h>
+#include <array>
 #include <utils/finally.h>
 
 #include <qevent.h>
@@ -304,13 +306,10 @@ void FredView::setEditor(Editor* editor, EditorViewport* viewport) {
 	connect(fred, &Editor::missionLoaded, this, &FredView::on_mission_loaded);
 	connect(fred, &Editor::missionChanged, this, [this]() { _missionModified = true; });
 	connect(fred, &Editor::autosaveDue, this, [this](const QString& savePath) {
+		// Write the autosave at each interval. Some editor dialogs do not set the modified flag, so the flag
+		// cannot tell if the mission has changes. A save, a revert, or a discard deletes the autosave.
 		Fred_mission_save save;
-		save.set_save_format(_missionSaveFormat);
-		save.set_always_save_display_names(_viewport->Always_save_display_names);
-		save.set_view_pos(_viewport->camera.view_pos);
-		save.set_view_orient(_viewport->camera.view_orient);
-		save.set_fred_alt_names(Fred_alt_names);
-		save.set_fred_callsigns(Fred_callsigns);
+		configureMissionSave(save);
 		// shown for one interval, so a later successful autosave clears it and a persistent failure shows it again
 		if (save.save_autosave_file(savePath.toUtf8().constData()) != 0) {
 			statusBar()->showMessage(
@@ -321,7 +320,7 @@ void FredView::setEditor(Editor* editor, EditorViewport* viewport) {
 	connect(fred, &Editor::layerListChanged, _transformBar, &TransformToolBar::markLayersChanged);
 
 	// Sets the initial window title
-	on_mission_loaded("");
+	on_mission_loaded("", false);
 
 	syncViewOptions();
 
@@ -346,7 +345,7 @@ void FredView::setEditor(Editor* editor, EditorViewport* viewport) {
 			&FredView::viewIdle,
 			this,
 			[this]() { ui->actionRestore_Camera_Pos->setEnabled(_viewport->camera.hasSavedPosition()); });
-	connect(this, &FredView::viewIdle, this, [this]() { ui->actionRevert->setEnabled(!saveName.isEmpty()); });
+	connect(this, &FredView::viewIdle, this, [this]() { ui->actionRevert->setEnabled(!fred->currentMissionPath().isEmpty()); });
 	// Scene Browser dock panel
 	_browserPanel = new SceneBrowserPanel(this, _viewport);
 	addDockWidget(Qt::LeftDockWidgetArea, _browserPanel);
@@ -390,7 +389,7 @@ void FredView::setEditor(Editor* editor, EditorViewport* viewport) {
 	_contextToolBar->setFixedHeight(qMax(28, ui->toolBar->sizeHint().height()));
 }
 
-void FredView::loadMissionFile(const QString& pathName, int flags) {
+void FredView::loadMissionFile(const QString& pathName, int flags, bool offerAutosaveRecovery) {
 	SCP_vector<ClosedToolDialog> toolDialogs;
 	auto reopenToolDialogs = ::util::finally([&toolDialogs]() { reopenMissionToolDialogs(toolDialogs); });
 	if (!closeMissionToolDialogs(toolDialogs) || !maybePromptToSaveMissionChanges(tr("loading another mission"))) {
@@ -398,42 +397,23 @@ void FredView::loadMissionFile(const QString& pathName, int flags) {
 	}
 
 	statusBar()->showMessage(tr("Loading mission %1").arg(pathName));
-	try {
-		QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
+	QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
+	auto restoreCursor = ::util::finally([] { QApplication::restoreOverrideCursor(); });
 
-		// probably good to clear selections in qtFRED too
-		fred->clean_up_selections();
+	// probably good to clear selections in qtFRED too
+	fred->clean_up_selections();
 
-		// a timer autosave during this load's message boxes would save the new mission under the old name
-		fred->stopAutosaveTimer();
-
-		auto pathToLoad = pathName.toStdString();
-		if (!(flags & MPF_IS_TEMPLATE) && _viewport->Offer_autosave_recovery && fred->maybeUseAutosave(pathToLoad))
-			_recoveredFromPath = pathName;
-		auto clearRecovered = ::util::finally([this] { _recoveredFromPath.clear(); });
-
-		// loadMission() clears the open mission before it reads the file
-		SCP_string created;
-		if (!read_mission_identity(pathToLoad.c_str(), created)) {
-			// Revert cleared the mark, but the open mission is the only copy left
-			if (pathName == saveName) {
-				_missionModified = true;
-			}
-			restartAutosaveTimer();
-			QApplication::restoreOverrideCursor();
-			statusBar()->clearMessage();
-			QMessageBox::critical(this, tr("Load Error"), tr("Unable to load the file \"%1\".").arg(pathName));
-			return;
-		}
-
-		fred->loadMission(pathToLoad, flags);
-
-		QApplication::restoreOverrideCursor();
+	// On failure, loadMission() shows the error. The open mission stays if the file is damaged or missing.
+	// Otherwise the editor creates a new, untitled mission.
+	const bool offerRecovery = offerAutosaveRecovery && _viewport->Offer_autosave_recovery;
+	if (fred->loadMission(pathName.toStdString(), flags, offerRecovery, true)) {
 		autoRunErrorChecker();
-	} catch (const fso::fred::mission_load_error&) {
-		QApplication::restoreOverrideCursor();
-
-		QMessageBox::critical(this, tr("Failed loading mission."), tr("Could not parse the mission."));
+	} else {
+		// Revert cleared the mark, but the open mission is the only copy left.
+		if (!pathName.isEmpty() && pathName == fred->currentMissionPath()) {
+			_missionModified = true;
+		}
+		restartAutosaveTimer();
 		statusBar()->clearMessage();
 	}
 }
@@ -539,17 +519,7 @@ static bool refuse_read_only_file(QWidget* parent, const QString& title, QString
 	return true;
 }
 
-bool FredView::saveMissionToCurrentPath() {
-	if (saveName.isEmpty())
-		return saveMissionAs();
-	if (refuse_read_only_file(this, tr("Failed saving mission."), saveName))
-		return false;
-
-	int fixCount = -1;
-	if (!performPreSaveCheck(&fixCount))
-		return false;
-
-	Fred_mission_save save;
+void FredView::configureMissionSave(Fred_mission_save& save) const {
 	save.set_save_format(_missionSaveFormat);
 	save.set_always_save_display_names(_viewport->Always_save_display_names);
 	save.set_create_bak_file(_viewport->Create_bak_on_save);
@@ -557,14 +527,31 @@ bool FredView::saveMissionToCurrentPath() {
 	save.set_view_orient(_viewport->camera.view_orient);
 	save.set_fred_alt_names(Fred_alt_names);
 	save.set_fred_callsigns(Fred_callsigns);
+}
 
-	if (save.save_mission_file(saveName.replace('/', DIR_SEPARATOR_CHAR).toUtf8().constData()) != 0) {
-		QMessageBox::critical(this, tr("Failed saving mission."), tr("An error occurred while saving the mission."));
+bool FredView::writeMissionFile(const QString& path) {
+	Fred_mission_save save;
+	configureMissionSave(save);
+
+	// save_mission_file() returns 0 on success. On failure it only writes to the log, so tell the user here.
+	if (save.save_mission_file(path.toUtf8().constData()) != 0) {
+		QMessageBox::critical(this, tr("Save Failed"),
+			tr("QtFRED could not write the mission to\n%1\n\nThe mission is not saved.").arg(path));
 		return false;
 	}
+
 	_missionModified = false;
 	setLastSaved(QDateTime::currentDateTime());
 
+	// The file now contains the changes, so the autosave is not necessary. For Save As, also delete the
+	// autosave of the old path (or of the untitled mission).
+	fred->removeAutosave(path);
+	if (fred->currentMissionPath() != path)
+		fred->removeAutosave(fred->currentMissionPath());
+	return true;
+}
+
+void FredView::reportPreSaveFixes(int fixCount) {
 	if (fixCount > 0)
 		QMessageBox::information(this, tr("Auto-corrections Applied"),
 			tr("%n issue(s) were automatically corrected before saving.", "", fixCount));
@@ -575,17 +562,26 @@ bool FredView::saveMissionToCurrentPath() {
 	// Keep the persistent error checker in sync if it is already open.
 	if (_errorCheckerDialog && _errorCheckerDialog->isVisible())
 		_errorCheckerDialog->runCheck();
-
-	return true;
 }
 
-void FredView::updateWindowTitle() {
-	const QString filename = saveName.isEmpty() ? QString("Untitled") : QFileInfo(saveName).fileName();
+bool FredView::saveMissionToCurrentPath() {
+	const QString path = fred->currentMissionPath();
+	if (path.isEmpty())
+		return saveMissionAs();
+	if (refuse_read_only_file(this, tr("Failed saving mission."), path))
+		return false;
 
-	// The "[*]" is the placeholder for showing the modified state of the window
-	setWindowTitle(tr("%1[*]").arg(filename));
-	// This will add some additional features on platforms that make use of this information
-	setWindowFilePath(saveName);
+	int fixCount = -1;
+	if (!performPreSaveCheck(&fixCount))
+		return false;
+
+	if (!writeMissionFile(path))
+		return false;
+
+	// Start the interval again. Thus the next autosave comes one full interval after the save.
+	restartAutosaveTimer();
+	reportPreSaveFixes(fixCount);
+	return true;
 }
 
 bool FredView::saveMissionAs() {
@@ -596,46 +592,25 @@ bool FredView::saveMissionAs() {
 		return false;
 
 	const QString lastDir = fso::fred::util::getLastDir("missions/saveMission", CF_TYPE_MISSIONS);
-	QString newName = fso::fred::util::getSaveFileName(this, tr("Save mission"), lastDir, tr("FS2 missions (*.fs2)"), FS_MISSION_FILE_EXT);
-	if (newName.isEmpty())
+	// Use a local variable, so that a cancelled dialog does not clear the current file name.
+	QString newSaveName = fso::fred::util::getSaveFileName(this, tr("Save mission"), lastDir, tr("FS2 missions (*.fs2)"), FS_MISSION_FILE_EXT);
+	if (newSaveName.isEmpty())
 		return false;
 
-	fso::fred::util::saveLastDir("missions/saveMission", newName);
-	if (refuse_read_only_file(this, tr("Failed saving mission."), newName))
+	fso::fred::util::saveLastDir("missions/saveMission", newSaveName);
+	newSaveName.replace('/', DIR_SEPARATOR_CHAR);
+	if (refuse_read_only_file(this, tr("Failed saving mission."), newSaveName))
 		return false;
 
-	Fred_mission_save save;
-	save.set_save_format(_missionSaveFormat);
-	save.set_always_save_display_names(_viewport->Always_save_display_names);
-	save.set_create_bak_file(_viewport->Create_bak_on_save);
-	save.set_view_pos(_viewport->camera.view_pos);
-	save.set_view_orient(_viewport->camera.view_orient);
-	save.set_fred_alt_names(Fred_alt_names);
-	save.set_fred_callsigns(Fred_callsigns);
-
-	if (save.save_mission_file(newName.replace('/', DIR_SEPARATOR_CHAR).toUtf8().constData()) != 0) {
-		QMessageBox::critical(this, tr("Failed saving mission."), tr("An error occurred while saving the mission."));
+	// On failure, keep the old file name and the modified flag.
+	if (!writeMissionFile(newSaveName))
 		return false;
-	}
-	saveName = newName;
-	fred->setCurrentMissionPath(saveName);
-	updateWindowTitle();
-	addToRecentFiles(saveName);
-	_missionModified = false;
-	setLastSaved(QDateTime::currentDateTime());
 
-	if (fixCount > 0)
-		QMessageBox::information(this, tr("Auto-corrections Applied"),
-			tr("%n issue(s) were automatically corrected before saving.", "", fixCount));
-	else if (fixCount == 0)
-		QMessageBox::information(this, tr("No Auto-corrections Applied"),
-			tr("No issues could be automatically corrected. The mission was saved with existing errors."));
-
-	// Keep the persistent error checker in sync if it is already open.
-	if (_errorCheckerDialog && _errorCheckerDialog->isVisible())
-		_errorCheckerDialog->runCheck();
-
-	restartAutosaveTimer();
+	// Set the new path before the message, because an autosave can come while the message is open.
+	fred->setCurrentMissionPath(newSaveName);
+	showCurrentMissionFile();
+	addToRecentFiles(newSaveName);
+	reportPreSaveFixes(fixCount);
 	return true;
 }
 
@@ -728,7 +703,9 @@ void FredView::on_actionSave_As_Template_triggered(bool) {
 }
 
 void FredView::on_actionRevert_triggered(bool) {
-	if (saveName.isEmpty()) {
+	// A copy, because the load changes the current mission path.
+	const QString path = fred->currentMissionPath();
+	if (path.isEmpty()) {
 		QMessageBox::information(this, tr("Revert"), tr("Mission has not been saved yet."));
 		return;
 	}
@@ -746,7 +723,11 @@ void FredView::on_actionRevert_triggered(bool) {
 		return;
 	// Clear modified flag so loadMissionFile doesn't prompt to save again
 	_missionModified = false;
-	loadMissionFile(saveName);
+	// Revert discards the changes. Delete the autosave, because it can contain those changes. Stop the timer,
+	// so that it does not write the changes again while the recovery question is open. The load starts it again.
+	fred->stopAutosaveTimer();
+	fred->removeAutosave(path);
+	loadMissionFile(path, 0, false);
 }
 
 void FredView::on_actionFS2_Open_triggered(bool) {
@@ -773,8 +754,11 @@ void FredView::on_actionFS1_Mission_triggered(bool) {
 		fso::fred::util::getLastDir("missions/importFS1Source", QDir::homePath()),
 		tr("FreeSpace Missions (*.fsm)"));
 
-	if (srcPaths.isEmpty())
+	// A discard at the prompt stopped the autosave timer. If the user cancels here, the mission stays open.
+	if (srcPaths.isEmpty()) {
+		restartAutosaveTimer();
 		return;
+	}
 
 	fso::fred::util::saveLastDir("missions/importFS1Source", srcPaths.first());
 
@@ -782,8 +766,10 @@ void FredView::on_actionFS1_Mission_triggered(bool) {
 		tr("Select destination folder for converted missions"),
 		fso::fred::util::getLastDir("missions/importFS1Dest", CF_TYPE_MISSIONS));
 
-	if (destDir.isEmpty())
+	if (destDir.isEmpty()) {
+		restartAutosaveTimer();
 		return;
+	}
 
 	fso::fred::util::saveLastDir("missions/importFS1Dest", destDir);
 
@@ -820,13 +806,7 @@ void FredView::on_actionFS1_Mission_triggered(bool) {
 		destPath += filename;
 
 		Fred_mission_save fileSave;
-		fileSave.set_save_format(_missionSaveFormat);
-		fileSave.set_always_save_display_names(_viewport->Always_save_display_names);
-		fileSave.set_create_bak_file(_viewport->Create_bak_on_save);
-		fileSave.set_view_pos(_viewport->camera.view_pos);
-		fileSave.set_view_orient(_viewport->camera.view_orient);
-		fileSave.set_fred_alt_names(Fred_alt_names);
-		fileSave.set_fred_callsigns(Fred_callsigns);
+		configureMissionSave(fileSave);
 
 		if (fileSave.save_mission_file(destPath.c_str()) == 0) {
 			++successes;
@@ -911,7 +891,7 @@ void FredView::on_actionRun_FreeSpace_2_Open_triggered(bool) {
 	}
 }
 
-void FredView::on_mission_loaded(const std::string& filepath) {
+void FredView::on_mission_loaded(const std::string& filepath, bool hasUnsavedContent) {
 	// Clear browsed head ANIs so the new mission's message scan starts fresh.
 	fso::fred::dialogs::MissionEventsDialogModel::clearBrowsedHeadAnis();
 
@@ -928,35 +908,32 @@ void FredView::on_mission_loaded(const std::string& filepath) {
 			_transformBar->markLayersChanged();
 	}
 
-	// a recovered autosave saves to its mission's file, as in FRED; an empty path means it failed to load
-	const bool recovered = !_recoveredFromPath.isEmpty() && !filepath.empty();
-	const QString missionPath = recovered ? _recoveredFromPath : QString::fromStdString(filepath);
+	// filepath is Editor::currentMissionPath(). It is empty for a new mission, a template, and an FS1 import.
+	showCurrentMissionFile();
+	if (!filepath.empty())
+		addToRecentFiles(QString::fromStdString(filepath));
 
-	if (!missionPath.isEmpty()) {
-		// Templates and FS1 sources are loaded to edit, not saved back to their own path, so they start untitled
-		if (missionPath.endsWith(".fst", Qt::CaseInsensitive) || missionPath.endsWith(".fsm", Qt::CaseInsensitive)) {
-			saveName = QString();
-		} else {
-			saveName = missionPath;
-		}
-		addToRecentFiles(missionPath);
-	} else {
-		saveName = QString();
-	}
-	updateWindowTitle();
-
-	// Update autosave path and start/stop timer based on whether we have a named file.
-	fred->setCurrentMissionPath(saveName);
-	restartAutosaveTimer();
-
-	// the recovered changes are not in the mission's file until it is saved
-	_missionModified = recovered;
+	// A recovered autosave is not in the mission file yet.
+	_missionModified = hasUnsavedContent;
 
 	if (filepath.empty()) {
 		statusBar()->showMessage(tr("Every great mission starts here. No pressure."));
 	} else {
 		statusBar()->clearMessage();
 	}
+}
+
+void FredView::showCurrentMissionFile() {
+	const QString& path = fred->currentMissionPath();
+	const QString filename = path.isEmpty() ? QStringLiteral("Untitled") : QFileInfo(path).fileName();
+
+	// The "[*]" is the placeholder for showing the modified state of the window
+	setWindowTitle(tr("%1[*]").arg(filename));
+	// This will add some additional features on platforms that make use of this information
+	setWindowFilePath(path);
+
+	// The autosave file name depends on the mission path, so start the interval again.
+	restartAutosaveTimer();
 }
 
 QSurface* FredView::getRenderSurface() {
@@ -1016,22 +993,20 @@ void FredView::updateRecentFileList() {
 	auto recentFiles = settings.value("FredView/recentFiles").toStringList();
 	recentFiles.erase(std::remove_if(recentFiles.begin(), recentFiles.end(), isAutosaveCopy), recentFiles.end());
 
-	if (recentFiles.empty()) {
-		// If there are no files, clear the menu and disable it
-		ui->menuRe_cent_Files->clear();
-		ui->menuRe_cent_Files->setEnabled(false);
-	} else {
-		// Reset the menu in case there was something there before and enable it
-		ui->menuRe_cent_Files->clear();
-		ui->menuRe_cent_Files->setEnabled(true);
+	// Remove the old actions. A recent-file action can call this function while it sends its own triggered()
+	// signal, so use a deferred delete.
+	for (auto* action : ui->menuRe_cent_Files->actions()) {
+		ui->menuRe_cent_Files->removeAction(action);
+		action->deleteLater();
+	}
+	ui->menuRe_cent_Files->setEnabled(!recentFiles.empty());
 
-		// Now add the individual files as actions
-		for (auto& path : recentFiles) {
-			auto action = new QAction(path, this);
-			connect(action, &QAction::triggered, this, &FredView::recentFileOpened);
+	// Now add the individual files as actions
+	for (const auto& path : recentFiles) {
+		auto action = new QAction(path, ui->menuRe_cent_Files);
+		connect(action, &QAction::triggered, this, &FredView::recentFileOpened);
 
-			ui->menuRe_cent_Files->addAction(action);
-		}
+		ui->menuRe_cent_Files->addAction(action);
 	}
 }
 
@@ -1496,6 +1471,11 @@ bool FredView::maybePromptToSaveMissionChanges(const QString& actionDescription)
 	case QMessageBox::Save:
 		return saveMissionToCurrentPath();
 	case QMessageBox::Discard:
+		// The user discards the changes, so the next load must not offer them from the autosave. Stop the
+		// timer, so that it does not write the changes again while a file dialog or a question is open. The
+		// next load or new mission starts it again. A caller that stops after a discard must start it again.
+		fred->stopAutosaveTimer();
+		fred->removeAutosave(fred->currentMissionPath());
 		return true;
 	case QMessageBox::Cancel:
 	default:
@@ -2053,6 +2033,17 @@ void FredView::changeEvent(QEvent* event) {
 		menuBar()->update();
 	}
 }
+QList<QWidget*> FredView::editorWindows() const {
+	// Only dialogs and the campaign editor (a QMainWindow) are editor windows. Menus and floating dock
+	// widgets are also top-level children, but this window owns them until it is destroyed.
+	QList<QWidget*> windows;
+	for (auto* child : findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly)) {
+		if (child->isWindow() && (qobject_cast<QDialog*>(child) != nullptr || qobject_cast<QMainWindow*>(child) != nullptr))
+			windows.append(child);
+	}
+	return windows;
+}
+
 void FredView::closeEvent(QCloseEvent* event) {
 	QSettings settings;
 	settings.setValue("FredView/mainWindowState",      saveState());
@@ -2061,16 +2052,34 @@ void FredView::closeEvent(QCloseEvent* event) {
 		_transformBar->saveSettings();
 	// Camera speeds are persisted on change in onUpdateViewSpeeds(), so no need to save them here.
 
-	// tools close first so their unapplied edits are offered before the save question, as on New/Open
+	// Close the editor windows before the mission prompt. A window can ask about its own unsaved changes.
+	// If the user keeps the changes, they go into the mission, and the mission prompt then includes them.
+	// A cancel stops the exit. The tool dialogs then open again, as on New/Open. The other windows that closed
+	// before the cancel stay closed, because their models are not usable again after apply() or reject().
 	SCP_vector<ClosedToolDialog> toolDialogs;
 	auto reopenToolDialogs = ::util::finally([&toolDialogs]() { reopenMissionToolDialogs(toolDialogs); });
-	if (!closeMissionToolDialogs(toolDialogs) || !maybePromptToSaveMissionChanges(tr("closing QtFRED"))) {
+	if (!closeMissionToolDialogs(toolDialogs)) {
+		event->ignore();
+		return;
+	}
+	for (auto* window : editorWindows()) {
+		if (window->isVisible() && !window->close()) {
+			event->ignore();
+			return;
+		}
+	}
+
+	if (!maybePromptToSaveMissionChanges(tr("closing QtFRED"))) {
 		event->ignore();
 		return;
 	}
 	reopenToolDialogs.disable();
 	disconnect();
 	QMainWindow::closeEvent(event);
+
+	// The editor windows hold SEXP trees and pointers into mission data. WA_DeleteOnClose only schedules a
+	// deferred delete, which runs after shutdown() frees that data. Delete them now.
+	qDeleteAll(editorWindows());
 
 	// gr_close() destroys this window, so this must be the last thing we do here
 	shutdown();
@@ -2702,34 +2711,26 @@ void FredView::on_actionDelete_Wing_triggered(bool) {
 	}
 }
 void FredView::initializeGroupActions() {
-	// This is a bit ugly but it's easier than iterating though all actions in the menu...
-	connect(ui->actionGroup_1, &QAction::triggered, this, [this]() { onGroupSelected(1); });
-	connect(ui->actionGroup_2, &QAction::triggered, this, [this]() { onGroupSelected(2); });
-	connect(ui->actionGroup_3, &QAction::triggered, this, [this]() { onGroupSelected(3); });
-	connect(ui->actionGroup_4, &QAction::triggered, this, [this]() { onGroupSelected(4); });
-	connect(ui->actionGroup_5, &QAction::triggered, this, [this]() { onGroupSelected(5); });
-	connect(ui->actionGroup_6, &QAction::triggered, this, [this]() { onGroupSelected(6); });
-	connect(ui->actionGroup_7, &QAction::triggered, this, [this]() { onGroupSelected(7); });
-	connect(ui->actionGroup_8, &QAction::triggered, this, [this]() { onGroupSelected(8); });
-	connect(ui->actionGroup_9, &QAction::triggered, this, [this]() { onGroupSelected(9); });
+	const std::array<QAction*, 9> selectActions{ui->actionGroup_1, ui->actionGroup_2, ui->actionGroup_3,
+		ui->actionGroup_4, ui->actionGroup_5, ui->actionGroup_6, ui->actionGroup_7, ui->actionGroup_8,
+		ui->actionGroup_9};
+	const std::array<QAction*, 9> setActions{ui->actionSetGroup_1, ui->actionSetGroup_2, ui->actionSetGroup_3,
+		ui->actionSetGroup_4, ui->actionSetGroup_5, ui->actionSetGroup_6, ui->actionSetGroup_7, ui->actionSetGroup_8,
+		ui->actionSetGroup_9};
 
-
-	connect(ui->actionSetGroup_1, &QAction::triggered, this, [this]() { onSetGroup(1); });
-	connect(ui->actionSetGroup_2, &QAction::triggered, this, [this]() { onSetGroup(2); });
-	connect(ui->actionSetGroup_3, &QAction::triggered, this, [this]() { onSetGroup(3); });
-	connect(ui->actionSetGroup_4, &QAction::triggered, this, [this]() { onSetGroup(4); });
-	connect(ui->actionSetGroup_5, &QAction::triggered, this, [this]() { onSetGroup(5); });
-	connect(ui->actionSetGroup_6, &QAction::triggered, this, [this]() { onSetGroup(6); });
-	connect(ui->actionSetGroup_7, &QAction::triggered, this, [this]() { onSetGroup(7); });
-	connect(ui->actionSetGroup_8, &QAction::triggered, this, [this]() { onSetGroup(8); });
-	connect(ui->actionSetGroup_9, &QAction::triggered, this, [this]() { onSetGroup(9); });
+	// Each group is one bit of ship::group, the same as in FRED2.
+	for (size_t i = 0; i < selectActions.size(); ++i) {
+		const int bit = 1 << static_cast<int>(i);
+		connect(selectActions[i], &QAction::triggered, this, [this, bit]() { onGroupSelected(bit); });
+		connect(setActions[i], &QAction::triggered, this, [this, bit]() { onSetGroup(bit); });
+	}
 }
 void FredView::onGroupSelected(int group) {
 	fred->unmark_all();
 	auto objp = GET_FIRST(&obj_used_list);
 	while (objp != END_OF_LIST(&obj_used_list)) {
 		if (objp->type == OBJ_SHIP) {
-			if ((Ships[objp->instance].group & group) && !objp->flags[Object::Object_Flags::Locked_from_editing] && _viewport->isObjectShown(objp)) {
+			if (ship_in_editor_group(Ships[objp->instance], group) && !objp->flags[Object::Object_Flags::Locked_from_editing] && _viewport->isObjectShown(objp)) {
 				fred->markObject(OBJ_INDEX(objp));
 			}
 		}
@@ -2740,15 +2741,15 @@ void FredView::onGroupSelected(int group) {
 void FredView::onSetGroup(int group) {
 	bool err = false;
 
-	for (auto i = 0; i < MAX_SHIPS; i++) {
-		Ships[i].group &= ~group;
+	for (auto& shipp : Ships) {
+		ship_set_editor_group(shipp, group, false);
 	}
 
 	auto objp = GET_FIRST(&obj_used_list);
 	while (objp != END_OF_LIST(&obj_used_list)) {
 		if (objp->flags[Object::Object_Flags::Marked]) {
 			if (objp->type == OBJ_SHIP) {
-				Ships[objp->instance].group |= group;
+				ship_set_editor_group(Ships[objp->instance], group, true);
 
 			} else {
 				err = true;
@@ -2763,7 +2764,8 @@ void FredView::onSetGroup(int group) {
 			"These illegal objects you marked were not placed in the group", { DialogButton::Ok });
 	}
 
-	fred->updateAllViewports();
+	// The mission file contains the groups. missionChanged() also updates the viewports.
+	fred->missionChanged();
 }
 void FredView::on_actionControl_Object_triggered(bool) {
 	_viewport->camera.toggleControlMode();

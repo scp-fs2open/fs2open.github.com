@@ -290,14 +290,16 @@ uint cf_add_chksum_long(uint seed, ubyte *buffer, size_t size);
 #define CF_RENAME_SUCCESS				0					// successfully renamed the file
 #define CF_RENAME_FAIL_ACCESS			1					// new name could not be created
 #define CF_RENAME_FAIL_EXIST			2					// old name does not exist
+// If the new name already exists, the rename replaces that file in one step.
 int cf_rename(const char *old_name, const char *name, int type = CF_TYPE_ANY, uint32_t location_flags = CF_LOCATION_ALL);
 
 // Creates the directory path if it doesn't exist. Even creates all its
 // parent paths.
 void cf_create_directory(int dir_type, uint32_t location_flags = CF_LOCATION_ALL);
 
-// changes the attributes of a file
-void cf_attrib(const char *name, int set, int clear, int type);
+// Sets and clears the attributes of a file on disk. Returns the attributes before the change, or 0 if there is no such file.
+#define CF_ATTRIB_READONLY				(1<<0)				// no one can write to the file
+int cf_attrib(const char *name, int set, int clear, int type);
 
 // flush (delete all files in) the passed directory (by type), return the # of files deleted
 // NOTE : WILL NOT DELETE READ-ONLY FILES
