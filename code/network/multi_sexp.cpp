@@ -166,6 +166,7 @@ void sexp_network_packet::initialize()
     packet_size = 0;
     argument_count_index = -1;
     current_argument_count = 0;
+    callback_started = false;
 }
 
 void sexp_network_packet::start_callback()
