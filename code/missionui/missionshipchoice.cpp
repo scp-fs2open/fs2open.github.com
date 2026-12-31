@@ -756,13 +756,17 @@ int do_mouse_over_wing_slot(int block, int slot)
 				return 0;
 			}
 
-			if ( !ss_carried_icon_moved() ) {
+			// released over the slot it was picked up from: a click, not a drop onto itself
+			if ( !ss_carried_icon_moved() || Carried_ss_icon.from_slot == Hot_ss_slot ) {
 				ss_reset_carried_icon();
 				return 0;
 			}
 
 			ss_drop(Carried_ss_icon.from_slot, Carried_ss_icon.ship_class, Hot_ss_slot, -1);
 			ss_reset_carried_icon();
+		} else if ( Wss_slots[Hot_ss_slot].ship_class >= 0 ) {
+			// a locked ship can't be picked up, but a click still selects it
+			return 0;
 		}
 	}
 	else {
