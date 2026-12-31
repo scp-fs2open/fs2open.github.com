@@ -2,6 +2,8 @@
 
 #include "VulkanRaytracingScene.h"
 
+#include <array>
+
 namespace graphics::vulkan {
 
 /**
