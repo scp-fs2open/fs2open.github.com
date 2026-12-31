@@ -170,6 +170,21 @@ bool lcase_equal(const SCP_string& _Left, const SCP_string& _Right)
 	return true;
 }
 
+bool lcase_equal(const char* _Left, const char* _Right)
+{
+	return stricmp(_Left, _Right) == 0;
+}
+
+bool lcase_equal(const SCP_string& _Left, const char* _Right)
+{
+	return stricmp(_Left.c_str(), _Right) == 0;
+}
+
+bool lcase_equal(const char* _Left, const SCP_string& _Right)
+{
+	return stricmp(_Left, _Right.c_str()) == 0;
+}
+
 bool lcase_lessthan(const SCP_string& _Left, const SCP_string& _Right)
 {
 	auto l_it = _Left.cbegin();
@@ -195,4 +210,9 @@ bool lcase_lessthan(const SCP_string& _Left, const SCP_string& _Right)
 	}
 
 	return true;
+}
+
+bool lcase_lessthan(const char* _Left, const char* _Right)
+{
+	return stricmp(_Left, _Right) < 0;
 }

@@ -206,8 +206,8 @@ typedef struct mission {
 	gameversion::version	required_fso_version;
 	char	created[DATE_TIME_LENGTH];
 	char	modified[DATE_TIME_LENGTH];
-	char	notes[NOTES_LENGTH];
-	char	mission_desc[MISSION_DESC_LENGTH];
+	SCP_string notes;
+	SCP_string mission_desc;
 	int	game_type;
     flagset<Mission::Mission_Flags> flags;
 	int	num_players;									// valid in multiplayer missions -- number of players supported
@@ -712,6 +712,10 @@ void remove_texture_replacements(const char* ship_name);
 
 // Goober5000
 subsys_status *parse_get_subsys_status(p_object *pobjp, const char *subsys_name);
+int insert_subsys_status(p_object *pobjp);
+
+// wookieejedi
+void prune_subsys_status(p_object *pobjp);
 
 // MjnMixael
 custom_string* get_custom_string_by_name(SCP_string name);

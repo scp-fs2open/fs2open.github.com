@@ -110,6 +110,11 @@ public:
     void end_callback();
 
     /**
+    * Whether a SEXP has started a callback and not ended it yet; a second one started now would corrupt the first.
+    */
+    bool callback_is_open() const { return callback_started; }
+
+    /**
     * Convenience function that simply calls the two functions above. Used when the server merely needs to signal the clients that a
     * SEXP has been processed but no additional data needs to be sent.
     */

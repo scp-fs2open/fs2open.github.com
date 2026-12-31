@@ -885,6 +885,11 @@ bool control_config_clear_other(int ctrl, bool API_Access)
 
 		auto &other = Control_config[i];
 
+		// Items in different conflict groups can share a binding
+		if ((other.conflict_groups & selected.conflict_groups) == 0) {
+			continue;
+		}
+
 		if (other.has_first_conflict(selected)) {
 			stack.save(other.first);
 			other.first.clear();
@@ -1155,7 +1160,10 @@ bool control_config_toggle_invert(int ctrl, selItem item, bool API_Access)
 		return false;
 	}
 	
-	Undo_controls.save(item);
+	Undo_stack stack;
+	stack.save(cur_bind.first);
+	stack.save(cur_bind.second);
+	Undo_controls.save_stack(std::move(stack));
 	
 	switch (item) {
 	case selItem::None:
@@ -1204,17 +1212,6 @@ void control_config_do_bind(bool API_Access)
 		CC_Buttons[gr_screen.res][CANCEL_BUTTON].button.set_hotkey(KEY_ESC);
 	}
 
-	for (short j = CID_JOY0; j < CID_JOY_MAX; ++j) {
-		for (i=0; i<JOY_TOTAL_BUTTONS; ++i) {
-			joy_down_count(CC_bind(static_cast<CID>(j), i), 1);  // clear checking status of all joystick buttons
-		}
-
-		for (short axis = 0; axis < JOY_NUM_AXES; ++axis) {
-			joy_down_count(CC_bind(static_cast<CID>(j), axis, CCF_AXIS_BTN), 1);
-			joy_down_count(CC_bind(static_cast<CID>(j), axis, CCF_AXIS_BTN | CCF_INVERTED), 1);
-		}
-	}
-
 	control_config_detect_axis_reset();
 
 	Binding_mode = 1;
@@ -1252,11 +1249,7 @@ void control_config_do_search(bool API_Access)
 		CC_Buttons[gr_screen.res][CANCEL_BUTTON].button.set_hotkey(KEY_ESC);
 	}
 
-	for (short j = CID_JOY0; j < CID_JOY_MAX; ++j) {
-		for (i=0; i<JOY_TOTAL_BUTTONS; i++) {
-			joy_down_count(CC_bind(static_cast<CID>(j), i), 1);  // clear checking status of all joystick buttons
-		}
-	}
+	joy_flush();
 
 	Binding_mode = 0;
 	Search_mode = 1;
@@ -2390,6 +2383,20 @@ int control_config_search_key_on_frame(bool API_Access)
 			}
 		}
 
+		// If not done, find the control bound to a stick push
+		for (int i = 0; (ctrl < 0) && (i < CCFG_SIZE); ++i) {
+			const auto &first = Control_config[i].first;
+			const auto &second = Control_config[i].second;
+
+			if ((first.get_flags() & CCF_AXIS_BTN) && joy_down_count(first, 1)) {
+				Selected_item = selItem::Primary;
+				ctrl = i;
+			} else if ((second.get_flags() & CCF_AXIS_BTN) && joy_down_count(second, 1)) {
+				Selected_item = selItem::Secondary;
+				ctrl = i;
+			}
+		}
+
 		// check if not on enabled button
 		int i;
 		if (!API_Access) {
@@ -2772,7 +2779,7 @@ void control_config_do_frame(float frametime)
 			gr_printf_menu(x - w / 2, y - font_height / 2, "%s", XSTR( "?", 208));
 		}
 
-	} else if (!Control_config[z].is_axis() && ((Conflicts[z].first >= 0) || (Conflicts[z].second >= 0))) {
+	} else if ((Conflicts[z].first >= 0) || (Conflicts[z].second >= 0)) {
 		i = Conflicts[z].first;
 		if (i < 0) {
 			i = Conflicts[z].second;

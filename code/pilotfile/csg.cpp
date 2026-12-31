@@ -42,6 +42,10 @@ enum class TechroomState : ubyte
 // file-level because every pilotfile instance shares Campaign, and a save through Pilot must see a load through any other instance
 static bool Csg_campaign_mismatch = false;
 
+// the savefile which the cutscene unlocks in memory belong to, or just the callsign in multiplayer because that has no savefile;
+// file-level because every pilotfile instance shares Cutscenes
+static SCP_string Csg_cutscenes_owner;
+
 void pilotfile::csg_read_flags()
 {
 	// tips?
@@ -1653,6 +1657,7 @@ void pilotfile::csg_reset_data(bool reset_ships_and_weapons)
 
 	// techroom reset
 	tech_reset_to_default();
+	cutscene_reset_to_default();
 
 	// clear out variables
 	Campaign.persistent_variables.clear();
@@ -1704,6 +1709,11 @@ bool pilotfile::load_savefile(player *_p, const char *campaign)
 	SCP_string campaign_filename;
 
 	if (Game_mode & GM_MULTIPLAYER) {
+		// there is nothing to load, but the unlocks from another pilot or from single player don't belong here
+		if (Csg_cutscenes_owner != _p->callsign) {
+			cutscene_reset_to_default();
+			Csg_cutscenes_owner = _p->callsign;
+		}
 		return false;
 	}
 
@@ -1760,6 +1770,18 @@ bool pilotfile::load_savefile(player *_p, const char *campaign)
 	if (Csg_campaign_mismatch) {
 		mprintf(("CSG => '%s' does not match the loaded campaign; discarding its mission data\n", filename.c_str()));
 	}
+
+	// a movie can play after the last save, such as at the end of a campaign, so if this savefile is only being reloaded
+	// then keep what was unlocked in the meantime
+	SCP_vector<cutscene_info*> unlocked_cutscenes;
+	if (!stricmp(filename.c_str(), Csg_cutscenes_owner.c_str())) {
+		for (auto& cut : Cutscenes) {
+			if (cut.flags[Cutscene::Cutscene_Flags::Viewable]) {
+				unlocked_cutscenes.push_back(&cut);
+			}
+		}
+	}
+	Csg_cutscenes_owner = filename;
 
 	csg_reset_data(true);
 
@@ -1886,6 +1908,14 @@ bool pilotfile::load_savefile(player *_p, const char *campaign)
 	}
 	player_set_squad_bitmap(p, p->s_squad_filename, false);
 
+	m_unsaved_cutscenes = false;
+	for (auto cut : unlocked_cutscenes) {
+		if (!cut->flags[Cutscene::Cutscene_Flags::Viewable]) {
+			cut->flags.set(Cutscene::Cutscene_Flags::Viewable);
+			m_unsaved_cutscenes = true;
+		}
+	}
+
 	mprintf(("CSG => Loading complete!\n"));
 
 	// cleanup and return
@@ -1982,6 +2012,9 @@ bool pilotfile::save_savefile()
 	mprintf(("HUDPREFS => Saving player HUD preferences (testing)...\n"));
 	hud_config_save_player_prefs(p->callsign);
 
+	Csg_cutscenes_owner = filename;
+	m_unsaved_cutscenes = false;
+
 	// Done!
 	mprintf(("CSG => Saving complete!\n"));
 
@@ -2002,6 +2035,7 @@ void pilotfile::clear_savefile(bool reset_ships_and_weapons)
 
 	Csg_campaign_mismatch = false;
 	csg_reset_data(reset_ships_and_weapons);
+	Csg_cutscenes_owner.clear();
 }
 
 /*
