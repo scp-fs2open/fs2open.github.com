@@ -202,7 +202,7 @@ private:
 	 * @details Recreates the child dialogs that would be affected by a mission load. (Briefing dialog)
 	 */
 	void recreate_dialogs();
-	void close_write_back_editors();
+	void close_write_back_editors(bool close_debriefing = true);
 
 	/**
 	 * @brief Makes the mission untitled, so that Save asks for a file name
