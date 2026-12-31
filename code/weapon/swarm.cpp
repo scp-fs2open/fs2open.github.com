@@ -469,7 +469,8 @@ void turret_swarm_maybe_fire_missile(int shipnum)
 						if (tsi->target_objnum > -1) {
 							target_obj= &Objects[tsi->target_objnum];
 
-							if (target_obj->signature != tsi->target_sig) {
+							// (a dead player ship becomes a ghost that keeps its signature)
+							if (target_obj->signature != tsi->target_sig || target_obj->type == OBJ_GHOST) {
 								// poor target, it died
 								tsi->target_objnum = -1;
 							}
