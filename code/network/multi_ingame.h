@@ -37,8 +37,8 @@ struct header;
 // 4.) The first thing he does on this screen is send his filesig packet to the server. At which 
 //     point the server will either let him in or deny him. There are no file transfers ingame.
 // 5.) The server calls multi_handle_ingame_joiners() once per frame, through multi_do_frame()
-// 6.) After verifiying or kicking the player because of his file signature, the server tells the
-//     player to load the mission
+// 6.) After verifiying or kicking the player because of his file signature, the server sends him the
+//     campaign's data and the allowed ships and weapons, and tells him to load the mission
 // 7.) When the mission is loaded, the server, sends a netgame update to the client
 // 8.) Without waiting, the server then begins sending data ship packets to the player
 // 9.) Upon confirmation of receiving these packets, the server sends wing data packets
@@ -64,7 +64,7 @@ struct header;
 // ingame join defines - NOTE : it is important to keep these flags so that they appear
 // numerically in the order in which the events they represent are done
 #define INGAME_JOIN_FLAG_SENDING_SETS		(1<<0)	// sending player settings to him - it is important that this is done _first_
-#define INGAME_JOIN_FLAG_CAMPAIGN_INFO		(1<<1)	// sending player settings to him - it is important that this is done _first_
+#define INGAME_JOIN_FLAG_CAMPAIGN_INFO		(1<<1)	// sending the campaign's data and the allowed ships and weapons
 #define INGAME_JOIN_FLAG_LOADING_MISSION	(1<<2)	// player has finished loading the mission
 #define INGAME_JOIN_FLAG_SENDING_SHIPS		(1<<3)	// sending ships to an ingame joiner
 #define INGAME_JOIN_FLAG_SENDING_WINGS		(1<<4)	// sending wings to an ingame joiner

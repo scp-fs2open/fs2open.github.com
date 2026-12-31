@@ -26,6 +26,7 @@
 #include "mission/missiongoals.h"
 #include "mission/missioncampaign.h"
 #include "mission/missionparse.h"
+#include "missionui/redalert.h"
 #include "ship/ship.h"	// Needed for Ship_info.size() -MageKing17
 #include "weapon/weapon.h"	// Likewise, needed for Weapon_info.size() -Goober5000
 #include "utils/string_utils.h"
@@ -455,7 +456,7 @@ void multi_campaign_send_debrief_info()
 }
 
 // send a campaign pool status packet
-void multi_campaign_send_pool_status()
+void multi_campaign_send_pool_status(net_player* pl)
 {
 	ubyte data[MAX_PACKET_SIZE],val;
 	int spool_size;
@@ -503,8 +504,15 @@ void multi_campaign_send_pool_status()
 		}
 	}
 
-	// send to all players
 	Assert(Net_player->flags & NETINFO_FLAG_AM_MASTER);	
+
+	// if we're targeting a specific player
+	if (pl != nullptr) {
+		multi_io_send_reliable(pl, data, packet_size);
+		return;
+	}
+
+	// send to all players
 	multi_io_send_to_all_reliable(data, packet_size);
 
 	// notification message
@@ -571,7 +579,7 @@ void multi_campaign_send_start(net_player *pl)
 			item_count = 0;
 			ADD_DATA(item_count);
 
-			starting_num = static_cast<ubyte>(idx);
+			starting_num = static_cast<ubyte>(idx + 1);
 			ADD_DATA(starting_num);
 		}
 	}
@@ -610,6 +618,9 @@ void multi_campaign_send_ingame_start( net_player *pl )
 		val = static_cast<ubyte>(Campaign.missions.size());
 		ADD_DATA(val);
 
+		ADD_INT(Campaign.current_mission);
+		ADD_INT(Campaign.prev_mission);
+
 		multi_io_send_reliable(pl, data, packet_size);
 
 		// now send mission names
@@ -643,7 +654,7 @@ void multi_campaign_send_ingame_start( net_player *pl )
 				item_count = 0;
 				ADD_DATA(item_count);
 
-				starting_num = static_cast<ubyte>(i);
+				starting_num = static_cast<ubyte>(i + 1);
 				ADD_DATA(starting_num);
 			}
 		}
@@ -731,7 +742,7 @@ void multi_campaign_send_ingame_start( net_player *pl )
 					ptr = &data[packet_size];
 					goal_count = 0;
 					ADD_DATA( goal_count );
-					starting_goal_num = (ubyte)j;
+					starting_goal_num = static_cast<ubyte>(j + 1);
 					ADD_DATA( starting_goal_num );
 				}
 			}
@@ -745,7 +756,6 @@ void multi_campaign_send_ingame_start( net_player *pl )
 			ushort event_count, starting_event_num;
 
 			// first the goal names
-			Assert( Campaign.missions[i].events.size() < UCHAR_MAX );
 			num_events = static_cast<ushort>(Campaign.missions[i].events.size());
 
 			// don't do anything if mission hasn't been completed
@@ -783,12 +793,12 @@ void multi_campaign_send_ingame_start( net_player *pl )
 					s_ptr = reinterpret_cast<ushort *>(&data[packet_size]);
 					event_count = 0;
 					ADD_USHORT( event_count );
-					starting_event_num = static_cast<ushort>(j);
+					starting_event_num = static_cast<ushort>(j + 1);
 					ADD_USHORT( starting_event_num );
 				}
 			}
 
-			*s_ptr = event_count;
+			*s_ptr = INTEL_SHORT(event_count);
 			multi_io_send_reliable(pl, data, packet_size);
 		}
 	}
@@ -813,12 +823,21 @@ void multi_campaign_process_ingame_start( ubyte *data, header *hinfo )
 	switch( packet_type ) {
 	case MC_JIP_INITIAL_PACKET:
 
-		// clear out the names of the missions
-		mission_campaign_clear();		// should free all data structures which need to be freed
+		// clear the campaign
+		multi_campaign_client_start();
+
+		// what the pilot's own campaign carried over must not change ships while this mission loads
+		red_alert_clear();
 
 		// get the number of missions
 		GET_DATA(mission_num);
 		Campaign.missions.resize(mission_num);
+
+		GET_INT(Campaign.current_mission);
+		GET_INT(Campaign.prev_mission);
+
+		// clients don't keep track of the next mission, and the debriefing takes one equal to the current mission for a failure
+		Campaign.next_mission = -1;
 		break;
 
 	case MC_JIP_GE_STATUS:

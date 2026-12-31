@@ -110,6 +110,8 @@ class player;
 //              12/21/2026 - Reliable broadcasts reach in-game joiners from the ship list on; joiners without a ship
 //                          skip missiles, beams and subsystem explosions
 //              12/23/2026 - set-camera-target sexp packets start with a bool for whether there is a target
+//              12/30/2026 - In-game joiners get the campaign's data, now with the current and previous mission, and
+//                          the allowed ships and weapons
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64

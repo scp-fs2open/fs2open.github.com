@@ -4971,11 +4971,64 @@ void multi_create_list_blit_icons(int list_index, int y_start)
 	}	
 }
 
+// also shows the host a message
+static bool multi_create_too_many_players()
+{
+	const int player_count = multi_num_players();
+	if (player_count <= Netgame.max_players) {
+		return false;
+	}
+
+	char err_string[255];
+	sprintf(err_string, XSTR("There are too many players in the game\n\nMax : %d\nCurrently %d\n\nPlease dump a few", 792), Netgame.max_players, player_count);
+	popup(PF_USE_AFFIRMATIVE_ICON, 1, POPUP_OK, err_string);
+	return true;
+}
+
 void multi_create_accept_hit(int mode, int select_index)
 {
 	char selected_name[255];
 	int start_campaign = 0;
     int popup_choice = 0;
+
+	// ask first: a player joining during a popup would miss a campaign that had already started
+	// coop game option validation checks
+	if ( (Netgame.type_flags & NG_TYPE_COOP) && (Net_player->flags & NETINFO_FLAG_AM_MASTER) ) {
+		// check for time limit
+		if (Netgame.options.mission_time_limit != i2f(-1)) {
+			popup_choice = popup(0, 3, POPUP_CANCEL, POPUP_YES, POPUP_NO,
+								XSTR("A time limit is being used in a co-op game.\r\n"
+									"  Select \'Cancel\' to go back to the mission select screen.\r\n"
+									"  Select \'Yes\' to continue with this time limit.\r\n"
+									"  Select \'No\' to continue without this time limit.", 1620));
+
+			if (popup_choice <= 0) {
+				return;
+			} else if (popup_choice == 2) {
+				Netgame.options.mission_time_limit = i2f(-1);
+			}
+		}
+
+		// check kill limit (NOTE: <= 0 is considered no limit)
+		if ( (Netgame.options.kill_limit > 0) && (Netgame.options.kill_limit != 9999) ) {
+			popup_choice = popup(0, 3, POPUP_CANCEL, POPUP_YES, POPUP_NO,
+								XSTR("A kill limit is being used in a co-op game.\r\n"
+									"  Select \'Cancel\' to go back to the mission select screen.\r\n"
+									"  Select \'Yes\' to continue with this kill limit.\r\n"
+									"  Select \'No\' to continue without this kill limit.", 1621));
+
+			if (popup_choice <= 0) {
+				return;
+			} else if (popup_choice == 2) {
+				Netgame.options.kill_limit = 9999;
+			}
+		}
+    }
+
+	// someone may have joined during a popup since multi_create_ok_to_commit()
+	if (multi_create_too_many_players()) {
+		return;
+	}
 
 	// make sure all players have finished joining
 	if(!multi_netplayer_state_check(NETPLAYER_STATE_JOINED,1)){
@@ -5031,39 +5084,6 @@ void multi_create_accept_hit(int mode, int select_index)
 		multi_team_host_lock_all();
 		multi_team_send_update();
 	}
-
-	// coop game option validation checks
-	if ( (Netgame.type_flags & NG_TYPE_COOP) && (Net_player->flags & NETINFO_FLAG_AM_MASTER) ) {
-		// check for time limit
-		if (Netgame.options.mission_time_limit != i2f(-1)) {
-			popup_choice = popup(0, 3, POPUP_CANCEL, POPUP_YES, POPUP_NO,
-								XSTR("A time limit is being used in a co-op game.\r\n"
-									"  Select \'Cancel\' to go back to the mission select screen.\r\n"
-									"  Select \'Yes\' to continue with this time limit.\r\n"
-									"  Select \'No\' to continue without this time limit.", 1620));
-
-			if (popup_choice == 0) {
-				return;
-			} else if (popup_choice == 2) {
-				Netgame.options.mission_time_limit = i2f(-1);
-			}
-		}
-
-		// check kill limit (NOTE: <= 0 is considered no limit)
-		if ( (Netgame.options.kill_limit > 0) && (Netgame.options.kill_limit != 9999) ) {
-			popup_choice = popup(0, 3, POPUP_CANCEL, POPUP_YES, POPUP_NO,
-								XSTR("A kill limit is being used in a co-op game.\r\n"
-									"  Select \'Cancel\' to go back to the mission select screen.\r\n"
-									"  Select \'Yes\' to continue with this kill limit.\r\n"
-									"  Select \'No\' to continue without this kill limit.", 1621));
-
-			if (popup_choice == 0) {
-				return;
-			} else if (popup_choice == 2) {
-				Netgame.options.kill_limit = 9999;
-			}
-		}
-    }
 
 	// if not on the standalone, move to the mission sync state which will take care of everything
 	if(Net_player->flags & NETINFO_FLAG_AM_MASTER){
@@ -5245,7 +5265,7 @@ int multi_create_select_to_index(int select_index)
 
 int multi_create_ok_to_commit(int select_index)
 {
-	int player_count, observer_count, idx;
+	int observer_count, idx;
 	int notify_of_hacked_tbl = 0;
 	char err_string[255];
 	int found_hack;
@@ -5329,12 +5349,7 @@ int multi_create_ok_to_commit(int select_index)
 	}
 
 	// check to see that we have a valid # of players for the the # of ships in the game		
-	player_count = multi_num_players();
-	if(player_count > Netgame.max_players){
-		// print up the error string
-		sprintf(err_string,XSTR("There are too many players in the game\n\nMax : %d\nCurrently %d\n\nPlease dump a few", 792), Netgame.max_players,player_count);
-
-		popup(PF_USE_AFFIRMATIVE_ICON, 1, POPUP_OK, err_string);
+	if (multi_create_too_many_players()) {
 		return 0;
 	}
 	
@@ -8696,6 +8711,9 @@ void multi_debrief_close()
 // handle optional mission loop
 void multi_maybe_set_mission_loop()
 {
+	if (!(Game_mode & GM_CAMPAIGN_MODE) || !Campaign.missions.in_bounds(Campaign.current_mission))
+		return;
+
 	int cur = Campaign.current_mission;
 	if (Campaign.missions[cur].flags & CMISSION_FLAG_HAS_LOOP) {
 		Assert(Campaign.loop_mission != CAMPAIGN_LOOP_MISSION_UNINITIALIZED);
