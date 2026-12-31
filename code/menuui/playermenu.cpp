@@ -1505,6 +1505,8 @@ bool player_select_commit_pilot(const char* callsign, bool is_multi)
 	// New pilot file makes no distinction between multi pilots and regular ones, so let's do this here.
 	if (is_multi) {
 		Player->flags |= PLAYER_FLAGS_IS_MULTI;
+	} else {
+		Player->flags &= ~PLAYER_FLAGS_IS_MULTI;
 	}
 
 	// WMC - Set appropriate game mode

@@ -17,50 +17,33 @@
 #include "ship/ship.h"
 #include "freespace.h"
 
-namespace scripting {
-namespace api {
+namespace scripting::api
+{
+
+static std::shared_ptr<player> non_owning_player(player* plr)
+{
+	return {plr, [](player*) {}};
+}
 
 player_h::player_h() = default;
 player_h::player_h(player* plr)
-{
-	_plr = plr;
-	_owned = false;
-}
+	: _plr(plr != nullptr ? non_owning_player(plr) : nullptr)
+{}
 player_h::player_h(const player& plr)
+	: _plr(std::make_shared<player>())
 {
-	_plr = new player();
 	_plr->assign(&plr);
-	_owned = true;
 }
 bool player_h::isValid() const { return _plr != nullptr; }
-player* player_h::get() { return _plr; }
-player_h::~player_h()
-{
-	if (_owned)
-		delete _plr;
-}
-player_h::player_h(player_h&& other) noexcept
-	: _owned(std::exchange(other._owned, false)), _plr(std::exchange(other._plr, nullptr))
-{}
-player_h& player_h::operator=(player_h&& other) noexcept
-{
-	if (this != &other)
-	{
-		if (_owned)
-			delete _plr;
-
-		_owned = std::exchange(other._owned, false);
-		_plr = std::exchange(other._plr, nullptr);
-	}
-
-	return *this;
-}
+player* player_h::get() { return _plr.get(); }
+const std::shared_ptr<player>& player_h::getShared() const { return _plr; }
 
 //**********HANDLE: Player
 ADE_OBJ(l_Player, player_h, "player", "Player handle");
 
 
-ADE_VIRTVAR(Stats, l_Player, "scoring_stats stats", "The scoring stats of this player (read-only)", "scoring_stats", "The player stats or invalid handle") {
+ADE_VIRTVAR(Stats, l_Player, "scoring_stats stats", "The scoring stats of this player.  The handle refers to the player's live stats, not a copy.", "scoring_stats", "The player stats or invalid handle")
+{
 	player_h* plr = nullptr;
 	if (!ade_get_args(L, "o", l_Player.GetPtr(&plr)))
 		return ade_set_error(L, "o", l_ScoringStats.Set(scoring_stats_h()));
@@ -68,7 +51,7 @@ ADE_VIRTVAR(Stats, l_Player, "scoring_stats stats", "The scoring stats of this p
 	if (!plr->isValid())
 		return ade_set_error(L, "o", l_ScoringStats.Set(scoring_stats_h()));
 
-	return ade_set_args(L, "o", l_ScoringStats.Set(scoring_stats_h(plr->get()->stats, plr->get())));
+	return ade_set_args(L, "o", l_ScoringStats.Set(scoring_stats_h(plr->getShared())));
 }
 
 ADE_VIRTVAR(ImageFilename, l_Player, "string name", "The image filename of this pilot", "string",
@@ -125,7 +108,8 @@ ADE_VIRTVAR(MultiSquadFilename, l_Player, "string name", "The multiplayer squad 
 	return ade_set_args(L, "s", plr->get()->m_squad_filename);
 }
 
-ADE_VIRTVAR(IsMultiplayer, l_Player, "boolean value", "Determines if this player is currently configured for multiplayer.", "boolean", "true if this is a multiplayer pilot, false otherwise or if the handle is invalid") {
+ADE_VIRTVAR(IsMultiplayer, l_Player, "boolean value", "Determines if this player is currently configured for multiplayer.  Setting this does not change the game mode; the mode changes when the player next chooses the ready room or multiplayer in the main hall, or selects a pilot with ui.PilotSelect.selectPilot.", "boolean", "true if the player is in multiplayer mode, false otherwise or if the handle is invalid")
+{
 	player_h* plr = nullptr;
 	bool value = false;
 	if (!ade_get_args(L, "o|b", l_Player.GetPtr(&plr), &value))
@@ -145,7 +129,8 @@ ADE_VIRTVAR(IsMultiplayer, l_Player, "boolean value", "Determines if this player
 	return ade_set_args(L, "b", (plr->get()->flags & PLAYER_FLAGS_IS_MULTI) != 0);
 }
 
-ADE_VIRTVAR(WasMultiplayer, l_Player, "boolean value", "Determines if this player is currently configured for multiplayer.", "boolean", "true if this is a multiplayer pilot, false otherwise or if the handle is invalid") {
+ADE_VIRTVAR(WasMultiplayer, l_Player, "boolean value", "Determines if this pilot was last used in multiplayer.  This is saved in the pilot file.", "boolean", "true if this is a multiplayer pilot, false otherwise or if the handle is invalid")
+{
 	player_h* plr = nullptr;
 	bool value = false;
 	if (!ade_get_args(L, "o|b", l_Player.GetPtr(&plr), &value))
@@ -373,17 +358,45 @@ ADE_FUNC(loadCampaign, l_Player, "string campaign", "Loads the specified campaig
 }
 
 scoring_stats_h::scoring_stats_h() = default;
-scoring_stats_h::scoring_stats_h(const scoring_struct& stats, player *player)
+scoring_stats_h::scoring_stats_h(std::shared_ptr<player> plr)
+	: _plr(std::move(plr))
+{}
+scoring_stats_h scoring_stats_h::nonOwning(player* plr)
 {
-	_score = stats;
-	_valid = true;
-	_plr = player;
+	return scoring_stats_h(plr != nullptr ? non_owning_player(plr) : nullptr);
 }
-bool scoring_stats_h::isValid() const { return _valid; }
-scoring_struct* scoring_stats_h::get() { return &_score; }
-player* scoring_stats_h::getPlayer() { return _plr; }
+bool scoring_stats_h::isValid() const { return _plr != nullptr; }
+scoring_struct* scoring_stats_h::get() { return &_plr->stats; }
+player* scoring_stats_h::getPlayer() { return _plr.get(); }
 
-ADE_OBJ(l_ScoringStats, scoring_stats_h, "scoring_stats", "Player related scoring stats.");
+ADE_OBJ(l_ScoringStats, scoring_stats_h, "scoring_stats", "Player related scoring stats.  The mission stats cannot be changed in multiplayer.");
+
+bool scoring_setter_blocked()
+{
+	if (!(Game_mode & GM_MULTIPLAYER))
+		return false;
+
+	static bool logged = false;
+	if (!logged)
+	{
+		mprintf(("Lua attempted to change scoring data in multiplayer; this is not allowed and has been ignored\n"));
+		logged = true;
+	}
+	return true;
+}
+
+// The ship class in argument 2, given as a shipclass handle or a class name; -1 if it is not a valid class
+static int get_shipclass_arg(lua_State* L)
+{
+	if (lua_isstring(L, 2))
+		return ship_info_lookup(lua_tostring(L, 2));
+
+	int ship_idx = -1;
+	if (!ade_get_args(L, "*o", l_Shipclass.Get(&ship_idx)))
+		return -1;
+
+	return ship_idx;
+}
 
 ADE_VIRTVAR(Score, l_ScoringStats, "number", "The current score.", "number", "The score value")
 {
@@ -493,7 +506,7 @@ ADE_VIRTVAR(SecondaryFriendlyHit, l_ScoringStats, "number", "The number of secon
 	return ade_set_args(L, "i", ssh->get()->s_bonehead_hits);
 }
 
-ADE_VIRTVAR(TotalKills, l_ScoringStats, "number", "The total number of kills.", "number", "The score value")
+ADE_VIRTVAR(TotalKills, l_ScoringStats, "number", "The total number of valid kills, which do not include friendly kills.", "number", "The score value")
 {
 	scoring_stats_h* ssh = nullptr;
 	if (!ade_get_args(L, "o", l_ScoringStats.GetPtr(&ssh))) {
@@ -521,25 +534,46 @@ ADE_VIRTVAR(Assists, l_ScoringStats, "number", "The total number of assists.", "
 	return ade_set_args(L, "i", ssh->get()->assists);
 }
 
-ADE_FUNC(getShipclassKills, l_ScoringStats, "shipclass class",
-         "Returns the number of kills of a specific ship class recorded in this statistics structure.", "number",
+ADE_VIRTVAR(AllKills, l_ScoringStats, "number", "The total number of kills, including friendly kills.", "number", "The kill count")
+{
+	scoring_stats_h* ssh = nullptr;
+	if (!ade_get_args(L, "o", l_ScoringStats.GetPtr(&ssh)))
+		return ade_set_error(L, "i", -1);
+
+	if (!ssh->isValid())
+		return ade_set_error(L, "i", -1);
+
+	return ade_set_args(L, "i", ssh->get()->kill_count);
+}
+
+ADE_VIRTVAR(FriendlyKills, l_ScoringStats, "number", "The total number of friendly kills.", "number", "The kill count")
+{
+	scoring_stats_h* ssh = nullptr;
+	if (!ade_get_args(L, "o", l_ScoringStats.GetPtr(&ssh)))
+		return ade_set_error(L, "i", -1);
+
+	if (!ssh->isValid())
+		return ade_set_error(L, "i", -1);
+
+	return ade_set_args(L, "i", ssh->get()->bonehead_kills);
+}
+
+ADE_FUNC(getShipclassKills, l_ScoringStats, "shipclass|string class",
+         "Returns the number of valid (non-friendly) kills of a specific ship class recorded in this statistics structure.  The class may be given as a shipclass handle or a ship class name.", "number",
          "The kills for that specific ship class")
 {
 	using namespace luacpp;
 
 	scoring_stats_h* ssh = nullptr;
-	int ship_idx = 0;
-	if (!ade_get_args(L, "oo", l_ScoringStats.GetPtr(&ssh), l_Shipclass.Get(&ship_idx))) {
+	if (!ade_get_args(L, "o", l_ScoringStats.GetPtr(&ssh)))
 		return ade_set_error(L, "i", -1);
-	}
 
-	if (!ssh->isValid()) {
+	if (!ssh->isValid())
 		return ade_set_error(L, "i", -1);
-	}
 
-	if (ship_idx < 0 || ship_idx >= (int)Ship_info.size()) {
+	int ship_idx = get_shipclass_arg(L);
+	if (!Ship_info.in_bounds(ship_idx))
 		return ade_set_error(L, "i", -1);
-	}
 
 	return ade_set_args(L, "i", ssh->get()->kills[ship_idx]);
 }
@@ -562,17 +596,14 @@ ADE_VIRTVAR(MissionPrimaryShotsFired,
 		return ade_set_error(L, "i", -1);
 	}
 
-	int r_val = ssh->get()->mp_shots_fired;
-
-	if (ADE_SETTING_VAR) {
+	if (ADE_SETTING_VAR && !scoring_setter_blocked()) {
 		if (setv < 0) {
 			setv = 0;
 		}
-		ssh->getPlayer()->stats.mp_shots_fired = setv;
-		r_val = ssh->getPlayer()->stats.mp_shots_fired;
+		ssh->get()->mp_shots_fired = setv;
 	}
 
-	return ade_set_args(L, "i", r_val);
+	return ade_set_args(L, "i", ssh->get()->mp_shots_fired);
 }
 
 ADE_VIRTVAR(MissionPrimaryShotsHit,
@@ -592,17 +623,14 @@ ADE_VIRTVAR(MissionPrimaryShotsHit,
 		return ade_set_error(L, "i", -1);
 	}
 
-	int r_val = ssh->get()->mp_shots_hit;
-
-	if (ADE_SETTING_VAR) {
+	if (ADE_SETTING_VAR && !scoring_setter_blocked()) {
 		if (setv < 0) {
 			setv = 0;
 		}
-		ssh->getPlayer()->stats.mp_shots_hit = setv;
-		r_val = ssh->getPlayer()->stats.mp_shots_hit;
+		ssh->get()->mp_shots_hit = setv;
 	}
 
-	return ade_set_args(L, "i", r_val);
+	return ade_set_args(L, "i", ssh->get()->mp_shots_hit);
 }
 
 ADE_VIRTVAR(MissionPrimaryFriendlyHit,
@@ -622,17 +650,14 @@ ADE_VIRTVAR(MissionPrimaryFriendlyHit,
 		return ade_set_error(L, "i", -1);
 	}
 
-	int r_val = ssh->get()->mp_bonehead_hits;
-
-	if (ADE_SETTING_VAR) {
+	if (ADE_SETTING_VAR && !scoring_setter_blocked()) {
 		if (setv < 0) {
 			setv = 0;
 		}
-		ssh->getPlayer()->stats.mp_bonehead_hits = setv;
-		r_val = ssh->getPlayer()->stats.mp_bonehead_hits;
+		ssh->get()->mp_bonehead_hits = setv;
 	}
 
-	return ade_set_args(L, "i", r_val);
+	return ade_set_args(L, "i", ssh->get()->mp_bonehead_hits);
 }
 
 ADE_VIRTVAR(MissionSecondaryShotsFired,
@@ -652,17 +677,14 @@ ADE_VIRTVAR(MissionSecondaryShotsFired,
 		return ade_set_error(L, "i", -1);
 	}
 
-	int r_val = ssh->get()->ms_shots_fired;
-
-	if (ADE_SETTING_VAR) {
+	if (ADE_SETTING_VAR && !scoring_setter_blocked()) {
 		if (setv < 0) {
 			setv = 0;
 		}
-		ssh->getPlayer()->stats.ms_shots_fired = setv;
-		r_val = ssh->getPlayer()->stats.ms_shots_fired;
+		ssh->get()->ms_shots_fired = setv;
 	}
 
-	return ade_set_args(L, "i", r_val);
+	return ade_set_args(L, "i", ssh->get()->ms_shots_fired);
 }
 
 ADE_VIRTVAR(MissionSecondaryShotsHit,
@@ -682,17 +704,14 @@ ADE_VIRTVAR(MissionSecondaryShotsHit,
 		return ade_set_error(L, "i", -1);
 	}
 
-	int r_val = ssh->get()->ms_shots_hit;
-
-	if (ADE_SETTING_VAR) {
+	if (ADE_SETTING_VAR && !scoring_setter_blocked()) {
 		if (setv < 0) {
 			setv = 0;
 		}
-		ssh->getPlayer()->stats.ms_shots_hit = setv;
-		r_val = ssh->getPlayer()->stats.ms_shots_hit;
+		ssh->get()->ms_shots_hit = setv;
 	}
 
-	return ade_set_args(L, "i", r_val);
+	return ade_set_args(L, "i", ssh->get()->ms_shots_hit);
 }
 
 ADE_VIRTVAR(MissionSecondaryFriendlyHit,
@@ -712,20 +731,17 @@ ADE_VIRTVAR(MissionSecondaryFriendlyHit,
 		return ade_set_error(L, "i", -1);
 	}
 
-	int r_val = ssh->get()->ms_bonehead_hits;
-
-	if (ADE_SETTING_VAR) {
+	if (ADE_SETTING_VAR && !scoring_setter_blocked()) {
 		if (setv < 0) {
 			setv = 0;
 		}
-		ssh->getPlayer()->stats.ms_bonehead_hits = setv;
-		r_val = ssh->getPlayer()->stats.ms_bonehead_hits;
+		ssh->get()->ms_bonehead_hits = setv;
 	}
 
-	return ade_set_args(L, "i", r_val);
+	return ade_set_args(L, "i", ssh->get()->ms_bonehead_hits);
 }
 
-ADE_VIRTVAR(MissionTotalKills, l_ScoringStats, "number", "The total number of kills in the current mission.", "number", "The score value")
+ADE_VIRTVAR(MissionTotalKills, l_ScoringStats, "number", "The total number of valid kills in the current mission, which do not include friendly kills.", "number", "The score value")
 {
 	scoring_stats_h* ssh = nullptr;
 	int setv = 0;
@@ -737,17 +753,14 @@ ADE_VIRTVAR(MissionTotalKills, l_ScoringStats, "number", "The total number of ki
 		return ade_set_error(L, "i", -1);
 	}
 
-	int r_val = ssh->get()->m_kill_count_ok;
-
-	if (ADE_SETTING_VAR) {
+	if (ADE_SETTING_VAR && !scoring_setter_blocked()) {
 		if (setv < 0) {
 			setv = 0;
 		}
-		ssh->getPlayer()->stats.m_kill_count_ok = setv;
-		r_val = ssh->getPlayer()->stats.m_kill_count_ok;
+		ssh->get()->m_kill_count_ok = setv;
 	}
 
-	return ade_set_args(L, "i", r_val);
+	return ade_set_args(L, "i", ssh->get()->m_kill_count_ok);
 }
 
 ADE_VIRTVAR(MissionAssists, l_ScoringStats, "number", "The total number of assists in the current mission.", "number", "The score value")
@@ -762,74 +775,204 @@ ADE_VIRTVAR(MissionAssists, l_ScoringStats, "number", "The total number of assis
 		return ade_set_error(L, "i", -1);
 	}
 
-	int r_val = ssh->get()->m_assists;
-
-	if (ADE_SETTING_VAR) {
+	if (ADE_SETTING_VAR && !scoring_setter_blocked()) {
 		if (setv < 0) {
 			setv = 0;
 		}
-		ssh->getPlayer()->stats.m_assists = setv;
-		r_val = ssh->getPlayer()->stats.m_assists;
+		ssh->get()->m_assists = setv;
 	}
 
-	return ade_set_args(L, "i", r_val);
+	return ade_set_args(L, "i", ssh->get()->m_assists);
+}
+
+ADE_VIRTVAR(MissionScore, l_ScoringStats, "number", "The score earned in the current mission.", "number", "The score value")
+{
+	scoring_stats_h* ssh = nullptr;
+	int setv = 0;
+	if (!ade_get_args(L, "o|i", l_ScoringStats.GetPtr(&ssh), &setv))
+		return ade_set_error(L, "i", -1);
+
+	if (!ssh->isValid())
+		return ade_set_error(L, "i", -1);
+
+	// unlike the counters, the score can legitimately be negative (friendly kills subtract from it)
+	if (ADE_SETTING_VAR && !scoring_setter_blocked())
+		ssh->get()->m_score = setv;
+
+	return ade_set_args(L, "i", ssh->get()->m_score);
+}
+
+ADE_VIRTVAR(MissionAllKills, l_ScoringStats, "number", "The total number of kills in the current mission, including friendly kills.", "number", "The kill count")
+{
+	scoring_stats_h* ssh = nullptr;
+	int setv = 0;
+	if (!ade_get_args(L, "o|i", l_ScoringStats.GetPtr(&ssh), &setv))
+		return ade_set_error(L, "i", -1);
+
+	if (!ssh->isValid())
+		return ade_set_error(L, "i", -1);
+
+	if (ADE_SETTING_VAR && !scoring_setter_blocked())
+	{
+		if (setv < 0)
+			setv = 0;
+		ssh->get()->m_kill_count = setv;
+	}
+
+	return ade_set_args(L, "i", ssh->get()->m_kill_count);
+}
+
+ADE_VIRTVAR(MissionFriendlyKills, l_ScoringStats, "number", "The number of friendly kills in the current mission.", "number", "The kill count")
+{
+	scoring_stats_h* ssh = nullptr;
+	int setv = 0;
+	if (!ade_get_args(L, "o|i", l_ScoringStats.GetPtr(&ssh), &setv))
+		return ade_set_error(L, "i", -1);
+
+	if (!ssh->isValid())
+		return ade_set_error(L, "i", -1);
+
+	if (ADE_SETTING_VAR && !scoring_setter_blocked())
+	{
+		if (setv < 0)
+			setv = 0;
+		ssh->get()->m_bonehead_kills = setv;
+	}
+
+	return ade_set_args(L, "i", ssh->get()->m_bonehead_kills);
+}
+
+ADE_VIRTVAR(MissionDeaths, l_ScoringStats, "number", "The number of times the player has died in the current mission.", "number", "The death count")
+{
+	scoring_stats_h* ssh = nullptr;
+	int setv = 0;
+	if (!ade_get_args(L, "o|i", l_ScoringStats.GetPtr(&ssh), &setv))
+		return ade_set_error(L, "i", -1);
+
+	if (!ssh->isValid())
+		return ade_set_error(L, "i", -1);
+
+	if (ADE_SETTING_VAR && !scoring_setter_blocked())
+	{
+		if (setv < 0)
+			setv = 0;
+		ssh->get()->m_player_deaths = setv;
+	}
+
+	return ade_set_args(L, "i", ssh->get()->m_player_deaths);
+}
+
+ADE_VIRTVAR(MissionMedalEarned,
+	l_ScoringStats,
+	"string",
+	"The name of the medal granted in the current mission, or an empty string if none.  Setting an empty string clears it; setting a name that is not in medals.tbl leaves it unchanged.",
+	"string",
+	"The medal name, or an empty string if none")
+{
+	scoring_stats_h* ssh = nullptr;
+	const char* name = nullptr;
+	if (!ade_get_args(L, "o|s", l_ScoringStats.GetPtr(&ssh), &name))
+		return ade_set_error(L, "s", "");
+
+	if (!ssh->isValid())
+		return ade_set_error(L, "s", "");
+
+	if (ADE_SETTING_VAR && name != nullptr && !scoring_setter_blocked())
+	{
+		if (*name == '\0')
+			ssh->get()->m_medal_earned = -1;
+		else
+		{
+			int medal = medals_info_lookup(name);
+			if (medal >= 0)
+				ssh->get()->m_medal_earned = medal;
+			else
+				Warning(LOCATION, "MissionMedalEarned: no medal named '%s'; leaving it unchanged", name);
+		}
+	}
+
+	int medal = ssh->get()->m_medal_earned;
+	return ade_set_args(L, "s", SCP_vector_inbounds(Medals, medal) ? Medals[medal].name : "");
+}
+
+ADE_VIRTVAR(MissionPromotionGranted,
+	l_ScoringStats,
+	"boolean",
+	"Whether a promotion has been granted in the current mission, as by the grant-promotion SEXP.",
+	"boolean",
+	"True if a promotion has been granted, false otherwise or if the handle is invalid")
+{
+	scoring_stats_h* ssh = nullptr;
+	bool value = false;
+	if (!ade_get_args(L, "o|b", l_ScoringStats.GetPtr(&ssh), &value))
+		return ADE_RETURN_FALSE;
+
+	if (!ssh->isValid())
+		return ADE_RETURN_FALSE;
+
+	// the promotion is tracked in the player's flags, not in the stats
+	auto plr = ssh->getPlayer();
+	if (ADE_SETTING_VAR && !scoring_setter_blocked())
+	{
+		if (value)
+			plr->flags |= PLAYER_FLAGS_PROMOTED;
+		else
+			plr->flags &= ~PLAYER_FLAGS_PROMOTED;
+	}
+
+	return ade_set_args(L, "b", (plr->flags & PLAYER_FLAGS_PROMOTED) != 0);
 }
 
 ADE_FUNC(getMissionShipclassKills,
 	l_ScoringStats,
-	"shipclass class",
-	"Returns the number of kills of a specific ship class recorded in this statistics structure for the current mission.",
+	"shipclass|string class",
+	"Returns the number of valid (non-friendly) kills of a specific ship class recorded in this statistics structure for the current mission.  The class may be given as a shipclass handle or a ship class name.",
 	"number",
 	"The kills for that specific ship class")
 {
 	using namespace luacpp;
 
 	scoring_stats_h* ssh = nullptr;
-	int ship_idx = 0;
-	if (!ade_get_args(L, "oo", l_ScoringStats.GetPtr(&ssh), l_Shipclass.Get(&ship_idx))) {
+	if (!ade_get_args(L, "o", l_ScoringStats.GetPtr(&ssh)))
 		return ade_set_error(L, "i", -1);
-	}
 
-	if (!ssh->isValid()) {
+	if (!ssh->isValid())
 		return ade_set_error(L, "i", -1);
-	}
 
-	if (ship_idx < 0 || ship_idx >= (int)Ship_info.size()) {
+	int ship_idx = get_shipclass_arg(L);
+	if (!Ship_info.in_bounds(ship_idx))
 		return ade_set_error(L, "i", -1);
-	}
 
-	return ade_set_args(L, "i", ssh->get()->m_kills[ship_idx]);
+	return ade_set_args(L, "i", ssh->get()->m_okKills[ship_idx]);
 }
 
 ADE_FUNC(setMissionShipclassKills,
 	l_ScoringStats,
-	"shipclass class, number kills",
-	"Sets the number of kills of a specific ship class recorded in this statistics structure for the current "
-	"mission. Returns true if successful.",
+	"shipclass|string class, number kills",
+	"Sets the number of valid (non-friendly) kills of a specific ship class recorded in this statistics structure for the current mission.  The class may be given as a shipclass handle or a ship class name.  Returns true if successful.",
 	"boolean",
 	"True if successful")
 {
 	using namespace luacpp;
 
 	scoring_stats_h* ssh = nullptr;
-	int ship_idx = 0;
 	int setv = 0;
-	if (!ade_get_args(L, "ooi", l_ScoringStats.GetPtr(&ssh), l_Shipclass.Get(&ship_idx), &setv)) {
+	if (!ade_get_args(L, "o*i", l_ScoringStats.GetPtr(&ssh), &setv))
 		return ADE_RETURN_FALSE;
-	}
 
-	if (!ssh->isValid()) {
+	if (!ssh->isValid())
 		return ADE_RETURN_FALSE;
-	}
 
-	if (ship_idx < 0 || ship_idx >= (int)Ship_info.size()) {
+	int ship_idx = get_shipclass_arg(L);
+	if (!Ship_info.in_bounds(ship_idx))
 		return ADE_RETURN_FALSE;
-	}
 
-	if (setv < 0) {
+	if (scoring_setter_blocked())
+		return ADE_RETURN_FALSE;
+
+	if (setv < 0)
 		setv = 0;
-	}
-	ssh->getPlayer()->stats.m_kills[ship_idx] = setv;
+	ssh->get()->m_okKills[ship_idx] = setv;
 
 	return ADE_RETURN_TRUE;
 }
@@ -887,5 +1030,3 @@ ADE_VIRTVAR(Rank,
 }
 
 }
-}
-

@@ -3,39 +3,37 @@
 #include "playerman/player.h"
 #include "scripting/ade_api.h"
 
-namespace scripting {
-namespace api {
+#include <memory>
 
-class player_h {
-	bool _owned = false;
-	player *_plr = nullptr;
+namespace scripting::api
+{
+
+class player_h
+{
+	std::shared_ptr<player> _plr;
   public:
 	player_h();
 	player_h(player* plr);
 	player_h(const player& plr);
 
-	player_h(const player_h&) = delete;
-	player_h& operator=(const player_h&) = delete;
-
-	player_h(player_h&&) noexcept;
-	player_h& operator=(player_h&&) noexcept;
-
-	~player_h();
-
 	bool isValid() const;
 
 	player* get();
+	const std::shared_ptr<player>& getShared() const;
 };
 
 DECLARE_ADE_OBJ(l_Player, player_h);
 
-class scoring_stats_h {
-	scoring_struct _score;
-	bool _valid = false;
-	player *_plr = nullptr;
+// Refers to a player's live stats.  Shares ownership of an owned player (e.g. from ba.loadPlayer) so it can outlive the player handle.
+class scoring_stats_h
+{
+	std::shared_ptr<player> _plr;
   public:
 	scoring_stats_h();
-	scoring_stats_h(const scoring_struct& stats, player *player);
+	explicit scoring_stats_h(std::shared_ptr<player> plr);
+
+	// for players in static storage, such as Players[]
+	static scoring_stats_h nonOwning(player* plr);
 
 	bool isValid() const;
 
@@ -45,7 +43,7 @@ class scoring_stats_h {
 
 DECLARE_ADE_OBJ(l_ScoringStats, scoring_stats_h);
 
-}
-}
+// True in multiplayer, where Lua may not change scoring data (stats or ship damage records) because only the server's copy is authoritative
+bool scoring_setter_blocked();
 
-
+}

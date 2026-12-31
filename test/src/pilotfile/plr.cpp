@@ -80,7 +80,6 @@ std::ostream& operator<<(std::ostream& out, const scoring_struct& data) {
 	out << "m_badge_earned:" << data.m_badge_earned << "\n";
 	out << "m_promotion_earned:" << data.m_promotion_earned << "\n";
 	out << "m_score:" << data.m_score << "\n";
-	out << "m_kills:" << data.m_kills << "\n";
 	out << "m_okKills:" << data.m_okKills << "\n";
 	out << "m_kill_count:" << data.m_kill_count << "\n";
 	out << "m_kill_count_ok:" << data.m_kill_count_ok << "\n";
