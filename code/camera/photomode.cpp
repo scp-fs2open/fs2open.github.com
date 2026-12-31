@@ -341,6 +341,9 @@ void photo_mode_set_active(bool active)
 	Photo_mode_active = false;
 	mprintf(("Photo Mode disabled.\n"));
 
+	// Presses of controls that photo mode ignores are still unread, and would trigger those controls now
+	game_flush();
+
 	if (scripting::hooks::OnPhotoModeEnded->isActive()) {
 		scripting::hooks::OnPhotoModeEnded->run();
 	}
