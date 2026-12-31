@@ -4971,6 +4971,20 @@ void multi_create_list_blit_icons(int list_index, int y_start)
 	}	
 }
 
+// also shows the host a message
+static bool multi_create_too_many_players()
+{
+	const int player_count = multi_num_players();
+	if (player_count <= Netgame.max_players) {
+		return false;
+	}
+
+	char err_string[255];
+	sprintf(err_string, XSTR("There are too many players in the game\n\nMax : %d\nCurrently %d\n\nPlease dump a few", 792), Netgame.max_players, player_count);
+	popup(PF_USE_AFFIRMATIVE_ICON, 1, POPUP_OK, err_string);
+	return true;
+}
+
 void multi_create_accept_hit(int mode, int select_index)
 {
 	char selected_name[255];
@@ -5010,6 +5024,11 @@ void multi_create_accept_hit(int mode, int select_index)
 			}
 		}
     }
+
+	// someone may have joined during a popup since multi_create_ok_to_commit()
+	if (multi_create_too_many_players()) {
+		return;
+	}
 
 	// make sure all players have finished joining
 	if(!multi_netplayer_state_check(NETPLAYER_STATE_JOINED,1)){
@@ -5246,7 +5265,7 @@ int multi_create_select_to_index(int select_index)
 
 int multi_create_ok_to_commit(int select_index)
 {
-	int player_count, observer_count, idx;
+	int observer_count, idx;
 	int notify_of_hacked_tbl = 0;
 	char err_string[255];
 	int found_hack;
@@ -5330,12 +5349,7 @@ int multi_create_ok_to_commit(int select_index)
 	}
 
 	// check to see that we have a valid # of players for the the # of ships in the game		
-	player_count = multi_num_players();
-	if(player_count > Netgame.max_players){
-		// print up the error string
-		sprintf(err_string,XSTR("There are too many players in the game\n\nMax : %d\nCurrently %d\n\nPlease dump a few", 792), Netgame.max_players,player_count);
-
-		popup(PF_USE_AFFIRMATIVE_ICON, 1, POPUP_OK, err_string);
+	if (multi_create_too_many_players()) {
 		return 0;
 	}
 	
