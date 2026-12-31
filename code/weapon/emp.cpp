@@ -49,7 +49,6 @@ int Emp_wacky_target_timestamp = -1;
 #define EMP_ACTIVE_LOCAL()			(Emp_intensity > 0.0f)
 
 // for keeping track of messed up text
-#define EMP_WACKY_TEXT_LEN					256
 typedef struct wacky_text {
 	char str[EMP_WACKY_TEXT_LEN];
 	int stamp;
@@ -78,7 +77,7 @@ char Emp_random_char[NUM_RANDOM_CHARS] =
 //
 
 // maybe reformat a string 
-void emp_maybe_reformat_text(char *text, size_t max_len, int gauge_id);
+void emp_maybe_reformat_text(char *text, int gauge_id);
 
 // randomize the chars in a string
 void emp_randomize_chars(char *str);
@@ -486,37 +485,26 @@ int emp_should_blit_gauge()
 	return frand_range(0.0f, 1.0f) > Emp_intensity;
 }
 
-// emp hud string
-void emp_hud_string(int x, int y, int gauge_id, const char *str, size_t len, int resize_mode, float scale)
+// apply any EMP effect to a HUD string and its coords
+const char *emp_alter_hud_string(int *x, int *y, int gauge_id, const char *str, size_t len, char (&buf)[EMP_WACKY_TEXT_LEN])
 {
-	// maybe bail
-	if (!*str)
-		return;
-
 	// if the emp effect is not active, don't even bother messing with the text
-	if(emp_active_local()){
-		auto tmp_len = std::min(len, i2sz(255));
+	if (!*str || !emp_active_local())
+		return str;
 
-		// use a copied string rather than the original
-		char tmp[256] = "";
-		strncpy(tmp, str, tmp_len);
-		tmp[tmp_len] = '\0';
+	// use a copied string rather than the original
+	SCP_truncate_copy(buf, str, std::min(len, i2sz(EMP_WACKY_TEXT_LEN - 1)));
 
-		emp_maybe_reformat_text(tmp, tmp_len, gauge_id);
+	emp_maybe_reformat_text(buf, gauge_id);
 
-		// jitter the coords
-		emp_hud_jitter(&x, &y);
+	// jitter the coords
+	emp_hud_jitter(x, y);
 
-		// print the string out
-		gr_string(x, y, tmp, resize_mode, scale, len);
-	} else {
-		// print the original string out
-		gr_string(x, y, str, resize_mode, scale, len);
-	}
+	return buf;
 }
 
 // maybe reformat a string 
-void emp_maybe_reformat_text(char *text, size_t /*max_len*/, int gauge_id)
+void emp_maybe_reformat_text(char *text, int gauge_id)
 {
 	wacky_text *wt;
 
@@ -640,15 +628,24 @@ float emp_current_intensity()
 	return Emp_intensity;
 }
 
-DCF(zap, "zap a ship with an EMP effect")
+DCF(zap, "zap a ship with an EMP effect; use \"me\" for the player ship")
 {
-	int shipnum;
 	SCP_string ship_str;
 
-	dc_stuff_string_white(ship_str);
-	shipnum = ship_name_lookup(ship_str.c_str(), 1);
+	dc_stuff_string(ship_str);
+	int shipnum;
+	if (!stricmp(ship_str.c_str(), "me"))
+		shipnum = (Player_obj != nullptr && Player_obj->type == OBJ_SHIP) ? Player_obj->instance : -1;
+	else
+		shipnum = ship_name_lookup(ship_str.c_str(), 1);
 
-	if(shipnum >= 0){
-		emp_start_ship(&Objects[Ships[shipnum].objnum], 500.0f, 10.0f);
+	if (shipnum < 0) {
+		dc_printf("Ship '%s' not found\n", ship_str.c_str());
+		return;
 	}
+
+	auto objp = &Objects[Ships[shipnum].objnum];
+	if (objp == Player_obj)
+		emp_start_local(500.0f, 10.0f);
+	emp_start_ship(objp, 500.0f, 10.0f);
 }
