@@ -10,6 +10,7 @@
 
 
 
+#include "mission/missionparse.h"
 #include "network/multi_xfer.h"
 #include "network/multi.h"
 #include "network/multimsgs.h"
@@ -216,11 +217,31 @@ void multi_xfer_reset()
 	}
 }
 
+// check the name of a file to send or receive, which can come from another machine
+bool multi_xfer_filename_allowed(const char *filename)
+{
+	// only a plain name, without a folder. Windows also reads a colon as part of a path
+	const bool is_plain = (strlen(filename) <= MAX_FILENAME_LEN) && (strpbrk(filename, "/\\:") == nullptr);
+
+	// only missions, pilot pictures and squad logos are ever transferred
+	const char *ext = strrchr(filename, '.');
+	if(is_plain && (ext != nullptr) && (!stricmp(ext, FS_MISSION_FILE_EXT) || !stricmp(ext, ".pcx"))){
+		return true;
+	}
+
+	nprintf(("Network","MULTI XFER : Can't transfer a file with the name '%s'\n", filename));
+	return false;
+}
+
 // send a file to the specified player, return a handle
 int multi_xfer_send_file(PSNET_SOCKET_RELIABLE who, char *filename, int cfile_flags, int flags)
 {
 	xfer_entry temp_entry;	
 	int handle;
+
+	if(!multi_xfer_filename_allowed(filename)){
+		return -1;
+	}
 
 	// if the system is locked, return -1
 	if(Multi_xfer_locked){
@@ -684,6 +705,11 @@ int multi_xfer_process_packet(unsigned char *data, PSNET_SOCKET_RELIABLE who)
 	// RECV side
 	case MULTI_XFER_CODE_DATA:				
 		GET_USHORT(data_size);		
+
+		if(data_size > sizeof(xfer_data)){
+			nprintf(("Network","MULTI XFER : Ignoring a data packet with a size of %d\n", data_size));
+			return offset + data_size;
+		}
 		memcpy(xfer_data, data + offset, data_size);
 		offset += data_size;
 		sender_side = 0;
@@ -909,8 +935,8 @@ void multi_xfer_process_header(ubyte * /*data*/, PSNET_SOCKET_RELIABLE who, usho
 	xfer_entry *xe;		
 	int handle;	
 
-	// if the xfer system is locked, send a nak
-	if(Multi_xfer_locked){		
+	// if the xfer system is locked or the name can't be used, send a nak
+	if(Multi_xfer_locked || !multi_xfer_filename_allowed(filename)){		
 		multi_xfer_send_nak(who, sig);
 		return;
 	}

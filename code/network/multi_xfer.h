@@ -53,6 +53,9 @@ void multi_xfer_do();
 // reset the xfer system, including shutting down/killing all active xfers
 void multi_xfer_reset();
 
+// check the name of a file to send or receive, which can come from another machine
+bool multi_xfer_filename_allowed(const char *filename);
+
 // send a file to the specified player, return a handle
 int multi_xfer_send_file(PSNET_SOCKET_RELIABLE who, char *filename, int cfile_flags, int flags = 0);
 

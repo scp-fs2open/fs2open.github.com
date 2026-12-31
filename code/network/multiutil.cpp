@@ -2361,7 +2361,8 @@ void multi_file_xfer_notify(int handle)
 	SCP_tolower(filename);
 
 	// if this is a mission file
-	is_mission = (strstr(filename, FS_MISSION_FILE_EXT) != nullptr);
+	const char *ext = strrchr(filename, '.');
+	is_mission = (ext != nullptr) && !strcmp(ext, FS_MISSION_FILE_EXT);
 	
 	// determine where its going to go
 	if(is_mission){
