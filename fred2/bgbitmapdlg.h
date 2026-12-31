@@ -121,6 +121,7 @@ protected:
 	int get_active_background();
 	int get_swap_background();
 	void reinitialize_lists();
+	void mission_settings_init();
 	void update_sun_angular_size_enabled();
 	void background_flags_init();
 	void background_flags_close();

@@ -151,6 +151,12 @@ void neb2_level_init();
 
 void neb2_pre_level_init();
 
+// get the fog values of a mission that does not set them
+void neb2_get_default_fog(float *near_distance, float *visibility_1000m, float *skybox_clip_distance, float *clip_distance);
+
+// calculate the modern fog values from the legacy fog multipliers
+void neb2_convert_legacy_fog(float near_mult, float far_mult, float *near_distance, float *visibility_1000m, float *skybox_clip_distance, float *clip_distance);
+
 // initialize nebula stuff - call from game_post_level_init(), so the mission has been loaded
 void neb2_post_level_init(bool fog_color_override);
 

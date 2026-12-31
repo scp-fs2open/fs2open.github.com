@@ -147,6 +147,11 @@ bool CFREDDoc::autoload() {
 
 	clean_up_selections();
 
+	// close these editors before the load, or their close writes the undone settings into the restored mission
+	// the Debriefing Editor stays open, because the undo would discard the text that its close writes
+	close_write_back_editors(false);
+	auto reopen_editors = util::finally([this]() { reopen_closed_editors(); });
+
 	// Load Backup.002
 	r = load_mission(name, MPF_FAST_RELOAD);
 	recreate_event_editors();
@@ -957,9 +962,9 @@ BOOL CFREDDoc::SaveModified()
 
 // These editors have no Cancel: their close writes their fields into the mission, so it must happen before the
 // mission is replaced, or the fields land in the next mission.
-void CFREDDoc::close_write_back_editors()
+void CFREDDoc::close_write_back_editors(bool close_debriefing)
 {
-	m_reopen_debriefing_editor = Debriefing_dialog != nullptr;
+	m_reopen_debriefing_editor = close_debriefing && Debriefing_dialog != nullptr;
 	m_reopen_briefing_editor = Briefing_dialog != nullptr;
 	m_reopen_background_editor = Bg_bitmap_dialog != nullptr;
 

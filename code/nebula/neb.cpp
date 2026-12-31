@@ -480,6 +480,24 @@ static void neb2_reset_fades()
 		neb2_reset_poof_fade(pinfo);
 }
 
+void neb2_get_default_fog(float *near_distance, float *visibility_1000m, float *skybox_clip_distance, float *clip_distance)
+{
+	*near_distance = 10.0f;
+	*visibility_1000m = 0.00464158883f;
+	*skybox_clip_distance = Max_draw_distance;
+	*clip_distance = Max_draw_distance;
+}
+
+void neb2_convert_legacy_fog(float near_mult, float far_mult, float *near_distance, float *visibility_1000m, float *skybox_clip_distance, float *clip_distance)
+{
+	//This stems from the weird unchangeable constants of legacy fog
+	float denom = std::max(75.f * far_mult - near_mult, 1.0f);
+	*visibility_1000m = powf(10.f, -100.f / denom);
+	*near_distance = 10.f * near_mult;
+	*skybox_clip_distance = 0.f; // Apparently, skybox fog was just outright broken...
+	*clip_distance = Default_max_draw_distance;
+}
+
 void neb2_pre_level_init()
 {
 	neb2_reset_fades();
@@ -490,10 +508,7 @@ void neb2_pre_level_init()
 	Neb2_fog_legacy_near_mult = 1.0f;
 	Neb2_fog_legacy_far_mult = 1.0f;
 
-	Neb2_fog_near_distance = 10.0f;
-	Neb2_fog_1000m_visibility = 0.00464158883f;
-	Neb2_fog_skybox_clip_distance = Max_draw_distance;
-	Neb2_fog_clip_distance = Max_draw_distance;
+	neb2_get_default_fog(&Neb2_fog_near_distance, &Neb2_fog_1000m_visibility, &Neb2_fog_skybox_clip_distance, &Neb2_fog_clip_distance);
 
 	strcpy_s(Neb2_texture_name, "");
 	clear_all_bits(Neb2_poof_flags.get(), Poof_info.size());

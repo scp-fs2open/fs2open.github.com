@@ -27,6 +27,7 @@
 #include "parse/parselo.h"
 #include "starfield/starfield.h"
 #include "starfield/nebula.h"
+#include "missioneditor/backgroundimport.h"
 #include "missioneditor/common.h"
 #include <vcruntime.h>
 
@@ -77,12 +78,12 @@ bg_bitmap_dlg::bg_bitmap_dlg(CWnd* pParent) : CDialog(bg_bitmap_dlg::IDD, pParen
 	m_skybox_pitch = 0.f;
 	m_skybox_bank = 0.f;
 	m_skybox_heading = 0.f;
-	m_sky_flag_1 = The_mission.skybox_flags & MR_NO_LIGHTING ? 1 : 0;
-	m_sky_flag_2 = The_mission.skybox_flags & MR_ALL_XPARENT ? 1 : 0;
-	m_sky_flag_3 = The_mission.skybox_flags & MR_NO_ZBUFFER ? 1 : 0;
-	m_sky_flag_4 = The_mission.skybox_flags & MR_NO_CULL ? 1 : 0;
-	m_sky_flag_5 = The_mission.skybox_flags & MR_NO_GLOWMAPS ? 1 : 0;
-	m_sky_flag_6 = The_mission.skybox_flags & MR_FORCE_CLAMP ? 1 : 0;
+	m_sky_flag_1 = 0;
+	m_sky_flag_2 = 0;
+	m_sky_flag_3 = 0;
+	m_sky_flag_4 = 0;
+	m_sky_flag_5 = 0;
+	m_sky_flag_6 = 0;
 	m_light_profile_index = 0;
 	//}}AFX_DATA_INIT
 }
@@ -256,7 +257,6 @@ BOOL bg_bitmap_dlg::PreTranslateMessage(MSG* pMsg)
 
 void bg_bitmap_dlg::create()
 {
-	char buf[40];
 	CComboBox *box;
 
 	CDialog::Create(bg_bitmap_dlg::IDD);
@@ -272,51 +272,15 @@ void bg_bitmap_dlg::create()
 	}	
 
 	m_slider.SetRange(0, MAX_STARS);
-	m_slider.SetPos(Num_stars);
-	sprintf(buf, "%d", Num_stars);
-	GetDlgItem(IDC_TOTAL)->SetWindowText(buf);
 
 	build_nebfile_list();	
 
 	// setup neb poof names
 	for (size_t i = 0; i < Poof_info.size(); ++i)
-	{
 		((CListBox*) GetDlgItem(IDC_NEB2_POOF_LIST))->AddString(Poof_info[i].name);
-
-		// check all relevant poofs
-		if (get_bit(Neb2_poof_flags.get(), i))
-			((CListBox*) GetDlgItem(IDC_NEB2_POOF_LIST))->SetSel(static_cast<int>(i), TRUE);
-		else
-			((CListBox*) GetDlgItem(IDC_NEB2_POOF_LIST))->SetSel(static_cast<int>(i), FALSE);
-	}
-
-	m_skybox_model = _T(The_mission.skybox_model);
-	m_envmap = _T(The_mission.envmap_name);
-
-	angles skybox_angles;
-	vm_extract_angles_matrix(&skybox_angles, &The_mission.skybox_orientation);
-	m_skybox_pitch = fl_degrees_100ths(skybox_angles.p);
-	m_skybox_bank = fl_degrees_100ths(skybox_angles.b);
-	m_skybox_heading = fl_degrees_100ths(skybox_angles.h);
-
-	//make sure angle values are in the 0-359 degree range
-	if (m_skybox_pitch < 0) m_skybox_pitch += 360;
-	if (m_skybox_bank < 0) m_skybox_bank += 360;
-	if (m_skybox_heading < 0) m_skybox_heading += 360;
-
 
 	for (size_t i = 0; i < Neb2_bitmap_filenames.size(); i++) {
 		((CComboBox*)GetDlgItem(IDC_NEB2_TEXTURE))->AddString(Neb2_bitmap_filenames[i].c_str());
-	}
-	// if we have a texture selected already
-	if(strlen(Neb2_texture_name) > 0){ //-V805
-		m_neb2_texture = ((CComboBox*)GetDlgItem(IDC_NEB2_TEXTURE))->SelectString(-1, Neb2_texture_name);
-		if(m_neb2_texture == CB_ERR){
-			((CComboBox*)GetDlgItem(IDC_NEB2_TEXTURE))->SetCurSel(0);
-			m_neb2_texture = 0;
-		}
-	} else {
-		((CComboBox*)GetDlgItem(IDC_NEB2_TEXTURE))->SetCurSel(0);
 	}
 
 	// setup lightning storm names
@@ -325,50 +289,6 @@ void bg_bitmap_dlg::create()
 	for(size_t j=0; j<Storm_types.size(); j++){
 		((CComboBox*)GetDlgItem(IDC_NEB2_LIGHTNING))->AddString(CString(Storm_types[j].name));
 	}
-	((CComboBox*)GetDlgItem(IDC_NEB2_LIGHTNING))->SelectString(-1, Mission_parse_storm_name);
-		
-	// if the nebula intensity wasn't set before - set it now
-	if(Neb2_awacs < 0.0f){
-		m_neb_intensity = CString("3000");
-	} else {
-		char whee[25] = "";
-		m_neb_intensity = CString(itoa((int)Neb2_awacs, whee, 10));
-	}
-		
-	m_fullneb = The_mission.flags[Mission::Mission_Flags::Fullneb] ? TRUE : FALSE;
-	m_fog_color_override = The_mission.flags[Mission::Mission_Flags::Neb2_fog_color_override] ? TRUE : FALSE;
-	m_fullneb_background_bitmaps = The_mission.flags[Mission::Mission_Flags::Fullneb_background_bitmaps] ? TRUE : FALSE;
-
-	// determine if a full Neb2 is active - load in the full nebula filenames or the partial neb
-	// filenames
-	if (!m_fullneb) {
-		// since there is no "none" option for the full nebulas
-		m_nebula_index = Nebula_index + 1;		
-	
-		m_nebula_color = Mission_palette;
-		if (Nebula_index < 0){
-			GetDlgItem(IDC_NEBCOLOR)->EnableWindow(FALSE);
-		}
-
-		m_pitch = Nebula_pitch;
-		m_bank = Nebula_bank;
-		m_heading = Nebula_heading;
-
-		// no full nebula, no override or bitmaps
-		m_fog_color_override = FALSE;
-		m_fullneb_background_bitmaps = FALSE;
-	}
-
-	((CButton*)GetDlgItem(IDC_FULLNEB))->SetCheck(m_fullneb);
-	((CButton*)GetDlgItem(IDC_NEB2_PALETTE_OVERRIDE))->SetCheck(m_fog_color_override);
-	((CButton*)GetDlgItem(IDC_NEB2_BACKGROUND_BITMAPS))->SetCheck(m_fullneb_background_bitmaps);
-
-	m_fog_r = Neb2_fog_color[0];
-	m_fog_g = Neb2_fog_color[1];
-	m_fog_b = Neb2_fog_color[2];
-
-	m_toggle_trails = (The_mission.flags[Mission::Mission_Flags::Toggle_ship_trails]) ? 1 : 0;
-	((CButton*)GetDlgItem(IDC_NEB2_TOGGLE_TRAILS))->SetCheck(m_toggle_trails);
 
 	// setup background numbering
 	for (size_t i = 0; i < Backgrounds.size(); i++)
@@ -385,18 +305,113 @@ void bg_bitmap_dlg::create()
 	// we can't remove the only remaining background
 	GetDlgItem(IDC_REMOVE_BACKGROUND)->EnableWindow(Backgrounds.size() > 1);
 
+	m_amb_red.SetRange(1,255);
+	m_amb_green.SetRange(1,255);
+	m_amb_blue.SetRange(1,255);
+
+	box = (CComboBox *) GetDlgItem(IDC_LIGHT_PROFILE);
+	for (const auto& profile : lighting_profiles::list_profiles())
+		box->AddString(profile.c_str());
+
+	// must be before the functions below, because they copy the member variables to the controls
+	mission_settings_init();
+
 	// setup sun and sunglow controls
-	sun_data_init();	
+	sun_data_init();
 
 	// setup bitmap info
 	bitmap_data_init();
 
+	background_flags_init();
+
+	UpdateData(FALSE);
+	OnFullNeb();
+	update_data();
+	update_map_window();
+	set_modified();
+}
+
+// Reads all mission-wide settings into the member variables, and into the controls that have no member variable.
+// The caller must then call UpdateData(FALSE) and OnFullNeb().
+void bg_bitmap_dlg::mission_settings_init()
+{
+	char buf[40];
+
+	m_slider.SetPos(Num_stars);
+	sprintf(buf, "%d", Num_stars);
+	GetDlgItem(IDC_TOTAL)->SetWindowText(buf);
+
+	// check all relevant poofs
+	for (size_t i = 0; i < Poof_info.size(); ++i)
+		((CListBox*) GetDlgItem(IDC_NEB2_POOF_LIST))->SetSel(static_cast<int>(i), get_bit(Neb2_poof_flags.get(), i) ? TRUE : FALSE);
+
+	m_skybox_model = _T(The_mission.skybox_model);
+	m_envmap = _T(The_mission.envmap_name);
+
+	angles skybox_angles;
+	vm_extract_angles_matrix(&skybox_angles, &The_mission.skybox_orientation);
+	m_skybox_pitch = fl_degrees_100ths(skybox_angles.p);
+	m_skybox_bank = fl_degrees_100ths(skybox_angles.b);
+	m_skybox_heading = fl_degrees_100ths(skybox_angles.h);
+
+	//make sure angle values are in the 0-359 degree range
+	if (m_skybox_pitch < 0) m_skybox_pitch += 360;
+	if (m_skybox_bank < 0) m_skybox_bank += 360;
+	if (m_skybox_heading < 0) m_skybox_heading += 360;
+
+	m_sky_flag_1 = The_mission.skybox_flags & MR_NO_LIGHTING ? 1 : 0;
+	m_sky_flag_2 = The_mission.skybox_flags & MR_ALL_XPARENT ? 1 : 0;
+	m_sky_flag_3 = The_mission.skybox_flags & MR_NO_ZBUFFER ? 1 : 0;
+	m_sky_flag_4 = The_mission.skybox_flags & MR_NO_CULL ? 1 : 0;
+	m_sky_flag_5 = The_mission.skybox_flags & MR_NO_GLOWMAPS ? 1 : 0;
+	m_sky_flag_6 = The_mission.skybox_flags & MR_FORCE_CLAMP ? 1 : 0;
+
+	// if we have a texture selected already
+	m_neb2_texture = CB_ERR;
+	if (strlen(Neb2_texture_name) > 0) //-V805
+		m_neb2_texture = ((CComboBox*)GetDlgItem(IDC_NEB2_TEXTURE))->SelectString(-1, Neb2_texture_name);
+	if (m_neb2_texture == CB_ERR) {
+		((CComboBox*)GetDlgItem(IDC_NEB2_TEXTURE))->SetCurSel(0);
+		m_neb2_texture = 0;
+	}
+
+	// the first storm is "none"
+	if (((CComboBox*)GetDlgItem(IDC_NEB2_LIGHTNING))->SelectString(-1, Mission_parse_storm_name) == CB_ERR)
+		((CComboBox*)GetDlgItem(IDC_NEB2_LIGHTNING))->SetCurSel(0);
+		
+	// if the nebula intensity wasn't set before - set it now
+	if(Neb2_awacs < 0.0f){
+		m_neb_intensity = CString("3000");
+	} else {
+		char whee[25] = "";
+		m_neb_intensity = CString(itoa((int)Neb2_awacs, whee, 10));
+	}
+		
+	m_fullneb = The_mission.flags[Mission::Mission_Flags::Fullneb] ? TRUE : FALSE;
+	m_fog_color_override = The_mission.flags[Mission::Mission_Flags::Neb2_fog_color_override] ? TRUE : FALSE;
+	m_fullneb_background_bitmaps = The_mission.flags[Mission::Mission_Flags::Fullneb_background_bitmaps] ? TRUE : FALSE;
+
+	if (!m_fullneb) {
+		// no full nebula, no override or bitmaps
+		m_fog_color_override = FALSE;
+		m_fullneb_background_bitmaps = FALSE;
+	}
+
+	// The old nebula.  Set this for a full nebula too, because OnClose() always stores the color and the angles.
+	m_nebula_index = Nebula_index + 1;	// the first pattern is "None"
+	m_nebula_color = Mission_palette;
+	m_pitch = Nebula_pitch;
+	m_bank = Nebula_bank;
+	m_heading = Nebula_heading;
+
+	m_fog_r = Neb2_fog_color[0];
+	m_fog_g = Neb2_fog_color[1];
+	m_fog_b = Neb2_fog_color[2];
+
+	m_toggle_trails = (The_mission.flags[Mission::Mission_Flags::Toggle_ship_trails]) ? 1 : 0;
+
 	// determine if subspace is active
 	m_subspace = (The_mission.flags[Mission::Mission_Flags::Subspace]) ? 1 : 0;
-
-	m_amb_red.SetRange(1,255);
-	m_amb_green.SetRange(1,255);
-	m_amb_blue.SetRange(1,255);
 
 	m_amb_red.SetPos(The_mission.ambient_light_level & 0xff);
 	m_amb_green.SetPos((The_mission.ambient_light_level >> 8) & 0xff);
@@ -419,24 +434,12 @@ void bg_bitmap_dlg::create()
 	m_initial_neb_fog_skybox_clip = Neb2_fog_skybox_clip_distance;
 	m_initial_neb_fog_clip = Neb2_fog_clip_distance;
 
-	box = (CComboBox *) GetDlgItem(IDC_LIGHT_PROFILE);
 	SCP_vector<SCP_string> profiles = lighting_profiles::list_profiles();
 	m_light_profile_index = 0;
-	for(size_t idx = 0; idx<profiles.size();idx++){
-		SCP_string n = profiles[idx];
-		box->AddString(profiles[idx].c_str());
-		if(The_mission.lighting_profile_name == n)
+	for (size_t idx = 0; idx < profiles.size(); idx++) {
+		if (The_mission.lighting_profile_name == profiles[idx])
 			m_light_profile_index = (int) idx;
 	}
-	box->SetCurSel(m_light_profile_index);
-
-	background_flags_init();
-
-	UpdateData(FALSE);
-	OnFullNeb();
-	update_data();
-	update_map_window();
-	set_modified();
 }
 
 void bg_bitmap_dlg::OnOK()
@@ -769,7 +772,6 @@ void bg_bitmap_dlg::build_nebfile_list()
 
 	// select the first elementccombobox
 	box->SetCurSel(0);
-	OnSelchangeNebpattern();
 }
 
 void bg_bitmap_dlg::sun_data_init()
@@ -1447,92 +1449,57 @@ void bg_bitmap_dlg::OnKillfocusNeb2FogB()
 	get_data_int(IDC_NEB2_FOG_B, &m_fog_b, 0, 255);
 }
 
-extern void parse_one_background(background_t *background);
-
 void bg_bitmap_dlg::OnImportBackground() 
 {
 	CFileDialog cfd(TRUE, ".fs2", NULL, 0, "FreeSpace2 Missions (*.fs2)|*.fs2||\0");
-	char filename[256], error_str[1024];
-	int temp, count;
-	char *saved_mp;
 
 	//warn on pressing the button
-	if (!stars_background_empty(Backgrounds[get_active_background()]))
-	{
-		if (MessageBox("This action will erase any stars and bitmaps already placed.  Continue?", "Fred2", MB_ICONWARNING | MB_YESNO) == IDNO)
-			return;
-	}
+	if (MessageBox("This action replaces the current background.  It also replaces the stars, ambient light, lighting profile, environment map, skybox, nebula, and subspace settings of the mission.  Continue?", "Fred2", MB_ICONWARNING | MB_YESNO) == IDNO)
+		return;
 
 	//check if cancel was pressed
 	if (cfd.DoModal() == IDCANCEL)
 		return;
 
-	strcpy_s(filename, cfd.GetPathName());
+	CString filename = cfd.GetPathName();
 
-	try
+	mission_background_settings settings;
+	SCP_string error;
+	if (!read_mission_background_settings((LPCTSTR)filename, settings, &error))
 	{
-		// parse in the new file
-		read_file_text(filename);
-		reset_parse();
-
-		if (!skip_to_start_of_string("#Background bitmaps"))
-			return;
-
-		// skip beginning stuff
-		required_string("#Background bitmaps");
-		required_string("$Num stars:");
-		stuff_int(&temp);
-		required_string("$Ambient light level:");
-		stuff_int(&temp);
-
-		saved_mp = Mp;
-
-		// see if we have more than one background in this mission
-		count = 0;
-		while (skip_to_string("$Bitmap List:"))
-			count++;
-
-		Mp = saved_mp;
-
-		// pick one (if count is 0, it's retail with just one background)
-		if (count > 0)
-		{
-			int i, which = 0;
-
-			if (count > 1)
-			{
-				SCP_vector<SCP_string> backgrounds;
-				for (i = 1; i <= count; ++i)
-				{
-					SCP_string str("Background ");
-					str += std::to_string(i);
-					backgrounds.push_back(std::move(str));
-				}
-
-				ListItemChooser dlg(backgrounds);
-				if (dlg.DoModal() == IDCANCEL)
-					return;
-
-				which = dlg.GetChosenIndex();
-			}
-
-			for (i = 0; i < which + 1; i++)
-				skip_to_string("$Bitmap List:");
-		}
-
-		// now parse the background we've selected
-		parse_one_background(&Backgrounds[get_active_background()]);
-
-		reinitialize_lists();
-	}
-	catch (const parse::ParseException& e)
-	{
-		mprintf(("BGBITMAPDLG: Unable to parse '%s'!  Error message = %s.\n", filename, e.what()));
-		sprintf(error_str, "Could not parse file: %s\n\nError message: %s", filename, e.what());
-
-		MessageBox((LPCTSTR)error_str, (LPCTSTR) "Unable to import mission background!", MB_ICONERROR | MB_OK);
+		SCP_string error_str;
+		sprintf(error_str, "Could not parse file: %s\n\nError message: %s", (LPCTSTR)filename, error.c_str());
+		MessageBox((LPCTSTR)error_str.c_str(), (LPCTSTR) "Unable to import mission background!", MB_ICONERROR | MB_OK);
 		return;
 	}
+
+	// pick a background if this mission has more than one
+	int which = 0;
+	if (settings.backgrounds.size() > 1)
+	{
+		SCP_vector<SCP_string> names;
+		for (size_t i = 0; i < settings.backgrounds.size(); ++i)
+			names.push_back("Background " + std::to_string(i + 1));
+
+		ListItemChooser dlg(names);
+		if (dlg.DoModal() == IDCANCEL)
+			return;
+
+		which = dlg.GetChosenIndex();
+	}
+	if (!SCP_vector_inbounds(settings.backgrounds, which))
+		return;
+
+	apply_mission_background_settings(settings, which, get_active_background());
+
+	// OnClose() stores the member variables in the mission, so all of them must have the new values
+	mission_settings_init();
+	reinitialize_lists();
+	UpdateData(FALSE);
+	OnFullNeb();
+
+	set_modified();
+	update_map_window();
 }
 
 void bg_bitmap_dlg::reinitialize_lists()

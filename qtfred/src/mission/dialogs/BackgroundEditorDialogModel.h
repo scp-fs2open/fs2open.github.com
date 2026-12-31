@@ -184,6 +184,7 @@ class BackgroundEditorDialogModel : public AbstractDialogModel {
 
   private:
 	void initializeData();
+	void storeInitialFogValues();
 	void refreshBackgroundPreview();
 	static background_t& getActiveBackground();
 	starfield_list_entry* getActiveBitmap() const;

@@ -995,12 +995,8 @@ void parse_mission_info(mission *pm, bool basic = false)
 
 	// Convert legacy values if this mission was made before modern values were introduced
 	if (!found_neb2_modern) {
-		//This stems from the weird unchangeable constants of legacy fog
-		float denom = std::max(75.f * Neb2_fog_legacy_far_mult - Neb2_fog_legacy_near_mult, 1.0f);
-		Neb2_fog_1000m_visibility = powf(10.f, -100.f / denom);
-		Neb2_fog_near_distance = 10.f * Neb2_fog_legacy_near_mult;
-		Neb2_fog_skybox_clip_distance = 0.f; // Apparently, skybox fog was just outright broken...
-		Neb2_fog_clip_distance = Default_max_draw_distance;
+		neb2_convert_legacy_fog(Neb2_fog_legacy_near_mult, Neb2_fog_legacy_far_mult,
+			&Neb2_fog_near_distance, &Neb2_fog_1000m_visibility, &Neb2_fog_skybox_clip_distance, &Neb2_fog_clip_distance);
 	}
 
 	// Goober5000 - ship contrail speed threshold
