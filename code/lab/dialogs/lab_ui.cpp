@@ -11,6 +11,10 @@
 #include "graphics/ssao.h"
 #include "lab/labv2_internal.h"
 #include "lighting/lighting_profiles.h"
+#include "math/bitarray.h"
+#include "nebula/neb.h"
+#include "nebula/neblightning.h"
+#include "starfield/starfield.h"
 #include "ship/shiphit.h"
 #include "weapon/weapon.h"
 #include "mission/missionload.h"
@@ -744,6 +748,85 @@ void LabUi::build_tone_mapper_combobox()
 	}
 }
 
+void LabUi::build_full_nebula_options(bool orthographic)
+{
+	with_CollapsingHeader("Full nebula options")
+	{
+		bool enabled = The_mission.flags[Mission::Mission_Flags::Fullneb];
+		if (Checkbox("Enable full nebula", &enabled)) {
+			LabRenderer::setFullNebula(enabled);
+		}
+		if (!enabled) {
+			return;
+		}
+
+		bool show_bitmaps = The_mission.flags[Mission::Mission_Flags::Fullneb_background_bitmaps];
+		if (Checkbox("Show background bitmaps", &show_bitmaps)) {
+			The_mission.flags.set(Mission::Mission_Flags::Fullneb_background_bitmaps, show_bitmaps);
+			stars_invalidate_environment_map();
+		}
+
+		Separator();
+		Text("Fog Settings:");
+		if (orthographic) {
+			// The fog shader calculates the distance for a perspective projection only
+			TextWrapped("With the orthographic projection, the fog on objects is not correct.");
+		}
+		float fog_color[3];
+		for (int i = 0; i < 3; ++i) {
+			fog_color[i] = i2fl(Neb2_fog_color[i]) / 255.0f;
+		}
+		if (ColorEdit3("Fog Color", fog_color)) {
+			for (int i = 0; i < 3; ++i) {
+				Neb2_fog_color[i] = static_cast<ubyte>(std::lround(std::clamp(fog_color[i], 0.0f, 1.0f) * 255.0f));
+			}
+		}
+		constexpr auto slider_flags =
+			ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_NoRoundToFormat | ImGuiSliderFlags_AlwaysClamp;
+		SliderFloat("Visibility at 1000 m", &Neb2_fog_1000m_visibility, 1.0e-6f, 1.0f, "%.6f", slider_flags);
+		SliderFloat("Fog Near Distance", &Neb2_fog_near_distance, 0.0f, 10000.0f, "%.1f", slider_flags);
+		SliderFloat("Skybox Clip Distance", &Neb2_fog_skybox_clip_distance, 0.0f, Default_max_draw_distance, "%.0f", slider_flags);
+		SliderFloat("Object Clip Distance", &Neb2_fog_clip_distance, 0.0f, Default_max_draw_distance, "%.0f", slider_flags);
+
+		Separator();
+		Text("Lightning Storm:");
+		with_Combo("Storm", Mission_parse_storm_name)
+		{
+			auto storm_entry = [](const char* name) {
+				const bool is_selected = !stricmp(Mission_parse_storm_name, name);
+				if (Selectable(name, is_selected)) {
+					strcpy_s(Mission_parse_storm_name, name);
+					nebl_set_storm(name);
+				}
+				if (is_selected) {
+					SetItemDefaultFocus();
+				}
+			};
+
+			storm_entry("none");
+			for (const auto& storm : Storm_types) {
+				storm_entry(storm.name);
+			}
+		}
+
+		Separator();
+		Text("Poofs:");
+		bool poofs_changed = false;
+		for (size_t i = 0; i < Poof_info.size(); ++i) {
+			bool used = get_bit(Neb2_poof_flags.get(), i) != 0;
+			PushID(static_cast<int>(i));
+			if (Checkbox(Poof_info[i].name, &used)) {
+				neb2_toggle_poof(static_cast<int>(i), used);
+				poofs_changed = true;
+			}
+			PopID();
+		}
+		if (poofs_changed) {
+			neb2_toggle_poof_finalize();
+		}
+	}
+}
+
 void LabUi::show_render_options()
 {
 	auto profile_list = ltp::list_profiles();
@@ -851,6 +934,8 @@ void LabUi::show_render_options()
 				}
 			}
 		}
+
+		build_full_nebula_options(use_orthographic_projection);
 
 		if (The_mission.volumetrics) {
 			with_CollapsingHeader("Volumetric nebula options")

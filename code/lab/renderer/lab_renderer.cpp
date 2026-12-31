@@ -7,9 +7,11 @@
 #include "lab/labv2_internal.h"
 #include "lab/renderer/lab_renderer.h"
 #include "lighting/lighting_profiles.h"
-#include "math/bitarray.h"
 #include "model/modelrender.h"
+#include "mission/missionparse.h"
 #include "nebula/neb.h"
+#include "nebula/neblightning.h"
+#include "nebula/volumetrics.h"
 #include "parse/parselo.h"
 #include "particle/particle.h"
 #include "starfield/starfield.h"
@@ -238,6 +240,9 @@ void LabRenderer::renderModel(float frametime) {
 	}
 	shockwave_move_all(frametime);
 
+	if (!renderFlags[LabRenderFlag::TimeStopped])
+		nebl_process();
+
 	if (renderFlags[LabRenderFlag::UseOrthographicProjection]) {
 		float dist = labCamera->getCameraDistance();
 		if (dist > 0.0f)
@@ -379,18 +384,60 @@ void LabRenderer::renderHud(float) {
 	}
 }
 
+// The mission flags that change the look of a full nebula. Other flags have effects that the lab does not support.
+static constexpr Mission::Mission_Flags LAB_NEBULA_FLAGS[] = {
+	Mission::Mission_Flags::Fullneb,
+	Mission::Mission_Flags::Neb2_fog_color_override,
+	Mission::Mission_Flags::Fullneb_background_bitmaps,
+};
+
+void LabRenderer::closeNebula()
+{
+	// This must be first, because it does nothing after the full nebula flag is cleared
+	neb2_level_close();
+	for (auto flag : LAB_NEBULA_FLAGS)
+		The_mission.flags.remove(flag);
+
+	neb2_level_init();
+	neb2_pre_level_init();
+	Neb2_render_mode = NEB2_RENDER_NONE;
+
+	// This also prepares the lightning node lists, which are not ready if no mission ran before the lab
+	nebl_level_init();
+
+	volumetrics_level_close();
+	nebula_close();
+	Nebula_index = -1;
+}
+
+void LabRenderer::setFullNebula(bool enabled)
+{
+	if (The_mission.flags[Mission::Mission_Flags::Fullneb] == enabled)
+		return;
+
+	// As with the nebula sexps, the nebula can now be off while its bitmaps are loaded.
+	// neb2_level_close() uses this to release them.
+	Nebula_sexp_used = true;
+
+	The_mission.flags.set(Mission::Mission_Flags::Fullneb, enabled);
+	// Keep the current fog color
+	neb2_post_level_init(true);
+	stars_load_debris(enabled);
+	stars_invalidate_environment_map();
+}
+
 void LabRenderer::useBackground(const SCP_string& mission_name) {
 	matrix skybox_orientation;
 	char skybox_model[MAX_FILENAME_LEN];
 	int skybox_flags;
 
 	int ambient_light_level;
-	extern const char* Neb2_filenames[];
 
 	char envmap_name[MAX_FILENAME_LEN] = {0};
 	SCP_string ltp_name;
 	currentMissionBackground = mission_name;
 
+	closeNebula();
 	stars_pre_level_init(true);
 	vm_set_identity(&skybox_orientation);
 
@@ -405,14 +452,15 @@ void LabRenderer::useBackground(const SCP_string& mission_name) {
 		skip_to_start_of_string("+Flags");
 		if (optional_string("+Flags:"))
 			stuff_flagset(&flags);
+		for (auto flag : LAB_NEBULA_FLAGS)
+			The_mission.flags.set(flag, flags[flag]);
+
+		parse_mission_nebula_info(false);
 
 		skip_to_start_of_string_one_of(SCP_vector<SCP_string>{ "+Volumetric Nebula:", "$Skybox Model:", "$Lighting Profile:", "#Background bitmaps" });
 		if (optional_string("+Volumetric Nebula:")) {
 			//Rendering usually happens in post-mission-init, just do it now in the lab
 			The_mission.volumetrics.emplace().parse_volumetric_nebula().renderVolumeBitmap();
-		}
-		else {
-			volumetrics_level_close();
 		}
 
 		// Are we using a skybox?
@@ -470,111 +518,10 @@ void LabRenderer::useBackground(const SCP_string& mission_name) {
 			gr_set_ambient_light(ambient_light_level & 0xff, (ambient_light_level >> 8) & 0xff,
 				(ambient_light_level >> 16) & 0xff);
 
-			strcpy_s(Neb2_texture_name, "");
-			clear_all_bits(Neb2_poof_flags.get(), Poof_info.size());
-			bool nebula = false;
-			if (optional_string("+Neb2:")) {
-				nebula = true;
-				stuff_string(Neb2_texture_name, F_NAME, MAX_FILENAME_LEN);
-			}
-			if (optional_string("+Neb2Color:")) {
-				nebula = true;
-				int neb_colors[3];
-				stuff_int_list(neb_colors, 3, ParseLookupType::RAW_INTEGER_TYPE);
-				Neb2_fog_color[0] = (ubyte)neb_colors[0];
-				Neb2_fog_color[1] = (ubyte)neb_colors[1];
-				Neb2_fog_color[2] = (ubyte)neb_colors[2];
-				flags |= Mission::Mission_Flags::Neb2_fog_color_override;
-			}
+			parse_background_nebula(&The_mission);
+			neb2_post_level_init(The_mission.flags[Mission::Mission_Flags::Neb2_fog_color_override]);
 
-			if (nebula){
-				// Obsolete and only for backwards compatibility
-				if (optional_string("+Neb2Flags:")) {
-					int temp;
-					stuff_int(&temp);
-					bit_array_set_from_int(Neb2_poof_flags.get(), Poof_info.size(), temp);
-				}
-				// Get poofs by name
-				if (optional_string("+Neb2 Poofs List:")) {
-					SCP_vector<SCP_string> poofs_list;
-					stuff_string_list(poofs_list);
-					neb2_set_poof_bits(poofs_list);
-				}
-
-				if (flags[Mission::Mission_Flags::Fullneb]) {
-					neb2_post_level_init(flags[Mission::Mission_Flags::Neb2_fog_color_override]);
-				}
-			}
-
-			if (flags[Mission::Mission_Flags::Fullneb]) {
-				// no regular nebula stuff
-				nebula_close();
-			}
-			else {
-				Nebula_index = -1;
-				if (optional_string("+Nebula:")) {
-					char str[MAX_FILENAME_LEN];
-					int z;
-					stuff_string(str, F_NAME, MAX_FILENAME_LEN);
-
-					// parse the proper nebula type (full or not)
-					for (z = 0; z < NUM_NEBULAS; z++) {
-						if (flags[Mission::Mission_Flags::Fullneb]) {
-							if (!stricmp(str, Neb2_filenames[z])) {
-								Nebula_index = z;
-								break;
-							}
-						}
-						else {
-							if (!stricmp(str, Nebula_filenames[z])) {
-								Nebula_index = z;
-								break;
-							}
-						}
-					}
-
-					if (z == NUM_NEBULAS)
-						WarningEx(LOCATION, "Unknown nebula %s!", str);
-
-					if (optional_string("+Color:")) {
-						stuff_string(str, F_NAME, MAX_FILENAME_LEN);
-						for (z = 0; z < NUM_NEBULA_COLORS; z++) {
-							if (!stricmp(str, Nebula_colors[z])) {
-								Mission_palette = z;
-								break;
-							}
-						}
-					}
-
-					if (z == NUM_NEBULA_COLORS)
-						WarningEx(LOCATION, "Unknown nebula color %s!", str);
-
-					if (optional_string("+Pitch:")) {
-						stuff_int(&Nebula_pitch);
-					}
-					else {
-						Nebula_pitch = 0;
-					}
-
-					if (optional_string("+Bank:")) {
-						stuff_int(&Nebula_bank);
-					}
-					else {
-						Nebula_bank = 0;
-					}
-
-					if (optional_string("+Heading:")) {
-						stuff_int(&Nebula_heading);
-					}
-					else {
-						Nebula_heading = 0;
-					}
-				}
-
-				nebula_init(Nebula_index, Nebula_pitch, Nebula_bank, Nebula_heading);
-			}
-
-			stars_load_debris(flags[Mission::Mission_Flags::Fullneb]);
+			stars_load_debris(The_mission.flags[Mission::Mission_Flags::Fullneb]);
 
 
 			extern void parse_one_background(background_t * background);
