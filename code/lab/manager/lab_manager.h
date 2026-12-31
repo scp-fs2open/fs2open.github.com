@@ -61,6 +61,10 @@ public:
 	// Begins the bay test
 	void beginBayTest();
 
+	// Aims and fires the active turrets. Call this between obj_move_all() and the draw. obj_move_all() saves the submodel
+	// positions of the last frame, and the motion vectors need a turret movement that comes after that.
+	void processTurrets();
+
 	void close() {
 		animation::ModelAnimationSet::stopAnimations();
 

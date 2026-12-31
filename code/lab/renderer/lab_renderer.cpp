@@ -85,6 +85,10 @@ void LabRenderer::renderModel(float frametime) {
 
 	object* obj = &Objects[getLabManager()->CurrentObject];
 
+	// The position and the orientation in the last drawn frame
+	const vec3d last_pos = obj->pos;
+	const matrix last_orient = obj->orient;
+
 	// Ships && Objects stay put. Weapons are allowed to move so particle effects look correct
 	if (obj->type == OBJ_SHIP || obj->type == OBJ_ASTEROID) {
 		obj->pos = getLabManager()->CurrentPosition;
@@ -228,6 +232,12 @@ void LabRenderer::renderModel(float frametime) {
 	}
 
 	obj_move_all(frametime);
+
+	// obj_move_all() saw only the values that this function set above. The motion vectors need the values of the last frame.
+	obj->last_pos = last_pos;
+	obj->last_orient = last_orient;
+
+	getLabManager()->processTurrets();
 
 	// Force the camera to follow our current object
 	labCamera->updateCamera();
