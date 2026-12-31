@@ -138,18 +138,6 @@ static p_object* ingame_parse_object(const object* objp)
 	return entry != nullptr ? entry->p_objp_or_null() : nullptr;
 }
 
-static object* ingame_listed_ship(const p_object* p_objp)
-{
-	for (auto so : list_range(&Ship_obj_list)) {
-		object* const objp = &Objects[so->objnum];
-		if (ingame_join_lists_ship(objp) && ingame_parse_object(objp) == p_objp) {
-			return objp;
-		}
-	}
-
-	return nullptr;
-}
-
 // NONE: no mission-file dock to compare (no such pair, or this model lacks its dockpoint)
 enum class ParsedDock {
 	NONE,
@@ -204,7 +192,7 @@ static void ingame_send_dock_changes(net_player* player)
 		}
 
 		for (p_dock_instance* ptr = p_objp->dock_list; ptr != nullptr; ptr = ptr->next) {
-			object* const other_objp = ingame_listed_ship(ptr->docked_objp);
+			object* const other_objp = ingame_listed_ship(ptr->docked_objp->name);
 			if (other_objp == nullptr || OBJ_INDEX(other_objp) <= OBJ_INDEX(objp)) {
 				continue;
 			}
@@ -1320,42 +1308,24 @@ static bool process_ingame_parse_object(ubyte* data, int& offset)
 	return true;
 }
 
-// a later wave's ship: the server names the parse object, which gets the ship's name as a new wave gives it, or the name
-// that a script gave the ship. A docked one is refused, because its group can only be built once.
+// a later wave's ship: the server names the parse object, which gets the ship's name as a new wave gives it.
+// A docked one is refused, because its group can only be built once.
 static p_object* ingame_later_wave_object(const char* ship_name, const short pobj_index, const short wingnum)
 {
 	p_object* p_objp = Parse_objects.in_bounds(pobj_index) ? &Parse_objects[pobj_index] : nullptr;
-	if (p_objp == nullptr || p_objp->wingnum != wingnum || object_is_docked(p_objp)) {
+	const char* number = strrchr(ship_name, ' ');
+	const int ordinal = (number != nullptr) ? atoi(number + 1) : 0;
+	if (p_objp == nullptr || wingnum < 0 || p_objp->wingnum != wingnum || ordinal <= 0 || object_is_docked(p_objp)) {
 		return nullptr;
 	}
 
-	const char* number = strrchr(ship_name, ' ');
-	const int ordinal = (number != nullptr) ? atoi(number + 1) : 0;
-	char wave_name[NAME_LENGTH];
-	wing_bash_ship_name(wave_name, Wings[wingnum].name, ordinal);
+	wing_bash_ship_name(p_objp, &Wings[wingnum], ordinal);
 
-	if (stricmp(wave_name, ship_name) == 0) {
-		wing_bash_ship_name(p_objp, &Wings[wingnum], ordinal);
-	} else {
-		strcpy_s(p_objp->name, ship_name);
+	if (stricmp(p_objp->name, ship_name) != 0) {
+		return nullptr;
 	}
 
 	parse_object_register_wave_ship(p_objp);
-	return p_objp;
-}
-
-// a script can rename a ship after it arrives, on the server or on every machine, but the server still names its parse
-// object
-static p_object* ingame_renamed_ship_object(const char* ship_name, const short pobj_index, const short wingnum)
-{
-	p_object* p_objp = Parse_objects.in_bounds(pobj_index) ? &Parse_objects[pobj_index] : nullptr;
-	const auto entry = std::find_if(Ship_registry.begin(), Ship_registry.end(),
-		[pobj_index](const ship_registry_entry& e) { return e.pobj_num == pobj_index; });
-	if (p_objp == nullptr || p_objp->wingnum != wingnum || entry == Ship_registry.end()) {
-		return nullptr;
-	}
-
-	ship_registry_rename(static_cast<int>(std::distance(Ship_registry.begin(), entry)), ship_name, true);
 	return p_objp;
 }
 
@@ -1438,19 +1408,19 @@ static bool process_ingame_ship(ubyte* data, int& offset)
 	p_objp = entry ? entry->p_objp_or_null() : nullptr;
 	flagset<Ship::Ship_Flags> listed_flags;
 	listed_flags.set_from_vector(ship_flags);
-	const bool several_waves = wing_data >= 0 && Wings[wing_data].current_wave > 1;
 	bool later_wave = false;
 	bool support_ship = false;
 
-	if (p_objp == nullptr && pobj_index >= 0 && several_waves) {
+	if (p_objp != nullptr) {
+		// a later wave from the same parse object may have left its own name on it
+		strcpy_s(p_objp->name, ship_name);
+	} else if (pobj_index >= 0) {
 		p_objp = ingame_later_wave_object(ship_name, pobj_index, wing_data);
 		later_wave = p_objp != nullptr;
-	} else if (p_objp == nullptr && pobj_index >= 0) {
-		p_objp = ingame_renamed_ship_object(ship_name, pobj_index, wing_data);
-	} else if (p_objp == nullptr && listed_flags[Ship::Ship_Flags::Warped_support]) {
+	} else if (listed_flags[Ship::Ship_Flags::Warped_support]) {
 		p_objp = ingame_support_ship_object(ship_name, net_signature, ship_class, team, object_flags);
 		support_ship = p_objp != nullptr;
-	} else if (p_objp == nullptr) {
+	} else {
 		// ships made by ship-create or a script aren't sent to any client, so the joiner goes on without this one
 		nprintf(("Network", "Ingame join: skipping %s, which has no parse object\n", ship_name));
 		return true;
@@ -1484,17 +1454,10 @@ static bool process_ingame_ship(ubyte* data, int& offset)
 	// multi_set_network_signature uncommented by Kazan on 11-04-2004
 	 multi_set_network_signature( net_signature, MULTI_SIG_SHIP );
 
-	char first_name[NAME_LENGTH];
-	strcpy_s(first_name, p_objp->name);
-	strcpy_s(p_objp->name, ship_name);
-
 	// docked ships are created as a group from the dock leader; the group may already exist from an earlier record
 	if (!object_is_docked(p_objp) || p_objp->created_object == nullptr) {
 		parse_create_object(object_is_docked(p_objp) ? parse_object_find_dock_leader(p_objp) : p_objp);
 	}
-
-	// respawn packets name the parse object, not the ship
-	strcpy_s(p_objp->name, first_name);
 
 	if (p_objp->created_object == nullptr) {
 		mprintf(("ABORTING in-game join since ship %s was not created with its docked group!\n", ship_name));
