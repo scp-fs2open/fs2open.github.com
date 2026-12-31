@@ -158,6 +158,10 @@ std::optional<VulkanPathTracing::Plan> VulkanPathTracing::makePlan(const LightTe
 	if (!path_tracing_active() || m_failed || !getRaytracingManager()->getHitRecords().buffer) {
 		return std::nullopt;
 	}
+	// The camera rays start at one point, which is wrong for the orthographic view of the lab (a1d[15] == 1)
+	if (gr_projection_matrix.a1d[15] != 0.0f) {
+		return std::nullopt;
+	}
 
 	Plan plan;
 	plan.reference = settings.mode == PathTracingMode::Reference;
@@ -291,7 +295,7 @@ void VulkanPathTracing::execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>
 	const RtCamera camera = getRtCamera(viewport);
 	vec3d ambient = vmd_zero_vector;
 	if (plan.ambient && settings.test != PathTracingTest::Furnace) {
-		gr_get_ambient_light(&ambient);
+		ambient = getDeferredAmbientLight();
 		ambient *= settings.ambient;
 	}
 
@@ -377,7 +381,7 @@ void VulkanPathTracing::execute(vk::CommandBuffer cmd, const SCP_vector<RtLight>
 		{plan.passSet, 8, 0, 1, vk::DescriptorType::eStorageImage, &outputInfo},
 		{plan.passSet, 9, 0, 1, vk::DescriptorType::eStorageBuffer, nullptr, &counterInfo},
 		{plan.passSet, 10, 0, GBUFFER_TEXTURES, vk::DescriptorType::eCombinedImageSampler, gbufferInfos.data()},
-		{plan.passSet, 11, 0, 1, vk::DescriptorType::eStorageImage, &denoiserInfos[0]},
+		{plan.passSet, 11, 0, 1, vk::DescriptorType::eStorageImage, denoiserInfos.data()},
 		{plan.passSet, 12, 0, 1, vk::DescriptorType::eStorageImage, &denoiserInfos[1]},
 		{plan.passSet, 13, 0, 1, vk::DescriptorType::eStorageImage, &denoiserInfos[2]},
 		{plan.passSet, 14, 0, 1, vk::DescriptorType::eStorageImage, &denoiserInfos[3]},

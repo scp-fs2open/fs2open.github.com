@@ -686,7 +686,11 @@ bool FredRenderer::setModelParams(object* objp, model_render_params* params) {
 
 	if (!isShip) {
 		auto propp = prop_id_lookup(objp->instance);
-		return propp != nullptr && SCP_vector_inbounds(Prop_info, propp->prop_info_index);
+		if (propp == nullptr || !SCP_vector_inbounds(Prop_info, propp->prop_info_index)) {
+			return false;
+		}
+		params->set_replacement_textures(model_get_instance(propp->model_instance_num)->texture_replace);
+		return true;
 	}
 
 	uint debug_flags = 0;

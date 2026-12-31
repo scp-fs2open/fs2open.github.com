@@ -4,6 +4,7 @@
 #include "graphics/openxr.h"
 #include "graphics/ray_tracing_editor.h"
 #include "globalincs/globals.h"
+#include "lighting/lighting.h"
 #include "options/Option.h"
 
 path_tracing_settings Path_tracing_settings;
@@ -73,5 +74,5 @@ bool path_tracing_denoiser_active()
 
 bool path_tracing_replaces_environment_light()
 {
-	return Path_tracing_settings.mode != PathTracingMode::DirectLight && path_tracing_active();
+	return Path_tracing_settings.mode != PathTracingMode::DirectLight && light_deferred_enabled() && path_tracing_active();
 }

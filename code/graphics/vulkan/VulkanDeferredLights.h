@@ -48,6 +48,9 @@ struct LightTest {
  */
 DeferredLightList gatherDeferredLights(bool shadowsEnabled, const LightTest& lightTest);
 
+// The ambient light of the current view. In the cockpit, it has the light modifier of the lighting profile.
+vec3d getDeferredAmbientLight();
+
 // Removes the lights that the raster path does not draw
 void selectRasterLights(DeferredLightList& list, RasterLight rasterLight);
 

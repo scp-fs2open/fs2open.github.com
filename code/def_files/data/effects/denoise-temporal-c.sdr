@@ -3,6 +3,7 @@
 // The first denoiser pass. It adds the light of this frame to the light of the frames before, and estimates the variance.
 
 #define MAX_BRIGHTNESS 250.0
+#define MAX_DEPTH 65000.0
 #define SMOOTH_ROUGHNESS 0.3
 
 struct History {
@@ -165,7 +166,8 @@ void main()
 		imageStore(outputSpecular, pixel, vec4(0.0));
 		return;
 	}
-	float depth = -uncompress_depth_value(compressed);
+	// The history image has half floats. A larger value would become infinite, and the filter would spread the error.
+	float depth = min(-uncompress_depth_value(compressed), MAX_DEPTH);
 	vec4 stored = texelFetch(gbuffer[2], pixel, 0);
 	vec3 normal = normalize(stored.x * normalize(rayRight.xyz) + stored.y * normalize(rayUp.xyz) -
 		stored.z * viewForward.xyz + vec3(1e-9));

@@ -120,6 +120,11 @@ DeferredLightList gatherDeferredLights(bool shadowsEnabled, const LightTest& lig
 	return list;
 }
 
+vec3d getDeferredAmbientLight()
+{
+	return makeAmbientLight().color;
+}
+
 void selectRasterLights(DeferredLightList& list, RasterLight rasterLight)
 {
 	if (rasterLight == RasterLight::All) {
