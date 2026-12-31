@@ -86,11 +86,12 @@ static auto Shockwave3DMode = options::OptionBuilder<bool>("Graphics.3DShockwave
  * @param sci			Shockwave info
  * @param flag			Flag settings
  * @param delay         delay in ms before the shockwave actually starts
+ * @param impacted_obj	object the weapon impacted (can be NULL); the only object affected if sci->only_affects_target is set
  *
  * @return success		object number of shockwave
  * @return failure		-1
  */
-int shockwave_create(int parent_objnum, const vec3d* pos, const shockwave_create_info* sci, int flag, int delay)
+int shockwave_create(int parent_objnum, const vec3d* pos, const shockwave_create_info* sci, int flag, int delay, const object* impacted_obj)
 {
 	int				i, objnum, real_parent;
 	int				info_index = -1, model_id = -1;
@@ -151,6 +152,12 @@ int shockwave_create(int parent_objnum, const vec3d* pos, const shockwave_create
 	sw->current_bitmap = -1;
 
 	sw->blast_sound_id = sci->blast_sound_id;
+
+	// if this shockwave only affects its target, remember what was hit (no target means nothing is affected)
+	if (sci->only_affects_target) {
+		sw->flags |= SW_ONLY_AFFECTS_TARGET;
+	}
+	sw->target_sig = (impacted_obj != nullptr) ? impacted_obj->signature : 0;
 
 	sw->time_elapsed=0.0f;
 	sw->delay_stamp = delay;
@@ -330,6 +337,11 @@ void shockwave_move(object *shockwave_objp, float frametime)
 			continue;
 		}
 
+		// only affect the object the weapon impacted, if requested
+		if ((sw->flags & SW_ONLY_AFFECTS_TARGET) && (objp->signature != sw->target_sig)) {
+			continue;
+		}
+
 		if(objp->type == OBJ_WEAPON) {
 			// only apply to missiles with hitpoints
 			weapon_info* target_wip = &Weapon_info[Weapons[objp->instance].weapon_info_index];
@@ -375,7 +387,7 @@ void shockwave_move(object *shockwave_objp, float frametime)
 			// If we're doing an AoE Electronics shockwave, do the electronics stuff. -MageKing17
 			if (wip && (wip->wi_flags[Weapon::Info_Flags::Aoe_Electronics]) &&
 				!(objp->flags[Object::Object_Flags::Invulnerable])) {
-				weapon_do_electronics_effect(objp, &sw->pos, sw->weapon_info_index);
+				weapon_do_electronics_effect(objp, &sw->pos, sw->weapon_info_index, sw->outer_radius);
 			}
 
 			ship* shipp = &Ships[objp->instance];
@@ -818,6 +830,7 @@ void shockwave_create_info_init(shockwave_create_info *sci)
 	sci->rot_defined = false;
 	sci->damage_type_idx = sci->damage_type_idx_sav = -1;
 	sci->damage_overridden = false;
+	sci->only_affects_target = false;
 
 	sci->blast_sound_id = GameSounds::SHOCKWAVE_IMPACT;
 }
@@ -872,6 +885,9 @@ void shockwave_create_info_inherit(shockwave_create_info *sci, const shockwave_c
 
 	if (!(specified_fields & SCI_SOUND))
 		sci->blast_sound_id = parent->blast_sound_id;
+
+	if (!(specified_fields & SCI_ONLY_AFFECTS_TARGET))
+		sci->only_affects_target = parent->only_affects_target;
 }
 
 /**

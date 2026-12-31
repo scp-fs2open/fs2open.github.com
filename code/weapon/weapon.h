@@ -1116,7 +1116,7 @@ void weapon_get_laser_color(color *c, object *objp);
 
 void weapon_hit_do_sound(const object *hit_obj, const weapon_info *wip, const vec3d *hitpos, bool is_armed, int quadrant);
 
-void weapon_do_electronics_effect(const object *ship_objp, const vec3d *blast_pos, int wi_index);
+void weapon_do_electronics_effect(const object *ship_objp, const vec3d *blast_pos, int wi_index, float outer_rad);
 
 int weapon_get_random_player_usable_weapon();
 

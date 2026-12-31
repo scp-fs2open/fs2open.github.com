@@ -24,6 +24,7 @@ class model_draw_list;
 #define	SW_WEAPON			(1<<1)
 #define	SW_SHIP_DEATH		(1<<2)
 #define	SW_WEAPON_KILL		(1<<3)	// Shockwave created when weapon destroyed by another
+#define	SW_ONLY_AFFECTS_TARGET	(1<<4)	// Shockwave only affects the object its weapon impacted (see target_sig)
 
 // fields of shockwave_create_info, for tracking which ones a table entry specified
 #define	SCI_DAMAGE			(1<<0)
@@ -38,6 +39,7 @@ class model_draw_list;
 #define	SCI_MODEL			(1<<9)
 #define	SCI_NAME			(1<<10)
 #define	SCI_SOUND			(1<<11)
+#define	SCI_ONLY_AFFECTS_TARGET	(1<<12)
 
 #define	MAX_SHOCKWAVES					16
 
@@ -83,6 +85,7 @@ typedef struct shockwave {
 	angles		rot_angles;
 	int			model_id;
 	gamesnd_id  blast_sound_id;
+	int			target_sig;				// signature of the object the weapon impacted, or 0 if none; used with SW_ONLY_AFFECTS_TARGET
 } shockwave;
 
 typedef struct shockwave_create_info {
@@ -100,6 +103,7 @@ typedef struct shockwave_create_info {
 	bool rot_defined;		// if the modder specified rot_angles
 	bool rot_parent_relative = false;
 	bool damage_overridden;  // did this have shockwave damage specifically set or not
+	bool only_affects_target;	// shockwave only affects the object the weapon impacted
 
 	int damage_type_idx;
 	int damage_type_idx_sav;	// stored value from table used to reset damage_type_idx
@@ -118,7 +122,7 @@ void shockwave_level_init();
 void shockwave_level_close();
 void shockwave_delete(const object *objp);
 void shockwave_move_all(float frametime);
-int  shockwave_create(int parent_objnum, const vec3d *pos, const shockwave_create_info *sci, int flag, int delay = -1);
+int  shockwave_create(int parent_objnum, const vec3d *pos, const shockwave_create_info *sci, int flag, int delay = -1, const object *impacted_obj = nullptr);
 void shockwave_render(const object *objp, model_draw_list *scene);
 int shockwave_load(const char *s_name, bool shock_3D = false);
 

@@ -99,8 +99,8 @@ void emp_level_init()
 	}
 }
 
-// apply the EMP effect to all relevant ships
-void emp_apply(vec3d *pos, float inner_radius, float outer_radius, float emp_intensity, float emp_time, bool use_emp_time_for_capship_turrets)
+// apply the EMP effect to all relevant ships, or only to only_obj if it isn't NULL
+void emp_apply(vec3d *pos, float inner_radius, float outer_radius, float emp_intensity, float emp_time, bool use_emp_time_for_capship_turrets, const object *only_obj)
 {	
 	float actual_intensity, actual_time;
 	vec3d dist;
@@ -121,6 +121,9 @@ void emp_apply(vec3d *pos, float inner_radius, float outer_radius, float emp_int
 		if(target->type != OBJ_WEAPON){
 			continue;
 		}
+
+		if (only_obj != nullptr && target != only_obj)
+			continue;
 
 		Assert(target->instance >= 0);
 		if(target->instance < 0){
@@ -161,6 +164,9 @@ void emp_apply(vec3d *pos, float inner_radius, float outer_radius, float emp_int
 		if(target->type != OBJ_SHIP){
 			continue;
 		}	
+
+		if (only_obj != nullptr && target != only_obj)
+			continue;
 		
 		Assert(Objects[so->objnum].instance >= 0);
 		if(Objects[so->objnum].instance < 0){
