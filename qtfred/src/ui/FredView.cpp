@@ -2,6 +2,7 @@
 #include "ui_FredView.h"
 
 #include <ui/util/default_dir.h>
+#include <ui/util/save_file_dialog.h>
 #include <utils/finally.h>
 
 #include <QDir>
@@ -595,7 +596,7 @@ bool FredView::saveMissionAs() {
 		return false;
 
 	const QString lastDir = fso::fred::util::getLastDir("missions/saveMission", CF_TYPE_MISSIONS);
-	QString newName = QFileDialog::getSaveFileName(this, tr("Save mission"), lastDir, tr("FS2 missions (*.fs2)"));
+	QString newName = fso::fred::util::getSaveFileName(this, tr("Save mission"), lastDir, tr("FS2 missions (*.fs2)"), FS_MISSION_FILE_EXT);
 	if (newName.isEmpty())
 		return false;
 
@@ -670,18 +671,17 @@ void FredView::saveAsTemplate() {
 
 	const QString lastTemplatesDir = fso::fred::util::getLastDir("missions/saveTemplate", defaultTemplatesDir);
 
-	QString templateName = QFileDialog::getSaveFileName(this,
+	QString templateName = fso::fred::util::getSaveFileName(this,
 		tr("Save As Template"),
 		lastTemplatesDir,
-		tr("FS2 mission templates (*.fst)"));
+		tr("FS2 mission templates (*.fst)"),
+		".fst");
 
 	if (templateName.isEmpty())
 		return;
 
 	fso::fred::util::saveLastDir("missions/saveTemplate", templateName);
 
-	if (!templateName.endsWith(".fst", Qt::CaseInsensitive))
-		templateName += ".fst";
 	if (refuse_read_only_file(this, tr("Failed saving template."), templateName))
 		return;
 

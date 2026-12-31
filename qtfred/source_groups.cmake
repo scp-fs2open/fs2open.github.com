@@ -304,6 +304,8 @@ add_file_folder("Source/UI/Util"
 	src/ui/util/ImageRenderer.h
 	src/ui/util/menu.cpp
 	src/ui/util/menu.h
+	src/ui/util/save_file_dialog.cpp
+	src/ui/util/save_file_dialog.h
 	src/ui/util/text_boxes.h
 	src/ui/util/SignalBlockers.cpp
 	src/ui/util/SignalBlockers.h
