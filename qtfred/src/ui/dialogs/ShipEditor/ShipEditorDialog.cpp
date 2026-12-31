@@ -428,7 +428,7 @@ void ShipEditorDialog::enableDisable()
 		ui->arrivalDistanceEdit->setEnabled(_model->getUIEnable() && _model->arrivalNeedsDistance());
 		ui->arrivalTargetCombo->setEnabled(_model->getUIEnable() && _model->arrivalNeedsTarget());
 		if (_model->getArrivalLocation() == ArrivalLocation::FROM_DOCK_BAY) {
-			if (_model->getArrivalTarget() >= 0) {
+			if (_model->getArrivalTarget() >= 0 && _model->getSingleShip() >= 0) {
 				ui->restrictArrivalPathsButton->setEnabled(_model->getUIEnable());
 			} else {
 				ui->restrictArrivalPathsButton->setEnabled(false);
@@ -446,7 +446,7 @@ void ShipEditorDialog::enableDisable()
 			ui->departureTargetCombo->setEnabled(false);
 		}
 		if (_model->getDepartureLocation() == DepartureLocation::TO_DOCK_BAY) {
-			if (_model->getDepartureTarget() >= 0) {
+			if (_model->getDepartureTarget() >= 0 && _model->getSingleShip() >= 0) {
 				ui->restrictDeparturePathsButton->setEnabled(_model->getUIEnable());
 			} else {
 				ui->restrictDeparturePathsButton->setEnabled(false);
@@ -530,7 +530,7 @@ void ShipEditorDialog::enableDisable()
 	// enable the "set player" button only if single player, single edit, and ship is in player wing
 	{
 		int marked_ship = (_model->getIfPlayerShip() >= 0) ? _model->getIfPlayerShip() : _model->getSingleShip();
-		const bool isPlayerWing = _model->wingIsPlayerWing(Ships[marked_ship].wingnum);
+		const bool isPlayerWing = marked_ship >= 0 && _model->wingIsPlayerWing(Ships[marked_ship].wingnum);
 		if (!(The_mission.game_type & MISSION_TYPE_MULTI) && (_model->getNumSelectedObjects() > 0) &&
 			(_model->getIfMultipleShips() != true) && (isPlayerWing == true))
 			ui->playerShipButton->setEnabled(true);
@@ -768,11 +768,14 @@ void ShipEditorDialog::on_shipNameEdit_editingFinished()
 	if (!entry.isEmpty() && entry != _model->getShipName().c_str()) {
 		const auto textBytes = entry.toUtf8();
 		const std::string NewShipName = textBytes.toStdString();
+		const SCP_string oldShipName = _model->getShipName();
 		_model->setShipName(NewShipName);
-	}
 
-	// automatically determine or reset the display name
-	_model->setShipDisplayName(Editor::get_display_name_for_text_box(_model->getShipName()));
+		// a refused rename leaves the ship name as it was, and its display name with it
+		if (_model->getShipName() != oldShipName) {
+			_model->setShipDisplayName(Editor::get_display_name_for_text_box(_model->getShipName()));
+		}
+	}
 
 	// sync the variable to the edit box
 	ui->shipDisplayNameEdit->setText(_model->getShipDisplayName().c_str());
@@ -862,7 +865,7 @@ void ShipEditorDialog::on_noArrivalWarpCheckBox_stateChanged(int state)
 }
 void ShipEditorDialog::on_arrivalTree_modified()
 {
-	_model->setArrivalTreeDirty(ui->arrivalTree->_model.save_tree());
+	_model->setArrivalTreeDirty(ui->arrivalTree->_model);
 }
 void ShipEditorDialog::on_arrivalTree_helpChanged(const QString& help)
 {
@@ -898,7 +901,7 @@ void ShipEditorDialog::on_updateDepartureCueCheckBox_toggled(bool value)
 }
 void fred::dialogs::ShipEditorDialog::on_departureTree_modified()
 {
-	_model->setDepartureTreeDirty(ui->departureTree->_model.save_tree());
+	_model->setDepartureTreeDirty(ui->departureTree->_model);
 }
 void ShipEditorDialog::on_departureTree_helpChanged(const QString& help)
 {

@@ -8,6 +8,7 @@
 #include "graphics/debug_sphere.h"
 #include "graphics/matrix.h"
 #include "graphics/shadows.h"
+#include "graphics/ssao.h"
 #include "lab/labv2_internal.h"
 #include "lighting/lighting_profiles.h"
 #include "ship/shiphit.h"
@@ -312,6 +313,9 @@ void LabUi::build_options_menu()
 		if (MenuItem("Show orientation cube widget", nullptr, show_widget_menu)) {
 			getLabManager()->Renderer->setShowOrientationWidget(!show_widget_menu);
 		}
+		if (MenuItem("Hide UI", "H")) {
+			getLabManager()->Renderer->setUiHidden(true);
+		}
 		MenuItem("Reset View", nullptr, &reset_view);
 		MenuItem("Close lab", "ESC", &close_lab);
 	}
@@ -402,6 +406,7 @@ void LabUi::show_controls_reference()
 		controls_reference_entry("R", "Cycle object orientation (LMB) axis mode (Yaw, Pitch, Roll, or Both).");
 		controls_reference_entry("S", "Cycle object orientation (LMB) speed.");
 		controls_reference_entry("V", "Reset camera view.");
+		controls_reference_entry("H", "Hide or show the lab UI.");
 		controls_reference_entry("T / Y", "Cycle team color presets.");
 		controls_reference_entry("1-9", "Switch anti-aliasing presets.");
 		controls_reference_entry("M", "Export an environment map.");
@@ -528,6 +533,32 @@ void LabUi::build_shadow_method_combobox()
 	}
 }
 
+static const char* rt_shadow_quality_settings[] = {
+	"Low (directional lights only)",
+	"High (also point/tube/cone lights)",
+};
+
+void LabUi::build_rt_shadow_quality_combobox()
+{
+	// Only meaningful when raytraced shadows are actually the active method.
+	if (!shadows_raytracing_supported() || Shadow_render_method != ShadowRenderMethod::Raytraced) {
+		return;
+	}
+
+	with_Combo("Raytraced Shadow Quality", rt_shadow_quality_settings[static_cast<int>(Rt_shadow_quality)])
+	{
+		for (int n = 0; n < IM_ARRAYSIZE(rt_shadow_quality_settings); n++) {
+			bool is_selected = static_cast<int>(Rt_shadow_quality) == n;
+
+			if (Selectable(rt_shadow_quality_settings[n], is_selected))
+				LabRenderer::setRtShadowQuality(static_cast<RTShadowQuality>(n));
+
+			if (is_selected)
+				SetItemDefaultFocus();
+		}
+	}
+}
+
 void LabUi::build_max_rt_shadow_lights_slider()
 {
 	// Only meaningful when raytraced shadows are actually the active method.
@@ -538,6 +569,19 @@ void LabUi::build_max_rt_shadow_lights_slider()
 	int count = Max_rt_shadow_lights;
 	if (SliderInt("Max Raytraced Shadow Lights", &count, 1, 8)) {
 		LabRenderer::setMaxRtShadowLights(count);
+	}
+
+	// The local-light cap is only consulted at High quality, so don't offer it at Low --
+	// same as how the sun size slider only appears once its override is on.
+	if (Rt_shadow_quality != RTShadowQuality::High) {
+		return;
+	}
+
+	// 0 is a useful setting rather than a degenerate one: it turns local-light shadows off
+	// without leaving High, which isolates what the directional lights are contributing.
+	int local_count = Max_rt_shadow_local_lights;
+	if (SliderInt("Max Raytraced Local Shadow Lights", &local_count, 0, 64)) {
+		LabRenderer::setMaxRtShadowLocalLights(local_count);
 	}
 }
 
@@ -559,6 +603,120 @@ void LabUi::build_rt_shadow_bias_sliders()
 	}
 }
 
+void LabUi::build_shadow_penumbra_sliders()
+{
+	// The sample count is a raytracing cost knob, so it only appears when raytraced shadows
+	// are actually the active method. The sun size below is deliberately not gated that way.
+	if (shadows_raytracing_supported() && Shadow_render_method == ShadowRenderMethod::Raytraced) {
+		// Starts at whatever Shadow_quality implies; moving it pins a session-only
+		// override, so the slider stops tracking the quality tier from then on.
+		int samples = shadows_rt_sample_count();
+		if (SliderInt("Raytraced Shadow Samples", &samples, 1, 16)) {
+			LabRenderer::setRtShadowSamples(samples);
+		}
+	}
+
+	// Contact hardening is a shadow-map-only technique (see pcssPenumbraRadius() in
+	// shadows.sdr) -- raytraced shadows size their penumbra from traceShadowRayCone()'s
+	// cone sampling instead, so this has no effect there and isn't worth showing.
+	if (shadow_contact_hardening_supported() && Shadow_render_method == ShadowRenderMethod::ShadowMap) {
+		bool contact_hardening = Shadow_contact_hardening_enabled;
+		if (Checkbox("Shadow Contact Hardening", &contact_hardening)) {
+			LabRenderer::setShadowContactHardening(contact_hardening);
+		}
+	}
+
+	// Overrides whatever size the suns would otherwise use -- their $SunAngularSize, or
+	// the size measured from their bitmaps -- so penumbras can be tried out against any
+	// background; the checkbox's default slider value is Sol's apparent diameter.
+	//
+	// Shown for both shadow methods, because this is the one parameter that drives softness
+	// in both: it sizes the raytraced penumbra cone and scales the shadow map's filter width
+	// (see shadow_smoothness_scale() in shadows.cpp). Sitting on the slider and flipping the
+	// render method is the intended way to check the two against each other.
+	//
+	// It needs a mission background loaded to do anything: it overrides the size of drawn
+	// suns, and with no background the lab lights the scene from common_setup_room_lights()
+	// instead, which draws no suns for this to override.
+	if (Shadow_quality == ShadowQuality::Disabled) {
+		return;
+	}
+
+	bool override_sun = Sun_angular_size_override >= 0.0f;
+	if (Checkbox("Override Sun Angular Size", &override_sun)) {
+		LabRenderer::setSunAngularSizeOverride(override_sun ? SUN_ANGULAR_SIZE_SOL : SUN_ANGULAR_SIZE_UNSPECIFIED);
+	}
+	if (override_sun) {
+		float sun_size = Sun_angular_size_override;
+		if (SliderFloat("Sun Angular Size (degrees)", &sun_size, 0.0f, 10.0f)) {
+			LabRenderer::setSunAngularSizeOverride(sun_size);
+		}
+	}
+}
+
+void LabUi::build_ssao_controls(bool orthographic)
+{
+	if (!ssao_supported()) {
+		return;
+	}
+
+	// The same values as the "Screen-Space Ambient Occlusion" option
+	static const int sample_counts[] = {0, 4, 8, 16};
+	static const char* sample_names[] = {"Off", "Low (4 samples)", "Medium (8 samples)", "High (16 samples)"};
+	int quality_index = 0;
+	for (int i = 0; i < IM_ARRAYSIZE(sample_counts); ++i) {
+		if (Ssao_samples >= sample_counts[i]) {
+			quality_index = i;
+		}
+	}
+	if (Combo("Screen-Space Ambient Occlusion", &quality_index, sample_names, IM_ARRAYSIZE(sample_names))) {
+		LabRenderer::setSsaoSamples(sample_counts[quality_index]);
+	}
+	if (Ssao_samples <= 0) {
+		return;
+	}
+	if (orthographic) {
+		// ssao_enabled() skips SSAO for an orthographic projection. With shadows on, the shadow pass
+		// sets a perspective projection again before the deferred pass, and then SSAO can run.
+		TextWrapped("The orthographic projection usually turns SSAO off. With shadows on, SSAO can still show.");
+	}
+	// The mod-owned lighting-profile values ($SSAO Max Radius: and the others). These override the
+	// active profile for this session only, as the exposure and tonemapper controls do.
+	float screen_radius = lighting_profiles::current_ssao_screen_radius();
+	if (SliderFloat("SSAO Screen Radius", &screen_radius, 0.01f, 0.5f)) {
+		lighting_profiles::lab_set_ssao_screen_radius(screen_radius);
+	}
+	float max_radius = lighting_profiles::current_ssao_max_radius();
+	if (SliderFloat("SSAO Max Radius", &max_radius, 1.0f, 1.0e6f, "%.0f", ImGuiSliderFlags_Logarithmic)) {
+		lighting_profiles::lab_set_ssao_max_radius(max_radius);
+	}
+	// pow(occlusion, 0) is not defined for an occlusion of 0, so the minimum is above 0.
+	float intensity = lighting_profiles::current_ssao_intensity();
+	if (SliderFloat("SSAO Intensity", &intensity, 0.05f, 4.0f)) {
+		lighting_profiles::lab_set_ssao_intensity(intensity);
+	}
+
+	ssao_settings settings = Ssao_settings;
+	bool changed = false;
+	static const char* filter_names[] = {"Auto", "Off", "5 taps", "13 taps"};
+	int filter = static_cast<int>(settings.filter);
+	if (Combo("SSAO Filter", &filter, filter_names, IM_ARRAYSIZE(filter_names))) {
+		settings.filter = static_cast<SsaoFilterMode>(filter);
+		changed = true;
+	}
+	static const char* noise_names[] = {"Auto", "Constant", "Animated"};
+	int noise = static_cast<int>(settings.noise);
+	if (Combo("SSAO Noise", &noise, noise_names, IM_ARRAYSIZE(noise_names))) {
+		settings.noise = static_cast<SsaoNoiseMode>(noise);
+		changed = true;
+	}
+	TextUnformatted("Auto: 5 taps and animated noise with FSR, 13 taps and constant noise without.");
+	changed |= Checkbox("SSAO Bent Normals (needs an environment map)", &settings.bent_normals);
+	changed |= Checkbox("Show SSAO Only (set the emissive factor to 0)", &settings.debug_view);
+	if (changed) {
+		LabRenderer::setSsaoSettings(settings);
+	}
+}
 
 namespace ltp = lighting_profiles;
 using namespace ltp;
@@ -658,9 +816,15 @@ void LabUi::show_render_options()
 
 			build_shadow_method_combobox();
 
+			build_rt_shadow_quality_combobox();
+
 			build_max_rt_shadow_lights_slider();
 
 			build_rt_shadow_bias_sliders();
+
+			build_shadow_penumbra_sliders();
+
+			build_ssao_controls(use_orthographic_projection);
 
 			build_tone_mapper_combobox();
 

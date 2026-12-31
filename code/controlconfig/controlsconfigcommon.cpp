@@ -168,11 +168,13 @@ void control_config_common_init_bindings() {
 	(TOGGLE_GLIDING,                          KEY_ALTED | KEY_G, -1, SHIP_TAB, 1775, "Toggle Gliding",     CC_TYPE_TRIGGER)
 
 	// flight controls (axes)
-	(JOY_HEADING_AXIS,                     JOY_X_AXIS, MOUSE_X_AXIS, SHIP_TAB, 1016, "Turn (Yaw) Axis",        CC_TYPE_AXIS_REL)
-	(JOY_PITCH_AXIS,                       JOY_Y_AXIS, MOUSE_Y_AXIS, SHIP_TAB, 1017, "Pitch Axis",             CC_TYPE_AXIS_REL)
-	(JOY_BANK_AXIS,                       JOY_RX_AXIS,           -1, SHIP_TAB, 1018, "Bank Axis",              CC_TYPE_AXIS_REL)
+	(JOY_HEADING_AXIS,                     JOY_X_AXIS, MOUSE_X_AXIS, SHIP_TAB, 1016, "Turn (Yaw) Axis",        CC_TYPE_AXIS_REL, false, CONFLICT_GROUP_DEFAULT | CONFLICT_GROUP_PHOTO_MODE)
+	(JOY_PITCH_AXIS,                       JOY_Y_AXIS, MOUSE_Y_AXIS, SHIP_TAB, 1017, "Pitch Axis",             CC_TYPE_AXIS_REL, false, CONFLICT_GROUP_DEFAULT | CONFLICT_GROUP_PHOTO_MODE)
+	(JOY_BANK_AXIS,                       JOY_RX_AXIS,           -1, SHIP_TAB, 1018, "Bank Axis",              CC_TYPE_AXIS_REL, false, CONFLICT_GROUP_DEFAULT | CONFLICT_GROUP_PHOTO_MODE)
 	(JOY_ABS_THROTTLE_AXIS,                        -1,           -1, SHIP_TAB, 1019, "Absolute Throttle Axis", CC_TYPE_AXIS_ABS)
 	(JOY_REL_THROTTLE_AXIS,                        -1,           -1, SHIP_TAB, 1020, "Relative Throttle Axis", CC_TYPE_AXIS_REL)
+	(JOY_LATERAL_THRUST_AXIS,                      -1,           -1, SHIP_TAB, 1948, "Lateral Thrust Axis",    CC_TYPE_AXIS_REL, false, CONFLICT_GROUP_DEFAULT | CONFLICT_GROUP_PHOTO_MODE)
+	(JOY_VERTICAL_THRUST_AXIS,                     -1,           -1, SHIP_TAB, 1949, "Vertical Thrust Axis",   CC_TYPE_AXIS_REL, false, CONFLICT_GROUP_DEFAULT | CONFLICT_GROUP_PHOTO_MODE)
 
 	// weapons
 	(FIRE_PRIMARY,                                    KEY_LCTRL,  0, WEAPON_TAB, 1, "Fire Primary Weapon",                    CC_TYPE_CONTINUOUS)
@@ -274,6 +276,9 @@ void control_config_common_init_bindings() {
 	(PHOTO_MODE_PARAM_DECREASE,                                 KEY_LEFT, -1, COMPUTER_TAB, 1912, "Photo Mode Decrease Selected Parameter", CC_TYPE_TRIGGER, false, CONFLICT_GROUP_PHOTO_MODE)
 	(PHOTO_MODE_PARAM_INCREASE,                                KEY_RIGHT, -1, COMPUTER_TAB, 1913, "Photo Mode Increase Selected Parameter", CC_TYPE_TRIGGER, false, CONFLICT_GROUP_PHOTO_MODE)
 
+	// VR
+	(VR_RECENTER,                       -1, -1, COMPUTER_TAB, 1942, "Recenter VR View",                  CC_TYPE_TRIGGER)
+
 	// Custom Controls
 	(CUSTOM_CONTROL_1,                  KEY_ALTED | KEY_SHIFTED | KEY_1, -1, COMPUTER_TAB, 1784, "Custom Control 1", CC_TYPE_TRIGGER, true)
 	(CUSTOM_CONTROL_2,                  KEY_ALTED | KEY_SHIFTED | KEY_2, -1, COMPUTER_TAB, 1785, "Custom Control 2", CC_TYPE_TRIGGER, true)
@@ -292,10 +297,8 @@ void control_config_common_init_bindings() {
 	// init default preset
 	Control_config_presets.clear();
 
-	CC_preset preset;
+	CC_preset preset("default", Preset_t::hardcode);
 	preset.bindings.reserve(Control_config.size());
-	preset.name = "default";
-	preset.type = Preset_t::hardcode;
 
 	for (auto &item : Control_config) {
 		preset.bindings.push_back(CCB(item));
@@ -1171,6 +1174,7 @@ void LoadEnumsIntoActionMap() {
 	ADD_ENUM_TO_ACTION_MAP(PHOTO_MODE_FILTER_RESET)
 	ADD_ENUM_TO_ACTION_MAP(PHOTO_MODE_PARAM_DECREASE)
 	ADD_ENUM_TO_ACTION_MAP(PHOTO_MODE_PARAM_INCREASE)
+	ADD_ENUM_TO_ACTION_MAP(VR_RECENTER)
 	ADD_ENUM_TO_ACTION_MAP(VIEW_TOPDOWN)
 	ADD_ENUM_TO_ACTION_MAP(VIEW_TRACK_TARGET)
 
@@ -1193,6 +1197,8 @@ void LoadEnumsIntoActionMap() {
 	ADD_ENUM_TO_ACTION_MAP(JOY_BANK_AXIS)
 	ADD_ENUM_TO_ACTION_MAP(JOY_ABS_THROTTLE_AXIS)
 	ADD_ENUM_TO_ACTION_MAP(JOY_REL_THROTTLE_AXIS)
+	ADD_ENUM_TO_ACTION_MAP(JOY_LATERAL_THRUST_AXIS)
+	ADD_ENUM_TO_ACTION_MAP(JOY_VERTICAL_THRUST_AXIS)
 
 	ADD_ENUM_TO_ACTION_MAP(COMMS_MENU_MOVE_UP)
 	ADD_ENUM_TO_ACTION_MAP(COMMS_MENU_MOVE_DOWN)
@@ -1441,51 +1447,51 @@ void control_enable_hook(IoActionId id, bool enable) {
 }
 
 /**
- * Stuffs the CCF flags into the given char.  Needs item_id for validation.
- * @details Unknown, unrecognized, or excessive flags are silently ignored on Release builds.  Debug builds complain.
+ * Extracts the CCF flags named in the given string, erasing each flag name from the string as it is found.
  */
-void stuff_CCF(char& flags, size_t item_id) {
-	Assert(item_id < Control_config.size());
+static char extract_CCF(SCP_string& str)
+{
+	char flags = 0;
 
-	SCP_string szTempBuffer;
-	flags = 0;
-
-	stuff_string(szTempBuffer, F_NAME);
-
-#ifndef NDEBUG
-	SCP_string flag_str;
-	size_t pos = 0;
-	size_t len = 0;
-	
-	// Lambda to add flags.
-	// Debug version Eats the substring as it is found.
 	auto ADD_FLAG = [&](char id) {
-		flag_str = ValToCCF(id);
-		pos = szTempBuffer.find(flag_str);
-		len = flag_str.length();
+		auto flag_str = ValToCCF(id);
+		auto pos = str.find(flag_str);
 		if (pos != SCP_string::npos) {
 			flags |= id;
-			szTempBuffer.erase(pos, len);
+			str.erase(pos, flag_str.length());
 		}
 	};
-#else
-	// Lambda to add flags.
-	// Release version doesn't modify szTempBuffer as it searches for substrings.
-	auto ADD_FLAG = [&](char id) {
-		if (szTempBuffer.find(ValToCCF(id)) != SCP_string::npos)
-			flags |= id;
-	};
-#endif
 
+	// AXIS_BTN must be extracted before AXIS, since "AXIS" is a substring of "AXIS_BTN"
 	ADD_FLAG(CCF_AXIS_BTN);
 	ADD_FLAG(CCF_RELATIVE);
 	ADD_FLAG(CCF_INVERTED);
 	ADD_FLAG(CCF_AXIS);
 	ADD_FLAG(CCF_HAT);
 	ADD_FLAG(CCF_BALL);
+	ADD_FLAG(CCF_BUTTON);
 
+	return flags;
+}
+
+/**
+ * Stuffs the CCF flags into the given char.  Needs item_id for validation.
+ * @details Unknown, unrecognized, or excessive flags are silently ignored on Release builds.  Debug builds complain.
+ */
+void stuff_CCF(char& flags, size_t item_id, CID cid)
+{
+	Assert(item_id < Control_config.size());
+
+	SCP_string szTempBuffer;
+
+	stuff_string(szTempBuffer, F_NAME);
+
+	flags = extract_CCF(szTempBuffer);
 
 #ifndef NDEBUG
+	size_t pos = 0;
+	size_t len = 0;
+
 	// Eat the "CCF_NONE" and "NONE" substrings
 	auto EAT_FLAG = [&](SCP_string str) {
 		pos = szTempBuffer.find(str);
@@ -1548,6 +1554,10 @@ void stuff_CCF(char& flags, size_t item_id) {
 			flags &= ~CCF_RELATIVE;
 		}
 
+		if ((cid == CID_KEYBOARD) || (flags & CCF_BUTTON)) {
+			break;
+		}
+
 		// Must have
 		mask = flags & (CCF_AXIS | CCF_BALL);
 		if (mask == 0) {
@@ -1562,6 +1572,10 @@ void stuff_CCF(char& flags, size_t item_id) {
 		if (mask != 0) {
 			error_display(0, "Illegal digital flags passed to analog config item %i, ignoring:\n'%s'", static_cast<int>(item_id), ValToCCF(mask).c_str());
 			flags &= ~(CCF_AXIS_BTN | CCF_HAT);
+		}
+
+		if ((cid == CID_KEYBOARD) || (flags & CCF_BUTTON)) {
+			break;
 		}
 
 		// Must have
@@ -1681,7 +1695,7 @@ size_t read_bind_1(CC_preset &preset) {
 		// These items are required if the controller is defined
 		if (cid != CID_NONE) {
 			if (required_string("$Flags:")) {
-				stuff_CCF(flags, item_id);
+				stuff_CCF(flags, item_id, cid);
 			}
 
 			if (required_string("$Input:")) {
@@ -1706,7 +1720,7 @@ size_t read_bind_1(CC_preset &preset) {
 		// These items are required if the controller is defined
 		if (cid != CID_NONE) {
 			if (required_string("$Flags:")) {
-				stuff_CCF(flags, item_id);
+				stuff_CCF(flags, item_id, cid);
 			}
 
 			if (required_string("$Input:")) {
@@ -1733,14 +1747,13 @@ size_t read_bind_1(CC_preset &preset) {
  */
 void control_config_common_read_section(int s, bool first_override) {
 	Assertion((s == 0) || (s == 1), "Expected value of s to be either 0 or 1, found %i instead.", s);
-	CC_preset new_preset;
+	CC_preset new_preset("", Preset_t::tbl);
 
 	// Set references to the default preset and bindings
 	auto& default_preset = Control_config_presets[0];
 	auto& default_bindings = default_preset.bindings;
 
 	new_preset.bindings.clear();
-	new_preset.type = Preset_t::tbl;
 
 	if (s == 0) {
 		// #ControlConfigOverride
@@ -2092,28 +2105,14 @@ int ActionToVal(const char * str) {
 
 char CCFToVal(const char * str) {
 	Assert(str != nullptr);
-	char val = 0;
-	// Keep up to date with ValToCCF
-	if (strstr(str, "AXIS_BTN") != nullptr) {
-		val |= CCF_AXIS_BTN;
-	}
-	if (strstr(str, "RELATIVE") != nullptr) {
-		val |= CCF_RELATIVE;
-	}
-	if (strstr(str, "INVERTED") != nullptr) {
-		val |= CCF_INVERTED;
-	}
-	if (strstr(str, "AXIS") != nullptr) {
-		val |= CCF_AXIS;
-	}
-	if (strstr(str, "HAT") != nullptr) {
-		val |= CCF_HAT;
-	}
-	if (strstr(str, "BALL") != nullptr) {
-		val |= CCF_BALL;
-	}
+	SCP_string buffer(str);
+	auto flags = extract_CCF(buffer);
 
-	return val;
+	// older builds misparsed AXIS_BTN as also being AXIS, and may have saved both flags to presets
+	if (flags & CCF_AXIS_BTN)
+		flags &= ~CCF_AXIS;
+
+	return flags;
 }
 
 char CCTabToVal(const char *str) {
@@ -2291,7 +2290,7 @@ const char * ValToAction(IoActionId id) {
 }
 
 const char * ValToAction(int id) {
-	if ((id < 0) && (static_cast<size_t>(id) >= Control_config.size())) {
+	if ((id < 0) || (static_cast<size_t>(id) >= Control_config.size())) {
 		return "NONE";
 	}
 
@@ -2344,6 +2343,13 @@ SCP_string ValToCCF(char id) {
 			str += ", ";
 
 		str += "BALL";
+	}
+
+	if (id & CCF_BUTTON) {
+		if (!str.empty())
+			str += ", ";
+
+		str += "BUTTON";
 	}
 
 	if (str.empty()) {
@@ -2575,7 +2581,7 @@ void CC_bind::clear()
 {
 	cid = CID_NONE;
 	btn = -1;
-	flags &= ~(CCF_AXIS); // Clear all flags except these
+	flags = 0;
 }
 
 bool CC_bind::empty() const
@@ -2600,6 +2606,10 @@ char CC_bind::get_flags() const
 
 void CC_bind::invert(bool inv)
 {
+	if (empty()) {
+		return;
+	}
+
 	if (inv) {
 		flags |= CCF_INVERTED;
 	} else {
@@ -2608,7 +2618,7 @@ void CC_bind::invert(bool inv)
 }
 
 void CC_bind::invert_toggle() {
-	flags ^= CCF_INVERTED;
+	invert(!is_inverted());
 }
 
 
@@ -2646,7 +2656,8 @@ bool CC_bind::conflicts_with(const CC_bind& B) const {
 	// Check if A is an Axis or Axis Button, and if B is an Axis or Axis Button
 	char mask = (CCF_AXIS_BTN | CCF_AXIS);
 	if ((A_flags & mask) && (B_flags & mask)) {
-		return true;
+		// Opposite sides of one axis don't conflict; a gamepad trigger's button only looks like an axis side here
+		return !((flags & B.flags & CCF_AXIS_BTN) && ((flags ^ B.flags) & CCF_INVERTED));
 	}
 
 	// Check if Hat
@@ -2662,7 +2673,7 @@ bool CC_bind::conflicts_with(const CC_bind& B) const {
 	// These flags don't cause a conflict for anything other than buttons/keys:
 	// CCF_RELATIVE, CCF_INVERTED
 
-	mask = (CCF_AXIS_BTN | CCF_AXIS | CCF_HAT | CCF_BALL | CCF_RELATIVE | CCF_INVERTED);
+	mask = (CCF_AXIS_BTN | CCF_AXIS | CCF_HAT | CCF_BALL | CCF_RELATIVE);
 	// z64: I really don't like this form, even if its "simpler" and "faster" according to clang-tidy
 	// First off, check if A or B is NOT a button, as according to the mask.  Buttons do not have a flag, so we check
 	// if they are any of the other input types
@@ -2695,8 +2706,8 @@ void CC_bind::validate() {
 	}
 
 	if (cid == CID_KEYBOARD) {
-		// Keyboard has no flags
-		flags = 0;
+		// INVERTED is the direction a key drives an axis control
+		flags &= CCF_INVERTED;
 		return;
 	}
 
@@ -2734,7 +2745,10 @@ SCP_string CC_bind::textify() const {
 		break;
 	}
 
-	if (flags & CCF_AXIS) {
+	if ((flags & CCF_AXIS_BTN) && (cid != CID_NONE) && (btn >= 0) && (btn < NUM_AXIS_TEXT)) {
+		retval = SCP_string(Axis_text[btn]) + (is_inverted() ? " -" : " +");
+
+	} else if (flags & CCF_AXIS) {
 		// Is Axis
 		if (cid == CID_NONE) {
 			retval = XSTR("None", 1873);
@@ -2786,14 +2800,20 @@ bool CCB::empty() const {
 	return (first.empty() && second.empty());
 }
 
-void CCB::take(CC_bind A, int order) {
+// Keys and buttons each drive one direction, so a pair can share an axis control; analogs or repeats would add up
+static bool can_share_axis_control(const CC_bind& kept, const CC_bind& added) {
+	const char analog = CCF_AXIS | CCF_BALL;
+	return !(kept.get_flags() & analog) && !(added.get_flags() & analog) && !kept.conflicts_with(added);
+}
+
+void CCB::take(CC_bind A, int order, bool same_device_ok) {
 	A.validate();
 	
 	switch (order) {
 	case 0:
 		first = A;
 
-		if (second.get_cid() == A.get_cid()) {
+		if ((second.get_cid() == A.get_cid()) && !(same_device_ok && can_share_axis_control(second, A))) {
 			second.clear();
 		}
 		break;
@@ -2801,7 +2821,7 @@ void CCB::take(CC_bind A, int order) {
 	case 1:
 		second = A;
 	
-		if (first.get_cid() == A.get_cid()) {
+		if ((first.get_cid() == A.get_cid()) && !(same_device_ok && can_share_axis_control(first, A))) {
 			first.clear();
 		}
 		break;
@@ -2810,6 +2830,10 @@ void CCB::take(CC_bind A, int order) {
 		// Overwrite existing, or put in empty
 		if (first.get_cid() == A.get_cid()) {
 			first = A;
+
+			if (second.conflicts_with(A)) {
+				second.clear();
+			}
 
 		} else if (second.get_cid() == A.get_cid()) {
 			second = A;
@@ -2861,24 +2885,6 @@ bool CCB::has_second_conflict(const CCB& A) const {
 	// coverity[copy_paste_error:FALSE]
 	return !second.empty() && (second.conflicts_with(A.first) || second.conflicts_with(A.second));
 }
-
-CCI& CCI::operator=(const CCI& A) {
-	first = A.first;
-	second = A.second;
-	tab = A.tab;
-	indexXSTR = A.indexXSTR;
-	text = A.text;
-	type = A.type;
-	analog_value = A.analog_value;
-	digital_used = A.digital_used;
-	disabled = A.disabled;
-	locked = A.locked;
-	scriptEnabledByDefault = A.scriptEnabledByDefault;
-	continuous_ongoing = A.continuous_ongoing;
-	conflict_groups = A.conflict_groups;
-
-	return *this;
-};
 
 CCI& CCI::operator=(const CCB& A) {
 	first = A.first;
@@ -2948,6 +2954,68 @@ bool CCI::is_axis() {
 	}
 }
 
+abs_axis_state::abs_axis_state()
+{
+	reset();
+}
+
+void abs_axis_state::reset()
+{
+	value = F1_0 / 2;
+	value_set = false;
+	active = -1;
+
+	clear_anchors();
+}
+
+void abs_axis_state::clear_anchors()
+{
+	for (int i = 0; i < NUM_POSITION_SOURCES; ++i)
+	{
+		anchor[i] = 0;
+		anchored[i] = false;
+	}
+}
+
+void abs_axis_state::update_position(int source, int pos)
+{
+	Assertion((source >= 0) && (source < NUM_POSITION_SOURCES), "Invalid position source %d!", source);
+
+	if (source != active)
+	{
+		if (!anchored[source])
+		{
+			// This input hasn't reported since the last reset or rebind.  If another input has already set the value,
+			// only record where this one is, so that its first reading doesn't make the value jump to it.
+			if (value_set)
+			{
+				anchor[source] = pos;
+				anchored[source] = true;
+				return;
+			}
+		}
+		// an idle input doesn't take control
+		else if (abs(pos - anchor[source]) <= TAKEOVER_THRESHOLD)
+			return;
+	}
+
+	active = source;
+	value = pos;
+	value_set = true;
+	anchor[source] = pos;
+	anchored[source] = true;
+}
+
+void abs_axis_state::update_delta(float delta)
+{
+	float new_value = i2fl(value) + delta;
+	CLAMP(new_value, 0.0f, i2fl(F1_0));
+
+	active = -1;
+	value = fl2i(new_value);
+	value_set = true;
+}
+
 CCI_builder::CCI_builder(SCP_vector<CCI>& _ControlConfig) : ControlConfig(_ControlConfig) {
 	ControlConfig.resize(CCFG_MAX);
 };
@@ -3002,23 +3070,22 @@ CCI_builder& CCI_builder::operator()(IoActionId action_id, short primary, short 
 	return *this;
 }
 
-CC_preset& CC_preset::operator=(const CC_preset& A) {
-	name = A.name;
-	type = A.type;
-
-	std::copy(A.bindings.begin(), A.bindings.end(), bindings.begin());
-
+CC_preset& CC_preset::operator=(const CC_preset& other)
+{
+	if (this != &other) {
+		bindings = other.bindings;
+		name = other.name;
+		// 'type' is intentionally preserved to maintain instance identity
+	}
 	return *this;
-};
+}
 
-bool CC_preset::is_duplicate_of(CC_preset& A) {
-	for (size_t i = 0; i < A.bindings.size(); ++i) {
-		if (bindings[i] != A.bindings[i]) {
-			// Found a binding that's different.  Thus, this preset is not a duplicate
+bool CC_preset::is_duplicate_of(const CC_preset& other) const
+{
+	for (size_t i = 0; i < other.bindings.size(); ++i) {
+		if (bindings[i] != other.bindings[i]) {
 			return false;
 		}
 	}
-
-	// Else, did not find any differences in the bindings.  Thus, this preset is a duplicate
 	return true;
 }

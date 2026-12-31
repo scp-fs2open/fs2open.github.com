@@ -3,16 +3,19 @@
 #include <algorithm>
 #include "VulkanBarrier.h"
 #include "VulkanBuffer.h"
+#include "VulkanConstants.h"
 #include "VulkanDeletionQueue.h"
 #include "VulkanRenderer.h"
 #include "gr_vulkan.h"
 
 #include "graphics/util/pixel_swizzle.h"
+#include "bmpman/bm_internal.h"
 #include "bmpman/bmpman.h"
 #include "ddsutils/ddsutils.h"
 #include "ddsutils/bcdec.h"
 #include "globalincs/systemvars.h"
 #include "ktxutils/ktxutils.h"
+#include "ktxutils/etcdec.h"
 
 namespace graphics::vulkan {
 
@@ -116,6 +119,12 @@ size_t appendLayerCopyRegions(SCP_vector<vk::BufferImageCopy>& regions,
 	return offset - layerBufferOffset;
 }
 
+// true-color data locked as an aabitmap: the shader reads one channel, so it is uploaded as brightness times alpha
+bool lockedAsAlphaMask(int handle, const bitmap* bm, bool isCompressed)
+{
+	return !isCompressed && bm->bpp > 8 && (bm_get_entry(handle)->used_flags & BMP_AABITMAP) != 0;
+}
+
 } // namespace
 
 VulkanTextureManager* getTextureManager()
@@ -146,6 +155,7 @@ void tcache_slot_vulkan::reset()
 	bitmapHandle = -1;
 	arrayIndex = 0;
 	used = false;
+	pendingPageOut = false;
 	framebuffer = nullptr;
 	framebufferView = nullptr;
 	renderPass = nullptr;
@@ -192,11 +202,18 @@ bool VulkanTextureManager::init(vk::Device device, vk::PhysicalDevice physicalDe
 	// Query device limits
 	auto properties = physicalDevice.getProperties();
 	m_maxTextureSize = properties.limits.maxImageDimension2D;
-	m_maxAnisotropy = properties.limits.maxSamplerAnisotropy;
+	// samplers may only enable anisotropy when the device has the samplerAnisotropy feature
+	const float deviceMaxAnisotropy =
+		physicalDevice.getFeatures().samplerAnisotropy ? properties.limits.maxSamplerAnisotropy : 1.0f;
+	m_maxAnisotropy = std::max(1.0f, std::min(gr_anisotropy_setting(), deviceMaxAnisotropy));
+	m_maxLodBias = properties.limits.maxSamplerLodBias;
+
+	m_trilinearFiltering = gr_texture_filter_setting() != 0;
 
 	nprintf(("vulkan", "Vulkan Texture Manager initialized\n"));
 	nprintf(("vulkan", "  Max texture size: %u\n", m_maxTextureSize));
-	nprintf(("vulkan", "  Max anisotropy: %.1f\n", m_maxAnisotropy));
+	nprintf(("vulkan", "  Max anisotropy: %.1f (device %.1f)\n", m_maxAnisotropy, deviceMaxAnisotropy));
+	nprintf(("vulkan", "  Texture filter: %s\n", m_trilinearFiltering ? "trilinear" : "bilinear"));
 
 	// Create default sampler
 	vk::SamplerCreateInfo samplerInfo;
@@ -245,48 +262,19 @@ bool VulkanTextureManager::init(vk::Device device, vk::PhysicalDevice physicalDe
 	                           m_fallback3DView, ImageViewType::Volume3D, 1, false, vk::ImageType::e3D)) {
 		return false;
 	}
-
-	// Check BCx and ETC2 Support
-	auto features = m_physicalDevice.getFeatures();
-	bool supportsETC2 = features.textureCompressionETC2;
-	bool supportsBC = features.textureCompressionBC;
-
-	if (!supportsETC2) {
-		std::array<vk::Format, 6> etcFormats = {vk::Format::eEtc2R8G8B8UnormBlock,
-			vk::Format::eEtc2R8G8B8SrgbBlock,
-			vk::Format::eEtc2R8G8B8A1UnormBlock,
-			vk::Format::eEtc2R8G8B8A1SrgbBlock,
-			vk::Format::eEtc2R8G8B8A8UnormBlock,
-			vk::Format::eEtc2R8G8B8A8SrgbBlock};
-
-		for (auto fmt : etcFormats) {
-			auto props = m_physicalDevice.getFormatProperties(fmt);
-			if (props.optimalTilingFeatures & vk::FormatFeatureFlagBits::eSampledImage) {
-				supportsETC2 = true;
-				break;
-			}
-		}
+	if (!createFallbackShadowTexture()) {
+		return false;
 	}
 
-	if (!supportsBC) {
-		std::array<vk::Format, 4> bcFormats = {
-			vk::Format::eBc1RgbaUnormBlock, // DXT1
-			vk::Format::eBc2UnormBlock,     // DXT3
-			vk::Format::eBc3UnormBlock,     // DXT5
-			vk::Format::eBc7UnormBlock      // BC7
-		};
+	// Report the same compression capabilities used by the renderer.
+	const auto* renderer = getRendererInstance();
+	mprintf(("VulkanTextureManager: Texture Support: ETC2=%s, S3TC=%s, BC7=%s\n",
+		renderer->isTextureCompressionETC2Supported() ? "YES" : "NO",
+		renderer->isTextureCompressionS3TCSupported() ? "YES" : "NO",
+		renderer->isTextureCompressionBCSupported() ? "YES" : "NO"));
 
-		for (auto fmt : bcFormats) {
-			auto props = m_physicalDevice.getFormatProperties(fmt);
-			if (props.optimalTilingFeatures & vk::FormatFeatureFlagBits::eSampledImage) {
-				supportsBC = true;
-				break;
-			}
-		}
-	}
-
-	mprintf(("VulkanTextureManager: ETC2 Texture Support = %s\n", supportsETC2 ? "YES" : "NO"));
-	mprintf(("VulkanTextureManager: BCn Texture Support = %s\n", supportsBC ? "YES" : "NO"));
+	// reserved up front so returning a fence to the list never allocates in the middle of retiring an upload
+	m_freeUploadFences.reserve(MAX_PENDING_UPLOADS);
 
 	m_initialized = true;
 	return true;
@@ -297,6 +285,14 @@ void VulkanTextureManager::shutdown()
 	if (!m_initialized) {
 		return;
 	}
+	// Upload ownership is independent of frame retirement. Complete and reclaim
+	// it before destroying the command pool or allocator during shutdown.
+	m_graphicsQueue.waitIdle();
+	processPendingCommandBuffers();
+	for (auto fence : m_freeUploadFences) {
+		m_device.destroyFence(fence);
+	}
+	m_freeUploadFences.clear();
 
 	// Destroy fallback 3D texture
 	if (m_fallback3DView) {
@@ -347,11 +343,26 @@ void VulkanTextureManager::shutdown()
 	if (m_fallback2DArrayAllocation.isValid()) {
 		m_memoryManager->freeAllocation(m_fallback2DArrayAllocation);
 	}
+	if (m_fallbackShadowView) {
+		m_device.destroyImageView(m_fallbackShadowView);
+		m_fallbackShadowView = nullptr;
+	}
+	if (m_fallbackShadowTexture) {
+		m_device.destroyImage(m_fallbackShadowTexture);
+		m_fallbackShadowTexture = nullptr;
+	}
+	if (m_fallbackShadowAllocation.isValid()) {
+		m_memoryManager->freeAllocation(m_fallbackShadowAllocation);
+	}
 
 	// Destroy samplers
 	if (m_defaultSampler) {
 		m_device.destroySampler(m_defaultSampler);
 		m_defaultSampler = nullptr;
+	}
+	if (m_shadowCompareSampler) {
+		m_device.destroySampler(m_shadowCompareSampler);
+		m_shadowCompareSampler = nullptr;
 	}
 
 	for (auto& pair : m_samplerCache) {
@@ -366,7 +377,7 @@ void VulkanTextureManager::shutdown()
 bool VulkanTextureManager::releaseAnimationSlotRef(tcache_slot_vulkan* ts)
 {
 	// Non-array textures own their image outright — nothing to ref-count.
-	if (ts->arrayLayers <= 1 || ts->bitmapHandle < 0) {
+	if (ts->arrayLayers <= 1 || ts->isCubemap || ts->bitmapHandle < 0) {
 		return true;
 	}
 
@@ -411,54 +422,57 @@ bool VulkanTextureManager::releaseAnimationSlotRef(tcache_slot_vulkan* ts)
 	return true;
 }
 
-void VulkanTextureManager::flushTextures() const
+void VulkanTextureManager::keepTexture(tcache_slot_vulkan& texture)
 {
-	if (!m_initialized) {
+	if (!texture.pendingPageOut) {
+		return;
+	}
+	texture.pendingPageOut = false;
+	if (texture.isCubemap || texture.arrayLayers <= 1) {
 		return;
 	}
 
-	int flushed = 0;
-	auto* deletionQueue = getDeletionQueue();
+	// One marked frame keeps the whole shared image.
+	const int first = texture.bitmapHandle - static_cast<int>(texture.arrayIndex);
+	for (int frame = first; frame < first + static_cast<int>(texture.arrayLayers); ++frame) {
+		auto* other = bm_get_gr_info<tcache_slot_vulkan>(frame, true);
+		if (other && other->image == texture.image) {
+			other->pendingPageOut = false;
+		}
+	}
+}
 
+void VulkanTextureManager::pageInStart()
+{
 	for (auto& block : bm_blocks) {
 		for (auto& slot : block) {
-			if (!slot.gr_info) {
-				continue;
+			if (auto* ts = static_cast<tcache_slot_vulkan*>(slot.gr_info)) {
+				ts->pendingPageOut = ts->imageView && bm_is_loaded_from_file(slot.entry);
 			}
+		}
+	}
+}
 
+void VulkanTextureManager::pageInPrepare() const
+{
+	for (auto& block : bm_blocks) {
+		for (auto& slot : block) {
 			auto* ts = static_cast<tcache_slot_vulkan*>(slot.gr_info);
-
-			if (!ts->image) {
-				continue;
+			if (ts && bm_is_preloaded_or_locked(slot.entry)) {
+				keepTexture(*ts);
 			}
-
-			// Skip render targets — they are managed by the post-processor
-			// and scene texture system, not by the bitmap paging system
-			if (ts->isRenderTarget) {
-				continue;
-			}
-
-			// For shared animation texture arrays: only destroy the actual image
-			// when no other frame references it (detaches this slot in place and
-			// returns false otherwise).
-			if (!releaseAnimationSlotRef(ts)) {
-				continue;
-			}
-
-			// Queue deferred destruction of GPU resources
-			if (ts->imageView) {
-				deletionQueue->queueImageView(ts->imageView);
-			}
-			if (ts->image) {
-				deletionQueue->queueImage(ts->image, ts->allocation);
-			}
-
-			ts->reset();
-			flushed++;
 		}
 	}
 
-	nprintf(("vulkan", "VulkanTextureManager: Flushed %d textures for level transition\n", flushed));
+	// Retire unused images through the normal deferred deletion path before precaching.
+	for (auto& block : bm_blocks) {
+		for (auto& slot : block) {
+			const auto* ts = static_cast<const tcache_slot_vulkan*>(slot.gr_info);
+			if (ts && ts->pendingPageOut) {
+				bm_free_data(&slot, false);
+			}
+		}
+	}
 }
 
 void VulkanTextureManager::bm_init(bitmap_slot* slot) const
@@ -593,13 +607,14 @@ bool VulkanTextureManager::uploadAnimationFrames(int handle, bitmap* bm, int com
 	bool isCompressed = (compType == DDS_DXT1 || compType == DDS_DXT3 || compType == DDS_DXT5 || compType == DDS_BC7 ||
 						 compType == KTX_ETC2_RGB || compType == KTX_ETC2_SRGB || compType == KTX_ETC2_RGBA_EAC ||
 						 compType == KTX_ETC2_SRGBA_EAC || compType == KTX_ETC2_RGB_A1 || compType == KTX_ETC2_SRGB_A1);
+	const int uploadBpp = lockedAsAlphaMask(handle, bm, isCompressed) ? 8 : bm->bpp;
 
 	// Determine format
 	vk::Format format;
 	if (isCompressed) {
 		format = bppToVkFormat(bm->bpp, true, compType);
 	} else {
-		format = bppToVkFormat(bm->bpp);
+		format = bppToVkFormat(uploadBpp);
 	}
 	if (format == vk::Format::eUndefined) {
 		nprintf(("vulkan", "VulkanTexture: uploadAnimationFrames: unsupported format bpp=%d compType=%d\n",
@@ -620,7 +635,7 @@ bool VulkanTextureManager::uploadAnimationFrames(int handle, bitmap* bm, int com
 	layout.mipLevels = mipLevels;
 	layout.isCompressed = isCompressed;
 	layout.blockSize = isCompressed ? get_compressed_block_size(compType) : 0;
-	layout.dstBytesPerPixel = (bm->bpp == 24) ? 4 : (bm->bpp / 8);
+	layout.dstBytesPerPixel = (uploadBpp == 24) ? 4 : (uploadBpp / 8);
 
 	size_t layerDataSize = layerByteSize(layout);
 	size_t totalDataSize = layerDataSize * arrayLayerCount;
@@ -674,12 +689,22 @@ bool VulkanTextureManager::uploadAnimationFrames(int handle, bitmap* bm, int com
 	// Build per-layer copy regions and upload each frame's data
 	SCP_vector<vk::BufferImageCopy> copyRegions;
 
-	// Use the same lock parameters that were used for the triggering frame.
-	// bm->flags contains the lock flags (BMP_AABITMAP, BMP_TEX_OTHER, BMP_TEX_DXT*, etc.)
-	// bm->bpp contains the requested bpp. Using these ensures all frames are locked
-	// consistently (e.g., 8bpp for aabitmaps, 32bpp for RGBA textures).
-	auto lockBpp = bm->bpp;
+	// BMPMAN's bitmap flags describe converted pixel data and do not retain the
+	// BMP_AABITMAP lock flag. EFF animations load each frame separately, so an
+	// 8-bit PCX sibling locked with flags 0 would trip the bpp assert in
+	// bm_convert_format. ANI and APNG decode every frame in the triggering lock,
+	// so their sibling locks load nothing. Other 8bpp sources are safe to treat
+	// the same way: the standalone server never runs Vulkan, user bitmaps are
+	// never multi-frame, the DDS loader ignores lock flags, and a gray PNG needs
+	// this one to stay at 8bpp, as does a true-color mask.
+	const auto lockBpp = uploadBpp;
+	// The others have to ask for a texture, or a 16-bit TGA or PCX sibling is packed in the screen's format.
 	auto lockFlags = bm->flags;
+	if (lockBpp == 8) {
+		lockFlags = BMP_AABITMAP;
+	} else if (!isCompressed) {
+		lockFlags |= BMP_TEX_OTHER;
+	}
 
 	// Set guard flag to make recursive bm_data calls no-ops
 	m_uploadingAnimation = true;
@@ -712,7 +737,11 @@ bool VulkanTextureManager::uploadAnimationFrames(int handle, bitmap* bm, int com
 		}
 
 		// Copy frame data to staging buffer
-		if (!isCompressed && frameBm->bpp == 24) {
+		if (!isCompressed && layout.dstBytesPerPixel == 1) {
+			// an indexed PNG or a true-color mask shares an array with gray ones, but it loads at 24 or 32bpp
+			graphics::util::convert_to_luminance(reinterpret_cast<const uint8_t*>(frameBm->data), frameBm->bpp, dst,
+				static_cast<size_t>(width) * height);
+		} else if (!isCompressed && frameBm->bpp == 24) {
 			graphics::util::expand_BGR_to_BGRA(reinterpret_cast<const uint8_t*>(frameBm->data), dst,
 				static_cast<size_t>(width) * height);
 		} else {
@@ -765,7 +794,7 @@ bool VulkanTextureManager::uploadAnimationFrames(int handle, bitmap* bm, int com
 		ts->height = height;
 		ts->format = format;
 		ts->mipLevels = mipLevels;
-		ts->bpp = bm->bpp;
+		ts->bpp = uploadBpp;
 		ts->arrayLayers = arrayLayerCount;
 		ts->arrayIndex = static_cast<uint32_t>(layerIndex);
 		ts->bitmapHandle = frame;
@@ -820,14 +849,14 @@ bool VulkanTextureManager::uploadCubemap(int handle, bitmap* bm, int compType)
 		return false;
 	}
 
-	uint32_t mipLevels = 1;
 	size_t blockSize = 0;
-
 	if (isCompressed) {
 		blockSize = get_compressed_block_size(baseCompType);
-		mipLevels = static_cast<uint32_t>(bm_get_num_mipmaps(handle));
-		mipLevels = std::max<uint32_t>(mipLevels, 1);
 	}
+
+	// uncompressed DDS cubemaps also store every face's mip chain (face0[mips], face1[mips], ...)
+	auto mipLevels = static_cast<uint32_t>(bm_get_num_mipmaps(handle));
+	mipLevels = std::max<uint32_t>(mipLevels, 1);
 
 	// A cubemap is six array layers; each face has the same layout.
 	TextureUploadLayout layout;
@@ -841,6 +870,19 @@ bool VulkanTextureManager::uploadCubemap(int handle, bitmap* bm, int compType)
 	size_t perFaceSize = layerByteSize(layout);
 	size_t totalDataSize = perFaceSize * 6;
 
+	// OpenGL builds the chain for one-level cubemaps, and the env map is sampled at a roughness-based mip
+	uint32_t imageMipLevels = mipLevels;
+	bool generateMips = false;
+	if (!isCompressed && mipLevels == 1) {
+		const auto fmtProps = m_physicalDevice.getFormatProperties(format);
+		if ((fmtProps.optimalTilingFeatures & vk::FormatFeatureFlagBits::eSampledImageFilterLinear) &&
+			(fmtProps.optimalTilingFeatures & vk::FormatFeatureFlagBits::eBlitSrc) &&
+			(fmtProps.optimalTilingFeatures & vk::FormatFeatureFlagBits::eBlitDst)) {
+			imageMipLevels = calculateMipLevels(faceW, faceH);
+			generateMips = imageMipLevels > 1;
+		}
+	}
+
 	// Defer destruction of existing resources
 	if (ts->image) {
 		auto* deletionQueue = getDeletionQueue();
@@ -852,10 +894,14 @@ bool VulkanTextureManager::uploadCubemap(int handle, bitmap* bm, int compType)
 		ts->image = nullptr;
 		ts->allocation = VulkanAllocation{};
 	}
+	ts->isCubemap = false;
 
 	// Create cubemap image (6 layers, eCubeCompatible)
 	vk::ImageUsageFlags usage = vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eSampled;
-	if (!createImage(faceW, faceH, mipLevels, format, vk::ImageTiling::eOptimal,
+	if (generateMips) {
+		usage |= vk::ImageUsageFlagBits::eTransferSrc;
+	}
+	if (!createImage(faceW, faceH, imageMipLevels, format, vk::ImageTiling::eOptimal,
 	                 usage, MemoryUsage::GpuOnly, ts->image, ts->allocation, 6, true)) {
 		nprintf(("vulkan", "VulkanTexture: uploadCubemap: failed to create cubemap image\n"));
 		return false;
@@ -863,7 +909,7 @@ bool VulkanTextureManager::uploadCubemap(int handle, bitmap* bm, int compType)
 
 	// Create cubemap image view (samplerCube)
 	ts->imageView = createImageView(ts->image, format, vk::ImageAspectFlagBits::eColor,
-	                                mipLevels, ImageViewType::Cube, 6);
+	                                imageMipLevels, ImageViewType::Cube, 6);
 	if (!ts->imageView) {
 		nprintf(("vulkan", "VulkanTexture: uploadCubemap: failed to create cube image view\n"));
 		m_device.destroyImage(ts->image);
@@ -888,15 +934,20 @@ bool VulkanTextureManager::uploadCubemap(int handle, bitmap* bm, int compType)
 	if (!mapped) {
 		m_memoryManager->freeAllocation(stagingAllocation);
 		m_device.destroyBuffer(stagingBuffer);
+		m_device.destroyImageView(ts->imageView);
+		ts->imageView = nullptr;
+		m_device.destroyImage(ts->image);
+		ts->image = nullptr;
+		m_memoryManager->freeAllocation(ts->allocation);
 		return false;
 	}
 
 	// Copy data to staging buffer
 	// DDS cubemap data layout: face0[mip0..mipN], face1[mip0..mipN], ..., face5[mip0..mipN]
 	if (!isCompressed && bm->bpp == 24) {
-		// Convert BGR to BGRA for all 6 faces
+		// Convert BGR to BGRA for all 6 faces and their mips
 		graphics::util::expand_BGR_to_BGRA(reinterpret_cast<const uint8_t*>(bm->data),
-			static_cast<uint8_t*>(mapped), static_cast<size_t>(faceW) * faceH * 6);
+			static_cast<uint8_t*>(mapped), (perFaceSize / 4) * 6);
 	} else {
 		memcpy(mapped, reinterpret_cast<const void*>(bm->data), totalDataSize);
 	}
@@ -913,15 +964,18 @@ bool VulkanTextureManager::uploadCubemap(int handle, bitmap* bm, int compType)
 
 	// Record transitions + copy and submit async
 	vk::CommandBuffer cmd = beginSingleTimeCommands();
+	if (generateMips) {
+		copyRegions.clear();
+	}
 	recordUploadCommands(cmd, ts->image, stagingBuffer, format, faceW, faceH,
-	                     mipLevels, vk::ImageLayout::eUndefined, false, copyRegions, 6);
+	                     imageMipLevels, vk::ImageLayout::eUndefined, generateMips, copyRegions, 6);
 	submitUploadAsync(cmd, stagingBuffer, stagingAllocation);
 
 	// Update slot info
 	ts->width = faceW;
 	ts->height = faceH;
 	ts->format = format;
-	ts->mipLevels = mipLevels;
+	ts->mipLevels = imageMipLevels;
 	ts->bpp = bm->bpp;
 	ts->arrayLayers = 6;
 	ts->bitmapHandle = handle;
@@ -932,7 +986,7 @@ bool VulkanTextureManager::uploadCubemap(int handle, bitmap* bm, int compType)
 	ts->vScale = 1.0f;
 
 	nprintf(("vulkan", "VulkanTexture: Cubemap uploaded: %ux%u, %u mips, format=%d\n",
-		faceW, faceH, mipLevels, static_cast<int>(format)));
+		faceW, faceH, imageMipLevels, static_cast<int>(format)));
 	return true;
 }
 
@@ -1057,6 +1111,16 @@ bool VulkanTextureManager::bm_data(int handle, bitmap* bm, int compType)
 		return true;
 	}
 
+	// A CPU lock can recover file pixels after upload. Reuse the existing image
+	// until the bitmap is explicitly invalidated or released.
+	const auto type = bm_get_entry(handle)->type;
+	if (type != BM_TYPE_USER && type != BM_TYPE_3D) {
+		const auto* ts = getTextureSlot(handle);
+		if (ts && ts->imageView) {
+			return true;
+		}
+	}
+
 	// Detect animated texture arrays
 	int numFrames = 0;
 	int baseFrame = bm_get_base_frame(handle, &numFrames);
@@ -1106,6 +1170,10 @@ bool VulkanTextureManager::bm_data(int handle, bitmap* bm, int compType)
 		isCubemapUpload = (compType == DDS_CUBEMAP_DXT1 || compType == DDS_CUBEMAP_DXT3 ||
 		                   compType == DDS_CUBEMAP_DXT5);
 	}
+	// bm_is_compressed() returns 0 for uncompressed DDS cubemaps; only comp_type identifies them
+	if (!isCubemapUpload) {
+		isCubemapUpload = bm_get_entry(handle)->comp_type == BM_TYPE_CUBEMAP_DDS;
+	}
 
 	if (isCubemapUpload) {
 		return uploadCubemap(handle, bm, compType);
@@ -1140,6 +1208,8 @@ bool VulkanTextureManager::uploadTexture2D(int handle, bitmap* bm, int compType)
 	bool isCompressed = (compType == DDS_DXT1 || compType == DDS_DXT3 || compType == DDS_DXT5 || compType == DDS_BC7 ||
 	                     compType == KTX_ETC2_RGB || compType == KTX_ETC2_SRGB || compType == KTX_ETC2_RGBA_EAC ||
 	                     compType == KTX_ETC2_SRGBA_EAC || compType == KTX_ETC2_RGB_A1 || compType == KTX_ETC2_SRGB_A1);
+	const bool alphaMask = lockedAsAlphaMask(handle, bm, isCompressed);
+	const int uploadBpp = alphaMask ? 8 : bm->bpp;
 
 	if (m_uploadFmtLogCount < 30) {
 		nprintf(("vulkan", "VulkanTextureManager::bm_data: handle=%d w=%d h=%d bpp=%d true_bpp=%d flags=0x%x compType=%d\n",
@@ -1175,14 +1245,14 @@ bool VulkanTextureManager::uploadTexture2D(int handle, bitmap* bm, int compType)
 		layout.blockSize = blockSize;
 		dataSize = appendLayerCopyRegions(copyRegions, layout, 0, 0);
 	} else {
-		format = bppToVkFormat(bm->bpp);
+		format = bppToVkFormat(uploadBpp);
 		if (format == vk::Format::eUndefined) {
 			nprintf(("vulkan", "VulkanTextureManager::bm_data: Unsupported bpp %d\n", bm->bpp));
 			return false;
 		}
 
 		// 24bpp textures uploaded as 32bpp (Vulkan doesn't support 24bpp optimal tiling)
-		size_t dstBytesPerPixel = (bm->bpp == 24) ? 4 : (bm->bpp / 8);
+		const size_t dstBytesPerPixel = (uploadBpp == 24) ? 4 : (uploadBpp / 8);
 		dataSize = width * height * dstBytesPerPixel;
 
 		// Auto-generate mipmaps for textures whose files originally had them.
@@ -1283,6 +1353,9 @@ bool VulkanTextureManager::uploadTexture2D(int handle, bitmap* bm, int compType)
 	if (isCompressed) {
 		// Compressed data: copy raw block data directly (includes all mip levels)
 		memcpy(mapped, reinterpret_cast<const void*>(bm->data), dataSize);
+	} else if (alphaMask) {
+		graphics::util::convert_to_luminance(reinterpret_cast<const uint8_t*>(bm->data), bm->bpp,
+			static_cast<uint8_t*>(mapped), static_cast<size_t>(width) * height);
 	} else if (bm->bpp == 24) {
 		graphics::util::expand_BGR_to_BGRA(reinterpret_cast<const uint8_t*>(bm->data),
 			static_cast<uint8_t*>(mapped), static_cast<size_t>(width) * height);
@@ -1303,7 +1376,7 @@ bool VulkanTextureManager::uploadTexture2D(int handle, bitmap* bm, int compType)
 	ts->height = height;
 	ts->format = format;
 	ts->mipLevels = mipLevels;
-	ts->bpp = bm->bpp;
+	ts->bpp = uploadBpp;
 	ts->bitmapHandle = handle;
 	ts->currentLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
 	ts->used = true;
@@ -1352,7 +1425,7 @@ int VulkanTextureManager::bm_make_render_target(int handle, int* width, int* hei
 
 	bool isCubemapRT = (flags & BMP_FLAG_CUBEMAP) != 0;
 	uint32_t arrayLayers = isCubemapRT ? 6 : 1;
-	vk::Format format = LDR_COLOR_FORMAT;
+	vk::Format format = (flags & BMP_FLAG_RENDER_TARGET_HDR) ? HDR_COLOR_FORMAT : LDR_COLOR_FORMAT;
 
 	// Create image for render target
 	vk::ImageUsageFlags usage = vk::ImageUsageFlagBits::eColorAttachment |
@@ -1760,8 +1833,10 @@ void VulkanTextureManager::update_texture(int bitmap_handle, int bpp, const ubyt
 		return;
 	}
 
-	// Use bppToVkFormat to determine format, matching how bm_data creates textures
-	vk::Format format = bppToVkFormat(bpp);
+	// HUD color passes 8 for data at the texture's own depth; fold it to brightness as OpenGL's update does
+	const bool toBrightness = (bpp == 8) && (ts->bpp > 8) && (ts->format == vk::Format::eB8G8R8A8Unorm);
+
+	const vk::Format format = toBrightness ? ts->format : bppToVkFormat(bpp);
 	if (format == vk::Format::eUndefined) {
 		nprintf(("vulkan", "VulkanTextureManager::update_texture: Unsupported bpp %d\n", bpp));
 		return;
@@ -1779,7 +1854,7 @@ void VulkanTextureManager::update_texture(int bitmap_handle, int bpp, const ubyt
 
 	// Calculate staging buffer size (24bpp is uploaded as 32bpp BGRA)
 	size_t srcBytesPerPixel = bpp / 8;
-	size_t dstBytesPerPixel = (bpp == 24) ? 4 : srcBytesPerPixel;
+	const size_t dstBytesPerPixel = (bpp == 24 || toBrightness) ? 4 : srcBytesPerPixel;
 	size_t dataSize = w * h * dstBytesPerPixel;
 
 	// Create staging buffer
@@ -1793,7 +1868,11 @@ void VulkanTextureManager::update_texture(int bitmap_handle, int bpp, const ubyt
 	// Copy data to staging buffer
 	void* mapped = m_memoryManager->mapMemory(stagingAllocation);
 	Assert(mapped);
-	if (bpp == 24) {
+	if (toBrightness) {
+		SCP_vector<uint8_t> brightness(static_cast<size_t>(w) * h);
+		graphics::util::convert_to_luminance(data, ts->bpp, brightness.data(), brightness.size());
+		graphics::util::expand_R8_to_RGBA(brightness.data(), static_cast<uint8_t*>(mapped), brightness.size());
+	} else if (bpp == 24) {
 		graphics::util::expand_BGR_to_BGRA(data, static_cast<uint8_t*>(mapped), w * h);
 	} else {
 		memcpy(mapped, data, dataSize);
@@ -1820,16 +1899,15 @@ ubyte* VulkanTextureManager::get_bitmap_from_texture(int bitmap_num, int* width_
 	*width_out = 0;
 	*height_out = 0;
 
-	auto* ts = bm_get_gr_info<tcache_slot_vulkan>(bitmap_num, true);
-	if (!ts) {
-		return nullptr;
-	}
-
-	// Ensure the texture is uploaded to the GPU.  At model load time the
-	// Vulkan slot exists (vulkan_bm_create) but bm_data hasn't been called
-	// yet, so ts->image is null.  This mirrors gr_opengl_tcache_set which
-	// the OpenGL readback calls to guarantee the texture is resident.
-	if (!ts->image) {
+	// Make sure that the texture is on the GPU. At model load time, bm_data
+	// did not run yet, so ts->image is null. The slot can also be null:
+	// bm_free_data(release=true) deletes it when bm_release frees the bitmap,
+	// and a later bm_load into the same bitmap slot does not create it again.
+	// bm_data (through vulkan_preload) creates a missing slot. This is the same
+	// as gr_opengl_tcache_set, which the OpenGL readback calls to make sure
+	// that the texture is resident.
+	auto* ts = getTextureSlot(bitmap_num);
+	if (!ts || !ts->image) {
 		vulkan_preload(bitmap_num, 0);
 
 		// Re-fetch slot after preload (bm_data may have replaced the image)
@@ -1857,7 +1935,13 @@ ubyte* VulkanTextureManager::get_bitmap_from_texture(int bitmap_num, int* width_
 		ts->format == vk::Format::eBc1RgbaUnormBlock ||
 		ts->format == vk::Format::eBc2UnormBlock ||
 		ts->format == vk::Format::eBc3UnormBlock ||
-		ts->format == vk::Format::eBc7UnormBlock,
+		ts->format == vk::Format::eBc7UnormBlock ||
+		ts->format == vk::Format::eEtc2R8G8B8UnormBlock ||
+		ts->format == vk::Format::eEtc2R8G8B8SrgbBlock ||
+		ts->format == vk::Format::eEtc2R8G8B8A1UnormBlock ||
+		ts->format == vk::Format::eEtc2R8G8B8A1SrgbBlock ||
+		ts->format == vk::Format::eEtc2R8G8B8A8UnormBlock ||
+		ts->format == vk::Format::eEtc2R8G8B8A8SrgbBlock,
 		"get_bitmap_from_texture: unsupported format %d on bitmap %d"
 		" — may be a render target or dynamic texture",
 		static_cast<int>(ts->format), bitmap_num);
@@ -1868,7 +1952,13 @@ ubyte* VulkanTextureManager::get_bitmap_from_texture(int bitmap_num, int* width_
 	const bool isCompressed = (ts->format == vk::Format::eBc1RgbaUnormBlock ||
 	                           ts->format == vk::Format::eBc2UnormBlock ||
 	                           ts->format == vk::Format::eBc3UnormBlock ||
-	                           ts->format == vk::Format::eBc7UnormBlock);
+	                           ts->format == vk::Format::eBc7UnormBlock ||
+							   ts->format == vk::Format::eEtc2R8G8B8UnormBlock ||
+							   ts->format == vk::Format::eEtc2R8G8B8SrgbBlock ||
+							   ts->format == vk::Format::eEtc2R8G8B8A1UnormBlock ||
+							   ts->format == vk::Format::eEtc2R8G8B8A1SrgbBlock ||
+							   ts->format == vk::Format::eEtc2R8G8B8A8UnormBlock ||
+							   ts->format == vk::Format::eEtc2R8G8B8A8SrgbBlock);
 	const bool hasAlpha = bm_has_alpha_channel(bitmap_num);
 	const int outChannels = hasAlpha ? 4 : 3;
 
@@ -1885,6 +1975,12 @@ ubyte* VulkanTextureManager::get_bitmap_from_texture(int bitmap_num, int* width_
 		case vk::Format::eBc2UnormBlock: blockSize = BCDEC_BC2_BLOCK_SIZE; break;
 		case vk::Format::eBc3UnormBlock: blockSize = BCDEC_BC3_BLOCK_SIZE; break;
 		case vk::Format::eBc7UnormBlock: blockSize = BCDEC_BC7_BLOCK_SIZE; break;
+		case vk::Format::eEtc2R8G8B8UnormBlock:
+		case vk::Format::eEtc2R8G8B8SrgbBlock:     blockSize = ETCDEC_ETC_RGB_BLOCK_SIZE;    break;
+		case vk::Format::eEtc2R8G8B8A1UnormBlock:
+		case vk::Format::eEtc2R8G8B8A1SrgbBlock:   blockSize = ETCDEC_ETC_RGB_A1_BLOCK_SIZE; break;
+		case vk::Format::eEtc2R8G8B8A8UnormBlock:
+		case vk::Format::eEtc2R8G8B8A8SrgbBlock:   blockSize = ETCDEC_EAC_RGBA_BLOCK_SIZE;   break;
 		default: return nullptr;
 		}
 		blockW = (w + 3) / 4;
@@ -2038,6 +2134,18 @@ void VulkanTextureManager::decodeReadbackBuffer(const void* mapped, vk::Format f
 				case vk::Format::eBc7UnormBlock:
 					bcdec_bc7(srcBlock, blockColBase, static_cast<int>(copyW * 4));
 					break;
+				case vk::Format::eEtc2R8G8B8UnormBlock:
+				case vk::Format::eEtc2R8G8B8SrgbBlock:
+					etcdec_etc_rgb(srcBlock, blockColBase, static_cast<int>(copyW * 4));
+					break;
+				case vk::Format::eEtc2R8G8B8A1UnormBlock:
+				case vk::Format::eEtc2R8G8B8A1SrgbBlock:
+					etcdec_etc_rgb_a1(srcBlock, blockColBase, static_cast<int>(copyW * 4));
+					break;
+				case vk::Format::eEtc2R8G8B8A8UnormBlock:
+				case vk::Format::eEtc2R8G8B8A8SrgbBlock:
+					etcdec_eac_rgba(srcBlock, blockColBase, static_cast<int>(copyW * 4));
+					break;
 				default: break;
 				}
 				srcBlock += blockSize;
@@ -2096,8 +2204,14 @@ void VulkanTextureManager::decodeReadbackBuffer(const void* mapped, vk::Format f
 vk::Sampler VulkanTextureManager::getSampler(vk::Filter magFilter, vk::Filter minFilter,
                                               vk::SamplerAddressMode addressMode,
                                               bool enableAnisotropy, float maxAnisotropy,
-                                              bool enableMipmaps)
+                                              bool enableMipmaps, float negativeLodBias,
+                                              bool followTextureFilter)
 {
+	// The bias is quantized to the eighths the key can hold, so that the key always matches the sampler it caches
+	const int maxLodBiasEighths = std::min(static_cast<int>(m_maxLodBias * 8.0f), 63);
+	const int lodBiasEighths = std::clamp(static_cast<int>(std::lround(negativeLodBias * -8.0f)), 0, maxLodBiasEighths);
+	const float lodBias = static_cast<float>(lodBiasEighths) / -8.0f;
+
 	// Create a key from sampler state
 	uint64_t key = 0;
 	key |= static_cast<uint64_t>(magFilter) << 0;
@@ -2105,7 +2219,9 @@ vk::Sampler VulkanTextureManager::getSampler(vk::Filter magFilter, vk::Filter mi
 	key |= static_cast<uint64_t>(addressMode) << 8;
 	key |= static_cast<uint64_t>(enableAnisotropy) << 16;
 	key |= static_cast<uint64_t>(enableMipmaps) << 17;
+	key |= static_cast<uint64_t>(lodBiasEighths & 0x3F) << 18; // 6 bits, in eighths
 	key |= static_cast<uint64_t>(maxAnisotropy * 10) << 24;
+	key |= static_cast<uint64_t>(followTextureFilter) << 32;
 
 	auto it = m_samplerCache.find(key);
 	if (it != m_samplerCache.end()) {
@@ -2125,8 +2241,11 @@ vk::Sampler VulkanTextureManager::getSampler(vk::Filter magFilter, vk::Filter mi
 	samplerInfo.unnormalizedCoordinates = false;
 	samplerInfo.compareEnable = false;
 	samplerInfo.compareOp = vk::CompareOp::eAlways;
-	samplerInfo.mipmapMode = enableMipmaps ? vk::SamplerMipmapMode::eLinear : vk::SamplerMipmapMode::eNearest;
-	samplerInfo.mipLodBias = 0.0f;
+	// only material textures follow the setting; cubemaps, interface art and render targets stay trilinear
+	samplerInfo.mipmapMode = enableMipmaps && (m_trilinearFiltering || !followTextureFilter)
+		? vk::SamplerMipmapMode::eLinear
+		: vk::SamplerMipmapMode::eNearest;
+	samplerInfo.mipLodBias = lodBias;
 	samplerInfo.minLod = 0.0f;
 	samplerInfo.maxLod = enableMipmaps ? VK_LOD_CLAMP_NONE : 0.0f;
 
@@ -2164,6 +2283,12 @@ vk::DescriptorImageInfo VulkanTextureManager::getFallbackTextureInfo3D()
 	                               vk::ImageLayout::eShaderReadOnlyOptimal};
 }
 
+vk::DescriptorImageInfo VulkanTextureManager::getFallbackShadowMapInfo()
+{
+	return {m_shadowCompareSampler, m_fallbackShadowView,
+	                               vk::ImageLayout::eShaderReadOnlyOptimal};
+}
+
 tcache_slot_vulkan* VulkanTextureManager::getTextureSlot(int handle)
 {
 	(void)this;
@@ -2171,7 +2296,68 @@ tcache_slot_vulkan* VulkanTextureManager::getTextureSlot(int handle)
 	if (!slot || !slot->gr_info) {
 		return nullptr;
 	}
-	return static_cast<tcache_slot_vulkan*>(slot->gr_info);
+	auto* texture = static_cast<tcache_slot_vulkan*>(slot->gr_info);
+	keepTexture(*texture);
+	return texture;
+}
+
+void VulkanTextureManager::releaseCpuBitmapData(int handle)
+{
+	int numFrames = 1;
+	const int baseFrame = bm_get_base_frame(handle, &numFrames);
+	if (baseFrame < 0) {
+		return;
+	}
+	for (int frame = baseFrame; frame < baseFrame + numFrames; ++frame) {
+		const auto* ts = getTextureSlot(frame);
+		if (ts != nullptr && ts->imageView) {
+			// Drawing can reuse the GPU image. A later CPU lock may reread the file.
+			bm_unload_fast(frame);
+		}
+	}
+}
+
+bool VulkanTextureManager::ensureCubemapUploaded(int handle)
+{
+	if (handle < 0) {
+		return false;
+	}
+	auto* ts = getTextureSlot(handle);
+	if (ts != nullptr && ts->imageView && ts->isCubemap) {
+		return true;
+	}
+	// one warning and no per-frame retry for a map that cannot be used; handles are reused, signatures are not
+	const uint signature = bm_get_entry(handle)->signature;
+	if (signature == m_failedCubemapSignature) {
+		return false;
+	}
+
+	bool uploaded = false;
+	// the cubemap kind lives in comp_type; type is just BM_TYPE_DDS
+	const BM_TYPE type = bm_get_entry(handle)->comp_type;
+	if (type == BM_TYPE_CUBEMAP_DDS || type == BM_TYPE_CUBEMAP_DXT1 || type == BM_TYPE_CUBEMAP_DXT3 ||
+		type == BM_TYPE_CUBEMAP_DXT5) {
+		// same lock as OpenGL's opengl_determine_bpp_and_flags for TCACHE_TYPE_CUBEMAP; DXT data stays compressed
+		const int compType = bm_is_compressed(handle);
+		const int bpp = bm_has_alpha_channel(handle) ? 32 : 24;
+		// bm_lock() uploads through bm_data(); upload here only if that did not leave a cube
+		bitmap* bmp = bm_lock(handle, static_cast<ubyte>(bpp), BMP_TEX_OTHER);
+		if (bmp != nullptr) {
+			ts = getTextureSlot(handle);
+			uploaded = (ts != nullptr && ts->imageView && ts->isCubemap) || uploadCubemap(handle, bmp, compType);
+			bm_unlock(handle);
+			if (uploaded) {
+				releaseCpuBitmapData(handle);
+			}
+		}
+	}
+
+	if (!uploaded) {
+		m_failedCubemapSignature = signature;
+		Warning(LOCATION, "Environment map '%s' could not be uploaded as a cubemap; reflections are off.",
+			bm_get_filename(handle));
+	}
+	return uploaded;
 }
 
 vk::Format VulkanTextureManager::bppToVkFormat(int bpp, bool compressed, int compressionType)
@@ -2427,7 +2613,7 @@ bool VulkanTextureManager::createImage(uint32_t width, uint32_t height, uint32_t
 		return false;
 	}
 
-	if (!m_memoryManager->allocateImageMemory(image, memUsage, allocation)) {
+	if (!m_memoryManager->allocateImageMemory(image, memUsage, allocation, MemoryPurpose::Texture)) {
 		m_device.destroyImage(image);
 		image = nullptr;
 		return false;
@@ -2473,6 +2659,74 @@ vk::ImageView VulkanTextureManager::createImageView(vk::Image image, vk::Format 
 		nprintf(("vulkan", "Failed to create image view: %s\n", e.what()));
 		return nullptr;
 	}
+}
+
+bool VulkanTextureManager::createFallbackShadowTexture()
+{
+	// One layer is enough: sampling clamps the array coordinate to [0, layerCount - 1],
+	// so a cascade index past the end is well defined. The real cascade count is not
+	// known this early anyway -- it follows Shadow_quality, which the renderer applies later.
+	if (!createImage(1, 1, 1, SHADOW_DEPTH_FORMAT, vk::ImageTiling::eOptimal,
+	                 vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eSampled,
+	                 MemoryUsage::GpuOnly, m_fallbackShadowTexture, m_fallbackShadowAllocation)) {
+		nprintf(("vulkan", "Failed to create fallback shadow map image!\n"));
+		return false;
+	}
+
+	m_fallbackShadowView = createImageView(m_fallbackShadowTexture, SHADOW_DEPTH_FORMAT,
+	                                       vk::ImageAspectFlagBits::eDepth, 1, ImageViewType::Array2D);
+	if (!m_fallbackShadowView) {
+		nprintf(("vulkan", "Failed to create fallback shadow map view!\n"));
+		m_device.destroyImage(m_fallbackShadowTexture);
+		m_fallbackShadowTexture = nullptr;
+		m_memoryManager->freeAllocation(m_fallbackShadowAllocation);
+		return false;
+	}
+
+	// Clear to the far plane so a shader that does sample this reads "nothing occluding".
+	// The clear also gets the image out of eUndefined, which the descriptor's declared
+	// eShaderReadOnlyOptimal layout requires.
+	transitionImageLayout(m_fallbackShadowTexture, SHADOW_DEPTH_FORMAT,
+	                      vk::ImageLayout::eUndefined, vk::ImageLayout::eTransferDstOptimal);
+
+	{
+		vk::ImageSubresourceRange range;
+		range.aspectMask = vk::ImageAspectFlagBits::eDepth;
+		range.baseMipLevel = 0;
+		range.levelCount = 1;
+		range.baseArrayLayer = 0;
+		range.layerCount = 1;
+
+		vk::CommandBuffer cmd = beginSingleTimeCommands();
+		cmd.clearDepthStencilImage(m_fallbackShadowTexture, vk::ImageLayout::eTransferDstOptimal,
+		                           vk::ClearDepthStencilValue(1.0f, 0), range);
+		endSingleTimeCommands(cmd);
+	}
+
+	transitionImageLayout(m_fallbackShadowTexture, SHADOW_DEPTH_FORMAT,
+	                      vk::ImageLayout::eTransferDstOptimal, vk::ImageLayout::eShaderReadOnlyOptimal);
+
+	// The renderer's own compare sampler belongs to VulkanShadowMap, which never
+	// initializes while shadows are off. So this fallback needs its own.
+	vk::SamplerCreateInfo samplerInfo;
+	samplerInfo.magFilter = vk::Filter::eNearest;
+	samplerInfo.minFilter = vk::Filter::eNearest;
+	samplerInfo.mipmapMode = vk::SamplerMipmapMode::eNearest;
+	samplerInfo.addressModeU = vk::SamplerAddressMode::eClampToEdge;
+	samplerInfo.addressModeV = vk::SamplerAddressMode::eClampToEdge;
+	samplerInfo.addressModeW = vk::SamplerAddressMode::eClampToEdge;
+	samplerInfo.compareEnable = VK_TRUE;
+	samplerInfo.compareOp = vk::CompareOp::eLessOrEqual;
+	samplerInfo.borderColor = vk::BorderColor::eFloatOpaqueWhite;
+
+	try {
+		m_shadowCompareSampler = m_device.createSampler(samplerInfo);
+	} catch (const vk::SystemError& e) {
+		nprintf(("vulkan", "Failed to create fallback shadow compare sampler: %s\n", e.what()));
+		return false;
+	}
+
+	return true;
 }
 
 bool VulkanTextureManager::createFallbackTexture(vk::Image& outImage, VulkanAllocation& outAlloc,
@@ -2614,6 +2868,20 @@ bool VulkanTextureManager::createStaticTexture2D(uint32_t width, uint32_t height
 bool VulkanTextureManager::createStagingBuffer(size_t size, vk::Buffer& outBuffer,
                                                VulkanAllocation& outAllocation)
 {
+	processPendingCommandBuffers();
+	constexpr size_t maxPendingUploadBytes = 64 * 1024 * 1024;
+	// A single large upload may exceed this limit, but never accumulate more
+	// uploads behind it. Waiting on an upload fence does not submit or retire
+	// the render command buffer currently being recorded.
+	while (!m_pendingCommandBuffers.empty() &&
+	       (m_pendingCommandBuffers.size() >= MAX_PENDING_UPLOADS || m_pendingUploadBytes >= maxPendingUploadBytes ||
+	        size > maxPendingUploadBytes - m_pendingUploadBytes)) {
+		nprintf(("vulkan", "Texture upload budget: waiting with %zu uploads and %zu staging bytes pending\n",
+			m_pendingCommandBuffers.size(), m_pendingUploadBytes));
+		const auto result = m_device.waitForFences(m_pendingCommandBuffers.front().fence, VK_TRUE, UINT64_MAX);
+		Assertion(result == vk::Result::eSuccess, "Failed waiting for a texture upload fence");
+		processPendingCommandBuffers();
+	}
 	vk::BufferCreateInfo bufferInfo;
 	bufferInfo.size = size;
 	bufferInfo.usage = vk::BufferUsageFlagBits::eTransferSrc;
@@ -2719,7 +2987,7 @@ void VulkanTextureManager::recordUploadCommands(vk::CommandBuffer cmd, vk::Image
 		region.imageSubresource.aspectMask = vk::ImageAspectFlagBits::eColor;
 		region.imageSubresource.mipLevel = 0;
 		region.imageSubresource.baseArrayLayer = 0;
-		region.imageSubresource.layerCount = 1;
+		region.imageSubresource.layerCount = arrayLayers;
 		region.imageOffset = vk::Offset3D(0, 0, 0);
 		region.imageExtent = vk::Extent3D(width, height, 1);
 
@@ -2779,28 +3047,42 @@ void VulkanTextureManager::submitUploadAsync(vk::CommandBuffer cmd, vk::Buffer s
 	submitInfo.commandBufferCount = 1;
 	submitInfo.pCommandBuffers = &cmd;
 
-	m_graphicsQueue.submit(submitInfo, nullptr);
-
-	// Defer staging buffer destruction (2 frames matches MAX_FRAMES_IN_FLIGHT)
-	auto* deletionQueue = getDeletionQueue();
-	deletionQueue->queueBuffer(stagingBuffer, stagingAllocation);
-
-	// Defer command buffer free
-	m_pendingCommandBuffers.push_back({cmd, VulkanDeletionQueue::FRAMES_TO_WAIT});
+	vk::Fence fence;
+	if (m_freeUploadFences.empty()) {
+		fence = m_device.createFence(vk::FenceCreateInfo{});
+	} else {
+		// fences in the free list are signaled and must be reset before submit
+		m_device.resetFences(m_freeUploadFences.back());
+		fence = m_freeUploadFences.back();
+		m_freeUploadFences.pop_back();
+	}
+	try {
+		m_graphicsQueue.submit(submitInfo, fence);
+	} catch (...) {
+		m_device.destroyFence(fence);
+		throw;
+	}
+	m_pendingCommandBuffers.push_back({cmd, stagingBuffer, stagingAllocation, fence});
+	m_pendingUploadBytes += static_cast<size_t>(stagingAllocation.size);
+	Assertion(m_pendingCommandBuffers.size() <= MAX_PENDING_UPLOADS,
+		"%zu texture uploads are pending; an upload skipped the budget wait in createStagingBuffer",
+		m_pendingCommandBuffers.size());
 }
 
 void VulkanTextureManager::processPendingCommandBuffers()
 {
-	auto it = m_pendingCommandBuffers.begin();
-	while (it != m_pendingCommandBuffers.end()) {
-		if (it->framesRemaining == 0) {
-			m_device.freeCommandBuffers(m_commandPool, it->cb);
-			it = m_pendingCommandBuffers.erase(it);
-		} else {
-			it->framesRemaining--;
-			++it;
-		}
+	// each upload leaves the list as soon as it is released, so a throw from a later fence cannot release it twice
+	while (!m_pendingCommandBuffers.empty() &&
+	       m_device.getFenceStatus(m_pendingCommandBuffers.front().fence) == vk::Result::eSuccess) {
+		auto& pending = m_pendingCommandBuffers.front();
+		m_pendingUploadBytes -= static_cast<size_t>(pending.stagingAllocation.size);
+		m_device.destroyBuffer(pending.stagingBuffer);
+		m_memoryManager->freeAllocation(pending.stagingAllocation);
+		m_device.freeCommandBuffers(m_commandPool, pending.cb);
+		m_freeUploadFences.push_back(pending.fence);
+		m_pendingCommandBuffers.erase(m_pendingCommandBuffers.begin());
 	}
+	Assert(m_pendingCommandBuffers.empty() == (m_pendingUploadBytes == 0));
 }
 
 uint32_t VulkanTextureManager::calculateMipLevels(uint32_t width, uint32_t height)

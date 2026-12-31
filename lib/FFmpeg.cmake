@@ -34,12 +34,12 @@ IF(PLATFORM_WINDOWS)
         add_target_copy_files("${dll_name}")
     endmacro(add_av_lib)
 
-    add_av_lib(avcodec avcodec-57)
-    add_av_lib(avformat avformat-57)
-    add_av_lib(avutil avutil-55)
-    add_av_lib(swscale swscale-4)
+    add_av_lib(avcodec avcodec-60)
+    add_av_lib(avformat avformat-60)
+    add_av_lib(avutil avutil-58)
+    add_av_lib(swscale swscale-7)
 
-    add_av_lib(swresample swresample-2)
+    add_av_lib(swresample swresample-4)
 
     add_library(ffmpeg INTERFACE)
     target_link_libraries(ffmpeg INTERFACE avcodec)
@@ -48,7 +48,7 @@ IF(PLATFORM_WINDOWS)
     target_link_libraries(ffmpeg INTERFACE swscale)
     target_link_libraries(ffmpeg INTERFACE swresample)
 ELSE(WIN32)
-    if (PLATFORM_MAC)
+    if (PLATFORM_MAC OR ANDROID)
         option(FFMPEG_USE_PRECOMPILED "Use precompiled version of FFmpeg. If disabled the system libraries will be used." ON)
     else()
         option(FFMPEG_USE_PRECOMPILED "Use precompiled version of FFmpeg. If disabled the system libraries will be used." OFF)
@@ -97,8 +97,8 @@ ELSE(WIN32)
             # Use our libraries
             find_library(${name}_LOCATION ${name}
                 PATHS "${FFMPEG_PATH}/lib"
-                NO_DEFAULT_PATH)
-
+                NO_DEFAULT_PATH
+                NO_CMAKE_FIND_ROOT_PATH)
             file(GLOB ${name}_LIBS "${FFMPEG_PATH}/lib/lib${name}*")
 
             get_filename_component(FULL_LIB_PATH "${${name}_LOCATION}" REALPATH)

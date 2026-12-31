@@ -43,7 +43,8 @@ void parse_object_h::deserialize(lua_State* /*L*/, const scripting::ade_table_en
 ADE_OBJ(l_ParseObject, parse_object_h, "parse_object", "Handle to a parsed ship");
 
 ADE_VIRTVAR(Name, l_ParseObject, "string",
-            "The name of the parsed ship. If possible, don't set the name but set the display name instead.", "string",
+            "The name of the parsed ship. If possible, don't set the name but set the display name instead.  "
+            "Beware of setting the name to the name of an existing ship!", "string",
             "The name or empty string on error")
 {
 	parse_object_h* poh = nullptr;
@@ -57,8 +58,16 @@ ADE_VIRTVAR(Name, l_ParseObject, "string",
 	if (!poh->isValid())
 		return ade_set_error(L, "s", "");
 
-	if (ADE_SETTING_VAR) {
-		strcpy_s(poh->getObject()->name, newName);
+	if (ADE_SETTING_VAR && newName != nullptr) {
+		auto p_objp = poh->getObject();
+		int ship_entry_index = ship_registry_get_index(p_objp->name);
+
+		strcpy_s(p_objp->name, newName);
+
+		// after the ship arrives, its registry entry has to keep matching the ship's name
+		if (ship_entry_index >= 0 && Ship_registry[ship_entry_index].status == ShipStatus::NOT_YET_PRESENT) {
+			ship_registry_rename(ship_entry_index, p_objp->name, true);
+		}
 	}
 
 	return ade_set_args(L, "s", poh->getObject()->name);
@@ -134,8 +143,8 @@ ADE_FUNC(isPlayer, l_ParseObject, nullptr, "Checks whether the parsed ship is a 
 ADE_FUNC(setFlag, l_ParseObject, "boolean set_it, string flag_name", "Sets or clears one or more flags - this function can accept an arbitrary number of flag arguments.  The flag names can be any string that the alter-ship-flag SEXP operator supports.", nullptr, "Returns nothing")
 {
 	parse_object_h *poh = nullptr;
-	bool set_it;
-	const char *flag_name;
+	bool set_it = false;
+	const char *flag_name = nullptr;
 
 	if (!ade_get_args(L, "obs", l_ParseObject.GetPtr(&poh), &set_it, &flag_name))
 		return ADE_RETURN_NIL;
@@ -173,7 +182,7 @@ ADE_FUNC(setFlag, l_ParseObject, "boolean set_it, string flag_name", "Sets or cl
 ADE_FUNC(getFlag, l_ParseObject, "string flag_name", "Checks whether one or more flags are set - this function can accept an arbitrary number of flag arguments.  The flag names can be any string that the alter-ship-flag SEXP operator supports.", "boolean", "Returns whether all flags are set, or nil if the parsed ship is not valid")
 {
 	parse_object_h *poh = nullptr;
-	const char *flag_name;
+	const char *flag_name = nullptr;
 
 	if (!ade_get_args(L, "os", l_ParseObject.GetPtr(&poh), &flag_name))
 		return ADE_RETURN_NIL;
@@ -221,8 +230,8 @@ ADE_FUNC(getFlag, l_ParseObject, "string flag_name", "Checks whether one or more
 
 static int parse_object_getset_helper(lua_State* L, int p_object::* field, bool canSet = false, bool canBeNegative = false)
 {
-	parse_object_h* poh;
-	int value;
+	parse_object_h* poh = nullptr;
+	int value = 0;
 	if (!ade_get_args(L, "o|i", l_ParseObject.GetPtr(&poh), &value))
 		return ADE_RETURN_NIL;
 
@@ -284,7 +293,7 @@ ADE_VIRTVAR(Orientation, l_ParseObject, "orientation", "The orientation of the p
 	return ade_set_args(L, "o", l_Matrix.Set(matrix_h(&poh->getObject()->orient)));
 }
 
-ADE_VIRTVAR(ShipClass, l_ParseObject, "shipclass", "The ship class of the parsed ship.", "shipclass", "The ship class")
+ADE_VIRTVAR(ShipClass, l_ParseObject, "shipclass", "The ship class of the parsed ship.  Changing it before this ship's first arrival may cause existing references to its parsed subsystems to refer to different subsystems.  Multiplayer is not currently supported.", "shipclass", "The ship class")
 {
 	parse_object_h* poh = nullptr;
 	int newClass        = -1;
@@ -297,8 +306,13 @@ ADE_VIRTVAR(ShipClass, l_ParseObject, "shipclass", "The ship class of the parsed
 	if (!poh->isValid())
 		return ade_set_error(L, "o", l_Shipclass.Set(-1));
 
-	if (ADE_SETTING_VAR && newClass >= 0) {
-		poh->getObject()->ship_class = newClass;
+	if (ADE_SETTING_VAR && newClass >= 0 && newClass != poh->getObject()->ship_class) {
+		auto entry = ship_registry_get(poh->getObject()->name);
+		if (entry != nullptr && entry->status == ShipStatus::NOT_YET_PRESENT) {
+			swap_parse_object(poh->getObject(), newClass);
+		} else {
+			poh->getObject()->ship_class = newClass;
+		}
 	}
 
 	return ade_set_args(L, "o", l_Shipclass.Set(poh->getObject()->ship_class));
@@ -460,7 +474,7 @@ ADE_VIRTVAR(Subsystems, l_ParseObject, nullptr, "Get the list of subsystems of t
 template <typename LOC>
 static int parse_object_getset_location_helper(lua_State* L, LOC p_object::* field, const char* location_type, const char** location_names, size_t location_names_size)
 {
-	parse_object_h* poh;
+	parse_object_h* poh = nullptr;
 	const char* s = nullptr;
 	if (!ade_get_args(L, "o|s", l_ParseObject.GetPtr(&poh), &s))
 		return ADE_RETURN_NIL;
@@ -494,7 +508,7 @@ ADE_VIRTVAR(DepartureLocation, l_ParseObject, "string", "The ship's departure lo
 
 static int parse_object_getset_anchor_helper(lua_State* L, anchor_t p_object::* field)
 {
-	parse_object_h* poh;
+	parse_object_h* poh = nullptr;
 	const char* s = nullptr;
 	if (!ade_get_args(L, "o|s", l_ParseObject.GetPtr(&poh), &s))
 		return ADE_RETURN_NIL;
@@ -629,7 +643,7 @@ ADE_VIRTVAR(CollisionGroups, l_ParseObject, "number", "Collision group data", "n
 ADE_FUNC(addToCollisionGroup, l_ParseObject, "number group", "Adds this parsed ship to the specified collision group.  The group must be between 0 and 31, inclusive.", nullptr, "Returns nothing")
 {
 	parse_object_h* poh = nullptr;
-	int group;
+	int group = 0;
 
 	if (!ade_get_args(L, "oi", l_ParseObject.GetPtr(&poh), &group))
 		return ADE_RETURN_NIL;
@@ -648,7 +662,7 @@ ADE_FUNC(addToCollisionGroup, l_ParseObject, "number group", "Adds this parsed s
 ADE_FUNC(removeFromCollisionGroup, l_ParseObject, "number group", "Removes this parsed ship from the specified collision group.  The group must be between 0 and 31, inclusive.", nullptr, "Returns nothing")
 {
 	parse_object_h* poh = nullptr;
-	int group;
+	int group = 0;
 
 	if (!ade_get_args(L, "oi", l_ParseObject.GetPtr(&poh), &group))
 		return ADE_RETURN_NIL;

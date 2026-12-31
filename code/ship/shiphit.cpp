@@ -136,6 +136,54 @@ void check_subsystem_submodel_link(const ship *shipp, const ship_subsys *subsys,
 	pmi->submodel[j].blown_off = !was_destroyed;
 }
 
+void restore_subsystem_submodels(const ship *shipp, const ship_subsys *subsys)
+{
+	Assertion(shipp && subsys, "the ship and subsystem must exist!");
+
+	// any -destroyed form will be hidden when the submodels are next replicated
+	if (subsys->submodel_instance_1)
+		subsys->submodel_instance_1->blown_off = false;
+	if (subsys->submodel_instance_2)
+		subsys->submodel_instance_2->blown_off = false;
+
+	// special case for subsystems that don't correspond to a submodel
+	check_subsystem_submodel_link(shipp, subsys, false);
+}
+
+void blow_off_subsystem_submodels(const ship *shipp, const ship_subsys *subsys)
+{
+	Assertion(shipp && subsys, "the ship and subsystem must exist!");
+
+	if (subsys->flags[Ship::Subsystem_Flags::No_disappear])
+		return;
+
+	// any -destroyed form will be shown when the submodels are next replicated
+	if (subsys->submodel_instance_1)
+		subsys->submodel_instance_1->blown_off = true;
+	if (subsys->submodel_instance_2)
+		subsys->submodel_instance_2->blown_off = true;
+
+	// special case for subsystems that don't correspond to a submodel
+	check_subsystem_submodel_link(shipp, subsys, true);
+}
+
+bool subsystem_submodels_blown_off(const ship *shipp, const ship_subsys *subsys)
+{
+	Assertion(shipp && subsys, "the ship and subsystem must exist!");
+
+	if (subsys->submodel_instance_1)
+		return subsys->submodel_instance_1->blown_off;
+
+	// special case for subsystems that don't correspond to a submodel
+	if (!Link_special_point_subsystems_to_destroyed_submodels)
+		return false;
+
+	auto pmi = model_get_instance(shipp->model_instance_num);
+	Assertion(pmi, "the ship's model instance must exist!");
+	int j = submodel_find_destroyed_form(pmi->model_num, subsys->system_info->subobj_name);
+	return (j >= 0) && !pmi->submodel[j].blown_off;
+}
+
 // do_subobj_destroyed_stuff is called when a subobject for a ship is killed.  Separated out
 // to separate function on 10/15/97 by MWA for easy multiplayer access.  It does all of the
 // cool things like blowing off the model (if applicable, writing the logs, etc)
@@ -229,8 +277,11 @@ void do_subobj_destroyed_stuff( ship *ship_p, ship_subsys *subsys, const vec3d* 
 				} else {
 					// make other fireballs at random positions, but try to keep on the surface
 					vm_vec_rand_vec_quick(&rand_vec);
-					float dot = vm_vec_dot(&center_to_subsys, &rand_vec);
-					vm_vec_scale_add2(&rand_vec, &center_to_subsys, -dot/vm_vec_mag_squared(&center_to_subsys));
+					// a subsystem at the ship's center has no surface direction to keep to
+					if (!IS_VEC_NULL(&center_to_subsys)) {
+						float dot = vm_vec_dot(&center_to_subsys, &rand_vec);
+						vm_vec_scale_add2(&rand_vec, &center_to_subsys, -dot/vm_vec_mag_squared(&center_to_subsys));
+					}
 					vm_vec_scale_add(&temp_vec, &g_subobj_pos, &rand_vec, 0.5f*psub->radius);
 				}
 
@@ -360,19 +411,10 @@ void do_subobj_destroyed_stuff( ship *ship_p, ship_subsys *subsys, const vec3d* 
 
 	bool no_fireballs = psub->death_effect.isValid() || sip->default_subsys_death_effect.isValid();
 
-	if (!(subsys->flags[Ship::Subsystem_Flags::No_disappear])) {
-		if (psub->subobj_num > -1) {
-			shipfx_blow_off_subsystem(ship_objp, ship_p, subsys, &g_subobj_pos, no_explosion, no_fireballs);
-			subsys->submodel_instance_1->blown_off = true;
-		}
-
-		if ((psub->subobj_num != psub->turret_gun_sobj) && (psub->turret_gun_sobj >= 0)) {
-			subsys->submodel_instance_2->blown_off = true;
-		}
-
-		// special case for subsystems that don't correspond to a submodel
-		check_subsystem_submodel_link(ship_p, subsys, true);
+	if (!(subsys->flags[Ship::Subsystem_Flags::No_disappear]) && (psub->subobj_num > -1)) {
+		shipfx_blow_off_subsystem(ship_objp, ship_p, subsys, &g_subobj_pos, no_explosion, no_fireballs);
 	}
+	blow_off_subsystem_submodels(ship_p, subsys);
 
 	if (notify && !no_explosion) {
 		// play sound effect when subsys gets blown up
@@ -411,7 +453,7 @@ void do_subobj_destroyed_stuff( ship *ship_p, ship_subsys *subsys, const vec3d* 
 	if((subsys->system_info->dead_snd.isValid()) && !(subsys->subsys_snd_flags[Ship::Subsys_Sound_Flags::Dead]))
 	{
 		obj_snd_assign(ship_p->objnum, subsys->system_info->dead_snd, &subsys->system_info->pnt, OS_SUBSYS_DEAD, subsys);
-		subsys->subsys_snd_flags.remove(Ship::Subsys_Sound_Flags::Dead);
+		subsys->subsys_snd_flags.set(Ship::Subsys_Sound_Flags::Dead);
 	}
 }
 
@@ -760,7 +802,7 @@ std::pair<std::optional<ConditionData>, float> do_subobj_hit_stuff(object *ship_
 	{
 		//	MK, 9/2/99.  Shockwaves do zero subsystem damage on small ships.
 		// Goober5000 - added back in via flag
-		if ((Ship_info[ship_p->ship_info_index].is_small_ship()) && !(The_mission.ai_profile->flags[AI::Profile_Flags::Shockwaves_damage_small_ship_subsystems]))
+		if ((Ship_info[ship_p->ship_info_index].is_small_ship()) && !(The_mission.ai_profile()->flags[AI::Profile_Flags::Shockwaves_damage_small_ship_subsystems]))
 			return std::make_pair(subsys_impact, damage);
 		else {
 			damage_left = shockwave_get_damage(other_obj->instance) / 4.0f;
@@ -1001,13 +1043,13 @@ std::pair<std::optional<ConditionData>, float> do_subobj_hit_stuff(object *ship_
 		{
 			//	Decrease damage to subsystems to player ships.
 			if (ship_objp->flags[Object::Object_Flags::Player_ship]){
-				ss_dif_scale = The_mission.ai_profile->subsys_damage_scale[Game_skill_level];
+				ss_dif_scale = The_mission.ai_profile()->subsys_damage_scale[Game_skill_level];
 			}
 
 			// maybe modify damage FROM player ships
 			if (other_obj && other_obj->parent >= 0 && Objects[other_obj->parent].signature == other_obj->parent_sig) {
 				if (Objects[other_obj->parent].flags[Object::Object_Flags::Player_ship])
-					ss_dif_scale *= The_mission.ai_profile->player_damage_inflicted_scale[Game_skill_level];
+					ss_dif_scale *= The_mission.ai_profile()->player_damage_inflicted_scale[Game_skill_level];
 			}
 		
 			// Goober5000 - subsys guardian
@@ -1107,12 +1149,25 @@ std::pair<std::optional<ConditionData>, float> do_subobj_hit_stuff(object *ship_
 // Store who/what killed the player, so we can tell the player how he died
 static void shiphit_record_player_killer(const object *killer_objp, player *p)
 {
+	// Record the parent of a weapon or shockwave that is no longer in the mission, such as a ship whose death shockwave outlived it
+	const auto record_exited_parent = [killer_objp, p]() {
+		int exited_index = (killer_objp->parent >= 0) ? ship_find_exited_ship_by_signature(killer_objp->parent_sig) : -1;
+
+		if (exited_index >= 0) {
+			p->killer_species = Ship_info[Ships_exited[exited_index].ship_class].species;
+			strcpy_s(p->killer_parent_name, Ships_exited[exited_index].ship_name);
+		} else {
+			p->killer_species = -1;
+			strcpy_s(p->killer_parent_name, "");
+		}
+	};
+
 	switch (killer_objp->type) {
 
 	case OBJ_WEAPON:
 		p->killer_objtype=OBJ_WEAPON;
 		p->killer_weapon_index=Weapons[killer_objp->instance].weapon_info_index;
-		if (killer_objp->parent >= 0 && killer_objp->parent < MAX_OBJECTS) {
+		if (killer_objp->parent >= 0 && killer_objp->parent < MAX_OBJECTS && Objects[killer_objp->parent].signature == killer_objp->parent_sig && Objects[killer_objp->parent].type == OBJ_SHIP) {
 			p->killer_species = Ship_info[Ships[Objects[killer_objp->parent].instance].ship_info_index].species;
 
 			if ( &Objects[killer_objp->parent] == Player_obj ) {
@@ -1138,8 +1193,7 @@ static void shiphit_record_player_killer(const object *killer_objp, player *p)
 				strcpy_s(p->killer_parent_name, Ships[Objects[killer_objp->parent].instance].ship_name);
 			}
 		} else {
-			p->killer_species = -1;
-			strcpy_s(p->killer_parent_name, "");
+			record_exited_parent();
 		}
 
 		break;
@@ -1147,23 +1201,27 @@ static void shiphit_record_player_killer(const object *killer_objp, player *p)
 	case OBJ_SHOCKWAVE:
 		p->killer_objtype=OBJ_SHOCKWAVE;
 		p->killer_weapon_index = shockwave_get_weapon_index(killer_objp->instance);
-		p->killer_species = Ship_info[Ships[Objects[killer_objp->parent].instance].ship_info_index].species;
+		if (killer_objp->parent >= 0 && killer_objp->parent < MAX_OBJECTS && Objects[killer_objp->parent].signature == killer_objp->parent_sig && Objects[killer_objp->parent].type == OBJ_SHIP) {
+			p->killer_species = Ship_info[Ships[Objects[killer_objp->parent].instance].ship_info_index].species;
 
-		if ( &Objects[killer_objp->parent] == Player_obj ) {
-			p->flags |= PLAYER_FLAGS_KILLED_SELF_SHOCKWAVE;
-		}
+			if ( &Objects[killer_objp->parent] == Player_obj ) {
+				p->flags |= PLAYER_FLAGS_KILLED_SELF_SHOCKWAVE;
+			}
 
-		if ( (Game_mode & GM_MULTIPLAYER) && ( Objects[killer_objp->parent].flags[Object::Object_Flags::Player_ship]) ) {
-			int pnum;
+			if ( (Game_mode & GM_MULTIPLAYER) && ( Objects[killer_objp->parent].flags[Object::Object_Flags::Player_ship]) ) {
+				int pnum;
 
-			pnum = multi_find_player_by_object( &Objects[killer_objp->parent] );
-			if ( pnum != -1 ) {
-				strcpy_s(p->killer_parent_name, Net_players[pnum].m_player->callsign);
+				pnum = multi_find_player_by_object( &Objects[killer_objp->parent] );
+				if ( pnum != -1 ) {
+					strcpy_s(p->killer_parent_name, Net_players[pnum].m_player->callsign);
+				} else {
+					nprintf(("Network", "Couldn't find player object of shockwave for killer of %s\n", p->callsign));
+				}
 			} else {
-				nprintf(("Network", "Couldn't find player object of shockwave for killer of %s\n", p->callsign));
+				strcpy_s(p->killer_parent_name, Ships[Objects[killer_objp->parent].instance].ship_name);
 			}
 		} else {
-			strcpy_s(p->killer_parent_name, Ships[Objects[killer_objp->parent].instance].ship_name);
+			record_exited_parent();
 		}
 		break;
 
@@ -1346,9 +1404,13 @@ static void ship_hit_music(object *ship_objp, object *other_obj)
 
 		case OBJ_WEAPON:
 			// parent of weapon is object num of ship that fired it
-			parent = &Objects[other_obj->parent];
-			if (parent->signature == other_obj->parent_sig)
-				attacker_team = Ships[parent->instance].team;
+			if (other_obj->parent >= 0) {
+				parent = &Objects[other_obj->parent];
+				if (parent->signature == other_obj->parent_sig)
+					attacker_team = Ships[parent->instance].team;
+			} else {
+				attacker_team = Weapons[other_obj->instance].team;
+			}
 			break;
 
 		default:
@@ -1629,7 +1691,11 @@ static void player_died_start(const object *killer_objp)
 		switch (killer_objp->type) {
 		case OBJ_WEAPON:
 		case OBJ_SHOCKWAVE:
-			other_objp = &Objects[killer_objp->parent];
+			if (killer_objp->parent < 0 || Objects[killer_objp->parent].signature != killer_objp->parent_sig) {
+				other_objp = killer_objp;
+			} else {
+				other_objp = &Objects[killer_objp->parent];
+			}
 			break;
 		case OBJ_SHIP:
 		case OBJ_DEBRIS:
@@ -2296,15 +2362,21 @@ static int maybe_shockwave_damage_adjust(const object *ship_objp, const object *
 	}
 
 	// get max damage and adjust if needed to account for shockwave created from destroyed weapon
+	int wp_index = shockwave_get_weapon_index(other_obj->instance);
 	max_damage = shockwave_get_damage(other_obj->instance);
 	if (shockwave_get_flags(other_obj->instance) & SW_WEAPON_KILL) {
-		max_damage *= 4.0f;
+		// with the flag, weapon_hit() sets SW_WEAPON_KILL only for a weapon that was shot down after arming and
+		// whose dinky damage was not specified, so the weapon's regular shockwave damage is the right restore
+		if ((wp_index >= 0) && The_mission.ai_profile()->flags[AI::Profile_Flags::Consistent_dinky_shockwaves]) {
+			max_damage = Weapon_info[wp_index].shockwave.damage;
+		} else {
+			max_damage *= 4.0f;
+		}
 	}
 
 	// If the shockwave was caused by a weapon, then check if the weapon can deal lethal damage to the ship.
 	// If it cannot, then neither should the shockwave caused by the weapon be able to do the same.
 	// The code for this is copied from part of weapon_get_damage_scale.
-	int wp_index = shockwave_get_weapon_index(other_obj->instance);
 	if ((wp_index >= 0) && Weapon_shockwaves_respect_huge) {
 		wip = &Weapon_info[wp_index];
 
@@ -2354,6 +2426,112 @@ static int maybe_shockwave_damage_adjust(const object *ship_objp, const object *
 	return 1;
 }
 
+// The shield, hull and per-subsystem strength of a ship, recorded before a ship_do_damage() call.  Only filled in while
+// the On Ship Damage hook is active.
+struct ship_damage_snapshot {
+	float hull_strength = 0.0f;
+	float shield_strength = 0.0f;
+	SCP_vector<std::pair<ship_subsys *, float>> subsystem_hits;
+};
+
+static void ship_take_damage_snapshot(object *ship_objp, ship_damage_snapshot &snapshot)
+{
+	ship *shipp = &Ships[ship_objp->instance];
+	snapshot.hull_strength = ship_objp->hull_strength;
+	snapshot.shield_strength = shield_get_strength(ship_objp);
+	snapshot.subsystem_hits.clear();
+	for (ship_subsys *subsys = GET_FIRST(&shipp->subsys_list); subsys != END_OF_LIST(&shipp->subsys_list); subsys = GET_NEXT(subsys)) {
+		snapshot.subsystem_hits.emplace_back(subsys, subsys->current_hits);
+	}
+}
+
+// Runs the On Ship Damage hook for one ship_do_damage() call, reporting what the ship lost since the snapshot.
+// Does nothing if the ship lost none of its shield, hull or subsystem strength.
+static void ship_run_damage_hook(object *ship_objp, object *other_obj, int weapon_info_index, int damage_type_idx, int quadrant, DamageSource source, bool wash_damage, const ship_damage_snapshot &before)
+{
+	const float shield_damage = MAX(0.0f, before.shield_strength - shield_get_strength(ship_objp));
+	const float hull_damage = MAX(0.0f, MAX(0.0f, before.hull_strength) - MAX(0.0f, ship_objp->hull_strength));
+
+	bool subsystem_hit = false;
+	for (const auto &entry : before.subsystem_hits) {
+		if (entry.first->current_hits < entry.second) {
+			subsystem_hit = true;
+			break;
+		}
+	}
+	if (shield_damage <= 0.0f && hull_damage <= 0.0f && !subsystem_hit) {
+		return;
+	}
+	const bool lethal_hit = before.hull_strength > 0.0f && ship_objp->hull_strength <= 0.0f;
+
+	// the subsystems that lost strength, keyed by canonical subsystem name
+	luacpp::LuaTable subsystem_losses = luacpp::LuaTable::create(Script_system.GetLuaSession());
+	for (const auto &entry : before.subsystem_hits) {
+		const float lost = entry.second - entry.first->current_hits;
+		if (lost > 0.0f) {
+			subsystem_losses.addValue(ship_subsys_get_canonical_name(entry.first), lost);
+		}
+	}
+
+	const weapon_info *wip = Weapon_info.in_bounds(weapon_info_index) ? &Weapon_info[weapon_info_index] : nullptr;
+	if (!Damage_types.in_bounds(damage_type_idx) && wip != nullptr) {
+		damage_type_idx = wip->damage_type_idx;
+	}
+	const char *damage_type = Damage_types.in_bounds(damage_type_idx) ? Damage_types[damage_type_idx].name : "UNKNOWN";
+
+	const char *source_kind = "OTHER";
+	if (source == DamageSource::Collision) {
+		source_kind = "COLLISION";
+	} else if (source == DamageSource::Explosion) {
+		source_kind = "EXPLOSION";
+	} else if (wash_damage) {
+		source_kind = "WASH";
+	} else if (other_obj == ship_objp) {
+		source_kind = "SELF";
+	} else if (other_obj != nullptr) {
+		switch (other_obj->type) {
+			case OBJ_WEAPON:
+				source_kind = "NON_BEAM_WEAPON";
+				break;
+			case OBJ_BEAM:
+				source_kind = "BEAM";
+				break;
+			case OBJ_SHOCKWAVE:
+				source_kind = "SHOCKWAVE";
+				break;
+			default:
+				break;
+		}
+	}
+
+	object *attacker_objp = nullptr;
+	if (other_obj != nullptr) {
+		if (other_obj->type == OBJ_BEAM) {
+			int parent_objnum = beam_get_parent(other_obj);
+			if (parent_objnum >= 0) {
+				attacker_objp = &Objects[parent_objnum];
+			}
+		} else if (other_obj->type == OBJ_SHIP) {
+			attacker_objp = other_obj;
+		} else if (other_obj->parent >= 0 && other_obj->parent < MAX_OBJECTS && Objects[other_obj->parent].signature == other_obj->parent_sig) {
+			attacker_objp = &Objects[other_obj->parent];
+		}
+	}
+
+	scripting::hooks::OnShipDamage->run(scripting::hooks::ShipDamageConditions{ &Ships[ship_objp->instance], weapon_info_index },
+		scripting::hook_param_list(
+			scripting::hook_param("Target", 'o', ship_objp),
+			scripting::hook_param("Source", 'o', other_obj, other_obj != nullptr),
+			scripting::hook_param("Attacker", 'o', attacker_objp, attacker_objp != nullptr),
+			scripting::hook_param("SourceKind", 's', source_kind),
+			scripting::hook_param("DamageType", 's', damage_type),
+			scripting::hook_param("ShieldDamage", 'f', shield_damage),
+			scripting::hook_param("HullDamage", 'f', hull_damage),
+			scripting::hook_param("SubsystemDamage", 't', subsystem_losses),
+			scripting::hook_param("Quadrant", 'i', quadrant),
+			scripting::hook_param("LethalHit", 'b', lethal_hit)));
+}
+
 // ------------------------------------------------------------------------
 // ship_do_damage()
 //
@@ -2372,7 +2550,7 @@ static int maybe_shockwave_damage_adjust(const object *ship_objp, const object *
 // Goober5000 - sanity checked this whole function in the case that other_obj is NULL, which
 // will happen with the explosion-effect sexp
 void ai_update_lethality(const object *ship_objp, const object *weapon_obj, float damage);
-static void ship_do_damage(object *ship_objp, object *other_obj, const vec3d *hitpos, float damage, int quadrant, int submodel_num, int damage_type_idx = -1, bool wash_damage = false, float hit_dot = 1.f, const vec3d* hit_normal = nullptr, const vec3d* local_hitpos = nullptr)
+static void ship_do_damage(object *ship_objp, object *other_obj, const vec3d *hitpos, float damage, int quadrant, int submodel_num, int damage_type_idx = -1, bool wash_damage = false, float hit_dot = 1.f, const vec3d* hit_normal = nullptr, const vec3d* local_hitpos = nullptr, DamageSource source = DamageSource::Inferred)
 {
 //	mprintf(("doing damage\n"));
 
@@ -2387,6 +2565,13 @@ static void ship_do_damage(object *ship_objp, object *other_obj, const vec3d *hi
 
 	Assertion(ship_objp->instance >= 0 && ship_objp->type == OBJ_SHIP, "invalid ship target in ship_do_damage");
 	shipp = &Ships[ship_objp->instance];
+	// snapshot for the On Ship Damage hook, which reports what the ship actually lost
+	const bool damage_hook_active = scripting::hooks::OnShipDamage->isActive();
+	bool damage_hook_ran = false;
+	ship_damage_snapshot damage_before;
+	if (damage_hook_active) {
+		ship_take_damage_snapshot(ship_objp, damage_before);
+	}
 
 	// maybe adjust damage done by shockwave for BIG|HUGE
 	maybe_shockwave_damage_adjust(ship_objp, other_obj, &damage);
@@ -2423,7 +2608,7 @@ static void ship_do_damage(object *ship_objp, object *other_obj, const vec3d *hi
 
 	if (other_obj && other_obj->parent >= 0 && Objects[other_obj->parent].signature == other_obj->parent_sig) {
 		if(Objects[other_obj->parent].flags[Object::Object_Flags::Player_ship])
-			difficulty_scale_factor *= The_mission.ai_profile->player_damage_inflicted_scale[Game_skill_level];
+			difficulty_scale_factor *= The_mission.ai_profile()->player_damage_inflicted_scale[Game_skill_level];
 	}
 
 	MONITOR_INC( ShipHits, 1 );
@@ -2448,7 +2633,7 @@ static void ship_do_damage(object *ship_objp, object *other_obj, const vec3d *hi
 			// Do a little "skill" balancing for the player in single player and coop multiplayer
 			if (ship_objp->flags[Object::Object_Flags::Player_ship])	{
 				// Nuke - store it in a couple factor and we will apply it where needed
-				difficulty_scale_factor *= The_mission.ai_profile->player_damage_scale[Game_skill_level];
+				difficulty_scale_factor *= The_mission.ai_profile()->player_damage_scale[Game_skill_level];
 			}		
 		}
 	}
@@ -2563,8 +2748,8 @@ static void ship_do_damage(object *ship_objp, object *other_obj, const vec3d *hi
 			
 			// Unless the backwards compatible flag is on, remove difficulty scaling as well
 			// The hull/subsystem code below will re-add it where necessary
-			if (!The_mission.ai_profile->flags[AI::Profile_Flags::Carry_shield_difficulty_scaling_bug])
-			remaining_damage /= difficulty_scale_factor;
+			if (!The_mission.ai_profile()->flags[AI::Profile_Flags::Carry_shield_difficulty_scaling_bug])
+				remaining_damage /= difficulty_scale_factor;
 			
 			// the rest of the damage is what overflowed from the shield damage and pierced
 			damage = remaining_damage + (damage * piercing_pct);
@@ -2658,10 +2843,19 @@ static void ship_do_damage(object *ship_objp, object *other_obj, const vec3d *hi
 //						diag_printf2("Simulated Hull for Ship %s hit, dropping from %.32f to %d.\n", shipp->ship_name, (int) ( ship_objp->sim_hull_strength * 100 ), (int) ( ( ship_objp->sim_hull_strength - damage ) * 100 ) );
 						ship_objp->sim_hull_strength -= damage;
 						ship_objp->sim_hull_strength = MAX(0.0f, ship_objp->sim_hull_strength);
+						if (damage_hook_active) {
+							ship_run_damage_hook(ship_objp, other_obj, weapon_info_index, damage_type_idx, quadrant, source, wash_damage, damage_before);
+						}
 						return;
 					}
 				}
 				ship_objp->hull_strength -= damage;
+
+				// a lethal hit runs the hook now, before the ship's death processing below
+				if (damage_hook_active && ship_objp->hull_strength <= 0.0f) {
+					ship_run_damage_hook(ship_objp, other_obj, weapon_info_index, damage_type_idx, quadrant, source, wash_damage, damage_before);
+					damage_hook_ran = true;
+				}
 			}
 
 			// let damage gauge know that player ship just took damage
@@ -2699,7 +2893,7 @@ static void ship_do_damage(object *ship_objp, object *other_obj, const vec3d *hi
 						// Goober5000 - only count beams fired by fighters or bombers unless the ai profile says different
 						if (bobjn >= 0)
 						{
-							if ( !(The_mission.ai_profile->flags[AI::Profile_Flags::Include_beams_in_stat_calcs]) && 
+							if ( !(The_mission.ai_profile()->flags[AI::Profile_Flags::Include_beams_in_stat_calcs]) && 
 								 !(Ship_info[Ships[Objects[bobjn].instance].ship_info_index].is_fighter_bomber()) &&
 								 !(Objects[bobjn].flags[Object::Object_Flags::Player_ship]) ) {
 								bobjn = -1;
@@ -2759,6 +2953,10 @@ static void ship_do_damage(object *ship_objp, object *other_obj, const vec3d *hi
 				}
 			}
 		}
+	}
+
+	if (damage_hook_active && !damage_hook_ran) {
+		ship_run_damage_hook(ship_objp, other_obj, weapon_info_index, damage_type_idx, quadrant, source, wash_damage, damage_before);
 	}
 
 	if (!global_damage) {
@@ -2967,7 +3165,7 @@ void ship_apply_tag(ship *shipp, int tag_level, float tag_time, object *target, 
 // hitpos is in world coordinates.
 // if quadrant is not -1, then that part of the shield takes damage properly.
 // (it might be possible to make `other_obj` const, but that would set off another const-cascade)
-void ship_apply_local_damage(object *ship_objp, object *other_obj, const vec3d *hitpos, float damage, int damage_type_idx, int quadrant, bool create_spark, int submodel_num, const vec3d *hit_normal, float hit_dot, const vec3d* local_hitpos)
+void ship_apply_local_damage(object *ship_objp, object *other_obj, const vec3d *hitpos, float damage, int damage_type_idx, int quadrant, bool create_spark, int submodel_num, const vec3d *hit_normal, float hit_dot, const vec3d* local_hitpos, DamageSource source)
 {
 	Assert(ship_objp);	// Goober5000
 	Assert(other_obj);	// Goober5000
@@ -2983,7 +3181,7 @@ void ship_apply_local_damage(object *ship_objp, object *other_obj, const vec3d *
 		//	don't do damage.
 		//	Ie, player can always do damage.  AI can only damage team if that ship is targeted.
 		if (wp->target_num != OBJ_INDEX(ship_objp)) {
-			if ((ship_p->team == wp->team) && !(Objects[other_obj->parent].flags[Object::Object_Flags::Player_ship]) ) {
+			if ((ship_p->team == wp->team) && (other_obj->parent < 0 || !(Objects[other_obj->parent].flags[Object::Object_Flags::Player_ship]))) {
 				// need to play the impact effect(s) for the weapon if we have one, since we won't get the chance to do it later
 				// we won't account for subsystems; that's a lot of extra logic for little benefit in this edge case
 				std::array<std::optional<ConditionData>, NumHitTypes> impact_data = {};
@@ -3036,7 +3234,8 @@ void ship_apply_local_damage(object *ship_objp, object *other_obj, const vec3d *
 		Assert(wip != NULL);
 
 		if (wip->wi_flags[Weapon::Info_Flags::Tag]) {
-			ship_apply_tag(ship_p, wip->tag_level, wip->tag_time, ship_objp, hitpos, wip->SSM_index, wp->team);
+			int tag_team = (other_obj->type == OBJ_BEAM) ? Beams[other_obj->instance].team : wp->team;
+			ship_apply_tag(ship_p, wip->tag_level, wip->tag_time, ship_objp, hitpos, wip->SSM_index, tag_team);
 		}
 	}
 
@@ -3064,7 +3263,7 @@ void ship_apply_local_damage(object *ship_objp, object *other_obj, const vec3d *
 		ship_do_healing(ship_objp, other_obj, hitpos, damage, quadrant, submodel_num, -1, hit_normal, local_hitpos);
 		create_sparks = false;
 	} else {
-		ship_do_damage(ship_objp, other_obj, hitpos, damage, quadrant, submodel_num, damage_type_idx, false, hit_dot, hit_normal, local_hitpos);
+		ship_do_damage(ship_objp, other_obj, hitpos, damage, quadrant, submodel_num, damage_type_idx, false, hit_dot, hit_normal, local_hitpos, source);
 	}
 
 	// DA 5/5/98: move ship_hit_create_sparks() after do_damage() since number of sparks depends on hull strength
@@ -3111,7 +3310,7 @@ void ship_apply_local_damage(object *ship_objp, object *other_obj, const vec3d *
 // You can pass force_center==NULL if you the damage doesn't come from anywhere,
 // like for debug keys to damage an object or something.  It will 
 // assume damage is non-directional and will apply it correctly.   
-void ship_apply_global_damage(object *ship_objp, object *other_obj, const vec3d *force_center, float damage, int damage_type_idx)
+void ship_apply_global_damage(object *ship_objp, object *other_obj, const vec3d *force_center, float damage, int damage_type_idx, DamageSource source)
 {
 	Assert(ship_objp);	// Goober5000 (but not other_obj in case of sexp)
 
@@ -3148,7 +3347,7 @@ void ship_apply_global_damage(object *ship_objp, object *other_obj, const vec3d 
 			ship_do_healing(ship_objp, other_obj, &world_hitpos, damage, -1, damage_type_idx);
 		else
 			// Do damage on local point		
-			ship_do_damage(ship_objp, other_obj, &world_hitpos, damage, shield_quad, -1 , damage_type_idx);
+			ship_do_damage(ship_objp, other_obj, &world_hitpos, damage, shield_quad, -1 , damage_type_idx, false, 1.f, nullptr, nullptr, source);
 	} else {
 		// Since an force_center wasn't specified, this is probably just a debug key
 		// to kill an object.   So pick a shield quadrant and a point on the
@@ -3157,7 +3356,7 @@ void ship_apply_global_damage(object *ship_objp, object *other_obj, const vec3d 
 
 		int n_quadrants = static_cast<int>(ship_objp->shield_quadrant.size());
 		for (int i=0; i<n_quadrants; i++){
-			ship_do_damage(ship_objp, other_obj, &world_hitpos, damage/n_quadrants, i, -1, damage_type_idx);
+			ship_do_damage(ship_objp, other_obj, &world_hitpos, damage/n_quadrants, i, -1, damage_type_idx, false, 1.f, nullptr, nullptr, source);
 		}
 	}
 

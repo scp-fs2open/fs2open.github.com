@@ -28,6 +28,7 @@
 #include "mission/missionparse.h"
 #include "ship/ship.h"	// Needed for Ship_info.size() -MageKing17
 #include "weapon/weapon.h"	// Likewise, needed for Weapon_info.size() -Goober5000
+#include "utils/string_utils.h"
 
 
 
@@ -83,7 +84,7 @@ void multi_campaign_start(char *filename)
 		mission_campaign_next_mission();
 			
 		// setup various filenames and mission names
-		strcpy_s(Netgame.mission_name,Campaign.missions[Campaign.current_mission].name);
+		strcpy_s(Netgame.mission_name,Campaign.missions[Campaign.current_mission].name.get());
 		strcpy_s(Netgame.campaign_name,filename);
 		strcpy_s(Game_current_mission_filename,Netgame.mission_name);
 
@@ -138,7 +139,7 @@ void multi_campaign_next_mission()
 	// now we should be sequencing through the next stage (mission load, etc)
 	// this will eventually be replaced with the real filename of the next mission
 	if(Campaign.current_mission != -1){
-		strcpy_s(Game_current_mission_filename, Campaign.missions[Campaign.current_mission].name);
+		strcpy_s(Game_current_mission_filename, Campaign.missions[Campaign.current_mission].name.get());
 		strcpy_s(Netgame.mission_name,Game_current_mission_filename);			
 
 		// if we're the standalone server, set the mission and campaign names
@@ -175,6 +176,14 @@ void multi_campaign_do_debrief(int player_status)
 	if((Net_player->flags & NETINFO_FLAG_AM_MASTER) && (Campaign.current_mission != -1) && player_status){				
 		// if players want to go to the next mission
 		if(player_status == 1){
+			// as in single player: stored when moving on (a chosen loop counts), not on a replay or retry
+			if((Campaign.next_mission != Campaign.current_mission)
+				|| ((Campaign.missions[Campaign.current_mission].flags & CMISSION_FLAG_HAS_LOOP)
+					&& Campaign.loop_enabled && (Campaign.next_mission == Campaign.loop_mission))){
+				mission_campaign_store_variables(SEXP_VARIABLE_SAVE_ON_MISSION_PROGRESS, false);
+				mission_campaign_store_containers(ContainerType::SAVE_ON_MISSION_PROGRESS, false);
+			}
+
 			// move the multiplayer campaign along
 			multi_campaign_next_mission();			
 
@@ -314,7 +323,7 @@ void multi_campaign_process_update(ubyte *data, header *hinfo)
 
 		// add the filename		
 		GET_STRING(fname);
-		Campaign.missions[cur_mission].name = vm_strdup(fname);
+		Campaign.missions[cur_mission].name = util::unique_copy(fname, false);
 	
 		// add the # of goals and events
 		GET_DATA(val);
@@ -330,7 +339,7 @@ void multi_campaign_process_update(ubyte *data, header *hinfo)
 			Campaign.missions[cur_mission].goals.emplace_back();
 			auto& stored_goal = Campaign.missions[cur_mission].goals.back();
 
-			strncpy_s(stored_goal.name, Mission_goals[idx].name.c_str(), NAME_LENGTH - 1);
+			SCP_truncate_copy(stored_goal.name, Mission_goals[idx].name);
 			stored_goal.status = static_cast<char>(val);
 		}
 
@@ -342,7 +351,7 @@ void multi_campaign_process_update(ubyte *data, header *hinfo)
 			Campaign.missions[cur_mission].events.emplace_back();
 			auto& stored_event = Campaign.missions[cur_mission].events.back();
 
-			strncpy_s(stored_event.name, Mission_events[idx].name.c_str(), NAME_LENGTH - 1);
+			SCP_truncate_copy(stored_event.name, Mission_events[idx].name);
 			stored_event.status = static_cast<char>(val);
 		}
 
@@ -355,18 +364,18 @@ void multi_campaign_process_update(ubyte *data, header *hinfo)
 		// clear the campaign
 		multi_campaign_client_start();
 
-		// read in the # of missions
+		// read in the # of missions and size the missions vector to match
 		GET_DATA(val);
-		Campaign.num_missions = val;
+		Campaign.missions.resize(val);
 		break;
 
 	case MC_CODE_MISSION_NAMES:
 		GET_DATA(item_count);
 		GET_DATA(starting_num);
-		Assert(starting_num + item_count <= Campaign.num_missions);
+		Assert(starting_num + item_count <= sz2i(Campaign.missions.size()));
 		for (idx = starting_num; idx < (starting_num + item_count); ++idx) {
 			GET_STRING(fname);
-			Campaign.missions[idx].name = vm_strdup(fname);
+			Campaign.missions[idx].name = util::unique_copy(fname, false);
 		}
 		break;
 	}
@@ -415,7 +424,7 @@ void multi_campaign_send_debrief_info()
 
 	// add the filename
 	Assert(Campaign.missions[Campaign.current_mission].name != NULL);
-	ADD_STRING(Campaign.missions[Campaign.current_mission].name);
+	ADD_STRING(Campaign.missions[Campaign.current_mission].name.get());
 
 	// add the # of goals and events
 	val = static_cast<ubyte>(Campaign.missions[Campaign.current_mission].goals.size());
@@ -516,7 +525,7 @@ void multi_campaign_send_start(net_player *pl)
 	val = MC_CODE_START;
 	ADD_DATA(val);
 
-	val = static_cast<ubyte>(Campaign.num_missions);
+	val = static_cast<ubyte>(Campaign.missions.size());
 	ADD_DATA(val);
 
 	if (pl != nullptr) {
@@ -539,9 +548,9 @@ void multi_campaign_send_start(net_player *pl)
 	starting_num = 0;
 	ADD_DATA(starting_num);
 
-	for (idx = 0; idx < Campaign.num_missions; idx++) {
+	for (idx = 0; idx < sz2i(Campaign.missions.size()); idx++) {
 		Assert(Campaign.missions[idx].name != NULL);
-		ADD_STRING(Campaign.missions[idx].name);
+		ADD_STRING(Campaign.missions[idx].name.get());
 		++item_count;
 
 		if ( (packet_size + MC_INGAME_DATA_SLOP) > MAX_PACKET_SIZE ) {
@@ -598,7 +607,7 @@ void multi_campaign_send_ingame_start( net_player *pl )
 		packet_type = MC_JIP_INITIAL_PACKET;
 		ADD_DATA(packet_type);
 
-		val = static_cast<ubyte>(Campaign.num_missions);
+		val = static_cast<ubyte>(Campaign.missions.size());
 		ADD_DATA(val);
 
 		multi_io_send_reliable(pl, data, packet_size);
@@ -616,9 +625,9 @@ void multi_campaign_send_ingame_start( net_player *pl )
 		starting_num = 0;
 		ADD_DATA(starting_num);
 
-		for (i = 0; i < Campaign.num_missions; i++) {
+		for (i = 0; i < sz2i(Campaign.missions.size()); i++) {
 			Assert(Campaign.missions[i].name != NULL);
-			ADD_STRING(Campaign.missions[i].name);
+			ADD_STRING(Campaign.missions[i].name.get());
 			++item_count;
 
 			if ( (packet_size + MC_INGAME_DATA_SLOP) > MAX_PACKET_SIZE ) {
@@ -644,7 +653,7 @@ void multi_campaign_send_ingame_start( net_player *pl )
 		multi_io_send_reliable(pl, data, packet_size);
 
 		// send the number and status of all goals event for all previous missions
-		for (i = 0; i < Campaign.num_missions; i++ ) {
+		for (i = 0; i < sz2i(Campaign.missions.size()); i++) {
 			ubyte status;
 
 			// don't do anything if mission hasn't been completed
@@ -680,7 +689,7 @@ void multi_campaign_send_ingame_start( net_player *pl )
 		}	
 
 		// send the goal/event names.
-		for ( i = 0; i < Campaign.num_missions; i++ ) {
+		for (i = 0; i < sz2i(Campaign.missions.size()); i++) {
 			ubyte goal_count, starting_goal_num;
 
 			// first the goal names
@@ -732,7 +741,7 @@ void multi_campaign_send_ingame_start( net_player *pl )
 		}
 
 		// send the goal/event names.
-		for ( i = 0; i < Campaign.num_missions; i++ ) {
+		for (i = 0; i < sz2i(Campaign.missions.size()); i++) {
 			ushort event_count, starting_event_num;
 
 			// first the goal names
@@ -809,7 +818,7 @@ void multi_campaign_process_ingame_start( ubyte *data, header *hinfo )
 
 		// get the number of missions
 		GET_DATA(mission_num);
-		Campaign.num_missions = mission_num;
+		Campaign.missions.resize(mission_num);
 		break;
 
 	case MC_JIP_GE_STATUS:
@@ -860,10 +869,10 @@ void multi_campaign_process_ingame_start( ubyte *data, header *hinfo )
 	case MC_JIP_MISSION_NAMES:
 		GET_DATA(num_missions);
 		GET_DATA(starting_num);
-		Assert(starting_num + num_missions <= Campaign.num_missions);
+		Assert(starting_num + num_missions <= sz2i(Campaign.missions.size()));
 		for (i = starting_num; i < (starting_num + num_missions); ++i) {
 			GET_STRING(fname);
-			Campaign.missions[i].name = vm_strdup(fname);
+			Campaign.missions[i].name = util::unique_copy(fname, false);
 		}
 		break;
 

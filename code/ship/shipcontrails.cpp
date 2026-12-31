@@ -27,10 +27,7 @@
 int ct_below_limit(object *objp);
 
 // Goober0500
-bool ct_display_contrails();
-
-// if an object has active contrails
-int ct_has_contrails(ship *shipp);
+bool ct_display_contrails(const ship *shipp);
 
 // update active contrails - moving existing ones, adding new ones where necessary
 void ct_update_contrails(ship *shipp);
@@ -38,9 +35,6 @@ void ct_update_contrails(ship *shipp);
 // create new contrails
 void ct_create_contrails(ship *shipp);
 
-
-// determine if the ship has AB trails
-int ct_has_ABtrails(ship *shipp);
 
 // update active ABtrails - moving existing ones, adding new ones where necessary
 void ct_update_ABtrails(ship *shipp);
@@ -64,20 +58,25 @@ void ct_level_close()
 {	
 }
 
+// let these trails fade out, and forget them
+static void ct_free_trails(SCP_vector<trail*> &trails)
+{
+	for (auto trailp : trails) {
+		if (trailp != nullptr) {
+			trail_object_died(trailp);
+		}
+	}
+
+	trails.clear();
+}
+
 // call when a ship is created to initialize its contrail stuff
 void ct_ship_create(ship *shipp)
 {
-	int idx;
 	Assert(shipp != NULL);
 
-	// null out the ct indices for this guy
-	for(idx=0; idx<MAX_SHIP_CONTRAILS; idx++){
-		shipp->trail_ptr[idx] = NULL;
-	}
-
-	for(idx=0; idx<MAX_SHIP_CONTRAILS; idx++){
-		shipp->ABtrail_ptr[idx] = NULL;
-	}
+	shipp->trail_ptr.clear();
+	shipp->ABtrail_ptr.clear();
 
 
 }
@@ -85,66 +84,42 @@ void ct_ship_create(ship *shipp)
 // call when a ship is deleted to free up its contrail stuff
 void ct_ship_delete(ship *shipp)
 {
-	int idx;		
-
 	Assert(shipp != NULL);
 	// free up any contrails this guy may have had
-	for(idx=0; idx<MAX_SHIP_CONTRAILS; idx++){
-		if(shipp->trail_ptr[idx] != NULL){
-			trail_object_died(shipp->trail_ptr[idx]);
-			shipp->trail_ptr[idx] = NULL;
-		}
-		if(shipp->ABtrail_ptr[idx] != NULL){
-			trail_object_died(shipp->ABtrail_ptr[idx]);
-			shipp->ABtrail_ptr[idx] = NULL;
-		}
-	}
+	ct_free_trails(shipp->trail_ptr);
+	ct_free_trails(shipp->ABtrail_ptr);
 }
 
 // call each frame for processing a ship's contrails
 void ct_ship_process(ship *shipp)
 {
 	// seems like as good a place as any -Bobboau
-	if (shipp->ab_info[0].texture.bitmap_id != -1)
-		ct_ship_process_ABtrails(shipp);
+	ct_ship_process_ABtrails(shipp);
 
 	Assert(shipp != NULL);
 	Assert(shipp->objnum >= 0);
-	
-	// if trails aren't enabled, return
-	if (!ct_display_contrails()) {
-		return;
-	}
 
-	int idx;		
 	object *objp;
 	objp = &Objects[shipp->objnum];
 
 	// if this is not a ship, we don't care
-	if((objp->type != OBJ_SHIP) || (Ship_info[Ships[objp->instance].ship_info_index].ct_count <= 0)){
+	if(objp->type != OBJ_SHIP){
 		return;
 	}
 
 	Assert(objp->instance >= 0);
 	shipp = &Ships[objp->instance];
 
-	// if the object is below the critical limit
-	if(ct_below_limit(objp)){
+	// if the class defines no trails, trails aren't enabled, or the object is below the critical limit
+	if(Ship_info[shipp->ship_info_index].ct_info.empty() || !ct_display_contrails(shipp) || ct_below_limit(objp)){
 		// kill any active trails he has
-		for(idx=0; idx<MAX_SHIP_CONTRAILS; idx++){
-			if(shipp->trail_ptr[idx] != NULL){
-				trail_object_died(shipp->trail_ptr[idx]);
-				shipp->trail_ptr[idx] = NULL;
-			}
-		}
-
-		// don't create or update trails if we're not moving fast enough
+		ct_free_trails(shipp->trail_ptr);
 		return;
 	}
 
 
 	// if the object already has contrails
-	if(ct_has_contrails(shipp)){
+	if(!shipp->trail_ptr.empty()){
 		ct_update_contrails(shipp);
 	}
 	// otherwise add new ones
@@ -165,31 +140,10 @@ int ct_below_limit(object *objp)
 	return objp->phys_info.fspeed < (float) The_mission.contrail_threshold;
 }
 
-// if a ship has active contrails
-int ct_has_contrails(ship *shipp)
-{
-	int idx;
-
-	for(idx=0; idx<MAX_SHIP_CONTRAILS; idx++){
-		if(shipp->trail_ptr[idx] != NULL){
-			return 1;
-		}
-	}
-
-	// no contrails
-	return 0;
-}
-
 // update active contrails - moving existing ones, adding new ones where necessary
 void ct_update_contrails(ship *shipp)
 {
-	// if trails aren't enabled, return
-	if (!ct_display_contrails()) {
-		return;
-	}
-
 	vec3d v1;
-	int idx;
 	ship_info *sip;
 	object *objp;
 
@@ -201,7 +155,7 @@ void ct_update_contrails(ship *shipp)
 	sip = &Ship_info[shipp->ship_info_index];
 
 	// process each contrail	
-	for(idx=0; idx<MAX_SHIP_CONTRAILS; idx++){
+	for(size_t idx=0; idx<shipp->trail_ptr.size(); idx++){
 		// if this is a valid contrail
 			if(shipp->trail_ptr[idx] != NULL){	
 				// get the point for the contrail
@@ -226,13 +180,7 @@ void ct_create_contrails(ship *shipp)
 	return;
 #else
 
-	// if trails aren't enabled, return
-	if (!ct_display_contrails()) {
-		return;
-	}
-
 	vec3d v1;
-	int idx;
 	ship_info *sip;
 	object *objp;
 
@@ -244,7 +192,10 @@ void ct_create_contrails(ship *shipp)
 	sip = &Ship_info[shipp->ship_info_index];
 
 
-	for(idx=0; idx<sip->ct_count; idx++)
+	shipp->trail_ptr.assign(sip->ct_info.size(), nullptr);
+	bool created = false;
+
+	for(size_t idx=0; idx<sip->ct_info.size(); idx++)
 	{
 		//if (this is a neb mision and this is a neb trail) or an ABtrail -Bobboau
 		shipp->trail_ptr[idx] = trail_create(&sip->ct_info[idx]);	
@@ -256,7 +207,13 @@ void ct_create_contrails(ship *shipp)
 			vm_vec_add2(&v1, &objp->pos);
 			trail_add_segment(shipp->trail_ptr[idx], &v1, &objp->orient);
 			trail_add_segment(shipp->trail_ptr[idx], &v1, &objp->orient);
+			created = true;
 		}
+	}
+
+	// trail_create makes nothing on a standalone or with weapon extras turned off; try again next frame
+	if(!created){
+		shipp->trail_ptr.clear();
 	}
 
 #endif
@@ -266,7 +223,6 @@ void ct_create_contrails(ship *shipp)
 // call each frame for processing a ship's ABtrails
 void ct_ship_process_ABtrails(ship *shipp)
 {
-	int idx;		
 	object *objp;
 	ship_info* sip;
 
@@ -276,7 +232,7 @@ void ct_ship_process_ABtrails(ship *shipp)
 	sip=&Ship_info[shipp->ship_info_index];
 
 	// if this is not a ship, we don't care
-	if((objp->type != OBJ_SHIP) || (Ships[objp->instance].ab_count <= 0)){
+	if((objp->type != OBJ_SHIP) || Ships[objp->instance].ab_info.empty()){
 		return;
 	}
 
@@ -290,20 +246,14 @@ void ct_ship_process_ABtrails(ship *shipp)
 
 
 	if(!(objp->phys_info.flags & PF_AFTERBURNER_ON)){ //if the after burners aren't on -Bobboau
-		for(idx=0; idx<MAX_SHIP_CONTRAILS; idx++){
-			if(shipp->ABtrail_ptr[idx] != NULL)
-			{
-				trail_object_died(shipp->ABtrail_ptr[idx]);
-				shipp->ABtrail_ptr[idx] = NULL;
-			}
-		}
+		ct_free_trails(shipp->ABtrail_ptr);
 
 		//No more abtrails
 		return;
 	}
 
 	// if the object already has ABtrails
-	if(ct_has_ABtrails(shipp)){
+	if(!shipp->ABtrail_ptr.empty()){
 		ct_update_ABtrails(shipp);
 	}
 	// otherwise add new ones
@@ -311,15 +261,6 @@ void ct_ship_process_ABtrails(ship *shipp)
 		ct_create_ABtrails(shipp);
 	}
 
-/*	if(shipp->ab_info->stamp > timestamp( (int)(shipp->ab_info->max_life * 1000) )  ){
-		for(idx=0; idx<MAX_SHIP_CONTRAILS; idx++){
-			if(shipp->ABtrail_num[idx] >= 0){
-				trail_object_died(shipp->ABtrail_num[idx]);
-				shipp->ABtrail_num[idx] = (short)-1;
-			}
-		}
-	}
-*/
 }
 
 
@@ -328,7 +269,6 @@ void ct_ship_process_ABtrails(ship *shipp)
 void ct_create_ABtrails(ship *shipp)
 {
 	vec3d v1;
-	int idx;
 	ship_info *sip;
 	object *objp;
 
@@ -345,7 +285,10 @@ void ct_create_ABtrails(ship *shipp)
 
 	if(objp->phys_info.flags & PF_AFTERBURNER_ON){//AB trails-Bobboau
 
-		for(idx=0; idx<shipp->ab_count; idx++)
+		shipp->ABtrail_ptr.assign(shipp->ab_info.size(), nullptr);
+		bool created = false;
+
+		for(size_t idx=0; idx<shipp->ab_info.size(); idx++)
 		{
 		
 			shipp->ABtrail_ptr[idx] = trail_create(&shipp->ab_info[idx]);	
@@ -361,13 +304,14 @@ void ct_create_ABtrails(ship *shipp)
 				} else {
 					trail_set_segment(shipp->ABtrail_ptr[idx], &v1);
 				}
+				created = true;
 			}
 		}
-/*		if( objp == Player_obj){
-			HUD_printf("trailnum %d", shipp->ABtrail_num[0]);
-		}
-*/
 
+		// as in ct_create_contrails: nothing was made, so try again next frame
+		if(!created){
+			shipp->ABtrail_ptr.clear();
+		}
 	}
 }
 
@@ -375,7 +319,6 @@ void ct_create_ABtrails(ship *shipp)
 void ct_update_ABtrails(ship *shipp)
 {
 	vec3d v1;
-	int idx;
 	ship_info *sip;
 	object *objp;
 
@@ -390,7 +333,7 @@ void ct_update_ABtrails(ship *shipp)
 	if (sip->afterburner_trail.bitmap_id < 0)
 		return;
 
-	for(idx=0; idx<MAX_SHIP_CONTRAILS; idx++){
+	for(size_t idx=0; idx<shipp->ABtrail_ptr.size(); idx++){
 		if(objp->phys_info.flags & PF_AFTERBURNER_ON){//ABtrails
 			if(shipp->ABtrail_ptr[idx] != NULL){	
 				// get the point for the contrail
@@ -411,29 +354,11 @@ void ct_update_ABtrails(ship *shipp)
 }
 
 
-// if a ship has active ABtrails
-int ct_has_ABtrails(ship *shipp)
+bool ct_display_contrails(const ship *shipp)
 {
-	int idx;
-	ship_info* sip=&Ship_info[shipp->ship_info_index];
+	if (Ship_info[shipp->ship_info_index].flags[Ship::Info_Flags::Ship_trails_everywhere])
+		return true;
 
-	// if the ship has no afterburner trail bitmap, don't bother with anything
-	if (sip->afterburner_trail.bitmap_id < 0)
-		return 0;
-
-	for(idx=0; idx<MAX_SHIP_CONTRAILS; idx++){
-		if(shipp->ABtrail_ptr[idx] != NULL){
-			return 1;
-		}
-	}
-
-
-	// no contrails
-	return 0;
-}
-
-bool ct_display_contrails()
-{
 	bool display;
 
 	// normally display trails in a full nebula environment

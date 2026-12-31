@@ -4,6 +4,7 @@
 #include "CameraController.h"
 #include "FredRenderer.h"
 #include "Editor.h"
+#include "GraphicsSettings.h"
 #include "IDialogProvider.h"
 #include "ui/ThemeMode.h"
 
@@ -63,6 +64,9 @@ struct ViewSettings {
 	bool Highlight_selectable_subsys = false;
 	int Outline_lod = 1;
 	float Label_font_scale = 1.0f;  // multiplier applied to viewport text labels
+
+	//! Preferences > Graphics. Owns its own persistence and apply rules; see GraphicsSettings.
+	GraphicsSettings Graphics;
 
 	ViewSettings();
 };
@@ -127,6 +131,8 @@ class EditorViewport {
 
 	vec3d orbitCameraGetPivot();
 
+	vec3d selectionMidpoint(int cur_object_index) const;
+
 	int object_check_collision(object* objp, vec3d* p0, vec3d* p1, vec3d* hitpos);
 
 	int select_object(int cx, int cy);
@@ -152,6 +158,10 @@ class EditorViewport {
 	void registerObjectInLayer(int objectIndex);
 
 	bool isObjectVisibleInLayer(const object* objp) const;
+	// Not hidden, on a shown layer, and of a type and IFF that the layer manager shows
+	bool isObjectShown(const object* objp) const;
+	// Call after changing the type or IFF filters. Deselects what they hide, so no command acts on it unseen.
+	void viewFiltersChanged();
 
 
 	// viewpoint -> attach camera to current ship.
@@ -241,6 +251,8 @@ class EditorViewport {
 	ThemeMode Theme_mode = ThemeMode::System;
 
 	DataMenuStyle Data_menu_style = DataMenuStyle::Auto;
+
+	bool Classic_menu_layout = false; // FRED2's Editors and Misc menus instead of the grouped ones
 
 	void saveSettings() const;
 

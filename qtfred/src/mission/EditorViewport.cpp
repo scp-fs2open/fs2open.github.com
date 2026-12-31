@@ -15,6 +15,8 @@
 #include <jumpnode/jumpnode.h>
 #include <mission/missionparse.h>
 #include <prop/prop.h>
+#include <missioneditor/common.h>
+#include <utils/array_utils.h>
 #include <FredApplication.h>
 
 namespace {
@@ -63,6 +65,12 @@ void verticalize_object(matrix* orient) {
 	align_vector_to_axis(&orient->vec.uvec);
 	align_vector_to_axis(&orient->vec.rvec);
 	vm_fix_matrix(orient); // just in case something odd occurs.
+}
+
+// +Layer: lines are unquoted, so ; /* and !* would start a comment and a " would open a quote; the layer lists are quoted
+bool layer_name_is_saveable(const SCP_string& name) {
+	return name.find_first_of("\";") == SCP_string::npos && name.find("/*") == SCP_string::npos &&
+		name.find("!*") == SCP_string::npos;
 }
 
 }
@@ -122,6 +130,7 @@ EditorViewport::EditorViewport(Editor* in_editor, std::unique_ptr<FredRenderer>&
 	syncMissionLayerNames();
 
 	loadSettings();
+	view.Graphics.applyLive();
 
 	fredApp->runAfterInit([this]() { initialSetup(); });
 }
@@ -154,6 +163,8 @@ void EditorViewport::loadSettings() {
 		}
 	}
 
+	Classic_menu_layout                = settings.value("classic_menu_layout",                Classic_menu_layout).toBool();
+
 	view.Universal_heading                 = settings.value("view_universal_heading",                 view.Universal_heading).toBool();
 	view.Show_stars                        = settings.value("view_show_stars",                        view.Show_stars).toBool();
 	view.Show_horizon                      = settings.value("view_show_horizon",                      view.Show_horizon).toBool();
@@ -180,7 +191,10 @@ void EditorViewport::loadSettings() {
 	view.Label_font_scale                  = settings.value("view_label_font_scale",                  view.Label_font_scale).toFloat();
 	camera.setInvertOrbitX(settings.value("camera_invert_orbit_x", camera.getInvertOrbitX()).toBool());
 	camera.setInvertOrbitY(settings.value("camera_invert_orbit_y", camera.getInvertOrbitY()).toBool());
+	camera.setOrbitSelectionMidpoint(settings.value("camera_orbit_selection_midpoint", camera.getOrbitSelectionMidpoint()).toBool());
 	settings.endGroup();
+
+	view.Graphics = GraphicsSettings::load();
 }
 
 void EditorViewport::saveSettings() const {
@@ -202,6 +216,7 @@ void EditorViewport::saveSettings() const {
 	settings.setValue("show_sexp_help_wing_editor",          Show_sexp_help_wing_editor);
 	writeThemeModeSetting(Theme_mode);
 	settings.setValue("data_menu_style",                     static_cast<int>(Data_menu_style));
+	settings.setValue("classic_menu_layout",                 Classic_menu_layout);
 
 	settings.setValue("view_universal_heading",                 view.Universal_heading);
 	settings.setValue("view_show_stars",                        view.Show_stars);
@@ -229,8 +244,12 @@ void EditorViewport::saveSettings() const {
 	settings.setValue("view_label_font_scale",                  view.Label_font_scale);
 	settings.setValue("camera_invert_orbit_x",                  camera.getInvertOrbitX());
 	settings.setValue("camera_invert_orbit_y",                  camera.getInvertOrbitY());
+	settings.setValue("camera_orbit_selection_midpoint",        camera.getOrbitSelectionMidpoint());
 	settings.endGroup();
+
+	view.Graphics.save();
 }
+
 void EditorViewport::needsUpdate() {
 	_renderer->scheduleUpdate();
 }
@@ -302,51 +321,7 @@ void EditorViewport::select_objects(const Marking_box& box) {
 
 	ptr = GET_FIRST(&obj_used_list);
 	while (ptr != END_OF_LIST(&obj_used_list)) {
-		valid = 1;
-		if (ptr->flags.any_of(Object::Object_Flags::Hidden,Object::Object_Flags::Locked_from_editing)) {
-			valid = 0;
-		}
-		if (!isObjectVisibleInLayer(ptr)) {
-			valid = 0;
-		}
-
-		Assert(ptr->type != OBJ_NONE);
-		switch (ptr->type) {
-		case OBJ_WAYPOINT:
-			if (!Show_waypoints) {
-				valid = 0;
-			}
-			break;
-
-		case OBJ_START:
-			if (!view.Show_starts || !view.Show_ships) {
-				valid = 0;
-			}
-			break;
-
-		case OBJ_SHIP:
-			if (!view.Show_ships) {
-				valid = 0;
-			}
-
-			if (!view.Show_iff[Ships[ptr->instance].team]) {
-				valid = 0;
-			}
-
-			break;
-
-		case OBJ_PROP:
-			if (!view.Show_props) {
-				valid = 0;
-			}
-			break;
-
-		case OBJ_JUMP_NODE:
-			if (!view.Show_jump_nodes) {
-				valid = 0;
-			}
-			break;
-		}
+		valid = isObjectShown(ptr) && !ptr->flags[Object::Object_Flags::Locked_from_editing];
 
 		g3_rotate_vertex(&v, &ptr->pos);
 		if (!(v.codes & CC_BEHIND) && valid) {
@@ -479,14 +454,7 @@ void EditorViewport::game_do_frame(const int cur_object_index) {
 				objp = GET_NEXT(objp);
 			}
 
-			objp = GET_FIRST(&obj_used_list);
-			while (objp != END_OF_LIST(&obj_used_list)) {
-				if (objp->flags[Object::Object_Flags::Marked]) {
-					object_moved(objp);
-				}
-
-				objp = GET_NEXT(objp);
-			}
+			marked_objects_moved(cur_object_index);
 
 			editor->missionChanged();
 		}
@@ -498,10 +466,9 @@ void EditorViewport::game_do_frame(const int cur_object_index) {
 	}
 
 	if (camera.getLookatMode() && query_valid_object(cur_object_index)) {
-		float dist;
-
-		dist = vm_vec_dist(&camera.view_pos, &Objects[cur_object_index].pos);
-		vm_vec_scale_add(&camera.view_pos, &Objects[cur_object_index].pos, &camera.view_orient.vec.fvec, -dist);
+		vec3d center = selectionMidpoint(cur_object_index);
+		float dist = vm_vec_dist(&camera.view_pos, &center);
+		vm_vec_scale_add(&camera.view_pos, &center, &camera.view_orient.vec.fvec, -dist);
 	}
 
 	switch (camera.getViewpoint()) {
@@ -540,7 +507,7 @@ void EditorViewport::game_do_frame(const int cur_object_index) {
 }
 
 void EditorViewport::level_controlled() {
-	int cmode, count = 0;
+	int cmode;
 	object* objp;
 
 	cmode = camera.getControlMode();
@@ -572,18 +539,8 @@ void EditorViewport::level_controlled() {
 			objp = GET_NEXT(objp);
 		}
 
-		objp = GET_FIRST(&obj_used_list);
-		while (objp != END_OF_LIST(&obj_used_list)) {
-			if (objp->flags[Object::Object_Flags::Marked]) {
-				object_moved(objp);
-				count++;
-			}
-
-			objp = GET_NEXT(objp);
-		}
-
 		///! \todo Notify.
-		if (count) {
+		if (marked_objects_moved(editor->currentObject) > 0) {
 			editor->missionChanged();
 		}
 
@@ -594,7 +551,7 @@ void EditorViewport::level_controlled() {
 }
 
 void EditorViewport::verticalize_controlled() {
-	int cmode, count = 0;
+	int cmode;
 	object* objp;
 
 	cmode = camera.getControlMode();
@@ -626,18 +583,8 @@ void EditorViewport::verticalize_controlled() {
 			objp = GET_NEXT(objp);
 		}
 
-		objp = GET_FIRST(&obj_used_list);
-		while (objp != END_OF_LIST(&obj_used_list)) {
-			if (objp->flags[Object::Object_Flags::Marked]) {
-				object_moved(objp);
-				count++;
-			}
-
-			objp = GET_NEXT(objp);
-		}
-
 		///! \todo Notify.
-		if (count) {
+		if (marked_objects_moved(editor->currentObject) > 0) {
 			editor->missionChanged();
 		}
 
@@ -663,13 +610,25 @@ void EditorViewport::level_object(matrix* orient) {
 	vm_fix_matrix(orient);
 }
 
+vec3d EditorViewport::selectionMidpoint(int cur_object_index) const
+{
+	vec3d center = ZERO_VECTOR;
+	float radius;
+
+	if (camera.getOrbitSelectionMidpoint() && editor->getNumMarked() > 1 && get_object_bounds(true, &center, &radius)) {
+		return center;
+	}
+
+	return Objects[cur_object_index].pos;
+}
+
 vec3d EditorViewport::orbitCameraGetPivot()
 {
 	vec3d pivot;
 
 	if (query_valid_object(editor->currentObject)) {
-		// Pivot on current object
-		pivot = Objects[editor->currentObject].pos;
+		// Pivot on the selection
+		pivot = selectionMidpoint(editor->currentObject);
 	} else if (!The_grid) {
 		// Pivot on the origin, if no grid
 		pivot = ZERO_VECTOR;
@@ -700,36 +659,7 @@ int EditorViewport::object_check_collision(object* objp, vec3d* p0, vec3d* p1, v
 		return 0;
 	}
 
-	if ((objp->type == OBJ_WAYPOINT) && !view.Show_waypoints) {
-		return 0;
-	}
-
-	if ((objp->type == OBJ_START) && !view.Show_starts) {
-		return 0;
-	}
-
-	if ((objp->type == OBJ_SHIP) || (objp->type == OBJ_START)) {
-		if (!view.Show_ships) {
-			return 0;
-		}
-
-		if (!view.Show_iff[Ships[objp->instance].team]) {
-			return 0;
-		}
-	}
-
-	if ((objp->type == OBJ_PROP) && !view.Show_props) {
-		return 0;
-	}
-
-	if ((objp->type == OBJ_JUMP_NODE) && !view.Show_jump_nodes) {
-		return 0;
-	}
-
-	if (objp->flags.any_of(Object::Object_Flags::Hidden,Object::Object_Flags::Locked_from_editing)) {
-		return 0;
-	}
-	if (!isObjectVisibleInLayer(objp)) {
+	if (!isObjectShown(objp) || objp->flags[Object::Object_Flags::Locked_from_editing]) {
 		return 0;
 	}
 
@@ -816,7 +746,7 @@ int EditorViewport::select_object(int cx, int cy) {
 	}
 
 	for (auto objp = GET_FIRST(&obj_used_list); objp != END_OF_LIST(&obj_used_list); objp = GET_NEXT(objp)) {
-		if (!isObjectVisibleInLayer(objp)) {
+		if (!isObjectShown(objp)) {
 			continue;
 		}
 		g3_rotate_vertex(&vt, &objp->pos);
@@ -831,6 +761,10 @@ int EditorViewport::select_object(int cx, int cy) {
 				}
 			}
 		}
+	}
+
+	if (best < 0) {
+		return -1;
 	}
 
 	if ((Selection_lock && !Objects[best].flags[Object::Object_Flags::Marked]) || Objects[best].flags[Object::Object_Flags::Locked_from_editing]) {
@@ -866,6 +800,12 @@ bool EditorViewport::isLayerVisible(size_t layerIndex) const {
 
 void EditorViewport::syncMissionLayerNames() const {
 	The_mission.fred_layers = _layerNames;
+	The_mission.fred_hidden_layers.clear();
+	for (size_t i = 0; i < _layerNames.size(); ++i) {
+		if (!_layerVisibility[i]) {
+			The_mission.fred_hidden_layers.push_back(_layerNames[i]);
+		}
+	}
 }
 
 void EditorViewport::setObjectLayerByIndex(int objectIndex, size_t layerIndex) {
@@ -907,6 +847,12 @@ bool EditorViewport::addLayer(const SCP_string& name, SCP_string* errorMessage) 
 		}
 		return false;
 	}
+	if (!layer_name_is_saveable(name)) {
+		if (errorMessage != nullptr) {
+			*errorMessage = "Layer names cannot contain quotation marks, semicolons, /* or !*.";
+		}
+		return false;
+	}
 	if (getLayerIndex(name) != static_cast<size_t>(-1)) {
 		if (errorMessage != nullptr) {
 			*errorMessage = "Layer names must be unique.";
@@ -917,6 +863,7 @@ bool EditorViewport::addLayer(const SCP_string& name, SCP_string* errorMessage) 
 	_layerNames.push_back(name);
 	_layerVisibility.push_back(true);
 	syncMissionLayerNames();
+	editor->missionChanged();
 	editor->notifyLayerStructureChanged();
 	editor->notifyLayerListChanged();
 	return true;
@@ -942,16 +889,15 @@ bool EditorViewport::deleteLayer(const SCP_string& name, SCP_string* errorMessag
 
 	std::vector<int> toReassign;
 	for (auto& objectLayer : _objectLayers) {
-		if (objectLayer.second == layerIndex) {
+		if (!array_adjust_index_for_removal(objectLayer.second, layerIndex)) {
 			toReassign.push_back(objectLayer.first);
-		} else if (objectLayer.second > layerIndex) {
-			--objectLayer.second;
 		}
 	}
 	for (int objIdx : toReassign) {
 		setObjectLayerByIndex(objIdx, 0);
 	}
 	syncMissionLayerNames();
+	editor->missionChanged();
 	editor->notifyLayerStructureChanged();
 	editor->notifyLayerListChanged();
 	return true;
@@ -961,6 +907,12 @@ bool EditorViewport::renameLayer(const SCP_string& oldName, const SCP_string& ne
 	if (newName.empty()) {
 		if (errorMessage != nullptr) {
 			*errorMessage = "Layer name cannot be empty.";
+		}
+		return false;
+	}
+	if (!layer_name_is_saveable(newName)) {
+		if (errorMessage != nullptr) {
+			*errorMessage = "Layer names cannot contain quotation marks, semicolons, /* or !*.";
 		}
 		return false;
 	}
@@ -1002,6 +954,7 @@ bool EditorViewport::renameLayer(const SCP_string& oldName, const SCP_string& ne
 	}
 
 	syncMissionLayerNames();
+	editor->missionChanged();
 	editor->notifyLayerStructureChanged();
 	editor->notifyLayerListChanged();
 	return true;
@@ -1025,6 +978,8 @@ bool EditorViewport::setLayerVisibility(const SCP_string& name, bool visible, SC
 		}
 	}
 
+	// saved with the mission, but like the camera position a change of view does not mark the mission changed
+	syncMissionLayerNames();
 	needsUpdate();
 	editor->notifyLayerVisibilityChanged();
 	return true;
@@ -1047,7 +1002,9 @@ bool EditorViewport::getLayerVisibility(const SCP_string& name, bool* visible, S
 
 void EditorViewport::showAllLayers() {
 	std::fill(_layerVisibility.begin(), _layerVisibility.end(), true);
+	syncMissionLayerNames();
 	needsUpdate();
+	editor->notifyLayerVisibilityChanged();
 }
 
 int EditorViewport::getHiddenLayerCount() const {
@@ -1070,6 +1027,11 @@ void EditorViewport::reloadLayersFromMission() {
 	}
 
 	_layerVisibility.resize(_layerNames.size(), true);
+	for (size_t i = 0; i < _layerNames.size(); ++i) {
+		_layerVisibility[i] = std::none_of(The_mission.fred_hidden_layers.begin(),
+			The_mission.fred_hidden_layers.end(),
+			[&](const SCP_string& hidden) { return lcase_equal(hidden, _layerNames[i]); });
+	}
 	syncMissionLayerNames();
 	editor->notifyLayerListChanged();
 
@@ -1202,6 +1164,49 @@ bool EditorViewport::isObjectVisibleInLayer(const object* objp) const {
 		return true;
 	}
 	return isLayerVisible(getObjectLayerIndex(OBJ_INDEX(objp)));
+}
+
+bool EditorViewport::isObjectShown(const object* objp) const {
+	switch (objp->type) {
+	case OBJ_WAYPOINT:
+		if (!view.Show_waypoints) {
+			return false;
+		}
+		break;
+
+	case OBJ_START:
+	case OBJ_SHIP:
+		if (!view.Show_ships || !view.Show_iff[Ships[objp->instance].team] || (objp->type == OBJ_START && !view.Show_starts)) {
+			return false;
+		}
+		break;
+
+	case OBJ_PROP:
+		if (!view.Show_props) {
+			return false;
+		}
+		break;
+
+	case OBJ_JUMP_NODE:
+		if (!view.Show_jump_nodes) {
+			return false;
+		}
+		break;
+
+	default:
+		break;
+	}
+
+	return !objp->flags[Object::Object_Flags::Hidden] && isObjectVisibleInLayer(objp);
+}
+
+void EditorViewport::viewFiltersChanged() {
+	for (auto* objp : list_range(&obj_used_list)) {
+		if (objp->flags[Object::Object_Flags::Marked] && !isObjectShown(objp)) {
+			editor->unmarkObject(OBJ_INDEX(objp));
+		}
+	}
+	needsUpdate();
 }
 
 void EditorViewport::drag_rotate_save_backup() {
@@ -1595,13 +1600,7 @@ int EditorViewport::drag_objects(int x, int y)
 			objp = GET_NEXT(objp);
 		}
 
-		objp = GET_FIRST(&obj_used_list);
-		while (objp != END_OF_LIST(&obj_used_list)) {
-			if (objp->flags[Object::Object_Flags::Marked])
-				object_moved(objp);
-
-			objp = GET_NEXT(objp);
-		}
+		marked_objects_moved(editor->currentObject);
 	}
 
 	editor->missionChanged();
@@ -1708,13 +1707,7 @@ int EditorViewport::drag_rotate_objects(int mouse_dx, int mouse_dy) {
 		objp = GET_NEXT(objp);
 	}
 
-	objp = GET_FIRST(&obj_used_list);
-	while (objp != END_OF_LIST(&obj_used_list)) {
-		if (objp->flags[Object::Object_Flags::Marked])
-			object_moved(objp);
-
-		objp = GET_NEXT(objp);
-	}
+	marked_objects_moved(editor->currentObject);
 
 	editor->missionChanged();
 	return rval;
@@ -1739,70 +1732,31 @@ void EditorViewport::cancel_drag() {
 		objp = GET_NEXT(objp);
 	}
 
+	// Put the docked partners back with the restored objects
+	marked_objects_moved(editor->currentObject);
+
 	button_down = false;
 	moved = false;
 	Dup_drag = 0;
 	needsUpdate();
 }
 void EditorViewport::view_universe(bool just_marked) {
-	int max = 0;
-	float dist, largest = 20.0f;
-	vec3d center, p1, p2;
+	float dist, radius;
+	vec3d center;
 	vertex v;
 	object *ptr;
 
-	if (just_marked)
-		ptr = &Objects[editor->currentObject];
-	else
-		ptr = GET_FIRST(&obj_used_list);
+	const auto shown = [this](const object* objp) { return isObjectShown(objp); };
+	if (!get_object_bounds(just_marked, &center, &radius, shown))
+		return;
 
-	p1.xyz.x = p2.xyz.x = ptr->pos.xyz.x;
-	p1.xyz.y = p2.xyz.y = ptr->pos.xyz.y;
-	p1.xyz.z = p2.xyz.z = ptr->pos.xyz.z;
-
-	ptr = GET_FIRST(&obj_used_list);
-	while (ptr != END_OF_LIST(&obj_used_list)) {
-		if (!just_marked || (ptr->flags[Object::Object_Flags::Marked])) {
-			center = ptr->pos;
-			if (center.xyz.x < p1.xyz.x)
-				p1.xyz.x = center.xyz.x;
-			if (center.xyz.x > p2.xyz.x)
-				p2.xyz.x = center.xyz.x;
-			if (center.xyz.y < p1.xyz.y)
-				p1.xyz.y = center.xyz.y;
-			if (center.xyz.y > p2.xyz.y)
-				p2.xyz.y = center.xyz.y;
-			if (center.xyz.z < p1.xyz.z)
-				p1.xyz.z = center.xyz.z;
-			if (center.xyz.z > p2.xyz.z)
-				p2.xyz.z = center.xyz.z;
-		}
-
-		ptr = GET_NEXT(ptr);
-	}
-
-	vm_vec_avg(&center, &p1, &p2);
-	ptr = GET_FIRST(&obj_used_list);
-	while (ptr != END_OF_LIST(&obj_used_list)) {
-		if (!just_marked || (ptr->flags[Object::Object_Flags::Marked])) {
-			dist = vm_vec_dist_squared(&center, &ptr->pos);
-			if (dist > largest)
-				largest = dist;
-
-			if (OBJ_INDEX(ptr) > max)
-				max = OBJ_INDEX(ptr);
-		}
-
-		ptr = GET_NEXT(ptr);
-	}
-
-	dist = fl_sqrt(largest) + 1.0f;
+	dist = std::max(radius, fl_sqrt(20.0f)) + 1.0f;
 	vm_vec_scale_add(&camera.view_pos, &center, &camera.view_orient.vec.fvec, -dist);
-	g3_set_view_matrix(&camera.view_pos, &camera.view_orient, 0.5f);
+	g3_set_view_matrix(&camera.view_pos, &camera.view_orient, EDITOR_DEFAULT_FOV);
 
 	ptr = GET_FIRST(&obj_used_list);
 	while (ptr != END_OF_LIST(&obj_used_list)) {
-		if (!just_marked || (ptr->flags[Object::Object_Flags::Marked])) {
+		if (just_marked ? ptr->flags[Object::Object_Flags::Marked] : shown(ptr)) {
 			g3_rotate_vertex(&v, &ptr->pos);
 			Assert(!(v.codes & CC_BEHIND));
 			if (g3_project_vertex(&v) & PF_OVERFLOW)
@@ -1811,7 +1765,7 @@ void EditorViewport::view_universe(bool just_marked) {
 			while (v.codes & CC_OFF) {
 				dist += 5.0f;
 				vm_vec_scale_add(&camera.view_pos, &center, &camera.view_orient.vec.fvec, -dist);
-				g3_set_view_matrix(&camera.view_pos, &camera.view_orient, 0.5f);
+				g3_set_view_matrix(&camera.view_pos, &camera.view_orient, EDITOR_DEFAULT_FOV);
 				g3_rotate_vertex(&v, &ptr->pos);
 				if (g3_project_vertex(&v) & PF_OVERFLOW)
 					Int3();
@@ -1823,7 +1777,7 @@ void EditorViewport::view_universe(bool just_marked) {
 
 	dist *= 1.1f;
 	vm_vec_scale_add(&camera.view_pos, &center, &camera.view_orient.vec.fvec, -dist);
-	g3_set_view_matrix(&camera.view_pos, &camera.view_orient, 0.5f);
+	g3_set_view_matrix(&camera.view_pos, &camera.view_orient, EDITOR_DEFAULT_FOV);
 
 	needsUpdate();
 }

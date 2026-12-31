@@ -44,7 +44,6 @@ BEGIN_MESSAGE_MAP(sexp_tree_view, CTreeCtrl)
 	ON_NOTIFY_REFLECT(TVN_BEGINDRAG, OnBegindrag)
 	ON_WM_MOUSEMOVE()
 	ON_WM_LBUTTONUP()
-	ON_WM_DESTROY()
 	ON_WM_LBUTTONDOWN()
 	ON_WM_CHAR()
 	ON_NOTIFY_REFLECT(TVN_KEYDOWN, OnKeyDown)
@@ -171,6 +170,12 @@ void sexp_tree_view::reset_handles()
 
 	for (i=0; i<tree_nodes.size(); i++)
 		tree_nodes[i].handle = nullptr;
+}
+
+BOOL sexp_tree_view::DeleteAllItems()
+{
+	reset_handles();
+	return CTreeCtrl::DeleteAllItems();
 }
 
 // initializes and creates a tree from a given sexp startpoint.
@@ -921,7 +926,11 @@ BOOL sexp_tree_view::OnCommand(WPARAM wParam, LPARAM lParam)
 			_actions.modify_sexp_tree_variable(old_name, sexp_var_index);
 
 			// Don't sort until after modify, since modify uses index
+			if (dlg.m_modified_name || dlg.m_modified_value || dlg.m_modified_type) {
+				SexpTreeActions::refresh_variable_in_open_trees({{old_name, sexp_var_index}});
+			}
 			if (dlg.m_modified_name) {
+				SexpTreeModel::rename_variable_references({{old_name, Sexp_variables[sexp_var_index].variable_name}});
 				sexp_variable_sort();
 			}
 
@@ -1592,7 +1601,7 @@ const static UINT Numbered_data_bitmaps[] = {
 // with all node type bitmaps (operator, data, variable, root, numbered data, etc.).
 void sexp_tree_view::setup(CEdit *ptr)
 {
-	CImageList *pimagelist;
+	CImageList *pimagelist = &m_image_list;
 	CBitmap bitmap;
 
 	help_box = ptr;
@@ -1602,9 +1611,8 @@ void sexp_tree_view::setup(CEdit *ptr)
 		help_box -> SetTabStops(2, (LPINT) stops);
 	}
 
-	pimagelist = GetImageList(TVSIL_NORMAL);
-	if (!pimagelist) {
-		pimagelist = new CImageList();
+	// the image list outlives the window, which is recreated when (for example) the ship editor is reopened
+	if (pimagelist->GetSafeHandle() == nullptr) {
 		pimagelist->Create(16, 16, TRUE/*bMask*/, 2, 22);
 
 		//*****Add generic images
@@ -1665,9 +1673,9 @@ void sexp_tree_view::setup(CEdit *ptr)
 		bitmap.LoadBitmap(IDB_CONTAINER_DATA);
 		pimagelist->Add(&bitmap, (COLORREF)0xFF00FF);
 		bitmap.DeleteObject();
-
-		SetImageList(pimagelist, TVSIL_NORMAL);
 	}
+
+	SetImageList(pimagelist, TVSIL_NORMAL);
 }
 
 // Thin wrapper around CTreeCtrl::InsertItem for inserting a tree item with icon images.
@@ -1675,20 +1683,6 @@ HTREEITEM sexp_tree_view::insert(LPCTSTR lpszItem, int image, int sel_image, HTR
 {
 	return InsertItem(lpszItem, image, sel_image, hParent, hInsertAfter);
 
-}
-
-// MFC destroy handler: cleans up the image list to prevent resource leaks.
-void sexp_tree_view::OnDestroy()
-{
-	CImageList *pimagelist;
-
-	pimagelist = GetImageList(TVSIL_NORMAL);
-	if (pimagelist) {
-		pimagelist->DeleteImageList();
-		delete pimagelist;
-	}
-
-	CTreeCtrl::OnDestroy();
 }
 
 // Returns the HTREEITEM handle for a given tree_nodes[] index.

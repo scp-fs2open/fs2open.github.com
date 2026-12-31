@@ -57,7 +57,10 @@ void saveSlotsTo(ship_weapon& target, const SCP_vector<Bank*>& bankList, bool is
 		}
 		weapons[bank->getBankId()] = bank->getWeaponId();
 		if (bank->getAmmo() != -2) {
-			ammo[bank->getBankId()] = bank->getMaxAmmo() ? fl2ir(bank->getAmmo() * 100.0f / bank->getMaxAmmo()) : 0;
+			// a gun without ammo counts as full, so that a ballistic gun in the same bank doesn't start empty
+			const int no_ammo_percent = isPrimary ? 100 : 0;
+			ammo[bank->getBankId()] =
+				bank->getMaxAmmo() ? fl2ir(bank->getAmmo() * 100.0f / bank->getMaxAmmo()) : no_ammo_percent;
 		}
 		// else: ammo CONFLICT — preserve per-ship ammo
 	}
@@ -208,12 +211,12 @@ void ShipWeaponsDialogModel::initializeData(bool isMultiEdit)
 
 	m_ship = _editor->cur_ship;
 	if (m_ship == -1) {
-		Assertion(_editor->currentObject >= 0 && _editor->currentObject < MAX_OBJECTS, // NOLINT(readability-simplify-boolean-expr)
+		Assertion(_editor->currentObject >= 0 && _editor->currentObject < MAX_OBJECTS,
 			"ShipWeaponsDialog opened with no valid current ship and an out-of-range currentObject (%d)",
 			_editor->currentObject);
 		m_ship = Objects[_editor->currentObject].instance;
 	}
-	Assertion(m_ship >= 0 && m_ship < MAX_SHIPS, // NOLINT(readability-simplify-boolean-expr)
+	Assertion(m_ship >= 0 && m_ship < MAX_SHIPS,
 		"ShipWeaponsDialog resolved to invalid ship index %d", m_ship);
 
 	if (m_isMultiEdit) {

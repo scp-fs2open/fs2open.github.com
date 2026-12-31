@@ -5,18 +5,17 @@
 #include <QActionGroup>
 #include <QtGui/QSurfaceFormat>
 #include <QtWidgets/QLabel>
-#include <QtWidgets/QComboBox>
-#include <QtWidgets/QDoubleSpinBox>
 #include <QtWidgets/QToolBar>
-#include <QtWidgets/QToolButton>
 #include <QtGui/QSurface>
 #include <QCloseEvent>
+#include <QPointer>
 
 #include "missioneditor/missionsave.h"
 
 #include <mission/FredRenderer.h>
 #include <mission/IDialogProvider.h>
 
+#include <functional>
 #include <memory>
 #include <ui/widgets/ObjectComboBox.h>
 
@@ -37,6 +36,7 @@ class PropEditorDialog;
 }
 
 class SceneBrowserPanel;
+class TransformToolBar;
 
 namespace Ui {
 class FredView;
@@ -51,6 +51,7 @@ class FredView: public QMainWindow, public IDialogProvider {
 	void setEditor(Editor* editor, EditorViewport* viewport);
 
 	void loadMissionFile(const QString& pathName, int flags = 0);
+	void registerMissionToolDialog(QWidget* dialog, std::function<QWidget*()> reopen);
 
 	QSurface* getRenderSurface();
 	RenderWidget* getRenderWidget();
@@ -61,6 +62,9 @@ class FredView: public QMainWindow, public IDialogProvider {
 	void showWaypointPathContextMenu(int pathIndex, const QPoint& globalPos);
 
 	void restartAutosaveTimer();
+
+	// Switches between the grouped menus and FRED2's classic Editors and Misc menus.
+	void applyMenuLayout(bool classic);
 
  public slots:
 	void openLoadMissionDialog();
@@ -193,6 +197,7 @@ class FredView: public QMainWindow, public IDialogProvider {
 	void viewWindowActivated();
  protected:
  bool event(QEvent* event) override;
+	bool eventFilter(QObject* watched, QEvent* event) override;
 	void changeEvent(QEvent* event) override;
  	void closeEvent(QCloseEvent* event) override;
 
@@ -204,6 +209,7 @@ class FredView: public QMainWindow, public IDialogProvider {
  private:
 	bool saveMissionToCurrentPath();
 	bool saveMissionAs();
+	void updateWindowTitle();
 	void openAndRunErrorChecker();
 	void autoRunErrorChecker();
 	// Runs the error checker before a save (no mutations, no potential issues).
@@ -217,6 +223,13 @@ class FredView: public QMainWindow, public IDialogProvider {
 	void loadTemplate();
 	bool maybePromptToSaveMissionChanges(const QString& actionDescription);
 	bool isMissionModified() const;
+
+	struct ClosedToolDialog {
+		std::function<QWidget*()> reopen;
+		QByteArray geometry;
+	};
+	bool closeMissionToolDialogs(SCP_vector<ClosedToolDialog>& closed);
+	static void reopenMissionToolDialogs(const SCP_vector<ClosedToolDialog>& closed);
 
 	void on_mission_loaded(const std::string& filepath);
 
@@ -240,6 +253,7 @@ class FredView: public QMainWindow, public IDialogProvider {
 	void initializeStatusBar();
 	void initializePopupMenus();
 	void populateMoveToLayerMenu(int targetObject, QMenu* targetMenu = nullptr);
+	int selectForContextMenu(const SCP_vector<int>& members);
 	void populateCreateShipSubmenu();
 	void populateCreatePropSubmenu();
 	void openLayerManagerDialog();
@@ -281,9 +295,16 @@ class FredView: public QMainWindow, public IDialogProvider {
 	QAction* _controlModeCurrentShip = nullptr;
 
 	QString saveName = nullptr;
+	QString _recoveredFromPath;
 	MissionFormat _missionSaveFormat = MissionFormat::STANDARD;
 
 	std::unique_ptr<Ui::FredView> ui;
+
+	struct MissionToolDialog {
+		QPointer<QWidget> dialog;
+		std::function<QWidget*()> reopen;
+	};
+	SCP_vector<MissionToolDialog> _missionToolDialogs;
 
 	ObjectComboBox* _shipClassBox = nullptr;
 	ObjectComboBox* _propClassBox = nullptr;
@@ -316,10 +337,6 @@ class FredView: public QMainWindow, public IDialogProvider {
 	void onUpdateContextToolbar();
 	void quickRenameCurrentObject();
 
-	void initializeTransformBar();
-	void onUpdateTransformBar();
-	void onTransformEditingFinished();
-
 	QToolBar* _contextToolBar = nullptr;
 	QLabel*   _contextLabel   = nullptr;
 
@@ -331,28 +348,10 @@ class FredView: public QMainWindow, public IDialogProvider {
 	int            _ctxCachedSharedWing         = -2;     // multi-select: shared wing index (-1=none, -2=N/A)
 	waypoint_list* _ctxCachedSharedWaypointList = nullptr;
 
-	QToolBar*       _transformToolBar    = nullptr;
-	QLabel*         _transformLabel      = nullptr;
-	QLabel*         _transformLabelA     = nullptr;
-	QLabel*         _transformLabelB     = nullptr;
-	QLabel*         _transformLabelC     = nullptr;
-	QDoubleSpinBox* _transformA          = nullptr;
-	QDoubleSpinBox* _transformB          = nullptr;
-	QDoubleSpinBox* _transformC          = nullptr;
-	QComboBox*      _transformMoveSpeedCombo = nullptr;
-	QComboBox*      _transformRotSpeedCombo  = nullptr;
+	TransformToolBar* _transformBar = nullptr;
 	// Last camera speeds written to QSettings; lets us persist on change instead of only on close.
 	int             _lastSavedCameraSpeedMove = -1;
 	int             _lastSavedCameraSpeedRot  = -1;
-	QComboBox*      _transformIffCombo   = nullptr;
-	QLabel*         _transformRadiusLabel = nullptr;
-	QToolButton*    _transformLocalBtn   = nullptr;
-	QComboBox*      _transformLayerCombo = nullptr;
-	bool            _tbLayerComboDirty   = true;  // rebuild layer combo only when layer structure changes
-	bool            _tbIffPopulated      = false; // IFF items are populated lazily (tables load after init)
-	bool            _tbLocalMove         = false; // remembered Local preference while in move mode
-	bool            _tbLocalRotate       = false; // remembered Local preference while in rotate mode
-	int             _tbCachedCursorMode  = -1;    // -1 forces per-mode restore on first update
 
 	void onShipClassSelected(int ship_class);
 	void onPropClassSelected(int prop_class);

@@ -78,6 +78,8 @@ public:
 	virtual void build_tree();
 	void clear_tree(const char *op = nullptr);
 	void reset_handles();
+	// deleting the items frees them, so the model's handles are nulled with them
+	BOOL DeleteAllItems();
 	void load_tree(int index, const char *deflt = "true");
 	void add_operator(const char *op, HTREEITEM h = TVI_ROOT);
 	void add_sub_tree(int node, HTREEITEM root);
@@ -89,6 +91,7 @@ public:
 	HTREEITEM	m_h_drag;
 	HTREEITEM	m_h_drop;
 	CImageList	*m_p_image_list;
+	CImageList	m_image_list;	// node icons; a member so that it is freed with the tree however the window is destroyed
 	CEdit *help_box;
 	CEdit *mini_help_box;
 	CPoint m_pt;
@@ -125,7 +128,6 @@ protected:
 	afx_msg void OnBegindrag(NMHDR* pNMHDR, LRESULT* pResult);
 	afx_msg void OnMouseMove(UINT nFlags, CPoint point);
 	afx_msg void OnLButtonUp(UINT nFlags, CPoint point);
-	afx_msg void OnDestroy();
 	afx_msg void OnLButtonDown(UINT nFlags, CPoint point);
 	afx_msg void OnChar(UINT nChar, UINT nRepCnt, UINT nFlags);
 	afx_msg void OnKeyDown(NMHDR* pNMHDR, LRESULT* pResult);

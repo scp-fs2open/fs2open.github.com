@@ -34,7 +34,7 @@ void LabRenderer::onFrame(float frametime) {
 		renderModel(frametime);
 
 		// print out the current pof filename, to help with... something
-		if (strlen(getLabManager()->ModelFilename.c_str())) {
+		if (!uiHidden && strlen(getLabManager()->ModelFilename.c_str())) {
 			SCP_string lab_text = "POF File: " + getLabManager()->ModelFilename + " Detail Level: " + std::to_string(Lab_object_detail_level);
 			gr_get_string_size(&w, &h, lab_text.c_str());
 			gr_set_color_fast(&Color_white);
@@ -256,8 +256,9 @@ void LabRenderer::renderModel(float frametime) {
 
 	gr_reset_clip();
 	gr_set_color_fast(&HUD_color_debug);
-	if (Cmdline_frame_profile) {
-		tracing::frame_profile_process_frame();
+	// The legacy -profile_frame_time text dump. gr_flip() drains the profiler, so this only
+	// renders what the previous frame produced.
+	if (Cmdline_frame_profile && tracing::frame_profiling_active()) {
 		gr_string(gr_screen.center_offset_x + 20, gr_screen.center_offset_y + 100 + gr_get_font_height() + 1,
 			tracing::get_frame_profile_output().c_str(), GR_RESIZE_NONE);
 	}
@@ -303,7 +304,11 @@ void LabRenderer::renderHud(float) {
 	extern float frametotal;
 	extern float Framerate;
 
+	// Call this also when the UI is hidden, because it keeps the frame rate average correct
 	game_get_framerate();
+
+	if (uiHidden)
+		return;
 
 	gr_set_color_fast(&Color_white);
 

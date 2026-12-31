@@ -55,13 +55,15 @@ void string_copy(SCP_string& dest, const CString& src, bool modify = false);
 void convert_multiline_string(CString& dest, const SCP_string& src);
 void convert_multiline_string(CString& dest, const char* src);
 void deconvert_multiline_string(char* dest, const CString& str, size_t max_len);
+void deconvert_multiline_string(std::unique_ptr<char[]> &dest, const CString &str);
 void deconvert_multiline_string(SCP_string& dest, const CString& str);
 void strip_quotation_marks(CString& str);
-void pad_with_newline(CString& str, int max_size);
+void pad_with_newline(CString& str, size_t max_size = std::numeric_limits<size_t>::max());
 void lcl_fred_replace_stuff(CString& text);
 CString get_display_name_for_text_box(const char *orig_name);
 
 bool fred_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps);
+void fred_shutdown();
 void set_physics_controls();
 int dup_object(object* objp);
 int create_object_on_grid(int waypoint_instance = -1, bool prop = false);
@@ -105,7 +107,6 @@ void correct_marking();
 int get_ship_from_obj(int obj);
 int get_ship_from_obj(object* objp);
 void set_valid_dock_points(int ship, int type, CComboBox* box);
-void ai_update_goal_references(sexp_ref_type type, const char* old_name, const char* new_name);
 std::pair<int, sexp_src> query_referenced_in_ai_goals(sexp_ref_type type, const char* name);
 int advanced_stricmp(char* one, char* two);
 int reference_handler(const char* name, sexp_ref_type type, int obj);
@@ -113,9 +114,7 @@ int orders_reference_handler(sexp_src source, int source_index, char* msg);
 int sexp_reference_handler(int node, sexp_src source, int source_index, char* msg);
 char* object_name(int obj);
 const char* get_order_name(ai_goal_mode order);
-void object_moved(object* ptr);
 int invalidate_references(const char* name, sexp_ref_type type);
-int query_whole_wing_marked(int wing);
 
 CJumpNode* jumpnode_get_by_name(const CString& name);
 

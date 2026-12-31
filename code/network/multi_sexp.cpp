@@ -8,6 +8,7 @@
 #include "parse/sexp.h"
 #include "network/multi.h"
 #include "network/multi_log.h"
+#include "network/multiui.h"
 #include "network/multiutil.h"
 
 static const std::uint8_t CALLBACK_TERMINATOR = 255;
@@ -81,8 +82,8 @@ void sexp_network_packet::ensure_space_remains(size_t data_size)
         type[i] = packet_data_type::NOT_DATA;
     }
 
-    // if we have an existing argument count we need to update where to put it too
-    if (current_argument_count) {
+    // the open callback's count field moved with the data
+    if (callback_started) {
         argument_count_index = argument_count_index - sub_packet_size;
     }
 
@@ -142,6 +143,8 @@ void sexp_network_packet::set_data(ubyte * received_packet, int num_ubytes)
 {
     offset = 0;
     op_num = -1;
+    // a packet always starts with a new operator, so a bad count from the last one must not carry over
+    current_argument_count = 0;
 
 	const auto r_data_size = std::min(SEXP_MAX_PACKET_SIZE, num_ubytes);
 	memcpy(data, received_packet, static_cast<size_t>(r_data_size));
@@ -163,6 +166,7 @@ void sexp_network_packet::initialize()
     packet_size = 0;
     argument_count_index = -1;
     current_argument_count = 0;
+    callback_started = false;
 }
 
 void sexp_network_packet::start_callback()
@@ -455,6 +459,17 @@ bool sexp_network_packet::get_int(int & value)
     return true;
 }
 
+// A client that joined in progress never got the ships that were dying when it joined, so a SEXP can name one it doesn't
+// have. Multi_sync_mode stays MULTI_SYNC_INGAME on that client until the next mission.
+static void report_missing_object(const char* type, ushort netsig)
+{
+    if (MULTIPLAYER_CLIENT && (Multi_sync_mode == MULTI_SYNC_INGAME)) {
+        nprintf(("Network", "SEXP packet names net signature %d, which is not a %s here\n", netsig, type));
+    } else {
+        Warning(LOCATION, "SEXP packet names net signature %d, which is not a %s here", netsig, type);
+    }
+}
+
 bool sexp_network_packet::get_ship(int & value)
 {
     ushort netsig;
@@ -475,13 +490,14 @@ bool sexp_network_packet::get_ship(int & value)
         return true;
     }
 
-    Warning(LOCATION, "Current_sexp_network_packet.get_ship called for net signature %d even though it is not a ship", netsig);
+    report_missing_object("ship", netsig);
     return false;
 }
 
 bool sexp_network_packet::get_ship(ship *& shipp)
 {
     int shipnum;
+    shipp = nullptr;
 
     if (get_ship(shipnum)) {
         shipp = &Ships[shipnum];
@@ -495,6 +511,7 @@ bool sexp_network_packet::get_wing(wing *& wingp)
 {
 	int i;
     ushort netsig;
+    wingp = nullptr;
 
     if (!sexp_bytes_left || !current_argument_count) {
         return false;
@@ -519,6 +536,7 @@ bool sexp_network_packet::get_wing(wing *& wingp)
 bool sexp_network_packet::get_object(object *& value)
 {
     ushort netsig;
+    value = nullptr;
 
     if (!sexp_bytes_left || !current_argument_count) {
         return false;
@@ -534,13 +552,14 @@ bool sexp_network_packet::get_object(object *& value)
         return true;
     }
 
-    Warning(LOCATION, "multi_get_object called for non-existent object");
+    report_missing_object("known object", netsig);
     return false;
 }
 
 bool sexp_network_packet::get_parse_object(p_object *& pobjp)
 {
     ushort netsig;
+    pobjp = nullptr;
 
     if (!sexp_bytes_left || !current_argument_count) {
         return false;
@@ -688,6 +707,11 @@ int sexp_network_packet::get_next_operator()
 
 }
 
+bool sexp_network_packet::has_more_data() const
+{
+    return sexp_bytes_left > 0 && current_argument_count > 0;
+}
+
 int sexp_network_packet::get_operator()
 {
     return op_num;
@@ -740,13 +764,12 @@ void sexp_network_packet::finished_callback()
     }
 }
 
-bool sexp_network_packet::sexp_discard_operator()
+void sexp_network_packet::sexp_discard_operator()
 {
     int i;
     ubyte dummy;
-    ubyte terminator;
 
-    // read in a number of bytes equal to the count
+    // read in a number of bytes equal to the count; finished_callback() reads and checks the terminator
     for (i = 0; i<current_argument_count; i++) {
         GET_DATA(dummy);
         sexp_bytes_left--;
@@ -754,23 +777,9 @@ bool sexp_network_packet::sexp_discard_operator()
 
     // clear count for the next op
     current_argument_count = 0;
-
-    GET_DATA(terminator);
-    sexp_bytes_left--;
-    op_num = -1;
-
-    // the operation terminated correctly, probably a new SEXP that this version doesn't support. 
-    if (terminator == CALLBACK_TERMINATOR)
-        return true;
-
-    // packet is probably corrupt
-    else
-        return false;
 }
 
 void sexp_network_packet::discard_remaining_callback_data()
 {
-    if (!sexp_discard_operator()) {
-        Warning(LOCATION, "Attempt to discard remaining data failed! Callback lacks proper termination. Entire packet may be corrupt. Discarding remaining packet");
-    }
+    sexp_discard_operator();
 }

@@ -66,6 +66,16 @@ static bool ai_big_strafe_maybe_retreat(const vec3d *target_pos);
 extern void compute_desired_rvec(vec3d *rvec, const vec3d *goal_pos, const vec3d *cur_pos);
 extern void big_ship_collide_recover_start(const object *objp, const object *big_objp, const vec3d *collision_normal);
 
+// Record the mode being left as the one to return to, unless a dynamic goal is already in progress
+// (in which case previous_mode still refers to the mode that goal interrupted).
+static void ai_big_save_previous_mode(ai_info *aip)
+{
+	if (The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_stale_ai_order_state] && aip->active_goal == AI_ACTIVE_GOAL_DYNAMIC)
+		return;
+
+	aip->previous_mode = aip->mode;
+}
+
 
 //	Called by ai_big_pick_attack_point.
 //	Generates a random attack point.
@@ -476,8 +486,8 @@ bool ai_big_maybe_follow_subsys_path(bool do_dot_check)
 					}
 				}
 				// 2. use radii value in ai_profiles table if specified and no valid point found
-				if (!found_point && The_mission.ai_profile->subsystem_path_radii) {
-					aip->path_goal_dist = The_mission.ai_profile->subsystem_path_radii;
+				if (!found_point && The_mission.ai_profile()->subsystem_path_radii) {
+					aip->path_goal_dist = The_mission.ai_profile()->subsystem_path_radii;
 				}
 				// 3. use default radii value if no valid point or specified radii
 				else {
@@ -499,7 +509,7 @@ bool ai_big_maybe_follow_subsys_path(bool do_dot_check)
 					// for now, only follow the path to the first point
 					if ( aip->path_cur < (aip->path_start+aip->path_length-1) ) {
 						if ( aip->goal_objnum != aip->target_objnum ) {
-							aip->previous_mode = aip->mode;
+							ai_big_save_previous_mode(aip);
 							aip->mode = AIM_NONE;
 							aip->submode = -1;
 							aip->submode_start_time = Missiontime;
@@ -568,7 +578,9 @@ bool ai_new_maybe_reposition_attack_subsys() {
 		vm_rot_point_around_line(&goal_pos, &tgt2pl, angle2goal, &vmd_zero_vector, &cross);
 
 		// then scale in (or out) towards our subsys
-		float new_radius = ((subsys_dist - pl_dist) * (angle2goal / angle2subsys)) + pl_dist;
+		// angle2subsys is exactly 0 when the attacker is in line with the subsystem
+		float angle_fraction = (angle2subsys > 0.0f) ? (angle2goal / angle2subsys) : 1.0f;
+		float new_radius = ((subsys_dist - pl_dist) * angle_fraction) + pl_dist;
 		vm_vec_copy_scale(&world_goal_pos, &goal_pos, new_radius / pl_dist);
 		world_goal_pos += target_objp->pos;
 
@@ -706,7 +718,8 @@ void ai_big_chase_attack(ai_info *aip, ship_info *sip, vec3d *enemy_pos, float d
 						if (vm_vec_dot(&in_vec, &objp->orient.vec.fvec) > 0.0f) {
 							dist = vm_vec_normalize(&in_vec);
 							if ((dist < 200.0f) && (vm_vec_dot(&in_vec, &objp->orient.vec.fvec) > 0.95f)) {
-								if ((Objects[objp->parent].signature == objp->parent_sig) && (vm_vec_dist_quick(&objp->pos, &Objects[objp->parent].pos) < 300.0f)) {
+								if ((objp->parent >= 0) && (Objects[objp->parent].signature == objp->parent_sig) && (Objects[objp->parent].type == OBJ_SHIP) && (vm_vec_dist_quick(&objp->pos, &Objects[objp->parent].pos) < 300.0f)
+									&& !ai_declines_pursuit(Pl_objp, &Objects[objp->parent])) {
 									set_target_objnum(aip, objp->parent);
 									aip->submode = SM_ATTACK;
 									aip->submode_start_time = Missiontime;
@@ -725,9 +738,9 @@ void ai_big_chase_attack(ai_info *aip, ship_info *sip, vec3d *enemy_pos, float d
 		// if moving slowly and attacking a large ship, 
 		// check if need to enter standard strafe mode
 		// including ai_profile flag and if enemy fighters are near
-		if (Pl_objp->phys_info.speed < The_mission.ai_profile->standard_strafe_when_below_speed && 
-			(The_mission.ai_profile->flags[AI::Profile_Flags::Standard_strafe_used_more] || ai_big_maybe_start_strafe(aip, sip))) {
-			aip->previous_mode = aip->mode;
+		if (Pl_objp->phys_info.speed < The_mission.ai_profile()->standard_strafe_when_below_speed && 
+			(The_mission.ai_profile()->flags[AI::Profile_Flags::Standard_strafe_used_more] || ai_big_maybe_start_strafe(aip, sip))) {
+			ai_big_save_previous_mode(aip);
 			aip->mode = AIM_STRAFE;
 			aip->submode_parm0 = Missiontime;	// use parm0 as time strafe mode entered (i.e. MODE start time)
 			ai_big_strafe_position();
@@ -736,7 +749,7 @@ void ai_big_chase_attack(ai_info *aip, ship_info *sip, vec3d *enemy_pos, float d
 
 		//Maybe enter glide strafe (check every 8 seconds, on a different schedule for each ship)
 		if ((sip->can_glide == true) && !(aip->ai_flags[AI::AI_Flags::Kamikaze]) && static_randf((Missiontime + static_rand(aip->shipnum)) >> 19) < aip->ai_glide_strafe_percent) {
-			aip->previous_mode = aip->mode;
+			ai_big_save_previous_mode(aip);
 			aip->mode = AIM_STRAFE;
 			aip->submode_parm0 = Missiontime;	// use parm0 as time strafe mode entered (i.e. MODE start time)
 			aip->submode = AIS_STRAFE_GLIDE_ATTACK;
@@ -1008,7 +1021,7 @@ static void ai_big_maybe_fire_weapons(float dist_to_enemy, float dot_to_enemy)
 // switch ai ship into chase mode
 void ai_big_switch_to_chase_mode(ai_info *aip)
 {
-	aip->previous_mode = aip->mode;
+	ai_big_save_previous_mode(aip);
 	aip->mode = AIM_CHASE;
 	aip->submode = SM_ATTACK;
 	aip->submode_start_time = Missiontime;
@@ -1108,7 +1121,7 @@ void ai_big_chase()
 	} else if (En_objp->flags[Object::Object_Flags::Protected]) {	//	If protected and we're not attacking a subsystem, stop attacking!
 		update_aspect_lock_information(aip, &vec_to_enemy, dist_to_enemy - En_objp->radius, En_objp->radius);
 		aip->target_objnum = -1;
-		if (find_enemy(OBJ_INDEX(Pl_objp), MAX_ENEMY_DISTANCE, The_mission.ai_profile->max_attackers[Game_skill_level]) == -1) {
+		if (find_enemy(OBJ_INDEX(Pl_objp), MAX_ENEMY_DISTANCE, The_mission.ai_profile()->max_attackers[Game_skill_level], ai_targets_for_pursuit(aip)) == -1) {
 			ai_do_default_behavior(Pl_objp);
 			return;
 		}
@@ -1195,15 +1208,12 @@ void ai_big_chase()
 		}
 
 		//	If a collision is expected, pull out!
-		if (!(The_mission.ai_profile->flags[AI::Profile_Flags::Kamikaze_no_collision_avoidance] && aip->ai_flags[AI::AI_Flags::Kamikaze])) {
+		if (!(The_mission.ai_profile()->flags[AI::Profile_Flags::Kamikaze_no_collision_avoidance] && aip->ai_flags[AI::AI_Flags::Kamikaze])) {
 
 			float dist_normal_to_enemy;
 
 			if (vm_vec_mag_squared(&aip->big_attack_surface_normal) > 0.9) {
-				if (aip->ai_profile_flags[AI::Profile_Flags::Improved_subsystem_attack_pathing])
-					dist_normal_to_enemy = fl_abs((dist_to_enemy / vm_vec_dot(&vec_to_enemy, &aip->big_attack_surface_normal)));
-				else // I'm fairly sure this retail code VVV meant to use / instead of * 
-					dist_normal_to_enemy = fl_abs((dist_to_enemy * vm_vec_dot(&vec_to_enemy, &aip->big_attack_surface_normal)));
+				dist_normal_to_enemy = fl_abs((dist_to_enemy * vm_vec_dot(&vec_to_enemy, &aip->big_attack_surface_normal)));
 			}
 			else {
 				// don;t have normal so use a conservative value here
@@ -1403,14 +1413,14 @@ void ai_big_attack_get_data(vec3d *enemy_pos, float *dist_to_enemy, float *dot_t
 		float		weapon_speed;
 
 		//	Compute position of gun in absolute space and use that as fire position.
-		if (po->n_guns > 0 && !(The_mission.ai_profile->flags[AI::Profile_Flags::Ai_aims_from_ship_center])) {
+		if (po->n_guns > 0 && !(The_mission.ai_profile()->flags[AI::Profile_Flags::Ai_aims_from_ship_center])) {
 			pnt = po->gun_banks[0].pnt[0];
-			vm_vec_unrotate(&gun_pos, &pnt, &Pl_objp->orient);
-			vm_vec_add2(&gun_pos, &Pl_objp->pos);
 		} else {
 			//Use the convergence offset, if there is one
 			vm_vec_copy_scale(&pnt, &Ship_info[shipp->ship_info_index].convergence_offset, 1.0f);	
 		}
+		vm_vec_unrotate(&gun_pos, &pnt, &Pl_objp->orient);
+		vm_vec_add2(&gun_pos, &Pl_objp->pos);
 		weapon_speed = ai_get_weapon_speed(&shipp->weapons);
 		
 		set_predicted_enemy_pos_turret(&predicted_enemy_pos, &gun_pos, Pl_objp, enemy_pos, &En_objp->phys_info.vel, weapon_speed, aip->time_enemy_in_range);
@@ -1421,6 +1431,37 @@ void ai_big_attack_get_data(vec3d *enemy_pos, float *dist_to_enemy, float *dot_t
 	update_aspect_lock_information(aip, &vec_to_enemy, *dist_to_enemy, En_objp->radius);
 
 	*enemy_pos = predicted_enemy_pos;
+}
+
+// How far beyond En_objp's bounding box a strafe retreat goes. Under Fix_standard_strafe, strafe_retreat_box_dist is a minimum:
+// the distance is pushed out if needed so that a ship that far out cannot trip the collide time or collide distance check at its current speed.
+static float ai_big_strafe_retreat_dist()
+{
+	const auto profile = The_mission.ai_profile();
+	float retreat_dist = profile->strafe_retreat_box_dist;
+
+	if (profile->flags[AI::Profile_Flags::Fix_standard_strafe]) {
+		float speed = Pl_objp->phys_info.speed;
+		float speed_to_dist_penalty = MAX(0.0f, speed - 50.0f);
+		retreat_dist = MAX(retreat_dist, 0.0f);
+		retreat_dist = MAX(retreat_dist, speed * profile->strafe_retreat_collide_time);
+		retreat_dist = MAX(retreat_dist, profile->strafe_retreat_collide_distance + speed_to_dist_penalty);
+	}
+
+	return retreat_dist;
+}
+
+// Under Fix_standard_strafe, a retreat is done once Pl_objp is as far from En_objp's bounding box as the goal point is.
+// This still ends the retreat if a fast ship flies past the goal point instead of within 70 units of it.
+static bool ai_big_strafe_retreat_far_enough(const vec3d *goal_point)
+{
+	if (!The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_standard_strafe])
+		return false;
+
+	vec3d ship_box_pt, goal_box_pt;
+	get_nearest_bbox_point(En_objp, &Pl_objp->pos, &ship_box_pt);
+	get_nearest_bbox_point(En_objp, goal_point, &goal_box_pt);
+	return vm_vec_dist_squared(&Pl_objp->pos, &ship_box_pt) >= vm_vec_dist_squared(goal_point, &goal_box_pt);
 }
 
 // check to see if Pl_objp has gotten too close to attacking point.. if so, break off by entering
@@ -1440,7 +1481,7 @@ static bool ai_big_strafe_maybe_retreat(const vec3d *target_pos)
 
 	bool collide_time;
 	bool collide_distance;
-	if (The_mission.ai_profile->flags[AI::Profile_Flags::Fix_standard_strafe]) {
+	if (The_mission.ai_profile()->flags[AI::Profile_Flags::Fix_standard_strafe]) {
 		// check if ship facing target, as likely will only collide if facing
 		vec3d vec_to_tpos;
 		vm_vec_normalized_dir(&vec_to_tpos, target_pos, &Pl_objp->pos);
@@ -1449,8 +1490,8 @@ static bool ai_big_strafe_maybe_retreat(const vec3d *target_pos)
 			collide_time = false;
 			collide_distance = false;
 		} else {
-			collide_time = (Pl_objp->phys_info.speed > 0.0f) && (dist_to_target / Pl_objp->phys_info.speed) < (The_mission.ai_profile->strafe_retreat_collide_time);
-			collide_distance = dist_to_target < ((The_mission.ai_profile->strafe_retreat_collide_distance) + speed_to_dist_penalty);
+			collide_time = (Pl_objp->phys_info.speed > 0.0f) && (dist_to_target / Pl_objp->phys_info.speed) < (The_mission.ai_profile()->strafe_retreat_collide_time);
+			collide_distance = dist_to_target < ((The_mission.ai_profile()->strafe_retreat_collide_distance) + speed_to_dist_penalty);
 		}
 	} else {
 		float dist_normal_to_target;
@@ -1460,13 +1501,13 @@ static bool ai_big_strafe_maybe_retreat(const vec3d *target_pos)
 		} else {
 			dist_normal_to_target = 0.2f * dist_to_target;
 		}
-		collide_time = (Pl_objp->phys_info.speed > 0.0f) && (dist_normal_to_target / Pl_objp->phys_info.speed) < (The_mission.ai_profile->strafe_retreat_collide_time);
-		collide_distance = dist_normal_to_target < ((The_mission.ai_profile->strafe_retreat_collide_distance) + speed_to_dist_penalty);
+		collide_time = (Pl_objp->phys_info.speed > 0.0f) && (dist_normal_to_target / Pl_objp->phys_info.speed) < (The_mission.ai_profile()->strafe_retreat_collide_time);
+		collide_distance = dist_normal_to_target < ((The_mission.ai_profile()->strafe_retreat_collide_distance) + speed_to_dist_penalty);
 	}
 
 	//if ((dot_to_enemy > 1.0f - 0.1f * En_objp->radius/(dist_to_enemy + 1.0f)) && (Pl_objp->phys_info.speed > dist_to_enemy/5.0f))
 
-	// Inside 2 sec retreat, setting goal point to box point + strafe_retreat_box_dist
+	// Inside 2 sec retreat, setting goal point to box point + retreat distance
 	// If collision, use std collision resolution.
 	if ( !(aip->ai_flags[AI::AI_Flags::Kamikaze]) && ((aip->ai_flags[AI::AI_Flags::Target_collision]) || (collide_time) || (collide_distance)) ) {
 		if (aip->ai_flags[AI::AI_Flags::Target_collision]) {
@@ -1474,13 +1515,13 @@ static bool ai_big_strafe_maybe_retreat(const vec3d *target_pos)
 			aip->ai_flags.remove(AI::AI_Flags::Target_collision);
 			big_ship_collide_recover_start(Pl_objp, En_objp, nullptr);
 		} else {
-			// too close for comfort so fly to box point + strafe_retreat_box_dist
+			// too close for comfort so fly to box point + retreat distance
 			aip->submode = AIS_STRAFE_RETREAT1;
 			aip->submode_start_time = Missiontime;
 
 			int is_inside;
 			vec3d goal_point;
-			get_world_closest_box_point_with_delta(&goal_point, En_objp, &Pl_objp->pos, &is_inside, The_mission.ai_profile->strafe_retreat_box_dist);
+			get_world_closest_box_point_with_delta(&goal_point, En_objp, &Pl_objp->pos, &is_inside, ai_big_strafe_retreat_dist());
 
 			// set goal point
 			aip->goal_point = goal_point;
@@ -1595,7 +1636,7 @@ void ai_big_strafe_attack()
 	accelerate_ship(aip, accel);
 
 	// if haven't been hit in quite a while, leave strafe mode
-	fix long_enough = fl2f(The_mission.ai_profile->strafe_max_unhit_time);
+	fix long_enough = fl2f(The_mission.ai_profile()->strafe_max_unhit_time);
 	if ( (last_hit > long_enough) && ( (Missiontime - aip->submode_parm0) > long_enough) ) {
 		ai_big_switch_to_chase_mode(aip);
 	}
@@ -1667,7 +1708,7 @@ void ai_big_strafe_glide_attack()
 		//Keep going until we are too far away.
 		//If we are still on approach but too far away, this will still trigger. This will allow us to reposition the target
 		//point and allow for a "jinking" effect.
-		if (target_ship_dist > (The_mission.ai_profile->strafe_retreat_box_dist + target_objp->radius) &&
+		if (target_ship_dist > (The_mission.ai_profile()->strafe_retreat_box_dist + target_objp->radius) &&
 			Missiontime - aip->submode_start_time > i2f(GLIDE_STRAFE_MIN_TIME)) {
 			//This checks whether we are moving toward the target or away from it.  If moving towards, we reset the stage so that we
 			//pick a new attack vector (jinking). If moving away, we're at the end of a run so do a full reset (possibly allowing a 
@@ -1717,7 +1758,7 @@ void ai_big_strafe_glide_attack()
 
 	// if haven't been hit in quite a while, leave strafe mode
 	// (same as ai_big_strafe_attack)
-	fix long_enough = fl2f(The_mission.ai_profile->strafe_max_unhit_time);
+	fix long_enough = fl2f(The_mission.ai_profile()->strafe_max_unhit_time);
 	if ( (Missiontime - aip->last_hit_time > long_enough) && ( (Missiontime - aip->submode_parm0) > long_enough) ) {
 		ai_big_switch_to_chase_mode(aip);
 	}
@@ -1757,7 +1798,7 @@ void ai_big_strafe_retreat1()
 	aip = &Ai_info[Ships[Pl_objp->instance].ai_index];
 
 	dist = vm_vec_dist_quick(&Pl_objp->pos, &aip->goal_point);
-	if ( dist < 70 ) {
+	if ( dist < 70 || ai_big_strafe_retreat_far_enough(&aip->goal_point) ) {
 		aip->submode = AIS_STRAFE_POSITION;
 		aip->submode_start_time = Missiontime;
 //		nprintf(("Alan","Ship %s entering AIS_STRAFE_POSITION\n", Ships[aip->shipnum].ship_name));
@@ -1809,7 +1850,7 @@ void ai_big_strafe_retreat2()
 	}
 
 	dist = vm_vec_dist_quick(&Pl_objp->pos, &aip->goal_point);
-	if ( dist < 70 ) {
+	if ( dist < 70 || ai_big_strafe_retreat_far_enough(&aip->goal_point) ) {
 		aip->submode = AIS_STRAFE_POSITION;
 		aip->submode_start_time = Missiontime;
 //		nprintf(("Alan","Ship %s entering AIS_STRAFE_POSITION\n", Ships[aip->shipnum].ship_name));
@@ -1968,26 +2009,41 @@ int ai_big_maybe_enter_strafe_mode(const object *pl_objp, int weapon_objnum)
 		return 0;
 	}
 
+	if (ai_declines_pursuit(pl_objp, parent_objp)) {
+		return 0;
+	}
+
 	// Maybe the ship which fired the weapon isn't the current target
 	if ( OBJ_INDEX(parent_objp) != aip->target_objnum ) {
-
-//JAS IMPOSSIBLE		if (1) { // consider_target_only ) {
-//JAS IMPOSSIBLE			return 0;
-//JAS IMPOSSIBLE		} else {
 			// switch targets
 			sip = &Ship_info[Ships[parent_objp->instance].ship_info_index];
 			if ( !(sip->is_big_or_huge()) || (sip->flags[Ship::Info_Flags::Transport]) ) {
 				return 0;
 			}
-			set_target_objnum(aip, OBJ_INDEX(parent_objp));
-//JAS IMPOSSIBLE		}
 	}
 
-	ai_big_strafe_maybe_attack_turret(pl_objp, weapon_objp);
+	bool keep_ordered_target = false;
+	if (The_mission.ai_profile()->flags[AI::Profile_Flags::Use_expanded_courage_logic]) {
+		// with expanded courage logic, only ships that pass a courage check respond to a big ship's fire by entering strafe mode
+		if (!ai_passes_courage_check(aip)) {
+			return 0;
+		}
 
-	// if we've got this far, the weapon must have come from the player's target, and it is a 
-	// big/capital ship... so enter strafe mode
-	aip->previous_mode = aip->mode;
+		// ... and if their orders name the ship they are attacking, they strafe that ship even if the fire came from another one
+		keep_ordered_target = (OBJ_INDEX(parent_objp) != aip->target_objnum) && ai_is_attacking_ordered_target(aip);
+	}
+
+	if (!keep_ordered_target) {
+		if ( OBJ_INDEX(parent_objp) != aip->target_objnum ) {
+			set_target_objnum(aip, OBJ_INDEX(parent_objp));
+		}
+
+		ai_big_strafe_maybe_attack_turret(pl_objp, weapon_objp);
+	}
+
+	// if we've got this far, the weapon must have come from a big/capital ship, and our target is one too
+	// (normally the ship which fired, unless we are keeping our target)... so enter strafe mode
+	ai_big_save_previous_mode(aip);
 	aip->mode = AIM_STRAFE;
 	aip->submode_parm0 = Missiontime;	// use parm0 as time strafe mode entered (i.e. MODE start time)
 	aip->submode = AIS_STRAFE_AVOID;
@@ -2010,8 +2066,12 @@ void ai_big_strafe_maybe_attack_turret(const object *ship_objp, const object *we
 
 	// Make decision to attack turret based on AI class.  The better AI ships will realize that
 	// it is better to take out the turrets first on a big ship.
-	if ( (frand()*100) > (aip->ai_courage-15) )
+	if (The_mission.ai_profile()->flags[AI::Profile_Flags::Use_expanded_courage_logic]) {
+		if (!ai_passes_courage_check(aip, -15.0f))
+			return;
+	} else if ( (frand()*100) > (aip->ai_courage-15) ) {
 		return;
+	}
 
 	// If ship is already attacking a subsystem, don't switch
 	if ( aip->targeted_subsys != NULL ) {

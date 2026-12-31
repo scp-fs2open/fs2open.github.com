@@ -178,8 +178,10 @@ namespace AI {
 		Fix_standard_strafe,
 		Fix_ai_target_recovery,	// a) strafing ships that lose their target re-process their orders, like chasing ships already do
 								// b) ships parked in AIM_NONE while holding a standing chase order (attack-any etc.) re-process their orders;
-								// c) target selection skips ships outside the attacker's actively-pursues list, and self-chosen targets
-								//    outside that list are dropped rather than held forever
+								// c) target selection for pursuit (chasing, guard reactions, retaliation) skips ships outside the attacker's
+								//    actively-pursues list; targets held while not chasing are unaffected, and explicitly ordered targets are
+								//    still assigned but not chased or strafed;
+								// d) enemy_wing is reset when a new order takes over (shared with Fix_stale_ai_order_state)
 		Standard_strafe_used_more,
 		Unify_usage_ai_shield_manage_delay,
 		Fix_AI_shield_management_bug,
@@ -200,6 +202,37 @@ namespace AI {
 											// b) completion no longer requires moving 0.1m in a single frame (framerate-dependent)
 		Fix_shockwave_expire_before_do_damage,	// shockwaves whose lifetime is shorter than one frame apply their area damage at least once before expiring
 		Fix_small_ai_recover_after_engines_repaired, // ensure small ship AI can switch back to useful AI modes if engines get repaired
+		Fix_model_path_refresh_randomization,	// a subsystem path keeps its randomized point when the path is refreshed because the target moved
+		Fix_bay_speed_ramp,		// the fighterbay speed ramp covers only the bay path itself, not points that route a departing ship around the carrier, and never exceeds max speed
+		Fix_filtered_chase_achievability, // when checking achievability of filtered chase orders like chase-ship-class and chase-ship-type, treat ships which are protected or not on hostile teams as invalid
+		Fix_stale_ai_order_state,	// a) enemy_wing, guard_*, previous_mode, resume_goal_time, and the targeted subsystem (with its path) are reset when a new order takes over (enemy_wing is also reset under Fix_ai_target_recovery);
+									// b) a dynamic chase saves previous_mode/previous_submode; it and strafe entry leave them alone during an ongoing dynamic goal (evading a weapon still overwrites them, which is harmless since the evade resume re-processes orders);
+									// c) resuming guard duty discards any subsystem target and path left over from the interruption;
+									// d) a ship ordered to guard itself, or to guard a wing it leads (including one that becomes leader mid-mission), treats that goal as unachievable instead of holding it forever
+		Fix_autoaim,				// a) autoaim and auto convergence compute their lead from the firing ship rather than from the player's ship;
+									// b) the player autoaim FOV applies only to player ships, never to AI ones
+		Use_expanded_courage_logic,	// fighters and bombers roll against their courage to decide between their orders and an attacker:
+									// a) when hit by a fighter/bomber while attacking the ship named by an order, carry on if brave enough, otherwise turn on the attacker;
+									// b) for orders that don't name a ship (attack any, wing, class, or type), a) applies only while the target is still locked in by the order;
+									// c) when hit by a larger ship, go after it only if brave enough and not already attacking the ship named by an order, otherwise carry on (and stay in formation, if flying in one);
+									// d) when the time limit for chasing an attacker runs out, resume orders only if brave enough or the attacker is no longer a threat;
+									// e) when hit, or about to be hit, by a big ship's fire while attacking a big ship, enter strafe mode only if brave enough, and keep attacking the ship named by an order even if another ship fired;
+									// f) the existing roll to attack a turret that fired on a strafing ship (courage minus 15) uses the same roll as the above;
+									// g) when hit while getting a lock with an aspect-seeking bomb, ignore the hit only if brave enough, otherwise respond to it as usual
+		Fix_stranded_rearm_queue,	// a ship waiting in a support ship's rearm queue is released when that queue entry is dropped, instead of waiting forever
+		Max_attackers_applies_to_ai,	// a) Max Player Attackers also limits attackers on AI ships, except big and huge ones, and implies Fix_max_attackers;
+										// b) the limit never evicts a ship whose goal attacks that target by name, since the goal would send it straight back;
+										// c) big and huge attackers take no slot, whether in the limiter's count or in the search for a target (nor do their turrets), and are never evicted;
+										//    so a big ship searching for a target isn't turned away from a full one, and a big guard neither evicts anyone nor is refused;
+										// d) orders that pick their own target (chase any, chase ship class or type, destroy turret type, and a fighter attacking after its engines are blown) honor Max Player Attackers rather than a hardcoded 4; with a low cap such an order can find every candidate full, and is then processed again each frame as in retail
+		Fix_max_attackers,	// a) the attacker limit evicts the farthest attacker rather than the closest, and judges whether that ship resumes guarding by its own position and target;
+							// b) it holds the cap when no one can be evicted;
+							// c) it runs only for a ship that really joins the attack: not one already attacking, one that then declines to chase, or one whose target switch is refused
+		Consistent_dinky_shockwaves,	// any shot-down weapon (including area-effect weapons and beam kills) uses its dinky shockwave; huge ships take full damage only if the dinky damage is defaulted
+
+		// internal flags set by mission_apply_era_adjustments(); not parsed from tables, and only consulted when Consistent_dinky_shockwaves is off
+		Era_reduce_shot_down_area_effects,	// a shot-down weapon without a shockwave has its area damage multiplied like a shockwave would be
+		Era_beam_kills_count_as_shot_down,	// a weapon destroyed by a beam uses its dinky shockwave
 
 		NUM_VALUES
 	};

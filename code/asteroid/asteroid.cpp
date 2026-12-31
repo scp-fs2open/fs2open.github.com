@@ -353,8 +353,6 @@ object *asteroid_create(asteroid_field *asfieldp, int asteroid_type, int asteroi
 	asp = &Asteroids[n];
 	asp->asteroid_type = asteroid_type;
 	asp->asteroid_subtype = asteroid_subtype;
-	asp->flags = 0;
-	asp->flags |= AF_USED;
 	asp->check_for_wrap = _timestamp_rand(0, ASTEROID_CHECK_WRAP_TIMESTAMP);
 	asp->check_for_collide = _timestamp_rand(0, ASTEROID_UPDATE_COLLIDE_TIMESTAMP);
 	asp->final_death_time = TIMESTAMP::invalid();
@@ -409,8 +407,10 @@ object *asteroid_create(asteroid_field *asfieldp, int asteroid_type, int asteroi
 	
 	if ( (objnum == -1) || (objnum >= MAX_OBJECTS) ) {
 		mprintf(("Couldn't create asteroid -- out of object slots\n"));
-		return NULL;
+		return nullptr;
 	}
+
+	asp->flags = AF_USED;
 
 	asp->objnum = objnum;
 	asp->model_instance_num = -1;
@@ -1036,7 +1036,7 @@ static void maybe_throw_asteroid()
 			continue;
 		
 		// This should've been greater equal, but alas...
-		if (target.incoming_asteroids > The_mission.ai_profile->max_incoming_asteroids[Game_skill_level])
+		if (target.incoming_asteroids > The_mission.ai_profile()->max_incoming_asteroids[Game_skill_level])
 			continue;
 
 		nprintf(("AI", "Incoming asteroids to %s: %i\n", Ships[target_objp->instance].ship_name, target.incoming_asteroids));
@@ -1486,8 +1486,6 @@ void asteroid_render(object * obj, model_draw_list *scene)
 
 		Assert( asp->flags & AF_USED );
 
-		model_clear_instance( Asteroid_info[asp->asteroid_type].subtypes[asp->asteroid_subtype].model_number);
-
 		model_render_params render_info;
 
 		uint64_t render_flags = MR_IS_ASTEROID;
@@ -1693,7 +1691,7 @@ static void asteroid_do_area_effect(object *asteroid_objp)
 		if ( weapon_area_calc_damage(ship_objp, &asteroid_objp->pos, asip->inner_rad, asip->outer_rad, asip->blast, asip->damage, &blast, &damage, asip->outer_rad) == -1 )
 			continue;
 
-		ship_apply_global_damage(ship_objp, asteroid_objp, &asteroid_objp->pos, damage, asip->damage_type_idx);
+		ship_apply_global_damage(ship_objp, asteroid_objp, &asteroid_objp->pos, damage, asip->damage_type_idx, DamageSource::Explosion);
 		weapon_area_apply_blast(nullptr, ship_objp, &asteroid_objp->pos, blast, false);
 	}	// end for
 }
@@ -1719,7 +1717,7 @@ void asteroid_hit( object * pasteroid_obj, object * other_obj, vec3d * hitpos, f
 		send_asteroid_hit( pasteroid_obj, other_obj, hitpos, damage, force );
 	}
 	
-	if (hitpos && force && The_mission.ai_profile->flags[AI::Profile_Flags::Whackable_asteroids]) {
+	if (hitpos && force && The_mission.ai_profile()->flags[AI::Profile_Flags::Whackable_asteroids]) {
 		vec3d rel_hit_pos = *hitpos - pasteroid_obj->pos;
 		physics_calculate_and_apply_whack(force, &rel_hit_pos, &pasteroid_obj->phys_info, &pasteroid_obj->orient, &pasteroid_obj->phys_info.I_body_inv);
 		pasteroid_obj->phys_info.desired_vel = pasteroid_obj->phys_info.vel;
@@ -2172,7 +2170,7 @@ static SCP_string setup_display_name(SCP_string name)
 	}
 
 	if (split == std::string::npos)
-		return XSTR("Asteroid", 431);
+		return XSTR("asteroid", 431);
 
 	char newName[NAME_LENGTH];
 	strcpy_s(newName, thisSpecies);

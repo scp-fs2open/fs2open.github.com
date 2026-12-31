@@ -349,28 +349,33 @@ BOOL event_editor::OnInitDialog()
 	box = (CComboBox *) GetDlgItem(IDC_AVI_FILENAME);
 	box->ResetContent();
 	box->AddString("<None>");
-	for (i=0; i<Num_messages; i++) {
-		if (Messages[i].avi_info.name) {
-			maybe_add_head(box, Messages[i].avi_info.name);
-		}
-	}
 
 	if (!Disable_hc_message_ani) {
+		maybe_add_head(box, "Head-TP1");
 		maybe_add_head(box, "Head-TP2");
-		maybe_add_head(box, "Head-VC2");
+		maybe_add_head(box, "Head-TP3");
 		maybe_add_head(box, "Head-TP4");
 		maybe_add_head(box, "Head-TP5");
 		maybe_add_head(box, "Head-TP6");
 		maybe_add_head(box, "Head-TP7");
 		maybe_add_head(box, "Head-TP8");
+		maybe_add_head(box, "Head-VP1");
 		maybe_add_head(box, "Head-VP2");
-		maybe_add_head(box, "Head-VP2");
+		maybe_add_head(box, "Head-CM1");
 		maybe_add_head(box, "Head-CM2");
 		maybe_add_head(box, "Head-CM3");
 		maybe_add_head(box, "Head-CM4");
 		maybe_add_head(box, "Head-CM5");
+		maybe_add_head(box, "Head-VC");
+		maybe_add_head(box, "Head-VC2");
 		maybe_add_head(box, "Head-BSH");
 		
+	}
+
+	for (i=0; i<Num_messages; i++) {
+		if (Messages[i].avi_info.name) {
+			maybe_add_head(box, Messages[i].avi_info.name);
+		}
 	}
 
 	for (auto &thisHead : Custom_head_anis) {
@@ -632,11 +637,8 @@ void event_editor::OnButtonOk()
 	// invalidate all sexp references to deleted events.
 	for (const auto &event: Mission_events) {
 		if (!event.result) {
-			SCP_string buf = "<" + event.name + ">";
-
 			// force it to not be too long
-			if (SCP_truncate(buf, NAME_LENGTH - 1))
-				buf.back() = '>';
+			SCP_string buf = "<" + SCP_truncate_copy(event.name, NAME_LENGTH - 3) + ">";
 
 			names.emplace_back(event.name, buf);
 		}
@@ -856,6 +858,8 @@ void event_editor::OnButtonCancel()
 	audiostream_close_file(m_wave_id, 0);
 	m_wave_id = -1;
 
+	// copy the fields on screen into the editor's own lists first, or an edit to the selected event goes unnoticed
+	save();
 	if (query_modified()) {
 		int z = MessageBox("Do you want to keep your changes?", "Close", MB_ICONQUESTION | MB_YESNOCANCEL);
 		if (z == IDCANCEL){
@@ -868,6 +872,17 @@ void event_editor::OnButtonCancel()
 		}
 	}
 
+	close_discarding_changes();
+}
+
+void event_editor::close_discarding_changes()
+{
+	audiostream_close_file(m_wave_id, 0);
+	m_wave_id = -1;
+	// the media names were copied for this editor and only OK hands them to the mission
+	for (auto& msg : m_messages) {
+		message_free_media_names(msg);
+	}
 	theApp.record_window_data(&Events_wnd_data, this);
 	delete Event_editor_dlg;
 	Event_editor_dlg = NULL;
@@ -1516,8 +1531,6 @@ void event_editor::OnInsertMsg()
 
 void event_editor::OnDeleteMsg()
 {
-	char buf[256];
-
 	// handle this case somewhat gracefully
 	Assertion((m_cur_msg >= -1) && (m_cur_msg < (int)m_messages.size()), "Unexpected m_cur_msg value (%d); expected either -1, or between 0-%d. Get a coder!\n", m_cur_msg, (int)m_messages.size() - 1);
 	if((m_cur_msg < 0) || (m_cur_msg >= (int)m_messages.size())){
@@ -1532,9 +1545,9 @@ void event_editor::OnDeleteMsg()
 	}
 
 	((CListBox *) GetDlgItem(IDC_MESSAGE_LIST))->DeleteString(m_cur_msg);
-	sprintf(buf, "<%s>", m_messages[m_cur_msg].name);
-	update_sexp_references(m_messages[m_cur_msg].name, buf, OPF_MESSAGE);
-	update_sexp_references(m_messages[m_cur_msg].name, buf, OPF_MESSAGE_OR_STRING);
+	SCP_string buf = "<" + SCP_truncate_copy(m_messages[m_cur_msg].name, NAME_LENGTH - 3) + ">";
+	update_sexp_references(m_messages[m_cur_msg].name, buf.c_str(), OPF_MESSAGE);
+	update_sexp_references(m_messages[m_cur_msg].name, buf.c_str(), OPF_MESSAGE_OR_STRING);
 
 	m_messages.erase(m_messages.begin() + m_cur_msg); 
 
@@ -1625,18 +1638,21 @@ void event_editor::OnBrowseWave()
 	}
 }
 
-char *event_editor::current_message_name(int i)
+// The event editor works on a local copy of the messages, so the sexp tree must list those rather than Messages[].
+SCP_vector<SCP_string> event_editor::getMessages()
 {
-	if ( (i < 0) || (i >= (int)m_messages.size()) ){
-		return NULL;
-	}
+	SCP_vector<SCP_string> list;
+	list.reserve(m_messages.size());
 
-	return m_messages[i].name;
+	for (const auto& msg : m_messages)
+		list.emplace_back(msg.name);
+
+	return list;
 }
 
-char *event_editor::get_message_list_item(int i)
+bool event_editor::hasDefaultMessageParameter()
 {
-	return m_messages[i].name;
+	return !m_messages.empty();
 }
 
 void event_editor::update_persona()
@@ -1925,7 +1941,7 @@ BOOL event_sexp_tree::OnToolTipText(UINT id, NMHDR *pNMHDR, LRESULT *pResult)
 
 	// Get the mouse position
 	auto pMessage = GetCurrentMessage(); // get mouse pos 
-	ASSERT(pMessage);
+	Assert(pMessage);
 	auto pt = pMessage->pt;
 	ScreenToClient(&pt);
 
@@ -1988,9 +2004,7 @@ void event_sexp_tree::OnCustomDraw(NMHDR* pNMHDR, LRESULT* pResult)
 				{
 					if (ea->r != 255 || ea->g != 255 || ea->b != 255)
 					{
-						// contrast color calculation taken from here:
-						// https://stackoverflow.com/questions/3942878/how-to-decide-font-color-in-white-or-black-depending-on-background-color
-						if ((ea->r*0.299 + ea->g*0.587 + ea->b*0.114) > 149)
+						if (annotation_text_is_dark(ea->r, ea->g, ea->b))
 							pcd->clrText = RGB(0, 0, 0);
 						else
 							pcd->clrText = RGB(255, 255, 255);

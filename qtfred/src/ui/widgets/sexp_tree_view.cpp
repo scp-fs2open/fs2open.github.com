@@ -3,6 +3,7 @@
 #include "mission/Editor.h"
 #include "mission/EditorViewport.h"
 #include "mission/object.h"
+#include "missioneditor/sexp_annotation_model.h"
 
 #include <ui/util/menu.h>
 #include <ui/util/SignalBlockers.h>
@@ -212,7 +213,7 @@ class NoteBadgeDelegate final : public QStyledItemDelegate {
 // Constructor: initializes the QTreeWidget with single selection, hidden header, and custom context menu.
 // Creates the SexpTreeActions layer with references to _model and *this (as ISexpTreeUI).
 // Connects Qt signals: customContextMenuRequested -> customMenuHandler, itemChanged -> handleItemChange,
-// itemSelectionChanged -> handleNewItemSelected, itemDoubleClicked -> openNodeEditor.
+// itemSelectionChanged and currentItemChanged -> handleNewItemSelected, itemDoubleClicked -> openNodeEditor.
 // Installs the NoteBadgeDelegate for column 0 to paint comment badges.
 sexp_tree_view::sexp_tree_view(QWidget* parent) : QTreeWidget(parent), _actions(_model, *this) {
 	setSelectionMode(QTreeWidget::SingleSelection);
@@ -237,6 +238,12 @@ sexp_tree_view::sexp_tree_view(QWidget* parent) : QTreeWidget(parent), _actions(
 	connect(this, &QWidget::customContextMenuRequested, this, &sexp_tree_view::customMenuHandler);
 	connect(this, &QTreeWidget::itemChanged, this, &sexp_tree_view::handleItemChange);
 	connect(this, &QTreeWidget::itemSelectionChanged, this, &sexp_tree_view::handleNewItemSelected);
+	// Qt can change the selection before the current item, and the handler reads the current item
+	connect(this, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* current) {
+		if (current != nullptr && current->isSelected()) {
+			handleNewItemSelected();
+		}
+	});
 	connect(this, &QTreeWidget::itemDoubleClicked, this, &sexp_tree_view::handleDoubleClick);
 
 	setItemDelegateForColumn(0, new NoteBadgeDelegate(this));
@@ -310,6 +317,13 @@ void sexp_tree_view::ui_set_item_text(void* handle, const char* text)
 void sexp_tree_view::ui_set_item_image(void* handle, NodeImage image)
 {
 	applyNodeIcon(static_cast<QTreeWidgetItem*>(handle), image);
+}
+
+// Keep Qt inline editing consistent with the shared model after node type changes.
+void sexp_tree_view::ui_set_item_editable(void* handle, bool editable)
+{
+	auto* item = static_cast<QTreeWidgetItem*>(handle);
+	item->setFlags(item->flags().setFlag(Qt::ItemIsEditable, editable));
 }
 
 // Returns the first child QTreeWidgetItem, or nullptr. Called by _actions to traverse the tree.
@@ -386,7 +400,7 @@ void sexp_tree_view::ui_expand_branch(void* handle)
 void sexp_tree_view::clear_tree(const char* op) {
 	_model.clear_tree_data(nullptr);
 	if (op) {
-		clear();  // QTreeWidget::clear()
+		clear();
 		if (strlen(op)) {
 			_model.set_node(_model.allocate_node(-1), (SEXPT_OPERATOR | SEXPT_VALID), op);
 			build_tree();
@@ -404,12 +418,18 @@ void sexp_tree_view::reset_handles() {
 	}
 }
 
+void sexp_tree_view::clear()
+{
+	reset_handles();
+	QTreeWidget::clear();
+}
+
 // Loads sexp data from the game's Sexp_nodes[] array into the model via _model.load_tree_data(),
 // then clears the Qt widget and rebuilds the visual tree. The index parameter is the starting
 // sexp node index; deflt is the default expression text if index is -1.
 void sexp_tree_view::load_tree(int index, const char* deflt) {
 	_model.load_tree_data(index, deflt);
-	clear();  // QTreeWidget::clear() - clear visual tree
+	clear();
 	build_tree();
 }
 
@@ -587,6 +607,7 @@ QTreeWidgetItem* sexp_tree_view::move_branch(QTreeWidgetItem* source, QTreeWidge
 	// Create the destination item
 	const auto icon = source->icon(0);
 	QTreeWidgetItem* h = insertWithIcon(source->text(0), icon, parent, after);
+	h->setFlags(source->flags());
 	if (idx < tree_nodes.size()) {
 		tree_nodes[idx].handle = h;
 	}
@@ -630,6 +651,7 @@ void sexp_tree_view::copy_branch(QTreeWidgetItem* source, QTreeWidgetItem* paren
 
 	const auto icon = source->icon(0);
 	QTreeWidgetItem* h = insertWithIcon(source->text(0), icon, parent, after);
+	h->setFlags(source->flags());
 	size_t idx = 0;
 	for (; idx < tree_nodes.size(); ++idx) {
 		if (tree_nodes[idx].handle == source) {
@@ -890,7 +912,7 @@ void sexp_tree_view::mouseMoveEvent(QMouseEvent* e)
 // Clears drag state and delegates to QTreeWidget.
 void sexp_tree_view::mouseReleaseEvent(QMouseEvent* e)
 {
-	if (_dragging && _dragSourceRoot) {
+	if (_dragging && _dragSourceRoot && _rootDragEnabled) {
 		auto* dropTarget = itemAt(e->pos());
 		if (dropTarget && isRoot(dropTarget) && dropTarget != _dragSourceRoot) {
 			// OG rule: if moving up, insert_before=true; if moving down, insert_after
@@ -1463,8 +1485,7 @@ QStringList sexp_tree_view::validOperatorsForNode(int nodeIndex) const
 	const int parent = tree_nodes[nodeIndex].parent;
 	const int argIndex = (parent >= 0) ? _model.find_argument_number(parent, nodeIndex) : 0;
 
-	// Original behavior: compute the OPF type expected at this node
-	const int opf = _model.query_node_argument_type(nodeIndex); // handles top-level = OPF_NULL, etc.
+	const int opf = _model.query_node_argument_type(nodeIndex);
 	if (opf < 0)
 		return out;
 
@@ -1493,22 +1514,13 @@ QStringList sexp_tree_view::validOperatorsForNode(int nodeIndex) const
 	return out;
 }
 
-// Decides how to edit a node: roots get inline text edit, operator/data positions with valid
-// operator choices get the operator quick-search popup, and pure data nodes get inline edit.
+// Decides how to edit a node: a root label gets inline text edit, operator/data positions
+// with valid operator choices get the operator quick-search popup, and pure data nodes get inline edit.
 // Relies on validOperatorsForNode() -> _model._opf.get_listing_opf() to determine if operators are available.
 void sexp_tree_view::openNodeEditor(QTreeWidgetItem* item)
 {
 	if (!item || !_interface)
 		return;
-
-	// if this is the root and it's not editable, bail.
-	if (!_interface->getFlags()[TreeFlags::RootEditable] && !item->parent())
-		return;
-
-	if (item && !item->parent()) { // root only
-		beginItemEdit(item);       // sets _currently_editing + calls editItem
-		return;
-	}
 
 	// If an operator popup is already up, ignore
 	if (_opPopupActive && _opPopup && _opPopup->isVisible())
@@ -1522,8 +1534,13 @@ void sexp_tree_view::openNodeEditor(QTreeWidgetItem* item)
 			break;
 		}
 	}
-	if (nodeIdx < 0)
+	// an item with no tree node is a root label (an event or goal name); in cue trees the root is an operator
+	if (nodeIdx < 0) {
+		if (_interface->getFlags()[TreeFlags::RootEditable]) {
+			beginItemEdit(item);
+		}
 		return;
+	}
 
 	// operator chooser vs inline data edit
 	const QStringList ops = validOperatorsForNode(nodeIdx); // uses get_listing_opf(...)
@@ -1693,6 +1710,7 @@ void sexp_tree_view::endOperatorQuickSearch(bool confirm)
 					type |= SEXPT_MODIFIER;
 
 				_actions.replace_data(typed.toUtf8().constData(), type);
+				Q_EMIT modified();
 				setFocus(Qt::OtherFocusReason);
 				return; // done
 			}
@@ -1716,7 +1734,8 @@ void sexp_tree_view::endOperatorQuickSearch(bool confirm)
 	if (confirm && !chosenOp.isEmpty() && node >= 0 && node < static_cast<int>(tree_nodes.size())) {
 		setCurrentItemIndex(node);
 		const int op_num = get_operator_index(chosenOp.toUtf8().constData());
-		if (op_num >= 0) {
+		// typed text can name an operator of the wrong type; only the listed operators fit here
+		if (op_num >= 0 && _opAll.contains(chosenOp)) {
 			_actions.add_or_replace_operator(op_num, /*replace_flag*/ 1);
 			Q_EMIT modified();
 			if (tree_nodes[node].handle)
@@ -1815,9 +1834,10 @@ void sexp_tree_view::insertOperatorAction(int op) {
 	auto* old_item = tree_item_handle(tree_nodes[item_index]);
 	auto* root_parent = old_item ? old_item->parent() : nullptr;
 	const int old_item_index = item_index;
+	const bool is_formula_root = tree_nodes[old_item_index].parent == -1;
 	const int node = _actions.insert_operator(op, root_parent);
 
-	if (_interface->getFlags()[TreeFlags::LabeledRoot] && root_parent != nullptr) {
+	if (is_formula_root && _interface->getFlags()[TreeFlags::LabeledRoot] && root_parent != nullptr) {
 		rootNodeFormulaChanged(old_item_index, node);
 		root_parent->setData(0, FormulaDataRole, node);
 	}
@@ -1882,6 +1902,10 @@ void sexp_tree_view::replaceStringDataHandler() {
 // Sets the _currently_editing flag and calls Qt's editItem() to start inline text editing.
 // The flag ensures that handleItemChange() only processes intentional edits, not programmatic changes.
 void sexp_tree_view::beginItemEdit(QTreeWidgetItem* item) {
+	if (item == nullptr || !item->flags().testFlag(Qt::ItemIsEditable)) {
+		return;
+	}
+
 	_currently_editing = true;
 	
 	editItem(item);
@@ -1966,7 +1990,7 @@ void sexp_tree_view::handleReplaceContainerDataAction(int idx) {
 	expand_branch(handle);
 }
 
-// Slot connected to itemSelectionChanged. Updates the help text panel via update_help(),
+// Slot connected to itemSelectionChanged and currentItemChanged. Updates the help text panel via update_help(),
 // sets item_index to the selected node's tree_nodes[] index, walks up to the root item,
 // and emits selectedRootChanged() with the root's FormulaDataRole value.
 void sexp_tree_view::handleNewItemSelected() {
@@ -2033,9 +2057,14 @@ void sexp_tree_view::applyVisuals(QTreeWidgetItem* it)
 	const auto color = it->data(0, BgColorRole).value<QColor>();
 	it->setToolTip(0, note);
 
-	// Background color for the entire row
 	if (color.isValid()) {
 		it->setBackground(0, QBrush(color));
+		// The text color of the theme can be unreadable on the annotation color
+		it->setForeground(0, QBrush(annotation_text_is_dark(color.red(), color.green(), color.blue()) ? Qt::black : Qt::white));
+	} else {
+		// Give the row the colors of the theme again
+		it->setData(0, Qt::BackgroundRole, QVariant());
+		it->setData(0, Qt::ForegroundRole, QVariant());
 	}
 }
 

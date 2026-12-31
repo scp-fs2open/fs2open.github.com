@@ -14,6 +14,7 @@
 #include "mission/missionmessage.h"
 #include "mission/missionparse.h"
 #include "missioneditor/common.h"
+#include "missioneditor/sexp_tree_model.h"
 
 #include <globalincs/linklist.h>
 #include <globalincs/utility.h>
@@ -1252,7 +1253,7 @@ void ShipEditorDialogModel::setArrivalTarget(const int value)
 	for (auto* ptr = GET_FIRST(&obj_used_list); ptr != END_OF_LIST(&obj_used_list); ptr = GET_NEXT(ptr)) {
 		if (((ptr->type == OBJ_SHIP) || (ptr->type == OBJ_START)) && (ptr->flags[Object::Object_Flags::Marked])) {
 			if (Ships[ptr->instance].wingnum < 0 && value >= 0) {
-				Ships[ptr->instance].arrival_anchor = target_to_anchor(value);
+				set_anchor_target(Ships[ptr->instance].arrival_anchor, Ships[ptr->instance].arrival_path_mask, value);
 			}
 		}
 	}
@@ -1332,12 +1333,11 @@ bool ShipEditorDialogModel::getArrivalCue() const
 	return _updateArrival;
 }
 
-void ShipEditorDialogModel::setArrivalTreeDirty(int formula)
+void ShipEditorDialogModel::setArrivalTreeDirty(const SexpTreeModel& tree)
 {
 	if (_multiEdit && !_updateArrival)
 		return;
 
-	_arrivalTreeFormula = formula;
 	_updateArrival = true;
 
 	for (auto* ptr = GET_FIRST(&obj_used_list); ptr != END_OF_LIST(&obj_used_list); ptr = GET_NEXT(ptr)) {
@@ -1345,9 +1345,11 @@ void ShipEditorDialogModel::setArrivalTreeDirty(int formula)
 			auto i = ptr->instance;
 			if (Ships[i].wingnum >= 0)
 				continue;
-			if (Ships[i].arrival_cue >= 0 && Ships[i].arrival_cue != formula)
+			if (Ships[i].arrival_cue >= 0)
 				free_sexp2(Ships[i].arrival_cue);
-			Ships[i].arrival_cue = formula;
+			// Each ship owns its cue, so serialize a separate expression for each one.
+			Ships[i].arrival_cue = tree.save_tree();
+			_arrivalTreeFormula = Ships[i].arrival_cue;
 		}
 	}
 
@@ -1448,7 +1450,7 @@ void ShipEditorDialogModel::setDepartureTarget(const int value)
 	for (auto* ptr = GET_FIRST(&obj_used_list); ptr != END_OF_LIST(&obj_used_list); ptr = GET_NEXT(ptr)) {
 		if (((ptr->type == OBJ_SHIP) || (ptr->type == OBJ_START)) && (ptr->flags[Object::Object_Flags::Marked])) {
 			if (Ships[ptr->instance].wingnum < 0 && value >= 0) {
-				Ships[ptr->instance].departure_anchor = target_to_anchor(value);
+				set_anchor_target(Ships[ptr->instance].departure_anchor, Ships[ptr->instance].departure_path_mask, value);
 			}
 		}
 	}
@@ -1494,12 +1496,11 @@ bool ShipEditorDialogModel::getDepartureCue() const
 	return _updateDeparture;
 }
 
-void ShipEditorDialogModel::setDepartureTreeDirty(int formula)
+void ShipEditorDialogModel::setDepartureTreeDirty(const SexpTreeModel& tree)
 {
 	if (_multiEdit && !_updateDeparture)
 		return;
 
-	_departureTreeFormula = formula;
 	_updateDeparture = true;
 
 	for (auto* ptr = GET_FIRST(&obj_used_list); ptr != END_OF_LIST(&obj_used_list); ptr = GET_NEXT(ptr)) {
@@ -1507,9 +1508,11 @@ void ShipEditorDialogModel::setDepartureTreeDirty(int formula)
 			auto i = ptr->instance;
 			if (Ships[i].wingnum >= 0)
 				continue;
-			if (Ships[i].departure_cue >= 0 && Ships[i].departure_cue != formula)
+			if (Ships[i].departure_cue >= 0)
 				free_sexp2(Ships[i].departure_cue);
-			Ships[i].departure_cue = formula;
+			// Each ship owns its cue, so serialize a separate expression for each one.
+			Ships[i].departure_cue = tree.save_tree();
+			_departureTreeFormula = Ships[i].departure_cue;
 		}
 	}
 
@@ -1657,8 +1660,10 @@ void ShipEditorDialogModel::onShipReset()
 			objp->hull_strength = 100.0f;
 
 			sip = &Ship_info[Ships[ship].ship_info_index];
-			for (i = 0; i < sip->num_primary_banks; i++)
+			for (i = 0; i < sip->num_primary_banks; i++) {
 				Ships[ship].weapons.primary_bank_weapons[i] = sip->primary_bank_weapons[i];
+				Ships[ship].weapons.primary_bank_ammo[i] = 100;
+			}
 
 			for (i = 0; i < sip->num_secondary_banks; i++) {
 				Ships[ship].weapons.secondary_bank_weapons[i] = sip->secondary_bank_weapons[i];
@@ -1676,6 +1681,7 @@ void ShipEditorDialogModel::onShipReset()
 					j = 0;
 					for (i = 0; i < MAX_SHIP_PRIMARY_BANKS; i++) {
 						if (sp->primary_banks[i] != -1) {
+							wp->primary_bank_ammo[j] = 100;
 							wp->primary_bank_weapons[j++] = sp->primary_banks[i];
 						}
 					}

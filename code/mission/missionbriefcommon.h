@@ -235,7 +235,7 @@ class briefing
 {
 public:
 	int			num_stages;
-	brief_stage	stages[MAX_BRIEF_STAGES];
+	brief_stage	stages[MAX_BRIEF_STAGES + 1];	// one more, always blank, for the objectives slide
 	char		background[GR_NUM_RESOLUTIONS][MAX_FILENAME_LEN];
 	char		ship_select_background[GR_NUM_RESOLUTIONS][MAX_FILENAME_LEN];
 	char		weapon_select_background[GR_NUM_RESOLUTIONS][MAX_FILENAME_LEN];
@@ -273,6 +273,11 @@ void mission_brief_common_init();
 // and sets all pointers to NULL.
 void mission_brief_common_reset();
 void mission_debrief_common_reset();
+
+//--------------------------------------------------------------------------------------
+// Frees the briefing icon and line buffers that the mission editors allocate for their
+// whole session.  Called at editor shutdown.
+void mission_brief_common_close();
 
 
 // --------------------------------------------------------------------------------------
@@ -350,6 +355,7 @@ void brief_render_icon_line(int stage_num, int line_num);
 void brief_init_map();
 void brief_icons_init();
 void brief_move_icon_reset();
+int brief_set_move_list(int new_stage, int current_stage, float time);
 void brief_common_close();
 void brief_reset_icons(int stage_num);
 void brief_restart_text_wipe();

@@ -44,6 +44,7 @@
 #include "graphics/2d.h"
 #include "graphics/font.h"
 #include "graphics/light.h"
+#include "graphics/post_processing.h"
 #include "hud/hud.h"
 #include "hud/hudartillery.h"
 #include "hud/hudescort.h"
@@ -212,6 +213,7 @@ SCP_vector<sexp_oper> Operators = {
 	{ "is-previous-event-false",		OP_PREVIOUS_EVENT_FALSE,				2,	3,			SEXP_BOOLEAN_OPERATOR,	},
 	{ "is-previous-event-incomplete",	OP_PREVIOUS_EVENT_INCOMPLETE,			2,	3,			SEXP_BOOLEAN_OPERATOR,	},
 	{ "reset-event",					OP_RESET_EVENT,							1,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// Goober5000
+	{ "fail-event",						OP_FAIL_EVENT,							1,	INT_MAX,	SEXP_ACTION_OPERATOR,	},
 	{ "reset-goal",						OP_RESET_GOAL,							1,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// Goober5000
 
 	//Objectives Category
@@ -526,10 +528,11 @@ SCP_vector<sexp_oper> Operators = {
 	{ "ship-no-guardian",				OP_SHIP_NO_GUARDIAN,					1,	INT_MAX,	SEXP_ACTION_OPERATOR,	},
 	{ "ship-guardian-threshold",		OP_SHIP_GUARDIAN_THRESHOLD,				2,	INT_MAX,	SEXP_ACTION_OPERATOR,	},
 	{ "ship-subsys-guardian-threshold",	OP_SHIP_SUBSYS_GUARDIAN_THRESHOLD,		3,	INT_MAX,	SEXP_ACTION_OPERATOR,	},
-	{ "set-guard-range",                OP_SET_GUARD_RANGE,                     3,  INT_MAX,    SEXP_ACTION_OPERATOR,   },  // MjnMixael + The Force
+	{ "set-guard-range",                OP_SET_GUARD_RANGE,                     2,  INT_MAX,    SEXP_ACTION_OPERATOR,   },  // MjnMixael + The Force
 	{ "self-destruct",					OP_SELF_DESTRUCT,						1,	INT_MAX,	SEXP_ACTION_OPERATOR,	},
 	{ "destroy-instantly",				OP_DESTROY_INSTANTLY,					1,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// Admiral MS
 	{ "destroy-instantly-with-debris",	OP_DESTROY_INSTANTLY_WITH_DEBRIS,		1,	INT_MAX,	SEXP_ACTION_OPERATOR,   },	// Asteroth
+	{ "depart-instantly",				OP_DEPART_INSTANTLY,					2,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// Goober5000
 	{ "destroy-subsys-instantly",		OP_DESTROY_SUBSYS_INSTANTLY,			2,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// Admiral MS
 	{ "sabotage-subsystem",				OP_SABOTAGE_SUBSYSTEM,					3,	3,			SEXP_ACTION_OPERATOR,	},
 	{ "repair-subsystem",				OP_REPAIR_SUBSYSTEM,					3,	5,			SEXP_ACTION_OPERATOR,	},
@@ -551,7 +554,7 @@ SCP_vector<sexp_oper> Operators = {
 	{ "ship-subsys-no-replace",			OP_SHIP_SUBSYS_NO_REPLACE,				3,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// FUBAR
 	{ "ship-subsys-no-live-debris",		OP_SHIP_SUBSYS_NO_LIVE_DEBRIS,			3,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// FUBAR
 	{ "ship-subsys-vanish",				OP_SHIP_SUBSYS_VANISHED,				3,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// FUBAR
-	{ "ship-subsys-ignore_if_dead",		OP_SHIP_SUBSYS_IGNORE_IF_DEAD,			3,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// FUBAR
+	{ "ship-subsys-ignore-if-dead",		OP_SHIP_SUBSYS_IGNORE_IF_DEAD,			3,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// FUBAR
 	{ "awacs-set-radius",				OP_AWACS_SET_RADIUS,					3,	3,			SEXP_ACTION_OPERATOR,	},
 
 	//Cargo Sub-Category
@@ -598,6 +601,7 @@ SCP_vector<sexp_oper> Operators = {
 	{ "ship-turret-target-order",		OP_SHIP_TURRET_TARGET_ORDER,			1,	1+ NUM_TURRET_ORDER_TYPES,	SEXP_ACTION_OPERATOR,	},	//WMC
 	{ "turret-subsys-target-disable",	OP_TURRET_SUBSYS_TARGET_DISABLE,		2,	INT_MAX,	SEXP_ACTION_OPERATOR,	},
 	{ "turret-subsys-target-enable",	OP_TURRET_SUBSYS_TARGET_ENABLE,			2,	INT_MAX,	SEXP_ACTION_OPERATOR,	},
+	{ "turret-protect-subsystem",		OP_TURRET_PROTECT_SUBSYSTEM,			3,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// Dustinspace217
 	{ "turret-set-forced-target",	    OP_TURRET_SET_FORCED_TARGET,			3,	INT_MAX,	SEXP_ACTION_OPERATOR,   },  // Asteroth
 	{ "turret-set-forced-subsys-target",OP_TURRET_SET_FORCED_SUBSYS_TARGET,		4,	INT_MAX,	SEXP_ACTION_OPERATOR, },  // Asteroth
 	{ "turret-clear-forced-target",	    OP_TURRET_CLEAR_FORCED_TARGET,			2,	INT_MAX,	SEXP_ACTION_OPERATOR,   },  // Asteroth
@@ -758,7 +762,7 @@ SCP_vector<sexp_oper> Operators = {
 	{ "supernova-start",				OP_SUPERNOVA_START,						1,	1,			SEXP_ACTION_OPERATOR,	},
 	{ "supernova-stop",					OP_SUPERNOVA_STOP,						0,	0,			SEXP_ACTION_OPERATOR,	},	//CommanderDJ
 	{ "get-supernova-stage",			OP_GET_SUPERNOVA_STAGE,					0,	0,			SEXP_INTEGER_OPERATOR,	},	// Goober5000
-	{ "set-motion-debris-override",		OP_OVERRIDE_MOTION_DEBRIS,				1,  1,			SEXP_ACTION_OPERATOR,	},	// The E
+	{ "set-motion-debris-override",		OP_OVERRIDE_MOTION_DEBRIS,				1,  2,			SEXP_ACTION_OPERATOR,	},	// The E
 
 	//Background and Nebula Sub-Category
 	{ "mission-set-nebula",				OP_MISSION_SET_NEBULA,					1,	2,			SEXP_ACTION_OPERATOR,	},	// Sesquipedalian
@@ -776,6 +780,7 @@ SCP_vector<sexp_oper> Operators = {
 	{ "nebula-toggle-poof",				OP_NEBULA_TOGGLE_POOF,					2,	2,			SEXP_ACTION_OPERATOR,	},	// phreak
 	{ "nebula-set-poofs",				OP_NEBULA_SET_POOFS,					1,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// Goober5000
 	{ "nebula-fade-poof",				OP_NEBULA_FADE_POOF,					3,	3,			SEXP_ACTION_OPERATOR,	},	// MjnMixael
+	{ "nebula-fade",					OP_NEBULA_FADE,							2,	3,			SEXP_ACTION_OPERATOR,	},	// Dustinspace217
 	{ "nebula-fade-poofs",				OP_NEBULA_FADE_POOFS,					2,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// Goober5000
 	{ "nebula-set-range",				OP_NEBULA_SET_RANGE,					1,	1,			SEXP_ACTION_OPERATOR,	},	// Goober5000
 	{ "volumetrics-toggle", 			OP_VOLUMETRICS_TOGGLE, 					1,	1,			SEXP_ACTION_OPERATOR,	},	// Lafiel
@@ -790,6 +795,7 @@ SCP_vector<sexp_oper> Operators = {
 	{ "config-debris-field",			OP_CONFIG_DEBRIS_FIELD,					1,	INT_MAX,	SEXP_ACTION_OPERATOR,	},  // MjnMixael
 	{ "config-field-targets",			OP_CONFIG_FIELD_TARGETS,				1,	INT_MAX,	SEXP_ACTION_OPERATOR,	},  // MjnMixael
 	{ "set-motion-debris",			    OP_SET_MOTION_DEBRIS,					1,	1,			SEXP_ACTION_OPERATOR,	},	// MjnMixael
+	{ "set-lightshafts-override",		OP_SET_LIGHTSHAFTS_OVERRIDE,			1,	2,			SEXP_ACTION_OPERATOR,	},	// Dustinspace217
 
 	//Jump Node Sub-Category
 	{ "set-jumpnode-name",				OP_JUMP_NODE_SET_JUMPNODE_NAME,			2,	2,			SEXP_ACTION_OPERATOR,	},	//CommanderDJ
@@ -887,6 +893,8 @@ SCP_vector<sexp_oper> Operators = {
 	{ "ai-stay-still",					OP_AI_STAY_STILL,						2,	3,			SEXP_GOAL_OPERATOR,	},
 	{ "ai-play-dead",					OP_AI_PLAY_DEAD,						1,	1,			SEXP_GOAL_OPERATOR,	},
 	{ "ai-play-dead-persistent",		OP_AI_PLAY_DEAD_PERSISTENT,				1,	1,			SEXP_GOAL_OPERATOR, },
+	{ "ai-destroy-turret-type",			OP_AI_DESTROY_TURRET_TYPE,				2,	3,			SEXP_GOAL_OPERATOR, },
+	{ "ai-destroy-turret-type-on-ship",	OP_AI_DESTROY_TURRET_TYPE_ON_SHIP,		3,	4,			SEXP_GOAL_OPERATOR, },
 
 	{ "goals",							OP_GOALS_ID,							1,	INT_MAX,	SEXP_ACTION_OPERATOR,	},
 
@@ -948,6 +956,8 @@ sexp_ai_goal_link Sexp_ai_goal_links[] = {
 	{ AI_GOAL_FORM_ON_WING, OP_AI_FORM_ON_WING },
 	{ AI_GOAL_FLY_TO_SHIP, OP_AI_FLY_TO_SHIP },
 	{ AI_GOAL_REARM_REPAIR, OP_AI_REARM_REPAIR },
+	{ AI_GOAL_DESTROY_TURRET_TYPE, OP_AI_DESTROY_TURRET_TYPE },
+	{ AI_GOAL_DESTROY_TURRET_TYPE_ON_SHIP, OP_AI_DESTROY_TURRET_TYPE_ON_SHIP },
 };
 
 SCP_vector<dynamic_sexp_enum_list> Dynamic_enums;
@@ -1473,12 +1483,25 @@ int alloc_sexp(const char *text, int type, int subtype, int first, int rest)
 	Sexp_nodes[node].subtype = subtype;
 	Sexp_nodes[node].first = first;
 	Sexp_nodes[node].rest = rest;
+	Sexp_nodes[node].parent = -1;
 	Sexp_nodes[node].value = SEXP_UNKNOWN;
 	Sexp_nodes[node].flags = SNF_DEFAULT_VALUE;
 	Sexp_nodes[node].op_index = NO_OPERATOR_INDEX_DEFINED;
 	Sexp_nodes[node].cache.reset();
 	Sexp_nodes[node].cached_variable_index = -1;
 	Sexp_nodes[node].duration_index = -1;
+
+	// if this node was created with a first child, set the parent of the
+	// entire rest chain (the child and all its siblings)
+	if (first != -1 && first != Locked_sexp_true && first != Locked_sexp_false)
+	{
+		int child = first;
+		while (child != -1)
+		{
+			Sexp_nodes[child].parent = node;
+			child = Sexp_nodes[child].rest;
+		}
+	}
 
 	// special-arg?
 	if (type == SEXP_ATOM && !strcmp(text, SEXP_ARGUMENT_STRING))
@@ -1587,6 +1610,13 @@ int free_one_sexp(int num)
 	if ((num == Locked_sexp_true) || (num == Locked_sexp_false))
 		return 0;
 
+	// the children may outlive this node, so they must not keep pointing to it
+	for (int n = Sexp_nodes[num].first; n >= 0; n = Sexp_nodes[n].rest)
+	{
+		if (n != Locked_sexp_true && n != Locked_sexp_false)
+			Sexp_nodes[n].parent = -1;
+	}
+
 	Sexp_nodes[num].type = SEXP_NOT_USED;
 	clear_cache(num);
 	return 1;
@@ -1627,7 +1657,11 @@ int free_sexp(int num, int calling_node)
 	if (calling_node >= 0) 
 	{
 		if (Sexp_nodes[calling_node].first == num)
+		{
 			Sexp_nodes[calling_node].first = rest;
+			if (rest != -1)
+				Sexp_nodes[rest].parent = calling_node;
+		}
 
 		if (Sexp_nodes[calling_node].rest == num)
 			Sexp_nodes[calling_node].rest = rest;
@@ -1708,9 +1742,17 @@ int verify_sexp_tree(int node)
 }
 
 /**
+ * Duplicate a sexp chain rooted at @p node, returning the new root index.
+ *
+ * @p parent_for_root is the parent index that should be stamped onto the
+ * returned head and every sibling reachable via the head's `.rest` chain.
+ * When attaching to a node's `.first` slot, pass that node; when attaching to a
+ * node's `.rest` slot, pass that node's parent.  Pass -1 for a free-standing
+ * top-level duplicate.
+ *
  * @todo CASE OF SEXP VARIABLES - ONLY 1 COPY OF VARIABLE
  */
-int dup_sexp_chain(int node)
+int dup_sexp_chain(int node, int parent_for_root)
 {
 	int cur, first, rest;
 
@@ -1719,9 +1761,13 @@ int dup_sexp_chain(int node)
 	}
 
 	// TODO - CASE OF SEXP VARIABLES - ONLY 1 COPY OF VARIABLE
-	first = dup_sexp_chain(Sexp_nodes[node].first);
-	rest = dup_sexp_chain(Sexp_nodes[node].rest);
-	cur = alloc_sexp(Sexp_nodes[node].text, Sexp_nodes[node].type, Sexp_nodes[node].subtype, first, rest);
+	first = dup_sexp_chain(Sexp_nodes[node].first, -1);
+	rest = dup_sexp_chain(Sexp_nodes[node].rest, parent_for_root);
+
+	// copy the text, since alloc_sexp may reallocate Sexp_nodes before reading it
+	char text[TOKEN_LENGTH];
+	strcpy_s(text, Sexp_nodes[node].text);
+	cur = alloc_sexp(text, Sexp_nodes[node].type, Sexp_nodes[node].subtype, first, rest);
 
 	if (cur == -1) {
 		if (first != -1){
@@ -1730,7 +1776,12 @@ int dup_sexp_chain(int node)
 		if (rest != -1){
 			free_sexp(rest);
 		}
+		return -1;
 	}
+
+	// set the parent, except for locked nodes, which are shared singletons that don't get a parent
+	if (cur != Locked_sexp_true && cur != Locked_sexp_false)
+		Sexp_nodes[cur].parent = parent_for_root;
 
 	return cur;
 }
@@ -1788,20 +1839,101 @@ int query_node_in_sexp(int node, int sexp)
 }
 
 /**
- * Find the index of the list associated with an operator
+ * Find the node that contains the given node as its first element.
  */
 int find_sexp_list(int num)
 {
-	int i;
+	if (num < 0 || num >= Num_sexp_nodes)
+		return -1;
 
-	for (i = 0; i < Num_sexp_nodes; i++)
+	// quick check via the parent, to narrow the search
+	int p = Sexp_nodes[num].parent;
+	if (p >= 0)
+		return (Sexp_nodes[p].first == num) ? p : -1;
+
+	// longer check, since parent == -1 is ambiguous
+	// (see is_sexp_top_level)
+	for (int i = 0; i < Num_sexp_nodes; i++)
 	{
+		if (Sexp_nodes[i].type == SEXP_NOT_USED || i == num)
+			continue;
 		if (Sexp_nodes[i].first == num)
 			return i;
 	}
 
-	// not found
 	return -1;
+}
+
+/**
+ * Find the node that contains the given node as its rest element.
+ */
+int find_sexp_antecedent(int num)
+{
+	if (num < 0 || num >= Num_sexp_nodes)
+		return -1;
+
+	// quick check via the parent, to narrow the search
+	int p = Sexp_nodes[num].parent;
+	if (p >= 0)
+	{
+		// a chain head is referenced via its parent's first, not via any rest;
+		// it legitimately has no antecedent
+		if (Sexp_nodes[p].first == num)
+			return -1;
+
+		// look through the "rest" chain starting from the first child
+		for (int n = Sexp_nodes[p].first; n >= 0; n = Sexp_nodes[n].rest)
+		{
+			if (Sexp_nodes[n].rest == num)
+				return n;
+		}
+
+		// If we get here, the parent field is stale or wrong: a node with parent == p
+		// must be reachable via p's first-child chain.  Nodes in top-level rest chains
+		// (which have no wrapping list node) must have parent == -1 per the parser's
+		// convention; an antecedent that points to this node via rest while our parent
+		// is some other node means the invariant was broken at an assignment site.
+		Assertion(false, "find_sexp_antecedent: node %d has parent %d, but is not in that node's first-child chain!", num, p);
+		return -1;
+	}
+
+	// longer check, since parent == -1 is ambiguous
+	// (see is_sexp_top_level)
+	for (int i = 0; i < Num_sexp_nodes; i++)
+	{
+		if (Sexp_nodes[i].type == SEXP_NOT_USED || i == num)
+			continue;
+		if (Sexp_nodes[i].rest == num)
+			return i;
+	}
+
+	return -1;
+}
+
+/**
+ * Find the root node of the SEXP tree that contains the given node.
+ */
+int find_sexp_root(int node)
+{
+	if (node < 0)
+		return -1;
+
+	// visit each parent
+	while (Sexp_nodes[node].parent >= 0)
+		node = Sexp_nodes[node].parent;
+
+	// this node's parent is -1, so we need to do one more loop (see also is_sexp_top_level)
+	for (int i = 0; i < Num_sexp_nodes; i++)
+	{
+		if ((Sexp_nodes[i].type == SEXP_NOT_USED) || (i == node))
+			continue;
+
+		if ((Sexp_nodes[i].first == node) || (Sexp_nodes[i].rest == node))
+			return find_sexp_root(i);
+	}
+
+	// no references: we've reached the true root
+	return node;
 }
 
 /**
@@ -1809,62 +1941,92 @@ int find_sexp_list(int num)
  */
 int find_parent_operator(int node)
 {
-	int i;
-	Assert((node >= 0) && (node < Num_sexp_nodes));
+	if (node < 0 || node >= Num_sexp_nodes)
+		return -1;
 
+	// operators are enclosed within a list, and the list will be the argument
 	if (Sexp_nodes[node].subtype == SEXP_ATOM_OPERATOR)
 	{
 		node = find_sexp_list(node);
 
 		// are we already at the top of the list?  this will happen for non-standard sexps
 		// (sexps that fire instantly instead of using a conditional) such as:
-		// $Formula: ( do-nothing ) 
+		// $Formula: ( do-nothing )
 		if (node < 0)
 			return -1;
 	}
 
-	// iterate backwards through the sexps nodes (i.e. do the inverse of CDR)
-	while (Sexp_nodes[node].subtype != SEXP_ATOM_OPERATOR)
+	// quick check
+	int p = Sexp_nodes[node].parent;
+	if (p >= 0)
 	{
-		for (i = 0; i < Num_sexp_nodes; i++)
+		int op = Sexp_nodes[p].first;
+		if (op < 0 || Sexp_nodes[op].subtype != SEXP_ATOM_OPERATOR)
+			return -1;
+
+		// look through the "rest" chain of this operator
+		for (int n = Sexp_nodes[op].rest; n >= 0; n = Sexp_nodes[n].rest)
 		{
-			if (Sexp_nodes[i].rest == node)
-				break;
+			if (n == node)
+				return op;
 		}
 
-		if (i == Num_sexp_nodes)
-			return -1;  // not found, probably at top node already.
-
-		node = i;
+		// a node with parent == p must be reachable via p's first-child chain;
+		// if it isn't, the parent field is stale, so assert and return -1
+		Assertion(false, "find_parent_operator: node %d has parent %d, but is not in that node's first-child chain!", node, p);
+		return -1;
 	}
 
-	return node;
+	// no parent, so we need to reverse-iterate until we find the operator
+	int n = node, a;
+	while (true)
+	{
+		a = find_sexp_antecedent(n);
+		if (a < 0)
+			break;
+		n = a;
+	}
+
+	if (Sexp_nodes[n].subtype == SEXP_ATOM_OPERATOR)
+		return n;
+	else
+		return -1;
 }
 
 /**
  * Determine if an sexpression node is the top level node of an sexpression tree.
  *
- * Top level nodes do not have their node id in anyone elses first or rest index.
+ * Top level nodes do not have their node id in anyone else's first or rest index.
+ * Note: we can't simply check parent == -1, because top-level chains from get_sexp_main()
+ * link operator and argument nodes via rest without a wrapping list node.
  */
-int is_sexp_top_level( int node )
+bool is_sexp_top_level(int node)
 {
-	int i;
-
 	Assert((node >= 0) && (node < Num_sexp_nodes));
 
 	if (Sexp_nodes[node].type == SEXP_NOT_USED)
-		return 0;
+		return false;
 
-	for (i = 0; i < Num_sexp_nodes; i++)
+	// fast path: if the node has a parent, it's definitely not top-level
+	if (Sexp_nodes[node].parent != -1)
+		return false;
+
+	// parent == -1 is ambiguous: it could be a true root, or a sibling in a
+	// top-level rest chain (from get_sexp_main) that has no wrapping list node.
+	// Fall back to a full scan to distinguish the two cases.
+	// (This isn't too catastrophic, because the vast majority of nodes use the
+	// fast path, and also because the is_sexp_top_level() function is only used
+	// for mission post-processing and in update_sexp_references() in FRED.)
+	for (int i = 0; i < Num_sexp_nodes; i++)
 	{
-		if ((Sexp_nodes[i].type == SEXP_NOT_USED) || (i == node ))				// don't check myself or unused nodes
+		if ((Sexp_nodes[i].type == SEXP_NOT_USED) || (i == node))
 			continue;
 
 		if ((Sexp_nodes[i].first == node) || (Sexp_nodes[i].rest == node))
-			return 0;
+			return false;
 	}
 
-	return 1;
+	return true;
 }
 
 /**
@@ -2126,7 +2288,8 @@ bool check_container_data_type(int type, ContainerType con_type, int op, int arg
 	}
 }
 
-bool check_variable_data_type(int type, int var_type, int op, int argnum, const sexp_container *p_value_container) {
+bool check_variable_data_type(int type, int var_type, int op, int argnum, const sexp_container *p_value_container)
+{
 	const bool is_string = (var_type & SEXP_VARIABLE_STRING);
 	const bool is_number = (var_type & SEXP_VARIABLE_NUMBER);
 	if (type == OPF_CONTAINER_VALUE) {
@@ -2141,7 +2304,25 @@ bool check_variable_data_type(int type, int var_type, int op, int argnum, const 
 	}
 }
 
-bool is_special_sender(const char* name) {
+// whether a variable reference node's format (quoted or not) contradicts the variable's declared type
+static bool is_variable_node_type_mismatched(int node)
+{
+	if (!(Sexp_nodes[node].type & SEXP_FLAG_VARIABLE))
+		return false;
+
+	if (Sexp_nodes[node].flags & SNF_VARIABLE_TYPE_MISMATCH)
+		return true;
+
+	int var_index = sexp_get_variable_index(node);
+	if (var_index < 0)
+		return false;	// handled by SEXP_CHECK_INVALID_VARIABLE
+
+	bool is_number = (Sexp_variables[var_index].type & SEXP_VARIABLE_NUMBER) != 0;
+	return (Sexp_nodes[node].subtype == SEXP_ATOM_NUMBER) != is_number;
+}
+
+static bool is_special_sender(const char* name)
+{
 	return name[0] == '#';
 }
 
@@ -2224,6 +2405,12 @@ int check_sexp_syntax(int node, int desired_return_type, int recursive, int *bad
 		if (bad_node)
 			*bad_node = node;
 		node_subtype = Sexp_nodes[node].subtype;
+
+		// check a node's variable type, but if there's a mismatch, defer it so that the rest of the tree is still checked
+		if (deferred_error == SEXP_CHECK_NO_ERROR && is_variable_node_type_mismatched(node)) {
+			deferred_error = SEXP_CHECK_VARIABLE_TYPE_MISMATCH;
+			deferred_bad_node = node;
+		}
 
 		if (node_subtype == SEXP_ATOM_LIST) {
 			i = Sexp_nodes[node].first;
@@ -2340,6 +2527,14 @@ int check_sexp_syntax(int node, int desired_return_type, int recursive, int *bad
 					argnum,
 					p_container)) {
 				return SEXP_CHECK_WRONG_CONTAINER_DATA_TYPE;
+			}
+
+			// the modifiers are not visited as arguments, so check any variables among them here
+			for (int mod_node = modifier_node; mod_node != -1; mod_node = CDR(mod_node)) {
+				if (deferred_error == SEXP_CHECK_NO_ERROR && is_variable_node_type_mismatched(mod_node)) {
+					deferred_error = SEXP_CHECK_VARIABLE_TYPE_MISMATCH;
+					deferred_bad_node = mod_node;
+				}
 			}
 
 			// ignore nested "Replace" uses
@@ -2729,15 +2924,8 @@ int check_sexp_syntax(int node, int desired_return_type, int recursive, int *bad
 					}
 				}
 
-				for (i=0; i<sip->n_subsystems; i++)
-				{
-					if (!subsystem_stricmp(sip->subsystems[i].subobj_name, CTEXT(node)))
-					{
-						break;
-					}
-				}
-
-				if (i == sip->n_subsystems)
+				i = ship_class_find_subsys(sip, CTEXT(node));
+				if (i < 0)
 				{
 					return SEXP_CHECK_INVALID_SUBSYS;
 				}
@@ -3240,15 +3428,16 @@ int check_sexp_syntax(int node, int desired_return_type, int recursive, int *bad
 
 				if (Fred_running) {
 					if (mode == sexp_mode::CAMPAIGN) {
-						for (i=0; i<Campaign.num_missions; i++)
-							if (!stricmp(CTEXT(node), Campaign.missions[i].name)) {
+						for (i = 0; i < sz2i(Campaign.missions.size()); i++) {
+							if (!stricmp(CTEXT(node), Campaign.missions[i].name.get())) {
 								if ((i != Sexp_useful_number) && (Campaign.missions[i].level >= Campaign.missions[Sexp_useful_number].level))
 									return SEXP_CHECK_INVALID_LEVEL;
 
 								break;
 							}
+						}
 
-						if (i == Campaign.num_missions)
+						if (i == sz2i(Campaign.missions.size()))
 							return SEXP_CHECK_INVALID_MISSION_NAME;
 
 					} else {
@@ -3293,7 +3482,7 @@ int check_sexp_syntax(int node, int desired_return_type, int recursive, int *bad
 					}
 
 					// look for mission
-					count = count_items_with_string(Campaign.missions, i2sz(Campaign.num_missions), &cmission::name, CTEXT(z));
+					count = count_items_with_ptr_string(Campaign.missions, &cmission::name, CTEXT(z));
 
 					// only check for a missing mission -- it's ok if the same mission appears multiple times in the campaign
 					if (count == 0) {
@@ -3795,6 +3984,15 @@ int check_sexp_syntax(int node, int desired_return_type, int recursive, int *bad
 
 				break;
 
+			case OPF_PROP_CLASS_NAME:
+				if ( node_subtype != SEXP_ATOM_STRING )
+					return SEXP_CHECK_TYPE_MISMATCH;
+
+				if (prop_info_lookup(CTEXT(node)) < 0)
+					return SEXP_CHECK_INVALID_PROP_CLASS_NAME;
+
+				break;
+
 			case OPF_SKYBOX_MODEL_NAME:
 				if ( node_subtype != SEXP_ATOM_STRING )
 					return SEXP_CHECK_TYPE_MISMATCH;
@@ -4199,7 +4397,7 @@ int check_sexp_potential_issues(int node, int *bad_node, SCP_string &issue_msg)
 			case OP_IS_DESTROYED:
 			case OP_TIME_WING_DESTROYED:
 			{
-				if (!The_mission.ai_profile->flags[AI::Profile_Flags::Cancel_future_waves_of_any_wing_launched_from_an_exited_ship])
+				if (!The_mission.ai_profile()->flags[AI::Profile_Flags::Cancel_future_waves_of_any_wing_launched_from_an_exited_ship])
 				{
 					for (int n = first_arg_node; n >= 0; n = CDR(n))
 					{
@@ -4535,6 +4733,38 @@ void skip_sexp(bool within_quotes = false)
 }
 
 /**
+ * Allocates a variable reference node whose subtype comes from the variable's declared type.
+ * If the reference was quoted contrary to that type, the node is flagged so check_sexp_syntax can report it.
+ */
+static int alloc_sexp_variable_node(int sexp_var_index, bool quoted)
+{
+	char token[TOKEN_LENGTH];
+	get_sexp_text_for_variable(token, sexp_var_index);
+
+	bool is_number = (Sexp_variables[sexp_var_index].type & SEXP_VARIABLE_NUMBER) != 0;
+	int node = alloc_sexp(token, (SEXP_ATOM | SEXP_FLAG_VARIABLE), is_number ? SEXP_ATOM_NUMBER : SEXP_ATOM_STRING, -1, -1);
+
+	if (quoted == is_number)
+		Sexp_nodes[node].flags |= SNF_VARIABLE_TYPE_MISMATCH;
+
+	return node;
+}
+
+// for limiting strings that may be very long; useful for dialog boxes
+static char *three_dot_truncate(char *buffer, const char *source, size_t buffer_size)
+{
+	Assertion(buffer && source && buffer_size >= 6, "Invalid arguments!");
+
+	if (SCP_truncate_copy(buffer, source, buffer_size - 1))
+	{
+		SCP_truncate(buffer, buffer_size - 6);
+		strcat(buffer, "[...]");
+	}
+
+	return buffer;
+}
+
+/**
  * Returns the first sexp index of data this function allocates. (start of this sexp)
  *
  * NOTE: On entry into this function, Mp points to the first character past the opening parenthesis.
@@ -4584,11 +4814,10 @@ int get_sexp()
 			// bump past closing quote
 			Mp += (len + 2);
 
-			// it could be a string variable
+			// it could be a variable
 			int sexp_var_index = check_string_for_sexp_variable(startp + 1, len);
 			if (sexp_var_index >= 0) {
-				get_sexp_text_for_variable(token, sexp_var_index);
-				node = alloc_sexp(token, (SEXP_ATOM | SEXP_FLAG_VARIABLE), SEXP_ATOM_STRING, -1, -1);
+				node = alloc_sexp_variable_node(sexp_var_index, true);
 			}
 			// it's a regular string
 			else {
@@ -4597,11 +4826,12 @@ int get_sexp()
 					SCP_string long_token(startp + 1, len);
 					error_display(0, "Token is too long. Needs to be %d characters or shorter:\n%s", TOKEN_LENGTH - 1, long_token.c_str());
 					// here we can just truncate; we don't need to return
-					len = TOKEN_LENGTH - 1;
+					SCP_truncate_copy(token, long_token);
+				} else {
+					strncpy(token, startp + 1, len);
+					token[len] = 0;
 				}
 
-				strncpy(token, startp + 1, len);
-				token[len] = 0;
 				node = alloc_sexp(token, SEXP_ATOM, SEXP_ATOM_STRING, -1, -1);
 			}
 		}
@@ -4688,11 +4918,10 @@ int get_sexp()
 				len++;
 			}
 
-			// it could be a numeric variable
+			// it could be a variable
 			int sexp_var_index = check_string_for_sexp_variable(startp, len);
 			if (sexp_var_index >= 0) {
-				get_sexp_text_for_variable(token, sexp_var_index);
-				node = alloc_sexp(token, (SEXP_ATOM | SEXP_FLAG_VARIABLE), SEXP_ATOM_NUMBER, -1, -1);
+				node = alloc_sexp_variable_node(sexp_var_index, false);
 			}
 			// it could be an operator
 			else {
@@ -4741,6 +4970,8 @@ int get_sexp()
 					strcpy_s(token, "add-to-collision-group-new");
 				else if (!stricmp(token, "remove-from-collision-group2"))
 					strcpy_s(token, "remove-from-collision-group-new");
+				else if (!stricmp(token, "ship-subsys-ignore_if_dead"))
+					strcpy_s(token, "ship-subsys-ignore-if-dead");
 
 				op = get_operator_index(token);
 				if (op >= 0) {
@@ -4775,6 +5006,7 @@ int get_sexp()
 				node = alloc_sexp("", SEXP_LIST, SEXP_ATOM_LIST, node, -1);
 			}
 			Sexp_nodes[last].rest = node;
+			Sexp_nodes[node].parent = Sexp_nodes[last].parent;
 
 			if (message != nullptr) {
 				SCP_string context;
@@ -4790,7 +5022,9 @@ int get_sexp()
 
 	Mp++;  // skip past the ')'
 
-	
+	if (start == -1)
+		return -1;
+
 	// Goober5000 - backwards compatibility for removed ai-chase-any-except
 	if (get_operator_const(start) == OP_AI_CHASE_ANY && prune_extra_args)
 	{
@@ -4857,6 +5091,7 @@ int get_sexp()
 				break;
 
 			case OP_MISSION_SET_NEBULA:
+			case OP_NEBULA_FADE:
 				// set flag for WMC
 				Nebula_sexp_used = true;
 				break;
@@ -5801,7 +6036,7 @@ const ship_registry_entry *eval_ship(int node)
  * Gets a prop from a sexp node.  Returns the prop entry, or nullptr if the prop is unknown.
  * May be overkill for props. Research required.
  */
-const prop *eval_prop(int node)
+prop* eval_prop(int node)
 {
 	if (node < 0)
 		return nullptr;
@@ -5813,7 +6048,12 @@ const prop *eval_prop(int node)
 		if (Sexp_nodes[node].cache->sexp_node_data_type != OPF_PROP)
 			return nullptr;
 
-		return prop_id_lookup(Sexp_nodes[node].cache->ship_registry_index);
+		// props can be removed mid-mission, so the cache also holds the object signature to catch that
+		auto objp = &Objects[Sexp_nodes[node].cache->ship_registry_index];
+		if (objp->signature == Sexp_nodes[node].cache->numeric_literal)
+			return prop_id_lookup(objp->instance);
+
+		Sexp_nodes[node].cache.reset();
 	}
 
 	// maybe forward to a special-arg node
@@ -5829,11 +6069,13 @@ const prop *eval_prop(int node)
 	auto prop_idx = prop_name_lookup(CTEXT(node));
 	if (prop_idx >= 0)
 	{
+		auto propp = prop_id_lookup(prop_idx);
+
 		// cache the value if it can't change later and we're in-game
 		if (!Fred_running && !is_node_value_dynamic(node))
-			Sexp_nodes[node].cache = std::make_unique<sexp_cached_data>(OPF_PROP, -1, prop_idx);
+			Sexp_nodes[node].cache = std::make_unique<sexp_cached_data>(OPF_PROP, Objects[propp->objnum].signature, propp->objnum);
 
-		return prop_id_lookup(prop_idx);
+		return propp;
 	}
 
 	// we know nothing about this prop, apparently
@@ -8327,7 +8569,11 @@ void multi_sexp_set_energy_pct()
 	int op_num = Current_sexp_network_packet.get_operator();
 
 	Current_sexp_network_packet.get_float(new_pct);
-	while (Current_sexp_network_packet.get_ship(shipp)) {
+	while (Current_sexp_network_packet.has_more_data()) {
+		if (!Current_sexp_network_packet.get_ship(shipp)) {
+			continue;
+		}
+
 		sip = &Ship_info[shipp->ship_info_index]; 
 
 		switch (op_num) {
@@ -8648,19 +8894,19 @@ int sexp_directive_value(int n)
 
 int sexp_determine_team(const char *subj)
 {
-	char team_name[NAME_LENGTH];
-
 	// quick check
 	if (strnicmp(subj, "<any ", 5) != 0)
 		return -1;
 
+	auto len = strlen(subj + 5);
+	if (len == 0)
+		return -1;
+
 	// grab IFF (rest of string except for closing angle bracket)
-	auto len = strlen(subj + 5) - 1;
-	strncpy(team_name, subj + 5, len);
-	team_name[len] = '\0';
+	SCP_string team_name(subj + 5, len - 1);
 
 	// find it
-	return iff_lookup(team_name);
+	return iff_lookup(team_name.c_str());
 }
 
 /**
@@ -9201,8 +9447,11 @@ void multi_sexp_set_object_speed()
 	Current_sexp_network_packet.get_int(axis);
 	Current_sexp_network_packet.get_bool(subjective);
 
-	while (Current_sexp_network_packet.get_object(objp))
-		sexp_set_object_speed(objp, speed, axis, subjective);
+	while (Current_sexp_network_packet.has_more_data()) {
+		if (Current_sexp_network_packet.get_object(objp)) {
+			sexp_set_object_speed(objp, speed, axis, subjective);
+		}
+	}
 }
 
 int sexp_get_object_speed(object *objp, int axis, bool subjective)
@@ -13257,6 +13506,11 @@ void multi_sexp_change_ai_class()
 	char subsystem[TOKEN_LENGTH];
 
 	Current_sexp_network_packet.get_ship(shipp); 
+
+	if (shipp == nullptr) {
+		return;
+	}
+
 	Current_sexp_network_packet.get_int(new_ai_class);
 
 	// subsystem?
@@ -13887,7 +14141,7 @@ void sexp_player_use_ai(bool use_ai)
 void sexp_set_friendly_damage_caps(int n) {
 	bool is_nan;
 	bool is_nan_forever;
-	ai_profile_t& aip = *The_mission.ai_profile;
+	ai_profile_t& aip = *mission_get_transient_ai_profile();
 
 	float beam_friendly_cap = i2fl(eval_num(n, is_nan, is_nan_forever));
 	if (!is_nan && !is_nan_forever) {
@@ -15287,7 +15541,12 @@ void sexp_abort_rearm(int node)
 
 		ai_info* aip = &Ai_info[Ships[objp->instance].ai_index];
 
-		// Begin the repair
+		// no support ship is assigned, but a request may still be waiting
+		if (aip->support_ship_objnum < 0) {
+			ai_abort_rearm_request(objp);
+			continue;
+		}
+
 		ai_do_objects_repairing_stuff(objp, &Objects[aip->support_ship_objnum], REPAIR_INFO_ABORT);
 	}
 }
@@ -15626,8 +15885,8 @@ void sexp_next_mission(int n)
 		Error( LOCATION, "Mission name is NULL in campaign file for next-mission command!");
 	}
 
-	for (int i = 0; i < Campaign.num_missions; ++i) {
-		if ( !stricmp(Campaign.missions[i].name, mission_name) ) {
+	for (int i = 0; i < sz2i(Campaign.missions.size()); ++i) {
+		if ( !stricmp(Campaign.missions[i].name.get(), mission_name) ) {
 			Campaign.next_mission = i;
 			return;
 		}
@@ -15673,7 +15932,7 @@ void sexp_end_campaign(int n)
 	// code needs special time to execute and will post GS_EVENT_END_CAMPAIGN with Game_mode check
 	// or show death-popup when it's done - taylor
 	if (supernova_active() /*&& !stricmp(Campaign.filename, "freespace2")*/) {
-		Campaign_ending_via_supernova = 1;
+		Campaign_ending_via_supernova = true;
 	} else {
 		// post and event to move us to the end-of-campaign state
 		gameseq_post_event(GS_EVENT_END_CAMPAIGN);
@@ -15735,13 +15994,7 @@ void set_subsys_strength_and_maybe_ancestors(ship *shipp, ship_subsys *ss, polym
 	// and now see if we are repairing from zero
 	if (originally_zero && ss->current_hits > 0 && do_submodel_repair)
 	{
-		if (ss->submodel_instance_1)
-			ss->submodel_instance_1->blown_off = false;
-		if (ss->submodel_instance_2)
-			ss->submodel_instance_2->blown_off = false;
-
-		// special case for subsystems that don't correspond to a submodel
-		check_subsystem_submodel_link(shipp, ss, false);
+		restore_subsystem_submodels(shipp, ss);
 
 		// see if we are handling ancestors and if this subsystem has a submodel
 		int subobj = ss->system_info->subobj_num;
@@ -16057,14 +16310,16 @@ void multi_sexp_destroy_subsys_instantly()
 	int subsys_index;
 	ship_subsys *ss;
 
-	Current_sexp_network_packet.get_ship(shipp);
+	if (!Current_sexp_network_packet.get_ship(shipp))
+		return;
 
 	// destroy subsystems
 	while (Current_sexp_network_packet.get_int(subsys_index))
 	{
 		// find subsystem
-		Assert(subsys_index >= 0);
-		ss = ship_get_indexed_subsys(shipp, subsys_index);
+		ss = multi_get_indexed_subsys(shipp, subsys_index);
+		if (ss == nullptr)
+			continue;
 
 		// do destruction stuff
 		ss->current_hits = 0;
@@ -16523,6 +16778,20 @@ void sexp_mission_set_nebula(int n)
 		return;
 
 	stars_set_nebula(set_it > 0, static_cast<float>(range));
+}
+
+void sexp_nebula_fade(int node)
+{
+	bool is_nan, is_nan_forever;
+	int time, range;
+
+	bool fade_in = is_sexp_true(node);
+	int n = CDR(node);
+	eval_nums(n, is_nan, is_nan_forever, time, range);
+	if (is_nan || is_nan_forever)
+		return;
+
+	neb2_start_fade(fade_in, time, i2fl(range));
 }
 
 /* freespace.cpp does not have these availiable externally, and we must call
@@ -17683,9 +17952,9 @@ void multi_sexp_deal_with_ship_flag()
 	{
 		if (ship_arrived) {
 			Current_sexp_network_packet.get_ship(shipp);
+			// this client doesn't have the ship, for example because it was dying when the client joined; the rest still apply
 			if (shipp == nullptr) {
-				WarningEx(LOCATION, "Null ship pointer in multi_sexp_deal_with_ship_flag(), tell a coder.\n");
-				return;
+				continue;
 			}
 
 			// save flags for state change comparisons
@@ -17720,14 +17989,18 @@ void multi_sexp_deal_with_ship_flag()
 					hud_add_ship_to_escort(shipp->objnum, 1);
 				}			
 			}
-			if ((ship_flag == (int)Ship::Ship_Flags::Friendly_stealth_invis) && !set_it && (shipp->flags[Ship::Ship_Flags::Stealth]) && (shipp->team == Player_ship->team)) {
+
+			// with no ship yet, assume friendly; hud_escort_cull_list drops it if it turns out hostile
+			if ((ship_flag == (int)Ship::Ship_Flags::Friendly_stealth_invis) && !set_it &&
+				(shipp->flags[Ship::Ship_Flags::Stealth]) &&
+				(Player_ship == nullptr || shipp->team == Player_ship->team)) {
 				if (shipp->flags[Ship::Ship_Flags::Escort]) {
 					hud_add_ship_to_escort(shipp->objnum, 1);
 				}			
 			}
 			if (ship_flag == (int)Ship::Ship_Flags::Hidden_from_sensors) {
 				if (set_it) {
-					if (Player_ai->target_objnum == shipp->objnum) {
+					if (Player_ai != nullptr && Player_ai->target_objnum == shipp->objnum) {
 						hud_cease_targeting(); 
 					}
 				}
@@ -18214,8 +18487,6 @@ void multi_sexp_alter_ship_flag()
 					ship *shipp;
 					if (Current_sexp_network_packet.get_ship(shipp))
 						oswptp.reset(new object_ship_wing_point_team(shipp));
-					else
-						Warning(LOCATION, "OSWPT had an invalid ship in multi_sexp_alter_ship_flag(), skipping");
 					break;
 				}
 
@@ -18225,7 +18496,7 @@ void multi_sexp_alter_ship_flag()
 					if (Current_sexp_network_packet.get_parse_object(p_objp))
 						oswptp.reset(new object_ship_wing_point_team(p_objp));
 					else
-						Warning(LOCATION, "OSWPT had an invalid parse object in multi_sexp_alter_ship_flag(), skipping");
+						nprintf(("Network", "OSWPT had an invalid parse object in multi_sexp_alter_ship_flag(), skipping\n"));
 					break;
 				}
 
@@ -18544,9 +18815,9 @@ void multi_sexp_set_persona()
 		return; 
 	}
 
-	while (Current_sexp_network_packet.get_ship(shipp)) {
+	while (Current_sexp_network_packet.has_more_data()) {
 		Assert(persona_index != -1);
-		if (shipp != nullptr) {
+		if (Current_sexp_network_packet.get_ship(shipp)) {
 			shipp->persona_index = persona_index;
 		}
 	}
@@ -19158,30 +19429,53 @@ void sexp_reset_event(int node)
 	{
 		auto name = CTEXT(n);
 		int event_num = mission_event_lookup(name);
-		if (event_num >= 0)
+		if (event_num < 0)
+			Warning(LOCATION, "Could not find event '%s'", name);
+		// the running event's result is stored after its actions, so a reset now would be overwritten
+		else if (event_num == Event_index)
+			Event_pending_action = EventAction::Reset;
+		else
 		{
 			auto eventp = &Mission_events[event_num];
+			int old_flags = eventp->flags;
+			int old_result = eventp->result;
+			int old_count = eventp->count;
+			mission_event_reset(event_num);
 
-			eventp->result = 0;
-			eventp->timestamp = TIMESTAMP::invalid();
-
-			// clear the flags that are changed over the course of the event's lifetime,
-			// leaving alone the flags that define how the event is configured
-			eventp->flags &= ~MEF_CURRENT;
-			eventp->flags &= ~MEF_DIRECTIVE_SPECIAL;
-			eventp->flags &= ~MEF_DIRECTIVE_TEMP_TRUE;
-			eventp->flags &= ~MEF_TIMESTAMP_HAS_INTERVAL;
-			eventp->flags &= ~MEF_EVENT_IS_DONE;
-
-			eventp->count = 0;
-			eventp->satisfied_time = TIMESTAMP::invalid();
-			eventp->born_on_date = TIMESTAMP::invalid();
-			eventp->previous_result = 0;
-
-			flush_sexp_tree(eventp->formula);
+			// an event already in its reset state has nothing new to tell clients
+			if (MULTIPLAYER_MASTER &&
+				(old_flags != eventp->flags || old_result != eventp->result || old_count != eventp->count))
+				send_event_update_packet(event_num, EVENT_UPDATE_RESET);
 		}
-		else
+	}
+}
+
+/**
+ * Fails events that are not already done, as if their formulas had become known false.
+ */
+void sexp_fail_event(int node)
+{
+	for (int n = node; n >= 0; n = CDR(n))
+	{
+		auto name = CTEXT(n);
+		int event_num = mission_event_lookup(name);
+		if (event_num < 0)
+		{
 			Warning(LOCATION, "Could not find event '%s'", name);
+			continue;
+		}
+
+		// the running event's result is stored after its actions, so a failure now would be overwritten
+		if (event_num == Event_index)
+		{
+			Event_pending_action = EventAction::Fail;
+			continue;
+		}
+
+		if (Mission_events[event_num].flags & MEF_EVENT_IS_DONE)
+			continue;
+
+		mission_event_fail(event_num);
 	}
 }
 
@@ -19197,6 +19491,9 @@ void sexp_reset_goal(int node)
 		if (goal_num >= 0)
 		{
 			auto goalp = &Mission_goals[goal_num];
+
+			if (MULTIPLAYER_MASTER && goalp->satisfied != GOAL_INCOMPLETE)
+				send_mission_goal_info_packet(goal_num, GOAL_INCOMPLETE, -1);
 
 			goalp->satisfied = GOAL_INCOMPLETE;
 			flush_sexp_tree(goalp->formula);
@@ -19406,6 +19703,10 @@ void multi_sexp_deal_with_subsys_flag(Ship::Subsystem_Flags ss_flag)
 
 	Current_sexp_network_packet.get_ship(shipp);
 	Current_sexp_network_packet.get_bool(setit);
+
+	if (shipp == nullptr) {
+		return;
+	}
  
 	while (Current_sexp_network_packet.get_string(ss_name)) 
 	{
@@ -19509,33 +19810,48 @@ void sexp_ship_guardian_threshold(int node)
 		ship_entry->shipp()->ship_guardian_threshold = threshold;
 	}
 }
+
 // MjnMixael + The Force
 void sexp_set_guard_range(int node)
 {
-	int range, n = node;
+	int n = node;
 	bool is_nan, is_nan_forever;
+
 	auto ship_entry = eval_ship(n);
 	if (!ship_entry || !ship_entry->has_shipp()) {
 		return;
 	}
-	int shipnum = ship_entry->shipnum;
 	n = CDR(n);
-	range = eval_num(n, is_nan, is_nan_forever);
+
+	float range = i2fl(eval_num(n, is_nan, is_nan_forever));
 	if (is_nan || is_nan_forever) {
 		return;
 	}
-	auto true_range = static_cast<float>(range);
 	n = CDR(n);
-	for (; n != -1; n = CDR(n)) {
+
+	// a general range
+	if (n < 0) {
+		if (range > 0.0f) {
+			ship_entry->shipp()->max_guard_radius = range;
+		} else {
+			ship_entry->shipp()->max_guard_radius = -1.0f;
+			clear_guard_ranges_for_ship(ship_entry->shipnum);
+		}
+		return;
+	}
+
+	// one or more specific ranges
+	int shipnum = ship_entry->shipnum;
+	for (; n >= 0; n = CDR(n)) {
 		object_ship_wing_point_team oswpt;
 		eval_object_ship_wing_point_team(&oswpt, n);
 		if (oswpt.type == OSWPT_TYPE_SHIP) {
 			auto shipp = oswpt.shipp();
-			set_guard_range_ship(true_range, shipnum, shipp);
+			set_guard_range_ship(range, shipnum, shipp);
 		} else if (oswpt.type == OSWPT_TYPE_WING) {
 			for (int i = 0; i < oswpt.wingp()->current_count; ++i) {
 				auto shipp = &Ships[oswpt.wingp()->ship_index[i]];
-				set_guard_range_ship(true_range, shipnum, shipp);
+				set_guard_range_ship(range, shipnum, shipp);
 			}
 		} else if (oswpt.type == OSWPT_TYPE_WHOLE_TEAM) {
 			ship_obj* so;
@@ -19545,7 +19861,7 @@ void sexp_set_guard_range(int node)
 
 				auto shipp = &Ships[Objects[so->objnum].instance];
 				if (shipp->team == oswpt.team) {
-					set_guard_range_ship(true_range, shipnum, shipp);
+					set_guard_range_ship(range, shipnum, shipp);
 				}
 			}
 		} else {
@@ -19732,7 +20048,8 @@ void sexp_prop_create(int n)
 		new_prop_ori = vmd_identity_matrix;
 
 	int objnum = prop_create(&new_prop_ori, &new_prop_pos, new_prop_class, new_ship_name);
-	Assert(objnum != -1);
+	if (objnum < 0)
+		return;
 
 	// note: model_page_in_textures was called via the sexp preloader
 }
@@ -19852,8 +20169,12 @@ void sexp_destroy_instantly(int n, bool with_debris)
 		if (!get_player_from_ship_node(n))
 		{
 			// multiplayer callback
-			if (MULTIPLAYER_MASTER)
+			if (MULTIPLAYER_MASTER) {
 				Current_sexp_network_packet.send_ship(ship_entry->shipp());
+				if (with_debris) {
+					Current_sexp_network_packet.send_ushort(multi_reserve_debris_signatures(ship_entry->objp()));
+				}
+			}
 
 			ship_destroy_instantly(ship_entry->objp(), with_debris);
 		}
@@ -19863,13 +20184,96 @@ void sexp_destroy_instantly(int n, bool with_debris)
 		Current_sexp_network_packet.end_callback();
 }
 
-void multi_sexp_destroy_instantly()
+void multi_sexp_destroy_instantly(bool with_debris)
 {
 	ship *shipp;
 
 	// destroy ships
-	while (Current_sexp_network_packet.get_ship(shipp))
-		ship_destroy_instantly(&Objects[shipp->objnum]);
+	while (Current_sexp_network_packet.has_more_data()) {
+		const bool has_ship = Current_sexp_network_packet.get_ship(shipp);
+		ushort debris_signature = 0;
+		bool make_debris = with_debris && Current_sexp_network_packet.get_ushort(debris_signature);
+
+		if (!has_ship) {
+			continue;
+		}
+
+		// shipfx_blow_up_hull only numbers the pieces like the server's once this client is in the mission
+		if (!(Game_mode & GM_IN_MISSION)) {
+			make_debris = false;
+		}
+
+		if (make_debris) {
+			shipp->debris_net_sig = debris_signature;
+		}
+		ship_destroy_instantly(&Objects[shipp->objnum], make_debris);
+	}
+}
+
+static void dock_check_player_ship_helper(object *objp, dock_function_info *infop)
+{
+	if (objp->flags[Object::Object_Flags::Player_ship])
+	{
+		infop->maintained_variables.bool_value = true;
+		infop->early_return_condition = true;
+	}
+}
+
+// Goober5000
+void sexp_depart_instantly(int n)
+{
+	bool skip_checks = is_sexp_true(n);
+	n = CDR(n);
+
+	if (MULTIPLAYER_MASTER)
+		Current_sexp_network_packet.start_callback();
+
+	for ( ; n >= 0; n = CDR(n) )
+	{
+		auto ship_entry = eval_ship(n);
+		if (!ship_entry || ship_entry->status != ShipStatus::PRESENT)
+			continue;
+
+		auto shipp = ship_entry->shipp();
+		auto objp = ship_entry->objp();
+
+		if (shipp->flags[Ship::Ship_Flags::Dying])
+			continue;
+
+		if (Game_mode & GM_MULTIPLAYER)
+		{
+			// the netcode has no way for a single player to leave the mission early, and the whole dock group departs together
+			dock_function_info dfi;
+			dock_evaluate_all_docked_objects(objp, &dfi, dock_check_player_ship_helper);
+			if (dfi.maintained_variables.bool_value)
+				continue;
+
+			// clients finish warp effects on their own and may have already removed this ship
+			if (shipp->flags[Ship::Ship_Flags::Depart_warp])
+				continue;
+		}
+
+		if (!skip_checks && !ship_can_warp_full_check(shipp))
+			continue;
+
+		// send only ships that actually departed, since a hook script may have removed one some other way
+		if (mission_do_instant_departure(objp) && MULTIPLAYER_MASTER)
+			Current_sexp_network_packet.send_ship(shipp);
+	}
+
+	if (MULTIPLAYER_MASTER)
+		Current_sexp_network_packet.end_callback();
+}
+
+void multi_sexp_depart_instantly()
+{
+	ship *shipp;
+
+	while (Current_sexp_network_packet.has_more_data()) {
+		if (Current_sexp_network_packet.get_ship(shipp)) {
+			mission_do_instant_departure(&Objects[shipp->objnum]);
+		}
+	}
 }
 
 void sexp_shields_off(int n, bool shields_off ) //-Sesquipedalian
@@ -20941,7 +21345,7 @@ void sexp_set_ets_values(int node)
 	for ( ; node != -1; node = CDR(node)) {
 		auto ship_entry = eval_ship(node);
 		if (!ship_entry || !ship_entry->has_shipp())
-			return;
+			continue;
 
 		if (validate_ship_ets_indxes(ship_entry->shipnum, ets_idx)) {
 			ship_entry->shipp()->engine_recharge_index = ets_idx[ENGINES];
@@ -20962,12 +21366,15 @@ void multi_sexp_set_ets_values()
 	int sindex;
 	int ets_idx[num_retail_ets_gauges];
 
-	while (Current_sexp_network_packet.get_ship(sindex)) {
+	while (Current_sexp_network_packet.has_more_data()) {
+		const bool has_ship = Current_sexp_network_packet.get_ship(sindex);
 		Current_sexp_network_packet.get_int(ets_idx[ENGINES]);
 		Current_sexp_network_packet.get_int(ets_idx[SHIELDS]);
 		Current_sexp_network_packet.get_int(ets_idx[WEAPONS]);
 
-		set_recharge_rates(&Objects[Ships[sindex].objnum], ets_idx[SHIELDS], ets_idx[WEAPONS], ets_idx[ENGINES]);
+		if (has_ship) {
+			set_recharge_rates(&Objects[Ships[sindex].objnum], ets_idx[SHIELDS], ets_idx[WEAPONS], ets_idx[ENGINES]);
+		}
 	}
 }
 
@@ -21236,6 +21643,11 @@ void multi_sexp_set_ammo(bool for_turret, bool primary)
 	int rearm_limit = -1;
 
 	Current_sexp_network_packet.get_ship(shipp);
+
+	if (shipp == nullptr) {
+		return;
+	}
+
 	if (for_turret)
 		Current_sexp_network_packet.get_string(turret_name);
 	Current_sexp_network_packet.get_int(requested_bank);
@@ -21303,21 +21715,6 @@ void sexp_set_weapon(int node, bool primary)
 			return;
 	}
 
-	// Change the weapon
-	if (primary)
-		ship_entry->shipp()->weapons.primary_bank_weapons[requested_bank] = windex;
-	else
-		ship_entry->shipp()->weapons.secondary_bank_weapons[requested_bank] = windex;
-
-	if (MULTIPLAYER_MASTER)
-	{
-		Current_sexp_network_packet.start_callback();
-		Current_sexp_network_packet.send_ship(ship_entry->shipp());
-		Current_sexp_network_packet.send_bool(primary);
-		Current_sexp_network_packet.send_int(requested_bank);
-		Current_sexp_network_packet.send_int(windex);
-	}
-
 	// Check to see if the optional ammo and rearm_limit settings were supplied
 	if (node >= 0) {
 		requested_ammo = eval_num(node, is_nan, is_nan_forever);
@@ -21337,12 +21734,24 @@ void sexp_set_weapon(int node, bool primary)
 		}
 	}
 
+	// Change the weapon
+	if (primary)
+		ship_entry->shipp()->weapons.primary_bank_weapons[requested_bank] = windex;
+	else
+		ship_entry->shipp()->weapons.secondary_bank_weapons[requested_bank] = windex;
+
 	// Set the ammo -- No matter what - Cyborg17
 	sexp_set_ammo_sub(&ship_entry->shipp()->weapons, requested_bank, requested_ammo, rearm_limit, primary);
 
 	// Now pass this info on to clients.
 	if (MULTIPLAYER_MASTER)
 	{
+		// started only here, so that a NaN return above cannot leave a callback open in the packet
+		Current_sexp_network_packet.start_callback();
+		Current_sexp_network_packet.send_ship(ship_entry->shipp());
+		Current_sexp_network_packet.send_bool(primary);
+		Current_sexp_network_packet.send_int(requested_bank);
+		Current_sexp_network_packet.send_int(windex);
 		Current_sexp_network_packet.send_int(requested_ammo);
 		Current_sexp_network_packet.send_int(rearm_limit);
 		Current_sexp_network_packet.end_callback();
@@ -21359,6 +21768,11 @@ void multi_sexp_set_weapon()
 	bool primary;
 
 	Current_sexp_network_packet.get_ship(shipp);
+
+	if (shipp == nullptr) {
+		return;
+	}
+
 	Current_sexp_network_packet.get_bool(primary);
 	Current_sexp_network_packet.get_int(requested_bank);
 	Current_sexp_network_packet.get_int(windex);
@@ -21591,8 +22005,7 @@ void multi_sexp_change_ship_class()
 	Current_sexp_network_packet.get_int(class_num);
 	while (Current_sexp_network_packet.get_bool(ship_arrived)) {
 		if (ship_arrived) {
-			Current_sexp_network_packet.get_ship(ship_num);
-			if ((class_num >= 0) && (ship_num >= 0)) {
+			if (Current_sexp_network_packet.get_ship(ship_num) && (class_num >= 0)) {
 				change_ship_type(ship_num, class_num, 1);
 				if (&Ships[ship_num] == Player_ship) {
 					// update HUD and RTT cockpit gauges if applicable
@@ -21662,6 +22075,28 @@ void ship_copy_damage(const ship_registry_entry *target, const ship_registry_ent
 			target_ss->submodel_instance_1->blown_off = source_ss->submodel_instance_1->blown_off;
 		if (target_ss->submodel_instance_2 && source_ss->submodel_instance_2)
 			target_ss->submodel_instance_2->blown_off = source_ss->submodel_instance_2->blown_off;
+
+		// special case for subsystems that don't correspond to a submodel;
+		// copy what the source shows if it can show anything, since its hitpoints don't say whether it was blown off
+		bool show_destroyed;
+		if (source_ss->submodel_instance_1 || submodel_find_destroyed_form(Ship_info[source_shipp->ship_info_index].model_num, source_ss->system_info->subobj_name) >= 0)
+			show_destroyed = subsystem_submodels_blown_off(source_shipp, source_ss);
+		else
+			show_destroyed = (source_ss->max_hits > 0.0f) && (source_ss->current_hits <= 0.0f);
+		show_destroyed = show_destroyed && !(target_ss->flags[Ship::Subsystem_Flags::No_disappear]);
+		check_subsystem_submodel_link(target_shipp, target_ss, show_destroyed);
+	}
+}
+
+static void sexp_add_replacement_texture(p_object *p_objp, const texture_replace &replace)
+{
+	if (!add_replacement_texture(p_objp->replacement_textures, replace))
+	{
+		mprintf(("Too many replacement textures specified for ship '%s'!\n", p_objp->name));
+
+		// the check skips REPLACE_WITH_INVISIBLE
+		if (replace.new_texture_id >= 0)
+			bm_release_ref(replace.new_texture_id);
 	}
 }
 
@@ -21711,12 +22146,9 @@ void sexp_replace_texture(int n, bool skybox)
 				strcpy(replace.new_texture, new_name);
 				replace.from_table = false;
 
-				if (!stricmp(new_name, "invisible"))
-					replace.new_texture_id = REPLACE_WITH_INVISIBLE;
-				else
-					replace.new_texture_id = bm_load_either(new_name);
+				replace.new_texture_id = model_load_replacement_texture(new_name);
 
-				pobjp->replacement_textures.push_back(replace);
+				sexp_add_replacement_texture(pobjp, replace);
 			}
 			// If the ship is already in the mission
 			else
@@ -21752,12 +22184,9 @@ void sexp_replace_texture(int n, bool skybox)
 					strcpy(replace.new_texture, new_name);
 					replace.from_table = false;
 
-					if (!stricmp(new_name, "invisible"))
-						replace.new_texture_id = REPLACE_WITH_INVISIBLE;
-					else
-						replace.new_texture_id = bm_load_either(new_name);
+					replace.new_texture_id = model_load_replacement_texture(new_name);
 
-					p_objp->replacement_textures.push_back(replace);
+					sexp_add_replacement_texture(p_objp, replace);
 				}
 			}
 			break;
@@ -21841,8 +22270,6 @@ void sexp_set_alphamult(int n)
 		}
 	}
 }
-
-extern int insert_subsys_status(p_object *pobjp);
 
 // Goober5000
 void parse_copy_damage(const ship_registry_entry *target, const ship_registry_entry *source_entry)
@@ -21969,10 +22396,16 @@ void sexp_activate_deactivate_glow_maps(int n, bool activate)
 	for ( ; n != -1; n = CDR(n))
 	{
 		auto ship_entry = eval_ship(n);
-		if (!ship_entry || !ship_entry->has_shipp())
+		if (ship_entry != nullptr) {
+			if (ship_entry->has_shipp())
+				ship_entry->shipp()->flags.set(Ship::Ship_Flags::Glowmaps_disabled, !activate);
 			continue;
+		}
 
-		ship_entry->shipp()->flags.set(Ship::Ship_Flags::Glowmaps_disabled, !activate);
+		auto prop_entry = eval_prop(n);
+		if (prop_entry != nullptr) {
+			prop_entry->flags.set(Prop::Prop_Flags::Glowmaps_disabled, !activate);
+		}
 	}
 }
 
@@ -22221,8 +22654,10 @@ void sexp_beam_fire(int node, bool at_coords)
 	}
 
 	// optionally force firing
-	if (n >= 0 && is_sexp_true(n)) {
-		fire_info.bfi_flags |= BFIF_FORCE_FIRING;
+	if (n >= 0) {
+		if (is_sexp_true(n)) {
+			fire_info.bfi_flags |= BFIF_FORCE_FIRING;
+		}
 		n = CDR(n);
 	}
 
@@ -23607,6 +24042,11 @@ void multi_sexp_add_remove_escort()
 	int flag;
 
 	Current_sexp_network_packet.get_ship(shipp);
+
+	if (shipp == nullptr) {
+		return;
+	}
+
 	if (!(Current_sexp_network_packet.get_int(flag))) {
 		return;
 	}
@@ -24128,7 +24568,8 @@ void add_nav_waypoint(object_ship_wing_point_team *oswpt, const char *nav, const
 {	
 	bool add_for_this_player = true; 
 
-	if (oswpt)
+	// a player joining a game in progress has no ship until it picks one, so no nav is hidden from it
+	if (oswpt && (Player_ship != nullptr))
 	{
 		// we can't assume this nav should be visible to the player any more
 		add_for_this_player = false;
@@ -25230,7 +25671,7 @@ void sexp_string_concatenate(int n)
 	if (strlen(new_text) >= TOKEN_LENGTH)
 	{
 		Warning(LOCATION, "string-concatenate: Concatenated string '%s' has " SIZE_T_ARG " characters, but the maximum is %d.  The string will be truncated.", new_text, strlen(new_text), TOKEN_LENGTH - 1);
-		new_text[TOKEN_LENGTH] = 0;
+		SCP_truncate(new_text, TOKEN_LENGTH - 1);
 	}
 
 	// assign to variable
@@ -25271,11 +25712,8 @@ void sexp_string_concatenate_block(int n)
 	}
 
 	// check length
-	if (new_text.length() >= TOKEN_LENGTH)
-	{
-		Warning(LOCATION, "string-concatenate-block: Concatenated string '%s' has " SIZE_T_ARG " characters, but the maximum is %d.  The string will be truncated.", new_text.c_str(), new_text.length(), TOKEN_LENGTH - 1);
-		new_text.resize(TOKEN_LENGTH - 1);
-	}
+	if (SCP_truncate(new_text, TOKEN_LENGTH - 1))
+		Warning(LOCATION, "string-concatenate-block: Concatenated string exceeds the maximum length of %d.  It has been truncated to '%s'.", TOKEN_LENGTH - 1, new_text.c_str());
 
 	// assign to variable
 	sexp_modify_variable(new_text.c_str(), sexp_variable_index);
@@ -25425,21 +25863,9 @@ void sexp_string_set_substring(int node)
 
 	new_text.replace(substring_begin_byte, substring_end_byte - substring_begin_byte, new_substring);
 
-	if (new_text.size() >= TOKEN_LENGTH) {
-		Warning(LOCATION, "string-set-substring: Concatenated string is too long and will be truncated.");
-
-		new_text.resize(TOKEN_LENGTH - 1);
-
-		// This might have broken the UTF-8 sequence so that needs to be fixed in Unicode mode
-		if (Unicode_text_mode) {
-			auto invalid = utf8::find_invalid(new_text.begin(), new_text.end());
-
-			if (invalid != new_text.end()) {
-				// Found an invalid sequence. End the string right before that to make sure the string is still valid
-				new_text.erase(invalid, new_text.end());
-			}
-		}
-	}
+	// check length
+	if (SCP_truncate(new_text, TOKEN_LENGTH - 1))
+		Warning(LOCATION, "string-set-substring: New string exceeds the maximum length of %d.  It has been truncated to '%s'.", TOKEN_LENGTH - 1, new_text.c_str());
 
 	// assign to variable
 	sexp_modify_variable(new_text.c_str(), sexp_variable_index);
@@ -26198,9 +26624,15 @@ void sexp_set_camera_target(int node)
 	//*****Set
 	cam->set_object_target(objp, submodel);
 
+	// no target (<none>, or a ship that isn't in the mission) clears it
+	const bool has_target = (objp != nullptr);
+
 	Current_sexp_network_packet.start_callback();
-	Current_sexp_network_packet.send_object(objp);
-	Current_sexp_network_packet.send_int(submodel);
+	Current_sexp_network_packet.send_bool(has_target);
+	if (has_target) {
+		Current_sexp_network_packet.send_object(objp);
+		Current_sexp_network_packet.send_int(submodel);
+	}
 	Current_sexp_network_packet.end_callback();
 }
 
@@ -26214,10 +26646,22 @@ void multi_sexp_set_camera_target()
 	if (cam == nullptr)
 		return;
 
-	Current_sexp_network_packet.get_object(objp);
+	bool has_target;
+	if (!Current_sexp_network_packet.get_bool(has_target)) {
+		return;
+	}
+	if (!has_target) {
+		cam->set_object_target(nullptr, -1);
+		return;
+	}
+
+	const bool has_object = Current_sexp_network_packet.get_object(objp);
 	Current_sexp_network_packet.get_int(submodel);
 	
-	cam->set_object_target(objp, submodel);
+	// without the object, keep the camera's current target
+	if (has_object) {
+		cam->set_object_target(objp, submodel);
+	}
 }
 
 void sexp_set_fov(int n)
@@ -26245,12 +26689,6 @@ void sexp_set_fov(int n)
 void multi_sexp_set_fov()
 {
 	float new_fov;
-
-	camera *cam = Main_camera.getCamera();
-	if (cam == nullptr) {
-		game_render_frame_setup();
-		cam = Main_camera.getCamera();
-	}
 
 	Current_sexp_network_packet.get_float(new_fov);
 	Sexp_fov = fl_radians(new_fov);
@@ -26285,10 +26723,7 @@ void sexp_reset_fov()
 
 void multi_sexp_reset_fov()
 {
-	camera *cam = Main_camera.getCamera();
-	if (cam == nullptr)
-		return;
-
+	// no camera check: a joiner on the ship picker has none yet, and a reset it skipped would keep the zoom
 	Sexp_fov = 0.0;
 }
 
@@ -27555,8 +27990,11 @@ void sexp_manipulate_colgroup(int node, bool add_to_group)
 		if (ship_entry->status == ShipStatus::EXITED)
 			return;
 
-		colgroup_id = (ship_entry->has_objp()) ? ship_entry->objp()->collision_group_id
-											   : ship_entry->p_objp()->collision_group_id;
+		if (ship_entry->has_objp()) {
+			colgroup_id = ship_entry->objp()->collision_group_id;
+		} else if (ship_entry->has_p_objp()) {
+			colgroup_id = ship_entry->p_objp()->collision_group_id;
+		}
 		name = ship_entry->name;
 
 	// Prop
@@ -27600,7 +28038,7 @@ void sexp_manipulate_colgroup(int node, bool add_to_group)
 	if (ship_entry) {
 		if (ship_entry->has_objp()) {
 			ship_entry->objp()->collision_group_id = colgroup_id;
-		} else {
+		} else if (ship_entry->has_p_objp()) {
 			ship_entry->p_objp()->collision_group_id = colgroup_id;
 		}
 
@@ -27639,7 +28077,7 @@ void sexp_manipulate_colgroup_new(int node, bool add_to_group)
 					ship_entry->objp()->collision_group_id |= (1 << group);
 				else
 					ship_entry->objp()->collision_group_id &= ~(1 << group);
-			} else {
+			} else if (ship_entry->has_p_objp()) {
 				if (add_to_group)
 					ship_entry->p_objp()->collision_group_id |= (1 << group);
 				else
@@ -27672,8 +28110,10 @@ int sexp_get_colgroup(int node)
 
 		if (ship_entry->has_objp())
 			return ship_entry->objp()->collision_group_id;
-		else
+		else if (ship_entry->has_p_objp())
 			return ship_entry->p_objp()->collision_group_id;
+		else
+			return SEXP_NAN_FOREVER;
 
 	// Prop
 	} else {
@@ -27799,8 +28239,12 @@ void multi_sexp_change_team_color()
 	Current_sexp_network_packet.get_string(new_color);
 	Current_sexp_network_packet.get_int(fade_time);
 
-	while (Current_sexp_network_packet.get_ship(shipp))
+	while (Current_sexp_network_packet.has_more_data())
 	{
+		if (!Current_sexp_network_packet.get_ship(shipp)) {
+			continue;
+		}
+
 		if (fade_time == 0) {
 			shipp->team_name = new_color;
 		} else {
@@ -27819,7 +28263,7 @@ void sexp_call_ssm_strike(int node)
 	if (ssm_index < 0 || calling_team < 0)
 		return;
 
-	for (int n = node; n != -1; n = CDR(n))
+	for (int n = CDR(node); n != -1; n = CDR(n))
 	{
 		// don't do anything if the ship isn't there
 		auto ship_entry = eval_ship(n);
@@ -27827,11 +28271,11 @@ void sexp_call_ssm_strike(int node)
 			continue;
 
 		auto target_objp = ship_entry->objp();
-		auto start = &target_objp->pos;
+		vec3d start;
 
-		vm_vec_scale_add(start, start, &target_objp->orient.vec.fvec, -1);
+		vm_vec_scale_add(&start, &target_objp->pos, &target_objp->orient.vec.fvec, -1);
 
-		ssm_create(target_objp, start, ssm_index, nullptr, calling_team);
+		ssm_create(target_objp, &start, ssm_index, nullptr, calling_team);
 	}
 }
 
@@ -27872,10 +28316,21 @@ int sexp_cheat_used(int node)
 	return SEXP_UNKNOWN;
 }
 
+static void set_effect_override(int node, bool& hidden, bool& forced)
+{
+	hidden = is_sexp_true(node);
+	node = CDR(node);
+	forced = !hidden && (node >= 0) && is_sexp_true(node);
+}
+
 void sexp_set_motion_debris(int node)
 {
-	if (Motion_debris_ptr != nullptr)
-		Motion_debris_override = is_sexp_true(node);
+	set_effect_override(node, Motion_debris_override, Motion_debris_forced);
+}
+
+void sexp_set_lightshafts_override(int node)
+{
+	set_effect_override(node, Lightshafts_override, Lightshafts_forced);
 }
 
 /**
@@ -28415,6 +28870,11 @@ int eval_sexp(int cur_node, int referenced_node)
 
 			case OP_RESET_EVENT:
 				sexp_reset_event(node);
+				sexp_val = SEXP_TRUE;
+				break;
+
+			case OP_FAIL_EVENT:
+				sexp_fail_event(node);
 				sexp_val = SEXP_TRUE;
 				break;
 
@@ -28976,6 +29436,7 @@ int eval_sexp(int cur_node, int referenced_node)
 				sexp_set_guard_range(node);
 				sexp_val = SEXP_TRUE;
 				break;
+
 			case OP_SHIP_SUBSYS_TARGETABLE:
 				sexp_ship_deal_with_subsystem_flag(cur_node, node, Ship::Subsystem_Flags::Untargetable, true, false);
 				sexp_val = SEXP_TRUE;
@@ -28994,6 +29455,12 @@ int eval_sexp(int cur_node, int referenced_node)
 			case OP_TURRET_SUBSYS_TARGET_ENABLE:
 				sexp_val = SEXP_TRUE;
 				sexp_ship_deal_with_subsystem_flag(cur_node, node, Ship::Subsystem_Flags::No_SS_targeting, false, false);
+				break;
+
+			// only the server picks turret targets, so there is nothing to send to clients
+			case OP_TURRET_PROTECT_SUBSYSTEM:
+				sexp_ship_deal_with_subsystem_flag(cur_node, node, Ship::Subsystem_Flags::Turret_protected, false);
+				sexp_val = SEXP_TRUE;
 				break;
 
 			case OP_SHIP_SUBSYS_NO_REPLACE:
@@ -29044,6 +29511,11 @@ int eval_sexp(int cur_node, int referenced_node)
 			case OP_DESTROY_INSTANTLY:
 			case OP_DESTROY_INSTANTLY_WITH_DEBRIS:
 				sexp_destroy_instantly(node, (op_num == OP_DESTROY_INSTANTLY_WITH_DEBRIS));
+				sexp_val = SEXP_TRUE;
+				break;
+
+			case OP_DEPART_INSTANTLY:
+				sexp_depart_instantly(node);
 				sexp_val = SEXP_TRUE;
 				break;
 
@@ -29394,6 +29866,11 @@ int eval_sexp(int cur_node, int referenced_node)
 			//-WMC
 			case OP_MISSION_SET_NEBULA:
 				sexp_mission_set_nebula(node);
+				sexp_val = SEXP_TRUE;
+				break;
+
+			case OP_NEBULA_FADE:
+				sexp_nebula_fade(node);
 				sexp_val = SEXP_TRUE;
 				break;
 
@@ -30080,6 +30557,11 @@ int eval_sexp(int cur_node, int referenced_node)
 			case OP_OVERRIDE_MOTION_DEBRIS:
 				sexp_val = SEXP_TRUE;
 				sexp_set_motion_debris(node);
+				break;
+
+			case OP_SET_LIGHTSHAFTS_OVERRIDE:
+				sexp_val = SEXP_TRUE;
+				sexp_set_lightshafts_override(node);
 				break;
 
 			case OP_WEAPON_RECHARGE_PCT:
@@ -31092,7 +31574,12 @@ void multi_sexp_eval()
 				break;
 				
 			case OP_DESTROY_INSTANTLY:
-				multi_sexp_destroy_instantly();
+			case OP_DESTROY_INSTANTLY_WITH_DEBRIS:
+				multi_sexp_destroy_instantly(op_num == OP_DESTROY_INSTANTLY_WITH_DEBRIS);
+				break;
+
+			case OP_DEPART_INSTANTLY:
+				multi_sexp_depart_instantly();
 				break;
 
 			case OP_DESTROY_SUBSYS_INSTANTLY:
@@ -31107,17 +31594,22 @@ void multi_sexp_eval()
 				multi_sexp_end_mission();
 				break;
 
+			case OP_SET_GRAVITY_ACCEL:
+				multi_sexp_set_gravity_accel();
+				break;
+
 			// bad sexp in the packet
-			default: 
-				// probably just a version error where the host supports a SEXP but a client does not
-				if (Current_sexp_network_packet.sexp_discard_operator()) {
-					Warning(LOCATION, "Received invalid SEXP operator number from host. Operator number %d is not supported by this version.", op_num); 
+			default: {
+				// a Lua SEXP the server ran with "$Run On Multiplayer Clients" set
+				const auto dynamic_sexp = sexp::get_dynamic_sexp(op_num);
+				if ((dynamic_sexp != nullptr) && dynamic_sexp->executeMulti()) {
+					break;
 				}
-				// a more major problem
-				else {
-					Warning(LOCATION, "Received invalid SEXP packet from host. Function involving operator %d lacks termination. Entire packet may be corrupt. Discarding remaining packet", op_num); 
-					return; 
-				}			
+
+				// probably just a version error where the host supports a SEXP but a client does not
+				Current_sexp_network_packet.sexp_discard_operator();
+				Warning(LOCATION, "Received invalid SEXP operator number from host. Operator number %d is not supported by this version.", op_num);
+			}
 		}
 
 		Current_sexp_network_packet.finished_callback();
@@ -31737,6 +32229,7 @@ int query_operator_return_type(int op)
 		case OP_PROP_VANISH:
 		case OP_DESTROY_INSTANTLY:
 		case OP_DESTROY_INSTANTLY_WITH_DEBRIS:
+		case OP_DEPART_INSTANTLY:
 		case OP_SHIELDS_ON:
 		case OP_SHIELDS_OFF:
 		case OP_SHIP_STEALTHY:
@@ -31778,6 +32271,7 @@ int query_operator_return_type(int op)
 		case OP_SHIP_TURRET_TARGET_ORDER:
 		case OP_TURRET_SUBSYS_TARGET_DISABLE:
 		case OP_TURRET_SUBSYS_TARGET_ENABLE:
+		case OP_TURRET_PROTECT_SUBSYSTEM:
 		case OP_ADD_REMOVE_ESCORT:
 		case OP_DAMAGED_ESCORT_LIST:
 		case OP_DAMAGED_ESCORT_LIST_ALL:
@@ -31942,6 +32436,7 @@ int query_operator_return_type(int op)
 		case OP_NEBULA_TOGGLE_POOF:
 		case OP_NEBULA_SET_POOFS:
 		case OP_NEBULA_FADE_POOF:
+		case OP_NEBULA_FADE:
 		case OP_NEBULA_FADE_POOFS:
 		case OP_NEBULA_CHANGE_PATTERN:
 		case OP_NEBULA_CHANGE_FOG_COLOR:
@@ -32019,6 +32514,7 @@ int query_operator_return_type(int op)
 		case OP_SET_ETS_VALUES:
 		case OP_CALL_SSM_STRIKE:
 		case OP_OVERRIDE_MOTION_DEBRIS:
+		case OP_SET_LIGHTSHAFTS_OVERRIDE:
 		case OP_TURRET_SET_PRIMARY_AMMO:
 		case OP_TURRET_SET_SECONDARY_AMMO:
 		case OP_TURRET_SET_FORCED_TARGET:
@@ -32044,6 +32540,7 @@ int query_operator_return_type(int op)
 		case OP_FORCE_REARM:
 		case OP_ABORT_REARM:
 		case OP_RESET_EVENT:
+		case OP_FAIL_EVENT:
 		case OP_RESET_GOAL:
 			return OPR_NULL;
 
@@ -32076,6 +32573,8 @@ int query_operator_return_type(int op)
 		case OP_AI_FORM_ON_WING:
 		case OP_AI_FLY_TO_SHIP:
 		case OP_AI_REARM_REPAIR:
+		case OP_AI_DESTROY_TURRET_TYPE:
+		case OP_AI_DESTROY_TURRET_TYPE_ON_SHIP:
 			return OPR_AI_GOAL;
 
 		case OP_ANY_OF:
@@ -32467,6 +32966,7 @@ int query_operator_argument_type(int op_index, int argnum)
 		case OP_SHIP_SUBSYS_NO_LIVE_DEBRIS:
 		case OP_SHIP_SUBSYS_VANISHED:
 		case OP_SHIP_SUBSYS_IGNORE_IF_DEAD:
+		case OP_TURRET_PROTECT_SUBSYSTEM:
 			if (argnum == 0)
 				return OPF_SHIP;
 			else if (argnum == 1)
@@ -33095,6 +33595,24 @@ int query_operator_argument_type(int op_index, int argnum)
 			else
 				return OPF_BOOL;
 
+		case OP_AI_DESTROY_TURRET_TYPE:
+			if (argnum == 0)
+				return OPF_WEAPON_NAME;
+			else if (argnum == 1)
+				return OPF_POSITIVE;
+			else
+				return OPF_BOOL;
+
+		case OP_AI_DESTROY_TURRET_TYPE_ON_SHIP:
+			if (argnum == 0)
+				return OPF_WEAPON_NAME;
+			else if (argnum == 1)
+				return OPF_SHIP;
+			else if (argnum == 2)
+				return OPF_POSITIVE;
+			else
+				return OPF_BOOL;
+
 		case OP_AI_GUARD:
 			if (argnum == 0)
 				return OPF_SHIP_WING;
@@ -33565,6 +34083,7 @@ int query_operator_argument_type(int op_index, int argnum)
 				return OPF_POSITIVE;
 
 		case OP_RESET_EVENT:
+		case OP_FAIL_EVENT:
 			return OPF_EVENT_NAME;
 
 		case OP_RESET_GOAL:
@@ -33709,6 +34228,7 @@ int query_operator_argument_type(int op_index, int argnum)
 			return OPF_SHIP;
 
 		case OP_SET_SUBSPACE_DRIVE:
+		case OP_DEPART_INSTANTLY:
 			if (argnum == 0)
 				return OPF_BOOL;
 			else
@@ -34345,9 +34865,11 @@ int query_operator_argument_type(int op_index, int argnum)
 
 		case OP_DEACTIVATE_GLOW_POINTS:	//-Bobboau
 		case OP_ACTIVATE_GLOW_POINTS:	//-Bobboau
-		case OP_DEACTIVATE_GLOW_MAPS:	//-Bobboau
-		case OP_ACTIVATE_GLOW_MAPS:		//-Bobboau
 			return OPF_SHIP;	//a list of ships that are to be activated/deactivated
+
+		case OP_DEACTIVATE_GLOW_MAPS:
+		case OP_ACTIVATE_GLOW_MAPS:
+			return OPF_SHIP_PROP;
 
 		case OP_DEACTIVATE_GLOW_POINT_BANK:
 		case OP_ACTIVATE_GLOW_POINT_BANK:
@@ -34727,6 +35249,9 @@ int query_operator_argument_type(int op_index, int argnum)
 			else
 				return OPF_BOOL;
 
+		case OP_NEBULA_FADE:
+			return (argnum == 0) ? OPF_BOOL : OPF_POSITIVE;
+
 		case OP_NEBULA_FADE_POOFS:
 			if (argnum == 0)
 				return OPF_BOOL;
@@ -34917,6 +35442,7 @@ int query_operator_argument_type(int op_index, int argnum)
 				return OPF_SHIP;
 
 		case OP_OVERRIDE_MOTION_DEBRIS:
+		case OP_SET_LIGHTSHAFTS_OVERRIDE:
 			return OPF_BOOL;
 
 		case OP_REPLACE_TEXTURE:
@@ -35026,6 +35552,22 @@ int query_operator_argument_type(int op_index, int argnum)
 	return 0;
 }
 
+// an event, goal or message may have the same name as a ship or wing
+bool is_event_goal_or_message_type(int opf)
+{
+	return opf == OPF_EVENT_NAME || opf == OPF_GOAL_NAME || opf == OPF_MESSAGE || opf == OPF_MESSAGE_OR_STRING;
+}
+
+static bool is_event_goal_or_message_argument(int node)
+{
+	const int op_node = find_parent_operator(node);
+	if (op_node < 0) {
+		return false;
+	}
+
+	return is_event_goal_or_message_type(query_operator_argument_type(get_operator_index(op_node), find_argnum(op_node, node)));
+}
+
 // DA: 1/7/99  Used to rename ships and waypoints, not variables
 // Strictly used in FRED
 void update_sexp_references(const char *old_name, const char *new_name)
@@ -35035,8 +35577,10 @@ void update_sexp_references(const char *old_name, const char *new_name)
 	Assert(strlen(new_name) < TOKEN_LENGTH);
 	for (i = 0; i < Num_sexp_nodes; i++)
 	{
-		if ((SEXP_NODE_TYPE(i) == SEXP_ATOM) && (Sexp_nodes[i].subtype == SEXP_ATOM_STRING))
-			if (!stricmp(CTEXT(i), old_name))
+		// a variable's node holds the variable's name, although CTEXT() gives its value
+		if ((SEXP_NODE_TYPE(i) == SEXP_ATOM) && (Sexp_nodes[i].subtype == SEXP_ATOM_STRING) &&
+			!(Sexp_nodes[i].type & SEXP_FLAG_VARIABLE))
+			if (!stricmp(CTEXT(i), old_name) && !is_event_goal_or_message_argument(i))
 				strcpy(Sexp_nodes[i].text, new_name);
 	}
 }
@@ -35101,7 +35645,9 @@ void update_sexp_references(const char *old_name, const char *new_name, int form
 					   (Sexp_nodes[n].subtype == SEXP_ATOM_CONTAINER_NAME) ||
 					   (Sexp_nodes[n].subtype == SEXP_ATOM_CONTAINER_DATA)));
 
-			if (query_operator_argument_type(op, i) == format)
+			// variables and container data hold their own names, although CTEXT() gives their values
+			if (query_operator_argument_type(op, i) == format && Sexp_nodes[n].subtype == SEXP_ATOM_STRING &&
+				!(Sexp_nodes[n].type & SEXP_FLAG_VARIABLE))
 			{
 				if (!stricmp(CTEXT(n), old_name))
 					strcpy(Sexp_nodes[n].text, new_name);
@@ -35119,7 +35665,9 @@ std::pair<int, sexp_src> query_referenced_in_sexp(sexp_ref_type  /*type*/, const
 
 	for (n=0; n<Num_sexp_nodes; n++){
 		if ((SEXP_NODE_TYPE(n) == SEXP_ATOM) && (Sexp_nodes[n].subtype == SEXP_ATOM_STRING)){
-			if (!stricmp(CTEXT(n), name)){
+			// a cut or copied SEXP isn't part of the mission
+			if (!stricmp(CTEXT(n), name) && !is_event_goal_or_message_argument(n) &&
+				!query_node_in_sexp(n, Sexp_clipboard)){
 				break;
 			}
 		}
@@ -35365,6 +35913,10 @@ bool sexp_recoverable_error(int num)
 		case SEXP_CHECK_BAD_ARG_COUNT_BENIGN:
 			return true;
 
+		// The node type was taken from the variable's declared type when parsed, so the reference still works
+		case SEXP_CHECK_VARIABLE_TYPE_MISMATCH:
+			return true;
+
 		// most errors will halt mission loading
 		default:
 			return false;
@@ -35497,6 +36049,9 @@ const char *sexp_error_message(int num)
 
 		case SEXP_CHECK_INVALID_SHIP_CLASS_NAME:
 			return "Invalid ship class name";
+
+		case SEXP_CHECK_INVALID_PROP_CLASS_NAME:
+			return "Invalid prop class name";
 
 		case SEXP_CHECK_INVALID_SKYBOX_NAME:
 			return "Invalid skybox name";
@@ -35684,6 +36239,9 @@ const char *sexp_error_message(int num)
 		case SEXP_CHECK_INVALID_MESSAGE_TYPE:
 			return "Invalid message type";
 
+		case SEXP_CHECK_VARIABLE_TYPE_MISMATCH:
+			return "Variable's parsed type does not match its declared type (string variables must be in quotes; number variables must not be)";
+
 		case SEXP_CHECK_POTENTIAL_ISSUE:
 			return "This particular SEXP_CHECK_ code is handled differently from the others.  You shouldn't actually see this message; if you do, report it to a SCP coder.";
 
@@ -35856,7 +36414,6 @@ void add_block_variable(const char *text, const char *var_name, int type, int in
 
 	strcpy_s(Block_variables[index].text, text);
 	strcpy_s(Block_variables[index].variable_name, var_name);
-	Block_variables[index].type &= ~SEXP_VARIABLE_NOT_USED;
 	Block_variables[index].type = (type | SEXP_VARIABLE_SET);
 
 }
@@ -35883,7 +36440,6 @@ int sexp_add_variable(const char *text, const char *var_name, int type, int inde
 	if (index >= 0) {
 		strcpy_s(Sexp_variables[index].text, text);
 		strcpy_s(Sexp_variables[index].variable_name, var_name);
-		Sexp_variables[index].type &= ~SEXP_VARIABLE_NOT_USED;
 		Sexp_variables[index].type = (type | SEXP_VARIABLE_SET);
 	}
 
@@ -35928,8 +36484,7 @@ void sexp_modify_variable(const char *text, int index, bool sexp_callback)
 			Warning(LOCATION, "String too long.  Only " SIZE_T_ARG " characters will be assigned to %s.\n\nOriginal string:\n%s", maxCopyLen, Sexp_variables[index].variable_name, temp_text.c_str());
 
 		// copy to original buffer
-		auto len = temp_text.copy(Sexp_variables[index].text, maxCopyLen);
-		Sexp_variables[index].text[len] = 0;
+		SCP_truncate_copy(Sexp_variables[index].text, temp_text, maxCopyLen);
 	}
 	else
 	{
@@ -35937,8 +36492,7 @@ void sexp_modify_variable(const char *text, int index, bool sexp_callback)
 			Warning(LOCATION, "String too long.  Only " SIZE_T_ARG " characters will be assigned to %s.\n\nOriginal string:\n%s", maxCopyLen, Sexp_variables[index].variable_name, text);
 
 		// no variables, so no substitution
-		strncpy(Sexp_variables[index].text, text, maxCopyLen);
-		Sexp_variables[index].text[maxCopyLen] = 0;
+		SCP_truncate_copy(Sexp_variables[index].text, text, maxCopyLen);
 	}
 	Sexp_variables[index].type |= SEXP_VARIABLE_MODIFIED;
 
@@ -36721,6 +37275,7 @@ int get_category(int op_id)
 		case OP_EVENT_TRUE_MSECS_DELAY:
 		case OP_EVENT_FALSE_MSECS_DELAY:
 		case OP_RESET_EVENT:
+		case OP_FAIL_EVENT:
 		case OP_RESET_GOAL:
 			return OP_CATEGORY_GOAL_EVENT;
 
@@ -37077,6 +37632,7 @@ int get_category(int op_id)
 		case OP_NEBULA_TOGGLE_POOF:
 		case OP_NEBULA_SET_POOFS:
 		case OP_NEBULA_FADE_POOF:
+		case OP_NEBULA_FADE:
 		case OP_NEBULA_FADE_POOFS:
 		case OP_NEBULA_CHANGE_PATTERN:
 		case OP_NEBULA_CHANGE_FOG_COLOR:
@@ -37123,6 +37679,7 @@ int get_category(int op_id)
 		case OP_CHANGE_IFF_COLOR:
 		case OP_TURRET_SUBSYS_TARGET_DISABLE:
 		case OP_TURRET_SUBSYS_TARGET_ENABLE:
+		case OP_TURRET_PROTECT_SUBSYSTEM:
 		case OP_CLEAR_WEAPONS:
 		case OP_SHIP_MANEUVER:
 		case OP_SHIP_ROT_MANEUVER:
@@ -37215,6 +37772,7 @@ int get_category(int op_id)
 		case OP_SET_ETS_VALUES:
 		case OP_CALL_SSM_STRIKE:
 		case OP_OVERRIDE_MOTION_DEBRIS:
+		case OP_SET_LIGHTSHAFTS_OVERRIDE:
 		case OP_HUD_SET_CUSTOM_GAUGE_ACTIVE:
 		case OP_HUD_SET_BUILTIN_GAUGE_ACTIVE:
 		case OP_SCRIPT_EVAL_STRING:
@@ -37286,6 +37844,7 @@ int get_category(int op_id)
 		case OP_CONFIG_FIELD_TARGETS:
 		case OP_SET_WING_FORMATION:
 		case OP_SET_MOTION_DEBRIS:
+		case OP_DEPART_INSTANTLY:
 			return OP_CATEGORY_CHANGE;
 
 		case OP_AI_CHASE:
@@ -37314,6 +37873,8 @@ int get_category(int op_id)
 		case OP_AI_PLAY_DEAD_PERSISTENT:
 		case OP_AI_FLY_TO_SHIP:
 		case OP_AI_REARM_REPAIR:
+		case OP_AI_DESTROY_TURRET_TYPE:
+		case OP_AI_DESTROY_TURRET_TYPE_ON_SHIP:
 			return OP_CATEGORY_AI;
 
 		case OP_GOALS_ID:
@@ -37490,6 +38051,7 @@ int get_subcategory(int op_id)
 		case OP_SELF_DESTRUCT:
 		case OP_DESTROY_INSTANTLY:
 		case OP_DESTROY_INSTANTLY_WITH_DEBRIS:
+		case OP_DEPART_INSTANTLY:
 		case OP_DESTROY_SUBSYS_INSTANTLY:
 		case OP_SABOTAGE_SUBSYSTEM:
 		case OP_REPAIR_SUBSYSTEM:
@@ -37562,6 +38124,7 @@ int get_subcategory(int op_id)
 		case OP_SHIP_TURRET_TARGET_ORDER:
 		case OP_TURRET_SUBSYS_TARGET_DISABLE:
 		case OP_TURRET_SUBSYS_TARGET_ENABLE:
+		case OP_TURRET_PROTECT_SUBSYSTEM:
 		case OP_TURRET_SET_PRIMARY_AMMO:
 		case OP_TURRET_SET_SECONDARY_AMMO:
 			return CHANGE_SUBCATEGORY_BEAMS_AND_TURRETS;
@@ -37716,6 +38279,7 @@ int get_subcategory(int op_id)
 		case OP_SET_SKYBOX_MODEL:
 		case OP_SET_SKYBOX_ORIENT:
 		case OP_SET_SKYBOX_ALPHA:
+		case OP_SET_LIGHTSHAFTS_OVERRIDE:
 		case OP_MISSION_SET_NEBULA:
 		case OP_MISSION_SET_SUBSPACE:
 		case OP_CHANGE_BACKGROUND:
@@ -37729,6 +38293,7 @@ int get_subcategory(int op_id)
 		case OP_NEBULA_TOGGLE_POOF:
 		case OP_NEBULA_SET_POOFS:
 		case OP_NEBULA_FADE_POOF:
+		case OP_NEBULA_FADE:
 		case OP_NEBULA_FADE_POOFS:
 		case OP_NEBULA_CHANGE_PATTERN:
 		case OP_NEBULA_CHANGE_FOG_COLOR:
@@ -38063,7 +38628,8 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 		"\t2:\tThe Ship's Name (ship must be in-mission)\r\n" },
 
 	{ OP_NAV_DEL, "del-nav\r\n"
-		"Deletes a nav point. Takes 1 Argument...\r\n"
+		"Deletes a nav point. Deleting the selected nav point clears the selection and ends autopilot if it is engaged.\r\n"
+		"Takes 1 Argument...\r\n"
 		"\t1:\tNavPoint Name" },
 
 	{ OP_NAV_HIDE, "hide-nav\r\n"
@@ -38122,13 +38688,13 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 		"Takes 1 boolean argument.\r\n"
 		"\t1:\tSet to true to enable autopilot, set to false to disable autopilot." },
 
-	{ OP_NAV_SELECT, "nav-select (Action operator)\r\n"
-		"\tSelects a nav point.\r\n\r\n"
+	{ OP_NAV_SELECT, "select-nav (Action operator)\r\n"
+		"\tSelects a nav point. Selecting a different nav point ends autopilot if it is engaged.\r\n\r\n"
 		"Takes 1 argument...\r\n"
 		"\t1:\tName of the nav point." },
 
-	{ OP_NAV_UNSELECT, "nav-deselect (Action operator)\r\n"
-		"\tDeselects any navpoint selected.\r\n\r\n"
+	{ OP_NAV_UNSELECT, "unselect-nav (Action operator)\r\n"
+		"\tLeaves no nav point selected. Ends autopilot if it is engaged.\r\n\r\n"
 		"Takes no arguments..." },
 
 	{ OP_NAV_SET_COLOR, "nav-set-color (Action operator)\r\n"
@@ -38596,6 +39162,17 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 
 	{ OP_RESET_EVENT, "Reset-Event (Action operator)\r\n"
 		"Clears all information associated with an event, resetting SEXP nodes and status flags so that it is as if the event had never been evaluated.  "
+		"An event that resets itself does so after its actions run, so no other event or directive sees it as true.  "
+		"Takes 1 or more arguments...\r\n"
+		"\tAll:\tName of the event"
+	},
+
+	{ OP_FAIL_EVENT, "Fail-Event (Action operator)\r\n"
+		"Fails one or more events, as if their formulas had become known false.  A failed event is never evaluated again, "
+		"is-event-false becomes true for it, events chained after it will not fire, and it gives no score.  A failed directive "
+		"shows as failed if the player has reached it; otherwise it never appears.  An event that is already done is left "
+		"alone.  An event that fails itself still runs its actions and records its result in the event log, then reports "
+		"failed.  If an event both fails and resets itself, the last call wins.\r\n"
 		"Takes 1 or more arguments...\r\n"
 		"\tAll:\tName of the event"
 	},
@@ -39937,6 +40514,25 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 		"\t4 (optional):\tWhether to afterburn as hard as possible to the target; defaults to false."
 	},
 
+	{ OP_AI_DESTROY_TURRET_TYPE, "Ai-destroy-turret-type (Ship/wing goal)\r\n"
+		"\tThis AI goal causes a ship/wing to destroy all enemy turrets in the mission that "
+		"are carrying a specified weapon.\r\n\r\n"
+		"Takes 2 or 3 arguments...\r\n"
+		"\t1:\tWeapon class that should be attacked\r\n"
+		"\t2:\tGoal priority (number between 0 and 200. Player orders have a priority of 90-100).\r\n"
+		"\t3 (optional):\tWhether to afterburn as hard as possible to the target; defaults to false."
+	},
+
+	{ OP_AI_DESTROY_TURRET_TYPE_ON_SHIP, "Ai-destroy-turret-type-on-ship (Ship/wing goal)\r\n"
+		"\tThis AI goal causes a ship/wing to destroy all turrets on a specified ship that "
+		"are carrying a specified weapon.\r\n\r\n"
+		"Takes 3 or 4 arguments...\r\n"
+		"\t1:\tWeapon class that should be attacked\r\n"
+		"\t2:\tName of ship to target\r\n"
+		"\t3:\tGoal priority (number between 0 and 200. Player orders have a priority of 90-100).\r\n"
+		"\t4 (optional):\tWhether to afterburn as hard as possible to the target; defaults to false."
+	},
+
 	{ OP_AI_GUARD, "Ai-guard (Ship goal)\r\n"
 		"\tCauses the specified ship to guard a ship from other ships not on the same team.\r\n\r\n"
 		"Takes 2 arguments...\r\n"
@@ -40621,14 +41217,14 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 
 	// MjnMixael
 	{ OP_SET_GUARD_RANGE, "set-guard-range\r\n"
-		"\tLimits the range that selected ships or wings can move when guarding a specific ship\r\n"
-		"This range will override the default dynamic range behavior for ships obeying a guard order.\r\n"
-		"If the value is <= 0, regular dynamic guard range behavior will resume. Positive values are used as is with no size validation based on ship class.\r\n"
-		"Warning: Will not apply to future waves of wings or ships not currently in mission.\r\n\r\n"
-		"Takes 3 or more arguments...\r\n"
-		"\t1:\tShip the escorts won't leave the range of if guarding (Ship must be in mission)\r\n"
+		"\tLimits the range that selected ships or wings can move when guarding a target ship.  This range will override the default dynamic range behavior for ships obeying a guard order.  "
+		"If the value is <= 0, regular dynamic guard range behavior will resume.  Positive values are used as-is with no size validation based on ship class.\r\n\r\n"
+		"The range can be set to generally apply to all ships (including ones yet to arrive) guarding a target ship, or only some specific ships.  If multiple ranges are set, a specific range "
+		"will take priority over a general range.  Clearing a general range will also clear all specific ranges.\r\n\r\n"
+		"Takes 2 or more arguments...\r\n"
+		"\t1:\tTarget ship the escorts won't leave the range of if guarding (Ship must be in-mission)\r\n"
 		"\t2:\tGuard range cap in meters (<= 0 disables cap)\r\n"
-		"\t3+:\tEscort ships and wings that the limit applies to" },
+		"\t3+:\tEscort ships and wings that the limit applies to (optional, must be in-mission, and will not apply to future waves)" },
 
 	// Goober5000
 	{ OP_SHIP_STEALTHY, "ship-stealthy\r\n"
@@ -40701,7 +41297,7 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 
 	// FUBAR
 	{ OP_SHIP_SUBSYS_IGNORE_IF_DEAD, "ship-subsys-ignore-if-dead\r\n"
-		"\tCauses secondary weapons to ignore dead ship subsystem(s)and home on hull instead.\r\n"
+		"\tCauses secondary weapons to ignore dead ship subsystem(s) and home on hull instead.\r\n"
 		"Takes 3 or more arguments...\r\n"
 		"\t1:\tName of a ship (ship must be in-mission)\r\n"
 		"\t2:\tTrue = Ignore dead or False = don't ignore\r\n"
@@ -41257,6 +41853,14 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 		"\t1: Ship to be operated on (ship must be in-mission)\r\n"
 		"\trest: List of turrets that are affected\r\n"},
 
+	// Dustinspace217
+	{ OP_TURRET_PROTECT_SUBSYSTEM, "turret-protect-subsystem\r\n"
+		"\tStops turrets on any ship from picking the specified subsystems to aim at.  Turrets still fire at the ship, aiming at its hull or its other subsystems, so a protected subsystem can still be destroyed by hull hits and splash damage, or by fighters and bombers.  Turrets given a forced subsystem target are not affected.\r\n"
+		"Takes 3 or more arguments...\r\n"
+		"\t1:\tName of a ship (ship must be in-mission)\r\n"
+		"\t2:\tTrue = protect or False = unprotect\r\n"
+		"\tRest:\tName of the ship's subsystem(s)\r\n" },
+
 	{ OP_ADD_REMOVE_ESCORT, "add-remove-escort\r\n"
 		"\tAdds or removes a ship from an escort list.\r\n"
 		"\t1: Ship to be added or removed (ship must be in-mission)\r\n"
@@ -41475,6 +42079,13 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 		"\tNon-player ship only!\r\n"
 		"\tAll: List of ship names to destroy.\r\n" },
 
+	{ OP_DEPART_INSTANTLY, "depart-instantly\r\n"
+		"\tMakes the named ships depart via warp without a warp effect, along with anything docked to them.  That is, the ships are instantly gone from the mission, but unlike ship-vanish, the departure is logged as usual.  "
+		"Ships always depart via warp, even if their departure location is a docking bay.  If the player ship departs, the mission ends as it would after a normal warpout.  In multiplayer, player ships and anything docked to them are skipped.\r\n"
+		"\tTakes 2 or more arguments...\r\n"
+		"\t1: Whether to skip the usual checks for whether a ship can warp out (subsystem health thresholds, subspace drive flags, etc.)  If this is set to false, a ship that fails a check will not depart.\r\n"
+		"\tRest: List of ship names to depart.\r\n" },
+
 	{ OP_SHIP_CREATE, "ship-create\r\n"
 		"\tCreates a new ship\r\n"
 		"\tTakes 5 to 10 arguments...\r\n"
@@ -41627,14 +42238,14 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 
 	// Bobboau
 	{ OP_DEACTIVATE_GLOW_MAPS, "deactivate-glow-maps\r\n"
-		"\tDeactivates the glow maps for a ship.  Takes 1 or more arguments...\r\n"
-		"\tAll: Name of ship on which to deactivate glow maps (ship must be in-mission)\r\n"
+		"\tDeactivates the glow maps for a ship or prop.  Takes 1 or more arguments...\r\n"
+		"\tAll: Name of ship or prop on which to deactivate glow maps (ship or prop must be in-mission)\r\n"
 	},
 
 	// Bobboau
 	{ OP_ACTIVATE_GLOW_MAPS, "activate-glow-maps\r\n"
-		"\tActivates the glow maps for a ship.  Takes 1 or more arguments...\r\n"
-		"\tAll: Name of ship on which to activate glow maps (ship must be in-mission)\r\n"
+		"\tActivates the glow maps for a ship or prop.  Takes 1 or more arguments...\r\n"
+		"\tAll: Name of ship or prop on which to activate glow maps (ship or prop must be in-mission)\r\n"
 	},
 
 	// Bobboau
@@ -42473,6 +43084,19 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 		"\t1:\tAlpha value x1000 (so 1.0 is represented as 1000)\r\n"
 	},
 
+	// Dustinspace217
+	{ OP_SET_LIGHTSHAFTS_OVERRIDE, "set-lightshafts-override\r\n"
+		"\tControls whether or not lightshafts (sun god-rays) are drawn for the rest of the mission, the same way "
+		"set-motion-debris-override works for motion debris.  True hides lightshafts even for players who have them enabled; "
+		"False removes the override and restores the player's own setting.  False with a second argument of True shows "
+		"lightshafts even if the player's settings or the mod's default settings disable them.  Post-processing and sunglare "
+		"must still be enabled, and lightshafts must not be turned off by post_processing.tbl or set-post-effect.  The override "
+		"is cleared when the next mission loads.  Like set-motion-debris-override, this does not affect multiplayer clients.\r\n\r\n"
+		"Takes 1 or 2 arguments...\r\n"
+		"\t1:\tBoolean: True will disable lightshafts, False restores the player's setting.\r\n"
+		"\t2:\tBoolean (optional): If the first argument is False, True shows lightshafts even if they are disabled in the settings.\r\n"
+	},
+
 	// Goober5000
 	{ OP_CHANGE_BACKGROUND, "change-background\r\n"
 		"\tSets the displayed suns and bitmaps to one of the stored mission backgrounds.  Takes 1 argument...\r\n"
@@ -42573,6 +43197,19 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 		"\t1:\tName of the nebula poof to fade\r\n"
 		"\t2:\tTime in milliseconds to fade\r\n"
 		"\t3:\tWhether to fade in or out.  True to fade in, false to fade out\r\n"
+	},
+
+	{ OP_NEBULA_FADE, "nebula-fade\r\n"
+		"\tFades the full nebula in or out over time, instead of switching it at once as mission-set-nebula does.  "
+		"The fog, the poofs and the background fade together, and lightning stops during the fade.  "
+		"Asking again for the same fade while it runs does nothing, and the opposite fade starts from wherever this one is.  "
+		"The sensor range changes as soon as a fade in starts, and when a fade out ends.\r\n"
+		"\tnebula-change-pattern and nebula-change-fog-color only work while the nebula is on, so to choose a pattern or color for a fade in, use them right after this.  "
+		"Like mission-set-nebula, this is not sent to clients in multiplayer.\r\n"
+		"Takes 2 or 3 arguments...\r\n"
+		"\t1:\tTrue to fade in, false to fade out\r\n"
+		"\t2:\tTime in milliseconds to fade\r\n"
+		"\t3:\tNebula range for a fade in (optional; if the nebula was off, defaults to 3000).  See also nebula-set-range.\r\n"
 	},
 
 	{ OP_NEBULA_FADE_POOFS, "nebula-fade-poofs\r\n"
@@ -42838,9 +43475,13 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 	},
 
 	{ OP_OVERRIDE_MOTION_DEBRIS, "set-motion-debris-override\r\n"
-		"\tControls whether or not motion debris should be active.  This overrides any choice made by the user through the -nomotiondebris commandline flag.  "
-		"Takes 1 argument...\r\n"
-		"\t1:\tBoolean: True will disable motion debris, False reenable it.\r\n"
+		"\tControls whether or not motion debris is drawn for the rest of the mission.  True hides it even for players who have "
+		"it enabled; False removes the override and restores the player's own setting.  False with a second argument of True shows "
+		"motion debris even if the player's settings or the mod's default settings disable it.  The override is cleared when the "
+		"next mission loads.  This does not affect multiplayer clients.\r\n\r\n"
+		"Takes 1 or 2 arguments...\r\n"
+		"\t1:\tBoolean: True will disable motion debris, False restores the player's setting.\r\n"
+		"\t2:\tBoolean (optional): If the first argument is False, True shows motion debris even if it is disabled in the settings.\r\n"
 	},
 
 	{ OP_MODIFY_VARIABLE_XSTR, "modify-variable-xstr\r\n"
@@ -43019,7 +43660,7 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 	},
 
 	{ OP_SET_MOTION_DEBRIS, "set-motion-debris\r\n" 
-		"\tSets the bitmap used for motion debris. If set-motion-debris-override is set then this will unset it.\r\n"
+		"\tSets the bitmap used for motion debris, or hides it if the name is <none>. Any other name shows it again if set-motion-debris-override hid it.\r\n"
 		"\tTakes 1 argument...\r\n"
 		"\t1:\tthe name of the motion debris\r\n" 
 	}

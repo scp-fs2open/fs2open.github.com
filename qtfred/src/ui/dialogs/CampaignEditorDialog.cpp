@@ -413,6 +413,9 @@ bool CampaignEditorDialog::questionSaveChanges()
 
 	if (reply == QMessageBox::Save) {
 		on_actionSave_triggered();
+		// a failed or cancelled save must not discard the changes
+		if (_model->query_modified())
+			return false;
 	}
 
 	// If we get here, the user chose Save or Discard.
@@ -588,8 +591,8 @@ void CampaignEditorDialog::on_availableMissionsListWidget_itemSelectionChanged()
 		ui->missionNameLineEdit->clear();
 	}
 
-	if (mission_info.notes[0] != '\0') {
-		ui->missionDescriptionPlainTextEdit->setPlainText(QString::fromUtf8(mission_info.notes));
+	if (!mission_info.notes.empty()) {
+		ui->missionDescriptionPlainTextEdit->setPlainText(QString::fromUtf8(mission_info.notes.c_str()));
 	} else {
 		ui->missionDescriptionPlainTextEdit->clear();
 	}
@@ -613,8 +616,8 @@ void CampaignEditorDialog::on_graphView_missionSelected(int missionIndex) {
 		ui->missionNameLineEdit->clear();
 	}
 
-	if (mission_info.notes[0] != '\0') {
-		ui->missionDescriptionPlainTextEdit->setPlainText(QString::fromUtf8(mission_info.notes));
+	if (!mission_info.notes.empty()) {
+		ui->missionDescriptionPlainTextEdit->setPlainText(QString::fromUtf8(mission_info.notes.c_str()));
 	} else {
 		ui->missionDescriptionPlainTextEdit->clear();
 	}

@@ -48,6 +48,8 @@
 #include "tracing/tracing.h"
 #include "object/object.h"
 #include "object/objectdock.h"
+#include "options/Option.h"
+#include "parse/parselo.h"
 #include "playerman/player.h"
 #include "radar/radar.h"
 #include "radar/radarsetup.h"
@@ -59,7 +61,7 @@
 #include "weapon/weapon.h"
 
 // This contains not only the retail HUD gauges but also any custom HUD gauges that are not specific to a ship.
-SCP_vector<std::unique_ptr<HudGauge>> default_hud_gauges;
+SCP_vector<SCP_polymorphic<HudGauge>> default_hud_gauges;
 
 // new values for HUD alpha
 #define HUD_NEW_ALPHA_DIM				80	
@@ -73,6 +75,7 @@ SCP_vector<std::unique_ptr<HudGauge>> default_hud_gauges;
 
 // Externals not related to the HUD code itself
 extern fov_t View_zoom;
+extern vec3d Matrix_scale;
 
 // globals that will control the color of the HUD gauges
 int HUD_color_red = 0;
@@ -83,6 +86,7 @@ int HUD_color_alpha = HUD_COLOR_ALPHA_DEFAULT;		// 1 -> HUD_COLOR_ALPHA_USER_MAX
 int HUD_draw     = 1;
 bool HUD_high_contrast = false;										// high or low contrast (for nebula, etc)
 bool HUD_shadows = false;
+bool HUD_shadows_default = false;
 
 // Goober5000
 int HUD_disable_except_messages = 0;
@@ -180,6 +184,24 @@ static int					Pl_hud_is_bright;
 
 float Player_rearm_eta = 0;
 bool Extra_target_info = false;
+
+static bool target_info_default = false;
+
+static void parse_target_info_func()
+{
+	stuff_boolean(&target_info_default);
+}
+
+static auto TargetInfoOption __UNUSED = options::OptionBuilder<bool>("HUD.TargetInfo",
+	std::pair<const char*, int>{"Extra Target Info", -1},
+	std::pair<const char*, int>{"Shows the target's name and class next to its brackets, and distance and lead marks "
+		"on other marked targets.", -1})
+	.category(std::make_pair("Game", 1824))
+	.default_func([]() { return target_info_default; })
+	.bind_to(&Extra_target_info)
+	.importance(54)
+	.parser(parse_target_info_func)
+	.finish();
 
 // forward declarations
 void update_throttle_sound();
@@ -1062,7 +1084,7 @@ void HudGauge::renderBitmapColor(int frame, int x, int y, float scale, bool conf
 	gr_reset_screen_scale();
 }
 
-void HudGauge::renderBitmap(int x, int y, float scale, bool config) const
+void HudGauge::renderBitmap(int x, int y, float scale, bool config, bool use_original_size) const
 {
 	int nx = 0, ny = 0;
 
@@ -1093,7 +1115,7 @@ void HudGauge::renderBitmap(int x, int y, float scale, bool config) const
 		resize = HC_resize_mode;
 	}
 	
-	gr_aabitmap(x + nx, y + ny, resize, false, scale);
+	gr_aabitmap(x + nx, y + ny, resize, false, scale, use_original_size);
 
 	gr_reset_screen_scale();
 }
@@ -1533,6 +1555,7 @@ void HUD_init()
 
 	// default to high contrast in the nebula
 	HUD_high_contrast = false;
+	HUD_shadows = HUD_shadows_default;
 	HUD_draw     = 1;
 	HUD_disable_except_messages = 0;
 
@@ -2611,10 +2634,10 @@ void HudGaugeDamage::render(float  /*frametime*/, bool config)
 		sprintf(buf, XSTR( "%d%%", 219), line.strength);
 		hud_num_make_mono(buf, font_num);
 
-		if (line.color_override != nullptr) {
+		if (!config && line.color_override != nullptr) {
 			gr_set_color_fast(line.color_override);
 		} else {
-			setGaugeColor(line.bright_index);
+			setGaugeColor(line.bright_index, config);
 		}
 
 		renderString(line.name_x, line.name_y, line.name.c_str(), scale, config);
@@ -2787,7 +2810,7 @@ void hud_start_text_flash(const char *txt, int t, int interval)
 		if(!stricmp(Hud_text_flash, XSTR("Emp", 1670)) || !stricmp(txt, XSTR("Launch", 1507)))
 			return;
 
-	strncpy(Hud_text_flash, txt, 500);
+	SCP_truncate_copy(Hud_text_flash, txt, 500);
 	Hud_text_flash_timer = timestamp(t);
 	Hud_text_flash_interval = interval;
 }
@@ -3585,6 +3608,10 @@ void hud_gauge_popup_start(int gauge_index, int time)
 		return;
 	}
 
+	if (Player_ship == nullptr) {
+		return;
+	}
+
 	size_t num_gauges, i;
 
 	if(!Ship_info[Player_ship->ship_info_index].hud_gauges.empty()) {
@@ -3613,6 +3640,10 @@ void hud_gauge_start_flash(int gauge_index)
 	Assert(gauge_index >=0 && gauge_index < NUM_HUD_GAUGES);
 
 	size_t num_gauges, i; 
+
+	if (Player_ship == nullptr) {
+		return;
+	}
 
 	HUD_gauge_flash_duration[gauge_index] = timestamp(HUD_GAUGE_FLASH_DURATION);
 	HUD_gauge_flash_next[gauge_index] = 1;
@@ -4224,6 +4255,7 @@ void hud_save_restore_camera_data(int save)
 	static matrix	save_view_matrix;
 	static matrix	save_eye_matrix;
 	static vec3d	save_eye_position;
+	static vec3d	save_matrix_scale;
 
 	if ( save ) {
 		save_view_position		= View_position;
@@ -4232,6 +4264,7 @@ void hud_save_restore_camera_data(int save)
 		save_view_matrix		= View_matrix;
 		save_eye_matrix			= Eye_matrix;
 		save_eye_position		= Eye_position;
+		save_matrix_scale		= Matrix_scale;
 	}
 	else {
 		// restore global view variables
@@ -4241,6 +4274,7 @@ void hud_save_restore_camera_data(int save)
 		View_matrix		= save_view_matrix;
 		Eye_matrix		= save_eye_matrix;
 		Eye_position	= save_eye_position;
+		Matrix_scale	= save_matrix_scale;
 	}
 }
 

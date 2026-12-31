@@ -11,6 +11,7 @@
 #include <utility>
 #include <variant>
 #include <optional>
+#include <type_traits>
 
 namespace options {
 
@@ -131,6 +132,9 @@ class OptionBase {
 	virtual float getInterpolantFromValue(const ValueDescription& val) const = 0;
 
 	virtual void loadInitial() const = 0;
+
+	// Like loadInitial(), but applies the default whatever the player saved or a flag set
+	virtual void loadDefault() const = 0;
 
 	friend bool operator<(const OptionBase& lhs, const OptionBase& rhs);
 	friend bool operator>(const OptionBase& lhs, const OptionBase& rhs);
@@ -327,6 +331,19 @@ class Option : public OptionBase {
 
 		try {
 			_changeListener(getValue(), true);
+		} catch (const std::exception&) {
+		}
+	}
+
+	void loadDefault() const override
+	{
+		if (!_changeListener) {
+			// This requires a change listener
+			return;
+		}
+
+		try {
+			_changeListener(_defaultValueFunc(), true);
 		} catch (const std::exception&) {
 		}
 	}
@@ -569,6 +586,20 @@ class OptionBuilder {
 		return change_listener([dest](const T& val, bool initial) {
 			if (initial) {
 				*dest = val;
+			}
+			return initial;
+		});
+	}
+	//As above, for a bool option whose variable is an integer
+	template <typename U>
+	OptionBuilder& bind_to_once(U* dest)
+	{
+		static_assert(std::is_same_v<T, bool> && std::is_integral_v<U>,
+			"only a bool option can bind to an integer variable");
+		_instance.setIsOnce(true);
+		return change_listener([dest](const T& val, bool initial) {
+			if (initial) {
+				*dest = static_cast<U>(val);
 			}
 			return initial;
 		});

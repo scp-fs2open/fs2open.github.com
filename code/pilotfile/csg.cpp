@@ -38,6 +38,14 @@ enum class TechroomState : ubyte
 	REMOVED = 2
 };
 
+// set when the campaign data in memory was loaded from a savefile for a different campaign than the one loaded;
+// file-level because every pilotfile instance shares Campaign, and a save through Pilot must see a load through any other instance
+static bool Csg_campaign_mismatch = false;
+
+// the savefile which the cutscene unlocks in memory belong to, or just the callsign in multiplayer because that has no savefile;
+// file-level because every pilotfile instance shares Cutscenes
+static SCP_string Csg_cutscenes_owner;
+
 void pilotfile::csg_read_flags()
 {
 	// tips?
@@ -130,10 +138,12 @@ void pilotfile::csg_read_info()
 	idx = cfread_int(cfp);
 
 	// check the idx is within bounds
-	Assertion ((idx < (int)ship_list.size()), "Campaign file contains an incorrect value for the last flown ship class. No data in ship_list for ship number %d.", idx); 
-	if (idx >= (int)ship_list.size())
+	if (idx < -1 || idx >= (int)ship_list.size()) {
+		Warning(LOCATION, "Campaign file contains an incorrect value for the last flown ship class. No data in ship_list for ship number %d.", idx);
 		idx = -1;
-	else if (idx != -1)
+	}
+
+	if (idx != -1)
 		p->last_ship_flown_si_index = ship_list[idx].index;
 	else
 		p->last_ship_flown_si_index = -1;
@@ -142,16 +152,28 @@ void pilotfile::csg_read_info()
 	Campaign.prev_mission = cfread_int(cfp);
 	Campaign.next_mission = cfread_int(cfp);
 
-	// check that the next mission won't be greater than the total number of missions
-	// though ensure we only flag if campaign exists and has been loaded
-	if (Campaign.num_missions > 0 && Campaign.next_mission >= Campaign.num_missions) {
-		Campaign.next_mission = 0; // Prevent trying to load from invalid mission data downstream
-		m_data_invalid = true; // Causes a warning popup to be displayed
-	}
-
 	// loop state
 	Campaign.loop_reentry = cfread_int(cfp);
 	Campaign.loop_enabled = cfread_int(cfp);
+
+	// check that the mission indexes are within the campaign's missions (-1 for next or reentry means the campaign ends there)
+	// though ensure we only flag if campaign exists and has been loaded
+	if (!Campaign.missions.in_bounds(Campaign.prev_mission)) {
+		Campaign.prev_mission = -1;
+	}
+	if (!Campaign.missions.empty()) {
+		if (!Campaign.missions.in_bounds(Campaign.next_mission) && (Campaign.next_mission != -1)) {
+			Campaign.next_mission = 0; // Prevent trying to load from invalid mission data downstream
+			if (!Csg_campaign_mismatch)
+				m_data_invalid = true; // Causes a warning popup to be displayed
+		}
+		if (!Campaign.missions.in_bounds(Campaign.loop_reentry) && (Campaign.loop_reentry != -1)) {
+			Campaign.loop_reentry = 0;
+			// loop_reentry isn't reset when a loop ends, so a stale value only matters during a loop
+			if (!Csg_campaign_mismatch && Campaign.loop_enabled)
+				m_data_invalid = true;
+		}
+	}
 
 	// missions completed
 	Campaign.num_missions_completed = cfread_int(cfp);
@@ -266,14 +288,26 @@ void pilotfile::csg_read_missions()
 {
 	int i, j, idx, list_size;
 	cmission *missionp;
+	cmission discarded_mission;
 
 	if ( !m_have_info ) {
 		throw "Missions before Info!";
 	}
 
-	for (i = 0; i < Campaign.num_missions_completed; i++) {
+	const int num_records = Campaign.num_missions_completed;
+
+	for (i = 0; i < num_records; i++) {
 		idx = cfread_int(cfp);
-		missionp = &Campaign.missions[idx];
+		if (Csg_campaign_mismatch) {
+			missionp = &discarded_mission;
+		} else if (Campaign.missions.in_bounds(idx)) {
+			missionp = &Campaign.missions[idx];
+		} else {
+			mprintf(("CSG => Discarding data for invalid mission index %d\n", idx));
+			missionp = &discarded_mission;
+			// the count is written as the number of saved records, so it must not include this one
+			Campaign.num_missions_completed--;
+		}
 
 		missionp->completed = 1;
 
@@ -362,7 +396,7 @@ void pilotfile::csg_write_missions()
 
 	startSection(Section::Missions);
 
-	for (idx = 0; idx < MAX_CAMPAIGN_MISSIONS; idx++) {
+	for (idx = 0; idx < sz2i(Campaign.missions.size()); idx++) {
 		if (Campaign.missions[idx].completed) {
 			missionp = &Campaign.missions[idx];
 
@@ -1369,12 +1403,13 @@ void pilotfile::csg_read_controls()
 		auto it = control_config_get_current_preset(true);
 		if (it == Control_config_presets.end()) {
 			// Not a preset, create one and its file
-			CC_preset preset;
-			preset.name = filename;
+			SCP_string preset_name = filename;
 
 			// strip off extension
-			auto n = preset.name.find_last_of('.');
-			preset.name.resize(n);
+			auto n = preset_name.find_last_of('.');
+			preset_name.resize(n);
+
+			CC_preset preset(std::move(preset_name), Preset_t::pst);
 
 			std::copy(Control_config.begin(), Control_config.end(), std::back_inserter(preset.bindings));
 			Control_config_presets.push_back(preset);
@@ -1600,9 +1635,6 @@ void pilotfile::csg_write_container(const sexp_container &container)
 
 void pilotfile::csg_reset_data(bool reset_ships_and_weapons)
 {
-	int idx;
-	cmission *missionp;
-
 	// internals
 	m_have_flags = false;
 	m_have_info = false;
@@ -1625,6 +1657,7 @@ void pilotfile::csg_reset_data(bool reset_ships_and_weapons)
 
 	// techroom reset
 	tech_reset_to_default();
+	cutscene_reset_to_default();
 
 	// clear out variables
 	Campaign.persistent_variables.clear();
@@ -1639,14 +1672,14 @@ void pilotfile::csg_reset_data(bool reset_ships_and_weapons)
 	Red_alert_wing_status.clear();
 
 	// clear out mission stuff
-	for (idx = 0; idx < MAX_CAMPAIGN_MISSIONS; idx++) {
-		missionp = &Campaign.missions[idx];
+	if (!Csg_campaign_mismatch) {
+		for (auto& cm : Campaign.missions) {
+			cm.goals.clear();
+			cm.events.clear();
+			cm.variables.clear();
 
-		missionp->goals.clear();
-		missionp->events.clear();
-		missionp->variables.clear();
-
-		missionp->stats.init();
+			cm.stats.init();
+		}
 	}
 }
 
@@ -1676,6 +1709,11 @@ bool pilotfile::load_savefile(player *_p, const char *campaign)
 	SCP_string campaign_filename;
 
 	if (Game_mode & GM_MULTIPLAYER) {
+		// there is nothing to load, but the unlocks from another pilot or from single player don't belong here
+		if (Csg_cutscenes_owner != _p->callsign) {
+			cutscene_reset_to_default();
+			Csg_cutscenes_owner = _p->callsign;
+		}
 		return false;
 	}
 
@@ -1726,6 +1764,24 @@ bool pilotfile::load_savefile(player *_p, const char *campaign)
 	csg_ver = cfread_ubyte(cfp);
 
 	mprintf(("CSG => Loading '%s' with version %d...\n", filename.c_str(), (int)csg_ver));
+
+	// mission data is stored by index, so it only applies to the campaign it was saved from
+	Csg_campaign_mismatch = (stricmp(base, util::get_file_part(Campaign.filename)) != 0);
+	if (Csg_campaign_mismatch) {
+		mprintf(("CSG => '%s' does not match the loaded campaign; discarding its mission data\n", filename.c_str()));
+	}
+
+	// a movie can play after the last save, such as at the end of a campaign, so if this savefile is only being reloaded
+	// then keep what was unlocked in the meantime
+	SCP_vector<cutscene_info*> unlocked_cutscenes;
+	if (!stricmp(filename.c_str(), Csg_cutscenes_owner.c_str())) {
+		for (auto& cut : Cutscenes) {
+			if (cut.flags[Cutscene::Cutscene_Flags::Viewable]) {
+				unlocked_cutscenes.push_back(&cut);
+			}
+		}
+	}
+	Csg_cutscenes_owner = filename;
 
 	csg_reset_data(true);
 
@@ -1852,6 +1908,14 @@ bool pilotfile::load_savefile(player *_p, const char *campaign)
 	}
 	player_set_squad_bitmap(p, p->s_squad_filename, false);
 
+	m_unsaved_cutscenes = false;
+	for (auto cut : unlocked_cutscenes) {
+		if (!cut->flags[Cutscene::Cutscene_Flags::Viewable]) {
+			cut->flags.set(Cutscene::Cutscene_Flags::Viewable);
+			m_unsaved_cutscenes = true;
+		}
+	}
+
 	mprintf(("CSG => Loading complete!\n"));
 
 	// cleanup and return
@@ -1884,6 +1948,10 @@ bool pilotfile::save_savefile()
 	// make sure that we can actually save this safely
 	if (m_data_invalid) {
 		mprintf(("CSG => Skipping save of '%s' due to invalid data check!\n", filename.c_str()));
+		return false;
+	}
+	if (Csg_campaign_mismatch) {
+		mprintf(("CSG => Skipping save of '%s' because the last savefile loaded was for a different campaign!\n", filename.c_str()));
 		return false;
 	}
 
@@ -1944,6 +2012,9 @@ bool pilotfile::save_savefile()
 	mprintf(("HUDPREFS => Saving player HUD preferences (testing)...\n"));
 	hud_config_save_player_prefs(p->callsign);
 
+	Csg_cutscenes_owner = filename;
+	m_unsaved_cutscenes = false;
+
 	// Done!
 	mprintf(("CSG => Saving complete!\n"));
 
@@ -1962,7 +2033,9 @@ void pilotfile::clear_savefile(bool reset_ships_and_weapons)
 	Assert((Player_num >= 0) && (Player_num < MAX_PLAYERS));
 	p = &Players[Player_num];
 
+	Csg_campaign_mismatch = false;
 	csg_reset_data(reset_ships_and_weapons);
+	Csg_cutscenes_owner.clear();
 }
 
 /*

@@ -89,7 +89,7 @@ void OptConfigurator::offer_restart_popup()
 		ImGui::Text("%s", persist_options.c_str());
 		ImGui::Separator();
 		ImGui::NewLine();
-		if (ImGui::Button(XSTR("OK", 925), ImVec2(120, 0))) {
+		if (ImGui::Button(XSTR("ok", 925), ImVec2(120, 0))) {
 			ImGui::CloseCurrentPopup();
 			persist_options = "";
 			show_persist_popup = false;
@@ -176,12 +176,11 @@ void OptConfigurator::onFrame() {
 	
 	if (Cmdline_show_imgui_debug)
 		ImGui::ShowDemoWindow();
-	ImGui::Render();
-	gr_imgui_render_draw_data();
 
 	if (CloseThis) {
 		close();
 	}
 
+	// gr_flip() renders and submits the ImGui frame opened above.
 	gr_flip();
 }

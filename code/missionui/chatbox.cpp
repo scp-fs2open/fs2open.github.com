@@ -23,6 +23,7 @@
 #include "parse/parselo.h"
 #include "playerman/player.h"
 #include "ui/ui.h"
+#include "utils/unicode.h"
 
 
 
@@ -409,10 +410,7 @@ void chatbox_send_msg(char* msg)
 	int target = chatbox_get_msg_target_type(msg);
 
 	// tack on the null terminator in the boundary case
-	size_t x = strlen(msg);
-	if (x >= CHATBOX_MAX_LEN) {
-		msg[CHATBOX_MAX_LEN - 1] = '\0';
-	}
+	SCP_truncate(msg, CHATBOX_MAX_LEN - 1);
 
 	// if I'm the server, then broadcast the packet
 	chatbox_recall_add(msg);
@@ -463,7 +461,7 @@ void chatbox_autosplit_line()
 		if (target != MULTI_MSG_ALL) {
 			// we need to add the target the message is going to before we add the rest of the string
 			char temp[CHATBOX_MAX_LEN];
-			size_t target_length = chatbox_get_msg_target_length(msg);
+			size_t target_length = std::min(chatbox_get_msg_target_length(msg), sizeof(temp) - 2);
 			strncpy(temp, msg, target_length);
  			temp[target_length] = ' '; 
  			temp[target_length+1] = '\0'; 
@@ -474,7 +472,7 @@ void chatbox_autosplit_line()
 			// display any remainder of text on the next line
 			Chat_inputbox.set_text(remainder);
 		}
-	} else if((Chat_inputbox.pressed() && (msg[0] != '\0')) || (strlen(msg) >= CHATBOX_MAX_LEN)) { 
+	} else if (Chat_inputbox.pressed() && (msg[0] != '\0')) {
 		chatbox_send_msg(msg);
 		// display any remainder of text on the next line
 		Chat_inputbox.set_text(remainder);		
@@ -524,7 +522,7 @@ int chatbox_create(int mode_flags)
 	Chat_window.set_mask_bmap(Chatbox_mask);	
 
    // create the chat text enter input area	
-	Chat_inputbox.create( &Chat_window, Chatbox_inputbox_x, Chatbox_textenter_y, Chatbox_inputbox_w, CHATBOX_MAX_LEN, "", UI_INPUTBOX_FLAG_INVIS | UI_INPUTBOX_FLAG_ESC_CLR | UI_INPUTBOX_FLAG_KEYTHRU | UI_INPUTBOX_FLAG_EAT_USED, Chatbox_w, Color_netplayer[MY_NET_PLAYER_NUM]);	
+	Chat_inputbox.create( &Chat_window, Chatbox_inputbox_x, Chatbox_textenter_y, Chatbox_inputbox_w, CHATBOX_MAX_LEN - 1, "", UI_INPUTBOX_FLAG_INVIS | UI_INPUTBOX_FLAG_ESC_CLR | UI_INPUTBOX_FLAG_KEYTHRU | UI_INPUTBOX_FLAG_EAT_USED, Chatbox_w, Color_netplayer[MY_NET_PLAYER_NUM]);	
 	Chat_inputbox.set_focus();
 	Chat_inputbox.set_invalid_chars(CHATBOX_INVALID_CHARS);
 
@@ -731,17 +729,40 @@ void chat_box_add_chat_to_list(brief_chat& chat)
 {
 	if (Brief_chat.size() >= MAX_BRIEF_CHAT_LINES) {
 		Brief_chat.erase(Brief_chat.begin());
+		// a player scrolled up to read keeps the same lines in view
+		if (Brief_start_display_index > 0) {
+			Brief_start_display_index--;
+		}
 	}
 
 	Brief_chat.push_back(chat);
 }
 
 // int Test_color = 0;
+
+// most lines of one message that may follow a line break, so one message cannot push out the scrollback
+static constexpr int CHATBOX_MAX_LINE_BREAKS = 8;
+
+// the scripting API joins the lines of a message back together, so keep the space the wrap removed
+static void chatbox_set_line_text(brief_chat& chat, const char* line, int n_chars, bool space_follows)
+{
+	auto len = static_cast<size_t>(n_chars);
+	if (len > sizeof(chat.text) - 2)
+		len = unicode::truncation_length(line, sizeof(chat.text) - 2);
+	memcpy(chat.text, line, len);
+	if (space_follows) {
+		chat.text[len++] = ' ';
+	}
+	chat.text[len] = '\0';
+}
+
 void chatbox_add_line(const char *msg, int pid, int add_id)
 {	
 	if(!Chatbox_created){
 		return;
 	}
+
+	const bool at_bottom = Brief_start_display_index >= static_cast<int>(Brief_chat.size()) - Chatbox_max_lines;
 
 	brief_chat chat;
 	chat.indent = false;
@@ -761,7 +782,15 @@ void chatbox_add_line(const char *msg, int pid, int add_id)
 	// split the text up into as many lines as necessary
 	int n_chars[3];	
 	const char* p_str[3]; // for the initial line (unindented)
-	int n_lines = split_str(msg, Chatbox_disp_w, n_chars, p_str, 3, CHATBOX_STRING_LEN);
+	// the callsign is drawn in front of the first line, so that line has less room
+	int first_line_w = Chatbox_disp_w;
+	int callsign_w = 0;
+	gr_get_string_size(&callsign_w, nullptr, (SCP_string(chat.callsign) + " ").c_str());
+	if (callsign_w < first_line_w) {
+		first_line_w -= callsign_w;
+	}
+
+	int n_lines = split_str(msg, first_line_w, n_chars, p_str, 3, CHATBOX_LINE_LEN);
 	Assertion(n_lines != -1, "Chat split string returned an invalid number of lines, please report!");	
 
 	// will happen if msg is all whitespace, in which case we should ignore it
@@ -769,24 +798,47 @@ void chatbox_add_line(const char *msg, int pid, int add_id)
 		return;
 	}
 
-	// copy in the chars
-	strcpy_s(chat.text, p_str[0]);
+	// copy in the chars of the first line only
+	const char* rest = p_str[0] + n_chars[0];
+	chatbox_set_line_text(chat, p_str[0], n_chars[0], (n_lines > 1) && (p_str[1] != rest));
 
 	chat_box_add_chat_to_list(chat);
 	
 	// if we have more than 1 line, re-split everything so that the rest are indented
 	if(n_lines > 1){
 		// split up the string after the first break-marker
-		char msg_extra[CHATBOX_STRING_LEN];
-		n_lines = split_str(msg_extra + n_chars[0],Chatbox_disp_w - CHAT_LINE_INDENT,n_chars,p_str,3, CHATBOX_STRING_LEN);
+		// indented lines have no callsign, but the space after it is still drawn
+		int indented_w = Chatbox_disp_w - CHAT_LINE_INDENT;
+		int space_w = 0;
+		gr_get_string_size(&space_w, nullptr, " ");
+		if (space_w < indented_w) {
+			indented_w -= space_w;
+		}
+
+		// a full-length message can need more lines than the first split allows
+		SCP_vector<int> rest_chars;
+		SCP_vector<const char*> rest_str;
+		n_lines = split_str(rest, indented_w, rest_chars, rest_str, CHATBOX_LINE_LEN);
 		Assertion(n_lines != -1, "Chat split string returned an invalid number of lines, please report!");		
 
 		// setup these remaining lines
+		int line_breaks = 0;
+		const char* prev_end = rest;
 		for(int idx=0;idx<n_lines;idx++){
+			if (std::find(prev_end, rest_str[idx], '\n') != rest_str[idx]) {
+				++line_breaks;
+			}
+			if (line_breaks > CHATBOX_MAX_LINE_BREAKS) {
+				break;
+			}
+			prev_end = rest_str[idx] + rest_chars[idx];
+
 			brief_chat i_chat;
 			i_chat.player_id = pid;
 			i_chat.indent = true;
-			strcpy_s(i_chat.text, p_str[idx]);
+			i_chat.callsign[0] = '\0';
+			const bool space_follows = (idx + 1 < n_lines) && (rest_str[idx + 1] != rest_str[idx] + rest_chars[idx]);
+			chatbox_set_line_text(i_chat, rest_str[idx], rest_chars[idx], space_follows);
 
 			chat_box_add_chat_to_list(i_chat);
 		}
@@ -798,17 +850,13 @@ void chatbox_add_line(const char *msg, int pid, int add_id)
 		cfwrite_char('\n',Multi_chat_stream);
 	}	
 
-	// if this line of text is from the player himself, automatically go to the bottom of
-	// the chat list
-	if(pid == MY_NET_PLAYER_NUM){
+	// if this line of text is from the player himself, or the view was at the bottom, automatically go to the bottom
+	// of the chat list
+	if (pid == MY_NET_PLAYER_NUM || at_bottom) {
 		if (static_cast<int>(Brief_chat.size()) > Chatbox_max_lines) {
 			Brief_start_display_index = (static_cast<int>(Brief_chat.size()) - Chatbox_max_lines);
 		}
 	}
-	// if we have enough lines of text to require scrolling, scroll down by one.
-	else { 
-		chatbox_scroll_down();
-	}	
 }
 
 void chatbox_render_chat_lines()

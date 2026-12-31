@@ -68,8 +68,51 @@ enum class AntiAliasMode {
 extern AntiAliasMode Gr_aa_mode;
 extern AntiAliasMode Gr_aa_mode_last_frame;
 
+// AA renders at 1:1. Upscale upscales the scene from the render resolution to the window resolution, and everything
+// drawn after it then draws at that size.
+enum class FsrMode {
+	Off = 0,
+	AA = 1,
+	Upscale = 2,
+};
+extern FsrMode Gr_fsr_mode;
+struct TemporalUpscalerProvider {
+	int settingId;
+	SCP_string label;
+};
+// FSR uses its major version as the setting ID. Arm ASR has a separate persistent ID.
+constexpr int ARM_ASR_PROVIDER_SETTING_ID = 100;
+// The chosen provider's setting ID, or 0 for the renderer's default provider.
+extern int Gr_upscaler_provider;
+// Available providers, newest first. Empty when no upscaler is available.
+extern SCP_vector<TemporalUpscalerProvider> Gr_upscaler_providers;
+// The largest image side the renderer supports, which limits the output scale factor. 0 until the renderer is up.
+extern int Gr_max_output_size;
+
+// Draw the HUD and everything else after the scene at the output resolution rather than the render resolution
+extern bool Gr_native_res_hud;
+
+// What Gr_composition_scale should be. While FSR upscales or Gr_native_res_hud is set, this scales the render resolution
+// to cover the output (the window, or an HMD eye image in VR) in both axes, keeping its aspect ratio; the final blit
+// squeezes the rest. Otherwise, or when the output isn't larger than the render resolution, it is 1.
+float gr_wanted_composition_scale(bool fsr_upscaling);
+// Framebuffer pixels per gr_screen unit for what's drawn onto the screen, or into a screen layer, after the scene. Above
+// 1 while FSR upscales or the HUD is drawn at output resolution. Render targets always draw at 1.
+extern float Gr_composition_scale;
+
 bool gr_is_fxaa_mode(AntiAliasMode mode);
 bool gr_is_smaa_mode(AntiAliasMode mode);
+
+// not clamped: only the renderer knows what the card supports
+float gr_anisotropy_setting();
+
+int gr_texture_filter_setting();
+
+// A texture filter that a caller sets in memory only: 0 = bilinear, 1 = trilinear, -1 = no value.
+// gr_texture_filter_setting() reads it when the in-game options are off, the same as
+// gr_anisotropy_setting() reads Cmdline_aniso_level. qtFRED uses it, because qtFRED must not
+// write to the config that the game reads. With the in-game options on, use an option override.
+extern int Gr_texture_filter_override;
 
 extern bool Gr_post_processing_enabled;
 
@@ -232,6 +275,12 @@ enum shader_type {
 
 	SDR_TYPE_GAMMA_BLIT,
 
+	SDR_TYPE_MOTION_VECTORS,
+
+	SDR_TYPE_CORTAO_PREPASS,
+	SDR_TYPE_CORTAO_MAIN,
+	SDR_TYPE_CORTAO_FILTER,
+
 	NUM_SHADER_TYPES
 };
 
@@ -244,7 +293,7 @@ enum shader_type {
 
 #define SDR_FLAG_NANOVG_EDGE_AA		(1<<0)
 
-#define SDR_FLAG_DECAL_USE_NORMAL_MAP (1<<0)
+#define SDR_FLAG_DECAL_USE_SCENE_NORMALS (1<<0)
 
 #define SDR_FLAG_MSAA_SAMPLES_4 (1 << 0)
 #define SDR_FLAG_MSAA_SAMPLES_8 (1 << 1)
@@ -262,6 +311,18 @@ enum shader_type {
 
 #define SDR_FLAG_ENV_MAP (1 << 0)
 #define SDR_FLAG_DEFERRED_RT_SHADOWS (1 << 1)
+#define SDR_FLAG_DEFERRED_SSAO (1 << 2)
+#define SDR_FLAG_DEFERRED_SSAO_DEBUG (1 << 3)
+#define SDR_FLAG_DEFERRED_SSAO_BENT_NORMAL (1 << 4)
+
+// CORTAO main pass sample count. Without either flag, the main pass uses 16 samples.
+#define SDR_FLAG_CORTAO_SAMPLES_4 (1 << 0)
+#define SDR_FLAG_CORTAO_SAMPLES_8 (1 << 1)
+// CORTAO main pass and filter pass: also write the bent normal
+#define SDR_FLAG_CORTAO_MAIN_BENT_NORMAL (1 << 2)
+
+#define SDR_FLAG_CORTAO_LARGE_FILTER (1 << 0)
+#define SDR_FLAG_CORTAO_FILTER_BENT_NORMAL (1 << 1)
 
 #define SDR_FLAG_SHADOW_FALLBACK (1 << 0)
 
@@ -301,6 +362,7 @@ struct vertex_format_data
 		RADIUS,
 		UVEC,
 		MATRIX4,
+		MOTION4, // Vulkan only. OpenGL's attribute tables have no slot for it.
 	};
 
 	vertex_format format_type;
@@ -366,11 +428,21 @@ enum class gr_capability {
 	CAPABILITY_PERSISTENT_BUFFER_MAPPING,
 	CAPABILITY_BPTC,
 	CAPABILITY_S3TC,
+	CAPABILITY_ETC2,
 	CAPABILITY_LARGE_SHADER,
 	CAPABILITY_INSTANCED_RENDERING,
 	CAPABILITY_FAST_SHADOWS,
 	CAPABILITY_QUERIES_REUSABLE,
-	CAPABILITY_RAYTRACED_SHADOWS
+	CAPABILITY_RAYTRACED_SHADOWS,
+	// A second, non-compare sampler bound to the shadow map for raw depth reads, needed by
+	// the shadow-map PCSS blocker search. Vulkan always has this (samplers are independent
+	// of images there); OpenGL needs GL 3.3 (glGenSamplers/glBindSampler), since the compare mode is
+	// otherwise texture-object state shared by every sampler bound to that texture.
+	CAPABILITY_SHADOW_CONTACT_HARDENING,
+	CAPABILITY_FSR,
+	// The CORTAO screen-space ambient occlusion passes (graphics/ssao.h). OpenGL needs GLSL 4.20:
+	// 4.00 for fma() and bitCount(), and 4.20 for the scalar swizzles in CORTAOFilterPass.h.
+	CAPABILITY_SCREEN_SPACE_AO
 };
 
 struct gr_capability_def {
@@ -690,6 +762,56 @@ enum class BufferUsageHint { Static, Dynamic, Streaming, PersistentMapping };
  */
 typedef void* gr_sync;
 
+/**
+ * @brief Per-backend diagnostic counters, populated only when -gr_debug is active
+ *
+ * Each stat group carries its own "valid" flag since not every backend collects every
+ * group (e.g. per-draw-call counters currently only exist in the Vulkan backend). See
+ * gr_get_debug_stats().
+ */
+struct gr_debug_stats {
+	bool uniform_buffer_valid = false;
+	size_t uniform_buffer_size = 0;
+	size_t uniform_buffer_used = 0;
+
+	bool draw_stats_valid = false;
+	int draw_calls = 0;
+	int draw_indexed_calls = 0;
+	int total_vertices = 0;
+	int total_indices = 0;
+	int apply_material_calls = 0;
+	int apply_material_failures = 0;
+	int no_pipeline_skips = 0;
+	int descriptor_sets_allocated = 0;
+	int descriptor_writes = 0;
+	size_t pipeline_count = 0;
+	int on_demand_texture_uploads = 0;
+};
+
+/**
+ * @brief Cross-backend memory usage snapshot for the profiler overlay's memory panel
+ *
+ * Unlike gr_debug_stats, this is always populated when queried (no -gr_debug gate) -- memory
+ * usage is meant to be visible to anyone with the profiler overlay open. Each group still carries
+ * its own "valid" flag since not every backend/build collects every group (e.g. both graphics
+ * backends disabled at build time). See gr_get_memory_stats().
+ */
+struct gr_memory_stats {
+	bool model_heap_valid = false;
+	size_t model_vertex_heap_used = 0;
+	size_t model_vertex_heap_size = 0;
+	size_t model_index_heap_used = 0;
+	size_t model_index_heap_size = 0;
+
+	bool locked_bitmap_ram_valid = false;
+	size_t locked_bitmap_ram_bytes = 0;
+
+	bool gpu_purpose_valid = false;
+	size_t gpu_texture_bytes = 0;
+	size_t gpu_geometry_bytes = 0;
+	size_t gpu_render_target_bytes = 0;
+};
+
 typedef struct screen {
 	int max_w = 0, max_h = 0; // Width and height
 	int max_w_unscaled = 0, max_h_unscaled = 0;
@@ -761,6 +883,14 @@ typedef struct screen {
 	// dumps the current screen to a html blob string
 	std::function<SCP_string()> gf_blob_screen;
 
+	// reads the currently bound render target back into a caller-provided RGBA8 buffer.
+	// Optional: backends that can't read a render target back leave this unset.
+	std::function<bool(ubyte* out_rgba, int width, int height)> gf_read_render_target;
+
+	// recycles per-frame backend state after an off-screen render that never reaches gr_flip().
+	// Optional: backends that keep no per-frame pools leave this unset.
+	std::function<void()> gf_end_offscreen_frame;
+
 	// transforms and dumps the current environment map to a file
 	std::function<void(const char* filename)> gf_dump_envmap;
 
@@ -813,6 +943,7 @@ typedef struct screen {
 	std::function<void(bitmap_slot* slot)> gf_bm_create;
 	std::function<void(bitmap_slot* slot)> gf_bm_init;
 	std::function<void()> gf_bm_page_in_start;
+	std::function<void()> gf_bm_page_in_prepare;
 	std::function<bool(int handle, bitmap* bm)> gf_bm_data;
 
 	std::function<int(int handle, int* width, int* height, int* bpp, int* mm_lvl, int flags)> gf_bm_make_render_target;
@@ -828,13 +959,6 @@ typedef struct screen {
 	// backends that don't need them (OpenGL, stub) don't have to assign anything.
 	std::function<void(int pm_id)> gf_model_loaded = [](int) {};
 	std::function<void(int pm_id)> gf_model_unloaded = [](int) {};
-
-	// Rebuilds the raytraced-shadow top-level acceleration structure for the
-	// current frame from the live shadow-casting object set. Called once per
-	// frame from shadows_render_all(), alongside the cascaded shadow map pass --
-	// the shading pass picks between the two per shadows_use_raytracing().
-	// No-op default.
-	std::function<void()> gf_build_shadow_tlas = []() {};
 
 	std::function<void(gr_buffer_handle handle, size_t size, const void* data)> gf_update_buffer_data;
 	std::function<void(gr_buffer_handle handle, size_t offset, size_t size, const void* data)>
@@ -859,7 +983,21 @@ typedef struct screen {
 
 	std::function<void()> gf_scene_texture_begin;
 	std::function<void()> gf_scene_texture_end;
+	// Prepares the ray-tracing data of this frame (the TLAS) for a frame that draws the scene without a
+	// gr_scene_texture_begin()/end() scope. gr_scene_texture_begin() does this itself. Call it after the camera
+	// and the objects are final, before the scene draws. A backend without ray tracing does nothing.
+	std::function<void()> gf_prepare_frame_ray_tracing;
 	std::function<void()> gf_copy_effect_texture;
+
+	// The viewport is now gr_screen.max_w x max_h; bring whatever the backend sized to the old one
+	// into line. Called from gr_screen_resize(); see the precondition documented there, which is
+	// stricter than it looks -- what a backend does here can include throwing away the frame in
+	// progress. Optional: a backend with nothing sized to the viewport leaves it unset.
+	//
+	// OpenGL grows the scene/post-processing render targets. Vulkan rebuilds the swap chain and
+	// everything sized to it, and restarts the frame; that is the only point at which it can notice
+	// the window and the swap chain have diverged (see VulkanRenderer::syncToSurfaceExtent()).
+	std::function<void()> gf_viewport_size_changed;
 
 	std::function<void(int zbias)> gf_zbias;
 
@@ -963,6 +1101,14 @@ typedef struct screen {
 	std::function<void(const char* name)> gf_push_debug_group;
 	std::function<void()> gf_pop_debug_group;
 
+	// Fills in whichever debug_stats groups this backend collects. Defaults to a no-op
+	// so backends without per-draw-call counters (OpenGL, stub) don't have to assign it.
+	std::function<void(gr_debug_stats& stats)> gf_get_debug_stats = [](gr_debug_stats&) {};
+
+	// Fills in whichever memory_stats groups this backend collects (GPU-purpose byte totals).
+	// Defaults to a no-op so backends without per-purpose tagging don't have to assign it.
+	std::function<void(gr_memory_stats& stats)> gf_get_memory_stats = [](gr_memory_stats&) {};
+
 	std::function<int()> gf_create_query_object;
 	std::function<void(int obj, QueryType type)> gf_query_value;
 	std::function<bool(int obj)> gf_query_value_available;
@@ -972,6 +1118,12 @@ typedef struct screen {
 	std::unique_ptr<os::Viewport> (*gf_create_viewport)(const os::ViewPortProperties& props);
 	std::function<void(os::Viewport* view)> gf_use_viewport;
 
+	//! Optional. Backends that keep per-viewport GPU resources (Vulkan holds a surface, swap chain
+	//! and everything sized to it) get told here that a viewport is about to be destroyed, while
+	//! the device and the viewport's window are both still alive. Left unset by backends with
+	//! nothing to release.
+	std::function<void(os::Viewport* view)> gf_release_viewport;
+
 	std::function<void(uniform_block_type bind_point, size_t offset, size_t size, gr_buffer_handle buffer)>
 		gf_bind_uniform_buffer;
 
@@ -980,6 +1132,9 @@ typedef struct screen {
 	std::function<void(gr_sync sync)> gf_sync_delete;
 
 	std::function<void(int x, int y, int width, int height)> gf_set_viewport;
+
+	std::function<bool(int bitmap)> gf_screen_layer_begin;
+	std::function<void()> gf_screen_layer_end;
 
 	std::function<void(bool set_override)> gf_override_fog;
 
@@ -1062,6 +1217,16 @@ extern GraphicsAPI gr_get_configured_render_api();
 // a real backend, such as GraphicsAPI::Stub.
 extern const char* gr_render_api_name(GraphicsAPI api);
 
+/**
+ * @brief Tell the engine the viewport is now @p width x @p height.
+ *
+ * @warning Call this between frames, never once drawing has started. It runs
+ * gf_viewport_size_changed, and what a backend does there is not limited to reallocating: the
+ * Vulkan backend discards the frame in progress and restarts it at the new size, so anything
+ * already recorded into it is lost. OpenGL asserts rather than tear down a framebuffer it is
+ * rendering into. Both are fine at the top of a frame, which is where every caller sits today --
+ * an SDL resize event, or qtFRED's per-frame viewport sync.
+ */
 extern void gr_screen_resize(int width, int height);
 extern int gr_get_resolution_class(int width, int height);
 
@@ -1161,6 +1326,53 @@ bool gr_is_screenshot_requested();
 //#define gr_flip				GR_CALL(gr_screen.gf_flip)
 void gr_flip(bool execute_scripting = true);
 
+/**
+ * @brief Collects whichever graphics-API debug stats are available for the active backend
+ *
+ * Returns a default-constructed (all-invalid) gr_debug_stats unless -gr_debug is active. Safe
+ * to call every frame regardless of backend or debug flag.
+ */
+gr_debug_stats gr_get_debug_stats();
+
+/**
+ * @brief Collects whichever cross-backend memory usage stats are available
+ *
+ * Unlike gr_get_debug_stats(), this is always populated (no -gr_debug gate) -- memory usage is
+ * meant to be visible whenever the profiler overlay is open. Safe to call every frame regardless
+ * of backend or build configuration; groups a backend/build doesn't support stay invalid/zero.
+ */
+gr_memory_stats gr_get_memory_stats();
+
+/**
+ * @brief Read the currently bound render target back into @p out_rgba.
+ *
+ * For callers that composed into a render target (bm_set_render_target()) and want the pixels
+ * rather than a file or a data URL -- qtFRED's briefing map. gr_blob_screen() reads the same source
+ * but PNG-encodes and base64-wraps it, which is pure overhead when the destination is a bitmap
+ * again.
+ *
+ * @param out_rgba Receives @p width * @p height * 4 bytes, RGBA order, rows top-down. Must be at
+ *                 least that large.
+ * @param width    Expected width of the bound target, in pixels
+ * @param height   Expected height of the bound target, in pixels
+ * @return false if no target is bound, if it isn't the size the caller expected, or if the backend
+ *         can't read one back at all. @p out_rgba is untouched in that case.
+ */
+bool gr_read_render_target(ubyte* out_rgba, int width, int height);
+
+/**
+ * @brief End a frame's worth of rendering that never reaches gr_flip().
+ *
+ * For off-screen renderers that compose into a render target and read the result back rather than
+ * presenting -- qtFRED's briefing map. gr_flip() is what retires the engine's per-frame uniform
+ * segments and what makes the backend recycle its per-frame pools; a renderer that never calls it
+ * accumulates both for as long as it runs.
+ *
+ * Only call this once the frame's GPU work has actually completed -- after a readback that
+ * host-waits, which is the case for gr_blob_screen() on a bound render target.
+ */
+void gr_end_offscreen_frame();
+
 inline void gr_setup_frame() {
 	gr_screen.gf_setup_frame();
 }
@@ -1252,8 +1464,6 @@ inline void gr_model_unloaded(int pm_id)
 	gr_screen.gf_model_unloaded(pm_id);
 }
 
-#define gr_build_shadow_tlas GR_CALL(gr_screen.gf_build_shadow_tlas)
-
 #define gr_update_buffer_data GR_CALL(gr_screen.gf_update_buffer_data)
 #define gr_update_buffer_data_offset GR_CALL(gr_screen.gf_update_buffer_data_offset)
 inline void* gr_map_buffer(gr_buffer_handle handle)
@@ -1268,6 +1478,7 @@ inline void gr_flush_mapped_buffer(gr_buffer_handle handle, size_t offset, size_
 
 #define gr_scene_texture_begin GR_CALL(gr_screen.gf_scene_texture_begin)
 #define gr_scene_texture_end GR_CALL(gr_screen.gf_scene_texture_end)
+#define gr_prepare_frame_ray_tracing GR_CALL(gr_screen.gf_prepare_frame_ray_tracing)
 #define gr_copy_effect_texture GR_CALL(gr_screen.gf_copy_effect_texture)
 
 #define gr_post_process_set_effect GR_CALL(gr_screen.gf_post_process_set_effect)
@@ -1310,6 +1521,15 @@ inline void gr_post_process_restore_zbuffer()
 #define gr_imgui_render_draw_data		GR_CALL(gr_screen.gf_imgui_render_draw_data)
 
 /**
+ * @brief Registers the mod-defined TrueType font with ImGui
+ *
+ * @details Must be called after the FSO font system has been initialized
+ * and an ImGui context has been created. If no custom font is configured,
+ * the default ImGui font remains unchanged.
+ */
+void gr_init_imgui_font();
+
+/**
  * @brief Starts an ImGui frame, sized to the render target rather than to the OS window
  *
  * @details Drives the renderer backend, the SDL platform backend and ImGui itself, then corrects
@@ -1317,6 +1537,22 @@ inline void gr_post_process_restore_zbuffer()
  * ImGui::Render() and gr_imgui_render_draw_data().
  */
 void gr_imgui_begin_frame();
+
+/**
+ * @brief Renders and submits the open ImGui frame, if any. Called by gr_flip().
+ */
+void gr_imgui_end_frame();
+
+/**
+ * @brief Whether an ImGui frame is currently open for contributions
+ */
+bool gr_imgui_frame_active();
+
+/**
+ * @brief Adds the frame profiler overlay and renders the open ImGui frame, once per presented frame. Called by gr_flip(),
+ * or in VR by the HUD panel, so that both eyes show it.
+ */
+void gr_imgui_draw_overlay();
 
 inline void gr_render_primitives(material* material_info,
 	primitive_type prim_type,
@@ -1411,6 +1647,12 @@ inline bool gr_get_property(gr_property property, void* destination)
 	return gr_screen.gf_get_property(property, destination);
 }
 
+// Anisotropic filtering levels the current hardware supports: 1.0 (off), then powers of two up to
+// the reported maximum. Empty if anisotropy is unavailable or the hardware caps out below 4x, in
+// which case there is nothing meaningful to offer. Backs both the in-game option's enumerator and
+// qtFRED's Preferences combo, so the two can't drift.
+SCP_vector<float> gr_get_supported_anisotropy_levels();
+
 inline void gr_push_debug_group(const char* name)
 {
 	gr_screen.gf_push_debug_group(name);
@@ -1454,10 +1696,39 @@ inline void gr_use_viewport(os::Viewport* view)
 {
 	gr_screen.gf_use_viewport(view);
 }
+inline void gr_release_viewport(os::Viewport* view)
+{
+	if (gr_screen.gf_release_viewport) {
+		gr_screen.gf_release_viewport(view);
+	}
+}
 inline void gr_set_viewport(int x, int y, int width, int height)
 {
 	gr_screen.gf_set_viewport(x, y, width, height);
 }
+
+/**
+ * @brief Sets up an offscreen layer that screen drawing can be redirected into, e.g. to show the HUD on a VR panel
+ *
+ * Call it while the game starts up, as the layer is a render target like any other.
+ * @param relative_scale The layer's pixels per gr_screen unit, relative to Gr_composition_scale, which it follows
+ */
+void gr_screen_layer_init(float relative_scale);
+
+// Remakes the screen layer for the current Gr_composition_scale. Renderers that change Gr_composition_scale while running call this.
+void gr_screen_layer_resize();
+
+/**
+ * @brief Redirects what is drawn onto the screen into the screen layer
+ *
+ * Unlike bm_set_render_target(), gr_screen stays exactly as it is, so everything lays itself out as it would on the
+ * screen. The layer starts out transparent and holds premultiplied alpha. Render targets set while it is active return
+ * to it. Must not be nested.
+ *
+ * @return The layer's bitmap handle, or -1 if there is no layer
+ */
+int gr_screen_layer_begin();
+void gr_screen_layer_end();
 
 inline void gr_bind_uniform_buffer(uniform_block_type bind_point, size_t offset, size_t size, gr_buffer_handle buffer)
 {
@@ -1496,7 +1767,7 @@ bool gr_compare_color_values(const color& clr1, const color& clr2);
 void gr_create_shader(shader *shade, ubyte r, ubyte g, ubyte b, ubyte c);
 void gr_set_shader(shader *shade);
 
-// new bitmap functions
+// Draw the full bitmap at its original dimensions, adjusted by scale_factor and resize_mode.
 void gr_bitmap(int x, int y, int resize_mode = GR_RESIZE_FULL, bool mirror = false, float scale_factor = 1.0f);
 void gr_bitmap_uv(int _x, int _y, int _w, int _h, float _u0, float _v0, float _u1, float _v1, int resize_mode = GR_RESIZE_FULL);
 

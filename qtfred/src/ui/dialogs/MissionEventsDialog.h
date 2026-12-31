@@ -48,6 +48,7 @@ private slots:
 	void on_eventUpBtn_clicked();
 	void on_eventDownBtn_clicked();
 	void on_eventMoveBottomBtn_clicked();
+	void on_eventNameFilter_textChanged(const QString& text);
 
 	void on_repeatCountBox_valueChanged(int value);
 	void on_triggerCountBox_valueChanged(int value);
@@ -81,7 +82,7 @@ private slots:
 	void on_msgDownBtn_clicked();
 	void on_msgMoveBottomBtn_clicked();
 
-	void on_messageName_textChanged(const QString& text);
+	void on_messageName_editingFinished();
 	void on_messageContent_textChanged();
 	void on_btnMsgNote_clicked();
 	void on_aniCombo_editingFinished();
@@ -106,9 +107,13 @@ private: // NOLINT(readability-redundant-access-specifiers)
 
 	void updateEventUi();
 	void updateEventMoveButtons();
+	QTreeWidgetItem* selectedEventItem() const;
+	void applyEventFilter();
+	void updateNumberSum();
 	void setEventLogEnabled(bool enable);
 	void updateMessageUi();
 	void updateMessageMoveButtons();
+	void updateWaveInfo();
 
 	void initMessageList();
 	void initHeadCombo();

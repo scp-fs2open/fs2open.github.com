@@ -58,6 +58,11 @@ public:
 	int global_error_check();
 	void place_background_bitmap(vec3d v);
 	void cycle_constraint();
+	void show_event_editor();
+	void show_message_editor();
+	void show_debriefing_editor();
+	void show_briefing_editor();
+	void show_background_editor();
 	CFREDDoc *GetDocument();
 
 	static CFREDView *GetView();
@@ -268,6 +273,8 @@ protected:
 	afx_msg void OnUpdateViewOutlinesOnSelected(CCmdUI* pCmdUI);
 	afx_msg void OnViewOutlineAtWarpin();
 	afx_msg void OnUpdateViewOutlineAtWarpin(CCmdUI* pCmdUI);
+	afx_msg void OnMiscRotateSelectionMidpoint();
+	afx_msg void OnUpdateMiscRotateSelectionMidpoint(CCmdUI* pCmdUI);
 	afx_msg void OnAlwaysSaveDisplayNames();
 	afx_msg void OnUpdateAlwaysSaveDisplayNames(CCmdUI* pCmdUI);
 	afx_msg void OnErrorCheckerChecksPotentialIssues();

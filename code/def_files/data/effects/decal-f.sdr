@@ -1,3 +1,9 @@
+#ifdef GL_ES
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+precision highp sampler2DArray;
+#endif
 
 // NOTE: The technique and some of this code is based on this tutorial:
 // http://martindevans.me/game-development/2015/02/27/Drawing-Stuff-On-Other-Stuff-With-Deferred-Screenspace-Decals/
@@ -21,17 +27,22 @@ layout (location = 5) flat in float normal_angle_cutoff;
 layout (location = 6) flat in float angle_fade_start;
 layout (location = 7) flat in float alpha_scale;
 
-layout (set = 1, binding = 1) uniform sampler2DArray decalTextures;
-#define diffuseMap decalTextures
-#define glowMap decalTextures
-#define normalMap decalTextures
+layout (set = 1, binding = 1) uniform sampler2DArray decalTextures[16];
+#define diffuseMap decalTextures[0]
+#define glowMap decalTextures[1]
+#define normalMap decalTextures[3]
 
 layout (set = 1, binding = 4) uniform sampler2D gDepthBuffer;
 layout (set = 1, binding = 6) uniform sampler2D gNormalBuffer;
 #else
-out vec4 fragOut0; // Diffuse buffer
-out vec4 fragOut1; // Normal buffer
-out vec4 fragOut2; // Emissive buffer
+layout (location=0) out vec4 fragOut0; // Diffuse buffer
+#ifndef GL_ES
+layout (location=1) out vec4 fragOut1; // Normal buffer
+layout (location=2) out vec4 fragOut2; // Emissive buffer
+#else
+layout (location=2) out vec4 fragOut1; // Normal buffer   -> COLOR_ATTACHMENT2
+layout (location=4) out vec4 fragOut2; // Emissive buffer -> COLOR_ATTACHMENT4
+#endif
 
 flat in mat4 invModelMatrix;
 flat in vec3 decalDirection;
@@ -97,17 +108,22 @@ vec3 computeViewPosition(vec2 textureCoord) {
 }
 
 vec3 getPixelNormal(vec3 frag_position, vec2 tex_coord, inout float alpha, out vec3 binormal, out vec3 tangent) {
-#ifdef USE_NORMAL_MAP
+#ifdef USE_SCENE_NORMALS
 	// If we can then we just use the existing normal buffer
 	vec3 normal = texelFetch(gNormalBuffer, ivec2(tex_coord), 0).xyz;
 
-	// If we use the normal map then we don't really need these values so we don't need to compute them here
+	// With the scene's normals we don't need these values, so we don't compute them here
 	binormal = vec3(0.0);
 	tangent = vec3(0.0);
 #else
 	// Use some fancy screen-space derivates to determine the normal of the current pixel by looking at the surrounding pixels
 	vec3 pos_dx = dFdx(frag_position);
+#ifdef VULKAN
+	// Vulkan counts framebuffer y top-down even with the flipped viewport, so dFdy has the opposite sign to OpenGL's
+	vec3 pos_dy = -dFdy(frag_position);
+#else
 	vec3 pos_dy = dFdy(frag_position);
+#endif
 
 	vec3 normal = normalize(cross(pos_dx, pos_dy));
 
@@ -124,7 +140,7 @@ vec3 getPixelNormal(vec3 frag_position, vec2 tex_coord, inout float alpha, out v
 	}
 
 	// Make a smooth alpha transition leading up to an edge
-	alpha = alpha * (1 - smoothstep(angle_fade_start, normal_angle_cutoff, angle));
+	alpha = alpha * (1.0 - smoothstep(angle_fade_start, normal_angle_cutoff, angle));
 
 	return normal;
 }

@@ -66,6 +66,7 @@ angles Player_flight_cursor;
 float Player_flight_cursor_sensitivity;
 
 FlightMode Player_flight_mode = FlightMode::ShipLocked;
+static FlightMode flight_mode_default = FlightMode::ShipLocked;
 bool Perspective_locked = false;
 bool Slew_locked = false;
 
@@ -80,8 +81,8 @@ static void parse_flight_mode_func()
 	// Use a map to associate strings with their respective actions
 	static const std::unordered_map<std::string, std::function<void()>> effectActions =
 	{ 
-		{"ship locked", []() { Player_flight_mode = FlightMode::ShipLocked; }},
-		{"flight cursor", []() { Player_flight_mode = FlightMode::FlightCursor; }}
+		{"ship locked", []() { flight_mode_default = FlightMode::ShipLocked; }},
+		{"flight cursor", []() { flight_mode_default = FlightMode::FlightCursor; }}
 	};
 
 	auto it = effectActions.find(mode);
@@ -100,7 +101,7 @@ auto FlightModeOption = options::OptionBuilder<FlightMode>("Game.FlightMode",
 	.level(options::ExpertLevel::Beginner)
 	.values({ {FlightMode::ShipLocked, {"Ship Locked", 1844}},
 			{FlightMode::FlightCursor, {"Flight Cursor", 1845}} })
-		.default_func([]() { return FlightMode::ShipLocked; })
+		.default_func([]() { return flight_mode_default; })
 	.bind_to(&Player_flight_mode)
 	.flags({ options::OptionFlags::ForceMultiValueSelection })
 	.importance(45)
@@ -116,13 +117,14 @@ static SCP_string degrees_display(float val)
 }
 
 float Flight_cursor_extent;
+static float flight_cursor_extent_default = 0.348f;
 
 static void parse_flight_cursor_extent_func()
 {
 	float value;
 	stuff_float(&value);
 	CLAMP(value, 0.0f, 0.698f);
-	Flight_cursor_extent = value;
+	flight_cursor_extent_default = value;
 }
 
 // coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
@@ -132,7 +134,7 @@ auto FlightCursorExtentOption = options::OptionBuilder<float>("Game.FlightCursor
 	.category(std::make_pair("Game", 1824))
 	.range(0.0f, 0.698f)
 	.display(degrees_display)
-	.default_func([]() { return 0.348f; })
+	.default_func([]() { return flight_cursor_extent_default; })
 	.level(options::ExpertLevel::Beginner)
 	.bind_to(&Flight_cursor_extent)
 	.importance(44)
@@ -140,13 +142,14 @@ auto FlightCursorExtentOption = options::OptionBuilder<float>("Game.FlightCursor
 	.finish();
 
 float Flight_cursor_deadzone;
+static float flight_cursor_deadzone_default = 0.02f;
 
 static void parse_cursor_deadzone_func()
 {
 	float value;
 	stuff_float(&value);
 	CLAMP(value, 0.0f, 0.349f);
-	Flight_cursor_deadzone = value;
+	flight_cursor_deadzone_default = value;
 }
 
 // coverity[GLOBAL_INIT_ORDER] -- safe; OptionBuilder::finish() uses Meyers singleton
@@ -156,7 +159,7 @@ auto FlightCursorDeadzoneOption = options::OptionBuilder<float>("Game.FlightCurs
 	.category(std::make_pair("Game", 1824))
 	.range(0.0f, 0.349f)
 	.display(degrees_display)
-	.default_func([]() { return 0.02f; })
+	.default_func([]() { return flight_cursor_deadzone_default; })
 	.level(options::ExpertLevel::Beginner)
 	.bind_to(&Flight_cursor_deadzone)
 	.importance(43)
@@ -293,8 +296,8 @@ void view_modify(angles *ma, angles *da, float max_p, float max_h)
 
 			headtracking::HeadTrackingStatus* status = headtracking::getStatus();
 
-			ma->h = -PI2*(status->yaw);
-			ma->p = PI2*(status->pitch);
+			ma->h = -PI*(status->yaw);
+			ma->p = PI*(status->pitch);
 
 			trans.xyz.x = -0.4f*status->x;
 			trans.xyz.y = 0.4f*status->y;
@@ -319,7 +322,7 @@ void view_modify(angles *ma, angles *da, float max_p, float max_h)
 		t = (check_control_timef(YAW_RIGHT) - check_control_timef(YAW_LEFT));
 		u = (check_control_timef(PITCH_FORWARD) - check_control_timef(PITCH_BACK));
 
-		control_get_axes_readings(axis, flRealframetime);
+		control_get_axes_readings(axis, flRealframetime, false);
 
 		// Does the same thing as t and u but for the joystick input 
 		h = f2fl(axis[Action::HEADING]);
@@ -640,13 +643,15 @@ void player_control_reset_ci( control_info *ci )
 	ci->forward_cruise_percent = oldspeed;
 }
 
+// reset at mission start, so that the analog throttle applies on the first frame
+static float analog_throttle_last = 9e9f;
+static int override_analog_throttle = 0;
+
 void read_keyboard_controls( control_info * ci, float frame_time, physics_info *pi )
 {
 	float kh=0.0f, scaled, newspeed, delta, oldspeed;
 	int axis[Action::NUM_VALUES];
 	static int afterburner_last = 0;
-	static float analog_throttle_last = 9e9f;
-	static int override_analog_throttle = 0; 
 	static float savedspeed = ci->forward_cruise_percent;	//Backslash
 	int centering_speed = 7; // the scale speed in which the camera will smoothly center when the player presses Center View
 
@@ -671,10 +676,15 @@ void read_keyboard_controls( control_info * ci, float frame_time, physics_info *
 
 	chase_angles_to_value(&Viewer_slew_angles, &chase_slew_angles, centering_speed);
 
+	// Read once per frame: a read clears the press count, so a second read on the release frame returns false
+	const bool bank_when_pressed = check_control(BANK_WHEN_PRESSED) != 0;
+	const float reverse_time = check_control_timef(REVERSE_THRUST);
+	const bool afterburner_down = check_control(AFTERBURNER) != 0;
+
 	// Ship controls
 	if (Viewer_mode & VM_CAMERA_LOCKED) {
 		// From keyboard...
-		if ( check_control(BANK_WHEN_PRESSED) ) {
+		if ( bank_when_pressed ) {
 			ci->bank = check_control_timef(BANK_LEFT) + check_control_timef(YAW_LEFT) - check_control_timef(YAW_RIGHT) - check_control_timef(BANK_RIGHT);
 			ci->heading = 0.0f;
 		} else {
@@ -713,7 +723,7 @@ void read_keyboard_controls( control_info * ci, float frame_time, physics_info *
 
 	if (!(Game_mode & GM_DEAD)) {
 		// Thrust controls
-		ci->forward = check_control_timef(FORWARD_THRUST) - check_control_timef(REVERSE_THRUST);
+		ci->forward = check_control_timef(FORWARD_THRUST) - reverse_time;
 		ci->sideways = (check_control_timef(RIGHT_SLIDE_THRUST) - check_control_timef(LEFT_SLIDE_THRUST)); // for slideing-Bobboau
 		ci->vertical = (check_control_timef(UP_SLIDE_THRUST) - check_control_timef(DOWN_SLIDE_THRUST)); // for slideing-Bobboau
 
@@ -782,10 +792,13 @@ void read_keyboard_controls( control_info * ci, float frame_time, physics_info *
 			override_analog_throttle = 1;
 		}
 
+		bool has_min_speed = false;
+
 		// allow a minimum speed to be set for the player ship (only)
 		if ( Player_ship != nullptr && Player_ship->ship_info_index >= 0 ) {
 			float z_min = Ship_info[Player_ship->ship_info_index].min_vel.xyz.z;
-			if (z_min > 0.0f && pi->speed <= z_min) {
+			has_min_speed = z_min > 0.0f;
+			if (has_min_speed && pi->speed <= z_min) {
 				ci->forward = MAX(ci->forward, 0.0f);
 				ci->forward_cruise_percent = MAX(ci->forward_cruise_percent, z_min / Ship_info[Player_ship->ship_info_index].max_vel.xyz.z * 100.0f);
 				override_analog_throttle = 1;
@@ -793,12 +806,14 @@ void read_keyboard_controls( control_info * ci, float frame_time, physics_info *
 		}
 
 		// AL 12-29-97: If afterburner key is down, player should have full forward thrust (even if afterburners run out)
-		if ( check_control(AFTERBURNER) ) {
+		if ( afterburner_down ) {
 			ci->forward = 1.0f;
 		}
 
-		if ( check_control(REVERSE_THRUST) && check_control(AFTERBURNER) ) {
-			ci->forward = -pi->max_rear_vel * 1.0f;
+		// Reverse ignored with a minimum speed: thrust would swing between reverse and forward each frame at that speed
+		if ( reverse_time > 0.0f && afterburner_down && !has_min_speed ) {
+			// 0 for ships with no reverse thrust or reverse afterburner keeps throttle cruise, as retail ship data expects
+			ci->forward = (pi->afterburner_max_reverse_vel > 0.0f || pi->max_rear_vel > 0.0f) ? -1.0f : 0.0f;
 		}
 
 		if ( Player->flags & PLAYER_FLAGS_MATCH_TARGET ) {
@@ -843,16 +858,12 @@ void read_keyboard_controls( control_info * ci, float frame_time, physics_info *
 
 		// code to read joystick axis for pitch/heading.  Code to read joystick buttons
 		// for bank.
-		if ( !(Game_mode & GM_DEAD) )	{
-			control_get_axes_readings(axis, frame_time);
-		} else {
-			axis[0] = axis[1] = axis[2] = axis[3] = axis[4] = 0;
-		}
+		control_get_axes_readings(axis, frame_time);
 
 		if (Viewer_mode & VM_CAMERA_LOCKED) {
 			// Player has control of the ship
 			// Set heading
-			if ( check_control(BANK_WHEN_PRESSED) ) {
+			if ( bank_when_pressed ) {
 				delta = f2fl( axis[Action::HEADING] );
 				if ( (delta > 0.05f) || (delta < -0.05f) ) {
 					ci->bank -= delta;
@@ -871,6 +882,9 @@ void read_keyboard_controls( control_info * ci, float frame_time, physics_info *
 
 		// Set bank
 		ci->bank -= f2fl( axis[Action::BANK] ) * 1.5f;
+
+		ci->sideways += f2fl( axis[Action::LATERAL_THRUST] );
+		ci->vertical -= f2fl( axis[Action::VERTICAL_THRUST] );
 
 		if (!Control_config[JOY_ABS_THROTTLE_AXIS].empty()) {
 			scaled = (float) axis[Action::ABS_THROTTLE] * 1.2f / (float) F1_0 - 0.1f;  // convert to -0.1 - 1.1 range
@@ -925,7 +939,7 @@ void read_keyboard_controls( control_info * ci, float frame_time, physics_info *
 		}
 
 		// see if the afterburner has been started (keyboard + joystick)
-		if (check_control(AFTERBURNER) && !Player_use_ai) {
+		if (afterburner_down && !Player_use_ai) {
 			if (!afterburner_last) {
 				Assert(Player_ship);
 				if ( !(Ship_info[Player_ship->ship_info_index].flags[Ship::Info_Flags::Afterburner]) ) {
@@ -1456,6 +1470,8 @@ void player_level_init()
 {
 	toggle_glide = 0;
 	press_glide = 0;
+	analog_throttle_last = 9e9f;
+	override_analog_throttle = 0;
 	memset(&(Player->ci), 0, sizeof(control_info) );		// set the controls to 0
 
 	Viewer_slew_angles.p = 0.0f;	Viewer_slew_angles.b = 0.0f;	Viewer_slew_angles.h = 0.0f;
@@ -2044,7 +2060,10 @@ void player_generate_death_message(player *player_p)
 	// killer_parent_name is always a ship name or a callsign (or blank).  If it's a ship name, get the ship and use the ship's display name
 	auto ship_entry = ship_registry_get(player_p->killer_parent_name);
 	auto shipp = ship_entry && ship_entry->has_shipp() ? ship_entry->shipp() : nullptr;
-	auto killer_display_name = shipp ? shipp->get_display_name() : player_p->killer_parent_name;
+	// a killer that has since left the mission is in the exited ships list
+	auto exited_shipp = (!shipp && ship_entry && ship_entry->exited_index >= 0) ? &Ships_exited[ship_entry->exited_index] : nullptr;
+	auto killer_display_name = shipp ? shipp->get_display_name() : exited_shipp ? exited_shipp->display_name.c_str() : player_p->killer_parent_name;
+	int killer_team = shipp ? shipp->team : exited_shipp ? exited_shipp->team : -1;
 
 	switch (player_p->killer_objtype)
 	{
@@ -2052,6 +2071,10 @@ void player_generate_death_message(player *player_p)
 			if (player_p->killer_weapon_index >= 0)
 			{
 				sprintf(msg, XSTR( "%s was killed by a missile shockwave", 92), player_p->callsign);
+			}
+			else if (player_p->killer_parent_name[0] == '\0')
+			{
+				sprintf(msg, XSTR( "%s was killed by a shockwave", 1962), player_p->callsign);
 			}
 			else
 			{
@@ -2061,9 +2084,13 @@ void player_generate_death_message(player *player_p)
 
 		case OBJ_WEAPON:
 			// is this from a friendly ship?
-			if (shipp && Player_ship && (Player_ship->team == shipp->team))
+			if (killer_team >= 0 && Player_ship && (Player_ship->team == killer_team))
 			{
 				sprintf(msg, XSTR( "%s was killed by friendly fire from %s", 1338), player_p->callsign, killer_display_name);
+			}
+			else if (player_p->killer_parent_name[0] == '\0')
+			{
+				sprintf(msg, XSTR( "%s was killed by a weapon from an unknown source", 1963), player_p->callsign);
 			}
 			else
 			{
@@ -2107,7 +2134,7 @@ void player_generate_death_message(player *player_p)
 			else
 			{
 				// is this from a friendly ship?
-				if (shipp && Player_ship && (Player_ship->team == shipp->team))
+				if (killer_team >= 0 && Player_ship && (Player_ship->team == killer_team))
 				{
 					sprintf(msg, XSTR( "%s was destroyed by friendly beam fire from %s", 1339), player_p->callsign, killer_display_name);
 				}

@@ -42,6 +42,7 @@ class WarpEffect;
 
 //	Part of the player died system.
 extern vec3d	Original_vec_to_deader;
+
 //	States for player death sequence, stuffed in Player_died_state.
 #define	PDS_NONE		1
 #define	PDS_DIED		2
@@ -265,7 +266,12 @@ public:
 
 extern SCP_vector<ArmorType> Armor_types;
 
-void set_guard_range_ship(float range, const int target_ship_index, ship* shipp);
+// Caps how far the guarder will stray from the guarded ship while guarding it; range <= 0 removes the cap
+void set_guard_range_ship(float range, int guarded_shipnum, ship* guarder_shipp);
+// Returns the guarder's cap for the guarded ship, or -1 if there is none
+float get_guard_range_ship(int guarded_shipnum, const ship* guarder_shipp);
+// Removes the caps that all ships have for the guarded ship
+void clear_guard_ranges_for_ship(int guarded_shipnum);
 
 //**************************************************************
 //WMC - Damage type handling code
@@ -348,11 +354,13 @@ typedef struct lock_info {
 	float lock_gauge_time_elapsed;
 	float lock_anim_time_elapsed;
 } lock_info;
+
 struct guard_range_entry {
 	float range;
 	int shipnum;
 	guard_range_entry(float _range, int _shipnum) : range(_range), shipnum(_shipnum) {}
 };
+
 // structure definition for a linked list of subsystems for a ship.  Each subsystem has a pointer
 // to the static data for the subsystem.  The obj_subsystem data is defined and read in the model
 // code.  Other dynamic data (such as current_hits) should remain in this structure.
@@ -569,8 +577,6 @@ extern const size_t Num_wing_flag_descriptions;
 #define MAX_SHIP_DAMAGE_ARCS	5   // How many damage or emp "arcs" can be active at once
 #define NUM_SUB_EXPL_HANDLES	2	// How many different big ship sub explosion sounds can be played.
 
-#define MAX_SHIP_CONTRAILS		24
-
 typedef struct ship_spark {
 	vec3d pos;			// position of spark in the submodel's RF
 	int submodel_num;	// which submodel is making the spark
@@ -697,9 +703,8 @@ public:
 	float max_weapon_regen_per_second;		// wookieejedi - make this a ship object variable
 
 	int ship_guardian_threshold;	// Goober5000 - now also determines whether ship is guardian'd
-	
-	SCP_vector<guard_range_entry>
-		max_guard_ranges; // Optional clamp for guard engagement/resume ranges;
+	SCP_vector<guard_range_entry> max_guard_ranges;	// per-guarded-ship caps on this ship's guard engagement/resume range
+	float max_guard_radius;	// cap for every ship guarding this one, used when the guarder has no cap of its own; <= 0 means unused
 
 
 	char	ship_name[NAME_LENGTH];
@@ -749,7 +754,7 @@ public:
 	float	afterburner_fuel;					// amount of afterburner fuel remaining (capacity is stored
 												// as afterburner_fuel_capacity in ship_info).
 	float   afterburner_last_engage_fuel;      // the fuel level when the afterburners were last engaged
-	int   afterburner_last_end_time;         // timestamp when the ship last stopped its afterburner
+	TIMESTAMP afterburner_last_end_time;     // when the ship last stopped its afterburner
 
 	int cmeasure_count;						//	Number of charges of countermeasures this ship can hold.
 	int current_cmeasure;					//	Currently selected countermeasure.
@@ -796,6 +801,10 @@ public:
 
 	TIMESTAMP base_texture_anim_timestamp;	// Goober5000 - zero mark for texture animations
 
+	// the mission's own texture replacements for this ship (not its class's), kept so a class change can reapply them;
+	// empty in the editors, which keep them in Fred_texture_replacements
+	SCP_vector<texture_replace> replacement_textures;
+
 	float total_damage_received;        // total damage received (for scoring purposes)
 	float damage_ship[MAX_DAMAGE_SLOTS];    // damage applied from each player
 	int   damage_ship_id[MAX_DAMAGE_SLOTS]; // signature of the damager (corresponds to each entry in damage_ship)
@@ -822,7 +831,7 @@ public:
 	float emp_decr;									// how much to decrement EMP effect per second for this ship
 
 	// contrail stuff
-	trail *trail_ptr[MAX_SHIP_CONTRAILS];	
+	SCP_vector<trail*> trail_ptr;
 
 	// tag stuff
 	float tag_total;									// total tag time
@@ -853,9 +862,8 @@ public:
 	// that had this same functionality
 	int current_viewpoint;
 
-	trail *ABtrail_ptr[MAX_SHIP_CONTRAILS];		//after burner trails -Bobboau
-	trail_info ab_info[MAX_SHIP_CONTRAILS];
-	int ab_count;
+	SCP_vector<trail*> ABtrail_ptr;		//after burner trails -Bobboau
+	SCP_vector<trail_info> ab_info;
 
 	// glow points
 	std::deque<bool> glow_point_bank_active;
@@ -929,7 +937,7 @@ public:
 	// its bookend nodes, and the owning pointers are unique_ptrs.  Callers must
 	// still fix up external back-references (Objects[].instance,
 	// Ai_info[].shipnum, etc.) -- see reassign_ship_slot in
-	// missioneditor/common.cpp.
+	// missioneditor/slot_operations.cpp.
 	// All the defaulted special member functions are defaulted in ship.cpp
 	// rather than here because they need the complete WarpEffect type.
 	// The moves are not declared noexcept because the implicit exception
@@ -957,8 +965,6 @@ public:
 
 	const char* get_display_name() const;
 	bool has_display_name() const;
-
-	void apply_replacement_textures(const SCP_vector<texture_replace> &replacements);
 };
 
 struct ai_target_priority {
@@ -973,6 +979,7 @@ struct ai_target_priority {
     flagset<Ship::Info_Flags> sif_flags;
 	flagset<Weapon::Info_Flags> wif_flags;
 };
+
 extern SCP_vector <ai_target_priority> Ai_tp_list;
 
 void parse_ai_target_priorities();
@@ -1041,7 +1048,7 @@ struct ship_registry_entry
 
 	ship_registry_entry(const char* _name);
 
-	inline bool has_p_objp() const { return pobj_num >= 0; }
+	inline bool has_p_objp() const { return p_objp_or_null() != nullptr; }
 	inline bool has_objp() const { return objnum >= 0; }
 	inline bool has_shipp() const { return shipnum >= 0; }
 
@@ -1254,17 +1261,17 @@ public:
 	int			species;								// which species this craft belongs to
 	int			class_type;						//For type table
 
-	std::unique_ptr<char[]> type_str;							// type string used by tooltips
-	std::unique_ptr<char[]> maneuverability_str;			// string used by tooltips
-	std::unique_ptr<char[]> armor_str;							// string used by tooltips
-	std::unique_ptr<char[]> manufacturer_str;				// string used by tooltips
-	std::unique_ptr<char[]> desc;								// string used by tooltips
-	std::unique_ptr<char[]> tech_desc;							// string used by tech database
+	SCP_string type_str;							// type string used by tooltips
+	SCP_string maneuverability_str;			// string used by tooltips
+	SCP_string armor_str;							// string used by tooltips
+	SCP_string manufacturer_str;				// string used by tooltips
+	SCP_string desc;								// string used by tooltips
+	SCP_string tech_desc;							// string used by tech database
 	char		tech_title[NAME_LENGTH];			// ship's name (in tech database)
 
-	std::unique_ptr<char[]> ship_length;						// string used by multiplayer ship desc
-	std::unique_ptr<char[]> gun_mounts;			         // string used by multiplayer ship desc
-	std::unique_ptr<char[]> missile_banks;					// string used by multiplayer ship desc
+	SCP_string ship_length;						// string used by multiplayer ship desc
+	SCP_string gun_mounts;			         // string used by multiplayer ship desc
+	SCP_string missile_banks;					// string used by multiplayer ship desc
 
 	char		cockpit_pof_file[MAX_FILENAME_LEN];	// POF file for cockpit view
 	vec3d		cockpit_offset;
@@ -1370,7 +1377,7 @@ public:
 	// (n_subsystems describes the subsystems array; the wrapper keeps it
 	// consistent with the array by resetting it to 0 in a moved-from ship_info)
 	util::reset_on_move<int> n_subsystems;			// this number comes from ships.tbl
-	std::unique_ptr<model_subsystem[]> subsystems;	// see model.h for structure definition
+	SCP_vector<model_subsystem> subsystems;	// see model.h for structure definition
 	particle::ParticleEffectHandle default_subsys_death_effect;
 
 	// Energy Transfer System fields
@@ -1495,8 +1502,7 @@ public:
 	float ask_help_hull_percent;
 
 	// contrail info
-	trail_info ct_info[MAX_SHIP_CONTRAILS];	
-	int ct_count;
+	SCP_vector<trail_info> ct_info;
 
 	// rgb shield color
 	ubyte shield_color[3];
@@ -1596,7 +1602,7 @@ public:
 
 	int damage_lightning_type;
 
-	SCP_vector<std::unique_ptr<HudGauge>> hud_gauges;
+	SCP_vector<SCP_polymorphic<HudGauge>> hud_gauges;
 	bool hud_enabled;
 	bool hud_retail;
 
@@ -1613,14 +1619,17 @@ public:
 
 	ship_info();
 	~ship_info() = default;
-	void clone(const ship_info& other);
+	void clone(const ship_info& other) { *this = other; }
 
 	ship_info(ship_info&& other) = default;					// NOLINT(performance-noexcept-move-constructor) - not declared noexcept because the implicit exception specification differs by standard library
 	ship_info &operator=(ship_info&& other) = default;		// NOLINT(performance-noexcept-move-constructor) - ditto
 
-	// Deleted so nobody copies a ship class by accident; use clone() for a deliberate deep copy.
-	ship_info(const ship_info& other) = delete;
-	ship_info &operator=(const ship_info& other) = delete;
+  private:
+	// Private so nobody copies a ship class by accident; use clone() for a deliberate deep copy.
+	ship_info(const ship_info& other) = default;
+	ship_info &operator=(const ship_info& other) = default;
+
+  public:
 
     //Helper functions
     
@@ -1792,6 +1801,18 @@ extern void ship_level_close();		// called after the end of each level
 //returns -1 if failed
 extern int ship_create(matrix* orient, vec3d* pos, int ship_type, const char* ship_name = nullptr, bool standalone_ship = false);
 extern void change_ship_type(int n, int ship_type, int by_sexp = 0);
+
+/**
+ * @brief Rebuilds a ship's replacement textures from its class's list, then its own mission entries
+ *
+ * @details The own entries are ship::replacement_textures in the game and the ship's rows of
+ *  Fred_texture_replacements in the editors. It discards replacements set any other way (for
+ *  example by the replace-texture sexp after arrival or the scripting API).
+ *
+ * @param ship_class The class whose list applies; passed in because a class change rebuilds the model before it
+ *  sets ship::ship_info_index
+ */
+void ship_apply_replacement_textures(ship* shipp, int ship_class);
 extern void ship_process_pre( object * objp, float frametime );
 extern void ship_process_post( object * objp, float frametime );
 extern void ship_render( object * obj, model_draw_list * scene );
@@ -1803,6 +1824,13 @@ extern bool ship_render_player_cockpit(const ship_info* sip);
 extern bool ship_render_player_cockpit_active();
 extern bool ship_render_player_ship_casts_shadow_on_cockpit();
 extern bool ship_render_player_has_closeup_visuals();
+// The cockpit model's render offset: sip->cockpit_offset rotated into world orientation,
+// plus acceleration-driven sway (unless Disable_cockpit_sway). This is the camera-relative
+// offset used to draw the cockpit model, NOT combined with objp->pos -- callers that need
+// a world-space position must add objp->pos themselves. Shared by every path that draws or
+// otherwise anchors the cockpit model: ship_render_player_ship(), render_viewer_shadow()
+// (shadows.cpp), and gatherCockpitShadowCasterInstance() (VulkanRaytracingTlas.cpp).
+extern vec3d ship_cockpit_render_offset(const ship_info* sip, const object* objp);
 extern void ship_render_player_ship( object * objp, const vec3d* offset = nullptr, const matrix* rot_offset = nullptr, const fov_t* fov_override = nullptr);
 extern void ship_delete( object * objp );
 extern int ship_check_collision_fast( object * obj, object * other_obj, vec3d * hitpos );
@@ -1841,7 +1869,14 @@ extern int ship_fire_primary(object * objp, int force = 0, bool rollback_shot = 
 extern vec3d ship_get_external_model_fp_offset(external_weapon_state *ext, const weapon_info *wip, const polymodel *weapon_model, const w_bank *ship_bank, int slot, bool advance_counter, int sub_shot = 0);
 extern void ship_get_weapon_model_slot_transform(const w_bank *bank, int slot, float reload_slide_back, vec3d *outpnt, matrix *outorient);
 extern int ship_get_external_weapon_model_instance(ship_weapon *swp, int bank, int display_model_num);
-extern int ship_fire_secondary(object * objp, int allow_swarm = 0, bool rollback_shot = false );
+extern int ship_fire_secondary(object * objp, int allow_swarm = 0, bool rollback_shot = false, bool detonate_only = false );
+// Fires a dumbfire secondary on the server for a client that says it already fired one, whatever the server's cooldown.
+// bank is the bank the client fired from, or -1 to use the server's current one, and dual_fire says whether it fired two
+// missiles.  The server's own bank only changes if this shot empties it, and its dual fire setting never does.  Returns
+// the number of missiles fired.
+extern int ship_fire_secondary_from_packet(object* objp, bool rollback_shot, int bank, bool dual_fire);
+// true when the bank holds a secondary that isn't homing, swarm or corkscrew: the ones the server fires from fire packets
+extern bool ship_secondary_is_plain_dumbfire(const ship_weapon* swp, int bank);
 extern bool ship_secondary_bank_can_dual_fire(const ship *shipp, int bank);
 bool ship_start_secondary_fire(object* objp);
 bool ship_stop_secondary_fire(object* objp);
@@ -1858,6 +1893,9 @@ extern int get_available_primary_weapons(object *objp, int *outlist, int *outban
 
 extern int get_available_secondary_weapons(object *objp, int *outlist, int *outbanklist);
 extern void ship_recalc_subsys_strength( ship *shipp );
+
+// switch a subsystem's looping sounds between its alive and dead sets, according to its hitpoints
+extern void ship_update_subsys_sounds(const ship *shipp, ship_subsys *ss);
 extern void physics_ship_init(object *objp);
 
 //	Note: This is not a general purpose routine.
@@ -1869,6 +1907,19 @@ extern int get_subsystem_pos(vec3d *pos, const object *objp, const ship_subsys *
 extern int ship_info_lookup(const char *name);
 extern int ship_name_lookup(const char *name, int inc_players = 0);	// returns the index into Ship array of name
 extern int ship_type_name_lookup(const char *name);
+
+/**
+ * @brief Whether REGULAR_WEAPON / DOGFIGHT_WEAPON flags allow a weapon in the current game type
+ */
+bool eval_weapon_flag_for_game_type(int weapon_flags);
+
+/**
+ * @brief Whether a ship class can load a weapon in one of its banks, in the current game type
+ * @param[in] bank Index into the class's bank lists, secondaries starting at MAX_SHIP_PRIMARY_BANKS; -1 checks only
+ * the class-wide list
+ * @param[in] weapon_class Weapon_info index; -1 (an empty bank) is always allowed
+ */
+bool ship_class_bank_allows_weapon(const ship_info* sip, int bank, int weapon_class);
 
 inline int ship_info_size()
 {
@@ -1926,13 +1977,15 @@ extern int ship_find_num_turrets(object *objp);
 extern void compute_slew_matrix(matrix *orient, angles *a);
 extern void object_get_eye(vec3d *eye_pos, matrix *eye_orient, const object *obj, bool do_slew = true, bool local_pos = false, bool local_orient = false);
 
-extern ship_subsys *ship_find_first_subsys(ship *sp, int subsys_type, const vec3d *attacker_pos = nullptr);
-extern ship_subsys *ship_get_indexed_subsys(ship *sp, int index);	// returns index'th subsystem of this ship
+extern ship_subsys *ship_find_first_subsys(ship *sp, int subsys_type, const vec3d *attacker_pos = nullptr, int wip_index = -1);
+extern ship_subsys *ship_get_indexed_subsys(ship *sp, int index);	// returns index'th subsystem of this ship, or nullptr if there is none
 extern int ship_find_subsys(const ship *sp, const char *ss_name);		// returns numerical index in linked list of subsystems
+extern int ship_class_find_subsys(const ship_info *sip, const char *subsys_name);	// returns index in the ship class's subsystems
 extern int ship_get_subsys_index(const ship_subsys *subsys);
 
 extern bool ship_subsystems_blown(const ship *shipp, int type, bool skip_dying_check = false);
 extern float ship_get_subsystem_strength(const ship *shipp, int type, bool skip_dying_check = false, bool no_minimum_engine_str = false);
+extern float ship_get_turret_type_aggregate_hits(const ship *shipp, int wi_index);
 extern ship_subsys *ship_get_subsys(const ship *shipp, const char *subsys_name);
 extern int ship_get_num_subsys(const ship *shipp);
 extern ship_subsys *ship_get_closest_subsys_in_sight(const ship *sp, int subsys_type, const vec3d *attacker_pos);
@@ -1956,7 +2009,7 @@ extern void	ship_wing_cleanup( int shipnum, wing *wingp );
 extern void wing_maybe_cleanup( wing *wingp, int team = -1 );
 
 extern int ship_find_repair_ship( object *requester_obj, object **ship_we_found = NULL );
-extern void ship_close();	// called in game_shutdown() to free malloced memory
+extern void ship_close();	// frees the ship tables
 
 
 extern void ship_assign_sound_all();
@@ -1983,7 +2036,7 @@ bool ship_can_bay_depart(ship *sp);			// checks to see if a ship has a departure
 
 int ship_return_subsys_path_normal(const ship *sp, const ship_subsys *ss, const vec3d *gsubpos, vec3d *norm);
 bool ship_subsystem_in_sight(const object *objp, const ship_subsys *subsys, const vec3d *eye_pos, const vec3d *subsys_pos, bool do_facing_check = true, float *dot_out = nullptr, vec3d *vec_out = nullptr);
-ship_subsys *ship_return_next_subsys(ship *shipp, int type, vec3d *attacker_pos);
+ship_subsys *ship_return_next_subsys(ship *shipp, int type, vec3d *attacker_pos, int turret_wip_index = -1);
 
 // defines and definition for function to get a random ship of a particular team (any ship,
 // any ship but player ships, or only players)

@@ -71,6 +71,7 @@ enum class HudAlignment
 extern int HUD_draw;
 extern bool HUD_high_contrast;
 extern bool HUD_shadows;
+extern bool HUD_shadows_default;
 
 #define HUD_NUM_COLOR_LEVELS	16
 extern color HUD_color_defaults[HUD_NUM_COLOR_LEVELS];
@@ -362,7 +363,7 @@ public:
 	void setGaugeFrame(int frame_offset);
 
 	// rendering functions
-	void renderBitmap(int x, int y, float scale = 1.0f, bool config = false) const;
+	void renderBitmap(int x, int y, float scale = 1.0f, bool config = false, bool use_original_size = false) const;
 	void renderBitmap(int frame, int x, int y, float scale = 1.0f, bool config = false) const;
 	void renderBitmapColor(int frame, int x, int y, float scale = 1.0f, bool config = false) const;
 	void renderBitmapEx(int frame, int x, int y, int w, int h, int sx, int sy, float scale = 1.0f, bool config = false) const;
@@ -622,7 +623,7 @@ HudGauge *hud_get_custom_gauge(const char *name, bool check_all_gauges = false);
 int hud_get_default_gauge_index(const char *name);
 HudGauge *hud_get_gauge(const char *name, bool check_all_custom_gauges = false);
 
-extern SCP_vector<std::unique_ptr<HudGauge>> default_hud_gauges;
+extern SCP_vector<SCP_polymorphic<HudGauge>> default_hud_gauges;
 
 extern flag_def_list Hud_gauge_types[];
 extern int Num_hud_gauge_types;

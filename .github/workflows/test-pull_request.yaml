@@ -2,6 +2,11 @@ name: Check a pull request
 
 on: [pull_request]
 
+# a new push to a PR cancels the run for its previous commit
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   build_linux:
     strategy:
@@ -67,9 +72,7 @@ jobs:
         run: $GITHUB_WORKSPACE/ci/linux/clang_tidy.sh ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }}
       - name: Process clang-tidy warnings
         if: startsWith(matrix.compiler, 'clang-')
-        uses: asarium/clang-tidy-action@v1
-        with:
-          fixesFile: clang-fixes.yaml
+        run: python3 $GITHUB_WORKSPACE/ci/linux/clang_tidy_annotate.py clang-fixes.yaml ${{ github.event.pull_request.head.sha }}
 
   build_windows:
     strategy:
@@ -78,7 +81,7 @@ jobs:
         compiler: [MSVC]
         arch: [Win32, x64]
     name: Windows
-    runs-on: windows-2022
+    runs-on: windows-2025
     steps:
       - name: Prepare Environment
         run: choco install ninja
@@ -89,6 +92,10 @@ jobs:
       - name: Set workspace as safe
         # This appears to be broken in current actions, so do it manually
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Install v143 ATL/MFC
+        if: matrix.compiler == 'MSVC'
+        shell: pwsh
+        run: ci/windows/install_v143_atlmfc.ps1
       - name: Configure CMake
         env:
           CONFIGURATION: ${{ matrix.configuration }}
@@ -104,7 +111,7 @@ jobs:
                   -DFSO_BUILD_FRED2=OFF -DQT_USE_PRECOMPILED=ON -DCMAKE_BUILD_TYPE=$CONFIGURATION -G "Ninja" ..
           else
               cmake -DFSO_USE_SPEECH=ON -DFSO_FATAL_WARNINGS=ON -DFSO_USE_VOICEREC=OFF -DFSO_BUILD_TESTS=ON \
-                  -DFORCED_SIMD_INSTRUCTIONS=SSE2 -G "Visual Studio 17 2022" -T "v143"  -A "$ARCHITECTURE" \
+                  -DFORCED_SIMD_INSTRUCTIONS=SSE2 -G "Visual Studio 18 2026" -T "v143"  -A "$ARCHITECTURE" \
                   -DQT_USE_PRECOMPILED=ON -DCMAKE_BUILD_TYPE=$CONFIGURATION ..
           fi
       - name: Compile
@@ -153,7 +160,8 @@ jobs:
       - name: ccache
         uses: hendrikmuhs/ccache-action@v1.2.23
         with:
-          key: ${{ runner.os }}-${{ matrix.configuration }}-${{ matrix.compiler }}-${{ matrix.arch }}
+          # This key must match the key of the Mac job in cache-master.yaml
+          key: ${{ runner.os }}-${{ matrix.configuration }}-${{ matrix.arch }}
           save: false # Caches are created by a separate job and only restored for PRs
       - name: Configure ccache
         run: ccache --set-config=sloppiness=pch_defines,time_macros
@@ -193,6 +201,4 @@ jobs:
         run: $GITHUB_WORKSPACE/ci/linux/clang_tidy.sh ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }}
       - name: Process clang-tidy warnings
         if: startsWith(matrix.compiler, 'clang')
-        uses: asarium/clang-tidy-action@v1
-        with:
-          fixesFile: clang-fixes.yaml
+        run: python3 $GITHUB_WORKSPACE/ci/linux/clang_tidy_annotate.py clang-fixes.yaml ${{ github.event.pull_request.head.sha }}

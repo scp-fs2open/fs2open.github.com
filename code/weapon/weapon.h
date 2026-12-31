@@ -169,6 +169,8 @@ typedef struct weapon {
 								// currently only gets set when weapon_info->acceleration_time is used
 
 	TIMESTAMP last_spawn_time[MAX_SPAWN_TYPES_PER_WEAPON];		// used for continuous child spawn
+	int spawn_batches[MAX_SPAWN_TYPES_PER_WEAPON];			// interval batches spawned so far, for their signature slots
+	int pierce_spawns;											// detonations on pierce so far, for their signature slots
 
 	mc_info* collisionInfo; // The last collision of this weapon or NULL if it had none
 
@@ -279,6 +281,10 @@ typedef struct spawn_weapon_info
 	particle::ParticleEffectHandle spawn_effect; // Effect for continuous spawnings
 	bool    spawn_aimed;						//  If true, aim child toward the parent's homing_object instead of a random cone; default false
 	float   spawn_aim_lead;					//  Seconds of constant-velocity lead extrapolation for aimed spawns; 0.0 = no lead; default 0.0
+	int		spawn_slot_offset;					//  Multi: first signature slot of this entry's children, counted from parent + 1
+	int		spawn_slot_width;					//  Multi: signature slots per child: 1, plus the child's own spawn_signature_span
+	int		spawn_batch_capacity;				//  Multi: interval batches with their own slots before they reuse the first
+	int		spawn_batch_slots;					//  Multi: signature slots one batch of this entry uses
 } spawn_weapon_info;
 
 // use this to extend a beam to "infinity"
@@ -364,6 +370,7 @@ float weapon_get_lifetime_pct(const weapon& wp);
 float weapon_get_age(const weapon& wp);
 float weapon_get_viewing_angle(const weapon& wp);
 float weapon_get_apparent_size(const weapon& wp);
+float weapon_get_target_dot(const weapon& wp);
 
 float beam_get_warmup_lifetime_pct(const beam& wp);
 float beam_get_warmdown_lifetime_pct(const beam& wp);
@@ -384,7 +391,7 @@ struct weapon_info
 	char	name[NAME_LENGTH];				// name of this weapon
 	SCP_string display_name;				// display name of this weapon
 	char	title[WEAPON_TITLE_LEN];		// official title of weapon (used by tooltips)
-	std::unique_ptr<char[]> desc;				// weapon's description (used by tooltips)
+	SCP_string desc;				// weapon's description (used by tooltips)
 	char	altSubsysName[NAME_LENGTH];        // rename turret to this if this is the turrets first weapon
 
 	char	pofbitmap_name[MAX_FILENAME_LEN];	// Name of the pof representing this if POF, or bitmap filename if bitmap
@@ -392,7 +399,7 @@ struct weapon_info
 	char	external_model_name[MAX_FILENAME_LEN];					//the model rendered on the weapon points of a ship
 	int		external_model_num;					// modelnum of the model rendered on the weapon points of a ship; -1 if $External Model File: was not given
 
-	std::unique_ptr<char[]> tech_desc;		// weapon's description (in tech database)
+	SCP_string tech_desc;		// weapon's description (in tech database)
 	char	tech_anim_filename[MAX_FILENAME_LEN];	// weapon's tech room animation
 	char	tech_title[NAME_LENGTH];			// weapon's name (in tech database)
 	char	tech_model[MAX_FILENAME_LEN];		//Image to display in the techroom (TODO) or the weapon selection screen if the ANI isn't specified/missing
@@ -440,6 +447,7 @@ struct weapon_info
 	float	acceleration_time;					// how many seconds to reach max speed (secondaries only)
 	float	vel_inherit_amount;					// how much of the parent ship's velocity is inherited (0.0..1.0)
 	float	free_flight_time;
+	bool	free_flight_time_specified;
 	float	free_flight_speed_factor;
 	float gravity_const;						// multiplier applied to gravity, if any in the mission
 	float mass;									// mass of the weapon
@@ -455,6 +463,7 @@ struct weapon_info
 
 	shockwave_create_info shockwave;
 	shockwave_create_info dinky_shockwave;
+	int dinky_shockwave_specified_fields;		// SCI_* bits; everything else is inherited from the regular shockwave
 
 	fix arm_time;
 	float arm_dist;
@@ -508,7 +517,10 @@ struct weapon_info
 
     // spawn weapons
     int num_spawn_weapons_defined;
-    int maximum_children_spawned;		// An upper bound for the total number of spawned children, used by multi
+	int spawn_signature_span;			// Network signatures reserved after this weapon's own for its children and theirs
+	int spawn_detonation_slots;		// Signature slots used by one detonation spawn
+	int spawn_pierce_regions;			// Signature regions for detonations on pierce, after the final detonation's
+	bool spawn_signatures_capped;		// Its children need more signatures than multiplayer reserves, so some can share one
     spawn_weapon_info spawn_info[MAX_SPAWN_TYPES_PER_WEAPON];
 
 	float lifetime_variation_factor_when_child;
@@ -551,6 +563,7 @@ struct weapon_info
 	gamesnd_id	cockpit_launch_snd;
 	gamesnd_id	impact_snd;
 	gamesnd_id  disarmed_impact_snd;
+	bool disarmed_impact_snd_specified;			// if not, the regular impact sound is used
 	gamesnd_id  shield_impact_snd;
 	gamesnd_id	flyby_snd;							//	whizz-by sound, transmitted through weapon's portable atmosphere.
 	gamesnd_id	ambient_snd;
@@ -577,9 +590,11 @@ struct weapon_info
 
 	float shield_impact_effect_radius;    // shield surface effect radius
 	float shield_impact_explosion_radius; // shield-specific particle effect radius
+	bool shield_impact_explosion_radius_specified; // if not, it is worked out from the impact effect
 
 	particle::ParticleEffectHandle impact_weapon_expl_effect; // Impact particle effect
 	particle::ParticleEffectHandle dinky_impact_weapon_expl_effect; // Dinky impact particle effect
+	bool dinky_impact_effect_specified;                             // if not, the impact effect is used
 	particle::ParticleEffectHandle flash_impact_weapon_expl_effect;
 
 	particle::ParticleEffectHandle piercing_impact_effect;
@@ -703,7 +718,7 @@ struct weapon_info
 
 	// Optional weapon failures
 	float failure_rate;
-	std::unique_ptr<char[]> failure_sub_name;
+	SCP_string failure_sub_name;
 	int failure_sub;
 
 	// the optional pattern of weapons that this weapon will fire
@@ -834,7 +849,8 @@ struct weapon_info
 			>{}},
 			std::pair {"Parent Radius", modular_curves_submember_input<&weapon::objnum, &Objects, &object::parent, &Objects, &object::radius>{}},
 			std::pair {"Viewing Angle", modular_curves_functional_input<weapon_get_viewing_angle>{}},
-			std::pair {"Apparent Size", modular_curves_functional_input<weapon_get_apparent_size>{}}
+			std::pair {"Apparent Size", modular_curves_functional_input<weapon_get_apparent_size>{}},
+			std::pair {"Dot To Target", modular_curves_functional_input<weapon_get_target_dot>{}}
 	);
 
   public:
@@ -961,6 +977,15 @@ struct weapon_info
 	bool has_display_name() const;
 
 	void reset();
+	void clone(const weapon_info& other) { *this = other; }
+
+	weapon_info(weapon_info&& other) = default;					// NOLINT(performance-noexcept-move-constructor) - not declared noexcept because the implicit exception specification differs by standard library
+	weapon_info &operator=(weapon_info&& other) = default;		// NOLINT(performance-noexcept-move-constructor) - ditto
+
+  private:
+	// Private so nobody copies a weapon class by accident; use clone() for a deliberate deep copy.
+	weapon_info(const weapon_info& other) = default;
+	weapon_info &operator=(const weapon_info& other) = default;
 };
 
 extern special_flag_def_list_new<Weapon::Info_Flags, weapon_info*, flagset<Weapon::Info_Flags>&> Weapon_Info_Flags[];
@@ -1000,7 +1025,7 @@ inline int weapon_info_size()
 
 void weapon_init();					// called at game startup
 void weapon_post_ship_init();		// called after ship_init() to resolve mine proximity ship type/class names
-void weapon_close();				// called at game shutdown
+void weapon_close();				// frees the weapon tables
 void weapon_level_init();			// called before the start of each level
 void weapon_render(object* obj, model_draw_list *scene);
 void weapon_delete( object * obj );
@@ -1056,7 +1081,16 @@ std::tuple<bool, int> get_weapon_substitution_tuple(int weapon_info_index, ship_
 bool weapon_armed(weapon *wp, bool hit_target);
 void maybe_play_conditional_impacts(const std::array<std::optional<ConditionData>, NumHitTypes>& impact_data, const object* weapon_objp, const object* impacted_objp, bool armed_weapon, int submodel, const vec3d* hitpos, const vec3d* local_hitpos = nullptr, const vec3d* hit_normal = nullptr);
 bool weapon_hit( object* weapon_obj, object* impacted_obj, const vec3d* hitpos, int quadrant = -1 );
-void spawn_child_weapons( object *objp, int spawn_index_override = -1);
+void spawn_child_weapons( object *objp, int spawn_index_override = -1, bool on_pierce = false);
+
+/**
+ * Lay out the network signatures each spawning weapon class reserves for its children, after all weapon tables load,
+ * so that every machine gives a child the same signature from its parent's alone, whatever was rolled or spawned before it.
+ */
+void compute_spawn_signature_spans();
+
+// the signature slot, counted from the parent's signature + 1, of child `child` in detonation region or interval batch `region`
+int64_t weapon_spawn_child_slot(const weapon_info& wi, int entry, int region, int child);
 
 // call to detonate a weapon. essentially calls weapon_hit() with other_obj as NULL, and sends a packet in multiplayer
 void weapon_detonate(object *objp);

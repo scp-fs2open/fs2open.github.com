@@ -348,7 +348,7 @@ void multi_pinfo_popup_init(net_player *np)
 	Multi_pinfo_stats_labels[1] = vm_strdup(XSTR("Missions Flown", 1008));
 	Multi_pinfo_stats_labels[2] = vm_strdup(XSTR("Flight Time", 1009));
 	Multi_pinfo_stats_labels[3] = vm_strdup(XSTR("Last Flown",1010));
-	Multi_pinfo_stats_labels[4] = vm_strdup(XSTR("Total Kills", 115));
+	Multi_pinfo_stats_labels[4] = vm_strdup(XSTR("Total kills", 115));
 	Multi_pinfo_stats_labels[5] = vm_strdup(XSTR("Primary Shots Fired", 1012));
 	Multi_pinfo_stats_labels[6] = vm_strdup(XSTR("Primary Hit %", 1013));
 	Multi_pinfo_stats_labels[7] = vm_strdup(XSTR("Secondary Shots Fired",	1014));
@@ -494,7 +494,7 @@ void multi_pinfo_blit_pilot_image()
 
 		// get width and heigh
 		int bm_w, bm_h;
-		bm_get_info(Mp_pilot.bitmap, &bm_w, &bm_h, NULL, NULL, NULL);
+		bm_get_original_size(Mp_pilot.bitmap, &bm_w, &bm_h);
 
 		gr_bitmap(Multi_pinfo_pilot_coords[gr_screen.res][0] + ((Multi_pinfo_pilot_coords[gr_screen.res][2] - bm_w)/2), 
 					 Multi_pinfo_pilot_coords[gr_screen.res][1] + ((Multi_pinfo_pilot_coords[gr_screen.res][3] - bm_h)/2),
@@ -542,7 +542,7 @@ void multi_pinfo_blit_squadron_logo()
 
 		// get width and heigh
 		int bm_w, bm_h;
-		bm_get_info(Mp_squad.bitmap, &bm_w, &bm_h, NULL, NULL, NULL);
+		bm_get_original_size(Mp_squad.bitmap, &bm_w, &bm_h);
 
 		gr_bitmap(Multi_pinfo_squad_coords[gr_screen.res][0] + ((Multi_pinfo_squad_coords[gr_screen.res][2] - bm_w)/2), 
 					 Multi_pinfo_squad_coords[gr_screen.res][1] + ((Multi_pinfo_squad_coords[gr_screen.res][3] - bm_h)/2),

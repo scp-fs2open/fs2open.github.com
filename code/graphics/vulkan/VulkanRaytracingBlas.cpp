@@ -79,15 +79,15 @@ bool VulkanRaytracingManager::buildBlas(BlasEntry& entry, int pm_id, int submode
 			continue;
 		}
 
-		// Skip buckets whose texture is transparent (or has no base texture at
-		// all), mirroring the rasterized shadow path's bucket filter in
-		// shadow_render_list::add_model_draws (shadows.cpp) -- glass, forcefields,
-		// nameplates, etc. must not occlude raytraced shadow rays either.
+		// Skip buckets whose texture is transparent, or whose model file gives it
+		// no base texture -- glass, forcefields, nameplates, etc. must not occlude
+		// raytraced shadow rays.  The BLAS is cached per model, so this uses the
+		// model's original textures rather than any later change.
 		int tmap_num = bucket.texture;
 		if (tmap_num < 0 || pm->maps[tmap_num].is_transparent) {
 			continue;
 		}
-		if (pm->maps[tmap_num].textures[TM_BASE_TYPE].GetTexture() < 0) {
+		if (pm->maps[tmap_num].textures[TM_BASE_TYPE].GetOriginalTexture() < 0) {
 			continue;
 		}
 
@@ -182,6 +182,7 @@ const VulkanRaytracingManager::BlasEntry* VulkanRaytracingManager::getOrBuildBla
 		// address) -- destroy and fall through to rebuild.
 		destroyBlasEntry(it->second);
 		m_blasCache.erase(it);
+		retireBuiltTlases();
 	}
 
 	BlasEntry entry;
@@ -236,20 +237,27 @@ void VulkanRaytracingManager::onModelLoaded(int pm_id)
 	}
 }
 
-void VulkanRaytracingManager::onModelUnloaded(int pm_id)
+bool VulkanRaytracingManager::onModelUnloaded(int pm_id)
 {
 	if (!m_enabled) {
-		return;
+		return false;
 	}
 
+	bool retired = false;
 	for (auto it = m_blasCache.begin(); it != m_blasCache.end();) {
 		if (static_cast<int>(it->first >> 32) == pm_id) {
 			destroyBlasEntry(it->second);
 			it = m_blasCache.erase(it);
+			retired = true;
 		} else {
 			++it;
 		}
 	}
+
+	if (retired) {
+		retireBuiltTlases();
+	}
+	return retired;
 }
 
 } // namespace graphics::vulkan

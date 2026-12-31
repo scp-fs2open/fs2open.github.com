@@ -1,6 +1,7 @@
 
 #include "matrix.h"
 
+#include "graphics/openxr.h"
 #include "graphics/util/UniformBuffer.h"
 #include "cmdline/cmdline.h"
 
@@ -30,6 +31,149 @@ static bool matrix_uniform_up_to_date = false;
 
 static bool  gr_ortho_override_active   = false;
 static float gr_ortho_override_distance = 0.0f;
+
+bool Gr_motion_vectors_active = false;
+
+namespace {
+struct velocity_camera {
+	matrix4 view_proj;
+	matrix4 previous_view_proj;
+
+	void capture()
+	{
+		previous_view_proj = view_proj;
+		vm_matrix4_x_matrix4(&view_proj, &gr_projection_matrix, &gr_view_matrix);
+	}
+};
+
+// The scene camera without its position. A matrix with a position far from the origin loses the precision that a
+// reprojection of the background needs.
+struct relative_camera {
+	matrix4 rotation_proj;
+	matrix4 previous_rotation_proj;
+	vec3d position = vmd_zero_vector;
+	vec3d previous_position = vmd_zero_vector;
+
+	void capture(const vec3d& view_position)
+	{
+		previous_rotation_proj = rotation_proj;
+		previous_position = position;
+
+		matrix4 rotation = gr_view_matrix;
+		rotation.a1d[12] = rotation.a1d[13] = rotation.a1d[14] = 0.0f;
+		vm_matrix4_x_matrix4(&rotation_proj, &gr_projection_matrix, &rotation);
+		position = view_position;
+	}
+};
+
+struct temporal_view {
+	velocity_camera scene;
+	relative_camera scene_relative;
+	velocity_camera cockpit;
+	matrix4 cockpit_last_view_proj;
+	vec3d cockpit_sway = vmd_zero_vector;
+	vec3d cockpit_last_sway = vmd_zero_vector;
+	bool reset_requested = true;
+};
+
+// In VR, each eye's previous frame is its own, not the other eye's
+std::array<temporal_view, 2> Temporal_views;
+
+temporal_view& current_temporal_view()
+{
+	return Temporal_views[openxr_get_current_eye()];
+}
+}
+
+static const velocity_camera* Current_velocity_camera = &Temporal_views[0].scene;
+static float Scene_viewport_rect[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+
+void gr_reset_temporal_history()
+{
+	for (auto& view : Temporal_views) {
+		view.reset_requested = true;
+	}
+}
+
+bool gr_consume_temporal_reset()
+{
+	auto& view = current_temporal_view();
+	const bool requested = view.reset_requested;
+	view.reset_requested = false;
+	return requested;
+}
+
+void gr_capture_scene_camera(const vec3d& view_position)
+{
+	auto& view = current_temporal_view();
+	view.scene.capture();
+	view.scene_relative.capture(view_position);
+	view.cockpit_last_view_proj = view.cockpit.view_proj;
+	view.cockpit_last_sway = view.cockpit_sway;
+	Current_velocity_camera = &view.scene;
+
+	Scene_viewport_rect[0] = i2fl(gr_screen.offset_x) / i2fl(gr_screen.max_w);
+	Scene_viewport_rect[1] = i2fl(gr_screen.offset_y) / i2fl(gr_screen.max_h);
+	Scene_viewport_rect[2] = i2fl(gr_screen.clip_width) / i2fl(gr_screen.max_w);
+	Scene_viewport_rect[3] = i2fl(gr_screen.clip_height) / i2fl(gr_screen.max_h);
+}
+
+void gr_begin_cockpit_camera(const matrix* ship_orient, const matrix* ship_last_orient, const vec3d* sway)
+{
+	auto& view = current_temporal_view();
+	vm_matrix4_x_matrix4(&view.cockpit.view_proj, &gr_projection_matrix, &gr_view_matrix);
+	view.cockpit_sway = *sway;
+
+	// Everything drawn here hangs off the ship's rotation plus the sway offset, so last frame's position of a point is
+	// its current one moved by the change of that frame.
+	matrix current = *ship_orient;
+	matrix last = *ship_last_orient;
+	matrix4 current_frame, inverse_current, last_frame, frame_change;
+	vm_matrix4_set_transform(&current_frame, &current, &view.cockpit_sway);
+	vm_matrix4_set_transform(&last_frame, &last, &view.cockpit_last_sway);
+	vm_inverse_matrix4(&inverse_current, &current_frame);
+	vm_matrix4_x_matrix4(&frame_change, &last_frame, &inverse_current);
+	vm_matrix4_x_matrix4(&view.cockpit.previous_view_proj, &view.cockpit_last_view_proj, &frame_change);
+
+	Current_velocity_camera = &view.cockpit;
+}
+
+void gr_end_cockpit_camera()
+{
+	Current_velocity_camera = &current_temporal_view().scene;
+}
+
+void gr_get_scene_reprojection(matrix4* reprojection, float viewport_rect[4])
+{
+	const auto& camera = current_temporal_view().scene_relative;
+	memcpy(viewport_rect, Scene_viewport_rect, sizeof(Scene_viewport_rect));
+
+	// Not invertible until a scene has captured a camera
+	matrix4 inverse_current;
+	if (!vm_inverse_matrix4(&inverse_current, &camera.rotation_proj)) {
+		vm_matrix4_set_identity(reprojection);
+		return;
+	}
+
+	// Moves a point from an offset to the current camera to an offset to the previous camera
+	const vec3d movement = camera.position - camera.previous_position;
+	matrix4 translation, previous;
+	vm_matrix4_set_transform(&translation, &vmd_identity_matrix, &movement);
+	vm_matrix4_x_matrix4(&previous, &camera.previous_rotation_proj, &translation);
+	vm_matrix4_x_matrix4(reprojection, &previous, &inverse_current);
+}
+
+void gr_get_velocity_uniforms(graphics::velocity_camera_data* out)
+{
+	// Only shaders writing motion vectors read this, and those only run in a scene that has them
+	if (!Gr_motion_vectors_active) {
+		return;
+	}
+	out->viewProj = Current_velocity_camera->view_proj;
+	out->prevViewProj = Current_velocity_camera->previous_view_proj;
+	out->uvScale[0] = Scene_viewport_rect[2];
+	out->uvScale[1] = Scene_viewport_rect[3];
+}
 
 static matrix4 create_view_matrix(const vec3d* pos, const matrix* orient)
 {

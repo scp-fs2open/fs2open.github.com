@@ -29,11 +29,8 @@ bool MissionGoalsDialogModel::apply()
 	// invalidate all sexp references to deleted goals.
 	for (const auto &goal: Mission_goals) {
 		if (!goal.satisfied) {
-			SCP_string buf = "<" + goal.name + ">";
-
 			// force it to not be too long
-			if (SCP_truncate(buf, NAME_LENGTH - 1))
-				buf.back() = '>';
+			SCP_string buf = "<" + SCP_truncate_copy(goal.name, NAME_LENGTH - 3) + ">";
 
 			names.emplace_back(goal.name, buf);
 		}
@@ -113,6 +110,8 @@ void MissionGoalsDialogModel::deleteGoal(int node) {
 	Assert(i < m_goals.size());
 	m_goals.erase(m_goals.begin() + i);
 	m_sig.erase(m_sig.begin() + i);
+	// the index now names whichever goal moved into this slot, so no goal is current until one is selected
+	cur_goal = -1;
 
 	set_modified();
 	modelChanged();

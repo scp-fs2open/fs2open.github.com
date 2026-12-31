@@ -403,8 +403,8 @@ typedef struct voice_map {
 	int	persona_index;
 } voice_map;
 
-voice_map Debrief_promotion_voice_mapping[NUM_VOLITION_CAMPAIGNS][MAX_CAMPAIGN_MISSIONS] = {
-	{		// FreeSpace2 campaign 
+voice_map Debrief_promotion_voice_mapping[NUM_VOLITION_CAMPAIGNS][35] = {
+	{		// FreeSpace2 campaign
 		{ "SM1-01.fs2",			1 },
 		{ "SM1-02.fs2",			1 },
 		{ "SM1-03.fs2",			1 },
@@ -437,7 +437,7 @@ voice_map Debrief_promotion_voice_mapping[NUM_VOLITION_CAMPAIGNS][MAX_CAMPAIGN_M
 		{ "SM3-08.fs2",			9 },
 		{ "SM3-09.fs2",			9 },
 		{ "SM3-10.fs2",			9 },			// no debriefing for 3-10
-		
+
 		{ "loop1-1.fs2",			4 },
 		{ "loop1-2.fs2",			4 },
 		{ "loop1-3.fs2",			5 },
@@ -572,6 +572,11 @@ void debrief_voice_play()
 		return;
 	}
 
+	// a paused voice isn't playing, so this would start the next stage over it
+	if (Debriefing_paused) {
+		return;
+	}
+
 	// no more stages?  We are done then.
 	if (Stage_voice >= Num_debrief_stages){
 		return;
@@ -604,7 +609,7 @@ void debrief_voice_play()
 // stop playback of the voice for a particular briefing stage
 void debrief_voice_stop()
 {
-	if ((Stage_voice < 0) || (Stage_voice > Num_debrief_stages) || (Debrief_voices[Stage_voice] < 0))
+	if ((Stage_voice < 0) || (Stage_voice >= Num_debrief_stages) || (Debrief_voices[Stage_voice] < 0))
 		return;
 
 	audiostream_stop(Debrief_voices[Stage_voice], 1, 0);  // stream is automatically rewound
@@ -626,7 +631,7 @@ void debrief_pause()
 		audiostream_pause(Briefing_music_handle);
 	}
 
-	if ((Stage_voice < 0) || (Stage_voice > Num_debrief_stages) || (Debrief_voices[Stage_voice] < 0))
+	if ((Stage_voice < 0) || (Stage_voice >= Num_debrief_stages) || (Debrief_voices[Stage_voice] < 0))
 		return;
 
 	audiostream_pause(Debrief_voices[Stage_voice]);
@@ -639,13 +644,13 @@ void debrief_unpause()
 	if (!Debriefing_paused)
 		return;
 
-	Debriefing_paused = 1;
+	Debriefing_paused = 0;
 
 	if (Briefing_music_handle >= 0) {
 		audiostream_unpause(Briefing_music_handle);
 	}
 
-	if ((Stage_voice < 0) || (Stage_voice > Num_debrief_stages) || (Debrief_voices[Stage_voice] < 0))
+	if ((Stage_voice < 0) || (Stage_voice >= Num_debrief_stages) || (Debrief_voices[Stage_voice] < 0))
 		return;
 
 	audiostream_unpause(Debrief_voices[Stage_voice]);
@@ -885,7 +890,7 @@ int debrief_find_persona_index()
 {
 	int i, j;
 
-	if ((Campaign.current_mission >= 0) && (Campaign.missions[Campaign.current_mission].name))
+	if (Campaign.missions.in_bounds(Campaign.current_mission) && (Campaign.missions[Campaign.current_mission].name))
 	{
 		// Goober5000 - first see if the campaign supplied a persona index
 		// (0 means use the Volition default)
@@ -901,7 +906,7 @@ int debrief_find_persona_index()
 				for (j = 0; j < Volition_campaigns[i].num_missions; j++)
 				{
 					// found it!
-					if (!stricmp(Campaign.missions[Campaign.current_mission].name, Debrief_promotion_voice_mapping[i][j].mission_file))
+					if (!stricmp(Campaign.missions[Campaign.current_mission].name.get(), Debrief_promotion_voice_mapping[i][j].mission_file))
 					{
 						return Debrief_promotion_voice_mapping[i][j].persona_index;
 					}
@@ -925,7 +930,8 @@ void debrief_choose_voice(char *voice_dest, size_t buf_size, char *voice_base, i
 		if (snprintf(voice_dest, buf_size, NOX("%d_%s"), persona_index, voice_base) < static_cast<int>(buf_size))
 		{
 			// if it exists, we're done
-			if (cf_exists_full_ext(voice_dest, CF_TYPE_VOICE_DEBRIEFINGS, NUM_AUDIO_EXT, audio_ext_list))
+			const auto localized = cf_localize_filename(voice_dest, CF_TYPE_VOICE_DEBRIEFINGS, NUM_AUDIO_EXT, audio_ext_list);
+			if (cf_exists_full_ext(localized.c_str(), CF_TYPE_VOICE_DEBRIEFINGS, NUM_AUDIO_EXT, audio_ext_list))
 				return;
 		}
 
@@ -1258,19 +1264,20 @@ void debrief_kick_selected_player()
 
 
 // get optional mission popup text 
-void debrief_assemble_optional_mission_popup_text(char *buffer, char *mission_loop_desc)
+SCP_string debrief_assemble_optional_mission_popup_text(SCP_string mission_loop_desc)
 {
-	Assert(buffer != NULL);
-	// base message
+	SCP_string text;
 
-	if (mission_loop_desc == NULL) {
-		strcpy(buffer, XSTR("<No Mission Loop Description Available>", 1490));
+	// base message
+	if (mission_loop_desc.empty()) {
+		text = XSTR("<No Mission Loop Description Available>", 1490);
 		mprintf(("No mission loop description available\n"));
 	} else {
-		strcpy(buffer, mission_loop_desc);
+		text = std::move(mission_loop_desc);
 	}
 
-	strcat(buffer, XSTR("\n\n\nDo you want to play the optional mission?", 1491));
+	text += XSTR("\n\n\nDo you want to play the optional mission?", 1491);
+	return text;
 }
 
 bool debrief_can_accept()
@@ -1339,10 +1346,9 @@ void debrief_accept(int ok_to_post_start_game_event, bool API_Access)
 
 				if ( (Campaign.missions[cur].flags & CMISSION_FLAG_HAS_LOOP) && (Campaign.loop_mission != -1) && !require_repeat_mission ) {
 					/*
-					char buffer[512];
-					debrief_assemble_optional_mission_popup_text(buffer, Campaign.missions[cur].mission_loop_desc);
+					auto text = debrief_assemble_optional_mission_popup_text(Campaign.missions[cur].mission_loop_desc);
 
-					int choice = popup(0 , 2, POPUP_NO, POPUP_YES, buffer);
+					int choice = popup(0 , 2, POPUP_NO, POPUP_YES, "%s", text.c_str());
 					if (choice == 1) {
 						Campaign.loop_enabled = 1;
 						Campaign.next_mission = Campaign.loop_mission;
@@ -2459,8 +2465,7 @@ void debrief_do_frame(float frametime)
 
 	// draw the title of the mission
 	gr_set_color_fast(&Color_bright_white);
-	strncpy(buf, The_mission.name.c_str(), max_buf_len);
-	buf[max_buf_len] = '\0';
+	SCP_truncate_copy(buf, The_mission.name, max_buf_len);
 	font::force_fit_string(buf, max_buf_len, Debrief_title_coords[gr_screen.res][2]);
 	gr_string(Debrief_title_coords[gr_screen.res][0], Debrief_title_coords[gr_screen.res][1], buf, GR_RESIZE_MENU);	
 

@@ -788,6 +788,8 @@ void event_music_level_close()
 			}
 			else
 				audiostream_close_file( Patterns[i].handle, 0 );
+
+			Patterns[i].handle = -1;
 		}
 	} else {
 		// close em all down then
@@ -1606,6 +1608,11 @@ int hostile_ships_present()
 {
 	ship		*shipp;
 	ship_obj *so;
+
+	// a player joining a game in progress has no ship to be hostile to until the server gives it one
+	if (Player_ship == nullptr) {
+		return 0;
+	}
 
 	for ( so = GET_FIRST(&Ship_obj_list); so != END_OF_LIST(&Ship_obj_list); so = GET_NEXT(so) )
 	{

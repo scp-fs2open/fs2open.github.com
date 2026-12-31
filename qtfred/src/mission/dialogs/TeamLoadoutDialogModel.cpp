@@ -124,6 +124,9 @@ bool TeamLoadoutDialogModel::apply()
 		out.do_not_validate = in.skipValidation;
 	}
 
+	if (query_modified()) {
+		_editor->missionChanged();
+	}
 	return true;
 }
 
@@ -139,10 +142,11 @@ void TeamLoadoutDialogModel::reject()
 void TeamLoadoutDialogModel::initializeData()
 {
 	
-	// first, build the team list same as other dialogs
+	// build the team list, but only for the teams this mission actually has
 	_teamList.clear();
 	for (auto& team : Mission_event_teams_tvt) {
-		_teamList.emplace_back(team.first, team.second);
+		if (team.second < Num_teams)
+			_teamList.emplace_back(team.first, team.second);
 	}
 
 	// need to build list for count variables.
@@ -215,6 +219,7 @@ void TeamLoadoutDialogModel::initializeData()
 
 		// now merge in the data from Team_data
 		const auto& teamData = Team_data[i];
+		team.skipValidation = teamData.do_not_validate;
 
 		// first the ships
 		for (const auto &sc : teamData.ship_choices) {

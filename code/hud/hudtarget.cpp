@@ -39,6 +39,7 @@
 #include "network/multiutil.h"
 #include "object/object.h"
 #include "libs/renderdoc/renderdoc.h"
+#include "options/Option.h"
 #include "parse/parselo.h"
 #include "playerman/player.h"
 #include "render/3dinternal.h"
@@ -76,6 +77,27 @@ SCP_vector<target_display_info> target_display_list;
 object* hostile_obj = NULL;
 
 static int ballistic_hud_index = 0;	// Goober5000
+
+static bool ballistic_gauge_default = false;
+
+static void parse_ballistic_gauge_func()
+{
+	stuff_boolean(&ballistic_gauge_default);
+}
+
+static auto BallisticGaugeOption __UNUSED = options::OptionBuilder<bool>("HUD.BallisticGauge",
+	std::pair<const char*, int>{"Ballistic Ammo Gauge", -1},
+	std::pair<const char*, int>{"Shows an ammo gauge in place of the energy gauge for ships with ballistic primary "
+		"weapons.", -1})
+	.category(std::make_pair("Game", 1824))
+	.default_func([]() { return ballistic_gauge_default; })
+	.change_listener([](bool val, bool) {
+		Cmdline_ballistic_gauge = val ? 1 : 0;
+		return true;
+	})
+	.importance(47)
+	.parser(parse_ballistic_gauge_func)
+	.finish();
 
 extern object obj_used_list;		// dummy node in linked list of active objects
 extern char *Cargo_names[];
@@ -3662,7 +3684,7 @@ void hud_show_targeting_gauges(float frametime)
 				target_display_flags = TARGET_DISPLAY_DIST | TARGET_DISPLAY_DOTS | TARGET_DISPLAY_SUBSYS;
 			}
 
-			hud_target_add_display_list(targetp, &target_point, &targetp->pos, 0, NULL, NULL, target_display_flags);
+			hud_target_add_display_list(targetp, &target_point, &target_pos, 0, nullptr, nullptr, target_display_flags);
 		}
 	} else {
 		Hud_target_w = 0;
@@ -3686,7 +3708,7 @@ void hud_show_targeting_gauges(float frametime)
 		// AL 11-11-97:	don't draw the indicator if the ship is messaging, the indicator is drawn
 		// in the message sending color in hud_show_message_sender()
 		if ( Message_shipnum != Objects[Player_ai->target_objnum].instance ) {
-			hud_target_add_display_list(targetp, &target_point, &targetp->pos, 0, NULL, NULL, 0);
+			hud_target_add_display_list(targetp, &target_point, &target_pos, 0, nullptr, nullptr, 0);
 		}
 	}
 }
@@ -3873,7 +3895,7 @@ bool hud_calculate_lead_pos(vec3d* shooter_pos, vec3d *lead_target_pos, vec3d *t
 		}
 	}
 
-	if(The_mission.ai_profile->flags[AI::Profile_Flags::Use_additive_weapon_velocity])
+	if(The_mission.ai_profile()->flags[AI::Profile_Flags::Use_additive_weapon_velocity])
 		vm_vec_scale_sub2(&target_speed, &Player_obj->phys_info.vel, wip->vel_inherit_amount);
 
 	// test if the target is moving at all
@@ -3970,14 +3992,14 @@ void polish_predicted_target_pos(weapon_info *wip, object *targetp, vec3d *enemy
 	
 	vec3d enemy_vel = targetp->phys_info.vel;
 	vec3d enemy_acc;
-	if (The_mission.ai_profile->second_order_lead_predict_factor > 0) {
+	if (The_mission.ai_profile()->second_order_lead_predict_factor > 0) {
 		vec3d world_rotvel;
 		vm_vec_unrotate(&world_rotvel, &targetp->phys_info.rotvel, &targetp->orient);
 		vm_vec_cross(&enemy_acc, &world_rotvel, &enemy_vel);
 	}
 	// additive velocity stuff
 	// not just the player's main target
-	if (The_mission.ai_profile->flags[AI::Profile_Flags::Use_additive_weapon_velocity]) {
+	if (The_mission.ai_profile()->flags[AI::Profile_Flags::Use_additive_weapon_velocity]) {
 		vm_vec_scale_sub2( &enemy_vel, &reference_object->phys_info.vel, wip->vel_inherit_amount);
 	}
 
@@ -3985,8 +4007,8 @@ void polish_predicted_target_pos(weapon_info *wip, object *targetp, vec3d *enemy
 		dist_to_enemy = vm_vec_dist_quick(predicted_enemy_pos, &reference_pos);
 		time_to_enemy = dist_to_enemy/weapon_speed;
 		vm_vec_scale_add(predicted_enemy_pos, enemy_pos, &enemy_vel, time_to_enemy);
-		if (The_mission.ai_profile->second_order_lead_predict_factor > 0) {
-			vm_vec_scale_add(predicted_enemy_pos, predicted_enemy_pos, &enemy_acc, (time_to_enemy * time_to_enemy / 2) * The_mission.ai_profile->second_order_lead_predict_factor);
+		if (The_mission.ai_profile()->second_order_lead_predict_factor > 0) {
+			vm_vec_scale_add(predicted_enemy_pos, predicted_enemy_pos, &enemy_acc, (time_to_enemy * time_to_enemy / 2) * The_mission.ai_profile()->second_order_lead_predict_factor);
 		}
 		vm_vec_sub(last_delta_vec, predicted_enemy_pos, &last_predicted_enemy_pos);
 		last_predicted_enemy_pos= *predicted_enemy_pos;
@@ -6989,13 +7011,15 @@ void HudGaugeOffscreen::render(float /*frametime*/, bool config)
 				}
 			}
 
-			calculatePosition(&target_display_list[i].target_point, &target_display_list[i].target_pos, &coords, &dir, &half_triangle_sep);
-			renderOffscreenIndicator(&coords, dir, dist, half_triangle_sep, true);
+			if (calculatePosition(&target_display_list[i].target_point, &target_display_list[i].target_pos, &coords, &dir, &half_triangle_sep)) {
+				renderOffscreenIndicator(&coords, dir, dist, half_triangle_sep, true);
+			}
 		}
 	}
 }
 
-void HudGaugeOffscreen::calculatePosition(vertex* target_point, vec3d *tpos, vec2d *outcoords, int *dir, float *half_triangle_sep)
+// Returns false if no screen position could be found, in which case outcoords and dir are not set.
+bool HudGaugeOffscreen::calculatePosition(vertex* target_point, vec3d *tpos, vec2d *outcoords, int *dir, float *half_triangle_sep)
 {
 	float xpos,ypos;
 	vec3d targ_to_player;
@@ -7058,12 +7082,10 @@ void HudGaugeOffscreen::calculatePosition(vertex* target_point, vec3d *tpos, vec
 
 	g3_project_vertex(eye_vertex);
 
-	if (eye_vertex->flags&PF_OVERFLOW) {
-		//	This is unlikely to happen, but can if a clip goes through the player's eye.
-		if (!in_frame)
-			g3_end_frame();
-		return;
-	}
+	// grab what we need before the temp points go back to the pool
+	ubyte eye_flags = eye_vertex->flags;
+	xpos = eye_vertex->screen.xyw.x;
+	ypos = eye_vertex->screen.xyw.y;
 
 	if (target_point->flags & PF_TEMP_POINT)
 		free_temp_point(target_point);
@@ -7071,8 +7093,13 @@ void HudGaugeOffscreen::calculatePosition(vertex* target_point, vec3d *tpos, vec
 	if (eye_vertex->flags & PF_TEMP_POINT)
 		free_temp_point(eye_vertex);
 
-	xpos = eye_vertex->screen.xyw.x;
-	ypos = eye_vertex->screen.xyw.y;
+	if (eye_flags & PF_OVERFLOW) {
+		//	This is unlikely to happen, but can if a clip goes through the player's eye.
+		gr_reset_screen_scale();
+		if (!in_frame)
+			g3_end_frame();
+		return false;
+	}
 
 	// we need it unsized here and it will be fixed when things are acutally drawn
 	gr_unsize_screen_posf(&xpos, &ypos);
@@ -7080,50 +7107,49 @@ void HudGaugeOffscreen::calculatePosition(vertex* target_point, vec3d *tpos, vec
 	xpos = (xpos<1) ? 0 : xpos;
 	ypos = (ypos<1) ? 0 : ypos;
 
+	// The clipped point should lie on a screen edge, but at long range the clip loses enough precision
+	// that it can land a pixel or two inside.  The target is known to be off screen, so fall back to
+	// the nearest edge rather than not drawing anything.
 	if ( xpos >= gr_screen.clip_right_unscaled) {
-		xpos = i2fl(gr_screen.clip_right_unscaled);
 		*dir = 0;
-
-		if ( ypos < (half_gauge_length - gr_screen.clip_top_unscaled) )
-			ypos = half_gauge_length;
-
-		if ( ypos > (gr_screen.clip_bottom_unscaled - half_gauge_length) )
-			ypos = gr_screen.clip_bottom_unscaled - half_gauge_length;
-
 	} else if ( xpos <= gr_screen.clip_left_unscaled ) {
-		xpos = i2fl(gr_screen.clip_left_unscaled);
 		*dir = 1;
+	} else if ( ypos <= gr_screen.clip_top_unscaled ) {
+		*dir = 2;
+	} else if ( ypos >= gr_screen.clip_bottom_unscaled ) {
+		*dir = 3;
+	} else {
+		float edge_dist[4] = {
+			gr_screen.clip_right_unscaled - xpos,
+			xpos - gr_screen.clip_left_unscaled,
+			ypos - gr_screen.clip_top_unscaled,
+			gr_screen.clip_bottom_unscaled - ypos
+		};
 
-		if ( ypos < (half_gauge_length - gr_screen.clip_top_unscaled) )
-			ypos = half_gauge_length;
+		*dir = 0;
+		for (int i = 1; i < 4; i++) {
+			if (edge_dist[i] < edge_dist[*dir])
+				*dir = i;
+		}
+	}
+
+	if (*dir == 0 || *dir == 1) {
+		xpos = i2fl((*dir == 0) ? gr_screen.clip_right_unscaled : gr_screen.clip_left_unscaled);
+
+		if ( ypos < (gr_screen.clip_top_unscaled + half_gauge_length) )
+			ypos = gr_screen.clip_top_unscaled + half_gauge_length;
 
 		if ( ypos > (gr_screen.clip_bottom_unscaled - half_gauge_length) )
 			ypos = gr_screen.clip_bottom_unscaled - half_gauge_length;
-
-	} else if ( ypos <= gr_screen.clip_top_unscaled ) {
-		ypos = i2fl(gr_screen.clip_top_unscaled);
-		*dir = 2;
-
-		if ( xpos < ( half_gauge_length - gr_screen.clip_left_unscaled) )
-			xpos = half_gauge_length;
-
-		if ( xpos > (gr_screen.clip_right_unscaled - half_gauge_length) )
-			xpos = gr_screen.clip_right_unscaled - half_gauge_length;
-
-	} else if ( ypos >= gr_screen.clip_bottom_unscaled ) {
-		ypos = i2fl(gr_screen.clip_bottom_unscaled);
-		*dir = 3;
-
-		if ( xpos < ( half_gauge_length - gr_screen.clip_left_unscaled) )
-			xpos = half_gauge_length;
-
-		if ( xpos > (gr_screen.clip_right_unscaled - half_gauge_length) )
-			xpos = gr_screen.clip_right_unscaled - half_gauge_length;
 
 	} else {
-		if (!in_frame)
-			g3_end_frame();
-		return;
+		ypos = i2fl((*dir == 2) ? gr_screen.clip_top_unscaled : gr_screen.clip_bottom_unscaled);
+
+		if ( xpos < (gr_screen.clip_left_unscaled + half_gauge_length) )
+			xpos = gr_screen.clip_left_unscaled + half_gauge_length;
+
+		if ( xpos > (gr_screen.clip_right_unscaled - half_gauge_length) )
+			xpos = gr_screen.clip_right_unscaled - half_gauge_length;
 	}
 
 	// The offscreen target triangles are drawn according the the diagram below
@@ -7156,6 +7182,8 @@ void HudGaugeOffscreen::calculatePosition(vertex* target_point, vec3d *tpos, vec
 
 	if(!in_frame)
 		g3_end_frame();
+
+	return true;
 }
 
 void HudGaugeOffscreen::renderOffscreenIndicator(vec2d *coords, int dir, float distance, float half_triangle_sep, bool draw_solid, bool config)
@@ -7864,6 +7892,8 @@ void HudGaugeHardpoints::render(float /*frametime*/, bool config)
 
 	const int detail_level_lock = 1;
 
+	Glowpoint_override = true;
+
 	render_info.set_detail_level_lock(detail_level_lock);
 	render_info.set_flags(
 		MR_NO_LIGHTING | MR_AUTOCENTER | MR_NO_FOGGING | MR_NO_TEXTURING | MR_NO_CULL | MR_NO_ZBUFFER | MR_STENCIL_WRITE
@@ -8032,6 +8062,8 @@ void HudGaugeHardpoints::render(float /*frametime*/, bool config)
 	}
 
 	//We're done
+	Glowpoint_override = false;
+
 	gr_end_view_matrix();
 	gr_end_proj_matrix();
 	if(g3_yourself)

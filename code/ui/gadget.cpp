@@ -320,22 +320,14 @@ UI_GADGET *UI_GADGET::get_prev()
 //
 void UI_GADGET::set_focus()
 {
-	my_wnd->selected_gadget = this;
-
-	if (kind == UI_KIND_INPUTBOX) {
-		SDL_StartTextInput(os::getSDLMainWindow());
-	}
+	my_wnd->select_gadget(this);
 }
 
 // Make no gadget have focus in the UI window.
 //
 void UI_GADGET::clear_focus()
 {
-	my_wnd->selected_gadget = NULL;
-
-	if (kind == UI_KIND_INPUTBOX) {
-		SDL_StopTextInput(os::getSDLMainWindow());
-	}
+	my_wnd->select_gadget(nullptr);
 }
 
 // Return true or false if this gadget currently has the focus

@@ -41,6 +41,13 @@ int LuaAISEXP::getArgumentType(int argnum) const {
 	}
 };
 
+// the target's type is not in LuaSEXP's layout, which only lists the table's parameters; squad orders are sent by their
+// position among the SEXPs that have a player order
+SCP_string LuaAISEXP::getArgumentLayout() const
+{
+	return std::to_string(_arg_type) + ((playerOrder != nullptr) ? " order " : " ") + LuaSEXP::getArgumentLayout();
+}
+
 int LuaAISEXP::execute(int /*node*/, int /*parent_node*/)
 {
 	Assertion(false, "Tried to execute AI Lua SEXP %s! AI-Goal SEXPs should never be run.", _name.c_str());
@@ -51,7 +58,7 @@ bool LuaAISEXP::parseCheckEndOfDescription() {
 	// Since we're stuffing strings, this is the best way to "unstuff" a string
 	// if we determine we're finished with the description - and we also want
 	// to preserve whitespace (which the parser eats) while building the description
-	pause_parse();
+	PauseParseGuard guard(Mp, Current_filename);	// bookmark the current position for lookahead; rewinds when the guard goes out of scope
 
 	// look for any token that can follow $Description
 	auto possible_tokens =
@@ -76,7 +83,6 @@ bool LuaAISEXP::parseCheckEndOfDescription() {
 		}
 	}
 
-	unpause_parse();
 	return found;
 }
 
@@ -143,7 +149,7 @@ void LuaAISEXP::parseTable() {
 		if (optional_string("+General Order:")) {
 			stuff_boolean(&order.generalOrder);
 
-			order.category = XSTR("General", 1807);
+			order.category = XSTR("General", 1960);
 			if (optional_string("+Category:")) {
 				stuff_string(order.category, F_NAME);
 
