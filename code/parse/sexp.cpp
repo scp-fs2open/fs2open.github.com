@@ -24239,6 +24239,11 @@ void multi_sexp_set_support_ship()
 	auto& support = The_mission.support_ships;
 	support.arrival_location = static_cast<ArrivalLocation>(arrival_location);
 	support.arrival_anchor = anchor_t(ship_registry_get_index(arrival_anchor));
+	if (support.arrival_location != ArrivalLocation::AT_LOCATION && !support.arrival_anchor.isValid()) {
+		// the server can have a ship that this client never got
+		nprintf(("Network", "set-support-ship: arrival anchor '%s' not found, using hyperspace\n", arrival_anchor.c_str()));
+		support.arrival_location = ArrivalLocation::AT_LOCATION;
+	}
 	support.departure_location = static_cast<DepartureLocation>(departure_location);
 	support.departure_anchor = anchor_t(ship_registry_get_index(departure_anchor));
 	support.ship_class = ship_class;
