@@ -876,7 +876,7 @@ int player_select_get_last_pilot_info()
 
 bool player_select_auto_select_requested()
 {
-	return Cmdline_pilot || Cmdline_use_last_pilot || Cmdline_benchmark_mode || Cmdline_start_mission;
+	return Cmdline_pilot || Cmdline_use_last_pilot || Cmdline_benchmark_mode || Cmdline_start_mission || Cmdline_lab_agent_port > 0;
 }
 
 bool player_select_try_auto_select()
@@ -907,10 +907,22 @@ bool player_select_try_auto_select()
 		}
 	}
 
-	player_select_show_startup_warnings();
+	if (Cmdline_lab_agent_port > 0) {
+		// Nobody can answer a popup here
+		mprintf(("Lab agent: The mod has %d warnings and %d errors.\n", Global_warning_count, Global_error_count));
+		int flags = 0;
+		if (!valid_pilot(callsign.c_str(), true) || !Pilot.verify((callsign + ".json").c_str(), nullptr, nullptr, &flags))
+			return false;
 
-	if (!valid_pilot(callsign.c_str()))
-		return false;
+		// The commit converts the pilot file to this version. Only the user can decide that.
+		if (flags & (PLAYER_FLAGS_PLR_VER_IS_LOWER | PLAYER_FLAGS_PLR_VER_IS_HIGHER))
+			return false;
+	} else {
+		player_select_show_startup_warnings();
+
+		if (!valid_pilot(callsign.c_str()))
+			return false;
+	}
 
 	return player_select_commit_pilot(callsign.c_str(), Cmdline_start_netgame || (Cmdline_connect_addr != nullptr));
 }

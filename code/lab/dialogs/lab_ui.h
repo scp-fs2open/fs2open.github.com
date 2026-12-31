@@ -103,32 +103,5 @@ class LabUi {
 	// used to track the "Close Lab" function
 	bool close_lab = false;
 
-	// various settings from the graphics dialog
-	bool enable_model_rotation = false;
-	bool show_insignia = false;
-	bool show_damage_lightning = false;
-	bool animate_subsystems = false;
-	bool hide_post_processing = false;
-	bool no_particles = false;
-	bool diffuse_map = true;
-	bool glow_map = true;
-	bool spec_map = true;
-	bool reflect_map = true;
-	bool env_map = true;
-	bool normal_map = true;
-	bool height_map = true;
-	bool misc_map = true;
-	bool ao_map = true;
-	bool no_glowpoints = false;
-	bool use_wireframe_rendering = false;
-	bool no_lighting = false;
-	bool show_full_detail = false;
-	bool show_afterburners = false;
-	bool show_weapons = false;
-	bool show_emissive_lighting = false;
-	bool show_particles = true;
-	bool use_orthographic_projection = false;
-	bool show_orientation_widget = true;
-	
 	std::optional<vec3d> volumetrics_pos_backup = std::nullopt;
 };

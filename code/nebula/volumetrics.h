@@ -87,6 +87,7 @@ class volumetric_nebula {
 
 	//Friend things that are allowed to directly manipulate "current" volumetrics. Only FRED and the Lab. In all other cases, "sensibly constant" values behave properly RAII and stay constant afterwards.
 	friend class LabUi; //Lab
+	friend class LabAgentSettings; //Lab
 	friend class Fred_mission_save; //FRED && QtFRED
 	friend class volumetrics_dlg; //FRED
 	friend class fso::fred::dialogs::VolumetricNebulaDialogModel; // QtFRED

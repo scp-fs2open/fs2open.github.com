@@ -419,7 +419,13 @@ void draw_subsystem_memory_stats() {
 	}
 }
 
+bool Overlay_hidden = false;
+
 } // namespace
+
+void profiler_overlay_set_hidden(bool hidden) {
+	Overlay_hidden = hidden;
+}
 
 void profiler_overlay_frame() {
 	if (!frame_profiling_active()) {
@@ -436,6 +442,10 @@ void profiler_overlay_frame() {
 		push_history(static_cast<float>(static_cast<double>(now_ns - Last_frame_ns) / NANOSEC_PER_MS));
 	}
 	Last_frame_ns = now_ns;
+
+	if (Overlay_hidden) {
+		return;
+	}
 
 	gr_imgui_begin_frame();
 	if (!gr_imgui_frame_active()) {

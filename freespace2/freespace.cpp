@@ -5428,6 +5428,13 @@ void game_process_event( int current_state, int event )
 				// always enter the main menu -- do the automatic network startup stuff elsewhere
 				// so that we still have valid checks for networking modes, etc.
 				gameseq_set_state(GS_STATE_MAIN_MENU);
+				if (Cmdline_lab_agent_port > 0) {
+					// Open the lab on top of the main hall before the first main hall frame, because that frame can show popups
+					gameseq_push_state(GS_STATE_LAB);
+				}
+			} else if (Cmdline_lab_agent_port > 0) {
+				Error(LOCATION, "The option -lab_agent needs a pilot that this version of the game can use with the current language. "
+					"Give the name of an existing pilot with -pilot.");
 			} else {
 				gameseq_set_state(GS_STATE_INITIAL_PLAYER_SELECT);
 			}

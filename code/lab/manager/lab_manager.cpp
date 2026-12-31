@@ -9,11 +9,14 @@
 #include "object/objectdock.h"
 #include "debris/debris.h"
 #include "ship/ship.h"
+#include "ship/shiphit.h"
 #include "ship/shipfx.h"
+#include "parse/sexp.h"
 #include "particle/particle.h"
 #include "prop/prop.h"
 #include "weapon/muzzleflash.h"
 #include "weapon/beam.h"
+#include "cmdline/cmdline.h"
 #include "ai/aigoals.h"
 
 #include "freespace.h"
@@ -84,6 +87,11 @@ LabManager::LabManager() {
 		entry.count = 640; // should be enough for everyone
 	}
 
+	// Ships use the "true" and "false" SEXP nodes. A script can replace the main hall, and then no campaign made these nodes.
+	if (Locked_sexp_true < 0) {
+		init_sexp();
+	}
+
 	Game_mode |= GM_LAB;
 
 	using namespace ltp;
@@ -96,6 +104,10 @@ LabManager::LabManager() {
 	graphicsSettings.tonemapper = ltp::current_tonemapper();
 	graphicsSettings.bloom_level = gr_bloom_intensity();
 	graphicsSettings.aa_mode = Gr_aa_mode;
+
+	if (Cmdline_lab_agent_port > 0) {
+		Agent = std::make_unique<LabAgent>(static_cast<uint16_t>(Cmdline_lab_agent_port));
+	}
 }
 
 LabManager::~LabManager()
@@ -108,6 +120,11 @@ void LabManager::resetGraphicsSettings() {
 }
 
 void LabManager::onFrame(float frametime) {
+	// Do this before the frame starts, so that this frame shows the result of the commands
+	if (Agent != nullptr) {
+		Agent->onFrame(*this);
+	}
+
 	gr_imgui_begin_frame();
 
 	Renderer->onFrame(frametime);
@@ -269,6 +286,9 @@ void LabManager::onFrame(float frametime) {
 				weapons_firing = true;
 				Ships[obj->instance].weapons.current_primary_bank = i;
 
+				// Ballistic weapons need ammunition. The lab gives each bank as much as FRED does.
+				Ships[obj->instance].weapons.primary_bank_ammo[i] = 100;
+
 				ship_fire_primary(obj);
 
 				Ships[obj->instance].weapon_energy = sip->max_weapon_reserve;
@@ -357,22 +377,8 @@ void LabManager::onFrame(float frametime) {
 		}
 
 		// Check if we have finished an undock test. If so, delete the docker ship
-		if (DockerObject >= 0) {
-			object* docker_objp = &Objects[DockerObject];
-			ship* shipp = &Ships[docker_objp->instance];
-			ai_info* aip = &Ai_info[shipp->ai_index];
-
-			bool hasDockGoal = false;
-			for (const auto& goal : aip->goals) {
-				if (goal.ai_mode == AI_GOAL_DOCK || goal.ai_mode == AI_GOAL_UNDOCK) {
-					hasDockGoal = true;
-					break;
-				}
-			}
-
-			if (!hasDockGoal && !object_is_docked(docker_objp)) {
-				deleteDockerObject();
-			}
+		if (DockerObject >= 0 && !isDockTestActive() && !object_is_docked(&Objects[DockerObject])) {
+			deleteDockerObject();
 		}
 
 		// Check if we have finished a bay test. If so, delete the bay ship
@@ -462,6 +468,77 @@ void LabManager::cleanup() {
 
 		Lab_object_detail_level = -1;
 	}
+}
+
+bool LabManager::destroyDisplayedObject()
+{
+	if (isSafeForShips()) {
+		// If we have testing objects, delete them
+		deleteTestObjects();
+
+		auto obj = &Objects[CurrentObject];
+		obj->flags.remove(Object::Object_Flags::Player_ship);
+		ship_self_destruct(obj);
+		return true;
+	}
+
+	if (isSafeForAsteroids()) {
+		auto obj = &Objects[CurrentObject];
+		vec3d dummy_pos = obj->pos;
+		vec3d dummy_force = ZERO_VECTOR;
+
+		// Apply full asteroid health to guarantee destruction
+		asteroid_hit(obj, nullptr, &dummy_pos, obj->hull_strength + 1.0f, &dummy_force);
+		return true;
+	}
+
+	return false;
+}
+
+void LabManager::setTurretFire(ship_subsys* turret, LabTurretAimType aim, bool fire)
+{
+	// Only a multipart turret has an initial aim position
+	const bool multipart = turret->system_info->turret_gun_sobj >= 0 &&
+		turret->system_info->subobj_num != turret->system_info->turret_gun_sobj;
+	if (aim == LabTurretAimType::INITIAL && !multipart) {
+		aim = LabTurretAimType::UVEC;
+	}
+
+	// In the lab we need to force fire on target because we're faking having an actual target
+	turret->system_info->flags.set(Model::Subsystem_Flags::Fire_on_target);
+
+	auto it = std::find_if(FireTurrets.begin(), FireTurrets.end(), [turret](const auto& entry) {
+		return std::get<0>(entry) == turret;
+	});
+
+	if (it != FireTurrets.end()) {
+		std::get<1>(*it) = aim;
+		std::get<2>(*it) = fire;
+		return;
+	}
+
+	FireTurrets.emplace_back(turret, aim, fire);
+
+	// Set timestamps to allow turret to fire immediately
+	turret->turret_next_fire_stamp = timestamp(0);
+	for (auto& stamp : turret->weapons.next_primary_fire_stamp) {
+		stamp = timestamp(0);
+	}
+	for (auto& stamp : turret->weapons.next_secondary_fire_stamp) {
+		stamp = timestamp(0);
+	}
+}
+
+bool LabManager::isDockTestActive() const
+{
+	if (DockerObject < 0) {
+		return false;
+	}
+
+	const auto& goals = Ai_info[Ships[Objects[DockerObject].instance].ai_index].goals;
+	return std::any_of(std::begin(goals), std::end(goals), [](const ai_goal& goal) {
+		return goal.ai_mode == AI_GOAL_DOCK || goal.ai_mode == AI_GOAL_UNDOCK;
+	});
 }
 
 void LabManager::deleteTestObjects() {
@@ -735,14 +812,11 @@ void LabManager::changeDisplayedObject(LabMode mode, int info_index, int subtype
 	// Toggle the show thrusters default when we change modes
 	if (mode != CurrentMode) {
 		if (mode == LabMode::Ship) {
-			labUi.show_thrusters = false;
+			Renderer->setRenderFlag(LabRenderFlag::ShowThrusters, false);
 		}
 		if (mode == LabMode::Weapon) {
-			labUi.show_thrusters = true;
+			Renderer->setRenderFlag(LabRenderFlag::ShowThrusters, true);
 		}
-
-		// Set the render flag now
-		Renderer->setRenderFlag(LabRenderFlag::ShowThrusters, labUi.show_thrusters);
 	}
 
 	cleanup();
@@ -764,8 +838,8 @@ void LabManager::changeDisplayedObject(LabMode mode, int info_index, int subtype
 	switch (CurrentMode) {
 	case LabMode::Ship:
 		CurrentObject = ship_create(&CurrentOrientation, &CurrentPosition, CurrentClass);
-		changeShipInternal();
 		if (isSafeForShips()) {
+			changeShipInternal();
 			Player_ship = &Ships[Objects[CurrentObject].instance];
 			ai_paused = 0;
 
@@ -841,7 +915,14 @@ void LabManager::changeDisplayedObject(LabMode mode, int info_index, int subtype
 		break;
 	}
 
-	Assert(CurrentObject != -1);
+	if (CurrentObject < 0) {
+		// cleanup() does nothing without an object, so reset the mode here
+		mprintf(("LabManager: Failed to create an object for mode %d, index %d\n", static_cast<int>(CurrentMode), CurrentClass));
+		CurrentMode = LabMode::None;
+		CurrentClass = -1;
+		CurrentSubtype = -1;
+		ModelFilename = "";
+	}
 
 	Renderer->getCurrentCamera()->displayedObjectChanged();
 }

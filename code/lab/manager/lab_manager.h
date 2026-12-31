@@ -1,6 +1,7 @@
 #pragma once
 
 #include "globalincs/vmallocator.h"
+#include "lab/agent/lab_agent.h"
 #include "lab/labv2.h"
 #include "lab/dialogs/lab_ui.h"
 #include "lab/renderer/lab_renderer.h"
@@ -51,6 +52,15 @@ public:
 
 	// Spawns a bay object to use with bay tests. Deletes the current bay object if it exists
 	void spawnBayObject();
+
+	// Destroys the displayed ship, asteroid or debris object. Returns false if the object cannot be destroyed.
+	bool destroyDisplayedObject();
+
+	// Sets how a turret of the displayed ship aims, and whether it fires
+	void setTurretFire(ship_subsys* turret, LabTurretAimType aim, bool fire);
+
+	// True until the second ship completes the dock or undock order. A docked ship stays after the test.
+	bool isDockTestActive() const;
 
 	// Begins the docking test
 	void beginDockingTest();
@@ -159,6 +169,7 @@ public:
 	bool CloseThis = false;
 	bool LastLmbDown = false;
 	LabUi labUi;
+	std::unique_ptr<LabAgent> Agent;	// Only exists with the -lab_agent command line option
 
 	void changeShipInternal();
 };

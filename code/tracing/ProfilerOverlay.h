@@ -21,4 +21,10 @@ namespace tracing {
  */
 void profiler_overlay_frame();
 
+/**
+ * Hides the overlay window, for example for a screenshot. The profiler continues to collect data, and the
+ * "Frame Profiler Overlay" option does not change.
+ */
+void profiler_overlay_set_hidden(bool hidden);
+
 }
