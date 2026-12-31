@@ -55,22 +55,27 @@ int Num_pilot_squad_images = 0;
 bool delete_pilot_file(const char *pilot_name)
 {
 	int delreturn;
-	char filename[MAX_FILENAME_LEN];
+	SCP_string filename;
 	char basename[MAX_FILENAME_LEN];
+
+	// scripts can pass any name, but a longer one than this isn't a pilot and may not fit in the buffer
+	if (strlen(pilot_name) > CALLSIGN_LEN) {
+		return false;
+	}
 
 	// get the player file.
 	_splitpath(pilot_name, NULL, NULL, basename, NULL);
 
-	strcpy_s( filename, basename );
-	strcat_s( filename, NOX(".plr") );
+	filename = basename;
+	filename += NOX(".plr");
 
-	cf_delete(filename, CF_TYPE_PLAYERS, CF_LOCATION_ROOT_USER | CF_LOCATION_ROOT_GAME | CF_LOCATION_TYPE_ROOT);
+	cf_delete(filename.c_str(), CF_TYPE_PLAYERS, CF_LOCATION_ROOT_USER | CF_LOCATION_ROOT_GAME | CF_LOCATION_TYPE_ROOT);
 
-	strcpy_s( filename, basename );
-	strcat_s( filename, NOX(".json") );
+	filename = basename;
+	filename += NOX(".json");
 
 	delreturn =
-	    cf_delete(filename, CF_TYPE_PLAYERS, CF_LOCATION_ROOT_USER | CF_LOCATION_ROOT_GAME | CF_LOCATION_TYPE_ROOT);
+	    cf_delete(filename.c_str(), CF_TYPE_PLAYERS, CF_LOCATION_ROOT_USER | CF_LOCATION_ROOT_GAME | CF_LOCATION_TYPE_ROOT);
 
 	// we must try and delete the campaign save files for a pilot as well.
 	if (delreturn) {
