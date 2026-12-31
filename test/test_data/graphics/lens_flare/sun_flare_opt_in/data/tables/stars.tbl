@@ -1,0 +1,44 @@
+; Each combination of the $Flare: block and the "+Camera Lens Flare:" option. The test
+; only parses this table, so the bitmaps do not exist.
+
+#Background Bitmaps
+
+$Sun: SunNeither
+$Sunglow: nonexistent_glow
+$SunRGBI: 1.0 1.0 1.0 1.0
+
+$Sun: SunLegacyFlareOnly
+$Sunglow: nonexistent_glow
+$SunRGBI: 1.0 1.0 1.0 1.0
+$Flare:
++FlareCount: 1
+$FlareTexture1: nonexistent_flare
+$FlareGlow1:
++FlareTexture: 0
++FlarePos: 0.5
++FlareScale: 0.5
+
+$Sun: SunLensOnly
+$Sunglow: nonexistent_glow
+$SunRGBI: 1.0 1.0 1.0 1.0
++Camera Lens Flare: YES
+
+$Sun: SunFlareButNoLens
+$Sunglow: nonexistent_glow
+$SunRGBI: 1.0 1.0 1.0 1.0
+$Flare:
++FlareCount: 1
+$FlareTexture1: nonexistent_flare
+$FlareGlow1:
++FlareTexture: 0
++FlarePos: 0.5
++FlareScale: 0.5
++Camera Lens Flare: NO
+
+$Sun: SunLensAndNoGlare
+$Sunglow: nonexistent_glow
+$SunRGBI: 1.0 1.0 1.0 1.0
++Camera Lens Flare: YES
+$NoGlare:
+
+#End

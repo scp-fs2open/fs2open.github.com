@@ -809,23 +809,45 @@ bool shipfx_warpout_instantly(object *objp)
 
 
 #define w(p)	(*((int *) (p)))
-/**
- * Given world point see if it is in a shadow.
- */
-bool shipfx_eye_in_shadow( vec3d *eye_pos, object * src_obj, int light_n )
+
+// Set *ray_end for the shadow test of objp. Return false if objp cannot be on the ray. Without any_distance,
+// the ray stops at ten times the radius of objp, as the legacy sun glare and glow expect. With any_distance, the
+// ray stops just past the bounding sphere of objp.
+static bool shipfx_shadow_ray_end(const vec3d* ray_start, const vec3d* dir, const object* objp, bool any_distance,
+	vec3d* ray_end)
+{
+	if (!any_distance) {
+		vm_vec_scale_add(ray_end, ray_start, dir, objp->radius * 10.0f);
+		return true;
+	}
+
+	vec3d to_obj, perpendicular;
+	vm_vec_sub(&to_obj, &objp->pos, ray_start);
+	const float along = vm_vec_dot(&to_obj, dir);
+	if (along < -objp->radius) {
+		return false;
+	}
+
+	// A difference of squared distances is not sufficiently accurate for a far object
+	vm_vec_scale_add(&perpendicular, &to_obj, dir, -along);
+	if (vm_vec_mag_squared(&perpendicular) > objp->radius * objp->radius) {
+		return false;
+	}
+
+	vm_vec_scale_add(ray_end, ray_start, dir, along + objp->radius);
+	return true;
+}
+
+static bool shipfx_eye_in_shadow_internal(const vec3d* eye_pos, const object* src_obj, const vec3d* to_light,
+	bool any_distance)
 {
 	object *objp;
 	ship_obj *so;
 
 	vec3d rp0, rp1;
-	vec3d light_dir;
+	const vec3d light_dir = *to_light;
 
 	rp0 = *eye_pos;
-	
-	// get the light dir
-	if(!light_get_global_dir(&light_dir, light_n)){
-		return false;
-	}
 
 	// Find rp1
 	for ( so = GET_FIRST(&Ship_obj_list); so != END_OF_LIST(&Ship_obj_list); so = GET_NEXT(so) )	{
@@ -836,7 +858,9 @@ bool shipfx_eye_in_shadow( vec3d *eye_pos, object * src_obj, int light_n )
 		if ( src_obj != objp )	{
 			mc_info mc;
 
-			vm_vec_scale_add( &rp1, &rp0, &light_dir, objp->radius*10.0f );
+			if (!shipfx_shadow_ray_end(&rp0, &light_dir, objp, any_distance, &rp1)) {
+				continue;
+			}
 
 			mc.model_instance_num = Ships[objp->instance].model_instance_num;
 			mc.model_num = Ship_info[Ships[objp->instance].ship_info_index].model_num;
@@ -861,7 +885,9 @@ bool shipfx_eye_in_shadow( vec3d *eye_pos, object * src_obj, int light_n )
 			if (src_obj != objp) {
 				mc_info mc;
 
-				vm_vec_scale_add(&rp1, &rp0, &light_dir, objp->radius * 10.0f);
+				if (!shipfx_shadow_ray_end(&rp0, &light_dir, objp, any_distance, &rp1)) {
+					continue;
+				}
 
 				mc.model_instance_num = p->model_instance_num;
 				mc.model_num = Prop_info[p->prop_info_index].model_num;
@@ -886,7 +912,9 @@ bool shipfx_eye_in_shadow( vec3d *eye_pos, object * src_obj, int light_n )
 
 		objp = &Objects[db.objnum];
 
-		vm_vec_scale_add( &rp1, &rp0, &light_dir, objp->radius*10.0f );
+		if (!shipfx_shadow_ray_end(&rp0, &light_dir, objp, any_distance, &rp1)) {
+			continue;
+		}
 
 		mc_info mc;
 
@@ -1032,7 +1060,9 @@ bool shipfx_eye_in_shadow( vec3d *eye_pos, object * src_obj, int light_n )
 
         objp = &Objects[ast->objnum];
 
-        vm_vec_scale_add( &rp1, &rp0, &light_dir, objp->radius*10.0f );
+        if (!shipfx_shadow_ray_end(&rp0, &light_dir, objp, any_distance, &rp1)) {
+            continue;
+        }
 
     	mc_info mc;
 
@@ -1052,6 +1082,25 @@ bool shipfx_eye_in_shadow( vec3d *eye_pos, object * src_obj, int light_n )
 
 	// not in shadow
 	return false;
+}
+
+/**
+ * Given world point see if it is in a shadow.
+ */
+bool shipfx_eye_in_shadow( vec3d *eye_pos, object * src_obj, int light_n )
+{
+	// get the light dir
+	vec3d light_dir;
+	if(!light_get_global_dir(&light_dir, light_n)){
+		return false;
+	}
+
+	return shipfx_eye_in_shadow_internal(eye_pos, src_obj, &light_dir, false);
+}
+
+bool shipfx_eye_in_shadow_dir(const vec3d* eye_pos, const object* src_obj, const vec3d* to_light)
+{
+	return shipfx_eye_in_shadow_internal(eye_pos, src_obj, to_light, true);
 }
 
 //=====================================================================================

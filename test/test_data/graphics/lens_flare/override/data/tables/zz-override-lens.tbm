@@ -1,0 +1,32 @@
+; Edits of lenses from the shipped lens_flares.tbl.
+
+#Lens Systems
+
+; All other values of the shipped lens stay.
+$Name: angenieux_100mm
++override
+$Anamorphic Squeeze: 2.0
++Keep Sun Bitmap: YES
+$Intensity: 0.75
+
+; The stack replaces the full shipped stack.
+$Name: tessar_50mm
++override
+$Lens Stack Start:
+$Surface: ( 60.0, 5.0, 1.62 )
++Abbe: 55.0
+$Stop: ( 4.0 )
+$Surface: ( -60.0, 40.0, 1.0 )
+$Lens Stack End
+
+; Without +override, the entry replaces the shipped lens completely.
+$Name: kodak_100mm
+$Entrance Pupil Radius: 11.0
+$Aperture Radius: 6.0
+$Lens Stack Start:
+$Surface: ( 55.0, 4.0, 1.62 )
+$Stop: ( 3.0 )
+$Surface: ( -55.0, 35.0, 1.0 )
+$Lens Stack End
+
+#End

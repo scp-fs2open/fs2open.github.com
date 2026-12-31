@@ -2,6 +2,7 @@
 #include "asteroid/asteroid.h"
 #include "globalincs/vmallocator.h"
 #include "graphics/2d.h"
+#include "graphics/lens_flare.h"
 #include "graphics/light.h"
 #include "graphics/matrix.h"
 #include "lab/labv2_internal.h"
@@ -449,6 +450,9 @@ void LabRenderer::useBackground(const SCP_string& mission_name) {
 		if (ltp_name != ltp::current()->name) {
 				ltp::switch_to(ltp_name);
 		}
+
+		// The same as stars_post_level_init() in the game
+		graphics::lens_flare_prime_textures();
 
 		// Mission headers include additional fields between lighting profile and the
 		// background section. If we stopped at the lighting profile, we need to seek again.
