@@ -8340,8 +8340,9 @@ extern bool turret_weapon_has_flags(const ship_weapon *swp, Weapon::Info_Flags f
  * @param ship_objp	Pointer to ship that holds subsystem
  * @param blast_pos	World pos of weapon blast
  * @param wi_index	Weapon info index of weapon causing blast
+ * @param outer_rad	Outer radius of the blast
  */
-void weapon_do_electronics_effect(const object *ship_objp, const vec3d *blast_pos, int wi_index)
+void weapon_do_electronics_effect(const object *ship_objp, const vec3d *blast_pos, int wi_index, float outer_rad)
 {
 	weapon_info			*wip;
 	ship				*shipp;
@@ -8363,7 +8364,7 @@ void weapon_do_electronics_effect(const object *ship_objp, const vec3d *blast_po
 
 		// see if subsys point is within damage sphere
 		dist = vm_vec_dist_quick(blast_pos, &subsys_world_pos);
-		if ( dist < wip->shockwave.outer_rad )
+		if ( dist < outer_rad )
 		{
 			float disrupt_time = (float)wip->elec_time;
 
@@ -8591,7 +8592,7 @@ void weapon_do_area_effect(object *wobjp, const shockwave_create_info *sci, cons
 			// If we're doing an AoE Electronics blast, do the electronics stuff (unless it also has the regular "electronics"
 			// flag and this is the ship the missile directly impacted; then leave it for the regular code below) -MageKing17
 			if ( (wip->wi_flags[Weapon::Info_Flags::Aoe_Electronics]) && !((objp->flags[Object::Object_Flags::Invulnerable]) || ((objp == impacted_obj) && (wip->wi_flags[Weapon::Info_Flags::Electronics]))) ) {
-				weapon_do_electronics_effect(objp, pos, Weapons[wobjp->instance].weapon_info_index);
+				weapon_do_electronics_effect(objp, pos, Weapons[wobjp->instance].weapon_info_index, sci->outer_rad);
 			}
 
 			weapon* wp = &Weapons[wobjp->instance];
@@ -9085,7 +9086,7 @@ bool weapon_hit( object* weapon_obj, object* impacted_obj, const vec3d* hitpos, 
 	// if this weapon has the "Electronics" flag set, then disrupt subsystems in sphere
 	if ((impacted_obj != nullptr) && (wip->wi_flags[Weapon::Info_Flags::Electronics])) {
 		if (impacted_obj->type == OBJ_SHIP) {
-			weapon_do_electronics_effect(impacted_obj, &weapon_obj->pos, Weapons[weapon_obj->instance].weapon_info_index);
+			weapon_do_electronics_effect(impacted_obj, &weapon_obj->pos, Weapons[weapon_obj->instance].weapon_info_index, sci->outer_rad);
 		}
 	}
 

@@ -387,7 +387,7 @@ void shockwave_move(object *shockwave_objp, float frametime)
 			// If we're doing an AoE Electronics shockwave, do the electronics stuff. -MageKing17
 			if (wip && (wip->wi_flags[Weapon::Info_Flags::Aoe_Electronics]) &&
 				!(objp->flags[Object::Object_Flags::Invulnerable])) {
-				weapon_do_electronics_effect(objp, &sw->pos, sw->weapon_info_index);
+				weapon_do_electronics_effect(objp, &sw->pos, sw->weapon_info_index, sw->outer_radius);
 			}
 
 			ship* shipp = &Ships[objp->instance];
