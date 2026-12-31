@@ -55,6 +55,7 @@ struct alignas(16) PathTracingData {
 	vec4 gridOrigin;
 	std::array<uint32_t, 4> gridSize;
 	uint32_t bouncePass;
+	uint32_t pad[3]; // The structure size must be a multiple of 16 bytes
 };
 static_assert(sizeof(PathTracingData) <= PostProcessContext::SCRATCH_UBO_SLOT_SIZE);
 
