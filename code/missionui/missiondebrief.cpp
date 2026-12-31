@@ -1950,6 +1950,9 @@ void debrief_init(bool API_Access)
 	// any stats
 	if ( !(Game_mode & GM_MULTIPLAYER) ) {	// only do for single player
 		debrief_traitor_init();					// initialize data needed if player becomes traitor.
+	} else {
+		// left over from a single-player mission, these would keep Accept from working in a multiplayer campaign
+		Turned_traitor = Must_replay_mission = 0;
 	}
 
 	// call scoring level close for my stats.  Needed for award_init.  The stats will
