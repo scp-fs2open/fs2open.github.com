@@ -4977,6 +4977,40 @@ void multi_create_accept_hit(int mode, int select_index)
 	int start_campaign = 0;
     int popup_choice = 0;
 
+	// ask first: a player joining during a popup would miss a campaign that had already started
+	// coop game option validation checks
+	if ( (Netgame.type_flags & NG_TYPE_COOP) && (Net_player->flags & NETINFO_FLAG_AM_MASTER) ) {
+		// check for time limit
+		if (Netgame.options.mission_time_limit != i2f(-1)) {
+			popup_choice = popup(0, 3, POPUP_CANCEL, POPUP_YES, POPUP_NO,
+								XSTR("A time limit is being used in a co-op game.\r\n"
+									"  Select \'Cancel\' to go back to the mission select screen.\r\n"
+									"  Select \'Yes\' to continue with this time limit.\r\n"
+									"  Select \'No\' to continue without this time limit.", 1620));
+
+			if (popup_choice <= 0) {
+				return;
+			} else if (popup_choice == 2) {
+				Netgame.options.mission_time_limit = i2f(-1);
+			}
+		}
+
+		// check kill limit (NOTE: <= 0 is considered no limit)
+		if ( (Netgame.options.kill_limit > 0) && (Netgame.options.kill_limit != 9999) ) {
+			popup_choice = popup(0, 3, POPUP_CANCEL, POPUP_YES, POPUP_NO,
+								XSTR("A kill limit is being used in a co-op game.\r\n"
+									"  Select \'Cancel\' to go back to the mission select screen.\r\n"
+									"  Select \'Yes\' to continue with this kill limit.\r\n"
+									"  Select \'No\' to continue without this kill limit.", 1621));
+
+			if (popup_choice <= 0) {
+				return;
+			} else if (popup_choice == 2) {
+				Netgame.options.kill_limit = 9999;
+			}
+		}
+    }
+
 	// make sure all players have finished joining
 	if(!multi_netplayer_state_check(NETPLAYER_STATE_JOINED,1)){
 		popup(PF_BODY_BIG | PF_USE_AFFIRMATIVE_ICON,1,POPUP_OK,XSTR("Please wait until all clients have finished joining",788));
@@ -5031,39 +5065,6 @@ void multi_create_accept_hit(int mode, int select_index)
 		multi_team_host_lock_all();
 		multi_team_send_update();
 	}
-
-	// coop game option validation checks
-	if ( (Netgame.type_flags & NG_TYPE_COOP) && (Net_player->flags & NETINFO_FLAG_AM_MASTER) ) {
-		// check for time limit
-		if (Netgame.options.mission_time_limit != i2f(-1)) {
-			popup_choice = popup(0, 3, POPUP_CANCEL, POPUP_YES, POPUP_NO,
-								XSTR("A time limit is being used in a co-op game.\r\n"
-									"  Select \'Cancel\' to go back to the mission select screen.\r\n"
-									"  Select \'Yes\' to continue with this time limit.\r\n"
-									"  Select \'No\' to continue without this time limit.", 1620));
-
-			if (popup_choice == 0) {
-				return;
-			} else if (popup_choice == 2) {
-				Netgame.options.mission_time_limit = i2f(-1);
-			}
-		}
-
-		// check kill limit (NOTE: <= 0 is considered no limit)
-		if ( (Netgame.options.kill_limit > 0) && (Netgame.options.kill_limit != 9999) ) {
-			popup_choice = popup(0, 3, POPUP_CANCEL, POPUP_YES, POPUP_NO,
-								XSTR("A kill limit is being used in a co-op game.\r\n"
-									"  Select \'Cancel\' to go back to the mission select screen.\r\n"
-									"  Select \'Yes\' to continue with this kill limit.\r\n"
-									"  Select \'No\' to continue without this kill limit.", 1621));
-
-			if (popup_choice == 0) {
-				return;
-			} else if (popup_choice == 2) {
-				Netgame.options.kill_limit = 9999;
-			}
-		}
-    }
 
 	// if not on the standalone, move to the mission sync state which will take care of everything
 	if(Net_player->flags & NETINFO_FLAG_AM_MASTER){
