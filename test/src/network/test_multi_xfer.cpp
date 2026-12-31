@@ -27,7 +27,7 @@ class MultiXferTest : public test::FSTestFixture {
 	static int send(const char* name)
 	{
 		SCP_string buffer = name;
-		return multi_xfer_send_file(PSNET_INVALID_SOCKET, &buffer[0], CF_TYPE_MISSIONS);
+		return multi_xfer_send_file(PSNET_INVALID_SOCKET, buffer.data(), CF_TYPE_MISSIONS);
 	}
 };
 
@@ -70,10 +70,10 @@ TEST_F(MultiXferTest, receiveOnlyPlainNames)
 	});
 
 	SCP_string name = "new.fs2";
-	multi_xfer_process_header(nullptr, PSNET_INVALID_SOCKET, 0, &name[0], 1, 0);
+	multi_xfer_process_header(nullptr, PSNET_INVALID_SOCKET, 0, name.data(), 1, 0);
 	EXPECT_EQ(1, asked);
 
 	name = "../missions/new.fs2";
-	multi_xfer_process_header(nullptr, PSNET_INVALID_SOCKET, 0, &name[0], 1, 0);
+	multi_xfer_process_header(nullptr, PSNET_INVALID_SOCKET, 0, name.data(), 1, 0);
 	EXPECT_EQ(1, asked);
 }
