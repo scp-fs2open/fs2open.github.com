@@ -7,6 +7,7 @@
 #include "mission/missioncampaign.h"
 #include "mission/missionparse.h"
 #include "parse/sexp.h"
+#include "utils/string_utils.h"
 
 // a skip that ends the campaign leaves no current mission, but the loaded mission's variables must still be stored
 TEST(CampaignStore, on_close_variables_stored_without_current_mission)
@@ -14,7 +15,7 @@ TEST(CampaignStore, on_close_variables_stored_without_current_mission)
 	const int saved_game_mode = Game_mode;
 
 	Game_mode |= GM_CAMPAIGN_MODE;
-	Campaign.missions.emplace_back().name = vm_strdup("test.fs2");
+	Campaign.missions.emplace_back().name = util::unique_copy("test.fs2", false);
 	Campaign.current_mission = -1;
 	strcpy_s(Mission_filename, "test.fs2");
 	sexp_add_variable("5", "on_close_var", SEXP_VARIABLE_NUMBER | SEXP_VARIABLE_SAVE_ON_MISSION_CLOSE, 0);
@@ -31,7 +32,6 @@ TEST(CampaignStore, on_close_variables_stored_without_current_mission)
 
 	Sexp_variables[0].type = SEXP_VARIABLE_NOT_USED;
 	Campaign.persistent_variables.clear();
-	vm_free(Campaign.missions[0].name);
 	Campaign.missions.clear();
 	Mission_filename[0] = '\0';
 	Game_mode = saved_game_mode;
@@ -40,8 +40,8 @@ TEST(CampaignStore, on_close_variables_stored_without_current_mission)
 // campaign entries and the names looked up may each have the mission extension or not
 TEST(CampaignStore, find_mission_ignores_extension)
 {
-	Campaign.missions.emplace_back().name = vm_strdup("with_ext.fs2");
-	Campaign.missions.emplace_back().name = vm_strdup("without_ext");
+	Campaign.missions.emplace_back().name = util::unique_copy("with_ext.fs2", false);
+	Campaign.missions.emplace_back().name = util::unique_copy("without_ext", false);
 
 	EXPECT_EQ(mission_campaign_find_mission("with_ext.fs2"), 0);
 	EXPECT_EQ(mission_campaign_find_mission("WITH_EXT"), 0);
@@ -49,7 +49,5 @@ TEST(CampaignStore, find_mission_ignores_extension)
 	EXPECT_EQ(mission_campaign_find_mission("without_ext"), 1);
 	EXPECT_EQ(mission_campaign_find_mission("with"), -1);
 
-	for (auto& cm : Campaign.missions)
-		vm_free(cm.name);
 	Campaign.missions.clear();
 }

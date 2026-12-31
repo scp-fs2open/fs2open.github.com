@@ -554,7 +554,7 @@ SCP_vector<sexp_oper> Operators = {
 	{ "ship-subsys-no-replace",			OP_SHIP_SUBSYS_NO_REPLACE,				3,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// FUBAR
 	{ "ship-subsys-no-live-debris",		OP_SHIP_SUBSYS_NO_LIVE_DEBRIS,			3,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// FUBAR
 	{ "ship-subsys-vanish",				OP_SHIP_SUBSYS_VANISHED,				3,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// FUBAR
-	{ "ship-subsys-ignore_if_dead",		OP_SHIP_SUBSYS_IGNORE_IF_DEAD,			3,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// FUBAR
+	{ "ship-subsys-ignore-if-dead",		OP_SHIP_SUBSYS_IGNORE_IF_DEAD,			3,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// FUBAR
 	{ "awacs-set-radius",				OP_AWACS_SET_RADIUS,					3,	3,			SEXP_ACTION_OPERATOR,	},
 
 	//Cargo Sub-Category
@@ -2924,15 +2924,8 @@ int check_sexp_syntax(int node, int desired_return_type, int recursive, int *bad
 					}
 				}
 
-				for (i=0; i<sip->n_subsystems; i++)
-				{
-					if (!subsystem_stricmp(sip->subsystems[i].subobj_name, CTEXT(node)))
-					{
-						break;
-					}
-				}
-
-				if (i == sip->n_subsystems)
+				i = ship_class_find_subsys(sip, CTEXT(node));
+				if (i < 0)
 				{
 					return SEXP_CHECK_INVALID_SUBSYS;
 				}
@@ -3436,7 +3429,7 @@ int check_sexp_syntax(int node, int desired_return_type, int recursive, int *bad
 				if (Fred_running) {
 					if (mode == sexp_mode::CAMPAIGN) {
 						for (i = 0; i < sz2i(Campaign.missions.size()); i++) {
-							if (!stricmp(CTEXT(node), Campaign.missions[i].name)) {
+							if (!stricmp(CTEXT(node), Campaign.missions[i].name.get())) {
 								if ((i != Sexp_useful_number) && (Campaign.missions[i].level >= Campaign.missions[Sexp_useful_number].level))
 									return SEXP_CHECK_INVALID_LEVEL;
 
@@ -3489,7 +3482,7 @@ int check_sexp_syntax(int node, int desired_return_type, int recursive, int *bad
 					}
 
 					// look for mission
-					count = count_items_with_string(Campaign.missions, &cmission::name, CTEXT(z));
+					count = count_items_with_ptr_string(Campaign.missions, &cmission::name, CTEXT(z));
 
 					// only check for a missing mission -- it's ok if the same mission appears multiple times in the campaign
 					if (count == 0) {
@@ -4977,6 +4970,8 @@ int get_sexp()
 					strcpy_s(token, "add-to-collision-group-new");
 				else if (!stricmp(token, "remove-from-collision-group2"))
 					strcpy_s(token, "remove-from-collision-group-new");
+				else if (!stricmp(token, "ship-subsys-ignore_if_dead"))
+					strcpy_s(token, "ship-subsys-ignore-if-dead");
 
 				op = get_operator_index(token);
 				if (op >= 0) {
@@ -15891,7 +15886,7 @@ void sexp_next_mission(int n)
 	}
 
 	for (int i = 0; i < sz2i(Campaign.missions.size()); ++i) {
-		if ( !stricmp(Campaign.missions[i].name, mission_name) ) {
+		if ( !stricmp(Campaign.missions[i].name.get(), mission_name) ) {
 			Campaign.next_mission = i;
 			return;
 		}
@@ -15937,7 +15932,7 @@ void sexp_end_campaign(int n)
 	// code needs special time to execute and will post GS_EVENT_END_CAMPAIGN with Game_mode check
 	// or show death-popup when it's done - taylor
 	if (supernova_active() /*&& !stricmp(Campaign.filename, "freespace2")*/) {
-		Campaign_ending_via_supernova = 1;
+		Campaign_ending_via_supernova = true;
 	} else {
 		// post and event to move us to the end-of-campaign state
 		gameseq_post_event(GS_EVENT_END_CAMPAIGN);
@@ -22276,8 +22271,6 @@ void sexp_set_alphamult(int n)
 	}
 }
 
-extern int insert_subsys_status(p_object *pobjp);
-
 // Goober5000
 void parse_copy_damage(const ship_registry_entry *target, const ship_registry_entry *source_entry)
 {
@@ -28314,7 +28307,7 @@ void sexp_call_ssm_strike(int node)
 	if (ssm_index < 0 || calling_team < 0)
 		return;
 
-	for (int n = node; n != -1; n = CDR(n))
+	for (int n = CDR(node); n != -1; n = CDR(n))
 	{
 		// don't do anything if the ship isn't there
 		auto ship_entry = eval_ship(n);
@@ -28322,11 +28315,11 @@ void sexp_call_ssm_strike(int node)
 			continue;
 
 		auto target_objp = ship_entry->objp();
-		auto start = &target_objp->pos;
+		vec3d start;
 
-		vm_vec_scale_add(start, start, &target_objp->orient.vec.fvec, -1);
+		vm_vec_scale_add(&start, &target_objp->pos, &target_objp->orient.vec.fvec, -1);
 
-		ssm_create(target_objp, start, ssm_index, nullptr, calling_team);
+		ssm_create(target_objp, &start, ssm_index, nullptr, calling_team);
 	}
 }
 
@@ -31654,10 +31647,17 @@ void multi_sexp_eval()
 				break;
 
 			// bad sexp in the packet
-			default: 
+			default: {
+				// a Lua SEXP the server ran with "$Run On Multiplayer Clients" set
+				const auto dynamic_sexp = sexp::get_dynamic_sexp(op_num);
+				if ((dynamic_sexp != nullptr) && dynamic_sexp->executeMulti()) {
+					break;
+				}
+
 				// probably just a version error where the host supports a SEXP but a client does not
 				Current_sexp_network_packet.sexp_discard_operator();
 				Warning(LOCATION, "Received invalid SEXP operator number from host. Operator number %d is not supported by this version.", op_num);
+			}
 		}
 
 		Current_sexp_network_packet.finished_callback();
@@ -41345,7 +41345,7 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 
 	// FUBAR
 	{ OP_SHIP_SUBSYS_IGNORE_IF_DEAD, "ship-subsys-ignore-if-dead\r\n"
-		"\tCauses secondary weapons to ignore dead ship subsystem(s)and home on hull instead.\r\n"
+		"\tCauses secondary weapons to ignore dead ship subsystem(s) and home on hull instead.\r\n"
 		"Takes 3 or more arguments...\r\n"
 		"\t1:\tName of a ship (ship must be in-mission)\r\n"
 		"\t2:\tTrue = Ignore dead or False = don't ignore\r\n"
