@@ -54,6 +54,8 @@
 
 #include <freespace.h>
 
+#include <algorithm>
+
 #define FRED_ENSURE_PROPERTY_VERSION(property, comments, formatstr, ...) \
 	do {                                                                 \
 		if (optional_string_fred(property))                              \
@@ -5631,6 +5633,42 @@ int Fred_mission_save::save_wings()
 // When you add a new editable prop field, touch all three.
 int Fred_mission_save::save_props()
 {
+	auto save_cue = [this](const char* key, int cue, int default_cue) {
+		if (cue == default_cue) {
+			bypass_comment((SCP_string(";;FSO 26.3.0;; ") + key).c_str(), "$Name:");
+			return;
+		}
+
+		if (optional_string_fred(key, "$Name:")) {
+			parse_comments();
+		} else {
+			fout_version("\n%s", key);
+		}
+
+		SCP_string sexp_out;
+		convert_sexp_to_string(sexp_out, cue, SEXP_SAVE_MODE);
+		// bypass_comment() deletes one line, so a cue that gets a version tag has to fit on one
+		if (save_config.save_format == MissionFormat::COMPATIBILITY_MODE) {
+			std::replace(sexp_out.begin(), sexp_out.end(), '\n', ' ');
+		}
+		fout_version(" %s", sexp_out.c_str());
+	};
+
+	auto save_delay = [this](const char* key, int delay) {
+		if (delay == 0) {
+			bypass_comment((SCP_string(";;FSO 26.3.0;; ") + key).c_str(), "$Name:");
+			return;
+		}
+
+		if (optional_string_fred(key, "$Name:")) {
+			parse_comments();
+		} else {
+			fout_version("\n%s", key);
+		}
+
+		fout(" %d", delay);
+	};
+
 	auto num_props = count_items_with_value(Props);
 
 	if ((save_config.save_format != MissionFormat::RETAIL) && (num_props > 0)) {
@@ -5686,6 +5724,14 @@ int Fred_mission_save::save_props()
 					fout(" %s", p->fred_layer.c_str());
 				}
 
+				// see check_for_26_3_data()
+				fso_comment_push(";;FSO 26.3.0;;");
+				save_cue("+Spawn Cue:", p->spawn_cue, Locked_sexp_true);
+				save_delay("+Spawn Delay:", p->spawn_delay);
+				save_cue("+Despawn Cue:", p->despawn_cue, Locked_sexp_false);
+				save_delay("+Despawn Delay:", p->despawn_delay);
+				fso_comment_pop();
+
 				// see also check_for_26_3_data()
 				if (!p->replacement_textures.empty()) {
 					fso_comment_push(";;FSO 26.3.0;;");
@@ -5724,7 +5770,13 @@ int Fred_mission_save::save_props()
 	}
 
 	// lines of props not written above (deleted, or skipped by this format) are left here
-	for (const char* comment : {";;FSO 26.3.0;; $Texture Replace:", ";;FSO 26.3.0;; +old:", ";;FSO 26.3.0;; +new:"}) {
+	for (const char* comment : {";;FSO 26.3.0;; +Spawn Cue:",
+			 ";;FSO 26.3.0;; +Spawn Delay:",
+			 ";;FSO 26.3.0;; +Despawn Cue:",
+			 ";;FSO 26.3.0;; +Despawn Delay:",
+			 ";;FSO 26.3.0;; $Texture Replace:",
+			 ";;FSO 26.3.0;; +old:",
+			 ";;FSO 26.3.0;; +new:"}) {
 		bypass_all_comments(comment, "#Events");
 	}
 

@@ -48,16 +48,14 @@ ADE_FUNC(__len, l_Wing, NULL, "Gets the number of ships in the wing", "number", 
 	return ade_set_args(L, "i", Wings[wdx].current_count);
 }
 
-ADE_VIRTVAR(Name, l_Wing, "string", "Wing name. This is the actual name of the wing. Use <i>getDisplayString</i> to get the string which should be displayed to the player.", "string", "Wing name, or empty string if handle is invalid")
+ADE_VIRTVAR(Name, l_Wing, nullptr, "Wing name. This is the actual name of the wing. Use <i>getDisplayString</i> to get the string which should be displayed to the player.", "string", "Wing name, or empty string if handle is invalid")
 {
 	int wdx = 0;
-	const char* s = nullptr;
-	if ( !ade_get_args(L, "o|s", l_Wing.Get(&wdx), &s) || wdx < 0 || wdx >= Num_wings )
+	if ( !ade_get_args(L, "o", l_Wing.Get(&wdx)) || wdx < 0 || wdx >= Num_wings )
 		return ade_set_error(L, "s", "");
 
-	if(ADE_SETTING_VAR && s != NULL) {
-		SCP_truncate_copy(Wings[wdx].name, s);
-	}
+	if(ADE_SETTING_VAR)
+		LuaError(L, "This property is read-only!");
 
 	return ade_set_args(L, "s", Wings[wdx].name);
 }

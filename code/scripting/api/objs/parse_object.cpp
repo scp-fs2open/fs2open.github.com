@@ -42,14 +42,12 @@ void parse_object_h::deserialize(lua_State* /*L*/, const scripting::ade_table_en
 //**********HANDLE: parse_object
 ADE_OBJ(l_ParseObject, parse_object_h, "parse_object", "Handle to a parsed ship");
 
-ADE_VIRTVAR(Name, l_ParseObject, "string",
-            "The name of the parsed ship. If possible, don't set the name but set the display name instead.  "
-            "Beware of setting the name to the name of an existing ship!", "string",
+ADE_VIRTVAR(Name, l_ParseObject, nullptr,
+            "The name of the parsed ship. Use the display name to change what is shown to the player.", "string",
             "The name or empty string on error")
 {
 	parse_object_h* poh = nullptr;
-	const char* newName = nullptr;
-	if (!ade_get_args(L, "o|s", l_ParseObject.GetPtr(&poh), &newName))
+	if (!ade_get_args(L, "o", l_ParseObject.GetPtr(&poh)))
 		return ade_set_error(L, "s", "");
 
 	if (poh == nullptr)
@@ -58,17 +56,8 @@ ADE_VIRTVAR(Name, l_ParseObject, "string",
 	if (!poh->isValid())
 		return ade_set_error(L, "s", "");
 
-	if (ADE_SETTING_VAR && newName != nullptr) {
-		auto p_objp = poh->getObject();
-		int ship_entry_index = ship_registry_get_index(p_objp->name);
-
-		strcpy_s(p_objp->name, newName);
-
-		// after the ship arrives, its registry entry has to keep matching the ship's name
-		if (ship_entry_index >= 0 && Ship_registry[ship_entry_index].status == ShipStatus::NOT_YET_PRESENT) {
-			ship_registry_rename(ship_entry_index, p_objp->name, true);
-		}
-	}
+	if (ADE_SETTING_VAR)
+		LuaError(L, "This property is read-only!");
 
 	return ade_set_args(L, "s", poh->getObject()->name);
 }

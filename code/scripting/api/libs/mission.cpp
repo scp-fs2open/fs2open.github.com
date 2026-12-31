@@ -637,22 +637,21 @@ ADE_INDEXER(l_Mission_Props, "number/string IndexOrName", "Gets prop", "prop", "
 	if(!ade_get_args(L, "*s", &name))
 		return ade_set_error(L, "o", l_Prop.Set(object_h()));
 
-	int idx = prop_name_lookup(name);
-
-	if (idx >= 0)
+	int objnum = -1;
+	auto entry = prop_registry_get(name);
+	if (entry)
 	{
-		return ade_set_args(L, "o", l_Prop.Set(object_h(&Objects[prop_id_lookup(idx)->objnum])));
+		if (entry->has_objp())
+			objnum = entry->objnum;
 	}
 	else
 	{
-		idx = atoi(name);
-
-		int objnum = -1;
+		int idx = atoi(name);
 		if (idx > 0)
 			objnum = object_subclass_at_index(Props, idx);
-
-		return ade_set_args(L, "o", l_Prop.Set(object_h(objnum)));
 	}
+
+	return ade_set_args(L, "o", l_Prop.Set(object_h(objnum)));
 }
 
 ADE_FUNC(__len, l_Mission_Props, nullptr,
