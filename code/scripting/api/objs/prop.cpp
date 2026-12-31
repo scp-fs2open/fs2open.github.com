@@ -18,7 +18,7 @@ ADE_OBJ_DERIV(l_Prop, object_h, "prop", "Prop handle", l_Object);
 
 ADE_VIRTVAR(Name,
 	l_Prop,
-	"string",
+	nullptr,
 	"Prop name. This is the actual name of the prop.",
 	"string",
 	"Prop name, or empty string if handle is invalid")
