@@ -365,7 +365,7 @@ public:
 	// rendering functions
 	void renderBitmap(int x, int y, float scale = 1.0f, bool config = false, bool use_original_size = false) const;
 	void renderBitmap(int frame, int x, int y, float scale = 1.0f, bool config = false) const;
-	void renderBitmapRaw(int x, int y, float scale = 1.0f, bool config = false) const;	// does not apply EMP effects
+	void renderBitmapRaw(int x, int y, float scale = 1.0f, bool config = false, bool use_original_size = false) const;	// does not apply EMP effects
 	void renderBitmapColor(int frame, int x, int y, float scale = 1.0f, bool config = false) const;
 	void renderBitmapEx(int frame, int x, int y, int w, int h, int sx, int sy, float scale = 1.0f, bool config = false) const;
 	void renderBitmapExRaw(int frame, int x, int y, int w, int h, int sx, int sy, float scale = 1.0f, bool config = false) const;	// does not apply EMP effects

@@ -1087,10 +1087,10 @@ void HudGauge::renderBitmap(int x, int y, float scale, bool config, bool use_ori
 
 	emp_hud_jitter(&x, &y);
 
-	renderBitmapRaw(x, y, scale, config);
+	renderBitmapRaw(x, y, scale, config, use_original_size);
 }
 
-void HudGauge::renderBitmapRaw(int x, int y, float scale, bool config) const
+void HudGauge::renderBitmapRaw(int x, int y, float scale, bool config, bool use_original_size) const
 {
 	int nx = 0, ny = 0;
 	int resize = GR_RESIZE_FULL;
