@@ -26,6 +26,7 @@
 #include "io/key.h"
 #include "gamesnd/gamesnd.h"
 #include "globalincs/linklist.h"
+#include "network/multi_campaign.h"
 #include "network/multi_ingame.h"
 #include "missionui/missionscreencommon.h"
 #include "popup/popup.h"
@@ -68,8 +69,8 @@
 // 4.) The first thing he does on this screen is send his filesig packet to the server. At which 
 //     point the server will either let him in or deny him. There are no file transfers ingame.
 // 5.) The server calls multi_handle_ingame_joiners() once per frame, through multi_do_frame()
-// 6.) After verifiying or kicking the player because of his file signature, the server tells the
-//     player to load the mission
+// 6.) After verifiying or kicking the player because of his file signature, the server sends him the
+//     campaign's data and the allowed ships and weapons, and tells him to load the mission
 // 7.) When the mission is loaded, the server, sends a netgame update to the client
 // 8.) Without waiting, the server then begins sending data ship packets to the player
 // 9.) Upon confirmation of receiving these packets, the server sends wing data packets
@@ -174,6 +175,11 @@ void multi_handle_ingame_joiners()
 			// send the netgame update here as well
 			send_netgame_update_packet(&Net_players[idx]);
 			send_netplayer_update_packet(&Net_players[idx]);
+
+			// in this order: the campaign info clears the allowed ships and weapons, and the mission load reads them
+			multi_campaign_send_ingame_start(&Net_players[idx]);
+			multi_campaign_send_pool_status(&Net_players[idx]);
+			Net_players[idx].s_info.ingame_join_flags |= INGAME_JOIN_FLAG_CAMPAIGN_INFO;
 
 			// send the packet and mark it down
 			send_netplayer_load_packet(&Net_players[idx]);			
@@ -304,6 +310,9 @@ void multi_ingame_sync_init()
 	
 	Ingame_ships_deleted = 0;
 	Ingame_unlisted_deleted = false;
+
+	// may still be set from an earlier game; the server's campaign info sets it again
+	Game_mode &= ~(GM_CAMPAIGN_MODE);
 }
 
 // mission sync screen do function for ingame joining

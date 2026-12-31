@@ -60,7 +60,7 @@ void multi_campaign_process_update(ubyte *data, header *hinfo);
 void multi_campaign_send_done();
 
 // send a campaign pool status packet
-void multi_campaign_send_pool_status();
+void multi_campaign_send_pool_status(net_player* pl = nullptr);
 
 // send a campaign debrief update packet
 void multi_campaign_send_debrief_info();
