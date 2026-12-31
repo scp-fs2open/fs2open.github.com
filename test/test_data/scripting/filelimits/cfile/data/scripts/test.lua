@@ -48,6 +48,18 @@ assert(not cf.renameFile("fso_limits.JSON", "fso_limits.dll", "/"), "a file shou
 assert(cf.renameFile("fso_limits.JSON", "fso_renamed.TXT", "/"), "a .json file should be renamed in the root folder")
 assert(cf.deleteFile("fso_renamed.TXT", "/"), "a .txt file should be deleted in the root folder")
 
--- other folders take any kind of file
+-- the same goes for data itself, where cmdline_fso.cfg has the game's command line
+cf.deleteFile("fso_limits.txt", "data")
+
+for _, name in ipairs({"cmdline_fso.cfg", "cmdline_fso.cfg.", "CMDLIN~1.CFG", "fso_limits.dll"}) do
+	assert(not is_open(name, "w", "data"), name .. " should not be writable in data")
+	assert(not is_open(name, "a", "data/"), name .. " should not be writable in data/")
+end
+
+assert(is_open("fso_limits.txt", "w", "data"), "a .txt file should be writable in data")
+assert(not cf.renameFile("fso_limits.txt", "cmdline_fso.cfg", "data"), "a file should not be renamed to another kind in data")
+assert(cf.deleteFile("fso_limits.txt", "data"), "a .txt file should be deleted in data")
+
+-- other folders, also those in data, take any kind of file
 assert(is_open("fso_limits.dat", "w"), "another kind of file should be writable in a data folder")
 assert(cf.deleteFile("fso_limits.dat", dir), "another kind of file should be deleted in a data folder")

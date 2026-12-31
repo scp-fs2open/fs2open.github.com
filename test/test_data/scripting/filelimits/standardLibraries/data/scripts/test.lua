@@ -17,6 +17,12 @@ assert(dofile == nil, "dofile should not be available")
 assert(loadlib == nil, "loadlib should not be available")
 assert(package.loadlib == nil, "package.loadlib should not be available")
 
+-- LuaJIT adds ffi again when it reads a 64-bit number, unless it was loaded before
+loadstring("return 1LL")
+for _, name in ipairs({"ffi", "string.buffer"}) do
+	assert(package.loaded[name] == nil and not pcall(require, name), "LuaJIT's " .. name .. " module should not be available")
+end
+
 -- modules that are already there, and the game's own loader from cfile_require.lua
 assert(#package.loaders == 2, "unexpected number of module loaders: " .. #package.loaders)
 package.preload.file_limits_module = function() return "preloaded" end

@@ -259,6 +259,22 @@ int script_state::CreateLuaState()
 			}
 		}
 		lua_pop(L, 1);	//loaders table
+
+		//LuaJIT has two modules that can call native code or hand out raw memory. It adds ffi again the first time a script
+		//has a 64-bit number in it, but not when ffi was loaded before. It can still use two of ffi's tables after that, and
+		//in some versions only ffi's own functions keep them in memory, so the registry has to do that now
+		if (luaL_dostring(L,
+			"if package.preload.ffi then "
+			"  local ffi = require('ffi') "
+			"  debug.getregistry().fso_ffi_tables = {debug.getfenv(ffi.gc), debug.getfenv(ffi.metatype)} "
+			"end "
+			"for _, name in ipairs({'ffi', 'string.buffer'}) do "
+			"  package.preload[name] = nil "
+			"  package.loaded[name] = nil "
+			"end")) {
+			ReleaseWarning(LOCATION, "Couldn't remove LuaJIT's native modules: %s", lua_tostring(L, -1));
+			lua_pop(L, 1);
+		}
 	}
 	lua_pop(L, 1);	//package table
 

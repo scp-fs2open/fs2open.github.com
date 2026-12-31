@@ -22,18 +22,22 @@ TEST_F(FileLimitsTest, fullPath)
 	EXPECT_TRUE(_state->EvalString(("assert(not cf.fileExists(" + file + ", ''))").c_str(), "fileExists"));
 }
 
-TEST_F(FileLimitsTest, rootFolder)
+TEST_F(FileLimitsTest, rootAndDataFolder)
 {
-	// a script can't make this file itself
-	auto file = cfopen("fso_limits.dat", "wb", CF_TYPE_ROOT);
-	ASSERT_NE(nullptr, file);
-	cfclose(file);
+	for (int type : {CF_TYPE_ROOT, CF_TYPE_DATA}) {
+		const SCP_string folder = (type == CF_TYPE_ROOT) ? "'/'" : "'data'";
 
-	EXPECT_TRUE(_state->EvalString("assert(not cf.deleteFile('fso_limits.dat', '/'))", "deleteFile"));
-	EXPECT_TRUE(_state->EvalString("assert(not cf.renameFile('fso_limits.dat', 'fso_limits.txt', '/'))", "renameFile"));
-	EXPECT_TRUE(_state->EvalString("assert(not cf.openFile('fso_limits.dat', 'a', '/'):isValid())", "openFile"));
+		// a script can't make this file itself
+		auto file = cfopen("fso_limits.dat", "wb", type);
+		ASSERT_NE(nullptr, file);
+		cfclose(file);
 
-	EXPECT_TRUE(cf_delete("fso_limits.dat", CF_TYPE_ROOT));
+		EXPECT_TRUE(_state->EvalString(("assert(not cf.deleteFile('fso_limits.dat', " + folder + "))").c_str(), "deleteFile"));
+		EXPECT_TRUE(_state->EvalString(("assert(not cf.renameFile('fso_limits.dat', 'fso_limits.txt', " + folder + "))").c_str(), "renameFile"));
+		EXPECT_TRUE(_state->EvalString(("assert(not cf.openFile('fso_limits.dat', 'a', " + folder + "):isValid())").c_str(), "openFile"));
+
+		EXPECT_TRUE(cf_delete("fso_limits.dat", type));
+	}
 }
 
 TEST(ScriptFilenameTest, names)

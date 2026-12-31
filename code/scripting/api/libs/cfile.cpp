@@ -40,7 +40,8 @@ bool script_filename_allowed(const char* filename, bool only_reading)
 	return allowed;
 }
 
-// The root folder can be the one that the game's program files are in, so scripts can only change plain data files there.
+// The root folder can be the one that the game's program files are in, and data (but not its subfolders) can be where the
+// game looks for its command line at the next start. So scripts can only change plain data files in these two.
 static bool script_can_change_file(const char* filename, int path)
 {
 	const auto extension = strrchr(filename, '.');
@@ -50,15 +51,15 @@ static bool script_can_change_file(const char* filename, int path)
 	const bool is_launcher_file = !stricmp(filename, "mod.json") || !stricmp(filename, "mod_settings.json");
 
 	// on Windows, "a.dll:b.txt" is a part of a.dll
-	if (path != CF_TYPE_ROOT || (is_data && !is_launcher_file && strchr(filename, ':') == nullptr)) {
+	if ((path != CF_TYPE_ROOT && path != CF_TYPE_DATA) || (is_data && !is_launcher_file && strchr(filename, ':') == nullptr)) {
 		return true;
 	}
 
-	mprintf(("A script can't change this file in the root folder: '%s'\n", filename));
+	mprintf(("A script can't change this file in the root or data folder: '%s'\n", filename));
 	return false;
 }
 
-ADE_FUNC(deleteFile, l_CFile, "string Filename, string Path", "Deletes given file. Path must be specified. Use a slash for the root directory, where only the files that openFile can write can be deleted. The filename can't contain slashes.", "boolean", "True if deleted, false")
+ADE_FUNC(deleteFile, l_CFile, "string Filename, string Path", "Deletes given file. Path must be specified. Use a slash for the root directory. In the root and data directories, only the files that openFile can write there can be deleted. The filename can't contain slashes.", "boolean", "True if deleted, false")
 {
 	const char* n_filename = nullptr;
 	const char *n_path = "";
@@ -161,7 +162,7 @@ ADE_FUNC(openFile, l_CFile, "string Filename, [string Mode=\"r\", string Path = 
 		 "Opens a file. 'Mode' uses standard C fopen arguments. In read mode use a blank string for path for any directory, "
 			"or a slash for the root directory. When using write mode a valid path must be specified. "
 			"The filename can have subfolders in read mode, but it can't be a full path or contain \"..\". In write mode it can't contain slashes, "
-			"and only .json and .txt files can be written in the root directory, except the launcher's mod.json and mod_settings.json. "
+			"and only .json and .txt files can be written directly in the root and data directories, except the launcher's mod.json and mod_settings.json. "
 			"Be EXTREMELY CAREFUL when using this function, as you may PERMANENTLY delete any file by accident",
 		 "file",
 		 "File handle, or invalid file handle if the specified file couldn't be opened")
@@ -199,7 +200,7 @@ ADE_FUNC(openTempFile, l_CFile, NULL, "Opens a temp file that is automatically d
 	return ade_set_args(L, "o", l_File.Set(cfile_h(ctmpfile())));
 }
 
-ADE_FUNC(renameFile, l_CFile, "string CurrentFilename, string NewFilename, string Path", "Renames given file. Path must be specified. Use a slash for the root directory, where both names have to be ones that openFile can write. The filenames can't contain slashes.", "boolean", "True if file was renamed, otherwise false")
+ADE_FUNC(renameFile, l_CFile, "string CurrentFilename, string NewFilename, string Path", "Renames given file. Path must be specified. Use a slash for the root directory. In the root and data directories, both names have to be ones that openFile can write there. The filenames can't contain slashes.", "boolean", "True if file was renamed, otherwise false")
 {
 	const char* n_filename     = nullptr;
 	const char* n_new_filename = nullptr;
