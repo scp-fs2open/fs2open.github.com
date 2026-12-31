@@ -12,6 +12,7 @@
 #ifndef _FLOATING_H
 #define _FLOATING_H
 
+#include <algorithm>
 #include <cmath>
 #include <cfloat>
 #include <limits>
@@ -86,6 +87,16 @@ inline bool fl_equal(float a, float b)
 inline bool fl_equal(float a, float b, float epsilon)
 {
 	return fl_abs(a - b) <= epsilon;
+}
+
+// The smoothstep() of GLSL. Equal edges give a hard step.
+inline float smoothstep(float edge0, float edge1, float x)
+{
+	if (edge0 == edge1) {
+		return (x < edge0) ? 0.0f : 1.0f;
+	}
+	const float t = std::clamp((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
+	return t * t * (3.0f - 2.0f * t);
 }
 
 // rounds off a floating point number to a multiple of some number

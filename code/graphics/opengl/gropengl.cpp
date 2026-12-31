@@ -1679,6 +1679,7 @@ bool gr_opengl_is_capable(gr_capability capability)
 	case gr_capability::CAPABILITY_DISTORTION:
 		return Gr_enable_soft_particles && !Cmdline_no_fbo && !Cmdline_no_geo_sdr_effects;
 	case gr_capability::CAPABILITY_POST_PROCESSING:
+	case gr_capability::CAPABILITY_LENS_FLARE:
 		return Gr_post_processing_enabled  && !Cmdline_no_fbo;
 	case gr_capability::CAPABILITY_DEFERRED_LIGHTING:
 		return !Cmdline_no_fbo && light_deferred_enabled();

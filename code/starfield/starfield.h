@@ -18,6 +18,8 @@
 #include "model/model.h"
 #include "starfield/starfield_flags.h"
 
+#include <optional>
+
 #define DEFAULT_NMODEL_FLAGS  (MR_NO_ZBUFFER | MR_NO_CULL | MR_ALL_XPARENT | MR_NO_LIGHTING)
 
 #define MAX_STARFIELD_BITMAP_LISTS	1
@@ -201,6 +203,19 @@ int stars_find_sun(const char *name);
 
 // get the world coords of the sun pos on the unit sphere.
 void stars_get_sun_pos(int sun_n, vec3d *pos);
+
+// A sun's tabled light, as $SunRGBI: declares it in stars.tbl.
+struct sun_rgbi {
+	vec3d color = vmd_zero_vector; // 0..1 per channel
+	float intensity = 0.0f;
+};
+
+// The sun's tabled light, or nothing if stars_draw_sun() does not draw the sun.
+std::optional<sun_rgbi> stars_get_sun_rgbi(int sun_n);
+
+// Whether the table asks for a flare through the camera lens for this sun. "+Camera Lens Flare:" says so.
+// Without that option, a sun with a "$Flare:" block has one.
+bool stars_sun_has_camera_lens_flare(int sun_n);
 
 // for SEXP stuff so that we can mark a bitmap as being used regardless of whether 
 // or not there is an instance for it yet

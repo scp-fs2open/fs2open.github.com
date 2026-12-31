@@ -165,6 +165,8 @@ bool vulkan_is_capable(gr_capability capability)
 		return vulkan_upscaler_available();
 	case gr_capability::CAPABILITY_SCREEN_SPACE_AO:
 		return true;
+	case gr_capability::CAPABILITY_LENS_FLARE:
+		return Gr_post_processing_enabled && getPostProcessor() != nullptr && getPostProcessor()->hasLensFlarePass();
 	}
 	return false;
 }

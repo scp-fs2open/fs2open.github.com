@@ -1,0 +1,22 @@
+; Changes to the thruster flare of species that exist.
+
+#SPECIES DEFS
+
+$Species_Name: ThrusterFlareTestSpecies
++nocreate
+$Thruster Flare:
+	+Intensity: 4.5
+	+Afterburner Intensity: 11.0
+	+Color: ( 170, 205, 255 )
+
+; All values are the defaults
+$Species_Name: ThrusterFlareDefaultsSpecies
++nocreate
+$Thruster Flare:
+
+$Species_Name: ThrusterFlareOffSpecies
++nocreate
+$Thruster Flare:
+	+Enabled: NO
+
+#End

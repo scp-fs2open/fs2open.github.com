@@ -1591,7 +1591,7 @@ void beam_render(beam *b, float u_offset)
 	//gr_set_cull(cull);
 }
 
-static float get_muzzle_glow_alpha(beam* b)
+static float get_muzzle_glow_alpha(const beam* b)
 {
 	float dist;
 	float alpha = 0.8f;
@@ -1909,7 +1909,7 @@ DCF(blight, "Sets the beam light scale factor (Default is 25.5f)")
 	dc_stuff_float(&blight);
 }
 namespace ltp = lighting_profiles;
-float beam_current_light_radius(beam *bm, weapon_info *wip, beam_weapon_info *bwi, float noise)
+float beam_current_light_radius(const beam *bm, weapon_info *wip, beam_weapon_info *bwi, float noise)
 {
 	auto lp = ltp::current();
 	float width = lp->beam_light_radius.handle(wip->light_radius);
@@ -1970,6 +1970,74 @@ void beam_light_color(weapon_info *wip,hdr_color *to_fill )
 	to_fill->set_vecf(colors);
 }
 
+// The strength of the muzzle light in 0..1. It is halved during the warmup and the warmdown.
+static float beam_muzzle_ramp(const beam *bm)
+{
+	if (bm->warmup_stamp != -1) {
+		return BEAM_WARMUP_PCT(bm) * 0.5f;
+	}
+	if (bm->warmdown_stamp != -1) {
+		return MAX(1.0f - BEAM_WARMDOWN_PCT(bm) * 1.3f, 0.0f) * 0.5f;
+	}
+	// otherwise the beam is really firing
+	return 1.0f;
+}
+
+bool beam_get_muzzle_glow(const beam *bm, beam_muzzle_glow *out)
+{
+	if (bm == nullptr || bm->weapon_info_index < 0) {
+		return false;
+	}
+	weapon_info *wip = &Weapon_info[bm->weapon_info_index];
+	beam_weapon_info *bwi = &wip->b_info;
+
+	// beam_render_muzzle_glow() draws nothing without a glow bitmap
+	if (bwi->beam_glow.first_frame < 0) {
+		return false;
+	}
+
+	// A warmup time of 0 can make this value infinite or not a number
+	float pct = beam_muzzle_ramp(bm);
+	if (!(pct > 0.0f)) {
+		return false;
+	}
+	pct = MIN(pct, 1.0f);
+
+	const float alpha = wip->beam_curves.has_curve(weapon_info::BeamCurveOutputs::GLOW_ALPHA_MULT)
+		? wip->beam_curves.get_output(weapon_info::BeamCurveOutputs::GLOW_ALPHA_MULT, *bm, &bm->modular_curves_instance)
+		: get_muzzle_glow_alpha(bm);
+	if (alpha <= 0.0f) {
+		return false;
+	}
+
+	// A beam without a muzzle light has no glow here. The flicker noise is not applied, because a different
+	// random value than that of the light would show as jitter.
+	if (beam_current_light_radius(bm, wip, bwi, 1.0f) <= 0.0f) {
+		return false;
+	}
+
+	// This multiplier is 1 without a curve. The ramp is part of the intensity, so it does not scale the radius.
+	const float radius = bwi->beam_muzzle_radius *
+		wip->beam_curves.get_output(weapon_info::BeamCurveOutputs::GLOW_RADIUS_MULT, *bm, &bm->modular_curves_instance);
+	if (radius <= 0.0f) {
+		return false;
+	}
+
+	hdr_color light_color;
+	beam_light_color(wip, &light_color);
+	if (light_color.i() <= 0.0f) {
+		return false;
+	}
+
+	out->pos = bm->last_start;
+	out->color.xyz.x = light_color.r();
+	out->color.xyz.y = light_color.g();
+	out->color.xyz.z = light_color.b();
+	out->intensity = light_color.i() * pct * MIN(alpha, 1.0f);
+	out->radius = radius;
+	return true;
+}
+
 // call to add a light source to a small object
 void beam_add_light_small(beam *bm, object *objp, vec3d *pt)
 {
@@ -1986,19 +2054,7 @@ void beam_add_light_small(beam *bm, object *objp, vec3d *pt)
 	// get the width of the beam
 	float light_rad = beam_current_light_radius(bm, wip, bwi, noise);
 
-	float pct = 0.0f;
-
-	if (bm->warmup_stamp != -1) {	// calculate muzzle light intensity
-		// get warmup pct
-		pct = BEAM_WARMUP_PCT(bm)*0.5f;
-	} else if (bm->warmdown_stamp != -1) {	// if the beam is warming down
-		// get warmup pct
-		pct = MAX(1.0f - BEAM_WARMDOWN_PCT(bm)*1.3f,0.0f)*0.5f;
-	}
-	// otherwise the beam is really firing
-	else {
-		pct = 1.0f;
-	}
+	float pct = beam_muzzle_ramp(bm);
 
 	// Color is a copy so that we can modify it the brigthness without side-effect
 	hdr_color light_color;

@@ -1,0 +1,8 @@
+; The entry has no +override and no lens stack, so the parser ignores it and warns.
+
+#Lens Systems
+
+$Name: leica_35mm
+$Intensity: 0.25
+
+#End
