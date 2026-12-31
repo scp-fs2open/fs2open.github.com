@@ -2363,6 +2363,12 @@ void multi_file_xfer_notify(int handle)
 	// if this is a mission file
 	const char *ext = strrchr(filename, '.');
 	is_mission = (ext != nullptr) && !strcmp(ext, FS_MISSION_FILE_EXT);
+
+	// only the server sends missions
+	if(is_mission && (Net_player->flags & NETINFO_FLAG_AM_MASTER)){
+		multi_xfer_xor_flags(handle, MULTI_XFER_FLAG_REJECT);
+		return;
+	}
 	
 	// determine where its going to go
 	if(is_mission){

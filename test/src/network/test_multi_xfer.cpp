@@ -1,5 +1,7 @@
 #include "cfile/cfile.h"
+#include "network/multi.h"
 #include "network/multi_xfer.h"
+#include "network/multiutil.h"
 #include "network/psnet2.h"
 
 #include "util/FSTestFixture.h"
@@ -76,4 +78,24 @@ TEST_F(MultiXferTest, receiveOnlyPlainNames)
 	name = "../missions/new.fs2";
 	multi_xfer_process_header(nullptr, PSNET_INVALID_SOCKET, 0, name.data(), 1, 0);
 	EXPECT_EQ(1, asked);
+}
+
+TEST_F(MultiXferTest, serverTakesNoMissions)
+{
+	multi_xfer_init(multi_file_xfer_notify);
+	Net_player = &Net_players[0];
+	Net_player->flags = NETINFO_FLAG_AM_MASTER;
+	Net_player->state = NETPLAYER_STATE_JOINED;
+	Net_player->s_info.xfer_handle = -1;
+
+	SCP_string name = "new.fs2";
+	multi_xfer_process_header(nullptr, PSNET_INVALID_SOCKET, 0, name.data(), 1, 0);
+
+	// a refused transfer leaves no entry behind, and a mission that is accepted changes the other two
+	EXPECT_EQ(-1, multi_xfer_lookup("new.fs2"));
+	EXPECT_EQ(NETPLAYER_STATE_JOINED, Net_player->state);
+	EXPECT_EQ(-1, Net_player->s_info.xfer_handle);
+
+	Net_player->flags = 0;
+	Net_player = nullptr;
 }
