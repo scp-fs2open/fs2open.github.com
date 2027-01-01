@@ -249,7 +249,7 @@ void interpolation_manager::add_packet(int objnum, int frame, int packet_timesta
 
 				// whenenver the server gets a player packet, we need to update the ship record, since the old info is now stale
 				if (Objects[objnum].flags[Object::Object_Flags::Player_ship]){
-					int start_time = Multi_Timing_Info.get_mission_start_time();
+					auto start_time = Multi_Timing_Info.get_mission_start_time();
 
 					// the ship record is keyed on local timestamps
 					auto to_local_stamp = [&](int remote_time) {
