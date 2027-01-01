@@ -37,6 +37,7 @@ add_file_folder("DDS Utils"
 add_file_folder("ControlConfig"
     controlconfig/test_abs_axis.cpp
     controlconfig/test_bindings.cpp
+    controlconfig/test_joy_scaling.cpp
 )
 
 if (FSO_BUILD_WITH_FFMPEG)
