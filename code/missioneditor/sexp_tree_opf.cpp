@@ -810,7 +810,9 @@ sexp_list_item *SexpTreeOPF::get_listing_opf_order_recipient() const
 {
 	sexp_list_item head;
 
-	head.add_data("<all fighters>");
+	head.add_data(SEXP_ORDER_TO_ALL_FIGHTERS_BOMBERS);
+	head.add_data(SEXP_ORDER_TO_ALL_FIGHTERS);
+	head.add_data(SEXP_ORDER_TO_ALL_BOMBERS);
 
 	head.add_list(get_listing_opf_ship());
 	head.add_list(get_listing_opf_wing());
@@ -2637,6 +2639,7 @@ int SexpTreeOPF::query_default_argument_available(int op, int i) const
 		case OPF_WING_FORMATION:
 		case OPF_CHILD_LUA_ENUM:
 		case OPF_MESSAGE_TYPE:
+		case OPF_ORDER_RECIPIENT:
 			return 1;
 
 		case OPF_SHIP:
@@ -2677,7 +2680,6 @@ int SexpTreeOPF::query_default_argument_available(int op, int i) const
 			return 0;
 
 		case OPF_SHIP_NOT_PLAYER:
-		case OPF_ORDER_RECIPIENT:
 			ptr = GET_FIRST(&obj_used_list);
 			while (ptr != END_OF_LIST(&obj_used_list)) {
 				if (ptr->type == OBJ_SHIP)
@@ -3130,7 +3132,7 @@ int SexpTreeOPF::get_default_value(sexp_list_item* item, int op, int i) const
 			break;
 
 		case OPF_ORDER_RECIPIENT:
-			str = "<all fighters>";
+			str = SEXP_ORDER_TO_ALL_FIGHTERS_BOMBERS;
 			break;
 
 		case OPF_SHIP_OR_NONE:
