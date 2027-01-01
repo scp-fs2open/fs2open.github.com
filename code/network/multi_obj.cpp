@@ -978,7 +978,7 @@ void multi_oo_reset_player_records(int player_index)
 	}
 }
 
-// Resets what info we have sent and interpolation info for a respawn
+// Resets what info we have sent and interpolation info for a respawn, or for a new pilot in a ship
 // To be safe, I believe that most info should be reset.
 void multi_oo_respawn_reset_info(object* objp) 
 {
@@ -1131,15 +1131,9 @@ constexpr int OO_LOCK_SIZE = 4; // from the
 // pack information for a client (myself), return bytes added
 int multi_oo_pack_client_data(ubyte *data, ship* shipp)
 {
-	ubyte out_flags;
+	ubyte out_flags = 0;
 	ushort tnet_signature;
 	int packet_size = 0;
-
-	// get our firing stuff. Cyborg17 - This line is only for secondary fire, not other controls.
-	out_flags = Net_player->s_info.accum_buttons;	
-	
-	// zero these values for now
-	Net_player->s_info.accum_buttons = 0;
 
 	// add any necessary targeting flags
 	if ( Player_ai->ai_flags[AI::AI_Flags::Seek_lock] ){	
@@ -1172,6 +1166,9 @@ int multi_oo_pack_client_data(ubyte *data, ship* shipp)
 
 	// copy the final flags in
 	ADD_DATA( out_flags );
+
+	// a count, so that a press isn't lost with the update that first carried it
+	ADD_DATA( Net_player->s_info.missile_presses_sent );
 
 	// client targeting information	
 	ushort t_subsys = OOC_INDEX_NULLPTR_SUBSYSEM;
@@ -1634,6 +1631,9 @@ int multi_oo_unpack_client_data(net_player* pl, ubyte* data, bool keep_data)
 	memcpy(&in_flags, data, sizeof(ubyte));
 	offset++;
 
+	ubyte missile_presses;
+	GET_DATA(missile_presses);
+
 	ship* shipp = nullptr;
 	object* objp = nullptr;
 	ai_info* aip = nullptr;
@@ -1656,11 +1656,15 @@ int multi_oo_unpack_client_data(net_player* pl, ubyte* data, bool keep_data)
 		// primary fired
 		pl->m_player->ci.fire_primary_count = 0;
 
-		// secondary fired
-		pl->m_player->ci.fire_secondary_count = 0;
-		if (in_flags & OOC_FIRE_CONTROL_PRESSED) {
+		// secondary fired; several updates can arrive in one frame, so a press stays until it has been tried
+		const bool press_waiting = !pl->s_info.missile_press_fired;
+		if (pl->s_info.missile_presses_received >= 0 && pl->s_info.missile_presses_received != missile_presses) {
 			pl->m_player->ci.fire_secondary_count = 1;
+			pl->s_info.missile_press_fired = false;
+		} else if (pl->s_info.missile_press_fired) {
+			pl->m_player->ci.fire_secondary_count = 0;
 		}
+		pl->s_info.missile_presses_received = missile_presses;
 
 		// countermeasure fired		
 		pl->m_player->ci.fire_countermeasure_count = 0;
@@ -1690,8 +1694,9 @@ int multi_oo_unpack_client_data(net_player* pl, ubyte* data, bool keep_data)
 			// the server fires homing secondaries from these flags, so it must be on the client's bank
 			const int secondary_bank = (in_flags & OOC_SECONDARY_BANK_MASK) >> OOC_SECONDARY_BANK_SHIFT;
 			auto& swp = shipp->weapons;
-			// but don't follow it back to a bank the server has emptied, since its flags are a round trip old
-			if (secondary_bank < swp.num_secondary_banks && secondary_bank != swp.current_secondary_bank
+			// but don't follow it back to a bank the server has emptied, since its flags are a round trip old, or away from
+			// the bank of a press from an earlier update that hasn't been tried yet
+			if (!press_waiting && secondary_bank < swp.num_secondary_banks && secondary_bank != swp.current_secondary_bank
 				&& ship_secondary_has_ammo(&swp, secondary_bank)) {
 				swp.current_secondary_bank = secondary_bank;
 				// as after a bank cycle: a press carried over from the old bank must not fire the new one
@@ -2251,7 +2256,8 @@ int multi_oo_unpack_data(net_player* pl, ubyte* data, int seq_num, int time_delt
 	}
 
 	// primary info (only clients care about this)
-	if( !MULTIPLAYER_MASTER && (shipp != nullptr) ){
+	// a player's own ship only gets here when a mission moves it, and the server's banks for it are older than his own
+	if( !MULTIPLAYER_MASTER && (shipp != nullptr) && (pobjp != Player_obj) ){
 		// what bank
 		if(oo_flags & OO_PRIMARY_BANK){
 			shipp->weapons.current_primary_bank = 1;
@@ -2624,6 +2630,7 @@ void multi_oo_process()
 			if((Net_players[idx].m_player != nullptr) && (Net_players[idx].m_player->objnum >= 0) && !(Net_players[idx].flags & NETINFO_FLAG_LIMBO) && !(Net_players[idx].flags & NETINFO_FLAG_RESPAWNING)){
 				if((Objects[Net_players[idx].m_player->objnum].flags[Object::Object_Flags::Player_ship]) && !(Objects[Net_players[idx].m_player->objnum].flags[Object::Object_Flags::Should_be_dead])){
 					obj_player_fire_stuff( &Objects[Net_players[idx].m_player->objnum], Net_players[idx].m_player->ci );
+					Net_players[idx].s_info.missile_press_fired = true;
 				}
 			}
 		}
@@ -2672,6 +2679,8 @@ void multi_init_oo_and_ship_tracker()
 	if (!(Game_mode & GM_MULTIPLAYER)) {
 		return;
 	}
+	multi_server_clear_ship_keys();
+
 	// setup initial object update info	
 	// Part 1: Get the non-repeating parts of the struct set.
 
@@ -2770,6 +2779,8 @@ void multi_init_oo_and_ship_tracker()
 	extern int OO_gran;
 	for(int i=0; i<MAX_PLAYERS; i++){ // NOLINT
 		Net_players[i].s_info.rate_stamp = timestamp( (int)(1000.0f / (float)OO_gran) );
+
+		Net_players[i].forget_missile_press();
 	}
 }
 

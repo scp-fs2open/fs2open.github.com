@@ -9446,7 +9446,7 @@ static void ship_dying_frame(object *objp, int ship_num)
 }
 
 // Trickle buffered energy from weapon<->shield transfers into the main banks
-static void ship_move_ets_transfer_buffers(ship *shipp, object *obj, float frametime)
+void ship_move_ets_transfer_buffers(ship *shipp, object *obj, float frametime)
 {
 	float delta;
 	ship_info *sip;
@@ -13774,8 +13774,8 @@ bool ship_secondary_bank_can_dual_fire(const ship *shipp, int bank)
 //	code comes aruond and fires it.
 // allow_swarm -> default value is 0... since swarm missiles are fired over several frames,
 //                need to avoid firing when normally called
-// detonate_only -> only detonate remote weapons already in flight; never fire a new one
-int ship_fire_secondary( object *obj, int allow_swarm, bool rollback_shot, bool detonate_only )
+// from_bank -> fire from this bank, which doesn't have to be the selected one; -1 uses the selected one
+int ship_fire_secondary( object *obj, int allow_swarm, bool rollback_shot, SecondaryFireMode mode, int from_bank )
 {
 	int			n, weapon_idx, j, bank, bank_adjusted, num_fired;
 	ushort		starting_sig = 0;
@@ -13840,8 +13840,10 @@ int ship_fire_secondary( object *obj, int allow_swarm, bool rollback_shot, bool 
 
 	num_fired = 0;		// tracks how many missiles actually fired
 
-	// niffiwan: allow swarm/corkscrew bank to keep firing if current bank changes
-	if (shipp->swarm_missile_bank != -1 && allow_swarm) {
+	if (from_bank >= 0) {
+		bank = from_bank;
+	} else if (shipp->swarm_missile_bank != -1 && allow_swarm) {
+		// niffiwan: allow swarm/corkscrew bank to keep firing if current bank changes
 		bank = shipp->swarm_missile_bank;
 	} else if (shipp->corkscrew_missile_bank != -1 && allow_swarm) {
 		bank = shipp->corkscrew_missile_bank;
@@ -13880,7 +13882,7 @@ int ship_fire_secondary( object *obj, int allow_swarm, bool rollback_shot, bool 
 		// in multiplayer, master sends a secondary fired packet with starting signature of -1 -- indicates
 		// to client code to set the detonate timer to 0.
 		if ( MULTIPLAYER_MASTER ) {
-			send_secondary_fired_packet( shipp, 0, tinfo, 1, allow_swarm );
+			send_secondary_fired_packet( shipp, bank, 0, tinfo, 1, allow_swarm );
 		}
 	
 		//	For all banks, if ok to fire a weapon, make it wait a bit.
@@ -13894,7 +13896,7 @@ int ship_fire_secondary( object *obj, int allow_swarm, bool rollback_shot, bool 
 		return 0;
 	}
 
-	if (detonate_only) {
+	if (mode == SecondaryFireMode::DetonateOnly) {
 		return 0;
 	}
 
@@ -14295,7 +14297,7 @@ done_secondary:
 		// Cyborg17 - If this is a rollback shot, the server will let the player know within the packet.
 		if ( MULTIPLAYER_MASTER ) {			
 			Assert(starting_sig != 0);
-			send_secondary_fired_packet( shipp, starting_sig, tinfo, num_fired, allow_swarm );
+			send_secondary_fired_packet( shipp, bank, starting_sig, tinfo, num_fired, allow_swarm );
 		}
 
 		// Handle Player only stuff, including stats and client secondary packets
@@ -14312,8 +14314,9 @@ done_secondary:
 
 					Net_players[player_num].m_player->stats.ms_shots_fired += num_fired;
 				} else if (MULTIPLAYER_CLIENT) {
-					if (!wip->is_homing())
-					send_non_homing_fired_packet(shipp, num_fired, true);
+					if (ship_secondary_is_plain_dumbfire(swp, bank)) {
+						send_non_homing_fired_packet(shipp, num_fired, true);
+					}
 				}
 			} else {
 				Player->stats.ms_shots_fired += num_fired;
