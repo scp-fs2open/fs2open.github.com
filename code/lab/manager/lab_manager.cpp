@@ -253,7 +253,6 @@ void LabManager::onFrame(float frametime) {
 		}
 	}
 
-	float rev_rate;
 	ship_info* sip = nullptr;
 
 	// First delete any dead objects so we don't end up processing them
@@ -388,19 +387,9 @@ void LabManager::onFrame(float frametime) {
 
 	}
 
-	// get correct revolution rate
-	rev_rate = REVOLUTION_RATE;
+	float rev_rate = (sip != nullptr) ? get_model_revolution_time(sip) : REVOLUTION_RATE;
 
-	if (sip != nullptr) {
-		if (sip->is_big_ship()) {
-			rev_rate *= 1.7f;
-		}
-		else if (sip->is_huge_ship()) {
-			rev_rate *= 3.0f;
-		}
-	}
-
-	if (Flags[ManagerFlags::ModelRotationEnabled]) {
+	if (Flags[ManagerFlags::ModelRotationEnabled] && rev_rate > 0.0f) {
 		angles rot_angles;
 
 		rot_angles.p = 0.0f;

@@ -98,6 +98,7 @@ add_file_folder("missioneditor"
 
 add_file_folder("missionui"
     missionui/test_chatbox.cpp
+    missionui/test_model_revolution.cpp
 )
 
 add_file_folder("mod"

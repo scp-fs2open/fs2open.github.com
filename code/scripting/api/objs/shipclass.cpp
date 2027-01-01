@@ -963,6 +963,27 @@ ADE_VIRTVAR(InTechDatabase, l_Shipclass, "boolean", "Gets or sets whether this s
 	return ade_set_args(L, "b", Ship_info[idx].flags[flag]);
 }
 
+ADE_VIRTVAR(MenuModelRevolutionTime,
+	l_Shipclass,
+	nullptr,
+	"Seconds this ship class's model takes to turn once in the menus and the lab. 0 means it doesn't turn.",
+	"number",
+	"The time in seconds, or 0 if the handle is invalid")
+{
+	int idx = 0;
+	if (!ade_get_args(L, "o", l_Shipclass.Get(&idx)))
+		return ade_set_error(L, "f", 0.0f);
+
+	if (idx < 0 || idx >= ship_info_size())
+		return ade_set_error(L, "f", 0.0f);
+
+	if (ADE_SETTING_VAR) {
+		LuaError(L, "This property is read only.");
+	}
+
+	return ade_set_args(L, "f", get_model_revolution_time(&Ship_info[idx]));
+}
+
 ADE_VIRTVAR(AllowedInCampaign, l_Shipclass, "boolean", "Gets or sets whether this ship class is allowed in loadouts in campaign mode", "boolean", "True or false")
 {
 	int idx = 0;
@@ -1304,13 +1325,7 @@ ADE_FUNC(renderSelectModel,
 		effect = sip->selection_effect;
 	}
 
-	float rev_rate = REVOLUTION_RATE;
-	if (sip->is_big_ship()) {
-		rev_rate *= 1.7f;
-	}
-	if (sip->is_huge_ship()) {
-		rev_rate *= 3.0f;
-	}
+	float rev_rate = get_model_revolution_time(sip);
 
 	int modelNum = model_load(sip->pof_file, sip);
 	static float ShipRot = 0.0f;

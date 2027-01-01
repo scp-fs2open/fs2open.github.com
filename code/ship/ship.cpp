@@ -5660,6 +5660,18 @@ static void parse_ship_type(const char *filename, const bool replace)
 		//Percent is nice for modders, but here in the code we want it between 0 and 1.0
 		stp->skip_deathroll_chance /= 100.0f;
 	}
+
+	if (optional_string("$Menu Model Revolution Time:")) {
+		stuff_float(&stp->menu_model_revolution_time);
+		// written this way round to reject NaN too
+		if (!(stp->menu_model_revolution_time == 0.0f || stp->menu_model_revolution_time >= 0.1f)) {
+			Warning(LOCATION,
+				"$Menu Model Revolution Time: must be 0 or at least 0.1 (read %g) for ship type '%s'. Using default.",
+				stp->menu_model_revolution_time,
+				stp->name);
+			stp->menu_model_revolution_time = -1.0f;
+		}
+	}
 }
 
 static void parse_shiptype_tbl(const char *filename)

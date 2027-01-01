@@ -40,10 +40,6 @@
 #include "utils/unicode.h"
 #include "weapon/weapon.h"
 
-
-
-#define REVOLUTION_RATE	5.2f
-
 #define NUM_BUTTONS	16
 #define NUM_TABS		3
 
@@ -526,13 +522,7 @@ void techroom_ships_render(float frametime)
 			render_info.set_team_color(sip->default_team_name, "none", 0, 0);
 		}
 
-		// get correct revolution rate
-		if (sip->is_big_ship()) {
-			rev_rate *= 1.7f;
-		}
-		if (sip->is_huge_ship()) {
-			rev_rate *= 3.0f;
-		}
+		rev_rate = get_model_revolution_time(sip);
 
 		closeup_pos = sip->closeup_pos;
 		closeup_zoom = sip->closeup_zoom;
@@ -549,10 +539,7 @@ void techroom_ships_render(float frametime)
 	}
 
 	// rotate the ship as much as required for this frame
-	Techroom_ship_rot += PI2 * frametime / rev_rate;
-	while (Techroom_ship_rot > PI2){
-		Techroom_ship_rot -= PI2;	
-	}
+	advance_model_rotation(&Techroom_ship_rot, frametime, rev_rate);
 
 	//	reorient ship
 	if (Trackball_active) {
