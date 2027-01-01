@@ -41,6 +41,11 @@ class Executor {
 	 */
 	void process();
 
+	/**
+	 * @brief Drops all work items without executing them
+	 */
+	void clear();
+
   private:
 	std::mutex m_mainMutex;
 	SCP_vector<Callback> m_workItems;
