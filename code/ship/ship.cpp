@@ -11441,6 +11441,7 @@ struct saved_subsys_state
 	SCP_string name;
 	float hits_pct = 0.0f;
 	bool blown_off = false;
+	std::optional<SCP_string> display_name;		// only if the mission changed it
 
 	// which runtime flags differ from what the subsystem's class and the mission would give it, and their values
 	flagset<Ship::Subsystem_Flags> changed, values;
@@ -11702,6 +11703,9 @@ void change_ship_type(int n, int ship_type, int by_sexp)
 
 		saved.blown_off = subsystem_submodels_blown_off(sp, ss);
 
+		if (ss->display_name != ss->system_info->alt_sub_name)
+			saved.display_name = ss->display_name;
+
 		// only carry over what changed during the mission, so the old class's table settings don't override the new class's
 		{
 			flagset<Ship::Subsystem_Flags> default_flags;
@@ -11847,6 +11851,8 @@ void change_ship_type(int n, int ship_type, int by_sexp)
 				ss->current_hits = ss->max_hits * saved.hits_pct;
 				if (saved.blown_off)
 					blow_off_subsystem_submodels(sp, ss);
+				if (saved.display_name)
+					ss->set_display_name(saved.display_name->c_str());
 
 				for (auto flag : Runtime_subsys_flags)
 				{
