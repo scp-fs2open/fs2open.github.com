@@ -153,7 +153,6 @@ char TVT_wing_names[MAX_TVT_WINGS][NAME_LENGTH];
 
 SCP_vector<engine_wash_info> Engine_wash_info;
 
-static engine_wash_info *get_engine_wash_pointer(char* engine_wash_name);
 static int subsys_set(int objnum, int ignore_subsys_info = 0);
 static void ship_add_cockpit_display(cockpit_display_info *display, int cockpit_model_num);
 static void ship_set_hud_cockpit_targets();
@@ -356,7 +355,6 @@ void ship_registry_rename(int entry_index, const char *new_name, bool erase_old_
 }
 
 
-int	Num_engine_wash_types;
 int	Num_ship_subobj_types;
 int	Num_ship_subobjects;
 int	Player_ship_class;	// needs to be player specific, move to player structure	
@@ -1015,10 +1013,12 @@ static void parse_engine_wash(bool replace)
 
 	//Does this engine wash exist already?
 	//If so, load this new info into it
-	//Otherwise, increment Num_engine_wash_types
-	ewp = get_engine_wash_pointer(ewt.name);
-	if(ewp != NULL)
+	//Otherwise, add it
+	int idx = find_item_with_string(Engine_wash_info, &engine_wash_info::name, ewt.name);
+	if (idx >= 0)
 	{
+		ewp = &Engine_wash_info[idx];
+
 		if(replace)
 		{
 			nprintf(("Warning", "More than one version of engine wash %s exists; using newer version.", ewt.name));
@@ -1039,7 +1039,7 @@ static void parse_engine_wash(bool replace)
 			return;
 		}
 		Engine_wash_info.push_back(ewt);
-		ewp = &Engine_wash_info[Num_engine_wash_types++];
+		ewp = &Engine_wash_info.back();
 	}
 
 
@@ -3804,13 +3804,18 @@ static void parse_ship_values(ship_info* sip, const bool is_template, const bool
 		if (!optional_string("+noreplace")) {
 			// clear flags since we might have a modular table
 			// clear only those which are actually set in the flags
-			bool has_afterburner = sip->flags[Ship::Info_Flags::Afterburner];
-			bool draw_weapon_models = sip->flags[Ship::Info_Flags::Draw_weapon_models];
-			bool has_display_name = sip->flags[Ship::Info_Flags::Has_display_name];
-			sip->flags.reset();
-			sip->flags.set(Ship::Info_Flags::Afterburner, has_afterburner);
-			sip->flags.set(Ship::Info_Flags::Draw_weapon_models, draw_weapon_models);
-			sip->flags.set(Ship::Info_Flags::Has_display_name, has_display_name);
+			// be careful to keep this up to date with any flag that $Flags itself cannot set
+			const Ship::Info_Flags preset_si_flag_defs[] = {
+				Ship::Info_Flags::Afterburner,
+				Ship::Info_Flags::Draw_weapon_models,
+				Ship::Info_Flags::Has_display_name,
+				Ship::Info_Flags::Has_awacs,
+				Ship::Info_Flags::Allow_landings
+			};
+
+			flagset<Ship::Info_Flags> cleared_si_flags;
+			cleared_si_flags.set_multiple_from_source(sip->flags, std::begin(preset_si_flag_defs), std::end(preset_si_flag_defs));
+			sip->flags = cleared_si_flags;
 		}
 
 		for (const auto &flag : ship_strings)
@@ -5001,7 +5006,7 @@ static void parse_ship_values(ship_info* sip, const bool is_template, const bool
 					sp->secondary_bank_capacity[i] = 0;
 				}
 
-				sp->engine_wash_pointer = NULL;
+				sp->engine_wash_index = -1;
 				
 				sp->alive_snd = gamesnd_id();
 				sp->dead_snd = gamesnd_id();
@@ -5099,9 +5104,9 @@ static void parse_ship_values(ship_info* sip, const bool is_template, const bool
 			if (optional_string("$Engine Wash:")) {
 				stuff_string(name_tmp, F_NAME, sizeof(name_tmp));
 				// get and set index
-				sp->engine_wash_pointer = get_engine_wash_pointer(name_tmp);
+				sp->engine_wash_index = find_item_with_string(Engine_wash_info, &engine_wash_info::name, name_tmp);
 
-				if(sp->engine_wash_pointer == NULL)
+				if (sp->engine_wash_index < 0)
 					WarningEx(LOCATION,"Invalid engine wash name %s specified for subsystem %s in %s '%s'", name_tmp, sp->subobj_name, info_type_name, sip->name);
 			}
 
@@ -5252,7 +5257,16 @@ static void parse_ship_values(ship_info* sip, const bool is_template, const bool
                     sp->flags |= tmp_flags;
                 }
                 else {
-                    sp->flags = tmp_flags;
+					// be careful to keep this up to date with any flag that $Flags itself cannot set
+					const Model::Subsystem_Flags preset_subsys_flag_defs[] = {
+						Model::Subsystem_Flags::Turret_barrel_fov_overridden,
+						Model::Subsystem_Flags::Turret_base_fov_overridden,
+						Model::Subsystem_Flags::Turret_max_fov_overridden
+					};
+
+					flagset<Model::Subsystem_Flags> preset_subsys_flags;
+					preset_subsys_flags.set_multiple_from_source(sp->flags, std::begin(preset_subsys_flag_defs), std::end(preset_subsys_flag_defs));
+					sp->flags = tmp_flags | preset_subsys_flags;
                 }
 
                 if (!errors.empty()) {
@@ -5368,20 +5382,6 @@ static void parse_ship_values(ship_info* sip, const bool is_template, const bool
 	for ( int i = 0; i < n_subsystems; i++ ){
 		sip->subsystems[orig_n_subsystems+i] = subsystems[i];
 	}
-}
-
-static engine_wash_info *get_engine_wash_pointer(char *engine_wash_name)
-{
-	for(int i = 0; i < Num_engine_wash_types; i++)
-	{
-		if(!stricmp(engine_wash_name, Engine_wash_info[i].name))
-		{
-			return &Engine_wash_info[i];
-		}
-	}
-
-	//Didn't find anything.
-	return NULL;
 }
 
 static void parse_ship_type(const char *filename, const bool replace)
@@ -5845,6 +5845,71 @@ static bool ballistic_possible_for_this_ship(const ship_info *sip)
 }
 
 /**
+ * Returns the name of the first subsystem in one ship class that another class lacks, or nullptr if there is none
+ */
+static const char *find_missing_subsys(const ship_info *owner, const ship_info *other)
+{
+	for (int i = 0; i < owner->n_subsystems; ++i)
+	{
+		if (ship_class_find_subsys(other, owner->subsystems[i].subobj_name) < 0)
+			return owner->subsystems[i].subobj_name;
+	}
+
+	return nullptr;
+}
+
+/**
+ * Ship classes that share a model share the model's subsystem data, which is indexed by subsystem position,
+ * so every class using a model should list the same subsystems in the same order
+ */
+static void ship_check_shared_model_subsystems()
+{
+	SCP_unordered_map<SCP_string, const ship_info*, SCP_string_lcase_hash, SCP_string_lcase_equal_to> first_class_for_model;
+
+	for (const auto &si : Ship_info)
+	{
+		if (!VALID_FNAME(si.pof_file))
+			continue;
+
+		auto result = first_class_for_model.emplace(si.pof_file, &si);
+		if (result.second)
+			continue;
+
+		auto first = result.first->second;
+
+		auto owner = &si;
+		auto other = first;
+		auto missing = find_missing_subsys(owner, other);
+		if (missing == nullptr)
+		{
+			std::swap(owner, other);
+			missing = find_missing_subsys(owner, other);
+		}
+
+		if (missing != nullptr)
+		{
+			Warning(LOCATION, "Ship classes '%s' and '%s' share the model '%s', but '%s' has the subsystem '%s' and '%s' does not.\n\n"
+				"Ship classes that share a model should list the same subsystems in the same order.  Otherwise, engine effects "
+				"may use the wrong subsystem, and a ship may fail to load if its class has subsystems the other class lacks.",
+				first->name, si.name, si.pof_file, owner->name, missing, other->name);
+			continue;
+		}
+
+		for (int i = 0; i < first->n_subsystems && i < si.n_subsystems; ++i)
+		{
+			if (subsystem_stricmp(first->subsystems[i].subobj_name, si.subsystems[i].subobj_name) != 0)
+			{
+				Warning(LOCATION, "Ship classes '%s' and '%s' share the model '%s', but subsystem %d is '%s' on '%s' and '%s' on '%s'.\n\n"
+					"Ship classes that share a model should list the same subsystems in the same order.  Otherwise, engine effects "
+					"may use the wrong subsystem.",
+					first->name, si.name, si.pof_file, i + 1, first->subsystems[i].subobj_name, first->name, si.subsystems[i].subobj_name, si.name);
+				break;
+			}
+		}
+	}
+}
+
+/**
  * Clean up ship entries, making sure various flags and settings are correct
  */
 static void ship_parse_post_cleanup()
@@ -5950,6 +6015,8 @@ static void ship_parse_post_cleanup()
 		}
 	}
 
+	ship_check_shared_model_subsystems();
+
 	// check also target groups here
 	size_t n_tgt_groups = Ai_tp_list.size();
 
@@ -6045,7 +6112,7 @@ void ship_init()
 
 		//ships.tbl
 		{			
-			Num_engine_wash_types = 0;
+			Engine_wash_info.clear();
 			strcpy_s(default_player_ship, "");
 
 			//Parse main TBL first
@@ -7293,28 +7360,33 @@ static void ship_copy_subsystem_fixup(ship_info *sip)
 	// if we need to get information for all our subsystems, we need to find another ship with the same model
 	// number as our own and that has the model information
 	for ( auto it = Ship_info.begin(); it != Ship_info.end(); ++it ) {
-		model_subsystem *source_msp, *dest_msp;
-
-		if ( (it->model_num != model_num) || (&(*it) == sip) ){
+		// a class with no subsystems can neither provide nor receive any subsystem data
+		if ( (it->model_num != model_num) || (&(*it) == sip) || (it->n_subsystems == 0) ){
 			continue;
 		}
 
-		// see if this ship has subsystems and a model for the subsystems.  We only need check the first
-		// subsystem since previous error checking would have trapped its loading as an error.
-		Assert( it->n_subsystems == sip->n_subsystems );
-
-		source_msp = &(it->subsystems[0]);
-		dest_msp = &(sip->subsystems[0]);
-		if (source_msp->model_num != -1) {
-			model_copy_subsystems( sip->n_subsystems, dest_msp, source_msp );
-		} else if (dest_msp->model_num != -1) {
-			model_copy_subsystems( sip->n_subsystems, source_msp, dest_msp );
+		// check the first subsystem to see which of the two classes, if either, has been linked to the model.  A partly
+		// linked class is usable as a source because model_copy_subsystems skips its unlinked subsystems.
+		if (it->subsystems[0].model_num != -1) {
+			model_copy_subsystems( sip, &(*it) );
+		} else if (sip->subsystems[0].model_num != -1) {
+			model_copy_subsystems( &(*it), sip );
 		} else {
 			// if none were found try finding a another ship to copy the data from
 			continue;
 		}
 		sip->flags.set(Ship::Info_Flags::Path_fixup);
-		break;
+
+		// a class with a different subsystem list may link only some of ours, so keep looking until all are linked
+		bool all_linked = true;
+		for (int i = 0; i < sip->n_subsystems; i++) {
+			if (sip->subsystems[i].model_num == -1) {
+				all_linked = false;
+				break;
+			}
+		}
+		if (all_linked)
+			break;
 	}
 
 }
@@ -22017,14 +22089,32 @@ ship_subsys* ship_get_subsys_for_submodel(ship* shipp, int submodel)
 	if (submodel == -1)
 		return nullptr;
 
-	auto pm = model_get(Ship_info[shipp->ship_info_index].model_num);
+	auto sip = &Ship_info[shipp->ship_info_index];
+	auto pm = model_get(sip->model_num);
 	Assertion(submodel >= 0 && submodel < pm->n_models, "Ship %s submodel index %d is out of range!", shipp->ship_name, submodel);
 
 	// no associated subsystem
-	if (pm->submodel[submodel].subsys_num == -1)
+	int subsys_num = pm->submodel[submodel].subsys_num;
+	if (subsys_num == -1)
 		return nullptr;
 
-	return ship_get_indexed_subsys(shipp, pm->submodel[submodel].subsys_num);
+	auto is_match = [sip, submodel](int index)
+	{
+		const auto &ms = sip->subsystems[index];
+		return ms.subobj_num == submodel || ms.turret_gun_sobj == submodel;
+	};
+
+	// the stored index belongs to the class that loaded the model, so it may not be right for this class
+	if (subsys_num < sip->n_subsystems && is_match(subsys_num))
+		return ship_get_indexed_subsys(shipp, subsys_num);
+
+	for (int i = 0; i < sip->n_subsystems; ++i)
+	{
+		if (is_match(i))
+			return ship_get_indexed_subsys(shipp, i);
+	}
+
+	return nullptr;
 }
 
 /**
