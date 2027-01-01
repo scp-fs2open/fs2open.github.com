@@ -133,10 +133,18 @@ ADE_FUNC(getCollisionNormal, l_ColInfo, "[boolean local]", "The collision normal
 		if (!local)
 		{
 			vec3d normal;
-			auto pmi = model_get_instance(collide->model_instance_num);
-			auto pm = model_get(pmi->model_num);
 
-			model_instance_local_to_global_dir(&normal, &collide->hit_normal, pm, pmi, collide->hit_submodel, collide->orient);
+			if (collide->model_instance_num >= 0)
+			{
+				auto pmi = model_get_instance(collide->model_instance_num);
+				auto pm = model_get(pmi->model_num);
+
+				model_instance_local_to_global_dir(&normal, &collide->hit_normal, pm, pmi, collide->hit_submodel, collide->orient);
+			}
+			else
+			{
+				model_local_to_global_dir(&normal, &collide->hit_normal, collide->model_num, collide->hit_submodel, collide->orient);
+			}
 
 			return ade_set_args(L, "o", l_Vector.Set(normal));
 		}
