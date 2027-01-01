@@ -25953,6 +25953,10 @@ int sexp_special_training_check(int node)
 	if (num == SPECIAL_CHECK_TRAINING_FAILURE)
 		return Training_failure ? SEXP_TRUE : SEXP_FALSE;
 
+	// arrival cues are also checked while the mission loads, before there is a player
+	if (Player_obj == nullptr || Player_ship == nullptr || Player_ai == nullptr)
+		return SEXP_FALSE;
+
 	// To MK: do whatever you want with this number here.
 	rtn = process_special_sexps(num);
 
