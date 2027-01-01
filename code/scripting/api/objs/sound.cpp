@@ -229,7 +229,7 @@ ADE_FUNC(setPanning, l_Sound, "number", "Sets the panning of this sound. Argumen
 
 
 ADE_FUNC(setPosition, l_Sound, "number value, boolean percent = true",
-		 "Sets the absolute position of the sound. If boolean argument is true then the value is given as a percentage.<br>"
+		 "Sets the absolute position of the sound. If boolean argument is true then the value is a fraction of the sound from 0 to 1, otherwise it is in seconds.<br>"
 			 "This operation fails if there is no backing soundentry!",
 		 "boolean", "true if successful, false otherwise")
 {
@@ -242,12 +242,7 @@ ADE_FUNC(setPosition, l_Sound, "number value, boolean percent = true",
 	if (!sh->isValidWithEntry())
 		return ADE_RETURN_FALSE;
 
-	if (val <= 0.0f)
-		return ADE_RETURN_FALSE;
-
-	snd_set_pos(sh->getSignature(), val, percent);
-
-	return ADE_RETURN_TRUE;
+	return ade_set_args(L, "b", snd_set_pos(sh->getSignature(), val, percent));
 }
 
 ADE_FUNC(rewind, l_Sound, "number", "Rewinds the sound by the given number of seconds<br>"
@@ -261,12 +256,10 @@ ADE_FUNC(rewind, l_Sound, "number", "Rewinds the sound by the given number of se
 	if (!sh->isValidWithEntry())
 		return ADE_RETURN_FALSE;
 
-	if (val <= 0.0f)
+	if (!(val > 0.0f))
 		return ADE_RETURN_FALSE;
 
-	snd_rewind(sh->getSignature(), val);
-
-	return ADE_RETURN_TRUE;
+	return ade_set_args(L, "b", snd_rewind(sh->getSignature(), val));
 }
 
 ADE_FUNC(skip, l_Sound, "number", "Skips the given number of seconds of the sound<br>"
@@ -280,12 +273,10 @@ ADE_FUNC(skip, l_Sound, "number", "Skips the given number of seconds of the soun
 	if (!sh->isValidWithEntry())
 		return ADE_RETURN_FALSE;
 
-	if (val <= 0.0f)
+	if (!(val > 0.0f))
 		return ADE_RETURN_FALSE;
 
-	snd_ffwd(sh->getSignature(), val);
-
-	return ADE_RETURN_TRUE;
+	return ade_set_args(L, "b", snd_ffwd(sh->getSignature(), val));
 }
 
 ADE_FUNC(isPlaying, l_Sound, NULL, "Checks if this handle is currently playing", "boolean", "true if playing, false if otherwise")

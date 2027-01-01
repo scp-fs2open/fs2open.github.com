@@ -1530,6 +1530,17 @@ void ds_set_position(int channel_id, unsigned int offset)
 		return;
 	}
 
+	// OpenAL rejects an offset at the buffer's end, so the end of the sound means its last frame
+	int sid = Channels[channel_id].sid;
+	if ( (sid >= 0) && (static_cast<size_t>(sid) < sound_buffers.size()) ) {
+		const auto& buf = sound_buffers[sid];
+		const auto frame = static_cast<unsigned int>((buf.bits_per_sample / 8) * buf.nchannels);
+		const auto size = static_cast<unsigned int>(buf.nbytes);
+		if ( (frame > 0) && (size >= frame) && (offset > size - frame) ) {
+			offset = size - frame;
+		}
+	}
+
 	OpenAL_ErrorPrint( alSourcei(Channels[channel_id].source_id, AL_BYTE_OFFSET, offset) );
 }
 
