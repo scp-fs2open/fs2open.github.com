@@ -9208,7 +9208,10 @@ void weapon_mark_as_used(int weapon_type)
 		used_weapons[weapon_type]++;
 		if (Weapon_info[weapon_type].num_substitution_patterns > 0) {
 			for (size_t i = 0; i < Weapon_info[weapon_type].num_substitution_patterns; i++) {
-				used_weapons[Weapon_info[weapon_type].weapon_substitution_pattern[i]]++;
+				// this is -1 for "none"
+				int idx = Weapon_info[weapon_type].weapon_substitution_pattern[i];
+				if (idx >= 0)
+					used_weapons[idx]++;
 			}
 		}
 	}
@@ -9406,7 +9409,9 @@ bool weapon_page_in(int weapon_type)
 	// Make sure substitution weapons are paged in as well
 	if (Weapon_info[weapon_type].num_substitution_patterns > 0) {
 		for (size_t i = 0; i < Weapon_info[weapon_type].num_substitution_patterns; i++) {
-			page_in_weapons.push_back(Weapon_info[weapon_type].weapon_substitution_pattern[i]);
+			int idx = Weapon_info[weapon_type].weapon_substitution_pattern[i];
+			if (idx >= 0)
+				page_in_weapons.push_back(idx);
 		}
 	}
 
