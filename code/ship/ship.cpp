@@ -7353,7 +7353,7 @@ void ship_subsys::clear()
 	parent_objnum = -1;
 	parent_subsys_index = -1;
 
-	sub_name[0] = 0;
+	display_name = "";
 	current_hits = max_hits = 0.0f;
 
     flags.reset();
@@ -7520,12 +7520,7 @@ static int subsys_set(int objnum, int ignore_subsys_info)
 		}
 
 		// if the table has set an alt name copy it
-		if (ship_system->system_info->alt_sub_name[0] != '\0') {
-			strcpy_s(ship_system->sub_name, ship_system->system_info->alt_sub_name);
-		}
-		else {
-			memset(ship_system->sub_name, '\0', sizeof(ship_system->sub_name));
-		}
+		ship_system->set_display_name(ship_system->system_info->alt_sub_name);
 
 		// copy subsystem target priorities stuff
 		ship_system->num_target_priorities = ship_system->system_info->num_target_priorities;
@@ -17487,23 +17482,24 @@ ship_subsys *ship_get_closest_subsys_in_sight(const ship *sp, int subsys_type, c
 	return closest_in_sight_subsys;
 }
 
-const char *ship_subsys_get_name(const ship_subsys *ss)
+const char* ship_subsys::get_display_name() const
 {
-	if( ss->sub_name[0] != '\0' )
-		return ss->sub_name;
+	if (has_display_name())
+		return display_name.c_str();
 	else
-		return ss->system_info->name;
+		return system_info->name;
 }
 
-bool ship_subsys_has_instance_name(const ship_subsys *ss)
+bool ship_subsys::has_display_name() const
 {
-	if( ss->sub_name[0] != '\0' )
-		return true;
-	else
-		return false;
+	return flags[Ship::Subsystem_Flags::Has_display_name];
 }
 
-void ship_subsys_set_name(ship_subsys* ss, const char* n_name) { SCP_truncate_copy(ss->sub_name, n_name); }
+void ship_subsys::set_display_name(const char* new_name)
+{
+	display_name = new_name;
+	flags.set(Ship::Subsystem_Flags::Has_display_name, !display_name.empty());
+}
 
 //from aiturret.cpp. Less include...problems...this way.
 extern flagset<Weapon::Info_Flags> turret_weapon_aggregate_flags(const ship_weapon *swp);
@@ -17578,10 +17574,10 @@ const char *get_turret_subsys_name(const ship_weapon *swp)
 const char *ship_subsys_get_name_on_hud(const ship_subsys *ss)
 {
 	// get turret subsys name
-	if (ss->system_info->type == SUBSYSTEM_TURRET && !ship_subsys_has_instance_name(ss))
+	if (ss->system_info->type == SUBSYSTEM_TURRET && !ss->has_display_name())
 		return get_turret_subsys_name(&ss->weapons);
 	else
-		return ship_subsys_get_name(ss);
+		return ss->get_display_name();
 }
 
 const char *ship_subsys_get_canonical_name(const ship_subsys *ss)

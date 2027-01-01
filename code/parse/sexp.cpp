@@ -21906,7 +21906,7 @@ void sexp_change_subsystem_name(int node)
 		//Get the new subsystem name
 		auto subsystem_to_rename = ship_get_subsys(ship_entry->shipp(), CTEXT(node));
 		if (subsystem_to_rename != nullptr) {
-			ship_subsys_set_name(subsystem_to_rename, new_name); 
+			subsystem_to_rename->set_display_name(new_name);
 	
 			if (MULTIPLAYER_MASTER) {
 				Current_sexp_network_packet.send_string(CTEXT(node)); 
@@ -21933,7 +21933,7 @@ void multi_sexp_change_subsystem_name()
 	while (Current_sexp_network_packet.get_string(subsys_name)) {
 		subsystem_to_rename = ship_get_subsys(shipp, subsys_name);
 		if (subsystem_to_rename != nullptr) {
-			ship_subsys_set_name(subsystem_to_rename, new_name);
+			subsystem_to_rename->set_display_name(new_name);
 		}
 	}
 }

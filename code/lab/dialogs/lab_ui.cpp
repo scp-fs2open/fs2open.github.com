@@ -1166,12 +1166,8 @@ void LabUi::build_subsystem_list(object* objp, ship* shipp) const {
 			if (show_subsys.size() <= subsys_index)
 				show_subsys.push_back(false);
 
-			auto subsys_name_tmp = cur_subsys->sub_name;
-			if (strlen(subsys_name_tmp) == 0)
-				subsys_name_tmp = cur_subsys->system_info->name;
-
 			SCP_string subsys_name;
-			sprintf(subsys_name, "%s (%i)", subsys_name_tmp, (int)subsys_index);
+			sprintf(subsys_name, "%s (%i)", cur_subsys->get_display_name(), (int)subsys_index);
 
 			build_subsystem_list_entry(subsys_name, show_subsys, subsys_index, cur_subsys, objp, shipp);
 

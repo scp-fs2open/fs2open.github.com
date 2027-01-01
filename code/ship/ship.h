@@ -373,7 +373,7 @@ public:
 	int			parent_objnum;						// objnum of the parent ship
 	int			parent_subsys_index;				// index of this subsystem in the parent ship's linked list -- Do not access manually, use parent_subsys_index() as this may not yet be cached.
 
-	char		sub_name[NAME_LENGTH];					//WMC - Name that overrides name of original
+	SCP_string	display_name;							// display another name for the subsystem
 	float		current_hits;							// current number of hits this subsystem has left.
 	float		max_hits;
 
@@ -471,6 +471,10 @@ public:
 	{}
 
 	void clear();
+
+	const char* get_display_name() const;
+	bool has_display_name() const;
+	void set_display_name(const char* new_name);
 };
 
 // The head sentinel of a ship's intrusive subsystem list.  The sentinel's
@@ -1991,10 +1995,6 @@ extern int ship_get_num_subsys(const ship *shipp);
 extern ship_subsys *ship_get_closest_subsys_in_sight(const ship *sp, int subsys_type, const vec3d *attacker_pos);
 
 //WMC
-const char *ship_subsys_get_name(const ship_subsys *ss);
-bool ship_subsys_has_instance_name(const ship_subsys *ss);
-void ship_subsys_set_name(ship_subsys* ss, const char* n_name);
-
 const char *ship_subsys_get_name_on_hud(const ship_subsys *ss);
 const char *ship_subsys_get_canonical_name(const ship_subsys *ss);
 

@@ -1808,7 +1808,7 @@ void HudGaugeTargetBox::renderTargetShipInfo(object *target_objp, bool config)
 
 		maybeFlashElement(TBOX_FLASH_SUBSYS);
 
-		sprintf(outstr, "%s", ship_subsys_get_name_on_hud(Player_ai->targeted_subsys));
+		SCP_truncate_copy(outstr, ship_subsys_get_name_on_hud(Player_ai->targeted_subsys));
 
 		char *p_line;
 		// hence pipe shall be the linebreak

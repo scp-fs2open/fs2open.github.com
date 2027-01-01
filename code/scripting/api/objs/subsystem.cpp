@@ -58,7 +58,7 @@ ADE_FUNC(__tostring, l_Subsystem, NULL, "Returns name of subsystem", "string", "
 	if (!sso->isValid())
 		return ade_set_error(L, "s", "");
 
-	return ade_set_args(L, "s", ship_subsys_get_name(sso->ss));
+	return ade_set_args(L, "s", sso->ss->get_display_name());
 }
 
 ADE_FUNC(__eq, l_Subsystem, "subsystem, subsystem", "Checks if the two subsystem handles refer to the same subsystem", "boolean", "true if equal, false otherwise")
@@ -398,10 +398,10 @@ ADE_VIRTVAR(Name, l_Subsystem, "string", "Subsystem name", "string", "Subsystem 
 
 	if(ADE_SETTING_VAR && s != NULL && strlen(s))
 	{
-		ship_subsys_set_name(sso->ss, s);
+		sso->ss->set_display_name(s);
 	}
 
-	return ade_set_args(L, "s", ship_subsys_get_name(sso->ss));
+	return ade_set_args(L, "s", sso->ss->get_display_name());
 }
 
 ADE_VIRTVAR(NameOnHUD, l_Subsystem, "string", "Subsystem name as it would be displayed on the HUD", "string", "Subsystem name on HUD, or an empty string if handle is invalid")
@@ -434,6 +434,22 @@ ADE_VIRTVAR(CanonicalName, l_Subsystem, "string", "Canonical subsystem name that
 		LuaError(L, "Setting the CanonicalName is not allowed!");
 
 	return ade_set_args(L, "s", ship_subsys_get_canonical_name(sso->ss));
+}
+
+ADE_VIRTVAR(DisplayName, l_Subsystem, "string", "Subsystem display name", "string", "The display name of the subsystem or empty if there is no display string")
+{
+	ship_subsys_h *sso = nullptr;
+	const char* s = nullptr;
+	if (!ade_get_args(L, "o|s", l_Subsystem.GetPtr(&sso), &s))
+		return ade_set_error(L, "s", "");
+
+	if (!sso->isValid())
+		return ade_set_error(L, "s", "");
+
+	if (ADE_SETTING_VAR && s != nullptr)
+		sso->ss->set_display_name(s);
+
+	return ade_set_args(L, "s", sso->ss->display_name.c_str());
 }
 
 ADE_VIRTVAR(NumFirePoints, l_Subsystem, "number", "Number of firepoints", "number", "Number of fire points, or 0 if handle is invalid")

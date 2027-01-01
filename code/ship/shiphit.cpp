@@ -371,13 +371,9 @@ void do_subobj_destroyed_stuff( ship *ship_p, ship_subsys *subsys, const vec3d* 
 			if (strlen(psub->alt_dmg_sub_name))
 				HUD_printf(XSTR( "Your %s subsystem has been destroyed", 499), psub->alt_dmg_sub_name);
 			else {
-				char r_name[NAME_LENGTH];
-				strcpy_s(r_name, ship_subsys_get_name(subsys));
-				for (i = 0; r_name[i] > 0; i++) {
-					if (r_name[i] == '|')
-						r_name[i] = ' ';
-				}
-				HUD_printf(XSTR( "Your %s subsystem has been destroyed", 499), r_name );
+				SCP_string r_name = subsys->get_display_name();
+				std::replace(r_name.begin(), r_name.end(), '|', ' ');
+				HUD_printf(XSTR( "Your %s subsystem has been destroyed", 499), r_name.c_str() );
 			}
 		}
 	}
