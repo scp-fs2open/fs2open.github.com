@@ -33,8 +33,9 @@ bool fetchSurface(ivec2 pixel, vec3 direction, out RtSurface surface)
 	float depth = -uncompress_depth_value(stored.z);
 	float forward = dot(direction, viewForward.xyz);
 	float distance = depth / forward;
-	// Two steps of the half float
-	float range = (0.02 + 2.0 * abs(depth + uncompress_depth_value(stored.z * (1.0 + 1.0 / 1024.0)))) / forward;
+	// Two steps of the half float. Below 2^-14 (from 1570 m to approximately 1850 m), it is denormal and has a constant step.
+	float storedStep = max(abs(stored.z) / 1024.0, exp2(-24.0));
+	float range = (0.02 + 2.0 * abs(depth + uncompress_depth_value(stored.z + sign(stored.z) * storedStep))) / forward;
 
 	vec4 normal = texelFetch(gbuffer[2], pixel, 0);
 	vec4 specular = texelFetch(gbuffer[3], pixel, 0);
