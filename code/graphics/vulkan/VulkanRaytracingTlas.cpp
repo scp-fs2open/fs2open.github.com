@@ -139,22 +139,21 @@ static void setRecordMaterial(RtGeometryRecord& record, const model_material& ma
 		}
 		record.textures[index] = packTextureRef(ref);
 		record.flags |= RtGeometryRecord::FIRST_TEXTURE << index;
+		if (index == RtGeometryRecord::BASE && ref.canBeTransparent) {
+			record.flags |= RtGeometryRecord::ALPHA_TEST;
+		}
 	};
 
-	const int base = material.get_texture_map(TM_BASE_TYPE);
 	const int misc = material.get_texture_map(TM_MISC_TYPE);
 	bool is_spec_gloss = false;
 	const int specular = material.get_specular_map(&is_spec_gloss);
 
-	setTexture(RtGeometryRecord::BASE, base);
+	setTexture(RtGeometryRecord::BASE, material.get_texture_map(TM_BASE_TYPE));
 	setTexture(RtGeometryRecord::GLOW, material.get_texture_map(TM_GLOW_TYPE));
 	setTexture(RtGeometryRecord::SPECULAR, specular);
 	setTexture(RtGeometryRecord::NORMAL, material.get_texture_map(TM_NORMAL_TYPE));
 	setTexture(RtGeometryRecord::AMBIENT, material.get_texture_map(TM_AMBIENT_TYPE));
 
-	if (base >= 0 && bm_has_alpha_channel(base)) {
-		record.flags |= RtGeometryRecord::ALPHA_TEST;
-	}
 	if (is_spec_gloss) {
 		record.flags |= RtGeometryRecord::SPEC_GLOSS;
 	}

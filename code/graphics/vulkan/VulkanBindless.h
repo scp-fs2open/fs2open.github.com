@@ -35,6 +35,7 @@ class VulkanBindlessTable {
 	struct TextureRef {
 		uint32_t slot = BindlessSlotAllocator::FALLBACK_SLOT;
 		uint32_t layer = 0; // the animation frame
+		bool canBeTransparent = false; // see textureCanBeTransparent()
 	};
 
 	/**

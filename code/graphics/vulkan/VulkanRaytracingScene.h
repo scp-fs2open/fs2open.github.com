@@ -19,7 +19,7 @@ struct RtGeometryRecord {
 	enum Flags : uint32_t {
 		LARGE_INDEX = 1 << 0, // 32-bit indices, otherwise 16-bit
 		REJECT = 1 << 1,      // Not an opaque surface in the raster path. Only shadow rays can hit it.
-		ALPHA_TEST = 1 << 2,  // The base texture has an alpha channel
+		ALPHA_TEST = 1 << 2,  // The base texture can have transparent texels
 		LIT = 1 << 3,
 		CULL_BACK_FACE = 1 << 4,
 		SPEC_GLOSS = 1 << 5, // The specular texture is a reflectance map with gloss in the alpha channel

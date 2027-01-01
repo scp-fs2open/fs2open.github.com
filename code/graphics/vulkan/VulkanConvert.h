@@ -114,6 +114,17 @@ vk::PipelineRasterizationStateCreateInfo createRasterizationState(
 	bool depthBiasEnabled = false,
 	bool depthClampEnabled = false);
 
+/**
+ * @brief Whether a sampled texel of a texture can have an alpha value below 1
+ *
+ * Use this for an alpha test that must agree with the raster shaders, which use the sampled alpha.
+ * bm_has_alpha_channel() is false for PCX and DXT1 files, although they can have transparent pixels.
+ *
+ * @param format The format of the image
+ * @param bpp The bits per pixel of the uploaded data. 24-bit data gets an opaque alpha channel.
+ */
+bool textureCanBeTransparent(vk::Format format, int bpp);
+
 // Non-dispatchable Vulkan handles (e.g. VkRenderPass) are pointers on 64-bit
 // platforms but plain uint64_t on 32-bit ones (VK_USE_64_BIT_PTR_DEFINES), so
 // the pointer/integer branch can't be collapsed into a single reinterpret_cast.

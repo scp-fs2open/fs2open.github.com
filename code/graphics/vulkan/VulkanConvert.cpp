@@ -291,5 +291,19 @@ vk::PipelineRasterizationStateCreateInfo createRasterizationState(
 	return info;
 }
 
+bool textureCanBeTransparent(vk::Format format, int bpp)
+{
+	switch (format) {
+	case vk::Format::eB8G8R8A8Unorm:
+		return bpp != 24;
+	case vk::Format::eR8Unorm:
+	case vk::Format::eEtc2R8G8B8UnormBlock:
+	case vk::Format::eEtc2R8G8B8SrgbBlock:
+		return false;
+	default:
+		return true;
+	}
+}
+
 } // namespace graphics::vulkan
 

@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include <math/vecmat.h>
+#include <graphics/vulkan/VulkanConvert.h>
 #include <graphics/vulkan/VulkanRaytracing.h>
 #include <bmpman/bmpman.h>
 #include <model/model.h>
@@ -95,6 +96,20 @@ TEST(VulkanRaytracingScene, RecordMatchesTheShaderLayout)
 	EXPECT_EQ(offsetof(RtGeometryRecord, teamBase), 52u);
 	EXPECT_EQ(offsetof(RtGeometryRecord, teamStripe), 64u);
 	EXPECT_EQ(sizeof(RtGeometryRecord), 80u);
+}
+
+// The alpha test of a ray must include PCX and DXT1 textures, for which bm_has_alpha_channel() is false
+TEST(VulkanRaytracingScene, AlphaTestFollowsTheUploadedFormat)
+{
+	using graphics::vulkan::textureCanBeTransparent;
+	EXPECT_TRUE(textureCanBeTransparent(vk::Format::eB8G8R8A8Unorm, 32));
+	EXPECT_TRUE(textureCanBeTransparent(vk::Format::eA1R5G5B5UnormPack16, 16));
+	EXPECT_TRUE(textureCanBeTransparent(vk::Format::eBc1RgbaUnormBlock, 24));
+	EXPECT_TRUE(textureCanBeTransparent(vk::Format::eBc3UnormBlock, 32));
+
+	EXPECT_FALSE(textureCanBeTransparent(vk::Format::eB8G8R8A8Unorm, 24));
+	EXPECT_FALSE(textureCanBeTransparent(vk::Format::eR8Unorm, 8));
+	EXPECT_FALSE(textureCanBeTransparent(vk::Format::eEtc2R8G8B8UnormBlock, 24));
 }
 
 class VulkanRaytracingVisibilityTest : public test::FSTestFixture {

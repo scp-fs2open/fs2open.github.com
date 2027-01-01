@@ -175,7 +175,7 @@ VulkanBindlessTable::TextureRef VulkanBindlessTable::getTexture(int bitmapHandle
 		return {};
 	}
 
-	return {result.slot, texture->arrayIndex};
+	return {result.slot, texture->arrayIndex, textureCanBeTransparent(texture->format, texture->bpp)};
 }
 
 uint32_t VulkanBindlessTable::releaseView(vk::ImageView view)
