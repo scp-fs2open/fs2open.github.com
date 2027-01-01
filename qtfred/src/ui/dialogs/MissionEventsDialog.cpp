@@ -86,6 +86,11 @@ MissionEventsDialog::MissionEventsDialog(QWidget* parent, EditorViewport* viewpo
 		ui->eventTree->clear();
 	});
 
+	connect(_model.get(), &MissionEventsDialogModel::messageRenamed, this,
+		[this](const SCP_string& old_name, const SCP_string& new_name) {
+			ui->eventTree->_actions.rename_message_nodes(old_name.c_str(), new_name.c_str());
+		});
+
 	connect(_model.get(), &MissionEventsDialogModel::subtreeAdded, this,
 		[this](const SCP_string& name, NodeImage image, int formula) {
 			auto h = ui->eventTree->insert(name.c_str(), image);
@@ -260,12 +265,7 @@ void MissionEventsDialog::initEventWidgets() {
 
 	ui->numberSumLabel->setForegroundRole(QPalette::PlaceholderText);
 
-	// otherwise Enter in the filter box presses OK and closes the editor
-	for (const auto key : {Qt::Key_Return, Qt::Key_Enter}) {
-		auto* toTree = new QShortcut(QKeySequence(key), ui->eventNameFilter);
-		toTree->setContext(Qt::WidgetShortcut);
-		connect(toTree, &QShortcut::activated, this, [this] { ui->eventTree->setFocus(); });
-	}
+	connect(ui->eventNameFilter, &QLineEdit::returnPressed, this, [this] { ui->eventTree->setFocus(); });
 
 	_model->setCurrentlySelectedEvent(-1);
 
@@ -332,6 +332,15 @@ void MissionEventsDialog::closeEvent(QCloseEvent* e)
 	}
 }
 
+void MissionEventsDialog::keyPressEvent(QKeyEvent* e)
+{
+	// otherwise Enter in a text box presses OK and closes the editor
+	if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) {
+		return;
+	}
+	QDialog::keyPressEvent(e);
+}
+
 void MissionEventsDialog::initMessageWidgets() {
 	initHeadCombo();
 	initWaveFilenames();
@@ -341,6 +350,7 @@ void MissionEventsDialog::initMessageWidgets() {
 	initMessageList();
 
 	ui->messageName->setMaxLength(NAME_LENGTH - 1);
+	connect(ui->messageName, &QLineEdit::returnPressed, this, [this] { ui->messageContent->setFocus(); });
 
 	if (auto* le = ui->aniCombo->lineEdit()) {
 		le->setMaxLength(MAX_FILENAME_LEN - 1);

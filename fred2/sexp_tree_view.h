@@ -74,7 +74,6 @@ public:
 	virtual SCP_string get_node_comment(int node_index) const;
 	virtual SCP_string get_item_comment(HTREEITEM h, int node_index) const;
 	void right_clicked();
-	int ctree_size;
 	virtual void build_tree();
 	void clear_tree(const char *op = nullptr);
 	void reset_handles();

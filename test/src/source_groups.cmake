@@ -94,6 +94,7 @@ add_file_folder("missioneditor"
     missioneditor/test_common.cpp
     missioneditor/test_mission_identity.cpp
     missioneditor/test_object_bounds.cpp
+    missioneditor/test_sexp_tree_actions.cpp
 )
 
 add_file_folder("missionui"

@@ -57,6 +57,13 @@ bool MissionEventsDialogModel::apply()
 		event.result = 0; // use this as a processed flag
 	}
 
+	// ship cues and goals can send messages too; the events' own tree already has the new names
+	for (const auto& name_pair : m_message_renames) {
+		update_sexp_references(name_pair.first.c_str(), name_pair.second.c_str(), OPF_MESSAGE);
+		update_sexp_references(name_pair.first.c_str(), name_pair.second.c_str(), OPF_MESSAGE_OR_STRING);
+	}
+	m_message_renames.clear();
+
 	// rename all sexp references to old events
 	for (int i = 0; i < static_cast<int>(m_events.size()); i++) {
 		if (m_sig[i] >= 0) {
@@ -1106,8 +1113,7 @@ void MissionEventsDialogModel::deleteMessage()
 	}
 
 	SCP_string buf = "<" + SCP_truncate_copy(m_messages[m_cur_msg].name, NAME_LENGTH - 3) + ">";
-	update_sexp_references(m_messages[m_cur_msg].name, buf.c_str(), OPF_MESSAGE);
-	update_sexp_references(m_messages[m_cur_msg].name, buf.c_str(), OPF_MESSAGE_OR_STRING);
+	renameMessageReferences(m_messages[m_cur_msg].name, buf);
 
 	m_messages.erase(m_messages.begin() + m_cur_msg);
 
@@ -1164,6 +1170,12 @@ void MissionEventsDialogModel::moveMessageToBottom()
 }
 
 
+void MissionEventsDialogModel::renameMessageReferences(const SCP_string& old_name, const SCP_string& new_name)
+{
+	m_message_renames.emplace_back(old_name, new_name);
+	Q_EMIT messageRenamed(old_name, new_name);
+}
+
 SCP_string MissionEventsDialogModel::getMessageName() const
 {
 	if (!SCP_vector_inbounds(m_messages, m_cur_msg)) {
@@ -1183,6 +1195,7 @@ void MissionEventsDialogModel::setMessageName(const SCP_string& name)
 	auto cut_name = SCP_truncate_copy(name, sizeof(msg.name) - 1);
 
 	if (!checkMessageNameConflict(cut_name)) {
+		renameMessageReferences(msg.name, cut_name);
 		strcpy_s(msg.name, cut_name.c_str());
 		set_modified();
 	}

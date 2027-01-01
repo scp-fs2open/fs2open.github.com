@@ -454,7 +454,6 @@ void SexpTreeActions::add_default_modifier(const sexp_container& container)
 // Otherwise, children are cleared and rebuilt with defaults via add_default_operator.
 void SexpTreeActions::add_or_replace_operator(int op, int replace_flag)
 {
-	int saved_index = _model.item_index;
 	if (replace_flag) {
 		if (_model.tree_nodes[_model.item_index].type & SEXPT_OPERATOR) {  // are both operators?
 			int op2 = get_operator_index(_model.tree_nodes[_model.item_index].text);
@@ -495,7 +494,7 @@ void SexpTreeActions::add_or_replace_operator(int op, int replace_flag)
 	for (int i = 0; i < Operators[op].min; i++)
 		add_default_operator(op, i);
 
-	_ui.ui_expand_item(_model.tree_nodes[saved_index].handle);
+	_ui.ui_expand_item(_model.tree_nodes[_model.item_index].handle);
 }
 
 // Add a single default argument for position 'argnum' of the operator at 'op_index'.
@@ -629,7 +628,7 @@ int SexpTreeActions::add_or_replace_typed_data(int data_idx, bool replace, int a
 
 	sexp_list_item* list = nullptr;
 	if (_model.tree_nodes[op_node].type & SEXPT_CONTAINER_DATA) {
-		if (replace && replace_count == 0) {
+		if (replace) {
 			list = _model._opf.get_container_modifiers(op_node);
 			Assertion(list, "get_container_modifiers returned null for container data node %d ('%s')", op_node, _model.tree_nodes[op_node].text);
 		} else {
@@ -1114,4 +1113,23 @@ bool SexpTreeActions::rename_container_nodes(const SCP_string& old_name, const S
 	}
 
 	return renamed_anything;
+}
+
+void SexpTreeActions::rename_message_nodes(const char* old_name, const char* new_name)
+{
+	constexpr int not_plain_text = SEXPT_OPERATOR | SEXPT_VARIABLE | SEXPT_CONTAINER_NAME | SEXPT_CONTAINER_DATA;
+
+	for (int i = 0; i < sz2i(_model.tree_nodes.size()); i++) {
+		auto& node = _model.tree_nodes[i];
+		if (!(node.type & SEXPT_STRING) || (node.type & not_plain_text) || stricmp(node.text, old_name) != 0) {
+			continue;
+		}
+
+		// a ship or an event may have the same name as the message
+		const int opf = _model.query_node_argument_type(i);
+		if (opf == OPF_MESSAGE || opf == OPF_MESSAGE_OR_STRING) {
+			strcpy_s(node.text, new_name);
+			_ui.ui_set_item_text(node.handle, node.text);
+		}
+	}
 }

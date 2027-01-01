@@ -36,6 +36,7 @@ class MissionEventsDialog: public QDialog, public SexpTreeEditorInterface {
 
   protected:
 	void closeEvent(QCloseEvent* event) override;
+	void keyPressEvent(QKeyEvent* event) override;
 
 private slots:
 	void on_okAndCancelButtons_accepted();

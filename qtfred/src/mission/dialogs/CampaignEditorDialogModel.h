@@ -149,6 +149,8 @@ class CampaignEditorDialogModel : public AbstractDialogModel {
 
 	// Sexp tree
 	void removeBranchByTreeId(int formula_id);
+	// Points the current mission's branch whose condition starts at old_formula to new_formula
+	void changeBranchFormula(int old_formula, int new_formula);
 
 	// Campaign Graph
 	const SCP_vector<CampaignMissionData>& getCampaignMissions() const;

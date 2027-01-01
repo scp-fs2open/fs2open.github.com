@@ -137,8 +137,11 @@ class MissionEventsDialogModel : public AbstractDialogModel {
 	void eventDeleteRequested();
 	void topLevelIndexRequested(int formula, int desired_index);
 	void annotationApplied(int key, const SCP_string& note, int r, int g, int b, bool has_color);
+	void messageRenamed(const SCP_string& old_name, const SCP_string& new_name);
 
   private:
+
+	void renameMessageReferences(const SCP_string& old_name, const SCP_string& new_name);
 
 	void initializeEvents();
 	void initializeEventAnnotations();
@@ -166,6 +169,7 @@ class MissionEventsDialogModel : public AbstractDialogModel {
 
 	SCP_vector<MMessage> m_messages;
 	int m_cur_msg = -1;
+	SCP_vector<std::pair<SCP_string, SCP_string>> m_message_renames; // old and new names, in order
 	int m_wave_id = -1;
 
 	SCP_vector<SCP_string> m_head_ani_list;

@@ -179,9 +179,12 @@ private:
 	void move_event(bool up, bool all_the_way);
 	void move_message(bool up, bool all_the_way);
 	void update_move_buttons();
+	void rename_message_references(const SCP_string &old_name, const SCP_string &new_name);
+	SCP_string unique_new_message_name() const;
 	SCP_vector<int> m_sig;
 	SCP_vector<mission_event> m_events;
 	SCP_vector<MMessage> m_messages;
+	SCP_vector<std::pair<SCP_string, SCP_string>> m_message_renames;	// old and new names, in order
 	SexpAnnotationModel m_annotation_model;
 	int m_wave_id;
 };
