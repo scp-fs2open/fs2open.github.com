@@ -819,6 +819,7 @@ void LabManager::changeDisplayedObject(LabMode mode, int info_index, int subtype
 			if (Weapon_info[CurrentClass].model_num != -1) {
 				ModelFilename = model_get(Weapon_info[CurrentClass].model_num)->filename;
 			}
+			createWeaponModelInstance();
 		}
 		break;
 	case LabMode::Asteroid: {
@@ -848,6 +849,19 @@ void LabManager::changeDisplayedObject(LabMode mode, int info_index, int subtype
 	Assert(CurrentObject != -1);
 
 	Renderer->getCurrentCamera()->displayedObjectChanged();
+}
+
+void LabManager::createWeaponModelInstance() const
+{
+	if (CurrentObject < 0 || Objects[CurrentObject].type != OBJ_WEAPON)
+		return;
+
+	auto& wp = Weapons[Objects[CurrentObject].instance];
+	const auto& wip = Weapon_info[wp.weapon_info_index];
+	if (wip.render_type == WRT_POF && wp.model_instance_num < 0) {
+		// weapon_delete() deletes the instance
+		wp.model_instance_num = model_create_instance(CurrentObject, wip.model_num);
+	}
 }
 
 void LabManager::changeShipInternal() {

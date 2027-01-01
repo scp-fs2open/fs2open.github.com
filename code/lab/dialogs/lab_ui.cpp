@@ -1758,6 +1758,20 @@ void LabUi::create_primary_weapon_anim_node(
 	}
 }
 
+// Show the material editor for the displayed object. An object without a model, for example a laser or a beam, shows
+// nothing. The object can also be gone, because a weapon can reach the end of its lifetime.
+static void build_object_material_editor()
+{
+	const int objnum = getLabManager()->CurrentObject;
+	if (objnum < 0)
+		return;
+
+	// the model comes from the instance, because a weapon can show its tech model
+	auto pmi = object_get_model_instance(&Objects[objnum]);
+	if (pmi != nullptr)
+		lab_material_editor_build(model_get(pmi->model_num), pmi);
+}
+
 void LabUi::show_object_options() const
 {
 	
@@ -1775,7 +1789,7 @@ void LabUi::show_object_options() const
 
 				build_model_info_box(sip, pm);
 
-				lab_material_editor_build(pm, model_get_instance(shipp->model_instance_num));
+				build_object_material_editor();
 
 				build_subsystem_list(objp, shipp);
 			}
@@ -1813,6 +1827,8 @@ void LabUi::show_object_options() const
 			with_CollapsingHeader("Weapon Info")
 			{
 				build_weapon_table_info_txtbox(wip);
+
+				build_object_material_editor();
 			}
 			
 			with_CollapsingHeader("Object Actions")
@@ -1881,6 +1897,8 @@ void LabUi::show_object_options() const
 					table_text.length(),
 					ImVec2(-FLT_MIN, GetTextLineHeight() * 16),
 					ImGuiInputTextFlags_ReadOnly);
+
+				build_object_material_editor();
 			}
 
 			with_CollapsingHeader("Object actions")
