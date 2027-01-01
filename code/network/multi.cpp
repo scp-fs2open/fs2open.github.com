@@ -497,7 +497,7 @@ void multi_client_check_server()
 
 
 // packets the server sends to a player joining a game in progress
-static bool is_ingame_joiner_packet(ubyte type)
+static bool is_ingame_joiner_packet(const ubyte type)
 {
 	return type == INGAME_NAK || type == SHIPS_INGAME_PACKET || type == WINGS_INGAME_PACKET || type == INGAME_SHIP_UPDATE ||
 		type == CAMPAIGN_UPDATE_INGAME;

@@ -82,6 +82,7 @@ struct header;
 #define INGAME_SHIP_LIST_EOL					3			// end of list
 #define INGAME_SHIP_PARSE_OBJECT				4			// a parse object whose class was swapped follows
 #define INGAME_SHIP_WING						5			// a wing's members, leader, totals, wave, gone mark
+#define INGAME_SHIP_SUPPORT_TALLY				6			// how many support ships the server has counted
 
 #define INGAME_WING_NEXT						0			// another wing to follow
 #define INGAME_WING_LIST_EOP					1			// end of packet

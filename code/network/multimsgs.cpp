@@ -2784,6 +2784,13 @@ void send_ship_create_packet( object *objp, bool is_support )
 	ADD_DATA(val);
 	if ( is_support ){
 		ADD_VECTOR( objp->pos );
+		ship* shipp = &Ships[objp->instance];
+		ADD_STRING( shipp->ship_name );
+		ADD_SHORT( static_cast<short>(shipp->ship_info_index) );
+		const auto team = static_cast<ubyte>(shipp->team);
+		ADD_DATA( team );
+		const ubyte no_shields = objp->flags[Object::Object_Flags::No_shields] ? 1 : 0;
+		ADD_DATA( no_shields );
 	}
 
 	// broadcast the packet	
@@ -2798,16 +2805,28 @@ void process_ship_create_packet( ubyte *data, header *hinfo )
 	p_object *objp;
 	vec3d pos = ZERO_VECTOR;
 	ubyte is_support;
+	char support_name[NAME_LENGTH] = "";
+	short support_class = -1;
+	ubyte support_team = 0;
+	ubyte support_no_shields = 0;
 
-	Assert ( !(Net_player->flags & NETINFO_FLAG_AM_MASTER) );
 	offset = HEADER_LENGTH;
 	GET_USHORT(signature);
 	GET_DATA(is_support);
 	if ( is_support ){
 		GET_VECTOR( pos );
+		GET_STRING( support_name );
+		GET_SHORT( support_class );
+		GET_DATA( support_team );
+		GET_DATA( support_no_shields );
 	}
 
 	PACKET_SET_SIZE();
+
+	// only the server creates ships, so one of these from a client is ignored
+	if (MULTIPLAYER_MASTER) {
+		return;
+	}
 
 	// find the name of this ship on ship ship arrival list.  if found, pass it to parse_object_create
 	if ( !is_support ) {
@@ -2818,9 +2837,9 @@ void process_ship_create_packet( ubyte *data, header *hinfo )
 			nprintf(("Network", "Ship with sig %d not found on ship arrival list -- not creating!!\n", signature));
 		}
 	} else {
-		// a joiner whose ship list went out after the support ship was called never got that call
-		if(Arriving_support_ship == NULL){
-			nprintf(("Network", "Skipping a support ship create that this client has no record of\n"));
+		// the server's name, class and team replace what this client worked out, or stand in if it never got the call
+		if (!mission_set_up_server_support_ship(support_name, support_class, support_team, support_no_shields != 0)) {
+			nprintf(("Network", "Support ship create ignored: its name, class or team is not valid here\n"));
 			return;
 		}
 		Arriving_support_ship->pos = pos;
@@ -2881,7 +2900,7 @@ void add_wing_membership(ubyte* data, int& packet_size, const wing* wingp)
 	ADD_USHORT(leader);
 }
 
-bool get_wing_membership(ubyte* data, int& offset, int bytes_available, wing_membership& members)
+bool get_wing_membership(ubyte* data, int& offset, const int bytes_available, wing_membership& members)
 {
 	ubyte count;
 	if (offset + static_cast<int>(sizeof(count)) > bytes_available) {
@@ -2890,14 +2909,19 @@ bool get_wing_membership(ubyte* data, int& offset, int bytes_available, wing_mem
 
 	GET_DATA(count);
 
-	if (count > MAX_SHIPS_PER_WING || offset + (count + 1) * static_cast<int>(sizeof(ushort)) > bytes_available) {
+	if (offset + (count + 1) * static_cast<int>(sizeof(ushort)) > bytes_available) {
 		return false;
 	}
 
-	members.count = count;
+	// read every entry so the rest of the packet stays in step; a server never sends more than a wing holds
+	members.count = std::min(static_cast<int>(count), MAX_SHIPS_PER_WING);
 
 	for (int i = 0; i < count; i++) {
-		GET_USHORT(members.sigs[i]);
+		ushort sig;
+		GET_USHORT(sig);
+		if (i < members.count) {
+			members.sigs[i] = sig;
+		}
 	}
 
 	GET_USHORT(members.leader);
@@ -2924,6 +2948,7 @@ void set_wing_membership(wing* wingp, const wing_membership& members)
 			continue;
 		}
 
+		// a signature listed twice keeps its first place
 		if (std::find(wingp->ship_index, wingp->ship_index + count, objp->instance) != wingp->ship_index + count) {
 			continue;
 		}
@@ -2955,7 +2980,7 @@ void set_wing_membership(wing* wingp, const wing_membership& members)
 }
 
 // send a packet indicating a wing of ships should be created
-void send_wing_create_packet( wing *wingp, int num_created, int num_requested, int skipped_positions, int pre_create_count, int pre_create_skipped )
+void send_wing_create_packet( wing *wingp, const int num_created, const int num_requested, const int skipped_positions, const int pre_create_count, const int pre_create_skipped )
 {
 	int packet_size, index, ship_instance;
 	ubyte data[MAX_PACKET_SIZE];
@@ -3094,6 +3119,11 @@ void process_ship_depart_packet( ubyte *data, header *hinfo )
 		return;
 	}
 
+	// a ship this client has already ended stays in the object list until it is deleted
+	if (objp->flags[Object::Object_Flags::Should_be_dead]) {
+		return;
+	}
+
 	switch (s_method) {
 		case SHIP_DEPARTED_BAY:
 		case SHIP_VANISHED:
@@ -3106,10 +3136,24 @@ void process_ship_depart_packet( ubyte *data, header *hinfo )
 			}
 			break;
 
+		// the server's copy has left; a client that started this warp-out ends it on its own timer
+		case SHIP_DEPARTED_WARP:
+			if (objp->type == OBJ_SHIP && !Ships[objp->instance].flags[Ship::Ship_Flags::Depart_warp]) {
+				nprintf(("Network", "%s has left on the server, removing it\n", Ships[objp->instance].ship_name));
+				ship_actually_depart(objp->instance, s_method);
+			}
+			break;
+
 		// assume standard warp out
-		default: 
-		// start warping him out
-		shipfx_warpout_start( objp );
+		default:
+			// an in-game joiner without a ship has no running clock or ship positions for the effect
+			if (Net_player->flags & NETINFO_FLAG_INGAME_JOIN) {
+				break;
+			}
+
+			// start warping him out
+			shipfx_warpout_start( objp );
+			break;
 	}
 }
 
@@ -5171,10 +5215,9 @@ void send_jump_into_mission_packet(net_player *pl)
 
 	// ingame joiners will get special data.  We need to tell them about the state of the mission, like paused,
 	// and possible other things.
-	if ( pl != NULL ) {
-		if ( pl->flags & NETINFO_FLAG_INGAME_JOIN ) {
-			ADD_INT(Netgame.game_state);
-		}
+	// pl is only given for an in-game joiner; an observer's join flag is already cleared here, so it can't be checked
+	if (pl != nullptr) {
+		ADD_INT(Netgame.game_state);
 	}
 	
 	// broadcast
@@ -5258,7 +5301,7 @@ const char *repair_text[] = {
 // the following two routines deal with updating and sending information regarding players
 // rearming and repairing during the game.  The process function calls the routines to deal with
 // setting flags and other interesting things.
-void send_repair_info_packet(object *repaired_objp, object *repair_objp, int code )
+void send_repair_info_packet(object* repaired_objp, object* repair_objp, int code, net_player* p)
 {
 	int packet_size = 0;
 	ushort repaired_signature, repair_signature;
@@ -5280,10 +5323,14 @@ void send_repair_info_packet(object *repaired_objp, object *repair_objp, int cod
 	ADD_DATA(cd);
 	ADD_USHORT( repaired_signature );
 	ADD_USHORT( repair_signature );
-	
-	multi_io_send_to_all_reliable(data, packet_size);
 
-	nprintf(("Network", "Repair: %s sent to all players (%s/%s)\n", repair_text[cd], Ships[repaired_objp->instance].ship_name, (repair_objp==NULL)?"<none>":Ships[repair_objp->instance].ship_name));
+	if (p == nullptr) {
+		multi_io_send_to_all_reliable(data, packet_size);
+	} else {
+		multi_io_send_reliable(p, data, packet_size);
+	}
+
+	nprintf(("Network", "Repair: %s sent (%s/%s)\n", repair_text[cd], Ships[repaired_objp->instance].ship_name, (repair_objp == nullptr) ? "<none>" : Ships[repair_objp->instance].ship_name));
 }
 
 void process_repair_info_packet(ubyte *data, header *hinfo)
@@ -5356,7 +5403,7 @@ void process_repair_info_packet(ubyte *data, header *hinfo)
 // sends information updating clients on certain AI information that clients will
 // need to know about to keep HUD information up to date.  objp is the object that we
 // are updating, and what is the type of stuff that we are updating.
-void send_ai_info_update_packet( object *objp, char what, object * other_objp )
+void send_ai_info_update_packet(object* objp, char what, object* other_objp, net_player* p)
 {
 	int packet_size;
 	ushort other_signature;
@@ -5372,7 +5419,9 @@ void send_ai_info_update_packet( object *objp, char what, object * other_objp )
 	aip = &Ai_info[Ships[objp->instance].ai_index];
 
 	// do an out here
-	if ( Ships[objp->instance].is_dying_or_departing())
+	// a departing ship sends no updates, except to one joining player, who built it docked as the mission file has it
+	if (Ships[objp->instance].flags[Ship::Ship_Flags::Dying] ||
+		((p == nullptr) && Ships[objp->instance].is_departing()))
 		return;
 
 	switch( what ) {
@@ -5477,7 +5526,12 @@ void send_ai_info_update_packet( object *objp, char what, object * other_objp )
 	}
 	
 	multi_rate_add(1, "aiu", packet_size);
-	multi_io_send_to_all_reliable(data, packet_size);
+
+	if (p == nullptr) {
+		multi_io_send_to_all_reliable(data, packet_size);
+	} else {
+		multi_io_send_reliable(p, data, packet_size);
+	}
 }
 
 // process an ai_info update packet.  Docking/undocking, ai orders, etc. are taken care of here.  This
@@ -5528,7 +5582,7 @@ void process_ai_info_update_packet( ubyte *data, header *hinfo)
 		other_objp = multi_get_network_object( other_net_signature );
 		
 		// if we don't have an object to work with, break out of loop
-		if ( !objp )
+		if ( !objp || !other_objp )
 			break;
 
 		ai_do_objects_undocked_stuff( objp, other_objp );
