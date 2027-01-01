@@ -548,7 +548,7 @@ SCP_vector<sexp_oper> Operators = {
 	{ "reverse-translating-subsystem",	OP_REVERSE_TRANSLATING_SUBSYSTEM,		2,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// Goober5000
 	{ "translating-subsys-set-speed",	OP_TRANSLATING_SUBSYS_SET_SPEED,		3,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// Goober5000
 	{ "trigger-submodel-animation",		OP_TRIGGER_SUBMODEL_ANIMATION,			4,	6,			SEXP_ACTION_OPERATOR,	},	// Goober5000
-	{ "change-subsystem-name",			OP_CHANGE_SUBSYSTEM_NAME,				3,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// Karajorma
+	{ "change-subsystem-display-name",	OP_CHANGE_SUBSYSTEM_DISPLAY_NAME,		3,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// Karajorma
 	{ "ship-subsys-targetable",			OP_SHIP_SUBSYS_TARGETABLE,				2,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// Goober5000
 	{ "ship-subsys-untargetable",		OP_SHIP_SUBSYS_UNTARGETABLE,			2,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// Goober5000
 	{ "ship-subsys-no-replace",			OP_SHIP_SUBSYS_NO_REPLACE,				3,	INT_MAX,	SEXP_ACTION_OPERATOR,	},	// FUBAR
@@ -4950,6 +4950,8 @@ int get_sexp()
 					strcpy_s(token, "change-ship-class");
 				else if (!stricmp(token, "radar-set-max-range"))
 					strcpy_s(token, "hud-set-max-targeting-range");
+				else if (!stricmp(token, "change-subsystem-name"))
+					strcpy_s(token, "change-subsystem-display-name");
 				else if (!stricmp(token, "ship-subsys-vanished"))
 					strcpy_s(token, "ship-subsys-vanish");
 				else if (!stricmp(token, "directive-is-variable"))
@@ -21880,7 +21882,7 @@ void sexp_deal_with_secondary_lock (int node, bool lock)
 }
 
 //Karajorma - Changes the subsystem name displayed on the HUD.  
-void sexp_change_subsystem_name(int node) 
+void sexp_change_subsystem_display_name(int node) 
 {
 	Assert (node != -1);
 
@@ -21921,7 +21923,7 @@ void sexp_change_subsystem_name(int node)
 	}
 }
 
-void multi_sexp_change_subsystem_name()
+void multi_sexp_change_subsystem_display_name()
 {
 	ship *shipp = nullptr;
 	char new_name[TOKEN_LENGTH];
@@ -30799,8 +30801,8 @@ int eval_sexp(int cur_node, int referenced_node)
 				sexp_val = sexp_get_hotkey(node);
 				break;
 
-			case OP_CHANGE_SUBSYSTEM_NAME:
-				sexp_change_subsystem_name(node);
+			case OP_CHANGE_SUBSYSTEM_DISPLAY_NAME:
+				sexp_change_subsystem_display_name(node);
 				sexp_val = SEXP_TRUE;
 				break;
 
@@ -31290,8 +31292,8 @@ void multi_sexp_eval()
 				multi_sexp_set_persona();
 				break; 
 			
-			case OP_CHANGE_SUBSYSTEM_NAME:
-				multi_sexp_change_subsystem_name();
+			case OP_CHANGE_SUBSYSTEM_DISPLAY_NAME:
+				multi_sexp_change_subsystem_display_name();
 				break;
 
 			case OP_SHIP_SUBSYS_NO_REPLACE:
@@ -32469,7 +32471,7 @@ int query_operator_return_type(int op)
 		case OP_RESET_ORDERS:
 		case OP_SET_PERSONA:
 		case OP_SET_MISSION_MOOD:
-		case OP_CHANGE_SUBSYSTEM_NAME:
+		case OP_CHANGE_SUBSYSTEM_DISPLAY_NAME:
 		case OP_SET_RESPAWNS:
 		case OP_ADD_REMOVE_HOTKEY:
 		case OP_SET_AFTERBURNER_ENERGY: 
@@ -34822,7 +34824,7 @@ int query_operator_argument_type(int op_index, int argnum)
 			else
 				return OPF_POSITIVE;
 
-		case OP_CHANGE_SUBSYSTEM_NAME:
+		case OP_CHANGE_SUBSYSTEM_DISPLAY_NAME:
 			if (argnum == 0) {
 				return OPF_SHIP;
 			}
@@ -37660,7 +37662,7 @@ int get_category(int op_id)
 		case OP_SET_FRIENDLY_DAMAGE_CAPS:
 		case OP_ALLOW_TREASON:
 		case OP_SHIP_COPY_DAMAGE:
-		case OP_CHANGE_SUBSYSTEM_NAME:
+		case OP_CHANGE_SUBSYSTEM_DISPLAY_NAME:
 		case OP_SET_PERSONA:
 		case OP_CHANGE_PLAYER_SCORE:
 		case OP_CHANGE_TEAM_SCORE:
@@ -38067,7 +38069,7 @@ int get_subcategory(int op_id)
 		case OP_REVERSE_TRANSLATING_SUBSYSTEM:
 		case OP_TRANSLATING_SUBSYS_SET_SPEED:
 		case OP_TRIGGER_SUBMODEL_ANIMATION:
-		case OP_CHANGE_SUBSYSTEM_NAME:
+		case OP_CHANGE_SUBSYSTEM_DISPLAY_NAME:
 		case OP_SHIP_SUBSYS_TARGETABLE:
 		case OP_SHIP_SUBSYS_UNTARGETABLE:
 		case OP_SHIP_SUBSYS_NO_REPLACE:
@@ -42522,12 +42524,12 @@ SCP_vector<sexp_help_struct> Sexp_help = {
 		"\tResets all post-processing effects to their default values.  Takes no arguments.\r\n"
 	},
 
-	{ OP_CHANGE_SUBSYSTEM_NAME, "change-subsystem-name\r\n"
-		"\tChanges the name of the specified subsystem on the specified ship\r\n"
+	{ OP_CHANGE_SUBSYSTEM_DISPLAY_NAME, "change-subsystem-display-name\r\n"
+		"\tChanges the display name of the specified subsystem on the specified ship\r\n"
 		"\tTakes 3 or more arguments\r\n"
 		"\t1: Name of the ship.\r\n"
-		"\t2: New name for the subsystem (names larger than the maximum display size will be truncated\r\n"
-		"\t3: Name(s) of subsystem(s) to rename (ship must be in-mission)\r\n"
+		"\t2: New display name for the subsystem (names larger than the maximum display size will be truncated)\r\n"
+		"\tRest: Name(s) of subsystem(s) to change (ship must be in-mission)\r\n"
 	},
 
 	//phreak

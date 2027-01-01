@@ -743,7 +743,7 @@ enum : int {
 	OP_SET_FRIENDLY_DAMAGE_CAPS, // Kestrellius
 	OP_ALLOW_TREASON, // Karajorma
 	OP_SHIP_COPY_DAMAGE,	// Goober5000
-	OP_CHANGE_SUBSYSTEM_NAME,	// Karajorma
+	OP_CHANGE_SUBSYSTEM_DISPLAY_NAME,	// Karajorma
 	OP_SET_PERSONA, // Karajorma
 	OP_CHANGE_PLAYER_SCORE, // Karajorma
 	OP_CHANGE_TEAM_SCORE, // Karajorma
