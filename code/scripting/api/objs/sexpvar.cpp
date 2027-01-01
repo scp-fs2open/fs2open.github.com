@@ -86,13 +86,13 @@ ADE_VIRTVAR(Type, l_SEXPVariable, "enumeration", "SEXP Variable value type, uses
 	{
 		if(type->index == LE_SEXPVAR_TYPE_NUMBER)
 		{
-			sv->type &= ~(SEXP_VARIABLE_NUMBER);
-			sv->type |= SEXP_VARIABLE_STRING;
+			sv->type |= SEXP_VARIABLE_NUMBER;
+			sv->type &= ~(SEXP_VARIABLE_STRING);
 		}
 		else if(type->index == LE_SEXPVAR_TYPE_STRING)
 		{
-			sv->type |= SEXP_VARIABLE_NUMBER;
-			sv->type &= ~(SEXP_VARIABLE_STRING);
+			sv->type &= ~(SEXP_VARIABLE_NUMBER);
+			sv->type |= SEXP_VARIABLE_STRING;
 		}
 	}
 

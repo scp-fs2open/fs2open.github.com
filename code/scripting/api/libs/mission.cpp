@@ -483,6 +483,8 @@ ADE_INDEXER(l_Mission_SEXPVariables, "number/string IndexOrName", "Array of SEXP
 {
 	const char* name   = nullptr;
 	const char* newval = nullptr;
+	// getting a number as a string changes its type, so check this first
+	const bool is_number = lua_type(L, 3) == LUA_TNUMBER;
 	if(!ade_get_args(L, "*s|s", &name, &newval))
 		return ade_set_error(L, "o", l_SEXPVariable.Set(sexpvar_h()));
 
@@ -499,7 +501,7 @@ ADE_INDEXER(l_Mission_SEXPVariables, "number/string IndexOrName", "Array of SEXP
 	{
 		if(ADE_SETTING_VAR && newval != NULL)
 		{
-			idx = sexp_add_variable(newval, name, lua_type(L, 2) == LUA_TNUMBER ? SEXP_VARIABLE_NUMBER : SEXP_VARIABLE_STRING);
+			idx = sexp_add_variable(newval, name, is_number ? SEXP_VARIABLE_NUMBER : SEXP_VARIABLE_STRING);
 		}
 
 		//We have failed.
