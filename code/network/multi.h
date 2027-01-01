@@ -110,6 +110,8 @@ class player;
 //              12/21/2026 - Reliable broadcasts reach in-game joiners from the ship list on; joiners without a ship
 //                          skip missiles, beams and subsystem explosions
 //              12/23/2026 - set-camera-target sexp packets start with a bool for whether there is a target
+//              12/27/2026 - Added the weapon's target to homing weapon update and turret fired packets, and the target
+//                          subsystem to turret fired packets
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64
