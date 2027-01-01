@@ -17951,9 +17951,8 @@ void multi_sexp_deal_with_ship_flag()
 	while (Current_sexp_network_packet.get_bool(ship_arrived)) 
 	{
 		if (ship_arrived) {
-			Current_sexp_network_packet.get_ship(shipp);
 			// this client doesn't have the ship, for example because it was dying when the client joined; the rest still apply
-			if (shipp == nullptr) {
+			if (!Current_sexp_network_packet.get_ship(shipp)) {
 				continue;
 			}
 

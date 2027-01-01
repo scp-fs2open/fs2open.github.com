@@ -604,6 +604,11 @@ static void shipfx_actually_warpout(ship *shipp, object *objp)
 	// Once we get through effect, make the ship go away
 	ship_actually_depart(objp->instance);
 
+	// a client that never started this warp-out has no timer to end it; player ships are left out as at its start
+	if (MULTIPLAYER_MASTER && !objp->flags[Object::Object_Flags::Player_ship]) {
+		send_ship_depart_packet(objp, SHIP_DEPARTED_WARP);
+	}
+
 	if (OnWarpOutCompleteHook->isActive()) {
 		auto params = scripting::hook_param_list(scripting::hook_param("Self", 'o', objp));
 		auto conditions = scripting::hooks::ShipSourceConditions{shipp};

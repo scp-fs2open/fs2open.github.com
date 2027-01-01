@@ -110,6 +110,12 @@ class player;
 //              12/21/2026 - Reliable broadcasts reach in-game joiners from the ship list on; joiners without a ship
 //                          skip missiles, beams and subsystem explosions
 //              12/23/2026 - set-camera-target sexp packets start with a bool for whether there is a target
+//              12/27/2026 - In-game join ship list leaves out the arriving and departing flags; AI info (dock and undock)
+//                          and repair info packets for what differs from the mission file follow it. Ship depart
+//                          packets are also sent when a warp-out ends, and a client that isn't warping that ship out
+//                          itself removes it then
+//              12/27/2026 - In-game join ship records carry the parse object index, with a record for the support ship
+//                          tally; support ship create packets carry the ship's name, class, team and shield state
 // STANDALONE_ONLY
 
 #define MULTI_FS_SERVER_VERSION							64
