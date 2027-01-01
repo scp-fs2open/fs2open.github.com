@@ -25359,7 +25359,7 @@ int process_special_sexps(int index)
 {
 	switch (index) {
 	case 0:	//	Ship "Freighter 1" is aspect locked by player.
-		if (Player_ai->target_objnum != -1) {
+		if (Player_ai->target_objnum != -1 && Objects[Player_ai->target_objnum].type == OBJ_SHIP) {
 			if (!(stricmp(Ships[Objects[Player_ai->target_objnum].instance].ship_name, "Freighter 1"))) {
 				if (Player_ai->current_target_is_locked)
 					return SEXP_TRUE;
@@ -25388,7 +25388,7 @@ int process_special_sexps(int index)
 		return SEXP_FALSE;
 
 	case 2:	//	Ship "Freighter 1", subsystem "Weapons" is aspect locked by player.
-		if (Player_ai->target_objnum != -1) {
+		if (Player_ai->target_objnum != -1 && Objects[Player_ai->target_objnum].type == OBJ_SHIP && Player_ai->targeted_subsys != nullptr) {
 			if (!(stricmp(Ships[Objects[Player_ai->target_objnum].instance].ship_name, "Freighter 1"))) {
 				if (!(subsystem_stricmp(Player_ai->targeted_subsys->system_info->name, "Weapons"))) {
 					if (Player_ai->current_target_is_locked){
