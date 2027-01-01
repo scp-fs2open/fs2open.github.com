@@ -9283,28 +9283,29 @@ continue_outer_loop:
  */
 anchor_t get_special_anchor(const char *name)
 {
-	char tmp[NAME_LENGTH + 15];
-	const char *iff_name;
-	int iff_index;
-	
 	if (strnicmp(name, "<any ", 5) != 0)
 		return anchor_t::invalid();
 
-	strcpy_s(tmp, name+5);
-	iff_name = strtok(tmp, " >");
-	if (iff_name == nullptr)
-		return anchor_t::invalid();
+	SCP_string iff_name = name + 5;
+	if (!iff_name.empty() && iff_name.back() == '>')
+		iff_name.pop_back();
+
+	// restrict to players?
+	const SCP_string player_suffix = " player";
+	bool restrict_to_players = iff_name.size() > player_suffix.size()
+		&& !stricmp(iff_name.c_str() + iff_name.size() - player_suffix.size(), player_suffix.c_str());
+	if (restrict_to_players)
+		iff_name.resize(iff_name.size() - player_suffix.size());
 
 	// hack substitute "hostile" for "enemy"
-	if (!stricmp(iff_name, "enemy"))
+	if (!stricmp(iff_name.c_str(), "enemy"))
 		iff_name = "hostile";
 
-	iff_index = iff_lookup(iff_name);
+	int iff_index = iff_lookup(iff_name.c_str());
 	if (iff_index < 0)
 		return anchor_t::invalid();
 
-	// restrict to players?
-	if (stristr(name+5, "player") != NULL)
+	if (restrict_to_players)
 		return anchor_t(iff_index | ANCHOR_SPECIAL_ARRIVAL | ANCHOR_SPECIAL_ARRIVAL_PLAYER);
 	else
 		return anchor_t(iff_index | ANCHOR_SPECIAL_ARRIVAL);
