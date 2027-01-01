@@ -311,8 +311,14 @@ void FredView::setEditor(Editor* editor, EditorViewport* viewport) {
 		save.set_view_orient(_viewport->camera.view_orient);
 		save.set_fred_alt_names(Fred_alt_names);
 		save.set_fred_callsigns(Fred_callsigns);
+
+		mission_autosave_info info;
+		info.source_file = QDir::toNativeSeparators(saveName).toStdString();
+		info.source_time = mission_file_time(info.source_file.c_str());
+		info.unsaved_changes = _missionModified;
+
 		// shown for one interval, so a later successful autosave clears it and a persistent failure shows it again
-		if (save.save_autosave_file(savePath.toUtf8().constData()) != 0) {
+		if (save.save_autosave_file(savePath.toUtf8().constData(), info) != 0) {
 			statusBar()->showMessage(
 				tr("Autosave failed at %1").arg(QDateTime::currentDateTime().toString(QStringLiteral("h:mm:ss AP"))),
 				_viewport->autosave_interval_seconds * 1000);
@@ -390,7 +396,7 @@ void FredView::setEditor(Editor* editor, EditorViewport* viewport) {
 	_contextToolBar->setFixedHeight(qMax(28, ui->toolBar->sizeHint().height()));
 }
 
-void FredView::loadMissionFile(const QString& pathName, int flags) {
+void FredView::loadMissionFile(const QString& pathName, int flags, bool offerRecovery) {
 	SCP_vector<ClosedToolDialog> toolDialogs;
 	auto reopenToolDialogs = ::util::finally([&toolDialogs]() { reopenMissionToolDialogs(toolDialogs); });
 	if (!closeMissionToolDialogs(toolDialogs) || !maybePromptToSaveMissionChanges(tr("loading another mission"))) {
@@ -408,7 +414,7 @@ void FredView::loadMissionFile(const QString& pathName, int flags) {
 		fred->stopAutosaveTimer();
 
 		auto pathToLoad = pathName.toStdString();
-		if (!(flags & MPF_IS_TEMPLATE) && _viewport->Offer_autosave_recovery && fred->maybeUseAutosave(pathToLoad))
+		if (offerRecovery && !(flags & MPF_IS_TEMPLATE) && _viewport->Offer_autosave_recovery && fred->maybeUseAutosave(pathToLoad))
 			_recoveredFromPath = pathName;
 		auto clearRecovered = ::util::finally([this] { _recoveredFromPath.clear(); });
 
@@ -746,7 +752,7 @@ void FredView::on_actionRevert_triggered(bool) {
 		return;
 	// Clear modified flag so loadMissionFile doesn't prompt to save again
 	_missionModified = false;
-	loadMissionFile(saveName);
+	loadMissionFile(saveName, 0, false);
 }
 
 void FredView::on_actionFS2_Open_triggered(bool) {

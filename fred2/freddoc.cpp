@@ -176,7 +176,7 @@ bool CFREDDoc::autoload() {
 	return true;
 }
 
-int CFREDDoc::autosave(char *desc) {
+int CFREDDoc::autosave(char *desc, const char* source_file, bool unsaved_changes) {
 	int i;
 	Fred_mission_save save;
 	if (Mission_save_format == FSO_FORMAT_RETAIL) {
@@ -202,7 +202,12 @@ int CFREDDoc::autosave(char *desc) {
 		Briefing_dialog->update_data(1);
 	}
 
-	if (save.autosave_mission_file(MISSION_BACKUP_NAME)) {
+	mission_autosave_info info;
+	info.source_file = (source_file != nullptr) ? source_file : (LPCTSTR)GetPathName();
+	info.source_time = mission_file_time(info.source_file.c_str());
+	info.unsaved_changes = unsaved_changes;
+
+	if (save.autosave_mission_file(MISSION_BACKUP_NAME, info)) {
 		Undo_count = Undo_available = 0;
 		return -1;
 	}
@@ -222,8 +227,8 @@ int CFREDDoc::autosave(char *desc) {
 	return 0;
 }
 
-void CFREDDoc::start_undo_history() {
-	autosave("nothing");
+void CFREDDoc::start_undo_history(const char* source_file, bool unsaved_changes) {
+	autosave("nothing", source_file, unsaved_changes);
 	Undo_count = Undo_available = 0;	// the older backups belong to the previous mission
 	Local_modified = 0;	// or the next focus change records a step nobody made
 }
@@ -665,7 +670,7 @@ void CFREDDoc::OnFileImportFSM() {
 		else if (loaded)
 		{
 			*Mission_filename = 0;
-			start_undo_history();
+			start_undo_history(nullptr, true);
 			SetModifiedFlag();
 			Fred_view_wnd->MessageBox("The mission was imported, but it could not be saved to the selected folder.  Save it under another name to keep it.", "Import", MB_OK | MB_ICONEXCLAMATION);
 		}
@@ -694,6 +699,7 @@ static SCP_string offer_autosave(const char* pathname)
 	{
 		SCP_string path, file_name, created, mission_name;
 		time_t time;
+		mission_autosave_info autosave;
 	};
 	SCP_vector<backup> backups;
 
@@ -703,7 +709,11 @@ static SCP_string offer_autosave(const char* pathname)
 		sprintf(b.file_name, "%s.%.3d", MISSION_BACKUP_NAME, i);
 
 		const CFileLocation res = cf_find_file_location(b.file_name.c_str(), CF_TYPE_MISSIONS);
-		if (!res.found || !read_mission_identity(res.full_name.c_str(), b.created, &b.mission_name))
+		if (!res.found || !read_mission_identity(res.full_name.c_str(), b.created, &b.mission_name, &b.autosave))
+			continue;
+
+		// backups from builds that didn't record their mission's file can't be matched to it
+		if (!b.autosave.found)
 			continue;
 
 		b.path = res.full_name;
@@ -714,23 +724,25 @@ static SCP_string offer_autosave(const char* pathname)
 	SCP_string created;
 	if (read_mission_identity(pathname, created))
 	{
-		const time_t modified = cf_find_file_location(pathname, CF_TYPE_ANY).m_time;
 		for (const auto& b : backups)
 		{
-			if (created != b.created || b.time <= modified)
+			if (!autosave_has_unsaved_changes(b.autosave, pathname))
 				continue;
 
-			SCP_string prompt = "Autosaved file " + b.file_name + " has a file modification time more recent than the specified file.  Do you want to load the autosave instead?";
+			SCP_string prompt = "Autosaved file " + b.file_name + " has changes to this mission that were never saved.  Do you want to load the autosave instead?";
 			return Fred_view_wnd->MessageBox(prompt.c_str(), "Recover from autosave", MB_ICONQUESTION | MB_YESNO) == IDYES ? b.path : "";
 		}
 		return "";
 	}
 
-	// Nothing says which mission the file held, and its date is that of the save that broke it, so ask about the newest
-	// autosave of each mission
+	// Nothing in the file says which mission it held, and its date is that of the save that broke it, so ask about the
+	// newest autosave of each mission.  We skip autosaves made from another file; an untitled mission's autosave
+	// records no file, so it could be the mission that was then saved here.
 	SCP_set<SCP_string> asked;
 	for (const auto& b : backups)
 	{
+		if (!b.autosave.source_file.empty() && !mission_paths_match(b.autosave.source_file.c_str(), pathname))
+			continue;
 		if (!asked.insert(b.mission_name + "\n" + b.created).second)
 			continue;
 
@@ -762,14 +774,14 @@ BOOL CFREDDoc::OnOpenDocument(LPCTSTR pathname)
 	return opened;
 }
 
-bool CFREDDoc::open_mission(LPCTSTR pathname, bool keep_current)
+bool CFREDDoc::open_mission(LPCTSTR pathname, bool keep_current, bool offer_recovery)
 {
 	auto reopen_editors = util::finally([this]() { reopen_closed_editors(); });
 
 	// don't process any objects if the window focus is lost and reacquired
 	clean_up_selections();
 
-	const SCP_string recovered_path = offer_autosave(pathname);
+	const SCP_string recovered_path = offer_recovery ? offer_autosave(pathname) : SCP_string();
 	SCP_string created;
 	if (recovered_path.empty() && keep_current && !read_mission_identity(pathname, created)) {
 		SCP_string msg;
@@ -791,6 +803,7 @@ bool CFREDDoc::open_mission(LPCTSTR pathname, bool keep_current)
 	strncpy(Mission_filename, filename, len);
 	Mission_filename[len] = 0;
 
+	const SCP_string mission_path = pathname;
 	if (!recovered_path.empty())
 		pathname = recovered_path.c_str();
 
@@ -799,7 +812,8 @@ bool CFREDDoc::open_mission(LPCTSTR pathname, bool keep_current)
 		return false;
 
 	Fred_view_wnd->global_error_check();
-	start_undo_history();
+	// MFC sets the document's path only after we return, so we give the autosave the mission's path ourselves
+	start_undo_history(mission_path.c_str(), !recovered_path.empty());
 
 	// the mission's own file doesn't have the recovered changes yet, so closing it has to offer to save them
 	if (!recovered_path.empty())
@@ -813,6 +827,46 @@ bool CFREDDoc::open_mission(LPCTSTR pathname, bool keep_current)
 #if (MAX_FILENAME_LEN_1) != (MAX_FILENAME_LEN - 1)
 #error MAX_FILENAME_LEN_1 must be equal to MAX_FILENAME_LEN - 1!
 #endif
+
+// If OnSaveDocument() fails during a Save As, CDocument::DoSave() deletes the file the user chose, because it assumes
+// the failed save left a partial file there.  Our saves never do: they write to a temporary file, and put the
+// original back if replacing it fails.  So the deletion can only destroy the user's intact file.  MFC deletes only
+// when it prompted for the name itself, so we prompt here, the same way MFC does, and pass the name along.
+BOOL CFREDDoc::DoSave(LPCTSTR lpszPathName, BOOL bReplace)
+{
+	CString new_name = lpszPathName;
+
+	if (new_name.IsEmpty())
+	{
+		auto doc_template = GetDocTemplate();
+
+		new_name = m_strPathName;
+		if (bReplace && new_name.IsEmpty())
+		{
+			new_name = m_strTitle;
+
+			// check for dubious filename
+			int bad_pos = new_name.FindOneOf(_T(":/\\"));
+			if (bad_pos != -1)
+				new_name.ReleaseBuffer(bad_pos);
+			if (new_name.GetLength() > _MAX_FNAME)
+				new_name.ReleaseBuffer(_MAX_FNAME);
+
+			// append the default suffix if there is one
+			CString ext;
+			if (doc_template->GetDocString(ext, CDocTemplate::filterExt) && !ext.IsEmpty())
+			{
+				int start = 0;
+				new_name += ext.Tokenize(_T(";"), start);
+			}
+		}
+
+		if (!AfxGetApp()->DoPromptFileName(new_name, bReplace ? AFX_IDS_SAVEFILE : AFX_IDS_SAVEFILECOPY, OFN_HIDEREADONLY | OFN_PATHMUSTEXIST, FALSE, doc_template))
+			return FALSE;
+	}
+
+	return CDocument::DoSave(new_name, bReplace);
+}
 
 BOOL CFREDDoc::OnSaveDocument(LPCTSTR pathname) {
 	Fred_mission_save save;

@@ -40,6 +40,7 @@ public:
 	bool autoload();
 	void recreate_event_editors();
 	BOOL SaveModified() override;
+	BOOL DoSave(LPCTSTR lpszPathName, BOOL bReplace = TRUE) override;
 	void reopen_closed_editors();
 
 	/**
@@ -55,29 +56,38 @@ public:
 	/**
 	 * @brief Pushes an Undo item onto the stack
 	 *
-	 * @param[in] desc Optional. Description of the undo item
+	 * @param[in] desc            Optional. Description of the undo item
+	 * @param[in] source_file     The mission's file, if the document's path isn't set yet; nullptr to use the document's
+	 * @param[in] unsaved_changes Whether the mission has changes its file doesn't.  Not every command sets the modified
+	 *                            flag, so every autosave counts as unsaved except a snapshot of a mission just opened or
+	 *                            created.
 	 *
 	 * @returns  0 If successful,
 	 * @returns  0 If autosave is disabled, or
 	 * @returns -1 If could not save to the stack
 	 */
-	int autosave(char *desc);
+	int autosave(char *desc, const char* source_file = nullptr, bool unsaved_changes = true);
 
 	/**
 	 * @brief Makes the current mission the oldest one Undo can go back to. Call whenever a mission replaces another.
+	 *
+	 * @param[in] source_file     The mission's file, if the document's path isn't set yet; nullptr to use the document's
+	 * @param[in] unsaved_changes Whether the mission has changes its file doesn't
 	 */
-	void start_undo_history();
+	void start_undo_history(const char* source_file = nullptr, bool unsaved_changes = false);
 
 	/**
 	 * @brief Opens a mission file, or an autosave of it if the user picks one
 	 *
-	 * @param[in] pathname     The full pathname of the file to open
-	 * @param[in] keep_current Whether the open mission stays if the file is missing or damaged. Pass false if the open
-	 *                         mission is already cleared.
+	 * @param[in] pathname       The full pathname of the file to open
+	 * @param[in] keep_current   Whether the open mission stays if the file is missing or damaged. Pass false if the open
+	 *                           mission is already cleared.
+	 * @param[in] offer_recovery Whether to offer an autosave of the file.  Revert passes false, because the user has
+	 *                           just chosen to discard the changes an autosave would hold.
 	 *
 	 * @returns true if a mission was loaded
 	 */
-	bool open_mission(LPCTSTR pathname, bool keep_current);
+	bool open_mission(LPCTSTR pathname, bool keep_current, bool offer_recovery = true);
 
 	//{{AFX_VIRTUAL(CFREDDoc)
 	/**

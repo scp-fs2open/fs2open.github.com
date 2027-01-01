@@ -38,6 +38,7 @@
 
 #include "ui/QtGraphicsOperations.h"
 
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
@@ -104,6 +105,24 @@ ai_goal_list Ai_goal_list[] = {
 	{ "Play dead (persistent)",	AI_GOAL_PLAY_DEAD_PERSISTENT,		0 }
 };
 
+// the autosave file for the mission at the given full path, or for an untitled mission if the path is empty
+QString autosave_path_for(const QString& autosave_directory, const QString& mission_path)
+{
+	if (mission_path.isEmpty())
+		return autosave_directory + "untitled_autosave.fs2";
+
+	// All autosaves share one folder, so missions with the same file name in different folders need different names.
+	// The hash has to be the same in every session, which rules out qHash.
+	const QFileInfo info(mission_path);
+	QString key = QDir::toNativeSeparators(info.absoluteFilePath());
+#ifdef _WIN32
+	key = key.toLower();
+#endif
+	const QString hash = QString::fromLatin1(QCryptographicHash::hash(key.toUtf8(), QCryptographicHash::Md5).toHex().left(8));
+	const QString suffix = info.suffix().isEmpty() ? QStringLiteral("fs2") : info.suffix();
+	return autosave_directory + info.completeBaseName() + "_" + hash + "." + suffix;
+}
+
 }
 
 char Fred_callsigns[MAX_SHIPS][NAME_LENGTH + 1];
@@ -158,31 +177,32 @@ QString Editor::autosaveDirectoryPath()
 bool Editor::maybeUseAutosave(std::string& filepath)
 {
 	const QString qpath       = QString::fromStdString(filepath);
-	const QString basename    = QFileInfo(qpath).fileName();
 	// cfile finds the file name after the native separator; Qt's AppData path uses '/' on Windows too
-	const QString autosavePath = QDir::toNativeSeparators(_autosaveDirectory + basename);
+	const QString autosavePath = QDir::toNativeSeparators(autosave_path_for(_autosaveDirectory, qpath));
 
 	const QFileInfo autosaveInfo(autosavePath);
 	if (!autosaveInfo.exists())
 		return false;
 
 	SCP_string originalCreated, autosaveCreated, autosaveName;
+	mission_autosave_info autosave;
 	const bool originalReadable = read_mission_identity(qpath.toUtf8().constData(), originalCreated);
-	if (!read_mission_identity(autosavePath.toUtf8().constData(), autosaveCreated, &autosaveName))
+	if (!read_mission_identity(autosavePath.toUtf8().constData(), autosaveCreated, &autosaveName, &autosave) || !autosave.found)
 		return false;
 
-	// autosaves share one folder, so match $Created as FRED does; a damaged file has nothing to match, and its date is
-	// that of the save that broke it
-	if (originalReadable && (originalCreated != autosaveCreated || autosaveInfo.lastModified() <= QFileInfo(qpath).lastModified()))
+	// A damaged file has nothing to compare, and its date is that of the save that broke it, so we only check that the
+	// autosave was made from this file.
+	if (originalReadable ? !autosave_has_unsaved_changes(autosave, filepath.c_str())
+	                     : !mission_paths_match(autosave.source_file.c_str(), filepath.c_str()))
 		return false;
 
 	if (_lastActiveViewport == nullptr || _lastActiveViewport->dialogProvider == nullptr)
 		return false;
 
-	SCP_string prompt = "An autosave file for this mission is newer than the original. Load the autosave instead?";
+	SCP_string prompt = "An autosave of this mission has changes that were never saved. Load the autosave instead?";
 	if (!originalReadable) {
 		const auto saved = QLocale().toString(autosaveInfo.lastModified(), QLocale::ShortFormat).toUtf8();
-		sprintf(prompt, "The mission file is damaged or missing. An autosave with the same file name holds the mission \"%s\", saved %s. Load the autosave instead?",
+		sprintf(prompt, "The mission file is damaged or missing. An autosave of this file holds the mission \"%s\", saved %s. Load the autosave instead?",
 			autosaveName.c_str(), saved.constData());
 	}
 
@@ -214,13 +234,7 @@ void Editor::setCurrentMissionPath(const QString& path) {
 }
 
 void Editor::performTimedAutosave() {
-	QString savePath;
-	if (_currentMissionPath.isEmpty()) {
-		savePath = _autosaveDirectory + "untitled_autosave.fs2";
-	} else {
-		savePath = _autosaveDirectory + QFileInfo(_currentMissionPath).fileName();
-	}
-	autosaveDue(savePath);
+	autosaveDue(autosave_path_for(_autosaveDirectory, _currentMissionPath));
 }
 
 bool Editor::loadMission(const std::string& mission_name, int flags) {
