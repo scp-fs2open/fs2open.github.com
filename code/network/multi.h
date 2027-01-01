@@ -109,6 +109,8 @@ class player;
 //                          a weapon already marked dead spawns no second set of children
 //              12/21/2026 - Reliable broadcasts reach in-game joiners from the ship list on; joiners without a ship
 //                          skip missiles, beams and subsystem explosions
+//              12/22/2026 - Primary fire packets carry the banks that fired and the link state, one byte more in the
+//                          server's, which older clients misread; object updates carry the third primary bank
 //              12/23/2026 - set-camera-target sexp packets start with a bool for whether there is a target
 // STANDALONE_ONLY
 
@@ -237,7 +239,7 @@ class player;
 #define OPTIONS_UPDATE				0x28		// options (netgame or local) update packet
 #define CLIENT_UPDATE				0x29		// sent from server to client periodically to update important info (pause status, etc)
 #define CD_VERIFY						0x2A		// cd verification update
-#define PRIMARY_FIRED_NEW			0x2B		// For ships on the server, and client-side firing on LINEAR_WEAPON_FIRED fail
+#define PRIMARY_FIRED_NEW			0x2B		// For ships on the server; older clients also send it when they have no reference ship
 #define COUNTERMEASURE_NEW			0x2C		// for client-side firing
 #define EVENT_UPDATE					0x2D		// event change
 #define LINEAR_WEAPON_FIRED			0x2E		//  Cyborg17 - for firing of non-homing weapons from the player on a client to send to the server

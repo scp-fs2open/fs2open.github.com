@@ -12605,7 +12605,7 @@ vec3d ship_get_external_model_fp_offset(external_weapon_state *ext, const weapon
 // the function.  The check_energy parameter (defaults to 1) tells us whether or not
 // we should check the energy.  It will be 0 when a multiplayer client is firing an AI
 // primary.
-int ship_fire_primary(object * obj, int force, bool rollback_shot)
+int ship_fire_primary(object * obj, int force, bool rollback_shot, int bank_mask)
 {
 	vec3d		gun_point, pnt, firing_pos, target_position, target_velocity_vec;
 	int			n = obj->instance;
@@ -12701,6 +12701,9 @@ int ship_fire_primary(object * obj, int force, bool rollback_shot)
 		// Goober5000 - allow more than two banks
 		bank_to_fire = (swp->current_primary_bank+i) % swp->num_primary_banks;
 
+		if (!(bank_mask & (1 << bank_to_fire))) {
+			continue;
+		}
 		
 		weapon_idx = swp->primary_bank_weapons[bank_to_fire];
 
@@ -13537,8 +13540,8 @@ int ship_fire_primary(object * obj, int force, bool rollback_shot)
 	
 	// if multiplayer and we're client-side firing, send the packet
 	if(Game_mode & GM_MULTIPLAYER){
-		// if I'm a Host send a primary fired packet packet if it's brand new
-		if(MULTIPLAYER_MASTER && !rollback_shot) {
+		// if I'm a Host tell everyone but the shooter; a rollback shot is new to them too
+		if (MULTIPLAYER_MASTER) {
 			send_NEW_primary_fired_packet(shipp, banks_fired);
 		// or if I'm a client, and it is my ship send it for rollback on the server.
 		} else if (MULTIPLAYER_CLIENT && (shipp == Player_ship)) {
@@ -14410,6 +14413,55 @@ bool ship_secondary_is_plain_dumbfire(const ship_weapon* swp, int bank)
 
 	const auto& wip = Weapon_info[weapon_idx];
 	return !wip.is_homing() && !wip.wi_flags[Weapon::Info_Flags::Swarm] && !wip.wi_flags[Weapon::Info_Flags::Corkscrew];
+}
+
+int ship_fire_primary_from_packet(object* objp, bool rollback_shot, int banks_fired, bool linked)
+{
+	// a rollback shot fires later in the frame than its packet was read, so the ship may be gone
+	if (objp->type != OBJ_SHIP) {
+		return 0;
+	}
+
+	if (banks_fired == 0) {
+		return ship_fire_primary(objp, 1, rollback_shot);
+	}
+
+	ship* shipp = &Ships[objp->instance];
+	ship_weapon* swp = &shipp->weapons;
+
+	banks_fired &= (1 << swp->num_primary_banks) - 1;
+	for (int bank = 0; bank < swp->num_primary_banks; bank++) {
+		if (swp->primary_bank_weapons[bank] < 0) {
+			banks_fired &= ~(1 << bank);
+		}
+	}
+	if (banks_fired == 0) {
+		return 0;
+	}
+
+	const int old_bank = swp->current_primary_bank;
+	const bool old_linked = shipp->flags[Ship_Flags::Primary_linked];
+
+	shipp->flags.set(Ship_Flags::Primary_linked, linked);
+	for (int bank = 0; bank < swp->num_primary_banks; bank++) {
+		if (banks_fired & (1 << bank)) {
+			if (!linked) {
+				swp->current_primary_bank = bank;
+			}
+			// the shot was fired within the shooter's own cooldown and spin-up, and one dropped here is never sent again
+			swp->next_primary_fire_stamp[bank] = timestamp(0);
+			swp->primary_bank_external_weapon[bank].rotate_rate = Weapon_info[swp->primary_bank_weapons[bank]].weapon_submodel_rotate_vel;
+		}
+	}
+
+	const int num_fired = ship_fire_primary(objp, 1, rollback_shot, banks_fired);
+
+	// object updates tell a client what is selected, except on big ships, whose looped firing sounds would follow this shot
+	if (!MULTIPLAYER_MASTER) {
+		swp->current_primary_bank = old_bank;
+		shipp->flags.set(Ship_Flags::Primary_linked, old_linked);
+	}
+	return num_fired;
 }
 
 // allow_swarm would also skip the cooldown, but fires from a swarm or corkscrew volley's bank while one is in flight

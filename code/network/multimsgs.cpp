@@ -6641,6 +6641,8 @@ void process_post_sync_data_packet(ubyte *data, header *hinfo)
 		for (j = 0; j < shipp->weapons.num_primary_banks; j++) {
 			shipp->weapons.primary_bank_weapons[j] = static_cast<int>(primary_weapons[j]);
 			shipp->weapons.primary_bank_start_ammo[j] = (int)std::lround(Ship_info[shipp->ship_info_index].primary_bank_ammo_capacity[j] / Weapon_info[shipp->weapons.primary_bank_weapons[j]].cargo_size);
+			// this packet has no gun ammo; the loadout fills every gun, and an in-game joiner gets its ship's real count later
+			shipp->weapons.primary_bank_ammo[j] = get_max_ammo_count_for_primary_bank(shipp->ship_info_index, j, shipp->weapons.primary_bank_weapons[j]);
 		}
 
 		// secondary weapon info
@@ -8115,10 +8117,44 @@ void process_reinforcement_avail( ubyte *data, header *hinfo )
 	}
 }
 
-// Sends a primary fire shot from any ship on the server, or as a backup packet type for the client
-// if reference ship cannot be found.
+const int NON_HOMING_PACKET_MISSILE	= (1 << 0);
+// a secondary's packet carries the bank it was fired from (bits 2 and 3) and whether it was two missiles; older clients
+// leave this flag clear and send neither
+const int NON_HOMING_PACKET_HAS_BANK	= (1 << 1);
+const int NON_HOMING_PACKET_BANK_SHIFT	= 2;
+const int NON_HOMING_PACKET_DUAL_FIRE	= (1 << 4);
+// a primary's packet carries a bit for each bank that fired (bits 4 to 6) and the link state; older clients leave them clear
+const int NON_HOMING_PACKET_PRIMARY_BANKS_SHIFT	= 4;
+const int NON_HOMING_PACKET_PRIMARY_BANKS_MASK	= 7;
+const int NON_HOMING_PACKET_PRIMARY_LINKED	= (1 << 7);
+static_assert(((1 << MAX_SHIP_PRIMARY_BANKS) - 1) <= NON_HOMING_PACKET_PRIMARY_BANKS_MASK, "Each primary bank needs a bit in the packet!");
+
+static ubyte pack_primary_banks(const ship* shipp, int banks_fired)
+{
+	auto flags = static_cast<ubyte>((banks_fired & NON_HOMING_PACKET_PRIMARY_BANKS_MASK) << NON_HOMING_PACKET_PRIMARY_BANKS_SHIFT);
+	if (shipp->flags[Ship::Ship_Flags::Primary_linked]) {
+		flags |= NON_HOMING_PACKET_PRIMARY_LINKED;
+	}
+	return flags;
+}
+
+static void fire_primary_banks(object* objp, ubyte flags)
+{
+	const int banks = (flags >> NON_HOMING_PACKET_PRIMARY_BANKS_SHIFT) & NON_HOMING_PACKET_PRIMARY_BANKS_MASK;
+	ship_fire_primary_from_packet(objp, false, banks, (flags & NON_HOMING_PACKET_PRIMARY_LINKED) != 0);
+}
+
+// Sends a primary fire shot from any ship on the server.
 void send_NEW_primary_fired_packet(ship *shipp, int banks_fired)
 {
+	// each fighter beam already went out in a packet of its own
+	const auto& swp = shipp->weapons;
+	for (int bank = 0; bank < swp.num_primary_banks; bank++) {
+		if (swp.primary_bank_weapons[bank] >= 0 && Weapon_info[swp.primary_bank_weapons[bank]].wi_flags[Weapon::Info_Flags::Beam]) {
+			banks_fired &= ~(1 << bank);
+		}
+	}
+
 	// in case nothing got fired, we don't have to do anything.
 	if(banks_fired <= 0){
 		return;
@@ -8134,11 +8170,6 @@ void send_NEW_primary_fired_packet(ship *shipp, int banks_fired)
 	objnum = shipp->objnum;
 	objp = &Objects[objnum];
 
-	// if i'm a multiplayer client, I should never send primary fired packets for anyone except me
-	if (MULTIPLAYER_CLIENT && (Player_obj != objp)){
-		return;
-	}
-
 	np_index = multi_find_player_by_net_signature(objp->net_signature);
 	if((np_index >= 0) && (np_index < MAX_PLAYERS)){
 		ignore = &Net_players[np_index];
@@ -8150,18 +8181,13 @@ void send_NEW_primary_fired_packet(ship *shipp, int banks_fired)
 	// and server in sync w.r.t. weapon energy for player ship
 	BUILD_HEADER( PRIMARY_FIRED_NEW );
 	ADD_USHORT(objp->net_signature);
+	const ubyte flags = pack_primary_banks(shipp, banks_fired);
+	ADD_DATA(flags);
 
-	// if I'm a server, broadcast to all players
-	if(MULTIPLAYER_MASTER){		
-		multi_io_send_to_all(data, packet_size, ignore);
+	multi_io_send_to_all(data, packet_size, ignore);
 
-		// TEST CODE
-		multi_rate_add(1, "wfi", packet_size);
-	}
-	// otherwise just send to the server
-	else {
-		multi_io_send(Net_player, data, packet_size);		
-	}
+	// TEST CODE
+	multi_rate_add(1, "wfi", packet_size);
 }
 
 void process_NEW_primary_fired_packet(ubyte *data, header *hinfo)
@@ -8169,10 +8195,15 @@ void process_NEW_primary_fired_packet(ubyte *data, header *hinfo)
 	int offset; 
 	object* objp;	
 	ushort shooter_sig;	
+	ubyte flags = 0;
 
 	// read all packet info
 	offset = HEADER_LENGTH;
 	GET_USHORT(shooter_sig);
+	// only an older client sends this to a server, and it doesn't say which banks fired
+	if (!MULTIPLAYER_MASTER) {
+		GET_DATA(flags);
+	}
 	PACKET_SET_SIZE();
 
 	// find the object this fired packet is operating on
@@ -8195,15 +8226,8 @@ void process_NEW_primary_fired_packet(ubyte *data, header *hinfo)
 		return;
 	}
 		
-	ship_fire_primary( objp, 1 );
+	fire_primary_banks(objp, flags);
 }
-
-const int NON_HOMING_PACKET_MISSILE	= (1 << 0);
-// a secondary's packet carries the bank it was fired from (bits 2 and 3) and whether it was two missiles; older clients
-// leave this flag clear and send neither
-const int NON_HOMING_PACKET_HAS_BANK	= (1 << 1);
-const int NON_HOMING_PACKET_BANK_SHIFT	= 2;
-const int NON_HOMING_PACKET_DUAL_FIRE	= (1 << 4);
 
 // Cyborg17 -- send the relative position of my fire to my current target as well as the frametime.
 // The whole goal of this is to create the weapon on the server that is heading at your target 
@@ -8236,10 +8260,6 @@ void send_non_homing_fired_packet(ship* shipp, int banks_or_number_of_missiles_f
 	object* ref_objp = multi_get_network_object(multi_client_lookup_ref_obj_net_sig());
 	if (ref_objp == nullptr || ref_objp->type != OBJ_SHIP) {
 		mprintf(("Unable to get accurate reference object for non-homing packet, because %s\n", (ref_objp == nullptr) ? "it was null." : "it was not a ship!"));
-		if (!secondary) {
-			send_NEW_primary_fired_packet(shipp, banks_or_number_of_missiles_fired);
-			return;
-		}
 		ref_objp = nullptr;
 	}
 
@@ -8294,6 +8314,8 @@ void send_non_homing_fired_packet(ship* shipp, int banks_or_number_of_missiles_f
 		if (banks_or_number_of_missiles_fired > 1) {
 			flags |= NON_HOMING_PACKET_DUAL_FIRE;
 		}
+	} else {
+		flags |= pack_primary_banks(shipp, banks_or_number_of_missiles_fired);
 	}
 
 	// Add the shooting object.
@@ -8342,6 +8364,8 @@ void process_non_homing_fired_packet(ubyte* data, header* hinfo)
 			secondary_bank = (flags >> NON_HOMING_PACKET_BANK_SHIFT) & 3;
 		}
 	}
+	const int primary_banks = (flags >> NON_HOMING_PACKET_PRIMARY_BANKS_SHIFT) & NON_HOMING_PACKET_PRIMARY_BANKS_MASK;
+	const bool primary_linked = (flags & NON_HOMING_PACKET_PRIMARY_LINKED) != 0;
 
 	ushort time_elapsed;
 	ushort target_ref;
@@ -8394,7 +8418,7 @@ void process_non_homing_fired_packet(ubyte* data, header* hinfo)
 			ship_fire_secondary_from_packet(objp, false, secondary_bank, dual_fire);
 		}
 		else {
-			ship_fire_primary(objp, 1);
+			fire_primary_banks(objp, flags);
 		}
 		return;
 	}
@@ -8439,7 +8463,7 @@ void process_non_homing_fired_packet(ubyte* data, header* hinfo)
 		matrix new_player_ori;
 		vm_matrix_x_matrix(&new_player_ori, &old_player_ori, &temp_ori);
 		multi_ship_record_add_rollback_shot(objp, &new_player_pos, &new_player_ori, frame, secondary, secondary_bank,
-			dual_fire);
+			dual_fire, primary_banks, primary_linked);
 
 	}	// if the new way fails for some reason, use the old way.
 	else {
@@ -8448,7 +8472,7 @@ void process_non_homing_fired_packet(ubyte* data, header* hinfo)
 			ship_fire_secondary_from_packet(objp, false, secondary_bank, dual_fire);
 		}
 		else {
-			ship_fire_primary(objp, 1);
+			fire_primary_banks(objp, flags);
 		}
 	}
 }
