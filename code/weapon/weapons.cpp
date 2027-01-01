@@ -5174,11 +5174,11 @@ void weapon_load_bitmaps(int weapon_index)
 	}
 
 	// load alternate thruster textures
-	if (strlen(wip->thruster_flame.filename)) {
+	if ((wip->thruster_flame.first_frame < 0) && strlen(wip->thruster_flame.filename)) {
 		generic_anim_load(&wip->thruster_flame);
 	}
 
-	if (strlen(wip->thruster_glow.filename)) {
+	if ((wip->thruster_glow.first_frame < 0) && strlen(wip->thruster_glow.filename)) {
 		wip->thruster_glow.first_frame = bm_load(wip->thruster_glow.filename);
 		if (wip->thruster_glow.first_frame >= 0) {
 			wip->thruster_glow.num_frames = 1;
