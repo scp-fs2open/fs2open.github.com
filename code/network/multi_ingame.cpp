@@ -199,6 +199,8 @@ void multi_handle_ingame_joiners()
 
 			// send the packet and mark it down
 			send_ingame_ships_packet(&Net_players[idx]);
+			// broadcasts reach the joiner from here on, and a prop change must not get there before the props do
+			send_prop_state(&Net_players[idx]);
 			Net_players[idx].s_info.ingame_join_flags |= INGAME_JOIN_FLAG_SENDING_SHIPS;
 			mission_log_replay_mark(&Net_players[idx]);
 		}

@@ -2,6 +2,9 @@
 
 #include "mission/dialogs/AbstractDialogModel.h"
 #include "mission/missionparse.h"
+#include "missioneditor/sexp_tree_model.h"
+
+struct prop;
 
 namespace fso::fred::dialogs {
 
@@ -32,6 +35,23 @@ class PropEditorDialogModel : public AbstractDialogModel {
 	SCP_string getLayer() const;
 	void setLayer(const SCP_string& layer);
 
+	const SCP_vector<int>& getSelectedProps() const;
+	int getSpawnCue() const;
+	int getDespawnCue() const;
+	bool spawnCuesDiffer() const;
+	bool despawnCuesDiffer() const;
+	bool getUpdateSpawnCue() const;
+	bool getUpdateDespawnCue() const;
+	void setUpdateSpawnCue(bool update);
+	void setUpdateDespawnCue(bool update);
+	// -1 if the selected props have different delays
+	int getSpawnDelay() const;
+	int getDespawnDelay() const;
+	void setSpawnCue(const SexpTreeModel& tree);
+	void setDespawnCue(const SexpTreeModel& tree);
+	void setSpawnDelay(int delay);
+	void setDespawnDelay(int delay);
+
  signals:
 	void modelDataChanged();
 
@@ -47,6 +67,7 @@ class PropEditorDialogModel : public AbstractDialogModel {
 	void selectPropFromObjectList(object* start, bool forward);
 	void selectFirstPropInMission();
 	SCP_vector<int> getSelectedPropObjects() const;
+	SCP_vector<prop*> selectedProps() const;
 	static bool getFlagValueForObject(const object& obj, size_t flag_index);
 	static int tristate_set(bool value, int current_state);
 
@@ -54,6 +75,8 @@ class PropEditorDialogModel : public AbstractDialogModel {
 	SCP_vector<std::pair<SCP_string, size_t>> _flagLabels;
 	SCP_vector<int> _flagState;
 	SCP_vector<int> _selectedPropObjects;
+	bool _updateSpawnCue = true;
+	bool _updateDespawnCue = true;
 	bool _bypass_errors = false;
 	bool _initPending = false;
 };

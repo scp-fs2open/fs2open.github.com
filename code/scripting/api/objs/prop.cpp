@@ -24,8 +24,7 @@ ADE_VIRTVAR(Name,
 	"Prop name, or empty string if handle is invalid")
 {
 	object_h* objh = nullptr;
-	const char* s = nullptr;
-	if (!ade_get_args(L, "o|s", l_Prop.GetPtr(&objh), &s))
+	if (!ade_get_args(L, "o", l_Prop.GetPtr(&objh)))
 		return ade_set_error(L, "s", "");
 
 	if (!objh->isValid())
@@ -33,9 +32,8 @@ ADE_VIRTVAR(Name,
 
 	prop* propp = prop_id_lookup(objh->objp()->instance);
 
-	if (ADE_SETTING_VAR && s != nullptr) {
-		SCP_truncate_copy(propp->prop_name, s);
-	}
+	if (ADE_SETTING_VAR)
+		LuaError(L, "This property is read-only!");
 
 	return ade_set_args(L, "s", propp->prop_name);
 }

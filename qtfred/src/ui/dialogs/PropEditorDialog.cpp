@@ -5,6 +5,7 @@
 #include <globalincs/globals.h>
 #include <globalincs/linklist.h>
 #include <object/object.h>
+#include <parse/parselo.h>
 #include <prop/prop.h>
 #include <ui/dialogs/ShipEditor/ShipTextureReplacementDialog.h>
 #include <ui/util/SignalBlockers.h>
@@ -13,8 +14,29 @@
 
 #include <QMetaObject>
 #include <QShortcut>
+#include <QSpinBox>
+
+#include <algorithm>
 
 namespace fso::fred::dialogs {
+
+// Shows a cue. If the selected props have different ones, the tree is blank until the update box is checked, and
+// then starts from the default.
+static void loadCueTree(sexp_tree_view* tree, int cue, bool differ, bool update, const char* deflt) {
+	if (differ && !update) {
+		tree->clear_tree("");
+	} else {
+		tree->load_tree(differ ? -1 : cue, deflt);
+		tree->expandAll();
+	}
+}
+
+// Shows a delay, or nothing if it is -1.
+static void showDelay(QSpinBox* box, int delay) {
+	box->setMinimum(std::min(delay, 0));
+	box->setSpecialValueText(delay < 0 ? QStringLiteral(" ") : QString());
+	box->setValue(delay);
+}
 
 PropEditorDialog::PropEditorDialog(FredView* parent, EditorViewport* viewport)
 	: QDialog(parent), ui(new ::Ui::PropEditorDialog()), _model(new PropEditorDialogModel(this, viewport)), _viewport(viewport) {
@@ -27,6 +49,21 @@ PropEditorDialog::PropEditorDialog(FredView* parent, EditorViewport* viewport)
 	connect(prevShortcut, &QShortcut::activated, this, [this] { ui->prevButton->click(); });
 
 	ui->propNameLineEdit->setMaxLength(NAME_LENGTH - 1);
+	ui->spawnDelaySpinBox->setMaximum(MAX_PROP_CUE_DELAY);
+	ui->despawnDelaySpinBox->setMaximum(MAX_PROP_CUE_DELAY);
+
+	ui->spawnCueTree->initializeEditor(viewport->editor, nullptr, viewport);
+	ui->despawnCueTree->initializeEditor(viewport->editor, nullptr, viewport);
+	connect(ui->spawnCueTree, &sexp_tree_view::modified, this, [this] {
+		_model->setSpawnCue(ui->spawnCueTree->_model);
+		_loadedSpawnCue = convert_sexp_to_string(_model->getSpawnCue(), SEXP_SAVE_MODE);
+	});
+	connect(ui->despawnCueTree, &sexp_tree_view::modified, this, [this] {
+		_model->setDespawnCue(ui->despawnCueTree->_model);
+		_loadedDespawnCue = convert_sexp_to_string(_model->getDespawnCue(), SEXP_SAVE_MODE);
+	});
+	connect(ui->spawnCueTree, &sexp_tree_view::helpChanged, ui->cueHelpText, &QPlainTextEdit::setPlainText);
+	connect(ui->despawnCueTree, &sexp_tree_view::helpChanged, ui->cueHelpText, &QPlainTextEdit::setPlainText);
 
 	initializeUi();
 	updateUi();
@@ -113,6 +150,52 @@ void PropEditorDialog::initializeUi() {
 	ui->prevButton->setEnabled(has_props);
 	ui->layerCombo->setEnabled(enable);
 	ui->textureReplacementButton->setEnabled(_model->getSingleSelectedPropObject() >= 0);
+	updateCueControls();
+}
+
+void PropEditorDialog::updateCueControls() {
+	util::SignalBlockers blockers(this);
+
+	const bool multi = _model->hasMultipleSelection();
+	ui->updateSpawnCueCheckBox->setVisible(multi);
+	ui->updateDespawnCueCheckBox->setVisible(multi);
+	ui->updateSpawnCueCheckBox->setChecked(_model->getUpdateSpawnCue());
+	ui->updateDespawnCueCheckBox->setChecked(_model->getUpdateDespawnCue());
+
+	const bool spawn = _model->hasValidSelection() && (!multi || _model->getUpdateSpawnCue());
+	const bool despawn = _model->hasValidSelection() && (!multi || _model->getUpdateDespawnCue());
+	ui->spawnDelaySpinBox->setEnabled(spawn);
+	ui->spawnCueTree->setEnabled(spawn);
+	ui->despawnDelaySpinBox->setEnabled(despawn);
+	ui->despawnCueTree->setEnabled(despawn);
+}
+
+void PropEditorDialog::loadCueTrees() {
+	// the model reports every mission change, and reloading a tree the user is editing would collapse it.
+	// The text is compared because a ship rename rewrites a cue without changing its node number.
+	const bool spawnCuesDiffer = _model->spawnCuesDiffer();
+	const bool despawnCuesDiffer = _model->despawnCuesDiffer();
+	std::optional<SCP_string> spawnCue;
+	std::optional<SCP_string> despawnCue;
+	if (!spawnCuesDiffer)
+		spawnCue = convert_sexp_to_string(_model->getSpawnCue(), SEXP_SAVE_MODE);
+	if (!despawnCuesDiffer)
+		despawnCue = convert_sexp_to_string(_model->getDespawnCue(), SEXP_SAVE_MODE);
+	if (_loadedProps == _model->getSelectedProps() && _loadedSpawnCue == spawnCue && _loadedDespawnCue == despawnCue) {
+		return;
+	}
+
+	_loadedProps = _model->getSelectedProps();
+	_loadedSpawnCue = spawnCue;
+	_loadedDespawnCue = despawnCue;
+
+	if (_model->hasValidSelection()) {
+		loadCueTree(ui->spawnCueTree, _model->getSpawnCue(), spawnCuesDiffer, _model->getUpdateSpawnCue(), "true");
+		loadCueTree(ui->despawnCueTree, _model->getDespawnCue(), despawnCuesDiffer, _model->getUpdateDespawnCue(), "false");
+	} else {
+		ui->spawnCueTree->clear_tree("");
+		ui->despawnCueTree->clear_tree("");
+	}
 }
 
 void PropEditorDialog::updateUi() {
@@ -120,6 +203,9 @@ void PropEditorDialog::updateUi() {
 
 	ui->propNameLineEdit->setText(QString::fromStdString(_model->getPropName()));
 	ui->layerCombo->setCurrentIndex(ui->layerCombo->findData(QString::fromStdString(_model->getLayer())));
+	showDelay(ui->spawnDelaySpinBox, _model->getSpawnDelay());
+	showDelay(ui->despawnDelaySpinBox, _model->getDespawnDelay());
+	loadCueTrees();
 }
 
 void PropEditorDialog::on_propNameLineEdit_editingFinished() {
@@ -140,6 +226,26 @@ void PropEditorDialog::on_layerCombo_currentIndexChanged(int index) {
 	if (index < 0)
 		return;
 	_model->setLayer(ui->layerCombo->itemData(index).toString().toUtf8().constData());
+}
+
+void PropEditorDialog::on_spawnDelaySpinBox_valueChanged(int value) {
+	_model->setSpawnDelay(value);
+}
+
+void PropEditorDialog::on_despawnDelaySpinBox_valueChanged(int value) {
+	_model->setDespawnDelay(value);
+}
+
+void PropEditorDialog::on_updateSpawnCueCheckBox_toggled(bool value) {
+	_model->setUpdateSpawnCue(value);
+	updateCueControls();
+	loadCueTree(ui->spawnCueTree, _model->getSpawnCue(), _model->spawnCuesDiffer(), value, "true");
+}
+
+void PropEditorDialog::on_updateDespawnCueCheckBox_toggled(bool value) {
+	_model->setUpdateDespawnCue(value);
+	updateCueControls();
+	loadCueTree(ui->despawnCueTree, _model->getDespawnCue(), _model->despawnCuesDiffer(), value, "false");
 }
 
 void PropEditorDialog::on_textureReplacementButton_clicked() {
