@@ -333,7 +333,7 @@ static int wing_getset_anchor_helper(lua_State* L, anchor_t wing::* field)
 
 	if (ADE_SETTING_VAR && s != nullptr)
 	{
-		Wings[wingnum].*field = (field == &wing::arrival_anchor) ? get_arrival_anchor(s) : anchor_t(ship_registry_get_index(s));
+		Wings[wingnum].*field = (field == &wing::arrival_anchor) ? get_anchor(s, false) : anchor_t(ship_registry_get_index(s));
 	}
 
 	return ade_set_args(L, "s", get_anchor_name(Wings[wingnum].*field).c_str());

@@ -800,7 +800,6 @@ int allocate_subsys_status();
 void parse_common_object_data(p_object	*objp);
 void parse_asteroid_fields(mission *pm);
 int mission_set_arrival_location(anchor_t anchor, ArrivalLocation location, int distance, int objnum, int path_mask, vec3d *new_pos, matrix *new_orient);
-anchor_t get_anchor(const char *name);
 void mission_parse_set_up_initial_docks();
 void mission_parse_set_arrival_locations();
 void mission_set_wing_arrival_location( wing *wingp, int num_to_set );
@@ -3542,7 +3541,7 @@ int parse_object(mission *pm, int  /*flag*/, p_object *p_objp)
 	{
 		required_string("$Arrival Anchor:");
 		stuff_string(name, F_NAME, NAME_LENGTH);
-		p_objp->arrival_anchor = get_anchor(name);
+		p_objp->arrival_anchor = get_anchor(name, true);
 	}
 
 	p_objp->arrival_path_mask = -1;		// -1 only until resolved
@@ -3579,7 +3578,7 @@ int parse_object(mission *pm, int  /*flag*/, p_object *p_objp)
 	{
 		required_string("$Departure Anchor:");
 		stuff_string(name, F_NAME, NAME_LENGTH);
-		p_objp->departure_anchor = get_anchor(name);
+		p_objp->departure_anchor = get_anchor(name, true);
 	}
 
 	p_objp->departure_path_mask = -1;		// -1 only until resolved
@@ -5000,7 +4999,7 @@ void parse_wing(mission *pm)
 	{
 		required_string("$Arrival Anchor:");
 		stuff_string(name, F_NAME, NAME_LENGTH);
-		wingp->arrival_anchor = get_anchor(name);
+		wingp->arrival_anchor = get_anchor(name, true);
 	}
 
 	wingp->arrival_path_mask = -1;		// -1 only until resolved
@@ -5037,7 +5036,7 @@ void parse_wing(mission *pm)
 	{
 		required_string("$Departure Anchor:");
 		stuff_string( name, F_NAME, NAME_LENGTH );
-		wingp->departure_anchor = get_anchor(name);
+		wingp->departure_anchor = get_anchor(name, true);
 	}
 
 	wingp->departure_path_mask = -1;		// -1 only until resolved
@@ -9311,22 +9310,15 @@ anchor_t get_special_anchor(const char *name)
 		return anchor_t(iff_index | ANCHOR_SPECIAL_ARRIVAL);
 }
 
-anchor_t get_anchor(const char *name)
+anchor_t get_anchor(const char *name, bool parse_time)
 {
 	auto special_anchor = get_special_anchor(name);
 
 	if (special_anchor.isValid())
 		return special_anchor;
 
-	return anchor_t(get_parse_name_index(name) | ANCHOR_IS_PARSE_NAMES_INDEX);
-}
-
-anchor_t get_arrival_anchor(const char *name)
-{
-	auto special_anchor = get_special_anchor(name);
-
-	if (special_anchor.isValid())
-		return special_anchor;
+	if (parse_time)
+		return anchor_t(get_parse_name_index(name) | ANCHOR_IS_PARSE_NAMES_INDEX);
 
 	return anchor_t(ship_registry_get_index(name));
 }

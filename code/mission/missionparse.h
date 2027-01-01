@@ -49,9 +49,11 @@ enum class DepartureLocation;
 anchor_t get_special_anchor(const char *name);
 
 /**
- * @brief Gets an arrival anchor during a mission: a ship, or a special anchor such as "<any friendly>"
+ * @brief Gets an anchor: a ship, or a special anchor such as "<any friendly>"
+ * @param[in] name The name of the anchor
+ * @param[in] parse_time true while the mission file is being parsed, when ships are looked up by parse name; false at runtime
  */
-anchor_t get_arrival_anchor(const char *name);
+anchor_t get_anchor(const char *name, bool parse_time);
 
 /**
  * @brief Gets the name of an anchor during a mission, or "<no anchor>" if there is none

@@ -24192,7 +24192,7 @@ void sexp_set_arrival_info(int node)
 	else
 	{
 		// find the anchor
-		arrival_anchor = get_arrival_anchor(CTEXT(n));
+		arrival_anchor = get_anchor(CTEXT(n), false);
 	}
 	n = CDR(n);
 

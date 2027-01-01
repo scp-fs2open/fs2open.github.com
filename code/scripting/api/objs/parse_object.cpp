@@ -518,7 +518,7 @@ static int parse_object_getset_anchor_helper(lua_State* L, anchor_t p_object::* 
 
 	if (ADE_SETTING_VAR && s != nullptr)
 	{
-		poh->getObject()->*field = (field == &p_object::arrival_anchor) ? get_arrival_anchor(s) : anchor_t(ship_registry_get_index(s));
+		poh->getObject()->*field = (field == &p_object::arrival_anchor) ? get_anchor(s, false) : anchor_t(ship_registry_get_index(s));
 	}
 
 	return ade_set_args(L, "s", get_anchor_name(poh->getObject()->*field).c_str());
