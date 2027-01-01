@@ -47,7 +47,6 @@ typedef struct sound_info {
 	int avg_bytes_per_sec;
 	int bits;
 	int n_channels;
-	int duration;	// time in ms for duration of sound
 } sound_info;
 
 extern int ds_initialized;
