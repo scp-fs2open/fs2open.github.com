@@ -520,7 +520,8 @@ bool VulkanRenderer::readbackRenderTarget(tcache_slot_vulkan* ts, ubyte** outPix
 	postBarrier.newLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
 	postBarrier.srcStage = vk::PipelineStageFlagBits2::eCopy;
 	postBarrier.srcAccess = vk::AccessFlagBits2::eTransferRead;
-	postBarrier.dstStage = vk::PipelineStageFlagBits2::eColorAttachmentOutput | vk::PipelineStageFlagBits2::eFragmentShader;
+	postBarrier.dstStage = vk::PipelineStageFlagBits2::eColorAttachmentOutput |
+	                       vk::PipelineStageFlagBits2::eFragmentShader | vk::PipelineStageFlagBits2::eComputeShader;
 	postBarrier.dstAccess = vk::AccessFlagBits2::eColorAttachmentRead | vk::AccessFlagBits2::eColorAttachmentWrite |
 	                        vk::AccessFlagBits2::eShaderSampledRead;
 	cmdImageBarrier(m_currentCommandBuffer, postBarrier);
@@ -813,6 +814,12 @@ void VulkanRenderer::shutdown()
 		setPipelineManager(nullptr);
 		m_pipelineManager->shutdown();
 		m_pipelineManager.reset();
+	}
+
+	if (m_bindlessTable) {
+		setBindlessTable(nullptr);
+		m_bindlessTable->shutdown();
+		m_bindlessTable.reset();
 	}
 
 	if (m_descriptorManager) {

@@ -86,6 +86,11 @@ class VulkanStateTracker {
 	void setUpscalerSceneState(float jitterX, float jitterY, float lodBias);
 	float getMaterialLodBias() const { return isUpscaledScenePass() ? m_upscalerLodBias : 0.0f; }
 
+	// The viewport in framebuffer pixels
+	vk::Viewport getPixelViewport() const;
+	// The same with the jitter of the upscaler, as the draw calls use it
+	vk::Viewport getJitteredViewport() const;
+
 	/**
 	 * @brief Set scissor rectangle (dynamic state)
 	 */

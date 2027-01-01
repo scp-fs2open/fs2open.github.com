@@ -3,7 +3,7 @@
 
 #include "cfile/cfile.h"
 
-#include <type_traits>
+#include <algorithm>
 
 
 namespace graphics::vulkan {
@@ -92,18 +92,6 @@ inline uint64_t maskBits(bool x, bool y, bool z, bool w)
 {
 	return (x ? 1u : 0u) | (y ? 2u : 0u) | (z ? 4u : 0u) | (w ? 8u : 0u);
 }
-// Non-dispatchable Vulkan handles (e.g. VkRenderPass) are pointers on 64-bit
-// platforms but plain uint64_t on 32-bit ones (VK_USE_64_BIT_PTR_DEFINES), so
-// the pointer/integer branch can't be collapsed into a single reinterpret_cast.
-template <typename T>
-inline uint64_t handleToU64(T handle)
-{
-	if constexpr (std::is_pointer_v<T>) {
-		return reinterpret_cast<uint64_t>(handle);
-	} else {
-		return static_cast<uint64_t>(handle);
-	}
-}
 } // namespace
 
 uint64_t PipelineConfig::hash() const
@@ -184,7 +172,7 @@ void VulkanPipelineManager::shutdown()
 	m_device.waitIdle();
 
 	// Clear all pipelines
-	m_pipelines.clear();
+	forgetAllPipelines();
 	m_pipelineLayout.reset();
 	m_pipelineCache.reset();
 	m_vertexFormatCache.clear();
@@ -202,6 +190,41 @@ void VulkanPipelineManager::forgetPipelinesOfShaderType(shader_type type)
 			++it;
 		}
 	}
+	m_computePipelines.erase(std::remove_if(m_computePipelines.begin(), m_computePipelines.end(),
+								 [type](const ComputePipeline& entry) { return entry.type == type; }),
+		m_computePipelines.end());
+}
+
+vk::Pipeline VulkanPipelineManager::getComputePipeline(shader_type type, unsigned int flags,
+                                                       vk::PipelineLayout layout)
+{
+	Assertion(m_initialized, "VulkanPipelineManager::getComputePipeline called before initialization!");
+
+	for (const auto& entry : m_computePipelines) {
+		if (entry.type == type && entry.flags == flags && entry.layout == layout) {
+			return entry.pipeline.get();
+		}
+	}
+
+	vk::UniquePipeline pipeline;
+	const auto* shader = m_shaderManager->getShader(m_shaderManager->maybeCreateShader(type, flags));
+	if (shader && shader->computeModule) {
+		vk::ComputePipelineCreateInfo createInfo;
+		createInfo.stage.stage = vk::ShaderStageFlagBits::eCompute;
+		createInfo.stage.module = shader->computeModule.get();
+		createInfo.stage.pName = "main";
+		createInfo.layout = layout;
+		try {
+			pipeline = m_device.createComputePipelineUnique(m_pipelineCache.get(), createInfo).value;
+		} catch (const vk::SystemError& e) {
+			mprintf(("Vulkan: Failed to create compute pipeline for shader type %d: %s\n", static_cast<int>(type), e.what()));
+		}
+	} else {
+		mprintf(("Vulkan: No compute shader for shader type %d\n", static_cast<int>(type)));
+	}
+
+	m_computePipelines.push_back({type, flags, layout, std::move(pipeline)});
+	return m_computePipelines.back().pipeline.get();
 }
 
 vk::Pipeline VulkanPipelineManager::getPipeline(const PipelineConfig& config, const vertex_layout& vertexLayout)

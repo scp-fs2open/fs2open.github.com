@@ -82,6 +82,8 @@ void prop_init();
 int prop_create(const matrix* orient, const vec3d* pos, int prop_type, const char* name = nullptr);
 void prop_delete(object* obj);
 void prop_render(object* obj, model_draw_list* scene);
+// Sets the render parameters of the object for model_render_queue(). This does not change the object.
+void prop_set_render_params(model_render_params* render_info, const object* objp);
 
 void props_level_init();
 

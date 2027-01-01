@@ -2,6 +2,8 @@
 
 #include "VulkanDeletionQueue.h"
 
+#include "utils/boost/hash_combine.h"
+
 namespace graphics::vulkan {
 
 namespace {
@@ -212,14 +214,28 @@ void VulkanRaytracingManager::shutdown()
 			m_memoryManager->freeAllocation(frame.instanceAllocation);
 		}
 		frame.instanceCapacity = 0;
+
+		if (frame.recordBuffer) {
+			m_device.destroyBuffer(frame.recordBuffer);
+			frame.recordBuffer = nullptr;
+		}
+		if (frame.recordAllocation.isValid()) {
+			m_memoryManager->freeAllocation(frame.recordAllocation);
+		}
+		frame.recordCapacity = 0;
+		frame.recordBytes = 0;
 	}
 
 	m_initialized = false;
 }
 
-uint64_t VulkanRaytracingManager::makeKey(int pm_id, int submodel_num)
+size_t VulkanRaytracingManager::BlasKeyHash::operator()(const BlasKey& key) const
 {
-	return (static_cast<uint64_t>(static_cast<uint32_t>(pm_id)) << 32) | static_cast<uint32_t>(submodel_num);
+	size_t seed = 0;
+	boost::hash_combine(seed, key.pm_id);
+	boost::hash_combine(seed, key.submodel_num);
+	boost::hash_combine(seed, key.texture_maps);
+	return seed;
 }
 
 void VulkanRaytracingManager::destroyBlasEntry(BlasEntry& entry)
@@ -238,19 +254,27 @@ void VulkanRaytracingManager::destroyBlasEntry(BlasEntry& entry)
 	}
 }
 
+void VulkanRaytracingManager::retireTlas(FrameTlasResources& frame)
+{
+	// Frames in flight can still use the old TLAS. A descriptor set that the current command buffer already uses
+	// can also refer to it, for example after a model draw with RT_SHADOWS. Thus the deletion queue destroys it.
+	if (frame.tlas) {
+		getDeletionQueue()->queueAccelerationStructure(frame.tlas.release());
+	}
+	if (frame.tlasBuffer) {
+		getDeletionQueue()->queueBuffer(frame.tlasBuffer, frame.tlasAllocation);
+		frame.tlasBuffer = nullptr;
+		frame.tlasAllocation = VulkanAllocation();
+	}
+	frame.tlasCapacity = 0;
+	frame.recordBytes = 0;
+}
+
 void VulkanRaytracingManager::retireBuiltTlases()
 {
 	// a built TLAS may still point at a retired BLAS, and screens that never rebuild the TLAS would keep binding it
 	for (auto& frame : m_frameTlas) {
-		if (frame.tlas) {
-			getDeletionQueue()->queueAccelerationStructure(frame.tlas.release());
-		}
-		if (frame.tlasBuffer) {
-			getDeletionQueue()->queueBuffer(frame.tlasBuffer, frame.tlasAllocation);
-			frame.tlasBuffer = nullptr;
-			frame.tlasAllocation = VulkanAllocation();
-		}
-		frame.tlasCapacity = 0;
+		retireTlas(frame);
 	}
 }
 
@@ -312,15 +336,13 @@ bool VulkanRaytracingManager::createRawBuffer(vk::DeviceSize size,
 	return true;
 }
 
-bool VulkanRaytracingManager::buildAccelerationStructureOneShot(vk::AccelerationStructureTypeKHR type,
-	vk::AccelerationStructureBuildGeometryInfoKHR buildInfo,
-	const vk::AccelerationStructureBuildSizesInfoKHR& sizeInfo,
-	const vk::AccelerationStructureBuildRangeInfoKHR* const* pBuildRanges,
+bool VulkanRaytracingManager::createAccelerationStructure(vk::AccelerationStructureTypeKHR type,
+	vk::DeviceSize size,
 	vk::UniqueAccelerationStructureKHR& outAS,
 	vk::Buffer& outBuffer,
 	VulkanAllocation& outAllocation)
 {
-	if (!createRawBuffer(sizeInfo.accelerationStructureSize,
+	if (!createRawBuffer(size,
 			vk::BufferUsageFlagBits::eAccelerationStructureStorageKHR | vk::BufferUsageFlagBits::eShaderDeviceAddress,
 			MemoryUsage::GpuOnly,
 			outBuffer,
@@ -331,7 +353,7 @@ bool VulkanRaytracingManager::buildAccelerationStructureOneShot(vk::Acceleration
 	vk::AccelerationStructureCreateInfoKHR createInfo;
 	createInfo.buffer = outBuffer;
 	createInfo.offset = 0;
-	createInfo.size = sizeInfo.accelerationStructureSize;
+	createInfo.size = size;
 	createInfo.type = type;
 
 	try {
@@ -341,6 +363,21 @@ bool VulkanRaytracingManager::buildAccelerationStructureOneShot(vk::Acceleration
 		m_device.destroyBuffer(outBuffer);
 		outBuffer = nullptr;
 		m_memoryManager->freeAllocation(outAllocation);
+		return false;
+	}
+
+	return true;
+}
+
+bool VulkanRaytracingManager::buildAccelerationStructureOneShot(vk::AccelerationStructureTypeKHR type,
+	vk::AccelerationStructureBuildGeometryInfoKHR buildInfo,
+	const vk::AccelerationStructureBuildSizesInfoKHR& sizeInfo,
+	const vk::AccelerationStructureBuildRangeInfoKHR* const* pBuildRanges,
+	vk::UniqueAccelerationStructureKHR& outAS,
+	vk::Buffer& outBuffer,
+	VulkanAllocation& outAllocation)
+{
+	if (!createAccelerationStructure(type, sizeInfo.accelerationStructureSize, outAS, outBuffer, outAllocation)) {
 		return false;
 	}
 

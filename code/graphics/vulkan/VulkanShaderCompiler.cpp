@@ -263,7 +263,10 @@ SCP_vector<uint32_t> VulkanShaderCompiler::compile(const SCP_string& filename,
 	SCP_string header = buildHeader(stage, sdrType, flags);
 
 	// Compute hash for disk cache (uses preprocessed source)
-	SCP_string hash = computeSourceHash(header, source);
+	// Compute shaders have their own tag, because the hash does not contain the stage or the target
+	const bool isCompute = stage == vk::ShaderStageFlagBits::eCompute;
+	const bool targetVulkan12 = requiresRaytracing || isCompute;
+	SCP_string hash = computeSourceHash(isCompute ? header + "// compute, Vulkan 1.2\n" : header, source);
 	SCP_string cacheFilename = "vk_shader-" + hash + ".spv";
 
 	// Check disk cache
@@ -295,7 +298,7 @@ SCP_vector<uint32_t> VulkanShaderCompiler::compile(const SCP_string& filename,
 	// gl_RayFlags*EXT, etc.) under GLSL 460 -- declaring the extension alone under
 	// #version 450 compiles but leaves those identifiers undeclared. Scoped to the
 	// same requiresRaytracing variants as the target-env bump above.
-	fullSource += requiresRaytracing ? "#version 460\n" : "#version 450\n";
+	fullSource += targetVulkan12 ? "#version 460\n" : "#version 450\n";
 	fullSource += header;
 	fullSource += source;
 
@@ -313,13 +316,15 @@ SCP_vector<uint32_t> VulkanShaderCompiler::compile(const SCP_string& filename,
 	// else keeps targeting the lowest common Vulkan version so a higher SPIR-V
 	// version tag doesn't risk rejection by more conservative Vulkan 1.0/1.1 ICDs.
 	sc->compile_options_set_target_env(opts, shaderc_target_env_vulkan,
-		requiresRaytracing ? shaderc_env_version_vulkan_1_2 : shaderc_env_version_vulkan_1_0);
+		targetVulkan12 ? shaderc_env_version_vulkan_1_2 : shaderc_env_version_vulkan_1_0);
 	sc->compile_options_set_optimization_level(opts, shaderc_optimization_level_performance);
 	sc->compile_options_set_generate_debug_info(opts);
 
 	shaderc_shader_kind kind;
 	if (stage == vk::ShaderStageFlagBits::eVertex) {
 		kind = shaderc_vertex_shader;
+	} else if (isCompute) {
+		kind = shaderc_compute_shader;
 	} else {
 		kind = shaderc_fragment_shader;
 	}

@@ -9,7 +9,9 @@
 
 #include "VulkanRaytracing.h"
 #include "VulkanBarrier.h"
+#include "VulkanBindless.h"
 #include "VulkanDeletionQueue.h"
+#include "VulkanPostProcessing.h"
 
 #include "VulkanState.h"
 
@@ -21,11 +23,32 @@
 #include "model/model.h"
 #include "model/modelrender.h"
 #include "object/object.h"
+#include "prop/prop.h"
 #include "render/3d.h"
 #include "ship/ship.h"
 #include "ship/ship_flags.h"
 
 namespace graphics::vulkan {
+
+// One object during the gather. All submodels of the object use the same render parameters.
+struct VulkanRaytracingManager::SceneObject {
+	const polymodel* pm = nullptr;
+	const polymodel_instance* pmi = nullptr;
+	model_render_params params;
+	int detail_level = 0;
+	uint8_t mask = TLAS_MASK_ALL;
+
+	// Set only for objects with no valid Eye_position-relative distance to compare against (the cockpit, which
+	// renders in its own cockpit-relative space -- see gatherCockpitShadowCasterInstance()).
+	bool skipDetailBoxCheck = false;
+
+	// The next fields are for the hit data only
+	model_material material;
+	int elapsed_time = 0;
+	bool tooFar = false; // the raster path does not draw the object, but it still has a shadow
+
+	int rootSubmodel() const { return pm->detail[detail_level]; }
+};
 
 // Mirrors model_draw_list::get_view_position() (modelrender.cpp): expresses the camera
 // position in the local space of a submodel given that submodel's already-composed
@@ -34,7 +57,8 @@ namespace graphics::vulkan {
 //
 // `rel_pos` is TLAS-relative (see Shadow_rt_tlas_origin, shadows.h), so the eye is
 // converted to the same frame before subtracting.
-static bool submodelPassesDetailBox(const polymodel* pm, int submodel_num, const matrix& world_orient, const vec3d& rel_pos)
+static bool submodelPassesDetailBox(const polymodel* pm, int submodel_num, const matrix& world_orient, const vec3d& rel_pos,
+	uint64_t model_flags)
 {
 	vec3d eye_to_submodel;
 	vm_vec_sub(&eye_to_submodel, &Eye_position, &Shadow_rt_tlas_origin);
@@ -42,64 +66,243 @@ static bool submodelPassesDetailBox(const polymodel* pm, int submodel_num, const
 	vec3d local_view_pos;
 	vm_vec_rotate(&local_view_pos, &eye_to_submodel, &world_orient);
 
-	return model_render_check_detail_box(&local_view_pos, pm, submodel_num, 0);
+	return model_render_check_detail_box(&local_view_pos, pm, submodel_num, model_flags);
 }
 
-void VulkanRaytracingManager::pushInstance(SCP_vector<vk::AccelerationStructureInstanceKHR>& instances,
-	vk::DeviceAddress blasAddress,
-	const matrix& orient,
-	const vec3d& pos,
-	uint8_t mask)
+bool VulkanRaytracingManager::isHitDataWanted()
 {
+	return VulkanRtDebug::isModeValid() && getBindlessTable() != nullptr;
+}
+
+vk::DescriptorBufferInfo VulkanRaytracingManager::getHitRecords() const
+{
+	const FrameTlasResources& frame = m_frameTlas[currentFrameIndex()];
+	if (!isTlasBuiltThisFrame() || !frame.tlas || frame.recordBytes == 0) {
+		return {};
+	}
+	return {frame.recordBuffer, 0, frame.recordBytes};
+}
+
+static uint32_t packTextureRef(VulkanBindlessTable::TextureRef ref)
+{
+	Assertion(ref.slot <= 0xFFFF && ref.layer <= 0xFFFF, "Texture slot %u, layer %u does not fit into a hit record!",
+		ref.slot, ref.layer);
+	return ref.slot | (ref.layer << 16);
+}
+
+static uint32_t packColor(const vec4& color)
+{
+	uint32_t packed = 0;
+	for (int i = 0; i < 4; ++i) {
+		packed |= static_cast<uint32_t>(std::clamp(color.a1d[i], 0.0f, 1.0f) * 255.0f + 0.5f) << (8 * i);
+	}
+	return packed;
+}
+
+// The attribute offsets of a submodel for RtGeometryRecord. Returns 0 if a necessary attribute is absent.
+static uint32_t getVertexLayout(const vertex_buffer& buffer)
+{
+	constexpr size_t ABSENT = SIZE_MAX;
+	const auto offsetOf = [&](vertex_format_data::vertex_format format) {
+		for (size_t i = 0; i < buffer.layout.get_num_vertex_components(); ++i) {
+			const auto* component = buffer.layout.get_vertex_component(i);
+			if (component->format_type == format) {
+				return component->offset;
+			}
+		}
+		return ABSENT;
+	};
+
+	const size_t uv = offsetOf(vertex_format_data::TEX_COORD2);
+	const size_t normal = offsetOf(vertex_format_data::NORMAL);
+	const size_t tangent = offsetOf(vertex_format_data::TANGENT);
+	const size_t position = offsetOf(vertex_format_data::POSITION3);
+	if (uv == ABSENT || normal == ABSENT || tangent == ABSENT || position == ABSENT) {
+		return 0;
+	}
+	return packVertexLayout(buffer.stride, uv, normal, tangent, position);
+}
+
+// Copies the resolved material into the record. The rules are the same as in convert_model_material() and in
+// model_material::get_shader_runtime_flags().
+static void setRecordMaterial(RtGeometryRecord& record, const model_material& material)
+{
+	auto* table = getBindlessTable();
+	const auto setTexture = [&](RtGeometryRecord::TextureIndex index, int bitmap) {
+		if (bitmap < 0) {
+			return;
+		}
+		const auto ref = table->getTexture(bitmap);
+		// The fallback is white, which is a usable base color but not a usable normal or glow
+		if (ref.slot == BindlessSlotAllocator::FALLBACK_SLOT && index != RtGeometryRecord::BASE) {
+			return;
+		}
+		record.textures[index] = packTextureRef(ref);
+		record.flags |= RtGeometryRecord::FIRST_TEXTURE << index;
+		if (index == RtGeometryRecord::BASE && ref.canBeTransparent) {
+			record.flags |= RtGeometryRecord::ALPHA_TEST;
+		}
+	};
+
+	const int misc = material.get_texture_map(TM_MISC_TYPE);
+	bool is_spec_gloss = false;
+	const int specular = material.get_specular_map(&is_spec_gloss);
+
+	setTexture(RtGeometryRecord::BASE, material.get_texture_map(TM_BASE_TYPE));
+	setTexture(RtGeometryRecord::GLOW, material.get_texture_map(TM_GLOW_TYPE));
+	setTexture(RtGeometryRecord::SPECULAR, specular);
+	setTexture(RtGeometryRecord::NORMAL, material.get_texture_map(TM_NORMAL_TYPE));
+	setTexture(RtGeometryRecord::AMBIENT, material.get_texture_map(TM_AMBIENT_TYPE));
+
+	if (is_spec_gloss) {
+		record.flags |= RtGeometryRecord::SPEC_GLOSS;
+	}
+	if (material.is_lit()) {
+		record.flags |= RtGeometryRecord::LIT;
+	}
+	if (material.get_cull_mode()) {
+		record.flags |= RtGeometryRecord::CULL_BACK_FACE;
+	}
+	if (material.get_texture_addressing() == TMAP_ADDRESS_CLAMP) {
+		record.flags |= RtGeometryRecord::CLAMP;
+	}
+	if (material.is_desaturated()) {
+		record.flags |= RtGeometryRecord::DESATURATE;
+	}
+	if (misc >= 0 && material.is_team_color_set()) {
+		setTexture(RtGeometryRecord::MISC, misc);
+		record.flags |= RtGeometryRecord::TEAM_COLOR;
+		if (bm_has_alpha_channel(misc)) {
+			record.flags |= RtGeometryRecord::TEAM_GLOW;
+		}
+		const team_color& team = material.get_team_color();
+		record.teamBase[0] = team.base.r;
+		record.teamBase[1] = team.base.g;
+		record.teamBase[2] = team.base.b;
+		record.teamStripe[0] = team.stripe.r;
+		record.teamStripe[1] = team.stripe.g;
+		record.teamStripe[2] = team.stripe.b;
+	}
+	record.color = packColor(material.get_color());
+}
+
+void VulkanRaytracingManager::addGeometryRecords(SceneObject& object, const vertex_buffer& buffer,
+	uint64_t texture_maps)
+{
+	const auto splitAddress = [](vk::DeviceAddress address, uint32_t (&out)[2]) {
+		out[0] = static_cast<uint32_t>(address);
+		out[1] = static_cast<uint32_t>(address >> 32);
+	};
+
+	GeometryAddresses addresses;
+	const bool valid = getGeometryAddresses(object.pm, buffer, addresses);
+	Assertion(valid, "Model %s has a BLAS but no geometry buffers!", object.pm->filename);
+
+	const uint32_t vertexLayout = getVertexLayout(buffer);
+
+	model_material_context context;
+	context.detail_level = object.detail_level;
+	context.elapsed_time = object.elapsed_time;
+	context.set_textures = !(object.params.get_model_flags() & MR_NO_TEXTURING) && (buffer.flags & VB_FLAG_UV1);
+
+	// The same order as in createBlas()
+	for (const buffer_data& bucket : buffer.tex_buf) {
+		if (!isBucketVisible(bucket, texture_maps)) {
+			continue;
+		}
+
+		RtGeometryRecord& record = m_records.emplace_back();
+		const vk::DeviceAddress indexAddress = addresses.indices + bucket.index_offset;
+		// The shader reads 16-bit indices from 32-bit words
+		Assertion(indexAddress % 4 == 0, "The indices of model %s are not aligned to 4 bytes!", object.pm->filename);
+		splitAddress(addresses.vertices, record.vertexAddress);
+		splitAddress(indexAddress, record.indexAddress);
+		record.vertexLayout = vertexLayout;
+		if (bucket.flags & VB_FLAG_LARGE_INDEX) {
+			record.flags |= RtGeometryRecord::LARGE_INDEX;
+		}
+
+		if (object.tooFar || vertexLayout == 0 ||
+			!model_render_resolve_material(&object.material, &object.params, object.pm, bucket.texture, context) ||
+			object.material.get_depth_mode() != ZBUFFER_TYPE_FULL) {
+			record.flags |= RtGeometryRecord::REJECT;
+			continue;
+		}
+		setRecordMaterial(record, object.material);
+	}
+}
+
+void VulkanRaytracingManager::addInstance(SceneObject& object, int submodel_num, const matrix& orient, const vec3d& pos)
+{
+	const vertex_buffer& buffer = object.pm->submodel[submodel_num].buffer;
+	const uint64_t texture_maps = rtVisibleTextureMaps(object.pm, buffer, object.params);
+	if (texture_maps == 0) {
+		return;
+	}
+
+	const BlasEntry* entry = getOrCreateBlasEntry({object.pm->id, submodel_num, texture_maps});
+	if (entry == nullptr) {
+		return;
+	}
+
 	vk::AccelerationStructureInstanceKHR instance;
 	instance.transform = toVkTransform(orient, pos);
 	instance.instanceCustomIndex = 0;
-	instance.mask = mask;
+	instance.mask = object.mask;
 	instance.instanceShaderBindingTableRecordOffset = 0;
 	instance.flags = static_cast<VkGeometryInstanceFlagsKHR>(vk::GeometryInstanceFlagBitsKHR::eTriangleFacingCullDisable);
-	instance.accelerationStructureReference = blasAddress;
-	instances.push_back(instance);
+	instance.accelerationStructureReference = entry->address;
+
+	if (m_gatherHitData) {
+		Assertion(m_records.size() < (1u << 24), "Too many geometry records for the 24-bit custom index!");
+		instance.instanceCustomIndex = static_cast<uint32_t>(m_records.size()) & 0xFFFFFFu;
+		addGeometryRecords(object, buffer, texture_maps);
+	}
+	m_instances.push_back(instance);
 }
 
-void VulkanRaytracingManager::addSingleSubmodelInstance(SCP_vector<vk::AccelerationStructureInstanceKHR>& instances,
-	const polymodel* pm,
-	const polymodel_instance* pmi,
-	int submodel_num,
-	const matrix& orient,
-	const vec3d& pos,
-	uint8_t mask)
+void VulkanRaytracingManager::addSingleSubmodelInstance(SceneObject& object, int submodel_num, const matrix& orient,
+	const vec3d& pos)
 {
+	const polymodel* pm = object.pm;
 	if (submodel_num < 0 || submodel_num >= pm->n_models) {
 		return;
 	}
 
-	if (pmi != nullptr && pmi->submodel[submodel_num].blown_off) {
-		return;
-	}
+	// Do not examine blown_off here. It is set for the hull wreckage of a ship, and submodel_render_queue() ignores it.
 
 	if (pm->submodel[submodel_num].flags[Model::Submodel_flags::Is_thruster]) {
 		return;
 	}
 
-	if (!submodelPassesDetailBox(pm, submodel_num, orient, pos)) {
+	if (!submodelPassesDetailBox(pm, submodel_num, orient, pos, object.params.get_model_flags())) {
 		return;
 	}
 
-	const BlasEntry* entry = getOrBuildBlasEntry(pm->id, submodel_num);
-	if (entry == nullptr) {
-		return;
-	}
-
-	pushInstance(instances, entry->address, orient, pos, mask);
+	addInstance(object, submodel_num, orient, pos);
 }
 
-void VulkanRaytracingManager::walkSubmodelTree(SCP_vector<vk::AccelerationStructureInstanceKHR>& instances,
-	transform_stack& stack,
-	const polymodel* pm,
-	const polymodel_instance* pmi,
-	int submodel_num,
-	const SubmodelWalkOptions& options)
+void VulkanRaytracingManager::addObjectInstances(SceneObject& object, const matrix& orient, const vec3d& rel_pos)
 {
+	if (object.rootSubmodel() < 0) {
+		return;
+	}
+
+	if (m_gatherHitData) {
+		model_render_init_model_material(&object.material, &object.params);
+		object.elapsed_time = model_render_determine_elapsed_time(object.params.get_object_number(),
+			object.params.get_model_flags());
+	}
+
+	transform_stack stack;
+	stack.push(&rel_pos, &orient);
+	walkSubmodelTree(object, stack, object.rootSubmodel());
+}
+
+void VulkanRaytracingManager::walkSubmodelTree(SceneObject& object, transform_stack& stack, int submodel_num)
+{
+	const polymodel* pm = object.pm;
+	const polymodel_instance* pmi = object.pmi;
 	if (submodel_num < 0 || submodel_num >= pm->n_models) {
 		return;
 	}
@@ -120,14 +323,18 @@ void VulkanRaytracingManager::walkSubmodelTree(SCP_vector<vk::AccelerationStruct
 		return;
 	}
 
-	// Mirrors model_render_children_buffers' transform composition exactly
-	// (modelrender.cpp) so BLAS-local geometry lands in the same world
-	// position the rasterized path would draw it at.
+	// Mirrors the transform composition of the rasterized path (modelrender.cpp), so that
+	// BLAS-local geometry lands in the same world position. model_render_queue() draws the
+	// root submodel with only the object transform. model_render_children_buffers() applies
+	// the offset and the orientation of each submodel below it.
 	matrix submodel_orient = vmd_identity_matrix;
-	vec3d submodel_offset = sm.offset;
-	if (smi != nullptr) {
-		submodel_orient = smi->canonical_orient;
-		vm_vec_add2(&submodel_offset, &smi->canonical_offset);
+	vec3d submodel_offset = vmd_zero_vector;
+	if (submodel_num != object.rootSubmodel()) {
+		submodel_offset = sm.offset;
+		if (smi != nullptr) {
+			submodel_orient = smi->canonical_orient;
+			vm_vec_add2(&submodel_offset, &smi->canonical_offset);
+		}
 	}
 
 	stack.push(&submodel_offset, &submodel_orient);
@@ -138,12 +345,10 @@ void VulkanRaytracingManager::walkSubmodelTree(SCP_vector<vk::AccelerationStruct
 	vm_matrix4_get_orientation(&world_orient, &world_transform);
 	vm_matrix4_get_offset(&world_pos, &world_transform);
 
-	// The "Model Detail" minimum doesn't depend on the eye position, so it applies even when the
-	// detail-box gate below is skipped.
-	if (Detail.detail_distance < sm.min_model_detail) {
-		stack.pop();
-		return;
-	}
+	const uint64_t model_flags = object.params.get_model_flags();
+	const bool passesDetailCheck = object.skipDetailBoxCheck
+		? (model_flags & MR_FULL_DETAIL) || Detail.detail_distance >= sm.min_model_detail
+		: submodelPassesDetailBox(pm, submodel_num, world_orient, world_pos, model_flags);
 
 	// Mirrors the detail-box gate model_render_children_buffers applies (modelrender.cpp)
 	// before rendering or recursing into a submodel's children. Without this, a submodel
@@ -153,26 +358,32 @@ void VulkanRaytracingManager::walkSubmodelTree(SCP_vector<vk::AccelerationStruct
 	// producing self-shadowing flicker that only stabilized once the camera cleared the
 	// model's detail-box distance. A failing check also skips this submodel's whole
 	// subtree, exactly like the rasterized path (a culled parent hides its children too).
-	if (!options.skipDetailBoxCheck && !submodelPassesDetailBox(pm, submodel_num, world_orient, world_pos)) {
+	// The hull is the exception: model_render_queue() draws its children in all cases.
+	if (passesDetailCheck) {
+		addInstance(object, submodel_num, world_orient, world_pos);
+	} else if (submodel_num != object.rootSubmodel()) {
 		stack.pop();
 		return;
 	}
 
-	const BlasEntry* entry = getOrBuildBlasEntry(pm->id, submodel_num);
-	if (entry != nullptr) {
-		pushInstance(instances, entry->address, world_orient, world_pos, options.mask);
-	}
-
 	for (int child = sm.first_child; child >= 0; child = pm->submodel[child].next_sibling) {
 		if (!pm->submodel[child].flags[Model::Submodel_flags::Is_thruster]) {
-			walkSubmodelTree(instances, stack, pm, pmi, child, options);
+			walkSubmodelTree(object, stack, child);
 		}
 	}
 
 	stack.pop();
 }
 
-void VulkanRaytracingManager::gatherShadowCasterInstances(SCP_vector<vk::AccelerationStructureInstanceKHR>& instances)
+// Selects the same detail level as model_render_queue()
+static int determineDetailLevel(const polymodel* pm, const object* objp, const model_render_params& params)
+{
+	const int lock = params.get_detail_level_lock();
+	const float depth = model_render_determine_depth(OBJ_INDEX(objp), pm->id, &objp->orient, &objp->pos, lock);
+	return model_render_determine_detail(depth, pm->id, lock);
+}
+
+void VulkanRaytracingManager::gatherShadowCasterInstances()
 {
 	// Mirrors the object selection in shadows_render_all() (shadows.cpp) --
 	// ships/asteroids/debris/raw POFs/props -- but without its per-cascade frustum
@@ -205,13 +416,21 @@ void VulkanRaytracingManager::gatherShadowCasterInstances(SCP_vector<vk::Acceler
 				continue;
 			}
 
-			// Tag the viewer's own hull so shadow rays can exclude it (see shadows.h).
-			uint8_t instanceMask = (objp == Viewer_obj) ? TLAS_MASK_VIEWER_HULL : TLAS_MASK_ALL;
+			SceneObject object;
+			object.pm = pm;
+			object.pmi = pmi;
+			ship_set_material_params(&object.params, shipp);
+			ship_set_hull_params(&object.params, objp);
+			if (objp == Viewer_obj) {
+				// Tag the viewer's own hull so shadow rays can exclude it (see shadows.h).
+				object.mask = TLAS_MASK_VIEWER_HULL;
+				if (!(Viewer_mode & VM_TOPDOWN)) {
+					object.params.set_detail_level_lock(0); // matches ship_render_player_ship()
+				}
+			}
+			object.detail_level = determineDetailLevel(pm, objp, object.params);
 
-			vec3d rel_pos = shadow_rt_relative(objp->pos);
-			transform_stack stack;
-			stack.push(&rel_pos, &objp->orient);
-			walkSubmodelTree(instances, stack, pm, pmi, pm->detail[0], {instanceMask});
+			addObjectInstances(object, objp->orient, shadow_rt_relative(objp->pos));
 			break;
 		}
 		case OBJ_ASTEROID: {
@@ -222,11 +441,15 @@ void VulkanRaytracingManager::gatherShadowCasterInstances(SCP_vector<vk::Acceler
 				continue;
 			}
 
-			// Asteroids have no polymodel_instance -- no submodel animation.
-			vec3d rel_pos = shadow_rt_relative(objp->pos);
-			transform_stack stack;
-			stack.push(&rel_pos, &objp->orient);
-			walkSubmodelTree(instances, stack, pm, nullptr, pm->detail[0]);
+			// No polymodel_instance here -- asteroids have no submodel animation.
+			SceneObject object;
+			object.pm = pm;
+			asteroid_set_render_params(&object.params, objp);
+			object.detail_level = determineDetailLevel(pm, objp, object.params);
+			// The same limit as in model_render_queue()
+			object.tooFar = model_render_determine_light_factor(&object.params, &objp->pos,
+				object.params.get_model_flags()) < (1.0f / 32.0f);
+			addObjectInstances(object, objp->orient, shadow_rt_relative(objp->pos));
 			break;
 		}
 		case OBJ_DEBRIS: {
@@ -239,12 +462,19 @@ void VulkanRaytracingManager::gatherShadowCasterInstances(SCP_vector<vk::Acceler
 			if (pm == nullptr) {
 				continue;
 			}
-			polymodel_instance* pmi = db.model_instance_num < 0 ? nullptr : model_get_instance(db.model_instance_num);
 
 			// Debris renders a single specific submodel directly in object
 			// space (submodel_render_queue pushes only the object transform,
 			// no submodel-local offset -- see modelrender.cpp), not a tree walk.
-			addSingleSubmodelInstance(instances, pm, pmi, db.submodel_num, objp->orient, shadow_rt_relative(objp->pos));
+			SceneObject object;
+			object.pm = pm;
+			debris_set_render_params(&object.params, objp);
+			if (m_gatherHitData) {
+				model_render_init_submodel_material(&object.material, &object.params);
+				object.elapsed_time = model_render_determine_elapsed_time(object.params.get_object_number(),
+					object.params.get_model_flags());
+			}
+			addSingleSubmodelInstance(object, db.submodel_num, objp->orient, shadow_rt_relative(objp->pos));
 			break;
 		}
 		case OBJ_RAW_POF:
@@ -261,10 +491,16 @@ void VulkanRaytracingManager::gatherShadowCasterInstances(SCP_vector<vk::Acceler
 			int instance_num = object_get_model_instance_num(objp);
 			polymodel_instance* pmi = instance_num < 0 ? nullptr : model_get_instance(instance_num);
 
-			vec3d rel_pos = shadow_rt_relative(objp->pos);
-			transform_stack stack;
-			stack.push(&rel_pos, &objp->orient);
-			walkSubmodelTree(instances, stack, pm, pmi, pm->detail[0]);
+			SceneObject object;
+			object.pm = pm;
+			object.pmi = pmi;
+			if (objp->type == OBJ_PROP) {
+				prop_set_render_params(&object.params, objp);
+			} else {
+				raw_pof_set_render_params(&object.params, objp);
+			}
+			object.detail_level = determineDetailLevel(pm, objp, object.params);
+			addObjectInstances(object, objp->orient, shadow_rt_relative(objp->pos));
 			break;
 		}
 		default:
@@ -273,7 +509,7 @@ void VulkanRaytracingManager::gatherShadowCasterInstances(SCP_vector<vk::Acceler
 	}
 }
 
-void VulkanRaytracingManager::gatherCockpitShadowCasterInstance(SCP_vector<vk::AccelerationStructureInstanceKHR>& instances)
+void VulkanRaytracingManager::gatherCockpitShadowCasterInstance()
 {
 	object* objp = Viewer_obj;
 	if (objp == nullptr || objp->type != OBJ_SHIP || objp->instance < 0) {
@@ -300,9 +536,20 @@ void VulkanRaytracingManager::gatherCockpitShadowCasterInstance(SCP_vector<vk::A
 	vec3d cockpit_world_pos = shadow_rt_relative(objp->pos);
 	vm_vec_add2(&cockpit_world_pos, &cockpit_render_offset);
 
-	transform_stack stack;
-	stack.push(&cockpit_world_pos, &objp->orient);
-	walkSubmodelTree(instances, stack, cockpit_pm, cockpit_pmi, cockpit_pm->detail[0], {TLAS_MASK_ALL, /* skipDetailBoxCheck */ true});
+	// The same parameters as in ship_render_player_ship()
+	SceneObject object;
+	object.pm = cockpit_pm;
+	object.pmi = cockpit_pmi;
+	object.mask = TLAS_MASK_COCKPIT;
+	object.skipDetailBoxCheck = true;
+	object.params.set_detail_level_lock(0);
+	uint64_t model_flags = MR_NORMAL | MR_NO_FOGGING | MR_NO_INSIGNIA;
+	if (shipp->flags[Ship::Ship_Flags::Glowmaps_disabled]) {
+		model_flags |= MR_NO_GLOWMAPS;
+	}
+	object.params.set_flags(model_flags);
+	object.params.set_replacement_textures(Player_cockpit_textures);
+	addObjectInstances(object, objp->orient, cockpit_world_pos);
 }
 
 bool VulkanRaytracingManager::ensureInstanceCapacity(FrameTlasResources& frame, vk::DeviceSize requiredBytes)
@@ -351,43 +598,10 @@ bool VulkanRaytracingManager::ensureTlasCapacity(FrameTlasResources& frame, vk::
 		return true;
 	}
 
-	// The old TLAS may still be referenced by a descriptor set bound earlier in
-	// the command buffer currently being recorded this frame (e.g. an
-	// already-rendered model with RT_SHADOWS), not just by prior in-flight
-	// frames -- destroying it synchronously here invalidates that command
-	// buffer even though it hasn't been submitted yet. Defer the actual
-	// destruction via the deletion queue instead of an immediate reset/destroy.
-	if (frame.tlas) {
-		getDeletionQueue()->queueAccelerationStructure(frame.tlas.release());
-	}
-	if (frame.tlasBuffer) {
-		getDeletionQueue()->queueBuffer(frame.tlasBuffer, frame.tlasAllocation);
-		frame.tlasBuffer = nullptr;
-		frame.tlasAllocation = VulkanAllocation();
-	}
-	frame.tlasCapacity = 0;
+	retireTlas(frame);
 
-	if (!createRawBuffer(requiredBytes,
-			vk::BufferUsageFlagBits::eAccelerationStructureStorageKHR | vk::BufferUsageFlagBits::eShaderDeviceAddress,
-			MemoryUsage::GpuOnly,
-			frame.tlasBuffer,
-			frame.tlasAllocation)) {
-		return false;
-	}
-
-	vk::AccelerationStructureCreateInfoKHR createInfo;
-	createInfo.buffer = frame.tlasBuffer;
-	createInfo.offset = 0;
-	createInfo.size = requiredBytes;
-	createInfo.type = vk::AccelerationStructureTypeKHR::eTopLevel;
-
-	try {
-		frame.tlas = m_device.createAccelerationStructureKHRUnique(createInfo);
-	} catch (const vk::SystemError& e) {
-		nprintf(("vulkan", "VulkanRaytracingManager: failed to create TLAS: %s\n", e.what()));
-		m_device.destroyBuffer(frame.tlasBuffer);
-		frame.tlasBuffer = nullptr;
-		m_memoryManager->freeAllocation(frame.tlasAllocation);
+	if (!createAccelerationStructure(vk::AccelerationStructureTypeKHR::eTopLevel, requiredBytes, frame.tlas,
+			frame.tlasBuffer, frame.tlasAllocation)) {
 		return false;
 	}
 
@@ -426,6 +640,43 @@ bool VulkanRaytracingManager::ensureScratchCapacity(FrameTlasResources& frame, v
 	return true;
 }
 
+bool VulkanRaytracingManager::writeRecords(FrameTlasResources& frame)
+{
+	frame.recordBytes = 0;
+	if (m_records.empty()) {
+		return true;
+	}
+
+	const vk::DeviceSize bytes = m_records.size() * sizeof(RtGeometryRecord);
+	if (bytes > frame.recordCapacity) {
+		if (frame.recordBuffer) {
+			getDeletionQueue()->queueBuffer(frame.recordBuffer, frame.recordAllocation);
+			frame.recordBuffer = nullptr;
+			frame.recordAllocation = VulkanAllocation();
+		}
+		frame.recordCapacity = 0;
+
+		// Some spare space, so that a slow increase does not create a buffer in each frame
+		const vk::DeviceSize capacity = bytes + bytes / 2;
+		if (!createRawBuffer(capacity, vk::BufferUsageFlagBits::eStorageBuffer, MemoryUsage::CpuToGpu,
+				frame.recordBuffer, frame.recordAllocation)) {
+			return false;
+		}
+		frame.recordCapacity = capacity;
+	}
+
+	void* mapped = m_memoryManager->mapMemory(frame.recordAllocation);
+	if (mapped == nullptr) {
+		return false;
+	}
+	memcpy(mapped, m_records.data(), static_cast<size_t>(bytes));
+	m_memoryManager->flushMemory(frame.recordAllocation, 0, bytes);
+	m_memoryManager->unmapMemory(frame.recordAllocation);
+
+	frame.recordBytes = bytes;
+	return true;
+}
+
 void VulkanRaytracingManager::buildTlas()
 {
 	if (!m_enabled) {
@@ -448,19 +699,38 @@ void VulkanRaytracingManager::buildTlas()
 	// mission origin. Shaders receive the matching offset via shadow_ray_view_origin.
 	Shadow_rt_tlas_origin = Eye_position;
 
-	SCP_vector<vk::AccelerationStructureInstanceKHR> instances;
-	gatherShadowCasterInstances(instances);
-	gatherCockpitShadowCasterInstance(instances);
+	if (!recordTlasBuild(frame)) {
+		// Without a TLAS, the shaders get the empty fallback. The old TLAS of this slot shows an old scene, and
+		// its instances can refer to a BLAS that does not exist.
+		retireTlas(frame);
+	}
+}
 
-	if (instances.empty()) {
-		return; // keep whatever TLAS (if any) was built last time this slot was used
+bool VulkanRaytracingManager::recordTlasBuild(FrameTlasResources& frame)
+{
+	m_instances.clear();
+	m_records.clear();
+	m_gatherHitData = isHitDataWanted();
+	gatherShadowCasterInstances();
+	gatherCockpitShadowCasterInstance();
+
+	vk::CommandBuffer cmd = getStateTracker()->getCommandBuffer();
+
+	// Record the new BLASes before each return below, because the cache already contains them
+	RawBuffer blasScratch;
+	const bool blasesReady = recordPendingBuilds(cmd, blasScratch, m_bufferManager->getCurrentFrameNumber());
+	if (blasScratch.buffer) {
+		getDeletionQueue()->queueBuffer(blasScratch.buffer, blasScratch.allocation);
+	}
+	if (!blasesReady || m_instances.empty()) {
+		return false;
 	}
 
-	vk::DeviceSize requiredInstanceBytes = sizeof(vk::AccelerationStructureInstanceKHR) * instances.size();
+	vk::DeviceSize requiredInstanceBytes = sizeof(vk::AccelerationStructureInstanceKHR) * m_instances.size();
 	if (!ensureInstanceCapacity(frame, requiredInstanceBytes)) {
-		return;
+		return false;
 	}
-	memcpy(frame.instanceMapped, instances.data(), static_cast<size_t>(requiredInstanceBytes));
+	memcpy(frame.instanceMapped, m_instances.data(), static_cast<size_t>(requiredInstanceBytes));
 	m_memoryManager->flushMemory(frame.instanceAllocation, 0, requiredInstanceBytes);
 
 	vk::AccelerationStructureGeometryInstancesDataKHR instancesData;
@@ -479,15 +749,19 @@ void VulkanRaytracingManager::buildTlas()
 	buildInfo.geometryCount = 1;
 	buildInfo.pGeometries = &geometry;
 
-	auto primitiveCount = static_cast<uint32_t>(instances.size());
+	auto primitiveCount = static_cast<uint32_t>(m_instances.size());
 	vk::AccelerationStructureBuildSizesInfoKHR sizeInfo = m_device.getAccelerationStructureBuildSizesKHR(
 		vk::AccelerationStructureBuildTypeKHR::eDevice, buildInfo, primitiveCount);
 
 	if (!ensureTlasCapacity(frame, sizeInfo.accelerationStructureSize)) {
-		return;
+		return false;
 	}
 	if (!ensureScratchCapacity(frame, sizeInfo.buildScratchSize)) {
-		return;
+		return false;
+	}
+	if (!writeRecords(frame)) {
+		// getHitRecords() then returns no buffer. The shadows do not need the records.
+		nprintf(("vulkan", "VulkanRaytracingManager: failed to write the hit records\n"));
 	}
 
 	buildInfo.dstAccelerationStructure = frame.tlas.get();
@@ -500,17 +774,17 @@ void VulkanRaytracingManager::buildTlas()
 
 	// Recorded into the *current frame's* command buffer (not a one-shot
 	// submission) so this doesn't stall the CPU/GPU every frame the way
-	// buildBlas()'s load-time waitIdle() path would.
-	vk::CommandBuffer cmd = getStateTracker()->getCommandBuffer();
+	// onModelLoaded()'s waitIdle() path would.
 	cmd.buildAccelerationStructuresKHR(1, &buildInfo, &pRange);
 
 	// Acceleration structure write -> future shader reads (the fragment shaders
-	// that ray-query against the TLAS via GlobalBinding::Tlas).
+	// that ray-query against the TLAS via GlobalBinding::Tlas, and compute shaders).
 	cmdMemoryBarrier(cmd,
 		vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR,
 		vk::AccessFlagBits2::eAccelerationStructureWriteKHR,
-		vk::PipelineStageFlagBits2::eFragmentShader,
+		vk::PipelineStageFlagBits2::eFragmentShader | vk::PipelineStageFlagBits2::eComputeShader,
 		vk::AccessFlagBits2::eAccelerationStructureReadKHR);
+	return true;
 }
 
 } // namespace graphics::vulkan

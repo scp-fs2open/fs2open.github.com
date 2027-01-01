@@ -366,11 +366,15 @@ vk::DescriptorSetLayout VulkanDescriptorManager::getSetLayout(DescriptorSetIndex
 
 vk::DescriptorSet VulkanDescriptorManager::allocateFrameSet(DescriptorSetIndex setIndex)
 {
+	return allocateFrameSet(m_setLayouts[static_cast<size_t>(setIndex)].get());
+}
+
+vk::DescriptorSet VulkanDescriptorManager::allocateFrameSet(vk::DescriptorSetLayout layout)
+{
 	if (!m_initialized) {
 		return {};
 	}
 
-	vk::DescriptorSetLayout layout = m_setLayouts[static_cast<size_t>(setIndex)].get();
 	auto& pools = m_framePools[m_currentFrame];
 	++m_setsAllocatedThisFrame;
 
@@ -495,6 +499,7 @@ vk::UniqueDescriptorPool VulkanDescriptorManager::createFramePool()
 		{vk::DescriptorType::eUniformBufferDynamic, MAX_DYNAMIC_UNIFORM_BUFFERS_PER_POOL},
 		{vk::DescriptorType::eCombinedImageSampler, MAX_SAMPLERS_PER_POOL},
 		{vk::DescriptorType::eStorageBuffer, MAX_SETS_PER_POOL},
+		{vk::DescriptorType::eStorageImage, MAX_STORAGE_IMAGES_PER_POOL},
 	};
 	if (m_raytracingEnabled) {
 		poolSizes.emplace_back(vk::DescriptorType::eAccelerationStructureKHR, MAX_SETS_PER_POOL);

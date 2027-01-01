@@ -36,6 +36,9 @@ struct ShaderTypeInfo {
 	const char* description;
 
 	bool spirv_shader;
+
+	// Compute shader file. Only Vulkan supports it. The entry then has no vertex or fragment shader.
+	const char* comp = nullptr;
 };
 
 // Shared shader variant info — matches the original opengl_shader_variant_t layout.

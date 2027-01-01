@@ -519,6 +519,99 @@ private:
 };
 
 /**
+ * @brief Debug view that shows all resident 2D textures through the bindless table (-gr_bindless_debug)
+ *
+ * A compute shader draws a grid of textures into a storage image. The final blit then shows this
+ * image and not the scene. The grid shows a new page of textures at a fixed interval.
+ *
+ * The resources are created on first use. The image size is fixed, so a resize does not change it.
+ */
+class VulkanBindlessDebug {
+public:
+	void init(PostProcessContext& ctx) { m_ctx = &ctx; }
+	void shutdown();
+
+	/**
+	 * @brief Draw the grid
+	 * @param cmd Active command buffer (must be outside a render pass)
+	 */
+	void execute(vk::CommandBuffer cmd);
+
+	// The view to show, or a null view if the last execute() drew nothing
+	vk::ImageView outputView() const { return m_outputValid ? m_output.view : vk::ImageView(); }
+
+private:
+	bool createResources();
+
+	PostProcessContext* m_ctx = nullptr;
+	RenderTarget m_output;
+	vk::UniqueDescriptorSetLayout m_setLayout;
+	vk::UniquePipelineLayout m_pipelineLayout;
+	bool m_failed = false;
+	bool m_outputValid = false;
+	size_t m_loggedPage = SIZE_MAX;
+};
+
+/**
+ * @brief Debug view of the ray tracing hit data (-gr_rt_debug)
+ *
+ * A compute shader traces one ray for each pixel of the main scene. The final blit then shows the surface data of
+ * the hits and not the scene. A pixel with no hit is dark blue.
+ *
+ * It can also show the G-buffer, or the difference between the two. The difference mode writes the number of different
+ * pixels to the log. Magenta shows a surface that only the raster path has. Cyan shows a surface that only the rays
+ * have. Yellow shows a different depth.
+ */
+class VulkanRtDebug {
+public:
+	void init(PostProcessContext& ctx, const RenderTarget& sceneColor, const VulkanDeferredGBuffer& gbuffer)
+	{
+		m_ctx = &ctx;
+		m_sceneColor = &sceneColor;
+		m_gbuffer = &gbuffer;
+	}
+	void shutdown();
+
+	// Whether -gr_rt_debug selects a mode that execute() can show
+	static bool isModeValid();
+
+	/**
+	 * @brief Trace the current view
+	 * @param cmd Active command buffer (must be outside a render pass)
+	 */
+	void execute(vk::CommandBuffer cmd);
+
+	// The view to show, or a null view if execute() drew nothing in the current frame
+	vk::ImageView outputView() const;
+
+private:
+	bool createLayouts();
+	bool resizeOutput();
+	bool createCounters();
+	void collectCounters(uint32_t frame);
+	void logCounters();
+
+	// Two sets of the 5 pixel classes, then 3 limits for each of the 7 channels
+	static constexpr uint32_t COUNTER_COUNT = 5 * 2 + 7 * 3;
+
+	PostProcessContext* m_ctx = nullptr;
+	const RenderTarget* m_sceneColor = nullptr;
+	const VulkanDeferredGBuffer* m_gbuffer = nullptr;
+	RenderTarget m_output;
+	vk::UniqueDescriptorSetLayout m_setLayout;
+	vk::UniquePipelineLayout m_pipelineLayout;
+	bool m_failed = false;
+	uint64_t m_outputFrame = UINT64_MAX;
+
+	// One region for each frame in flight
+	vk::Buffer m_counterBuffer;
+	VulkanAllocation m_counterAllocation;
+	uint8_t* m_counterMapped = nullptr;
+	std::array<uint64_t, COUNTER_COUNT> m_totals = {};
+	uint32_t m_totalFrames = 0;
+};
+
+/**
  * @brief FSR: temporal reconstruction of the HDR scene, ahead of bloom and tonemapping
  *
  * Owns AMD's context and the image FSR writes. Resources are created on first use.
@@ -1189,6 +1282,9 @@ public:
 
 	void executeUpscaler(vk::CommandBuffer cmd);
 
+	void executeBindlessDebug(vk::CommandBuffer cmd) { m_bindlessDebug.execute(cmd); }
+	void executeRtDebug(vk::CommandBuffer cmd) { m_rtDebug.execute(cmd); }
+
 	uint32_t sceneColorAttachmentCount() const
 	{
 		return m_velocityActive ? VulkanDeferredGBuffer::VELOCITY_COLOR_LOCATION_COUNT : 1;
@@ -1510,6 +1606,8 @@ private:
 	// ---- Fog / volumetric nebula (self-contained subsystem) ----
 	VulkanFog m_fog;
 	VulkanMotionVectors m_motionVectors;
+	VulkanBindlessDebug m_bindlessDebug;
+	VulkanRtDebug m_rtDebug;
 	bool createVelocitySceneResources();
 	bool m_velocityActive = false;
 	vk::RenderPass m_velocitySceneRenderPass;

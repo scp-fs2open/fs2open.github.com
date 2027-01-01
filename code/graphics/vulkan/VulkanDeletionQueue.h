@@ -44,6 +44,8 @@ public:
 
 	/**
 	 * @brief Queue an image view for deferred destruction
+	 *
+	 * This also releases the slot of the view in the bindless texture table.
 	 */
 	void queueImageView(vk::ImageView imageView);
 
@@ -99,9 +101,15 @@ private:
 		VulkanAllocation allocation;
 	};
 
+	// A slot of the bindless texture table. It becomes free when no frame in flight can read it.
+	struct PendingBindlessSlot {
+		uint32_t slot;
+	};
+
 	using PendingResource = std::variant<
 		PendingBuffer,
 		PendingImage,
+		PendingBindlessSlot,
 		vk::ImageView,
 		vk::Framebuffer,
 		vk::RenderPass,

@@ -23,6 +23,7 @@ class object;
 class polymodel;
 struct collision_info_struct;
 class model_draw_list;
+class model_render_params;
 
 #define	MAX_ASTEROIDS			2000	//Increased from 512 to 2000 in 2022
 
@@ -188,6 +189,8 @@ void	asteroid_create_all();
 void	asteroid_create_asteroid_field(int num_asteroids, int field_type, int asteroid_speed, vec3d o_min, vec3d o_max, bool inner_box, vec3d i_min, vec3d i_max, SCP_vector<SCP_string> asteroid_types);
 void	asteroid_create_debris_field(int num_asteroids, int asteroid_speed, SCP_vector<int> debris_types, vec3d o_min, vec3d o_max, bool enhanced);
 void	asteroid_render(object* obj, model_draw_list* scene);
+// Sets the render parameters of the object for model_render_queue(). This does not change the object.
+void	asteroid_set_render_params(model_render_params* render_info, const object* objp);
 void	asteroid_delete( object *asteroid_objp );
 void	asteroid_process_pre( object *asteroid_objp );
 void	asteroid_process_post( object *asteroid_objp);

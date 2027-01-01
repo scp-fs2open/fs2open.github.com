@@ -19,6 +19,7 @@
 class object;
 struct CFILE;
 class model_draw_list;
+class model_render_params;
 
 #define MAX_DEBRIS_ARCS 8
 
@@ -73,6 +74,8 @@ struct collision_info_struct;
 
 void debris_init();
 void debris_render(object * obj, model_draw_list *scene);
+// Sets the render parameters of the object for model_render_queue(). This does not change the object.
+void debris_set_render_params(model_render_params* render_info, const object* objp);
 void debris_delete( object * obj );
 void debris_process_post( object * obj, float frame_time);
 

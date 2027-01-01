@@ -63,6 +63,7 @@ add_file_folder("Graphics"
 
 if (FSO_BUILD_WITH_VULKAN)
 	add_file_folder("Graphics\\\\Vulkan"
+		graphics/vulkan/test_vulkan_bindless.cpp
 		graphics/vulkan/test_vulkan_pipeline_cache.cpp
 		graphics/vulkan/test_vulkan_post_processing.cpp
 		graphics/vulkan/test_vulkan_raytracing.cpp
@@ -106,6 +107,7 @@ add_file_folder("mod"
 
 add_file_folder("model"
     model/test_modelread.cpp
+    model/test_modelrender_material.cpp
 )
 
 add_file_folder("network"

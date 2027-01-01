@@ -1,6 +1,8 @@
 
 #include "VulkanDeletionQueue.h"
 
+#include "VulkanBindless.h"
+
 
 namespace graphics::vulkan {
 
@@ -67,7 +69,22 @@ void VulkanDeletionQueue::queueImage(vk::Image image, VulkanAllocation allocatio
 	m_pendingDestructions.push_back(pending);
 }
 
-void VulkanDeletionQueue::queueImageView(vk::ImageView imageView) { queueHandle(imageView); }
+void VulkanDeletionQueue::queueImageView(vk::ImageView imageView)
+{
+	auto* table = getBindlessTable();
+	if (table && imageView) {
+		const uint32_t slot = table->releaseView(imageView);
+		if (slot != BindlessSlotAllocator::FALLBACK_SLOT) {
+			// Before the view, so that the slot stops its use of the view before the view is destroyed
+			PendingDestruction pending;
+			pending.resource = PendingBindlessSlot{slot};
+			pending.framesRemaining = FRAMES_TO_WAIT;
+			m_pendingDestructions.push_back(pending);
+		}
+	}
+
+	queueHandle(imageView);
+}
 
 void VulkanDeletionQueue::queueFramebuffer(vk::Framebuffer framebuffer) { queueHandle(framebuffer); }
 
@@ -131,6 +148,11 @@ void VulkanDeletionQueue::destroyResource(const PendingResource& resource)
 			if (res.allocation.isValid() && m_memoryManager) {
 				VulkanAllocation alloc = res.allocation;  // Copy for non-const ref
 				m_memoryManager->freeAllocation(alloc);
+			}
+		} else if constexpr (std::is_same_v<T, PendingBindlessSlot>) {
+			// The table is already gone when the queue empties at shutdown
+			if (auto* table = getBindlessTable()) {
+				table->recycleSlot(res.slot);
 			}
 		} else if constexpr (std::is_same_v<T, vk::ImageView>) {
 			if (res) {

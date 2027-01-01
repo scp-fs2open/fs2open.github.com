@@ -403,6 +403,7 @@ public:
 	// capacity per chunk is slightly below what this was before the dynamic split.
 	static constexpr uint32_t MAX_UNIFORM_BUFFERS_PER_POOL = MAX_SETS_PER_POOL * 5;         // static UBOs
 	static constexpr uint32_t MAX_DYNAMIC_UNIFORM_BUFFERS_PER_POOL = MAX_SETS_PER_POOL * 2; // dynamic UBOs
+	static constexpr uint32_t MAX_STORAGE_IMAGES_PER_POOL = 64;                       // compute passes only
 	static constexpr uint32_t MAX_SAMPLERS_PER_POOL = MAX_SETS_PER_POOL * 16;         // up to 16 samplers per material set
 
 	VulkanDescriptorManager() = default;
@@ -486,6 +487,13 @@ public:
 	 * @return Allocated descriptor set, or null handle on failure
 	 */
 	vk::DescriptorSet allocateFrameSet(DescriptorSetIndex setIndex);
+
+	/**
+	 * @brief Allocate a descriptor set with a different layout from the per-frame pool
+	 *
+	 * For compute passes. The layout can contain only the descriptor types in createFramePool().
+	 */
+	vk::DescriptorSet allocateFrameSet(vk::DescriptorSetLayout layout);
 
 	/**
 	 * @brief Set the current frame-in-flight index (single source: VulkanRenderer)

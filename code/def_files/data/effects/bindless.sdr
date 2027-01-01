@@ -1,0 +1,25 @@
+// Access to all loaded 2D textures by index. Only Vulkan compute shaders can use this file.
+// The C++ side is VulkanBindless.cpp. The table is descriptor set 0 of the pipeline layout.
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+#define BINDLESS_REPEAT 0
+#define BINDLESS_CLAMP 1
+
+// Slot 0 is a white fallback texture
+layout(set = 0, binding = 0) uniform texture2DArray bindlessTextures[];
+layout(set = 0, binding = 1) uniform sampler bindlessSamplers[2];
+
+// The layer is the animation frame. Compute shaders have no implicit derivatives, so the caller
+// must give the mip level.
+vec4 bindlessSample(uint slot, uint layer, int samplerIndex, vec2 uv, float lod)
+{
+	return textureLod(
+		nonuniformEXT(sampler2DArray(bindlessTextures[nonuniformEXT(slot)], bindlessSamplers[samplerIndex])),
+		vec3(uv, float(layer)), lod);
+}
+
+ivec2 bindlessSize(uint slot)
+{
+	return textureSize(bindlessTextures[nonuniformEXT(slot)], 0).xy;
+}
