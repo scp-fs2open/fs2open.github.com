@@ -37,6 +37,9 @@ ADE_VIRTVAR(Name, l_ControlBinding, nullptr, "Key binding name", "string", "Key 
 	if (!cci->isValid())
 		return ade_set_error(L, "s", "");
 
+	if (ADE_SETTING_VAR)
+		LuaError(L, "This property is read-only!");
+
 	return ade_set_args(L, "s", ValToAction(cci->Get()));
 }
 
