@@ -1,0 +1,13 @@
+#Curves
+
+$Name: MatRamp
+$Keyframes:
+	(0.0, 0.0): Linear
+	(2.0, 1.0): Constant
+
+$Name: MatNegative
+$Keyframes:
+	(0.0, -1.0): Constant
+	(1.0, 3.0): Constant
+
+#End

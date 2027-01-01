@@ -1,0 +1,10 @@
+$Diffuse:
+	+Color: ( 1.0, 0.0, 0.0 )
+	+Curve: MatRamp
+	+Duration: 4.0
+$Glow:
+	+Color: ( 0.0, 1.0, 0.0 )
+	+Curve: EaseInQuad
+	+Loop: no
+	+Autostart: no
+	+Intensity: 2.0

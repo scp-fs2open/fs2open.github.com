@@ -2,6 +2,7 @@
 
 #include "mission/object.h"
 #include "model/model.h"
+#include "model/modelmaterial.h"
 
 #include <algorithm>
 
@@ -51,8 +52,6 @@ prop* ShipTextureReplacementDialogModel::getProp() const
 void ShipTextureReplacementDialogModel::initializeData(bool multi)
 {
 	_multi = multi;
-	char texture_file[MAX_FILENAME_LEN];
-	char* p = nullptr;
 	int duplicate;
 	const prop* propp = getProp();
 	polymodel* pm = model_get(propp != nullptr ? Prop_info[propp->prop_info_index].model_num
@@ -72,25 +71,18 @@ void ShipTextureReplacementDialogModel::initializeData(bool multi)
 
 	// look for textures to populate the list
 	for (int i = 0; i < pm->n_textures; i++) {
-		// get texture file name
-		bm_get_filename(pm->maps[i].textures[0].GetOriginalTexture(), texture_file);
+		// get the name that a replacement uses for this texture, without extension and in lowercase
+		const SCP_string texture_name = texture_material_get_replace_name(pm->maps[i], TM_BASE_TYPE);
 
 		// skip blank textures
-		if (!strlen(texture_file))
+		if (texture_name.empty())
 			continue;
-
-		// get rid of file extension
-		p = strchr(texture_file, '.');
-		if (p)
-		{
-			*p = 0;
-		}
 
 		// check for duplicate textures in list
 		duplicate = -1;
 		for (size_t k = 0; k < _defaultTextures.size(); k++)
 		{
-			if (!stricmp(_defaultTextures[k].c_str(), texture_file))
+			if (lcase_equal(_defaultTextures[k], texture_name))
 			{
 				duplicate = static_cast<int>(k);
 				break;
@@ -100,11 +92,8 @@ void ShipTextureReplacementDialogModel::initializeData(bool multi)
 		if (duplicate >= 0)
 			continue;
 
-		// make old texture lowercase
-		strlwr(texture_file);
-
 		// add it to the field
-		_defaultTextures[i] = texture_file;
+		_defaultTextures[i] = texture_name;
 		_currentTextures[i].insert(std::pair<SCP_string, SCP_string>("main", ""));
 		//Get all Available SubTypes
 		initSubTypes(pm, i);
@@ -137,6 +126,11 @@ void ShipTextureReplacementDialogModel::initializeData(bool multi)
 					matchIdx = i;
 					break;
 				}
+			}
+			// The entry can also have the file name of the diffuse map of a .mat file.
+			for (size_t i = 0; i < _defaultTextures.size() && matchIdx == _defaultTextures.size(); i++) {
+				if (!_defaultTextures[i].empty() && pm->maps[i].FindOriginalTexture(oldName.c_str()) == TM_BASE_TYPE)
+					matchIdx = i;
 			}
 			if (matchIdx < _defaultTextures.size()) {
 				_currentTextures[matchIdx]["main"] = tr.new_texture;
@@ -197,6 +191,15 @@ void ShipTextureReplacementDialogModel::initSubTypes(polymodel* model, int mapNu
 		_inheritMap[mapNum].insert({type, true});
 	}
 
+	// the maps of a .mat file can have any file name, so the slots tell which types there are
+	if (texture_material_find_real(model->maps[mapNum].mat_name.c_str()) != nullptr) {
+		for (const auto& [tmType, suffix] : MODEL_TEXTURE_SUFFIXES) {
+			if (!texture_material_get_replace_name(model->maps[mapNum], tmType).empty())
+				_subTypesAvailable[mapNum][suffix.substr(1)] = true;
+		}
+		return;
+	}
+
 	char subMap[MAX_FILENAME_LEN];
 	for (int j = 1; j < TM_NUM_TYPES; j++) {
 		bm_get_filename(model->maps[mapNum].textures[j].GetOriginalTexture(), subMap);
@@ -243,7 +246,10 @@ bool ShipTextureReplacementDialogModel::apply()
 					missing += "   " + name + "\n";
 				}
 			};
-			check(_currentTextures[i]["main"]);
+			// a material that a .mat file defines does not need an image of the same name
+			if (texture_material_find_real(_currentTextures[i]["main"].c_str()) == nullptr) {
+				check(_currentTextures[i]["main"]);
+			}
 			for (const auto& type : get_replaceable_texture_types()) {
 				check(getSubMapName(i, type));
 			}

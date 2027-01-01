@@ -1927,6 +1927,10 @@ void raw_pof_render(object* obj, model_draw_list* scene) {
 	render_info.set_flags(render_flags);
 	render_info.set_debug_flags(debug_flags);
 
+	const auto pmi = object_get_model_instance(obj);
+	if (pmi != nullptr)
+		render_info.set_replacement_textures(pmi->texture_replace);
+
 	model_render_queue(&render_info, scene, Pof_objects[obj->instance].model_num, &obj->orient, &obj->pos);
 }
 

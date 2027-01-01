@@ -161,4 +161,8 @@ public:
 	LabUi labUi;
 
 	void changeShipInternal();
+
+	// Give the displayed weapon a model instance, because the material editor changes the instance. weapon_create()
+	// makes an instance only for a weapon with moving submodels, animations or an on-create program.
+	void createWeaponModelInstance() const;
 };

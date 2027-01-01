@@ -19,6 +19,7 @@
 #include "hud/hudparse.h"
 #include "model/model.h"
 #include "model/animation/modelanimation.h"
+#include "model/modelmaterial.h"
 #include "network/multi_obj.h"
 #include "radar/radarsetup.h"
 #include "render/3d.h"
@@ -804,6 +805,9 @@ public:
 	// the mission's own texture replacements for this ship (not its class's), kept so a class change can reapply them;
 	// empty in the editors, which keep them in Fred_texture_replacements
 	SCP_vector<texture_replace> replacement_textures;
+
+	// the material changes that the mission made before this ship arrived, kept for the same reason
+	SCP_vector<texture_material_change> material_changes;
 
 	float total_damage_received;        // total damage received (for scoring purposes)
 	float damage_ship[MAX_DAMAGE_SLOTS];    // damage applied from each player

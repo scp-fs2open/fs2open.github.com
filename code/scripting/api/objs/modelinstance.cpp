@@ -2,6 +2,7 @@
 //
 
 #include "model.h"
+#include "model/modelmaterial.h"
 #include "modelinstance.h"
 #include "object.h"
 #include "vecmath.h"
@@ -54,16 +55,10 @@ ADE_INDEXER(l_ModelInstanceTextures, "number/string IndexOrTextureFilename", "Ge
 			return ade_set_error(L, "o", l_Texture.Set(texture_h()));
 	}
 
-	if (ADE_SETTING_VAR) {
-		if (pmi->texture_replace == nullptr) {
-			pmi->texture_replace = std::make_shared<model_texture_replace>();
-		}
-
-		// nil or an invalid texture handle clears the replacement
-		if (tdx != nullptr)
-			pmi->texture_replace->reference(final_index, tdx->handle);
-		else if (lua_isnil(L, 3))
-			pmi->texture_replace->clear(final_index);
+	// nil or an invalid texture handle clears the replacement
+	if (ADE_SETTING_VAR && (tdx != nullptr || lua_isnil(L, 3))) {
+		modelinstance_set_slot_texture(pmi, final_index / TM_NUM_TYPES, final_index % TM_NUM_TYPES, tdx != nullptr ? tdx->handle : -1);
+		model_textures_changed(pmi->model_num, pmi->id);
 	}
 
 	if (pmi->texture_replace != nullptr && ((*pmi->texture_replace)[final_index] >= 0 || (*pmi->texture_replace)[final_index] == REPLACE_WITH_INVISIBLE))
@@ -118,6 +113,7 @@ void model_instance_share_replacement_textures(lua_State *L, polymodel_instance 
 		src->texture_replace = std::make_shared<model_texture_replace>();
 
 	dest->texture_replace = src->texture_replace;
+	model_textures_changed(dest->model_num, dest->id);
 }
 
 modelinstance_h::modelinstance_h(int pmi_id)

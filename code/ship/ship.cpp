@@ -53,6 +53,7 @@
 #include "missionui/redalert.h"
 #include "mod_table/mod_table.h"
 #include "model/model.h"
+#include "model/modelmaterial.h"
 #include "model/modelrender.h"
 #include "model/modelreplace.h"
 #include "model/animation/modelanimation_driver.h"
@@ -155,7 +156,7 @@ SCP_vector<engine_wash_info> Engine_wash_info;
 
 static engine_wash_info *get_engine_wash_pointer(char* engine_wash_name);
 static int subsys_set(int objnum, int ignore_subsys_info = 0);
-static void ship_add_cockpit_display(cockpit_display_info *display, int cockpit_model_num);
+static void ship_add_cockpit_display(cockpit_display_info *display, int cockpit_model_num, const SCP_vector<cockpit_display_info> &all_displays);
 static void ship_set_hud_cockpit_targets();
 static int thruster_glow_anim_load(generic_anim *ga);
 static int ship_get_exp_propagates(ship *sp);
@@ -6665,6 +6666,7 @@ void ship::clear()
 	base_texture_anim_timestamp = _timestamp();
 
 	replacement_textures.clear();
+	material_changes.clear();
 
 	total_damage_received = 0.0f;
 	memset(&damage_ship, 0, MAX_DAMAGE_SLOTS * sizeof(float));
@@ -6798,11 +6800,26 @@ void ship_apply_replacement_textures(ship* shipp, int ship_class)
 		}
 	}
 
-	modelinstance_apply_replacement_textures(model_get_instance(shipp->model_instance_num),
+	auto pmi = model_get_instance(shipp->model_instance_num);
+
+	// After a class change, the new model can have different textures. Skip the changes that it cannot use, as for the
+	// replacements.
+	auto changes = shipp->material_changes;
+	if (ship_class != shipp->ship_info_index) {
+		const auto pm = model_get(pmi->model_num);
+		changes.erase(std::remove_if(changes.begin(), changes.end(), [pm](const texture_material_change& change) {
+			return std::none_of(pm->maps, pm->maps + pm->n_textures, [&change](const texture_map& map) {
+				return map.FindOriginalTexture(change.texture.c_str()) >= 0;
+			});
+		}), changes.end());
+	}
+
+	modelinstance_apply_replacement_textures(pmi,
 		sip.replacement_textures,
 		Fred_running ? editor_list : shipp->replacement_textures,
 		sip.name,
-		shipp->ship_name);
+		shipp->ship_name,
+		&changes);
 }
 
 void ship_weapon::clear() 
@@ -8110,7 +8127,7 @@ void ship_init_cockpit_displays(ship *shipp)
 	Player_cockpit_textures = std::make_shared<model_texture_replace>();
 
 	for ( auto& display : sip->displays ) {
-		ship_add_cockpit_display(&display, cockpit_model_num);
+		ship_add_cockpit_display(&display, cockpit_model_num, sip->displays);
 	}
 
 	ship_set_hud_cockpit_targets();
@@ -8139,7 +8156,7 @@ void ship_close_cockpit_displays(ship* shipp)
 	Player_cockpit_textures.reset();
 }
 
-static void ship_add_cockpit_display(cockpit_display_info *display, int cockpit_model_num)
+static void ship_add_cockpit_display(cockpit_display_info *display, int cockpit_model_num, const SCP_vector<cockpit_display_info> &all_displays)
 {
 	if ( strlen(display->filename) <= 0 ) {
 		return;
@@ -8177,7 +8194,21 @@ static void ship_add_cockpit_display(cockpit_display_info *display, int cockpit_
 	// create a render target for this cockpit texture
 	int glow_texture = (*Player_cockpit_textures)[glow_target];
 	if ( glow_texture == -1) {
-		bm_get_original_size(diffuse_handle, &w, &h);
+		if ( !model_get_bitmap_color(diffuse_handle) ) {
+			bm_get_original_size(diffuse_handle, &w, &h);
+		} else if ( glow_handle >= 0 && !model_get_bitmap_color(glow_handle) ) {
+			// the bitmap of a single color is only 2x2, so its size is not the size of the display
+			bm_get_original_size(glow_handle, &w, &h);
+		} else {
+			// no map has a useful size, so make room for all displays that draw to this texture
+			w = h = 1;
+			for ( const auto &other : all_displays ) {
+				if ( !stricmp(other.filename, display->filename) ) {
+					w = std::max(w, other.offset[0] + other.size[0]);
+					h = std::max(h, other.offset[1] + other.size[1]);
+				}
+			}
+		}
 		glow_texture = bm_make_render_target(w, h, BMP_FLAG_RENDER_TARGET_DYNAMIC | BMP_FLAG_RENDER_TARGET_DEPTH_ATTACHMENT);
 
 		// if no render target was made, bail
@@ -19391,7 +19422,8 @@ void ship_page_out_textures(int ship_index, bool release)
 void ship_replace_active_texture(int ship_index, const char* old_name, const char* new_name)
 {
 	polymodel_instance* pmi = model_get_instance(Ships[ship_index].model_instance_num);
-	modelinstance_replace_active_texture(pmi, old_name, new_name);
+	if (!modelinstance_replace_active_texture(pmi, old_name, new_name))
+		Warning(LOCATION, "Invalid texture '%s' used for replacement texture", old_name);
 }
 
 // function to return true if support ships are allowed in the mission for the given object.
