@@ -47,19 +47,17 @@ ADE_FUNC(__eq, l_Weaponclass, "weaponclass, weaponclass", "Checks if the two cla
 	return ade_set_args(L, "b", idx1 == idx2);
 }
 
-ADE_VIRTVAR(Name, l_Weaponclass, "string", "Weapon class name. This is the possibly untranslated name. Use tostring(class) to get the string which should be shown to the user.", "string", "Weapon class name, or empty string if handle is invalid")
+ADE_VIRTVAR(Name, l_Weaponclass, nullptr, "Weapon class name. This is the possibly untranslated name. Use tostring(class) to get the string which should be shown to the user.", "string", "Weapon class name, or empty string if handle is invalid")
 {
 	int idx = 0;
-	const char* s = nullptr;
-	if(!ade_get_args(L, "o|s", l_Weaponclass.Get(&idx), &s))
+	if(!ade_get_args(L, "o", l_Weaponclass.Get(&idx)))
 		return ade_set_error(L, "s", "");
 
 	if(idx < 0 || idx >= weapon_info_size())
 		return ade_set_error(L, "s", "");
 
-	if(ADE_SETTING_VAR && s != nullptr) {
-		SCP_truncate_copy(Weapon_info[idx].name, s);
-	}
+	if (ADE_SETTING_VAR)
+		LuaError(L, "This property is read-only!");
 
 	return ade_set_args(L, "s", Weapon_info[idx].name);
 }

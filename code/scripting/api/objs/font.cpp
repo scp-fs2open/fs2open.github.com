@@ -60,38 +60,32 @@ ADE_FUNC(__eq, l_Font, "font, font", "Checks if the two fonts are equal", "boole
 	return ade_set_args(L, "b", fh1->Get()->getName() == fh2->Get()->getName());
 }
 
-ADE_VIRTVAR(Filename, l_Font, "string", "Name of font (including extension)<br><b>Important:</b>This variable is deprecated. Use <i>Name</i> instead.", "string", nullptr)
+ADE_VIRTVAR(Filename, l_Font, nullptr, "Name of font (including extension)<br><b>Important:</b>This variable is deprecated. Use <i>Name</i> instead.", "string", nullptr)
 {
 	font_h* fh = nullptr;
-	const char* newname = nullptr;
-	if (!ade_get_args(L, "o|s", l_Font.GetPtr(&fh), &newname))
+	if (!ade_get_args(L, "o", l_Font.GetPtr(&fh)))
 		return ade_set_error(L, "s", "");
 
 	if (fh != nullptr && !fh->isValid())
 		return ade_set_error(L, "s", "");
 
 	if (ADE_SETTING_VAR)
-	{
-		fh->Get()->setName(newname);
-	}
+		LuaError(L, "This property is read-only!");
 
 	return ade_set_args(L, "s", fh->Get()->getName().c_str());
 }
 
-ADE_VIRTVAR(Name, l_Font, "string", "Name of font (including extension)", "string", nullptr)
+ADE_VIRTVAR(Name, l_Font, nullptr, "Name of font (including extension)", "string", nullptr)
 {
 	font_h* fh = nullptr;
-	const char* newname = nullptr;
-	if (!ade_get_args(L, "o|s", l_Font.GetPtr(&fh), &newname))
+	if (!ade_get_args(L, "o", l_Font.GetPtr(&fh)))
 		return ade_set_error(L, "s", "");
 
 	if (fh != nullptr && !fh->isValid())
 		return ade_set_error(L, "s", "");
 
 	if (ADE_SETTING_VAR)
-	{
-		fh->Get()->setName(newname);
-	}
+		LuaError(L, "This property is read-only!");
 
 	return ade_set_args(L, "s", fh->Get()->getName().c_str());
 }

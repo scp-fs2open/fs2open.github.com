@@ -49,11 +49,10 @@ ADE_FUNC(__tostring, l_GameEvent, NULL, "Game event name", "string", "Game event
 	return ade_set_args(L, "s", GS_event_text[gh->Get()]);
 }
 
-ADE_VIRTVAR(Name, l_GameEvent, "string", "Game event name", "string", "Game event name, or empty string if handle is invalid")
+ADE_VIRTVAR(Name, l_GameEvent, nullptr, "Game event name", "string", "Game event name, or empty string if handle is invalid")
 {
 	gameevent_h *gh = NULL;
-	const char* n_name = nullptr;
-	if (!ade_get_args(L, "o|s", l_GameEvent.GetPtr(&gh), &n_name))
+	if (!ade_get_args(L, "o", l_GameEvent.GetPtr(&gh)))
 		return ade_set_error(L, "s", "");
 
 	if (!gh->isValid())
@@ -62,9 +61,7 @@ ADE_VIRTVAR(Name, l_GameEvent, "string", "Game event name", "string", "Game even
 	int edx = gh->Get();
 
 	if (ADE_SETTING_VAR)
-	{
-		Error(LOCATION, "Can't set game event names at this time");
-	}
+		LuaError(L, "This property is read-only!");
 
 	return ade_set_args(L, "s", GS_event_text[edx]);
 }

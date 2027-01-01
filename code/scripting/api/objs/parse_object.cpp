@@ -702,13 +702,12 @@ void parse_subsys_h::deserialize(lua_State* /*L*/, const scripting::ade_table_en
 //**********HANDLE: parse_object
 ADE_OBJ(l_ParseSubsystem, parse_subsys_h, "parse_subsystem", "Handle to a parse subsystem");
 
-ADE_VIRTVAR(Name, l_ParseSubsystem, "string",
-            "The name of the subsystem. If possible, don't set the name but set the display name instead.", "string",
+ADE_VIRTVAR(Name, l_ParseSubsystem, nullptr,
+            "The name of the subsystem", "string",
             "The name or empty string on error")
 {
 	parse_subsys_h* poh = nullptr;
-	const char* newName = nullptr;
-	if (!ade_get_args(L, "o|s", l_ParseSubsystem.GetPtr(&poh), &newName)) {
+	if (!ade_get_args(L, "o", l_ParseSubsystem.GetPtr(&poh))) {
 		return ade_set_error(L, "s", "");
 	}
 
@@ -720,9 +719,8 @@ ADE_VIRTVAR(Name, l_ParseSubsystem, "string",
 		return ade_set_error(L, "s", "");
 	}
 
-	if (ADE_SETTING_VAR) {
-		strcpy_s(poh->getSubsys()->name, newName);
-	}
+	if (ADE_SETTING_VAR)
+		LuaError(L, "This property is read-only!");
 
 	return ade_set_args(L, "s", poh->getSubsys()->name);
 }

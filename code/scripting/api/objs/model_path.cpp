@@ -117,7 +117,7 @@ ADE_INDEXER(l_ModelPath, "number", "Returns the point in the path with the speci
 	return ade_set_args(L, "o", l_ModelPathPoint.Set(model_path_point_h(p, vert.pos, vert.radius)));
 }
 
-ADE_VIRTVAR(Name, l_ModelPath, "string", "The name of this model path", "string",
+ADE_VIRTVAR(Name, l_ModelPath, nullptr, "The name of this model path", "string",
             "The name or empty string if handle is invalid")
 {
 	model_path_h* p = nullptr;
@@ -129,6 +129,9 @@ ADE_VIRTVAR(Name, l_ModelPath, "string", "The name of this model path", "string"
 
 	if (!p->isValid())
 		return ade_set_error(L, "s", "");
+
+	if (ADE_SETTING_VAR)
+		LuaError(L, "This property is read-only!");
 
 	return ade_set_args(L, "s", p->name.c_str());
 }

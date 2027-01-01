@@ -248,11 +248,10 @@ ADE_VIRTVAR(BoundingBoxMin, l_Model, "vector", "Model bounding box minimum", "ve
 	return ade_set_args(L, "o", l_Vector.Set(pm->mins));
 }
 
-ADE_VIRTVAR(Filename, l_Model, "string", "Model filename", "string", "Model filename, or an empty string if the handle is not valid")
+ADE_VIRTVAR(Filename, l_Model, nullptr, "Model filename", "string", "Model filename, or an empty string if the handle is not valid")
 {
 	model_h *mdl = NULL;
-	const char* s = nullptr;
-	if(!ade_get_args(L, "o|s", l_Model.GetPtr(&mdl), &s))
+	if(!ade_get_args(L, "o", l_Model.GetPtr(&mdl)))
 		return ade_set_error(L, "s", "");
 
 	polymodel *pm = mdl->Get();
@@ -260,11 +259,8 @@ ADE_VIRTVAR(Filename, l_Model, "string", "Model filename", "string", "Model file
 	if(pm == NULL)
 		return ade_set_error(L, "s", "");
 
-	if(ADE_SETTING_VAR) {
-		auto len = sizeof(pm->filename);
-		strncpy(pm->filename, s, len);
-		pm->filename[len - 1] = 0;
-	}
+	if (ADE_SETTING_VAR)
+		LuaError(L, "This property is read-only!");
 
 	return ade_set_args(L, "s", pm->filename);
 }

@@ -22,19 +22,17 @@ ADE_FUNC(__eq, l_Team, "team, team", "Checks whether two teams are the same team
 	return ade_set_args(L, "b", (t1 == t2));
 }
 
-ADE_VIRTVAR(Name, l_Team, "string", "Team name", "string", "Team name, or empty string if handle is invalid")
+ADE_VIRTVAR(Name, l_Team, nullptr, "Team name", "string", "Team name, or empty string if handle is invalid")
 {
 	int tdx=-1;
-	const char* s = nullptr;
-	if(!ade_get_args(L, "o|s", l_Team.Get(&tdx), &s))
+	if(!ade_get_args(L, "o", l_Team.Get(&tdx)))
 		return ade_set_error(L, "s", "");
 
 	if(!SCP_vector_inbounds(Iff_info, tdx))
 		return ade_set_error(L, "s", "");
 
-	if(ADE_SETTING_VAR && s != nullptr) {
-		SCP_truncate_copy(Iff_info[tdx].iff_name, s);
-	}
+	if (ADE_SETTING_VAR)
+		LuaError(L, "This property is read-only!");
 
 	return ade_set_args(L, "s", Iff_info[tdx].iff_name);
 }

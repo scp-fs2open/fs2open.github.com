@@ -386,20 +386,17 @@ ADE_VIRTVAR(GunPosition, l_Subsystem, "vector", "Subsystem gun position with reg
 	return ade_set_args(L, "o", l_Vector.Set(sm->offset));
 }
 
-ADE_VIRTVAR(Name, l_Subsystem, "string", "Subsystem name", "string", "Subsystem name, or an empty string if handle is invalid")
+ADE_VIRTVAR(Name, l_Subsystem, nullptr, "Subsystem name", "string", "Subsystem name, or an empty string if handle is invalid")
 {
 	ship_subsys_h *sso = nullptr;
-	const char* s = nullptr;
-	if(!ade_get_args(L, "o|s", l_Subsystem.GetPtr(&sso), &s))
+	if(!ade_get_args(L, "o", l_Subsystem.GetPtr(&sso)))
 		return ade_set_error(L, "s", "");
 
 	if (!sso->isValid())
 		return ade_set_error(L, "s", "");
 
-	if(ADE_SETTING_VAR && s != NULL && strlen(s))
-	{
-		ship_subsys_set_name(sso->ss, s);
-	}
+	if (ADE_SETTING_VAR)
+		LuaError(L, "This property is read-only!");
 
 	return ade_set_args(L, "s", ship_subsys_get_name(sso->ss));
 }
