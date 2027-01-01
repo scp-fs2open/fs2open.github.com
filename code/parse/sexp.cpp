@@ -6236,22 +6236,17 @@ int sexp_get_variable_index(int node)
 int add_sexps(int n)
 {
 	int	val, sum = 0;
+	bool is_nan, is_nan_forever;
 
 	if (n != -1) {
-		if (CAR(n) != -1) {
-			val = eval_sexp(CAR(n));
+		sum = eval_num(n, is_nan, is_nan_forever);
 
-			// be sure to check for the NAN value when doing arithmetic -- this value should
-			// get propagated to the next highest function.
-			if (Sexp_nodes[CAR(n)].value == SEXP_NAN)
-				return SEXP_NAN;
-			else if (Sexp_nodes[CAR(n)].value == SEXP_NAN_FOREVER)
-				return SEXP_NAN_FOREVER;
-
-			sum = val;
-		}
-		else
-			sum = sexp_atoi(n);
+		// be sure to check for the NAN value when doing arithmetic -- this value should
+		// get propagated to the next highest function.
+		if (is_nan)
+			return SEXP_NAN;
+		if (is_nan_forever)
+			return SEXP_NAN_FOREVER;
 
 		while (CDR(n) != -1) {
 			val = eval_sexp(CDR(n));
@@ -6274,22 +6269,17 @@ int add_sexps(int n)
 int sub_sexps(int n)
 {
 	int	val, sum = 0;
+	bool is_nan, is_nan_forever;
 
 	if (n != -1) {
-		if (CAR(n) != -1) {
-			val = eval_sexp(CAR(n));
+		sum = eval_num(n, is_nan, is_nan_forever);
 
-			// be sure to check for the NAN value when doing arithmetic -- this value should
-			// get propagated to the next highest function.
-			if (Sexp_nodes[CAR(n)].value == SEXP_NAN)
-				return SEXP_NAN;
-			else if (Sexp_nodes[CAR(n)].value == SEXP_NAN_FOREVER)
-				return SEXP_NAN_FOREVER;
-
-			sum = val;
-		}
-		else
-			sum = sexp_atoi(n);
+		// be sure to check for the NAN value when doing arithmetic -- this value should
+		// get propagated to the next highest function.
+		if (is_nan)
+			return SEXP_NAN;
+		if (is_nan_forever)
+			return SEXP_NAN_FOREVER;
 
 		while (CDR(n) != -1) {
 			val = eval_sexp(CDR(n));
@@ -6312,22 +6302,17 @@ int sub_sexps(int n)
 int mul_sexps(int n)
 {
 	int	val, sum = 0;
+	bool is_nan, is_nan_forever;
 
 	if (n != -1) {
-		if (CAR(n) != -1) {
-			val = eval_sexp(CAR(n));
+		sum = eval_num(n, is_nan, is_nan_forever);
 
-			// be sure to check for the NAN value when doing arithmetic -- this value should
-			// get propagated to the next highest function.
-			if (Sexp_nodes[CAR(n)].value == SEXP_NAN)
-				return SEXP_NAN;
-			else if (Sexp_nodes[CAR(n)].value == SEXP_NAN_FOREVER)
-				return SEXP_NAN_FOREVER;
-
-			sum = val;
-		}
-		else
-			sum = sexp_atoi(n);
+		// be sure to check for the NAN value when doing arithmetic -- this value should
+		// get propagated to the next highest function.
+		if (is_nan)
+			return SEXP_NAN;
+		if (is_nan_forever)
+			return SEXP_NAN_FOREVER;
 
 		while (CDR(n) != -1) {
 			val = eval_sexp(CDR(n));
@@ -6350,22 +6335,17 @@ int mul_sexps(int n)
 int div_sexps(int n)
 {
 	int	val, sum = 0;
+	bool is_nan, is_nan_forever;
 
 	if (n != -1) {
-		if (CAR(n) != -1) {
-			val = eval_sexp(CAR(n));
+		sum = eval_num(n, is_nan, is_nan_forever);
 
-			// be sure to check for the NAN value when doing arithmetic -- this value should
-			// get propagated to the next highest function.
-			if (Sexp_nodes[CAR(n)].value == SEXP_NAN)
-				return SEXP_NAN;
-			else if (Sexp_nodes[CAR(n)].value == SEXP_NAN_FOREVER)
-				return SEXP_NAN_FOREVER;
-
-			sum = val;
-		}
-		else
-			sum = sexp_atoi(n);
+		// be sure to check for the NAN value when doing arithmetic -- this value should
+		// get propagated to the next highest function.
+		if (is_nan)
+			return SEXP_NAN;
+		if (is_nan_forever)
+			return SEXP_NAN_FOREVER;
 
 		while (CDR(n) != -1) {
 			val = eval_sexp(CDR(n));
@@ -6393,22 +6373,17 @@ int div_sexps(int n)
 int mod_sexps(int n)
 {
 	int	val, sum = 0;
+	bool is_nan, is_nan_forever;
 
 	if (n != -1) {
-		if (CAR(n) != -1) {
-			val = eval_sexp(CAR(n));
+		sum = eval_num(n, is_nan, is_nan_forever);
 
-			// be sure to check for the NAN value when doing arithmetic -- this value should
-			// get propagated to the next highest function.
-			if (Sexp_nodes[CAR(n)].value == SEXP_NAN)
-				return SEXP_NAN;
-			else if (Sexp_nodes[CAR(n)].value == SEXP_NAN_FOREVER)
-				return SEXP_NAN_FOREVER;
-
-			sum = val;
-		}
-		else
-			sum = sexp_atoi(n);
+		// be sure to check for the NAN value when doing arithmetic -- this value should
+		// get propagated to the next highest function.
+		if (is_nan)
+			return SEXP_NAN;
+		if (is_nan_forever)
+			return SEXP_NAN_FOREVER;
 
 		while (CDR(n) != -1) {
 			val = eval_sexp(CDR(n));
@@ -6627,20 +6602,10 @@ int sexp_is_nan(int n)
 // Goober5000
 int sexp_nan_to_number(int n)
 {
-	// if this sexp has an operator, evaluate it
-	if (CAR(n) != -1) {
-		int val = eval_sexp(CAR(n));
+	bool is_nan, is_nan_forever;
 
-		// see whether the result was NaN
-		if (Sexp_nodes[CAR(n)].value == SEXP_NAN || Sexp_nodes[CAR(n)].value == SEXP_NAN_FOREVER)
-			return 0;
-
-		// if not NaN, result is acceptable
-		return val;
-	}
-	// straight-up numeric or string arguments cannot be NaN
-	else
-		return sexp_atoi(n);
+	// this is 0 if the result was NaN
+	return eval_num(n, is_nan, is_nan_forever);
 }
 
 // Goober5000
@@ -14548,6 +14513,13 @@ void sexp_start_music(int loop, int sexp_var)
 		audiostream_play(music_handle, (Master_event_music_volume * aav_music_volume), loop);
 }
 
+// for arguments that can be a number or a name
+static bool is_operator_or_plain_number(int node)
+{
+	// CAR() of a container data node is the container modifier
+	return (CAR(node) != -1 && Sexp_nodes[node].subtype != SEXP_ATOM_CONTAINER_DATA) || Sexp_nodes[node].subtype == SEXP_ATOM_NUMBER;
+}
+
 gamesnd_id sexp_get_sound_index(int node)
 {
 	Assert(node >= 0);
@@ -14555,7 +14527,7 @@ gamesnd_id sexp_get_sound_index(int node)
 	gamesnd_id sound_index;
 
 	// this node is another SEXP operator or a plain number
-	if (CAR(node) != -1 || Sexp_nodes[node].subtype == SEXP_ATOM_NUMBER)
+	if (is_operator_or_plain_number(node))
 	{
 		int index = eval_num(node, is_nan, is_nan_forever);
 		if (is_nan || is_nan_forever)
@@ -14568,8 +14540,13 @@ gamesnd_id sexp_get_sound_index(int node)
 	{
 		const char *sound_name = CTEXT(node);
 
+		// a container can hold numbers too
+		if (Sexp_nodes[node].subtype == SEXP_ATOM_CONTAINER_DATA && can_construe_as_integer(sound_name))
+		{
+			sound_index = gamesnd_get_by_tbl_index(atoi(sound_name));
+		}
 		// if it's not <none>, try looking it up
-		if (stricmp(sound_name, SEXP_NONE_STRING) != 0)
+		else if (stricmp(sound_name, SEXP_NONE_STRING) != 0)
 		{
 			sound_index = gamesnd_get_by_name(sound_name);
 
@@ -15147,14 +15124,20 @@ void sexp_explosion_effect(int n)
 
 	// this node is another SEXP operator or a plain number
 	num = -1;
-	if (CAR(n) != -1 || Sexp_nodes[n].subtype == SEXP_ATOM_NUMBER)
+	const char *unique_id = Sexp_nodes[n].text;
+	if (is_operator_or_plain_number(n))
 	{
 		num = eval_num(n, is_nan, is_nan_forever);
 		if (is_nan || is_nan_forever)
 			return;
 	}
-	else if (sexp_can_construe_as_integer(n))
-		num = sexp_atoi(n);
+	else
+	{
+		// only get the text once, because a container modifier can pick another entry each time
+		unique_id = CTEXT(n);
+		if (can_construe_as_integer(unique_id))
+			num = atoi(unique_id);
+	}
 
 	// is it a number?
 	if (num >= 0)
@@ -15184,7 +15167,6 @@ void sexp_explosion_effect(int n)
 	// it's gotta be a name
 	else
 	{
-		const char *unique_id = CTEXT(n);
 		fireball_type = fireball_info_lookup(unique_id);
 
 		if (fireball_type < 0)
@@ -15348,14 +15330,20 @@ void sexp_warp_effect(int n)
 
 	// this node is another SEXP operator or a plain number
 	num = -1;
-	if (CAR(n) != -1 || Sexp_nodes[n].subtype == SEXP_ATOM_NUMBER)
+	const char *unique_id = Sexp_nodes[n].text;
+	if (is_operator_or_plain_number(n))
 	{
 		num = eval_num(n, is_nan, is_nan_forever);
 		if (is_nan || is_nan_forever)
 			return;
 	}
-	else if (sexp_can_construe_as_integer(n))
-		num = sexp_atoi(n);
+	else
+	{
+		// only get the text once, because a container modifier can pick another entry each time
+		unique_id = CTEXT(n);
+		if (can_construe_as_integer(unique_id))
+			num = atoi(unique_id);
+	}
 
 	// is it a number?
 	if (num >= 0)
@@ -15381,7 +15369,6 @@ void sexp_warp_effect(int n)
 	// it's gotta be a name
 	else
 	{
-		const char *unique_id = CTEXT(n);
 		fireball_type = fireball_info_lookup(unique_id);
 
 		if (fireball_type < 0)
@@ -36671,6 +36658,12 @@ void sexp_modify_variable(int n)
 bool is_sexp_node_numeric(int node)
 {
 	Assert(node >= 0);
+
+	if (Sexp_nodes[node].subtype == SEXP_ATOM_CONTAINER_DATA)
+	{
+		const auto *p_container = get_sexp_container(Sexp_nodes[node].text);
+		return p_container != nullptr && any(p_container->type & ContainerType::NUMBER_DATA);
+	}
 
 	// make the common case fast: if the node has a CAR node, that means it uses an operator;
 	// and operators cannot currently return strings
