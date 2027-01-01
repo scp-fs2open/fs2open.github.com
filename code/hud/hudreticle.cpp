@@ -331,17 +331,24 @@ void HudGaugeReticle::render(float  /*frametime*/, bool config)
 		setGaugeColor(HUD_C_NORMAL, config);
 
 	if (fixed_reticle >= 0) {
-		if (HUD_shadows) {
-			color cur = gr_screen.current_color;
-			gr_set_color_fast(&Color_black);
+		// apply EMP effects only once so that the reticle and its shadow match
+		if (emp_should_blit_gauge()) {
+			int rx = x, ry = y;
+			emp_hud_jitter(&rx, &ry);
+			gr_set_bitmap(fixed_reticle);
 
-			// Render the shadow twice to increase visibility
-			renderBitmap(fixed_reticle, x + 1, y + 1, scale, config);
-			renderBitmap(fixed_reticle, x + 1, y + 1, scale, config);
-			gr_set_color_fast(&cur);
+			if (HUD_shadows) {
+				color cur = gr_screen.current_color;
+				gr_set_color_fast(&Color_black);
+
+				// Render the shadow twice to increase visibility
+				renderBitmapRaw(rx + 1, ry + 1, scale, config);
+				renderBitmapRaw(rx + 1, ry + 1, scale, config);
+				gr_set_color_fast(&cur);
+			}
+
+			renderBitmapRaw(rx, ry, scale, config);
 		}
-
-		renderBitmap(fixed_reticle, x, y, scale, config);
 	} else {
 		renderCircle(fl2i(base_w * 0.5f), fl2i(base_h * 0.5f), fl2i(base_h * 0.03f), false, config);
 	}

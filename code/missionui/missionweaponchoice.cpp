@@ -479,7 +479,7 @@ void wl_pick_icon_from_list(int index);
 void pick_from_ship_slot(int num);
 void start_weapon_animation(int weapon_class);
 void stop_weapon_animation();
-int wl_get_pilot_subsys_index(p_object *pobjp);
+subsys_status *wl_get_pilot_subsys(p_object *pobjp);
 
 void wl_reset_to_defaults();
 
@@ -579,29 +579,16 @@ int wl_carried_icon_moved()
 }
 
 /**
- * @return the index for the pilot subsystem in the parse object
+ * @return the pilot subsystem in the parse object
  */
-int wl_get_pilot_subsys_index(p_object *pobjp)
+subsys_status *wl_get_pilot_subsys(p_object *pobjp)
 {
-	int pilot_index, start_index, end_index, i;
-
-	// see if there is a PILOT subystem
-	start_index = pobjp->subsys_index;
-	end_index = start_index + pobjp->subsys_count;
-	pilot_index = -1;
-	for ( i = start_index; i < end_index; i++ ) {
-		if ( !subsystem_stricmp(Subsys_status[i].name, NOX("pilot") ) ) {
-			pilot_index = i;
-			break;
-		}
-	}
-
-	if ( pilot_index == -1 ) {
+	auto ss = parse_get_subsys_status(pobjp, NOX("Pilot"));
+	if ( ss == nullptr ) {
 		Error(LOCATION,"Parse object doesn't have a pilot subsystem\n");
-		return -1;
 	}
 
-	return pilot_index;
+	return ss;
 }
 
 // ---------------------------------------------------------------------------------
@@ -1702,7 +1689,7 @@ void wl_get_ship_weapons(int ship_index, int *wep, int *wep_count)
  */
 void wl_get_parseobj_weapons(int sa_index, int ship_class, int *wep, int *wep_count)
 {
-	int				i,	pilot_index;
+	int				i;
 	subsys_status	*ss;
 	ship_info		*sip;
 	p_object			*pobjp;
@@ -1710,12 +1697,9 @@ void wl_get_parseobj_weapons(int sa_index, int ship_class, int *wep, int *wep_co
 	pobjp = &Parse_objects[sa_index];
 	sip = &Ship_info[ship_class];
 
-	pilot_index = wl_get_pilot_subsys_index(pobjp);
-
-	if ( pilot_index == -1 )
+	ss = wl_get_pilot_subsys(pobjp);
+	if ( ss == nullptr )
 		return;
-
-	ss = &Subsys_status[pilot_index];
 
 	if ( ss->primary_banks[0] != SUBSYS_STATUS_NO_CHANGE ) {
 		for ( i=0; i < MAX_SHIP_PRIMARY_BANKS; i++ ) {
@@ -3344,17 +3328,14 @@ int wl_update_ship_weapons(int objnum, wss_unit *slot )
  */
 void wl_update_parse_object_weapons(p_object *pobjp, wss_unit *slot)
 {
-	int				i,	j, sidx, pilot_index, max_count;
+	int				i,	j, sidx, max_count;
 	subsys_status	*ss;
 
 	Assert(slot->ship_class >= 0);
 
-	pilot_index = wl_get_pilot_subsys_index(pobjp);
-
-	if ( pilot_index == -1 ) 
+	ss = wl_get_pilot_subsys(pobjp);
+	if ( ss == nullptr )
 		return;
-						
-	ss = &Subsys_status[pilot_index];
 
 	for ( i = 0; i < MAX_SHIP_PRIMARY_BANKS; i++ ) {
 		ss->primary_banks[i] = -1;		

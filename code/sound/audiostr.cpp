@@ -1060,6 +1060,34 @@ int audiostream_open( const char *filename, int type )
 	}
 }
 
+bool audiostream_get_voice_info(const char* filename, sound::AudioFileProperties& props, size_t& size)
+{
+	props = {};
+	size = 0;
+
+	SCP_string name = cf_localize_filename(filename, CF_TYPE_ANY, NUM_AUDIO_EXT, audio_ext_list);
+	const auto dot = name.rfind('.');
+	// a short suffix can be part of the name, as in audiostream_open()
+	if (dot != SCP_string::npos && name.length() - dot > 2) {
+		name.resize(dot);
+	}
+	if (name.empty() || name.length() >= MAX_FILENAME_LEN) {
+		return false;
+	}
+
+	const auto location = cf_find_file_location_ext(name.c_str(), NUM_AUDIO_EXT, audio_ext_list, CF_TYPE_ANY);
+	if (!location.found) {
+		return false;
+	}
+	size = location.size;
+
+	const auto file = openAudioFile(name.c_str(), false);
+	if (file != nullptr) {
+		props = file->getFileProperties();
+	}
+	return true;
+}
+
 // Open wave file contents previously loaded into memory for streaming
 //
 //input:	snddata	=>	reference of an in-memory file

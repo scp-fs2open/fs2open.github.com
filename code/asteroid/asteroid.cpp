@@ -2170,7 +2170,7 @@ static SCP_string setup_display_name(SCP_string name)
 	}
 
 	if (split == std::string::npos)
-		return XSTR("Asteroid", 431);
+		return XSTR("asteroid", 431);
 
 	char newName[NAME_LENGTH];
 	strcpy_s(newName, thisSpecies);

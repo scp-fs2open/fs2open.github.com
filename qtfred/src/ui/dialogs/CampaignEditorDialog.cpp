@@ -2,12 +2,14 @@
 #include "ui_CampaignEditorDialog.h"
 #include "ui/Theme.h"
 
+#include <freespace.h>
 #include <globalincs/globals.h>
 #include "mission/missioncampaign.h"
 #include "missioneditor/common.h"
 #include "ui/widgets/sexp_tree_view.h"
 #include "ui/widgets/SimpleListSelectDialog.h"
 #include "ui/util/default_dir.h"
+#include "ui/util/save_file_dialog.h"
 #include "ui/util/SignalBlockers.h"
 #include "mission/util.h"
 #include <ui/dialogs/MissionSpecs/CustomDataDialog.h>
@@ -476,7 +478,7 @@ void CampaignEditorDialog::on_actionSave_As_triggered()
 	// Open a file dialog to let the user choose a save location and filename.
 	const QString lastDir = util::getLastDir("campaign/saveCampaign", CF_TYPE_MISSIONS);
 
-	QString pathName = QFileDialog::getSaveFileName(this, "Save Campaign As", lastDir, "FS2 Campaigns (*.fc2)");
+	QString pathName = util::getSaveFileName(this, "Save Campaign As", lastDir, "FS2 Campaigns (*.fc2)", FS_CAMPAIGN_FILE_EXT);
 
 	if (pathName.isEmpty()) {
 		return; // User cancelled the file dialog.
@@ -588,8 +590,8 @@ void CampaignEditorDialog::on_availableMissionsListWidget_itemSelectionChanged()
 		ui->missionNameLineEdit->clear();
 	}
 
-	if (mission_info.notes[0] != '\0') {
-		ui->missionDescriptionPlainTextEdit->setPlainText(QString::fromUtf8(mission_info.notes));
+	if (!mission_info.notes.empty()) {
+		ui->missionDescriptionPlainTextEdit->setPlainText(QString::fromUtf8(mission_info.notes.c_str()));
 	} else {
 		ui->missionDescriptionPlainTextEdit->clear();
 	}
@@ -613,8 +615,8 @@ void CampaignEditorDialog::on_graphView_missionSelected(int missionIndex) {
 		ui->missionNameLineEdit->clear();
 	}
 
-	if (mission_info.notes[0] != '\0') {
-		ui->missionDescriptionPlainTextEdit->setPlainText(QString::fromUtf8(mission_info.notes));
+	if (!mission_info.notes.empty()) {
+		ui->missionDescriptionPlainTextEdit->setPlainText(QString::fromUtf8(mission_info.notes.c_str()));
 	} else {
 		ui->missionDescriptionPlainTextEdit->clear();
 	}
