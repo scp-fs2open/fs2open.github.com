@@ -6550,7 +6550,8 @@ int signum_sexp(int node)
 int sexp_is_nan(int n)
 {
 	// if this sexp has an operator, evaluate it
-	if (CAR(n) != -1) {
+	// CAR() of a container data node is the container modifier
+	if (CAR(n) != -1 && Sexp_nodes[n].subtype != SEXP_ATOM_CONTAINER_DATA) {
 		eval_sexp(CAR(n));
 
 		// see whether the result was NaN
