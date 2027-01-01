@@ -600,6 +600,10 @@ object *debris_create_only(int parent_objnum, int parent_ship_class, int alt_typ
 		db->submodel_num = submodel_num;
 	}
 
+	// a script hook can run while the mission loads, before the generic debris models are loaded
+	if (db->model_num < 0)
+		return nullptr;
+
 	float radius = submodel_get_radius(db->model_num, db->submodel_num);
 
 	// if its generic, maybe cull it if its too small and far
