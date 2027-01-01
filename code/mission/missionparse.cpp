@@ -9320,6 +9320,29 @@ anchor_t get_anchor(const char *name)
 	return anchor_t(get_parse_name_index(name) | ANCHOR_IS_PARSE_NAMES_INDEX);
 }
 
+anchor_t get_arrival_anchor(const char *name)
+{
+	auto special_anchor = get_special_anchor(name);
+
+	if (special_anchor.isValid())
+		return special_anchor;
+
+	return anchor_t(ship_registry_get_index(name));
+}
+
+SCP_string get_anchor_name(anchor_t anchor)
+{
+	if (anchor.isValid() && (anchor.value() & ANCHOR_SPECIAL_ARRIVAL))
+	{
+		char name[NAME_LENGTH + 15];
+		stuff_special_arrival_anchor_name(name, anchor.value(), false);
+		return name;
+	}
+
+	auto ship_entry = ship_registry_get(anchor);
+	return ship_entry ? ship_entry->name : "<no anchor>";
+}
+
 /**
  * See if an arrival/departure anchor is missing a hangar bay.  If it is, the message parameter will be populated with an appropriate error.
  */

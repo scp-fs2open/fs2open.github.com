@@ -1392,11 +1392,10 @@ static int ship_getset_anchor_helper(lua_State* L, anchor_t ship::* field)
 
 	if (ADE_SETTING_VAR && s != nullptr)
 	{
-		shipp->*field = (stricmp(s, "<no anchor>") == 0) ? anchor_t::invalid() : anchor_t(ship_registry_get_index(s));
+		shipp->*field = (field == &ship::arrival_anchor) ? get_arrival_anchor(s) : anchor_t(ship_registry_get_index(s));
 	}
 
-	auto anchor_entry = ship_registry_get(shipp->*field);
-	return ade_set_args(L, "s", anchor_entry ? anchor_entry->name : "<no anchor>");
+	return ade_set_args(L, "s", get_anchor_name(shipp->*field).c_str());
 }
 
 ADE_VIRTVAR(ArrivalAnchor, l_Ship, "string", "The ship's arrival anchor", "string", "Arrival anchor, or nil if handle is invalid")
