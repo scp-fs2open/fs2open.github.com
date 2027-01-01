@@ -379,9 +379,8 @@ bool Save_custom_screen_size;
 bool Deferred_lighting = false;
 bool High_dynamic_range = false;
 
-// Get instace id of preferred display
-// Note that a displays instance id could change, so don't cache it
-SDL_DisplayID gr_get_preferred_display()
+// The display last chosen in the launcher or in any mod
+static SDL_DisplayID global_display()
 {
 	SDL_DisplayID display_id = SDL_GetPrimaryDisplay();
 	int count = 0;
@@ -581,7 +580,7 @@ static bool videodisplay_change(SDL_DisplayID display, bool initial)
 
 static SDL_DisplayID videodisplay_default()
 {
-	// gr_get_preferred_display() calls SDL_GetPrimaryDisplay()/SDL_GetDisplays(), which require the video
+	// global_display() calls SDL_GetPrimaryDisplay()/SDL_GetDisplays(), which require the video
 	// subsystem. As with resolution_default(), this default can be evaluated during startup before
 	// gr_init_sub() brings video up, so temporarily initialize it if needed.
 	const bool video_was_inited = SDL_WasInit(SDL_INIT_VIDEO) != 0;
@@ -590,7 +589,7 @@ static SDL_DisplayID videodisplay_default()
 		return 0;
 	}
 
-	SDL_DisplayID display = gr_get_preferred_display();
+	SDL_DisplayID display = global_display();
 
 	if ( !video_was_inited ) {
 		SDL_QuitSubSystem(SDL_INIT_VIDEO);
@@ -615,6 +614,23 @@ static auto VideoDisplayOption = options::OptionBuilder<SDL_DisplayID>("Graphics
                      .importance(99)
                      .finish();
 
+// Get instance id of preferred display
+// Note that a displays instance id could change, so don't cache it
+SDL_DisplayID gr_get_preferred_display()
+{
+	return Using_in_game_options ? VideoDisplayOption->getValue() : global_display();
+}
+
+// VideoDisplayOption->getValue() falls back to a display the player may never have chosen
+static bool display_is_saved()
+{
+	try {
+		return options::OptionsManager::instance()->getValueFromConfig(VideoDisplayOption->getConfigKey()).has_value();
+	} catch (const std::exception&) {
+		return false;
+	}
+}
+
 static bool mode_change_func(os::ViewportState state, bool initial)
 {
 	Gr_configured_window_state = state;
@@ -624,6 +640,18 @@ static bool mode_change_func(os::ViewportState state, bool initial)
 	}
 
 	return true;
+}
+
+// A window that may be off the saved Display without the player moving it looks like one they dragged, so remember it
+static bool Display_unapplied = false;
+
+void gr_window_opened()
+{
+	// A window manager can open the window on another display than the one it was asked for
+	if (auto window = os::getSDLMainWindow()) {
+		SDL_SyncWindow(window);
+		Display_unapplied = SDL_GetDisplayForWindow(window) != VideoDisplayOption->getValue();
+	}
 }
 
 static void save_fullscreen_display(SDL_DisplayID display)
@@ -660,9 +688,25 @@ static SCP_vector<const options::OptionBase*> apply_window_placement(
 	auto viewport = os::getMainViewport();
 	auto window = os::getSDLMainWindow();
 	const auto state = Gr_configured_window_state;
+	// SDL reports the requested display for a fullscreen window, so a wrong one only shows on leaving fullscreen
+	const bool leaving_fullscreen = viewport != nullptr && state != os::ViewportState::Fullscreen &&
+									viewport->getState() == os::ViewportState::Fullscreen;
 	SDL_DisplayID display = 0;
-	if (display_changed) {
+	// An unpersisted Display edit is not the saved Display, so it can neither be aimed at nor clear the flag
+	const bool display_pending =
+		options::OptionsManager::instance()->hasPendingEdit(VideoDisplayOption->getConfigKey());
+	// Wayland places windows itself and does not reliably report where, so Fullscreen alone keeps the saved Display
+	const bool wayland = window != nullptr && !SDL_strcmp(SDL_GetCurrentVideoDriver(), "wayland");
+	const bool aim_saved =
+		(Display_unapplied || wayland) && display_is_saved() && !display_changed && !display_pending;
+	if (display_changed || aim_saved) {
 		display = VideoDisplayOption->getValue();
+		if (aim_saved && state == os::ViewportState::Fullscreen && window != nullptr &&
+			SDL_GetDisplayForWindow(window) != display) {
+			mprintf(("Fullscreen aims at display %u, the display option, not at display %u where the window is\n",
+				display,
+				SDL_GetDisplayForWindow(window)));
+		}
 	} else if (window != nullptr) {
 		// Fullscreen picked alone stays on the monitor the player moved the window to
 		display = SDL_GetDisplayForWindow(window);
@@ -691,8 +735,9 @@ static SCP_vector<const options::OptionBase*> apply_window_placement(
 		SCP_vector<const options::OptionBase*> unapplied;
 		const bool on_display = window != nullptr && SDL_GetDisplayForWindow(window) == display;
 		// A monitor with no mode of the window's size leaves fullscreen on the display of the last fullscreen mode
-		const bool fullscreen_elsewhere =
-			window != nullptr && state == os::ViewportState::Fullscreen && !display_changed && !on_display;
+		// Missing the saved Display when it was the target is not a Window Mode failure
+		const bool fullscreen_elsewhere = window != nullptr && state == os::ViewportState::Fullscreen &&
+										  !display_changed && !aim_saved && !on_display;
 		// A display move can also leave the window out of its mode, e.g. when the new monitor refuses fullscreen
 		const bool wrong_mode = viewport != nullptr && viewport->getState() != state;
 		// The prompt names only options in this persist, so a mode the move broke counts against Display
@@ -715,8 +760,11 @@ static SCP_vector<const options::OptionBase*> apply_window_placement(
 	for (const auto* option : unapplied) {
 		mprintf(("%s did not take effect; asking for a restart\n", option->getConfigKey().c_str()));
 	}
-	// The saved Display follows where the game actually is, even over a Display choice waiting on a restart
-	if (!display_changed && unapplied.empty() && state == os::ViewportState::Fullscreen) {
+	if ((display_changed || Display_unapplied || leaving_fullscreen) && !display_pending && window != nullptr) {
+		Display_unapplied = SDL_GetDisplayForWindow(window) != VideoDisplayOption->getValue();
+	}
+	// The saved Display follows a window the player moved; when the saved Display was the target, it stays saved
+	if (!display_changed && !aim_saved && unapplied.empty() && state == os::ViewportState::Fullscreen) {
 		save_fullscreen_display(display);
 	}
 	return unapplied;
@@ -817,8 +865,7 @@ static ResolutionInfo resolution_default()
 		return {};
 	}
 
-	// Use gr_get_preferred_display() rather than the raw VideoDisplayOption default, which is an unvalidated
-	// display id; this matches the sibling query in gr_init() and always resolves to a valid display.
+	// The display the window will open on, like the sibling query in gr_init()
 	auto mode = SDL_GetDesktopDisplayMode(gr_get_preferred_display());
 
 	ResolutionInfo result;

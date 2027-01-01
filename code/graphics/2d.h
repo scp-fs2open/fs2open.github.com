@@ -1891,6 +1891,12 @@ void gr_uniform_buffer_managers_init();
 
 SDL_DisplayID gr_get_preferred_display();
 
+/**
+ * @brief Notes whether the main window opened on the saved Display. Called as soon as it exists, since the player can
+ * move it while the game loads.
+ */
+void gr_window_opened();
+
 // Include this last to make the 2D rendering function available everywhere
 #include "graphics/render.h"
 

@@ -525,6 +525,7 @@ bool VulkanRenderer::initDisplayDevice() const
 
 	const auto port = os::addViewport(std::move(viewPort));
 	os::setMainViewPort(port);
+	gr_window_opened();
 
 	return true;
 }
