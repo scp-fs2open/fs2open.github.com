@@ -224,6 +224,8 @@ bool VulkanRenderer::initialize()
 	// Load the RenderDoc API if available before doing anything with OpenGL
 	renderdoc::loadApi();
 
+	Gr_clip_depth_zero_to_one = true;
+
 	// Capture the render resolution BEFORE the window exists. Creating it can
 	// queue an SDL resize event, and osapi's handler answers those with an
 	// unconditional gr_screen_resize() to the *window* size -- which would

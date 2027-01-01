@@ -279,7 +279,7 @@ private:
 	/**
 	 * @brief Create the 1x1 depth fallback for shadow sampler bindings (image + view + clear)
 	 *
-	 * Cleared to depth 1.0 (the far plane), so a shader that does sample it reads
+	 * Cleared to GR_FAR_DEPTH, so a shader that does sample it reads
 	 * "nothing occluding" rather than undefined memory.
 	 */
 	bool createFallbackShadowTexture();

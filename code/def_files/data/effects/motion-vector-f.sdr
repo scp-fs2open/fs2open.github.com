@@ -31,7 +31,7 @@ void main()
 
 	// Anything else still holds the clear value, so only the camera moved it.
 	float sceneDepth = texture(inputs[0], fragTexCoord).r;
-	float viewDepth = farPlane * sceneNear / (farPlane - sceneDepth * (farPlane - sceneNear));
+	float viewDepth = farPlane * sceneNear / (sceneNear + sceneDepth * (farPlane - sceneNear));
 	fragOut1 = vec4(depthScale * (1.0 - cockpitNear / viewDepth), 0.0, 0.0, 0.0);
 
 	// The projection maps +Y up onto the top of the image through a negative viewport height.

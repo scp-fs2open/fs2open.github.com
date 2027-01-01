@@ -441,9 +441,9 @@ void vulkan_zbias(int bias)
 	if (bias) {
 		drawManager->setDepthBiasEnabled(true);
 		if (bias < 0) {
-			stateTracker->setDepthBias(static_cast<float>(-bias), 1.0f);
+			stateTracker->setDepthBias(static_cast<float>(bias), -1.0f);
 		} else {
-			stateTracker->setDepthBias(static_cast<float>(-bias), 0.0f);
+			stateTracker->setDepthBias(static_cast<float>(bias), 0.0f);
 		}
 	} else {
 		drawManager->setDepthBiasEnabled(false);

@@ -39,6 +39,13 @@ extern const float Default_max_draw_distance;
 extern float Min_draw_distance_cockpit;
 extern float Min_draw_distance;
 extern float Max_draw_distance;
+
+// Depth is reversed: 1 at the near plane, 0 at the far plane. Floats are finest near 0, so a floating-point depth buffer
+// then keeps distant surfaces apart that would flicker against each other.
+constexpr float GR_FAR_DEPTH = 0.0f;
+// False only on OpenGL without clip control, where clip space depth runs from -1 to 1 and the buffer gains no precision
+extern bool Gr_clip_depth_zero_to_one;
+
 extern int Gr_inited;
 
 // # Software Re-added by Kazan --- THIS HAS TO STAY -- It is used by standalone!

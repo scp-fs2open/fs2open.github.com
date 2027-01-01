@@ -1888,11 +1888,11 @@ int opengl_make_render_target( int handle, int *w, int *h, int *bpp, int *mm_lvl
 	if (flags & BMP_FLAG_RENDER_TARGET_DEPTH_ATTACHMENT) {
 		glGenRenderbuffers(1, &new_fbo->renderbuffer_id);
 		glBindRenderbuffer(GL_RENDERBUFFER, new_fbo->renderbuffer_id);
-		glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, *w, *h);
+		glRenderbufferStorage(GL_RENDERBUFFER, opengl_depth_stencil_format(), *w, *h);
 		glBindRenderbuffer(GL_RENDERBUFFER, 0);
 
-		// GL_DEPTH24_STENCIL8 is 4 bytes/pixel
-		new_fbo->renderbuffer_bytes = static_cast<size_t>(*w) * static_cast<size_t>(*h) * 4;
+		// GL_DEPTH24_STENCIL8 is 4 bytes/pixel, GL_DEPTH32F_STENCIL8 is 8
+		new_fbo->renderbuffer_bytes = static_cast<size_t>(*w) * static_cast<size_t>(*h) * opengl_depth_stencil_bytes();
 		GL_renderbuffer_bytes_used += new_fbo->renderbuffer_bytes;
 	}
 

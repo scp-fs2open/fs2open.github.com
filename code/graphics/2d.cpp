@@ -355,11 +355,13 @@ int gr_stencil_mode = 0;
 
 // Default clipping distances
 const float Default_min_draw_distance = 1.0f;
-// Reduced from 1e10 to 1e6, as beyond that FSO's physics precision is horrendous anyways, and it allows reasonable lighting and particle clipping all the way out until that point, unlike 1e7 or above where the depth precision just is not enough
+// Reduced from 1e10 to 1e6, as beyond that FSO's physics precision is horrendous anyways, and it allows reasonable lighting and particle clipping all the way out until that point, unlike 1e7 or above where the precision of a 24-bit depth buffer just is not enough
 const float Default_max_draw_distance = 1e6f;
 float Min_draw_distance_cockpit = 0.02f;
 float Min_draw_distance = Default_min_draw_distance;
 float Max_draw_distance = Default_max_draw_distance;
+
+bool Gr_clip_depth_zero_to_one = false;
 
 // Pre-computed screen resize vars
 static float Gr_full_resize_X = 1.0f, Gr_full_resize_Y = 1.0f;

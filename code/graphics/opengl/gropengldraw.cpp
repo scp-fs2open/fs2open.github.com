@@ -258,7 +258,7 @@ static void opengl_setup_present_render_targets()
 
 	glTexImage2D(GL_TEXTURE_2D,
 		0,
-		GL_DEPTH24_STENCIL8,
+		opengl_depth_stencil_format(),
 		back_w,
 		back_h,
 		0,
@@ -549,7 +549,7 @@ static void opengl_setup_scene_render_targets(int width, int height)
 
 	glTexImage2D(GL_TEXTURE_2D,
 		0,
-		GL_DEPTH24_STENCIL8,
+		opengl_depth_stencil_format(),
 		Scene_texture_width,
 		Scene_texture_height,
 		0,
@@ -578,7 +578,7 @@ static void opengl_setup_scene_render_targets(int width, int height)
 
 	glTexImage2D(GL_TEXTURE_2D,
 		0,
-		GL_DEPTH24_STENCIL8,
+		opengl_depth_stencil_format(),
 		Scene_texture_width,
 		Scene_texture_height,
 		0,
@@ -743,7 +743,7 @@ static void opengl_setup_scene_render_targets(int width, int height)
 
 		glTexImage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE,
 			Cmdline_msaa_enabled,
-			GL_DEPTH24_STENCIL8,
+			opengl_depth_stencil_format(),
 			Scene_texture_width,
 			Scene_texture_height,
 			GL_TRUE);
@@ -971,14 +971,25 @@ void gr_opengl_resize_render_targets()
 	}
 }
 
+GLenum opengl_depth_stencil_format()
+{
+	return Gr_clip_depth_zero_to_one ? GL_DEPTH32F_STENCIL8 : GL_DEPTH24_STENCIL8;
+}
+
+size_t opengl_depth_stencil_bytes()
+{
+	return Gr_clip_depth_zero_to_one ? 8 : 4;
+}
+
 size_t opengl_get_scene_render_target_bytes()
 {
 	// The bytes for each pixel come from the internal formats that opengl_setup_scene_textures()
-	// gives to these textures: GL_RGBA16F holds 8 bytes, GL_RGBA8 and GL_DEPTH24_STENCIL8 hold 4.
+	// gives to these textures: GL_RGBA16F holds 8 bytes, GL_RGBA8 and GL_DEPTH24_STENCIL8 hold 4, and
+	// GL_DEPTH32F_STENCIL8 holds 8.
 	// Keep the values below equal to the formats at the creation sites in that function.
 	constexpr size_t RGBA16F_BYTES = 8;
 	constexpr size_t RGBA8_BYTES = 4;
-	constexpr size_t DEPTH24_STENCIL8_BYTES = 4;
+	const size_t DEPTH_STENCIL_BYTES = opengl_depth_stencil_bytes();
 
 	size_t bytes = 0;
 
@@ -1001,8 +1012,8 @@ size_t opengl_get_scene_render_target_bytes()
 	add_texture(Scene_emissive_texture, scene_w, scene_h, RGBA16F_BYTES);
 	add_texture(Scene_composite_texture, scene_w, scene_h, RGBA16F_BYTES);
 	add_texture(Scene_luminance_texture, scene_w, scene_h, RGBA16F_BYTES);
-	add_texture(Cockpit_depth_texture, scene_w, scene_h, DEPTH24_STENCIL8_BYTES);
-	add_texture(Scene_depth_texture, scene_w, scene_h, DEPTH24_STENCIL8_BYTES);
+	add_texture(Cockpit_depth_texture, scene_w, scene_h, DEPTH_STENCIL_BYTES);
+	add_texture(Scene_depth_texture, scene_w, scene_h, DEPTH_STENCIL_BYTES);
 
 	// The multisample textures hold one value for each sample, thus their bytes go up with the
 	// MSAA level. Cmdline_msaa_enabled holds the number of samples and is 0 when MSAA is off.
@@ -1013,7 +1024,7 @@ size_t opengl_get_scene_render_target_bytes()
 	add_texture(Scene_normal_texture_ms, scene_w, scene_h, RGBA16F_BYTES, samples);
 	add_texture(Scene_specular_texture_ms, scene_w, scene_h, RGBA8_BYTES, samples);
 	add_texture(Scene_emissive_texture_ms, scene_w, scene_h, RGBA16F_BYTES, samples);
-	add_texture(Scene_depth_texture_ms, scene_w, scene_h, DEPTH24_STENCIL8_BYTES, samples);
+	add_texture(Scene_depth_texture_ms, scene_w, scene_h, DEPTH_STENCIL_BYTES, samples);
 
 	// The back buffer and gamma blit textures use the size of the screen at their creation, not the
 	// (clamped) size of the scene textures.
@@ -1023,7 +1034,7 @@ size_t opengl_get_scene_render_target_bytes()
 	const auto back_h = static_cast<size_t>(Present_back_height);
 
 	add_texture(Back_texture, back_w, back_h, RGBA16F_BYTES);
-	add_texture(Back_depth_texture, back_w, back_h, DEPTH24_STENCIL8_BYTES);
+	add_texture(Back_depth_texture, back_w, back_h, DEPTH_STENCIL_BYTES);
 	add_texture(GammaBlit_texture, back_w, back_h, RGBA8_BYTES);
 	add_texture(Readback_texture, screen_w, screen_h, RGBA8_BYTES);
 

@@ -170,7 +170,7 @@ bool VulkanShadowMap::init(PostProcessContext& ctx)
 		samplerInfo.addressModeV = vk::SamplerAddressMode::eClampToEdge;
 		samplerInfo.addressModeW = vk::SamplerAddressMode::eClampToEdge;
 		samplerInfo.compareEnable = VK_TRUE;
-		samplerInfo.compareOp = vk::CompareOp::eLessOrEqual;
+		samplerInfo.compareOp = vk::CompareOp::eGreaterOrEqual;
 		samplerInfo.borderColor = vk::BorderColor::eFloatOpaqueWhite;
 
 		try {

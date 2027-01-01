@@ -7,6 +7,8 @@
 
 #include <graphics/util/uniform_structs.h>
 
+#include <algorithm>
+
 transform_stack gr_model_matrix_stack;
 matrix4 gr_view_matrix;
 matrix4 gr_model_view_matrix;
@@ -203,15 +205,14 @@ static void create_perspective_projection_matrix(matrix4 *out, float left, float
 	out->a1d[9] = (top + bottom) / (top - bottom);
 	out->a1d[11] = -1.0f;
 
-	if (gr_screen.mode == GraphicsAPI::Vulkan) {
-		// Vulkan NDC Z range is [0, 1] (OpenGL is [-1, 1])
-		// Y-flip is handled by negative viewport height (VK_KHR_maintenance1)
-		out->a1d[10] = -far_dist / (far_dist - near_dist);
-		out->a1d[14] = -far_dist * near_dist / (far_dist - near_dist);
+	// The near plane maps to depth 1 and the far plane to 0, see GR_FAR_DEPTH.
+	// Vulkan's Y-flip is handled by negative viewport height (VK_KHR_maintenance1)
+	if (Gr_clip_depth_zero_to_one) {
+		out->a1d[10] = near_dist / (far_dist - near_dist);
+		out->a1d[14] = far_dist * near_dist / (far_dist - near_dist);
 	} else {
-		// OpenGL NDC Z range is [-1, 1]
-		out->a1d[10] = -(far_dist + near_dist) / (far_dist - near_dist);
-		out->a1d[14] = -2.0f * far_dist * near_dist / (far_dist - near_dist);
+		out->a1d[10] = (far_dist + near_dist) / (far_dist - near_dist);
+		out->a1d[14] = 2.0f * far_dist * near_dist / (far_dist - near_dist);
 	}
 }
 
@@ -225,15 +226,12 @@ static void create_orthographic_projection_matrix(matrix4* out, float left, floa
 	out->a1d[13] = -(top + bottom) / (top - bottom);
 	out->a1d[15] = 1.0f;
 
-	if (gr_screen.mode == GraphicsAPI::Vulkan) {
-		// Vulkan NDC Z range is [0, 1] (OpenGL is [-1, 1])
-		// Y-flip is handled by negative viewport height (VK_KHR_maintenance1)
-		out->a1d[10] = -1.0f / (far_dist - near_dist);
-		out->a1d[14] = -near_dist / (far_dist - near_dist);
+	if (Gr_clip_depth_zero_to_one) {
+		out->a1d[10] = 1.0f / (far_dist - near_dist);
+		out->a1d[14] = far_dist / (far_dist - near_dist);
 	} else {
-		// OpenGL NDC Z range is [-1, 1]
-		out->a1d[10] = -2.0f / (far_dist - near_dist);
-		out->a1d[14] = -(far_dist + near_dist) / (far_dist - near_dist);
+		out->a1d[10] = 2.0f / (far_dist - near_dist);
+		out->a1d[14] = (far_dist + near_dist) / (far_dist - near_dist);
 	}
 }
 
@@ -296,10 +294,13 @@ void gr_set_proj_matrix(fov_t fov, float aspect, float z_near, float z_far) {
 	if (gr_ortho_override_active && std::holds_alternative<float>(fov)) {
 		float half_h = gr_ortho_override_distance * tanf(std::get<float>(fov) * 0.5f);
 		float half_w = half_h * aspect;
+		// Depth is linear here, so a ship up close sits near 1, where a float's steps are 6 cm over the whole draw distance.
+		// That is too coarse for looking at a ship in the lab, so the view ends 100 km behind it.
+		const float ortho_far = std::min(z_far, gr_ortho_override_distance + 100000.0f);
 		if (gr_screen.rendering_to_texture != -1) {
-			create_orthographic_projection_matrix(&gr_projection_matrix, -half_w, half_w, half_h, -half_h, z_near, z_far);
+			create_orthographic_projection_matrix(&gr_projection_matrix, -half_w, half_w, half_h, -half_h, z_near, ortho_far);
 		} else {
-			create_orthographic_projection_matrix(&gr_projection_matrix, -half_w, half_w, -half_h, half_h, z_near, z_far);
+			create_orthographic_projection_matrix(&gr_projection_matrix, -half_w, half_w, -half_h, half_h, z_near, ortho_far);
 		}
 		// Clear after the first call so that shadow/deferred
 		// restore calls later in the same frame are not affected

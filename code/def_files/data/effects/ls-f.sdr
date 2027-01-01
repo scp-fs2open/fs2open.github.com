@@ -42,14 +42,15 @@ void main()
 	float decay = 1.0;
 	vec4 sum = vec4(0.0);
 	vec4 mask = texture(cockpit, fragTexCoord.st);
-	if (mask.r < 1.0) {
+	// without a cockpit, Vulkan binds a white placeholder here
+	if (mask.r > 0.0 && mask.r < 1.0) {
 		fragOut0 = vec4(cp_intensity);
 		return;
 	}
 	for(int i=0; i < SAMPLE_NUM ; i++) {
 		pos.st -= step;
 		vec4 tex_sample = texture(scene, pos);
-		if (tex_sample.r == 1.0)
+		if (tex_sample.r == 0.0)
 			sum += decay * weight;
 		decay *= falloff;
 	}

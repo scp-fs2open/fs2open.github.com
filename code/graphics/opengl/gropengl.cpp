@@ -920,10 +920,10 @@ void gr_opengl_zbias(int bias)
 	if (bias) {
 		GL_state.PolygonOffsetFill(GL_TRUE);
 		if(bias < 0) {
-			GL_state.SetPolygonOffset(1.0, -i2fl(bias));
+			GL_state.SetPolygonOffset(-1.0f, i2fl(bias));
 		}
 		else {
-			GL_state.SetPolygonOffset(0.0, -i2fl(bias));
+			GL_state.SetPolygonOffset(0.0f, i2fl(bias));
 		}
 	} else {
 		GL_state.PolygonOffsetFill(GL_FALSE);
@@ -1494,6 +1494,15 @@ bool gr_opengl_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps)
 
 	GL_initted = true;
 
+#ifndef USE_OPENGL_ES
+	// GL 4.5 drivers advertise this extension too, so one check covers both
+	if (GLAD_GL_ARB_clip_control) {
+		glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE);
+		Gr_clip_depth_zero_to_one = true;
+	}
+#endif
+	glClearDepth(GR_FAR_DEPTH);
+
 #ifndef NDEBUG
 	// Set up the debug extension if present
 	if (GLAD_GL_ARB_debug_output) {
@@ -1521,6 +1530,7 @@ bool gr_opengl_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps)
 	mprintf(("  Layered viewport support : %s\n", GLAD_GL_ARB_shader_viewport_layer_array ? NOX("YES") : NOX("NO")));
 	mprintf(("  S3TC texture support : %s\n", GLAD_GL_EXT_texture_compression_s3tc ? NOX("YES") : NOX("NO")));
 	mprintf(("  BPTC texture support : %s\n", GLAD_GL_ARB_texture_compression_bptc ? NOX("YES") : NOX("NO")));
+	mprintf(("  Clip control support : %s\n", GLAD_GL_ARB_clip_control ? NOX("YES") : NOX("NO")));
 
 	#ifdef USE_OPENGL_ES
 	GLint maxBuffers;

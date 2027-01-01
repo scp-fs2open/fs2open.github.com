@@ -253,7 +253,7 @@ void main()
 
 	// Fog distance
 	#prereplace IF_FLAG MODEL_SDR_FLAG_FOG
-		vertOut.fogDist = gl_Position.z - fogNear;
+		vertOut.fogDist = -position.z - fogNear;
 	#prereplace ENDIF_FLAG //MODEL_SDR_FLAG_FOG
 #ifdef VULKAN
 	#prereplace IF_NOT_FLAG MODEL_SDR_FLAG_FOG

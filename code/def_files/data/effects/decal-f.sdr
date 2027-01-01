@@ -94,11 +94,12 @@ vec3 computeViewPosition(vec2 textureCoord) {
 	clipSpaceLocation.x = normalizedCoord.x * 2.0 - 1.0;
 	// Vulkan negative viewport inverts Y mapping
 	clipSpaceLocation.y = 1.0 - normalizedCoord.y * 2.0;
-	// Vulkan depth is [0,1] — use directly
-	clipSpaceLocation.z = texelFetch(gDepthBuffer, ivec2(textureCoord), 0).r;
 #else
 	clipSpaceLocation.xy = normalizedCoord * 2.0f - 1.0f;
-	clipSpaceLocation.z = texelFetch(gDepthBuffer, ivec2(textureCoord), 0).r * 2.0f - 1.0f;
+#endif
+	clipSpaceLocation.z = texelFetch(gDepthBuffer, ivec2(textureCoord), 0).r;
+#ifndef CLIP_DEPTH_ZERO_TO_ONE
+	clipSpaceLocation.z = clipSpaceLocation.z * 2.0f - 1.0f;
 #endif
 	clipSpaceLocation.w = 1.0f;
 
