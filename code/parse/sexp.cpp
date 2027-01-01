@@ -4665,7 +4665,7 @@ void preload_turret_change_weapon(const char *text)
 	if (idx < 0)
 		return;
 
-	weapon_mark_as_used(idx);
+	weapon_page_in(idx);
 }
 
 void preload_texture(const char* text)
