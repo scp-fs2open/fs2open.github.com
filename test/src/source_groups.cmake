@@ -35,6 +35,7 @@ add_file_folder("DDS Utils"
 )
 
 add_file_folder("ControlConfig"
+    controlconfig/autoshield.cpp
     controlconfig/test_abs_axis.cpp
     controlconfig/test_bindings.cpp
 )
