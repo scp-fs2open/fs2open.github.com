@@ -1872,8 +1872,8 @@ ADE_FUNC(getSupportAllowed,
 	bool simple_check = true;
 	ade_get_args(L, "|b", &simple_check);
 
-	// we should be in a mission and the player object must exist
-	if (((Game_mode & GM_IN_MISSION) == 0) && (Player_obj != nullptr)) {
+	// we should be in a mission and the player must be flying a ship
+	if ((Game_mode & GM_IN_MISSION) && (Player_obj != nullptr) && (Player_obj->type == OBJ_SHIP)) {
 		return ade_set_args(L, "b", (bool)is_support_allowed(Player_obj, simple_check));
 	}
 
