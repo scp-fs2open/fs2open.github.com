@@ -270,9 +270,7 @@ void VulkanRaytracingManager::addSingleSubmodelInstance(SceneObject& object, int
 		return;
 	}
 
-	if (object.pmi != nullptr && object.pmi->submodel[submodel_num].blown_off) {
-		return;
-	}
+	// Do not examine blown_off here. It is set for the hull wreckage of a ship, and submodel_render_queue() ignores it.
 
 	if (pm->submodel[submodel_num].flags[Model::Submodel_flags::Is_thruster]) {
 		return;
@@ -465,14 +463,12 @@ void VulkanRaytracingManager::gatherShadowCasterInstances()
 			if (pm == nullptr) {
 				continue;
 			}
-			polymodel_instance* pmi = db.model_instance_num < 0 ? nullptr : model_get_instance(db.model_instance_num);
 
 			// Debris renders a single specific submodel directly in object
 			// space (submodel_render_queue pushes only the object transform,
 			// no submodel-local offset -- see modelrender.cpp), not a tree walk.
 			SceneObject object;
 			object.pm = pm;
-			object.pmi = pmi;
 			debris_set_render_params(&object.params, objp);
 			if (m_gatherHitData) {
 				model_render_init_submodel_material(&object.material, &object.params);
