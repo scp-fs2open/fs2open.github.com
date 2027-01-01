@@ -22,6 +22,7 @@
 #include "globalincs/systemvars.h"
 #include "graphics/2d.h"
 #include "graphics/matrix.h"
+#include "graphics/texture_material.h"
 #include "io/key.h"
 #include "io/timer.h"
 #include "jpgutils/jpgutils.h"
@@ -253,7 +254,7 @@ static void bm_free_data_fast(int handle);
  * @returns -1 if it could not be found,
  * @returns index into ext_list[] if it was found as a file, fills img_cfg if available
  */
-static int bm_load_sub_slow(const char *real_filename, const int num_ext, const char **ext_list, CFILE **img_cfp = NULL, int dir_type = CF_TYPE_ANY);
+static int bm_load_sub_slow(const char *real_filename, const int num_ext, const char **ext_list, CFILE **img_cfp = nullptr, int dir_type = CF_TYPE_ANY, const texture_material **material = nullptr);
 
 /**
  * Given a raw filename, try and find a bitmap that's already loaded
@@ -1165,6 +1166,13 @@ int bm_is_valid(int handle) {
 	return entry->handle == handle;
 }
 
+const texture_material* bm_get_texture_material(int handle) {
+	if (!bm_is_valid(handle))
+		return nullptr;
+
+	return bm_get_entry(handle)->material;
+}
+
 
 // Load an image and validate it while retrieving information for later use
 // Input:	type		= current BM_TYPE_*
@@ -1335,6 +1343,8 @@ int bm_load(const char *real_filename, int dir_type) {
 		return -1;
 	}
 
+	const texture_material* material = nullptr;
+
 	// Lets find out what type it is
 	{
 		// see if it's already loaded (checks for any type with filename)
@@ -1342,7 +1352,7 @@ int bm_load(const char *real_filename, int dir_type) {
 			return handle;
 
 		// if we are still here then we need to fall back to a file-based search
-		int rval = bm_load_sub_slow(filename, BM_NUM_TYPES, bm_ext_list, &img_cfp, dir_type);
+		int rval = bm_load_sub_slow(filename, BM_NUM_TYPES, bm_ext_list, &img_cfp, dir_type, &material);
 
 		if (rval < 0)
 			return -1;
@@ -1403,6 +1413,7 @@ int bm_load(const char *real_filename, int dir_type) {
 	entry->mem_taken = (size_t)bm_size;
 	entry->dir_type = dir_type;
 	entry->handle = handle;
+	entry->material = material;
 
 	entry->load_count++;
 
@@ -1667,6 +1678,8 @@ int bm_load_animation(const char *real_filename, int *nframes, int *fps, int *ke
 	// used later if EFF type
 	strcpy_s(clean_name, filename);
 
+	const texture_material* material = nullptr;
+
 	// Lets find out what type it is
 	{
 		int handle = -1;
@@ -1691,7 +1704,7 @@ int bm_load_animation(const char *real_filename, int *nframes, int *fps, int *ke
 		}
 
 		// if we are still here then we need to fall back to a file-based search
-		int rval = bm_load_sub_slow(filename, BM_ANI_NUM_TYPES, bm_ani_ext_list, &img_cfp, dir_type);
+		int rval = bm_load_sub_slow(filename, BM_ANI_NUM_TYPES, bm_ani_ext_list, &img_cfp, dir_type, &material);
 
 		if (rval < 0)
 			return -1;
@@ -1903,6 +1916,7 @@ int bm_load_animation(const char *real_filename, int *nframes, int *fps, int *ke
 		entry->num_mipmaps = mm_lvl;
 		entry->mem_taken = (size_t)img_size;
 		entry->dir_type = dir_type;
+		entry->material = material;
 
 		entry->load_count++;
 
@@ -2038,7 +2052,7 @@ int bm_load_sub_fast(const char *real_filename, int *handle, int dir_type, bool 
 	return 0;
 }
 
-int bm_load_sub_slow(const char *real_filename, const int num_ext, const char **ext_list, CFILE **img_cfp, int dir_type) {
+int bm_load_sub_slow(const char *real_filename, const int num_ext, const char **ext_list, CFILE **img_cfp, int dir_type, const texture_material **material) {
 	auto res = cf_find_file_location_ext(real_filename, num_ext, ext_list, dir_type);
 
 	// could not be found, or is invalid for some reason
@@ -2050,6 +2064,9 @@ int bm_load_sub_slow(const char *real_filename, const int num_ext, const char **
 	if (test != NULL) {
 		if (img_cfp != NULL)
 			*img_cfp = test;
+
+		if (material != nullptr)
+			*material = texture_material_find(real_filename, dir_type, res);
 
 		return res.extension_index;
 	}
