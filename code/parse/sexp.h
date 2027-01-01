@@ -1553,7 +1553,6 @@ extern prop* eval_prop(int node);
 extern wing *eval_wing(int node);
 extern int sexp_get_variable_index(int node);
 extern int sexp_atoi(int node);
-extern bool sexp_can_construe_as_integer(int node);
 
 // Goober5000 - for special-arg SEXPs
 extern bool is_when_argument_op(int op_const);
