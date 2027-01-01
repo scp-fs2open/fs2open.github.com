@@ -1577,6 +1577,13 @@ ADE_FUNC(createDebris,
 		}
 	}
 
+	if (submodel_num >= 0 && submodel_num >= model_get(model_num)->n_models)
+		return ade_set_args(L, "o", l_Debris.Set(object_h()));
+
+	// without a submodel, this is generic or vaporized debris and not a piece of the ship
+	if (submodel_num < 0 && source_class >= 0)
+		model_num = Ship_info[source_class].generic_debris_model_num;
+
 	ade_get_args(L, "|**oooffoof",
 		l_Vector.GetPtr(&pos),
 		l_Matrix.GetPtr(&orient_h),
@@ -1596,10 +1603,13 @@ ADE_FUNC(createDebris,
 		if (!create_flags->isValid() || !create_flags->value)
 			return ade_set_args(L, "o", l_Debris.Set(object_h()));
 
-		is_hull = (*create_flags->value & LE_DC_IS_HULL);
-		vaporize = (*create_flags->value & LE_DC_VAPORIZE);
-		set_velocity = (*create_flags->value & LE_DC_SET_VELOCITY);
-		fire_hook = (*create_flags->value & LE_DC_FIRE_HOOK);
+		// the LE_ constants are ids, the bits are in the value
+		auto has_flag = [create_flags](lua_enum flag) { return (*create_flags->value & *enum_h(flag).value) != 0; };
+
+		is_hull = has_flag(LE_DC_IS_HULL);
+		vaporize = has_flag(LE_DC_VAPORIZE);
+		set_velocity = has_flag(LE_DC_SET_VELOCITY);
+		fire_hook = has_flag(LE_DC_FIRE_HOOK);
 	}
 
 	int spark_timeout_millis = spark_timeout < 0.0f ? -1 : fl2i(spark_timeout * MILLISECONDS_PER_SECOND);

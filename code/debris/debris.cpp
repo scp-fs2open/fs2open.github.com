@@ -66,8 +66,9 @@ debris_electrical_arc *debris_find_or_create_electrical_arc_slot(debris *db, boo
  */
 static void debris_start_death_roll(object *debris_obj, debris *debris_p, vec3d *hitpos = nullptr)
 {
-	auto sip = &Ship_info[debris_p->ship_info_index];
-	if (debris_p->is_hull)	{
+	// a script can make debris without a ship class
+	auto sip = debris_p->ship_info_index >= 0 ? &Ship_info[debris_p->ship_info_index] : nullptr;
+	if (debris_p->is_hull && sip != nullptr)	{
 		// tell everyone else to blow up the piece of debris
 		if( MULTIPLAYER_MASTER )
 			send_debris_update_packet(debris_obj,DEBRIS_UPDATE_NUKE);
@@ -97,7 +98,7 @@ static void debris_start_death_roll(object *debris_obj, debris *debris_p, vec3d 
 			}
 		}
 	} else {
-		if (sip->shrapnel_end_particles.isValid()) {
+		if (sip != nullptr && sip->shrapnel_end_particles.isValid()) {
 			auto source = particle::ParticleManager::get()->createSource(sip->shrapnel_end_particles);
 
 			// Use the position since the object is going to be invalid soon
@@ -292,6 +293,7 @@ void debris_process_post(object * obj, float frame_time)
 		db->lifeleft -= frame_time;
 		if (db->lifeleft < 0.0f) {
 			debris_start_death_roll(obj, db);
+			return;			// a script hook can create debris, which can move this piece in memory
 		}
 	}
 
@@ -557,7 +559,7 @@ object *debris_create_only(int parent_objnum, int parent_ship_class, int alt_typ
 		return nullptr;
 	}
 
-	if (team < 0 && hull_flag)
+	if (team < 0)
 	{
 		if (parent_objnum >= 0 && Objects[parent_objnum].type == OBJ_SHIP)
 			team = Ships[Objects[parent_objnum].instance].team;
@@ -579,7 +581,10 @@ object *debris_create_only(int parent_objnum, int parent_ship_class, int alt_typ
 	if (!hull_flag) {
 		if (model_num >= 0) {
 			db->model_num = model_num;
-			db->submodel_num = (sip == nullptr || sip->generic_debris_num_submodels <= 0) ? 0 : Random::next(sip->generic_debris_num_submodels);
+			if (submodel_num >= 0)
+				db->submodel_num = submodel_num;
+			else
+				db->submodel_num = (sip == nullptr || sip->generic_debris_num_submodels <= 0) ? 0 : Random::next(sip->generic_debris_num_submodels);
 		}
 		else if (vaporize) {
 			db->model_num = Debris_vaporize_model;
@@ -735,6 +740,10 @@ object *debris_create_only(int parent_objnum, int parent_ship_class, int alt_typ
 		}
 		db->damage_mult = sip->debris_damage_mult;
 
+		// set up physics mass and I_inv for hull debris pieces
+		auto& sm = model_get(db->model_num)->submodel[db->submodel_num];
+		calc_debris_physics_properties(&obj->phys_info, &sm.min, &sm.max, sip->debris_density);
+
 		db->sound_delay = _timestamp(DEBRIS_SOUND_DELAY);
 
 		// limit the amount of time that fireballs appear
@@ -782,13 +791,11 @@ void debris_create_set_velocity(const debris *db, const ship *source_shipp, cons
 	if ( db->is_hull )	{
 		scale = exp_force * i2fl(Random::next(10, 29));	// for radial_vel away from location of blast center
 
-		// set up physics mass and I_inv for hull debris pieces
-		auto pm = model_get(db->model_num);
-		vec3d *min, *max;
-		min = &pm->submodel[db->submodel_num].min;
-		max = &pm->submodel[db->submodel_num].max;
-		float density = source_subsys != nullptr ? source_subsys->system_info->density : Ship_info[source_shipp->ship_info_index].debris_density;
-		calc_debris_physics_properties( &obj->phys_info, min, max, density);
+		// debris_create_only() set the mass with the density of the ship class
+		if (source_subsys != nullptr) {
+			auto& sm = model_get(db->model_num)->submodel[db->submodel_num];
+			calc_debris_physics_properties(pi, &sm.min, &sm.max, source_subsys->system_info->density);
+		}
 	}
 	else {
 		scale = exp_force * i2fl(Random::next(10, 29));	// for radial_vel away from blast center (non-hull)
@@ -814,6 +821,10 @@ void debris_create_set_velocity(const debris *db, const ship *source_shipp, cons
 
 		vm_vec_add (&obj->phys_info.vel, &radial_vel, &source_obj->phys_info.vel);
 		vm_vec_add2(&obj->phys_info.vel, &vel_from_rotvel);
+	}
+	else
+	{
+		obj->phys_info.vel = radial_vel;
 	}
 
 
