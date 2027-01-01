@@ -196,7 +196,7 @@ void do_subobj_destroyed_stuff( ship *ship_p, ship_subsys *subsys, const vec3d* 
 	ship_subsys *ssp;
 	model_subsystem *psub;
 	vec3d	g_subobj_pos;
-	int type, i, log_index;
+	int type, i;
 
 	// get some local variables
 	sip = &Ship_info[ship_p->ship_info_index];
@@ -337,24 +337,6 @@ void do_subobj_destroyed_stuff( ship *ship_p, ship_subsys *subsys, const vec3d* 
 	// store an event in the event log.  Also, determine if all turrets or all
 	// engines have been destroyed (if the subsystem is a turret or engine).
 	// put a disabled or disarmed entry in the log if this is the case
-	// 
-	// MWA -- 1/8/98  A problem was found when trying to determine (via sexpression) when some subsystems
-	// were destroyed.  The bottom line is that is the psub->name and psub->subobj_name are different,
-	// then direct detection doesn't work.  (This scenario happens mainly with turrets and probably with
-	// engines).  So, my solution is to encode the ship_info index, and the subsystem index into one
-	// integer, and pass that as the "index" parameter to add_entry.  We'll use that information to
-	// print out the info in the mission log.
-	Assert( ship_p->ship_info_index < 65535 );
-
-	// get the "index" of this subsystem in the ship info structure.
-	int subsystem_index;
-	for (subsystem_index = 0; subsystem_index < sip->n_subsystems; ++subsystem_index ) {
-		if ( &(sip->subsystems[subsystem_index]) == psub )
-			break;
-	}
-	Assert( subsystem_index < sip->n_subsystems );
-	Assert( subsystem_index < 65535 );
-	log_index = ((ship_p->ship_info_index << 16) & 0xffff0000) | (subsystem_index & 0xffff);
 
 	// Don't log, display info, or play sounds about the activation subsytem
 	// FUBAR/Goober5000 - or about vanishing subsystems, per precedent with ship-vanish
@@ -362,7 +344,7 @@ void do_subobj_destroyed_stuff( ship *ship_p, ship_subsys *subsys, const vec3d* 
 
 	if (notify) 
 	{
-		mission_log_add_entry(LOG_SHIP_SUBSYS_DESTROYED, ship_p->ship_name, psub->subobj_name, log_index );
+		mission_log_add_entry(LOG_SHIP_SUBSYS_DESTROYED, ship_p->ship_name, psub->subobj_name );
 		if ( ship_objp == Player_obj )
 		{
 			if (!no_explosion) {

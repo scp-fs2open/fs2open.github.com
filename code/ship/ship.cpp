@@ -17825,8 +17825,10 @@ SCP_string ship_return_orders(ship* sp)
 
 	case AI_GOAL_DESTROY_SUBSYSTEM: {
 		if (aip->targeted_subsys != nullptr) {
+			auto subsys = aip->targeted_subsys;
 			char subsys_name[NAME_LENGTH];
-			strcpy_s(subsys_name, aip->targeted_subsys->system_info->subobj_name);
+			SCP_truncate_copy(subsys_name, subsys->has_display_name() ? subsys->get_display_name() : subsys->system_info->subobj_name);
+			std::replace(subsys_name, subsys_name + strlen(subsys_name), '|', ' ');
 			hud_targetbox_truncate_subsys_name(subsys_name);
 			sprintf(outbuf, XSTR("atk %s %s", 496), target_name, subsys_name);
 		} else {
