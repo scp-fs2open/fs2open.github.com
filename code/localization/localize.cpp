@@ -418,6 +418,12 @@ void parse_stringstbl_common(const char *filename, const bool external)
 
 		// parse all the strings in this section of the table
 		while ( !check_for_string("#") ) {
+			// nothing below consumes input at the end of the file
+			if (check_for_eof()) {
+				required_string("#End");
+				break;
+			}
+
 			int num_offsets_on_this_line = 0;
 
 			stuff_int(&index);
