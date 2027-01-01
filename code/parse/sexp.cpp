@@ -14486,23 +14486,42 @@ void sexp_start_music(int loop, int sexp_var)
 		audiostream_play(music_handle, (Master_event_music_volume * aav_music_volume), loop);
 }
 
-// for arguments that can be a number or a name
-static bool is_operator_or_plain_number(int node)
+// For arguments that can be a number or a name.  Returns true if the argument is a number.
+static bool eval_number_or_name(int node, int &num, const char *&name, bool &is_nan, bool &is_nan_forever)
 {
+	num = -1;
+	is_nan = is_nan_forever = false;
+
+	// only get the text once, because a container modifier can pick another entry each time
+	name = CTEXT(node);
+
 	// CAR() of a container data node is the container modifier
-	return (CAR(node) != -1 && Sexp_nodes[node].subtype != SEXP_ATOM_CONTAINER_DATA) || Sexp_nodes[node].subtype == SEXP_ATOM_NUMBER;
+	if ((CAR(node) != -1 && Sexp_nodes[node].subtype != SEXP_ATOM_CONTAINER_DATA) || Sexp_nodes[node].subtype == SEXP_ATOM_NUMBER)
+	{
+		num = eval_num(node, is_nan, is_nan_forever);
+		return true;
+	}
+
+	if (*name != '\0' && can_construe_as_integer(name))
+	{
+		num = atoi(name);
+		return true;
+	}
+
+	return false;
 }
 
 gamesnd_id sexp_get_sound_index(int node)
 {
 	Assert(node >= 0);
+	int index;
+	const char *sound_name;
 	bool is_nan, is_nan_forever;
 	gamesnd_id sound_index;
 
-	// this node is another SEXP operator or a plain number
-	if (is_operator_or_plain_number(node))
+	// is it a number?
+	if (eval_number_or_name(node, index, sound_name, is_nan, is_nan_forever))
 	{
-		int index = eval_num(node, is_nan, is_nan_forever);
 		if (is_nan || is_nan_forever)
 			index = -1;
 
@@ -14511,15 +14530,8 @@ gamesnd_id sexp_get_sound_index(int node)
 	// it's gotta be a name
 	else
 	{
-		const char *sound_name = CTEXT(node);
-
-		// a container can hold numbers too
-		if (Sexp_nodes[node].subtype == SEXP_ATOM_CONTAINER_DATA && can_construe_as_integer(sound_name))
-		{
-			sound_index = gamesnd_get_by_tbl_index(atoi(sound_name));
-		}
 		// if it's not <none>, try looking it up
-		else if (stricmp(sound_name, SEXP_NONE_STRING) != 0)
+		if (stricmp(sound_name, SEXP_NONE_STRING) != 0)
 		{
 			sound_index = gamesnd_get_by_name(sound_name);
 
@@ -15095,25 +15107,13 @@ void sexp_explosion_effect(int n)
 	// fireball type
 	// -------------
 
-	// this node is another SEXP operator or a plain number
-	num = -1;
-	const char *unique_id = Sexp_nodes[n].text;
-	if (is_operator_or_plain_number(n))
-	{
-		num = eval_num(n, is_nan, is_nan_forever);
-		if (is_nan || is_nan_forever)
-			return;
-	}
-	else
-	{
-		// only get the text once, because a container modifier can pick another entry each time
-		unique_id = CTEXT(n);
-		if (can_construe_as_integer(unique_id))
-			num = atoi(unique_id);
-	}
+	const char *unique_id;
+	bool is_number = eval_number_or_name(n, num, unique_id, is_nan, is_nan_forever);
+	if (is_nan || is_nan_forever)
+		return;
 
 	// is it a number?
-	if (num >= 0)
+	if (is_number)
 	{
 		if (num == 0)
 		{
@@ -15301,25 +15301,13 @@ void sexp_warp_effect(int n)
 	// fireball type
 	// -------------
 
-	// this node is another SEXP operator or a plain number
-	num = -1;
-	const char *unique_id = Sexp_nodes[n].text;
-	if (is_operator_or_plain_number(n))
-	{
-		num = eval_num(n, is_nan, is_nan_forever);
-		if (is_nan || is_nan_forever)
-			return;
-	}
-	else
-	{
-		// only get the text once, because a container modifier can pick another entry each time
-		unique_id = CTEXT(n);
-		if (can_construe_as_integer(unique_id))
-			num = atoi(unique_id);
-	}
+	const char *unique_id;
+	bool is_number = eval_number_or_name(n, num, unique_id, is_nan, is_nan_forever);
+	if (is_nan || is_nan_forever)
+		return;
 
 	// is it a number?
-	if (num >= 0)
+	if (is_number)
 	{
 		if (num == 0)
 		{
