@@ -1206,7 +1206,6 @@ void game_level_init()
 	mission_goals_and_events_init();
 	mission_log_init();
 	messages_init();
-	// these two before the mission load, which checks arrival cues
 	training_mission_init();
 	hud_init_squadmsg();
 	obj_snd_level_init();					// init object-linked persistant sounds
