@@ -408,7 +408,15 @@ auto ParticleEffect::processSourceInternal(float interp, const ParticleSource& s
 				info.use_angle = true;
 				break;
 			case RotationType::SCREEN_ALIGNED:
+			case RotationType::WORLD_ALIGNED:
+			case RotationType::WORLD_AXIS_ALIGNED:
 				info.use_angle = false;
+				break;
+			case RotationType::OBJECT_ALIGNED:
+			case RotationType::OBJECT_AXIS_ALIGNED:
+				info.use_angle = false;
+				// the other directions can be mirrored, which would flip the bitmap
+				info.orientation = m_direction == ShapeDirection::HIT_NORMAL ? orientation : hostOrientation;
 				break;
 			default:
 				UNREACHABLE("Rotation type %d not supported", static_cast<int>(m_rotation_type));

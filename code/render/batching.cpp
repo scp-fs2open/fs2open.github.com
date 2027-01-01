@@ -364,7 +364,7 @@ void batching_add_bitmap_rotated_internal(primitive_batch *batch, int texture, v
 	batch->add_triangle(&verts[3], &verts[4], &verts[5]);
 }
 
-void batching_add_polygon_internal(primitive_batch *batch, int texture, const vec3d *pos, const matrix *orient, float width, float height, color *clr)
+void batching_add_polygon_internal(primitive_batch *batch, int texture, const vec3d *pos, const matrix *orient, float width, float height, color *clr, float soft_radius = 0.0f)
 {
 	Assert(batch->get_render_info().prim_type == PRIM_TYPE_TRIS);
 
@@ -395,6 +395,9 @@ void batching_add_polygon_internal(primitive_batch *batch, int texture, const ve
 
 	auto array_index = texture - batch->get_render_info().texture;
 
+	if (soft_radius <= 0.0f)
+		soft_radius = MAX(width * 0.5f, height * 0.5f);
+
 	for(int i = 0; i < NUM_VERTICES; i++)
 	{
 		vec3d tmp = vmd_zero_vector;
@@ -413,7 +416,7 @@ void batching_add_polygon_internal(primitive_batch *batch, int texture, const ve
 		v[i].tex_coord.xyzw.z = (float)array_index;
 		v[i].tex_coord.xyzw.w = 1.0f;
 
-		v[i].radius = MAX(width * 0.5f, height * 0.5f);
+		v[i].radius = soft_radius;
 	}
 
 	v[0].tex_coord.xyzw.x = 1.0f;
@@ -878,7 +881,7 @@ void batching_add_laser(int texture, const vec3d *p0, float width1, const vec3d 
 	batch->set_motion(first_vertex, motion);
 }
 
-void batching_add_volume_polygon(int texture, const vec3d* pos, const matrix* orient, float width, float height, float alpha)
+void batching_add_volume_polygon(int texture, const vec3d* pos, const matrix* orient, float width, float height, float alpha, const vec3d* motion, float soft_radius)
 {
 	Assertion((texture >= 0), "batching_add_volume_polygon() attempted for invalid texture");
 	if (texture < 0) {
@@ -896,10 +899,12 @@ void batching_add_volume_polygon(int texture, const vec3d* pos, const matrix* or
 	color clr;
 	batching_determine_blend_color(&clr, texture, alpha);
 
-	batching_add_polygon_internal(batch, texture, pos, orient, width, height, &clr);
+	const size_t first_vertex = batch->num_verts();
+	batching_add_polygon_internal(batch, texture, pos, orient, width, height, &clr, soft_radius);
+	batch->set_motion(first_vertex, motion);
 }
 
-void batching_add_polygon(int texture, vec3d *pos, matrix *orient, float width, float height, float alpha)
+void batching_add_polygon(int texture, const vec3d *pos, const matrix *orient, float width, float height, float alpha, const vec3d* motion)
 {
 	Assertion((texture >= 0), "batching_add_polygon() attempted for invalid texture");
 	if ( texture < 0 ) {
@@ -911,7 +916,9 @@ void batching_add_polygon(int texture, vec3d *pos, matrix *orient, float width, 
 	color clr;
 	batching_determine_blend_color(&clr, texture, alpha);
 
+	const size_t first_vertex = batch->num_verts();
 	batching_add_polygon_internal(batch, texture, pos, orient, width, height, &clr);
+	batch->set_motion(first_vertex, motion);
 }
 
 void batching_add_quad(int texture, vertex *verts, float trapezoidal_correction)

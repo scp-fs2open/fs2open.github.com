@@ -67,7 +67,11 @@ public:
 	enum class RotationType : uint8_t {
 		DEFAULT,
 		RANDOM,
-		SCREEN_ALIGNED
+		SCREEN_ALIGNED,
+		WORLD_ALIGNED, //!< Fixed orientation relative to the world instead of facing the camera
+		OBJECT_ALIGNED, //!< Fixed orientation relative to the host, or to the normal with ShapeDirection::HIT_NORMAL, instead of facing the camera
+		WORLD_AXIS_ALIGNED, //!< Turns around an axis fixed relative to the world to face the camera
+		OBJECT_AXIS_ALIGNED //!< Turns around an axis fixed relative to the host, or to the normal with ShapeDirection::HIT_NORMAL, to face the camera
 	};
 
 	enum class DecalOrientationMode : uint8_t {
@@ -191,6 +195,12 @@ public:
 	std::optional<vec3d> m_manual_offset;
 	std::optional<vec3d> m_manual_velocity_offset;
 
+	//Only used if the particle has a fixed orientation. By default, lies in the XZ plane with the top of the bitmap towards +Z
+	matrix m_bitmap_orientation = vm_matrix_new(vmd_x_vector, vmd_z_vector, vmd_y_vector * -1.0f);
+
+	//Only used if the particle turns around an axis. The top of the bitmap points along it
+	vec3d m_bitmap_axis = vmd_y_vector;
+
 	std::optional<LightInformation> m_light_source;
 
 	ParticleEffectHandle m_particleTrail;
@@ -255,6 +265,12 @@ public:
 	std::pair<TIMESTAMP, TIMESTAMP> getEffectDuration(float interp, const ParticleSource& source, size_t effectNumber) const;
 
 	float getNextSpawnDelay() const;
+
+	bool hasFixedOrientation() const { return m_rotation_type == RotationType::WORLD_ALIGNED || m_rotation_type == RotationType::OBJECT_ALIGNED; }
+
+	bool hasFixedAxis() const { return m_rotation_type == RotationType::WORLD_AXIS_ALIGNED || m_rotation_type == RotationType::OBJECT_AXIS_ALIGNED; }
+
+	bool isAlignedToHost() const { return m_rotation_type == RotationType::OBJECT_ALIGNED || m_rotation_type == RotationType::OBJECT_AXIS_ALIGNED; }
 
 	bool isOnetime() const { return m_duration == Duration::ONETIME; }
 
