@@ -215,11 +215,10 @@ Flag exe_params[] =
 	{ "-startgame",			"Skip mainhall and start hosting",			false,	0,									EASY_DEFAULT,					"Multiplayer",	CMDLINE_WIKI_URL "#-startgame", },
 	{ "-closed",			"Start hosted server as closed",			false,	0,									EASY_DEFAULT,					"Multiplayer",	CMDLINE_WIKI_URL "#-closed", },
 	{ "-restricted",		"Host confirms join requests",				false,	0,									EASY_DEFAULT,					"Multiplayer",	CMDLINE_WIKI_URL "#-restricted", },
-	{ "-multilog",			"Log a summary of multiplayer packets",		false,	0,									EASY_DEFAULT,					"Multiplayer",	CMDLINE_WIKI_URL "#-multilog", },
+	{ "-multilog",			"No effect, multi.log is always written",		false,	0,									EASY_DEFAULT,					"Multiplayer",	CMDLINE_WIKI_URL "#-multilog", },
 	{ "-mpnoreturn",		"Disable flight deck option",				true,	0,									EASY_DEFAULT,					"Multiplayer",	CMDLINE_WIKI_URL "#-mpnoreturn", },
 	{ "-gateway_ip",		"Set gateway IP address",					false,	0,									EASY_DEFAULT,					"Multiplayer",	CMDLINE_WIKI_URL "#-gateway_ip", },
 	{ "-ingame_join",		"Disable in-game joining",					true,	0,									EASY_DEFAULT,					"Multiplayer",	CMDLINE_WIKI_URL "#-ingame_join", },
-	{ "-clientdamage",		"Removed",									false,	0,									EASY_DEFAULT,					"Multiplayer",	CMDLINE_WIKI_URL "#-clientdamage", },
 
 	//flag					launcher text								FSO		on_flags							off_flags						category		reference URL
 	{ "-no_set_gamma",		"Disable setting of gamma",					true,	0,									EASY_DEFAULT,					"Troubleshoot",	CMDLINE_WIKI_URL "#-no_set_gamma", },
@@ -282,8 +281,6 @@ Flag exe_params[] =
 	{ "-imgui_debug",		"Show imgui debug/demo window in the lab",  true,	0,									EASY_DEFAULT,					"Dev Tool",		CMDLINE_WIKI_URL "#-imgui_debug", },
 	{ "-luadev",			"Make lua errors non-fatal",				true,	0,									EASY_DEFAULT,					"Dev Tool",		CMDLINE_WIKI_URL "#-luadev", },
 	{"-vulkan",				"Use Vulkan render backend",				true,	0,									EASY_DEFAULT,					"Dev Tool",		CMDLINE_WIKI_URL "#-vulkan", },
-	{ "-tablecrcs",			"Removed",									true,	0,									EASY_DEFAULT,					"Dev Tool",		CMDLINE_WIKI_URL "#-tablecrcs", },
-	{ "-missioncrcs",		"Removed",									true,	0,									EASY_DEFAULT,					"Dev Tool",		CMDLINE_WIKI_URL "#-missioncrcs", },
 };
 // clang-format on
 
@@ -543,7 +540,7 @@ cmdline_parm override_arg("-override_data", "Enable override directory", AT_NONE
 cmdline_parm imgui_debug_arg("-imgui_debug", nullptr, AT_NONE);
 cmdline_parm vulkan("-vulkan", nullptr, AT_NONE);
 cmdline_parm opengl("-opengl", "Use OpenGL render backend", AT_NONE);
-cmdline_parm multithreading("-threads", "Set the number of worker threads (0 = auto, default 1)", AT_INT);
+cmdline_parm multithreading("-threads", "Total number of threads (0 = auto, default 1)", AT_INT);
 
 char *Cmdline_start_mission = NULL;
 int Cmdline_dis_collisions = 0;
