@@ -11873,7 +11873,7 @@ void change_ship_type(int n, int ship_type, int by_sexp)
 							int goalnum = it->y;
 							ai_info* aip = &Ai_info[it->x];
 							if (goalnum == -1) {
-								set_targeted_subsys(aip, ss, n);
+								set_targeted_subsys(aip, ss, objnum);
 							} else {
 								aip->goals[goalnum].ai_submode = ss_index;
 							}
