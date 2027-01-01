@@ -13,14 +13,6 @@ void physics_interpolate_snapshots(physics_snapshot& result, const physics_snaps
 	vm_interpolate_matrices(&result.orientation, &before.orientation, &after.orientation, percent);
 }
 
-void physics_apply_snapshot_manual(vec3d& position, matrix& orient, vec3d& velocity, vec3d& desired_velocity, const physics_snapshot& source)
-{
-	position = source.position;
-	orient = source.orientation;
-	velocity = source.velocity;
-	desired_velocity = source.desired_velocity;
-}
-
 void physics_apply_snapshot_manual(vec3d& position, matrix& orient, vec3d& velocity, vec3d& desired_velocity, 
 	vec3d& rotational_velocity, vec3d& desired_rotational_velocity, const physics_snapshot& source)
 {
