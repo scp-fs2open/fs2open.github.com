@@ -117,6 +117,132 @@ void multi_ingame_join_button_pressed(int n);
 // INGAME JOIN SERVER FUNCTIONS
 //
 
+// a ship being deleted or dying is left out: the joiner can't recreate a death roll in progress
+static bool ingame_join_lists_ship(const object* objp)
+{
+	return objp->type == OBJ_SHIP && !ship_is_leaving(&Ships[objp->instance]) &&
+		   objp->net_signature != STANDALONE_SHIP_SIG;
+}
+
+static object* ingame_listed_ship(const char* name)
+{
+	auto entry = ship_registry_get(name);
+	object* const objp = (entry != nullptr && entry->status == ShipStatus::PRESENT) ? entry->objp_or_null() : nullptr;
+	return (objp != nullptr && ingame_join_lists_ship(objp)) ? objp : nullptr;
+}
+
+static p_object* ingame_parse_object(const object* objp)
+{
+	auto entry = ship_registry_get(Ships[objp->instance].ship_name);
+	return entry != nullptr ? entry->p_objp_or_null() : nullptr;
+}
+
+// NONE: no mission-file dock to compare (no such pair, or this model lacks its dockpoint)
+enum class ParsedDock {
+	NONE,
+	SAME,
+	DIFFERENT
+};
+
+static ParsedDock ingame_parsed_dock(object* first, p_object* first_parsed, object* second, p_object* second_parsed)
+{
+	if (first_parsed == nullptr || second_parsed == nullptr) {
+		return ParsedDock::NONE;
+	}
+
+	const char* const first_name = dock_find_dockpoint_used_by_object(first_parsed, second_parsed);
+	const char* const second_name = dock_find_dockpoint_used_by_object(second_parsed, first_parsed);
+	if (first_name == nullptr || second_name == nullptr) {
+		return ParsedDock::NONE;
+	}
+
+	const int first_dockpoint =
+		model_find_dock_name_index(Ship_info[Ships[first->instance].ship_info_index].model_num, first_name);
+	const int second_dockpoint =
+		model_find_dock_name_index(Ship_info[Ships[second->instance].ship_info_index].model_num, second_name);
+
+	if (first_dockpoint < 0 || second_dockpoint < 0) {
+		return ParsedDock::NONE;
+	}
+
+	const bool same = dock_find_dockpoint_used_by_object(first, second) == first_dockpoint &&
+					  dock_find_dockpoint_used_by_object(second, first) == second_dockpoint;
+	return same ? ParsedDock::SAME : ParsedDock::DIFFERENT;
+}
+
+static void ingame_send_dock_update(net_player* player, object* objp, object* other_objp, char what)
+{
+	mprintf(("Join resend %s: %s and %s\n",
+		(what == AI_UPDATE_DOCK) ? "dock" : "undock",
+		Ships[objp->instance].ship_name,
+		Ships[other_objp->instance].ship_name));
+	send_ai_info_update_packet(objp, what, other_objp, player);
+}
+
+// the joiner docks each listed group from the mission file, so each pair that differs now is sent; undocks go
+// first because docking to a dockpoint still in use is an error
+static void ingame_send_dock_changes(net_player* player)
+{
+	for (auto so : list_range(&Ship_obj_list)) {
+		object* const objp = &Objects[so->objnum];
+		p_object* const p_objp = ingame_parse_object(objp);
+		if (!ingame_join_lists_ship(objp) || p_objp == nullptr) {
+			continue;
+		}
+
+		for (p_dock_instance* ptr = p_objp->dock_list; ptr != nullptr; ptr = ptr->next) {
+			object* const other_objp = ingame_listed_ship(ptr->docked_objp->name);
+			if (other_objp == nullptr || OBJ_INDEX(other_objp) <= OBJ_INDEX(objp)) {
+				continue;
+			}
+
+			// NONE needs no undock: the joiner never made that dock, or its own class change undid it
+			if (ingame_parsed_dock(objp, p_objp, other_objp, ptr->docked_objp) == ParsedDock::DIFFERENT) {
+				ingame_send_dock_update(player, objp, other_objp, AI_UPDATE_UNDOCK);
+			}
+		}
+	}
+
+	for (auto so : list_range(&Ship_obj_list)) {
+		object* const objp = &Objects[so->objnum];
+		if (!ingame_join_lists_ship(objp)) {
+			continue;
+		}
+
+		p_object* const p_objp = ingame_parse_object(objp);
+
+		for (dock_instance* ptr = objp->dock_list; ptr != nullptr; ptr = ptr->next) {
+			object* const other_objp = ptr->docked_objp;
+			if (OBJ_INDEX(other_objp) <= OBJ_INDEX(objp) || !ingame_join_lists_ship(other_objp)) {
+				continue;
+			}
+
+			p_object* const other_p_objp = ingame_parse_object(other_objp);
+
+			if (ingame_parsed_dock(objp, p_objp, other_objp, other_p_objp) != ParsedDock::SAME) {
+				ingame_send_dock_update(player, objp, other_objp, AI_UPDATE_DOCK);
+			}
+		}
+	}
+}
+
+// the joiner builds the support ship from a requester it has, so unlisted requesters are skipped
+static void ingame_send_support_call(net_player* player)
+{
+	if (Arriving_support_ship == nullptr) {
+		return;
+	}
+
+	for (int i = 0; i < Num_arriving_repair_targets; i++) {
+		object* const objp = ingame_listed_ship(Arriving_repair_targets[i]);
+		if (objp != nullptr) {
+			mprintf(("Join resend support call: %s\n", Ships[objp->instance].ship_name));
+			send_repair_info_packet(objp, nullptr, REPAIR_INFO_QUEUE, player);
+			send_repair_info_packet(objp, nullptr, REPAIR_INFO_WARP_ADD, player);
+		}
+	}
+}
+
 // what has happened in the mission so far; the log replay stops where broadcasts began reaching the player
 static void multi_ingame_send_mission_state(net_player* pl)
 {
@@ -199,6 +325,8 @@ void multi_handle_ingame_joiners()
 
 			// send the packet and mark it down
 			send_ingame_ships_packet(&Net_players[idx]);
+			ingame_send_dock_changes(&Net_players[idx]);
+			ingame_send_support_call(&Net_players[idx]);
 			Net_players[idx].s_info.ingame_join_flags |= INGAME_JOIN_FLAG_SENDING_SHIPS;
 			mission_log_replay_mark(&Net_players[idx]);
 		}
@@ -1526,6 +1654,14 @@ static void send_ingame_ship(ubyte* data, int& packet_size, object* objp)
 	auto flags_to_send = shipp->flags;
 	flags_to_send.remove(Ship::Ship_Flags::Subsystem_cache_valid);
 
+	// the joiner never runs a warp-in or a departure that began before the list, so such a ship is sent as present
+	flags_to_send.remove(Ship::Ship_Flags::Arriving_stage_1);
+	flags_to_send.remove(Ship::Ship_Flags::Arriving_stage_1_dock_follower);
+	flags_to_send.remove(Ship::Ship_Flags::Arriving_stage_2);
+	flags_to_send.remove(Ship::Ship_Flags::Arriving_stage_2_dock_follower);
+	flags_to_send.remove(Ship::Ship_Flags::Depart_warp);
+	flags_to_send.remove(Ship::Ship_Flags::Depart_dockbay);
+
 	auto check = flags_to_send.to_ubyte_vector(ship_flags_out);
 	Assertion(check <= 255, "Somehow FSO thinks there are too many ship flags, %d * 8 to be exact. Please report!", static_cast<int>(check));
 
@@ -1633,20 +1769,13 @@ void send_ingame_ships_packet(net_player *player)
 	// in wings.  The joiner will take the list, create any ships which should be created, and delete all
 	// other ships after the list is sent.
 	for ( so = GET_FIRST(&Ship_obj_list); so != END_OF_LIST(&Ship_obj_list); so = GET_NEXT(so) ) {
-		ship* const shipp = &Ships[Objects[so->objnum].instance];
-
-		// a ship being deleted or dying is left out: the joiner can't recreate a death roll in progress
-		if (ship_is_leaving(shipp))
+		if (!ingame_join_lists_ship(&Objects[so->objnum]))
 			continue;
 
 		// skip all wings.
 		// if ( shipp->wingnum != -1 ){
 			// continue;
 		// }
-
-		if ( Objects[so->objnum].net_signature == STANDALONE_SHIP_SIG ){
-			continue;
-		}
 
 		p_type = INGAME_SHIP_NEXT;
 		ADD_DATA( p_type );

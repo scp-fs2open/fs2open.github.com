@@ -2818,7 +2818,7 @@ void process_ship_create_packet( ubyte *data, header *hinfo )
 			nprintf(("Network", "Ship with sig %d not found on ship arrival list -- not creating!!\n", signature));
 		}
 	} else {
-		// a joiner whose ship list went out after the support ship was called never got that call
+		// a joiner never hears of a call whose requesters were all left out of its join list (e.g. the requester died)
 		if(Arriving_support_ship == NULL){
 			nprintf(("Network", "Skipping a support ship create that this client has no record of\n"));
 			return;
@@ -3094,6 +3094,11 @@ void process_ship_depart_packet( ubyte *data, header *hinfo )
 		return;
 	}
 
+	// a ship this client has already ended stays in the object list until it is deleted
+	if (objp->flags[Object::Object_Flags::Should_be_dead]) {
+		return;
+	}
+
 	switch (s_method) {
 		case SHIP_DEPARTED_BAY:
 		case SHIP_VANISHED:
@@ -3106,8 +3111,21 @@ void process_ship_depart_packet( ubyte *data, header *hinfo )
 			}
 			break;
 
+		// the server's copy has left; a client that started this warp-out ends it on its own timer
+		case SHIP_DEPARTED_WARP:
+			if (objp->type == OBJ_SHIP && !Ships[objp->instance].flags[Ship::Ship_Flags::Depart_warp]) {
+				nprintf(("Network", "%s has left on the server, removing it\n", Ships[objp->instance].ship_name));
+				ship_actually_depart(objp->instance, s_method);
+			}
+			break;
+
 		// assume standard warp out
 		default: 
+		// an in-game joiner without a ship has no running clock or ship positions for the effect
+		if (Net_player->flags & NETINFO_FLAG_INGAME_JOIN) {
+			break;
+		}
+
 		// start warping him out
 		shipfx_warpout_start( objp );
 	}
@@ -5258,7 +5276,7 @@ const char *repair_text[] = {
 // the following two routines deal with updating and sending information regarding players
 // rearming and repairing during the game.  The process function calls the routines to deal with
 // setting flags and other interesting things.
-void send_repair_info_packet(object *repaired_objp, object *repair_objp, int code )
+void send_repair_info_packet(object* repaired_objp, object* repair_objp, int code, net_player* p)
 {
 	int packet_size = 0;
 	ushort repaired_signature, repair_signature;
@@ -5280,10 +5298,14 @@ void send_repair_info_packet(object *repaired_objp, object *repair_objp, int cod
 	ADD_DATA(cd);
 	ADD_USHORT( repaired_signature );
 	ADD_USHORT( repair_signature );
-	
-	multi_io_send_to_all_reliable(data, packet_size);
 
-	nprintf(("Network", "Repair: %s sent to all players (%s/%s)\n", repair_text[cd], Ships[repaired_objp->instance].ship_name, (repair_objp==NULL)?"<none>":Ships[repair_objp->instance].ship_name));
+	if (p == nullptr) {
+		multi_io_send_to_all_reliable(data, packet_size);
+	} else {
+		multi_io_send_reliable(p, data, packet_size);
+	}
+
+	nprintf(("Network", "Repair: %s sent (%s/%s)\n", repair_text[cd], Ships[repaired_objp->instance].ship_name, (repair_objp == nullptr) ? "<none>" : Ships[repair_objp->instance].ship_name));
 }
 
 void process_repair_info_packet(ubyte *data, header *hinfo)
@@ -5356,7 +5378,7 @@ void process_repair_info_packet(ubyte *data, header *hinfo)
 // sends information updating clients on certain AI information that clients will
 // need to know about to keep HUD information up to date.  objp is the object that we
 // are updating, and what is the type of stuff that we are updating.
-void send_ai_info_update_packet( object *objp, char what, object * other_objp )
+void send_ai_info_update_packet(object* objp, char what, object* other_objp, net_player* p)
 {
 	int packet_size;
 	ushort other_signature;
@@ -5372,7 +5394,9 @@ void send_ai_info_update_packet( object *objp, char what, object * other_objp )
 	aip = &Ai_info[Ships[objp->instance].ai_index];
 
 	// do an out here
-	if ( Ships[objp->instance].is_dying_or_departing())
+	// a departing ship sends no updates, except to one joining player, who built it docked as the mission file has it
+	if (Ships[objp->instance].flags[Ship::Ship_Flags::Dying] ||
+		((p == nullptr) && Ships[objp->instance].is_departing()))
 		return;
 
 	switch( what ) {
@@ -5477,7 +5501,12 @@ void send_ai_info_update_packet( object *objp, char what, object * other_objp )
 	}
 	
 	multi_rate_add(1, "aiu", packet_size);
-	multi_io_send_to_all_reliable(data, packet_size);
+
+	if (p == nullptr) {
+		multi_io_send_to_all_reliable(data, packet_size);
+	} else {
+		multi_io_send_reliable(p, data, packet_size);
+	}
 }
 
 // process an ai_info update packet.  Docking/undocking, ai orders, etc. are taken care of here.  This
@@ -5528,7 +5557,7 @@ void process_ai_info_update_packet( ubyte *data, header *hinfo)
 		other_objp = multi_get_network_object( other_net_signature );
 		
 		// if we don't have an object to work with, break out of loop
-		if ( !objp )
+		if ( !objp || !other_objp )
 			break;
 
 		ai_do_objects_undocked_stuff( objp, other_objp );
