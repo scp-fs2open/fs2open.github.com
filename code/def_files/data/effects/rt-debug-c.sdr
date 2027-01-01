@@ -139,8 +139,10 @@ int compareSurfaces(ivec2 pixel, Surface raster, Surface traced)
 	int result = CLASS_EMPTY;
 	if (raster.valid && traced.valid) {
 		// The G-buffer has a compressed half float for the depth. The conversion can round to zero, so permit two steps.
+		// Below 2^-14 (from 1570 m to approximately 1850 m), a half float is denormal and has a constant step.
 		float stored = texelFetch(gbuffer[GBUF_POSITION], pixel, 0).z;
-		float precisionLimit = 2.0 * abs(raster.depth + uncompress_depth_value(stored * (1.0 + 1.0 / 1024.0)));
+		float storedStep = max(abs(stored) / 1024.0, exp2(-24.0));
+		float precisionLimit = 2.0 * abs(raster.depth + uncompress_depth_value(stored + sign(stored) * storedStep));
 		bool same = abs(raster.depth - traced.depth) <= 0.02 + precisionLimit;
 		result = same ? CLASS_MATCH : CLASS_DEPTH;
 	} else if (raster.valid) {
