@@ -5273,6 +5273,9 @@ void send_repair_info_packet(object *repaired_objp, object *repair_objp, int cod
 	repair_signature = 0;
 	if ( repair_objp ){
 		repair_signature = repair_objp->net_signature;
+	} else if ( code == REPAIR_INFO_WARP_ADD && Arriving_support_ship != nullptr ) {
+		// SEXPs that change the support ship before it arrives name it by this signature
+		repair_signature = Arriving_support_ship->net_signature;
 	}
 
 	BUILD_HEADER(CLIENT_REPAIR_INFO);
@@ -5347,6 +5350,9 @@ void process_repair_info_packet(ubyte *data, header *hinfo)
 	} else {
 		if ( code == REPAIR_INFO_WARP_ADD ){
 			mission_bring_in_support_ship( repaired_objp );
+			if ( Arriving_support_ship != nullptr ) {
+				Arriving_support_ship->net_signature = repair_signature;
+			}
 		} else {
 			mission_remove_scheduled_repair( repaired_objp );
 		}
