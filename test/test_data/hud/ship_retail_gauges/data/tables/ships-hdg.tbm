@@ -1,0 +1,47 @@
+#HUD Global Settings
+
+$Load Retail Configuration: YES
+
+#Gauge Config
+
+$Ships: ("First Fighter")
+$Load Retail Configuration: YES
+$Base: (1024, 768)
+
+$Gauges:
+
++Messages:
+
+$End Gauges
+
+#End
+
+#Gauge Config
+
+$Ships: ("Second Fighter")
+$Load Retail Configuration: YES
+$Base: (1024, 768)
+
+$Gauges:
+
++Center reticle:
+
++Kills:
+
+$End Gauges
+
+#End
+
+#Gauge Config
+
+$Ships: ("Bare Fighter")
+$Load Retail Configuration: NO
+$Base: (1024, 768)
+
+$Gauges:
+
++Messages:
+
+$End Gauges
+
+#End
